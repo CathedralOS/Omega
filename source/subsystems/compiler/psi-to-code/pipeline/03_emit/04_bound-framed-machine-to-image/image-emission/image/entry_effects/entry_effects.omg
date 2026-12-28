@@ -169,11 +169,11 @@ machine read_le_u32(
 ) -> u32
     requires offset <= MAX_U64 - 4u64 && offset + 4u64 <= bytes.length
 {
-    let b0: u32 = bytes[offset] as u32;
-    let b1: u32 = bytes[offset + 1u64] as u32;
-    let b2: u32 = bytes[offset + 2u64] as u32;
-    let b3: u32 = bytes[offset + 3u64] as u32;
-    b0 | (b1 << 8u32) | (b2 << 16u32) | (b3 << 24u32)
+    let input_byte_0: u32 = bytes[offset] as u32;
+    let input_byte_1: u32 = bytes[offset + 1u64] as u32;
+    let input_byte_2: u32 = bytes[offset + 2u64] as u32;
+    let input_byte_3: u32 = bytes[offset + 3u64] as u32;
+    input_byte_0 | (input_byte_1 << 8u32) | (input_byte_2 << 16u32) | (input_byte_3 << 24u32)
 }
 
 public machine validate_body_call_target(
@@ -197,9 +197,9 @@ public machine validate_body_call_target(
                             let next_pc: u64 = field_offset + 4u64;
                             let target_ok: bool8 = match (word & 2147483648u32) == 0u32 {
                                 true -> {
-                                    let disp: u64 = word as u64;
-                                    match body_offset >= disp {
-                                        true -> body_offset - disp == next_pc,
+                                    let displacement: u64 = word as u64;
+                                    match body_offset >= displacement {
+                                        true -> body_offset - displacement == next_pc,
                                         false -> false
                                     }
                                 },
@@ -439,8 +439,8 @@ machine validate_private_entries_loop(
                                 false -> validate_private_entries_loop(architecture, final_text, privates, regions, private_index + 1u64),
                                 true -> {
                                     let body_offset_ok: bool8 = entry.private_text_offset <= MAX_U64 - entry.body_text_offset && entry.body_symbol_offset == entry.private_text_offset + entry.body_text_offset;
-                                    let body_sym_ok: bool8 = entry.body_symbol_valid && entry.body_symbol_is_text_func && body_offset_ok && entry.body_symbol_size == entry.body_byte_count;
-                                    match body_sym_ok {
+                                    let body_symbol_ok: bool8 = entry.body_symbol_valid && entry.body_symbol_is_text_func && body_offset_ok && entry.body_symbol_size == entry.body_byte_count;
+                                    match body_symbol_ok {
                                         false -> STATUS_BODY_SYMBOL_MISMATCH,
                                         true -> {
                                             let call_status: u32 = validate_body_call_target(
@@ -555,13 +555,13 @@ machine compiler_regions_sorted_soa_loop(
     let outcome: bool8 = match index >= section_offsets.length {
         true -> true,
         false -> {
-            let next_idx: u64 = index + 1u64;
-            match next_idx >= section_offsets.length {
+            let next_index: u64 = index + 1u64;
+            match next_index >= section_offsets.length {
                 true -> true,
                 false ->
-                    match section_offsets[next_idx] < section_offsets[index] {
+                    match section_offsets[next_index] < section_offsets[index] {
                         true -> false,
-                        false -> compiler_regions_sorted_soa_loop(section_offsets, next_idx)
+                        false -> compiler_regions_sorted_soa_loop(section_offsets, next_index)
                     }
             }
         }
@@ -589,14 +589,14 @@ machine bs_compiler_region_offset_soa(
     let outcome: u64 = match half < span && half < section_offsets.length - lo {
         false -> lo,
         true -> {
-            let mid: u64 = lo + half;
+            let midpoint: u64 = lo + half;
             let remaining: u64 = span - half;
-            match mid < section_offsets.length && remaining >= 1u64 {
+            match midpoint < section_offsets.length && remaining >= 1u64 {
                 false -> lo,
                 true ->
-                    match section_offsets[mid] < target_offset {
+                    match section_offsets[midpoint] < target_offset {
                         true -> {
-                            let right_lo: u64 = mid + 1u64;
+                            let right_lo: u64 = midpoint + 1u64;
                             let right_span: u64 = remaining - 1u64;
                             match right_lo <= section_offsets.length && right_span <= section_offsets.length - right_lo {
                                 true -> bs_compiler_region_offset_soa(section_offsets, target_offset, right_lo, right_span),

@@ -20,7 +20,7 @@ fn fixture(windows: Option<&str>, alternate_value: u64) -> TemporaryDirectory {
             "Build::select_provider::<|app|::Answer, |app|::{provider}>(builder, windows_x86_64);"
         )
     });
-    let main = format!(
+    let main_source = format!(
         "boundary trait Answer {{ machine get() -> u64 reaches none; }}
          Four satisfies Answer {{ machine get() -> u64 {{ 4u64 }} }}
          Alternate satisfies Answer {{ machine get() -> u64 {{ {alternate_value}u64 }} }}
@@ -41,7 +41,7 @@ fn fixture(windows: Option<&str>, alternate_value: u64) -> TemporaryDirectory {
     );
     project::stage(
         "omega-constant-provider-rows",
-        &[("main.omg", &main), ("build.omg", &build)],
+        &[("main.omg", &main_source), ("build.omg", &build)],
     )
 }
 
@@ -133,7 +133,7 @@ fn missing_and_different_provider_rows_refuse_the_shared_constant() {
 fn only_provider_calls_reached_by_the_initializer_must_agree() {
     let both = fixture(Some("Alternate"), 8);
     let main_path = both.path().join("main.omg");
-    let main = std::fs::read_to_string(&main_path).unwrap().replace(
+    let main_source = std::fs::read_to_string(&main_path).unwrap().replace(
         "const CHOICE: u64 = Answer::get();",
         "boundary trait Used { machine get() -> u64 reaches none; }
          Common satisfies Used { machine get() -> u64 { 4u64 } }
@@ -146,7 +146,7 @@ fn only_provider_calls_reached_by_the_initializer_must_agree() {
          Build::select_provider::<|app|::Used, |app|::Common>(builder, windows_x86_64);
          builder.product =",
     );
-    std::fs::write(main_path, main).unwrap();
+    std::fs::write(main_path, main_source).unwrap();
     std::fs::write(build_path, build).unwrap();
     check_agreement(&both, true);
 }
@@ -178,16 +178,16 @@ fn a_provider_computed_array_extent_uses_the_same_realization_rows() {
 #[test]
 fn agreement_includes_a_realized_target_whose_entry_does_not_read_the_constant() {
     let project = fixture(Some("Alternate"), 4);
-    let main = project.path().join("main.omg");
+    let main_path = project.path().join("main.omg");
     let build = project.path().join("build.omg");
-    let source = std::fs::read_to_string(&main).unwrap()
+    let source = std::fs::read_to_string(&main_path).unwrap()
         + "
  machine other_entry() {}";
     let configuration = std::fs::read_to_string(&build).unwrap().replace(
         "windows_x86_64::ProgramEntry, |app|::main",
         "windows_x86_64::ProgramEntry, |app|::other_entry",
     );
-    std::fs::write(main, source).unwrap();
+    std::fs::write(main_path, source).unwrap();
     std::fs::write(build, configuration).unwrap();
     check_agreement(&project, false);
 }
@@ -195,15 +195,15 @@ fn agreement_includes_a_realized_target_whose_entry_does_not_read_the_constant()
 #[test]
 fn selecting_one_provider_still_requires_a_crash_free_computation() {
     let project = fixture(Some("Four"), 4);
-    let main = project.path().join("main.omg");
-    let source = std::fs::read_to_string(&main)
+    let main_path = project.path().join("main.omg");
+    let source = std::fs::read_to_string(&main_path)
         .unwrap()
         .replace("reaches none;", "reaches none crashes? Trap;")
         .replace(
             "machine get() -> u64 { 4u64 }",
             "machine get() -> u64 crashes? Trap { crash Trap; }",
         );
-    std::fs::write(main, source).unwrap();
+    std::fs::write(main_path, source).unwrap();
     let output = project::omega(
         project.path(),
         &["--check", "--target", "linux_x86_64", "build.omg"],

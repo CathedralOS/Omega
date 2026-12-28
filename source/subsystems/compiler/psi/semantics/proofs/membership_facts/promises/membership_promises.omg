@@ -196,7 +196,7 @@ public machine exact_issuer_establishes_result(
 public machine conserved_into_result(
     domains: @[DomainDecl],
     result_spec: MachineResultSpec,
-    params: @[StructuralParamSpec],
+    parameters: @[StructuralParamSpec],
     laws: @[ConservationLaw],
     terms: @[ConservationSideTerm],
     row: CandidatePromiseRow
@@ -212,7 +212,7 @@ public machine conserved_into_result(
                     let declaration: DomainDecl = domains[index];
                     match declaration.has_content_projection {
                         false -> false,
-                        true -> any_law_conserves(laws, terms, params, declaration.content_projection_id, result_spec.id, row.domain_id, 0u64)
+                        true -> any_law_conserves(laws, terms, parameters, declaration.content_projection_id, result_spec.id, row.domain_id, 0u64)
                     }
                 }
             }
@@ -245,21 +245,21 @@ public machine boundary_establishes_row(
 public machine collect_and_dedup_promises_into(
     domains: @[DomainDecl],
     result_spec: MachineResultSpec,
-    params: @[StructuralParamSpec],
+    parameters: @[StructuralParamSpec],
     laws: @[ConservationLaw],
     terms: @[ConservationSideTerm],
     candidates: @[CandidatePromiseRow],
-    out: @mutable [ReturnPromise]
+    output: @mutable [ReturnPromise]
 ) -> PromiseCollectResult {
-    let raw: PromiseCollectResult = collect_loop_checked(domains, result_spec, params, laws, terms, candidates, out, 0u64, 0u64);
+    let raw: PromiseCollectResult = collect_loop_checked(domains, result_spec, parameters, laws, terms, candidates, output, 0u64, 0u64);
     let outcome: PromiseCollectResult = match !raw.ok {
         true -> PromiseCollectResult { ok: false, count: 0u64 },
         false ->
-            match raw.count <= 1u64 || raw.count > out.length {
+            match raw.count <= 1u64 || raw.count > output.length {
                 true -> PromiseCollectResult { ok: true, count: raw.count },
                 false -> {
-                    promise_heapsort(out, raw.count);
-                    let unique: u64 = dedup_promises(out, raw.count);
+                    promise_heapsort(output, raw.count);
+                    let unique: u64 = dedup_promises(output, raw.count);
                     PromiseCollectResult { ok: true, count: unique }
                 }
             }
@@ -463,18 +463,18 @@ machine required_fact_holds_into(
     selected_explicit: @[RefinementFact],
     selected_declared_result: @[RefinementFact],
     edges: @[DomainEdge],
-    req: RefinementFact,
+    refinement_fact: RefinementFact,
     visited: @mutable [u64]
 ) -> RefinementCheckResult {
-    let exp_res: RefinementCheckResult = any_fact_proves_into(selected_explicit, edges, req, false, visited, 0u64);
-    let outcome: RefinementCheckResult = match !exp_res.ok {
+    let exp_result: RefinementCheckResult = any_fact_proves_into(selected_explicit, edges, refinement_fact, false, visited, 0u64);
+    let outcome: RefinementCheckResult = match !exp_result.ok {
         true -> RefinementCheckResult { ok: false, holds: false },
         false ->
-            match exp_res.holds {
+            match exp_result.holds {
                 true -> RefinementCheckResult { ok: true, holds: true },
                 false ->
-                    match req.is_result && !req.has_case_projection {
-                        true -> any_fact_proves_into(selected_declared_result, edges, req, true, visited, 0u64),
+                    match refinement_fact.is_result && !refinement_fact.has_case_projection {
+                        true -> any_fact_proves_into(selected_declared_result, edges, refinement_fact, true, visited, 0u64),
                         false -> RefinementCheckResult { ok: true, holds: false }
                     }
             }
@@ -571,7 +571,7 @@ machine find_domain(
 machine any_law_conserves(
     laws: @[ConservationLaw],
     terms: @[ConservationSideTerm],
-    params: @[StructuralParamSpec],
+    parameters: @[StructuralParamSpec],
     owner_proj: u64,
     result_place: u64,
     domain_id: u64,
@@ -584,13 +584,13 @@ machine any_law_conserves(
         true -> false,
         false -> {
             let law: ConservationLaw = laws[index];
-            let left_is_res: bool8 = side_is_result(terms, law.left_start, law.left_len, owner_proj, result_place);
-            let right_is_in: bool8 = side_is_consumed_inputs(terms, params, law.right_start, law.right_len, owner_proj, domain_id);
-            let right_is_res: bool8 = side_is_result(terms, law.right_start, law.right_len, owner_proj, result_place);
-            let left_is_in: bool8 = side_is_consumed_inputs(terms, params, law.left_start, law.left_len, owner_proj, domain_id);
-            match (left_is_res && right_is_in) || (right_is_res && left_is_in) {
+            let left_is_result: bool8 = side_is_result(terms, law.left_start, law.left_len, owner_proj, result_place);
+            let right_is_in: bool8 = side_is_consumed_inputs(terms, parameters, law.right_start, law.right_len, owner_proj, domain_id);
+            let right_is_result: bool8 = side_is_result(terms, law.right_start, law.right_len, owner_proj, result_place);
+            let left_is_in: bool8 = side_is_consumed_inputs(terms, parameters, law.left_start, law.left_len, owner_proj, domain_id);
+            match (left_is_result && right_is_in) || (right_is_result && left_is_in) {
                 true -> true,
-                false -> any_law_conserves(laws, terms, params, owner_proj, result_place, domain_id, index + 1u64)
+                false -> any_law_conserves(laws, terms, parameters, owner_proj, result_place, domain_id, index + 1u64)
             }
         }
     };
@@ -620,7 +620,7 @@ machine side_is_result(
 
 machine side_is_consumed_inputs(
     terms: @[ConservationSideTerm],
-    params: @[StructuralParamSpec],
+    parameters: @[StructuralParamSpec],
     start: u64,
     byte_length: u64,
     owner_proj: u64,
@@ -631,7 +631,7 @@ machine side_is_consumed_inputs(
         false ->
             match start <= terms.length && byte_length <= terms.length - start {
                 false -> false,
-                true -> all_terms_consumed(terms, params, start, start + byte_length, owner_proj, domain_id)
+                true -> all_terms_consumed(terms, parameters, start, start + byte_length, owner_proj, domain_id)
             }
     };
     outcome
@@ -639,7 +639,7 @@ machine side_is_consumed_inputs(
 
 machine all_terms_consumed(
     terms: @[ConservationSideTerm],
-    params: @[StructuralParamSpec],
+    parameters: @[StructuralParamSpec],
     current: u64,
     end: u64,
     owner_proj: u64,
@@ -653,14 +653,14 @@ machine all_terms_consumed(
         false -> {
             let term: ConservationSideTerm = terms[current];
             let ok: bool8 = term.projection_id == owner_proj && !term.has_segments && term.version == VER_ENTRY && has_owned_qualified_param(
-                params,
+                parameters,
                 term.root_place,
                 domain_id,
                 0u64
             );
             match ok {
                 false -> false,
-                true -> all_terms_consumed(terms, params, current + 1u64, end, owner_proj, domain_id)
+                true -> all_terms_consumed(terms, parameters, current + 1u64, end, owner_proj, domain_id)
             }
         }
     };
@@ -668,21 +668,21 @@ machine all_terms_consumed(
 }
 
 machine has_owned_qualified_param(
-    params: @[StructuralParamSpec],
+    parameters: @[StructuralParamSpec],
     place_id: u64,
     domain_id: u64,
     index: u64
 ) -> bool8
-    requires index <= params.length
-    terminates by params.length - index
+    requires index <= parameters.length
+    terminates by parameters.length - index
 {
-    let outcome: bool8 = match index >= params.length {
+    let outcome: bool8 = match index >= parameters.length {
         true -> false,
         false -> {
-            let parameter: StructuralParamSpec = params[index];
+            let parameter: StructuralParamSpec = parameters[index];
             match parameter.place_id == place_id && parameter.access == ACCESS_OWNED && parameter.qual_domain_id == domain_id {
                 true -> true,
-                false -> has_owned_qualified_param(params, place_id, domain_id, index + 1u64)
+                false -> has_owned_qualified_param(parameters, place_id, domain_id, index + 1u64)
             }
         }
     };
@@ -692,16 +692,16 @@ machine has_owned_qualified_param(
 machine collect_loop_checked(
     domains: @[DomainDecl],
     result_spec: MachineResultSpec,
-    params: @[StructuralParamSpec],
+    parameters: @[StructuralParamSpec],
     laws: @[ConservationLaw],
     terms: @[ConservationSideTerm],
     candidates: @[CandidatePromiseRow],
-    out: @mutable [ReturnPromise],
+    output: @mutable [ReturnPromise],
     index: u64,
     count: u64
 ) -> PromiseCollectResult
-    requires index <= candidates.length && count <= out.length
-    ensures result.count <= out.length
+    requires index <= candidates.length && count <= output.length
+    ensures result.count <= output.length
     terminates by candidates.length - index
 {
     let outcome: PromiseCollectResult = match index >= candidates.length {
@@ -709,7 +709,7 @@ machine collect_loop_checked(
         false -> {
             let row: CandidatePromiseRow = candidates[index];
             let skip_boundary: bool8 = boundary_establishes_row(domains, row);
-            let skip_result: bool8 = row.is_result && (conserved_into_result(domains, result_spec, params, laws, terms, row) || exact_issuer_establishes_result(
+            let skip_result: bool8 = row.is_result && (conserved_into_result(domains, result_spec, parameters, laws, terms, row) || exact_issuer_establishes_result(
                 domains,
                 row.machine_id,
                 result_spec,
@@ -718,16 +718,16 @@ machine collect_loop_checked(
             let skip_pure: bool8 = !row.needs_projection_evidence && is_pure_predicate(domains, row.domain_kind, row.domain_id);
             let keep: bool8 = !skip_boundary && !skip_result && !skip_pure;
             match keep {
-                false -> collect_loop_checked(domains, result_spec, params, laws, terms, candidates, out, index + 1u64, count),
+                false -> collect_loop_checked(domains, result_spec, parameters, laws, terms, candidates, output, index + 1u64, count),
                 true ->
-                    match count < out.length {
+                    match count < output.length {
                         false -> PromiseCollectResult { ok: false, count: 0u64 },
                         true -> {
                             let pkind: u8 = match row.is_result {
                                 true -> PROMISE_RESULT,
                                 false -> PROMISE_INPUT
                             };
-                            out[count] = ReturnPromise {
+                            output[count] = ReturnPromise {
                                 machine_id: row.machine_id,
                                 promise_kind: pkind,
                                 subject_kind: row.subject_kind,
@@ -735,7 +735,7 @@ machine collect_loop_checked(
                                 domain_kind: row.domain_kind,
                                 domain_id: row.domain_id
                             };
-                            collect_loop_checked(domains, result_spec, params, laws, terms, candidates, out, index + 1u64, count + 1u64)
+                            collect_loop_checked(domains, result_spec, parameters, laws, terms, candidates, output, index + 1u64, count + 1u64)
                         }
                     }
             }
@@ -818,33 +818,33 @@ machine promise_sift_down(
 
 machine promise_heapify(
     array: @mutable [ReturnPromise],
-    heap_len: u64,
+    heap_length: u64,
     remaining: u64
 )
-    requires heap_len <= array.length && remaining <= heap_len
+    requires heap_length <= array.length && remaining <= heap_length
     terminates by remaining
 {
     match remaining > 0u64 {
         false -> {},
         true -> {
             let index: u64 = remaining - 1u64;
-            promise_sift_down(array, index, heap_len);
-            promise_heapify(array, heap_len, index)
+            promise_sift_down(array, index, heap_length);
+            promise_heapify(array, heap_length, index)
         }
     };
 }
 
 machine promise_drain_heap(
     array: @mutable [ReturnPromise],
-    heap_len: u64
+    heap_length: u64
 )
-    requires heap_len <= array.length
-    terminates by heap_len
+    requires heap_length <= array.length
+    terminates by heap_length
 {
-    match heap_len > 1u64 {
+    match heap_length > 1u64 {
         false -> {},
         true -> {
-            let last: u64 = heap_len - 1u64;
+            let last: u64 = heap_length - 1u64;
             let temporary: ReturnPromise = array[0u64];
             array[0u64] = array[last];
             array[last] = temporary;
@@ -884,22 +884,22 @@ machine dedup_promises(
 machine dedup_loop(
     array: @mutable [ReturnPromise],
     byte_length: u64,
-    read_idx: u64,
-    write_idx: u64
+    read_index: u64,
+    write_index: u64
 ) -> u64
-    requires byte_length <= array.length && read_idx <= byte_length && write_idx >= 1u64 && write_idx <= read_idx
-    terminates by byte_length - read_idx
+    requires byte_length <= array.length && read_index <= byte_length && write_index >= 1u64 && write_index <= read_index
+    terminates by byte_length - read_index
 {
-    let outcome: u64 = match read_idx >= byte_length {
-        true -> write_idx,
+    let outcome: u64 = match read_index >= byte_length {
+        true -> write_index,
         false -> {
-            let current: ReturnPromise = array[read_idx];
-            let prev: ReturnPromise = array[write_idx - 1u64];
-            match promise_eq(current, prev) {
-                true -> dedup_loop(array, byte_length, read_idx + 1u64, write_idx),
+            let current: ReturnPromise = array[read_index];
+            let previous_return_promise: ReturnPromise = array[write_index - 1u64];
+            match promise_eq(current, previous_return_promise) {
+                true -> dedup_loop(array, byte_length, read_index + 1u64, write_index),
                 false -> {
-                    array[write_idx] = current;
-                    dedup_loop(array, byte_length, read_idx + 1u64, write_idx + 1u64)
+                    array[write_index] = current;
+                    dedup_loop(array, byte_length, read_index + 1u64, write_index + 1u64)
                 }
             }
         }

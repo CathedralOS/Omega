@@ -119,20 +119,20 @@ public machine encode_local_snapshot_metadata_into(
     file_count: u64,
     byte_count: u64,
     identity: @[u8],
-    out: @mutable [u8]
+    output_bytes: @mutable [u8]
 ) -> u64 {
-    let outcome: u64 = match (identity.length != IDENTITY_HEX_LEN || out.length < EXACT_META_BYTES || !check_hex64_identity_loop(identity, 0u64)) {
+    let outcome: u64 = match (identity.length != IDENTITY_HEX_LEN || output_bytes.length < EXACT_META_BYTES || !check_hex64_identity_loop(identity, 0u64)) {
         true -> ERR_INVALID_IDENTITY,
         false -> {
             // Policy tag "SNAP" (4 bytes)
-            out[0u64] = 83u8;
-            out[1u64] = 78u8;
-            out[2u64] = 65u8;
-            out[3u64] = 80u8;
-            write_le_u64_slice(out, 4u64, file_count);
-            write_le_u64_slice(out, 12u64, byte_count);
-            write_le_u64_slice(out, 20u64, IDENTITY_HEX_LEN);
-            copy_id_into_slice_loop(identity, out, 0u64);
+            output_bytes[0u64] = 83u8;
+            output_bytes[1u64] = 78u8;
+            output_bytes[2u64] = 65u8;
+            output_bytes[3u64] = 80u8;
+            write_le_u64_slice(output_bytes, 4u64, file_count);
+            write_le_u64_slice(output_bytes, 12u64, byte_count);
+            write_le_u64_slice(output_bytes, 20u64, IDENTITY_HEX_LEN);
+            copy_id_into_slice_loop(identity, output_bytes, 0u64);
             META_OK
         }
     };

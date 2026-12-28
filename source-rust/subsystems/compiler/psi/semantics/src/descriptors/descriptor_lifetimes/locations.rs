@@ -1755,24 +1755,25 @@ mod tests {
 
     #[test]
     fn type_index_cached_borrow_predicates_match_unindexed_walks() {
-        let mut ref_decl = scalar_decl(2, ScalarType::Boolean);
-        ref_decl.shape = StructuralTypeShape::Reference {
+        let mut ref_declaration = scalar_decl(2, ScalarType::Boolean);
+        ref_declaration.shape = StructuralTypeShape::Reference {
             referent: StructuralTypeId::new(1).unwrap(),
             access: terminal_psi::StructuralAccess::SharedBorrow,
         };
-        let mut param_decl = scalar_decl(3, ScalarType::Boolean);
-        param_decl.shape = StructuralTypeShape::TypeParameter;
-        let mut view_decl = scalar_decl(4, ScalarType::Boolean);
-        view_decl.shape = StructuralTypeShape::ByteSequence(ByteSequenceCarrier::BorrowedView {
-            access: Some(terminal_psi::StructuralAccess::SharedBorrow),
-        });
+        let mut parameter_declaration = scalar_decl(3, ScalarType::Boolean);
+        parameter_declaration.shape = StructuralTypeShape::TypeParameter;
+        let mut view_declaration = scalar_decl(4, ScalarType::Boolean);
+        view_declaration.shape =
+            StructuralTypeShape::ByteSequence(ByteSequenceCarrier::BorrowedView {
+                access: Some(terminal_psi::StructuralAccess::SharedBorrow),
+            });
         // Duplicate ID 2 with a non-reference shape second: `find` picks the first row.
         let dup_plain = scalar_decl(2, ScalarType::Boolean);
         let types = [
             scalar_decl(1, ScalarType::Boolean),
-            ref_decl,
-            param_decl,
-            view_decl,
+            ref_declaration,
+            parameter_declaration,
+            view_declaration,
             dup_plain,
         ];
         let index = StructuralTypeIndex::new(&types);

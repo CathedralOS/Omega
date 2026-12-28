@@ -55,29 +55,29 @@ public machine popcount_u64(
 
 machine bsearch_word(
     words: @[SparseWord],
-    lo: u64,
-    hi: u64,
+    lower_bound: u64,
+    upper_bound: u64,
     count: u64,
     target: u32
 ) -> WordAndRank
-    requires lo <= hi && hi <= count && count <= words.length
+    requires lower_bound <= upper_bound && upper_bound <= count && count <= words.length
     ensures result.word_index <= count
-    terminates by hi - lo
+    terminates by upper_bound - lower_bound
 {
-    let outcome: WordAndRank = match lo < hi {
+    let outcome: WordAndRank = match lower_bound < upper_bound {
         true -> {
-            let mid: u64 = lo + (hi - lo) / 2u64;
-            let width: u32 = words[mid].word;
+            let midpoint: u64 = lower_bound + (upper_bound - lower_bound) / 2u64;
+            let width: u32 = words[midpoint].word;
             match width == target {
-                true -> WordAndRank { present: true, word_index: mid, rank: 0u64 },
+                true -> WordAndRank { present: true, word_index: midpoint, rank: 0u64 },
                 false ->
                     match width < target {
-                        true -> bsearch_word(words, mid + 1u64, hi, count, target),
-                        false -> bsearch_word(words, lo, mid, count, target)
+                        true -> bsearch_word(words, midpoint + 1u64, upper_bound, count, target),
+                        false -> bsearch_word(words, lower_bound, midpoint, count, target)
                     }
             }
         },
-        false -> WordAndRank { present: false, word_index: lo, rank: 0u64 }
+        false -> WordAndRank { present: false, word_index: lower_bound, rank: 0u64 }
     };
     outcome
 }
@@ -251,16 +251,16 @@ public machine sparse_bitset_max_word_count_slice(
 
 machine zero_u64_range(
     buffer: @mutable [u64],
-    lo: u64,
-    hi: u64
+    lower_bound: u64,
+    upper_bound: u64
 )
-    requires lo <= hi && hi <= buffer.length
-    terminates by hi - lo
+    requires lower_bound <= upper_bound && upper_bound <= buffer.length
+    terminates by upper_bound - lower_bound
 {
-    match lo < hi {
+    match lower_bound < upper_bound {
         true -> {
-            buffer[lo] = 0u64;
-            zero_u64_range(buffer, lo + 1u64, hi)
+            buffer[lower_bound] = 0u64;
+            zero_u64_range(buffer, lower_bound + 1u64, upper_bound)
         },
         false -> {}
     };
@@ -279,11 +279,11 @@ public machine bitset_builder_set_slice(
             match dlen <= dense.length {
                 false -> false,
                 true -> {
-                    let target_len: u64 = word + 1u64;
-                    match dlen < target_len && target_len <= dense.length {
+                    let target_length: u64 = word + 1u64;
+                    match dlen < target_length && target_length <= dense.length {
                         true -> {
-                            zero_u64_range(dense, dlen, target_len);
-                            header.dense_len = target_len;
+                            zero_u64_range(dense, dlen, target_length);
+                            header.dense_len = target_length;
                         },
                         false -> {}
                     };
@@ -293,9 +293,9 @@ public machine bitset_builder_set_slice(
             }
         },
         false -> {
-            mutable ov_hdr: SparseBitSetHeader = SparseBitSetHeader { len: header.overflow_len };
-            let ok: bool8 = sparse_bitset_set_slice(@mutable ov_hdr, overflow, id);
-            header.overflow_len = ov_hdr.len;
+            mutable ov_header: SparseBitSetHeader = SparseBitSetHeader { len: header.overflow_len };
+            let ok: bool8 = sparse_bitset_set_slice(@mutable ov_header, overflow, id);
+            header.overflow_len = ov_header.len;
             ok
         }
     };
@@ -331,8 +331,8 @@ public machine bitset_builder_finish_slice(
         dense: @[u64],
         index: u64,
         dlen: u64,
-        out_header: @mutable SparseBitSetHeader,
-        out_words: @mutable [SparseWord]
+        output_header: @mutable SparseBitSetHeader,
+        output_words: @mutable [SparseWord]
     ) -> bool8
         requires index <= dlen && dlen <= dense.length && dlen <= 4294967296u64
         terminates by dlen - index
@@ -341,14 +341,14 @@ public machine bitset_builder_finish_slice(
             true -> {
                 let bits: u64 = dense[index];
                 match bits == 0u64 {
-                    true -> emit_dense(dense, index + 1u64, dlen, out_header, out_words),
+                    true -> emit_dense(dense, index + 1u64, dlen, output_header, output_words),
                     false -> {
-                        let current: u64 = out_header.len;
-                        match current < out_words.length {
+                        let current: u64 = output_header.len;
+                        match current < output_words.length {
                             true -> {
-                                out_words[current] = SparseWord { word: index as u32, bits: bits };
-                                out_header.len = current + 1u64;
-                                emit_dense(dense, index + 1u64, dlen, out_header, out_words)
+                                output_words[current] = SparseWord { word: index as u32, bits: bits };
+                                output_header.len = current + 1u64;
+                                emit_dense(dense, index + 1u64, dlen, output_header, output_words)
                             },
                             false -> false
                         }
@@ -364,20 +364,20 @@ public machine bitset_builder_finish_slice(
         overflow: @[SparseWord],
         index: u64,
         olen: u64,
-        out_header: @mutable SparseBitSetHeader,
-        out_words: @mutable [SparseWord]
+        output_header: @mutable SparseBitSetHeader,
+        output_words: @mutable [SparseWord]
     ) -> bool8
         requires index <= olen && olen <= overflow.length
         terminates by olen - index
     {
         let outcome: bool8 = match index < olen {
             true -> {
-                let current: u64 = out_header.len;
-                match current < out_words.length {
+                let current: u64 = output_header.len;
+                match current < output_words.length {
                     true -> {
-                        out_words[current] = overflow[index];
-                        out_header.len = current + 1u64;
-                        emit_overflow(overflow, index + 1u64, olen, out_header, out_words)
+                        output_words[current] = overflow[index];
+                        output_header.len = current + 1u64;
+                        emit_overflow(overflow, index + 1u64, olen, output_header, output_words)
                     },
                     false -> false
                 }

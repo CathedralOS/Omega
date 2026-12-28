@@ -314,7 +314,7 @@ impl SystemTopologyImport {
         let i64_scalar = ScalarType::Integer(i64_type);
         let u64_scalar = ScalarType::Integer(u64_type);
 
-        let (call_sig, primary_layout) = match operation {
+        let (call_signature, primary_layout) = match operation {
             TopologyOperation::DarwinSysctlByName => {
                 let [name_formal, oldp_formal, oldlenp_formal] =
                     declaration.structural_parameters.as_slice()
@@ -514,7 +514,7 @@ impl SystemTopologyImport {
                 {
                     return Err(invalid());
                 }
-                let buf_layout = storage_layouts
+                let buffer_layout = storage_layouts
                     .iter()
                     .find(|layout| layout.structural_type == buf_formal.structural_type)
                     .ok_or_else(invalid)?;
@@ -523,7 +523,7 @@ impl SystemTopologyImport {
                         parameters: vec![ValueShape::integer(8, 8), ValueShape::integer(8, 8)],
                         result: Some(ValueShape::integer(4, 4)),
                     },
-                    Some(buf_layout.clone()),
+                    Some(buffer_layout.clone()),
                 )
             }
         };
@@ -534,7 +534,7 @@ impl SystemTopologyImport {
             &signature,
             declaration,
             binding,
-            &call_sig,
+            &call_signature,
         )?;
         Ok(Some(Self {
             signature,

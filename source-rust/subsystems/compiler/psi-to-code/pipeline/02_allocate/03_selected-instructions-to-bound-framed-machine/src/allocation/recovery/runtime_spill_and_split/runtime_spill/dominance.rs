@@ -85,9 +85,9 @@ impl BlockDominance {
         walk.push((entry as u32, 0));
         while let Some(&(block, next)) = walk.last() {
             let block_index = block as usize;
-            let next_idx = next as usize;
-            let succ = if next_idx < 2 {
-                successors[block_index][next_idx]
+            let next_index = next as usize;
+            let succ = if next_index < 2 {
+                successors[block_index][next_index]
             } else {
                 NO_BLOCK
             };

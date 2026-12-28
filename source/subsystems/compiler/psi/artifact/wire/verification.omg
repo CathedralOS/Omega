@@ -5,7 +5,7 @@
 // {obligation_evidence.rs, identity_formations.rs, theorem_citations.rs,
 // closed_types.rs}` 1:1 with zero heap allocation.
 
-use {wire}/hashes/digest_encoder.omg as de;
+use {wire}/hashes/digest_encoder.omg;
 use loading_and_sections.omg as wire;
 
 // "psi-obligation-evidence-fingerprint\0" (36 bytes).
@@ -57,34 +57,34 @@ public machine evidence_seal_domain_bytes(
 // pre-encoded seal part bytes: `DOMAIN || le64(parts.length) || parts`.
 // Mirrors `ObligationEvidenceSeal::recompute` 1:1.
 public machine evidence_seal_fingerprint(
-    enc: @mutable |de|::DomainDigestEncoder,
+    domain_digest_encoder: @mutable |digest_encoder|::DomainDigestEncoder,
     parts: @[u8]
 ) -> [u8; 32] {
     let dom: [u8; 36] = evidence_seal_domain_bytes();
-    |de|::dde_init(enc, @dom[..]);
-    let len_u64: u64 = parts.length;
-    let len_le: [u8; 8] = [
-        (len_u64 & 255u64) as u8,
-        ((len_u64 >> 8u64) & 255u64) as u8,
-        ((len_u64 >> 16u64) & 255u64) as u8,
-        ((len_u64 >> 24u64) & 255u64) as u8,
-        ((len_u64 >> 32u64) & 255u64) as u8,
-        ((len_u64 >> 40u64) & 255u64) as u8,
-        ((len_u64 >> 48u64) & 255u64) as u8,
-        ((len_u64 >> 56u64) & 255u64) as u8
+    |digest_encoder|::dde_init(domain_digest_encoder, @dom[..]);
+    let length_u64: u64 = parts.length;
+    let length_le: [u8; 8] = [
+        (length_u64 & 255u64) as u8,
+        ((length_u64 >> 8u64) & 255u64) as u8,
+        ((length_u64 >> 16u64) & 255u64) as u8,
+        ((length_u64 >> 24u64) & 255u64) as u8,
+        ((length_u64 >> 32u64) & 255u64) as u8,
+        ((length_u64 >> 40u64) & 255u64) as u8,
+        ((length_u64 >> 48u64) & 255u64) as u8,
+        ((length_u64 >> 56u64) & 255u64) as u8
     ];
-    |de|::dde_raw(enc, @len_le[..]);
-    |de|::dde_raw(enc, parts);
-    |de|::dde_finish(enc)
+    |digest_encoder|::dde_raw(domain_digest_encoder, @length_le[..]);
+    |digest_encoder|::dde_raw(domain_digest_encoder, parts);
+    |digest_encoder|::dde_finish(domain_digest_encoder)
 }
 
 // Check whether a stored evidence seal fingerprint matches `parts`.
 public machine evidence_seal_intact(
-    enc: @mutable |de|::DomainDigestEncoder,
+    domain_digest_encoder: @mutable |digest_encoder|::DomainDigestEncoder,
     parts: @[u8],
     stored: [u8; 32]
 ) -> bool8 {
-    let actual: [u8; 32] = evidence_seal_fingerprint(enc, parts);
+    let actual: [u8; 32] = evidence_seal_fingerprint(domain_digest_encoder, parts);
     |wire|::bytes32_eq(actual, stored)
 }
 
@@ -119,8 +119,8 @@ public machine validate_identity_formation_rows(
     {
         let outcome: bool8 = match origin_offset < byte_length {
             true -> {
-                let sp: OriginSpan = origins[start + origin_offset];
-                match sp.start > sp.end {
+                let origin_span: OriginSpan = origins[start + origin_offset];
+                match origin_span.start > origin_span.end {
                     true -> false,
                     false -> check_origins(origins, start, byte_length, origin_offset + 1u64)
                 }
@@ -172,13 +172,13 @@ public machine validate_identity_formation_rows(
 // with `rows[row_index].declaration == prefix + row_index`.
 public machine verify_identity_formation_suffix(
     rows: @[IdentityFormationRow],
-    signature_len: u64
+    signature_length: u64
 ) -> u8 {
     let outcome: u8 = match rows.length == 0u64 {
         true -> VERIFY_OK,
         false -> {
             let prefix: u64 = rows[0].declaration as u64;
-            match prefix > signature_len || rows.length > 4294967295u64 || rows.length != signature_len - prefix {
+            match prefix > signature_length || rows.length > 4294967295u64 || rows.length != signature_length - prefix {
                 true -> VERIFY_ERR_UNASSOCIATED_DECLARATIONS,
                 false -> check_contig(rows, prefix, 0u64)
             }

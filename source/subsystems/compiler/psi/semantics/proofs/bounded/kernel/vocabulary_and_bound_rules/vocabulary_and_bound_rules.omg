@@ -125,25 +125,25 @@ public machine check_exact_definition_orientation(
 // 1:1 with `integer_bound_rules.rs::correlated_forbidden_roots_relation` ledger checks.
 public machine check_correlated_ledger_boundaries(
     witness_def_count: u64,
-    semantic_len: u64,
-    assumption_len: u64,
+    semantic_length: u64,
+    assumption_length: u64,
     max_cited_semantic: u64,
     has_semantic_citations: bool8,
     lower_bound_ledger: u64,
     upper_bound_ledger: u64
 ) -> u64 {
-    let outcome: u64 = match witness_def_count != semantic_len {
+    let outcome: u64 = match witness_def_count != semantic_length {
         true -> LEDGER_ERR_DEF_BOUNDARY,
         false -> {
-            match has_semantic_citations && max_cited_semantic >= semantic_len {
+            match has_semantic_citations && max_cited_semantic >= semantic_length {
                 true -> LEDGER_ERR_UNKNOWN_SEMANTIC,
                 false -> {
-                    match lower_bound_ledger < semantic_len || upper_bound_ledger < semantic_len {
+                    match lower_bound_ledger < semantic_length || upper_bound_ledger < semantic_length {
                         true -> LEDGER_ERR_REQ_BOUNDARY,
                         false -> {
-                            let lower_idx: u64 = lower_bound_ledger - semantic_len;
-                            let upper_idx: u64 = upper_bound_ledger - semantic_len;
-                            match lower_idx >= assumption_len || upper_idx >= assumption_len {
+                            let lower_index: u64 = lower_bound_ledger - semantic_length;
+                            let upper_index: u64 = upper_bound_ledger - semantic_length;
+                            match lower_index >= assumption_length || upper_index >= assumption_length {
                                 true -> LEDGER_ERR_UNKNOWN_ASSUMPTION,
                                 false -> LEDGER_OK
                             }

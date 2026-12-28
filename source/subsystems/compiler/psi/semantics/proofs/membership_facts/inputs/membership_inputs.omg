@@ -83,7 +83,7 @@ public machine bind_formal_input(
     formal_values: @[u64],
     formal_places: @[u64],
     row: MembershipRow,
-    has_args: bool8,
+    has_arguments: bool8,
     actual_values: @[u64],
     actual_places: @[u64]
 ) -> FormalBindingResult {
@@ -93,7 +93,7 @@ public machine bind_formal_input(
         param_index: 0u64,
         actual_id: 0u64
     };
-    let outcome: FormalBindingResult = match has_args && (actual_values.length != formal_values.length || actual_places.length != formal_places.length) {
+    let outcome: FormalBindingResult = match has_arguments && (actual_values.length != formal_values.length || actual_places.length != formal_places.length) {
         true -> invalid,
         _ ->
             match row.is_scalar_value {
@@ -102,7 +102,7 @@ public machine bind_formal_input(
                     match index >= formal_values.length {
                         true -> invalid,
                         _ -> {
-                            let actual: u64 = match has_args && index < actual_values.length {
+                            let actual: u64 = match has_arguments && index < actual_values.length {
                                 true -> actual_values[index],
                                 _ -> row.formal_id
                             };
@@ -120,7 +120,7 @@ public machine bind_formal_input(
                     match entry_index >= formal_places.length {
                         true -> invalid,
                         _ -> {
-                            let actual: u64 = match has_args && entry_index < actual_places.length {
+                            let actual: u64 = match has_arguments && entry_index < actual_places.length {
                                 true -> actual_places[entry_index],
                                 _ -> row.formal_id
                             };
@@ -163,7 +163,7 @@ public machine bind_formal_input(
 public machine selected_alternative_span_with_limit(
     formal_places: @[u64],
     row: MembershipRow,
-    arg_path: @[ArgPathSeg],
+    argument_path: @[ArgPathSeg],
     is_fixed_array: bool8,
     array_len: u64,
     max_alternatives: u64
@@ -181,8 +181,8 @@ public machine selected_alternative_span_with_limit(
             match pidx >= formal_places.length {
                 true -> none,
                 _ -> {
-                    let split: u64 = find_runtime_index(arg_path, 0u64);
-                    match split >= arg_path.length {
+                    let split: u64 = find_runtime_index(argument_path, 0u64);
+                    match split >= argument_path.length {
                         true -> none,
                         _ -> SelectedSpan {
                                 found: true,
@@ -241,11 +241,11 @@ public machine selected_alternative_span_with_limit(
 public machine selected_alternative_span(
     formal_places: @[u64],
     row: MembershipRow,
-    arg_path: @[ArgPathSeg],
+    argument_path: @[ArgPathSeg],
     is_fixed_array: bool8,
-    array_len: u64
+    array_length: u64
 ) -> SelectedSpan {
-    selected_alternative_span_with_limit(formal_places, row, arg_path, is_fixed_array, array_len, MAX_SELECTED_ALTERNATIVES)
+    selected_alternative_span_with_limit(formal_places, row, argument_path, is_fixed_array, array_length, MAX_SELECTED_ALTERNATIVES)
 }
 
 /// Fail-closed single-path in-place substitution into caller-owned `out_indices`:
@@ -522,12 +522,12 @@ public machine check_input_entailment_into(
                                 match right.param_index >= req_values.length {
                                     true -> InputEntailmentResult { ok: true, entails: false },
                                     _ -> {
-                                        let rebased_val: u64 = req_values[right.param_index];
+                                        let rebased_value: u64 = req_values[right.param_index];
                                         let prov: DomainSupplyResult = provided_proves(
                                             provided,
                                             domain_edges,
                                             PARAM_SCALAR,
-                                            rebased_val,
+                                            rebased_value,
                                             row.domain_kind,
                                             row.domain_id,
                                             visited,
@@ -593,7 +593,7 @@ public machine check_input_entailment_into(
                                                         match row.domain_kind == DOM_SCALAR && !row.has_case_projection {
                                                             false -> InputEntailmentResult { ok: true, entails: false },
                                                             true -> {
-                                                                let decl: DomainSupplyResult = declared_scalar_proves(
+                                                                let domain_supply_result: DomainSupplyResult = declared_scalar_proves(
                                                                     declared_scalars,
                                                                     domain_edges,
                                                                     rebased_place,
@@ -601,10 +601,10 @@ public machine check_input_entailment_into(
                                                                     visited,
                                                                     0u64
                                                                 );
-                                                                match !decl.ok {
+                                                                match !domain_supply_result.ok {
                                                                     true -> InputEntailmentResult { ok: false, entails: false },
                                                                     _ ->
-                                                                        match decl.supplies {
+                                                                        match domain_supply_result.supplies {
                                                                             true ->
                                                                                 check_rows(
                                                                                     req_values,

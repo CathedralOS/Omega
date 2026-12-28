@@ -1,71 +1,71 @@
-use body.omg as b;
-use signatures.omg as s;
+use body.omg;
+use signatures.omg;
 
 public machine domain_set_empty(
-) -> |b|::DomainSet {
-    |b|::domain_set_empty()
+) -> |body|::DomainSet {
+    |body|::domain_set_empty()
 }
 
 public machine domain_set_with(
-    set: |b|::DomainSet,
-    key: |b|::DomainKey
-) -> |b|::DomainSetUpdate {
-    |b|::domain_set_with(set, key)
+    set: |body|::DomainSet,
+    key: |body|::DomainKey
+) -> |body|::DomainSetUpdate {
+    |body|::domain_set_with(set, key)
 }
 
 public machine domain_set_contains(
-    set: |b|::DomainSet,
-    key: |b|::DomainKey
+    set: |body|::DomainSet,
+    key: |body|::DomainKey
 ) -> bool8 {
-    |b|::domain_set_contains(set, key)
+    |body|::domain_set_contains(set, key)
 }
 
 public machine domain_set_slice_with(
-    keys: @mutable [|b|::DomainKey],
+    keys: @mutable [|body|::DomainKey],
     length: u64,
-    key: |b|::DomainKey
-) -> |b|::DomainSetSliceUpdate {
-    |b|::domain_set_slice_with(keys, length, key)
+    key: |body|::DomainKey
+) -> |body|::DomainSetSliceUpdate {
+    |body|::domain_set_slice_with(keys, length, key)
 }
 
 public machine domain_set_slice_contains(
-    keys: @[|b|::DomainKey],
+    keys: @[|body|::DomainKey],
     length: u64,
-    target: |b|::DomainKey
+    target: |body|::DomainKey
 ) -> bool8 {
-    |b|::domain_set_slice_contains(keys, length, target)
+    |body|::domain_set_slice_contains(keys, length, target)
 }
 
 public machine domain_set_slice_is_subset_of(
-    left: @[|b|::DomainKey],
+    left: @[|body|::DomainKey],
     left_len: u64,
-    right: @[|b|::DomainKey],
+    right: @[|body|::DomainKey],
     right_len: u64
 ) -> bool8 {
-    |b|::domain_set_slice_is_subset_of(left, left_len, right, right_len)
+    |body|::domain_set_slice_is_subset_of(left, left_len, right, right_len)
 }
 
 public machine domain_set_slice_without(
-    keys: @mutable [|b|::DomainKey],
+    keys: @mutable [|body|::DomainKey],
     length: u64,
-    key: |b|::DomainKey
-) -> |b|::DomainSetSliceUpdate {
-    |b|::domain_set_slice_without(keys, length, key)
+    key: |body|::DomainKey
+) -> |body|::DomainSetSliceUpdate {
+    |body|::domain_set_slice_without(keys, length, key)
 }
 
 public machine shape_length_op(
     shape_kind: u64,
     access_kind: u64
 ) -> u64 {
-    |b|::shape_length_op(shape_kind, access_kind)
+    |body|::shape_length_op(shape_kind, access_kind)
 }
 
 public machine operational_published(
-    ceilings: |s|::OperationalCeilings,
+    ceilings: |signatures|::OperationalCeilings,
     contrib_suspends: bool8,
     contrib_blocks: bool8
-) -> |s|::OperationalPair {
-    |s|::operational_published(ceilings, contrib_suspends, contrib_blocks)
+) -> |signatures|::OperationalPair {
+    |signatures|::operational_published(ceilings, contrib_suspends, contrib_blocks)
 }
 
 public machine formal_is_place(
@@ -73,7 +73,7 @@ public machine formal_is_place(
     is_borrowed: bool8,
     is_erased: bool8
 ) -> bool8 {
-    |s|::formal_is_place(is_record, is_borrowed, is_erased)
+    |signatures|::formal_is_place(is_record, is_borrowed, is_erased)
 }
 
 public machine sig_source_parameter_position(
@@ -81,8 +81,8 @@ public machine sig_source_parameter_position(
     erased: @[u64],
     erased_len: u64,
     runtime: u64
-) -> |s|::PositionResult {
-    |s|::sig_source_parameter_position(param_count, erased, erased_len, runtime)
+) -> |signatures|::PositionResult {
+    |signatures|::sig_source_parameter_position(param_count, erased, erased_len, runtime)
 }
 
 public machine compute_formal_positions(
@@ -90,11 +90,11 @@ public machine compute_formal_positions(
     param_count: u64,
     erased: @[u64],
     erased_len: u64,
-    borrowed: @[|s|::BorrowedSlot],
+    borrowed: @[|signatures|::BorrowedSlot],
     borrowed_len: u64,
-    out: @mutable [|s|::FormalSpan]
+    out: @mutable [|signatures|::FormalSpan]
 ) -> u64 {
-    |s|::compute_formal_positions(param_is_record, param_count, erased, erased_len, borrowed, borrowed_len, out)
+    |signatures|::compute_formal_positions(param_is_record, param_count, erased, erased_len, borrowed, borrowed_len, out)
 }
 
 public machine relax_crash_routes(
@@ -105,6 +105,6 @@ public machine relax_crash_routes(
     relax_abort: bool8,
     reached_trap: bool8,
     reached_abort: bool8
-) -> |s|::CrashRelaxResult {
-    |s|::relax_crash_routes(causes, route_count, has_relax, relax_trap, relax_abort, reached_trap, reached_abort)
+) -> |signatures|::CrashRelaxResult {
+    |signatures|::relax_crash_routes(causes, route_count, has_relax, relax_trap, relax_abort, reached_trap, reached_abort)
 }

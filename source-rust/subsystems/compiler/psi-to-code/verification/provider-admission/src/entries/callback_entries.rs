@@ -525,11 +525,11 @@ mod tests {
         let mut heap = FormalOrdinalsBuf::with_capacity(24);
         let mut formals = Vec::with_capacity(24);
         let mut expected = Vec::with_capacity(24);
-        for i in 0..24u32 {
-            heap.push((i, 100 + i));
-            let f = 23 - i;
-            formals.push(f);
-            expected.push(100 + f);
+        for heap_index in 0..24u32 {
+            heap.push((heap_index, 100 + heap_index));
+            let formal_index = 23 - heap_index;
+            formals.push(formal_index);
+            expected.push(100 + formal_index);
         }
         assert_eq!(heap.sort_and_project(&formals), Ok(expected));
     }

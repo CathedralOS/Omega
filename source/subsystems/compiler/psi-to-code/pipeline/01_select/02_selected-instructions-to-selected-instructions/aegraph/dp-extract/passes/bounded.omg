@@ -1,13 +1,13 @@
-use {system}/virtual_memory/dynamic_buffer.omg as dyn;
-use {system}/virtual_memory/virtual_memory.omg as vm;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
 // Exact variable-elimination extractor for shared, priced e-graphs (treewidth <= 2
 // plus single-pivot conditioned retry).
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/src/aegraph/dp_extract/bounded.rs` 1:1.
 
 use {compiler_foundation}/optimization-selections/catalog.omg;
 use {compiler_foundation}/optimization-selections/selections.omg;
-use oracles/cost_model.omg as cm;
-use solver/dp_solver.omg as dp;
+use oracles/cost_model.omg;
+use solver/dp_solver.omg;
 
 public const BOUNDED_LIMIT: u64 = 128u64;
 public const BOUNDED_ABSENT: u64 = 128u64;
@@ -64,17 +64,17 @@ public data BoundedOutcome [copy] {
 }
 
 data BoundedDynBufs [linear] {
-    closure: |dyn|::DynamicBuffer<Mask128>;
-    domains: |dyn|::DynamicBuffer<BoundedDomain>;
-    choices: |dyn|::DynamicBuffer<BoundedChoice>;
-    links: |dyn|::DynamicBuffer<Mask128>;
-    elim_links: |dyn|::DynamicBuffer<Mask128>;
-    incoming: |dyn|::DynamicBuffer<Mask128>;
-    assignment: |dyn|::DynamicBuffer<u64>;
-    steps: |dyn|::DynamicBuffer<EliminationStep>;
-    survivors: |dyn|::DynamicBuffer<u64>;
-    backup_has: |dyn|::DynamicBuffer<bool8>;
-    backup_node: |dyn|::DynamicBuffer<u32>;
+    closure: |dynamic_buffer|::DynamicBuffer<Mask128>;
+    domains: |dynamic_buffer|::DynamicBuffer<BoundedDomain>;
+    choices: |dynamic_buffer|::DynamicBuffer<BoundedChoice>;
+    links: |dynamic_buffer|::DynamicBuffer<Mask128>;
+    elim_links: |dynamic_buffer|::DynamicBuffer<Mask128>;
+    incoming: |dynamic_buffer|::DynamicBuffer<Mask128>;
+    assignment: |dynamic_buffer|::DynamicBuffer<u64>;
+    steps: |dynamic_buffer|::DynamicBuffer<EliminationStep>;
+    survivors: |dynamic_buffer|::DynamicBuffer<u64>;
+    backup_has: |dynamic_buffer|::DynamicBuffer<bool8>;
+    backup_node: |dynamic_buffer|::DynamicBuffer<u32>;
 }
 
 data BoundedDynAlloc {
@@ -83,211 +83,212 @@ data BoundedDynAlloc {
 }
 
 machine release_boundeddynbufs(
-    bufs: BoundedDynBufs
+    buffers: BoundedDynBufs
 )
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    |dyn|::release::<u32>(move bufs.backup_node);
-    |dyn|::release::<bool8>(move bufs.backup_has);
-    |dyn|::release::<u64>(move bufs.survivors);
-    |dyn|::release::<EliminationStep>(move bufs.steps);
-    |dyn|::release::<u64>(move bufs.assignment);
-    |dyn|::release::<Mask128>(move bufs.incoming);
-    |dyn|::release::<Mask128>(move bufs.elim_links);
-    |dyn|::release::<Mask128>(move bufs.links);
-    |dyn|::release::<BoundedChoice>(move bufs.choices);
-    |dyn|::release::<BoundedDomain>(move bufs.domains);
-    |dyn|::release::<Mask128>(move bufs.closure);
+    |dynamic_buffer|::release::<u32>(move buffers.backup_node);
+    |dynamic_buffer|::release::<bool8>(move buffers.backup_has);
+    |dynamic_buffer|::release::<u64>(move buffers.survivors);
+    |dynamic_buffer|::release::<EliminationStep>(move buffers.steps);
+    |dynamic_buffer|::release::<u64>(move buffers.assignment);
+    |dynamic_buffer|::release::<Mask128>(move buffers.incoming);
+    |dynamic_buffer|::release::<Mask128>(move buffers.elim_links);
+    |dynamic_buffer|::release::<Mask128>(move buffers.links);
+    |dynamic_buffer|::release::<BoundedChoice>(move buffers.choices);
+    |dynamic_buffer|::release::<BoundedDomain>(move buffers.domains);
+    |dynamic_buffer|::release::<Mask128>(move buffers.closure);
 }
 
 machine alloc_boundeddynbufs(
 ) -> BoundedDynAlloc
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: BoundedDynAlloc = match |dyn|::allocate_zeroed::<Mask128>(128u64) {
-        |dyn|::CreateOutcome::Failed -> {
+    let outcome: BoundedDynAlloc = match |dynamic_buffer|::allocate_zeroed::<Mask128>(128u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> {
             BoundedDynAlloc::Failed
         },
-        |dyn|::CreateOutcome::Ok { buffer as ok_closure } -> alloc_boundeddynbufs_1(move ok_closure)
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as ok_closure } -> alloc_boundeddynbufs_1(move ok_closure)
     };
     outcome
 }
 
 machine alloc_boundeddynbufs_1(
-    closure: |dyn|::DynamicBuffer<Mask128>
+    closure: |dynamic_buffer|::DynamicBuffer<Mask128>
 ) -> BoundedDynAlloc
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: BoundedDynAlloc = match |dyn|::allocate_zeroed::<BoundedDomain>(129u64) {
-        |dyn|::CreateOutcome::Failed -> {
-            |dyn|::release::<Mask128>(move closure);
+    let outcome: BoundedDynAlloc = match |dynamic_buffer|::allocate_zeroed::<BoundedDomain>(129u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> {
+            |dynamic_buffer|::release::<Mask128>(move closure);
             BoundedDynAlloc::Failed
         },
-        |dyn|::CreateOutcome::Ok { buffer as ok_domains } -> alloc_boundeddynbufs_2(move closure, move ok_domains)
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as ok_domains } -> alloc_boundeddynbufs_2(move closure, move ok_domains)
     };
     outcome
 }
 
 machine alloc_boundeddynbufs_2(
-    closure: |dyn|::DynamicBuffer<Mask128>,
-    domains: |dyn|::DynamicBuffer<BoundedDomain>
+    closure: |dynamic_buffer|::DynamicBuffer<Mask128>,
+    domains: |dynamic_buffer|::DynamicBuffer<BoundedDomain>
 ) -> BoundedDynAlloc
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: BoundedDynAlloc = match |dyn|::allocate_zeroed::<BoundedChoice>(1152u64) {
-        |dyn|::CreateOutcome::Failed -> {
-            |dyn|::release::<BoundedDomain>(move domains);
-            |dyn|::release::<Mask128>(move closure);
+    let outcome: BoundedDynAlloc = match |dynamic_buffer|::allocate_zeroed::<BoundedChoice>(1152u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> {
+            |dynamic_buffer|::release::<BoundedDomain>(move domains);
+            |dynamic_buffer|::release::<Mask128>(move closure);
             BoundedDynAlloc::Failed
         },
-        |dyn|::CreateOutcome::Ok { buffer as ok_choices } -> alloc_boundeddynbufs_3(move closure, move domains, move ok_choices)
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as ok_choices } -> alloc_boundeddynbufs_3(move closure, move domains, move ok_choices)
     };
     outcome
 }
 
 machine alloc_boundeddynbufs_3(
-    closure: |dyn|::DynamicBuffer<Mask128>,
-    domains: |dyn|::DynamicBuffer<BoundedDomain>,
-    choices: |dyn|::DynamicBuffer<BoundedChoice>
+    closure: |dynamic_buffer|::DynamicBuffer<Mask128>,
+    domains: |dynamic_buffer|::DynamicBuffer<BoundedDomain>,
+    choices: |dynamic_buffer|::DynamicBuffer<BoundedChoice>
 ) -> BoundedDynAlloc
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: BoundedDynAlloc = match |dyn|::allocate_zeroed::<Mask128>(128u64) {
-        |dyn|::CreateOutcome::Failed -> {
-            |dyn|::release::<BoundedChoice>(move choices);
-            |dyn|::release::<BoundedDomain>(move domains);
-            |dyn|::release::<Mask128>(move closure);
+    let outcome: BoundedDynAlloc = match |dynamic_buffer|::allocate_zeroed::<Mask128>(128u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> {
+            |dynamic_buffer|::release::<BoundedChoice>(move choices);
+            |dynamic_buffer|::release::<BoundedDomain>(move domains);
+            |dynamic_buffer|::release::<Mask128>(move closure);
             BoundedDynAlloc::Failed
         },
-        |dyn|::CreateOutcome::Ok { buffer as ok_links } -> alloc_boundeddynbufs_4(move closure, move domains, move choices, move ok_links)
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as ok_links } -> alloc_boundeddynbufs_4(move closure, move domains, move choices, move ok_links)
     };
     outcome
 }
 
 machine alloc_boundeddynbufs_4(
-    closure: |dyn|::DynamicBuffer<Mask128>,
-    domains: |dyn|::DynamicBuffer<BoundedDomain>,
-    choices: |dyn|::DynamicBuffer<BoundedChoice>,
-    links: |dyn|::DynamicBuffer<Mask128>
+    closure: |dynamic_buffer|::DynamicBuffer<Mask128>,
+    domains: |dynamic_buffer|::DynamicBuffer<BoundedDomain>,
+    choices: |dynamic_buffer|::DynamicBuffer<BoundedChoice>,
+    links: |dynamic_buffer|::DynamicBuffer<Mask128>
 ) -> BoundedDynAlloc
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: BoundedDynAlloc = match |dyn|::allocate_zeroed::<Mask128>(128u64) {
-        |dyn|::CreateOutcome::Failed -> {
-            |dyn|::release::<Mask128>(move links);
-            |dyn|::release::<BoundedChoice>(move choices);
-            |dyn|::release::<BoundedDomain>(move domains);
-            |dyn|::release::<Mask128>(move closure);
+    let outcome: BoundedDynAlloc = match |dynamic_buffer|::allocate_zeroed::<Mask128>(128u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> {
+            |dynamic_buffer|::release::<Mask128>(move links);
+            |dynamic_buffer|::release::<BoundedChoice>(move choices);
+            |dynamic_buffer|::release::<BoundedDomain>(move domains);
+            |dynamic_buffer|::release::<Mask128>(move closure);
             BoundedDynAlloc::Failed
         },
-        |dyn|::CreateOutcome::Ok { buffer as ok_elim_links } -> alloc_boundeddynbufs_5(move closure, move domains, move choices, move links, move ok_elim_links)
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as ok_elim_links } ->
+            alloc_boundeddynbufs_5(move closure, move domains, move choices, move links, move ok_elim_links)
     };
     outcome
 }
 
 machine alloc_boundeddynbufs_5(
-    closure: |dyn|::DynamicBuffer<Mask128>,
-    domains: |dyn|::DynamicBuffer<BoundedDomain>,
-    choices: |dyn|::DynamicBuffer<BoundedChoice>,
-    links: |dyn|::DynamicBuffer<Mask128>,
-    elim_links: |dyn|::DynamicBuffer<Mask128>
+    closure: |dynamic_buffer|::DynamicBuffer<Mask128>,
+    domains: |dynamic_buffer|::DynamicBuffer<BoundedDomain>,
+    choices: |dynamic_buffer|::DynamicBuffer<BoundedChoice>,
+    links: |dynamic_buffer|::DynamicBuffer<Mask128>,
+    elim_links: |dynamic_buffer|::DynamicBuffer<Mask128>
 ) -> BoundedDynAlloc
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: BoundedDynAlloc = match |dyn|::allocate_zeroed::<Mask128>(128u64) {
-        |dyn|::CreateOutcome::Failed -> {
-            |dyn|::release::<Mask128>(move elim_links);
-            |dyn|::release::<Mask128>(move links);
-            |dyn|::release::<BoundedChoice>(move choices);
-            |dyn|::release::<BoundedDomain>(move domains);
-            |dyn|::release::<Mask128>(move closure);
+    let outcome: BoundedDynAlloc = match |dynamic_buffer|::allocate_zeroed::<Mask128>(128u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> {
+            |dynamic_buffer|::release::<Mask128>(move elim_links);
+            |dynamic_buffer|::release::<Mask128>(move links);
+            |dynamic_buffer|::release::<BoundedChoice>(move choices);
+            |dynamic_buffer|::release::<BoundedDomain>(move domains);
+            |dynamic_buffer|::release::<Mask128>(move closure);
             BoundedDynAlloc::Failed
         },
-        |dyn|::CreateOutcome::Ok { buffer as ok_incoming } ->
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as ok_incoming } ->
             alloc_boundeddynbufs_6(move closure, move domains, move choices, move links, move elim_links, move ok_incoming)
     };
     outcome
 }
 
 machine alloc_boundeddynbufs_6(
-    closure: |dyn|::DynamicBuffer<Mask128>,
-    domains: |dyn|::DynamicBuffer<BoundedDomain>,
-    choices: |dyn|::DynamicBuffer<BoundedChoice>,
-    links: |dyn|::DynamicBuffer<Mask128>,
-    elim_links: |dyn|::DynamicBuffer<Mask128>,
-    incoming: |dyn|::DynamicBuffer<Mask128>
+    closure: |dynamic_buffer|::DynamicBuffer<Mask128>,
+    domains: |dynamic_buffer|::DynamicBuffer<BoundedDomain>,
+    choices: |dynamic_buffer|::DynamicBuffer<BoundedChoice>,
+    links: |dynamic_buffer|::DynamicBuffer<Mask128>,
+    elim_links: |dynamic_buffer|::DynamicBuffer<Mask128>,
+    incoming: |dynamic_buffer|::DynamicBuffer<Mask128>
 ) -> BoundedDynAlloc
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: BoundedDynAlloc = match |dyn|::allocate_zeroed::<u64>(129u64) {
-        |dyn|::CreateOutcome::Failed -> {
-            |dyn|::release::<Mask128>(move incoming);
-            |dyn|::release::<Mask128>(move elim_links);
-            |dyn|::release::<Mask128>(move links);
-            |dyn|::release::<BoundedChoice>(move choices);
-            |dyn|::release::<BoundedDomain>(move domains);
-            |dyn|::release::<Mask128>(move closure);
+    let outcome: BoundedDynAlloc = match |dynamic_buffer|::allocate_zeroed::<u64>(129u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> {
+            |dynamic_buffer|::release::<Mask128>(move incoming);
+            |dynamic_buffer|::release::<Mask128>(move elim_links);
+            |dynamic_buffer|::release::<Mask128>(move links);
+            |dynamic_buffer|::release::<BoundedChoice>(move choices);
+            |dynamic_buffer|::release::<BoundedDomain>(move domains);
+            |dynamic_buffer|::release::<Mask128>(move closure);
             BoundedDynAlloc::Failed
         },
-        |dyn|::CreateOutcome::Ok { buffer as ok_assignment } ->
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as ok_assignment } ->
             alloc_boundeddynbufs_7(move closure, move domains, move choices, move links, move elim_links, move incoming, move ok_assignment)
     };
     outcome
 }
 
 machine alloc_boundeddynbufs_7(
-    closure: |dyn|::DynamicBuffer<Mask128>,
-    domains: |dyn|::DynamicBuffer<BoundedDomain>,
-    choices: |dyn|::DynamicBuffer<BoundedChoice>,
-    links: |dyn|::DynamicBuffer<Mask128>,
-    elim_links: |dyn|::DynamicBuffer<Mask128>,
-    incoming: |dyn|::DynamicBuffer<Mask128>,
-    assignment: |dyn|::DynamicBuffer<u64>
+    closure: |dynamic_buffer|::DynamicBuffer<Mask128>,
+    domains: |dynamic_buffer|::DynamicBuffer<BoundedDomain>,
+    choices: |dynamic_buffer|::DynamicBuffer<BoundedChoice>,
+    links: |dynamic_buffer|::DynamicBuffer<Mask128>,
+    elim_links: |dynamic_buffer|::DynamicBuffer<Mask128>,
+    incoming: |dynamic_buffer|::DynamicBuffer<Mask128>,
+    assignment: |dynamic_buffer|::DynamicBuffer<u64>
 ) -> BoundedDynAlloc
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: BoundedDynAlloc = match |dyn|::allocate_zeroed::<EliminationStep>(128u64) {
-        |dyn|::CreateOutcome::Failed -> {
-            |dyn|::release::<u64>(move assignment);
-            |dyn|::release::<Mask128>(move incoming);
-            |dyn|::release::<Mask128>(move elim_links);
-            |dyn|::release::<Mask128>(move links);
-            |dyn|::release::<BoundedChoice>(move choices);
-            |dyn|::release::<BoundedDomain>(move domains);
-            |dyn|::release::<Mask128>(move closure);
+    let outcome: BoundedDynAlloc = match |dynamic_buffer|::allocate_zeroed::<EliminationStep>(128u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> {
+            |dynamic_buffer|::release::<u64>(move assignment);
+            |dynamic_buffer|::release::<Mask128>(move incoming);
+            |dynamic_buffer|::release::<Mask128>(move elim_links);
+            |dynamic_buffer|::release::<Mask128>(move links);
+            |dynamic_buffer|::release::<BoundedChoice>(move choices);
+            |dynamic_buffer|::release::<BoundedDomain>(move domains);
+            |dynamic_buffer|::release::<Mask128>(move closure);
             BoundedDynAlloc::Failed
         },
-        |dyn|::CreateOutcome::Ok { buffer as ok_steps } ->
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as ok_steps } ->
             alloc_boundeddynbufs_8(move closure, move domains, move choices, move links, move elim_links, move incoming, move assignment, move ok_steps)
     };
     outcome
 }
 
 machine alloc_boundeddynbufs_8(
-    closure: |dyn|::DynamicBuffer<Mask128>,
-    domains: |dyn|::DynamicBuffer<BoundedDomain>,
-    choices: |dyn|::DynamicBuffer<BoundedChoice>,
-    links: |dyn|::DynamicBuffer<Mask128>,
-    elim_links: |dyn|::DynamicBuffer<Mask128>,
-    incoming: |dyn|::DynamicBuffer<Mask128>,
-    assignment: |dyn|::DynamicBuffer<u64>,
-    steps: |dyn|::DynamicBuffer<EliminationStep>
+    closure: |dynamic_buffer|::DynamicBuffer<Mask128>,
+    domains: |dynamic_buffer|::DynamicBuffer<BoundedDomain>,
+    choices: |dynamic_buffer|::DynamicBuffer<BoundedChoice>,
+    links: |dynamic_buffer|::DynamicBuffer<Mask128>,
+    elim_links: |dynamic_buffer|::DynamicBuffer<Mask128>,
+    incoming: |dynamic_buffer|::DynamicBuffer<Mask128>,
+    assignment: |dynamic_buffer|::DynamicBuffer<u64>,
+    steps: |dynamic_buffer|::DynamicBuffer<EliminationStep>
 ) -> BoundedDynAlloc
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: BoundedDynAlloc = match |dyn|::allocate_zeroed::<u64>(128u64) {
-        |dyn|::CreateOutcome::Failed -> {
-            |dyn|::release::<EliminationStep>(move steps);
-            |dyn|::release::<u64>(move assignment);
-            |dyn|::release::<Mask128>(move incoming);
-            |dyn|::release::<Mask128>(move elim_links);
-            |dyn|::release::<Mask128>(move links);
-            |dyn|::release::<BoundedChoice>(move choices);
-            |dyn|::release::<BoundedDomain>(move domains);
-            |dyn|::release::<Mask128>(move closure);
+    let outcome: BoundedDynAlloc = match |dynamic_buffer|::allocate_zeroed::<u64>(128u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> {
+            |dynamic_buffer|::release::<EliminationStep>(move steps);
+            |dynamic_buffer|::release::<u64>(move assignment);
+            |dynamic_buffer|::release::<Mask128>(move incoming);
+            |dynamic_buffer|::release::<Mask128>(move elim_links);
+            |dynamic_buffer|::release::<Mask128>(move links);
+            |dynamic_buffer|::release::<BoundedChoice>(move choices);
+            |dynamic_buffer|::release::<BoundedDomain>(move domains);
+            |dynamic_buffer|::release::<Mask128>(move closure);
             BoundedDynAlloc::Failed
         },
-        |dyn|::CreateOutcome::Ok { buffer as ok_survivors } ->
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as ok_survivors } ->
             alloc_boundeddynbufs_9(
                 move closure,
                 move domains,
@@ -304,32 +305,32 @@ machine alloc_boundeddynbufs_8(
 }
 
 machine alloc_boundeddynbufs_9(
-    closure: |dyn|::DynamicBuffer<Mask128>,
-    domains: |dyn|::DynamicBuffer<BoundedDomain>,
-    choices: |dyn|::DynamicBuffer<BoundedChoice>,
-    links: |dyn|::DynamicBuffer<Mask128>,
-    elim_links: |dyn|::DynamicBuffer<Mask128>,
-    incoming: |dyn|::DynamicBuffer<Mask128>,
-    assignment: |dyn|::DynamicBuffer<u64>,
-    steps: |dyn|::DynamicBuffer<EliminationStep>,
-    survivors: |dyn|::DynamicBuffer<u64>
+    closure: |dynamic_buffer|::DynamicBuffer<Mask128>,
+    domains: |dynamic_buffer|::DynamicBuffer<BoundedDomain>,
+    choices: |dynamic_buffer|::DynamicBuffer<BoundedChoice>,
+    links: |dynamic_buffer|::DynamicBuffer<Mask128>,
+    elim_links: |dynamic_buffer|::DynamicBuffer<Mask128>,
+    incoming: |dynamic_buffer|::DynamicBuffer<Mask128>,
+    assignment: |dynamic_buffer|::DynamicBuffer<u64>,
+    steps: |dynamic_buffer|::DynamicBuffer<EliminationStep>,
+    survivors: |dynamic_buffer|::DynamicBuffer<u64>
 ) -> BoundedDynAlloc
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: BoundedDynAlloc = match |dyn|::allocate_zeroed::<bool8>(128u64) {
-        |dyn|::CreateOutcome::Failed -> {
-            |dyn|::release::<u64>(move survivors);
-            |dyn|::release::<EliminationStep>(move steps);
-            |dyn|::release::<u64>(move assignment);
-            |dyn|::release::<Mask128>(move incoming);
-            |dyn|::release::<Mask128>(move elim_links);
-            |dyn|::release::<Mask128>(move links);
-            |dyn|::release::<BoundedChoice>(move choices);
-            |dyn|::release::<BoundedDomain>(move domains);
-            |dyn|::release::<Mask128>(move closure);
+    let outcome: BoundedDynAlloc = match |dynamic_buffer|::allocate_zeroed::<bool8>(128u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> {
+            |dynamic_buffer|::release::<u64>(move survivors);
+            |dynamic_buffer|::release::<EliminationStep>(move steps);
+            |dynamic_buffer|::release::<u64>(move assignment);
+            |dynamic_buffer|::release::<Mask128>(move incoming);
+            |dynamic_buffer|::release::<Mask128>(move elim_links);
+            |dynamic_buffer|::release::<Mask128>(move links);
+            |dynamic_buffer|::release::<BoundedChoice>(move choices);
+            |dynamic_buffer|::release::<BoundedDomain>(move domains);
+            |dynamic_buffer|::release::<Mask128>(move closure);
             BoundedDynAlloc::Failed
         },
-        |dyn|::CreateOutcome::Ok { buffer as ok_backup_has } ->
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as ok_backup_has } ->
             alloc_boundeddynbufs_10(
                 move closure,
                 move domains,
@@ -347,34 +348,34 @@ machine alloc_boundeddynbufs_9(
 }
 
 machine alloc_boundeddynbufs_10(
-    closure: |dyn|::DynamicBuffer<Mask128>,
-    domains: |dyn|::DynamicBuffer<BoundedDomain>,
-    choices: |dyn|::DynamicBuffer<BoundedChoice>,
-    links: |dyn|::DynamicBuffer<Mask128>,
-    elim_links: |dyn|::DynamicBuffer<Mask128>,
-    incoming: |dyn|::DynamicBuffer<Mask128>,
-    assignment: |dyn|::DynamicBuffer<u64>,
-    steps: |dyn|::DynamicBuffer<EliminationStep>,
-    survivors: |dyn|::DynamicBuffer<u64>,
-    backup_has: |dyn|::DynamicBuffer<bool8>
+    closure: |dynamic_buffer|::DynamicBuffer<Mask128>,
+    domains: |dynamic_buffer|::DynamicBuffer<BoundedDomain>,
+    choices: |dynamic_buffer|::DynamicBuffer<BoundedChoice>,
+    links: |dynamic_buffer|::DynamicBuffer<Mask128>,
+    elim_links: |dynamic_buffer|::DynamicBuffer<Mask128>,
+    incoming: |dynamic_buffer|::DynamicBuffer<Mask128>,
+    assignment: |dynamic_buffer|::DynamicBuffer<u64>,
+    steps: |dynamic_buffer|::DynamicBuffer<EliminationStep>,
+    survivors: |dynamic_buffer|::DynamicBuffer<u64>,
+    backup_has: |dynamic_buffer|::DynamicBuffer<bool8>
 ) -> BoundedDynAlloc
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: BoundedDynAlloc = match |dyn|::allocate_zeroed::<u32>(128u64) {
-        |dyn|::CreateOutcome::Failed -> {
-            |dyn|::release::<bool8>(move backup_has);
-            |dyn|::release::<u64>(move survivors);
-            |dyn|::release::<EliminationStep>(move steps);
-            |dyn|::release::<u64>(move assignment);
-            |dyn|::release::<Mask128>(move incoming);
-            |dyn|::release::<Mask128>(move elim_links);
-            |dyn|::release::<Mask128>(move links);
-            |dyn|::release::<BoundedChoice>(move choices);
-            |dyn|::release::<BoundedDomain>(move domains);
-            |dyn|::release::<Mask128>(move closure);
+    let outcome: BoundedDynAlloc = match |dynamic_buffer|::allocate_zeroed::<u32>(128u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> {
+            |dynamic_buffer|::release::<bool8>(move backup_has);
+            |dynamic_buffer|::release::<u64>(move survivors);
+            |dynamic_buffer|::release::<EliminationStep>(move steps);
+            |dynamic_buffer|::release::<u64>(move assignment);
+            |dynamic_buffer|::release::<Mask128>(move incoming);
+            |dynamic_buffer|::release::<Mask128>(move elim_links);
+            |dynamic_buffer|::release::<Mask128>(move links);
+            |dynamic_buffer|::release::<BoundedChoice>(move choices);
+            |dynamic_buffer|::release::<BoundedDomain>(move domains);
+            |dynamic_buffer|::release::<Mask128>(move closure);
             BoundedDynAlloc::Failed
         },
-        |dyn|::CreateOutcome::Ok { buffer as ok_backup_node } ->
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as ok_backup_node } ->
             BoundedDynAlloc::Ok {
                 bufs: BoundedDynBufs {
                     closure: move closure,
@@ -497,28 +498,28 @@ machine trailing_zeros_u64(
                 true -> 32u64,
                 false -> 0u64
             };
-            let w1: u64 = word >> b32;
-            let b16: u64 = match (w1 & 65535u64) == 0u64 {
+            let word_after_32_bit_check: u64 = word >> b32;
+            let b16: u64 = match (word_after_32_bit_check & 65535u64) == 0u64 {
                 true -> 16u64,
                 false -> 0u64
             };
-            let w2: u64 = w1 >> b16;
-            let b8: u64 = match (w2 & 255u64) == 0u64 {
+            let word_after_16_bit_check: u64 = word_after_32_bit_check >> b16;
+            let b8: u64 = match (word_after_16_bit_check & 255u64) == 0u64 {
                 true -> 8u64,
                 false -> 0u64
             };
-            let w3: u64 = w2 >> b8;
-            let b4: u64 = match (w3 & 15u64) == 0u64 {
+            let word_after_8_bit_check: u64 = word_after_16_bit_check >> b8;
+            let b4: u64 = match (word_after_8_bit_check & 15u64) == 0u64 {
                 true -> 4u64,
                 false -> 0u64
             };
-            let w4: u64 = w3 >> b4;
-            let b2: u64 = match (w4 & 3u64) == 0u64 {
+            let word_after_4_bit_check: u64 = word_after_8_bit_check >> b4;
+            let b2: u64 = match (word_after_4_bit_check & 3u64) == 0u64 {
                 true -> 2u64,
                 false -> 0u64
             };
-            let w5: u64 = w4 >> b2;
-            let b1: u64 = match (w5 & 1u64) == 0u64 {
+            let word_after_2_bit_check: u64 = word_after_4_bit_check >> b2;
+            let b1: u64 = match (word_after_2_bit_check & 1u64) == 0u64 {
                 true -> 1u64,
                 false -> 0u64
             };
@@ -663,22 +664,22 @@ machine clear_selection(
 }
 
 machine copy_selection(
-    src_has: @[bool8],
-    src_node: @[u32],
-    dst_has: @mutable [bool8],
-    dst_node: @mutable [u32],
+    source_has: @[bool8],
+    source_node: @[u32],
+    destination_has: @mutable [bool8],
+    destination_node: @mutable [u32],
     count: u64,
     slot_index: u64
 )
-    requires count <= src_has.length && count <= src_node.length && count <= dst_has.length && count <= dst_node.length
+    requires count <= source_has.length && count <= source_node.length && count <= destination_has.length && count <= destination_node.length
     requires slot_index <= count
     terminates by count - slot_index
 {
     match slot_index < count {
         true -> {
-            dst_has[slot_index] = src_has[slot_index];
-            dst_node[slot_index] = src_node[slot_index];
-            copy_selection(src_has, src_node, dst_has, dst_node, count, slot_index + 1u64)
+            destination_has[slot_index] = source_has[slot_index];
+            destination_node[slot_index] = source_node[slot_index];
+            copy_selection(source_has, source_node, destination_has, destination_node, count, slot_index + 1u64)
         },
         false -> {}
     };
@@ -727,10 +728,10 @@ machine step_row_index(
 ) -> u64
     requires step.boundary_left < assignment.length && step.boundary_right < assignment.length
 {
-    let left_val: u64 = assignment[step.boundary_left];
-    let right_val: u64 = assignment[step.boundary_right];
-    let outcome: u64 = match left_val <= 4096u64 && step.stride <= 4096u64 {
-        true -> sat_add_u64(step.offset, sat_add_u64(left_val * step.stride, right_val)),
+    let left_value: u64 = assignment[step.boundary_left];
+    let right_value: u64 = assignment[step.boundary_right];
+    let outcome: u64 = match left_value <= 4096u64 && step.stride <= 4096u64 {
+        true -> sat_add_u64(step.offset, sat_add_u64(left_value * step.stride, right_value)),
         false -> BOUNDED_IMPOSSIBLE
     };
     outcome
@@ -879,22 +880,22 @@ machine sum_incoming_costs(
 {
     let outcome: u64 = match steps_remaining > 0u64 && !mask128_is_empty(bucket) {
         true -> {
-            let prev_step_index: u64 = mask128_first_bit(bucket);
-            match prev_step_index < step_count {
+            let previous_step_index: u64 = mask128_first_bit(bucket);
+            match previous_step_index < step_count {
                 true -> {
-                    let prev_step: EliminationStep = steps[prev_step_index];
-                    let next_acc: u64 = match prev_step.boundary_left < 129u64 && prev_step.boundary_right < 129u64 {
+                    let previous_step: EliminationStep = steps[previous_step_index];
+                    let next_acc: u64 = match previous_step.boundary_left < 129u64 && previous_step.boundary_right < 129u64 {
                         true -> {
-                            let row_idx: u64 = step_row_index(prev_step, assignment);
-                            match row_idx < entries_cost.length {
-                                true -> sat_add_u64(accumulated, entries_cost[row_idx]),
+                            let row_index: u64 = step_row_index(previous_step, assignment);
+                            match row_index < entries_cost.length {
+                                true -> sat_add_u64(accumulated, entries_cost[row_index]),
                                 false -> BOUNDED_IMPOSSIBLE
                             }
                         },
                         false -> BOUNDED_IMPOSSIBLE
                     };
                     sum_incoming_costs(
-                        mask128_clear_bit(bucket, prev_step_index),
+                        mask128_clear_bit(bucket, previous_step_index),
                         steps,
                         step_count,
                         entries_cost,
@@ -927,26 +928,26 @@ machine eval_class_positions(
     step_count: u64,
     entries_cost: @[u64],
     assignment: @mutable [u64],
-    pos_index: u64,
+    position_index: u64,
     best: BestChoiceEntry
 ) -> BestChoiceEntry
     requires class_index < 128u64 && step_count <= steps.length && assignment.length == 129u64
-    requires pos_index <= dom.count
-    terminates by dom.count - pos_index
+    requires position_index <= dom.count
+    terminates by dom.count - position_index
 {
-    let outcome: BestChoiceEntry = match pos_index < dom.count {
+    let outcome: BestChoiceEntry = match position_index < dom.count {
         true -> {
-            let next_best: BestChoiceEntry = match dom.start <= choices.length && pos_index < choices.length - dom.start {
+            let next_best: BestChoiceEntry = match dom.start <= choices.length && position_index < choices.length - dom.start {
                 true -> {
-                    let choice: BoundedChoice = choices[dom.start + pos_index];
+                    let choice: BoundedChoice = choices[dom.start + position_index];
                     let forbidden_choice: bool8 = (needed && !choice.has_node) || !mask128_is_empty(mask128_and(choice.needs, absent));
                     match forbidden_choice {
                         true -> best,
                         false -> {
-                            assignment[class_index] = pos_index;
+                            assignment[class_index] = position_index;
                             let total_cost: u64 = sum_incoming_costs(bucket, steps, step_count, entries_cost, assignment, 128u64, choice.bytes as u64);
                             match total_cost < best.cost {
-                                true -> BestChoiceEntry { cost: total_cost, position: pos_index },
+                                true -> BestChoiceEntry { cost: total_cost, position: position_index },
                                 false -> best
                             }
                         }
@@ -954,7 +955,20 @@ machine eval_class_positions(
                 },
                 false -> best
             };
-            eval_class_positions(class_index, dom, choices, needed, absent, bucket, steps, step_count, entries_cost, assignment, pos_index + 1u64, next_best)
+            eval_class_positions(
+                class_index,
+                dom,
+                choices,
+                needed,
+                absent,
+                bucket,
+                steps,
+                step_count,
+                entries_cost,
+                assignment,
+                position_index + 1u64,
+                next_best
+            )
         },
         false -> best
     };
@@ -977,7 +991,7 @@ machine fill_elim_rows(
     steps: @[EliminationStep],
     step_count: u64,
     entries_cost: @mutable [u64],
-    entries_pos: @mutable [u64],
+    entries_position: @mutable [u64],
     entry_offset: u64,
     assignment: @mutable [u64],
     plan_bytes: @mutable u64,
@@ -985,8 +999,8 @@ machine fill_elim_rows(
 ) -> u8
     requires class_index < 128u64 && boundary_left < 129u64 && boundary_right < 129u64 && stride >= 1u64
     requires domains.length == 129u64 && assignment.length == 129u64 && step_count <= steps.length
-    requires entry_offset <= entries_cost.length && entry_offset <= entries_pos.length
-    requires rows <= entries_cost.length - entry_offset && rows <= entries_pos.length - entry_offset
+    requires entry_offset <= entries_cost.length && entry_offset <= entries_position.length
+    requires rows <= entries_cost.length - entry_offset && rows <= entries_position.length - entry_offset
     requires row_index <= rows
     terminates by rows - row_index
 {
@@ -1028,7 +1042,7 @@ machine fill_elim_rows(
                         false -> {}
                     };
                     entries_cost[entry_offset + row_index] = best.cost;
-                    entries_pos[entry_offset + row_index] = best.position;
+                    entries_position[entry_offset + row_index] = best.position;
                     fill_elim_rows(
                         class_index,
                         width,
@@ -1045,7 +1059,7 @@ machine fill_elim_rows(
                         steps,
                         step_count,
                         entries_cost,
-                        entries_pos,
+                        entries_position,
                         entry_offset,
                         assignment,
                         plan_bytes,
@@ -1064,7 +1078,7 @@ machine backtrace_steps(
     remaining: u64,
     domains: @[BoundedDomain],
     choices: @[BoundedChoice],
-    entries_pos: @[u64],
+    entries_position: @[u64],
     assignment: @mutable [u64],
     selected_has: @mutable [bool8],
     selected_node: @mutable [u32]
@@ -1079,10 +1093,10 @@ machine backtrace_steps(
             let step: EliminationStep = steps[step_index];
             match step.class_index < 128u64 && step.boundary_left < 129u64 && step.boundary_right < 129u64 {
                 true -> {
-                    let row_idx: u64 = step_row_index(step, assignment);
-                    match row_idx < entries_pos.length {
+                    let row_index: u64 = step_row_index(step, assignment);
+                    match row_index < entries_position.length {
                         true -> {
-                            let position: u64 = entries_pos[row_idx];
+                            let position: u64 = entries_position[row_index];
                             assignment[step.class_index] = position;
                             let dom: BoundedDomain = domains[step.class_index];
                             match dom.start <= 1152u64 && position <= 1152u64 && dom.start + position < choices.length {
@@ -1099,7 +1113,7 @@ machine backtrace_steps(
                 },
                 false -> {}
             };
-            backtrace_steps(steps, step_index, domains, choices, entries_pos, assignment, selected_has, selected_node)
+            backtrace_steps(steps, step_index, domains, choices, entries_position, assignment, selected_has, selected_node)
         },
         false -> {}
     };
@@ -1204,7 +1218,7 @@ machine eliminate_graph(
         ws_backup_has: @mutable [bool8],
         ws_backup_node: @mutable [u32],
         entries_cost: @mutable [u64],
-        entries_pos: @mutable [u64],
+        entries_position: @mutable [u64],
         budget: @mutable BoundedBudget,
         plan_width: @mutable u8,
         plan_bytes: @mutable u64,
@@ -1259,9 +1273,9 @@ machine eliminate_graph(
                                     true -> ws_domains[boundary_right].count,
                                     false -> 1u64
                                 };
-                                let cur_step: u64 = $step_count;
-                                let cur_offset: u64 = $entry_count;
-                                match cur_step >= 128u64 {
+                                let current_step: u64 = $step_count;
+                                let current_offset: u64 = $entry_count;
+                                match current_step >= 128u64 {
                                     true -> BOUNDED_ERR_CAPACITY,
                                     false -> {
                                         let bucket: Mask128 = ws_incoming[class_index];
@@ -1269,7 +1283,7 @@ machine eliminate_graph(
                                             neighbors,
                                             eliminated_bit,
                                             bucket,
-                                            mask128_bit(cur_step),
+                                            mask128_bit(current_step),
                                             @mutable ws_elim_links[..],
                                             @mutable ws_incoming[..],
                                             128u64
@@ -1282,9 +1296,9 @@ machine eliminate_graph(
                                                 match charge_status != BOUNDED_OK {
                                                     true -> charge_status,
                                                     false ->
-                                                        match cur_offset > 32768u64 || rows > 32768u64 - cur_offset || cur_offset > entries_cost.length
-                                                                || cur_offset > entries_pos.length || rows > entries_cost.length - cur_offset
-                                                                || rows > entries_pos.length - cur_offset {
+                                                        match current_offset > 32768u64 || rows > 32768u64 - current_offset || current_offset > entries_cost.length
+                                                                || current_offset > entries_position.length || rows > entries_cost.length - current_offset
+                                                                || rows > entries_position.length - current_offset {
                                                             true -> BOUNDED_ERR_ROW_LIMIT,
                                                             false -> {
                                                                 let fill_status: u8 = fill_elim_rows(
@@ -1301,10 +1315,10 @@ machine eliminate_graph(
                                                                     @ws_domains[..],
                                                                     @ws_choices[..],
                                                                     @ws_steps[..],
-                                                                    cur_step,
+                                                                    current_step,
                                                                     entries_cost,
-                                                                    entries_pos,
-                                                                    cur_offset,
+                                                                    entries_position,
+                                                                    current_offset,
                                                                     @mutable ws_assignment[..],
                                                                     plan_bytes,
                                                                     0u64
@@ -1312,15 +1326,15 @@ machine eliminate_graph(
                                                                 match fill_status != BOUNDED_OK {
                                                                     true -> fill_status,
                                                                     false -> {
-                                                                        ws_steps[cur_step] = EliminationStep {
+                                                                        ws_steps[current_step] = EliminationStep {
                                                                             class_index: class_index,
                                                                             boundary_left: boundary_left,
                                                                             boundary_right: boundary_right,
                                                                             stride: stride,
-                                                                            offset: cur_offset
+                                                                            offset: current_offset
                                                                         };
-                                                                        $step_count = cur_step + 1u64;
-                                                                        $entry_count = cur_offset + rows;
+                                                                        $step_count = current_step + 1u64;
+                                                                        $entry_count = current_offset + rows;
                                                                         elim_loop(
                                                                             next_active,
                                                                             forbidden,
@@ -1338,7 +1352,7 @@ machine eliminate_graph(
                                                                             ws_backup_has,
                                                                             ws_backup_node,
                                                                             entries_cost,
-                                                                            entries_pos,
+                                                                            entries_position,
                                                                             budget,
                                                                             plan_width,
                                                                             plan_bytes,
@@ -1370,9 +1384,9 @@ machine eliminate_graph(
 
 machine choice_ranks_before(
     left: BoundedChoice,
-    left_pos: u64,
+    left_position: u64,
     right: BoundedChoice,
-    right_pos: u64,
+    right_position: u64,
     preferred_node: u32
 ) -> bool8 {
     let outcome: bool8 = match left.bytes != right.bytes {
@@ -1387,7 +1401,7 @@ machine choice_ranks_before(
                     let right_not_pref: bool8 = !right.has_node || right.node_id != preferred_node;
                     match left_not_pref != right_not_pref {
                         true -> !left_not_pref && right_not_pref,
-                        false -> left_pos < right_pos
+                        false -> left_position < right_position
                     }
                 }
             }
@@ -1400,22 +1414,22 @@ machine choice_is_dominated(
     choices: @[BoundedChoice],
     dom_start: u64,
     dom_count: u64,
-    option_pos: u64,
+    option_position: u64,
     preferred_node: u32,
-    other_pos: u64
+    other_position: u64
 ) -> bool8
     requires dom_start <= choices.length && dom_count <= choices.length - dom_start
-    requires option_pos < dom_count && other_pos <= dom_count
-    terminates by dom_count - other_pos
+    requires option_position < dom_count && other_position <= dom_count
+    terminates by dom_count - other_position
 {
-    let outcome: bool8 = match other_pos < dom_count {
+    let outcome: bool8 = match other_position < dom_count {
         true -> {
-            let option: BoundedChoice = choices[dom_start + option_pos];
-            let other: BoundedChoice = choices[dom_start + other_pos];
+            let option: BoundedChoice = choices[dom_start + option_position];
+            let other: BoundedChoice = choices[dom_start + other_position];
             let is_subset: bool8 = mask128_is_empty(mask128_and_not(other.needs, option.needs));
-            match is_subset && choice_ranks_before(other, other_pos, option, option_pos, preferred_node) {
+            match is_subset && choice_ranks_before(other, other_position, option, option_position, preferred_node) {
                 true -> true,
-                false -> choice_is_dominated(choices, dom_start, dom_count, option_pos, preferred_node, other_pos + 1u64)
+                false -> choice_is_dominated(choices, dom_start, dom_count, option_position, preferred_node, other_position + 1u64)
             }
         },
         false -> false
@@ -1430,16 +1444,16 @@ public machine bounded_extract(
     class_count: u64,
     roots: @[u32],
     order: @[u32],
-    classes: @[|dp|::EClassSpan],
-    nodes: @[|dp|::ENodeRecord],
-    tree_costs: @[|dp|::ClassCost],
+    classes: @[|dp_solver|::EClassSpan],
+    nodes: @[|dp_solver|::ENodeRecord],
+    tree_costs: @[|dp_solver|::ClassCost],
     reachable: @[bool8],
     can_emit: @[bool8],
     prices: @[u32],
     ws_selected_has: @mutable [bool8],
     ws_selected_node: @mutable [u32]
 ) -> BoundedOutcome
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     requires class_count <= classes.length
     requires class_count <= tree_costs.length
     requires class_count <= reachable.length
@@ -1447,21 +1461,21 @@ public machine bounded_extract(
     requires nodes.length <= prices.length
     requires ws_selected_has.length == 128u64 && ws_selected_node.length == 128u64
 {
-    let table_cap: u64 = match |selections|::opt_selections_contains(selected, |catalog|::OPT_SELECTED_EXTENDED_SEARCH_BUDGET) {
+    let table_capacity: u64 = match |selections|::opt_selections_contains(selected, |catalog|::OPT_SELECTED_EXTENDED_SEARCH_BUDGET) {
         true -> 32768u64,
         false -> BOUNDED_MAX_ROWS
     };
-    let selected_outcome: BoundedOutcome = match |dyn|::allocate_zeroed::<u64>(table_cap) {
-        |dyn|::CreateOutcome::Failed -> BoundedOutcome { status: BOUNDED_ERR_CAPACITY, width: 0u8, bytes: 0u64 },
-        |dyn|::CreateOutcome::Ok { buffer as c_ok } ->
-            match |dyn|::allocate_zeroed::<u64>(table_cap) {
-                |dyn|::CreateOutcome::Failed -> {
-                    |dyn|::release::<u64>(move c_ok);
+    let selected_outcome: BoundedOutcome = match |dynamic_buffer|::allocate_zeroed::<u64>(table_capacity) {
+        |dynamic_buffer|::CreateOutcome::Failed -> BoundedOutcome { status: BOUNDED_ERR_CAPACITY, width: 0u8, bytes: 0u64 },
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as c_ok } ->
+            match |dynamic_buffer|::allocate_zeroed::<u64>(table_capacity) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<u64>(move c_ok);
                     BoundedOutcome { status: BOUNDED_ERR_CAPACITY, width: 0u8, bytes: 0u64 }
                 },
-                |dyn|::CreateOutcome::Ok { buffer as p_ok } -> {
-                    mutable c_buf: |dyn|::DynamicBuffer<u64> = move c_ok;
-                    mutable p_buf: |dyn|::DynamicBuffer<u64> = move p_ok;
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as p_ok } -> {
+                    mutable c_buf: |dynamic_buffer|::DynamicBuffer<u64> = move c_ok;
+                    mutable p_buf: |dynamic_buffer|::DynamicBuffer<u64> = move p_ok;
                     let outcome: BoundedOutcome = bounded_extract_alloc_ws(
                         selected,
                         class_count,
@@ -1473,13 +1487,13 @@ public machine bounded_extract(
                         reachable,
                         can_emit,
                         prices,
-                        |dyn|::as_mut_slice::<u64>(@mutable c_buf),
-                        |dyn|::as_mut_slice::<u64>(@mutable p_buf),
+                        |dynamic_buffer|::as_mut_slice::<u64>(@mutable c_buf),
+                        |dynamic_buffer|::as_mut_slice::<u64>(@mutable p_buf),
                         ws_selected_has,
                         ws_selected_node
                     );
-                    |dyn|::release::<u64>(move p_buf);
-                    |dyn|::release::<u64>(move c_buf);
+                    |dynamic_buffer|::release::<u64>(move p_buf);
+                    |dynamic_buffer|::release::<u64>(move c_buf);
                     outcome
                 }
             }
@@ -1492,18 +1506,18 @@ machine bounded_extract_alloc_ws(
     class_count: u64,
     roots: @[u32],
     order: @[u32],
-    classes: @[|dp|::EClassSpan],
-    nodes: @[|dp|::ENodeRecord],
-    tree_costs: @[|dp|::ClassCost],
+    classes: @[|dp_solver|::EClassSpan],
+    nodes: @[|dp_solver|::ENodeRecord],
+    tree_costs: @[|dp_solver|::ClassCost],
     reachable: @[bool8],
     can_emit: @[bool8],
     prices: @[u32],
     entries_cost: @mutable [u64],
-    entries_pos: @mutable [u64],
+    entries_position: @mutable [u64],
     ws_selected_has: @mutable [bool8],
     ws_selected_node: @mutable [u32]
 ) -> BoundedOutcome
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     requires class_count <= classes.length
     requires class_count <= tree_costs.length
     requires class_count <= reachable.length
@@ -1515,17 +1529,17 @@ machine bounded_extract_alloc_ws(
         BoundedDynAlloc::Failed -> BoundedOutcome { status: BOUNDED_ERR_CAPACITY, width: 0u8, bytes: 0u64 },
         BoundedDynAlloc::Ok { bufs as b_raw } -> {
             mutable b_bufs: BoundedDynBufs = move b_raw;
-            let s_closure: @mutable [Mask128] = |dyn|::as_mut_slice::<Mask128>(@mutable b_bufs.closure);
-            let s_domains: @mutable [BoundedDomain] = |dyn|::as_mut_slice::<BoundedDomain>(@mutable b_bufs.domains);
-            let s_choices: @mutable [BoundedChoice] = |dyn|::as_mut_slice::<BoundedChoice>(@mutable b_bufs.choices);
-            let s_links: @mutable [Mask128] = |dyn|::as_mut_slice::<Mask128>(@mutable b_bufs.links);
-            let s_elim_links: @mutable [Mask128] = |dyn|::as_mut_slice::<Mask128>(@mutable b_bufs.elim_links);
-            let s_incoming: @mutable [Mask128] = |dyn|::as_mut_slice::<Mask128>(@mutable b_bufs.incoming);
-            let s_assignment: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable b_bufs.assignment);
-            let s_steps: @mutable [EliminationStep] = |dyn|::as_mut_slice::<EliminationStep>(@mutable b_bufs.steps);
-            let s_survivors: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable b_bufs.survivors);
-            let s_backup_has: @mutable [bool8] = |dyn|::as_mut_slice::<bool8>(@mutable b_bufs.backup_has);
-            let s_backup_node: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable b_bufs.backup_node);
+            let s_closure: @mutable [Mask128] = |dynamic_buffer|::as_mut_slice::<Mask128>(@mutable b_bufs.closure);
+            let s_domains: @mutable [BoundedDomain] = |dynamic_buffer|::as_mut_slice::<BoundedDomain>(@mutable b_bufs.domains);
+            let s_choices: @mutable [BoundedChoice] = |dynamic_buffer|::as_mut_slice::<BoundedChoice>(@mutable b_bufs.choices);
+            let s_links: @mutable [Mask128] = |dynamic_buffer|::as_mut_slice::<Mask128>(@mutable b_bufs.links);
+            let s_elim_links: @mutable [Mask128] = |dynamic_buffer|::as_mut_slice::<Mask128>(@mutable b_bufs.elim_links);
+            let s_incoming: @mutable [Mask128] = |dynamic_buffer|::as_mut_slice::<Mask128>(@mutable b_bufs.incoming);
+            let s_assignment: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(@mutable b_bufs.assignment);
+            let s_steps: @mutable [EliminationStep] = |dynamic_buffer|::as_mut_slice::<EliminationStep>(@mutable b_bufs.steps);
+            let s_survivors: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(@mutable b_bufs.survivors);
+            let s_backup_has: @mutable [bool8] = |dynamic_buffer|::as_mut_slice::<bool8>(@mutable b_bufs.backup_has);
+            let s_backup_node: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable b_bufs.backup_node);
             let outcome: BoundedOutcome = match s_closure.length != 128u64 || s_domains.length != 129u64 || s_choices.length != 1152u64 || s_links.length != 128u64
                     || s_elim_links.length != 128u64 || s_incoming.length != 128u64 || s_assignment.length != 129u64 || s_steps.length != 128u64
                     || s_survivors.length != 128u64 || s_backup_has.length != 128u64 || s_backup_node.length != 128u64 {
@@ -1543,7 +1557,7 @@ machine bounded_extract_alloc_ws(
                         can_emit,
                         prices,
                         entries_cost,
-                        entries_pos,
+                        entries_position,
                         s_closure,
                         s_domains,
                         s_choices,
@@ -1571,14 +1585,14 @@ machine bounded_extract_with_entries(
     class_count: u64,
     roots: @[u32],
     order: @[u32],
-    classes: @[|dp|::EClassSpan],
-    nodes: @[|dp|::ENodeRecord],
-    tree_costs: @[|dp|::ClassCost],
+    classes: @[|dp_solver|::EClassSpan],
+    nodes: @[|dp_solver|::ENodeRecord],
+    tree_costs: @[|dp_solver|::ClassCost],
     reachable: @[bool8],
     can_emit: @[bool8],
     prices: @[u32],
     entries_cost: @mutable [u64],
-    entries_pos: @mutable [u64],
+    entries_position: @mutable [u64],
     ws_closure: @mutable [Mask128],
     ws_domains: @mutable [BoundedDomain],
     ws_choices: @mutable [BoundedChoice],
@@ -1616,7 +1630,7 @@ machine bounded_extract_with_entries(
                 false -> BoundedBudget { rows: BOUNDED_MAX_ROWS, work: BOUNDED_MAX_WORK }
             };
             mutable tiles_left: u64 = BOUNDED_MAX_TILES;
-            mutable choices_len: u64 = 0u64;
+            mutable choices_length: u64 = 0u64;
             mutable required: Mask128 = mask128_zero();
             let build_status: u8 = build_domains_loop(
                 class_count,
@@ -1641,7 +1655,7 @@ machine bounded_extract_with_entries(
                 ws_backup_has,
                 ws_backup_node,
                 @mutable tiles_left,
-                @mutable choices_len,
+                @mutable choices_length,
                 @mutable required,
                 0u64
             );
@@ -1724,7 +1738,7 @@ machine bounded_extract_with_entries(
                                         ws_backup_has,
                                         ws_backup_node,
                                         entries_cost,
-                                        entries_pos,
+                                        entries_position,
                                         @mutable budget,
                                         @mutable direct_width,
                                         @mutable direct_bytes
@@ -1755,18 +1769,18 @@ machine bounded_extract_with_entries(
                                                     match !pivot.found {
                                                         true -> BoundedOutcome { status: BOUNDED_ERR_WIDTH, width: 0u8, bytes: 0u64 },
                                                         false -> {
-                                                            let pivot_idx: u64 = pivot.class_index;
-                                                            let pivot_bit: Mask128 = mask128_bit(pivot_idx);
+                                                            let pivot_index: u64 = pivot.class_index;
+                                                            let pivot_bit: Mask128 = mask128_bit(pivot_index);
                                                             let reduced_active: Mask128 = mask128_and_not(active, pivot_bit);
-                                                            remove_pivot_from_links(ws_links[pivot_idx], pivot_bit, @mutable ws_links[..], 128u64);
-                                                            let pivot_dom: BoundedDomain = ws_domains[pivot_idx];
+                                                            remove_pivot_from_links(ws_links[pivot_index], pivot_bit, @mutable ws_links[..], 128u64);
+                                                            let pivot_dom: BoundedDomain = ws_domains[pivot_index];
                                                             match pivot_dom.start >= 1152u64 {
                                                                 true -> BoundedOutcome { status: BOUNDED_ERR_CAPACITY, width: 0u8, bytes: 0u64 },
                                                                 false -> {
                                                                     let pivot_choice: BoundedChoice = ws_choices[pivot_dom.start];
                                                                     // Branch 1: pivot present.
-                                                                    ws_selected_has[pivot_idx] = pivot_choice.has_node;
-                                                                    ws_selected_node[pivot_idx] = pivot_choice.node_id;
+                                                                    ws_selected_has[pivot_index] = pivot_choice.has_node;
+                                                                    ws_selected_node[pivot_index] = pivot_choice.node_id;
                                                                     mutable present_width: u8 = 3u8;
                                                                     mutable present_bytes: u64 = sat_add_u64(base_bytes, pivot_choice.bytes as u64);
                                                                     let present_status: u8 = eliminate_graph(
@@ -1786,7 +1800,7 @@ machine bounded_extract_with_entries(
                                                                         ws_backup_has,
                                                                         ws_backup_node,
                                                                         entries_cost,
-                                                                        entries_pos,
+                                                                        entries_position,
                                                                         @mutable budget,
                                                                         @mutable present_width,
                                                                         @mutable present_bytes
@@ -1804,8 +1818,8 @@ machine bounded_extract_with_entries(
                                                                                 0u64
                                                                             );
                                                                             // Reset to isolated-only selection (without pivot).
-                                                                            ws_selected_has[pivot_idx] = false;
-                                                                            ws_selected_node[pivot_idx] = 0u32;
+                                                                            ws_selected_has[pivot_index] = false;
+                                                                            ws_selected_node[pivot_index] = 0u32;
                                                                             mutable absent_width: u8 = 3u8;
                                                                             mutable absent_bytes: u64 = base_bytes;
                                                                             let absent_status: u8 = eliminate_graph(
@@ -1825,7 +1839,7 @@ machine bounded_extract_with_entries(
                                                                                 ws_backup_has,
                                                                                 ws_backup_node,
                                                                                 entries_cost,
-                                                                                entries_pos,
+                                                                                entries_position,
                                                                                 @mutable budget,
                                                                                 @mutable absent_width,
                                                                                 @mutable absent_bytes
@@ -1880,9 +1894,9 @@ machine bounded_extract_with_entries(
     machine build_domains_loop(
         class_count: u64,
         order: @[u32],
-        classes: @[|dp|::EClassSpan],
-        nodes: @[|dp|::ENodeRecord],
-        tree_costs: @[|dp|::ClassCost],
+        classes: @[|dp_solver|::EClassSpan],
+        nodes: @[|dp_solver|::ENodeRecord],
+        tree_costs: @[|dp_solver|::ClassCost],
         reachable: @[bool8],
         can_emit: @[bool8],
         prices: @[u32],
@@ -1900,7 +1914,7 @@ machine bounded_extract_with_entries(
         ws_backup_has: @mutable [bool8],
         ws_backup_node: @mutable [u32],
         tiles_left: @mutable u64,
-        choices_len: @mutable u64,
+        choices_length: @mutable u64,
         required: @mutable Mask128,
         order_index: u64
     ) -> u8
@@ -1943,7 +1957,7 @@ machine bounded_extract_with_entries(
                             ws_backup_has,
                             ws_backup_node,
                             tiles_left,
-                            choices_len,
+                            choices_length,
                             required,
                             order_index + 1u64
                         ),
@@ -1973,25 +1987,25 @@ machine bounded_extract_with_entries(
                                     ws_backup_has,
                                     ws_backup_node,
                                     tiles_left,
-                                    choices_len,
+                                    choices_length,
                                     required,
                                     order_index + 1u64
                                 ),
                             false -> {
-                                let span: |dp|::EClassSpan = classes[class_index];
+                                let span: |dp_solver|::EClassSpan = classes[class_index];
                                 let span_start: u64 = span.nodes_start as u64;
-                                let span_len: u64 = span.nodes_len as u64;
-                                match span_len > $tiles_left {
+                                let span_length: u64 = span.nodes_len as u64;
+                                match span_length > $tiles_left {
                                     true -> BOUNDED_ERR_TILE_LIMIT,
                                     false -> {
-                                        $tiles_left = $tiles_left - span_len;
-                                        let start: u64 = $choices_len;
+                                        $tiles_left = $tiles_left - span_length;
+                                        let start: u64 = $choices_length;
                                         mutable common: Mask128 = mask128_all();
                                         let node_status: u8 = scan_class_nodes(
                                             class_index,
                                             class_count,
                                             span_start,
-                                            span_len,
+                                            span_length,
                                             nodes,
                                             tree_costs,
                                             can_emit,
@@ -2009,7 +2023,7 @@ machine bounded_extract_with_entries(
                                             ws_selected_node,
                                             ws_backup_has,
                                             ws_backup_node,
-                                            choices_len,
+                                            choices_length,
                                             required,
                                             @mutable common,
                                             0u64
@@ -2017,22 +2031,22 @@ machine bounded_extract_with_entries(
                                         match node_status != BOUNDED_OK {
                                             true -> node_status,
                                             false -> {
-                                                let end_len: u64 = $choices_len;
-                                                match end_len <= start {
+                                                let end_length: u64 = $choices_length;
+                                                match end_length <= start {
                                                     true -> BOUNDED_ERR_NO_COVER,
                                                     false ->
-                                                        match end_len >= 1152u64 {
+                                                        match end_length >= 1152u64 {
                                                             true -> BOUNDED_ERR_CAPACITY,
                                                             false -> {
                                                                 ws_closure[class_index] = mask128_or(common, mask128_bit(class_index));
-                                                                ws_domains[class_index] = BoundedDomain { start: start, count: end_len - start };
-                                                                ws_choices[end_len] = BoundedChoice {
+                                                                ws_domains[class_index] = BoundedDomain { start: start, count: end_length - start };
+                                                                ws_choices[end_length] = BoundedChoice {
                                                                     has_node: false,
                                                                     node_id: 0u32,
                                                                     bytes: 0u32,
                                                                     needs: mask128_zero()
                                                                 };
-                                                                $choices_len = end_len + 1u64;
+                                                                $choices_length = end_length + 1u64;
                                                                 build_domains_loop(
                                                                     class_count,
                                                                     order,
@@ -2056,7 +2070,7 @@ machine bounded_extract_with_entries(
                                                                     ws_backup_has,
                                                                     ws_backup_node,
                                                                     tiles_left,
-                                                                    choices_len,
+                                                                    choices_length,
                                                                     required,
                                                                     order_index + 1u64
                                                                 )
@@ -2080,9 +2094,9 @@ machine bounded_extract_with_entries(
         class_index: u64,
         class_count: u64,
         span_start: u64,
-        span_len: u64,
-        nodes: @[|dp|::ENodeRecord],
-        tree_costs: @[|dp|::ClassCost],
+        span_length: u64,
+        nodes: @[|dp_solver|::ENodeRecord],
+        tree_costs: @[|dp_solver|::ClassCost],
         can_emit: @[bool8],
         prices: @[u32],
         ws_closure: @mutable [Mask128],
@@ -2098,7 +2112,7 @@ machine bounded_extract_with_entries(
         ws_selected_node: @mutable [u32],
         ws_backup_has: @mutable [bool8],
         ws_backup_node: @mutable [u32],
-        choices_len: @mutable u64,
+        choices_length: @mutable u64,
         required: @mutable Mask128,
         common: @mutable Mask128,
         offset: u64
@@ -2110,10 +2124,10 @@ machine bounded_extract_with_entries(
         requires ws_assignment.length == 129u64 && ws_steps.length == 128u64 && ws_survivors.length == 128u64
         requires ws_selected_has.length == 128u64 && ws_selected_node.length == 128u64
         requires ws_backup_has.length == 128u64 && ws_backup_node.length == 128u64
-        requires offset <= span_len
-        terminates by span_len - offset
+        requires offset <= span_length
+        terminates by span_length - offset
     {
-        let outcome: u8 = match offset < span_len {
+        let outcome: u8 = match offset < span_length {
             true -> {
                 match span_start <= nodes.length && offset < nodes.length - span_start {
                     false -> BOUNDED_ERR_NO_COVER,
@@ -2125,7 +2139,7 @@ machine bounded_extract_with_entries(
                                     class_index,
                                     class_count,
                                     span_start,
-                                    span_len,
+                                    span_length,
                                     nodes,
                                     tree_costs,
                                     can_emit,
@@ -2143,13 +2157,13 @@ machine bounded_extract_with_entries(
                                     ws_selected_node,
                                     ws_backup_has,
                                     ws_backup_node,
-                                    choices_len,
+                                    choices_length,
                                     required,
                                     common,
                                     offset + 1u64
                                 ),
                             false -> {
-                                let node: |dp|::ENodeRecord = nodes[node_index];
+                                let node: |dp_solver|::ENodeRecord = nodes[node_index];
                                 let child_status: u8 = check_node_children(node, class_count, tree_costs, @ws_closure[..], @mutable ws_survivors[0u64]);
                                 match child_status == BOUNDED_ERR_ORDER {
                                     true -> BOUNDED_ERR_ORDER,
@@ -2166,22 +2180,22 @@ machine bounded_extract_with_entries(
                                                     false -> {}
                                                 };
                                                 $common = mask128_and($common, implied);
-                                                let write_pos: u64 = $choices_len;
-                                                match write_pos >= 1152u64 || node_index > 4294967295u64 {
+                                                let write_position: u64 = $choices_length;
+                                                match write_position >= 1152u64 || node_index > 4294967295u64 {
                                                     true -> BOUNDED_ERR_CAPACITY,
                                                     false -> {
-                                                        ws_choices[write_pos] = BoundedChoice {
+                                                        ws_choices[write_position] = BoundedChoice {
                                                             has_node: true,
                                                             node_id: node_index as u32,
                                                             bytes: byte_price,
                                                             needs: needs
                                                         };
-                                                        $choices_len = write_pos + 1u64;
+                                                        $choices_length = write_position + 1u64;
                                                         scan_class_nodes(
                                                             class_index,
                                                             class_count,
                                                             span_start,
-                                                            span_len,
+                                                            span_length,
                                                             nodes,
                                                             tree_costs,
                                                             can_emit,
@@ -2199,7 +2213,7 @@ machine bounded_extract_with_entries(
                                                             ws_selected_node,
                                                             ws_backup_has,
                                                             ws_backup_node,
-                                                            choices_len,
+                                                            choices_length,
                                                             required,
                                                             common,
                                                             offset + 1u64
@@ -2212,7 +2226,7 @@ machine bounded_extract_with_entries(
                                                     class_index,
                                                     class_count,
                                                     span_start,
-                                                    span_len,
+                                                    span_length,
                                                     nodes,
                                                     tree_costs,
                                                     can_emit,
@@ -2230,7 +2244,7 @@ machine bounded_extract_with_entries(
                                                     ws_selected_node,
                                                     ws_backup_has,
                                                     ws_backup_node,
-                                                    choices_len,
+                                                    choices_length,
                                                     required,
                                                     common,
                                                     offset + 1u64
@@ -2251,7 +2265,7 @@ machine bounded_extract_with_entries(
     machine check_single_child(
         child_id: u32,
         class_count: u64,
-        tree_costs: @[|dp|::ClassCost],
+        tree_costs: @[|dp_solver|::ClassCost],
         closure: @[Mask128]
     ) -> u8
         requires class_count <= 128u64 && class_count <= tree_costs.length && closure.length == 128u64
@@ -2269,9 +2283,9 @@ machine bounded_extract_with_entries(
     }
 
     machine check_node_children(
-        node: |dp|::ENodeRecord,
+        node: |dp_solver|::ENodeRecord,
         class_count: u64,
-        tree_costs: @[|dp|::ClassCost],
+        tree_costs: @[|dp_solver|::ClassCost],
         closure: @[Mask128],
         unused_slot: @mutable u64
     ) -> u8
@@ -2303,7 +2317,7 @@ machine bounded_extract_with_entries(
     }
 
     machine compute_node_needs(
-        node: |dp|::ENodeRecord,
+        node: |dp_solver|::ENodeRecord,
         class_count: u64
     ) -> Mask128 {
         let m0: Mask128 = match node.arity >= 1u8 && (node.c0 as u64) < class_count {
@@ -2322,7 +2336,7 @@ machine bounded_extract_with_entries(
     }
 
     machine compute_node_implied(
-        node: |dp|::ENodeRecord,
+        node: |dp_solver|::ENodeRecord,
         class_count: u64,
         closure: @[Mask128]
     ) -> Mask128
@@ -2372,21 +2386,21 @@ machine bounded_extract_with_entries(
         dom_start: u64,
         dom_count: u64,
         required: Mask128,
-        pos_index: u64
+        position_index: u64
     )
-        requires dom_start <= choices.length && dom_count <= choices.length - dom_start && pos_index <= dom_count
-        terminates by dom_count - pos_index
+        requires dom_start <= choices.length && dom_count <= choices.length - dom_start && position_index <= dom_count
+        terminates by dom_count - position_index
     {
-        match pos_index < dom_count {
+        match position_index < dom_count {
             true -> {
-                let count: BoundedChoice = choices[dom_start + pos_index];
-                choices[dom_start + pos_index] = BoundedChoice {
+                let count: BoundedChoice = choices[dom_start + position_index];
+                choices[dom_start + position_index] = BoundedChoice {
                     has_node: count.has_node,
                     node_id: count.node_id,
                     bytes: count.bytes,
                     needs: mask128_and_not(count.needs, required)
                 };
-                strip_required_needs(choices, dom_start, dom_count, required, pos_index + 1u64)
+                strip_required_needs(choices, dom_start, dom_count, required, position_index + 1u64)
             },
             false -> {}
         };
@@ -2400,28 +2414,28 @@ machine bounded_extract_with_entries(
         survivors: @mutable [u64],
         survivor_count: @mutable u64,
         dependencies: @mutable Mask128,
-        pos_index: u64
+        position_index: u64
     )
-        requires dom_start <= choices.length && dom_count <= choices.length - dom_start && pos_index <= dom_count
-        terminates by dom_count - pos_index
+        requires dom_start <= choices.length && dom_count <= choices.length - dom_start && position_index <= dom_count
+        terminates by dom_count - position_index
     {
-        match pos_index < dom_count {
+        match position_index < dom_count {
             true -> {
-                match !choice_is_dominated(choices, dom_start, dom_count, pos_index, preferred_node, 0u64) {
+                match !choice_is_dominated(choices, dom_start, dom_count, position_index, preferred_node, 0u64) {
                     true -> {
                         let sc: u64 = $survivor_count;
                         match sc < survivors.length {
                             true -> {
-                                survivors[sc] = pos_index;
+                                survivors[sc] = position_index;
                                 $survivor_count = sc + 1u64;
                             },
                             false -> {}
                         };
-                        $dependencies = mask128_or($dependencies, choices[dom_start + pos_index].needs);
+                        $dependencies = mask128_or($dependencies, choices[dom_start + position_index].needs);
                     },
                     false -> {}
                 };
-                collect_survivors_loop(choices, dom_start, dom_count, preferred_node, survivors, survivor_count, dependencies, pos_index + 1u64)
+                collect_survivors_loop(choices, dom_start, dom_count, preferred_node, survivors, survivor_count, dependencies, position_index + 1u64)
             },
             false -> {}
         };
@@ -2439,10 +2453,11 @@ machine bounded_extract_with_entries(
     {
         match write_index < survivor_count {
             true -> {
-                let src_pos: u64 = survivors[write_index];
-                match dom_start <= 1152u64 && src_pos <= 1152u64 && write_index <= 1152u64 && dom_start + src_pos < choices.length && dom_start + write_index < choices.length {
+                let source_position: u64 = survivors[write_index];
+                match dom_start <= 1152u64 && source_position <= 1152u64 && write_index <= 1152u64 && dom_start + source_position < choices.length
+                        && dom_start + write_index < choices.length {
                     true -> {
-                        choices[dom_start + write_index] = choices[dom_start + src_pos];
+                        choices[dom_start + write_index] = choices[dom_start + source_position];
                     },
                     false -> {}
                 };
@@ -2479,7 +2494,7 @@ machine bounded_extract_with_entries(
     machine prune_pending_loop(
         pending: Mask128,
         required: Mask128,
-        tree_costs: @[|dp|::ClassCost],
+        tree_costs: @[|dp_solver|::ClassCost],
         ws_closure: @mutable [Mask128],
         ws_domains: @mutable [BoundedDomain],
         ws_choices: @mutable [BoundedChoice],
@@ -2754,19 +2769,19 @@ public data BytesSolveResult [copy] {
 }
 
 data BytesSolveDynBufs [linear] {
-    candidate: |dyn|::DynamicBuffer<|dp|::ClassCost>;
-    tree: |dyn|::DynamicBuffer<|dp|::ClassCost>;
-    marks: |dyn|::DynamicBuffer<|dp|::ForestClass>;
-    shared_u64: |dyn|::DynamicBuffer<u64>;
-    reachable_bool: |dyn|::DynamicBuffer<bool8>;
-    shared_bool: |dyn|::DynamicBuffer<bool8>;
-    last_parent: |dyn|::DynamicBuffer<u64>;
-    avail_u64: |dyn|::DynamicBuffer<u64>;
-    emitted: |dyn|::DynamicBuffer<bool8>;
-    stack: |dyn|::DynamicBuffer<|dp|::StackFrame>;
-    sched: |dyn|::DynamicBuffer<u32>;
-    selected_has: |dyn|::DynamicBuffer<bool8>;
-    selected_node: |dyn|::DynamicBuffer<u32>;
+    candidate: |dynamic_buffer|::DynamicBuffer<|dp_solver|::ClassCost>;
+    tree: |dynamic_buffer|::DynamicBuffer<|dp_solver|::ClassCost>;
+    marks: |dynamic_buffer|::DynamicBuffer<|dp_solver|::ForestClass>;
+    shared_u64: |dynamic_buffer|::DynamicBuffer<u64>;
+    reachable_bool: |dynamic_buffer|::DynamicBuffer<bool8>;
+    shared_bool: |dynamic_buffer|::DynamicBuffer<bool8>;
+    last_parent: |dynamic_buffer|::DynamicBuffer<u64>;
+    avail_u64: |dynamic_buffer|::DynamicBuffer<u64>;
+    emitted: |dynamic_buffer|::DynamicBuffer<bool8>;
+    stack: |dynamic_buffer|::DynamicBuffer<|dp_solver|::StackFrame>;
+    sched: |dynamic_buffer|::DynamicBuffer<u32>;
+    selected_has: |dynamic_buffer|::DynamicBuffer<bool8>;
+    selected_node: |dynamic_buffer|::DynamicBuffer<u32>;
 }
 
 data BytesSolveDynAlloc {
@@ -2775,184 +2790,184 @@ data BytesSolveDynAlloc {
 }
 
 machine release_bytessolvedynbufs(
-    bufs: BytesSolveDynBufs
+    buffers: BytesSolveDynBufs
 )
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    |dyn|::release::<u32>(move bufs.selected_node);
-    |dyn|::release::<bool8>(move bufs.selected_has);
-    |dyn|::release::<u32>(move bufs.sched);
-    |dyn|::release::<|dp|::StackFrame>(move bufs.stack);
-    |dyn|::release::<bool8>(move bufs.emitted);
-    |dyn|::release::<u64>(move bufs.avail_u64);
-    |dyn|::release::<u64>(move bufs.last_parent);
-    |dyn|::release::<bool8>(move bufs.shared_bool);
-    |dyn|::release::<bool8>(move bufs.reachable_bool);
-    |dyn|::release::<u64>(move bufs.shared_u64);
-    |dyn|::release::<|dp|::ForestClass>(move bufs.marks);
-    |dyn|::release::<|dp|::ClassCost>(move bufs.tree);
-    |dyn|::release::<|dp|::ClassCost>(move bufs.candidate);
+    |dynamic_buffer|::release::<u32>(move buffers.selected_node);
+    |dynamic_buffer|::release::<bool8>(move buffers.selected_has);
+    |dynamic_buffer|::release::<u32>(move buffers.sched);
+    |dynamic_buffer|::release::<|dp_solver|::StackFrame>(move buffers.stack);
+    |dynamic_buffer|::release::<bool8>(move buffers.emitted);
+    |dynamic_buffer|::release::<u64>(move buffers.avail_u64);
+    |dynamic_buffer|::release::<u64>(move buffers.last_parent);
+    |dynamic_buffer|::release::<bool8>(move buffers.shared_bool);
+    |dynamic_buffer|::release::<bool8>(move buffers.reachable_bool);
+    |dynamic_buffer|::release::<u64>(move buffers.shared_u64);
+    |dynamic_buffer|::release::<|dp_solver|::ForestClass>(move buffers.marks);
+    |dynamic_buffer|::release::<|dp_solver|::ClassCost>(move buffers.tree);
+    |dynamic_buffer|::release::<|dp_solver|::ClassCost>(move buffers.candidate);
 }
 
 machine alloc_bytessolvedynbufs(
 ) -> BytesSolveDynAlloc
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: BytesSolveDynAlloc = match |dyn|::allocate_zeroed::<|dp|::ClassCost>(128u64) {
-        |dyn|::CreateOutcome::Failed -> {
+    let outcome: BytesSolveDynAlloc = match |dynamic_buffer|::allocate_zeroed::<|dp_solver|::ClassCost>(128u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> {
             BytesSolveDynAlloc::Failed
         },
-        |dyn|::CreateOutcome::Ok { buffer as ok_candidate } -> alloc_bytessolvedynbufs_1(move ok_candidate)
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as ok_candidate } -> alloc_bytessolvedynbufs_1(move ok_candidate)
     };
     outcome
 }
 
 machine alloc_bytessolvedynbufs_1(
-    candidate: |dyn|::DynamicBuffer<|dp|::ClassCost>
+    candidate: |dynamic_buffer|::DynamicBuffer<|dp_solver|::ClassCost>
 ) -> BytesSolveDynAlloc
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: BytesSolveDynAlloc = match |dyn|::allocate_zeroed::<|dp|::ClassCost>(128u64) {
-        |dyn|::CreateOutcome::Failed -> {
-            |dyn|::release::<|dp|::ClassCost>(move candidate);
+    let outcome: BytesSolveDynAlloc = match |dynamic_buffer|::allocate_zeroed::<|dp_solver|::ClassCost>(128u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> {
+            |dynamic_buffer|::release::<|dp_solver|::ClassCost>(move candidate);
             BytesSolveDynAlloc::Failed
         },
-        |dyn|::CreateOutcome::Ok { buffer as ok_tree } -> alloc_bytessolvedynbufs_2(move candidate, move ok_tree)
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as ok_tree } -> alloc_bytessolvedynbufs_2(move candidate, move ok_tree)
     };
     outcome
 }
 
 machine alloc_bytessolvedynbufs_2(
-    candidate: |dyn|::DynamicBuffer<|dp|::ClassCost>,
-    tree: |dyn|::DynamicBuffer<|dp|::ClassCost>
+    candidate: |dynamic_buffer|::DynamicBuffer<|dp_solver|::ClassCost>,
+    tree: |dynamic_buffer|::DynamicBuffer<|dp_solver|::ClassCost>
 ) -> BytesSolveDynAlloc
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: BytesSolveDynAlloc = match |dyn|::allocate_zeroed::<|dp|::ForestClass>(128u64) {
-        |dyn|::CreateOutcome::Failed -> {
-            |dyn|::release::<|dp|::ClassCost>(move tree);
-            |dyn|::release::<|dp|::ClassCost>(move candidate);
+    let outcome: BytesSolveDynAlloc = match |dynamic_buffer|::allocate_zeroed::<|dp_solver|::ForestClass>(128u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> {
+            |dynamic_buffer|::release::<|dp_solver|::ClassCost>(move tree);
+            |dynamic_buffer|::release::<|dp_solver|::ClassCost>(move candidate);
             BytesSolveDynAlloc::Failed
         },
-        |dyn|::CreateOutcome::Ok { buffer as ok_marks } -> alloc_bytessolvedynbufs_3(move candidate, move tree, move ok_marks)
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as ok_marks } -> alloc_bytessolvedynbufs_3(move candidate, move tree, move ok_marks)
     };
     outcome
 }
 
 machine alloc_bytessolvedynbufs_3(
-    candidate: |dyn|::DynamicBuffer<|dp|::ClassCost>,
-    tree: |dyn|::DynamicBuffer<|dp|::ClassCost>,
-    marks: |dyn|::DynamicBuffer<|dp|::ForestClass>
+    candidate: |dynamic_buffer|::DynamicBuffer<|dp_solver|::ClassCost>,
+    tree: |dynamic_buffer|::DynamicBuffer<|dp_solver|::ClassCost>,
+    marks: |dynamic_buffer|::DynamicBuffer<|dp_solver|::ForestClass>
 ) -> BytesSolveDynAlloc
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: BytesSolveDynAlloc = match |dyn|::allocate_zeroed::<u64>(128u64) {
-        |dyn|::CreateOutcome::Failed -> {
-            |dyn|::release::<|dp|::ForestClass>(move marks);
-            |dyn|::release::<|dp|::ClassCost>(move tree);
-            |dyn|::release::<|dp|::ClassCost>(move candidate);
+    let outcome: BytesSolveDynAlloc = match |dynamic_buffer|::allocate_zeroed::<u64>(128u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> {
+            |dynamic_buffer|::release::<|dp_solver|::ForestClass>(move marks);
+            |dynamic_buffer|::release::<|dp_solver|::ClassCost>(move tree);
+            |dynamic_buffer|::release::<|dp_solver|::ClassCost>(move candidate);
             BytesSolveDynAlloc::Failed
         },
-        |dyn|::CreateOutcome::Ok { buffer as ok_shared_u64 } -> alloc_bytessolvedynbufs_4(move candidate, move tree, move marks, move ok_shared_u64)
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as ok_shared_u64 } -> alloc_bytessolvedynbufs_4(move candidate, move tree, move marks, move ok_shared_u64)
     };
     outcome
 }
 
 machine alloc_bytessolvedynbufs_4(
-    candidate: |dyn|::DynamicBuffer<|dp|::ClassCost>,
-    tree: |dyn|::DynamicBuffer<|dp|::ClassCost>,
-    marks: |dyn|::DynamicBuffer<|dp|::ForestClass>,
-    shared_u64: |dyn|::DynamicBuffer<u64>
+    candidate: |dynamic_buffer|::DynamicBuffer<|dp_solver|::ClassCost>,
+    tree: |dynamic_buffer|::DynamicBuffer<|dp_solver|::ClassCost>,
+    marks: |dynamic_buffer|::DynamicBuffer<|dp_solver|::ForestClass>,
+    shared_u64: |dynamic_buffer|::DynamicBuffer<u64>
 ) -> BytesSolveDynAlloc
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: BytesSolveDynAlloc = match |dyn|::allocate_zeroed::<bool8>(128u64) {
-        |dyn|::CreateOutcome::Failed -> {
-            |dyn|::release::<u64>(move shared_u64);
-            |dyn|::release::<|dp|::ForestClass>(move marks);
-            |dyn|::release::<|dp|::ClassCost>(move tree);
-            |dyn|::release::<|dp|::ClassCost>(move candidate);
+    let outcome: BytesSolveDynAlloc = match |dynamic_buffer|::allocate_zeroed::<bool8>(128u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> {
+            |dynamic_buffer|::release::<u64>(move shared_u64);
+            |dynamic_buffer|::release::<|dp_solver|::ForestClass>(move marks);
+            |dynamic_buffer|::release::<|dp_solver|::ClassCost>(move tree);
+            |dynamic_buffer|::release::<|dp_solver|::ClassCost>(move candidate);
             BytesSolveDynAlloc::Failed
         },
-        |dyn|::CreateOutcome::Ok { buffer as ok_reachable_bool } ->
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as ok_reachable_bool } ->
             alloc_bytessolvedynbufs_5(move candidate, move tree, move marks, move shared_u64, move ok_reachable_bool)
     };
     outcome
 }
 
 machine alloc_bytessolvedynbufs_5(
-    candidate: |dyn|::DynamicBuffer<|dp|::ClassCost>,
-    tree: |dyn|::DynamicBuffer<|dp|::ClassCost>,
-    marks: |dyn|::DynamicBuffer<|dp|::ForestClass>,
-    shared_u64: |dyn|::DynamicBuffer<u64>,
-    reachable_bool: |dyn|::DynamicBuffer<bool8>
+    candidate: |dynamic_buffer|::DynamicBuffer<|dp_solver|::ClassCost>,
+    tree: |dynamic_buffer|::DynamicBuffer<|dp_solver|::ClassCost>,
+    marks: |dynamic_buffer|::DynamicBuffer<|dp_solver|::ForestClass>,
+    shared_u64: |dynamic_buffer|::DynamicBuffer<u64>,
+    reachable_bool: |dynamic_buffer|::DynamicBuffer<bool8>
 ) -> BytesSolveDynAlloc
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: BytesSolveDynAlloc = match |dyn|::allocate_zeroed::<bool8>(128u64) {
-        |dyn|::CreateOutcome::Failed -> {
-            |dyn|::release::<bool8>(move reachable_bool);
-            |dyn|::release::<u64>(move shared_u64);
-            |dyn|::release::<|dp|::ForestClass>(move marks);
-            |dyn|::release::<|dp|::ClassCost>(move tree);
-            |dyn|::release::<|dp|::ClassCost>(move candidate);
+    let outcome: BytesSolveDynAlloc = match |dynamic_buffer|::allocate_zeroed::<bool8>(128u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> {
+            |dynamic_buffer|::release::<bool8>(move reachable_bool);
+            |dynamic_buffer|::release::<u64>(move shared_u64);
+            |dynamic_buffer|::release::<|dp_solver|::ForestClass>(move marks);
+            |dynamic_buffer|::release::<|dp_solver|::ClassCost>(move tree);
+            |dynamic_buffer|::release::<|dp_solver|::ClassCost>(move candidate);
             BytesSolveDynAlloc::Failed
         },
-        |dyn|::CreateOutcome::Ok { buffer as ok_shared_bool } ->
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as ok_shared_bool } ->
             alloc_bytessolvedynbufs_6(move candidate, move tree, move marks, move shared_u64, move reachable_bool, move ok_shared_bool)
     };
     outcome
 }
 
 machine alloc_bytessolvedynbufs_6(
-    candidate: |dyn|::DynamicBuffer<|dp|::ClassCost>,
-    tree: |dyn|::DynamicBuffer<|dp|::ClassCost>,
-    marks: |dyn|::DynamicBuffer<|dp|::ForestClass>,
-    shared_u64: |dyn|::DynamicBuffer<u64>,
-    reachable_bool: |dyn|::DynamicBuffer<bool8>,
-    shared_bool: |dyn|::DynamicBuffer<bool8>
+    candidate: |dynamic_buffer|::DynamicBuffer<|dp_solver|::ClassCost>,
+    tree: |dynamic_buffer|::DynamicBuffer<|dp_solver|::ClassCost>,
+    marks: |dynamic_buffer|::DynamicBuffer<|dp_solver|::ForestClass>,
+    shared_u64: |dynamic_buffer|::DynamicBuffer<u64>,
+    reachable_bool: |dynamic_buffer|::DynamicBuffer<bool8>,
+    shared_bool: |dynamic_buffer|::DynamicBuffer<bool8>
 ) -> BytesSolveDynAlloc
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: BytesSolveDynAlloc = match |dyn|::allocate_zeroed::<u64>(128u64) {
-        |dyn|::CreateOutcome::Failed -> {
-            |dyn|::release::<bool8>(move shared_bool);
-            |dyn|::release::<bool8>(move reachable_bool);
-            |dyn|::release::<u64>(move shared_u64);
-            |dyn|::release::<|dp|::ForestClass>(move marks);
-            |dyn|::release::<|dp|::ClassCost>(move tree);
-            |dyn|::release::<|dp|::ClassCost>(move candidate);
+    let outcome: BytesSolveDynAlloc = match |dynamic_buffer|::allocate_zeroed::<u64>(128u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> {
+            |dynamic_buffer|::release::<bool8>(move shared_bool);
+            |dynamic_buffer|::release::<bool8>(move reachable_bool);
+            |dynamic_buffer|::release::<u64>(move shared_u64);
+            |dynamic_buffer|::release::<|dp_solver|::ForestClass>(move marks);
+            |dynamic_buffer|::release::<|dp_solver|::ClassCost>(move tree);
+            |dynamic_buffer|::release::<|dp_solver|::ClassCost>(move candidate);
             BytesSolveDynAlloc::Failed
         },
-        |dyn|::CreateOutcome::Ok { buffer as ok_last_parent } ->
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as ok_last_parent } ->
             alloc_bytessolvedynbufs_7(move candidate, move tree, move marks, move shared_u64, move reachable_bool, move shared_bool, move ok_last_parent)
     };
     outcome
 }
 
 machine alloc_bytessolvedynbufs_7(
-    candidate: |dyn|::DynamicBuffer<|dp|::ClassCost>,
-    tree: |dyn|::DynamicBuffer<|dp|::ClassCost>,
-    marks: |dyn|::DynamicBuffer<|dp|::ForestClass>,
-    shared_u64: |dyn|::DynamicBuffer<u64>,
-    reachable_bool: |dyn|::DynamicBuffer<bool8>,
-    shared_bool: |dyn|::DynamicBuffer<bool8>,
-    last_parent: |dyn|::DynamicBuffer<u64>
+    candidate: |dynamic_buffer|::DynamicBuffer<|dp_solver|::ClassCost>,
+    tree: |dynamic_buffer|::DynamicBuffer<|dp_solver|::ClassCost>,
+    marks: |dynamic_buffer|::DynamicBuffer<|dp_solver|::ForestClass>,
+    shared_u64: |dynamic_buffer|::DynamicBuffer<u64>,
+    reachable_bool: |dynamic_buffer|::DynamicBuffer<bool8>,
+    shared_bool: |dynamic_buffer|::DynamicBuffer<bool8>,
+    last_parent: |dynamic_buffer|::DynamicBuffer<u64>
 ) -> BytesSolveDynAlloc
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: BytesSolveDynAlloc = match |dyn|::allocate_zeroed::<u64>(128u64) {
-        |dyn|::CreateOutcome::Failed -> {
-            |dyn|::release::<u64>(move last_parent);
-            |dyn|::release::<bool8>(move shared_bool);
-            |dyn|::release::<bool8>(move reachable_bool);
-            |dyn|::release::<u64>(move shared_u64);
-            |dyn|::release::<|dp|::ForestClass>(move marks);
-            |dyn|::release::<|dp|::ClassCost>(move tree);
-            |dyn|::release::<|dp|::ClassCost>(move candidate);
+    let outcome: BytesSolveDynAlloc = match |dynamic_buffer|::allocate_zeroed::<u64>(128u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> {
+            |dynamic_buffer|::release::<u64>(move last_parent);
+            |dynamic_buffer|::release::<bool8>(move shared_bool);
+            |dynamic_buffer|::release::<bool8>(move reachable_bool);
+            |dynamic_buffer|::release::<u64>(move shared_u64);
+            |dynamic_buffer|::release::<|dp_solver|::ForestClass>(move marks);
+            |dynamic_buffer|::release::<|dp_solver|::ClassCost>(move tree);
+            |dynamic_buffer|::release::<|dp_solver|::ClassCost>(move candidate);
             BytesSolveDynAlloc::Failed
         },
-        |dyn|::CreateOutcome::Ok { buffer as ok_avail_u64 } ->
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as ok_avail_u64 } ->
             alloc_bytessolvedynbufs_8(
                 move candidate,
                 move tree,
@@ -2968,30 +2983,30 @@ machine alloc_bytessolvedynbufs_7(
 }
 
 machine alloc_bytessolvedynbufs_8(
-    candidate: |dyn|::DynamicBuffer<|dp|::ClassCost>,
-    tree: |dyn|::DynamicBuffer<|dp|::ClassCost>,
-    marks: |dyn|::DynamicBuffer<|dp|::ForestClass>,
-    shared_u64: |dyn|::DynamicBuffer<u64>,
-    reachable_bool: |dyn|::DynamicBuffer<bool8>,
-    shared_bool: |dyn|::DynamicBuffer<bool8>,
-    last_parent: |dyn|::DynamicBuffer<u64>,
-    avail_u64: |dyn|::DynamicBuffer<u64>
+    candidate: |dynamic_buffer|::DynamicBuffer<|dp_solver|::ClassCost>,
+    tree: |dynamic_buffer|::DynamicBuffer<|dp_solver|::ClassCost>,
+    marks: |dynamic_buffer|::DynamicBuffer<|dp_solver|::ForestClass>,
+    shared_u64: |dynamic_buffer|::DynamicBuffer<u64>,
+    reachable_bool: |dynamic_buffer|::DynamicBuffer<bool8>,
+    shared_bool: |dynamic_buffer|::DynamicBuffer<bool8>,
+    last_parent: |dynamic_buffer|::DynamicBuffer<u64>,
+    avail_u64: |dynamic_buffer|::DynamicBuffer<u64>
 ) -> BytesSolveDynAlloc
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: BytesSolveDynAlloc = match |dyn|::allocate_zeroed::<bool8>(128u64) {
-        |dyn|::CreateOutcome::Failed -> {
-            |dyn|::release::<u64>(move avail_u64);
-            |dyn|::release::<u64>(move last_parent);
-            |dyn|::release::<bool8>(move shared_bool);
-            |dyn|::release::<bool8>(move reachable_bool);
-            |dyn|::release::<u64>(move shared_u64);
-            |dyn|::release::<|dp|::ForestClass>(move marks);
-            |dyn|::release::<|dp|::ClassCost>(move tree);
-            |dyn|::release::<|dp|::ClassCost>(move candidate);
+    let outcome: BytesSolveDynAlloc = match |dynamic_buffer|::allocate_zeroed::<bool8>(128u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> {
+            |dynamic_buffer|::release::<u64>(move avail_u64);
+            |dynamic_buffer|::release::<u64>(move last_parent);
+            |dynamic_buffer|::release::<bool8>(move shared_bool);
+            |dynamic_buffer|::release::<bool8>(move reachable_bool);
+            |dynamic_buffer|::release::<u64>(move shared_u64);
+            |dynamic_buffer|::release::<|dp_solver|::ForestClass>(move marks);
+            |dynamic_buffer|::release::<|dp_solver|::ClassCost>(move tree);
+            |dynamic_buffer|::release::<|dp_solver|::ClassCost>(move candidate);
             BytesSolveDynAlloc::Failed
         },
-        |dyn|::CreateOutcome::Ok { buffer as ok_emitted } ->
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as ok_emitted } ->
             alloc_bytessolvedynbufs_9(
                 move candidate,
                 move tree,
@@ -3008,32 +3023,32 @@ machine alloc_bytessolvedynbufs_8(
 }
 
 machine alloc_bytessolvedynbufs_9(
-    candidate: |dyn|::DynamicBuffer<|dp|::ClassCost>,
-    tree: |dyn|::DynamicBuffer<|dp|::ClassCost>,
-    marks: |dyn|::DynamicBuffer<|dp|::ForestClass>,
-    shared_u64: |dyn|::DynamicBuffer<u64>,
-    reachable_bool: |dyn|::DynamicBuffer<bool8>,
-    shared_bool: |dyn|::DynamicBuffer<bool8>,
-    last_parent: |dyn|::DynamicBuffer<u64>,
-    avail_u64: |dyn|::DynamicBuffer<u64>,
-    emitted: |dyn|::DynamicBuffer<bool8>
+    candidate: |dynamic_buffer|::DynamicBuffer<|dp_solver|::ClassCost>,
+    tree: |dynamic_buffer|::DynamicBuffer<|dp_solver|::ClassCost>,
+    marks: |dynamic_buffer|::DynamicBuffer<|dp_solver|::ForestClass>,
+    shared_u64: |dynamic_buffer|::DynamicBuffer<u64>,
+    reachable_bool: |dynamic_buffer|::DynamicBuffer<bool8>,
+    shared_bool: |dynamic_buffer|::DynamicBuffer<bool8>,
+    last_parent: |dynamic_buffer|::DynamicBuffer<u64>,
+    avail_u64: |dynamic_buffer|::DynamicBuffer<u64>,
+    emitted: |dynamic_buffer|::DynamicBuffer<bool8>
 ) -> BytesSolveDynAlloc
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: BytesSolveDynAlloc = match |dyn|::allocate_zeroed::<|dp|::StackFrame>(256u64) {
-        |dyn|::CreateOutcome::Failed -> {
-            |dyn|::release::<bool8>(move emitted);
-            |dyn|::release::<u64>(move avail_u64);
-            |dyn|::release::<u64>(move last_parent);
-            |dyn|::release::<bool8>(move shared_bool);
-            |dyn|::release::<bool8>(move reachable_bool);
-            |dyn|::release::<u64>(move shared_u64);
-            |dyn|::release::<|dp|::ForestClass>(move marks);
-            |dyn|::release::<|dp|::ClassCost>(move tree);
-            |dyn|::release::<|dp|::ClassCost>(move candidate);
+    let outcome: BytesSolveDynAlloc = match |dynamic_buffer|::allocate_zeroed::<|dp_solver|::StackFrame>(256u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> {
+            |dynamic_buffer|::release::<bool8>(move emitted);
+            |dynamic_buffer|::release::<u64>(move avail_u64);
+            |dynamic_buffer|::release::<u64>(move last_parent);
+            |dynamic_buffer|::release::<bool8>(move shared_bool);
+            |dynamic_buffer|::release::<bool8>(move reachable_bool);
+            |dynamic_buffer|::release::<u64>(move shared_u64);
+            |dynamic_buffer|::release::<|dp_solver|::ForestClass>(move marks);
+            |dynamic_buffer|::release::<|dp_solver|::ClassCost>(move tree);
+            |dynamic_buffer|::release::<|dp_solver|::ClassCost>(move candidate);
             BytesSolveDynAlloc::Failed
         },
-        |dyn|::CreateOutcome::Ok { buffer as ok_stack } ->
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as ok_stack } ->
             alloc_bytessolvedynbufs_10(
                 move candidate,
                 move tree,
@@ -3051,34 +3066,34 @@ machine alloc_bytessolvedynbufs_9(
 }
 
 machine alloc_bytessolvedynbufs_10(
-    candidate: |dyn|::DynamicBuffer<|dp|::ClassCost>,
-    tree: |dyn|::DynamicBuffer<|dp|::ClassCost>,
-    marks: |dyn|::DynamicBuffer<|dp|::ForestClass>,
-    shared_u64: |dyn|::DynamicBuffer<u64>,
-    reachable_bool: |dyn|::DynamicBuffer<bool8>,
-    shared_bool: |dyn|::DynamicBuffer<bool8>,
-    last_parent: |dyn|::DynamicBuffer<u64>,
-    avail_u64: |dyn|::DynamicBuffer<u64>,
-    emitted: |dyn|::DynamicBuffer<bool8>,
-    stack: |dyn|::DynamicBuffer<|dp|::StackFrame>
+    candidate: |dynamic_buffer|::DynamicBuffer<|dp_solver|::ClassCost>,
+    tree: |dynamic_buffer|::DynamicBuffer<|dp_solver|::ClassCost>,
+    marks: |dynamic_buffer|::DynamicBuffer<|dp_solver|::ForestClass>,
+    shared_u64: |dynamic_buffer|::DynamicBuffer<u64>,
+    reachable_bool: |dynamic_buffer|::DynamicBuffer<bool8>,
+    shared_bool: |dynamic_buffer|::DynamicBuffer<bool8>,
+    last_parent: |dynamic_buffer|::DynamicBuffer<u64>,
+    avail_u64: |dynamic_buffer|::DynamicBuffer<u64>,
+    emitted: |dynamic_buffer|::DynamicBuffer<bool8>,
+    stack: |dynamic_buffer|::DynamicBuffer<|dp_solver|::StackFrame>
 ) -> BytesSolveDynAlloc
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: BytesSolveDynAlloc = match |dyn|::allocate_zeroed::<u32>(128u64) {
-        |dyn|::CreateOutcome::Failed -> {
-            |dyn|::release::<|dp|::StackFrame>(move stack);
-            |dyn|::release::<bool8>(move emitted);
-            |dyn|::release::<u64>(move avail_u64);
-            |dyn|::release::<u64>(move last_parent);
-            |dyn|::release::<bool8>(move shared_bool);
-            |dyn|::release::<bool8>(move reachable_bool);
-            |dyn|::release::<u64>(move shared_u64);
-            |dyn|::release::<|dp|::ForestClass>(move marks);
-            |dyn|::release::<|dp|::ClassCost>(move tree);
-            |dyn|::release::<|dp|::ClassCost>(move candidate);
+    let outcome: BytesSolveDynAlloc = match |dynamic_buffer|::allocate_zeroed::<u32>(128u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> {
+            |dynamic_buffer|::release::<|dp_solver|::StackFrame>(move stack);
+            |dynamic_buffer|::release::<bool8>(move emitted);
+            |dynamic_buffer|::release::<u64>(move avail_u64);
+            |dynamic_buffer|::release::<u64>(move last_parent);
+            |dynamic_buffer|::release::<bool8>(move shared_bool);
+            |dynamic_buffer|::release::<bool8>(move reachable_bool);
+            |dynamic_buffer|::release::<u64>(move shared_u64);
+            |dynamic_buffer|::release::<|dp_solver|::ForestClass>(move marks);
+            |dynamic_buffer|::release::<|dp_solver|::ClassCost>(move tree);
+            |dynamic_buffer|::release::<|dp_solver|::ClassCost>(move candidate);
             BytesSolveDynAlloc::Failed
         },
-        |dyn|::CreateOutcome::Ok { buffer as ok_sched } ->
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as ok_sched } ->
             alloc_bytessolvedynbufs_11(
                 move candidate,
                 move tree,
@@ -3097,36 +3112,36 @@ machine alloc_bytessolvedynbufs_10(
 }
 
 machine alloc_bytessolvedynbufs_11(
-    candidate: |dyn|::DynamicBuffer<|dp|::ClassCost>,
-    tree: |dyn|::DynamicBuffer<|dp|::ClassCost>,
-    marks: |dyn|::DynamicBuffer<|dp|::ForestClass>,
-    shared_u64: |dyn|::DynamicBuffer<u64>,
-    reachable_bool: |dyn|::DynamicBuffer<bool8>,
-    shared_bool: |dyn|::DynamicBuffer<bool8>,
-    last_parent: |dyn|::DynamicBuffer<u64>,
-    avail_u64: |dyn|::DynamicBuffer<u64>,
-    emitted: |dyn|::DynamicBuffer<bool8>,
-    stack: |dyn|::DynamicBuffer<|dp|::StackFrame>,
-    sched: |dyn|::DynamicBuffer<u32>
+    candidate: |dynamic_buffer|::DynamicBuffer<|dp_solver|::ClassCost>,
+    tree: |dynamic_buffer|::DynamicBuffer<|dp_solver|::ClassCost>,
+    marks: |dynamic_buffer|::DynamicBuffer<|dp_solver|::ForestClass>,
+    shared_u64: |dynamic_buffer|::DynamicBuffer<u64>,
+    reachable_bool: |dynamic_buffer|::DynamicBuffer<bool8>,
+    shared_bool: |dynamic_buffer|::DynamicBuffer<bool8>,
+    last_parent: |dynamic_buffer|::DynamicBuffer<u64>,
+    avail_u64: |dynamic_buffer|::DynamicBuffer<u64>,
+    emitted: |dynamic_buffer|::DynamicBuffer<bool8>,
+    stack: |dynamic_buffer|::DynamicBuffer<|dp_solver|::StackFrame>,
+    sched: |dynamic_buffer|::DynamicBuffer<u32>
 ) -> BytesSolveDynAlloc
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: BytesSolveDynAlloc = match |dyn|::allocate_zeroed::<bool8>(128u64) {
-        |dyn|::CreateOutcome::Failed -> {
-            |dyn|::release::<u32>(move sched);
-            |dyn|::release::<|dp|::StackFrame>(move stack);
-            |dyn|::release::<bool8>(move emitted);
-            |dyn|::release::<u64>(move avail_u64);
-            |dyn|::release::<u64>(move last_parent);
-            |dyn|::release::<bool8>(move shared_bool);
-            |dyn|::release::<bool8>(move reachable_bool);
-            |dyn|::release::<u64>(move shared_u64);
-            |dyn|::release::<|dp|::ForestClass>(move marks);
-            |dyn|::release::<|dp|::ClassCost>(move tree);
-            |dyn|::release::<|dp|::ClassCost>(move candidate);
+    let outcome: BytesSolveDynAlloc = match |dynamic_buffer|::allocate_zeroed::<bool8>(128u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> {
+            |dynamic_buffer|::release::<u32>(move sched);
+            |dynamic_buffer|::release::<|dp_solver|::StackFrame>(move stack);
+            |dynamic_buffer|::release::<bool8>(move emitted);
+            |dynamic_buffer|::release::<u64>(move avail_u64);
+            |dynamic_buffer|::release::<u64>(move last_parent);
+            |dynamic_buffer|::release::<bool8>(move shared_bool);
+            |dynamic_buffer|::release::<bool8>(move reachable_bool);
+            |dynamic_buffer|::release::<u64>(move shared_u64);
+            |dynamic_buffer|::release::<|dp_solver|::ForestClass>(move marks);
+            |dynamic_buffer|::release::<|dp_solver|::ClassCost>(move tree);
+            |dynamic_buffer|::release::<|dp_solver|::ClassCost>(move candidate);
             BytesSolveDynAlloc::Failed
         },
-        |dyn|::CreateOutcome::Ok { buffer as ok_selected_has } ->
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as ok_selected_has } ->
             alloc_bytessolvedynbufs_12(
                 move candidate,
                 move tree,
@@ -3146,38 +3161,38 @@ machine alloc_bytessolvedynbufs_11(
 }
 
 machine alloc_bytessolvedynbufs_12(
-    candidate: |dyn|::DynamicBuffer<|dp|::ClassCost>,
-    tree: |dyn|::DynamicBuffer<|dp|::ClassCost>,
-    marks: |dyn|::DynamicBuffer<|dp|::ForestClass>,
-    shared_u64: |dyn|::DynamicBuffer<u64>,
-    reachable_bool: |dyn|::DynamicBuffer<bool8>,
-    shared_bool: |dyn|::DynamicBuffer<bool8>,
-    last_parent: |dyn|::DynamicBuffer<u64>,
-    avail_u64: |dyn|::DynamicBuffer<u64>,
-    emitted: |dyn|::DynamicBuffer<bool8>,
-    stack: |dyn|::DynamicBuffer<|dp|::StackFrame>,
-    sched: |dyn|::DynamicBuffer<u32>,
-    selected_has: |dyn|::DynamicBuffer<bool8>
+    candidate: |dynamic_buffer|::DynamicBuffer<|dp_solver|::ClassCost>,
+    tree: |dynamic_buffer|::DynamicBuffer<|dp_solver|::ClassCost>,
+    marks: |dynamic_buffer|::DynamicBuffer<|dp_solver|::ForestClass>,
+    shared_u64: |dynamic_buffer|::DynamicBuffer<u64>,
+    reachable_bool: |dynamic_buffer|::DynamicBuffer<bool8>,
+    shared_bool: |dynamic_buffer|::DynamicBuffer<bool8>,
+    last_parent: |dynamic_buffer|::DynamicBuffer<u64>,
+    avail_u64: |dynamic_buffer|::DynamicBuffer<u64>,
+    emitted: |dynamic_buffer|::DynamicBuffer<bool8>,
+    stack: |dynamic_buffer|::DynamicBuffer<|dp_solver|::StackFrame>,
+    sched: |dynamic_buffer|::DynamicBuffer<u32>,
+    selected_has: |dynamic_buffer|::DynamicBuffer<bool8>
 ) -> BytesSolveDynAlloc
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: BytesSolveDynAlloc = match |dyn|::allocate_zeroed::<u32>(128u64) {
-        |dyn|::CreateOutcome::Failed -> {
-            |dyn|::release::<bool8>(move selected_has);
-            |dyn|::release::<u32>(move sched);
-            |dyn|::release::<|dp|::StackFrame>(move stack);
-            |dyn|::release::<bool8>(move emitted);
-            |dyn|::release::<u64>(move avail_u64);
-            |dyn|::release::<u64>(move last_parent);
-            |dyn|::release::<bool8>(move shared_bool);
-            |dyn|::release::<bool8>(move reachable_bool);
-            |dyn|::release::<u64>(move shared_u64);
-            |dyn|::release::<|dp|::ForestClass>(move marks);
-            |dyn|::release::<|dp|::ClassCost>(move tree);
-            |dyn|::release::<|dp|::ClassCost>(move candidate);
+    let outcome: BytesSolveDynAlloc = match |dynamic_buffer|::allocate_zeroed::<u32>(128u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> {
+            |dynamic_buffer|::release::<bool8>(move selected_has);
+            |dynamic_buffer|::release::<u32>(move sched);
+            |dynamic_buffer|::release::<|dp_solver|::StackFrame>(move stack);
+            |dynamic_buffer|::release::<bool8>(move emitted);
+            |dynamic_buffer|::release::<u64>(move avail_u64);
+            |dynamic_buffer|::release::<u64>(move last_parent);
+            |dynamic_buffer|::release::<bool8>(move shared_bool);
+            |dynamic_buffer|::release::<bool8>(move reachable_bool);
+            |dynamic_buffer|::release::<u64>(move shared_u64);
+            |dynamic_buffer|::release::<|dp_solver|::ForestClass>(move marks);
+            |dynamic_buffer|::release::<|dp_solver|::ClassCost>(move tree);
+            |dynamic_buffer|::release::<|dp_solver|::ClassCost>(move candidate);
             BytesSolveDynAlloc::Failed
         },
-        |dyn|::CreateOutcome::Ok { buffer as ok_selected_node } ->
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as ok_selected_node } ->
             BytesSolveDynAlloc::Ok {
                 bufs: BytesSolveDynBufs {
                     candidate: move candidate,
@@ -3200,8 +3215,8 @@ machine alloc_bytessolvedynbufs_12(
 }
 
 machine copy_class_costs_loop(
-    source: @[|dp|::ClassCost],
-    destination: @mutable [|dp|::ClassCost],
+    source: @[|dp_solver|::ClassCost],
+    destination: @mutable [|dp_solver|::ClassCost],
     count: u64,
     class_index: u64
 )
@@ -3219,15 +3234,15 @@ machine copy_class_costs_loop(
 
 machine count_emittable_in_span(
     span_start: u64,
-    span_len: u64,
+    span_length: u64,
     can_emit: @[bool8],
     offset: u64,
     accumulator: u64
 ) -> u64
-    requires offset <= span_len
-    terminates by span_len - offset
+    requires offset <= span_length
+    terminates by span_length - offset
 {
-    let outcome: u64 = match offset < span_len {
+    let outcome: u64 = match offset < span_length {
         true ->
             match span_start <= can_emit.length && offset < can_emit.length - span_start {
                 true -> {
@@ -3235,7 +3250,7 @@ machine count_emittable_in_span(
                         true -> accumulator + 1u64,
                         false -> accumulator
                     };
-                    count_emittable_in_span(span_start, span_len, can_emit, offset + 1u64, next_acc)
+                    count_emittable_in_span(span_start, span_length, can_emit, offset + 1u64, next_acc)
                 },
                 false -> accumulator
             },
@@ -3247,7 +3262,7 @@ machine count_emittable_in_span(
 machine has_competing_class_loop(
     order: @[u32],
     class_count: u64,
-    classes: @[|dp|::EClassSpan],
+    classes: @[|dp_solver|::EClassSpan],
     can_emit: @[bool8],
     order_index: u64
 ) -> bool8
@@ -3259,7 +3274,7 @@ machine has_competing_class_loop(
             let class_index: u64 = order[order_index] as u64;
             match class_index < class_count && class_index < classes.length {
                 true -> {
-                    let span: |dp|::EClassSpan = classes[class_index];
+                    let span: |dp_solver|::EClassSpan = classes[class_index];
                     match count_emittable_in_span(span.nodes_start as u64, span.nodes_len as u64, can_emit, 0u64, 0u64) > 1u64 {
                         true -> true,
                         false -> has_competing_class_loop(order, class_count, classes, can_emit, order_index + 1u64)
@@ -3275,21 +3290,21 @@ machine has_competing_class_loop(
 
 machine span_all_emittable_priced(
     span_start: u64,
-    span_len: u64,
+    span_length: u64,
     can_emit: @[bool8],
     has_price: @[bool8],
     offset: u64
 ) -> bool8
-    requires offset <= span_len
-    terminates by span_len - offset
+    requires offset <= span_length
+    terminates by span_length - offset
 {
-    let outcome: bool8 = match offset < span_len {
+    let outcome: bool8 = match offset < span_length {
         true ->
             match span_start <= can_emit.length && offset < can_emit.length - span_start && span_start <= has_price.length && offset < has_price.length - span_start {
                 true ->
                     match can_emit[span_start + offset] && !has_price[span_start + offset] {
                         true -> false,
-                        false -> span_all_emittable_priced(span_start, span_len, can_emit, has_price, offset + 1u64)
+                        false -> span_all_emittable_priced(span_start, span_length, can_emit, has_price, offset + 1u64)
                     },
                 false -> false
             },
@@ -3301,7 +3316,7 @@ machine span_all_emittable_priced(
 machine all_emittable_priced_loop(
     order: @[u32],
     class_count: u64,
-    classes: @[|dp|::EClassSpan],
+    classes: @[|dp_solver|::EClassSpan],
     can_emit: @[bool8],
     has_price: @[bool8],
     order_index: u64
@@ -3314,7 +3329,7 @@ machine all_emittable_priced_loop(
             let class_index: u64 = order[order_index] as u64;
             match class_index < class_count && class_index < classes.length {
                 true -> {
-                    let span: |dp|::EClassSpan = classes[class_index];
+                    let span: |dp_solver|::EClassSpan = classes[class_index];
                     match span_all_emittable_priced(span.nodes_start as u64, span.nodes_len as u64, can_emit, has_price, 0u64) {
                         true -> all_emittable_priced_loop(order, class_count, classes, can_emit, has_price, order_index + 1u64),
                         false -> false
@@ -3331,7 +3346,7 @@ machine all_emittable_priced_loop(
 machine all_roots_ready_loop(
     roots: @[u32],
     class_count: u64,
-    costs: @[|dp|::ClassCost],
+    costs: @[|dp_solver|::ClassCost],
     root_index: u64
 ) -> bool8
     requires class_count <= costs.length && root_index <= roots.length
@@ -3396,9 +3411,9 @@ machine mark_roots_bool_loop(
 }
 
 machine node_children_all_ready(
-    node: |dp|::ENodeRecord,
+    node: |dp_solver|::ENodeRecord,
     class_count: u64,
-    tree: @[|dp|::ClassCost]
+    tree: @[|dp_solver|::ClassCost]
 ) -> bool8
     requires class_count <= tree.length
 {
@@ -3440,11 +3455,11 @@ machine mark_child_edge_sharing(
 machine mark_realizable_alts_loop(
     parent_class: u64,
     span_start: u64,
-    span_len: u64,
+    span_length: u64,
     class_count: u64,
-    nodes: @[|dp|::ENodeRecord],
+    nodes: @[|dp_solver|::ENodeRecord],
     can_emit: @[bool8],
-    tree: @[|dp|::ClassCost],
+    tree: @[|dp_solver|::ClassCost],
     reachable_bool: @mutable [bool8],
     shared_bool: @mutable [bool8],
     last_parent: @mutable [u64],
@@ -3452,15 +3467,15 @@ machine mark_realizable_alts_loop(
 )
     requires class_count <= 128u64 && class_count <= tree.length
     requires reachable_bool.length == 128u64 && shared_bool.length == 128u64 && last_parent.length == 128u64
-    requires offset <= span_len
-    terminates by span_len - offset
+    requires offset <= span_length
+    terminates by span_length - offset
 {
-    match offset < span_len {
+    match offset < span_length {
         true ->
             match span_start <= nodes.length && offset < nodes.length - span_start && span_start <= can_emit.length && offset < can_emit.length - span_start {
                 true -> {
                     let nid: u64 = span_start + offset;
-                    let node: |dp|::ENodeRecord = nodes[nid];
+                    let node: |dp_solver|::ENodeRecord = nodes[nid];
                     match can_emit[nid] && node_children_all_ready(node, class_count, tree) {
                         true -> {
                             match node.arity >= 1u8 {
@@ -3487,7 +3502,7 @@ machine mark_realizable_alts_loop(
                     mark_realizable_alts_loop(
                         parent_class,
                         span_start,
-                        span_len,
+                        span_length,
                         class_count,
                         nodes,
                         can_emit,
@@ -3507,10 +3522,10 @@ machine mark_realizable_alts_loop(
 machine mark_reachable_shared_reverse(
     order: @[u32],
     class_count: u64,
-    classes: @[|dp|::EClassSpan],
-    nodes: @[|dp|::ENodeRecord],
+    classes: @[|dp_solver|::EClassSpan],
+    nodes: @[|dp_solver|::ENodeRecord],
     can_emit: @[bool8],
-    tree: @[|dp|::ClassCost],
+    tree: @[|dp_solver|::ClassCost],
     reachable_bool: @mutable [bool8],
     shared_bool: @mutable [bool8],
     last_parent: @mutable [u64],
@@ -3523,11 +3538,11 @@ machine mark_reachable_shared_reverse(
 {
     match remaining > 0u64 {
         true -> {
-            let next_rem: u64 = remaining - 1u64;
-            let parent_class: u64 = order[next_rem] as u64;
+            let next_remaining: u64 = remaining - 1u64;
+            let parent_class: u64 = order[next_remaining] as u64;
             match parent_class < class_count && parent_class < 128u64 && parent_class < classes.length && reachable_bool[parent_class] {
                 true -> {
-                    let span: |dp|::EClassSpan = classes[parent_class];
+                    let span: |dp_solver|::EClassSpan = classes[parent_class];
                     mark_realizable_alts_loop(
                         parent_class,
                         span.nodes_start as u64,
@@ -3544,7 +3559,7 @@ machine mark_reachable_shared_reverse(
                 },
                 false -> {}
             };
-            mark_reachable_shared_reverse(order, class_count, classes, nodes, can_emit, tree, reachable_bool, shared_bool, last_parent, next_rem)
+            mark_reachable_shared_reverse(order, class_count, classes, nodes, can_emit, tree, reachable_bool, shared_bool, last_parent, next_remaining)
         },
         false -> {}
     };
@@ -3553,7 +3568,7 @@ machine mark_reachable_shared_reverse(
 machine has_paid_shared_class(
     class_count: u64,
     shared_bool: @[bool8],
-    tree: @[|dp|::ClassCost],
+    tree: @[|dp_solver|::ClassCost],
     use_prices: bool8,
     class_index: u64
 ) -> bool8
@@ -3576,20 +3591,20 @@ machine has_paid_shared_class(
 
 machine bool_flags_to_shared_u64(
     flags: @[bool8],
-    out_u64: @mutable [u64],
+    output_u64: @mutable [u64],
     count: u64,
     class_index: u64
 )
-    requires count <= flags.length && count <= out_u64.length && class_index <= count
+    requires count <= flags.length && count <= output_u64.length && class_index <= count
     terminates by count - class_index
 {
     match class_index < count {
         true -> {
-            out_u64[class_index] = match flags[class_index] {
+            output_u64[class_index] = match flags[class_index] {
                 true -> 2u64,
                 false -> 0u64
             };
-            bool_flags_to_shared_u64(flags, out_u64, count, class_index + 1u64)
+            bool_flags_to_shared_u64(flags, output_u64, count, class_index + 1u64)
         },
         false -> {}
     };
@@ -3613,58 +3628,58 @@ machine clear_bool_slice(
 
 machine schedule_multi_roots_loop(
     roots: @[u32],
-    nodes: @[|dp|::ENodeRecord],
-    costs: @[|dp|::ClassCost],
+    nodes: @[|dp_solver|::ENodeRecord],
+    costs: @[|dp_solver|::ClassCost],
     emitted: @mutable [bool8],
-    stack: @mutable [|dp|::StackFrame],
-    out_sched: @mutable [u32],
-    out_len: u64,
+    stack: @mutable [|dp_solver|::StackFrame],
+    output_sched: @mutable [u32],
+    output_length: u64,
     root_index: u64
 ) -> u64
-    requires root_index <= roots.length && out_len <= out_sched.length
-    ensures result <= out_sched.length
+    requires root_index <= roots.length && output_length <= output_sched.length
+    ensures result <= output_sched.length
     terminates by roots.length - root_index
 {
     let outcome: u64 = match root_index < roots.length {
         true -> {
-            let added: u64 = |dp|::schedule_root(nodes, costs, roots[root_index], emitted, stack, @mutable out_sched[out_len..]);
-            let next_len: u64 = match added <= out_sched.length - out_len {
-                true -> out_len + added,
-                false -> out_sched.length
+            let added: u64 = |dp_solver|::schedule_root(nodes, costs, roots[root_index], emitted, stack, @mutable output_sched[output_length..]);
+            let next_length: u64 = match added <= output_sched.length - output_length {
+                true -> output_length + added,
+                false -> output_sched.length
             };
-            schedule_multi_roots_loop(roots, nodes, costs, emitted, stack, out_sched, next_len, root_index + 1u64)
+            schedule_multi_roots_loop(roots, nodes, costs, emitted, stack, output_sched, next_length, root_index + 1u64)
         },
-        false -> out_len
+        false -> output_length
     };
     outcome
 }
 
 machine analyze_winner_schedule_loop(
     sched: @[u32],
-    sched_len: u64,
+    sched_length: u64,
     class_count: u64,
-    nodes: @[|dp|::ENodeRecord],
-    winner: @[|dp|::ClassCost],
+    nodes: @[|dp_solver|::ENodeRecord],
+    winner: @[|dp_solver|::ClassCost],
     reachable_bool: @mutable [bool8],
     shared_bool: @mutable [bool8],
     last_parent: @mutable [u64],
-    pos_index: u64
+    position_index: u64
 )
-    requires sched_len <= sched.length && class_count <= 128u64 && class_count <= winner.length
+    requires sched_length <= sched.length && class_count <= 128u64 && class_count <= winner.length
     requires reachable_bool.length == 128u64 && shared_bool.length == 128u64 && last_parent.length == 128u64
-    requires pos_index <= sched_len
-    terminates by sched_len - pos_index
+    requires position_index <= sched_length
+    terminates by sched_length - position_index
 {
-    match pos_index < sched_len {
+    match position_index < sched_length {
         true -> {
-            let parent_class: u64 = sched[pos_index] as u64;
+            let parent_class: u64 = sched[position_index] as u64;
             match parent_class < class_count && parent_class < 128u64 && parent_class < winner.length && winner[parent_class].ready {
                 true -> {
                     reachable_bool[parent_class] = true;
                     let nid: u64 = winner[parent_class].best_node as u64;
                     match nid < nodes.length {
                         true -> {
-                            let node: |dp|::ENodeRecord = nodes[nid];
+                            let node: |dp_solver|::ENodeRecord = nodes[nid];
                             match node.arity >= 1u8 {
                                 true -> {
                                     let c0: u64 = node.c0 as u64;
@@ -3725,7 +3740,7 @@ machine analyze_winner_schedule_loop(
                 },
                 false -> {}
             };
-            analyze_winner_schedule_loop(sched, sched_len, class_count, nodes, winner, reachable_bool, shared_bool, last_parent, pos_index + 1u64)
+            analyze_winner_schedule_loop(sched, sched_length, class_count, nodes, winner, reachable_bool, shared_bool, last_parent, position_index + 1u64)
         },
         false -> {}
     };
@@ -3733,23 +3748,23 @@ machine analyze_winner_schedule_loop(
 
 machine sched_has_private_work(
     sched: @[u32],
-    sched_len: u64,
+    sched_length: u64,
     class_count: u64,
     shared_bool: @[bool8],
-    winner: @[|dp|::ClassCost],
-    pos_index: u64
+    winner: @[|dp_solver|::ClassCost],
+    position_index: u64
 ) -> bool8
-    requires sched_len <= sched.length && class_count <= 128u64 && shared_bool.length == 128u64 && class_count <= winner.length
-    requires pos_index <= sched_len
-    terminates by sched_len - pos_index
+    requires sched_length <= sched.length && class_count <= 128u64 && shared_bool.length == 128u64 && class_count <= winner.length
+    requires position_index <= sched_length
+    terminates by sched_length - position_index
 {
-    let outcome: bool8 = match pos_index < sched_len {
+    let outcome: bool8 = match position_index < sched_length {
         true -> {
-            let class_idx: u64 = sched[pos_index] as u64;
-            match class_idx < class_count && class_idx < 128u64 && class_idx < winner.length && !shared_bool[class_idx] && winner[class_idx].ready
-                    && winner[class_idx].cycle_cost != 0u32 {
+            let class_index: u64 = sched[position_index] as u64;
+            match class_index < class_count && class_index < 128u64 && class_index < winner.length && !shared_bool[class_index] && winner[class_index].ready
+                    && winner[class_index].cycle_cost != 0u32 {
                 true -> true,
-                false -> sched_has_private_work(sched, sched_len, class_count, shared_bool, winner, pos_index + 1u64)
+                false -> sched_has_private_work(sched, sched_length, class_count, shared_bool, winner, position_index + 1u64)
             }
         },
         false -> false
@@ -3759,24 +3774,24 @@ machine sched_has_private_work(
 
 machine sched_has_nonroot_shared_work(
     sched: @[u32],
-    sched_len: u64,
+    sched_length: u64,
     class_count: u64,
     shared_bool: @[bool8],
     is_root: @[bool8],
-    winner: @[|dp|::ClassCost],
-    pos_index: u64
+    winner: @[|dp_solver|::ClassCost],
+    position_index: u64
 ) -> bool8
-    requires sched_len <= sched.length && class_count <= 128u64 && shared_bool.length == 128u64 && is_root.length == 128u64 && class_count <= winner.length
-    requires pos_index <= sched_len
-    terminates by sched_len - pos_index
+    requires sched_length <= sched.length && class_count <= 128u64 && shared_bool.length == 128u64 && is_root.length == 128u64 && class_count <= winner.length
+    requires position_index <= sched_length
+    terminates by sched_length - position_index
 {
-    let outcome: bool8 = match pos_index < sched_len {
+    let outcome: bool8 = match position_index < sched_length {
         true -> {
-            let class_idx: u64 = sched[pos_index] as u64;
-            match class_idx < class_count && class_idx < 128u64 && class_idx < winner.length && shared_bool[class_idx] && !is_root[class_idx]
-                    && winner[class_idx].ready && winner[class_idx].cycle_cost != 0u32 {
+            let class_index: u64 = sched[position_index] as u64;
+            match class_index < class_count && class_index < 128u64 && class_index < winner.length && shared_bool[class_index] && !is_root[class_index]
+                    && winner[class_index].ready && winner[class_index].cycle_cost != 0u32 {
                 true -> true,
-                false -> sched_has_nonroot_shared_work(sched, sched_len, class_count, shared_bool, is_root, winner, pos_index + 1u64)
+                false -> sched_has_nonroot_shared_work(sched, sched_length, class_count, shared_bool, is_root, winner, position_index + 1u64)
             }
         },
         false -> false
@@ -3788,7 +3803,7 @@ machine exact_matches_winner_loop(
     class_count: u64,
     selected_has: @[bool8],
     selected_node: @[u32],
-    winner: @[|dp|::ClassCost],
+    winner: @[|dp_solver|::ClassCost],
     class_index: u64
 ) -> bool8
     requires class_count <= 128u64 && selected_has.length == 128u64 && selected_node.length == 128u64 && class_count <= winner.length
@@ -3813,17 +3828,17 @@ public machine solve_roots_for_bytes(
     selected: |selections|::OptimizationSelections,
     class_count: u64,
     topo: @[u32],
-    classes: @[|dp|::EClassSpan],
-    nodes: @[|dp|::ENodeRecord],
+    classes: @[|dp_solver|::EClassSpan],
+    nodes: @[|dp_solver|::ENodeRecord],
     roots: @[u32],
     can_emit: @[bool8],
     has_price: @[bool8],
     prices: @[u32],
     has_const_val: @[bool8],
-    model: |cm|::TargetCostModel,
-    out_winner: @mutable [|dp|::ClassCost]
+    model: |cost_model|::TargetCostModel,
+    out_winner: @mutable [|dp_solver|::ClassCost]
 ) -> BytesSolveResult
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     requires out_winner.length == 128u64
 {
     let selected_outcome: BytesSolveResult = match alloc_bytessolvedynbufs() {
@@ -3837,20 +3852,20 @@ public machine solve_roots_for_bytes(
                 winner_cycles: 0u64
             },
         BytesSolveDynAlloc::Ok { bufs as bs_raw } -> {
-            mutable bs_bufs: BytesSolveDynBufs = move bs_raw;
-            let s_candidate: @mutable [|dp|::ClassCost] = |dyn|::as_mut_slice::<|dp|::ClassCost>(@mutable bs_bufs.candidate);
-            let s_tree: @mutable [|dp|::ClassCost] = |dyn|::as_mut_slice::<|dp|::ClassCost>(@mutable bs_bufs.tree);
-            let s_marks: @mutable [|dp|::ForestClass] = |dyn|::as_mut_slice::<|dp|::ForestClass>(@mutable bs_bufs.marks);
-            let s_shared_u64: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable bs_bufs.shared_u64);
-            let s_reachable_bool: @mutable [bool8] = |dyn|::as_mut_slice::<bool8>(@mutable bs_bufs.reachable_bool);
-            let s_shared_bool: @mutable [bool8] = |dyn|::as_mut_slice::<bool8>(@mutable bs_bufs.shared_bool);
-            let s_last_parent: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable bs_bufs.last_parent);
-            let s_avail_u64: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable bs_bufs.avail_u64);
-            let s_emitted: @mutable [bool8] = |dyn|::as_mut_slice::<bool8>(@mutable bs_bufs.emitted);
-            let s_stack: @mutable [|dp|::StackFrame] = |dyn|::as_mut_slice::<|dp|::StackFrame>(@mutable bs_bufs.stack);
-            let s_sched: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable bs_bufs.sched);
-            let s_selected_has: @mutable [bool8] = |dyn|::as_mut_slice::<bool8>(@mutable bs_bufs.selected_has);
-            let s_selected_node: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable bs_bufs.selected_node);
+            mutable bs_buffers: BytesSolveDynBufs = move bs_raw;
+            let s_candidate: @mutable [|dp_solver|::ClassCost] = |dynamic_buffer|::as_mut_slice::<|dp_solver|::ClassCost>(@mutable bs_buffers.candidate);
+            let s_tree: @mutable [|dp_solver|::ClassCost] = |dynamic_buffer|::as_mut_slice::<|dp_solver|::ClassCost>(@mutable bs_buffers.tree);
+            let s_marks: @mutable [|dp_solver|::ForestClass] = |dynamic_buffer|::as_mut_slice::<|dp_solver|::ForestClass>(@mutable bs_buffers.marks);
+            let s_shared_u64: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(@mutable bs_buffers.shared_u64);
+            let s_reachable_bool: @mutable [bool8] = |dynamic_buffer|::as_mut_slice::<bool8>(@mutable bs_buffers.reachable_bool);
+            let s_shared_bool: @mutable [bool8] = |dynamic_buffer|::as_mut_slice::<bool8>(@mutable bs_buffers.shared_bool);
+            let s_last_parent: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(@mutable bs_buffers.last_parent);
+            let s_avail_u64: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(@mutable bs_buffers.avail_u64);
+            let s_emitted: @mutable [bool8] = |dynamic_buffer|::as_mut_slice::<bool8>(@mutable bs_buffers.emitted);
+            let s_stack: @mutable [|dp_solver|::StackFrame] = |dynamic_buffer|::as_mut_slice::<|dp_solver|::StackFrame>(@mutable bs_buffers.stack);
+            let s_sched: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable bs_buffers.sched);
+            let s_selected_has: @mutable [bool8] = |dynamic_buffer|::as_mut_slice::<bool8>(@mutable bs_buffers.selected_has);
+            let s_selected_node: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable bs_buffers.selected_node);
             let outcome: BytesSolveResult = match s_candidate.length != 128u64 || s_tree.length != 128u64 || s_marks.length != 128u64 || s_shared_u64.length != 128u64
                     || s_reachable_bool.length != 128u64 || s_shared_bool.length != 128u64 || s_last_parent.length != 128u64 || s_avail_u64.length != 128u64
                     || s_emitted.length != 128u64 || s_stack.length != 256u64 || s_sched.length != 128u64 || s_selected_has.length != 128u64 || s_selected_node.length != 128u64 {
@@ -3891,7 +3906,7 @@ public machine solve_roots_for_bytes(
                         s_selected_node
                     )
             };
-            release_bytessolvedynbufs(move bs_bufs);
+            release_bytessolvedynbufs(move bs_buffers);
             outcome
         }
     };
@@ -3902,30 +3917,30 @@ machine solve_roots_for_bytes_with_bufs(
     selected: |selections|::OptimizationSelections,
     class_count: u64,
     topo: @[u32],
-    classes: @[|dp|::EClassSpan],
-    nodes: @[|dp|::ENodeRecord],
+    classes: @[|dp_solver|::EClassSpan],
+    nodes: @[|dp_solver|::ENodeRecord],
     roots: @[u32],
     can_emit: @[bool8],
     has_price: @[bool8],
     prices: @[u32],
-    has_const_val: @[bool8],
-    model: |cm|::TargetCostModel,
-    ws_winner: @mutable [|dp|::ClassCost],
-    ws_candidate: @mutable [|dp|::ClassCost],
-    ws_tree: @mutable [|dp|::ClassCost],
-    ws_marks: @mutable [|dp|::ForestClass],
+    has_const_value: @[bool8],
+    model: |cost_model|::TargetCostModel,
+    ws_winner: @mutable [|dp_solver|::ClassCost],
+    ws_candidate: @mutable [|dp_solver|::ClassCost],
+    ws_tree: @mutable [|dp_solver|::ClassCost],
+    ws_marks: @mutable [|dp_solver|::ForestClass],
     ws_shared_u64: @mutable [u64],
     ws_reachable_bool: @mutable [bool8],
     ws_shared_bool: @mutable [bool8],
     ws_last_parent: @mutable [u64],
     ws_avail_u64: @mutable [u64],
     ws_emitted: @mutable [bool8],
-    ws_stack: @mutable [|dp|::StackFrame],
+    ws_stack: @mutable [|dp_solver|::StackFrame],
     ws_sched: @mutable [u32],
     ws_selected_has: @mutable [bool8],
     ws_selected_node: @mutable [u32]
 ) -> BytesSolveResult
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     requires ws_winner.length == 128u64 && ws_candidate.length == 128u64 && ws_tree.length == 128u64
     requires ws_marks.length == 128u64 && ws_shared_u64.length == 128u64 && ws_reachable_bool.length == 128u64
     requires ws_shared_bool.length == 128u64 && ws_last_parent.length == 128u64 && ws_avail_u64.length == 128u64
@@ -3954,7 +3969,7 @@ machine solve_roots_for_bytes_with_bufs(
                 true -> prices,
                 false -> @empty_u32[0u64..0u64]
             };
-            let tree_ok: bool8 = |dp|::solve_dp_extraction_priced(
+            let tree_ok: bool8 = |dp_solver|::solve_dp_extraction_priced(
                 topo,
                 classes,
                 nodes,
@@ -3962,7 +3977,7 @@ machine solve_roots_for_bytes_with_bufs(
                 @empty_u64[0u64..0u64],
                 can_emit,
                 active_prices,
-                has_const_val,
+                has_const_value,
                 @empty_bool[0u64..0u64],
                 @empty_u32[0u64..0u64],
                 @mutable ws_tree[0u64..class_count]
@@ -3971,7 +3986,7 @@ machine solve_roots_for_bytes_with_bufs(
                 true -> fail,
                 false -> {
                     copy_class_costs_loop(@ws_tree[0u64..class_count], @mutable ws_winner[0u64..class_count], class_count, 0u64);
-                    let tree_score: |dp|::ForestScore = |dp|::score_forest_priced(
+                    let tree_score: |dp_solver|::ForestScore = |dp_solver|::score_forest_priced(
                         topo,
                         classes,
                         nodes,
@@ -4043,8 +4058,8 @@ machine solve_roots_for_bytes_with_bufs(
                                         false -> BoundedOutcome { status: BOUNDED_ERR_NO_COVER, width: 0u8, bytes: 0u64 }
                                     };
                                     bool_flags_to_shared_u64(@ws_shared_bool[0u64..class_count], @mutable ws_avail_u64[0u64..class_count], class_count, 0u64);
-                                    mutable score: |dp|::ForestScore = tree_score;
-                                    let prop_ok: bool8 = |dp|::solve_dp_extraction_priced(
+                                    mutable score: |dp_solver|::ForestScore = tree_score;
+                                    let prop_ok: bool8 = |dp_solver|::solve_dp_extraction_priced(
                                         topo,
                                         classes,
                                         nodes,
@@ -4052,14 +4067,14 @@ machine solve_roots_for_bytes_with_bufs(
                                         @ws_avail_u64[0u64..class_count],
                                         can_emit,
                                         active_prices,
-                                        has_const_val,
+                                        has_const_value,
                                         @empty_bool[0u64..0u64],
                                         @empty_u32[0u64..0u64],
                                         @mutable ws_candidate[0u64..class_count]
                                     );
                                     match prop_ok {
                                         true -> {
-                                            let prop_score: |dp|::ForestScore = |dp|::score_forest_priced(
+                                            let prop_score: |dp_solver|::ForestScore = |dp_solver|::score_forest_priced(
                                                 topo,
                                                 classes,
                                                 nodes,
@@ -4070,7 +4085,7 @@ machine solve_roots_for_bytes_with_bufs(
                                                 @mutable ws_marks[0u64..class_count],
                                                 @mutable ws_shared_u64[0u64..class_count]
                                             );
-                                            match prop_score.ok && |dp|::forest_score_lt(prop_score, score) {
+                                            match prop_score.ok && |dp_solver|::forest_score_lt(prop_score, score) {
                                                 true -> {
                                                     copy_class_costs_loop(
                                                         @ws_candidate[0u64..class_count],
@@ -4095,7 +4110,7 @@ machine solve_roots_for_bytes_with_bufs(
                                             );
                                             mark_roots_bool_loop(roots, class_count, @mutable ws_shared_bool[..], 0u64);
                                             clear_bool_slice(@mutable ws_emitted[0u64..class_count], 0u64);
-                                            let sched_len: u64 = schedule_multi_roots_loop(
+                                            let sched_length: u64 = schedule_multi_roots_loop(
                                                 roots,
                                                 nodes,
                                                 @ws_winner[0u64..class_count],
@@ -4107,7 +4122,7 @@ machine solve_roots_for_bytes_with_bufs(
                                             );
                                             analyze_winner_schedule_loop(
                                                 @ws_sched[..],
-                                                sched_len,
+                                                sched_length,
                                                 class_count,
                                                 nodes,
                                                 @ws_winner[0u64..class_count],
@@ -4118,7 +4133,7 @@ machine solve_roots_for_bytes_with_bufs(
                                             );
                                             let has_private: bool8 = sched_has_private_work(
                                                 @ws_sched[..],
-                                                sched_len,
+                                                sched_length,
                                                 class_count,
                                                 @ws_shared_bool[..],
                                                 @ws_winner[0u64..class_count],
@@ -4131,7 +4146,7 @@ machine solve_roots_for_bytes_with_bufs(
                                                 class_count,
                                                 0u64
                                             );
-                                            let reuse_a_ok: bool8 = |dp|::solve_dp_extraction_priced(
+                                            let reuse_a_ok: bool8 = |dp_solver|::solve_dp_extraction_priced(
                                                 topo,
                                                 classes,
                                                 nodes,
@@ -4139,14 +4154,14 @@ machine solve_roots_for_bytes_with_bufs(
                                                 @ws_avail_u64[0u64..class_count],
                                                 can_emit,
                                                 active_prices,
-                                                has_const_val,
+                                                has_const_value,
                                                 @empty_bool[0u64..0u64],
                                                 @empty_u32[0u64..0u64],
                                                 @mutable ws_candidate[0u64..class_count]
                                             );
                                             match reuse_a_ok {
                                                 true -> {
-                                                    let reuse_a_score: |dp|::ForestScore = |dp|::score_forest_priced(
+                                                    let reuse_a_score: |dp_solver|::ForestScore = |dp_solver|::score_forest_priced(
                                                         topo,
                                                         classes,
                                                         nodes,
@@ -4157,7 +4172,7 @@ machine solve_roots_for_bytes_with_bufs(
                                                         @mutable ws_marks[0u64..class_count],
                                                         @mutable ws_shared_u64[0u64..class_count]
                                                     );
-                                                    match reuse_a_score.ok && |dp|::forest_score_lt(reuse_a_score, score) {
+                                                    match reuse_a_score.ok && |dp_solver|::forest_score_lt(reuse_a_score, score) {
                                                         true -> {
                                                             copy_class_costs_loop(
                                                                 @ws_candidate[0u64..class_count],
@@ -4181,7 +4196,7 @@ machine solve_roots_for_bytes_with_bufs(
                                                         class_count,
                                                         0u64
                                                     );
-                                                    let reuse_b_ok: bool8 = |dp|::solve_dp_extraction_priced(
+                                                    let reuse_b_ok: bool8 = |dp_solver|::solve_dp_extraction_priced(
                                                         topo,
                                                         classes,
                                                         nodes,
@@ -4189,14 +4204,14 @@ machine solve_roots_for_bytes_with_bufs(
                                                         @ws_avail_u64[0u64..class_count],
                                                         can_emit,
                                                         active_prices,
-                                                        has_const_val,
+                                                        has_const_value,
                                                         @empty_bool[0u64..0u64],
                                                         @empty_u32[0u64..0u64],
                                                         @mutable ws_candidate[0u64..class_count]
                                                     );
                                                     match reuse_b_ok {
                                                         true -> {
-                                                            let reuse_b_score: |dp|::ForestScore = |dp|::score_forest_priced(
+                                                            let reuse_b_score: |dp_solver|::ForestScore = |dp_solver|::score_forest_priced(
                                                                 topo,
                                                                 classes,
                                                                 nodes,
@@ -4207,7 +4222,7 @@ machine solve_roots_for_bytes_with_bufs(
                                                                 @mutable ws_marks[0u64..class_count],
                                                                 @mutable ws_shared_u64[0u64..class_count]
                                                             );
-                                                            match reuse_b_score.ok && |dp|::forest_score_lt(reuse_b_score, score) {
+                                                            match reuse_b_score.ok && |dp_solver|::forest_score_lt(reuse_b_score, score) {
                                                                 true -> {
                                                                     copy_class_costs_loop(
                                                                         @ws_candidate[0u64..class_count],
@@ -4232,7 +4247,7 @@ machine solve_roots_for_bytes_with_bufs(
                                                     mark_roots_bool_loop(roots, class_count, @mutable ws_reachable_bool[..], 0u64);
                                                     match sched_has_nonroot_shared_work(
                                                             @ws_sched[..],
-                                                            sched_len,
+                                                            sched_length,
                                                             class_count,
                                                             @ws_shared_bool[..],
                                                             @ws_reachable_bool[..],
@@ -4246,7 +4261,7 @@ machine solve_roots_for_bytes_with_bufs(
                                                                 class_count,
                                                                 0u64
                                                             );
-                                                            let out_ok: bool8 = |dp|::solve_dp_extraction_priced(
+                                                            let output_ok: bool8 = |dp_solver|::solve_dp_extraction_priced(
                                                                 topo,
                                                                 classes,
                                                                 nodes,
@@ -4254,14 +4269,14 @@ machine solve_roots_for_bytes_with_bufs(
                                                                 @ws_avail_u64[0u64..class_count],
                                                                 can_emit,
                                                                 active_prices,
-                                                                has_const_val,
+                                                                has_const_value,
                                                                 @empty_bool[0u64..0u64],
                                                                 @empty_u32[0u64..0u64],
                                                                 @mutable ws_candidate[0u64..class_count]
                                                             );
-                                                            match out_ok {
+                                                            match output_ok {
                                                                 true -> {
-                                                                    let out_score: |dp|::ForestScore = |dp|::score_forest_priced(
+                                                                    let output_score: |dp_solver|::ForestScore = |dp_solver|::score_forest_priced(
                                                                         topo,
                                                                         classes,
                                                                         nodes,
@@ -4272,7 +4287,7 @@ machine solve_roots_for_bytes_with_bufs(
                                                                         @mutable ws_marks[0u64..class_count],
                                                                         @mutable ws_shared_u64[0u64..class_count]
                                                                     );
-                                                                    match out_score.ok && |dp|::forest_score_lt(out_score, score) {
+                                                                    match output_score.ok && |dp_solver|::forest_score_lt(output_score, score) {
                                                                         true -> {
                                                                             copy_class_costs_loop(
                                                                                 @ws_candidate[0u64..class_count],
@@ -4280,7 +4295,7 @@ machine solve_roots_for_bytes_with_bufs(
                                                                                 class_count,
                                                                                 0u64
                                                                             );
-                                                                            score = out_score;
+                                                                            score = output_score;
                                                                         },
                                                                         false -> {}
                                                                     };
@@ -4341,7 +4356,7 @@ machine solve_roots_for_bytes_with_bufs(
                                                                     0u64
                                                                 ) {
                                                                 true -> {
-                                                                    let cand_ok: bool8 = |dp|::solve_dp_extraction_priced(
+                                                                    let candidate_ok: bool8 = |dp_solver|::solve_dp_extraction_priced(
                                                                         topo,
                                                                         classes,
                                                                         nodes,
@@ -4349,14 +4364,14 @@ machine solve_roots_for_bytes_with_bufs(
                                                                         @empty_u64[0u64..0u64],
                                                                         can_emit,
                                                                         active_prices,
-                                                                        has_const_val,
+                                                                        has_const_value,
                                                                         @ws_selected_has[0u64..class_count],
                                                                         @ws_selected_node[0u64..class_count],
                                                                         @mutable ws_candidate[0u64..class_count]
                                                                     );
-                                                                    let actual: |dp|::ForestScore = match cand_ok {
+                                                                    let actual: |dp_solver|::ForestScore = match candidate_ok {
                                                                         true ->
-                                                                            |dp|::score_forest_priced(
+                                                                            |dp_solver|::score_forest_priced(
                                                                                 topo,
                                                                                 classes,
                                                                                 nodes,
@@ -4368,7 +4383,7 @@ machine solve_roots_for_bytes_with_bufs(
                                                                                 @mutable ws_shared_u64[0u64..class_count]
                                                                             ),
                                                                         false ->
-                                                                            |dp|::ForestScore {
+                                                                            |dp_solver|::ForestScore {
                                                                                 ok: false,
                                                                                 bytes: 0u64,
                                                                                 cycles: 0u64,
@@ -4388,7 +4403,7 @@ machine solve_roots_for_bytes_with_bufs(
                                                                                 winner_cycles: score.cycles
                                                                             },
                                                                         false -> {
-                                                                            match |dp|::forest_score_lt(actual, score) {
+                                                                            match |dp_solver|::forest_score_lt(actual, score) {
                                                                                 true -> {
                                                                                     copy_class_costs_loop(
                                                                                         @ws_candidate[0u64..class_count],

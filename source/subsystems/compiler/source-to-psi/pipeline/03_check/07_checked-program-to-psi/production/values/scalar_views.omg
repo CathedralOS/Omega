@@ -7,7 +7,7 @@ use production/values/field_projection.omg as projection;
 use production/storage_types.omg as storage;
 use production/publication/values/value_bindings.omg;
 use {lowered_program_names}/lowered_types.omg as types;
-use {lowered_program_names}/lowered_program_ir.omg as ir;
+use {lowered_program_names}/lowered_program_ir.omg as lowered_program;
 use {psi_artifact_codec}/publication/canonical_publish.omg as codec;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar;
 
@@ -26,19 +26,19 @@ machine shared(
 
 public machine handles(
     typed: @|types|::LoweredTypes,
-    inst: |ir|::LoweredInst
+    inst: |lowered_program|::LoweredInst
 ) -> bool8 {
-    let op: u8 = inst.op;
+    let operation_code: u8 = inst.op;
     let outcome: bool8 = match {
-        op == |ir|::OP_DEREF -> |storage|::scalar_referent(typed, inst.type_id as u32),
-        op == |ir|::OP_BORROW || op == |ir|::OP_CAST -> shared(typed, inst.type_id as u32) != 0,
+        operation_code == |lowered_program|::OP_DEREF -> |storage|::scalar_referent(typed, inst.type_id as u32),
+        operation_code == |lowered_program|::OP_BORROW || operation_code == |lowered_program|::OP_CAST -> shared(typed, inst.type_id as u32) != 0,
         _ -> false
     };
     outcome
 }
 
 machine immutable(
-    program: @|ir|::LoweredProgram,
+    program: @|lowered_program|::LoweredProgram,
     id: u64,
     ty: u32,
     first: u64,
@@ -46,14 +46,14 @@ machine immutable(
 ) -> bool8 {
     let outcome: bool8 = match {
         id == 0 || id > program.locals.length || id >(program.local_count as u64) || id - 1 < first || id - 1 - first >= count -> false,
-        _ -> !|ir|::locals_at(program, id - 1).is_mutable && |ir|::locals_at(program, id - 1).type_id == ty
+        _ -> !|lowered_program|::locals_at(program, id - 1).is_mutable && |lowered_program|::locals_at(program, id - 1).type_id == ty
     };
     outcome
 }
 
 public machine retain(
     typed: @|types|::LoweredTypes,
-    program: @|ir|::LoweredProgram,
+    program: @|lowered_program|::LoweredProgram,
     slot: u64,
     block: u64,
     first: u64,
@@ -63,31 +63,32 @@ public machine retain(
     let outcome: bool8 = match {
         slot >= program.insts.length || slot >= values.length -> false,
         _ -> {
-            let inst: |ir|::LoweredInst = |ir|::insts_at(program, slot);
-            let target: u32 = shared(typed, inst.type_id as u32);
-            let a: u64 = inst.arg_a as u64;
-            let b: u64 = inst.arg_b as u64;
+            let instruction: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, slot);
+            let target: u32 = shared(typed, instruction.type_id as u32);
+            let first_operand: u64 = instruction.arg_a as u64;
+            let second_operand: u64 = instruction.arg_b as u64;
             match {
-                target == 0 || inst.imm_u64 != 0 -> false,
-                a == 0 || a > slot || a <= block || a > values.length || a > program.insts.length -> false,
-                inst.op == |ir|::OP_BORROW -> {
-                    let base: |ir|::LoweredInst = |ir|::insts_at(program, a - 1);
+                target == 0 || instruction.imm_u64 != 0 -> false,
+                first_operand == 0 || first_operand > slot || first_operand <= block || first_operand > values.length || first_operand > program.insts.length ->
+                    false,
+                instruction.op == |lowered_program|::OP_BORROW -> {
+                    let base: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, first_operand - 1);
                     match {
-                        inst.arg_b != |types|::REF_ACCESS_SHARED || base.type_id != target -> false,
-                        base.op != |ir|::OP_LOAD_LOCAL && base.op != |ir|::OP_PARAM -> false,
+                        instruction.arg_b != |types|::REF_ACCESS_SHARED || base.type_id != target -> false,
+                        base.op != |lowered_program|::OP_LOAD_LOCAL && base.op != |lowered_program|::OP_PARAM -> false,
                         !immutable(program, base.arg_a as u64, target, first, count) -> false,
                         _ -> {
-                            values[slot] = |projection|::Place { scalar_source: inst.arg_a, .. };
+                            values[slot] = |projection|::Place { scalar_source: instruction.arg_a, .. };
                             true
                         }
                     }
                 },
-                inst.op == |ir|::OP_CAST && b == 0 && values[a - 1].scalar_source != 0 -> {
-                    let source: u32 = shared(typed, |ir|::insts_at(program, a - 1).type_id as u32);
+                instruction.op == |lowered_program|::OP_CAST && second_operand == 0 && values[first_operand - 1].scalar_source != 0 -> {
+                    let source: u32 = shared(typed, |lowered_program|::insts_at(program, first_operand - 1).type_id as u32);
                     let from: |scalar|::ScalarType = |storage|::scalar_type_for_type_id(typed, source);
-                    let to: |scalar|::ScalarType = |storage|::scalar_type_for_type_id(typed, target);
-                    values[slot] = values[a - 1];
-                    source != 0 && from.width != 0 && from.width == to.width
+                    let scalar_type: |scalar|::ScalarType = |storage|::scalar_type_for_type_id(typed, target);
+                    values[slot] = values[first_operand - 1];
+                    source != 0 && from.width != 0 && from.width == scalar_type.width
                 },
                 _ -> false
             }
@@ -121,7 +122,7 @@ public data ReadResult [copy] {
 
 public machine read(
     typed: @|types|::LoweredTypes,
-    program: @|ir|::LoweredProgram,
+    program: @|lowered_program|::LoweredProgram,
     slot: u64,
     block: u64,
     values: @mutable [|projection|::Place],
@@ -135,27 +136,29 @@ public machine read(
     let outcome: ReadResult = match {
         slot >= program.insts.length -> refused,
         _ -> {
-            let inst: |ir|::LoweredInst = |ir|::insts_at(program, slot);
-            let ref_id: u64 = inst.arg_a as u64;
+            let instruction: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, slot);
+            let reference_id: u64 = instruction.arg_a as u64;
             match {
-                inst.op != |ir|::OP_DEREF || inst.arg_b != 0 || inst.imm_u64 != 0 || !|storage|::scalar_referent(typed, inst.type_id as u32) -> refused,
-                ref_id == 0 || ref_id <= block || ref_id > slot || ref_id > values.length || ref_id > program.insts.length -> refused,
+                instruction.op != |lowered_program|::OP_DEREF || instruction.arg_b != 0 || instruction.imm_u64 != 0 || !|storage|::scalar_referent(typed, instruction.type_id as u32) ->
+                    refused,
+                reference_id == 0 || reference_id <= block || reference_id > slot || reference_id > values.length || reference_id > program.insts.length ->
+                    refused,
                 _ -> {
-                    let place: |projection|::Place = values[ref_id - 1];
-                    let id: u64 = place.scalar_source as u64;
-                    match id == 0 {
+                    let place: |projection|::Place = values[reference_id - 1];
+                    let scalar_source_id: u64 = place.scalar_source as u64;
+                    match scalar_source_id == 0 {
                         true -> {
-                            let reference: |ir|::LoweredInst = |ir|::insts_at(program, ref_id - 1);
-                            let to: |scalar|::ScalarType = |storage|::scalar_type_for_type_id(typed, inst.type_id as u32);
+                            let reference: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, reference_id - 1);
+                            let to: |scalar|::ScalarType = |storage|::scalar_type_for_type_id(typed, instruction.type_id as u32);
                             let result: |scalar|::ScalarValue = |scalar|::ScalarValue { id: value, scalar_type: to };
                             match {
-                                readable_scalar_ref(typed, reference.type_id as u32) != inst.type_id || place.access != |storage|::borrow_access(|types|::type_data_b(@typed.pool, reference.type_id as u32)) ->
+                                readable_scalar_ref(typed, reference.type_id as u32) != instruction.type_id || place.access != |storage|::borrow_access(|types|::type_data_b(@typed.pool, reference.type_id as u32)) ->
                                     refused,
                                 |returned_borrow|::temporary(reference.op, place, input) -> {
                                     match |codec|::primitive_carrier(input, place.storage, to) && |codec|::push_referent_read(input, op, place.id, result)
                                             && |codec|::release_reference(input, op +| 1, place.id) {
                                         true -> {
-                                            values[ref_id - 1] = |projection|::Place { .. };
+                                            values[reference_id - 1] = |projection|::Place { .. };
                                             ReadResult { value: value, next_op: op +| 2, released: true }
                                         },
                                         false -> refused
@@ -167,14 +170,15 @@ public machine read(
                             }
                         },
                         false -> {
-                            let origin: u64 = id -| 1;
+                            let origin: u64 = scalar_source_id -| 1;
                             match {
-                                shared(typed, |ir|::insts_at(program, ref_id - 1).type_id as u32) != inst.type_id -> refused,
-                                id <= block || id >= ref_id || origin >= program.insts.length || origin >= remap.length || origin >= carriers.length -> refused,
+                                shared(typed, |lowered_program|::insts_at(program, reference_id - 1).type_id as u32) != instruction.type_id -> refused,
+                                scalar_source_id <= block || scalar_source_id >= reference_id || origin >= program.insts.length || origin >= remap.length || origin >= carriers.length ->
+                                    refused,
                                 _ -> {
-                                    let source: u32 = |ir|::insts_at(program, origin).type_id as u32;
+                                    let source: u32 = |lowered_program|::insts_at(program, origin).type_id as u32;
                                     let from: |scalar|::ScalarType = |storage|::scalar_type_for_type_id(typed, source);
-                                    let to: |scalar|::ScalarType = |storage|::scalar_type_for_type_id(typed, inst.type_id as u32);
+                                    let to: |scalar|::ScalarType = |storage|::scalar_type_for_type_id(typed, instruction.type_id as u32);
                                     match |storage|::fixed_integer(typed, source) && from.width == to.width && |scalar|::same_type(
                                             from,
                                             |value_bindings|::unpack_scalar_type(carriers[origin])

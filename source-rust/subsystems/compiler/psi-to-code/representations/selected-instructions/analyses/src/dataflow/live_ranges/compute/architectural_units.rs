@@ -145,7 +145,7 @@ pub(super) fn architectural_units(
             if let Some(sb) = dense_selected {
                 let first_pos = first.position.0;
                 let term = selected_instructions::terminator_instruction(&sb.terminator);
-                let term_idx = sb.instructions.len();
+                let terminator_index = sb.instructions.len();
                 let mut visit_rev =
                     |inst_idx: usize, sel_inst: &selected_instructions::SelectedInstruction| {
                         let unit_uses = sel_inst.implicit_uses.as_slice();
@@ -204,7 +204,7 @@ pub(super) fn architectural_units(
                             }
                         }
                     };
-                visit_rev(term_idx, term);
+                visit_rev(terminator_index, term);
                 for (inst_idx, sel_inst) in sb.instructions.iter().enumerate().rev() {
                     visit_rev(inst_idx, sel_inst);
                 }
@@ -230,7 +230,7 @@ pub(super) fn architectural_units(
                 }
                 fragments_pool.extend(block_fragments.iter().rev().copied());
                 for &inst_idx in unit_effect_indices.iter().rev() {
-                    let sel_inst = if inst_idx < term_idx {
+                    let sel_inst = if inst_idx < terminator_index {
                         &sb.instructions[inst_idx]
                     } else {
                         term

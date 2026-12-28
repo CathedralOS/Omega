@@ -2,16 +2,16 @@
 // The shared binders are [parameters, motives, minors]; each tail then
 // binds the selected member's indices and its major premise.
 use declarations/inductive_rules.omg as rules;
-use reduction/terms_and_whnf.omg as tw;
-use core/levels.omg as lv;
+use reduction/terms_and_whnf.omg as term_reduction;
+use core/levels.omg;
 use core/builder.omg as build;
-use reduction/remap_memo.omg as rm;
+use reduction/remap_memo.omg as remapping_cache;
 
 public data Layout [copy] {
     base: u32;
     params: u32;
     members: u32;
-    levels: |lv|::Arguments;
+    levels: |levels|::Arguments;
     motive_sort: u32;
 }
 
@@ -19,22 +19,22 @@ machine fail(
     arena: @mutable |build|::State,
     status: u8
 ) -> u32 {
-    match arena.status == |tw|::KERNEL_OK {
+    match arena.status == |term_reduction|::KERNEL_OK {
         true -> {
             arena.status = status;
         },
         false -> {}
     };
-    |lv|::U32_MAX
+    |levels|::U32_MAX
 }
 
 machine variable(
     arena: @mutable |build|::State,
-    terms: @mutable [|tw|::TermNode],
+    terms: @mutable [|term_reduction|::TermNode],
     index: u64
 ) -> u32 {
-    transition index >(|lv|::U32_MAX as u64) {
-        true -> fail(arena, |tw|::KERNEL_ERR_OVERFLOW),
+    transition index >(|levels|::U32_MAX as u64) {
+        true -> fail(arena, |term_reduction|::KERNEL_ERR_OVERFLOW),
         false -> |build|::variable(arena, terms, index as u32)
     }
 }
@@ -42,7 +42,7 @@ machine variable(
 // Apply a consecutive group of binders in telescope order.
 machine variables(
     arena: @mutable |build|::State,
-    terms: @mutable [|tw|::TermNode],
+    terms: @mutable [|term_reduction|::TermNode],
     root: u32,
     count: u64,
     after: u64
@@ -50,7 +50,7 @@ machine variables(
     terminates by count
 {
     let outcome: u32 = match {
-        count == 0 || arena.status != |tw|::KERNEL_OK -> root,
+        count == 0 || arena.status != |term_reduction|::KERNEL_OK -> root,
         _ -> {
             let arg: u32 = variable(arena, terms, after +| (count - 1));
             let next: u32 = |build|::apply(arena, terms, root, arg);
@@ -63,7 +63,7 @@ machine variables(
 // The head of a major premise or a constructor in a minor conclusion.
 machine instance(
     arena: @mutable |build|::State,
-    terms: @mutable [|tw|::TermNode],
+    terms: @mutable [|term_reduction|::TermNode],
     layout: Layout,
     offset: u64,
     between: u64,
@@ -72,7 +72,7 @@ machine instance(
 ) -> u32 {
     let declaration: u64 = (layout.base as u64) +| offset;
     let outcome: u32 = match {
-        declaration >= (|lv|::U32_MAX as u64) -> fail(arena, |tw|::KERNEL_ERR_OVERFLOW),
+        declaration >= (|levels|::U32_MAX as u64) -> fail(arena, |term_reduction|::KERNEL_ERR_OVERFLOW),
         _ -> {
             let root: u32 = |build|::constant_with_levels(arena, terms, declaration as u32, layout.levels);
             let applied: u32 = variables(arena, terms, root, layout.params as u64, after +| locals +| between);
@@ -93,9 +93,9 @@ data Insertion [copy] {
 
 machine shift(
     arena: @mutable |build|::State,
-    terms: @mutable [|tw|::TermNode],
-    slots: @mutable [|rm|::RemapSlot],
-    work: @mutable [|tw|::RemapFrame],
+    terms: @mutable [|term_reduction|::TermNode],
+    slots: @mutable [|remapping_cache|::RemapSlot],
+    work: @mutable [|term_reduction|::RemapFrame],
     steps: u64,
     root: u32,
     cutoff: u64,
@@ -103,10 +103,21 @@ machine shift(
 ) -> u32 {
     let length: u64 = arena.term_count;
     let outcome: u32 = match {
-        arena.status != |tw|::KERNEL_OK || amount == 0 -> root,
-        length >(|lv|::U32_MAX as u64) || cutoff >(|lv|::U32_MAX as u64) || amount >(|lv|::U32_MAX as u64) -> fail(arena, |tw|::KERNEL_ERR_OVERFLOW),
+        arena.status != |term_reduction|::KERNEL_OK || amount == 0 -> root,
+        length >(|levels|::U32_MAX as u64) || cutoff >(|levels|::U32_MAX as u64) || amount >(|levels|::U32_MAX as u64) ->
+            fail(arena, |term_reduction|::KERNEL_ERR_OVERFLOW),
         _ -> {
-            let mapped: |tw|::TermOpResult = |tw|::shift(@|tw|::NO_SUMMARIES[..], terms, length as u32, root, cutoff as u32, amount as u32, slots, work, steps);
+            let mapped: |term_reduction|::TermOpResult = |term_reduction|::shift(
+                @|term_reduction|::NO_SUMMARIES[..],
+                terms,
+                length as u32,
+                root,
+                cutoff as u32,
+                amount as u32,
+                slots,
+                work,
+                steps
+            );
             arena.status = mapped.status;
             arena.term_count = mapped.next_len as u64;
             mapped.handle
@@ -117,9 +128,9 @@ machine shift(
 
 machine lift(
     arena: @mutable |build|::State,
-    terms: @mutable [|tw|::TermNode],
-    slots: @mutable [|rm|::RemapSlot],
-    work: @mutable [|tw|::RemapFrame],
+    terms: @mutable [|term_reduction|::TermNode],
+    slots: @mutable [|remapping_cache|::RemapSlot],
+    work: @mutable [|term_reduction|::RemapFrame],
     steps: u64,
     root: u32,
     local: u64,
@@ -136,9 +147,9 @@ data Binder [copy] {
 
 machine bind(
     arena: @mutable |build|::State,
-    terms: @mutable [|tw|::TermNode],
-    slots: @mutable [|rm|::RemapSlot],
-    work: @mutable [|tw|::RemapFrame],
+    terms: @mutable [|term_reduction|::TermNode],
+    slots: @mutable [|remapping_cache|::RemapSlot],
+    work: @mutable [|term_reduction|::RemapFrame],
     steps: u64,
     domains: @[u32],
     insertion: Insertion,
@@ -148,7 +159,7 @@ machine bind(
     terminates by domains.length
 {
     let outcome: u32 = match {
-        domains.length == 0 || arena.status != |tw|::KERNEL_OK -> body,
+        domains.length == 0 || arena.status != |term_reduction|::KERNEL_OK -> body,
         _ -> {
             let index: u64 = domains.length - 1;
             let domain: u32 = lift(arena, terms, slots, work, steps, domains[index], index, insertion);
@@ -164,9 +175,9 @@ machine bind(
 
 machine apply_indices(
     arena: @mutable |build|::State,
-    terms: @mutable [|tw|::TermNode],
-    slots: @mutable [|rm|::RemapSlot],
-    work: @mutable [|tw|::RemapFrame],
+    terms: @mutable [|term_reduction|::TermNode],
+    slots: @mutable [|remapping_cache|::RemapSlot],
+    work: @mutable [|term_reduction|::RemapFrame],
     steps: u64,
     indices: @[u32],
     insertion: Insertion,
@@ -178,7 +189,7 @@ machine apply_indices(
     terminates by indices.length - index
 {
     let outcome: u32 = match {
-        index == indices.length || arena.status != |tw|::KERNEL_OK -> root,
+        index == indices.length || arena.status != |term_reduction|::KERNEL_OK -> root,
         _ -> {
             let arg: u32 = lift(arena, terms, slots, work, steps, indices[index], local, insertion);
             let next: u32 = |build|::apply(arena, terms, root, arg);
@@ -191,14 +202,14 @@ machine apply_indices(
 // Place the target motive under the subsequent motives and local binders.
 machine motive(
     arena: @mutable |build|::State,
-    terms: @mutable [|tw|::TermNode],
+    terms: @mutable [|term_reduction|::TermNode],
     layout: Layout,
     target: u32,
     after: u64
 ) -> u32 {
     transition target < layout.members {
         true -> variable(arena, terms, after +| ((layout.members - 1 - target) as u64)),
-        false -> fail(arena, |tw|::KERNEL_ERR_INVALID_HANDLE)
+        false -> fail(arena, |term_reduction|::KERNEL_ERR_INVALID_HANDLE)
     }
 }
 
@@ -210,7 +221,7 @@ data Minor [copy] {
 
 machine recursive_prefix(
     arena: @mutable |build|::State,
-    terms: @mutable [|tw|::TermNode],
+    terms: @mutable [|term_reduction|::TermNode],
     minor: Minor,
     field: |rules|::RecursiveField,
     range_value: u64,
@@ -218,10 +229,10 @@ machine recursive_prefix(
 ) -> u32 {
     let prefix: u64 = (minor.layout.members as u64) +| minor.preceding_minors;
     let target: u64 = (minor.layout.base as u64) +| prefix +| (field.member as u64);
-    let outcome: u32 = match target >= (|lv|::U32_MAX as u64) || minor.layout.levels.count == |lv|::U32_MAX {
-        true -> fail(arena, |tw|::KERNEL_ERR_OVERFLOW),
+    let outcome: u32 = match target >= (|levels|::U32_MAX as u64) || minor.layout.levels.count == |levels|::U32_MAX {
+        true -> fail(arena, |term_reduction|::KERNEL_ERR_OVERFLOW),
         false -> {
-            let args: |lv|::Arguments = |lv|::Arguments {
+            let args: |levels|::Arguments = |levels|::Arguments {
                 first: minor.layout.levels.first,
                 count: minor.layout.levels.count + 1
             };
@@ -236,9 +247,9 @@ machine recursive_prefix(
 // Its arguments and indices are lifted through exactly the same gaps.
 machine hypothesis(
     arena: @mutable |build|::State,
-    terms: @mutable [|tw|::TermNode],
-    slots: @mutable [|rm|::RemapSlot],
-    work: @mutable [|tw|::RemapFrame],
+    terms: @mutable [|term_reduction|::TermNode],
+    slots: @mutable [|remapping_cache|::RemapSlot],
+    work: @mutable [|term_reduction|::RemapFrame],
     steps: u64,
     minor: Minor,
     storage: @[u32],
@@ -253,7 +264,8 @@ machine hypothesis(
     let hi: u64 = field.indices.end;
     let nf: u64 = minor.fields;
     let outcome: u32 = match {
-        inner_index >= nf || left > right || right > storage.length || lo > hi || hi > storage.length -> fail(arena, |tw|::KERNEL_ERR_INVALID_HANDLE),
+        inner_index >= nf || left > right || right > storage.length || lo > hi || hi > storage.length ->
+            fail(arena, |term_reduction|::KERNEL_ERR_INVALID_HANDLE),
         _ -> {
             let range_value: u64 = right - left;
             let gap: u64 = (nf - inner_index) +| quotient;
@@ -278,9 +290,9 @@ machine hypothesis(
 
 machine hypotheses(
     arena: @mutable |build|::State,
-    terms: @mutable [|tw|::TermNode],
-    slots: @mutable [|rm|::RemapSlot],
-    work: @mutable [|tw|::RemapFrame],
+    terms: @mutable [|term_reduction|::TermNode],
+    slots: @mutable [|remapping_cache|::RemapSlot],
+    work: @mutable [|term_reduction|::RemapFrame],
     steps: u64,
     minor: Minor,
     storage: @[u32],
@@ -292,7 +304,7 @@ machine hypotheses(
     terminates by count
 {
     let outcome: u32 = match {
-        count == 0 || arena.status != |tw|::KERNEL_OK -> body,
+        count == 0 || arena.status != |term_reduction|::KERNEL_OK -> body,
         _ -> {
             let quotient: u64 = count - 1;
             let field: |rules|::RecursiveField = recursive[quotient];
@@ -306,9 +318,9 @@ machine hypotheses(
 
 machine minors(
     arena: @mutable |build|::State,
-    terms: @mutable [|tw|::TermNode],
-    slots: @mutable [|rm|::RemapSlot],
-    work: @mutable [|tw|::RemapFrame],
+    terms: @mutable [|term_reduction|::TermNode],
+    slots: @mutable [|remapping_cache|::RemapSlot],
+    work: @mutable [|term_reduction|::RemapFrame],
     steps: u64,
     layout: Layout,
     constructors: @[|rules|::Constructor],
@@ -321,7 +333,7 @@ machine minors(
     terminates by count
 {
     let outcome: u32 = match {
-        count == 0 || arena.status != |tw|::KERNEL_OK -> body,
+        count == 0 || arena.status != |term_reduction|::KERNEL_OK -> body,
         _ -> {
             let third: u64 = count - 1;
             let ctor: |rules|::Constructor = constructors[third];
@@ -333,7 +345,7 @@ machine minors(
             let end: u64 = ctor.recursive.end;
             match {
                 left > right || right > storage.length || lo > hi || hi > storage.length || start > end || end > recursive.length ->
-                    fail(arena, |tw|::KERNEL_ERR_INVALID_HANDLE),
+                    fail(arena, |term_reduction|::KERNEL_ERR_INVALID_HANDLE),
                 _ -> {
                     let nf: u64 = right - left;
                     let nr: u64 = end - start;
@@ -359,9 +371,9 @@ machine minors(
 // telescope. Only their surrounding context and result differ.
 machine major(
     arena: @mutable |build|::State,
-    terms: @mutable [|tw|::TermNode],
-    slots: @mutable [|rm|::RemapSlot],
-    work: @mutable [|tw|::RemapFrame],
+    terms: @mutable [|term_reduction|::TermNode],
+    slots: @mutable [|remapping_cache|::RemapSlot],
+    work: @mutable [|term_reduction|::RemapFrame],
     steps: u64,
     layout: Layout,
     member: u64,
@@ -376,9 +388,9 @@ machine major(
 
 machine motives(
     arena: @mutable |build|::State,
-    terms: @mutable [|tw|::TermNode],
-    slots: @mutable [|rm|::RemapSlot],
-    work: @mutable [|tw|::RemapFrame],
+    terms: @mutable [|term_reduction|::TermNode],
+    slots: @mutable [|remapping_cache|::RemapSlot],
+    work: @mutable [|term_reduction|::RemapFrame],
     steps: u64,
     layout: Layout,
     members: @[|rules|::Member],
@@ -390,13 +402,13 @@ machine motives(
     terminates by count
 {
     let outcome: u32 = match {
-        count == 0 || arena.status != |tw|::KERNEL_OK -> body,
+        count == 0 || arena.status != |term_reduction|::KERNEL_OK -> body,
         _ -> {
             let mask: u64 = count - 1;
             let left: u64 = members[mask].indices.start;
             let right: u64 = members[mask].indices.end;
             match {
-                left > right || right > storage.length -> fail(arena, |tw|::KERNEL_ERR_INVALID_HANDLE),
+                left > right || right > storage.length -> fail(arena, |term_reduction|::KERNEL_ERR_INVALID_HANDLE),
                 _ -> {
                     let domain: u32 = major(arena, terms, slots, work, steps, layout, mask, @storage[left..right], mask, layout.motive_sort);
                     let next: u32 = |build|::pi(arena, terms, domain, body);
@@ -410,9 +422,9 @@ machine motives(
 
 public machine derive(
     arena: @mutable |build|::State,
-    terms: @mutable [|tw|::TermNode],
-    slots: @mutable [|rm|::RemapSlot],
-    work: @mutable [|tw|::RemapFrame],
+    terms: @mutable [|term_reduction|::TermNode],
+    slots: @mutable [|remapping_cache|::RemapSlot],
+    work: @mutable [|term_reduction|::RemapFrame],
     steps: u64,
     layout: Layout,
     members: @[|rules|::Member],
@@ -426,12 +438,12 @@ public machine derive(
     let nm: u64 = layout.members as u64;
     let nc: u64 = constructors.length;
     let outcome: u32 = match {
-        mask >= nm || nm > members.length || mask >= members.length || param_count > storage.length -> fail(arena, |tw|::KERNEL_ERR_INVALID_HANDLE),
+        mask >= nm || nm > members.length || mask >= members.length || param_count > storage.length -> fail(arena, |term_reduction|::KERNEL_ERR_INVALID_HANDLE),
         _ -> {
             let left: u64 = members[mask].indices.start;
             let right: u64 = members[mask].indices.end;
             match {
-                left > right || right > storage.length -> fail(arena, |tw|::KERNEL_ERR_INVALID_HANDLE),
+                left > right || right > storage.length -> fail(arena, |term_reduction|::KERNEL_ERR_INVALID_HANDLE),
                 _ -> {
                     let ni: u64 = right - left;
                     let position: u32 = motive(arena, terms, layout, target, 1 +| ni +| nc);
@@ -454,9 +466,9 @@ public machine derive(
 // Recursive calls name the child's recursor, including across a mutual block.
 public machine branch(
     arena: @mutable |build|::State,
-    terms: @mutable [|tw|::TermNode],
-    slots: @mutable [|rm|::RemapSlot],
-    work: @mutable [|tw|::RemapFrame],
+    terms: @mutable [|term_reduction|::TermNode],
+    slots: @mutable [|remapping_cache|::RemapSlot],
+    work: @mutable [|term_reduction|::RemapFrame],
     steps: u64,
     layout: Layout,
     storage: @[u32],
@@ -466,7 +478,7 @@ public machine branch(
     fields: u64
 ) -> u32 {
     let outcome: u32 = match number < count {
-        false -> fail(arena, |tw|::KERNEL_ERR_INVALID_HANDLE),
+        false -> fail(arena, |term_reduction|::KERNEL_ERR_INVALID_HANDLE),
         true -> {
             let head: u32 = variable(arena, terms, fields +| (count - 1 - number));
             let applied: u32 = variables(arena, terms, head, fields, 0);
@@ -478,9 +490,9 @@ public machine branch(
 
     machine append(
         arena: @mutable |build|::State,
-        terms: @mutable [|tw|::TermNode],
-        slots: @mutable [|rm|::RemapSlot],
-        work: @mutable [|tw|::RemapFrame],
+        terms: @mutable [|term_reduction|::TermNode],
+        slots: @mutable [|remapping_cache|::RemapSlot],
+        work: @mutable [|term_reduction|::RemapFrame],
         steps: u64,
         minor: Minor,
         storage: @[u32],
@@ -492,7 +504,7 @@ public machine branch(
         terminates by recursive.length - index
     {
         let outcome: u32 = match {
-            index == recursive.length || arena.status != |tw|::KERNEL_OK -> body,
+            index == recursive.length || arena.status != |term_reduction|::KERNEL_OK -> body,
             _ -> {
                 let ih: u32 = hypothesis(arena, terms, slots, work, steps, minor, storage, recursive[index], 0, Binder::Lambda);
                 let next: u32 = |build|::apply(arena, terms, body, ih);

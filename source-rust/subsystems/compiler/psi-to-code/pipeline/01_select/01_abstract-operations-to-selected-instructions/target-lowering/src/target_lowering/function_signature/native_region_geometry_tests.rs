@@ -125,8 +125,8 @@ fn direct_byte_views_use_one_descriptor_address_including_x9() {
         private
             .parameters
             .iter()
-            .flat_map(|p| &p.locations)
-            .all(|l| l.direct_register().is_some())
+            .flat_map(|parameter| &parameter.locations)
+            .all(|location| location.direct_register().is_some())
     );
     for (view, register) in private.parameters[6..].iter().zip([6, 7, 9]) {
         assert_eq!(

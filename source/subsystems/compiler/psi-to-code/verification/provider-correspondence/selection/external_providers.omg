@@ -216,7 +216,7 @@ public machine matches_external_selection(
 
 machine find_numeric_iter(
     providers: @[ExternalProviderRecord],
-    requirement_decl_id: u32,
+    requirement_declaration_id: u32,
     has_realization: bool8,
     realization_id: u32,
     plan: PlanSummary,
@@ -224,7 +224,7 @@ machine find_numeric_iter(
     machine_id: u32,
     index: u64,
     found_count: u64,
-    first_idx: u64
+    first_index: u64
 ) -> ExternalSelectionOutcome
     requires index <= providers.length
     terminates by providers.length - index
@@ -241,20 +241,20 @@ machine find_numeric_iter(
                                 provider_index: 0u64
                             },
                         false -> {
-                            match (first_idx >= providers.length) {
+                            match (first_index >= providers.length) {
                                 true -> ExternalSelectionOutcome {
                                         status: EXT_ERR_INVALID_RECORD,
                                         found: false,
                                         provider_index: 0u64
                                     },
                                 false -> {
-                                    match (!providers[first_idx].valid) {
+                                    match (!providers[first_index].valid) {
                                         true -> ExternalSelectionOutcome {
                                                 status: EXT_ERR_INVALID_RECORD,
                                                 found: false,
                                                 provider_index: 0u64
                                             },
-                                        false -> ExternalSelectionOutcome { status: EXT_OK, found: true, provider_index: first_idx }
+                                        false -> ExternalSelectionOutcome { status: EXT_OK, found: true, provider_index: first_index }
                                     }
                                 }
                             }
@@ -264,14 +264,19 @@ machine find_numeric_iter(
             }
         },
         false -> {
-            let cand: ExternalProviderRecord = providers[index];
-            let real_ok: bool8 = !has_realization || cand.realization_machine_id == realization_id;
-            let is_match: bool8 = cand.requirement_decl_id == requirement_decl_id && real_ok && matches_external_selection(cand, plan, row, machine_id);
+            let candidate: ExternalProviderRecord = providers[index];
+            let real_ok: bool8 = !has_realization || candidate.realization_machine_id == realization_id;
+            let is_match: bool8 = candidate.requirement_decl_id == requirement_declaration_id && real_ok && matches_external_selection(
+                candidate,
+                plan,
+                row,
+                machine_id
+            );
             match (!is_match) {
                 true ->
                     find_numeric_iter(
                         providers,
-                        requirement_decl_id,
+                        requirement_declaration_id,
                         has_realization,
                         realization_id,
                         plan,
@@ -279,12 +284,23 @@ machine find_numeric_iter(
                         machine_id,
                         index + 1u64,
                         found_count,
-                        first_idx
+                        first_index
                     ),
                 false -> {
                     match (found_count == 0u64) {
                         true ->
-                            find_numeric_iter(providers, requirement_decl_id, has_realization, realization_id, plan, row, machine_id, index + 1u64, 1u64, index),
+                            find_numeric_iter(
+                                providers,
+                                requirement_declaration_id,
+                                has_realization,
+                                realization_id,
+                                plan,
+                                row,
+                                machine_id,
+                                index + 1u64,
+                                1u64,
+                                index
+                            ),
                         false -> ExternalSelectionOutcome {
                                 status: EXT_ERR_AMBIGUOUS_NUMERIC,
                                 found: false,
@@ -560,14 +576,14 @@ public machine reconcile_sealed_execution(
 
 machine find_sealed_iter(
     providers: @[ExternalProviderRecord],
-    req_or_real_decl_id: u32,
+    req_or_real_declaration_id: u32,
     has_realization: bool8,
     realization_id: u32,
     plan: PlanSummary,
     machine_id: u32,
     index: u64,
     found_count: u64,
-    first_idx: u64
+    first_index: u64
 ) -> ExternalSelectionOutcome
     requires index <= providers.length
     terminates by providers.length - index
@@ -584,20 +600,20 @@ machine find_sealed_iter(
                                 provider_index: 0u64
                             },
                         false -> {
-                            match (first_idx >= providers.length) {
+                            match (first_index >= providers.length) {
                                 true -> ExternalSelectionOutcome {
                                         status: EXT_ERR_INVALID_RECORD,
                                         found: false,
                                         provider_index: 0u64
                                     },
                                 false -> {
-                                    match (!providers[first_idx].valid) {
+                                    match (!providers[first_index].valid) {
                                         true -> ExternalSelectionOutcome {
                                                 status: EXT_ERR_INVALID_RECORD,
                                                 found: false,
                                                 provider_index: 0u64
                                             },
-                                        false -> ExternalSelectionOutcome { status: EXT_OK, found: true, provider_index: first_idx }
+                                        false -> ExternalSelectionOutcome { status: EXT_OK, found: true, provider_index: first_index }
                                     }
                                 }
                             }
@@ -607,19 +623,40 @@ machine find_sealed_iter(
             }
         },
         false -> {
-            let cand: ExternalProviderRecord = providers[index];
-            let target_ok: bool8 = !cand.has_target || cand.target_id == plan.target_id;
-            let real_ok: bool8 = !has_realization || cand.realization_machine_id == realization_id;
-            let decl_ok: bool8 = req_or_real_decl_id != 0u32 && (cand.requirement_decl_id == req_or_real_decl_id || cand.realization_machine_id == req_or_real_decl_id);
-            let is_match: bool8 = machine_id != 0u32 && cand.sealed_intrinsic != SEALED_NONE && cand.binding_kind == BINDING_COMPILER_INTRINSIC
-                && target_ok && opt_u32_eq(cand.has_realization_package, cand.realization_package_id, plan.has_origin_package, plan.origin_package_id)
-                && cand.realization_callable_id == machine_id && decl_ok && real_ok && matches_provider_binding_identity(cand, plan);
+            let candidate: ExternalProviderRecord = providers[index];
+            let target_ok: bool8 = !candidate.has_target || candidate.target_id == plan.target_id;
+            let real_ok: bool8 = !has_realization || candidate.realization_machine_id == realization_id;
+            let declaration_ok: bool8 = req_or_real_declaration_id != 0u32 && (candidate.requirement_decl_id == req_or_real_declaration_id || candidate.realization_machine_id == req_or_real_declaration_id);
+            let is_match: bool8 = machine_id != 0u32 && candidate.sealed_intrinsic != SEALED_NONE && candidate.binding_kind == BINDING_COMPILER_INTRINSIC
+                && target_ok && opt_u32_eq(candidate.has_realization_package, candidate.realization_package_id, plan.has_origin_package, plan.origin_package_id)
+                && candidate.realization_callable_id == machine_id && declaration_ok && real_ok && matches_provider_binding_identity(candidate, plan);
             match (!is_match) {
                 true ->
-                    find_sealed_iter(providers, req_or_real_decl_id, has_realization, realization_id, plan, machine_id, index + 1u64, found_count, first_idx),
+                    find_sealed_iter(
+                        providers,
+                        req_or_real_declaration_id,
+                        has_realization,
+                        realization_id,
+                        plan,
+                        machine_id,
+                        index + 1u64,
+                        found_count,
+                        first_index
+                    ),
                 false -> {
                     match (found_count == 0u64) {
-                        true -> find_sealed_iter(providers, req_or_real_decl_id, has_realization, realization_id, plan, machine_id, index + 1u64, 1u64, index),
+                        true ->
+                            find_sealed_iter(
+                                providers,
+                                req_or_real_declaration_id,
+                                has_realization,
+                                realization_id,
+                                plan,
+                                machine_id,
+                                index + 1u64,
+                                1u64,
+                                index
+                            ),
                         false -> ExternalSelectionOutcome {
                                 status: EXT_ERR_AMBIGUOUS_SEALED,
                                 found: false,

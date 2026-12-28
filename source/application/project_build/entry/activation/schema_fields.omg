@@ -178,7 +178,7 @@ machine complete(
 }
 
 machine write_field(
-    vm: @mutable |storage|::InterpreterState,
+    interpreter: @mutable |storage|::InterpreterState,
     root: u64,
     path: |storage|::PathKey,
     binding: Binding,
@@ -197,18 +197,18 @@ machine write_field(
         |layout|::FieldLayoutSource::Explicit -> binding.explicit_source
     };
     let outcome: bool8 = match {
-        !|storage|::append_initial_scalar(vm, root, |record|::member(path, binding.key), |values|::u64_val(field.key)) -> false,
-        !|storage|::append_initial_scalar(vm, root, |record|::member(path, binding.size), |values|::u64_val(field.size)) -> false,
-        !|storage|::append_initial_scalar(vm, root, |record|::member(path, binding.align), |values|::u64_val(field.align)) -> false,
-        !|storage|::append_initial_case(vm, root, |record|::member(path, binding.kind), kind) -> false,
-        !|storage|::append_initial_case(vm, root, |record|::member(path, binding.source), source) -> false,
-        _ -> write_optional(vm, root, identity, binding.none, binding.some, @field.identity)
+        !|storage|::append_initial_scalar(interpreter, root, |record|::member(path, binding.key), |values|::u64_val(field.key)) -> false,
+        !|storage|::append_initial_scalar(interpreter, root, |record|::member(path, binding.size), |values|::u64_val(field.size)) -> false,
+        !|storage|::append_initial_scalar(interpreter, root, |record|::member(path, binding.align), |values|::u64_val(field.align)) -> false,
+        !|storage|::append_initial_case(interpreter, root, |record|::member(path, binding.kind), kind) -> false,
+        !|storage|::append_initial_case(interpreter, root, |record|::member(path, binding.source), source) -> false,
+        _ -> write_optional(interpreter, root, identity, binding.none, binding.some, @field.identity)
     };
     outcome
 }
 
 machine write_optional(
-    vm: @mutable |storage|::InterpreterState,
+    interpreter: @mutable |storage|::InterpreterState,
     root: u64,
     path: |storage|::PathKey,
     none: u64,
@@ -216,10 +216,15 @@ machine write_optional(
     input: @|option|::Optional<u64>
 ) -> bool8 {
     let outcome: bool8 = match input {
-        |option|::Optional::None -> |storage|::append_initial_case(vm, root, path, none),
+        |option|::Optional::None -> |storage|::append_initial_case(interpreter, root, path, none),
         |option|::Optional::Some { value } -> {
             let payload: |storage|::PathKey = |storage|::path_append(path, |storage|::SEG_KIND_CASE_FIELD, some.payload);
-            |storage|::append_initial_case(vm, root, path, some.id) && |storage|::append_initial_scalar(vm, root, payload, |values|::u64_val(value))
+            |storage|::append_initial_case(interpreter, root, path, some.id) && |storage|::append_initial_scalar(
+                interpreter,
+                root,
+                payload,
+                |values|::u64_val(value)
+            )
         }
     };
     outcome
@@ -250,7 +255,7 @@ public machine write(
 }
 
 machine write_items(
-    vm: @mutable |storage|::InterpreterState,
+    interpreter: @mutable |storage|::InterpreterState,
     root: u64,
     array: |storage|::PathKey,
     binding: Binding,
@@ -262,8 +267,8 @@ machine write_items(
 {
     let outcome: bool8 = match {
         index >= input.length -> true,
-        !write_field(vm, root, |storage|::path_append(array, |storage|::SEG_KIND_INDEX, index), binding, @input[index]) -> false,
-        _ -> write_items(vm, root, array, binding, input, index + 1)
+        !write_field(interpreter, root, |storage|::path_append(array, |storage|::SEG_KIND_INDEX, index), binding, @input[index]) -> false,
+        _ -> write_items(interpreter, root, array, binding, input, index + 1)
     };
     outcome
 }

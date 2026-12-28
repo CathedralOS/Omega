@@ -1,7 +1,7 @@
 // Bundled child eligibility, capture identity, retention and project
 // preparation.
 use {omega}/language/core/collections/slice.omg as slice_ops;
-use {wire}/hashes/digest_encoder.omg as dde;
+use {wire}/hashes/digest_encoder.omg;
 
 public const PURPOSE_PRODUCT: u8 = 1;
 public const PURPOSE_BUILD: u8 = 2;
@@ -208,9 +208,9 @@ machine shift_retained_right_slice(
 {
     match destination > slot {
         true -> {
-            let prev: u64 = destination - 1u64;
-            entries[destination] = entries[prev];
-            shift_retained_right_slice(entries, prev, slot)
+            let previous_index: u64 = destination - 1u64;
+            entries[destination] = entries[previous_index];
+            shift_retained_right_slice(entries, previous_index, slot)
         },
         false -> {}
     };
@@ -274,21 +274,21 @@ public data TargetPrepRow [copy] {
 machine target_in_lock_with_compiler_loop(
     lock_targets: @[u32],
     lock_compilers: @[u64],
-    lock_len: u64,
+    lock_length: u64,
     target_id: u32,
     current_compiler: u64,
     index: u64
 ) -> bool8
-    requires lock_len <= lock_targets.length, lock_len <= lock_compilers.length, index <= lock_len
-    terminates by lock_len - index
+    requires lock_length <= lock_targets.length, lock_length <= lock_compilers.length, index <= lock_length
+    terminates by lock_length - index
 {
-    let outcome: bool8 = match index < lock_len {
+    let outcome: bool8 = match index < lock_length {
         true -> {
             match lock_targets[index] == target_id {
                 true -> {
                     lock_compilers[index] == current_compiler
                 },
-                false -> target_in_lock_with_compiler_loop(lock_targets, lock_compilers, lock_len, target_id, current_compiler, index + 1u64)
+                false -> target_in_lock_with_compiler_loop(lock_targets, lock_compilers, lock_length, target_id, current_compiler, index + 1u64)
             }
         },
         false -> false
@@ -297,7 +297,7 @@ machine target_in_lock_with_compiler_loop(
 }
 
 machine prepare_target_rows_slice_loop(
-    req_targets: @[u32],
+    request_targets: @[u32],
     has_lock: bool8,
     lock_targets: @[u32],
     lock_compilers: @[u64],
@@ -305,18 +305,18 @@ machine prepare_target_rows_slice_loop(
     index: u64,
     rows_out: @mutable [TargetPrepRow]
 )
-    requires req_targets.length <= rows_out.length, lock_targets.length == lock_compilers.length, index <= req_targets.length
-    terminates by req_targets.length - index
+    requires request_targets.length <= rows_out.length, lock_targets.length == lock_compilers.length, index <= request_targets.length
+    terminates by request_targets.length - index
 {
-    match index < req_targets.length {
+    match index < request_targets.length {
         true -> {
-            let tid: u32 = req_targets[index];
+            let tid: u32 = request_targets[index];
             let ok: bool8 = match has_lock {
                 false -> true,
                 true -> target_in_lock_with_compiler_loop(lock_targets, lock_compilers, lock_targets.length, tid, current_compiler, 0u64)
             };
             rows_out[index] = TargetPrepRow { target_id: tid, accepted_ok: ok };
-            prepare_target_rows_slice_loop(req_targets, has_lock, lock_targets, lock_compilers, current_compiler, index + 1u64, rows_out)
+            prepare_target_rows_slice_loop(request_targets, has_lock, lock_targets, lock_compilers, current_compiler, index + 1u64, rows_out)
         },
         false -> {}
     };
@@ -325,7 +325,7 @@ machine prepare_target_rows_slice_loop(
 // Single-target request rejects immediately when its accepted section is missing or stale;
 // multi-target request retains per-target status so sibling targets still compile.
 public machine begin_preparation_targets_into(
-    req_targets: @[u32],
+    request_targets: @[u32],
     has_lock: bool8,
     lock_targets: @[u32],
     lock_compilers: @[u64],
@@ -334,14 +334,14 @@ public machine begin_preparation_targets_into(
 ) -> u8
     requires lock_targets.length == lock_compilers.length
 {
-    let outcome: u8 = match req_targets.length == 0u64 {
+    let outcome: u8 = match request_targets.length == 0u64 {
         true -> ERR_EMPTY_TARGETS,
         false -> {
-            match req_targets.length <= rows_out.length {
+            match request_targets.length <= rows_out.length {
                 false -> ERR_CAPACITY,
                 true -> {
-                    prepare_target_rows_slice_loop(req_targets, has_lock, lock_targets, lock_compilers, current_compiler, 0u64, rows_out);
-                    match req_targets.length == 1u64 && !rows_out[0].accepted_ok {
+                    prepare_target_rows_slice_loop(request_targets, has_lock, lock_targets, lock_compilers, current_compiler, 0u64, rows_out);
+                    match request_targets.length == 1u64 && !rows_out[0].accepted_ok {
                         true -> ERR_LOCKED_TARGET_REJECTED,
                         false -> PREP_OK
                     }
@@ -376,14 +376,14 @@ public machine check_source_acquisitions_policy(
     has_lock_source: bool8,
     lock_root_matches: bool8,
     rows: @[TargetPrepRow],
-    row_len: u64
+    row_length: u64
 ) -> u8
-    requires row_len <= rows.length
+    requires row_length <= rows.length
 {
     let outcome: u8 = match has_lock_source && !lock_root_matches {
         true -> ERR_ROOT_REQUEST_MISMATCH,
         false -> {
-            match !any_row_ok_loop(rows, row_len, 0u64) {
+            match !any_row_ok_loop(rows, row_length, 0u64) {
                 true -> ERR_ALL_TARGETS_REJECTED,
                 false -> PREP_OK
             }
@@ -443,17 +443,17 @@ machine target_in_slice_loop(
 }
 
 machine copy_req_targets_slice_loop(
-    req_targets: @[u32],
+    request_targets: @[u32],
     index: u64,
-    out: @mutable [u32]
+    output: @mutable [u32]
 )
-    requires req_targets.length <= out.length, index <= req_targets.length
-    terminates by req_targets.length - index
+    requires request_targets.length <= output.length, index <= request_targets.length
+    terminates by request_targets.length - index
 {
-    match index < req_targets.length {
+    match index < request_targets.length {
         true -> {
-            out[index] = req_targets[index];
-            copy_req_targets_slice_loop(req_targets, index + 1u64, out)
+            output[index] = request_targets[index];
+            copy_req_targets_slice_loop(request_targets, index + 1u64, output)
         },
         false -> {}
     };
@@ -462,27 +462,27 @@ machine copy_req_targets_slice_loop(
 machine append_extra_lock_targets_slice_loop(
     lock_targets: @[u32],
     index: u64,
-    out_len: u64,
-    out: @mutable [u32]
+    output_length: u64,
+    output: @mutable [u32]
 ) -> StoreCountResult
-    requires index <= lock_targets.length, out_len <= out.length
-    ensures result.len <= out.length
+    requires index <= lock_targets.length, output_length <= output.length
+    ensures result.len <= output.length
     terminates by lock_targets.length - index
 {
     let outcome: StoreCountResult = match index < lock_targets.length {
-        false -> StoreCountResult { ok: true, len: out_len },
+        false -> StoreCountResult { ok: true, len: output_length },
         true -> {
             let tid: u32 = lock_targets[index];
-            let dup: bool8 = target_in_slice_loop(@out[..], out_len, tid, 0u64);
-            match dup {
-                true -> append_extra_lock_targets_slice_loop(lock_targets, index + 1u64, out_len, out),
+            let duplicate: bool8 = target_in_slice_loop(@output[..], output_length, tid, 0u64);
+            match duplicate {
+                true -> append_extra_lock_targets_slice_loop(lock_targets, index + 1u64, output_length, output),
                 false -> {
-                    match out_len < out.length {
+                    match output_length < output.length {
                         true -> {
-                            out[out_len] = tid;
-                            append_extra_lock_targets_slice_loop(lock_targets, index + 1u64, out_len + 1u64, out)
+                            output[output_length] = tid;
+                            append_extra_lock_targets_slice_loop(lock_targets, index + 1u64, output_length + 1u64, output)
                         },
-                        false -> StoreCountResult { ok: false, len: out_len }
+                        false -> StoreCountResult { ok: false, len: output_length }
                     }
                 }
             }
@@ -492,17 +492,17 @@ machine append_extra_lock_targets_slice_loop(
 }
 
 public machine collect_policy_targets_into(
-    req_targets: @[u32],
+    request_targets: @[u32],
     lock_targets: @[u32],
-    out: @mutable [u32]
+    output: @mutable [u32]
 ) -> StoreCountResult
-    ensures result.len <= out.length
+    ensures result.len <= output.length
 {
-    let outcome: StoreCountResult = match req_targets.length <= out.length {
+    let outcome: StoreCountResult = match request_targets.length <= output.length {
         false -> StoreCountResult { ok: false, len: 0u64 },
         true -> {
-            copy_req_targets_slice_loop(req_targets, 0u64, out);
-            append_extra_lock_targets_slice_loop(lock_targets, 0u64, req_targets.length, out)
+            copy_req_targets_slice_loop(request_targets, 0u64, output);
+            append_extra_lock_targets_slice_loop(lock_targets, 0u64, request_targets.length, output)
         }
     };
     outcome
@@ -664,14 +664,14 @@ public data CapturedTreeEntry [copy] {
 /// (directories, empty/non-empty files with executable flag, and symlinks) into
 /// a BLAKE3 `DomainDigestEncoder`. Fails closed on unknown node kinds or OOB spans.
 public machine hash_capture(
-    enc: @mutable |dde|::DomainDigestEncoder,
+    enc: @mutable |digest_encoder|::DomainDigestEncoder,
     entries: @[CapturedTreeEntry],
     pool: @[u8]
 ) -> u8 {
     feed_entries(enc, entries, pool, 0u64)
 
     machine feed_entries(
-        enc: @mutable |dde|::DomainDigestEncoder,
+        enc: @mutable |digest_encoder|::DomainDigestEncoder,
         entries: @[CapturedTreeEntry],
         pool: @[u8],
         index: u64
@@ -690,10 +690,10 @@ public machine hash_capture(
                 match p_start <= pool.length && p_len <= pool.length - p_start {
                     false -> ERR_INVALID_CAPTURE_NODE,
                     true -> {
-                        |dde|::dde_bytes(enc, @pool[p_start..p_start + p_len]);
+                        |digest_encoder|::dde_bytes(enc, @pool[p_start..p_start + p_len]);
                         match entry.node_kind == CAPTURE_NODE_DIRECTORY {
                             true -> {
-                                |dde|::dde_byte(enc, 0u8);
+                                |digest_encoder|::dde_byte(enc, 0u8);
                                 feed_entries(enc, entries, pool, index + 1u64)
                             },
                             false -> {
@@ -702,9 +702,9 @@ public machine hash_capture(
                                         match d_start <= pool.length && d_len <= pool.length - d_start {
                                             false -> ERR_INVALID_CAPTURE_NODE,
                                             true -> {
-                                                |dde|::dde_byte(enc, 1u8);
-                                                |dde|::dde_bool(enc, entry.executable);
-                                                |dde|::dde_bytes(enc, @pool[d_start..d_start + d_len]);
+                                                |digest_encoder|::dde_byte(enc, 1u8);
+                                                |digest_encoder|::dde_bool(enc, entry.executable);
+                                                |digest_encoder|::dde_bytes(enc, @pool[d_start..d_start + d_len]);
                                                 feed_entries(enc, entries, pool, index + 1u64)
                                             }
                                         }
@@ -715,8 +715,8 @@ public machine hash_capture(
                                                 match d_start <= pool.length && d_len <= pool.length - d_start {
                                                     false -> ERR_INVALID_CAPTURE_NODE,
                                                     true -> {
-                                                        |dde|::dde_byte(enc, 2u8);
-                                                        |dde|::dde_bytes(enc, @pool[d_start..d_start + d_len]);
+                                                        |digest_encoder|::dde_byte(enc, 2u8);
+                                                        |digest_encoder|::dde_bytes(enc, @pool[d_start..d_start + d_len]);
                                                         feed_entries(enc, entries, pool, index + 1u64)
                                                     }
                                                 }
@@ -737,33 +737,33 @@ public machine hash_capture(
 
 /// `compilation_inputs_digest` (`omega-bundled-compilation-inputs-v2\0`).
 public machine compilation_inputs_digest(
-    enc: @mutable |dde|::DomainDigestEncoder,
+    domain_digest_encoder: @mutable |digest_encoder|::DomainDigestEncoder,
     serialized_inputs: @[u8]
 ) -> [u8; 32] {
-    |dde|::dde_init(enc, "omega-bundled-compilation-inputs-v2");
-    |dde|::dde_byte(enc, 0u8);
-    |dde|::dde_bytes(enc, serialized_inputs);
-    |dde|::dde_finish(enc)
+    |digest_encoder|::dde_init(domain_digest_encoder, "omega-bundled-compilation-inputs-v2");
+    |digest_encoder|::dde_byte(domain_digest_encoder, 0u8);
+    |digest_encoder|::dde_bytes(domain_digest_encoder, serialized_inputs);
+    |digest_encoder|::dde_finish(domain_digest_encoder)
 }
 
 machine bytes_match_at(
     haystack: @[u8],
     needle: @[u8],
-    hay_idx: u64,
-    needle_idx: u64
+    hay_index: u64,
+    needle_index: u64
 ) -> bool8
-    requires hay_idx <= haystack.length
-    requires needle_idx <= needle.length
-    terminates by needle.length - needle_idx
+    requires hay_index <= haystack.length
+    requires needle_index <= needle.length
+    terminates by needle.length - needle_index
 {
-    let outcome: bool8 = match needle_idx < needle.length {
+    let outcome: bool8 = match needle_index < needle.length {
         false -> true,
         true -> {
-            match hay_idx < haystack.length {
+            match hay_index < haystack.length {
                 false -> false,
                 true -> {
-                    match haystack[hay_idx] == needle[needle_idx] {
-                        true -> bytes_match_at(haystack, needle, hay_idx + 1u64, needle_idx + 1u64),
+                    match haystack[hay_index] == needle[needle_index] {
+                        true -> bytes_match_at(haystack, needle, hay_index + 1u64, needle_index + 1u64),
                         false -> false
                     }
                 }
@@ -778,16 +778,16 @@ machine bytes_contains_loop(
     needle: @[u8],
     first_byte: u8,
     position: u64,
-    max_pos: u64
+    maximum_position: u64
 ) -> bool8
-    requires needle.length > 0u64 && needle.length <= haystack.length && max_pos <= haystack.length - needle.length
-    requires position <= max_pos
-    terminates by max_pos - position
+    requires needle.length > 0u64 && needle.length <= haystack.length && maximum_position <= haystack.length - needle.length
+    requires position <= maximum_position
+    terminates by maximum_position - position
 {
     let matched: bool8 = haystack[position] == first_byte && bytes_match_at(haystack, needle, position + 1u64, 1u64);
     transition {
         matched -> true,
-        position < max_pos -> bytes_contains_loop(haystack, needle, first_byte, position + 1u64, max_pos),
+        position < maximum_position -> bytes_contains_loop(haystack, needle, first_byte, position + 1u64, maximum_position),
         _ -> false
     }
 }

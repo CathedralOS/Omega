@@ -25,11 +25,11 @@ use crate::allocation::rewrites::settlement_gaps;
 
 use crate::register_mask::UnitBitSet;
 
-fn is_body_call_with_clobbers(inst: &SelectedInstruction) -> bool {
-    !inst.clobbers.is_empty()
-        && (inst.kind.call_target().is_some()
+fn is_body_call_with_clobbers(instruction: &SelectedInstruction) -> bool {
+    !instruction.clobbers.is_empty()
+        && (instruction.kind.call_target().is_some()
             || matches!(
-                inst.kind,
+                instruction.kind,
                 SelectedInstructionKind::NormalizedForeignCall { .. }
             ))
 }
@@ -46,7 +46,7 @@ fn conditional_loop_blocks(body: &SelectedFunction, dominance: &BlockDominance) 
     let mut backedges: Vec<(usize, usize)> = Vec::new();
     let mut pred_builder = arena::CsrBuilder::new(block_count as u32);
     let mut seen = arena::EpochMarks::new(block_count);
-    for (src_idx, block) in body.blocks.iter().enumerate() {
+    for (source_index, block) in body.blocks.iter().enumerate() {
         seen.clear();
         let mut is_latch = false;
         for succ in terminator_successors(&block.terminator) {
@@ -56,14 +56,14 @@ fn conditional_loop_blocks(body: &SelectedFunction, dominance: &BlockDominance) 
                 pred_builder
                     .count(dst_idx as u32)
                     .expect("predecessor CSR count fits in u32");
-                if dominance.dominates(dst_idx, src_idx) {
-                    backedges.push((dst_idx, src_idx));
+                if dominance.dominates(dst_idx, source_index) {
+                    backedges.push((dst_idx, source_index));
                     is_latch = true;
                 }
             }
         }
         if is_latch {
-            latches.push(src_idx);
+            latches.push(source_index);
         }
     }
     if backedges.is_empty() {
@@ -74,19 +74,19 @@ fn conditional_loop_blocks(body: &SelectedFunction, dominance: &BlockDominance) 
     let mut pred_fill = pred_builder
         .start_fill::<u32>()
         .expect("predecessor CSR offsets fit in u32");
-    for (src_idx, block) in body.blocks.iter().enumerate() {
+    for (source_index, block) in body.blocks.iter().enumerate() {
         seen.clear();
         for succ in terminator_successors(&block.terminator) {
             if let Some(dst_idx) = body.block_index(succ.block)
                 && seen.mark(dst_idx as u32)
             {
                 pred_fill
-                    .push(dst_idx as u32, src_idx as u32)
+                    .push(dst_idx as u32, source_index as u32)
                     .expect("predecessor CSR scatter matches count pass");
             }
         }
     }
-    let preds = pred_fill
+    let predecessors = pred_fill
         .finish()
         .expect("predecessor CSR fill matches count pass");
 
@@ -111,7 +111,7 @@ fn conditional_loop_blocks(body: &SelectedFunction, dominance: &BlockDominance) 
             }
         }
         while let Some(node) = stack.pop() {
-            for &pred in preds.row(node as u32) {
+            for &pred in predecessors.row(node as u32) {
                 if seen.mark(pred) {
                     in_natural_loop[pred as usize] = true;
                     stack.push(pred as usize);
@@ -128,7 +128,7 @@ fn conditional_loop_blocks(body: &SelectedFunction, dominance: &BlockDominance) 
         // without reaching the latch. Require a private exit directly from
         // the loop so a shared continuation cannot be mistaken for cold code.
         let private_exit = || {
-            let &[predecessor] = preds.row(block_position as u32) else {
+            let &[predecessor] = predecessors.row(block_position as u32) else {
                 return false;
             };
             let predecessor = predecessor as usize;
@@ -294,8 +294,8 @@ impl<'a> Iterator for CrossedCallsIter<'a> {
             if site.block_id != fragment.block {
                 continue;
             }
-            let inst = &self.func.blocks[site.block_idx].instructions[site.inst_idx];
-            if inst.operands.iter().any(|operand| {
+            let instruction = &self.func.blocks[site.block_idx].instructions[site.inst_idx];
+            if instruction.operands.iter().any(|operand| {
                 operand.virtual_register == self.register
                     && matches!(
                         operand.access,
@@ -304,7 +304,7 @@ impl<'a> Iterator for CrossedCallsIter<'a> {
             }) {
                 continue;
             }
-            return Some((site, inst.clobbers.as_slice()));
+            return Some((site, instruction.clobbers.as_slice()));
         }
     }
 }
@@ -337,18 +337,18 @@ fn crossed_calls<'a>(
 }
 
 fn append_block_call_intervals(
-    block_idx: usize,
+    block_index: usize,
     block: &selected_instructions::SelectedBlock,
     call_indices: &[usize],
-    reg: VirtualRegisterId,
+    virtual_register_id: VirtualRegisterId,
     out: &mut Vec<(usize, usize, usize)>,
 ) -> bool {
     let start_len = out.len();
     for &call_idx in call_indices {
-        let call_inst = &block.instructions[call_idx];
+        let call_instruction = &block.instructions[call_idx];
         // Never split around a call that defines `reg` or pins `reg` to a fixed view.
-        if call_inst.operands.iter().any(|operand| {
-            operand.virtual_register == reg
+        if call_instruction.operands.iter().any(|operand| {
+            operand.virtual_register == virtual_register_id
                 && (operand.fixed_view.is_some()
                     || matches!(
                         operand.access,
@@ -369,20 +369,20 @@ fn append_block_call_intervals(
                 .any(|inst| {
                     inst.operands
                         .iter()
-                        .any(|operand| operand.virtual_register == reg)
+                        .any(|operand| operand.virtual_register == virtual_register_id)
                 });
             if !touched_between {
                 last.2 = call_idx;
                 continue;
             }
         }
-        out.push((block_idx, call_idx, call_idx));
+        out.push((block_index, call_idx, call_idx));
     }
     out.len() > start_len
 }
 
-fn spill_width_for_register(vreg: &VirtualRegister) -> Option<SpillWidth> {
-    match vreg.scalar_type {
+fn spill_width_for_register(virtual_register: &VirtualRegister) -> Option<SpillWidth> {
+    match virtual_register.scalar_type {
         ScalarType::Integer(int) => match int.bits() {
             Some(8 | 16 | 32 | 64) => Some(SpillWidth::Word),
             Some(128) => Some(SpillWidth::Packed128),
@@ -402,33 +402,33 @@ fn address_scalar_type() -> ScalarType {
 }
 
 fn direct_frame_operands(
-    inst_id: SelectedInstructionId,
+    instruction_id: SelectedInstructionId,
     victim: VirtualRegisterId,
     row: &register_model::RegisterInstructionConstraint,
-    addr_ty: ScalarType,
-    next_reg: &mut u32,
+    address_type: ScalarType,
+    next_register: &mut u32,
     new_vregs: &mut Vec<VirtualRegister>,
 ) -> Option<([VirtualRegisterId; 2], usize)> {
-    let mut vregs = [victim, victim];
+    let mut virtual_registers = [victim, victim];
     let mut len = 1usize;
     if let Some(scratch_op) = row.operands.get(1) {
-        let scratch_id = VirtualRegisterId(*next_reg);
-        *next_reg = next_reg.checked_add(1)?;
+        let scratch_id = VirtualRegisterId(*next_register);
+        *next_register = next_register.checked_add(1)?;
         new_vregs.push(VirtualRegister {
             id: scratch_id,
-            scalar_type: addr_ty,
+            scalar_type: address_type,
             class: scratch_op.class,
             origin: VirtualRegisterOrigin::InstructionScratch {
-                instruction: inst_id,
+                instruction: instruction_id,
                 operand: scratch_op.operand,
             },
             definition_site: None,
             entry_fixed_view: None,
         });
-        vregs[1] = scratch_id;
+        virtual_registers[1] = scratch_id;
         len = 2;
     }
-    Some((vregs, len))
+    Some((virtual_registers, len))
 }
 
 fn emit_cold_transfer(
@@ -436,13 +436,13 @@ fn emit_cold_transfer(
     constraints: &SpillAccessConstraints<'_>,
     slot: LocalStorageSlotId,
     victim: VirtualRegisterId,
-    next_inst: &mut u32,
-    next_reg: &mut u32,
+    next_instruction: &mut u32,
+    next_register: &mut u32,
     new_vregs: &mut Vec<VirtualRegister>,
     out_insts: &mut Vec<SelectedInstruction>,
 ) -> Option<()> {
     let frame_slot = FrameStorageSlotId::Local(slot);
-    let addr_ty = address_scalar_type();
+    let address_type = address_scalar_type();
     let row = if is_store {
         constraints.store
     } else {
@@ -478,15 +478,21 @@ fn emit_cold_transfer(
         _ => None,
     };
     if let Some(kind) = direct_kind {
-        let inst_id = SelectedInstructionId(*next_inst);
-        *next_inst = next_inst.checked_add(1)?;
-        let (vregs, vreg_len) =
-            direct_frame_operands(inst_id, victim, row, addr_ty, next_reg, new_vregs)?;
+        let instruction_id = SelectedInstructionId(*next_instruction);
+        *next_instruction = next_instruction.checked_add(1)?;
+        let (virtual_registers, vreg_len) = direct_frame_operands(
+            instruction_id,
+            victim,
+            row,
+            address_type,
+            next_register,
+            new_vregs,
+        )?;
         out_insts.push(crate::allocation::rewrites::instruction(
-            inst_id,
+            instruction_id,
             kind,
             row,
-            &vregs[..vreg_len],
+            &virtual_registers[..vreg_len],
         ));
         return Some(());
     }
@@ -498,37 +504,37 @@ fn emit_cold_transfer(
         (false, SpillTransferKind::PackedIndirect(width)) => width.indirect_load(),
         _ => return None,
     };
-    let addr_inst_id = SelectedInstructionId(*next_inst);
-    *next_inst = next_inst.checked_add(1)?;
-    let transfer_id = SelectedInstructionId(*next_inst);
-    *next_inst = next_inst.checked_add(1)?;
-    let addr_reg_id = VirtualRegisterId(*next_reg);
-    *next_reg = next_reg.checked_add(1)?;
+    let address_instruction_id = SelectedInstructionId(*next_instruction);
+    *next_instruction = next_instruction.checked_add(1)?;
+    let transfer_id = SelectedInstructionId(*next_instruction);
+    *next_instruction = next_instruction.checked_add(1)?;
+    let address_register_id = VirtualRegisterId(*next_register);
+    *next_register = next_register.checked_add(1)?;
     new_vregs.push(VirtualRegister {
-        id: addr_reg_id,
-        scalar_type: addr_ty,
+        id: address_register_id,
+        scalar_type: address_type,
         class: constraints.carrier_class,
         origin: VirtualRegisterOrigin::SpillAddress {
-            instruction: addr_inst_id,
+            instruction: address_instruction_id,
             register: victim,
         },
         definition_site: None,
         entry_fixed_view: None,
     });
     out_insts.push(crate::allocation::rewrites::instruction(
-        addr_inst_id,
+        address_instruction_id,
         SelectedInstructionKind::FrameAddress {
             slot: frame_slot,
             byte_offset: 0,
         },
         constraints.address,
-        &[addr_reg_id],
+        &[address_register_id],
     ));
     out_insts.push(crate::allocation::rewrites::instruction(
         transfer_id,
         indirect_kind,
         row,
-        &[addr_reg_id, victim],
+        &[address_register_id, victim],
     ));
     Some(())
 }
@@ -537,8 +543,8 @@ fn emit_cold_store(
     constraints: &SpillAccessConstraints<'_>,
     slot: LocalStorageSlotId,
     victim: VirtualRegisterId,
-    next_inst: &mut u32,
-    next_reg: &mut u32,
+    next_instruction: &mut u32,
+    next_register: &mut u32,
     new_vregs: &mut Vec<VirtualRegister>,
     out_insts: &mut Vec<SelectedInstruction>,
 ) -> Option<()> {
@@ -547,8 +553,8 @@ fn emit_cold_store(
         constraints,
         slot,
         victim,
-        next_inst,
-        next_reg,
+        next_instruction,
+        next_register,
         new_vregs,
         out_insts,
     )
@@ -558,8 +564,8 @@ fn emit_cold_reload(
     constraints: &SpillAccessConstraints<'_>,
     slot: LocalStorageSlotId,
     victim: VirtualRegisterId,
-    next_inst: &mut u32,
-    next_reg: &mut u32,
+    next_instruction: &mut u32,
+    next_register: &mut u32,
     new_vregs: &mut Vec<VirtualRegister>,
     out_insts: &mut Vec<SelectedInstruction>,
 ) -> Option<()> {
@@ -568,8 +574,8 @@ fn emit_cold_reload(
         constraints,
         slot,
         victim,
-        next_inst,
-        next_reg,
+        next_instruction,
+        next_register,
         new_vregs,
         out_insts,
     )
@@ -816,11 +822,11 @@ fn plan_cold_call_split<'env>(
         dominance,
     } = *inputs;
     let plan = source.selected_plan();
-    let func_arc = plan.functions.shared_at(function_index)?;
-    let func = func_arc.as_ref();
+    let function_arc = plan.functions.shared_at(function_index)?;
+    let function = function_arc.as_ref();
     let ranges = ranges_arc.as_ref();
     if state.cold_blocks.is_none() {
-        let cold_blocks = conditional_loop_blocks(func, dominance);
+        let cold_blocks = conditional_loop_blocks(function, dominance);
         state.has_cold_blocks = cold_blocks.iter().any(|&is_cold| is_cold);
         state.cold_blocks = Some(cold_blocks);
     }
@@ -831,7 +837,7 @@ fn plan_cold_call_split<'env>(
     let snapshot_matches = state
         .snapshot_function
         .as_ref()
-        .is_some_and(|existing| Arc::ptr_eq(existing, &func_arc))
+        .is_some_and(|existing| Arc::ptr_eq(existing, &function_arc))
         && state
             .snapshot_ranges
             .as_ref()
@@ -844,14 +850,14 @@ fn plan_cold_call_split<'env>(
     }
 
     if !snapshot_matches {
-        state.snapshot_function = Some(Arc::clone(&func_arc));
+        state.snapshot_function = Some(Arc::clone(&function_arc));
         state.snapshot_ranges = Some(Arc::clone(ranges_arc));
         state.round_valid = false;
         state.has_work = false;
         state.call_sites.clear();
         let cold_blocks = state.cold_blocks.as_deref().unwrap();
         let mut domain_ok = true;
-        for (block_idx, sb) in func.blocks.iter().enumerate() {
+        for (block_idx, sb) in function.blocks.iter().enumerate() {
             let Some(domain) = ranges.block_domains.get(block_idx) else {
                 domain_ok = false;
                 break;
@@ -889,7 +895,7 @@ fn plan_cold_call_split<'env>(
         let (word_class, capacity) = word_capacity(environment)?;
         state.word_class = Some(word_class);
         peak_pressure_into(
-            func,
+            function,
             ranges,
             cold_blocks,
             word_class,
@@ -903,7 +909,7 @@ fn plan_cold_call_split<'env>(
         if !state.has_work {
             return None;
         }
-        let max_reg_id = func
+        let max_reg_id = function
             .virtual_registers
             .iter()
             .map(|range| range.id.0 as usize)
@@ -939,13 +945,13 @@ fn plan_cold_call_split<'env>(
                 slot.rejected = true;
             }
         };
-        let Some(vreg) = func.virtual_register(candidate) else {
+        let Some(vreg) = function.virtual_register(candidate) else {
             mark_rejected(&mut state.regs);
             continue;
         };
         if vreg.entry_fixed_view.is_some()
             || vreg.origin == VirtualRegisterOrigin::ActivationOwner
-            || super::runtime_spill::is_foreign_call_return_transport(func, vreg)
+            || super::runtime_spill::is_foreign_call_return_transport(function, vreg)
         {
             mark_rejected(&mut state.regs);
             continue;
@@ -1006,7 +1012,7 @@ fn plan_cold_call_split<'env>(
                         return false;
                     }
                     let range = &ranges.virtual_registers[slot.range_index as usize];
-                    crossed_calls(func, &state.call_sites, ranges, range, member).any(
+                    crossed_calls(function, &state.call_sites, ranges, range, member).any(
                         |(site, clobbers)| {
                             !site.is_cold && clobbers_intersect_class(clobbers, units)
                         },
@@ -1041,19 +1047,19 @@ fn plan_cold_call_split<'env>(
         // `(block_idx, start, end)` save/reload intervals (`call_sites` is
         // strictly ascending by `(block_idx, inst_idx)`).
         let mut intervals: Vec<(usize, usize, usize)> = Vec::new();
-        let mut current_block_idx: Option<usize> = None;
+        let mut current_block_index: Option<usize> = None;
         state.block_call_indices.clear();
         let mut valid = true;
         for (site, clobbers) in
-            crossed_calls(func, &state.call_sites, ranges, cand_range, candidate)
+            crossed_calls(function, &state.call_sites, ranges, cand_range, candidate)
         {
             if site.is_cold && clobbers_intersect_class(clobbers, units) {
-                if let Some(prev_block) = current_block_idx
+                if let Some(prev_block) = current_block_index
                     && prev_block != site.block_idx
                 {
                     if !append_block_call_intervals(
                         prev_block,
-                        &func.blocks[prev_block],
+                        &function.blocks[prev_block],
                         &state.block_call_indices,
                         candidate,
                         &mut intervals,
@@ -1063,15 +1069,15 @@ fn plan_cold_call_split<'env>(
                     }
                     state.block_call_indices.clear();
                 }
-                current_block_idx = Some(site.block_idx);
+                current_block_index = Some(site.block_idx);
                 state.block_call_indices.push(site.inst_idx);
             }
         }
         if valid
-            && let Some(last_block) = current_block_idx
+            && let Some(last_block) = current_block_index
             && !append_block_call_intervals(
                 last_block,
-                &func.blocks[last_block],
+                &function.blocks[last_block],
                 &state.block_call_indices,
                 candidate,
                 &mut intervals,
@@ -1085,24 +1091,24 @@ fn plan_cold_call_split<'env>(
             for fragment in ranges.fragments(cand_range) {
                 let block_index = {
                     let direct = fragment.block.0 as usize;
-                    if func
+                    if function
                         .blocks
                         .get(direct)
                         .is_some_and(|block| block.id == fragment.block)
                     {
                         direct
                     } else {
-                        func.block_index(fragment.block)?
+                        function.block_index(fragment.block)?
                     }
                 };
                 if !state.pressure[block_index] {
                     continue;
                 }
                 let domain = &ranges.block_domains[block_index];
-                let block = &func.blocks[block_index];
+                let block = &function.blocks[block_index];
                 if fragment.start != domain.start
                     || fragment.end != domain.end
-                    || (func
+                    || (function
                         .blocks
                         .block_references_register(block_index, candidate)
                         && block.instructions.iter().any(|instruction| {
@@ -1170,14 +1176,14 @@ fn plan_cold_call_split<'env>(
         }
         if !before_call_clobbers.is_empty() || !after_call_clobbers.is_empty() {
             let mut before_call_positions = Vec::new();
-            before_call_positions.resize_with(func.blocks.len(), BlockUsePositions::default);
+            before_call_positions.resize_with(function.blocks.len(), BlockUsePositions::default);
             let mut after_call_positions = Vec::new();
             for &(block_idx, start, end) in &intervals {
                 before_call_positions[block_idx].unpinned.push(start);
                 after_call_positions.push(StorageDefinition {
                     block_index: block_idx,
                     position: StoragePosition::AfterInstruction(
-                        func.blocks[block_idx].instructions[end].id,
+                        function.blocks[block_idx].instructions[end].id,
                     ),
                     register: candidate,
                     anchor: super::runtime_spill::derivation::NO_DEFINITION_ANCHOR,
@@ -1185,7 +1191,7 @@ fn plan_cold_call_split<'env>(
             }
             if unit_effects::preserve_live_units(
                 function_index,
-                func,
+                function,
                 &after_call_positions,
                 &before_call_positions,
                 &before_call_clobbers,
@@ -1201,7 +1207,7 @@ fn plan_cold_call_split<'env>(
         let slot_id = LocalStorageSlotId::Spill {
             register: candidate,
         };
-        if func
+        if function
             .local_storage_slots
             .iter()
             .any(|slot| slot.id == slot_id)
@@ -1240,19 +1246,19 @@ pub(crate) fn apply_cold_call_splits_batch(
     if batch.is_empty() {
         return Some(plan);
     }
-    let func = plan.functions.get(function_index)?;
-    let mut next_inst = next_instruction_id(func)?;
-    let mut next_reg = next_register_id(func)?;
+    let function = plan.functions.get(function_index)?;
+    let mut next_inst = next_instruction_id(function)?;
+    let mut next_reg = next_register_id(function)?;
 
     // Collect per-block start/end events across all planned splits in batch order.
     let mut touched_blocks: Vec<usize> = Vec::new();
     let mut start_events: Vec<(usize, usize, usize)> = Vec::new(); // (block_idx, inst_idx, batch_idx)
     let mut end_events: Vec<(usize, usize, usize)> = Vec::new(); // (block_idx, inst_idx, batch_idx)
-    for (batch_idx, planned) in batch.iter().enumerate() {
+    for (batch_index, planned) in batch.iter().enumerate() {
         for &(block_idx, start, end) in &planned.intervals {
             touched_blocks.push(block_idx);
-            start_events.push((block_idx, start, batch_idx));
-            end_events.push((block_idx, end, batch_idx));
+            start_events.push((block_idx, start, batch_index));
+            end_events.push((block_idx, end, batch_index));
         }
     }
     touched_blocks.sort_unstable();
@@ -1293,13 +1299,13 @@ pub(crate) fn apply_cold_call_splits_batch(
                 );
                 let mut s_pos = 0usize;
                 let mut e_pos = 0usize;
-                for (inst_idx, inst) in block.instructions.iter().enumerate() {
+                for (instruction_index, instruction) in block.instructions.iter().enumerate() {
                     settlement_gaps::push_position(
                         &mut boundaries,
                         carries_settlements,
                         new_insts.len(),
                     )?;
-                    while s_pos < block_starts.len() && block_starts[s_pos].1 == inst_idx {
+                    while s_pos < block_starts.len() && block_starts[s_pos].1 == instruction_index {
                         let planned = &batch[block_starts[s_pos].2];
                         emit_cold_store(
                             &planned.constraints,
@@ -1317,8 +1323,8 @@ pub(crate) fn apply_cold_call_splits_batch(
                         carries_settlements,
                         new_insts.len(),
                     )?;
-                    new_insts.push(inst.clone());
-                    while e_pos < block_ends.len() && block_ends[e_pos].1 == inst_idx {
+                    new_insts.push(instruction.clone());
+                    while e_pos < block_ends.len() && block_ends[e_pos].1 == instruction_index {
                         let planned = &batch[block_ends[e_pos].2];
                         emit_cold_reload(
                             &planned.constraints,
@@ -1451,13 +1457,17 @@ mod tests {
         ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap())
     }
 
-    fn make_vreg(id: u32, class: register_model::RegisterClassId, inst: u32) -> VirtualRegister {
+    fn make_vreg(
+        id: u32,
+        class: register_model::RegisterClassId,
+        instruction: u32,
+    ) -> VirtualRegister {
         VirtualRegister {
             id: VirtualRegisterId(id),
             class,
             scalar_type: unsigned64(),
             origin: VirtualRegisterOrigin::InstructionResult {
-                instruction: SelectedInstructionId(inst),
+                instruction: SelectedInstructionId(instruction),
                 source_value: ValueId::new(u64::from(id) + 1).unwrap(),
             },
             definition_site: None,
@@ -1470,10 +1480,15 @@ mod tests {
         env: &ValidatedTargetRegisterEnvironment,
         key: register_model::RegisterConstraintKey,
         kind: SelectedInstructionKind,
-        vregs: &[VirtualRegisterId],
+        virtual_registers: &[VirtualRegisterId],
     ) -> SelectedInstruction {
         let row = env.constraint(key).unwrap();
-        crate::allocation::rewrites::instruction(SelectedInstructionId(id), kind, row, vregs)
+        crate::allocation::rewrites::instruction(
+            SelectedInstructionId(id),
+            kind,
+            row,
+            virtual_registers,
+        )
     }
 
     #[derive(Clone, Copy)]
@@ -1511,17 +1526,17 @@ mod tests {
         };
 
         let mut next_inst = 0u32;
-        let mut next_reg = 0u32;
-        let mut vregs = Vec::new();
+        let mut next_register = 0u32;
+        let mut virtual_registers = Vec::new();
 
         // Block 0 (entry): derive `live_count` non-rematerializable runtime
         // loop-carried values from an entry parameter via WrappingAddI64.
         let arg0_view = env.constraint(keys.call_unit[1]).unwrap().operands[0]
             .fixed_view
             .unwrap();
-        let seed_id = VirtualRegisterId(next_reg);
-        next_reg += 1;
-        vregs.push(VirtualRegister {
+        let seed_id = VirtualRegisterId(next_register);
+        next_register += 1;
+        virtual_registers.push(VirtualRegister {
             id: seed_id,
             class: gpr_class,
             scalar_type: unsigned64(),
@@ -1535,11 +1550,11 @@ mod tests {
         let copy_key = keys.copy_i64;
         let mut copy_add =
             |insts: &mut Vec<SelectedInstruction>, next_inst: &mut u32, src_copy, src_add| {
-                let copy_id = VirtualRegisterId(next_reg);
-                next_reg += 1;
+                let copy_id = VirtualRegisterId(next_register);
+                next_register += 1;
                 let copy_inst_id = *next_inst;
                 *next_inst += 1;
-                vregs.push(make_vreg(copy_id.0, gpr_class, copy_inst_id));
+                virtual_registers.push(make_vreg(copy_id.0, gpr_class, copy_inst_id));
                 insts.push(make_inst(
                     copy_inst_id,
                     env,
@@ -1547,11 +1562,11 @@ mod tests {
                     SelectedInstructionKind::CopyI64,
                     &[src_copy, copy_id],
                 ));
-                let res_id = VirtualRegisterId(next_reg);
-                next_reg += 1;
+                let res_id = VirtualRegisterId(next_register);
+                next_register += 1;
                 let res_inst_id = *next_inst;
                 *next_inst += 1;
-                vregs.push(make_vreg(res_id.0, gpr_class, res_inst_id));
+                virtual_registers.push(make_vreg(res_id.0, gpr_class, res_inst_id));
                 insts.push(make_inst(
                     res_inst_id,
                     env,
@@ -1617,7 +1632,7 @@ mod tests {
 
         // Block 2 (cold_block): indirect call that clobbers all caller-saved GPRs,
         // then either returns or jumps to merge_block (3).
-        let call_inst = make_inst(
+        let call_instruction = make_inst(
             next_inst,
             env,
             call_unit_key,
@@ -1668,7 +1683,7 @@ mod tests {
                 next_inst += 1;
             }
         } else {
-            cold_instructions.push(call_inst);
+            cold_instructions.push(call_instruction);
         }
         let cold_terminator = if matches!(path, LoopPath::Exit) {
             // The error handler consumes the same loop values after the call,
@@ -1717,7 +1732,7 @@ mod tests {
         next_inst += 1;
 
         // Block 4 (exit): return unit.
-        let return_inst = make_inst(
+        let return_instruction = make_inst(
             next_inst,
             env,
             keys.return_unit,
@@ -1755,14 +1770,14 @@ mod tests {
                 4,
                 Vec::new(),
                 SelectedTerminator::Return {
-                    instruction: return_inst,
+                    instruction: return_instruction,
                     psi_return_edge: EdgeId::new(7).unwrap(),
                 },
             ),
         ];
 
         let machine = MachineId::new(1).unwrap();
-        let func = SelectedFunction {
+        let function = SelectedFunction {
             contracts: Arc::new(SelectedFunctionContracts {
                 structural_block_parameters: Vec::new(),
                 machine,
@@ -1772,7 +1787,7 @@ mod tests {
                 local_storage_slots: Vec::new(),
                 outgoing_arguments: Vec::new(),
                 boundary_settlements: Vec::new(),
-                virtual_registers: vregs,
+                virtual_registers,
                 calls: Vec::new(),
                 normalized_foreign_calls: Vec::new(),
                 memory_accesses: Vec::new(),
@@ -1791,16 +1806,16 @@ mod tests {
                 work_schedule: WorkScheduleIdentity::new(1).unwrap(),
                 target,
                 entry: machine,
-                functions: vec![func].into(),
+                functions: vec![function].into(),
             }),
             optimization_unit: OptimizationUnitIdentity::from_bytes([5; 32]),
             work_schedule: WorkScheduleIdentity::new(1).unwrap(),
         }
     }
 
-    fn is_spill_instruction(inst: &SelectedInstruction) -> bool {
+    fn is_spill_instruction(instruction: &SelectedInstruction) -> bool {
         matches!(
-            inst.kind,
+            instruction.kind,
             SelectedInstructionKind::Store64 { .. }
                 | SelectedInstructionKind::Load64Frame { .. }
                 | SelectedInstructionKind::Load64 { .. }
@@ -2216,29 +2231,29 @@ mod tests {
 
         let plan = Arc::make_mut(&mut program.plan);
         let func = &mut plan.functions[0];
-        let next_inst = next_instruction_id(func).unwrap();
-        let next_reg = next_register_id(func).unwrap();
-        let flag_vreg = VirtualRegisterId(next_reg);
+        let next_instruction = next_instruction_id(func).unwrap();
+        let next_register = next_register_id(func).unwrap();
+        let flag_vreg = VirtualRegisterId(next_register);
         Arc::make_mut(&mut func.contracts)
             .virtual_registers
-            .push(make_vreg(next_reg, gpr_class, next_inst + 1));
-        let cmp_inst = make_inst(
-            next_inst,
+            .push(make_vreg(next_register, gpr_class, next_instruction + 1));
+        let comparison_instruction = make_inst(
+            next_instruction,
             &env,
             keys.compare_i64_zero,
             SelectedInstructionKind::CompareI64Zero,
             &[VirtualRegisterId(0)],
         );
-        let mut call_inst = func.blocks[2].instructions[0].clone();
-        call_inst
+        let mut call_instruction = func.blocks[2].instructions[0].clone();
+        call_instruction
             .clobbers
             .retain(|unit| !flags_units.contains(unit));
         assert!(
-            !call_inst.clobbers.is_empty(),
+            !call_instruction.clobbers.is_empty(),
             "call must still clobber GPRs"
         );
-        let mat_bool_inst = crate::allocation::rewrites::instruction(
-            SelectedInstructionId(next_inst + 1),
+        let mat_bool_instruction = crate::allocation::rewrites::instruction(
+            SelectedInstructionId(next_instruction + 1),
             SelectedInstructionKind::MaterializeBooleanEqual,
             mat_bool_row,
             &[flag_vreg],
@@ -2255,8 +2270,15 @@ mod tests {
             "x86-64 CompareI64Zero -> MaterializeBooleanEqual must carry live flags"
         );
         let term = func.blocks[2].terminator.clone();
-        func.blocks
-            .replace_block_contents(2, vec![cmp_inst, call_inst, mat_bool_inst], term);
+        func.blocks.replace_block_contents(
+            2,
+            vec![
+                comparison_instruction,
+                call_instruction,
+                mat_bool_instruction,
+            ],
+            term,
+        );
 
         let liveness = analyze_liveness(&program).unwrap();
         let ranges = analyze_live_ranges(&program, &liveness).unwrap();

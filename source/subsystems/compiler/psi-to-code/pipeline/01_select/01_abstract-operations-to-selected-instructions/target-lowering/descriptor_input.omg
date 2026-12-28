@@ -3,7 +3,7 @@
 // prefix limit derivation, and multi-depth stride-grouped repetition coverage
 // composing with storage/descriptor_coverage.omg via an iterative 64-byte frame stack.
 
-use storage/descriptor_coverage.omg as dc;
+use storage/descriptor_coverage.omg;
 
 public const DESC_ABI_NONE: u32 = 0u32;
 public const DESC_ABI_POSIX: u32 = 1u32;
@@ -309,7 +309,7 @@ public machine descriptor_compute_prefix_limit(
 
 machine collect_active_fields_loop(
     fields: @[LayoutFieldSpec],
-    rep_dims_len: u64,
+    rep_dims_length: u64,
     limit: u32,
     index: u64,
     active: @mutable [u32],
@@ -333,7 +333,7 @@ machine collect_active_fields_loop(
                 false -> {
                     let r_start: u64 = field.rep_start as u64;
                     let r_count: u64 = field.rep_count as u64;
-                    match r_start > rep_dims_len || r_count > rep_dims_len - r_start {
+                    match r_start > rep_dims_length || r_count > rep_dims_length - r_start {
                         true ->
                             ActiveCollectResult {
                                 active_count: active_count,
@@ -349,7 +349,7 @@ machine collect_active_fields_loop(
                                             active[active_count] = index as u32;
                                             collect_active_fields_loop(
                                                 fields,
-                                                rep_dims_len,
+                                                rep_dims_length,
                                                 limit,
                                                 index + 1u64,
                                                 active,
@@ -365,7 +365,7 @@ machine collect_active_fields_loop(
                                             }
                                     }
                                 },
-                                false -> collect_active_fields_loop(fields, rep_dims_len, limit, index + 1u64, active, active_count, total_field_depths)
+                                false -> collect_active_fields_loop(fields, rep_dims_length, limit, index + 1u64, active, active_count, total_field_depths)
                             }
                     }
                 }
@@ -383,10 +383,10 @@ machine collect_active_fields_loop(
 machine dim_at_depth(
     fields: @[LayoutFieldSpec],
     rep_dims: @[RepetitionDimSpec],
-    field_idx: u32,
+    field_index: u32,
     depth: u64
 ) -> RepetitionDimSpec {
-    let fi: u64 = field_idx as u64;
+    let fi: u64 = field_index as u64;
     let outcome: RepetitionDimSpec = match fi < fields.length {
         true -> {
             let field: LayoutFieldSpec = fields[fi];
@@ -474,35 +474,47 @@ machine emit_leaf_intervals_loop(
     active: @[u32],
     leaf_end: u64,
     index: u64,
-    out_intervals: @mutable [|dc|::ByteInterval],
-    out_cur: u64
+    output_intervals: @mutable [|descriptor_coverage|::ByteInterval],
+    output_current: u64
 ) -> IntervalRangeResult
-    requires leaf_end <= active.length && index <= leaf_end && out_cur <= out_intervals.length
-    ensures result.out_end <= out_intervals.length && result.status <= 6u64
+    requires leaf_end <= active.length && index <= leaf_end && output_current <= output_intervals.length
+    ensures result.out_end <= output_intervals.length && result.status <= 6u64
     terminates by leaf_end - index
 {
     let outcome: IntervalRangeResult = match index < leaf_end {
         true -> {
             let fi: u64 = active[index] as u64;
             match fi < fields.length {
-                false -> IntervalRangeResult { out_end: out_cur, status: GUARD_STATUS_ERR_OVERFLOW as u64 },
+                false -> IntervalRangeResult {
+                        out_end: output_current,
+                        status: GUARD_STATUS_ERR_OVERFLOW as u64
+                    },
                 true -> {
                     let field: LayoutFieldSpec = fields[fi];
                     let width: ScalarWidthResult = descriptor_scalar_prefix_byte_width(field.stored_scalar);
                     match width.status != GUARD_STATUS_SOME {
-                        true -> IntervalRangeResult { out_end: out_cur, status: GUARD_STATUS_ERR_SCALAR as u64 },
+                        true -> IntervalRangeResult {
+                                out_end: output_current,
+                                status: GUARD_STATUS_ERR_SCALAR as u64
+                            },
                         false ->
                             match field.byte_offset <= 4294967295u32 - width.byte_width {
-                                false -> IntervalRangeResult { out_end: out_cur, status: GUARD_STATUS_ERR_OVERFLOW as u64 },
+                                false -> IntervalRangeResult {
+                                        out_end: output_current,
+                                        status: GUARD_STATUS_ERR_OVERFLOW as u64
+                                    },
                                 true ->
-                                    match out_cur < out_intervals.length {
-                                        false -> IntervalRangeResult { out_end: out_cur, status: GUARD_STATUS_ERR_SCRATCH as u64 },
+                                    match output_current < output_intervals.length {
+                                        false -> IntervalRangeResult {
+                                                out_end: output_current,
+                                                status: GUARD_STATUS_ERR_SCRATCH as u64
+                                            },
                                         true -> {
-                                            out_intervals[out_cur] = |dc|::ByteInterval {
+                                            output_intervals[output_current] = |descriptor_coverage|::ByteInterval {
                                                 start: field.byte_offset,
                                                 end: field.byte_offset + width.byte_width
                                             };
-                                            emit_leaf_intervals_loop(fields, active, leaf_end, index + 1u64, out_intervals, out_cur + 1u64)
+                                            emit_leaf_intervals_loop(fields, active, leaf_end, index + 1u64, output_intervals, output_current + 1u64)
                                         }
                                     }
                             }
@@ -510,7 +522,7 @@ machine emit_leaf_intervals_loop(
                 }
             }
         },
-        false -> IntervalRangeResult { out_end: out_cur, status: GUARD_STATUS_SOME as u64 }
+        false -> IntervalRangeResult { out_end: output_current, status: GUARD_STATUS_SOME as u64 }
     };
     outcome
 }
@@ -650,20 +662,20 @@ machine find_depth_group_end(
     fields: @[LayoutFieldSpec],
     rep_dims: @[RepetitionDimSpec],
     active: @[u32],
-    hi: u64,
+    upper_bound: u64,
     depth: u64,
     head_dim: RepetitionDimSpec,
     index: u64
 ) -> u64
-    requires hi <= active.length && index <= hi
-    ensures result >= index && result <= hi
-    terminates by hi - index
+    requires upper_bound <= active.length && index <= upper_bound
+    ensures result >= index && result <= upper_bound
+    terminates by upper_bound - index
 {
-    let outcome: u64 = match index < hi {
+    let outcome: u64 = match index < upper_bound {
         true -> {
-            let cur_dim: RepetitionDimSpec = dim_at_depth(fields, rep_dims, active[index], depth);
-            match dim_key_eq(head_dim, cur_dim) {
-                true -> find_depth_group_end(fields, rep_dims, active, hi, depth, head_dim, index + 1u64),
+            let current_dim: RepetitionDimSpec = dim_at_depth(fields, rep_dims, active[index], depth);
+            match dim_key_eq(head_dim, current_dim) {
+                true -> find_depth_group_end(fields, rep_dims, active, upper_bound, depth, head_dim, index + 1u64),
                 false -> index
             }
         },
@@ -697,22 +709,22 @@ machine check_group_paths_valid(
 }
 
 machine expand_intervals_in_place(
-    out_intervals: @mutable [|dc|::ByteInterval],
-    end_idx: u64,
+    output_intervals: @mutable [|descriptor_coverage|::ByteInterval],
+    end_index: u64,
     index: u64,
     byte_stride: u32,
     rep_length: u64
 ) -> bool8
-    requires end_idx <= out_intervals.length && index <= end_idx
-    terminates by end_idx - index
+    requires end_index <= output_intervals.length && index <= end_index
+    terminates by end_index - index
 {
-    let outcome: bool8 = match index < end_idx {
+    let outcome: bool8 = match index < end_index {
         true -> {
-            let exp: |dc|::ByteInterval = |dc|::expand_repetition_interval(out_intervals[index], byte_stride, rep_length);
+            let exp: |descriptor_coverage|::ByteInterval = |descriptor_coverage|::expand_repetition_interval(output_intervals[index], byte_stride, rep_length);
             match exp.start <= exp.end {
                 true -> {
-                    out_intervals[index] = exp;
-                    expand_intervals_in_place(out_intervals, end_idx, index + 1u64, byte_stride, rep_length)
+                    output_intervals[index] = exp;
+                    expand_intervals_in_place(output_intervals, end_index, index + 1u64, byte_stride, rep_length)
                 },
                 false -> false
             }
@@ -728,12 +740,12 @@ machine coverage_iterative_step(
     active: @mutable [u32],
     frames: @mutable [CoverageFrame],
     sp: u64,
-    out_intervals: @mutable [|dc|::ByteInterval],
-    out_cur: u64,
+    output_intervals: @mutable [|descriptor_coverage|::ByteInterval],
+    output_current: u64,
     budget: u64
 ) -> IntervalRangeResult
-    requires sp <= frames.length && out_cur <= out_intervals.length
-    ensures result.out_end <= out_intervals.length && result.status <= 6u64
+    requires sp <= frames.length && output_current <= output_intervals.length
+    ensures result.out_end <= output_intervals.length && result.status <= 6u64
     terminates by budget
 {
     let outcome: IntervalRangeResult = match sp > 0u64 && budget > 0u64 {
@@ -742,13 +754,23 @@ machine coverage_iterative_step(
             let field_value: CoverageFrame = frames[top];
             match field_value.phase == FRAME_PHASE_ENTER {
                 true ->
-                    match field_value.lo <= field_value.hi && field_value.hi <= active.length && field_value.out_base <= out_cur {
-                        false -> IntervalRangeResult { out_end: out_cur, status: GUARD_STATUS_ERR_OVERFLOW as u64 },
+                    match field_value.lo <= field_value.hi && field_value.hi <= active.length && field_value.out_base <= output_current {
+                        false -> IntervalRangeResult {
+                                out_end: output_current,
+                                status: GUARD_STATUS_ERR_OVERFLOW as u64
+                            },
                         true -> {
                             let leaf_end: u64 = partition_leaves_loop(fields, active, field_value.hi, field_value.depth, field_value.lo, field_value.lo);
-                            let leaf_res: IntervalRangeResult = emit_leaf_intervals_loop(fields, @active[..], leaf_end, field_value.lo, out_intervals, out_cur);
-                            match leaf_res.status != (GUARD_STATUS_SOME as u64) {
-                                true -> leaf_res,
+                            let leaf_result: IntervalRangeResult = emit_leaf_intervals_loop(
+                                fields,
+                                @active[..],
+                                leaf_end,
+                                field_value.lo,
+                                output_intervals,
+                                output_current
+                            );
+                            match leaf_result.status != (GUARD_STATUS_SOME as u64) {
+                                true -> leaf_result,
                                 false -> {
                                     sort_active_slice_by_depth(fields, rep_dims, @mutable active[leaf_end..field_value.hi], field_value.depth);
                                     frames[top] = CoverageFrame {
@@ -762,7 +784,7 @@ machine coverage_iterative_step(
                                         expand_stride: 0u32,
                                         phase: FRAME_PHASE_SCAN
                                     };
-                                    coverage_iterative_step(fields, rep_dims, active, frames, sp, out_intervals, leaf_res.out_end, budget - 1u64)
+                                    coverage_iterative_step(fields, rep_dims, active, frames, sp, output_intervals, leaf_result.out_end, budget - 1u64)
                                 }
                             }
                         }
@@ -770,17 +792,23 @@ machine coverage_iterative_step(
                 false ->
                     match field_value.phase == FRAME_PHASE_POST_CHILD {
                         true ->
-                            match field_value.expand_start <= out_cur {
-                                false -> IntervalRangeResult { out_end: out_cur, status: GUARD_STATUS_ERR_OVERFLOW as u64 },
+                            match field_value.expand_start <= output_current {
+                                false -> IntervalRangeResult {
+                                        out_end: output_current,
+                                        status: GUARD_STATUS_ERR_OVERFLOW as u64
+                                    },
                                 true ->
                                     match expand_intervals_in_place(
-                                            out_intervals,
-                                            out_cur,
+                                            output_intervals,
+                                            output_current,
                                             field_value.expand_start,
                                             field_value.expand_stride,
                                             field_value.expand_rep_len
                                         ) {
-                                        false -> IntervalRangeResult { out_end: out_cur, status: GUARD_STATUS_ERR_OVERFLOW as u64 },
+                                        false -> IntervalRangeResult {
+                                                out_end: output_current,
+                                                status: GUARD_STATUS_ERR_OVERFLOW as u64
+                                            },
                                         true -> {
                                             frames[top] = CoverageFrame {
                                                 lo: field_value.lo,
@@ -793,7 +821,7 @@ machine coverage_iterative_step(
                                                 expand_stride: 0u32,
                                                 phase: FRAME_PHASE_SCAN
                                             };
-                                            coverage_iterative_step(fields, rep_dims, active, frames, sp, out_intervals, out_cur, budget - 1u64)
+                                            coverage_iterative_step(fields, rep_dims, active, frames, sp, output_intervals, output_current, budget - 1u64)
                                         }
                                     }
                             },
@@ -823,14 +851,20 @@ machine coverage_iterative_step(
                                                 expand_stride: 0u32,
                                                 phase: FRAME_PHASE_SCAN
                                             };
-                                            coverage_iterative_step(fields, rep_dims, active, frames, sp, out_intervals, out_cur, budget - 1u64)
+                                            coverage_iterative_step(fields, rep_dims, active, frames, sp, output_intervals, output_current, budget - 1u64)
                                         },
                                         false ->
                                             match check_group_paths_valid(fields, rep_dims, @active[..], g_end, field_value.depth, field_value.idx) {
-                                                false -> IntervalRangeResult { out_end: out_cur, status: GUARD_STATUS_ERR_OVERFLOW as u64 },
+                                                false -> IntervalRangeResult {
+                                                        out_end: output_current,
+                                                        status: GUARD_STATUS_ERR_OVERFLOW as u64
+                                                    },
                                                 true ->
                                                     match sp < frames.length && field_value.depth < 4294967295u64 {
-                                                        false -> IntervalRangeResult { out_end: out_cur, status: GUARD_STATUS_ERR_SCRATCH as u64 },
+                                                        false -> IntervalRangeResult {
+                                                                out_end: output_current,
+                                                                status: GUARD_STATUS_ERR_SCRATCH as u64
+                                                            },
                                                         true -> {
                                                             frames[top] = CoverageFrame {
                                                                 lo: field_value.lo,
@@ -838,7 +872,7 @@ machine coverage_iterative_step(
                                                                 idx: g_end,
                                                                 depth: field_value.depth,
                                                                 out_base: field_value.out_base,
-                                                                expand_start: out_cur,
+                                                                expand_start: output_current,
                                                                 expand_rep_len: head_dim.rep_length,
                                                                 expand_stride: head_dim.byte_stride,
                                                                 phase: FRAME_PHASE_POST_CHILD
@@ -848,7 +882,7 @@ machine coverage_iterative_step(
                                                                 hi: g_end,
                                                                 idx: field_value.idx,
                                                                 depth: field_value.depth + 1u64,
-                                                                out_base: out_cur,
+                                                                out_base: output_current,
                                                                 expand_start: 0u64,
                                                                 expand_rep_len: 0u64,
                                                                 expand_stride: 0u32,
@@ -860,8 +894,8 @@ machine coverage_iterative_step(
                                                                 active,
                                                                 frames,
                                                                 sp + 1u64,
-                                                                out_intervals,
-                                                                out_cur,
+                                                                output_intervals,
+                                                                output_current,
                                                                 budget - 1u64
                                                             )
                                                         }
@@ -870,19 +904,25 @@ machine coverage_iterative_step(
                                     }
                                 },
                                 false ->
-                                    match field_value.out_base <= out_cur {
-                                        false -> IntervalRangeResult { out_end: out_cur, status: GUARD_STATUS_ERR_OVERFLOW as u64 },
+                                    match field_value.out_base <= output_current {
+                                        false -> IntervalRangeResult {
+                                                out_end: output_current,
+                                                status: GUARD_STATUS_ERR_OVERFLOW as u64
+                                            },
                                         true -> {
-                                            let span_len: u64 = out_cur - field_value.out_base;
-                                            let merged_len: u64 = |dc|::merge_byte_intervals(@mutable out_intervals[field_value.out_base..out_cur], span_len);
+                                            let span_length: u64 = output_current - field_value.out_base;
+                                            let merged_length: u64 = |descriptor_coverage|::merge_byte_intervals(
+                                                @mutable output_intervals[field_value.out_base..output_current],
+                                                span_length
+                                            );
                                             coverage_iterative_step(
                                                 fields,
                                                 rep_dims,
                                                 active,
                                                 frames,
                                                 top,
-                                                out_intervals,
-                                                field_value.out_base + merged_len,
+                                                output_intervals,
+                                                field_value.out_base + merged_length,
                                                 budget - 1u64
                                             )
                                         }
@@ -893,15 +933,18 @@ machine coverage_iterative_step(
         },
         false ->
             match sp == 0u64 {
-                true -> IntervalRangeResult { out_end: out_cur, status: GUARD_STATUS_SOME as u64 },
-                false -> IntervalRangeResult { out_end: out_cur, status: GUARD_STATUS_ERR_OVERFLOW as u64 }
+                true -> IntervalRangeResult { out_end: output_current, status: GUARD_STATUS_SOME as u64 },
+                false -> IntervalRangeResult {
+                        out_end: output_current,
+                        status: GUARD_STATUS_ERR_OVERFLOW as u64
+                    }
             }
     };
     outcome
 }
 
 machine accumulate_contiguous_prefix_loop(
-    intervals: @[|dc|::ByteInterval],
+    intervals: @[|descriptor_coverage|::ByteInterval],
     count: u64,
     index: u64,
     limit: u32,
@@ -912,7 +955,7 @@ machine accumulate_contiguous_prefix_loop(
 {
     let outcome: u32 = match index < count {
         true -> {
-            let iv: |dc|::ByteInterval = intervals[index];
+            let iv: |descriptor_coverage|::ByteInterval = intervals[index];
             match iv.start > end {
                 true -> end,
                 false -> {
@@ -939,7 +982,7 @@ public machine descriptor_compute_scalar_prefix(
     fields: @[LayoutFieldSpec],
     rep_dims: @[RepetitionDimSpec],
     active_scratch: @mutable [u32],
-    interval_scratch: @mutable [|dc|::ByteInterval],
+    interval_scratch: @mutable [|descriptor_coverage|::ByteInterval],
     frame_scratch: @mutable [CoverageFrame]
 ) -> ScalarPrefixResult {
     let limit: u32 = descriptor_compute_prefix_limit(layout_byte_size, opaque_regions, discriminators, fields);
@@ -1012,17 +1055,17 @@ machine derive_descriptor_guard_core(
     fields: @[LayoutFieldSpec],
     rep_dims: @[RepetitionDimSpec],
     active_scratch: @mutable [u32],
-    interval_scratch: @mutable [|dc|::ByteInterval],
+    interval_scratch: @mutable [|descriptor_coverage|::ByteInterval],
     frame_scratch: @mutable [CoverageFrame]
 ) -> DescriptorInputGuardResult {
-    let none_res: DescriptorInputGuardResult = DescriptorInputGuardResult {
+    let absent_result: DescriptorInputGuardResult = DescriptorInputGuardResult {
         max_bytes: 0u64,
         status: GUARD_STATUS_NONE,
         count_scalar_argument: 0u32,
         structural_argument: 0u32,
         count_width_bits: 0u32
     };
-    let err_abi: DescriptorInputGuardResult = DescriptorInputGuardResult {
+    let error_abi: DescriptorInputGuardResult = DescriptorInputGuardResult {
         max_bytes: 0u64,
         status: GUARD_STATUS_ERR_ABI,
         count_scalar_argument: 0u32,
@@ -1030,10 +1073,10 @@ machine derive_descriptor_guard_core(
         count_width_bits: 0u32
     };
     let outcome: DescriptorInputGuardResult = match binding.abi_kind == DESC_ABI_NONE || binding.operation_kind != DESC_OP_READ {
-        true -> none_res,
+        true -> absent_result,
         false ->
             match access_kind != ACCESS_MUTABLE_BORROW || has_layout == 0u32 || opaque_regions.length == 0u64 {
-                true -> none_res,
+                true -> absent_result,
                 false -> {
                     let width: u32 = match binding.abi_kind == DESC_ABI_WINDOWS_CRT {
                         true -> 32u32,
@@ -1051,7 +1094,7 @@ machine derive_descriptor_guard_core(
                     let entry_plan_ok: bool8 = binding.entry_plan_param_count == 3u32 && binding.entry_plan_param0_size == 4u32 && binding.entry_plan_param1_size == 8u32
                         && binding.entry_plan_param2_size == width_bytes && binding.entry_plan_result_valid != 0u32;
                     match scalars_ok && result_ok && binding_ok && entry_plan_ok {
-                        false -> err_abi,
+                        false -> error_abi,
                         true -> {
                             let prefix: ScalarPrefixResult = descriptor_compute_scalar_prefix(
                                 layout_byte_size,
@@ -1099,10 +1142,10 @@ public machine descriptor_derive_input_guard_for_decl(
     fields: @[LayoutFieldSpec],
     rep_dims: @[RepetitionDimSpec],
     active_scratch: @mutable [u32],
-    interval_scratch: @mutable [|dc|::ByteInterval],
+    interval_scratch: @mutable [|descriptor_coverage|::ByteInterval],
     frame_scratch: @mutable [CoverageFrame]
 ) -> DescriptorInputGuardResult {
-    let none_res: DescriptorInputGuardResult = DescriptorInputGuardResult {
+    let absent_result: DescriptorInputGuardResult = DescriptorInputGuardResult {
         max_bytes: 0u64,
         status: GUARD_STATUS_NONE,
         count_scalar_argument: 0u32,
@@ -1113,7 +1156,7 @@ public machine descriptor_derive_input_guard_for_decl(
         && decl.param_order_len == 3u32 && decl.param_order0 == PARAM_KIND_SCALAR && decl.param_order1 == PARAM_KIND_STRUCTURAL && decl.param_order2 == PARAM_KIND_SCALAR
         && (decl.result_kind == RESULT_UNIT || decl.result_kind == RESULT_SCALAR);
     let outcome: DescriptorInputGuardResult = match shape_ok {
-        false -> none_res,
+        false -> absent_result,
         true ->
             match decl.scalar_param_count == 2u32 {
                 false ->
@@ -1127,7 +1170,7 @@ public machine descriptor_derive_input_guard_for_decl(
                                 structural_argument: 0u32,
                                 count_width_bits: 0u32
                             },
-                        false -> none_res
+                        false -> absent_result
                     },
                 true ->
                     derive_descriptor_guard_core(
@@ -1168,10 +1211,10 @@ public machine descriptor_derive_input_guard_for_call(
     fields: @[LayoutFieldSpec],
     rep_dims: @[RepetitionDimSpec],
     active_scratch: @mutable [u32],
-    interval_scratch: @mutable [|dc|::ByteInterval],
+    interval_scratch: @mutable [|descriptor_coverage|::ByteInterval],
     frame_scratch: @mutable [CoverageFrame]
 ) -> DescriptorInputGuardResult {
-    let none_res: DescriptorInputGuardResult = DescriptorInputGuardResult {
+    let absent_result: DescriptorInputGuardResult = DescriptorInputGuardResult {
         max_bytes: 0u64,
         status: GUARD_STATUS_NONE,
         count_scalar_argument: 0u32,
@@ -1179,10 +1222,10 @@ public machine descriptor_derive_input_guard_for_call(
         count_width_bits: 0u32
     };
     let outcome: DescriptorInputGuardResult = match binding.abi_kind == DESC_ABI_NONE || binding.operation_kind != DESC_OP_READ {
-        true -> none_res,
+        true -> absent_result,
         false ->
             match call_spec.structural_arg_count != 1u32 || call_spec.scalar_arg_count != 2u32 || call_spec.scalar0_param_index != 0u32 || call_spec.scalar1_param_index != 2u32 {
-                true -> none_res,
+                true -> absent_result,
                 false ->
                     match call_spec.has_exact_structural_type == 0u32 {
                         true ->
@@ -1195,7 +1238,7 @@ public machine descriptor_derive_input_guard_for_call(
                             },
                         false ->
                             match call_spec.result_kind == RESULT_UNIT || call_spec.result_kind == RESULT_SCALAR {
-                                false -> none_res,
+                                false -> absent_result,
                                 true ->
                                     derive_descriptor_guard_core(
                                         binding,

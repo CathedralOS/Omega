@@ -10,7 +10,7 @@ use {build_inputs_build_execution_inputs}/build_imports.omg as authored;
 use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
 use {source_admission}/custody.omg;
 use {wire}/record_views.omg as views;
-use {omega_source}/source_encoding.omg as src;
+use {omega_source}/source_encoding.omg;
 
 public data Pages [copy] {
     case Refused;
@@ -176,8 +176,8 @@ machine entry(
 ) -> bool8 {
     let outcome: bool8 = match {
         source.length > pool.length || name.length > pool.length - source.length -> false,
-        |src|::append_bytes(pool, 0, source) != source.length -> false,
-        |src|::append_bytes(pool, source.length, name) != source.length + name.length -> false,
+        |source_encoding|::append_bytes(pool, 0, source) != source.length -> false,
+        |source_encoding|::append_bytes(pool, source.length, name) != source.length + name.length -> false,
         _ -> {
             scratch.files[0] = |custody|::SourceFile {
                 source: |custody|::TextSpan { start: 0, len: source.length },

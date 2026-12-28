@@ -1,6 +1,6 @@
 // Continue the real receiver regression with two checked Product pages.
 // Reuse the symbol and type workspace when moving from trait to fixture.
-use {system}/virtual_memory/virtual_memory.omg as os_vm;
+use {system}/virtual_memory/virtual_memory.omg;
 use host/bindings/installed_requests.omg as installed;
 use product/declarations/group_declarations.omg as declarations;
 use {checked_program_to_psi}/production/root_bindings.omg as companion_names;
@@ -57,7 +57,7 @@ data Page [linear] {
 
 machine page_create(
 ) -> Page
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     mutable product: |symbols|::ResolvedSyntaxSideTable = match |symbols|::resolved_syntax_side_table_create() {
@@ -109,7 +109,7 @@ machine page_create(
 machine page_release(
     page: Page
 )
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let {
         file as _,
@@ -217,7 +217,7 @@ machine verify(
     group_names: @|companion_names|::CompanionNames,
     inputs: @Inputs
 )
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     check(|declarations|::bare_fixture("setup"));
@@ -258,12 +258,12 @@ machine verify(
     |symbols|::symbol_is_boundary_trait_set(@mutable page.product, outer, true);
     check(select(session, group_names, @build, inputs, @inputs.requirement, @page) in |declarations|::Selection::Refused);
     |symbols|::symbol_is_boundary_trait_set(@mutable page.product, outer, false);
-    mutable param_span: |syntax|::PageHandleSpan = |symbols|::type_parameters_get(@page.product, outer);
-    param_span.count = 1;
-    |symbols|::type_parameters_set(@mutable page.product, outer, param_span);
+    mutable parameter_span: |syntax|::PageHandleSpan = |symbols|::type_parameters_get(@page.product, outer);
+    parameter_span.count = 1;
+    |symbols|::type_parameters_set(@mutable page.product, outer, parameter_span);
     check(select(session, group_names, @build, inputs, @inputs.requirement, @page) in |declarations|::Selection::Refused);
-    param_span.count = 0;
-    |symbols|::type_parameters_set(@mutable page.product, outer, param_span);
+    parameter_span.count = 0;
+    |symbols|::type_parameters_set(@mutable page.product, outer, parameter_span);
     page.file.package_identity.digest[0] = 2;
     check(select(session, group_names, @build, inputs, @inputs.requirement, @page) in |declarations|::Selection::Refused);
     page.file.package_identity.digest[0] = 1;

@@ -7,10 +7,10 @@
 //   (`divisibility.omg`) strength reductions.
 // - `strength_reduce.omg`: unified package entrypoints.
 
-use analysis/mul_div_model.omg as md;
-use analysis/range_and_shift.omg as rs;
-use analysis/shifted_word_and_flags.omg as swf;
-use rewrites/conditional_select.omg as cs;
+use analysis/mul_div_model.omg;
+use analysis/range_and_shift.omg;
+use analysis/shifted_word_and_flags.omg;
+use rewrites/conditional_select.omg;
 use rewrites/divisibility.omg as div;
 
 // 1. conditional_select.omg
@@ -18,10 +18,10 @@ public machine sr_select_arithmetic_arm_alternatives(
     is_aarch64: bool8,
     has_select_row: bool8,
     condition: u8,
-    true_arm: |cs|::SelectArm,
-    false_arm: |cs|::SelectArm
-) -> |cs|::SelectAlternatives {
-    |cs|::select_arithmetic_arm_alternatives(is_aarch64, has_select_row, condition, true_arm, false_arm)
+    true_arm: |conditional_select|::SelectArm,
+    false_arm: |conditional_select|::SelectArm
+) -> |conditional_select|::SelectAlternatives {
+    |conditional_select|::select_arithmetic_arm_alternatives(is_aarch64, has_select_row, condition, true_arm, false_arm)
 }
 
 // 2. divisibility.omg
@@ -36,26 +36,26 @@ public machine sr_wrap_add_u64(
     left: u64,
     right: u64
 ) -> u64 {
-    |md|::wrap_add_u64(left, right)
+    |mul_div_model|::wrap_add_u64(left, right)
 }
 
 // 4. range_and_shift.omg
 public machine sr_empty_bound(
-) -> |rs|::Bound {
-    |rs|::empty_bound()
+) -> |range_and_shift|::Bound {
+    |range_and_shift|::empty_bound()
 }
 
 public machine sr_compute_flags_live_on_entry_into(
-    blocks: @[|rs|::FlagsLiveBlock],
+    blocks: @[|range_and_shift|::FlagsLiveBlock],
     live_on_entry: @mutable [bool8]
 ) {
-    |rs|::compute_flags_live_on_entry_into(blocks, live_on_entry);
+    |range_and_shift|::compute_flags_live_on_entry_into(blocks, live_on_entry);
 }
 
 public machine sr_propagate_single_def_copy_consts_csr(
     vreg_count: u64,
     def_counts: @[u8],
-    copy_edges: @[|rs|::CopyConstEdge],
+    copy_edges: @[|range_and_shift|::CopyConstEdge],
     has_const: @mutable [bool8],
     const_values: @mutable [u64],
     copy_offsets: @mutable [u64],
@@ -69,22 +69,23 @@ public machine sr_propagate_single_def_copy_consts_csr(
     requires copy_offsets.length >= vreg_count + 1u64
     requires copy_targets.length >= copy_edges.length
     requires worklist.length >= vreg_count
-    ensures result <= vreg_count {
-    |rs|::propagate_single_def_copy_consts_csr(vreg_count, def_counts, copy_edges, has_const, const_values, copy_offsets, copy_targets, worklist)
+    ensures result <= vreg_count
+{
+    |range_and_shift|::propagate_single_def_copy_consts_csr(vreg_count, def_counts, copy_edges, has_const, const_values, copy_offsets, copy_targets, worklist)
 }
 
 // 5. shifted_word_and_flags.omg
 public machine sr_empty_word_fold(
-) -> |swf|::WordFoldResult {
-    |swf|::empty_word_fold()
+) -> |shifted_word_and_flags|::WordFoldResult {
+    |shifted_word_and_flags|::empty_word_fold()
 }
 
 public machine sr_compute_flag_users_worklist_u32(
-    blocks: @[|swf|::FlagBlockSummary],
+    blocks: @[|shifted_word_and_flags|::FlagBlockSummary],
     entries: @mutable [u8],
     pred_head: @mutable [u32],
-    pred_nodes: @mutable [|swf|::FlagPredNode],
+    pred_nodes: @mutable [|shifted_word_and_flags|::FlagPredNode],
     pending: @mutable [u32]
 ) -> bool8 {
-    |swf|::compute_flag_users_worklist_u32(blocks, entries, pred_head, pred_nodes, pending)
+    |shifted_word_and_flags|::compute_flag_users_worklist_u32(blocks, entries, pred_head, pred_nodes, pending)
 }

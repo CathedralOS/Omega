@@ -1534,7 +1534,7 @@ impl crate::Bindings for ReturnedOwner<'_, '_> {
         &mut self,
         root: PlaceId,
         path: &[semantic_vocabulary::ScalarReadProjection],
-        ty: ScalarType,
+        value_type: ScalarType,
     ) -> Result<ScalarTerm, Self::Error> {
         if path
             .iter()
@@ -1546,9 +1546,9 @@ impl crate::Bindings for ReturnedOwner<'_, '_> {
                     leaf = extended(leaf, std::slice::from_ref(segment))?;
                 }
             }
-            return self.observation(&leaf, ty);
+            return self.observation(&leaf, value_type);
         }
-        self.held.structural_read(root, path, ty)
+        self.held.structural_read(root, path, value_type)
     }
 
     fn field_alternatives(
@@ -1720,7 +1720,7 @@ impl crate::Bindings for EntryOwner<'_, '_> {
         &mut self,
         root: PlaceId,
         path: &[semantic_vocabulary::ScalarReadProjection],
-        ty: ScalarType,
+        value_type: ScalarType,
     ) -> Result<ScalarTerm, crate::Unbound> {
         let mut actual = self.beneath(root, &[])?;
         if let Some((semantic_vocabulary::ScalarReadProjection::Alignment, location)) =
@@ -1728,7 +1728,7 @@ impl crate::Bindings for EntryOwner<'_, '_> {
         {
             return self
                 .storage
-                .bind_alignment(self.tables, &actual, location, ty);
+                .bind_alignment(self.tables, &actual, location, value_type);
         }
         let entry = ProgramPoint::BlockEntry(self.storage.lowered.entry);
         for (offset, step) in path.iter().enumerate() {
@@ -1760,7 +1760,7 @@ impl crate::Bindings for EntryOwner<'_, '_> {
             };
             actual.segments.push(segment);
         }
-        self.observation(&actual, ty)
+        self.observation(&actual, value_type)
     }
 
     fn extent(

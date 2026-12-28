@@ -91,7 +91,7 @@ public machine merge_sorted_hosted_receipts(
 machine merge_sorted_loop(
     left_slice: @[DigestWords],
     bytes: @[DigestWords],
-    out: @mutable [DigestWords],
+    output: @mutable [DigestWords],
     index: u64,
     inner_index: u64,
     key: u64,
@@ -101,13 +101,13 @@ machine merge_sorted_loop(
     requires bytes.length <= 1000000u64
     requires index <= left_slice.length
     requires inner_index <= bytes.length
-    requires key <= out.length
+    requires key <= output.length
     requires remaining == (left_slice.length - index) + (bytes.length - inner_index)
     terminates by remaining
 {
     let outcome: u64 = match index < left_slice.length && inner_index < bytes.length {
         true ->
-            match key < out.length && remaining >= 2u64 {
+            match key < output.length && remaining >= 2u64 {
                 false -> key,
                 true -> {
                     let da: DigestWords = left_slice[index];
@@ -115,18 +115,18 @@ machine merge_sorted_loop(
                     let ord: i8 = digest_words_cmp(da, db);
                     match ord == CMP_LESS {
                         true -> {
-                            out[key] = da;
-                            merge_sorted_loop(left_slice, bytes, out, index + 1u64, inner_index, key + 1u64, remaining - 1u64)
+                            output[key] = da;
+                            merge_sorted_loop(left_slice, bytes, output, index + 1u64, inner_index, key + 1u64, remaining - 1u64)
                         },
                         false ->
                             match ord == CMP_GREATER {
                                 true -> {
-                                    out[key] = db;
-                                    merge_sorted_loop(left_slice, bytes, out, index, inner_index + 1u64, key + 1u64, remaining - 1u64)
+                                    output[key] = db;
+                                    merge_sorted_loop(left_slice, bytes, output, index, inner_index + 1u64, key + 1u64, remaining - 1u64)
                                 },
                                 false -> {
-                                    out[key] = da;
-                                    merge_sorted_loop(left_slice, bytes, out, index + 1u64, inner_index + 1u64, key + 1u64, remaining - 2u64)
+                                    output[key] = da;
+                                    merge_sorted_loop(left_slice, bytes, output, index + 1u64, inner_index + 1u64, key + 1u64, remaining - 2u64)
                                 }
                             }
                     }
@@ -135,21 +135,21 @@ machine merge_sorted_loop(
         false ->
             match index < left_slice.length {
                 true ->
-                    match key < out.length && remaining >= 1u64 {
+                    match key < output.length && remaining >= 1u64 {
                         false -> key,
                         true -> {
-                            out[key] = left_slice[index];
-                            merge_sorted_loop(left_slice, bytes, out, index + 1u64, inner_index, key + 1u64, remaining - 1u64)
+                            output[key] = left_slice[index];
+                            merge_sorted_loop(left_slice, bytes, output, index + 1u64, inner_index, key + 1u64, remaining - 1u64)
                         }
                     },
                 false ->
                     match inner_index < bytes.length {
                         true ->
-                            match key < out.length && remaining >= 1u64 {
+                            match key < output.length && remaining >= 1u64 {
                                 false -> key,
                                 true -> {
-                                    out[key] = bytes[inner_index];
-                                    merge_sorted_loop(left_slice, bytes, out, index, inner_index + 1u64, key + 1u64, remaining - 1u64)
+                                    output[key] = bytes[inner_index];
+                                    merge_sorted_loop(left_slice, bytes, output, index, inner_index + 1u64, key + 1u64, remaining - 1u64)
                                 }
                             },
                         false -> key
@@ -207,11 +207,11 @@ machine probe_and_insert(
     table: @mutable [InternSlot],
     digest: DigestWords,
     next_row_index: u32,
-    slot_idx: u64,
+    slot_index: u64,
     step: u64
 ) -> InternOutcome
     requires table.length > 0u64
-    requires slot_idx < table.length
+    requires slot_index < table.length
     requires step <= table.length
     terminates by table.length - step
 {
@@ -222,14 +222,14 @@ machine probe_and_insert(
                 slot_index: table.length
             },
         true -> {
-            let entry: InternSlot = table[slot_idx];
+            let entry: InternSlot = table[slot_index];
             match !entry.occupied {
                 true -> {
-                    table[slot_idx] = InternSlot { occupied: true, digest: digest, row_index: next_row_index };
+                    table[slot_index] = InternSlot { occupied: true, digest: digest, row_index: next_row_index };
                     InternOutcome {
                         found_existing: false,
                         row_index: next_row_index,
-                        slot_index: slot_idx
+                        slot_index: slot_index
                     }
                 },
                 false ->
@@ -237,11 +237,11 @@ machine probe_and_insert(
                         true -> InternOutcome {
                                 found_existing: true,
                                 row_index: entry.row_index,
-                                slot_index: slot_idx
+                                slot_index: slot_index
                             },
                         false -> {
-                            let next_slot: u64 = match slot_idx + 1u64 < table.length {
-                                true -> slot_idx + 1u64,
+                            let next_slot: u64 = match slot_index + 1u64 < table.length {
+                                true -> slot_index + 1u64,
                                 false -> 0u64
                             };
                             probe_and_insert(table, digest, next_row_index, next_slot, step + 1u64)

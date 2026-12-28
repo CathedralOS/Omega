@@ -1,9 +1,9 @@
-use {omega_record_storage}/limits.omg as lim;
-use {omega_record_storage}/writer.omg as rw;
-use {omega_record_storage}/reader.omg as rr;
+use {omega_record_storage}/limits.omg;
+use {omega_record_storage}/writer.omg;
+use {omega_record_storage}/reader.omg;
 use attribution.omg as attr;
-use meter.omg as mtr;
-use schedule.omg as sch;
+use meter.omg;
+use schedule.omg;
 
 public machine work_attr_map_is_empty(
     map_table: @|attr|::WorkAttributionMap
@@ -17,75 +17,75 @@ public machine work_attr_header_empty(
 }
 
 public machine work_attr_map_get_slices(
-    hdr: |attr|::WorkAttributionHeader,
-    operations: @[|sch|::WorkAttribution],
-    edges: @[|sch|::WorkAttribution],
+    work_attribution_header: |attr|::WorkAttributionHeader,
+    operations: @[|schedule|::WorkAttribution],
+    edges: @[|schedule|::WorkAttribution],
     sparse_ops: @[|attr|::SparseAttributionEntry],
     sparse_edges: @[|attr|::SparseAttributionEntry],
-    site: |sch|::WorkChargeSite
+    site: |schedule|::WorkChargeSite
 ) -> |attr|::WorkAttributionLookup {
-    |attr|::attr_map_get_slices(hdr, operations, edges, sparse_ops, sparse_edges, site)
+    |attr|::attr_map_get_slices(work_attribution_header, operations, edges, sparse_ops, sparse_edges, site)
 }
 
 public machine work_attr_map_insert_unique_slices(
-    hdr: @mutable |attr|::WorkAttributionHeader,
-    operations: @mutable [|sch|::WorkAttribution],
-    edges: @mutable [|sch|::WorkAttribution],
+    work_attribution_header: @mutable |attr|::WorkAttributionHeader,
+    operations: @mutable [|schedule|::WorkAttribution],
+    edges: @mutable [|schedule|::WorkAttribution],
     sparse_ops: @mutable [|attr|::SparseAttributionEntry],
     sparse_edges: @mutable [|attr|::SparseAttributionEntry],
-    site: |sch|::WorkChargeSite,
-    row: |sch|::WorkAttribution
+    site: |schedule|::WorkChargeSite,
+    row: |schedule|::WorkAttribution
 ) -> u8 {
-    |attr|::attr_map_insert_unique_slices(hdr, operations, edges, sparse_ops, sparse_edges, site, row)
+    |attr|::attr_map_insert_unique_slices(work_attribution_header, operations, edges, sparse_ops, sparse_edges, site, row)
 }
 
 public machine work_attr_map_eq_slices(
-    a_hdr: |attr|::WorkAttributionHeader,
-    a_ops: @[|sch|::WorkAttribution],
-    a_edges: @[|sch|::WorkAttribution],
+    left_header: |attr|::WorkAttributionHeader,
+    a_ops: @[|schedule|::WorkAttribution],
+    a_edges: @[|schedule|::WorkAttribution],
     a_sparse_ops: @[|attr|::SparseAttributionEntry],
     a_sparse_edges: @[|attr|::SparseAttributionEntry],
-    b_hdr: |attr|::WorkAttributionHeader,
-    b_ops: @[|sch|::WorkAttribution],
-    b_edges: @[|sch|::WorkAttribution],
+    right_header: |attr|::WorkAttributionHeader,
+    b_ops: @[|schedule|::WorkAttribution],
+    b_edges: @[|schedule|::WorkAttribution],
     b_sparse_ops: @[|attr|::SparseAttributionEntry],
     b_sparse_edges: @[|attr|::SparseAttributionEntry]
 ) -> bool8 {
-    |attr|::attr_map_eq_slices(a_hdr, a_ops, a_edges, a_sparse_ops, a_sparse_edges, b_hdr, b_ops, b_edges, b_sparse_ops, b_sparse_edges)
+    |attr|::attr_map_eq_slices(left_header, a_ops, a_edges, a_sparse_ops, a_sparse_edges, right_header, b_ops, b_edges, b_sparse_ops, b_sparse_edges)
 }
 
 public machine work_attr_map_write_slices(
-    hdr: |attr|::WorkAttributionHeader,
-    operations: @[|sch|::WorkAttribution],
-    edges: @[|sch|::WorkAttribution],
+    work_attribution_header: |attr|::WorkAttributionHeader,
+    operations: @[|schedule|::WorkAttribution],
+    edges: @[|schedule|::WorkAttribution],
     sparse_ops: @[|attr|::SparseAttributionEntry],
     sparse_edges: @[|attr|::SparseAttributionEntry],
-    writer: @mutable |rw|::RecordWriter,
-    out: @mutable [u8]
-) -> |lim|::RecordStatus {
-    |attr|::attr_map_write_slices(hdr, operations, edges, sparse_ops, sparse_edges, writer, out)
+    writer: @mutable |writer|::RecordWriter,
+    output_bytes: @mutable [u8]
+) -> |limits|::RecordStatus {
+    |attr|::attr_map_write_slices(work_attribution_header, operations, edges, sparse_ops, sparse_edges, writer, output_bytes)
 }
 
 public machine work_attr_map_read_slices(
-    hdr: @mutable |attr|::WorkAttributionHeader,
-    operations: @mutable [|sch|::WorkAttribution],
-    edges: @mutable [|sch|::WorkAttribution],
+    work_attribution_header: @mutable |attr|::WorkAttributionHeader,
+    operations: @mutable [|schedule|::WorkAttribution],
+    edges: @mutable [|schedule|::WorkAttribution],
     sparse_ops: @mutable [|attr|::SparseAttributionEntry],
     sparse_edges: @mutable [|attr|::SparseAttributionEntry],
-    reader: @mutable |rr|::RecordReader,
+    reader: @mutable |reader|::RecordReader,
     bytes: @[u8]
 ) -> u8 {
-    |attr|::attr_map_read_slices(hdr, operations, edges, sparse_ops, sparse_edges, reader, bytes)
+    |attr|::attr_map_read_slices(work_attribution_header, operations, edges, sparse_ops, sparse_edges, reader, bytes)
 }
 
 public machine work_payment_with_limit(
     limit: u64
-) -> |mtr|::PaymentSource {
-    |mtr|::payment_with_limit(limit)
+) -> |meter|::PaymentSource {
+    |meter|::payment_with_limit(limit)
 }
 
 public machine work_terminator_is_single_edge(
     term_kind: u8
 ) -> bool8 {
-    |sch|::terminator_is_single_edge(term_kind)
+    |schedule|::terminator_is_single_edge(term_kind)
 }

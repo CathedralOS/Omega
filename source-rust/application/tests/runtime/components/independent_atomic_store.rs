@@ -31,7 +31,7 @@ fn independent_stores_allow_explicit_polling_but_cannot_rank_retries() {
             continue;
         }
         project::write(&root, &[("main.omg", &source)]);
-        let (ok, report) = project::status(&project::omega(
+        let (command_succeeded, report) = project::status(&project::omega(
             &root,
             &[
                 "build",
@@ -42,7 +42,7 @@ fn independent_stores_allow_explicit_polling_but_cannot_rank_retries() {
                 "build.omg",
             ],
         ));
-        assert!(ok, "{report}");
+        assert!(command_succeeded, "{report}");
         let listing = fs::read_to_string(root.join("out/omega-components.tsv")).unwrap();
         assert!(listing.contains(".so"), "{listing}");
         project::assert_native_returns(&root.join("out/viewer"), provider);
@@ -66,17 +66,17 @@ fn repeated_stores_and_an_entry_requirement_do_not_rank_a_retry() {
     let (mut producer, producer_build, consumer, consumer_build) = sources();
     // Fourteen declarations denote 16,384 calls to write the same word. The
     // receipt must depend on the checked helper graph and its final store.
-    let mut helper = String::from("set_word");
+    let mut helper_name = String::from("set_word");
     for level in 0..14 {
         let next = format!("set_twice_{level}");
         producer.push_str(&format!(
-            "\nmachine {next}(signal: @Signal, input: u32) {{ {helper}(signal, input); {helper}(signal, input); }}"
+            "\nmachine {next}(signal: @Signal, input: u32) {{ {helper_name}(signal, input); {helper_name}(signal, input); }}"
         ));
-        helper = next;
+        helper_name = next;
     }
     producer = producer.replace(
         "set_word(first, input);",
-        &format!("{helper}(first, input);"),
+        &format!("{helper_name}(first, input);"),
     );
     let scratch = project::stage(
         "symbolic-independent-atomic-store",
@@ -86,7 +86,7 @@ fn repeated_stores_and_an_entry_requirement_do_not_rank_a_retry() {
             ("application/build.omg", &consumer_build),
         ],
     );
-    let app = scratch.path().join("application");
+    let application_directory = scratch.path().join("application");
     for (alias, has_requirement) in [(false, true), (true, true), (false, false)] {
         let mut source = consumer.clone();
         if alias {
@@ -95,6 +95,6 @@ fn repeated_stores_and_an_entry_requirement_do_not_rank_a_retry() {
         if !has_requirement {
             source = source.replace("requires input != 1", "");
         }
-        reject_unranked_wait(&app, &source);
+        reject_unranked_wait(&application_directory, &source);
     }
 }

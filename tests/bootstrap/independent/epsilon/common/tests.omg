@@ -2,11 +2,11 @@
 
 use alpha_vm.omg as alpha;
 use {system}/virtual_memory/pages.omg;
-use {system}/virtual_memory/virtual_memory.omg as vm;
+use {system}/virtual_memory/virtual_memory.omg;
 use blake3.omg as blake3_mod;
-use bytes.omg as bytes_mod;
-use composition.omg as composition_mod;
-use ocreq.omg as ocreq_mod;
+use bytes.omg;
+use composition.omg;
+use ocreq.omg;
 
 public trait EpsilonCommonTests {
     machine run()
@@ -18,7 +18,8 @@ public trait EpsilonCommonTests {
 machine require_true(
     condition: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition condition {
         true -> {},
         false -> {
@@ -30,7 +31,7 @@ machine require_true(
 public trait AlphaMemoryTests {
     machine run()
         terminates?
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort;
 }
@@ -38,16 +39,17 @@ public trait AlphaMemoryTests {
 public machine test_alpha_sparse_words()
     satisfies AlphaMemoryTests::run
     terminates?
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     // Read an untouched word from the last page, then store 42 there.
     // Write a word at 65535 across the tape page and the next page.
     // Read back each side and exit with the preserved high word.
     let tape: @[u8] = "\x01\x01\xf8\xff\xff\xff\x1f\x00\x00\x00\x0a\x02\x01\x12\x02\x01\x02\x2a\x00\x00\x00\x00\x00\x00\x00\x0b\x01\x02\x01\x03\xff\xff\x00\x00\x00\x00\x00\x00\x01\x04\x41\x42\x00\x00\x00\x00\x00\x00\x0b\x03\x04\x0a\x05\x03\x12\x05\x01\x03\x00\x00\x01\x00\x00\x00\x00\x00\x0a\x05\x03\x12\x05\x0a\x02\x01\x00\x02";
     let result: |alpha|::AlphaObserveOutcome = |alpha|::observe_alpha_tape(tape, "");
     let bytes: @[u8] = |pages|::as_slice::<u8>(@result.stdout.run);
-    let ok: bool8 = result.ok && !result.trapped && result.exit_code == 42u32 && result.stdout.length == 3u64 && bytes.length >= 3u64 && |bytes_mod|::bytes_equal(
+    let ok: bool8 = result.ok && !result.trapped && result.exit_code == 42u32 && result.stdout.length == 3u64 && bytes.length >= 3u64 && |bytes|::bytes_equal(
         @bytes[0..3],
         "\x00AB"
     );
@@ -58,9 +60,10 @@ public machine test_alpha_sparse_words()
 public machine test_alpha_word_crossing_memory_end_traps()
     satisfies AlphaMemoryTests::run
     terminates?
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let tape: @[u8] = "\x01\x01\xf9\xff\xff\xff\x1f\x00\x00\x00\x0a\x02\x01\x00\x02";
     let result: |alpha|::AlphaObserveOutcome = |alpha|::observe_alpha_tape(tape, "");
     let ok: bool8 = result.ok && result.trapped && result.exit_code == 132u32 && result.stdout.length == 0u64;
@@ -72,90 +75,92 @@ public machine test_bytes_and_sha256()
     satisfies EpsilonCommonTests::run
     terminates?
     reaches none
-    crashes? Trap {
-    require_true(|bytes_mod|::bytes_equal("hello", "hello"));
-    require_true(!|bytes_mod|::bytes_equal("hello", "world"));
-    require_true(|bytes_mod|::bytes_starts_with("compiled\n(def", "compiled\n"));
-    require_true(|bytes_mod|::bytes_ends_with("abc.gamma", ".gamma"));
-    require_true(|bytes_mod|::bytes_count("abaaba", "aba") == 2u64);
-    require_true(|bytes_mod|::member_sum("abc") == (97u64 * 257u64 * 257u64 + 98u64 * 257u64 + 99u64));
+    crashes? Trap
+{
+    require_true(|bytes|::bytes_equal("hello", "hello"));
+    require_true(!|bytes|::bytes_equal("hello", "world"));
+    require_true(|bytes|::bytes_starts_with("compiled\n(def", "compiled\n"));
+    require_true(|bytes|::bytes_ends_with("abc.gamma", ".gamma"));
+    require_true(|bytes|::bytes_count("abaaba", "aba") == 2u64);
+    require_true(|bytes|::member_sum("abc") == (97u64 * 257u64 * 257u64 + 98u64 * 257u64 + 99u64));
     // These base-257 digits give 2^64 - 1 before adding the final 1.
-    require_true(|bytes_mod|::member_sum("\xf9\x1b\xc9\x45\xc9\x1b\xf9\x01") == 0u64);
+    require_true(|bytes|::member_sum("\xf9\x1b\xc9\x45\xc9\x1b\xf9\x01") == 0u64);
     // The ninth byte forces the multiplication to wrap.
-    require_true(|bytes_mod|::member_sum("abcdefghi") == 8632600326221855629u64);
-    require_true(|bytes_mod|::read_u32_le("\x78\x56\x34\x12", 0u64) == 305419896u32);
+    require_true(|bytes|::member_sum("abcdefghi") == 8632600326221855629u64);
+    require_true(|bytes|::read_u32_le("\x78\x56\x34\x12", 0u64) == 305419896u32);
 
     mutable hex_abc: [u8; 64];
-    require_true(|bytes_mod|::compute_sha256_hex("abc", @mutable hex_abc));
-    require_true(|bytes_mod|::bytes_equal(@hex_abc[..], "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"));
+    require_true(|bytes|::compute_sha256_hex("abc", @mutable hex_abc));
+    require_true(|bytes|::bytes_equal(@hex_abc[..], "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"));
 
     mutable parsed_ok: bool8 = false;
-    let parsed: u64 = match |bytes_mod|::parse_u64_decimal("1464") {
-        |bytes_mod|::ParseU64Outcome::Ok { value } -> {
+    let parsed: u64 = match |bytes|::parse_u64_decimal("1464") {
+        |bytes|::ParseU64Outcome::Ok { value } -> {
             parsed_ok = true;
             value
         },
-        |bytes_mod|::ParseU64Outcome::Invalid -> 0u64
+        |bytes|::ParseU64Outcome::Invalid -> 0u64
     };
     require_true(parsed_ok && parsed == 1464u64);
 
     mutable format_scratch: [u8; 32];
-    let formatted_count: u64 = |bytes_mod|::format_u64(17895697u64, @mutable format_scratch[..]);
-    require_true(formatted_count == 8u64 && |bytes_mod|::bytes_equal(@format_scratch[0..formatted_count], "17895697"));
+    let formatted_count: u64 = |bytes|::format_u64(17895697u64, @mutable format_scratch[..]);
+    require_true(formatted_count == 8u64 && |bytes|::bytes_equal(@format_scratch[0..formatted_count], "17895697"));
 }
 
 public machine test_decode_module_and_manifest_row()
     satisfies EpsilonCommonTests::run
     terminates?
     reaches none
-    crashes? Trap {
-    let pure_ok: bool8 = match |composition_mod|::decode_module("compiled\n(def main () Int 0)") {
-        |composition_mod|::DecodeModuleOutcome::Ok { module_start, runtime } -> module_start == 9u64 && runtime == |composition_mod|::RUNTIME_PURE,
+    crashes? Trap
+{
+    let pure_ok: bool8 = match |composition|::decode_module("compiled\n(def main () Int 0)") {
+        |composition|::DecodeModuleOutcome::Ok { module_start, runtime } -> module_start == 9u64 && runtime == |composition|::RUNTIME_PURE,
         _ -> false
     };
     require_true(pure_ok);
 
-    let storage_ok: bool8 = match |composition_mod|::decode_module("compiled-storage\n(def x () Int 1)") {
-        |composition_mod|::DecodeModuleOutcome::Ok { module_start, runtime } -> module_start == 17u64 && runtime == |composition_mod|::RUNTIME_STORAGE,
+    let storage_ok: bool8 = match |composition|::decode_module("compiled-storage\n(def x () Int 1)") {
+        |composition|::DecodeModuleOutcome::Ok { module_start, runtime } -> module_start == 17u64 && runtime == |composition|::RUNTIME_STORAGE,
         _ -> false
     };
     require_true(storage_ok);
 
-    let refused_ok: bool8 = match |composition_mod|::decode_module("rejected 18 42") {
-        |composition_mod|::DecodeModuleOutcome::Refused { is_rejected } -> is_rejected,
+    let refused_ok: bool8 = match |composition|::decode_module("rejected 18 42") {
+        |composition|::DecodeModuleOutcome::Refused { is_rejected } -> is_rejected,
         _ -> false
     };
     require_true(refused_ok);
 
     let row_line: @[u8] = "member 1464 bytes.gamma";
-    let row: |composition_mod|::ManifestRow = |composition_mod|::parse_manifest_row(row_line);
+    let row: |composition|::ManifestRow = |composition|::parse_manifest_row(row_line);
     require_true(row.valid && row.size == 1464u64 && row.name_len == 11u64 && row.name_start <= row_line.length && row.name_len <= row_line.length - row.name_start);
     match row.name_start <= row_line.length && row.name_len <= row_line.length - row.name_start {
-        true -> require_true(|bytes_mod|::bytes_equal(@row_line[row.name_start..row.name_start + row.name_len], "bytes.gamma")),
+        true -> require_true(|bytes|::bytes_equal(@row_line[row.name_start..row.name_start + row.name_len], "bytes.gamma")),
         false -> {}
     };
 
     let replay: @[u8] = "DeltaSourceClosureV2\n# packed 3 ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad\nmember 1 a.delta\nmember 2 b.delta\n";
-    require_true(|composition_mod|::verify_packed_manifest(replay, "abc"));
-    require_true(!|composition_mod|::verify_packed_manifest(replay, "bac"));
-    require_true(!|composition_mod|::verify_packed_manifest(replay, "ab"));
+    require_true(|composition|::verify_packed_manifest(replay, "abc"));
+    require_true(!|composition|::verify_packed_manifest(replay, "bac"));
+    require_true(!|composition|::verify_packed_manifest(replay, "ab"));
     let short_rows: @[u8] = "GammaSourceClosureV2\n# packed 3 ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad\nmember 2 a.gamma\n";
-    require_true(!|composition_mod|::verify_packed_manifest(short_rows, "abc"));
-    require_true(!|composition_mod|::parse_manifest_row("member 01 bad.gamma").valid);
-    require_true(!|composition_mod|::parse_manifest_row("member 2 hash bad.gamma").valid);
-    require_true(!|composition_mod|::parse_manifest_row("other 2 bad.gamma").valid);
+    require_true(!|composition|::verify_packed_manifest(short_rows, "abc"));
+    require_true(!|composition|::parse_manifest_row("member 01 bad.gamma").valid);
+    require_true(!|composition|::parse_manifest_row("member 2 hash bad.gamma").valid);
+    require_true(!|composition|::parse_manifest_row("other 2 bad.gamma").valid);
 
-    require_true(|bytes_mod|::is_option_arg("--bad-flag"));
-    require_true(|bytes_mod|::is_option_arg("-h"));
-    require_true(!|bytes_mod|::is_option_arg("work"));
-    require_true(|bytes_mod|::is_verbatim_windows_path("\\\\?\\C:\\Development\\Omega"));
-    require_true(!|bytes_mod|::is_verbatim_windows_path("C:\\Development\\Omega"));
+    require_true(|bytes|::is_option_arg("--bad-flag"));
+    require_true(|bytes|::is_option_arg("-h"));
+    require_true(!|bytes|::is_option_arg("work"));
+    require_true(|bytes|::is_verbatim_windows_path("\\\\?\\C:\\Development\\Omega"));
+    require_true(!|bytes|::is_verbatim_windows_path("C:\\Development\\Omega"));
 
-    let valid_rej: |composition_mod|::RejectedObservation = |composition_mod|::parse_rejected_observation("rejected 18 42\n");
+    let valid_rej: |composition|::RejectedObservation = |composition|::parse_rejected_observation("rejected 18 42\n");
     require_true(valid_rej.valid && valid_rej.code == 18u8 && valid_rej.offset == 42u32);
-    let trailing_rej: |composition_mod|::RejectedObservation = |composition_mod|::parse_rejected_observation("rejected 18 42 extra");
+    let trailing_rej: |composition|::RejectedObservation = |composition|::parse_rejected_observation("rejected 18 42 extra");
     require_true(!trailing_rej.valid);
-    let overflow_code_rej: |composition_mod|::RejectedObservation = |composition_mod|::parse_rejected_observation("rejected 256 42");
+    let overflow_code_rej: |composition|::RejectedObservation = |composition|::parse_rejected_observation("rejected 256 42");
     require_true(!overflow_code_rej.valid);
 }
 
@@ -163,7 +168,8 @@ public machine test_rotr_only()
     satisfies EpsilonCommonTests::run
     terminates?
     reaches none
-    crashes? Trap {
+    crashes? Trap
+{
     require_true(|blake3_mod|::rotr32(305419896u32, 8u32) == 2014458966u32);
     require_true(|blake3_mod|::rotr32(3144134277u32, 16u32) == 2927999847u32);
     require_true(|blake3_mod|::rotr32(3144134277u32, 7u32) == 192335709u32);
@@ -175,42 +181,45 @@ public machine test_blake3_empty()
     satisfies EpsilonCommonTests::run
     terminates?
     reaches none
-    crashes? Trap {
+    crashes? Trap
+{
     mutable digest_empty: [u8; 32];
     |blake3_mod|::compute_blake3_256("", @mutable digest_empty);
     require_true(digest_empty[0] == 175u8);
     mutable hex_empty: [u8; 64];
-    |bytes_mod|::format_sha256_hex(@digest_empty, @mutable hex_empty);
-    require_true(|bytes_mod|::bytes_equal(@hex_empty[..], "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262"));
+    |bytes|::format_sha256_hex(@digest_empty, @mutable hex_empty);
+    require_true(|bytes|::bytes_equal(@hex_empty[..], "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262"));
 }
 
 public machine test_blake3_abc()
     satisfies EpsilonCommonTests::run
     terminates?
     reaches none
-    crashes? Trap {
+    crashes? Trap
+{
     mutable digest_empty: [u8; 32];
     |blake3_mod|::compute_blake3_256("", @mutable digest_empty);
     mutable digest_abc: [u8; 32];
     |blake3_mod|::compute_blake3_256("abc", @mutable digest_abc);
     mutable hex_abc: [u8; 64];
-    |bytes_mod|::format_sha256_hex(@digest_abc, @mutable hex_abc);
-    require_true(|bytes_mod|::bytes_equal(@hex_abc[..], "6437b3ac38465133ffb63b75273a8db548c558465d79db03fd359c6cd5bd9d85"));
-    require_true(|ocreq_mod|::compare_digest_32(@digest_empty[..], @digest_abc[..]) == 1i32);
+    |bytes|::format_sha256_hex(@digest_abc, @mutable hex_abc);
+    require_true(|bytes|::bytes_equal(@hex_abc[..], "6437b3ac38465133ffb63b75273a8db548c558465d79db03fd359c6cd5bd9d85"));
+    require_true(|ocreq|::compare_digest_32(@digest_empty[..], @digest_abc[..]) == 1i32);
 }
 
 public machine test_blake3_2049()
     satisfies EpsilonCommonTests::run
     terminates?
     reaches none
-    crashes? Trap {
+    crashes? Trap
+{
     mutable payload_2049: [u8; 2049];
     fill_2049(@mutable payload_2049, 0u64);
     mutable digest_2049: [u8; 32];
     |blake3_mod|::compute_blake3_256(@payload_2049[..], @mutable digest_2049);
     mutable hex_2049: [u8; 64];
-    |bytes_mod|::format_sha256_hex(@digest_2049, @mutable hex_2049);
-    require_true(|bytes_mod|::bytes_equal(@hex_2049[..], "5f4d72f40d7a5f82b15ca2b2e44b1de3c2ef86c426c95c1af0b6879522563030"));
+    |bytes|::format_sha256_hex(@digest_2049, @mutable hex_2049);
+    require_true(|bytes|::bytes_equal(@hex_2049[..], "5f4d72f40d7a5f82b15ca2b2e44b1de3c2ef86c426c95c1af0b6879522563030"));
 
     machine fill_2049(
         destination: @mutable [u8; 2049],
@@ -218,19 +227,24 @@ public machine test_blake3_2049()
     )
         requires byte_index <= 2049u64
         terminates by 2049u64 - byte_index
-        reaches none {
+        reaches none
+    {
         transition byte_index < 2049u64 {
             true -> fill_2049_advance(destination, byte_index),
             false -> {}
         }
 
-        machine fill_2049_advance(destination: @mutable [u8; 2049], byte_index: u64)
-        requires byte_index <= 2049u64
-        terminates by 2049u64 - byte_index
-        reaches none
-            requires byte_index < 2049u64 {
-                destination[byte_index] = (byte_index % 251u64) as u8;
-                fill_2049(destination, byte_index + 1u64)
-            }
+        machine fill_2049_advance(
+            destination: @mutable [u8; 2049],
+            byte_index: u64
+        )
+            requires byte_index <= 2049u64
+            terminates by 2049u64 - byte_index
+            reaches none
+            requires byte_index < 2049u64
+        {
+            destination[byte_index] = (byte_index % 251u64) as u8;
+            fill_2049(destination, byte_index + 1u64)
+        }
     }
 }

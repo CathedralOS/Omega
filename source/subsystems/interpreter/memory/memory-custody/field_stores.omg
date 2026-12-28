@@ -1,8 +1,8 @@
 // Restore a store into the sorted live affine frontier. Declaration traversal
 // is shared with projection so the same siblings are split and coalesced.
-use affine_frontier.omg as af;
+use affine_frontier.omg;
 
-use {psi_semantics_structural_projections}/static_path.omg as sp;
+use {psi_semantics_structural_projections}/static_path.omg;
 public const STORE_RESTORE_SKIP: u8 = 0u8;
 public const STORE_RESTORE_INSERTED: u8 = 1u8;
 public const STORE_RESTORE_COLLAPSED: u8 = 2u8;
@@ -19,9 +19,9 @@ data Coverage [copy] {
 }
 
 machine coverage(
-    path_steps: @[|sp|::PathSegment],
-    entries: @[|af|::FrontierEntry],
-    target: |af|::FrontierEntry,
+    path_steps: @[|static_path|::PathSegment],
+    entries: @[|affine_frontier|::FrontierEntry],
+    target: |affine_frontier|::FrontierEntry,
     index: u64,
     descendants: u64
 ) -> Coverage
@@ -30,22 +30,23 @@ machine coverage(
 {
     let outcome: Coverage = match {
         index >= entries.length || entries[index].place != target.place -> Coverage { covered: false, descendants: descendants },
-        |sp|::structural_path_starts_with(path_steps, target.path, entries[index].path) -> Coverage { covered: true, descendants: descendants },
-        |sp|::structural_path_starts_with(path_steps, entries[index].path, target.path) -> coverage(path_steps, entries, target, index + 1, descendants + 1),
+        |static_path|::structural_path_starts_with(path_steps, target.path, entries[index].path) -> Coverage { covered: true, descendants: descendants },
+        |static_path|::structural_path_starts_with(path_steps, entries[index].path, target.path) ->
+            coverage(path_steps, entries, target, index + 1, descendants + 1),
         _ -> coverage(path_steps, entries, target, index + 1, descendants)
     };
     outcome
 }
 
 public machine restore_store_frontier(
-    path_steps: @[|sp|::PathSegment],
-    types: @[|af|::FrontierTypeDecl],
-    fields: @[|af|::FrontierFieldDecl],
-    cases: @[|af|::ActiveCaseBinding],
-    entries: @mutable [|af|::FrontierEntry],
+    path_steps: @[|static_path|::PathSegment],
+    types: @[|affine_frontier|::FrontierTypeDecl],
+    fields: @[|affine_frontier|::FrontierFieldDecl],
+    cases: @[|affine_frontier|::ActiveCaseBinding],
+    entries: @mutable [|affine_frontier|::FrontierEntry],
     count: u64,
     root_type: u64,
-    selected: |af|::FrontierEntry,
+    selected: |affine_frontier|::FrontierEntry,
     through_referent: bool8,
     owned_affine: bool8
 ) -> RestoreStoreResult
@@ -54,37 +55,57 @@ public machine restore_store_frontier(
 {
     let skip: RestoreStoreResult = RestoreStoreResult { outcome: STORE_RESTORE_SKIP, resulting_count: count };
     let bad: RestoreStoreResult = RestoreStoreResult { outcome: STORE_RESTORE_MISMATCH, resulting_count: count };
-    let start: u64 = |af|::lower_bound_place(@entries[..count], selected.place);
+    let start: u64 = |affine_frontier|::lower_bound_place(@entries[..count], selected.place);
     let selected_outcome: RestoreStoreResult = match {
         through_referent || !owned_affine -> skip,
-        start > count || !|sp|::valid_runtime_path(path_steps, selected.path, true) -> bad,
+        start > count || !|static_path|::valid_runtime_path(path_steps, selected.path, true) -> bad,
         _ -> {
             let current: Coverage = coverage(path_steps, @entries[..count], selected, start, 0);
             match {
                 current.covered -> skip,
                 current.descendants != 0 -> bad,
                 _ -> {
-                    let root: |af|::FrontierEntry = |af|::FrontierEntry {
+                    let root: |affine_frontier|::FrontierEntry = |affine_frontier|::FrontierEntry {
                         place: selected.place,
-                        path: |af|::empty_path(),
+                        path: |affine_frontier|::empty_path(),
                         structural_type: root_type
                     };
-                    let plan: |af|::FrontierProjection = |af|::store_projection(path_steps, types, fields, cases, @entries[..count], root, selected.path);
+                    let plan: |affine_frontier|::FrontierProjection = |affine_frontier|::store_projection(
+                        path_steps,
+                        types,
+                        fields,
+                        cases,
+                        @entries[..count],
+                        root,
+                        selected.path
+                    );
                     let replaced: Coverage = coverage(path_steps, @entries[..count], plan.replacement, start, 0);
                     match {
-                        plan.status != |af|::FRONTIER_OK || plan.leaf.structural_type != selected.structural_type -> bad,
+                        plan.status != |affine_frontier|::FRONTIER_OK || plan.leaf.structural_type != selected.structural_type -> bad,
                         replaced.covered || replaced.descendants != plan.removed -> bad,
                         plan.removed == 0 && count >= entries.length -> bad,
                         _ -> {
                             let remaining: u64 = match plan.removed == 0 {
                                 true -> count,
-                                false -> |af|::remove_frontier_entries_for_place_prefix(path_steps, entries, count, selected.place, plan.replacement.path).count
+                                false ->
+                                    |affine_frontier|::remove_frontier_entries_for_place_prefix(
+                                        path_steps,
+                                        entries,
+                                        count,
+                                        selected.place,
+                                        plan.replacement.path
+                                    ).count
                             };
                             match remaining < entries.length {
                                 false -> bad,
                                 true -> {
-                                    let added: |af|::FrontierInsertResult = |af|::frontier_insert(path_steps, entries, remaining, plan.replacement);
-                                    let outcome: u8 = match |af|::path_eq(path_steps, plan.replacement.path, selected.path) {
+                                    let added: |affine_frontier|::FrontierInsertResult = |affine_frontier|::frontier_insert(
+                                        path_steps,
+                                        entries,
+                                        remaining,
+                                        plan.replacement
+                                    );
+                                    let outcome: u8 = match |affine_frontier|::path_eq(path_steps, plan.replacement.path, selected.path) {
                                         true -> STORE_RESTORE_INSERTED,
                                         false -> STORE_RESTORE_COLLAPSED
                                     };

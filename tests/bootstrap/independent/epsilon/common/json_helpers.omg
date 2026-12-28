@@ -2,15 +2,16 @@
 // independent Epsilon and Delta reports.
 
 use bytes.omg as byte_buffer;
-use {system}/virtual_memory/virtual_memory.omg as vm;
+use {system}/virtual_memory/virtual_memory.omg;
 
 public machine append_indent(
     buffer: |byte_buffer|::ByteBuffer,
     depth: u64
 ) -> |byte_buffer|::BufferGrowOutcome
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     step(move buffer, depth)
 
     machine step(
@@ -18,25 +19,31 @@ public machine append_indent(
         remaining: u64
     ) -> |byte_buffer|::BufferGrowOutcome
         terminates by remaining
-        reaches |vm|::OsPageMemory
-        crashes? Trap
-        crashes? Abort {
-        transition remaining == 0u64 {
-            true -> |byte_buffer|::BufferGrowOutcome::Ok { buffer: move buffer },
-            false ->
-                step_advance(move buffer, remaining)
-        }
-
-        machine step_advance(buffer: |byte_buffer|::ByteBuffer, remaining: u64) -> |byte_buffer|::BufferGrowOutcome
-        terminates by remaining
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort
-            requires remaining > 0u64 { let selected_branch: |byte_buffer|::BufferGrowOutcome = |byte_buffer|::buffer_push_slice(move buffer, "  ");
+    {
+        transition remaining == 0u64 {
+            true -> |byte_buffer|::BufferGrowOutcome::Ok { buffer: move buffer },
+            false -> step_advance(move buffer, remaining)
+        }
+
+        machine step_advance(
+            buffer: |byte_buffer|::ByteBuffer,
+            remaining: u64
+        ) -> |byte_buffer|::BufferGrowOutcome
+            terminates by remaining
+            reaches |virtual_memory|::OsPageMemory
+            crashes? Trap
+            crashes? Abort
+            requires remaining > 0u64
+        {
+            let selected_branch: |byte_buffer|::BufferGrowOutcome = |byte_buffer|::buffer_push_slice(move buffer, "  ");
             transition selected_branch {
-                    |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept },
-                    |byte_buffer|::BufferGrowOutcome::Ok { buffer as next } -> step(move next, remaining - 1u64)
-                } }
+                |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept },
+                |byte_buffer|::BufferGrowOutcome::Ok { buffer as next } -> step(move next, remaining - 1u64)
+            }
+        }
     }
 }
 
@@ -44,9 +51,10 @@ public machine append_json_string(
     buffer: |byte_buffer|::ByteBuffer,
     text: @[u8]
 ) -> |byte_buffer|::BufferGrowOutcome
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let outcome: |byte_buffer|::BufferGrowOutcome = match |byte_buffer|::buffer_push_byte(move buffer, 34u8) {
         |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept },
         |byte_buffer|::BufferGrowOutcome::Ok { buffer as opened } ->
@@ -64,53 +72,59 @@ public machine append_json_string(
     ) -> |byte_buffer|::BufferGrowOutcome
         requires index <= text.length
         terminates by text.length - index
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         transition index >= text.length {
             true -> |byte_buffer|::BufferGrowOutcome::Ok { buffer: move buffer },
             false -> step_advance(move buffer, text, index)
         }
 
-        machine step_advance(buffer: |byte_buffer|::ByteBuffer, text: @[u8], index: u64) -> |byte_buffer|::BufferGrowOutcome
-        requires index <= text.length
-        terminates by text.length - index
-        reaches |vm|::OsPageMemory
-        crashes? Trap
-        crashes? Abort
-            requires index < text.length {
-                let byte_val: u8 = text[index];
-                let pushed: |byte_buffer|::BufferGrowOutcome = match byte_val {
-                    34u8 -> |byte_buffer|::buffer_push_slice(move buffer, "\\\""),
-                    92u8 -> |byte_buffer|::buffer_push_slice(move buffer, "\\\\"),
-                    8u8 -> |byte_buffer|::buffer_push_slice(move buffer, "\\b"),
-                    12u8 -> |byte_buffer|::buffer_push_slice(move buffer, "\\f"),
-                    10u8 -> |byte_buffer|::buffer_push_slice(move buffer, "\\n"),
-                    13u8 -> |byte_buffer|::buffer_push_slice(move buffer, "\\r"),
-                    9u8 -> |byte_buffer|::buffer_push_slice(move buffer, "\\t"),
-                    _ ->
-                        match byte_val < 32u8 {
-                            true -> {
-                                let high: u8 = (byte_val >> 4u8) & 15u8;
-                                let low: u8 = byte_val & 15u8;
-                                let esc: [u8; 6] = [
-                                    92u8,
-                                    117u8,
-                                    48u8,
-                                    48u8,
-                                    |byte_buffer|::lower_hex_digit(high),
-                                    |byte_buffer|::lower_hex_digit(low)
-                                ];
-                                |byte_buffer|::buffer_push_slice(move buffer, @esc[..])
-                            },
-                            false -> |byte_buffer|::buffer_push_byte(move buffer, byte_val)
-                        }
-                };
-                transition pushed {
-                    |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept },
-                    |byte_buffer|::BufferGrowOutcome::Ok { buffer as next } -> step(move next, text, index + 1u64)
-                }
+        machine step_advance(
+            buffer: |byte_buffer|::ByteBuffer,
+            text: @[u8],
+            index: u64
+        ) -> |byte_buffer|::BufferGrowOutcome
+            requires index <= text.length
+            terminates by text.length - index
+            reaches |virtual_memory|::OsPageMemory
+            crashes? Trap
+            crashes? Abort
+            requires index < text.length
+        {
+            let byte_val: u8 = text[index];
+            let pushed: |byte_buffer|::BufferGrowOutcome = match byte_val {
+                34u8 -> |byte_buffer|::buffer_push_slice(move buffer, "\\\""),
+                92u8 -> |byte_buffer|::buffer_push_slice(move buffer, "\\\\"),
+                8u8 -> |byte_buffer|::buffer_push_slice(move buffer, "\\b"),
+                12u8 -> |byte_buffer|::buffer_push_slice(move buffer, "\\f"),
+                10u8 -> |byte_buffer|::buffer_push_slice(move buffer, "\\n"),
+                13u8 -> |byte_buffer|::buffer_push_slice(move buffer, "\\r"),
+                9u8 -> |byte_buffer|::buffer_push_slice(move buffer, "\\t"),
+                _ ->
+                    match byte_val < 32u8 {
+                        true -> {
+                            let high: u8 = (byte_val >> 4u8) & 15u8;
+                            let low: u8 = byte_val & 15u8;
+                            let esc: [u8; 6] = [
+                                92u8,
+                                117u8,
+                                48u8,
+                                48u8,
+                                |byte_buffer|::lower_hex_digit(high),
+                                |byte_buffer|::lower_hex_digit(low)
+                            ];
+                            |byte_buffer|::buffer_push_slice(move buffer, @esc[..])
+                        },
+                        false -> |byte_buffer|::buffer_push_byte(move buffer, byte_val)
+                    }
+            };
+            transition pushed {
+                |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept },
+                |byte_buffer|::BufferGrowOutcome::Ok { buffer as next } -> step(move next, text, index + 1u64)
             }
+        }
     }
 }
 
@@ -119,9 +133,10 @@ public machine append_json_key_prefix(
     depth: u64,
     key: @[u8]
 ) -> |byte_buffer|::BufferGrowOutcome
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let outcome: |byte_buffer|::BufferGrowOutcome = match append_indent(move buffer, depth) {
         |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept },
         |byte_buffer|::BufferGrowOutcome::Ok { buffer as indented } ->
@@ -137,9 +152,10 @@ public machine append_json_field_end(
     buffer: |byte_buffer|::ByteBuffer,
     trailing_comma: bool8
 ) -> |byte_buffer|::BufferGrowOutcome
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     transition trailing_comma {
         true -> |byte_buffer|::buffer_push_slice(move buffer, ",\n"),
         false -> |byte_buffer|::buffer_push_byte(move buffer, 10u8)
@@ -153,9 +169,10 @@ public machine append_json_string_field(
     value: @[u8],
     trailing_comma: bool8
 ) -> |byte_buffer|::BufferGrowOutcome
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let outcome: |byte_buffer|::BufferGrowOutcome = match append_json_key_prefix(move buffer, depth, key) {
         |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept },
         |byte_buffer|::BufferGrowOutcome::Ok { buffer as prefixed } ->
@@ -174,9 +191,10 @@ public machine append_json_u64_field(
     value: u64,
     trailing_comma: bool8
 ) -> |byte_buffer|::BufferGrowOutcome
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let outcome: |byte_buffer|::BufferGrowOutcome = match append_json_key_prefix(move buffer, depth, key) {
         |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept },
         |byte_buffer|::BufferGrowOutcome::Ok { buffer as prefixed } ->
@@ -195,9 +213,10 @@ public machine append_json_bool_field(
     value: bool8,
     trailing_comma: bool8
 ) -> |byte_buffer|::BufferGrowOutcome
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let literal: @[u8] = match value {
         true -> "true",
         false -> "false"
@@ -220,9 +239,10 @@ public machine append_json_identity_field(
     data_bytes: @[u8],
     trailing_comma: bool8
 ) -> |byte_buffer|::BufferGrowOutcome
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     mutable hex_buf: [u8; 64];
     let ok: bool8 = |byte_buffer|::compute_sha256_hex(data_bytes, @mutable hex_buf);
     let outcome: |byte_buffer|::BufferGrowOutcome = match ok {
@@ -266,9 +286,10 @@ public machine append_json_sha256_field(
     data_bytes: @[u8],
     trailing_comma: bool8
 ) -> |byte_buffer|::BufferGrowOutcome
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     mutable hex_buf: [u8; 64];
     let outcome: |byte_buffer|::BufferGrowOutcome = match |byte_buffer|::compute_sha256_hex(data_bytes, @mutable hex_buf) {
         false -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move buffer },

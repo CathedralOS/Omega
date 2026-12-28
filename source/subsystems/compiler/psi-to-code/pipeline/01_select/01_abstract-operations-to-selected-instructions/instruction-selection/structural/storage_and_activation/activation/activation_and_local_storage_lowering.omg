@@ -246,12 +246,12 @@ machine slot_ids_equal(
 }
 
 machine alloc_vreg(
-    st: @mutable StorageEmitState
+    emission_state: @mutable StorageEmitState
 ) -> u32 {
-    let id: u32 = st.next_vreg;
+    let id: u32 = emission_state.next_vreg;
     let outcome: u32 = match id < 4294967295u32 {
         true -> {
-            st.next_vreg = id + 1u32;
+            emission_state.next_vreg = id + 1u32;
             id
         },
         false -> id
@@ -260,18 +260,18 @@ machine alloc_vreg(
 }
 
 machine push_slot(
-    st: @mutable StorageEmitState,
+    emission_state: @mutable StorageEmitState,
     slots: @mutable [SelectedLocalSlot],
     id: SelectedLocalSlotId,
     byte_size: u32,
     alignment: u16
 ) -> u8 {
-    let index: u64 = st.slot_len;
+    let index: u64 = emission_state.slot_len;
     let outcome: u8 = match index >= slots.length {
         true -> ST_ERR_CAPACITY,
         false -> {
             slots[index] = SelectedLocalSlot { id: id, byte_size: byte_size, alignment: alignment };
-            st.slot_len = index + 1u64;
+            emission_state.slot_len = index + 1u64;
             ST_OK
         }
     };
@@ -279,16 +279,16 @@ machine push_slot(
 }
 
 machine push_inst(
-    st: @mutable StorageEmitState,
-    insts: @mutable [StorageEmittedInst],
-    inst: StorageEmittedInst
+    emission_state: @mutable StorageEmitState,
+    instructions: @mutable [StorageEmittedInst],
+    instruction: StorageEmittedInst
 ) -> u8 {
-    let index: u64 = st.inst_len;
-    let outcome: u8 = match index >= insts.length {
+    let index: u64 = emission_state.inst_len;
+    let outcome: u8 = match index >= instructions.length {
         true -> ST_ERR_CAPACITY,
         false -> {
-            insts[index] = inst;
-            st.inst_len = index + 1u64;
+            instructions[index] = instruction;
+            emission_state.inst_len = index + 1u64;
             ST_OK
         }
     };
@@ -296,7 +296,7 @@ machine push_inst(
 }
 
 machine push_fp(
-    st: @mutable StorageEmitState,
+    emission_state: @mutable StorageEmitState,
     fps: @mutable [StorageFootprint],
     role: StorageFootprintRole,
     place: u64,
@@ -305,7 +305,7 @@ machine push_fp(
     byte_count: u32,
     has_runtime_indices: bool8
 ) -> u8 {
-    let index: u64 = st.fp_len;
+    let index: u64 = emission_state.fp_len;
     let outcome: u8 = match index >= fps.length {
         true -> ST_ERR_CAPACITY,
         false -> {
@@ -317,7 +317,7 @@ machine push_fp(
                 byte_count: byte_count,
                 has_runtime_indices: has_runtime_indices
             };
-            st.fp_len = index + 1u64;
+            emission_state.fp_len = index + 1u64;
             ST_OK
         }
     };
@@ -325,17 +325,17 @@ machine push_fp(
 }
 
 machine push_ptr(
-    st: @mutable StorageEmitState,
-    ptrs: @mutable [StoragePointerEntry],
+    emission_state: @mutable StorageEmitState,
+    pointers: @mutable [StoragePointerEntry],
     place: u64,
-    vreg: u32
+    virtual_register: u32
 ) -> u8 {
-    let index: u64 = st.ptr_len;
-    let outcome: u8 = match index >= ptrs.length {
+    let index: u64 = emission_state.ptr_len;
+    let outcome: u8 = match index >= pointers.length {
         true -> ST_ERR_CAPACITY,
         false -> {
-            ptrs[index] = StoragePointerEntry { place: place, vreg: vreg };
-            st.ptr_len = index + 1u64;
+            pointers[index] = StoragePointerEntry { place: place, vreg: virtual_register };
+            emission_state.ptr_len = index + 1u64;
             ST_OK
         }
     };
@@ -343,17 +343,17 @@ machine push_ptr(
 }
 
 machine push_pending(
-    st: @mutable StorageEmitState,
+    emission_state: @mutable StorageEmitState,
     pending: @mutable [PendingProvenanceEntry],
     operation: u64,
     work_count: u32
 ) -> u8 {
-    let index: u64 = st.pending_len;
+    let index: u64 = emission_state.pending_len;
     let outcome: u8 = match index >= pending.length {
         true -> ST_ERR_CAPACITY,
         false -> {
             pending[index] = PendingProvenanceEntry { operation: operation, work_count: work_count };
-            st.pending_len = index + 1u64;
+            emission_state.pending_len = index + 1u64;
             ST_OK
         }
     };
@@ -388,21 +388,21 @@ data PtrLookup [copy] {
 }
 
 machine find_ptr_rev_loop(
-    ptrs: @[StoragePointerEntry],
+    pointers: @[StoragePointerEntry],
     remaining: u64,
     place: u64
 ) -> PtrLookup
-    requires remaining <= ptrs.length
+    requires remaining <= pointers.length
     terminates by remaining
 {
     let outcome: PtrLookup = match remaining == 0u64 {
         true -> PtrLookup { found: false, vreg: 0u32 },
         false -> {
             let index: u64 = remaining - 1u64;
-            let entry: StoragePointerEntry = ptrs[index];
+            let entry: StoragePointerEntry = pointers[index];
             match entry.place == place {
                 true -> PtrLookup { found: true, vreg: entry.vreg },
-                false -> find_ptr_rev_loop(ptrs, index, place)
+                false -> find_ptr_rev_loop(pointers, index, place)
             }
         }
     };
@@ -746,11 +746,11 @@ public machine emit_fixed_array_argument(
                                         vreg1: 0u32
                                     },
                                 false -> {
-                                    let addr: VregEmitResult = emit_local_address(st, insts, fps, slot, site_kind, site_id, arg_places, 0u32, 8u32, false);
-                                    match addr.status != ST_OK {
+                                    let address: VregEmitResult = emit_local_address(st, insts, fps, slot, site_kind, site_id, arg_places, 0u32, 8u32, false);
+                                    match address.status != ST_OK {
                                         true ->
                                             PresentedDescriptorResult {
-                                                status: addr.status,
+                                                status: address.status,
                                                 kind: PresentedDescriptorKind::Invalid,
                                                 vreg0: 0u32,
                                                 vreg1: 0u32
@@ -759,7 +759,7 @@ public machine emit_fixed_array_argument(
                                             PresentedDescriptorResult {
                                                 status: ST_OK,
                                                 kind: PresentedDescriptorKind::Address,
-                                                vreg0: addr.vreg,
+                                                vreg0: address.vreg,
                                                 vreg1: 0u32
                                             }
                                     }
@@ -800,7 +800,7 @@ public machine emit_byte_field_argument(
                 vreg1: 0u32
             },
         false -> {
-            let length_vreg: u32 = alloc_vreg(st);
+            let length_virtual_register: u32 = alloc_vreg(st);
             let role: StorageFootprintRole = match has_runtime_indices {
                 true -> StorageFootprintRole::ReadIndexedPlace,
                 false -> StorageFootprintRole::ReadPlace
@@ -825,7 +825,7 @@ public machine emit_byte_field_argument(
                             byte_offset: 0u32,
                             byte_width: 8u8,
                             op0: field_vreg,
-                            op1: length_vreg,
+                            op1: length_virtual_register,
                             op2: 0u32,
                             settles_work: false
                         }
@@ -838,7 +838,7 @@ public machine emit_byte_field_argument(
                                 vreg1: 0u32
                             },
                         false -> {
-                            let data_vreg: u32 = alloc_vreg(st);
+                            let data_virtual_register: u32 = alloc_vreg(st);
                             let s_off: u8 = push_inst(
                                 st,
                                 insts,
@@ -850,7 +850,7 @@ public machine emit_byte_field_argument(
                                     byte_offset: 8u32,
                                     byte_width: 0u8,
                                     op0: field_vreg,
-                                    op1: data_vreg,
+                                    op1: data_virtual_register,
                                     op2: 0u32,
                                     settles_work: false
                                 }
@@ -862,11 +862,12 @@ public machine emit_byte_field_argument(
                                         vreg0: 0u32,
                                         vreg1: 0u32
                                     },
-                                false -> PresentedDescriptorResult {
+                                false ->
+                                    PresentedDescriptorResult {
                                         status: ST_OK,
                                         kind: PresentedDescriptorKind::Words,
-                                        vreg0: data_vreg,
-                                        vreg1: length_vreg
+                                        vreg0: data_virtual_register,
+                                        vreg1: length_virtual_register
                                     }
                             }
                         }
@@ -883,27 +884,27 @@ public machine emit_byte_field_argument(
 // ============================================================================
 
 machine emit_one_zero_store(
-    st: @mutable StorageEmitState,
-    insts: @mutable [StorageEmittedInst],
+    emission_state: @mutable StorageEmitState,
+    instructions: @mutable [StorageEmittedInst],
     fps: @mutable [StorageFootprint],
     place: u64,
     slot: SelectedLocalSlotId,
-    pointer_vreg: u32,
-    zero_vreg: u32,
+    pointer_virtual_register: u32,
+    zero_virtual_register: u32,
     offset: u32,
     width: u8
 ) -> u8 {
-    let k_st: u32 = st.keys.store_mem;
+    let k_st: u32 = emission_state.keys.store_mem;
     let outcome: u8 = match k_st == 0u32 {
         true -> ST_ERR_INVALID,
         false -> {
-            let s_fp: u8 = push_fp(st, fps, StorageFootprintRole::WriteLocal, place, slot, offset, width as u32, false);
+            let s_fp: u8 = push_fp(emission_state, fps, StorageFootprintRole::WriteLocal, place, slot, offset, width as u32, false);
             match s_fp != ST_OK {
                 true -> s_fp,
                 false ->
                     push_inst(
-                        st,
-                        insts,
+                        emission_state,
+                        instructions,
                         StorageEmittedInst {
                             kind: StorageInstKind::StoreMem,
                             constraint_key: k_st,
@@ -911,8 +912,8 @@ machine emit_one_zero_store(
                             imm_u64: 0u64,
                             byte_offset: offset,
                             byte_width: width,
-                            op0: pointer_vreg,
-                            op1: zero_vreg,
+                            op0: pointer_virtual_register,
+                            op1: zero_virtual_register,
                             op2: 0u32,
                             settles_work: false
                         }
@@ -924,13 +925,13 @@ machine emit_one_zero_store(
 }
 
 machine emit_inline_zero_chunks_loop(
-    st: @mutable StorageEmitState,
-    insts: @mutable [StorageEmittedInst],
+    emission_state: @mutable StorageEmitState,
+    instructions: @mutable [StorageEmittedInst],
     fps: @mutable [StorageFootprint],
     place: u64,
     slot: SelectedLocalSlotId,
-    pointer_vreg: u32,
-    zero_vreg: u32,
+    pointer_virtual_register: u32,
+    zero_virtual_register: u32,
     offset: u32,
     total: u32,
     use_simd: bool8
@@ -945,46 +946,121 @@ machine emit_inline_zero_chunks_loop(
             let remaining: u32 = total - offset;
             match use_simd && remaining >= 16u32 {
                 true -> {
-                    let s16: u8 = emit_one_zero_store(st, insts, fps, place, slot, pointer_vreg, zero_vreg, offset, 16u8);
+                    let s16: u8 = emit_one_zero_store(
+                        emission_state,
+                        instructions,
+                        fps,
+                        place,
+                        slot,
+                        pointer_virtual_register,
+                        zero_virtual_register,
+                        offset,
+                        16u8
+                    );
                     match s16 != ST_OK {
                         true -> s16,
-                        false -> emit_inline_zero_chunks_loop(st, insts, fps, place, slot, pointer_vreg, zero_vreg, offset + 16u32, total, use_simd)
+                        false ->
+                            emit_inline_zero_chunks_loop(
+                                emission_state,
+                                instructions,
+                                fps,
+                                place,
+                                slot,
+                                pointer_virtual_register,
+                                zero_virtual_register,
+                                offset + 16u32,
+                                total,
+                                use_simd
+                            )
                     }
                 },
                 false -> {
                     match remaining >= 8u32 {
                         true -> {
-                            let s8: u8 = emit_one_zero_store(st, insts, fps, place, slot, pointer_vreg, zero_vreg, offset, 8u8);
+                            let s8: u8 = emit_one_zero_store(
+                                emission_state,
+                                instructions,
+                                fps,
+                                place,
+                                slot,
+                                pointer_virtual_register,
+                                zero_virtual_register,
+                                offset,
+                                8u8
+                            );
                             match s8 != ST_OK {
                                 true -> s8,
-                                false -> emit_inline_zero_chunks_loop(st, insts, fps, place, slot, pointer_vreg, zero_vreg, offset + 8u32, total, use_simd)
+                                false ->
+                                    emit_inline_zero_chunks_loop(
+                                        emission_state,
+                                        instructions,
+                                        fps,
+                                        place,
+                                        slot,
+                                        pointer_virtual_register,
+                                        zero_virtual_register,
+                                        offset + 8u32,
+                                        total,
+                                        use_simd
+                                    )
                             }
                         },
                         false -> {
                             match remaining >= 4u32 {
                                 true -> {
-                                    let s4: u8 = emit_one_zero_store(st, insts, fps, place, slot, pointer_vreg, zero_vreg, offset, 4u8);
+                                    let s4: u8 = emit_one_zero_store(
+                                        emission_state,
+                                        instructions,
+                                        fps,
+                                        place,
+                                        slot,
+                                        pointer_virtual_register,
+                                        zero_virtual_register,
+                                        offset,
+                                        4u8
+                                    );
                                     match s4 != ST_OK {
                                         true -> s4,
                                         false ->
-                                            emit_inline_zero_chunks_loop(st, insts, fps, place, slot, pointer_vreg, zero_vreg, offset + 4u32, total, use_simd)
+                                            emit_inline_zero_chunks_loop(
+                                                emission_state,
+                                                instructions,
+                                                fps,
+                                                place,
+                                                slot,
+                                                pointer_virtual_register,
+                                                zero_virtual_register,
+                                                offset + 4u32,
+                                                total,
+                                                use_simd
+                                            )
                                     }
                                 },
                                 false -> {
                                     match remaining >= 2u32 {
                                         true -> {
-                                            let s2: u8 = emit_one_zero_store(st, insts, fps, place, slot, pointer_vreg, zero_vreg, offset, 2u8);
+                                            let s2: u8 = emit_one_zero_store(
+                                                emission_state,
+                                                instructions,
+                                                fps,
+                                                place,
+                                                slot,
+                                                pointer_virtual_register,
+                                                zero_virtual_register,
+                                                offset,
+                                                2u8
+                                            );
                                             match s2 != ST_OK {
                                                 true -> s2,
                                                 false ->
                                                     emit_inline_zero_chunks_loop(
-                                                        st,
-                                                        insts,
+                                                        emission_state,
+                                                        instructions,
                                                         fps,
                                                         place,
                                                         slot,
-                                                        pointer_vreg,
-                                                        zero_vreg,
+                                                        pointer_virtual_register,
+                                                        zero_virtual_register,
                                                         offset + 2u32,
                                                         total,
                                                         use_simd
@@ -992,18 +1068,28 @@ machine emit_inline_zero_chunks_loop(
                                             }
                                         },
                                         false -> {
-                                            let s1: u8 = emit_one_zero_store(st, insts, fps, place, slot, pointer_vreg, zero_vreg, offset, 1u8);
+                                            let s1: u8 = emit_one_zero_store(
+                                                emission_state,
+                                                instructions,
+                                                fps,
+                                                place,
+                                                slot,
+                                                pointer_virtual_register,
+                                                zero_virtual_register,
+                                                offset,
+                                                1u8
+                                            );
                                             match s1 != ST_OK {
                                                 true -> s1,
                                                 false ->
                                                     emit_inline_zero_chunks_loop(
-                                                        st,
-                                                        insts,
+                                                        emission_state,
+                                                        instructions,
                                                         fps,
                                                         place,
                                                         slot,
-                                                        pointer_vreg,
-                                                        zero_vreg,
+                                                        pointer_virtual_register,
+                                                        zero_virtual_register,
                                                         offset + 1u32,
                                                         total,
                                                         use_simd
@@ -1023,29 +1109,29 @@ machine emit_inline_zero_chunks_loop(
 }
 
 machine emit_whole_home_zero_fill(
-    st: @mutable StorageEmitState,
-    insts: @mutable [StorageEmittedInst],
+    emission_state: @mutable StorageEmitState,
+    instructions: @mutable [StorageEmittedInst],
     fps: @mutable [StorageFootprint],
     place: u64,
     slot: SelectedLocalSlotId,
-    pointer_vreg: u32,
+    pointer_virtual_register: u32,
     byte_size: u32
 ) -> u8 {
     let outcome: u8 = match byte_size == 0u32 {
         true -> ST_OK,
         false -> {
-            let k_mat: u32 = st.keys.materialize_i64;
+            let k_mat: u32 = emission_state.keys.materialize_i64;
             match k_mat == 0u32 {
                 true -> ST_ERR_INVALID,
                 false -> {
-                    let use_simd_inline: bool8 = st.supports_simd_inline_zero && byte_size <= SIMD_INLINE_ZERO_MAX_BYTES;
+                    let use_simd_inline: bool8 = emission_state.supports_simd_inline_zero && byte_size <= SIMD_INLINE_ZERO_MAX_BYTES;
                     let use_scalar_inline: bool8 = byte_size <= INLINE_ZERO_MAX_BYTES;
                     match use_simd_inline || use_scalar_inline {
                         true -> {
-                            let zero_vreg: u32 = alloc_vreg(st);
+                            let zero_virtual_register: u32 = alloc_vreg(emission_state);
                             let s_z: u8 = push_inst(
-                                st,
-                                insts,
+                                emission_state,
+                                instructions,
                                 StorageEmittedInst {
                                     kind: StorageInstKind::MaterializeI64,
                                     constraint_key: k_mat,
@@ -1053,7 +1139,7 @@ machine emit_whole_home_zero_fill(
                                     imm_u64: 0u64,
                                     byte_offset: 0u32,
                                     byte_width: 0u8,
-                                    op0: zero_vreg,
+                                    op0: zero_virtual_register,
                                     op1: 0u32,
                                     op2: 0u32,
                                     settles_work: false
@@ -1061,19 +1147,31 @@ machine emit_whole_home_zero_fill(
                             );
                             match s_z != ST_OK {
                                 true -> s_z,
-                                false -> emit_inline_zero_chunks_loop(st, insts, fps, place, slot, pointer_vreg, zero_vreg, 0u32, byte_size, use_simd_inline)
+                                false ->
+                                    emit_inline_zero_chunks_loop(
+                                        emission_state,
+                                        instructions,
+                                        fps,
+                                        place,
+                                        slot,
+                                        pointer_virtual_register,
+                                        zero_virtual_register,
+                                        0u32,
+                                        byte_size,
+                                        use_simd_inline
+                                    )
                             }
                         },
                         false -> {
-                            let k_zb: u32 = st.keys.zero_bytes;
+                            let k_zb: u32 = emission_state.keys.zero_bytes;
                             match k_zb == 0u32 {
                                 true -> ST_ERR_INVALID,
                                 false -> {
-                                    let count: u32 = alloc_vreg(st);
-                                    let cursor: u32 = alloc_vreg(st);
+                                    let count: u32 = alloc_vreg(emission_state);
+                                    let cursor: u32 = alloc_vreg(emission_state);
                                     let s_c: u8 = push_inst(
-                                        st,
-                                        insts,
+                                        emission_state,
+                                        instructions,
                                         StorageEmittedInst {
                                             kind: StorageInstKind::MaterializeI64,
                                             constraint_key: k_mat,
@@ -1090,13 +1188,13 @@ machine emit_whole_home_zero_fill(
                                     match s_c != ST_OK {
                                         true -> s_c,
                                         false -> {
-                                            let s_fp: u8 = push_fp(st, fps, StorageFootprintRole::WriteLocal, place, slot, 0u32, byte_size, false);
+                                            let s_fp: u8 = push_fp(emission_state, fps, StorageFootprintRole::WriteLocal, place, slot, 0u32, byte_size, false);
                                             match s_fp != ST_OK {
                                                 true -> s_fp,
                                                 false ->
                                                     push_inst(
-                                                        st,
-                                                        insts,
+                                                        emission_state,
+                                                        instructions,
                                                         StorageEmittedInst {
                                                             kind: StorageInstKind::ZeroBytes,
                                                             constraint_key: k_zb,
@@ -1104,7 +1202,7 @@ machine emit_whole_home_zero_fill(
                                                             imm_u64: 0u64,
                                                             byte_offset: 0u32,
                                                             byte_width: 0u8,
-                                                            op0: pointer_vreg,
+                                                            op0: pointer_virtual_register,
                                                             op1: count,
                                                             op2: cursor,
                                                             settles_work: false
@@ -1205,26 +1303,26 @@ public machine emit_establish_activation_claim(
                     match s_sl != ST_OK {
                         true -> s_sl,
                         false -> {
-                            mutable empty_args: [u64; 1] = [0u64];
-                            let addr: VregEmitResult = emit_local_address(
+                            mutable empty_arguments: [u64; 1] = [0u64];
+                            let address: VregEmitResult = emit_local_address(
                                 st,
                                 insts,
                                 fps,
                                 slot,
                                 InvocationSiteKind::Operation,
                                 spec.operation,
-                                @empty_args[..],
+                                @empty_arguments[..],
                                 0u32,
                                 total,
                                 true
                             );
-                            match addr.status != ST_OK {
-                                true -> addr.status,
+                            match address.status != ST_OK {
+                                true -> address.status,
                                 false -> {
-                                    let s_zf: u8 = emit_whole_home_zero_fill(st, insts, fps, spec.result_place, slot, addr.vreg, total);
+                                    let s_zf: u8 = emit_whole_home_zero_fill(st, insts, fps, spec.result_place, slot, address.vreg, total);
                                     match s_zf != ST_OK {
                                         true -> s_zf,
-                                        false -> emit_establish_activation_tail(st, insts, fps, ptrs, spec, slot, addr.vreg, backing_offset, payload_offset)
+                                        false -> emit_establish_activation_tail(st, insts, fps, ptrs, spec, slot, address.vreg, backing_offset, payload_offset)
                                     }
                                 }
                             }
@@ -1238,10 +1336,10 @@ public machine emit_establish_activation_claim(
 }
 
 machine emit_establish_activation_tail(
-    st: @mutable StorageEmitState,
-    insts: @mutable [StorageEmittedInst],
+    emission_state: @mutable StorageEmitState,
+    instructions: @mutable [StorageEmittedInst],
     fps: @mutable [StorageFootprint],
-    ptrs: @mutable [StoragePointerEntry],
+    pointers: @mutable [StoragePointerEntry],
     spec: EstablishActivationClaimSpec,
     slot: SelectedLocalSlotId,
     pointer: u32,
@@ -1250,15 +1348,15 @@ machine emit_establish_activation_tail(
 ) -> u8
     requires spec.descriptor_offset <= 4294967287u32
 {
-    let k_mat: u32 = st.keys.materialize_i64;
-    let k_cmp: u32 = st.keys.compare_i64;
-    let k_bool: u32 = st.keys.materialize_boolean;
-    let k_st: u32 = st.keys.store_mem;
-    let k_off: u32 = st.keys.address_offset;
-    let bound_reg: u32 = alloc_vreg(st);
+    let k_mat: u32 = emission_state.keys.materialize_i64;
+    let k_cmp: u32 = emission_state.keys.compare_i64;
+    let k_bool: u32 = emission_state.keys.materialize_boolean;
+    let k_st: u32 = emission_state.keys.store_mem;
+    let k_off: u32 = emission_state.keys.address_offset;
+    let bound_register: u32 = alloc_vreg(emission_state);
     let s_b: u8 = push_inst(
-        st,
-        insts,
+        emission_state,
+        instructions,
         StorageEmittedInst {
             kind: StorageInstKind::MaterializeI64,
             constraint_key: k_mat,
@@ -1266,7 +1364,7 @@ machine emit_establish_activation_tail(
             imm_u64: spec.bound,
             byte_offset: 0u32,
             byte_width: 0u8,
-            op0: bound_reg,
+            op0: bound_register,
             op1: 0u32,
             op2: 0u32,
             settles_work: false
@@ -1275,10 +1373,10 @@ machine emit_establish_activation_tail(
     let outcome: u8 = match s_b != ST_OK {
         true -> s_b,
         false -> {
-            let tag_reg: u32 = alloc_vreg(st);
+            let tag_register: u32 = alloc_vreg(emission_state);
             let s_cmp: u8 = push_inst(
-                st,
-                insts,
+                emission_state,
+                instructions,
                 StorageEmittedInst {
                     kind: StorageInstKind::CompareI64,
                     constraint_key: k_cmp,
@@ -1286,7 +1384,7 @@ machine emit_establish_activation_tail(
                     imm_u64: 0u64,
                     byte_offset: 0u32,
                     byte_width: 0u8,
-                    op0: bound_reg,
+                    op0: bound_register,
                     op1: spec.committed_vreg,
                     op2: 0u32,
                     settles_work: false
@@ -1296,8 +1394,8 @@ machine emit_establish_activation_tail(
                 true -> s_cmp,
                 false -> {
                     let s_mb: u8 = push_inst(
-                        st,
-                        insts,
+                        emission_state,
+                        instructions,
                         StorageEmittedInst {
                             kind: StorageInstKind::MaterializeBooleanU64LessThan,
                             constraint_key: k_bool,
@@ -1305,7 +1403,7 @@ machine emit_establish_activation_tail(
                             imm_u64: 0u64,
                             byte_offset: 0u32,
                             byte_width: 0u8,
-                            op0: tag_reg,
+                            op0: tag_register,
                             op1: 0u32,
                             op2: 0u32,
                             settles_work: false
@@ -1314,13 +1412,22 @@ machine emit_establish_activation_tail(
                     match s_mb != ST_OK {
                         true -> s_mb,
                         false -> {
-                            let s_tfp: u8 = push_fp(st, fps, StorageFootprintRole::WriteLocal, spec.result_place, slot, spec.tag_byte_offset, 4u32, false);
+                            let s_tfp: u8 = push_fp(
+                                emission_state,
+                                fps,
+                                StorageFootprintRole::WriteLocal,
+                                spec.result_place,
+                                slot,
+                                spec.tag_byte_offset,
+                                4u32,
+                                false
+                            );
                             match s_tfp != ST_OK {
                                 true -> s_tfp,
                                 false -> {
                                     let s_ts: u8 = push_inst(
-                                        st,
-                                        insts,
+                                        emission_state,
+                                        instructions,
                                         StorageEmittedInst {
                                             kind: StorageInstKind::StoreMem,
                                             constraint_key: k_st,
@@ -1329,7 +1436,7 @@ machine emit_establish_activation_tail(
                                             byte_offset: spec.tag_byte_offset,
                                             byte_width: 4u8,
                                             op0: pointer,
-                                            op1: tag_reg,
+                                            op1: tag_register,
                                             op2: 0u32,
                                             settles_work: false
                                         }
@@ -1337,10 +1444,10 @@ machine emit_establish_activation_tail(
                                     match s_ts != ST_OK {
                                         true -> s_ts,
                                         false -> {
-                                            let data_reg: u32 = alloc_vreg(st);
+                                            let data_register: u32 = alloc_vreg(emission_state);
                                             let s_ao: u8 = push_inst(
-                                                st,
-                                                insts,
+                                                emission_state,
+                                                instructions,
                                                 StorageEmittedInst {
                                                     kind: StorageInstKind::AddressOffset,
                                                     constraint_key: k_off,
@@ -1349,7 +1456,7 @@ machine emit_establish_activation_tail(
                                                     byte_offset: payload_offset,
                                                     byte_width: 0u8,
                                                     op0: pointer,
-                                                    op1: data_reg,
+                                                    op1: data_register,
                                                     op2: 0u32,
                                                     settles_work: false
                                                 }
@@ -1357,29 +1464,29 @@ machine emit_establish_activation_tail(
                                             match s_ao != ST_OK {
                                                 true -> s_ao,
                                                 false -> {
-                                                    mutable empty_args: [u64; 1] = [0u64];
+                                                    mutable empty_arguments: [u64; 1] = [0u64];
                                                     let s0: u8 = emit_local_store(
-                                                        st,
-                                                        insts,
+                                                        emission_state,
+                                                        instructions,
                                                         fps,
                                                         slot,
                                                         InvocationSiteKind::Operation,
                                                         spec.operation,
-                                                        @empty_args[..],
+                                                        @empty_arguments[..],
                                                         spec.descriptor_offset,
-                                                        data_reg
+                                                        data_register
                                                     );
                                                     match s0 != ST_OK {
                                                         true -> s0,
                                                         false -> {
                                                             let s1: u8 = emit_local_store(
-                                                                st,
-                                                                insts,
+                                                                emission_state,
+                                                                instructions,
                                                                 fps,
                                                                 slot,
                                                                 InvocationSiteKind::Operation,
                                                                 spec.operation,
-                                                                @empty_args[..],
+                                                                @empty_arguments[..],
                                                                 spec.descriptor_offset + 8u32,
                                                                 spec.committed_vreg
                                                             );
@@ -1387,19 +1494,19 @@ machine emit_establish_activation_tail(
                                                                 true -> s1,
                                                                 false -> {
                                                                     let s2: u8 = emit_local_store(
-                                                                        st,
-                                                                        insts,
+                                                                        emission_state,
+                                                                        instructions,
                                                                         fps,
                                                                         slot,
                                                                         InvocationSiteKind::Operation,
                                                                         spec.operation,
-                                                                        @empty_args[..],
+                                                                        @empty_arguments[..],
                                                                         backing_offset,
                                                                         spec.committed_vreg
                                                                     );
                                                                     match s2 != ST_OK {
                                                                         true -> s2,
-                                                                        false -> push_ptr(st, ptrs, spec.result_place, pointer)
+                                                                        false -> push_ptr(emission_state, pointers, spec.result_place, pointer)
                                                                     }
                                                                 }
                                                             }
@@ -1421,16 +1528,16 @@ machine emit_establish_activation_tail(
 }
 
 machine emit_division_fields_loop(
-    st: @mutable StorageEmitState,
-    insts: @mutable [StorageEmittedInst],
+    emission_state: @mutable StorageEmitState,
+    instructions: @mutable [StorageEmittedInst],
     fps: @mutable [StorageFootprint],
     slot: SelectedLocalSlotId,
     operation: u64,
     field_offsets: @[u32],
     count: u64,
     index: u64,
-    parent_ptr: u32,
-    parent_len: u32
+    parent_pointer: u32,
+    parent_length: u32
 ) -> u8
     requires count <= field_offsets.length
     requires index <= count
@@ -1443,25 +1550,47 @@ machine emit_division_fields_loop(
             match offset > 4294967287u32 {
                 true -> ST_ERR_INVALID,
                 false -> {
-                    mutable empty_args: [u64; 1] = [0u64];
-                    let s0: u8 = emit_local_store(st, insts, fps, slot, InvocationSiteKind::Operation, operation, @empty_args[..], offset, parent_ptr);
+                    mutable empty_arguments: [u64; 1] = [0u64];
+                    let s0: u8 = emit_local_store(
+                        emission_state,
+                        instructions,
+                        fps,
+                        slot,
+                        InvocationSiteKind::Operation,
+                        operation,
+                        @empty_arguments[..],
+                        offset,
+                        parent_pointer
+                    );
                     match s0 != ST_OK {
                         true -> s0,
                         false -> {
                             let s1: u8 = emit_local_store(
-                                st,
-                                insts,
+                                emission_state,
+                                instructions,
                                 fps,
                                 slot,
                                 InvocationSiteKind::Operation,
                                 operation,
-                                @empty_args[..],
+                                @empty_arguments[..],
                                 offset + 8u32,
-                                parent_len
+                                parent_length
                             );
                             match s1 != ST_OK {
                                 true -> s1,
-                                false -> emit_division_fields_loop(st, insts, fps, slot, operation, field_offsets, count, index + 1u64, parent_ptr, parent_len)
+                                false ->
+                                    emit_division_fields_loop(
+                                        emission_state,
+                                        instructions,
+                                        fps,
+                                        slot,
+                                        operation,
+                                        field_offsets,
+                                        count,
+                                        index + 1u64,
+                                        parent_pointer,
+                                        parent_length
+                                    )
                             }
                         }
                     }
@@ -1486,13 +1615,13 @@ public machine emit_activation_division(
     let k_zb: u32 = st.keys.zero_bytes;
     let k_st: u32 = st.keys.store_mem;
     let k_ld: u32 = st.keys.load64;
-    let ptr_count: u64 = st.ptr_len;
+    let pointer_count: u64 = st.ptr_len;
     let valid: bool8 = spec.tag_byte_size == 4u32 && spec.has_ordinal_case_tags && spec.layout_case_count == 2u64 && case0_field_offsets.length >= 1u64
-        && k_mat != 0u32 && k_zb != 0u32 && k_st != 0u32 && k_ld != 0u32 && ptr_count <= ptrs.length;
+        && k_mat != 0u32 && k_zb != 0u32 && k_st != 0u32 && k_ld != 0u32 && pointer_count <= ptrs.length;
     let outcome: u8 = match !valid {
         true -> ST_ERR_INVALID,
         false -> {
-            let claim_lk: PtrLookup = find_ptr_rev_loop(ptrs, ptr_count, spec.source_place);
+            let claim_lk: PtrLookup = find_ptr_rev_loop(ptrs, pointer_count, spec.source_place);
             match !claim_lk.found {
                 true -> ST_ERR_INVALID,
                 false -> {
@@ -1505,22 +1634,22 @@ public machine emit_activation_division(
                     match s_sl != ST_OK {
                         true -> s_sl,
                         false -> {
-                            mutable empty_args: [u64; 1] = [0u64];
-                            let addr: VregEmitResult = emit_local_address(
+                            mutable empty_arguments: [u64; 1] = [0u64];
+                            let address: VregEmitResult = emit_local_address(
                                 st,
                                 insts,
                                 fps,
                                 slot,
                                 InvocationSiteKind::Operation,
                                 spec.operation,
-                                @empty_args[..],
+                                @empty_arguments[..],
                                 0u32,
                                 spec.layout_byte_size,
                                 true
                             );
-                            match addr.status != ST_OK {
-                                true -> addr.status,
-                                false -> emit_activation_division_body(st, insts, fps, ptrs, spec, case0_field_offsets, slot, addr.vreg, claim_lk.vreg)
+                            match address.status != ST_OK {
+                                true -> address.status,
+                                false -> emit_activation_division_body(st, insts, fps, ptrs, spec, case0_field_offsets, slot, address.vreg, claim_lk.vreg)
                             }
                         }
                     }
@@ -1532,27 +1661,27 @@ public machine emit_activation_division(
 }
 
 machine emit_activation_division_body(
-    st: @mutable StorageEmitState,
-    insts: @mutable [StorageEmittedInst],
+    emission_state: @mutable StorageEmitState,
+    instructions: @mutable [StorageEmittedInst],
     fps: @mutable [StorageFootprint],
-    ptrs: @mutable [StoragePointerEntry],
+    pointers: @mutable [StoragePointerEntry],
     spec: ActivationDivisionSpec,
     case0_field_offsets: @[u32],
     slot: SelectedLocalSlotId,
     pointer: u32,
-    claim_vreg: u32
+    claim_virtual_register: u32
 ) -> u8
     requires case0_field_offsets.length >= 1u64
 {
-    let k_mat: u32 = st.keys.materialize_i64;
-    let k_zb: u32 = st.keys.zero_bytes;
-    let k_st: u32 = st.keys.store_mem;
-    let k_ld: u32 = st.keys.load64;
-    let count: u32 = alloc_vreg(st);
-    let cursor: u32 = alloc_vreg(st);
+    let k_mat: u32 = emission_state.keys.materialize_i64;
+    let k_zb: u32 = emission_state.keys.zero_bytes;
+    let k_st: u32 = emission_state.keys.store_mem;
+    let k_ld: u32 = emission_state.keys.load64;
+    let count: u32 = alloc_vreg(emission_state);
+    let cursor: u32 = alloc_vreg(emission_state);
     let s_c: u8 = push_inst(
-        st,
-        insts,
+        emission_state,
+        instructions,
         StorageEmittedInst {
             kind: StorageInstKind::MaterializeI64,
             constraint_key: k_mat,
@@ -1569,13 +1698,13 @@ machine emit_activation_division_body(
     let outcome: u8 = match s_c != ST_OK {
         true -> s_c,
         false -> {
-            let s_zfp: u8 = push_fp(st, fps, StorageFootprintRole::WriteLocal, spec.result_place, slot, 0u32, spec.layout_byte_size, false);
+            let s_zfp: u8 = push_fp(emission_state, fps, StorageFootprintRole::WriteLocal, spec.result_place, slot, 0u32, spec.layout_byte_size, false);
             match s_zfp != ST_OK {
                 true -> s_zfp,
                 false -> {
                     let s_zb: u8 = push_inst(
-                        st,
-                        insts,
+                        emission_state,
+                        instructions,
                         StorageEmittedInst {
                             kind: StorageInstKind::ZeroBytes,
                             constraint_key: k_zb,
@@ -1592,10 +1721,10 @@ machine emit_activation_division_body(
                     match s_zb != ST_OK {
                         true -> s_zb,
                         false -> {
-                            let tag: u32 = alloc_vreg(st);
+                            let tag: u32 = alloc_vreg(emission_state);
                             let s_t: u8 = push_inst(
-                                st,
-                                insts,
+                                emission_state,
+                                instructions,
                                 StorageEmittedInst {
                                     kind: StorageInstKind::MaterializeI64,
                                     constraint_key: k_mat,
@@ -1613,7 +1742,7 @@ machine emit_activation_division_body(
                                 true -> s_t,
                                 false -> {
                                     let s_tfp: u8 = push_fp(
-                                        st,
+                                        emission_state,
                                         fps,
                                         StorageFootprintRole::WriteLocal,
                                         spec.result_place,
@@ -1626,8 +1755,8 @@ machine emit_activation_division_body(
                                         true -> s_tfp,
                                         false -> {
                                             let s_ts: u8 = push_inst(
-                                                st,
-                                                insts,
+                                                emission_state,
+                                                instructions,
                                                 StorageEmittedInst {
                                                     kind: StorageInstKind::StoreMem,
                                                     constraint_key: k_st,
@@ -1644,11 +1773,11 @@ machine emit_activation_division_body(
                                             match s_ts != ST_OK {
                                                 true -> s_ts,
                                                 false -> {
-                                                    let parent_ptr: u32 = alloc_vreg(st);
-                                                    let parent_len: u32 = alloc_vreg(st);
+                                                    let parent_pointer: u32 = alloc_vreg(emission_state);
+                                                    let parent_length: u32 = alloc_vreg(emission_state);
                                                     let s_l0: u8 = push_inst(
-                                                        st,
-                                                        insts,
+                                                        emission_state,
+                                                        instructions,
                                                         StorageEmittedInst {
                                                             kind: StorageInstKind::Load64,
                                                             constraint_key: k_ld,
@@ -1656,8 +1785,8 @@ machine emit_activation_division_body(
                                                             imm_u64: 0u64,
                                                             byte_offset: 0u32,
                                                             byte_width: 8u8,
-                                                            op0: claim_vreg,
-                                                            op1: parent_ptr,
+                                                            op0: claim_virtual_register,
+                                                            op1: parent_pointer,
                                                             op2: 0u32,
                                                             settles_work: false
                                                         }
@@ -1666,8 +1795,8 @@ machine emit_activation_division_body(
                                                         true -> s_l0,
                                                         false -> {
                                                             let s_l1: u8 = push_inst(
-                                                                st,
-                                                                insts,
+                                                                emission_state,
+                                                                instructions,
                                                                 StorageEmittedInst {
                                                                     kind: StorageInstKind::Load64,
                                                                     constraint_key: k_ld,
@@ -1675,8 +1804,8 @@ machine emit_activation_division_body(
                                                                     imm_u64: 0u64,
                                                                     byte_offset: 8u32,
                                                                     byte_width: 8u8,
-                                                                    op0: claim_vreg,
-                                                                    op1: parent_len,
+                                                                    op0: claim_virtual_register,
+                                                                    op1: parent_length,
                                                                     op2: 0u32,
                                                                     settles_work: false
                                                                 }
@@ -1689,20 +1818,20 @@ machine emit_activation_division_body(
                                                                         ActivationDivisionKind::Merge -> 1u64
                                                                     };
                                                                     let s_f: u8 = emit_division_fields_loop(
-                                                                        st,
-                                                                        insts,
+                                                                        emission_state,
+                                                                        instructions,
                                                                         fps,
                                                                         slot,
                                                                         spec.operation,
                                                                         case0_field_offsets,
                                                                         field_count,
                                                                         0u64,
-                                                                        parent_ptr,
-                                                                        parent_len
+                                                                        parent_pointer,
+                                                                        parent_length
                                                                     );
                                                                     match s_f != ST_OK {
                                                                         true -> s_f,
-                                                                        false -> push_ptr(st, ptrs, spec.result_place, pointer)
+                                                                        false -> push_ptr(emission_state, pointers, spec.result_place, pointer)
                                                                     }
                                                                 }
                                                             }
@@ -1728,19 +1857,19 @@ machine emit_activation_division_body(
 // ============================================================================
 
 machine emit_native_layout_word(
-    st: @mutable StorageEmitState,
-    insts: @mutable [StorageEmittedInst],
+    emission_state: @mutable StorageEmitState,
+    instructions: @mutable [StorageEmittedInst],
     fps: @mutable [StorageFootprint],
     slot: SelectedLocalSlotId,
     operation: u64,
-    image_vreg: u32,
+    image_virtual_register: u32,
     byte_offset: u32
 ) -> u8 {
-    let k_ld: u32 = st.keys.load64;
-    let word: u32 = alloc_vreg(st);
+    let k_ld: u32 = emission_state.keys.load64;
+    let word: u32 = alloc_vreg(emission_state);
     let s_ld: u8 = push_inst(
-        st,
-        insts,
+        emission_state,
+        instructions,
         StorageEmittedInst {
             kind: StorageInstKind::Load64,
             constraint_key: k_ld,
@@ -1748,7 +1877,7 @@ machine emit_native_layout_word(
             imm_u64: 0u64,
             byte_offset: byte_offset,
             byte_width: 8u8,
-            op0: image_vreg,
+            op0: image_virtual_register,
             op1: word,
             op2: 0u32,
             settles_work: false
@@ -1757,8 +1886,8 @@ machine emit_native_layout_word(
     let outcome: u8 = match s_ld != ST_OK {
         true -> s_ld,
         false -> {
-            mutable empty_args: [u64; 1] = [0u64];
-            emit_local_store(st, insts, fps, slot, InvocationSiteKind::Operation, operation, @empty_args[..], byte_offset, word)
+            mutable empty_arguments: [u64; 1] = [0u64];
+            emit_local_store(emission_state, instructions, fps, slot, InvocationSiteKind::Operation, operation, @empty_arguments[..], byte_offset, word)
         }
     };
     outcome
@@ -1787,7 +1916,7 @@ public machine emit_establish_native_code_layout(
             match s_sl != ST_OK {
                 true -> s_sl,
                 false -> {
-                    let image_vreg: u32 = alloc_vreg(st);
+                    let image_virtual_register: u32 = alloc_vreg(st);
                     let s_img: u8 = push_inst(
                         st,
                         insts,
@@ -1798,7 +1927,7 @@ public machine emit_establish_native_code_layout(
                             imm_u64: spec.machine_id,
                             byte_offset: 0u32,
                             byte_width: 0u8,
-                            op0: image_vreg,
+                            op0: image_virtual_register,
                             op1: 0u32,
                             op2: 0u32,
                             settles_work: false
@@ -1807,19 +1936,19 @@ public machine emit_establish_native_code_layout(
                     match s_img != ST_OK {
                         true -> s_img,
                         false -> {
-                            let s0: u8 = emit_native_layout_word(st, insts, fps, slot, spec.operation, image_vreg, 0u32);
+                            let s0: u8 = emit_native_layout_word(st, insts, fps, slot, spec.operation, image_virtual_register, 0u32);
                             match s0 != ST_OK {
                                 true -> s0,
                                 false -> {
-                                    let s1: u8 = emit_native_layout_word(st, insts, fps, slot, spec.operation, image_vreg, 8u32);
+                                    let s1: u8 = emit_native_layout_word(st, insts, fps, slot, spec.operation, image_virtual_register, 8u32);
                                     match s1 != ST_OK {
                                         true -> s1,
                                         false -> {
-                                            let s2: u8 = emit_native_layout_word(st, insts, fps, slot, spec.operation, image_vreg, 16u32);
+                                            let s2: u8 = emit_native_layout_word(st, insts, fps, slot, spec.operation, image_virtual_register, 16u32);
                                             match s2 != ST_OK {
                                                 true -> s2,
                                                 false -> {
-                                                    mutable empty_args: [u64; 1] = [0u64];
+                                                    mutable empty_arguments: [u64; 1] = [0u64];
                                                     let desc: VregEmitResult = emit_local_address(
                                                         st,
                                                         insts,
@@ -1827,7 +1956,7 @@ public machine emit_establish_native_code_layout(
                                                         slot,
                                                         InvocationSiteKind::Operation,
                                                         spec.operation,
-                                                        @empty_args[..],
+                                                        @empty_arguments[..],
                                                         0u32,
                                                         24u32,
                                                         true
@@ -1880,29 +2009,29 @@ public machine emit_establish_structural_local(
                     match s_sl != ST_OK {
                         true -> s_sl,
                         false -> {
-                            mutable empty_args: [u64; 1] = [0u64];
-                            let addr: VregEmitResult = emit_local_address(
+                            mutable empty_arguments: [u64; 1] = [0u64];
+                            let address: VregEmitResult = emit_local_address(
                                 st,
                                 insts,
                                 fps,
                                 slot,
                                 InvocationSiteKind::Operation,
                                 spec.operation,
-                                @empty_args[..],
+                                @empty_arguments[..],
                                 0u32,
                                 spec.byte_size,
                                 true
                             );
-                            match addr.status != ST_OK {
-                                true -> addr.status,
+                            match address.status != ST_OK {
+                                true -> address.status,
                                 false -> {
                                     match spec.is_overwritten_before_read {
-                                        true -> push_ptr(st, ptrs, spec.place, addr.vreg),
+                                        true -> push_ptr(st, ptrs, spec.place, address.vreg),
                                         false -> {
-                                            let s_zf: u8 = emit_whole_home_zero_fill(st, insts, fps, spec.place, slot, addr.vreg, spec.byte_size);
+                                            let s_zf: u8 = emit_whole_home_zero_fill(st, insts, fps, spec.place, slot, address.vreg, spec.byte_size);
                                             match s_zf != ST_OK {
                                                 true -> s_zf,
-                                                false -> push_ptr(st, ptrs, spec.place, addr.vreg)
+                                                false -> push_ptr(st, ptrs, spec.place, address.vreg)
                                             }
                                         }
                                     }

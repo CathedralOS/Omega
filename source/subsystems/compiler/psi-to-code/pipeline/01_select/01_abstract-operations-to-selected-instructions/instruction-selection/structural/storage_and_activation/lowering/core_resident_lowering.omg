@@ -3,7 +3,7 @@
 // into direct memory loads/stores, bulk zero/copy ops, byte copies, and
 // reference/handle descriptors (`core/memory/resident.omg`).
 
-use activation/activation_and_local_storage_lowering.omg as als;
+use activation/activation_and_local_storage_lowering.omg;
 
 public data CoreResidentInstKind [copy] {
     case FrameAddressLocal;
@@ -121,9 +121,9 @@ data CoreProjectAddrResult [copy] {
 }
 
 machine zero_slot_id(
-) -> |als|::SelectedLocalSlotId {
-    |als|::SelectedLocalSlotId {
-        kind: |als|::LocalSlotKind::StructuralLocal,
+) -> |activation_and_local_storage_lowering|::SelectedLocalSlotId {
+    |activation_and_local_storage_lowering|::SelectedLocalSlotId {
+        kind: |activation_and_local_storage_lowering|::LocalSlotKind::StructuralLocal,
         site_id: 0u64,
         place_or_arg: 0u64
     }
@@ -145,18 +145,18 @@ machine alloc_vreg(
 
 machine push_slot(
     state: @mutable CoreResidentLoweringState,
-    slots: @mutable [|als|::SelectedLocalSlot],
-    slot_id: |als|::SelectedLocalSlotId,
+    slots: @mutable [|activation_and_local_storage_lowering|::SelectedLocalSlot],
+    slot_id: |activation_and_local_storage_lowering|::SelectedLocalSlotId,
     byte_size: u32,
     alignment: u16
 ) -> u8 {
     let slot_index: u64 = state.slot_len;
     let outcome: u8 = match slot_index >= slots.length {
-        true -> |als|::ST_ERR_CAPACITY,
+        true -> |activation_and_local_storage_lowering|::ST_ERR_CAPACITY,
         false -> {
-            slots[slot_index] = |als|::SelectedLocalSlot { id: slot_id, byte_size: byte_size, alignment: alignment };
+            slots[slot_index] = |activation_and_local_storage_lowering|::SelectedLocalSlot { id: slot_id, byte_size: byte_size, alignment: alignment };
             state.slot_len = slot_index + 1u64;
-            |als|::ST_OK
+            |activation_and_local_storage_lowering|::ST_OK
         }
     };
     outcome
@@ -167,13 +167,13 @@ machine push_inst(
     instructions: @mutable [CoreResidentInst],
     instruction: CoreResidentInst
 ) -> u8 {
-    let inst_index: u64 = state.inst_len;
-    let outcome: u8 = match inst_index >= instructions.length {
-        true -> |als|::ST_ERR_CAPACITY,
+    let instruction_index: u64 = state.inst_len;
+    let outcome: u8 = match instruction_index >= instructions.length {
+        true -> |activation_and_local_storage_lowering|::ST_ERR_CAPACITY,
         false -> {
-            instructions[inst_index] = instruction;
-            state.inst_len = inst_index + 1u64;
-            |als|::ST_OK
+            instructions[instruction_index] = instruction;
+            state.inst_len = instruction_index + 1u64;
+            |activation_and_local_storage_lowering|::ST_OK
         }
     };
     outcome
@@ -181,18 +181,18 @@ machine push_inst(
 
 machine push_footprint(
     state: @mutable CoreResidentLoweringState,
-    footprints: @mutable [|als|::StorageFootprint],
-    role: |als|::StorageFootprintRole,
+    footprints: @mutable [|activation_and_local_storage_lowering|::StorageFootprint],
+    role: |activation_and_local_storage_lowering|::StorageFootprintRole,
     place: u64,
-    slot_id: |als|::SelectedLocalSlotId,
+    slot_id: |activation_and_local_storage_lowering|::SelectedLocalSlotId,
     byte_offset: u32,
     byte_count: u32
 ) -> u8 {
     let fp_index: u64 = state.footprint_len;
     let outcome: u8 = match fp_index >= footprints.length {
-        true -> |als|::ST_ERR_CAPACITY,
+        true -> |activation_and_local_storage_lowering|::ST_ERR_CAPACITY,
         false -> {
-            footprints[fp_index] = |als|::StorageFootprint {
+            footprints[fp_index] = |activation_and_local_storage_lowering|::StorageFootprint {
                 role: role,
                 place: place,
                 slot: slot_id,
@@ -201,7 +201,7 @@ machine push_footprint(
                 has_runtime_indices: false
             };
             state.footprint_len = fp_index + 1u64;
-            |als|::ST_OK
+            |activation_and_local_storage_lowering|::ST_OK
         }
     };
     outcome
@@ -209,24 +209,24 @@ machine push_footprint(
 
 machine push_pointer(
     state: @mutable CoreResidentLoweringState,
-    pointers: @mutable [|als|::StoragePointerEntry],
+    pointers: @mutable [|activation_and_local_storage_lowering|::StoragePointerEntry],
     place: u64,
-    vreg: u32
+    virtual_register: u32
 ) -> u8 {
-    let ptr_index: u64 = state.pointer_len;
-    let outcome: u8 = match ptr_index >= pointers.length {
-        true -> |als|::ST_ERR_CAPACITY,
+    let pointer_index: u64 = state.pointer_len;
+    let outcome: u8 = match pointer_index >= pointers.length {
+        true -> |activation_and_local_storage_lowering|::ST_ERR_CAPACITY,
         false -> {
-            pointers[ptr_index] = |als|::StoragePointerEntry { place: place, vreg: vreg };
-            state.pointer_len = ptr_index + 1u64;
-            |als|::ST_OK
+            pointers[pointer_index] = |activation_and_local_storage_lowering|::StoragePointerEntry { place: place, vreg: virtual_register };
+            state.pointer_len = pointer_index + 1u64;
+            |activation_and_local_storage_lowering|::ST_OK
         }
     };
     outcome
 }
 
 machine find_pointer_loop(
-    pointers: @[|als|::StoragePointerEntry],
+    pointers: @[|activation_and_local_storage_lowering|::StoragePointerEntry],
     count: u64,
     place: u64,
     cursor: u64
@@ -248,20 +248,31 @@ machine find_pointer_loop(
 machine emit_load_u64(
     state: @mutable CoreResidentLoweringState,
     instructions: @mutable [CoreResidentInst],
-    footprints: @mutable [|als|::StorageFootprint],
+    footprints: @mutable [|activation_and_local_storage_lowering|::StorageFootprint],
     place: u64,
-    base_ptr: u32,
+    base_pointer: u32,
     byte_offset: u32
-) -> |als|::VregEmitResult {
-    let outcome: |als|::VregEmitResult = match state.keys.load64 == 0u32 {
-        true -> |als|::VregEmitResult { status: |als|::ST_ERR_INVALID, vreg: 0u32 },
-        false -> {
-            let loaded_vreg: u32 = alloc_vreg(state);
-            let fp_status: u8 = push_footprint(state, footprints, |als|::StorageFootprintRole::ReadPlace, place, zero_slot_id(), byte_offset, 8u32);
-            match fp_status != |als|::ST_OK {
-                true -> |als|::VregEmitResult { status: fp_status, vreg: 0u32 },
+) -> |activation_and_local_storage_lowering|::VregEmitResult {
+    let outcome: |activation_and_local_storage_lowering|::VregEmitResult = match
+    state.keys.load64 == 0u32 {
+        true -> |activation_and_local_storage_lowering|::VregEmitResult {
+            status: |activation_and_local_storage_lowering|::ST_ERR_INVALID,
+            vreg: 0u32
+        }, false -> {
+            let loaded_virtual_register: u32 = alloc_vreg(state);
+            let fp_status: u8 = push_footprint(
+                state,
+                footprints,
+                |activation_and_local_storage_lowering|::StorageFootprintRole::ReadPlace,
+                place,
+                zero_slot_id(),
+                byte_offset,
+                8u32
+            );
+            match fp_status != |activation_and_local_storage_lowering|::ST_OK {
+                true -> |activation_and_local_storage_lowering|::VregEmitResult { status: fp_status, vreg: 0u32 },
                 false -> {
-                    let inst_status: u8 = push_inst(
+                    let instruction_status: u8 = push_inst(
                         state,
                         instructions,
                         CoreResidentInst {
@@ -271,41 +282,52 @@ machine emit_load_u64(
                             byte_offset: byte_offset,
                             byte_width: 8u32,
                             imm_u64: 0u64,
-                            operand0: base_ptr,
-                            operand1: loaded_vreg,
+                            operand0: base_pointer,
+                            operand1: loaded_virtual_register,
                             operand2: 0u32,
                             operand3: 0u32,
                             operand4: 0u32,
                             has_second_word: false
                         }
                     );
-                    |als|::VregEmitResult { status: inst_status, vreg: loaded_vreg }
+                    |activation_and_local_storage_lowering|::VregEmitResult { status: instruction_status, vreg: loaded_virtual_register }
                 }
             }
         }
-    };
+    }
+    ;
     outcome
 }
 
 machine follow_pointer_offsets_loop(
     state: @mutable CoreResidentLoweringState,
     instructions: @mutable [CoreResidentInst],
-    footprints: @mutable [|als|::StorageFootprint],
+    footprints: @mutable [|activation_and_local_storage_lowering|::StorageFootprint],
     place: u64,
     pointer_offsets: @[u32],
     cursor: u64,
-    current_ptr: u32
-) -> |als|::VregEmitResult
+    current_pointer: u32
+) -> |activation_and_local_storage_lowering|::VregEmitResult
     requires cursor <= pointer_offsets.length
     terminates by pointer_offsets.length - cursor
 {
-    let outcome: |als|::VregEmitResult = match cursor < pointer_offsets.length {
-        false -> |als|::VregEmitResult { status: |als|::ST_OK, vreg: current_ptr },
+    let outcome: |activation_and_local_storage_lowering|::VregEmitResult = match cursor < pointer_offsets.length {
+        false -> |activation_and_local_storage_lowering|::VregEmitResult {
+                status: |activation_and_local_storage_lowering|::ST_OK,
+                vreg: current_pointer
+            },
         true -> {
-            let next_ptr: |als|::VregEmitResult = emit_load_u64(state, instructions, footprints, place, current_ptr, pointer_offsets[cursor]);
-            match next_ptr.status != |als|::ST_OK {
-                true -> next_ptr,
-                false -> follow_pointer_offsets_loop(state, instructions, footprints, place, pointer_offsets, cursor + 1u64, next_ptr.vreg)
+            let next_pointer: |activation_and_local_storage_lowering|::VregEmitResult = emit_load_u64(
+                state,
+                instructions,
+                footprints,
+                place,
+                current_pointer,
+                pointer_offsets[cursor]
+            );
+            match next_pointer.status != |activation_and_local_storage_lowering|::ST_OK {
+                true -> next_pointer,
+                false -> follow_pointer_offsets_loop(state, instructions, footprints, place, pointer_offsets, cursor + 1u64, next_pointer.vreg)
             }
         }
     };
@@ -315,34 +337,41 @@ machine follow_pointer_offsets_loop(
 machine resolve_and_follow_pointer_offsets(
     state: @mutable CoreResidentLoweringState,
     instructions: @mutable [CoreResidentInst],
-    footprints: @mutable [|als|::StorageFootprint],
-    pointers: @[|als|::StoragePointerEntry],
+    footprints: @mutable [|activation_and_local_storage_lowering|::StorageFootprint],
+    pointers: @[|activation_and_local_storage_lowering|::StoragePointerEntry],
     place: u64,
     pointer_offsets: @[u32]
-) -> |als|::VregEmitResult {
-    let outcome: |als|::VregEmitResult = match state.pointer_len <= pointers.length {
-        false -> |als|::VregEmitResult { status: |als|::ST_ERR_INVALID, vreg: 0u32 },
-        true -> {
+) -> |activation_and_local_storage_lowering|::VregEmitResult {
+    let outcome: |activation_and_local_storage_lowering|::VregEmitResult = match
+    state.pointer_len <= pointers.length {
+        false -> |activation_and_local_storage_lowering|::VregEmitResult {
+            status: |activation_and_local_storage_lowering|::ST_ERR_INVALID,
+            vreg: 0u32
+        }, true -> {
             let found_base: CorePtrLookup = find_pointer_loop(pointers, state.pointer_len, place, 0u64);
             match found_base.found {
-                false -> |als|::VregEmitResult { status: |als|::ST_ERR_INVALID, vreg: 0u32 },
+                false -> |activation_and_local_storage_lowering|::VregEmitResult {
+                        status: |activation_and_local_storage_lowering|::ST_ERR_INVALID,
+                        vreg: 0u32
+                    },
                 true -> follow_pointer_offsets_loop(state, instructions, footprints, place, pointer_offsets, 0u64, found_base.vreg)
             }
         }
-    };
+    }
+    ;
     outcome
 }
 
 machine allocate_local_result_home(
     state: @mutable CoreResidentLoweringState,
-    slots: @mutable [|als|::SelectedLocalSlot],
+    slots: @mutable [|activation_and_local_storage_lowering|::SelectedLocalSlot],
     instructions: @mutable [CoreResidentInst],
-    footprints: @mutable [|als|::StorageFootprint],
+    footprints: @mutable [|activation_and_local_storage_lowering|::StorageFootprint],
     operation: u64,
     result_place: u64,
     result_byte_size: u32,
     result_alignment: u32
-) -> |als|::VregEmitResult {
+) -> |activation_and_local_storage_lowering|::VregEmitResult {
     let slot_size: u32 = match result_byte_size >= 1u32 {
         true -> result_byte_size,
         false -> 1u32
@@ -351,24 +380,35 @@ machine allocate_local_result_home(
         true -> result_alignment,
         false -> 1u32
     };
-    let outcome: |als|::VregEmitResult = match clamped_alignment > 65535u32 || state.keys.frame_address == 0u32 {
-        true -> |als|::VregEmitResult { status: |als|::ST_ERR_INVALID, vreg: 0u32 },
-        false -> {
-            let slot_id: |als|::SelectedLocalSlotId = |als|::SelectedLocalSlotId {
-                kind: |als|::LocalSlotKind::StructuralLocal,
+    let outcome: |activation_and_local_storage_lowering|::VregEmitResult = match clamped_alignment > 65535u32 ||
+    state.keys.frame_address == 0u32 {
+        true -> |activation_and_local_storage_lowering|::VregEmitResult {
+            status: |activation_and_local_storage_lowering|::ST_ERR_INVALID,
+            vreg: 0u32
+        }, false -> {
+            let slot_id: |activation_and_local_storage_lowering|::SelectedLocalSlotId = |activation_and_local_storage_lowering|::SelectedLocalSlotId {
+                kind: |activation_and_local_storage_lowering|::LocalSlotKind::StructuralLocal,
                 site_id: operation,
                 place_or_arg: result_place
             };
             let slot_status: u8 = push_slot(state, slots, slot_id, slot_size, clamped_alignment as u16);
-            match slot_status != |als|::ST_OK {
-                true -> |als|::VregEmitResult { status: slot_status, vreg: 0u32 },
+            match slot_status != |activation_and_local_storage_lowering|::ST_OK {
+                true -> |activation_and_local_storage_lowering|::VregEmitResult { status: slot_status, vreg: 0u32 },
                 false -> {
-                    let home_vreg: u32 = alloc_vreg(state);
-                    let fp_status: u8 = push_footprint(state, footprints, |als|::StorageFootprintRole::AddressLocal, result_place, slot_id, 0u32, slot_size);
-                    match fp_status != |als|::ST_OK {
-                        true -> |als|::VregEmitResult { status: fp_status, vreg: 0u32 },
+                    let home_virtual_register: u32 = alloc_vreg(state);
+                    let fp_status: u8 = push_footprint(
+                        state,
+                        footprints,
+                        |activation_and_local_storage_lowering|::StorageFootprintRole::AddressLocal,
+                        result_place,
+                        slot_id,
+                        0u32,
+                        slot_size
+                    );
+                    match fp_status != |activation_and_local_storage_lowering|::ST_OK {
+                        true -> |activation_and_local_storage_lowering|::VregEmitResult { status: fp_status, vreg: 0u32 },
                         false -> {
-                            let inst_status: u8 = push_inst(
+                            let instruction_status: u8 = push_inst(
                                 state,
                                 instructions,
                                 CoreResidentInst {
@@ -378,7 +418,7 @@ machine allocate_local_result_home(
                                     byte_offset: 0u32,
                                     byte_width: slot_size,
                                     imm_u64: operation,
-                                    operand0: home_vreg,
+                                    operand0: home_virtual_register,
                                     operand1: 0u32,
                                     operand2: 0u32,
                                     operand3: 0u32,
@@ -386,29 +426,30 @@ machine allocate_local_result_home(
                                     has_second_word: false
                                 }
                             );
-                            |als|::VregEmitResult { status: inst_status, vreg: home_vreg }
+                            |activation_and_local_storage_lowering|::VregEmitResult { status: instruction_status, vreg: home_virtual_register }
                         }
                     }
                 }
             }
         }
-    };
+    }
+    ;
     outcome
 }
 
 machine emit_store_scalar_payload(
     state: @mutable CoreResidentLoweringState,
     instructions: @mutable [CoreResidentInst],
-    footprints: @mutable [|als|::StorageFootprint],
+    footprints: @mutable [|activation_and_local_storage_lowering|::StorageFootprint],
     spec: @CoreResidentEmitSpec
 ) -> u8 {
     let outcome: u8 = match !spec.scalar_resolved || !spec.scalar_type_matches {
-        true -> |als|::ST_ERR_INVALID,
+        true -> |activation_and_local_storage_lowering|::ST_ERR_INVALID,
         false ->
             match spec.scalar_is_wide {
                 true ->
                     match state.keys.store_wide == 0u32 {
-                        true -> |als|::ST_ERR_INVALID,
+                        true -> |activation_and_local_storage_lowering|::ST_ERR_INVALID,
                         false ->
                             push_inst(
                                 state,
@@ -431,18 +472,18 @@ machine emit_store_scalar_payload(
                     },
                 false ->
                     match spec.value_byte_size > 255u32 || state.keys.store_scalar == 0u32 {
-                        true -> |als|::ST_ERR_INVALID,
+                        true -> |activation_and_local_storage_lowering|::ST_ERR_INVALID,
                         false -> {
                             let fp_status: u8 = push_footprint(
                                 state,
                                 footprints,
-                                |als|::StorageFootprintRole::WriteLocal,
+                                |activation_and_local_storage_lowering|::StorageFootprintRole::WriteLocal,
                                 spec.result_place,
                                 zero_slot_id(),
                                 0u32,
                                 spec.value_byte_size
                             );
-                            match fp_status != |als|::ST_OK {
+                            match fp_status != |activation_and_local_storage_lowering|::ST_OK {
                                 true -> fp_status,
                                 false ->
                                     push_inst(
@@ -474,18 +515,18 @@ machine emit_store_scalar_payload(
 machine emit_store_structural_payload(
     state: @mutable CoreResidentLoweringState,
     instructions: @mutable [CoreResidentInst],
-    footprints: @mutable [|als|::StorageFootprint],
-    pointers: @[|als|::StoragePointerEntry],
+    footprints: @mutable [|activation_and_local_storage_lowering|::StorageFootprint],
+    pointers: @[|activation_and_local_storage_lowering|::StoragePointerEntry],
     pointer_offsets: @[u32],
     spec: @CoreResidentEmitSpec
 ) -> u8 {
     let outcome: u8 = match spec.value_byte_size == 0u32 {
-        true -> |als|::ST_OK,
+        true -> |activation_and_local_storage_lowering|::ST_OK,
         false ->
             match state.keys.byte_copy == 0u32 {
-                true -> |als|::ST_ERR_INVALID,
+                true -> |activation_and_local_storage_lowering|::ST_ERR_INVALID,
                 false -> {
-                    let src_ptr: |als|::VregEmitResult = resolve_and_follow_pointer_offsets(
+                    let source_pointer: |activation_and_local_storage_lowering|::VregEmitResult = resolve_and_follow_pointer_offsets(
                         state,
                         instructions,
                         footprints,
@@ -493,8 +534,8 @@ machine emit_store_structural_payload(
                         spec.source_place,
                         pointer_offsets
                     );
-                    match src_ptr.status != |als|::ST_OK {
-                        true -> src_ptr.status,
+                    match source_pointer.status != |activation_and_local_storage_lowering|::ST_OK {
+                        true -> source_pointer.status,
                         false ->
                             push_inst(
                                 state,
@@ -506,7 +547,7 @@ machine emit_store_structural_payload(
                                     byte_offset: spec.value_byte_offset,
                                     byte_width: spec.value_byte_size,
                                     imm_u64: spec.source_place,
-                                    operand0: src_ptr.vreg,
+                                    operand0: source_pointer.vreg,
                                     operand1: spec.address_vreg,
                                     operand2: 0u32,
                                     operand3: 0u32,
@@ -524,8 +565,8 @@ machine emit_store_structural_payload(
 machine emit_store_payload(
     state: @mutable CoreResidentLoweringState,
     instructions: @mutable [CoreResidentInst],
-    footprints: @mutable [|als|::StorageFootprint],
-    pointers: @[|als|::StoragePointerEntry],
+    footprints: @mutable [|activation_and_local_storage_lowering|::StorageFootprint],
+    pointers: @[|activation_and_local_storage_lowering|::StoragePointerEntry],
     pointer_offsets: @[u32],
     spec: @CoreResidentEmitSpec
 ) -> u8 {
@@ -534,9 +575,9 @@ machine emit_store_payload(
         CoreResidentValueSourceKind::Structural -> emit_store_structural_payload(state, instructions, footprints, pointers, pointer_offsets, spec),
         CoreResidentValueSourceKind::ZeroBytes ->
             match !spec.byte_length_resolved || state.keys.zero_bytes == 0u32 {
-                true -> |als|::ST_ERR_INVALID,
+                true -> |activation_and_local_storage_lowering|::ST_ERR_INVALID,
                 false -> {
-                    let cursor_vreg: u32 = alloc_vreg(state);
+                    let cursor_virtual_register: u32 = alloc_vreg(state);
                     push_inst(
                         state,
                         instructions,
@@ -549,7 +590,7 @@ machine emit_store_payload(
                             imm_u64: 0u64,
                             operand0: spec.address_vreg,
                             operand1: spec.byte_length_vreg,
-                            operand2: cursor_vreg,
+                            operand2: cursor_virtual_register,
                             operand3: 0u32,
                             operand4: 0u32,
                             has_second_word: false
@@ -559,10 +600,10 @@ machine emit_store_payload(
             },
         CoreResidentValueSourceKind::CopyBytes ->
             match !spec.source_address_resolved || !spec.byte_length_resolved || state.keys.copy_bytes == 0u32 {
-                true -> |als|::ST_ERR_INVALID,
+                true -> |activation_and_local_storage_lowering|::ST_ERR_INVALID,
                 false -> {
-                    let cursor_vreg: u32 = alloc_vreg(state);
-                    let byte_vreg: u32 = alloc_vreg(state);
+                    let cursor_virtual_register: u32 = alloc_vreg(state);
+                    let byte_virtual_register: u32 = alloc_vreg(state);
                     push_inst(
                         state,
                         instructions,
@@ -576,8 +617,8 @@ machine emit_store_payload(
                             operand0: spec.source_address_vreg,
                             operand1: spec.address_vreg,
                             operand2: spec.byte_length_vreg,
-                            operand3: cursor_vreg,
-                            operand4: byte_vreg,
+                            operand3: cursor_virtual_register,
+                            operand4: byte_virtual_register,
                             has_second_word: false
                         }
                     )
@@ -591,17 +632,23 @@ machine emit_optional_address_offset(
     state: @mutable CoreResidentLoweringState,
     instructions: @mutable [CoreResidentInst],
     result_place: u64,
-    base_vreg: u32,
+    base_virtual_register: u32,
     byte_offset: u32
-) -> |als|::VregEmitResult {
-    let outcome: |als|::VregEmitResult = match byte_offset == 0u32 {
-        true -> |als|::VregEmitResult { status: |als|::ST_OK, vreg: base_vreg },
+) -> |activation_and_local_storage_lowering|::VregEmitResult {
+    let outcome: |activation_and_local_storage_lowering|::VregEmitResult = match byte_offset == 0u32 {
+        true -> |activation_and_local_storage_lowering|::VregEmitResult {
+                status: |activation_and_local_storage_lowering|::ST_OK,
+                vreg: base_virtual_register
+            },
         false ->
             match state.keys.address_offset == 0u32 {
-                true -> |als|::VregEmitResult { status: |als|::ST_ERR_INVALID, vreg: 0u32 },
+                true -> |activation_and_local_storage_lowering|::VregEmitResult {
+                        status: |activation_and_local_storage_lowering|::ST_ERR_INVALID,
+                        vreg: 0u32
+                    },
                 false -> {
-                    let out_vreg: u32 = alloc_vreg(state);
-                    let inst_status: u8 = push_inst(
+                    let output_virtual_register: u32 = alloc_vreg(state);
+                    let instruction_status: u8 = push_inst(
                         state,
                         instructions,
                         CoreResidentInst {
@@ -611,15 +658,15 @@ machine emit_optional_address_offset(
                             byte_offset: byte_offset,
                             byte_width: 8u32,
                             imm_u64: 0u64,
-                            operand0: base_vreg,
-                            operand1: out_vreg,
+                            operand0: base_virtual_register,
+                            operand1: output_virtual_register,
                             operand2: 0u32,
                             operand3: 0u32,
                             operand4: 0u32,
                             has_second_word: false
                         }
                     );
-                    |als|::VregEmitResult { status: inst_status, vreg: out_vreg }
+                    |activation_and_local_storage_lowering|::VregEmitResult { status: instruction_status, vreg: output_virtual_register }
                 }
             }
     };
@@ -629,22 +676,24 @@ machine emit_optional_address_offset(
 machine compute_project_address(
     state: @mutable CoreResidentLoweringState,
     instructions: @mutable [CoreResidentInst],
-    footprints: @mutable [|als|::StorageFootprint],
-    pointers: @[|als|::StoragePointerEntry],
+    footprints: @mutable [|activation_and_local_storage_lowering|::StorageFootprint],
+    pointers: @[|activation_and_local_storage_lowering|::StoragePointerEntry],
     pointer_offsets: @[u32],
     spec: @CoreResidentEmitSpec
 ) -> CoreProjectAddrResult {
     let outcome: CoreProjectAddrResult = match spec.address_source_kind {
         CoreResidentAddressSourceKind::ScalarAddress ->
             match spec.address_resolved {
-                false -> CoreProjectAddrResult {
-                        status: |als|::ST_ERR_INVALID,
+                false ->
+                    CoreProjectAddrResult {
+                        status: |activation_and_local_storage_lowering|::ST_ERR_INVALID,
                         address_vreg: 0u32,
                         has_slice_count: false,
                         slice_count_vreg: 0u32
                     },
-                true -> CoreProjectAddrResult {
-                        status: |als|::ST_OK,
+                true ->
+                    CoreProjectAddrResult {
+                        status: |activation_and_local_storage_lowering|::ST_OK,
                         address_vreg: spec.address_vreg,
                         has_slice_count: false,
                         slice_count_vreg: 0u32
@@ -652,22 +701,23 @@ machine compute_project_address(
             },
         CoreResidentAddressSourceKind::Slice ->
             match spec.address_resolved && spec.slice_count_resolved {
-                false -> CoreProjectAddrResult {
-                        status: |als|::ST_ERR_INVALID,
+                false ->
+                    CoreProjectAddrResult {
+                        status: |activation_and_local_storage_lowering|::ST_ERR_INVALID,
                         address_vreg: 0u32,
                         has_slice_count: false,
                         slice_count_vreg: 0u32
                     },
                 true ->
                     CoreProjectAddrResult {
-                        status: |als|::ST_OK,
+                        status: |activation_and_local_storage_lowering|::ST_OK,
                         address_vreg: spec.address_vreg,
                         has_slice_count: true,
                         slice_count_vreg: spec.slice_count_vreg
                     }
             },
         CoreResidentAddressSourceKind::PinnedField -> {
-            let pinned_ptr: |als|::VregEmitResult = resolve_and_follow_pointer_offsets(
+            let pinned_pointer: |activation_and_local_storage_lowering|::VregEmitResult = resolve_and_follow_pointer_offsets(
                 state,
                 instructions,
                 footprints,
@@ -675,35 +725,35 @@ machine compute_project_address(
                 spec.source_place,
                 pointer_offsets
             );
-            match pinned_ptr.status != |als|::ST_OK {
+            match pinned_pointer.status != |activation_and_local_storage_lowering|::ST_OK {
                 true -> CoreProjectAddrResult {
-                        status: pinned_ptr.status,
+                        status: pinned_pointer.status,
                         address_vreg: 0u32,
                         has_slice_count: false,
                         slice_count_vreg: 0u32
                     },
                 false -> {
-                    let base_addr: |als|::VregEmitResult = emit_load_u64(
+                    let base_address: |activation_and_local_storage_lowering|::VregEmitResult = emit_load_u64(
                         state,
                         instructions,
                         footprints,
                         spec.source_place,
-                        pinned_ptr.vreg,
+                        pinned_pointer.vreg,
                         spec.pinned_addr_offset
                     );
-                    match base_addr.status != |als|::ST_OK {
+                    match base_address.status != |activation_and_local_storage_lowering|::ST_OK {
                         true -> CoreProjectAddrResult {
-                                status: base_addr.status,
+                                status: base_address.status,
                                 address_vreg: 0u32,
                                 has_slice_count: false,
                                 slice_count_vreg: 0u32
                             },
                         false -> {
-                            let projected: |als|::VregEmitResult = emit_optional_address_offset(
+                            let projected: |activation_and_local_storage_lowering|::VregEmitResult = emit_optional_address_offset(
                                 state,
                                 instructions,
                                 spec.result_place,
-                                base_addr.vreg,
+                                base_address.vreg,
                                 spec.field_byte_offset
                             );
                             CoreProjectAddrResult {
@@ -718,7 +768,7 @@ machine compute_project_address(
             }
         },
         CoreResidentAddressSourceKind::PlaceAddress -> {
-            let base_ptr: |als|::VregEmitResult = resolve_and_follow_pointer_offsets(
+            let base_pointer: |activation_and_local_storage_lowering|::VregEmitResult = resolve_and_follow_pointer_offsets(
                 state,
                 instructions,
                 footprints,
@@ -726,19 +776,19 @@ machine compute_project_address(
                 spec.source_place,
                 pointer_offsets
             );
-            match base_ptr.status != |als|::ST_OK {
+            match base_pointer.status != |activation_and_local_storage_lowering|::ST_OK {
                 true -> CoreProjectAddrResult {
-                        status: base_ptr.status,
+                        status: base_pointer.status,
                         address_vreg: 0u32,
                         has_slice_count: false,
                         slice_count_vreg: 0u32
                     },
                 false -> {
-                    let projected: |als|::VregEmitResult = emit_optional_address_offset(
+                    let projected: |activation_and_local_storage_lowering|::VregEmitResult = emit_optional_address_offset(
                         state,
                         instructions,
                         spec.result_place,
-                        base_ptr.vreg,
+                        base_pointer.vreg,
                         spec.value_byte_offset
                     );
                     CoreProjectAddrResult {
@@ -756,21 +806,21 @@ machine compute_project_address(
 
 machine emit_core_resident_store(
     state: @mutable CoreResidentLoweringState,
-    slots: @mutable [|als|::SelectedLocalSlot],
+    slots: @mutable [|activation_and_local_storage_lowering|::SelectedLocalSlot],
     instructions: @mutable [CoreResidentInst],
-    footprints: @mutable [|als|::StorageFootprint],
-    pointers: @mutable [|als|::StoragePointerEntry],
+    footprints: @mutable [|activation_and_local_storage_lowering|::StorageFootprint],
+    pointers: @mutable [|activation_and_local_storage_lowering|::StoragePointerEntry],
     pointer_offsets: @[u32],
     spec: @CoreResidentEmitSpec
 ) -> u8 {
     let outcome: u8 = match !spec.address_resolved {
-        true -> |als|::ST_ERR_INVALID,
+        true -> |activation_and_local_storage_lowering|::ST_ERR_INVALID,
         false -> {
             let payload_status: u8 = emit_store_payload(state, instructions, footprints, @pointers[..], pointer_offsets, spec);
-            match payload_status != |als|::ST_OK {
+            match payload_status != |activation_and_local_storage_lowering|::ST_OK {
                 true -> payload_status,
                 false -> {
-                    let home: |als|::VregEmitResult = allocate_local_result_home(
+                    let home: |activation_and_local_storage_lowering|::VregEmitResult = allocate_local_result_home(
                         state,
                         slots,
                         instructions,
@@ -780,7 +830,7 @@ machine emit_core_resident_store(
                         spec.result_byte_size,
                         spec.result_alignment
                     );
-                    match home.status != |als|::ST_OK {
+                    match home.status != |activation_and_local_storage_lowering|::ST_OK {
                         true -> home.status,
                         false -> push_pointer(state, pointers, spec.result_place, home.vreg)
                     }
@@ -793,16 +843,16 @@ machine emit_core_resident_store(
 
 machine emit_core_resident_load(
     state: @mutable CoreResidentLoweringState,
-    slots: @mutable [|als|::SelectedLocalSlot],
+    slots: @mutable [|activation_and_local_storage_lowering|::SelectedLocalSlot],
     instructions: @mutable [CoreResidentInst],
-    footprints: @mutable [|als|::StorageFootprint],
-    pointers: @mutable [|als|::StoragePointerEntry],
+    footprints: @mutable [|activation_and_local_storage_lowering|::StorageFootprint],
+    pointers: @mutable [|activation_and_local_storage_lowering|::StoragePointerEntry],
     spec: @CoreResidentEmitSpec
 ) -> u8 {
     let outcome: u8 = match !spec.address_resolved {
-        true -> |als|::ST_ERR_INVALID,
+        true -> |activation_and_local_storage_lowering|::ST_ERR_INVALID,
         false -> {
-            let home: |als|::VregEmitResult = allocate_local_result_home(
+            let home: |activation_and_local_storage_lowering|::VregEmitResult = allocate_local_result_home(
                 state,
                 slots,
                 instructions,
@@ -812,14 +862,14 @@ machine emit_core_resident_load(
                 spec.result_byte_size,
                 spec.result_alignment
             );
-            match home.status != |als|::ST_OK {
+            match home.status != |activation_and_local_storage_lowering|::ST_OK {
                 true -> home.status,
                 false -> {
                     let copy_status: u8 = match spec.value_byte_size == 0u32 {
-                        true -> |als|::ST_OK,
+                        true -> |activation_and_local_storage_lowering|::ST_OK,
                         false ->
                             match state.keys.byte_copy == 0u32 {
-                                true -> |als|::ST_ERR_INVALID,
+                                true -> |activation_and_local_storage_lowering|::ST_ERR_INVALID,
                                 false ->
                                     push_inst(
                                         state,
@@ -841,7 +891,7 @@ machine emit_core_resident_load(
                                     )
                             }
                     };
-                    match copy_status != |als|::ST_OK {
+                    match copy_status != |activation_and_local_storage_lowering|::ST_OK {
                         true -> copy_status,
                         false -> push_pointer(state, pointers, spec.result_place, home.vreg)
                     }
@@ -855,17 +905,28 @@ machine emit_core_resident_load(
 machine emit_project_second_word(
     state: @mutable CoreResidentLoweringState,
     instructions: @mutable [CoreResidentInst],
-    proj_addr: CoreProjectAddrResult,
+    proj_address: CoreProjectAddrResult,
     spec: @CoreResidentEmitSpec
-) -> |als|::VregEmitResult {
-    let outcome: |als|::VregEmitResult = match {
-        proj_addr.has_slice_count && spec.has_scalar_codec -> |als|::VregEmitResult { status: |als|::ST_ERR_INVALID, vreg: 0u32 },
-        proj_addr.has_slice_count -> |als|::VregEmitResult { status: |als|::ST_OK, vreg: proj_addr.slice_count_vreg },
+) -> |activation_and_local_storage_lowering|::VregEmitResult {
+    let outcome: |activation_and_local_storage_lowering|::VregEmitResult = match {
+        proj_address.has_slice_count && spec.has_scalar_codec ->
+            |activation_and_local_storage_lowering|::VregEmitResult {
+                status: |activation_and_local_storage_lowering|::ST_ERR_INVALID,
+                vreg: 0u32
+            },
+        proj_address.has_slice_count ->
+            |activation_and_local_storage_lowering|::VregEmitResult {
+                status: |activation_and_local_storage_lowering|::ST_OK,
+                vreg: proj_address.slice_count_vreg
+            },
         spec.has_scalar_codec ->
             match state.keys.materialize_i64 == 0u32 {
-                true -> |als|::VregEmitResult { status: |als|::ST_ERR_INVALID, vreg: 0u32 },
+                true -> |activation_and_local_storage_lowering|::VregEmitResult {
+                        status: |activation_and_local_storage_lowering|::ST_ERR_INVALID,
+                        vreg: 0u32
+                    },
                 false -> {
-                    let codec_vreg: u32 = alloc_vreg(state);
+                    let codec_virtual_register: u32 = alloc_vreg(state);
                     let mat_status: u8 = push_inst(
                         state,
                         instructions,
@@ -876,7 +937,7 @@ machine emit_project_second_word(
                             byte_offset: 8u32,
                             byte_width: 8u32,
                             imm_u64: spec.scalar_codec_bits,
-                            operand0: codec_vreg,
+                            operand0: codec_virtual_register,
                             operand1: 0u32,
                             operand2: 0u32,
                             operand3: 0u32,
@@ -884,33 +945,36 @@ machine emit_project_second_word(
                             has_second_word: false
                         }
                     );
-                    |als|::VregEmitResult { status: mat_status, vreg: codec_vreg }
+                    |activation_and_local_storage_lowering|::VregEmitResult { status: mat_status, vreg: codec_virtual_register }
                 }
             },
-        _ -> |als|::VregEmitResult { status: |als|::ST_OK, vreg: 0u32 }
+        _ -> |activation_and_local_storage_lowering|::VregEmitResult {
+                status: |activation_and_local_storage_lowering|::ST_OK,
+                vreg: 0u32
+            }
     };
     outcome
 }
 
 machine emit_project_descriptor_home(
     state: @mutable CoreResidentLoweringState,
-    slots: @mutable [|als|::SelectedLocalSlot],
+    slots: @mutable [|activation_and_local_storage_lowering|::SelectedLocalSlot],
     instructions: @mutable [CoreResidentInst],
-    footprints: @mutable [|als|::StorageFootprint],
-    pointers: @mutable [|als|::StoragePointerEntry],
+    footprints: @mutable [|activation_and_local_storage_lowering|::StorageFootprint],
+    pointers: @mutable [|activation_and_local_storage_lowering|::StoragePointerEntry],
     spec: @CoreResidentEmitSpec,
-    address_vreg: u32,
-    second_word_vreg: u32,
+    address_virtual_register: u32,
+    second_word_virtual_register: u32,
     has_second_word: bool8
 ) -> u8 {
-    let outcome: u8 = match state.keys.write_descriptor == 0u32 {
-        true -> |als|::ST_ERR_INVALID,
-        false -> {
+    let outcome: u8 = match
+    state.keys.write_descriptor == 0u32 {
+        true -> |activation_and_local_storage_lowering|::ST_ERR_INVALID, false -> {
             let descriptor_bytes: u32 = match has_second_word {
                 true -> 16u32,
                 false -> 8u32
             };
-            let desc_home: |als|::VregEmitResult = allocate_local_result_home(
+            let descriptor_home: |activation_and_local_storage_lowering|::VregEmitResult = allocate_local_result_home(
                 state,
                 slots,
                 instructions,
@@ -920,8 +984,8 @@ machine emit_project_descriptor_home(
                 descriptor_bytes,
                 8u32
             );
-            match desc_home.status != |als|::ST_OK {
-                true -> desc_home.status,
+            match descriptor_home.status != |activation_and_local_storage_lowering|::ST_OK {
+                true -> descriptor_home.status,
                 false -> {
                     let write_status: u8 = push_inst(
                         state,
@@ -933,41 +997,42 @@ machine emit_project_descriptor_home(
                             byte_offset: 0u32,
                             byte_width: descriptor_bytes,
                             imm_u64: 0u64,
-                            operand0: desc_home.vreg,
-                            operand1: address_vreg,
-                            operand2: second_word_vreg,
+                            operand0: descriptor_home.vreg,
+                            operand1: address_virtual_register,
+                            operand2: second_word_virtual_register,
                             operand3: 0u32,
                             operand4: 0u32,
                             has_second_word: has_second_word
                         }
                     );
-                    match write_status != |als|::ST_OK {
+                    match write_status != |activation_and_local_storage_lowering|::ST_OK {
                         true -> write_status,
-                        false -> push_pointer(state, pointers, spec.result_place, desc_home.vreg)
+                        false -> push_pointer(state, pointers, spec.result_place, descriptor_home.vreg)
                     }
                 }
             }
         }
-    };
+    }
+    ;
     outcome
 }
 
 machine emit_core_resident_project(
     state: @mutable CoreResidentLoweringState,
-    slots: @mutable [|als|::SelectedLocalSlot],
+    slots: @mutable [|activation_and_local_storage_lowering|::SelectedLocalSlot],
     instructions: @mutable [CoreResidentInst],
-    footprints: @mutable [|als|::StorageFootprint],
-    pointers: @mutable [|als|::StoragePointerEntry],
+    footprints: @mutable [|activation_and_local_storage_lowering|::StorageFootprint],
+    pointers: @mutable [|activation_and_local_storage_lowering|::StoragePointerEntry],
     pointer_offsets: @[u32],
     spec: @CoreResidentEmitSpec
 ) -> u8 {
-    let proj_addr: CoreProjectAddrResult = compute_project_address(state, instructions, footprints, @pointers[..], pointer_offsets, spec);
-    let outcome: u8 = match proj_addr.status != |als|::ST_OK {
-        true -> proj_addr.status,
+    let proj_address: CoreProjectAddrResult = compute_project_address(state, instructions, footprints, @pointers[..], pointer_offsets, spec);
+    let outcome: u8 = match proj_address.status != |activation_and_local_storage_lowering|::ST_OK {
+        true -> proj_address.status,
         false -> {
-            let second_word_res: |als|::VregEmitResult = emit_project_second_word(state, instructions, proj_addr, spec);
-            match second_word_res.status != |als|::ST_OK {
-                true -> second_word_res.status,
+            let second_word_result: |activation_and_local_storage_lowering|::VregEmitResult = emit_project_second_word(state, instructions, proj_address, spec);
+            match second_word_result.status != |activation_and_local_storage_lowering|::ST_OK {
+                true -> second_word_result.status,
                 false ->
                     emit_project_descriptor_home(
                         state,
@@ -976,9 +1041,9 @@ machine emit_core_resident_project(
                         footprints,
                         pointers,
                         spec,
-                        proj_addr.address_vreg,
-                        second_word_res.vreg,
-                        proj_addr.has_slice_count || spec.has_scalar_codec
+                        proj_address.address_vreg,
+                        second_word_result.vreg,
+                        proj_address.has_slice_count || spec.has_scalar_codec
                     )
             }
         }
@@ -989,15 +1054,15 @@ machine emit_core_resident_project(
 // 1:1 port of instruction-selection `storage/core_resident.rs::emit`.
 public machine emit_core_resident(
     state: @mutable CoreResidentLoweringState,
-    slots: @mutable [|als|::SelectedLocalSlot],
+    slots: @mutable [|activation_and_local_storage_lowering|::SelectedLocalSlot],
     instructions: @mutable [CoreResidentInst],
-    footprints: @mutable [|als|::StorageFootprint],
-    pointers: @mutable [|als|::StoragePointerEntry],
+    footprints: @mutable [|activation_and_local_storage_lowering|::StorageFootprint],
+    pointers: @mutable [|activation_and_local_storage_lowering|::StoragePointerEntry],
     pointer_offsets: @[u32],
     spec: @CoreResidentEmitSpec
 ) -> u8 {
     let outcome: u8 = match spec.row_has_result {
-        true -> |als|::ST_ERR_INVALID,
+        true -> |activation_and_local_storage_lowering|::ST_ERR_INVALID,
         false ->
             match spec.op_kind {
                 CoreResidentOpKind::Store -> emit_core_resident_store(state, slots, instructions, footprints, pointers, pointer_offsets, spec),

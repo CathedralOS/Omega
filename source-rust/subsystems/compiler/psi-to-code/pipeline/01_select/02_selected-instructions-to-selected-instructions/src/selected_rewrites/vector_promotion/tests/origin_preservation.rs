@@ -12,15 +12,15 @@ fn mk_inst(
     kind: SelectedInstructionKind,
     key: register_model::RegisterConstraintKey,
     row: &RegisterInstructionConstraint,
-    vregs: &[u32],
+    virtual_registers: &[u32],
 ) -> SelectedInstruction {
-    row_inst(
+    instruction_from_constraint_row(
         SelectedInstructionId(id),
         kind,
         key,
         row.operands
             .iter()
-            .zip(vregs)
+            .zip(virtual_registers)
             .map(|(constraint, &vreg)| SelectedOperand {
                 operand: constraint.operand,
                 virtual_register: VirtualRegisterId(vreg),
@@ -40,7 +40,7 @@ fn entry_param_vreg(
     class: register_model::RegisterClassId,
     parameter_index: usize,
 ) -> VirtualRegister {
-    plain_vreg(
+    plain_virtual_register(
         VirtualRegisterId(id),
         class,
         i64_ty(),
@@ -76,7 +76,7 @@ fn result_vreg(
     class: register_model::RegisterClassId,
     instruction: SelectedInstructionId,
 ) -> VirtualRegister {
-    plain_vreg(
+    plain_virtual_register(
         VirtualRegisterId(id),
         class,
         i64_ty(),
@@ -105,7 +105,7 @@ fn pair_aarch64_packed_128_frame_transfers_rebinds_unrelated_entry_abi_transport
         operation: semantic_vocabulary::OperationId::new(1).unwrap(),
         place: PlaceId::new(1).unwrap(),
     };
-    let vec_ty = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 128).unwrap());
+    let vec_type = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 128).unwrap());
 
     let inst0_id = SelectedInstructionId(0);
     let inst1_id = SelectedInstructionId(1);
@@ -120,8 +120,18 @@ fn pair_aarch64_packed_128_frame_transfers_rebinds_unrelated_entry_abi_transport
             reason: selected_instructions::StackSlotReason::for_test_slot(slot),
         }],
         vec![
-            plain_vreg(VirtualRegisterId(0), vec_class, vec_ty, entry_origin(0, 1)),
-            plain_vreg(VirtualRegisterId(1), vec_class, vec_ty, entry_origin(1, 2)),
+            plain_virtual_register(
+                VirtualRegisterId(0),
+                vec_class,
+                vec_type,
+                entry_origin(0, 1),
+            ),
+            plain_virtual_register(
+                VirtualRegisterId(1),
+                vec_class,
+                vec_type,
+                entry_origin(1, 2),
+            ),
             make_vreg(VirtualRegisterId(2), gpr_class, inst0_id, 1),
             make_vreg(VirtualRegisterId(3), gpr_class, inst1_id, 1),
             // Entry indirect-result pointer rebound to entry_block.instructions[0]
@@ -524,7 +534,7 @@ fn x86_scalar_memory_alu_fold_preserves_other_and_structural_observation_origins
         vec![
             entry_param_vreg(0, gpr_class, 0),
             entry_param_vreg(1, gpr_class, 1),
-            plain_vreg(
+            plain_virtual_register(
                 VirtualRegisterId(2),
                 gpr_class,
                 i64_ty(),
@@ -579,7 +589,7 @@ fn fold_boolean_branches_pass2_preserves_entry_abi_transport_origin() {
     let gpr_class = copy_row.operands[0].class;
     let rdi_view = env.physical().model().view_named("rdi").unwrap().id;
 
-    let entry_block = blk(
+    let entry_block = block_from_raw_ids(
         0,
         1,
         vec![
@@ -608,19 +618,19 @@ fn fold_boolean_branches_pass2_preserves_entry_abi_transport_origin() {
             ),
         ],
         SelectedTerminator::ConditionalBranch {
-            instruction: row_inst(
+            instruction: instruction_from_constraint_row(
                 SelectedInstructionId(3),
                 SelectedInstructionKind::ConditionalBranchNonZero,
                 keys.conditional_branch,
                 Default::default(),
                 cond_br_row,
             ),
-            when_nonzero: sem_succ(SelectedBlockId(1), BlockId::new(2).unwrap(), None),
-            when_zero: sem_succ(SelectedBlockId(2), BlockId::new(3).unwrap(), None),
+            when_nonzero: semantic_successor(SelectedBlockId(1), BlockId::new(2).unwrap(), None),
+            when_zero: semantic_successor(SelectedBlockId(2), BlockId::new(3).unwrap(), None),
         },
     );
     let ret_block = |id: u32, src_block: u64, copy_id: Option<u32>, term_id: u32| {
-        blk(
+        block_from_raw_ids(
             id,
             src_block,
             copy_id
@@ -634,7 +644,7 @@ fn fold_boolean_branches_pass2_preserves_entry_abi_transport_origin() {
                     )]
                 })
                 .unwrap_or_default(),
-            ret_unit(term_id, keys.return_unit, 1),
+            return_unit_terminator(term_id, keys.return_unit, 1),
         )
     };
     let mut function = SelectedFunction {
@@ -722,7 +732,7 @@ fn dead_compare_refuses_to_delete_compare_anchored_by_surviving_origin() {
     let budget =
         optimization_core::OptimizationWorkBudget::new(1024, 1024, 1024, 1024, 1024).unwrap();
 
-    let err =
+    let error =
         crate::selected_rewrites::branch_and_compare_rewrites::dead_compare::remove_dead_compare(
             &source,
             0,
@@ -732,7 +742,7 @@ fn dead_compare_refuses_to_delete_compare_anchored_by_surviving_origin() {
         )
         .unwrap_err();
     assert_eq!(
-        err,
+        error,
         crate::selected_rewrites::branch_and_compare_rewrites::dead_compare::DeadCompareError::UnsupportedInstruction
     );
 }

@@ -136,29 +136,29 @@ public machine test_shared_budget_and_worker_batching()
         max_bytes: 500u64
     };
 
-    let u1: |tfcs|::BudgetUpdate = |tfcs|::admit_path_budget(init, true, 12u64);
-    assert_eq_u64(u1.status, |tfcs|::BUDGET_OK);
-    assert_eq_u64(u1.state.rows, 2u64);
-    assert_eq_u64(u1.state.path_bytes, 12u64);
+    let budget_update: |tfcs|::BudgetUpdate = |tfcs|::admit_path_budget(init, true, 12u64);
+    assert_eq_u64(budget_update.status, |tfcs|::BUDGET_OK);
+    assert_eq_u64(budget_update.state.rows, 2u64);
+    assert_eq_u64(budget_update.state.path_bytes, 12u64);
 
     // Path byte limit exceeded
-    let u_path_cap: |tfcs|::BudgetUpdate = |tfcs|::admit_path_budget(u1.state, true, 9u64);
+    let u_path_cap: |tfcs|::BudgetUpdate = |tfcs|::admit_path_budget(budget_update.state, true, 9u64);
     assert_eq_u64(u_path_cap.status, |tfcs|::BUDGET_ERR_PATH_BYTE_LIMIT);
 
     // Admit second path up to row limit, third exceeds row limit
-    let u2: |tfcs|::BudgetUpdate = |tfcs|::admit_path_budget(u1.state, true, 8u64);
-    assert_eq_u64(u2.status, |tfcs|::BUDGET_OK);
-    let u3: |tfcs|::BudgetUpdate = |tfcs|::admit_path_budget(u2.state, true, 1u64);
-    assert_eq_u64(u3.status, |tfcs|::BUDGET_ERR_TOO_MANY_FILES);
+    let budget_update_2: |tfcs|::BudgetUpdate = |tfcs|::admit_path_budget(budget_update.state, true, 8u64);
+    assert_eq_u64(budget_update_2.status, |tfcs|::BUDGET_OK);
+    let budget_update_3: |tfcs|::BudgetUpdate = |tfcs|::admit_path_budget(budget_update_2.state, true, 1u64);
+    assert_eq_u64(budget_update_3.status, |tfcs|::BUDGET_ERR_TOO_MANY_FILES);
 
     // Reserve file bytes returns remaining before addition
-    let second_value: |tfcs|::BudgetUpdate = |tfcs|::reserve_file_bytes_budget(u2.state, 200u64);
-    assert_eq_u64(second_value.status, |tfcs|::BUDGET_OK);
-    assert_eq_u64(second_value.remaining_bytes, 500u64);
-    assert_eq_u64(second_value.state.captured_bytes, 200u64);
+    let reserve_file_bytes_budget_result: |tfcs|::BudgetUpdate = |tfcs|::reserve_file_bytes_budget(budget_update_2.state, 200u64);
+    assert_eq_u64(reserve_file_bytes_budget_result.status, |tfcs|::BUDGET_OK);
+    assert_eq_u64(reserve_file_bytes_budget_result.remaining_bytes, 500u64);
+    assert_eq_u64(reserve_file_bytes_budget_result.state.captured_bytes, 200u64);
 
-    let r2: |tfcs|::BudgetUpdate = |tfcs|::reserve_file_bytes_budget(second_value.state, 301u64);
-    assert_eq_u64(r2.status, |tfcs|::BUDGET_ERR_TOO_MANY_BYTES);
+    let budget_update_4: |tfcs|::BudgetUpdate = |tfcs|::reserve_file_bytes_budget(reserve_file_bytes_budget_result.state, 301u64);
+    assert_eq_u64(budget_update_4.status, |tfcs|::BUDGET_ERR_TOO_MANY_BYTES);
 
     // Worker selection & batch counts
     assert_eq_u64(|tfcs|::choose_capture_worker_count(false, 15u64, 8u64), 1u64);
@@ -207,31 +207,66 @@ public machine test_scoped_path_table_tail_fast_path_and_binary_search()
     mutable count: u64 = 0u64;
 
     // Ascending insertions hit O(1) tail fast path.
-    let first_value: |tfcs|::ScopedInsertResult = |tfcs|::insert_scoped_path_if_absent_slice(@arena[..], @mutable entries[..], count, 0u64, 1u64, true);
-    assert_true(first_value.status == |tfcs|::SCOPED_INSERT_OK);
-    assert_eq_u64(first_value.slot_index, 0u64);
-    count = first_value.new_count;
+    let insert_scoped_path_if_absent_slice_result: |tfcs|::ScopedInsertResult = |tfcs|::insert_scoped_path_if_absent_slice(
+        @arena[..],
+        @mutable entries[..],
+        count,
+        0u64,
+        1u64,
+        true
+    );
+    assert_true(insert_scoped_path_if_absent_slice_result.status == |tfcs|::SCOPED_INSERT_OK);
+    assert_eq_u64(insert_scoped_path_if_absent_slice_result.slot_index, 0u64);
+    count = insert_scoped_path_if_absent_slice_result.new_count;
 
-    let second_value: |tfcs|::ScopedInsertResult = |tfcs|::insert_scoped_path_if_absent_slice(@arena[..], @mutable entries[..], count, 1u64, 3u64, true);
-    assert_true(second_value.status == |tfcs|::SCOPED_INSERT_OK);
-    assert_eq_u64(second_value.slot_index, 1u64);
-    count = second_value.new_count;
+    let insert_scoped_path_if_absent_slice_result_2: |tfcs|::ScopedInsertResult = |tfcs|::insert_scoped_path_if_absent_slice(
+        @arena[..],
+        @mutable entries[..],
+        count,
+        1u64,
+        3u64,
+        true
+    );
+    assert_true(insert_scoped_path_if_absent_slice_result_2.status == |tfcs|::SCOPED_INSERT_OK);
+    assert_eq_u64(insert_scoped_path_if_absent_slice_result_2.slot_index, 1u64);
+    count = insert_scoped_path_if_absent_slice_result_2.new_count;
 
-    let r2: |tfcs|::ScopedInsertResult = |tfcs|::insert_scoped_path_if_absent_slice(@arena[..], @mutable entries[..], count, 4u64, 12u64, false);
-    assert_true(r2.status == |tfcs|::SCOPED_INSERT_OK);
-    assert_eq_u64(r2.slot_index, 2u64);
-    count = r2.new_count;
+    let scoped_insert_result: |tfcs|::ScopedInsertResult = |tfcs|::insert_scoped_path_if_absent_slice(
+        @arena[..],
+        @mutable entries[..],
+        count,
+        4u64,
+        12u64,
+        false
+    );
+    assert_true(scoped_insert_result.status == |tfcs|::SCOPED_INSERT_OK);
+    assert_eq_u64(scoped_insert_result.slot_index, 2u64);
+    count = scoped_insert_result.new_count;
 
-    let r3: |tfcs|::ScopedInsertResult = |tfcs|::insert_scoped_path_if_absent_slice(@arena[..], @mutable entries[..], count, 16u64, 9u64, false);
-    assert_true(r3.status == |tfcs|::SCOPED_INSERT_OK);
-    assert_eq_u64(r3.slot_index, 3u64);
-    count = r3.new_count;
+    let scoped_insert_result_2: |tfcs|::ScopedInsertResult = |tfcs|::insert_scoped_path_if_absent_slice(
+        @arena[..],
+        @mutable entries[..],
+        count,
+        16u64,
+        9u64,
+        false
+    );
+    assert_true(scoped_insert_result_2.status == |tfcs|::SCOPED_INSERT_OK);
+    assert_eq_u64(scoped_insert_result_2.slot_index, 3u64);
+    count = scoped_insert_result_2.new_count;
 
     // Out-of-order insertion "a/a" lands at slot 1 between "a" and "a/b".
-    let r4: |tfcs|::ScopedInsertResult = |tfcs|::insert_scoped_path_if_absent_slice(@arena[..], @mutable entries[..], count, 25u64, 3u64, true);
-    assert_true(r4.status == |tfcs|::SCOPED_INSERT_OK);
-    assert_eq_u64(r4.slot_index, 1u64);
-    count = r4.new_count;
+    let scoped_insert_result_3: |tfcs|::ScopedInsertResult = |tfcs|::insert_scoped_path_if_absent_slice(
+        @arena[..],
+        @mutable entries[..],
+        count,
+        25u64,
+        3u64,
+        true
+    );
+    assert_true(scoped_insert_result_3.status == |tfcs|::SCOPED_INSERT_OK);
+    assert_eq_u64(scoped_insert_result_3.slot_index, 1u64);
+    count = scoped_insert_result_3.new_count;
     assert_eq_u64(count, 5u64);
 
     // Duplicate rejects without mutating existing flag.
@@ -354,21 +389,42 @@ public machine test_unbounded_slice_components_paths_and_scoped_table_32()
     mutable count: u64 = insert_ascending_scoped_loop(@arena[..], @mutable entries[..], 2u64, 32u64, 0u64);
     assert_eq_u64(count, 30u64);
 
-    let ins1: |tfcs|::ScopedInsertResult = |tfcs|::insert_scoped_path_if_absent_slice(@arena[..], @mutable entries[..], count, 4u64, 3u64, false);
-    assert_true(ins1.status == |tfcs|::SCOPED_INSERT_OK);
-    assert_eq_u64(ins1.slot_index, 0u64);
-    count = ins1.new_count;
+    let scoped_insert_result: |tfcs|::ScopedInsertResult = |tfcs|::insert_scoped_path_if_absent_slice(
+        @arena[..],
+        @mutable entries[..],
+        count,
+        4u64,
+        3u64,
+        false
+    );
+    assert_true(scoped_insert_result.status == |tfcs|::SCOPED_INSERT_OK);
+    assert_eq_u64(scoped_insert_result.slot_index, 0u64);
+    count = scoped_insert_result.new_count;
 
-    let ins0: |tfcs|::ScopedInsertResult = |tfcs|::insert_scoped_path_if_absent_slice(@arena[..], @mutable entries[..], count, 0u64, 3u64, true);
-    assert_true(ins0.status == |tfcs|::SCOPED_INSERT_OK);
-    assert_eq_u64(ins0.slot_index, 0u64);
-    count = ins0.new_count;
+    let scoped_insert_result_2: |tfcs|::ScopedInsertResult = |tfcs|::insert_scoped_path_if_absent_slice(
+        @arena[..],
+        @mutable entries[..],
+        count,
+        0u64,
+        3u64,
+        true
+    );
+    assert_true(scoped_insert_result_2.status == |tfcs|::SCOPED_INSERT_OK);
+    assert_eq_u64(scoped_insert_result_2.slot_index, 0u64);
+    count = scoped_insert_result_2.new_count;
     assert_eq_u64(count, 32u64);
 
     // Duplicate check and full-slice refusal
-    let dup: |tfcs|::ScopedInsertResult = |tfcs|::insert_scoped_path_if_absent_slice(@arena[..], @mutable entries[..], count, 20u64 * 4u64, 3u64, false);
-    assert_true(dup.status == |tfcs|::SCOPED_INSERT_DUPLICATE);
-    assert_eq_u64(dup.slot_index, 20u64);
+    let scoped_insert_result_3: |tfcs|::ScopedInsertResult = |tfcs|::insert_scoped_path_if_absent_slice(
+        @arena[..],
+        @mutable entries[..],
+        count,
+        20u64 * 4u64,
+        3u64,
+        false
+    );
+    assert_true(scoped_insert_result_3.status == |tfcs|::SCOPED_INSERT_DUPLICATE);
+    assert_eq_u64(scoped_insert_result_3.slot_index, 20u64);
 
     let full: |tfcs|::ScopedInsertResult = |tfcs|::insert_scoped_path_if_absent_slice(@arena[..], @mutable entries[..], count, 32u64 * 4u64, 3u64, false);
     assert_true(full.status == |tfcs|::SCOPED_INSERT_FULL);

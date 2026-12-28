@@ -5,8 +5,8 @@
 // - Single-pass catalog finalization & encoding (`assemble_resolved_subject`)
 // - Recovery limit recheck (`validate_recovery_limits`)
 
-use {omega_arena}/direct_probe.omg as dp;
-use root_and_dependency_requests.omg as req;
+use {omega_arena}/direct_probe.omg;
+use root_and_dependency_requests.omg;
 
 public const ABSOLUTE_RECORD_BYTE_LIMIT: u64 = 67108864u64;
 public const ABSOLUTE_PACKAGE_LIMIT: u64 = 16384u64;
@@ -104,11 +104,11 @@ machine sift_down_pkgs_slice(
     let tail_count: u64 = end - root;
     match tail_count > root + 1u64 {
         true -> {
-            let rem_after_left: u64 = tail_count - (root + 1u64);
-            let left: u64 = end - rem_after_left;
-            let best: u64 = match rem_after_left > 1u64 {
+            let remaining_after_left: u64 = tail_count - (root + 1u64);
+            let left: u64 = end - remaining_after_left;
+            let best: u64 = match remaining_after_left > 1u64 {
                 true -> {
-                    let right: u64 = end - (rem_after_left - 1u64);
+                    let right: u64 = end - (remaining_after_left - 1u64);
                     match pkgs[left].package_key_id < pkgs[right].package_key_id {
                         true -> right,
                         false -> left
@@ -178,11 +178,11 @@ machine sift_down_deps_slice(
     let tail_count: u64 = end - root;
     match tail_count > root + 1u64 {
         true -> {
-            let rem_after_left: u64 = tail_count - (root + 1u64);
-            let left: u64 = end - rem_after_left;
-            let best: u64 = match rem_after_left > 1u64 {
+            let remaining_after_left: u64 = tail_count - (root + 1u64);
+            let left: u64 = end - remaining_after_left;
+            let best: u64 = match remaining_after_left > 1u64 {
                 true -> {
-                    let right: u64 = end - (rem_after_left - 1u64);
+                    let right: u64 = end - (remaining_after_left - 1u64);
                     match dep_key_lt(deps[left], deps[right]) {
                         true -> right,
                         false -> left
@@ -247,7 +247,7 @@ machine project_custody_slice_loop(
     projs_out: @mutable [u64],
     index: u64,
     count: u64,
-    hash_acc: u64
+    hash_accumulator: u64
 ) -> u64
     requires count <= pkgs.length && count <= navs_out.length && count <= projs_out.length && index <= count
     terminates by count - index
@@ -256,12 +256,12 @@ machine project_custody_slice_loop(
         true -> {
             let current: ResolvedPackageEntry = pkgs[index];
             let tag_mix: u64 = (current.custody_tag & 0xFFFFu64) * 31u64;
-            let next_h: u64 = ((hash_acc ^ current.package_key_id) ^ tag_mix) | 1u64;
+            let next_h: u64 = ((hash_accumulator ^ current.package_key_id) ^ tag_mix) | 1u64;
             match index > 0u64 {
                 true -> {
-                    let prev_idx: u64 = index - 1u64;
-                    let prev: ResolvedPackageEntry = pkgs[prev_idx];
-                    match prev.package_key_id == current.package_key_id {
+                    let previous_index: u64 = index - 1u64;
+                    let previous_resolved_package_entry: ResolvedPackageEntry = pkgs[previous_index];
+                    match previous_resolved_package_entry.package_key_id == current.package_key_id {
                         true -> 0u64,
                         false -> {
                             navs_out[index] = current.nav_kind;
@@ -277,7 +277,7 @@ machine project_custody_slice_loop(
                 }
             }
         },
-        false -> hash_acc
+        false -> hash_accumulator
     };
     outcome
 }
@@ -286,7 +286,7 @@ machine check_deps_slice_loop(
     deps: @[ResolvedDepRequestEntry],
     index: u64,
     count: u64,
-    hash_acc: u64
+    hash_accumulator: u64
 ) -> u64
     requires count <= deps.length && index <= count
     terminates by count - index
@@ -296,12 +296,12 @@ machine check_deps_slice_loop(
             let current: ResolvedDepRequestEntry = deps[index];
             let r_mix: u64 = (current.requester_key_id & 0xFFFFu64) * 17u64;
             let s_mix: u64 = (current.selected_key_id & 0xFFFFu64) * 13u64;
-            let next_h: u64 = ((hash_acc ^ r_mix) ^ s_mix) | 1u64;
+            let next_h: u64 = ((hash_accumulator ^ r_mix) ^ s_mix) | 1u64;
             match index > 0u64 {
                 true -> {
-                    let prev_idx: u64 = index - 1u64;
-                    let prev: ResolvedDepRequestEntry = deps[prev_idx];
-                    match dep_key_eq(prev, current) {
+                    let previous_index: u64 = index - 1u64;
+                    let previous_resolved_dependency_request_entry: ResolvedDepRequestEntry = deps[previous_index];
+                    match dep_key_eq(previous_resolved_dependency_request_entry, current) {
                         true -> 0u64,
                         false -> check_deps_slice_loop(deps, index + 1u64, count, next_h)
                     }
@@ -309,13 +309,13 @@ machine check_deps_slice_loop(
                 false -> check_deps_slice_loop(deps, index + 1u64, count, next_h)
             }
         },
-        false -> hash_acc
+        false -> hash_accumulator
     };
     outcome
 }
 
 public machine validate_recovery_limits(
-    canonical_bytes_len: u64,
+    canonical_bytes_length: u64,
     package_count: u64,
     dep_request_count: u64,
     catalog_count: u64,
@@ -323,21 +323,21 @@ public machine validate_recovery_limits(
 ) -> u64 {
     let bounded: SubjectLimits = compiler_bounded_limits(limits);
     let max_rec: u64 = bounded.maximum_record_bytes;
-    let max_pkg: u64 = bounded.maximum_packages;
+    let maximum_package: u64 = bounded.maximum_packages;
     let max_dep: u64 = bounded.maximum_dependency_requests;
-    let outcome: u64 = match canonical_bytes_len > max_rec {
+    let outcome: u64 = match canonical_bytes_length > max_rec {
         true -> ERR_RECORD_BYTES_LIMIT,
         false -> {
-            match package_count == 0u64 || package_count > max_pkg {
+            match package_count == 0u64 || package_count > maximum_package {
                 true -> ERR_PACKAGE_LIMIT,
                 false -> {
                     match dep_request_count > max_dep || catalog_count > max_dep {
                         true -> ERR_DEP_LIMIT,
                         false -> {
-                            let rem_dep: u64 = max_dep - dep_request_count;
-                            match catalog_count > rem_dep {
+                            let remaining_dependency_capacity: u64 = max_dep - dep_request_count;
+                            match catalog_count > remaining_dependency_capacity {
                                 true -> ERR_DEP_LIMIT,
-                                false -> |req|::VALID_OK
+                                false -> |root_and_dependency_requests|::VALID_OK
                             }
                         }
                     }
@@ -350,14 +350,14 @@ public machine validate_recovery_limits(
 
 machine maybe_sort_packages_slice(
     pkgs: @mutable [ResolvedPackageEntry],
-    pkg_count: u64
+    package_count: u64
 ) -> u64
-    requires pkg_count <= ABSOLUTE_PACKAGE_LIMIT && pkg_count <= pkgs.length
+    requires package_count <= ABSOLUTE_PACKAGE_LIMIT && package_count <= pkgs.length
 {
-    let outcome: u64 = match pkg_count > 1u64 {
+    let outcome: u64 = match package_count > 1u64 {
         true -> {
-            build_pkgs_heap_slice(pkgs, pkg_count, pkg_count / 2u64);
-            drain_pkgs_heap_slice(pkgs, pkg_count);
+            build_pkgs_heap_slice(pkgs, package_count, package_count / 2u64);
+            drain_pkgs_heap_slice(pkgs, package_count);
             1u64
         },
         false -> 0u64
@@ -420,7 +420,7 @@ machine all_pkg_navs_valid_slice(
         false -> true,
         true -> {
             let nav: u64 = pkgs[index].nav_kind;
-            match nav == |req|::NAV_ROOT || nav == |req|::NAV_MEMBER {
+            match nav == |root_and_dependency_requests|::NAV_ROOT || nav == |root_and_dependency_requests|::NAV_MEMBER {
                 true -> all_pkg_navs_valid_slice(pkgs, count, index + 1u64),
                 false -> false
             }
@@ -499,11 +499,11 @@ machine subj_u64_slot_hash(
 ) -> u64
     ensures result < SUBJ_DUP_SLOTS
 {
-    let first_param: u64 = value & 65535u64;
-    let second_param: u64 = (value >> 16u64) & 65535u64;
+    let first_parameter: u64 = value & 65535u64;
+    let second_parameter: u64 = (value >> 16u64) & 65535u64;
     let p2: u64 = (value >> 32u64) & 65535u64;
     let p3: u64 = (value >> 48u64) & 65535u64;
-    let mixed: u64 = first_param + second_param * 37u64 + p2 * 193u64 + p3 * 521u64;
+    let mixed: u64 = first_parameter + second_parameter * 37u64 + p2 * 193u64 + p3 * 521u64;
     let product: u64 = mixed * 40503u64;
     (product >> 4u64) & SUBJ_DUP_MASK
 }
@@ -513,9 +513,9 @@ machine subj_dep_slot_hash(
 ) -> u64
     ensures result < SUBJ_DUP_SLOTS
 {
-    let h0: u64 = subj_u64_slot_hash(dep.requester_key_id);
-    let h1: u64 = subj_u64_slot_hash(dep.dependency_index);
-    (h0 + h1 * 37u64 + (dep.purpose & 255u64) * 193u64) & SUBJ_DUP_MASK
+    let subject_u64_slot_hash_result: u64 = subj_u64_slot_hash(dep.requester_key_id);
+    let subject_u64_slot_hash_result_2: u64 = subj_u64_slot_hash(dep.dependency_index);
+    (subject_u64_slot_hash_result + subject_u64_slot_hash_result_2 * 37u64 + (dep.purpose & 255u64) * 193u64) & SUBJ_DUP_MASK
 }
 
 // L1d-resident staging set (4 KiB, <= 128 keys at 50% load) backed by `omega_arena/direct_probe.omg`.
@@ -526,8 +526,8 @@ machine has_dup_pkg_indexed_loop(
     pkgs: @[ResolvedPackageEntry],
     count: u64,
     index: u64,
-    hdr: @mutable |dp|::DirectProbeHeader,
-    slots: @mutable [|dp|::DirectProbeSlotU64U32]
+    direct_probe_header: @mutable |direct_probe|::DirectProbeHeader,
+    slots: @mutable [|direct_probe|::DirectProbeSlotU64U32]
 ) -> bool8
     requires count <= pkgs.length && index <= count
     terminates by count - index
@@ -536,12 +536,12 @@ machine has_dup_pkg_indexed_loop(
         true -> false,
         false -> {
             let key: u64 = pkgs[index].package_key_id;
-            let ins: |dp|::DirectProbeInsertU32 = |dp|::direct_probe_u64_u32_insert(hdr, slots, key, 1u32);
-            match ins.status == |dp|::DIRECT_PROBE_OK {
+            let ins: |direct_probe|::DirectProbeInsertU32 = |direct_probe|::direct_probe_u64_u32_insert(direct_probe_header, slots, key, 1u32);
+            match ins.status == |direct_probe|::DIRECT_PROBE_OK {
                 true ->
                     match ins.replaced {
                         true -> true,
-                        false -> has_dup_pkg_indexed_loop(pkgs, count, index + 1u64, hdr, slots)
+                        false -> has_dup_pkg_indexed_loop(pkgs, count, index + 1u64, direct_probe_header, slots)
                     },
                 false -> has_dup_pkg_outer_slice(pkgs, index, count)
             }
@@ -621,9 +621,12 @@ machine has_dup_pkg_slice(
                 false ->
                     match count > 12u64 && count <= PKG_DUP_CAP {
                         true -> {
-                            mutable slots: [|dp|::DirectProbeSlotU64U32; 256];
-                            mutable hdr: |dp|::DirectProbeHeader = |dp|::direct_probe_u64_u32_init(@mutable slots[..], PKG_DUP_SLOTS);
-                            has_dup_pkg_indexed_loop(pkgs, count, 0u64, @mutable hdr, @mutable slots[..])
+                            mutable slots: [|direct_probe|::DirectProbeSlotU64U32; 256];
+                            mutable direct_probe_header: |direct_probe|::DirectProbeHeader = |direct_probe|::direct_probe_u64_u32_init(
+                                @mutable slots[..],
+                                PKG_DUP_SLOTS
+                            );
+                            has_dup_pkg_indexed_loop(pkgs, count, 0u64, @mutable direct_probe_header, @mutable slots[..])
                         },
                         false -> has_dup_pkg_outer_slice(pkgs, 0u64, count)
                     }
@@ -843,7 +846,7 @@ machine has_dup_dep_slice(
 
 public machine assemble_resolved_subject_in_slice(
     pkgs: @mutable [ResolvedPackageEntry],
-    pkg_count: u64,
+    package_count: u64,
     deps: @mutable [ResolvedDepRequestEntry],
     dep_count: u64,
     navs_out: @mutable [u64],
@@ -854,33 +857,56 @@ public machine assemble_resolved_subject_in_slice(
 ) -> ConstructedSubjectSummary {
     let bounded: SubjectLimits = compiler_bounded_limits(limits);
     let max_rec: u64 = bounded.maximum_record_bytes;
-    let max_pkg: u64 = bounded.maximum_packages;
+    let maximum_package: u64 = bounded.maximum_packages;
     let max_dep: u64 = bounded.maximum_dependency_requests;
-    let outcome: ConstructedSubjectSummary = match pkg_count == 0u64 || pkg_count > max_pkg || pkg_count > ABSOLUTE_PACKAGE_LIMIT {
-        true -> make_summary(ERR_PACKAGE_LIMIT, pkg_count, dep_count, catalog_count, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64),
+    let outcome: ConstructedSubjectSummary = match package_count == 0u64 || package_count > maximum_package || package_count > ABSOLUTE_PACKAGE_LIMIT {
+        true -> make_summary(ERR_PACKAGE_LIMIT, package_count, dep_count, catalog_count, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64),
         false -> {
             match dep_count > max_dep || dep_count > ABSOLUTE_DEP_REQUEST_LIMIT {
-                true -> make_summary(ERR_DEP_LIMIT, pkg_count, dep_count, catalog_count, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64),
+                true -> make_summary(ERR_DEP_LIMIT, package_count, dep_count, catalog_count, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64),
                 false -> {
-                    match pkg_count > pkgs.length || dep_count > deps.length || pkg_count > navs_out.length || pkg_count > projs_out.length {
-                        true -> make_summary(ERR_CAPACITY, pkg_count, dep_count, catalog_count, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64),
+                    match package_count > pkgs.length || dep_count > deps.length || package_count > navs_out.length || package_count > projs_out.length {
+                        true -> make_summary(ERR_CAPACITY, package_count, dep_count, catalog_count, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64),
                         false -> {
-                            match !all_pkg_navs_valid_slice(pkgs, pkg_count, 0u64) || !all_dep_purposes_valid_slice(deps, dep_count, 0u64) {
-                                true -> make_summary(|req|::ERR_UNKNOWN_KIND, pkg_count, dep_count, catalog_count, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64),
+                            match !all_pkg_navs_valid_slice(pkgs, package_count, 0u64) || !all_dep_purposes_valid_slice(deps, dep_count, 0u64) {
+                                true ->
+                                    make_summary(
+                                        |root_and_dependency_requests|::ERR_UNKNOWN_KIND,
+                                        package_count,
+                                        dep_count,
+                                        catalog_count,
+                                        0u64,
+                                        0u64,
+                                        0u64,
+                                        0u64,
+                                        0u64,
+                                        0u64
+                                    ),
                                 false -> {
-                                    match has_dup_pkg_slice(pkgs, pkg_count) {
-                                        true -> make_summary(ERR_DUPLICATE_PACKAGE, pkg_count, dep_count, catalog_count, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64),
+                                    match has_dup_pkg_slice(pkgs, package_count) {
+                                        true -> make_summary(ERR_DUPLICATE_PACKAGE, package_count, dep_count, catalog_count, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64),
                                         false -> {
                                             match has_dup_dep_slice(deps, dep_count) {
                                                 true ->
-                                                    make_summary(ERR_DUPLICATE_DEP_KEY, pkg_count, dep_count, catalog_count, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64),
+                                                    make_summary(
+                                                        ERR_DUPLICATE_DEP_KEY,
+                                                        package_count,
+                                                        dep_count,
+                                                        catalog_count,
+                                                        0u64,
+                                                        0u64,
+                                                        0u64,
+                                                        0u64,
+                                                        0u64,
+                                                        0u64
+                                                    ),
                                                 false -> {
-                                                    let base_bytes: u64 = 64u64 + (pkg_count * 48u64) + (dep_count * 32u64);
+                                                    let base_bytes: u64 = 64u64 + (package_count * 48u64) + (dep_count * 32u64);
                                                     match catalog_bytes <= max_rec && base_bytes <= max_rec - catalog_bytes {
                                                         false ->
                                                             make_summary(
                                                                 ERR_RECORD_BYTES_LIMIT,
-                                                                pkg_count,
+                                                                package_count,
                                                                 dep_count,
                                                                 catalog_count,
                                                                 0u64,
@@ -892,18 +918,18 @@ public machine assemble_resolved_subject_in_slice(
                                                             ),
                                                         true -> {
                                                             let total_bytes: u64 = base_bytes + catalog_bytes;
-                                                            let lim_status: u64 = validate_recovery_limits(
+                                                            let limit_status: u64 = validate_recovery_limits(
                                                                 total_bytes,
-                                                                pkg_count,
+                                                                package_count,
                                                                 dep_count,
                                                                 catalog_count,
                                                                 bounded
                                                             );
-                                                            match lim_status != |req|::VALID_OK {
+                                                            match limit_status != |root_and_dependency_requests|::VALID_OK {
                                                                 true ->
                                                                     make_summary(
-                                                                        lim_status,
-                                                                        pkg_count,
+                                                                        limit_status,
+                                                                        package_count,
                                                                         dep_count,
                                                                         catalog_count,
                                                                         total_bytes,
@@ -914,27 +940,27 @@ public machine assemble_resolved_subject_in_slice(
                                                                         0u64
                                                                     ),
                                                                 false -> {
-                                                                    let pkg_sorts: u64 = maybe_sort_packages_slice(pkgs, pkg_count);
-                                                                    let pkg_hash: u64 = project_custody_slice_loop(
+                                                                    let package_sorts: u64 = maybe_sort_packages_slice(pkgs, package_count);
+                                                                    let package_hash: u64 = project_custody_slice_loop(
                                                                         pkgs,
                                                                         navs_out,
                                                                         projs_out,
                                                                         0u64,
-                                                                        pkg_count,
+                                                                        package_count,
                                                                         1u64
                                                                     );
-                                                                    match pkg_hash == 0u64 {
+                                                                    match package_hash == 0u64 {
                                                                         true ->
                                                                             make_summary(
                                                                                 ERR_DUPLICATE_PACKAGE,
-                                                                                pkg_count,
+                                                                                package_count,
                                                                                 dep_count,
                                                                                 catalog_count,
                                                                                 0u64,
                                                                                 0u64,
-                                                                                pkg_count,
+                                                                                package_count,
                                                                                 0u64,
-                                                                                pkg_sorts,
+                                                                                package_sorts,
                                                                                 0u64
                                                                             ),
                                                                         false -> {
@@ -944,30 +970,30 @@ public machine assemble_resolved_subject_in_slice(
                                                                                 true ->
                                                                                     make_summary(
                                                                                         ERR_DUPLICATE_DEP_KEY,
-                                                                                        pkg_count,
+                                                                                        package_count,
                                                                                         dep_count,
                                                                                         catalog_count,
                                                                                         0u64,
                                                                                         0u64,
-                                                                                        pkg_count,
+                                                                                        package_count,
                                                                                         0u64,
-                                                                                        pkg_sorts,
+                                                                                        package_sorts,
                                                                                         dep_sorts
                                                                                     ),
                                                                                 false -> {
                                                                                     let dep_mix: u64 = (dep_hash & 0xFFFFFFFFu64) * 7u64;
                                                                                     let cat_mix: u64 = (catalog_count & 0xFFFFu64) * 101u64;
-                                                                                    let fp: u64 = ((pkg_hash ^ dep_mix) ^ cat_mix) ^ total_bytes;
+                                                                                    let fp: u64 = ((package_hash ^ dep_mix) ^ cat_mix) ^ total_bytes;
                                                                                     make_summary(
-                                                                                        |req|::VALID_OK,
-                                                                                        pkg_count,
+                                                                                        |root_and_dependency_requests|::VALID_OK,
+                                                                                        package_count,
                                                                                         dep_count,
                                                                                         catalog_count,
                                                                                         total_bytes,
                                                                                         fp,
-                                                                                        pkg_count,
+                                                                                        package_count,
                                                                                         1u64,
-                                                                                        pkg_sorts,
+                                                                                        package_sorts,
                                                                                         dep_sorts
                                                                                     )
                                                                                 }

@@ -20,11 +20,11 @@ use syntax_trees::statement::StatementNode;
 use typed_trees::side_table::TypeId;
 
 use super::super::test_inputs::{
-    bare_call, bind_expr, bind_type, build_side_tables, data_definition, dummy_span as span,
-    expression_body, expression_statement, integer, lower_with_spec, make_binary,
-    make_ident as ident, make_param, non_crashing_machine, plain_trait, public_machine,
-    push_contracted_machine, push_machine, push_params, push_statements, push_states, reg_mono,
-    total_machine,
+    bare_call, bind_expression_type, bind_type, build_side_tables, data_definition,
+    expression_body, expression_statement, fixture_span, integer, lower_with_specialization,
+    make_binary, make_identifier, make_state_parameter, non_crashing_machine, plain_trait,
+    public_machine, push_contracted_machine, push_machine, push_parameters, push_statements,
+    push_states, register_monomorphic_specialization, total_machine,
 };
 
 fn test_trait(
@@ -47,32 +47,36 @@ fn test_trait(
     )))
 }
 
-fn make_name_expr(syntax: &mut SyntaxTrees, name: &str, pos: usize) -> ExpressionHandle {
-    let h = syntax
+fn make_name_at_offset(
+    syntax: &mut SyntaxTrees,
+    name: &str,
+    source_offset: usize,
+) -> ExpressionHandle {
+    let path_member_handle = syntax
         .expressions
-        .append_identifier_path_member(ident(name, pos));
+        .append_identifier_path_member(make_identifier(name, source_offset));
     syntax.expressions.insert(ExpressionNode::Name {
-        members: HandleSpan::from_parts(h, 1),
+        members: HandleSpan::from_parts(path_member_handle, 1),
         application: None,
     })
 }
 
-fn make_call_expr(
+fn make_call_expression(
     syntax: &mut SyntaxTrees,
     callee_name: &str,
-    args: &[ExpressionHandle],
-    pos: usize,
+    arguments: &[ExpressionHandle],
+    source_offset: usize,
 ) -> ExpressionHandle {
-    let callee = make_name_expr(syntax, callee_name, pos);
-    let arg_span = syntax
+    let callee = make_name_at_offset(syntax, callee_name, source_offset);
+    let argument_span = syntax
         .expressions
-        .insert_expression_handles(args.iter().copied());
+        .insert_expression_handles(arguments.iter().copied());
     syntax
         .expressions
         .insert(ExpressionNode::Call(std::sync::Arc::new(bare_call(
             callee,
-            ident(callee_name, pos),
-            arg_span,
+            make_identifier(callee_name, source_offset),
+            argument_span,
         ))))
 }
 
@@ -80,22 +84,24 @@ fn make_call_expr(
 fn lowers_integer_math_embed_and_refuses_non_embed_runtime_value() {
     let build_case = |wrap_rhs_in_embed: bool| {
         let mut syntax = SyntaxTrees::new(SourceId(1));
-        let u64_ty = syntax.type_references.insert_named(ident("u64", 1));
-        let p_offset = make_param(&mut syntax, "offset", 10, u64_ty);
-        let p_limit = make_param(&mut syntax, "limit", 20, u64_ty);
-        let params = push_params(&mut syntax, &[p_offset, p_limit]);
+        let u64_ty = syntax
+            .type_references
+            .insert_named(make_identifier("u64", 1));
+        let p_offset = make_state_parameter(&mut syntax, "offset", 10, u64_ty);
+        let p_limit = make_state_parameter(&mut syntax, "limit", 20, u64_ty);
+        let parameters = push_parameters(&mut syntax, &[p_offset, p_limit]);
 
-        let offset_arg = make_name_expr(&mut syntax, "offset", 30);
-        let embed_offset = make_call_expr(&mut syntax, "embed", &[offset_arg], 28);
+        let offset_argument = make_name_at_offset(&mut syntax, "offset", 30);
+        let embed_offset = make_call_expression(&mut syntax, "embed", &[offset_argument], 28);
         let four = integer(&mut syntax, 4);
         let sum = make_binary(&mut syntax, BinaryOperator::Add, embed_offset, four);
-        let limit_arg = make_name_expr(&mut syntax, "limit", 50);
-        let rhs_term = if wrap_rhs_in_embed {
-            make_call_expr(&mut syntax, "embed", &[limit_arg], 48)
+        let limit_argument = make_name_at_offset(&mut syntax, "limit", 50);
+        let right_term = if wrap_rhs_in_embed {
+            make_call_expression(&mut syntax, "embed", &[limit_argument], 48)
         } else {
-            limit_arg
+            limit_argument
         };
-        let cmp = make_binary(&mut syntax, BinaryOperator::LessOrEqual, sum, rhs_term);
+        let cmp = make_binary(&mut syntax, BinaryOperator::LessOrEqual, sum, right_term);
         let fact_h = syntax.items.append_proof_fact(ProofFact::Expression(cmp));
         let contract_h = syntax.items.append_capability_contract(CapabilityContract {
             kind: CapabilityContractKind::Requires,
@@ -103,20 +109,20 @@ fn lowers_integer_math_embed_and_refuses_non_embed_runtime_value() {
             ..Default::default()
         });
 
-        let body_expr = make_name_expr(&mut syntax, "offset", 70);
-        let stmts = expression_body(&mut syntax, body_expr);
+        let body_expression = make_name_at_offset(&mut syntax, "offset", 70);
+        let statements = expression_body(&mut syntax, body_expression);
         let machine_item = push_contracted_machine(
             &mut syntax,
-            non_crashing_machine(ident("entry", 5)),
-            params,
+            non_crashing_machine(make_identifier("entry", 5)),
+            parameters,
             u64_ty,
-            stmts,
+            statements,
             HandleSpan::from_parts(contract_h, 1),
         );
 
         let (dense_index, mut resolved, mut typed, mut prepared) = build_side_tables(&syntax, 32);
-        let sym = SymbolId::new(2).unwrap();
-        resolved.bind_item_symbol(&dense_index, machine_item, sym);
+        let symbol = SymbolId::new(2).unwrap();
+        resolved.bind_item_symbol(&dense_index, machine_item, symbol);
         let embed = SymbolId::new(3).unwrap();
         resolved.intrinsics.push((
             embed,
@@ -124,12 +130,12 @@ fn lowers_integer_math_embed_and_refuses_non_embed_runtime_value() {
         ));
         resolved.bind_expression_symbol(&dense_index, embed_offset, embed);
         if wrap_rhs_in_embed {
-            resolved.bind_expression_symbol(&dense_index, rhs_term, embed);
+            resolved.bind_expression_symbol(&dense_index, right_term, embed);
         }
         bind_type(&mut typed, &dense_index, u64_ty, TypeId::U64);
-        bind_expr(&mut typed, &dense_index, body_expr, TypeId::U64);
-        reg_mono(&mut prepared, &dense_index, sym);
-        lower_with_spec(&syntax, &dense_index, &resolved, &typed, &prepared, None)
+        bind_expression_type(&mut typed, &dense_index, body_expression, TypeId::U64);
+        register_monomorphic_specialization(&mut prepared, &dense_index, symbol);
+        lower_with_specialization(&syntax, &dense_index, &resolved, &typed, &prepared, None)
     };
 
     let positive = build_case(true).expect("embed(offset) + 4 <= embed(limit) should lower");
@@ -162,18 +168,20 @@ fn predicate_alias_forwards_only_representable_constants() {
 
     let build_case = |value| {
         let mut syntax = SyntaxTrees::new(SourceId(1));
-        let byte = syntax.type_references.insert_named(ident("u8", 1));
-        let limit = make_name_expr(&mut syntax, "Limit", 20);
+        let byte = syntax
+            .type_references
+            .insert_named(make_identifier("u8", 1));
+        let limit = make_name_at_offset(&mut syntax, "Limit", 20);
         let literal = integer(&mut syntax, 7);
         let comparison = make_binary(&mut syntax, BinaryOperator::Equal, limit, literal);
         let mut call = |name, position, argument| {
-            let callee = make_name_expr(&mut syntax, name, position);
+            let callee = make_name_at_offset(&mut syntax, name, position);
             syntax
                 .expressions
                 .insert(ExpressionNode::Call(std::sync::Arc::new(
                     TableCallExpression {
                         machine_arguments: std::sync::Arc::from([argument]),
-                        ..bare_call(callee, ident(name, position), HandleSpan::empty())
+                        ..bare_call(callee, make_identifier(name, position), HandleSpan::empty())
                     },
                 )))
         };
@@ -181,7 +189,7 @@ fn predicate_alias_forwards_only_representable_constants() {
             "matches",
             40,
             StaticMachineArgument {
-                path: std::sync::Arc::from([ident("Bound", 48)]),
+                path: std::sync::Arc::from([make_identifier("Bound", 48)]),
                 ..Default::default()
             },
         );
@@ -195,14 +203,14 @@ fn predicate_alias_forwards_only_representable_constants() {
         );
         let mut define = |name, binder, position, expression| {
             let parameter = syntax.items.append_type_parameter(TypeParameter {
-                name: ident(binder, position + 6),
+                name: make_identifier(binder, position + 6),
                 kind: TypeParameterKind::Const {
                     type_reference: byte,
                 },
                 ..Default::default()
             });
             syntax.push_root_mathematical_definition(MathematicalDefinition {
-                name: ident(name, position),
+                name: make_identifier(name, position),
                 type_parameters: HandleSpan::from_parts(parameter, 1),
                 body: MathematicalDefinitionBody::Definition(expression),
                 ..Default::default()
@@ -221,10 +229,12 @@ fn predicate_alias_forwards_only_representable_constants() {
         // A contract-only declaration has no executable entry to lower.
         let result = syntax.expressions.insert(ExpressionNode::Boolean(true));
         let statements = expression_body(&mut syntax, result);
-        let boolean = syntax.type_references.insert_named(ident("bool", 70));
+        let boolean = syntax
+            .type_references
+            .insert_named(make_identifier("bool", 70));
         let entry = push_contracted_machine(
             &mut syntax,
-            non_crashing_machine(ident("entry", 60)),
+            non_crashing_machine(make_identifier("entry", 60)),
             HandleSpan::empty(),
             boolean,
             statements,
@@ -240,9 +250,10 @@ fn predicate_alias_forwards_only_representable_constants() {
         resolved.bind_item_symbol(&dense_index, entry, symbol);
         bind_type(&mut typed, &dense_index, byte, TypeId::U8);
         bind_type(&mut typed, &dense_index, boolean, TypeId::BOOL);
-        bind_expr(&mut typed, &dense_index, result, TypeId::BOOL);
-        let entry_specialization = reg_mono(&mut prepared, &dense_index, symbol);
-        lower_with_spec(
+        bind_expression_type(&mut typed, &dense_index, result, TypeId::BOOL);
+        let entry_specialization =
+            register_monomorphic_specialization(&mut prepared, &dense_index, symbol);
+        lower_with_specialization(
             &syntax,
             &dense_index,
             &resolved,
@@ -262,27 +273,29 @@ fn predicate_alias_forwards_only_representable_constants() {
 fn lowers_pure_helper_predicate_and_preserves_false_negative_twin() {
     let build_case = |helper_returns_true: bool| {
         let mut syntax = SyntaxTrees::new(SourceId(1));
-        let bool_ty = syntax.type_references.insert_named(ident("bool", 1));
-        let p_kept = make_param(&mut syntax, "kept", 10, bool_ty);
-        let helper_params = push_params(&mut syntax, &[p_kept]);
-        let helper_body_expr = if helper_returns_true {
-            make_name_expr(&mut syntax, "kept", 20)
+        let bool_type = syntax
+            .type_references
+            .insert_named(make_identifier("bool", 1));
+        let p_kept = make_state_parameter(&mut syntax, "kept", 10, bool_type);
+        let helper_parameters = push_parameters(&mut syntax, &[p_kept]);
+        let helper_body_expression = if helper_returns_true {
+            make_name_at_offset(&mut syntax, "kept", 20)
         } else {
             syntax.expressions.insert(ExpressionNode::Boolean(false))
         };
-        let helper_stmts = expression_body(&mut syntax, helper_body_expr);
+        let helper_statements = expression_body(&mut syntax, helper_body_expression);
         let helper_item = push_machine(
             &mut syntax,
-            non_crashing_machine(ident("premise", 6)),
-            helper_params,
-            bool_ty,
-            helper_stmts,
+            non_crashing_machine(make_identifier("premise", 6)),
+            helper_parameters,
+            bool_type,
+            helper_statements,
         );
 
-        let entry_param = make_param(&mut syntax, "flag", 40, bool_ty);
-        let entry_params = push_params(&mut syntax, &[entry_param]);
-        let flag_arg = make_name_expr(&mut syntax, "flag", 55);
-        let call_premise = make_call_expr(&mut syntax, "premise", &[flag_arg], 48);
+        let entry_parameter = make_state_parameter(&mut syntax, "flag", 40, bool_type);
+        let entry_parameters = push_parameters(&mut syntax, &[entry_parameter]);
+        let flag_argument = make_name_at_offset(&mut syntax, "flag", 55);
+        let call_premise = make_call_expression(&mut syntax, "premise", &[flag_argument], 48);
         let fact_h = syntax
             .items
             .append_proof_fact(ProofFact::Expression(call_premise));
@@ -291,14 +304,14 @@ fn lowers_pure_helper_predicate_and_preserves_false_negative_twin() {
             facts: HandleSpan::from_parts(fact_h, 1),
             ..Default::default()
         });
-        let ret_expr = make_name_expr(&mut syntax, "flag", 70);
-        let entry_stmts = expression_body(&mut syntax, ret_expr);
+        let return_expression = make_name_at_offset(&mut syntax, "flag", 70);
+        let entry_statements = expression_body(&mut syntax, return_expression);
         let entry_item = push_contracted_machine(
             &mut syntax,
-            non_crashing_machine(ident("entry", 35)),
-            entry_params,
-            bool_ty,
-            entry_stmts,
+            non_crashing_machine(make_identifier("entry", 35)),
+            entry_parameters,
+            bool_type,
+            entry_statements,
             HandleSpan::from_parts(contract_h, 1),
         );
 
@@ -308,11 +321,16 @@ fn lowers_pure_helper_predicate_and_preserves_false_negative_twin() {
         resolved.bind_item_symbol(&dense_index, helper_item, helper_sym);
         resolved.bind_expression_symbol(&dense_index, call_premise, helper_sym);
         resolved.bind_item_symbol(&dense_index, entry_item, entry_sym);
-        bind_type(&mut typed, &dense_index, bool_ty, TypeId::BOOL);
-        bind_expr(&mut typed, &dense_index, helper_body_expr, TypeId::BOOL);
-        bind_expr(&mut typed, &dense_index, ret_expr, TypeId::BOOL);
-        reg_mono(&mut prepared, &dense_index, entry_sym);
-        lower_with_spec(&syntax, &dense_index, &resolved, &typed, &prepared, None)
+        bind_type(&mut typed, &dense_index, bool_type, TypeId::BOOL);
+        bind_expression_type(
+            &mut typed,
+            &dense_index,
+            helper_body_expression,
+            TypeId::BOOL,
+        );
+        bind_expression_type(&mut typed, &dense_index, return_expression, TypeId::BOOL);
+        register_monomorphic_specialization(&mut prepared, &dense_index, entry_sym);
+        lower_with_specialization(&syntax, &dense_index, &resolved, &typed, &prepared, None)
     };
 
     let positive = build_case(true).expect("pure helper premise(flag) should lower");
@@ -378,39 +396,47 @@ fn lowers_fixed_byte_predicates_and_canonical_float_equality_order() {
 
     // Verify symmetric IEEE float equality operands are ordered canonically.
     let mut syntax = SyntaxTrees::new(SourceId(1));
-    let f64_ty = syntax.type_references.insert_named(ident("f64", 1));
-    let p_x = make_param(&mut syntax, "x", 10, f64_ty);
-    let params = push_params(&mut syntax, &[p_x]);
-    let res_expr = make_name_expr(&mut syntax, "result", 20);
-    let x_expr = make_name_expr(&mut syntax, "x", 30);
-    let eq_expr = make_binary(&mut syntax, BinaryOperator::Equal, res_expr, x_expr);
+    let f64_ty = syntax
+        .type_references
+        .insert_named(make_identifier("f64", 1));
+    let p_x = make_state_parameter(&mut syntax, "x", 10, f64_ty);
+    let parameters = push_parameters(&mut syntax, &[p_x]);
+    let result_expression = make_name_at_offset(&mut syntax, "result", 20);
+    let x_expr = make_name_at_offset(&mut syntax, "x", 30);
+    let equality_expression = make_binary(
+        &mut syntax,
+        BinaryOperator::Equal,
+        result_expression,
+        x_expr,
+    );
     let fact_h = syntax
         .items
-        .append_proof_fact(ProofFact::Expression(eq_expr));
+        .append_proof_fact(ProofFact::Expression(equality_expression));
     let contract_h = syntax.items.append_capability_contract(CapabilityContract {
         kind: CapabilityContractKind::Ensures,
         facts: HandleSpan::from_parts(fact_h, 1),
         ..Default::default()
     });
-    let body_expr = make_name_expr(&mut syntax, "x", 40);
-    let stmts = expression_body(&mut syntax, body_expr);
+    let body_expression = make_name_at_offset(&mut syntax, "x", 40);
+    let statements = expression_body(&mut syntax, body_expression);
     let machine_item = push_contracted_machine(
         &mut syntax,
-        non_crashing_machine(ident("entry", 5)),
-        params,
+        non_crashing_machine(make_identifier("entry", 5)),
+        parameters,
         f64_ty,
-        stmts,
+        statements,
         HandleSpan::from_parts(contract_h, 1),
     );
 
     let (dense_index, mut resolved, mut typed, mut prepared) = build_side_tables(&syntax, 32);
-    let sym = SymbolId::new(2).unwrap();
-    resolved.bind_item_symbol(&dense_index, machine_item, sym);
+    let symbol = SymbolId::new(2).unwrap();
+    resolved.bind_item_symbol(&dense_index, machine_item, symbol);
     bind_type(&mut typed, &dense_index, f64_ty, TypeId::F64);
-    bind_expr(&mut typed, &dense_index, body_expr, TypeId::F64);
-    reg_mono(&mut prepared, &dense_index, sym);
-    let compiled = lower_with_spec(&syntax, &dense_index, &resolved, &typed, &prepared, None)
-        .expect("f64 ensures result == x should lower");
+    bind_expression_type(&mut typed, &dense_index, body_expression, TypeId::F64);
+    register_monomorphic_specialization(&mut prepared, &dense_index, symbol);
+    let compiled =
+        lower_with_specialization(&syntax, &dense_index, &resolved, &typed, &prepared, None)
+            .expect("f64 ensures result == x should lower");
     assert!(
         compiled.module.machines[0]
             .contract
@@ -435,15 +461,19 @@ fn lowers_fixed_byte_predicates_and_canonical_float_equality_order() {
 fn lowers_exact_and_identity_integer_cast_and_refuses_narrowing_cast() {
     let build_case = |src_name: &str, src_id: TypeId, dst_name: &str, dst_id: TypeId| {
         let mut syntax = SyntaxTrees::new(SourceId(1));
-        let src_ty = syntax.type_references.insert_named(ident(src_name, 1));
-        let dst_ty = syntax.type_references.insert_named(ident(dst_name, 5));
-        let p_val = make_param(&mut syntax, "value", 10, src_ty);
-        let params = push_params(&mut syntax, &[p_val]);
-        let val_ref = make_name_expr(&mut syntax, "value", 20);
-        let cast_expr = syntax.expressions.insert_cast_expression(
+        let source_type = syntax
+            .type_references
+            .insert_named(make_identifier(src_name, 1));
+        let destination_type = syntax
+            .type_references
+            .insert_named(make_identifier(dst_name, 5));
+        let p_val = make_state_parameter(&mut syntax, "value", 10, source_type);
+        let parameters = push_parameters(&mut syntax, &[p_val]);
+        let val_ref = make_name_at_offset(&mut syntax, "value", 20);
+        let cast_expression = syntax.expressions.insert_cast_expression(
             syntax_trees::expression::TableCastExpression {
                 value: val_ref,
-                target_type: dst_ty,
+                target_type: destination_type,
                 target_label: HandleSpan::empty(),
                 domain: numerics::arithmetic::ArithmeticDomain::Exact,
                 semantic_domain: HandleSpan::empty(),
@@ -453,32 +483,37 @@ fn lowers_exact_and_identity_integer_cast_and_refuses_narrowing_cast() {
             Default::default(),
         );
         let bound = integer(&mut syntax, 60);
-        let cmp = make_binary(&mut syntax, BinaryOperator::LessOrEqual, cast_expr, bound);
+        let cmp = make_binary(
+            &mut syntax,
+            BinaryOperator::LessOrEqual,
+            cast_expression,
+            bound,
+        );
         let fact_h = syntax.items.append_proof_fact(ProofFact::Expression(cmp));
         let contract_h = syntax.items.append_capability_contract(CapabilityContract {
             kind: CapabilityContractKind::Requires,
             facts: HandleSpan::from_parts(fact_h, 1),
             ..Default::default()
         });
-        let body_expr = make_name_expr(&mut syntax, "value", 40);
-        let stmts = expression_body(&mut syntax, body_expr);
+        let body_expression = make_name_at_offset(&mut syntax, "value", 40);
+        let statements = expression_body(&mut syntax, body_expression);
         let machine_item = push_contracted_machine(
             &mut syntax,
-            non_crashing_machine(ident("entry", 35)),
-            params,
-            src_ty,
-            stmts,
+            non_crashing_machine(make_identifier("entry", 35)),
+            parameters,
+            source_type,
+            statements,
             HandleSpan::from_parts(contract_h, 1),
         );
 
         let (dense_index, mut resolved, mut typed, mut prepared) = build_side_tables(&syntax, 32);
-        let sym = SymbolId::new(2).unwrap();
-        resolved.bind_item_symbol(&dense_index, machine_item, sym);
-        bind_type(&mut typed, &dense_index, src_ty, src_id);
-        bind_type(&mut typed, &dense_index, dst_ty, dst_id);
-        bind_expr(&mut typed, &dense_index, body_expr, src_id);
-        reg_mono(&mut prepared, &dense_index, sym);
-        lower_with_spec(&syntax, &dense_index, &resolved, &typed, &prepared, None)
+        let symbol = SymbolId::new(2).unwrap();
+        resolved.bind_item_symbol(&dense_index, machine_item, symbol);
+        bind_type(&mut typed, &dense_index, source_type, src_id);
+        bind_type(&mut typed, &dense_index, destination_type, dst_id);
+        bind_expression_type(&mut typed, &dense_index, body_expression, src_id);
+        register_monomorphic_specialization(&mut prepared, &dense_index, symbol);
+        lower_with_specialization(&syntax, &dense_index, &resolved, &typed, &prepared, None)
     };
 
     let widened = build_case("i32", TypeId::I32, "i64", TypeId::I64)
@@ -526,34 +561,37 @@ fn lowers_exact_and_identity_integer_cast_and_refuses_narrowing_cast() {
 fn lowers_const_generic_literal_and_type_param_equality_fail_closed() {
     let build_case = |kind_arg: TypeId| {
         let mut syntax = SyntaxTrees::new(SourceId(1));
-        let u64_ty = syntax.type_references.insert_named(ident("u64", 1));
-        let base_param = syntax
-            .items
-            .append_type_parameter(syntax_trees::item::TypeParameter {
-                name: ident("Base", 10),
-                kind: super::TypeParameterKind::Const {
-                    type_reference: u64_ty,
-                },
-                ..Default::default()
-            });
+        let u64_ty = syntax
+            .type_references
+            .insert_named(make_identifier("u64", 1));
+        let base_parameter =
+            syntax
+                .items
+                .append_type_parameter(syntax_trees::item::TypeParameter {
+                    name: make_identifier("Base", 10),
+                    kind: super::TypeParameterKind::Const {
+                        type_reference: u64_ty,
+                    },
+                    ..Default::default()
+                });
         let _kind_param = syntax
             .items
             .append_type_parameter(syntax_trees::item::TypeParameter {
-                name: ident("Kind", 16),
+                name: make_identifier("Kind", 16),
                 kind: super::TypeParameterKind::Type,
                 ..Default::default()
             });
-        let type_params = HandleSpan::from_parts(base_param, 2);
+        let type_parameters = HandleSpan::from_parts(base_parameter, 2);
 
-        let p_x = make_param(&mut syntax, "x", 22, u64_ty);
-        let params = push_params(&mut syntax, &[p_x]);
+        let p_x = make_state_parameter(&mut syntax, "x", 22, u64_ty);
+        let parameters = push_parameters(&mut syntax, &[p_x]);
 
         // requires Base <= 100 && Kind == u64
-        let base_ref = make_name_expr(&mut syntax, "Base", 30);
+        let base_ref = make_name_at_offset(&mut syntax, "Base", 30);
         let hundred = integer(&mut syntax, 100);
         let base_cmp = make_binary(&mut syntax, BinaryOperator::LessOrEqual, base_ref, hundred);
-        let kind_ref = make_name_expr(&mut syntax, "Kind", 40);
-        let u64_name = make_name_expr(&mut syntax, "u64", 46);
+        let kind_ref = make_name_at_offset(&mut syntax, "Kind", 40);
+        let u64_name = make_name_at_offset(&mut syntax, "u64", 46);
         let kind_eq = make_binary(&mut syntax, BinaryOperator::Equal, kind_ref, u64_name);
         let both = make_binary(&mut syntax, BinaryOperator::And, base_cmp, kind_eq);
         let fact_h = syntax.items.append_proof_fact(ProofFact::Expression(both));
@@ -562,34 +600,37 @@ fn lowers_const_generic_literal_and_type_param_equality_fail_closed() {
             facts: HandleSpan::from_parts(fact_h, 1),
             ..Default::default()
         });
-        let body_expr = make_name_expr(&mut syntax, "x", 60);
-        let stmts = expression_body(&mut syntax, body_expr);
+        let body_expression = make_name_at_offset(&mut syntax, "x", 60);
+        let statements = expression_body(&mut syntax, body_expression);
         let machine_item = push_contracted_machine(
             &mut syntax,
             Machine {
-                type_parameters: type_params,
-                ..non_crashing_machine(ident("entry", 55))
+                type_parameters,
+                ..non_crashing_machine(make_identifier("entry", 55))
             },
-            params,
+            parameters,
             u64_ty,
-            stmts,
+            statements,
             HandleSpan::from_parts(contract_h, 1),
         );
 
         let (dense_index, mut resolved, mut typed, mut prepared) = build_side_tables(&syntax, 32);
-        let sym = SymbolId::new(2).unwrap();
-        resolved.bind_item_symbol(&dense_index, machine_item, sym);
+        let symbol = SymbolId::new(2).unwrap();
+        resolved.bind_item_symbol(&dense_index, machine_item, symbol);
         let parameter = SymbolId::new(3).unwrap();
         resolved
             .parameter_symbols
-            .push((ident("Kind", 16).source_span(), parameter));
+            .push((make_identifier("Kind", 16).source_span(), parameter));
         resolved.bind_expression_symbol(&dense_index, kind_ref, parameter);
-        typed.set_builtin_operands(vec![(ident("u64", 46).source_span(), TypeId::U64)]);
+        typed.set_builtin_operands(vec![(
+            make_identifier("u64", 46).source_span(),
+            TypeId::U64,
+        )]);
         bind_type(&mut typed, &dense_index, u64_ty, TypeId::U64);
-        bind_expr(&mut typed, &dense_index, body_expr, TypeId::U64);
+        bind_expression_type(&mut typed, &dense_index, body_expression, TypeId::U64);
         let spec_id = prepared
             .register_specialization(
-                sym.raw(),
+                symbol.raw(),
                 0,
                 false,
                 &[3, kind_arg.raw()],
@@ -597,7 +638,7 @@ fn lowers_const_generic_literal_and_type_param_equality_fail_closed() {
                 dense_index.expressions.len() as u32,
             )
             .expect("spec id");
-        lower_with_spec(
+        lower_with_specialization(
             &syntax,
             &dense_index,
             &resolved,
@@ -630,59 +671,77 @@ fn lowers_const_generic_literal_and_type_param_equality_fail_closed() {
 fn lowers_resolved_conformance_method_holds_and_preserves_false_twin() {
     let build_case = |selected: u32| {
         let mut syntax = SyntaxTrees::new(SourceId(1));
-        let bool_ty = syntax.type_references.insert_named(ident("bool", 1));
+        let bool_type = syntax
+            .type_references
+            .insert_named(make_identifier("bool", 1));
 
-        let make_conf = |syntax: &mut SyntaxTrees, alias: &str, ret_bool: bool, off: usize| {
-            let p = make_param(syntax, "v", off + 1, bool_ty);
-            let params = push_params(syntax, &[p]);
-            let ret_expr = syntax.expressions.insert(ExpressionNode::Boolean(ret_bool));
-            let stmts = expression_body(syntax, ret_expr);
-            let st = syntax.items.insert_state(&State {
-                name: ident("holds", off + 4),
-                parameters: params,
-                return_type: bool_ty,
-                statements: stmts,
-                ..Default::default()
-            });
-            let states = push_states(syntax, &[st]);
-            let member_h = syntax.items.append_conformance_member(
-                syntax_trees::item::ConformanceMember::Machine(Machine {
-                    name: ident("holds", off + 4),
-                    states,
+        let add_conformance =
+            |syntax: &mut SyntaxTrees, alias: &str, return_value: bool, source_offset: usize| {
+                let value_parameter =
+                    make_state_parameter(syntax, "v", source_offset + 1, bool_type);
+                let parameters = push_parameters(syntax, &[value_parameter]);
+                let return_expression = syntax
+                    .expressions
+                    .insert(ExpressionNode::Boolean(return_value));
+                let statements = expression_body(syntax, return_expression);
+                let holds_state = syntax.items.insert_state(&State {
+                    name: make_identifier("holds", source_offset + 4),
+                    parameters,
+                    return_type: bool_type,
+                    statements,
                     ..Default::default()
-                }),
-            );
-            syntax.push_root_item(Item::Conformance(syntax_trees::item::ConformanceItem {
-                trait_name: ident("Kept", off + 10),
-                alias: Some(ident(alias, off + 15)),
-                members: HandleSpan::from_parts(member_h, 1),
-                ..Default::default()
-            }));
-        };
-        make_conf(&mut syntax, "YesKept", true, 10);
-        make_conf(&mut syntax, "NoKept", false, 40);
-        let trait_item = test_trait(&mut syntax, ident("Kept", 65), ident("holds", 70), bool_ty);
+                });
+                let states = push_states(syntax, &[holds_state]);
+                let member_handle = syntax.items.append_conformance_member(
+                    syntax_trees::item::ConformanceMember::Machine(Machine {
+                        name: make_identifier("holds", source_offset + 4),
+                        states,
+                        ..Default::default()
+                    }),
+                );
+                syntax.push_root_item(Item::Conformance(syntax_trees::item::ConformanceItem {
+                    trait_name: make_identifier("Kept", source_offset + 10),
+                    alias: Some(make_identifier(alias, source_offset + 15)),
+                    members: HandleSpan::from_parts(member_handle, 1),
+                    ..Default::default()
+                }));
+            };
+        add_conformance(&mut syntax, "YesKept", true, 10);
+        add_conformance(&mut syntax, "NoKept", false, 40);
+        let trait_item = test_trait(
+            &mut syntax,
+            make_identifier("Kept", 65),
+            make_identifier("holds", 70),
+            bool_type,
+        );
 
-        let proof_param = syntax
-            .items
-            .append_type_parameter(syntax_trees::item::TypeParameter {
-                name: ident("Proof", 80),
-                kind: super::TypeParameterKind::Type,
-                ..Default::default()
-            });
-        let type_params = HandleSpan::from_parts(proof_param, 1);
-        let p_flag = make_param(&mut syntax, "flag", 90, bool_ty);
-        let params = push_params(&mut syntax, &[p_flag]);
-        let proof_recv = make_name_expr(&mut syntax, "Proof", 100);
-        let flag_arg = make_name_expr(&mut syntax, "flag", 106);
-        let args_span = syntax.expressions.insert_expression_handles([flag_arg]);
+        let proof_parameter =
+            syntax
+                .items
+                .append_type_parameter(syntax_trees::item::TypeParameter {
+                    name: make_identifier("Proof", 80),
+                    kind: super::TypeParameterKind::Type,
+                    ..Default::default()
+                });
+        let type_parameters = HandleSpan::from_parts(proof_parameter, 1);
+        let p_flag = make_state_parameter(&mut syntax, "flag", 90, bool_type);
+        let parameters = push_parameters(&mut syntax, &[p_flag]);
+        let proof_recv = make_name_at_offset(&mut syntax, "Proof", 100);
+        let flag_argument = make_name_at_offset(&mut syntax, "flag", 106);
+        let args_span = syntax
+            .expressions
+            .insert_expression_handles([flag_argument]);
         let holds_call = syntax
             .expressions
             .insert(ExpressionNode::Call(std::sync::Arc::new(
                 syntax_trees::expression::TableCallExpression {
                     receiver: proof_recv,
                     target_is_static: true,
-                    ..bare_call(ExpressionHandle::invalid(), ident("holds", 112), args_span)
+                    ..bare_call(
+                        ExpressionHandle::invalid(),
+                        make_identifier("holds", 112),
+                        args_span,
+                    )
                 },
             )));
         let fact_h = syntax
@@ -693,17 +752,17 @@ fn lowers_resolved_conformance_method_holds_and_preserves_false_twin() {
             facts: HandleSpan::from_parts(fact_h, 1),
             ..Default::default()
         });
-        let body_expr = make_name_expr(&mut syntax, "flag", 125);
-        let stmts = expression_body(&mut syntax, body_expr);
+        let body_expression = make_name_at_offset(&mut syntax, "flag", 125);
+        let statements = expression_body(&mut syntax, body_expression);
         let machine_item = push_contracted_machine(
             &mut syntax,
             Machine {
-                type_parameters: type_params,
-                ..non_crashing_machine(ident("project", 120))
+                type_parameters,
+                ..non_crashing_machine(make_identifier("project", 120))
             },
-            params,
-            bool_ty,
-            stmts,
+            parameters,
+            bool_type,
+            statements,
             HandleSpan::from_parts(contract_h, 1),
         );
 
@@ -727,7 +786,7 @@ fn lowers_resolved_conformance_method_holds_and_preserves_false_twin() {
         let requirement = SymbolId::new(7).unwrap();
         resolved
             .parameter_symbols
-            .push((ident("Proof", 80).source_span(), parameter));
+            .push((make_identifier("Proof", 80).source_span(), parameter));
         resolved.bind_expression_symbol(&dense_index, proof_recv, parameter);
         resolved.trait_members.push((requirement, trait_symbol, 0));
         resolved.bind_expression_symbol(&dense_index, holds_call, requirement);
@@ -755,8 +814,8 @@ fn lowers_resolved_conformance_method_holds_and_preserves_false_twin() {
                 .conformance_traits
                 .push((SymbolId::new(symbol).unwrap(), trait_symbol));
         }
-        bind_type(&mut typed, &dense_index, bool_ty, TypeId::BOOL);
-        bind_expr(&mut typed, &dense_index, body_expr, TypeId::BOOL);
+        bind_type(&mut typed, &dense_index, bool_type, TypeId::BOOL);
+        bind_expression_type(&mut typed, &dense_index, body_expression, TypeId::BOOL);
         let spec_id = prepared
             .register_specialization(
                 sym.raw(),
@@ -767,7 +826,7 @@ fn lowers_resolved_conformance_method_holds_and_preserves_false_twin() {
                 dense_index.expressions.len() as u32,
             )
             .expect("spec id");
-        lower_with_spec(
+        lower_with_specialization(
             &syntax,
             &dense_index,
             &resolved,
@@ -796,13 +855,13 @@ fn lowers_resolved_conformance_method_holds_and_preserves_false_twin() {
 #[test]
 fn unresolved_contract_projection_points_to_the_member() {
     let mut syntax = SyntaxTrees::new(SourceId(1));
-    let receiver = make_name_expr(&mut syntax, "record", 1);
+    let receiver = make_name_at_offset(&mut syntax, "record", 1);
     let projection = syntax.expressions.insert_member_expression(
         syntax_trees::expression::TableMemberExpression {
             receiver,
-            access_source_span: span(7, 15),
+            access_source_span: fixture_span(7, 15),
             qualifier: None,
-            member: ident("missing", 8),
+            member: make_identifier("missing", 8),
             position: None,
             case_variant: None,
         },
@@ -817,65 +876,69 @@ fn unresolved_contract_projection_points_to_the_member() {
         Vec::new(),
     );
     let error = super::lower_scalar_term(&context, &scope, projection, None).unwrap_err();
-    assert_eq!(error.source_span, Some(span(8, 15)));
+    assert_eq!(error.source_span, Some(fixture_span(8, 15)));
 }
 
 #[test]
 fn lowers_inline_call_struct_member_projection_soundly() {
     let mut syntax = SyntaxTrees::new(SourceId(1));
-    let bool_ty = syntax.type_references.insert_named(ident("bool", 1));
+    let bool_type = syntax
+        .type_references
+        .insert_named(make_identifier("bool", 1));
     use syntax_trees::item::{DataField, DataMember};
-    let mark = syntax.type_references.insert_named(ident("Mark", 11));
+    let mark = syntax
+        .type_references
+        .insert_named(make_identifier("Mark", 11));
     let field = syntax
         .items
         .append_data_member(DataMember::Field(DataField {
-            name: ident("kept", 2),
-            type_reference: bool_ty,
+            name: make_identifier("kept", 2),
+            type_reference: bool_type,
             relevance: language_core::BindingRelevance::Relevant,
             identity: None,
             mathematical_type: None,
         }));
     let mark_item = syntax.push_root_item(Item::Data(data_definition(
-        ident("Mark", 0),
+        make_identifier("Mark", 0),
         HandleSpan::from_parts(field, 1),
     )));
-    let p_v = make_param(&mut syntax, "v", 10, bool_ty);
-    let helper_params = push_params(&mut syntax, &[p_v]);
-    let v_expr = make_name_expr(&mut syntax, "v", 14);
+    let p_v = make_state_parameter(&mut syntax, "v", 10, bool_type);
+    let helper_parameters = push_parameters(&mut syntax, &[p_v]);
+    let v_expr = make_name_at_offset(&mut syntax, "v", 14);
     let struct_fields = syntax.expressions.insert_struct_fields([
         syntax_trees::expression::TableStructLiteralField {
             qualifier: None,
-            name: ident("kept", 18),
+            name: make_identifier("kept", 18),
             value: v_expr,
         },
     ]);
-    let lit_expr = syntax.expressions.insert_struct_literal_expression(
+    let literal_expression = syntax.expressions.insert_struct_literal_expression(
         syntax_trees::expression::TableStructLiteral {
-            constructor_name: ident("Mark", 12),
+            constructor_name: make_identifier("Mark", 12),
             fields: struct_fields,
             ..Default::default()
         },
         Default::default(),
     );
-    let helper_stmts = expression_body(&mut syntax, lit_expr);
+    let helper_statements = expression_body(&mut syntax, literal_expression);
     let helper_item = push_machine(
         &mut syntax,
-        non_crashing_machine(ident("project", 6)),
-        helper_params,
+        non_crashing_machine(make_identifier("project", 6)),
+        helper_parameters,
         mark,
-        helper_stmts,
+        helper_statements,
     );
 
-    let p_flag = make_param(&mut syntax, "flag", 40, bool_ty);
-    let entry_params = push_params(&mut syntax, &[p_flag]);
-    let flag_arg = make_name_expr(&mut syntax, "flag", 50);
-    let call_project = make_call_expr(&mut syntax, "project", &[flag_arg], 45);
+    let p_flag = make_state_parameter(&mut syntax, "flag", 40, bool_type);
+    let entry_parameters = push_parameters(&mut syntax, &[p_flag]);
+    let flag_argument = make_name_at_offset(&mut syntax, "flag", 50);
+    let call_project = make_call_expression(&mut syntax, "project", &[flag_argument], 45);
     let kept_member = syntax.expressions.insert_member_expression(
         syntax_trees::expression::TableMemberExpression {
             receiver: call_project,
-            access_source_span: span(56, 62),
+            access_source_span: fixture_span(56, 62),
             qualifier: None,
-            member: ident("kept", 58),
+            member: make_identifier("kept", 58),
             position: None,
             case_variant: None,
         },
@@ -889,14 +952,14 @@ fn lowers_inline_call_struct_member_projection_soundly() {
         facts: HandleSpan::from_parts(fact_h, 1),
         ..Default::default()
     });
-    let body_expr = make_name_expr(&mut syntax, "flag", 70);
-    let entry_stmts = expression_body(&mut syntax, body_expr);
+    let body_expression = make_name_at_offset(&mut syntax, "flag", 70);
+    let entry_statements = expression_body(&mut syntax, body_expression);
     let entry_item = push_contracted_machine(
         &mut syntax,
-        non_crashing_machine(ident("entry", 65)),
-        entry_params,
-        bool_ty,
-        entry_stmts,
+        non_crashing_machine(make_identifier("entry", 65)),
+        entry_parameters,
+        bool_type,
+        entry_statements,
         HandleSpan::from_parts(contract_h, 1),
     );
 
@@ -906,21 +969,22 @@ fn lowers_inline_call_struct_member_projection_soundly() {
     resolved.bind_type_symbol(&dense_index, mark, mark_symbol);
     let mark_type = typed.type_pool.intern_data(mark_symbol.raw());
     bind_type(&mut typed, &dense_index, mark, mark_type);
-    for expression in [lit_expr, call_project] {
-        bind_expr(&mut typed, &dense_index, expression, mark_type);
+    for expression in [literal_expression, call_project] {
+        bind_expression_type(&mut typed, &dense_index, expression, mark_type);
     }
-    for expression in [v_expr, flag_arg, kept_member] {
-        bind_expr(&mut typed, &dense_index, expression, TypeId::BOOL);
+    for expression in [v_expr, flag_argument, kept_member] {
+        bind_expression_type(&mut typed, &dense_index, expression, TypeId::BOOL);
     }
     let helper_sym = SymbolId::new(2).unwrap();
     let entry_sym = SymbolId::new(3).unwrap();
     resolved.bind_item_symbol(&dense_index, helper_item, helper_sym);
     resolved.bind_expression_symbol(&dense_index, call_project, helper_sym);
     resolved.bind_item_symbol(&dense_index, entry_item, entry_sym);
-    bind_type(&mut typed, &dense_index, bool_ty, TypeId::BOOL);
-    bind_expr(&mut typed, &dense_index, body_expr, TypeId::BOOL);
-    let entry_specialization = reg_mono(&mut prepared, &dense_index, entry_sym);
-    let compiled = lower_with_spec(
+    bind_type(&mut typed, &dense_index, bool_type, TypeId::BOOL);
+    bind_expression_type(&mut typed, &dense_index, body_expression, TypeId::BOOL);
+    let entry_specialization =
+        register_monomorphic_specialization(&mut prepared, &dense_index, entry_sym);
+    let compiled = lower_with_specialization(
         &syntax,
         &dense_index,
         &resolved,
@@ -946,42 +1010,46 @@ fn lowers_inline_call_struct_member_projection_soundly() {
 #[test]
 fn inlined_local_let_preserves_enclosing_formals() {
     let mut syntax = SyntaxTrees::new(SourceId(1));
-    let u64_ty = syntax.type_references.insert_named(ident("u64", 1));
-    let bool_ty = syntax.type_references.insert_named(ident("bool", 5));
+    let u64_ty = syntax
+        .type_references
+        .insert_named(make_identifier("u64", 1));
+    let bool_type = syntax
+        .type_references
+        .insert_named(make_identifier("bool", 5));
 
     // machine pred(x: u64) -> bool { let prev: u64 = x - 1; prev < x }
-    let p_x = make_param(&mut syntax, "x", 10, u64_ty);
-    let helper_params = push_params(&mut syntax, &[p_x]);
-    let x_ref1 = make_name_expr(&mut syntax, "x", 14);
+    let p_x = make_state_parameter(&mut syntax, "x", 10, u64_ty);
+    let helper_parameters = push_parameters(&mut syntax, &[p_x]);
+    let x_ref1 = make_name_at_offset(&mut syntax, "x", 14);
     let one_lit = integer(&mut syntax, 1);
     let x_minus_1 = make_binary(&mut syntax, BinaryOperator::Subtract, x_ref1, one_lit);
     let let_prev =
         syntax
             .statements
             .insert_local_data_statement(syntax_trees::statement::TableLocalData {
-                name: ident("prev", 20),
+                name: make_identifier("prev", 20),
                 type_reference: u64_ty,
                 initial_value: x_minus_1,
                 ..Default::default()
             });
-    let prev_ref = make_name_expr(&mut syntax, "prev", 26);
-    let x_ref2 = make_name_expr(&mut syntax, "x", 32);
+    let prev_ref = make_name_at_offset(&mut syntax, "prev", 26);
+    let x_ref2 = make_name_at_offset(&mut syntax, "x", 32);
     let prev_lt_x = make_binary(&mut syntax, BinaryOperator::Less, prev_ref, x_ref2);
-    let tail_stmt = expression_statement(&mut syntax, prev_lt_x);
-    let helper_stmts = push_statements(&mut syntax, &[let_prev, tail_stmt]);
+    let tail_statement = expression_statement(&mut syntax, prev_lt_x);
+    let helper_statements = push_statements(&mut syntax, &[let_prev, tail_statement]);
     let helper_item = push_machine(
         &mut syntax,
-        non_crashing_machine(ident("pred", 8)),
-        helper_params,
-        bool_ty,
-        helper_stmts,
+        non_crashing_machine(make_identifier("pred", 8)),
+        helper_parameters,
+        bool_type,
+        helper_statements,
     );
 
     // machine entry(n: u64) -> u64 requires pred(n) { n }
-    let p_n = make_param(&mut syntax, "n", 40, u64_ty);
-    let entry_params = push_params(&mut syntax, &[p_n]);
-    let n_arg = make_name_expr(&mut syntax, "n", 48);
-    let call_pred = make_call_expr(&mut syntax, "pred", &[n_arg], 44);
+    let p_n = make_state_parameter(&mut syntax, "n", 40, u64_ty);
+    let entry_parameters = push_parameters(&mut syntax, &[p_n]);
+    let n_arg = make_name_at_offset(&mut syntax, "n", 48);
+    let call_pred = make_call_expression(&mut syntax, "pred", &[n_arg], 44);
     let fact_h = syntax
         .items
         .append_proof_fact(ProofFact::Expression(call_pred));
@@ -990,14 +1058,14 @@ fn inlined_local_let_preserves_enclosing_formals() {
         facts: HandleSpan::from_parts(fact_h, 1),
         ..Default::default()
     });
-    let body_expr = make_name_expr(&mut syntax, "n", 56);
-    let entry_stmts = expression_body(&mut syntax, body_expr);
+    let body_expression = make_name_at_offset(&mut syntax, "n", 56);
+    let entry_statements = expression_body(&mut syntax, body_expression);
     let entry_item = push_contracted_machine(
         &mut syntax,
-        non_crashing_machine(ident("entry", 52)),
-        entry_params,
+        non_crashing_machine(make_identifier("entry", 52)),
+        entry_parameters,
         u64_ty,
-        entry_stmts,
+        entry_statements,
         HandleSpan::from_parts(contract_h, 1),
     );
 
@@ -1008,11 +1076,12 @@ fn inlined_local_let_preserves_enclosing_formals() {
     resolved.bind_expression_symbol(&dense_index, call_pred, helper_sym);
     resolved.bind_item_symbol(&dense_index, entry_item, entry_sym);
     bind_type(&mut typed, &dense_index, u64_ty, TypeId::U64);
-    bind_type(&mut typed, &dense_index, bool_ty, TypeId::BOOL);
-    bind_expr(&mut typed, &dense_index, body_expr, TypeId::U64);
-    reg_mono(&mut prepared, &dense_index, entry_sym);
-    let compiled = lower_with_spec(&syntax, &dense_index, &resolved, &typed, &prepared, None)
-        .expect("inlined `let prev = x - 1; prev < x` must preserve enclosing formal `x`");
+    bind_type(&mut typed, &dense_index, bool_type, TypeId::BOOL);
+    bind_expression_type(&mut typed, &dense_index, body_expression, TypeId::U64);
+    register_monomorphic_specialization(&mut prepared, &dense_index, entry_sym);
+    let compiled =
+        lower_with_specialization(&syntax, &dense_index, &resolved, &typed, &prepared, None)
+            .expect("inlined `let prev = x - 1; prev < x` must preserve enclosing formal `x`");
     assert!(
         !compiled.module.machines[0].contract.requires.is_empty(),
         "expected lowered requires proposition from pred(n)"
@@ -1023,43 +1092,45 @@ fn inlined_local_let_preserves_enclosing_formals() {
 fn float_meaning_identity_retains_projected_sources_in_both_contracts() {
     let build_case = |kind: CapabilityContractKind| {
         let mut syntax = SyntaxTrees::new(SourceId(1));
-        let f64_ty = syntax.type_references.insert_named(ident("f64", 1));
-        let p_x = make_param(&mut syntax, "x", 10, f64_ty);
-        let params = push_params(&mut syntax, &[p_x]);
-        let lhs_arg = make_name_expr(&mut syntax, "x", 20);
+        let f64_ty = syntax
+            .type_references
+            .insert_named(make_identifier("f64", 1));
+        let p_x = make_state_parameter(&mut syntax, "x", 10, f64_ty);
+        let parameters = push_parameters(&mut syntax, &[p_x]);
+        let left_argument = make_name_at_offset(&mut syntax, "x", 20);
         let m0 = syntax
             .expressions
-            .append_identifier_path_member(ident("F64", 16));
+            .append_identifier_path_member(make_identifier("F64", 16));
         let _m1 = syntax
             .expressions
-            .append_identifier_path_member(ident("meaning", 20));
+            .append_identifier_path_member(make_identifier("meaning", 20));
         let f64_meaning_callee = syntax.expressions.insert(ExpressionNode::Name {
             members: HandleSpan::from_parts(m0, 2),
             application: None,
         });
-        let lhs_a0 = syntax.expressions.append_expression_handle(lhs_arg);
-        let lhs_call = syntax
+        let lhs_a0 = syntax.expressions.append_expression_handle(left_argument);
+        let left_call = syntax
             .expressions
             .insert(ExpressionNode::Call(std::sync::Arc::new(bare_call(
                 f64_meaning_callee,
-                ident("meaning", 20),
+                make_identifier("meaning", 20),
                 HandleSpan::from_parts(lhs_a0, 1),
             ))));
-        let rhs_arg = make_name_expr(&mut syntax, "x", 34);
-        let rhs_a0 = syntax.expressions.append_expression_handle(rhs_arg);
-        let rhs_call = syntax
+        let right_argument = make_name_at_offset(&mut syntax, "x", 34);
+        let rhs_a0 = syntax.expressions.append_expression_handle(right_argument);
+        let right_call = syntax
             .expressions
             .insert(ExpressionNode::Call(std::sync::Arc::new(bare_call(
                 f64_meaning_callee,
-                ident("meaning", 30),
+                make_identifier("meaning", 30),
                 HandleSpan::from_parts(rhs_a0, 1),
             ))));
         let id_m0 = syntax
             .expressions
-            .append_identifier_path_member(ident("proof", 40));
+            .append_identifier_path_member(make_identifier("proof", 40));
         let _id_m1 = syntax
             .expressions
-            .append_identifier_path_member(ident("Identity", 46));
+            .append_identifier_path_member(make_identifier("Identity", 46));
         let id_callee = syntax.expressions.insert(ExpressionNode::Name {
             members: HandleSpan::from_parts(id_m0, 2),
             application: Some(std::sync::Arc::new(
@@ -1067,20 +1138,24 @@ fn float_meaning_identity_retains_projected_sources_in_both_contracts() {
                     member: arena::Handle::invalid(),
                     lifetime_arguments: std::sync::Arc::from([]),
                     arguments: vec![syntax_trees::expression::StaticMachineArgument {
-                        path: vec![ident("float_meaning", 55), ident("FloatMeaning", 70)].into(),
+                        path: vec![
+                            make_identifier("float_meaning", 55),
+                            make_identifier("FloatMeaning", 70),
+                        ]
+                        .into(),
                         ..Default::default()
                     }]
                     .into(),
                 },
             )),
         });
-        let id_a0 = syntax.expressions.append_expression_handle(lhs_call);
-        let _id_a1 = syntax.expressions.append_expression_handle(rhs_call);
+        let id_a0 = syntax.expressions.append_expression_handle(left_call);
+        let _id_a1 = syntax.expressions.append_expression_handle(right_call);
         let id_call = syntax
             .expressions
             .insert(ExpressionNode::Call(std::sync::Arc::new(bare_call(
                 id_callee,
-                ident("Identity", 46),
+                make_identifier("Identity", 46),
                 HandleSpan::from_parts(id_a0, 2),
             ))));
         let fact_h = syntax
@@ -1091,19 +1166,19 @@ fn float_meaning_identity_retains_projected_sources_in_both_contracts() {
             facts: HandleSpan::from_parts(fact_h, 1),
             ..Default::default()
         });
-        let body_expr = make_name_expr(&mut syntax, "x", 100);
-        let stmts = expression_body(&mut syntax, body_expr);
+        let body_expression = make_name_at_offset(&mut syntax, "x", 100);
+        let statements = expression_body(&mut syntax, body_expression);
         let item = push_contracted_machine(
             &mut syntax,
-            non_crashing_machine(ident("wrap", 96)),
-            params,
+            non_crashing_machine(make_identifier("wrap", 96)),
+            parameters,
             f64_ty,
-            stmts,
+            statements,
             HandleSpan::from_parts(contract_h, 1),
         );
         let (dense_index, mut resolved, mut typed, mut prepared) = build_side_tables(&syntax, 32);
-        let sym = SymbolId::new(2).unwrap();
-        resolved.bind_item_symbol(&dense_index, item, sym);
+        let symbol = SymbolId::new(2).unwrap();
+        resolved.bind_item_symbol(&dense_index, item, symbol);
         use symbol_resolved_trees::side_table::{IntrinsicDeclaration, StaticDescriptor};
         let projection = SymbolId::new(3).unwrap();
         let meaning = SymbolId::new(4).unwrap();
@@ -1114,17 +1189,17 @@ fn float_meaning_identity_retains_projected_sources_in_both_contracts() {
             (meaning, IntrinsicDeclaration::FloatMeaning),
             (identity, IntrinsicDeclaration::Identity),
         ]);
-        for expression in [lhs_call, rhs_call] {
+        for expression in [left_call, right_call] {
             resolved.bind_expression_symbol(&dense_index, expression, projection);
         }
         assert!(resolved.bind_static_descriptor(
-            ident("FloatMeaning", 70).source_span(),
+            make_identifier("FloatMeaning", 70).source_span(),
             StaticDescriptor::Data(meaning),
         ));
         bind_type(&mut typed, &dense_index, f64_ty, TypeId::F64);
-        bind_expr(&mut typed, &dense_index, body_expr, TypeId::F64);
-        reg_mono(&mut prepared, &dense_index, sym);
-        lower_with_spec(&syntax, &dense_index, &resolved, &typed, &prepared, None)
+        bind_expression_type(&mut typed, &dense_index, body_expression, TypeId::F64);
+        register_monomorphic_specialization(&mut prepared, &dense_index, symbol);
+        lower_with_specialization(&syntax, &dense_index, &resolved, &typed, &prepared, None)
     };
 
     assert!(
@@ -1141,11 +1216,13 @@ fn float_meaning_identity_retains_projected_sources_in_both_contracts() {
 fn lowers_wrapping_contract_arithmetic_while_keeping_plain_integers_exact() {
     let build_case = |wrapping_policy: bool| {
         let mut syntax = SyntaxTrees::new(SourceId(1));
-        let base_i32 = syntax.type_references.insert_named(ident("i32", 1));
-        let param_ty = if wrapping_policy {
+        let base_i32 = syntax
+            .type_references
+            .insert_named(make_identifier("i32", 1));
+        let parameter_type = if wrapping_policy {
             let constraint = syntax.type_references.insert_constraints([
                 syntax_trees::types::DomainConstraint {
-                    name: ident("|numeric_policy|::Wrapping", 8),
+                    name: make_identifier("|numeric_policy|::Wrapping", 8),
                     arguments: HandleSpan::empty(),
                 },
             ]);
@@ -1155,9 +1232,9 @@ fn lowers_wrapping_contract_arithmetic_while_keeping_plain_integers_exact() {
         } else {
             base_i32
         };
-        let p_a = make_param(&mut syntax, "a", 20, param_ty);
-        let params = push_params(&mut syntax, &[p_a]);
-        let a_ref = make_name_expr(&mut syntax, "a", 30);
+        let p_a = make_state_parameter(&mut syntax, "a", 20, parameter_type);
+        let parameters = push_parameters(&mut syntax, &[p_a]);
+        let a_ref = make_name_at_offset(&mut syntax, "a", 30);
         let twenty = integer(&mut syntax, 20);
         let mul = make_binary(&mut syntax, BinaryOperator::Multiply, a_ref, twenty);
         let zero = integer(&mut syntax, 0);
@@ -1168,24 +1245,24 @@ fn lowers_wrapping_contract_arithmetic_while_keeping_plain_integers_exact() {
             facts: HandleSpan::from_parts(fact_h, 1),
             ..Default::default()
         });
-        let stmts = expression_body(&mut syntax, ExpressionHandle::invalid());
+        let statements = expression_body(&mut syntax, ExpressionHandle::invalid());
         let machine_item = push_contracted_machine(
             &mut syntax,
-            non_crashing_machine(ident("entry", 45)),
-            params,
+            non_crashing_machine(make_identifier("entry", 45)),
+            parameters,
             syntax_trees::types::TypeReferenceHandle::invalid(),
-            stmts,
+            statements,
             HandleSpan::from_parts(contract_h, 1),
         );
         let policy_item =
             syntax.push_root_item(Item::Domain(syntax_trees::item::DomainDefinition {
-                name: ident("Wrapping", 2),
+                name: make_identifier("Wrapping", 2),
                 target_type: base_i32,
                 ..Default::default()
             }));
 
         let (dense_index, mut resolved, mut typed, mut prepared) = build_side_tables(&syntax, 32);
-        let sym = SymbolId::new(2).unwrap();
+        let symbol = SymbolId::new(2).unwrap();
         if wrapping_policy {
             let wrapping = SymbolId::new(3).unwrap();
             resolved.bind_item_symbol(&dense_index, policy_item, wrapping);
@@ -1193,12 +1270,12 @@ fn lowers_wrapping_contract_arithmetic_while_keeping_plain_integers_exact() {
                 wrapping,
                 symbol_resolved_trees::side_table::IntrinsicDeclaration::Wrapping,
             ));
-            assert!(resolved.bind_constraint_domain(&dense_index, param_ty, 0, wrapping));
+            assert!(resolved.bind_constraint_domain(&dense_index, parameter_type, 0, wrapping));
         }
-        resolved.bind_item_symbol(&dense_index, machine_item, sym);
-        bind_type(&mut typed, &dense_index, param_ty, TypeId::I32);
-        reg_mono(&mut prepared, &dense_index, sym);
-        lower_with_spec(&syntax, &dense_index, &resolved, &typed, &prepared, None)
+        resolved.bind_item_symbol(&dense_index, machine_item, symbol);
+        bind_type(&mut typed, &dense_index, parameter_type, TypeId::I32);
+        register_monomorphic_specialization(&mut prepared, &dense_index, symbol);
+        lower_with_specialization(&syntax, &dense_index, &resolved, &typed, &prepared, None)
     };
 
     let wrapping = build_case(true).expect("wrapping formal arithmetic should lower");
@@ -1232,28 +1309,32 @@ fn lowers_wrapping_contract_arithmetic_while_keeping_plain_integers_exact() {
 fn sets_boundary_termination_envelope_from_terminates_guarantee() {
     let build_case = |terminates_guarantee: bool| {
         let mut syntax = SyntaxTrees::new(SourceId(1));
-        let sig_node = syntax
-            .items
-            .insert_state_signature(&syntax_trees::item::StateSignature {
-                name: ident("write_line", 10),
-                terminates_guarantee,
-                ..Default::default()
-            });
-        let sig = syntax.items.append_state_signature_handle(sig_node);
+        let signature_node =
+            syntax
+                .items
+                .insert_state_signature(&syntax_trees::item::StateSignature {
+                    name: make_identifier("write_line", 10),
+                    terminates_guarantee,
+                    ..Default::default()
+                });
+        let signature = syntax.items.append_state_signature_handle(signature_node);
         syntax.push_root_item(Item::Trait(syntax_trees::item::TraitDefinition {
             is_boundary: true,
-            ..plain_trait(ident("Console", 1), HandleSpan::from_parts(sig, 1))
+            ..plain_trait(
+                make_identifier("Console", 1),
+                HandleSpan::from_parts(signature, 1),
+            )
         }));
 
-        let stmts = expression_body(&mut syntax, ExpressionHandle::invalid());
+        let statements = expression_body(&mut syntax, ExpressionHandle::invalid());
         let state = syntax.items.insert_state(&State {
-            name: ident("main", 30),
-            statements: stmts,
+            name: make_identifier("main", 30),
+            statements,
             ..Default::default()
         });
         let states = push_states(&mut syntax, &[state]);
         let machine_item = syntax.push_root_item(Item::Machine(Machine {
-            name: ident("main", 30),
+            name: make_identifier("main", 30),
             is_public: true,
             declares_no_crash_route: true,
             terminates_guarantee: true,
@@ -1262,9 +1343,9 @@ fn sets_boundary_termination_envelope_from_terminates_guarantee() {
         }));
 
         let (dense_index, mut resolved, typed, mut prepared) = build_side_tables(&syntax, 32);
-        let sym = SymbolId::new(2).unwrap();
-        resolved.bind_item_symbol(&dense_index, machine_item, sym);
-        reg_mono(&mut prepared, &dense_index, sym);
+        let symbol = SymbolId::new(2).unwrap();
+        resolved.bind_item_symbol(&dense_index, machine_item, symbol);
+        register_monomorphic_specialization(&mut prepared, &dense_index, symbol);
         let mut context =
             super::SideTableContext::new(&syntax, &dense_index, &resolved, &typed, &prepared);
         let _ = super::super::declarations::lower_declarations_and_signatures(
@@ -1298,29 +1379,33 @@ fn sets_boundary_termination_envelope_from_terminates_guarantee() {
 fn deref_shared_float_bits_cast_lowers_and_refuses_wrong_width() {
     let build_case = |target_name: &str, target_type_id: TypeId| {
         let mut syntax = SyntaxTrees::new(SourceId(1));
-        let f64_ty = syntax.type_references.insert_named(ident("f64", 1));
-        let target_scalar_ty = syntax.type_references.insert_named(ident(target_name, 5));
-        let target_ref_ty =
+        let f64_ty = syntax
+            .type_references
+            .insert_named(make_identifier("f64", 1));
+        let target_scalar_type = syntax
+            .type_references
+            .insert_named(make_identifier(target_name, 5));
+        let target_ref_type =
             syntax
                 .type_references
                 .insert(syntax_trees::types::TypeReferenceNode::Reference {
                     lifetime: None,
                     access: language_core::ReferenceAccess::Shared,
-                    referee: target_scalar_ty,
+                    referee: target_scalar_type,
                 });
-        let p_val = make_param(&mut syntax, "value", 10, f64_ty);
-        let params = push_params(&mut syntax, &[p_val]);
-        let val_ref = make_name_expr(&mut syntax, "value", 20);
+        let p_val = make_state_parameter(&mut syntax, "value", 10, f64_ty);
+        let parameters = push_parameters(&mut syntax, &[p_val]);
+        let val_ref = make_name_at_offset(&mut syntax, "value", 20);
         let borrow_val = syntax.expressions.insert(ExpressionNode::Borrow(
             syntax_trees::expression::TableBorrowExpression {
                 access: language_core::ReferenceAccess::Shared,
                 target: val_ref,
             },
         ));
-        let cast_expr = syntax.expressions.insert_cast_expression(
+        let cast_expression = syntax.expressions.insert_cast_expression(
             syntax_trees::expression::TableCastExpression {
                 value: borrow_val,
-                target_type: target_ref_ty,
+                target_type: target_ref_type,
                 target_label: HandleSpan::empty(),
                 domain: numerics::arithmetic::ArithmeticDomain::Exact,
                 semantic_domain: HandleSpan::empty(),
@@ -1331,40 +1416,45 @@ fn deref_shared_float_bits_cast_lowers_and_refuses_wrong_width() {
             },
             Default::default(),
         );
-        let deref_expr = syntax.expressions.insert(ExpressionNode::Unary(
+        let deref_expression = syntax.expressions.insert(ExpressionNode::Unary(
             syntax_trees::expression::TableUnaryExpression {
                 operator: super::UnaryOperator::Dereference,
-                operand: cast_expr,
+                operand: cast_expression,
             },
         ));
-        let result_ref = make_name_expr(&mut syntax, "result", 30);
-        let eq_expr = make_binary(&mut syntax, BinaryOperator::Equal, result_ref, deref_expr);
+        let result_ref = make_name_at_offset(&mut syntax, "result", 30);
+        let equality_expression = make_binary(
+            &mut syntax,
+            BinaryOperator::Equal,
+            result_ref,
+            deref_expression,
+        );
         let fact_h = syntax
             .items
-            .append_proof_fact(ProofFact::Expression(eq_expr));
+            .append_proof_fact(ProofFact::Expression(equality_expression));
         let contract_h = syntax.items.append_capability_contract(CapabilityContract {
             kind: CapabilityContractKind::Ensures,
             facts: HandleSpan::from_parts(fact_h, 1),
             ..Default::default()
         });
         let body_lit = integer(&mut syntax, 0);
-        let stmts = expression_body(&mut syntax, body_lit);
+        let statements = expression_body(&mut syntax, body_lit);
         let item = push_contracted_machine(
             &mut syntax,
-            non_crashing_machine(ident("to_bits", 40)),
-            params,
-            target_scalar_ty,
-            stmts,
+            non_crashing_machine(make_identifier("to_bits", 40)),
+            parameters,
+            target_scalar_type,
+            statements,
             HandleSpan::from_parts(contract_h, 1),
         );
         let (dense_index, mut resolved, mut typed, mut prepared) = build_side_tables(&syntax, 32);
-        let sym = SymbolId::new(2).unwrap();
-        resolved.bind_item_symbol(&dense_index, item, sym);
+        let symbol = SymbolId::new(2).unwrap();
+        resolved.bind_item_symbol(&dense_index, item, symbol);
         bind_type(&mut typed, &dense_index, f64_ty, TypeId::F64);
-        bind_type(&mut typed, &dense_index, target_scalar_ty, target_type_id);
-        bind_expr(&mut typed, &dense_index, body_lit, target_type_id);
-        reg_mono(&mut prepared, &dense_index, sym);
-        lower_with_spec(&syntax, &dense_index, &resolved, &typed, &prepared, None)
+        bind_type(&mut typed, &dense_index, target_scalar_type, target_type_id);
+        bind_expression_type(&mut typed, &dense_index, body_lit, target_type_id);
+        register_monomorphic_specialization(&mut prepared, &dense_index, symbol);
+        lower_with_specialization(&syntax, &dense_index, &resolved, &typed, &prepared, None)
     };
 
     assert!(
@@ -1381,31 +1471,33 @@ fn deref_shared_float_bits_cast_lowers_and_refuses_wrong_width() {
 fn synthesizes_pure_boolean_literal_helper_ensures_for_both_true_and_false() {
     let build_case = |literal_bool: bool| {
         let mut syntax = SyntaxTrees::new(SourceId(1));
-        let bool_ty = syntax.type_references.insert_named(ident("bool", 1));
-        let p_kept = make_param(&mut syntax, "kept", 10, bool_ty);
-        let params = push_params(&mut syntax, &[p_kept]);
-        let body_expr = syntax
+        let bool_type = syntax
+            .type_references
+            .insert_named(make_identifier("bool", 1));
+        let p_kept = make_state_parameter(&mut syntax, "kept", 10, bool_type);
+        let parameters = push_parameters(&mut syntax, &[p_kept]);
+        let body_expression = syntax
             .expressions
             .insert(ExpressionNode::Boolean(literal_bool));
-        let stmts = expression_body(&mut syntax, body_expr);
+        let statements = expression_body(&mut syntax, body_expression);
         let machine_item = push_machine(
             &mut syntax,
             Machine {
                 is_public: false,
-                ..non_crashing_machine(ident("premise", 5))
+                ..non_crashing_machine(make_identifier("premise", 5))
             },
-            params,
-            bool_ty,
-            stmts,
+            parameters,
+            bool_type,
+            statements,
         );
 
         let (dense_index, mut resolved, mut typed, mut prepared) = build_side_tables(&syntax, 32);
-        let sym = SymbolId::new(2).unwrap();
-        resolved.bind_item_symbol(&dense_index, machine_item, sym);
-        bind_type(&mut typed, &dense_index, bool_ty, TypeId::BOOL);
-        bind_expr(&mut typed, &dense_index, body_expr, TypeId::BOOL);
-        reg_mono(&mut prepared, &dense_index, sym);
-        lower_with_spec(&syntax, &dense_index, &resolved, &typed, &prepared, None)
+        let symbol = SymbolId::new(2).unwrap();
+        resolved.bind_item_symbol(&dense_index, machine_item, symbol);
+        bind_type(&mut typed, &dense_index, bool_type, TypeId::BOOL);
+        bind_expression_type(&mut typed, &dense_index, body_expression, TypeId::BOOL);
+        register_monomorphic_specialization(&mut prepared, &dense_index, symbol);
+        lower_with_specialization(&syntax, &dense_index, &resolved, &typed, &prepared, None)
             .expect("pure boolean helper should lower")
     };
 
@@ -1451,20 +1543,25 @@ fn access_policy_domain_membership_refuses_direct_and_inherited_contracts_while_
         let mut syntax = SyntaxTrees::new(SourceId(1));
         let u64_target = syntax
             .type_references
-            .insert(TypeReferenceNode::Named(ident("u64", 1)));
+            .insert(TypeReferenceNode::Named(make_identifier("u64", 1)));
         let u64_param_ty = syntax
             .type_references
-            .insert(TypeReferenceNode::Named(ident("u64", 1)));
+            .insert(TypeReferenceNode::Named(make_identifier("u64", 1)));
         let u64_ret_ty = syntax
             .type_references
-            .insert(TypeReferenceNode::Named(ident("u64", 1)));
+            .insert(TypeReferenceNode::Named(make_identifier("u64", 1)));
 
         let domain_fact = if has_access_policy {
             HandleSpan::empty()
         } else {
-            let self_expr = make_name_expr(&mut syntax, "self", 1);
-            let zero_expr = integer(&mut syntax, 0);
-            let gt_zero = make_binary(&mut syntax, BinaryOperator::Greater, self_expr, zero_expr);
+            let self_expr = make_name_at_offset(&mut syntax, "self", 1);
+            let zero_expression = integer(&mut syntax, 0);
+            let gt_zero = make_binary(
+                &mut syntax,
+                BinaryOperator::Greater,
+                self_expr,
+                zero_expression,
+            );
             let fact_h = syntax
                 .items
                 .append_proof_fact(ProofFact::Expression(gt_zero));
@@ -1473,7 +1570,7 @@ fn access_policy_domain_membership_refuses_direct_and_inherited_contracts_while_
         let access_policy =
             has_access_policy.then(|| std::sync::Arc::new(StaticMachineArgument::default()));
         let domain_item = syntax.push_root_item(Item::Domain(DomainDefinition {
-            name: ident("Fair", 1),
+            name: make_identifier("Fair", 1),
             target_type: u64_target,
             is_public: true,
             access_policy,
@@ -1481,8 +1578,10 @@ fn access_policy_domain_membership_refuses_direct_and_inherited_contracts_while_
             ..Default::default()
         }));
 
-        let req_val = make_name_expr(&mut syntax, "value", 2);
-        let req_domain_h = syntax.items.append_identifier_path_member(ident("Fair", 2));
+        let req_val = make_name_at_offset(&mut syntax, "value", 2);
+        let req_domain_h = syntax
+            .items
+            .append_identifier_path_member(make_identifier("Fair", 2));
         let req_domain_path = HandleSpan::from_parts(req_domain_h, 1);
         let req_fact_h =
             syntax
@@ -1502,31 +1601,32 @@ fn access_policy_domain_membership_refuses_direct_and_inherited_contracts_while_
 
         let mut inherited_trait = None;
         let (machine_contracts, satisfies_span) = if inherited_via_satisfies {
-            let sig_param_ty = syntax
+            let signature_parameter_type = syntax
                 .type_references
-                .insert(TypeReferenceNode::Named(ident("u64", 3)));
-            let sig_ret_ty = syntax
+                .insert(TypeReferenceNode::Named(make_identifier("u64", 3)));
+            let signature_return_type = syntax
                 .type_references
-                .insert(TypeReferenceNode::Named(ident("u64", 3)));
-            let sig_param = make_param(&mut syntax, "value", 3, sig_param_ty);
-            let sig_params = push_params(&mut syntax, &[sig_param]);
-            let sig_handle = syntax.items.insert_state_signature(&StateSignature {
-                name: ident("step", 3),
-                parameters: sig_params,
-                return_type: sig_ret_ty,
+                .insert(TypeReferenceNode::Named(make_identifier("u64", 3)));
+            let signature_parameter =
+                make_state_parameter(&mut syntax, "value", 3, signature_parameter_type);
+            let signature_parameters = push_parameters(&mut syntax, &[signature_parameter]);
+            let signature_handle = syntax.items.insert_state_signature(&StateSignature {
+                name: make_identifier("step", 3),
+                parameters: signature_parameters,
+                return_type: signature_return_type,
                 contracts: req_contract,
                 ..Default::default()
             });
-            let sig_slot = syntax.items.append_state_signature_handle(sig_handle);
+            let signature_slot = syntax.items.append_state_signature_handle(signature_handle);
             let contract_item = syntax.push_root_item(Item::Trait(plain_trait(
-                ident("StepContract", 3),
-                HandleSpan::from_parts(sig_slot, 1),
+                make_identifier("StepContract", 3),
+                HandleSpan::from_parts(signature_slot, 1),
             )));
-            let trait_name = ident("StepContract", 4);
+            let trait_name = make_identifier("StepContract", 4);
             inherited_trait = Some((contract_item, trait_name.source_span()));
             let sat_h = syntax.items.append_satisfies_clause(SatisfiesClause {
                 trait_name,
-                requirement: Some(ident("step", 4)),
+                requirement: Some(make_identifier("step", 4)),
                 ..Default::default()
             });
             (HandleSpan::empty(), HandleSpan::from_parts(sat_h, 1))
@@ -1534,20 +1634,20 @@ fn access_policy_domain_membership_refuses_direct_and_inherited_contracts_while_
             (req_contract, HandleSpan::empty())
         };
 
-        let param = make_param(&mut syntax, "value", 5, u64_param_ty);
-        let params = push_params(&mut syntax, &[param]);
-        let body_expr = make_name_expr(&mut syntax, "value", 5);
-        let stmts = expression_body(&mut syntax, body_expr);
+        let parameter = make_state_parameter(&mut syntax, "value", 5, u64_param_ty);
+        let parameters = push_parameters(&mut syntax, &[parameter]);
+        let body_expression = make_name_at_offset(&mut syntax, "value", 5);
+        let statements = expression_body(&mut syntax, body_expression);
         let machine_item = push_machine(
             &mut syntax,
             Machine {
                 satisfies: satisfies_span,
                 contracts: machine_contracts,
-                ..total_machine(ident("consume", 5))
+                ..total_machine(make_identifier("consume", 5))
             },
-            params,
+            parameters,
             u64_ret_ty,
-            stmts,
+            statements,
         );
 
         let (dense_index, mut resolved, mut typed, mut prepared) = build_side_tables(&syntax, 32);
@@ -1563,11 +1663,11 @@ fn access_policy_domain_membership_refuses_direct_and_inherited_contracts_while_
         for ty_ref in [u64_target, u64_param_ty, u64_ret_ty] {
             bind_type(&mut typed, &dense_index, ty_ref, TypeId::U64);
         }
-        for expr in [req_val, body_expr] {
-            bind_expr(&mut typed, &dense_index, expr, TypeId::U64);
+        for expression in [req_val, body_expression] {
+            bind_expression_type(&mut typed, &dense_index, expression, TypeId::U64);
         }
-        reg_mono(&mut prepared, &dense_index, machine_sym);
-        lower_with_spec(&syntax, &dense_index, &resolved, &typed, &prepared, None)
+        register_monomorphic_specialization(&mut prepared, &dense_index, machine_sym);
+        lower_with_specialization(&syntax, &dense_index, &resolved, &typed, &prepared, None)
     };
 
     // Positive: plain predicate domain expands cleanly on both direct and inherited contracts.
@@ -1601,21 +1701,26 @@ fn mixed_width_integer_contract_comparison_embeds_into_integer_math() {
     let mut syntax = SyntaxTrees::new(SourceId(1));
     let u64_ty = syntax
         .type_references
-        .insert(TypeReferenceNode::Named(ident("u64", 1)));
+        .insert(TypeReferenceNode::Named(make_identifier("u64", 1)));
     let u16_ty = syntax
         .type_references
-        .insert(TypeReferenceNode::Named(ident("u16", 2)));
+        .insert(TypeReferenceNode::Named(make_identifier("u16", 2)));
 
-    let param = make_param(&mut syntax, "count", 3, u64_ty);
-    let params = push_params(&mut syntax, &[param]);
+    let parameter = make_state_parameter(&mut syntax, "count", 3, u64_ty);
+    let parameters = push_parameters(&mut syntax, &[parameter]);
 
     // `ensures result == count` where `result: u16` and `count: u64`
-    let res_expr = make_name_expr(&mut syntax, "result", 4);
-    let cnt_expr = make_name_expr(&mut syntax, "count", 5);
-    let eq_expr = make_binary(&mut syntax, BinaryOperator::Equal, res_expr, cnt_expr);
+    let result_expression = make_name_at_offset(&mut syntax, "result", 4);
+    let count_expression = make_name_at_offset(&mut syntax, "count", 5);
+    let equality_expression = make_binary(
+        &mut syntax,
+        BinaryOperator::Equal,
+        result_expression,
+        count_expression,
+    );
     let fact_h = syntax
         .items
-        .append_proof_fact(ProofFact::Expression(eq_expr));
+        .append_proof_fact(ProofFact::Expression(equality_expression));
     let contract_h = syntax.items.append_capability_contract(CapabilityContract {
         kind: CapabilityContractKind::Ensures,
         facts: HandleSpan::from_parts(fact_h, 1),
@@ -1623,16 +1728,16 @@ fn mixed_width_integer_contract_comparison_embeds_into_integer_math() {
     });
 
     let zero_u16 = integer(&mut syntax, 0);
-    let stmts = expression_body(&mut syntax, zero_u16);
+    let statements = expression_body(&mut syntax, zero_u16);
     let machine_item = push_machine(
         &mut syntax,
         Machine {
             contracts: HandleSpan::from_parts(contract_h, 1),
-            ..total_machine(ident("produce", 6))
+            ..total_machine(make_identifier("produce", 6))
         },
-        params,
+        parameters,
         u16_ty,
-        stmts,
+        statements,
     );
 
     let (dense_index, mut resolved, mut typed, mut prepared) = build_side_tables(&syntax, 32);
@@ -1640,14 +1745,15 @@ fn mixed_width_integer_contract_comparison_embeds_into_integer_math() {
     resolved.bind_item_symbol(&dense_index, machine_item, machine_sym);
     bind_type(&mut typed, &dense_index, u64_ty, TypeId::U64);
     bind_type(&mut typed, &dense_index, u16_ty, TypeId::U16);
-    bind_expr(&mut typed, &dense_index, res_expr, TypeId::U16);
-    bind_expr(&mut typed, &dense_index, cnt_expr, TypeId::U64);
-    bind_expr(&mut typed, &dense_index, eq_expr, TypeId::BOOL);
-    bind_expr(&mut typed, &dense_index, zero_u16, TypeId::U16);
-    reg_mono(&mut prepared, &dense_index, machine_sym);
+    bind_expression_type(&mut typed, &dense_index, result_expression, TypeId::U16);
+    bind_expression_type(&mut typed, &dense_index, count_expression, TypeId::U64);
+    bind_expression_type(&mut typed, &dense_index, equality_expression, TypeId::BOOL);
+    bind_expression_type(&mut typed, &dense_index, zero_u16, TypeId::U16);
+    register_monomorphic_specialization(&mut prepared, &dense_index, machine_sym);
 
-    let elaboration = lower_with_spec(&syntax, &dense_index, &resolved, &typed, &prepared, None)
-        .expect("mixed-width integer comparison in ensures must lower");
+    let elaboration =
+        lower_with_specialization(&syntax, &dense_index, &resolved, &typed, &prepared, None)
+            .expect("mixed-width integer comparison in ensures must lower");
     assert!(
         elaboration.module.machines[0]
             .contract
@@ -1668,21 +1774,21 @@ fn pure_boolean_literal_body_synthesizes_ensures_for_transition_and_call_bodies(
 
     let build_bool_machine = |use_constant_true: bool, use_transition_tail: bool| {
         let mut syntax = SyntaxTrees::new(SourceId(1));
-        let bool_ty = syntax
+        let bool_type = syntax
             .type_references
-            .insert(TypeReferenceNode::Named(ident("bool", 1)));
-        let param = make_param(&mut syntax, "flag", 2, bool_ty);
-        let params = push_params(&mut syntax, &[param]);
+            .insert(TypeReferenceNode::Named(make_identifier("bool", 1)));
+        let parameter = make_state_parameter(&mut syntax, "flag", 2, bool_type);
+        let parameters = push_parameters(&mut syntax, &[parameter]);
 
-        let helper_body_expr = if use_constant_true {
+        let helper_body_expression = if use_constant_true {
             syntax.expressions.insert(ExpressionNode::Boolean(true))
         } else {
-            make_name_expr(&mut syntax, "flag", 3)
+            make_name_at_offset(&mut syntax, "flag", 3)
         };
         let helper_stmt = if use_transition_tail {
             let target_h = syntax
                 .statements
-                .insert_transition_target(TransitionTargetNode::Value(helper_body_expr));
+                .insert_transition_target(TransitionTargetNode::Value(helper_body_expression));
             syntax
                 .statements
                 .insert_transition_statement(TableTransition {
@@ -1697,33 +1803,35 @@ fn pure_boolean_literal_body_synthesizes_ensures_for_transition_and_call_bodies(
                     source_span: SourceSpan::default(),
                 })
         } else {
-            expression_statement(&mut syntax, helper_body_expr)
+            expression_statement(&mut syntax, helper_body_expression)
         };
-        let helper_stmts = push_statements(&mut syntax, &[helper_stmt]);
+        let helper_statements = push_statements(&mut syntax, &[helper_stmt]);
         let helper_item = push_machine(
             &mut syntax,
             Machine {
                 is_public: false,
-                ..total_machine(ident("always_holds", 4))
+                ..total_machine(make_identifier("always_holds", 4))
             },
-            params,
-            bool_ty,
-            helper_stmts,
+            parameters,
+            bool_type,
+            helper_statements,
         );
 
-        let wrapper_param = make_param(&mut syntax, "flag", 5, bool_ty);
-        let wrapper_params = push_params(&mut syntax, &[wrapper_param]);
-        let call_arg = make_name_expr(&mut syntax, "flag", 6);
-        let call_args = syntax.expressions.insert_expression_handles([call_arg]);
-        let call_expr = syntax
+        let wrapper_parameter = make_state_parameter(&mut syntax, "flag", 5, bool_type);
+        let wrapper_parameters = push_parameters(&mut syntax, &[wrapper_parameter]);
+        let call_argument = make_name_at_offset(&mut syntax, "flag", 6);
+        let call_arguments = syntax
+            .expressions
+            .insert_expression_handles([call_argument]);
+        let call_expression = syntax
             .expressions
             .insert(ExpressionNode::Call(std::sync::Arc::new(bare_call(
                 ExpressionHandle::invalid(),
-                ident("always_holds", 7),
-                call_args,
+                make_identifier("always_holds", 7),
+                call_arguments,
             ))));
         let call_stmt = syntax.statements.insert(StatementNode::Call(TableCall {
-            expression: call_expr,
+            expression: call_expression,
             discards_result: false,
         }));
         let wrapper_stmts = push_statements(&mut syntax, &[call_stmt]);
@@ -1731,10 +1839,10 @@ fn pure_boolean_literal_body_synthesizes_ensures_for_transition_and_call_bodies(
             &mut syntax,
             Machine {
                 is_public: false,
-                ..total_machine(ident("wrapper", 8))
+                ..total_machine(make_identifier("wrapper", 8))
             },
-            wrapper_params,
-            bool_ty,
+            wrapper_parameters,
+            bool_type,
             wrapper_stmts,
         );
 
@@ -1742,23 +1850,28 @@ fn pure_boolean_literal_body_synthesizes_ensures_for_transition_and_call_bodies(
         let helper_sym = SymbolId::new(2).unwrap();
         let wrapper_sym = SymbolId::new(3).unwrap();
         resolved.bind_item_symbol(&dense_index, helper_item, helper_sym);
-        resolved.bind_expression_symbol(&dense_index, call_expr, helper_sym);
+        resolved.bind_expression_symbol(&dense_index, call_expression, helper_sym);
         resolved.bind_item_symbol(&dense_index, wrapper_item, wrapper_sym);
-        bind_type(&mut typed, &dense_index, bool_ty, TypeId::BOOL);
-        bind_expr(&mut typed, &dense_index, helper_body_expr, TypeId::BOOL);
-        bind_expr(&mut typed, &dense_index, call_arg, TypeId::BOOL);
-        bind_expr(&mut typed, &dense_index, call_expr, TypeId::BOOL);
-        reg_mono(&mut prepared, &dense_index, helper_sym);
-        reg_mono(&mut prepared, &dense_index, wrapper_sym);
+        bind_type(&mut typed, &dense_index, bool_type, TypeId::BOOL);
+        bind_expression_type(
+            &mut typed,
+            &dense_index,
+            helper_body_expression,
+            TypeId::BOOL,
+        );
+        bind_expression_type(&mut typed, &dense_index, call_argument, TypeId::BOOL);
+        bind_expression_type(&mut typed, &dense_index, call_expression, TypeId::BOOL);
+        register_monomorphic_specialization(&mut prepared, &dense_index, helper_sym);
+        register_monomorphic_specialization(&mut prepared, &dense_index, wrapper_sym);
 
-        lower_with_spec(&syntax, &dense_index, &resolved, &typed, &prepared, None)
+        lower_with_specialization(&syntax, &dense_index, &resolved, &typed, &prepared, None)
             .expect("boolean helper/wrapper program must lower")
     };
 
     // Positive: Transition-tail `{ true }` and 1-hop Call-statement wrapper both synthesize `ensures result == true`.
-    let pos = build_bool_machine(true, true);
+    let constant_result_case = build_bool_machine(true, true);
     assert!(
-        pos.module.machines[0]
+        constant_result_case.module.machines[0]
             .contract
             .ensures
             .iter()
@@ -1766,7 +1879,7 @@ fn pure_boolean_literal_body_synthesizes_ensures_for_transition_and_call_bodies(
         "transition-tail `true` helper must synthesize `ensures result == true`"
     );
     assert!(
-        pos.module.machines[1]
+        constant_result_case.module.machines[1]
             .contract
             .ensures
             .iter()
@@ -1775,13 +1888,19 @@ fn pure_boolean_literal_body_synthesizes_ensures_for_transition_and_call_bodies(
     );
 
     // Negative twin: non-constant `{ flag }` must NOT synthesize a constant boolean ensures.
-    let neg = build_bool_machine(false, true);
+    let nonconstant_result_case = build_bool_machine(false, true);
     assert!(
-        neg.module.machines[0].contract.ensures.is_empty(),
+        nonconstant_result_case.module.machines[0]
+            .contract
+            .ensures
+            .is_empty(),
         "non-constant boolean body must not synthesize a constant ensures"
     );
     assert!(
-        neg.module.machines[1].contract.ensures.is_empty(),
+        nonconstant_result_case.module.machines[1]
+            .contract
+            .ensures
+            .is_empty(),
         "wrapper calling non-constant boolean helper must not synthesize a constant ensures"
     );
 }
@@ -1794,19 +1913,19 @@ fn generic_callback_crash_narrowing_narrows_safe_and_preserves_aborting() {
     let mut syntax = SyntaxTrees::new(SourceId(1));
     let u64_ty = syntax
         .type_references
-        .insert(TypeReferenceNode::Named(ident("u64", 1)));
+        .insert(TypeReferenceNode::Named(make_identifier("u64", 1)));
 
     let safe_lit = integer(&mut syntax, 1);
-    let safe_stmts = expression_body(&mut syntax, safe_lit);
+    let safe_statements = expression_body(&mut syntax, safe_lit);
     let safe_item = push_machine(
         &mut syntax,
         Machine {
             is_public: false,
-            ..non_crashing_machine(ident("safe_step", 2))
+            ..non_crashing_machine(make_identifier("safe_step", 2))
         },
         HandleSpan::empty(),
         u64_ty,
-        safe_stmts,
+        safe_statements,
     );
 
     let abort_contract = syntax.items.append_capability_contract(CapabilityContract {
@@ -1817,17 +1936,17 @@ fn generic_callback_crash_narrowing_narrows_safe_and_preserves_aborting() {
         ..Default::default()
     });
     let abort_lit = integer(&mut syntax, 2);
-    let abort_stmts = expression_body(&mut syntax, abort_lit);
+    let abort_statements = expression_body(&mut syntax, abort_lit);
     let abort_item = push_machine(
         &mut syntax,
         Machine {
             is_public: false,
             contracts: HandleSpan::from_parts(abort_contract, 1),
-            ..public_machine(ident("aborting_step", 3))
+            ..public_machine(make_identifier("aborting_step", 3))
         },
         HandleSpan::empty(),
         u64_ty,
-        abort_stmts,
+        abort_statements,
     );
 
     let (dense_index, resolved, typed, prepared) = build_side_tables(&syntax, 32);
@@ -1840,10 +1959,10 @@ fn generic_callback_crash_narrowing_narrows_safe_and_preserves_aborting() {
     let abort_tag =
         TypeId::new(prepared_source::side_table::encode_spec_symbol(2).unwrap()).unwrap();
 
-    let safe_args = [safe_tag.raw()];
+    let safe_arguments = [safe_tag.raw()];
     let mut safe_scope = super::ClauseScope::for_domain_entry(
         MachineId::new(1).unwrap(),
-        &safe_args,
+        &safe_arguments,
         super::ScalarType::Boolean,
         Vec::new(),
     );
@@ -1855,10 +1974,10 @@ fn generic_callback_crash_narrowing_narrows_safe_and_preserves_aborting() {
         "safe callback without crashes? Abort must allow narrowing crashes? Abort"
     );
 
-    let abort_args = [abort_tag.raw()];
+    let abort_arguments = [abort_tag.raw()];
     let mut abort_scope = super::ClauseScope::for_domain_entry(
         MachineId::new(1).unwrap(),
-        &abort_args,
+        &abort_arguments,
         super::ScalarType::Boolean,
         Vec::new(),
     );
@@ -1880,11 +1999,11 @@ fn inlined_predicate_helper_checks_qualified_formal_domain_twins() {
     let mut syntax = SyntaxTrees::new(SourceId(1));
     let i32_ref = syntax
         .type_references
-        .insert(TypeReferenceNode::Named(ident("i32", 1)));
+        .insert(TypeReferenceNode::Named(make_identifier("i32", 1)));
     let nonneg_constraints = syntax
         .type_references
         .insert_constraints([DomainConstraint {
-            name: ident("Nonnegative", 2),
+            name: make_identifier("Nonnegative", 2),
             arguments: HandleSpan::empty(),
         }]);
     let i32_nonneg_ref = syntax
@@ -1895,22 +2014,22 @@ fn inlined_predicate_helper_checks_qualified_formal_domain_twins() {
         });
     let bool_ref = syntax
         .type_references
-        .insert(TypeReferenceNode::Named(ident("bool", 3)));
+        .insert(TypeReferenceNode::Named(make_identifier("bool", 3)));
 
-    let helper_param = make_param(&mut syntax, "value", 4, i32_nonneg_ref);
-    let helper_params = push_params(&mut syntax, &[helper_param]);
-    let true_expr = syntax.expressions.insert(ExpressionNode::Boolean(true));
-    let helper_stmts = expression_body(&mut syntax, true_expr);
+    let helper_parameter = make_state_parameter(&mut syntax, "value", 4, i32_nonneg_ref);
+    let helper_parameters = push_parameters(&mut syntax, &[helper_parameter]);
+    let true_expression = syntax.expressions.insert(ExpressionNode::Boolean(true));
+    let helper_statements = expression_body(&mut syntax, true_expression);
     let helper_state = syntax.items.insert_state(&State {
-        name: ident("bounded", 5),
-        parameters: helper_params,
+        name: make_identifier("bounded", 5),
+        parameters: helper_parameters,
         return_type: bool_ref,
-        statements: helper_stmts,
+        statements: helper_statements,
         ..Default::default()
     });
     let helper_states = push_states(&mut syntax, &[helper_state]);
     let helper_machine = Machine {
-        name: ident("bounded", 5),
+        name: make_identifier("bounded", 5),
         states: helper_states,
         ..Default::default()
     };
@@ -1918,40 +2037,40 @@ fn inlined_predicate_helper_checks_qualified_formal_domain_twins() {
     let plain_field = syntax
         .items
         .append_data_member(DataMember::Field(DataField {
-            name: ident("value", 10),
+            name: make_identifier("value", 10),
             type_reference: i32_ref,
             ..Default::default()
         }));
     let plain_data = data_definition(
-        ident("PlainCounter", 11),
+        make_identifier("PlainCounter", 11),
         HandleSpan::from_parts(plain_field, 1),
     );
 
     let qualified_field = syntax
         .items
         .append_data_member(DataMember::Field(DataField {
-            name: ident("value", 20),
+            name: make_identifier("value", 20),
             type_reference: i32_nonneg_ref,
             ..Default::default()
         }));
     let qualified_data = data_definition(
-        ident("QualifiedCounter", 21),
+        make_identifier("QualifiedCounter", 21),
         HandleSpan::from_parts(qualified_field, 1),
     );
 
     let self_member = syntax
         .expressions
-        .append_identifier_path_member(ident("self", 30));
+        .append_identifier_path_member(make_identifier("self", 30));
     let _value_member = syntax
         .expressions
-        .append_identifier_path_member(ident("value", 35));
-    let self_value_expr = syntax.expressions.insert(ExpressionNode::Name {
+        .append_identifier_path_member(make_identifier("value", 35));
+    let self_value_expression = syntax.expressions.insert(ExpressionNode::Name {
         members: HandleSpan::from_parts(self_member, 2),
         application: None,
     });
 
     let domain_item = syntax.push_root_item(Item::Domain(syntax_trees::item::DomainDefinition {
-        name: ident("Nonnegative", 2),
+        name: make_identifier("Nonnegative", 2),
         target_type: i32_ref,
         ..Default::default()
     }));
@@ -1976,7 +2095,7 @@ fn inlined_predicate_helper_checks_qualified_formal_domain_twins() {
         &context,
         &positive_scope,
         &helper_machine,
-        &[self_value_expr],
+        &[self_value_expression],
     )
     .expect("qualified field must satisfy qualified predicate-helper formal");
 
@@ -1987,26 +2106,26 @@ fn inlined_predicate_helper_checks_qualified_formal_domain_twins() {
         StructuralTypeId::new(2).unwrap(),
     );
     negative_scope.self_data_definition = Some(&plain_data);
-    let err = super::check_inlined_machine_argument_domains(
+    let error = super::check_inlined_machine_argument_domains(
         &context,
         &negative_scope,
         &helper_machine,
-        &[self_value_expr],
+        &[self_value_expression],
     )
     .expect_err("plain i32 field must be rejected for i32 in Nonnegative formal");
     assert!(
-        err.detail.contains(
+        error.detail.contains(
             "this value's type carries no domain and the parameter it is passed for declares `i32::Nonnegative`"
         ),
         "unexpected rejection detail: {}",
-        err.detail
+        error.detail
     );
 }
 
 #[test]
 fn erased_dereference_reads_the_proof_column_without_a_runtime_place() {
     let mut syntax = SyntaxTrees::new(SourceId(1));
-    let operand = make_name_expr(&mut syntax, "witness", 10);
+    let operand = make_name_at_offset(&mut syntax, "witness", 10);
     let (dense, resolved, typed, prepared) = build_side_tables(&syntax, 32);
     let context = super::SideTableContext::new(&syntax, &dense, &resolved, &typed, &prepared);
     let scalar = super::ScalarType::Boolean;
@@ -2032,7 +2151,7 @@ fn erased_dereference_reads_the_proof_column_without_a_runtime_place() {
 #[test]
 fn inline_value_arguments_restore_their_callers_constant_bindings() {
     let mut syntax = SyntaxTrees::new(SourceId(1));
-    let operand = make_name_expr(&mut syntax, "Limit", 10);
+    let operand = make_name_at_offset(&mut syntax, "Limit", 10);
     let scalar = super::ScalarType::Boolean;
     let caller = super::ClauseScope::for_domain_entry(
         MachineId::new(1).unwrap(),

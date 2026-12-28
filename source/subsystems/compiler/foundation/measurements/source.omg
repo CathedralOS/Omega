@@ -74,12 +74,12 @@ public machine stage_label_len(
 public machine stage_write_label(
     stage_id: u16,
     out: @mutable [u8],
-    dst_pos: u64
+    destination_position: u64
 ) -> u64 {
     let label: @[u8] = stage_label(stage_id);
-    transition dst_pos <= out.length && label.length <= out.length - dst_pos {
-        true -> write(label, out, dst_pos, 0u64),
-        false -> dst_pos
+    transition destination_position <= out.length && label.length <= out.length - destination_position {
+        true -> write(label, out, destination_position, 0u64),
+        false -> destination_position
     }
 
     machine write(
@@ -117,12 +117,12 @@ public machine stage_write_label(
 public machine stage_matches_label(
     stage_id: u16,
     buffer: @[u8],
-    buf_off: u64,
-    buf_len: u64
+    buffer_offset: u64,
+    buffer_length: u64
 ) -> bool8 {
     let label: @[u8] = stage_label(stage_id);
-    transition buf_len != 0u64 && buf_len == label.length && buf_off <= buffer.length && label.length <= buffer.length - buf_off {
-        true -> equal(label, buffer, buf_off, 0u64),
+    transition buffer_length != 0u64 && buffer_length == label.length && buffer_offset <= buffer.length && label.length <= buffer.length - buffer_offset {
+        true -> equal(label, buffer, buffer_offset, 0u64),
         false -> false
     }
 

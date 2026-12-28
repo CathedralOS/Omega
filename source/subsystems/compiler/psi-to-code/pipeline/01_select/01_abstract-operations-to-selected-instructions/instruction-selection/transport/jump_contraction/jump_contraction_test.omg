@@ -1,7 +1,7 @@
 use {selected_analyses_dataflow}/dataflow/reachability.omg;
-use passes/boolean_branch_fusion.omg as bbf;
-use passes/forward_fixed_views.omg as ffv;
-use jump_contraction.omg as jc;
+use passes/boolean_branch_fusion.omg;
+use passes/forward_fixed_views.omg;
+use jump_contraction.omg;
 
 public trait JumpContractionTests {
     machine run()
@@ -17,11 +17,11 @@ public machine run_jump_contraction_test<const Test: JumpContractionTestFn>()
 }
 
 machine require_true(
-    cond: bool8
+    condition: bool8
 )
     crashes? Trap
 {
-    transition cond {
+    transition condition {
         true -> ok(),
         _ -> fail()
     }
@@ -63,76 +63,76 @@ public machine test_reachability_and_fallthrough_ordering()
 
     // 2. Fallthrough redirect cycle detection: chain 1 -> 2 -> 0 would close a cycle if 0 -> 1.
     mutable ft_next_check: [u32; 3];
-    ft_next_check[0u64] = |jc|::NONE_BLOCK;
+    ft_next_check[0u64] = |jump_contraction|::NONE_BLOCK;
     ft_next_check[1u64] = 2u32;
     ft_next_check[2u64] = 0u32;
     mutable ft_claimed_check: [bool8; 3];
     ft_claimed_check[0u64] = true;
     ft_claimed_check[1u64] = false;
     ft_claimed_check[2u64] = true;
-    require_true(|jc|::fallthrough_redirect_blocks_chain(@ft_next_check[..], @ft_claimed_check[..], 0u32, 0u32, 1u32));
+    require_true(|jump_contraction|::fallthrough_redirect_blocks_chain(@ft_next_check[..], @ft_claimed_check[..], 0u32, 0u32, 1u32));
     // Acyclic redirect from 0 to 1 when 2 -> NONE_BLOCK succeeds.
-    ft_next_check[2u64] = |jc|::NONE_BLOCK;
+    ft_next_check[2u64] = |jump_contraction|::NONE_BLOCK;
     ft_claimed_check[0u64] = false;
-    require_true(!|jc|::fallthrough_redirect_blocks_chain(@ft_next_check[..], @ft_claimed_check[..], 0u32, 0u32, 1u32));
+    require_true(!|jump_contraction|::fallthrough_redirect_blocks_chain(@ft_next_check[..], @ft_claimed_check[..], 0u32, 0u32, 1u32));
 
     // 3. `order_blocks_for_fallthrough`:
     // Block 0 (entry) cond-falls through to block 2; block 2 jumps to root 3;
     // block 1 is an independent root jumping to root 3.
     // Expected chain order: entry chain [0, 2] -> jump target [3], then remaining [1].
-    mutable summaries: [|jc|::FallthroughBlockSummary; 4];
-    summaries[0u64] = |jc|::FallthroughBlockSummary {
+    mutable summaries: [|jump_contraction|::FallthroughBlockSummary; 4];
+    summaries[0u64] = |jump_contraction|::FallthroughBlockSummary {
         has_conditional_fallthrough: true,
         conditional_fallthrough_target: 2u32,
         has_unconditional_jump: false,
-        unconditional_jump_target: |jc|::NONE_BLOCK
+        unconditional_jump_target: |jump_contraction|::NONE_BLOCK
     };
-    summaries[1u64] = |jc|::FallthroughBlockSummary {
+    summaries[1u64] = |jump_contraction|::FallthroughBlockSummary {
         has_conditional_fallthrough: false,
-        conditional_fallthrough_target: |jc|::NONE_BLOCK,
+        conditional_fallthrough_target: |jump_contraction|::NONE_BLOCK,
         has_unconditional_jump: true,
         unconditional_jump_target: 3u32
     };
-    summaries[2u64] = |jc|::FallthroughBlockSummary {
+    summaries[2u64] = |jump_contraction|::FallthroughBlockSummary {
         has_conditional_fallthrough: false,
-        conditional_fallthrough_target: |jc|::NONE_BLOCK,
+        conditional_fallthrough_target: |jump_contraction|::NONE_BLOCK,
         has_unconditional_jump: true,
         unconditional_jump_target: 3u32
     };
-    summaries[3u64] = |jc|::FallthroughBlockSummary {
+    summaries[3u64] = |jump_contraction|::FallthroughBlockSummary {
         has_conditional_fallthrough: false,
-        conditional_fallthrough_target: |jc|::NONE_BLOCK,
+        conditional_fallthrough_target: |jump_contraction|::NONE_BLOCK,
         has_unconditional_jump: false,
-        unconditional_jump_target: |jc|::NONE_BLOCK
+        unconditional_jump_target: |jump_contraction|::NONE_BLOCK
     };
 
     mutable ft_next: [u32; 4];
-    mutable ft_prev: [u32; 4];
+    mutable ft_previous: [u32; 4];
     mutable visited: [bool8; 4];
     mutable chain_tail: [u32; 4];
     mutable jump_next_root: [u32; 4];
     mutable remaining_preds: [u32; 4];
     mutable root_placed: [bool8; 4];
-    mutable order_out: [u32; 4];
-    let ordered: |jc|::FallthroughOrderResult = |jc|::order_blocks_for_fallthrough(
+    mutable order_output: [u32; 4];
+    let ordered: |jump_contraction|::FallthroughOrderResult = |jump_contraction|::order_blocks_for_fallthrough(
         @summaries[..],
         0u32,
         @mutable ft_next[..],
-        @mutable ft_prev[..],
+        @mutable ft_previous[..],
         @mutable visited[..],
         @mutable chain_tail[..],
         @mutable jump_next_root[..],
         @mutable remaining_preds[..],
         @mutable root_placed[..],
-        @mutable order_out[..]
+        @mutable order_output[..]
     );
     require_true(ordered.valid);
     require_true(ordered.reordered);
     require_true(ordered.ordered_count == 4u64);
-    require_true(order_out[0u64] == 0u32);
-    require_true(order_out[1u64] == 2u32);
-    require_true(order_out[2u64] == 3u32);
-    require_true(order_out[3u64] == 1u32);
+    require_true(order_output[0u64] == 0u32);
+    require_true(order_output[1u64] == 2u32);
+    require_true(order_output[2u64] == 3u32);
+    require_true(order_output[3u64] == 1u32);
 }
 
 public machine test_peephole_compare_madd_and_rotate_fusions()
@@ -140,36 +140,36 @@ public machine test_peephole_compare_madd_and_rotate_fusions()
     crashes? Trap
 {
     // 1. Compare-zero branch fusion classification.
-    let cbnz: |jc|::CompareZeroFusionKind = |jc|::classify_compare_zero_branch_fusion(
-        |jc|::CompareZeroKind::CompareI64Zero,
-        |jc|::BranchTerminatorKind::ConditionalBranchNonZero,
+    let cbnz: |jump_contraction|::CompareZeroFusionKind = |jump_contraction|::classify_compare_zero_branch_fusion(
+        |jump_contraction|::CompareZeroKind::CompareI64Zero,
+        |jump_contraction|::BranchTerminatorKind::ConditionalBranchNonZero,
         false,
         false,
         true
     );
     let cbnz_ok: bool8 = match cbnz {
-        |jc|::CompareZeroFusionKind::BranchIfNonZeroI64 -> true,
+        |jump_contraction|::CompareZeroFusionKind::BranchIfNonZeroI64 -> true,
         _ -> false
     };
     require_true(cbnz_ok);
 
-    let blocked_settlement: |jc|::CompareZeroFusionKind = |jc|::classify_compare_zero_branch_fusion(
-        |jc|::CompareZeroKind::CompareI64ImmediateZero,
-        |jc|::BranchTerminatorKind::ConditionalBranchZero,
+    let blocked_settlement: |jump_contraction|::CompareZeroFusionKind = |jump_contraction|::classify_compare_zero_branch_fusion(
+        |jump_contraction|::CompareZeroKind::CompareI64ImmediateZero,
+        |jump_contraction|::BranchTerminatorKind::ConditionalBranchZero,
         false,
         true,
         true
     );
     let blocked_ok: bool8 = match blocked_settlement {
-        |jc|::CompareZeroFusionKind::None -> true,
+        |jump_contraction|::CompareZeroFusionKind::None -> true,
         _ -> false
     };
     require_true(blocked_ok);
 
     // 2. Multiply-add fusion with and without intervening call barrier.
-    mutable madd_insts: [|jc|::PeepholeInst; 3];
-    madd_insts[0u64] = |jc|::PeepholeInst {
-        kind: |jc|::PeepholeInstKind::MultiplyI64,
+    mutable madd_instructions: [|jump_contraction|::PeepholeInst; 3];
+    madd_instructions[0u64] = |jump_contraction|::PeepholeInst {
+        kind: |jump_contraction|::PeepholeInstKind::MultiplyI64,
         use_reg_a: 1u32,
         use_reg_b: 2u32,
         def_reg: 3u32,
@@ -179,8 +179,8 @@ public machine test_peephole_compare_madd_and_rotate_fusions()
         reads_flags: false,
         clobbers_flags: false
     };
-    madd_insts[1u64] = |jc|::PeepholeInst {
-        kind: |jc|::PeepholeInstKind::CallOrBarrier,
+    madd_instructions[1u64] = |jump_contraction|::PeepholeInst {
+        kind: |jump_contraction|::PeepholeInstKind::CallOrBarrier,
         use_reg_a: 0u32,
         use_reg_b: 0u32,
         def_reg: 9u32,
@@ -190,8 +190,8 @@ public machine test_peephole_compare_madd_and_rotate_fusions()
         reads_flags: false,
         clobbers_flags: false
     };
-    madd_insts[2u64] = |jc|::PeepholeInst {
-        kind: |jc|::PeepholeInstKind::AddOrAddressI64,
+    madd_instructions[2u64] = |jump_contraction|::PeepholeInst {
+        kind: |jump_contraction|::PeepholeInstKind::AddOrAddressI64,
         use_reg_a: 4u32,
         use_reg_b: 3u32,
         def_reg: 5u32,
@@ -201,17 +201,31 @@ public machine test_peephole_compare_madd_and_rotate_fusions()
         reads_flags: false,
         clobbers_flags: false
     };
-    let blocked_madd: |jc|::MultiplyAddMatch = |jc|::find_multiply_add_fusion_target(@madd_insts[..], 0u64, 1u32, 2u32, 3u32, true);
+    let blocked_madd: |jump_contraction|::MultiplyAddMatch = |jump_contraction|::find_multiply_add_fusion_target(
+        @madd_instructions[..],
+        0u64,
+        1u32,
+        2u32,
+        3u32,
+        true
+    );
     require_true(!blocked_madd.matched);
-    let clean_madd: |jc|::MultiplyAddMatch = |jc|::find_multiply_add_fusion_target(@madd_insts[..], 0u64, 1u32, 2u32, 3u32, false);
+    let clean_madd: |jump_contraction|::MultiplyAddMatch = |jump_contraction|::find_multiply_add_fusion_target(
+        @madd_instructions[..],
+        0u64,
+        1u32,
+        2u32,
+        3u32,
+        false
+    );
     require_true(clean_madd.matched);
     require_true(clean_madd.add_instruction_index == 2u64);
     require_true(clean_madd.addend_register == 4u32);
 
     // 3. Rotate-right 64-bit & 32-bit fusion + flag-clobber liveness check.
-    mutable rot_insts: [|jc|::PeepholeInst; 5];
-    rot_insts[0u64] = |jc|::PeepholeInst {
-        kind: |jc|::PeepholeInstKind::ShiftLeftImmediate,
+    mutable rot_instructions: [|jump_contraction|::PeepholeInst; 5];
+    rot_instructions[0u64] = |jump_contraction|::PeepholeInst {
+        kind: |jump_contraction|::PeepholeInstKind::ShiftLeftImmediate,
         use_reg_a: 10u32,
         use_reg_b: 0u32,
         def_reg: 11u32,
@@ -221,8 +235,8 @@ public machine test_peephole_compare_madd_and_rotate_fusions()
         reads_flags: false,
         clobbers_flags: false
     };
-    rot_insts[1u64] = |jc|::PeepholeInst {
-        kind: |jc|::PeepholeInstKind::ShiftRightUnsignedImmediate,
+    rot_instructions[1u64] = |jump_contraction|::PeepholeInst {
+        kind: |jump_contraction|::PeepholeInstKind::ShiftRightUnsignedImmediate,
         use_reg_a: 10u32,
         use_reg_b: 0u32,
         def_reg: 12u32,
@@ -232,8 +246,8 @@ public machine test_peephole_compare_madd_and_rotate_fusions()
         reads_flags: false,
         clobbers_flags: false
     };
-    rot_insts[2u64] = |jc|::PeepholeInst {
-        kind: |jc|::PeepholeInstKind::BitwiseOrXorOrWrapAdd,
+    rot_instructions[2u64] = |jump_contraction|::PeepholeInst {
+        kind: |jump_contraction|::PeepholeInstKind::BitwiseOrXorOrWrapAdd,
         use_reg_a: 11u32,
         use_reg_b: 12u32,
         def_reg: 13u32,
@@ -243,8 +257,8 @@ public machine test_peephole_compare_madd_and_rotate_fusions()
         reads_flags: false,
         clobbers_flags: false
     };
-    rot_insts[3u64] = |jc|::PeepholeInst {
-        kind: |jc|::PeepholeInstKind::Other,
+    rot_instructions[3u64] = |jump_contraction|::PeepholeInst {
+        kind: |jump_contraction|::PeepholeInstKind::Other,
         use_reg_a: 13u32,
         use_reg_b: 0u32,
         def_reg: 14u32,
@@ -254,8 +268,8 @@ public machine test_peephole_compare_madd_and_rotate_fusions()
         reads_flags: false,
         clobbers_flags: true
     };
-    rot_insts[4u64] = |jc|::PeepholeInst {
-        kind: |jc|::PeepholeInstKind::MaskToU32,
+    rot_instructions[4u64] = |jump_contraction|::PeepholeInst {
+        kind: |jump_contraction|::PeepholeInstKind::MaskToU32,
         use_reg_a: 13u32,
         use_reg_b: 0u32,
         def_reg: 15u32,
@@ -266,32 +280,59 @@ public machine test_peephole_compare_madd_and_rotate_fusions()
         clobbers_flags: false
     };
 
-    let ror64: |jc|::RotateFusionResult = |jc|::check_rotate_right_fusion(@rot_insts[..], 0u64, 1u64, 2u64, 2u64, false, true, false);
+    let ror64: |jump_contraction|::RotateFusionResult = |jump_contraction|::check_rotate_right_fusion(
+        @rot_instructions[..],
+        0u64,
+        1u64,
+        2u64,
+        2u64,
+        false,
+        true,
+        false
+    );
     require_true(ror64.matched);
     require_true(!ror64.is_32bit);
     require_true(ror64.rotate_right_shift == 45u8);
 
     // If instruction 3 reads flags instead of clobbering them, a newly clobbering rotate must reject.
-    rot_insts[3u64].reads_flags = true;
-    rot_insts[3u64].clobbers_flags = false;
-    let ror64_flag_blocked: |jc|::RotateFusionResult = |jc|::check_rotate_right_fusion(@rot_insts[..], 0u64, 1u64, 2u64, 2u64, false, true, true);
+    rot_instructions[3u64].reads_flags = true;
+    rot_instructions[3u64].clobbers_flags = false;
+    let ror64_flag_blocked: |jump_contraction|::RotateFusionResult = |jump_contraction|::check_rotate_right_fusion(
+        @rot_instructions[..],
+        0u64,
+        1u64,
+        2u64,
+        2u64,
+        false,
+        true,
+        true
+    );
     require_true(!ror64_flag_blocked.matched);
 
     // 32-bit rotate: shift 13 + 19 == 32 with clean u32 source and trailing mask at index 4.
-    rot_insts[0u64].shift_amount = 13u8;
-    rot_insts[1u64].shift_amount = 19u8;
-    rot_insts[3u64].reads_flags = false;
-    let ror32: |jc|::RotateFusionResult = |jc|::check_rotate_right_fusion(@rot_insts[..], 0u64, 1u64, 2u64, 4u64, true, true, true);
+    rot_instructions[0u64].shift_amount = 13u8;
+    rot_instructions[1u64].shift_amount = 19u8;
+    rot_instructions[3u64].reads_flags = false;
+    let ror32: |jump_contraction|::RotateFusionResult = |jump_contraction|::check_rotate_right_fusion(
+        @rot_instructions[..],
+        0u64,
+        1u64,
+        2u64,
+        4u64,
+        true,
+        true,
+        true
+    );
     require_true(ror32.matched);
     require_true(ror32.is_32bit);
     require_true(ror32.rotate_right_shift == 19u8);
     require_true(ror32.target_instruction_index == 4u64);
 
     // 4. Per-block peephole pre-scan gates mirror jump_contraction.rs.
-    require_true(|jc|::block_has_multiply_before_add(@madd_insts[..]));
-    require_true(!|jc|::block_has_multiply_before_add(@rot_insts[..]));
-    require_true(|jc|::block_has_rotate_candidate(@rot_insts[..]));
-    require_true(!|jc|::block_has_rotate_candidate(@madd_insts[..]));
+    require_true(|jump_contraction|::block_has_multiply_before_add(@madd_instructions[..]));
+    require_true(!|jump_contraction|::block_has_multiply_before_add(@rot_instructions[..]));
+    require_true(|jump_contraction|::block_has_rotate_candidate(@rot_instructions[..]));
+    require_true(!|jump_contraction|::block_has_rotate_candidate(@madd_instructions[..]));
 }
 
 public machine test_forward_fixed_views_and_settlement_prefix_map()
@@ -306,7 +347,7 @@ public machine test_forward_fixed_views_and_settlement_prefix_map()
     //   inst 1: pure non-clobbering op (no overlap with mask 0x1)
     //   inst 2: CopyI64 v1 -> v2 (forwarded to read v0 directly!)
     //   inst 3: Call consuming v2 in fixed view 1 (mask 0x1)
-    let empty_vreg: |ffv|::ForwardVregInfo = |ffv|::ForwardVregInfo {
+    let empty_virtual_register: |forward_fixed_views|::ForwardVregInfo = |forward_fixed_views|::ForwardVregInfo {
         is_entry_defined: false,
         has_entry_fixed_view: false,
         entry_fixed_view: 0u32,
@@ -327,8 +368,13 @@ public machine test_forward_fixed_views_and_settlement_prefix_map()
         use_ambiguous: false,
         all_fixed_views_mask: 0u64
     };
-    mutable vregs: [|ffv|::ForwardVregInfo; 4] = [empty_vreg, empty_vreg, empty_vreg, empty_vreg];
-    vregs[0u64] = |ffv|::ForwardVregInfo {
+    mutable virtual_registers: [|forward_fixed_views|::ForwardVregInfo; 4] = [
+        empty_virtual_register,
+        empty_virtual_register,
+        empty_virtual_register,
+        empty_virtual_register
+    ];
+    virtual_registers[0u64] = |forward_fixed_views|::ForwardVregInfo {
         is_entry_defined: false,
         has_entry_fixed_view: true,
         entry_fixed_view: 1u32,
@@ -349,7 +395,7 @@ public machine test_forward_fixed_views_and_settlement_prefix_map()
         use_ambiguous: true,
         all_fixed_views_mask: 1u64
     };
-    vregs[1u64] = |ffv|::ForwardVregInfo {
+    virtual_registers[1u64] = |forward_fixed_views|::ForwardVregInfo {
         is_entry_defined: false,
         has_entry_fixed_view: false,
         entry_fixed_view: 0u32,
@@ -370,7 +416,7 @@ public machine test_forward_fixed_views_and_settlement_prefix_map()
         use_ambiguous: true,
         all_fixed_views_mask: 0u64
     };
-    vregs[2u64] = |ffv|::ForwardVregInfo {
+    virtual_registers[2u64] = |forward_fixed_views|::ForwardVregInfo {
         is_entry_defined: false,
         has_entry_fixed_view: false,
         entry_fixed_view: 0u32,
@@ -392,8 +438,8 @@ public machine test_forward_fixed_views_and_settlement_prefix_map()
         all_fixed_views_mask: 1u64
     };
 
-    let insts: [|ffv|::ForwardInstRow; 4] = [
-        |ffv|::ForwardInstRow {
+    let instructions: [|forward_fixed_views|::ForwardInstRow; 4] = [
+        |forward_fixed_views|::ForwardInstRow {
             is_call: false,
             is_normalized_foreign_call: false,
             is_pure_copy: true,
@@ -408,7 +454,7 @@ public machine test_forward_fixed_views_and_settlement_prefix_map()
             def_fixed_view_mask: 0u64,
             def_is_eligible_source: false
         },
-        |ffv|::ForwardInstRow {
+        |forward_fixed_views|::ForwardInstRow {
             is_call: false,
             is_normalized_foreign_call: false,
             is_pure_copy: false,
@@ -423,7 +469,7 @@ public machine test_forward_fixed_views_and_settlement_prefix_map()
             def_fixed_view_mask: 0u64,
             def_is_eligible_source: false
         },
-        |ffv|::ForwardInstRow {
+        |forward_fixed_views|::ForwardInstRow {
             is_call: false,
             is_normalized_foreign_call: false,
             is_pure_copy: true,
@@ -438,7 +484,7 @@ public machine test_forward_fixed_views_and_settlement_prefix_map()
             def_fixed_view_mask: 0u64,
             def_is_eligible_source: false
         },
-        |ffv|::ForwardInstRow {
+        |forward_fixed_views|::ForwardInstRow {
             is_call: true,
             is_normalized_foreign_call: false,
             is_pure_copy: false,
@@ -454,15 +500,15 @@ public machine test_forward_fixed_views_and_settlement_prefix_map()
             def_is_eligible_source: false
         }
     ];
-    mutable fixed_sources: [|ffv|::FixedSourceEntry; 8];
-    mutable aliases: [|ffv|::FixedAliasEntry; 8];
-    mutable rewrites: [|ffv|::ForwardRewrite; 4];
-    let rewrite_count: u64 = |ffv|::forward_fixed_views_in_block_with_scratch(
+    mutable fixed_sources: [|forward_fixed_views|::FixedSourceEntry; 8];
+    mutable aliases: [|forward_fixed_views|::FixedAliasEntry; 8];
+    mutable rewrites: [|forward_fixed_views|::ForwardRewrite; 4];
+    let rewrite_count: u64 = |forward_fixed_views|::forward_fixed_views_in_block_with_scratch(
         0u32,
         true,
         true,
-        @insts[..],
-        @mutable vregs[..],
+        @instructions[..],
+        @mutable virtual_registers[..],
         @mutable fixed_sources[..],
         @mutable aliases[..],
         @mutable rewrites[..]
@@ -470,20 +516,20 @@ public machine test_forward_fixed_views_and_settlement_prefix_map()
     require_true(rewrite_count == 1u64);
     require_true(rewrites[0u64].inst_index == 2u32 && rewrites[0u64].old_source_register == 1u32 && rewrites[0u64].new_source_register == 0u32);
     require_true(rewrites[0u64].copy_inst_index == 0u32);
-    require_true(vregs[1u64].total_uses == 0u32 && vregs[0u64].total_uses == 2u32);
+    require_true(virtual_registers[1u64].total_uses == 0u32 && virtual_registers[0u64].total_uses == 2u32);
 
     // If inst 1 clobbers view 1 (mask 0x1), forwarding is blocked.
-    mutable blocked_insts: [|ffv|::ForwardInstRow; 4] = insts;
-    blocked_insts[1u64].clobber_and_implicit_def_mask = 1u64;
-    vregs[0u64].total_uses = 1u32;
-    vregs[0u64].max_non_term_use_index = 0u32;
-    vregs[1u64].total_uses = 1u32;
-    let blocked_count: u64 = |ffv|::forward_fixed_views_in_block_with_scratch(
+    mutable blocked_instructions: [|forward_fixed_views|::ForwardInstRow; 4] = instructions;
+    blocked_instructions[1u64].clobber_and_implicit_def_mask = 1u64;
+    virtual_registers[0u64].total_uses = 1u32;
+    virtual_registers[0u64].max_non_term_use_index = 0u32;
+    virtual_registers[1u64].total_uses = 1u32;
+    let blocked_count: u64 = |forward_fixed_views|::forward_fixed_views_in_block_with_scratch(
         0u32,
         true,
         true,
-        @blocked_insts[..],
-        @mutable vregs[..],
+        @blocked_instructions[..],
+        @mutable virtual_registers[..],
         @mutable fixed_sources[..],
         @mutable aliases[..],
         @mutable rewrites[..]
@@ -491,67 +537,67 @@ public machine test_forward_fixed_views_and_settlement_prefix_map()
     require_true(blocked_count == 0u64);
 
     // Zero-mask entry view must NOT seed a source.
-    mutable zero_mask_vregs: [|ffv|::ForwardVregInfo; 4] = vregs;
-    zero_mask_vregs[0u64].entry_fixed_mask = 0u64;
-    require_true(|ffv|::forward_fixed_views_in_block_with_scratch(
+    mutable zero_mask_virtual_registers: [|forward_fixed_views|::ForwardVregInfo; 4] = virtual_registers;
+    zero_mask_virtual_registers[0u64].entry_fixed_mask = 0u64;
+    require_true(|forward_fixed_views|::forward_fixed_views_in_block_with_scratch(
         0u32,
         true,
         true,
-        @insts[..],
-        @mutable zero_mask_vregs[..],
+        @instructions[..],
+        @mutable zero_mask_virtual_registers[..],
         @mutable fixed_sources[..],
         @mutable aliases[..],
         @mutable rewrites[..]
     ) == 0u64);
 
     // Out-of-bounds single_fixed_use_inst (>= instructions.length) must block forwarding.
-    mutable oob_use_vregs: [|ffv|::ForwardVregInfo; 4] = vregs;
-    oob_use_vregs[2u64].single_fixed_use_inst = 10u32;
-    require_true(|ffv|::forward_fixed_views_in_block_with_scratch(
+    mutable oob_use_virtual_registers: [|forward_fixed_views|::ForwardVregInfo; 4] = virtual_registers;
+    oob_use_virtual_registers[2u64].single_fixed_use_inst = 10u32;
+    require_true(|forward_fixed_views|::forward_fixed_views_in_block_with_scratch(
         0u32,
         true,
         true,
-        @insts[..],
-        @mutable oob_use_vregs[..],
+        @instructions[..],
+        @mutable oob_use_virtual_registers[..],
         @mutable fixed_sources[..],
         @mutable aliases[..],
         @mutable rewrites[..]
     ) == 0u64);
 
     // Intervening instruction with out-of-bounds def_register must fail closed (block forwarding).
-    mutable oob_def_insts: [|ffv|::ForwardInstRow; 4] = insts;
-    oob_def_insts[1u64].def_register = 99u32;
-    mutable oob_def_vregs: [|ffv|::ForwardVregInfo; 4] = vregs;
-    require_true(|ffv|::forward_fixed_views_in_block_with_scratch(
+    mutable oob_definition_instructions: [|forward_fixed_views|::ForwardInstRow; 4] = instructions;
+    oob_definition_instructions[1u64].def_register = 99u32;
+    mutable oob_definition_virtual_registers: [|forward_fixed_views|::ForwardVregInfo; 4] = virtual_registers;
+    require_true(|forward_fixed_views|::forward_fixed_views_in_block_with_scratch(
         0u32,
         true,
         true,
-        @oob_def_insts[..],
-        @mutable oob_def_vregs[..],
+        @oob_definition_instructions[..],
+        @mutable oob_definition_virtual_registers[..],
         @mutable fixed_sources[..],
         @mutable aliases[..],
         @mutable rewrites[..]
     ) == 0u64);
 
     // Entry-defined registers cannot be deleted as single-def dead copies.
-    mutable dead_v1: |ffv|::ForwardVregInfo = vregs[1u64];
+    mutable dead_v1: |forward_fixed_views|::ForwardVregInfo = virtual_registers[1u64];
     dead_v1.total_uses = 0u32;
     dead_v1.total_defs = 1u32;
     dead_v1.is_entry_defined = false;
-    require_true(|ffv|::can_delete_forwarded_copy(dead_v1));
+    require_true(|forward_fixed_views|::can_delete_forwarded_copy(dead_v1));
     dead_v1.is_entry_defined = true;
-    require_true(!|ffv|::can_delete_forwarded_copy(dead_v1));
+    require_true(!|forward_fixed_views|::can_delete_forwarded_copy(dead_v1));
 
     // Entry-defined fixed-view Def v0 is NOT recorded as a fresh fixed-view source.
-    mutable def_vregs: [|ffv|::ForwardVregInfo; 4] = vregs;
-    def_vregs[0u64].has_entry_fixed_view = false;
-    def_vregs[0u64].entry_fixed_mask = 0u64;
-    def_vregs[0u64].total_defs = 1u32;
-    def_vregs[0u64].max_non_term_use_index = 1u32;
-    def_vregs[1u64].max_non_term_use_index = 2u32;
-    def_vregs[2u64].single_fixed_use_inst = 3u32;
-    def_vregs[2u64].max_non_term_use_index = 3u32;
-    let fresh_def_row: |ffv|::ForwardInstRow = |ffv|::ForwardInstRow {
+    mutable definition_virtual_registers: [|forward_fixed_views|::ForwardVregInfo; 4] = virtual_registers;
+    definition_virtual_registers[0u64].has_entry_fixed_view = false;
+    definition_virtual_registers[0u64].entry_fixed_mask = 0u64;
+    definition_virtual_registers[0u64].total_defs = 1u32;
+    definition_virtual_registers[0u64].max_non_term_use_index = 1u32;
+    definition_virtual_registers[1u64].max_non_term_use_index = 2u32;
+    definition_virtual_registers[2u64].single_fixed_use_inst = 3u32;
+    definition_virtual_registers[2u64].max_non_term_use_index = 3u32;
+    let fresh_definition_row: |forward_fixed_views|::ForwardInstRow = |forward_fixed_views|::ForwardInstRow {
         is_call: false,
         is_normalized_foreign_call: false,
         is_pure_copy: false,
@@ -566,27 +612,32 @@ public machine test_forward_fixed_views_and_settlement_prefix_map()
         def_fixed_view_mask: 1u64,
         def_is_eligible_source: true
     };
-    let fresh_insts: [|ffv|::ForwardInstRow; 4] = [fresh_def_row, insts[0u64], insts[2u64], insts[3u64]];
-    mutable fresh_ok_vregs: [|ffv|::ForwardVregInfo; 4] = def_vregs;
-    fresh_ok_vregs[0u64].is_entry_defined = false;
-    require_true(|ffv|::forward_fixed_views_in_block_with_scratch(
+    let fresh_instructions: [|forward_fixed_views|::ForwardInstRow; 4] = [
+        fresh_definition_row,
+        instructions[0u64],
+        instructions[2u64],
+        instructions[3u64]
+    ];
+    mutable fresh_ok_virtual_registers: [|forward_fixed_views|::ForwardVregInfo; 4] = definition_virtual_registers;
+    fresh_ok_virtual_registers[0u64].is_entry_defined = false;
+    require_true(|forward_fixed_views|::forward_fixed_views_in_block_with_scratch(
         0u32,
         false,
         false,
-        @fresh_insts[..],
-        @mutable fresh_ok_vregs[..],
+        @fresh_instructions[..],
+        @mutable fresh_ok_virtual_registers[..],
         @mutable fixed_sources[..],
         @mutable aliases[..],
         @mutable rewrites[..]
     ) == 1u64);
-    mutable fresh_entry_vregs: [|ffv|::ForwardVregInfo; 4] = def_vregs;
-    fresh_entry_vregs[0u64].is_entry_defined = true;
-    require_true(|ffv|::forward_fixed_views_in_block_with_scratch(
+    mutable fresh_entry_virtual_registers: [|forward_fixed_views|::ForwardVregInfo; 4] = definition_virtual_registers;
+    fresh_entry_virtual_registers[0u64].is_entry_defined = true;
+    require_true(|forward_fixed_views|::forward_fixed_views_in_block_with_scratch(
         0u32,
         false,
         false,
-        @fresh_insts[..],
-        @mutable fresh_entry_vregs[..],
+        @fresh_instructions[..],
+        @mutable fresh_entry_virtual_registers[..],
         @mutable fixed_sources[..],
         @mutable aliases[..],
         @mutable rewrites[..]
@@ -595,7 +646,7 @@ public machine test_forward_fixed_views_and_settlement_prefix_map()
     // Settlement prefix-sum map after removing instruction 0 and instruction 2.
     let removed: [bool8; 4] = [true, false, true, false];
     mutable prefix: [u32; 5];
-    let kept_total: u32 = |ffv|::compute_settlement_prefix_map(@removed[..], @mutable prefix[..]);
+    let kept_total: u32 = |forward_fixed_views|::compute_settlement_prefix_map(@removed[..], @mutable prefix[..]);
     require_true(kept_total == 2u32);
     require_true(prefix[0u64] == 0u32 && prefix[1u64] == 0u32 && prefix[2u64] == 1u32 && prefix[3u64] == 1u32 && prefix[4u64] == 2u32);
 }
@@ -606,10 +657,10 @@ public machine test_boolean_join_threading_and_materialized_branch_fusion()
 {
     // 1. Boolean join block matching: BlockParam v0 -> CopyI64 v1 -> CompareI64Zero v1.
     let join_uses: [u32; 3] = [1u32, 1u32, 0u32];
-    let join_insts: [|bbf|::BooleanChainInst; 2] = [
-        |bbf|::BooleanChainInst {
+    let join_instructions: [|boolean_branch_fusion|::BooleanChainInst; 2] = [
+        |boolean_branch_fusion|::BooleanChainInst {
             instruction_id: 10u32,
-            kind: |bbf|::INST_COPY_I64,
+            kind: |boolean_branch_fusion|::INST_COPY_I64,
             source_register: 0u32,
             dest_register: 1u32,
             immediate_u64: 0u64,
@@ -618,9 +669,9 @@ public machine test_boolean_join_threading_and_materialized_branch_fusion()
             has_obligations: false,
             has_memory_access: false
         },
-        |bbf|::BooleanChainInst {
+        |boolean_branch_fusion|::BooleanChainInst {
             instruction_id: 11u32,
-            kind: |bbf|::INST_COMPARE_I64_ZERO,
+            kind: |boolean_branch_fusion|::INST_COMPARE_I64_ZERO,
             source_register: 1u32,
             dest_register: 0u32,
             immediate_u64: 0u64,
@@ -630,16 +681,26 @@ public machine test_boolean_join_threading_and_materialized_branch_fusion()
             has_memory_access: false
         }
     ];
-    let join_res: |bbf|::JoinMatchResult = |bbf|::match_boolean_join_block(false, true, 1u32, 2u32, false, true, 0u32, @join_uses[..], @join_insts[..]);
-    require_true(join_res.matched && join_res.parameter_register == 0u32);
+    let join_result: |boolean_branch_fusion|::JoinMatchResult = |boolean_branch_fusion|::match_boolean_join_block(
+        false,
+        true,
+        1u32,
+        2u32,
+        false,
+        true,
+        0u32,
+        @join_uses[..],
+        @join_instructions[..]
+    );
+    require_true(join_result.matched && join_result.parameter_register == 0u32);
 
     // 2. Constant predecessor matching: MaterializeI64(1) -> v0 -> CopyI64 -> v1.
     let pred_uses: [u32; 3] = [1u32, 1u32, 0u32];
     let pred_origins: [u32; 3] = [20u32, 21u32, 0u32];
-    let pred_insts: [|bbf|::BooleanChainInst; 2] = [
-        |bbf|::BooleanChainInst {
+    let pred_instructions: [|boolean_branch_fusion|::BooleanChainInst; 2] = [
+        |boolean_branch_fusion|::BooleanChainInst {
             instruction_id: 20u32,
-            kind: |bbf|::INST_MATERIALIZE_I64,
+            kind: |boolean_branch_fusion|::INST_MATERIALIZE_I64,
             source_register: 0u32,
             dest_register: 0u32,
             immediate_u64: 1u64,
@@ -648,9 +709,9 @@ public machine test_boolean_join_threading_and_materialized_branch_fusion()
             has_obligations: false,
             has_memory_access: false
         },
-        |bbf|::BooleanChainInst {
+        |boolean_branch_fusion|::BooleanChainInst {
             instruction_id: 21u32,
-            kind: |bbf|::INST_COPY_I64,
+            kind: |boolean_branch_fusion|::INST_COPY_I64,
             source_register: 0u32,
             dest_register: 1u32,
             immediate_u64: 0u64,
@@ -660,18 +721,25 @@ public machine test_boolean_join_threading_and_materialized_branch_fusion()
             has_memory_access: false
         }
     ];
-    let pred_res: |bbf|::ConstantPredMatchResult = |bbf|::match_constant_join_predecessor(1u32, false, 0u64, @pred_uses[..], @pred_origins[..], @pred_insts[..]);
-    require_true(pred_res.matched && pred_res.materialize_index == 0u64 && pred_res.is_true);
+    let pred_result: |boolean_branch_fusion|::ConstantPredMatchResult = |boolean_branch_fusion|::match_constant_join_predecessor(
+        1u32,
+        false,
+        0u64,
+        @pred_uses[..],
+        @pred_origins[..],
+        @pred_instructions[..]
+    );
+    require_true(pred_result.matched && pred_result.materialize_index == 0u64 && pred_result.is_true);
 
     // 3. Materialized boolean branch fusion:
     //    CompareI64Immediate(41) -> MaterializeBooleanU64LessOrEqual(v0) -> CopyI64(v1) -> CompareI64Zero(v1)
     //    with fallthrough_is_true=true => BumpImmediate(42) + inverted U64GreaterOrEqual!
     let fuse_uses: [u32; 3] = [1u32, 1u32, 0u32];
     let fuse_origins: [u32; 3] = [31u32, 32u32, 0u32];
-    let fuse_insts: [|bbf|::BooleanChainInst; 4] = [
-        |bbf|::BooleanChainInst {
+    let fuse_instructions: [|boolean_branch_fusion|::BooleanChainInst; 4] = [
+        |boolean_branch_fusion|::BooleanChainInst {
             instruction_id: 30u32,
-            kind: |bbf|::INST_COMPARE_I64_IMM_UNSIGNED,
+            kind: |boolean_branch_fusion|::INST_COMPARE_I64_IMM_UNSIGNED,
             source_register: 0u32,
             dest_register: 0u32,
             immediate_u64: 41u64,
@@ -680,9 +748,9 @@ public machine test_boolean_join_threading_and_materialized_branch_fusion()
             has_obligations: false,
             has_memory_access: false
         },
-        |bbf|::BooleanChainInst {
+        |boolean_branch_fusion|::BooleanChainInst {
             instruction_id: 31u32,
-            kind: |bbf|::INST_MAT_BOOL_U64_LE,
+            kind: |boolean_branch_fusion|::INST_MAT_BOOL_U64_LE,
             source_register: 0u32,
             dest_register: 0u32,
             immediate_u64: 0u64,
@@ -691,9 +759,9 @@ public machine test_boolean_join_threading_and_materialized_branch_fusion()
             has_obligations: false,
             has_memory_access: false
         },
-        |bbf|::BooleanChainInst {
+        |boolean_branch_fusion|::BooleanChainInst {
             instruction_id: 32u32,
-            kind: |bbf|::INST_COPY_I64,
+            kind: |boolean_branch_fusion|::INST_COPY_I64,
             source_register: 0u32,
             dest_register: 1u32,
             immediate_u64: 0u64,
@@ -702,9 +770,9 @@ public machine test_boolean_join_threading_and_materialized_branch_fusion()
             has_obligations: false,
             has_memory_access: false
         },
-        |bbf|::BooleanChainInst {
+        |boolean_branch_fusion|::BooleanChainInst {
             instruction_id: 33u32,
-            kind: |bbf|::INST_COMPARE_I64_ZERO,
+            kind: |boolean_branch_fusion|::INST_COMPARE_I64_ZERO,
             source_register: 1u32,
             dest_register: 0u32,
             immediate_u64: 0u64,
@@ -714,54 +782,62 @@ public machine test_boolean_join_threading_and_materialized_branch_fusion()
             has_memory_access: false
         }
     ];
-    let plan: |bbf|::BooleanBranchFusionPlan = |bbf|::plan_materialized_boolean_branch_fusion(
+    let plan: |boolean_branch_fusion|::BooleanBranchFusionPlan = |boolean_branch_fusion|::plan_materialized_boolean_branch_fusion(
         true,
         true,
         false,
         0u64,
         @fuse_uses[..],
         @fuse_origins[..],
-        @fuse_insts[..]
+        @fuse_instructions[..]
     );
     require_true(plan.matched);
-    require_true(plan.rewrite_kind == |bbf|::REWRITE_BUMP_IMM_AND_BRANCH);
+    require_true(plan.rewrite_kind == |boolean_branch_fusion|::REWRITE_BUMP_IMM_AND_BRANCH);
     require_true(plan.bumped_immediate == 42u64);
-    require_true(plan.fused_branch_kind == |bbf|::BRANCH_U64_GE);
+    require_true(plan.fused_branch_kind == |boolean_branch_fusion|::BRANCH_U64_GE);
     require_true(plan.remove_from_index == 1u64 && plan.dead_copy_count == 1u64 && plan.materialize_is_dead);
 
     // invert_branch_for_fallthrough must invert BRANCH_NON_ZERO <-> BRANCH_ZERO symmetrically.
-    require_true(|bbf|::invert_branch_for_fallthrough(|bbf|::BRANCH_NON_ZERO, true) == |bbf|::BRANCH_ZERO);
-    require_true(|bbf|::invert_branch_for_fallthrough(|bbf|::BRANCH_ZERO, true) == |bbf|::BRANCH_NON_ZERO);
+    require_true(|boolean_branch_fusion|::invert_branch_for_fallthrough(|boolean_branch_fusion|::BRANCH_NON_ZERO, true) == |boolean_branch_fusion|::BRANCH_ZERO);
+    require_true(|boolean_branch_fusion|::invert_branch_for_fallthrough(|boolean_branch_fusion|::BRANCH_ZERO, true) == |boolean_branch_fusion|::BRANCH_NON_ZERO);
 
     // Obligation-bearing cmp_zero, compare, or materialize blocks fusion or deletion.
-    mutable obl_cmp_zero: [|bbf|::BooleanChainInst; 4] = fuse_insts;
+    mutable obl_cmp_zero: [|boolean_branch_fusion|::BooleanChainInst; 4] = fuse_instructions;
     obl_cmp_zero[3u64].has_obligations = true;
-    require_true(!|bbf|::plan_materialized_boolean_branch_fusion(true, true, false, 0u64, @fuse_uses[..], @fuse_origins[..], @obl_cmp_zero[..]).matched);
+    require_true(!|boolean_branch_fusion|::plan_materialized_boolean_branch_fusion(
+        true,
+        true,
+        false,
+        0u64,
+        @fuse_uses[..],
+        @fuse_origins[..],
+        @obl_cmp_zero[..]
+    ).matched);
 
-    mutable obl_cmp: [|bbf|::BooleanChainInst; 4] = fuse_insts;
+    mutable obl_cmp: [|boolean_branch_fusion|::BooleanChainInst; 4] = fuse_instructions;
     obl_cmp[0u64].has_obligations = true;
-    require_true(!|bbf|::plan_materialized_boolean_branch_fusion(true, true, false, 0u64, @fuse_uses[..], @fuse_origins[..], @obl_cmp[..]).matched);
+    require_true(!|boolean_branch_fusion|::plan_materialized_boolean_branch_fusion(true, true, false, 0u64, @fuse_uses[..], @fuse_origins[..], @obl_cmp[..]).matched);
 
-    mutable obl_mat: [|bbf|::BooleanChainInst; 4] = fuse_insts;
+    mutable obl_mat: [|boolean_branch_fusion|::BooleanChainInst; 4] = fuse_instructions;
     obl_mat[1u64].has_obligations = true;
-    require_true(!|bbf|::plan_materialized_boolean_branch_fusion(true, true, false, 0u64, @fuse_uses[..], @fuse_origins[..], @obl_mat[..]).matched);
+    require_true(!|boolean_branch_fusion|::plan_materialized_boolean_branch_fusion(true, true, false, 0u64, @fuse_uses[..], @fuse_origins[..], @obl_mat[..]).matched);
 
     // SwapCompareAndBranch for signed <= on CompareI64 (fallthrough_is_true=false => I64GreaterOrEqual).
-    mutable swap_insts: [|bbf|::BooleanChainInst; 4] = fuse_insts;
-    swap_insts[0u64].kind = |bbf|::INST_COMPARE_I64;
-    swap_insts[1u64].kind = |bbf|::INST_MAT_BOOL_I64_LE;
-    let swap_plan: |bbf|::BooleanBranchFusionPlan = |bbf|::plan_materialized_boolean_branch_fusion(
+    mutable swap_instructions: [|boolean_branch_fusion|::BooleanChainInst; 4] = fuse_instructions;
+    swap_instructions[0u64].kind = |boolean_branch_fusion|::INST_COMPARE_I64;
+    swap_instructions[1u64].kind = |boolean_branch_fusion|::INST_MAT_BOOL_I64_LE;
+    let swap_plan: |boolean_branch_fusion|::BooleanBranchFusionPlan = |boolean_branch_fusion|::plan_materialized_boolean_branch_fusion(
         true,
         false,
         false,
         0u64,
         @fuse_uses[..],
         @fuse_origins[..],
-        @swap_insts[..]
+        @swap_instructions[..]
     );
     require_true(swap_plan.matched);
-    require_true(swap_plan.rewrite_kind == |bbf|::REWRITE_SWAP_COMPARE_AND_BRANCH);
-    require_true(swap_plan.fused_branch_kind == |bbf|::BRANCH_I64_GE);
+    require_true(swap_plan.rewrite_kind == |boolean_branch_fusion|::REWRITE_SWAP_COMPARE_AND_BRANCH);
+    require_true(swap_plan.fused_branch_kind == |boolean_branch_fusion|::BRANCH_I64_GE);
 }
 
 public machine test_incremental_contraction_update_and_tail_return_gate()
@@ -771,10 +847,14 @@ public machine test_incremental_contraction_update_and_tail_return_gate()
     // 1. BypassEmptyBranchFallthrough transfers fallthrough claim from E (block 1) to B (block 2).
     mutable removed: [bool8; 3] = [false, false, false];
     mutable pred_counts: [u32; 3] = [0u32, 1u32, 2u32];
-    mutable fallthrough_next: [u32; 3] = [1u32, |jc|::NONE_BLOCK, |jc|::NONE_BLOCK];
+    mutable fallthrough_next: [u32; 3] = [
+        1u32,
+        |jump_contraction|::NONE_BLOCK,
+        |jump_contraction|::NONE_BLOCK
+    ];
     mutable fallthrough_claimed: [bool8; 3] = [false, true, false];
-    |jc|::apply_incremental_contraction_update(
-        |jc|::ContractionUpdateKind::BypassEmptyBranchFallthrough,
+    |jump_contraction|::apply_incremental_contraction_update(
+        |jump_contraction|::ContractionUpdateKind::BypassEmptyBranchFallthrough,
         0u64,
         1u64,
         2u64,
@@ -789,10 +869,14 @@ public machine test_incremental_contraction_update_and_tail_return_gate()
     // 2. FoldBlock inherits the folded block's fallthrough edge onto the source block.
     mutable fold_removed: [bool8; 3] = [false, false, false];
     mutable fold_preds: [u32; 3] = [0u32, 1u32, 1u32];
-    mutable fold_next: [u32; 3] = [|jc|::NONE_BLOCK, 2u32, |jc|::NONE_BLOCK];
+    mutable fold_next: [u32; 3] = [
+        |jump_contraction|::NONE_BLOCK,
+        2u32,
+        |jump_contraction|::NONE_BLOCK
+    ];
     mutable fold_claimed: [bool8; 3] = [false, false, true];
-    |jc|::apply_incremental_contraction_update(
-        |jc|::ContractionUpdateKind::FoldBlock,
+    |jump_contraction|::apply_incremental_contraction_update(
+        |jump_contraction|::ContractionUpdateKind::FoldBlock,
         0u64,
         1u64,
         2u64,
@@ -802,21 +886,21 @@ public machine test_incremental_contraction_update_and_tail_return_gate()
         @mutable fold_claimed[..]
     );
     require_true(fold_removed[1u64] && fold_preds[1u64] == 0u32 && fold_preds[2u64] == 1u32);
-    require_true(fold_next[0u64] == 2u32 && fold_next[1u64] == |jc|::NONE_BLOCK && fold_claimed[2u64]);
+    require_true(fold_next[0u64] == 2u32 && fold_next[1u64] == |jump_contraction|::NONE_BLOCK && fold_claimed[2u64]);
 
     // 3. Lazy vreg_uses scan gate in tail_duplicate_empty_returns.
-    require_true(|jc|::should_scan_vreg_uses_for_tail_return_duplication(true, true));
-    require_true(!|jc|::should_scan_vreg_uses_for_tail_return_duplication(true, false));
-    require_true(!|jc|::should_scan_vreg_uses_for_tail_return_duplication(false, true));
+    require_true(|jump_contraction|::should_scan_vreg_uses_for_tail_return_duplication(true, true));
+    require_true(!|jump_contraction|::should_scan_vreg_uses_for_tail_return_duplication(true, false));
+    require_true(!|jump_contraction|::should_scan_vreg_uses_for_tail_return_duplication(false, true));
 
     // 4. Binary search on ascending ReturnCandidate positions and sorted dead_return_blocks.
     let ret_positions: [u64; 3] = [2u64, 5u64, 9u64];
-    require_true(|jc|::find_sorted_return_candidate_pos(@ret_positions[..], 3u64, 2u64) == 0u64);
-    require_true(|jc|::find_sorted_return_candidate_pos(@ret_positions[..], 3u64, 5u64) == 1u64);
-    require_true(|jc|::find_sorted_return_candidate_pos(@ret_positions[..], 3u64, 9u64) == 2u64);
-    require_true(|jc|::find_sorted_return_candidate_pos(@ret_positions[..], 3u64, 6u64) == 3u64);
-    require_true(|jc|::block_in_sorted_dead_returns(@ret_positions[..], 3u64, 5u64));
-    require_true(!|jc|::block_in_sorted_dead_returns(@ret_positions[..], 3u64, 4u64));
+    require_true(|jump_contraction|::find_sorted_return_candidate_pos(@ret_positions[..], 3u64, 2u64) == 0u64);
+    require_true(|jump_contraction|::find_sorted_return_candidate_pos(@ret_positions[..], 3u64, 5u64) == 1u64);
+    require_true(|jump_contraction|::find_sorted_return_candidate_pos(@ret_positions[..], 3u64, 9u64) == 2u64);
+    require_true(|jump_contraction|::find_sorted_return_candidate_pos(@ret_positions[..], 3u64, 6u64) == 3u64);
+    require_true(|jump_contraction|::block_in_sorted_dead_returns(@ret_positions[..], 3u64, 5u64));
+    require_true(!|jump_contraction|::block_in_sorted_dead_returns(@ret_positions[..], 3u64, 4u64));
 }
 
 public machine test_fail_closed_fallthrough_madd_redef_and_rotate_linkage()
@@ -824,14 +908,14 @@ public machine test_fail_closed_fallthrough_madd_redef_and_rotate_linkage()
     crashes? Trap
 {
     // 1. Out-of-bounds fallthrough_next target in walk_chain must fail closed (true = blocked).
-    let ft_oob: [u32; 3] = [|jc|::NONE_BLOCK, 2u32, 99u32];
+    let ft_oob: [u32; 3] = [|jump_contraction|::NONE_BLOCK, 2u32, 99u32];
     let ft_claimed: [bool8; 3] = [false, false, true];
-    require_true(|jc|::fallthrough_redirect_blocks_chain(@ft_oob[..], @ft_claimed[..], 0u32, 0u32, 1u32));
+    require_true(|jump_contraction|::fallthrough_redirect_blocks_chain(@ft_oob[..], @ft_claimed[..], 0u32, 0u32, 1u32));
 
     // 2. Intervening redefinition of prod_reg (reg 3) must block multiply-add fusion.
-    let madd_redef: [|jc|::PeepholeInst; 3] = [
-        |jc|::PeepholeInst {
-            kind: |jc|::PeepholeInstKind::MultiplyI64,
+    let madd_redef: [|jump_contraction|::PeepholeInst; 3] = [
+        |jump_contraction|::PeepholeInst {
+            kind: |jump_contraction|::PeepholeInstKind::MultiplyI64,
             use_reg_a: 1u32,
             use_reg_b: 2u32,
             def_reg: 3u32,
@@ -841,8 +925,8 @@ public machine test_fail_closed_fallthrough_madd_redef_and_rotate_linkage()
             reads_flags: false,
             clobbers_flags: false
         },
-        |jc|::PeepholeInst {
-            kind: |jc|::PeepholeInstKind::Other,
+        |jump_contraction|::PeepholeInst {
+            kind: |jump_contraction|::PeepholeInstKind::Other,
             use_reg_a: 8u32,
             use_reg_b: 9u32,
             def_reg: 3u32,
@@ -852,8 +936,8 @@ public machine test_fail_closed_fallthrough_madd_redef_and_rotate_linkage()
             reads_flags: false,
             clobbers_flags: false
         },
-        |jc|::PeepholeInst {
-            kind: |jc|::PeepholeInstKind::AddOrAddressI64,
+        |jump_contraction|::PeepholeInst {
+            kind: |jump_contraction|::PeepholeInstKind::AddOrAddressI64,
             use_reg_a: 4u32,
             use_reg_b: 3u32,
             def_reg: 5u32,
@@ -864,13 +948,20 @@ public machine test_fail_closed_fallthrough_madd_redef_and_rotate_linkage()
             clobbers_flags: false
         }
     ];
-    let blocked_redef: |jc|::MultiplyAddMatch = |jc|::find_multiply_add_fusion_target(@madd_redef[..], 0u64, 1u32, 2u32, 3u32, false);
+    let blocked_redef: |jump_contraction|::MultiplyAddMatch = |jump_contraction|::find_multiply_add_fusion_target(
+        @madd_redef[..],
+        0u64,
+        1u32,
+        2u32,
+        3u32,
+        false
+    );
     require_true(!blocked_redef.matched);
 
     // 3. Rotate-right rejects unlinked combiner operands, non-MaskToU32 32-bit target, and clobbered intermediates.
-    mutable rot: [|jc|::PeepholeInst; 5] = [
-        |jc|::PeepholeInst {
-            kind: |jc|::PeepholeInstKind::ShiftLeftImmediate,
+    mutable rot: [|jump_contraction|::PeepholeInst; 5] = [
+        |jump_contraction|::PeepholeInst {
+            kind: |jump_contraction|::PeepholeInstKind::ShiftLeftImmediate,
             use_reg_a: 10u32,
             use_reg_b: 0u32,
             def_reg: 11u32,
@@ -880,8 +971,8 @@ public machine test_fail_closed_fallthrough_madd_redef_and_rotate_linkage()
             reads_flags: false,
             clobbers_flags: false
         },
-        |jc|::PeepholeInst {
-            kind: |jc|::PeepholeInstKind::ShiftRightUnsignedImmediate,
+        |jump_contraction|::PeepholeInst {
+            kind: |jump_contraction|::PeepholeInstKind::ShiftRightUnsignedImmediate,
             use_reg_a: 10u32,
             use_reg_b: 0u32,
             def_reg: 12u32,
@@ -891,8 +982,8 @@ public machine test_fail_closed_fallthrough_madd_redef_and_rotate_linkage()
             reads_flags: false,
             clobbers_flags: false
         },
-        |jc|::PeepholeInst {
-            kind: |jc|::PeepholeInstKind::BitwiseOrXorOrWrapAdd,
+        |jump_contraction|::PeepholeInst {
+            kind: |jump_contraction|::PeepholeInstKind::BitwiseOrXorOrWrapAdd,
             use_reg_a: 11u32,
             use_reg_b: 12u32,
             def_reg: 13u32,
@@ -902,8 +993,8 @@ public machine test_fail_closed_fallthrough_madd_redef_and_rotate_linkage()
             reads_flags: false,
             clobbers_flags: false
         },
-        |jc|::PeepholeInst {
-            kind: |jc|::PeepholeInstKind::Other,
+        |jump_contraction|::PeepholeInst {
+            kind: |jump_contraction|::PeepholeInstKind::Other,
             use_reg_a: 0u32,
             use_reg_b: 0u32,
             def_reg: 20u32,
@@ -913,8 +1004,8 @@ public machine test_fail_closed_fallthrough_madd_redef_and_rotate_linkage()
             reads_flags: false,
             clobbers_flags: false
         },
-        |jc|::PeepholeInst {
-            kind: |jc|::PeepholeInstKind::MaskToU32,
+        |jump_contraction|::PeepholeInst {
+            kind: |jump_contraction|::PeepholeInstKind::MaskToU32,
             use_reg_a: 13u32,
             use_reg_b: 0u32,
             def_reg: 15u32,
@@ -926,44 +1017,44 @@ public machine test_fail_closed_fallthrough_madd_redef_and_rotate_linkage()
         }
     ];
     // Positive twin.
-    require_true(|jc|::check_rotate_right_fusion(@rot[..], 0u64, 1u64, 2u64, 4u64, true, false, true).matched);
+    require_true(|jump_contraction|::check_rotate_right_fusion(@rot[..], 0u64, 1u64, 2u64, 4u64, true, false, true).matched);
     // Negative 1: intervening clobber of combiner.def_reg (13) before MaskToU32.
     rot[3u64].def_reg = 13u32;
-    require_true(!|jc|::check_rotate_right_fusion(@rot[..], 0u64, 1u64, 2u64, 4u64, true, false, true).matched);
+    require_true(!|jump_contraction|::check_rotate_right_fusion(@rot[..], 0u64, 1u64, 2u64, 4u64, true, false, true).matched);
     rot[3u64].def_reg = 20u32;
     // Negative 2: target is Other instead of MaskToU32.
-    rot[4u64].kind = |jc|::PeepholeInstKind::Other;
-    require_true(!|jc|::check_rotate_right_fusion(@rot[..], 0u64, 1u64, 2u64, 4u64, true, false, true).matched);
-    rot[4u64].kind = |jc|::PeepholeInstKind::MaskToU32;
+    rot[4u64].kind = |jump_contraction|::PeepholeInstKind::Other;
+    require_true(!|jump_contraction|::check_rotate_right_fusion(@rot[..], 0u64, 1u64, 2u64, 4u64, true, false, true).matched);
+    rot[4u64].kind = |jump_contraction|::PeepholeInstKind::MaskToU32;
     // Negative 3: combiner uses unrelated register 99 instead of shift_b.def_reg (12).
     rot[2u64].use_reg_b = 99u32;
-    require_true(!|jc|::check_rotate_right_fusion(@rot[..], 0u64, 1u64, 2u64, 4u64, true, false, true).matched);
+    require_true(!|jump_contraction|::check_rotate_right_fusion(@rot[..], 0u64, 1u64, 2u64, 4u64, true, false, true).matched);
 }
 
 public machine test_wired_jump_contraction_entrypoints()
     satisfies JumpContractionTests::run
     crashes? Trap
 {
-    require_true(|jc|::jc_invert_branch_for_fallthrough(|bbf|::BRANCH_ZERO, false) == |bbf|::BRANCH_ZERO);
-    require_true(|jc|::jc_invert_branch_for_fallthrough(|bbf|::BRANCH_ZERO, true) == |bbf|::BRANCH_NON_ZERO);
-    require_true(|jc|::jc_views_overlap_mask(3u64, 2u64) && !|jc|::jc_views_overlap_mask(1u64, 2u64));
+    require_true(|jump_contraction|::jc_invert_branch_for_fallthrough(|boolean_branch_fusion|::BRANCH_ZERO, false) == |boolean_branch_fusion|::BRANCH_ZERO);
+    require_true(|jump_contraction|::jc_invert_branch_for_fallthrough(|boolean_branch_fusion|::BRANCH_ZERO, true) == |boolean_branch_fusion|::BRANCH_NON_ZERO);
+    require_true(|jump_contraction|::jc_views_overlap_mask(3u64, 2u64) && !|jump_contraction|::jc_views_overlap_mask(1u64, 2u64));
     let nexts: [u32; 2] = [4294967295u32, 4294967295u32];
     let claimed: [bool8; 2] = [false, false];
-    require_true(!|jc|::jc_fallthrough_redirect_blocks_chain(@nexts[..], @claimed[..], 0u32, 0u32, 1u32));
+    require_true(!|jump_contraction|::jc_fallthrough_redirect_blocks_chain(@nexts[..], @claimed[..], 0u32, 0u32, 1u32));
 }
 
 machine fill_36_entry_fixed_sources(
-    vregs: @mutable [|ffv|::ForwardVregInfo],
+    virtual_registers: @mutable [|forward_fixed_views|::ForwardVregInfo],
     index: u64
 )
-    requires vregs.length == 38u64 && index <= 36u64
+    requires virtual_registers.length == 38u64 && index <= 36u64
     terminates by 36u64 - index
 {
     match index == 36u64 {
         true -> {},
         false -> {
             let mask: u64 = 1u64 << (index as u8);
-            vregs[index] = |ffv|::ForwardVregInfo {
+            virtual_registers[index] = |forward_fixed_views|::ForwardVregInfo {
                 is_entry_defined: true,
                 has_entry_fixed_view: true,
                 entry_fixed_view: (index + 1u64) as u32,
@@ -984,7 +1075,7 @@ machine fill_36_entry_fixed_sources(
                 use_ambiguous: false,
                 all_fixed_views_mask: mask
             };
-            fill_36_entry_fixed_sources(vregs, index + 1u64)
+            fill_36_entry_fixed_sources(virtual_registers, index + 1u64)
         }
     };
 }
@@ -995,10 +1086,10 @@ public machine test_forward_fixed_views_with_scratch_above_32_sources()
 {
     // 36 distinct entry fixed-view sources (vregs 0..36, disjoint single-bit masks),
     // exceeding the legacy 32-source stack cap; copy chain forwards vreg 35 -> 36 -> 37.
-    mutable vregs: [|ffv|::ForwardVregInfo; 38];
-    fill_36_entry_fixed_sources(@mutable vregs[..], 0u64);
+    mutable virtual_registers: [|forward_fixed_views|::ForwardVregInfo; 38];
+    fill_36_entry_fixed_sources(@mutable virtual_registers[..], 0u64);
     let mask35: u64 = 1u64 << 35u8;
-    vregs[36u64] = |ffv|::ForwardVregInfo {
+    virtual_registers[36u64] = |forward_fixed_views|::ForwardVregInfo {
         class_and_type_tag: 1u32,
         total_defs: 1u32,
         total_uses: 1u32,
@@ -1006,7 +1097,7 @@ public machine test_forward_fixed_views_with_scratch_above_32_sources()
         use_block_index: 0u32,
         ..
     };
-    vregs[37u64] = |ffv|::ForwardVregInfo {
+    virtual_registers[37u64] = |forward_fixed_views|::ForwardVregInfo {
         class_and_type_tag: 1u32,
         total_defs: 1u32,
         total_uses: 1u32,
@@ -1019,8 +1110,8 @@ public machine test_forward_fixed_views_with_scratch_above_32_sources()
         all_fixed_views_mask: mask35,
         ..
     };
-    let insts: [|ffv|::ForwardInstRow; 3] = [
-        |ffv|::ForwardInstRow {
+    let instructions: [|forward_fixed_views|::ForwardInstRow; 3] = [
+        |forward_fixed_views|::ForwardInstRow {
             is_pure_copy: true,
             copy_source_register: 35u32,
             copy_dest_register: 36u32,
@@ -1028,7 +1119,7 @@ public machine test_forward_fixed_views_with_scratch_above_32_sources()
             def_register: 36u32,
             ..
         },
-        |ffv|::ForwardInstRow {
+        |forward_fixed_views|::ForwardInstRow {
             is_pure_copy: true,
             copy_source_register: 36u32,
             copy_dest_register: 37u32,
@@ -1036,7 +1127,7 @@ public machine test_forward_fixed_views_with_scratch_above_32_sources()
             def_register: 37u32,
             ..
         },
-        |ffv|::ForwardInstRow {
+        |forward_fixed_views|::ForwardInstRow {
             is_call: true,
             clobber_and_implicit_def_mask: mask35,
             operand_fixed_view_mask: mask35,
@@ -1044,35 +1135,35 @@ public machine test_forward_fixed_views_with_scratch_above_32_sources()
         }
     ];
 
-    mutable fixed_sources: [|ffv|::FixedSourceEntry; 40];
-    mutable aliases: [|ffv|::FixedAliasEntry; 40];
-    mutable rewrites: [|ffv|::ForwardRewrite; 4];
+    mutable fixed_sources: [|forward_fixed_views|::FixedSourceEntry; 40];
+    mutable aliases: [|forward_fixed_views|::FixedAliasEntry; 40];
+    mutable rewrites: [|forward_fixed_views|::ForwardRewrite; 4];
 
     // Positive twin: 40-entry scratch seeds all 36 sources and forwards source 35.
-    let ok_rewrites: u64 = |ffv|::forward_fixed_views_in_block_with_scratch(
+    let ok_rewrites: u64 = |forward_fixed_views|::forward_fixed_views_in_block_with_scratch(
         0u32,
         true,
         true,
-        @insts[..],
-        @mutable vregs[..],
+        @instructions[..],
+        @mutable virtual_registers[..],
         @mutable fixed_sources[..],
         @mutable aliases[..],
         @mutable rewrites[..]
     );
     require_true(ok_rewrites == 1u64);
     require_true(rewrites[0u64].inst_index == 1u32 && rewrites[0u64].old_source_register == 36u32 && rewrites[0u64].new_source_register == 35u32);
-    require_true(vregs[36u64].total_uses == 0u32 && vregs[35u64].total_uses == 2u32);
+    require_true(virtual_registers[36u64].total_uses == 0u32 && virtual_registers[35u64].total_uses == 2u32);
 
     // Negative twin: 32-entry scratch caps seeded sources at 0..31 so source 35 cannot forward.
-    vregs[35u64].total_uses = 1u32;
-    vregs[35u64].max_non_term_use_index = 0u32;
-    vregs[36u64].total_uses = 1u32;
-    let capped_rewrites: u64 = |ffv|::forward_fixed_views_in_block_with_scratch(
+    virtual_registers[35u64].total_uses = 1u32;
+    virtual_registers[35u64].max_non_term_use_index = 0u32;
+    virtual_registers[36u64].total_uses = 1u32;
+    let capped_rewrites: u64 = |forward_fixed_views|::forward_fixed_views_in_block_with_scratch(
         0u32,
         true,
         true,
-        @insts[..],
-        @mutable vregs[..],
+        @instructions[..],
+        @mutable virtual_registers[..],
         @mutable fixed_sources[0u64..32u64],
         @mutable aliases[0u64..32u64],
         @mutable rewrites[..]

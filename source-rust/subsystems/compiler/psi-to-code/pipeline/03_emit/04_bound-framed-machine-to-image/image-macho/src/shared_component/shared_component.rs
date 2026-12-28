@@ -494,16 +494,16 @@ pub(super) fn validate_export_trie(
                 if size != 16 {
                     return Err(invalid("malformed signature command"));
                 }
-                let sig_off = word(command, 8)? as usize;
-                let sig_size = word(command, 12)? as usize;
-                if sig_size == 0
-                    || sig_off
-                        .checked_add(sig_size)
+                let code_signature_offset = word(command, 8)? as usize;
+                let signature_size = word(command, 12)? as usize;
+                if signature_size == 0
+                    || code_signature_offset
+                        .checked_add(signature_size)
                         .is_none_or(|end| end > bytes.len())
                 {
                     return Err(invalid("signature extent is empty or exceeds image"));
                 }
-                if signature.replace(sig_off).is_some() {
+                if signature.replace(code_signature_offset).is_some() {
                     return Err(invalid("duplicate signature command"));
                 }
             }

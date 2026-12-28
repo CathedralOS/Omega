@@ -66,18 +66,18 @@ machine segment_is_valid(
     requires seg_start <= seg_end
     requires seg_end <= path.length
 {
-    let seg_len: u64 = seg_end - seg_start;
-    let outcome: bool8 = match seg_len == 0u64 {
+    let segment_length: u64 = seg_end - seg_start;
+    let outcome: bool8 = match segment_length == 0u64 {
         true -> false,
         false ->
             match seg_start < path.length {
                 true ->
-                    match seg_len == 1u64 && path[seg_start] == 46u8 {
+                    match segment_length == 1u64 && path[seg_start] == 46u8 {
                         true -> false,
                         false ->
-                            match seg_len >= 2u64 && seg_start + 1u64 < path.length {
+                            match segment_length >= 2u64 && seg_start + 1u64 < path.length {
                                 true ->
-                                    match seg_len == 2u64 && path[seg_start] == 46u8 && path[seg_start + 1u64] == 46u8 {
+                                    match segment_length == 2u64 && path[seg_start] == 46u8 && path[seg_start + 1u64] == 46u8 {
                                         true -> false,
                                         false ->
                                             match forbid_drive_prefix && is_ascii_alpha(path[seg_start]) && path[seg_start + 1u64] == 58u8 {
@@ -286,9 +286,9 @@ machine insert_entry(
 {
     match cursor > insert_at {
         true -> {
-            let prev: u64 = cursor - 1u64;
-            entries[cursor] = entries[prev];
-            insert_entry(value, entries, insert_at, prev)
+            let previous_index: u64 = cursor - 1u64;
+            entries[cursor] = entries[previous_index];
+            insert_entry(value, entries, insert_at, previous_index)
         },
         false -> {
             entries[cursor] = value;
@@ -312,11 +312,11 @@ machine lookup_capture_entry(
             match last_entry.start <= pool.length && last_entry.len <= pool.length - last_entry.start {
                 false -> search_capture_entries(pool, entries, target, 0u64, entries.length),
                 true -> {
-                    let last_ord: i8 = compare_path_spans_at(pool, last_entry, target, 0u64);
-                    match last_ord == 0i8 {
+                    let last_comparison: i8 = compare_path_spans_at(pool, last_entry, target, 0u64);
+                    match last_comparison == 0i8 {
                         true -> PathSearchResult { found: true, index: last_index },
                         false ->
-                            match last_ord < 0i8 {
+                            match last_comparison < 0i8 {
                                 true -> PathSearchResult { found: false, index: entries.length },
                                 false ->
                                     match last_index == 0u64 {
@@ -326,11 +326,11 @@ machine lookup_capture_entry(
                                             match first_entry.start <= pool.length && first_entry.len <= pool.length - first_entry.start {
                                                 false -> search_capture_entries(pool, entries, target, 0u64, last_index),
                                                 true -> {
-                                                    let first_ord: i8 = compare_path_spans_at(pool, first_entry, target, 0u64);
-                                                    match first_ord == 0i8 {
+                                                    let first_comparison: i8 = compare_path_spans_at(pool, first_entry, target, 0u64);
+                                                    match first_comparison == 0i8 {
                                                         true -> PathSearchResult { found: true, index: 0u64 },
                                                         false ->
-                                                            match first_ord > 0i8 {
+                                                            match first_comparison > 0i8 {
                                                                 true -> PathSearchResult { found: false, index: 0u64 },
                                                                 false ->
                                                                     match last_index <= 1u64 {
@@ -372,11 +372,11 @@ machine capture_entries_strictly_sorted_and_valid(
                     match index > 0u64 {
                         false -> capture_entries_strictly_sorted_and_valid(pool, entries, byte_length, index + 1u64),
                         true -> {
-                            let prev: PathSpan = entries[index - 1u64].path;
-                            match prev.start <= pool.length && prev.len <= pool.length - prev.start {
+                            let previous_path_span: PathSpan = entries[index - 1u64].path;
+                            match previous_path_span.start <= pool.length && previous_path_span.len <= pool.length - previous_path_span.start {
                                 false -> false,
                                 true ->
-                                    match compare_path_spans_at(pool, prev, current.path, 0u64) < 0i8 {
+                                    match compare_path_spans_at(pool, previous_path_span, current.path, 0u64) < 0i8 {
                                         false -> false,
                                         true -> capture_entries_strictly_sorted_and_valid(pool, entries, byte_length, index + 1u64)
                                     }
@@ -497,31 +497,31 @@ machine unwind_prefix_stack(
     entries: @[CaptureEntry],
     candidate: PathSpan,
     prefix_stack: @[u64],
-    stack_len: u64
+    stack_length: u64
 ) -> PrefixPopOutcome
     requires candidate.start <= pool.length
     requires candidate.len <= pool.length - candidate.start
-    requires stack_len <= prefix_stack.length
-    terminates by stack_len
+    requires stack_length <= prefix_stack.length
+    terminates by stack_length
 {
-    let outcome: PrefixPopOutcome = match stack_len == 0u64 {
+    let outcome: PrefixPopOutcome = match stack_length == 0u64 {
         true -> PrefixPopOutcome::Remaining { count: 0 },
         false -> {
-            let top_entry_index: u64 = prefix_stack[stack_len - 1u64];
+            let top_entry_index: u64 = prefix_stack[stack_length - 1u64];
             match top_entry_index >= entries.length {
-                true -> unwind_prefix_stack(pool, entries, candidate, prefix_stack, stack_len - 1u64),
+                true -> unwind_prefix_stack(pool, entries, candidate, prefix_stack, stack_length - 1u64),
                 false -> {
                     let top_path: PathSpan = entries[top_entry_index].path;
                     match top_path.start <= pool.length && top_path.len <= pool.length - top_path.start {
-                        false -> unwind_prefix_stack(pool, entries, candidate, prefix_stack, stack_len - 1u64),
+                        false -> unwind_prefix_stack(pool, entries, candidate, prefix_stack, stack_length - 1u64),
                         true -> {
                             let relation: u8 = classify_sorted_prefix_relation(pool, candidate, top_path);
                             match relation == PREFIX_REL_NESTED {
                                 true -> PrefixPopOutcome::Ancestor { path: top_path },
                                 false ->
                                     match relation == PREFIX_REL_KEEP_BELOW_SLASH {
-                                        true -> PrefixPopOutcome::Remaining { count: stack_len },
-                                        false -> unwind_prefix_stack(pool, entries, candidate, prefix_stack, stack_len - 1u64)
+                                        true -> PrefixPopOutcome::Remaining { count: stack_length },
+                                        false -> unwind_prefix_stack(pool, entries, candidate, prefix_stack, stack_length - 1u64)
                                     }
                             }
                         }
@@ -582,10 +582,10 @@ machine check_no_nested_monotonic_loop(
     entries: @[CaptureEntry],
     entry_cursor: u64,
     prefix_stack: @mutable [u64],
-    stack_len: u64
+    stack_length: u64
 ) -> CaptureOverlap
     requires entry_cursor <= entries.length
-    requires stack_len <= prefix_stack.length
+    requires stack_length <= prefix_stack.length
     terminates by entries.length - entry_cursor
 {
     let outcome: CaptureOverlap = match entry_cursor < entries.length {
@@ -595,7 +595,7 @@ machine check_no_nested_monotonic_loop(
             match candidate.start <= pool.length && candidate.len <= pool.length - candidate.start {
                 false -> CaptureOverlap::Invalid,
                 true -> {
-                    match unwind_prefix_stack(pool, entries, candidate, prefix_stack, stack_len) {
+                    match unwind_prefix_stack(pool, entries, candidate, prefix_stack, stack_length) {
                         PrefixPopOutcome::Ancestor { path } -> CaptureOverlap::Nested { path: candidate, ancestor: path },
                         PrefixPopOutcome::Remaining { count } -> {
                             match {
@@ -800,9 +800,9 @@ public machine charge_and_insert_selected(
                             },
                         false -> {
                             let hash: u64 = fnv1a_64(@pool[target.start..target.start + target.len]);
-                            let slots_len: u64 = slots.length;
-                            let start_slot: u64 = hash % slots_len;
-                            let probe: LookupSlotResult = probe_selected_table(pool, @rows[..], row_count, @slots[..], target, start_slot, slots_len);
+                            let slots_length: u64 = slots.length;
+                            let start_slot: u64 = hash % slots_length;
+                            let probe: LookupSlotResult = probe_selected_table(pool, @rows[..], row_count, @slots[..], target, start_slot, slots_length);
                             match probe.found {
                                 true -> SelectInsertResult {
                                         status: SEL_ERR_DUPLICATE,
@@ -810,11 +810,11 @@ public machine charge_and_insert_selected(
                                         new_path_bytes: used_path_bytes
                                     },
                                 false -> {
-                                    let dest_slot: u64 = probe.row_index as u64;
-                                    match row_count < rows.length && probe.row_index != EMPTY_SLOT && dest_slot < slots_len && row_count < 4294967295u64 {
+                                    let destination_slot: u64 = probe.row_index as u64;
+                                    match row_count < rows.length && probe.row_index != EMPTY_SLOT && destination_slot < slots_length && row_count < 4294967295u64 {
                                         true -> {
                                             rows[row_count] = target;
-                                            slots[dest_slot] = row_count as u32;
+                                            slots[destination_slot] = row_count as u32;
                                             SelectInsertResult {
                                                 status: SEL_OK,
                                                 new_rows: row_count + 1u64,

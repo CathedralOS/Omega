@@ -1,8 +1,8 @@
-use services.omg as svc;
+use services.omg;
 use non_observation.omg as nonobs;
-use service_schemas.omg as sch;
+use service_schemas.omg;
 use reach_applications.omg as reach;
-use service_contracts.omg as sce;
+use service_contracts.omg;
 
 public trait PsiInterfacesServiceContractsTests {
     machine run()
@@ -27,37 +27,37 @@ public machine schema_join_and_services_test()
     satisfies PsiInterfacesServiceContractsTests::run
     crashes? Trap
 {
-    mutable existing: [|sch|::ServiceSchemaRow; 2];
-    existing[0u64] = |sch|::ServiceSchemaRow {
+    mutable existing: [|service_schemas|::ServiceSchemaRow; 2];
+    existing[0u64] = |service_schemas|::ServiceSchemaRow {
         declaration: 10u32,
         application: 20u32,
         surface_digest: 111u64,
         is_existing: true
     };
-    existing[1u64] = |sch|::ServiceSchemaRow {
+    existing[1u64] = |service_schemas|::ServiceSchemaRow {
         declaration: 10u32,
         application: 20u32,
         surface_digest: 111u64,
         is_existing: true
     };
 
-    mutable incoming: [|sch|::ServiceSchemaRow; 2];
-    incoming[0u64] = |sch|::ServiceSchemaRow {
+    mutable incoming: [|service_schemas|::ServiceSchemaRow; 2];
+    incoming[0u64] = |service_schemas|::ServiceSchemaRow {
         declaration: 10u32,
         application: 20u32,
         surface_digest: 111u64,
         is_existing: false
     };
-    incoming[1u64] = |sch|::ServiceSchemaRow {
+    incoming[1u64] = |service_schemas|::ServiceSchemaRow {
         declaration: 30u32,
         application: 40u32,
         surface_digest: 222u64,
         is_existing: false
     };
 
-    mutable scratch: [|sch|::ServiceSchemaRow; 4];
-    mutable out_ok: [|sch|::ServiceSchemaRow; 4];
-    let ok_coalesce: |sch|::JoinSchemasSliceResult = |sch|::join_service_schemas_slice(
+    mutable scratch: [|service_schemas|::ServiceSchemaRow; 4];
+    mutable out_ok: [|service_schemas|::ServiceSchemaRow; 4];
+    let ok_coalesce: |service_schemas|::JoinSchemasSliceResult = |service_schemas|::join_service_schemas_slice(
         @existing[..],
         1u64,
         @incoming[..],
@@ -65,8 +65,8 @@ public machine schema_join_and_services_test()
         @mutable scratch[..],
         @mutable out_ok[..]
     );
-    mutable out_tmp: [|sch|::ServiceSchemaRow; 4];
-    let bad_dup_existing: |sch|::JoinSchemasSliceResult = |sch|::join_service_schemas_slice(
+    mutable out_tmp: [|service_schemas|::ServiceSchemaRow; 4];
+    let bad_dup_existing: |service_schemas|::JoinSchemasSliceResult = |service_schemas|::join_service_schemas_slice(
         @existing[..],
         2u64,
         @incoming[..],
@@ -76,7 +76,7 @@ public machine schema_join_and_services_test()
     );
 
     incoming[0u64].surface_digest = 999u64;
-    let bad_conflict: |sch|::JoinSchemasSliceResult = |sch|::join_service_schemas_slice(
+    let bad_conflict: |service_schemas|::JoinSchemasSliceResult = |service_schemas|::join_service_schemas_slice(
         @existing[..],
         1u64,
         @incoming[..],
@@ -86,7 +86,7 @@ public machine schema_join_and_services_test()
     );
 
     incoming[0u64].declaration = 0u32;
-    let bad_absent: |sch|::JoinSchemasSliceResult = |sch|::join_service_schemas_slice(
+    let bad_absent: |service_schemas|::JoinSchemasSliceResult = |service_schemas|::join_service_schemas_slice(
         @existing[..],
         0u64,
         @incoming[..],
@@ -95,20 +95,20 @@ public machine schema_join_and_services_test()
         @mutable out_tmp[..]
     );
 
-    mutable svcs: [|svc|::ServiceDeclaration; 3];
-    svcs[0u64] = |svc|::ServiceDeclaration {
+    mutable svcs: [|services|::ServiceDeclaration; 3];
+    svcs[0u64] = |services|::ServiceDeclaration {
         id: 1u64,
         identity: 10u32,
         parents_start: 0u64,
         parents_len: 0u64
     };
-    svcs[1u64] = |svc|::ServiceDeclaration {
+    svcs[1u64] = |services|::ServiceDeclaration {
         id: 2u64,
         identity: 20u32,
         parents_start: 0u64,
         parents_len: 1u64
     };
-    svcs[2u64] = |svc|::ServiceDeclaration {
+    svcs[2u64] = |services|::ServiceDeclaration {
         id: 2u64,
         identity: 21u32,
         parents_start: 0u64,
@@ -116,12 +116,9 @@ public machine schema_join_and_services_test()
     };
 
     require_true(ok_coalesce.ok && ok_coalesce.len == 2u64 && out_ok[0u64].declaration == 10u32 && out_ok[1u64].declaration == 30u32 && !bad_dup_existing.ok
-        && !bad_conflict.ok && !bad_absent.ok && |svc|::find_service(@svcs[..], 3u64, 1u64) == 0u64 && |svc|::find_service(@svcs[..], 3u64, 2u64) == |svc|::NOT_FOUND
-        && |svc|::service_has_unique_declaration(@svcs[..], 3u64, 1u64) && !|svc|::service_has_unique_declaration(@svcs[..], 3u64, 2u64) && !|svc|::service_has_unique_declaration(
-        @svcs[..],
-        3u64,
-        99u64
-    ));
+        && !bad_conflict.ok && !bad_absent.ok && |services|::find_service(@svcs[..], 3u64, 1u64) == 0u64 && |services|::find_service(@svcs[..], 3u64, 2u64) == |services|::NOT_FOUND
+        && |services|::service_has_unique_declaration(@svcs[..], 3u64, 1u64) && !|services|::service_has_unique_declaration(@svcs[..], 3u64, 2u64)
+        && !|services|::service_has_unique_declaration(@svcs[..], 3u64, 99u64));
 }
 
 public machine non_observation_walk_test()
@@ -492,13 +489,13 @@ public machine test_wired_service_contracts_entrypoints()
     satisfies PsiInterfacesServiceContractsTests::run
     crashes? Trap
 {
-    let empty_svcs: [|svc|::ServiceDeclaration; 0] = [];
-    require_true(!|sce|::sc_service_has_unique_declaration(@empty_svcs[..], 0u64, 1u64));
-    require_true(!|sce|::sc_write_only_bytes(0u8, false, 0u8));
-    let empty_rows: [|sch|::ServiceSchemaRow; 0] = [];
-    mutable empty_scratch: [|sch|::ServiceSchemaRow; 0] = [];
-    mutable empty_out: [|sch|::ServiceSchemaRow; 0] = [];
-    let join_res: |sch|::JoinSchemasSliceResult = |sce|::sc_join_service_schemas_slice(
+    let empty_svcs: [|services|::ServiceDeclaration; 0] = [];
+    require_true(!|service_contracts|::sc_service_has_unique_declaration(@empty_svcs[..], 0u64, 1u64));
+    require_true(!|service_contracts|::sc_write_only_bytes(0u8, false, 0u8));
+    let empty_rows: [|service_schemas|::ServiceSchemaRow; 0] = [];
+    mutable empty_scratch: [|service_schemas|::ServiceSchemaRow; 0] = [];
+    mutable empty_out: [|service_schemas|::ServiceSchemaRow; 0] = [];
+    let join_result: |service_schemas|::JoinSchemasSliceResult = |service_contracts|::sc_join_service_schemas_slice(
         @empty_rows[..],
         0u64,
         @empty_rows[..],
@@ -506,11 +503,11 @@ public machine test_wired_service_contracts_entrypoints()
         @mutable empty_scratch[..],
         @mutable empty_out[..]
     );
-    require_true(join_res.ok && join_res.len == 0u64);
-    let slot_res: |reach|::ReachParameterSlot = |sce|::sc_resolve_reach_parameter_slot(false, 0u64, 2u64, 1u64);
-    require_true(slot_res.valid);
-    let arg_z: |reach|::ClosedReachArg = zero_value::<|reach|::ClosedReachArg>();
-    require_true(!|sce|::sc_reach_arg_same_identity(arg_z, arg_z));
+    require_true(join_result.ok && join_result.len == 0u64);
+    let slot_result: |reach|::ReachParameterSlot = |service_contracts|::sc_resolve_reach_parameter_slot(false, 0u64, 2u64, 1u64);
+    require_true(slot_result.valid);
+    let zero_argument: |reach|::ClosedReachArg = zero_value::<|reach|::ClosedReachArg>();
+    require_true(!|service_contracts|::sc_reach_arg_same_identity(zero_argument, zero_argument));
 }
 
 machine fill_ref_chain_80(
@@ -568,13 +565,13 @@ machine dirty_bool_slice(
 }
 
 machine fill_rev_schemas(
-    destination: @mutable [|sch|::ServiceSchemaRow],
+    destination: @mutable [|service_schemas|::ServiceSchemaRow],
     index: u64,
     count: u64,
-    base_decl: u64,
+    base_declaration: u64,
     is_existing: bool8
 )
-    requires count <= destination.length && count <= 1000u64 && base_decl <= 10000u64 && index <= count
+    requires count <= destination.length && count <= 1000u64 && base_declaration <= 10000u64 && index <= count
     reaches none
     terminates by count - index
 {
@@ -582,13 +579,13 @@ machine fill_rev_schemas(
         true -> {},
         false -> {
             let rev: u64 = (count - 1u64) - index;
-            destination[index] = |sch|::ServiceSchemaRow {
-                declaration: (base_decl + rev) as u32,
+            destination[index] = |service_schemas|::ServiceSchemaRow {
+                declaration: (base_declaration + rev) as u32,
                 application: (100u64 + rev) as u32,
                 surface_digest: 1000u64 + rev,
                 is_existing: is_existing
             };
-            fill_rev_schemas(destination, index + 1u64, count, base_decl, is_existing)
+            fill_rev_schemas(destination, index + 1u64, count, base_declaration, is_existing)
         }
     };
 }
@@ -610,7 +607,7 @@ public machine test_service_contracts_unbounded_slices()
     mutable visited_sparse: [u64; 80];
     dirty_bool_slice(@mutable visited_dense[..], 0u64);
     // All 80 dense IDs fit in `visited_dense` even with 0 sparse capacity!
-    require_true(!|sce|::sc_requires_checked_non_observation_slice(
+    require_true(!|service_contracts|::sc_requires_checked_non_observation_slice(
         @p_dense[..],
         1u64,
         @types_dense[..],
@@ -624,7 +621,7 @@ public machine test_service_contracts_unbounded_slices()
 
     // Marking node 78 (beyond 64!) as ACCESS_WRITE_ONLY -> returns true.
     types_dense[78u64].access = |nonobs|::ACCESS_WRITE_ONLY;
-    require_true(|sce|::sc_requires_checked_non_observation_slice(
+    require_true(|service_contracts|::sc_requires_checked_non_observation_slice(
         @p_dense[..],
         1u64,
         @types_dense[..],
@@ -642,7 +639,7 @@ public machine test_service_contracts_unbounded_slices()
     fill_ref_chain_80(@mutable types_sparse[..], 0u64, 1000u64);
     mutable p_sparse: [|nonobs|::BoundaryParam; 1];
     p_sparse[0u64] = |nonobs|::BoundaryParam { structural_type: 1000u64, access: |nonobs|::ACCESS_SHARED };
-    require_true(!|sce|::sc_requires_checked_non_observation_slice(
+    require_true(!|service_contracts|::sc_requires_checked_non_observation_slice(
         @p_sparse[..],
         1u64,
         @types_sparse[..],
@@ -655,7 +652,7 @@ public machine test_service_contracts_unbounded_slices()
     ));
 
     // Undersized sparse slice (79 < 80) fails closed to true!
-    require_true(|sce|::sc_requires_checked_non_observation_slice(
+    require_true(|service_contracts|::sc_requires_checked_non_observation_slice(
         @p_sparse[..],
         1u64,
         @types_sparse[..],
@@ -668,8 +665,8 @@ public machine test_service_contracts_unbounded_slices()
     ));
 
     // 2. Service schema join over 30 existing + 40 incoming (10 overlapping -> 60 coalesced > 32 legacy cap) with O(N log N) heapsort.
-    mutable existing: [|sch|::ServiceSchemaRow; 30];
-    mutable incoming: [|sch|::ServiceSchemaRow; 40];
+    mutable existing: [|service_schemas|::ServiceSchemaRow; 30];
+    mutable incoming: [|service_schemas|::ServiceSchemaRow; 40];
     fill_rev_schemas(@mutable existing[..], 0u64, 30u64, 10u64, true);
     fill_rev_schemas(@mutable incoming[..], 0u64, 40u64, 30u64, false);
     // Align overlapping keys (decl 30..39) surface digests to match existing (base_decl 10 -> rev 20..29 -> digest 1020..1029).
@@ -695,9 +692,9 @@ public machine test_service_contracts_unbounded_slices()
     incoming[38u64].application = 121u32;
     incoming[39u64].application = 120u32;
 
-    mutable sorted_scratch: [|sch|::ServiceSchemaRow; 70];
-    mutable out_rows: [|sch|::ServiceSchemaRow; 60];
-    let joined: |sch|::JoinSchemasSliceResult = |sce|::sc_join_service_schemas_slice(
+    mutable sorted_scratch: [|service_schemas|::ServiceSchemaRow; 70];
+    mutable out_rows: [|service_schemas|::ServiceSchemaRow; 60];
+    let joined: |service_schemas|::JoinSchemasSliceResult = |service_contracts|::sc_join_service_schemas_slice(
         @existing[..],
         30u64,
         @incoming[..],
@@ -708,8 +705,22 @@ public machine test_service_contracts_unbounded_slices()
     require_true(joined.ok && joined.len == 60u64 && out_rows[0u64].declaration == 10u32 && out_rows[59u64].declaration == 69u32);
 
     // Undersized scratch (69 < 70) and undersized output (59 < 60) fail closed!
-    require_true(!|sce|::sc_join_service_schemas_slice(@existing[..], 30u64, @incoming[..], 40u64, @mutable sorted_scratch[0u64..69u64], @mutable out_rows[..]).ok);
-    require_true(!|sce|::sc_join_service_schemas_slice(@existing[..], 30u64, @incoming[..], 40u64, @mutable sorted_scratch[..], @mutable out_rows[0u64..59u64]).ok);
+    require_true(!|service_contracts|::sc_join_service_schemas_slice(
+        @existing[..],
+        30u64,
+        @incoming[..],
+        40u64,
+        @mutable sorted_scratch[0u64..69u64],
+        @mutable out_rows[..]
+    ).ok);
+    require_true(!|service_contracts|::sc_join_service_schemas_slice(
+        @existing[..],
+        30u64,
+        @incoming[..],
+        40u64,
+        @mutable sorted_scratch[..],
+        @mutable out_rows[0u64..59u64]
+    ).ok);
 }
 
 public machine non_observation_target_sum_test()

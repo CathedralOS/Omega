@@ -368,11 +368,11 @@ machine mp_intern_node_with_inputs_slice(
             match header.node_len < nodes.length && header.node_len < inputs.length {
                 false -> MP_INVALID_FACT,
                 _ -> {
-                    let id: u64 = header.node_len;
-                    nodes[id] = node;
-                    inputs[id] = prop_inputs;
-                    header.node_len = id + 1u64;
-                    id
+                    let entry_id: u64 = header.node_len;
+                    nodes[entry_id] = node;
+                    inputs[entry_id] = prop_inputs;
+                    header.node_len = entry_id + 1u64;
+                    entry_id
                 }
             }
     };
@@ -465,13 +465,13 @@ public machine mp_intern_binary_values_slice(
                 },
                 false -> {}
             };
-            mutable iv_len: u64 = header.input_value_len;
-            let span_res: SpanInternResult = mp_intern_u64_span_slice(input_values, @mutable iv_len, @scratch[..], slen);
-            match !span_res.ok {
+            mutable iv_length: u64 = header.input_value_len;
+            let span_result: SpanInternResult = mp_intern_u64_span_slice(input_values, @mutable iv_length, @scratch[..], slen);
+            match !span_result.ok {
                 true -> MP_INVALID_FACT,
                 _ -> {
-                    header.input_value_len = iv_len;
-                    mp_intern_node_with_inputs_slice(header, nodes, inputs, node, PropInputs { span: span_res.span, complete: true })
+                    header.input_value_len = iv_length;
+                    mp_intern_node_with_inputs_slice(header, nodes, inputs, node, PropInputs { span: span_result.span, complete: true })
                 }
             }
         }
@@ -512,13 +512,13 @@ machine mp_combine_child_inputs_slice(
                             }
                         },
                         _ -> {
-                            let init: InspectSummary = InspectSummary {
+                            let inspect_summary: InspectSummary = InspectSummary {
                                 complete: true,
                                 has_single: false,
                                 single_span: prop_span_empty(),
                                 needs_merge: false
                             };
-                            let summary: InspectSummary = inspect(inputs, parts, part_len, node_limit, 0u64, init);
+                            let summary: InspectSummary = inspect(inputs, parts, part_len, node_limit, 0u64, inspect_summary);
                             match !summary.needs_merge {
                                 true -> CombineInputsResult {
                                         ok: true,
@@ -533,18 +533,18 @@ machine mp_combine_child_inputs_slice(
                                                 inputs: PropInputs { span: prop_span_empty(), complete: false }
                                             },
                                         _ -> {
-                                            mutable iv_len: u64 = header.input_value_len;
-                                            let span_res: SpanInternResult = mp_intern_u64_span_slice(input_values, @mutable iv_len, @scratch[..], slen);
-                                            match !span_res.ok {
+                                            mutable iv_length: u64 = header.input_value_len;
+                                            let span_result: SpanInternResult = mp_intern_u64_span_slice(input_values, @mutable iv_length, @scratch[..], slen);
+                                            match !span_result.ok {
                                                 true -> CombineInputsResult {
                                                         ok: false,
                                                         inputs: PropInputs { span: prop_span_empty(), complete: false }
                                                     },
                                                 _ -> {
-                                                    header.input_value_len = iv_len;
+                                                    header.input_value_len = iv_length;
                                                     CombineInputsResult {
                                                         ok: true,
-                                                        inputs: PropInputs { span: span_res.span, complete: summary.complete }
+                                                        inputs: PropInputs { span: span_result.span, complete: summary.complete }
                                                     }
                                                 }
                                             }
@@ -576,16 +576,16 @@ machine mp_combine_child_inputs_slice(
                 let child: u64 = parts[index];
                 let next: InspectSummary = match child < node_limit {
                     true -> {
-                        let ci: PropInputs = inputs[child];
-                        let next_complete: bool8 = accumulator.complete && ci.complete;
-                        match ci.span.len > 0u64 {
+                        let proposition_inputs: PropInputs = inputs[child];
+                        let next_complete: bool8 = accumulator.complete && proposition_inputs.complete;
+                        match proposition_inputs.span.len > 0u64 {
                             true ->
                                 match !accumulator.has_single {
                                     true ->
                                         InspectSummary {
                                             complete: next_complete,
                                             has_single: true,
-                                            single_span: ci.span,
+                                            single_span: proposition_inputs.span,
                                             needs_merge: accumulator.needs_merge
                                         },
                                     _ ->
@@ -593,7 +593,7 @@ machine mp_combine_child_inputs_slice(
                                             complete: next_complete,
                                             has_single: true,
                                             single_span: accumulator.single_span,
-                                            needs_merge: accumulator.needs_merge || !prop_span_eq(accumulator.single_span, ci.span)
+                                            needs_merge: accumulator.needs_merge || !prop_span_eq(accumulator.single_span, proposition_inputs.span)
                                         }
                                 },
                             _ ->
@@ -639,10 +639,10 @@ machine mp_combine_child_inputs_slice(
                 let step_ok: bool8 = match child < node_limit {
                     false -> true,
                     true -> {
-                        let sp: PropSpan = inputs[child].span;
-                        match sp.start <= input_values.length && sp.len <= input_values.length - sp.start {
+                        let proposition_span: PropSpan = inputs[child].span;
+                        match proposition_span.start <= input_values.length && proposition_span.len <= input_values.length - proposition_span.start {
                             false -> false,
-                            true -> merge_vals(input_values, sp.start, sp.len, scratch, slen, 0u64)
+                            true -> merge_vals(input_values, proposition_span.start, proposition_span.len, scratch, slen, 0u64)
                         }
                     }
                 };
@@ -692,15 +692,15 @@ public machine mp_intern_conjunction_slice(
     scratch: @mutable [u64]
 ) -> u64 {
     mutable mlen: u64 = header.member_len;
-    let mspan_res: SpanInternResult = mp_intern_u64_span_slice(members, @mutable mlen, parts, part_len);
-    let outcome: u64 = match !mspan_res.ok {
+    let mspan_result: SpanInternResult = mp_intern_u64_span_slice(members, @mutable mlen, parts, part_len);
+    let outcome: u64 = match !mspan_result.ok {
         true -> MP_INVALID_FACT,
         _ -> {
             header.member_len = mlen;
             let node: PropNode = PropNode {
                 kind: NODE_CONJUNCTION,
-                a: mspan_res.span.start,
-                b: mspan_res.span.len
+                a: mspan_result.span.start,
+                b: mspan_result.span.len
             };
             let existing: u64 = mp_find_node_slice(@nodes[..], header.node_len, node);
             match existing != MP_INVALID_FACT {

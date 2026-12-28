@@ -68,11 +68,11 @@ public machine record_parameter_lengths(
         entry_count: u64,
         reads: @[BlockLengthRead],
         index: u64,
-        out_forwarded: @mutable [ForwardedLengthPair],
+        output_forwarded: @mutable [ForwardedLengthPair],
         written: u64
     ) -> LengthForwardResult
-        requires entry_count <= entry_lengths.length && index <= reads.length && written <= out_forwarded.length
-        ensures result.count <= out_forwarded.length
+        requires entry_count <= entry_lengths.length && index <= reads.length && written <= output_forwarded.length
+        ensures result.count <= output_forwarded.length
         terminates by reads.length - index
     {
         let outcome: LengthForwardResult = match index >= reads.length {
@@ -81,17 +81,17 @@ public machine record_parameter_lengths(
                 let read: @BlockLengthRead = @reads[index];
                 let hit: u64 = find_entry_length(entry_lengths, entry_count, read.place_id, 0u64);
                 match hit < entry_count && read.value_id != entry_lengths[hit].canonical_value_id {
-                    false -> walk_reads(machine_id, entry_lengths, entry_count, reads, index + 1u64, out_forwarded, written),
+                    false -> walk_reads(machine_id, entry_lengths, entry_count, reads, index + 1u64, output_forwarded, written),
                     true ->
-                        match written < out_forwarded.length {
+                        match written < output_forwarded.length {
                             false -> LengthForwardResult { ok: false, count: written },
                             true -> {
-                                out_forwarded[written] = ForwardedLengthPair {
+                                output_forwarded[written] = ForwardedLengthPair {
                                     machine_id: machine_id,
                                     value_id: read.value_id,
                                     canonical_value_id: entry_lengths[hit].canonical_value_id
                                 };
-                                walk_reads(machine_id, entry_lengths, entry_count, reads, index + 1u64, out_forwarded, written + 1u64)
+                                walk_reads(machine_id, entry_lengths, entry_count, reads, index + 1u64, output_forwarded, written + 1u64)
                             }
                         }
                 }

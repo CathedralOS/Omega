@@ -364,25 +364,47 @@ mod tests {
 
     #[test]
     fn csr_bfs_collects_shortest_boundary_paths_across_multiple_roots_and_cycles() {
-        let m0 = MachineId::new(1).unwrap();
-        let m1 = MachineId::new(2).unwrap();
-        let m2 = MachineId::new(3).unwrap();
-        let b0 = BoundaryMachineId::new(1).unwrap();
-        let b1 = BoundaryMachineId::new(2).unwrap();
-        let b2 = BoundaryMachineId::new(3).unwrap();
+        let entry_machine = MachineId::new(1).unwrap();
+        let cycle_machine = MachineId::new(2).unwrap();
+        let callback_machine = MachineId::new(3).unwrap();
+        let callback_boundary = BoundaryMachineId::new(1).unwrap();
+        let leaf_boundary = BoundaryMachineId::new(2).unwrap();
+        let unreachable_boundary = BoundaryMachineId::new(3).unwrap();
 
         let mut edges = vec![
-            (Callable::Machine(m0), Callable::Machine(m1)),
-            (Callable::Machine(m1), Callable::Machine(m0)), // cycle
-            (Callable::Machine(m1), Callable::Boundary(b0)),
-            (Callable::Boundary(b0), Callable::Machine(m2)),
-            (Callable::Machine(m2), Callable::Boundary(b1)),
-            (Callable::Machine(m2), Callable::Boundary(b0)),
+            (
+                Callable::Machine(entry_machine),
+                Callable::Machine(cycle_machine),
+            ),
+            (
+                Callable::Machine(cycle_machine),
+                Callable::Machine(entry_machine),
+            ), // cycle
+            (
+                Callable::Machine(cycle_machine),
+                Callable::Boundary(callback_boundary),
+            ),
+            (
+                Callable::Boundary(callback_boundary),
+                Callable::Machine(callback_machine),
+            ),
+            (
+                Callable::Machine(callback_machine),
+                Callable::Boundary(leaf_boundary),
+            ),
+            (
+                Callable::Machine(callback_machine),
+                Callable::Boundary(callback_boundary),
+            ),
         ];
         edges.sort_unstable();
         edges.dedup();
 
-        let traces = collect_raw_boundary_call_paths(&[m0, m2], &[b0, b1, b2], &edges);
+        let traces = collect_raw_boundary_call_paths(
+            &[entry_machine, callback_machine],
+            &[callback_boundary, leaf_boundary, unreachable_boundary],
+            &edges,
+        );
         assert_eq!(traces.spans.len(), 4);
         let traces_for_target = |target_slot: usize| -> Vec<Vec<Callable>> {
             traces
@@ -396,33 +418,41 @@ mod tests {
             traces_for_target(0),
             vec![
                 vec![
-                    Callable::Machine(m0),
-                    Callable::Machine(m1),
-                    Callable::Boundary(b0),
+                    Callable::Machine(entry_machine),
+                    Callable::Machine(cycle_machine),
+                    Callable::Boundary(callback_boundary),
                 ],
-                vec![Callable::Machine(m2), Callable::Boundary(b0)],
+                vec![
+                    Callable::Machine(callback_machine),
+                    Callable::Boundary(callback_boundary)
+                ],
             ]
         );
         assert_eq!(
             traces_for_target(1),
             vec![
                 vec![
-                    Callable::Machine(m0),
-                    Callable::Machine(m1),
-                    Callable::Boundary(b0),
-                    Callable::Machine(m2),
-                    Callable::Boundary(b1),
+                    Callable::Machine(entry_machine),
+                    Callable::Machine(cycle_machine),
+                    Callable::Boundary(callback_boundary),
+                    Callable::Machine(callback_machine),
+                    Callable::Boundary(leaf_boundary),
                 ],
-                vec![Callable::Machine(m2), Callable::Boundary(b1)],
+                vec![
+                    Callable::Machine(callback_machine),
+                    Callable::Boundary(leaf_boundary)
+                ],
             ]
         );
         assert!(traces_for_target(2).is_empty());
 
         // Empty-roots and empty-targets fast paths produce zero traces.
-        let empty_roots = collect_raw_boundary_call_paths(&[], &[b0, b1], &edges);
+        let empty_roots =
+            collect_raw_boundary_call_paths(&[], &[callback_boundary, leaf_boundary], &edges);
         assert!(empty_roots.spans.is_empty());
         assert!(empty_roots.steps.is_empty());
-        let empty_targets = collect_raw_boundary_call_paths(&[m0, m2], &[], &edges);
+        let empty_targets =
+            collect_raw_boundary_call_paths(&[entry_machine, callback_machine], &[], &edges);
         assert!(empty_targets.spans.is_empty());
         assert!(empty_targets.steps.is_empty());
     }

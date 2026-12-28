@@ -467,18 +467,18 @@ impl<'a> ScopeHeaderIndex<'a> {
     const MAX_DENSE_INDEX: usize = 262_144;
 
     fn build(scope: &'a terminal_psi::ProofApplicationScope) -> Self {
-        let mut decl_headers: Vec<Option<&'a ProofCallableHeader>> = Vec::new();
+        let mut declaration_headers: Vec<Option<&'a ProofCallableHeader>> = Vec::new();
         let mut sparse_headers: Vec<(terminal_psi::ProofDeclarationId, &'a ProofCallableHeader)> =
             Vec::new();
         for (_, header) in scope.callable_headers.iter() {
             let decl = header.declaration;
             let raw_index = decl.0 as usize;
             if raw_index < Self::MAX_DENSE_INDEX {
-                if raw_index >= decl_headers.len() {
-                    decl_headers.resize(raw_index + 1, None);
+                if raw_index >= declaration_headers.len() {
+                    declaration_headers.resize(raw_index + 1, None);
                 }
-                if decl_headers[raw_index].is_none() {
-                    decl_headers[raw_index] = Some(header);
+                if declaration_headers[raw_index].is_none() {
+                    declaration_headers[raw_index] = Some(header);
                 }
             } else {
                 sparse_headers.push((decl, header));
@@ -492,7 +492,7 @@ impl<'a> ScopeHeaderIndex<'a> {
             |decl: terminal_psi::ProofDeclarationId| -> Option<&'a ProofCallableHeader> {
                 let raw_decl = decl.0 as usize;
                 if raw_decl < Self::MAX_DENSE_INDEX {
-                    decl_headers.get(raw_decl).copied().flatten()
+                    declaration_headers.get(raw_decl).copied().flatten()
                 } else {
                     sparse_headers
                         .binary_search_by_key(&decl, |&(candidate, _)| candidate)

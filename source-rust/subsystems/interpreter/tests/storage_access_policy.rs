@@ -791,9 +791,9 @@ mod plan_validation {
             AccessOperation::CompoundMutation,
         )
         .expect("exclusive stable read-write access derives compound mutation");
-        for (cur, src) in [(Shared, Exclusive), (Exclusive, Shared)] {
+        for (cur, source) in [(Shared, Exclusive), (Exclusive, Shared)] {
             assert!(
-                plan.authorize(status, cur, src, AccessOperation::CompoundMutation)
+                plan.authorize(status, cur, source, AccessOperation::CompoundMutation)
                     .is_err()
             );
         }

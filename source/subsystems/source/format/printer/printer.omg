@@ -340,11 +340,11 @@ machine start_machine_declaration(
         true -> |scan_mod|::find_matching_delim(delim_match, name_end, end),
         _ -> 0
     };
-    let after_params: u64 = match right_paren_plus_one > 0 {
+    let after_parameters: u64 = match right_paren_plus_one > 0 {
         true -> right_paren_plus_one,
         _ -> name_end
     };
-    let has_immediate_return: bool8 = after_params < end && |scan_mod|::tok_kind(tokens, after_params) == |stream|::FK_ARROW;
+    let has_immediate_return: bool8 = after_parameters < end && |scan_mod|::tok_kind(tokens, after_parameters) == |stream|::FK_ARROW;
 
     match right_paren_plus_one > 0 {
         true -> {
@@ -387,16 +387,16 @@ machine start_machine_declaration(
         _ -> {}
     };
 
-    let block_open_plus_one: u64 = |scan_mod|::find_decl_body_or_semi(tokens, delim_match, after_params, end);
+    let block_open_plus_one: u64 = |scan_mod|::find_decl_body_or_semi(tokens, delim_match, after_parameters, end);
     let header_end: u64 = match block_open_plus_one > 0 {
         true -> block_open_plus_one - 1,
         _ -> end
     };
 
-    let has_return_arrow: bool8 = after_params < header_end && |scan_mod|::tok_kind(tokens, after_params) == |stream|::FK_ARROW;
+    let has_return_arrow: bool8 = after_parameters < header_end && |scan_mod|::tok_kind(tokens, after_parameters) == |stream|::FK_ARROW;
     let clauses_start: u64 = match has_return_arrow {
-        true -> |scan_mod|::scan_until_clause_start(source_bytes, tokens, generic_close, after_params + 1, header_end),
-        _ -> after_params
+        true -> |scan_mod|::scan_until_clause_start(source_bytes, tokens, generic_close, after_parameters + 1, header_end),
+        _ -> after_parameters
     };
     match has_return_arrow {
         true -> {
@@ -407,15 +407,15 @@ machine start_machine_declaration(
                 comments,
                 generic_close,
                 rules,
-                after_params,
-                after_params,
+                after_parameters,
+                after_parameters,
                 indent,
                 false,
                 output_bytes,
                 out_buffer
             );
-            |printer_emit|::emit_token_text(source_bytes, tokens, comments, after_params, output_bytes, out_buffer);
-            match after_params + 1 < clauses_start {
+            |printer_emit|::emit_token_text(source_bytes, tokens, comments, after_parameters, output_bytes, out_buffer);
+            match after_parameters + 1 < clauses_start {
                 true -> {
                     let nested_indent: u64 = |printer_emit|::add_indent(indent, rules.indent_width);
                     |printer_emit|::emit_gap(
@@ -425,8 +425,8 @@ machine start_machine_declaration(
                         comments,
                         generic_close,
                         rules,
-                        after_params + 1,
-                        after_params + 1,
+                        after_parameters + 1,
+                        after_parameters + 1,
                         nested_indent,
                         false,
                         output_bytes,
@@ -439,7 +439,7 @@ machine start_machine_declaration(
                         comments,
                         generic_close,
                         rules,
-                        after_params + 1,
+                        after_parameters + 1,
                         clauses_start,
                         nested_indent,
                         output_bytes,
@@ -773,8 +773,8 @@ machine start_bracket_list(
         },
         _ -> {}
     };
-    let is_arr: bool8 = items.len >= 2 || (items.len == 1 && |printer_emit|::first_item_has_comma(scratch, items.base));
-    match !is_arr {
+    let is_array: bool8 = items.len >= 2 || (items.len == 1 && |printer_emit|::first_item_has_comma(scratch, items.base));
+    match !is_array {
         true -> {
             $scratch_top = saved_top;
             |printer_emit|::format_inline_tokens(
@@ -1089,7 +1089,7 @@ machine emit_transition_arm_rhs(
     generic_close: @[u32],
     rules: |rules_mod|::FormatRules,
     arrow: u64,
-    rhs_start: u64,
+    right_hand_side_start: u64,
     arm_end: u64,
     indent: u64,
     frames: @mutable [PrintFrame],
@@ -1097,16 +1097,16 @@ machine emit_transition_arm_rhs(
     output_bytes: @mutable [u8],
     out_buffer: @mutable |printer_emit|::OutBuf
 ) {
-    let flat_rhs: u64 = |scan_mod|::measure_inline_width(source_bytes, tokens, token_count, comments, generic_close, rhs_start, arm_end);
-    let rhs_is_block: bool8 = |scan_mod|::tok_kind(tokens, rhs_start) == |stream|::FK_LBRACE;
-    let rhs_is_multiline: bool8 = |scan_mod|::expr_wants_multiline(tokens, comments, rhs_start, arm_end);
+    let flat_right_hand_side: u64 = |scan_mod|::measure_inline_width(source_bytes, tokens, token_count, comments, generic_close, right_hand_side_start, arm_end);
+    let right_hand_side_is_block: bool8 = |scan_mod|::tok_kind(tokens, right_hand_side_start) == |stream|::FK_LBRACE;
+    let right_hand_side_is_multiline: bool8 = |scan_mod|::expr_wants_multiline(tokens, comments, right_hand_side_start, arm_end);
     let arrow_trailing: bool8 = |printer_emit|::has_trailing(tokens, arrow);
-    let rhs_ld: bool8 = |printer_emit|::has_leading(tokens, rhs_start);
+    let right_hand_side_ld: bool8 = |printer_emit|::has_leading(tokens, right_hand_side_start);
     let current_column: u64 = |printer_emit|::col(out_buffer);
-    let fits: bool8 = rules.max_width > 0 && current_column <= rules.max_width - 1 && flat_rhs <= (rules.max_width - 1) - current_column;
-    let rhs_ind: u64 = |printer_emit|::add_indent(indent, rules.indent_width);
+    let fits: bool8 = rules.max_width > 0 && current_column <= rules.max_width - 1 && flat_right_hand_side <= (rules.max_width - 1) - current_column;
+    let right_hand_side_ind: u64 = |printer_emit|::add_indent(indent, rules.indent_width);
     match {
-        rhs_is_block && !arrow_trailing && !rhs_ld -> {
+        right_hand_side_is_block && !arrow_trailing && !right_hand_side_ld -> {
             |printer_emit|::push_byte(output_bytes, out_buffer, 32);
             start_inline_brace_block(
                 source_bytes,
@@ -1114,7 +1114,7 @@ machine emit_transition_arm_rhs(
                 comments,
                 delim_match,
                 rules,
-                rhs_start,
+                right_hand_side_start,
                 arm_end,
                 indent,
                 frames,
@@ -1123,7 +1123,7 @@ machine emit_transition_arm_rhs(
                 out_buffer
             );
         },
-        !rhs_is_block && !rhs_is_multiline && !arrow_trailing && !rhs_ld && fits -> {
+        !right_hand_side_is_block && !right_hand_side_is_multiline && !arrow_trailing && !right_hand_side_ld && fits -> {
             |printer_emit|::push_byte(output_bytes, out_buffer, 32);
             push_frame(
                 frames,
@@ -1133,21 +1133,31 @@ machine emit_transition_arm_rhs(
                     kind: FRM_EXPR_RANGE,
                     flags: 0,
                     subkind: 0,
-                    a: rhs_start,
-                    b: rhs_start,
+                    a: right_hand_side_start,
+                    b: right_hand_side_start,
                     c: arm_end,
                     d: 0,
                     e: 0,
                     f: 0,
-                    indent: rhs_ind
+                    indent: right_hand_side_ind
                 }
             );
         },
         _ -> {
             |printer_emit|::emit_trailing_comment(source_bytes, tokens, comments, arrow, output_bytes, out_buffer);
-            |printer_emit|::emit_leading_comments_and_blank(source_bytes, tokens, comments, rules, rhs_start, rhs_ind, false, output_bytes, out_buffer);
-            |printer_emit|::start_line(output_bytes, out_buffer, rhs_ind);
-            match rhs_is_block {
+            |printer_emit|::emit_leading_comments_and_blank(
+                source_bytes,
+                tokens,
+                comments,
+                rules,
+                right_hand_side_start,
+                right_hand_side_ind,
+                false,
+                output_bytes,
+                out_buffer
+            );
+            |printer_emit|::start_line(output_bytes, out_buffer, right_hand_side_ind);
+            match right_hand_side_is_block {
                 true ->
                     start_inline_brace_block(
                         source_bytes,
@@ -1155,9 +1165,9 @@ machine emit_transition_arm_rhs(
                         comments,
                         delim_match,
                         rules,
-                        rhs_start,
+                        right_hand_side_start,
                         arm_end,
-                        rhs_ind,
+                        right_hand_side_ind,
                         frames,
                         frame_stack_pointer,
                         output_bytes,
@@ -1172,13 +1182,13 @@ machine emit_transition_arm_rhs(
                             kind: FRM_EXPR_RANGE,
                             flags: 0,
                             subkind: 0,
-                            a: rhs_start,
-                            b: rhs_start,
+                            a: right_hand_side_start,
+                            b: right_hand_side_start,
                             c: arm_end,
                             d: 0,
                             e: 0,
                             f: 0,
-                            indent: rhs_ind
+                            indent: right_hand_side_ind
                         }
                     )
             };
@@ -1519,12 +1529,12 @@ public machine print(
         let block_kind: u8 = frame.subkind;
         let indent: u64 = frame.indent;
         let first_item: bool8 = (frame.flags & 1u8) != 0;
-        let prev_was_machine: bool8 = (frame.flags & 2u8) != 0;
+        let previous_was_machine: bool8 = (frame.flags & 2u8) != 0;
         match {
             item_position >= block_end -> {},
             _ -> {
                 let machine_keyword_plus_one: u64 = |scan_mod|::detect_machine_decl(source_bytes, tokens, item_position, block_end);
-                match !first_item && (prev_was_machine || machine_keyword_plus_one > 0) {
+                match !first_item && (previous_was_machine || machine_keyword_plus_one > 0) {
                     true -> |printer_emit|::ensure_blank_line(rules, output_bytes, out_buffer),
                     _ -> {}
                 };
@@ -2286,7 +2296,7 @@ public machine print(
                             output_bytes,
                             out_buffer
                         );
-                        let prev_ba: u64 = match arrow > arm_start {
+                        let previous_ba: u64 = match arrow > arm_start {
                             true -> arrow,
                             _ -> 0
                         };
@@ -2297,7 +2307,7 @@ public machine print(
                             comments,
                             generic_close,
                             rules,
-                            prev_ba,
+                            previous_ba,
                             arrow,
                             indent,
                             arrow == arm_start,
@@ -2305,8 +2315,8 @@ public machine print(
                             out_buffer
                         );
                         |printer_emit|::emit_token_text(source_bytes, tokens, comments, arrow, output_bytes, out_buffer);
-                        let rhs_start: u64 = arrow1;
-                        match rhs_start < arm_end {
+                        let right_hand_side_start: u64 = arrow1;
+                        match right_hand_side_start < arm_end {
                             true ->
                                 emit_transition_arm_rhs(
                                     source_bytes,
@@ -2317,7 +2327,7 @@ public machine print(
                                     generic_close,
                                     rules,
                                     arrow,
-                                    rhs_start,
+                                    right_hand_side_start,
                                     arm_end,
                                     indent,
                                     frames,

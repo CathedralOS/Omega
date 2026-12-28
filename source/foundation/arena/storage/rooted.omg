@@ -2,7 +2,7 @@
 // 1:1 port of the pure address, page-partitioning, non-detaching projection, shared-extension,
 // and symmetric shared-prefix skip mechanics in `source-rust/foundation/arena/src/rooted/`.
 
-use handles/handles.omg as h;
+use handles/handles.omg;
 
 public const ASSOCIATIONS_PER_PAGE: u64 = 128u64;
 
@@ -69,14 +69,14 @@ public machine association_offset_of_slot(
 
 // Mirrors `RootedArena::association_handle`.
 public machine association_handle(
-    handle: |h|::Handle
-) -> |h|::Handle {
-    let raw_idx: u64 = handle.arena_index as u64;
-    let outcome: |h|::Handle = match raw_idx > 0u64 {
-        false -> |h|::handle_invalid(),
+    handle: |handles|::Handle
+) -> |handles|::Handle {
+    let raw_index: u64 = handle.arena_index as u64;
+    let outcome: |handles|::Handle = match raw_index > 0u64 {
+        false -> |handles|::handle_invalid(),
         true -> {
-            let local_slot: u64 = ((raw_idx - 1u64) & 127u64) + 1u64;
-            |h|::handle_from_parts(local_slot as u32, handle.generation)
+            let local_slot: u64 = ((raw_index - 1u64) & 127u64) + 1u64;
+            |handles|::handle_from_parts(local_slot as u32, handle.generation)
         }
     };
     outcome
@@ -88,11 +88,11 @@ public machine plan_extend_shared(
     current_length: u64,
     count: u64
 ) -> ExtendSharedPlan {
-    let rem_in_last: u64 = current_length & 127u64;
-    let fill_last: u64 = match rem_in_last == 0u64 {
+    let remaining_in_last: u64 = current_length & 127u64;
+    let fill_last: u64 = match remaining_in_last == 0u64 {
         true -> 0u64,
         false -> {
-            let space: u64 = ASSOCIATIONS_PER_PAGE - rem_in_last;
+            let space: u64 = ASSOCIATIONS_PER_PAGE - remaining_in_last;
             match space < count {
                 true -> space,
                 false -> count
@@ -179,7 +179,7 @@ public machine validate_rooted_span(
     fresh_generation: u32,
     generations: @[u32],
     occupied: @[bool8],
-    span: |h|::HandleSpan
+    span: |handles|::HandleSpan
 ) -> bool8 {
     let outcome: bool8 = match span.count == 0u32 {
         true -> true,
@@ -189,17 +189,17 @@ public machine validate_rooted_span(
                 false -> false,
                 true -> {
                     let start: u64 = raw_start - 1u64;
-                    let span_len: u64 = span.count as u64;
+                    let span_length: u64 = span.count as u64;
                     match start <= length {
                         false -> false,
                         true ->
-                            match span_len <= length - start {
+                            match span_length <= length - start {
                                 false -> false,
                                 true ->
                                     match fresh && span.start.generation == fresh_generation {
                                         true -> true,
                                         false -> {
-                                            let end: u64 = start + span_len;
+                                            let end: u64 = start + span_length;
                                             match end <= generations.length {
                                                 false -> false,
                                                 true ->
@@ -258,13 +258,13 @@ public machine rows_split_last(
                 prefix: RootRowsRange { start_slot: 0u64, len: 0u64 }
             },
         true -> {
-            let prefix_len: u64 = rows.len - 1u64;
-            match rows.start_slot <= 0xFFFF_FFFF_FFFF_FFFFu64 - prefix_len {
+            let prefix_length: u64 = rows.len - 1u64;
+            match rows.start_slot <= 0xFFFF_FFFF_FFFF_FFFFu64 - prefix_length {
                 true ->
                     SplitLastResult {
                         some: true,
-                        last_slot: rows.start_slot + prefix_len,
-                        prefix: RootRowsRange { start_slot: rows.start_slot, len: prefix_len }
+                        last_slot: rows.start_slot + prefix_length,
+                        prefix: RootRowsRange { start_slot: rows.start_slot, len: prefix_length }
                     },
                 false -> SplitLastResult {
                         some: false,
@@ -280,33 +280,33 @@ public machine rows_split_last(
 machine batches_prefix_covers_loop(
     longer: @[u64],
     shorter: @[u64],
-    shorter_len: u64,
+    shorter_length: u64,
     batch_index: u64
 ) -> bool8
-    requires batch_index <= shorter_len
-    requires shorter_len <= longer.length
-    requires shorter_len <= shorter.length
-    terminates by shorter_len - batch_index
+    requires batch_index <= shorter_length
+    requires shorter_length <= longer.length
+    requires shorter_length <= shorter.length
+    terminates by shorter_length - batch_index
 {
-    transition batch_index < shorter_len {
+    transition batch_index < shorter_length {
         false -> true,
-        true -> batches_prefix_covers_loop_advance(longer, shorter, shorter_len, batch_index)
+        true -> batches_prefix_covers_loop_advance(longer, shorter, shorter_length, batch_index)
     }
 
     machine batches_prefix_covers_loop_advance(
         longer: @[u64],
         shorter: @[u64],
-        shorter_len: u64,
+        shorter_length: u64,
         batch_index: u64
     ) -> bool8
-        requires batch_index <= shorter_len
-        requires shorter_len <= longer.length
-        requires shorter_len <= shorter.length
-        terminates by shorter_len - batch_index
-        requires batch_index < shorter_len
+        requires batch_index <= shorter_length
+        requires shorter_length <= longer.length
+        requires shorter_length <= shorter.length
+        terminates by shorter_length - batch_index
+        requires batch_index < shorter_length
     {
         transition longer[batch_index] == shorter[batch_index] {
-            true -> batches_prefix_covers_loop(longer, shorter, shorter_len, batch_index + 1u64),
+            true -> batches_prefix_covers_loop(longer, shorter, shorter_length, batch_index + 1u64),
             false -> false
         }
     }

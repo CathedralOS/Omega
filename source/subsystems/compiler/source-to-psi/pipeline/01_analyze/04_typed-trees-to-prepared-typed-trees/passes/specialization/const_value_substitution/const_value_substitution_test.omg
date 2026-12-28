@@ -1,4 +1,4 @@
-use const_value_substitution.omg as cvs;
+use const_value_substitution.omg;
 
 public data Trap {}
 
@@ -10,7 +10,8 @@ public trait Stage04ConstValueSubstitutionTests {
 machine assert_true(
     condition: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     match condition {
         true -> {},
         false -> {
@@ -22,8 +23,8 @@ machine assert_true(
 machine plain_expr(
     kind: u8,
     integer_value: u64
-) -> |cvs|::ExprNodeRow {
-    |cvs|::ExprNodeRow {
+) -> |const_value_substitution|::ExprNodeRow {
+    |const_value_substitution|::ExprNodeRow {
         kind: kind,
         symbol: 0u64,
         has_static_application: false,
@@ -41,35 +42,41 @@ machine plain_expr(
 
 public machine test_static_parameter_lookup_respects_the_first_binding()
     satisfies Stage04ConstValueSubstitutionTests::run
-    crashes? Trap {
-    let open_parameter: |cvs|::ClosedValueOperand = |cvs|::ClosedValueOperand { parameter_symbol: 20, .. };
-    let closed_parameter: |cvs|::ClosedValueOperand = |cvs|::ClosedValueOperand {
+    crashes? Trap
+{
+    let open_parameter: |const_value_substitution|::ClosedValueOperand = |const_value_substitution|::ClosedValueOperand { parameter_symbol: 20, .. };
+    let closed_parameter: |const_value_substitution|::ClosedValueOperand = |const_value_substitution|::ClosedValueOperand {
         parameter_symbol: 20,
         has_closed_value: true,
-        value_kind: |cvs|::EXPR_KIND_INTEGER,
+        value_kind: |const_value_substitution|::EXPR_KIND_INTEGER,
         integer_value: 17,
         aggregate_offset: 1,
         ..
     };
-    let bindings: [|cvs|::ClosedValueOperand; 2] = [open_parameter, closed_parameter];
-    mutable expressions: [|cvs|::ExprNodeRow; 2] = [
-        |cvs|::ExprNodeRow { kind: |cvs|::EXPR_KIND_NAME, symbol: 20, member_count: 1, .. },
-        plain_expr(|cvs|::EXPR_KIND_INTEGER, 17)
+    let bindings: [|const_value_substitution|::ClosedValueOperand; 2] = [open_parameter, closed_parameter];
+    mutable expressions: [|const_value_substitution|::ExprNodeRow; 2] = [
+        |const_value_substitution|::ExprNodeRow {
+            kind: |const_value_substitution|::EXPR_KIND_NAME,
+            symbol: 20,
+            member_count: 1,
+            ..
+        },
+        plain_expr(|const_value_substitution|::EXPR_KIND_INTEGER, 17)
     ];
-    mutable fields: [|cvs|::StructFieldRow; 1] = [|cvs|::StructFieldRow { field_symbol: 7, value_expr_index: 0 }];
+    mutable fields: [|const_value_substitution|::StructFieldRow; 1] = [|const_value_substitution|::StructFieldRow { field_symbol: 7, value_expr_index: 0 }];
     let elements: [u64; 0] = [];
     // Only the full slice includes the matching third operand.
-    let ordered: [|cvs|::ClosedValueOperand; 3] = [
-        |cvs|::ClosedValueOperand { parameter_symbol: 5, .. },
-        |cvs|::ClosedValueOperand {
+    let ordered: [|const_value_substitution|::ClosedValueOperand; 3] = [
+        |const_value_substitution|::ClosedValueOperand { parameter_symbol: 5, .. },
+        |const_value_substitution|::ClosedValueOperand {
             parameter_symbol: 10,
-            value_kind: |cvs|::EXPR_KIND_BOOLEAN,
+            value_kind: |const_value_substitution|::EXPR_KIND_BOOLEAN,
             has_closed_value: true,
             ..
         },
         closed_parameter
     ];
-    let prefix: |cvs|::ValueSubstitutionSummary = |cvs|::substitute_values_and_fold_projections(
+    let prefix: |const_value_substitution|::ValueSubstitutionSummary = |const_value_substitution|::substitute_values_and_fold_projections(
         @mutable expressions[..],
         0,
         2,
@@ -78,8 +85,8 @@ public machine test_static_parameter_lookup_respects_the_first_binding()
         @fields[..],
         @elements[..]
     );
-    assert_true(prefix.replaced_name_count == 0 && expressions[0].kind == |cvs|::EXPR_KIND_NAME);
-    let result: |cvs|::ValueSubstitutionSummary = |cvs|::substitute_values_and_fold_projections(
+    assert_true(prefix.replaced_name_count == 0 && expressions[0].kind == |const_value_substitution|::EXPR_KIND_NAME);
+    let result: |const_value_substitution|::ValueSubstitutionSummary = |const_value_substitution|::substitute_values_and_fold_projections(
         @mutable expressions[..],
         0,
         2,
@@ -88,14 +95,26 @@ public machine test_static_parameter_lookup_respects_the_first_binding()
         @fields[..],
         @elements[..]
     );
-    assert_true(result.replaced_name_count == 0 && expressions[0].kind == |cvs|::EXPR_KIND_NAME);
-    let folded: |cvs|::AggregateFoldResult = |cvs|::fold_struct_fields_in_place(@mutable fields[..], 1, @expressions[..], @bindings[..], 2);
+    assert_true(result.replaced_name_count == 0 && expressions[0].kind == |const_value_substitution|::EXPR_KIND_NAME);
+    let folded: |const_value_substitution|::AggregateFoldResult = |const_value_substitution|::fold_struct_fields_in_place(
+        @mutable fields[..],
+        1,
+        @expressions[..],
+        @bindings[..],
+        2
+    );
     assert_true(!folded.all_resolved && !folded.changed && fields[0].value_expr_index == 0);
-    let complete: |cvs|::AggregateFoldResult = |cvs|::fold_struct_fields_in_place(@mutable fields[..], 1, @expressions[..], @ordered[..], 3);
+    let complete: |const_value_substitution|::AggregateFoldResult = |const_value_substitution|::fold_struct_fields_in_place(
+        @mutable fields[..],
+        1,
+        @expressions[..],
+        @ordered[..],
+        3
+    );
     assert_true(complete.all_resolved && complete.changed && fields[0].value_expr_index == 1);
 
-    let reversed: [|cvs|::ClosedValueOperand; 2] = [closed_parameter, open_parameter];
-    let substituted: |cvs|::ValueSubstitutionSummary = |cvs|::substitute_values_and_fold_projections(
+    let reversed: [|const_value_substitution|::ClosedValueOperand; 2] = [closed_parameter, open_parameter];
+    let substituted: |const_value_substitution|::ValueSubstitutionSummary = |const_value_substitution|::substitute_values_and_fold_projections(
         @mutable expressions[..],
         0,
         2,
@@ -109,29 +128,42 @@ public machine test_static_parameter_lookup_respects_the_first_binding()
 
 public machine test_literal_projection_follows_an_index_before_the_copy()
     satisfies Stage04ConstValueSubstitutionTests::run
-    crashes? Trap {
-    let operands: [|cvs|::ClosedValueOperand; 1] = [|cvs|::ClosedValueOperand { parameter_symbol: 10, has_closed_value: true, value_kind: |cvs|::EXPR_KIND_BOOLEAN, bool_value: true,.. }];
-    mutable expressions: [|cvs|::ExprNodeRow; 6] = [
-        |cvs|::ExprNodeRow { kind: |cvs|::EXPR_KIND_BOOLEAN, bool_value: true, .. },
-        |cvs|::ExprNodeRow { kind: |cvs|::EXPR_KIND_ARRAY_LITERAL, child_count: 1, .. },
-        plain_expr(|cvs|::EXPR_KIND_INTEGER, 0),
-        |cvs|::ExprNodeRow {
-            kind: |cvs|::EXPR_KIND_INDEXED,
+    crashes? Trap
+{
+    let operands: [|const_value_substitution|::ClosedValueOperand; 1] = [|const_value_substitution|::ClosedValueOperand { parameter_symbol: 10, has_closed_value: true, value_kind: |const_value_substitution|::EXPR_KIND_BOOLEAN, bool_value: true,.. }];
+    mutable expressions: [|const_value_substitution|::ExprNodeRow; 6] = [
+        |const_value_substitution|::ExprNodeRow {
+            kind: |const_value_substitution|::EXPR_KIND_BOOLEAN,
+            bool_value: true,
+            ..
+        },
+        |const_value_substitution|::ExprNodeRow {
+            kind: |const_value_substitution|::EXPR_KIND_ARRAY_LITERAL,
+            child_count: 1,
+            ..
+        },
+        plain_expr(|const_value_substitution|::EXPR_KIND_INTEGER, 0),
+        |const_value_substitution|::ExprNodeRow {
+            kind: |const_value_substitution|::EXPR_KIND_INDEXED,
             receiver_index: 1,
             index_expr_index: 2,
             ..
         },
-        |cvs|::ExprNodeRow { kind: |cvs|::EXPR_KIND_STRUCT_LITERAL, child_count: 1, .. },
-        |cvs|::ExprNodeRow {
-            kind: |cvs|::EXPR_KIND_MEMBER,
+        |const_value_substitution|::ExprNodeRow {
+            kind: |const_value_substitution|::EXPR_KIND_STRUCT_LITERAL,
+            child_count: 1,
+            ..
+        },
+        |const_value_substitution|::ExprNodeRow {
+            kind: |const_value_substitution|::EXPR_KIND_MEMBER,
             receiver_index: 4,
             field_symbol: 20,
             ..
         }
     ];
-    let fields: [|cvs|::StructFieldRow; 1] = [|cvs|::StructFieldRow { field_symbol: 20, value_expr_index: 3 }];
+    let fields: [|const_value_substitution|::StructFieldRow; 1] = [|const_value_substitution|::StructFieldRow { field_symbol: 20, value_expr_index: 3 }];
     let elements: [u64; 1] = [0];
-    let result: |cvs|::ValueSubstitutionSummary = |cvs|::substitute_values_and_fold_projections(
+    let result: |const_value_substitution|::ValueSubstitutionSummary = |const_value_substitution|::substitute_values_and_fold_projections(
         @mutable expressions[..],
         5,
         6,
@@ -141,39 +173,53 @@ public machine test_literal_projection_follows_an_index_before_the_copy()
         @elements[..]
     );
     assert_true(result.folding_passes == 2 && result.folded_projection_count == 2);
-    assert_true(expressions[5].kind == |cvs|::EXPR_KIND_BOOLEAN && expressions[5].bool_value);
-    assert_true(expressions[3].kind == |cvs|::EXPR_KIND_INDEXED);
+    assert_true(expressions[5].kind == |const_value_substitution|::EXPR_KIND_BOOLEAN && expressions[5].bool_value);
+    assert_true(expressions[3].kind == |const_value_substitution|::EXPR_KIND_INDEXED);
 }
 
 public machine test_literal_projection_requires_a_valid_field_symbol_and_live_target()
     satisfies Stage04ConstValueSubstitutionTests::run
-    crashes? Trap {
-    let operands: [|cvs|::ClosedValueOperand; 1] = [|cvs|::ClosedValueOperand { parameter_symbol: 10, has_closed_value: true, value_kind: |cvs|::EXPR_KIND_INTEGER, integer_value: 17,.. }];
-    mutable expressions: [|cvs|::ExprNodeRow; 6] = [
-        |cvs|::ExprNodeRow { kind: |cvs|::EXPR_KIND_NAME, symbol: 10, member_count: 1, .. },
-        |cvs|::ExprNodeRow { kind: |cvs|::EXPR_KIND_STRUCT_LITERAL, child_count: 3, .. },
-        |cvs|::ExprNodeRow { kind: |cvs|::EXPR_KIND_MEMBER, receiver_index: 1, .. },
-        |cvs|::ExprNodeRow {
-            kind: |cvs|::EXPR_KIND_MEMBER,
+    crashes? Trap
+{
+    let operands: [|const_value_substitution|::ClosedValueOperand; 1] = [|const_value_substitution|::ClosedValueOperand { parameter_symbol: 10, has_closed_value: true, value_kind: |const_value_substitution|::EXPR_KIND_INTEGER, integer_value: 17,.. }];
+    mutable expressions: [|const_value_substitution|::ExprNodeRow; 6] = [
+        |const_value_substitution|::ExprNodeRow {
+            kind: |const_value_substitution|::EXPR_KIND_NAME,
+            symbol: 10,
+            member_count: 1,
+            ..
+        },
+        |const_value_substitution|::ExprNodeRow {
+            kind: |const_value_substitution|::EXPR_KIND_STRUCT_LITERAL,
+            child_count: 3,
+            ..
+        },
+        |const_value_substitution|::ExprNodeRow {
+            kind: |const_value_substitution|::EXPR_KIND_MEMBER,
+            receiver_index: 1,
+            ..
+        },
+        |const_value_substitution|::ExprNodeRow {
+            kind: |const_value_substitution|::EXPR_KIND_MEMBER,
             receiver_index: 1,
             field_symbol: 20,
             ..
         },
-        |cvs|::ExprNodeRow {
-            kind: |cvs|::EXPR_KIND_MEMBER,
+        |const_value_substitution|::ExprNodeRow {
+            kind: |const_value_substitution|::EXPR_KIND_MEMBER,
             receiver_index: 1,
             field_symbol: 21,
             ..
         },
-        plain_expr(|cvs|::EXPR_KIND_INTEGER, 99)
+        plain_expr(|const_value_substitution|::EXPR_KIND_INTEGER, 99)
     ];
-    let fields: [|cvs|::StructFieldRow; 3] = [
-        |cvs|::StructFieldRow { field_symbol: 0, value_expr_index: 0 },
-        |cvs|::StructFieldRow { field_symbol: 20, value_expr_index: 3 },
-        |cvs|::StructFieldRow { field_symbol: 21, value_expr_index: 5 }
+    let fields: [|const_value_substitution|::StructFieldRow; 3] = [
+        |const_value_substitution|::StructFieldRow { field_symbol: 0, value_expr_index: 0 },
+        |const_value_substitution|::StructFieldRow { field_symbol: 20, value_expr_index: 3 },
+        |const_value_substitution|::StructFieldRow { field_symbol: 21, value_expr_index: 5 }
     ];
     let elements: [u64; 0] = [];
-    let result: |cvs|::ValueSubstitutionSummary = |cvs|::substitute_values_and_fold_projections(
+    let result: |const_value_substitution|::ValueSubstitutionSummary = |const_value_substitution|::substitute_values_and_fold_projections(
         @mutable expressions[..],
         0,
         5,
@@ -183,39 +229,41 @@ public machine test_literal_projection_requires_a_valid_field_symbol_and_live_ta
         @elements[..]
     );
     assert_true(result.replaced_name_count == 1 && result.folded_projection_count == 0 && result.folding_passes == 1);
-    assert_true(expressions[2].kind == |cvs|::EXPR_KIND_MEMBER && expressions[3].kind == |cvs|::EXPR_KIND_MEMBER && expressions[4].kind == |cvs|::EXPR_KIND_MEMBER);
+    assert_true(expressions[2].kind == |const_value_substitution|::EXPR_KIND_MEMBER && expressions[3].kind == |const_value_substitution|::EXPR_KIND_MEMBER
+        && expressions[4].kind == |const_value_substitution|::EXPR_KIND_MEMBER);
 }
 
 public machine test_no_projection_fast_path_and_chained_projection_folding()
     satisfies Stage04ConstValueSubstitutionTests::run
-    crashes? Trap {
-    let operands: [|cvs|::ClosedValueOperand; 2] = [
-        |cvs|::ClosedValueOperand {
+    crashes? Trap
+{
+    let operands: [|const_value_substitution|::ClosedValueOperand; 2] = [
+        |const_value_substitution|::ClosedValueOperand {
             parameter_symbol: 10u64,
             has_closed_value: true,
-            value_kind: |cvs|::EXPR_KIND_INTEGER,
+            value_kind: |const_value_substitution|::EXPR_KIND_INTEGER,
             integer_value: 42u64,
             bool_value: false,
             aggregate_offset: 0u64,
             aggregate_count: 0u64
         },
-        |cvs|::ClosedValueOperand {
+        |const_value_substitution|::ClosedValueOperand {
             parameter_symbol: 20u64,
             has_closed_value: true,
-            value_kind: |cvs|::EXPR_KIND_STRUCT_LITERAL,
+            value_kind: |const_value_substitution|::EXPR_KIND_STRUCT_LITERAL,
             integer_value: 0u64,
             bool_value: false,
             aggregate_offset: 0u64,
             aggregate_count: 1u64
         }
     ];
-    let struct_fields: [|cvs|::StructFieldRow; 1] = [|cvs|::StructFieldRow { field_symbol: 7u64, value_expr_index: 1u64 }];
+    let struct_fields: [|const_value_substitution|::StructFieldRow; 1] = [|const_value_substitution|::StructFieldRow { field_symbol: 7u64, value_expr_index: 1u64 }];
     let array_elements: [u64; 2] = [2u64, 3u64];
 
     // Case 1: bare Name replacement with zero projections -> skips folding loop (`folding_passes == 0`).
-    mutable simple_exprs: [|cvs|::ExprNodeRow; 2] = [
-        |cvs|::ExprNodeRow {
-            kind: |cvs|::EXPR_KIND_NAME,
+    mutable simple_expressions: [|const_value_substitution|::ExprNodeRow; 2] = [
+        |const_value_substitution|::ExprNodeRow {
+            kind: |const_value_substitution|::EXPR_KIND_NAME,
             symbol: 10u64,
             has_static_application: false,
             member_count: 1u64,
@@ -228,10 +276,10 @@ public machine test_no_projection_fast_path_and_chained_projection_folding()
             index_expr_index: 0u64,
             field_symbol: 0u64
         },
-        plain_expr(|cvs|::EXPR_KIND_INTEGER, 1u64)
+        plain_expr(|const_value_substitution|::EXPR_KIND_INTEGER, 1u64)
     ];
-    let fast_summary: |cvs|::ValueSubstitutionSummary = |cvs|::substitute_values_and_fold_projections(
-        @mutable simple_exprs[..],
+    let fast_summary: |const_value_substitution|::ValueSubstitutionSummary = |const_value_substitution|::substitute_values_and_fold_projections(
+        @mutable simple_expressions[..],
         0u64,
         2u64,
         @operands[..],
@@ -241,13 +289,13 @@ public machine test_no_projection_fast_path_and_chained_projection_folding()
     );
     assert_true(fast_summary.replaced_name_count == 1u64);
     assert_true(!fast_summary.had_projections && fast_summary.folding_passes == 0u64);
-    assert_true(simple_exprs[0u64].kind == |cvs|::EXPR_KIND_INTEGER && simple_exprs[0u64].integer_value == 42u64);
+    assert_true(simple_expressions[0u64].kind == |const_value_substitution|::EXPR_KIND_INTEGER && simple_expressions[0u64].integer_value == 42u64);
 
     // Case 2: chained `Setting.items[1]` where `Setting` (sym 20) -> Struct { field 7: Array [2, 3] },
     // expr 2 = 100, expr 3 = 200, expr 4 = index 1, expr 5 = Setting.field7, expr 6 = (expr 5)[expr 4].
-    mutable chained: [|cvs|::ExprNodeRow; 7] = [
-        |cvs|::ExprNodeRow {
-            kind: |cvs|::EXPR_KIND_NAME,
+    mutable chained: [|const_value_substitution|::ExprNodeRow; 7] = [
+        |const_value_substitution|::ExprNodeRow {
+            kind: |const_value_substitution|::EXPR_KIND_NAME,
             symbol: 20u64,
             has_static_application: false,
             member_count: 1u64,
@@ -260,8 +308,8 @@ public machine test_no_projection_fast_path_and_chained_projection_folding()
             index_expr_index: 0u64,
             field_symbol: 0u64
         },
-        |cvs|::ExprNodeRow {
-            kind: |cvs|::EXPR_KIND_ARRAY_LITERAL,
+        |const_value_substitution|::ExprNodeRow {
+            kind: |const_value_substitution|::EXPR_KIND_ARRAY_LITERAL,
             symbol: 0u64,
             has_static_application: false,
             member_count: 0u64,
@@ -274,11 +322,11 @@ public machine test_no_projection_fast_path_and_chained_projection_folding()
             index_expr_index: 0u64,
             field_symbol: 0u64
         },
-        plain_expr(|cvs|::EXPR_KIND_INTEGER, 100u64),
-        plain_expr(|cvs|::EXPR_KIND_INTEGER, 200u64),
-        plain_expr(|cvs|::EXPR_KIND_INTEGER, 1u64),
-        |cvs|::ExprNodeRow {
-            kind: |cvs|::EXPR_KIND_MEMBER,
+        plain_expr(|const_value_substitution|::EXPR_KIND_INTEGER, 100u64),
+        plain_expr(|const_value_substitution|::EXPR_KIND_INTEGER, 200u64),
+        plain_expr(|const_value_substitution|::EXPR_KIND_INTEGER, 1u64),
+        |const_value_substitution|::ExprNodeRow {
+            kind: |const_value_substitution|::EXPR_KIND_MEMBER,
             symbol: 0u64,
             has_static_application: false,
             member_count: 0u64,
@@ -291,8 +339,8 @@ public machine test_no_projection_fast_path_and_chained_projection_folding()
             index_expr_index: 0u64,
             field_symbol: 7u64
         },
-        |cvs|::ExprNodeRow {
-            kind: |cvs|::EXPR_KIND_INDEXED,
+        |const_value_substitution|::ExprNodeRow {
+            kind: |const_value_substitution|::EXPR_KIND_INDEXED,
             symbol: 0u64,
             has_static_application: false,
             member_count: 0u64,
@@ -306,7 +354,7 @@ public machine test_no_projection_fast_path_and_chained_projection_folding()
             field_symbol: 0u64
         }
     ];
-    let chain_summary: |cvs|::ValueSubstitutionSummary = |cvs|::substitute_values_and_fold_projections(
+    let chain_summary: |const_value_substitution|::ValueSubstitutionSummary = |const_value_substitution|::substitute_values_and_fold_projections(
         @mutable chained[..],
         0u64,
         7u64,
@@ -316,68 +364,120 @@ public machine test_no_projection_fast_path_and_chained_projection_folding()
         @array_elements[..]
     );
     assert_true(chain_summary.had_projections && chain_summary.folded_projection_count == 2u64);
-    assert_true(chained[6u64].kind == |cvs|::EXPR_KIND_INTEGER && chained[6u64].integer_value == 200u64);
+    assert_true(chained[6u64].kind == |const_value_substitution|::EXPR_KIND_INTEGER && chained[6u64].integer_value == 200u64);
 }
 
 public machine test_aggregate_substitution_keeps_fields_until_every_value_resolves()
     satisfies Stage04ConstValueSubstitutionTests::run
-    crashes? Trap {
-    let expressions: [|cvs|::ExprNodeRow; 4] = [
-        plain_expr(|cvs|::EXPR_KIND_INTEGER, 17),
-        |cvs|::ExprNodeRow { kind: |cvs|::EXPR_KIND_NAME, symbol: 10, member_count: 1, .. },
-        |cvs|::ExprNodeRow { kind: |cvs|::EXPR_KIND_NAME, symbol: 20, member_count: 1, .. },
-        |cvs|::ExprNodeRow { kind: |cvs|::EXPR_KIND_BOOLEAN, bool_value: true, .. }
+    crashes? Trap
+{
+    let expressions: [|const_value_substitution|::ExprNodeRow; 4] = [
+        plain_expr(|const_value_substitution|::EXPR_KIND_INTEGER, 17),
+        |const_value_substitution|::ExprNodeRow {
+            kind: |const_value_substitution|::EXPR_KIND_NAME,
+            symbol: 10,
+            member_count: 1,
+            ..
+        },
+        |const_value_substitution|::ExprNodeRow {
+            kind: |const_value_substitution|::EXPR_KIND_NAME,
+            symbol: 20,
+            member_count: 1,
+            ..
+        },
+        |const_value_substitution|::ExprNodeRow {
+            kind: |const_value_substitution|::EXPR_KIND_BOOLEAN,
+            bool_value: true,
+            ..
+        }
     ];
-    mutable fields: [|cvs|::StructFieldRow; 3] = [
-        |cvs|::StructFieldRow { field_symbol: 7, value_expr_index: 1 },
-        |cvs|::StructFieldRow { field_symbol: 8, value_expr_index: 2 },
-        |cvs|::StructFieldRow { field_symbol: 9, value_expr_index: 4 }
+    mutable fields: [|const_value_substitution|::StructFieldRow; 3] = [
+        |const_value_substitution|::StructFieldRow { field_symbol: 7, value_expr_index: 1 },
+        |const_value_substitution|::StructFieldRow { field_symbol: 8, value_expr_index: 2 },
+        |const_value_substitution|::StructFieldRow { field_symbol: 9, value_expr_index: 4 }
     ];
-    mutable operands: [|cvs|::ClosedValueOperand; 2] = [
-        |cvs|::ClosedValueOperand {
+    mutable operands: [|const_value_substitution|::ClosedValueOperand; 2] = [
+        |const_value_substitution|::ClosedValueOperand {
             parameter_symbol: 10,
             has_closed_value: true,
-            value_kind: |cvs|::EXPR_KIND_INTEGER,
+            value_kind: |const_value_substitution|::EXPR_KIND_INTEGER,
             integer_value: 17,
             aggregate_offset: 0,
             ..
         },
-        |cvs|::ClosedValueOperand {
+        |const_value_substitution|::ClosedValueOperand {
             parameter_symbol: 20,
             has_closed_value: true,
-            value_kind: |cvs|::EXPR_KIND_BOOLEAN,
+            value_kind: |const_value_substitution|::EXPR_KIND_BOOLEAN,
             bool_value: true,
             aggregate_offset: 4,
             ..
         }
     ];
-    let pending: |cvs|::AggregateFoldResult = |cvs|::fold_struct_fields_in_place(@mutable fields[..], 2, @expressions[..], @operands[..], 1);
+    let pending: |const_value_substitution|::AggregateFoldResult = |const_value_substitution|::fold_struct_fields_in_place(
+        @mutable fields[..],
+        2,
+        @expressions[..],
+        @operands[..],
+        1
+    );
     assert_true(!pending.all_resolved && !pending.changed && fields[0].value_expr_index == 1 && fields[1].value_expr_index == 2);
-    let missing: |cvs|::AggregateFoldResult = |cvs|::fold_struct_fields_in_place(@mutable fields[..], 2, @expressions[..], @operands[..], 2);
+    let missing: |const_value_substitution|::AggregateFoldResult = |const_value_substitution|::fold_struct_fields_in_place(
+        @mutable fields[..],
+        2,
+        @expressions[..],
+        @operands[..],
+        2
+    );
     assert_true(!missing.all_resolved && !missing.changed && fields[0].value_expr_index == 1 && fields[1].value_expr_index == 2);
     operands[1].aggregate_offset = 0;
-    let wrong_kind: |cvs|::AggregateFoldResult = |cvs|::fold_struct_fields_in_place(@mutable fields[..], 2, @expressions[..], @operands[..], 2);
+    let wrong_kind: |const_value_substitution|::AggregateFoldResult = |const_value_substitution|::fold_struct_fields_in_place(
+        @mutable fields[..],
+        2,
+        @expressions[..],
+        @operands[..],
+        2
+    );
     assert_true(!wrong_kind.all_resolved && !wrong_kind.changed && fields[0].value_expr_index == 1);
     operands[1].aggregate_offset = 3;
     operands[1].bool_value = false;
-    let wrong_value: |cvs|::AggregateFoldResult = |cvs|::fold_struct_fields_in_place(@mutable fields[..], 2, @expressions[..], @operands[..], 2);
+    let wrong_value: |const_value_substitution|::AggregateFoldResult = |const_value_substitution|::fold_struct_fields_in_place(
+        @mutable fields[..],
+        2,
+        @expressions[..],
+        @operands[..],
+        2
+    );
     assert_true(!wrong_value.all_resolved && !wrong_value.changed && fields[0].value_expr_index == 1);
     operands[1].bool_value = true;
-    let invalid_field: |cvs|::AggregateFoldResult = |cvs|::fold_struct_fields_in_place(@mutable fields[..], 3, @expressions[..], @operands[..], 2);
+    let invalid_field: |const_value_substitution|::AggregateFoldResult = |const_value_substitution|::fold_struct_fields_in_place(
+        @mutable fields[..],
+        3,
+        @expressions[..],
+        @operands[..],
+        2
+    );
     assert_true(!invalid_field.all_resolved && !invalid_field.changed && fields[0].value_expr_index == 1 && fields[1].value_expr_index == 2);
-    let complete: |cvs|::AggregateFoldResult = |cvs|::fold_struct_fields_in_place(@mutable fields[..], 2, @expressions[..], @operands[..], 2);
+    let complete: |const_value_substitution|::AggregateFoldResult = |const_value_substitution|::fold_struct_fields_in_place(
+        @mutable fields[..],
+        2,
+        @expressions[..],
+        @operands[..],
+        2
+    );
     assert_true(complete.all_resolved && complete.changed && fields[0].value_expr_index == 0 && fields[1].value_expr_index == 3);
     assert_true(fields[0].field_symbol == 7 && fields[1].field_symbol == 8 && fields[2].value_expr_index == 4);
 }
 
 public machine test_in_place_struct_folding_and_exact_const_binary_checks()
     satisfies Stage04ConstValueSubstitutionTests::run
-    crashes? Trap {
-    let operands: [|cvs|::ClosedValueOperand; 1] = [|cvs|::ClosedValueOperand { parameter_symbol: 30u64, has_closed_value: true, value_kind: |cvs|::EXPR_KIND_INTEGER, integer_value: 99u64, bool_value: false, aggregate_offset: 2u64, aggregate_count: 0u64 }];
-    let exprs: [|cvs|::ExprNodeRow; 3] = [
-        plain_expr(|cvs|::EXPR_KIND_INTEGER, 5u64),
-        |cvs|::ExprNodeRow {
-            kind: |cvs|::EXPR_KIND_NAME,
+    crashes? Trap
+{
+    let operands: [|const_value_substitution|::ClosedValueOperand; 1] = [|const_value_substitution|::ClosedValueOperand { parameter_symbol: 30u64, has_closed_value: true, value_kind: |const_value_substitution|::EXPR_KIND_INTEGER, integer_value: 99u64, bool_value: false, aggregate_offset: 2u64, aggregate_count: 0u64 }];
+    let expressions: [|const_value_substitution|::ExprNodeRow; 3] = [
+        plain_expr(|const_value_substitution|::EXPR_KIND_INTEGER, 5u64),
+        |const_value_substitution|::ExprNodeRow {
+            kind: |const_value_substitution|::EXPR_KIND_NAME,
             symbol: 30u64,
             has_static_application: false,
             member_count: 1u64,
@@ -390,69 +490,106 @@ public machine test_in_place_struct_folding_and_exact_const_binary_checks()
             index_expr_index: 0u64,
             field_symbol: 0u64
         },
-        plain_expr(|cvs|::EXPR_KIND_INTEGER, 99u64)
+        plain_expr(|const_value_substitution|::EXPR_KIND_INTEGER, 99u64)
     ];
-    mutable fields: [|cvs|::StructFieldRow; 2] = [
-        |cvs|::StructFieldRow { field_symbol: 1u64, value_expr_index: 0u64 },
-        |cvs|::StructFieldRow { field_symbol: 2u64, value_expr_index: 1u64 }
+    mutable fields: [|const_value_substitution|::StructFieldRow; 2] = [
+        |const_value_substitution|::StructFieldRow { field_symbol: 1u64, value_expr_index: 0u64 },
+        |const_value_substitution|::StructFieldRow { field_symbol: 2u64, value_expr_index: 1u64 }
     ];
 
-    let folded: |cvs|::AggregateFoldResult = |cvs|::fold_struct_fields_in_place(@mutable fields[..], 2u64, @exprs[..], @operands[..], 1u64);
+    let folded: |const_value_substitution|::AggregateFoldResult = |const_value_substitution|::fold_struct_fields_in_place(
+        @mutable fields[..],
+        2u64,
+        @expressions[..],
+        @operands[..],
+        1u64
+    );
     assert_true(folded.all_resolved && folded.changed);
     assert_true(fields[0u64].value_expr_index == 0u64 && fields[1u64].value_expr_index == 2u64);
 
     // Folding already-literal fields reports all_resolved=true, changed=false.
-    let second_fold: |cvs|::AggregateFoldResult = |cvs|::fold_struct_fields_in_place(@mutable fields[..], 2u64, @exprs[..], @operands[..], 1u64);
+    let second_fold: |const_value_substitution|::AggregateFoldResult = |const_value_substitution|::fold_struct_fields_in_place(
+        @mutable fields[..],
+        2u64,
+        @expressions[..],
+        @operands[..],
+        1u64
+    );
     assert_true(second_fold.all_resolved && !second_fold.changed);
 
     // Exact binary u8 carrier checks (carrier_max = 255).
-    let add_ok: |cvs|::ConstIntEvalOutcome = |cvs|::evaluate_exact_const_binary_u64(|cvs|::BINOP_ADD, 200u64, 55u64, 255u64);
-    assert_true(add_ok.status == |cvs|::EVAL_VALUE && add_ok.value == 255u64);
-    let add_ovf: |cvs|::ConstIntEvalOutcome = |cvs|::evaluate_exact_const_binary_u64(|cvs|::BINOP_ADD, 200u64, 56u64, 255u64);
-    assert_true(add_ovf.status == |cvs|::EVAL_REJECTED_RANGE);
-    let sub_und: |cvs|::ConstIntEvalOutcome = |cvs|::evaluate_exact_const_binary_u64(|cvs|::BINOP_SUB, 5u64, 6u64, 255u64);
-    assert_true(sub_und.status == |cvs|::EVAL_REJECTED_RANGE);
-    let mul_ok: |cvs|::ConstIntEvalOutcome = |cvs|::evaluate_exact_const_binary_u64(|cvs|::BINOP_MUL, 15u64, 17u64, 255u64);
-    assert_true(mul_ok.status == |cvs|::EVAL_VALUE && mul_ok.value == 255u64);
-    let mul_ovf: |cvs|::ConstIntEvalOutcome = |cvs|::evaluate_exact_const_binary_u64(|cvs|::BINOP_MUL, 16u64, 16u64, 255u64);
-    assert_true(mul_ovf.status == |cvs|::EVAL_REJECTED_RANGE);
+    let add_ok: |const_value_substitution|::ConstIntEvalOutcome = |const_value_substitution|::evaluate_exact_const_binary_u64(
+        |const_value_substitution|::BINOP_ADD,
+        200u64,
+        55u64,
+        255u64
+    );
+    assert_true(add_ok.status == |const_value_substitution|::EVAL_VALUE && add_ok.value == 255u64);
+    let add_ovf: |const_value_substitution|::ConstIntEvalOutcome = |const_value_substitution|::evaluate_exact_const_binary_u64(
+        |const_value_substitution|::BINOP_ADD,
+        200u64,
+        56u64,
+        255u64
+    );
+    assert_true(add_ovf.status == |const_value_substitution|::EVAL_REJECTED_RANGE);
+    let sub_und: |const_value_substitution|::ConstIntEvalOutcome = |const_value_substitution|::evaluate_exact_const_binary_u64(
+        |const_value_substitution|::BINOP_SUB,
+        5u64,
+        6u64,
+        255u64
+    );
+    assert_true(sub_und.status == |const_value_substitution|::EVAL_REJECTED_RANGE);
+    let mul_ok: |const_value_substitution|::ConstIntEvalOutcome = |const_value_substitution|::evaluate_exact_const_binary_u64(
+        |const_value_substitution|::BINOP_MUL,
+        15u64,
+        17u64,
+        255u64
+    );
+    assert_true(mul_ok.status == |const_value_substitution|::EVAL_VALUE && mul_ok.value == 255u64);
+    let mul_ovf: |const_value_substitution|::ConstIntEvalOutcome = |const_value_substitution|::evaluate_exact_const_binary_u64(
+        |const_value_substitution|::BINOP_MUL,
+        16u64,
+        16u64,
+        255u64
+    );
+    assert_true(mul_ovf.status == |const_value_substitution|::EVAL_REJECTED_RANGE);
 
     // Unsorted operands fallback ([30 (closed), 10 (open), 20 (closed)]) + leading/trailing non-projections.
-    let unsorted_ops: [|cvs|::ClosedValueOperand; 3] = [
-        |cvs|::ClosedValueOperand {
+    let unsorted_ops: [|const_value_substitution|::ClosedValueOperand; 3] = [
+        |const_value_substitution|::ClosedValueOperand {
             parameter_symbol: 30u64,
             integer_value: 77u64,
             aggregate_offset: 0u64,
             aggregate_count: 0u64,
             has_closed_value: true,
-            value_kind: |cvs|::EXPR_KIND_INTEGER,
+            value_kind: |const_value_substitution|::EXPR_KIND_INTEGER,
             bool_value: false
         },
-        |cvs|::ClosedValueOperand {
+        |const_value_substitution|::ClosedValueOperand {
             parameter_symbol: 10u64,
             integer_value: 999u64,
             aggregate_offset: 0u64,
             aggregate_count: 0u64,
             has_closed_value: false,
-            value_kind: |cvs|::EXPR_KIND_INTEGER,
+            value_kind: |const_value_substitution|::EXPR_KIND_INTEGER,
             bool_value: false
         },
-        |cvs|::ClosedValueOperand {
+        |const_value_substitution|::ClosedValueOperand {
             parameter_symbol: 20u64,
             integer_value: 0u64,
             aggregate_offset: 0u64,
             aggregate_count: 1u64,
             has_closed_value: true,
-            value_kind: |cvs|::EXPR_KIND_STRUCT_LITERAL,
+            value_kind: |const_value_substitution|::EXPR_KIND_STRUCT_LITERAL,
             bool_value: false
         }
     ];
-    let sf: [|cvs|::StructFieldRow; 1] = [|cvs|::StructFieldRow { field_symbol: 9u64, value_expr_index: 1u64 }];
-    let empty_arr: [u64; 1] = [0u64];
-    mutable mixed_exprs: [|cvs|::ExprNodeRow; 5] = [
-        plain_expr(|cvs|::EXPR_KIND_INTEGER, 1u64),
-        |cvs|::ExprNodeRow {
-            kind: |cvs|::EXPR_KIND_NAME,
+    let struct_field_row_buffer: [|const_value_substitution|::StructFieldRow; 1] = [|const_value_substitution|::StructFieldRow { field_symbol: 9u64, value_expr_index: 1u64 }];
+    let empty_array: [u64; 1] = [0u64];
+    mutable mixed_expressions: [|const_value_substitution|::ExprNodeRow; 5] = [
+        plain_expr(|const_value_substitution|::EXPR_KIND_INTEGER, 1u64),
+        |const_value_substitution|::ExprNodeRow {
+            kind: |const_value_substitution|::EXPR_KIND_NAME,
             symbol: 30u64,
             has_static_application: false,
             member_count: 1u64,
@@ -465,8 +602,8 @@ public machine test_in_place_struct_folding_and_exact_const_binary_checks()
             index_expr_index: 0u64,
             field_symbol: 0u64
         },
-        |cvs|::ExprNodeRow {
-            kind: |cvs|::EXPR_KIND_NAME,
+        |const_value_substitution|::ExprNodeRow {
+            kind: |const_value_substitution|::EXPR_KIND_NAME,
             symbol: 20u64,
             has_static_application: false,
             member_count: 1u64,
@@ -479,8 +616,8 @@ public machine test_in_place_struct_folding_and_exact_const_binary_checks()
             index_expr_index: 0u64,
             field_symbol: 0u64
         },
-        |cvs|::ExprNodeRow {
-            kind: |cvs|::EXPR_KIND_MEMBER,
+        |const_value_substitution|::ExprNodeRow {
+            kind: |const_value_substitution|::EXPR_KIND_MEMBER,
             symbol: 0u64,
             has_static_application: false,
             member_count: 0u64,
@@ -493,8 +630,8 @@ public machine test_in_place_struct_folding_and_exact_const_binary_checks()
             index_expr_index: 0u64,
             field_symbol: 9u64
         },
-        |cvs|::ExprNodeRow {
-            kind: |cvs|::EXPR_KIND_NAME,
+        |const_value_substitution|::ExprNodeRow {
+            kind: |const_value_substitution|::EXPR_KIND_NAME,
             symbol: 10u64,
             has_static_application: false,
             member_count: 1u64,
@@ -508,16 +645,16 @@ public machine test_in_place_struct_folding_and_exact_const_binary_checks()
             field_symbol: 0u64
         }
     ];
-    let unsorted_summary: |cvs|::ValueSubstitutionSummary = |cvs|::substitute_values_and_fold_projections(
-        @mutable mixed_exprs[..],
+    let unsorted_summary: |const_value_substitution|::ValueSubstitutionSummary = |const_value_substitution|::substitute_values_and_fold_projections(
+        @mutable mixed_expressions[..],
         0u64,
         5u64,
         @unsorted_ops[..],
         3u64,
-        @sf[..],
-        @empty_arr[..]
+        @struct_field_row_buffer[..],
+        @empty_array[..]
     );
     assert_true(unsorted_summary.replaced_name_count == 2u64 && unsorted_summary.had_projections && unsorted_summary.folded_projection_count == 1u64);
-    assert_true(mixed_exprs[3u64].kind == |cvs|::EXPR_KIND_INTEGER && mixed_exprs[3u64].integer_value == 77u64);
-    assert_true(mixed_exprs[4u64].kind == |cvs|::EXPR_KIND_NAME && mixed_exprs[4u64].symbol == 10u64);
+    assert_true(mixed_expressions[3u64].kind == |const_value_substitution|::EXPR_KIND_INTEGER && mixed_expressions[3u64].integer_value == 77u64);
+    assert_true(mixed_expressions[4u64].kind == |const_value_substitution|::EXPR_KIND_NAME && mixed_expressions[4u64].symbol == 10u64);
 }

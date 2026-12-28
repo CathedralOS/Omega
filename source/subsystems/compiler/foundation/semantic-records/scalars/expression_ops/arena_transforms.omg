@@ -398,18 +398,18 @@ public machine clone_or_substitute_scalar_arena_into(
         node_index: u64
     ) -> u8 {
         let kind: u8 = copied.kind;
-        let src_start: u64 = copied.child_start as u64;
+        let source_start: u64 = copied.child_start as u64;
         let count: u64 = copied.child_len as u64;
-        let src_end: u64 = src_start + count;
+        let source_end: u64 = source_start + count;
         let outcome: u8 = match kind == |scalar_terms|::SCALAR_KIND_DECL_APP {
             true -> {
                 let dst_start: u64 = $dst_argument_len;
-                match src_end <= src_arguments.length && dst_start <= dst_arguments.length && dst_start <= 65535u64 && count <= dst_arguments.length - dst_start {
+                match source_end <= src_arguments.length && dst_start <= dst_arguments.length && dst_start <= 65535u64 && count <= dst_arguments.length - dst_start {
                     false -> |scalar_terms|::SCALAR_ERR_CAPACITY,
                     true -> {
                         let dst_end: u64 = dst_start + count;
                         copy_args_loop(
-                            @src_arguments[src_start..src_end],
+                            @src_arguments[source_start..source_end],
                             @mutable dst_arguments[dst_start..dst_end],
                             remap_nodes,
                             mapped_flags,
@@ -426,12 +426,12 @@ public machine clone_or_substitute_scalar_arena_into(
                 match kind == |scalar_terms|::SCALAR_KIND_STRUCTURAL_READ {
                     true -> {
                         let dst_start: u64 = $dst_projection_len;
-                        match src_end <= src_projections.length && dst_start <= dst_projections.length && dst_start <= 65535u64 && count <= dst_projections.length - dst_start {
+                        match source_end <= src_projections.length && dst_start <= dst_projections.length && dst_start <= 65535u64 && count <= dst_projections.length - dst_start {
                             false -> |scalar_terms|::SCALAR_ERR_CAPACITY,
                             true -> {
                                 let dst_end: u64 = dst_start + count;
                                 copy_projs_loop(
-                                    @src_projections[src_start..src_end],
+                                    @src_projections[source_start..source_end],
                                     @mutable dst_projections[dst_start..dst_end],
                                     remap_nodes,
                                     mapped_flags,
@@ -448,11 +448,12 @@ public machine clone_or_substitute_scalar_arena_into(
                         match |eops|::scalar_term_is_field_observation(kind) {
                             true -> {
                                 let dst_start: u64 = $dst_path_segment_len;
-                                match src_end <= src_path_segments.length && dst_start <= dst_path_segments.length && dst_start <= 65535u64 && count <= dst_path_segments.length - dst_start {
+                                match source_end <= src_path_segments.length && dst_start <= dst_path_segments.length && dst_start <= 65535u64
+                                        && count <= dst_path_segments.length - dst_start {
                                     false -> |scalar_terms|::SCALAR_ERR_CAPACITY,
                                     true -> {
                                         let dst_end: u64 = dst_start + count;
-                                        copy_segs_loop(@src_path_segments[src_start..src_end], @mutable dst_path_segments[dst_start..dst_end], 0u64);
+                                        copy_segs_loop(@src_path_segments[source_start..source_end], @mutable dst_path_segments[dst_start..dst_end], 0u64);
                                         $dst_path_segment_len = dst_end;
                                         copied.child_start = dst_start as u16;
                                         |scalar_terms|::SCALAR_OK
@@ -572,7 +573,7 @@ public machine clone_or_substitute_scalar_arena_into(
 // canonicalizing symmetric `BooleanEqual` operands so left <= right).
 public machine normalize_scalar_arena_into(
     nodes: @mutable [|scalar_terms|::FullScalarNode],
-    node_len: u64,
+    node_length: u64,
     projections: @[|scalar_terms|::ScalarReadProjectionEntry],
     path_segments: @[|scalar_terms|::CanonicalPathSegment],
     arguments: @[u16],
@@ -590,20 +591,20 @@ public machine normalize_scalar_arena_into(
     overflowed: @mutable bool8
 ) -> u64 {
     $overflowed = false;
-    let cur_limb_len: u64 = $limb_len;
-    let outcome: u64 = match node_len > nodes.length || node_len > eval_integers.length || node_len > eval_booleans.length || node_len > eval_magnitudes.length
-            || cur_limb_len > limbs.length {
+    let current_limb_length: u64 = $limb_len;
+    let outcome: u64 = match node_length > nodes.length || node_length > eval_integers.length || node_length > eval_booleans.length || node_length > eval_magnitudes.length
+            || current_limb_length > limbs.length {
         true -> {
             $overflowed = true;
             0u64
         },
         false -> {
             |scalar_terms|::eval_full_scalar_arena_into(
-                @nodes[0u64..node_len],
+                @nodes[0u64..node_length],
                 projections,
                 path_segments,
                 arguments,
-                @limbs[0u64..cur_limb_len],
+                @limbs[0u64..current_limb_length],
                 eval_integers,
                 eval_booleans,
                 eval_magnitudes,
@@ -620,16 +621,16 @@ public machine normalize_scalar_arena_into(
                 arguments,
                 limbs,
                 limb_len,
-                @eval_integers[0u64..node_len],
-                @eval_booleans[0u64..node_len],
-                @eval_magnitudes[0u64..node_len],
+                @eval_integers[0u64..node_length],
+                @eval_booleans[0u64..node_length],
+                @eval_magnitudes[0u64..node_length],
                 @eval_limbs[..],
                 $eval_limb_len,
                 step_budget,
                 steps,
                 overflowed,
                 0u64,
-                node_len,
+                node_length,
                 0u64
             )
         }

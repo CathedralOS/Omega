@@ -1085,11 +1085,11 @@ mod tests {
     fn external_binding_index_build_matches_selected_facts_linear_scan() {
         let selected = SelectedProviderPlanFacts::default();
         let rows: Vec<ExternalBindingRow> = (0..12)
-            .map(|i| {
-                let name = if i == 11 {
+            .map(|requirement_index| {
+                let name = if requirement_index == 11 {
                     "req_03".to_owned()
                 } else {
-                    format!("req_{i:02}")
+                    format!("req_{requirement_index:02}")
                 };
                 external_row(&name)
             })

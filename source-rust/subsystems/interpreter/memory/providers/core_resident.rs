@@ -61,7 +61,7 @@ impl CoreResidentPayload {
 
     fn element(
         &self,
-        ty: StructuralTypeId,
+        type_id: StructuralTypeId,
     ) -> Result<&TerminalStructuralValue, TerminalInterpretError> {
         let Self::Structural {
             value,
@@ -72,7 +72,7 @@ impl CoreResidentPayload {
                 "core resident borrow_slice expected structural cell payload",
             ));
         };
-        if *structural_type != ty {
+        if *structural_type != type_id {
             return Err(TerminalInterpretError::ContentTransformationMismatch(
                 "core resident borrow_slice cell type mismatch",
             ));
@@ -330,7 +330,7 @@ impl TerminalExecution<'_> {
         let mut buffer = vec![0_u8; total_len_usize];
         for &index in &overlapping_indices {
             let region = &self.core_residents.regions[index];
-            let dst_offset =
+            let destination_offset =
                 usize::try_from(region.base - merged_start).map_err(|_| malformed())?;
             let copy_len = usize::try_from(region.byte_length).map_err(|_| malformed())?;
             let provider_bytes = self
@@ -343,7 +343,7 @@ impl TerminalExecution<'_> {
                 .read()
                 .map_err(TerminalInterpretError::ResidentStorage)?;
             let source_slice = guard.get(..copy_len).ok_or(malformed())?;
-            buffer[dst_offset..dst_offset + copy_len].copy_from_slice(source_slice);
+            buffer[destination_offset..destination_offset + copy_len].copy_from_slice(source_slice);
         }
         for index in overlapping_indices.into_iter().rev() {
             let removed = self.core_residents.regions.swap_remove(index);
@@ -496,13 +496,13 @@ impl TerminalExecution<'_> {
         };
         let pinned_val =
             self.resolve_live_projection(pinned_arg.place, &pinned_arg.path, pinned_arg.access)?;
-        let addr = self.read_pinned_mut_address(&pinned_val)?;
+        let address = self.read_pinned_mut_address(&pinned_val)?;
         let result = operation.result.structural().ok_or(malformed())?;
         let (referent_type, result_access) = self.reference_contract(result.structural_type)?;
         if result_access != StructuralAccess::MutableBorrow {
             return Err(malformed());
         }
-        let referent = if let Some(cell) = self.core_residents.get_cell(addr) {
+        let referent = if let Some(cell) = self.core_residents.get_cell(address) {
             let CoreResidentPayload::Structural {
                 value: resident_value,
                 structural_type: value_type,
@@ -513,21 +513,21 @@ impl TerminalExecution<'_> {
             };
             let resident_value = resident_value.clone();
             let value_type = *value_type;
-            let value_decl = self.structural_declaration(value_type)?.clone();
-            let field_decl = value_decl
+            let value_declaration = self.structural_declaration(value_type)?.clone();
+            let field_declaration = value_declaration
                 .shape
                 .fields()
                 .find(|decl| decl.id == field && !decl.relevance.is_erased())
                 .ok_or(malformed())?
                 .clone();
-            match &field_decl.field_type {
+            match &field_declaration.field_type {
                 StructuralFieldType::Scalar(scalar_type) => {
                     let home = StructuralRuntimePlace::from(&resident_value);
                     let field_ref = StructuralScalarRuntimeField::member(home, field);
                     let mut ref_view = resident_value.clone();
                     ref_view
                         .path
-                        .push(StructuralPathSegment::Field(field_decl.identity));
+                        .push(StructuralPathSegment::Field(field_declaration.identity));
                     ref_view.structural_type = referent_type;
                     ReferenceReferent {
                         placed: None,
@@ -554,7 +554,7 @@ impl TerminalExecution<'_> {
                     let mut projected = resident_value.clone();
                     projected
                         .path
-                        .push(StructuralPathSegment::Field(field_decl.identity));
+                        .push(StructuralPathSegment::Field(field_declaration.identity));
                     projected.structural_type = *field_struct_ty;
                     ReferenceReferent::from_view(projected)
                 }
@@ -568,8 +568,8 @@ impl TerminalExecution<'_> {
                 | StructuralFieldType::Erased { .. } => return Err(malformed()),
             }
         } else {
-            let owner_decl = self.structural_declaration(owner)?.clone();
-            let field_decl = owner_decl
+            let owner_declaration = self.structural_declaration(owner)?.clone();
+            let field_declaration = owner_declaration
                 .shape
                 .fields()
                 .find(|decl| decl.id == field && !decl.relevance.is_erased())
@@ -577,15 +577,17 @@ impl TerminalExecution<'_> {
             let geometry = terminal_semantics::reference_storage_region(
                 self.structural_types(),
                 owner,
-                &[StructuralPathSegment::Field(field_decl.identity)],
+                &[StructuralPathSegment::Field(field_declaration.identity)],
             )
             .ok_or(TerminalInterpretError::ContentTransformationMismatch(
                 "pinned_field_mut found no live Resident or byte geometry at address",
             ))?;
-            let field_addr = addr.checked_add(geometry.byte_offset).ok_or(malformed())?;
+            let field_address = address
+                .checked_add(geometry.byte_offset)
+                .ok_or(malformed())?;
             let field_len_usize = usize::try_from(geometry.byte_length).map_err(|_| malformed())?;
             let (allocation, offset) =
-                self.ensure_core_backing_region(field_addr, geometry.byte_length)?;
+                self.ensure_core_backing_region(field_address, geometry.byte_length)?;
             self.make_byte_region_referent(
                 allocation,
                 offset,
@@ -610,8 +612,8 @@ impl TerminalExecution<'_> {
         &self,
         pinned: &TerminalStructuralValue,
     ) -> Result<u64, TerminalInterpretError> {
-        let decl = self.structural_declaration(pinned.structural_type)?;
-        let addr_field = decl
+        let declaration = self.structural_declaration(pinned.structural_type)?;
+        let address_field = declaration
             .shape
             .fields()
             .find(|field| !field.relevance.is_erased())
@@ -619,7 +621,7 @@ impl TerminalExecution<'_> {
             .id;
         let home = StructuralRuntimePlace::from(pinned);
         let value = self
-            .scalar_field_contents(&StructuralScalarRuntimeField::member(home, addr_field))?
+            .scalar_field_contents(&StructuralScalarRuntimeField::member(home, address_field))?
             .ok_or(malformed())?;
         scalar_as_u64(&value)
     }
@@ -843,11 +845,11 @@ impl TerminalExecution<'_> {
         let [addr_id, _, _] = arguments.as_slice() else {
             return Err(malformed());
         };
-        let addr = scalar_as_u64(self.values.get(addr_id).ok_or(malformed())?)?;
-        let resident_arg = structural_arguments.first().ok_or(malformed())?;
+        let address = scalar_as_u64(self.values.get(addr_id).ok_or(malformed())?)?;
+        let resident_argument = structural_arguments.first().ok_or(malformed())?;
 
-        let result_decl = self.structural_declaration(result.structural_type)?.clone();
-        let value_field = result_decl
+        let result_declaration = self.structural_declaration(result.structural_type)?.clone();
+        let value_field = result_declaration
             .shape
             .fields()
             .find(|field| !field.relevance.is_erased())
@@ -861,7 +863,7 @@ impl TerminalExecution<'_> {
         let out_home = StructuralRuntimePlace::from(&out_value);
 
         let mut storage = ConstructorStorage::new(self.account.as_ref());
-        if let Some(cell) = self.core_residents.take_cell(addr) {
+        if let Some(cell) = self.core_residents.take_cell(address) {
             match cell {
                 CoreResidentPayload::Scalar { home, .. } => {
                     let scalar_val = self.primitive_cell(&home)?.ok_or(malformed())?.read()?;
@@ -889,7 +891,7 @@ impl TerminalExecution<'_> {
                     )?;
                     let byte_size_usize = usize::try_from(layout.size).map_err(|_| malformed())?;
                     let (allocation, offset) =
-                        self.ensure_core_backing_region(addr, layout.size)?;
+                        self.ensure_core_backing_region(address, layout.size)?;
                     let rep = RepresentationView::of_provider_bytes(
                         allocation,
                         offset,
@@ -900,7 +902,7 @@ impl TerminalExecution<'_> {
                         rep,
                         out_value.clone(),
                         StructuralAccess::SharedBorrow,
-                        resident_arg.place,
+                        resident_argument.place,
                     );
                     let scalar_val =
                         self.read_representation_element(&read_view, 0, &[], *scalar_type)?;
@@ -914,7 +916,7 @@ impl TerminalExecution<'_> {
                         let byte_size_usize =
                             usize::try_from(layout.size).map_err(|_| malformed())?;
                         let (allocation, offset) =
-                            self.ensure_core_backing_region(addr, layout.size)?;
+                            self.ensure_core_backing_region(address, layout.size)?;
                         let rep = RepresentationView::of_provider_bytes(
                             allocation,
                             offset,
@@ -925,7 +927,7 @@ impl TerminalExecution<'_> {
                             rep,
                             out_value.clone(),
                             StructuralAccess::SharedBorrow,
-                            resident_arg.place,
+                            resident_argument.place,
                         );
                         let types = self.structural_types();
                         let decoded_leaves: Vec<(Vec<StructuralPathSegment>, TerminalScalarValue)> =
@@ -964,7 +966,7 @@ impl TerminalExecution<'_> {
                         let byte_size_usize =
                             usize::try_from(byte_size).map_err(|_| malformed())?;
                         let (allocation, offset) =
-                            self.ensure_core_backing_region(addr, byte_size)?;
+                            self.ensure_core_backing_region(address, byte_size)?;
                         let image_bytes = {
                             let provider_bytes = self
                                 .provider_storage
@@ -1017,7 +1019,7 @@ impl TerminalExecution<'_> {
         }
         let mut frontier = self.live_affine_frontier.clone();
         let mut consumed = Vec::new();
-        if !self.stage_constructor_operand(resident_arg, &mut frontier, &mut consumed)? {
+        if !self.stage_constructor_operand(resident_argument, &mut frontier, &mut consumed)? {
             return Err(TerminalInterpretError::ClaimTransferMismatch);
         }
         self.stage_result_affine_frontier(result, &mut frontier, &|region| {
@@ -1050,13 +1052,13 @@ impl TerminalExecution<'_> {
             return Err(malformed());
         };
         let owner_place = structural_arguments.first().ok_or(malformed())?.place;
-        let addr = scalar_as_u64(self.values.get(addr_id).ok_or(malformed())?)?;
+        let address = scalar_as_u64(self.values.get(addr_id).ok_or(malformed())?)?;
         let result = operation.result.structural().ok_or(malformed())?;
         let (referent_type, result_access) = self.reference_contract(result.structural_type)?;
         if result_access != access {
             return Err(malformed());
         }
-        let referent = self.resident_referent_at(addr, access, referent_type, owner_place)?;
+        let referent = self.resident_referent_at(address, access, referent_type, owner_place)?;
         self.install_core_resident_reference(result, referent)
     }
 
@@ -1078,14 +1080,14 @@ impl TerminalExecution<'_> {
         };
         let pinned_val =
             self.resolve_live_projection(pinned_arg.place, &pinned_arg.path, pinned_arg.access)?;
-        let addr = self.read_pinned_mut_address(&pinned_val)?;
+        let address = self.read_pinned_mut_address(&pinned_val)?;
         let result = operation.result.structural().ok_or(malformed())?;
         let (referent_type, result_access) = self.reference_contract(result.structural_type)?;
         if result_access != StructuralAccess::SharedBorrow {
             return Err(malformed());
         }
         let referent = self.resident_referent_at(
-            addr,
+            address,
             StructuralAccess::SharedBorrow,
             referent_type,
             pinned_arg.place,
@@ -1095,12 +1097,12 @@ impl TerminalExecution<'_> {
 
     fn resident_referent_at(
         &mut self,
-        addr: u64,
+        address: u64,
         access: StructuralAccess,
         referent_type: StructuralTypeId,
         owner_place: PlaceId,
     ) -> Result<ReferenceReferent, TerminalInterpretError> {
-        if let Some(cell) = self.core_residents.get_cell(addr) {
+        if let Some(cell) = self.core_residents.get_cell(address) {
             return match cell {
                 CoreResidentPayload::Structural { value, .. } => {
                     Ok(ReferenceReferent::from_view(value.clone()))
@@ -1165,7 +1167,7 @@ impl TerminalExecution<'_> {
                 ))?,
         };
         let byte_size_usize = usize::try_from(byte_size).map_err(|_| malformed())?;
-        let (allocation, offset) = self.ensure_core_backing_region(addr, byte_size)?;
+        let (allocation, offset) = self.ensure_core_backing_region(address, byte_size)?;
         self.make_byte_region_referent(
             allocation,
             offset,
@@ -1191,13 +1193,13 @@ impl TerminalExecution<'_> {
         let [addr_id, _] = arguments.as_slice() else {
             return Err(malformed());
         };
-        let addr = scalar_as_u64(self.values.get(addr_id).ok_or(malformed())?)?;
+        let address = scalar_as_u64(self.values.get(addr_id).ok_or(malformed())?)?;
         let result = operation.result.structural().ok_or(malformed())?;
         if self.structural_values.contains_key(&result.place) {
             return Err(malformed());
         }
-        let result_decl = self.structural_declaration(result.structural_type)?.clone();
-        let addr_field = result_decl
+        let result_declaration = self.structural_declaration(result.structural_type)?.clone();
+        let address_field = result_declaration
             .shape
             .fields()
             .find(|field| !field.relevance.is_erased())
@@ -1210,9 +1212,9 @@ impl TerminalExecution<'_> {
         let mut storage = ConstructorStorage::new(self.account.as_ref());
         let endpoint = PrimitiveStorageEndpoint::ScalarField(StructuralScalarRuntimeField::member(
             StructuralRuntimePlace::from(&value),
-            addr_field,
+            address_field,
         ));
-        storage.stage_scalar_endpoint(&endpoint, address_scalar(addr))?;
+        storage.stage_scalar_endpoint(&endpoint, address_scalar(address))?;
         let mut frontier = self.live_affine_frontier.clone();
         self.stage_result_affine_frontier(result, &mut frontier, &|region| {
             storage.case_at_projection(self, &value, &region.path)
@@ -1242,9 +1244,9 @@ impl TerminalExecution<'_> {
         let [buffer_arg] = structural_arguments.as_slice() else {
             return Err(malformed());
         };
-        let buffer_ty = self.live_structural_type(buffer_arg.place)?;
-        let buffer_decl = self.structural_declaration(buffer_ty)?.clone();
-        let words = match &buffer_decl.shape {
+        let buffer_type = self.live_structural_type(buffer_arg.place)?;
+        let buffer_declaration = self.structural_declaration(buffer_type)?.clone();
+        let words = match &buffer_declaration.shape {
             StructuralTypeShape::FixedArray { length, .. } => length.literal().ok_or(malformed())?,
             StructuralTypeShape::Reference { referent, .. } => {
                 match &self.structural_declaration(*referent)?.shape {
@@ -1300,8 +1302,8 @@ impl TerminalExecution<'_> {
         if self.structural_values.contains_key(&result.place) {
             return Err(malformed());
         }
-        let result_decl = self.structural_declaration(result.structural_type)?.clone();
-        let base_field = result_decl
+        let result_declaration = self.structural_declaration(result.structural_type)?.clone();
+        let base_field = result_declaration
             .shape
             .fields()
             .find(|field| !field.relevance.is_erased())
@@ -1750,7 +1752,7 @@ impl TerminalExecution<'_> {
         let [base_id, byte_length_id, _, _, _, _] = arguments.as_slice() else {
             return Err(malformed());
         };
-        let region_arg = structural_arguments.first().ok_or(malformed())?;
+        let region_argument = structural_arguments.first().ok_or(malformed())?;
         let base = scalar_as_u64(self.values.get(base_id).ok_or(malformed())?)?;
         let byte_length = scalar_as_u64(self.values.get(byte_length_id).ok_or(malformed())?)?;
         if byte_length > 0 {
@@ -1776,7 +1778,7 @@ impl TerminalExecution<'_> {
             operation,
             structural_arguments,
             completion_receipts,
-            &[region_arg],
+            &[region_argument],
         )
     }
 
@@ -1823,8 +1825,8 @@ impl TerminalExecution<'_> {
         let [src_id, dst_id, byte_length_id, _, _, _, _, _] = arguments.as_slice() else {
             return Err(malformed());
         };
-        let residents_arg = structural_arguments.first().ok_or(malformed())?;
-        let dest_arg = structural_arguments.get(1).ok_or(malformed())?;
+        let residents_argument = structural_arguments.first().ok_or(malformed())?;
+        let destination_argument = structural_arguments.get(1).ok_or(malformed())?;
         let source_address = scalar_as_u64(self.values.get(src_id).ok_or(malformed())?)?;
         let destination_address = scalar_as_u64(self.values.get(dst_id).ok_or(malformed())?)?;
         let byte_length = scalar_as_u64(self.values.get(byte_length_id).ok_or(malformed())?)?;
@@ -1847,55 +1849,60 @@ impl TerminalExecution<'_> {
                 ));
             }
             let len_usize = usize::try_from(byte_length).map_err(|_| malformed())?;
-            let (src_alloc, src_offset) =
+            let (source_alloc, source_offset) =
                 self.ensure_core_backing_region(source_address, byte_length)?;
-            let (dst_alloc, dst_offset) =
+            let (destination_alloc, destination_offset) =
                 self.ensure_core_backing_region(destination_address, byte_length)?;
-            if src_alloc == dst_alloc {
+            if source_alloc == destination_alloc {
                 let provider_bytes = self
                     .provider_storage
                     .allocations
-                    .get_mut(src_alloc)
+                    .get_mut(source_alloc)
                     .bytes_mut()
                     .ok_or(malformed())?;
                 let mut guard = provider_bytes
                     .write()
                     .map_err(TerminalInterpretError::ResidentStorage)?;
-                let src_range_end = src_offset.checked_add(len_usize).ok_or(malformed())?;
-                let dst_range_end = dst_offset.checked_add(len_usize).ok_or(malformed())?;
-                if src_range_end > guard.len() || dst_range_end > guard.len() {
+                let source_range_end = source_offset.checked_add(len_usize).ok_or(malformed())?;
+                let destination_range_end = destination_offset
+                    .checked_add(len_usize)
+                    .ok_or(malformed())?;
+                if source_range_end > guard.len() || destination_range_end > guard.len() {
                     return Err(malformed());
                 }
-                guard.copy_within(src_offset..src_range_end, dst_offset);
+                guard.copy_within(source_offset..source_range_end, destination_offset);
             } else {
                 let copied = {
                     let provider_bytes = self
                         .provider_storage
                         .allocations
-                        .get(src_alloc)
+                        .get(source_alloc)
                         .bytes()
                         .ok_or(malformed())?;
                     let guard = provider_bytes
                         .read()
                         .map_err(TerminalInterpretError::ResidentStorage)?;
-                    let src_range_end = src_offset.checked_add(len_usize).ok_or(malformed())?;
+                    let source_range_end =
+                        source_offset.checked_add(len_usize).ok_or(malformed())?;
                     guard
-                        .get(src_offset..src_range_end)
+                        .get(source_offset..source_range_end)
                         .ok_or(malformed())?
                         .to_vec()
                 };
                 let provider_bytes = self
                     .provider_storage
                     .allocations
-                    .get_mut(dst_alloc)
+                    .get_mut(destination_alloc)
                     .bytes_mut()
                     .ok_or(malformed())?;
                 let mut guard = provider_bytes
                     .write()
                     .map_err(TerminalInterpretError::ResidentStorage)?;
-                let dst_range_end = dst_offset.checked_add(len_usize).ok_or(malformed())?;
+                let destination_range_end = destination_offset
+                    .checked_add(len_usize)
+                    .ok_or(malformed())?;
                 let target = guard
-                    .get_mut(dst_offset..dst_range_end)
+                    .get_mut(destination_offset..destination_range_end)
                     .ok_or(malformed())?;
                 target.copy_from_slice(&copied);
             }
@@ -1906,7 +1913,7 @@ impl TerminalExecution<'_> {
             operation,
             structural_arguments,
             completion_receipts,
-            &[residents_arg, dest_arg],
+            &[residents_argument, destination_argument],
         )
     }
 
@@ -1969,7 +1976,7 @@ mod tests {
         use crate::engine::calls::frames::tests::empty_program;
         use semantic_vocabulary::BoundedIntegerType;
         use terminal_psi::StructuralTypeDeclaration;
-        let ty = StructuralTypeId::new(10).unwrap();
+        let structural_type_id = StructuralTypeId::new(10).unwrap();
         let byte = IntegerType::new(IntegerSign::Unsigned, 8).unwrap();
         let bounded = StructuralFieldType::BoundedInteger(std::sync::Arc::new(
             BoundedIntegerType::new(byte, IntegerValue::Unsigned(0), IntegerValue::Unsigned(10))
@@ -1983,7 +1990,7 @@ mod tests {
             .structural_types
             .push(StructuralTypeDeclaration {
                 declaration_identity: Default::default(),
-                id: ty,
+                id: structural_type_id,
                 identity: Default::default(),
                 quotient_carrier: None,
                 owns_linear_claim: false,
@@ -1999,7 +2006,7 @@ mod tests {
         let mut execution =
             TerminalExecution::start_with_program(program, &[], Default::default(), None, None)
                 .unwrap();
-        let descriptor = TerminalStructuralValue::minted(999, ty, Vec::new());
+        let descriptor = TerminalStructuralValue::minted(999, structural_type_id, Vec::new());
         let base = 0x1000;
         let count = 49_152;
         let (allocation, _) = execution.ensure_core_backing_region(base, count).unwrap();
@@ -2015,12 +2022,12 @@ mod tests {
         set_last(&mut execution, 11);
         assert!(
             execution
-                .borrow_resident_elements(base, count, ty, 1, &descriptor)
+                .borrow_resident_elements(base, count, structural_type_id, 1, &descriptor)
                 .is_err()
         );
         set_last(&mut execution, 4);
         let rows = execution
-            .borrow_resident_elements(base, count, ty, 1, &descriptor)
+            .borrow_resident_elements(base, count, structural_type_id, 1, &descriptor)
             .unwrap();
         assert!(execution.core_residents.cells.is_empty());
         let place = PlaceId::new(1).unwrap();
@@ -2046,7 +2053,7 @@ mod tests {
         assert_eq!(view.captured_structural_index(selected), Some(103));
         assert!(rows.element(102).is_none());
         let alias = execution
-            .borrow_resident_elements(base + 102, 3, ty, 1, &descriptor)
+            .borrow_resident_elements(base + 102, 3, structural_type_id, 1, &descriptor)
             .unwrap();
         execution
             .materialize_resident_element(alias.clone(), 1)
@@ -2099,7 +2106,7 @@ mod tests {
             .unwrap();
         assert!(
             execution
-                .borrow_resident_elements(base, count, ty, 1, &descriptor)
+                .borrow_resident_elements(base, count, structural_type_id, 1, &descriptor)
                 .is_err()
         );
     }

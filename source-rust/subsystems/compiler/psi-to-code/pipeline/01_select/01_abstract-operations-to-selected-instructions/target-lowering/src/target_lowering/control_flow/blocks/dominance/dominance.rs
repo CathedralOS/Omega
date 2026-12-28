@@ -137,19 +137,19 @@ impl DominatorTree {
         let mut stack = Vec::with_capacity(rpo.len().saturating_mul(2));
         stack.push((entry_u32, false));
         while let Some((block, exiting)) = stack.pop() {
-            let block_idx = block as usize;
+            let block_index = block as usize;
             if exiting {
-                nodes[block_idx].tout = timer;
+                nodes[block_index].tout = timer;
                 continue;
             }
-            nodes[block_idx].tin = timer;
+            nodes[block_index].tin = timer;
             timer += 1;
-            let dom = forest[block_idx]
+            let dom = forest[block_index]
                 .immediate_dominator()
                 .map_or(NO_DOMINATOR, |parent| parent as u32);
             preorder.push((block, dom));
             stack.push((block, true));
-            let node = nodes[block_idx];
+            let node = nodes[block_index];
             let children = &child_targets[node.child_start as usize..node.child_end as usize];
             for &child in children.iter().rev() {
                 stack.push((child, false));
@@ -206,26 +206,27 @@ pub(crate) fn schedule(
     outgoing: &[Vec<usize>],
     entry: usize,
 ) -> Option<Vec<(usize, Option<usize>)>> {
-    let mut in_offsets = Vec::with_capacity(incoming.len() + 1);
-    let mut in_targets = Vec::new();
-    in_offsets.push(0usize);
-    for preds in incoming {
-        in_targets.extend_from_slice(preds);
-        in_offsets.push(in_targets.len());
+    let mut incoming_offsets = Vec::with_capacity(incoming.len() + 1);
+    let mut incoming_targets = Vec::new();
+    incoming_offsets.push(0usize);
+    for predecessors in incoming {
+        incoming_targets.extend_from_slice(predecessors);
+        incoming_offsets.push(incoming_targets.len());
     }
-    let mut out_offsets = Vec::with_capacity(outgoing.len() + 1);
-    let mut out_targets = Vec::new();
-    out_offsets.push(0u32);
-    for succs in outgoing {
-        for &target in succs {
-            out_targets.push(u32::try_from(target).ok()?);
+    let mut outgoing_offsets = Vec::with_capacity(outgoing.len() + 1);
+    let mut outgoing_targets = Vec::new();
+    outgoing_offsets.push(0u32);
+    for successors in outgoing {
+        for &target in successors {
+            outgoing_targets.push(u32::try_from(target).ok()?);
         }
-        out_offsets.push(u32::try_from(out_targets.len()).ok()?);
+        outgoing_offsets.push(u32::try_from(outgoing_targets.len()).ok()?);
     }
-    let solver_order = reverse_postorder(outgoing.len(), &out_offsets, &out_targets, entry)?;
+    let solver_order =
+        reverse_postorder(outgoing.len(), &outgoing_offsets, &outgoing_targets, entry)?;
     let mut roots = vec![false; incoming.len()];
     *roots.get_mut(entry)? = true;
-    let forest = dominance_forest_csr(&in_offsets, &in_targets, &solver_order, &roots)?;
+    let forest = dominance_forest_csr(&incoming_offsets, &incoming_targets, &solver_order, &roots)?;
 
     let mut order = Vec::with_capacity(incoming.len());
     let mut visited = roots;
@@ -287,12 +288,18 @@ fn dominator_tree_orders_children_by_rpo_for_asymmetric_dag_joins() {
     // Even though join(3) is at BFS depth 1 and deep(2) is at BFS depth 2,
     // RPO-ordered dominator children visit branch_a(1) (and its child deep(2))
     // before join(3).
-    let out_offsets = [0u32, 2, 3, 4, 4];
-    let out_targets = [1u32, 3, 2, 3];
-    let in_offsets = [0usize, 0, 1, 2, 4];
-    let in_targets = [0usize, 1, 0, 2];
-    let tree =
-        DominatorTree::compute(&in_offsets, &in_targets, &out_offsets, &out_targets, 0).unwrap();
+    let outgoing_offsets = [0u32, 2, 3, 4, 4];
+    let outgoing_targets = [1u32, 3, 2, 3];
+    let incoming_offsets = [0usize, 0, 1, 2, 4];
+    let incoming_targets = [0usize, 1, 0, 2];
+    let tree = DominatorTree::compute(
+        &incoming_offsets,
+        &incoming_targets,
+        &outgoing_offsets,
+        &outgoing_targets,
+        0,
+    )
+    .unwrap();
     assert!(!tree.has_backedge);
     assert_eq!(tree.children(0), &[1u32, 3u32]);
     assert_eq!(tree.preorder[0], (0u32, NO_DOMINATOR));

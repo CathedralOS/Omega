@@ -17,52 +17,52 @@
 ; AVL trees index function declarations by exact source name and code labels
 ; by numeric identifier. Empty trees have height zero.
 (def m_empty () Int (pair 0 0))
-(def m_height ((t Int)) Int (first t))
-(def m_key ((t Int)) Int (c_a (second t)))
-(def m_value ((t Int)) Int (c_b (second t)))
-(def m_left ((t Int)) Int (c_c (second t)))
-(def m_right ((t Int)) Int (c_d (second t)))
+(def m_height ((tree Int)) Int (first tree))
+(def m_key ((tree Int)) Int (c_a (second tree)))
+(def m_value ((tree Int)) Int (c_b (second tree)))
+(def m_left ((tree Int)) Int (c_c (second tree)))
+(def m_right ((tree Int)) Int (c_d (second tree)))
 (def m_node ((key Int) (value Int) (left Int) (right Int)) Int
   (pair (+ 1 (c_max (m_height left) (m_height right)))
     (c_record key value left right)))
-(def m_rotate_left ((t Int)) Int
-  (let r Int (m_right t)
-    (m_node (m_key r) (m_value r)
-      (m_node (m_key t) (m_value t) (m_left t) (m_left r)) (m_right r))))
-(def m_rotate_right ((t Int)) Int
-  (let l Int (m_left t)
-    (m_node (m_key l) (m_value l) (m_left l)
-      (m_node (m_key t) (m_value t) (m_right l) (m_right t)))))
-(def m_balance ((t Int)) Int
-  (let ((l Int (m_left t)) (r Int (m_right t)))
-    (if (lt (+ 1 (m_height r)) (m_height l))
+(def m_rotate_left ((tree Int)) Int
+  (let right_subtree Int (m_right tree)
+    (m_node (m_key right_subtree) (m_value right_subtree)
+      (m_node (m_key tree) (m_value tree) (m_left tree) (m_left right_subtree)) (m_right right_subtree))))
+(def m_rotate_right ((tree Int)) Int
+  (let left_subtree Int (m_left tree)
+    (m_node (m_key left_subtree) (m_value left_subtree) (m_left left_subtree)
+      (m_node (m_key tree) (m_value tree) (m_right left_subtree) (m_right tree)))))
+(def m_balance ((tree Int)) Int
+  (let ((left_subtree Int (m_left tree)) (right_subtree Int (m_right tree)))
+    (if (lt (+ 1 (m_height right_subtree)) (m_height left_subtree))
       (m_rotate_right
-        (if (lt (m_height (m_left l)) (m_height (m_right l)))
-          (m_node (m_key t) (m_value t) (m_rotate_left l) r) t))
-      (if (lt (+ 1 (m_height l)) (m_height r))
+        (if (lt (m_height (m_left left_subtree)) (m_height (m_right left_subtree)))
+          (m_node (m_key tree) (m_value tree) (m_rotate_left left_subtree) right_subtree) tree))
+      (if (lt (+ 1 (m_height left_subtree)) (m_height right_subtree))
         (m_rotate_left
-          (if (lt (m_height (m_right r)) (m_height (m_left r)))
-            (m_node (m_key t) (m_value t) l (m_rotate_right r)) t)) t))))
+          (if (lt (m_height (m_right right_subtree)) (m_height (m_left right_subtree)))
+            (m_node (m_key tree) (m_value tree) left_subtree (m_rotate_right right_subtree)) tree)) tree))))
 (def m_order ((key Int) (other Int) (names Int)) Int
   (if names
     (let diff Int (- (- (second key) (first key)) (- (second other) (first other)))
       (if diff diff (p_span_order (first key) (first other) (second key))))
     (if (eq key other) 0 (if (lt key other) -1 1))))
-(def m_put ((t Int) (key Int) (value Int) (names Int)) Int
-  (if (m_height t)
-    (let order Int (m_order key (m_key t) names)
+(def m_put ((tree Int) (key Int) (value Int) (names Int)) Int
+  (if (m_height tree)
+    (let order Int (m_order key (m_key tree) names)
       (if (eq order 0) (p_fail)
         (if (lt order 0)
-          (m_balance (m_node (m_key t) (m_value t)
-            (m_put (m_left t) key value names) (m_right t)))
-          (m_balance (m_node (m_key t) (m_value t)
-            (m_left t) (m_put (m_right t) key value names))))))
+          (m_balance (m_node (m_key tree) (m_value tree)
+            (m_put (m_left tree) key value names) (m_right tree)))
+          (m_balance (m_node (m_key tree) (m_value tree)
+            (m_left tree) (m_put (m_right tree) key value names))))))
     (m_node key value (m_empty) (m_empty))))
-(def m_get ((t Int) (key Int) (names Int)) Int
-  (if (m_height t)
-    (let order Int (m_order key (m_key t) names)
-      (if (eq order 0) (m_value t)
-        (m_get (if (lt order 0) (m_left t) (m_right t)) key names)))
+(def m_get ((tree Int) (key Int) (names Int)) Int
+  (if (m_height tree)
+    (let order Int (m_order key (m_key tree) names)
+      (if (eq order 0) (m_value tree)
+        (m_get (if (lt order 0) (m_left tree) (m_right tree)) key names)))
     (p_fail)))
 
 ; State pairs the next label and local slot with the reversed fields.
@@ -229,9 +229,9 @@
     (s37 Int (i_imm s36 0 (if application 254 3)))
     (s38 Int (i_halt s37 0)))
     s38))
-(def e_runtime ((s Int) (application Int) (mainid Int)) Int
-  (let h Int (e_header s mainid)
-    (i_stack_runtime (e_finish (if application (e_application h) (e_scalar h)) application))))
+(def e_runtime ((state Int) (application Int) (main_id Int)) Int
+  (let header_state Int (e_header state main_id)
+    (i_stack_runtime (e_finish (if application (e_application header_state) (e_scalar header_state)) application))))
 
 ; Pack only a checked symbol span. Short builtin names fit in one Gamma Int.
 (def c_packed ((at Int) (length Int)) Int
@@ -292,9 +292,9 @@
       (c_params (p_tail params) (+ slot 1) (c_env_add env name slot))) env))
 (def c_main_find ((functions Int)) Int
   (if (p_length functions)
-    (let f Int (p_head functions)
-      (if (eq (c_kind (c_a f)) 3)
-        (c_check (eq (p_length (c_b f)) 0) (c_d f))
+    (let function_record Int (p_head functions)
+      (if (eq (c_kind (c_a function_record)) 3)
+        (c_check (eq (p_length (c_b function_record)) 0) (c_d function_record))
         (c_main_find (p_tail functions)))) (p_fail)))
 (def c_application ((functions Int)) Int
   (if (p_length functions) (eq (c_kind (c_a (p_head functions))) 4) 0))

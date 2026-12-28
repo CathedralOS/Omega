@@ -65,13 +65,13 @@ data AbiValidationResult [copy] {
 public machine is_valid_scalar_storage_codec_word(
     word: u64
 ) -> bool8 {
-    let is_unsigned_int: bool8 = word >= 1u64 && word <= 8u64;
-    let is_signed_int: bool8 = word >= 257u64 && word <= 264u64;
+    let is_unsigned_integer: bool8 = word >= 1u64 && word <= 8u64;
+    let is_signed_integer: bool8 = word >= 257u64 && word <= 264u64;
     let is_bool: bool8 = word == 1025u64;
-    let is_addr: bool8 = word == 2052u64 || word == 2056u64;
+    let is_address: bool8 = word == 2052u64 || word == 2056u64;
     let is_float: bool8 = word == 516u64 || word == 520u64;
     let is_callable: bool8 = (word & 4095u64) == 3080u64 && (word >> 12u64) != 0u64;
-    is_unsigned_int || is_signed_int || is_bool || is_addr || is_float || is_callable
+    is_unsigned_integer || is_signed_integer || is_bool || is_address || is_float || is_callable
 }
 
 // SplitMix64-style domain mixing step for fixed-size contract commitments.
@@ -86,29 +86,29 @@ machine mix_u64(
 }
 
 machine check_entry_param_codecs_slice(
-    params: @[EntryParamContract],
-    param_start: u64,
-    param_count: u64,
+    parameters: @[EntryParamContract],
+    parameter_start: u64,
+    parameter_count: u64,
     index: u64
 ) -> bool8
-    requires param_start <= params.length && param_count <= params.length - param_start
-    requires index <= param_count
-    terminates by param_count - index
+    requires parameter_start <= parameters.length && parameter_count <= parameters.length - parameter_start
+    requires index <= parameter_count
+    terminates by parameter_count - index
 {
-    let outcome: bool8 = match index < param_count {
+    let outcome: bool8 = match index < parameter_count {
         true -> {
-            let param: EntryParamContract = params[param_start + index];
-            let valid: bool8 = match param.value_class == VALUE_CLASS_BORROWED_SCALAR_REF {
-                true -> !param.has_codec || is_valid_scalar_storage_codec_word(param.codec_word),
+            let parameter: EntryParamContract = parameters[parameter_start + index];
+            let valid: bool8 = match parameter.value_class == VALUE_CLASS_BORROWED_SCALAR_REF {
+                true -> !parameter.has_codec || is_valid_scalar_storage_codec_word(parameter.codec_word),
                 false ->
-                    match param.value_class == VALUE_CLASS_ORDINARY {
-                        true -> param.has_codec && param.codec_word == 0u64,
+                    match parameter.value_class == VALUE_CLASS_ORDINARY {
+                        true -> parameter.has_codec && parameter.codec_word == 0u64,
                         false -> false
                     }
             };
             match valid {
                 false -> false,
-                true -> check_entry_param_codecs_slice(params, param_start, param_count, index + 1u64)
+                true -> check_entry_param_codecs_slice(parameters, parameter_start, parameter_count, index + 1u64)
             }
         },
         false -> true
@@ -149,10 +149,10 @@ machine inlined_callee_lower_bound(
             match half_span < remaining_span && half_span < upper_bound - low_index {
                 false -> low_index,
                 true -> {
-                    let mid: u64 = low_index + half_span;
-                    match inlined_record_lt(rows[mid], target) {
+                    let midpoint: u64 = low_index + half_span;
+                    match inlined_record_lt(rows[midpoint], target) {
                         true -> {
-                            let next_low: u64 = mid + 1u64;
+                            let next_low: u64 = midpoint + 1u64;
                             let next_span: u64 = remaining_span - half_span - 1u64;
                             match next_low <= upper_bound && next_span <= upper_bound - next_low && next_span < remaining_span {
                                 true -> inlined_callee_lower_bound(rows, next_low, upper_bound, next_span, target),
@@ -305,7 +305,7 @@ machine check_publication_roster_csr(
 
 machine validate_abi_rows_and_hash_csr(
     abis: @[FunctionAbiContractRowCsr],
-    params: @[EntryParamContract],
+    parameters: @[EntryParamContract],
     index: u64,
     digest: u64
 ) -> AbiValidationResult
@@ -316,13 +316,13 @@ machine validate_abi_rows_and_hash_csr(
         false -> AbiValidationResult { status: CONTRACT_OK, digest: digest },
         true -> {
             let row: FunctionAbiContractRowCsr = abis[index];
-            match row.codec_count == row.param_count && row.param_start <= params.length && row.param_count <= params.length - row.param_start {
+            match row.codec_count == row.param_count && row.param_start <= parameters.length && row.param_count <= parameters.length - row.param_start {
                 false -> AbiValidationResult {
                         status: CONTRACT_ERR_ENTRY_CODEC_COUNT_MISMATCH,
                         digest: 0u64
                     },
                 true ->
-                    match check_entry_param_codecs_slice(params, row.param_start, row.param_count, 0u64) {
+                    match check_entry_param_codecs_slice(parameters, row.param_start, row.param_count, 0u64) {
                         false -> AbiValidationResult { status: CONTRACT_ERR_INCOMPATIBLE_ENTRY_CODEC, digest: 0u64 },
                         true ->
                             match row.has_unclosed_scalar {
@@ -330,7 +330,7 @@ machine validate_abi_rows_and_hash_csr(
                                 false -> {
                                     let d1: u64 = mix_u64(digest, row.machine_id);
                                     let d2: u64 = mix_u64(d1, row.row_digest);
-                                    validate_abi_rows_and_hash_csr(abis, params, index + 1u64, d2)
+                                    validate_abi_rows_and_hash_csr(abis, parameters, index + 1u64, d2)
                                 }
                             }
                     }
@@ -356,14 +356,14 @@ machine bsearch_abi_csr_range(
             match half_span < remaining_span && half_span < abis.length - low_index {
                 false -> abis.length,
                 true -> {
-                    let mid: u64 = low_index + half_span;
-                    let mask: u64 = abis[mid].machine_id;
+                    let midpoint: u64 = low_index + half_span;
+                    let mask: u64 = abis[midpoint].machine_id;
                     match mask == target_machine {
-                        true -> mid,
+                        true -> midpoint,
                         false ->
                             match mask < target_machine {
                                 true -> {
-                                    let next_low: u64 = mid + 1u64;
+                                    let next_low: u64 = midpoint + 1u64;
                                     let next_span: u64 = remaining_span - half_span - 1u64;
                                     match next_low <= abis.length && next_span <= abis.length - next_low && next_span < remaining_span {
                                         true -> bsearch_abi_csr_range(abis, next_low, next_span, target_machine),
@@ -421,14 +421,14 @@ public machine contracts_seal_csr(
                 false -> mix_u64(d0, 0u64)
             };
             let d2: u64 = mix_u64(d1, function_abis.length);
-            let row_res: AbiValidationResult = validate_abi_rows_and_hash_csr(function_abis, params, 0u64, d2);
+            let row_result: AbiValidationResult = validate_abi_rows_and_hash_csr(function_abis, params, 0u64, d2);
             let is_empty: bool8 = function_abis.length == 0u64;
             let entry_ok: bool8 = match header.has_execution {
                 true -> bsearch_abi_csr_range(function_abis, 0u64, function_abis.length, header.execution_entry) < function_abis.length,
                 false -> true
             };
             match {
-                row_res.status != CONTRACT_OK -> row_res.status,
+                row_result.status != CONTRACT_OK -> row_result.status,
                 is_empty != !header.has_execution -> CONTRACT_ERR_EXECUTION_ROSTER_MISMATCH,
                 !entry_ok -> CONTRACT_ERR_EXECUTION_ENTRY_MISSING,
                 function_abis.length > out_function_abis.length -> CONTRACT_ERR_CAPACITY,
@@ -444,7 +444,7 @@ public machine contracts_seal_csr(
                     out_header.execution_digest = header.execution_digest;
                     out_header.allow_opportunistic_vector_registers = true;
                     out_header.inlined_callee_count = 0u64;
-                    out_header.metadata_digest = row_res.digest;
+                    out_header.metadata_digest = row_result.digest;
                     CONTRACT_OK
                 }
             }

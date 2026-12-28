@@ -315,9 +315,9 @@ public machine encode_two(source: @[u16; 2], output: @mutable [u8; 8]) -> i32 {
     transition { _ -> (count) }
 }
 "#;
-    let main = library.join("main.omg");
-    let original = fs::read_to_string(&main).unwrap();
-    fs::write(&main, format!("{original}{client}")).unwrap();
+    let main_path = library.join("main.omg");
+    let original = fs::read_to_string(&main_path).unwrap();
+    fs::write(&main_path, format!("{original}{client}")).unwrap();
     let used = audit(3);
     assert!(used.contains("fresh-analysis complete"), "{used}");
     assert!(!used.contains("tag unused_generic"), "{used}");
@@ -337,7 +337,7 @@ public machine encode_two(source: @[u16; 2], output: @mutable [u8; 8]) -> i32 {
         );
     }
 
-    fs::write(&main, &original).unwrap();
+    fs::write(&main_path, &original).unwrap();
     let update = Command::new(env!("CARGO_BIN_EXE_omega"))
         .current_dir(&consumer)
         .env("OMEGA_LIBRARY_ROOT", &library_root)
@@ -394,7 +394,7 @@ public CheckedPolicy satisfies |abi|::CallingPolicy {{
         "mutable empty: |abi|::BoundaryEntryPlan;
         transition { _ -> |abi|::BoundaryPlanResult::Accepted { plan: empty } }",
     );
-    fs::write(&main, &custom).unwrap();
+    fs::write(&main_path, &custom).unwrap();
     let unused = audit(3);
     assert!(
         unused.split("tag unused_generic").skip(1).any(|binding| {
@@ -408,10 +408,10 @@ public CheckedPolicy satisfies |abi|::CallingPolicy {{
     let predicate_binders = custom
         .replace("[u16; Units]", "[u16; 1]")
         .replace("[u8; Bytes]", "[u8; 4]");
-    fs::write(&main, predicate_binders).unwrap();
+    fs::write(&main_path, predicate_binders).unwrap();
     assert!(audit(3).contains("<Units, Bytes>"));
 
-    fs::write(&main, format!("{custom}{client}")).unwrap();
+    fs::write(&main_path, format!("{custom}{client}")).unwrap();
     let rejected = audit(1);
     assert!(
         rejected
@@ -424,7 +424,7 @@ public CheckedPolicy satisfies |abi|::CallingPolicy {{
             reason: |abi|::CallingPolicyRejection { reason: "taille de tampon refusée" as + |abi|::Utf8 }
         } }"#,
     );
-    fs::write(&main, format!("{refusal}{client}")).unwrap();
+    fs::write(&main_path, format!("{refusal}{client}")).unwrap();
     let rejected = audit(1);
     // The audit quotes the diagnostic, whose bounded renderer escapes non-ASCII octets.
     assert!(
@@ -437,9 +437,9 @@ public CheckedPolicy satisfies |abi|::CallingPolicy {{
 #[test]
 fn linux_openat_calling_policy_missing_policy_refusal_unannotated_boundary_and_foreign_import() {
     let library_root = support::repository_root().join("source/library");
-    let run_build = |dir: &std::path::Path, target: &str| {
+    let run_build = |directory: &std::path::Path, target: &str| {
         Command::new(env!("CARGO_BIN_EXE_omega"))
-            .current_dir(dir)
+            .current_dir(directory)
             .env("OMEGA_LIBRARY_ROOT", &library_root)
             .args(["build", "--target", target, "build.omg"])
             .output()
@@ -730,11 +730,11 @@ machine build(plan: @mutable BuildPlan) {{
         "|abi|::ValueLocation::Stack { stack_byte_offset: 0, value_byte_offset: 0, byte_size: 8, alignment: 8 }",
     ));
     let library_object = if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
-        let asm = valid.path().join("custom_sub.S");
+        let assembly_path = valid.path().join("custom_sub.S");
         let map = valid.path().join("custom_sub.map");
-        let so = valid.path().join("libcustom.so");
+        let shared_library = valid.path().join("libcustom.so");
         fs::write(
-            &asm,
+            &assembly_path,
             ".text\n\
              .p2align 4\n\
              .globl sub_r10_stack\n\
@@ -747,20 +747,20 @@ machine build(plan: @mutable BuildPlan) {{
         )
         .unwrap();
         fs::write(&map, "CUSTOM_1.0 { global: sub_r10_stack; local: *; };\n").unwrap();
-        let cc = Command::new(std::env::var_os("CC").unwrap_or_else(|| "cc".into()))
+        let compiler_output = Command::new(std::env::var_os("CC").unwrap_or_else(|| "cc".into()))
             .args(["-shared", "-fPIC"])
             .arg(format!("-Wl,--version-script={}", map.display()))
-            .arg(&asm)
+            .arg(&assembly_path)
             .arg("-o")
-            .arg(&so)
+            .arg(&shared_library)
             .output()
             .unwrap();
         assert!(
-            cc.status.success(),
+            compiler_output.status.success(),
             "building libcustom.so failed: {}",
-            String::from_utf8_lossy(&cc.stderr)
+            String::from_utf8_lossy(&compiler_output.stderr)
         );
-        so.display().to_string()
+        shared_library.display().to_string()
     } else {
         "libcustom.so".to_owned()
     };
@@ -770,8 +770,8 @@ machine build(plan: @mutable BuildPlan) {{
         make_build_omg(&library_object),
     )
     .unwrap();
-    let build_dir = valid.path().join("out");
-    let ok = Command::new(env!("CARGO_BIN_EXE_omega"))
+    let build_directory = valid.path().join("out");
+    let successful_output = Command::new(env!("CARGO_BIN_EXE_omega"))
         .current_dir(valid.path())
         .env("OMEGA_LIBRARY_ROOT", &library_root)
         .args([
@@ -779,19 +779,19 @@ machine build(plan: @mutable BuildPlan) {{
             "--target",
             "linux_x86_64",
             "--build-dir",
-            build_dir.to_str().unwrap(),
+            build_directory.to_str().unwrap(),
             "build.omg",
         ])
         .output()
         .unwrap();
     assert!(
-        ok.status.success(),
+        successful_output.status.success(),
         "independently authored r10 + stack policy build failed:\n{}\n{}",
-        String::from_utf8_lossy(&ok.stdout),
-        String::from_utf8_lossy(&ok.stderr)
+        String::from_utf8_lossy(&successful_output.stdout),
+        String::from_utf8_lossy(&successful_output.stderr)
     );
     if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
-        let run = Command::new(build_dir.join("r10_stack_probe"))
+        let run = Command::new(build_directory.join("r10_stack_probe"))
             .output()
             .unwrap();
         assert!(
@@ -922,66 +922,69 @@ fn minimal_windows_x64_r10_stack_dll() -> Vec<u8> {
     //   mov rax, r10        ; 4c 89 d0
     //   ret                 ; c3
     let mut bytes = vec![0u8; 0x600];
-    let put_u16 =
-        |buf: &mut [u8], off: usize, v: u16| buf[off..off + 2].copy_from_slice(&v.to_le_bytes());
-    let put_u32 =
-        |buf: &mut [u8], off: usize, v: u32| buf[off..off + 4].copy_from_slice(&v.to_le_bytes());
-    let put_u64 =
-        |buf: &mut [u8], off: usize, v: u64| buf[off..off + 8].copy_from_slice(&v.to_le_bytes());
+    let put_u16 = |buffer: &mut [u8], offset: usize, value: u16| {
+        buffer[offset..offset + 2].copy_from_slice(&value.to_le_bytes())
+    };
+    let put_u32 = |buffer: &mut [u8], offset: usize, value: u32| {
+        buffer[offset..offset + 4].copy_from_slice(&value.to_le_bytes())
+    };
+    let put_u64 = |buffer: &mut [u8], offset: usize, value: u64| {
+        buffer[offset..offset + 8].copy_from_slice(&value.to_le_bytes())
+    };
 
     // DOS header
     bytes[0..2].copy_from_slice(b"MZ");
     put_u32(&mut bytes, 0x3c, 0x40); // e_lfanew
 
     // PE signature + COFF header at 0x40
-    let pe = 0x40;
-    bytes[pe..pe + 4].copy_from_slice(b"PE\0\0");
-    put_u16(&mut bytes, pe + 4, 0x8664); // Machine: AMD64
-    put_u16(&mut bytes, pe + 6, 2); // NumberOfSections (.text, .rdata)
-    put_u16(&mut bytes, pe + 20, 0xF0); // SizeOfOptionalHeader (PE32+)
-    put_u16(&mut bytes, pe + 22, 0x2022); // EXECUTABLE_IMAGE | LARGE_ADDRESS_AWARE | DLL
+    let pe_header_offset = 0x40;
+    bytes[pe_header_offset..pe_header_offset + 4].copy_from_slice(b"PE\0\0");
+    put_u16(&mut bytes, pe_header_offset + 4, 0x8664); // Machine: AMD64
+    put_u16(&mut bytes, pe_header_offset + 6, 2); // NumberOfSections (.text, .rdata)
+    put_u16(&mut bytes, pe_header_offset + 20, 0xF0); // SizeOfOptionalHeader (PE32+)
+    put_u16(&mut bytes, pe_header_offset + 22, 0x2022); // EXECUTABLE_IMAGE | LARGE_ADDRESS_AWARE | DLL
 
     // Optional header (PE32+) at 0x58
-    let opt = pe + 24;
-    put_u16(&mut bytes, opt, 0x20B); // Magic: PE32+
-    put_u32(&mut bytes, opt + 4, 0x200); // SizeOfCode
-    put_u32(&mut bytes, opt + 8, 0x200); // SizeOfInitializedData
-    put_u32(&mut bytes, opt + 16, 0); // AddressOfEntryPoint (none needed for data/leaf DLL)
-    put_u32(&mut bytes, opt + 20, 0x1000); // BaseOfCode
-    put_u64(&mut bytes, opt + 24, 0x1_8000_0000); // ImageBase
-    put_u32(&mut bytes, opt + 32, 0x1000); // SectionAlignment
-    put_u32(&mut bytes, opt + 36, 0x200); // FileAlignment
-    put_u16(&mut bytes, opt + 40, 6); // MajorOperatingSystemVersion
-    put_u16(&mut bytes, opt + 48, 6); // MajorSubsystemVersion
-    put_u32(&mut bytes, opt + 56, 0x3000); // SizeOfImage
-    put_u32(&mut bytes, opt + 60, 0x200); // SizeOfHeaders
-    put_u16(&mut bytes, opt + 68, 3); // Subsystem: WINDOWS_CUI
-    put_u16(&mut bytes, opt + 70, 0x0160); // HIGH_ENTROPY_VA | DYNAMIC_BASE | NX_COMPAT
-    put_u64(&mut bytes, opt + 72, 0x10_0000); // SizeOfStackReserve
-    put_u64(&mut bytes, opt + 80, 0x1000); // SizeOfStackCommit
-    put_u64(&mut bytes, opt + 88, 0x10_0000); // SizeOfHeapReserve
-    put_u64(&mut bytes, opt + 96, 0x1000); // SizeOfHeapCommit
-    put_u32(&mut bytes, opt + 108, 16); // NumberOfRvaAndSizes
+    let optional_header_offset = pe_header_offset + 24;
+    put_u16(&mut bytes, optional_header_offset, 0x20B); // Magic: PE32+
+    put_u32(&mut bytes, optional_header_offset + 4, 0x200); // SizeOfCode
+    put_u32(&mut bytes, optional_header_offset + 8, 0x200); // SizeOfInitializedData
+    put_u32(&mut bytes, optional_header_offset + 16, 0); // AddressOfEntryPoint (none needed for data/leaf DLL)
+    put_u32(&mut bytes, optional_header_offset + 20, 0x1000); // BaseOfCode
+    put_u64(&mut bytes, optional_header_offset + 24, 0x1_8000_0000); // ImageBase
+    put_u32(&mut bytes, optional_header_offset + 32, 0x1000); // SectionAlignment
+    put_u32(&mut bytes, optional_header_offset + 36, 0x200); // FileAlignment
+    put_u16(&mut bytes, optional_header_offset + 40, 6); // MajorOperatingSystemVersion
+    put_u16(&mut bytes, optional_header_offset + 48, 6); // MajorSubsystemVersion
+    put_u32(&mut bytes, optional_header_offset + 56, 0x3000); // SizeOfImage
+    put_u32(&mut bytes, optional_header_offset + 60, 0x200); // SizeOfHeaders
+    put_u16(&mut bytes, optional_header_offset + 68, 3); // Subsystem: WINDOWS_CUI
+    put_u16(&mut bytes, optional_header_offset + 70, 0x0160); // HIGH_ENTROPY_VA | DYNAMIC_BASE | NX_COMPAT
+    put_u64(&mut bytes, optional_header_offset + 72, 0x10_0000); // SizeOfStackReserve
+    put_u64(&mut bytes, optional_header_offset + 80, 0x1000); // SizeOfStackCommit
+    put_u64(&mut bytes, optional_header_offset + 88, 0x10_0000); // SizeOfHeapReserve
+    put_u64(&mut bytes, optional_header_offset + 96, 0x1000); // SizeOfHeapCommit
+    put_u32(&mut bytes, optional_header_offset + 108, 16); // NumberOfRvaAndSizes
     // DataDirectory[0]: Export Table at RVA 0x2000, size 0x4F
-    put_u32(&mut bytes, opt + 112, 0x2000);
-    put_u32(&mut bytes, opt + 116, 0x4F);
+    put_u32(&mut bytes, optional_header_offset + 112, 0x2000);
+    put_u32(&mut bytes, optional_header_offset + 116, 0x4F);
 
     // Section headers at 0x148 (2 * 40 bytes = 80 bytes -> ends at 0x198 <= 0x200)
-    let sec1 = opt + 0xF0;
-    bytes[sec1..sec1 + 5].copy_from_slice(b".text");
-    put_u32(&mut bytes, sec1 + 8, 12); // VirtualSize
-    put_u32(&mut bytes, sec1 + 12, 0x1000); // VirtualAddress
-    put_u32(&mut bytes, sec1 + 16, 0x200); // SizeOfRawData
-    put_u32(&mut bytes, sec1 + 20, 0x200); // PointerToRawData
-    put_u32(&mut bytes, sec1 + 36, 0x6000_0020); // CODE | EXECUTE | READ
+    let text_section = optional_header_offset + 0xF0;
+    bytes[text_section..text_section + 5].copy_from_slice(b".text");
+    put_u32(&mut bytes, text_section + 8, 12); // VirtualSize
+    put_u32(&mut bytes, text_section + 12, 0x1000); // VirtualAddress
+    put_u32(&mut bytes, text_section + 16, 0x200); // SizeOfRawData
+    put_u32(&mut bytes, text_section + 20, 0x200); // PointerToRawData
+    put_u32(&mut bytes, text_section + 36, 0x6000_0020); // CODE | EXECUTE | READ
 
-    let sec2 = sec1 + 40;
-    bytes[sec2..sec2 + 6].copy_from_slice(b".rdata");
-    put_u32(&mut bytes, sec2 + 8, 0x4F); // VirtualSize
-    put_u32(&mut bytes, sec2 + 12, 0x2000); // VirtualAddress
-    put_u32(&mut bytes, sec2 + 16, 0x200); // SizeOfRawData
-    put_u32(&mut bytes, sec2 + 20, 0x400); // PointerToRawData
-    put_u32(&mut bytes, sec2 + 36, 0x4000_0040); // INITIALIZED_DATA | READ
+    let read_only_data_section = text_section + 40;
+    bytes[read_only_data_section..read_only_data_section + 6].copy_from_slice(b".rdata");
+    put_u32(&mut bytes, read_only_data_section + 8, 0x4F); // VirtualSize
+    put_u32(&mut bytes, read_only_data_section + 12, 0x2000); // VirtualAddress
+    put_u32(&mut bytes, read_only_data_section + 16, 0x200); // SizeOfRawData
+    put_u32(&mut bytes, read_only_data_section + 20, 0x400); // PointerToRawData
+    put_u32(&mut bytes, read_only_data_section + 36, 0x4000_0040); // INITIALIZED_DATA | READ
 
     // .text at 0x200 (RVA 0x1000)
     let code: [u8; 12] = [
@@ -993,19 +996,21 @@ fn minimal_windows_x64_r10_stack_dll() -> Vec<u8> {
     bytes[0x200..0x200 + code.len()].copy_from_slice(&code);
 
     // .rdata at 0x400 (RVA 0x2000): IMAGE_EXPORT_DIRECTORY (40 bytes)
-    let exp = 0x400;
-    put_u32(&mut bytes, exp + 12, 0x2032); // Name RVA ("custom_sub.dll")
-    put_u32(&mut bytes, exp + 16, 1); // Base ordinal
-    put_u32(&mut bytes, exp + 20, 1); // NumberOfFunctions
-    put_u32(&mut bytes, exp + 24, 1); // NumberOfNames
-    put_u32(&mut bytes, exp + 28, 0x2028); // AddressOfFunctions
-    put_u32(&mut bytes, exp + 32, 0x202C); // AddressOfNames
-    put_u32(&mut bytes, exp + 36, 0x2030); // AddressOfNameOrdinals
-    put_u32(&mut bytes, exp + 0x28, 0x1000); // EAT[0] -> sub_r10_stack
-    put_u32(&mut bytes, exp + 0x2C, 0x2041); // ENT[0] -> "sub_r10_stack"
-    put_u16(&mut bytes, exp + 0x30, 0); // EOT[0] -> ordinal index 0
-    bytes[exp + 0x32..exp + 0x41].copy_from_slice(b"custom_sub.dll\0");
-    bytes[exp + 0x41..exp + 0x4F].copy_from_slice(b"sub_r10_stack\0");
+    let export_directory_offset = 0x400;
+    put_u32(&mut bytes, export_directory_offset + 12, 0x2032); // Name RVA ("custom_sub.dll")
+    put_u32(&mut bytes, export_directory_offset + 16, 1); // Base ordinal
+    put_u32(&mut bytes, export_directory_offset + 20, 1); // NumberOfFunctions
+    put_u32(&mut bytes, export_directory_offset + 24, 1); // NumberOfNames
+    put_u32(&mut bytes, export_directory_offset + 28, 0x2028); // AddressOfFunctions
+    put_u32(&mut bytes, export_directory_offset + 32, 0x202C); // AddressOfNames
+    put_u32(&mut bytes, export_directory_offset + 36, 0x2030); // AddressOfNameOrdinals
+    put_u32(&mut bytes, export_directory_offset + 0x28, 0x1000); // EAT[0] -> sub_r10_stack
+    put_u32(&mut bytes, export_directory_offset + 0x2C, 0x2041); // ENT[0] -> "sub_r10_stack"
+    put_u16(&mut bytes, export_directory_offset + 0x30, 0); // EOT[0] -> ordinal index 0
+    bytes[export_directory_offset + 0x32..export_directory_offset + 0x41]
+        .copy_from_slice(b"custom_sub.dll\0");
+    bytes[export_directory_offset + 0x41..export_directory_offset + 0x4F]
+        .copy_from_slice(b"sub_r10_stack\0");
     bytes
 }
 
@@ -1090,8 +1095,8 @@ machine build(plan: @mutable BuildPlan) {
     );
     fs::write(valid.path().join("main.omg"), &valid_source).unwrap();
     fs::write(valid.path().join("build.omg"), build_omg).unwrap();
-    let build_dir = valid.path().join("out");
-    let ok = Command::new(env!("CARGO_BIN_EXE_omega"))
+    let build_directory = valid.path().join("out");
+    let successful_output = Command::new(env!("CARGO_BIN_EXE_omega"))
         .current_dir(valid.path())
         .env("OMEGA_LIBRARY_ROOT", &library_root)
         .args([
@@ -1099,25 +1104,25 @@ machine build(plan: @mutable BuildPlan) {
             "--target",
             "windows_x86_64",
             "--build-dir",
-            build_dir.to_str().unwrap(),
+            build_directory.to_str().unwrap(),
             "build.omg",
         ])
         .output()
         .unwrap();
     assert!(
-        ok.status.success(),
+        successful_output.status.success(),
         "independently authored windows_x86_64 r10 + stack policy build failed:\n{}\n{}",
-        String::from_utf8_lossy(&ok.stdout),
-        String::from_utf8_lossy(&ok.stderr)
+        String::from_utf8_lossy(&successful_output.stdout),
+        String::from_utf8_lossy(&successful_output.stderr)
     );
     if cfg!(all(target_os = "windows", target_arch = "x86_64")) {
         fs::write(
-            build_dir.join("custom_sub.dll"),
+            build_directory.join("custom_sub.dll"),
             minimal_windows_x64_r10_stack_dll(),
         )
         .unwrap();
-        let run = Command::new(build_dir.join("r10_stack_win_probe.exe"))
-            .current_dir(&build_dir)
+        let run = Command::new(build_directory.join("r10_stack_win_probe.exe"))
+            .current_dir(&build_directory)
             .output()
             .unwrap();
         assert!(
@@ -1171,9 +1176,9 @@ uint32_t register_timer(timer_callback handler, uint32_t seed) {
 "#,
     )
     .unwrap();
-    let (native_lib, locator) = if cfg!(target_os = "macos") {
+    let (native_library, locator) = if cfg!(target_os = "macos") {
         let dylib = scratch.path().join("libtimer_registrar.dylib");
-        let cc = Command::new(std::env::var_os("CC").unwrap_or_else(|| "cc".into()))
+        let compiler_output = Command::new(std::env::var_os("CC").unwrap_or_else(|| "cc".into()))
             .args([
                 "-std=c11",
                 "-O2",
@@ -1188,9 +1193,9 @@ uint32_t register_timer(timer_callback handler, uint32_t seed) {
             .output()
             .unwrap();
         assert!(
-            cc.status.success(),
+            compiler_output.status.success(),
             "cc failed: {}",
-            String::from_utf8_lossy(&cc.stderr)
+            String::from_utf8_lossy(&compiler_output.stderr)
         );
         let locator = format!(
             r#"|native|::ForeignBinding::DllImport {{ import: |native|::DllImport::MachODylibSymbol {{
@@ -1200,33 +1205,33 @@ uint32_t register_timer(timer_callback handler, uint32_t seed) {
         );
         (dylib, locator)
     } else {
-        let so = scratch.path().join("libtimer_registrar.so");
+        let shared_library = scratch.path().join("libtimer_registrar.so");
         let map = scratch.path().join("registrar.map");
         fs::write(&map, "TIMER_1 { global: register_timer; local: *; };\n").unwrap();
-        let cc = Command::new(std::env::var_os("CC").unwrap_or_else(|| "cc".into()))
+        let compiler_output = Command::new(std::env::var_os("CC").unwrap_or_else(|| "cc".into()))
             .args([
                 "-std=c11", "-O2", "-Wall", "-Wextra", "-Werror", "-shared", "-fPIC",
             ])
             .arg(format!("-Wl,--version-script={}", map.display()))
             .arg(&c_source)
             .arg("-o")
-            .arg(&so)
+            .arg(&shared_library)
             .output()
             .unwrap();
         assert!(
-            cc.status.success(),
+            compiler_output.status.success(),
             "cc failed: {}",
-            String::from_utf8_lossy(&cc.stderr)
+            String::from_utf8_lossy(&compiler_output.stderr)
         );
         let locator = format!(
             r#"|native|::ForeignBinding::DllImport {{ import: |native|::DllImport::ElfVersioned {{
                 object: "{}", symbol: "register_timer", version: "TIMER_1"
             }} }}"#,
-            so.display()
+            shared_library.display()
         );
-        (so, locator)
+        (shared_library, locator)
     };
-    let _ = &native_lib;
+    let _ = &native_library;
 
     let provider = scratch.path().join("timer_pkg");
     let consumer = scratch.path().join("app");
@@ -1310,9 +1315,9 @@ machine build(plan: @mutable BuildPlan) {{
     )
     .unwrap();
 
-    let omega = |dir: &std::path::Path, args: &[&str]| {
+    let omega = |directory: &std::path::Path, args: &[&str]| {
         Command::new(env!("CARGO_BIN_EXE_omega"))
-            .current_dir(dir)
+            .current_dir(directory)
             .env("OMEGA_LIBRARY_ROOT", &library_root)
             .env_remove("OMEGA_HOST_PACKAGE_LOCK")
             .env_remove("OMEGA_HOST_PACKAGE_LOCK_BLAKE3")
@@ -1323,7 +1328,7 @@ machine build(plan: @mutable BuildPlan) {{
     };
 
     // 1. Native build and execution across the package boundary.
-    let build_dir = scratch.path().join("out");
+    let build_directory = scratch.path().join("out");
     let built = omega(
         &consumer,
         &[
@@ -1331,7 +1336,7 @@ machine build(plan: @mutable BuildPlan) {{
             "--target",
             target,
             "--build-dir",
-            build_dir.to_str().unwrap(),
+            build_directory.to_str().unwrap(),
             "build.omg",
         ],
     );
@@ -1341,7 +1346,9 @@ machine build(plan: @mutable BuildPlan) {{
         String::from_utf8_lossy(&built.stdout),
         String::from_utf8_lossy(&built.stderr)
     );
-    let run = Command::new(build_dir.join("timer_app")).output().unwrap();
+    let run = Command::new(build_directory.join("timer_app"))
+        .output()
+        .unwrap();
     assert!(
         run.status.success(),
         "native callback execution failed: {run:?}"
@@ -1434,7 +1441,7 @@ machine build(plan: @mutable BuildPlan) {
 "#,
     )
     .unwrap();
-    let via_out = Command::new(env!("CARGO_BIN_EXE_omega"))
+    let via_output = Command::new(env!("CARGO_BIN_EXE_omega"))
         .current_dir(via_case.path())
         .env("OMEGA_LIBRARY_ROOT", &library_root)
         .stdin(std::process::Stdio::null())
@@ -1442,7 +1449,7 @@ machine build(plan: @mutable BuildPlan) {
         .output()
         .unwrap();
     assert!(
-        !via_out.status.success(),
+        !via_output.status.success(),
         "retired `via ForeignBinding::CompilerIntrinsic` must be refused"
     );
 
@@ -1469,7 +1476,7 @@ machine build(plan: @mutable BuildPlan) {
 "#,
     )
     .unwrap();
-    let copy_out = Command::new(env!("CARGO_BIN_EXE_omega"))
+    let copy_output = Command::new(env!("CARGO_BIN_EXE_omega"))
         .current_dir(copy_case.path())
         .env("OMEGA_LIBRARY_ROOT", &library_root)
         .stdin(std::process::Stdio::null())
@@ -1477,7 +1484,7 @@ machine build(plan: @mutable BuildPlan) {
         .output()
         .unwrap();
     assert!(
-        !copy_out.status.success(),
+        !copy_output.status.success(),
         "copying a sealed intrinsic name in an ordinary package must not grant compiler backing"
     );
 }

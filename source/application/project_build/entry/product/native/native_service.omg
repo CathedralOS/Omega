@@ -4,7 +4,7 @@
 use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
 use {psi_service_surface}/commitment.omg;
 use {psi_service_surface}/closed_service.omg as closed;
-use {wire}/hashes/digest_encoder.omg as dde;
+use {wire}/hashes/digest_encoder.omg;
 
 public data Schema {
     package: [u8; 32];
@@ -24,7 +24,7 @@ public data Schema {
 public machine digest(
     schema: @Schema,
     pool: @[u8],
-    encoder: @mutable |dde|::DomainDigestEncoder
+    encoder: @mutable |digest_encoder|::DomainDigestEncoder
 ) -> |commitment|::DeclaredTypeSignatureResult {
     let invalid: |commitment|::DeclaredTypeSignatureResult = |commitment|::DeclaredTypeSignatureResult { .. };
     let count: u64 = schema.parameter_count;

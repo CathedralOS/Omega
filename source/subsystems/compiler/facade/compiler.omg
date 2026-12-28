@@ -8,7 +8,7 @@ use {compiler_build_manifest_planner}/manifest_planner.omg;
 use {build_inputs}/dependency_graph.omg as build_dep_graph;
 use {psi_artifact_codec}/publication/synchronization.omg as psi_sync;
 use {backend_target}/target_profile.omg as backend_target_profile;
-use {system}/virtual_memory/virtual_memory.omg as vm;
+use {system}/virtual_memory/virtual_memory.omg;
 
 public const COMPONENT_DESCRIPTION_SCHEMA_V3: u32 = 3u32;
 
@@ -224,7 +224,7 @@ public machine plan_build_request(
     validated_plan: @mutable |manifest_planner|::ValidatedBuildPlan,
     plan_buffers: @mutable |manifest_planner|::DynamicPlanBuffers
 ) -> FacadeBuildPlanResult
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     |manifest_planner|::plan_build_manifest(manifest, manifest_buffers, manifest_relative_path, requested_target_name, request, validated_plan, plan_buffers);
     let plan_status: u8 = validated_plan.status;
@@ -271,7 +271,7 @@ public machine validate_package_graph_request(
     graph_edges: @[|manifest_planner|::GraphEdgeInput],
     alias_pool: @[u8]
 ) -> FacadeGraphPlanResult
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let graph_outcome: |manifest_planner|::GraphPlanOutcome = |manifest_planner|::plan_package_graph(
         root_role,
@@ -815,9 +815,9 @@ machine dedup_sorted_digests_slice(
         let outcome: u64 = match read_idx < total {
             false -> write_idx,
             true -> {
-                let prev: |consent|::Digest32 = array[write_idx - 1u64];
+                let previous_digest32: |consent|::Digest32 = array[write_idx - 1u64];
                 let current: |consent|::Digest32 = array[read_idx];
-                match |consent|::digest32_equals(prev, current) {
+                match |consent|::digest32_equals(previous_digest32, current) {
                     true -> dedup_loop(array, read_idx + 1u64, write_idx, total),
                     false -> {
                         array[write_idx] = current;
@@ -918,17 +918,17 @@ public machine review_package_providers(
                                         false -> failed_reviewed_providers_summary(orchestration_error(COMPILER_ERROR_WORKLIST_CAPACITY_EXCEEDED)),
                                         true -> {
                                             mutable collected_assumption_count: u64 = 0u64;
-                                            let assumption_diag: |outcome|::DiagnosticRecord = |consent|::collect_component_assumptions_slice(
+                                            let assumption_diagnostic: |outcome|::DiagnosticRecord = |consent|::collect_component_assumptions_slice(
                                                 @gathered_assumptions_scratch[0u64..gathered_count],
                                                 component_assumptions_out,
                                                 @mutable collected_assumption_count
                                             );
-                                            match |outcome|::diagnostic_is_error(assumption_diag) {
-                                                true -> failed_reviewed_providers_summary(assumption_diag),
+                                            match |outcome|::diagnostic_is_error(assumption_diagnostic) {
+                                                true -> failed_reviewed_providers_summary(assumption_diagnostic),
                                                 false -> {
-                                                    let auth_diag: |outcome|::DiagnosticRecord = authorize_current_compilation(checked.artifact_producer_trusted);
-                                                    match |outcome|::diagnostic_is_error(auth_diag) {
-                                                        true -> failed_reviewed_providers_summary(auth_diag),
+                                                    let auth_diagnostic: |outcome|::DiagnosticRecord = authorize_current_compilation(checked.artifact_producer_trusted);
+                                                    match |outcome|::diagnostic_is_error(auth_diagnostic) {
+                                                        true -> failed_reviewed_providers_summary(auth_diagnostic),
                                                         false -> {
                                                             mutable direct_imported_count: u64 = 0u64;
                                                             let retain_ok: bool8 = retain_direct_suppliers_csr(
@@ -1133,9 +1133,9 @@ public machine review_package_providers(
             match cursor > stop_idx {
                 false -> {},
                 true -> {
-                    let prev: u64 = cursor - 1u64;
-                    array[cursor] = array[prev];
-                    shift_right_slice(array, prev, stop_idx)
+                    let previous_index: u64 = cursor - 1u64;
+                    array[cursor] = array[previous_index];
+                    shift_right_slice(array, previous_index, stop_idx)
                 }
             };
         }
@@ -1512,18 +1512,18 @@ public machine review_package_providers_via_side_tables(
         let outcome: u32 = match sel_idx < selections.length {
             false -> COMPILER_OK,
             true -> {
-                let sel: SideTableProviderSelectionRow = selections[sel_idx];
-                match sel.target_profile_id == requested_target && sel.is_independent_composition {
+                let side_table_provider_selection_row: SideTableProviderSelectionRow = selections[sel_idx];
+                match side_table_provider_selection_row.target_profile_id == requested_target && side_table_provider_selection_row.is_independent_composition {
                     false -> collect_direct_suppliers_slice(selections, requested_target, sel_idx + 1u64, destination, dst_count),
                     true ->
-                        match sel.has_provider_package {
+                        match side_table_provider_selection_row.has_provider_package {
                             false -> COMPILER_ERROR_SUPPLIER_REQUIRES_PACKAGE_OWNER,
                             true -> {
                                 let write_slot: u64 = $dst_count;
                                 match write_slot < destination.length {
                                     false -> COMPILER_ERROR_WORKLIST_CAPACITY_EXCEEDED,
                                     true -> {
-                                        destination[write_slot] = sel.provider_package;
+                                        destination[write_slot] = side_table_provider_selection_row.provider_package;
                                         $dst_count = write_slot + 1u64;
                                         collect_direct_suppliers_slice(selections, requested_target, sel_idx + 1u64, destination, dst_count)
                                     }

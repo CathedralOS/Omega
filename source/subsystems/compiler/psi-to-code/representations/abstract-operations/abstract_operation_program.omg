@@ -211,8 +211,8 @@ public machine valid_scalar_float_op(
     let outcome: bool8 = match sub_op_raw < (FLOAT_OP_COUNT as u64) {
         false -> false,
         true -> {
-            let sub_op: u8 = sub_op_raw as u8;
-            float_op_is_binary(sub_op) == has_right && float_op_result_type(sub_op) == result_type
+            let sub_operation: u8 = sub_op_raw as u8;
+            float_op_is_binary(sub_operation) == has_right && float_op_result_type(sub_operation) == result_type
         }
     };
     outcome

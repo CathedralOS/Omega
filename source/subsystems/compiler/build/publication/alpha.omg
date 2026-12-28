@@ -1,7 +1,7 @@
 // Raw Alpha tape output path and non-executable staging validation.
 // Mirrors `source-rust/subsystems/compiler/build/publication/alpha.rs` 1:1.
 
-use components_wasm.omg as cw;
+use components_wasm.omg;
 use output.omg as out_mod;
 
 public const ALPHA_TAPE_FILE_NAME_LEN: u64 = 18u64;
@@ -14,14 +14,14 @@ public machine alpha_tape_file_name(
 // Validates that an Alpha tape publication has non-empty bytes, zero linked
 // components, and non-executable staging mode (`alpha.rs::publish_alpha_tape`).
 public machine check_alpha_tape_staging(
-    tape_len: u64,
+    tape_length: u64,
     component_count: u64,
     executable_mode: bool8
 ) -> u8 {
     let outcome: u8 = match component_count > 0u64 {
         true -> |out_mod|::OUT_ERR_ALPHA_COMPONENTS_UNSUPPORTED,
         false ->
-            match tape_len == 0u64 {
+            match tape_length == 0u64 {
                 true -> |out_mod|::OUT_ERR_EMPTY_ALPHA_TAPE,
                 false ->
                     match executable_mode {
@@ -38,52 +38,56 @@ public machine check_alpha_tape_staging(
 public machine alpha_tape_output_path(
     build_dir: @[u8],
     windows: bool8,
-    out: @mutable [u8]
-) -> |cw|::WriteNameResult {
+    output_bytes: @mutable [u8]
+) -> |components_wasm|::WriteNameResult {
     let fname: [u8; 18] = alpha_tape_file_name();
-    let outcome: |cw|::WriteNameResult = match build_dir.length == 0u64 {
+    let outcome: |components_wasm|::WriteNameResult = match build_dir.length == 0u64 {
         true ->
-            match out.length < ALPHA_TAPE_FILE_NAME_LEN {
-                true -> |cw|::WriteNameResult { ok: false, len: 0u64 },
+            match output_bytes.length < ALPHA_TAPE_FILE_NAME_LEN {
+                true -> |components_wasm|::WriteNameResult { ok: false, len: 0u64 },
                 false -> {
-                    |cw|::copy_bytes(@mutable out[0u64..ALPHA_TAPE_FILE_NAME_LEN], @fname[..], 0u64);
-                    |cw|::WriteNameResult { ok: true, len: ALPHA_TAPE_FILE_NAME_LEN }
+                    |components_wasm|::copy_bytes(@mutable output_bytes[0u64..ALPHA_TAPE_FILE_NAME_LEN], @fname[..], 0u64);
+                    |components_wasm|::WriteNameResult { ok: true, len: ALPHA_TAPE_FILE_NAME_LEN }
                 }
             },
         false -> {
-            let dir_len: u64 = build_dir.length;
-            let last: u8 = build_dir[dir_len - 1u64];
+            let directory_length: u64 = build_dir.length;
+            let last: u8 = build_dir[directory_length - 1u64];
             let has_sep: bool8 = last == 47u8 || (windows && last == 92u8);
             match has_sep {
                 true ->
-                    match dir_len <= out.length {
-                        false -> |cw|::WriteNameResult { ok: false, len: 0u64 },
+                    match directory_length <= output_bytes.length {
+                        false -> |components_wasm|::WriteNameResult { ok: false, len: 0u64 },
                         true ->
-                            match ALPHA_TAPE_FILE_NAME_LEN <= out.length - dir_len {
-                                false -> |cw|::WriteNameResult { ok: false, len: 0u64 },
+                            match ALPHA_TAPE_FILE_NAME_LEN <= output_bytes.length - directory_length {
+                                false -> |components_wasm|::WriteNameResult { ok: false, len: 0u64 },
                                 true -> {
-                                    |cw|::copy_bytes(@mutable out[0u64..dir_len], build_dir, 0u64);
-                                    |cw|::copy_bytes(@mutable out[dir_len..dir_len + ALPHA_TAPE_FILE_NAME_LEN], @fname[..], 0u64);
-                                    |cw|::WriteNameResult { ok: true, len: dir_len + ALPHA_TAPE_FILE_NAME_LEN }
+                                    |components_wasm|::copy_bytes(@mutable output_bytes[0u64..directory_length], build_dir, 0u64);
+                                    |components_wasm|::copy_bytes(
+                                        @mutable output_bytes[directory_length..directory_length + ALPHA_TAPE_FILE_NAME_LEN],
+                                        @fname[..],
+                                        0u64
+                                    );
+                                    |components_wasm|::WriteNameResult { ok: true, len: directory_length + ALPHA_TAPE_FILE_NAME_LEN }
                                 }
                             }
                     },
                 false ->
-                    match dir_len < out.length {
-                        false -> |cw|::WriteNameResult { ok: false, len: 0u64 },
+                    match directory_length < output_bytes.length {
+                        false -> |components_wasm|::WriteNameResult { ok: false, len: 0u64 },
                         true -> {
-                            let fname_start: u64 = dir_len + 1u64;
-                            match out.length >= ALPHA_TAPE_FILE_NAME_LEN && fname_start <= out.length - ALPHA_TAPE_FILE_NAME_LEN {
-                                false -> |cw|::WriteNameResult { ok: false, len: 0u64 },
+                            let fname_start: u64 = directory_length + 1u64;
+                            match output_bytes.length >= ALPHA_TAPE_FILE_NAME_LEN && fname_start <= output_bytes.length - ALPHA_TAPE_FILE_NAME_LEN {
+                                false -> |components_wasm|::WriteNameResult { ok: false, len: 0u64 },
                                 true -> {
                                     let end: u64 = fname_start + ALPHA_TAPE_FILE_NAME_LEN;
-                                    |cw|::copy_bytes(@mutable out[0u64..dir_len], build_dir, 0u64);
-                                    out[dir_len] = match windows {
+                                    |components_wasm|::copy_bytes(@mutable output_bytes[0u64..directory_length], build_dir, 0u64);
+                                    output_bytes[directory_length] = match windows {
                                         true -> 92u8,
                                         false -> 47u8
                                     };
-                                    |cw|::copy_bytes(@mutable out[fname_start..end], @fname[..], 0u64);
-                                    |cw|::WriteNameResult { ok: true, len: end }
+                                    |components_wasm|::copy_bytes(@mutable output_bytes[fname_start..end], @fname[..], 0u64);
+                                    |components_wasm|::WriteNameResult { ok: true, len: end }
                                 }
                             }
                         }

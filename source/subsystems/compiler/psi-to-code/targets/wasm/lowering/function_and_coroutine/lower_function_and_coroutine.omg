@@ -79,20 +79,21 @@ public machine plan_function_meta_signature(
     requires scalar_param_count <= 1000u64
     requires structural_param_count <= 1000u64
 {
-    let base_params: u64 = scalar_param_count + structural_param_count;
+    let base_parameters: u64 = scalar_param_count + structural_param_count;
     let outcome: FunctionSignatureSummary = match result_kind == RESULT_UNIT {
         true -> FunctionSignatureSummary {
                 ok: true,
-                wasm_param_count: base_params,
+                wasm_param_count: base_parameters,
                 wasm_result_count: 0u64,
                 has_sret: false,
                 sret_size_bytes: 0u64
             },
         false ->
             match result_kind == RESULT_SCALAR {
-                true -> FunctionSignatureSummary {
+                true ->
+                    FunctionSignatureSummary {
                         ok: true,
-                        wasm_param_count: base_params,
+                        wasm_param_count: base_parameters,
                         wasm_result_count: 1u64,
                         has_sret: false,
                         sret_size_bytes: 0u64
@@ -111,7 +112,7 @@ public machine plan_function_meta_signature(
                                 true ->
                                     FunctionSignatureSummary {
                                         ok: true,
-                                        wasm_param_count: base_params,
+                                        wasm_param_count: base_parameters,
                                         wasm_result_count: 0u64,
                                         has_sret: false,
                                         sret_size_bytes: 0u64
@@ -127,7 +128,7 @@ public machine plan_function_meta_signature(
                                     };
                                     FunctionSignatureSummary {
                                         ok: true,
-                                        wasm_param_count: base_params + 1u64,
+                                        wasm_param_count: base_parameters + 1u64,
                                         wasm_result_count: 0u64,
                                         has_sret: true,
                                         sret_size_bytes: sret_sz
@@ -235,17 +236,17 @@ public machine plan_coroutine_arg_result_layout(
 
     machine advance_struct_args(
         sizes: @[u64],
-        param_index: u64,
+        parameter_index: u64,
         cursor: u64
     ) -> u64
         reaches none
-        requires param_index <= sizes.length
-        terminates by sizes.length - param_index
+        requires parameter_index <= sizes.length
+        terminates by sizes.length - parameter_index
     {
-        let outcome: u64 = match param_index < sizes.length {
+        let outcome: u64 = match parameter_index < sizes.length {
             false -> cursor,
             true -> {
-                let raw_sz: u64 = sizes[param_index];
+                let raw_sz: u64 = sizes[parameter_index];
                 match raw_sz > 1000000u64 || cursor > 400000000u64 {
                     true -> 500000001u64,
                     false -> {
@@ -254,7 +255,7 @@ public machine plan_coroutine_arg_result_layout(
                             false -> raw_sz
                         };
                         let aligned_sz: u64 = align_up_8(min_sz);
-                        advance_struct_args(sizes, param_index + 1u64, cursor + aligned_sz)
+                        advance_struct_args(sizes, parameter_index + 1u64, cursor + aligned_sz)
                     }
                 }
             }

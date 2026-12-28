@@ -5,7 +5,7 @@
 // storage/places/structure/contents.rs using flat lineage pools and exact
 // single-owner boundary enforcement.
 
-use shapes.omg as sh;
+use shapes.omg;
 
 public const ACCESS_OWNED: u64 = 0u64;
 public const ACCESS_SHARED_BORROW: u64 = 1u64;
@@ -47,7 +47,7 @@ public machine boundary_err(
 ) -> CallBoundaryResult {
     CallBoundaryResult {
         valid: false,
-        refusal_code: |sh|::REFUSAL_FOREIGN_IDENTITY,
+        refusal_code: |shapes|::REFUSAL_FOREIGN_IDENTITY,
         boundary_kind: 0u64,
         owner_root: 0u64,
         owner_seg_off: 0u64,
@@ -62,14 +62,14 @@ public machine access_covers_shared(
 }
 
 machine segment_equal(
-    left: |sh|::PathSegment,
-    right: |sh|::PathSegment
+    left: |shapes|::PathSegment,
+    right: |shapes|::PathSegment
 ) -> bool8 {
     left.kind == right.kind && left.primary == right.primary && left.secondary == right.secondary
 }
 
 machine lineage_starts_with_step(
-    segments: @[|sh|::PathSegment],
+    segments: @[|shapes|::PathSegment],
     leaf_off: u64,
     prefix_off: u64,
     prefix_len: u64,
@@ -94,22 +94,22 @@ machine lineage_starts_with_step(
 }
 
 machine captured_type_matches_formal(
-    types: @[|sh|::StructuralTypeDecl],
+    types: @[|shapes|::StructuralTypeDecl],
     arg: CallBoundaryArg
 ) -> bool8 {
-    let outcome: bool8 = match arg.captured_shape_kind == |sh|::SHAPE_TYPED {
+    let outcome: bool8 = match arg.captured_shape_kind == |shapes|::SHAPE_TYPED {
         true -> arg.captured_type_id == arg.formal_type || arg.has_nominal_match || arg.has_byte_array_presentation,
         false ->
-            match arg.captured_shape_kind == |sh|::SHAPE_SCALAR {
+            match arg.captured_shape_kind == |shapes|::SHAPE_SCALAR {
                 true -> {
-                    let lk: |sh|::TypeDeclLookup = |sh|::lookup_declaration(types, arg.formal_type);
-                    lk.found && lk.decl.shape_kind == |sh|::TYPE_PRIMITIVE_SCALAR && lk.decl.target_id == arg.captured_type_id
+                    let lk: |shapes|::TypeDeclLookup = |shapes|::lookup_declaration(types, arg.formal_type);
+                    lk.found && lk.decl.shape_kind == |shapes|::TYPE_PRIMITIVE_SCALAR && lk.decl.target_id == arg.captured_type_id
                 },
                 false ->
-                    match arg.captured_shape_kind == |sh|::SHAPE_ATOMIC {
+                    match arg.captured_shape_kind == |shapes|::SHAPE_ATOMIC {
                         true -> {
-                            let lk: |sh|::TypeDeclLookup = |sh|::lookup_declaration(types, arg.formal_type);
-                            lk.found && lk.decl.shape_kind == |sh|::TYPE_ATOMIC_CELL && lk.decl.target_id == arg.captured_type_id
+                            let lk: |shapes|::TypeDeclLookup = |shapes|::lookup_declaration(types, arg.formal_type);
+                            lk.found && lk.decl.shape_kind == |shapes|::TYPE_ATOMIC_CELL && lk.decl.target_id == arg.captured_type_id
                         },
                         false -> false
                     }
@@ -119,8 +119,8 @@ machine captured_type_matches_formal(
 }
 
 machine scan_call_args_step(
-    types: @[|sh|::StructuralTypeDecl],
-    segments: @[|sh|::PathSegment],
+    types: @[|shapes|::StructuralTypeDecl],
+    segments: @[|shapes|::PathSegment],
     args: @[CallBoundaryArg],
     index: u64,
     leaf_root: u64,
@@ -139,19 +139,15 @@ machine scan_call_args_step(
                 false -> boundary_err()
             },
         true -> {
-            let arg: CallBoundaryArg = args[index];
-            let is_exclusive: bool8 = arg.actual_access == ACCESS_MUTABLE_BORROW || arg.actual_access == ACCESS_WRITE_ONLY_BORROW;
-            let covers_leaf: bool8 = is_exclusive && arg.actual_root == leaf_root && arg.actual_seg_len <= leaf_seg_len && lineage_starts_with_step(
-                segments,
-                leaf_seg_off,
-                arg.actual_seg_off,
-                arg.actual_seg_len,
-                0u64
-            );
+            let argument_value: CallBoundaryArg = args[index];
+            let is_exclusive: bool8 = argument_value.actual_access == ACCESS_MUTABLE_BORROW || argument_value.actual_access == ACCESS_WRITE_ONLY_BORROW;
+            let covers_leaf: bool8 = is_exclusive && argument_value.actual_root == leaf_root && argument_value.actual_seg_len <= leaf_seg_len
+                && lineage_starts_with_step(segments, leaf_seg_off, argument_value.actual_seg_off, argument_value.actual_seg_len, 0u64);
             match covers_leaf {
                 false -> scan_call_args_step(types, segments, args, index + 1u64, leaf_root, leaf_seg_off, leaf_seg_len, has_found, found_res),
                 true ->
-                    match arg.actual_access != arg.formal_access || !captured_type_matches_formal(types, arg) || has_found {
+                    match argument_value.actual_access != argument_value.formal_access || !captured_type_matches_formal(types, argument_value)
+                            || has_found {
                         true -> boundary_err(),
                         false ->
                             scan_call_args_step(
@@ -165,11 +161,11 @@ machine scan_call_args_step(
                                 true,
                                 CallBoundaryResult {
                                     valid: true,
-                                    refusal_code: |sh|::REFUSAL_NONE,
+                                    refusal_code: |shapes|::REFUSAL_NONE,
                                     boundary_kind: BOUNDARY_BORROW_ARG,
-                                    owner_root: arg.actual_root,
-                                    owner_seg_off: arg.actual_seg_off,
-                                    owner_seg_len: arg.actual_seg_len
+                                    owner_root: argument_value.actual_root,
+                                    owner_seg_off: argument_value.actual_seg_off,
+                                    owner_seg_len: argument_value.actual_seg_len
                                 }
                             )
                     }
@@ -182,9 +178,9 @@ machine scan_call_args_step(
 // Authenticates that `leaf` lies inside the call's structural result or inside
 // a unique exclusively-borrowed argument subtree.
 public machine call_content_boundary(
-    places: @[|sh|::StructuralPlaceDecl],
-    types: @[|sh|::StructuralTypeDecl],
-    segments: @[|sh|::PathSegment],
+    places: @[|shapes|::StructuralPlaceDecl],
+    types: @[|shapes|::StructuralTypeDecl],
+    segments: @[|shapes|::PathSegment],
     call_op_id: u64,
     formal_arity: u64,
     args: @[CallBoundaryArg],
@@ -199,13 +195,13 @@ public machine call_content_boundary(
         true -> boundary_err(),
         false -> {
             let matches_result: bool8 = has_call_result && call_result_place == leaf_root && leaf_root > 0u64 && leaf_root - 1u64 < places.length
-                && places[leaf_root - 1u64].place_id == leaf_root && places[leaf_root - 1u64].kind == |sh|::ROOT_OP_RESULT && places[leaf_root - 1u64].producer_or_block == call_op_id
+                && places[leaf_root - 1u64].place_id == leaf_root && places[leaf_root - 1u64].kind == |shapes|::ROOT_OP_RESULT && places[leaf_root - 1u64].producer_or_block == call_op_id
                 && places[leaf_root - 1u64].structural_type == call_result_type;
             match matches_result {
                 true ->
                     CallBoundaryResult {
                         valid: true,
-                        refusal_code: |sh|::REFUSAL_NONE,
+                        refusal_code: |shapes|::REFUSAL_NONE,
                         boundary_kind: BOUNDARY_RESULT,
                         owner_root: leaf_root,
                         owner_seg_off: 0u64,
@@ -220,7 +216,7 @@ public machine call_content_boundary(
 
 // Checks whether all segments are valid entry-snapshot segments (no runtime index).
 machine segments_bound_at_entry_step(
-    segments: @[|sh|::PathSegment],
+    segments: @[|shapes|::PathSegment],
     seg_off: u64,
     seg_len: u64,
     step: u64
@@ -232,7 +228,7 @@ machine segments_bound_at_entry_step(
     let outcome: bool8 = match step < seg_len {
         false -> true,
         true ->
-            match segments[seg_off + step].kind == |sh|::SEG_RUNTIME_INDEX {
+            match segments[seg_off + step].kind == |shapes|::SEG_RUNTIME_INDEX {
                 true -> false,
                 false -> segments_bound_at_entry_step(segments, seg_off, seg_len, step + 1u64)
             }
@@ -245,13 +241,13 @@ public machine authenticate_entry_content_snapshot(
     root_kind: u64,
     block_formal_access: u64,
     has_provider_referent: bool8,
-    segments: @[|sh|::PathSegment],
+    segments: @[|shapes|::PathSegment],
     seg_off: u64,
     seg_len: u64,
-    leaf_shape: |sh|::ShapeValue,
+    leaf_shape: |shapes|::ShapeValue,
     expected_scalar_id: u64
 ) -> SnapshotAuthResult {
-    let scalar_ok: bool8 = leaf_shape.valid && leaf_shape.kind == |sh|::SHAPE_SCALAR && leaf_shape.id == expected_scalar_id;
+    let scalar_ok: bool8 = leaf_shape.valid && leaf_shape.kind == |shapes|::SHAPE_SCALAR && leaf_shape.id == expected_scalar_id;
     let bound_ok: bool8 = match seg_off <= segments.length && seg_len <= segments.length - seg_off {
         false -> false,
         true -> segments_bound_at_entry_step(segments, seg_off, seg_len, 0u64)
@@ -259,26 +255,26 @@ public machine authenticate_entry_content_snapshot(
     let outcome: SnapshotAuthResult = match !scalar_ok || !bound_ok {
         true -> SnapshotAuthResult {
                 valid: false,
-                refusal_code: |sh|::REFUSAL_FOREIGN_IDENTITY,
+                refusal_code: |shapes|::REFUSAL_FOREIGN_IDENTITY,
                 record_block_entry: false
             },
         false ->
-            match root_kind == |sh|::ROOT_PARAMETER {
+            match root_kind == |shapes|::ROOT_PARAMETER {
                 true -> SnapshotAuthResult {
                         valid: true,
-                        refusal_code: |sh|::REFUSAL_NONE,
+                        refusal_code: |shapes|::REFUSAL_NONE,
                         record_block_entry: false
                     },
                 false ->
-                    match root_kind == |sh|::ROOT_BLOCK_PARAMETER && access_covers_shared(block_formal_access) {
+                    match root_kind == |shapes|::ROOT_BLOCK_PARAMETER && access_covers_shared(block_formal_access) {
                         true -> SnapshotAuthResult {
                                 valid: true,
-                                refusal_code: |sh|::REFUSAL_NONE,
+                                refusal_code: |shapes|::REFUSAL_NONE,
                                 record_block_entry: !has_provider_referent
                             },
                         false -> SnapshotAuthResult {
                                 valid: false,
-                                refusal_code: |sh|::REFUSAL_FOREIGN_IDENTITY,
+                                refusal_code: |shapes|::REFUSAL_FOREIGN_IDENTITY,
                                 record_block_entry: false
                             }
                     }
@@ -293,22 +289,22 @@ public machine authenticate_case_snapshot(
     after_call: bool8,
     root_kind: u64,
     call_boundary_valid: bool8,
-    sum_shape: |sh|::ShapeValue,
-    types: @[|sh|::StructuralTypeDecl],
-    cases: @[|sh|::StructuralCaseDecl],
+    sum_shape: |shapes|::ShapeValue,
+    types: @[|shapes|::StructuralTypeDecl],
+    cases: @[|shapes|::StructuralCaseDecl],
     case_id: u64
 ) -> bool8 {
     let owner_ok: bool8 = match after_call {
         true -> call_boundary_valid,
-        false -> root_kind == |sh|::ROOT_PARAMETER
+        false -> root_kind == |shapes|::ROOT_PARAMETER
     };
-    let outcome: bool8 = match !is_boolean_scalar || !owner_ok || !sum_shape.valid || sum_shape.kind != |sh|::SHAPE_TYPED {
+    let outcome: bool8 = match !is_boolean_scalar || !owner_ok || !sum_shape.valid || sum_shape.kind != |shapes|::SHAPE_TYPED {
         true -> false,
         false -> {
-            let lk: |sh|::TypeDeclLookup = |sh|::lookup_declaration(types, sum_shape.id);
-            match lk.found && lk.decl.shape_kind == |sh|::TYPE_SUM {
+            let type_declaration_lookup: |shapes|::TypeDeclLookup = |shapes|::lookup_declaration(types, sum_shape.id);
+            match type_declaration_lookup.found && type_declaration_lookup.decl.shape_kind == |shapes|::TYPE_SUM {
                 false -> false,
-                true -> has_case_step(cases, lk.decl.cases_off, lk.decl.cases_len, 0u64, case_id)
+                true -> has_case_step(cases, type_declaration_lookup.decl.cases_off, type_declaration_lookup.decl.cases_len, 0u64, case_id)
             }
         }
     };
@@ -316,7 +312,7 @@ public machine authenticate_case_snapshot(
 }
 
 machine has_case_step(
-    cases: @[|sh|::StructuralCaseDecl],
+    cases: @[|shapes|::StructuralCaseDecl],
     offset: u64,
     byte_length: u64,
     step: u64,

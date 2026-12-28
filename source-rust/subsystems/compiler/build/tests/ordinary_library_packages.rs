@@ -21,15 +21,15 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use target::TargetProfile;
 
-fn copy_dir_recursive(src: &Path, dst: &Path) {
-    fs::create_dir_all(dst).unwrap();
-    for entry in fs::read_dir(src).unwrap() {
+fn copy_dir_recursive(source: &Path, destination: &Path) {
+    fs::create_dir_all(destination).unwrap();
+    for entry in fs::read_dir(source).unwrap() {
         let entry = entry.unwrap();
-        let ty = entry.file_type().unwrap();
-        let target = dst.join(entry.file_name());
-        if ty.is_dir() {
+        let value_type = entry.file_type().unwrap();
+        let target = destination.join(entry.file_name());
+        if value_type.is_dir() {
             copy_dir_recursive(&entry.path(), &target);
-        } else if ty.is_file() {
+        } else if value_type.is_file() {
             fs::copy(entry.path(), target).unwrap();
         }
     }

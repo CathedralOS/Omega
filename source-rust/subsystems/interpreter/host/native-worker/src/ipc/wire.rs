@@ -250,19 +250,19 @@ mod tests {
     }
 
     impl Read for MockDuplex {
-        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        fn read(&mut self, byte_buffer: &mut [u8]) -> io::Result<usize> {
             let remaining = &self.incoming[self.offset..];
-            let count = remaining.len().min(buf.len());
-            buf[..count].copy_from_slice(&remaining[..count]);
+            let count = remaining.len().min(byte_buffer.len());
+            byte_buffer[..count].copy_from_slice(&remaining[..count]);
             self.offset += count;
             Ok(count)
         }
     }
 
     impl Write for MockDuplex {
-        fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-            self.outgoing.extend_from_slice(buf);
-            Ok(buf.len())
+        fn write(&mut self, byte_buffer: &[u8]) -> io::Result<usize> {
+            self.outgoing.extend_from_slice(byte_buffer);
+            Ok(byte_buffer.len())
         }
 
         fn flush(&mut self) -> io::Result<()> {

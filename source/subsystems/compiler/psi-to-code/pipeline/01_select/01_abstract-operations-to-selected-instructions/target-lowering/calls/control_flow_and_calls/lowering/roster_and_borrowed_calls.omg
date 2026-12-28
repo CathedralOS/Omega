@@ -1,4 +1,4 @@
-use {structural_arguments}/structural_arguments.omg as arg;
+use {structural_arguments}/structural_arguments.omg;
 // 1:1 port of target-lowering:
 //   - `target_lowering/unit/roster_arguments.rs`: `lower_structural_argument`,
 //     `owned_owner_home`, `local_array_loan`, `fixed_array_view_argument`
@@ -6,7 +6,7 @@ use {structural_arguments}/structural_arguments.omg as arg;
 //     `argument`, `storage_argument`, `address_join_window_argument`,
 //     `stored_descriptor_argument`, `established_view_source`, `byte_argument`
 
-use model/control_flow_model.omg as cfc;
+use model/control_flow_model.omg;
 
 public const RBC_OK: u8 = 0u8;
 public const RBC_ERR_TYPE_MISMATCH: u8 = 1u8;
@@ -34,7 +34,7 @@ public data ShapeKey [copy] {
 public data TargetArgOut [copy] {
     err: u8;
     matched: bool8;
-    target: |arg|::TargetStructuralArgument;
+    target: |structural_arguments|::TargetStructuralArgument;
 }
 
 machine shape_eq(
@@ -61,7 +61,7 @@ machine err_arg(
     TargetArgOut {
         err: code,
         matched: false,
-        target: |arg|::TargetStructuralArgument { .. }
+        target: |structural_arguments|::TargetStructuralArgument { .. }
     }
 }
 
@@ -70,7 +70,7 @@ machine none_arg(
     TargetArgOut {
         err: RBC_OK,
         matched: false,
-        target: |arg|::TargetStructuralArgument { .. }
+        target: |structural_arguments|::TargetStructuralArgument { .. }
     }
 }
 
@@ -144,39 +144,39 @@ machine checked_mul_u64(
 machine is_reading_borrow(
     access: u8
 ) -> bool8 {
-    access == |cfc|::ACCESS_SHARED_BORROW || access == |cfc|::ACCESS_MUTABLE_BORROW
+    access == |control_flow_model|::ACCESS_SHARED_BORROW || access == |control_flow_model|::ACCESS_MUTABLE_BORROW
 }
 
 machine is_exclusive_borrow(
     access: u8
 ) -> bool8 {
-    access == |cfc|::ACCESS_MUTABLE_BORROW || access == |cfc|::ACCESS_WRITE_ONLY_BORROW
+    access == |control_flow_model|::ACCESS_MUTABLE_BORROW || access == |control_flow_model|::ACCESS_WRITE_ONLY_BORROW
 }
 
 machine is_any_borrow(
     access: u8
 ) -> bool8 {
-    access == |cfc|::ACCESS_SHARED_BORROW || access == |cfc|::ACCESS_MUTABLE_BORROW || access == |cfc|::ACCESS_WRITE_ONLY_BORROW
+    access == |control_flow_model|::ACCESS_SHARED_BORROW || access == |control_flow_model|::ACCESS_MUTABLE_BORROW || access == |control_flow_model|::ACCESS_WRITE_ONLY_BORROW
 }
 
 machine is_nonlinear_mult(
     mask: u8
 ) -> bool8 {
-    mask == |cfc|::MULT_UNRESTRICTED || mask == |cfc|::MULT_AFFINE
+    mask == |control_flow_model|::MULT_UNRESTRICTED || mask == |control_flow_model|::MULT_AFFINE
 }
 
 machine borrow_access_admits(
     source_access: u8,
-    arg_access: u8
+    argument_access: u8
 ) -> bool8 {
-    let outcome: bool8 = match source_access == |cfc|::ACCESS_MUTABLE_BORROW {
-        true -> arg_access != |cfc|::ACCESS_OWNED,
+    let outcome: bool8 = match source_access == |control_flow_model|::ACCESS_MUTABLE_BORROW {
+        true -> argument_access != |control_flow_model|::ACCESS_OWNED,
         false ->
-            match source_access == |cfc|::ACCESS_SHARED_BORROW {
-                true -> arg_access == |cfc|::ACCESS_SHARED_BORROW,
+            match source_access == |control_flow_model|::ACCESS_SHARED_BORROW {
+                true -> argument_access == |control_flow_model|::ACCESS_SHARED_BORROW,
                 false ->
-                    match source_access == |cfc|::ACCESS_WRITE_ONLY_BORROW {
-                        true -> arg_access == |cfc|::ACCESS_WRITE_ONLY_BORROW,
+                    match source_access == |control_flow_model|::ACCESS_WRITE_ONLY_BORROW {
+                        true -> argument_access == |control_flow_model|::ACCESS_WRITE_ONLY_BORROW,
                         false -> false
                     }
             }
@@ -185,14 +185,14 @@ machine borrow_access_admits(
 }
 
 machine access_admits_referent(
-    arg_access: u8,
+    argument_access: u8,
     referent_access: u8
 ) -> bool8 {
-    let outcome: bool8 = match arg_access == |cfc|::ACCESS_SHARED_BORROW {
-        true -> referent_access == |cfc|::ACCESS_SHARED_BORROW || referent_access == |cfc|::ACCESS_MUTABLE_BORROW,
+    let outcome: bool8 = match argument_access == |control_flow_model|::ACCESS_SHARED_BORROW {
+        true -> referent_access == |control_flow_model|::ACCESS_SHARED_BORROW || referent_access == |control_flow_model|::ACCESS_MUTABLE_BORROW,
         false ->
-            match arg_access == |cfc|::ACCESS_MUTABLE_BORROW {
-                true -> referent_access == |cfc|::ACCESS_MUTABLE_BORROW,
+            match argument_access == |control_flow_model|::ACCESS_MUTABLE_BORROW {
+                true -> referent_access == |control_flow_model|::ACCESS_MUTABLE_BORROW,
                 false -> false
             }
     };
@@ -258,10 +258,10 @@ public machine fixed_array_view_argument(
                                     TargetArgOut {
                                         err: RBC_OK,
                                         matched: true,
-                                        target: |arg|::TargetStructuralArgument {
+                                        target: |structural_arguments|::TargetStructuralArgument {
                                             derivation: match unchanged {
-                                                true -> |arg|::StructuralArgumentDerivation::WholeBorrow,
-                                                false -> |arg|::StructuralArgumentDerivation::FixedByteView
+                                                true -> |structural_arguments|::StructuralArgumentDerivation::WholeBorrow,
+                                                false -> |structural_arguments|::StructuralArgumentDerivation::FixedByteView
                                             },
                                             place: spec.place,
                                             access: spec.access,
@@ -307,10 +307,10 @@ public machine fixed_array_view_argument(
                                                     TargetArgOut {
                                                         err: RBC_OK,
                                                         matched: true,
-                                                        target: |arg|::TargetStructuralArgument {
+                                                        target: |structural_arguments|::TargetStructuralArgument {
                                                             derivation: match unchanged {
-                                                                true -> |arg|::StructuralArgumentDerivation::WholeBorrow,
-                                                                false -> |arg|::StructuralArgumentDerivation::FixedElementView
+                                                                true -> |structural_arguments|::StructuralArgumentDerivation::WholeBorrow,
+                                                                false -> |structural_arguments|::StructuralArgumentDerivation::FixedElementView
                                                             },
                                                             place: spec.place,
                                                             access: spec.access,
@@ -361,7 +361,7 @@ public machine local_array_loan(
         true -> none_arg(),
         false -> {
             mutable vs: FixedArrayViewSpec = spec.view_spec;
-            vs.source_kind = |arg|::ARG_SRC_STRUCTURAL_HOME;
+            vs.source_kind = |structural_arguments|::ARG_SRC_STRUCTURAL_HOME;
             vs.source_op_or_block = spec.producer_op;
             fixed_array_view_argument(vs)
         }
@@ -431,8 +431,8 @@ public machine lower_roster_structural_argument(
                     TargetArgOut {
                         err: RBC_OK,
                         matched: true,
-                        target: |arg|::TargetStructuralArgument {
-                            derivation: |arg|::StructuralArgumentDerivation::WholeBorrow,
+                        target: |structural_arguments|::TargetStructuralArgument {
+                            derivation: |structural_arguments|::StructuralArgumentDerivation::WholeBorrow,
                             place: spec.place,
                             access: spec.access,
                             root_structural_type: spec.callee_type,
@@ -442,7 +442,7 @@ public machine lower_roster_structural_argument(
                             fixed_array_length: 0u64,
                             has_element_stride: false,
                             element_stride: 0u64,
-                            source_kind: |arg|::ARG_SRC_STRUCTURAL_HOME,
+                            source_kind: |structural_arguments|::ARG_SRC_STRUCTURAL_HOME,
                             source_op_or_block: spec.home_producer_op,
                             ..
                         }
@@ -452,15 +452,15 @@ public machine lower_roster_structural_argument(
             // Tier 2: established byte view / block source
             match spec.has_established_view {
                 true ->
-                    match !spec.path_empty || spec.access != |cfc|::ACCESS_SHARED_BORROW || !spec.callee_is_immutable_byte_carrier || spec.established_view_type != spec.callee_type
-                            || !shape_eq(spec.shape, borrowed_ref_shape(16u64, 8u64)) {
+                    match !spec.path_empty || spec.access != |control_flow_model|::ACCESS_SHARED_BORROW || !spec.callee_is_immutable_byte_carrier
+                            || spec.established_view_type != spec.callee_type || !shape_eq(spec.shape, borrowed_ref_shape(16u64, 8u64)) {
                         true -> err_arg(RBC_ERR_TYPE_MISMATCH),
                         false ->
                             TargetArgOut {
                                 err: RBC_OK,
                                 matched: true,
-                                target: |arg|::TargetStructuralArgument {
-                                    derivation: |arg|::StructuralArgumentDerivation::WholeBorrow,
+                                target: |structural_arguments|::TargetStructuralArgument {
+                                    derivation: |structural_arguments|::StructuralArgumentDerivation::WholeBorrow,
                                     place: spec.place,
                                     access: spec.access,
                                     root_structural_type: spec.established_view_type,
@@ -492,12 +492,12 @@ public machine lower_roster_structural_argument(
                             },
                         false -> {
                             // Tier 4: fixed_array_view_argument for structural parameter root
-                            let param_loan: TargetArgOut = match spec.has_param_source {
+                            let parameter_loan: TargetArgOut = match spec.has_param_source {
                                 true -> fixed_array_view_argument(spec.param_array_view),
                                 false -> none_arg()
                             };
-                            match param_loan.err != RBC_OK || param_loan.matched {
-                                true -> param_loan,
+                            match parameter_loan.err != RBC_OK || parameter_loan.matched {
+                                true -> parameter_loan,
                                 false ->
                                     match spec.path_empty && spec.has_param_source && !spec.param_type_matches_structural {
                                         true -> err_arg(RBC_ERR_TYPE_MISMATCH),
@@ -508,7 +508,7 @@ public machine lower_roster_structural_argument(
                                                 false ->
                                                     match spec.byte_carrier_kind == BYTE_CARRIER_BORROWED_SHARED_VIEW {
                                                         true ->
-                                                            match spec.callee_access != |cfc|::ACCESS_SHARED_BORROW || !spec.callee_is_shared_readable_byte_view {
+                                                            match spec.callee_access != |control_flow_model|::ACCESS_SHARED_BORROW || !spec.callee_is_shared_readable_byte_view {
                                                                 true -> err_arg(RBC_ERR_TYPE_MISMATCH),
                                                                 false ->
                                                                     match spec.access != spec.callee_access || !shape_eq(spec.projected_param_shape, spec.shape)
@@ -519,8 +519,12 @@ public machine lower_roster_structural_argument(
                                                                             TargetArgOut {
                                                                                 err: RBC_OK,
                                                                                 matched: true,
-                                                                                target: |arg|::TargetStructuralArgument {
-                                                                                    derivation: |arg|::loan_derivation(spec.path_empty, 0u64, 0u64),
+                                                                                target: |structural_arguments|::TargetStructuralArgument {
+                                                                                    derivation: |structural_arguments|::loan_derivation(
+                                                                                        spec.path_empty,
+                                                                                        0u64,
+                                                                                        0u64
+                                                                                    ),
                                                                                     index_count: spec.index_count,
                                                                                     place: spec.place,
                                                                                     access: spec.access,
@@ -531,7 +535,7 @@ public machine lower_roster_structural_argument(
                                                                                     fixed_array_length: 0u64,
                                                                                     has_element_stride: false,
                                                                                     element_stride: 0u64,
-                                                                                    source_kind: |arg|::ARG_SRC_PLACEMENT,
+                                                                                    source_kind: |structural_arguments|::ARG_SRC_PLACEMENT,
                                                                                     source_op_or_block: 0u64,
                                                                                     ..
                                                                                 }
@@ -541,42 +545,45 @@ public machine lower_roster_structural_argument(
                                                         false ->
                                                             match spec.byte_carrier_kind == BYTE_CARRIER_BOUNDED_OWNED {
                                                                 true -> {
-                                                                    let subloan_access_ok: bool8 = match spec.access == |cfc|::ACCESS_SHARED_BORROW {
+                                                                    let subloan_access_ok: bool8 = match spec.access == |control_flow_model|::ACCESS_SHARED_BORROW {
                                                                         true -> is_reading_borrow(spec.param_access),
                                                                         false ->
-                                                                            match spec.access == |cfc|::ACCESS_MUTABLE_BORROW {
-                                                                                true -> spec.param_access == |cfc|::ACCESS_MUTABLE_BORROW,
+                                                                            match spec.access == |control_flow_model|::ACCESS_MUTABLE_BORROW {
+                                                                                true -> spec.param_access == |control_flow_model|::ACCESS_MUTABLE_BORROW,
                                                                                 false ->
-                                                                                    match spec.access == |cfc|::ACCESS_WRITE_ONLY_BORROW {
+                                                                                    match spec.access == |control_flow_model|::ACCESS_WRITE_ONLY_BORROW {
                                                                                         true -> is_exclusive_borrow(spec.param_access),
                                                                                         false -> false
                                                                                     }
                                                                             }
                                                                     };
-                                                                    let source_is_subloan: bool8 = spec.has_param_source && spec.param_multiplicity == |cfc|::MULT_UNRESTRICTED
+                                                                    let source_is_subloan: bool8 = spec.has_param_source && spec.param_multiplicity == |control_flow_model|::MULT_UNRESTRICTED
                                                                         && spec.param_proj_quals_empty && subloan_access_ok;
                                                                     let expected_sh: ShapeKey = match spec.callee_is_matching_bounded_owner {
                                                                         true -> spec.projected_param_shape,
                                                                         false -> borrowed_ref_shape(16u64, 8u64)
                                                                     };
-                                                                    let cap_end_ok: bool8 = spec.source_byte_offset <= U64_MAX - 8u64 && spec.source_byte_offset + 8u64 <= U64_MAX - spec.byte_field_capacity
+                                                                    let capacity_end_ok: bool8 = spec.source_byte_offset <= U64_MAX - 8u64 && spec.source_byte_offset + 8u64 <= U64_MAX - spec.byte_field_capacity
                                                                         && spec.source_byte_offset + 8u64 + spec.byte_field_capacity <= spec.source_byte_size;
                                                                     let bad: bool8 = !(spec.callee_is_borrowed_byte_view || spec.callee_is_matching_bounded_owner)
-                                                                        || spec.access != spec.callee_access || !is_any_borrow(spec.access) || spec.callee_multiplicity != |cfc|::MULT_UNRESTRICTED
+                                                                        || spec.access != spec.callee_access || !is_any_borrow(spec.access) || spec.callee_multiplicity != |control_flow_model|::MULT_UNRESTRICTED
                                                                         || (!spec.callee_is_matching_bounded_owner && !spec.callee_quals_empty)
                                                                         || !spec.callee_proj_quals_empty || !source_is_subloan || (!spec.callee_is_matching_bounded_owner
-                                                                        && spec.access == |cfc|::ACCESS_WRITE_ONLY_BORROW) || !shape_eq(spec.shape, expected_sh)
-                                                                        || !cap_end_ok;
+                                                                        && spec.access == |control_flow_model|::ACCESS_WRITE_ONLY_BORROW) || !shape_eq(
+                                                                        spec.shape,
+                                                                        expected_sh
+                                                                    ) || !capacity_end_ok;
                                                                     match bad {
                                                                         true -> err_arg(RBC_ERR_TYPE_MISMATCH),
                                                                         false ->
                                                                             TargetArgOut {
                                                                                 err: RBC_OK,
                                                                                 matched: true,
-                                                                                target: |arg|::TargetStructuralArgument {
+                                                                                target: |structural_arguments|::TargetStructuralArgument {
                                                                                     derivation: match spec.callee_is_matching_bounded_owner {
-                                                                                        true -> |arg|::StructuralArgumentDerivation::InlineLoan,
-                                                                                        false -> |arg|::StructuralArgumentDerivation::ByteOwnerView
+                                                                                        true -> |structural_arguments|::StructuralArgumentDerivation::InlineLoan,
+                                                                                        false ->
+                                                                                            |structural_arguments|::StructuralArgumentDerivation::ByteOwnerView
                                                                                     },
                                                                                     index_count: spec.index_count,
                                                                                     place: spec.place,
@@ -588,7 +595,7 @@ public machine lower_roster_structural_argument(
                                                                                     fixed_array_length: 0u64,
                                                                                     has_element_stride: false,
                                                                                     element_stride: 0u64,
-                                                                                    source_kind: |arg|::ARG_SRC_PLACEMENT,
+                                                                                    source_kind: |structural_arguments|::ARG_SRC_PLACEMENT,
                                                                                     source_op_or_block: 0u64,
                                                                                     ..
                                                                                 }
@@ -596,7 +603,7 @@ public machine lower_roster_structural_argument(
                                                                     }
                                                                 },
                                                                 false -> {
-                                                                    let unchanged: bool8 = match spec.access == |cfc|::ACCESS_OWNED {
+                                                                    let unchanged: bool8 = match spec.access == |control_flow_model|::ACCESS_OWNED {
                                                                         true -> spec.projected_type == spec.callee_type,
                                                                         false -> spec.borrowed_presentation_unchanged
                                                                     };
@@ -611,10 +618,11 @@ public machine lower_roster_structural_argument(
                                                                             TargetArgOut {
                                                                                 err: RBC_OK,
                                                                                 matched: true,
-                                                                                target: |arg|::TargetStructuralArgument {
-                                                                                    derivation: match spec.access == |cfc|::ACCESS_OWNED {
-                                                                                        true -> |arg|::StructuralArgumentDerivation::Owned,
-                                                                                        false -> |arg|::loan_derivation(spec.path_empty, 0u64, 0u64)
+                                                                                target: |structural_arguments|::TargetStructuralArgument {
+                                                                                    derivation: match spec.access == |control_flow_model|::ACCESS_OWNED {
+                                                                                        true -> |structural_arguments|::StructuralArgumentDerivation::Owned,
+                                                                                        false ->
+                                                                                            |structural_arguments|::loan_derivation(spec.path_empty, 0u64, 0u64)
                                                                                     },
                                                                                     index_count: spec.index_count,
                                                                                     place: spec.place,
@@ -626,7 +634,7 @@ public machine lower_roster_structural_argument(
                                                                                     fixed_array_length: 0u64,
                                                                                     has_element_stride: false,
                                                                                     element_stride: 0u64,
-                                                                                    source_kind: |arg|::ARG_SRC_PLACEMENT,
+                                                                                    source_kind: |structural_arguments|::ARG_SRC_PLACEMENT,
                                                                                     source_op_or_block: 0u64,
                                                                                     ..
                                                                                 }
@@ -677,11 +685,11 @@ public data BorrowedStorageArgSpec [copy] {
 public machine lower_borrowed_storage_argument(
     spec: BorrowedStorageArgSpec
 ) -> TargetArgOut {
-    let outcome: TargetArgOut = match !is_any_borrow(spec.access) || spec.decl_access != spec.access || spec.decl_multiplicity != |cfc|::MULT_UNRESTRICTED
+    let outcome: TargetArgOut = match !is_any_borrow(spec.access) || spec.decl_access != spec.access || spec.decl_multiplicity != |control_flow_model|::MULT_UNRESTRICTED
             || !spec.root_resolved {
         true -> err_arg(RBC_ERR_UNSUPPORTED_CONTROL_FLOW),
         false -> {
-            let allowed: bool8 = match spec.root_access == |cfc|::ACCESS_OWNED {
+            let allowed: bool8 = match spec.root_access == |control_flow_model|::ACCESS_OWNED {
                 true -> spec.in_owned_arrivals,
                 false -> borrow_access_admits(spec.root_access, spec.access)
             };
@@ -693,8 +701,8 @@ public machine lower_borrowed_storage_argument(
                     TargetArgOut {
                         err: RBC_OK,
                         matched: true,
-                        target: |arg|::TargetStructuralArgument {
-                            derivation: |arg|::loan_derivation(spec.path_empty, spec.slot_start, spec.slot_count),
+                        target: |structural_arguments|::TargetStructuralArgument {
+                            derivation: |structural_arguments|::loan_derivation(spec.path_empty, spec.slot_start, spec.slot_count),
                             has_opened_referent: spec.has_opened_referent,
                             opened_referent: spec.opened_referent,
                             index_count: spec.index_count,
@@ -746,7 +754,7 @@ public data StoredDescriptorArgSpec [copy] {
 public machine lower_address_join_window_argument(
     spec: StoredDescriptorArgSpec
 ) -> TargetArgOut {
-    let outcome: TargetArgOut = match !spec.in_address_joins || !spec.root_resolved || spec.access != spec.decl_access || spec.decl_access == |cfc|::ACCESS_OWNED
+    let outcome: TargetArgOut = match !spec.in_address_joins || !spec.root_resolved || spec.access != spec.decl_access || spec.decl_access == |control_flow_model|::ACCESS_OWNED
             || !is_nonlinear_mult(spec.decl_multiplicity) || !spec.projection_accessible || !spec.regions_valid || !spec.geometry_matches {
         true -> err_arg(RBC_ERR_UNSUPPORTED_CONTROL_FLOW),
         false -> {
@@ -757,8 +765,8 @@ public machine lower_address_join_window_argument(
                     TargetArgOut {
                         err: RBC_OK,
                         matched: true,
-                        target: |arg|::TargetStructuralArgument {
-                            derivation: |arg|::loan_derivation(spec.path_empty, spec.slot_start, spec.slot_count),
+                        target: |structural_arguments|::TargetStructuralArgument {
+                            derivation: |structural_arguments|::loan_derivation(spec.path_empty, spec.slot_start, spec.slot_count),
                             index_count: spec.index_count,
                             place: spec.place,
                             access: spec.access,
@@ -809,7 +817,7 @@ public machine resolve_established_view_source(
                 err: RBC_OK,
                 matched: false,
                 identity: 0u64,
-                source_kind: |arg|::ARG_SRC_NONE,
+                source_kind: |structural_arguments|::ARG_SRC_NONE,
                 producer_op: 0u64
             },
         false ->
@@ -819,7 +827,7 @@ public machine resolve_established_view_source(
                         err: RBC_ERR_UNSUPPORTED_CONTROL_FLOW,
                         matched: false,
                         identity: 0u64,
-                        source_kind: |arg|::ARG_SRC_NONE,
+                        source_kind: |structural_arguments|::ARG_SRC_NONE,
                         producer_op: 0u64
                     },
                 false ->
@@ -829,7 +837,7 @@ public machine resolve_established_view_source(
                                 err: RBC_ERR_UNSUPPORTED_CONTROL_FLOW,
                                 matched: false,
                                 identity: 0u64,
-                                source_kind: |arg|::ARG_SRC_NONE,
+                                source_kind: |structural_arguments|::ARG_SRC_NONE,
                                 producer_op: 0u64
                             },
                         false ->
@@ -839,7 +847,7 @@ public machine resolve_established_view_source(
                                         err: RBC_ERR_UNSUPPORTED_CONTROL_FLOW,
                                         matched: false,
                                         identity: 0u64,
-                                        source_kind: |arg|::ARG_SRC_NONE,
+                                        source_kind: |structural_arguments|::ARG_SRC_NONE,
                                         producer_op: 0u64
                                     },
                                 false ->
@@ -848,8 +856,8 @@ public machine resolve_established_view_source(
                                         matched: true,
                                         identity: spec.view_type,
                                         source_kind: match spec.is_element_view {
-                                            true -> |arg|::ARG_SRC_ESTABLISHED_ELEMENT_VIEW,
-                                            false -> |arg|::ARG_SRC_ESTABLISHED_BYTE_VIEW
+                                            true -> |structural_arguments|::ARG_SRC_ESTABLISHED_ELEMENT_VIEW,
+                                            false -> |structural_arguments|::ARG_SRC_ESTABLISHED_BYTE_VIEW
                                         },
                                         producer_op: spec.producer_op
                                     }
@@ -911,7 +919,7 @@ public machine lower_borrowed_call_argument(
                 false -> lower_borrowed_storage_argument(spec.storage_spec)
             },
         false -> {
-            let route_storage: bool8 = spec.in_address_joins || spec.in_block_views || (spec.has_prepared_param && (!spec.path_empty || (spec.prepared_param_access == |cfc|::ACCESS_OWNED
+            let route_storage: bool8 = spec.in_address_joins || spec.in_block_views || (spec.has_prepared_param && (!spec.path_empty || (spec.prepared_param_access == |control_flow_model|::ACCESS_OWNED
                 && spec.in_owned_arrivals)));
             match route_storage {
                 true ->
@@ -926,7 +934,7 @@ public machine lower_borrowed_call_argument(
                         true -> {
                             let end_ok: bool8 = spec.slot_count != 0u64 || (spec.projected_offset <= U64_MAX - spec.projected_byte_size && spec.projected_offset + spec.projected_byte_size <= spec.home_byte_size);
                             let bad: bool8 = !spec.home_root_resolved || !spec.regions_valid || spec.access != spec.decl_access || !is_any_borrow(spec.access)
-                                || spec.decl_multiplicity != |cfc|::MULT_UNRESTRICTED || !spec.referent_matches || spec.home_access != |cfc|::ACCESS_OWNED
+                                || spec.decl_multiplicity != |control_flow_model|::MULT_UNRESTRICTED || !spec.referent_matches || spec.home_access != |control_flow_model|::ACCESS_OWNED
                                 || !shape_eq(spec.projected_param_shape, spec.dest_shape) || !end_ok;
                             match bad {
                                 true -> err_arg(RBC_ERR_UNSUPPORTED_CONTROL_FLOW),
@@ -934,8 +942,8 @@ public machine lower_borrowed_call_argument(
                                     TargetArgOut {
                                         err: RBC_OK,
                                         matched: true,
-                                        target: |arg|::TargetStructuralArgument {
-                                            derivation: |arg|::loan_derivation(spec.path_empty, spec.slot_start, spec.slot_count),
+                                        target: |structural_arguments|::TargetStructuralArgument {
+                                            derivation: |structural_arguments|::loan_derivation(spec.path_empty, spec.slot_start, spec.slot_count),
                                             index_count: spec.index_count,
                                             place: spec.place,
                                             access: spec.access,
@@ -965,8 +973,8 @@ public machine lower_borrowed_call_argument(
                                                     TargetArgOut {
                                                         err: RBC_OK,
                                                         matched: true,
-                                                        target: |arg|::TargetStructuralArgument {
-                                                            derivation: |arg|::StructuralArgumentDerivation::PrimitiveLocal,
+                                                        target: |structural_arguments|::TargetStructuralArgument {
+                                                            derivation: |structural_arguments|::StructuralArgumentDerivation::PrimitiveLocal,
                                                             place: spec.place,
                                                             access: spec.access,
                                                             root_structural_type: spec.home_type,
@@ -976,7 +984,7 @@ public machine lower_borrowed_call_argument(
                                                             fixed_array_length: 0u64,
                                                             has_element_stride: false,
                                                             element_stride: 0u64,
-                                                            source_kind: |arg|::ARG_SRC_ESTABLISHED_PRIMITIVE_LOCAL,
+                                                            source_kind: |structural_arguments|::ARG_SRC_ESTABLISHED_PRIMITIVE_LOCAL,
                                                             source_op_or_block: spec.home_producer_op,
                                                             ..
                                                         }
@@ -989,8 +997,8 @@ public machine lower_borrowed_call_argument(
                                                     TargetArgOut {
                                                         err: RBC_OK,
                                                         matched: true,
-                                                        target: |arg|::TargetStructuralArgument {
-                                                            derivation: |arg|::StructuralArgumentDerivation::WholeBorrow,
+                                                        target: |structural_arguments|::TargetStructuralArgument {
+                                                            derivation: |structural_arguments|::StructuralArgumentDerivation::WholeBorrow,
                                                             place: spec.place,
                                                             access: spec.access,
                                                             root_structural_type: spec.prepared_param_type,
@@ -1000,7 +1008,7 @@ public machine lower_borrowed_call_argument(
                                                             fixed_array_length: 0u64,
                                                             has_element_stride: false,
                                                             element_stride: 0u64,
-                                                            source_kind: |arg|::ARG_SRC_PLACEMENT,
+                                                            source_kind: |structural_arguments|::ARG_SRC_PLACEMENT,
                                                             source_op_or_block: 0u64,
                                                             ..
                                                         }
@@ -1073,16 +1081,16 @@ public machine lower_borrowed_byte_argument(
                     // Tier 1: completed_descriptor
                     match spec.has_completed_desc {
                         true -> {
-                            let acc_ok: bool8 = spec.completed_desc_access_valid && (spec.access == spec.completed_desc_access || (spec.completed_desc_access == |cfc|::ACCESS_MUTABLE_BORROW
-                                && spec.access == |cfc|::ACCESS_SHARED_BORROW));
+                            let acc_ok: bool8 = spec.completed_desc_access_valid && (spec.access == spec.completed_desc_access || (spec.completed_desc_access == |control_flow_model|::ACCESS_MUTABLE_BORROW
+                                && spec.access == |control_flow_model|::ACCESS_SHARED_BORROW));
                             match !acc_ok || !spec.completed_desc_home_matches || !spec.referent_matches {
                                 true -> err_arg(RBC_ERR_UNSUPPORTED_CONTROL_FLOW),
                                 false ->
                                     TargetArgOut {
                                         err: RBC_OK,
                                         matched: true,
-                                        target: |arg|::TargetStructuralArgument {
-                                            derivation: |arg|::StructuralArgumentDerivation::WholeBorrow,
+                                        target: |structural_arguments|::TargetStructuralArgument {
+                                            derivation: |structural_arguments|::StructuralArgumentDerivation::WholeBorrow,
                                             place: spec.place,
                                             access: spec.access,
                                             root_structural_type: spec.completed_desc_type,
@@ -1092,7 +1100,7 @@ public machine lower_borrowed_byte_argument(
                                             fixed_array_length: 0u64,
                                             has_element_stride: false,
                                             element_stride: 0u64,
-                                            source_kind: |arg|::ARG_SRC_STRUCTURAL_HOME,
+                                            source_kind: |structural_arguments|::ARG_SRC_STRUCTURAL_HOME,
                                             source_op_or_block: spec.completed_desc_op,
                                             ..
                                         }
@@ -1113,8 +1121,8 @@ public machine lower_borrowed_byte_argument(
                                                     TargetArgOut {
                                                         err: RBC_OK,
                                                         matched: true,
-                                                        target: |arg|::TargetStructuralArgument {
-                                                            derivation: |arg|::StructuralArgumentDerivation::WholeBorrow,
+                                                        target: |structural_arguments|::TargetStructuralArgument {
+                                                            derivation: |structural_arguments|::StructuralArgumentDerivation::WholeBorrow,
                                                             place: spec.place,
                                                             access: spec.access,
                                                             root_structural_type: ev.identity,
@@ -1138,7 +1146,7 @@ public machine lower_borrowed_byte_argument(
                                                         true -> err_arg(RBC_ERR_UNSUPPORTED_CONTROL_FLOW),
                                                         false -> {
                                                             let allowed: bool8 = borrow_access_admits(spec.block_desc_access, spec.access);
-                                                            let owned_transfer: bool8 = spec.access == |cfc|::ACCESS_OWNED && spec.block_param_access == |cfc|::ACCESS_OWNED
+                                                            let owned_transfer: bool8 = spec.access == |control_flow_model|::ACCESS_OWNED && spec.block_param_access == |control_flow_model|::ACCESS_OWNED
                                                                 && spec.block_param_mult == spec.decl_multiplicity && spec.descriptor_value_transfer_matches;
                                                             match !allowed && !owned_transfer {
                                                                 true -> err_arg(RBC_ERR_STATE_BINDING_MISMATCH),
@@ -1149,8 +1157,8 @@ public machine lower_borrowed_byte_argument(
                                                                             TargetArgOut {
                                                                                 err: RBC_OK,
                                                                                 matched: true,
-                                                                                target: |arg|::TargetStructuralArgument {
-                                                                                    derivation: |arg|::StructuralArgumentDerivation::WholeBorrow,
+                                                                                target: |structural_arguments|::TargetStructuralArgument {
+                                                                                    derivation: |structural_arguments|::StructuralArgumentDerivation::WholeBorrow,
                                                                                     place: spec.place,
                                                                                     access: spec.access,
                                                                                     root_structural_type: spec.block_param_type,
@@ -1160,7 +1168,7 @@ public machine lower_borrowed_byte_argument(
                                                                                     fixed_array_length: 0u64,
                                                                                     has_element_stride: false,
                                                                                     element_stride: 0u64,
-                                                                                    source_kind: |arg|::ARG_SRC_BLOCK_PARAM,
+                                                                                    source_kind: |structural_arguments|::ARG_SRC_BLOCK_PARAM,
                                                                                     source_op_or_block: spec.block_id,
                                                                                     ..
                                                                                 }
@@ -1179,8 +1187,8 @@ public machine lower_borrowed_byte_argument(
                                                             TargetArgOut {
                                                                 err: RBC_OK,
                                                                 matched: true,
-                                                                target: |arg|::TargetStructuralArgument {
-                                                                    derivation: |arg|::StructuralArgumentDerivation::WholeBorrow,
+                                                                target: |structural_arguments|::TargetStructuralArgument {
+                                                                    derivation: |structural_arguments|::StructuralArgumentDerivation::WholeBorrow,
                                                                     place: spec.place,
                                                                     access: spec.access,
                                                                     root_structural_type: spec.prepared_param_type,
@@ -1190,7 +1198,7 @@ public machine lower_borrowed_byte_argument(
                                                                     fixed_array_length: 0u64,
                                                                     has_element_stride: false,
                                                                     element_stride: 0u64,
-                                                                    source_kind: |arg|::ARG_SRC_PLACEMENT,
+                                                                    source_kind: |structural_arguments|::ARG_SRC_PLACEMENT,
                                                                     source_op_or_block: 0u64,
                                                                     ..
                                                                 }

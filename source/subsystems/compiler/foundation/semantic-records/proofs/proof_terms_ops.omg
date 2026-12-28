@@ -89,16 +89,16 @@ public machine zero_proof_term_entry(
 
 public machine proof_arena_intern_bytes_into(
     bytes: @mutable [u8],
-    byte_len: @mutable u64,
+    byte_length: @mutable u64,
     input: @[u8]
 ) -> ByteSliceSpan {
-    let start: u64 = $byte_len;
+    let start: u64 = $byte_length;
     let outcome: ByteSliceSpan = match start > bytes.length || input.length > bytes.length - start || start > 65535u64 || input.length > 65535u64
             || start + input.length > 65535u64 {
         true -> zero_span(),
         false -> {
             _ = |slice_ops|::copy_bytes_range(input, bytes, 0u64, start, input.length);
-            $byte_len = start + input.length;
+            $byte_length = start + input.length;
             ByteSliceSpan { start: start as u16, len: input.length as u16 }
         }
     };
@@ -107,15 +107,15 @@ public machine proof_arena_intern_bytes_into(
 
 public machine proof_arena_push_entry_into(
     entries: @mutable [ProofTermEntry],
-    entry_len: @mutable u64,
+    entry_length: @mutable u64,
     entry: ProofTermEntry
 ) -> ProofBuildResult {
-    let slot: u64 = $entry_len;
+    let slot: u64 = $entry_length;
     let outcome: ProofBuildResult = match slot >= entries.length || slot > 65535u64 {
         true -> ProofBuildResult { some: false, term_index: 0u16 },
         false -> {
             entries[slot] = entry;
-            $entry_len = slot + 1u64;
+            $entry_length = slot + 1u64;
             ProofBuildResult { some: true, term_index: slot as u16 }
         }
     };
@@ -124,29 +124,29 @@ public machine proof_arena_push_entry_into(
 
 public machine proof_arena_push_array_into(
     entries: @mutable [ProofTermEntry],
-    entry_len: @mutable u64,
+    entry_length: @mutable u64,
     out_elements: @mutable [u16],
-    element_len: @mutable u64,
+    element_length: @mutable u64,
     type_id: ByteSliceSpan,
     elements: @[u16]
 ) -> ProofBuildResult {
-    let start: u64 = $element_len;
+    let start: u64 = $element_length;
     let outcome: ProofBuildResult = match start > out_elements.length || elements.length > out_elements.length - start || start > 65535u64 || elements.length > 65535u64
             || start + elements.length > 65535u64 {
         true -> ProofBuildResult { some: false, term_index: 0u16 },
         false -> {
             copy_elems(out_elements, elements, start, 0u64);
-            $element_len = start + elements.length;
+            $element_length = start + elements.length;
             mutable entry: ProofTermEntry = zero_proof_term_entry();
             entry.kind = |proof_terms|::PROOF_TERM_ARRAY;
             entry.type_id = type_id;
             entry.child_start = start as u16;
             entry.child_len = elements.length as u16;
-            let result: ProofBuildResult = proof_arena_push_entry_into(entries, entry_len, entry);
+            let result: ProofBuildResult = proof_arena_push_entry_into(entries, entry_length, entry);
             match result.some {
                 true -> result,
                 false -> {
-                    $element_len = start;
+                    $element_length = start;
                     result
                 }
             }
@@ -178,21 +178,21 @@ public machine proof_arena_push_array_into(
 
 public machine proof_arena_push_construction_into(
     entries: @mutable [ProofTermEntry],
-    entry_len: @mutable u64,
+    entry_length: @mutable u64,
     out_fields: @mutable [ProofTermFieldEntry],
-    field_len: @mutable u64,
+    field_length: @mutable u64,
     type_id: ByteSliceSpan,
     has_case_id: bool8,
     case_id: ByteSliceSpan,
     fields: @[ProofTermFieldEntry]
 ) -> ProofBuildResult {
-    let start: u64 = $field_len;
+    let start: u64 = $field_length;
     let outcome: ProofBuildResult = match start > out_fields.length || fields.length > out_fields.length - start || start > 65535u64 || fields.length > 65535u64
             || start + fields.length > 65535u64 {
         true -> ProofBuildResult { some: false, term_index: 0u16 },
         false -> {
             copy_fields(out_fields, fields, start, 0u64);
-            $field_len = start + fields.length;
+            $field_length = start + fields.length;
             mutable entry: ProofTermEntry = zero_proof_term_entry();
             entry.kind = |proof_terms|::PROOF_TERM_CONSTRUCTION;
             entry.type_id = type_id;
@@ -200,11 +200,11 @@ public machine proof_arena_push_construction_into(
             entry.case_id = case_id;
             entry.child_start = start as u16;
             entry.child_len = fields.length as u16;
-            let result: ProofBuildResult = proof_arena_push_entry_into(entries, entry_len, entry);
+            let result: ProofBuildResult = proof_arena_push_entry_into(entries, entry_length, entry);
             match result.some {
                 true -> result,
                 false -> {
-                    $field_len = start;
+                    $field_length = start;
                     result
                 }
             }
@@ -236,21 +236,21 @@ public machine proof_arena_push_construction_into(
 
 public machine proof_arena_push_math_app_into(
     entries: @mutable [ProofTermEntry],
-    entry_len: @mutable u64,
+    entry_length: @mutable u64,
     out_arguments: @mutable [MathArgumentEntry],
-    argument_len: @mutable u64,
+    argument_length: @mutable u64,
     type_id: ByteSliceSpan,
     evidence: ByteSliceSpan,
     formal_scope: u8,
     arguments: @[MathArgumentEntry]
 ) -> ProofBuildResult {
-    let start: u64 = $argument_len;
+    let start: u64 = $argument_length;
     let outcome: ProofBuildResult = match start > out_arguments.length || arguments.length > out_arguments.length - start || start > 65535u64
             || arguments.length > 65535u64 || start + arguments.length > 65535u64 {
         true -> ProofBuildResult { some: false, term_index: 0u16 },
         false -> {
             copy_args(out_arguments, arguments, start, 0u64);
-            $argument_len = start + arguments.length;
+            $argument_length = start + arguments.length;
             mutable entry: ProofTermEntry = zero_proof_term_entry();
             entry.kind = |proof_terms|::PROOF_TERM_MATHEMATICAL_APPLICATION;
             entry.type_id = type_id;
@@ -258,11 +258,11 @@ public machine proof_arena_push_math_app_into(
             entry.formal_scope = formal_scope;
             entry.child_start = start as u16;
             entry.child_len = arguments.length as u16;
-            let result: ProofBuildResult = proof_arena_push_entry_into(entries, entry_len, entry);
+            let result: ProofBuildResult = proof_arena_push_entry_into(entries, entry_length, entry);
             match result.some {
                 true -> result,
                 false -> {
-                    $argument_len = start;
+                    $argument_length = start;
                     result
                 }
             }
@@ -294,31 +294,31 @@ public machine proof_arena_push_math_app_into(
 
 public machine proof_arena_push_projection_into(
     entries: @mutable [ProofTermEntry],
-    entry_len: @mutable u64,
+    entry_length: @mutable u64,
     out_proj_fields: @mutable [ByteSliceSpan],
-    proj_field_len: @mutable u64,
+    proj_field_length: @mutable u64,
     type_id: ByteSliceSpan,
     formal_position: u32,
     field_spans: @[ByteSliceSpan]
 ) -> ProofBuildResult {
-    let start: u64 = $proj_field_len;
+    let start: u64 = $proj_field_length;
     let outcome: ProofBuildResult = match start > out_proj_fields.length || field_spans.length > out_proj_fields.length - start || start > 65535u64
             || field_spans.length > 65535u64 || start + field_spans.length > 65535u64 {
         true -> ProofBuildResult { some: false, term_index: 0u16 },
         false -> {
             copy_spans(out_proj_fields, field_spans, start, 0u64);
-            $proj_field_len = start + field_spans.length;
+            $proj_field_length = start + field_spans.length;
             mutable entry: ProofTermEntry = zero_proof_term_entry();
             entry.kind = |proof_terms|::PROOF_TERM_PROJECTION;
             entry.type_id = type_id;
             entry.position = formal_position;
             entry.child_start = start as u16;
             entry.child_len = field_spans.length as u16;
-            let result: ProofBuildResult = proof_arena_push_entry_into(entries, entry_len, entry);
+            let result: ProofBuildResult = proof_arena_push_entry_into(entries, entry_length, entry);
             match result.some {
                 true -> result,
                 false -> {
-                    $proj_field_len = start;
+                    $proj_field_length = start;
                     result
                 }
             }
@@ -359,12 +359,12 @@ machine cmp_byte_spans_slice(
     right_span: ByteSliceSpan
 ) -> u8 {
     let left_start: u64 = left_span.start as u64;
-    let left_len: u64 = left_span.len as u64;
+    let left_length: u64 = left_span.len as u64;
     let right_start: u64 = right_span.start as u64;
-    let right_len: u64 = right_span.len as u64;
-    transition left_start <= left_bytes.length && left_len <= left_bytes.length - left_start && right_start <= right_bytes.length && right_len <= right_bytes.length - right_start {
-        false -> |expression_ops|::cmp_u64(left_len, right_len),
-        true -> scan(@left_bytes[left_start..left_start + left_len], @right_bytes[right_start..right_start + right_len], 0u64)
+    let right_length: u64 = right_span.len as u64;
+    transition left_start <= left_bytes.length && left_length <= left_bytes.length - left_start && right_start <= right_bytes.length && right_length <= right_bytes.length - right_start {
+        false -> |expression_ops|::cmp_u64(left_length, right_length),
+        true -> scan(@left_bytes[left_start..left_start + left_length], @right_bytes[right_start..right_start + right_length], 0u64)
     }
 
     machine scan(
@@ -378,9 +378,9 @@ machine cmp_byte_spans_slice(
         let outcome: u8 = match offset < left.length && offset < right.length {
             false -> |expression_ops|::cmp_u64(left.length, right.length),
             true -> {
-                let byte_ord: u8 = |expression_ops|::cmp_u64(left[offset] as u64, right[offset] as u64);
-                match byte_ord != |expression_ops|::EXPR_CMP_EQ {
-                    true -> byte_ord,
+                let byte_comparison: u8 = |expression_ops|::cmp_u64(left[offset] as u64, right[offset] as u64);
+                match byte_comparison != |expression_ops|::EXPR_CMP_EQ {
+                    true -> byte_comparison,
                     false -> scan(left, right, offset + 1u64)
                 }
             }
@@ -396,10 +396,10 @@ machine hash_byte_span_slice(
 ) -> u64 {
     let start: u64 = span.start as u64;
     let count: u64 = span.len as u64;
-    let after_len: u64 = |expression_ops|::hash_mix_u64(state, count);
+    let after_length: u64 = |expression_ops|::hash_mix_u64(state, count);
     transition start <= bytes.length && count <= bytes.length - start {
-        false -> after_len,
-        true -> scan(after_len, bytes, start, start + count)
+        false -> after_length,
+        true -> scan(after_length, bytes, start, start + count)
     }
 
     machine scan(
@@ -520,11 +520,11 @@ public machine proof_term_validate_entry_slice(
         let outcome: u8 = match position < end {
             false -> |proof_terms|::PROOF_OK,
             true -> {
-                let arg: MathArgumentEntry = arguments[position];
-                match arg.kind == MATH_ARG_SCALAR {
+                let math_argument_entry: MathArgumentEntry = arguments[position];
+                match math_argument_entry.kind == MATH_ARG_SCALAR {
                     false -> scan_args(arguments, scalar_nodes, scalar_projections, scalar_path_segments, scalar_arguments, scalar_limbs, position + 1u64, end),
                     true ->
-                        match arg.type_id.len == 0u16 {
+                        match math_argument_entry.type_id.len == 0u16 {
                             true -> |proof_terms|::PROOF_ERR_EMPTY_TYPE_IDENTITY,
                             false -> {
                                 let status: u8 = check_scalar(
@@ -533,7 +533,7 @@ public machine proof_term_validate_entry_slice(
                                     scalar_path_segments,
                                     scalar_arguments,
                                     scalar_limbs,
-                                    arg.scalar_node as u64
+                                    math_argument_entry.scalar_node as u64
                                 );
                                 match status == |proof_terms|::PROOF_OK {
                                     true ->
@@ -775,15 +775,15 @@ public machine proof_term_validate_slice(
 machine push_proof_idx_slice(
     index_stack: @mutable [u16],
     overflowed: @mutable bool8,
-    stack_len: u64,
+    stack_length: u64,
     term_index: u16
 ) -> u64
     ensures result <= index_stack.length
 {
-    let outcome: u64 = match stack_len < index_stack.length {
+    let outcome: u64 = match stack_length < index_stack.length {
         true -> {
-            index_stack[stack_len] = term_index;
-            stack_len + 1u64
+            index_stack[stack_length] = term_index;
+            stack_length + 1u64
         },
         false -> {
             $overflowed = true;
@@ -1274,8 +1274,8 @@ public machine proof_term_visit_value_ids_into(
         match position < end {
             false -> done(),
             true -> {
-                let arg: MathArgumentEntry = arguments[position];
-                match arg.kind == MATH_ARG_SCALAR {
+                let math_argument_entry: MathArgumentEntry = arguments[position];
+                match math_argument_entry.kind == MATH_ARG_SCALAR {
                     true ->
                         append_scalar_values(
                             empty_props,
@@ -1284,7 +1284,7 @@ public machine proof_term_visit_value_ids_into(
                             scalar_nodes,
                             scalar_projections,
                             scalar_arguments,
-                            arg.scalar_node,
+                            math_argument_entry.scalar_node,
                             scalar_step_budget,
                             visited_values,
                             visited_value_len,
@@ -1388,15 +1388,15 @@ public machine proof_term_visit_value_ids_into(
 machine push_proof_step_slice(
     steps: @mutable [ProofWorkStep],
     overflowed: @mutable bool8,
-    stack_len: u64,
+    stack_length: u64,
     step: ProofWorkStep
 ) -> u64
     ensures result <= steps.length
 {
-    let outcome: u64 = match stack_len < steps.length {
+    let outcome: u64 = match stack_length < steps.length {
         true -> {
-            steps[stack_len] = step;
-            stack_len + 1u64
+            steps[stack_length] = step;
+            stack_length + 1u64
         },
         false -> {
             $overflowed = true;
@@ -1698,12 +1698,12 @@ public machine proof_term_cmp_into(
     {
         let left_entry: ProofTermEntry = left_entries[left_idx];
         let right_entry: ProofTermEntry = right_entries[right_idx];
-        let rank_ord: u8 = |expression_ops|::cmp_u64(
+        let rank_comparison: u8 = |expression_ops|::cmp_u64(
             |proof_terms|::proof_term_rank(left_entry.kind) as u64,
             |proof_terms|::proof_term_rank(right_entry.kind) as u64
         );
-        let outcome: u8 = match rank_ord != |expression_ops|::EXPR_CMP_EQ {
-            true -> rank_ord,
+        let outcome: u8 = match rank_comparison != |expression_ops|::EXPR_CMP_EQ {
+            true -> rank_comparison,
             false ->
                 match left_entry.kind {
                     0u8 -> {
@@ -2109,17 +2109,17 @@ public machine proof_term_cmp_into(
         let outcome: u8 = match ty_ord != |expression_ops|::EXPR_CMP_EQ {
             true -> ty_ord,
             false -> {
-                let has_case_ord: u8 = |expression_ops|::cmp_bool(left_entry.has_case_id, right_entry.has_case_id);
-                let case_ord: u8 = match has_case_ord != |expression_ops|::EXPR_CMP_EQ {
-                    true -> has_case_ord,
+                let case_presence_comparison: u8 = |expression_ops|::cmp_bool(left_entry.has_case_id, right_entry.has_case_id);
+                let case_comparison: u8 = match case_presence_comparison != |expression_ops|::EXPR_CMP_EQ {
+                    true -> case_presence_comparison,
                     false ->
                         match left_entry.has_case_id {
                             true -> cmp_byte_spans_slice(left_bytes, left_entry.case_id, right_bytes, right_entry.case_id),
                             false -> |expression_ops|::EXPR_CMP_EQ
                         }
                 };
-                match case_ord != |expression_ops|::EXPR_CMP_EQ {
-                    true -> case_ord,
+                match case_comparison != |expression_ops|::EXPR_CMP_EQ {
+                    true -> case_comparison,
                     false -> {
                         let left_len: u64 = left_entry.child_len as u64;
                         let right_len: u64 = right_entry.child_len as u64;
@@ -2315,7 +2315,7 @@ public machine proof_term_cmp_into(
                 match ev_ord != |expression_ops|::EXPR_CMP_EQ {
                     true -> ev_ord,
                     false -> {
-                        let args_ord: u8 = cmp_math_arg_lists(
+                        let argument_list_comparison: u8 = cmp_math_arg_lists(
                             left_arguments,
                             left_bytes,
                             left_scalar_nodes,
@@ -2338,8 +2338,8 @@ public machine proof_term_cmp_into(
                             scalar_steps,
                             overflowed
                         );
-                        match args_ord != |expression_ops|::EXPR_CMP_EQ {
-                            true -> args_ord,
+                        match argument_list_comparison != |expression_ops|::EXPR_CMP_EQ {
+                            true -> argument_list_comparison,
                             false -> |expression_ops|::cmp_u64(left_entry.formal_scope as u64, right_entry.formal_scope as u64)
                         }
                     }
@@ -2425,16 +2425,16 @@ public machine proof_term_cmp_into(
         let outcome: u8 = match offset < left.length && offset < right.length {
             false -> |expression_ops|::cmp_u64(left.length, right.length),
             true -> {
-                let left_arg: MathArgumentEntry = left[offset];
-                let right_arg: MathArgumentEntry = right[offset];
-                let kind_ord: u8 = |expression_ops|::cmp_u64(left_arg.kind as u64, right_arg.kind as u64);
-                let arg_ord: u8 = match kind_ord != |expression_ops|::EXPR_CMP_EQ {
-                    true -> kind_ord,
+                let left_argument: MathArgumentEntry = left[offset];
+                let right_argument: MathArgumentEntry = right[offset];
+                let kind_comparison: u8 = |expression_ops|::cmp_u64(left_argument.kind as u64, right_argument.kind as u64);
+                let argument_comparison: u8 = match kind_comparison != |expression_ops|::EXPR_CMP_EQ {
+                    true -> kind_comparison,
                     false ->
-                        match left_arg.kind == MATH_ARG_FORMAL {
-                            true -> |expression_ops|::cmp_u64(left_arg.formal_position as u64, right_arg.formal_position as u64),
+                        match left_argument.kind == MATH_ARG_FORMAL {
+                            true -> |expression_ops|::cmp_u64(left_argument.formal_position as u64, right_argument.formal_position as u64),
                             false -> {
-                                let ty_ord: u8 = cmp_byte_spans_slice(left_bytes, left_arg.type_id, right_bytes, right_arg.type_id);
+                                let ty_ord: u8 = cmp_byte_spans_slice(left_bytes, left_argument.type_id, right_bytes, right_argument.type_id);
                                 match ty_ord != |expression_ops|::EXPR_CMP_EQ {
                                     true -> ty_ord,
                                     false ->
@@ -2444,13 +2444,13 @@ public machine proof_term_cmp_into(
                                             left_scalar_path_segments,
                                             left_scalar_arguments,
                                             left_scalar_limbs,
-                                            left_arg.scalar_node,
+                                            left_argument.scalar_node,
                                             right_scalar_nodes,
                                             right_scalar_projections,
                                             right_scalar_path_segments,
                                             right_scalar_arguments,
                                             right_scalar_limbs,
-                                            right_arg.scalar_node,
+                                            right_argument.scalar_node,
                                             sub_step_budget,
                                             scalar_steps,
                                             overflowed
@@ -2459,8 +2459,8 @@ public machine proof_term_cmp_into(
                             }
                         }
                 };
-                match arg_ord != |expression_ops|::EXPR_CMP_EQ {
-                    true -> arg_ord,
+                match argument_comparison != |expression_ops|::EXPR_CMP_EQ {
+                    true -> argument_comparison,
                     false ->
                         scan_args(
                             left,
@@ -2500,9 +2500,9 @@ public machine proof_term_cmp_into(
         let outcome: u8 = match ty_ord != |expression_ops|::EXPR_CMP_EQ {
             true -> ty_ord,
             false -> {
-                let pos_ord: u8 = |expression_ops|::cmp_u64(left_entry.position as u64, right_entry.position as u64);
-                match pos_ord != |expression_ops|::EXPR_CMP_EQ {
-                    true -> pos_ord,
+                let position_comparison: u8 = |expression_ops|::cmp_u64(left_entry.position as u64, right_entry.position as u64);
+                match position_comparison != |expression_ops|::EXPR_CMP_EQ {
+                    true -> position_comparison,
                     false ->
                         cmp_proj_field_lists(
                             left_proj_fields,
@@ -2557,9 +2557,9 @@ public machine proof_term_cmp_into(
         let outcome: u8 = match offset < left.length && offset < right.length {
             false -> |expression_ops|::cmp_u64(left.length, right.length),
             true -> {
-                let span_ord: u8 = cmp_byte_spans_slice(left_bytes, left[offset], right_bytes, right[offset]);
-                match span_ord != |expression_ops|::EXPR_CMP_EQ {
-                    true -> span_ord,
+                let span_comparison: u8 = cmp_byte_spans_slice(left_bytes, left[offset], right_bytes, right[offset]);
+                match span_comparison != |expression_ops|::EXPR_CMP_EQ {
+                    true -> span_comparison,
                     false -> scan_proj(left, left_bytes, right, right_bytes, offset + 1u64)
                 }
             }
@@ -2694,7 +2694,7 @@ public machine proof_term_hash_into(
         overflowed: @mutable bool8
     ) -> u64 {
         mutable sub_ovf: bool8 = false;
-        let out: u64 = |expr_scalar_hash|::scalar_term_hash_into_slice(
+        let output: u64 = |expr_scalar_hash|::scalar_term_hash_into_slice(
             state,
             scalar_nodes,
             scalar_projections,
@@ -2712,7 +2712,7 @@ public machine proof_term_hash_into(
             },
             false -> {}
         };
-        out
+        output
     }
 
     machine loop_hash(
@@ -2851,7 +2851,7 @@ public machine proof_term_hash_into(
             },
             1u8 -> {
                 let with_ev: u64 = hash_byte_span_slice(hash_byte_span_slice(with_kind, bytes, entry.type_id), bytes, entry.evidence);
-                let with_args: u64 = hash_math_args(
+                let with_arguments: u64 = hash_math_args(
                     with_ev,
                     arguments,
                     bytes,
@@ -2866,7 +2866,7 @@ public machine proof_term_hash_into(
                     scalar_hash_stack,
                     overflowed
                 );
-                let next_state: u64 = |expression_ops|::hash_mix_u8(with_args, entry.formal_scope);
+                let next_state: u64 = |expression_ops|::hash_mix_u8(with_arguments, entry.formal_scope);
                 loop_hash(
                     next_state,
                     entries,
@@ -2913,10 +2913,10 @@ public machine proof_term_hash_into(
                 )
             },
             3u8 -> {
-                let with_ty: u64 = hash_byte_span_slice(with_kind, bytes, entry.type_id);
+                let with_type: u64 = hash_byte_span_slice(with_kind, bytes, entry.type_id);
                 let with_case: u64 = match entry.has_case_id {
-                    true -> hash_byte_span_slice(|expression_ops|::hash_mix_u8(with_ty, 1u8), bytes, entry.case_id),
-                    false -> |expression_ops|::hash_mix_u8(with_ty, 0u8)
+                    true -> hash_byte_span_slice(|expression_ops|::hash_mix_u8(with_type, 1u8), bytes, entry.case_id),
+                    false -> |expression_ops|::hash_mix_u8(with_type, 0u8)
                 };
                 let with_count: u64 = |expression_ops|::hash_mix_u64(with_case, entry.child_len as u64);
                 let with_names: u64 = hash_field_names(with_count, fields, bytes, entry.child_start as u64, entry.child_len as u64);
@@ -3017,8 +3017,8 @@ public machine proof_term_hash_into(
                     next_steps
                 ),
             _ -> {
-                let with_pos: u64 = |expression_ops|::hash_mix_u64(hash_byte_span_slice(with_kind, bytes, entry.type_id), entry.position as u64);
-                let next_state: u64 = hash_proj_fields(with_pos, proj_fields, bytes, entry.child_start as u64, entry.child_len as u64);
+                let with_position: u64 = |expression_ops|::hash_mix_u64(hash_byte_span_slice(with_kind, bytes, entry.type_id), entry.position as u64);
+                let next_state: u64 = hash_proj_fields(with_position, proj_fields, bytes, entry.child_start as u64, entry.child_len as u64);
                 loop_hash(
                     next_state,
                     entries,
@@ -3102,26 +3102,26 @@ public machine proof_term_hash_into(
         let outcome: u64 = match position < end {
             false -> accumulator,
             true -> {
-                let arg: MathArgumentEntry = arguments[position];
-                let with_kind: u64 = |expression_ops|::hash_mix_u8(accumulator, arg.kind);
-                let next_acc: u64 = match arg.kind == MATH_ARG_FORMAL {
-                    true -> |expression_ops|::hash_mix_u64(with_kind, arg.formal_position as u64),
+                let math_argument_entry: MathArgumentEntry = arguments[position];
+                let with_kind: u64 = |expression_ops|::hash_mix_u8(accumulator, math_argument_entry.kind);
+                let next_accumulator: u64 = match math_argument_entry.kind == MATH_ARG_FORMAL {
+                    true -> |expression_ops|::hash_mix_u64(with_kind, math_argument_entry.formal_position as u64),
                     false ->
                         hash_scalar_one(
-                            hash_byte_span_slice(with_kind, bytes, arg.type_id),
+                            hash_byte_span_slice(with_kind, bytes, math_argument_entry.type_id),
                             scalar_nodes,
                             scalar_projections,
                             scalar_path_segments,
                             scalar_arguments,
                             scalar_limbs,
-                            arg.scalar_node,
+                            math_argument_entry.scalar_node,
                             sub_step_budget,
                             scalar_hash_stack,
                             overflowed
                         )
                 };
                 scan_args(
-                    next_acc,
+                    next_accumulator,
                     arguments,
                     bytes,
                     scalar_nodes,
@@ -3262,41 +3262,41 @@ public machine proof_term_hash_into(
 
 // Mirrors `clone_nested_proof_term`: deep clones proof-term table slices cleanly, failing closed on undersized destinations.
 public machine proof_term_clone_into(
-    src_entries: @[ProofTermEntry],
-    src_elements: @[u16],
-    src_fields: @[ProofTermFieldEntry],
-    src_arguments: @[MathArgumentEntry],
-    src_proj_fields: @[ByteSliceSpan],
-    src_bytes: @[u8],
-    dst_entries: @mutable [ProofTermEntry],
-    dst_entry_len: @mutable u64,
-    dst_elements: @mutable [u16],
-    dst_element_len: @mutable u64,
-    dst_fields: @mutable [ProofTermFieldEntry],
-    dst_field_len: @mutable u64,
-    dst_arguments: @mutable [MathArgumentEntry],
-    dst_argument_len: @mutable u64,
-    dst_proj_fields: @mutable [ByteSliceSpan],
-    dst_proj_field_len: @mutable u64,
-    dst_bytes: @mutable [u8],
-    dst_byte_len: @mutable u64
+    source_entries: @[ProofTermEntry],
+    source_elements: @[u16],
+    source_fields: @[ProofTermFieldEntry],
+    source_arguments: @[MathArgumentEntry],
+    source_proj_fields: @[ByteSliceSpan],
+    source_bytes: @[u8],
+    destination_entries: @mutable [ProofTermEntry],
+    destination_entry_length: @mutable u64,
+    destination_elements: @mutable [u16],
+    destination_element_length: @mutable u64,
+    destination_fields: @mutable [ProofTermFieldEntry],
+    destination_field_length: @mutable u64,
+    destination_arguments: @mutable [MathArgumentEntry],
+    destination_argument_length: @mutable u64,
+    destination_proj_fields: @mutable [ByteSliceSpan],
+    destination_proj_field_length: @mutable u64,
+    destination_bytes: @mutable [u8],
+    destination_byte_length: @mutable u64
 ) -> u8 {
-    let outcome: u8 = match src_entries.length > dst_entries.length || src_elements.length > dst_elements.length || src_fields.length > dst_fields.length
-            || src_arguments.length > dst_arguments.length || src_proj_fields.length > dst_proj_fields.length || src_bytes.length > dst_bytes.length {
+    let outcome: u8 = match source_entries.length > destination_entries.length || source_elements.length > destination_elements.length || source_fields.length > destination_fields.length
+            || source_arguments.length > destination_arguments.length || source_proj_fields.length > destination_proj_fields.length || source_bytes.length > destination_bytes.length {
         true -> |proof_terms|::PROOF_ERR_INVALID_KIND,
         false -> {
-            copy_entries(src_entries, dst_entries, 0u64, src_entries.length);
-            copy_elements(src_elements, dst_elements, 0u64, src_elements.length);
-            copy_fields(src_fields, dst_fields, 0u64, src_fields.length);
-            copy_args(src_arguments, dst_arguments, 0u64, src_arguments.length);
-            copy_proj(src_proj_fields, dst_proj_fields, 0u64, src_proj_fields.length);
-            _ = |slice_ops|::copy_bytes_range(src_bytes, dst_bytes, 0u64, 0u64, src_bytes.length);
-            $dst_entry_len = src_entries.length;
-            $dst_element_len = src_elements.length;
-            $dst_field_len = src_fields.length;
-            $dst_argument_len = src_arguments.length;
-            $dst_proj_field_len = src_proj_fields.length;
-            $dst_byte_len = src_bytes.length;
+            copy_entries(source_entries, destination_entries, 0u64, source_entries.length);
+            copy_elements(source_elements, destination_elements, 0u64, source_elements.length);
+            copy_fields(source_fields, destination_fields, 0u64, source_fields.length);
+            copy_args(source_arguments, destination_arguments, 0u64, source_arguments.length);
+            copy_proj(source_proj_fields, destination_proj_fields, 0u64, source_proj_fields.length);
+            _ = |slice_ops|::copy_bytes_range(source_bytes, destination_bytes, 0u64, 0u64, source_bytes.length);
+            $destination_entry_length = source_entries.length;
+            $destination_element_length = source_elements.length;
+            $destination_field_length = source_fields.length;
+            $destination_argument_length = source_arguments.length;
+            $destination_proj_field_length = source_proj_fields.length;
+            $destination_byte_length = source_bytes.length;
             |proof_terms|::PROOF_OK
         }
     };

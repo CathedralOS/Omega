@@ -1,5 +1,5 @@
 // IEEE-754 bit patterns, rounding and arithmetic over concrete operands.
-use ieee_meaning_order.omg as imo;
+use ieee_meaning_order.omg;
 
 // ============================================================================
 // Constants
@@ -550,33 +550,33 @@ public machine u256_shr_round(
 // ============================================================================
 
 public machine ieee_nan(
-) -> |imo|::IeeeMeaning {
-    |imo|::IeeeMeaning { tag: 0u8, payload: 0i64 }
+) -> |ieee_meaning_order|::IeeeMeaning {
+    |ieee_meaning_order|::IeeeMeaning { tag: 0u8, payload: 0i64 }
 }
 
 public machine ieee_neg_inf(
-) -> |imo|::IeeeMeaning {
-    |imo|::IeeeMeaning { tag: 1u8, payload: 0i64 }
+) -> |ieee_meaning_order|::IeeeMeaning {
+    |ieee_meaning_order|::IeeeMeaning { tag: 1u8, payload: 0i64 }
 }
 
 public machine ieee_pos_inf(
-) -> |imo|::IeeeMeaning {
-    |imo|::IeeeMeaning { tag: 2u8, payload: 0i64 }
+) -> |ieee_meaning_order|::IeeeMeaning {
+    |ieee_meaning_order|::IeeeMeaning { tag: 2u8, payload: 0i64 }
 }
 
 public machine ieee_neg_zero(
-) -> |imo|::IeeeMeaning {
-    |imo|::IeeeMeaning { tag: 3u8, payload: 0i64 }
+) -> |ieee_meaning_order|::IeeeMeaning {
+    |ieee_meaning_order|::IeeeMeaning { tag: 3u8, payload: 0i64 }
 }
 
 public machine ieee_pos_zero(
-) -> |imo|::IeeeMeaning {
-    |imo|::IeeeMeaning { tag: 4u8, payload: 0i64 }
+) -> |ieee_meaning_order|::IeeeMeaning {
+    |ieee_meaning_order|::IeeeMeaning { tag: 4u8, payload: 0i64 }
 }
 
 public machine ieee_signed_zero(
     is_negative: bool8
-) -> |imo|::IeeeMeaning {
+) -> |ieee_meaning_order|::IeeeMeaning {
     transition is_negative {
         true -> ieee_neg_zero(),
         false -> ieee_pos_zero()
@@ -585,7 +585,7 @@ public machine ieee_signed_zero(
 
 public machine ieee_signed_inf(
     is_negative: bool8
-) -> |imo|::IeeeMeaning {
+) -> |ieee_meaning_order|::IeeeMeaning {
     transition is_negative {
         true -> ieee_neg_inf(),
         false -> ieee_pos_inf()
@@ -595,8 +595,8 @@ public machine ieee_signed_inf(
 public machine ieee_finite_signed(
     is_negative: bool8,
     magnitude: u64
-) -> |imo|::IeeeMeaning {
-    let outcome: |imo|::IeeeMeaning = match magnitude == 0u64 {
+) -> |ieee_meaning_order|::IeeeMeaning {
+    let outcome: |ieee_meaning_order|::IeeeMeaning = match magnitude == 0u64 {
         true -> ieee_signed_zero(is_negative),
         false ->
             match magnitude > HALF_MAX_U64 {
@@ -604,8 +604,8 @@ public machine ieee_finite_signed(
                 false -> {
                     let signed_mag: i64 = magnitude as i64;
                     match is_negative {
-                        true -> |imo|::IeeeMeaning { tag: 4u8, payload: -signed_mag },
-                        false -> |imo|::IeeeMeaning { tag: 4u8, payload: signed_mag }
+                        true -> |ieee_meaning_order|::IeeeMeaning { tag: 4u8, payload: -signed_mag },
+                        false -> |ieee_meaning_order|::IeeeMeaning { tag: 4u8, payload: signed_mag }
                     }
                 }
             }
@@ -653,10 +653,10 @@ machine extract_finite_payload(
 
 public machine ieee_meaning_from_f32_bits(
     raw_bits: u32
-) -> |imo|::IeeeMeaning {
+) -> |ieee_meaning_order|::IeeeMeaning {
     let is_negative: bool8 = (raw_bits & F32_SIGN_BIT_U32) != 0u32;
     let magnitude_bits: u32 = raw_bits & F32_MAG_MASK_U32;
-    let outcome: |imo|::IeeeMeaning = match magnitude_bits > F32_INF_MAG_U32 {
+    let outcome: |ieee_meaning_order|::IeeeMeaning = match magnitude_bits > F32_INF_MAG_U32 {
         true -> ieee_nan(),
         false ->
             match magnitude_bits == F32_INF_MAG_U32 {
@@ -669,10 +669,10 @@ public machine ieee_meaning_from_f32_bits(
 
 public machine ieee_meaning_from_f64_bits(
     raw_bits: u64
-) -> |imo|::IeeeMeaning {
+) -> |ieee_meaning_order|::IeeeMeaning {
     let is_negative: bool8 = (raw_bits & SIGN_BIT_U64) != 0u64;
     let magnitude_bits: u64 = raw_bits & HALF_MAX_U64;
-    let outcome: |imo|::IeeeMeaning = match magnitude_bits > F64_INF_MAG_U64 {
+    let outcome: |ieee_meaning_order|::IeeeMeaning = match magnitude_bits > F64_INF_MAG_U64 {
         true -> ieee_nan(),
         false ->
             match magnitude_bits == F64_INF_MAG_U64 {
@@ -684,7 +684,7 @@ public machine ieee_meaning_from_f64_bits(
 }
 
 public machine ieee_meaning_to_f32_bits(
-    meaning: |imo|::IeeeMeaning
+    meaning: |ieee_meaning_order|::IeeeMeaning
 ) -> u32 {
     let outcome: u32 = match meaning.tag {
         0u8 -> F32_QNAN_BITS_U32,
@@ -710,7 +710,7 @@ public machine ieee_meaning_to_f32_bits(
 }
 
 public machine ieee_meaning_to_f64_bits(
-    meaning: |imo|::IeeeMeaning
+    meaning: |ieee_meaning_order|::IeeeMeaning
 ) -> u64 {
     let outcome: u64 = match meaning.tag {
         0u8 -> F64_QNAN_BITS_U64,
@@ -736,8 +736,8 @@ public machine ieee_meaning_to_f64_bits(
 // Structural equality on `IeeeMeaning`: retains signed zero (`-0.0 != +0.0`)
 // and treats `NaN == NaN`.
 public machine ieee_meaning_structural_eq(
-    left_value: |imo|::IeeeMeaning,
-    right_value: |imo|::IeeeMeaning
+    left_value: |ieee_meaning_order|::IeeeMeaning,
+    right_value: |ieee_meaning_order|::IeeeMeaning
 ) -> bool8 {
     let outcome: bool8 = match left_value.tag == right_value.tag {
         false -> false,
@@ -751,7 +751,7 @@ public machine ieee_meaning_structural_eq(
 }
 
 public machine ieee_is_negative(
-    meaning: |imo|::IeeeMeaning
+    meaning: |ieee_meaning_order|::IeeeMeaning
 ) -> bool8 {
     transition meaning.tag {
         1u8 -> true,
@@ -763,9 +763,9 @@ public machine ieee_is_negative(
 
 // Mirrors `ieee_negate` in `ieee_arith/basic_ops.rs`.
 public machine ieee_negate(
-    meaning: |imo|::IeeeMeaning
-) -> |imo|::IeeeMeaning {
-    let outcome: |imo|::IeeeMeaning = match meaning.tag {
+    meaning: |ieee_meaning_order|::IeeeMeaning
+) -> |ieee_meaning_order|::IeeeMeaning {
+    let outcome: |ieee_meaning_order|::IeeeMeaning = match meaning.tag {
         0u8 -> ieee_nan(),
         1u8 -> ieee_pos_inf(),
         2u8 -> ieee_neg_inf(),
@@ -776,7 +776,7 @@ public machine ieee_negate(
                 false ->
                     match meaning.payload == -9223372036854775808i64 {
                         true -> ieee_nan(),
-                        false -> |imo|::IeeeMeaning { tag: 4u8, payload: -meaning.payload }
+                        false -> |ieee_meaning_order|::IeeeMeaning { tag: 4u8, payload: -meaning.payload }
                     }
             },
         _ -> ieee_nan()
@@ -785,9 +785,9 @@ public machine ieee_negate(
 }
 
 public machine ieee_abs(
-    meaning: |imo|::IeeeMeaning
-) -> |imo|::IeeeMeaning {
-    let outcome: |imo|::IeeeMeaning = match meaning.tag {
+    meaning: |ieee_meaning_order|::IeeeMeaning
+) -> |ieee_meaning_order|::IeeeMeaning {
+    let outcome: |ieee_meaning_order|::IeeeMeaning = match meaning.tag {
         0u8 -> ieee_nan(),
         1u8 -> ieee_pos_inf(),
         2u8 -> ieee_pos_inf(),
@@ -797,7 +797,7 @@ public machine ieee_abs(
                 true ->
                     match meaning.payload == -9223372036854775808i64 {
                         true -> ieee_nan(),
-                        false -> |imo|::IeeeMeaning { tag: 4u8, payload: -meaning.payload }
+                        false -> |ieee_meaning_order|::IeeeMeaning { tag: 4u8, payload: -meaning.payload }
                     },
                 false -> meaning
             },
@@ -807,13 +807,13 @@ public machine ieee_abs(
 }
 
 public machine ieee_copysign(
-    magnitude_source: |imo|::IeeeMeaning,
-    sign_source: |imo|::IeeeMeaning
-) -> |imo|::IeeeMeaning {
-    let outcome: |imo|::IeeeMeaning = match magnitude_source.tag == 0u8 {
+    magnitude_source: |ieee_meaning_order|::IeeeMeaning,
+    sign_source: |ieee_meaning_order|::IeeeMeaning
+) -> |ieee_meaning_order|::IeeeMeaning {
+    let outcome: |ieee_meaning_order|::IeeeMeaning = match magnitude_source.tag == 0u8 {
         true -> ieee_nan(),
         false -> {
-            let positive_magnitude: |imo|::IeeeMeaning = ieee_abs(magnitude_source);
+            let positive_magnitude: |ieee_meaning_order|::IeeeMeaning = ieee_abs(magnitude_source);
             match ieee_is_negative(sign_source) {
                 true -> ieee_negate(positive_magnitude),
                 false -> positive_magnitude
@@ -825,7 +825,7 @@ public machine ieee_copysign(
 
 public machine ieee_classify(
     format: u8,
-    meaning: |imo|::IeeeMeaning
+    meaning: |ieee_meaning_order|::IeeeMeaning
 ) -> u8 {
     let outcome: u8 = match meaning.tag {
         0u8 -> IEEE_CLASS_NAN,
@@ -875,10 +875,10 @@ public machine ieee_classify(
 
 // Mirrors `ieee_min` in `ieee_arith/basic_ops.rs`.
 public machine ieee_min(
-    left_value: |imo|::IeeeMeaning,
-    right_value: |imo|::IeeeMeaning
-) -> |imo|::IeeeMeaning {
-    let outcome: |imo|::IeeeMeaning = match |imo|::ieee_lt(left_value, right_value) {
+    left_value: |ieee_meaning_order|::IeeeMeaning,
+    right_value: |ieee_meaning_order|::IeeeMeaning
+) -> |ieee_meaning_order|::IeeeMeaning {
+    let outcome: |ieee_meaning_order|::IeeeMeaning = match |ieee_meaning_order|::ieee_lt(left_value, right_value) {
         true -> left_value,
         false -> right_value
     };
@@ -887,10 +887,10 @@ public machine ieee_min(
 
 // Mirrors `ieee_max` in `ieee_arith/basic_ops.rs`.
 public machine ieee_max(
-    left_value: |imo|::IeeeMeaning,
-    right_value: |imo|::IeeeMeaning
-) -> |imo|::IeeeMeaning {
-    let outcome: |imo|::IeeeMeaning = match |imo|::ieee_lt(right_value, left_value) {
+    left_value: |ieee_meaning_order|::IeeeMeaning,
+    right_value: |ieee_meaning_order|::IeeeMeaning
+) -> |ieee_meaning_order|::IeeeMeaning {
+    let outcome: |ieee_meaning_order|::IeeeMeaning = match |ieee_meaning_order|::ieee_lt(right_value, left_value) {
         true -> left_value,
         false -> right_value
     };
@@ -902,10 +902,10 @@ public machine ieee_max(
 machine convert_format(
     source_format: u8,
     target_format: u8,
-    meaning: |imo|::IeeeMeaning
-) -> |imo|::IeeeMeaning {
+    meaning: |ieee_meaning_order|::IeeeMeaning
+) -> |ieee_meaning_order|::IeeeMeaning {
     let value: Operand = decode_operand(source_format, meaning);
-    let outcome: |imo|::IeeeMeaning = match {
+    let outcome: |ieee_meaning_order|::IeeeMeaning = match {
         value.tag == EXACT_PROD_ZERO -> ieee_signed_zero(value.is_negative),
         value.tag == EXACT_PROD_INF -> ieee_signed_inf(value.is_negative),
         value.tag == EXACT_PROD_FINITE ->
@@ -916,14 +916,14 @@ machine convert_format(
 }
 
 public machine ieee_widen_32_to_64(
-    meaning: |imo|::IeeeMeaning
-) -> |imo|::IeeeMeaning {
+    meaning: |ieee_meaning_order|::IeeeMeaning
+) -> |ieee_meaning_order|::IeeeMeaning {
     convert_format(IEEE_FMT_BINARY32, IEEE_FMT_BINARY64, meaning)
 }
 
 public machine ieee_narrow_64_to_32(
-    meaning: |imo|::IeeeMeaning
-) -> |imo|::IeeeMeaning {
+    meaning: |ieee_meaning_order|::IeeeMeaning
+) -> |ieee_meaning_order|::IeeeMeaning {
     convert_format(IEEE_FMT_BINARY64, IEEE_FMT_BINARY32, meaning)
 }
 
@@ -1003,12 +1003,12 @@ public machine dir_overflow(
     format: u8,
     rounding_direction: u8,
     is_negative: bool8
-) -> |imo|::IeeeMeaning {
+) -> |ieee_meaning_order|::IeeeMeaning {
     let max_magnitude: u64 = match format == IEEE_FMT_BINARY32 {
         true -> F32_MAX_FIN_MAG_U64,
         false -> F64_MAX_FIN_MAG_U64
     };
-    let outcome: |imo|::IeeeMeaning = match rounding_direction {
+    let outcome: |ieee_meaning_order|::IeeeMeaning = match rounding_direction {
         0u8 -> ieee_signed_inf(is_negative),
         1u8 -> ieee_finite_signed(is_negative, max_magnitude),
         2u8 ->
@@ -1029,7 +1029,7 @@ public machine dir_overflow(
 // Mirrors `cancel_zero` in `ieee_arith/arith_ops.rs`.
 public machine cancel_zero(
     rounding_direction: u8
-) -> |imo|::IeeeMeaning {
+) -> |ieee_meaning_order|::IeeeMeaning {
     transition rounding_direction == IEEE_DIR_RTN {
         true -> ieee_neg_zero(),
         false -> ieee_pos_zero()
@@ -1099,7 +1099,7 @@ machine emit_in_range_or_overflow(
     is_negative: bool8,
     quotient: u64,
     target_exponent: i64
-) -> |imo|::IeeeMeaning {
+) -> |ieee_meaning_order|::IeeeMeaning {
     let min_exponent: i64 = match format == IEEE_FMT_BINARY32 {
         true -> -149i64,
         false -> -1074i64
@@ -1120,7 +1120,7 @@ machine emit_in_range_or_overflow(
         true -> F32_TWO_P_U64,
         false -> F64_TWO_P_U64
     };
-    let outcome: |imo|::IeeeMeaning = match target_exponent > max_exponent {
+    let outcome: |ieee_meaning_order|::IeeeMeaning = match target_exponent > max_exponent {
         true -> dir_overflow(format, rounding_direction, is_negative),
         false ->
             match quotient < two_to_precision_minus_one {
@@ -1158,7 +1158,7 @@ machine finalize_positive_dyadic(
     target_exponent: i64,
     half_bit: bool8,
     sticky_bit: bool8
-) -> |imo|::IeeeMeaning {
+) -> |ieee_meaning_order|::IeeeMeaning {
     let two_to_precision_minus_one: u64 = match format == IEEE_FMT_BINARY32 {
         true -> F32_MIN_NORM_MAG_U64,
         false -> F64_MIN_NORM_MAG_U64
@@ -1169,7 +1169,7 @@ machine finalize_positive_dyadic(
     };
     let quotient_is_odd: bool8 = (quotient & 1u64) != 0u64;
     let should_round_up: bool8 = dir_round_up(rounding_direction, is_negative, quotient_is_odd, half_bit, sticky_bit);
-    let outcome: |imo|::IeeeMeaning = match should_round_up {
+    let outcome: |ieee_meaning_order|::IeeeMeaning = match should_round_up {
         false -> emit_in_range_or_overflow(format, rounding_direction, is_negative, quotient, target_exponent),
         true ->
             match quotient >= two_to_precision || target_exponent >= EXPONENT_SAFE_LIMIT {
@@ -1196,8 +1196,8 @@ public machine ieee_round_dyadic(
     significand: Uint256,
     exponent: i64,
     in_sticky: bool8
-) -> |imo|::IeeeMeaning {
-    let outcome: |imo|::IeeeMeaning = match {
+) -> |ieee_meaning_order|::IeeeMeaning {
+    let outcome: |ieee_meaning_order|::IeeeMeaning = match {
         u256_is_zero(significand) -> ieee_signed_zero(is_negative),
         exponent > EXPONENT_SAFE_LIMIT -> dir_overflow(format, rounding_direction, is_negative),
         exponent < -EXPONENT_SAFE_LIMIT -> {
@@ -1271,8 +1271,8 @@ machine combine_aligned_dyadics(
     right_is_negative: bool8,
     right_significand: Uint256,
     common_exponent: i64
-) -> |imo|::IeeeMeaning {
-    let outcome: |imo|::IeeeMeaning = match left_is_negative == right_is_negative {
+) -> |ieee_meaning_order|::IeeeMeaning {
+    let outcome: |ieee_meaning_order|::IeeeMeaning = match left_is_negative == right_is_negative {
         true -> ieee_round_dyadic(format, rounding_direction, left_is_negative, u256_add(aligned_left, right_significand), common_exponent, false),
         false -> {
             let ordering: u8 = u256_cmp(aligned_left, right_significand);
@@ -1296,10 +1296,10 @@ machine add_dyadic_ordered(
     right_is_negative: bool8,
     right_significand: Uint256,
     right_exponent: i64
-) -> |imo|::IeeeMeaning {
+) -> |ieee_meaning_order|::IeeeMeaning {
     let range_ok: bool8 = left_exponent >= -EXPONENT_SAFE_LIMIT && left_exponent <= EXPONENT_SAFE_LIMIT && right_exponent >= -EXPONENT_SAFE_LIMIT
         && right_exponent <= EXPONENT_SAFE_LIMIT && left_exponent >= right_exponent;
-    let outcome: |imo|::IeeeMeaning = match range_ok {
+    let outcome: |ieee_meaning_order|::IeeeMeaning = match range_ok {
         false -> ieee_nan(),
         true -> {
             let exponent_gap_i64: i64 = left_exponent - right_exponent;
@@ -1358,7 +1358,7 @@ machine add_dyadic(
     right_is_negative: bool8,
     right_significand: Uint256,
     right_exponent: i64
-) -> |imo|::IeeeMeaning {
+) -> |ieee_meaning_order|::IeeeMeaning {
     transition left_exponent < right_exponent {
         false ->
             add_dyadic_ordered(
@@ -1389,13 +1389,13 @@ machine add_dyadic(
 // The format bounds its significand to 53 bits and its exponent fits i32.
 public machine decode_operand(
     format: u8,
-    meaning: |imo|::IeeeMeaning
+    meaning: |ieee_meaning_order|::IeeeMeaning
 ) -> Operand {
     let outcome: Operand = match meaning.tag {
-        |imo|::MEANING_NEG_INF -> Operand { tag: EXACT_PROD_INF, is_negative: true, .. },
-        |imo|::MEANING_POS_INF -> Operand { tag: EXACT_PROD_INF, .. },
-        |imo|::MEANING_NEG_ZERO -> Operand { tag: EXACT_PROD_ZERO, is_negative: true, .. },
-        |imo|::MEANING_FINITE -> {
+        |ieee_meaning_order|::MEANING_NEG_INF -> Operand { tag: EXACT_PROD_INF, is_negative: true, .. },
+        |ieee_meaning_order|::MEANING_POS_INF -> Operand { tag: EXACT_PROD_INF, .. },
+        |ieee_meaning_order|::MEANING_NEG_ZERO -> Operand { tag: EXACT_PROD_ZERO, is_negative: true, .. },
+        |ieee_meaning_order|::MEANING_FINITE -> {
             let parts: FiniteExtraction = extract_finite_payload(meaning.payload);
             let max_finite: u64 = match format == IEEE_FMT_BINARY32 {
                 true -> F32_MAX_FIN_MAG_U64,
@@ -1416,8 +1416,8 @@ public machine decode_operand(
 
 machine exact_mul_product(
     format: u8,
-    left_value: |imo|::IeeeMeaning,
-    right_value: |imo|::IeeeMeaning
+    left_value: |ieee_meaning_order|::IeeeMeaning,
+    right_value: |ieee_meaning_order|::IeeeMeaning
 ) -> ExactProduct {
     let left: Operand = decode_operand(format, left_value);
     let right: Operand = decode_operand(format, right_value);
@@ -1443,11 +1443,11 @@ machine ieee_add_exact_product(
     format: u8,
     rounding_direction: u8,
     left: ExactProduct,
-    right_value: |imo|::IeeeMeaning
-) -> |imo|::IeeeMeaning {
+    right_value: |ieee_meaning_order|::IeeeMeaning
+) -> |ieee_meaning_order|::IeeeMeaning {
     let right: Operand = decode_operand(format, right_value);
     let opposite: bool8 = left.is_negative != right.is_negative;
-    let outcome: |imo|::IeeeMeaning = match {
+    let outcome: |ieee_meaning_order|::IeeeMeaning = match {
         left.tag == EXACT_PROD_NAN || right.tag == EXACT_PROD_NAN -> ieee_nan(),
         left.tag == EXACT_PROD_INF && right.tag == EXACT_PROD_INF && opposite -> ieee_nan(),
         left.tag == EXACT_PROD_INF -> ieee_signed_inf(left.is_negative),
@@ -1474,9 +1474,9 @@ machine ieee_add_exact_product(
 public machine ieee_add(
     format: u8,
     rounding_direction: u8,
-    left_value: |imo|::IeeeMeaning,
-    right_value: |imo|::IeeeMeaning
-) -> |imo|::IeeeMeaning {
+    left_value: |ieee_meaning_order|::IeeeMeaning,
+    right_value: |ieee_meaning_order|::IeeeMeaning
+) -> |ieee_meaning_order|::IeeeMeaning {
     let left: Operand = decode_operand(format, left_value);
     let product: ExactProduct = ExactProduct {
         tag: left.tag,
@@ -1491,9 +1491,9 @@ public machine ieee_add(
 public machine ieee_sub(
     format: u8,
     rounding_direction: u8,
-    left_value: |imo|::IeeeMeaning,
-    right_value: |imo|::IeeeMeaning
-) -> |imo|::IeeeMeaning {
+    left_value: |ieee_meaning_order|::IeeeMeaning,
+    right_value: |ieee_meaning_order|::IeeeMeaning
+) -> |ieee_meaning_order|::IeeeMeaning {
     ieee_add(format, rounding_direction, left_value, ieee_negate(right_value))
 }
 
@@ -1501,9 +1501,9 @@ public machine ieee_sub(
 public machine ieee_mul(
     format: u8,
     rounding_direction: u8,
-    left_value: |imo|::IeeeMeaning,
-    right_value: |imo|::IeeeMeaning
-) -> |imo|::IeeeMeaning {
+    left_value: |ieee_meaning_order|::IeeeMeaning,
+    right_value: |ieee_meaning_order|::IeeeMeaning
+) -> |ieee_meaning_order|::IeeeMeaning {
     let product: ExactProduct = exact_mul_product(format, left_value, right_value);
     transition product.tag {
         0u8 -> ieee_nan(),
@@ -1518,10 +1518,10 @@ public machine ieee_mul(
 public machine ieee_fma(
     format: u8,
     rounding_direction: u8,
-    factor_left: |imo|::IeeeMeaning,
-    factor_right: |imo|::IeeeMeaning,
-    addend: |imo|::IeeeMeaning
-) -> |imo|::IeeeMeaning {
+    factor_left: |ieee_meaning_order|::IeeeMeaning,
+    factor_right: |ieee_meaning_order|::IeeeMeaning,
+    addend: |ieee_meaning_order|::IeeeMeaning
+) -> |ieee_meaning_order|::IeeeMeaning {
     ieee_add_exact_product(format, rounding_direction, exact_mul_product(format, factor_left, factor_right), addend)
 }
 
@@ -1532,8 +1532,8 @@ public machine ieee_from_u128(
     is_negative: bool8,
     high_word: u64,
     low_word: u64
-) -> |imo|::IeeeMeaning {
-    let outcome: |imo|::IeeeMeaning = match high_word == 0u64 && low_word == 0u64 {
+) -> |ieee_meaning_order|::IeeeMeaning {
+    let outcome: |ieee_meaning_order|::IeeeMeaning = match high_word == 0u64 && low_word == 0u64 {
         true -> ieee_pos_zero(),
         false -> ieee_round_dyadic(format, rounding_direction, is_negative, u256_from_u128_parts(high_word, low_word), 0i64, false)
     };

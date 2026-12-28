@@ -57,17 +57,17 @@ machine find_unique_carrier_step(
     byte_length: u64,
     target: u32,
     found_count: u64,
-    first_idx: u64
+    first_index: u64
 ) -> UniqueRow
     requires entry_index <= byte_length
     requires byte_length <= types.length
     terminates by byte_length - entry_index
 {
     let outcome: UniqueRow = match entry_index == byte_length {
-        true -> UniqueRow { unique: found_count == 1u64, index: first_idx },
+        true -> UniqueRow { unique: found_count == 1u64, index: first_index },
         false -> {
             match types[entry_index].type_id != target {
-                true -> find_unique_carrier_step(types, entry_index + 1u64, byte_length, target, found_count, first_idx),
+                true -> find_unique_carrier_step(types, entry_index + 1u64, byte_length, target, found_count, first_index),
                 false -> {
                     match found_count == 0u64 {
                         true -> find_unique_carrier_step(types, entry_index + 1u64, byte_length, target, 1u64, entry_index),
@@ -135,16 +135,16 @@ machine carrier_compatible(
 // Mirrors `inline_carrier_declaration(types, field)`.
 public machine inline_carrier_declaration(
     types: @[InlineCarrierTypeRow],
-    types_len: u64,
+    types_length: u64,
     field: InlineCarrierFieldRow
 ) -> InlineCarrierLookup
-    requires types_len <= types.length
+    requires types_length <= types.length
 {
     let outcome: InlineCarrierLookup = match field.is_erased || !field.has_inline_carrier {
         true -> InlineCarrierLookup { found: false, carrier_index: 0u64 },
         false -> {
-            let unit_value: UniqueRow = find_unique_carrier_step(types, 0u64, types_len, field.carrier_type_id, 0u64, 0u64);
-            match unit_value.unique && unit_value.index < types_len {
+            let unit_value: UniqueRow = find_unique_carrier_step(types, 0u64, types_length, field.carrier_type_id, 0u64, 0u64);
+            match unit_value.unique && unit_value.index < types_length {
                 false -> InlineCarrierLookup { found: false, carrier_index: 0u64 },
                 true -> {
                     match carrier_compatible(field, types[unit_value.index], false) {
@@ -160,25 +160,25 @@ public machine inline_carrier_declaration(
 
 machine validate_fields_step(
     types: @[InlineCarrierTypeRow],
-    types_len: u64,
+    types_length: u64,
     fields: @[InlineCarrierFieldRow],
     entry_index: u64,
-    fields_len: u64
+    fields_length: u64
 ) -> InlineCarrierValidation
-    requires types_len <= types.length
-    requires entry_index <= fields_len
-    requires fields_len <= fields.length
-    terminates by fields_len - entry_index
+    requires types_length <= types.length
+    requires entry_index <= fields_length
+    requires fields_length <= fields.length
+    terminates by fields_length - entry_index
 {
-    let outcome: InlineCarrierValidation = match entry_index == fields_len {
+    let outcome: InlineCarrierValidation = match entry_index == fields_length {
         true -> InlineCarrierValidation { status: IC_OK, failing_field_id: 0u32 },
         false -> {
             let field: InlineCarrierFieldRow = fields[entry_index];
             match !field.has_inline_carrier {
-                true -> validate_fields_step(types, types_len, fields, entry_index + 1u64, fields_len),
+                true -> validate_fields_step(types, types_length, fields, entry_index + 1u64, fields_length),
                 false -> {
-                    let unit_value: UniqueRow = find_unique_carrier_step(types, 0u64, types_len, field.carrier_type_id, 0u64, 0u64);
-                    match unit_value.unique && unit_value.index < types_len {
+                    let unit_value: UniqueRow = find_unique_carrier_step(types, 0u64, types_length, field.carrier_type_id, 0u64, 0u64);
+                    match unit_value.unique && unit_value.index < types_length {
                         false -> InlineCarrierValidation {
                                 status: IC_ERR_NO_EXACT_CARRIER,
                                 failing_field_id: field.field_id
@@ -195,7 +195,7 @@ machine validate_fields_step(
                                                 status: IC_ERR_CONTRACT_MISMATCH,
                                                 failing_field_id: field.field_id
                                             },
-                                        true -> validate_fields_step(types, types_len, fields, entry_index + 1u64, fields_len)
+                                        true -> validate_fields_step(types, types_length, fields, entry_index + 1u64, fields_length)
                                     }
                                 }
                             }
@@ -211,12 +211,12 @@ machine validate_fields_step(
 // Mirrors `validate_inline_carriers(types, declaration)`.
 public machine validate_inline_carriers(
     types: @[InlineCarrierTypeRow],
-    types_len: u64,
+    types_length: u64,
     fields: @[InlineCarrierFieldRow],
-    fields_len: u64
+    fields_length: u64
 ) -> InlineCarrierValidation
-    requires types_len <= types.length
-    requires fields_len <= fields.length
+    requires types_length <= types.length
+    requires fields_length <= fields.length
 {
-    validate_fields_step(types, types_len, fields, 0u64, fields_len)
+    validate_fields_step(types, types_length, fields, 0u64, fields_length)
 }

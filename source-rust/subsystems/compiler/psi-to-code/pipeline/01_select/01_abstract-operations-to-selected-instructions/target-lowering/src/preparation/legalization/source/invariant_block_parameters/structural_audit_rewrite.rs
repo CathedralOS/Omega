@@ -16,7 +16,7 @@ use terminal_psi::{RecordFieldValue, StructuralAccess, StructuralParameterDeclar
 
 fn audit_call_places(
     call: &LegalizedScalarCall,
-    use_block_idx: usize,
+    use_block_index: usize,
     dominance: &CfgDominance,
     candidates: &DenseIdMap<PlaceId, (usize, BlockId, StructuralParameterDeclaration)>,
     resolved: &DenseIdMap<PlaceId, StructuralRoot>,
@@ -38,10 +38,10 @@ fn audit_call_places(
         }
     }
     if !call.access_bindings.is_empty() {
-        for arg in call.arguments.iter() {
+        for argument in call.arguments.iter() {
             if let LegalizedScalarArgument::Structural {
                 semantic, target, ..
-            } = arg
+            } = argument
             {
                 if resolved.contains_key(&semantic.place) {
                     rejected.insert(semantic.place);
@@ -52,10 +52,10 @@ fn audit_call_places(
             }
         }
     }
-    for arg in call.arguments.iter() {
+    for argument in call.arguments.iter() {
         let LegalizedScalarArgument::Structural {
             semantic, target, ..
-        } = arg
+        } = argument
         else {
             continue;
         };
@@ -73,9 +73,10 @@ fn audit_call_places(
                 rejected.insert(place);
                 continue;
             };
-            let ok = dominance
-                .dominates(root.effective_def_block(dominance.entry_idx), use_block_idx)
-                && target.root_structural_type == param_decl.structural_type
+            let ok = dominance.dominates(
+                root.effective_def_block(dominance.entry_idx),
+                use_block_index,
+            ) && target.root_structural_type == param_decl.structural_type
                 && target.source
                     == TargetStructuralArgumentSource::BlockParameter {
                         block: param_block,
@@ -89,34 +90,35 @@ fn audit_call_places(
 }
 
 pub(super) fn audit_instruction_places(
-    instr: &LegalizedScalarInstruction,
-    use_block_idx: usize,
+    instruction: &LegalizedScalarInstruction,
+    use_block_index: usize,
     dominance: &CfgDominance,
     candidates: &DenseIdMap<PlaceId, (usize, BlockId, StructuralParameterDeclaration)>,
     resolved: &DenseIdMap<PlaceId, StructuralRoot>,
     rejected: &mut DenseIdSet<PlaceId>,
 ) {
-    let check_generic = |place: PlaceId,
-                         allow_owned_home: bool,
-                         rejected: &mut DenseIdSet<PlaceId>| {
-        if let Some(root) = resolved.get(&place)
-            && (!dominance.dominates(root.effective_def_block(dominance.entry_idx), use_block_idx)
-                || (!allow_owned_home && root.is_owned_home()))
-        {
-            rejected.insert(place);
-        }
-    };
+    let check_generic =
+        |place: PlaceId, allow_owned_home: bool, rejected: &mut DenseIdSet<PlaceId>| {
+            if let Some(root) = resolved.get(&place)
+                && (!dominance.dominates(
+                    root.effective_def_block(dominance.entry_idx),
+                    use_block_index,
+                ) || (!allow_owned_home && root.is_owned_home()))
+            {
+                rejected.insert(place);
+            }
+        };
     let reject_if_candidate = |place: PlaceId, rejected: &mut DenseIdSet<PlaceId>| {
         if resolved.contains_key(&place) {
             rejected.insert(place);
         }
     };
 
-    match &instr.kind {
+    match &instruction.kind {
         Kind::Call(call) => {
             audit_call_places(
                 call,
-                use_block_idx,
+                use_block_index,
                 dominance,
                 candidates,
                 resolved,
@@ -175,9 +177,10 @@ pub(super) fn audit_instruction_places(
                     }
                     StructuralScalarStoreDestination::OwnedResult { .. } => false,
                 };
-                let ok = dominance
-                    .dominates(root.effective_def_block(dominance.entry_idx), use_block_idx)
-                    && dest_ok
+                let ok = dominance.dominates(
+                    root.effective_def_block(dominance.entry_idx),
+                    use_block_index,
+                ) && dest_ok
                     && (!is_view_descriptor || !path.is_empty())
                     && root.store_destination().is_some();
                 if !ok {
@@ -203,9 +206,10 @@ pub(super) fn audit_instruction_places(
                     }
                     StructuralScalarStoreDestination::OwnedResult { .. } => false,
                 };
-                let ok = dominance
-                    .dominates(root.effective_def_block(dominance.entry_idx), use_block_idx)
-                    && dest_ok
+                let ok = dominance.dominates(
+                    root.effective_def_block(dominance.entry_idx),
+                    use_block_index,
+                ) && dest_ok
                     && (!is_view_descriptor || !path.is_empty())
                     && root.store_destination().is_some();
                 if !ok {
@@ -444,7 +448,7 @@ pub(super) fn audit_instruction_places(
 
 pub(super) fn audit_terminator_places(
     terminator: &Terminator,
-    use_block_idx: usize,
+    use_block_index: usize,
     dominance: &CfgDominance,
     candidates: &DenseIdMap<PlaceId, (usize, BlockId, StructuralParameterDeclaration)>,
     resolved: &DenseIdMap<PlaceId, StructuralRoot>,
@@ -454,7 +458,7 @@ pub(super) fn audit_terminator_places(
         for (_, call) in succ.cleanup_calls.iter() {
             audit_call_places(
                 call,
-                use_block_idx,
+                use_block_index,
                 dominance,
                 candidates,
                 resolved,
@@ -464,8 +468,10 @@ pub(super) fn audit_terminator_places(
         for binding in &succ.structural_bindings {
             if !resolved.contains_key(&binding.semantic.parameter)
                 && let Some(root) = resolved.get(&binding.semantic.argument.place)
-                && !dominance
-                    .dominates(root.effective_def_block(dominance.entry_idx), use_block_idx)
+                && !dominance.dominates(
+                    root.effective_def_block(dominance.entry_idx),
+                    use_block_index,
+                )
             {
                 rejected.insert(binding.semantic.argument.place);
             }
@@ -484,10 +490,12 @@ pub(super) fn audit_terminator_places(
         Terminator::StructuralCase { source, cases, .. } => {
             let place = source.place();
             if let Some(root) = resolved.get(&place) {
-                let ok = dominance
-                    .dominates(root.effective_def_block(dominance.entry_idx), use_block_idx)
-                    && matches!(source, LegalizedStructuralCaseSource::BlockParameter { .. })
-                    && root.case_source().is_some();
+                let ok =
+                    dominance.dominates(
+                        root.effective_def_block(dominance.entry_idx),
+                        use_block_index,
+                    ) && matches!(source, LegalizedStructuralCaseSource::BlockParameter { .. })
+                        && root.case_source().is_some();
                 if !ok {
                     rejected.insert(place);
                 }
@@ -501,7 +509,7 @@ pub(super) fn audit_terminator_places(
                 for (_, call) in case.cleanup_calls.iter() {
                     audit_call_places(
                         call,
-                        use_block_idx,
+                        use_block_index,
                         dominance,
                         candidates,
                         resolved,
@@ -511,8 +519,10 @@ pub(super) fn audit_terminator_places(
                 for binding in case.structural_bindings.iter() {
                     if !resolved.contains_key(&binding.semantic.parameter)
                         && let Some(root) = resolved.get(&binding.semantic.argument.place)
-                        && !dominance
-                            .dominates(root.effective_def_block(dominance.entry_idx), use_block_idx)
+                        && !dominance.dominates(
+                            root.effective_def_block(dominance.entry_idx),
+                            use_block_index,
+                        )
                     {
                         rejected.insert(binding.semantic.argument.place);
                     }
@@ -522,7 +532,7 @@ pub(super) fn audit_terminator_places(
         Terminator::InvokeNoNormal { call, .. } => {
             audit_call_places(
                 call,
-                use_block_idx,
+                use_block_index,
                 dominance,
                 candidates,
                 resolved,
@@ -538,9 +548,9 @@ pub(super) fn audit_terminator_places(
             structural_arguments,
             ..
         } => {
-            for arg in structural_arguments.iter() {
-                if resolved.contains_key(&arg.place) {
-                    rejected.insert(arg.place);
+            for argument in structural_arguments.iter() {
+                if resolved.contains_key(&argument.place) {
+                    rejected.insert(argument.place);
                 }
             }
         }
@@ -552,7 +562,7 @@ pub(super) fn audit_terminator_places(
             for (_, call) in calls.iter() {
                 audit_call_places(
                     call,
-                    use_block_idx,
+                    use_block_index,
                     dominance,
                     candidates,
                     resolved,
@@ -632,10 +642,10 @@ fn rewrite_call_places(
     resolved: &DenseIdMap<PlaceId, StructuralRoot>,
 ) {
     mutate_arc_slice(&mut call.arguments, |arguments| {
-        for arg in arguments {
+        for argument in arguments {
             let LegalizedScalarArgument::Structural {
                 semantic, target, ..
-            } = arg
+            } = argument
             else {
                 continue;
             };

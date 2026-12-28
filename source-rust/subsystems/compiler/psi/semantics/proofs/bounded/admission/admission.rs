@@ -194,15 +194,15 @@ pub enum EvidenceError {
 }
 
 impl std::fmt::Display for EvidenceError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::ProofEvidence(error) => write!(f, "proof evidence: {error}"),
+            Self::ProofEvidence(error) => write!(formatter, "proof evidence: {error}"),
             Self::MalformedProposition(_)
             | Self::Kernel(_)
             | Self::AdmissionCannotReplaceDerivation
             | Self::AdmissionSiteMismatch
             | Self::AdmissionNotAcceptedByProfile
-            | Self::SourceCheckedOutsideOperation => write!(f, "{self:?}"),
+            | Self::SourceCheckedOutsideOperation => write!(formatter, "{self:?}"),
         }
     }
 }

@@ -104,8 +104,8 @@ public machine verify_executable_image_header(
                                         false -> false,
                                         true -> {
                                             let pe_offset: u64 = u32_from_le_bytes(header[60u64], header[61u64], header[62u64], header[63u64]) as u64;
-                                            let max_pe_offset: u64 = header.length - 24u64;
-                                            match pe_offset > max_pe_offset {
+                                            let maximum_pe_offset: u64 = header.length - 24u64;
+                                            match pe_offset > maximum_pe_offset {
                                                 true -> false,
                                                 false -> {
                                                     let expected_machine: u16 = match image_format == IMAGE_FORMAT_PE_X64 {
@@ -431,11 +431,11 @@ public machine search_grant_path(
             match first.start <= pool.length && first.len <= pool.length - first.start {
                 false -> GrantSearchResult { found: false, index: 0u64 },
                 true -> {
-                    let first_cmp: u8 = compare_byte_slices(pool, first.start, first.len, logical_path);
-                    match first_cmp == 1u8 {
+                    let first_comparison: u8 = compare_byte_slices(pool, first.start, first.len, logical_path);
+                    match first_comparison == 1u8 {
                         true -> GrantSearchResult { found: true, index: 0u64 },
                         false ->
-                            match first_cmp == 2u8 {
+                            match first_comparison == 2u8 {
                                 true -> GrantSearchResult { found: false, index: 0u64 },
                                 false -> {
                                     let last_index: u64 = grants.length - 1u64;
@@ -446,11 +446,11 @@ public machine search_grant_path(
                                             match last.start <= pool.length && last.len <= pool.length - last.start {
                                                 false -> GrantSearchResult { found: false, index: grants.length },
                                                 true -> {
-                                                    let last_cmp: u8 = compare_byte_slices(pool, last.start, last.len, logical_path);
-                                                    match last_cmp == 1u8 {
+                                                    let last_comparison: u8 = compare_byte_slices(pool, last.start, last.len, logical_path);
+                                                    match last_comparison == 1u8 {
                                                         true -> GrantSearchResult { found: true, index: last_index },
                                                         false ->
-                                                            match last_cmp == 0u8 {
+                                                            match last_comparison == 0u8 {
                                                                 true -> GrantSearchResult { found: false, index: grants.length },
                                                                 false -> bsearch_interior(pool, grants, logical_path, last_index, 1u64, last_index - 1u64)
                                                             }
@@ -489,17 +489,17 @@ public machine search_grant_path(
                 match half <= span_minus_one && half < limit_index - low_index {
                     false -> GrantSearchResult { found: false, index: low_index },
                     true -> {
-                        let mid: u64 = low_index + half;
-                        let row: GrantPathSlice = group[mid];
+                        let midpoint: u64 = low_index + half;
+                        let row: GrantPathSlice = group[midpoint];
                         match row.start <= position.length && row.len <= position.length - row.start {
-                            false -> GrantSearchResult { found: false, index: mid },
+                            false -> GrantSearchResult { found: false, index: midpoint },
                             true -> {
                                 let cmp: u8 = compare_byte_slices(position, row.start, row.len, needle);
                                 match cmp == 1u8 {
-                                    true -> GrantSearchResult { found: true, index: mid },
+                                    true -> GrantSearchResult { found: true, index: midpoint },
                                     false ->
                                         match cmp == 0u8 {
-                                            true -> bsearch_interior(position, group, needle, limit_index, mid + 1u64, span_minus_one - half),
+                                            true -> bsearch_interior(position, group, needle, limit_index, midpoint + 1u64, span_minus_one - half),
                                             false -> bsearch_interior(position, group, needle, limit_index, low_index, half)
                                         }
                                 }
@@ -749,24 +749,24 @@ machine sift_down_slices(
     pool: @[u8],
     array: @mutable [GrantPathSlice],
     root: u64,
-    heap_len: u64
+    heap_length: u64
 )
-    requires heap_len <= array.length
-    requires root <= heap_len
-    terminates by heap_len - root
+    requires heap_length <= array.length
+    requires root <= heap_length
+    terminates by heap_length - root
 {
-    match root < heap_len && root < 9223372036854775807u64 {
+    match root < heap_length && root < 9223372036854775807u64 {
         false -> {},
         true -> {
             let left: u64 = root * 2u64 + 1u64;
-            match left < heap_len {
+            match left < heap_length {
                 false -> {},
                 true -> {
                     let after_left: u64 = match compare_two_pool_slices(pool, array[left], array[root]) == 2u8 {
                         true -> left,
                         false -> root
                     };
-                    let largest: u64 = match left + 1u64 < heap_len {
+                    let largest: u64 = match left + 1u64 < heap_length {
                         true -> {
                             let right: u64 = left + 1u64;
                             match compare_two_pool_slices(pool, array[right], array[after_left]) == 2u8 {
@@ -776,13 +776,13 @@ machine sift_down_slices(
                         },
                         false -> after_left
                     };
-                    match largest > root && largest < heap_len && heap_len - largest < heap_len - root {
+                    match largest > root && largest < heap_length && heap_length - largest < heap_length - root {
                         false -> {},
                         true -> {
                             let temporary: GrantPathSlice = array[root];
                             array[root] = array[largest];
                             array[largest] = temporary;
-                            sift_down_slices(pool, array, largest, heap_len)
+                            sift_down_slices(pool, array, largest, heap_length)
                         }
                     }
                 }
@@ -834,22 +834,22 @@ machine extract_heap_slices(
 
 machine copy_slice_bytes(
     source: @[u8],
-    src_start: u64,
+    source_start: u64,
     destination: @mutable [u8],
-    dst_start: u64,
+    destination_start: u64,
     byte_length: u64,
     index: u64
 )
-    requires src_start <= source.length && byte_length <= source.length - src_start
-    requires dst_start <= destination.length && byte_length <= destination.length - dst_start
+    requires source_start <= source.length && byte_length <= source.length - source_start
+    requires destination_start <= destination.length && byte_length <= destination.length - destination_start
     requires index <= byte_length
     terminates by byte_length - index
 {
     match index < byte_length {
         false -> {},
         true -> {
-            destination[dst_start + index] = source[src_start + index];
-            copy_slice_bytes(source, src_start, destination, dst_start, byte_length, index + 1u64)
+            destination[destination_start + index] = source[source_start + index];
+            copy_slice_bytes(source, source_start, destination, destination_start, byte_length, index + 1u64)
         }
     };
 }
@@ -893,11 +893,11 @@ public machine build_flat_byte_paths(
                                         },
                                         false -> {}
                                     };
-                                    let dup_idx: u64 = find_adjacent_duplicate(raw_bytes, @sorted_scratch[0u64..count], 1u64);
-                                    match dup_idx < count {
+                                    let dup_index: u64 = find_adjacent_duplicate(raw_bytes, @sorted_scratch[0u64..count], 1u64);
+                                    match dup_index < count {
                                         true -> FlatBytePathsSummary {
                                                 status: FLAT_PATHS_ERR_DUPLICATE_PATH,
-                                                offending_index: dup_idx,
+                                                offending_index: dup_index,
                                                 ..
                                             },
                                         false -> {
@@ -1083,44 +1083,44 @@ public machine flat_byte_paths_contains(
         offs: @[u64],
         count: u64,
         target: @[u8],
-        lo: u64,
-        hi: u64
+        lower_bound: u64,
+        upper_bound: u64
     ) -> bool8
         requires count < offs.length
-        requires lo <= hi && hi <= count
-        terminates by hi - lo
+        requires lower_bound <= upper_bound && upper_bound <= count
+        terminates by upper_bound - lower_bound
     {
-        let outcome: bool8 = match lo < hi {
+        let outcome: bool8 = match lower_bound < upper_bound {
             false -> false,
             true -> {
-                let mid: u64 = lo + (hi - lo) / 2u64;
-                match mid >= lo && mid < hi && mid < count && mid + 1u64 < offs.length {
+                let midpoint: u64 = lower_bound + (upper_bound - lower_bound) / 2u64;
+                match midpoint >= lower_bound && midpoint < upper_bound && midpoint < count && midpoint + 1u64 < offs.length {
                     false -> false,
                     true -> {
-                        let slice: u64 = offs[mid];
-                        let entry: u64 = offs[mid + 1u64];
+                        let slice: u64 = offs[midpoint];
+                        let entry: u64 = offs[midpoint + 1u64];
                         match slice <= entry && slice <= pool.length && entry <= pool.length {
                             false -> false,
                             true -> {
-                                let entry_len: u64 = entry - slice;
-                                match entry_len <= pool.length - slice {
+                                let entry_length: u64 = entry - slice;
+                                match entry_length <= pool.length - slice {
                                     false -> false,
                                     true -> {
-                                        let cmp: u8 = compare_byte_slices(pool, slice, entry_len, target);
+                                        let cmp: u8 = compare_byte_slices(pool, slice, entry_length, target);
                                         match cmp == 1u8 {
                                             true -> true,
                                             false ->
                                                 match cmp == 0u8 {
                                                     true -> {
-                                                        let next_lo: u64 = mid + 1u64;
-                                                        match next_lo <= hi && hi - next_lo < hi - lo {
-                                                            true -> bsearch_flat(pool, offs, count, target, next_lo, hi),
+                                                        let next_low: u64 = midpoint + 1u64;
+                                                        match next_low <= upper_bound && upper_bound - next_low < upper_bound - lower_bound {
+                                                            true -> bsearch_flat(pool, offs, count, target, next_low, upper_bound),
                                                             false -> false
                                                         }
                                                     },
                                                     false -> {
-                                                        match mid - lo < hi - lo {
-                                                            true -> bsearch_flat(pool, offs, count, target, lo, mid),
+                                                        match midpoint - lower_bound < upper_bound - lower_bound {
+                                                            true -> bsearch_flat(pool, offs, count, target, lower_bound, midpoint),
                                                             false -> false
                                                         }
                                                     }

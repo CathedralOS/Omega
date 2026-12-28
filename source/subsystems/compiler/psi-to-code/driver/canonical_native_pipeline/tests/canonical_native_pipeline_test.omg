@@ -3,10 +3,10 @@
 // across Linux ELF64 (x86-64 + ARM64), Windows PE64 (x86-64), and signed macOS Mach-O (ARM64).
 
 use {system}/virtual_memory/pages.omg as vm_pages;
-use {system}/virtual_memory/virtual_memory.omg as vm;
+use {system}/virtual_memory/virtual_memory.omg;
 use {compiler_foundation}/optimization-selections/catalog.omg;
 use {compiler_foundation}/optimization-selections/selections.omg;
-use {function_identity}/function_identity.omg as fi;
+use {function_identity}/function_identity.omg;
 use {native_machine_forms}/entry.omg as publication;
 use {psi_artifact_codec}/publication/canonical_publish.omg;
 use {psi_artifact_codec}/publication/closed_module.omg;
@@ -26,7 +26,7 @@ use canonical_native_pipeline.omg as entry;
 use psiart_to_canonical_native.omg as psiart_bridge;
 use {psiart_to_admitted_input}/psiart_to_admitted_input.omg as admission;
 use {psiart_to_admitted_input}/lowering/value_types.omg;
-use {psiart_to_admitted_input}/lowering/zeroed_record_fields.omg as zrf;
+use {psiart_to_admitted_input}/lowering/zeroed_record_fields.omg;
 use {psi_artifact_wire}/codecs/layout/record_inputs.omg as inputs;
 use {psi_artifact_codec}/publication/declaration_tags.omg as selectors;
 
@@ -50,10 +50,10 @@ public data CanonicalNativeTestBufs {
     image_output: [u8; 131072];
 }
 
-public data CanonicalNativeTestFn = machine(bufs: @mutable CanonicalNativeTestBufs) reaches |vm|::OsPageMemory crashes? Trap;
+public data CanonicalNativeTestFn = machine(bufs: @mutable CanonicalNativeTestBufs) reaches |virtual_memory|::OsPageMemory crashes? Trap;
 
 public machine with_canonical_native_bufs<const Test: CanonicalNativeTestFn>()
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     match |vm_pages|::allocate_zeroed::<CanonicalNativeTestBufs>(1u64) {
@@ -61,15 +61,15 @@ public machine with_canonical_native_bufs<const Test: CanonicalNativeTestFn>()
             crash Trap;
         },
         |vm_pages|::ZeroedAllocation::Ready { storage as raw_bufs } -> {
-            mutable bufs_page: |vm_pages|::PageBuffer<CanonicalNativeTestBufs> = move raw_bufs;
-            let bufs_slice: @mutable [CanonicalNativeTestBufs] = |vm_pages|::as_mut_slice::<CanonicalNativeTestBufs>(@mutable bufs_page);
-            match bufs_slice.length >= 1u64 {
+            mutable buffers_page: |vm_pages|::PageBuffer<CanonicalNativeTestBufs> = move raw_bufs;
+            let buffers_slice: @mutable [CanonicalNativeTestBufs] = |vm_pages|::as_mut_slice::<CanonicalNativeTestBufs>(@mutable buffers_page);
+            match buffers_slice.length >= 1u64 {
                 true -> {
-                    Test(@mutable bufs_slice[0u64]);
-                    |vm_pages|::release_plain::<CanonicalNativeTestBufs>(move bufs_page);
+                    Test(@mutable buffers_slice[0u64]);
+                    |vm_pages|::release_plain::<CanonicalNativeTestBufs>(move buffers_page);
                 },
                 false -> {
-                    |vm_pages|::release_plain::<CanonicalNativeTestBufs>(move bufs_page);
+                    |vm_pages|::release_plain::<CanonicalNativeTestBufs>(move buffers_page);
                     crash Trap;
                 }
             }
@@ -81,7 +81,7 @@ public trait CanonicalNativePipelineTests {
     machine run(
         bufs: @mutable CanonicalNativeTestBufs
     )
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
         crashes? Trap;
 }
 
@@ -113,16 +113,16 @@ machine require_ok(
 
 machine seed_constant_add_input(
     input: @mutable |abstract_ir|::AdmittedNativeInputProgram,
-    ad_fns: @mutable [|abstract_ir|::AdmittedFunctionInput],
-    ad_blks: @mutable [|abstract_ir|::AdmittedBlockInput],
-    ad_ops: @mutable [|abstract_ir|::AdmittedOpInput],
-    ad_types: @mutable [u8],
+    admitted_functions: @mutable [|abstract_ir|::AdmittedFunctionInput],
+    admitted_blocks: @mutable [|abstract_ir|::AdmittedBlockInput],
+    admitted_operations: @mutable [|abstract_ir|::AdmittedOpInput],
+    admitted_types: @mutable [u8],
     target_arch: u8
 )
-    requires ad_fns.length == |abstract_ir|::MAX_ABSTRACT_FUNCTIONS
-        && ad_blks.length == |abstract_ir|::MAX_ABSTRACT_BLOCKS
-        && ad_ops.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-        && ad_types.length == 65536
+    requires admitted_functions.length == |abstract_ir|::MAX_ABSTRACT_FUNCTIONS
+        && admitted_blocks.length == |abstract_ir|::MAX_ABSTRACT_BLOCKS
+        && admitted_operations.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
+        && admitted_types.length == 65536
 {
     input.target_arch = target_arch;
     input.entry_machine_id = 1u64;
@@ -169,7 +169,7 @@ machine seed_constant_add_input(
     input.function_count = 1u64;
     input.block_count = 1u64;
     input.operation_count = 3u64;
-    ad_fns[0u64] = |abstract_ir|::AdmittedFunctionInput {
+    admitted_functions[0u64] = |abstract_ir|::AdmittedFunctionInput {
         machine_id: 1u64,
         entry_block_id: 1u64,
         assembly_target_req: |abstract_ir|::TARGET_REQ_ANY,
@@ -180,7 +180,7 @@ machine seed_constant_add_input(
         blocks_len: 1u64,
         ..
     };
-    ad_blks[0u64] = |abstract_ir|::AdmittedBlockInput {
+    admitted_blocks[0u64] = |abstract_ir|::AdmittedBlockInput {
         block_id: 1u64,
         scalar_param_count: 0u64,
         structural_param_count: 0u64,
@@ -196,7 +196,7 @@ machine seed_constant_add_input(
         ..
     };
     // v1 = 19; v2 = 23; v3 = v1 + v2; return v3
-    ad_ops[0u64] = |abstract_ir|::AdmittedOpInput {
+    admitted_operations[0u64] = |abstract_ir|::AdmittedOpInput {
         operation_kind: |abstract_ir|::ADMIT_OP_CONST_INT,
         result_value_id: 1u64,
         result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
@@ -205,7 +205,7 @@ machine seed_constant_add_input(
         immediate_magnitude: 19u64,
         ..
     };
-    ad_ops[1u64] = |abstract_ir|::AdmittedOpInput {
+    admitted_operations[1u64] = |abstract_ir|::AdmittedOpInput {
         operation_kind: |abstract_ir|::ADMIT_OP_CONST_INT,
         result_value_id: 2u64,
         result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
@@ -214,7 +214,7 @@ machine seed_constant_add_input(
         immediate_magnitude: 23u64,
         ..
     };
-    ad_ops[2u64] = |abstract_ir|::AdmittedOpInput {
+    admitted_operations[2u64] = |abstract_ir|::AdmittedOpInput {
         operation_kind: |abstract_ir|::ADMIT_OP_ADD,
         psi_operation: 3,
         result_value_id: 3u64,
@@ -232,62 +232,62 @@ machine seed_constant_add_input(
 // the first. Coalescing either address would change 42 to 19.
 machine seed_local_call(
     input: @mutable |abstract_ir|::AdmittedNativeInputProgram,
-    ad_fns: @mutable [|abstract_ir|::AdmittedFunctionInput],
-    ad_blks: @mutable [|abstract_ir|::AdmittedBlockInput],
-    ad_ops: @mutable [|abstract_ir|::AdmittedOpInput],
-    ad_types: @mutable [u8],
-    ad_args: @mutable [u32],
+    admitted_functions: @mutable [|abstract_ir|::AdmittedFunctionInput],
+    admitted_blocks: @mutable [|abstract_ir|::AdmittedBlockInput],
+    admitted_operations: @mutable [|abstract_ir|::AdmittedOpInput],
+    admitted_types: @mutable [u8],
+    admitted_arguments: @mutable [u32],
     arch: u8
 )
-    requires ad_fns.length == |abstract_ir|::MAX_ABSTRACT_FUNCTIONS
-        && ad_blks.length == |abstract_ir|::MAX_ABSTRACT_BLOCKS
-        && ad_ops.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-        && ad_types.length == 65536
-        && ad_args.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
+    requires admitted_functions.length == |abstract_ir|::MAX_ABSTRACT_FUNCTIONS
+        && admitted_blocks.length == |abstract_ir|::MAX_ABSTRACT_BLOCKS
+        && admitted_operations.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
+        && admitted_types.length == 65536
+        && admitted_arguments.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
 {
-    seed_constant_add_input(input, ad_fns, ad_blks, ad_ops, ad_types, arch);
+    seed_constant_add_input(input, admitted_functions, admitted_blocks, admitted_operations, admitted_types, arch);
     let word: u8 = |abstract_ir|::SCALAR_TYPE_U64;
     input.function_count = 2;
     input.block_count = 2;
     input.operation_count = 8;
-    ad_fns[1] = ad_fns[0];
-    ad_fns[1].machine_id = 2;
-    ad_fns[1].entry_block_id = 2;
-    ad_fns[1].blocks_start = 1;
-    let param_start: u64 = input.scalar_types.count;
-    match param_start <= ad_types.length - 2u64 {
+    admitted_functions[1] = admitted_functions[0];
+    admitted_functions[1].machine_id = 2;
+    admitted_functions[1].entry_block_id = 2;
+    admitted_functions[1].blocks_start = 1;
+    let parameter_start: u64 = input.scalar_types.count;
+    match parameter_start <= admitted_types.length - 2u64 {
         true -> {
-            ad_fns[1].parameter_types = |abstract_ir|::scalar_type_span(param_start as u32, 2u32);
-            ad_types[param_start] = word;
-            ad_types[param_start + 1u64] = word;
-            input.scalar_types.count = param_start + 2u64;
+            admitted_functions[1].parameter_types = |abstract_ir|::scalar_type_span(parameter_start as u32, 2u32);
+            admitted_types[parameter_start] = word;
+            admitted_types[parameter_start + 1u64] = word;
+            input.scalar_types.count = parameter_start + 2u64;
         },
         false -> {}
     };
-    ad_blks[1] = ad_blks[0];
-    ad_blks[1].block_id = 2;
-    ad_blks[1].operations_start = 3;
-    ad_blks[1].operations_len = 5;
-    ad_blks[1].terminator_value_id = 5;
-    ad_ops[3] = ad_ops[0];
-    ad_ops[3].result_value_id = 3;
-    ad_ops[3].immediate_magnitude = 42;
-    ad_ops[4] = ad_ops[0];
-    ad_ops[4].result_value_id = 4;
-    ad_ops[0] = |abstract_ir|::AdmittedOpInput {
+    admitted_blocks[1] = admitted_blocks[0];
+    admitted_blocks[1].block_id = 2;
+    admitted_blocks[1].operations_start = 3;
+    admitted_blocks[1].operations_len = 5;
+    admitted_blocks[1].terminator_value_id = 5;
+    admitted_operations[3] = admitted_operations[0];
+    admitted_operations[3].result_value_id = 3;
+    admitted_operations[3].immediate_magnitude = 42;
+    admitted_operations[4] = admitted_operations[0];
+    admitted_operations[4].result_value_id = 4;
+    admitted_operations[0] = |abstract_ir|::AdmittedOpInput {
         operation_kind: |abstract_ir|::ADMIT_OP_FRAME_ADDRESS,
         result_value_id: 1,
         result_scalar_type: word,
         local_storage_bytes: 9,
         ..
     };
-    ad_ops[1] = ad_ops[0];
-    ad_ops[1].result_value_id = 2;
-    ad_ops[1].local_storage_bytes = 8;
+    admitted_operations[1] = admitted_operations[0];
+    admitted_operations[1].result_value_id = 2;
+    admitted_operations[1].local_storage_bytes = 8;
     input.arguments.count = 2;
-    ad_args[0] = 1;
-    ad_args[1] = 2;
-    ad_ops[2] = |abstract_ir|::AdmittedOpInput {
+    admitted_arguments[0] = 1;
+    admitted_arguments[1] = 2;
+    admitted_operations[2] = |abstract_ir|::AdmittedOpInput {
         operation_kind: |abstract_ir|::ADMIT_OP_CALL_MACHINE,
         result_value_id: 3,
         result_scalar_type: word,
@@ -295,7 +295,7 @@ machine seed_local_call(
         arguments: |abstract_ir|::CallArgumentSpan { start: 0, count: 2 },
         ..
     };
-    ad_ops[5] = |abstract_ir|::AdmittedOpInput {
+    admitted_operations[5] = |abstract_ir|::AdmittedOpInput {
         operation_kind: |abstract_ir|::ADMIT_OP_STORE_FIELD,
         left_value_id: 1,
         right_value_id: 3,
@@ -305,10 +305,10 @@ machine seed_local_call(
         storage_has_unique_decl: true,
         ..
     };
-    ad_ops[6] = ad_ops[5];
-    ad_ops[6].left_value_id = 2;
-    ad_ops[6].right_value_id = 4;
-    ad_ops[7] = |abstract_ir|::AdmittedOpInput {
+    admitted_operations[6] = admitted_operations[5];
+    admitted_operations[6].left_value_id = 2;
+    admitted_operations[6].right_value_id = 4;
+    admitted_operations[7] = |abstract_ir|::AdmittedOpInput {
         operation_kind: |abstract_ir|::ADMIT_OP_LOAD_FIELD,
         left_value_id: 1,
         result_value_id: 5,
@@ -325,7 +325,7 @@ public machine test_local_addresses_have_distinct_slots_above_call_storage(
     bufs: @mutable CanonicalNativeTestBufs
 )
     satisfies CanonicalNativePipelineTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     // Keep the leaf callee outlined so call shadow storage stays live below the locals.
@@ -353,7 +353,7 @@ public machine test_local_addresses_have_distinct_slots_above_call_storage(
     require_ok(!empty.admitted && empty.failed_stage == |driver|::STAGE_ADMIT);
 
     machine check(
-        bufs: @mutable CanonicalNativeTestBufs,
+        buffers: @mutable CanonicalNativeTestBufs,
         arch: u8,
         profile: u8,
         shadow: u32,
@@ -362,28 +362,28 @@ public machine test_local_addresses_have_distinct_slots_above_call_storage(
         crashes? Trap
     {
         seed_local_call(
-            @mutable bufs.bridge_workspace.input_program,
-            @mutable bufs.ad_fns[..],
-            @mutable bufs.ad_blks[..],
-            @mutable bufs.ad_ops[..],
-            @mutable bufs.ad_types[..],
-            @mutable bufs.ad_args[..],
+            @mutable buffers.bridge_workspace.input_program,
+            @mutable buffers.ad_fns[..],
+            @mutable buffers.ad_blks[..],
+            @mutable buffers.ad_ops[..],
+            @mutable buffers.ad_types[..],
+            @mutable buffers.ad_args[..],
             arch
         );
         let result: |driver|::CanonicalNativeResult = |driver|::run_canonical_native_pipeline(
-            @bufs.bridge_workspace.input_program,
-            @bufs.ad_types[..],
-            @bufs.ad_bindings[..],
-            @bufs.ad_args[..],
-            @bufs.ad_ev_idx[..],
-            @bufs.ad_ev_rows[..],
-            @bufs.ad_fns[..],
-            @bufs.ad_blks[..],
-            @bufs.ad_ops[..],
+            @buffers.bridge_workspace.input_program,
+            @buffers.ad_types[..],
+            @buffers.ad_bindings[..],
+            @buffers.ad_args[..],
+            @buffers.ad_ev_idx[..],
+            @buffers.ad_ev_rows[..],
+            @buffers.ad_fns[..],
+            @buffers.ad_blks[..],
+            @buffers.ad_ops[..],
             profile,
             selections,
-            @mutable bufs.bridge_workspace.pipeline_workspace,
-            @mutable bufs.image_output[..]
+            @mutable buffers.bridge_workspace.pipeline_workspace,
+            @mutable buffers.image_output[..]
         );
         require_ok(result.admitted);
         require_ok(result.image_byte_length > 0u64 && result.failed_stage == |driver|::STAGE_NONE && result.total_frame_bytes >= (shadow as u64) + 32u64);
@@ -395,7 +395,7 @@ public machine test_block_span_64(
     bufs: @mutable CanonicalNativeTestBufs
 )
     satisfies CanonicalNativePipelineTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     check_span(bufs, 64u64);
@@ -405,7 +405,7 @@ public machine test_block_span_128(
     bufs: @mutable CanonicalNativeTestBufs
 )
     satisfies CanonicalNativePipelineTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     check_span(bufs, 128u64);
@@ -415,7 +415,7 @@ public machine test_block_span_256(
     bufs: @mutable CanonicalNativeTestBufs
 )
     satisfies CanonicalNativePipelineTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     check_span(bufs, 256u64);
@@ -425,7 +425,7 @@ public machine test_block_span_512(
     bufs: @mutable CanonicalNativeTestBufs
 )
     satisfies CanonicalNativePipelineTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     check_span(bufs, 512u64);
@@ -435,7 +435,7 @@ public machine test_full_operation_span_and_capacity_refusal(
     bufs: @mutable CanonicalNativeTestBufs
 )
     satisfies CanonicalNativePipelineTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     // Fill a single function to the full Stage 00/01/03 batch ceilings
@@ -521,18 +521,18 @@ public machine test_full_operation_span_and_capacity_refusal(
     require_ok(over.status_code == |abstract_ir|::ADMIT_REFUSAL_CAPACITY && over.image_byte_length == 0u64);
 
     machine fill_stores(
-        ad_ops: @mutable [|abstract_ir|::AdmittedOpInput],
+        admitted_operations: @mutable [|abstract_ir|::AdmittedOpInput],
         start: u64,
         slot: u64,
         per_block: u64
     )
-        requires slot <= per_block && per_block <= 16u64 && start <= ad_ops.length && per_block <= ad_ops.length - start
+        requires slot <= per_block && per_block <= 16u64 && start <= admitted_operations.length && per_block <= admitted_operations.length - start
         terminates by per_block - slot
     {
         match slot < per_block {
             false -> {},
             true -> {
-                ad_ops[start + slot] = |abstract_ir|::AdmittedOpInput {
+                admitted_operations[start + slot] = |abstract_ir|::AdmittedOpInput {
                     operation_kind: |abstract_ir|::ADMIT_OP_STORE_FIELD,
                     register_class: |abstract_ir|::REG_CLASS_GPR64,
                     left_value_id: 1u64,
@@ -544,14 +544,14 @@ public machine test_full_operation_span_and_capacity_refusal(
                     storage_byte_offset: (slot * 8u64) as u32,
                     ..
                 };
-                fill_stores(ad_ops, start, slot + 1u64, per_block)
+                fill_stores(admitted_operations, start, slot + 1u64, per_block)
             }
         };
     }
 
     machine fill(
-        ad_blks: @mutable [|abstract_ir|::AdmittedBlockInput],
-        ad_ops: @mutable [|abstract_ir|::AdmittedOpInput],
+        admitted_blocks: @mutable [|abstract_ir|::AdmittedBlockInput],
+        admitted_operations: @mutable [|abstract_ir|::AdmittedOpInput],
         index: u64,
         blocks: u64,
         per_block: u64
@@ -559,8 +559,8 @@ public machine test_full_operation_span_and_capacity_refusal(
         requires index <
         blocks &&
         blocks == |abstract_ir|::MAX_BATCH_BLOCKS
-            && ad_blks.length == |abstract_ir|::MAX_ABSTRACT_BLOCKS
-            && ad_ops.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
+            && admitted_blocks.length == |abstract_ir|::MAX_ABSTRACT_BLOCKS
+            && admitted_operations.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
             && per_block >= 1u64
             && per_block <= 16u64
             &&
@@ -569,8 +569,8 @@ public machine test_full_operation_span_and_capacity_refusal(
         blocks - index
     {
         let start: u64 = index * per_block;
-        fill_stores(ad_ops, start, 0u64, per_block);
-        ad_blks[index] = |abstract_ir|::AdmittedBlockInput {
+        fill_stores(admitted_operations, start, 0u64, per_block);
+        admitted_blocks[index] = |abstract_ir|::AdmittedBlockInput {
             block_id: index + 1u64,
             operations_start: start as u32,
             operations_len: per_block as u32,
@@ -581,11 +581,11 @@ public machine test_full_operation_span_and_capacity_refusal(
         };
         match index + 1u64 < blocks {
             true -> {
-                ad_blks[index].terminator_kind = |abstract_ir|::ADMIT_TERM_JUMP;
-                ad_blks[index].terminator_value_id = 0u32;
-                ad_blks[index].terminator_return_kind = 0u8;
-                ad_blks[index].true_target_block = index + 2u64;
-                fill(ad_blks, ad_ops, index + 1u64, blocks, per_block)
+                admitted_blocks[index].terminator_kind = |abstract_ir|::ADMIT_TERM_JUMP;
+                admitted_blocks[index].terminator_value_id = 0u32;
+                admitted_blocks[index].terminator_return_kind = 0u8;
+                admitted_blocks[index].true_target_block = index + 2u64;
+                fill(admitted_blocks, admitted_operations, index + 1u64, blocks, per_block)
             },
             false -> {}
         };
@@ -596,7 +596,7 @@ public machine test_full_block_span_and_capacity_refusal(
     bufs: @mutable CanonicalNativeTestBufs
 )
     satisfies CanonicalNativePipelineTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     let count: u64 = |abstract_ir|::MAX_BATCH_BLOCKS;
@@ -656,7 +656,7 @@ public machine test_full_block_span_and_capacity_refusal(
 }
 
 machine check_span(
-    bufs: @mutable CanonicalNativeTestBufs,
+    buffers: @mutable CanonicalNativeTestBufs,
     count: u64
 )
     requires count > 0 && count <= |abstract_ir|::MAX_ABSTRACT_BLOCKS
@@ -665,30 +665,30 @@ machine check_span(
     // Keep the entry sum live through a full page of forward edges. The
     // last target must survive selection, allocation and branch patching.
     seed_constant_add_input(
-        @mutable bufs.bridge_workspace.input_program,
-        @mutable bufs.ad_fns[..],
-        @mutable bufs.ad_blks[..],
-        @mutable bufs.ad_ops[..],
-        @mutable bufs.ad_types[..],
+        @mutable buffers.bridge_workspace.input_program,
+        @mutable buffers.ad_fns[..],
+        @mutable buffers.ad_blks[..],
+        @mutable buffers.ad_ops[..],
+        @mutable buffers.ad_types[..],
         |abstract_ir|::TARGET_ARCH_X86_64
     );
-    bufs.bridge_workspace.input_program.block_count = count;
-    bufs.ad_fns[0].blocks_len = count;
-    link(@mutable bufs.ad_blks[..count], 0u64);
+    buffers.bridge_workspace.input_program.block_count = count;
+    buffers.ad_fns[0].blocks_len = count;
+    link(@mutable buffers.ad_blks[..count], 0u64);
     let full: |driver|::CanonicalNativeResult = |driver|::run_canonical_native_pipeline(
-        @bufs.bridge_workspace.input_program,
-        @bufs.ad_types[..],
-        @bufs.ad_bindings[..],
-        @bufs.ad_args[..],
-        @bufs.ad_ev_idx[..],
-        @bufs.ad_ev_rows[..],
-        @bufs.ad_fns[..],
-        @bufs.ad_blks[..],
-        @bufs.ad_ops[..],
+        @buffers.bridge_workspace.input_program,
+        @buffers.ad_types[..],
+        @buffers.ad_bindings[..],
+        @buffers.ad_args[..],
+        @buffers.ad_ev_idx[..],
+        @buffers.ad_ev_rows[..],
+        @buffers.ad_fns[..],
+        @buffers.ad_blks[..],
+        @buffers.ad_ops[..],
         |target_profile_mod|::PROFILE_LINUX_X64,
         all_opt_selections(),
-        @mutable bufs.bridge_workspace.pipeline_workspace,
-        @mutable bufs.image_output[..]
+        @mutable buffers.bridge_workspace.pipeline_workspace,
+        @mutable buffers.image_output[..]
     );
     require_ok(full.admitted && full.image_byte_length > 0u64);
     require_ok(full.machine_count == 1u64 && full.failed_stage == |driver|::STAGE_NONE);
@@ -727,7 +727,7 @@ public machine test_linux_dying_copy_adds_no_code(
     bufs: @mutable CanonicalNativeTestBufs
 )
     satisfies CanonicalNativePipelineTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     seed_constant_add_input(
@@ -799,7 +799,7 @@ public machine test_full_five_stage_pipeline_x86_64_elf_and_pe(
     bufs: @mutable CanonicalNativeTestBufs
 )
     satisfies CanonicalNativePipelineTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     seed_constant_add_input(
@@ -812,7 +812,7 @@ public machine test_full_five_stage_pipeline_x86_64_elf_and_pe(
     );
 
     // 1. Linux x86-64 ELF64 through all 5 stages.
-    let linux_res: |driver|::CanonicalNativeResult = |driver|::run_canonical_native_pipeline(
+    let linux_result: |driver|::CanonicalNativeResult = |driver|::run_canonical_native_pipeline(
         @bufs.bridge_workspace.input_program,
         @bufs.ad_types[..],
         @bufs.ad_bindings[..],
@@ -827,18 +827,18 @@ public machine test_full_five_stage_pipeline_x86_64_elf_and_pe(
         @mutable bufs.bridge_workspace.pipeline_workspace,
         @mutable bufs.image_output[..]
     );
-    require_ok(linux_res.admitted && linux_res.failed_stage == |driver|::STAGE_NONE);
-    require_ok(linux_res.abstract_operation_count == 3u64);
-    require_ok(linux_res.selected_instruction_count == 3u64);
+    require_ok(linux_result.admitted && linux_result.failed_stage == |driver|::STAGE_NONE);
+    require_ok(linux_result.abstract_operation_count == 3u64);
+    require_ok(linux_result.selected_instruction_count == 3u64);
     // Stage 02 folds `19 + 23` -> `MOV_IMM64 42` and eliminates the two dead input constants,
     // leaving 1 live vreg and 2 encoded instructions (`mov rax, 42; ret`).
-    require_ok(linux_res.allocated_vreg_count == 1u64);
-    require_ok(linux_res.encoded_instruction_count == 2u64);
-    require_ok(linux_res.object_format == |target_profile_mod|::FMT_ELF);
+    require_ok(linux_result.allocated_vreg_count == 1u64);
+    require_ok(linux_result.encoded_instruction_count == 2u64);
+    require_ok(linux_result.object_format == |target_profile_mod|::FMT_ELF);
     require_ok(bufs.image_output[0] == 127u8 && bufs.image_output[1] == 69u8 && bufs.image_output[2] == 76u8 && bufs.image_output[3] == 70u8);
 
     // 2. Windows x86-64 PE64 through all 5 stages.
-    let win_res: |driver|::CanonicalNativeResult = |driver|::run_canonical_native_pipeline(
+    let win_result: |driver|::CanonicalNativeResult = |driver|::run_canonical_native_pipeline(
         @bufs.bridge_workspace.input_program,
         @bufs.ad_types[..],
         @bufs.ad_bindings[..],
@@ -853,7 +853,7 @@ public machine test_full_five_stage_pipeline_x86_64_elf_and_pe(
         @mutable bufs.bridge_workspace.pipeline_workspace,
         @mutable bufs.image_output[..]
     );
-    require_ok(win_res.admitted && win_res.object_format == |target_profile_mod|::FMT_COFF);
+    require_ok(win_result.admitted && win_result.object_format == |target_profile_mod|::FMT_COFF);
     require_ok(bufs.image_output[0] == 77u8 && bufs.image_output[1] == 90u8);
 
     let macos_x64: |driver|::CanonicalNativeResult = |driver|::run_canonical_native_pipeline(
@@ -879,7 +879,7 @@ public machine test_full_five_stage_pipeline_aarch64_elf_and_macho(
     bufs: @mutable CanonicalNativeTestBufs
 )
     satisfies CanonicalNativePipelineTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     seed_constant_add_input(
@@ -952,7 +952,7 @@ public machine test_full_five_stage_pipeline_refuses_profile_mismatch(
     bufs: @mutable CanonicalNativeTestBufs
 )
     satisfies CanonicalNativePipelineTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     seed_constant_add_input(
@@ -985,7 +985,7 @@ public machine test_full_five_stage_pipeline_refuses_profile_mismatch(
     // A checked Linux entry cannot be replayed for another x86-64 ABI.
     bufs.bridge_workspace.input_program.entry = |abstract_ir|::EntryInput::Published {
         entry: |publication|::PublishedEntry {
-            terminal: |fi|::TerminalPsiIdentity { vocabulary_marker: 143, program_fingerprint: fingerprint },
+            terminal: |function_identity|::TerminalPsiIdentity { vocabulary_marker: 143, program_fingerprint: fingerprint },
             target_profile: |target_profile_mod|::PROFILE_LINUX_X64,
             ..
         }
@@ -1010,44 +1010,44 @@ public machine test_full_five_stage_pipeline_refuses_profile_mismatch(
 }
 
 machine seed_published_sum(
-    bufs: @mutable CanonicalNativeTestBufs
+    buffers: @mutable CanonicalNativeTestBufs
 )
     crashes? Trap
 {
     // Publish a real canonical sealed PSIART v4 artifact: main() -> u64 { 19u64 +% 23u64 } (= 42).
-    |canonical_publish|::reset_publish_input(@mutable bufs.publish_input);
-    bufs.publish_input.entry = |semantic_prefix|::CallableEntry::Machine { id: 1u64 };
-    let name_start: u64 = |canonical_publish|::push_name_bytes(@mutable bufs.publish_input, "root::main");
-    let word_ty: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(64u16);
-    bufs.publish_input.ops[0] = |scalar_body|::ScalarOperation {
+    |canonical_publish|::reset_publish_input(@mutable buffers.publish_input);
+    buffers.publish_input.entry = |semantic_prefix|::CallableEntry::Machine { id: 1u64 };
+    let name_start: u64 = |canonical_publish|::push_name_bytes(@mutable buffers.publish_input, "root::main");
+    let word_type: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(64u16);
+    buffers.publish_input.ops[0] = |scalar_body|::ScalarOperation {
         id: 1u64,
-        result: |scalar_body|::ScalarValue { id: 1u64, scalar_type: word_ty },
+        result: |scalar_body|::ScalarValue { id: 1u64, scalar_type: word_type },
         kind: |scalar_body|::INTEGER_CONSTANT,
         constant: 19u64,
         left: 0u64,
         right: 0u64,
         ..
     };
-    bufs.publish_input.ops[1] = |scalar_body|::ScalarOperation {
+    buffers.publish_input.ops[1] = |scalar_body|::ScalarOperation {
         id: 2u64,
-        result: |scalar_body|::ScalarValue { id: 2u64, scalar_type: word_ty },
+        result: |scalar_body|::ScalarValue { id: 2u64, scalar_type: word_type },
         kind: |scalar_body|::INTEGER_CONSTANT,
         constant: 23u64,
         left: 0u64,
         right: 0u64,
         ..
     };
-    bufs.publish_input.ops[2] = |scalar_body|::ScalarOperation {
+    buffers.publish_input.ops[2] = |scalar_body|::ScalarOperation {
         id: 3u64,
-        result: |scalar_body|::ScalarValue { id: 3u64, scalar_type: word_ty },
+        result: |scalar_body|::ScalarValue { id: 3u64, scalar_type: word_type },
         kind: |scalar_body|::WRAPPING_INTEGER_ADD,
         constant: 0u64,
         left: 1u64,
         right: 2u64,
         ..
     };
-    bufs.publish_input.op_count = 3u64;
-    bufs.publish_input.blocks.rows[0] = |scalar_body|::ScalarBlock {
+    buffers.publish_input.op_count = 3u64;
+    buffers.publish_input.blocks.rows[0] = |scalar_body|::ScalarBlock {
         id: 1u64,
         first_param: 0u64,
         param_count: 0u64,
@@ -1056,8 +1056,8 @@ machine seed_published_sum(
         exit: |scalar_body|::ScalarExit::Return { edge: 1u64, value: 3u64 },
         ..
     };
-    bufs.publish_input.blocks.count = 1u64;
-    bufs.publish_input.machines[0] = |canonical_publish|::PublishedMachineSpec {
+    buffers.publish_input.blocks.count = 1u64;
+    buffers.publish_input.machines[0] = |canonical_publish|::PublishedMachineSpec {
         package_key: [
             1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8,
             1u8, 1u8, 1u8
@@ -1076,73 +1076,73 @@ machine seed_published_sum(
         first_block: 0u64,
         block_count: 1u64,
         entry_block: 1u64,
-        result: |scalar_body|::ScalarValue { id: 3u64, scalar_type: word_ty },
+        result: |scalar_body|::ScalarValue { id: 3u64, scalar_type: word_type },
         ..
     };
-    bufs.publish_input.machine_count = 1u64;
+    buffers.publish_input.machine_count = 1u64;
 }
 
 // The entry calls the helper, adds 23 and returns. The helper starts its
 // value numbering at one even though its operations start after the entry.
 machine compile_sum_with_helper(
-    bufs: @mutable CanonicalNativeTestBufs,
+    buffers: @mutable CanonicalNativeTestBufs,
     count: u64
 ) -> |driver|::CanonicalNativeResult
     requires count > 0 && count <= |abstract_ir|::MAX_ABSTRACT_VREGS
     crashes? Trap
 {
-    seed_published_sum(bufs);
-    let name: u64 = |canonical_publish|::push_name_bytes(@mutable bufs.publish_input, "root::helper");
-    mutable helper: |canonical_publish|::PublishedMachineSpec = bufs.publish_input.machines[0];
+    seed_published_sum(buffers);
+    let name: u64 = |canonical_publish|::push_name_bytes(@mutable buffers.publish_input, "root::helper");
+    mutable helper: |canonical_publish|::PublishedMachineSpec = buffers.publish_input.machines[0];
     helper.id = 2;
     helper.name_start = name;
     helper.name_len = 12;
     helper.first_block = 1;
     helper.result.id = count;
-    bufs.publish_input.machines[1] = helper;
-    bufs.publish_input.machine_count = 2;
-    bufs.publish_input.blocks.rows[1] = |scalar_body|::ScalarBlock {
+    buffers.publish_input.machines[1] = helper;
+    buffers.publish_input.machine_count = 2;
+    buffers.publish_input.blocks.rows[1] = |scalar_body|::ScalarBlock {
         id: 1,
         first_op: 3,
         op_count: count,
         exit: |scalar_body|::ScalarExit::Return { edge: 1, value: count },
         ..
     };
-    bufs.publish_input.blocks.count = 2;
-    bufs.publish_input.ops[3] = bufs.publish_input.ops[0];
-    bufs.publish_input.ops[0].kind = |scalar_body|::SCALAR_CALL;
-    bufs.publish_input.ops[0].constant = 0;
-    bufs.publish_input.ops[0].callee = 2;
-    add_terms(@mutable bufs.publish_input.ops[3..3 + count], 1);
-    bufs.publish_input.op_count = 3 + count;
+    buffers.publish_input.blocks.count = 2;
+    buffers.publish_input.ops[3] = buffers.publish_input.ops[0];
+    buffers.publish_input.ops[0].kind = |scalar_body|::SCALAR_CALL;
+    buffers.publish_input.ops[0].constant = 0;
+    buffers.publish_input.ops[0].callee = 2;
+    add_terms(@mutable buffers.publish_input.ops[3..3 + count], 1);
+    buffers.publish_input.op_count = 3 + count;
     // The full register domain needs a larger receipt than the small
     // fixtures in CanonicalNativeTestBufs.
     mutable artifact: [u8; 131072];
     let published: |canonical_publish|::CanonicalPublishResult = |canonical_publish|::publish_canonical_psiart_v4(
-        @bufs.publish_input,
-        @mutable bufs.publish_scratch,
+        @buffers.publish_input,
+        @mutable buffers.publish_scratch,
         @mutable artifact[..]
     );
     require_ok(published.ok && published.written > 0 && published.written <= artifact.length);
     |psiart_bridge|::compile_saved_psi(
         @artifact[..published.written],
         |psiart_bridge|::saved_psi_request(|target_profile_mod|::PROFILE_LINUX_X64),
-        @mutable bufs.bridge_workspace,
-        @mutable bufs.image_output[..],
-        @mutable bufs.ids[..],
-        @mutable bufs.inspection
+        @mutable buffers.bridge_workspace,
+        @mutable buffers.image_output[..],
+        @mutable buffers.ids[..],
+        @mutable buffers.inspection
     )
 
     machine add_terms(
-        ops: @mutable [|scalar_body|::ScalarOperation],
+        operations: @mutable [|scalar_body|::ScalarOperation],
         index: u64
     )
-        requires index <= ops.length
-        terminates by ops.length - index
+        requires index <= operations.length
+        terminates by operations.length - index
     {
-        match index < ops.length {
+        match index < operations.length {
             true -> {
-                ops[index] = |scalar_body|::ScalarOperation {
+                operations[index] = |scalar_body|::ScalarOperation {
                     id: index + 1,
                     result: |scalar_body|::ScalarValue {
                         id: index + 1,
@@ -1153,7 +1153,7 @@ machine compile_sum_with_helper(
                     right: 1,
                     ..
                 };
-                add_terms(ops, index + 1)
+                add_terms(operations, index + 1)
             },
             false -> {}
         };
@@ -1164,7 +1164,7 @@ public machine test_program_offsets_are_independent_of_machine_value_ids(
     bufs: @mutable CanonicalNativeTestBufs
 )
     satisfies CanonicalNativePipelineTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     let count: u64 = |abstract_ir|::MAX_ABSTRACT_VREGS - 1;
@@ -1180,7 +1180,7 @@ public machine test_emit_from_the_selected_program_after_releasing_the_artifact(
     bufs: @mutable CanonicalNativeTestBufs
 )
     satisfies CanonicalNativePipelineTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     seed_published_sum(bufs);
@@ -1200,7 +1200,7 @@ public machine test_emit_from_the_selected_program_after_releasing_the_artifact(
 }
 
 machine check_selected_program(
-    bufs: @mutable CanonicalNativeTestBufs,
+    buffers: @mutable CanonicalNativeTestBufs,
     length: u64,
     target: u8,
     format: u8
@@ -1213,13 +1213,13 @@ machine check_selected_program(
     mutable operations: [|scalar_body|::ScalarOperation; 3];
     mutable arguments: [u64; 1];
     mutable block_rows: [|scalar_body|::ScalarBlock; 16];
-    mutable block_params: [|scalar_body|::ScalarValue; 16];
+    mutable block_parameters: [|scalar_body|::ScalarValue; 16];
     mutable block_literals: [u8; 64];
     mutable record_rows: [|rec_inputs|::Input; 16];
     mutable proof_rows: [[u64; 4]; 16];
     mutable rt_rows: [|scalar_body|::RuntimeIndex; 16];
     mutable rr_rows: [|rec_inputs|::RecordResult; 16];
-    mutable decl_scratch: [u8; 4096];
+    mutable declaration_scratch: [u8; 4096];
     mutable goals: [|evidence|::GoalLink; 64];
     mutable types: [u32; 64];
     mutable graph_rows: [|scope|::GraphMachine; 16];
@@ -1229,7 +1229,7 @@ machine check_selected_program(
     mutable rl_domains: [|retained|::DomainRow; 64];
     mutable rl_clauses: [|conditions|::Comparison; 64];
     let status: |scalar_inspection|::InspectionStatus = |scalar_inspection|::inspect_program(
-        @bufs.psiart_bytes[..length],
+        @buffers.psiart_bytes[..length],
         |closed_module|::default_load_limits(),
         |target_profile_mod|::profile_target_name(target),
         @mutable machines[..],
@@ -1237,16 +1237,16 @@ machine check_selected_program(
         @mutable operations[..],
         @mutable arguments[..],
         @mutable block_rows[..],
-        @mutable block_params[..],
+        @mutable block_parameters[..],
         @mutable block_literals[..],
         @mutable record_rows[..],
         @mutable proof_rows[..],
         @mutable rt_rows[..],
         @mutable rr_rows[..],
         true,
-        @mutable bufs.ids[..],
-        @mutable bufs.inspection,
-        @mutable decl_scratch[..],
+        @mutable buffers.ids[..],
+        @mutable buffers.inspection,
+        @mutable declaration_scratch[..],
         @mutable goals[..],
         @mutable types[..],
         @mutable graph_rows[..],
@@ -1258,16 +1258,16 @@ machine check_selected_program(
     );
     require_ok((status in |scalar_inspection|::InspectionStatus::Program) == true);
     // The artifact buffer can be reused before target lowering begins.
-    let header: u8 = bufs.psiart_bytes[0];
-    bufs.psiart_bytes[0] = 0;
-    let expected: [u8; 32] = bufs.inspection.summary.identity.program_fingerprint;
-    bufs.image_output[0] = 91;
+    let header: u8 = buffers.psiart_bytes[0];
+    buffers.psiart_bytes[0] = 0;
+    let expected: [u8; 32] = buffers.inspection.summary.identity.program_fingerprint;
+    buffers.image_output[0] = 91;
     let is_wasm: bool8 = |target_profile_mod|::profile_is_wasm(target);
     let short: |driver|::CanonicalNativeResult = match is_wasm {
         true ->
             |psiart_bridge|::compile_program_wasm(
                 target,
-                @mutable bufs.inspection.summary,
+                @mutable buffers.inspection.summary,
                 @rl_places[..],
                 @rl_fields[..],
                 @rl_keys[..],
@@ -1278,20 +1278,20 @@ machine check_selected_program(
                 @mutable operations[..2],
                 @mutable arguments[..],
                 @mutable block_rows[..],
-                @mutable block_params[..],
+                @mutable block_parameters[..],
                 @block_literals[..],
                 @record_rows[..],
                 @proof_rows[..],
                 @mutable rt_rows[..],
                 @rr_rows[..],
-                @mutable bufs.bridge_workspace,
-                @mutable bufs.wasm_workspace,
-                @mutable bufs.image_output[..]
+                @mutable buffers.bridge_workspace,
+                @mutable buffers.wasm_workspace,
+                @mutable buffers.image_output[..]
             ),
         false ->
             |psiart_bridge|::compile_program(
                 target,
-                @mutable bufs.inspection.summary,
+                @mutable buffers.inspection.summary,
                 @rl_places[..],
                 @rl_fields[..],
                 @rl_keys[..],
@@ -1302,22 +1302,22 @@ machine check_selected_program(
                 @mutable operations[..2],
                 @mutable arguments[..],
                 @mutable block_rows[..],
-                @mutable block_params[..],
+                @mutable block_parameters[..],
                 @block_literals[..],
                 @record_rows[..],
                 @proof_rows[..],
                 @mutable rt_rows[..],
                 @rr_rows[..],
-                @mutable bufs.bridge_workspace,
-                @mutable bufs.image_output[..]
+                @mutable buffers.bridge_workspace,
+                @mutable buffers.image_output[..]
             )
     };
-    require_ok(!short.admitted && short.image_byte_length == 0 && bufs.image_output[0] == 91);
+    require_ok(!short.admitted && short.image_byte_length == 0 && buffers.image_output[0] == 91);
     let emitted: |driver|::CanonicalNativeResult = match is_wasm {
         true ->
             |psiart_bridge|::compile_program_wasm(
                 target,
-                @mutable bufs.inspection.summary,
+                @mutable buffers.inspection.summary,
                 @rl_places[..],
                 @rl_fields[..],
                 @rl_keys[..],
@@ -1328,20 +1328,20 @@ machine check_selected_program(
                 @mutable operations[..],
                 @mutable arguments[..],
                 @mutable block_rows[..],
-                @mutable block_params[..],
+                @mutable block_parameters[..],
                 @block_literals[..],
                 @record_rows[..],
                 @proof_rows[..],
                 @mutable rt_rows[..],
                 @rr_rows[..],
-                @mutable bufs.bridge_workspace,
-                @mutable bufs.wasm_workspace,
-                @mutable bufs.image_output[..]
+                @mutable buffers.bridge_workspace,
+                @mutable buffers.wasm_workspace,
+                @mutable buffers.image_output[..]
             ),
         false ->
             |psiart_bridge|::compile_program(
                 target,
-                @mutable bufs.inspection.summary,
+                @mutable buffers.inspection.summary,
                 @rl_places[..],
                 @rl_fields[..],
                 @rl_keys[..],
@@ -1352,18 +1352,18 @@ machine check_selected_program(
                 @mutable operations[..],
                 @mutable arguments[..],
                 @mutable block_rows[..],
-                @mutable block_params[..],
+                @mutable block_parameters[..],
                 @block_literals[..],
                 @record_rows[..],
                 @proof_rows[..],
                 @mutable rt_rows[..],
                 @rr_rows[..],
-                @mutable bufs.bridge_workspace,
-                @mutable bufs.image_output[..]
+                @mutable buffers.bridge_workspace,
+                @mutable buffers.image_output[..]
             )
     };
-    bufs.psiart_bytes[0] = header;
-    let allocation: |driver|::AllocationSummary = |driver|::allocation_summary(@bufs.bridge_workspace.pipeline_workspace);
+    buffers.psiart_bytes[0] = header;
+    let allocation: |driver|::AllocationSummary = |driver|::allocation_summary(@buffers.bridge_workspace.pipeline_workspace);
     require_ok(allocation.admitted == (target == |target_profile_mod|::PROFILE_LINUX_X64));
     let native: |target_profile_mod|::NativeTarget = |target_profile_mod|::profile_native_target(target, |target_profile_mod|::target_linux_x64());
     require_ok((emitted.wit_byte_length > 0) == (format == |target_profile_mod|::FMT_WASM_COMPONENT));
@@ -1373,8 +1373,8 @@ machine check_selected_program(
         true -> {
             let expected_wit: @[u8] = "package omega:omega-component@0.1.0;\n\nworld omega-component {\n  export wasi:cli/run@0.2.0;\n}\n";
             let end: u64 = emitted.image_byte_length;
-            require_ok(end <= bufs.image_output.length && emitted.wit_byte_length == expected_wit.length && expected_wit.length <= end);
-            require_ok(|target_profile_mod|::bytes_eq(@bufs.image_output[end - expected_wit.length..end], expected_wit));
+            require_ok(end <= buffers.image_output.length && emitted.wit_byte_length == expected_wit.length && expected_wit.length <= end);
+            require_ok(|target_profile_mod|::bytes_eq(@buffers.image_output[end - expected_wit.length..end], expected_wit));
         }
     };
     require_ok(emitted.target_profile == target && emitted.architecture == native.architecture);
@@ -1388,46 +1388,46 @@ public machine test_sealed_psiart_v4_through_five_stage_canonical_native_pipelin
     bufs: @mutable CanonicalNativeTestBufs
 )
     satisfies CanonicalNativePipelineTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     seed_published_sum(bufs);
 
-    let pub_res: |canonical_publish|::CanonicalPublishResult = |canonical_publish|::publish_canonical_psiart_v4(
+    let pub_result: |canonical_publish|::CanonicalPublishResult = |canonical_publish|::publish_canonical_psiart_v4(
         @bufs.publish_input,
         @mutable bufs.publish_scratch,
         @mutable bufs.psiart_bytes[..]
     );
-    require_ok(pub_res.ok && pub_res.written > 0u64 && pub_res.written <= 16384u64);
+    require_ok(pub_result.ok && pub_result.written > 0u64 && pub_result.written <= 16384u64);
 
     // 1. Compile sealed PSIART v4 -> Linux x86-64 ELF64 through all 5 canonical stages!
-    let elf_res: |driver|::CanonicalNativeResult = |psiart_bridge|::compile_saved_psi(
-        @bufs.psiart_bytes[0u64..pub_res.written],
+    let elf_result: |driver|::CanonicalNativeResult = |psiart_bridge|::compile_saved_psi(
+        @bufs.psiart_bytes[0u64..pub_result.written],
         |psiart_bridge|::saved_psi_request(|target_profile_mod|::PROFILE_LINUX_X64),
         @mutable bufs.bridge_workspace,
         @mutable bufs.image_output[..],
         @mutable bufs.ids[..],
         @mutable bufs.inspection
     );
-    require_ok(elf_res.admitted && elf_res.failed_stage == |driver|::STAGE_NONE);
-    require_ok(elf_res.object_format == |target_profile_mod|::FMT_ELF);
+    require_ok(elf_result.admitted && elf_result.failed_stage == |driver|::STAGE_NONE);
+    require_ok(elf_result.object_format == |target_profile_mod|::FMT_ELF);
     require_ok(bufs.image_output[0] == 127u8 && bufs.image_output[1] == 69u8 && bufs.image_output[2] == 76u8 && bufs.image_output[3] == 70u8);
 
     // 2. Compile exact same sealed PSIART v4 -> macOS ARM64 signed Mach-O through all 5 canonical stages!
-    let macho_res: |driver|::CanonicalNativeResult = |psiart_bridge|::compile_saved_psi(
-        @bufs.psiart_bytes[0u64..pub_res.written],
+    let macho_result: |driver|::CanonicalNativeResult = |psiart_bridge|::compile_saved_psi(
+        @bufs.psiart_bytes[0u64..pub_result.written],
         |psiart_bridge|::saved_psi_request(|target_profile_mod|::PROFILE_MACOS_ARM64),
         @mutable bufs.bridge_workspace,
         @mutable bufs.image_output[..],
         @mutable bufs.ids[..],
         @mutable bufs.inspection
     );
-    require_ok(macho_res.admitted && macho_res.failed_stage == |driver|::STAGE_NONE);
-    require_ok(macho_res.object_format == |target_profile_mod|::FMT_MACHO);
+    require_ok(macho_result.admitted && macho_result.failed_stage == |driver|::STAGE_NONE);
+    require_ok(macho_result.object_format == |target_profile_mod|::FMT_MACHO);
     require_ok(bufs.image_output[0] == 207u8 && bufs.image_output[1] == 250u8 && bufs.image_output[2] == 237u8 && bufs.image_output[3] == 254u8);
 
     // 3. Negative twin: truncated/corrupt PSIART bytes fail closed at decode stage.
-    let bad_res: |driver|::CanonicalNativeResult = |psiart_bridge|::compile_saved_psi(
+    let invalid_result: |driver|::CanonicalNativeResult = |psiart_bridge|::compile_saved_psi(
         @bufs.psiart_bytes[0u64..8u64],
         |psiart_bridge|::saved_psi_request(|target_profile_mod|::PROFILE_LINUX_X64),
         @mutable bufs.bridge_workspace,
@@ -1435,8 +1435,8 @@ public machine test_sealed_psiart_v4_through_five_stage_canonical_native_pipelin
         @mutable bufs.ids[..],
         @mutable bufs.inspection
     );
-    require_ok(!bad_res.admitted && bad_res.failed_stage == |psiart_bridge|::BRIDGE_STAGE_DECODE);
-    require_ok(bad_res.status_code == |psiart_bridge|::BRIDGE_ERR_INVALID_PSIART);
+    require_ok(!invalid_result.admitted && invalid_result.failed_stage == |psiart_bridge|::BRIDGE_STAGE_DECODE);
+    require_ok(invalid_result.status_code == |psiart_bridge|::BRIDGE_ERR_INVALID_PSIART);
 
     // A synchronous entry can declare MayBlock without suspending.
     bufs.publish_input.machines[0].may_block = true;
@@ -1483,7 +1483,7 @@ public machine test_multiblock_psiart_v4_through_five_stage_canonical_native_pip
     bufs: @mutable CanonicalNativeTestBufs
 )
     satisfies CanonicalNativePipelineTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     // Publish a 3-block branching sealed PSIART v4 artifact:
@@ -1493,12 +1493,12 @@ public machine test_multiblock_psiart_v4_through_five_stage_canonical_native_pip
     |canonical_publish|::reset_publish_input(@mutable bufs.publish_input);
     bufs.publish_input.entry = |semantic_prefix|::CallableEntry::Machine { id: 1u64 };
     let name_start: u64 = |canonical_publish|::push_name_bytes(@mutable bufs.publish_input, "root::main");
-    let word_ty: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(64u16);
-    let bool_ty: |scalar_body|::ScalarType = |scalar_body|::boolean_type();
+    let word_type: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(64u16);
+    let bool_type: |scalar_body|::ScalarType = |scalar_body|::boolean_type();
 
     bufs.publish_input.ops[0] = |scalar_body|::ScalarOperation {
         id: 1u64,
-        result: |scalar_body|::ScalarValue { id: 1u64, scalar_type: word_ty },
+        result: |scalar_body|::ScalarValue { id: 1u64, scalar_type: word_type },
         kind: |scalar_body|::INTEGER_CONSTANT,
         constant: 10u64,
         left: 0u64,
@@ -1507,7 +1507,7 @@ public machine test_multiblock_psiart_v4_through_five_stage_canonical_native_pip
     };
     bufs.publish_input.ops[1] = |scalar_body|::ScalarOperation {
         id: 2u64,
-        result: |scalar_body|::ScalarValue { id: 2u64, scalar_type: word_ty },
+        result: |scalar_body|::ScalarValue { id: 2u64, scalar_type: word_type },
         kind: |scalar_body|::INTEGER_CONSTANT,
         constant: 20u64,
         left: 0u64,
@@ -1516,7 +1516,7 @@ public machine test_multiblock_psiart_v4_through_five_stage_canonical_native_pip
     };
     bufs.publish_input.ops[2] = |scalar_body|::ScalarOperation {
         id: 3u64,
-        result: |scalar_body|::ScalarValue { id: 3u64, scalar_type: bool_ty },
+        result: |scalar_body|::ScalarValue { id: 3u64, scalar_type: bool_type },
         kind: |scalar_body|::INTEGER_LESS_THAN,
         constant: 0u64,
         left: 1u64,
@@ -1525,7 +1525,7 @@ public machine test_multiblock_psiart_v4_through_five_stage_canonical_native_pip
     };
     bufs.publish_input.ops[3] = |scalar_body|::ScalarOperation {
         id: 4u64,
-        result: |scalar_body|::ScalarValue { id: 4u64, scalar_type: word_ty },
+        result: |scalar_body|::ScalarValue { id: 4u64, scalar_type: word_type },
         kind: |scalar_body|::INTEGER_CONSTANT,
         constant: 42u64,
         left: 0u64,
@@ -1534,7 +1534,7 @@ public machine test_multiblock_psiart_v4_through_five_stage_canonical_native_pip
     };
     bufs.publish_input.ops[4] = |scalar_body|::ScalarOperation {
         id: 5u64,
-        result: |scalar_body|::ScalarValue { id: 5u64, scalar_type: word_ty },
+        result: |scalar_body|::ScalarValue { id: 5u64, scalar_type: word_type },
         kind: |scalar_body|::INTEGER_CONSTANT,
         constant: 7u64,
         left: 0u64,
@@ -1605,51 +1605,51 @@ public machine test_multiblock_psiart_v4_through_five_stage_canonical_native_pip
         first_block: 0u64,
         block_count: 3u64,
         entry_block: 1u64,
-        result: |scalar_body|::ScalarValue { id: 4u64, scalar_type: word_ty },
+        result: |scalar_body|::ScalarValue { id: 4u64, scalar_type: word_type },
         ..
     };
     bufs.publish_input.machine_count = 1u64;
 
-    let pub_res: |canonical_publish|::CanonicalPublishResult = |canonical_publish|::publish_canonical_psiart_v4(
+    let pub_result: |canonical_publish|::CanonicalPublishResult = |canonical_publish|::publish_canonical_psiart_v4(
         @bufs.publish_input,
         @mutable bufs.publish_scratch,
         @mutable bufs.psiart_bytes[..]
     );
-    require_ok(pub_res.ok && pub_res.written > 0u64 && pub_res.written <= 16384u64);
+    require_ok(pub_result.ok && pub_result.written > 0u64 && pub_result.written <= 16384u64);
 
     // 1. Multi-block branching sealed PSIART v4 -> Linux x86-64 ELF64 through all 5 canonical stages.
-    let elf_res: |driver|::CanonicalNativeResult = |psiart_bridge|::compile_saved_psi(
-        @bufs.psiart_bytes[0u64..pub_res.written],
+    let elf_result: |driver|::CanonicalNativeResult = |psiart_bridge|::compile_saved_psi(
+        @bufs.psiart_bytes[0u64..pub_result.written],
         |psiart_bridge|::saved_psi_request(|target_profile_mod|::PROFILE_LINUX_X64),
         @mutable bufs.bridge_workspace,
         @mutable bufs.image_output[..],
         @mutable bufs.ids[..],
         @mutable bufs.inspection
     );
-    require_ok(elf_res.admitted && elf_res.failed_stage == |driver|::STAGE_NONE);
-    require_ok(elf_res.abstract_operation_count == 5u64);
-    require_ok(elf_res.encoded_instruction_count > 0u64 && elf_res.text_byte_length > 0u64);
-    require_ok(elf_res.object_format == |target_profile_mod|::FMT_ELF);
+    require_ok(elf_result.admitted && elf_result.failed_stage == |driver|::STAGE_NONE);
+    require_ok(elf_result.abstract_operation_count == 5u64);
+    require_ok(elf_result.encoded_instruction_count > 0u64 && elf_result.text_byte_length > 0u64);
+    require_ok(elf_result.object_format == |target_profile_mod|::FMT_ELF);
     require_ok(bufs.image_output[0] == 127u8 && bufs.image_output[1] == 69u8 && bufs.image_output[2] == 76u8 && bufs.image_output[3] == 70u8);
 
     // 2. Multi-block branching sealed PSIART v4 -> macOS ARM64 signed Mach-O through all 5 canonical stages.
-    let macho_res: |driver|::CanonicalNativeResult = |psiart_bridge|::compile_saved_psi(
-        @bufs.psiart_bytes[0u64..pub_res.written],
+    let macho_result: |driver|::CanonicalNativeResult = |psiart_bridge|::compile_saved_psi(
+        @bufs.psiart_bytes[0u64..pub_result.written],
         |psiart_bridge|::saved_psi_request(|target_profile_mod|::PROFILE_MACOS_ARM64),
         @mutable bufs.bridge_workspace,
         @mutable bufs.image_output[..],
         @mutable bufs.ids[..],
         @mutable bufs.inspection
     );
-    require_ok(macho_res.admitted && macho_res.failed_stage == |driver|::STAGE_NONE);
-    require_ok(macho_res.abstract_operation_count == 5u64);
-    require_ok(macho_res.encoded_instruction_count > 0u64 && macho_res.text_byte_length > 0u64);
-    require_ok(macho_res.object_format == |target_profile_mod|::FMT_MACHO);
+    require_ok(macho_result.admitted && macho_result.failed_stage == |driver|::STAGE_NONE);
+    require_ok(macho_result.abstract_operation_count == 5u64);
+    require_ok(macho_result.encoded_instruction_count > 0u64 && macho_result.text_byte_length > 0u64);
+    require_ok(macho_result.object_format == |target_profile_mod|::FMT_MACHO);
     require_ok(bufs.image_output[0] == 207u8 && bufs.image_output[1] == 250u8 && bufs.image_output[2] == 237u8 && bufs.image_output[3] == 254u8);
 
     // 3. Negative twin: unsupported target profile fails closed at bridge decode.
     let bad_prof: |driver|::CanonicalNativeResult = |psiart_bridge|::compile_saved_psi(
-        @bufs.psiart_bytes[0u64..pub_res.written],
+        @bufs.psiart_bytes[0u64..pub_result.written],
         |psiart_bridge|::saved_psi_request(255u8),
         @mutable bufs.bridge_workspace,
         @mutable bufs.image_output[..],
@@ -1664,7 +1664,7 @@ public machine test_psiart_v4_unit_entry_identity_fingerprint_and_buffer_too_sma
     bufs: @mutable CanonicalNativeTestBufs
 )
     satisfies CanonicalNativePipelineTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     // Publish a minimal unit-returning hosted entry `root::main() -> ()`.
@@ -1706,43 +1706,43 @@ public machine test_psiart_v4_unit_entry_identity_fingerprint_and_buffer_too_sma
     };
     bufs.publish_input.machine_count = 1u64;
 
-    let pub_res: |canonical_publish|::CanonicalPublishResult = |canonical_publish|::publish_canonical_psiart_v4(
+    let pub_result: |canonical_publish|::CanonicalPublishResult = |canonical_publish|::publish_canonical_psiart_v4(
         @bufs.publish_input,
         @mutable bufs.publish_scratch,
         @mutable bufs.psiart_bytes[..]
     );
-    require_ok(pub_res.ok && pub_res.written > 0u64 && pub_res.written <= 16384u64);
+    require_ok(pub_result.ok && pub_result.written > 0u64 && pub_result.written <= 16384u64);
 
-    let alpha_res: |driver|::CanonicalNativeResult = |psiart_bridge|::compile_saved_psi(
-        @bufs.psiart_bytes[..pub_res.written],
+    let alpha_result: |driver|::CanonicalNativeResult = |psiart_bridge|::compile_saved_psi(
+        @bufs.psiart_bytes[..pub_result.written],
         |psiart_bridge|::saved_psi_request(|target_profile_mod|::PROFILE_ALPHA_BOOTSTRAP),
         @mutable bufs.bridge_workspace,
         @mutable bufs.image_output[..],
         @mutable bufs.ids[..],
         @mutable bufs.inspection
     );
-    require_ok(alpha_res.admitted && alpha_res.image_byte_length == 42);
-    require_ok(alpha_res.entry_machine_id == 1 && alpha_res.machine_count == 1);
-    require_ok(|closed_module|::digest32_eq(@alpha_res.program_fingerprint, @pub_res.fingerprint) == true);
+    require_ok(alpha_result.admitted && alpha_result.image_byte_length == 42);
+    require_ok(alpha_result.entry_machine_id == 1 && alpha_result.machine_count == 1);
+    require_ok(|closed_module|::digest32_eq(@alpha_result.program_fingerprint, @pub_result.fingerprint) == true);
 
     // 1. Linux x86-64 ELF64: exact fingerprint, entry_machine_id, machine_count, and `xor eax, eax` zero exit.
-    let elf_res: |driver|::CanonicalNativeResult = |psiart_bridge|::compile_saved_psi(
-        @bufs.psiart_bytes[0u64..pub_res.written],
+    let elf_result: |driver|::CanonicalNativeResult = |psiart_bridge|::compile_saved_psi(
+        @bufs.psiart_bytes[0u64..pub_result.written],
         |psiart_bridge|::saved_psi_request(|target_profile_mod|::PROFILE_LINUX_X64),
         @mutable bufs.bridge_workspace,
         @mutable bufs.image_output[..],
         @mutable bufs.ids[..],
         @mutable bufs.inspection
     );
-    require_ok(elf_res.admitted && elf_res.failed_stage == |driver|::STAGE_NONE);
-    require_ok(elf_res.entry_machine_id == 1u64 && elf_res.machine_count == 1u64);
-    require_ok(elf_res.text_file_offset > 0u64 && elf_res.entry_address > 0u64);
-    require_ok(|closed_module|::digest32_eq(@elf_res.program_fingerprint, @pub_res.fingerprint) == true);
-    require_ok(elf_res.text_file_offset <= bufs.image_output.length - 2u64 && bufs.image_output[elf_res.text_file_offset] == 49u8 && bufs.image_output[elf_res.text_file_offset + 1u64] == 192u8);
+    require_ok(elf_result.admitted && elf_result.failed_stage == |driver|::STAGE_NONE);
+    require_ok(elf_result.entry_machine_id == 1u64 && elf_result.machine_count == 1u64);
+    require_ok(elf_result.text_file_offset > 0u64 && elf_result.entry_address > 0u64);
+    require_ok(|closed_module|::digest32_eq(@elf_result.program_fingerprint, @pub_result.fingerprint) == true);
+    require_ok(elf_result.text_file_offset <= bufs.image_output.length - 2u64 && bufs.image_output[elf_result.text_file_offset] == 49u8 && bufs.image_output[elf_result.text_file_offset + 1u64] == 192u8);
 
     // 2. Undersized 1-byte output buffer reports EMIT_REFUSAL_BUFFER_TOO_SMALL across ELF64, PE64, and Mach-O.
     let elf_small: |driver|::CanonicalNativeResult = |psiart_bridge|::compile_saved_psi(
-        @bufs.psiart_bytes[0u64..pub_res.written],
+        @bufs.psiart_bytes[0u64..pub_result.written],
         |psiart_bridge|::saved_psi_request(|target_profile_mod|::PROFILE_LINUX_X64),
         @mutable bufs.bridge_workspace,
         @mutable bufs.image_output[0u64..1u64],
@@ -1752,7 +1752,7 @@ public machine test_psiart_v4_unit_entry_identity_fingerprint_and_buffer_too_sma
     require_ok(!elf_small.admitted && elf_small.failed_stage == |driver|::STAGE_EMIT && elf_small.status_code == |driver|::EMIT_REFUSAL_BUFFER_TOO_SMALL);
 
     let win_small: |driver|::CanonicalNativeResult = |psiart_bridge|::compile_saved_psi(
-        @bufs.psiart_bytes[0u64..pub_res.written],
+        @bufs.psiart_bytes[0u64..pub_result.written],
         |psiart_bridge|::saved_psi_request(|target_profile_mod|::PROFILE_WINDOWS_X64),
         @mutable bufs.bridge_workspace,
         @mutable bufs.image_output[0u64..1u64],
@@ -1762,7 +1762,7 @@ public machine test_psiart_v4_unit_entry_identity_fingerprint_and_buffer_too_sma
     require_ok(!win_small.admitted && win_small.failed_stage == |driver|::STAGE_EMIT && win_small.status_code == |driver|::EMIT_REFUSAL_BUFFER_TOO_SMALL);
 
     let mac_small: |driver|::CanonicalNativeResult = |psiart_bridge|::compile_saved_psi(
-        @bufs.psiart_bytes[0u64..pub_res.written],
+        @bufs.psiart_bytes[0u64..pub_result.written],
         |psiart_bridge|::saved_psi_request(|target_profile_mod|::PROFILE_MACOS_ARM64),
         @mutable bufs.bridge_workspace,
         @mutable bufs.image_output[0u64..1u64],
@@ -1778,7 +1778,7 @@ public machine test_alpha_pipeline_predicate_and_output_custody(
     bufs: @mutable CanonicalNativeTestBufs
 )
     satisfies CanonicalNativePipelineTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     require_ok(|admission|::arch_for_profile(|target_profile_mod|::PROFILE_ALPHA_BOOTSTRAP) == |abstract_ir|::TARGET_ARCH_ALPHA);
@@ -1880,19 +1880,19 @@ public machine test_dense_value_types_are_local_to_the_compacted_machine(
     bufs: @mutable CanonicalNativeTestBufs
 )
     satisfies CanonicalNativePipelineTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     mutable table: [|scalar_body|::ScalarType; |abstract_ir|::MAX_ABSTRACT_VREGS];
     mutable fields: [|scalar_body|::ScalarType; 1];
-    mutable params: [|scalar_body|::ScalarValue; 1];
+    mutable parameters: [|scalar_body|::ScalarValue; 1];
     let signed: |scalar_body|::ScalarType = |scalar_body|::signed_type(8);
-    let count_ty: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(16);
-    let bool_ty: |scalar_body|::ScalarType = |scalar_body|::boolean_type();
-    params[0] = |scalar_body|::ScalarValue { id: 1, scalar_type: signed };
+    let count_type: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(16);
+    let bool_type: |scalar_body|::ScalarType = |scalar_body|::boolean_type();
+    parameters[0] = |scalar_body|::ScalarValue { id: 1, scalar_type: signed };
     bufs.publish_input.blocks.rows[1] = |scalar_body|::ScalarBlock { first_param: 3, param_count: 1, .. };
-    bufs.publish_input.blocks.params[3] = |scalar_body|::ScalarValue { id: 2, scalar_type: count_ty };
-    bufs.publish_input.ops[2].result = |scalar_body|::ScalarValue { id: 3, scalar_type: bool_ty };
+    bufs.publish_input.blocks.params[3] = |scalar_body|::ScalarValue { id: 2, scalar_type: count_type };
+    bufs.publish_input.ops[2].result = |scalar_body|::ScalarValue { id: 3, scalar_type: bool_type };
     let empty_rr_pool: |scalar_body|::RecordResultPool = |scalar_body|::RecordResultPool { .. };
     let empty_rr_rows: [|rec_inputs|::RecordResult; 0] = [];
     require_ok(|value_types|::index(
@@ -1901,46 +1901,46 @@ public machine test_dense_value_types_are_local_to_the_compacted_machine(
         @empty_rr_rows[..],
         @fields[..0],
         @fields[..0],
-        @params[..],
+        @parameters[..],
         @bufs.publish_input.blocks.rows[1..2],
         @bufs.publish_input.blocks.params[..],
         @bufs.publish_input.ops[2..3]
     ));
     require_ok(|scalar_body|::same_type(|value_types|::get(@table[..], 1), signed) == true);
-    require_ok(|scalar_body|::same_type(|value_types|::get(@table[..], 2), count_ty) == true);
-    require_ok(|scalar_body|::same_type(|value_types|::get(@table[..], 3), bool_ty) == true);
+    require_ok(|scalar_body|::same_type(|value_types|::get(@table[..], 2), count_type) == true);
+    require_ok(|scalar_body|::same_type(|value_types|::get(@table[..], 3), bool_type) == true);
     require_ok(|value_types|::get(@table[..], 0).tag == 0 && |value_types|::get(@table[..], |abstract_ir|::MAX_ABSTRACT_VREGS).tag == 0);
 
-    params[0].scalar_type = count_ty;
+    parameters[0].scalar_type = count_type;
     require_ok(|value_types|::index(
         @mutable table[..],
         @empty_rr_pool,
         @empty_rr_rows[..],
         @fields[..0],
         @fields[..0],
-        @params[..],
+        @parameters[..],
         @bufs.publish_input.blocks.rows[..0],
         @bufs.publish_input.blocks.params[..0],
         @bufs.publish_input.ops[..0]
     ));
-    require_ok(|scalar_body|::same_type(|value_types|::get(@table[..], 1), count_ty) == true);
+    require_ok(|scalar_body|::same_type(|value_types|::get(@table[..], 1), count_type) == true);
     require_ok(|value_types|::get(@table[..], 2).tag == 0 && |value_types|::get(@table[..], 3).tag == 0);
     fields[0] = signed;
-    params[0].id = 2;
+    parameters[0].id = 2;
     require_ok(|value_types|::index(
         @mutable table[..],
         @empty_rr_pool,
         @empty_rr_rows[..],
         @fields[..],
         @fields[..],
-        @params[..],
+        @parameters[..],
         @bufs.publish_input.blocks.rows[..0],
         @bufs.publish_input.blocks.params[..0],
         @bufs.publish_input.ops[..0]
     ));
     require_ok(|scalar_body|::same_type(|value_types|::get(@table[..], 1), signed) == true);
-    require_ok(|scalar_body|::same_type(|value_types|::get(@table[..], 2), count_ty) == true);
-    params[0].id = 1;
+    require_ok(|scalar_body|::same_type(|value_types|::get(@table[..], 2), count_type) == true);
+    parameters[0].id = 1;
     bufs.publish_input.ops[2].result.id = 1;
     require_ok(!|value_types|::index(
         @mutable table[..],
@@ -1948,7 +1948,7 @@ public machine test_dense_value_types_are_local_to_the_compacted_machine(
         @empty_rr_rows[..],
         @fields[..0],
         @fields[..0],
-        @params[..],
+        @parameters[..],
         @bufs.publish_input.blocks.rows[..0],
         @bufs.publish_input.blocks.params[..0],
         @bufs.publish_input.ops[2..3]
@@ -1983,7 +1983,7 @@ public machine test_canonical_native_pipeline_entrypoints(
 
     // 3. psiart_to_canonical_native: empty bytes fail closed cleanly.
     let empty_bytes: [u8; 0] = [];
-    let failed_res: |driver|::CanonicalNativeResult = |psiart_bridge|::compile_saved_psi(
+    let failed_result: |driver|::CanonicalNativeResult = |psiart_bridge|::compile_saved_psi(
         @empty_bytes[..],
         |psiart_bridge|::saved_psi_request(|target_profile_mod|::PROFILE_LINUX_X64),
         @mutable bufs.bridge_workspace,
@@ -1991,27 +1991,27 @@ public machine test_canonical_native_pipeline_entrypoints(
         @mutable bufs.ids[..],
         @mutable bufs.inspection
     );
-    require_ok(!failed_res.admitted);
+    require_ok(!failed_result.admitted);
 
     // 4. value_types: zero wire id returns unknown type (tag 0).
     mutable vtypes: [|scalar_body|::ScalarType; 4];
     require_ok(|entry|::value_type_get(@vtypes[..], 0u64).tag == 0u8);
 
     // 5. zeroed_record_fields: valid binding passes; zero register fails closed.
-    mutable locals: |zrf|::LocalFields;
-    mutable zext: [u8; |zrf|::LOCAL_ZERO_EXT_CAPACITY];
-    mutable fields_buf: [|zrf|::FieldBytes; |zrf|::MAX_RECORD_FIELDS];
-    mutable homes_buf: [|zrf|::RecordHome; |zrf|::LOCAL_HOMES_CAPACITY];
-    mutable arrays_buf: [|zrf|::ArrayHome; |zrf|::LOCAL_HOMES_CAPACITY];
+    mutable locals: |zeroed_record_fields|::LocalFields;
+    mutable zext: [u8; |zeroed_record_fields|::LOCAL_ZERO_EXT_CAPACITY];
+    mutable fields_buffer: [|zeroed_record_fields|::FieldBytes; |zeroed_record_fields|::MAX_RECORD_FIELDS];
+    mutable homes_buffer: [|zeroed_record_fields|::RecordHome; |zeroed_record_fields|::LOCAL_HOMES_CAPACITY];
+    mutable arrays_buffer: [|zeroed_record_fields|::ArrayHome; |zeroed_record_fields|::LOCAL_HOMES_CAPACITY];
     locals.layout.first[0u64] = 0u16;
     locals.layout.fields[0u64] = |scalar_body|::unsigned_type(64u16);
     locals.layout.fields[1u64] = |scalar_body|::unsigned_type(64u16);
     require_ok(|entry|::bind_zeroed_record(
         @mutable locals,
         @mutable zext[..],
-        @mutable fields_buf[..],
-        @mutable homes_buf[..],
-        @mutable arrays_buf[..],
+        @mutable fields_buffer[..],
+        @mutable homes_buffer[..],
+        @mutable arrays_buffer[..],
         1u64,
         1u64,
         2u64
@@ -2019,9 +2019,9 @@ public machine test_canonical_native_pipeline_entrypoints(
     require_ok(!|entry|::bind_zeroed_record(
         @mutable locals,
         @mutable zext[..],
-        @mutable fields_buf[..],
-        @mutable homes_buf[..],
-        @mutable arrays_buf[..],
+        @mutable fields_buffer[..],
+        @mutable homes_buffer[..],
+        @mutable arrays_buffer[..],
         2u64,
         0u64,
         2u64
@@ -2032,22 +2032,22 @@ public machine test_canonical_native_pipeline_entrypoints(
 // `I32::from_f64_sat((F64::from_i32(610) / F64::from_i32(377)) * 100.0)` across
 // macOS x86-64, macOS AArch64, and Linux x86-64, plus fail-closed negative twins.
 machine seed_golden_float_input(
-    bufs: @mutable CanonicalNativeTestBufs,
+    buffers: @mutable CanonicalNativeTestBufs,
     target_arch: u8
 ) {
     seed_constant_add_input(
-        @mutable bufs.bridge_workspace.input_program,
-        @mutable bufs.ad_fns[..],
-        @mutable bufs.ad_blks[..],
-        @mutable bufs.ad_ops[..],
-        @mutable bufs.ad_types[..],
+        @mutable buffers.bridge_workspace.input_program,
+        @mutable buffers.ad_fns[..],
+        @mutable buffers.ad_blks[..],
+        @mutable buffers.ad_ops[..],
+        @mutable buffers.ad_types[..],
         target_arch
     );
-    bufs.bridge_workspace.input_program.operation_count = 8u64;
-    bufs.ad_blks[0].operations_len = 8u32;
-    bufs.ad_blks[0].terminator_value_id = 8u32;
-    bufs.ad_fns[0].result_scalar_type = |abstract_ir|::SCALAR_TYPE_I32;
-    bufs.ad_ops[0] = |abstract_ir|::AdmittedOpInput {
+    buffers.bridge_workspace.input_program.operation_count = 8u64;
+    buffers.ad_blks[0].operations_len = 8u32;
+    buffers.ad_blks[0].terminator_value_id = 8u32;
+    buffers.ad_fns[0].result_scalar_type = |abstract_ir|::SCALAR_TYPE_I32;
+    buffers.ad_ops[0] = |abstract_ir|::AdmittedOpInput {
         operation_kind: |abstract_ir|::ADMIT_OP_CONST_INT,
         result_value_id: 1u64,
         result_scalar_type: |abstract_ir|::SCALAR_TYPE_I32,
@@ -2056,7 +2056,7 @@ machine seed_golden_float_input(
         immediate_magnitude: 610u64,
         ..
     };
-    bufs.ad_ops[1] = |abstract_ir|::AdmittedOpInput {
+    buffers.ad_ops[1] = |abstract_ir|::AdmittedOpInput {
         operation_kind: |abstract_ir|::ADMIT_OP_CONST_INT,
         result_value_id: 2u64,
         result_scalar_type: |abstract_ir|::SCALAR_TYPE_I32,
@@ -2065,7 +2065,7 @@ machine seed_golden_float_input(
         immediate_magnitude: 377u64,
         ..
     };
-    bufs.ad_ops[2] = |abstract_ir|::AdmittedOpInput {
+    buffers.ad_ops[2] = |abstract_ir|::AdmittedOpInput {
         operation_kind: |abstract_ir|::ADMIT_OP_SCALAR_FLOAT,
         result_value_id: 3u64,
         result_scalar_type: |abstract_ir|::SCALAR_TYPE_F64,
@@ -2074,7 +2074,7 @@ machine seed_golden_float_input(
         immediate_magnitude: |abstract_ir|::FLOAT_OP_FROM_I32_F64 as u64,
         ..
     };
-    bufs.ad_ops[3] = |abstract_ir|::AdmittedOpInput {
+    buffers.ad_ops[3] = |abstract_ir|::AdmittedOpInput {
         operation_kind: |abstract_ir|::ADMIT_OP_SCALAR_FLOAT,
         result_value_id: 4u64,
         result_scalar_type: |abstract_ir|::SCALAR_TYPE_F64,
@@ -2083,7 +2083,7 @@ machine seed_golden_float_input(
         immediate_magnitude: |abstract_ir|::FLOAT_OP_FROM_I32_F64 as u64,
         ..
     };
-    bufs.ad_ops[4] = |abstract_ir|::AdmittedOpInput {
+    buffers.ad_ops[4] = |abstract_ir|::AdmittedOpInput {
         operation_kind: |abstract_ir|::ADMIT_OP_SCALAR_FLOAT,
         result_value_id: 5u64,
         result_scalar_type: |abstract_ir|::SCALAR_TYPE_F64,
@@ -2093,7 +2093,7 @@ machine seed_golden_float_input(
         immediate_magnitude: |abstract_ir|::FLOAT_OP_DIV_F64 as u64,
         ..
     };
-    bufs.ad_ops[5] = |abstract_ir|::AdmittedOpInput {
+    buffers.ad_ops[5] = |abstract_ir|::AdmittedOpInput {
         operation_kind: |abstract_ir|::ADMIT_OP_CONST_INT,
         result_value_id: 6u64,
         result_scalar_type: |abstract_ir|::SCALAR_TYPE_F64,
@@ -2102,7 +2102,7 @@ machine seed_golden_float_input(
         immediate_magnitude: 0x4059_0000_0000_0000u64,
         ..
     };
-    bufs.ad_ops[6] = |abstract_ir|::AdmittedOpInput {
+    buffers.ad_ops[6] = |abstract_ir|::AdmittedOpInput {
         operation_kind: |abstract_ir|::ADMIT_OP_SCALAR_FLOAT,
         result_value_id: 7u64,
         result_scalar_type: |abstract_ir|::SCALAR_TYPE_F64,
@@ -2112,7 +2112,7 @@ machine seed_golden_float_input(
         immediate_magnitude: |abstract_ir|::FLOAT_OP_MUL_F64 as u64,
         ..
     };
-    bufs.ad_ops[7] = |abstract_ir|::AdmittedOpInput {
+    buffers.ad_ops[7] = |abstract_ir|::AdmittedOpInput {
         operation_kind: |abstract_ir|::ADMIT_OP_SCALAR_FLOAT,
         result_value_id: 8u64,
         result_scalar_type: |abstract_ir|::SCALAR_TYPE_I32,
@@ -2127,7 +2127,7 @@ public machine test_canonical_scalar_float_golden_ratio_x64_and_a64(
     bufs: @mutable CanonicalNativeTestBufs
 )
     satisfies CanonicalNativePipelineTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     // Positive 1: Linux ELF64 x86-64.

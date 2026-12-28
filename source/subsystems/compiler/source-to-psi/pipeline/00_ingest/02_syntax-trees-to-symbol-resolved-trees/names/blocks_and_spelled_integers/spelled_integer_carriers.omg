@@ -291,8 +291,8 @@ public machine sort_and_deduplicate_carrier_keys(
                 true -> limit,
                 false -> {
                     sort_keys_heapsort(keys, limit);
-                    let first_value: u32 = keys[0u64];
-                    compact_sorted_unique_keys(keys, limit, 1u64, 1u64, first_value)
+                    let first_carrier_key: u32 = keys[0u64];
+                    compact_sorted_unique_keys(keys, limit, 1u64, 1u64, first_carrier_key)
                 }
             }
         }

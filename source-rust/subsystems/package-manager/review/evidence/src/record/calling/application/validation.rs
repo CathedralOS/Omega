@@ -879,7 +879,9 @@ mod result_dispatch_tests {
                 .find(|&ordinal| is_duplicate_native_name(params, ordinal, &mut asc, &mut seen))
         };
 
-        let sorted_names: Vec<String> = (0..24).map(|i| format!("p{i:02}")).collect();
+        let sorted_names: Vec<String> = (0..24)
+            .map(|name_index| format!("p{name_index:02}"))
+            .collect();
         assert_eq!(first_dup(&make(&sorted_names)), None);
 
         let mut unsorted_unique = sorted_names.clone();

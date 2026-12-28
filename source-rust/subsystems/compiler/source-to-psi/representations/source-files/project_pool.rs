@@ -453,8 +453,8 @@ mod tests {
         assert!(pool.refill_count() >= 16);
         assert_eq!(pool.retained_declarations().len(), retained_total);
         assert!(pool.file(f0).unwrap().scanned);
-        for decl in pool.retained_declarations() {
-            assert_eq!(pool.retained_bytes(decl.span).len(), 12);
+        for declaration in pool.retained_declarations() {
+            assert_eq!(pool.retained_bytes(declaration.span).len(), 12);
         }
     }
 

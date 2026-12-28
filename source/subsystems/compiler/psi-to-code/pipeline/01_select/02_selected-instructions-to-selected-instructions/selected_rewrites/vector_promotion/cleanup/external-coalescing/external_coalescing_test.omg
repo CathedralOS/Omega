@@ -1,6 +1,6 @@
 use {address_mode_fold}/address_mode_fold.omg as mode;
-use external_coalescing.omg as ec;
-use copy_oct_and_rewrite.omg as co;
+use external_coalescing.omg;
+use copy_oct_and_rewrite.omg;
 use slot_graph.omg as graph;
 
 public trait ExternalCoalescingTests {
@@ -9,11 +9,11 @@ public trait ExternalCoalescingTests {
 }
 
 machine require_true(
-    cond: bool8
+    condition: bool8
 )
     crashes? Trap
 {
-    transition cond {
+    transition condition {
         true -> ok(),
         _ -> fail()
     }
@@ -60,113 +60,140 @@ public machine test_8byte_and_4x4_external_store_coalescing()
     crashes? Trap
 {
     // 1. 2x8-byte descending VecSlice pair on ARM64 at 16-byte aligned base.
-    let left: |ec|::ExtStoreInfo = |ec|::ExtStoreInfo {
+    let left: |external_coalescing|::ExtStoreInfo = |external_coalescing|::ExtStoreInfo {
         inst_idx: 2u64,
         base_vreg: 10u32,
         offset: 24u32,
         width: 8u32,
-        source_kind: |ec|::EXT_SRC_VEC_SLICE,
+        source_kind: |external_coalescing|::EXT_SRC_VEC_SLICE,
         source_vreg: 7u32,
         vec_off_or_lane_bytes: 8u32,
         has_obligations: false
     };
-    let right: |ec|::ExtStoreInfo = |ec|::ExtStoreInfo {
+    let right: |external_coalescing|::ExtStoreInfo = |external_coalescing|::ExtStoreInfo {
         inst_idx: 3u64,
         base_vreg: 10u32,
         offset: 16u32,
         width: 8u32,
-        source_kind: |ec|::EXT_SRC_VEC_SLICE,
+        source_kind: |external_coalescing|::EXT_SRC_VEC_SLICE,
         source_vreg: 7u32,
         vec_off_or_lane_bytes: 0u32,
         has_obligations: false
     };
-    let m1: |ec|::PairCoalesceMatch = |ec|::match_8byte_store_pair(left, right, true, false, |mode|::ARCH_AARCH64);
+    let m1: |external_coalescing|::PairCoalesceMatch = |external_coalescing|::match_8byte_store_pair(left, right, true, false, |mode|::ARCH_AARCH64);
     assert_eq_bool(m1.matched, true);
     assert_eq_u32(m1.low_offset, 16u32);
-    assert_eq_u32(m1.vec_src.kind, |ec|::COALESCED_EXISTING);
+    assert_eq_u32(m1.vec_src.kind, |external_coalescing|::COALESCED_EXISTING);
     assert_eq_u32(m1.vec_src.vreg, 7u32);
 
     // AArch64 can use an unscaled store at byte offset 8.
-    let u1: |ec|::ExtStoreInfo = |ec|::ExtStoreInfo {
+    let extension_store_info_1: |external_coalescing|::ExtStoreInfo = |external_coalescing|::ExtStoreInfo {
         inst_idx: 2u64,
         base_vreg: 10u32,
         offset: 8u32,
         width: 8u32,
-        source_kind: |ec|::EXT_SRC_ZERO,
+        source_kind: |external_coalescing|::EXT_SRC_ZERO,
         source_vreg: 0u32,
         vec_off_or_lane_bytes: 0u32,
         has_obligations: false
     };
-    let u2: |ec|::ExtStoreInfo = |ec|::ExtStoreInfo {
+    let extension_store_info_2: |external_coalescing|::ExtStoreInfo = |external_coalescing|::ExtStoreInfo {
         inst_idx: 3u64,
         base_vreg: 10u32,
         offset: 16u32,
         width: 8u32,
-        source_kind: |ec|::EXT_SRC_ZERO,
+        source_kind: |external_coalescing|::EXT_SRC_ZERO,
         source_vreg: 0u32,
         vec_off_or_lane_bytes: 0u32,
         has_obligations: false
     };
-    assert_eq_bool(|ec|::match_8byte_store_pair(u1, u2, true, false, |mode|::ARCH_AARCH64).matched, true);
-    let m2: |ec|::PairCoalesceMatch = |ec|::match_8byte_store_pair(u1, u2, true, false, |mode|::ARCH_X86_64);
+    assert_eq_bool(
+        |external_coalescing|::match_8byte_store_pair(extension_store_info_1, extension_store_info_2, true, false, |mode|::ARCH_AARCH64).matched,
+        true
+    );
+    let m2: |external_coalescing|::PairCoalesceMatch = |external_coalescing|::match_8byte_store_pair(
+        extension_store_info_1,
+        extension_store_info_2,
+        true,
+        false,
+        |mode|::ARCH_X86_64
+    );
     assert_eq_bool(m2.matched, true);
     assert_eq_u32(m2.low_offset, 8u32);
-    assert_eq_u32(m2.vec_src.kind, |ec|::COALESCED_ZERO);
+    assert_eq_u32(m2.vec_src.kind, |external_coalescing|::COALESCED_ZERO);
 
     // 2. 4x4-byte out-of-order stores with an intervening pure instruction, then blocked by barrier.
-    let s0: |ec|::ExtStoreInfo = |ec|::ExtStoreInfo {
+    let extension_store_info_0: |external_coalescing|::ExtStoreInfo = |external_coalescing|::ExtStoreInfo {
         inst_idx: 10u64,
         base_vreg: 5u32,
         offset: 40u32,
         width: 4u32,
-        source_kind: |ec|::EXT_SRC_VEC_SLICE,
+        source_kind: |external_coalescing|::EXT_SRC_VEC_SLICE,
         source_vreg: 9u32,
         vec_off_or_lane_bytes: 8u32,
         has_obligations: false
     };
-    let s1: |ec|::ExtStoreInfo = |ec|::ExtStoreInfo {
+    let extension_store_info_1_2: |external_coalescing|::ExtStoreInfo = |external_coalescing|::ExtStoreInfo {
         inst_idx: 11u64,
         base_vreg: 5u32,
         offset: 32u32,
         width: 4u32,
-        source_kind: |ec|::EXT_SRC_VEC_SLICE,
+        source_kind: |external_coalescing|::EXT_SRC_VEC_SLICE,
         source_vreg: 9u32,
         vec_off_or_lane_bytes: 0u32,
         has_obligations: false
     };
-    let mid_pure: |ec|::ExtStoreInfo = |ec|::ExtStoreInfo {
+    let mid_pure: |external_coalescing|::ExtStoreInfo = |external_coalescing|::ExtStoreInfo {
         inst_idx: 12u64,
         base_vreg: 99u32,
         offset: 0u32,
         width: 0u32,
-        source_kind: |ec|::EXT_SRC_ZERO,
+        source_kind: |external_coalescing|::EXT_SRC_ZERO,
         source_vreg: 0u32,
         vec_off_or_lane_bytes: 0u32,
         has_obligations: false
     };
-    let s2: |ec|::ExtStoreInfo = |ec|::ExtStoreInfo {
+    let extension_store_info_2_2: |external_coalescing|::ExtStoreInfo = |external_coalescing|::ExtStoreInfo {
         inst_idx: 13u64,
         base_vreg: 5u32,
         offset: 44u32,
         width: 4u32,
-        source_kind: |ec|::EXT_SRC_VEC_SLICE,
+        source_kind: |external_coalescing|::EXT_SRC_VEC_SLICE,
         source_vreg: 9u32,
         vec_off_or_lane_bytes: 12u32,
         has_obligations: false
     };
-    let s3: |ec|::ExtStoreInfo = |ec|::ExtStoreInfo {
+    let extension_store_info_3: |external_coalescing|::ExtStoreInfo = |external_coalescing|::ExtStoreInfo {
         inst_idx: 14u64,
         base_vreg: 5u32,
         offset: 36u32,
         width: 4u32,
-        source_kind: |ec|::EXT_SRC_VEC_SLICE,
+        source_kind: |external_coalescing|::EXT_SRC_VEC_SLICE,
         source_vreg: 9u32,
         vec_off_or_lane_bytes: 4u32,
         has_obligations: false
     };
-    let stores: [|ec|::ExtStoreInfo; 5] = [s0, s1, mid_pure, s2, s3];
-    let vec_src: |ec|::CoalescedVecSource = |ec|::CoalescedVecSource { kind: |ec|::COALESCED_EXISTING, vreg: 9u32, lane_bytes: 0u32 };
-    let q_ok: |ec|::QuadCoalesceMatch = |ec|::match_4x4_store_group(@stores[..], 5u64, 0u64, 32u32, vec_src, 0u64, |mode|::ARCH_AARCH64);
+    let stores: [|external_coalescing|::ExtStoreInfo; 5] = [
+        extension_store_info_0,
+        extension_store_info_1_2,
+        mid_pure,
+        extension_store_info_2_2,
+        extension_store_info_3
+    ];
+    let vec_source: |external_coalescing|::CoalescedVecSource = |external_coalescing|::CoalescedVecSource {
+        kind: |external_coalescing|::COALESCED_EXISTING,
+        vreg: 9u32,
+        lane_bytes: 0u32
+    };
+    let q_ok: |external_coalescing|::QuadCoalesceMatch = |external_coalescing|::match_4x4_store_group(
+        @stores[..],
+        5u64,
+        0u64,
+        32u32,
+        vec_source,
+        0u64,
+        |mode|::ARCH_AARCH64
+    );
     assert_eq_bool(q_ok.matched, true);
     assert_eq_u64(q_ok.slot0_idx, 11u64);
     assert_eq_u64(q_ok.slot1_idx, 14u64);
@@ -174,19 +201,27 @@ public machine test_8byte_and_4x4_external_store_coalescing()
     assert_eq_u64(q_ok.slot3_idx, 13u64);
 
     // Same sequence with barrier bit set at pos 2 must refuse.
-    let q_blocked: |ec|::QuadCoalesceMatch = |ec|::match_4x4_store_group(@stores[..], 5u64, 0u64, 32u32, vec_src, 4u64, |mode|::ARCH_AARCH64);
+    let q_blocked: |external_coalescing|::QuadCoalesceMatch = |external_coalescing|::match_4x4_store_group(
+        @stores[..],
+        5u64,
+        0u64,
+        32u32,
+        vec_source,
+        4u64,
+        |mode|::ARCH_AARCH64
+    );
     assert_eq_bool(q_blocked.matched, false);
 
     // 3. Packed dest copy op classification.
-    let sp1: |ec|::PackedDestCopySpec = |ec|::packed_dest_copy_spec(|ec|::PACKED_OP_DEINTERLEAVE3_U8X16);
-    assert_eq_bool(sp1.recognized, true);
-    assert_eq_u32(sp1.dest_op, 1u32);
-    assert_eq_u32(sp1.n_bytes, 48u32);
+    let packed_destination_copy_specification_1: |external_coalescing|::PackedDestCopySpec = |external_coalescing|::packed_dest_copy_spec(|external_coalescing|::PACKED_OP_DEINTERLEAVE3_U8X16);
+    assert_eq_bool(packed_destination_copy_specification_1.recognized, true);
+    assert_eq_u32(packed_destination_copy_specification_1.dest_op, 1u32);
+    assert_eq_u32(packed_destination_copy_specification_1.n_bytes, 48u32);
 
-    let sp2: |ec|::PackedDestCopySpec = |ec|::packed_dest_copy_spec(|ec|::PACKED_OP_INTERLEAVE4_U8X8_REGS_TO_MEM);
-    assert_eq_bool(sp2.recognized, true);
-    assert_eq_u32(sp2.dest_op, 0u32);
-    assert_eq_u32(sp2.n_bytes, 32u32);
+    let packed_destination_copy_specification_2: |external_coalescing|::PackedDestCopySpec = |external_coalescing|::packed_dest_copy_spec(|external_coalescing|::PACKED_OP_INTERLEAVE4_U8X8_REGS_TO_MEM);
+    assert_eq_bool(packed_destination_copy_specification_2.recognized, true);
+    assert_eq_u32(packed_destination_copy_specification_2.dest_op, 0u32);
+    assert_eq_u32(packed_destination_copy_specification_2.n_bytes, 32u32);
 }
 
 public machine test_16byte_copy_quad_matching()
@@ -194,16 +229,16 @@ public machine test_16byte_copy_quad_matching()
     crashes? Trap
 {
     // 16-byte copy from local slot 1 to external ptr 20 (interleaved load0, store0, load1, store1).
-    let ha: |ec|::CopyHalf = |ec|::CopyHalf {
+    let ha: |external_coalescing|::CopyHalf = |external_coalescing|::CopyHalf {
         load_idx: 1u64,
         store_idx: 2u64,
-        src: |ec|::CopyAddr {
+        src: |external_coalescing|::CopyAddr {
             is_frame: true,
             is_local_frame: true,
             slot_or_base: 1u32,
             offset: 0u32
         },
-        dst: |ec|::CopyAddr {
+        dst: |external_coalescing|::CopyAddr {
             is_frame: false,
             is_local_frame: false,
             slot_or_base: 20u32,
@@ -212,16 +247,16 @@ public machine test_16byte_copy_quad_matching()
         load_off: 0u32,
         store_off: 16u32
     };
-    let hb: |ec|::CopyHalf = |ec|::CopyHalf {
+    let hb: |external_coalescing|::CopyHalf = |external_coalescing|::CopyHalf {
         load_idx: 3u64,
         store_idx: 4u64,
-        src: |ec|::CopyAddr {
+        src: |external_coalescing|::CopyAddr {
             is_frame: true,
             is_local_frame: true,
             slot_or_base: 1u32,
             offset: 8u32
         },
-        dst: |ec|::CopyAddr {
+        dst: |external_coalescing|::CopyAddr {
             is_frame: false,
             is_local_frame: false,
             slot_or_base: 20u32,
@@ -231,10 +266,10 @@ public machine test_16byte_copy_quad_matching()
         store_off: 24u32
     };
     // Escaping 64-byte slot with interleaved load/store must refuse.
-    let rej: |ec|::CopyQuadCheck = |ec|::match_16byte_copy_quad(ha, hb, |mode|::ARCH_AARCH64, false, 64u32);
+    let rej: |external_coalescing|::CopyQuadCheck = |external_coalescing|::match_16byte_copy_quad(ha, hb, |mode|::ARCH_AARCH64, false, 64u32);
     assert_eq_bool(rej.matched, false);
     // Exact 16-byte local slot at offset 0 (or non-escaping) is safe!
-    let ok16: |ec|::CopyQuadCheck = |ec|::match_16byte_copy_quad(ha, hb, |mode|::ARCH_AARCH64, false, 16u32);
+    let ok16: |external_coalescing|::CopyQuadCheck = |external_coalescing|::match_16byte_copy_quad(ha, hb, |mode|::ARCH_AARCH64, false, 16u32);
     assert_eq_bool(ok16.matched, true);
     assert_eq_bool(ok16.lo_is_a, true);
 }
@@ -242,8 +277,8 @@ public machine test_16byte_copy_quad_matching()
 machine make_copy_addr(
     slot_id: u32,
     offset: u32
-) -> |ec|::CopyAddr {
-    |ec|::CopyAddr {
+) -> |external_coalescing|::CopyAddr {
+    |external_coalescing|::CopyAddr {
         is_frame: true,
         is_local_frame: true,
         slot_or_base: slot_id,
@@ -257,11 +292,11 @@ public machine test_32byte_copy_oct_pairing_and_block_rewrite()
 {
     // Block with 8 instructions for a 32-byte batched copy (4 loads [0..3], 4 stores [4..7])
     // plus 4 instructions for a 16-byte copy (2 loads [8..9], 2 stores [10..11]).
-    mutable insts: [|co|::CopyBlockInst; 16];
+    mutable instructions: [|copy_oct_and_rewrite|::CopyBlockInst; 16];
     // 32-byte oct loads (indices 0,1,2,3) with prov bits 1,2,4,8 and mem_access_bytes=8.
-    insts[0u64] = |co|::CopyBlockInst {
+    instructions[0u64] = |copy_oct_and_rewrite|::CopyBlockInst {
         instruction_id: 1u32,
-        kind_tag: |co|::INST_LOAD64,
+        kind_tag: |copy_oct_and_rewrite|::INST_LOAD64,
         byte_offset: 0u32,
         ptr_vreg: 10u32,
         val_vreg: 20u32,
@@ -270,9 +305,9 @@ public machine test_32byte_copy_oct_pairing_and_block_rewrite()
         provenance_mask: 1u64,
         mem_access_bytes: 8u32
     };
-    insts[1u64] = |co|::CopyBlockInst {
+    instructions[1u64] = |copy_oct_and_rewrite|::CopyBlockInst {
         instruction_id: 2u32,
-        kind_tag: |co|::INST_LOAD64,
+        kind_tag: |copy_oct_and_rewrite|::INST_LOAD64,
         byte_offset: 8u32,
         ptr_vreg: 10u32,
         val_vreg: 21u32,
@@ -281,9 +316,9 @@ public machine test_32byte_copy_oct_pairing_and_block_rewrite()
         provenance_mask: 2u64,
         mem_access_bytes: 8u32
     };
-    insts[2u64] = |co|::CopyBlockInst {
+    instructions[2u64] = |copy_oct_and_rewrite|::CopyBlockInst {
         instruction_id: 3u32,
-        kind_tag: |co|::INST_LOAD64,
+        kind_tag: |copy_oct_and_rewrite|::INST_LOAD64,
         byte_offset: 16u32,
         ptr_vreg: 10u32,
         val_vreg: 22u32,
@@ -292,9 +327,9 @@ public machine test_32byte_copy_oct_pairing_and_block_rewrite()
         provenance_mask: 4u64,
         mem_access_bytes: 8u32
     };
-    insts[3u64] = |co|::CopyBlockInst {
+    instructions[3u64] = |copy_oct_and_rewrite|::CopyBlockInst {
         instruction_id: 4u32,
-        kind_tag: |co|::INST_LOAD64,
+        kind_tag: |copy_oct_and_rewrite|::INST_LOAD64,
         byte_offset: 24u32,
         ptr_vreg: 10u32,
         val_vreg: 23u32,
@@ -304,9 +339,9 @@ public machine test_32byte_copy_oct_pairing_and_block_rewrite()
         mem_access_bytes: 8u32
     };
     // 32-byte oct stores (indices 4,5,6,7) with prov bits 16,32,64,128.
-    insts[4u64] = |co|::CopyBlockInst {
+    instructions[4u64] = |copy_oct_and_rewrite|::CopyBlockInst {
         instruction_id: 5u32,
-        kind_tag: |co|::INST_STORE64,
+        kind_tag: |copy_oct_and_rewrite|::INST_STORE64,
         byte_offset: 0u32,
         ptr_vreg: 11u32,
         val_vreg: 20u32,
@@ -315,9 +350,9 @@ public machine test_32byte_copy_oct_pairing_and_block_rewrite()
         provenance_mask: 16u64,
         mem_access_bytes: 8u32
     };
-    insts[5u64] = |co|::CopyBlockInst {
+    instructions[5u64] = |copy_oct_and_rewrite|::CopyBlockInst {
         instruction_id: 6u32,
-        kind_tag: |co|::INST_STORE64,
+        kind_tag: |copy_oct_and_rewrite|::INST_STORE64,
         byte_offset: 8u32,
         ptr_vreg: 11u32,
         val_vreg: 21u32,
@@ -326,9 +361,9 @@ public machine test_32byte_copy_oct_pairing_and_block_rewrite()
         provenance_mask: 32u64,
         mem_access_bytes: 8u32
     };
-    insts[6u64] = |co|::CopyBlockInst {
+    instructions[6u64] = |copy_oct_and_rewrite|::CopyBlockInst {
         instruction_id: 7u32,
-        kind_tag: |co|::INST_STORE64,
+        kind_tag: |copy_oct_and_rewrite|::INST_STORE64,
         byte_offset: 16u32,
         ptr_vreg: 11u32,
         val_vreg: 22u32,
@@ -337,9 +372,9 @@ public machine test_32byte_copy_oct_pairing_and_block_rewrite()
         provenance_mask: 64u64,
         mem_access_bytes: 8u32
     };
-    insts[7u64] = |co|::CopyBlockInst {
+    instructions[7u64] = |copy_oct_and_rewrite|::CopyBlockInst {
         instruction_id: 8u32,
-        kind_tag: |co|::INST_STORE64,
+        kind_tag: |copy_oct_and_rewrite|::INST_STORE64,
         byte_offset: 24u32,
         ptr_vreg: 11u32,
         val_vreg: 23u32,
@@ -349,9 +384,9 @@ public machine test_32byte_copy_oct_pairing_and_block_rewrite()
         mem_access_bytes: 8u32
     };
     // 16-byte quad loads [8,9] + stores [10,11].
-    insts[8u64] = |co|::CopyBlockInst {
+    instructions[8u64] = |copy_oct_and_rewrite|::CopyBlockInst {
         instruction_id: 9u32,
-        kind_tag: |co|::INST_LOAD64,
+        kind_tag: |copy_oct_and_rewrite|::INST_LOAD64,
         byte_offset: 0u32,
         ptr_vreg: 12u32,
         val_vreg: 24u32,
@@ -360,9 +395,9 @@ public machine test_32byte_copy_oct_pairing_and_block_rewrite()
         provenance_mask: 256u64,
         mem_access_bytes: 8u32
     };
-    insts[9u64] = |co|::CopyBlockInst {
+    instructions[9u64] = |copy_oct_and_rewrite|::CopyBlockInst {
         instruction_id: 10u32,
-        kind_tag: |co|::INST_LOAD64,
+        kind_tag: |copy_oct_and_rewrite|::INST_LOAD64,
         byte_offset: 8u32,
         ptr_vreg: 12u32,
         val_vreg: 25u32,
@@ -371,9 +406,9 @@ public machine test_32byte_copy_oct_pairing_and_block_rewrite()
         provenance_mask: 512u64,
         mem_access_bytes: 8u32
     };
-    insts[10u64] = |co|::CopyBlockInst {
+    instructions[10u64] = |copy_oct_and_rewrite|::CopyBlockInst {
         instruction_id: 11u32,
-        kind_tag: |co|::INST_STORE64,
+        kind_tag: |copy_oct_and_rewrite|::INST_STORE64,
         byte_offset: 16u32,
         ptr_vreg: 13u32,
         val_vreg: 24u32,
@@ -382,9 +417,9 @@ public machine test_32byte_copy_oct_pairing_and_block_rewrite()
         provenance_mask: 1024u64,
         mem_access_bytes: 8u32
     };
-    insts[11u64] = |co|::CopyBlockInst {
+    instructions[11u64] = |copy_oct_and_rewrite|::CopyBlockInst {
         instruction_id: 12u32,
-        kind_tag: |co|::INST_STORE64,
+        kind_tag: |copy_oct_and_rewrite|::INST_STORE64,
         byte_offset: 24u32,
         ptr_vreg: 13u32,
         val_vreg: 25u32,
@@ -395,9 +430,9 @@ public machine test_32byte_copy_oct_pairing_and_block_rewrite()
     };
 
     // Put upper half q1 FIRST in quads to test descending-order oct pairing!
-    mutable quads: [|co|::CopyQuad; 8];
-    quads[0u64] = |co|::CopyQuad {
-        lo: |ec|::CopyHalf {
+    mutable quads: [|copy_oct_and_rewrite|::CopyQuad; 8];
+    quads[0u64] = |copy_oct_and_rewrite|::CopyQuad {
+        lo: |external_coalescing|::CopyHalf {
             load_idx: 2u64,
             store_idx: 6u64,
             src: make_copy_addr(1u32, 16u32),
@@ -405,7 +440,7 @@ public machine test_32byte_copy_oct_pairing_and_block_rewrite()
             load_off: 16u32,
             store_off: 16u32
         },
-        hi: |ec|::CopyHalf {
+        hi: |external_coalescing|::CopyHalf {
             load_idx: 3u64,
             store_idx: 7u64,
             src: make_copy_addr(1u32, 24u32),
@@ -417,8 +452,8 @@ public machine test_32byte_copy_oct_pairing_and_block_rewrite()
         store_ptr: 11u32,
         is_vec256: true
     };
-    quads[1u64] = |co|::CopyQuad {
-        lo: |ec|::CopyHalf {
+    quads[1u64] = |copy_oct_and_rewrite|::CopyQuad {
+        lo: |external_coalescing|::CopyHalf {
             load_idx: 0u64,
             store_idx: 4u64,
             src: make_copy_addr(1u32, 0u32),
@@ -426,7 +461,7 @@ public machine test_32byte_copy_oct_pairing_and_block_rewrite()
             load_off: 0u32,
             store_off: 0u32
         },
-        hi: |ec|::CopyHalf {
+        hi: |external_coalescing|::CopyHalf {
             load_idx: 1u64,
             store_idx: 5u64,
             src: make_copy_addr(1u32, 8u32),
@@ -438,8 +473,8 @@ public machine test_32byte_copy_oct_pairing_and_block_rewrite()
         store_ptr: 11u32,
         is_vec256: true
     };
-    quads[2u64] = |co|::CopyQuad {
-        lo: |ec|::CopyHalf {
+    quads[2u64] = |copy_oct_and_rewrite|::CopyQuad {
+        lo: |external_coalescing|::CopyHalf {
             load_idx: 8u64,
             store_idx: 10u64,
             src: make_copy_addr(3u32, 0u32),
@@ -447,7 +482,7 @@ public machine test_32byte_copy_oct_pairing_and_block_rewrite()
             load_off: 0u32,
             store_off: 16u32
         },
-        hi: |ec|::CopyHalf {
+        hi: |external_coalescing|::CopyHalf {
             load_idx: 9u64,
             store_idx: 11u64,
             src: make_copy_addr(3u32, 8u32),
@@ -463,17 +498,17 @@ public machine test_32byte_copy_oct_pairing_and_block_rewrite()
     // The lower quad is second. Test the packed displacement at the
     // oct's width on both sides of the copy, independent of address order.
     quads[1u64].lo.load_off = 272u32;
-    require_true(!|co|::match_32byte_copy_oct(quads[0u64], quads[1u64], @insts[0u64..12u64], |mode|::ARCH_AARCH64).matched);
+    require_true(!|copy_oct_and_rewrite|::match_32byte_copy_oct(quads[0u64], quads[1u64], @instructions[0u64..12u64], |mode|::ARCH_AARCH64).matched);
     quads[1u64].lo.load_off = 131040u32;
-    require_true(|co|::match_32byte_copy_oct(quads[0u64], quads[1u64], @insts[0u64..12u64], |mode|::ARCH_AARCH64).matched);
+    require_true(|copy_oct_and_rewrite|::match_32byte_copy_oct(quads[0u64], quads[1u64], @instructions[0u64..12u64], |mode|::ARCH_AARCH64).matched);
     quads[1u64].lo.store_off = 131072u32;
-    require_true(!|co|::match_32byte_copy_oct(quads[0u64], quads[1u64], @insts[0u64..12u64], |mode|::ARCH_AARCH64).matched);
+    require_true(!|copy_oct_and_rewrite|::match_32byte_copy_oct(quads[0u64], quads[1u64], @instructions[0u64..12u64], |mode|::ARCH_AARCH64).matched);
     quads[1u64].lo.load_off = 0u32;
     quads[1u64].lo.store_off = 0u32;
 
-    mutable planned: [|co|::CopyBlockInst; 16] = insts;
-    mutable edits: [|co|::CopyEdit; 12];
-    let outcome: |co|::CopyBlockRewriteResult = |co|::plan_and_rewrite_copy_block(
+    mutable planned: [|copy_oct_and_rewrite|::CopyBlockInst; 16] = instructions;
+    mutable edits: [|copy_oct_and_rewrite|::CopyEdit; 12];
+    let outcome: |copy_oct_and_rewrite|::CopyBlockRewriteResult = |copy_oct_and_rewrite|::plan_and_rewrite_copy_block(
         @mutable planned[0u64..12u64],
         @quads[0u64..3u64],
         |mode|::ARCH_X86_64,
@@ -487,17 +522,17 @@ public machine test_32byte_copy_oct_pairing_and_block_rewrite()
     assert_eq_u64(outcome.oct_count, 1u64);
     assert_eq_u64(outcome.quad128_count, 1u64);
     assert_eq_u64(outcome.instruction_count, 4u64);
-    require_true(planned[0u64].kind_tag == |co|::INST_PACKED_LOAD256 && planned[0u64].provenance_mask == 15u64 && planned[0u64].mem_access_bytes == 32u32
-        && planned[1u64].kind_tag == |co|::INST_PACKED_STORE256 && planned[1u64].provenance_mask == 240u64 && planned[1u64].mem_access_bytes == 32u32
-        && planned[2u64].kind_tag == |co|::INST_PACKED_LOAD128 && planned[2u64].provenance_mask == 768u64 && planned[2u64].mem_access_bytes == 16u32
-        && planned[3u64].kind_tag == |co|::INST_PACKED_STORE128 && planned[3u64].provenance_mask == 3072u64 && planned[3u64].mem_access_bytes == 16u32);
+    require_true(planned[0u64].kind_tag == |copy_oct_and_rewrite|::INST_PACKED_LOAD256 && planned[0u64].provenance_mask == 15u64 && planned[0u64].mem_access_bytes == 32u32
+        && planned[1u64].kind_tag == |copy_oct_and_rewrite|::INST_PACKED_STORE256 && planned[1u64].provenance_mask == 240u64 && planned[1u64].mem_access_bytes == 32u32
+        && planned[2u64].kind_tag == |copy_oct_and_rewrite|::INST_PACKED_LOAD128 && planned[2u64].provenance_mask == 768u64 && planned[2u64].mem_access_bytes == 16u32
+        && planned[3u64].kind_tag == |copy_oct_and_rewrite|::INST_PACKED_STORE128 && planned[3u64].provenance_mask == 3072u64 && planned[3u64].mem_access_bytes == 16u32);
 
     // Check span hazard: inserting an impure instruction between load and store blocks oct pairing.
-    mutable hazard_insts: [|co|::CopyBlockInst; 16] = insts;
-    hazard_insts[12u64] = hazard_insts[7u64];
-    hazard_insts[7u64] = |co|::CopyBlockInst {
+    mutable hazard_instructions: [|copy_oct_and_rewrite|::CopyBlockInst; 16] = instructions;
+    hazard_instructions[12u64] = hazard_instructions[7u64];
+    hazard_instructions[7u64] = |copy_oct_and_rewrite|::CopyBlockInst {
         instruction_id: 99u32,
-        kind_tag: |co|::INST_OTHER_IMPURE,
+        kind_tag: |copy_oct_and_rewrite|::INST_OTHER_IMPURE,
         byte_offset: 0u32,
         ptr_vreg: 0u32,
         val_vreg: 0u32,
@@ -506,9 +541,14 @@ public machine test_32byte_copy_oct_pairing_and_block_rewrite()
         provenance_mask: 0u64,
         mem_access_bytes: 0u32
     };
-    mutable q0_hazard: |co|::CopyQuad = quads[0u64];
+    mutable q0_hazard: |copy_oct_and_rewrite|::CopyQuad = quads[0u64];
     q0_hazard.hi.store_idx = 12u64;
-    let blocked: |co|::CopyOctMatchResult = |co|::match_32byte_copy_oct(q0_hazard, quads[1u64], @hazard_insts[0u64..13u64], |mode|::ARCH_X86_64);
+    let blocked: |copy_oct_and_rewrite|::CopyOctMatchResult = |copy_oct_and_rewrite|::match_32byte_copy_oct(
+        q0_hazard,
+        quads[1u64],
+        @hazard_instructions[0u64..13u64],
+        |mode|::ARCH_X86_64
+    );
     assert_eq_bool(blocked.matched, false);
 }
 
@@ -548,9 +588,9 @@ machine transfer(
     source_offset: u32,
     target: u32,
     target_offset: u32
-) -> |co|::CopyQuad {
-    |co|::CopyQuad {
-        lo: |ec|::CopyHalf {
+) -> |copy_oct_and_rewrite|::CopyQuad {
+    |copy_oct_and_rewrite|::CopyQuad {
+        lo: |external_coalescing|::CopyHalf {
             src: make_copy_addr(source, source_offset),
             dst: make_copy_addr(target, target_offset),
             ..
@@ -587,7 +627,7 @@ public machine test_sparse_wide_slot_propagation()
         |graph|::Slot { id: 68, .. },
         |graph|::Slot { id: 4000000000, .. }
     ];
-    mutable copies: [|co|::CopyQuad; 5] = [
+    mutable copies: [|copy_oct_and_rewrite|::CopyQuad; 5] = [
         transfer(68, 0, 7, 0),
         transfer(4000000000, 0, 5, 0),
         transfer(2, 0, 5, 0),
@@ -616,7 +656,7 @@ public machine test_vector_range_csr_worklist_propagation()
     //   1: slot 2 [0..16]  -> slot 1 [16..32]  (reverse propagation into slot 2)
     //   2: slot 2 [0..16]  -> slot 3 [32..48]  (forward propagation into slot 3)
     //   3: slot 1 [64..80] -> slot 4 [0..16]   (non-overlapping offset on slot 1 => must stay scalar)
-    mutable quads: [|co|::CopyQuad; 4] = [
+    mutable quads: [|copy_oct_and_rewrite|::CopyQuad; 4] = [
         transfer(0u32, 0u32, 1u32, 16u32),
         transfer(2u32, 0u32, 1u32, 16u32),
         transfer(2u32, 0u32, 3u32, 32u32),
@@ -669,7 +709,7 @@ public machine test_vector_range_csr_worklist_propagation()
     assert_eq_bool(work_ov.ok, false);
 
     // Negative twin: out-of-range slot_id in quads fails closed instead of silently skipping propagation.
-    mutable oob_quads: [|co|::CopyQuad; 1] = [transfer(0u32, 0u32, 9u32, 0u32)];
+    mutable oob_quads: [|copy_oct_and_rewrite|::CopyQuad; 1] = [transfer(0u32, 0u32, 9u32, 0u32)];
     let work_oob: |graph|::Propagation = |graph|::propagate(
         @mutable slots[..],
         @mutable oob_quads[..],
@@ -685,52 +725,61 @@ public machine test_fail_closed_source_window_overlap_and_id_overflow()
     crashes? Trap
 {
     // 1. match_4x4_store_group rejects mismatched info0 source kind / vreg.
-    let bad_s0: |ec|::ExtStoreInfo = |ec|::ExtStoreInfo {
+    let bad_s0: |external_coalescing|::ExtStoreInfo = |external_coalescing|::ExtStoreInfo {
         inst_idx: 10u64,
         base_vreg: 5u32,
         offset: 40u32,
         width: 4u32,
-        source_kind: |ec|::EXT_SRC_ZERO,
+        source_kind: |external_coalescing|::EXT_SRC_ZERO,
         source_vreg: 0u32,
         vec_off_or_lane_bytes: 0u32,
         has_obligations: false
     };
-    let s1: |ec|::ExtStoreInfo = |ec|::ExtStoreInfo {
+    let extension_store_info_1: |external_coalescing|::ExtStoreInfo = |external_coalescing|::ExtStoreInfo {
         inst_idx: 11u64,
         base_vreg: 5u32,
         offset: 32u32,
         width: 4u32,
-        source_kind: |ec|::EXT_SRC_VEC_SLICE,
+        source_kind: |external_coalescing|::EXT_SRC_VEC_SLICE,
         source_vreg: 9u32,
         vec_off_or_lane_bytes: 0u32,
         has_obligations: false
     };
-    let s2: |ec|::ExtStoreInfo = |ec|::ExtStoreInfo {
+    let extension_store_info_2: |external_coalescing|::ExtStoreInfo = |external_coalescing|::ExtStoreInfo {
         inst_idx: 12u64,
         base_vreg: 5u32,
         offset: 44u32,
         width: 4u32,
-        source_kind: |ec|::EXT_SRC_VEC_SLICE,
+        source_kind: |external_coalescing|::EXT_SRC_VEC_SLICE,
         source_vreg: 9u32,
         vec_off_or_lane_bytes: 12u32,
         has_obligations: false
     };
-    let s3: |ec|::ExtStoreInfo = |ec|::ExtStoreInfo {
+    let extension_store_info_3: |external_coalescing|::ExtStoreInfo = |external_coalescing|::ExtStoreInfo {
         inst_idx: 13u64,
         base_vreg: 5u32,
         offset: 36u32,
         width: 4u32,
-        source_kind: |ec|::EXT_SRC_VEC_SLICE,
+        source_kind: |external_coalescing|::EXT_SRC_VEC_SLICE,
         source_vreg: 9u32,
         vec_off_or_lane_bytes: 4u32,
         has_obligations: false
     };
-    let bad_stores: [|ec|::ExtStoreInfo; 4] = [bad_s0, s1, s2, s3];
-    let vec_src: |ec|::CoalescedVecSource = |ec|::CoalescedVecSource { kind: |ec|::COALESCED_EXISTING, vreg: 9u32, lane_bytes: 0u32 };
-    assert_eq_bool(|ec|::match_4x4_store_group(@bad_stores[..], 4u64, 0u64, 32u32, vec_src, 0u64, |mode|::ARCH_AARCH64).matched, false);
+    let bad_stores: [|external_coalescing|::ExtStoreInfo; 4] = [
+        bad_s0,
+        extension_store_info_1,
+        extension_store_info_2,
+        extension_store_info_3
+    ];
+    let vec_source: |external_coalescing|::CoalescedVecSource = |external_coalescing|::CoalescedVecSource {
+        kind: |external_coalescing|::COALESCED_EXISTING,
+        vreg: 9u32,
+        lane_bytes: 0u32
+    };
+    assert_eq_bool(|external_coalescing|::match_4x4_store_group(@bad_stores[..], 4u64, 0u64, 32u32, vec_source, 0u64, |mode|::ARCH_AARCH64).matched, false);
 
     // 2. match_16byte_copy_quad rejects reversed wide window (ha at 30..31, hb at 0..1).
-    let ha_far: |ec|::CopyHalf = |ec|::CopyHalf {
+    let ha_far: |external_coalescing|::CopyHalf = |external_coalescing|::CopyHalf {
         load_idx: 30u64,
         store_idx: 31u64,
         src: make_copy_addr(1u32, 0u32),
@@ -738,7 +787,7 @@ public machine test_fail_closed_source_window_overlap_and_id_overflow()
         load_off: 0u32,
         store_off: 0u32
     };
-    let hb_near: |ec|::CopyHalf = |ec|::CopyHalf {
+    let hb_near: |external_coalescing|::CopyHalf = |external_coalescing|::CopyHalf {
         load_idx: 0u64,
         store_idx: 1u64,
         src: make_copy_addr(1u32, 8u32),
@@ -746,12 +795,12 @@ public machine test_fail_closed_source_window_overlap_and_id_overflow()
         load_off: 8u32,
         store_off: 8u32
     };
-    assert_eq_bool(|ec|::match_16byte_copy_quad(ha_far, hb_near, |mode|::ARCH_X86_64, true, 32u32).matched, false);
+    assert_eq_bool(|external_coalescing|::match_16byte_copy_quad(ha_far, hb_near, |mode|::ARCH_X86_64, true, 32u32).matched, false);
 
     // 3. match_32byte_copy_oct rejects interleaved overlapping memmove ([0..32] -> [16..48]) in same slot.
-    mutable insts: [|co|::CopyBlockInst; 16];
-    let q0_overlap: |co|::CopyQuad = |co|::CopyQuad {
-        lo: |ec|::CopyHalf {
+    mutable instructions: [|copy_oct_and_rewrite|::CopyBlockInst; 16];
+    let q0_overlap: |copy_oct_and_rewrite|::CopyQuad = |copy_oct_and_rewrite|::CopyQuad {
+        lo: |external_coalescing|::CopyHalf {
             load_idx: 0u64,
             store_idx: 2u64,
             src: make_copy_addr(1u32, 0u32),
@@ -759,7 +808,7 @@ public machine test_fail_closed_source_window_overlap_and_id_overflow()
             load_off: 0u32,
             store_off: 16u32
         },
-        hi: |ec|::CopyHalf {
+        hi: |external_coalescing|::CopyHalf {
             load_idx: 1u64,
             store_idx: 3u64,
             src: make_copy_addr(1u32, 8u32),
@@ -771,8 +820,8 @@ public machine test_fail_closed_source_window_overlap_and_id_overflow()
         store_ptr: 10u32,
         is_vec256: true
     };
-    let q1_overlap: |co|::CopyQuad = |co|::CopyQuad {
-        lo: |ec|::CopyHalf {
+    let q1_overlap: |copy_oct_and_rewrite|::CopyQuad = |copy_oct_and_rewrite|::CopyQuad {
+        lo: |external_coalescing|::CopyHalf {
             load_idx: 4u64,
             store_idx: 6u64,
             src: make_copy_addr(1u32, 16u32),
@@ -780,7 +829,7 @@ public machine test_fail_closed_source_window_overlap_and_id_overflow()
             load_off: 16u32,
             store_off: 32u32
         },
-        hi: |ec|::CopyHalf {
+        hi: |external_coalescing|::CopyHalf {
             load_idx: 5u64,
             store_idx: 7u64,
             src: make_copy_addr(1u32, 24u32),
@@ -792,7 +841,7 @@ public machine test_fail_closed_source_window_overlap_and_id_overflow()
         store_ptr: 10u32,
         is_vec256: true
     };
-    assert_eq_bool(|co|::match_32byte_copy_oct(q0_overlap, q1_overlap, @insts[0u64..8u64], |mode|::ARCH_X86_64).matched, false);
+    assert_eq_bool(|copy_oct_and_rewrite|::match_32byte_copy_oct(q0_overlap, q1_overlap, @instructions[0u64..8u64], |mode|::ARCH_X86_64).matched, false);
 }
 
 public machine test_copy_block_rewrite_slices_above_64_and_dirty_scratch()
@@ -801,10 +850,10 @@ public machine test_copy_block_rewrite_slices_above_64_and_dirty_scratch()
 {
     // 72-instruction block with a 32-byte oct placed at indices 64..71 (above both
     // the former 16-instruction fixed-array cap and 64-bit bitmask cap).
-    mutable insts: [|co|::CopyBlockInst; 72];
-    insts[64u64] = |co|::CopyBlockInst {
+    mutable instructions: [|copy_oct_and_rewrite|::CopyBlockInst; 72];
+    instructions[64u64] = |copy_oct_and_rewrite|::CopyBlockInst {
         instruction_id: 64u32,
-        kind_tag: |co|::INST_LOAD64,
+        kind_tag: |copy_oct_and_rewrite|::INST_LOAD64,
         byte_offset: 0u32,
         ptr_vreg: 10u32,
         val_vreg: 20u32,
@@ -813,9 +862,9 @@ public machine test_copy_block_rewrite_slices_above_64_and_dirty_scratch()
         provenance_mask: 1u64,
         mem_access_bytes: 8u32
     };
-    insts[65u64] = |co|::CopyBlockInst {
+    instructions[65u64] = |copy_oct_and_rewrite|::CopyBlockInst {
         instruction_id: 65u32,
-        kind_tag: |co|::INST_LOAD64,
+        kind_tag: |copy_oct_and_rewrite|::INST_LOAD64,
         byte_offset: 8u32,
         ptr_vreg: 10u32,
         val_vreg: 21u32,
@@ -824,9 +873,9 @@ public machine test_copy_block_rewrite_slices_above_64_and_dirty_scratch()
         provenance_mask: 2u64,
         mem_access_bytes: 8u32
     };
-    insts[66u64] = |co|::CopyBlockInst {
+    instructions[66u64] = |copy_oct_and_rewrite|::CopyBlockInst {
         instruction_id: 66u32,
-        kind_tag: |co|::INST_LOAD64,
+        kind_tag: |copy_oct_and_rewrite|::INST_LOAD64,
         byte_offset: 16u32,
         ptr_vreg: 10u32,
         val_vreg: 22u32,
@@ -835,9 +884,9 @@ public machine test_copy_block_rewrite_slices_above_64_and_dirty_scratch()
         provenance_mask: 4u64,
         mem_access_bytes: 8u32
     };
-    insts[67u64] = |co|::CopyBlockInst {
+    instructions[67u64] = |copy_oct_and_rewrite|::CopyBlockInst {
         instruction_id: 67u32,
-        kind_tag: |co|::INST_LOAD64,
+        kind_tag: |copy_oct_and_rewrite|::INST_LOAD64,
         byte_offset: 24u32,
         ptr_vreg: 10u32,
         val_vreg: 23u32,
@@ -846,9 +895,9 @@ public machine test_copy_block_rewrite_slices_above_64_and_dirty_scratch()
         provenance_mask: 8u64,
         mem_access_bytes: 8u32
     };
-    insts[68u64] = |co|::CopyBlockInst {
+    instructions[68u64] = |copy_oct_and_rewrite|::CopyBlockInst {
         instruction_id: 68u32,
-        kind_tag: |co|::INST_STORE64,
+        kind_tag: |copy_oct_and_rewrite|::INST_STORE64,
         byte_offset: 0u32,
         ptr_vreg: 11u32,
         val_vreg: 20u32,
@@ -857,9 +906,9 @@ public machine test_copy_block_rewrite_slices_above_64_and_dirty_scratch()
         provenance_mask: 16u64,
         mem_access_bytes: 8u32
     };
-    insts[69u64] = |co|::CopyBlockInst {
+    instructions[69u64] = |copy_oct_and_rewrite|::CopyBlockInst {
         instruction_id: 69u32,
-        kind_tag: |co|::INST_STORE64,
+        kind_tag: |copy_oct_and_rewrite|::INST_STORE64,
         byte_offset: 8u32,
         ptr_vreg: 11u32,
         val_vreg: 21u32,
@@ -868,9 +917,9 @@ public machine test_copy_block_rewrite_slices_above_64_and_dirty_scratch()
         provenance_mask: 32u64,
         mem_access_bytes: 8u32
     };
-    insts[70u64] = |co|::CopyBlockInst {
+    instructions[70u64] = |copy_oct_and_rewrite|::CopyBlockInst {
         instruction_id: 70u32,
-        kind_tag: |co|::INST_STORE64,
+        kind_tag: |copy_oct_and_rewrite|::INST_STORE64,
         byte_offset: 16u32,
         ptr_vreg: 11u32,
         val_vreg: 22u32,
@@ -879,9 +928,9 @@ public machine test_copy_block_rewrite_slices_above_64_and_dirty_scratch()
         provenance_mask: 64u64,
         mem_access_bytes: 8u32
     };
-    insts[71u64] = |co|::CopyBlockInst {
+    instructions[71u64] = |copy_oct_and_rewrite|::CopyBlockInst {
         instruction_id: 71u32,
-        kind_tag: |co|::INST_STORE64,
+        kind_tag: |copy_oct_and_rewrite|::INST_STORE64,
         byte_offset: 24u32,
         ptr_vreg: 11u32,
         val_vreg: 23u32,
@@ -891,9 +940,9 @@ public machine test_copy_block_rewrite_slices_above_64_and_dirty_scratch()
         mem_access_bytes: 8u32
     };
 
-    mutable quads: [|co|::CopyQuad; 2];
-    quads[0u64] = |co|::CopyQuad {
-        lo: |ec|::CopyHalf {
+    mutable quads: [|copy_oct_and_rewrite|::CopyQuad; 2];
+    quads[0u64] = |copy_oct_and_rewrite|::CopyQuad {
+        lo: |external_coalescing|::CopyHalf {
             load_idx: 64u64,
             store_idx: 68u64,
             src: make_copy_addr(1u32, 0u32),
@@ -901,7 +950,7 @@ public machine test_copy_block_rewrite_slices_above_64_and_dirty_scratch()
             load_off: 0u32,
             store_off: 0u32
         },
-        hi: |ec|::CopyHalf {
+        hi: |external_coalescing|::CopyHalf {
             load_idx: 65u64,
             store_idx: 69u64,
             src: make_copy_addr(1u32, 8u32),
@@ -913,8 +962,8 @@ public machine test_copy_block_rewrite_slices_above_64_and_dirty_scratch()
         store_ptr: 11u32,
         is_vec256: true
     };
-    quads[1u64] = |co|::CopyQuad {
-        lo: |ec|::CopyHalf {
+    quads[1u64] = |copy_oct_and_rewrite|::CopyQuad {
+        lo: |external_coalescing|::CopyHalf {
             load_idx: 66u64,
             store_idx: 70u64,
             src: make_copy_addr(1u32, 16u32),
@@ -922,7 +971,7 @@ public machine test_copy_block_rewrite_slices_above_64_and_dirty_scratch()
             load_off: 16u32,
             store_off: 16u32
         },
-        hi: |ec|::CopyHalf {
+        hi: |external_coalescing|::CopyHalf {
             load_idx: 67u64,
             store_idx: 71u64,
             src: make_copy_addr(1u32, 24u32),
@@ -935,10 +984,10 @@ public machine test_copy_block_rewrite_slices_above_64_and_dirty_scratch()
         is_vec256: true
     };
 
-    mutable edits: [|co|::CopyEdit; 72];
-    edits[64] = |co|::CopyEdit::Remove;
-    let ov: |co|::CopyBlockRewriteResult = |co|::plan_and_rewrite_copy_block(
-        @mutable insts[..],
+    mutable edits: [|copy_oct_and_rewrite|::CopyEdit; 72];
+    edits[64] = |copy_oct_and_rewrite|::CopyEdit::Remove;
+    let ov: |copy_oct_and_rewrite|::CopyBlockRewriteResult = |copy_oct_and_rewrite|::plan_and_rewrite_copy_block(
+        @mutable instructions[..],
         @quads[..],
         |mode|::ARCH_X86_64,
         false,
@@ -946,9 +995,9 @@ public machine test_copy_block_rewrite_slices_above_64_and_dirty_scratch()
         80,
         @mutable edits[..71]
     );
-    require_true(ov.overflow && !ov.changed && insts[64].kind_tag == |co|::INST_LOAD64);
-    let outcome: |co|::CopyBlockRewriteResult = |co|::plan_and_rewrite_copy_block(
-        @mutable insts[..],
+    require_true(ov.overflow && !ov.changed && instructions[64].kind_tag == |copy_oct_and_rewrite|::INST_LOAD64);
+    let outcome: |copy_oct_and_rewrite|::CopyBlockRewriteResult = |copy_oct_and_rewrite|::plan_and_rewrite_copy_block(
+        @mutable instructions[..],
         @quads[..],
         |mode|::ARCH_X86_64,
         false,
@@ -961,8 +1010,8 @@ public machine test_copy_block_rewrite_slices_above_64_and_dirty_scratch()
     assert_eq_u64(outcome.oct_count, 1u64);
     assert_eq_u64(outcome.quad128_count, 0u64);
     assert_eq_u64(outcome.instruction_count, 66u64);
-    require_true(insts[64u64].kind_tag == |co|::INST_PACKED_LOAD256 && insts[64u64].provenance_mask == 15u64 && insts[64u64].mem_access_bytes == 32u32
-        && insts[65u64].kind_tag == |co|::INST_PACKED_STORE256 && insts[65u64].provenance_mask == 240u64 && insts[65u64].mem_access_bytes == 32u32);
+    require_true(instructions[64u64].kind_tag == |copy_oct_and_rewrite|::INST_PACKED_LOAD256 && instructions[64u64].provenance_mask == 15u64 && instructions[64u64].mem_access_bytes == 32u32
+        && instructions[65u64].kind_tag == |copy_oct_and_rewrite|::INST_PACKED_STORE256 && instructions[65u64].provenance_mask == 240u64 && instructions[65u64].mem_access_bytes == 32u32);
 }
 
 // Mirrors Rust `#19232`: spill-referenced loaded vregs cannot be coalesced,
@@ -972,16 +1021,16 @@ public machine test_external_coalescing_settlement_and_spill_guards()
     crashes? Trap
 {
     // 1. Spill-referenced vreg eligibility (positive + negative twins).
-    let spill_vregs: [u32; 2] = [20u32, 99u32];
-    assert_eq_bool(|ec|::can_coalesce_copy_half_vreg(21u32, 1u32, @spill_vregs[..]), true);
-    assert_eq_bool(|ec|::can_coalesce_copy_half_vreg(20u32, 1u32, @spill_vregs[..]), false);
-    assert_eq_bool(|ec|::can_coalesce_copy_half_vreg(21u32, 2u32, @spill_vregs[..]), false);
+    let spill_virtual_registers: [u32; 2] = [20u32, 99u32];
+    assert_eq_bool(|external_coalescing|::can_coalesce_copy_half_vreg(21u32, 1u32, @spill_virtual_registers[..]), true);
+    assert_eq_bool(|external_coalescing|::can_coalesce_copy_half_vreg(20u32, 1u32, @spill_virtual_registers[..]), false);
+    assert_eq_bool(|external_coalescing|::can_coalesce_copy_half_vreg(21u32, 2u32, @spill_virtual_registers[..]), false);
 
     // 2. Settled block skip vs unsettled rewrite for a 16-byte copy quad.
-    mutable insts: [|co|::CopyBlockInst; 4];
-    insts[0u64] = |co|::CopyBlockInst {
+    mutable instructions: [|copy_oct_and_rewrite|::CopyBlockInst; 4];
+    instructions[0u64] = |copy_oct_and_rewrite|::CopyBlockInst {
         instruction_id: 1u32,
-        kind_tag: |co|::INST_LOAD64,
+        kind_tag: |copy_oct_and_rewrite|::INST_LOAD64,
         byte_offset: 0u32,
         ptr_vreg: 10u32,
         val_vreg: 0u32,
@@ -990,9 +1039,9 @@ public machine test_external_coalescing_settlement_and_spill_guards()
         provenance_mask: 1u64,
         mem_access_bytes: 8u32
     };
-    insts[1u64] = |co|::CopyBlockInst {
+    instructions[1u64] = |copy_oct_and_rewrite|::CopyBlockInst {
         instruction_id: 2u32,
-        kind_tag: |co|::INST_LOAD64,
+        kind_tag: |copy_oct_and_rewrite|::INST_LOAD64,
         byte_offset: 8u32,
         ptr_vreg: 10u32,
         val_vreg: 0u32,
@@ -1001,9 +1050,9 @@ public machine test_external_coalescing_settlement_and_spill_guards()
         provenance_mask: 2u64,
         mem_access_bytes: 8u32
     };
-    insts[2u64] = |co|::CopyBlockInst {
+    instructions[2u64] = |copy_oct_and_rewrite|::CopyBlockInst {
         instruction_id: 3u32,
-        kind_tag: |co|::INST_STORE64,
+        kind_tag: |copy_oct_and_rewrite|::INST_STORE64,
         byte_offset: 0u32,
         ptr_vreg: 11u32,
         val_vreg: 20u32,
@@ -1012,9 +1061,9 @@ public machine test_external_coalescing_settlement_and_spill_guards()
         provenance_mask: 4u64,
         mem_access_bytes: 8u32
     };
-    insts[3u64] = |co|::CopyBlockInst {
+    instructions[3u64] = |copy_oct_and_rewrite|::CopyBlockInst {
         instruction_id: 4u32,
-        kind_tag: |co|::INST_STORE64,
+        kind_tag: |copy_oct_and_rewrite|::INST_STORE64,
         byte_offset: 8u32,
         ptr_vreg: 11u32,
         val_vreg: 21u32,
@@ -1023,10 +1072,10 @@ public machine test_external_coalescing_settlement_and_spill_guards()
         provenance_mask: 8u64,
         mem_access_bytes: 8u32
     };
-    let quads: [|co|::CopyQuad; 1] = [|co|::CopyQuad { lo: |ec|::CopyHalf { load_idx: 0u64, store_idx: 2u64, src: make_copy_addr(1u32, 0u32), dst: make_copy_addr(2u32, 0u32), load_off: 0u32, store_off: 0u32 }, hi: |ec|::CopyHalf { load_idx: 1u64, store_idx: 3u64, src: make_copy_addr(1u32, 8u32), dst: make_copy_addr(2u32, 8u32), load_off: 8u32, store_off: 8u32 }, load_ptr: 10u32, store_ptr: 11u32, is_vec256: false }];
-    mutable edits: [|co|::CopyEdit; 4];
-    let neg: |co|::CopyBlockRewriteResult = |co|::plan_and_rewrite_copy_block(
-        @mutable insts[..],
+    let quads: [|copy_oct_and_rewrite|::CopyQuad; 1] = [|copy_oct_and_rewrite|::CopyQuad { lo: |external_coalescing|::CopyHalf { load_idx: 0u64, store_idx: 2u64, src: make_copy_addr(1u32, 0u32), dst: make_copy_addr(2u32, 0u32), load_off: 0u32, store_off: 0u32 }, hi: |external_coalescing|::CopyHalf { load_idx: 1u64, store_idx: 3u64, src: make_copy_addr(1u32, 8u32), dst: make_copy_addr(2u32, 8u32), load_off: 8u32, store_off: 8u32 }, load_ptr: 10u32, store_ptr: 11u32, is_vec256: false }];
+    mutable edits: [|copy_oct_and_rewrite|::CopyEdit; 4];
+    let neg: |copy_oct_and_rewrite|::CopyBlockRewriteResult = |copy_oct_and_rewrite|::plan_and_rewrite_copy_block(
+        @mutable instructions[..],
         @quads[..],
         |mode|::ARCH_X86_64,
         true,
@@ -1037,11 +1086,11 @@ public machine test_external_coalescing_settlement_and_spill_guards()
     assert_eq_bool(neg.overflow, false);
     assert_eq_bool(neg.changed, false);
     assert_eq_u64(neg.instruction_count, 4u64);
-    require_true(insts[0u64].kind_tag == |co|::INST_LOAD64 && insts[3u64].kind_tag == |co|::INST_STORE64);
+    require_true(instructions[0u64].kind_tag == |copy_oct_and_rewrite|::INST_LOAD64 && instructions[3u64].kind_tag == |copy_oct_and_rewrite|::INST_STORE64);
 
     // A valid copy needs two fresh instruction IDs and a temporary.
-    let exhausted: |co|::CopyBlockRewriteResult = |co|::plan_and_rewrite_copy_block(
-        @mutable insts[..],
+    let exhausted: |copy_oct_and_rewrite|::CopyBlockRewriteResult = |copy_oct_and_rewrite|::plan_and_rewrite_copy_block(
+        @mutable instructions[..],
         @quads[..],
         |mode|::ARCH_X86_64,
         false,
@@ -1050,8 +1099,8 @@ public machine test_external_coalescing_settlement_and_spill_guards()
         @mutable edits[..]
     );
     require_true(!exhausted.changed && !exhausted.overflow && exhausted.instruction_count == 4 && exhausted.next_instruction_id == 4294967294u32);
-    let no_temp: |co|::CopyBlockRewriteResult = |co|::plan_and_rewrite_copy_block(
-        @mutable insts[..],
+    let no_temporary: |copy_oct_and_rewrite|::CopyBlockRewriteResult = |copy_oct_and_rewrite|::plan_and_rewrite_copy_block(
+        @mutable instructions[..],
         @quads[..],
         |mode|::ARCH_X86_64,
         false,
@@ -1059,12 +1108,12 @@ public machine test_external_coalescing_settlement_and_spill_guards()
         4294967295u32,
         @mutable edits[..]
     );
-    require_true(!no_temp.changed && no_temp.next_instruction_id == 100);
+    require_true(!no_temporary.changed && no_temporary.next_instruction_id == 100);
 
     // A stale candidate must not consume a different instruction.
-    insts[3].kind_tag = |co|::INST_OTHER_IMPURE;
-    let stale: |co|::CopyBlockRewriteResult = |co|::plan_and_rewrite_copy_block(
-        @mutable insts[..],
+    instructions[3].kind_tag = |copy_oct_and_rewrite|::INST_OTHER_IMPURE;
+    let stale: |copy_oct_and_rewrite|::CopyBlockRewriteResult = |copy_oct_and_rewrite|::plan_and_rewrite_copy_block(
+        @mutable instructions[..],
         @quads[..],
         |mode|::ARCH_X86_64,
         false,
@@ -1072,11 +1121,11 @@ public machine test_external_coalescing_settlement_and_spill_guards()
         50,
         @mutable edits[..]
     );
-    require_true(!stale.changed && insts[3].kind_tag == |co|::INST_OTHER_IMPURE);
-    insts[3].kind_tag = |co|::INST_STORE64;
-    insts[3].val_vreg = 22;
-    let wrong_value: |co|::CopyBlockRewriteResult = |co|::plan_and_rewrite_copy_block(
-        @mutable insts[..],
+    require_true(!stale.changed && instructions[3].kind_tag == |copy_oct_and_rewrite|::INST_OTHER_IMPURE);
+    instructions[3].kind_tag = |copy_oct_and_rewrite|::INST_STORE64;
+    instructions[3].val_vreg = 22;
+    let wrong_value: |copy_oct_and_rewrite|::CopyBlockRewriteResult = |copy_oct_and_rewrite|::plan_and_rewrite_copy_block(
+        @mutable instructions[..],
         @quads[..],
         |mode|::ARCH_X86_64,
         false,
@@ -1084,12 +1133,12 @@ public machine test_external_coalescing_settlement_and_spill_guards()
         50,
         @mutable edits[..]
     );
-    require_true(!wrong_value.changed && insts[3].val_vreg == 22);
-    insts[3].val_vreg = 21;
-    mutable stale_quads: [|co|::CopyQuad; 1] = quads;
+    require_true(!wrong_value.changed && instructions[3].val_vreg == 22);
+    instructions[3].val_vreg = 21;
+    mutable stale_quads: [|copy_oct_and_rewrite|::CopyQuad; 1] = quads;
     stale_quads[0].hi.src.offset = 16;
-    let gap: |co|::CopyBlockRewriteResult = |co|::plan_and_rewrite_copy_block(
-        @mutable insts[..],
+    let gap: |copy_oct_and_rewrite|::CopyBlockRewriteResult = |copy_oct_and_rewrite|::plan_and_rewrite_copy_block(
+        @mutable instructions[..],
         @stale_quads[..],
         |mode|::ARCH_X86_64,
         false,
@@ -1098,21 +1147,29 @@ public machine test_external_coalescing_settlement_and_spill_guards()
         @mutable edits[..]
     );
     require_true(!gap.changed && gap.next_instruction_id == 100);
-    let bad_arch: |co|::CopyBlockRewriteResult = |co|::plan_and_rewrite_copy_block(@mutable insts[..], @quads[..], 255, false, 100, 50, @mutable edits[..]);
+    let bad_arch: |copy_oct_and_rewrite|::CopyBlockRewriteResult = |copy_oct_and_rewrite|::plan_and_rewrite_copy_block(
+        @mutable instructions[..],
+        @quads[..],
+        255,
+        false,
+        100,
+        50,
+        @mutable edits[..]
+    );
     require_true(!bad_arch.changed && bad_arch.next_vreg_id == 50);
-    mutable blocked: [|co|::CopyBlockInst; 5] = [
-        insts[0],
-        |co|::CopyBlockInst { kind_tag: |co|::INST_OTHER_IMPURE, .. },
-        insts[1],
-        insts[2],
-        insts[3]
+    mutable blocked: [|copy_oct_and_rewrite|::CopyBlockInst; 5] = [
+        instructions[0],
+        |copy_oct_and_rewrite|::CopyBlockInst { kind_tag: |copy_oct_and_rewrite|::INST_OTHER_IMPURE, .. },
+        instructions[1],
+        instructions[2],
+        instructions[3]
     ];
-    mutable scratch: [|co|::CopyEdit; 5];
+    mutable scratch: [|copy_oct_and_rewrite|::CopyEdit; 5];
     stale_quads = quads;
     stale_quads[0].hi.load_idx = 2;
     stale_quads[0].lo.store_idx = 3;
     stale_quads[0].hi.store_idx = 4;
-    let hazard: |co|::CopyBlockRewriteResult = |co|::plan_and_rewrite_copy_block(
+    let hazard: |copy_oct_and_rewrite|::CopyBlockRewriteResult = |copy_oct_and_rewrite|::plan_and_rewrite_copy_block(
         @mutable blocked[..],
         @stale_quads[..],
         |mode|::ARCH_X86_64,
@@ -1121,9 +1178,9 @@ public machine test_external_coalescing_settlement_and_spill_guards()
         50,
         @mutable scratch[..]
     );
-    require_true(!hazard.changed && blocked[0].kind_tag == |co|::INST_LOAD64);
-    mutable last_ids: [|co|::CopyBlockInst; 4] = insts;
-    let boundary: |co|::CopyBlockRewriteResult = |co|::plan_and_rewrite_copy_block(
+    require_true(!hazard.changed && blocked[0].kind_tag == |copy_oct_and_rewrite|::INST_LOAD64);
+    mutable last_ids: [|copy_oct_and_rewrite|::CopyBlockInst; 4] = instructions;
+    let boundary: |copy_oct_and_rewrite|::CopyBlockRewriteResult = |copy_oct_and_rewrite|::plan_and_rewrite_copy_block(
         @mutable last_ids[..],
         @quads[..],
         |mode|::ARCH_X86_64,
@@ -1133,9 +1190,9 @@ public machine test_external_coalescing_settlement_and_spill_guards()
         @mutable edits[..]
     );
     require_true(boundary.changed && boundary.next_instruction_id == 4294967295u32 && boundary.next_vreg_id == 4294967295u32);
-    let duplicate: [|co|::CopyQuad; 2] = [quads[0], quads[0]];
-    let position: |co|::CopyBlockRewriteResult = |co|::plan_and_rewrite_copy_block(
-        @mutable insts[..],
+    let duplicate: [|copy_oct_and_rewrite|::CopyQuad; 2] = [quads[0], quads[0]];
+    let position: |copy_oct_and_rewrite|::CopyBlockRewriteResult = |copy_oct_and_rewrite|::plan_and_rewrite_copy_block(
+        @mutable instructions[..],
         @duplicate[..],
         |mode|::ARCH_X86_64,
         false,
@@ -1148,7 +1205,7 @@ public machine test_external_coalescing_settlement_and_spill_guards()
     assert_eq_bool(position.changed, true);
     assert_eq_u64(position.quad128_count, 1u64);
     assert_eq_u64(position.instruction_count, 2u64);
-    require_true(insts[0].def_vreg == 50 && insts[1].val_vreg == 50 && insts[0].mem_access_bytes == 16 && insts[1].mem_access_bytes == 16);
+    require_true(instructions[0].def_vreg == 50 && instructions[1].val_vreg == 50 && instructions[0].mem_access_bytes == 16 && instructions[1].mem_access_bytes == 16);
 }
 
 // Mirrors Rust `#18932` (`coalesce_packed_dest_copies_refuses_aliases_escapes_cross_block_and_case_edges`):
@@ -1158,8 +1215,8 @@ public machine test_packed_dest_copy_alias_escape_and_cross_block_guards()
     satisfies ExternalCoalescingTests::run
     crashes? Trap
 {
-    let empty_inst: |ec|::PackedSlotInst = |ec|::PackedSlotInst {
-        kind: |ec|::PACKED_INST_OTHER,
+    let empty_instruction: |external_coalescing|::PackedSlotInst = |external_coalescing|::PackedSlotInst {
+        kind: |external_coalescing|::PACKED_INST_OTHER,
         has_local_slot: false,
         local_slot: 0u32,
         op_count: 0u8,
@@ -1171,238 +1228,248 @@ public machine test_packed_dest_copy_alias_escape_and_cross_block_guards()
         op2_access: 0u8
     };
     mutable is_multi: [bool8; 16];
-    mutable insts: [|ec|::PackedSlotInst; 6];
+    mutable instructions: [|external_coalescing|::PackedSlotInst; 6];
     // [0] FrameAddress(Local(7)) -> v1
-    insts[0u64] = |ec|::PackedSlotInst {
-        kind: |ec|::PACKED_INST_FRAME_ADDRESS,
+    instructions[0u64] = |external_coalescing|::PackedSlotInst {
+        kind: |external_coalescing|::PACKED_INST_FRAME_ADDRESS,
         has_local_slot: true,
         local_slot: 7u32,
         op_count: 1u8,
         op0_vreg: 1u32,
-        op0_access: |ec|::PACKED_OP_DEF,
+        op0_access: |external_coalescing|::PACKED_OP_DEF,
         op1_vreg: 0u32,
         op1_access: 0u8,
         op2_vreg: 0u32,
         op2_access: 0u8
     };
     // [1] CopyI64 v1 -> v2 (alias of slot 7)
-    insts[1u64] = |ec|::PackedSlotInst {
-        kind: |ec|::PACKED_INST_COPY_OR_ADDR_OFFSET,
+    instructions[1u64] = |external_coalescing|::PackedSlotInst {
+        kind: |external_coalescing|::PACKED_INST_COPY_OR_ADDR_OFFSET,
         has_local_slot: false,
         local_slot: 0u32,
         op_count: 2u8,
         op0_vreg: 1u32,
-        op0_access: |ec|::PACKED_OP_USE,
+        op0_access: |external_coalescing|::PACKED_OP_USE,
         op1_vreg: 2u32,
-        op1_access: |ec|::PACKED_OP_DEF,
+        op1_access: |external_coalescing|::PACKED_OP_DEF,
         op2_vreg: 0u32,
         op2_access: 0u8
     };
     // [2] PackedInterleave into v1 (packed_idx = 2)
-    insts[2u64] = |ec|::PackedSlotInst {
-        kind: |ec|::PACKED_INST_NON_ESCAPING_PACKED_OR_COPY_BYTES,
+    instructions[2u64] = |external_coalescing|::PackedSlotInst {
+        kind: |external_coalescing|::PACKED_INST_NON_ESCAPING_PACKED_OR_COPY_BYTES,
         has_local_slot: false,
         local_slot: 0u32,
         op_count: 2u8,
         op0_vreg: 9u32,
-        op0_access: |ec|::PACKED_OP_USE,
+        op0_access: |external_coalescing|::PACKED_OP_USE,
         op1_vreg: 1u32,
-        op1_access: |ec|::PACKED_OP_USE,
+        op1_access: |external_coalescing|::PACKED_OP_USE,
         op2_vreg: 0u32,
         op2_access: 0u8
     };
     // [3] MaterializeI64 -> v5 (intervening before CopyBytes)
-    insts[3u64] = |ec|::PackedSlotInst {
-        kind: |ec|::PACKED_INST_OTHER,
+    instructions[3u64] = |external_coalescing|::PackedSlotInst {
+        kind: |external_coalescing|::PACKED_INST_OTHER,
         has_local_slot: false,
         local_slot: 0u32,
         op_count: 1u8,
         op0_vreg: 5u32,
-        op0_access: |ec|::PACKED_OP_DEF,
+        op0_access: |external_coalescing|::PACKED_OP_DEF,
         op1_vreg: 0u32,
         op1_access: 0u8,
         op2_vreg: 0u32,
         op2_access: 0u8
     };
     // [4] CopyBytes(v1 -> v10, v5)
-    insts[4u64] = |ec|::PackedSlotInst {
-        kind: |ec|::PACKED_INST_NON_ESCAPING_PACKED_OR_COPY_BYTES,
+    instructions[4u64] = |external_coalescing|::PackedSlotInst {
+        kind: |external_coalescing|::PACKED_INST_NON_ESCAPING_PACKED_OR_COPY_BYTES,
         has_local_slot: false,
         local_slot: 0u32,
         op_count: 3u8,
         op0_vreg: 10u32,
-        op0_access: |ec|::PACKED_OP_USE,
+        op0_access: |external_coalescing|::PACKED_OP_USE,
         op1_vreg: 1u32,
-        op1_access: |ec|::PACKED_OP_USE,
+        op1_access: |external_coalescing|::PACKED_OP_USE,
         op2_vreg: 5u32,
-        op2_access: |ec|::PACKED_OP_USE
+        op2_access: |external_coalescing|::PACKED_OP_USE
     };
     // [5] Clean tail instruction using unrelated v11
-    insts[5u64] = |ec|::PackedSlotInst {
-        kind: |ec|::PACKED_INST_OTHER,
+    instructions[5u64] = |external_coalescing|::PackedSlotInst {
+        kind: |external_coalescing|::PACKED_INST_OTHER,
         has_local_slot: false,
         local_slot: 0u32,
         op_count: 1u8,
         op0_vreg: 11u32,
-        op0_access: |ec|::PACKED_OP_USE,
+        op0_access: |external_coalescing|::PACKED_OP_USE,
         op1_vreg: 0u32,
         op1_access: 0u8,
         op2_vreg: 0u32,
         op2_access: 0u8
     };
 
-    mutable ptrs: [u32; 8];
-    let col: |ec|::CollectSlotPtrsResult = |ec|::collect_slot_ptrs_in_block_into(@insts[..], 7u32, @is_multi[..], @mutable ptrs[..]);
+    mutable pointers: [u32; 8];
+    let col: |external_coalescing|::CollectSlotPtrsResult = |external_coalescing|::collect_slot_ptrs_in_block_into(
+        @instructions[..],
+        7u32,
+        @is_multi[..],
+        @mutable pointers[..]
+    );
     assert_eq_bool(col.ok, true);
     assert_eq_u64(col.count, 2u64);
-    require_true(ptrs[0u64] == 1u32 && ptrs[1u64] == 2u32);
+    require_true(pointers[0u64] == 1u32 && pointers[1u64] == 2u32);
 
-    let dead_regs: [u32; 1] = [5u32];
-    let no_other: [|ec|::PackedSlotInst; 0] = [];
-    let no_succ: [|ec|::PackedSuccBinding; 0] = [];
+    let dead_registers: [u32; 1] = [5u32];
+    let no_other: [|external_coalescing|::PackedSlotInst; 0] = [];
+    let no_succ: [|external_coalescing|::PackedSuccBinding; 0] = [];
     // Positive twin: clean sequence with dst_reg = v10 is NOT live outside -> safe to elide.
     assert_eq_bool(
-        |ec|::packed_dest_slot_or_regs_live_outside(
-            @insts[..],
+        |external_coalescing|::packed_dest_slot_or_regs_live_outside(
+            @instructions[..],
             2u64,
             4u64,
             5u64,
             @no_other[..],
-            empty_inst,
+            empty_instruction,
             @no_succ[..],
             7u32,
-            @ptrs[..col.count],
+            @pointers[..col.count],
             10u32,
-            @dead_regs[..]
+            @dead_registers[..]
         ),
         false
     );
 
     // Negative 1: dst_reg aliases slot (v2) -> refused.
     assert_eq_bool(
-        |ec|::packed_dest_slot_or_regs_live_outside(
-            @insts[..],
+        |external_coalescing|::packed_dest_slot_or_regs_live_outside(
+            @instructions[..],
             2u64,
             4u64,
             5u64,
             @no_other[..],
-            empty_inst,
+            empty_instruction,
             @no_succ[..],
             7u32,
-            @ptrs[..col.count],
+            @pointers[..col.count],
             2u32,
-            @dead_regs[..]
+            @dead_registers[..]
         ),
         true
     );
 
     // Negative 2: earlier store escapes slot pointer (operand 1 of POINTER_ACCESS stores v2).
-    mutable esc_insts: [|ec|::PackedSlotInst; 6] = insts;
-    esc_insts[1u64] = |ec|::PackedSlotInst {
-        kind: |ec|::PACKED_INST_POINTER_ACCESS,
+    mutable esc_instructions: [|external_coalescing|::PackedSlotInst; 6] = instructions;
+    esc_instructions[1u64] = |external_coalescing|::PackedSlotInst {
+        kind: |external_coalescing|::PACKED_INST_POINTER_ACCESS,
         has_local_slot: false,
         local_slot: 0u32,
         op_count: 2u8,
         op0_vreg: 12u32,
-        op0_access: |ec|::PACKED_OP_USE,
+        op0_access: |external_coalescing|::PACKED_OP_USE,
         op1_vreg: 1u32,
-        op1_access: |ec|::PACKED_OP_USE,
+        op1_access: |external_coalescing|::PACKED_OP_USE,
         op2_vreg: 0u32,
         op2_access: 0u8
     };
-    assert_eq_bool(|ec|::inst_escapes_slot_ptr(esc_insts[1u64], @ptrs[..col.count]), true);
+    assert_eq_bool(|external_coalescing|::inst_escapes_slot_ptr(esc_instructions[1u64], @pointers[..col.count]), true);
     assert_eq_bool(
-        |ec|::packed_dest_slot_or_regs_live_outside(
-            @esc_insts[..],
+        |external_coalescing|::packed_dest_slot_or_regs_live_outside(
+            @esc_instructions[..],
             2u64,
             4u64,
             5u64,
             @no_other[..],
-            empty_inst,
+            empty_instruction,
             @no_succ[..],
             7u32,
-            @ptrs[..col.count],
+            @pointers[..col.count],
             10u32,
-            @dead_regs[..]
+            @dead_registers[..]
         ),
         true
     );
     // Dereferencing v1 as operand 0 of POINTER_ACCESS does NOT escape.
-    let deref_only: |ec|::PackedSlotInst = |ec|::PackedSlotInst {
-        kind: |ec|::PACKED_INST_POINTER_ACCESS,
+    let deref_only: |external_coalescing|::PackedSlotInst = |external_coalescing|::PackedSlotInst {
+        kind: |external_coalescing|::PACKED_INST_POINTER_ACCESS,
         has_local_slot: false,
         local_slot: 0u32,
         op_count: 2u8,
         op0_vreg: 1u32,
-        op0_access: |ec|::PACKED_OP_USE,
+        op0_access: |external_coalescing|::PACKED_OP_USE,
         op1_vreg: 12u32,
-        op1_access: |ec|::PACKED_OP_DEF,
+        op1_access: |external_coalescing|::PACKED_OP_DEF,
         op2_vreg: 0u32,
         op2_access: 0u8
     };
-    assert_eq_bool(|ec|::inst_escapes_slot_ptr(deref_only, @ptrs[..col.count]), false);
+    assert_eq_bool(|external_coalescing|::inst_escapes_slot_ptr(deref_only, @pointers[..col.count]), false);
 
     // Negative 3: intervening instruction redefines dst_reg (v10).
-    mutable redef_insts: [|ec|::PackedSlotInst; 6] = insts;
-    redef_insts[3u64].op0_vreg = 10u32;
+    mutable redef_instructions: [|external_coalescing|::PackedSlotInst; 6] = instructions;
+    redef_instructions[3u64].op0_vreg = 10u32;
     assert_eq_bool(
-        |ec|::packed_dest_slot_or_regs_live_outside(
-            @redef_insts[..],
+        |external_coalescing|::packed_dest_slot_or_regs_live_outside(
+            @redef_instructions[..],
             2u64,
             4u64,
             5u64,
             @no_other[..],
-            empty_inst,
+            empty_instruction,
             @no_succ[..],
             7u32,
-            @ptrs[..col.count],
+            @pointers[..col.count],
             10u32,
-            @dead_regs[..]
+            @dead_registers[..]
         ),
         true
     );
 
     // Negative 4: cross-block instruction reads alias v2.
-    let other_reads_alias: [|ec|::PackedSlotInst; 1] = [|ec|::PackedSlotInst { kind: |ec|::PACKED_INST_POINTER_ACCESS, has_local_slot: false, local_slot: 0u32, op_count: 1u8, op0_vreg: 2u32, op0_access: |ec|::PACKED_OP_USE, op1_vreg: 0u32, op1_access: 0u8, op2_vreg: 0u32, op2_access: 0u8 }];
+    let other_reads_alias: [|external_coalescing|::PackedSlotInst; 1] = [|external_coalescing|::PackedSlotInst { kind: |external_coalescing|::PACKED_INST_POINTER_ACCESS, has_local_slot: false, local_slot: 0u32, op_count: 1u8, op0_vreg: 2u32, op0_access: |external_coalescing|::PACKED_OP_USE, op1_vreg: 0u32, op1_access: 0u8, op2_vreg: 0u32, op2_access: 0u8 }];
     assert_eq_bool(
-        |ec|::packed_dest_slot_or_regs_live_outside(
-            @insts[..],
+        |external_coalescing|::packed_dest_slot_or_regs_live_outside(
+            @instructions[..],
             2u64,
             4u64,
             5u64,
             @other_reads_alias[..],
-            empty_inst,
+            empty_instruction,
             @no_succ[..],
             7u32,
-            @ptrs[..col.count],
+            @pointers[..col.count],
             10u32,
-            @dead_regs[..]
+            @dead_registers[..]
         ),
         true
     );
 
     // Negative 5: successor structural/case binding references Local(7).
-    let succ_slot: [|ec|::PackedSuccBinding; 1] = [|ec|::PackedSuccBinding { has_local_slot: true, local_slot: 7u32, has_vreg: false, vreg: 0u32 }];
+    let succ_slot: [|external_coalescing|::PackedSuccBinding; 1] = [|external_coalescing|::PackedSuccBinding { has_local_slot: true, local_slot: 7u32, has_vreg: false, vreg: 0u32 }];
     assert_eq_bool(
-        |ec|::packed_dest_slot_or_regs_live_outside(
-            @insts[..],
+        |external_coalescing|::packed_dest_slot_or_regs_live_outside(
+            @instructions[..],
             2u64,
             4u64,
             5u64,
             @no_other[..],
-            empty_inst,
+            empty_instruction,
             @succ_slot[..],
             7u32,
-            @ptrs[..col.count],
+            @pointers[..col.count],
             10u32,
-            @dead_regs[..]
+            @dead_registers[..]
         ),
         true
     );
 
     // Negative 6: multi-def alias fails closed in collect_slot_ptrs_in_block_into.
     is_multi[2u64] = true;
-    let bad_col: |ec|::CollectSlotPtrsResult = |ec|::collect_slot_ptrs_in_block_into(@insts[..], 7u32, @is_multi[..], @mutable ptrs[..]);
+    let bad_col: |external_coalescing|::CollectSlotPtrsResult = |external_coalescing|::collect_slot_ptrs_in_block_into(
+        @instructions[..],
+        7u32,
+        @is_multi[..],
+        @mutable pointers[..]
+    );
     assert_eq_bool(bad_col.ok, false);
 }
 
@@ -1410,34 +1477,39 @@ public machine test_copy_width_and_offset_guards()
     satisfies ExternalCoalescingTests::run
     crashes? Trap
 {
-    require_true(|ec|::ranges_disjoint_16(0u32, 16u32));
-    require_true(!|ec|::ranges_disjoint_16(0u32, 8u32));
+    require_true(|external_coalescing|::ranges_disjoint_16(0u32, 16u32));
+    require_true(!|external_coalescing|::ranges_disjoint_16(0u32, 8u32));
     require_true(|mode|::offset_admitted(|mode|::ARCH_X86_64, 0u32, 16u32, |mode|::OffsetUse::Packed));
     require_true(|mode|::offset_admitted(|mode|::ARCH_AARCH64, 3u32, 16u32, |mode|::OffsetUse::Packed));
 
-    let addr: |ec|::CopyAddr = |ec|::CopyAddr {
+    let address: |external_coalescing|::CopyAddr = |external_coalescing|::CopyAddr {
         is_frame: false,
         is_local_frame: false,
         slot_or_base: 1u32,
         offset: 0u32
     };
-    let half: |ec|::CopyHalf = |ec|::CopyHalf {
+    let half: |external_coalescing|::CopyHalf = |external_coalescing|::CopyHalf {
         load_idx: 0u64,
         store_idx: 1u64,
-        src: addr,
-        dst: addr,
+        src: address,
+        dst: address,
         load_off: 0u32,
         store_off: 0u32
     };
-    let quotient: |co|::CopyQuad = |co|::CopyQuad {
+    let quotient: |copy_oct_and_rewrite|::CopyQuad = |copy_oct_and_rewrite|::CopyQuad {
         lo: half,
         hi: half,
         load_ptr: 1u32,
         store_ptr: 1u32,
         is_vec256: false
     };
-    let no_insts: [|co|::CopyBlockInst; 0] = [];
-    let oct: |co|::CopyOctMatchResult = |co|::match_32byte_copy_oct(quotient, quotient, @no_insts[..], |mode|::ARCH_X86_64);
+    let no_instructions: [|copy_oct_and_rewrite|::CopyBlockInst; 0] = [];
+    let oct: |copy_oct_and_rewrite|::CopyOctMatchResult = |copy_oct_and_rewrite|::match_32byte_copy_oct(
+        quotient,
+        quotient,
+        @no_instructions[..],
+        |mode|::ARCH_X86_64
+    );
     require_true(!oct.matched);
 }
 
@@ -1447,73 +1519,82 @@ public machine test_fast_exit_gates_for_external_stores_and_vector_copies()
 {
     // 1. External store coalescing fast exit: obligation-bearing stores are excluded;
     //    < 2 clean 8-byte stores AND < 4 clean 4-byte stores skips.
-    let sparse_rows: [|ec|::ExternalStorePrecheckRow; 5] = [
-        |ec|::ExternalStorePrecheckRow { width: 8u32, has_obligations: 0u32 },
-        |ec|::ExternalStorePrecheckRow { width: 8u32, has_obligations: 1u32 },
-        |ec|::ExternalStorePrecheckRow { width: 4u32, has_obligations: 0u32 },
-        |ec|::ExternalStorePrecheckRow { width: 4u32, has_obligations: 0u32 },
-        |ec|::ExternalStorePrecheckRow { width: 4u32, has_obligations: 0u32 }
+    let sparse_rows: [|external_coalescing|::ExternalStorePrecheckRow; 5] = [
+        |external_coalescing|::ExternalStorePrecheckRow { width: 8u32, has_obligations: 0u32 },
+        |external_coalescing|::ExternalStorePrecheckRow { width: 8u32, has_obligations: 1u32 },
+        |external_coalescing|::ExternalStorePrecheckRow { width: 4u32, has_obligations: 0u32 },
+        |external_coalescing|::ExternalStorePrecheckRow { width: 4u32, has_obligations: 0u32 },
+        |external_coalescing|::ExternalStorePrecheckRow { width: 4u32, has_obligations: 0u32 }
     ];
-    let c_sparse: |ec|::ExternalStoreCandidateCounts = |ec|::count_block_external_store_candidates(@sparse_rows[..]);
+    let c_sparse: |external_coalescing|::ExternalStoreCandidateCounts = |external_coalescing|::count_block_external_store_candidates(@sparse_rows[..]);
     assert_eq_u64(c_sparse.ext8_count, 1u64);
     assert_eq_u64(c_sparse.ext4_count, 3u64);
-    assert_eq_bool(|ec|::can_skip_external_store_coalescing(c_sparse.ext8_count, c_sparse.ext4_count), true);
+    assert_eq_bool(|external_coalescing|::can_skip_external_store_coalescing(c_sparse.ext8_count, c_sparse.ext4_count), true);
 
     // Positive twins: >= 2 clean 8-byte stores OR >= 4 clean 4-byte stores admitted.
-    let pair8_rows: [|ec|::ExternalStorePrecheckRow; 2] = [
-        |ec|::ExternalStorePrecheckRow { width: 8u32, has_obligations: 0u32 },
-        |ec|::ExternalStorePrecheckRow { width: 8u32, has_obligations: 0u32 }
+    let pair8_rows: [|external_coalescing|::ExternalStorePrecheckRow; 2] = [
+        |external_coalescing|::ExternalStorePrecheckRow { width: 8u32, has_obligations: 0u32 },
+        |external_coalescing|::ExternalStorePrecheckRow { width: 8u32, has_obligations: 0u32 }
     ];
-    let c_pair8: |ec|::ExternalStoreCandidateCounts = |ec|::count_block_external_store_candidates(@pair8_rows[..]);
-    assert_eq_bool(|ec|::can_skip_external_store_coalescing(c_pair8.ext8_count, c_pair8.ext4_count), false);
+    let c_pair8: |external_coalescing|::ExternalStoreCandidateCounts = |external_coalescing|::count_block_external_store_candidates(@pair8_rows[..]);
+    assert_eq_bool(|external_coalescing|::can_skip_external_store_coalescing(c_pair8.ext8_count, c_pair8.ext4_count), false);
 
-    let quad4_rows: [|ec|::ExternalStorePrecheckRow; 4] = [
-        |ec|::ExternalStorePrecheckRow { width: 4u32, has_obligations: 0u32 },
-        |ec|::ExternalStorePrecheckRow { width: 4u32, has_obligations: 0u32 },
-        |ec|::ExternalStorePrecheckRow { width: 4u32, has_obligations: 0u32 },
-        |ec|::ExternalStorePrecheckRow { width: 4u32, has_obligations: 0u32 }
+    let quad4_rows: [|external_coalescing|::ExternalStorePrecheckRow; 4] = [
+        |external_coalescing|::ExternalStorePrecheckRow { width: 4u32, has_obligations: 0u32 },
+        |external_coalescing|::ExternalStorePrecheckRow { width: 4u32, has_obligations: 0u32 },
+        |external_coalescing|::ExternalStorePrecheckRow { width: 4u32, has_obligations: 0u32 },
+        |external_coalescing|::ExternalStorePrecheckRow { width: 4u32, has_obligations: 0u32 }
     ];
-    let c_quad4: |ec|::ExternalStoreCandidateCounts = |ec|::count_block_external_store_candidates(@quad4_rows[..]);
-    assert_eq_bool(|ec|::can_skip_external_store_coalescing(c_quad4.ext8_count, c_quad4.ext4_count), false);
+    let c_quad4: |external_coalescing|::ExternalStoreCandidateCounts = |external_coalescing|::count_block_external_store_candidates(@quad4_rows[..]);
+    assert_eq_bool(|external_coalescing|::can_skip_external_store_coalescing(c_quad4.ext8_count, c_quad4.ext4_count), false);
 
     // 2. 16-byte vector copy precheck across blocks:
     //    Block A has only 1 Load64 + 1 Store8 + 1 vector op (not a copy-quad block).
     //    Block B has 2 Load64 + 2 Store8 (copy-quad block) -> combined summary admits.
-    let empty_sum: |ec|::CopyQuadPrecheckSummary = |ec|::CopyQuadPrecheckSummary { has_vector_op: 0u32, has_copy_quad_block: 0u32 };
-    let blk_a: [u32; 3] = [
-        |ec|::PRECHECK_KIND_LOAD64,
-        |ec|::PRECHECK_KIND_STORE8,
-        |ec|::PRECHECK_KIND_VECTOR_SEED
+    let empty_sum: |external_coalescing|::CopyQuadPrecheckSummary = |external_coalescing|::CopyQuadPrecheckSummary {
+        has_vector_op: 0u32,
+        has_copy_quad_block: 0u32
+    };
+    let block_a: [u32; 3] = [
+        |external_coalescing|::PRECHECK_KIND_LOAD64,
+        |external_coalescing|::PRECHECK_KIND_STORE8,
+        |external_coalescing|::PRECHECK_KIND_VECTOR_SEED
     ];
-    let after_a: |ec|::CopyQuadPrecheckSummary = |ec|::update_copy_quad_precheck_for_block(@blk_a[..], empty_sum);
+    let after_a: |external_coalescing|::CopyQuadPrecheckSummary = |external_coalescing|::update_copy_quad_precheck_for_block(@block_a[..], empty_sum);
     require_true(after_a.has_vector_op == 1u32 && after_a.has_copy_quad_block == 0u32);
-    assert_eq_bool(|ec|::can_skip_16byte_vector_copy_coalescing(after_a.has_vector_op != 0u32, after_a.has_copy_quad_block != 0u32), true);
+    assert_eq_bool(|external_coalescing|::can_skip_16byte_vector_copy_coalescing(after_a.has_vector_op != 0u32, after_a.has_copy_quad_block != 0u32), true);
 
     // Two blocks each with 1 Load64 + 1 Store8 do NOT form a single-block copy quad.
-    let blk_split: [u32; 2] = [|ec|::PRECHECK_KIND_LOAD64, |ec|::PRECHECK_KIND_STORE8];
-    let after_split: |ec|::CopyQuadPrecheckSummary = |ec|::update_copy_quad_precheck_for_block(@blk_split[..], after_a);
+    let block_split: [u32; 2] = [
+        |external_coalescing|::PRECHECK_KIND_LOAD64,
+        |external_coalescing|::PRECHECK_KIND_STORE8
+    ];
+    let after_split: |external_coalescing|::CopyQuadPrecheckSummary = |external_coalescing|::update_copy_quad_precheck_for_block(@block_split[..], after_a);
     require_true(after_split.has_vector_op == 1u32 && after_split.has_copy_quad_block == 0u32);
-    assert_eq_bool(|ec|::can_skip_16byte_vector_copy_coalescing(after_split.has_vector_op != 0u32, after_split.has_copy_quad_block != 0u32), true);
+    assert_eq_bool(
+        |external_coalescing|::can_skip_16byte_vector_copy_coalescing(after_split.has_vector_op != 0u32, after_split.has_copy_quad_block != 0u32),
+        true
+    );
 
     // Block B with 2 Load64 + 2 Store8 without any vector op still skips.
-    let blk_b: [u32; 4] = [
-        |ec|::PRECHECK_KIND_LOAD64,
-        |ec|::PRECHECK_KIND_LOAD64,
-        |ec|::PRECHECK_KIND_STORE8,
-        |ec|::PRECHECK_KIND_STORE8
+    let block_b: [u32; 4] = [
+        |external_coalescing|::PRECHECK_KIND_LOAD64,
+        |external_coalescing|::PRECHECK_KIND_LOAD64,
+        |external_coalescing|::PRECHECK_KIND_STORE8,
+        |external_coalescing|::PRECHECK_KIND_STORE8
     ];
-    let only_b: |ec|::CopyQuadPrecheckSummary = |ec|::update_copy_quad_precheck_for_block(@blk_b[..], empty_sum);
+    let only_b: |external_coalescing|::CopyQuadPrecheckSummary = |external_coalescing|::update_copy_quad_precheck_for_block(@block_b[..], empty_sum);
     require_true(only_b.has_vector_op == 0u32 && only_b.has_copy_quad_block == 1u32);
-    assert_eq_bool(|ec|::can_skip_16byte_vector_copy_coalescing(only_b.has_vector_op != 0u32, only_b.has_copy_quad_block != 0u32), true);
+    assert_eq_bool(|external_coalescing|::can_skip_16byte_vector_copy_coalescing(only_b.has_vector_op != 0u32, only_b.has_copy_quad_block != 0u32), true);
 
     // Combined Block A (vector op) + Block B (copy-quad block) admits.
-    let combined: |ec|::CopyQuadPrecheckSummary = |ec|::update_copy_quad_precheck_for_block(@blk_b[..], after_a);
+    let combined: |external_coalescing|::CopyQuadPrecheckSummary = |external_coalescing|::update_copy_quad_precheck_for_block(@block_b[..], after_a);
     require_true(combined.has_vector_op == 1u32 && combined.has_copy_quad_block == 1u32);
-    assert_eq_bool(|ec|::can_skip_16byte_vector_copy_coalescing(combined.has_vector_op != 0u32, combined.has_copy_quad_block != 0u32), false);
+    assert_eq_bool(|external_coalescing|::can_skip_16byte_vector_copy_coalescing(combined.has_vector_op != 0u32, combined.has_copy_quad_block != 0u32), false);
 }
 
 machine init_300_slot_quad_chain(
-    quads: @mutable [|co|::CopyQuad],
+    quads: @mutable [|copy_oct_and_rewrite|::CopyQuad],
     index: u64
 )
     requires quads.length == 299u64
@@ -1534,7 +1615,7 @@ public machine test_reverse_wide_chain_and_forward_range_chain()
     crashes? Trap
 {
     // 300-slot chain (> 256 legacy slot cap): slot 0 [0,16) propagates across 299 quads to slot 299.
-    mutable quads: [|co|::CopyQuad; 299];
+    mutable quads: [|copy_oct_and_rewrite|::CopyQuad; 299];
     init_300_slot_quad_chain(@mutable quads[..], 0u64);
     mutable vector_ranges: [|graph|::Range; 300];
     let seeded: |graph|::Insert = |graph|::add_range(@mutable vector_ranges[..], 0u64, 0u32, 0u32, 16u32);
@@ -1588,7 +1669,7 @@ public machine test_partial_ranges_and_external_bases()
     mutable slots: [|graph|::Slot; 4];
     dense_slots(@mutable slots[..], 0);
     slots[3].wide = true;
-    mutable copies: [|co|::CopyQuad; 4] = [
+    mutable copies: [|copy_oct_and_rewrite|::CopyQuad; 4] = [
         transfer(0, 0, 1, 32),
         transfer(0, 12, 2, 0),
         transfer(1, 32, 1, 64),

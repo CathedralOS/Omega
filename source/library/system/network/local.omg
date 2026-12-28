@@ -1,4 +1,4 @@
-use network/network.omg as net;
+use network/network.omg;
 use filesystem/filesystem_host.omg as paths;
 use {omega}/language/core/authority/network_authority.omg as authority;
 use {omega}/language/core/authority/filesystem_authority.omg as files;
@@ -8,14 +8,14 @@ use {omega}/language/core/authority/filesystem_authority.omg as files;
 public boundary trait LocalStreams {
     machine connect(
         path: @[u8] in |paths|::Path
-    ) -> |net|::FlowOutcome
+    ) -> |network|::FlowOutcome
         blocks?
         reaches |authority|::NetworkInitiateContact + |files|::FilesystemMetadataQuery;
 
     machine listen(
         path: @[u8] in |paths|::Path,
         backlog: u32
-    ) -> |net|::ListenerOutcome
+    ) -> |network|::ListenerOutcome
         blocks?
         reaches |authority|::NetworkServe + |files|::FilesystemNamespaceMutation;
 }

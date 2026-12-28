@@ -284,8 +284,8 @@ pub(super) fn across_closed_observations(
         .filter(|formal| formal.access == StructuralAccess::Owned)
         .filter_map(|formal| {
             // Handles and views may reach mutable state outside this invocation.
-            let ty = module.structural_type(formal.structural_type)?;
-            let terminal_psi::StructuralTypeShape::Record { fields, .. } = &ty.shape else {
+            let value_type = module.structural_type(formal.structural_type)?;
+            let terminal_psi::StructuralTypeShape::Record { fields, .. } = &value_type.shape else {
                 return None;
             };
             fields

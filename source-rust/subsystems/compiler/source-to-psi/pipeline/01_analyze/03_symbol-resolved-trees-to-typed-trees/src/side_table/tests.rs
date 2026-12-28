@@ -708,13 +708,13 @@ fn types_declarations_coercions_calls_and_member_fields_zero_copy() {
     let helper_param_name = ast
         .expressions
         .append_identifier_path_member(Identifier::generated("point"));
-    let helper_receiver_expr = ast.expressions.insert(ExpressionNode::Name {
+    let helper_receiver_expression = ast.expressions.insert(ExpressionNode::Name {
         members: HandleSpan::from_parts(helper_param_name, 1),
         application: None,
     });
-    let helper_member_expr = ast.expressions.insert_member_expression(
+    let helper_member_expression = ast.expressions.insert_member_expression(
         TableMemberExpression {
-            receiver: helper_receiver_expr,
+            receiver: helper_receiver_expression,
             access_source_span: SourceSpan::default(),
             qualifier: None,
             member: Identifier::generated("x"),
@@ -725,7 +725,7 @@ fn types_declarations_coercions_calls_and_member_fields_zero_copy() {
     );
     let helper_target = ast
         .statements
-        .insert_transition_target(TransitionTargetNode::Value(helper_member_expr));
+        .insert_transition_target(TransitionTargetNode::Value(helper_member_expression));
     let helper_return_stmt = ast.statements.insert_transition_statement(TableTransition {
         target: helper_target,
         ..Default::default()
@@ -764,15 +764,17 @@ fn types_declarations_coercions_calls_and_member_fields_zero_copy() {
         .type_references
         .insert_named(Identifier::generated("u32"));
 
-    let arg_ident = ast
+    let argument_ident = ast
         .expressions
         .append_identifier_path_member(Identifier::generated("mutable_point"));
-    let arg_expr = ast.expressions.insert(ExpressionNode::Name {
-        members: HandleSpan::from_parts(arg_ident, 1),
+    let argument_expression = ast.expressions.insert(ExpressionNode::Name {
+        members: HandleSpan::from_parts(argument_ident, 1),
         application: None,
     });
-    let call_arg_span = ast.expressions.insert_expression_handles([arg_expr]);
-    let call_expr = ast
+    let call_arg_span = ast
+        .expressions
+        .insert_expression_handles([argument_expression]);
+    let call_expression = ast
         .expressions
         .insert(ExpressionNode::Call(std::sync::Arc::new(
             TableCallExpression {
@@ -794,7 +796,7 @@ fn types_declarations_coercions_calls_and_member_fields_zero_copy() {
     let local_stmt = ast.statements.insert_local_data_statement(TableLocalData {
         name: Identifier::generated("result"),
         type_reference: local_type_ref,
-        initial_value: call_expr,
+        initial_value: call_expression,
         ..Default::default()
     });
     let local_stmt_slot = ast.items.append_statement_handle(local_stmt);
@@ -826,7 +828,7 @@ fn types_declarations_coercions_calls_and_member_fields_zero_copy() {
     assert!(resolved_program.bind_item_symbol(caller_machine_item, caller_sym));
     assert!(resolved_program.bind_type_symbol(point_ref_shared, point_sym));
     assert!(resolved_program.bind_type_symbol(point_ref_mut, point_sym));
-    assert!(resolved_program.bind_expression_symbol(call_expr, helper_sym));
+    assert!(resolved_program.bind_expression_symbol(call_expression, helper_sym));
     assert!(resolved_program.bind_local_symbol(local_stmt, local_sym));
 
     let typed_program: TypedSyntaxProgram = type_resolved_syntax_program(resolved_program);
@@ -849,23 +851,26 @@ fn types_declarations_coercions_calls_and_member_fields_zero_copy() {
 
     // Member access `point.x` resolves field index 0 and type u32.
     assert_eq!(
-        typed_program.expression_type(helper_member_expr),
+        typed_program.expression_type(helper_member_expression),
         Some(TypeId::U32)
     );
     assert_eq!(
-        typed_program.member_field_for_expression(helper_member_expr),
+        typed_program.member_field_for_expression(helper_member_expression),
         Some(0)
     );
 
     // Call `read_shared(mutable_point)` records call target, reborrow coercion, and local type.
     assert_eq!(
-        typed_program.call_target_for_expression(call_expr),
+        typed_program.call_target_for_expression(call_expression),
         Some(helper_sym.raw())
     );
-    assert_eq!(typed_program.expression_type(call_expr), Some(TypeId::U32));
+    assert_eq!(
+        typed_program.expression_type(call_expression),
+        Some(TypeId::U32)
+    );
     assert_eq!(typed_program.local_type(local_stmt), Some(TypeId::U32));
     let reborrow = typed_program
-        .coercion_for_expression(arg_expr)
+        .coercion_for_expression(argument_expression)
         .expect("mutable ref passed to shared param should record reborrow coercion");
     assert_eq!(reborrow.kind, CoercionKind::MutableToSharedReference);
     assert_eq!(
@@ -875,7 +880,7 @@ fn types_declarations_coercions_calls_and_member_fields_zero_copy() {
     // The argument keeps its mutable type. The reborrow records the
     // shared parameter destination separately at that same expression.
     assert_eq!(
-        typed_program.expression_type(arg_expr),
+        typed_program.expression_type(argument_expression),
         Some(reborrow.source_type)
     );
     assert_eq!(
@@ -917,16 +922,16 @@ fn refuses_type_mismatch_non_bool_condition_and_alias_cycle_fail_closed() {
     let bool_ref = ast
         .type_references
         .insert_named(Identifier::generated("bool"));
-    let int_expr = ast
+    let int_expression = ast
         .expressions
         .insert(ExpressionNode::Integer(IntegerLiteral::from_value(1)));
-    let bool_expr = ast.expressions.insert(ExpressionNode::Boolean(true));
+    let bool_expression = ast.expressions.insert(ExpressionNode::Boolean(true));
     let bad_add = ast
         .expressions
         .insert(ExpressionNode::Binary(TableBinaryExpression {
-            left: int_expr,
+            left: int_expression,
             operator: BinaryOperator::Add,
-            right: bool_expr,
+            right: bool_expression,
             policy: numerics::arithmetic::ArithmeticDomain::Exact,
             negation: false,
         }));
@@ -941,13 +946,13 @@ fn refuses_type_mismatch_non_bool_condition_and_alias_cycle_fail_closed() {
     })));
 
     // Machine with non-bool transition guard: when 7 -> ...
-    let guard_expr = ast
+    let guard_expression = ast
         .expressions
         .insert(ExpressionNode::Integer(IntegerLiteral::from_value(7)));
     let borrowed_guard = ast
         .expressions
         .insert(ExpressionNode::Borrow(TableBorrowExpression {
-            target: guard_expr,
+            target: guard_expression,
             access: ReferenceAccess::Shared,
         }));
     let guard_stmt = ast.statements.insert_transition_statement(TableTransition {
@@ -1698,8 +1703,9 @@ fn types_attached_methods_multi_state_transitions_and_overloads_end_to_end() {
 
     // Both `convert(a)` and `convert(true)` should resolve to distinct overload targets.
     let mut convert_targets = Vec::new();
-    for (_, expr_handle) in typed_program.dense_index.expressions.handles() {
-        if let ExpressionNode::Call(call) = typed_program.ast.expressions.expression(expr_handle)
+    for (_, expression_handle) in typed_program.dense_index.expressions.handles() {
+        if let ExpressionNode::Call(call) =
+            typed_program.ast.expressions.expression(expression_handle)
             && (call.target.as_str(&typed_program.ast) == "convert"
                 || (call.callee.is_valid()
                     && matches!(
@@ -1712,7 +1718,7 @@ fn types_attached_methods_multi_state_transitions_and_overloads_end_to_end() {
                                 .last()
                                 .is_some_and(|id| id.as_str(&typed_program.ast) == "convert")
                     )))
-            && let Some(target) = typed_program.call_target_for_expression(expr_handle)
+            && let Some(target) = typed_program.call_target_for_expression(expression_handle)
         {
             convert_targets.push(target);
         }
@@ -6486,9 +6492,14 @@ fn overloaded_truth_arguments_use_the_selected_parameter() {
             "{source}"
         );
         let argument = program.ast.expressions.expression_handles(call.arguments)[0];
-        let ty = program.expression_type(argument).unwrap();
+        let value_type = program.expression_type(argument).unwrap();
         assert_eq!(
-            program.typed.type_pool.row(ty).unwrap().boolean_width(),
+            program
+                .typed
+                .type_pool
+                .row(value_type)
+                .unwrap()
+                .boolean_width(),
             Some(8),
             "{source}"
         );
@@ -6606,9 +6617,14 @@ fn overloaded_truth_arguments_respect_result_domains() {
             .iter_expressions()
             .find_map(|(handle, node)| matches!(node, ExpressionNode::Boolean(_)).then_some(handle))
             .unwrap();
-        let ty = program.expression_type(literal).unwrap();
+        let value_type = program.expression_type(literal).unwrap();
         assert_eq!(
-            program.typed.type_pool.row(ty).unwrap().boolean_width(),
+            program
+                .typed
+                .type_pool
+                .row(value_type)
+                .unwrap()
+                .boolean_width(),
             Some(width),
             "{source}"
         );
@@ -6673,9 +6689,14 @@ fn contextual_boolean_literals_use_the_destination_width() {
             .iter_expressions()
             .find_map(|(handle, node)| matches!(node, ExpressionNode::Boolean(_)).then_some(handle))
             .unwrap();
-        let ty = program.expression_type(literal).unwrap();
+        let value_type = program.expression_type(literal).unwrap();
         assert_eq!(
-            program.typed.type_pool.row(ty).unwrap().boolean_width(),
+            program
+                .typed
+                .type_pool
+                .row(value_type)
+                .unwrap()
+                .boolean_width(),
             Some(width),
             "{source}"
         );
@@ -6717,9 +6738,14 @@ fn contextual_boolean_membership_uses_the_destination_width() {
                 matches!(node, ExpressionNode::Membership(_)).then_some(handle)
             })
             .unwrap();
-        let ty = program.expression_type(membership).unwrap();
+        let value_type = program.expression_type(membership).unwrap();
         assert_eq!(
-            program.typed.type_pool.row(ty).unwrap().boolean_width(),
+            program
+                .typed
+                .type_pool
+                .row(value_type)
+                .unwrap()
+                .boolean_width(),
             Some(width),
             "{body}"
         );
@@ -7347,13 +7373,13 @@ fn multi_lifetime_pinned_referent_matches_slots_positionally() {
     "#;
 
     // Positive 1: forwarding `@mutable Io<'a, 'b>` into distinct slots `<'x, 'y>` passes.
-    let valid_param = format!(
+    let valid_parameter = format!(
         "{prelude}
         machine ok_param<'a, 'b>(io: @mutable Io<'a, 'b>, flag: u64) {{
             forward(io, flag);
         }}"
     );
-    let typed = parse_resolve_and_type(&valid_param);
+    let typed = parse_resolve_and_type(&valid_parameter);
     assert!(typed.is_ok(), "{:?}", typed.typing_diagnostics());
 
     // Positive 2: borrowing a local `mutable local_io: Io<'a, 'b>` into distinct slots passes.

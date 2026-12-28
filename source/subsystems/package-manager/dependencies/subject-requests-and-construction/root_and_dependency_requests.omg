@@ -194,9 +194,9 @@ public machine budget_reserve(
 
 public machine budget_copy_string(
     budget: @mutable RecoveryBudget,
-    byte_len: u64
+    byte_length: u64
 ) -> u64 {
-    budget_charge(budget, byte_len)
+    budget_charge(budget, byte_length)
 }
 
 public machine is_git_lineage_kind(
@@ -303,12 +303,12 @@ public machine validate_request_bytes(
 
 machine validate_git_optional_user(
     has_user: u64,
-    user_len: u64,
+    user_length: u64,
     max_bytes: u64
 ) -> u64 {
     let outcome: u64 = match (has_user == 1u64) {
         true -> {
-            validate_identity_string(user_len, max_bytes)
+            validate_identity_string(user_length, max_bytes)
         },
         false -> {
             match (has_user == 0u64) {
@@ -429,8 +429,8 @@ public machine validate_source_identity(
             r_key
         },
         false -> {
-            let matches_res: u64 = resolution_matches_lineage(source.key.lineage.kind, source.resolution_kind);
-            match (matches_res == 0u64) {
+            let resolution_matches_source_lineage: u64 = resolution_matches_lineage(source.key.lineage.kind, source.resolution_kind);
+            match (resolution_matches_source_lineage == 0u64) {
                 true -> {
                     ERR_RESOLUTION_LINEAGE_MISMATCH
                 },
@@ -512,10 +512,10 @@ public machine validate_git_selection(
 }
 
 public machine charge_git_request(
-    locator_len: u64,
-    revision_len: u64,
+    locator_length: u64,
+    revision_length: u64,
     recovery_bytes: u64,
-    git_req_valid: u64,
+    git_request_valid: u64,
     budget: @mutable RecoveryBudget
 ) -> u64 {
     let first_value: u64 = budget_charge(budget, recovery_bytes);
@@ -524,19 +524,19 @@ public machine charge_git_request(
             first_value
         },
         false -> {
-            let second_value: u64 = budget_copy_string(budget, locator_len);
+            let second_value: u64 = budget_copy_string(budget, locator_length);
             match (second_value != VALID_OK) {
                 true -> {
                     second_value
                 },
                 false -> {
-                    let r2: u64 = budget_copy_string(budget, revision_len);
+                    let r2: u64 = budget_copy_string(budget, revision_length);
                     match (r2 != VALID_OK) {
                         true -> {
                             r2
                         },
                         false -> {
-                            match (git_req_valid == 0u64) {
+                            match (git_request_valid == 0u64) {
                                 true -> {
                                     ERR_INVALID_GIT_REQUEST
                                 },
@@ -567,7 +567,7 @@ public machine validate_root_request(
     let sel_lin_id: u64 = root.selected.key.lineage.lineage_id;
     let sel_aux: u64 = root.selected.key.lineage.aux_id;
     let sel_aux2: u64 = root.selected.key.lineage.aux_id2;
-    let sel_res_kind: u64 = root.selected.resolution_kind;
+    let selected_resolution_kind: u64 = root.selected.resolution_kind;
     let outcome: u64 = match (role == ROLE_WORKSPACE) {
         true -> {
             ERR_ROOT_WORKSPACE_ROLE
@@ -580,7 +580,7 @@ public machine validate_root_request(
                 false -> {
                     match (rk == ROOT_REQ_BUNDLED) {
                         true -> {
-                            match (sel_name != root.name_id || role != ROLE_PACKAGE || sel_lin_kind != LINEAGE_BUNDLED || sel_res_kind != RES_BUNDLED
+                            match (sel_name != root.name_id || role != ROLE_PACKAGE || sel_lin_kind != LINEAGE_BUNDLED || selected_resolution_kind != RES_BUNDLED
                                     || nav_kind != NAV_ROOT) {
                                 true -> {
                                     ERR_ROOT_BUNDLED_MISMATCH
@@ -618,7 +618,7 @@ public machine validate_root_request(
                                                         },
                                                         false -> {
                                                             match (is_git_lineage_kind(sel_lin_kind) == 0u64 || root.git_req_lineage_id != sel_lin_id
-                                                                    || sel_res_kind != RES_GIT) {
+                                                                    || selected_resolution_kind != RES_GIT) {
                                                                 true -> {
                                                                     ERR_ROOT_GIT_MISMATCH
                                                                 },
@@ -660,7 +660,7 @@ public machine validate_root_request(
                                                                         },
                                                                         false -> {
                                                                             match (sel_lin_kind != LINEAGE_WORKSPACE || sel_aux != root.ws_identity_id
-                                                                                    || sel_aux2 != root.member_path_id || sel_res_kind != RES_WORKSPACE) {
+                                                                                    || sel_aux2 != root.member_path_id || selected_resolution_kind != RES_WORKSPACE) {
                                                                                 true -> {
                                                                                     ERR_ROOT_WS_MISMATCH
                                                                                 },
@@ -694,7 +694,7 @@ public machine validate_root_request(
                                                         },
                                                         false -> {
                                                             match (sel_lin_kind != LINEAGE_EXTERNAL_LOCAL || sel_aux != root.source_context_id
-                                                                    || sel_res_kind != RES_EXTERNAL_LOCAL) {
+                                                                    || selected_resolution_kind != RES_EXTERNAL_LOCAL) {
                                                                 true -> {
                                                                     ERR_ROOT_EXT_MISMATCH
                                                                 },
@@ -769,8 +769,8 @@ public machine validate_dependency_request(
 public machine validate_dependency_selection_kind(
     request: DependencySourceRequest,
     requester_lineage: SourceLineageInfo,
-    requester_res_kind: u64,
-    requester_res_id: u64,
+    requester_result_kind: u64,
+    requester_result_id: u64,
     selected: SourceIdentityInfo,
     selected_nav: u64,
     budget: @mutable RecoveryBudget
@@ -780,11 +780,11 @@ public machine validate_dependency_selection_kind(
     let sel_lin_kind: u64 = selected.key.lineage.kind;
     let sel_lin_id: u64 = selected.key.lineage.lineage_id;
     let sel_aux: u64 = selected.key.lineage.aux_id;
-    let sel_res_kind: u64 = selected.resolution_kind;
-    let sel_res_id: u64 = selected.resolution_id;
+    let selected_resolution_kind: u64 = selected.resolution_kind;
+    let selected_resolution_id: u64 = selected.resolution_id;
     let outcome: u64 = match (rk == DEP_REQ_BUNDLED) {
         true -> {
-            match (sel_name != request.name_id || sel_lin_kind != LINEAGE_BUNDLED || sel_res_kind != RES_BUNDLED || selected_nav != NAV_ROOT) {
+            match (sel_name != request.name_id || sel_lin_kind != LINEAGE_BUNDLED || selected_resolution_kind != RES_BUNDLED || selected_nav != NAV_ROOT) {
                 true -> {
                     ERR_DEP_BUNDLED_MISMATCH
                 },
@@ -798,8 +798,8 @@ public machine validate_dependency_selection_kind(
                 true -> {
                     match (sel_lin_kind == LINEAGE_BUNDLED) {
                         true -> {
-                            match (requester_lineage.kind != LINEAGE_BUNDLED || requester_lineage.aux_id != sel_aux || sel_res_kind != RES_BUNDLED
-                                    || requester_res_kind != RES_BUNDLED || selected_nav != NAV_ROOT) {
+                            match (requester_lineage.kind != LINEAGE_BUNDLED || requester_lineage.aux_id != sel_aux || selected_resolution_kind != RES_BUNDLED
+                                    || requester_result_kind != RES_BUNDLED || selected_nav != NAV_ROOT) {
                                 true -> {
                                     ERR_DEP_BUNDLED_PATH_ESCAPE
                                 },
@@ -811,7 +811,7 @@ public machine validate_dependency_selection_kind(
                         false -> {
                             match (sel_lin_kind == LINEAGE_WORKSPACE || sel_lin_kind == LINEAGE_EXTERNAL_LOCAL) {
                                 true -> {
-                                    match (resolution_matches_lineage(sel_lin_kind, sel_res_kind) == 0u64) {
+                                    match (resolution_matches_lineage(sel_lin_kind, selected_resolution_kind) == 0u64) {
                                         true -> {
                                             ERR_RESOLUTION_LINEAGE_MISMATCH
                                         },
@@ -833,8 +833,9 @@ public machine validate_dependency_selection_kind(
                                             ERR_UNKNOWN_KIND
                                         },
                                         false -> {
-                                            match (requester_lineage.kind != sel_lin_kind || requester_lineage.lineage_id != sel_lin_id || sel_res_kind != RES_GIT
-                                                    || requester_res_kind != sel_res_kind || requester_res_id != sel_res_id || selected_nav != NAV_MEMBER) {
+                                            match (requester_lineage.kind != sel_lin_kind || requester_lineage.lineage_id != sel_lin_id || selected_resolution_kind != RES_GIT
+                                                    || requester_result_kind != selected_resolution_kind || requester_result_id != selected_resolution_id
+                                                    || selected_nav != NAV_MEMBER) {
                                                 true -> {
                                                     ERR_DEP_GIT_PATH_ESCAPE
                                                 },
@@ -864,7 +865,7 @@ public machine validate_dependency_selection_kind(
                                     r_git
                                 },
                                 false -> {
-                                    match (is_git_lineage_kind(sel_lin_kind) == 0u64 || request.git_req_lineage_id != sel_lin_id || sel_res_kind != RES_GIT) {
+                                    match (is_git_lineage_kind(sel_lin_kind) == 0u64 || request.git_req_lineage_id != sel_lin_id || selected_resolution_kind != RES_GIT) {
                                         true -> {
                                             ERR_DEP_GIT_MISMATCH
                                         },

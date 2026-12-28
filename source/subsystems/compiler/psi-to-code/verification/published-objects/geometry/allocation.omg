@@ -122,14 +122,14 @@ public machine lookup_keyed_home(
                 match half_span < remaining_span && half_span < ms.length - low_index {
                     false -> HomeLookupResult { found: false, index: low_index },
                     true -> {
-                        let mid: u64 = low_index + half_span;
-                        let current: u32 = ms[mid];
+                        let midpoint: u64 = low_index + half_span;
+                        let current: u32 = ms[midpoint];
                         match current == target {
-                            true -> HomeLookupResult { found: true, index: mid },
+                            true -> HomeLookupResult { found: true, index: midpoint },
                             false ->
                                 match current < target {
                                     true -> {
-                                        let next_low: u64 = mid + 1u64;
+                                        let next_low: u64 = midpoint + 1u64;
                                         let next_span: u64 = remaining_span - half_span - 1u64;
                                         match next_low <= ms.length && next_span <= ms.length - next_low && next_span < remaining_span {
                                             true -> bsearch(ms, target, next_low, next_span),

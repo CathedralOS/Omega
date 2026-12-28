@@ -5,7 +5,7 @@ use {psi_declaration_encoding}/tags.omg as decl_tags;
 use {psi_declaration_encoding}/wire.omg as decl_wire;
 use {psi_wire_block_wire}/block_wire.omg as bwire;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar;
-use {psi_artifact_wire}/codecs/structural/structural_operation_encode.omg as sop_enc;
+use {psi_artifact_wire}/codecs/structural/structural_operation_encode.omg;
 use {psi_wire_structural_place_wire}/structural_place_wire.omg as spwire;
 use publication/canonical_publish.omg as canon;
 use publication/machines/graph/machine_graph.omg;
@@ -137,7 +137,7 @@ machine materialize_canonical_path(
 machine materialize_struct_arg(
     input: @|canon|::CanonicalPublishInput,
     index: u64,
-    out_arg: @mutable |spwire|::StructuralArgument
+    output_argument: @mutable |spwire|::StructuralArgument
 ) -> bool8
     requires input.struct_arg_count <= |canon|::CANONICAL_MAX_STRUCT_ARGS, input.path_seg_count <= |canon|::CANONICAL_MAX_PATH_SEGS
 {
@@ -151,9 +151,9 @@ machine materialize_struct_arg(
             match left.place_id != 0u64 && access_ok {
                 false -> false,
                 true -> {
-                    out_arg.place = left.place_id;
-                    out_arg.access = left.access;
-                    materialize_operand_path(input, fs, sc, false, @mutable out_arg.path)
+                    output_argument.place = left.place_id;
+                    output_argument.access = left.access;
+                    materialize_operand_path(input, fs, sc, false, @mutable output_argument.path)
                 }
             }
         }
@@ -256,7 +256,7 @@ machine materialize_path_quals(
 machine constructor_field(
     input: @|canon|::CanonicalPublishInput,
     field: |canon|::PublishedRecordFieldInit,
-    item: @mutable |sop_enc|::RecordFieldInitializerWire
+    item: @mutable |structural_operation_encode|::RecordFieldInitializerWire
 ) -> bool8
     requires input.struct_arg_count <= |canon|::CANONICAL_MAX_STRUCT_ARGS, input.path_seg_count <= |canon|::CANONICAL_MAX_PATH_SEGS
 {
@@ -265,21 +265,25 @@ machine constructor_field(
     item.scalar_value = field.scalar_value;
     item.has_range_obligation = field.has_range_obligation;
     item.range_obligation = field.range_obligation;
-    field.value_tag != |sop_enc|::RECORD_FIELD_STRUCTURAL || materialize_struct_arg(input, field.struct_arg_idx as u64, @mutable item.structural_arg)
+    field.value_tag != |structural_operation_encode|::RECORD_FIELD_STRUCTURAL || materialize_struct_arg(
+        input,
+        field.struct_arg_idx as u64,
+        @mutable item.structural_arg
+    )
 }
 
 machine measure_constructor(
     input: @|canon|::CanonicalPublishInput,
     sop: |canon|::PublishedStructOp
-) -> |sop_enc|::ConstructorLayout
+) -> |structural_operation_encode|::ConstructorLayout
     requires input.struct_arg_count <= |canon|::CANONICAL_MAX_STRUCT_ARGS, input.path_seg_count <= |canon|::CANONICAL_MAX_PATH_SEGS
 {
     let first: u64 = sop.first_a as u64;
     let count: u64 = sop.count_a as u64;
-    let outcome: |sop_enc|::ConstructorLayout = match {
+    let outcome: |structural_operation_encode|::ConstructorLayout = match {
         input.record_field_init_count > input.record_field_inits.length || first > input.record_field_init_count || count > input.record_field_init_count - first ->
-            |sop_enc|::ConstructorLayout { status: |decl_err|::CODEC_ERR_MALFORMED_STRUCTURAL, .. },
-        _ -> measure(input, first, count, |sop_enc|::constructor_layout(sop.op_tag, sop.id_a))
+            |structural_operation_encode|::ConstructorLayout { status: |decl_err|::CODEC_ERR_MALFORMED_STRUCTURAL, .. },
+        _ -> measure(input, first, count, |structural_operation_encode|::constructor_layout(sop.op_tag, sop.id_a))
     };
     outcome
 
@@ -287,17 +291,17 @@ machine measure_constructor(
         input: @|canon|::CanonicalPublishInput,
         at: u64,
         left: u64,
-        layout: |sop_enc|::ConstructorLayout
-    ) -> |sop_enc|::ConstructorLayout
+        layout: |structural_operation_encode|::ConstructorLayout
+    ) -> |structural_operation_encode|::ConstructorLayout
         requires input.struct_arg_count <= |canon|::CANONICAL_MAX_STRUCT_ARGS, input.path_seg_count <= |canon|::CANONICAL_MAX_PATH_SEGS
         terminates by left
     {
-        mutable item: |sop_enc|::RecordFieldInitializerWire;
-        let outcome: |sop_enc|::ConstructorLayout = match {
+        mutable item: |structural_operation_encode|::RecordFieldInitializerWire;
+        let outcome: |structural_operation_encode|::ConstructorLayout = match {
             left == 0 || layout.status != |decl_err|::CODEC_OK -> layout,
             at >= input.record_field_inits.length || !constructor_field(input, input.record_field_inits[at], @mutable item) ->
-                |sop_enc|::ConstructorLayout { status: |decl_err|::CODEC_ERR_MALFORMED_STRUCTURAL, .. },
-            _ -> measure(input, at + 1, left - 1, |sop_enc|::include_constructor_field(layout, @item))
+                |structural_operation_encode|::ConstructorLayout { status: |decl_err|::CODEC_ERR_MALFORMED_STRUCTURAL, .. },
+            _ -> measure(input, at + 1, left - 1, |structural_operation_encode|::include_constructor_field(layout, @item))
         };
         outcome
     }
@@ -311,8 +315,8 @@ machine encode_constructor(
 ) -> u8
     requires input.struct_arg_count <= |canon|::CANONICAL_MAX_STRUCT_ARGS, input.path_seg_count <= |canon|::CANONICAL_MAX_PATH_SEGS
 {
-    let layout: |sop_enc|::ConstructorLayout = measure_constructor(input, sop);
-    let status: u8 = |sop_enc|::encode_constructor_header(writer, out, layout);
+    let layout: |structural_operation_encode|::ConstructorLayout = measure_constructor(input, sop);
+    let status: u8 = |structural_operation_encode|::encode_constructor_header(writer, out, layout);
     transition status == |decl_err|::CODEC_OK {
         true -> write_fields(input, out, writer, sop.op_tag, sop.first_a as u64, layout.count),
         false -> status
@@ -329,13 +333,13 @@ machine encode_constructor(
         requires input.struct_arg_count <= |canon|::CANONICAL_MAX_STRUCT_ARGS, input.path_seg_count <= |canon|::CANONICAL_MAX_PATH_SEGS
         terminates by left
     {
-        mutable item: |sop_enc|::RecordFieldInitializerWire;
+        mutable item: |structural_operation_encode|::RecordFieldInitializerWire;
         let outcome: u8 = match {
             left == 0 -> |decl_err|::CODEC_OK,
             at >= input.record_field_inits.length || !constructor_field(input, input.record_field_inits[at], @mutable item) ->
                 |decl_err|::CODEC_ERR_MALFORMED_STRUCTURAL,
             _ -> {
-                let status: u8 = |sop_enc|::encode_constructor_field(writer, out, tag, @item);
+                let status: u8 = |structural_operation_encode|::encode_constructor_field(writer, out, tag, @item);
                 match status == |decl_err|::CODEC_OK {
                     false -> status,
                     true -> write_fields(input, out, writer, tag, at + 1, left - 1)

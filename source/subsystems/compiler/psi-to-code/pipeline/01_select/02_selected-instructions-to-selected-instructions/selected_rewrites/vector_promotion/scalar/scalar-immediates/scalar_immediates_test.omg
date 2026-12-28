@@ -1,5 +1,5 @@
-use {backend_target}/target_profile.omg as tp;
-use bitwise_and_shift_folds.omg as bsf;
+use {backend_target}/target_profile.omg;
+use bitwise_and_shift_folds.omg;
 
 public trait ScalarImmediatesTests {
     machine run()
@@ -7,10 +7,11 @@ public trait ScalarImmediatesTests {
 }
 
 machine require_true(
-    cond: bool8
+    condition: bool8
 )
-    crashes? Trap {
-    transition cond {
+    crashes? Trap
+{
+    transition condition {
         true -> ok(),
         _ -> fail()
     }
@@ -19,101 +20,132 @@ machine require_true(
     }
 
     machine fail()
-        crashes? Trap {
+        crashes? Trap
+    {
         crash Trap;
     }
 }
 
 public machine test_bit_width_and_immediate_limits()
     satisfies ScalarImmediatesTests::run
-    crashes? Trap {
-    require_true(|bsf|::bit_width_u64(0u64) == 0u8);
-    require_true(|bsf|::bit_width_u64(255u64) == 8u8);
-    require_true(|bsf|::bit_width_u64(65535u64) == 16u8);
-    require_true(|bsf|::admits_unsigned_imm12(|tp|::ARCH_AARCH64, 4095u64));
-    require_true(!|bsf|::admits_unsigned_imm12(|tp|::ARCH_AARCH64, 4096u64));
+    crashes? Trap
+{
+    require_true(|bitwise_and_shift_folds|::bit_width_u64(0u64) == 0u8);
+    require_true(|bitwise_and_shift_folds|::bit_width_u64(255u64) == 8u8);
+    require_true(|bitwise_and_shift_folds|::bit_width_u64(65535u64) == 16u8);
+    require_true(|bitwise_and_shift_folds|::admits_unsigned_imm12(|target_profile|::ARCH_AARCH64, 4095u64));
+    require_true(!|bitwise_and_shift_folds|::admits_unsigned_imm12(|target_profile|::ARCH_AARCH64, 4096u64));
 
-    require_true(|bsf|::is_power_of_two_u64(16) && !|bsf|::is_power_of_two_u64(15));
+    require_true(|bitwise_and_shift_folds|::is_power_of_two_u64(16) && !|bitwise_and_shift_folds|::is_power_of_two_u64(15));
 }
 
 public machine test_bitwise_zero_extend_and_shift_folds()
     satisfies ScalarImmediatesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // BitwiseAndI64 folds: zero, redundant clean-bits copy, u8/u16/u32 zero-extend, width-6 mask, logical imm.
-    let and_zero: |bsf|::RewriteDecision = |bsf|::fold_bitwise_and_with_constant(5u32, 0u64, false, 64u8, true);
-    require_true(and_zero.rewritten && and_zero.target_op == |bsf|::BIT_OP_MAT_I64 && and_zero.constant_result == 0u64);
+    let and_zero: |bitwise_and_shift_folds|::RewriteDecision = |bitwise_and_shift_folds|::fold_bitwise_and_with_constant(5u32, 0u64, false, 64u8, true);
+    require_true(and_zero.rewritten && and_zero.target_op == |bitwise_and_shift_folds|::BIT_OP_MAT_I64 && and_zero.constant_result == 0u64);
 
-    let and_clean_copy: |bsf|::RewriteDecision = |bsf|::fold_bitwise_and_with_constant(5u32, 255u64, true, 8u8, true);
-    require_true(and_clean_copy.rewritten && and_clean_copy.target_op == |bsf|::BIT_OP_COPY_I64);
+    let and_clean_copy: |bitwise_and_shift_folds|::RewriteDecision = |bitwise_and_shift_folds|::fold_bitwise_and_with_constant(5u32, 255u64, true, 8u8, true);
+    require_true(and_clean_copy.rewritten && and_clean_copy.target_op == |bitwise_and_shift_folds|::BIT_OP_COPY_I64);
 
-    let and_u8: |bsf|::RewriteDecision = |bsf|::fold_bitwise_and_with_constant(5u32, 255u64, false, 64u8, true);
-    require_true(and_u8.rewritten && and_u8.target_op == |bsf|::BIT_OP_ZERO_EXTEND_U8 && and_u8.result_clean_bits == 8u8);
+    let and_u8: |bitwise_and_shift_folds|::RewriteDecision = |bitwise_and_shift_folds|::fold_bitwise_and_with_constant(5u32, 255u64, false, 64u8, true);
+    require_true(and_u8.rewritten && and_u8.target_op == |bitwise_and_shift_folds|::BIT_OP_ZERO_EXTEND_U8 && and_u8.result_clean_bits == 8u8);
 
-    let and_mask6: |bsf|::RewriteDecision = |bsf|::fold_bitwise_and_with_constant(5u32, 63u64, false, 64u8, true);
-    require_true(and_mask6.rewritten && and_mask6.target_op == |bsf|::BIT_OP_AND_MASK && and_mask6.shift_or_width == 6u8);
+    let and_mask6: |bitwise_and_shift_folds|::RewriteDecision = |bitwise_and_shift_folds|::fold_bitwise_and_with_constant(5u32, 63u64, false, 64u8, true);
+    require_true(and_mask6.rewritten && and_mask6.target_op == |bitwise_and_shift_folds|::BIT_OP_AND_MASK && and_mask6.shift_or_width == 6u8);
 
-    let and_logical: |bsf|::RewriteDecision = |bsf|::fold_bitwise_and_with_constant(5u32, 240u64, false, 64u8, true);
-    require_true(and_logical.rewritten && and_logical.target_op == |bsf|::BIT_OP_AND_IMM && and_logical.immediate_u64 == 240u64);
+    let and_logical: |bitwise_and_shift_folds|::RewriteDecision = |bitwise_and_shift_folds|::fold_bitwise_and_with_constant(5u32, 240u64, false, 64u8, true);
+    require_true(and_logical.rewritten && and_logical.target_op == |bitwise_and_shift_folds|::BIT_OP_AND_IMM && and_logical.immediate_u64 == 240u64);
 
     // BitwiseXorI64 / BitwiseOrI64 folds.
-    let xor_zero: |bsf|::RewriteDecision = |bsf|::fold_bitwise_xor_or_with_constant(false, 5u32, 0u64, true);
-    let or_all_ones: |bsf|::RewriteDecision = |bsf|::fold_bitwise_xor_or_with_constant(true, 5u32, 18446744073709551615u64, false);
-    let or_imm: |bsf|::RewriteDecision = |bsf|::fold_bitwise_xor_or_with_constant(true, 5u32, 16u64, true);
-    require_true(xor_zero.rewritten && xor_zero.target_op == |bsf|::BIT_OP_COPY_I64);
-    require_true(or_all_ones.rewritten && or_all_ones.target_op == |bsf|::BIT_OP_MAT_I64 && or_all_ones.constant_result == 18446744073709551615u64);
-    require_true(or_imm.rewritten && or_imm.target_op == |bsf|::BIT_OP_OR_IMM);
+    let xor_zero: |bitwise_and_shift_folds|::RewriteDecision = |bitwise_and_shift_folds|::fold_bitwise_xor_or_with_constant(false, 5u32, 0u64, true);
+    let or_all_ones: |bitwise_and_shift_folds|::RewriteDecision = |bitwise_and_shift_folds|::fold_bitwise_xor_or_with_constant(
+        true,
+        5u32,
+        18446744073709551615u64,
+        false
+    );
+    let or_immediate: |bitwise_and_shift_folds|::RewriteDecision = |bitwise_and_shift_folds|::fold_bitwise_xor_or_with_constant(true, 5u32, 16u64, true);
+    require_true(xor_zero.rewritten && xor_zero.target_op == |bitwise_and_shift_folds|::BIT_OP_COPY_I64);
+    require_true(or_all_ones.rewritten && or_all_ones.target_op == |bitwise_and_shift_folds|::BIT_OP_MAT_I64 && or_all_ones.constant_result == 18446744073709551615u64);
+    require_true(or_immediate.rewritten && or_immediate.target_op == |bitwise_and_shift_folds|::BIT_OP_OR_IMM);
 
     // ZeroExtendU16 constant fold + clean-bits copy elision.
-    let zext_const: |bsf|::RewriteDecision = |bsf|::fold_zero_extend_width(5u32, 16u8, true, 131079u64, false, 64u8);
-    require_true(zext_const.rewritten && zext_const.target_op == |bsf|::BIT_OP_MAT_I64 && zext_const.constant_result == 7u64 && zext_const.result_clean_bits == 3u8);
-    let zext_elide: |bsf|::RewriteDecision = |bsf|::fold_zero_extend_width(5u32, 16u8, false, 0u64, true, 8u8);
-    require_true(zext_elide.rewritten && zext_elide.target_op == |bsf|::BIT_OP_COPY_I64 && zext_elide.result_clean_bits == 8u8);
+    let zext_const: |bitwise_and_shift_folds|::RewriteDecision = |bitwise_and_shift_folds|::fold_zero_extend_width(5u32, 16u8, true, 131079u64, false, 64u8);
+    require_true(zext_const.rewritten && zext_const.target_op == |bitwise_and_shift_folds|::BIT_OP_MAT_I64 && zext_const.constant_result == 7u64
+        && zext_const.result_clean_bits == 3u8);
+    let zext_elide: |bitwise_and_shift_folds|::RewriteDecision = |bitwise_and_shift_folds|::fold_zero_extend_width(5u32, 16u8, false, 0u64, true, 8u8);
+    require_true(zext_elide.rewritten && zext_elide.target_op == |bitwise_and_shift_folds|::BIT_OP_COPY_I64 && zext_elide.result_clean_bits == 8u8);
 
     // Multiply strength reduction & shift immediate folding + ExtractBitsU64 / RotateRightU64.
-    let mul1: |bsf|::RewriteDecision = |bsf|::fold_multiply_with_constant(4u32, 1u64);
-    let mul16: |bsf|::RewriteDecision = |bsf|::fold_multiply_with_constant(4u32, 16u64);
-    let mul3: |bsf|::RewriteDecision = |bsf|::fold_multiply_with_constant(4u32, 3u64);
-    require_true(mul1.rewritten && mul1.target_op == |bsf|::BIT_OP_COPY_I64);
-    require_true(mul16.rewritten && mul16.target_op == |bsf|::BIT_OP_SHL_IMM && mul16.shift_or_width == 4u8);
+    let mul1: |bitwise_and_shift_folds|::RewriteDecision = |bitwise_and_shift_folds|::fold_multiply_with_constant(4u32, 1u64);
+    let mul16: |bitwise_and_shift_folds|::RewriteDecision = |bitwise_and_shift_folds|::fold_multiply_with_constant(4u32, 16u64);
+    let mul3: |bitwise_and_shift_folds|::RewriteDecision = |bitwise_and_shift_folds|::fold_multiply_with_constant(4u32, 3u64);
+    require_true(mul1.rewritten && mul1.target_op == |bitwise_and_shift_folds|::BIT_OP_COPY_I64);
+    require_true(mul16.rewritten && mul16.target_op == |bitwise_and_shift_folds|::BIT_OP_SHL_IMM && mul16.shift_or_width == 4u8);
     require_true(!mul3.rewritten);
 
-    require_true(|bsf|::extract_bits_u64_const(0x12345678u64, 8u8, 8u8) == 0x56u64);
-    require_true(|bsf|::rotate_right_u64_const(1u64, 1u8) == 9223372036854775808u64);
+    require_true(|bitwise_and_shift_folds|::extract_bits_u64_const(0x12345678u64, 8u8, 8u8) == 0x56u64);
+    require_true(|bitwise_and_shift_folds|::rotate_right_u64_const(1u64, 1u8) == 9223372036854775808u64);
 }
 
 public machine test_bva_reassociation_and_provenance_merge()
     satisfies ScalarImmediatesTests::run
-    crashes? Trap {
-    let offsets: [|bsf|::LinearOffsetEntry; 2] = [
-        |bsf|::LinearOffsetEntry {
+    crashes? Trap
+{
+    let offsets: [|bitwise_and_shift_folds|::LinearOffsetEntry; 2] = [
+        |bitwise_and_shift_folds|::LinearOffsetEntry {
             active: true,
             register_id: 12u32,
             root_register: 10u32,
             offset_bytes: 24u64
         },
-        |bsf|::LinearOffsetEntry {
+        |bitwise_and_shift_folds|::LinearOffsetEntry {
             active: true,
             register_id: 13u32,
             root_register: 10u32,
             offset_bytes: 0u64
         }
     ];
-    let indexed: [|bsf|::IndexedByteViewEntry; 1] = [|bsf|::IndexedByteViewEntry { active: true, left_register: 2u32, right_register: 10u32, destination_register: 20u32 }];
+    let indexed: [|bitwise_and_shift_folds|::IndexedByteViewEntry; 1] = [|bitwise_and_shift_folds|::IndexedByteViewEntry { active: true, left_register: 2u32, right_register: 10u32, destination_register: 20u32 }];
 
     // ByteViewAddress(r2, r12) where r12 = r10 + 24 and BVA(r2, r10) = r20 -> AddressOffset(r20, 24).
-    let folded: |bsf|::RewriteDecision = |bsf|::reassociate_byte_view_address(@offsets[..], @indexed[..], 2u32, 12u32, true, |tp|::ARCH_AARCH64);
-    require_true(folded.rewritten && folded.target_op == |bsf|::BIT_OP_ADDR_OFFSET && folded.source_register == 20u32 && folded.immediate_u64 == 24u64);
+    let folded: |bitwise_and_shift_folds|::RewriteDecision = |bitwise_and_shift_folds|::reassociate_byte_view_address(
+        @offsets[..],
+        @indexed[..],
+        2u32,
+        12u32,
+        true,
+        |target_profile|::ARCH_AARCH64
+    );
+    require_true(folded.rewritten && folded.target_op == |bitwise_and_shift_folds|::BIT_OP_ADDR_OFFSET && folded.source_register == 20u32 && folded.immediate_u64 == 24u64);
 
     // Commuted operand order with offset 0 -> CopyI64(r20).
-    let zero_copy: |bsf|::RewriteDecision = |bsf|::reassociate_byte_view_address(@offsets[..], @indexed[..], 13u32, 2u32, true, |tp|::ARCH_AARCH64);
-    require_true(zero_copy.rewritten && zero_copy.target_op == |bsf|::BIT_OP_COPY_I64 && zero_copy.source_register == 20u32);
+    let zero_copy: |bitwise_and_shift_folds|::RewriteDecision = |bitwise_and_shift_folds|::reassociate_byte_view_address(
+        @offsets[..],
+        @indexed[..],
+        13u32,
+        2u32,
+        true,
+        |target_profile|::ARCH_AARCH64
+    );
+    require_true(zero_copy.rewritten && zero_copy.target_op == |bitwise_and_shift_folds|::BIT_OP_COPY_I64 && zero_copy.source_register == 20u32);
 
     // Impure provenance blocks reassociation.
-    let blocked: |bsf|::RewriteDecision = |bsf|::reassociate_byte_view_address(@offsets[..], @indexed[..], 2u32, 12u32, false, |tp|::ARCH_AARCH64);
+    let blocked: |bitwise_and_shift_folds|::RewriteDecision = |bitwise_and_shift_folds|::reassociate_byte_view_address(
+        @offsets[..],
+        @indexed[..],
+        2u32,
+        12u32,
+        false,
+        |target_profile|::ARCH_AARCH64
+    );
     require_true(!blocked.rewritten);
 
     // Provenance merge eligibility guards.
-    require_true(|bsf|::should_merge_folded_provenance(|bsf|::ProvenanceFoldEligibility {
+    require_true(|bitwise_and_shift_folds|::should_merge_folded_provenance(|bitwise_and_shift_folds|::ProvenanceFoldEligibility {
         is_still_used: false,
         is_multi_def: false,
         definition_block: 1u32,
@@ -122,7 +154,7 @@ public machine test_bva_reassociation_and_provenance_merge()
         consumer_instruction: 5u32,
         has_edges_or_obligations: false
     }));
-    require_true(!|bsf|::should_merge_folded_provenance(|bsf|::ProvenanceFoldEligibility {
+    require_true(!|bitwise_and_shift_folds|::should_merge_folded_provenance(|bitwise_and_shift_folds|::ProvenanceFoldEligibility {
         is_still_used: false,
         is_multi_def: false,
         definition_block: 1u32,
@@ -131,7 +163,7 @@ public machine test_bva_reassociation_and_provenance_merge()
         consumer_instruction: 5u32,
         has_edges_or_obligations: false
     }));
-    require_true(!|bsf|::should_merge_folded_provenance(|bsf|::ProvenanceFoldEligibility {
+    require_true(!|bitwise_and_shift_folds|::should_merge_folded_provenance(|bitwise_and_shift_folds|::ProvenanceFoldEligibility {
         is_still_used: true,
         is_multi_def: false,
         definition_block: 1u32,
@@ -144,40 +176,42 @@ public machine test_bva_reassociation_and_provenance_merge()
 
 public machine test_zero_extension_widths()
     satisfies ScalarImmediatesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // fold_zero_extend_width rejects invalid extend_width_bits not in {8, 16, 32}.
-    require_true(!|bsf|::fold_zero_extend_width(1u32, 0u8, true, 0x1234u64, false, 64u8).rewritten);
-    require_true(!|bsf|::fold_zero_extend_width(1u32, 4u8, true, 0x1234u64, false, 64u8).rewritten);
-    require_true(!|bsf|::fold_zero_extend_width(1u32, 64u8, false, 0u64, true, 16u8).rewritten);
+    require_true(!|bitwise_and_shift_folds|::fold_zero_extend_width(1u32, 0u8, true, 0x1234u64, false, 64u8).rewritten);
+    require_true(!|bitwise_and_shift_folds|::fold_zero_extend_width(1u32, 4u8, true, 0x1234u64, false, 64u8).rewritten);
+    require_true(!|bitwise_and_shift_folds|::fold_zero_extend_width(1u32, 64u8, false, 0u64, true, 16u8).rewritten);
     // Positive twin: width 16 still folds cleanly.
-    let ok_zext: |bsf|::RewriteDecision = |bsf|::fold_zero_extend_width(1u32, 16u8, true, 0x123456u64, false, 64u8);
+    let ok_zext: |bitwise_and_shift_folds|::RewriteDecision = |bitwise_and_shift_folds|::fold_zero_extend_width(1u32, 16u8, true, 0x123456u64, false, 64u8);
     require_true(ok_zext.rewritten && ok_zext.constant_result == 0x3456u64);
 }
 
 public machine test_commuted_compare_immediates_and_branches()
     satisfies ScalarImmediatesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // AArch64 unsigned compare immediates: unshifted 12-bit and shifted-12-bit (`0x32000`).
-    require_true(|bsf|::admits_arm64_unsigned_cmp_imm(0u64));
-    require_true(|bsf|::admits_arm64_unsigned_cmp_imm(4095u64));
-    require_true(|bsf|::admits_arm64_unsigned_cmp_imm(0x32000u64));
-    require_true(|bsf|::admits_arm64_unsigned_cmp_imm(0xFFF000u64));
-    require_true(!|bsf|::admits_arm64_unsigned_cmp_imm(4096u64 + 1u64));
-    require_true(!|bsf|::admits_arm64_unsigned_cmp_imm(0x32001u64));
-    require_true(!|bsf|::admits_arm64_unsigned_cmp_imm(0x1000000u64));
-    require_true(!|bsf|::admits_arm64_unsigned_cmp_imm(18446744073709551615u64));
+    require_true(|bitwise_and_shift_folds|::admits_arm64_unsigned_cmp_imm(0u64));
+    require_true(|bitwise_and_shift_folds|::admits_arm64_unsigned_cmp_imm(4095u64));
+    require_true(|bitwise_and_shift_folds|::admits_arm64_unsigned_cmp_imm(0x32000u64));
+    require_true(|bitwise_and_shift_folds|::admits_arm64_unsigned_cmp_imm(0xFFF000u64));
+    require_true(!|bitwise_and_shift_folds|::admits_arm64_unsigned_cmp_imm(4096u64 + 1u64));
+    require_true(!|bitwise_and_shift_folds|::admits_arm64_unsigned_cmp_imm(0x32001u64));
+    require_true(!|bitwise_and_shift_folds|::admits_arm64_unsigned_cmp_imm(0x1000000u64));
+    require_true(!|bitwise_and_shift_folds|::admits_arm64_unsigned_cmp_imm(18446744073709551615u64));
 
     // Commutable equality and unsigned ordering branches.
-    require_true(|bsf|::commute_unsigned_or_eq_branch(2u64) == 2u64);
-    require_true(|bsf|::commute_unsigned_or_eq_branch(3u64) == 3u64);
-    require_true(|bsf|::commute_unsigned_or_eq_branch(4u64) == 9u64);
-    require_true(|bsf|::commute_unsigned_or_eq_branch(6u64) == 8u64);
-    require_true(|bsf|::commute_unsigned_or_eq_branch(8u64) == 6u64);
-    require_true(|bsf|::commute_unsigned_or_eq_branch(9u64) == 4u64);
+    require_true(|bitwise_and_shift_folds|::commute_unsigned_or_eq_branch(2u64) == 2u64);
+    require_true(|bitwise_and_shift_folds|::commute_unsigned_or_eq_branch(3u64) == 3u64);
+    require_true(|bitwise_and_shift_folds|::commute_unsigned_or_eq_branch(4u64) == 9u64);
+    require_true(|bitwise_and_shift_folds|::commute_unsigned_or_eq_branch(6u64) == 8u64);
+    require_true(|bitwise_and_shift_folds|::commute_unsigned_or_eq_branch(8u64) == 6u64);
+    require_true(|bitwise_and_shift_folds|::commute_unsigned_or_eq_branch(9u64) == 4u64);
     // Fail closed on signed branches (`ILT=5`, `IGE=7`, `ILE=10`, `IGT=11`) and invalid kinds.
-    require_true(|bsf|::commute_unsigned_or_eq_branch(5u64) == 0u64);
-    require_true(|bsf|::commute_unsigned_or_eq_branch(7u64) == 0u64);
-    require_true(|bsf|::commute_unsigned_or_eq_branch(10u64) == 0u64);
-    require_true(|bsf|::commute_unsigned_or_eq_branch(11u64) == 0u64);
-    require_true(|bsf|::commute_unsigned_or_eq_branch(0u64) == 0u64);
+    require_true(|bitwise_and_shift_folds|::commute_unsigned_or_eq_branch(5u64) == 0u64);
+    require_true(|bitwise_and_shift_folds|::commute_unsigned_or_eq_branch(7u64) == 0u64);
+    require_true(|bitwise_and_shift_folds|::commute_unsigned_or_eq_branch(10u64) == 0u64);
+    require_true(|bitwise_and_shift_folds|::commute_unsigned_or_eq_branch(11u64) == 0u64);
+    require_true(|bitwise_and_shift_folds|::commute_unsigned_or_eq_branch(0u64) == 0u64);
 }

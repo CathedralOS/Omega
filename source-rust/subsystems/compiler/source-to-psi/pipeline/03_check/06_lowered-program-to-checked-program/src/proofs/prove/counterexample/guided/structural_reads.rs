@@ -33,10 +33,10 @@ where
                 resolved.push(ResolvedReadSegment::Referent);
             }
             semantic_vocabulary::ScalarReadProjection::Index(index_term) => {
-                let (ty, index_value) = index_term
+                let (value_type, index_value) = index_term
                     .integer_value()
                     .or_else(|| known_scalar_literal_with(index_term, values)?.integer_value())?;
-                resolved.push(ResolvedReadSegment::Index(ty, index_value));
+                resolved.push(ResolvedReadSegment::Index(value_type, index_value));
             }
             semantic_vocabulary::ScalarReadProjection::Extent
             | semantic_vocabulary::ScalarReadProjection::Alignment => return None,
@@ -58,8 +58,8 @@ pub(super) fn resolve_closed_read_path(
                 resolved.push(ResolvedReadSegment::Referent);
             }
             semantic_vocabulary::ScalarReadProjection::Index(index_term) => {
-                let (ty, index_value) = index_term.integer_value()?;
-                resolved.push(ResolvedReadSegment::Index(ty, index_value));
+                let (value_type, index_value) = index_term.integer_value()?;
+                resolved.push(ResolvedReadSegment::Index(value_type, index_value));
             }
             semantic_vocabulary::ScalarReadProjection::Extent
             | semantic_vocabulary::ScalarReadProjection::Alignment => return None,
@@ -271,15 +271,15 @@ where
         &mut self,
         root: semantic_vocabulary::PlaceId,
         path: &[semantic_vocabulary::ScalarReadProjection],
-        ty: ScalarType,
+        value_type: ScalarType,
     ) -> Result<ScalarTerm, Self::Error> {
         let resolved_path =
             resolve_closed_read_path(path).ok_or("unresolved structural read path")?;
-        if let Some(lit) = find_read_value(self.reads, root, &resolved_path, ty) {
+        if let Some(lit) = find_read_value(self.reads, root, &resolved_path, value_type) {
             return Ok(lit);
         }
         if let Some(upper) = self.default_read_upper
-            && let Some(lit) = scalar_type_extremal(ty, upper)
+            && let Some(lit) = scalar_type_extremal(value_type, upper)
         {
             return Ok(lit);
         }

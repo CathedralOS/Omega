@@ -1,9 +1,9 @@
-use boolean_value_and_conversion.omg as bvc;
-use boolean_ieee_and_conversion_lowering.omg as bl;
-use {arithmetic_policies_and_shifts}/arithmetic_policies_and_shifts.omg as aps;
-use {native_abstract_operations}/abstract_operation_program.omg as ir;
+use boolean_value_and_conversion.omg;
+use boolean_ieee_and_conversion_lowering.omg;
+use {arithmetic_policies_and_shifts}/arithmetic_policies_and_shifts.omg;
+use {native_abstract_operations}/abstract_operation_program.omg;
 use {native_selected_instructions}/selected_instruction_program.omg as selected;
-use compare.omg as cmp;
+use compare.omg;
 
 public trait BooleanValueAndConversionTests {
     machine run()
@@ -19,11 +19,11 @@ public machine run_boolean_value_and_conversion_test<const Test: BooleanValueAnd
 }
 
 machine assert_true(
-    cond: bool8
+    condition: bool8
 )
     crashes? Trap
 {
-    transition cond {
+    transition condition {
         true -> {},
         false -> {
             crash Trap;
@@ -35,43 +35,75 @@ public machine test_boolean_value_signedness_imm_and_mixed_int()
     satisfies BooleanValueAndConversionTests::run
     crashes? Trap
 {
-    let b_eq: |bvc|::SignednessResult = |bvc|::comparison_signedness(|bvc|::SCALAR_BOOL, false, false, |bvc|::PRED_EQUAL);
+    let b_eq: |boolean_value_and_conversion|::SignednessResult = |boolean_value_and_conversion|::comparison_signedness(
+        |boolean_value_and_conversion|::SCALAR_BOOL,
+        false,
+        false,
+        |boolean_value_and_conversion|::PRED_EQUAL
+    );
     assert_true(b_eq.ok && !b_eq.signed);
-    assert_true(!|bvc|::comparison_signedness(|bvc|::SCALAR_BOOL, false, false, |bvc|::PRED_LESS_THAN).ok);
-    let i_lt: |bvc|::SignednessResult = |bvc|::comparison_signedness(|bvc|::SCALAR_INT, true, true, |bvc|::PRED_LESS_THAN);
+    assert_true(!|boolean_value_and_conversion|::comparison_signedness(
+        |boolean_value_and_conversion|::SCALAR_BOOL,
+        false,
+        false,
+        |boolean_value_and_conversion|::PRED_LESS_THAN
+    ).ok);
+    let i_lt: |boolean_value_and_conversion|::SignednessResult = |boolean_value_and_conversion|::comparison_signedness(
+        |boolean_value_and_conversion|::SCALAR_INT,
+        true,
+        true,
+        |boolean_value_and_conversion|::PRED_LESS_THAN
+    );
     assert_true(i_lt.ok && i_lt.signed);
 
     // Immediate LE->LT rewrite when prefer_less_than_flags && imm < 4095.
-    let second_param: |bvc|::ImmediateComparePlan = |bvc|::plan_immediate_compare(|bvc|::PRED_LESS_OR_EQUAL, true, false, true, 41u64, true, true);
-    assert_true(second_param.cmp_kind == |bvc|::CMP_IMM && second_param.effective_imm == 42u64 && second_param.materialize_kind == |bvc|::MAT_U64_LT);
+    let second_immediate_compare_plan: |boolean_value_and_conversion|::ImmediateComparePlan = |boolean_value_and_conversion|::plan_immediate_compare(
+        |boolean_value_and_conversion|::PRED_LESS_OR_EQUAL,
+        true,
+        false,
+        true,
+        41u64,
+        true,
+        true
+    );
+    assert_true(second_immediate_compare_plan.cmp_kind == |boolean_value_and_conversion|::CMP_IMM && second_immediate_compare_plan.effective_imm == 42u64
+        && second_immediate_compare_plan.materialize_kind == |boolean_value_and_conversion|::MAT_U64_LT);
 
     // Immediate == 0 without rewrite -> CMP_ZERO.
-    let p2: |bvc|::ImmediateComparePlan = |bvc|::plan_immediate_compare(|bvc|::PRED_EQUAL, true, true, true, 0u64, true, true);
-    assert_true(p2.cmp_kind == |bvc|::CMP_ZERO && p2.materialize_kind == |bvc|::MAT_EQ);
+    let immediate_compare_result_2: |boolean_value_and_conversion|::ImmediateComparePlan = |boolean_value_and_conversion|::plan_immediate_compare(
+        |boolean_value_and_conversion|::PRED_EQUAL,
+        true,
+        true,
+        true,
+        0u64,
+        true,
+        true
+    );
+    assert_true(immediate_compare_result_2.cmp_kind == |boolean_value_and_conversion|::CMP_ZERO && immediate_compare_result_2.materialize_kind == |boolean_value_and_conversion|::MAT_EQ);
 
     // Mixed signed-vs-unsigned 64-bit integer comparisons:
     let neg_1: u64 = 18446744073709551615u64;
     let max_u64: u64 = 18446744073709551615u64;
     // -1i64 < 0u64 is true; -1i64 <= 0u64 is true; -1i64 == u64::MAX is FALSE!
-    assert_true(|bvc|::eval_mixed_integer_compare(neg_1, true, 0u64, false, |bvc|::PRED_LESS_THAN));
-    assert_true(|bvc|::eval_mixed_integer_compare(neg_1, true, 0u64, false, |bvc|::PRED_LESS_OR_EQUAL));
-    assert_true(!|bvc|::eval_mixed_integer_compare(neg_1, true, max_u64, false, |bvc|::PRED_EQUAL));
+    assert_true(|boolean_value_and_conversion|::eval_mixed_integer_compare(neg_1, true, 0u64, false, |boolean_value_and_conversion|::PRED_LESS_THAN));
+    assert_true(|boolean_value_and_conversion|::eval_mixed_integer_compare(neg_1, true, 0u64, false, |boolean_value_and_conversion|::PRED_LESS_OR_EQUAL));
+    assert_true(!|boolean_value_and_conversion|::eval_mixed_integer_compare(neg_1, true, max_u64, false, |boolean_value_and_conversion|::PRED_EQUAL));
     // 0u64 < -1i64 is FALSE; 0u64 <= -1i64 is FALSE!
-    assert_true(!|bvc|::eval_mixed_integer_compare(0u64, false, neg_1, true, |bvc|::PRED_LESS_THAN));
-    assert_true(!|bvc|::eval_mixed_integer_compare(0u64, false, neg_1, true, |bvc|::PRED_LESS_OR_EQUAL));
+    assert_true(!|boolean_value_and_conversion|::eval_mixed_integer_compare(0u64, false, neg_1, true, |boolean_value_and_conversion|::PRED_LESS_THAN));
+    assert_true(!|boolean_value_and_conversion|::eval_mixed_integer_compare(0u64, false, neg_1, true, |boolean_value_and_conversion|::PRED_LESS_OR_EQUAL));
     // Positive signed vs unsigned: 100i64 < 200u64 is true; 100i64 == 100u64 is true; 200u64 < 100i64 is false.
-    assert_true(|bvc|::eval_mixed_integer_compare(100u64, true, 200u64, false, |bvc|::PRED_LESS_THAN));
-    assert_true(|bvc|::eval_mixed_integer_compare(100u64, true, 100u64, false, |bvc|::PRED_EQUAL));
-    assert_true(!|bvc|::eval_mixed_integer_compare(200u64, false, 100u64, true, |bvc|::PRED_LESS_THAN));
-    assert_true(|bvc|::eval_mixed_integer_compare(100u64, true, max_u64, false, |bvc|::PRED_LESS_THAN));
+    assert_true(|boolean_value_and_conversion|::eval_mixed_integer_compare(100u64, true, 200u64, false, |boolean_value_and_conversion|::PRED_LESS_THAN));
+    assert_true(|boolean_value_and_conversion|::eval_mixed_integer_compare(100u64, true, 100u64, false, |boolean_value_and_conversion|::PRED_EQUAL));
+    assert_true(!|boolean_value_and_conversion|::eval_mixed_integer_compare(200u64, false, 100u64, true, |boolean_value_and_conversion|::PRED_LESS_THAN));
+    assert_true(|boolean_value_and_conversion|::eval_mixed_integer_compare(100u64, true, max_u64, false, |boolean_value_and_conversion|::PRED_LESS_THAN));
     // Unknown predicates fail closed.
-    assert_true(!|bvc|::comparison_signedness(|bvc|::SCALAR_INT, true, true, 99u64).ok);
-    assert_true(!|bvc|::eval_mixed_integer_compare(100u64, true, 100u64, true, 99u64));
+    assert_true(!|boolean_value_and_conversion|::comparison_signedness(|boolean_value_and_conversion|::SCALAR_INT, true, true, 99u64).ok);
+    assert_true(!|boolean_value_and_conversion|::eval_mixed_integer_compare(100u64, true, 100u64, true, 99u64));
 }
 
 machine mk_bvc_keys(
-) -> |bl|::BvcConstraintKeys {
-    |bl|::BvcConstraintKeys {
+) -> |boolean_ieee_and_conversion_lowering|::BvcConstraintKeys {
+    |boolean_ieee_and_conversion_lowering|::BvcConstraintKeys {
         materialize_i64: 1u32,
         compare_i64: 2u32,
         compare_i64_zero: 3u32,
@@ -92,11 +124,23 @@ public machine test_boolean_value_and_branch_comparison_lowering()
     satisfies BooleanValueAndConversionTests::run
     crashes? Trap
 {
-    let ty_bool: |aps|::ScalarTypeDesc = |aps|::ScalarTypeDesc { tag: |aps|::SCALAR_BOOL, signed: false, bits: 1u64 };
-    let ty_i32: |aps|::ScalarTypeDesc = |aps|::ScalarTypeDesc { tag: |aps|::SCALAR_INT, signed: true, bits: 32u64 };
-    let ty_u64: |aps|::ScalarTypeDesc = |aps|::ScalarTypeDesc { tag: |aps|::SCALAR_INT, signed: false, bits: 64u64 };
+    let type_bool: |arithmetic_policies_and_shifts|::ScalarTypeDesc = |arithmetic_policies_and_shifts|::ScalarTypeDesc {
+        tag: |arithmetic_policies_and_shifts|::SCALAR_BOOL,
+        signed: false,
+        bits: 1u64
+    };
+    let type_i32: |arithmetic_policies_and_shifts|::ScalarTypeDesc = |arithmetic_policies_and_shifts|::ScalarTypeDesc {
+        tag: |arithmetic_policies_and_shifts|::SCALAR_INT,
+        signed: true,
+        bits: 32u64
+    };
+    let type_u64: |arithmetic_policies_and_shifts|::ScalarTypeDesc = |arithmetic_policies_and_shifts|::ScalarTypeDesc {
+        tag: |arithmetic_policies_and_shifts|::SCALAR_INT,
+        signed: false,
+        bits: 64u64
+    };
 
-    mutable st: |bl|::BvcEmitState = |bl|::BvcEmitState {
+    mutable emission_state: |boolean_ieee_and_conversion_lowering|::BvcEmitState = |boolean_ieee_and_conversion_lowering|::BvcEmitState {
         next_vreg: 10u32,
         inst_len: 0u64,
         def_len: 3u64,
@@ -108,44 +152,44 @@ public machine test_boolean_value_and_branch_comparison_lowering()
         has_compare_i64_immediate: true,
         keys: mk_bvc_keys()
     };
-    mutable insts: [|bl|::BvcInst; 64];
-    mutable defs: [|bl|::BvcScalarDef; 16];
-    defs[0u64] = |bl|::BvcScalarDef {
+    mutable instructions: [|boolean_ieee_and_conversion_lowering|::BvcInst; 64];
+    mutable definitions: [|boolean_ieee_and_conversion_lowering|::BvcScalarDef; 16];
+    definitions[0u64] = |boolean_ieee_and_conversion_lowering|::BvcScalarDef {
         value: 1u64,
         vreg: 1u32,
         definition_site: 0u32,
-        scalar_type: ty_u64,
+        scalar_type: type_u64,
         is_address: false
     };
-    defs[1u64] = |bl|::BvcScalarDef {
+    definitions[1u64] = |boolean_ieee_and_conversion_lowering|::BvcScalarDef {
         value: 2u64,
         vreg: 2u32,
         definition_site: 0u32,
-        scalar_type: ty_u64,
+        scalar_type: type_u64,
         is_address: false
     };
-    defs[2u64] = |bl|::BvcScalarDef {
+    definitions[2u64] = |boolean_ieee_and_conversion_lowering|::BvcScalarDef {
         value: 3u64,
         vreg: 3u32,
         definition_site: 0u32,
-        scalar_type: ty_i32,
+        scalar_type: type_i32,
         is_address: false
     };
 
     // 1. Static fold compare -> emits MaterializeI64(1).
-    let static_spec: |bl|::BooleanValueSpec = |bl|::BooleanValueSpec {
+    let static_spec: |boolean_ieee_and_conversion_lowering|::BooleanValueSpec = |boolean_ieee_and_conversion_lowering|::BooleanValueSpec {
         operation: 10u64,
-        op_kind: |bl|::BVC_OP_COMPARE,
-        predicate: |bvc|::PRED_EQUAL,
+        op_kind: |boolean_ieee_and_conversion_lowering|::BVC_OP_COMPARE,
+        predicate: |boolean_value_and_conversion|::PRED_EQUAL,
         left_value: 1u64,
         right_value: 2u64,
-        left_type: ty_u64,
-        right_type: ty_u64,
+        left_type: type_u64,
+        right_type: type_u64,
         left_has_internal_shape: true,
         has_row_result: true,
         result_value: 10u64,
         result_def_site: 1u32,
-        result_type: ty_bool,
+        result_type: type_bool,
         has_static_fold: true,
         static_fold_result: true,
         static_left_folded: false,
@@ -160,23 +204,28 @@ public machine test_boolean_value_and_branch_comparison_lowering()
         immediate_invert_branch: false,
         prefer_less_than_flags: false
     };
-    let r_stat: |bl|::BvcVregRes = |bl|::emit_boolean_value(@mutable st, @mutable insts[..], @mutable defs[..], static_spec);
-    assert_true(r_stat.status == |bl|::BVC_OK && st.inst_len == 1u64 && insts[0u64].aux_u64 == 1u64);
+    let r_stat: |boolean_ieee_and_conversion_lowering|::BvcVregRes = |boolean_ieee_and_conversion_lowering|::emit_boolean_value(
+        @mutable emission_state,
+        @mutable instructions[..],
+        @mutable definitions[..],
+        static_spec
+    );
+    assert_true(r_stat.status == |boolean_ieee_and_conversion_lowering|::BVC_OK && emission_state.inst_len == 1u64 && instructions[0u64].aux_u64 == 1u64);
 
     // 2. Immediate compare LE -> LT rewrite (41 -> 42, MAT_U64_LT).
-    let imm_spec: |bl|::BooleanValueSpec = |bl|::BooleanValueSpec {
+    let immediate_spec: |boolean_ieee_and_conversion_lowering|::BooleanValueSpec = |boolean_ieee_and_conversion_lowering|::BooleanValueSpec {
         operation: 11u64,
-        op_kind: |bl|::BVC_OP_COMPARE,
-        predicate: |bvc|::PRED_LESS_OR_EQUAL,
+        op_kind: |boolean_ieee_and_conversion_lowering|::BVC_OP_COMPARE,
+        predicate: |boolean_value_and_conversion|::PRED_LESS_OR_EQUAL,
         left_value: 1u64,
         right_value: 2u64,
-        left_type: ty_u64,
-        right_type: ty_u64,
+        left_type: type_u64,
+        right_type: type_u64,
         left_has_internal_shape: true,
         has_row_result: true,
         result_value: 11u64,
         result_def_site: 2u32,
-        result_type: ty_bool,
+        result_type: type_bool,
         has_static_fold: false,
         static_fold_result: false,
         static_left_folded: false,
@@ -191,23 +240,29 @@ public machine test_boolean_value_and_branch_comparison_lowering()
         immediate_invert_branch: false,
         prefer_less_than_flags: true
     };
-    let r_imm: |bl|::BvcVregRes = |bl|::emit_boolean_value(@mutable st, @mutable insts[..], @mutable defs[..], imm_spec);
-    assert_true(r_imm.status == |bl|::BVC_OK && st.inst_len == 3u64 && insts[1u64].aux_u64 == 42u64 && insts[2u64].sub_kind == |bvc|::MAT_U64_LT as u8);
+    let r_imm: |boolean_ieee_and_conversion_lowering|::BvcVregRes = |boolean_ieee_and_conversion_lowering|::emit_boolean_value(
+        @mutable emission_state,
+        @mutable instructions[..],
+        @mutable definitions[..],
+        immediate_spec
+    );
+    assert_true(r_imm.status == |boolean_ieee_and_conversion_lowering|::BVC_OK && emission_state.inst_len == 3u64 && instructions[1u64].aux_u64 == 42u64
+        && instructions[2u64].sub_kind == |boolean_value_and_conversion|::MAT_U64_LT as u8);
 
     // 3. Mixed signed-vs-unsigned register compare (i32 < u64): SignExtendI32 + const(0) + 3*(CompareI64 + MaterializeBoolean) = 8 insts.
-    let mixed_spec: |bl|::BooleanValueSpec = |bl|::BooleanValueSpec {
+    let mixed_spec: |boolean_ieee_and_conversion_lowering|::BooleanValueSpec = |boolean_ieee_and_conversion_lowering|::BooleanValueSpec {
         operation: 12u64,
-        op_kind: |bl|::BVC_OP_COMPARE,
-        predicate: |bvc|::PRED_LESS_THAN,
+        op_kind: |boolean_ieee_and_conversion_lowering|::BVC_OP_COMPARE,
+        predicate: |boolean_value_and_conversion|::PRED_LESS_THAN,
         left_value: 3u64,
         right_value: 1u64,
-        left_type: ty_i32,
-        right_type: ty_u64,
+        left_type: type_i32,
+        right_type: type_u64,
         left_has_internal_shape: true,
         has_row_result: true,
         result_value: 12u64,
         result_def_site: 3u32,
-        result_type: ty_bool,
+        result_type: type_bool,
         has_static_fold: false,
         static_fold_result: false,
         static_left_folded: false,
@@ -222,24 +277,29 @@ public machine test_boolean_value_and_branch_comparison_lowering()
         immediate_invert_branch: false,
         prefer_less_than_flags: false
     };
-    let r_mix: |bl|::BvcVregRes = |bl|::emit_boolean_value(@mutable st, @mutable insts[..], @mutable defs[..], mixed_spec);
-    assert_true(r_mix.status == |bl|::BVC_OK && st.inst_len == 11u64 && insts[3u64].sub_kind == |aps|::NORM_SEXT_I32 as u8);
-    assert_true(insts[10u64].sub_kind == |bvc|::MAT_U64_LE as u8);
+    let r_mix: |boolean_ieee_and_conversion_lowering|::BvcVregRes = |boolean_ieee_and_conversion_lowering|::emit_boolean_value(
+        @mutable emission_state,
+        @mutable instructions[..],
+        @mutable definitions[..],
+        mixed_spec
+    );
+    assert_true(r_mix.status == |boolean_ieee_and_conversion_lowering|::BVC_OK && emission_state.inst_len == 11u64 && instructions[3u64].sub_kind == |arithmetic_policies_and_shifts|::NORM_SEXT_I32 as u8);
+    assert_true(instructions[10u64].sub_kind == |boolean_value_and_conversion|::MAT_U64_LE as u8);
 
     // 4. BooleanNot on result 12 -> CompareI64Zero + MaterializeBoolean(MAT_EQ).
-    let not_spec: |bl|::BooleanValueSpec = |bl|::BooleanValueSpec {
+    let not_spec: |boolean_ieee_and_conversion_lowering|::BooleanValueSpec = |boolean_ieee_and_conversion_lowering|::BooleanValueSpec {
         operation: 13u64,
-        op_kind: |bl|::BVC_OP_BOOLEAN_NOT,
+        op_kind: |boolean_ieee_and_conversion_lowering|::BVC_OP_BOOLEAN_NOT,
         predicate: 0u64,
         left_value: 12u64,
         right_value: 0u64,
-        left_type: ty_bool,
-        right_type: ty_bool,
+        left_type: type_bool,
+        right_type: type_bool,
         left_has_internal_shape: false,
         has_row_result: true,
         result_value: 13u64,
         result_def_site: 4u32,
-        result_type: ty_bool,
+        result_type: type_bool,
         has_static_fold: false,
         static_fold_result: false,
         static_left_folded: false,
@@ -254,25 +314,37 @@ public machine test_boolean_value_and_branch_comparison_lowering()
         immediate_invert_branch: false,
         prefer_less_than_flags: false
     };
-    let r_not: |bl|::BvcVregRes = |bl|::emit_boolean_value(@mutable st, @mutable insts[..], @mutable defs[..], not_spec);
-    assert_true(r_not.status == |bl|::BVC_OK && st.inst_len == 13u64 && insts[11u64].op0 == r_mix.vreg && insts[12u64].sub_kind == |bvc|::MAT_EQ as u8);
+    let r_not: |boolean_ieee_and_conversion_lowering|::BvcVregRes = |boolean_ieee_and_conversion_lowering|::emit_boolean_value(
+        @mutable emission_state,
+        @mutable instructions[..],
+        @mutable definitions[..],
+        not_spec
+    );
+    assert_true(r_not.status == |boolean_ieee_and_conversion_lowering|::BVC_OK && emission_state.inst_len == 13u64 && instructions[11u64].op0 == r_mix.vreg
+        && instructions[12u64].sub_kind == |boolean_value_and_conversion|::MAT_EQ as u8);
 
     // 5. emit_branch_comparison: static fold + register LE operand swap [right, left].
-    assert_true(|bl|::emit_branch_comparison(@mutable st, @mutable insts[..], @mutable defs[..], static_spec, true) == |bl|::BVC_OK);
-    assert_true(st.has_static_branch_result && st.static_branch_result && !st.branch_compare_inverted && st.inst_len == 13u64);
-    let br_le: |bl|::BooleanValueSpec = |bl|::BooleanValueSpec {
+    assert_true(|boolean_ieee_and_conversion_lowering|::emit_branch_comparison(
+        @mutable emission_state,
+        @mutable instructions[..],
+        @mutable definitions[..],
+        static_spec,
+        true
+    ) == |boolean_ieee_and_conversion_lowering|::BVC_OK);
+    assert_true(emission_state.has_static_branch_result && emission_state.static_branch_result && !emission_state.branch_compare_inverted && emission_state.inst_len == 13u64);
+    let br_le: |boolean_ieee_and_conversion_lowering|::BooleanValueSpec = |boolean_ieee_and_conversion_lowering|::BooleanValueSpec {
         operation: 14u64,
-        op_kind: |bl|::BVC_OP_COMPARE,
-        predicate: |bvc|::PRED_LESS_OR_EQUAL,
+        op_kind: |boolean_ieee_and_conversion_lowering|::BVC_OP_COMPARE,
+        predicate: |boolean_value_and_conversion|::PRED_LESS_OR_EQUAL,
         left_value: 1u64,
         right_value: 2u64,
-        left_type: ty_u64,
-        right_type: ty_u64,
+        left_type: type_u64,
+        right_type: type_u64,
         left_has_internal_shape: true,
         has_row_result: true,
         result_value: 14u64,
         result_def_site: 5u32,
-        result_type: ty_bool,
+        result_type: type_bool,
         has_static_fold: false,
         static_fold_result: false,
         static_left_folded: false,
@@ -287,33 +359,79 @@ public machine test_boolean_value_and_branch_comparison_lowering()
         immediate_invert_branch: false,
         prefer_less_than_flags: false
     };
-    assert_true(|bl|::emit_branch_comparison(@mutable st, @mutable insts[..], @mutable defs[..], br_le, false) == |bl|::BVC_OK);
-    assert_true(!st.has_static_branch_result && st.inst_len == 14u64 && insts[13u64].op0 == 2u32 && insts[13u64].op1 == 1u32);
+    assert_true(|boolean_ieee_and_conversion_lowering|::emit_branch_comparison(
+        @mutable emission_state,
+        @mutable instructions[..],
+        @mutable definitions[..],
+        br_le,
+        false
+    ) == |boolean_ieee_and_conversion_lowering|::BVC_OK);
+    assert_true(!emission_state.has_static_branch_result && emission_state.inst_len == 14u64 && instructions[13u64].op0 == 2u32 && instructions[13u64].op1 == 1u32);
 
     // 6. merge_static_branch_provenance appends BooleanNot rows and falls back to adding condition when empty.
-    mutable prov_ops: [u64; 4];
-    mutable prov_vals: [u64; 4];
-    mutable prov_counts: |bl|::BvcProvenanceCounts = |bl|::BvcProvenanceCounts { op_len: 0u64, val_len: 0u64, work_total: 0u64 };
-    let empty_rows: [|bl|::BvcProvenanceRow; 0] = [];
-    assert_true(|bl|::merge_static_branch_provenance(@empty_rows[..], 77u64, @mutable prov_ops[..], @mutable prov_vals[..], @mutable prov_counts) == |bl|::BVC_OK);
-    assert_true(prov_counts.val_len == 1u64 && prov_vals[0u64] == 77u64);
-    let one_not: [|bl|::BvcProvenanceRow; 1] = [|bl|::BvcProvenanceRow { operation: 99u64, has_result: true, result_value: 88u64, work_count: 3u64 }];
-    assert_true(|bl|::merge_static_branch_provenance(@one_not[..], 77u64, @mutable prov_ops[..], @mutable prov_vals[..], @mutable prov_counts) == |bl|::BVC_OK);
-    assert_true(prov_counts.op_len == 1u64 && prov_ops[0u64] == 99u64 && prov_counts.val_len == 2u64 && prov_vals[1u64] == 88u64 && prov_counts.work_total == 3u64);
+    mutable prov_operations: [u64; 4];
+    mutable prov_values: [u64; 4];
+    mutable prov_counts: |boolean_ieee_and_conversion_lowering|::BvcProvenanceCounts = |boolean_ieee_and_conversion_lowering|::BvcProvenanceCounts {
+        op_len: 0u64,
+        val_len: 0u64,
+        work_total: 0u64
+    };
+    let empty_rows: [|boolean_ieee_and_conversion_lowering|::BvcProvenanceRow; 0] = [];
+    assert_true(|boolean_ieee_and_conversion_lowering|::merge_static_branch_provenance(
+        @empty_rows[..],
+        77u64,
+        @mutable prov_operations[..],
+        @mutable prov_values[..],
+        @mutable prov_counts
+    ) == |boolean_ieee_and_conversion_lowering|::BVC_OK);
+    assert_true(prov_counts.val_len == 1u64 && prov_values[0u64] == 77u64);
+    let one_not: [|boolean_ieee_and_conversion_lowering|::BvcProvenanceRow; 1] = [|boolean_ieee_and_conversion_lowering|::BvcProvenanceRow { operation: 99u64, has_result: true, result_value: 88u64, work_count: 3u64 }];
+    assert_true(|boolean_ieee_and_conversion_lowering|::merge_static_branch_provenance(
+        @one_not[..],
+        77u64,
+        @mutable prov_operations[..],
+        @mutable prov_values[..],
+        @mutable prov_counts
+    ) == |boolean_ieee_and_conversion_lowering|::BVC_OK);
+    assert_true(prov_counts.op_len == 1u64 && prov_operations[0u64] == 99u64 && prov_counts.val_len == 2u64 && prov_values[1u64] == 88u64 && prov_counts.work_total == 3u64);
 }
 
 public machine test_ieee_float_compare_and_integer_conversion_lowering()
     satisfies BooleanValueAndConversionTests::run
     crashes? Trap
 {
-    let ty_bool: |aps|::ScalarTypeDesc = |aps|::ScalarTypeDesc { tag: |aps|::SCALAR_BOOL, signed: false, bits: 1u64 };
-    let ty_f32: |aps|::ScalarTypeDesc = |aps|::ScalarTypeDesc { tag: |aps|::SCALAR_F32, signed: false, bits: 32u64 };
-    let ty_f64: |aps|::ScalarTypeDesc = |aps|::ScalarTypeDesc { tag: |aps|::SCALAR_F64, signed: false, bits: 64u64 };
-    let ty_u8: |aps|::ScalarTypeDesc = |aps|::ScalarTypeDesc { tag: |aps|::SCALAR_INT, signed: false, bits: 8u64 };
-    let ty_i32: |aps|::ScalarTypeDesc = |aps|::ScalarTypeDesc { tag: |aps|::SCALAR_INT, signed: true, bits: 32u64 };
-    let ty_u64: |aps|::ScalarTypeDesc = |aps|::ScalarTypeDesc { tag: |aps|::SCALAR_INT, signed: false, bits: 64u64 };
+    let type_bool: |arithmetic_policies_and_shifts|::ScalarTypeDesc = |arithmetic_policies_and_shifts|::ScalarTypeDesc {
+        tag: |arithmetic_policies_and_shifts|::SCALAR_BOOL,
+        signed: false,
+        bits: 1u64
+    };
+    let type_f32: |arithmetic_policies_and_shifts|::ScalarTypeDesc = |arithmetic_policies_and_shifts|::ScalarTypeDesc {
+        tag: |arithmetic_policies_and_shifts|::SCALAR_F32,
+        signed: false,
+        bits: 32u64
+    };
+    let type_f64: |arithmetic_policies_and_shifts|::ScalarTypeDesc = |arithmetic_policies_and_shifts|::ScalarTypeDesc {
+        tag: |arithmetic_policies_and_shifts|::SCALAR_F64,
+        signed: false,
+        bits: 64u64
+    };
+    let type_u8: |arithmetic_policies_and_shifts|::ScalarTypeDesc = |arithmetic_policies_and_shifts|::ScalarTypeDesc {
+        tag: |arithmetic_policies_and_shifts|::SCALAR_INT,
+        signed: false,
+        bits: 8u64
+    };
+    let type_i32: |arithmetic_policies_and_shifts|::ScalarTypeDesc = |arithmetic_policies_and_shifts|::ScalarTypeDesc {
+        tag: |arithmetic_policies_and_shifts|::SCALAR_INT,
+        signed: true,
+        bits: 32u64
+    };
+    let type_u64: |arithmetic_policies_and_shifts|::ScalarTypeDesc = |arithmetic_policies_and_shifts|::ScalarTypeDesc {
+        tag: |arithmetic_policies_and_shifts|::SCALAR_INT,
+        signed: false,
+        bits: 64u64
+    };
 
-    mutable st: |bl|::BvcEmitState = |bl|::BvcEmitState {
+    mutable emission_state: |boolean_ieee_and_conversion_lowering|::BvcEmitState = |boolean_ieee_and_conversion_lowering|::BvcEmitState {
         next_vreg: 20u32,
         inst_len: 0u64,
         def_len: 5u64,
@@ -325,181 +443,203 @@ public machine test_ieee_float_compare_and_integer_conversion_lowering()
         has_compare_i64_immediate: true,
         keys: mk_bvc_keys()
     };
-    mutable insts: [|bl|::BvcInst; 256];
-    mutable defs: [|bl|::BvcScalarDef; 16];
-    mutable pending_ops: [u64; 8];
-    defs[0u64] = |bl|::BvcScalarDef {
+    mutable instructions: [|boolean_ieee_and_conversion_lowering|::BvcInst; 256];
+    mutable definitions: [|boolean_ieee_and_conversion_lowering|::BvcScalarDef; 16];
+    mutable pending_operations: [u64; 8];
+    definitions[0u64] = |boolean_ieee_and_conversion_lowering|::BvcScalarDef {
         value: 1u64,
         vreg: 1u32,
         definition_site: 0u32,
-        scalar_type: ty_f32,
+        scalar_type: type_f32,
         is_address: false
     };
-    defs[1u64] = |bl|::BvcScalarDef {
+    definitions[1u64] = |boolean_ieee_and_conversion_lowering|::BvcScalarDef {
         value: 2u64,
         vreg: 2u32,
         definition_site: 0u32,
-        scalar_type: ty_f32,
+        scalar_type: type_f32,
         is_address: false
     };
-    defs[2u64] = |bl|::BvcScalarDef {
+    definitions[2u64] = |boolean_ieee_and_conversion_lowering|::BvcScalarDef {
         value: 3u64,
         vreg: 3u32,
         definition_site: 0u32,
-        scalar_type: ty_f64,
+        scalar_type: type_f64,
         is_address: false
     };
-    defs[3u64] = |bl|::BvcScalarDef {
+    definitions[3u64] = |boolean_ieee_and_conversion_lowering|::BvcScalarDef {
         value: 4u64,
         vreg: 4u32,
         definition_site: 0u32,
-        scalar_type: ty_f64,
+        scalar_type: type_f64,
         is_address: false
     };
-    defs[4u64] = |bl|::BvcScalarDef {
+    definitions[4u64] = |boolean_ieee_and_conversion_lowering|::BvcScalarDef {
         value: 5u64,
         vreg: 5u32,
         definition_site: 0u32,
-        scalar_type: ty_u8,
+        scalar_type: type_u8,
         is_address: false
     };
 
     // 1. IEEE Binary32 GT: swaps operands (2, 1), emits SignExtendI32 on both operands + full ordered comparison.
-    let f32_gt: |bl|::IeeeCompareSpec = |bl|::IeeeCompareSpec {
+    let f32_gt: |boolean_ieee_and_conversion_lowering|::IeeeCompareSpec = |boolean_ieee_and_conversion_lowering|::IeeeCompareSpec {
         operation: 30u64,
-        relation: |aps|::FLOAT_REL_GT,
+        relation: |arithmetic_policies_and_shifts|::FLOAT_REL_GT,
         is_f64: false,
         left_value: 1u64,
         right_value: 2u64,
         has_row_result: true,
         result_value: 30u64,
         result_def_site: 1u32,
-        result_type: ty_bool
+        result_type: type_bool
     };
-    let rf32: |bl|::BvcVregRes = |bl|::emit_ieee_float_compare(@mutable st, @mutable insts[..], @mutable defs[..], f32_gt);
-    assert_true(rf32.status == |bl|::BVC_OK && st.inst_len > 40u64);
+    let rf32: |boolean_ieee_and_conversion_lowering|::BvcVregRes = |boolean_ieee_and_conversion_lowering|::emit_ieee_float_compare(
+        @mutable emission_state,
+        @mutable instructions[..],
+        @mutable definitions[..],
+        f32_gt
+    );
+    assert_true(rf32.status == |boolean_ieee_and_conversion_lowering|::BVC_OK && emission_state.inst_len > 40u64);
     // First 4 insts are constants (0, F32_SIGN_BIT, F32_INF_BITS, neg_inf); insts[4], insts[5] are SignExtendI32 on swapped (2, 1).
-    assert_true(insts[1u64].aux_u64 == |aps|::F32_SIGN_BIT && insts[2u64].aux_u64 == |aps|::F32_INF_BITS);
-    assert_true(insts[4u64].sub_kind == |aps|::NORM_SEXT_I32 as u8 && insts[4u64].op0 == 2u32);
-    assert_true(insts[5u64].sub_kind == |aps|::NORM_SEXT_I32 as u8 && insts[5u64].op0 == 1u32);
+    assert_true(instructions[1u64].aux_u64 == |arithmetic_policies_and_shifts|::F32_SIGN_BIT && instructions[2u64].aux_u64 == |arithmetic_policies_and_shifts|::F32_INF_BITS);
+    assert_true(instructions[4u64].sub_kind == |arithmetic_policies_and_shifts|::NORM_SEXT_I32 as u8 && instructions[4u64].op0 == 2u32);
+    assert_true(instructions[5u64].sub_kind == |arithmetic_policies_and_shifts|::NORM_SEXT_I32 as u8 && instructions[5u64].op0 == 1u32);
 
     // 2. IEEE Binary64 EQ vs NE: NE emits exactly 2 more instructions than EQ.
-    st.inst_len = 0u64;
-    let f64_eq: |bl|::IeeeCompareSpec = |bl|::IeeeCompareSpec {
+    emission_state.inst_len = 0u64;
+    let f64_eq: |boolean_ieee_and_conversion_lowering|::IeeeCompareSpec = |boolean_ieee_and_conversion_lowering|::IeeeCompareSpec {
         operation: 31u64,
-        relation: |aps|::FLOAT_REL_EQ,
+        relation: |arithmetic_policies_and_shifts|::FLOAT_REL_EQ,
         is_f64: true,
         left_value: 3u64,
         right_value: 4u64,
         has_row_result: true,
         result_value: 31u64,
         result_def_site: 2u32,
-        result_type: ty_bool
+        result_type: type_bool
     };
-    assert_true(|bl|::emit_ieee_float_compare(@mutable st, @mutable insts[..], @mutable defs[..], f64_eq).status == |bl|::BVC_OK);
-    let eq_count: u64 = st.inst_len;
+    assert_true(|boolean_ieee_and_conversion_lowering|::emit_ieee_float_compare(
+        @mutable emission_state,
+        @mutable instructions[..],
+        @mutable definitions[..],
+        f64_eq
+    ).status == |boolean_ieee_and_conversion_lowering|::BVC_OK);
+    let eq_count: u64 = emission_state.inst_len;
     assert_true(eq_count > 0u64 && eq_count <= 250u64);
-    st.inst_len = 0u64;
-    let f64_ne: |bl|::IeeeCompareSpec = |bl|::IeeeCompareSpec {
+    emission_state.inst_len = 0u64;
+    let f64_ne: |boolean_ieee_and_conversion_lowering|::IeeeCompareSpec = |boolean_ieee_and_conversion_lowering|::IeeeCompareSpec {
         operation: 32u64,
-        relation: |aps|::FLOAT_REL_NE,
+        relation: |arithmetic_policies_and_shifts|::FLOAT_REL_NE,
         is_f64: true,
         left_value: 3u64,
         right_value: 4u64,
         has_row_result: true,
         result_value: 32u64,
         result_def_site: 3u32,
-        result_type: ty_bool
+        result_type: type_bool
     };
-    assert_true(|bl|::emit_ieee_float_compare(@mutable st, @mutable insts[..], @mutable defs[..], f64_ne).status == |bl|::BVC_OK);
-    let ne_count: u64 = st.inst_len;
+    assert_true(|boolean_ieee_and_conversion_lowering|::emit_ieee_float_compare(
+        @mutable emission_state,
+        @mutable instructions[..],
+        @mutable definitions[..],
+        f64_ne
+    ).status == |boolean_ieee_and_conversion_lowering|::BVC_OK);
+    let ne_count: u64 = emission_state.inst_len;
     assert_true(eq_count <= 250u64 && ne_count == eq_count + 2u64);
 
     // 3. IntegerConversion: alias-elided IntegerWiden (u8 -> u64) vs non-aliased CopyI64 vs ScalarRepresentationView (f32 -> i32).
     // Value 10 in packed 2-bit table: offset = 9 -> byte 2, shift 2 -> ALIAS_BOTH_BITS << 2 = 12u8.
     let alias_states: [u8; 4] = [0u8, 0u8, 12u8, 0u8];
-    st.inst_len = 0u64;
-    let widen_aliased: |bl|::IntegerConversionSpec = |bl|::IntegerConversionSpec {
+    emission_state.inst_len = 0u64;
+    let widen_aliased: |boolean_ieee_and_conversion_lowering|::IntegerConversionSpec = |boolean_ieee_and_conversion_lowering|::IntegerConversionSpec {
         operation: 40u64,
-        conversion_kind: |aps|::CONV_WIDEN,
+        conversion_kind: |arithmetic_policies_and_shifts|::CONV_WIDEN,
         operand_value: 5u64,
-        source_type: ty_u8,
+        source_type: type_u8,
         has_row_result: true,
         result_value: 10u64,
         result_def_site: 4u32,
-        result_type: ty_u64,
+        result_type: type_u64,
         work_count: 2u64
     };
-    let r_alias: |bl|::BvcVregRes = |bl|::emit_integer_conversion(
-        @mutable st,
-        @mutable insts[..],
-        @mutable defs[..],
-        @mutable pending_ops[..],
+    let r_alias: |boolean_ieee_and_conversion_lowering|::BvcVregRes = |boolean_ieee_and_conversion_lowering|::emit_integer_conversion(
+        @mutable emission_state,
+        @mutable instructions[..],
+        @mutable definitions[..],
+        @mutable pending_operations[..],
         @alias_states[..],
         widen_aliased
     );
-    assert_true(r_alias.status == |bl|::BVC_OK && r_alias.aliased && r_alias.vreg == 5u32);
-    assert_true(st.inst_len == 0u64 && st.pending_op_len == 1u64 && pending_ops[0u64] == 40u64 && st.pending_work_count == 2u64);
+    assert_true(r_alias.status == |boolean_ieee_and_conversion_lowering|::BVC_OK && r_alias.aliased && r_alias.vreg == 5u32);
+    assert_true(emission_state.inst_len == 0u64 && emission_state.pending_op_len == 1u64 && pending_operations[0u64] == 40u64 && emission_state.pending_work_count == 2u64);
 
     // Value 11 has no alias bit -> emits NormalizeCarrier(NORM_COPY_I64) into fresh vreg.
-    let widen_copy: |bl|::IntegerConversionSpec = |bl|::IntegerConversionSpec {
+    let widen_copy: |boolean_ieee_and_conversion_lowering|::IntegerConversionSpec = |boolean_ieee_and_conversion_lowering|::IntegerConversionSpec {
         operation: 41u64,
-        conversion_kind: |aps|::CONV_WIDEN,
+        conversion_kind: |arithmetic_policies_and_shifts|::CONV_WIDEN,
         operand_value: 5u64,
-        source_type: ty_u8,
+        source_type: type_u8,
         has_row_result: true,
         result_value: 11u64,
         result_def_site: 5u32,
-        result_type: ty_u64,
+        result_type: type_u64,
         work_count: 0u64
     };
-    let r_copy: |bl|::BvcVregRes = |bl|::emit_integer_conversion(
-        @mutable st,
-        @mutable insts[..],
-        @mutable defs[..],
-        @mutable pending_ops[..],
+    let r_copy: |boolean_ieee_and_conversion_lowering|::BvcVregRes = |boolean_ieee_and_conversion_lowering|::emit_integer_conversion(
+        @mutable emission_state,
+        @mutable instructions[..],
+        @mutable definitions[..],
+        @mutable pending_operations[..],
         @alias_states[..],
         widen_copy
     );
-    assert_true(r_copy.status == |bl|::BVC_OK && !r_copy.aliased && r_copy.vreg != 5u32 && st.inst_len == 1u64);
-    assert_true(insts[0u64].sub_kind == |aps|::NORM_COPY_I64 as u8);
+    assert_true(r_copy.status == |boolean_ieee_and_conversion_lowering|::BVC_OK && !r_copy.aliased && r_copy.vreg != 5u32 && emission_state.inst_len == 1u64);
+    assert_true(instructions[0u64].sub_kind == |arithmetic_policies_and_shifts|::NORM_COPY_I64 as u8);
 
     // ScalarRepresentationView f32 -> i32 must re-extend with NORM_SEXT_I32 (even on aliasable result id 10).
-    let rep_view: |bl|::IntegerConversionSpec = |bl|::IntegerConversionSpec {
+    let rep_view: |boolean_ieee_and_conversion_lowering|::IntegerConversionSpec = |boolean_ieee_and_conversion_lowering|::IntegerConversionSpec {
         operation: 42u64,
-        conversion_kind: |aps|::CONV_REP_VIEW,
+        conversion_kind: |arithmetic_policies_and_shifts|::CONV_REP_VIEW,
         operand_value: 1u64,
-        source_type: ty_f32,
+        source_type: type_f32,
         has_row_result: true,
         result_value: 10u64,
         result_def_site: 6u32,
-        result_type: ty_i32,
+        result_type: type_i32,
         work_count: 0u64
     };
-    let r_view: |bl|::BvcVregRes = |bl|::emit_integer_conversion(
-        @mutable st,
-        @mutable insts[..],
-        @mutable defs[..],
-        @mutable pending_ops[..],
+    let r_view: |boolean_ieee_and_conversion_lowering|::BvcVregRes = |boolean_ieee_and_conversion_lowering|::emit_integer_conversion(
+        @mutable emission_state,
+        @mutable instructions[..],
+        @mutable definitions[..],
+        @mutable pending_operations[..],
         @alias_states[..],
         rep_view
     );
-    assert_true(r_view.status == |bl|::BVC_OK && !r_view.aliased && st.inst_len == 2u64);
-    assert_true(insts[1u64].sub_kind == |aps|::NORM_SEXT_I32 as u8);
+    assert_true(r_view.status == |boolean_ieee_and_conversion_lowering|::BVC_OK && !r_view.aliased && emission_state.inst_len == 2u64);
+    assert_true(instructions[1u64].sub_kind == |arithmetic_policies_and_shifts|::NORM_SEXT_I32 as u8);
 
     // Non-strict widen (u8 -> u8) fails closed.
-    let bad_widen: |bl|::IntegerConversionSpec = |bl|::IntegerConversionSpec {
+    let bad_widen: |boolean_ieee_and_conversion_lowering|::IntegerConversionSpec = |boolean_ieee_and_conversion_lowering|::IntegerConversionSpec {
         operation: 43u64,
-        conversion_kind: |aps|::CONV_WIDEN,
+        conversion_kind: |arithmetic_policies_and_shifts|::CONV_WIDEN,
         operand_value: 5u64,
-        source_type: ty_u8,
+        source_type: type_u8,
         has_row_result: true,
         result_value: 12u64,
         result_def_site: 7u32,
-        result_type: ty_u8,
+        result_type: type_u8,
         work_count: 0u64
     };
-    assert_true(|bl|::emit_integer_conversion(@mutable st, @mutable insts[..], @mutable defs[..], @mutable pending_ops[..], @alias_states[..], bad_widen).status == |bl|::BVC_ERR_UNSUPPORTED_SHAPE);
+    assert_true(|boolean_ieee_and_conversion_lowering|::emit_integer_conversion(
+        @mutable emission_state,
+        @mutable instructions[..],
+        @mutable definitions[..],
+        @mutable pending_operations[..],
+        @alias_states[..],
+        bad_widen
+    ).status == |boolean_ieee_and_conversion_lowering|::BVC_ERR_UNSUPPORTED_SHAPE);
 }
 
 machine check_byte_truth(
@@ -507,18 +647,31 @@ machine check_byte_truth(
 )
     crashes? Trap
 {
-    let byte: |aps|::ScalarTypeDesc = |aps|::ScalarTypeDesc { tag: |aps|::SCALAR_INT, signed: signed, bits: 8u64 };
-    let boolean: |aps|::ScalarTypeDesc = |aps|::ScalarTypeDesc { tag: |aps|::SCALAR_BOOL, signed: false, bits: 1u64 };
-    mutable st: |bl|::BvcEmitState = |bl|::BvcEmitState { next_vreg: 8u32, def_len: 1u64, keys: mk_bvc_keys(), .. };
-    mutable insts: [|bl|::BvcInst; 2];
-    mutable defs: [|bl|::BvcScalarDef; 2];
-    defs[0u64] = |bl|::BvcScalarDef { value: 1u64, vreg: 7u32, scalar_type: byte, .. };
+    let byte: |arithmetic_policies_and_shifts|::ScalarTypeDesc = |arithmetic_policies_and_shifts|::ScalarTypeDesc {
+        tag: |arithmetic_policies_and_shifts|::SCALAR_INT,
+        signed: signed,
+        bits: 8u64
+    };
+    let boolean: |arithmetic_policies_and_shifts|::ScalarTypeDesc = |arithmetic_policies_and_shifts|::ScalarTypeDesc {
+        tag: |arithmetic_policies_and_shifts|::SCALAR_BOOL,
+        signed: false,
+        bits: 1u64
+    };
+    mutable emission_state: |boolean_ieee_and_conversion_lowering|::BvcEmitState = |boolean_ieee_and_conversion_lowering|::BvcEmitState {
+        next_vreg: 8u32,
+        def_len: 1u64,
+        keys: mk_bvc_keys(),
+        ..
+    };
+    mutable instructions: [|boolean_ieee_and_conversion_lowering|::BvcInst; 2];
+    mutable definitions: [|boolean_ieee_and_conversion_lowering|::BvcScalarDef; 2];
+    definitions[0u64] = |boolean_ieee_and_conversion_lowering|::BvcScalarDef { value: 1u64, vreg: 7u32, scalar_type: byte, .. };
     mutable pending: [u64; 1];
     // Even with alias permission, the byte register is not a truth value.
     let aliases: [u8; 1] = [255u8];
-    let view: |bl|::IntegerConversionSpec = |bl|::IntegerConversionSpec {
+    let view: |boolean_ieee_and_conversion_lowering|::IntegerConversionSpec = |boolean_ieee_and_conversion_lowering|::IntegerConversionSpec {
         operation: 17u64,
-        conversion_kind: |aps|::CONV_REP_VIEW,
+        conversion_kind: |arithmetic_policies_and_shifts|::CONV_REP_VIEW,
         operand_value: 1u64,
         source_type: byte,
         has_row_result: true,
@@ -527,24 +680,36 @@ machine check_byte_truth(
         result_type: boolean,
         work_count: 0u64
     };
-    let result: |bl|::BvcVregRes = |bl|::emit_integer_conversion(@mutable st, @mutable insts[..], @mutable defs[..], @mutable pending[..], @aliases[..], view);
-    assert_true(result.status == |bl|::BVC_OK && !result.aliased && result.vreg != 7u32 && st.inst_len == 2u64 && st.pending_op_len == 0u64);
-    match insts[0].kind {
-        |bl|::BvcInstKind::CompareI64Zero -> {},
+    let result: |boolean_ieee_and_conversion_lowering|::BvcVregRes = |boolean_ieee_and_conversion_lowering|::emit_integer_conversion(
+        @mutable emission_state,
+        @mutable instructions[..],
+        @mutable definitions[..],
+        @mutable pending[..],
+        @aliases[..],
+        view
+    );
+    assert_true(result.status == |boolean_ieee_and_conversion_lowering|::BVC_OK && !result.aliased && result.vreg != 7u32 && emission_state.inst_len == 2u64
+        && emission_state.pending_op_len == 0u64);
+    match instructions[0].kind {
+        |boolean_ieee_and_conversion_lowering|::BvcInstKind::CompareI64Zero -> {},
         _ -> {
             crash Trap;
         }
     };
-    match insts[1].kind {
-        |bl|::BvcInstKind::MaterializeBoolean -> {},
+    match instructions[1].kind {
+        |boolean_ieee_and_conversion_lowering|::BvcInstKind::MaterializeBoolean -> {},
         _ -> {
             crash Trap;
         }
     };
-    assert_true(insts[0].operation == view.operation && insts[1].operation == view.operation);
-    assert_true(insts[0].constraint_key == st.keys.compare_i64_zero && insts[0].operand_count == 1u8 && insts[0].op0 == 7u32);
-    assert_true(insts[1].constraint_key == st.keys.materialize_boolean && insts[1].op0 == result.vreg && insts[1].aux_u64 == |bvc|::MAT_NE && insts[1].sub_kind == |bvc|::MAT_NE as u8);
-    assert_true(st.def_len == 2u64 && defs[1].vreg == result.vreg && defs[1].value == 2u64 && |bl|::scalar_desc_eq(defs[1].scalar_type, boolean));
+    assert_true(instructions[0].operation == view.operation && instructions[1].operation == view.operation);
+    assert_true(instructions[0].constraint_key == emission_state.keys.compare_i64_zero && instructions[0].operand_count == 1u8 && instructions[0].op0 == 7u32);
+    assert_true(instructions[1].constraint_key == emission_state.keys.materialize_boolean && instructions[1].op0 == result.vreg && instructions[1].aux_u64 == |boolean_value_and_conversion|::MAT_NE
+        && instructions[1].sub_kind == |boolean_value_and_conversion|::MAT_NE as u8);
+    assert_true(emission_state.def_len == 2u64 && definitions[1].vreg == result.vreg && definitions[1].value == 2u64 && |boolean_ieee_and_conversion_lowering|::scalar_desc_eq(
+        definitions[1].scalar_type,
+        boolean
+    ));
 }
 
 public machine test_byte_views_materialize_nonzero_truth()
@@ -559,33 +724,38 @@ public machine test_wired_all_boolean_value_and_conversion_entrypoints()
     satisfies BooleanValueAndConversionTests::run
     crashes? Trap
 {
-    mutable ty_a: |aps|::ScalarTypeDesc;
-    ty_a.tag = |bvc|::SCALAR_INT;
-    ty_a.bits = 64u64;
-    assert_true(|bl|::scalar_desc_eq(ty_a, ty_a));
+    mutable type_a: |arithmetic_policies_and_shifts|::ScalarTypeDesc;
+    type_a.tag = |boolean_value_and_conversion|::SCALAR_INT;
+    type_a.bits = 64u64;
+    assert_true(|boolean_ieee_and_conversion_lowering|::scalar_desc_eq(type_a, type_a));
 
-    let sg: |bvc|::SignednessResult = |bvc|::comparison_signedness(|bvc|::SCALAR_BOOL, false, true, |bvc|::PRED_EQUAL);
+    let sg: |boolean_value_and_conversion|::SignednessResult = |boolean_value_and_conversion|::comparison_signedness(
+        |boolean_value_and_conversion|::SCALAR_BOOL,
+        false,
+        true,
+        |boolean_value_and_conversion|::PRED_EQUAL
+    );
     assert_true(sg.ok && !sg.signed);
 
-    mutable operation: |ir|::AbstractOperationEntry;
+    mutable operation: |abstract_operation_program|::AbstractOperationEntry;
     mutable prog: |selected|::SelectedInstructionProgram;
-    mutable si_f: [|selected|::SelectedFunctionEntry; |selected|::MAX_SELECTED_FUNCTIONS];
-    mutable si_b: [|selected|::SelectedBlockEntry; |selected|::MAX_SELECTED_BLOCKS];
-    mutable si_i: [|selected|::SelectedInstructionEntry; |selected|::MAX_SELECTED_INSTRUCTIONS];
-    mutable si_t: [|selected|::SelectedTerminatorEntry; |selected|::MAX_SELECTED_BLOCKS];
-    mutable si_tr: [|selected|::TrappingInteger; |selected|::MAX_SELECTED_TRAPPING];
-    mutable si_av: [u64; |selected|::MAX_SELECTED_INSTRUCTIONS];
-    mutable si_ap: [u16; |selected|::MAX_SELECTED_INSTRUCTIONS];
-    assert_true(|cmp|::select_comparison(
+    mutable selected_f: [|selected|::SelectedFunctionEntry; |selected|::MAX_SELECTED_FUNCTIONS];
+    mutable selected_b: [|selected|::SelectedBlockEntry; |selected|::MAX_SELECTED_BLOCKS];
+    mutable selected_i: [|selected|::SelectedInstructionEntry; |selected|::MAX_SELECTED_INSTRUCTIONS];
+    mutable selected_t: [|selected|::SelectedTerminatorEntry; |selected|::MAX_SELECTED_BLOCKS];
+    mutable selected_tr: [|selected|::TrappingInteger; |selected|::MAX_SELECTED_TRAPPING];
+    mutable selected_av: [u64; |selected|::MAX_SELECTED_INSTRUCTIONS];
+    mutable selected_ap: [u16; |selected|::MAX_SELECTED_INSTRUCTIONS];
+    assert_true(|compare|::select_comparison(
         @operation,
         1u64,
         @mutable prog,
-        @mutable si_f[..],
-        @mutable si_b[..],
-        @mutable si_i[..],
-        @mutable si_t[..],
-        @mutable si_tr[..],
-        @mutable si_av[..],
-        @mutable si_ap[..]
+        @mutable selected_f[..],
+        @mutable selected_b[..],
+        @mutable selected_i[..],
+        @mutable selected_t[..],
+        @mutable selected_tr[..],
+        @mutable selected_av[..],
+        @mutable selected_ap[..]
     ) == |selected|::SELECT_REFUSAL_INVALID_COMPARE);
 }

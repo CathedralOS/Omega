@@ -73,13 +73,13 @@ machine rows_conflict(
     prior: EntryOriginRow,
     row: EntryOriginRow
 ) -> bool8 {
-    let meta_conflict: bool8 = prior.entry_hash != row.entry_hash || prior.entry_psi != row.entry_psi || prior.entry_target != row.entry_target
+    let metadata_conflict: bool8 = prior.entry_hash != row.entry_hash || prior.entry_psi != row.entry_psi || prior.entry_target != row.entry_target
         || prior.entry_machine != row.entry_machine || prior.entry_inbound_hash != row.entry_inbound_hash || prior.entry_ordinals_hash != row.entry_ordinals_hash
         || prior.installed != row.installed;
     let plan_conflict: bool8 = prior.has_plan && row.has_plan && (prior.plan_kind != row.plan_kind || prior.plan_payload != row.plan_payload);
     let assumption_conflict: bool8 = prior.has_assumption && row.has_assumption && prior.assumption_id != row.assumption_id;
     let scope_conflict: bool8 = prior.has_scope && row.has_scope && prior.scope_id != row.scope_id;
-    meta_conflict || plan_conflict || assumption_conflict || scope_conflict
+    metadata_conflict || plan_conflict || assumption_conflict || scope_conflict
 }
 
 machine merge_two_rows(
@@ -287,16 +287,16 @@ machine bs_origin_loop(
     let outcome: OriginLookup = match half < span && half < entries.length - lo {
         false -> OriginLookup { found: false, index: 0u64 },
         true -> {
-            let mid: u64 = lo + half;
+            let midpoint: u64 = lo + half;
             let remaining: u64 = span - half;
-            match mid < entries.length && remaining >= 1u64 {
+            match midpoint < entries.length && remaining >= 1u64 {
                 false -> OriginLookup { found: false, index: 0u64 },
                 true -> {
-                    let row: EntryOriginRow = entries[mid];
+                    let row: EntryOriginRow = entries[midpoint];
                     match row.identity == identity {
-                        true -> OriginLookup { found: true, index: mid },
+                        true -> OriginLookup { found: true, index: midpoint },
                         false -> {
-                            let right_lo: u64 = mid + 1u64;
+                            let right_lo: u64 = midpoint + 1u64;
                             let right_span: u64 = remaining - 1u64;
                             match right_lo <= entries.length && right_span <= entries.length - right_lo {
                                 false -> OriginLookup { found: false, index: 0u64 },
@@ -355,11 +355,11 @@ public machine verify_private_entry_origin(
                                 false -> {
                                     let plan_matches: bool8 = candidate.has_bridge_plan == origin.has_plan && (!origin.has_plan || (candidate.bridge_plan_kind == origin.plan_kind
                                         && candidate.bridge_plan_payload == origin.plan_payload));
-                                    let meta_ok: bool8 = candidate.identity_caller_psi == origin.entry_psi && candidate.source_psi == origin.entry_psi
+                                    let metadata_ok: bool8 = candidate.identity_caller_psi == origin.entry_psi && candidate.source_psi == origin.entry_psi
                                         && candidate.body_psi == origin.entry_psi && candidate.body_target == origin.entry_target && candidate.body_entry_machine == origin.entry_machine
                                         && candidate.function_machine == origin.entry_machine && candidate.inbound_hash == origin.entry_inbound_hash
                                         && candidate.inbound_ordinals_hash == origin.entry_ordinals_hash && plan_matches && origin.installed == origin.has_plan;
-                                    match meta_ok {
+                                    match metadata_ok {
                                         true -> STATUS_OK,
                                         false -> ERR_MISMATCH
                                     }
@@ -384,20 +384,20 @@ public data ScopeLookupResult [copy] {
 
 machine scope_key_lt(
     left_machine: u64,
-    left_op: u64,
+    left_operation: u64,
     right_machine: u64,
-    right_op: u64
+    right_operation: u64
 ) -> bool8 {
-    left_machine < right_machine || (left_machine == right_machine && left_op < right_op)
+    left_machine < right_machine || (left_machine == right_machine && left_operation < right_operation)
 }
 
 machine scope_key_le(
     left_machine: u64,
-    left_op: u64,
+    left_operation: u64,
     right_machine: u64,
-    right_op: u64
+    right_operation: u64
 ) -> bool8 {
-    left_machine < right_machine || (left_machine == right_machine && left_op <= right_op)
+    left_machine < right_machine || (left_machine == right_machine && left_operation <= right_operation)
 }
 
 // Returns true when `(machines[i], operations[i])` is sorted in non-decreasing
@@ -489,9 +489,9 @@ public machine find_unique_scope_soa(
                 match half < byte_length && half < machines.length - lo {
                     false -> lo,
                     true -> {
-                        let mid: u64 = lo + half;
-                        match scope_key_lt(machines[mid], operations[mid], target_machine, target_operation) {
-                            true -> lower_bound(machines, operations, mid + 1u64, byte_length - half - 1u64, target_machine, target_operation),
+                        let midpoint: u64 = lo + half;
+                        match scope_key_lt(machines[midpoint], operations[midpoint], target_machine, target_operation) {
+                            true -> lower_bound(machines, operations, midpoint + 1u64, byte_length - half - 1u64, target_machine, target_operation),
                             false -> lower_bound(machines, operations, lo, half, target_machine, target_operation)
                         }
                     }
@@ -508,21 +508,21 @@ public machine find_unique_scope_soa(
         target_operation: u64,
         entry_index: u64,
         found: bool8,
-        found_idx: u64
+        found_index: u64
     ) -> ScopeLookupResult
-        requires machines.length == operations.length && entry_index <= machines.length && found_idx <= machines.length
+        requires machines.length == operations.length && entry_index <= machines.length && found_index <= machines.length
         ensures result.index <= machines.length
         terminates by machines.length - entry_index
     {
         let outcome: ScopeLookupResult = match entry_index < machines.length {
             false ->
                 match found {
-                    true -> ScopeLookupResult { status: SCOPE_LOOKUP_UNIQUE, index: found_idx },
+                    true -> ScopeLookupResult { status: SCOPE_LOOKUP_UNIQUE, index: found_index },
                     false -> ScopeLookupResult { status: SCOPE_LOOKUP_MISSING, index: machines.length }
                 },
             true ->
                 match machines[entry_index] == target_machine && operations[entry_index] == target_operation {
-                    false -> scan_linear(machines, operations, target_machine, target_operation, entry_index + 1u64, found, found_idx),
+                    false -> scan_linear(machines, operations, target_machine, target_operation, entry_index + 1u64, found, found_index),
                     true ->
                         match found {
                             true -> ScopeLookupResult { status: SCOPE_LOOKUP_DUPLICATE, index: machines.length },

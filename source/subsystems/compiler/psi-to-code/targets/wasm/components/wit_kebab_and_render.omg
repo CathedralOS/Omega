@@ -2,9 +2,9 @@
 // mapping, and zero-allocation `.wit` syntax rendering mirroring
 // `source-rust/subsystems/compiler/psi-to-code/targets/wasm/src/component/wit.rs`.
 
-use binary/leb128.omg as leb;
+use binary/leb128.omg;
 use lowering/memory_layout.omg as mlay;
-use binary/module_codec.omg as mc;
+use binary/module_codec.omg;
 
 public const WIT_KIND_BOOL: u8 = 0u8;
 public const WIT_KIND_S8: u8 = 1u8;
@@ -63,26 +63,26 @@ machine is_kebab_separator(
 }
 
 machine copy_bytes_loop(
-    out_bytes: @mutable [u8],
-    out_cursor: u64,
-    src_bytes: @[u8],
-    src_index: u64,
-    src_end: u64
-) -> |leb|::EncodeResult
-    requires src_end <= src_bytes.length && src_index <= src_end && out_cursor <= out_bytes.length
-    terminates by src_end - src_index
+    output_bytes: @mutable [u8],
+    output_cursor: u64,
+    source_bytes: @[u8],
+    source_index: u64,
+    source_end: u64
+) -> |leb128|::EncodeResult
+    requires source_end <= source_bytes.length && source_index <= source_end && output_cursor <= output_bytes.length
+    terminates by source_end - source_index
 {
-    let outcome: |leb|::EncodeResult = match src_index < src_end {
-        false -> |leb|::EncodeResult { status: |leb|::CODEC_OK, next_cursor: out_cursor },
+    let outcome: |leb128|::EncodeResult = match source_index < source_end {
+        false -> |leb128|::EncodeResult { status: |leb128|::CODEC_OK, next_cursor: output_cursor },
         _ ->
-            match out_cursor < out_bytes.length {
-                false -> |leb|::EncodeResult {
-                        status: |leb|::CODEC_ERR_BUFFER_TOO_SMALL,
-                        next_cursor: out_cursor
+            match output_cursor < output_bytes.length {
+                false -> |leb128|::EncodeResult {
+                        status: |leb128|::CODEC_ERR_BUFFER_TOO_SMALL,
+                        next_cursor: output_cursor
                     },
                 _ -> {
-                    out_bytes[out_cursor] = src_bytes[src_index];
-                    copy_bytes_loop(out_bytes, out_cursor + 1u64, src_bytes, src_index + 1u64, src_end)
+                    output_bytes[output_cursor] = source_bytes[source_index];
+                    copy_bytes_loop(output_bytes, output_cursor + 1u64, source_bytes, source_index + 1u64, source_end)
                 }
             }
     };
@@ -90,62 +90,65 @@ machine copy_bytes_loop(
 }
 
 machine write_byte_checked(
-    out_bytes: @mutable [u8],
-    out_cursor: u64,
+    output_bytes: @mutable [u8],
+    output_cursor: u64,
     byte: u8
-) -> |leb|::EncodeResult
-    requires out_cursor <= out_bytes.length
-    ensures result.next_cursor <= out_bytes.length
+) -> |leb128|::EncodeResult
+    requires output_cursor <= output_bytes.length
+    ensures result.next_cursor <= output_bytes.length
 {
-    let outcome: |leb|::EncodeResult = match out_cursor < out_bytes.length {
-        false -> |leb|::EncodeResult {
-                status: |leb|::CODEC_ERR_BUFFER_TOO_SMALL,
-                next_cursor: out_cursor
+    let outcome: |leb128|::EncodeResult = match output_cursor < output_bytes.length {
+        false -> |leb128|::EncodeResult {
+                status: |leb128|::CODEC_ERR_BUFFER_TOO_SMALL,
+                next_cursor: output_cursor
             },
         _ -> {
-            out_bytes[out_cursor] = byte;
-            |leb|::EncodeResult { status: |leb|::CODEC_OK, next_cursor: out_cursor + 1u64 }
+            output_bytes[output_cursor] = byte;
+            |leb128|::EncodeResult {
+                status: |leb128|::CODEC_OK,
+                next_cursor: output_cursor + 1u64
+            }
         }
     };
     outcome
 }
 
 machine shift_bytes_right_loop(
-    buf_bytes: @mutable [u8],
-    src_start: u64,
-    src_end: u64,
-    dst_end: u64
+    buffer_bytes: @mutable [u8],
+    source_start: u64,
+    source_end: u64,
+    destination_end: u64
 )
-    requires src_start <= src_end && src_end <= dst_end && dst_end <= buf_bytes.length
-    terminates by src_end - src_start
+    requires source_start <= source_end && source_end <= destination_end && destination_end <= buffer_bytes.length
+    terminates by source_end - source_start
 {
-    match src_end > src_start {
+    match source_end > source_start {
         false -> {},
         _ -> {
-            let next_src: u64 = src_end - 1u64;
-            let next_dst: u64 = dst_end - 1u64;
-            buf_bytes[next_dst] = buf_bytes[next_src];
-            shift_bytes_right_loop(buf_bytes, src_start, next_src, next_dst)
+            let next_source: u64 = source_end - 1u64;
+            let next_destination: u64 = destination_end - 1u64;
+            buffer_bytes[next_destination] = buffer_bytes[next_source];
+            shift_bytes_right_loop(buffer_bytes, source_start, next_source, next_destination)
         }
     };
 }
 
 machine trim_trailing_dashes_loop(
-    out_bytes: @[u8],
-    out_start: u64,
-    out_cursor: u64
+    output_bytes: @[u8],
+    output_start: u64,
+    output_cursor: u64
 ) -> u64
-    requires out_start <= out_cursor && out_cursor <= out_bytes.length
-    ensures result >= out_start && result <= out_cursor
-    terminates by out_cursor - out_start
+    requires output_start <= output_cursor && output_cursor <= output_bytes.length
+    ensures result >= output_start && result <= output_cursor
+    terminates by output_cursor - output_start
 {
-    let outcome: u64 = match out_cursor > out_start {
-        false -> out_cursor,
+    let outcome: u64 = match output_cursor > output_start {
+        false -> output_cursor,
         _ -> {
-            let last_index: u64 = out_cursor - 1u64;
-            match out_bytes[last_index] == 0x2Du8 {
-                true -> trim_trailing_dashes_loop(out_bytes, out_start, last_index),
-                _ -> out_cursor
+            let last_index: u64 = output_cursor - 1u64;
+            match output_bytes[last_index] == 0x2Du8 {
+                true -> trim_trailing_dashes_loop(output_bytes, output_start, last_index),
+                _ -> output_cursor
             }
         }
     };
@@ -155,60 +158,60 @@ machine trim_trailing_dashes_loop(
 machine to_kebab_ident_loop(
     raw_bytes: @[u8],
     raw_index: u64,
-    out_bytes: @mutable [u8],
-    out_start: u64,
-    out_cursor: u64,
-    prev_dash: bool8
-) -> |leb|::EncodeResult
+    output_bytes: @mutable [u8],
+    output_start: u64,
+    output_cursor: u64,
+    previous_dash: bool8
+) -> |leb128|::EncodeResult
     requires raw_index <= raw_bytes.length
-    requires out_start <= out_cursor && out_cursor <= out_bytes.length
-    ensures result.next_cursor >= out_start && result.next_cursor <= out_bytes.length
+    requires output_start <= output_cursor && output_cursor <= output_bytes.length
+    ensures result.next_cursor >= output_start && result.next_cursor <= output_bytes.length
     terminates by raw_bytes.length - raw_index
 {
-    let outcome: |leb|::EncodeResult = match raw_index < raw_bytes.length {
-        false -> |leb|::EncodeResult { status: |leb|::CODEC_OK, next_cursor: out_cursor },
+    let outcome: |leb128|::EncodeResult = match raw_index < raw_bytes.length {
+        false -> |leb128|::EncodeResult { status: |leb128|::CODEC_OK, next_cursor: output_cursor },
         _ -> {
             let byte: u8 = raw_bytes[raw_index];
             match is_ascii_alphanumeric(byte) {
                 true -> {
-                    let needs_hump_dash: bool8 = match is_ascii_uppercase(byte) && !prev_dash && out_cursor > out_start {
-                        true -> is_ascii_lowercase(out_bytes[out_cursor - 1u64]),
+                    let needs_hump_dash: bool8 = match is_ascii_uppercase(byte) && !previous_dash && output_cursor > output_start {
+                        true -> is_ascii_lowercase(output_bytes[output_cursor - 1u64]),
                         _ -> false
                     };
-                    let after_dash: |leb|::EncodeResult = match needs_hump_dash {
-                        true -> write_byte_checked(out_bytes, out_cursor, 0x2Du8),
-                        _ -> |leb|::EncodeResult { status: |leb|::CODEC_OK, next_cursor: out_cursor }
+                    let after_dash: |leb128|::EncodeResult = match needs_hump_dash {
+                        true -> write_byte_checked(output_bytes, output_cursor, 0x2Du8),
+                        _ -> |leb128|::EncodeResult { status: |leb128|::CODEC_OK, next_cursor: output_cursor }
                     };
-                    match after_dash.status == |leb|::CODEC_OK && after_dash.next_cursor >= out_start {
-                        false -> |leb|::EncodeResult {
-                                status: |leb|::CODEC_ERR_BUFFER_TOO_SMALL,
-                                next_cursor: out_start
+                    match after_dash.status == |leb128|::CODEC_OK && after_dash.next_cursor >= output_start {
+                        false -> |leb128|::EncodeResult {
+                                status: |leb128|::CODEC_ERR_BUFFER_TOO_SMALL,
+                                next_cursor: output_start
                             },
                         _ -> {
-                            let after_char: |leb|::EncodeResult = write_byte_checked(out_bytes, after_dash.next_cursor, to_ascii_lowercase(byte));
-                            match after_char.status == |leb|::CODEC_OK && after_char.next_cursor >= out_start {
-                                false -> |leb|::EncodeResult {
-                                        status: |leb|::CODEC_ERR_BUFFER_TOO_SMALL,
-                                        next_cursor: out_start
+                            let after_char: |leb128|::EncodeResult = write_byte_checked(output_bytes, after_dash.next_cursor, to_ascii_lowercase(byte));
+                            match after_char.status == |leb128|::CODEC_OK && after_char.next_cursor >= output_start {
+                                false -> |leb128|::EncodeResult {
+                                        status: |leb128|::CODEC_ERR_BUFFER_TOO_SMALL,
+                                        next_cursor: output_start
                                     },
-                                _ -> to_kebab_ident_loop(raw_bytes, raw_index + 1u64, out_bytes, out_start, after_char.next_cursor, false)
+                                _ -> to_kebab_ident_loop(raw_bytes, raw_index + 1u64, output_bytes, output_start, after_char.next_cursor, false)
                             }
                         }
                     }
                 },
                 _ ->
-                    match is_kebab_separator(byte) && !prev_dash && out_cursor > out_start {
+                    match is_kebab_separator(byte) && !previous_dash && output_cursor > output_start {
                         true -> {
-                            let after_sep: |leb|::EncodeResult = write_byte_checked(out_bytes, out_cursor, 0x2Du8);
-                            match after_sep.status == |leb|::CODEC_OK && after_sep.next_cursor >= out_start {
-                                false -> |leb|::EncodeResult {
-                                        status: |leb|::CODEC_ERR_BUFFER_TOO_SMALL,
-                                        next_cursor: out_start
+                            let after_sep: |leb128|::EncodeResult = write_byte_checked(output_bytes, output_cursor, 0x2Du8);
+                            match after_sep.status == |leb128|::CODEC_OK && after_sep.next_cursor >= output_start {
+                                false -> |leb128|::EncodeResult {
+                                        status: |leb128|::CODEC_ERR_BUFFER_TOO_SMALL,
+                                        next_cursor: output_start
                                     },
-                                _ -> to_kebab_ident_loop(raw_bytes, raw_index + 1u64, out_bytes, out_start, after_sep.next_cursor, true)
+                                _ -> to_kebab_ident_loop(raw_bytes, raw_index + 1u64, output_bytes, output_start, after_sep.next_cursor, true)
                             }
                         },
-                        _ -> to_kebab_ident_loop(raw_bytes, raw_index + 1u64, out_bytes, out_start, out_cursor, prev_dash)
+                        _ -> to_kebab_ident_loop(raw_bytes, raw_index + 1u64, output_bytes, output_start, output_cursor, previous_dash)
                     }
             }
         }
@@ -223,40 +226,46 @@ public machine to_kebab_ident(
     fallback_bytes: @[u8],
     out_bytes: @mutable [u8],
     out_start: u64
-) -> |leb|::EncodeResult
+) -> |leb128|::EncodeResult
     requires out_start <= out_bytes.length
 {
-    let loop_res: |leb|::EncodeResult = to_kebab_ident_loop(raw_bytes, 0u64, out_bytes, out_start, out_start, true);
-    let outcome: |leb|::EncodeResult = match loop_res.status == |leb|::CODEC_OK {
-        false -> loop_res,
+    let loop_result: |leb128|::EncodeResult = to_kebab_ident_loop(raw_bytes, 0u64, out_bytes, out_start, out_start, true);
+    let outcome: |leb128|::EncodeResult = match loop_result.status == |leb128|::CODEC_OK {
+        false -> loop_result,
         _ -> {
-            let trimmed_cursor: u64 = trim_trailing_dashes_loop(@out_bytes[..], out_start, loop_res.next_cursor);
+            let trimmed_cursor: u64 = trim_trailing_dashes_loop(@out_bytes[..], out_start, loop_result.next_cursor);
             match trimmed_cursor > out_start {
                 false -> copy_bytes_loop(out_bytes, out_start, fallback_bytes, 0u64, fallback_bytes.length),
                 _ ->
                     match is_ascii_digit(out_bytes[out_start]) {
-                        false -> |leb|::EncodeResult { status: |leb|::CODEC_OK, next_cursor: trimmed_cursor },
+                        false -> |leb128|::EncodeResult { status: |leb128|::CODEC_OK, next_cursor: trimmed_cursor },
                         _ -> {
                             // Prefix with "<fallback>-" in place by shifting right.
                             let free_after: u64 = out_bytes.length - trimmed_cursor;
                             match fallback_bytes.length < free_after {
-                                false -> |leb|::EncodeResult {
-                                        status: |leb|::CODEC_ERR_BUFFER_TOO_SMALL,
+                                false -> |leb128|::EncodeResult {
+                                        status: |leb128|::CODEC_ERR_BUFFER_TOO_SMALL,
                                         next_cursor: out_start
                                     },
                                 _ -> {
                                     let after_fallback: u64 = trimmed_cursor + fallback_bytes.length;
-                                    let dst_end: u64 = after_fallback + 1u64;
-                                    shift_bytes_right_loop(out_bytes, out_start, trimmed_cursor, dst_end);
-                                    let prefix_res: |leb|::EncodeResult = copy_bytes_loop(out_bytes, out_start, fallback_bytes, 0u64, fallback_bytes.length);
-                                    match prefix_res.status == |leb|::CODEC_OK && prefix_res.next_cursor < out_bytes.length {
-                                        false -> |leb|::EncodeResult {
-                                                status: |leb|::CODEC_ERR_BUFFER_TOO_SMALL,
+                                    let destination_end: u64 = after_fallback + 1u64;
+                                    shift_bytes_right_loop(out_bytes, out_start, trimmed_cursor, destination_end);
+                                    let prefix_result: |leb128|::EncodeResult = copy_bytes_loop(
+                                        out_bytes,
+                                        out_start,
+                                        fallback_bytes,
+                                        0u64,
+                                        fallback_bytes.length
+                                    );
+                                    match prefix_result.status == |leb128|::CODEC_OK && prefix_result.next_cursor < out_bytes.length {
+                                        false -> |leb128|::EncodeResult {
+                                                status: |leb128|::CODEC_ERR_BUFFER_TOO_SMALL,
                                                 next_cursor: out_start
                                             },
                                         _ -> {
-                                            out_bytes[prefix_res.next_cursor] = 0x2Du8;
-                                            |leb|::EncodeResult { status: |leb|::CODEC_OK, next_cursor: dst_end }
+                                            out_bytes[prefix_result.next_cursor] = 0x2Du8;
+                                            |leb128|::EncodeResult { status: |leb128|::CODEC_OK, next_cursor: destination_end }
                                         }
                                     }
                                 }
@@ -356,10 +365,10 @@ public machine write_wit_type_syntax(
     record_name_bytes: @[u8],
     out_bytes: @mutable [u8],
     cursor: u64
-) -> |leb|::EncodeResult
+) -> |leb128|::EncodeResult
     requires cursor <= out_bytes.length
 {
-    let outcome: |leb|::EncodeResult = match wit_kind {
+    let outcome: |leb128|::EncodeResult = match wit_kind {
         0u8 -> {
             let text: [u8; 4] = [0x62u8, 0x6Fu8, 0x6Fu8, 0x6Cu8]; // "bool"
             copy_bytes_loop(out_bytes, cursor, @text[..], 0u64, 4u64)
@@ -417,8 +426,8 @@ public machine write_wit_type_syntax(
             copy_bytes_loop(out_bytes, cursor, @text[..], 0u64, 8u64)
         },
         14u8 -> copy_bytes_loop(out_bytes, cursor, record_name_bytes, 0u64, record_name_bytes.length),
-        _ -> |leb|::EncodeResult {
-                status: |mc|::CODEC_ERR_INVALID_ENCODING,
+        _ -> |leb128|::EncodeResult {
+                status: |module_codec|::CODEC_ERR_INVALID_ENCODING,
                 next_cursor: cursor
             }
     };
@@ -433,47 +442,53 @@ public machine render_wit_world_header(
     out_bytes: @mutable [u8],
     cursor: u64,
     kebab_scratch: @mutable [u8]
-) -> |leb|::EncodeResult
+) -> |leb128|::EncodeResult
     requires cursor <= out_bytes.length
 {
     let fallback_component: [u8; 9] = [
         0x63u8, 0x6Fu8, 0x6Du8, 0x70u8, 0x6Fu8, 0x6Eu8, 0x65u8, 0x6Eu8, 0x74u8
     ]; // "component"
-    let pkg_res: |leb|::EncodeResult = to_kebab_ident(package_name_bytes, @fallback_component[..], kebab_scratch, 0u64);
-    let outcome: |leb|::EncodeResult = match pkg_res.status == |leb|::CODEC_OK && pkg_res.next_cursor <= kebab_scratch.length {
-        false -> |leb|::EncodeResult {
-                status: |leb|::CODEC_ERR_BUFFER_TOO_SMALL,
+    let pkg_result: |leb128|::EncodeResult = to_kebab_ident(package_name_bytes, @fallback_component[..], kebab_scratch, 0u64);
+    let outcome: |leb128|::EncodeResult = match pkg_result.status == |leb128|::CODEC_OK && pkg_result.next_cursor <= kebab_scratch.length {
+        false -> |leb128|::EncodeResult {
+                status: |leb128|::CODEC_ERR_BUFFER_TOO_SMALL,
                 next_cursor: cursor
             },
         _ -> {
-            let pkg_len: u64 = pkg_res.next_cursor;
+            let pkg_length: u64 = pkg_result.next_cursor;
             // "package omega:"
-            let hdr_prefix: [u8; 14] = [
+            let header_prefix: [u8; 14] = [
                 0x70u8, 0x61u8, 0x63u8, 0x6Bu8, 0x61u8, 0x67u8, 0x65u8, 0x20u8, 0x6Fu8, 0x6Du8, 0x65u8, 0x67u8, 0x61u8, 0x3Au8
             ];
-            let second_value: |leb|::EncodeResult = copy_bytes_loop(out_bytes, cursor, @hdr_prefix[..], 0u64, 14u64);
-            match second_value.status == |leb|::CODEC_OK && second_value.next_cursor <= out_bytes.length {
-                false -> second_value,
+            let encoding_step_1: |leb128|::EncodeResult = copy_bytes_loop(out_bytes, cursor, @header_prefix[..], 0u64, 14u64);
+            match encoding_step_1.status == |leb128|::CODEC_OK && encoding_step_1.next_cursor <= out_bytes.length {
+                false -> encoding_step_1,
                 _ -> {
-                    let r2: |leb|::EncodeResult = copy_bytes_loop(out_bytes, second_value.next_cursor, @kebab_scratch[..], 0u64, pkg_len);
-                    match r2.status == |leb|::CODEC_OK && r2.next_cursor <= out_bytes.length {
-                        false -> r2,
+                    let encoding_step_2: |leb128|::EncodeResult = copy_bytes_loop(out_bytes, encoding_step_1.next_cursor, @kebab_scratch[..], 0u64, pkg_length);
+                    match encoding_step_2.status == |leb128|::CODEC_OK && encoding_step_2.next_cursor <= out_bytes.length {
+                        false -> encoding_step_2,
                         _ -> {
                             // "@0.1.0;\n\nworld "
                             let mid: [u8; 15] = [
                                 0x40u8, 0x30u8, 0x2Eu8, 0x31u8, 0x2Eu8, 0x30u8, 0x3Bu8, 0x0Au8, 0x0Au8, 0x77u8, 0x6Fu8, 0x72u8, 0x6Cu8, 0x64u8, 0x20u8
                             ];
-                            let r3: |leb|::EncodeResult = copy_bytes_loop(out_bytes, r2.next_cursor, @mid[..], 0u64, 15u64);
-                            match r3.status == |leb|::CODEC_OK && r3.next_cursor <= out_bytes.length {
-                                false -> r3,
+                            let encoding_step_3: |leb128|::EncodeResult = copy_bytes_loop(out_bytes, encoding_step_2.next_cursor, @mid[..], 0u64, 15u64);
+                            match encoding_step_3.status == |leb128|::CODEC_OK && encoding_step_3.next_cursor <= out_bytes.length {
+                                false -> encoding_step_3,
                                 _ -> {
-                                    let r4: |leb|::EncodeResult = copy_bytes_loop(out_bytes, r3.next_cursor, @kebab_scratch[..], 0u64, pkg_len);
-                                    match r4.status == |leb|::CODEC_OK && r4.next_cursor <= out_bytes.length {
-                                        false -> r4,
+                                    let encoding_step_4: |leb128|::EncodeResult = copy_bytes_loop(
+                                        out_bytes,
+                                        encoding_step_3.next_cursor,
+                                        @kebab_scratch[..],
+                                        0u64,
+                                        pkg_length
+                                    );
+                                    match encoding_step_4.status == |leb128|::CODEC_OK && encoding_step_4.next_cursor <= out_bytes.length {
+                                        false -> encoding_step_4,
                                         _ -> {
                                             // " {\n"
                                             let tail: [u8; 3] = [0x20u8, 0x7Bu8, 0x0Au8];
-                                            copy_bytes_loop(out_bytes, r4.next_cursor, @tail[..], 0u64, 3u64)
+                                            copy_bytes_loop(out_bytes, encoding_step_4.next_cursor, @tail[..], 0u64, 3u64)
                                         }
                                     }
                                 }
@@ -491,7 +506,7 @@ public machine render_wit_world_header(
 public machine render_wit_export_run(
     out_bytes: @mutable [u8],
     cursor: u64
-) -> |leb|::EncodeResult
+) -> |leb128|::EncodeResult
     requires cursor <= out_bytes.length
 {
     // "  export wasi:cli/run@0.2.0;\n" (29 bytes)

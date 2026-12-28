@@ -332,36 +332,36 @@ public machine check_groups(
 
 // A lead-in to a cycle is not part of it, and one self-call is a cycle.
 public machine test_call_cycles_keep_their_exact_members(
-    bufs: @mutable CallChainBufs
+    buffers: @mutable CallChainBufs
 )
     satisfies CallComponentTests::run
     crashes? Trap
 {
-    check_groups(bufs, 3, 0);
-    check_groups(bufs, 3, 3);
-    check_groups(bufs, 3, 2);
-    check_groups(bufs, 3, 1);
+    check_groups(buffers, 3, 0);
+    check_groups(buffers, 3, 3);
+    check_groups(buffers, 3, 2);
+    check_groups(buffers, 3, 1);
 }
 
 // Reuse a slot in another bucket, then revisit the original bucket.
 // "bA" and "af" collide under the base-37 hash.
 public machine test_identity_heads_follow_the_current_publication(
-    bufs: @mutable CallChainBufs
+    buffers: @mutable CallChainBufs
 )
     satisfies CallComponentTests::run
     crashes? Trap
 {
-    bufs.scratch.identity_count = 0;
-    bufs.scratch.identity_text_len = 0;
-    check(|identity_table|::intern_identity(@mutable bufs.scratch, "bA") == 1);
-    bufs.scratch.identity_count = 0;
-    bufs.scratch.identity_text_len = 0;
-    check(|identity_table|::intern_identity(@mutable bufs.scratch, "cA") == 1);
-    check(|identity_table|::intern_identity(@mutable bufs.scratch, "bA") == 2);
-    check(bufs.scratch.identity_links[1].previous == 0);
-    check(|identity_table|::intern_identity(@mutable bufs.scratch, "af") == 3);
-    check(bufs.scratch.identity_links[2].previous == 2);
-    check(|identity_table|::intern_identity(@mutable bufs.scratch, "bA") == 2);
+    buffers.scratch.identity_count = 0;
+    buffers.scratch.identity_text_len = 0;
+    check(|identity_table|::intern_identity(@mutable buffers.scratch, "bA") == 1);
+    buffers.scratch.identity_count = 0;
+    buffers.scratch.identity_text_len = 0;
+    check(|identity_table|::intern_identity(@mutable buffers.scratch, "cA") == 1);
+    check(|identity_table|::intern_identity(@mutable buffers.scratch, "bA") == 2);
+    check(buffers.scratch.identity_links[1].previous == 0);
+    check(|identity_table|::intern_identity(@mutable buffers.scratch, "af") == 3);
+    check(buffers.scratch.identity_links[2].previous == 2);
+    check(|identity_table|::intern_identity(@mutable buffers.scratch, "bA") == 2);
 }
 
 public machine test_retained_layouts_keep_machine_local_indices(
@@ -580,22 +580,22 @@ public machine test_retained_layouts_packed_keys_and_overflow_twins(
 
 // A full table is a capacity refusal. A malformed row is not.
 public machine test_full_tables_are_distinct_from_malformed_rows(
-    bufs: @mutable CallChainBufs
+    buffers: @mutable CallChainBufs
 )
     satisfies CallComponentTests::run
     crashes? Trap
 {
-    |canon|::reset_publish_input(@mutable bufs.input);
-    check(!bufs.input.exhausted);
-    check(|canon|::push_block_place(@mutable bufs.input, 0) == 0 && !bufs.input.exhausted);
-    check(|canon|::push_block_place(@mutable bufs.input, 1) == 1 && !bufs.input.exhausted);
-    bufs.input.structural_place_count = bufs.input.structural_places.length;
-    check(|canon|::push_block_place(@mutable bufs.input, 1) == 0 && bufs.input.exhausted);
-    |canon|::reset_publish_input(@mutable bufs.input);
-    check(!bufs.input.exhausted);
-    bufs.input.name_len = |canon|::CANONICAL_MAX_NAMES;
-    check(|canon|::push_name_bytes(@mutable bufs.input, "") == |canon|::CANONICAL_MAX_NAMES && !bufs.input.exhausted);
-    check(|canon|::push_name_bytes(@mutable bufs.input, "f") == |canon|::CANONICAL_MAX_NAMES && bufs.input.exhausted);
+    |canon|::reset_publish_input(@mutable buffers.input);
+    check(!buffers.input.exhausted);
+    check(|canon|::push_block_place(@mutable buffers.input, 0) == 0 && !buffers.input.exhausted);
+    check(|canon|::push_block_place(@mutable buffers.input, 1) == 1 && !buffers.input.exhausted);
+    buffers.input.structural_place_count = buffers.input.structural_places.length;
+    check(|canon|::push_block_place(@mutable buffers.input, 1) == 0 && buffers.input.exhausted);
+    |canon|::reset_publish_input(@mutable buffers.input);
+    check(!buffers.input.exhausted);
+    buffers.input.name_len = |canon|::CANONICAL_MAX_NAMES;
+    check(|canon|::push_name_bytes(@mutable buffers.input, "") == |canon|::CANONICAL_MAX_NAMES && !buffers.input.exhausted);
+    check(|canon|::push_name_bytes(@mutable buffers.input, "f") == |canon|::CANONICAL_MAX_NAMES && buffers.input.exhausted);
 }
 
 // Six machines with two calls each. Compare every edge and group with the
@@ -768,18 +768,22 @@ public machine test_ranked_scc_valid_termination_twins(
         termination_guaranteed: true,
         ..
     };
-    mutable decl: |scope|::ScalarDeclarationLayout = |scope|::ScalarDeclarationLayout { local_terminates: true, envelope_terminates: true, .. };
+    mutable scalar_declaration_layout: |scope|::ScalarDeclarationLayout = |scope|::ScalarDeclarationLayout {
+        local_terminates: true,
+        envelope_terminates: true,
+        ..
+    };
     // Positive twin: cyclic body with verified ranked SCC satisfies terminating declaration.
-    check(|inspection|::valid_termination(@body, decl));
+    check(|inspection|::valid_termination(@body, scalar_declaration_layout));
     // Negative twin 1: unranked cycle cannot satisfy local_terminates or envelope_terminates.
     body.has_ranked_scc = false;
-    check(!|inspection|::valid_termination(@body, decl));
+    check(!|inspection|::valid_termination(@body, scalar_declaration_layout));
     // Positive twin 2: unranked cycle matches non-terminating declaration.
     body.termination_guaranteed = false;
-    decl.local_terminates = false;
-    decl.envelope_terminates = false;
-    check(|inspection|::valid_termination(@body, decl));
+    scalar_declaration_layout.local_terminates = false;
+    scalar_declaration_layout.envelope_terminates = false;
+    check(|inspection|::valid_termination(@body, scalar_declaration_layout));
     // Negative twin 2: ranked cycle disagrees with non-terminating local declaration.
     body.has_ranked_scc = true;
-    check(!|inspection|::valid_termination(@body, decl));
+    check(!|inspection|::valid_termination(@body, scalar_declaration_layout));
 }

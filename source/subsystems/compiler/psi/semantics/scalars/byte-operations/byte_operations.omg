@@ -1,9 +1,9 @@
 // Unified entrypoints for all 3 `psi_semantics_byte_operations` modules:
 // `byte_carriers`, `fixed_arrays`, and `operation_bounds`.
 
-use byte_carriers.omg as bc;
-use fixed_arrays.omg as fa;
-use operation_bounds.omg as ob;
+use byte_carriers.omg;
+use fixed_arrays.omg;
+use operation_bounds.omg;
 
 // 1. byte_carriers.omg
 public machine bo_layout_fits_at(
@@ -11,15 +11,15 @@ public machine bo_layout_fits_at(
     offset: u64,
     byte_extent: u64
 ) -> bool8 {
-    |bc|::layout_fits_at(size, offset, byte_extent)
+    |byte_carriers|::layout_fits_at(size, offset, byte_extent)
 }
 
 // 2. fixed_arrays.omg
 public machine bo_enclosing_suffix_is_pure_fields(
-    steps: @[|fa|::EnclosingFieldStep],
+    steps: @[|fixed_arrays|::EnclosingFieldStep],
     start: u64
 ) -> bool8 {
-    |fa|::enclosing_suffix_is_pure_fields(steps, start)
+    |fixed_arrays|::enclosing_suffix_is_pure_fields(steps, start)
 }
 
 // 3. operation_bounds.omg
@@ -31,5 +31,5 @@ public machine bo_byte_sequence_access_width(
     is_address: bool8,
     bits: u16
 ) -> u64 {
-    |ob|::byte_sequence_access_width(op_kind, result_has_qualifications, is_integer, is_unsigned, is_address, bits)
+    |operation_bounds|::byte_sequence_access_width(op_kind, result_has_qualifications, is_integer, is_unsigned, is_address, bits)
 }

@@ -1,10 +1,10 @@
-use {omega_record_storage}/limits.omg as lim;
-use {omega_record_storage}/writer.omg as rw;
-use {omega_record_storage}/reader.omg as rr;
-use schedule.omg as sch;
+use {omega_record_storage}/limits.omg;
+use {omega_record_storage}/writer.omg;
+use {omega_record_storage}/reader.omg;
+use schedule.omg;
 use attribution.omg as attr;
-use meter.omg as mtr;
-use work.omg as ep;
+use meter.omg;
+use work.omg;
 
 public trait TerminalWorkTests {
     machine run()
@@ -35,18 +35,18 @@ public machine test_budget_only_meter()
     satisfies TerminalWorkTests::run
     crashes? Trap
 {
-    mutable mask: |mtr|::WorkMeter;
-    |mtr|::meter_init_budget_only(@mutable mask, 7u64);
-    let site: |sch|::WorkChargeSite = |sch|::site_operation(401u64);
-    require_true(|mtr|::meter_charge_site(@mutable mask, site, 5u64).error == |mtr|::WORK_OK);
-    let result: |mtr|::ChargeOutcome = |mtr|::meter_charge_site(@mutable mask, site, 3u64);
-    require_true(result.error == |mtr|::WORK_ERR_EXHAUSTED);
+    mutable mask: |meter|::WorkMeter;
+    |meter|::meter_init_budget_only(@mutable mask, 7u64);
+    let site: |schedule|::WorkChargeSite = |schedule|::site_operation(401u64);
+    require_true(|meter|::meter_charge_site(@mutable mask, site, 5u64).error == |meter|::WORK_OK);
+    let result: |meter|::ChargeOutcome = |meter|::meter_charge_site(@mutable mask, site, 3u64);
+    require_true(result.error == |meter|::WORK_ERR_EXHAUSTED);
     require_true(result.exhausted.work_used == 5u64 && result.exhausted.remaining_units == 2u64 && result.exhausted.required_units == 3u64);
     require_true(mask.usage.total_units == 5u64 && mask.payment.charged_units == 5u64 && mask.work_remaining == 2u64);
     require_true(|attr|::attr_map_is_empty(@mask.usage.attribution));
     // Reusing the same workspace in normal mode restores site attribution.
-    |mtr|::meter_init_with_budget(@mutable mask, 7u64);
-    require_true(|mtr|::meter_charge_site(@mutable mask, site, 5u64).error == |mtr|::WORK_OK);
+    |meter|::meter_init_with_budget(@mutable mask, 7u64);
+    require_true(|meter|::meter_charge_site(@mutable mask, site, 5u64).error == |meter|::WORK_OK);
     require_true(!|attr|::attr_map_is_empty(@mask.usage.attribution));
 }
 
@@ -55,64 +55,64 @@ public machine test_schedule_and_meter_budget()
     crashes? Trap
 {
     // Schedule identity rejects zero and distinguishes markers.
-    let zero_id: |sch|::WorkScheduleIdentity = |sch|::work_schedule_identity_new(0u64);
+    let zero_id: |schedule|::WorkScheduleIdentity = |schedule|::work_schedule_identity_new(0u64);
     require_true(!zero_id.valid);
-    let current: |sch|::WorkSchedule = |sch|::work_schedule_current();
+    let current: |schedule|::WorkSchedule = |schedule|::work_schedule_current();
     require_true(current.identity.valid && current.identity.marker == 1u64);
-    let other_id: |sch|::WorkScheduleIdentity = |sch|::work_schedule_identity_new(2u64);
+    let other_id: |schedule|::WorkScheduleIdentity = |schedule|::work_schedule_identity_new(2u64);
     require_true(other_id.valid && other_id.marker != current.identity.marker);
-    require_true(|sch|::schedule_operation_units(current, 0u8) == 1u64);
-    require_true(|sch|::schedule_terminator_units(current, |sch|::TERM_RETURN) == 1u64);
-    require_true(|sch|::terminator_is_single_edge(|sch|::TERM_JUMP));
-    require_true(|sch|::terminator_is_single_edge(|sch|::TERM_EXTERNAL_COMPLETION));
-    require_true(!|sch|::terminator_is_single_edge(|sch|::TERM_CONDITIONAL));
-    require_true(!|sch|::terminator_is_single_edge(|sch|::TERM_STRUCTURAL_CASE));
-    require_true(!|sch|::terminator_is_single_edge(99u8));
+    require_true(|schedule|::schedule_operation_units(current, 0u8) == 1u64);
+    require_true(|schedule|::schedule_terminator_units(current, |schedule|::TERM_RETURN) == 1u64);
+    require_true(|schedule|::terminator_is_single_edge(|schedule|::TERM_JUMP));
+    require_true(|schedule|::terminator_is_single_edge(|schedule|::TERM_EXTERNAL_COMPLETION));
+    require_true(!|schedule|::terminator_is_single_edge(|schedule|::TERM_CONDITIONAL));
+    require_true(!|schedule|::terminator_is_single_edge(|schedule|::TERM_STRUCTURAL_CASE));
+    require_true(!|schedule|::terminator_is_single_edge(99u8));
 
     // Meter with budget 3: charge operation twice, single-edge terminator once, then exhaust.
-    mutable mask: |mtr|::WorkMeter;
-    |mtr|::meter_init_with_budget(@mutable mask, 3u64);
+    mutable mask: |meter|::WorkMeter;
+    |meter|::meter_init_with_budget(@mutable mask, 3u64);
 
-    let second_value: |mtr|::ChargeOutcome = |mtr|::meter_charge_operation(@mutable mask, 1u64, 0u8);
-    require_true(second_value.error == |mtr|::WORK_OK);
-    let r2: |mtr|::ChargeOutcome = |mtr|::meter_charge_operation(@mutable mask, 1u64, 1u8);
-    require_true(r2.error == |mtr|::WORK_OK);
+    let meter_charge_operation_result: |meter|::ChargeOutcome = |meter|::meter_charge_operation(@mutable mask, 1u64, 0u8);
+    require_true(meter_charge_operation_result.error == |meter|::WORK_OK);
+    let charge_outcome: |meter|::ChargeOutcome = |meter|::meter_charge_operation(@mutable mask, 1u64, 1u8);
+    require_true(charge_outcome.error == |meter|::WORK_OK);
 
     // Conditional terminator rejected without charging.
-    let cond_err: |mtr|::ChargeOutcome = |mtr|::meter_charge_terminator(@mutable mask, |sch|::TERM_CONDITIONAL, 1u64);
-    require_true(cond_err.error == |mtr|::WORK_ERR_CONDITIONAL_EDGE_NOT_SELECTED);
+    let cond_err: |meter|::ChargeOutcome = |meter|::meter_charge_terminator(@mutable mask, |schedule|::TERM_CONDITIONAL, 1u64);
+    require_true(cond_err.error == |meter|::WORK_ERR_CONDITIONAL_EDGE_NOT_SELECTED);
     require_true(mask.work_remaining == 1u64);
 
     // Unowned edge rejected without charging.
     let owned: [u64; 2] = [10u64, 20u64];
-    let bad_edge: |mtr|::ChargeOutcome = |mtr|::meter_charge_edge(@mutable mask, 99u64, |sch|::TERM_CONDITIONAL, @owned[..]);
-    require_true(bad_edge.error == |mtr|::WORK_ERR_EDGE_NOT_OWNED);
+    let bad_edge: |meter|::ChargeOutcome = |meter|::meter_charge_edge(@mutable mask, 99u64, |schedule|::TERM_CONDITIONAL, @owned[..]);
+    require_true(bad_edge.error == |meter|::WORK_ERR_EDGE_NOT_OWNED);
     require_true(mask.work_remaining == 1u64);
 
     // Owned edge succeeds and consumes final unit.
-    let ok_edge: |mtr|::ChargeOutcome = |mtr|::meter_charge_edge(@mutable mask, 20u64, |sch|::TERM_CONDITIONAL, @owned[..]);
-    require_true(ok_edge.error == |mtr|::WORK_OK);
+    let ok_edge: |meter|::ChargeOutcome = |meter|::meter_charge_edge(@mutable mask, 20u64, |schedule|::TERM_CONDITIONAL, @owned[..]);
+    require_true(ok_edge.error == |meter|::WORK_OK);
     require_true(mask.work_remaining == 0u64);
     require_true(mask.usage.total_units == 3u64);
 
     // Next charge exhausts cleanly without mutating usage.
-    let exh: |mtr|::ChargeOutcome = |mtr|::meter_charge_terminator(@mutable mask, |sch|::TERM_RETURN, 5u64);
-    require_true(exh.error == |mtr|::WORK_ERR_EXHAUSTED);
+    let exh: |meter|::ChargeOutcome = |meter|::meter_charge_terminator(@mutable mask, |schedule|::TERM_RETURN, 5u64);
+    require_true(exh.error == |meter|::WORK_ERR_EXHAUSTED);
     require_true(exh.exhausted.required_units == 1u64);
     require_true(exh.exhausted.remaining_units == 0u64);
     require_true(exh.exhausted.work_used == 3u64);
     require_true(mask.usage.total_units == 3u64);
 
     // Replenish restores budget and detects overflow.
-    require_true(|mtr|::meter_replenish(@mutable mask, 2u64) == |mtr|::WORK_OK);
+    require_true(|meter|::meter_replenish(@mutable mask, 2u64) == |meter|::WORK_OK);
     require_true(mask.work_remaining == 2u64);
-    require_true(|mtr|::meter_replenish(@mutable mask, 18446744073709551615u64) == |mtr|::WORK_ERR_BUDGET_OVERFLOW);
+    require_true(|meter|::meter_replenish(@mutable mask, 18446744073709551615u64) == |meter|::WORK_ERR_BUDGET_OVERFLOW);
 
     // Verify per-site attribution.
-    let op1: |attr|::WorkAttributionLookup = |mtr|::usage_at(@mask.usage, |sch|::site_operation(1u64));
-    require_true(op1.found && op1.row.executions == 2u64 && op1.row.units == 2u64);
-    let ed20: |attr|::WorkAttributionLookup = |mtr|::usage_at(@mask.usage, |sch|::site_edge(20u64));
-    require_true(ed20.found && ed20.row.executions == 1u64 && ed20.row.units == 1u64);
+    let work_attribution_lookup: |attr|::WorkAttributionLookup = |meter|::usage_at(@mask.usage, |schedule|::site_operation(1u64));
+    require_true(work_attribution_lookup.found && work_attribution_lookup.row.executions == 2u64 && work_attribution_lookup.row.units == 2u64);
+    let work_attribution_lookup_2: |attr|::WorkAttributionLookup = |meter|::usage_at(@mask.usage, |schedule|::site_edge(20u64));
+    require_true(work_attribution_lookup_2.found && work_attribution_lookup_2.row.executions == 1u64 && work_attribution_lookup_2.row.units == 1u64);
 }
 
 public machine test_payment_refusal_sparse_and_wire_roundtrip()
@@ -120,30 +120,30 @@ public machine test_payment_refusal_sparse_and_wire_roundtrip()
     crashes? Trap
 {
     // Payment source with limit 4 allows 4 charges across dense + sparse sites, then refuses 5th.
-    mutable mask: |mtr|::WorkMeter;
-    |mtr|::meter_init_with_payment(@mutable mask, |mtr|::payment_with_limit(4u64), true, 10u64);
+    mutable mask: |meter|::WorkMeter;
+    |meter|::meter_init_with_payment(@mutable mask, |meter|::payment_with_limit(4u64), true, 10u64);
 
     // Charge dense op(2), sparse op(100000), dense edge(3), sparse edge(200000).
-    require_true(|mtr|::meter_charge_operation(@mutable mask, 2u64, 0u8).error == |mtr|::WORK_OK);
-    require_true(|mtr|::meter_charge_operation(@mutable mask, 100000u64, 0u8).error == |mtr|::WORK_OK);
-    require_true(|mtr|::meter_charge_terminator(@mutable mask, |sch|::TERM_JUMP, 3u64).error == |mtr|::WORK_OK);
-    require_true(|mtr|::meter_charge_terminator(@mutable mask, |sch|::TERM_RETURN, 200000u64).error == |mtr|::WORK_OK);
+    require_true(|meter|::meter_charge_operation(@mutable mask, 2u64, 0u8).error == |meter|::WORK_OK);
+    require_true(|meter|::meter_charge_operation(@mutable mask, 100000u64, 0u8).error == |meter|::WORK_OK);
+    require_true(|meter|::meter_charge_terminator(@mutable mask, |schedule|::TERM_JUMP, 3u64).error == |meter|::WORK_OK);
+    require_true(|meter|::meter_charge_terminator(@mutable mask, |schedule|::TERM_RETURN, 200000u64).error == |meter|::WORK_OK);
     require_true(mask.usage.total_units == 4u64);
     require_true(mask.work_remaining == 6u64);
 
     // 5th charge is refused by payment source and leaves local quantum & usage intact.
-    let ref_res: |mtr|::ChargeOutcome = |mtr|::meter_charge_operation(@mutable mask, 5u64, 0u8);
-    require_true(ref_res.error == |mtr|::WORK_ERR_PAYMENT_REFUSED);
+    let ref_result: |meter|::ChargeOutcome = |meter|::meter_charge_operation(@mutable mask, 5u64, 0u8);
+    require_true(ref_result.error == |meter|::WORK_ERR_PAYMENT_REFUSED);
     require_true(mask.work_remaining == 6u64);
     require_true(mask.usage.total_units == 4u64);
-    require_true(!|mtr|::usage_at(@mask.usage, |sch|::site_operation(5u64)).found);
+    require_true(!|meter|::usage_at(@mask.usage, |schedule|::site_operation(5u64)).found);
 
     // Canonical `record_storage` wire round-trip preserves dense + sparse entries.
-    mutable writer: |rw|::RecordWriter;
-    |rw|::rw_init(@mutable writer, |lim|::record_limits_default());
+    mutable writer: |writer|::RecordWriter;
+    |writer|::rw_init(@mutable writer, |limits|::record_limits_default());
     mutable buffer: [u8; 512];
-    let wst: |lim|::RecordStatus = |mtr|::work_usage_write(@mask.usage, @mutable writer, @mutable buffer[..]);
-    require_true(wst.code == |lim|::REC_OK);
+    let wst: |limits|::RecordStatus = |meter|::work_usage_write(@mask.usage, @mutable writer, @mutable buffer[..]);
+    require_true(wst.code == |limits|::REC_OK);
     let written: u64 = writer.pos;
     require_true(written > 0u64 && written <= 512u64);
     check_roundtrip(@mask.usage, @buffer[..], written);
@@ -151,40 +151,48 @@ public machine test_payment_refusal_sparse_and_wire_roundtrip()
     // Reject duplicate keys and zero executions on attribution insert.
     mutable dup_map: |attr|::WorkAttributionMap;
     |attr|::attr_map_init(@mutable dup_map);
-    let zero_st: u8 = |attr|::attr_map_insert_unique(@mutable dup_map, |sch|::site_operation(1u64), |sch|::attribution_zero());
+    let zero_st: u8 = |attr|::attr_map_insert_unique(@mutable dup_map, |schedule|::site_operation(1u64), |schedule|::attribution_zero());
     require_true(zero_st == |attr|::ATTR_ERR_ZERO_EXECUTIONS);
-    let ok_st: u8 = |attr|::attr_map_insert_unique(@mutable dup_map, |sch|::site_operation(99999u64), |sch|::WorkAttribution { executions: 1u64, units: 1u64 });
+    let ok_st: u8 = |attr|::attr_map_insert_unique(
+        @mutable dup_map,
+        |schedule|::site_operation(99999u64),
+        |schedule|::WorkAttribution { executions: 1u64, units: 1u64 }
+    );
     require_true(ok_st == |attr|::ATTR_OK);
-    let dup_st: u8 = |attr|::attr_map_insert_unique(@mutable dup_map, |sch|::site_operation(99999u64), |sch|::WorkAttribution { executions: 2u64, units: 2u64 });
+    let dup_st: u8 = |attr|::attr_map_insert_unique(
+        @mutable dup_map,
+        |schedule|::site_operation(99999u64),
+        |schedule|::WorkAttribution { executions: 2u64, units: 2u64 }
+    );
     require_true(dup_st == |attr|::ATTR_ERR_DUPLICATE);
 
     // Exercise sparse empty-append, ascending-append, tail-repeat, head-prepend,
     // head-repeat, interior-insert/repeat, and out-of-range miss paths.
-    mutable sparse_m: |mtr|::WorkMeter;
-    |mtr|::meter_init_unbounded(@mutable sparse_m);
-    require_true(!|mtr|::usage_at(@sparse_m.usage, |sch|::site_operation(100000u64)).found);
-    require_true(|mtr|::meter_charge_operation(@mutable sparse_m, 100000u64, 0u8).error == |mtr|::WORK_OK);
-    require_true(|mtr|::meter_charge_operation(@mutable sparse_m, 200000u64, 0u8).error == |mtr|::WORK_OK);
-    require_true(|mtr|::meter_charge_operation(@mutable sparse_m, 200000u64, 0u8).error == |mtr|::WORK_OK);
-    require_true(|mtr|::meter_charge_operation(@mutable sparse_m, 150000u64, 0u8).error == |mtr|::WORK_OK);
-    require_true(|mtr|::meter_charge_operation(@mutable sparse_m, 50000u64, 0u8).error == |mtr|::WORK_OK);
-    require_true(|mtr|::meter_charge_operation(@mutable sparse_m, 50000u64, 0u8).error == |mtr|::WORK_OK);
-    require_true(|mtr|::meter_charge_operation(@mutable sparse_m, 150000u64, 0u8).error == |mtr|::WORK_OK);
-    let sp50: |attr|::WorkAttributionLookup = |mtr|::usage_at(@sparse_m.usage, |sch|::site_operation(50000u64));
-    require_true(sp50.found && sp50.row.executions == 2u64 && sp50.row.units == 2u64);
-    let sp100: |attr|::WorkAttributionLookup = |mtr|::usage_at(@sparse_m.usage, |sch|::site_operation(100000u64));
-    require_true(sp100.found && sp100.row.executions == 1u64 && sp100.row.units == 1u64);
-    let sp150: |attr|::WorkAttributionLookup = |mtr|::usage_at(@sparse_m.usage, |sch|::site_operation(150000u64));
-    require_true(sp150.found && sp150.row.executions == 2u64 && sp150.row.units == 2u64);
-    let sp200: |attr|::WorkAttributionLookup = |mtr|::usage_at(@sparse_m.usage, |sch|::site_operation(200000u64));
-    require_true(sp200.found && sp200.row.executions == 2u64 && sp200.row.units == 2u64);
-    require_true(!|mtr|::usage_at(@sparse_m.usage, |sch|::site_operation(40000u64)).found);
-    require_true(!|mtr|::usage_at(@sparse_m.usage, |sch|::site_operation(125000u64)).found);
-    require_true(!|mtr|::usage_at(@sparse_m.usage, |sch|::site_operation(250000u64)).found);
+    mutable sparse_m: |meter|::WorkMeter;
+    |meter|::meter_init_unbounded(@mutable sparse_m);
+    require_true(!|meter|::usage_at(@sparse_m.usage, |schedule|::site_operation(100000u64)).found);
+    require_true(|meter|::meter_charge_operation(@mutable sparse_m, 100000u64, 0u8).error == |meter|::WORK_OK);
+    require_true(|meter|::meter_charge_operation(@mutable sparse_m, 200000u64, 0u8).error == |meter|::WORK_OK);
+    require_true(|meter|::meter_charge_operation(@mutable sparse_m, 200000u64, 0u8).error == |meter|::WORK_OK);
+    require_true(|meter|::meter_charge_operation(@mutable sparse_m, 150000u64, 0u8).error == |meter|::WORK_OK);
+    require_true(|meter|::meter_charge_operation(@mutable sparse_m, 50000u64, 0u8).error == |meter|::WORK_OK);
+    require_true(|meter|::meter_charge_operation(@mutable sparse_m, 50000u64, 0u8).error == |meter|::WORK_OK);
+    require_true(|meter|::meter_charge_operation(@mutable sparse_m, 150000u64, 0u8).error == |meter|::WORK_OK);
+    let work_attribution_lookup: |attr|::WorkAttributionLookup = |meter|::usage_at(@sparse_m.usage, |schedule|::site_operation(50000u64));
+    require_true(work_attribution_lookup.found && work_attribution_lookup.row.executions == 2u64 && work_attribution_lookup.row.units == 2u64);
+    let work_attribution_lookup_2: |attr|::WorkAttributionLookup = |meter|::usage_at(@sparse_m.usage, |schedule|::site_operation(100000u64));
+    require_true(work_attribution_lookup_2.found && work_attribution_lookup_2.row.executions == 1u64 && work_attribution_lookup_2.row.units == 1u64);
+    let work_attribution_lookup_3: |attr|::WorkAttributionLookup = |meter|::usage_at(@sparse_m.usage, |schedule|::site_operation(150000u64));
+    require_true(work_attribution_lookup_3.found && work_attribution_lookup_3.row.executions == 2u64 && work_attribution_lookup_3.row.units == 2u64);
+    let work_attribution_lookup_4: |attr|::WorkAttributionLookup = |meter|::usage_at(@sparse_m.usage, |schedule|::site_operation(200000u64));
+    require_true(work_attribution_lookup_4.found && work_attribution_lookup_4.row.executions == 2u64 && work_attribution_lookup_4.row.units == 2u64);
+    require_true(!|meter|::usage_at(@sparse_m.usage, |schedule|::site_operation(40000u64)).found);
+    require_true(!|meter|::usage_at(@sparse_m.usage, |schedule|::site_operation(125000u64)).found);
+    require_true(!|meter|::usage_at(@sparse_m.usage, |schedule|::site_operation(250000u64)).found);
     require_true(sparse_m.usage.total_units == 7u64);
 
     machine check_roundtrip(
-        expected: @|mtr|::WorkUsage,
+        expected: @|meter|::WorkUsage,
         buffer: @[u8],
         written: u64
     )
@@ -192,14 +200,14 @@ public machine test_payment_refusal_sparse_and_wire_roundtrip()
     {
         match written <= buffer.length {
             true -> {
-                mutable reader: |rr|::RecordReader;
-                let init_st: |lim|::RecordStatus = |rr|::rr_init(@mutable reader, written, |lim|::record_limits_default());
-                require_true(init_st.code == |lim|::REC_OK);
-                mutable decoded: |mtr|::WorkUsage;
-                let rst: u8 = |mtr|::work_usage_read(@mutable decoded, @mutable reader, buffer[0..written]);
-                require_true(rst == |mtr|::WORK_OK);
-                require_true(|rr|::rr_finish(@reader, buffer[0..written]).code == |lim|::REC_OK);
-                require_true(|mtr|::usage_eq(expected, @decoded));
+                mutable reader: |reader|::RecordReader;
+                let init_st: |limits|::RecordStatus = |reader|::rr_init(@mutable reader, written, |limits|::record_limits_default());
+                require_true(init_st.code == |limits|::REC_OK);
+                mutable decoded: |meter|::WorkUsage;
+                let rst: u8 = |meter|::work_usage_read(@mutable decoded, @mutable reader, buffer[0..written]);
+                require_true(rst == |meter|::WORK_OK);
+                require_true(|reader|::rr_finish(@reader, buffer[0..written]).code == |limits|::REC_OK);
+                require_true(|meter|::usage_eq(expected, @decoded));
             },
             _ -> require_true(false)
         };
@@ -212,13 +220,13 @@ public machine test_wired_work_entrypoints()
 {
     mutable attr_map: |attr|::WorkAttributionMap;
     |attr|::attr_map_init(@mutable attr_map);
-    require_true(|ep|::work_attr_map_is_empty(@attr_map));
+    require_true(|work|::work_attr_map_is_empty(@attr_map));
 
-    let pay: |mtr|::PaymentSource = |ep|::work_payment_with_limit(100u64);
+    let pay: |meter|::PaymentSource = |work|::work_payment_with_limit(100u64);
     require_true(pay.bounded && pay.available_units == 100u64 && pay.charged_units == 0u64);
 
-    require_true(|ep|::work_terminator_is_single_edge(|sch|::TERM_JUMP));
-    require_true(!|ep|::work_terminator_is_single_edge(|sch|::TERM_CONDITIONAL));
+    require_true(|work|::work_terminator_is_single_edge(|schedule|::TERM_JUMP));
+    require_true(!|work|::work_terminator_is_single_edge(|schedule|::TERM_CONDITIONAL));
 }
 
 public machine test_unbounded_work_attribution_slices_past_caps()
@@ -226,39 +234,39 @@ public machine test_unbounded_work_attribution_slices_past_caps()
     crashes? Trap
 {
     // Dense slices of 160 (> DENSE_SITE_CAP = 128) and sparse slices of 40 (> SPARSE_SITE_CAP = 32).
-    mutable hdr: |attr|::WorkAttributionHeader = |ep|::work_attr_header_empty();
-    mutable ops: [|sch|::WorkAttribution; 160];
-    mutable edges: [|sch|::WorkAttribution; 160];
+    mutable hdr: |attr|::WorkAttributionHeader = |work|::work_attr_header_empty();
+    mutable ops: [|schedule|::WorkAttribution; 160];
+    mutable edges: [|schedule|::WorkAttribution; 160];
     mutable sops: [|attr|::SparseAttributionEntry; 40];
     mutable sedges: [|attr|::SparseAttributionEntry; 40];
 
     // Insert dense ops & edges past 128 (IDs 1, 129, 160).
-    require_true(|ep|::work_attr_map_insert_unique_slices(
+    require_true(|work|::work_attr_map_insert_unique_slices(
         @mutable hdr,
         @mutable ops[..],
         @mutable edges[..],
         @mutable sops[..],
         @mutable sedges[..],
-        |sch|::site_operation(160u64),
-        |sch|::WorkAttribution { executions: 3u64, units: 9u64 }
+        |schedule|::site_operation(160u64),
+        |schedule|::WorkAttribution { executions: 3u64, units: 9u64 }
     ) == |attr|::ATTR_OK);
-    require_true(|ep|::work_attr_map_insert_unique_slices(
+    require_true(|work|::work_attr_map_insert_unique_slices(
         @mutable hdr,
         @mutable ops[..],
         @mutable edges[..],
         @mutable sops[..],
         @mutable sedges[..],
-        |sch|::site_operation(129u64),
-        |sch|::WorkAttribution { executions: 2u64, units: 6u64 }
+        |schedule|::site_operation(129u64),
+        |schedule|::WorkAttribution { executions: 2u64, units: 6u64 }
     ) == |attr|::ATTR_OK);
-    require_true(|ep|::work_attr_map_insert_unique_slices(
+    require_true(|work|::work_attr_map_insert_unique_slices(
         @mutable hdr,
         @mutable ops[..],
         @mutable edges[..],
         @mutable sops[..],
         @mutable sedges[..],
-        |sch|::site_edge(155u64),
-        |sch|::WorkAttribution { executions: 4u64, units: 8u64 }
+        |schedule|::site_edge(155u64),
+        |schedule|::WorkAttribution { executions: 4u64, units: 8u64 }
     ) == |attr|::ATTR_OK);
     require_true(hdr.op_len == 160u64 && hdr.edge_len == 155u64 && hdr.populated == 3u64);
 
@@ -269,71 +277,86 @@ public machine test_unbounded_work_attribution_slices_past_caps()
     require_true(hdr.sparse_op_len == 40u64 && hdr.sparse_edge_len == 36u64 && hdr.populated == 79u64);
 
     // Lookups past legacy caps succeed.
-    let lk_d160: |attr|::WorkAttributionLookup = |ep|::work_attr_map_get_slices(
+    let lk_d160: |attr|::WorkAttributionLookup = |work|::work_attr_map_get_slices(
         hdr,
         @ops[..],
         @edges[..],
         @sops[..],
         @sedges[..],
-        |sch|::site_operation(160u64)
+        |schedule|::site_operation(160u64)
     );
-    let lk_s1039: |attr|::WorkAttributionLookup = |ep|::work_attr_map_get_slices(
+    let lk_s1039: |attr|::WorkAttributionLookup = |work|::work_attr_map_get_slices(
         hdr,
         @ops[..],
         @edges[..],
         @sops[..],
         @sedges[..],
-        |sch|::site_operation(1039u64)
+        |schedule|::site_operation(1039u64)
     );
-    let lk_se2035: |attr|::WorkAttributionLookup = |ep|::work_attr_map_get_slices(hdr, @ops[..], @edges[..], @sops[..], @sedges[..], |sch|::site_edge(2035u64));
+    let lk_se2035: |attr|::WorkAttributionLookup = |work|::work_attr_map_get_slices(
+        hdr,
+        @ops[..],
+        @edges[..],
+        @sops[..],
+        @sedges[..],
+        |schedule|::site_edge(2035u64)
+    );
     require_true(lk_d160.found && lk_d160.row.executions == 3u64 && lk_d160.row.units == 9u64);
     require_true(lk_s1039.found && lk_s1039.row.executions == 1u64 && lk_s1039.row.units == 1039u64);
     require_true(lk_se2035.found && lk_se2035.row.executions == 2u64 && lk_se2035.row.units == 2035u64);
 
     // Negative twins: duplicate in dense (>128), duplicate in sparse (>32), sparse capacity overflow, and zero executions.
-    require_true(|ep|::work_attr_map_insert_unique_slices(
+    require_true(|work|::work_attr_map_insert_unique_slices(
         @mutable hdr,
         @mutable ops[..],
         @mutable edges[..],
         @mutable sops[..],
         @mutable sedges[..],
-        |sch|::site_operation(160u64),
-        |sch|::WorkAttribution { executions: 1u64, units: 1u64 }
+        |schedule|::site_operation(160u64),
+        |schedule|::WorkAttribution { executions: 1u64, units: 1u64 }
     ) == |attr|::ATTR_ERR_DUPLICATE);
-    require_true(|ep|::work_attr_map_insert_unique_slices(
+    require_true(|work|::work_attr_map_insert_unique_slices(
         @mutable hdr,
         @mutable ops[..],
         @mutable edges[..],
         @mutable sops[..],
         @mutable sedges[..],
-        |sch|::site_operation(1039u64),
-        |sch|::WorkAttribution { executions: 1u64, units: 1u64 }
+        |schedule|::site_operation(1039u64),
+        |schedule|::WorkAttribution { executions: 1u64, units: 1u64 }
     ) == |attr|::ATTR_ERR_DUPLICATE);
-    require_true(|ep|::work_attr_map_insert_unique_slices(
+    require_true(|work|::work_attr_map_insert_unique_slices(
         @mutable hdr,
         @mutable ops[..],
         @mutable edges[..],
         @mutable sops[..],
         @mutable sedges[..],
-        |sch|::site_operation(9999u64),
-        |sch|::WorkAttribution { executions: 1u64, units: 1u64 }
+        |schedule|::site_operation(9999u64),
+        |schedule|::WorkAttribution { executions: 1u64, units: 1u64 }
     ) == |attr|::ATTR_ERR_CAPACITY);
-    require_true(|ep|::work_attr_map_insert_unique_slices(
+    require_true(|work|::work_attr_map_insert_unique_slices(
         @mutable hdr,
         @mutable ops[..],
         @mutable edges[..],
         @mutable sops[..],
         @mutable sedges[..],
-        |sch|::site_operation(5u64),
-        |sch|::attribution_zero()
+        |schedule|::site_operation(5u64),
+        |schedule|::attribution_zero()
     ) == |attr|::ATTR_ERR_ZERO_EXECUTIONS);
 
     // Wire round-trip across all 79 entries (>128 dense, >32 sparse).
-    mutable writer: |rw|::RecordWriter;
-    |rw|::rw_init(@mutable writer, |lim|::record_limits_default());
+    mutable writer: |writer|::RecordWriter;
+    |writer|::rw_init(@mutable writer, |limits|::record_limits_default());
     mutable buffer: [u8; 4096];
-    let wst: |lim|::RecordStatus = |ep|::work_attr_map_write_slices(hdr, @ops[..], @edges[..], @sops[..], @sedges[..], @mutable writer, @mutable buffer[..]);
-    require_true(wst.code == |lim|::REC_OK && writer.pos > 0u64 && writer.pos <= 4096u64);
+    let wst: |limits|::RecordStatus = |work|::work_attr_map_write_slices(
+        hdr,
+        @ops[..],
+        @edges[..],
+        @sops[..],
+        @sedges[..],
+        @mutable writer,
+        @mutable buffer[..]
+    );
+    require_true(wst.code == |limits|::REC_OK && writer.pos > 0u64 && writer.pos <= 4096u64);
     let written: u64 = writer.pos;
 
     // Negative twin: decoding 40 sparse ops into legacy 32-slot sparse slice fails closed with ATTR_ERR_CAPACITY.
@@ -341,8 +364,8 @@ public machine test_unbounded_work_attribution_slices_past_caps()
 
     machine insert_sparse_ops_desc(
         hdr: @mutable |attr|::WorkAttributionHeader,
-        ops: @mutable [|sch|::WorkAttribution],
-        edges: @mutable [|sch|::WorkAttribution],
+        ops: @mutable [|schedule|::WorkAttribution],
+        edges: @mutable [|schedule|::WorkAttribution],
         sops: @mutable [|attr|::SparseAttributionEntry],
         sedges: @mutable [|attr|::SparseAttributionEntry],
         step: u64,
@@ -356,14 +379,14 @@ public machine test_unbounded_work_attribution_slices_past_caps()
             true -> {},
             false -> {
                 let id: u64 = 1000u64 + (total - 1u64 - step);
-                let st: u8 = |ep|::work_attr_map_insert_unique_slices(
+                let st: u8 = |work|::work_attr_map_insert_unique_slices(
                     hdr,
                     ops,
                     edges,
                     sops,
                     sedges,
-                    |sch|::site_operation(id),
-                    |sch|::WorkAttribution { executions: 1u64, units: id }
+                    |schedule|::site_operation(id),
+                    |schedule|::WorkAttribution { executions: 1u64, units: id }
                 );
                 require_true(st == |attr|::ATTR_OK);
                 insert_sparse_ops_desc(hdr, ops, edges, sops, sedges, step + 1u64, total)
@@ -373,8 +396,8 @@ public machine test_unbounded_work_attribution_slices_past_caps()
 
     machine insert_sparse_edges_asc(
         hdr: @mutable |attr|::WorkAttributionHeader,
-        ops: @mutable [|sch|::WorkAttribution],
-        edges: @mutable [|sch|::WorkAttribution],
+        ops: @mutable [|schedule|::WorkAttribution],
+        edges: @mutable [|schedule|::WorkAttribution],
         sops: @mutable [|attr|::SparseAttributionEntry],
         sedges: @mutable [|attr|::SparseAttributionEntry],
         step: u64,
@@ -388,14 +411,14 @@ public machine test_unbounded_work_attribution_slices_past_caps()
             true -> {},
             false -> {
                 let id: u64 = 2000u64 + step;
-                let st: u8 = |ep|::work_attr_map_insert_unique_slices(
+                let st: u8 = |work|::work_attr_map_insert_unique_slices(
                     hdr,
                     ops,
                     edges,
                     sops,
                     sedges,
-                    |sch|::site_edge(id),
-                    |sch|::WorkAttribution { executions: 2u64, units: id }
+                    |schedule|::site_edge(id),
+                    |schedule|::WorkAttribution { executions: 2u64, units: id }
                 );
                 require_true(st == |attr|::ATTR_OK);
                 insert_sparse_edges_asc(hdr, ops, edges, sops, sedges, step + 1u64, total)
@@ -405,8 +428,8 @@ public machine test_unbounded_work_attribution_slices_past_caps()
 
     machine check_roundtrip_slices(
         expected_hdr: |attr|::WorkAttributionHeader,
-        exp_ops: @[|sch|::WorkAttribution],
-        exp_edges: @[|sch|::WorkAttribution],
+        exp_ops: @[|schedule|::WorkAttribution],
+        exp_edges: @[|schedule|::WorkAttribution],
         exp_sops: @[|attr|::SparseAttributionEntry],
         exp_sedges: @[|attr|::SparseAttributionEntry],
         buffer: @[u8],
@@ -417,15 +440,15 @@ public machine test_unbounded_work_attribution_slices_past_caps()
         match written <= buffer.length {
             true -> {
                 // Undersized 32-slot sparse buffer fails closed with ATTR_ERR_CAPACITY.
-                mutable r_small: |rr|::RecordReader;
-                require_true(|rr|::rr_init(@mutable r_small, written, |lim|::record_limits_default()).code == |lim|::REC_OK);
-                mutable small_hdr: |attr|::WorkAttributionHeader = |ep|::work_attr_header_empty();
-                mutable dec_ops: [|sch|::WorkAttribution; 160];
-                mutable dec_edges: [|sch|::WorkAttribution; 160];
+                mutable r_small: |reader|::RecordReader;
+                require_true(|reader|::rr_init(@mutable r_small, written, |limits|::record_limits_default()).code == |limits|::REC_OK);
+                mutable small_header: |attr|::WorkAttributionHeader = |work|::work_attr_header_empty();
+                mutable dec_ops: [|schedule|::WorkAttribution; 160];
+                mutable dec_edges: [|schedule|::WorkAttribution; 160];
                 mutable dec_sops: [|attr|::SparseAttributionEntry; 40];
                 mutable dec_sedges: [|attr|::SparseAttributionEntry; 40];
-                let bad_st: u8 = |ep|::work_attr_map_read_slices(
-                    @mutable small_hdr,
+                let bad_st: u8 = |work|::work_attr_map_read_slices(
+                    @mutable small_header,
                     @mutable dec_ops[..],
                     @mutable dec_edges[..],
                     @mutable dec_sops[0u64..32u64],
@@ -436,10 +459,10 @@ public machine test_unbounded_work_attribution_slices_past_caps()
                 require_true(bad_st == |attr|::ATTR_ERR_CAPACITY);
 
                 // Full-sized slices decode cleanly and match structurally.
-                mutable r_ok: |rr|::RecordReader;
-                require_true(|rr|::rr_init(@mutable r_ok, written, |lim|::record_limits_default()).code == |lim|::REC_OK);
-                mutable ok_hdr: |attr|::WorkAttributionHeader = |ep|::work_attr_header_empty();
-                let ok_st: u8 = |ep|::work_attr_map_read_slices(
+                mutable r_ok: |reader|::RecordReader;
+                require_true(|reader|::rr_init(@mutable r_ok, written, |limits|::record_limits_default()).code == |limits|::REC_OK);
+                mutable ok_hdr: |attr|::WorkAttributionHeader = |work|::work_attr_header_empty();
+                let ok_st: u8 = |work|::work_attr_map_read_slices(
                     @mutable ok_hdr,
                     @mutable dec_ops[..],
                     @mutable dec_edges[..],
@@ -449,8 +472,8 @@ public machine test_unbounded_work_attribution_slices_past_caps()
                     buffer[0..written]
                 );
                 require_true(ok_st == |attr|::ATTR_OK);
-                require_true(|rr|::rr_finish(@r_ok, buffer[0..written]).code == |lim|::REC_OK);
-                require_true(|ep|::work_attr_map_eq_slices(
+                require_true(|reader|::rr_finish(@r_ok, buffer[0..written]).code == |limits|::REC_OK);
+                require_true(|work|::work_attr_map_eq_slices(
                     expected_hdr,
                     exp_ops,
                     exp_edges,

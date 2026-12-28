@@ -40,8 +40,8 @@ impl PlaceMentionIndex {
         let mut entries: Vec<(PlaceId, u32, u32)> = Vec::new();
         for (block_index, block) in source.blocks.iter().enumerate() {
             let block_u32 = block_index as u32;
-            for (inst_index, row) in block.instructions.iter().enumerate() {
-                let inst_u32 = inst_index as u32;
+            for (instruction_index, row) in block.instructions.iter().enumerate() {
+                let inst_u32 = instruction_index as u32;
                 for_each_instruction_place(row, |place| {
                     entries.push((place, block_u32, inst_u32));
                 });
@@ -189,12 +189,12 @@ impl PlaceAliasingFacts {
                          mutated: &mut Vec<PlaceId>,
                          other_mutated: &mut Vec<PlaceId>,
                          needs_memory_home: &mut Vec<PlaceId>| {
-            for arg in call.arguments.iter() {
+            for argument in call.arguments.iter() {
                 if let LegalizedScalarArgument::Structural {
                     semantic,
                     target,
                     indices,
-                } = arg
+                } = argument
                 {
                     let readonly = semantic.access == StructuralAccess::SharedBorrow
                         || (allow_owned_readonly && semantic.access == StructuralAccess::Owned);
@@ -305,10 +305,11 @@ impl PlaceAliasingFacts {
                             has_empty_record = true;
                         }
                         for field in fields.iter() {
-                            if let RecordFieldValue::Structural(arg) = &field.value
-                                && (arg.access != StructuralAccess::Owned || !arg.path.is_empty())
+                            if let RecordFieldValue::Structural(argument) = &field.value
+                                && (argument.access != StructuralAccess::Owned
+                                    || !argument.path.is_empty())
                             {
-                                needs_memory_home.push(arg.place);
+                                needs_memory_home.push(argument.place);
                             }
                         }
                         pointer_backed.push((result.place, result.structural_type));
@@ -317,8 +318,8 @@ impl PlaceAliasingFacts {
                     Kind::EstablishStructuralArray {
                         result, elements, ..
                     } => {
-                        for arg in elements.iter() {
-                            needs_memory_home.push(arg.place);
+                        for argument in elements.iter() {
+                            needs_memory_home.push(argument.place);
                         }
                         pointer_backed.push((result.place, result.structural_type));
                         mark_result_if_restricted(result, &mut mutated, &mut other_mutated);
@@ -370,10 +371,11 @@ impl PlaceAliasingFacts {
                     }
                     Kind::EstablishCase { result, fields, .. } => {
                         for field in fields.iter() {
-                            if let RecordFieldValue::Structural(arg) = &field.value
-                                && (arg.access != StructuralAccess::Owned || !arg.path.is_empty())
+                            if let RecordFieldValue::Structural(argument) = &field.value
+                                && (argument.access != StructuralAccess::Owned
+                                    || !argument.path.is_empty())
                             {
-                                needs_memory_home.push(arg.place);
+                                needs_memory_home.push(argument.place);
                             }
                         }
                         mark_result_if_restricted(result, &mut mutated, &mut other_mutated);
@@ -597,9 +599,9 @@ impl PlaceAliasingFacts {
                     Kind::InstallStaticInterrupt {
                         arguments, calls, ..
                     } => {
-                        for arg in arguments.iter() {
-                            mutated.push(arg.place);
-                            other_mutated.push(arg.place);
+                        for argument in arguments.iter() {
+                            mutated.push(argument.place);
+                            other_mutated.push(argument.place);
                         }
                         for call in calls.iter() {
                             mark_call(
@@ -657,11 +659,11 @@ impl PlaceAliasingFacts {
                         mutated.push(location.place);
                         other_mutated.push(location.place);
                         if let target_vocabulary::storage::AccessorTransfer::Structural {
-                            replacement: Some((arg, _)),
+                            replacement: Some((argument, _)),
                             ..
                         } = transfer
                         {
-                            needs_memory_home.push(arg.place);
+                            needs_memory_home.push(argument.place);
                         }
                     }
                     Kind::AtomicAccess {
@@ -689,20 +691,22 @@ impl PlaceAliasingFacts {
                         if let Some(home) = call.result.structural_home() {
                             needs_memory_home.push(home.place());
                         }
-                        for arg in call.structural_arguments.iter() {
-                            mutated.push(arg.place);
-                            other_mutated.push(arg.place);
+                        for argument in call.structural_arguments.iter() {
+                            mutated.push(argument.place);
+                            other_mutated.push(argument.place);
                         }
                     }
-                    Kind::StructuralScalarFieldRead { source: arg, .. } => {
+                    Kind::StructuralScalarFieldRead {
+                        source: argument, ..
+                    } => {
                         let fragment_ok = direct_fragment_scalar_read_geometry(source, row)
                             .is_some_and(|(place, offset, size)| {
-                                place == arg.place
+                                place == argument.place
                                     && size > 0
                                     && offset / 8 == (offset + size - 1) / 8
                             });
                         if !fragment_ok {
-                            needs_memory_home.push(arg.place);
+                            needs_memory_home.push(argument.place);
                         }
                     }
                     Kind::PrimitiveScalarRead {
@@ -725,13 +729,25 @@ impl PlaceAliasingFacts {
                     } => {
                         needs_memory_home.push(*source_place);
                     }
-                    Kind::StructuralByteSequenceFieldRead { source: arg, .. }
-                    | Kind::StructuralByteSequenceFieldLength { source: arg, .. }
-                    | Kind::ByteSequenceRead { source: arg, .. }
-                    | Kind::ByteSequenceLength { source: arg, .. }
-                    | Kind::ElementViewRead { source: arg, .. }
-                    | Kind::ElementViewLength { source: arg, .. } => {
-                        needs_memory_home.push(arg.place);
+                    Kind::StructuralByteSequenceFieldRead {
+                        source: argument, ..
+                    }
+                    | Kind::StructuralByteSequenceFieldLength {
+                        source: argument, ..
+                    }
+                    | Kind::ByteSequenceRead {
+                        source: argument, ..
+                    }
+                    | Kind::ByteSequenceLength {
+                        source: argument, ..
+                    }
+                    | Kind::ElementViewRead {
+                        source: argument, ..
+                    }
+                    | Kind::ElementViewLength {
+                        source: argument, ..
+                    } => {
+                        needs_memory_home.push(argument.place);
                     }
                     Kind::ByteSequenceEqual { left, right } => {
                         needs_memory_home.push(left.source());
@@ -851,11 +867,11 @@ impl PlaceAliasingFacts {
                     structural_arguments,
                     ..
                 } => {
-                    for arg in structural_arguments.iter() {
-                        needs_memory_home.push(arg.place);
-                        if arg.access != StructuralAccess::SharedBorrow {
-                            mutated.push(arg.place);
-                            other_mutated.push(arg.place);
+                    for argument in structural_arguments.iter() {
+                        needs_memory_home.push(argument.place);
+                        if argument.access != StructuralAccess::SharedBorrow {
+                            mutated.push(argument.place);
+                            other_mutated.push(argument.place);
                         }
                     }
                 }
@@ -1056,10 +1072,10 @@ impl PlaceAliasingFacts {
                     let mut found_deferred = None;
                     let mut found_full_overwrite = false;
                     let mut cur_block = start_block;
-                    let mut start_idx = inst_index + 1;
+                    let mut start_index = inst_index + 1;
                     let mut crossed_jump = false;
                     'walk: loop {
-                        for later in &source.blocks[cur_block].instructions[start_idx..] {
+                        for later in &source.blocks[cur_block].instructions[start_index..] {
                             if let Kind::StoreStructuralField {
                                 streaming,
                                 destination,
@@ -1088,7 +1104,7 @@ impl PlaceAliasingFacts {
                                         && store_shape.alignment >= dest_shape.alignment
                                         && mutated.binary_search(value).is_err()
                                     {
-                                        let src_shape_ok = source.structural.is_some()
+                                        let source_shape_ok = source.structural.is_some()
                                             && source
                                                 .geometry()
                                                 .declaration(destination.structural_type())
@@ -1105,7 +1121,7 @@ impl PlaceAliasingFacts {
                                                         && src_shape.alignment
                                                             >= dest_shape.alignment
                                                 });
-                                        if src_shape_ok {
+                                        if source_shape_ok {
                                             found_deferred = Some((later.operation, *value));
                                         }
                                     }
@@ -1152,7 +1168,7 @@ impl PlaceAliasingFacts {
                         }
                         visited_stamp[next_block] = walk_stamp;
                         cur_block = next_block;
-                        start_idx = 0;
+                        start_index = 0;
                     }
                     if let Some((store_op, source_place)) = found_deferred {
                         deferred_locals.push(DeferredLocalAlias {
@@ -1329,7 +1345,7 @@ impl PlaceAliasingFacts {
                         continue;
                     }
                     let inst_u32 = inst_idx as u32;
-                    let mut sole_store_idx: Option<usize> = None;
+                    let mut sole_store_index: Option<usize> = None;
                     let mut eligible = true;
                     for &(_, mention_block, mention_inst) in mention_index.mentions_of(zeroed_place)
                     {
@@ -1339,17 +1355,17 @@ impl PlaceAliasingFacts {
                         if mention_block != block_u32
                             || mention_inst == TERMINATOR_MENTION_SITE
                             || mention_inst <= inst_u32
-                            || sole_store_idx.is_some()
+                            || sole_store_index.is_some()
                         {
                             eligible = false;
                             break;
                         }
-                        sole_store_idx = Some(mention_inst as usize);
+                        sole_store_index = Some(mention_inst as usize);
                     }
                     if !eligible {
                         continue;
                     }
-                    let Some(store_idx) = sole_store_idx else {
+                    let Some(store_idx) = sole_store_index else {
                         continue;
                     };
                     let store_row = &block.instructions[store_idx];
@@ -1519,10 +1535,10 @@ impl PlaceAliasingFacts {
         //    instruction or call strictly before its last use in that block.
         let mut same_block_unmutated_leaf_copies = Vec::new();
         if has_leaf_copy {
-            for (def_block_idx, block) in source.blocks.iter().enumerate() {
-                let def_block_u32 = def_block_idx as u32;
+            for (def_block_index, block) in source.blocks.iter().enumerate() {
+                let def_block_u32 = def_block_index as u32;
 
-                for (def_inst_idx, row) in block.instructions.iter().enumerate() {
+                for (def_instruction_index, row) in block.instructions.iter().enumerate() {
                     let Kind::StructuralLeafCopy {
                         result,
                         source: copy_src,
@@ -1551,7 +1567,7 @@ impl PlaceAliasingFacts {
                     {
                         continue;
                     }
-                    let def_inst_u32 = def_inst_idx as u32;
+                    let def_inst_u32 = def_instruction_index as u32;
                     let mut escapes_or_term_or_prior = false;
                     let mut last_use: Option<usize> = None;
                     for &(_, mention_block, mention_inst) in mention_index.mentions_of(result.place)
@@ -1564,8 +1580,8 @@ impl PlaceAliasingFacts {
                             break;
                         }
                         if mention_inst > def_inst_u32 {
-                            let use_idx = mention_inst as usize;
-                            last_use = Some(last_use.map_or(use_idx, |prev| prev.max(use_idx)));
+                            let use_index = mention_inst as usize;
+                            last_use = Some(last_use.map_or(use_index, |prev| prev.max(use_index)));
                         }
                     }
                     if escapes_or_term_or_prior {
@@ -1574,7 +1590,8 @@ impl PlaceAliasingFacts {
                     let Some(last_use) = last_use else {
                         continue;
                     };
-                    let intervening_mutation = block.instructions[(def_inst_idx + 1)..last_use]
+                    let intervening_mutation = block.instructions
+                        [(def_instruction_index + 1)..last_use]
                         .iter()
                         .any(instruction_may_mutate_existing_memory);
                     if intervening_mutation {
@@ -1587,7 +1604,7 @@ impl PlaceAliasingFacts {
                         // `Owned` call arguments are copied into outgoing call storage
                         // or registers before the call executes, so aliasing `result`
                         // to `copy_src` remains valid even if the callee mutates memory.
-                        let all_owned = call.arguments.iter().all(|arg| match arg {
+                        let all_owned = call.arguments.iter().all(|argument| match argument {
                             LegalizedScalarArgument::Structural { semantic, .. }
                                 if semantic.place == result.place =>
                             {

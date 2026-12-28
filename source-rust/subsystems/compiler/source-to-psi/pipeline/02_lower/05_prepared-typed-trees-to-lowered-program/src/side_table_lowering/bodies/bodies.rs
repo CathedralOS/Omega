@@ -14,6 +14,10 @@
 
 #[path = "control/active_visitation.rs"]
 mod active_visitation;
+#[path = "control/binding_spans.rs"]
+mod binding_spans;
+#[path = "control/borrowed_names.rs"]
+mod borrowed_names;
 #[path = "invocations/calls.rs"]
 mod calls;
 #[path = "values/casts.rs"]
@@ -30,23 +34,34 @@ mod domain_indices;
 mod expressions;
 #[path = "generics_and_consts/generics_and_consts.rs"]
 mod generics_and_consts;
-#[path = "invocations/helpers.rs"]
-mod helpers;
 #[path = "invocations/intrinsics.rs"]
 mod intrinsics;
+#[path = "values/literals.rs"]
+mod literals;
 #[path = "control/matching.rs"]
 mod matching;
 #[path = "invocations/observations.rs"]
 mod observations;
 #[path = "invocations/packages.rs"]
 mod packages;
+#[path = "control/rankings.rs"]
+mod rankings;
 #[path = "values/recasts.rs"]
 mod recasts;
 #[path = "control/statements.rs"]
 mod statements;
 
-pub(super) use helpers::lower_binary_operator;
-use helpers::*;
+use binding_spans::{record_statement_bindings, record_value_exits};
+use borrowed_names::collect_borrowed_local_names;
+use coercion::reference_lifetime_name;
+use collections::{default_index_contract, element_value_type_for_record};
+pub(super) use expressions::lower_binary_operator;
+use expressions::{is_addressable_place_expression, is_place_expression};
+use literals::{
+    builtin_integer_bound_expression, float_value_from_integer_literal, integer_value_from_literal,
+};
+use matching::conjoin_optional_conditions;
+use rankings::{lower_user_measure_ranking, ranking_distance};
 
 use arena::{Handle, IdTable};
 use language_core::sealed_intrinsics::CollectionPrimitive;
@@ -230,15 +245,15 @@ pub(crate) fn lower_const_initializer_body(
         open_generic_layout_slots: Vec::new(),
         has_selected_call: false,
     };
-    let expr = lowerer.lower_expression(initializer)?;
-    let source = expr.source;
+    let expression = lowerer.lower_expression(initializer)?;
+    let source = expression.source;
     let body_slots = lowerer.scope.slot_types();
     Ok(Body {
         assembly_target_requirement: Default::default(),
         slots: std::sync::Arc::from(body_slots),
         statements: std::sync::Arc::from([Statement::Arm {
             guard: ArmGuard::Always,
-            target: Target::Value(expr),
+            target: Target::Value(expression),
             source,
         }]),
         has_selected_call: lowerer.has_selected_call,
@@ -261,21 +276,23 @@ pub(crate) fn lower_open_generic_callback_body(
         );
     };
     scratch.reset_for_machine(signature);
-    let param_handles: Vec<_> = context
+    let parameter_handles: Vec<_> = context
         .syntax
         .items
         .state_parameters(state.parameters)
         .to_vec();
-    for (position, &param_handle) in param_handles.iter().enumerate() {
-        let param = context.syntax.items.state_parameter(param_handle);
-        let sym = context.resolved.parameter_symbol(param.name.source_span());
-        let name = param.name.as_str(context.syntax).to_owned();
+    for (position, &param_handle) in parameter_handles.iter().enumerate() {
+        let parameter = context.syntax.items.state_parameter(param_handle);
+        let symbol = context
+            .resolved
+            .parameter_symbol(parameter.name.source_span());
+        let name = parameter.name.as_str(context.syntax).to_owned();
         scratch.scope.bind_formal(
             position,
-            sym.map(symbol_resolved_trees::side_table::SymbolId::raw),
+            symbol.map(symbol_resolved_trees::side_table::SymbolId::raw),
             name,
         );
-        if param.is_mutable {
+        if parameter.is_mutable {
             scratch.scope.mark_mutable(position);
         }
     }
@@ -405,25 +422,27 @@ pub(crate) fn lower_open_generic_layout_body(
     };
     scratch.reset_for_machine(signature);
     scratch.spec_type_args.extend_from_slice(spec_type_args);
-    let param_handles: Vec<_> = context
+    let parameter_handles: Vec<_> = context
         .syntax
         .items
         .state_parameters(state.parameters)
         .to_vec();
-    for (position, &param_handle) in param_handles.iter().enumerate() {
-        let param = context.syntax.items.state_parameter(param_handle);
-        let sym = context.resolved.parameter_symbol(param.name.source_span());
-        let name = param.name.as_str(context.syntax).to_owned();
+    for (position, &param_handle) in parameter_handles.iter().enumerate() {
+        let parameter = context.syntax.items.state_parameter(param_handle);
+        let symbol = context
+            .resolved
+            .parameter_symbol(parameter.name.source_span());
+        let name = parameter.name.as_str(context.syntax).to_owned();
         scratch.scope.bind_formal(
             position,
-            sym.map(symbol_resolved_trees::side_table::SymbolId::raw),
+            symbol.map(symbol_resolved_trees::side_table::SymbolId::raw),
             name,
         );
     }
-    for (offset, (sym, name)) in extra_formals.iter().enumerate() {
+    for (offset, (symbol, name)) in extra_formals.iter().enumerate() {
         scratch
             .scope
-            .bind_formal(param_handles.len() + offset, *sym, name.clone());
+            .bind_formal(parameter_handles.len() + offset, *symbol, name.clone());
     }
     scratch
         .statement_handles
@@ -731,7 +750,7 @@ pub(super) fn lower_machine_bodies_with_tail(
                 // Multiple distinct qualifications: keep `target` for the plain
                 // carrier (or the first observed tuple) and clone `target` for
                 // each additional qualification tuple.
-                let base_sig = signatures.get(target).cloned().ok_or_else(|| {
+                let base_signature = signatures.get(target).cloned().ok_or_else(|| {
                     Unserved::Call("generic argument has inconsistent retained domains")
                         .at_machine(target)
                 })?;
@@ -743,7 +762,7 @@ pub(super) fn lower_machine_bodies_with_tail(
                 let base_plan = context.machine_plan(target).cloned();
                 let base_tuple: Vec<ValueType> = positions
                     .iter()
-                    .filter_map(|&position| base_sig.parameters.get(position).copied())
+                    .filter_map(|&position| base_signature.parameters.get(position).copied())
                     .collect();
 
                 let mut clones: Vec<(usize, MachineId)> = Vec::new();
@@ -751,7 +770,7 @@ pub(super) fn lower_machine_bodies_with_tail(
                     if tuple == base_tuple.as_slice() {
                         continue;
                     }
-                    let mut cloned_sig = base_sig.clone();
+                    let mut cloned_sig = base_signature.clone();
                     let mut cloned_body = base_body.clone();
                     for (&position, &actual) in positions.iter().zip(tuple.iter()) {
                         let mismatch = || {
@@ -920,8 +939,8 @@ fn visit_expression_calls_mut(
             callee, arguments, ..
         } => {
             mutate_arc_slice(arguments, |arguments| {
-                for arg in arguments.iter_mut() {
-                    visit_expression_calls_mut(arg, visitor);
+                for argument in arguments.iter_mut() {
+                    visit_expression_calls_mut(argument, visitor);
                 }
             });
             visitor(callee, arguments);
@@ -1237,12 +1256,12 @@ fn lower_single_machine(
     scratch: &mut BodyLoweringScratch,
     collected_calls: &mut Vec<SideTableCallSite>,
 ) -> Checked<(Body, Option<Ranking>)> {
-    let machine_decl = context.machine_decl(plan.source).ok_or_else(|| {
+    let machine_declaration = context.machine_decl(plan.source).ok_or_else(|| {
         Unserved::Machine("planned machine source is not a Machine").at_machine(plan.machine_id)
     })?;
 
     scratch.reset_for_machine(signature);
-    let bare_machine_name = machine_decl.name.as_str(context.syntax);
+    let bare_machine_name = machine_declaration.name.as_str(context.syntax);
     scratch.names.machine = match plan.source {
         super::context::MachineSource::ConformanceMember {
             conformance_item, ..
@@ -1265,7 +1284,7 @@ fn lower_single_machine(
         }
         _ => Box::from(bare_machine_name),
     };
-    scratch.names.declared = Some(machine_decl.name.source_span());
+    scratch.names.declared = Some(machine_declaration.name.source_span());
     let (requires_texts, ensures_texts) = context.take_machine_contract_texts(plan.machine_id);
     scratch.names.requires = requires_texts;
     scratch.names.ensures = ensures_texts;
@@ -1274,7 +1293,7 @@ fn lower_single_machine(
         .theorems
         .iter()
         .any(|row| row.0 == plan.machine_id)
-        || super::structural_laws::is_direct_proof_citation(context, machine_decl)
+        || super::structural_laws::is_direct_proof_citation(context, machine_declaration)
     {
         if let Some(state) = context.machine_state(plan.source, plan.state_index) {
             for &param_handle in context.syntax.items.state_parameters(state.parameters) {
@@ -1287,7 +1306,7 @@ fn lower_single_machine(
             for type_param in context
                 .syntax
                 .items
-                .type_parameters(machine_decl.type_parameters)
+                .type_parameters(machine_declaration.type_parameters)
             {
                 if matches!(
                     type_param.kind,
@@ -1334,14 +1353,14 @@ fn lower_single_machine(
         .spec_type_args
         .extend_from_slice(context.plan_type_args(&plan));
 
-    let param_handles = context.syntax.items.state_parameters(state.parameters);
-    for (position, &param_handle) in param_handles.iter().enumerate() {
+    let parameter_handles = context.syntax.items.state_parameters(state.parameters);
+    for (position, &param_handle) in parameter_handles.iter().enumerate() {
         let param = context.syntax.items.state_parameter(param_handle);
-        let param_name = param.name.as_str(context.syntax);
-        scratch.names.formals.push(Box::from(param_name));
+        let parameter_name = param.name.as_str(context.syntax);
+        scratch.names.formals.push(Box::from(parameter_name));
         scratch
             .scope
-            .bind_formal(position, None, param_name.to_owned());
+            .bind_formal(position, None, parameter_name.to_owned());
         if param.is_mutable {
             scratch.scope.mark_mutable(position);
         }
@@ -1364,7 +1383,7 @@ fn lower_single_machine(
         && !spec.symbolic_const_params.is_empty()
     {
         for (offset, (const_name, _)) in spec.symbolic_const_params.iter().enumerate() {
-            let slot_position = param_handles.len() + offset;
+            let slot_position = parameter_handles.len() + offset;
             scratch.names.formals.push(Box::from(const_name.as_ref()));
             scratch
                 .scope
@@ -1374,7 +1393,7 @@ fn lower_single_machine(
     let value_tparams: Vec<String> = context
         .syntax
         .items
-        .type_parameters(machine_decl.type_parameters)
+        .type_parameters(machine_declaration.type_parameters)
         .iter()
         .filter(|tp| {
             matches!(tp.kind, syntax_trees::item::TypeParameterKind::Value { .. })
@@ -1396,21 +1415,21 @@ fn lower_single_machine(
         context
             .syntax
             .expressions
-            .expression_handles(machine_decl.ranking_subjects),
+            .expression_handles(machine_declaration.ranking_subjects),
     );
     let ranking_view_name: Option<String> = context
         .syntax
         .items
-        .identifier_path_members(machine_decl.ranking_view)
+        .identifier_path_members(machine_declaration.ranking_view)
         .last()
         .map(|ident| ident.as_str(context.syntax).to_owned());
     scratch.ranking_view_arg_handles.extend_from_slice(
         context
             .syntax
             .expressions
-            .expression_handles(machine_decl.ranking_view_arguments),
+            .expression_handles(machine_declaration.ranking_view_arguments),
     );
-    let ranking_range_handle = machine_decl.ranking_range;
+    let ranking_range_handle = machine_declaration.ranking_range;
     scratch
         .statement_handles
         .extend_from_slice(context.syntax.items.statements(state.statements));
@@ -1438,7 +1457,7 @@ fn lower_single_machine(
     };
 
     let evidence =
-        super::indexed::EvidenceScope::new(context, plan.machine_id, machine_decl, state)?;
+        super::indexed::EvidenceScope::new(context, plan.machine_id, machine_declaration, state)?;
     let mut lowerer = BodyLowerer {
         context,
         evidence,
@@ -1473,7 +1492,7 @@ fn lower_single_machine(
         has_selected_call: false,
     };
 
-    for (position, &handle) in param_handles.iter().enumerate() {
+    for (position, &handle) in parameter_handles.iter().enumerate() {
         let parameter = lowerer.context.syntax.items.state_parameter(handle);
         if let Some(&value) = signature.parameters.get(position) {
             lowerer.bind_package_names(position, parameter.type_reference, value)?;
@@ -1510,10 +1529,10 @@ fn lower_single_machine(
             (Some("IncreasingTo"), &[cursor_handle])
                 if scratch.ranking_view_arg_handles.len() == 1 =>
             {
-                let cursor_expr = lowerer.lower_expression(cursor_handle)?;
+                let cursor_expression = lowerer.lower_expression(cursor_handle)?;
                 let limit_handle = scratch.ranking_view_arg_handles[0];
                 let mut limit_expr = lowerer.lower_expression(limit_handle)?;
-                if let Some(target_ty) = cursor_expr
+                if let Some(target_ty) = cursor_expression
                     .result
                     .and_then(ValueType::scalar)
                     .map(ValueType::plain)
@@ -1522,17 +1541,17 @@ fn lower_single_machine(
                     lowerer.coerce_literal_expression(limit_handle, &mut limit_expr, target_ty);
                 }
                 fixed_bounds.push(limit_expr.clone());
-                vec![ranking_distance(cursor_expr, limit_expr)]
+                vec![ranking_distance(cursor_expression, limit_expr)]
             }
             (Some("SliceLength" | "Length"), &[subject_handle]) => {
-                let subject_expr = lowerer.lower_expression(subject_handle)?;
-                let source = subject_expr.source;
+                let subject_expression = lowerer.lower_expression(subject_handle)?;
+                let source = subject_expression.source;
                 let u64_ty = ValueType::plain(ScalarType::Integer(
                     IntegerType::new(IntegerSign::Unsigned, 64).expect("u64"),
                 ));
                 vec![Expression::new(
                     ExpressionKind::CollectionMeasure {
-                        base: std::sync::Arc::new(subject_expr),
+                        base: std::sync::Arc::new(subject_expression),
                         measure: crate::declaration_selection::CollectionMeasure::Length,
                     },
                     Some(u64_ty),
@@ -1540,11 +1559,11 @@ fn lower_single_machine(
                 )]
             }
             _ => {
-                if !machine_decl.ranking_view.is_empty()
+                if !machine_declaration.ranking_view.is_empty()
                     && scratch.ranking_subject_handles.len() == 1
                     && let Some(measures) = lower_user_measure_ranking(
                         &mut lowerer,
-                        machine_decl.ranking_view,
+                        machine_declaration.ranking_view,
                         scratch.ranking_subject_handles[0],
                     )?
                 {

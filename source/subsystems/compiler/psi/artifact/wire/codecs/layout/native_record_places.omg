@@ -1199,11 +1199,11 @@ machine describe_record_view(
                         }
                     },
                     |fields|::FieldType::Structural { type_id } -> {
-                        let child_idx: u64 = record_index(records, type_id, false);
+                        let child_index: u64 = record_index(records, type_id, false);
                         match {
-                            field.header.has_inline_carrier || depth + 1u64 >= 8u64 || child_idx >= records.length -> 0,
+                            field.header.has_inline_carrier || depth + 1u64 >= 8u64 || child_index >= records.length -> 0,
                             _ -> {
-                                let child_row: |catalog|::StructuralRow = records[child_idx];
+                                let child_row: |catalog|::StructuralRow = records[child_index];
                                 let child_cursor: ViewFieldCursor = open_structural_view_child(module_bytes, @child_row);
                                 match child_cursor.remaining == 0 {
                                     true -> 0,
@@ -3535,8 +3535,8 @@ machine valid_byte_view_field(
         !carrier_ok -> false,
         !field.header.has_inline_carrier -> true,
         _ -> {
-            let row_idx: u64 = storage_index(records, field.header.inline_carrier, 0);
-            row_idx < records.length && shared_bytes(bytes, @records[row_idx])
+            let row_index: u64 = storage_index(records, field.header.inline_carrier, 0);
+            row_index < records.length && shared_bytes(bytes, @records[row_index])
         }
     };
     outcome
@@ -5676,31 +5676,31 @@ public machine cleanup_with_loans(
                     @mutable obligations[..]
                 );
                 cursor_position.offset = reader.offset;
-                let dest: u64 = local_id(locals, action.subject.place);
+                let destination: u64 = local_id(locals, action.subject.place);
                 match {
-                    status != |codec|::CODEC_OK || dest == 0 || dest > locals.slots.length -> invalid,
-                    locals.slots[dest - 1].order == 0 || locals.slots[dest - 1].order >= before -> invalid,
-                    borrowed_on_edge(locals, arguments, dest, arguments.length) -> invalid,
+                    status != |codec|::CODEC_OK || destination == 0 || destination > locals.slots.length -> invalid,
+                    locals.slots[destination - 1].order == 0 || locals.slots[destination - 1].order >= before -> invalid,
+                    borrowed_on_edge(locals, arguments, destination, arguments.length) -> invalid,
                     _ -> {
-                        let order: u64 = locals.slots[dest - 1].order;
+                        let order: u64 = locals.slots[destination - 1].order;
                         match {
-                            action.tag == |operands|::TAG_CLEANUP_DISCARD_ROOT && |sets|::contains (roots, dest) && !open_view_aliases(locals, dest, false) && locals.slots[dest - 1].multiplicity != |tags|::MULTIPLICITY_LINEAR ->
-                                walk(bytes, cursor_position, locals, remaining - 1, allow_retire, arguments, order, |sets|::set(roots, dest, false)),
-                            action.tag == |operands|::TAG_CLEANUP_RETIRE_HOME && ((allow_retire && |sets|::contains (locals.retire, dest) && copyable_argument(locals, dest)) || disposable_copy(locals, dest)) -> {
-                                consume(locals, dest);
+                            action.tag == |operands|::TAG_CLEANUP_DISCARD_ROOT && |sets|::contains (roots, destination) && !open_view_aliases(locals, destination, false) && locals.slots[destination - 1].multiplicity != |tags|::MULTIPLICITY_LINEAR ->
+                                walk(bytes, cursor_position, locals, remaining - 1, allow_retire, arguments, order, |sets|::set(roots, destination, false)),
+                            action.tag == |operands|::TAG_CLEANUP_RETIRE_HOME && ((allow_retire && |sets|::contains (locals.retire, destination) && copyable_argument(locals, destination)) || disposable_copy(locals, destination)) -> {
+                                consume(locals, destination);
                                 walk(bytes, cursor_position, locals, remaining - 1, allow_retire, arguments, order, roots)
                             },
-                            action.tag == |operands|::TAG_CLEANUP_RETIRE_HOME && |sets|::contains (roots, dest) && plain_linear_home(locals, dest) -> {
-                                consume(locals, dest);
-                                walk(bytes, cursor_position, locals, remaining - 1, allow_retire, arguments, order, |sets|::set(roots, dest, false))
+                            action.tag == |operands|::TAG_CLEANUP_RETIRE_HOME && |sets|::contains (roots, destination) && plain_linear_home(locals, destination) -> {
+                                consume(locals, destination);
+                                walk(bytes, cursor_position, locals, remaining - 1, allow_retire, arguments, order, |sets|::set(roots, destination, false))
                             },
-                            action.tag == |operands|::TAG_CLEANUP_RETIRE_HOME && locals.slots[dest - 1].byte_literal && locals.slots[dest - 1].live && |sets|::contains (locals.copies, dest) && !open_view_aliases(locals, dest, true) -> {
-                                consume(locals, dest);
+                            action.tag == |operands|::TAG_CLEANUP_RETIRE_HOME && locals.slots[destination - 1].byte_literal && locals.slots[destination - 1].live && |sets|::contains (locals.copies, destination) && !open_view_aliases(locals, destination, true) -> {
+                                consume(locals, destination);
                                 walk(bytes, cursor_position, locals, remaining - 1, allow_retire, arguments, order, roots)
                             },
-                            action.tag == |operands|::TAG_CLEANUP_RETIRE_HOME && locals.slots[dest - 1].byte_view && !locals.slots[dest - 1].view_mutable && locals.slots[dest - 1].live && is_open_view(locals, dest) && !has_child_view(locals, dest, false) -> {
-                                locals.open_views = |sets|::set(locals.open_views, dest, false);
-                                consume(locals, dest);
+                            action.tag == |operands|::TAG_CLEANUP_RETIRE_HOME && locals.slots[destination - 1].byte_view && !locals.slots[destination - 1].view_mutable && locals.slots[destination - 1].live && is_open_view(locals, destination) && !has_child_view(locals, destination, false) -> {
+                                locals.open_views = |sets|::set(locals.open_views, destination, false);
+                                consume(locals, destination);
                                 walk(bytes, cursor_position, locals, remaining - 1, allow_retire, arguments, order, roots)
                             },
                             _ -> invalid
@@ -5791,21 +5791,21 @@ public machine read_store(
 // a root, and only after the storage and element width agree.
 machine replace_element_value(
     locals: @mutable Locals,
-    dest: u64,
+    destination: u64,
     source: u64,
     storage: u64,
     width: u64
 ) -> bool8 {
     let outcome: bool8 = match {
-        source == 0 || source > locals.slots.length || source == dest || borrowed_parameter(locals, source) -> false,
-        dest == 0 || dest > locals.slots.length || is_shared(locals, dest) || is_write_only(locals, dest) -> false,
+        source == 0 || source > locals.slots.length || source == destination || borrowed_parameter(locals, source) -> false,
+        destination == 0 || destination > locals.slots.length || is_shared(locals, destination) || is_write_only(locals, destination) -> false,
         storage == 0 || width == 0 || has_open_views(locals) -> false,
         _ -> {
-            let target: Place = locals.slots[dest - 1];
+            let target: Place = locals.slots[destination - 1];
             let value: Place = locals.slots[source - 1];
             match {
                 !target.live || target.primitive || target.byte_view || target.referent != 0 || target.case_count != 0 -> false,
-                !array_available(locals, dest, target.multiplicity) -> false,
+                !array_available(locals, destination, target.multiplicity) -> false,
                 !value.live || value.primitive || value.byte_view || value.referent != 0 || value.extent != 0 -> false,
                 value.storage != storage || value.count != width -> false,
                 value.multiplicity == |tags|::MULTIPLICITY_AFFINE ->
@@ -5821,23 +5821,24 @@ machine replace_element_value(
 
 machine replace_array_element(
     locals: @mutable Locals,
-    dest: u64,
+    destination: u64,
     argument: @|operands|::StructuralArgument,
     dynamic: bool8,
     element_index: u64
 ) -> bool8 {
     let source: u64 = argument.place;
     let outcome: bool8 = match {
-        dest == 0 || dest > locals.count || dest > locals.slots.length || dest == source || locals.open_reference != 0 || locals.vacant != 0 -> false,
+        destination == 0 || destination > locals.count || destination > locals.slots.length || destination == source || locals.open_reference != 0 || locals.vacant != 0 ->
+            false,
         source == 0 || source > locals.slots.length || argument.path.len != 0 || argument.access != |tags|::ACCESS_OWNED -> false,
-        is_shared(locals, dest) || is_write_only(locals, dest) || borrowed_parameter(locals, source) -> false,
+        is_shared(locals, destination) || is_write_only(locals, destination) || borrowed_parameter(locals, source) -> false,
         _ -> {
-            let target: Place = locals.slots[dest - 1];
+            let target: Place = locals.slots[destination - 1];
             let value: Place = locals.slots[source - 1];
             match {
                 target.byte_view && dynamic -> {
-                    let writable_view: bool8 = !has_open_views(locals) || (is_open_view(locals, dest) && !has_child_view(locals, dest, false))
-                        || !open_view_aliases(locals, dest, false);
+                    let writable_view: bool8 = !has_open_views(locals) || (is_open_view(locals, destination) && !has_child_view(locals, destination, false))
+                        || !open_view_aliases(locals, destination, false);
                     writable_view && !open_view_aliases(locals, source, true) && target.live && target.view_mutable && target.count == 2 && target.view_field_count > 0
                         && target.view_stride > 0 && target.view_stride <= 512 && target.element_storage != 0 && value.live && !value.primitive
                         && !value.byte_view && value.referent == 0 && value.extent == 0 && value.case_count == 0 && value.storage == target.element_storage
@@ -5849,9 +5850,9 @@ machine replace_array_element(
                 },
                 target.rank > 1 || target.requirements.end != 0 || element_index >= target.extent -> false,
                 target.fields_per_element == 0 || target.extent > locals.scalars.length / target.fields_per_element -> false,
-                !replace_element_value(locals, dest, source, target.record_element, target.fields_per_element) -> false,
-                dynamic -> mark_range(locals, dest, 0, field_span(target)),
-                _ -> mark_range(locals, dest, element_index *| target.fields_per_element, target.fields_per_element)
+                !replace_element_value(locals, destination, source, target.record_element, target.fields_per_element) -> false,
+                dynamic -> mark_range(locals, destination, 0, field_span(target)),
+                _ -> mark_range(locals, destination, element_index *| target.fields_per_element, target.fields_per_element)
             }
         }
     };
@@ -5860,30 +5861,30 @@ machine replace_array_element(
 
 public machine replace_record_element_runtime(
     locals: @mutable Locals,
-    dest: u64,
+    destination: u64,
     argument: @|operands|::StructuralArgument
 ) -> bool8 {
-    replace_array_element(locals, dest, argument, true, 0)
+    replace_array_element(locals, destination, argument, true, 0)
 }
 
 public machine replace_record_element(
     locals: @mutable Locals,
-    dest: u64,
+    destination: u64,
     element_index: u64,
     argument: @|operands|::StructuralArgument
 ) -> bool8 {
-    replace_array_element(locals, dest, argument, false, element_index)
+    replace_array_element(locals, destination, argument, false, element_index)
 }
 
 public machine replace_record_field_element_runtime(
     locals: @mutable Locals,
-    dest: u64,
+    destination: u64,
     path: @|places|::StructuralPathList,
     argument: @|operands|::StructuralArgument
 ) -> bool8 {
     let source: u64 = argument.place;
     let outcome: bool8 = match {
-        dest == 0 || dest > locals.count || dest > locals.slots.length || dest == source || locals.open_reference != 0 || has_open_views(locals) || locals.vacant != 0 ->
+        destination == 0 || destination > locals.count || destination > locals.slots.length || destination == source || locals.open_reference != 0 || has_open_views(locals) || locals.vacant != 0 ->
             false,
         source == 0 || source > locals.slots.length || argument.path.len != 0 || argument.access != |tags|::ACCESS_OWNED -> false,
         path.len < 2 || path.len > path.segments.length || path.segments[path.len - 1].tag != |places|::SEG_RUNTIME_INDEX || !path_prefix_all_fields(path, path.len - 1, 0) ->
@@ -5891,8 +5892,8 @@ public machine replace_record_field_element_runtime(
         _ -> {
             mutable prefix: |places|::StructuralPathList = |places|::StructuralPathList { len: path.len - 1, .. };
             copy_prefix_segments(path, @mutable prefix, path.len - 1, 0);
-            let member: Member = copy_member(locals, dest, @prefix);
-            let target: Place = locals.slots[dest - 1];
+            let member: Member = copy_member(locals, destination, @prefix);
+            let target: Place = locals.slots[destination - 1];
             let extent: u64 = member.array_dims[0] as u64;
             let elem_width: u64 = match extent > 0 && member.width % extent == 0 {
                 true -> member.width / extent,
@@ -5900,11 +5901,11 @@ public machine replace_record_field_element_runtime(
             };
             member.array_rank == 1 && member.first <= target.count && member.width <= target.count - member.first && replace_element_value(
                 locals,
-                dest,
+                destination,
                 source,
                 member.element_storage,
                 elem_width
-            ) && mark_range(locals, dest, member.first, member.width)
+            ) && mark_range(locals, destination, member.first, member.width)
         }
     };
     outcome
@@ -5932,22 +5933,22 @@ public machine replace_record_field_element_runtime(
 
 public machine replace_record_field(
     locals: @mutable Locals,
-    dest: u64,
+    destination: u64,
     path: @|places|::StructuralPathList,
     argument: @|operands|::StructuralArgument
 ) -> bool8 {
     let source: u64 = argument.place;
     let outcome: bool8 = match {
-        dest == 0 || dest > locals.count || dest > locals.slots.length || dest == source || locals.open_reference != 0 || has_open_views(locals) || locals.vacant != 0 ->
+        destination == 0 || destination > locals.count || destination > locals.slots.length || destination == source || locals.open_reference != 0 || has_open_views(locals) || locals.vacant != 0 ->
             false,
         source == 0 || source > locals.slots.length || argument.path.len != 0 || argument.access != |tags|::ACCESS_OWNED -> false,
-        is_shared(locals, dest) || (!is_write_only(locals, dest) && !stable_record(locals, dest) && !live_sum(locals, dest) && !owns_root(locals, dest) && !|sets|::contains (locals.writable_parameters, dest)) ->
+        is_shared(locals, destination) || (!is_write_only(locals, destination) && !stable_record(locals, destination) && !live_sum(locals, destination) && !owns_root(locals, destination) && !|sets|::contains (locals.writable_parameters, destination)) ->
             false,
         (!stable_record(locals, source) && !live_array(locals, source) && !copyable_record_array(locals, source) && !live_sum(locals, source) && !(owns_root(locals, source) && locals.slots[source - 1].live && !locals.slots[source - 1].byte_literal && locals.slots[source - 1].multiplicity == |tags|::MULTIPLICITY_AFFINE && locals.slots[source - 1].count > 0)) || borrowed_parameter(locals, source) ->
             false,
         _ -> {
-            let member: Member = copy_member(locals, dest, path);
-            let target: Place = locals.slots[dest - 1];
+            let member: Member = copy_member(locals, destination, path);
+            let target: Place = locals.slots[destination - 1];
             let value: Place = locals.slots[source - 1];
             match target.live && (target.case_count == 0 || target.requirements.end == 0) && !target.primitive && !target.byte_view && target.referent == 0
                     && member.storage != 0 && member.width > 0 && member.first <= target.count && member.width <= target.count - member.first
@@ -5955,13 +5956,13 @@ public machine replace_record_field(
                     && value.extent == member.width) || (value.element.tag == 0 && field_span(value) == member.width)) && (value.multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED
                     || value.multiplicity == |tags|::MULTIPLICITY_AFFINE) && pass_record_or_array(locals, source, argument.access, @value) && mark_range(
                     locals,
-                    dest,
+                    destination,
                     member.first,
                     member.width
                 ) {
                 false -> false,
                 true -> {
-                    forget_case(locals, dest, target);
+                    forget_case(locals, destination, target);
                     true
                 }
             }
@@ -5984,16 +5985,16 @@ public machine replace_record_field(
 
 public machine mark_range(
     locals: @mutable Locals,
-    dest: u64,
+    destination: u64,
     first: u64,
     remaining: u64
 ) -> bool8 {
-    mark_elements(locals, dest, first, 1, remaining)
+    mark_elements(locals, destination, first, 1, remaining)
 }
 
 public machine mark_elements(
     locals: @mutable Locals,
-    dest: u64,
+    destination: u64,
     first: u64,
     step: u64,
     remaining: u64
@@ -6002,8 +6003,8 @@ public machine mark_elements(
 {
     let outcome: bool8 = match {
         remaining == 0 -> true,
-        step == 0 || !mark_write(locals, dest, first +| ((remaining -| 1) *| step)) -> false,
-        _ -> mark_elements(locals, dest, first, step, remaining - 1)
+        step == 0 || !mark_write(locals, destination, first +| ((remaining -| 1) *| step)) -> false,
+        _ -> mark_elements(locals, destination, first, step, remaining - 1)
     };
     outcome
 }

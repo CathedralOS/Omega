@@ -235,7 +235,7 @@ public machine encode_aarch64_cpu_probe(
             emit_vector_pair_loop(output, 0xad000000u32, 12u64, 0u64);
 
             // Words 0..27 emitted; word 28 starts target-specific call arguments.
-            let after_args: u64 = match target.object_format {
+            let after_arguments: u64 = match target.object_format {
                 0u8 -> {
                     // ELF: preserve x18 and call getauxval(AT_HWCAP = 16).
                     write_word_at_index(output, 28u64, 0xf90003f2u32 | (85u32 << 10u32));
@@ -262,7 +262,7 @@ public machine encode_aarch64_cpu_probe(
                 }
             };
 
-            fill_nops_until(output, after_args, 36u64);
+            fill_nops_until(output, after_arguments, 36u64);
             // Word 36 (byte offset 144): BL, relocated against the hosted import.
             write_word_at_index(output, 36u64, 0x94000000u32);
 

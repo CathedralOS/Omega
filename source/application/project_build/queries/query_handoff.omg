@@ -17,8 +17,8 @@ use {build_entry}/host/bindings/installed_requests.omg as installed;
 use {build_entry}/publication_inputs.omg as retained_inputs;
 use {omega_interpreter}/record_requests.omg as requests;
 use {compiler_source_to_psi}/source_to_psi_envelope.omg as frontend;
-use {system}/virtual_memory/dynamic_buffer.omg as db;
-use {system}/virtual_memory/virtual_memory.omg as os_vm;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
 
 public data Trace {
     owner: u64;
@@ -29,7 +29,7 @@ public data Trace {
 }
 
 public data TraceBuffers [linear] {
-    seen: |db|::DynamicBuffer<bool8>;
+    seen: |dynamic_buffer|::DynamicBuffer<bool8>;
 }
 
 public data TraceBuffersOutcome {
@@ -39,11 +39,11 @@ public data TraceBuffersOutcome {
 
 public machine allocate_trace_buffers(
 ) -> TraceBuffersOutcome
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: TraceBuffersOutcome = match |db|::allocate::<bool8>(0u64) {
-        |db|::CreateOutcome::<bool8>::Failed -> TraceBuffersOutcome::Failed,
-        |db|::CreateOutcome::<bool8>::Ok { buffer as seen } -> TraceBuffersOutcome::Ok { buffers: TraceBuffers { seen: move seen } }
+    let outcome: TraceBuffersOutcome = match |dynamic_buffer|::allocate::<bool8>(0u64) {
+        |dynamic_buffer|::CreateOutcome::<bool8>::Failed -> TraceBuffersOutcome::Failed,
+        |dynamic_buffer|::CreateOutcome::<bool8>::Ok { buffer as seen } -> TraceBuffersOutcome::Ok { buffers: TraceBuffers { seen: move seen } }
     };
     outcome
 }
@@ -51,16 +51,16 @@ public machine allocate_trace_buffers(
 public machine release_trace_buffers(
     buffers: TraceBuffers
 )
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let { seen } = move buffers;
-    |db|::release::<bool8>(move seen);
+    |dynamic_buffer|::release::<bool8>(move seen);
 }
 
 public machine clear_trace_buffers(
     buffers: @mutable TraceBuffers
 ) {
-    |db|::clear::<bool8>(@mutable buffers.seen);
+    |dynamic_buffer|::clear::<bool8>(@mutable buffers.seen);
 }
 
 public machine observe(
@@ -73,7 +73,7 @@ public machine observe(
     trace: @mutable Trace,
     trace_buffers: @mutable TraceBuffers
 )
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let count: u64 = execution.dependencies.call_count;
     let owner: u64 = execution.dependencies.last_activation;
@@ -97,18 +97,18 @@ public machine observe(
                         serial != execution.dependencies.query_serial || serial <= trace.serial || !|build_publication|::is_entry_field_description(query) -> {
                             trace.invalid = true;
                         },
-                        !|db|::ensure_len_zeroed_in_place::<bool8>(@mutable trace_buffers.seen, site) -> {
+                        !|dynamic_buffer|::ensure_len_zeroed_in_place::<bool8>(@mutable trace_buffers.seen, site) -> {
                             trace.invalid = true;
                         },
                         _ -> {
-                            let seen_mut: @mutable [bool8] = |db|::as_mut_slice::<bool8>(@mutable trace_buffers.seen);
+                            let mutable_seen: @mutable [bool8] = |dynamic_buffer|::as_mut_slice::<bool8>(@mutable trace_buffers.seen);
                             let index: u64 = site - 1;
                             match {
-                                index >= seen_mut.length || seen_mut[index] -> {
+                                index >= mutable_seen.length || mutable_seen[index] -> {
                                     trace.invalid = true;
                                 },
                                 _ -> {
-                                    seen_mut[index] = true;
+                                    mutable_seen[index] = true;
                                     trace.owner = owner;
                                     trace.serial = serial;
                                     trace.root = root;

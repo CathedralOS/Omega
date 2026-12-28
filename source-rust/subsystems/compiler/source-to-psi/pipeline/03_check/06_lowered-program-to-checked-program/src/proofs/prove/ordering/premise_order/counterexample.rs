@@ -89,8 +89,9 @@ fn big_int_from_integer_value(value: IntegerValue) -> BigInt {
     }
 }
 
-fn fixed_non_address(ty: IntegerType) -> Option<IntegerType> {
-    (ty.carrier() == IntegerCarrier::Fixed && !ty.is_address()).then_some(ty)
+fn fixed_non_address(value_type: IntegerType) -> Option<IntegerType> {
+    (value_type.carrier() == IntegerCarrier::Fixed && !value_type.is_address())
+        .then_some(value_type)
 }
 
 fn parse_math_term(term: &IntegerMathTerm) -> Option<OrderTerm> {
@@ -391,8 +392,8 @@ impl Graph {
             return (self.subjects[node - 1].1 == subject.1).then_some(node);
         }
 
-        let ty = fixed_non_address(subject.1)?;
-        let (min, max) = (ty.minimum_big()?, ty.maximum_big()?);
+        let value_type = fixed_non_address(subject.1)?;
+        let (min, max) = (value_type.minimum_big()?, value_type.maximum_big()?);
         let id = self.subjects.len() + 1;
         if let CounterexampleSubject::Value(value) = subject.0 {
             *self.value_nodes.get_mut(value)? = Some(id);

@@ -12,8 +12,8 @@ fn selections(call: &CheckedBoundaryCallable) -> impl Iterator<Item = &ClosedRea
         .filter(|arg| matches!(arg, ClosedReachArgument::Machine { .. }))
 }
 
-fn selected(arg: &ClosedReachArgument, cb: &TerminalCallbackApplication) -> bool {
-    matches!(arg, ClosedReachArgument::Machine { identity, contract_commitment }
+fn selected(argument: &ClosedReachArgument, cb: &TerminalCallbackApplication) -> bool {
+    matches!(argument, ClosedReachArgument::Machine { identity, contract_commitment }
         if cb.body.matches_selection(*identity, contract_commitment))
 }
 

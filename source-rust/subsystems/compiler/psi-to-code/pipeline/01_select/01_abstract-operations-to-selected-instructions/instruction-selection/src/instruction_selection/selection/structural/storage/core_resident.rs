@@ -16,10 +16,10 @@ fn load_u64(
     builder: &mut Builder<'_>,
     row: &LegalizedScalarInstruction,
     place: PlaceId,
-    base_ptr: VirtualRegisterId,
+    base_pointer: VirtualRegisterId,
     offset: u32,
 ) -> Result<VirtualRegisterId, SelectedInstructionError> {
-    let reg = transport_register(builder, place, offset)?;
+    let register = transport_register(builder, place, offset)?;
     memory(
         builder,
         row,
@@ -28,8 +28,8 @@ fn load_u64(
         8,
         SelectedMemoryAccessRole::ReadPlace,
     )?;
-    builder.emit_load64(offset, base_ptr, reg, provenance(row))?;
-    Ok(reg)
+    builder.emit_load64(offset, base_pointer, register, provenance(row))?;
+    Ok(register)
 }
 
 fn follow_pointer_offsets(
@@ -38,11 +38,11 @@ fn follow_pointer_offsets(
     place: PlaceId,
     pointer_offsets: &[u32],
 ) -> Result<VirtualRegisterId, SelectedInstructionError> {
-    let mut pointer_reg = place_pointer(builder, row, place, 0)?;
+    let mut pointer_register = place_pointer(builder, row, place, 0)?;
     for &offset in pointer_offsets {
-        pointer_reg = load_u64(builder, row, place, pointer_reg, offset)?;
+        pointer_register = load_u64(builder, row, place, pointer_register, offset)?;
     }
-    Ok(pointer_reg)
+    Ok(pointer_register)
 }
 
 pub(crate) fn emit(
@@ -111,7 +111,7 @@ pub(crate) fn emit(
                     byte_size,
                 } => {
                     if *byte_size > 0 {
-                        let src_ptr =
+                        let source_pointer =
                             follow_pointer_offsets(builder, row, source.place, pointer_offsets)?;
                         byte_copy::copy(
                             builder,
@@ -119,7 +119,7 @@ pub(crate) fn emit(
                             provenance(row),
                             CopyEnd {
                                 place: source.place,
-                                pointer: src_ptr,
+                                pointer: source_pointer,
                                 byte_offset: *byte_offset,
                                 elements: &[],
                             },
@@ -222,7 +222,7 @@ pub(crate) fn emit(
             address_source,
             scalar_codec,
         } => {
-            let (projected_addr, slice_count) = match address_source {
+            let (projected_address, slice_count) = match address_source {
                 CoreResidentAddressSource::ScalarAddress(address) => {
                     let (_, addr_reg, _, _) = builder.resolve(*address).ok_or_else(invalid)?;
                     (addr_reg, None)
@@ -238,20 +238,21 @@ pub(crate) fn emit(
                     addr_offset,
                     field_byte_offset,
                 } => {
-                    let pinned_ptr =
+                    let pinned_pointer =
                         follow_pointer_offsets(builder, row, source.place, pointer_offsets)?;
-                    let base_addr = load_u64(builder, row, source.place, pinned_ptr, *addr_offset)?;
+                    let base_address =
+                        load_u64(builder, row, source.place, pinned_pointer, *addr_offset)?;
                     let projected = if *field_byte_offset != 0 {
                         let out = transport_register(builder, result.place, *field_byte_offset)?;
                         builder.emit_address_offset(
                             *field_byte_offset,
-                            base_addr,
+                            base_address,
                             out,
                             provenance(row),
                         )?;
                         out
                     } else {
-                        base_addr
+                        base_address
                     };
                     (projected, None)
                 }
@@ -260,19 +261,19 @@ pub(crate) fn emit(
                     pointer_offsets,
                     byte_offset,
                 } => {
-                    let base_ptr =
+                    let base_pointer =
                         follow_pointer_offsets(builder, row, source.place, pointer_offsets)?;
                     let projected = if *byte_offset != 0 {
                         let out = transport_register(builder, result.place, *byte_offset)?;
                         builder.emit_address_offset(
                             *byte_offset,
-                            base_ptr,
+                            base_pointer,
                             out,
                             provenance(row),
                         )?;
                         out
                     } else {
-                        base_ptr
+                        base_pointer
                     };
                     (projected, None)
                 }
@@ -291,7 +292,7 @@ pub(crate) fn emit(
                 (None, None) => None,
                 (Some(_), Some(_)) => return Err(invalid()),
             };
-            reference::write_descriptor(builder, row, result, projected_addr, second_word)
+            reference::write_descriptor(builder, row, result, projected_address, second_word)
         }
         _ => Err(invalid()),
     }

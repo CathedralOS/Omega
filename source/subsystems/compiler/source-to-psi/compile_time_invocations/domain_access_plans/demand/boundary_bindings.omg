@@ -241,9 +241,16 @@ machine scan_binding_sig_params_loop(
     match param_offset < params_length {
         false -> {},
         true -> {
-            let param: |demanded|::ParameterRecord = params[params_start + param_offset];
-            let include_param: bool8 = scan_all || visible_params_match_loop(visible_params, visible_start, visible_length, 0u64, param_offset, param.symbol);
-            match include_param {
+            let parameter: |demanded|::ParameterRecord = params[params_start + param_offset];
+            let include_parameter: bool8 = scan_all || visible_params_match_loop(
+                visible_params,
+                visible_start,
+                visible_length,
+                0u64,
+                param_offset,
+                parameter.symbol
+            );
+            match include_parameter {
                 true -> {
                     |data_domains|::scan_logical_input_type(
                         symbol_metas,
@@ -258,7 +265,7 @@ machine scan_binding_sig_params_loop(
                         type_arg_pool,
                         data_defs,
                         data_fields,
-                        param.type_reference,
+                        parameter.type_reference,
                         candidates,
                         candidate_index,
                         candidate_count,
@@ -571,10 +578,10 @@ machine scan_bindings_loop(
                 true -> binding.visible_params_length,
                 false -> 0u64
             };
-            let sig_index: u64 = |declaration_lookup|::find_trait_signature_loop(trait_sigs, binding.requirement_symbol, 0u64);
-            match sig_index < trait_sigs.length {
+            let signature_index: u64 = |declaration_lookup|::find_trait_signature_loop(trait_sigs, binding.requirement_symbol, 0u64);
+            match signature_index < trait_sigs.length {
                 true -> {
-                    let signature: |demanded|::TraitSignatureRecord = trait_sigs[sig_index];
+                    let signature: |demanded|::TraitSignatureRecord = trait_sigs[signature_index];
                     let scan_all: bool8 = |demanded|::signature_requires_all_parameters(expr_nodes, proof_facts, params, contracts, signature);
                     match scan_all {
                         true -> {
@@ -737,13 +744,13 @@ machine scan_subject_roots_loop(
     let outcome: u8 = match entry_index < symbol_metas.length {
         false -> |demanded|::DEMAND_OK,
         true -> {
-            let meta: |demanded|::SymbolMeta = symbol_metas[entry_index];
-            match !meta.subject_check_ok {
+            let metadata: |demanded|::SymbolMeta = symbol_metas[entry_index];
+            match !metadata.subject_check_ok {
                 true -> |demanded|::DEMAND_ERR_SUBJECT_CHECK,
                 false -> {
-                    match meta.subject_matches {
+                    match metadata.subject_matches {
                         true -> {
-                            |live_candidates|::push_pending_root(pending_roots, pending_count, meta.symbol);
+                            |live_candidates|::push_pending_root(pending_roots, pending_count, metadata.symbol);
                         },
                         false -> {}
                     };

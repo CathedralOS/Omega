@@ -59,9 +59,9 @@ machine main() reaches Allocation + FloatingPoint crashes? Trap { invoke::<WORKE
     }
 }
 
-fn execute(name: &str, build: &str, program: &str, args: &[&str]) -> (bool, String) {
+fn execute(name: &str, build: &str, program: &str, arguments: &[&str]) -> (bool, String) {
     let scratch = project::stage(name, &[("main.omg", program), ("build.omg", build)]);
-    let output = project::observe(scratch.path(), args);
+    let output = project::observe(scratch.path(), arguments);
     let report = format!(
         "{}{}",
         String::from_utf8_lossy(&output.stdout),
@@ -154,11 +154,11 @@ machine build(builder: @mutable BuildPlan) {{
     }
 
     // 3. No-op provider selected, but eager argument evaluation can Trap -> rejected.
-    let eager_arg_body = base_program.replace("BODY", "Assert::check(predicate_traps());");
+    let eager_argument_body = base_program.replace("BODY", "Assert::check(predicate_traps());");
     let (passed, report) = execute(
         "noop-eager-predicate-trap",
         &noop_build,
-        &eager_arg_body,
+        &eager_argument_body,
         &["build", "build.omg"],
     );
     assert!(
@@ -506,7 +506,7 @@ machine main() reaches |trust|::ForeignCodeExecution invokes Transport {
     run_cb(f);
 }
 "#;
-    let args = ["build", "--target", "linux_x86_64", "build.omg"];
+    let arguments = ["build", "--target", "linux_x86_64", "build.omg"];
 
     // Dormant socket body is untouched; selected pure callback passes HostNetworkStack exclusion.
     let (passed, report) = project::check(
@@ -515,7 +515,7 @@ machine main() reaches |trust|::ForeignCodeExecution invokes Transport {
             ("main.omg", &template.replace("SELECTED", "pure_cb")),
             ("build.omg", build),
         ],
-        &args,
+        &arguments,
     );
     assert!(passed, "{report}");
 
@@ -526,7 +526,7 @@ machine main() reaches |trust|::ForeignCodeExecution invokes Transport {
             ("main.omg", &template.replace("SELECTED", "socket_cb")),
             ("build.omg", build),
         ],
-        &args,
+        &arguments,
     );
     assert!(
         !passed && report.contains("exercises excluded physical authority class HostNetworkStack"),

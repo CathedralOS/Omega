@@ -9,8 +9,8 @@ use console_process/platforms/windows/pipes.omg;
 // `STARTUPINFOW` (`STARTF_USESTDHANDLES`) with non-inheritable parent pipe
 // ends, and maps pipe-EOF (`ERROR_BROKEN_PIPE`) on `ReadFile` to `0` bytes.
 
-use console_process/console_process.omg as cp;
-use console_process/platforms/windows/console_process_host.omg as raw_cp;
+use console_process/console_process.omg;
+use console_process/platforms/windows/console_process_host.omg as raw_console_process;
 use text/platforms/windows/utf8.omg;
 use {omega}/language/core/collections/slice.omg as slice_ops;
 use {omega}/language/core/numeric/numeric_conversion.omg as numeric;
@@ -628,12 +628,13 @@ machine setup_stream(
             }
         },
         2 -> blocks? |pipes|::pipe_pair(is_input, true, inherit_attributes),
-        _ -> |pipes|::StreamPair {
+        _ ->
+            |pipes|::StreamPair {
                 ok: false,
                 child_handle: 0,
                 parent_handle: 0,
                 close_child: false,
-                error_code: |raw_cp|::WIN_ERR_INVALID_PARAMETER
+                error_code: |raw_console_process|::WIN_ERR_INVALID_PARAMETER
             }
     };
     outcome
@@ -657,10 +658,10 @@ machine cleanup_stream_pair(
 
 machine fail_spawn(
     error_code: u32
-) -> |raw_cp|::WindowsSpawnRaw
+) -> |raw_console_process|::WindowsSpawnRaw
     reaches none
 {
-    |raw_cp|::WindowsSpawnRaw {
+    |raw_console_process|::WindowsSpawnRaw {
         process_handle: 0,
         job_handle: 0,
         stdin_handle: 0,
@@ -788,7 +789,7 @@ machine assign_and_resume_job(
             let raw_error: u32 = |windows_console_process_io|::WindowsConsoleProcessIo::get_last_error();
             match raw_error != 0 {
                 true -> raw_error,
-                false -> |raw_cp|::WIN_ERR_ACCESS_DENIED
+                false -> |raw_console_process|::WIN_ERR_ACCESS_DENIED
             }
         },
         false ->
@@ -798,7 +799,7 @@ machine assign_and_resume_job(
                     let raw_error: u32 = |windows_console_process_io|::WindowsConsoleProcessIo::get_last_error();
                     match raw_error != 0 {
                         true -> raw_error,
-                        false -> |raw_cp|::WIN_ERR_INVALID_PARAMETER
+                        false -> |raw_console_process|::WIN_ERR_INVALID_PARAMETER
                     }
                 }
             }
@@ -826,7 +827,7 @@ machine neg_win_err_i32(
 {
     transition error_code > 0 && error_code <= 2147483647 {
         true -> (0 - (error_code as i32)),
-        false -> (0 - (|raw_cp|::WIN_ERR_INVALID_PARAMETER as i32))
+        false -> (0 - (|raw_console_process|::WIN_ERR_INVALID_PARAMETER as i32))
     }
 }
 
@@ -837,7 +838,7 @@ machine write_bytes(
     blocks?
     reaches none
 {
-    let count: u64 = |cp|::clamp_u64(bytes.length, 4096);
+    let count: u64 = |console_process|::clamp_u64(bytes.length, 4096);
     mutable chunk_buffer: [u8; 4096];
     _ = |slice_ops|::copy_bytes_range(bytes, @mutable chunk_buffer[..], 0u64, 0u64, count);
     mutable written: u32 = 0;
@@ -857,14 +858,14 @@ machine win_spawn_with_cmd<const CmdCap: u64>(
     stdout_mode: i32,
     stderr_mode: i32,
     cpu_seconds: u32
-) -> |raw_cp|::WindowsSpawnRaw
+) -> |raw_console_process|::WindowsSpawnRaw
     requires CmdCap > 0
     blocks?
     reaches |authority|::ProgramLaunch
 {
     let inherit_attributes: [u64; 3] = [24, 0, 1];
     let stdin_pair: |pipes|::StreamPair = blocks? setup_stream(stdin_mode, true, STD_INPUT_HANDLE, @inherit_attributes);
-    let outcome: |raw_cp|::WindowsSpawnRaw = match stdin_pair.ok {
+    let outcome: |raw_console_process|::WindowsSpawnRaw = match stdin_pair.ok {
         false -> fail_spawn(stdin_pair.error_code),
         true -> {
             let stdout_pair: |pipes|::StreamPair = blocks? setup_stream(stdout_mode, false, STD_OUTPUT_HANDLE, @inherit_attributes);
@@ -894,7 +895,7 @@ machine win_spawn_with_cmd<const CmdCap: u64>(
                                     fail_spawn(
                                         match job_error != 0 {
                                             true -> job_error,
-                                            false -> |raw_cp|::WIN_ERR_INVALID_PARAMETER
+                                            false -> |raw_console_process|::WIN_ERR_INVALID_PARAMETER
                                         }
                                     )
                                 },
@@ -947,7 +948,7 @@ machine win_spawn_with_cmd<const CmdCap: u64>(
                                             fail_spawn(
                                                 match create_error != 0 {
                                                     true -> create_error,
-                                                    false -> |raw_cp|::WIN_ERR_INVALID_PARAMETER
+                                                    false -> |raw_console_process|::WIN_ERR_INVALID_PARAMETER
                                                 }
                                             )
                                         },
@@ -955,7 +956,7 @@ machine win_spawn_with_cmd<const CmdCap: u64>(
                                             let attach_error: u32 = blocks? assign_and_resume_job(process_info[0], process_info[1], job_handle);
                                             match attach_error == 0 {
                                                 true ->
-                                                    |raw_cp|::WindowsSpawnRaw {
+                                                    |raw_console_process|::WindowsSpawnRaw {
                                                         process_handle: process_info[0],
                                                         job_handle: job_handle,
                                                         stdin_handle: match stdin_pair.parent_handle != INVALID_HANDLE_VALUE {
@@ -1120,23 +1121,23 @@ machine win_dispatch_env_cwd<const CmdCap: u64, const EnvCap: u64, const CwdCap:
 machine wait_blocking_and_finish(
     process_handle: u64,
     job_handle: u64
-) -> |raw_cp|::WindowsWaitRaw
+) -> |raw_console_process|::WindowsWaitRaw
     blocks?
     reaches none
 {
     let wait_status: u32 = blocks? |windows_console_process_io|::WindowsConsoleProcessIo::wait_for_single_object(process_handle, INFINITE);
-    let outcome: |raw_cp|::WindowsWaitRaw = match wait_status == WAIT_OBJECT_0 {
+    let outcome: |raw_console_process|::WindowsWaitRaw = match wait_status == WAIT_OBJECT_0 {
         true -> finish_exited(process_handle, job_handle),
         false -> {
             let error_code: u32 = |windows_console_process_io|::WindowsConsoleProcessIo::get_last_error();
             cleanup_process_and_job(process_handle, job_handle);
-            |raw_cp|::WindowsWaitRaw { state: -1, exit_code: 0, error_code: error_code }
+            |raw_console_process|::WindowsWaitRaw { state: -1, exit_code: 0, error_code: error_code }
         }
     };
     outcome
 }
 
-public NativeWindowsConsoleProcess satisfies |raw_cp|::WindowsConsoleProcessHost {
+public NativeWindowsConsoleProcess satisfies |raw_console_process|::WindowsConsoleProcessHost {
     machine create_pipe_raw(
         handles: @mutable [u64; 2]
     ) -> u32
@@ -1159,12 +1160,12 @@ public NativeWindowsConsoleProcess satisfies |raw_cp|::WindowsConsoleProcessHost
         stdout_mode: i32,
         stderr_mode: i32,
         cpu_seconds: u32
-    ) -> |raw_cp|::WindowsSpawnRaw
+    ) -> |raw_console_process|::WindowsSpawnRaw
         blocks?
         reaches |authority|::ProgramLaunch
     {
         mutable small_command: [u16; 2048];
-        let outcome: |raw_cp|::WindowsSpawnRaw = match encode_command_line(executable, arguments, @mutable small_command[..]) {
+        let outcome: |raw_console_process|::WindowsSpawnRaw = match encode_command_line(executable, arguments, @mutable small_command[..]) {
             true ->
                 blocks? win_spawn_with_cmd::<2048>(@mutable small_command, working_directory, environment, stdin_mode, stdout_mode, stderr_mode, cpu_seconds),
             false -> {
@@ -1180,7 +1181,7 @@ public NativeWindowsConsoleProcess satisfies |raw_cp|::WindowsConsoleProcessHost
                             stderr_mode,
                             cpu_seconds
                         ),
-                    false -> fail_spawn(|raw_cp|::WIN_ERR_INVALID_PARAMETER)
+                    false -> fail_spawn(|raw_console_process|::WIN_ERR_INVALID_PARAMETER)
                 }
             }
         };
@@ -1190,17 +1191,17 @@ public NativeWindowsConsoleProcess satisfies |raw_cp|::WindowsConsoleProcessHost
     machine wait_nonblocking_raw(
         process_handle: u64,
         job_handle: u64
-    ) -> |raw_cp|::WindowsWaitRaw
+    ) -> |raw_console_process|::WindowsWaitRaw
         reaches none
     {
         let wait_status: u32 = |windows_console_process_io|::WindowsConsoleProcessIo::wait_for_single_object_poll(process_handle, 0);
-        let outcome: |raw_cp|::WindowsWaitRaw = match wait_status {
-            258 -> |raw_cp|::WindowsWaitRaw { state: 0, exit_code: 0, error_code: 0 },
+        let outcome: |raw_console_process|::WindowsWaitRaw = match wait_status {
+            258 -> |raw_console_process|::WindowsWaitRaw { state: 0, exit_code: 0, error_code: 0 },
             0 -> finish_exited(process_handle, job_handle),
             _ -> {
                 let error_code: u32 = |windows_console_process_io|::WindowsConsoleProcessIo::get_last_error();
                 cleanup_process_and_job(process_handle, job_handle);
-                |raw_cp|::WindowsWaitRaw { state: -1, exit_code: 0, error_code: error_code }
+                |raw_console_process|::WindowsWaitRaw { state: -1, exit_code: 0, error_code: error_code }
             }
         };
         outcome
@@ -1209,7 +1210,7 @@ public NativeWindowsConsoleProcess satisfies |raw_cp|::WindowsConsoleProcessHost
     machine wait_blocking_raw(
         process_handle: u64,
         job_handle: u64
-    ) -> |raw_cp|::WindowsWaitRaw
+    ) -> |raw_console_process|::WindowsWaitRaw
         blocks?
         reaches none
     {
@@ -1219,7 +1220,7 @@ public NativeWindowsConsoleProcess satisfies |raw_cp|::WindowsConsoleProcessHost
     machine terminate_and_wait_raw(
         process_handle: u64,
         job_handle: u64
-    ) -> |raw_cp|::WindowsWaitRaw
+    ) -> |raw_console_process|::WindowsWaitRaw
         blocks?
         reaches none
     {
@@ -1261,7 +1262,7 @@ public NativeWindowsConsoleProcess satisfies |raw_cp|::WindowsConsoleProcessHost
         let quota: i64 = blocks? |pipes|::write_quota(handle);
         let outcome: i64 = match quota > 0 {
             true -> {
-                let count: u64 = |cp|::clamp_u64(bytes.length, quota as u64);
+                let count: u64 = |console_process|::clamp_u64(bytes.length, quota as u64);
                 blocks? write_bytes(handle, @bytes[0..count])
             },
             false -> quota
@@ -1277,21 +1278,21 @@ public NativeWindowsConsoleProcess satisfies |raw_cp|::WindowsConsoleProcessHost
         blocks?
         reaches none
     {
-        let capacity: u64 = |cp|::clamp_u64(count, buffer.length);
-        let requested_count: u64 = |cp|::clamp_u64(capacity, 4096);
+        let capacity: u64 = |console_process|::clamp_u64(count, buffer.length);
+        let requested_count: u64 = |console_process|::clamp_u64(capacity, 4096);
         mutable chunk_buffer: [u8; 4096];
         mutable received_u32: u32 = 0;
         let succeeded: i32 = blocks? |pipes|::read(handle, @mutable chunk_buffer, requested_count as u32, @mutable received_u32);
         let outcome: i64 = match succeeded != 0 {
             true -> {
-                let safe_received: u64 = |cp|::clamp_u64(|cp|::clamp_u64(received_u32 as u64, capacity), 4096);
+                let safe_received: u64 = |console_process|::clamp_u64(|console_process|::clamp_u64(received_u32 as u64, capacity), 4096);
                 _ = |slice_ops|::copy_bytes_range(@chunk_buffer[..], buffer, 0u64, 0u64, safe_received);
                 safe_received as i64
             },
             false -> {
                 let error_code: u32 = |windows_console_process_io|::WindowsConsoleProcessIo::get_last_error();
                 // Win32 reports anonymous pipe EOF as ERROR_BROKEN_PIPE (109).
-                match error_code == |raw_cp|::WIN_ERR_BROKEN_PIPE {
+                match error_code == |raw_console_process|::WIN_ERR_BROKEN_PIPE {
                     true -> 0,
                     false -> (0 - (error_code as i64))
                 }
@@ -1317,7 +1318,7 @@ public NativeWindowsConsoleProcess satisfies |raw_cp|::WindowsConsoleProcessHost
 machine finish_exited(
     handle: u64,
     job: u64
-) -> |raw_cp|::WindowsWaitRaw
+) -> |raw_console_process|::WindowsWaitRaw
     reaches none
 {
     mutable code: u32 = 0;
@@ -1328,18 +1329,18 @@ machine finish_exited(
     };
     cleanup_process_and_job(handle, job);
     transition ok != 0 {
-        true -> |raw_cp|::WindowsWaitRaw { state: 1, exit_code: code, error_code: 0 },
-        false -> |raw_cp|::WindowsWaitRaw { state: -1, exit_code: 0, error_code: entry }
+        true -> |raw_console_process|::WindowsWaitRaw { state: 1, exit_code: code, error_code: 0 },
+        false -> |raw_console_process|::WindowsWaitRaw { state: -1, exit_code: 0, error_code: entry }
     }
 }
 
 // Query the total buffered byte count without consuming the child's output.
 // A closed writer can still have data in the pipe until the reader drains it.
-public ConsolePipeProbeWindowsProvider satisfies |cp|::PipeProbe {
+public ConsolePipeProbeWindowsProvider satisfies |console_process|::PipeProbe {
     machine wait_activity(
-        child: @|cp|::ChildProcess,
-        first: @|cp|::PipeReader,
-        second: @|cp|::PipeReader,
+        child: @|console_process|::ChildProcess,
+        first: @|console_process|::PipeReader,
+        second: @|console_process|::PipeReader,
         timeout_ms: u32
     )
         blocks?
@@ -1349,9 +1350,9 @@ public ConsolePipeProbeWindowsProvider satisfies |cp|::PipeProbe {
     }
 
     machine wait_or_write(
-        child: @|cp|::ChildProcess,
-        reader: @|cp|::PipeReader,
-        writer: @|cp|::PipeWriter,
+        child: @|console_process|::ChildProcess,
+        reader: @|console_process|::PipeReader,
+        writer: @|console_process|::PipeWriter,
         byte: u8,
         timeout_ms: u32
     ) -> bool8
@@ -1372,23 +1373,23 @@ public ConsolePipeProbeWindowsProvider satisfies |cp|::PipeProbe {
     }
 
     machine available(
-        pipe: @|cp|::PipeReader
-    ) -> |cp|::PipeTransferOutcome
+        pipe: @|console_process|::PipeReader
+    ) -> |console_process|::PipeTransferOutcome
         blocks?
         reaches none
     {
-        let outcome: |cp|::PipeTransferOutcome = match pipe.handle == 0 {
-            true -> |cp|::PipeTransferOutcome::Error { kind: |cp|::ProcessErrorKind::Closed },
+        let outcome: |console_process|::PipeTransferOutcome = match pipe.handle == 0 {
+            true -> |console_process|::PipeTransferOutcome::Error { kind: |console_process|::ProcessErrorKind::Closed },
             false -> {
                 mutable count: u32 = 0;
                 let ok: i32 = blocks? |windows_console_process_io|::WindowsConsoleProcessIo::peek_named_pipe(pipe.handle, 0, 0, 0, @mutable count, 0);
                 match ok != 0 {
-                    true -> |cp|::PipeTransferOutcome::Ok { count: count as u64 },
+                    true -> |console_process|::PipeTransferOutcome::Ok { count: count as u64 },
                     false -> {
-                        let kind: |cp|::ProcessErrorKind = |raw_cp|::windows_process_error_to_kind(|windows_console_process_io|::WindowsConsoleProcessIo::get_last_error());
+                        let kind: |console_process|::ProcessErrorKind = |raw_console_process|::windows_process_error_to_kind(|windows_console_process_io|::WindowsConsoleProcessIo::get_last_error());
                         match kind {
-                            |cp|::ProcessErrorKind::BrokenPipe -> |cp|::PipeTransferOutcome::Ok { count: 0 },
-                            _ -> |cp|::PipeTransferOutcome::Error { kind: kind }
+                            |console_process|::ProcessErrorKind::BrokenPipe -> |console_process|::PipeTransferOutcome::Ok { count: 0 },
+                            _ -> |console_process|::PipeTransferOutcome::Error { kind: kind }
                         }
                     }
                 }

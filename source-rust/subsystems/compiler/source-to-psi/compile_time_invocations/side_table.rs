@@ -417,18 +417,19 @@ mod tests {
         let lit_4 = syntax
             .expressions
             .insert(ExpressionNode::Integer(IntegerLiteral::from_value(4)));
-        let mul_expr = syntax
-            .expressions
-            .insert(ExpressionNode::Binary(TableBinaryExpression {
-                left: lit_3,
-                operator: BinaryOperator::Multiply,
-                right: lit_4,
-                policy: ArithmeticDomain::Exact,
-                negation: false,
-            }));
+        let mul_expression =
+            syntax
+                .expressions
+                .insert(ExpressionNode::Binary(TableBinaryExpression {
+                    left: lit_3,
+                    operator: BinaryOperator::Multiply,
+                    right: lit_4,
+                    policy: ArithmeticDomain::Exact,
+                    negation: false,
+                }));
         let const_item = syntax.push_root_item(Item::Const(ConstDefinition::from(ConstSyntax {
             name: Identifier::generated("COUNT"),
-            initializer: mul_expr,
+            initializer: mul_expression,
             ..Default::default()
         })));
 
@@ -526,18 +527,18 @@ mod tests {
 
         let dense_index = syntax.dense_index();
         let mut resolved = ResolvedSideTable::from_dense_index(&dense_index);
-        let sym_const = SymbolId::from_zero_based(1);
-        let sym_data = SymbolId::from_zero_based(2);
-        let sym_domain = SymbolId::from_zero_based(3);
-        let sym_helper = SymbolId::from_zero_based(4);
-        let sym_main = SymbolId::from_zero_based(5);
+        let symbol_const = SymbolId::from_zero_based(1);
+        let symbol_data = SymbolId::from_zero_based(2);
+        let symbol_domain = SymbolId::from_zero_based(3);
+        let symbol_helper = SymbolId::from_zero_based(4);
+        let symbol_main = SymbolId::from_zero_based(5);
 
-        resolved.bind_item_symbol(&dense_index, const_item, sym_const);
-        resolved.bind_item_symbol(&dense_index, data_item, sym_data);
-        resolved.bind_item_symbol(&dense_index, domain_item, sym_domain);
-        resolved.bind_item_symbol(&dense_index, helper_item, sym_helper);
-        resolved.bind_item_symbol(&dense_index, main_item, sym_main);
-        resolved.bind_expression_symbol(&dense_index, call_helper, sym_helper);
+        resolved.bind_item_symbol(&dense_index, const_item, symbol_const);
+        resolved.bind_item_symbol(&dense_index, data_item, symbol_data);
+        resolved.bind_item_symbol(&dense_index, domain_item, symbol_domain);
+        resolved.bind_item_symbol(&dense_index, helper_item, symbol_helper);
+        resolved.bind_item_symbol(&dense_index, main_item, symbol_main);
+        resolved.bind_expression_symbol(&dense_index, call_helper, symbol_helper);
 
         let counts = syntax.table_counts();
         let mut typed = TypedSideTable::from_counts(TypedSideTableCounts {
@@ -573,7 +574,7 @@ mod tests {
         )
         .expect("validate the folded COUNT initializer");
         assert_eq!(
-            prepared.symbol_const_value(sym_const.raw()),
+            prepared.symbol_const_value(symbol_const.raw()),
             Some(PreparedConstValue::Uint(12))
         );
 
@@ -663,7 +664,7 @@ mod tests {
             ],
         };
         let decoded_plan =
-            decode_returned_access_plan_from_side_tables(sym_domain.raw(), &returned_access)
+            decode_returned_access_plan_from_side_tables(symbol_domain.raw(), &returned_access)
                 .unwrap();
         assert_eq!(
             decoded_plan.issuance,
@@ -681,14 +682,14 @@ mod tests {
         };
         *variant = "Other::Only".into();
         assert!(
-            decode_returned_access_plan_from_side_tables(sym_domain.raw(), &unrelated).is_err()
+            decode_returned_access_plan_from_side_tables(symbol_domain.raw(), &unrelated).is_err()
         );
 
         let main_spec = prepared
-            .find_monomorphic_specialization(sym_main.raw())
+            .find_monomorphic_specialization(symbol_main.raw())
             .expect("main specialization registered");
         let helper_spec = prepared
-            .find_monomorphic_specialization(sym_helper.raw())
+            .find_monomorphic_specialization(symbol_helper.raw())
             .expect("helper specialization registered");
         let [call] = prepared.closed_calls.as_slice() else {
             panic!("expected one closed call from main to helper");
@@ -711,7 +712,7 @@ mod tests {
                 .is_empty()
         );
         assert_eq!(validated_layout.byte_size, 16);
-        assert_eq!(decoded_plan.domain_symbol_id, sym_domain.raw());
+        assert_eq!(decoded_plan.domain_symbol_id, symbol_domain.raw());
 
         // An already folded initializer still has to pass carrier validation.
         let slice = typed.type_pool.intern_slice(TypeId::U64);
@@ -902,12 +903,12 @@ machine compute_extent() -> i64 {
 
         let dense = syntax.dense_index();
         let mut resolved = ResolvedSideTable::from_dense_index(&dense);
-        let sym_inner = SymbolId::from_zero_based(1);
-        let sym_outer = SymbolId::from_zero_based(2);
-        let sym_rec = SymbolId::from_zero_based(3);
-        resolved.bind_item_symbol(&dense, inner_item, sym_inner);
-        resolved.bind_item_symbol(&dense, outer_item, sym_outer);
-        resolved.bind_item_symbol(&dense, rec_item, sym_rec);
+        let symbol_inner = SymbolId::from_zero_based(1);
+        let symbol_outer = SymbolId::from_zero_based(2);
+        let symbol_rec = SymbolId::from_zero_based(3);
+        resolved.bind_item_symbol(&dense, inner_item, symbol_inner);
+        resolved.bind_item_symbol(&dense, outer_item, symbol_outer);
+        resolved.bind_item_symbol(&dense, rec_item, symbol_rec);
 
         let counts = syntax.table_counts();
         let mut typed = TypedSideTable::from_counts(TypedSideTableCounts {
@@ -917,23 +918,23 @@ machine compute_extent() -> i64 {
             statement_count: counts.statement_count,
             symbol_count: 8,
         });
-        let inner_ty = typed.type_pool.intern(
+        let inner_type = typed.type_pool.intern(
             typed_trees::side_table::TypeKind::Data,
-            sym_inner.raw(),
+            symbol_inner.raw(),
             0,
             TypeId::NONE,
         );
-        let rec_ty = typed.type_pool.intern(
+        let rec_type = typed.type_pool.intern(
             typed_trees::side_table::TypeKind::Data,
-            sym_rec.raw(),
+            symbol_rec.raw(),
             0,
             TypeId::NONE,
         );
         typed.bind_type_reference_type(dense.type_reference_slot(u32_ref).unwrap(), TypeId::U32);
         typed.bind_type_reference_type(dense.type_reference_slot(u64_ref).unwrap(), TypeId::U64);
-        typed.bind_type_reference_type(dense.type_reference_slot(inner_ref).unwrap(), inner_ty);
+        typed.bind_type_reference_type(dense.type_reference_slot(inner_ref).unwrap(), inner_type);
         typed.bind_type_reference_type(dense.type_reference_slot(u8_ref).unwrap(), TypeId::U8);
-        typed.bind_type_reference_type(dense.type_reference_slot(rec_ref).unwrap(), rec_ty);
+        typed.bind_type_reference_type(dense.type_reference_slot(rec_ref).unwrap(), rec_type);
 
         let prepared = prepare_syntax_side_table(&syntax, &dense, &resolved, &typed);
         let context = SideTableContext {
@@ -976,8 +977,8 @@ machine compute_extent() -> i64 {
         }));
         let dense = syntax.dense_index();
         let mut resolved = ResolvedSideTable::from_dense_index(&dense);
-        let sym_domain = SymbolId::from_zero_based(1);
-        resolved.bind_item_symbol(&dense, domain_item, sym_domain);
+        let symbol_domain = SymbolId::from_zero_based(1);
+        resolved.bind_item_symbol(&dense, domain_item, symbol_domain);
         let counts = syntax.table_counts();
         let typed = TypedSideTable::from_counts(TypedSideTableCounts {
             expression_count: counts.expression_count,
@@ -1011,7 +1012,7 @@ machine compute_extent() -> i64 {
             &typed,
             &mut prepared,
             &[(
-                sym_domain.raw(),
+                symbol_domain.raw(),
                 SpecId::from_zero_based(0),
                 BuildTimeValue::Unit,
             )],

@@ -3,19 +3,19 @@
 // - `evidence.omg`: lane kind and evidence wire decoders
 // - `signatures.omg`: signature reader and primitive wire helpers
 
-use evidence.omg as ev;
-use signatures.omg as sig;
+use evidence.omg;
+use signatures.omg;
 
 public machine evidence_and_signatures_decode_lane_kind(
     buffer: @[u8],
     offset: u64
-) -> |sig|::ReadU8 {
-    |ev|::decode_lane_kind(buffer, offset)
+) -> |signatures|::ReadU8 {
+    |evidence|::decode_lane_kind(buffer, offset)
 }
 
 public machine evidence_and_signatures_read_u8(
     buffer: @[u8],
     offset: u64
-) -> |sig|::ReadU8 {
-    |sig|::read_u8(buffer, offset)
+) -> |signatures|::ReadU8 {
+    |signatures|::read_u8(buffer, offset)
 }

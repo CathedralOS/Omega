@@ -1,4 +1,4 @@
-use ordinary_fixups_and_fallthrough.omg as ol;
+use ordinary_fixups_and_fallthrough.omg;
 
 public trait OrdinaryLayoutAndFallthroughTests {
     machine run()
@@ -14,11 +14,11 @@ public machine run_ordinary_layout_and_fallthrough_test<const Test: OrdinaryLayo
 }
 
 machine assert_true(
-    cond: bool8
+    condition: bool8
 )
     crashes? Trap
 {
-    transition cond {
+    transition condition {
         true -> {},
         false -> {
             crash Trap;
@@ -31,45 +31,45 @@ public machine test_ordinary_fixup_and_callback_validation()
     crashes? Trap
 {
     // 1. Image address fixup bounds checks (x86-64 + AArch64 + mismatch).
-    assert_true(|ol|::validate_image_address_fixup(
+    assert_true(|ordinary_fixups_and_fallthrough|::validate_image_address_fixup(
         7u64,
-        |ol|::ImageFixupCheck {
-            kind: |ol|::IMG_X86_REL32,
+        |ordinary_fixups_and_fallthrough|::ImageFixupCheck {
+            kind: |ordinary_fixups_and_fallthrough|::IMG_X86_REL32,
             reference_id: 5u64,
             expected_reference_id: 5u64,
             patch_offset: 3u64,
             page_offset_patch: 0u64
         }
-    ) == |ol|::OL_OK);
-    assert_true(|ol|::validate_image_address_fixup(
+    ) == |ordinary_fixups_and_fallthrough|::OL_OK);
+    assert_true(|ordinary_fixups_and_fallthrough|::validate_image_address_fixup(
         8u64,
-        |ol|::ImageFixupCheck {
-            kind: |ol|::IMG_AARCH64_PAGE_ADDR,
+        |ordinary_fixups_and_fallthrough|::ImageFixupCheck {
+            kind: |ordinary_fixups_and_fallthrough|::IMG_AARCH64_PAGE_ADDR,
             reference_id: 5u64,
             expected_reference_id: 5u64,
             patch_offset: 0u64,
             page_offset_patch: 4u64
         }
-    ) == |ol|::OL_OK);
-    assert_true(|ol|::validate_image_address_fixup(
+    ) == |ordinary_fixups_and_fallthrough|::OL_OK);
+    assert_true(|ordinary_fixups_and_fallthrough|::validate_image_address_fixup(
         8u64,
-        |ol|::ImageFixupCheck {
-            kind: |ol|::IMG_AARCH64_PAGE_ADDR,
+        |ordinary_fixups_and_fallthrough|::ImageFixupCheck {
+            kind: |ordinary_fixups_and_fallthrough|::IMG_AARCH64_PAGE_ADDR,
             reference_id: 5u64,
             expected_reference_id: 6u64,
             patch_offset: 0u64,
             page_offset_patch: 4u64
         }
-    ) == |ol|::OL_ERR_UNEXPECTED);
+    ) == |ordinary_fixups_and_fallthrough|::OL_ERR_UNEXPECTED);
 
     // 2. Internal call fixup validation (x86-64 rel32 and AArch64 bl).
     let x86_call: [u8; 5] = [0xe8u8, 0u8, 0u8, 0u8, 0u8];
-    assert_true(|ol|::validate_internal_fixup(
-        |ol|::ARCH_X86_64,
+    assert_true(|ordinary_fixups_and_fallthrough|::validate_internal_fixup(
+        |ordinary_fixups_and_fallthrough|::ARCH_X86_64,
         16u64,
         @x86_call[..],
-        |ol|::InternalFixupCheck {
-            kind: |ol|::INT_KIND_X86_CALL_REL32,
+        |ordinary_fixups_and_fallthrough|::InternalFixupCheck {
+            kind: |ordinary_fixups_and_fallthrough|::INT_KIND_X86_CALL_REL32,
             state_is_unresolved_zero_v1: true,
             callee: 3u64,
             expected_callee: 3u64,
@@ -80,15 +80,15 @@ public machine test_ordinary_fixup_and_callback_validation()
             reference_row_offset: 5u16,
             patch_byte_width: 4u8
         }
-    ) == |ol|::OL_OK);
+    ) == |ordinary_fixups_and_fallthrough|::OL_OK);
 
     let arm_bl: [u8; 4] = [0x00u8, 0x00u8, 0x00u8, 0x94u8];
-    assert_true(|ol|::validate_internal_fixup(
-        |ol|::ARCH_AARCH64,
+    assert_true(|ordinary_fixups_and_fallthrough|::validate_internal_fixup(
+        |ordinary_fixups_and_fallthrough|::ARCH_AARCH64,
         16u64,
         @arm_bl[..],
-        |ol|::InternalFixupCheck {
-            kind: |ol|::INT_KIND_AARCH64_BL26,
+        |ordinary_fixups_and_fallthrough|::InternalFixupCheck {
+            kind: |ordinary_fixups_and_fallthrough|::INT_KIND_AARCH64_BL26,
             state_is_unresolved_zero_v1: true,
             callee: 4u64,
             expected_callee: 4u64,
@@ -99,16 +99,16 @@ public machine test_ordinary_fixup_and_callback_validation()
             reference_row_offset: 0u16,
             patch_byte_width: 4u8
         }
-    ) == |ol|::OL_OK);
+    ) == |ordinary_fixups_and_fallthrough|::OL_OK);
 
     // 3. Foreign call with AArch64 callback materialization (adrp x0, #0; add x0, x0, #0; bl #0).
     let arm_for_bytes: [u8; 12] = [
         0x00u8, 0x00u8, 0x00u8, 0x90u8, 0x00u8, 0x00u8, 0x00u8, 0x91u8, 0x00u8, 0x00u8, 0x00u8, 0x94u8
     ];
-    let arm_cbs: [|ol|::CallbackMaterializationRow; 1] = [|ol|::CallbackMaterializationRow { destination_kind: |ol|::CB_DEST_REGISTER, code_row_offset: 0u16, code_byte_count: 8u16, encoding_kind: |ol|::CB_ENC_AARCH64_PAGE_ADDR, patch_row_offset: 0u16, page_offset_patch_row_offset: 4u16 }];
-    let for_fix: |ol|::ForeignFixupCheck = |ol|::ForeignFixupCheck {
-        kind: |ol|::FOR_KIND_AARCH64_BL26,
-        state: |ol|::FOR_STATE_IMPORT,
+    let arm_cbs: [|ordinary_fixups_and_fallthrough|::CallbackMaterializationRow; 1] = [|ordinary_fixups_and_fallthrough|::CallbackMaterializationRow { destination_kind: |ordinary_fixups_and_fallthrough|::CB_DEST_REGISTER, code_row_offset: 0u16, code_byte_count: 8u16, encoding_kind: |ordinary_fixups_and_fallthrough|::CB_ENC_AARCH64_PAGE_ADDR, patch_row_offset: 0u16, page_offset_patch_row_offset: 4u16 }];
+    let for_fix: |ordinary_fixups_and_fallthrough|::ForeignFixupCheck = |ordinary_fixups_and_fallthrough|::ForeignFixupCheck {
+        kind: |ordinary_fixups_and_fallthrough|::FOR_KIND_AARCH64_BL26,
+        state: |ordinary_fixups_and_fallthrough|::FOR_STATE_IMPORT,
         boundary: 12u64,
         ordinal: 1u32,
         expected_boundary: 12u64,
@@ -120,12 +120,18 @@ public machine test_ordinary_fixup_and_callback_validation()
         reference_row_offset: 8u16,
         patch_byte_width: 4u8
     };
-    assert_true(|ol|::validate_foreign_fixup(|ol|::ARCH_AARCH64, 0u64, @arm_for_bytes[..], for_fix, @arm_cbs[..]) == |ol|::OL_OK);
+    assert_true(|ordinary_fixups_and_fallthrough|::validate_foreign_fixup(
+        |ordinary_fixups_and_fallthrough|::ARCH_AARCH64,
+        0u64,
+        @arm_for_bytes[..],
+        for_fix,
+        @arm_cbs[..]
+    ) == |ordinary_fixups_and_fallthrough|::OL_OK);
 
     // Fixed activation with non-empty callbacks is rejected.
-    let bad_fa: |ol|::ForeignFixupCheck = |ol|::ForeignFixupCheck {
-        kind: |ol|::FOR_KIND_AARCH64_BL26,
-        state: |ol|::FOR_STATE_FIXED_ACTIVATION,
+    let bad_fa: |ordinary_fixups_and_fallthrough|::ForeignFixupCheck = |ordinary_fixups_and_fallthrough|::ForeignFixupCheck {
+        kind: |ordinary_fixups_and_fallthrough|::FOR_KIND_AARCH64_BL26,
+        state: |ordinary_fixups_and_fallthrough|::FOR_STATE_FIXED_ACTIVATION,
         boundary: 12u64,
         ordinal: 1u32,
         expected_boundary: 12u64,
@@ -137,11 +143,17 @@ public machine test_ordinary_fixup_and_callback_validation()
         reference_row_offset: 8u16,
         patch_byte_width: 4u8
     };
-    assert_true(|ol|::validate_foreign_fixup(|ol|::ARCH_AARCH64, 0u64, @arm_for_bytes[..], bad_fa, @arm_cbs[..]) == |ol|::OL_ERR_UNEXPECTED);
+    assert_true(|ordinary_fixups_and_fallthrough|::validate_foreign_fixup(
+        |ordinary_fixups_and_fallthrough|::ARCH_AARCH64,
+        0u64,
+        @arm_for_bytes[..],
+        bad_fa,
+        @arm_cbs[..]
+    ) == |ordinary_fixups_and_fallthrough|::OL_ERR_UNEXPECTED);
 
     // Unknown foreign fixup state >= 2 and unknown callback destination_kind >= 3 are rejected.
-    let bad_state_for: |ol|::ForeignFixupCheck = |ol|::ForeignFixupCheck {
-        kind: |ol|::FOR_KIND_AARCH64_BL26,
+    let bad_state_for: |ordinary_fixups_and_fallthrough|::ForeignFixupCheck = |ordinary_fixups_and_fallthrough|::ForeignFixupCheck {
+        kind: |ordinary_fixups_and_fallthrough|::FOR_KIND_AARCH64_BL26,
         state: 2u8,
         boundary: 12u64,
         ordinal: 1u32,
@@ -154,17 +166,29 @@ public machine test_ordinary_fixup_and_callback_validation()
         reference_row_offset: 8u16,
         patch_byte_width: 4u8
     };
-    assert_true(|ol|::validate_foreign_fixup(|ol|::ARCH_AARCH64, 0u64, @arm_for_bytes[..], bad_state_for, @arm_cbs[..]) == |ol|::OL_ERR_UNEXPECTED);
-    let bad_dest_cbs: [|ol|::CallbackMaterializationRow; 1] = [|ol|::CallbackMaterializationRow { destination_kind: 3u8, code_row_offset: 0u16, code_byte_count: 8u16, encoding_kind: |ol|::CB_ENC_AARCH64_PAGE_ADDR, patch_row_offset: 0u16, page_offset_patch_row_offset: 4u16 }];
-    assert_true(|ol|::validate_foreign_fixup(|ol|::ARCH_AARCH64, 0u64, @arm_for_bytes[..], for_fix, @bad_dest_cbs[..]) == |ol|::OL_ERR_UNEXPECTED);
+    assert_true(|ordinary_fixups_and_fallthrough|::validate_foreign_fixup(
+        |ordinary_fixups_and_fallthrough|::ARCH_AARCH64,
+        0u64,
+        @arm_for_bytes[..],
+        bad_state_for,
+        @arm_cbs[..]
+    ) == |ordinary_fixups_and_fallthrough|::OL_ERR_UNEXPECTED);
+    let bad_destination_cbs: [|ordinary_fixups_and_fallthrough|::CallbackMaterializationRow; 1] = [|ordinary_fixups_and_fallthrough|::CallbackMaterializationRow { destination_kind: 3u8, code_row_offset: 0u16, code_byte_count: 8u16, encoding_kind: |ordinary_fixups_and_fallthrough|::CB_ENC_AARCH64_PAGE_ADDR, patch_row_offset: 0u16, page_offset_patch_row_offset: 4u16 }];
+    assert_true(|ordinary_fixups_and_fallthrough|::validate_foreign_fixup(
+        |ordinary_fixups_and_fallthrough|::ARCH_AARCH64,
+        0u64,
+        @arm_for_bytes[..],
+        for_fix,
+        @bad_destination_cbs[..]
+    ) == |ordinary_fixups_and_fallthrough|::OL_ERR_UNEXPECTED);
 }
 
 public machine test_x86_fallthrough_elision_and_budget()
     satisfies OrdinaryLayoutAndFallthroughTests::run
     crashes? Trap
 {
-    mutable blocks: [|ol|::FallthroughBlock; 3] = [
-        |ol|::FallthroughBlock {
+    mutable blocks: [|ordinary_fixups_and_fallthrough|::FallthroughBlock; 3] = [
+        |ordinary_fixups_and_fallthrough|::FallthroughBlock {
             block_id: 0u32,
             has_last_jump: true,
             jump_bytes_len: 5u64,
@@ -174,7 +198,7 @@ public machine test_x86_fallthrough_elision_and_budget()
             effects_match: true,
             read_target_matches: true
         },
-        |ol|::FallthroughBlock {
+        |ordinary_fixups_and_fallthrough|::FallthroughBlock {
             block_id: 1u32,
             has_last_jump: true,
             jump_bytes_len: 5u64,
@@ -184,7 +208,7 @@ public machine test_x86_fallthrough_elision_and_budget()
             effects_match: true,
             read_target_matches: true
         },
-        |ol|::FallthroughBlock {
+        |ordinary_fixups_and_fallthrough|::FallthroughBlock {
             block_id: 2u32,
             has_last_jump: false,
             jump_bytes_len: 0u64,
@@ -195,23 +219,31 @@ public machine test_x86_fallthrough_elision_and_budget()
             read_target_matches: true
         }
     ];
-    let budget: |ol|::WorkBudget = |ol|::WorkBudget { rule_evaluations: 10u64, candidates: 10u64, commits: 10u64 };
-    let outcome: |ol|::ElideResult = |ol|::elide_fallthrough_jumps(@mutable blocks[..], budget);
-    assert_true(outcome.error == |ol|::OL_OK && outcome.needs_reflow);
+    let budget: |ordinary_fixups_and_fallthrough|::WorkBudget = |ordinary_fixups_and_fallthrough|::WorkBudget {
+        rule_evaluations: 10u64,
+        candidates: 10u64,
+        commits: 10u64
+    };
+    let outcome: |ordinary_fixups_and_fallthrough|::ElideResult = |ordinary_fixups_and_fallthrough|::elide_fallthrough_jumps(@mutable blocks[..], budget);
+    assert_true(outcome.error == |ordinary_fixups_and_fallthrough|::OL_OK && outcome.needs_reflow);
     assert_true(outcome.usage.iterations == 1u64 && outcome.usage.rule_evaluations == 2u64);
     assert_true(outcome.usage.candidates == 1u64 && outcome.usage.commits == 1u64);
     assert_true(blocks[0u64].jump_bytes_len == 0u64 && blocks[1u64].jump_bytes_len == 5u64);
 
     // Budget exceeded on commits fails cleanly.
     blocks[0u64].jump_bytes_len = 5u64;
-    let tight: |ol|::WorkBudget = |ol|::WorkBudget { rule_evaluations: 10u64, candidates: 10u64, commits: 0u64 };
-    let res_bad: |ol|::ElideResult = |ol|::elide_fallthrough_jumps(@mutable blocks[..], tight);
-    assert_true(res_bad.error == |ol|::OL_ERR_BUDGET_COMMITS && !res_bad.needs_reflow && blocks[0u64].jump_bytes_len == 5u64);
+    let tight: |ordinary_fixups_and_fallthrough|::WorkBudget = |ordinary_fixups_and_fallthrough|::WorkBudget {
+        rule_evaluations: 10u64,
+        candidates: 10u64,
+        commits: 0u64
+    };
+    let res_bad: |ordinary_fixups_and_fallthrough|::ElideResult = |ordinary_fixups_and_fallthrough|::elide_fallthrough_jumps(@mutable blocks[..], tight);
+    assert_true(res_bad.error == |ordinary_fixups_and_fallthrough|::OL_ERR_BUDGET_COMMITS && !res_bad.needs_reflow && blocks[0u64].jump_bytes_len == 5u64);
 
     // Later malformed branch leaves earlier elidable block untouched and returns needs_reflow == false.
-    mutable atomic_blocks: [|ol|::FallthroughBlock; 3] = [
+    mutable atomic_blocks: [|ordinary_fixups_and_fallthrough|::FallthroughBlock; 3] = [
         blocks[0u64],
-        |ol|::FallthroughBlock {
+        |ordinary_fixups_and_fallthrough|::FallthroughBlock {
             block_id: 1u32,
             has_last_jump: true,
             jump_bytes_len: 5u64,
@@ -223,8 +255,11 @@ public machine test_x86_fallthrough_elision_and_budget()
         },
         blocks[2u64]
     ];
-    let res_malformed: |ol|::ElideResult = |ol|::elide_fallthrough_jumps(@mutable atomic_blocks[..], budget);
-    assert_true(res_malformed.error == |ol|::OL_ERR_MALFORMED_BRANCH && !res_malformed.needs_reflow && atomic_blocks[0u64].jump_bytes_len == 5u64);
+    let res_malformed: |ordinary_fixups_and_fallthrough|::ElideResult = |ordinary_fixups_and_fallthrough|::elide_fallthrough_jumps(
+        @mutable atomic_blocks[..],
+        budget
+    );
+    assert_true(res_malformed.error == |ordinary_fixups_and_fallthrough|::OL_ERR_MALFORMED_BRANCH && !res_malformed.needs_reflow && atomic_blocks[0u64].jump_bytes_len == 5u64);
 }
 
 public machine test_ordinary_block_position_classification_and_lookup()
@@ -233,29 +268,29 @@ public machine test_ordinary_block_position_classification_and_lookup()
 {
     // 1. Dense 0..N
     let dense: [u32; 5] = [0u32, 1u32, 2u32, 3u32, 4u32];
-    let dense_kind: u8 = |ol|::classify_ordinary_block_ids(@dense[..]);
-    assert_true(dense_kind == |ol|::BLOCK_ORDER_DENSE);
-    assert_true(|ol|::find_ordinary_block_position(@dense[..], 0u32, dense_kind) == 0u64);
-    assert_true(|ol|::find_ordinary_block_position(@dense[..], 4u32, dense_kind) == 4u64);
-    assert_true(|ol|::find_ordinary_block_position(@dense[..], 5u32, dense_kind) == 5u64);
+    let dense_kind: u8 = |ordinary_fixups_and_fallthrough|::classify_ordinary_block_ids(@dense[..]);
+    assert_true(dense_kind == |ordinary_fixups_and_fallthrough|::BLOCK_ORDER_DENSE);
+    assert_true(|ordinary_fixups_and_fallthrough|::find_ordinary_block_position(@dense[..], 0u32, dense_kind) == 0u64);
+    assert_true(|ordinary_fixups_and_fallthrough|::find_ordinary_block_position(@dense[..], 4u32, dense_kind) == 4u64);
+    assert_true(|ordinary_fixups_and_fallthrough|::find_ordinary_block_position(@dense[..], 5u32, dense_kind) == 5u64);
 
     // 2. Sparse strictly sorted
     let sparse_sorted: [u32; 5] = [0u32, 5u32, 12u32, 40u32, 99u32];
-    let sorted_kind: u8 = |ol|::classify_ordinary_block_ids(@sparse_sorted[..]);
-    assert_true(sorted_kind == |ol|::BLOCK_ORDER_STRICTLY_SORTED);
-    assert_true(|ol|::find_ordinary_block_position(@sparse_sorted[..], 0u32, sorted_kind) == 0u64);
-    assert_true(|ol|::find_ordinary_block_position(@sparse_sorted[..], 12u32, sorted_kind) == 2u64);
-    assert_true(|ol|::find_ordinary_block_position(@sparse_sorted[..], 99u32, sorted_kind) == 4u64);
-    assert_true(|ol|::find_ordinary_block_position(@sparse_sorted[..], 13u32, sorted_kind) == 5u64);
+    let sorted_kind: u8 = |ordinary_fixups_and_fallthrough|::classify_ordinary_block_ids(@sparse_sorted[..]);
+    assert_true(sorted_kind == |ordinary_fixups_and_fallthrough|::BLOCK_ORDER_STRICTLY_SORTED);
+    assert_true(|ordinary_fixups_and_fallthrough|::find_ordinary_block_position(@sparse_sorted[..], 0u32, sorted_kind) == 0u64);
+    assert_true(|ordinary_fixups_and_fallthrough|::find_ordinary_block_position(@sparse_sorted[..], 12u32, sorted_kind) == 2u64);
+    assert_true(|ordinary_fixups_and_fallthrough|::find_ordinary_block_position(@sparse_sorted[..], 99u32, sorted_kind) == 4u64);
+    assert_true(|ordinary_fixups_and_fallthrough|::find_ordinary_block_position(@sparse_sorted[..], 13u32, sorted_kind) == 5u64);
 
     // 3. Unsorted & duplicate non-strictly-sorted fall back to linear
     let unsorted: [u32; 4] = [30u32, 10u32, 40u32, 20u32];
-    let unsorted_kind: u8 = |ol|::classify_ordinary_block_ids(@unsorted[..]);
-    assert_true(unsorted_kind == |ol|::BLOCK_ORDER_UNSORTED);
-    assert_true(|ol|::find_ordinary_block_position(@unsorted[..], 30u32, unsorted_kind) == 0u64);
-    assert_true(|ol|::find_ordinary_block_position(@unsorted[..], 20u32, unsorted_kind) == 3u64);
-    assert_true(|ol|::find_ordinary_block_position(@unsorted[..], 25u32, unsorted_kind) == 4u64);
+    let unsorted_kind: u8 = |ordinary_fixups_and_fallthrough|::classify_ordinary_block_ids(@unsorted[..]);
+    assert_true(unsorted_kind == |ordinary_fixups_and_fallthrough|::BLOCK_ORDER_UNSORTED);
+    assert_true(|ordinary_fixups_and_fallthrough|::find_ordinary_block_position(@unsorted[..], 30u32, unsorted_kind) == 0u64);
+    assert_true(|ordinary_fixups_and_fallthrough|::find_ordinary_block_position(@unsorted[..], 20u32, unsorted_kind) == 3u64);
+    assert_true(|ordinary_fixups_and_fallthrough|::find_ordinary_block_position(@unsorted[..], 25u32, unsorted_kind) == 4u64);
 
     let dup_sorted: [u32; 3] = [0u32, 5u32, 5u32];
-    assert_true(|ol|::classify_ordinary_block_ids(@dup_sorted[..]) == |ol|::BLOCK_ORDER_UNSORTED);
+    assert_true(|ordinary_fixups_and_fallthrough|::classify_ordinary_block_ids(@dup_sorted[..]) == |ordinary_fixups_and_fallthrough|::BLOCK_ORDER_UNSORTED);
 }

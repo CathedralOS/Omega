@@ -55,7 +55,7 @@ fn load_reuse_matches_identical_read_and_rejects_mismatched_place_or_offset() {
     let first_load_vreg = VirtualRegisterId(1);
     let first_load_id = SelectedInstructionId(10);
 
-    let load_inst = SelectedInstruction {
+    let load_instruction = SelectedInstruction {
         id: first_load_id,
         kind: SelectedInstructionKind::Load64 { byte_offset: 16 },
         constraint: load64_key,
@@ -159,7 +159,7 @@ fn load_reuse_matches_identical_read_and_rejects_mismatched_place_or_offset() {
     };
     assert_eq!(
         load_reuse_source(
-            &load_inst,
+            &load_instruction,
             &function.memory_accesses[0],
             &same,
             &function,
@@ -177,7 +177,7 @@ fn load_reuse_matches_identical_read_and_rejects_mismatched_place_or_offset() {
     };
     assert_eq!(
         load_reuse_source(
-            &load_inst,
+            &load_instruction,
             &function.memory_accesses[0],
             &wrong_offset,
             &function,
@@ -195,7 +195,7 @@ fn load_reuse_matches_identical_read_and_rejects_mismatched_place_or_offset() {
     };
     assert_eq!(
         load_reuse_source(
-            &load_inst,
+            &load_instruction,
             &function.memory_accesses[0],
             &wrong_place,
             &function,
@@ -224,7 +224,7 @@ fn inlined_callee_access_with_colliding_place_id_never_reuses_or_skips_write_int
     let loaded_vreg = VirtualRegisterId(1);
     let load_id = SelectedInstructionId(20);
 
-    let load_inst = SelectedInstruction {
+    let load_instruction = SelectedInstruction {
         id: load_id,
         kind: SelectedInstructionKind::Load64 { byte_offset: 8 },
         constraint: load64_key,
@@ -341,7 +341,7 @@ fn inlined_callee_access_with_colliding_place_id_never_reuses_or_skips_write_int
     // Positive twin: caller-owned load with matching place & offset is reusable.
     assert_eq!(
         load_reuse_source(
-            &load_inst,
+            &load_instruction,
             &caller_read,
             &forwarded,
             &function,
@@ -353,7 +353,7 @@ fn inlined_callee_access_with_colliding_place_id_never_reuses_or_skips_write_int
     // Negative twin: inlined load with colliding PlaceId(1) MUST NOT be reused.
     assert_eq!(
         load_reuse_source(
-            &load_inst,
+            &load_instruction,
             &inlined_read,
             &forwarded,
             &function,

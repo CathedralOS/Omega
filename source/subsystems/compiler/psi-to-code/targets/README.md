@@ -12,5 +12,6 @@ for the decisions a target supplies to the [native pipeline](../README.md).
 
 For a stack target, follow the [stack driver](../driver/canonical_native_pipeline/stack.omg)
 from Stage 00 into the [WebAssembly emitter](wasm/emit.omg).
+Integer and floating-point operations share the [SIMD sequence emitters](wasm/simd/sequence_emitters.omg).
 The [Rust target packages](../../../../../source-rust/subsystems/compiler/psi-to-code/targets/README.md)
 cover the same decisions.

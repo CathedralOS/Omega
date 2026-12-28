@@ -475,28 +475,28 @@ public machine compose_affine_branch(
         let outcome: AffineForm = match remaining > 0u64 {
             true -> {
                 let index: u64 = remaining - 1u64;
-                let st: AffineBranchStep = steps[index];
-                match st.op == BRANCH_MUL {
+                let affine_branch_step: AffineBranchStep = steps[index];
+                match affine_branch_step.op == BRANCH_MUL {
                     true -> {
-                        let next_c: CheckedI64 = checked_mul_i64(coeff, st.literal);
+                        let next_c: CheckedI64 = checked_mul_i64(coeff, affine_branch_step.literal);
                         match next_c.ok {
                             true -> walk(steps, index, next_c.val, offset),
                             false -> AffineForm { ok: false, coeff: 0i64, offset: 0i64 }
                         }
                     },
                     false ->
-                        match st.op == BRANCH_ADD {
+                        match affine_branch_step.op == BRANCH_ADD {
                             true -> {
-                                let next_o: CheckedI64 = i128_to_checked_i64((offset as i128) + ((st.literal as i128) * (coeff as i128)));
+                                let next_o: CheckedI64 = i128_to_checked_i64((offset as i128) + ((affine_branch_step.literal as i128) * (coeff as i128)));
                                 match next_o.ok {
                                     true -> walk(steps, index, coeff, next_o.val),
                                     false -> AffineForm { ok: false, coeff: 0i64, offset: 0i64 }
                                 }
                             },
                             false ->
-                                match st.op == BRANCH_SUB {
+                                match affine_branch_step.op == BRANCH_SUB {
                                     true -> {
-                                        let next_o: CheckedI64 = i128_to_checked_i64((offset as i128) - ((st.literal as i128) * (coeff as i128)));
+                                        let next_o: CheckedI64 = i128_to_checked_i64((offset as i128) - ((affine_branch_step.literal as i128) * (coeff as i128)));
                                         match next_o.ok {
                                             true -> walk(steps, index, coeff, next_o.val),
                                             false -> AffineForm { ok: false, coeff: 0i64, offset: 0i64 }
@@ -572,13 +572,13 @@ public machine analyze_correlated_forbidden_roots(
                         root_min: 0i64
                     },
                 false -> {
-                    let first_value: AffineRootHit = solve_affine_root(dvs_coeff, dvs_offset, 0i64);
-                    let z_in: bool8 = first_value.hit && first_value.root >= iv_min && first_value.root <= iv_max;
+                    let solve_affine_root_result: AffineRootHit = solve_affine_root(dvs_coeff, dvs_offset, 0i64);
+                    let z_in: bool8 = solve_affine_root_result.hit && solve_affine_root_result.root >= iv_min && solve_affine_root_result.root <= iv_max;
                     let rm: AffineRootHit = solve_affine_root(dvs_coeff, dvs_offset, -1i64);
                     let m_in: bool8 = rm.hit && rm.root >= iv_min && rm.root <= iv_max && ((div_coeff as i128) * (rm.root as i128) + (div_offset as i128)) == (carrier_min as i128);
                     let count: u8 = match z_in && m_in {
                         true ->
-                            match first_value.root == rm.root {
+                            match solve_affine_root_result.root == rm.root {
                                 true -> 1u8,
                                 false -> 2u8
                             },
@@ -601,7 +601,7 @@ public machine analyze_correlated_forbidden_roots(
                         status: status,
                         forbidden_count: count,
                         root_zero_hit: z_in,
-                        root_zero: first_value.root,
+                        root_zero: solve_affine_root_result.root,
                         root_min_hit: m_in,
                         root_min: rm.root
                     }
@@ -701,32 +701,32 @@ public machine compute_affine_truth_bounds(
     {
         let outcome: TruthBoundsResult = match index < steps.length {
             true -> {
-                let st: TruthImageStep = steps[index];
-                match st.kind {
+                let truth_image_step: TruthImageStep = steps[index];
+                match truth_image_step.kind {
                     0u8 -> {
-                        let lo: CheckedI64 = checked_add_i64(min_v, st.value);
-                        let hi: CheckedI64 = checked_add_i64(max_v, st.value);
+                        let lo: CheckedI64 = checked_add_i64(min_v, truth_image_step.value);
+                        let hi: CheckedI64 = checked_add_i64(max_v, truth_image_step.value);
                         match lo.ok && hi.ok {
                             true -> walk(signed, cmin, cmax, steps, index + 1u64, lo.val, hi.val, saw_total),
                             false -> TruthBoundsResult { status: TRUTH_ERR_OVERFLOW, min_val: 0i64, max_val: 0i64 }
                         }
                     },
                     1u8 -> {
-                        let lo: i64 = clamp_i128_to_i64((min_v as i128) + (st.value as i128), cmin, cmax);
-                        let hi: i64 = clamp_i128_to_i64((max_v as i128) + (st.value as i128), cmin, cmax);
+                        let lo: i64 = clamp_i128_to_i64((min_v as i128) + (truth_image_step.value as i128), cmin, cmax);
+                        let hi: i64 = clamp_i128_to_i64((max_v as i128) + (truth_image_step.value as i128), cmin, cmax);
                         walk(signed, cmin, cmax, steps, index + 1u64, lo, hi, true)
                     },
                     2u8 -> {
-                        let lo: CheckedI64 = checked_sub_i64(min_v, st.value);
-                        let hi: CheckedI64 = checked_sub_i64(max_v, st.value);
+                        let lo: CheckedI64 = checked_sub_i64(min_v, truth_image_step.value);
+                        let hi: CheckedI64 = checked_sub_i64(max_v, truth_image_step.value);
                         match lo.ok && hi.ok {
                             true -> walk(signed, cmin, cmax, steps, index + 1u64, lo.val, hi.val, saw_total),
                             false -> TruthBoundsResult { status: TRUTH_ERR_OVERFLOW, min_val: 0i64, max_val: 0i64 }
                         }
                     },
                     3u8 -> {
-                        let left: CheckedI64 = checked_mul_i64(min_v, st.value);
-                        let right: CheckedI64 = checked_mul_i64(max_v, st.value);
+                        let left: CheckedI64 = checked_mul_i64(min_v, truth_image_step.value);
+                        let right: CheckedI64 = checked_mul_i64(max_v, truth_image_step.value);
                         match left.ok && right.ok {
                             true -> {
                                 let lo: i64 = match left.val <= right.val {
@@ -737,20 +737,20 @@ public machine compute_affine_truth_bounds(
                                     true -> right.val,
                                     false -> left.val
                                 };
-                                walk(signed, cmin, cmax, steps, index + 1u64, lo, hi, saw_total || st.value == 0i64)
+                                walk(signed, cmin, cmax, steps, index + 1u64, lo, hi, saw_total || truth_image_step.value == 0i64)
                             },
                             false -> TruthBoundsResult { status: TRUTH_ERR_OVERFLOW, min_val: 0i64, max_val: 0i64 }
                         }
                     },
                     4u8 ->
-                        match st.value == 0i64 || (signed && st.value == -1i64) {
+                        match truth_image_step.value == 0i64 || (signed && truth_image_step.value == -1i64) {
                             true -> TruthBoundsResult {
                                     status: TRUTH_ERR_NON_TOTAL_DIV,
                                     min_val: 0i64,
                                     max_val: 0i64
                                 },
                             false -> {
-                                let depth: i128 = st.value as i128;
+                                let depth: i128 = truth_image_step.value as i128;
                                 let first: CheckedI64 = i128_to_checked_i64((cmin as i128) / depth);
                                 let second: CheckedI64 = i128_to_checked_i64((cmax as i128) / depth);
                                 match first.ok && second.ok {
@@ -770,19 +770,19 @@ public machine compute_affine_truth_bounds(
                             }
                         },
                     5u8 ->
-                        match st.value == 0i64 {
+                        match truth_image_step.value == 0i64 {
                             true -> TruthBoundsResult {
                                     status: TRUTH_ERR_NON_TOTAL_DIV,
                                     min_val: 0i64,
                                     max_val: 0i64
                                 },
                             false -> {
-                                let mag: i64 = match st.value == I64_MIN {
+                                let mag: i64 = match truth_image_step.value == I64_MIN {
                                     true -> I64_MAX,
                                     false ->
-                                        match st.value < 0i64 {
-                                            true -> (0i64 - st.value) - 1i64,
-                                            false -> st.value - 1i64
+                                        match truth_image_step.value < 0i64 {
+                                            true -> (0i64 - truth_image_step.value) - 1i64,
+                                            false -> truth_image_step.value - 1i64
                                         }
                                 };
                                 let lo: i64 = match signed {
@@ -793,10 +793,10 @@ public machine compute_affine_truth_bounds(
                             }
                         },
                     6u8 ->
-                        match st.value == 0i64 {
+                        match truth_image_step.value == 0i64 {
                             true -> walk(signed, cmin, cmax, steps, index + 1u64, cmin, cmax, true),
                             false ->
-                                match st.value == 63i64 {
+                                match truth_image_step.value == 63i64 {
                                     true ->
                                         match (min_v == -1i64 || min_v == 0i64) && (max_v == -1i64 || max_v == 0i64) {
                                             true -> {
@@ -813,10 +813,10 @@ public machine compute_affine_truth_bounds(
                                             false -> TruthBoundsResult { status: TRUTH_ERR_OVERFLOW, min_val: 0i64, max_val: 0i64 }
                                         },
                                     false ->
-                                        match st.value < 0i64 || st.value >= 63i64 {
+                                        match truth_image_step.value < 0i64 || truth_image_step.value >= 63i64 {
                                             true -> TruthBoundsResult { status: TRUTH_ERR_OVERFLOW, min_val: 0i64, max_val: 0i64 },
                                             false -> {
-                                                let scale_u: u64 = 1u64 << (st.value as u32);
+                                                let scale_u: u64 = 1u64 << (truth_image_step.value as u32);
                                                 match scale_u <= 4611686018427387904u64 {
                                                     true -> {
                                                         let scale: i64 = scale_u as i64;
@@ -834,23 +834,23 @@ public machine compute_affine_truth_bounds(
                                 }
                         },
                     7u8 ->
-                        match st.value < 0i64 || st.value >= 64i64 {
+                        match truth_image_step.value < 0i64 || truth_image_step.value >= 64i64 {
                             true -> TruthBoundsResult { status: TRUTH_ERR_OVERFLOW, min_val: 0i64, max_val: 0i64 },
                             false -> {
-                                let shift: u32 = st.value as u32;
+                                let shift: u32 = truth_image_step.value as u32;
                                 let lo: i64 = floor_shr_i64(cmin, shift);
                                 let hi: i64 = floor_shr_i64(cmax, shift);
                                 walk(signed, cmin, cmax, steps, index + 1u64, lo, hi, true)
                             }
                         },
                     8u8 ->
-                        match st.value < 0i64 {
+                        match truth_image_step.value < 0i64 {
                             true -> TruthBoundsResult {
                                     status: TRUTH_ERR_OUTSIDE_CARRIER,
                                     min_val: 0i64,
                                     max_val: 0i64
                                 },
-                            false -> walk(signed, cmin, cmax, steps, index + 1u64, 0i64, st.value, true)
+                            false -> walk(signed, cmin, cmax, steps, index + 1u64, 0i64, truth_image_step.value, true)
                         },
                     9u8 -> walk(signed, cmin, cmax, steps, index + 1u64, 0i64, 0i64, true),
                     _ -> TruthBoundsResult {

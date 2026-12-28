@@ -357,10 +357,14 @@ mod tests {
     use selected_instructions::{SelectedInstruction, SelectedInstructionProvenance};
     use std::cell::Cell;
 
-    fn operand(vreg: u32, access: RegisterOperandAccess, ordinal: u16) -> SelectedOperand {
+    fn operand(
+        virtual_register: u32,
+        access: RegisterOperandAccess,
+        ordinal: u16,
+    ) -> SelectedOperand {
         SelectedOperand {
             operand: ordinal,
-            virtual_register: VirtualRegisterId(vreg),
+            virtual_register: VirtualRegisterId(virtual_register),
             access,
             class: RegisterClassId(0),
             fixed_view: None,
@@ -512,13 +516,13 @@ mod tests {
 
     #[test]
     fn constant_rejects_register_redefined_by_entry_terminator() {
-        let reg = VirtualRegisterId(4);
+        let register = VirtualRegisterId(4);
         let materialize = inst(
             1,
             Kind::MaterializeI64 {
                 value: IntegerValue::Unsigned(255),
             },
-            vec![operand(reg.0, RegisterOperandAccess::Def, 0)],
+            vec![operand(register.0, RegisterOperandAccess::Def, 0)],
         );
         let mut entry = SelectedBlock {
             id: SelectedBlockId(0),
@@ -529,13 +533,13 @@ mod tests {
                 psi_return_edge: semantic_vocabulary::EdgeId::new(1).unwrap(),
             },
         };
-        assert_eq!(constant(&entry, reg), Some(255));
+        assert_eq!(constant(&entry, register), Some(255));
 
         if let SelectedTerminator::Return { instruction, .. } = &mut entry.terminator {
             instruction
                 .operands
-                .push(operand(reg.0, RegisterOperandAccess::Def, 0));
+                .push(operand(register.0, RegisterOperandAccess::Def, 0));
         }
-        assert_eq!(constant(&entry, reg), None);
+        assert_eq!(constant(&entry, register), None);
     }
 }

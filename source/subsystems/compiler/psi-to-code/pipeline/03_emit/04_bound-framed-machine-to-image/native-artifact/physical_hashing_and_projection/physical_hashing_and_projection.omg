@@ -48,12 +48,12 @@ public data BSearchHit [copy] {
 
 machine bsearch_u64_loop(
     array: @[u64],
-    lo: u64,
+    lower_bound: u64,
     span: u64,
     needle: u64
 ) -> BSearchHit
-    requires lo <= array.length
-    requires span <= array.length - lo
+    requires lower_bound <= array.length
+    requires span <= array.length - lower_bound
     terminates by span
 {
     let outcome: BSearchHit = match span == 0u64 {
@@ -61,17 +61,17 @@ machine bsearch_u64_loop(
         false -> {
             let span_m1: u64 = span - 1u64;
             let half: u64 = span / 2u64;
-            match half <= span_m1 && half < array.length - lo {
+            match half <= span_m1 && half < array.length - lower_bound {
                 false -> BSearchHit { found: false, idx: 0u64 },
                 true -> {
-                    let mid: u64 = lo + half;
-                    let value: u64 = array[mid];
+                    let midpoint: u64 = lower_bound + half;
+                    let value: u64 = array[midpoint];
                     match value == needle {
-                        true -> BSearchHit { found: true, idx: mid },
+                        true -> BSearchHit { found: true, idx: midpoint },
                         false ->
                             match value < needle {
-                                true -> bsearch_u64_loop(array, mid + 1u64, span_m1 - half, needle),
-                                false -> bsearch_u64_loop(array, lo, half, needle)
+                                true -> bsearch_u64_loop(array, midpoint + 1u64, span_m1 - half, needle),
+                                false -> bsearch_u64_loop(array, lower_bound, half, needle)
                             }
                     }
                 }
@@ -85,12 +85,12 @@ machine check_d29_refs_loop(
     refs: @[D29RefRow],
     index: u64,
     authority_terminal: u64,
-    has_prev: bool8,
-    prev_op: u64,
-    ops_out: @mutable [u64]
+    has_previous: bool8,
+    previous_operation: u64,
+    operations_output: @mutable [u64]
 ) -> u8
     requires index <= refs.length
-    requires refs.length <= ops_out.length
+    requires refs.length <= operations_output.length
     terminates by refs.length - index
 {
     let outcome: u8 = match index < refs.length {
@@ -100,11 +100,11 @@ machine check_d29_refs_loop(
             match row.terminal != authority_terminal {
                 true -> ERR_DETACHED_D29_REF,
                 false ->
-                    match has_prev && prev_op >= row.operation {
+                    match has_previous && previous_operation >= row.operation {
                         true -> ERR_DUPLICATE_D29_REF,
                         false -> {
-                            ops_out[index] = row.operation;
-                            check_d29_refs_loop(refs, index + 1u64, authority_terminal, true, row.operation, ops_out)
+                            operations_output[index] = row.operation;
+                            check_d29_refs_loop(refs, index + 1u64, authority_terminal, true, row.operation, operations_output)
                         }
                     }
             }
@@ -158,29 +158,29 @@ machine has_pair_in_prefix_loop(
 machine scan_occurrences_loop(
     occs: @[SourceOccurrenceRow],
     index: u64,
-    d29_ops: @[u64],
+    d29_operations: @[u64],
     d29_count: u64,
     surviving_d29: @mutable [bool8],
     seen_machines: @mutable [u64],
-    seen_ops: @mutable [u64],
+    seen_operations: @mutable [u64],
     seen_count: u64,
-    op_hits: u64,
+    operation_hits: u64,
     boundary_hits: u64
 ) -> ProjectionSummary
     requires index <= occs.length
-    requires d29_count <= d29_ops.length
+    requires d29_count <= d29_operations.length
     requires d29_count <= surviving_d29.length
     requires occs.length <= seen_machines.length
-    requires occs.length <= seen_ops.length
+    requires occs.length <= seen_operations.length
     requires seen_count <= index
-    requires op_hits <= index
+    requires operation_hits <= index
     requires boundary_hits <= index
     terminates by occs.length - index
 {
     let outcome: ProjectionSummary = match index < occs.length {
         false -> ProjectionSummary {
                 status: ERR_OK,
-                surviving_operators: op_hits,
+                surviving_operators: operation_hits,
                 surviving_boundaries: boundary_hits
             },
         true -> {
@@ -190,9 +190,21 @@ machine scan_occurrences_loop(
                 false -> boundary_hits
             };
             match !row.has_operation {
-                true -> scan_occurrences_loop(occs, index + 1u64, d29_ops, d29_count, surviving_d29, seen_machines, seen_ops, seen_count, op_hits, next_b),
+                true ->
+                    scan_occurrences_loop(
+                        occs,
+                        index + 1u64,
+                        d29_operations,
+                        d29_count,
+                        surviving_d29,
+                        seen_machines,
+                        seen_operations,
+                        seen_count,
+                        operation_hits,
+                        next_b
+                    ),
                 false ->
-                    match has_pair_in_prefix_loop(seen_machines, seen_ops, seen_count, row.machine, row.operation) {
+                    match has_pair_in_prefix_loop(seen_machines, seen_operations, seen_count, row.machine, row.operation) {
                         true -> ProjectionSummary {
                                 status: ERR_DUPLICATE_FINAL_OP,
                                 surviving_operators: 0u64,
@@ -203,9 +215,9 @@ machine scan_occurrences_loop(
 
                             machine;
 
-                            seen_ops[seen_count] = row.operation;
+                            seen_operations[seen_count] = row.operation;
                             let hit: BSearchHit = match d29_count > 0u64 {
-                                true -> bsearch_u64_loop(d29_ops, 0u64, d29_count, row.operation),
+                                true -> bsearch_u64_loop(d29_operations, 0u64, d29_count, row.operation),
                                 false -> BSearchHit { found: false, idx: 0u64 }
                             };
                             match hit.found && hit.idx < d29_count {
@@ -221,13 +233,13 @@ machine scan_occurrences_loop(
                                             scan_occurrences_loop(
                                                 occs,
                                                 index + 1u64,
-                                                d29_ops,
+                                                d29_operations,
                                                 d29_count,
                                                 surviving_d29,
                                                 seen_machines,
-                                                seen_ops,
+                                                seen_operations,
                                                 seen_count + 1u64,
-                                                op_hits + 1u64,
+                                                operation_hits + 1u64,
                                                 next_b
                                             )
                                         }
@@ -236,13 +248,13 @@ machine scan_occurrences_loop(
                                     scan_occurrences_loop(
                                         occs,
                                         index + 1u64,
-                                        d29_ops,
+                                        d29_operations,
                                         d29_count,
                                         surviving_d29,
                                         seen_machines,
-                                        seen_ops,
+                                        seen_operations,
                                         seen_count + 1u64,
-                                        op_hits,
+                                        operation_hits,
                                         next_b
                                     )
                             }
@@ -279,10 +291,10 @@ public machine validate_optimized_projection_with_scratch(
                         surviving_boundaries: 0u64
                     },
                 false -> {
-                    let ref_status: u8 = check_d29_refs_loop(sorted_d29_refs, 0u64, authority_terminal, false, 0u64, d29_ops_scratch);
-                    match ref_status != ERR_OK {
+                    let reference_status: u8 = check_d29_refs_loop(sorted_d29_refs, 0u64, authority_terminal, false, 0u64, d29_ops_scratch);
+                    match reference_status != ERR_OK {
                         true -> ProjectionSummary {
-                                status: ref_status,
+                                status: reference_status,
                                 surviving_operators: 0u64,
                                 surviving_boundaries: 0u64
                             },

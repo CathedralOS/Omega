@@ -7,36 +7,36 @@
 // - `memory_ordering_and_layouts.omg`: memory ordering and carrier layout rules.
 // - `result_custody_and_entry_results.omg`: return custody and entry result encoding.
 
-use adapters_and_observations.omg as aao;
-use {system}/virtual_memory/virtual_memory.omg as vm;
-use aggregate_plans.omg as ap;
-use boundary_value_errors.omg as bve;
-use memory_ordering_and_layouts.omg as mol;
+use adapters_and_observations.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+use aggregate_plans.omg;
+use boundary_value_errors.omg;
+use memory_ordering_and_layouts.omg;
 use result_custody_and_entry_results.omg as rcer;
 
 public machine bv_validate_scalar_import_contract(
-    descriptor: |aao|::ImportAdapterDescriptor
+    descriptor: |adapters_and_observations|::ImportAdapterDescriptor
 ) -> u8 {
-    |aao|::validate_scalar_import_contract(descriptor)
+    |adapters_and_observations|::validate_scalar_import_contract(descriptor)
 }
 
 public machine bv_summarize_fixed_array_aggregate(
-    element_summary: |ap|::IndexedNodeSummary,
+    element_summary: |aggregate_plans|::IndexedNodeSummary,
     array_length: u64
-) -> |ap|::AggregateSummaryResult {
-    |ap|::summarize_fixed_array_aggregate(element_summary, array_length)
+) -> |aggregate_plans|::AggregateSummaryResult {
+    |aggregate_plans|::summarize_fixed_array_aggregate(element_summary, array_length)
 }
 
 public machine bv_interpret_error_malformed(
     check_line: u32
-) -> |bve|::InterpretErrorRecord {
-    |bve|::interpret_error_malformed(check_line)
+) -> |boundary_value_errors|::InterpretErrorRecord {
+    |boundary_value_errors|::interpret_error_malformed(check_line)
 }
 
 public machine bv_private_sequential_memory_ordering(
     architecture: u8
-) -> |mol|::MemoryOrderingOption {
-    |mol|::private_sequential_memory_ordering(architecture)
+) -> |memory_ordering_and_layouts|::MemoryOrderingOption {
+    |memory_ordering_and_layouts|::private_sequential_memory_ordering(architecture)
 }
 
 public machine bv_add_custody_payload_bytes(
@@ -47,24 +47,25 @@ public machine bv_add_custody_payload_bytes(
 }
 
 public machine bv_build_aggregate_plan_with_scratch(
-    declarations: @[|ap|::AggregateTypeDecl],
+    declarations: @[|aggregate_plans|::AggregateTypeDecl],
     decl_count: u64,
-    fields: @[|ap|::AggregateFieldDecl],
-    cases: @[|ap|::AggregateCaseDecl],
+    fields: @[|aggregate_plans|::AggregateFieldDecl],
+    cases: @[|aggregate_plans|::AggregateCaseDecl],
     root_decl_index: u64,
     allow_cases: bool8,
-    out_nodes: @mutable [|ap|::AggregatePlanNode],
-    out_identity_table: @mutable |ap|::IdentityNodeTable,
+    out_nodes: @mutable [|aggregate_plans|::AggregatePlanNode],
+    out_identity_table: @mutable |aggregate_plans|::IdentityNodeTable,
     pending_decl: @mutable [u64],
     pending_finish: @mutable [bool8],
     active_ids: @mutable [u64],
     step_budget: u64
-) -> |ap|::AggregatePlanResult
+) -> |aggregate_plans|::AggregatePlanResult
     requires decl_count <= declarations.length
     requires root_decl_index < decl_count
-    reaches |vm|::OsPageMemory
-    ensures !result.is_valid || (result.node_count > 0u64 && result.node_count <= out_nodes.length && result.root_index == result.node_count - 1u64) {
-    |ap|::build_aggregate_plan_with_scratch(
+    reaches |virtual_memory|::OsPageMemory
+    ensures !result.is_valid || (result.node_count > 0u64 && result.node_count <= out_nodes.length && result.root_index == result.node_count - 1u64)
+{
+    |aggregate_plans|::build_aggregate_plan_with_scratch(
         declarations,
         decl_count,
         fields,
@@ -81,22 +82,23 @@ public machine bv_build_aggregate_plan_with_scratch(
 }
 
 public machine bv_expand_aggregate_scalar_fields_with_scratch(
-    declarations: @[|ap|::AggregateTypeDecl],
-    fields: @[|ap|::AggregateFieldDecl],
-    nodes: @[|ap|::AggregatePlanNode],
+    declarations: @[|aggregate_plans|::AggregateTypeDecl],
+    fields: @[|aggregate_plans|::AggregateFieldDecl],
+    nodes: @[|aggregate_plans|::AggregatePlanNode],
     node_count: u64,
     root_index: u64,
-    identity_table: @|ap|::IdentityNodeTable,
-    out_leaves: @mutable [|ap|::ExpectedScalarLeaf],
-    out_segments: @mutable [|ap|::CanonicalPathSegment],
-    visit_stack: @mutable [|ap|::ScalarVisitFrame],
-    path_stack: @mutable [|ap|::CanonicalPathSegment],
+    identity_table: @|aggregate_plans|::IdentityNodeTable,
+    out_leaves: @mutable [|aggregate_plans|::ExpectedScalarLeaf],
+    out_segments: @mutable [|aggregate_plans|::CanonicalPathSegment],
+    visit_stack: @mutable [|aggregate_plans|::ScalarVisitFrame],
+    path_stack: @mutable [|aggregate_plans|::CanonicalPathSegment],
     step_budget: u64
-) -> |ap|::ExpandScalarFieldsResult
+) -> |aggregate_plans|::ExpandScalarFieldsResult
     requires node_count <= nodes.length
     requires root_index < node_count
-    ensures !result.is_valid || (result.leaf_count <= out_leaves.length && result.segment_count <= out_segments.length) {
-    |ap|::expand_aggregate_scalar_fields_with_scratch(
+    ensures !result.is_valid || (result.leaf_count <= out_leaves.length && result.segment_count <= out_segments.length)
+{
+    |aggregate_plans|::expand_aggregate_scalar_fields_with_scratch(
         declarations,
         fields,
         nodes,
@@ -112,32 +114,33 @@ public machine bv_expand_aggregate_scalar_fields_with_scratch(
 }
 
 public machine bv_validate_aggregate_scalar_fields_with_scratch(
-    declarations: @[|ap|::AggregateTypeDecl],
+    declarations: @[|aggregate_plans|::AggregateTypeDecl],
     decl_count: u64,
-    fields: @[|ap|::AggregateFieldDecl],
-    cases: @[|ap|::AggregateCaseDecl],
+    fields: @[|aggregate_plans|::AggregateFieldDecl],
+    cases: @[|aggregate_plans|::AggregateCaseDecl],
     root_decl_index: u64,
     value_structural_type_id: u64,
     has_result_case: bool8,
     selected_case_id: u64,
-    supplied_fields: @mutable [|ap|::SuppliedScalarField],
+    supplied_fields: @mutable [|aggregate_plans|::SuppliedScalarField],
     supplied_count: u64,
-    supplied_segments: @[|ap|::CanonicalPathSegment],
+    supplied_segments: @[|aggregate_plans|::CanonicalPathSegment],
     pending_decl: @mutable [u64],
     pending_finish: @mutable [bool8],
     active_ids: @mutable [u64],
-    expected_leaves: @mutable [|ap|::ExpectedScalarLeaf],
-    expected_segments: @mutable [|ap|::CanonicalPathSegment],
-    visit_stack: @mutable [|ap|::ScalarVisitFrame],
-    path_stack: @mutable [|ap|::CanonicalPathSegment],
+    expected_leaves: @mutable [|aggregate_plans|::ExpectedScalarLeaf],
+    expected_segments: @mutable [|aggregate_plans|::CanonicalPathSegment],
+    visit_stack: @mutable [|aggregate_plans|::ScalarVisitFrame],
+    path_stack: @mutable [|aggregate_plans|::CanonicalPathSegment],
     plan_step_budget: u64,
     expand_step_budget: u64
 ) -> bool8
     requires decl_count <= declarations.length
     requires root_decl_index < decl_count
     requires supplied_count <= supplied_fields.length
-    reaches |vm|::OsPageMemory {
-    |ap|::validate_aggregate_scalar_fields_with_scratch(
+    reaches |virtual_memory|::OsPageMemory
+{
+    |aggregate_plans|::validate_aggregate_scalar_fields_with_scratch(
         declarations,
         decl_count,
         fields,

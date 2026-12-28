@@ -171,11 +171,15 @@ fn strict_substitution_preserves_existing_fixed_to_math_conclusion_projection() 
 fn a_fixed_premise_supplies_the_width_of_literal_order_endpoints() {
     // x <= 7 and x = 3 establish 3 <= 7 even when its literals carry no width.
     let integer = IntegerType::new(IntegerSign::Unsigned, 8).unwrap();
-    let fixed = |n| ScalarTerm::integer(integer, IntegerValue::Unsigned(n)).unwrap();
-    let x = ScalarTerm::value(ValueId::new(1).unwrap(), ScalarType::Integer(integer));
-    let relation = Proposition::LessOrEqual(x.clone(), fixed(7));
-    let equality = Proposition::Equal(x, fixed(3));
-    let math = |n| semantic_vocabulary::IntegerMathTerm::literal(IntegerValue::Unsigned(n));
+    let fixed = |integer_value| {
+        ScalarTerm::integer(integer, IntegerValue::Unsigned(integer_value)).unwrap()
+    };
+    let variable_term = ScalarTerm::value(ValueId::new(1).unwrap(), ScalarType::Integer(integer));
+    let relation = Proposition::LessOrEqual(variable_term.clone(), fixed(7));
+    let equality = Proposition::Equal(variable_term, fixed(3));
+    let math = |integer_value| {
+        semantic_vocabulary::IntegerMathTerm::literal(IntegerValue::Unsigned(integer_value))
+    };
     let check = |left, right| {
         super::integer_order_rules::endpoint_substitution(
             &relation,

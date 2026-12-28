@@ -2,7 +2,7 @@ use {psi_declaration_encoding}/error.omg as codec;
 use {psi_declaration_encoding}/declarations/places.omg;
 use {psi_declaration_encoding}/tags.omg;
 use {psi_declaration_encoding}/wire.omg;
-use codecs/storage/establish_reference.omg as refs;
+use codecs/storage/establish_reference.omg;
 
 public trait EstablishReferenceTests {
     machine run()
@@ -30,18 +30,18 @@ public machine test_rust_scalar_reference_and_next_operation()
     // only the integer tag leaves the next opcode three bytes out of place.
     let records: [u8; 41] = "\x6f\x01\0\0\0\0\0\0\0\x02\0\0\0\0\x03\0\0\0\0\0\0\0\x01\x02\x02\x40\0\x45\x01\0\0\0\0\0\0\0\x02\0\0\0\0";
     mutable reader: |wire|::WireReader;
-    mutable operation: |refs|::EstablishReference;
-    assert_true(|refs|::decode_establish_reference(@mutable reader, @records[..], @mutable operation) == |codec|::CODEC_OK);
+    mutable operation: |establish_reference|::EstablishReference;
+    assert_true(|establish_reference|::decode_establish_reference(@mutable reader, @records[..], @mutable operation) == |codec|::CODEC_OK);
     assert_true(reader.offset == 27 && operation.source.place == 1 && operation.source.access == |tags|::ACCESS_SHARED_BORROW);
     assert_true(operation.has_storage && operation.storage_view.byte_offset == 3 && operation.storage_view.has_scalar && !operation.storage_view.has_window);
     let scalar: |places|::ScalarTypeWire = operation.storage_view.stored_scalar;
     assert_true(scalar.tag == |places|::SCALAR_INTEGER && scalar.sub_tag == 2 && scalar.width_bits == 64);
     mutable output: [u8; 41];
     mutable writer: |wire|::WireWriter;
-    assert_true(|refs|::encode_establish_reference(@mutable writer, @mutable output[..], @operation) == |codec|::CODEC_OK && writer.offset == 27);
-    assert_true(|refs|::decode_establish_reference(@mutable reader, @records[..], @mutable operation) == |codec|::CODEC_OK);
+    assert_true(|establish_reference|::encode_establish_reference(@mutable writer, @mutable output[..], @operation) == |codec|::CODEC_OK && writer.offset == 27);
+    assert_true(|establish_reference|::decode_establish_reference(@mutable reader, @records[..], @mutable operation) == |codec|::CODEC_OK);
     assert_true(reader.offset == 41 && !operation.has_storage && !operation.storage_view.has_scalar && operation.source.place == 1);
-    assert_true(|refs|::encode_establish_reference(@mutable writer, @mutable output[..], @operation) == |codec|::CODEC_OK && writer.offset == 41);
+    assert_true(|establish_reference|::encode_establish_reference(@mutable writer, @mutable output[..], @operation) == |codec|::CODEC_OK && writer.offset == 41);
     assert_true(matches_export(@records[..], @output[..], 41));
 }
 
@@ -68,8 +68,8 @@ public machine test_runtime_window_and_aggregate()
     // fixed-range aggregate reference from fixed_layout_byte_roundtrip.
     let records: [u8; 79] = "\x6f\x01\0\0\0\0\0\0\0\x02\0\0\0\0\x01\0\0\0\0\0\0\0\x02\x04\0\0\0\0\0\0\0\x02\0\0\0\0\0\0\0\x6f\x01\0\0\0\0\0\0\0\x03\x01\0\0\0\x04\x01\0\0\0\0\0\0\0\x06\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0\0";
     mutable reader: |wire|::WireReader;
-    mutable operation: |refs|::EstablishReference;
-    assert_true(|refs|::decode_establish_reference(@mutable reader, @records[..], @mutable operation) == |codec|::CODEC_OK);
+    mutable operation: |establish_reference|::EstablishReference;
+    assert_true(|establish_reference|::decode_establish_reference(@mutable reader, @records[..], @mutable operation) == |codec|::CODEC_OK);
     assert_true(reader.offset == 39 && operation.has_storage && operation.storage_view.byte_offset == 1 && operation.storage_view.has_window && !operation.storage_view.has_scalar);
     assert_true(operation.storage_view.window_end == 4 && operation.storage_view.window_obligation == 2);
     mutable writer: |wire|::WireWriter;
@@ -77,15 +77,15 @@ public machine test_runtime_window_and_aggregate()
     output[0] = 77;
     operation.storage_view.has_scalar = true;
     operation.storage_view.stored_scalar.tag = |places|::SCALAR_BOOLEAN;
-    assert_true(|refs|::encode_establish_reference(@mutable writer, @mutable output[..], @operation) == |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
+    assert_true(|establish_reference|::encode_establish_reference(@mutable writer, @mutable output[..], @operation) == |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
     assert_true(writer.offset == 0 && output[0] == 77);
     operation.storage_view.has_scalar = false;
-    assert_true(|refs|::encode_establish_reference(@mutable writer, @mutable output[..], @operation) == |codec|::CODEC_OK && writer.offset == 39);
-    assert_true(|refs|::decode_establish_reference(@mutable reader, @records[..], @mutable operation) == |codec|::CODEC_OK);
+    assert_true(|establish_reference|::encode_establish_reference(@mutable writer, @mutable output[..], @operation) == |codec|::CODEC_OK && writer.offset == 39);
+    assert_true(|establish_reference|::decode_establish_reference(@mutable reader, @records[..], @mutable operation) == |codec|::CODEC_OK);
     assert_true(reader.offset == 79 && operation.has_storage && !operation.storage_view.has_scalar && !operation.storage_view.has_window);
     assert_true(operation.source.access == |tags|::ACCESS_MUTABLE_BORROW && operation.source.path.len == 1 && operation.source.path.segments[0].tag == |places|::SEG_FIXED_RANGE);
     assert_true(operation.source.path.segments[0].u64_a == 1 && operation.source.path.segments[0].u64_b == 6);
-    assert_true(|refs|::encode_establish_reference(@mutable writer, @mutable output[..], @operation) == |codec|::CODEC_OK && writer.offset == 79);
+    assert_true(|establish_reference|::encode_establish_reference(@mutable writer, @mutable output[..], @operation) == |codec|::CODEC_OK && writer.offset == 79);
     assert_true(matches_export(@records[..], @output[..], 79));
 }
 
@@ -130,10 +130,10 @@ public machine test_reference_refusals()
         expected: u8
     ) -> bool8 {
         mutable cursor: |wire|::WireReader = |wire|::WireReader { offset: 1 };
-        mutable operation: |refs|::EstablishReference;
+        mutable operation: |establish_reference|::EstablishReference;
         operation.source.place = 17;
         operation.storage_view.byte_offset = 19;
-        let status: u8 = |refs|::decode_establish_reference(@mutable cursor, bytes, @mutable operation);
+        let status: u8 = |establish_reference|::decode_establish_reference(@mutable cursor, bytes, @mutable operation);
         status == expected && cursor.offset == 1 && operation.source.place == 17 && operation.storage_view.byte_offset == 19
     }
 

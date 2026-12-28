@@ -367,9 +367,9 @@ machine unit_written_by_store(
     unit_value: u32,
     mask: StoreWriteMask,
     store_clobbers: @[u32],
-    addr_clobbers: @[u32],
-    store_imp_defs: @[u32],
-    addr_imp_defs: @[u32]
+    address_clobbers: @[u32],
+    store_imp_definitions: @[u32],
+    address_imp_definitions: @[u32]
 ) -> bool8 {
     let outcome: bool8 = match unit_value < 64u32 {
         true -> (mask.lo & (1u64 << (unit_value as u64))) != 0u64,
@@ -377,11 +377,11 @@ machine unit_written_by_store(
             match unit_value < 128u32 {
                 true -> (mask.hi & (1u64 << ((unit_value - 64u32) as u64))) != 0u64,
                 false ->
-                    mask.has_high && (unit_in_slice(store_clobbers, 0u64, unit_value) || unit_in_slice(addr_clobbers, 0u64, unit_value) || unit_in_slice(
-                        store_imp_defs,
+                    mask.has_high && (unit_in_slice(store_clobbers, 0u64, unit_value) || unit_in_slice(address_clobbers, 0u64, unit_value) || unit_in_slice(
+                        store_imp_definitions,
                         0u64,
                         unit_value
-                    ) || unit_in_slice(addr_imp_defs, 0u64, unit_value))
+                    ) || unit_in_slice(address_imp_definitions, 0u64, unit_value))
             }
     };
     outcome
@@ -393,9 +393,9 @@ machine any_unit_in_range_written(
     end: u64,
     mask: StoreWriteMask,
     store_clobbers: @[u32],
-    addr_clobbers: @[u32],
-    store_imp_defs: @[u32],
-    addr_imp_defs: @[u32]
+    address_clobbers: @[u32],
+    store_imp_definitions: @[u32],
+    address_imp_definitions: @[u32]
 ) -> bool8
     requires end <= pool.length
     requires index <= end
@@ -404,9 +404,10 @@ machine any_unit_in_range_written(
     let outcome: bool8 = match index < end {
         false -> false,
         true ->
-            match unit_written_by_store(pool[index], mask, store_clobbers, addr_clobbers, store_imp_defs, addr_imp_defs) {
+            match unit_written_by_store(pool[index], mask, store_clobbers, address_clobbers, store_imp_definitions, address_imp_definitions) {
                 true -> true,
-                false -> any_unit_in_range_written(pool, index + 1u64, end, mask, store_clobbers, addr_clobbers, store_imp_defs, addr_imp_defs)
+                false ->
+                    any_unit_in_range_written(pool, index + 1u64, end, mask, store_clobbers, address_clobbers, store_imp_definitions, address_imp_definitions)
             }
     };
     outcome
@@ -420,9 +421,9 @@ machine any_class_view_written(
     write_units_pool: @[u32],
     mask: StoreWriteMask,
     store_clobbers: @[u32],
-    addr_clobbers: @[u32],
-    store_imp_defs: @[u32],
-    addr_imp_defs: @[u32]
+    address_clobbers: @[u32],
+    store_imp_definitions: @[u32],
+    address_imp_definitions: @[u32]
 ) -> bool8
     requires index <= class_view_ids.length
     terminates by class_view_ids.length - index
@@ -431,11 +432,11 @@ machine any_class_view_written(
         false -> false,
         true -> {
             let vid: u32 = class_view_ids[index];
-            let vid_idx: u64 = vid as u64;
-            let hit: bool8 = match vid_idx < views.length {
+            let vid_index: u64 = vid as u64;
+            let hit: bool8 = match vid_index < views.length {
                 false -> false,
                 true -> {
-                    let value: ClassViewRow = views[vid_idx];
+                    let value: ClassViewRow = views[vid_index];
                     match value.view_id == vid && value.allocatable && value.units_start <= units_pool.length && value.units_len <= units_pool.length - value.units_start
                             && value.write_units_start <= write_units_pool.length && value.write_units_len <= write_units_pool.length - value.write_units_start {
                         false -> false,
@@ -446,18 +447,18 @@ machine any_class_view_written(
                                 value.units_start + value.units_len,
                                 mask,
                                 store_clobbers,
-                                addr_clobbers,
-                                store_imp_defs,
-                                addr_imp_defs
+                                address_clobbers,
+                                store_imp_definitions,
+                                address_imp_definitions
                             ) || any_unit_in_range_written(
                                 write_units_pool,
                                 value.write_units_start,
                                 value.write_units_start + value.write_units_len,
                                 mask,
                                 store_clobbers,
-                                addr_clobbers,
-                                store_imp_defs,
-                                addr_imp_defs
+                                address_clobbers,
+                                store_imp_definitions,
+                                address_imp_definitions
                             )
                     }
                 }
@@ -473,9 +474,9 @@ machine any_class_view_written(
                         write_units_pool,
                         mask,
                         store_clobbers,
-                        addr_clobbers,
-                        store_imp_defs,
-                        addr_imp_defs
+                        address_clobbers,
+                        store_imp_definitions,
+                        address_imp_definitions
                     )
             }
         }
@@ -579,42 +580,42 @@ machine slice_contains_u32(
 }
 
 machine resolve_chunks_step(
-    req: StructuralUseRequest,
+    request: StructuralUseRequest,
     accesses: @[EdgeChunkAccessRow],
     index: u64,
     offset: u32,
     pinned: bool8,
     has_first: bool8,
-    first_pos: u64,
-    out_loads: @mutable [u32],
-    loads_len: u64,
+    first_position: u64,
+    output_loads: @mutable [u32],
+    loads_length: u64,
     seen_reads: @mutable [u32],
-    seen_len: u64
+    seen_length: u64
 ) -> StructuralUseOutcome
     requires index <= accesses.length
-    requires loads_len <= out_loads.length
-    requires seen_len <= seen_reads.length
+    requires loads_length <= output_loads.length
+    requires seen_length <= seen_reads.length
     terminates by accesses.length - index
 {
     let outcome: StructuralUseOutcome = match index < accesses.length {
         false ->
-            match offset == req.byte_size && has_first {
+            match offset == request.byte_size && has_first {
                 false ->
                     StructuralUseOutcome {
                         status: SU_ERR_UNSUPPORTED_USE,
-                        loads_len: loads_len,
+                        loads_len: loads_length,
                         first_pos: 0u64,
                         dedicated_reload: false,
                         sets_end_of_block: false
                     },
                 true -> {
-                    let close_forces: bool8 = req.has_last_span_close && req.last_span_close >= first_pos;
-                    let multi_forces: bool8 = loads_len > 1u64 && (!req.block_shared_reload || pinned);
+                    let close_forces: bool8 = request.has_last_span_close && request.last_span_close >= first_position;
+                    let multi_forces: bool8 = loads_length > 1u64 && (!request.block_shared_reload || pinned);
                     let dedicated: bool8 = close_forces || multi_forces;
                     StructuralUseOutcome {
                         status: SU_OK,
-                        loads_len: loads_len,
-                        first_pos: first_pos,
+                        loads_len: loads_length,
+                        first_pos: first_position,
                         dedicated_reload: dedicated,
                         sets_end_of_block: dedicated
                     }
@@ -622,143 +623,156 @@ machine resolve_chunks_step(
             },
         true -> {
             let row: EdgeChunkAccessRow = accesses[index];
-            let in_window: bool8 = row.edge_id == req.edge_id && row.slot_id == req.slot_id && row.role_matches && row.byte_offset >= req.source_byte_offset
-                && (row.byte_offset - req.source_byte_offset) < req.byte_size && row.in_block;
+            let in_window: bool8 = row.edge_id == request.edge_id && row.slot_id == request.slot_id && row.role_matches && row.byte_offset >= request.source_byte_offset
+                && (row.byte_offset - request.source_byte_offset) < request.byte_size && row.in_block;
             match in_window {
-                false -> resolve_chunks_step(req, accesses, index + 1u64, offset, pinned, has_first, first_pos, out_loads, loads_len, seen_reads, seen_len),
+                false ->
+                    resolve_chunks_step(
+                        request,
+                        accesses,
+                        index + 1u64,
+                        offset,
+                        pinned,
+                        has_first,
+                        first_position,
+                        output_loads,
+                        loads_length,
+                        seen_reads,
+                        seen_length
+                    ),
                 true ->
                     match is_byte_copy(row.inst_kind) {
                         true ->
-                            match !row.snapshot_matched || slice_contains_u32(seen_reads, 0u64, seen_len, row.inst_id) {
+                            match !row.snapshot_matched || slice_contains_u32(seen_reads, 0u64, seen_length, row.inst_id) {
                                 true ->
                                     resolve_chunks_step(
-                                        req,
+                                        request,
                                         accesses,
                                         index + 1u64,
                                         offset,
                                         pinned,
                                         has_first,
-                                        first_pos,
-                                        out_loads,
-                                        loads_len,
+                                        first_position,
+                                        output_loads,
+                                        loads_length,
                                         seen_reads,
-                                        seen_len
+                                        seen_length
                                     ),
                                 false ->
-                                    match offset == 0u32 && row.byte_offset == req.source_byte_offset && row.byte_count == req.byte_size {
+                                    match offset == 0u32 && row.byte_offset == request.source_byte_offset && row.byte_count == request.byte_size {
                                         false ->
                                             StructuralUseOutcome {
                                                 status: SU_ERR_UNSUPPORTED_USE,
-                                                loads_len: loads_len,
+                                                loads_len: loads_length,
                                                 first_pos: 0u64,
                                                 dedicated_reload: false,
                                                 sets_end_of_block: false
                                             },
                                         true ->
-                                            match loads_len < out_loads.length && seen_len < seen_reads.length {
+                                            match loads_length < output_loads.length && seen_length < seen_reads.length {
                                                 false ->
                                                     StructuralUseOutcome {
                                                         status: SU_ERR_OUTPUT_CAPACITY,
-                                                        loads_len: loads_len,
+                                                        loads_len: loads_length,
                                                         first_pos: 0u64,
                                                         dedicated_reload: false,
                                                         sets_end_of_block: false
                                                     },
                                                 true -> {
-                                                    out_loads[loads_len] = row.snapshot_use_inst_id;
-                                                    seen_reads[seen_len] = row.inst_id;
-                                                    let next_first: u64 = match !has_first || row.snapshot_use_pos < first_pos {
+                                                    output_loads[loads_length] = row.snapshot_use_inst_id;
+                                                    seen_reads[seen_length] = row.inst_id;
+                                                    let next_first: u64 = match !has_first || row.snapshot_use_pos < first_position {
                                                         true -> row.snapshot_use_pos,
-                                                        false -> first_pos
+                                                        false -> first_position
                                                     };
                                                     resolve_chunks_step(
-                                                        req,
+                                                        request,
                                                         accesses,
                                                         index + 1u64,
-                                                        req.byte_size,
+                                                        request.byte_size,
                                                         pinned || row.snapshot_op0_fixed,
                                                         true,
                                                         next_first,
-                                                        out_loads,
-                                                        loads_len + 1u64,
+                                                        output_loads,
+                                                        loads_length + 1u64,
                                                         seen_reads,
-                                                        seen_len + 1u64
+                                                        seen_length + 1u64
                                                     )
                                                 }
                                             }
                                     }
                             },
                         false ->
-                            match !row.op0_is_victim || slice_contains_u32(seen_reads, 0u64, seen_len, row.inst_id) {
+                            match !row.op0_is_victim || slice_contains_u32(seen_reads, 0u64, seen_length, row.inst_id) {
                                 true ->
                                     resolve_chunks_step(
-                                        req,
+                                        request,
                                         accesses,
                                         index + 1u64,
                                         offset,
                                         pinned,
                                         has_first,
-                                        first_pos,
-                                        out_loads,
-                                        loads_len,
+                                        first_position,
+                                        output_loads,
+                                        loads_length,
                                         seen_reads,
-                                        seen_len
+                                        seen_length
                                     ),
                                 false -> {
-                                    let width: u8 = next_chunk_width(req.byte_size, offset);
+                                    let width: u8 = next_chunk_width(request.byte_size, offset);
                                     let width_u32: u32 = width as u32;
-                                    match width == 0u8 || req.source_byte_offset > SU_U32_MAX - offset {
+                                    match width == 0u8 || request.source_byte_offset > SU_U32_MAX - offset {
                                         true ->
                                             StructuralUseOutcome {
                                                 status: SU_ERR_UNSUPPORTED_USE,
-                                                loads_len: loads_len,
+                                                loads_len: loads_length,
                                                 first_pos: 0u64,
                                                 dedicated_reload: false,
                                                 sets_end_of_block: false
                                             },
                                         false -> {
-                                            let expected_off: u32 = req.source_byte_offset + offset;
+                                            let expected_offset: u32 = request.source_byte_offset + offset;
                                             let expected_kind: u8 = expected_load_kind_for_chunk(width);
-                                            let valid_chunk: bool8 = row.byte_offset == expected_off && row.byte_count == width_u32 && row.inst_kind == expected_kind
-                                                && row.inst_byte_offset == expected_off && row.op0_is_use;
+                                            let valid_chunk: bool8 = row.byte_offset == expected_offset && row.byte_count == width_u32 && row.inst_kind == expected_kind
+                                                && row.inst_byte_offset == expected_offset && row.op0_is_use;
                                             match valid_chunk {
                                                 false ->
                                                     StructuralUseOutcome {
                                                         status: SU_ERR_UNSUPPORTED_USE,
-                                                        loads_len: loads_len,
+                                                        loads_len: loads_length,
                                                         first_pos: 0u64,
                                                         dedicated_reload: false,
                                                         sets_end_of_block: false
                                                     },
                                                 true ->
-                                                    match loads_len < out_loads.length && seen_len < seen_reads.length && offset <= SU_U32_MAX - width_u32 {
+                                                    match loads_length < output_loads.length && seen_length < seen_reads.length && offset <= SU_U32_MAX - width_u32 {
                                                         false ->
                                                             StructuralUseOutcome {
                                                                 status: SU_ERR_OUTPUT_CAPACITY,
-                                                                loads_len: loads_len,
+                                                                loads_len: loads_length,
                                                                 first_pos: 0u64,
                                                                 dedicated_reload: false,
                                                                 sets_end_of_block: false
                                                             },
                                                         true -> {
-                                                            out_loads[loads_len] = row.inst_id;
-                                                            seen_reads[seen_len] = row.inst_id;
-                                                            let next_first: u64 = match !has_first || row.inst_pos < first_pos {
+                                                            output_loads[loads_length] = row.inst_id;
+                                                            seen_reads[seen_length] = row.inst_id;
+                                                            let next_first: u64 = match !has_first || row.inst_pos < first_position {
                                                                 true -> row.inst_pos,
-                                                                false -> first_pos
+                                                                false -> first_position
                                                             };
                                                             resolve_chunks_step(
-                                                                req,
+                                                                request,
                                                                 accesses,
                                                                 index + 1u64,
                                                                 offset + width_u32,
                                                                 pinned || row.op0_fixed_view,
                                                                 true,
                                                                 next_first,
-                                                                out_loads,
-                                                                loads_len + 1u64,
+                                                                output_loads,
+                                                                loads_length + 1u64,
                                                                 seen_reads,
-                                                                seen_len + 1u64
+                                                                seen_length + 1u64
                                                             )
                                                         }
                                                     }

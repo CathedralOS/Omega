@@ -1,4 +1,4 @@
-use hosted_entry.omg as he;
+use hosted_entry.omg;
 
 public const WI_STATUS_OK: u64 = 0u64;
 public const WI_STATUS_CAPACITY_EXCEEDED: u64 = 1u64;
@@ -29,7 +29,7 @@ public data AuxStepRow [copy] {
 public data AuxExportResult [copy] {
     status: u64;
     step_count: u64;
-    effects: |he|::StateEffectsMask;
+    effects: |hosted_entry|::StateEffectsMask;
 }
 
 public machine empty_step(
@@ -52,14 +52,14 @@ machine push_step(
         false -> AuxExportResult {
                 status: WI_STATUS_CAPACITY_EXCEEDED,
                 step_count: count,
-                effects: |he|::empty_effects()
+                effects: |hosted_entry|::empty_effects()
             },
         true -> {
             steps[count] = row;
             AuxExportResult {
                 status: WI_STATUS_OK,
                 step_count: count + 1u64,
-                effects: |he|::empty_effects()
+                effects: |hosted_entry|::empty_effects()
             }
         }
     };
@@ -68,75 +68,77 @@ machine push_step(
 
 machine step_effect(
     row: AuxStepRow
-) -> |he|::StateEffectsMask {
-    let outcome: |he|::StateEffectsMask = match row.step_kind {
-        0u64 -> |he|::StateEffectsMask {
-                reads_mask: |he|::reg_bit(row.dst_reg),
+) -> |hosted_entry|::StateEffectsMask {
+    let outcome: |hosted_entry|::StateEffectsMask = match row.step_kind {
+        0u64 ->
+            |hosted_entry|::StateEffectsMask {
+                reads_mask: |hosted_entry|::reg_bit(row.dst_reg),
                 writes_mask: 0u64,
                 used_state: 0u16,
-                clobbered_state: |he|::STATE_FLAGS
+                clobbered_state: |hosted_entry|::STATE_FLAGS
             },
         1u64 ->
-            |he|::StateEffectsMask {
-                reads_mask: |he|::reg_bit(row.src_reg),
-                writes_mask: |he|::reg_bit(row.dst_reg),
+            |hosted_entry|::StateEffectsMask {
+                reads_mask: |hosted_entry|::reg_bit(row.src_reg),
+                writes_mask: |hosted_entry|::reg_bit(row.dst_reg),
                 used_state: 0u16,
                 clobbered_state: 0u16
             },
         2u64 ->
-            |he|::StateEffectsMask {
-                reads_mask: |he|::reg_bit(row.dst_reg),
-                writes_mask: |he|::reg_bit(row.dst_reg),
+            |hosted_entry|::StateEffectsMask {
+                reads_mask: |hosted_entry|::reg_bit(row.dst_reg),
+                writes_mask: |hosted_entry|::reg_bit(row.dst_reg),
                 used_state: 0u16,
-                clobbered_state: |he|::STATE_FLAGS
+                clobbered_state: |hosted_entry|::STATE_FLAGS
             },
         3u64 ->
-            |he|::StateEffectsMask {
-                reads_mask: |he|::reg_bit(row.dst_reg),
-                writes_mask: |he|::reg_bit(row.dst_reg),
+            |hosted_entry|::StateEffectsMask {
+                reads_mask: |hosted_entry|::reg_bit(row.dst_reg),
+                writes_mask: |hosted_entry|::reg_bit(row.dst_reg),
                 used_state: 0u16,
-                clobbered_state: |he|::STATE_FLAGS
+                clobbered_state: |hosted_entry|::STATE_FLAGS
             },
         4u64 ->
-            |he|::StateEffectsMask {
-                reads_mask: |he|::reg_bit(row.dst_reg) | |he|::reg_bit(row.src_reg),
-                writes_mask: |he|::reg_bit(row.dst_reg),
+            |hosted_entry|::StateEffectsMask {
+                reads_mask: |hosted_entry|::reg_bit(row.dst_reg) | |hosted_entry|::reg_bit(row.src_reg),
+                writes_mask: |hosted_entry|::reg_bit(row.dst_reg),
                 used_state: 0u16,
-                clobbered_state: |he|::STATE_FLAGS
+                clobbered_state: |hosted_entry|::STATE_FLAGS
             },
         5u64 ->
-            |he|::StateEffectsMask {
-                reads_mask: |he|::reg_bit(row.dst_reg),
-                writes_mask: |he|::reg_bit(row.dst_reg),
+            |hosted_entry|::StateEffectsMask {
+                reads_mask: |hosted_entry|::reg_bit(row.dst_reg),
+                writes_mask: |hosted_entry|::reg_bit(row.dst_reg),
                 used_state: 0u16,
                 clobbered_state: 0u16
             },
-        6u64 -> |he|::StateEffectsMask {
-                reads_mask: |he|::reg_bit(row.dst_reg),
+        6u64 ->
+            |hosted_entry|::StateEffectsMask {
+                reads_mask: |hosted_entry|::reg_bit(row.dst_reg),
                 writes_mask: 0u64,
                 used_state: 0u16,
-                clobbered_state: |he|::STATE_FLAGS
+                clobbered_state: |hosted_entry|::STATE_FLAGS
             },
         7u64 ->
-            |he|::StateEffectsMask {
-                reads_mask: |he|::reg_bit(|he|::REG_X86_RSP),
-                writes_mask: |he|::reg_bit(|he|::REG_X86_RSP),
-                used_state: |he|::STATE_STACK_POINTER,
-                clobbered_state: |he|::STATE_STACK_POINTER | |he|::STATE_INSTRUCTION_POINTER
+            |hosted_entry|::StateEffectsMask {
+                reads_mask: |hosted_entry|::reg_bit(|hosted_entry|::REG_X86_RSP),
+                writes_mask: |hosted_entry|::reg_bit(|hosted_entry|::REG_X86_RSP),
+                used_state: |hosted_entry|::STATE_STACK_POINTER,
+                clobbered_state: |hosted_entry|::STATE_STACK_POINTER | |hosted_entry|::STATE_INSTRUCTION_POINTER
             },
         9u64 -> {
             let used: u16 = match row.cond_kind == BR_UNCONDITIONAL {
                 true -> 0u16,
-                false -> |he|::STATE_FLAGS
+                false -> |hosted_entry|::STATE_FLAGS
             };
-            |he|::StateEffectsMask {
+            |hosted_entry|::StateEffectsMask {
                 reads_mask: 0u64,
                 writes_mask: 0u64,
                 used_state: used,
-                clobbered_state: |he|::STATE_INSTRUCTION_POINTER
+                clobbered_state: |hosted_entry|::STATE_INSTRUCTION_POINTER
             }
         },
-        _ -> |he|::empty_effects()
+        _ -> |hosted_entry|::empty_effects()
     };
     outcome
 }
@@ -145,16 +147,16 @@ machine accumulate_aux_effects_step(
     steps: @[AuxStepRow],
     cursor: u64,
     end: u64,
-    accumulator: |he|::StateEffectsMask
-) -> |he|::StateEffectsMask
+    accumulator: |hosted_entry|::StateEffectsMask
+) -> |hosted_entry|::StateEffectsMask
     requires end <= steps.length
     requires cursor <= end
     terminates by end - cursor
 {
-    let outcome: |he|::StateEffectsMask = match cursor < end {
+    let outcome: |hosted_entry|::StateEffectsMask = match cursor < end {
         false -> accumulator,
         true -> {
-            let next: |he|::StateEffectsMask = |he|::merge_effects(accumulator, step_effect(steps[cursor]));
+            let next: |hosted_entry|::StateEffectsMask = |hosted_entry|::merge_effects(accumulator, step_effect(steps[cursor]));
             accumulate_aux_effects_step(steps, cursor + 1u64, end, next)
         }
     };
@@ -169,23 +171,23 @@ machine emit_make_class_branch(
     mask: u32,
     shift: u32
 ) -> AuxExportResult {
-    let first_value: AuxExportResult = push_step(
+    let after_compare: AuxExportResult = push_step(
         steps,
         count,
         AuxStepRow {
             step_kind: STEP_COMPARE,
-            dst_reg: |he|::REG_X86_RCX,
+            dst_reg: |hosted_entry|::REG_X86_RCX,
             src_reg: 0u64,
             imm_or_target: limit,
             cond_kind: 0u64
         }
     );
-    let outcome: AuxExportResult = match first_value.status == WI_STATUS_OK {
-        false -> first_value,
+    let outcome: AuxExportResult = match after_compare.status == WI_STATUS_OK {
+        false -> after_compare,
         true -> {
-            let second_value: AuxExportResult = push_step(
+            let after_branch: AuxExportResult = push_step(
                 steps,
-                first_value.step_count,
+                after_compare.step_count,
                 AuxStepRow {
                     step_kind: STEP_BRANCH,
                     dst_reg: 0u64,
@@ -194,68 +196,68 @@ machine emit_make_class_branch(
                     cond_kind: BR_UNSIGNED_GE
                 }
             );
-            match second_value.status == WI_STATUS_OK {
-                false -> second_value,
+            match after_branch.status == WI_STATUS_OK {
+                false -> after_branch,
                 true -> {
-                    let r2: AuxExportResult = push_step(
+                    let after_move: AuxExportResult = push_step(
                         steps,
-                        second_value.step_count,
+                        after_branch.step_count,
                         AuxStepRow {
                             step_kind: STEP_MOVE,
-                            dst_reg: |he|::REG_X86_RAX,
-                            src_reg: |he|::REG_X86_RDX,
+                            dst_reg: |hosted_entry|::REG_X86_RAX,
+                            src_reg: |hosted_entry|::REG_X86_RDX,
                             imm_or_target: 0u32,
                             cond_kind: 0u64
                         }
                     );
-                    match r2.status == WI_STATUS_OK {
-                        false -> r2,
+                    match after_move.status == WI_STATUS_OK {
+                        false -> after_move,
                         true -> {
-                            let r3: AuxExportResult = push_step(
+                            let after_and: AuxExportResult = push_step(
                                 steps,
-                                r2.step_count,
+                                after_move.step_count,
                                 AuxStepRow {
                                     step_kind: STEP_AND,
-                                    dst_reg: |he|::REG_X86_RAX,
+                                    dst_reg: |hosted_entry|::REG_X86_RAX,
                                     src_reg: 0u64,
                                     imm_or_target: mask,
                                     cond_kind: 0u64
                                 }
                             );
-                            match r3.status == WI_STATUS_OK {
-                                false -> r3,
+                            match after_and.status == WI_STATUS_OK {
+                                false -> after_and,
                                 true -> {
-                                    let r4: AuxExportResult = push_step(
+                                    let after_shift_left: AuxExportResult = push_step(
                                         steps,
-                                        r3.step_count,
+                                        after_and.step_count,
                                         AuxStepRow {
                                             step_kind: STEP_SHIFT_LEFT,
-                                            dst_reg: |he|::REG_X86_RCX,
+                                            dst_reg: |hosted_entry|::REG_X86_RCX,
                                             src_reg: 0u64,
                                             imm_or_target: shift,
                                             cond_kind: 0u64
                                         }
                                     );
-                                    match r4.status == WI_STATUS_OK {
-                                        false -> r4,
+                                    match after_shift_left.status == WI_STATUS_OK {
+                                        false -> after_shift_left,
                                         true -> {
-                                            let r5: AuxExportResult = push_step(
+                                            let after_or: AuxExportResult = push_step(
                                                 steps,
-                                                r4.step_count,
+                                                after_shift_left.step_count,
                                                 AuxStepRow {
                                                     step_kind: STEP_OR,
-                                                    dst_reg: |he|::REG_X86_RAX,
-                                                    src_reg: |he|::REG_X86_RCX,
+                                                    dst_reg: |hosted_entry|::REG_X86_RAX,
+                                                    src_reg: |hosted_entry|::REG_X86_RCX,
                                                     imm_or_target: 0u32,
                                                     cond_kind: 0u64
                                                 }
                                             );
-                                            match r5.status == WI_STATUS_OK {
-                                                false -> r5,
+                                            match after_or.status == WI_STATUS_OK {
+                                                false -> after_or,
                                                 true -> {
-                                                    let r6: AuxExportResult = push_step(
+                                                    let after_branch_2: AuxExportResult = push_step(
                                                         steps,
-                                                        r5.step_count,
+                                                        after_or.step_count,
                                                         AuxStepRow {
                                                             step_kind: STEP_BRANCH,
                                                             dst_reg: 0u64,
@@ -264,12 +266,12 @@ machine emit_make_class_branch(
                                                             cond_kind: BR_UNCONDITIONAL
                                                         }
                                                     );
-                                                    match r6.status == WI_STATUS_OK {
-                                                        false -> r6,
+                                                    match after_branch_2.status == WI_STATUS_OK {
+                                                        false -> after_branch_2,
                                                         true ->
                                                             push_step(
                                                                 steps,
-                                                                r6.step_count,
+                                                                after_branch_2.step_count,
                                                                 AuxStepRow {
                                                                     step_kind: STEP_LABEL,
                                                                     dst_reg: 0u64,
@@ -297,49 +299,63 @@ machine emit_make_class_branch(
 public machine plan_windows_internet_make_address(
     steps_out: @mutable [AuxStepRow]
 ) -> AuxExportResult {
-    let first_value: AuxExportResult = emit_make_class_branch(steps_out, 0u64, 0u32, 128u32, 16777215u32, 24u32);
-    let outcome: AuxExportResult = match first_value.status == WI_STATUS_OK {
-        false -> first_value,
+    let after_make_class_branch: AuxExportResult = emit_make_class_branch(steps_out, 0u64, 0u32, 128u32, 16777215u32, 24u32);
+    let outcome: AuxExportResult = match after_make_class_branch.status == WI_STATUS_OK {
+        false -> after_make_class_branch,
         true -> {
-            let second_value: AuxExportResult = emit_make_class_branch(steps_out, first_value.step_count, 1u32, 65536u32, 65535u32, 16u32);
-            match second_value.status == WI_STATUS_OK {
-                false -> second_value,
+            let after_make_class_branch_2: AuxExportResult = emit_make_class_branch(
+                steps_out,
+                after_make_class_branch.step_count,
+                1u32,
+                65536u32,
+                65535u32,
+                16u32
+            );
+            match after_make_class_branch_2.status == WI_STATUS_OK {
+                false -> after_make_class_branch_2,
                 true -> {
-                    let r2: AuxExportResult = emit_make_class_branch(steps_out, second_value.step_count, 2u32, 16777216u32, 255u32, 8u32);
-                    match r2.status == WI_STATUS_OK {
-                        false -> r2,
+                    let after_make_class_branch_3: AuxExportResult = emit_make_class_branch(
+                        steps_out,
+                        after_make_class_branch_2.step_count,
+                        2u32,
+                        16777216u32,
+                        255u32,
+                        8u32
+                    );
+                    match after_make_class_branch_3.status == WI_STATUS_OK {
+                        false -> after_make_class_branch_3,
                         true -> {
-                            let r3: AuxExportResult = push_step(
+                            let after_move: AuxExportResult = push_step(
                                 steps_out,
-                                r2.step_count,
+                                after_make_class_branch_3.step_count,
                                 AuxStepRow {
                                     step_kind: STEP_MOVE,
-                                    dst_reg: |he|::REG_X86_RAX,
-                                    src_reg: |he|::REG_X86_RCX,
+                                    dst_reg: |hosted_entry|::REG_X86_RAX,
+                                    src_reg: |hosted_entry|::REG_X86_RCX,
                                     imm_or_target: 0u32,
                                     cond_kind: 0u64
                                 }
                             );
-                            match r3.status == WI_STATUS_OK {
-                                false -> r3,
+                            match after_move.status == WI_STATUS_OK {
+                                false -> after_move,
                                 true -> {
-                                    let r4: AuxExportResult = push_step(
+                                    let after_or: AuxExportResult = push_step(
                                         steps_out,
-                                        r3.step_count,
+                                        after_move.step_count,
                                         AuxStepRow {
                                             step_kind: STEP_OR,
-                                            dst_reg: |he|::REG_X86_RAX,
-                                            src_reg: |he|::REG_X86_RDX,
+                                            dst_reg: |hosted_entry|::REG_X86_RAX,
+                                            src_reg: |hosted_entry|::REG_X86_RDX,
                                             imm_or_target: 0u32,
                                             cond_kind: 0u64
                                         }
                                     );
-                                    match r4.status == WI_STATUS_OK {
-                                        false -> r4,
+                                    match after_or.status == WI_STATUS_OK {
+                                        false -> after_or,
                                         true -> {
-                                            let r5: AuxExportResult = push_step(
+                                            let after_label: AuxExportResult = push_step(
                                                 steps_out,
-                                                r4.step_count,
+                                                after_or.step_count,
                                                 AuxStepRow {
                                                     step_kind: STEP_LABEL,
                                                     dst_reg: 0u64,
@@ -348,26 +364,26 @@ public machine plan_windows_internet_make_address(
                                                     cond_kind: 0u64
                                                 }
                                             );
-                                            match r5.status == WI_STATUS_OK {
-                                                false -> r5,
+                                            match after_label.status == WI_STATUS_OK {
+                                                false -> after_label,
                                                 true -> {
-                                                    let r6: AuxExportResult = push_step(
+                                                    let after_byte_swap: AuxExportResult = push_step(
                                                         steps_out,
-                                                        r5.step_count,
+                                                        after_label.step_count,
                                                         AuxStepRow {
                                                             step_kind: STEP_BYTE_SWAP,
-                                                            dst_reg: |he|::REG_X86_RAX,
+                                                            dst_reg: |hosted_entry|::REG_X86_RAX,
                                                             src_reg: 0u64,
                                                             imm_or_target: 0u32,
                                                             cond_kind: 0u64
                                                         }
                                                     );
-                                                    match r6.status == WI_STATUS_OK {
-                                                        false -> r6,
+                                                    match after_byte_swap.status == WI_STATUS_OK {
+                                                        false -> after_byte_swap,
                                                         true -> {
-                                                            let r7: AuxExportResult = push_step(
+                                                            let after_return: AuxExportResult = push_step(
                                                                 steps_out,
-                                                                r6.step_count,
+                                                                after_byte_swap.step_count,
                                                                 AuxStepRow {
                                                                     step_kind: STEP_RETURN,
                                                                     dst_reg: 0u64,
@@ -376,17 +392,17 @@ public machine plan_windows_internet_make_address(
                                                                     cond_kind: 0u64
                                                                 }
                                                             );
-                                                            match r7.status == WI_STATUS_OK && r7.step_count <= steps_out.length {
-                                                                false -> r7,
+                                                            match after_return.status == WI_STATUS_OK && after_return.step_count <= steps_out.length {
+                                                                false -> after_return,
                                                                 true ->
                                                                     AuxExportResult {
                                                                         status: WI_STATUS_OK,
-                                                                        step_count: r7.step_count,
+                                                                        step_count: after_return.step_count,
                                                                         effects: accumulate_aux_effects_step(
                                                                             steps_out,
                                                                             0u64,
-                                                                            r7.step_count,
-                                                                            |he|::empty_effects()
+                                                                            after_return.step_count,
+                                                                            |hosted_entry|::empty_effects()
                                                                         )
                                                                     }
                                                             }
@@ -410,65 +426,65 @@ public machine plan_windows_internet_make_address(
 public machine plan_windows_internet_local_address(
     steps_out: @mutable [AuxStepRow]
 ) -> AuxExportResult {
-    let first_value: AuxExportResult = push_step(
+    let after_move: AuxExportResult = push_step(
         steps_out,
         0u64,
         AuxStepRow {
             step_kind: STEP_MOVE,
-            dst_reg: |he|::REG_X86_RAX,
-            src_reg: |he|::REG_X86_RCX,
+            dst_reg: |hosted_entry|::REG_X86_RAX,
+            src_reg: |hosted_entry|::REG_X86_RCX,
             imm_or_target: 0u32,
             cond_kind: 0u64
         }
     );
-    let outcome: AuxExportResult = match first_value.status == WI_STATUS_OK {
-        false -> first_value,
+    let outcome: AuxExportResult = match after_move.status == WI_STATUS_OK {
+        false -> after_move,
         true -> {
-            let second_value: AuxExportResult = push_step(
+            let after_byte_swap: AuxExportResult = push_step(
                 steps_out,
-                first_value.step_count,
+                after_move.step_count,
                 AuxStepRow {
                     step_kind: STEP_BYTE_SWAP,
-                    dst_reg: |he|::REG_X86_RAX,
+                    dst_reg: |hosted_entry|::REG_X86_RAX,
                     src_reg: 0u64,
                     imm_or_target: 0u32,
                     cond_kind: 0u64
                 }
             );
-            match second_value.status == WI_STATUS_OK {
-                false -> second_value,
+            match after_byte_swap.status == WI_STATUS_OK {
+                false -> after_byte_swap,
                 true -> {
-                    let r2: AuxExportResult = push_step(
+                    let after_move_2: AuxExportResult = push_step(
                         steps_out,
-                        second_value.step_count,
+                        after_byte_swap.step_count,
                         AuxStepRow {
                             step_kind: STEP_MOVE,
-                            dst_reg: |he|::REG_X86_RCX,
-                            src_reg: |he|::REG_X86_RAX,
+                            dst_reg: |hosted_entry|::REG_X86_RCX,
+                            src_reg: |hosted_entry|::REG_X86_RAX,
                             imm_or_target: 0u32,
                             cond_kind: 0u64
                         }
                     );
-                    match r2.status == WI_STATUS_OK {
-                        false -> r2,
+                    match after_move_2.status == WI_STATUS_OK {
+                        false -> after_move_2,
                         true -> {
-                            let r3: AuxExportResult = push_step(
+                            let after_test: AuxExportResult = push_step(
                                 steps_out,
-                                r2.step_count,
+                                after_move_2.step_count,
                                 AuxStepRow {
                                     step_kind: STEP_TEST,
-                                    dst_reg: |he|::REG_X86_RCX,
+                                    dst_reg: |hosted_entry|::REG_X86_RCX,
                                     src_reg: 0u64,
                                     imm_or_target: 2147483648u32,
                                     cond_kind: 0u64
                                 }
                             );
-                            match r3.status == WI_STATUS_OK {
-                                false -> r3,
+                            match after_test.status == WI_STATUS_OK {
+                                false -> after_test,
                                 true -> {
-                                    let r4: AuxExportResult = push_step(
+                                    let after_branch: AuxExportResult = push_step(
                                         steps_out,
-                                        r3.step_count,
+                                        after_test.step_count,
                                         AuxStepRow {
                                             step_kind: STEP_BRANCH,
                                             dst_reg: 0u64,
@@ -477,26 +493,26 @@ public machine plan_windows_internet_local_address(
                                             cond_kind: BR_NOT_EQUAL
                                         }
                                     );
-                                    match r4.status == WI_STATUS_OK {
-                                        false -> r4,
+                                    match after_branch.status == WI_STATUS_OK {
+                                        false -> after_branch,
                                         true -> {
-                                            let r5: AuxExportResult = push_step(
+                                            let after_and: AuxExportResult = push_step(
                                                 steps_out,
-                                                r4.step_count,
+                                                after_branch.step_count,
                                                 AuxStepRow {
                                                     step_kind: STEP_AND,
-                                                    dst_reg: |he|::REG_X86_RAX,
+                                                    dst_reg: |hosted_entry|::REG_X86_RAX,
                                                     src_reg: 0u64,
                                                     imm_or_target: 16777215u32,
                                                     cond_kind: 0u64
                                                 }
                                             );
-                                            match r5.status == WI_STATUS_OK {
-                                                false -> r5,
+                                            match after_and.status == WI_STATUS_OK {
+                                                false -> after_and,
                                                 true -> {
-                                                    let r6: AuxExportResult = push_step(
+                                                    let after_return: AuxExportResult = push_step(
                                                         steps_out,
-                                                        r5.step_count,
+                                                        after_and.step_count,
                                                         AuxStepRow {
                                                             step_kind: STEP_RETURN,
                                                             dst_reg: 0u64,
@@ -505,9 +521,9 @@ public machine plan_windows_internet_local_address(
                                                             cond_kind: 0u64
                                                         }
                                                     );
-                                                    match r6.status == WI_STATUS_OK {
-                                                        false -> r6,
-                                                        true -> plan_local_address_tail(steps_out, r6.step_count)
+                                                    match after_return.status == WI_STATUS_OK {
+                                                        false -> after_return,
+                                                        true -> plan_local_address_tail(steps_out, after_return.step_count)
                                                     }
                                                 }
                                             }
@@ -525,11 +541,11 @@ public machine plan_windows_internet_local_address(
 }
 
 machine plan_local_address_tail(
-    steps_out: @mutable [AuxStepRow],
+    steps_output: @mutable [AuxStepRow],
     count: u64
 ) -> AuxExportResult {
-    let first_value: AuxExportResult = push_step(
-        steps_out,
+    let after_label: AuxExportResult = push_step(
+        steps_output,
         count,
         AuxStepRow {
             step_kind: STEP_LABEL,
@@ -539,54 +555,54 @@ machine plan_local_address_tail(
             cond_kind: 0u64
         }
     );
-    let outcome: AuxExportResult = match first_value.status == WI_STATUS_OK {
-        false -> first_value,
+    let outcome: AuxExportResult = match after_label.status == WI_STATUS_OK {
+        false -> after_label,
         true -> {
-            let second_value: AuxExportResult = push_step(
-                steps_out,
-                first_value.step_count,
+            let after_move: AuxExportResult = push_step(
+                steps_output,
+                after_label.step_count,
                 AuxStepRow {
                     step_kind: STEP_MOVE,
-                    dst_reg: |he|::REG_X86_RDX,
-                    src_reg: |he|::REG_X86_RCX,
+                    dst_reg: |hosted_entry|::REG_X86_RDX,
+                    src_reg: |hosted_entry|::REG_X86_RCX,
                     imm_or_target: 0u32,
                     cond_kind: 0u64
                 }
             );
-            match second_value.status == WI_STATUS_OK {
-                false -> second_value,
+            match after_move.status == WI_STATUS_OK {
+                false -> after_move,
                 true -> {
-                    let r2: AuxExportResult = push_step(
-                        steps_out,
-                        second_value.step_count,
+                    let after_and: AuxExportResult = push_step(
+                        steps_output,
+                        after_move.step_count,
                         AuxStepRow {
                             step_kind: STEP_AND,
-                            dst_reg: |he|::REG_X86_RDX,
+                            dst_reg: |hosted_entry|::REG_X86_RDX,
                             src_reg: 0u64,
                             imm_or_target: 3221225472u32,
                             cond_kind: 0u64
                         }
                     );
-                    match r2.status == WI_STATUS_OK {
-                        false -> r2,
+                    match after_and.status == WI_STATUS_OK {
+                        false -> after_and,
                         true -> {
-                            let r3: AuxExportResult = push_step(
-                                steps_out,
-                                r2.step_count,
+                            let after_compare: AuxExportResult = push_step(
+                                steps_output,
+                                after_and.step_count,
                                 AuxStepRow {
                                     step_kind: STEP_COMPARE,
-                                    dst_reg: |he|::REG_X86_RDX,
+                                    dst_reg: |hosted_entry|::REG_X86_RDX,
                                     src_reg: 0u64,
                                     imm_or_target: 2147483648u32,
                                     cond_kind: 0u64
                                 }
                             );
-                            match r3.status == WI_STATUS_OK {
-                                false -> r3,
+                            match after_compare.status == WI_STATUS_OK {
+                                false -> after_compare,
                                 true -> {
-                                    let r4: AuxExportResult = push_step(
-                                        steps_out,
-                                        r3.step_count,
+                                    let after_branch: AuxExportResult = push_step(
+                                        steps_output,
+                                        after_compare.step_count,
                                         AuxStepRow {
                                             step_kind: STEP_BRANCH,
                                             dst_reg: 0u64,
@@ -595,26 +611,26 @@ machine plan_local_address_tail(
                                             cond_kind: BR_NOT_EQUAL
                                         }
                                     );
-                                    match r4.status == WI_STATUS_OK {
-                                        false -> r4,
+                                    match after_branch.status == WI_STATUS_OK {
+                                        false -> after_branch,
                                         true -> {
-                                            let r5: AuxExportResult = push_step(
-                                                steps_out,
-                                                r4.step_count,
+                                            let after_and_2: AuxExportResult = push_step(
+                                                steps_output,
+                                                after_branch.step_count,
                                                 AuxStepRow {
                                                     step_kind: STEP_AND,
-                                                    dst_reg: |he|::REG_X86_RAX,
+                                                    dst_reg: |hosted_entry|::REG_X86_RAX,
                                                     src_reg: 0u64,
                                                     imm_or_target: 65535u32,
                                                     cond_kind: 0u64
                                                 }
                                             );
-                                            match r5.status == WI_STATUS_OK {
-                                                false -> r5,
+                                            match after_and_2.status == WI_STATUS_OK {
+                                                false -> after_and_2,
                                                 true -> {
-                                                    let r6: AuxExportResult = push_step(
-                                                        steps_out,
-                                                        r5.step_count,
+                                                    let after_return: AuxExportResult = push_step(
+                                                        steps_output,
+                                                        after_and_2.step_count,
                                                         AuxStepRow {
                                                             step_kind: STEP_RETURN,
                                                             dst_reg: 0u64,
@@ -623,12 +639,12 @@ machine plan_local_address_tail(
                                                             cond_kind: 0u64
                                                         }
                                                     );
-                                                    match r6.status == WI_STATUS_OK {
-                                                        false -> r6,
+                                                    match after_return.status == WI_STATUS_OK {
+                                                        false -> after_return,
                                                         true -> {
-                                                            let r7: AuxExportResult = push_step(
-                                                                steps_out,
-                                                                r6.step_count,
+                                                            let after_label_2: AuxExportResult = push_step(
+                                                                steps_output,
+                                                                after_return.step_count,
                                                                 AuxStepRow {
                                                                     step_kind: STEP_LABEL,
                                                                     dst_reg: 0u64,
@@ -637,15 +653,15 @@ machine plan_local_address_tail(
                                                                     cond_kind: 0u64
                                                                 }
                                                             );
-                                                            match r7.status == WI_STATUS_OK {
-                                                                false -> r7,
+                                                            match after_label_2.status == WI_STATUS_OK {
+                                                                false -> after_label_2,
                                                                 true -> {
                                                                     let r8: AuxExportResult = push_step(
-                                                                        steps_out,
-                                                                        r7.step_count,
+                                                                        steps_output,
+                                                                        after_label_2.step_count,
                                                                         AuxStepRow {
                                                                             step_kind: STEP_AND,
-                                                                            dst_reg: |he|::REG_X86_RAX,
+                                                                            dst_reg: |hosted_entry|::REG_X86_RAX,
                                                                             src_reg: 0u64,
                                                                             imm_or_target: 255u32,
                                                                             cond_kind: 0u64
@@ -654,8 +670,8 @@ machine plan_local_address_tail(
                                                                     match r8.status == WI_STATUS_OK {
                                                                         false -> r8,
                                                                         true -> {
-                                                                            let r9: AuxExportResult = push_step(
-                                                                                steps_out,
+                                                                            let after_return_2: AuxExportResult = push_step(
+                                                                                steps_output,
                                                                                 r8.step_count,
                                                                                 AuxStepRow {
                                                                                     step_kind: STEP_RETURN,
@@ -665,17 +681,17 @@ machine plan_local_address_tail(
                                                                                     cond_kind: 0u64
                                                                                 }
                                                                             );
-                                                                            match r9.status == WI_STATUS_OK && r9.step_count <= steps_out.length {
-                                                                                false -> r9,
+                                                                            match after_return_2.status == WI_STATUS_OK && after_return_2.step_count <= steps_output.length {
+                                                                                false -> after_return_2,
                                                                                 true ->
                                                                                     AuxExportResult {
                                                                                         status: WI_STATUS_OK,
-                                                                                        step_count: r9.step_count,
+                                                                                        step_count: after_return_2.step_count,
                                                                                         effects: accumulate_aux_effects_step(
-                                                                                            steps_out,
+                                                                                            steps_output,
                                                                                             0u64,
-                                                                                            r9.step_count,
-                                                                                            |he|::empty_effects()
+                                                                                            after_return_2.step_count,
+                                                                                            |hosted_entry|::empty_effects()
                                                                                         )
                                                                                     }
                                                                             }

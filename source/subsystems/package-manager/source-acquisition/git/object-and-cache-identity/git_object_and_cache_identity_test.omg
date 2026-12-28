@@ -1,4 +1,4 @@
-use git_object_and_cache_identity.omg as gi;
+use git_object_and_cache_identity.omg;
 
 public trait GitObjectAndCacheIdentityTests {
     machine run()
@@ -40,29 +40,47 @@ public machine test_stack_decimal_header_and_zero_alloc_verification()
     satisfies GitObjectAndCacheIdentityTests::run
     crashes? Trap
 {
-    let d0: |gi|::Decimal20 = |gi|::format_decimal_u64(0u64);
-    assert_true(d0.len == 1u64);
-    assert_true(d0.bytes[19u64] == 48u8);
+    let decimal20: |git_object_and_cache_identity|::Decimal20 = |git_object_and_cache_identity|::format_decimal_u64(0u64);
+    assert_true(decimal20.len == 1u64);
+    assert_true(decimal20.bytes[19u64] == 48u8);
 
-    let d4096: |gi|::Decimal20 = |gi|::format_decimal_u64(4096u64);
-    assert_true(d4096.len == 4u64);
-    assert_true(d4096.bytes[16u64] == 52u8);
-    assert_true(d4096.bytes[19u64] == 54u8);
+    let decimal20_step_2: |git_object_and_cache_identity|::Decimal20 = |git_object_and_cache_identity|::format_decimal_u64(4096u64);
+    assert_true(decimal20_step_2.len == 4u64);
+    assert_true(decimal20_step_2.bytes[16u64] == 52u8);
+    assert_true(decimal20_step_2.bytes[19u64] == 54u8);
 
-    let oid1: [u8; 64] = sample_sha1_oid();
-    let ok: |gi|::VerifyObjectResult = |gi|::verify_git_object_identity_slice(@oid1[0u64..40u64], @oid1[0u64..40u64], 4096u64, |gi|::ALG_SHA1, false);
-    assert_true(ok.err == |gi|::OID_OK);
+    let sample_sha1_oid_result: [u8; 64] = sample_sha1_oid();
+    let ok: |git_object_and_cache_identity|::VerifyObjectResult = |git_object_and_cache_identity|::verify_git_object_identity_slice(
+        @sample_sha1_oid_result[0u64..40u64],
+        @sample_sha1_oid_result[0u64..40u64],
+        4096u64,
+        |git_object_and_cache_identity|::ALG_SHA1,
+        false
+    );
+    assert_true(ok.err == |git_object_and_cache_identity|::OID_OK);
     assert_true(ok.header_len_digits == 4u64);
     assert_true(ok.heap_allocs == 0u64);
 
-    let coll: |gi|::VerifyObjectResult = |gi|::verify_git_object_identity_slice(@oid1[0u64..40u64], @oid1[0u64..40u64], 4096u64, |gi|::ALG_SHA1, true);
-    assert_true(coll.err == |gi|::ERR_SHA1_COLLISION);
+    let coll: |git_object_and_cache_identity|::VerifyObjectResult = |git_object_and_cache_identity|::verify_git_object_identity_slice(
+        @sample_sha1_oid_result[0u64..40u64],
+        @sample_sha1_oid_result[0u64..40u64],
+        4096u64,
+        |git_object_and_cache_identity|::ALG_SHA1,
+        true
+    );
+    assert_true(coll.err == |git_object_and_cache_identity|::ERR_SHA1_COLLISION);
     assert_true(coll.heap_allocs == 0u64);
 
-    mutable altered: [u8; 64] = oid1;
+    mutable altered: [u8; 64] = sample_sha1_oid_result;
     altered[0u64] = 97u8;
-    let mis: |gi|::VerifyObjectResult = |gi|::verify_git_object_identity_slice(@oid1[0u64..40u64], @altered[0u64..40u64], 4096u64, |gi|::ALG_SHA1, false);
-    assert_true(mis.err == |gi|::ERR_DIGEST_MISMATCH);
+    let mis: |git_object_and_cache_identity|::VerifyObjectResult = |git_object_and_cache_identity|::verify_git_object_identity_slice(
+        @sample_sha1_oid_result[0u64..40u64],
+        @altered[0u64..40u64],
+        4096u64,
+        |git_object_and_cache_identity|::ALG_SHA1,
+        false
+    );
+    assert_true(mis.err == |git_object_and_cache_identity|::ERR_DIGEST_MISMATCH);
     assert_true(mis.heap_allocs == 0u64);
 }
 
@@ -70,41 +88,56 @@ public machine test_single_pass_oid_decode_and_error_precedence()
     satisfies GitObjectAndCacheIdentityTests::run
     crashes? Trap
 {
-    let oid1: [u8; 64] = sample_sha1_oid();
-    let oid256: [u8; 64] = sample_sha256_oid();
+    let sample_sha1_oid_result: [u8; 64] = sample_sha1_oid();
+    let sample_sha256_oid_result: [u8; 64] = sample_sha256_oid();
 
     // Matching length: single-pass decode!
-    let d1: |gi|::DecodeOidResult = |gi|::decode_git_object_id_slice(@oid1[0u64..40u64], |gi|::ALG_SHA1);
-    assert_true(d1.err == |gi|::OID_OK);
-    assert_true(d1.byte_len == 20u64);
-    assert_true(d1.passes == 1u64);
-    assert_true(d1.bytes[0u64] == 1u8);
-    assert_true(d1.bytes[5u64] == 171u8);
+    let git_object_id_slice_decoding: |git_object_and_cache_identity|::DecodeOidResult = |git_object_and_cache_identity|::decode_git_object_id_slice(
+        @sample_sha1_oid_result[0u64..40u64],
+        |git_object_and_cache_identity|::ALG_SHA1
+    );
+    assert_true(git_object_id_slice_decoding.err == |git_object_and_cache_identity|::OID_OK);
+    assert_true(git_object_id_slice_decoding.byte_len == 20u64);
+    assert_true(git_object_id_slice_decoding.passes == 1u64);
+    assert_true(git_object_id_slice_decoding.bytes[0u64] == 1u8);
+    assert_true(git_object_id_slice_decoding.bytes[5u64] == 171u8);
 
     // Valid SHA-256 given when SHA-1 expected -> ERR_ALGORITHM_MISMATCH
-    let alg_err: |gi|::DecodeOidResult = |gi|::decode_git_object_id_slice(@oid256[..], |gi|::ALG_SHA1);
-    assert_true(alg_err.err == |gi|::ERR_ALGORITHM_MISMATCH);
+    let alg_err: |git_object_and_cache_identity|::DecodeOidResult = |git_object_and_cache_identity|::decode_git_object_id_slice(
+        @sample_sha256_oid_result[..],
+        |git_object_and_cache_identity|::ALG_SHA1
+    );
+    assert_true(alg_err.err == |git_object_and_cache_identity|::ERR_ALGORITHM_MISMATCH);
 
     // Non-hex byte in 64-byte string given when SHA-1 expected -> ERR_INVALID_SPELLING (not mismatch!)
-    mutable bad256: [u8; 64] = oid256;
+    mutable bad256: [u8; 64] = sample_sha256_oid_result;
     bad256[63u64] = 122u8;
-    let spell_err: |gi|::DecodeOidResult = |gi|::decode_git_object_id_slice(@bad256[..], |gi|::ALG_SHA1);
-    assert_true(spell_err.err == |gi|::ERR_INVALID_SPELLING);
+    let spell_err: |git_object_and_cache_identity|::DecodeOidResult = |git_object_and_cache_identity|::decode_git_object_id_slice(
+        @bad256[..],
+        |git_object_and_cache_identity|::ALG_SHA1
+    );
+    assert_true(spell_err.err == |git_object_and_cache_identity|::ERR_INVALID_SPELLING);
 
     // Unknown algorithm tag must fail closed even on a valid 64-byte SHA-256 OID, while preserving spelling precedence.
-    let unk_alg_valid: |gi|::DecodeOidResult = |gi|::decode_git_object_id_slice(@oid256[..], 99u64);
-    assert_true(unk_alg_valid.err == |gi|::ERR_ALGORITHM_MISMATCH);
-    let unk_alg_zero: |gi|::DecodeOidResult = |gi|::decode_git_object_id_slice(@oid256[..], 0u64);
-    assert_true(unk_alg_zero.err == |gi|::ERR_ALGORITHM_MISMATCH);
-    let unk_alg_bad_spell: |gi|::DecodeOidResult = |gi|::decode_git_object_id_slice(@bad256[..], 99u64);
-    assert_true(unk_alg_bad_spell.err == |gi|::ERR_INVALID_SPELLING);
+    let unk_alg_valid: |git_object_and_cache_identity|::DecodeOidResult = |git_object_and_cache_identity|::decode_git_object_id_slice(
+        @sample_sha256_oid_result[..],
+        99u64
+    );
+    assert_true(unk_alg_valid.err == |git_object_and_cache_identity|::ERR_ALGORITHM_MISMATCH);
+    let unk_alg_zero: |git_object_and_cache_identity|::DecodeOidResult = |git_object_and_cache_identity|::decode_git_object_id_slice(
+        @sample_sha256_oid_result[..],
+        0u64
+    );
+    assert_true(unk_alg_zero.err == |git_object_and_cache_identity|::ERR_ALGORITHM_MISMATCH);
+    let unk_alg_bad_spell: |git_object_and_cache_identity|::DecodeOidResult = |git_object_and_cache_identity|::decode_git_object_id_slice(@bad256[..], 99u64);
+    assert_true(unk_alg_bad_spell.err == |git_object_and_cache_identity|::ERR_INVALID_SPELLING);
 }
 
 public machine test_git_cache_metadata_exact_capacity()
     satisfies GitObjectAndCacheIdentityTests::run
     crashes? Trap
 {
-    let layout: |gi|::CacheMetaResult = |gi|::compute_git_cache_metadata_layout(40u64, 40u64, 5u64);
+    let layout: |git_object_and_cache_identity|::CacheMetaResult = |git_object_and_cache_identity|::compute_git_cache_metadata_layout(40u64, 40u64, 5u64);
     // 4 policy + 24 length headers + 40 + 40 + 5 = 113 bytes, 0 reallocations
     assert_true(layout.exact_bytes == 113u64);
     assert_true(layout.reallocs == 0u64);
@@ -113,7 +146,7 @@ public machine test_git_cache_metadata_exact_capacity()
 
 machine fill_hex_bytes_loop(
     buffer: @mutable [u8],
-    byte_val: u8,
+    byte_value: u8,
     index: u64
 )
     requires index <= buffer.length
@@ -122,8 +155,8 @@ machine fill_hex_bytes_loop(
     match (index >= buffer.length) {
         true -> {},
         false -> {
-            buffer[index] = byte_val;
-            fill_hex_bytes_loop(buffer, byte_val, index + 1u64)
+            buffer[index] = byte_value;
+            fill_hex_bytes_loop(buffer, byte_value, index + 1u64)
         }
     };
 }
@@ -134,32 +167,58 @@ public machine test_unbounded_slice_oid_algorithm_decode_and_verify()
 {
     mutable sha1_buf: [u8; 40];
     fill_hex_bytes_loop(@mutable sha1_buf[..], 97u8, 0u64); // 'a' * 40 -> 0xaa * 20
-    let alg1: |gi|::AlgResult = |gi|::git_object_algorithm_slice(@sha1_buf[..]);
-    assert_true(alg1.err == |gi|::OID_OK && alg1.algorithm == |gi|::ALG_SHA1);
-    let dec1: |gi|::DecodeOidResult = |gi|::decode_git_object_id_slice(@sha1_buf[..], |gi|::ALG_SHA1);
-    assert_true(dec1.err == |gi|::OID_OK && dec1.byte_len == 20u64 && dec1.bytes[0u64] == 170u8 && dec1.bytes[19u64] == 170u8);
+    let alg_result: |git_object_and_cache_identity|::AlgResult = |git_object_and_cache_identity|::git_object_algorithm_slice(@sha1_buf[..]);
+    assert_true(alg_result.err == |git_object_and_cache_identity|::OID_OK && alg_result.algorithm == |git_object_and_cache_identity|::ALG_SHA1);
+    let git_object_id_slice_decoding: |git_object_and_cache_identity|::DecodeOidResult = |git_object_and_cache_identity|::decode_git_object_id_slice(
+        @sha1_buf[..],
+        |git_object_and_cache_identity|::ALG_SHA1
+    );
+    assert_true(git_object_id_slice_decoding.err == |git_object_and_cache_identity|::OID_OK && git_object_id_slice_decoding.byte_len == 20u64
+        && git_object_id_slice_decoding.bytes[0u64] == 170u8 && git_object_id_slice_decoding.bytes[19u64] == 170u8);
 
     mutable sha256_buf: [u8; 64];
     fill_hex_bytes_loop(@mutable sha256_buf[..], 53u8, 0u64); // '5' * 64 -> 0x55 * 32
-    let alg2: |gi|::AlgResult = |gi|::git_object_algorithm_slice(@sha256_buf[..]);
-    assert_true(alg2.err == |gi|::OID_OK && alg2.algorithm == |gi|::ALG_SHA256);
-    let dec2: |gi|::DecodeOidResult = |gi|::decode_git_object_id_slice(@sha256_buf[..], |gi|::ALG_SHA256);
-    assert_true(dec2.err == |gi|::OID_OK && dec2.byte_len == 32u64 && dec2.bytes[0u64] == 85u8 && dec2.bytes[31u64] == 85u8);
+    let alg_result_2: |git_object_and_cache_identity|::AlgResult = |git_object_and_cache_identity|::git_object_algorithm_slice(@sha256_buf[..]);
+    assert_true(alg_result_2.err == |git_object_and_cache_identity|::OID_OK && alg_result_2.algorithm == |git_object_and_cache_identity|::ALG_SHA256);
+    let git_object_id_slice_decoding_2: |git_object_and_cache_identity|::DecodeOidResult = |git_object_and_cache_identity|::decode_git_object_id_slice(
+        @sha256_buf[..],
+        |git_object_and_cache_identity|::ALG_SHA256
+    );
+    assert_true(git_object_id_slice_decoding_2.err == |git_object_and_cache_identity|::OID_OK && git_object_id_slice_decoding_2.byte_len == 32u64
+        && git_object_id_slice_decoding_2.bytes[0u64] == 85u8 && git_object_id_slice_decoding_2.bytes[31u64] == 85u8);
 
     // 80-byte slice (>64-byte fixed array cap) cleanly fails closed as invalid spelling.
     mutable long_oid: [u8; 80];
     fill_hex_bytes_loop(@mutable long_oid[..], 97u8, 0u64);
-    assert_true(|gi|::git_object_algorithm_slice(@long_oid[..]).err == |gi|::ERR_INVALID_SPELLING);
-    assert_true(|gi|::decode_git_object_id_slice(@long_oid[..], |gi|::ALG_SHA256).err == |gi|::ERR_INVALID_SPELLING);
+    assert_true(|git_object_and_cache_identity|::git_object_algorithm_slice(@long_oid[..]).err == |git_object_and_cache_identity|::ERR_INVALID_SPELLING);
+    assert_true(|git_object_and_cache_identity|::decode_git_object_id_slice(@long_oid[..], |git_object_and_cache_identity|::ALG_SHA256).err == |git_object_and_cache_identity|::ERR_INVALID_SPELLING);
 
     // Verify exact match vs length mismatch vs digest mismatch on slices.
-    let v_ok: |gi|::VerifyObjectResult = |gi|::verify_git_object_identity_slice(@sha256_buf[..], @sha256_buf[..], 12345u64, |gi|::ALG_SHA256, false);
-    assert_true(v_ok.err == |gi|::OID_OK && v_ok.header_len_digits == 5u64);
-    let v_len_mis: |gi|::VerifyObjectResult = |gi|::verify_git_object_identity_slice(@sha256_buf[..], @sha1_buf[..], 12345u64, |gi|::ALG_SHA256, false);
-    assert_true(v_len_mis.err == |gi|::ERR_DIGEST_MISMATCH);
+    let v_ok: |git_object_and_cache_identity|::VerifyObjectResult = |git_object_and_cache_identity|::verify_git_object_identity_slice(
+        @sha256_buf[..],
+        @sha256_buf[..],
+        12345u64,
+        |git_object_and_cache_identity|::ALG_SHA256,
+        false
+    );
+    assert_true(v_ok.err == |git_object_and_cache_identity|::OID_OK && v_ok.header_len_digits == 5u64);
+    let length_mismatch_verification: |git_object_and_cache_identity|::VerifyObjectResult = |git_object_and_cache_identity|::verify_git_object_identity_slice(
+        @sha256_buf[..],
+        @sha1_buf[..],
+        12345u64,
+        |git_object_and_cache_identity|::ALG_SHA256,
+        false
+    );
+    assert_true(length_mismatch_verification.err == |git_object_and_cache_identity|::ERR_DIGEST_MISMATCH);
     mutable sha256_other: [u8; 64];
     fill_hex_bytes_loop(@mutable sha256_other[..], 53u8, 0u64);
     sha256_other[63u64] = 54u8;
-    let v_diff: |gi|::VerifyObjectResult = |gi|::verify_git_object_identity_slice(@sha256_buf[..], @sha256_other[..], 12345u64, |gi|::ALG_SHA256, false);
-    assert_true(v_diff.err == |gi|::ERR_DIGEST_MISMATCH);
+    let v_diff: |git_object_and_cache_identity|::VerifyObjectResult = |git_object_and_cache_identity|::verify_git_object_identity_slice(
+        @sha256_buf[..],
+        @sha256_other[..],
+        12345u64,
+        |git_object_and_cache_identity|::ALG_SHA256,
+        false
+    );
+    assert_true(v_diff.err == |git_object_and_cache_identity|::ERR_DIGEST_MISMATCH);
 }

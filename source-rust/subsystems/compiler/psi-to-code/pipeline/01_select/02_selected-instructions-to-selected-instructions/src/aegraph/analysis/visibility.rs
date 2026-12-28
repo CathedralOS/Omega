@@ -257,7 +257,7 @@ mod tests {
             ];
             let defs = vec![1, 1, 1, 1];
             let uses = vec![1, 1, 1, 0];
-            let edge_args = vec![false; 4];
+            let edge_arguments = vec![false; 4];
             let live_after = LiveImplicitUnits::default();
             foldable_tail(
                 &instructions,
@@ -267,7 +267,7 @@ mod tests {
                 None,
                 &defs,
                 &uses,
-                &edge_args,
+                &edge_arguments,
                 &live_after,
                 &[],
             )

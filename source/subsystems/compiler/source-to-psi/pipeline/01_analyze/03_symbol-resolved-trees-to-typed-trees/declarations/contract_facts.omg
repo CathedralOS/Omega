@@ -4,24 +4,24 @@ use declarations/proof_applications.omg as proofs;
 use expressions/walk/statement_and_expression_worklist.omg as driver;
 use expressions/walk/work_stack.omg as work;
 use type_syntax.omg as entry;
-use {symbol_table}/resolved_syntax_side_table.omg as rside;
+use {symbol_table}/resolved_syntax_side_table.omg;
 use {syntax_trees_text}/expressions/values.omg as exprs;
 use {syntax_trees_text}/names/machine_declarations.omg as machines;
-use {syntax_trees_text}/storage/relocation.omg as rel;
+use {syntax_trees_text}/storage/relocation.omg;
 use {syntax_trees_text}/syntax_trees.omg as trees;
-use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as tside;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg;
 
 machine type_predicates(
     source: @|spelling_pool|::StringPool,
     tables: @|trees|::SyntaxTreeTables,
-    resolved: @|rside|::ResolvedSyntaxSideTable,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
     parameters: @[|machines|::StateParameterNode],
     clauses: @|machines|::ClausePage,
-    facts: |rel|::PageHandleSpan,
+    facts: |relocation|::PageHandleSpan,
     machine_contract: bool8,
     stack: @mutable |work|::ExprWorkStack,
     local_ctx: @mutable |work|::LocalTypeContext,
-    typed: @mutable |tside|::TypedSyntaxSideTable
+    typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable
 ) {
     match facts.count > 0 {
         true -> {
@@ -37,51 +37,51 @@ machine type_predicates(
 machine type_predicate_facts(
     source: @|spelling_pool|::StringPool,
     tables: @|trees|::SyntaxTreeTables,
-    resolved: @|rside|::ResolvedSyntaxSideTable,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
     parameters: @[|machines|::StateParameterNode],
     clauses: @|machines|::ClausePage,
-    facts: |rel|::PageHandleSpan,
+    facts: |relocation|::PageHandleSpan,
     machine_contract: bool8,
     offset: u32,
     previous: u32,
     stack: @mutable |work|::ExprWorkStack,
     local_ctx: @mutable |work|::LocalTypeContext,
-    typed: @mutable |tside|::TypedSyntaxSideTable
+    typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable
 )
     requires offset <= facts.count
     terminates by facts.count - offset
 {
     match {
-        offset == facts.count || !|tside|::is_ok(typed) -> {},
-        facts.start.arena_index == 0 -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0),
+        offset == facts.count || !|typed_syntax_side_table|::is_ok(typed) -> {},
+        facts.start.arena_index == 0 -> |typed_syntax_side_table|::record_refusal(typed, |typed_syntax_side_table|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0),
         _ -> {
             let slot: u64 = ((facts.start.arena_index - 1) as u64) + (offset as u64);
             match {
                 slot >= (clauses.fact_count as u64) || slot >= clauses.facts.length || slot >= clauses.fact_spans.length || slot >= resolved.fact_syms.length || slot >= typed.fact_targets.length || slot >= typed.fact_indices.length ->
-                    |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0),
+                    |typed_syntax_side_table|::record_refusal(typed, |typed_syntax_side_table|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0),
                 _ -> {
                     let fact: |machines|::ProofFact = |machines|::clause_facts_get(clauses, slot);
-                    let value: |rel|::PageHandle = match fact {
+                    let value: |relocation|::PageHandle = match fact {
                         |machines|::ProofFact::Expression { value } -> {
-                            |tside|::fact_indices_set(typed, slot, |rel|::PageHandleSpan { .. });
+                            |typed_syntax_side_table|::fact_indices_set(typed, slot, |relocation|::PageHandleSpan { .. });
                             value
                         },
                         |machines|::ProofFact::Membership { test } -> {
-                            |tside|::fact_indices_set(typed, slot, test.domain_arguments);
+                            |typed_syntax_side_table|::fact_indices_set(typed, slot, test.domain_arguments);
                             |work|::push_index_values(@tables.type_references, test.domain_arguments, test.domain_arguments.count, stack, typed);
                             test.value
                         }
                     };
-                    |tside|::fact_values_set(typed, slot, value);
+                    |typed_syntax_side_table|::fact_values_set(typed, slot, value);
                     local_ctx.predicate = match fact in |machines|::ProofFact::Expression {
                         true -> value,
-                        false -> |rel|::PageHandle { .. }
+                        false -> |relocation|::PageHandle { .. }
                     };
                     let proof: bool8 = fact in |machines|::ProofFact::Expression && |proofs|::proof_application(tables, resolved, value, stack, typed);
                     match !proof {
                         true -> {
                             match fact in |machines|::ProofFact::Expression {
-                                true -> |work|::push_expr_work(stack, |work|::WORK_CHECK_BOOL, value, |tside|::TYPE_BOOL, 0, typed),
+                                true -> |work|::push_expr_work(stack, |work|::WORK_CHECK_BOOL, value, |typed_syntax_side_table|::TYPE_BOOL, 0, typed),
                                 false -> {}
                             };
                             match value.arena_index != previous {
@@ -90,11 +90,11 @@ machine type_predicate_facts(
                                     // call bound to the builtin can use mathematical arithmetic.
                                     let embed_symbol: u32 = match fact in |machines|::ProofFact::Expression {
                                         true ->
-                                            |rside|::find_direct_child_in_namespace(
+                                            |resolved_syntax_side_table|::find_direct_child_in_namespace(
                                                 resolved,
-                                                |rside|::ROOT_SYMBOL,
-                                                |rside|::lookup_name_id(@resolved.names, "embed"),
-                                                |rside|::NS_BUILTIN_FUNCTION
+                                                |resolved_syntax_side_table|::ROOT_SYMBOL,
+                                                |resolved_syntax_side_table|::lookup_name_id(@resolved.names, "embed"),
+                                                |resolved_syntax_side_table|::NS_BUILTIN_FUNCTION
                                             ),
                                         false -> 0
                                     };
@@ -124,11 +124,11 @@ machine type_predicate_facts(
                                 tables,
                                 resolved,
                                 test,
-                                |rside|::fact_syms_get(resolved, slot),
+                                |resolved_syntax_side_table|::fact_syms_get(resolved, slot),
                                 |machines|::clause_fact_spans_get(clauses, slot).span,
                                 typed
                             );
-                            |tside|::fact_targets_set(typed, slot, selected);
+                            |typed_syntax_side_table|::fact_targets_set(typed, slot, selected);
                         },
                         |machines|::ProofFact::Expression -> {}
                     };
@@ -156,29 +156,32 @@ machine type_predicate_facts(
 // entire declaration. Require an entry fact about the exact value binder.
 machine check_widths(
     tables: @|trees|::SyntaxTreeTables,
-    resolved: @|rside|::ResolvedSyntaxSideTable,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
     clauses: @|machines|::ClausePage,
-    contract: |rel|::PageHandleSpan,
+    contract: |relocation|::PageHandleSpan,
     owner: u32,
-    parameters: |rel|::PageHandleSpan,
+    parameters: |relocation|::PageHandleSpan,
     remaining: u32,
-    typed: @mutable |tside|::TypedSyntaxSideTable
+    typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable
 )
     terminates by remaining
 {
     // Check uses in local types too. A signature scan misses those and
     // can check the same binder repeatedly when it occurs on both sides.
     match {
-        remaining == 0 || !|tside|::is_ok(typed) -> {},
+        remaining == 0 || !|typed_syntax_side_table|::is_ok(typed) -> {},
         parameters.start.arena_index == 0 || remaining > parameters.count ->
-            |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, owner, remaining),
+            |typed_syntax_side_table|::record_refusal(typed, |typed_syntax_side_table|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, owner, remaining),
         _ -> {
             let slot: u32 = (parameters.start.arena_index - 1) +| (remaining - 1);
-            let binder: u32 = |rside|::find_child_by_decl_and_kind(resolved, owner, slot, |rside|::KIND_GENERIC_PARAM);
-            let id: u64 = binder as u64;
+            let binder: u32 = |resolved_syntax_side_table|::find_child_by_decl_and_kind(resolved, owner, slot, |resolved_syntax_side_table|::KIND_GENERIC_PARAM);
+            let binder_id: u64 = binder as u64;
             // An entry requirement can constrain a runtime value as well.
             // Widths also need a static parameter at the declaration.
-            let width: bool8 = id > 0 && id <= resolved.width_parameter.length && |rside|::width_parameter_get(resolved, id - 1);
+            let width: bool8 = binder_id > 0 && binder_id <= resolved.width_parameter.length && |resolved_syntax_side_table|::width_parameter_get(
+                resolved,
+                binder_id - 1
+            );
             match width && (!|membership|::static_const_parameter(@tables.generics, resolved, binder) || !positive(
                     tables,
                     resolved,
@@ -187,7 +190,7 @@ machine check_widths(
                     binder,
                     contract.count
                 )) {
-                true -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_TYPE_MISMATCH, 0, 0, owner, binder),
+                true -> |typed_syntax_side_table|::record_refusal(typed, |typed_syntax_side_table|::TYPE_REFUSAL_TYPE_MISMATCH, 0, 0, owner, binder),
                 false -> check_widths(tables, resolved, clauses, contract, owner, parameters, remaining - 1, typed)
             }
         }
@@ -195,9 +198,9 @@ machine check_widths(
 
     machine positive(
         tables: @|trees|::SyntaxTreeTables,
-        resolved: @|rside|::ResolvedSyntaxSideTable,
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
         clauses: @|machines|::ClausePage,
-        contract: |rel|::PageHandleSpan,
+        contract: |relocation|::PageHandleSpan,
         binder: u32,
         left: u32
     ) -> bool8
@@ -219,9 +222,9 @@ machine check_widths(
 
     machine proves(
         tables: @|trees|::SyntaxTreeTables,
-        resolved: @|rside|::ResolvedSyntaxSideTable,
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
         clauses: @|machines|::ClausePage,
-        facts: |rel|::PageHandleSpan,
+        facts: |relocation|::PageHandleSpan,
         binder: u32,
         left: u32
     ) -> bool8
@@ -232,14 +235,15 @@ machine check_widths(
             left == 0 || facts.start.arena_index == 0 || index < 2 || index - 2 >= clauses.fact_count || index - 2 >= clauses.facts.length -> false,
             _ -> {
                 let fact: |machines|::ProofFact = |machines|::clause_facts_get(clauses, index - 2);
-                let handle: |rel|::PageHandle = match fact {
+                let handle: |relocation|::PageHandle = match fact {
                     |machines|::ProofFact::Expression { value } -> value,
-                    _ -> |rel|::PageHandle { .. }
+                    _ -> |relocation|::PageHandle { .. }
                 };
-                let id: u64 = handle.arena_index as u64;
-                let established: bool8 = match id > 0 && id <= tables.expressions.count && id <= tables.expressions.nodes.length && handle.generation == tables.text.sources[0].generation {
+                let handle_index: u64 = handle.arena_index as u64;
+                let established: bool8 = match handle_index > 0 && handle_index <= tables.expressions.count && handle_index <= tables.expressions.nodes.length
+                        && handle.generation == tables.text.sources[0].generation {
                     true -> {
-                        match |exprs|::expr_nodes_get(@tables.expressions, id - 1) {
+                        match |exprs|::expr_nodes_get(@tables.expressions, handle_index - 1) {
                             |exprs|::ExpressionNode::Binary { expression } -> {
                                 let greater: bool8 = expression.operator in |exprs|::BinaryOperator::Greater;
                                 let less: bool8 = expression.operator in |exprs|::BinaryOperator::Less;
@@ -251,8 +255,10 @@ machine check_widths(
                                     true -> expression.left.arena_index as u64,
                                     false -> expression.right.arena_index as u64
                                 };
-                                match (greater || less) && subject > 0 && subject <= resolved.expr_syms.length && |rside|::expr_syms_get(resolved, subject - 1) == binder
-                                        && subject <= tables.expressions.nodes.length && |exprs|::expr_kind(@tables.expressions, subject - 1) == |exprs|::EXPR_NAME
+                                match (greater || less) && subject > 0 && subject <= resolved.expr_syms.length && |resolved_syntax_side_table|::expr_syms_get(
+                                        resolved,
+                                        subject - 1
+                                    ) == binder && subject <= tables.expressions.nodes.length && |exprs|::expr_kind(@tables.expressions, subject - 1) == |exprs|::EXPR_NAME
                                         && bound > 0 && bound <= tables.expressions.nodes.length {
                                     true -> {
                                         match |exprs|::expr_nodes_get(@tables.expressions, bound - 1) {

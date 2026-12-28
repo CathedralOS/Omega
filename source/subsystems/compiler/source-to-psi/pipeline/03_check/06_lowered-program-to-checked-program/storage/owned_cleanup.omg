@@ -248,14 +248,14 @@ machine materialize_actions_loop(
                     match act.kind != ACTION_INVOKE_OWNED {
                         true -> MaterializeCleanupsOut { status: CLEANUP_ERR_BAD_TARGET, materialized_count: written },
                         false -> {
-                            let ty_slot: u64 = find_type_target(types, type_count, act.structural_type);
+                            let type_slot: u64 = find_type_target(types, type_count, act.structural_type);
                             let m_slot: u64 = find_machine_meta(machines, machine_count, act.cleanup_machine);
-                            match ty_slot < type_count && m_slot < machine_count {
+                            match type_slot < type_count && m_slot < machine_count {
                                 false -> MaterializeCleanupsOut { status: CLEANUP_ERR_BAD_TARGET, materialized_count: written },
                                 true -> {
-                                    let ty: CleanupTypeTarget = types[ty_slot];
+                                    let cleanup_type_target: CleanupTypeTarget = types[type_slot];
                                     let target: CleanupMachineMeta = machines[m_slot];
-                                    match !ty.has_nominal_cleanup || ty.cleanup_machine != act.cleanup_machine {
+                                    match !cleanup_type_target.has_nominal_cleanup || cleanup_type_target.cleanup_machine != act.cleanup_machine {
                                         true -> MaterializeCleanupsOut { status: CLEANUP_ERR_BAD_TARGET, materialized_count: written },
                                         false ->
                                             match target.has_erased_formals {

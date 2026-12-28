@@ -17,7 +17,7 @@ fn native_borrows_require_address_or_exact_shared_reference_and_affine_result() 
     use StructuralAccess::{MutableBorrow, SharedBorrow};
     let ty = |id| StructuralTypeId::new(id).unwrap();
     let byte = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 8).unwrap());
-    let address_ty = ScalarType::Integer(IntegerType::address(64).unwrap());
+    let address_type = ScalarType::Integer(IntegerType::address(64).unwrap());
     let address = ValueId::new(1).unwrap();
     let argument = PlaceId::new(1).unwrap();
     let mut module = TerminalModule::declarations();
@@ -91,7 +91,7 @@ fn native_borrows_require_address_or_exact_shared_reference_and_affine_result() 
     let mut machine = unit_machine(MachineId::new(1).unwrap());
     machine.parameters.push(ValueDeclaration {
         id: address,
-        scalar_type: address_ty,
+        scalar_type: address_type,
         qualifications: Default::default(),
     });
     machine.structural_places.push(StructuralPlaceDeclaration {

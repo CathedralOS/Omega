@@ -4,17 +4,17 @@ use {source_parser_token_input}/token_input.omg as input;
 use {source_parser_expressions}/primary/paths.omg;
 use {stage01_parameters_and_properties}/callable.omg;
 use {stage01_types_and_cast_entries}/arguments/expression_lists.omg as lists;
-use {stage01_types_and_cast_entries}/references.omg as refs;
+use {stage01_types_and_cast_entries}/references.omg;
 use {psi_tokens}/compact.omg as tokens;
 use {psi_tokens}/keywords.omg;
 use {psi_tokens}/token_stream.omg as text;
-use {syntax_trees_text}/declarations.omg as decl;
+use {syntax_trees_text}/declarations.omg;
 use {syntax_trees_text}/names/machine_declarations.omg as machines;
 use {syntax_trees_text}/syntax_trees.omg as trees;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/errors/expected.omg;
 
 public data Result [copy] {
-    case Parsed(declaration: |decl|::MeasureDefinition, rest: |input|::ParserCursor);
+    case Parsed(declaration: |declarations|::MeasureDefinition, rest: |input|::ParserCursor);
     case Refused(error: |expected|::ParseError);
     case Incomplete;
 }
@@ -26,7 +26,7 @@ public machine parse_measure_definition(
     generation: u32,
     parameters: @mutable |machines|::ParameterPage,
     tables: @mutable |trees|::SyntaxTreeTables,
-    stack: @mutable |refs|::Stack
+    stack: @mutable |references|::Stack
 ) -> Result
     crashes? Trap
 {
@@ -41,7 +41,7 @@ public machine parse_measure_definition(
         |paths|::PathResult::Full -> Result::Incomplete,
         |paths|::PathResult::Expected { expected as code, site } -> Result::Refused { error: |expected|::token(stream, site, code) },
         |paths|::PathResult::Parsed { members, rest,.. } -> {
-            mutable item: |decl|::MeasureDefinition = |decl|::MeasureDefinition { name: members, .. };
+            mutable item: |declarations|::MeasureDefinition = |declarations|::MeasureDefinition { name: members, .. };
             let word: @[u8] = |text|::spelling(source, |tokens|::stream_span(stream, (rest.pos as u64)));
             match |keywords|::lexeme_equals(word, "lexicographic") {
                 true -> {
@@ -79,8 +79,8 @@ machine body(
     cursor: |input|::ParserCursor,
     generation: u32,
     tables: @mutable |trees|::SyntaxTreeTables,
-    stack: @mutable |refs|::Stack,
-    header: |decl|::MeasureDefinition
+    stack: @mutable |references|::Stack,
+    header: |declarations|::MeasureDefinition
 ) -> Result {
     let kind: |lists|::ListKind = match header.lexicographic {
         true -> |lists|::ListKind::Lexicographic,
@@ -90,7 +90,7 @@ machine body(
         |lists|::Result::Parsed { span, rest } -> {
             match rest.pos >= start {
                 true -> {
-                    mutable item: |decl|::MeasureDefinition = header;
+                    mutable item: |declarations|::MeasureDefinition = header;
                     item.body = span;
                     item.token_count = (rest.pos as u64) - start;
                     Result::Parsed { declaration: item, rest: rest }

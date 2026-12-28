@@ -4,9 +4,9 @@
 // route narrowing, and static reachability validation & call-graph closure.
 
 use operational.omg;
-use ceilings.omg as cc;
+use ceilings.omg;
 use crashes.omg as cr;
-use static_reach.omg as sr;
+use static_reach.omg;
 
 public trait CeilingsAndCrashesTests {
     machine run()
@@ -28,7 +28,7 @@ machine require_true(
 }
 
 machine prop_kind_checked(
-    prop_buffer: @[|cc|::PropNode],
+    prop_buffer: @[|ceilings|::PropNode],
     root_index: u32
 ) -> u8 {
     let index_u64: u64 = root_index as u64;
@@ -39,13 +39,13 @@ machine prop_kind_checked(
 }
 
 machine prop_node_checked(
-    prop_buffer: @[|cc|::PropNode],
+    prop_buffer: @[|ceilings|::PropNode],
     node_index: u32
-) -> |cc|::PropNode {
+) -> |ceilings|::PropNode {
     let index_u64: u64 = node_index as u64;
     transition index_u64 < prop_buffer.length {
         true -> prop_buffer[index_u64],
-        false -> |cc|::PropNode {
+        false -> |ceilings|::PropNode {
                 kind: 255u8,
                 atom_or_feature_id: 0u32,
                 first_index: 0u32,
@@ -59,7 +59,7 @@ public machine test_ceilings_service_rows_envelopes_and_containment_twins()
     crashes? Trap
 {
     // Service hierarchy: 10 (root), 20 (parent 10).
-    let service_decls: [|operational|::ServiceDeclRow; 2] = [
+    let service_declarations: [|operational|::ServiceDeclRow; 2] = [
         |operational|::ServiceDeclRow { service_id: 10u64, parent_start: 0u32, parent_end: 0u32 },
         |operational|::ServiceDeclRow { service_id: 20u64, parent_start: 0u32, parent_end: 1u32 }
     ];
@@ -67,47 +67,47 @@ public machine test_ceilings_service_rows_envelopes_and_containment_twins()
 
     // Positive & negative twins for well_formed_reach / service_row.
     let valid_row: [u64; 2] = [10u64, 20u64];
-    let valid_res: |cc|::CeilingRefusal = |cc|::check_well_formed_reach(
+    let valid_result: |ceilings|::CeilingRefusal = |ceilings|::check_well_formed_reach(
         @valid_row[..],
         2u64,
-        @service_decls[..],
+        @service_declarations[..],
         2u64,
         @parent_ids[..],
         1u64,
-        |cc|::CONSTRUCT_MACHINE,
+        |ceilings|::CONSTRUCT_MACHINE,
         1u64
     );
-    require_true(valid_res.reason == |cc|::REFUSAL_OK);
+    require_true(valid_result.reason == |ceilings|::REFUSAL_OK);
 
     let missing_parent_row: [u64; 1] = [20u64];
-    let omitted_res: |cc|::CeilingRefusal = |cc|::check_well_formed_reach(
+    let omitted_result: |ceilings|::CeilingRefusal = |ceilings|::check_well_formed_reach(
         @missing_parent_row[..],
         1u64,
-        @service_decls[..],
+        @service_declarations[..],
         2u64,
         @parent_ids[..],
         1u64,
-        |cc|::CONSTRUCT_MACHINE,
+        |ceilings|::CONSTRUCT_MACHINE,
         1u64
     );
-    require_true(omitted_res.reason == |cc|::REFUSAL_FOREIGN_IDENTITY && omitted_res.detail_code == |cc|::DETAIL_SERVICE_OMITS_PARENT);
+    require_true(omitted_result.reason == |ceilings|::REFUSAL_FOREIGN_IDENTITY && omitted_result.detail_code == |ceilings|::DETAIL_SERVICE_OMITS_PARENT);
 
-    let sync_ok_res: |cc|::CeilingRefusal = |cc|::check_service_row(
+    let sync_valid_result: |ceilings|::CeilingRefusal = |ceilings|::check_service_row(
         @missing_parent_row[..],
         1u64,
-        @service_decls[..],
+        @service_declarations[..],
         2u64,
         @parent_ids[..],
         false,
         1u64,
-        |cc|::CONSTRUCT_MACHINE,
+        |ceilings|::CONSTRUCT_MACHINE,
         1u64
     );
-    require_true(sync_ok_res.reason == |cc|::REFUSAL_OK);
+    require_true(sync_valid_result.reason == |ceilings|::REFUSAL_OK);
 
     // Envelope resolution: check-form + runtime overlap refuses; runtime alone succeeds.
-    let runtime_env: |cc|::CeilingEnvelope = |cc|::CeilingEnvelope {
-        kind: |cc|::ENVELOPE_RUNTIME,
+    let runtime_env: |ceilings|::CeilingEnvelope = |ceilings|::CeilingEnvelope {
+        kind: |ceilings|::ENVELOPE_RUNTIME,
         reach_closed: true,
         reach_start: 0u32,
         reach_end: 1u32,
@@ -120,8 +120,8 @@ public machine test_ceilings_service_rows_envelopes_and_containment_twins()
         may_block: false,
         may_diverge: false
     };
-    let empty_env: |cc|::CeilingEnvelope = |cc|::empty_envelope();
-    let overlap_lookup: |cc|::EnvelopeLookupResult = |cc|::resolve_machine_envelope(
+    let empty_env: |ceilings|::CeilingEnvelope = |ceilings|::empty_envelope();
+    let overlap_lookup: |ceilings|::EnvelopeLookupResult = |ceilings|::resolve_machine_envelope(
         5u64,
         true,
         runtime_env,
@@ -135,9 +135,9 @@ public machine test_ceilings_service_rows_envelopes_and_containment_twins()
         false,
         false
     );
-    require_true(overlap_lookup.refusal.reason == |cc|::REFUSAL_FOREIGN_IDENTITY && overlap_lookup.refusal.detail_code == |cc|::DETAIL_CHECK_FORM_RUNTIME_OVERLAP);
+    require_true(overlap_lookup.refusal.reason == |ceilings|::REFUSAL_FOREIGN_IDENTITY && overlap_lookup.refusal.detail_code == |ceilings|::DETAIL_CHECK_FORM_RUNTIME_OVERLAP);
 
-    let clean_lookup: |cc|::EnvelopeLookupResult = |cc|::resolve_machine_envelope(
+    let clean_lookup: |ceilings|::EnvelopeLookupResult = |ceilings|::resolve_machine_envelope(
         5u64,
         false,
         empty_env,
@@ -151,26 +151,26 @@ public machine test_ceilings_service_rows_envelopes_and_containment_twins()
         false,
         false
     );
-    require_true(clean_lookup.refusal.reason == |cc|::REFUSAL_OK && clean_lookup.envelope.kind == |cc|::ENVELOPE_RUNTIME);
+    require_true(clean_lookup.refusal.reason == |ceilings|::REFUSAL_OK && clean_lookup.envelope.kind == |ceilings|::ENVELOPE_RUNTIME);
 
     // Containment across all 5 axes vs declared-rows-only (`AXES_DECLARED_ROWS`).
     let ceiling_services: [u64; 1] = [10u64];
-    let ceiling_entries: [|cc|::CeilingEntry; 1] = [|cc|::CeilingEntry { kind: |cc|::ENTRY_SERVICE, id_or_param: 10u64, path_hash: 0u64 }];
+    let ceiling_entries: [|ceilings|::CeilingEntry; 1] = [|ceilings|::CeilingEntry { kind: |ceilings|::ENTRY_SERVICE, id_or_param: 10u64, path_hash: 0u64 }];
     let contributed_reach: [u64; 2] = [10u64, 20u64];
-    let contributed_entries: [|cc|::CeilingEntry; 2] = [
-        |cc|::CeilingEntry {
-            kind: |cc|::ENTRY_SERVICE,
+    let contributed_entries: [|ceilings|::CeilingEntry; 2] = [
+        |ceilings|::CeilingEntry {
+            kind: |ceilings|::ENTRY_SERVICE,
             id_or_param: 10u64,
             path_hash: 0u64
         },
-        |cc|::CeilingEntry {
-            kind: |cc|::ENTRY_PARAMETER,
+        |ceilings|::CeilingEntry {
+            kind: |ceilings|::ENTRY_PARAMETER,
             id_or_param: 0u64,
             path_hash: 0u64
         }
     ];
-    let contributed_flags: |cc|::OperationalFlags = |cc|::OperationalFlags { may_suspend: true, may_block: true, may_diverge: true };
-    let empty_excess: |cc|::CeilingExcess = |cc|::CeilingExcess {
+    let contributed_flags: |ceilings|::OperationalFlags = |ceilings|::OperationalFlags { may_suspend: true, may_block: true, may_diverge: true };
+    let empty_excess: |ceilings|::CeilingExcess = |ceilings|::CeilingExcess {
         axis: 0u8,
         machine_id: 0u64,
         construct_kind: 0u8,
@@ -180,7 +180,7 @@ public machine test_ceilings_service_rows_envelopes_and_containment_twins()
         outside_count: 0u64,
         first_outside_entry: ceiling_entries[0u64]
     };
-    mutable excess_buffer: [|cc|::CeilingExcess; 8] = [
+    mutable excess_buffer: [|ceilings|::CeilingExcess; 8] = [
         empty_excess,
         empty_excess,
         empty_excess,
@@ -191,7 +191,7 @@ public machine test_ceilings_service_rows_envelopes_and_containment_twins()
         empty_excess
     ];
 
-    let all_axes_excess: u64 = |cc|::contain_contributions(
+    let all_axes_excess: u64 = |ceilings|::contain_contributions(
         runtime_env,
         @ceiling_services[..],
         @ceiling_entries[..],
@@ -201,22 +201,22 @@ public machine test_ceilings_service_rows_envelopes_and_containment_twins()
         2u64,
         contributed_flags,
         5u64,
-        |cc|::CONSTRUCT_OPERATION,
+        |ceilings|::CONSTRUCT_OPERATION,
         42u64,
-        |cc|::CONTRIBUTOR_CALL,
+        |ceilings|::CONTRIBUTOR_CALL,
         9u64,
-        |cc|::AXES_ALL,
+        |ceilings|::AXES_ALL,
         @mutable excess_buffer[..],
         0u64
     );
     require_true(all_axes_excess == 5u64);
-    require_true(excess_buffer[0u64].axis == |cc|::AXIS_REACH && excess_buffer[0u64].first_outside_entry.id_or_param == 20u64);
-    require_true(excess_buffer[1u64].axis == |cc|::AXIS_ENTRIES && excess_buffer[1u64].first_outside_entry.kind == |cc|::ENTRY_PARAMETER);
-    require_true(excess_buffer[2u64].axis == |cc|::AXIS_SUSPENSION);
-    require_true(excess_buffer[3u64].axis == |cc|::AXIS_BLOCKING);
-    require_true(excess_buffer[4u64].axis == |cc|::AXIS_TERMINATION);
+    require_true(excess_buffer[0u64].axis == |ceilings|::AXIS_REACH && excess_buffer[0u64].first_outside_entry.id_or_param == 20u64);
+    require_true(excess_buffer[1u64].axis == |ceilings|::AXIS_ENTRIES && excess_buffer[1u64].first_outside_entry.kind == |ceilings|::ENTRY_PARAMETER);
+    require_true(excess_buffer[2u64].axis == |ceilings|::AXIS_SUSPENSION);
+    require_true(excess_buffer[3u64].axis == |ceilings|::AXIS_BLOCKING);
+    require_true(excess_buffer[4u64].axis == |ceilings|::AXIS_TERMINATION);
 
-    let declared_only_excess: u64 = |cc|::contain_contributions(
+    let declared_only_excess: u64 = |ceilings|::contain_contributions(
         runtime_env,
         @ceiling_services[..],
         @ceiling_entries[..],
@@ -226,11 +226,11 @@ public machine test_ceilings_service_rows_envelopes_and_containment_twins()
         2u64,
         contributed_flags,
         5u64,
-        |cc|::CONSTRUCT_OPERATION,
+        |ceilings|::CONSTRUCT_OPERATION,
         42u64,
-        |cc|::CONTRIBUTOR_CALL,
+        |ceilings|::CONTRIBUTOR_CALL,
         9u64,
-        |cc|::AXES_DECLARED_ROWS,
+        |ceilings|::AXES_DECLARED_ROWS,
         @mutable excess_buffer[..],
         0u64
     );
@@ -241,16 +241,16 @@ public machine test_ceilings_machine_boundary_and_root_reach_audit_twins()
     satisfies CeilingsAndCrashesTests::run
     crashes? Trap
 {
-    let service_decls: [|operational|::ServiceDeclRow; 2] = [
+    let service_declarations: [|operational|::ServiceDeclRow; 2] = [
         |operational|::ServiceDeclRow { service_id: 10u64, parent_start: 0u32, parent_end: 0u32 },
         |operational|::ServiceDeclRow { service_id: 20u64, parent_start: 0u32, parent_end: 0u32 }
     ];
     let parent_ids: [u64; 1] = [0u64];
     // Pool layout: [10, 20] -> [0..1] = {10}, [1..2] = {20}, [0..2] = {10, 20}
     let service_pool: [u64; 2] = [10u64, 20u64];
-    let entry_pool: [|cc|::CeilingEntry; 1] = [|cc|::CeilingEntry { kind: |cc|::ENTRY_SERVICE, id_or_param: 10u64, path_hash: 0u64 }];
-    let env_ten: |cc|::CeilingEnvelope = |cc|::CeilingEnvelope {
-        kind: |cc|::ENVELOPE_RUNTIME,
+    let entry_pool: [|ceilings|::CeilingEntry; 1] = [|ceilings|::CeilingEntry { kind: |ceilings|::ENTRY_SERVICE, id_or_param: 10u64, path_hash: 0u64 }];
+    let env_ten: |ceilings|::CeilingEnvelope = |ceilings|::CeilingEnvelope {
+        kind: |ceilings|::ENVELOPE_RUNTIME,
         reach_closed: true,
         reach_start: 0u32,
         reach_end: 1u32,
@@ -263,14 +263,14 @@ public machine test_ceilings_machine_boundary_and_root_reach_audit_twins()
         may_block: false,
         may_diverge: false
     };
-    let good_ops: [|cc|::OperationServiceRequirementRow; 1] = [|cc|::OperationServiceRequirementRow { operation_id: 100u64, service_start: 0u32, service_end: 1u32 }];
-    let bad_ops: [|cc|::OperationServiceRequirementRow; 1] = [|cc|::OperationServiceRequirementRow { operation_id: 101u64, service_start: 1u32, service_end: 2u32 }];
-    let good_exits: [|cc|::PrivilegeExitRow; 1] = [|cc|::PrivilegeExitRow { machine_control_service: 10u64, interrupt_control_service: 10u64 }];
-    let bad_exits: [|cc|::PrivilegeExitRow; 1] = [|cc|::PrivilegeExitRow { machine_control_service: 10u64, interrupt_control_service: 20u64 }];
-    let good_machines: [|cc|::MachineCeilingRecord; 1] = [|cc|::MachineCeilingRecord { machine_id: 1u64, envelope: env_ten, has_declared_service_reach: true, declared_reach_start: 0u32, declared_reach_end: 1u32, published_reach_start: 0u32, published_reach_end: 1u32, published_entries_start: 0u32, published_entries_end: 1u32, operation_req_start: 0u32, operation_req_end: 1u32, privilege_exit_start: 0u32, privilege_exit_end: 1u32 }];
-    let good_boundaries: [|cc|::BoundaryCeilingRecord; 1] = [|cc|::BoundaryCeilingRecord { boundary_id: 7u64, has_envelope: true, envelope: env_ten, published_reach_start: 0u32, published_reach_end: 1u32, published_entries_start: 0u32, published_entries_end: 1u32, fixed_reach_start: 0u32, fixed_reach_end: 1u32, service_reach_is_installation_bound: false }];
+    let good_ops: [|ceilings|::OperationServiceRequirementRow; 1] = [|ceilings|::OperationServiceRequirementRow { operation_id: 100u64, service_start: 0u32, service_end: 1u32 }];
+    let bad_ops: [|ceilings|::OperationServiceRequirementRow; 1] = [|ceilings|::OperationServiceRequirementRow { operation_id: 101u64, service_start: 1u32, service_end: 2u32 }];
+    let good_exits: [|ceilings|::PrivilegeExitRow; 1] = [|ceilings|::PrivilegeExitRow { machine_control_service: 10u64, interrupt_control_service: 10u64 }];
+    let bad_exits: [|ceilings|::PrivilegeExitRow; 1] = [|ceilings|::PrivilegeExitRow { machine_control_service: 10u64, interrupt_control_service: 20u64 }];
+    let good_machines: [|ceilings|::MachineCeilingRecord; 1] = [|ceilings|::MachineCeilingRecord { machine_id: 1u64, envelope: env_ten, has_declared_service_reach: true, declared_reach_start: 0u32, declared_reach_end: 1u32, published_reach_start: 0u32, published_reach_end: 1u32, published_entries_start: 0u32, published_entries_end: 1u32, operation_req_start: 0u32, operation_req_end: 1u32, privilege_exit_start: 0u32, privilege_exit_end: 1u32 }];
+    let good_boundaries: [|ceilings|::BoundaryCeilingRecord; 1] = [|ceilings|::BoundaryCeilingRecord { boundary_id: 7u64, has_envelope: true, envelope: env_ten, published_reach_start: 0u32, published_reach_end: 1u32, published_entries_start: 0u32, published_entries_end: 1u32, fixed_reach_start: 0u32, fixed_reach_end: 1u32, service_reach_is_installation_bound: false }];
     mutable scratch_services: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
-    let empty_excess: |cc|::CeilingExcess = |cc|::CeilingExcess {
+    let empty_excess: |ceilings|::CeilingExcess = |ceilings|::CeilingExcess {
         axis: 0u8,
         machine_id: 0u64,
         construct_kind: 0u8,
@@ -280,10 +280,10 @@ public machine test_ceilings_machine_boundary_and_root_reach_audit_twins()
         outside_count: 0u64,
         first_outside_entry: entry_pool[0u64]
     };
-    mutable excess_buffer: [|cc|::CeilingExcess; 4] = [empty_excess, empty_excess, empty_excess, empty_excess];
+    mutable excess_buffer: [|ceilings|::CeilingExcess; 4] = [empty_excess, empty_excess, empty_excess, empty_excess];
 
     // Positive twin: everything matches root reach {10}.
-    let ok_audit: |cc|::CeilingAuditResult = |cc|::validate_machine_and_boundary_ceilings(
+    let ok_audit: |ceilings|::CeilingAuditResult = |ceilings|::validate_machine_and_boundary_ceilings(
         @good_machines[..],
         1u64,
         @good_boundaries[..],
@@ -292,7 +292,7 @@ public machine test_ceilings_machine_boundary_and_root_reach_audit_twins()
         @good_exits[..],
         @service_pool[..],
         @entry_pool[..],
-        @service_decls[..],
+        @service_declarations[..],
         2u64,
         @parent_ids[..],
         false,
@@ -310,10 +310,10 @@ public machine test_ceilings_machine_boundary_and_root_reach_audit_twins()
         @mutable excess_buffer[..],
         0u64
     );
-    require_true(ok_audit.refusal.reason == |cc|::REFUSAL_OK && ok_audit.excess_count == 0u64);
+    require_true(ok_audit.refusal.reason == |ceilings|::REFUSAL_OK && ok_audit.excess_count == 0u64);
 
     // Negative twin 1: authored machine operation uses service 20 outside {10} -> records Excess on AXIS_REACH.
-    let authored_op_audit: |cc|::CeilingAuditResult = |cc|::validate_machine_and_boundary_ceilings(
+    let authored_operation_audit: |ceilings|::CeilingAuditResult = |ceilings|::validate_machine_and_boundary_ceilings(
         @good_machines[..],
         1u64,
         @good_boundaries[..],
@@ -322,7 +322,7 @@ public machine test_ceilings_machine_boundary_and_root_reach_audit_twins()
         @good_exits[..],
         @service_pool[..],
         @entry_pool[..],
-        @service_decls[..],
+        @service_declarations[..],
         2u64,
         @parent_ids[..],
         false,
@@ -340,11 +340,11 @@ public machine test_ceilings_machine_boundary_and_root_reach_audit_twins()
         @mutable excess_buffer[..],
         0u64
     );
-    require_true(authored_op_audit.refusal.reason == |cc|::REFUSAL_OK && authored_op_audit.excess_count == 1u64);
-    require_true(excess_buffer[0u64].axis == |cc|::AXIS_REACH && excess_buffer[0u64].contributor_kind == |cc|::CONTRIBUTOR_OPERATION);
+    require_true(authored_operation_audit.refusal.reason == |ceilings|::REFUSAL_OK && authored_operation_audit.excess_count == 1u64);
+    require_true(excess_buffer[0u64].axis == |ceilings|::AXIS_REACH && excess_buffer[0u64].contributor_kind == |ceilings|::CONTRIBUTOR_OPERATION);
 
     // Negative twin 2: PrivilegeExit exceeding published ceiling refuses DETAIL_PRIVILEGE_EXIT_EXCEEDS_REACH.
-    let bad_exit_audit: |cc|::CeilingAuditResult = |cc|::validate_machine_and_boundary_ceilings(
+    let bad_exit_audit: |ceilings|::CeilingAuditResult = |ceilings|::validate_machine_and_boundary_ceilings(
         @good_machines[..],
         1u64,
         @good_boundaries[..],
@@ -353,7 +353,7 @@ public machine test_ceilings_machine_boundary_and_root_reach_audit_twins()
         @bad_exits[..],
         @service_pool[..],
         @entry_pool[..],
-        @service_decls[..],
+        @service_declarations[..],
         2u64,
         @parent_ids[..],
         false,
@@ -371,10 +371,10 @@ public machine test_ceilings_machine_boundary_and_root_reach_audit_twins()
         @mutable excess_buffer[..],
         0u64
     );
-    require_true(bad_exit_audit.refusal.reason == |cc|::REFUSAL_FOREIGN_IDENTITY && bad_exit_audit.refusal.detail_code == |cc|::DETAIL_PRIVILEGE_EXIT_EXCEEDS_REACH);
+    require_true(bad_exit_audit.refusal.reason == |ceilings|::REFUSAL_FOREIGN_IDENTITY && bad_exit_audit.refusal.detail_code == |ceilings|::DETAIL_PRIVILEGE_EXIT_EXCEEDS_REACH);
 
     // Negative twin 3: Root service reach mismatch refuses DETAIL_ROOT_REACH_MISMATCH.
-    let bad_root_audit: |cc|::CeilingAuditResult = |cc|::validate_machine_and_boundary_ceilings(
+    let bad_root_audit: |ceilings|::CeilingAuditResult = |ceilings|::validate_machine_and_boundary_ceilings(
         @good_machines[..],
         1u64,
         @good_boundaries[..],
@@ -383,7 +383,7 @@ public machine test_ceilings_machine_boundary_and_root_reach_audit_twins()
         @good_exits[..],
         @service_pool[..],
         @entry_pool[..],
-        @service_decls[..],
+        @service_declarations[..],
         2u64,
         @parent_ids[..],
         false,
@@ -401,7 +401,7 @@ public machine test_ceilings_machine_boundary_and_root_reach_audit_twins()
         @mutable excess_buffer[..],
         0u64
     );
-    require_true(bad_root_audit.refusal.reason == |cc|::REFUSAL_FOREIGN_IDENTITY && bad_root_audit.refusal.detail_code == |cc|::DETAIL_ROOT_REACH_MISMATCH);
+    require_true(bad_root_audit.refusal.reason == |ceilings|::REFUSAL_FOREIGN_IDENTITY && bad_root_audit.refusal.detail_code == |ceilings|::DETAIL_ROOT_REACH_MISMATCH);
 }
 
 public machine test_ceilings_selected_higher_order_and_open_abstract_call_twins()
@@ -409,20 +409,20 @@ public machine test_ceilings_selected_higher_order_and_open_abstract_call_twins(
     crashes? Trap
 {
     let service_pool: [u64; 1] = [10u64];
-    let entry_pool: [|cc|::CeilingEntry; 2] = [
-        |cc|::CeilingEntry {
-            kind: |cc|::ENTRY_PARAMETER,
+    let entry_pool: [|ceilings|::CeilingEntry; 2] = [
+        |ceilings|::CeilingEntry {
+            kind: |ceilings|::ENTRY_PARAMETER,
             id_or_param: 0u64,
             path_hash: 0u64
         },
-        |cc|::CeilingEntry {
-            kind: |cc|::ENTRY_PARAMETER,
+        |ceilings|::CeilingEntry {
+            kind: |ceilings|::ENTRY_PARAMETER,
             id_or_param: 1u64,
             path_hash: 0u64
         }
     ];
-    let reaches_none_env: |cc|::CeilingEnvelope = |cc|::CeilingEnvelope {
-        kind: |cc|::ENVELOPE_RUNTIME,
+    let reaches_none_env: |ceilings|::CeilingEnvelope = |ceilings|::CeilingEnvelope {
+        kind: |ceilings|::ENVELOPE_RUNTIME,
         reach_closed: true,
         reach_start: 0u32,
         reach_end: 0u32,
@@ -435,18 +435,18 @@ public machine test_ceilings_selected_higher_order_and_open_abstract_call_twins(
         may_block: false,
         may_diverge: false
     };
-    let higher_order_desc: [|cc|::DescriptorRecord; 1] = [|cc|::DescriptorRecord { descriptor_id: 1u64, machine_id: 2u64, is_requirement: false, envelope: reaches_none_env }];
-    let higher_order_formal: [|cc|::FormalCallableOrigin; 1] = [|cc|::FormalCallableOrigin { owner_machine_id: 1u64, entry: entry_pool[0u64], contract_envelope: reaches_none_env }];
-    let empty_unresolved: [|cc|::CeilingEnvelope; 1] = [reaches_none_env];
+    let higher_order_desc: [|ceilings|::DescriptorRecord; 1] = [|ceilings|::DescriptorRecord { descriptor_id: 1u64, machine_id: 2u64, is_requirement: false, envelope: reaches_none_env }];
+    let higher_order_formal: [|ceilings|::FormalCallableOrigin; 1] = [|ceilings|::FormalCallableOrigin { owner_machine_id: 1u64, entry: entry_pool[0u64], contract_envelope: reaches_none_env }];
+    let empty_unresolved: [|ceilings|::CeilingEnvelope; 1] = [reaches_none_env];
     let empty_narrowed: [u64; 1] = [0u64];
     mutable reach_buffer: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
-    mutable entry_buffer: [|cc|::CeilingEntry; 4] = [
+    mutable entry_buffer: [|ceilings|::CeilingEntry; 4] = [
         entry_pool[0u64],
         entry_pool[0u64],
         entry_pool[0u64],
         entry_pool[0u64]
     ];
-    let empty_excess: |cc|::CeilingExcess = |cc|::CeilingExcess {
+    let empty_excess: |ceilings|::CeilingExcess = |ceilings|::CeilingExcess {
         axis: 0u8,
         machine_id: 0u64,
         construct_kind: 0u8,
@@ -456,13 +456,13 @@ public machine test_ceilings_selected_higher_order_and_open_abstract_call_twins(
         outside_count: 0u64,
         first_outside_entry: entry_pool[0u64]
     };
-    mutable excess_buffer: [|cc|::CeilingExcess; 4] = [empty_excess, empty_excess, empty_excess, empty_excess];
+    mutable excess_buffer: [|ceilings|::CeilingExcess; 4] = [empty_excess, empty_excess, empty_excess, empty_excess];
 
-    let selected_site: |cc|::CallCeilingSite = |cc|::CallCeilingSite {
+    let selected_site: |ceilings|::CallCeilingSite = |ceilings|::CallCeilingSite {
         caller_machine_id: 1u64,
-        construct_kind: |cc|::CONSTRUCT_OPERATION,
+        construct_kind: |ceilings|::CONSTRUCT_OPERATION,
         construct_id: 50u64,
-        callee_kind: |cc|::CALLEE_SELECTED,
+        callee_kind: |ceilings|::CALLEE_SELECTED,
         callee_id: 2u64,
         has_required_contract: false,
         checked_callee_body: true,
@@ -479,7 +479,7 @@ public machine test_ceilings_selected_higher_order_and_open_abstract_call_twins(
     };
 
     // Positive twin: known checked higher-order descriptor passes cleanly.
-    let desc_only: |cc|::ResolvedCallablePossibilities = |cc|::ResolvedCallablePossibilities {
+    let desc_only: |ceilings|::ResolvedCallablePossibilities = |ceilings|::ResolvedCallablePossibilities {
         descriptor_start: 0u32,
         descriptor_end: 1u32,
         formal_start: 0u32,
@@ -487,7 +487,7 @@ public machine test_ceilings_selected_higher_order_and_open_abstract_call_twins(
         unresolved_start: 0u32,
         unresolved_end: 0u32
     };
-    let checked_desc_res: |cc|::CallJudgeResult = |cc|::judge_call_contribution(
+    let checked_desc_result: |ceilings|::CallJudgeResult = |ceilings|::judge_call_contribution(
         selected_site,
         reaches_none_env,
         reaches_none_env,
@@ -499,16 +499,16 @@ public machine test_ceilings_selected_higher_order_and_open_abstract_call_twins(
         0u64,
         @service_pool[..],
         @entry_pool[..],
-        |cc|::AXES_ALL,
+        |ceilings|::AXES_ALL,
         @mutable reach_buffer[..],
         @mutable entry_buffer[..],
         @mutable excess_buffer[..],
         0u64
     );
-    require_true(checked_desc_res.refusal.reason == |cc|::REFUSAL_OK && checked_desc_res.excess_count == 0u64);
+    require_true(checked_desc_result.refusal.reason == |ceilings|::REFUSAL_OK && checked_desc_result.excess_count == 0u64);
 
     // Negative twin 1: unknown higher-order formal refuses REFUSAL_UNSUPPORTED.
-    let formal_only: |cc|::ResolvedCallablePossibilities = |cc|::ResolvedCallablePossibilities {
+    let formal_only: |ceilings|::ResolvedCallablePossibilities = |ceilings|::ResolvedCallablePossibilities {
         descriptor_start: 0u32,
         descriptor_end: 0u32,
         formal_start: 0u32,
@@ -516,7 +516,7 @@ public machine test_ceilings_selected_higher_order_and_open_abstract_call_twins(
         unresolved_start: 0u32,
         unresolved_end: 0u32
     };
-    let formal_res: |cc|::CallJudgeResult = |cc|::judge_call_contribution(
+    let formal_result: |ceilings|::CallJudgeResult = |ceilings|::judge_call_contribution(
         selected_site,
         reaches_none_env,
         reaches_none_env,
@@ -528,20 +528,20 @@ public machine test_ceilings_selected_higher_order_and_open_abstract_call_twins(
         0u64,
         @service_pool[..],
         @entry_pool[..],
-        |cc|::AXES_ALL,
+        |ceilings|::AXES_ALL,
         @mutable reach_buffer[..],
         @mutable entry_buffer[..],
         @mutable excess_buffer[..],
         0u64
     );
-    require_true(formal_res.refusal.reason == |cc|::REFUSAL_UNSUPPORTED && formal_res.refusal.detail_code == |cc|::DETAIL_NESTED_CALLABLE_UNSUPPORTED);
+    require_true(formal_result.refusal.reason == |ceilings|::REFUSAL_UNSUPPORTED && formal_result.refusal.detail_code == |ceilings|::DETAIL_NESTED_CALLABLE_UNSUPPORTED);
 
     // Negative twin 2: open abstract service reach refuses REFUSAL_EXCEEDED_CEILING on AXIS_REACH.
-    let direct_site: |cc|::CallCeilingSite = |cc|::CallCeilingSite {
+    let direct_site: |ceilings|::CallCeilingSite = |ceilings|::CallCeilingSite {
         caller_machine_id: 1u64,
-        construct_kind: |cc|::CONSTRUCT_OPERATION,
+        construct_kind: |ceilings|::CONSTRUCT_OPERATION,
         construct_id: 60u64,
-        callee_kind: |cc|::CALLEE_MACHINE,
+        callee_kind: |ceilings|::CALLEE_MACHINE,
         callee_id: 3u64,
         has_required_contract: false,
         checked_callee_body: false,
@@ -556,8 +556,8 @@ public machine test_ceilings_selected_higher_order_and_open_abstract_call_twins(
         is_installation_refinement_caller: false,
         use_inferred_helper_narrowing: false
     };
-    let open_reach_env: |cc|::CeilingEnvelope = |cc|::CeilingEnvelope {
-        kind: |cc|::ENVELOPE_ABSTRACT,
+    let open_reach_env: |ceilings|::CeilingEnvelope = |ceilings|::CeilingEnvelope {
+        kind: |ceilings|::ENVELOPE_ABSTRACT,
         reach_closed: false,
         reach_start: 0u32,
         reach_end: 0u32,
@@ -570,7 +570,7 @@ public machine test_ceilings_selected_higher_order_and_open_abstract_call_twins(
         may_block: false,
         may_diverge: true
     };
-    let no_possibilities: |cc|::ResolvedCallablePossibilities = |cc|::ResolvedCallablePossibilities {
+    let no_possibilities: |ceilings|::ResolvedCallablePossibilities = |ceilings|::ResolvedCallablePossibilities {
         descriptor_start: 0u32,
         descriptor_end: 0u32,
         formal_start: 0u32,
@@ -578,7 +578,7 @@ public machine test_ceilings_selected_higher_order_and_open_abstract_call_twins(
         unresolved_start: 0u32,
         unresolved_end: 0u32
     };
-    let open_reach_res: |cc|::CallJudgeResult = |cc|::judge_call_contribution(
+    let open_reach_result: |ceilings|::CallJudgeResult = |ceilings|::judge_call_contribution(
         direct_site,
         reaches_none_env,
         open_reach_env,
@@ -590,17 +590,18 @@ public machine test_ceilings_selected_higher_order_and_open_abstract_call_twins(
         0u64,
         @service_pool[..],
         @entry_pool[..],
-        |cc|::AXES_ALL,
+        |ceilings|::AXES_ALL,
         @mutable reach_buffer[..],
         @mutable entry_buffer[..],
         @mutable excess_buffer[..],
         0u64
     );
-    require_true(open_reach_res.refusal.reason == |cc|::REFUSAL_EXCEEDED_CEILING && open_reach_res.refusal.axis == |cc|::AXIS_REACH && open_reach_res.refusal.detail_code == |cc|::DETAIL_OPEN_ABSTRACT_REACH);
+    require_true(open_reach_result.refusal.reason == |ceilings|::REFUSAL_EXCEEDED_CEILING && open_reach_result.refusal.axis == |ceilings|::AXIS_REACH
+        && open_reach_result.refusal.detail_code == |ceilings|::DETAIL_OPEN_ABSTRACT_REACH);
 
     // Negative twin 3: open abstract invokes refuses REFUSAL_EXCEEDED_CEILING on AXIS_ENTRIES.
-    let open_entries_env: |cc|::CeilingEnvelope = |cc|::CeilingEnvelope {
-        kind: |cc|::ENVELOPE_ABSTRACT,
+    let open_entries_env: |ceilings|::CeilingEnvelope = |ceilings|::CeilingEnvelope {
+        kind: |ceilings|::ENVELOPE_ABSTRACT,
         reach_closed: true,
         reach_start: 0u32,
         reach_end: 0u32,
@@ -613,7 +614,7 @@ public machine test_ceilings_selected_higher_order_and_open_abstract_call_twins(
         may_block: false,
         may_diverge: true
     };
-    let open_entries_res: |cc|::CallJudgeResult = |cc|::judge_call_contribution(
+    let open_entries_result: |ceilings|::CallJudgeResult = |ceilings|::judge_call_contribution(
         direct_site,
         reaches_none_env,
         open_entries_env,
@@ -625,17 +626,18 @@ public machine test_ceilings_selected_higher_order_and_open_abstract_call_twins(
         0u64,
         @service_pool[..],
         @entry_pool[..],
-        |cc|::AXES_ALL,
+        |ceilings|::AXES_ALL,
         @mutable reach_buffer[..],
         @mutable entry_buffer[..],
         @mutable excess_buffer[..],
         0u64
     );
-    require_true(open_entries_res.refusal.reason == |cc|::REFUSAL_EXCEEDED_CEILING && open_entries_res.refusal.axis == |cc|::AXIS_ENTRIES && open_entries_res.refusal.detail_code == |cc|::DETAIL_OPEN_ABSTRACT_ENTRIES);
+    require_true(open_entries_result.refusal.reason == |ceilings|::REFUSAL_EXCEEDED_CEILING && open_entries_result.refusal.axis == |ceilings|::AXIS_ENTRIES
+        && open_entries_result.refusal.detail_code == |ceilings|::DETAIL_OPEN_ABSTRACT_ENTRIES);
 
     // Positive twin: closed abstract binder with `may_diverge = true` discharges termination via binder premise.
-    let closed_diverging_binder: |cc|::CeilingEnvelope = |cc|::CeilingEnvelope {
-        kind: |cc|::ENVELOPE_ABSTRACT,
+    let closed_diverging_binder: |ceilings|::CeilingEnvelope = |ceilings|::CeilingEnvelope {
+        kind: |ceilings|::ENVELOPE_ABSTRACT,
         reach_closed: true,
         reach_start: 0u32,
         reach_end: 0u32,
@@ -648,7 +650,7 @@ public machine test_ceilings_selected_higher_order_and_open_abstract_call_twins(
         may_block: false,
         may_diverge: true
     };
-    let discharged_res: |cc|::CallJudgeResult = |cc|::judge_call_contribution(
+    let discharged_result: |ceilings|::CallJudgeResult = |ceilings|::judge_call_contribution(
         direct_site,
         reaches_none_env,
         closed_diverging_binder,
@@ -660,13 +662,13 @@ public machine test_ceilings_selected_higher_order_and_open_abstract_call_twins(
         0u64,
         @service_pool[..],
         @entry_pool[..],
-        |cc|::AXES_ALL,
+        |ceilings|::AXES_ALL,
         @mutable reach_buffer[..],
         @mutable entry_buffer[..],
         @mutable excess_buffer[..],
         0u64
     );
-    require_true(discharged_res.refusal.reason == |cc|::REFUSAL_OK && !discharged_res.flags.may_diverge && discharged_res.excess_count == 0u64);
+    require_true(discharged_result.refusal.reason == |ceilings|::REFUSAL_OK && !discharged_result.flags.may_diverge && discharged_result.excess_count == 0u64);
 }
 
 public machine test_ceilings_installation_refinement_and_forwarding_helper_closures()
@@ -675,10 +677,10 @@ public machine test_ceilings_installation_refinement_and_forwarding_helper_closu
 {
     // Service pool: [100 (ConditionalSvc), 200 (FixedSvc)]
     let service_pool: [u64; 2] = [100u64, 200u64];
-    let empty_env: |cc|::CeilingEnvelope = |cc|::empty_envelope();
+    let empty_env: |ceilings|::CeilingEnvelope = |ceilings|::empty_envelope();
     // Boundary 0: ConditionalSvc (installation-bound = true); Boundary 1: FixedSvc (installation-bound = false).
-    let boundaries: [|cc|::BoundaryCeilingRecord; 2] = [
-        |cc|::BoundaryCeilingRecord {
+    let boundaries: [|ceilings|::BoundaryCeilingRecord; 2] = [
+        |ceilings|::BoundaryCeilingRecord {
             boundary_id: 1u64,
             has_envelope: true,
             envelope: empty_env,
@@ -690,7 +692,7 @@ public machine test_ceilings_installation_refinement_and_forwarding_helper_closu
             fixed_reach_end: 0u32,
             service_reach_is_installation_bound: true
         },
-        |cc|::BoundaryCeilingRecord {
+        |ceilings|::BoundaryCeilingRecord {
             boundary_id: 2u64,
             has_envelope: true,
             envelope: empty_env,
@@ -706,8 +708,8 @@ public machine test_ceilings_installation_refinement_and_forwarding_helper_closu
     // Refinement nodes:
     //   0 (helper_cond) -> machine 1 (call_cond) -> boundary 0 (installation-bound)
     //   2 (helper_fixed) -> boundary 1 (fixed)
-    let refinement_nodes: [|cc|::RefinementMachineNode; 3] = [
-        |cc|::RefinementMachineNode {
+    let refinement_nodes: [|ceilings|::RefinementMachineNode; 3] = [
+        |ceilings|::RefinementMachineNode {
             machine_id: 10u64,
             has_declared_service_reach: false,
             blocks_empty: false,
@@ -718,7 +720,7 @@ public machine test_ceilings_installation_refinement_and_forwarding_helper_closu
             call_edge_start: 0u32,
             call_edge_end: 1u32
         },
-        |cc|::RefinementMachineNode {
+        |ceilings|::RefinementMachineNode {
             machine_id: 11u64,
             has_declared_service_reach: false,
             blocks_empty: false,
@@ -729,7 +731,7 @@ public machine test_ceilings_installation_refinement_and_forwarding_helper_closu
             call_edge_start: 1u32,
             call_edge_end: 2u32
         },
-        |cc|::RefinementMachineNode {
+        |ceilings|::RefinementMachineNode {
             machine_id: 12u64,
             has_declared_service_reach: false,
             blocks_empty: false,
@@ -741,23 +743,23 @@ public machine test_ceilings_installation_refinement_and_forwarding_helper_closu
             call_edge_end: 3u32
         }
     ];
-    let refinement_edges: [|cc|::RefinementCallEdge; 3] = [
-        |cc|::RefinementCallEdge {
-            target_kind: |cc|::CALLEE_MACHINE,
+    let refinement_edges: [|ceilings|::RefinementCallEdge; 3] = [
+        |ceilings|::RefinementCallEdge {
+            target_kind: |ceilings|::CALLEE_MACHINE,
             target_index: 1u32,
             has_required_contract: false,
             contract_reach_start: 0u32,
             contract_reach_end: 0u32
         },
-        |cc|::RefinementCallEdge {
-            target_kind: |cc|::CALLEE_BOUNDARY,
+        |ceilings|::RefinementCallEdge {
+            target_kind: |ceilings|::CALLEE_BOUNDARY,
             target_index: 0u32,
             has_required_contract: false,
             contract_reach_start: 0u32,
             contract_reach_end: 0u32
         },
-        |cc|::RefinementCallEdge {
-            target_kind: |cc|::CALLEE_BOUNDARY,
+        |ceilings|::RefinementCallEdge {
+            target_kind: |ceilings|::CALLEE_BOUNDARY,
             target_index: 1u32,
             has_required_contract: false,
             contract_reach_start: 0u32,
@@ -769,7 +771,7 @@ public machine test_ceilings_installation_refinement_and_forwarding_helper_closu
     mutable output_services: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
 
     // Positive twin: helper_cond reaches only installation-bound boundary -> 0 fixed services!
-    let cond_closure: |cc|::ReachClosureResult = |cc|::compute_fixed_refinement_reach(
+    let condition_closure: |ceilings|::ReachClosureResult = |ceilings|::compute_fixed_refinement_reach(
         0u32,
         @refinement_nodes[..],
         3u64,
@@ -782,10 +784,10 @@ public machine test_ceilings_installation_refinement_and_forwarding_helper_closu
         @mutable worklist[..],
         @mutable output_services[..]
     );
-    require_true(cond_closure.refusal.reason == |cc|::REFUSAL_OK && cond_closure.service_count == 0u64);
+    require_true(condition_closure.refusal.reason == |ceilings|::REFUSAL_OK && condition_closure.service_count == 0u64);
 
     // Negative twin: helper_fixed reaches fixed boundary 1 -> collects service 200!
-    let fixed_closure: |cc|::ReachClosureResult = |cc|::compute_fixed_refinement_reach(
+    let fixed_closure: |ceilings|::ReachClosureResult = |ceilings|::compute_fixed_refinement_reach(
         2u32,
         @refinement_nodes[..],
         3u64,
@@ -798,22 +800,22 @@ public machine test_ceilings_installation_refinement_and_forwarding_helper_closu
         @mutable worklist[..],
         @mutable output_services[..]
     );
-    require_true(fixed_closure.refusal.reason == |cc|::REFUSAL_OK && fixed_closure.service_count == 1u64 && output_services[0u64] == 200u64);
+    require_true(fixed_closure.refusal.reason == |ceilings|::REFUSAL_OK && fixed_closure.service_count == 1u64 && output_services[0u64] == 200u64);
 
     // Forwarding helper narrowing (`compute_direct_reach_excluding_parameters`):
     // Helper node 0 invokes forwarded formal (excluded) + direct boundary 0 (service 100).
-    let helper_nodes: [|cc|::HelperMachineNode; 1] = [|cc|::HelperMachineNode { machine_id: 20u64, has_declared_service_reach: false, blocks_empty: false, has_parameter_entry: true, published_reach_start: 0u32, published_reach_end: 2u32, direct_service_start: 0u32, direct_service_end: 0u32, call_edge_start: 0u32, call_edge_end: 2u32 }];
-    let helper_edges: [|cc|::HelperCallEdge; 2] = [
-        |cc|::HelperCallEdge {
-            target_kind: |cc|::CALLEE_SELECTED,
+    let helper_nodes: [|ceilings|::HelperMachineNode; 1] = [|ceilings|::HelperMachineNode { machine_id: 20u64, has_declared_service_reach: false, blocks_empty: false, has_parameter_entry: true, published_reach_start: 0u32, published_reach_end: 2u32, direct_service_start: 0u32, direct_service_end: 0u32, call_edge_start: 0u32, call_edge_end: 2u32 }];
+    let helper_edges: [|ceilings|::HelperCallEdge; 2] = [
+        |ceilings|::HelperCallEdge {
+            target_kind: |ceilings|::CALLEE_SELECTED,
             target_index: 0u32,
             has_required_contract: false,
             is_forwarded_formal_in_body: true,
             fallback_reach_start: 1u32,
             fallback_reach_end: 2u32
         },
-        |cc|::HelperCallEdge {
-            target_kind: |cc|::CALLEE_BOUNDARY,
+        |ceilings|::HelperCallEdge {
+            target_kind: |ceilings|::CALLEE_BOUNDARY,
             target_index: 0u32,
             has_required_contract: false,
             is_forwarded_formal_in_body: false,
@@ -821,7 +823,7 @@ public machine test_ceilings_installation_refinement_and_forwarding_helper_closu
             fallback_reach_end: 0u32
         }
     ];
-    let narrowed_count: u64 = |cc|::compute_direct_reach_excluding_parameters(
+    let narrowed_count: u64 = |ceilings|::compute_direct_reach_excluding_parameters(
         0u32,
         @helper_nodes[..],
         1u64,
@@ -841,39 +843,39 @@ public machine test_crashes_route_coverage_and_goal_composition_twins()
     crashes? Trap
 {
     // Buckets: Trap = [Truth], Abort = [], OutOfMemory = [Atom 77, Atom 88]
-    let guards: [|cc|::CrashRouteGuardRow; 3] = [
-        |cc|::CrashRouteGuardRow { kind: |cc|::GUARD_TRUTH, predicate_atom_id: 0u32 },
-        |cc|::CrashRouteGuardRow { kind: |cc|::GUARD_PREDICATE, predicate_atom_id: 77u32 },
-        |cc|::CrashRouteGuardRow { kind: |cc|::GUARD_PREDICATE, predicate_atom_id: 88u32 }
+    let guards: [|ceilings|::CrashRouteGuardRow; 3] = [
+        |ceilings|::CrashRouteGuardRow { kind: |ceilings|::GUARD_TRUTH, predicate_atom_id: 0u32 },
+        |ceilings|::CrashRouteGuardRow { kind: |ceilings|::GUARD_PREDICATE, predicate_atom_id: 77u32 },
+        |ceilings|::CrashRouteGuardRow { kind: |ceilings|::GUARD_PREDICATE, predicate_atom_id: 88u32 }
     ];
-    let buckets: [|cc|::CrashRouteBucketRow; 3] = [
-        |cc|::CrashRouteBucketRow {
-            cause: |cc|::CRASH_CAUSE_TRAP,
+    let buckets: [|ceilings|::CrashRouteBucketRow; 3] = [
+        |ceilings|::CrashRouteBucketRow {
+            cause: |ceilings|::CRASH_CAUSE_TRAP,
             cause_user_id: 0u32,
             alternative_start: 0u32,
             alternative_end: 1u32
         },
-        |cc|::CrashRouteBucketRow {
-            cause: |cc|::CRASH_CAUSE_ABORT,
+        |ceilings|::CrashRouteBucketRow {
+            cause: |ceilings|::CRASH_CAUSE_ABORT,
             cause_user_id: 0u32,
             alternative_start: 1u32,
             alternative_end: 1u32
         },
-        |cc|::CrashRouteBucketRow {
-            cause: |cc|::CRASH_CAUSE_OUT_OF_MEMORY,
+        |ceilings|::CrashRouteBucketRow {
+            cause: |ceilings|::CRASH_CAUSE_OUT_OF_MEMORY,
             cause_user_id: 0u32,
             alternative_start: 1u32,
             alternative_end: 3u32
         }
     ];
     let path_atoms: [u32; 2] = [501u32, 502u32];
-    let empty_prop: |cc|::PropNode = |cc|::PropNode {
-        kind: |cc|::PROP_FALSEHOOD,
+    let empty_prop: |ceilings|::PropNode = |ceilings|::PropNode {
+        kind: |ceilings|::PROP_FALSEHOOD,
         atom_or_feature_id: 0u32,
         first_index: 0u32,
         second_index: 0u32
     };
-    mutable prop_buffer: [|cc|::PropNode; 16] = [
+    mutable prop_buffer: [|ceilings|::PropNode; 16] = [
         empty_prop,
         empty_prop,
         empty_prop,
@@ -893,79 +895,79 @@ public machine test_crashes_route_coverage_and_goal_composition_twins()
     ];
 
     // Mirrors Rust `route_and_coverage_short_circuit_unconditional_buckets`.
-    let trap_route: |cc|::CrashRouteLookupResult = |cr|::crash_route_of_buckets(
+    let trap_route: |ceilings|::CrashRouteLookupResult = |cr|::crash_route_of_buckets(
         @buckets[..],
         0u32,
         3u32,
         @guards[..],
-        |cc|::CRASH_CAUSE_TRAP,
+        |ceilings|::CRASH_CAUSE_TRAP,
         0u32,
         @mutable prop_buffer[..],
         0u64
     );
     require_true(trap_route.found && (trap_route.root_index as u64) < trap_route.node_count);
-    require_true(prop_kind_checked(@prop_buffer[..], trap_route.root_index) == |cc|::PROP_TRUTH);
+    require_true(prop_kind_checked(@prop_buffer[..], trap_route.root_index) == |ceilings|::PROP_TRUTH);
 
-    let abort_route: |cc|::CrashRouteLookupResult = |cr|::crash_route_of_buckets(
+    let abort_route: |ceilings|::CrashRouteLookupResult = |cr|::crash_route_of_buckets(
         @buckets[..],
         0u32,
         3u32,
         @guards[..],
-        |cc|::CRASH_CAUSE_ABORT,
+        |ceilings|::CRASH_CAUSE_ABORT,
         0u32,
         @mutable prop_buffer[..],
         0u64
     );
     require_true(abort_route.found && (abort_route.root_index as u64) < abort_route.node_count);
-    require_true(prop_kind_checked(@prop_buffer[..], abort_route.root_index) == |cc|::PROP_FALSEHOOD);
+    require_true(prop_kind_checked(@prop_buffer[..], abort_route.root_index) == |ceilings|::PROP_FALSEHOOD);
 
-    let missing_route: |cc|::CrashRouteLookupResult = |cr|::crash_route_of_buckets(
+    let missing_route: |ceilings|::CrashRouteLookupResult = |cr|::crash_route_of_buckets(
         @buckets[..],
         0u32,
         0u32,
         @guards[..],
-        |cc|::CRASH_CAUSE_ABORT,
+        |ceilings|::CRASH_CAUSE_ABORT,
         0u32,
         @mutable prop_buffer[..],
         0u64
     );
     require_true(!missing_route.found);
 
-    let oom_coverage: |cc|::PropBuildResult = |cr|::crash_coverage_of_buckets(
+    let oom_coverage: |ceilings|::PropBuildResult = |cr|::crash_coverage_of_buckets(
         @buckets[..],
         0u32,
         3u32,
         @guards[..],
-        |cc|::CRASH_CAUSE_OUT_OF_MEMORY,
+        |ceilings|::CRASH_CAUSE_OUT_OF_MEMORY,
         0u32,
         @mutable prop_buffer[..],
         0u64
     );
     require_true((oom_coverage.root_index as u64) < oom_coverage.node_count);
-    require_true(prop_kind_checked(@prop_buffer[..], oom_coverage.root_index) == |cc|::PROP_DISJUNCTION);
+    require_true(prop_kind_checked(@prop_buffer[..], oom_coverage.root_index) == |ceilings|::PROP_DISJUNCTION);
 
     // Goal composition twins: Unless(Falsehood) + Truth -> Truth; Route(Falsehood) + Falsehood -> Truth.
-    prop_buffer[0u64] = |cc|::PropNode {
-        kind: |cc|::PROP_FALSEHOOD,
+    prop_buffer[0u64] = |ceilings|::PropNode {
+        kind: |ceilings|::PROP_FALSEHOOD,
         atom_or_feature_id: 0u32,
         first_index: 0u32,
         second_index: 0u32
     };
-    prop_buffer[1u64] = |cc|::PropNode {
-        kind: |cc|::PROP_TRUTH,
+    prop_buffer[1u64] = |ceilings|::PropNode {
+        kind: |ceilings|::PROP_TRUTH,
         atom_or_feature_id: 0u32,
         first_index: 0u32,
         second_index: 0u32
     };
-    prop_buffer[2u64] = |cc|::PropNode {
-        kind: |cc|::PROP_ATOM,
+    prop_buffer[2u64] = |ceilings|::PropNode {
+        kind: |ceilings|::PROP_ATOM,
         atom_or_feature_id: 900u32,
         first_index: 0u32,
         second_index: 0u32
     };
-    let unless_truth: |cc|::PropBuildResult = |cr|::compose_crash_goal(
-        |cc|::SiteGuardDescriptor {
-            kind: |cc|::SITE_GUARD_UNLESS,
+    let unless_truth: |ceilings|::PropBuildResult = |cr|::compose_crash_goal(
+        |ceilings|::SiteGuardDescriptor {
+            kind: |ceilings|::SITE_GUARD_UNLESS,
             single_prop_index: 0u32,
             path_start: 0u32,
             path_end: 0u32
@@ -975,11 +977,11 @@ public machine test_crashes_route_coverage_and_goal_composition_twins()
         @mutable prop_buffer[..],
         3u64
     );
-    require_true((unless_truth.root_index as u64) < unless_truth.node_count && prop_kind_checked(@prop_buffer[..], unless_truth.root_index) == |cc|::PROP_TRUTH);
+    require_true((unless_truth.root_index as u64) < unless_truth.node_count && prop_kind_checked(@prop_buffer[..], unless_truth.root_index) == |ceilings|::PROP_TRUTH);
 
-    let route_false: |cc|::PropBuildResult = |cr|::compose_crash_goal(
-        |cc|::SiteGuardDescriptor {
-            kind: |cc|::SITE_GUARD_ROUTE,
+    let route_false: |ceilings|::PropBuildResult = |cr|::compose_crash_goal(
+        |ceilings|::SiteGuardDescriptor {
+            kind: |ceilings|::SITE_GUARD_ROUTE,
             single_prop_index: 0u32,
             path_start: 0u32,
             path_end: 0u32
@@ -989,11 +991,11 @@ public machine test_crashes_route_coverage_and_goal_composition_twins()
         @mutable prop_buffer[..],
         3u64
     );
-    require_true((route_false.root_index as u64) < route_false.node_count && prop_kind_checked(@prop_buffer[..], route_false.root_index) == |cc|::PROP_TRUTH);
+    require_true((route_false.root_index as u64) < route_false.node_count && prop_kind_checked(@prop_buffer[..], route_false.root_index) == |ceilings|::PROP_TRUTH);
 
-    let route_implication: |cc|::PropBuildResult = |cr|::compose_crash_goal(
-        |cc|::SiteGuardDescriptor {
-            kind: |cc|::SITE_GUARD_ROUTE,
+    let route_implication: |ceilings|::PropBuildResult = |cr|::compose_crash_goal(
+        |ceilings|::SiteGuardDescriptor {
+            kind: |ceilings|::SITE_GUARD_ROUTE,
             single_prop_index: 2u32,
             path_start: 0u32,
             path_end: 0u32
@@ -1003,11 +1005,11 @@ public machine test_crashes_route_coverage_and_goal_composition_twins()
         @mutable prop_buffer[..],
         3u64
     );
-    require_true((route_implication.root_index as u64) < route_implication.node_count && prop_kind_checked(@prop_buffer[..], route_implication.root_index) == |cc|::PROP_IMPLICATION);
+    require_true((route_implication.root_index as u64) < route_implication.node_count && prop_kind_checked(@prop_buffer[..], route_implication.root_index) == |ceilings|::PROP_IMPLICATION);
 
-    let path_conj: |cc|::PropBuildResult = |cr|::compose_crash_goal(
-        |cc|::SiteGuardDescriptor {
-            kind: |cc|::SITE_GUARD_PATH,
+    let path_conj: |ceilings|::PropBuildResult = |cr|::compose_crash_goal(
+        |ceilings|::SiteGuardDescriptor {
+            kind: |ceilings|::SITE_GUARD_PATH,
             single_prop_index: 0u32,
             path_start: 0u32,
             path_end: 2u32
@@ -1017,41 +1019,41 @@ public machine test_crashes_route_coverage_and_goal_composition_twins()
         @mutable prop_buffer[..],
         3u64
     );
-    require_true((path_conj.root_index as u64) < path_conj.node_count && prop_kind_checked(@prop_buffer[..], path_conj.root_index) == |cc|::PROP_CONJUNCTION);
+    require_true((path_conj.root_index as u64) < path_conj.node_count && prop_kind_checked(@prop_buffer[..], path_conj.root_index) == |ceilings|::PROP_CONJUNCTION);
 }
 
 public machine test_crashes_sites_cpu_obligations_and_trapping_integer_twins()
     satisfies CeilingsAndCrashesTests::run
     crashes? Trap
 {
-    let guards: [|cc|::CrashRouteGuardRow; 1] = [|cc|::CrashRouteGuardRow { kind: |cc|::GUARD_PREDICATE, predicate_atom_id: 300u32 }];
-    let buckets: [|cc|::CrashRouteBucketRow; 1] = [|cc|::CrashRouteBucketRow { cause: |cc|::CRASH_CAUSE_TRAP, cause_user_id: 0u32, alternative_start: 0u32, alternative_end: 1u32 }];
-    let blocks: [|cc|::CrashBlockRow; 1] = [|cc|::CrashBlockRow { terminator_kind: |cc|::CRASH_TERM_CRASH, crash_cause: |cc|::CRASH_CAUSE_TRAP, crash_user_id: 0u32, site_guard_start: 0u32, site_guard_end: 1u32, invocation_site_id: 0u64 }];
-    let operations: [|cc|::CrashOperationRow; 2] = [
-        |cc|::CrashOperationRow {
+    let guards: [|ceilings|::CrashRouteGuardRow; 1] = [|ceilings|::CrashRouteGuardRow { kind: |ceilings|::GUARD_PREDICATE, predicate_atom_id: 300u32 }];
+    let buckets: [|ceilings|::CrashRouteBucketRow; 1] = [|ceilings|::CrashRouteBucketRow { cause: |ceilings|::CRASH_CAUSE_TRAP, cause_user_id: 0u32, alternative_start: 0u32, alternative_end: 1u32 }];
+    let blocks: [|ceilings|::CrashBlockRow; 1] = [|ceilings|::CrashBlockRow { terminator_kind: |ceilings|::CRASH_TERM_CRASH, crash_cause: |ceilings|::CRASH_CAUSE_TRAP, crash_user_id: 0u32, site_guard_start: 0u32, site_guard_end: 1u32, invocation_site_id: 0u64 }];
+    let operations: [|ceilings|::CrashOperationRow; 2] = [
+        |ceilings|::CrashOperationRow {
             operation_id: 10u64,
             is_trapping_integer: true,
             completes_atom_id: 400u32,
             invocation_site_id: 0u64
         },
-        |cc|::CrashOperationRow {
+        |ceilings|::CrashOperationRow {
             operation_id: 20u64,
             is_trapping_integer: false,
             completes_atom_id: 0u32,
             invocation_site_id: 20u64
         }
     ];
-    let invocations: [|cc|::CrashInvocationRow; 1] = [|cc|::CrashInvocationRow { site_kind: |cc|::CRASH_SITE_OPERATION, site_id: 20u64, callee_bucket_start: 0u32, callee_bucket_end: 1u32 }];
-    let dynamic_cpu: [|cc|::CpuFeatureObligationRow; 1] = [|cc|::CpuFeatureObligationRow { operation_id: 20u64, arch: |cc|::CPU_ARCH_X86_64, feature_id: 42u32, policy: |cc|::CPU_POLICY_DYNAMIC }];
-    let disabled_cpu: [|cc|::CpuFeatureObligationRow; 1] = [|cc|::CpuFeatureObligationRow { operation_id: 20u64, arch: |cc|::CPU_ARCH_X86_64, feature_id: 42u32, policy: |cc|::CPU_POLICY_DISABLED }];
+    let invocations: [|ceilings|::CrashInvocationRow; 1] = [|ceilings|::CrashInvocationRow { site_kind: |ceilings|::CRASH_SITE_OPERATION, site_id: 20u64, callee_bucket_start: 0u32, callee_bucket_end: 1u32 }];
+    let dynamic_cpu: [|ceilings|::CpuFeatureObligationRow; 1] = [|ceilings|::CpuFeatureObligationRow { operation_id: 20u64, arch: |ceilings|::CPU_ARCH_X86_64, feature_id: 42u32, policy: |ceilings|::CPU_POLICY_DYNAMIC }];
+    let disabled_cpu: [|ceilings|::CpuFeatureObligationRow; 1] = [|ceilings|::CpuFeatureObligationRow { operation_id: 20u64, arch: |ceilings|::CPU_ARCH_X86_64, feature_id: 42u32, policy: |ceilings|::CPU_POLICY_DISABLED }];
     let path_atoms: [u32; 1] = [600u32];
-    let empty_prop: |cc|::PropNode = |cc|::PropNode {
-        kind: |cc|::PROP_FALSEHOOD,
+    let empty_prop: |ceilings|::PropNode = |ceilings|::PropNode {
+        kind: |ceilings|::PROP_FALSEHOOD,
         atom_or_feature_id: 0u32,
         first_index: 0u32,
         second_index: 0u32
     };
-    mutable prop_buffer: [|cc|::PropNode; 16] = [
+    mutable prop_buffer: [|ceilings|::PropNode; 16] = [
         empty_prop,
         empty_prop,
         empty_prop,
@@ -1071,14 +1073,14 @@ public machine test_crashes_sites_cpu_obligations_and_trapping_integer_twins()
     ];
 
     // Positive twin 1: Trapping integer operation with Trap produces Disjunction(completes, coverage).
-    let trap_int_res: |cc|::CrashCoverageGoalResult = |cr|::evaluate_crash_coverage_goal(
+    let trap_integer_result: |ceilings|::CrashCoverageGoalResult = |cr|::evaluate_crash_coverage_goal(
         1u64,
         1u64,
         0u32,
         1u32,
-        |cc|::CRASH_SITE_OPERATION,
+        |ceilings|::CRASH_SITE_OPERATION,
         10u64,
-        |cc|::CRASH_CAUSE_TRAP,
+        |ceilings|::CRASH_CAUSE_TRAP,
         0u32,
         @blocks[..],
         1u64,
@@ -1093,18 +1095,18 @@ public machine test_crashes_sites_cpu_obligations_and_trapping_integer_twins()
         @path_atoms[..],
         @mutable prop_buffer[..]
     );
-    require_true(trap_int_res.refusal.reason == |cc|::REFUSAL_OK && (trap_int_res.goal_root_index as u64) < trap_int_res.node_count);
-    require_true(prop_kind_checked(@prop_buffer[..], trap_int_res.goal_root_index) == |cc|::PROP_DISJUNCTION);
+    require_true(trap_integer_result.refusal.reason == |ceilings|::REFUSAL_OK && (trap_integer_result.goal_root_index as u64) < trap_integer_result.node_count);
+    require_true(prop_kind_checked(@prop_buffer[..], trap_integer_result.goal_root_index) == |ceilings|::PROP_DISJUNCTION);
 
     // Negative twin 1: Trapping integer operation with Abort refuses DETAIL_CRASH_TRAPPING_NON_TRAP_CAUSE.
-    let bad_trap_cause: |cc|::CrashCoverageGoalResult = |cr|::evaluate_crash_coverage_goal(
+    let bad_trap_cause: |ceilings|::CrashCoverageGoalResult = |cr|::evaluate_crash_coverage_goal(
         1u64,
         2u64,
         0u32,
         1u32,
-        |cc|::CRASH_SITE_OPERATION,
+        |ceilings|::CRASH_SITE_OPERATION,
         10u64,
-        |cc|::CRASH_CAUSE_ABORT,
+        |ceilings|::CRASH_CAUSE_ABORT,
         0u32,
         @blocks[..],
         1u64,
@@ -1119,17 +1121,17 @@ public machine test_crashes_sites_cpu_obligations_and_trapping_integer_twins()
         @path_atoms[..],
         @mutable prop_buffer[..]
     );
-    require_true(bad_trap_cause.refusal.reason == |cc|::REFUSAL_FOREIGN_IDENTITY && bad_trap_cause.refusal.detail_code == |cc|::DETAIL_CRASH_TRAPPING_NON_TRAP_CAUSE);
+    require_true(bad_trap_cause.refusal.reason == |ceilings|::REFUSAL_FOREIGN_IDENTITY && bad_trap_cause.refusal.detail_code == |ceilings|::DETAIL_CRASH_TRAPPING_NON_TRAP_CAUSE);
 
     // Positive twin 2: Dynamic CPU feature obligation produces Implication(Conjunction(SSE2, !feat), coverage).
-    let dynamic_cpu_res: |cc|::CrashCoverageGoalResult = |cr|::evaluate_crash_coverage_goal(
+    let dynamic_cpu_result: |ceilings|::CrashCoverageGoalResult = |cr|::evaluate_crash_coverage_goal(
         1u64,
         3u64,
         0u32,
         1u32,
-        |cc|::CRASH_SITE_OPERATION,
+        |ceilings|::CRASH_SITE_OPERATION,
         20u64,
-        |cc|::CRASH_CAUSE_TRAP,
+        |ceilings|::CRASH_CAUSE_TRAP,
         0u32,
         @blocks[..],
         1u64,
@@ -1144,18 +1146,18 @@ public machine test_crashes_sites_cpu_obligations_and_trapping_integer_twins()
         @path_atoms[..],
         @mutable prop_buffer[..]
     );
-    require_true(dynamic_cpu_res.refusal.reason == |cc|::REFUSAL_OK && (dynamic_cpu_res.goal_root_index as u64) < dynamic_cpu_res.node_count);
-    require_true(prop_kind_checked(@prop_buffer[..], dynamic_cpu_res.goal_root_index) == |cc|::PROP_IMPLICATION);
+    require_true(dynamic_cpu_result.refusal.reason == |ceilings|::REFUSAL_OK && (dynamic_cpu_result.goal_root_index as u64) < dynamic_cpu_result.node_count);
+    require_true(prop_kind_checked(@prop_buffer[..], dynamic_cpu_result.goal_root_index) == |ceilings|::PROP_IMPLICATION);
 
     // Negative twin 2: Disabled CPU feature refuses REFUSAL_UNSUPPORTED.
-    let disabled_cpu_res: |cc|::CrashCoverageGoalResult = |cr|::evaluate_crash_coverage_goal(
+    let disabled_cpu_result: |ceilings|::CrashCoverageGoalResult = |cr|::evaluate_crash_coverage_goal(
         1u64,
         4u64,
         0u32,
         1u32,
-        |cc|::CRASH_SITE_OPERATION,
+        |ceilings|::CRASH_SITE_OPERATION,
         20u64,
-        |cc|::CRASH_CAUSE_TRAP,
+        |ceilings|::CRASH_CAUSE_TRAP,
         0u32,
         @blocks[..],
         1u64,
@@ -1170,92 +1172,94 @@ public machine test_crashes_sites_cpu_obligations_and_trapping_integer_twins()
         @path_atoms[..],
         @mutable prop_buffer[..]
     );
-    require_true(disabled_cpu_res.refusal.reason == |cc|::REFUSAL_UNSUPPORTED && disabled_cpu_res.refusal.detail_code == |cc|::DETAIL_CRASH_DISABLED_CPU_FEATURE);
+    require_true(disabled_cpu_result.refusal.reason == |ceilings|::REFUSAL_UNSUPPORTED && disabled_cpu_result.refusal.detail_code == |ceilings|::DETAIL_CRASH_DISABLED_CPU_FEATURE);
 
     // Disabled CPU feature guard discharge (#23894):
     // Positive twin 1: single disabled feature at Trap operation produces a CpuSupports(feature) guard.
     let single_disabled_guard: |cr|::DisabledCpuGuardResult = |cr|::build_disabled_cpu_feature_guard(
         @disabled_cpu[..],
         1u64,
-        |cc|::CRASH_SITE_OPERATION,
+        |ceilings|::CRASH_SITE_OPERATION,
         20u64,
-        |cc|::CRASH_CAUSE_TRAP,
-        disabled_cpu_res.refusal.reason,
+        |ceilings|::CRASH_CAUSE_TRAP,
+        disabled_cpu_result.refusal.reason,
         @mutable prop_buffer[..],
         0u64
     );
-    let single_node: |cc|::PropNode = prop_node_checked(@prop_buffer[..], single_disabled_guard.root_index);
-    require_true(single_disabled_guard.has_guard && single_disabled_guard.node_count == 1u64 && single_node.kind == |cc|::PROP_CPU_SUPPORTS && single_node.atom_or_feature_id == 42u32);
+    let single_node: |ceilings|::PropNode = prop_node_checked(@prop_buffer[..], single_disabled_guard.root_index);
+    require_true(single_disabled_guard.has_guard && single_disabled_guard.node_count == 1u64 && single_node.kind == |ceilings|::PROP_CPU_SUPPORTS
+        && single_node.atom_or_feature_id == 42u32);
 
     // Positive twin 2: multiple disabled features at the same operation conjoin all CpuSupports goals.
-    let two_disabled_cpu: [|cc|::CpuFeatureObligationRow; 3] = [
-        |cc|::CpuFeatureObligationRow {
+    let two_disabled_cpu: [|ceilings|::CpuFeatureObligationRow; 3] = [
+        |ceilings|::CpuFeatureObligationRow {
             operation_id: 20u64,
-            arch: |cc|::CPU_ARCH_X86_64,
+            arch: |ceilings|::CPU_ARCH_X86_64,
             feature_id: 99u32,
-            policy: |cc|::CPU_POLICY_DISABLED
+            policy: |ceilings|::CPU_POLICY_DISABLED
         },
-        |cc|::CpuFeatureObligationRow {
+        |ceilings|::CpuFeatureObligationRow {
             operation_id: 20u64,
-            arch: |cc|::CPU_ARCH_X86_64,
+            arch: |ceilings|::CPU_ARCH_X86_64,
             feature_id: 77u32,
-            policy: |cc|::CPU_POLICY_DYNAMIC
+            policy: |ceilings|::CPU_POLICY_DYNAMIC
         },
-        |cc|::CpuFeatureObligationRow {
+        |ceilings|::CpuFeatureObligationRow {
             operation_id: 20u64,
-            arch: |cc|::CPU_ARCH_X86_64,
+            arch: |ceilings|::CPU_ARCH_X86_64,
             feature_id: 105u32,
-            policy: |cc|::CPU_POLICY_DISABLED
+            policy: |ceilings|::CPU_POLICY_DISABLED
         }
     ];
     let multi_disabled_guard: |cr|::DisabledCpuGuardResult = |cr|::build_disabled_cpu_feature_guard(
         @two_disabled_cpu[..],
         3u64,
-        |cc|::CRASH_SITE_OPERATION,
+        |ceilings|::CRASH_SITE_OPERATION,
         20u64,
-        |cc|::CRASH_CAUSE_TRAP,
-        |cc|::REFUSAL_UNSUPPORTED,
+        |ceilings|::CRASH_CAUSE_TRAP,
+        |ceilings|::REFUSAL_UNSUPPORTED,
         @mutable prop_buffer[..],
         0u64
     );
-    let multi_root: |cc|::PropNode = prop_node_checked(@prop_buffer[..], multi_disabled_guard.root_index);
-    let multi_first: |cc|::PropNode = prop_node_checked(@prop_buffer[..], multi_root.first_index);
-    let multi_second: |cc|::PropNode = prop_node_checked(@prop_buffer[..], multi_root.second_index);
-    require_true(multi_disabled_guard.has_guard && multi_disabled_guard.node_count == 3u64 && multi_root.kind == |cc|::PROP_CONJUNCTION && multi_first.kind == |cc|::PROP_CPU_SUPPORTS
-        && multi_first.atom_or_feature_id == 99u32 && multi_second.kind == |cc|::PROP_CPU_SUPPORTS && multi_second.atom_or_feature_id == 105u32);
+    let multi_root: |ceilings|::PropNode = prop_node_checked(@prop_buffer[..], multi_disabled_guard.root_index);
+    let multi_first: |ceilings|::PropNode = prop_node_checked(@prop_buffer[..], multi_root.first_index);
+    let multi_second: |ceilings|::PropNode = prop_node_checked(@prop_buffer[..], multi_root.second_index);
+    require_true(multi_disabled_guard.has_guard && multi_disabled_guard.node_count == 3u64 && multi_root.kind == |ceilings|::PROP_CONJUNCTION
+        && multi_first.kind == |ceilings|::PROP_CPU_SUPPORTS && multi_first.atom_or_feature_id == 99u32 && multi_second.kind == |ceilings|::PROP_CPU_SUPPORTS
+        && multi_second.atom_or_feature_id == 105u32);
 
     // Negative twin: non-Trap cause, non-Unsupported refusal, or non-disabled policy produces no guard.
     let wrong_cause_guard: |cr|::DisabledCpuGuardResult = |cr|::build_disabled_cpu_feature_guard(
         @disabled_cpu[..],
         1u64,
-        |cc|::CRASH_SITE_OPERATION,
+        |ceilings|::CRASH_SITE_OPERATION,
         20u64,
-        |cc|::CRASH_CAUSE_ABORT,
-        |cc|::REFUSAL_UNSUPPORTED,
+        |ceilings|::CRASH_CAUSE_ABORT,
+        |ceilings|::REFUSAL_UNSUPPORTED,
         @mutable prop_buffer[..],
         0u64
     );
     let dynamic_only_guard: |cr|::DisabledCpuGuardResult = |cr|::build_disabled_cpu_feature_guard(
         @dynamic_cpu[..],
         1u64,
-        |cc|::CRASH_SITE_OPERATION,
+        |ceilings|::CRASH_SITE_OPERATION,
         20u64,
-        |cc|::CRASH_CAUSE_TRAP,
-        |cc|::REFUSAL_UNSUPPORTED,
+        |ceilings|::CRASH_CAUSE_TRAP,
+        |ceilings|::REFUSAL_UNSUPPORTED,
         @mutable prop_buffer[..],
         0u64
     );
     require_true(!wrong_cause_guard.has_guard && !dynamic_only_guard.has_guard);
 
     // Negative twin 3: Block site past end refuses DETAIL_CRASH_SITE_PAST_END.
-    let past_end_res: |cc|::CrashCoverageGoalResult = |cr|::evaluate_crash_coverage_goal(
+    let past_end_result: |ceilings|::CrashCoverageGoalResult = |cr|::evaluate_crash_coverage_goal(
         1u64,
         5u64,
         0u32,
         1u32,
-        |cc|::CRASH_SITE_BLOCK,
+        |ceilings|::CRASH_SITE_BLOCK,
         5u64,
-        |cc|::CRASH_CAUSE_TRAP,
+        |ceilings|::CRASH_CAUSE_TRAP,
         0u32,
         @blocks[..],
         1u64,
@@ -1270,18 +1274,18 @@ public machine test_crashes_sites_cpu_obligations_and_trapping_integer_twins()
         @path_atoms[..],
         @mutable prop_buffer[..]
     );
-    require_true(past_end_res.refusal.reason == |cc|::REFUSAL_FOREIGN_IDENTITY && past_end_res.refusal.detail_code == |cc|::DETAIL_CRASH_SITE_PAST_END);
+    require_true(past_end_result.refusal.reason == |ceilings|::REFUSAL_FOREIGN_IDENTITY && past_end_result.refusal.detail_code == |ceilings|::DETAIL_CRASH_SITE_PAST_END);
 }
 
 public machine test_crashes_undeclared_postorder_and_narrowing_twins()
     satisfies CeilingsAndCrashesTests::run
     crashes? Trap
 {
-    let source_guards: [|cc|::CrashRouteGuardRow; 1] = [|cc|::CrashRouteGuardRow { kind: |cc|::GUARD_TRUTH, predicate_atom_id: 0u32 }];
-    let source_buckets: [|cc|::CrashRouteBucketRow; 1] = [|cc|::CrashRouteBucketRow { cause: |cc|::CRASH_CAUSE_TRAP, cause_user_id: 0u32, alternative_start: 0u32, alternative_end: 1u32 }];
+    let source_guards: [|ceilings|::CrashRouteGuardRow; 1] = [|ceilings|::CrashRouteGuardRow { kind: |ceilings|::GUARD_TRUTH, predicate_atom_id: 0u32 }];
+    let source_buckets: [|ceilings|::CrashRouteBucketRow; 1] = [|ceilings|::CrashRouteBucketRow { cause: |ceilings|::CRASH_CAUSE_TRAP, cause_user_id: 0u32, alternative_start: 0u32, alternative_end: 1u32 }];
     // Call graph: 0 (id 10) -> 1 (id 20) -> 2 (id 30); machine 3 (id 40) is user-declared (ineligible).
-    let machines: [|cc|::UndeclaredCrashMachineRow; 4] = [
-        |cc|::UndeclaredCrashMachineRow {
+    let machines: [|ceilings|::UndeclaredCrashMachineRow; 4] = [
+        |ceilings|::UndeclaredCrashMachineRow {
             machine_id: 10u64,
             blocks_empty: false,
             has_declared_crash_routes: false,
@@ -1291,7 +1295,7 @@ public machine test_crashes_undeclared_postorder_and_narrowing_twins()
             callee_start: 0u32,
             callee_end: 1u32
         },
-        |cc|::UndeclaredCrashMachineRow {
+        |ceilings|::UndeclaredCrashMachineRow {
             machine_id: 20u64,
             blocks_empty: false,
             has_declared_crash_routes: false,
@@ -1301,7 +1305,7 @@ public machine test_crashes_undeclared_postorder_and_narrowing_twins()
             callee_start: 1u32,
             callee_end: 2u32
         },
-        |cc|::UndeclaredCrashMachineRow {
+        |ceilings|::UndeclaredCrashMachineRow {
             machine_id: 30u64,
             blocks_empty: false,
             has_declared_crash_routes: false,
@@ -1311,7 +1315,7 @@ public machine test_crashes_undeclared_postorder_and_narrowing_twins()
             callee_start: 2u32,
             callee_end: 2u32
         },
-        |cc|::UndeclaredCrashMachineRow {
+        |ceilings|::UndeclaredCrashMachineRow {
             machine_id: 40u64,
             blocks_empty: false,
             has_declared_crash_routes: true,
@@ -1344,13 +1348,13 @@ public machine test_crashes_undeclared_postorder_and_narrowing_twins()
     require_true(order_count == 3u64 && output_order[0u64] == 30u64 && output_order[1u64] == 20u64 && output_order[2u64] == 10u64);
 
     // Route narrowing twins.
-    let all_impossible: [|cc|::CrashSiteDecisionRow; 1] = [|cc|::CrashSiteDecisionRow { cause: |cc|::CRASH_CAUSE_TRAP, cause_user_id: 0u32, proved_impossible: true }];
-    let one_possible: [|cc|::CrashSiteDecisionRow; 1] = [|cc|::CrashSiteDecisionRow { cause: |cc|::CRASH_CAUSE_TRAP, cause_user_id: 0u32, proved_impossible: false }];
-    mutable output_buckets: [|cc|::CrashRouteBucketRow; 2] = [source_buckets[0u64], source_buckets[0u64]];
-    mutable output_guards: [|cc|::CrashRouteGuardRow; 2] = [source_guards[0u64], source_guards[0u64]];
+    let all_impossible: [|ceilings|::CrashSiteDecisionRow; 1] = [|ceilings|::CrashSiteDecisionRow { cause: |ceilings|::CRASH_CAUSE_TRAP, cause_user_id: 0u32, proved_impossible: true }];
+    let one_possible: [|ceilings|::CrashSiteDecisionRow; 1] = [|ceilings|::CrashSiteDecisionRow { cause: |ceilings|::CRASH_CAUSE_TRAP, cause_user_id: 0u32, proved_impossible: false }];
+    mutable output_buckets: [|ceilings|::CrashRouteBucketRow; 2] = [source_buckets[0u64], source_buckets[0u64]];
+    mutable output_guards: [|ceilings|::CrashRouteGuardRow; 2] = [source_guards[0u64], source_guards[0u64]];
 
     // Uncalled wrapper with all sites impossible -> eliminates bucket completely.
-    let eliminated: |cc|::NarrowedCrashResult = |cr|::narrow_undeclared_crash_routes(
+    let eliminated: |ceilings|::NarrowedCrashResult = |cr|::narrow_undeclared_crash_routes(
         @source_buckets[..],
         0u32,
         1u32,
@@ -1365,7 +1369,7 @@ public machine test_crashes_undeclared_postorder_and_narrowing_twins()
     require_true(eliminated.changed && eliminated.bucket_count == 0u64);
 
     // Called wrapper with all sites impossible -> narrows to Falsehood predicate (atom 999).
-    let narrowed_called: |cc|::NarrowedCrashResult = |cr|::narrow_undeclared_crash_routes(
+    let narrowed_called: |ceilings|::NarrowedCrashResult = |cr|::narrow_undeclared_crash_routes(
         @source_buckets[..],
         0u32,
         1u32,
@@ -1378,10 +1382,10 @@ public machine test_crashes_undeclared_postorder_and_narrowing_twins()
         @mutable output_guards[..]
     );
     require_true(narrowed_called.changed && narrowed_called.bucket_count == 1u64 && narrowed_called.guard_count == 1u64);
-    require_true(output_guards[0u64].kind == |cc|::GUARD_PREDICATE && output_guards[0u64].predicate_atom_id == 999u32);
+    require_true(output_guards[0u64].kind == |ceilings|::GUARD_PREDICATE && output_guards[0u64].predicate_atom_id == 999u32);
 
     // Site not proved impossible -> keeps Truth unchanged.
-    let kept_truth: |cc|::NarrowedCrashResult = |cr|::narrow_undeclared_crash_routes(
+    let kept_truth: |ceilings|::NarrowedCrashResult = |cr|::narrow_undeclared_crash_routes(
         @source_buckets[..],
         0u32,
         1u32,
@@ -1393,31 +1397,31 @@ public machine test_crashes_undeclared_postorder_and_narrowing_twins()
         @mutable output_buckets[..],
         @mutable output_guards[..]
     );
-    require_true(!kept_truth.changed && kept_truth.bucket_count == 1u64 && output_guards[0u64].kind == |cc|::GUARD_TRUTH);
+    require_true(!kept_truth.changed && kept_truth.bucket_count == 1u64 && output_guards[0u64].kind == |ceilings|::GUARD_TRUTH);
 }
 
 public machine test_static_reach_validation_substitution_and_closure_twins()
     satisfies CeilingsAndCrashesTests::run
     crashes? Trap
 {
-    let presence_rows: [|cc|::StaticMachinePresenceRow; 2] = [
-        |cc|::StaticMachinePresenceRow { machine_id: 1u64, has_declaration: false },
-        |cc|::StaticMachinePresenceRow { machine_id: 2u64, has_declaration: false }
+    let presence_rows: [|ceilings|::StaticMachinePresenceRow; 2] = [
+        |ceilings|::StaticMachinePresenceRow { machine_id: 1u64, has_declaration: false },
+        |ceilings|::StaticMachinePresenceRow { machine_id: 2u64, has_declaration: false }
     ];
     let requirements: [u64; 1] = [2u64];
     let requirement_ceiling_ids: [u64; 1] = [2u64];
     let undeclared_ids: [u64; 1] = [0u64];
-    let parameters: [|cc|::StaticReachParameterRow; 1] = [|cc|::StaticReachParameterRow { owner_machine_id: 1u64, parameter_ordinal: 0u32, requirement_machine_id: 2u64 }];
-    let applications: [|cc|::StaticReachApplicationRow; 1] = [|cc|::StaticReachApplicationRow { caller_machine_id: 10u64, site_id: 77u64, callee_machine_id: 1u64, argument_start: 0u32, argument_end: 1u32 }];
-    let arguments: [|cc|::StaticReachArgumentRow; 1] = [|cc|::StaticReachArgumentRow { requirement_machine_id: 2u64, selected_machine_id: 3u64, conformance_index: 0u32, child_start: 0u32, child_end: 0u32 }];
-    let requirement_decls: [|cc|::RequirementDeclRow; 1] = [|cc|::RequirementDeclRow { requirement_machine_id: 2u64, has_instance: true, header_hash: 111u64, envelope_hash: 222u64, declaration_id: 333u64, has_nominal_requirement: false, nominal_requirement_id: 0u64, member_identity_id: 444u64 }];
-    let good_conformances: [|cc|::StaticConformanceRow; 1] = [|cc|::StaticConformanceRow { required_header_hash: 111u64, envelope_hash: 222u64, declaration_id: 333u64, requirement_id: 333u64, impl_kind: |cc|::STATIC_IMPL_MACHINE, selected_machine_id: 3u64, param_owner_machine_id: 0u64, param_ordinal: 0u32, param_requirement_machine_id: 0u64 }];
-    let bad_conformances: [|cc|::StaticConformanceRow; 1] = [|cc|::StaticConformanceRow { required_header_hash: 111u64, envelope_hash: 222u64, declaration_id: 333u64, requirement_id: 333u64, impl_kind: |cc|::STATIC_IMPL_MACHINE, selected_machine_id: 999u64, param_owner_machine_id: 0u64, param_ordinal: 0u32, param_requirement_machine_id: 0u64 }];
+    let parameters: [|ceilings|::StaticReachParameterRow; 1] = [|ceilings|::StaticReachParameterRow { owner_machine_id: 1u64, parameter_ordinal: 0u32, requirement_machine_id: 2u64 }];
+    let applications: [|ceilings|::StaticReachApplicationRow; 1] = [|ceilings|::StaticReachApplicationRow { caller_machine_id: 10u64, site_id: 77u64, callee_machine_id: 1u64, argument_start: 0u32, argument_end: 1u32 }];
+    let arguments: [|ceilings|::StaticReachArgumentRow; 1] = [|ceilings|::StaticReachArgumentRow { requirement_machine_id: 2u64, selected_machine_id: 3u64, conformance_index: 0u32, child_start: 0u32, child_end: 0u32 }];
+    let requirement_declarations: [|ceilings|::RequirementDeclRow; 1] = [|ceilings|::RequirementDeclRow { requirement_machine_id: 2u64, has_instance: true, header_hash: 111u64, envelope_hash: 222u64, declaration_id: 333u64, has_nominal_requirement: false, nominal_requirement_id: 0u64, member_identity_id: 444u64 }];
+    let good_conformances: [|ceilings|::StaticConformanceRow; 1] = [|ceilings|::StaticConformanceRow { required_header_hash: 111u64, envelope_hash: 222u64, declaration_id: 333u64, requirement_id: 333u64, impl_kind: |ceilings|::STATIC_IMPL_MACHINE, selected_machine_id: 3u64, param_owner_machine_id: 0u64, param_ordinal: 0u32, param_requirement_machine_id: 0u64 }];
+    let bad_conformances: [|ceilings|::StaticConformanceRow; 1] = [|ceilings|::StaticConformanceRow { required_header_hash: 111u64, envelope_hash: 222u64, declaration_id: 333u64, requirement_id: 333u64, impl_kind: |ceilings|::STATIC_IMPL_MACHINE, selected_machine_id: 999u64, param_owner_machine_id: 0u64, param_ordinal: 0u32, param_requirement_machine_id: 0u64 }];
     let service_pool: [u64; 2] = [10u64, 20u64];
-    let param_pool: [u64; 1] = [2u64];
+    let parameter_pool: [u64; 1] = [2u64];
     // Summary 0: machine 1 reaches concrete {10} + param {2}; Summary 1: machine 3 reaches concrete {20}.
-    let summaries: [|cc|::StaticReachSummaryRow; 2] = [
-        |cc|::StaticReachSummaryRow {
+    let summaries: [|ceilings|::StaticReachSummaryRow; 2] = [
+        |ceilings|::StaticReachSummaryRow {
             machine_id: 1u64,
             concrete_start: 0u32,
             concrete_end: 1u32,
@@ -1430,7 +1434,7 @@ public machine test_static_reach_validation_substitution_and_closure_twins()
             termination_hash: 5u64,
             termination_concrete: false
         },
-        |cc|::StaticReachSummaryRow {
+        |ceilings|::StaticReachSummaryRow {
             machine_id: 3u64,
             concrete_start: 1u32,
             concrete_end: 2u32,
@@ -1444,13 +1448,13 @@ public machine test_static_reach_validation_substitution_and_closure_twins()
             termination_concrete: false
         }
     ];
-    let projections: [|cc|::GenericProjectionRow; 1] = [|cc|::GenericProjectionRow { parameter_ordinal: 0u32, requirement_machine_id: 2u64, member_identity_id: 444u64, has_portable_identity: true }];
-    let good_generic_decls: [|cc|::GenericCallableDeclRow; 1] = [|cc|::GenericCallableDeclRow { machine_id: 1u64, has_exact_body: true, blocks_empty: false, has_machine_declaration: false, is_requirement: false, has_specialization: false, has_runtime_envelope: false, decl_published_may_suspend: false, decl_published_may_block: false, machine_published_may_suspend: false, machine_published_may_block: false, machine_contract_terminates: true, reach_concrete_start: 0u32, reach_concrete_end: 1u32, reach_param_start: 0u32, reach_param_end: 1u32, projection_start: 0u32, projection_end: 1u32, expected_suspension_hash: 1u64, decl_suspension_hash: 1u64, expected_blocking_hash: 2u64, decl_blocking_hash: 2u64, expected_crash_zero_hash: 3u64, decl_crash_zero_hash: 3u64, expected_crash_one_hash: 4u64, decl_crash_one_hash: 4u64, expected_termination_hash: 5u64, decl_termination_hash: 5u64, decl_termination_concrete: false, checking_invocations_match: true, checking_may_suspend: false, checking_may_block: false, write_frame_matches: true, commitment_matches: true }];
-    let bad_terminating_decls: [|cc|::GenericCallableDeclRow; 1] = [|cc|::GenericCallableDeclRow { machine_id: 1u64, has_exact_body: true, blocks_empty: false, has_machine_declaration: false, is_requirement: false, has_specialization: false, has_runtime_envelope: false, decl_published_may_suspend: false, decl_published_may_block: false, machine_published_may_suspend: false, machine_published_may_block: false, machine_contract_terminates: true, reach_concrete_start: 0u32, reach_concrete_end: 1u32, reach_param_start: 0u32, reach_param_end: 1u32, projection_start: 0u32, projection_end: 1u32, expected_suspension_hash: 1u64, decl_suspension_hash: 1u64, expected_blocking_hash: 2u64, decl_blocking_hash: 2u64, expected_crash_zero_hash: 3u64, decl_crash_zero_hash: 3u64, expected_crash_one_hash: 4u64, decl_crash_one_hash: 4u64, expected_termination_hash: 5u64, decl_termination_hash: 5u64, decl_termination_concrete: true, checking_invocations_match: true, checking_may_suspend: false, checking_may_block: false, write_frame_matches: true, commitment_matches: true }];
+    let projections: [|ceilings|::GenericProjectionRow; 1] = [|ceilings|::GenericProjectionRow { parameter_ordinal: 0u32, requirement_machine_id: 2u64, member_identity_id: 444u64, has_portable_identity: true }];
+    let good_generic_declarations: [|ceilings|::GenericCallableDeclRow; 1] = [|ceilings|::GenericCallableDeclRow { machine_id: 1u64, has_exact_body: true, blocks_empty: false, has_machine_declaration: false, is_requirement: false, has_specialization: false, has_runtime_envelope: false, decl_published_may_suspend: false, decl_published_may_block: false, machine_published_may_suspend: false, machine_published_may_block: false, machine_contract_terminates: true, reach_concrete_start: 0u32, reach_concrete_end: 1u32, reach_param_start: 0u32, reach_param_end: 1u32, projection_start: 0u32, projection_end: 1u32, expected_suspension_hash: 1u64, decl_suspension_hash: 1u64, expected_blocking_hash: 2u64, decl_blocking_hash: 2u64, expected_crash_zero_hash: 3u64, decl_crash_zero_hash: 3u64, expected_crash_one_hash: 4u64, decl_crash_one_hash: 4u64, expected_termination_hash: 5u64, decl_termination_hash: 5u64, decl_termination_concrete: false, checking_invocations_match: true, checking_may_suspend: false, checking_may_block: false, write_frame_matches: true, commitment_matches: true }];
+    let invalid_terminating_declarations: [|ceilings|::GenericCallableDeclRow; 1] = [|ceilings|::GenericCallableDeclRow { machine_id: 1u64, has_exact_body: true, blocks_empty: false, has_machine_declaration: false, is_requirement: false, has_specialization: false, has_runtime_envelope: false, decl_published_may_suspend: false, decl_published_may_block: false, machine_published_may_suspend: false, machine_published_may_block: false, machine_contract_terminates: true, reach_concrete_start: 0u32, reach_concrete_end: 1u32, reach_param_start: 0u32, reach_param_end: 1u32, projection_start: 0u32, projection_end: 1u32, expected_suspension_hash: 1u64, decl_suspension_hash: 1u64, expected_blocking_hash: 2u64, decl_blocking_hash: 2u64, expected_crash_zero_hash: 3u64, decl_crash_zero_hash: 3u64, expected_crash_one_hash: 4u64, decl_crash_one_hash: 4u64, expected_termination_hash: 5u64, decl_termination_hash: 5u64, decl_termination_concrete: true, checking_invocations_match: true, checking_may_suspend: false, checking_may_block: false, write_frame_matches: true, commitment_matches: true }];
     mutable pending_stack: [u32; 8] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
 
     // Positive twin: complete static reach validation passes.
-    let valid_static: |cc|::CeilingRefusal = |sr|::validate_static_reach(
+    let valid_static: |ceilings|::CeilingRefusal = |static_reach|::validate_static_reach(
         1u64,
         @presence_rows[..],
         2u64,
@@ -1466,7 +1470,7 @@ public machine test_static_reach_validation_substitution_and_closure_twins()
         1u64,
         @arguments[..],
         1u64,
-        @requirement_decls[..],
+        @requirement_declarations[..],
         1u64,
         @good_conformances[..],
         1u64,
@@ -1474,17 +1478,17 @@ public machine test_static_reach_validation_substitution_and_closure_twins()
         2u64,
         @summaries[..],
         2u64,
-        @good_generic_decls[..],
+        @good_generic_declarations[..],
         1u64,
         @projections[..],
         @service_pool[..],
-        @param_pool[..],
+        @parameter_pool[..],
         @mutable pending_stack[..]
     );
-    require_true(valid_static.reason == |cc|::REFUSAL_OK);
+    require_true(valid_static.reason == |ceilings|::REFUSAL_OK);
 
     // Negative twin 1: callback substitution mismatch refuses DETAIL_STATIC_CALLBACK_SUBSTITUTION_MISMATCH.
-    let bad_subst: |cc|::CeilingRefusal = |sr|::validate_static_reach(
+    let bad_subst: |ceilings|::CeilingRefusal = |static_reach|::validate_static_reach(
         1u64,
         @presence_rows[..],
         2u64,
@@ -1500,7 +1504,7 @@ public machine test_static_reach_validation_substitution_and_closure_twins()
         1u64,
         @arguments[..],
         1u64,
-        @requirement_decls[..],
+        @requirement_declarations[..],
         1u64,
         @bad_conformances[..],
         1u64,
@@ -1508,17 +1512,17 @@ public machine test_static_reach_validation_substitution_and_closure_twins()
         2u64,
         @summaries[..],
         2u64,
-        @good_generic_decls[..],
+        @good_generic_declarations[..],
         1u64,
         @projections[..],
         @service_pool[..],
-        @param_pool[..],
+        @parameter_pool[..],
         @mutable pending_stack[..]
     );
-    require_true(bad_subst.reason == |cc|::REFUSAL_FOREIGN_IDENTITY && bad_subst.detail_code == |cc|::DETAIL_STATIC_CALLBACK_SUBSTITUTION_MISMATCH);
+    require_true(bad_subst.reason == |ceilings|::REFUSAL_FOREIGN_IDENTITY && bad_subst.detail_code == |ceilings|::DETAIL_STATIC_CALLBACK_SUBSTITUTION_MISMATCH);
 
     // Negative twin 2: generic `terminates` with concrete non-termination refuses DETAIL_STATIC_GENERIC_TERMINATION_CONCRETE.
-    let bad_term: |cc|::CeilingRefusal = |sr|::validate_static_reach(
+    let bad_term: |ceilings|::CeilingRefusal = |static_reach|::validate_static_reach(
         1u64,
         @presence_rows[..],
         2u64,
@@ -1534,7 +1538,7 @@ public machine test_static_reach_validation_substitution_and_closure_twins()
         1u64,
         @arguments[..],
         1u64,
-        @requirement_decls[..],
+        @requirement_declarations[..],
         1u64,
         @good_conformances[..],
         1u64,
@@ -1542,23 +1546,23 @@ public machine test_static_reach_validation_substitution_and_closure_twins()
         2u64,
         @summaries[..],
         2u64,
-        @bad_terminating_decls[..],
+        @invalid_terminating_declarations[..],
         1u64,
         @projections[..],
         @service_pool[..],
-        @param_pool[..],
+        @parameter_pool[..],
         @mutable pending_stack[..]
     );
-    require_true(bad_term.reason == |cc|::REFUSAL_FOREIGN_IDENTITY && bad_term.detail_code == |cc|::DETAIL_STATIC_GENERIC_TERMINATION_CONCRETE);
+    require_true(bad_term.reason == |ceilings|::REFUSAL_FOREIGN_IDENTITY && bad_term.detail_code == |ceilings|::DETAIL_STATIC_GENERIC_TERMINATION_CONCRETE);
 
     // Static call reach substitution: applying machine 3 to parameter 2 yields sorted services {10, 20}, closed!
-    let empty_env: |cc|::CeilingEnvelope = |cc|::empty_envelope();
-    let open_req_ceilings: [|cc|::RequirementCeilingRow; 1] = [|cc|::RequirementCeilingRow { machine_id: 2u64, has_envelope: false, has_source_declaration: false, envelope_matches_source: false, is_in_requirements: true, blocks_empty: true, has_named_declaration: false, has_runtime_envelope: false, reaches_authored: false, reaches_start: 0u32, reaches_end: 0u32, invokes_authored: false, invokes_start: 0u32, invokes_end: 0u32, has_suspension: false, may_suspend: false, has_blocking: false, may_block: false, may_diverge: false, envelope: empty_env, published_reach_start: 0u32, published_reach_end: 0u32, published_entries_start: 0u32, published_entries_end: 0u32, published_may_suspend: false, published_may_block: false, contract_terminates: true }];
+    let empty_env: |ceilings|::CeilingEnvelope = |ceilings|::empty_envelope();
+    let open_requirement_ceilings: [|ceilings|::RequirementCeilingRow; 1] = [|ceilings|::RequirementCeilingRow { machine_id: 2u64, has_envelope: false, has_source_declaration: false, envelope_matches_source: false, is_in_requirements: true, blocks_empty: true, has_named_declaration: false, has_runtime_envelope: false, reaches_authored: false, reaches_start: 0u32, reaches_end: 0u32, invokes_authored: false, invokes_start: 0u32, invokes_end: 0u32, has_suspension: false, may_suspend: false, has_blocking: false, may_block: false, may_diverge: false, envelope: empty_env, published_reach_start: 0u32, published_reach_end: 0u32, published_entries_start: 0u32, published_entries_end: 0u32, published_may_suspend: false, published_may_block: false, contract_terminates: true }];
     mutable applied_services: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
-    let applied_res: |cc|::StaticCallReachResult = |sr|::apply_static_call_reach(
+    let applied_result: |ceilings|::StaticCallReachResult = |static_reach|::apply_static_call_reach(
         10u64,
         77u64,
-        |cc|::CALLEE_MACHINE,
+        |ceilings|::CALLEE_MACHINE,
         1u64,
         false,
         @applications[..],
@@ -1566,20 +1570,20 @@ public machine test_static_reach_validation_substitution_and_closure_twins()
         @arguments[..],
         @summaries[..],
         2u64,
-        @open_req_ceilings[..],
+        @open_requirement_ceilings[..],
         1u64,
         @service_pool[..],
-        @param_pool[..],
+        @parameter_pool[..],
         @mutable applied_services[..]
     );
-    require_true(applied_res.refusal.reason == |cc|::REFUSAL_OK && applied_res.has_contribution && !applied_res.is_open && applied_res.service_count == 2u64
+    require_true(applied_result.refusal.reason == |ceilings|::REFUSAL_OK && applied_result.has_contribution && !applied_result.is_open && applied_result.service_count == 2u64
         && applied_services[0u64] == 10u64 && applied_services[1u64] == 20u64);
 
     // Unsubstituted call to machine 1 expands open requirement 2 -> `is_open == true`.
-    let unsubstituted_res: |cc|::StaticCallReachResult = |sr|::apply_static_call_reach(
+    let unsubstituted_result: |ceilings|::StaticCallReachResult = |static_reach|::apply_static_call_reach(
         99u64,
         88u64,
-        |cc|::CALLEE_MACHINE,
+        |ceilings|::CALLEE_MACHINE,
         1u64,
         false,
         @applications[..],
@@ -1587,17 +1591,17 @@ public machine test_static_reach_validation_substitution_and_closure_twins()
         @arguments[..],
         @summaries[..],
         2u64,
-        @open_req_ceilings[..],
+        @open_requirement_ceilings[..],
         1u64,
         @service_pool[..],
-        @param_pool[..],
+        @parameter_pool[..],
         @mutable applied_services[..]
     );
-    require_true(unsubstituted_res.refusal.reason == |cc|::REFUSAL_OK && unsubstituted_res.has_contribution && unsubstituted_res.is_open);
+    require_true(unsubstituted_result.refusal.reason == |ceilings|::REFUSAL_OK && unsubstituted_result.has_contribution && unsubstituted_result.is_open);
 
     // Transitive static call-graph closure across cycle 0 -> 1 -> 2 -> 1.
-    let closure_nodes: [|cc|::StaticClosureMachineRow; 3] = [
-        |cc|::StaticClosureMachineRow {
+    let closure_nodes: [|ceilings|::StaticClosureMachineRow; 3] = [
+        |ceilings|::StaticClosureMachineRow {
             machine_id: 1u64,
             direct_service_start: 1u32,
             direct_service_end: 2u32,
@@ -1606,7 +1610,7 @@ public machine test_static_reach_validation_substitution_and_closure_twins()
             edge_start: 0u32,
             edge_end: 1u32
         },
-        |cc|::StaticClosureMachineRow {
+        |ceilings|::StaticClosureMachineRow {
             machine_id: 2u64,
             direct_service_start: 0u32,
             direct_service_end: 0u32,
@@ -1615,7 +1619,7 @@ public machine test_static_reach_validation_substitution_and_closure_twins()
             edge_start: 1u32,
             edge_end: 2u32
         },
-        |cc|::StaticClosureMachineRow {
+        |ceilings|::StaticClosureMachineRow {
             machine_id: 3u64,
             direct_service_start: 0u32,
             direct_service_end: 1u32,
@@ -1628,21 +1632,21 @@ public machine test_static_reach_validation_substitution_and_closure_twins()
     let closure_edges: [u32; 3] = [1u32, 2u32, 1u32];
     mutable closure_visited: [bool8; 3] = [false, false, false];
     mutable closure_worklist: [u32; 6] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
-    mutable closure_params: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
-    let closure_res: |cc|::StaticClosureResult = |sr|::compute_static_reach_closure(
+    mutable closure_parameters: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    let closure_result: |ceilings|::StaticClosureResult = |static_reach|::compute_static_reach_closure(
         0u32,
         @closure_nodes[..],
         3u64,
         @closure_edges[..],
         @service_pool[..],
-        @param_pool[..],
+        @parameter_pool[..],
         @mutable closure_visited[..],
         @mutable closure_worklist[..],
         @mutable applied_services[..],
-        @mutable closure_params[..]
+        @mutable closure_parameters[..]
     );
-    require_true(closure_res.service_count == 2u64 && applied_services[0u64] == 10u64 && applied_services[1u64] == 20u64);
-    require_true(closure_res.param_count == 1u64 && closure_params[0u64] == 2u64);
+    require_true(closure_result.service_count == 2u64 && applied_services[0u64] == 10u64 && applied_services[1u64] == 20u64);
+    require_true(closure_result.param_count == 1u64 && closure_parameters[0u64] == 2u64);
 }
 
 public machine test_ceilings_check_form_and_requirement_envelope_validation_twins()
@@ -1650,9 +1654,9 @@ public machine test_ceilings_check_form_and_requirement_envelope_validation_twin
     crashes? Trap
 {
     let service_pool: [u64; 2] = [10u64, 20u64];
-    let entry_pool: [|cc|::CeilingEntry; 1] = [|cc|::CeilingEntry { kind: |cc|::ENTRY_SERVICE, id_or_param: 10u64, path_hash: 0u64 }];
-    let valid_env: |cc|::CeilingEnvelope = |cc|::CeilingEnvelope {
-        kind: |cc|::ENVELOPE_RUNTIME,
+    let entry_pool: [|ceilings|::CeilingEntry; 1] = [|ceilings|::CeilingEntry { kind: |ceilings|::ENTRY_SERVICE, id_or_param: 10u64, path_hash: 0u64 }];
+    let valid_env: |ceilings|::CeilingEnvelope = |ceilings|::CeilingEnvelope {
+        kind: |ceilings|::ENVELOPE_RUNTIME,
         reach_closed: true,
         reach_start: 0u32,
         reach_end: 1u32,
@@ -1667,8 +1671,8 @@ public machine test_ceilings_check_form_and_requirement_envelope_validation_twin
     };
 
     // Check-form envelopes: positive twin passes; disordered machine IDs refuse DETAIL_CHECK_FORM_DISORDERED.
-    let good_check_forms: [|cc|::CheckFormEnvelopeRow; 2] = [
-        |cc|::CheckFormEnvelopeRow {
+    let good_check_forms: [|ceilings|::CheckFormEnvelopeRow; 2] = [
+        |ceilings|::CheckFormEnvelopeRow {
             machine_id: 1u64,
             has_named_declaration: false,
             has_runtime_envelope: false,
@@ -1683,7 +1687,7 @@ public machine test_ceilings_check_form_and_requirement_envelope_validation_twin
             published_may_suspend: false,
             published_may_block: false
         },
-        |cc|::CheckFormEnvelopeRow {
+        |ceilings|::CheckFormEnvelopeRow {
             machine_id: 2u64,
             has_named_declaration: false,
             has_runtime_envelope: false,
@@ -1699,26 +1703,46 @@ public machine test_ceilings_check_form_and_requirement_envelope_validation_twin
             published_may_block: false
         }
     ];
-    let cf_ok: |cc|::CeilingRefusal = |cc|::validate_check_form_envelopes(@good_check_forms[..], 2u64, @service_pool[..], @entry_pool[..]);
-    require_true(cf_ok.reason == |cc|::REFUSAL_OK);
+    let cf_ok: |ceilings|::CeilingRefusal = |ceilings|::validate_check_form_envelopes(@good_check_forms[..], 2u64, @service_pool[..], @entry_pool[..]);
+    require_true(cf_ok.reason == |ceilings|::REFUSAL_OK);
 
-    let disordered_check_forms: [|cc|::CheckFormEnvelopeRow; 2] = [good_check_forms[1u64], good_check_forms[0u64]];
-    let cf_disordered: |cc|::CeilingRefusal = |cc|::validate_check_form_envelopes(@disordered_check_forms[..], 2u64, @service_pool[..], @entry_pool[..]);
-    require_true(cf_disordered.reason == |cc|::REFUSAL_FOREIGN_IDENTITY && cf_disordered.detail_code == |cc|::DETAIL_CHECK_FORM_DISORDERED);
+    let disordered_check_forms: [|ceilings|::CheckFormEnvelopeRow; 2] = [good_check_forms[1u64], good_check_forms[0u64]];
+    let cf_disordered: |ceilings|::CeilingRefusal = |ceilings|::validate_check_form_envelopes(
+        @disordered_check_forms[..],
+        2u64,
+        @service_pool[..],
+        @entry_pool[..]
+    );
+    require_true(cf_disordered.reason == |ceilings|::REFUSAL_FOREIGN_IDENTITY && cf_disordered.detail_code == |ceilings|::DETAIL_CHECK_FORM_DISORDERED);
 
     // Requirement envelopes: positive twin passes; bodyful requirement refuses DETAIL_REQ_NOT_BODYLESS;
     // reach mismatch refuses DETAIL_REQ_REACH_MISMATCH.
-    let good_req_rows: [|cc|::RequirementCeilingRow; 1] = [|cc|::RequirementCeilingRow { machine_id: 5u64, has_envelope: true, has_source_declaration: true, envelope_matches_source: true, is_in_requirements: true, blocks_empty: true, has_named_declaration: false, has_runtime_envelope: false, reaches_authored: true, reaches_start: 0u32, reaches_end: 1u32, invokes_authored: true, invokes_start: 0u32, invokes_end: 1u32, has_suspension: true, may_suspend: false, has_blocking: true, may_block: false, may_diverge: false, envelope: valid_env, published_reach_start: 0u32, published_reach_end: 1u32, published_entries_start: 0u32, published_entries_end: 1u32, published_may_suspend: false, published_may_block: false, contract_terminates: true }];
-    let req_ok: |cc|::CeilingRefusal = |cc|::validate_requirement_envelopes(@good_req_rows[..], 1u64, @service_pool[..], @entry_pool[..]);
-    require_true(req_ok.reason == |cc|::REFUSAL_OK);
+    let good_requirement_rows: [|ceilings|::RequirementCeilingRow; 1] = [|ceilings|::RequirementCeilingRow { machine_id: 5u64, has_envelope: true, has_source_declaration: true, envelope_matches_source: true, is_in_requirements: true, blocks_empty: true, has_named_declaration: false, has_runtime_envelope: false, reaches_authored: true, reaches_start: 0u32, reaches_end: 1u32, invokes_authored: true, invokes_start: 0u32, invokes_end: 1u32, has_suspension: true, may_suspend: false, has_blocking: true, may_block: false, may_diverge: false, envelope: valid_env, published_reach_start: 0u32, published_reach_end: 1u32, published_entries_start: 0u32, published_entries_end: 1u32, published_may_suspend: false, published_may_block: false, contract_terminates: true }];
+    let requirement_valid: |ceilings|::CeilingRefusal = |ceilings|::validate_requirement_envelopes(
+        @good_requirement_rows[..],
+        1u64,
+        @service_pool[..],
+        @entry_pool[..]
+    );
+    require_true(requirement_valid.reason == |ceilings|::REFUSAL_OK);
 
-    let bad_req_bodyful: [|cc|::RequirementCeilingRow; 1] = [|cc|::RequirementCeilingRow { machine_id: 5u64, has_envelope: true, has_source_declaration: true, envelope_matches_source: true, is_in_requirements: true, blocks_empty: false, has_named_declaration: false, has_runtime_envelope: false, reaches_authored: true, reaches_start: 0u32, reaches_end: 1u32, invokes_authored: true, invokes_start: 0u32, invokes_end: 1u32, has_suspension: true, may_suspend: false, has_blocking: true, may_block: false, may_diverge: false, envelope: valid_env, published_reach_start: 0u32, published_reach_end: 1u32, published_entries_start: 0u32, published_entries_end: 1u32, published_may_suspend: false, published_may_block: false, contract_terminates: true }];
-    let req_not_bodyless: |cc|::CeilingRefusal = |cc|::validate_requirement_envelopes(@bad_req_bodyful[..], 1u64, @service_pool[..], @entry_pool[..]);
-    require_true(req_not_bodyless.reason == |cc|::REFUSAL_FOREIGN_IDENTITY && req_not_bodyless.detail_code == |cc|::DETAIL_REQ_NOT_BODYLESS);
+    let invalid_requirement_bodyful: [|ceilings|::RequirementCeilingRow; 1] = [|ceilings|::RequirementCeilingRow { machine_id: 5u64, has_envelope: true, has_source_declaration: true, envelope_matches_source: true, is_in_requirements: true, blocks_empty: false, has_named_declaration: false, has_runtime_envelope: false, reaches_authored: true, reaches_start: 0u32, reaches_end: 1u32, invokes_authored: true, invokes_start: 0u32, invokes_end: 1u32, has_suspension: true, may_suspend: false, has_blocking: true, may_block: false, may_diverge: false, envelope: valid_env, published_reach_start: 0u32, published_reach_end: 1u32, published_entries_start: 0u32, published_entries_end: 1u32, published_may_suspend: false, published_may_block: false, contract_terminates: true }];
+    let requirement_not_bodyless: |ceilings|::CeilingRefusal = |ceilings|::validate_requirement_envelopes(
+        @invalid_requirement_bodyful[..],
+        1u64,
+        @service_pool[..],
+        @entry_pool[..]
+    );
+    require_true(requirement_not_bodyless.reason == |ceilings|::REFUSAL_FOREIGN_IDENTITY && requirement_not_bodyless.detail_code == |ceilings|::DETAIL_REQ_NOT_BODYLESS);
 
-    let bad_req_reach: [|cc|::RequirementCeilingRow; 1] = [|cc|::RequirementCeilingRow { machine_id: 5u64, has_envelope: true, has_source_declaration: true, envelope_matches_source: true, is_in_requirements: true, blocks_empty: true, has_named_declaration: false, has_runtime_envelope: false, reaches_authored: true, reaches_start: 1u32, reaches_end: 2u32, invokes_authored: true, invokes_start: 0u32, invokes_end: 1u32, has_suspension: true, may_suspend: false, has_blocking: true, may_block: false, may_diverge: false, envelope: valid_env, published_reach_start: 0u32, published_reach_end: 1u32, published_entries_start: 0u32, published_entries_end: 1u32, published_may_suspend: false, published_may_block: false, contract_terminates: true }];
-    let req_reach_err: |cc|::CeilingRefusal = |cc|::validate_requirement_envelopes(@bad_req_reach[..], 1u64, @service_pool[..], @entry_pool[..]);
-    require_true(req_reach_err.reason == |cc|::REFUSAL_FOREIGN_IDENTITY && req_reach_err.detail_code == |cc|::DETAIL_REQ_REACH_MISMATCH);
+    let invalid_requirement_reach: [|ceilings|::RequirementCeilingRow; 1] = [|ceilings|::RequirementCeilingRow { machine_id: 5u64, has_envelope: true, has_source_declaration: true, envelope_matches_source: true, is_in_requirements: true, blocks_empty: true, has_named_declaration: false, has_runtime_envelope: false, reaches_authored: true, reaches_start: 1u32, reaches_end: 2u32, invokes_authored: true, invokes_start: 0u32, invokes_end: 1u32, has_suspension: true, may_suspend: false, has_blocking: true, may_block: false, may_diverge: false, envelope: valid_env, published_reach_start: 0u32, published_reach_end: 1u32, published_entries_start: 0u32, published_entries_end: 1u32, published_may_suspend: false, published_may_block: false, contract_terminates: true }];
+    let requirement_reach_error: |ceilings|::CeilingRefusal = |ceilings|::validate_requirement_envelopes(
+        @invalid_requirement_reach[..],
+        1u64,
+        @service_pool[..],
+        @entry_pool[..]
+    );
+    require_true(requirement_reach_error.reason == |ceilings|::REFUSAL_FOREIGN_IDENTITY && requirement_reach_error.detail_code == |ceilings|::DETAIL_REQ_REACH_MISMATCH);
 }
 
 public machine test_refinement_reach_and_static_applications_fail_closed_on_overflow_and_bad_spans()
@@ -1726,25 +1750,25 @@ public machine test_refinement_reach_and_static_applications_fail_closed_on_over
     crashes? Trap
 {
     let service_pool: [u64; 2] = [100u64, 200u64];
-    let boundaries: [|cc|::BoundaryCeilingRecord; 1] = [|cc|::BoundaryCeilingRecord { boundary_id: 1u64, service_reach_is_installation_bound: false, published_reach_start: 0u32, published_reach_end: 2u32,.. }];
-    let edges: [|cc|::RefinementCallEdge; 2] = [
-        |cc|::RefinementCallEdge {
-            target_kind: |cc|::CALLEE_MACHINE,
+    let boundaries: [|ceilings|::BoundaryCeilingRecord; 1] = [|ceilings|::BoundaryCeilingRecord { boundary_id: 1u64, service_reach_is_installation_bound: false, published_reach_start: 0u32, published_reach_end: 2u32,.. }];
+    let edges: [|ceilings|::RefinementCallEdge; 2] = [
+        |ceilings|::RefinementCallEdge {
+            target_kind: |ceilings|::CALLEE_MACHINE,
             target_index: 1u32,
             has_required_contract: false,
             contract_reach_start: 0u32,
             contract_reach_end: 0u32
         },
-        |cc|::RefinementCallEdge {
-            target_kind: |cc|::CALLEE_MACHINE,
+        |ceilings|::RefinementCallEdge {
+            target_kind: |ceilings|::CALLEE_MACHINE,
             target_index: 2u32,
             has_required_contract: false,
             contract_reach_start: 0u32,
             contract_reach_end: 0u32
         }
     ];
-    let nodes: [|cc|::RefinementMachineNode; 4] = [
-        |cc|::RefinementMachineNode {
+    let nodes: [|ceilings|::RefinementMachineNode; 4] = [
+        |ceilings|::RefinementMachineNode {
             machine_id: 10u64,
             has_declared_service_reach: false,
             blocks_empty: false,
@@ -1755,7 +1779,7 @@ public machine test_refinement_reach_and_static_applications_fail_closed_on_over
             call_edge_start: 0u32,
             call_edge_end: 2u32
         },
-        |cc|::RefinementMachineNode {
+        |ceilings|::RefinementMachineNode {
             machine_id: 11u64,
             has_declared_service_reach: false,
             blocks_empty: false,
@@ -1766,7 +1790,7 @@ public machine test_refinement_reach_and_static_applications_fail_closed_on_over
             call_edge_start: 0u32,
             call_edge_end: 0u32
         },
-        |cc|::RefinementMachineNode {
+        |ceilings|::RefinementMachineNode {
             machine_id: 12u64,
             has_declared_service_reach: false,
             blocks_empty: false,
@@ -1777,7 +1801,7 @@ public machine test_refinement_reach_and_static_applications_fail_closed_on_over
             call_edge_start: 0u32,
             call_edge_end: 0u32
         },
-        |cc|::RefinementMachineNode {
+        |ceilings|::RefinementMachineNode {
             machine_id: 13u64,
             has_declared_service_reach: false,
             blocks_empty: false,
@@ -1796,7 +1820,7 @@ public machine test_refinement_reach_and_static_applications_fail_closed_on_over
     mutable big_services: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
 
     // Worklist overflow (1-slot worklist, node 0 pushes 2 callees) must fail closed.
-    let wl_overflow: |cc|::ReachClosureResult = |cc|::compute_fixed_refinement_reach(
+    let wl_overflow: |ceilings|::ReachClosureResult = |ceilings|::compute_fixed_refinement_reach(
         0u32,
         @nodes[..],
         4u64,
@@ -1809,10 +1833,10 @@ public machine test_refinement_reach_and_static_applications_fail_closed_on_over
         @mutable tiny_wl[..],
         @mutable big_services[..]
     );
-    require_true(wl_overflow.refusal.reason == |cc|::REFUSAL_FOREIGN_IDENTITY && wl_overflow.refusal.detail_code == |cc|::DETAIL_ANALYSIS_INCOMPLETE);
+    require_true(wl_overflow.refusal.reason == |ceilings|::REFUSAL_FOREIGN_IDENTITY && wl_overflow.refusal.detail_code == |ceilings|::DETAIL_ANALYSIS_INCOMPLETE);
 
     // Output service buffer overflow (node 1 emits 2 services into 1-slot buffer) must fail closed.
-    let svc_overflow: |cc|::ReachClosureResult = |cc|::compute_fixed_refinement_reach(
+    let svc_overflow: |ceilings|::ReachClosureResult = |ceilings|::compute_fixed_refinement_reach(
         1u32,
         @nodes[..],
         4u64,
@@ -1825,10 +1849,10 @@ public machine test_refinement_reach_and_static_applications_fail_closed_on_over
         @mutable big_wl[..],
         @mutable tiny_services[..]
     );
-    require_true(svc_overflow.refusal.reason == |cc|::REFUSAL_FOREIGN_IDENTITY && svc_overflow.refusal.detail_code == |cc|::DETAIL_ANALYSIS_INCOMPLETE);
+    require_true(svc_overflow.refusal.reason == |ceilings|::REFUSAL_FOREIGN_IDENTITY && svc_overflow.refusal.detail_code == |ceilings|::DETAIL_ANALYSIS_INCOMPLETE);
 
     // Malformed call_edge span (node 3 has call_edge_end == 9 > edges.length) must fail closed.
-    let bad_edges: |cc|::ReachClosureResult = |cc|::compute_fixed_refinement_reach(
+    let bad_edges: |ceilings|::ReachClosureResult = |ceilings|::compute_fixed_refinement_reach(
         3u32,
         @nodes[..],
         4u64,
@@ -1841,10 +1865,10 @@ public machine test_refinement_reach_and_static_applications_fail_closed_on_over
         @mutable big_wl[..],
         @mutable big_services[..]
     );
-    require_true(bad_edges.refusal.reason == |cc|::REFUSAL_FOREIGN_IDENTITY && bad_edges.refusal.detail_code == |cc|::DETAIL_ANALYSIS_INCOMPLETE);
+    require_true(bad_edges.refusal.reason == |ceilings|::REFUSAL_FOREIGN_IDENTITY && bad_edges.refusal.detail_code == |ceilings|::DETAIL_ANALYSIS_INCOMPLETE);
 
     // Out-of-bounds root_machine_index must fail closed.
-    let bad_root: |cc|::ReachClosureResult = |cc|::compute_fixed_refinement_reach(
+    let bad_root: |ceilings|::ReachClosureResult = |ceilings|::compute_fixed_refinement_reach(
         99u32,
         @nodes[..],
         4u64,
@@ -1857,23 +1881,23 @@ public machine test_refinement_reach_and_static_applications_fail_closed_on_over
         @mutable big_wl[..],
         @mutable big_services[..]
     );
-    require_true(bad_root.refusal.reason == |cc|::REFUSAL_FOREIGN_IDENTITY && bad_root.refusal.detail_code == |cc|::DETAIL_ANALYSIS_INCOMPLETE);
+    require_true(bad_root.refusal.reason == |ceilings|::REFUSAL_FOREIGN_IDENTITY && bad_root.refusal.detail_code == |ceilings|::DETAIL_ANALYSIS_INCOMPLETE);
 
     // Static reach applications: malformed argument span, stack overflow, and cyclic argument tree must fail closed.
-    let presence_rows: [|cc|::StaticMachinePresenceRow; 2] = [
-        |cc|::StaticMachinePresenceRow { machine_id: 1u64, has_declaration: false },
-        |cc|::StaticMachinePresenceRow { machine_id: 2u64, has_declaration: false }
+    let presence_rows: [|ceilings|::StaticMachinePresenceRow; 2] = [
+        |ceilings|::StaticMachinePresenceRow { machine_id: 1u64, has_declaration: false },
+        |ceilings|::StaticMachinePresenceRow { machine_id: 2u64, has_declaration: false }
     ];
     let requirements: [u64; 1] = [2u64];
     let requirement_ceiling_ids: [u64; 1] = [2u64];
     let undeclared_ids: [u64; 1] = [0u64];
-    let parameters: [|cc|::StaticReachParameterRow; 1] = [|cc|::StaticReachParameterRow { owner_machine_id: 1u64, parameter_ordinal: 0u32, requirement_machine_id: 2u64 }];
-    let requirement_decls: [|cc|::RequirementDeclRow; 1] = [|cc|::RequirementDeclRow { requirement_machine_id: 2u64, has_instance: true, header_hash: 111u64, envelope_hash: 222u64, declaration_id: 333u64, has_nominal_requirement: false, nominal_requirement_id: 0u64, member_identity_id: 444u64 }];
-    let conformances: [|cc|::StaticConformanceRow; 1] = [|cc|::StaticConformanceRow { required_header_hash: 111u64, envelope_hash: 222u64, declaration_id: 333u64, requirement_id: 333u64, impl_kind: |cc|::STATIC_IMPL_MACHINE, selected_machine_id: 3u64, param_owner_machine_id: 0u64, param_ordinal: 0u32, param_requirement_machine_id: 0u64 }];
+    let parameters: [|ceilings|::StaticReachParameterRow; 1] = [|ceilings|::StaticReachParameterRow { owner_machine_id: 1u64, parameter_ordinal: 0u32, requirement_machine_id: 2u64 }];
+    let requirement_declarations: [|ceilings|::RequirementDeclRow; 1] = [|ceilings|::RequirementDeclRow { requirement_machine_id: 2u64, has_instance: true, header_hash: 111u64, envelope_hash: 222u64, declaration_id: 333u64, has_nominal_requirement: false, nominal_requirement_id: 0u64, member_identity_id: 444u64 }];
+    let conformances: [|ceilings|::StaticConformanceRow; 1] = [|ceilings|::StaticConformanceRow { required_header_hash: 111u64, envelope_hash: 222u64, declaration_id: 333u64, requirement_id: 333u64, impl_kind: |ceilings|::STATIC_IMPL_MACHINE, selected_machine_id: 3u64, param_owner_machine_id: 0u64, param_ordinal: 0u32, param_requirement_machine_id: 0u64 }];
     let sr_service_pool: [u64; 2] = [10u64, 20u64];
-    let param_pool: [u64; 1] = [2u64];
-    let summaries: [|cc|::StaticReachSummaryRow; 2] = [
-        |cc|::StaticReachSummaryRow {
+    let parameter_pool: [u64; 1] = [2u64];
+    let summaries: [|ceilings|::StaticReachSummaryRow; 2] = [
+        |ceilings|::StaticReachSummaryRow {
             machine_id: 1u64,
             concrete_start: 0u32,
             concrete_end: 1u32,
@@ -1886,7 +1910,7 @@ public machine test_refinement_reach_and_static_applications_fail_closed_on_over
             termination_hash: 5u64,
             termination_concrete: false
         },
-        |cc|::StaticReachSummaryRow {
+        |ceilings|::StaticReachSummaryRow {
             machine_id: 3u64,
             concrete_start: 1u32,
             concrete_end: 2u32,
@@ -1900,20 +1924,20 @@ public machine test_refinement_reach_and_static_applications_fail_closed_on_over
             termination_concrete: false
         }
     ];
-    let projections: [|cc|::GenericProjectionRow; 1] = [|cc|::GenericProjectionRow { parameter_ordinal: 0u32, requirement_machine_id: 2u64, member_identity_id: 444u64, has_portable_identity: true }];
-    let generic_decls: [|cc|::GenericCallableDeclRow; 1] = [|cc|::GenericCallableDeclRow { machine_id: 1u64, has_exact_body: true, blocks_empty: false, has_machine_declaration: false, is_requirement: false, has_specialization: false, has_runtime_envelope: false, decl_published_may_suspend: false, decl_published_may_block: false, machine_published_may_suspend: false, machine_published_may_block: false, machine_contract_terminates: true, reach_concrete_start: 0u32, reach_concrete_end: 1u32, reach_param_start: 0u32, reach_param_end: 1u32, projection_start: 0u32, projection_end: 1u32, expected_suspension_hash: 1u64, decl_suspension_hash: 1u64, expected_blocking_hash: 2u64, decl_blocking_hash: 2u64, expected_crash_zero_hash: 3u64, decl_crash_zero_hash: 3u64, expected_crash_one_hash: 4u64, decl_crash_one_hash: 4u64, expected_termination_hash: 5u64, decl_termination_hash: 5u64, decl_termination_concrete: false, checking_invocations_match: true, checking_may_suspend: false, checking_may_block: false, write_frame_matches: true, commitment_matches: true }];
-    let bad_span_apps: [|cc|::StaticReachApplicationRow; 1] = [|cc|::StaticReachApplicationRow { caller_machine_id: 10u64, site_id: 77u64, callee_machine_id: 1u64, argument_start: 0u32, argument_end: 5u32 }];
-    let cyclic_apps: [|cc|::StaticReachApplicationRow; 1] = [|cc|::StaticReachApplicationRow { caller_machine_id: 10u64, site_id: 77u64, callee_machine_id: 1u64, argument_start: 0u32, argument_end: 1u32 }];
-    let two_arg_apps: [|cc|::StaticReachApplicationRow; 1] = [|cc|::StaticReachApplicationRow { caller_machine_id: 10u64, site_id: 77u64, callee_machine_id: 1u64, argument_start: 0u32, argument_end: 2u32 }];
-    let cyclic_args: [|cc|::StaticReachArgumentRow; 2] = [
-        |cc|::StaticReachArgumentRow {
+    let projections: [|ceilings|::GenericProjectionRow; 1] = [|ceilings|::GenericProjectionRow { parameter_ordinal: 0u32, requirement_machine_id: 2u64, member_identity_id: 444u64, has_portable_identity: true }];
+    let generic_declarations: [|ceilings|::GenericCallableDeclRow; 1] = [|ceilings|::GenericCallableDeclRow { machine_id: 1u64, has_exact_body: true, blocks_empty: false, has_machine_declaration: false, is_requirement: false, has_specialization: false, has_runtime_envelope: false, decl_published_may_suspend: false, decl_published_may_block: false, machine_published_may_suspend: false, machine_published_may_block: false, machine_contract_terminates: true, reach_concrete_start: 0u32, reach_concrete_end: 1u32, reach_param_start: 0u32, reach_param_end: 1u32, projection_start: 0u32, projection_end: 1u32, expected_suspension_hash: 1u64, decl_suspension_hash: 1u64, expected_blocking_hash: 2u64, decl_blocking_hash: 2u64, expected_crash_zero_hash: 3u64, decl_crash_zero_hash: 3u64, expected_crash_one_hash: 4u64, decl_crash_one_hash: 4u64, expected_termination_hash: 5u64, decl_termination_hash: 5u64, decl_termination_concrete: false, checking_invocations_match: true, checking_may_suspend: false, checking_may_block: false, write_frame_matches: true, commitment_matches: true }];
+    let bad_span_apps: [|ceilings|::StaticReachApplicationRow; 1] = [|ceilings|::StaticReachApplicationRow { caller_machine_id: 10u64, site_id: 77u64, callee_machine_id: 1u64, argument_start: 0u32, argument_end: 5u32 }];
+    let cyclic_apps: [|ceilings|::StaticReachApplicationRow; 1] = [|ceilings|::StaticReachApplicationRow { caller_machine_id: 10u64, site_id: 77u64, callee_machine_id: 1u64, argument_start: 0u32, argument_end: 1u32 }];
+    let two_argument_apps: [|ceilings|::StaticReachApplicationRow; 1] = [|ceilings|::StaticReachApplicationRow { caller_machine_id: 10u64, site_id: 77u64, callee_machine_id: 1u64, argument_start: 0u32, argument_end: 2u32 }];
+    let cyclic_arguments: [|ceilings|::StaticReachArgumentRow; 2] = [
+        |ceilings|::StaticReachArgumentRow {
             requirement_machine_id: 2u64,
             selected_machine_id: 3u64,
             conformance_index: 0u32,
             child_start: 0u32,
             child_end: 1u32
         },
-        |cc|::StaticReachArgumentRow {
+        |ceilings|::StaticReachArgumentRow {
             requirement_machine_id: 2u64,
             selected_machine_id: 3u64,
             conformance_index: 0u32,
@@ -1924,7 +1948,7 @@ public machine test_refinement_reach_and_static_applications_fail_closed_on_over
     mutable stack_eight: [u32; 8] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
     mutable stack_one: [u32; 1] = [0u32];
 
-    let bad_app_span_res: |cc|::CeilingRefusal = |sr|::validate_static_reach(
+    let invalid_application_span_result: |ceilings|::CeilingRefusal = |static_reach|::validate_static_reach(
         1u64,
         @presence_rows[..],
         2u64,
@@ -1938,9 +1962,9 @@ public machine test_refinement_reach_and_static_applications_fail_closed_on_over
         1u64,
         @bad_span_apps[..],
         1u64,
-        @cyclic_args[..],
+        @cyclic_arguments[..],
         2u64,
-        @requirement_decls[..],
+        @requirement_declarations[..],
         1u64,
         @conformances[..],
         1u64,
@@ -1948,16 +1972,16 @@ public machine test_refinement_reach_and_static_applications_fail_closed_on_over
         2u64,
         @summaries[..],
         2u64,
-        @generic_decls[..],
+        @generic_declarations[..],
         1u64,
         @projections[..],
         @sr_service_pool[..],
-        @param_pool[..],
+        @parameter_pool[..],
         @mutable stack_eight[..]
     );
-    require_true(bad_app_span_res.reason == |cc|::REFUSAL_FOREIGN_IDENTITY && bad_app_span_res.detail_code == |cc|::DETAIL_ANALYSIS_INCOMPLETE);
+    require_true(invalid_application_span_result.reason == |ceilings|::REFUSAL_FOREIGN_IDENTITY && invalid_application_span_result.detail_code == |ceilings|::DETAIL_ANALYSIS_INCOMPLETE);
 
-    let stack_overflow_res: |cc|::CeilingRefusal = |sr|::validate_static_reach(
+    let stack_overflow_result: |ceilings|::CeilingRefusal = |static_reach|::validate_static_reach(
         1u64,
         @presence_rows[..],
         2u64,
@@ -1969,11 +1993,11 @@ public machine test_refinement_reach_and_static_applications_fail_closed_on_over
         0u64,
         @parameters[..],
         1u64,
-        @two_arg_apps[..],
+        @two_argument_apps[..],
         1u64,
-        @cyclic_args[..],
+        @cyclic_arguments[..],
         2u64,
-        @requirement_decls[..],
+        @requirement_declarations[..],
         1u64,
         @conformances[..],
         1u64,
@@ -1981,16 +2005,16 @@ public machine test_refinement_reach_and_static_applications_fail_closed_on_over
         2u64,
         @summaries[..],
         2u64,
-        @generic_decls[..],
+        @generic_declarations[..],
         1u64,
         @projections[..],
         @sr_service_pool[..],
-        @param_pool[..],
+        @parameter_pool[..],
         @mutable stack_one[..]
     );
-    require_true(stack_overflow_res.reason == |cc|::REFUSAL_FOREIGN_IDENTITY && stack_overflow_res.detail_code == |cc|::DETAIL_ANALYSIS_INCOMPLETE);
+    require_true(stack_overflow_result.reason == |ceilings|::REFUSAL_FOREIGN_IDENTITY && stack_overflow_result.detail_code == |ceilings|::DETAIL_ANALYSIS_INCOMPLETE);
 
-    let budget_exhausted_res: |cc|::CeilingRefusal = |sr|::validate_static_reach(
+    let budget_exhausted_result: |ceilings|::CeilingRefusal = |static_reach|::validate_static_reach(
         1u64,
         @presence_rows[..],
         2u64,
@@ -2004,9 +2028,9 @@ public machine test_refinement_reach_and_static_applications_fail_closed_on_over
         1u64,
         @cyclic_apps[..],
         1u64,
-        @cyclic_args[..],
+        @cyclic_arguments[..],
         2u64,
-        @requirement_decls[..],
+        @requirement_declarations[..],
         1u64,
         @conformances[..],
         1u64,
@@ -2014,14 +2038,14 @@ public machine test_refinement_reach_and_static_applications_fail_closed_on_over
         2u64,
         @summaries[..],
         2u64,
-        @generic_decls[..],
+        @generic_declarations[..],
         1u64,
         @projections[..],
         @sr_service_pool[..],
-        @param_pool[..],
+        @parameter_pool[..],
         @mutable stack_eight[..]
     );
-    require_true(budget_exhausted_res.reason == |cc|::REFUSAL_FOREIGN_IDENTITY && budget_exhausted_res.detail_code == |cc|::DETAIL_ANALYSIS_INCOMPLETE);
+    require_true(budget_exhausted_result.reason == |ceilings|::REFUSAL_FOREIGN_IDENTITY && budget_exhausted_result.detail_code == |ceilings|::DETAIL_ANALYSIS_INCOMPLETE);
 }
 
 public machine test_call_and_static_reach_overflow_and_bad_spans_fail_closed()
@@ -2029,20 +2053,20 @@ public machine test_call_and_static_reach_overflow_and_bad_spans_fail_closed()
     crashes? Trap
 {
     let service_pool: [u64; 2] = [10u64, 20u64];
-    let entry_pool: [|cc|::CeilingEntry; 2] = [
-        |cc|::CeilingEntry {
-            kind: |cc|::ENTRY_SERVICE,
+    let entry_pool: [|ceilings|::CeilingEntry; 2] = [
+        |ceilings|::CeilingEntry {
+            kind: |ceilings|::ENTRY_SERVICE,
             id_or_param: 10u64,
             path_hash: 0u64
         },
-        |cc|::CeilingEntry {
-            kind: |cc|::ENTRY_SERVICE,
+        |ceilings|::CeilingEntry {
+            kind: |ceilings|::ENTRY_SERVICE,
             id_or_param: 20u64,
             path_hash: 0u64
         }
     ];
-    let caller_env: |cc|::CeilingEnvelope = |cc|::CeilingEnvelope {
-        kind: |cc|::ENVELOPE_RUNTIME,
+    let caller_env: |ceilings|::CeilingEnvelope = |ceilings|::CeilingEnvelope {
+        kind: |ceilings|::ENVELOPE_RUNTIME,
         reach_closed: true,
         reach_start: 0u32,
         reach_end: 2u32,
@@ -2055,9 +2079,9 @@ public machine test_call_and_static_reach_overflow_and_bad_spans_fail_closed()
         may_block: false,
         may_diverge: false
     };
-    let two_service_callee: |cc|::CeilingEnvelope = caller_env;
-    let bad_entries_callee: |cc|::CeilingEnvelope = |cc|::CeilingEnvelope {
-        kind: |cc|::ENVELOPE_RUNTIME,
+    let two_service_callee: |ceilings|::CeilingEnvelope = caller_env;
+    let bad_entries_callee: |ceilings|::CeilingEnvelope = |ceilings|::CeilingEnvelope {
+        kind: |ceilings|::ENVELOPE_RUNTIME,
         reach_closed: true,
         reach_start: 0u32,
         reach_end: 1u32,
@@ -2070,11 +2094,11 @@ public machine test_call_and_static_reach_overflow_and_bad_spans_fail_closed()
         may_block: false,
         may_diverge: false
     };
-    let direct_site: |cc|::CallCeilingSite = |cc|::CallCeilingSite {
+    let direct_site: |ceilings|::CallCeilingSite = |ceilings|::CallCeilingSite {
         caller_machine_id: 1u64,
-        construct_kind: |cc|::CONSTRUCT_OPERATION,
+        construct_kind: |ceilings|::CONSTRUCT_OPERATION,
         construct_id: 50u64,
-        callee_kind: |cc|::CALLEE_MACHINE,
+        callee_kind: |ceilings|::CALLEE_MACHINE,
         callee_id: 2u64,
         has_required_contract: false,
         checked_callee_body: true,
@@ -2089,7 +2113,7 @@ public machine test_call_and_static_reach_overflow_and_bad_spans_fail_closed()
         is_installation_refinement_caller: false,
         use_inferred_helper_narrowing: false
     };
-    let no_possibilities: |cc|::ResolvedCallablePossibilities = |cc|::ResolvedCallablePossibilities {
+    let no_possibilities: |ceilings|::ResolvedCallablePossibilities = |ceilings|::ResolvedCallablePossibilities {
         descriptor_start: 0u32,
         descriptor_end: 0u32,
         formal_start: 0u32,
@@ -2097,11 +2121,11 @@ public machine test_call_and_static_reach_overflow_and_bad_spans_fail_closed()
         unresolved_start: 0u32,
         unresolved_end: 0u32
     };
-    let empty_desc: [|cc|::DescriptorRecord; 1] = [|cc|::DescriptorRecord { descriptor_id: 1u64, machine_id: 2u64, is_requirement: false, envelope: caller_env }];
-    let empty_formal: [|cc|::FormalCallableOrigin; 1] = [|cc|::FormalCallableOrigin { owner_machine_id: 1u64, entry: entry_pool[0u64], contract_envelope: caller_env }];
-    let empty_unresolved: [|cc|::CeilingEnvelope; 1] = [caller_env];
+    let empty_desc: [|ceilings|::DescriptorRecord; 1] = [|ceilings|::DescriptorRecord { descriptor_id: 1u64, machine_id: 2u64, is_requirement: false, envelope: caller_env }];
+    let empty_formal: [|ceilings|::FormalCallableOrigin; 1] = [|ceilings|::FormalCallableOrigin { owner_machine_id: 1u64, entry: entry_pool[0u64], contract_envelope: caller_env }];
+    let empty_unresolved: [|ceilings|::CeilingEnvelope; 1] = [caller_env];
     let empty_narrowed: [u64; 1] = [0u64];
-    let empty_excess: |cc|::CeilingExcess = |cc|::CeilingExcess {
+    let empty_excess: |ceilings|::CeilingExcess = |ceilings|::CeilingExcess {
         axis: 0u8,
         machine_id: 0u64,
         construct_kind: 0u8,
@@ -2113,17 +2137,17 @@ public machine test_call_and_static_reach_overflow_and_bad_spans_fail_closed()
     };
     mutable big_reach: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
     mutable tiny_reach: [u64; 1] = [0u64];
-    mutable big_entries: [|cc|::CeilingEntry; 4] = [
+    mutable big_entries: [|ceilings|::CeilingEntry; 4] = [
         entry_pool[0u64],
         entry_pool[0u64],
         entry_pool[0u64],
         entry_pool[0u64]
     ];
-    mutable tiny_entries: [|cc|::CeilingEntry; 1] = [entry_pool[0u64]];
-    mutable excess_buffer: [|cc|::CeilingExcess; 4] = [empty_excess, empty_excess, empty_excess, empty_excess];
+    mutable tiny_entries: [|ceilings|::CeilingEntry; 1] = [entry_pool[0u64]];
+    mutable excess_buffer: [|ceilings|::CeilingExcess; 4] = [empty_excess, empty_excess, empty_excess, empty_excess];
 
     // 1. Positive twin: sufficient buffers accept 2-service / 2-entry callee.
-    let ok_call: |cc|::CallJudgeResult = |cc|::judge_call_contribution(
+    let ok_call: |ceilings|::CallJudgeResult = |ceilings|::judge_call_contribution(
         direct_site,
         caller_env,
         two_service_callee,
@@ -2135,16 +2159,16 @@ public machine test_call_and_static_reach_overflow_and_bad_spans_fail_closed()
         0u64,
         @service_pool[..],
         @entry_pool[..],
-        |cc|::AXES_ALL,
+        |ceilings|::AXES_ALL,
         @mutable big_reach[..],
         @mutable big_entries[..],
         @mutable excess_buffer[..],
         0u64
     );
-    require_true(ok_call.refusal.reason == |cc|::REFUSAL_OK && ok_call.reach_count == 2u64 && ok_call.entry_count == 2u64 && ok_call.excess_count == 0u64);
+    require_true(ok_call.refusal.reason == |ceilings|::REFUSAL_OK && ok_call.reach_count == 2u64 && ok_call.entry_count == 2u64 && ok_call.excess_count == 0u64);
 
     // 2. Negative twin: reach_buffer overflow fails closed.
-    let reach_overflow: |cc|::CallJudgeResult = |cc|::judge_call_contribution(
+    let reach_overflow: |ceilings|::CallJudgeResult = |ceilings|::judge_call_contribution(
         direct_site,
         caller_env,
         two_service_callee,
@@ -2156,16 +2180,16 @@ public machine test_call_and_static_reach_overflow_and_bad_spans_fail_closed()
         0u64,
         @service_pool[..],
         @entry_pool[..],
-        |cc|::AXES_ALL,
+        |ceilings|::AXES_ALL,
         @mutable tiny_reach[..],
         @mutable big_entries[..],
         @mutable excess_buffer[..],
         0u64
     );
-    require_true(reach_overflow.refusal.reason == |cc|::REFUSAL_FOREIGN_IDENTITY && reach_overflow.refusal.detail_code == |cc|::DETAIL_ANALYSIS_INCOMPLETE);
+    require_true(reach_overflow.refusal.reason == |ceilings|::REFUSAL_FOREIGN_IDENTITY && reach_overflow.refusal.detail_code == |ceilings|::DETAIL_ANALYSIS_INCOMPLETE);
 
     // 3. Negative twin: entry_buffer overflow fails closed and refusal is propagated.
-    let entry_overflow: |cc|::CallJudgeResult = |cc|::judge_call_contribution(
+    let entry_overflow: |ceilings|::CallJudgeResult = |ceilings|::judge_call_contribution(
         direct_site,
         caller_env,
         two_service_callee,
@@ -2177,16 +2201,16 @@ public machine test_call_and_static_reach_overflow_and_bad_spans_fail_closed()
         0u64,
         @service_pool[..],
         @entry_pool[..],
-        |cc|::AXES_ALL,
+        |ceilings|::AXES_ALL,
         @mutable big_reach[..],
         @mutable tiny_entries[..],
         @mutable excess_buffer[..],
         0u64
     );
-    require_true(entry_overflow.refusal.reason == |cc|::REFUSAL_FOREIGN_IDENTITY && entry_overflow.refusal.detail_code == |cc|::DETAIL_ANALYSIS_INCOMPLETE);
+    require_true(entry_overflow.refusal.reason == |ceilings|::REFUSAL_FOREIGN_IDENTITY && entry_overflow.refusal.detail_code == |ceilings|::DETAIL_ANALYSIS_INCOMPLETE);
 
     // 4. Negative twin: out-of-bounds closed entries span fails closed.
-    let bad_entry_span: |cc|::CallJudgeResult = |cc|::judge_call_contribution(
+    let bad_entry_span: |ceilings|::CallJudgeResult = |ceilings|::judge_call_contribution(
         direct_site,
         caller_env,
         bad_entries_callee,
@@ -2198,20 +2222,20 @@ public machine test_call_and_static_reach_overflow_and_bad_spans_fail_closed()
         0u64,
         @service_pool[..],
         @entry_pool[..],
-        |cc|::AXES_ALL,
+        |ceilings|::AXES_ALL,
         @mutable big_reach[..],
         @mutable big_entries[..],
         @mutable excess_buffer[..],
         0u64
     );
-    require_true(bad_entry_span.refusal.reason == |cc|::REFUSAL_FOREIGN_IDENTITY && bad_entry_span.refusal.detail_code == |cc|::DETAIL_ANALYSIS_INCOMPLETE);
+    require_true(bad_entry_span.refusal.reason == |ceilings|::REFUSAL_FOREIGN_IDENTITY && bad_entry_span.refusal.detail_code == |ceilings|::DETAIL_ANALYSIS_INCOMPLETE);
 
     // 5. Negative twins for apply_static_call_reach: output service overflow and OOB param span fail closed.
-    let param_pool: [u64; 1] = [2u64];
-    let apps: [|cc|::StaticReachApplicationRow; 1] = [|cc|::StaticReachApplicationRow { caller_machine_id: 10u64, site_id: 77u64, callee_machine_id: 1u64, argument_start: 0u32, argument_end: 1u32 }];
-    let args: [|cc|::StaticReachArgumentRow; 1] = [|cc|::StaticReachArgumentRow { requirement_machine_id: 2u64, selected_machine_id: 3u64, conformance_index: 0u32, child_start: 0u32, child_end: 0u32 }];
-    let summaries_ok: [|cc|::StaticReachSummaryRow; 2] = [
-        |cc|::StaticReachSummaryRow {
+    let parameter_pool: [u64; 1] = [2u64];
+    let apps: [|ceilings|::StaticReachApplicationRow; 1] = [|ceilings|::StaticReachApplicationRow { caller_machine_id: 10u64, site_id: 77u64, callee_machine_id: 1u64, argument_start: 0u32, argument_end: 1u32 }];
+    let arguments: [|ceilings|::StaticReachArgumentRow; 1] = [|ceilings|::StaticReachArgumentRow { requirement_machine_id: 2u64, selected_machine_id: 3u64, conformance_index: 0u32, child_start: 0u32, child_end: 0u32 }];
+    let summaries_ok: [|ceilings|::StaticReachSummaryRow; 2] = [
+        |ceilings|::StaticReachSummaryRow {
             machine_id: 1u64,
             concrete_start: 0u32,
             concrete_end: 1u32,
@@ -2224,7 +2248,7 @@ public machine test_call_and_static_reach_overflow_and_bad_spans_fail_closed()
             termination_hash: 5u64,
             termination_concrete: false
         },
-        |cc|::StaticReachSummaryRow {
+        |ceilings|::StaticReachSummaryRow {
             machine_id: 3u64,
             concrete_start: 1u32,
             concrete_end: 2u32,
@@ -2238,49 +2262,49 @@ public machine test_call_and_static_reach_overflow_and_bad_spans_fail_closed()
             termination_concrete: false
         }
     ];
-    let summaries_bad_param: [|cc|::StaticReachSummaryRow; 1] = [|cc|::StaticReachSummaryRow { machine_id: 1u64, concrete_start: 0u32, concrete_end: 1u32, param_start: 0u32, param_end: 5u32, suspension_hash: 1u64, blocking_hash: 2u64, crash_zero_hash: 3u64, crash_one_hash: 4u64, termination_hash: 5u64, termination_concrete: false }];
-    let empty_env: |cc|::CeilingEnvelope = |cc|::empty_envelope();
-    let req_ceilings: [|cc|::RequirementCeilingRow; 1] = [|cc|::RequirementCeilingRow { machine_id: 2u64, has_envelope: false, has_source_declaration: false, envelope_matches_source: false, is_in_requirements: true, blocks_empty: true, has_named_declaration: false, has_runtime_envelope: false, reaches_authored: false, reaches_start: 0u32, reaches_end: 0u32, invokes_authored: false, invokes_start: 0u32, invokes_end: 0u32, has_suspension: false, may_suspend: false, has_blocking: false, may_block: false, may_diverge: false, envelope: empty_env, published_reach_start: 0u32, published_reach_end: 0u32, published_entries_start: 0u32, published_entries_end: 0u32, published_may_suspend: false, published_may_block: false, contract_terminates: true }];
+    let summaries_invalid_parameter: [|ceilings|::StaticReachSummaryRow; 1] = [|ceilings|::StaticReachSummaryRow { machine_id: 1u64, concrete_start: 0u32, concrete_end: 1u32, param_start: 0u32, param_end: 5u32, suspension_hash: 1u64, blocking_hash: 2u64, crash_zero_hash: 3u64, crash_one_hash: 4u64, termination_hash: 5u64, termination_concrete: false }];
+    let empty_env: |ceilings|::CeilingEnvelope = |ceilings|::empty_envelope();
+    let requirement_ceilings: [|ceilings|::RequirementCeilingRow; 1] = [|ceilings|::RequirementCeilingRow { machine_id: 2u64, has_envelope: false, has_source_declaration: false, envelope_matches_source: false, is_in_requirements: true, blocks_empty: true, has_named_declaration: false, has_runtime_envelope: false, reaches_authored: false, reaches_start: 0u32, reaches_end: 0u32, invokes_authored: false, invokes_start: 0u32, invokes_end: 0u32, has_suspension: false, may_suspend: false, has_blocking: false, may_block: false, may_diverge: false, envelope: empty_env, published_reach_start: 0u32, published_reach_end: 0u32, published_entries_start: 0u32, published_entries_end: 0u32, published_may_suspend: false, published_may_block: false, contract_terminates: true }];
 
-    let apply_overflow: |cc|::StaticCallReachResult = |sr|::apply_static_call_reach(
+    let apply_overflow: |ceilings|::StaticCallReachResult = |static_reach|::apply_static_call_reach(
         10u64,
         77u64,
-        |cc|::CALLEE_MACHINE,
+        |ceilings|::CALLEE_MACHINE,
         1u64,
         false,
         @apps[..],
         1u64,
-        @args[..],
+        @arguments[..],
         @summaries_ok[..],
         2u64,
-        @req_ceilings[..],
+        @requirement_ceilings[..],
         1u64,
         @service_pool[..],
-        @param_pool[..],
+        @parameter_pool[..],
         @mutable tiny_reach[..]
     );
-    require_true(apply_overflow.refusal.reason == |cc|::REFUSAL_FOREIGN_IDENTITY && apply_overflow.refusal.detail_code == |cc|::DETAIL_ANALYSIS_INCOMPLETE
+    require_true(apply_overflow.refusal.reason == |ceilings|::REFUSAL_FOREIGN_IDENTITY && apply_overflow.refusal.detail_code == |ceilings|::DETAIL_ANALYSIS_INCOMPLETE
         && !apply_overflow.has_contribution);
 
-    let apply_bad_param: |cc|::StaticCallReachResult = |sr|::apply_static_call_reach(
+    let apply_invalid_parameter: |ceilings|::StaticCallReachResult = |static_reach|::apply_static_call_reach(
         10u64,
         77u64,
-        |cc|::CALLEE_MACHINE,
+        |ceilings|::CALLEE_MACHINE,
         1u64,
         false,
         @apps[..],
         1u64,
-        @args[..],
-        @summaries_bad_param[..],
+        @arguments[..],
+        @summaries_invalid_parameter[..],
         1u64,
-        @req_ceilings[..],
+        @requirement_ceilings[..],
         1u64,
         @service_pool[..],
-        @param_pool[..],
+        @parameter_pool[..],
         @mutable big_reach[..]
     );
-    require_true(apply_bad_param.refusal.reason == |cc|::REFUSAL_FOREIGN_IDENTITY && apply_bad_param.refusal.detail_code == |cc|::DETAIL_ANALYSIS_INCOMPLETE
-        && !apply_bad_param.has_contribution);
+    require_true(apply_invalid_parameter.refusal.reason == |ceilings|::REFUSAL_FOREIGN_IDENTITY && apply_invalid_parameter.refusal.detail_code == |ceilings|::DETAIL_ANALYSIS_INCOMPLETE
+        && !apply_invalid_parameter.has_contribution);
 }
 
 public machine test_native_borrow_ceiling_refusal_and_admission_twins()
@@ -2289,22 +2313,22 @@ public machine test_native_borrow_ceiling_refusal_and_admission_twins()
 {
     // Service IDs: 1 = Unsafe, 2 = UnsafeNativeBorrow (parent = 1).
     let service_pool: [u64; 2] = [1u64, 2u64];
-    let entry_pool: [|cc|::CeilingEntry; 1] = [|cc|::CeilingEntry { kind: |cc|::ENTRY_SERVICE, id_or_param: 1u64, path_hash: 0u64 }];
+    let entry_pool: [|ceilings|::CeilingEntry; 1] = [|ceilings|::CeilingEntry { kind: |ceilings|::ENTRY_SERVICE, id_or_param: 1u64, path_hash: 0u64 }];
     let parent_ids: [u64; 1] = [1u64];
-    let service_decls: [|operational|::ServiceDeclRow; 2] = [
+    let service_declarations: [|operational|::ServiceDeclRow; 2] = [
         |operational|::ServiceDeclRow { service_id: 1u64, parent_start: 0u32, parent_end: 0u32 },
         |operational|::ServiceDeclRow { service_id: 2u64, parent_start: 0u32, parent_end: 1u32 }
     ];
-    let op_reqs: [|cc|::OperationServiceRequirementRow; 1] = [|cc|::OperationServiceRequirementRow { operation_id: 77u64, service_start: 0u32, service_end: 2u32 }];
-    let priv_exits: [|cc|::PrivilegeExitRow; 1] = [|cc|::PrivilegeExitRow { machine_control_service: 0u64, interrupt_control_service: 0u64 }];
-    let boundaries: [|cc|::BoundaryCeilingRecord; 1] = [|cc|::BoundaryCeilingRecord { boundary_id: 1u64, has_envelope: false, envelope: |cc|::empty_envelope(), published_reach_start: 0u32, published_reach_end: 0u32, published_entries_start: 0u32, published_entries_end: 0u32, fixed_reach_start: 0u32, fixed_reach_end: 0u32, service_reach_is_installation_bound: false }];
+    let operation_requirements: [|ceilings|::OperationServiceRequirementRow; 1] = [|ceilings|::OperationServiceRequirementRow { operation_id: 77u64, service_start: 0u32, service_end: 2u32 }];
+    let priv_exits: [|ceilings|::PrivilegeExitRow; 1] = [|ceilings|::PrivilegeExitRow { machine_control_service: 0u64, interrupt_control_service: 0u64 }];
+    let boundaries: [|ceilings|::BoundaryCeilingRecord; 1] = [|ceilings|::BoundaryCeilingRecord { boundary_id: 1u64, has_envelope: false, envelope: |ceilings|::empty_envelope(), published_reach_start: 0u32, published_reach_end: 0u32, published_entries_start: 0u32, published_entries_end: 0u32, fixed_reach_start: 0u32, fixed_reach_end: 0u32, service_reach_is_installation_bound: false }];
     mutable scratch_services: [u64; 8];
-    mutable excess_buffer: [|cc|::CeilingExcess; 8];
+    mutable excess_buffer: [|ceilings|::CeilingExcess; 8];
 
     // Negative twin 1 (#22929): explicit `reaches none` machine invoking NativeBorrow
     // records a clean AXIS_REACH CeilingExcess refusal (0 escapes, 0 ICEs).
-    let closed_none_env: |cc|::CeilingEnvelope = |cc|::CeilingEnvelope {
-        kind: |cc|::ENVELOPE_RUNTIME,
+    let closed_none_env: |ceilings|::CeilingEnvelope = |ceilings|::CeilingEnvelope {
+        kind: |ceilings|::ENVELOPE_RUNTIME,
         reach_closed: true,
         reach_start: 0u32,
         reach_end: 0u32,
@@ -2317,17 +2341,17 @@ public machine test_native_borrow_ceiling_refusal_and_admission_twins()
         may_block: false,
         may_diverge: false
     };
-    let reaches_none_machine: [|cc|::MachineCeilingRecord; 1] = [|cc|::MachineCeilingRecord { machine_id: 10u64, envelope: closed_none_env, has_declared_service_reach: true, declared_reach_start: 0u32, declared_reach_end: 0u32, published_reach_start: 0u32, published_reach_end: 0u32, published_entries_start: 0u32, published_entries_end: 0u32, operation_req_start: 0u32, operation_req_end: 1u32, privilege_exit_start: 0u32, privilege_exit_end: 0u32 }];
-    let excess_res: |cc|::CeilingAuditResult = |cc|::validate_machine_and_boundary_ceilings(
+    let reaches_none_machine: [|ceilings|::MachineCeilingRecord; 1] = [|ceilings|::MachineCeilingRecord { machine_id: 10u64, envelope: closed_none_env, has_declared_service_reach: true, declared_reach_start: 0u32, declared_reach_end: 0u32, published_reach_start: 0u32, published_reach_end: 0u32, published_entries_start: 0u32, published_entries_end: 0u32, operation_req_start: 0u32, operation_req_end: 1u32, privilege_exit_start: 0u32, privilege_exit_end: 0u32 }];
+    let excess_result: |ceilings|::CeilingAuditResult = |ceilings|::validate_machine_and_boundary_ceilings(
         @reaches_none_machine[..],
         1u64,
         @boundaries[..],
         0u64,
-        @op_reqs[..],
+        @operation_requirements[..],
         @priv_exits[..],
         @service_pool[..],
         @entry_pool[..],
-        @service_decls[..],
+        @service_declarations[..],
         2u64,
         @parent_ids[..],
         false,
@@ -2345,21 +2369,21 @@ public machine test_native_borrow_ceiling_refusal_and_admission_twins()
         @mutable excess_buffer[..],
         0u64
     );
-    require_true(excess_res.refusal.reason == |cc|::REFUSAL_OK && excess_res.excess_count == 1u64 && excess_buffer[0u64].axis == |cc|::AXIS_REACH);
+    require_true(excess_result.refusal.reason == |ceilings|::REFUSAL_OK && excess_result.excess_count == 1u64 && excess_buffer[0u64].axis == |ceilings|::AXIS_REACH);
 
     // Negative twin 2 (#22929): inferred-reach machine whose published projection
     // omitted NativeBorrow fails closed with DETAIL_OP_OUTSIDE_PUBLISHED_REACH.
-    let inferred_omitted_machine: [|cc|::MachineCeilingRecord; 1] = [|cc|::MachineCeilingRecord { machine_id: 11u64, envelope: closed_none_env, has_declared_service_reach: false, declared_reach_start: 0u32, declared_reach_end: 0u32, published_reach_start: 0u32, published_reach_end: 0u32, published_entries_start: 0u32, published_entries_end: 0u32, operation_req_start: 0u32, operation_req_end: 1u32, privilege_exit_start: 0u32, privilege_exit_end: 0u32 }];
-    let omitted_res: |cc|::CeilingAuditResult = |cc|::validate_machine_and_boundary_ceilings(
+    let inferred_omitted_machine: [|ceilings|::MachineCeilingRecord; 1] = [|ceilings|::MachineCeilingRecord { machine_id: 11u64, envelope: closed_none_env, has_declared_service_reach: false, declared_reach_start: 0u32, declared_reach_end: 0u32, published_reach_start: 0u32, published_reach_end: 0u32, published_entries_start: 0u32, published_entries_end: 0u32, operation_req_start: 0u32, operation_req_end: 1u32, privilege_exit_start: 0u32, privilege_exit_end: 0u32 }];
+    let omitted_result: |ceilings|::CeilingAuditResult = |ceilings|::validate_machine_and_boundary_ceilings(
         @inferred_omitted_machine[..],
         1u64,
         @boundaries[..],
         0u64,
-        @op_reqs[..],
+        @operation_requirements[..],
         @priv_exits[..],
         @service_pool[..],
         @entry_pool[..],
-        @service_decls[..],
+        @service_declarations[..],
         2u64,
         @parent_ids[..],
         false,
@@ -2377,12 +2401,12 @@ public machine test_native_borrow_ceiling_refusal_and_admission_twins()
         @mutable excess_buffer[..],
         0u64
     );
-    require_true(omitted_res.refusal.reason == |cc|::REFUSAL_FOREIGN_IDENTITY && omitted_res.refusal.detail_code == |cc|::DETAIL_OP_OUTSIDE_PUBLISHED_REACH);
+    require_true(omitted_result.refusal.reason == |ceilings|::REFUSAL_FOREIGN_IDENTITY && omitted_result.refusal.detail_code == |ceilings|::DETAIL_OP_OUTSIDE_PUBLISHED_REACH);
 
     // Positive twin (#22929): machine whose published reach includes [Unsafe, UnsafeNativeBorrow]
     // passes Stage 06 ceiling audit cleanly (handing off to Stage 07 unsafe-grant admission).
-    let authorized_env: |cc|::CeilingEnvelope = |cc|::CeilingEnvelope {
-        kind: |cc|::ENVELOPE_RUNTIME,
+    let authorized_env: |ceilings|::CeilingEnvelope = |ceilings|::CeilingEnvelope {
+        kind: |ceilings|::ENVELOPE_RUNTIME,
         reach_closed: true,
         reach_start: 0u32,
         reach_end: 2u32,
@@ -2395,17 +2419,17 @@ public machine test_native_borrow_ceiling_refusal_and_admission_twins()
         may_block: false,
         may_diverge: false
     };
-    let authorized_machine: [|cc|::MachineCeilingRecord; 1] = [|cc|::MachineCeilingRecord { machine_id: 12u64, envelope: authorized_env, has_declared_service_reach: false, declared_reach_start: 0u32, declared_reach_end: 0u32, published_reach_start: 0u32, published_reach_end: 2u32, published_entries_start: 0u32, published_entries_end: 0u32, operation_req_start: 0u32, operation_req_end: 1u32, privilege_exit_start: 0u32, privilege_exit_end: 0u32 }];
-    let ok_res: |cc|::CeilingAuditResult = |cc|::validate_machine_and_boundary_ceilings(
+    let authorized_machine: [|ceilings|::MachineCeilingRecord; 1] = [|ceilings|::MachineCeilingRecord { machine_id: 12u64, envelope: authorized_env, has_declared_service_reach: false, declared_reach_start: 0u32, declared_reach_end: 0u32, published_reach_start: 0u32, published_reach_end: 2u32, published_entries_start: 0u32, published_entries_end: 0u32, operation_req_start: 0u32, operation_req_end: 1u32, privilege_exit_start: 0u32, privilege_exit_end: 0u32 }];
+    let valid_result: |ceilings|::CeilingAuditResult = |ceilings|::validate_machine_and_boundary_ceilings(
         @authorized_machine[..],
         1u64,
         @boundaries[..],
         0u64,
-        @op_reqs[..],
+        @operation_requirements[..],
         @priv_exits[..],
         @service_pool[..],
         @entry_pool[..],
-        @service_decls[..],
+        @service_declarations[..],
         2u64,
         @parent_ids[..],
         false,
@@ -2423,5 +2447,5 @@ public machine test_native_borrow_ceiling_refusal_and_admission_twins()
         @mutable excess_buffer[..],
         0u64
     );
-    require_true(ok_res.refusal.reason == |cc|::REFUSAL_OK && ok_res.excess_count == 0u64);
+    require_true(valid_result.refusal.reason == |ceilings|::REFUSAL_OK && valid_result.excess_count == 0u64);
 }

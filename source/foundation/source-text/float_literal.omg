@@ -480,8 +480,8 @@ public machine parse_float_span(
         shift_until_msb_set(hi, lo, exp2, sticky, 0)
 
         machine shift_until_msb_set(
-            hi: u64,
-            lo: u64,
+            high: u64,
+            low: u64,
             exp2: i64,
             sticky: bool8,
             steps: u64
@@ -489,14 +489,14 @@ public machine parse_float_span(
             requires steps <= 128
             terminates by 128 - steps
         {
-            transition (hi & 9223372036854775808u64) == 0 && (hi != 0 || lo != 0) && steps < 128 && exp2 > - 100000 {
-                true -> shift_until_msb_set_advance(hi, lo, exp2, sticky, steps),
-                _ -> Norm128 { hi: hi, lo: lo, exp2: exp2, sticky: sticky }
+            transition (high & 9223372036854775808u64) == 0 && (high != 0 || low != 0) && steps < 128 && exp2 > - 100000 {
+                true -> shift_until_msb_set_advance(high, low, exp2, sticky, steps),
+                _ -> Norm128 { hi: high, lo: low, exp2: exp2, sticky: sticky }
             }
 
             machine shift_until_msb_set_advance(
-                hi: u64,
-                lo: u64,
+                high: u64,
+                low: u64,
                 exp2: i64,
                 sticky: bool8,
                 steps: u64
@@ -504,7 +504,7 @@ public machine parse_float_span(
                 requires steps < 128 && exp2 > - 100000
                 terminates by 128 - steps
             {
-                shift_until_msb_set(wrapping_shl_u64(hi, 1) | (lo >> 63), wrapping_shl_u64(lo, 1), exp2 - 1, sticky, steps + 1)
+                shift_until_msb_set(wrapping_shl_u64(high, 1) | (low >> 63), wrapping_shl_u64(low, 1), exp2 - 1, sticky, steps + 1)
             }
         }
     }
@@ -514,17 +514,17 @@ public machine parse_float_span(
         norm: Norm128
     ) -> Norm128 {
         // Compute (hi, lo) * 5 = (hi, lo) * 4 + (hi, lo) with exact 131-bit result:
-        let lo_sh2: u64 = wrapping_shl_u64(norm.lo, 2);
-        let lo_new: u64 = wrapping_add_u64(lo_sh2, norm.lo);
-        let low_carry: u64 = match lo_new < lo_sh2 {
+        let low_shifted_by_two: u64 = wrapping_shl_u64(norm.lo, 2);
+        let low_new: u64 = wrapping_add_u64(low_shifted_by_two, norm.lo);
+        let low_carry: u64 = match low_new < low_shifted_by_two {
             true -> 1,
             _ -> 0
         };
         let low_shift_carry: u64 = norm.lo >> 62; // 0..3
-        let hi_sh2: u64 = wrapping_shl_u64(norm.hi, 2) | low_shift_carry;
+        let high_shifted_by_two: u64 = wrapping_shl_u64(norm.hi, 2) | low_shift_carry;
         let top_bits: u64 = norm.hi >> 62; // 2 or 3 (since bit 63 of n.hi is 1)
-        let high_plus_orig: u64 = wrapping_add_u64(hi_sh2, norm.hi);
-        let high_carry_1: u64 = match high_plus_orig < hi_sh2 {
+        let high_plus_orig: u64 = wrapping_add_u64(high_shifted_by_two, norm.hi);
+        let high_carry_1: u64 = match high_plus_orig < high_shifted_by_two {
             true -> 1,
             _ -> 0
         };
@@ -540,18 +540,23 @@ public machine parse_float_span(
             _ -> 2
         };
         let inv_shift_bits: u64 = 64 - shift_bits;
-        let out_hi: u64 = wrapping_shl_u64(top, inv_shift_bits) | (high_plus_carry >> shift_bits);
-        let out_lo: u64 = wrapping_shl_u64(high_plus_carry, inv_shift_bits) | (lo_new >> shift_bits);
+        let output_high: u64 = wrapping_shl_u64(top, inv_shift_bits) | (high_plus_carry >> shift_bits);
+        let output_low: u64 = wrapping_shl_u64(high_plus_carry, inv_shift_bits) | (low_new >> shift_bits);
         let lost_mask: u64 = match shift_bits == 3 {
             true -> 7,
             _ -> 3
         };
-        let out_sticky: bool8 = norm.sticky || ((lo_new & lost_mask) != 0);
+        let output_sticky: bool8 = norm.sticky || ((low_new & lost_mask) != 0);
         let next_exp2: i64 = match norm.exp2 < 100000 && norm.exp2 > - 100000 {
             true -> norm.exp2 + (shift_bits as i64) + 1,
             _ -> norm.exp2
         };
-        Norm128 { hi: out_hi, lo: out_lo, exp2: next_exp2, sticky: out_sticky }
+        Norm128 {
+            hi: output_high,
+            lo: output_low,
+            exp2: next_exp2,
+            sticky: output_sticky
+        }
     }
 
     // Divide normalized 128-bit (hi, lo) by 5 and re-normalize to bit 63 = 1.
@@ -559,20 +564,20 @@ public machine parse_float_span(
         norm: Norm128
     ) -> Norm128 {
         let quot_high: u64 = norm.hi / 5;
-        let rem_high: u64 = norm.hi % 5; // 0..4
-        let mid_word: u64 = wrapping_shl_u64(rem_high, 32) | (norm.lo >> 32);
+        let remainder_high: u64 = norm.hi % 5; // 0..4
+        let mid_word: u64 = wrapping_shl_u64(remainder_high, 32) | (norm.lo >> 32);
         let quot_mid: u64 = mid_word / 5;
-        let rem_mid: u64 = mid_word % 5;
-        let low_word: u64 = wrapping_shl_u64(rem_mid, 32) | (norm.lo & 4294967295u64);
+        let remainder_mid: u64 = mid_word % 5;
+        let low_word: u64 = wrapping_shl_u64(remainder_mid, 32) | (norm.lo & 4294967295u64);
         let quot_low: u64 = low_word / 5;
-        let rem_low: u64 = low_word % 5;
+        let remainder_low: u64 = low_word % 5;
         let quot_full_low: u64 = wrapping_shl_u64(quot_mid, 32) | quot_low;
-        let out_sticky: bool8 = norm.sticky || (rem_low != 0);
+        let output_sticky: bool8 = norm.sticky || (remainder_low != 0);
         let next_exp2: i64 = match norm.exp2 > - 100000 {
             true -> norm.exp2 - 1,
             _ -> norm.exp2
         };
-        norm_u64(quot_high, quot_full_low, next_exp2, out_sticky)
+        norm_u64(quot_high, quot_full_low, next_exp2, output_sticky)
     }
 
     machine scale_pow10(

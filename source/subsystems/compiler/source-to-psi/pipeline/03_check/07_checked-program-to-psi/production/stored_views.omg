@@ -4,7 +4,7 @@
 use applied_storage.omg as applications;
 use {compiler_foundation}/semantic-records/scalars/byte_predicates.omg as predicates;
 use {lowered_program_names}/publication_facts.omg as symbols;
-use {lowered_program_names}/lowered_program_ir.omg as ir;
+use {lowered_program_names}/lowered_program_ir.omg as lowered_program;
 use {lowered_program_names}/lowered_types.omg as types;
 use {psi_artifact_codec}/publication/canonical_publish.omg as codec;
 use {psi_artifact_codec}/publication/declaration_tags.omg as declaration;
@@ -80,34 +80,34 @@ machine literal_owner(
 public machine qualified_literal(
     resolved: @|symbols|::Publication,
     typed: @|types|::LoweredTypes,
-    program: @|ir|::LoweredProgram,
+    program: @|lowered_program|::LoweredProgram,
     slot: u64
 ) -> bool8 {
     let outcome: bool8 = match {
         slot >= program.insts.length -> false,
         _ -> {
-            let inst: |ir|::LoweredInst = |ir|::insts_at(program, slot);
-            let domain: u64 = inst.imm_u64;
-            let id: u64 = inst.arg_a as u64;
+            let instruction: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, slot);
+            let domain: u64 = instruction.imm_u64;
+            let entry_id: u64 = instruction.arg_a as u64;
             match {
-                inst.op != |ir|::OP_CAST || id == 0 || id > slot || inst.arg_b != 0 -> false,
+                instruction.op != |lowered_program|::OP_CAST || entry_id == 0 || entry_id > slot || instruction.arg_b != 0 -> false,
                 domain == 0 || domain >(resolved.symbol_count as u64) || domain > resolved.symbol_kind.length || domain > typed.sym_types.length -> false,
-                |types|::sym_type_at(typed, domain - 1) != |types|::reference_carrier(@typed.pool, inst.type_id as u32) -> false,
-                |symbols|::symbol_kind_at(resolved, domain - 1) != |symbols|::KIND_DOMAIN || !literal_owner(resolved, |symbols|::symbol_parent_at(resolved, domain - 1), @typed.pool, inst.type_id as u32) ->
+                |types|::sym_type_at(typed, domain - 1) != |types|::reference_carrier(@typed.pool, instruction.type_id as u32) -> false,
+                |symbols|::symbol_kind_at(resolved, domain - 1) != |symbols|::KIND_DOMAIN || !literal_owner(resolved, |symbols|::symbol_parent_at(resolved, domain - 1), @typed.pool, instruction.type_id as u32) ->
                     false,
                 _ -> {
-                    let source: |ir|::LoweredInst = |ir|::insts_at(program, id - 1);
+                    let source: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, entry_id - 1);
                     let start: u64 = source.arg_a as u64;
                     let end: u64 = start + (source.arg_b as u64);
                     let bits: u8 = |types|::domain_predicate_mask_at(typed, domain - 1);
                     let required: |predicates|::OptBytePredicateSet = |predicates|::bp_set_from_bits(bits);
                     match {
                         bits == 0 || !required.some -> false,
-                        source.op == |ir|::OP_CONST_BYTES && source.imm_u64 == 0 && source.type_id == inst.type_id && |types|::accepts_byte_literal(@typed.pool, inst.type_id as u32, source.arg_b as u64) && end <= program.literal_count && end <= program.literal_bytes.length -> {
-                            let lit_s: @[u8] = |ir|::literal_bytes_slice(program);
+                        source.op == |lowered_program|::OP_CONST_BYTES && source.imm_u64 == 0 && source.type_id == instruction.type_id && |types|::accepts_byte_literal(@typed.pool, instruction.type_id as u32, source.arg_b as u64) && end <= program.literal_count && end <= program.literal_bytes.length -> {
+                            let lit_s: @[u8] = |lowered_program|::literal_bytes_slice(program);
                             |predicates|::bp_set_holds_for(required.set, @lit_s[start..end])
                         },
-                        _ -> qualified_byte_field(typed, program, slot, id, false, required.set, 16u32)
+                        _ -> qualified_byte_field(typed, program, slot, entry_id, false, required.set, 16u32)
                     }
                 }
             }
@@ -116,7 +116,7 @@ public machine qualified_literal(
     outcome
 
     machine find_block_start(
-        program: @|ir|::LoweredProgram,
+        program: @|lowered_program|::LoweredProgram,
         slot: u64,
         block_index: u64,
         limit: u64
@@ -128,9 +128,9 @@ public machine qualified_literal(
         let outcome: u64 = match block_index == limit {
             true -> program.insts.length,
             false -> {
-                let blk: |ir|::LoweredBlock = |ir|::blocks_at(program, block_index);
-                let first: u64 = blk.inst_start as u64;
-                let count: u64 = blk.inst_count as u64;
+                let block_row: |lowered_program|::LoweredBlock = |lowered_program|::blocks_at(program, block_index);
+                let first: u64 = block_row.inst_start as u64;
+                let count: u64 = block_row.inst_count as u64;
                 match first <= slot && first <= program.insts.length && count <= program.insts.length - first && (slot - first) < count {
                     true -> first,
                     false -> find_block_start(program, slot, block_index + 1u64, limit)
@@ -141,7 +141,7 @@ public machine qualified_literal(
     }
 
     machine find_immutable_init(
-        program: @|ir|::LoweredProgram,
+        program: @|lowered_program|::LoweredProgram,
         local_id: u32,
         start: u64,
         cursor: u64
@@ -152,11 +152,11 @@ public machine qualified_literal(
         let outcome: u64 = match cursor == start {
             true -> 0u64,
             false -> {
-                let prev: u64 = cursor - 1u64;
-                let cand: |ir|::LoweredInst = |ir|::insts_at(program, prev);
-                match cand.op == |ir|::OP_STORE_LOCAL && cand.arg_a == local_id && cand.arg_b > 0u32 {
-                    true -> cand.arg_b as u64,
-                    false -> find_immutable_init(program, local_id, start, prev)
+                let previous: u64 = cursor - 1u64;
+                let candidate_instruction: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, previous);
+                match candidate_instruction.op == |lowered_program|::OP_STORE_LOCAL && candidate_instruction.arg_a == local_id && candidate_instruction.arg_b > 0u32 {
+                    true -> candidate_instruction.arg_b as u64,
+                    false -> find_immutable_init(program, local_id, start, previous)
                 }
             }
         };
@@ -165,7 +165,7 @@ public machine qualified_literal(
 
     machine qualified_byte_field(
         typed: @|types|::LoweredTypes,
-        program: @|ir|::LoweredProgram,
+        program: @|lowered_program|::LoweredProgram,
         cast_slot: u64,
         current: u64,
         windowed: bool8,
@@ -177,43 +177,45 @@ public machine qualified_literal(
         let outcome: bool8 = match remaining == 0u32 || current == 0u64 || current > cast_slot || current > program.insts.length {
             true -> false,
             false -> {
-                let row: |ir|::LoweredInst = |ir|::insts_at(program, current - 1u64);
+                let row: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, current - 1u64);
                 match {
-                    row.op == |ir|::OP_FIELD_READ -> {
-                        let recv_id: u64 = row.arg_a as u64;
-                        match recv_id == 0u64 || recv_id >= current || recv_id > program.insts.length {
+                    row.op == |lowered_program|::OP_FIELD_READ -> {
+                        let receiver_id: u64 = row.arg_a as u64;
+                        match receiver_id == 0u64 || receiver_id >= current || receiver_id > program.insts.length {
                             true -> false,
                             false -> {
-                                let recv: |ir|::LoweredInst = |ir|::insts_at(program, recv_id - 1u64);
-                                let recv_is_shared: bool8 = (recv.op == |ir|::OP_PARAM || recv.op == |ir|::OP_LOAD_LOCAL) && |types|::type_kind(
+                                let receiver: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, receiver_id - 1u64);
+                                let receiver_is_shared: bool8 = (receiver.op == |lowered_program|::OP_PARAM || receiver.op == |lowered_program|::OP_LOAD_LOCAL)
+                                    && |types|::type_kind(@typed.pool, receiver.type_id as u32) == |types|::TY_KIND_REFERENCE && |types|::type_data_b(
                                     @typed.pool,
-                                    recv.type_id as u32
-                                ) == |types|::TY_KIND_REFERENCE && |types|::type_data_b(@typed.pool, recv.type_id as u32) == |types|::REF_ACCESS_SHARED;
-                                let rec_ty: u32 = |types|::type_data_a(@typed.pool, recv.type_id as u32);
-                                let rec_kind: u8 = |types|::type_kind(@typed.pool, rec_ty);
-                                let owner: u64 = |types|::type_data_a(@typed.pool, rec_ty) as u64;
-                                match !recv_is_shared || (rec_kind != |types|::TY_KIND_DATA && rec_kind != |types|::TY_KIND_GENERIC_INSTANCE)
+                                    receiver.type_id as u32
+                                ) == |types|::REF_ACCESS_SHARED;
+                                let record_type: u32 = |types|::type_data_a(@typed.pool, receiver.type_id as u32);
+                                let rec_kind: u8 = |types|::type_kind(@typed.pool, record_type);
+                                let owner: u64 = |types|::type_data_a(@typed.pool, record_type) as u64;
+                                match !receiver_is_shared || (rec_kind != |types|::TY_KIND_DATA && rec_kind != |types|::TY_KIND_GENERIC_INSTANCE)
                                         || owner == 0u64 {
                                     true -> false,
                                     false ->
-                                        match |ir|::record_at(program, owner - 1u64) {
-                                            |ir|::SourceRecord::Fields { first, count } -> {
-                                                let field_off: u64 = row.arg_b as u64;
-                                                let field_idx: u64 = (first as u64) +| field_off;
-                                                match row.imm_u64 != 0u64 || field_off >= (count as u64) || field_idx >= program.field_count || field_idx >= program.fields.length {
+                                        match |lowered_program|::record_at(program, owner - 1u64) {
+                                            |lowered_program|::SourceRecord::Fields { first, count } -> {
+                                                let field_offset: u64 = row.arg_b as u64;
+                                                let field_index: u64 = (first as u64) +| field_offset;
+                                                match row.imm_u64 != 0u64 || field_offset >= (count as u64) || field_index >= program.field_count
+                                                        || field_index >= program.fields.length {
                                                     true -> false,
                                                     false -> {
-                                                        let field_sym: u64 = |ir|::fields_at(program, field_idx).symbol as u64;
-                                                        let src_dom: u64 = match field_sym > 0u64 {
-                                                            true -> |types|::byte_field_domain_at(typed, field_sym - 1u64) as u64,
+                                                        let field_symbol: u64 = |lowered_program|::fields_at(program, field_index).symbol as u64;
+                                                        let source_domain: u64 = match field_symbol > 0u64 {
+                                                            true -> |types|::byte_field_domain_at(typed, field_symbol - 1u64) as u64,
                                                             false -> 0u64
                                                         };
-                                                        match src_dom == 0u64 {
+                                                        match source_domain == 0u64 {
                                                             true -> false,
                                                             false -> {
-                                                                let src_mask: u8 = |types|::domain_predicate_mask_at(typed, src_dom - 1u64);
-                                                                let established: |predicates|::OptBytePredicateSet = |predicates|::bp_set_from_bits(src_mask);
-                                                                match src_mask == 0u8 || !established.some {
+                                                                let source_mask: u8 = |types|::domain_predicate_mask_at(typed, source_domain - 1u64);
+                                                                let established: |predicates|::OptBytePredicateSet = |predicates|::bp_set_from_bits(source_mask);
+                                                                match source_mask == 0u8 || !established.some {
                                                                     true -> false,
                                                                     false -> {
                                                                         let effective: |predicates|::ByteSequencePredicateSet = match windowed {
@@ -234,11 +236,11 @@ public machine qualified_literal(
                             }
                         }
                     },
-                    row.op == |ir|::OP_COLLECTION_WINDOW && (row.arg_a as u64) > 0u64 && (row.arg_a as u64) < current ->
+                    row.op == |lowered_program|::OP_COLLECTION_WINDOW && (row.arg_a as u64) > 0u64 && (row.arg_a as u64) < current ->
                         qualified_byte_field(typed, program, current - 1u64, row.arg_a as u64, true, required, remaining - 1u32),
-                    row.op == |ir|::OP_BORROW && row.arg_b == |types|::REF_ACCESS_SHARED && (row.arg_a as u64) > 0u64 && (row.arg_a as u64) < current ->
+                    row.op == |lowered_program|::OP_BORROW && row.arg_b == |types|::REF_ACCESS_SHARED && (row.arg_a as u64) > 0u64 && (row.arg_a as u64) < current ->
                         qualified_byte_field(typed, program, current - 1u64, row.arg_a as u64, windowed, required, remaining - 1u32),
-                    row.op == |ir|::OP_CAST && row.arg_b == 0u32 && row.imm_u64 == 0u64 && (row.arg_a as u64) > 0u64 && (row.arg_a as u64) < current -> {
+                    row.op == |lowered_program|::OP_CAST && row.arg_b == 0u32 && row.imm_u64 == 0u64 && (row.arg_a as u64) > 0u64 && (row.arg_a as u64) < current -> {
                         let inner: u32 = |types|::reference_carrier(@typed.pool, row.type_id as u32);
                         let inner_kind: u8 = |types|::type_kind(@typed.pool, inner);
                         match (inner_kind == |types|::TY_KIND_SLICE || inner_kind == |types|::TY_KIND_ARRAY) && |types|::type_data_a(@typed.pool, inner) == |types|::TYPE_U8 {
@@ -246,17 +248,18 @@ public machine qualified_literal(
                             false -> false
                         }
                     },
-                    row.op == |ir|::OP_LOAD_LOCAL -> {
+                    row.op == |lowered_program|::OP_LOAD_LOCAL -> {
                         let local_id: u32 = row.arg_a;
                         let local_slot: u64 = (local_id as u64) -| 1u64;
                         let block_limit: u64 = match (program.block_count as u64) <= program.blocks.length {
                             true -> program.block_count as u64,
                             false -> program.blocks.length
                         };
-                        let blk_start: u64 = find_block_start(program, current - 1u64, 0u64, block_limit);
-                        match local_id > 0u32 && local_slot < program.locals.length && !|ir|::locals_at(program, local_slot).is_mutable && blk_start <= current - 1u64 {
+                        let block_start: u64 = find_block_start(program, current - 1u64, 0u64, block_limit);
+                        match local_id > 0u32 && local_slot < program.locals.length && !|lowered_program|::locals_at(program, local_slot).is_mutable
+                                && block_start <= current - 1u64 {
                             true -> {
-                                let init: u64 = find_immutable_init(program, local_id, blk_start, current - 1u64);
+                                let init: u64 = find_immutable_init(program, local_id, block_start, current - 1u64);
                                 match init > 0u64 && init < current {
                                     true -> qualified_byte_field(typed, program, current - 1u64, init, windowed, required, remaining - 1u32),
                                     false -> false
@@ -316,24 +319,24 @@ public machine declare(
                 },
                 false -> {}
             };
-            let id: u64 = ids[key];
+            let entry_id: u64 = ids[key];
             match {
-                id == 0 || id > input.structural_type_count || id > input.structural_types.length -> 0,
-                input.structural_types[id - 1].shape_tag != |wire|::TAG_BYTE_SEQUENCE || input.structural_types[id - 1].target_access != access -> 0,
-                bytes == ty -> id,
+                entry_id == 0 || entry_id > input.structural_type_count || entry_id > input.structural_types.length -> 0,
+                input.structural_types[entry_id - 1].shape_tag != |wire|::TAG_BYTE_SEQUENCE || input.structural_types[entry_id - 1].target_access != access -> 0,
+                bytes == ty -> entry_id,
                 ty == 0 || (ty as u64) > ids.length -> 0,
                 _ -> {
                     let slot: u64 = (ty as u64) - 1;
                     match ids[slot] == 0 {
                         true -> {
-                            ids[slot] = append(input, id, access, "ref(slice(ref(slice(named(name(u8))))))");
+                            ids[slot] = append(input, entry_id, access, "ref(slice(ref(slice(named(name(u8))))))");
                         },
                         false -> {}
                     };
                     let list: u64 = ids[slot];
                     match {
                         list == 0 || list > input.structural_type_count || list > input.structural_types.length -> 0,
-                        input.structural_types[list - 1].shape_tag != |wire|::TAG_ELEMENT_VIEW || input.structural_types[list - 1].target_type != id -> 0,
+                        input.structural_types[list - 1].shape_tag != |wire|::TAG_ELEMENT_VIEW || input.structural_types[list - 1].target_type != entry_id -> 0,
                         _ -> list
                     }
                 }

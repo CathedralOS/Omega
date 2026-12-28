@@ -4,8 +4,8 @@
 // for binding and address expansion. The allocator owns s1–s11 and fs0–fs11;
 // the frame chain owns s0.
 
-use {backend_register_model}/register_vocabulary.omg as rv;
-use {backend_register_model}/register_model.omg as rm;
+use {backend_register_model}/register_vocabulary.omg;
+use {backend_register_model}/register_model.omg;
 
 public const RISCV64_GPR_COUNT: u64 = 32u64;
 public const RISCV64_FPR_COUNT: u64 = 32u64;
@@ -29,10 +29,10 @@ public data Riscv64RegisterLookup [copy] {
 }
 
 public data Riscv64PhysicalModel {
-    units: [|rv|::RegisterUnit; 64];
-    views: [|rv|::RegisterView; 64];
-    classes: [|rv|::RegisterClass; 2];
-    convention: |rm|::PreservationConvention;
+    units: [|register_vocabulary|::RegisterUnit; 64];
+    views: [|register_vocabulary|::RegisterView; 64];
+    classes: [|register_vocabulary|::RegisterClass; 2];
+    convention: |register_model|::PreservationConvention;
     name_pool: [u8; 256];
     name_len: u64;
     // Layout of `view_unit_pool`:
@@ -130,12 +130,12 @@ machine append_literal(
     pool: @mutable [u8],
     cursor: u64,
     source: @[u8]
-) -> |rv|::SliceRange
+) -> |register_vocabulary|::SliceRange
     requires cursor <= pool.length && source.length <= pool.length - cursor
     reaches none
 {
     copy_bytes(pool, cursor, source, 0u64);
-    |rv|::SliceRange { start: cursor, end: cursor + source.length }
+    |register_vocabulary|::SliceRange { start: cursor, end: cursor + source.length }
 
     machine copy_bytes(
         destination: @mutable [u8],
@@ -162,20 +162,20 @@ machine append_bank_reg_name(
     cursor: u64,
     prefix: u8,
     register: u64
-) -> |rv|::SliceRange
+) -> |register_vocabulary|::SliceRange
     requires register < 32u64 && cursor <= 253u64 && pool.length == 256u64
     reaches none
 {
     pool[cursor] = prefix;
-    let outcome: |rv|::SliceRange = match register < 10u64 {
+    let outcome: |register_vocabulary|::SliceRange = match register < 10u64 {
         true -> {
             pool[cursor + 1u64] = (48u64 + register) as u8;
-            |rv|::SliceRange { start: cursor, end: cursor + 2u64 }
+            |register_vocabulary|::SliceRange { start: cursor, end: cursor + 2u64 }
         },
         false -> {
             pool[cursor + 1u64] = (48u64 + (register / 10u64)) as u8;
             pool[cursor + 2u64] = (48u64 + (register % 10u64)) as u8;
-            |rv|::SliceRange { start: cursor, end: cursor + 3u64 }
+            |register_vocabulary|::SliceRange { start: cursor, end: cursor + 3u64 }
         }
     };
     outcome
@@ -190,11 +190,11 @@ public machine build_riscv64_physical_register_model(
 )
     reaches none
 {
-    let gpr_name: |rv|::SliceRange = append_literal(@mutable out.name_pool[..], 0u64, "gpr64");
-    let fpr_name: |rv|::SliceRange = append_literal(@mutable out.name_pool[..], 5u64, "fpr64");
-    let conv_name: |rv|::SliceRange = append_literal(@mutable out.name_pool[..], 10u64, "lp64d");
-    let end_name_len: u64 = fill_regs(out, 0u64, 15u64);
-    out.name_len = end_name_len;
+    let gpr_name: |register_vocabulary|::SliceRange = append_literal(@mutable out.name_pool[..], 0u64, "gpr64");
+    let fpr_name: |register_vocabulary|::SliceRange = append_literal(@mutable out.name_pool[..], 5u64, "fpr64");
+    let conv_name: |register_vocabulary|::SliceRange = append_literal(@mutable out.name_pool[..], 10u64, "lp64d");
+    let end_name_length: u64 = fill_regs(out, 0u64, 15u64);
+    out.name_len = end_name_length;
 
     fill_argument_views(out, 0u64);
     out.view_unit_pool[80u64] = 10u16;
@@ -209,23 +209,23 @@ public machine build_riscv64_physical_register_model(
 
     fill_saved_pools(out, 0u64, 0u64, 0u64);
 
-    out.classes[0u64] = |rv|::RegisterClass {
+    out.classes[0u64] = |register_vocabulary|::RegisterClass {
         id: 0u16,
         name: gpr_name,
-        views: |rv|::SliceRange { start: 0u64, end: 32u64 }
+        views: |register_vocabulary|::SliceRange { start: 0u64, end: 32u64 }
     };
-    out.classes[1u64] = |rv|::RegisterClass {
+    out.classes[1u64] = |register_vocabulary|::RegisterClass {
         id: 1u16,
         name: fpr_name,
-        views: |rv|::SliceRange { start: 32u64, end: 64u64 }
+        views: |register_vocabulary|::SliceRange { start: 32u64, end: 64u64 }
     };
-    out.convention = |rm|::PreservationConvention {
+    out.convention = |register_model|::PreservationConvention {
         name: conv_name,
-        argument_views: |rv|::SliceRange { start: 64u64, end: 80u64 },
-        result_views: |rv|::SliceRange { start: 80u64, end: 84u64 },
-        caller_saved: |rv|::SliceRange { start: 112u64, end: 148u64 },
-        callee_saved: |rv|::SliceRange { start: 88u64, end: 112u64 },
-        fixed: |rv|::SliceRange { start: 84u64, end: 88u64 },
+        argument_views: |register_vocabulary|::SliceRange { start: 64u64, end: 80u64 },
+        result_views: |register_vocabulary|::SliceRange { start: 80u64, end: 84u64 },
+        caller_saved: |register_vocabulary|::SliceRange { start: 112u64, end: 148u64 },
+        callee_saved: |register_vocabulary|::SliceRange { start: 88u64, end: 112u64 },
+        fixed: |register_vocabulary|::SliceRange { start: 84u64, end: 88u64 },
         stack_alignment: RISCV64_STACK_ALIGNMENT,
         red_zone_bytes: 0u16
     };
@@ -249,13 +249,13 @@ public machine build_riscv64_physical_register_model(
                     true -> 120u8, // 'x'
                     false -> 102u8 // 'f'
                 };
-                let bank_reg: u64 = match is_gpr {
+                let bank_register: u64 = match is_gpr {
                     true -> index,
                     false -> index - 32u64
                 };
-                let name_range: |rv|::SliceRange = append_bank_reg_name(@mutable model.name_pool[..], name_cursor, prefix, bank_reg);
-                let next_idx: u64 = index + 1u64;
-                let max_next_cursor: u64 = 15u64 + next_idx * 3u64;
+                let name_range: |register_vocabulary|::SliceRange = append_bank_reg_name(@mutable model.name_pool[..], name_cursor, prefix, bank_register);
+                let next_index: u64 = index + 1u64;
+                let max_next_cursor: u64 = 15u64 + next_index * 3u64;
                 let next_name_cursor: u64 = match name_range.end <= max_next_cursor {
                     true -> name_range.end,
                     false -> max_next_cursor
@@ -265,27 +265,27 @@ public machine build_riscv64_physical_register_model(
                 let kind: u8 = match is_gpr {
                     true ->
                         match index == 2u64 {
-                            true -> |rv|::UNIT_KIND_STACK_POINTER,
-                            false -> |rv|::UNIT_KIND_INTEGER_LANE
+                            true -> |register_vocabulary|::UNIT_KIND_STACK_POINTER,
+                            false -> |register_vocabulary|::UNIT_KIND_INTEGER_LANE
                         },
-                    false -> |rv|::UNIT_KIND_VECTOR_LANE
+                    false -> |register_vocabulary|::UNIT_KIND_VECTOR_LANE
                 };
                 let class_id: u16 = match is_gpr {
                     true -> 0u16,
                     false -> 1u16
                 };
-                model.units[index] = |rv|::RegisterUnit { id: id_u16, name: name_range, bits: 64u16, kind: kind };
-                model.views[index] = |rv|::RegisterView {
+                model.units[index] = |register_vocabulary|::RegisterUnit { id: id_u16, name: name_range, bits: 64u16, kind: kind };
+                model.views[index] = |register_vocabulary|::RegisterView {
                     id: id_u16,
                     name: name_range,
                     class_id: class_id,
-                    units: |rv|::SliceRange { start: index, end: index + 1u64 },
-                    write_units: |rv|::SliceRange { start: index, end: index + 1u64 },
+                    units: |register_vocabulary|::SliceRange { start: index, end: index + 1u64 },
+                    write_units: |register_vocabulary|::SliceRange { start: index, end: index + 1u64 },
                     bits: 64u16,
-                    write_semantics: |rv|::WRITE_SEM_EXACT_VIEW,
+                    write_semantics: |register_vocabulary|::WRITE_SEM_EXACT_VIEW,
                     allocatable: riscv64_view_is_allocatable(id_u16)
                 };
-                fill_regs(model, next_idx, next_name_cursor)
+                fill_regs(model, next_index, next_name_cursor)
             }
         };
         outcome
@@ -311,37 +311,37 @@ public machine build_riscv64_physical_register_model(
 
     machine fill_saved_pools(
         model: @mutable Riscv64PhysicalModel,
-        unit_idx: u64,
+        unit_index: u64,
         callee_cursor: u64,
         caller_cursor: u64
     )
-        requires unit_idx <= RISCV64_REGISTER_COUNT
+        requires unit_index <= RISCV64_REGISTER_COUNT
         requires callee_cursor <= RISCV64_CALLEE_SAVED_COUNT
         requires caller_cursor <= RISCV64_CALLER_SAVED_COUNT
-        terminates by RISCV64_REGISTER_COUNT - unit_idx
+        terminates by RISCV64_REGISTER_COUNT - unit_index
         reaches none
     {
-        match unit_idx >= RISCV64_REGISTER_COUNT {
+        match unit_index >= RISCV64_REGISTER_COUNT {
             true -> {},
             false -> {
-                let unit_id: u16 = unit_idx as u16;
+                let unit_id: u16 = unit_index as u16;
                 match riscv64_unit_is_callee_saved(unit_id) {
                     true -> {
                         match callee_cursor < RISCV64_CALLEE_SAVED_COUNT {
                             true -> {
                                 model.view_unit_pool[88u64 + callee_cursor] = unit_id;
-                                fill_saved_pools(model, unit_idx + 1u64, callee_cursor + 1u64, caller_cursor)
+                                fill_saved_pools(model, unit_index + 1u64, callee_cursor + 1u64, caller_cursor)
                             },
-                            false -> fill_saved_pools(model, unit_idx + 1u64, callee_cursor, caller_cursor)
+                            false -> fill_saved_pools(model, unit_index + 1u64, callee_cursor, caller_cursor)
                         }
                     },
                     false -> {
                         match riscv64_unit_is_caller_saved(unit_id) && caller_cursor < RISCV64_CALLER_SAVED_COUNT {
                             true -> {
                                 model.view_unit_pool[112u64 + caller_cursor] = unit_id;
-                                fill_saved_pools(model, unit_idx + 1u64, callee_cursor, caller_cursor + 1u64)
+                                fill_saved_pools(model, unit_index + 1u64, callee_cursor, caller_cursor + 1u64)
                             },
-                            false -> fill_saved_pools(model, unit_idx + 1u64, callee_cursor, caller_cursor)
+                            false -> fill_saved_pools(model, unit_index + 1u64, callee_cursor, caller_cursor)
                         }
                     }
                 }

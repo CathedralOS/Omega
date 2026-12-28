@@ -912,31 +912,31 @@ machine console_read_line<const Bytes: ConsoleByteOperations>(
     blocks? scan(out_line, 0)
 
     machine scan(
-        out_line: @mutable [u8],
+        output_line: @mutable [u8],
         position: u64
     ) -> LineReadResult
-        requires position <= out_line.length
+        requires position <= output_line.length
         ensures !(result in LineReadResult::Invalid)
-            && (((result in LineReadResult::LineComplete) && result.count <= out_line.length) || ((result in LineReadResult::EndOfInput) && result.count <= out_line.length) || ((result in LineReadResult::Full) && result.count <= out_line.length) || ((result in LineReadResult::Error) && result.count <= out_line.length))
-        terminates by out_line.length - position
+            && (((result in LineReadResult::LineComplete) && result.count <= output_line.length) || ((result in LineReadResult::EndOfInput) && result.count <= output_line.length) || ((result in LineReadResult::Full) && result.count <= output_line.length) || ((result in LineReadResult::Error) && result.count <= output_line.length))
+        terminates by output_line.length - position
         blocks?
     {
-        let observed: ByteRead = match position < out_line.length {
+        let observed: ByteRead = match position < output_line.length {
             true -> blocks? Bytes::read_byte(),
             false -> ByteRead::Eof
         };
         match observed {
-            ByteRead::Byte { value } if position < out_line.length && value >= 0 && value <= 255 -> {
-                out_line[position] = value as u8;
+            ByteRead::Byte { value } if position < output_line.length && value >= 0 && value <= 255 -> {
+                output_line[position] = value as u8;
             },
             _ -> {}
         };
         transition {
-            position >= out_line.length -> LineReadResult::Full { count: position },
+            position >= output_line.length -> LineReadResult::Full { count: position },
             observed in ByteRead::Eof -> LineReadResult::EndOfInput { count: position },
             observed in ByteRead::Error -> LineReadResult::Error { count: position },
             observed in ByteRead::Byte && observed.value == 10 -> LineReadResult::LineComplete { count: position + 1 },
-            _ -> blocks? scan(out_line, position + 1)
+            _ -> blocks? scan(output_line, position + 1)
         }
     }
 }

@@ -4,20 +4,20 @@ use super::X86_64SelectedFormEncodingError as Error;
 
 pub const X86_64_BYTE_LITERAL_ADDRESS_FIELD_OFFSET: u16 = 3; // Offset of `disp32` inside 7-byte `lea reg, [rip + disp32]`.
 
-pub(crate) const fn rex(wide: bool, reg: u8, index: u8, base: u8) -> u8 {
-    0x40 | (if wide { 8 } else { 0 }) | ((reg >> 3) << 2) | ((index >> 3) << 1) | (base >> 3)
+pub(crate) const fn rex(wide: bool, register: u8, index: u8, base: u8) -> u8 {
+    0x40 | (if wide { 8 } else { 0 }) | ((register >> 3) << 2) | ((index >> 3) << 1) | (base >> 3)
 }
 
-pub(crate) const fn rex64(reg: u8, index: u8, base: u8) -> u8 {
-    rex(true, reg, index, base)
+pub(crate) const fn rex64(register: u8, index: u8, base: u8) -> u8 {
+    rex(true, register, index, base)
 }
 
-pub(crate) const fn modrm(mode: u8, reg: u8, rm: u8) -> u8 {
-    (mode << 6) | ((reg & 7) << 3) | (rm & 7)
+pub(crate) const fn modrm(mode: u8, register: u8, rm: u8) -> u8 {
+    (mode << 6) | ((register & 7) << 3) | (rm & 7)
 }
 
 /// RBP and R13 need a displacement even at zero. RSP and R12 need a SIB byte.
-pub(crate) fn append_base_displacement(bytes: &mut Vec<u8>, reg: u8, base: u8, disp: i32) {
+pub(crate) fn append_base_displacement(bytes: &mut Vec<u8>, register: u8, base: u8, disp: i32) {
     let mode = if disp == 0 && base & 7 != 5 {
         0
     } else if i8::try_from(disp).is_ok() {
@@ -25,7 +25,7 @@ pub(crate) fn append_base_displacement(bytes: &mut Vec<u8>, reg: u8, base: u8, d
     } else {
         2
     };
-    bytes.push(modrm(mode, reg, base));
+    bytes.push(modrm(mode, register, base));
     if base & 7 == 4 {
         bytes.push(0x24);
     }
@@ -36,30 +36,30 @@ pub(crate) fn append_base_displacement(bytes: &mut Vec<u8>, reg: u8, base: u8, d
     }
 }
 
-pub(crate) fn rr64(bytes: &mut Vec<u8>, opcode: u8, reg: u8, rm: u8) {
-    bytes.extend([rex64(reg, 0, rm), opcode, modrm(3, reg, rm)]);
+pub(crate) fn rr64(bytes: &mut Vec<u8>, opcode: u8, register: u8, rm: u8) {
+    bytes.extend([rex64(register, 0, rm), opcode, modrm(3, register, rm)]);
 }
 
 // 32-bit `xor r32, r32` zero-extends into the full 64-bit GPR without needing REX.W.
-pub(crate) fn append_self_clear(bytes: &mut Vec<u8>, reg: u8) {
-    let rex_byte = rex(false, reg, 0, reg);
+pub(crate) fn append_self_clear(bytes: &mut Vec<u8>, register: u8) {
+    let rex_byte = rex(false, register, 0, register);
     if rex_byte != 0x40 {
         bytes.push(rex_byte);
     }
-    bytes.extend([0x31, modrm(3, reg, reg)]);
+    bytes.extend([0x31, modrm(3, register, register)]);
 }
 
-pub(crate) fn append_inc(bytes: &mut Vec<u8>, reg: u8) {
-    bytes.extend([rex64(0, 0, reg), 0xff, modrm(3, 0, reg)]);
+pub(crate) fn append_inc(bytes: &mut Vec<u8>, register: u8) {
+    bytes.extend([rex64(0, 0, register), 0xff, modrm(3, 0, register)]);
 }
 
-pub(crate) fn append_self_test(bytes: &mut Vec<u8>, reg: u8) {
-    rr64(bytes, 0x85, reg, reg);
+pub(crate) fn append_self_test(bytes: &mut Vec<u8>, register: u8) {
+    rr64(bytes, 0x85, register, register);
 }
 
 pub(crate) fn append_indexed_displacement(
     bytes: &mut Vec<u8>,
-    reg: u8,
+    register: u8,
     base: u8,
     index: u8,
     offset: u32,
@@ -71,7 +71,7 @@ pub(crate) fn append_indexed_displacement(
     } else {
         2
     };
-    bytes.push(modrm(mode, reg, 4));
+    bytes.push(modrm(mode, register, 4));
     bytes.push(((index & 7) << 3) | (base & 7));
     match mode {
         0 => {}
@@ -155,11 +155,11 @@ pub(crate) fn assemble_labeled_stream<L: Copy + Eq, I: Copy>(
 }
 
 // Encodes `lea reg, [rip + 0]` with an unresolved 4-byte `disp32` at `X86_64_BYTE_LITERAL_ADDRESS_FIELD_OFFSET`.
-pub(crate) const fn byte_literal_address_bytes(reg: u8) -> [u8; 7] {
+pub(crate) const fn byte_literal_address_bytes(register: u8) -> [u8; 7] {
     [
-        0x48 | ((reg >> 3) << 2),
+        0x48 | ((register >> 3) << 2),
         0x8d,
-        0x05 | ((reg & 7) << 3),
+        0x05 | ((register & 7) << 3),
         0,
         0,
         0,

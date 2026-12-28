@@ -205,33 +205,33 @@ machine heapsort_routes(
 machine dedup_routes(
     rows: @mutable [EstablishmentRouteRow],
     count: u64,
-    read_idx: u64,
-    write_len: u64
+    read_index: u64,
+    write_length: u64
 ) -> u64
-    requires count <= rows.length && read_idx <= count && write_len <= read_idx
-    terminates by count - read_idx
+    requires count <= rows.length && read_index <= count && write_length <= read_index
+    terminates by count - read_index
 {
-    let outcome: u64 = match read_idx < count {
+    let outcome: u64 = match read_index < count {
         true -> {
-            let current: EstablishmentRouteRow = rows[read_idx];
-            match write_len == 0u64 {
+            let current: EstablishmentRouteRow = rows[read_index];
+            match write_length == 0u64 {
                 true -> {
                     rows[0u64] = current;
-                    dedup_routes(rows, count, read_idx + 1u64, 1u64)
+                    dedup_routes(rows, count, read_index + 1u64, 1u64)
                 },
                 false -> {
-                    let prev_idx: u64 = write_len - 1u64;
-                    match route_eq(rows[prev_idx], current) {
-                        true -> dedup_routes(rows, count, read_idx + 1u64, write_len),
+                    let previous_index: u64 = write_length - 1u64;
+                    match route_eq(rows[previous_index], current) {
+                        true -> dedup_routes(rows, count, read_index + 1u64, write_length),
                         false -> {
-                            rows[write_len] = current;
-                            dedup_routes(rows, count, read_idx + 1u64, write_len + 1u64)
+                            rows[write_length] = current;
+                            dedup_routes(rows, count, read_index + 1u64, write_length + 1u64)
                         }
                     }
                 }
             }
         },
-        false -> write_len
+        false -> write_length
     };
     outcome
 }
@@ -239,17 +239,17 @@ machine dedup_routes(
 // Mirrors `domains.rs::review_establishment_routes`.
 public machine review_establishment_routes(
     raw: @[EstablishmentRouteRow],
-    out: @mutable [EstablishmentRouteRow]
+    output: @mutable [EstablishmentRouteRow]
 ) -> ReviewRoutesOutcome {
-    let outcome: ReviewRoutesOutcome = match raw.length > out.length {
+    let outcome: ReviewRoutesOutcome = match raw.length > output.length {
         true -> ReviewRoutesOutcome { status: DOMAIN_ERR_CAPACITY, count: 0u64 },
         false ->
             match check_route_kinds(raw, 0u64) {
                 false -> ReviewRoutesOutcome { status: DOMAIN_ERR_INVALID_ROUTE, count: 0u64 },
                 true -> {
-                    copy_routes(raw, out, 0u64);
-                    heapsort_routes(out, raw.length);
-                    let unique: u64 = dedup_routes(out, raw.length, 0u64, 0u64);
+                    copy_routes(raw, output, 0u64);
+                    heapsort_routes(output, raw.length);
+                    let unique: u64 = dedup_routes(output, raw.length, 0u64, 0u64);
                     ReviewRoutesOutcome { status: DOMAIN_OK, count: unique }
                 }
             }
@@ -574,8 +574,8 @@ public data PublicDomainShapeVerdict [copy] {
 // aliases, cleanup selections, access policies, and inconsistent predicate presence.
 public machine validate_public_domain_shape_retention(
     is_public: bool8,
-    type_param_count: u32,
-    index_arg_count: u32,
+    type_parameter_count: u32,
+    index_argument_count: u32,
     has_alias: bool8,
     has_cleanup_selection: bool8,
     has_access_policy: bool8,
@@ -586,8 +586,8 @@ public machine validate_public_domain_shape_retention(
     predicate_fact_count: u64,
     classification: u8
 ) -> PublicDomainShapeVerdict {
-    let invalid_shape: bool8 = !is_public || type_param_count != 0u32 || index_arg_count != 0u32 || has_alias || has_cleanup_selection || has_access_policy
-        || !target_type_valid || target_type_is_constrained || (predicate_presence != DOMAIN_PRED_ABSENT && predicate_presence != DOMAIN_PRED_PRESENT)
+    let invalid_shape: bool8 = !is_public || type_parameter_count != 0u32 || index_argument_count != 0u32 || has_alias || has_cleanup_selection
+        || has_access_policy || !target_type_valid || target_type_is_constrained || (predicate_presence != DOMAIN_PRED_ABSENT && predicate_presence != DOMAIN_PRED_PRESENT)
         || (predicate_presence == DOMAIN_PRED_ABSENT && predicate_fact_count != 0u64);
     let outcome: PublicDomainShapeVerdict = match invalid_shape {
         true -> PublicDomainShapeVerdict {
@@ -636,12 +636,12 @@ public data ExpandRequirementsOutcome [copy] {
 }
 
 machine find_decl_row(
-    decls: @[DomainDeclGraphRow],
+    declarations: @[DomainDeclGraphRow],
     symbol_id: u32,
     lo: u64,
     span: u64
 ) -> u64
-    requires lo <= decls.length && span <= decls.length - lo
+    requires lo <= declarations.length && span <= declarations.length - lo
     terminates by span
 {
     let outcome: u64 = match span > 0u64 {
@@ -650,58 +650,58 @@ machine find_decl_row(
             match half < span {
                 true -> {
                     let remaining: u64 = span - half;
-                    match remaining > 0u64 && half <= decls.length - lo {
+                    match remaining > 0u64 && half <= declarations.length - lo {
                         true -> {
                             let mid: u64 = lo + half;
-                            let current: u32 = decls[mid].symbol_id;
+                            let current: u32 = declarations[mid].symbol_id;
                             match current == symbol_id {
                                 true -> mid,
                                 false ->
                                     match current < symbol_id {
-                                        true -> find_decl_row(decls, symbol_id, mid + 1u64, remaining - 1u64),
-                                        false -> find_decl_row(decls, symbol_id, lo, half)
+                                        true -> find_decl_row(declarations, symbol_id, mid + 1u64, remaining - 1u64),
+                                        false -> find_decl_row(declarations, symbol_id, lo, half)
                                     }
                             }
                         },
-                        false -> decls.length
+                        false -> declarations.length
                     }
                 },
-                false -> decls.length
+                false -> declarations.length
             }
         },
-        false -> decls.length
+        false -> declarations.length
     };
     outcome
 }
 
 machine find_decl_row_fast(
-    decls: @[DomainDeclGraphRow],
+    declarations: @[DomainDeclGraphRow],
     symbol_id: u32
 ) -> u64 {
-    let outcome: u64 = match decls.length == 0u64 {
-        true -> decls.length,
+    let outcome: u64 = match declarations.length == 0u64 {
+        true -> declarations.length,
         false -> {
-            let first: u32 = decls[0u64].symbol_id;
+            let first: u32 = declarations[0u64].symbol_id;
             match first == symbol_id {
                 true -> 0u64,
                 false ->
                     match symbol_id < first {
-                        true -> decls.length,
+                        true -> declarations.length,
                         false -> {
-                            let last_index: u64 = decls.length - 1u64;
+                            let last_index: u64 = declarations.length - 1u64;
                             match last_index == 0u64 {
-                                true -> decls.length,
+                                true -> declarations.length,
                                 false -> {
-                                    let last: u32 = decls[last_index].symbol_id;
+                                    let last: u32 = declarations[last_index].symbol_id;
                                     match last == symbol_id {
                                         true -> last_index,
                                         false ->
                                             match last < symbol_id {
-                                                true -> decls.length,
+                                                true -> declarations.length,
                                                 false ->
                                                     match last_index > 1u64 {
-                                                        true -> find_decl_row(decls, symbol_id, 1u64, last_index - 1u64),
-                                                        false -> decls.length
+                                                        true -> find_decl_row(declarations, symbol_id, 1u64, last_index - 1u64),
+                                                        false -> declarations.length
                                                     }
                                             }
                                     }
@@ -739,18 +739,18 @@ machine edge_less(
 
 machine contains_edge(
     seen: @[DomainInstanceEdge],
-    seen_len: u64,
+    seen_length: u64,
     item: DomainInstanceEdge,
     index: u64
 ) -> bool8
-    requires index <= seen_len && seen_len <= seen.length
-    terminates by seen_len - index
+    requires index <= seen_length && seen_length <= seen.length
+    terminates by seen_length - index
 {
-    let outcome: bool8 = match index < seen_len {
+    let outcome: bool8 = match index < seen_length {
         true ->
             match edge_eq(seen[index], item) {
                 true -> true,
-                false -> contains_edge(seen, seen_len, item, index + 1u64)
+                false -> contains_edge(seen, seen_length, item, index + 1u64)
             },
         false -> false
     };
@@ -881,53 +881,53 @@ machine heapsort_edges(
 machine dedup_edges(
     rows: @mutable [DomainInstanceEdge],
     count: u64,
-    read_idx: u64,
-    write_len: u64
+    read_index: u64,
+    write_length: u64
 ) -> u64
-    requires count <= rows.length && read_idx <= count && write_len <= read_idx
-    terminates by count - read_idx
+    requires count <= rows.length && read_index <= count && write_length <= read_index
+    terminates by count - read_index
 {
-    let outcome: u64 = match read_idx < count {
+    let outcome: u64 = match read_index < count {
         true -> {
-            let current: DomainInstanceEdge = rows[read_idx];
-            match write_len == 0u64 {
+            let current: DomainInstanceEdge = rows[read_index];
+            match write_length == 0u64 {
                 true -> {
                     rows[0u64] = current;
-                    dedup_edges(rows, count, read_idx + 1u64, 1u64)
+                    dedup_edges(rows, count, read_index + 1u64, 1u64)
                 },
                 false -> {
-                    let prev_idx: u64 = write_len - 1u64;
-                    match edge_eq(rows[prev_idx], current) {
-                        true -> dedup_edges(rows, count, read_idx + 1u64, write_len),
+                    let previous_index: u64 = write_length - 1u64;
+                    match edge_eq(rows[previous_index], current) {
+                        true -> dedup_edges(rows, count, read_index + 1u64, write_length),
                         false -> {
-                            rows[write_len] = current;
-                            dedup_edges(rows, count, read_idx + 1u64, write_len + 1u64)
+                            rows[write_length] = current;
+                            dedup_edges(rows, count, read_index + 1u64, write_length + 1u64)
                         }
                     }
                 }
             }
         },
-        false -> write_len
+        false -> write_length
     };
     outcome
 }
 
 machine decls_strictly_sorted(
-    decls: @[DomainDeclGraphRow],
+    declarations: @[DomainDeclGraphRow],
     index: u64
 ) -> bool8
-    requires index <= decls.length
-    terminates by decls.length - index
+    requires index <= declarations.length
+    terminates by declarations.length - index
 {
-    let outcome: bool8 = match index < decls.length {
+    let outcome: bool8 = match index < declarations.length {
         false -> true,
         true ->
             match index == 0u64 {
-                true -> decls_strictly_sorted(decls, 1u64),
+                true -> decls_strictly_sorted(declarations, 1u64),
                 false ->
-                    match decls[index - 1u64].symbol_id < decls[index].symbol_id {
+                    match declarations[index - 1u64].symbol_id < declarations[index].symbol_id {
                         false -> false,
-                        true -> decls_strictly_sorted(decls, index + 1u64)
+                        true -> decls_strictly_sorted(declarations, index + 1u64)
                     }
             }
     };
@@ -937,26 +937,26 @@ machine decls_strictly_sorted(
 machine collect_non_alias_atoms(
     ds: @[DomainDeclGraphRow],
     included: @[DomainInstanceEdge],
-    included_len: u64,
+    included_length: u64,
     index: u64,
     atoms: @mutable [DomainInstanceEdge],
-    write_len: u64
+    write_length: u64
 ) -> u64
-    requires included_len <= included.length && index <= included_len && write_len <= atoms.length
+    requires included_length <= included.length && index <= included_length && write_length <= atoms.length
     ensures result <= atoms.length
-    terminates by included_len - index
+    terminates by included_length - index
 {
-    let outcome: u64 = match index < included_len {
-        false -> write_len,
+    let outcome: u64 = match index < included_length {
+        false -> write_length,
         true -> {
             let item: DomainInstanceEdge = included[index];
             let didx: u64 = find_decl_row_fast(ds, item.symbol_id);
-            match didx < ds.length && !ds[didx].is_alias && write_len < atoms.length {
+            match didx < ds.length && !ds[didx].is_alias && write_length < atoms.length {
                 true -> {
-                    atoms[write_len] = item;
-                    collect_non_alias_atoms(ds, included, included_len, index + 1u64, atoms, write_len + 1u64)
+                    atoms[write_length] = item;
+                    collect_non_alias_atoms(ds, included, included_length, index + 1u64, atoms, write_length + 1u64)
                 },
-                false -> collect_non_alias_atoms(ds, included, included_len, index + 1u64, atoms, write_len)
+                false -> collect_non_alias_atoms(ds, included, included_length, index + 1u64, atoms, write_length)
             }
         }
     };
@@ -969,33 +969,33 @@ machine collect_non_alias_atoms(
 public machine expand_domain_requirements(
     root_is_alias: bool8,
     initial_pending: @[DomainInstanceEdge],
-    decls: @[DomainDeclGraphRow],
+    declarations: @[DomainDeclGraphRow],
     edges: @[DomainInstanceEdge],
-    pending_buf: @mutable [DomainInstanceEdge],
-    included_buf: @mutable [DomainInstanceEdge],
+    pending_buffer: @mutable [DomainInstanceEdge],
+    included_buffer: @mutable [DomainInstanceEdge],
     atoms_out: @mutable [DomainInstanceEdge],
     step_budget: u64
 ) -> ExpandRequirementsOutcome {
-    let req_kind: u8 = match root_is_alias {
+    let requirement_kind: u8 = match root_is_alias {
         true -> DOMAIN_REQ_ALIAS,
         false -> DOMAIN_REQ_INHERITED
     };
-    let outcome: ExpandRequirementsOutcome = match !decls_strictly_sorted(decls, 0u64) {
+    let outcome: ExpandRequirementsOutcome = match !decls_strictly_sorted(declarations, 0u64) {
         true -> ExpandRequirementsOutcome {
                 status: DOMAIN_ERR_INVALID_INPUT,
-                kind: req_kind,
+                kind: requirement_kind,
                 atom_count: 0u64
             },
         false ->
-            match initial_pending.length > pending_buf.length {
+            match initial_pending.length > pending_buffer.length {
                 true -> ExpandRequirementsOutcome {
                         status: DOMAIN_ERR_CAPACITY,
-                        kind: req_kind,
+                        kind: requirement_kind,
                         atom_count: 0u64
                     },
                 false -> {
-                    seed_pending(initial_pending, pending_buf, 0u64);
-                    drain(req_kind, decls, edges, pending_buf, initial_pending.length, included_buf, 0u64, atoms_out, 0u64, step_budget)
+                    seed_pending(initial_pending, pending_buffer, 0u64);
+                    drain(requirement_kind, declarations, edges, pending_buffer, initial_pending.length, included_buffer, 0u64, atoms_out, 0u64, step_budget)
                 }
             }
     };
@@ -1047,15 +1047,15 @@ public machine expand_domain_requirements(
                                 let didx: u64 = find_decl_row_fast(ds, item.symbol_id);
                                 match didx < ds.length {
                                     true -> {
-                                        let decl: DomainDeclGraphRow = ds[didx];
-                                        match decl.is_alias {
+                                        let domain_declaration_graph_row: DomainDeclGraphRow = ds[didx];
+                                        match domain_declaration_graph_row.is_alias {
                                             true ->
-                                                match decl.child_start <= es.length && decl.child_len <= es.length - decl.child_start {
+                                                match domain_declaration_graph_row.child_start <= es.length && domain_declaration_graph_row.child_len <= es.length - domain_declaration_graph_row.child_start {
                                                     true -> {
                                                         let pushed: PushChildrenResult = push_children(
                                                             es,
-                                                            decl.child_start,
-                                                            decl.child_len,
+                                                            domain_declaration_graph_row.child_start,
+                                                            domain_declaration_graph_row.child_len,
                                                             0u64,
                                                             pending,
                                                             next_pending
@@ -1085,7 +1085,7 @@ public machine expand_domain_requirements(
                                                         }
                                                 },
                                             false ->
-                                                match !decl.has_checked_instance {
+                                                match !domain_declaration_graph_row.has_checked_instance {
                                                     true ->
                                                         ExpandRequirementsOutcome {
                                                             status: DOMAIN_ERR_MISSING_CHECKED_INSTANCE,
@@ -1096,12 +1096,12 @@ public machine expand_domain_requirements(
                                                         match atom_len < atoms.length {
                                                             true -> {
                                                                 let next_atoms: u64 = atom_len + 1u64;
-                                                                match decl.child_start <= es.length && decl.child_len <= es.length - decl.child_start {
+                                                                match domain_declaration_graph_row.child_start <= es.length && domain_declaration_graph_row.child_len <= es.length - domain_declaration_graph_row.child_start {
                                                                     true -> {
                                                                         let pushed: PushChildrenResult = push_children(
                                                                             es,
-                                                                            decl.child_start,
-                                                                            decl.child_len,
+                                                                            domain_declaration_graph_row.child_start,
+                                                                            domain_declaration_graph_row.child_len,
                                                                             0u64,
                                                                             pending,
                                                                             next_pending

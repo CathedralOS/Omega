@@ -501,8 +501,8 @@ public machine reverify_at_call_prepare(
     ensures result.counts.lit_axiom_count <= dest_lit_axioms.length
     ensures result.counts.transport_index_entry_count <= transport_entries.length
 {
-    let req_range_ok: bool8 = invocation_row.requirement_start <= caller_requirement_ids.length && invocation_row.requirement_count <= caller_requirement_ids.length - invocation_row.requirement_start;
-    let outcome: |model|::ReverifyAtCallResult = match req_range_ok {
+    let requirement_range_valid: bool8 = invocation_row.requirement_start <= caller_requirement_ids.length && invocation_row.requirement_count <= caller_requirement_ids.length - invocation_row.requirement_start;
+    let outcome: |model|::ReverifyAtCallResult = match requirement_range_valid {
         false -> reverify_at_call_err(|model|::STATUS_FOREIGN_IDENTITY, counts),
         true -> {
             let reqs_ok: bool8 = all_call_requirements_discharged_step(

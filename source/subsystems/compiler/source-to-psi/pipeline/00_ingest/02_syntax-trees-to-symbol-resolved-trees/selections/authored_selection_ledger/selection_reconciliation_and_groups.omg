@@ -395,19 +395,19 @@ machine hash_mix_u64(
 machine hash_group_key(
     candidate: ExpressionCandidateRow
 ) -> u64 {
-    let h0: u64 = hash_mix_u64(14695981039346656037u64, candidate.source_span_key);
-    let h1: u64 = hash_mix_u64(h0, candidate.exposure as u64);
-    let h2: u64 = hash_mix_u64(h1, candidate.selection_kind as u64);
-    let h3: u64 = hash_mix_u64(h2, candidate.compiler_partition as u64);
-    hash_mix_u64(h3, candidate.operator_question as u64)
+    let first_hash_state: u64 = hash_mix_u64(14695981039346656037u64, candidate.source_span_key);
+    let second_hash_state: u64 = hash_mix_u64(first_hash_state, candidate.exposure as u64);
+    let third_hash_state: u64 = hash_mix_u64(second_hash_state, candidate.selection_kind as u64);
+    let fourth_hash_state: u64 = hash_mix_u64(third_hash_state, candidate.compiler_partition as u64);
+    hash_mix_u64(fourth_hash_state, candidate.operator_question as u64)
 }
 
 machine hash_static_occ_key(
     source_span_key: u64,
     exposure: u32
 ) -> u64 {
-    let h0: u64 = hash_mix_u64(14695981039346656037u64, source_span_key);
-    hash_mix_u64(h0, exposure as u64)
+    let hash_state: u64 = hash_mix_u64(14695981039346656037u64, source_span_key);
+    hash_mix_u64(hash_state, exposure as u64)
 }
 
 // O(N) open-addressed candidate grouping supporting arbitrary/prime hash_slots lengths,
@@ -819,15 +819,15 @@ public machine resolve_trait_operation_record_fields(
                                                 visited[word_index] = visited[word_index] | bit_mask;
                                                 let node: TraitClosureNode = trait_table[trait_slot];
                                                 let member_start: u64 = node.member_start as u64;
-                                                let member_len: u64 = node.member_count as u64;
-                                                match member_start <= member_table.length && member_len <= member_table.length - member_start {
+                                                let member_length: u64 = node.member_count as u64;
+                                                match member_start <= member_table.length && member_length <= member_table.length - member_start {
                                                     false -> ClosureCountOutcome { ok: false, count: closure_count },
                                                     true -> {
                                                         let appended: ClosureCountOutcome = append_trait_members(
                                                             node.trait_symbol,
                                                             member_table,
                                                             member_start,
-                                                            member_start + member_len,
+                                                            member_start + member_length,
                                                             seen,
                                                             closure_out,
                                                             closure_count
@@ -843,14 +843,14 @@ public machine resolve_trait_operation_record_fields(
                                                                     false -> top_slot
                                                                 };
                                                                 let edge_start: u64 = node.parent_edge_start as u64;
-                                                                let edge_len: u64 = node.parent_edge_count as u64;
-                                                                match edge_start <= parent_edges.length && edge_len <= parent_edges.length - edge_start {
+                                                                let edge_length: u64 = node.parent_edge_count as u64;
+                                                                match edge_start <= parent_edges.length && edge_length <= parent_edges.length - edge_start {
                                                                     false -> ClosureCountOutcome { ok: false, count: appended.count },
                                                                     true -> {
                                                                         let pushed: StackPushOutcome = push_parents(
                                                                             parent_edges,
                                                                             edge_start,
-                                                                            edge_start + edge_len,
+                                                                            edge_start + edge_length,
                                                                             stack,
                                                                             after_refines
                                                                         );

@@ -116,8 +116,8 @@ public data PolicyInstanceSpec [copy] {
 // 1:1 with `calling_signatures::validate` boundary parameter & result roster matching.
 public machine validate_boundary_calling_signature(
     has_declaration: bool8,
-    boundary_params: @[BoundaryParamSpec],
-    abi_params: @[AbiParamSpec],
+    boundary_parameters: @[BoundaryParamSpec],
+    abi_parameters: @[AbiParamSpec],
     boundary_result_kind: u32,
     boundary_result_scalar: u32,
     boundary_result_structural: u64,
@@ -128,10 +128,10 @@ public machine validate_boundary_calling_signature(
     let outcome: u32 = match !has_declaration {
         true -> ERR_MISSING_DECLARATION,
         false ->
-            match boundary_params.length != abi_params.length {
+            match boundary_parameters.length != abi_parameters.length {
                 true -> ERR_PARAM_ROSTER_MISMATCH,
                 false -> {
-                    let p_err: u32 = check_params(boundary_params, abi_params, 0u64);
+                    let p_err: u32 = check_params(boundary_parameters, abi_parameters, 0u64);
                     match p_err != ERR_OK {
                         true -> p_err,
                         false ->
@@ -198,19 +198,19 @@ public machine validate_boundary_calling_signature(
 // 1:1 with `calling_signatures::validate_census` fused parameter storage + callback backing + operand roster check.
 public machine validate_abi_storage_and_operands(
     has_application_text: bool8,
-    telescope_param_count: u64,
-    abi_params: @[AbiParamSpec],
+    telescope_parameter_count: u64,
+    abi_parameters: @[AbiParamSpec],
     has_result: bool8,
     result_type_known: bool8,
     formals: @[GenericFormalSpec],
     operands: @[StaticOperandSpec]
 ) -> u32 {
-    let outcome: u32 = match !has_application_text || abi_params.length != telescope_param_count || (has_result && !result_type_known) {
+    let outcome: u32 = match !has_application_text || abi_parameters.length != telescope_parameter_count || (has_result && !result_type_known) {
         true -> ERR_STORAGE_LOST_TYPE,
         false -> {
-            let param_err: u32 = check_abi_params(abi_params, 0u64);
-            match param_err != ERR_OK {
-                true -> param_err,
+            let parameter_error: u32 = check_abi_params(abi_parameters, 0u64);
+            match parameter_error != ERR_OK {
+                true -> parameter_error,
                 false -> {
                     let f_err: u32 = check_formal_roster(formals, 0u64);
                     match f_err != ERR_OK {
@@ -453,15 +453,15 @@ public machine validate_telescope(
     direct_callbacks: @[DirectCallbackSpec],
     scratch_positions: @mutable [NativePosEntry]
 ) -> u32 {
-    let p_ord_ok: bool8 = match params.length < 2u64 {
+    let parameters_in_order: bool8 = match params.length < 2u64 {
         true -> true,
         false -> params_strictly_increasing(params, 1u64)
     };
-    let b_ord_ok: bool8 = match binders.length < 2u64 {
+    let binders_in_order: bool8 = match binders.length < 2u64 {
         true -> true,
         false -> binders_strictly_increasing(binders, 1u64)
     };
-    let outcome: u32 = match !p_ord_ok || !b_ord_ok {
+    let outcome: u32 = match !parameters_in_order || !binders_in_order {
         true -> ERR_TELESCOPE_ORDER,
         false -> {
             let b_err: u32 = check_binders_unique_and_req(binders, 0u64);
@@ -966,7 +966,7 @@ public machine validate_telescope(
 public machine validate_calling_policy_instance(
     inst: PolicyInstanceSpec
 ) -> u32 {
-    let decl_ok: bool8 = match inst.has_policy_decl {
+    let declaration_ok: bool8 = match inst.has_policy_decl {
         true -> inst.policy_decl_known && (!inst.has_policy_callable || inst.policy_callable_decl_id == inst.policy_decl_id),
         false -> inst.policy_decl_refusal_nonempty
     };
@@ -974,7 +974,7 @@ public machine validate_calling_policy_instance(
         true -> inst.policy_callable_known,
         false -> inst.policy_callable_refusal_nonempty
     };
-    transition decl_ok && callable_ok && inst.has_declaring_application && inst.signatures_ok {
+    transition declaration_ok && callable_ok && inst.has_declaring_application && inst.signatures_ok {
         true -> ERR_OK,
         false -> ERR_POLICY_INSTANCE
     }

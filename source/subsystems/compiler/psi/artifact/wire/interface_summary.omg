@@ -2,13 +2,13 @@
 // Both machine tables use the same 64-byte record. Only PSISUM appends
 // the separate per-machine content commitment.
 use {omega}/language/core/collections/byte_observation.omg as byte_obs;
-use codecs/sections/interface/identities.omg as ids;
+use codecs/sections/interface/identities.omg;
 use codecs/sections/interface/rows.omg;
 use codecs/values/semantic_prefix.omg as prefix;
 use {omega_arena}/flat_slab.omg as slab;
-use {wire}/codec_bytes.omg as cb;
-use {wire}/cursor.omg as cur;
-use {wire}/hashes/digest_encoder.omg as de;
+use {wire}/codec_bytes.omg;
+use {wire}/cursor.omg;
+use {wire}/hashes/digest_encoder.omg;
 
 use loading_and_sections.omg as loading;
 
@@ -160,7 +160,7 @@ machine zero(
 // excluding the content digest following each machine's cache line.
 public machine decode_interface_summary_section(
     encoded: @[u8],
-    enc: @mutable |de|::DomainDigestEncoder,
+    domain_digest_encoder: @mutable |digest_encoder|::DomainDigestEncoder,
     work: @mutable |loading|::LoadAccount,
     slots: @mutable [|prefix|::IdentitySlot]
 ) -> Section {
@@ -168,15 +168,15 @@ public machine decode_interface_summary_section(
         !charge_work(work, encoded.length) -> refuse(SUMMARY_ERR_WORK_EXHAUSTED),
         encoded.length < HEADER_BYTES -> refuse(SUMMARY_ERR_TRUNCATED),
         !magic_matches(encoded, @INTERFACE_SUMMARY_MAGIC[..]) -> refuse(SUMMARY_ERR_INVALID_MAGIC),
-        |cb|::u16_from_le_bytes(encoded[8], encoded[9]) != INTERFACE_SUMMARY_FORMAT_MARKER -> refuse(SUMMARY_ERR_UNSUPPORTED_FORMAT),
+        |codec_bytes|::u16_from_le_bytes(encoded[8], encoded[9]) != INTERFACE_SUMMARY_FORMAT_MARKER -> refuse(SUMMARY_ERR_UNSUPPORTED_FORMAT),
         _ -> {
             let semantic: |loading|::TerminalPsiIdentity = |loading|::TerminalPsiIdentity {
-                vocabulary_marker: |cb|::u16_from_le_bytes(encoded[10], encoded[11]),
+                vocabulary_marker: |codec_bytes|::u16_from_le_bytes(encoded[10], encoded[11]),
                 program_fingerprint: read_bytes32(encoded, 12)
             };
             let expected: [u8; 32] = read_bytes32(encoded, 44);
             let content: [u8; 32] = read_bytes32(encoded, 76);
-            let section: Section = scan(encoded, semantic, content, enc, work, slots);
+            let section: Section = scan(encoded, semantic, content, domain_digest_encoder, work, slots);
             match {
                 section.status != SUMMARY_OK -> section,
                 !|loading|::bytes32_eq(expected, section.commitments.abi_hash) -> refuse(SUMMARY_ERR_ABI_HASH_MISMATCH),
@@ -191,12 +191,12 @@ machine scan(
     encoded: @[u8],
     semantic: |loading|::TerminalPsiIdentity,
     content: [u8; 32],
-    enc: @mutable |de|::DomainDigestEncoder,
+    domain_digest_encoder: @mutable |digest_encoder|::DomainDigestEncoder,
     work: @mutable |loading|::LoadAccount,
     slots: @mutable [|prefix|::IdentitySlot]
 ) -> Section {
-    |de|::dde_init(enc, @ABI_HASH_DOMAIN[..]);
-    let names: |ids|::Scan = |ids|::scan(encoded, HEADER_BYTES, slots, enc, work);
+    |digest_encoder|::dde_init(domain_digest_encoder, @ABI_HASH_DOMAIN[..]);
+    let names: |identities|::Scan = |identities|::scan(encoded, HEADER_BYTES, slots, domain_digest_encoder, work);
     let outcome: Section = match {
         semantic.vocabulary_marker == 0 -> refuse(SUMMARY_ERR_UNSUPPORTED_VOCABULARY),
         zero(semantic.program_fingerprint) || zero(content) -> refuse(SUMMARY_ERR_ZERO_IDENTITY),
@@ -208,7 +208,7 @@ machine scan(
         names.exhausted -> refuse(SUMMARY_ERR_WORK_EXHAUSTED),
         !names.ok -> refuse(SUMMARY_ERR_INVALID_RECORD),
         _ -> {
-            mutable cursor: |cur|::Cursor = |cur|::Cursor { offset: names.end };
+            mutable cursor: |cursor|::Cursor = |cursor|::Cursor { offset: names.end };
             let decls: |rows|::Table = |rows|::read_table(encoded, @mutable cursor, |rows|::DECL_BYTES);
             let types: |rows|::Table = |rows|::read_table(encoded, @mutable cursor, |rows|::TYPE_BYTES);
             let fields: |rows|::Table = |rows|::read_table(encoded, @mutable cursor, |rows|::FIELD_BYTES);
@@ -220,11 +220,11 @@ machine scan(
                 // collision probes. Include identity zero and each public row.
                 !charge_work(work, 1) || !charge_work(work, decls.count) || !charge_work(work, types.count) || !charge_work(work, fields.count) || !charge_work(work, machines.count) ->
                     refuse(SUMMARY_ERR_WORK_EXHAUSTED),
-                !|rows|::validate(encoded, names.count, decls, types, fields, enc) -> refuse(SUMMARY_ERR_INVALID_RECORD),
+                !|rows|::validate(encoded, names.count, decls, types, fields, domain_digest_encoder) -> refuse(SUMMARY_ERR_INVALID_RECORD),
                 _ -> {
-                    |de|::dde_len(enc, machines.count);
-                    let status: u8 = scan_machines(encoded, enc, machines.start, machines.count, 0);
-                    let abi: [u8; 32] = |de|::dde_finish(enc);
+                    |digest_encoder|::dde_len(domain_digest_encoder, machines.count);
+                    let status: u8 = scan_machines(encoded, domain_digest_encoder, machines.start, machines.count, 0);
+                    let abi: [u8; 32] = |digest_encoder|::dde_finish(domain_digest_encoder);
                     match {
                         status != SUMMARY_OK -> refuse(status),
                         zero(abi) -> refuse(SUMMARY_ERR_ZERO_IDENTITY),
@@ -248,7 +248,7 @@ machine scan(
 
 machine scan_machines(
     encoded: @[u8],
-    enc: @mutable |de|::DomainDigestEncoder,
+    domain_digest_encoder: @mutable |digest_encoder|::DomainDigestEncoder,
     position: u64,
     left: u64,
     previous: u64
@@ -266,8 +266,8 @@ machine scan_machines(
                 row.record.decl_id <= previous -> SUMMARY_ERR_NON_CANONICAL_ORDER,
                 !machine_summary_valid(row.record) -> SUMMARY_ERR_INVALID_RECORD,
                 _ -> {
-                    |de|::dde_raw(enc, @encoded[position..position + MACHINE_RECORD_BYTES]);
-                    scan_machines(encoded, enc, position + MACHINE_ENTRY_BYTES, left - 1, row.record.decl_id)
+                    |digest_encoder|::dde_raw(domain_digest_encoder, @encoded[position..position + MACHINE_RECORD_BYTES]);
+                    scan_machines(encoded, domain_digest_encoder, position + MACHINE_ENTRY_BYTES, left - 1, row.record.decl_id)
                 }
             }
         }
@@ -347,46 +347,46 @@ public machine encode_interface_summary_section(
     content: [u8; 32],
     pool: @[u8],
     names: @[|prefix|::IdentitySlot],
-    decls: @[|rows|::PublicDeclSummary],
+    declarations: @[|rows|::PublicDeclSummary],
     types: @[|rows|::PublicTypeSummary],
     fields: @[|rows|::PublicFieldSummary],
     machines: @[MachineEntry],
-    enc: @mutable |de|::DomainDigestEncoder,
+    domain_digest_encoder: @mutable |digest_encoder|::DomainDigestEncoder,
     slots: @mutable [|prefix|::IdentitySlot],
-    out: @mutable [u8]
+    output_bytes: @mutable [u8]
 ) -> EncodeResult {
     let outcome: EncodeResult = match {
-        out.length < HEADER_BYTES || names.length > slots.length / 2 -> encode_error(SUMMARY_ERR_OUTPUT_TOO_SMALL),
-        decls.length > 4294967295 || types.length > 4294967295 || fields.length > 4294967295 || machines.length > 4294967295 ->
+        output_bytes.length < HEADER_BYTES || names.length > slots.length / 2 -> encode_error(SUMMARY_ERR_OUTPUT_TOO_SMALL),
+        declarations.length > 4294967295 || types.length > 4294967295 || fields.length > 4294967295 || machines.length > 4294967295 ->
             encode_error(SUMMARY_ERR_INVALID_RECORD),
         _ -> {
-            let head: |cb|::WriteResult = |ids|::write(out, HEADER_BYTES, pool, names);
-            let depth: |cb|::WriteResult = count_prefix(out, head, decls.length as u32);
-            let decl_end: |cb|::WriteResult = match depth.ok {
-                true -> |rows|::write_decls(out, depth.next_pos, decls, 0),
+            let head: |codec_bytes|::WriteResult = |identities|::write(output_bytes, HEADER_BYTES, pool, names);
+            let depth: |codec_bytes|::WriteResult = count_prefix(output_bytes, head, declarations.length as u32);
+            let declaration_end: |codec_bytes|::WriteResult = match depth.ok {
+                true -> |rows|::write_decls(output_bytes, depth.next_pos, declarations, 0),
                 false -> depth
             };
-            let target: |cb|::WriteResult = count_prefix(out, decl_end, types.length as u32);
-            let type_end: |cb|::WriteResult = match target.ok {
-                true -> |rows|::write_types(out, target.next_pos, types, 0),
+            let target: |codec_bytes|::WriteResult = count_prefix(output_bytes, declaration_end, types.length as u32);
+            let type_end: |codec_bytes|::WriteResult = match target.ok {
+                true -> |rows|::write_types(output_bytes, target.next_pos, types, 0),
                 false -> target
             };
-            let field_value: |cb|::WriteResult = count_prefix(out, type_end, fields.length as u32);
-            let field_end: |cb|::WriteResult = match field_value.ok {
-                true -> |rows|::write_fields(out, field_value.next_pos, fields, 0),
+            let field_value: |codec_bytes|::WriteResult = count_prefix(output_bytes, type_end, fields.length as u32);
+            let field_end: |codec_bytes|::WriteResult = match field_value.ok {
+                true -> |rows|::write_fields(output_bytes, field_value.next_pos, fields, 0),
                 false -> field_value
             };
-            let mask: |cb|::WriteResult = count_prefix(out, field_end, machines.length as u32);
-            let written: |cb|::WriteResult = write_machines(out, mask, machines, 0);
+            let mask: |codec_bytes|::WriteResult = count_prefix(output_bytes, field_end, machines.length as u32);
+            let written: |codec_bytes|::WriteResult = write_machines(output_bytes, mask, machines, 0);
             let end: u64 = written.next_pos;
-            match !written.ok || end > out.length || end < HEADER_BYTES {
+            match !written.ok || end > output_bytes.length || end < HEADER_BYTES {
                 true -> encode_error(SUMMARY_ERR_OUTPUT_TOO_SMALL),
                 false -> {
                     mutable work: |loading|::LoadAccount = |loading|::LoadAccount { used: 0, limit: |loading|::U64_MAX };
-                    let section: Section = scan(@out[0..end], semantic, content, enc, @mutable work, slots);
+                    let section: Section = scan(@output_bytes[0..end], semantic, content, domain_digest_encoder, @mutable work, slots);
                     match {
                         section.status != SUMMARY_OK -> encode_error(section.status),
-                        !write_header(out, section.commitments) -> encode_error(SUMMARY_ERR_OUTPUT_TOO_SMALL),
+                        !write_header(output_bytes, section.commitments) -> encode_error(SUMMARY_ERR_OUTPUT_TOO_SMALL),
                         _ -> EncodeResult { status: SUMMARY_OK, written_bytes: end }
                     }
                 }
@@ -397,15 +397,19 @@ public machine encode_interface_summary_section(
 }
 
 machine write_header(
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     commitments: Commitments
 ) -> bool8 {
-    |cb|::write_bytes(out, 0, @INTERFACE_SUMMARY_MAGIC[..]).ok && |cb|::write_u16(out, 8, INTERFACE_SUMMARY_FORMAT_MARKER).ok && |cb|::write_u16(
-        out,
-        10,
-        commitments.semantic.vocabulary_marker
-    ).ok && |cb|::write_bytes(out, 12, @commitments.semantic.program_fingerprint[..]).ok && |cb|::write_bytes(out, 44, @commitments.abi_hash[..]).ok
-        && |cb|::write_bytes(out, 76, @commitments.content_sha256[..]).ok
+    |codec_bytes|::write_bytes(output_bytes, 0, @INTERFACE_SUMMARY_MAGIC[..]).ok && |codec_bytes|::write_u16(output_bytes, 8, INTERFACE_SUMMARY_FORMAT_MARKER).ok
+        && |codec_bytes|::write_u16(output_bytes, 10, commitments.semantic.vocabulary_marker).ok && |codec_bytes|::write_bytes(
+        output_bytes,
+        12,
+        @commitments.semantic.program_fingerprint[..]
+    ).ok && |codec_bytes|::write_bytes(output_bytes, 44, @commitments.abi_hash[..]).ok && |codec_bytes|::write_bytes(
+        output_bytes,
+        76,
+        @commitments.content_sha256[..]
+    ).ok
 }
 
 machine encode_error(
@@ -415,35 +419,35 @@ machine encode_error(
 }
 
 machine count_prefix(
-    out: @mutable [u8],
-    prior: |cb|::WriteResult,
+    output_bytes: @mutable [u8],
+    prior: |codec_bytes|::WriteResult,
     count: u32
-) -> |cb|::WriteResult {
+) -> |codec_bytes|::WriteResult {
     transition prior.ok {
-        true -> |cb|::write_u32(out, prior.next_pos, count),
+        true -> |codec_bytes|::write_u32(output_bytes, prior.next_pos, count),
         false -> prior
     }
 }
 
 machine write_machines(
-    out: @mutable [u8],
-    prior: |cb|::WriteResult,
+    output_bytes: @mutable [u8],
+    prior: |codec_bytes|::WriteResult,
     entries: @[MachineEntry],
     index: u64
-) -> |cb|::WriteResult
+) -> |codec_bytes|::WriteResult
     requires index <= entries.length
     terminates by entries.length - index
 {
-    let outcome: |cb|::WriteResult = match !prior.ok || index == entries.length {
+    let outcome: |codec_bytes|::WriteResult = match !prior.ok || index == entries.length {
         true -> prior,
         false -> {
             let entry: MachineEntry = entries[index];
-            let row: |cb|::WriteResult = write_machine_record(out, prior.next_pos, entry.record);
+            let row: |codec_bytes|::WriteResult = write_machine_record(output_bytes, prior.next_pos, entry.record);
             match row.ok {
                 false -> row,
                 true -> {
-                    let next: |cb|::WriteResult = |cb|::write_bytes(out, row.next_pos, @entry.content_digest[..]);
-                    write_machines(out, next, entries, index + 1)
+                    let next: |codec_bytes|::WriteResult = |codec_bytes|::write_bytes(output_bytes, row.next_pos, @entry.content_digest[..]);
+                    write_machines(output_bytes, next, entries, index + 1)
                 }
             }
         }
@@ -521,12 +525,12 @@ machine magic_matches(
 }
 
 machine write_i64_le(
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     position: u64,
     value: i64
-) -> |cb|::WriteResult {
-    let encoded: [u8; 8] = |cb|::i64_to_le_bytes(value);
-    |cb|::write_bytes(out, position, @encoded[..])
+) -> |codec_bytes|::WriteResult {
+    let encoded: [u8; 8] = |codec_bytes|::i64_to_le_bytes(value);
+    |codec_bytes|::write_bytes(output_bytes, position, @encoded[..])
 }
 
 machine validate_machines_strictly_increasing(
@@ -568,17 +572,17 @@ machine charge_work(
 }
 
 public machine encoded_modular_psi_container_len(
-    body_section_len: u64,
-    summary_section_len: u64
+    body_section_length: u64,
+    summary_section_length: u64
 ) -> u64 {
     let framing_bytes: u64 = MODULAR_PSI_HEADER_BYTES + 8u64;
-    let outcome: u64 = match body_section_len > |loading|::U64_MAX - framing_bytes {
+    let outcome: u64 = match body_section_length > |loading|::U64_MAX - framing_bytes {
         true -> |loading|::U64_MAX,
         _ -> {
-            let after_body: u64 = framing_bytes + body_section_len;
-            match summary_section_len > |loading|::U64_MAX - after_body {
+            let after_body: u64 = framing_bytes + body_section_length;
+            match summary_section_length > |loading|::U64_MAX - after_body {
                 true -> |loading|::U64_MAX,
-                _ -> after_body + summary_section_len
+                _ -> after_body + summary_section_length
             }
         }
     };
@@ -589,22 +593,22 @@ public machine encoded_modular_psi_container_len(
 public machine encode_modular_psi_container(
     body_section_bytes: @[u8],
     summary_section_bytes: @[u8],
-    out: @mutable [u8]
-) -> |cb|::WriteResult {
-    let total_len: u64 = encoded_modular_psi_container_len(body_section_bytes.length, summary_section_bytes.length);
-    let outcome: |cb|::WriteResult = match {
-        total_len > out.length || total_len == |loading|::U64_MAX -> |cb|::WriteResult { ok: false, next_pos: 0u64 },
+    output_bytes: @mutable [u8]
+) -> |codec_bytes|::WriteResult {
+    let total_length: u64 = encoded_modular_psi_container_len(body_section_bytes.length, summary_section_bytes.length);
+    let outcome: |codec_bytes|::WriteResult = match {
+        total_length > output_bytes.length || total_length == |loading|::U64_MAX -> |codec_bytes|::WriteResult { ok: false, next_pos: 0u64 },
         _ -> {
-            let magic: |cb|::WriteResult = |cb|::write_bytes(out, 0u64, @MODULAR_PSI_MAGIC[..]);
-            let marker: |cb|::WriteResult = |cb|::write_u16(out, magic.next_pos, MODULAR_PSI_FORMAT_MARKER);
-            let presence: |cb|::WriteResult = |cb|::write_byte(out, marker.next_pos, SUMMARY_PRESENT);
-            let summary_length: |cb|::WriteResult = |cb|::write_u64(out, presence.next_pos, summary_section_bytes.length);
-            let summary: |cb|::WriteResult = |cb|::write_bytes(out, summary_length.next_pos, summary_section_bytes);
-            let module_length: |cb|::WriteResult = |cb|::write_u64(out, summary.next_pos, body_section_bytes.length);
-            let body: |cb|::WriteResult = |cb|::write_bytes(out, module_length.next_pos, body_section_bytes);
+            let magic: |codec_bytes|::WriteResult = |codec_bytes|::write_bytes(output_bytes, 0u64, @MODULAR_PSI_MAGIC[..]);
+            let marker: |codec_bytes|::WriteResult = |codec_bytes|::write_u16(output_bytes, magic.next_pos, MODULAR_PSI_FORMAT_MARKER);
+            let presence: |codec_bytes|::WriteResult = |codec_bytes|::write_byte(output_bytes, marker.next_pos, SUMMARY_PRESENT);
+            let summary_length: |codec_bytes|::WriteResult = |codec_bytes|::write_u64(output_bytes, presence.next_pos, summary_section_bytes.length);
+            let summary: |codec_bytes|::WriteResult = |codec_bytes|::write_bytes(output_bytes, summary_length.next_pos, summary_section_bytes);
+            let module_length: |codec_bytes|::WriteResult = |codec_bytes|::write_u64(output_bytes, summary.next_pos, body_section_bytes.length);
+            let body: |codec_bytes|::WriteResult = |codec_bytes|::write_bytes(output_bytes, module_length.next_pos, body_section_bytes);
             match magic.ok && marker.ok && presence.ok && summary_length.ok && summary.ok && module_length.ok && body.ok {
                 true -> body,
-                false -> |cb|::WriteResult { ok: false, next_pos: 0u64 }
+                false -> |codec_bytes|::WriteResult { ok: false, next_pos: 0u64 }
             }
         }
     };
@@ -631,7 +635,7 @@ public machine locate_section_in_container(
             },
         !magic_matches(container_bytes, @MODULAR_PSI_MAGIC[..]) -> section_error(SUMMARY_ERR_INVALID_MAGIC),
         container_bytes.length < 10u64 -> section_error(SUMMARY_ERR_TRUNCATED),
-        |cb|::u16_from_le_bytes(container_bytes[8], container_bytes[9]) != MODULAR_PSI_FORMAT_MARKER -> section_error(SUMMARY_ERR_UNSUPPORTED_FORMAT),
+        |codec_bytes|::u16_from_le_bytes(container_bytes[8], container_bytes[9]) != MODULAR_PSI_FORMAT_MARKER -> section_error(SUMMARY_ERR_UNSUPPORTED_FORMAT),
         container_bytes.length < 11u64 -> section_error(SUMMARY_ERR_TRUNCATED),
         container_bytes[10] != SUMMARY_PRESENT -> section_error(SUMMARY_ERR_INVALID_RECORD),
         container_bytes.length < MODULAR_PSI_HEADER_BYTES -> section_error(SUMMARY_ERR_TRUNCATED),
@@ -704,28 +708,28 @@ public machine encoded_aligned_machine_summaries_len(
 }
 
 public machine compute_aligned_table_abi_hash(
-    digest_enc: @mutable |de|::DomainDigestEncoder,
+    digest_enc: @mutable |digest_encoder|::DomainDigestEncoder,
     table_bytes: @[u8]
 ) -> [u8; 32] {
-    |de|::dde_content(digest_enc, @ALIGNED_TABLE_ABI_DOMAIN[..], table_bytes)
+    |digest_encoder|::dde_content(digest_enc, @ALIGNED_TABLE_ABI_DOMAIN[..], table_bytes)
 }
 
 // First 8 little-endian bytes of a length-prefixed domain digest, matching Rust `short_digest`.
 machine short_digest_one(
-    digest_enc: @mutable |de|::DomainDigestEncoder,
+    digest_enc: @mutable |digest_encoder|::DomainDigestEncoder,
     domain: @[u8],
     bytes: @[u8]
 ) -> u64 {
-    |de|::dde_init(digest_enc, domain);
-    |de|::dde_len(digest_enc, bytes.length);
-    |de|::dde_raw(digest_enc, bytes);
-    let full: [u8; 32] = |de|::dde_finish(digest_enc);
-    |cb|::u64_from_le_bytes(full[0u64], full[1u64], full[2u64], full[3u64], full[4u64], full[5u64], full[6u64], full[7u64])
+    |digest_encoder|::dde_init(digest_enc, domain);
+    |digest_encoder|::dde_len(digest_enc, bytes.length);
+    |digest_encoder|::dde_raw(digest_enc, bytes);
+    let full: [u8; 32] = |digest_encoder|::dde_finish(digest_enc);
+    |codec_bytes|::u64_from_le_bytes(full[0u64], full[1u64], full[2u64], full[3u64], full[4u64], full[5u64], full[6u64], full[7u64])
 }
 
 // Commits a structural type summary row to the type's complete canonical wire bytes.
 public machine compute_type_row_abi_hash(
-    digest_enc: @mutable |de|::DomainDigestEncoder,
+    digest_enc: @mutable |digest_encoder|::DomainDigestEncoder,
     structural_type_bytes: @[u8]
 ) -> u64 {
     short_digest_one(digest_enc, @TYPE_ABI_DOMAIN[..], structural_type_bytes)
@@ -734,53 +738,56 @@ public machine compute_type_row_abi_hash(
 // Commits a machine summary `abi_hash` to its canonical header bytes plus summary masks and flags.
 // A body edit that leaves header, masks, and flags unchanged keeps this digest unchanged.
 public machine compute_machine_row_abi_hash(
-    digest_enc: @mutable |de|::DomainDigestEncoder,
+    digest_enc: @mutable |digest_encoder|::DomainDigestEncoder,
     machine_header_bytes: @[u8],
     reaches_mask: u64,
     write_frame: u64,
     crashes_mask: u32,
     flags: u32
 ) -> u64 {
-    |de|::dde_init(digest_enc, @MACHINE_ABI_DOMAIN[..]);
-    |de|::dde_len(digest_enc, machine_header_bytes.length);
-    |de|::dde_raw(digest_enc, machine_header_bytes);
-    |de|::dde_len(digest_enc, 8u64);
-    |de|::dde_u64(digest_enc, reaches_mask);
-    |de|::dde_len(digest_enc, 8u64);
-    |de|::dde_u64(digest_enc, write_frame);
-    |de|::dde_len(digest_enc, 4u64);
-    |de|::dde_u32(digest_enc, crashes_mask);
-    |de|::dde_len(digest_enc, 4u64);
-    |de|::dde_u32(digest_enc, flags);
-    let full: [u8; 32] = |de|::dde_finish(digest_enc);
-    |cb|::u64_from_le_bytes(full[0u64], full[1u64], full[2u64], full[3u64], full[4u64], full[5u64], full[6u64], full[7u64])
+    |digest_encoder|::dde_init(digest_enc, @MACHINE_ABI_DOMAIN[..]);
+    |digest_encoder|::dde_len(digest_enc, machine_header_bytes.length);
+    |digest_encoder|::dde_raw(digest_enc, machine_header_bytes);
+    |digest_encoder|::dde_len(digest_enc, 8u64);
+    |digest_encoder|::dde_u64(digest_enc, reaches_mask);
+    |digest_encoder|::dde_len(digest_enc, 8u64);
+    |digest_encoder|::dde_u64(digest_enc, write_frame);
+    |digest_encoder|::dde_len(digest_enc, 4u64);
+    |digest_encoder|::dde_u32(digest_enc, crashes_mask);
+    |digest_encoder|::dde_len(digest_enc, 4u64);
+    |digest_encoder|::dde_u32(digest_enc, flags);
+    let full: [u8; 32] = |digest_encoder|::dde_finish(digest_enc);
+    |codec_bytes|::u64_from_le_bytes(full[0u64], full[1u64], full[2u64], full[3u64], full[4u64], full[5u64], full[6u64], full[7u64])
 }
 
 // Commits a machine summary's content digest to the machine's complete canonical wire bytes.
 public machine compute_machine_row_content_sha256(
-    digest_enc: @mutable |de|::DomainDigestEncoder,
+    digest_enc: @mutable |digest_encoder|::DomainDigestEncoder,
     machine_bytes: @[u8]
 ) -> [u8; 32] {
-    |de|::dde_content(digest_enc, @MACHINE_CONTENT_DOMAIN[..], machine_bytes)
+    |digest_encoder|::dde_content(digest_enc, @MACHINE_CONTENT_DOMAIN[..], machine_bytes)
 }
 
 machine write_machine_record(
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     position: u64,
     record: MachineSummary
-) -> |cb|::WriteResult {
-    let outcome: |cb|::WriteResult = match position > |loading|::U64_MAX - MACHINE_RECORD_BYTES || position > out.length || out.length - position < MACHINE_RECORD_BYTES {
-        true -> |cb|::WriteResult { ok: false, next_pos: position },
+) -> |codec_bytes|::WriteResult {
+    let outcome: |codec_bytes|::WriteResult = match position > |loading|::U64_MAX - MACHINE_RECORD_BYTES || position > output_bytes.length || output_bytes.length - position < MACHINE_RECORD_BYTES {
+        true -> |codec_bytes|::WriteResult { ok: false, next_pos: position },
         false -> {
-            let row: @mutable [u8] = @mutable out[position..position + MACHINE_RECORD_BYTES];
-            let ok: bool8 = |cb|::write_u64(row, 0, record.decl_id).ok && |cb|::write_u64(row, 8, record.reaches_mask).ok && |cb|::write_u64(
+            let row: @mutable [u8] = @mutable output_bytes[position..position + MACHINE_RECORD_BYTES];
+            let ok: bool8 = |codec_bytes|::write_u64(row, 0, record.decl_id).ok && |codec_bytes|::write_u64(row, 8, record.reaches_mask).ok && |codec_bytes|::write_u64(
                 row,
                 16,
                 record.write_frame
-            ).ok && write_i64_le(row, 24, record.ret_lo).ok && write_i64_le(row, 32, record.ret_hi).ok && |cb|::write_u64(row, 40, record.abi_hash).ok
-                && |cb|::write_u32(row, 48, record.crashes_mask).ok && |cb|::write_u32(row, 52, record.flags).ok && |cb|::write_u32(row, 56, record.frame_bytes).ok
-                && |cb|::write_u32(row, 60, record.code_offset).ok;
-            |cb|::WriteResult { ok: ok, next_pos: position + MACHINE_RECORD_BYTES }
+            ).ok && write_i64_le(row, 24, record.ret_lo).ok && write_i64_le(row, 32, record.ret_hi).ok && |codec_bytes|::write_u64(row, 40, record.abi_hash).ok
+                && |codec_bytes|::write_u32(row, 48, record.crashes_mask).ok && |codec_bytes|::write_u32(row, 52, record.flags).ok && |codec_bytes|::write_u32(
+                row,
+                56,
+                record.frame_bytes
+            ).ok && |codec_bytes|::write_u32(row, 60, record.code_offset).ok;
+            |codec_bytes|::WriteResult { ok: ok, next_pos: position + MACHINE_RECORD_BYTES }
         }
     };
     outcome
@@ -793,7 +800,7 @@ machine read_u64_at(
     requires offset <= row.length && row.length - offset >= 8u64 && offset <= 18446744073709551615u64 - 8u64
 {
     let bytes: @[u8] = @row[offset..(offset + 8u64)];
-    |cb|::u64_from_le_bytes(bytes[0u64], bytes[1u64], bytes[2u64], bytes[3u64], bytes[4u64], bytes[5u64], bytes[6u64], bytes[7u64])
+    |codec_bytes|::u64_from_le_bytes(bytes[0u64], bytes[1u64], bytes[2u64], bytes[3u64], bytes[4u64], bytes[5u64], bytes[6u64], bytes[7u64])
 }
 
 machine read_i64_at(
@@ -803,7 +810,7 @@ machine read_i64_at(
     requires offset <= row.length && row.length - offset >= 8u64 && offset <= 18446744073709551615u64 - 8u64
 {
     let bytes: @[u8] = @row[offset..(offset + 8u64)];
-    |cb|::i64_from_le_bytes(bytes[0u64], bytes[1u64], bytes[2u64], bytes[3u64], bytes[4u64], bytes[5u64], bytes[6u64], bytes[7u64])
+    |codec_bytes|::i64_from_le_bytes(bytes[0u64], bytes[1u64], bytes[2u64], bytes[3u64], bytes[4u64], bytes[5u64], bytes[6u64], bytes[7u64])
 }
 
 machine read_u32_at(
@@ -813,7 +820,7 @@ machine read_u32_at(
     requires offset <= row.length && row.length - offset >= 4u64 && offset <= 18446744073709551615u64 - 4u64
 {
     let bytes: @[u8] = @row[offset..(offset + 4u64)];
-    |cb|::u32_from_le_bytes(bytes[0u64], bytes[1u64], bytes[2u64], bytes[3u64])
+    |codec_bytes|::u32_from_le_bytes(bytes[0u64], bytes[1u64], bytes[2u64], bytes[3u64])
 }
 
 machine read_machine_record(
@@ -848,7 +855,7 @@ machine read_machine_record(
 }
 
 public machine encode_aligned_machine_summaries(
-    digest_enc: @mutable |de|::DomainDigestEncoder,
+    digest_enc: @mutable |digest_encoder|::DomainDigestEncoder,
     semantic: |loading|::TerminalPsiIdentity,
     content_sha256: [u8; 32],
     machines: @[MachineSummary],
@@ -887,7 +894,7 @@ public machine encode_aligned_machine_summaries(
     outcome
 
     machine encode_validated(
-        digest_enc: @mutable |de|::DomainDigestEncoder,
+        digest_enc: @mutable |digest_encoder|::DomainDigestEncoder,
         semantic: |loading|::TerminalPsiIdentity,
         content_sha256: [u8; 32],
         machines: @[MachineSummary],
@@ -896,7 +903,7 @@ public machine encode_aligned_machine_summaries(
     ) -> AlignedMachineSummaryEncodeResult
         requires machines.length <= 4294967295u64 && total_len >= ALIGNED_MACHINE_SUMMARY_HEADER_BYTES && total_len <= out.length
     {
-        let table_len: u64 = total_len - ALIGNED_MACHINE_SUMMARY_HEADER_BYTES;
+        let table_length: u64 = total_len - ALIGNED_MACHINE_SUMMARY_HEADER_BYTES;
         let zero32: [u8; 32] = |loading|::bytes32_zero();
         mutable writer: |slab|::FlatSlabWriter = |slab|::slab_writer_new(total_len);
         let s_open: |slab|::SlabStatus = |slab|::slab_writer_open(total_len, out.length);
@@ -914,10 +921,10 @@ public machine encode_aligned_machine_summaries(
         let abi_offset: u64 = writer.written;
         let s_abi_pad: |slab|::SlabStatus = |slab|::slab_write_bytes(@mutable writer, out, @zero32[..]);
         let s_content: |slab|::SlabStatus = |slab|::slab_write_bytes(@mutable writer, out, @content_sha256[..]);
-        let s_tbl_len: |slab|::SlabStatus = |slab|::slab_write_u64(@mutable writer, out, table_len);
+        let table_length_write_status: |slab|::SlabStatus = |slab|::slab_write_u64(@mutable writer, out, table_length);
         let s_reserved: |slab|::SlabStatus = |slab|::slab_write_u64(@mutable writer, out, 0u64);
         let header_ok: bool8 = s_open.code == |slab|::SLAB_OK && s_hdr.code == |slab|::SLAB_OK && s_fp.code == |slab|::SLAB_OK && s_abi_pad.code == |slab|::SLAB_OK
-            && s_content.code == |slab|::SLAB_OK && s_tbl_len.code == |slab|::SLAB_OK && s_reserved.code == |slab|::SLAB_OK && writer.written == ALIGNED_MACHINE_SUMMARY_HEADER_BYTES;
+            && s_content.code == |slab|::SLAB_OK && table_length_write_status.code == |slab|::SLAB_OK && s_reserved.code == |slab|::SLAB_OK && writer.written == ALIGNED_MACHINE_SUMMARY_HEADER_BYTES;
         let outcome: AlignedMachineSummaryEncodeResult = match !header_ok {
             true ->
                 AlignedMachineSummaryEncodeResult {
@@ -949,7 +956,7 @@ public machine encode_aligned_machine_summaries(
                                         abi_hash: abi_hash,
                                         content_sha256: content_sha256,
                                         machine_count: machines.length as u32,
-                                        table_byte_len: table_len
+                                        table_byte_len: table_length
                                     }
                                 },
                             _ ->
@@ -977,13 +984,13 @@ public machine encode_aligned_machine_summaries(
     {
         let selected_outcome: |slab|::SlabStatus = match entry_index < machines.length {
             true -> {
-                let row_pos: u64 = writer.written;
+                let row_position: u64 = writer.written;
                 mutable row_bytes: [u8; 64];
-                let outcome: |cb|::WriteResult = write_machine_record(@mutable row_bytes[..], 0u64, machines[entry_index]);
+                let outcome: |codec_bytes|::WriteResult = write_machine_record(@mutable row_bytes[..], 0u64, machines[entry_index]);
                 match !outcome.ok {
                     true -> |slab|::SlabStatus {
                             code: |slab|::SLAB_ERR_OUT_OF_BOUNDS,
-                            offset: row_pos,
+                            offset: row_position,
                             detail: MACHINE_RECORD_BYTES
                         },
                     _ -> {
@@ -1002,18 +1009,18 @@ public machine encode_aligned_machine_summaries(
 }
 
 public machine decode_aligned_machine_summaries(
-    digest_enc: @mutable |de|::DomainDigestEncoder,
+    digest_enc: @mutable |digest_encoder|::DomainDigestEncoder,
     encoded: @[u8],
     account: @mutable |loading|::LoadAccount,
     machines_out: @mutable [MachineSummary]
 ) -> AlignedMachineSummaryDecodeResult {
-    let charge_hdr: |loading|::LoadChargeResult = |loading|::load_account_charge(
+    let charge_header: |loading|::LoadChargeResult = |loading|::load_account_charge(
         |loading|::LoadAccount { limit: account.limit, used: account.used },
         encoded.length
     );
-    account.used = charge_hdr.account.used;
+    account.used = charge_header.account.used;
     let outcome: AlignedMachineSummaryDecodeResult = match {
-        charge_hdr.status != |loading|::LOAD_OK ->
+        charge_header.status != |loading|::LOAD_OK ->
             AlignedMachineSummaryDecodeResult {
                 status: SUMMARY_ERR_WORK_EXHAUSTED,
                 header: aligned_machine_summary_header_empty(),
@@ -1036,18 +1043,18 @@ public machine decode_aligned_machine_summaries(
     outcome
 
     machine decode_after_magic(
-        digest_enc: @mutable |de|::DomainDigestEncoder,
+        digest_enc: @mutable |digest_encoder|::DomainDigestEncoder,
         encoded: @[u8],
         machines_out: @mutable [MachineSummary]
     ) -> AlignedMachineSummaryDecodeResult
         requires encoded.length >= ALIGNED_MACHINE_SUMMARY_HEADER_BYTES
     {
         mutable cursor: |slab|::AlignedSlabCursor = |slab|::slab_cursor_open(encoded.length);
-        let hdr_read: |slab|::SlabHeaderRead = |slab|::slab_cursor_header(@mutable cursor, encoded, @ALIGNED_MACHINE_SUMMARY_MAGIC);
-        let outcome: AlignedMachineSummaryDecodeResult = match hdr_read.status.code != |slab|::SLAB_OK {
+        let header_read: |slab|::SlabHeaderRead = |slab|::slab_cursor_header(@mutable cursor, encoded, @ALIGNED_MACHINE_SUMMARY_MAGIC);
+        let outcome: AlignedMachineSummaryDecodeResult = match header_read.status.code != |slab|::SLAB_OK {
             true ->
                 AlignedMachineSummaryDecodeResult {
-                    status: match hdr_read.status.code == |slab|::SLAB_ERR_WRONG_MAGIC {
+                    status: match header_read.status.code == |slab|::SLAB_ERR_WRONG_MAGIC {
                         true -> SUMMARY_ERR_INVALID_MAGIC,
                         _ -> SUMMARY_ERR_TRUNCATED
                     },
@@ -1055,16 +1062,16 @@ public machine decode_aligned_machine_summaries(
                     machines_written: 0u64
                 },
             _ -> {
-                let format_marker: u16 = hdr_read.header.format_marker;
-                let vocabulary_marker: u16 = hdr_read.header.vocabulary_marker;
-                let machine_count_u32: u32 = hdr_read.header.row_count;
+                let format_marker: u16 = header_read.header.format_marker;
+                let vocabulary_marker: u16 = header_read.header.vocabulary_marker;
+                let machine_count_u32: u32 = header_read.header.row_count;
                 let fp_span: |slab|::SlabSpanRead = |slab|::slab_cursor_take(@mutable cursor, 32u64);
                 let abi_span: |slab|::SlabSpanRead = |slab|::slab_cursor_take(@mutable cursor, 32u64);
                 let content_span: |slab|::SlabSpanRead = |slab|::slab_cursor_take(@mutable cursor, 32u64);
-                let table_len_read: |slab|::SlabU64Read = |slab|::slab_cursor_u64(@mutable cursor, encoded);
+                let table_length_read: |slab|::SlabU64Read = |slab|::slab_cursor_u64(@mutable cursor, encoded);
                 let reserved_read: |slab|::SlabU64Read = |slab|::slab_cursor_u64(@mutable cursor, encoded);
                 match fp_span.status.code != |slab|::SLAB_OK || abi_span.status.code != |slab|::SLAB_OK || content_span.status.code != |slab|::SLAB_OK
-                        || table_len_read.status.code != |slab|::SLAB_OK || reserved_read.status.code != |slab|::SLAB_OK || fp_span.start != 16u64
+                        || table_length_read.status.code != |slab|::SLAB_OK || reserved_read.status.code != |slab|::SLAB_OK || fp_span.start != 16u64
                         || abi_span.start != 48u64 || content_span.start != 80u64 || cursor.offset != ALIGNED_MACHINE_SUMMARY_HEADER_BYTES {
                     true ->
                         AlignedMachineSummaryDecodeResult {
@@ -1076,7 +1083,7 @@ public machine decode_aligned_machine_summaries(
                         let program_fingerprint: [u8; 32] = read_bytes32(encoded, 16u64);
                         let abi_hash: [u8; 32] = read_bytes32(encoded, 48u64);
                         let content_sha256: [u8; 32] = read_bytes32(encoded, 80u64);
-                        let table_byte_len: u64 = table_len_read.value;
+                        let table_byte_len: u64 = table_length_read.value;
                         let reserved_ok: bool8 = reserved_read.value == 0u64;
                         let zero32: [u8; 32] = |loading|::bytes32_zero();
                         let expected_table_bytes: u64 = (machine_count_u32 as u64) * MACHINE_RECORD_BYTES;

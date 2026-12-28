@@ -73,9 +73,9 @@ fn wrapping_equality_implications_preserve_modular_zero_without_division() {
             multiply(word, literal(word, 2), y),
         );
         assert_eq!(super::implies(&doubled, &equation), Ok(false));
-        let ty = ScalarType::Integer(word);
+        let integer_type = ScalarType::Integer(word);
         let subjects = (1..=3)
-            .map(|n| (ValueId::new(n).unwrap(), ty))
+            .map(|n| (ValueId::new(n).unwrap(), integer_type))
             .collect::<Vec<_>>();
         let theorem = Proposition::Implication {
             premise: Box::new(sum),

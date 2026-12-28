@@ -198,19 +198,19 @@ fn compute_ssa_const_u64_into(
         }
         let mut head = 0usize;
         while head < worklist.len() {
-            let src_index = worklist[head] as usize;
+            let source_index = worklist[head] as usize;
             head += 1;
-            let Some(const_value) = const_u64[src_index] else {
+            let Some(const_value) = const_u64[source_index] else {
                 continue;
             };
-            let start = csr_offsets[src_index] as usize;
-            let end = csr_offsets[src_index + 1] as usize;
+            let start = csr_offsets[source_index] as usize;
+            let end = csr_offsets[source_index + 1] as usize;
             for &edge_index in &csr_edge_indices[start..end] {
-                let dst_idx = copy_edges[edge_index as usize].1.0 as usize;
-                if dst_idx < vreg_count && const_u64[dst_idx].is_none() {
-                    const_u64[dst_idx] = Some(const_value);
-                    if csr_offsets[dst_idx] < csr_offsets[dst_idx + 1] {
-                        worklist.push(dst_idx as u32);
+                let destination_index = copy_edges[edge_index as usize].1.0 as usize;
+                if destination_index < vreg_count && const_u64[destination_index].is_none() {
+                    const_u64[destination_index] = Some(const_value);
+                    if csr_offsets[destination_index] < csr_offsets[destination_index + 1] {
+                        worklist.push(destination_index as u32);
                     }
                 }
             }

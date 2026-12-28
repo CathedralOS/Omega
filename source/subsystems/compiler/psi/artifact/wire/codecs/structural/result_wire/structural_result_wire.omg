@@ -223,10 +223,10 @@ public machine encode_establishment(
     let outcome: WireCursor = match est.domain == 0u64 {
         true -> WireCursor { code: ERR_ZERO_IDENTITY, offset: offset },
         false -> {
-            let first_value: WireCursor = write_u64_le(buffer, offset, est.domain);
-            match first_value.code == OK {
-                false -> first_value,
-                true -> encode_route_index(buffer, first_value.offset, est.route)
+            let after_domain: WireCursor = write_u64_le(buffer, offset, est.domain);
+            match after_domain.code == OK {
+                false -> after_domain,
+                true -> encode_route_index(buffer, after_domain.offset, est.route)
             }
         }
     };
@@ -238,21 +238,21 @@ public machine decode_establishment(
     offset: u64
 ) -> DecodeEstablishment {
     let fallback: Establishment = Establishment { domain: 0u64, route: 0u32 };
-    let first_value: ReadU64 = read_u64_le(buffer, offset);
-    let outcome: DecodeEstablishment = match first_value.code == OK {
-        false -> DecodeEstablishment { code: first_value.code, offset: offset, value: fallback },
+    let domain_read: ReadU64 = read_u64_le(buffer, offset);
+    let outcome: DecodeEstablishment = match domain_read.code == OK {
+        false -> DecodeEstablishment { code: domain_read.code, offset: offset, value: fallback },
         true ->
-            match first_value.value == 0u64 {
+            match domain_read.value == 0u64 {
                 true -> DecodeEstablishment { code: ERR_ZERO_IDENTITY, offset: offset, value: fallback },
                 false -> {
-                    let second_value: ReadU32 = decode_route_index(buffer, first_value.offset);
-                    match second_value.code == OK {
-                        false -> DecodeEstablishment { code: second_value.code, offset: offset, value: fallback },
+                    let route_read: ReadU32 = decode_route_index(buffer, domain_read.offset);
+                    match route_read.code == OK {
+                        false -> DecodeEstablishment { code: route_read.code, offset: offset, value: fallback },
                         true ->
                             DecodeEstablishment {
                                 code: OK,
-                                offset: second_value.offset,
-                                value: Establishment { domain: first_value.value, route: second_value.value }
+                                offset: route_read.offset,
+                                value: Establishment { domain: domain_read.value, route: route_read.value }
                             }
                     }
                 }
@@ -272,14 +272,14 @@ public machine encode_operation_result_prefix(
             match prefix.multiplicity < TAG_MULTIPLICITY_UNRESTRICTED || prefix.multiplicity > TAG_MULTIPLICITY_LINEAR {
                 true -> WireCursor { code: ERR_INVALID_MULTIPLICITY, offset: offset },
                 false -> {
-                    let first_value: WireCursor = write_u64_le(buffer, offset, prefix.slot_id);
-                    match first_value.code == OK {
-                        false -> first_value,
+                    let after_slot_id: WireCursor = write_u64_le(buffer, offset, prefix.slot_id);
+                    match after_slot_id.code == OK {
+                        false -> after_slot_id,
                         true -> {
-                            let second_value: WireCursor = write_u64_le(buffer, first_value.offset, prefix.structural_type);
-                            match second_value.code == OK {
-                                false -> second_value,
-                                true -> write_u8(buffer, second_value.offset, prefix.multiplicity)
+                            let after_structural_type: WireCursor = write_u64_le(buffer, after_slot_id.offset, prefix.structural_type);
+                            match after_structural_type.code == OK {
+                                false -> after_structural_type,
+                                true -> write_u8(buffer, after_structural_type.offset, prefix.multiplicity)
                             }
                         }
                     }
@@ -303,32 +303,32 @@ public machine decode_operation_result_prefix(
     mutable slot_id: u64 = 0u64;
     mutable structural_type: u64 = 0u64;
     mutable multiplicity: u8 = TAG_MULTIPLICITY_UNRESTRICTED;
-    let first_value: ReadU64 = read_u64_le(buffer, current);
+    let slot_id_read: ReadU64 = read_u64_le(buffer, current);
     match {
-        first_value.code != OK -> {
-            code = first_value.code;
+        slot_id_read.code != OK -> {
+            code = slot_id_read.code;
         },
-        first_value.value == 0u64 -> {
+        slot_id_read.value == 0u64 -> {
             code = ERR_ZERO_IDENTITY;
         },
         _ -> {
-            slot_id = first_value.value;
-            current = first_value.offset;
+            slot_id = slot_id_read.value;
+            current = slot_id_read.offset;
         }
     };
     match code == OK {
         true -> {
-            let second_value: ReadU64 = read_u64_le(buffer, current);
+            let structural_type_read: ReadU64 = read_u64_le(buffer, current);
             match {
-                second_value.code != OK -> {
-                    code = second_value.code;
+                structural_type_read.code != OK -> {
+                    code = structural_type_read.code;
                 },
-                second_value.value == 0u64 -> {
+                structural_type_read.value == 0u64 -> {
                     code = ERR_ZERO_IDENTITY;
                 },
                 _ -> {
-                    structural_type = second_value.value;
-                    current = second_value.offset;
+                    structural_type = structural_type_read.value;
+                    current = structural_type_read.offset;
                 }
             };
         },
@@ -336,17 +336,17 @@ public machine decode_operation_result_prefix(
     };
     match code == OK {
         true -> {
-            let r2: ReadU8 = read_u8(buffer, current);
+            let multiplicity_read: ReadU8 = read_u8(buffer, current);
             match {
-                r2.code != OK -> {
-                    code = r2.code;
+                multiplicity_read.code != OK -> {
+                    code = multiplicity_read.code;
                 },
-                r2.value < TAG_MULTIPLICITY_UNRESTRICTED || r2.value > TAG_MULTIPLICITY_LINEAR -> {
+                multiplicity_read.value < TAG_MULTIPLICITY_UNRESTRICTED || multiplicity_read.value > TAG_MULTIPLICITY_LINEAR -> {
                     code = ERR_INVALID_MULTIPLICITY;
                 },
                 _ -> {
-                    multiplicity = r2.value;
-                    current = r2.offset;
+                    multiplicity = multiplicity_read.value;
+                    current = multiplicity_read.offset;
                 }
             };
         },
@@ -537,40 +537,41 @@ machine result_code(
 
 machine write_u64_le_after(
     buffer: @mutable [u8],
-    prev: WireCursor,
+    previous: WireCursor,
     value: u64
 ) -> WireCursor {
-    transition prev.code == OK {
-        false -> prev,
-        true -> write_u64_le(buffer, prev.offset, value)
+    transition previous.code == OK {
+        false -> previous,
+        true -> write_u64_le(buffer, previous.offset, value)
     }
 }
 
 machine write_u32_le_after(
     buffer: @mutable [u8],
-    prev: WireCursor,
+    previous: WireCursor,
     value: u32
 ) -> WireCursor {
-    transition prev.code == OK {
-        false -> prev,
-        true -> write_u32_le(buffer, prev.offset, value)
+    transition previous.code == OK {
+        false -> previous,
+        true -> write_u32_le(buffer, previous.offset, value)
     }
 }
 
 public machine encode_qualification_change_header(
     buffer: @mutable [u8],
     offset: u64,
-    hdr: QualificationChangeHeader
+    qualification_change_header: QualificationChangeHeader
 ) -> WireCursor {
-    let outcome: WireCursor = match hdr.machine_id == 0u64 || hdr.edge_id == 0u64 || hdr.source_id == 0u64 || hdr.destination_id == 0u64 {
+    let outcome: WireCursor = match qualification_change_header.machine_id == 0u64 || qualification_change_header.edge_id == 0u64 || qualification_change_header.source_id == 0u64
+            || qualification_change_header.destination_id == 0u64 {
         true -> WireCursor { code: ERR_ZERO_IDENTITY, offset: offset },
         false -> {
-            let first_value: WireCursor = write_u64_le(buffer, offset, hdr.machine_id);
-            let second_value: WireCursor = write_u64_le_after(buffer, first_value, hdr.edge_id);
-            let r2: WireCursor = write_u32_le_after(buffer, second_value, hdr.argument_ordinal);
-            let r3: WireCursor = write_u64_le_after(buffer, r2, hdr.source_id);
-            let r4: WireCursor = write_u64_le_after(buffer, r3, hdr.destination_id);
-            write_u32_le_after(buffer, r4, hdr.establishment_count)
+            let after_machine_id: WireCursor = write_u64_le(buffer, offset, qualification_change_header.machine_id);
+            let after_edge_id: WireCursor = write_u64_le_after(buffer, after_machine_id, qualification_change_header.edge_id);
+            let after_argument_ordinal: WireCursor = write_u32_le_after(buffer, after_edge_id, qualification_change_header.argument_ordinal);
+            let after_source_id: WireCursor = write_u64_le_after(buffer, after_argument_ordinal, qualification_change_header.source_id);
+            let after_destination_id: WireCursor = write_u64_le_after(buffer, after_source_id, qualification_change_header.destination_id);
+            write_u32_le_after(buffer, after_destination_id, qualification_change_header.establishment_count)
         }
     };
     outcome
@@ -585,17 +586,17 @@ machine read_nonzero_id_step(
     match $code == OK {
         false -> {},
         true -> {
-            let read_res: ReadU64 = read_u64_le(buffer, $current);
+            let read_result: ReadU64 = read_u64_le(buffer, $current);
             match {
-                read_res.code != OK -> {
-                    $code = read_res.code;
+                read_result.code != OK -> {
+                    $code = read_result.code;
                 },
-                read_res.value == 0u64 -> {
+                read_result.value == 0u64 -> {
                     $code = ERR_ZERO_IDENTITY;
                 },
                 _ -> {
-                    $out_value = read_res.value;
-                    $current = read_res.offset;
+                    $out_value = read_result.value;
+                    $current = read_result.offset;
                 }
             };
         }
@@ -611,14 +612,14 @@ machine read_u32_step(
     match $code == OK {
         false -> {},
         true -> {
-            let read_res: ReadU32 = read_u32_le(buffer, $current);
-            match read_res.code != OK {
+            let read_result: ReadU32 = read_u32_le(buffer, $current);
+            match read_result.code != OK {
                 true -> {
-                    $code = read_res.code;
+                    $code = read_result.code;
                 },
                 false -> {
-                    $out_value = read_res.value;
-                    $current = read_res.offset;
+                    $out_value = read_result.value;
+                    $current = read_result.offset;
                 }
             };
         }

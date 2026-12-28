@@ -1,5 +1,5 @@
-use filesystem/filesystem.omg as fs;
-use virtual_memory/virtual_memory.omg as vm;
+use filesystem/filesystem.omg;
+use virtual_memory/virtual_memory.omg;
 use {omega}/language/core/authority/filesystem_authority.omg as authority;
 use {omega}/language/core/memory/access.omg;
 use {omega}/language/core/memory/layout.omg;
@@ -48,20 +48,20 @@ public data MapResult {
 
 boundary trait NativeMapping {
     machine install(
-        file: |fs|::File,
+        file: |filesystem|::File,
         offset: u64,
         length: u64
     ) -> u64
         blocks?
-        reaches |vm|::OsPageMemory + |authority|::FilesystemContentRead;
+        reaches |virtual_memory|::OsPageMemory + |authority|::FilesystemContentRead;
 
     machine install_shared(
-        file: |fs|::File,
+        file: |filesystem|::File,
         offset: u64,
         length: u64
     ) -> u64
         blocks?
-        reaches |vm|::OsPageMemory + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite;
+        reaches |virtual_memory|::OsPageMemory + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite;
 
     machine store_bytes(
         base: u64,
@@ -91,39 +91,39 @@ boundary trait NativeMapping {
         length: u64
     ) -> bool8
         blocks?
-        reaches |vm|::OsPageMemory;
+        reaches |virtual_memory|::OsPageMemory;
 }
 
 // Map a nonempty regular file read-only at an OS-chosen address.
 public machine map(
-    file: |fs|::File
+    file: |filesystem|::File
 ) -> MapResult
     blocks?
-    reaches |vm|::OsPageMemory + |authority|::FilesystemContentRead + |authority|::FilesystemMetadataQuery
+    reaches |virtual_memory|::OsPageMemory + |authority|::FilesystemContentRead + |authority|::FilesystemMetadataQuery
 {
     blocks? map_checked(file, 0, 0, true)
 }
 
 public machine map_range(
-    file: |fs|::File,
+    file: |filesystem|::File,
     offset: u64,
     length: u64
 ) -> MapResult
     blocks?
-    reaches |vm|::OsPageMemory + |authority|::FilesystemContentRead + |authority|::FilesystemMetadataQuery
+    reaches |virtual_memory|::OsPageMemory + |authority|::FilesystemContentRead + |authority|::FilesystemMetadataQuery
 {
     blocks? map_checked(file, offset, length, false)
 }
 
 machine file_size(
-    file: |fs|::File
+    file: |filesystem|::File
 ) -> u64
     blocks?
     reaches |authority|::FilesystemMetadataQuery
 {
-    let outcome: u64 = match blocks? |fs|::Filesystem::metadata(file) {
-        |fs|::MetadataResult::Ok { meta } ->
-            match |fs|::metadata_is_file(@meta) && meta.length > 0 {
+    let outcome: u64 = match blocks? |filesystem|::Filesystem::metadata(file) {
+        |filesystem|::MetadataResult::Ok { meta } ->
+            match |filesystem|::metadata_is_file(@meta) && meta.length > 0 {
                 true -> meta.length as u64,
                 false -> 0
             },
@@ -156,13 +156,13 @@ machine aligned_span(
 }
 
 machine map_checked(
-    file: |fs|::File,
+    file: |filesystem|::File,
     offset: u64,
     requested: u64,
     whole: bool8
 ) -> MapResult
     blocks?
-    reaches |vm|::OsPageMemory + |authority|::FilesystemContentRead + |authority|::FilesystemMetadataQuery
+    reaches |virtual_memory|::OsPageMemory + |authority|::FilesystemContentRead + |authority|::FilesystemMetadataQuery
 {
     let size: u64 = blocks? file_size(file);
     let length: u64 = match whole {
@@ -176,7 +176,7 @@ machine map_checked(
     }
 
     machine install(
-        file: |fs|::File,
+        file: |filesystem|::File,
         start: u64,
         mapped_length: u64,
         length: u64,
@@ -190,12 +190,12 @@ machine map_checked(
 }
 
 public machine map_writable(
-    file: |fs|::File,
+    file: |filesystem|::File,
     offset: u64,
     length: u64
 ) -> MapResult
     blocks?
-    reaches |vm|::OsPageMemory + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery
+    reaches |virtual_memory|::OsPageMemory + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery
 {
     let size: u64 = blocks? file_size(file);
     let span: Span = aligned_span(size, offset, length);
@@ -205,7 +205,7 @@ public machine map_writable(
     }
 
     machine install(
-        file: |fs|::File,
+        file: |filesystem|::File,
         start: u64,
         mapped_length: u64,
         length: u64,
@@ -226,7 +226,7 @@ machine install_view(
     writable: bool8
 ) -> MapResult
     blocks?
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     transition {
         origin == 0 -> MapResult::Error,
@@ -315,7 +315,7 @@ public machine unmap(
     mapping: Mapping
 ) -> bool8
     blocks?
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let released: bool8 = blocks? NativeMapping::release(mapping.region.origin, mapping.region.mapped_length);
     let Mapping { region } = move mapping;

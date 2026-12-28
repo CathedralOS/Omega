@@ -2,7 +2,7 @@
 // validation for admitted layout plans.
 // Mirrors `source-rust/subsystems/interpreter/memory/materialization/materialization.rs`.
 
-use fragment_writes.omg as fw;
+use fragment_writes.omg;
 
 public const MAT_OK: u8 = 0u8;
 public const MAT_ERR_BUFFER_TOO_SHORT: u8 = 1u8;
@@ -71,7 +71,7 @@ public machine copy_slice_loop(
     match (index >= count) {
         true -> {},
         false -> {
-            match (src_start > |fw|::U64_MAX_VALUE - index || dst_start > |fw|::U64_MAX_VALUE - index) {
+            match (src_start > |fragment_writes|::U64_MAX_VALUE - index || dst_start > |fragment_writes|::U64_MAX_VALUE - index) {
                 true -> {},
                 false -> {
                     let sp: u64 = src_start + index;
@@ -232,8 +232,8 @@ public machine verify_repeated_offsets_loop(
                     match (index == 0u64) {
                         true -> verify_repeated_offsets_loop(offsets, count, stride, element_align, index + 1u64),
                         false -> {
-                            let prev: u64 = offsets[index - 1u64];
-                            match (current < prev || current - prev != stride) {
+                            let previous: u64 = offsets[index - 1u64];
+                            match (current < previous || current - previous != stride) {
                                 true -> false,
                                 false -> verify_repeated_offsets_loop(offsets, count, stride, element_align, index + 1u64)
                             }
@@ -286,7 +286,7 @@ machine any_occupied_loop(
     let outcome: bool8 = match (index >= byte_length) {
         true -> false,
         false -> {
-            match (start > |fw|::U64_MAX_VALUE - index) {
+            match (start > |fragment_writes|::U64_MAX_VALUE - index) {
                 true -> true,
                 false -> {
                     let position: u64 = start + index;
@@ -318,7 +318,7 @@ machine mark_occupied_loop(
     match (index >= byte_length) {
         true -> {},
         false -> {
-            match (start > |fw|::U64_MAX_VALUE - index) {
+            match (start > |fragment_writes|::U64_MAX_VALUE - index) {
                 true -> {},
                 false -> {
                     let position: u64 = start + index;
@@ -338,9 +338,9 @@ machine mark_occupied_loop(
 machine preflight_claim_fragment_bits_loop(
     occupied: @[u8],
     fragment_bits: @[u8],
-    layout_byte_len: u64,
+    layout_byte_length: u64,
     byte_order: u8,
-    fragment: |fw|::ScalarFragment,
+    fragment: |fragment_writes|::ScalarFragment,
     bit: u64,
     end_bit: u64
 ) -> u8
@@ -352,29 +352,30 @@ machine preflight_claim_fragment_bits_loop(
         false -> {
             let cw_bytes: u64 = fragment.container_width_bits / 8u64;
             let bit_byte: u64 = bit / 8u64;
-            match (byte_order > |fw|::BYTE_ORDER_BIG || (byte_order != |fw|::BYTE_ORDER_LITTLE && (cw_bytes == 0u64 || bit_byte >= cw_bytes))) {
+            match (byte_order > |fragment_writes|::BYTE_ORDER_BIG || (byte_order != |fragment_writes|::BYTE_ORDER_LITTLE && (cw_bytes == 0u64
+                    || bit_byte >= cw_bytes))) {
                 true -> MAT_ERR_OUT_OF_BOUNDS,
                 false -> {
                     let rel_byte: u64 = relative_fragment_byte(byte_order, cw_bytes, bit_byte);
-                    match (fragment.container_byte_offset > |fw|::U64_MAX_VALUE - rel_byte) {
+                    match (fragment.container_byte_offset > |fragment_writes|::U64_MAX_VALUE - rel_byte) {
                         true -> MAT_ERR_OUT_OF_BOUNDS,
                         false -> {
-                            let phys_byte: u64 = fragment.container_byte_offset + rel_byte;
-                            match (phys_byte >= layout_byte_len || phys_byte >= occupied.length || phys_byte >= fragment_bits.length) {
+                            let physical_byte: u64 = fragment.container_byte_offset + rel_byte;
+                            match (physical_byte >= layout_byte_length || physical_byte >= occupied.length || physical_byte >= fragment_bits.length) {
                                 true -> MAT_ERR_OUT_OF_BOUNDS,
                                 false -> {
-                                    match (occupied[phys_byte] != 0u8) {
+                                    match (occupied[physical_byte] != 0u8) {
                                         true -> MAT_ERR_OVERLAP_WHOLE,
                                         false -> {
                                             let bit_in_byte: u8 = (bit % 8u64) as u8;
                                             let mask: u8 = 1u8 << bit_in_byte;
-                                            match ((fragment_bits[phys_byte] & mask) != 0u8) {
+                                            match ((fragment_bits[physical_byte] & mask) != 0u8) {
                                                 true -> MAT_ERR_OVERLAP_FRAGMENT,
                                                 false ->
                                                     preflight_claim_fragment_bits_loop(
                                                         occupied,
                                                         fragment_bits,
-                                                        layout_byte_len,
+                                                        layout_byte_length,
                                                         byte_order,
                                                         fragment,
                                                         bit + 1u64,
@@ -396,9 +397,9 @@ machine preflight_claim_fragment_bits_loop(
 
 machine commit_claim_fragment_bits_loop(
     fragment_bits: @mutable [u8],
-    layout_byte_len: u64,
+    layout_byte_length: u64,
     byte_order: u8,
-    fragment: |fw|::ScalarFragment,
+    fragment: |fragment_writes|::ScalarFragment,
     bit: u64,
     end_bit: u64
 )
@@ -411,17 +412,17 @@ machine commit_claim_fragment_bits_loop(
             let cw_bytes: u64 = fragment.container_width_bits / 8u64;
             let bit_byte: u64 = bit / 8u64;
             let rel_byte: u64 = relative_fragment_byte(byte_order, cw_bytes, bit_byte);
-            match (fragment.container_byte_offset > |fw|::U64_MAX_VALUE - rel_byte) {
+            match (fragment.container_byte_offset > |fragment_writes|::U64_MAX_VALUE - rel_byte) {
                 true -> {},
                 false -> {
-                    let phys_byte: u64 = fragment.container_byte_offset + rel_byte;
-                    match (phys_byte >= layout_byte_len || phys_byte >= fragment_bits.length) {
+                    let physical_byte: u64 = fragment.container_byte_offset + rel_byte;
+                    match (physical_byte >= layout_byte_length || physical_byte >= fragment_bits.length) {
                         true -> {},
                         false -> {
                             let bit_in_byte: u8 = (bit % 8u64) as u8;
                             let mask: u8 = 1u8 << bit_in_byte;
-                            fragment_bits[phys_byte] = fragment_bits[phys_byte] | mask;
-                            commit_claim_fragment_bits_loop(fragment_bits, layout_byte_len, byte_order, fragment, bit + 1u64, end_bit)
+                            fragment_bits[physical_byte] = fragment_bits[physical_byte] | mask;
+                            commit_claim_fragment_bits_loop(fragment_bits, layout_byte_length, byte_order, fragment, bit + 1u64, end_bit)
                         }
                     }
                 }
@@ -437,13 +438,13 @@ public machine claim_fragment_bits_loop(
     fragment_bits: @mutable [u8],
     layout_byte_len: u64,
     byte_order: u8,
-    fragment: |fw|::ScalarFragment,
+    fragment: |fragment_writes|::ScalarFragment,
     bit: u64,
     end_bit: u64
 ) -> u8
     requires bit <= end_bit
 {
-    let outcome: u8 = match (byte_order > |fw|::BYTE_ORDER_BIG) {
+    let outcome: u8 = match (byte_order > |fragment_writes|::BYTE_ORDER_BIG) {
         true -> MAT_ERR_INVALID_FRAGMENT,
         false -> {
             let preflight: u8 = preflight_claim_fragment_bits_loop(occupied, @fragment_bits[..], layout_byte_len, byte_order, fragment, bit, end_bit);
@@ -464,7 +465,7 @@ machine relative_fragment_byte(
     cw_bytes: u64,
     bit_byte: u64
 ) -> u64 {
-    let outcome: u64 = match (byte_order == |fw|::BYTE_ORDER_LITTLE) {
+    let outcome: u64 = match (byte_order == |fragment_writes|::BYTE_ORDER_LITTLE) {
         true -> bit_byte,
         false -> {
             match (cw_bytes > bit_byte) {
@@ -480,27 +481,27 @@ machine relative_fragment_byte(
 
 machine offset_overlaps_earlier_loop(
     offsets: @[u64],
-    start_idx: u64,
+    start_index: u64,
     limit: u64,
     chunk_size: u64,
     target_start: u64,
     target_end: u64
 ) -> bool8
-    requires start_idx <= limit
+    requires start_index <= limit
     requires limit <= offsets.length
-    terminates by limit - start_idx
+    terminates by limit - start_index
 {
-    let outcome: bool8 = match (start_idx >= limit) {
+    let outcome: bool8 = match (start_index >= limit) {
         true -> false,
         false -> {
-            let earlier_start: u64 = offsets[start_idx];
-            match (earlier_start > |fw|::U64_MAX_VALUE - chunk_size) {
+            let earlier_start: u64 = offsets[start_index];
+            match (earlier_start > |fragment_writes|::U64_MAX_VALUE - chunk_size) {
                 true -> true,
                 false -> {
                     let earlier_end: u64 = earlier_start + chunk_size;
                     match (earlier_start < target_end && target_start < earlier_end) {
                         true -> true,
-                        false -> offset_overlaps_earlier_loop(offsets, start_idx + 1u64, limit, chunk_size, target_start, target_end)
+                        false -> offset_overlaps_earlier_loop(offsets, start_index + 1u64, limit, chunk_size, target_start, target_end)
                     }
                 }
             }
@@ -511,16 +512,16 @@ machine offset_overlaps_earlier_loop(
 
 machine preflight_stage_at_field_offsets_loop(
     offsets: @[u64],
-    start_idx: u64,
+    start_index: u64,
     offset_count: u64,
     chunk_size: u64,
-    src_bytes_len: u64,
-    src_start: u64,
-    layout_byte_len: u64,
+    source_bytes_length: u64,
+    source_start: u64,
+    layout_byte_length: u64,
     occupied: @[u8],
     index: u64
 ) -> u8
-    requires start_idx <= index
+    requires start_index <= index
     requires index <= offset_count
     requires offset_count <= offsets.length
     terminates by offset_count - index
@@ -529,16 +530,16 @@ machine preflight_stage_at_field_offsets_loop(
         true -> MAT_OK,
         false -> {
             let offset: u64 = offsets[index];
-            match (offset > |fw|::U64_MAX_VALUE - chunk_size || offset + chunk_size > layout_byte_len) {
+            match (offset > |fragment_writes|::U64_MAX_VALUE - chunk_size || offset + chunk_size > layout_byte_length) {
                 true -> MAT_ERR_OUT_OF_BOUNDS,
                 false -> {
-                    match (src_start > |fw|::U64_MAX_VALUE - chunk_size || src_start + chunk_size > src_bytes_len) {
+                    match (source_start > |fragment_writes|::U64_MAX_VALUE - chunk_size || source_start + chunk_size > source_bytes_length) {
                         true -> MAT_ERR_BUFFER_TOO_SHORT,
                         false -> {
                             let target_end: u64 = offset + chunk_size;
                             match (any_occupied_loop(occupied, offset, chunk_size, 0u64) || offset_overlaps_earlier_loop(
                                     offsets,
-                                    start_idx,
+                                    start_index,
                                     index,
                                     chunk_size,
                                     offset,
@@ -548,12 +549,12 @@ machine preflight_stage_at_field_offsets_loop(
                                 false ->
                                     preflight_stage_at_field_offsets_loop(
                                         offsets,
-                                        start_idx,
+                                        start_index,
                                         offset_count,
                                         chunk_size,
-                                        src_bytes_len,
-                                        src_start + chunk_size,
-                                        layout_byte_len,
+                                        source_bytes_length,
+                                        source_start + chunk_size,
+                                        layout_byte_length,
                                         occupied,
                                         index + 1u64
                                     )
@@ -571,8 +572,8 @@ machine apply_stage_at_field_offsets_loop(
     offsets: @[u64],
     offset_count: u64,
     chunk_size: u64,
-    src_bytes: @[u8],
-    src_start: u64,
+    source_bytes: @[u8],
+    source_start: u64,
     destination: @mutable [u8],
     occupied: @mutable [u8],
     index: u64
@@ -585,12 +586,21 @@ machine apply_stage_at_field_offsets_loop(
         true -> {},
         false -> {
             let offset: u64 = offsets[index];
-            copy_slice_loop(src_bytes, src_start, destination, offset, chunk_size, 0u64);
+            copy_slice_loop(source_bytes, source_start, destination, offset, chunk_size, 0u64);
             mark_occupied_loop(occupied, offset, chunk_size, 0u64);
-            match (src_start > |fw|::U64_MAX_VALUE - chunk_size) {
+            match (source_start > |fragment_writes|::U64_MAX_VALUE - chunk_size) {
                 true -> {},
                 false ->
-                    apply_stage_at_field_offsets_loop(offsets, offset_count, chunk_size, src_bytes, src_start + chunk_size, destination, occupied, index + 1u64)
+                    apply_stage_at_field_offsets_loop(
+                        offsets,
+                        offset_count,
+                        chunk_size,
+                        source_bytes,
+                        source_start + chunk_size,
+                        destination,
+                        occupied,
+                        index + 1u64
+                    )
             }
         }
     };
@@ -652,18 +662,18 @@ public machine apply_scalar_entry(
     bytes: @mutable [u8],
     layout_byte_len: u64,
     byte_order: u8,
-    entry: |fw|::LayoutEntry,
+    entry: |fragment_writes|::LayoutEntry,
     width_bits: u64,
     value: u64
 ) -> u8 {
-    let frag_res: |fw|::ScalarFragmentResult = |fw|::scalar_fragment(entry, width_bits);
-    let outcome: u8 = match (!frag_res.ok) {
+    let fragment_res: |fragment_writes|::ScalarFragmentResult = |fragment_writes|::scalar_fragment(entry, width_bits);
+    let outcome: u8 = match (!fragment_res.ok) {
         true -> MAT_ERR_INVALID_FRAGMENT,
         false -> {
-            match (!|fw|::validate_fragment(layout_byte_len, frag_res.fragment)) {
+            match (!|fragment_writes|::validate_fragment(layout_byte_len, fragment_res.fragment)) {
                 true -> MAT_ERR_INVALID_FRAGMENT,
                 false -> {
-                    match (|fw|::apply_fragment(bytes, layout_byte_len, byte_order, frag_res.fragment, value)) {
+                    match (|fragment_writes|::apply_fragment(bytes, layout_byte_len, byte_order, fragment_res.fragment, value)) {
                         true -> MAT_OK,
                         false -> MAT_ERR_INVALID_FRAGMENT
                     }
@@ -677,15 +687,15 @@ public machine apply_scalar_entry(
 // Decodes a single scalar field directly from matching entries in `entries[0..entry_count]`.
 // Zero intermediate layout clone or BTreeMap allocation (mirrors our backported fast path).
 machine decode_single_scalar_loop(
-    entries: @[|fw|::LayoutEntry],
+    entries: @[|fragment_writes|::LayoutEntry],
     entry_count: u64,
     field_key: u64,
     width_bits: u64,
-    layout_byte_len: u64,
+    layout_byte_length: u64,
     byte_order: u8,
     source: @[u8],
     index: u64,
-    acc_val: u64,
+    acc_value: u64,
     covered: u64,
     found_any: bool8
 ) -> ScalarDecodeResult
@@ -697,16 +707,16 @@ machine decode_single_scalar_loop(
             match (!found_any) {
                 true -> ScalarDecodeResult { status: MAT_ERR_ABSENT_FIELD, value: 0u64 },
                 false -> {
-                    let expected_mask: u64 = |fw|::low_mask(width_bits);
+                    let expected_mask: u64 = |fragment_writes|::low_mask(width_bits);
                     match (covered != expected_mask) {
                         true -> ScalarDecodeResult { status: MAT_ERR_INCOMPLETE_COVERAGE, value: 0u64 },
-                        false -> ScalarDecodeResult { status: MAT_OK, value: acc_val }
+                        false -> ScalarDecodeResult { status: MAT_OK, value: acc_value }
                     }
                 }
             }
         },
         false -> {
-            let entry: |fw|::LayoutEntry = entries[index];
+            let entry: |fragment_writes|::LayoutEntry = entries[index];
             match (entry.field_key != field_key) {
                 true ->
                     decode_single_scalar_loop(
@@ -714,47 +724,50 @@ machine decode_single_scalar_loop(
                         entry_count,
                         field_key,
                         width_bits,
-                        layout_byte_len,
+                        layout_byte_length,
                         byte_order,
                         source,
                         index + 1u64,
-                        acc_val,
+                        acc_value,
                         covered,
                         found_any
                     ),
                 false -> {
-                    let frag_res: |fw|::ScalarFragmentResult = |fw|::scalar_fragment(entry, width_bits);
-                    match (!frag_res.ok || !|fw|::validate_fragment(layout_byte_len, frag_res.fragment)) {
+                    let fragment_res: |fragment_writes|::ScalarFragmentResult = |fragment_writes|::scalar_fragment(entry, width_bits);
+                    match (!fragment_res.ok || !|fragment_writes|::validate_fragment(layout_byte_length, fragment_res.fragment)) {
                         true -> ScalarDecodeResult { status: MAT_ERR_INVALID_FRAGMENT, value: 0u64 },
                         false -> {
-                            let frag: |fw|::ScalarFragment = frag_res.fragment;
-                            match (frag.source_lsb >= 64u64 || frag.destination_lsb >= 64u64) {
+                            let fragment: |fragment_writes|::ScalarFragment = fragment_res.fragment;
+                            match (fragment.source_lsb >= 64u64 || fragment.destination_lsb >= 64u64) {
                                 true -> ScalarDecodeResult { status: MAT_ERR_INVALID_FRAGMENT, value: 0u64 },
                                 false -> {
-                                    let fmask: u64 = |fw|::low_mask(frag.width);
-                                    let source_mask: u64 = |fw|::shl_u64(fmask, frag.source_lsb);
+                                    let fmask: u64 = |fragment_writes|::low_mask(fragment.width);
+                                    let source_mask: u64 = |fragment_writes|::shl_u64(fmask, fragment.source_lsb);
                                     match ((covered & source_mask) != 0u64) {
                                         true -> ScalarDecodeResult { status: MAT_ERR_OVERLAP_FRAGMENT, value: 0u64 },
                                         false -> {
-                                            let range: |fw|::ContainerRange = |fw|::container_range(frag.container_byte_offset, frag.container_width_bits);
-                                            match (!range.ok || range.end > layout_byte_len) {
+                                            let range: |fragment_writes|::ContainerRange = |fragment_writes|::container_range(
+                                                fragment.container_byte_offset,
+                                                fragment.container_width_bits
+                                            );
+                                            match (!range.ok || range.end > layout_byte_length) {
                                                 true -> ScalarDecodeResult { status: MAT_ERR_OUT_OF_BOUNDS, value: 0u64 },
                                                 false -> {
-                                                    let cbytes: u64 = frag.container_width_bits / 8u64;
-                                                    let container: u64 = |fw|::read_container(source, range.start, cbytes, byte_order);
-                                                    let vfrag: u64 = (container >> frag.destination_lsb) & fmask;
-                                                    let next_val: u64 = acc_val | |fw|::shl_u64(vfrag, frag.source_lsb);
+                                                    let cbytes: u64 = fragment.container_width_bits / 8u64;
+                                                    let container: u64 = |fragment_writes|::read_container(source, range.start, cbytes, byte_order);
+                                                    let vfrag: u64 = (container >> fragment.destination_lsb) & fmask;
+                                                    let next_value: u64 = acc_value | |fragment_writes|::shl_u64(vfrag, fragment.source_lsb);
                                                     let next_cov: u64 = covered | source_mask;
                                                     decode_single_scalar_loop(
                                                         entries,
                                                         entry_count,
                                                         field_key,
                                                         width_bits,
-                                                        layout_byte_len,
+                                                        layout_byte_length,
                                                         byte_order,
                                                         source,
                                                         index + 1u64,
-                                                        next_val,
+                                                        next_value,
                                                         next_cov,
                                                         true
                                                     )
@@ -775,7 +788,7 @@ machine decode_single_scalar_loop(
 
 // Mirrors `materialization::decode_scalar_layout` for a single scalar schema.
 public machine decode_scalar_field(
-    entries: @[|fw|::LayoutEntry],
+    entries: @[|fragment_writes|::LayoutEntry],
     entry_count: u64,
     layout_byte_len: u64,
     schema: ScalarFieldSchema,
@@ -785,7 +798,7 @@ public machine decode_scalar_field(
     let outcome: ScalarDecodeResult = match (source.length < layout_byte_len) {
         true -> ScalarDecodeResult { status: MAT_ERR_BUFFER_TOO_SHORT, value: 0u64 },
         false -> {
-            match (schema.width_bits == 0u64 || schema.width_bits > 64u64 || entry_count > entries.length || byte_order > |fw|::BYTE_ORDER_BIG) {
+            match (schema.width_bits == 0u64 || schema.width_bits > 64u64 || entry_count > entries.length || byte_order > |fragment_writes|::BYTE_ORDER_BIG) {
                 true -> ScalarDecodeResult { status: MAT_ERR_INVALID_SHAPE, value: 0u64 },
                 false ->
                     decode_single_scalar_loop(

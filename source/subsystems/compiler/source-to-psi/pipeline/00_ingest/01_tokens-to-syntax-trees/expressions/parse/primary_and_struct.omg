@@ -773,19 +773,19 @@ public machine constructor_fields(
             );
             match step {
                 |constructors|::StructLiteralStep::Closed { literal, closing } -> {
-                    let cur_pos: u64 = cursor.pos as u64;
+                    let current_position: u64 = cursor.pos as u64;
                     let cur_end: u64 = cursor.end as u64;
-                    match cur_pos <= cur_end && cur_end <= 4294967295u64 && closing < cur_end - cur_pos {
+                    match current_position <= cur_end && cur_end <= 4294967295u64 && closing < cur_end - current_position {
                         false -> |st|::Step::Stop { result: |st|::ExpressionResult::Incomplete },
                         true -> {
-                            let end_pos: u64 = cur_pos +% closing;
-                            match end_pos < cur_end {
+                            let end_position: u64 = current_position +% closing;
+                            match end_position < cur_end {
                                 false -> |st|::Step::Stop { result: |st|::ExpressionResult::Incomplete },
                                 true -> {
                                     mutable end: |input|::ParserCursor = cursor;
-                                    end.pos = |input|::bounded_pos(end_pos);
+                                    end.pos = |input|::bounded_pos(end_position);
                                     mutable location: |rel|::SyntaxSourceSpan = frame.constructor_name.source_span;
-                                    location.span.end = |tokens|::stream_span(stream, end_pos).end as u32;
+                                    location.span.end = |tokens|::stream_span(stream, end_position).end as u32;
                                     let header: |rel|::PageHandle = |values|::insert_struct_literal(table, generation, location, literal);
                                     |st|::Step::Value {
                                         result: match header.arena_index == 0u32 {

@@ -169,30 +169,30 @@ public machine matches_x86_64_nop_padding(
 }
 
 machine write_nop_chunk_loop(
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     base: u64,
     position: u64,
     end: u64,
     step: u64
 )
-    requires base <= position && position <= end && end <= out.length
+    requires base <= position && position <= end && end <= output_bytes.length
     terminates by end - position
 {
     match (position < end) {
         false -> {},
         true -> {
-            out[position] = x86_64_nop_byte(step, position - base);
-            write_nop_chunk_loop(out, base, position + 1u64, end, step)
+            output_bytes[position] = x86_64_nop_byte(step, position - base);
+            write_nop_chunk_loop(output_bytes, base, position + 1u64, end, step)
         }
     };
 }
 
 machine write_nop_loop(
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     position: u64,
     end: u64
 )
-    requires position <= end && end <= out.length
+    requires position <= end && end <= output_bytes.length
     terminates by end - position
 {
     match (position < end) {
@@ -201,10 +201,10 @@ machine write_nop_loop(
             let remaining: u64 = end - position;
             match remaining >= 9u64 {
                 true -> {
-                    write_nop_chunk_loop(out, position, position, position + 9u64, 9u64);
-                    write_nop_loop(out, position + 9u64, end)
+                    write_nop_chunk_loop(output_bytes, position, position, position + 9u64, 9u64);
+                    write_nop_loop(output_bytes, position + 9u64, end)
                 },
-                false -> write_nop_chunk_loop(out, position, position, end, remaining)
+                false -> write_nop_chunk_loop(output_bytes, position, position, end, remaining)
             }
         }
     };
@@ -361,17 +361,17 @@ machine sort_patches_heapsort(
 machine eq_byte_range(
     left_slice: @[u8],
     bytes: @[u8],
-    lo: u64,
-    hi: u64
+    lower_bound: u64,
+    upper_bound: u64
 ) -> bool8
-    requires left_slice.length == bytes.length && lo <= hi && hi <= left_slice.length
-    terminates by hi - lo
+    requires left_slice.length == bytes.length && lower_bound <= upper_bound && upper_bound <= left_slice.length
+    terminates by upper_bound - lower_bound
 {
-    let outcome: bool8 = match (lo < hi) {
+    let outcome: bool8 = match (lower_bound < upper_bound) {
         false -> true,
         true ->
-            match left_slice[lo] == bytes[lo] {
-                true -> eq_byte_range(left_slice, bytes, lo + 1u64, hi),
+            match left_slice[lower_bound] == bytes[lower_bound] {
+                true -> eq_byte_range(left_slice, bytes, lower_bound + 1u64, upper_bound),
                 false -> false
             }
     };
@@ -380,18 +380,18 @@ machine eq_byte_range(
 
 machine walk_unchanged_loop(
     source: @[u8],
-    cand: @[u8],
+    candidate: @[u8],
     patches: @[PatchSpan],
     count: u64,
     index: u64,
     cursor: u64
 ) -> u8
-    requires source.length == cand.length && count <= patches.length && index <= count && cursor <= source.length
+    requires source.length == candidate.length && count <= patches.length && index <= count && cursor <= source.length
     terminates by count - index
 {
     let outcome: u8 = match (index < count) {
         false ->
-            match eq_byte_range(source, cand, cursor, source.length) {
+            match eq_byte_range(source, candidate, cursor, source.length) {
                 true -> TPV_OK,
                 false -> TPV_ERR_ARTIFACT_MISMATCH
             },
@@ -401,9 +401,9 @@ machine walk_unchanged_loop(
             match state >= cursor && state <= source.length && entry >= state && entry <= source.length {
                 false -> TPV_ERR_ARTIFACT_MISMATCH,
                 true ->
-                    match eq_byte_range(source, cand, cursor, state) {
+                    match eq_byte_range(source, candidate, cursor, state) {
                         false -> TPV_ERR_ARTIFACT_MISMATCH,
-                        true -> walk_unchanged_loop(source, cand, patches, count, index + 1u64, entry)
+                        true -> walk_unchanged_loop(source, candidate, patches, count, index + 1u64, entry)
                     }
             }
         }
@@ -521,9 +521,9 @@ public machine trampoline_sources_sorted(
         let outcome: bool8 = match index < ids.length {
             false -> true,
             true -> {
-                let prev: u32 = ids[index - 1u64];
+                let previous: u32 = ids[index - 1u64];
                 let curr: u32 = ids[index];
-                match prev <= curr {
+                match previous <= curr {
                     false -> false,
                     true -> scan_sorted(ids, index + 1u64)
                 }
@@ -553,24 +553,24 @@ public machine resolve_internal_call_target_soa(
     machine lower_bound_u32(
         ids: @[u32],
         target: u32,
-        lo: u64,
+        lower_bound: u64,
         byte_length: u64
     ) -> u64
-        requires lo <= ids.length && byte_length <= ids.length - lo
+        requires lower_bound <= ids.length && byte_length <= ids.length - lower_bound
         ensures result <= ids.length
         terminates by byte_length
     {
         let outcome: u64 = match byte_length == 0u64 {
-            true -> lo,
+            true -> lower_bound,
             false -> {
                 let half: u64 = byte_length / 2u64;
-                match half < byte_length && half < ids.length - lo {
-                    false -> lo,
+                match half < byte_length && half < ids.length - lower_bound {
+                    false -> lower_bound,
                     true -> {
-                        let mid: u64 = lo + half;
-                        match ids[mid] < target {
-                            true -> lower_bound_u32(ids, target, mid + 1u64, byte_length - half - 1u64),
-                            false -> lower_bound_u32(ids, target, lo, half)
+                        let midpoint: u64 = lower_bound + half;
+                        match ids[midpoint] < target {
+                            true -> lower_bound_u32(ids, target, midpoint + 1u64, byte_length - half - 1u64),
+                            false -> lower_bound_u32(ids, target, lower_bound, half)
                         }
                     }
                 }

@@ -1,10 +1,10 @@
 // Plan once per program. Binding reuses the planned resources for each
 // function. A digest narrows the search, and equality includes the symbol.
-use {backend_target}/target_profile.omg as tp;
+use {backend_target}/target_profile.omg;
 use {physical_recipes}/frame_and_imports.omg as physical;
 
 public data ImportLocatorEntry [copy] {
-    target: |tp|::NativeTarget;
+    target: |target_profile|::NativeTarget;
     digest_hi: u64;
     digest_lo: u64;
     symbol_tag: u64;
@@ -42,7 +42,7 @@ machine resources(
 }
 
 public machine empty_program(
-    target: |tp|::NativeTarget
+    target: |target_profile|::NativeTarget
 ) -> |physical|::PhysicalImportProgram {
     |physical|::PhysicalImportProgram {
         target: target,
@@ -55,7 +55,7 @@ public machine empty_program(
 }
 
 machine targets_match(
-    target: |tp|::NativeTarget,
+    target: |target_profile|::NativeTarget,
     inputs: @[ImportLocatorEntry],
     index: u64
 ) -> bool8
@@ -65,7 +65,7 @@ machine targets_match(
     let outcome: bool8 = match index < inputs.length {
         false -> true,
         true -> {
-            match |tp|::native_target_eq(target, inputs[index].target) {
+            match |target_profile|::native_target_eq(target, inputs[index].target) {
                 false -> false,
                 true -> targets_match(target, inputs, index + 1u64)
             }
@@ -163,28 +163,29 @@ machine retain(
 }
 
 public machine plan_import_program(
-    target: |tp|::NativeTarget,
+    target: |target_profile|::NativeTarget,
     inputs: @[ImportLocatorEntry],
     retained: @mutable [ImportLocatorEntry],
     slots: @mutable [u64]
 ) -> ImportPlan {
     let arch: u8 = target.architecture;
     let fmt: u8 = target.object_format;
-    let wasm: bool8 = arch == |tp|::ARCH_WASM32 || arch == |tp|::ARCH_WASM64 || fmt == |tp|::FMT_WASM_MODULE || fmt == |tp|::FMT_WASM_COMPONENT;
+    let wasm: bool8 = arch == |target_profile|::ARCH_WASM32 || arch == |target_profile|::ARCH_WASM64 || fmt == |target_profile|::FMT_WASM_MODULE
+        || fmt == |target_profile|::FMT_WASM_COMPONENT;
     let outcome: ImportPlan = match {
         !targets_match(target, inputs, 0u64) -> ImportPlan::TargetMismatch,
-        fmt > |tp|::FMT_ALPHA_TAPE || arch > |tp|::ARCH_RISCV64 -> ImportPlan::UnsupportedTarget,
+        fmt > |target_profile|::FMT_ALPHA_TAPE || arch > |target_profile|::ARCH_RISCV64 -> ImportPlan::UnsupportedTarget,
         inputs.length == 0u64 -> ImportPlan::Planned { program: empty_program(target) },
         wasm -> ImportPlan::WasmUnsupported,
-        (arch != |tp|::ARCH_X86_64 && arch != |tp|::ARCH_AARCH64) || (fmt != |tp|::FMT_ELF && fmt != |tp|::FMT_COFF && fmt != |tp|::FMT_MACHO) ->
+        (arch != |target_profile|::ARCH_X86_64 && arch != |target_profile|::ARCH_AARCH64) || (fmt != |target_profile|::FMT_ELF && fmt != |target_profile|::FMT_COFF && fmt != |target_profile|::FMT_MACHO) ->
             ImportPlan::UnsupportedTarget,
         slots.length == 0u64 -> ImportPlan::CapacityError,
         _ -> {
             mutable program: |physical|::PhysicalImportProgram = empty_program(target);
-            match fmt == |tp|::FMT_ELF {
+            match fmt == |target_profile|::FMT_ELF {
                 true -> {
                     program.has_resolver = true;
-                    match arch == |tp|::ARCH_X86_64 {
+                    match arch == |target_profile|::ARCH_X86_64 {
                         true -> {
                             program.recipe = |physical|::IMPORT_RECIPE_X86_ELF;
                             program.entry_resources = resources(REG_X86_RSP, REG_X86_RSP, 8u64);
@@ -199,7 +200,7 @@ public machine plan_import_program(
                     }
                 },
                 false -> {
-                    match arch == |tp|::ARCH_X86_64 {
+                    match arch == |target_profile|::ARCH_X86_64 {
                         true -> {
                             program.recipe = |physical|::IMPORT_RECIPE_X86_INDIRECT;
                         },

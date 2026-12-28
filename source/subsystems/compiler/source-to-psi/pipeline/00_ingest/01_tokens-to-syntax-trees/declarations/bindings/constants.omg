@@ -2,16 +2,16 @@
 // before the initializer. Typing resolves constants that name other values.
 use {source_parser_token_input}/token_input.omg as input;
 use {source_parser_expressions}/parse/state.omg as expr_state;
-use {stage01_types_and_cast_entries}/references.omg as refs;
+use {stage01_types_and_cast_entries}/references.omg;
 use {psi_tokens}/compact.omg as tokens;
 use {psi_tokens}/punctuation.omg as punct;
 use {syntax_trees_text}/syntax_trees.omg as trees;
-use {syntax_trees_text}/declarations.omg as decl;
+use {syntax_trees_text}/declarations.omg;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/errors/expected.omg;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/declarations/bindings/constant_types.omg as shown;
 
 public data Result [copy] {
-    case Parsed(declaration: |decl|::ConstSyntax, rest: |input|::ParserCursor);
+    case Parsed(declaration: |declarations|::ConstSyntax, rest: |input|::ParserCursor);
     case Refused(error: |expected|::ParseError);
     case Incomplete;
 }
@@ -23,7 +23,7 @@ public machine parse_const_definition(
     generation: u32,
     visible: bool8,
     tables: @mutable |trees|::SyntaxTreeTables,
-    stack: @mutable |refs|::Stack
+    stack: @mutable |references|::Stack
 ) -> Result
     crashes? Trap
 {
@@ -31,7 +31,7 @@ public machine parse_const_definition(
         |input|::IdentifierResult::Refused { refusal } -> Result::Refused { error: |expected|::identifier(refusal) },
         |input|::IdentifierResult::Taken { member, rest } -> {
             match |input|::cursor_code(stream, rest) == |input|::PUNCT_COLON_COLON {
-                false -> annotation(source, stream, rest, generation, |decl|::ConstSyntax { is_public: visible, name: member,.. }, tables, stack),
+                false -> annotation(source, stream, rest, generation, |declarations|::ConstSyntax { is_public: visible, name: member,.. }, tables, stack),
                 true -> {
                     match |input|::take_identifier(stream, |input|::cursor_advance(stream, rest), generation) {
                         |input|::IdentifierResult::Refused { refusal } -> Result::Refused { error: |expected|::identifier(refusal) },
@@ -41,7 +41,7 @@ public machine parse_const_definition(
                                 stream,
                                 after,
                                 generation,
-                                |decl|::ConstSyntax { is_public: visible, scope: member, name: name, .. },
+                                |declarations|::ConstSyntax { is_public: visible, scope: member, name: name, .. },
                                 tables,
                                 stack
                             )
@@ -58,9 +58,9 @@ machine annotation(
     stream: @|tokens|::CompactTokenStream,
     cursor: |input|::ParserCursor,
     generation: u32,
-    definition: |decl|::ConstSyntax,
+    definition: |declarations|::ConstSyntax,
     tables: @mutable |trees|::SyntaxTreeTables,
-    stack: @mutable |refs|::Stack
+    stack: @mutable |references|::Stack
 ) -> Result
     crashes? Trap
 {
@@ -68,11 +68,11 @@ machine annotation(
         false -> initializer(source, stream, cursor, generation, definition, tables, stack),
         true -> {
             let start: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
-            match |refs|::parse_type_reference_handle_with_stack(source, stream, start, generation, |refs|::TypePosition::Ordinary, tables, stack) {
-                |refs|::TypeResult::Incomplete -> Result::Incomplete,
-                |refs|::TypeResult::Refused { error, site } -> Result::Refused { error: |expected|::type_error(stream, site, error) },
-                |refs|::TypeResult::Parsed { handle, rest } -> {
-                    mutable annotated: |decl|::ConstSyntax = definition;
+            match |references|::parse_type_reference_handle_with_stack(source, stream, start, generation, |references|::TypePosition::Ordinary, tables, stack) {
+                |references|::TypeResult::Incomplete -> Result::Incomplete,
+                |references|::TypeResult::Refused { error, site } -> Result::Refused { error: |expected|::type_error(stream, site, error) },
+                |references|::TypeResult::Parsed { handle, rest } -> {
+                    mutable annotated: |declarations|::ConstSyntax = definition;
                     annotated.type_reference = handle;
                     initializer(source, stream, rest, generation, annotated, tables, stack)
                 }
@@ -87,9 +87,9 @@ machine initializer(
     stream: @|tokens|::CompactTokenStream,
     cursor: |input|::ParserCursor,
     generation: u32,
-    definition: |decl|::ConstSyntax,
+    definition: |declarations|::ConstSyntax,
     tables: @mutable |trees|::SyntaxTreeTables,
-    stack: @mutable |refs|::Stack
+    stack: @mutable |references|::Stack
 ) -> Result
     crashes? Trap
 {
@@ -100,14 +100,14 @@ machine initializer(
             let first: u64 = tables.expressions.count;
             mutable start: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
             start.constant_position = true;
-            match |refs|::parse_expression_handle_with_stack(source, stream, start, generation, |expr_state|::Goal::Expression, tables, stack) {
+            match |references|::parse_expression_handle_with_stack(source, stream, start, generation, |expr_state|::Goal::Expression, tables, stack) {
                 |expr_state|::ExpressionResult::Incomplete -> Result::Incomplete,
                 |expr_state|::ExpressionResult::Expected { code, site } -> Result::Refused { error: |expected|::token(stream, site, code) },
                 |expr_state|::ExpressionResult::Refused { error, site } -> Result::Refused { error: |expected|::expression_error(stream, site, error) },
                 |expr_state|::ExpressionResult::Parsed { handle, rest } -> {
                     mutable next: |input|::ParserCursor = rest;
                     next.constant_position = cursor.constant_position;
-                    mutable item: |decl|::ConstSyntax = definition;
+                    mutable item: |declarations|::ConstSyntax = definition;
                     item.initializer = handle;
                     match item.type_reference.arena_index != 0 {
                         true -> finish(stream, next, item),
@@ -133,7 +133,7 @@ machine initializer(
 machine finish(
     stream: @|tokens|::CompactTokenStream,
     cursor: |input|::ParserCursor,
-    item: |decl|::ConstSyntax
+    item: |declarations|::ConstSyntax
 ) -> Result
     crashes? Trap
 {

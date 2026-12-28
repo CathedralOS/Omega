@@ -182,10 +182,10 @@ public machine encode_narrow_load(
                     true -> 960495616u32, // 0x3940_0000 LDRB Wt, [Xn, #imm12]
                     false -> 2034237440u32 // 0x7940_0000 LDRH Wt, [Xn, #imm12*2]
                 };
-                let shifted_imm: u32 = (imm12 & 4095u32) * 1024u32;
+                let shifted_immediate: u32 = (imm12 & 4095u32) * 1024u32;
                 let shifted_base: u32 = ((base as u32) & 31u32) * 32u32;
-                let dest_bits: u32 = (destination as u32) & 31u32;
-                let word: u32 = opcode_top | shifted_imm | shifted_base | dest_bits;
+                let destination_bits: u32 = (destination as u32) & 31u32;
+                let word: u32 = opcode_top | shifted_immediate | shifted_base | destination_bits;
 
                 mutable stream: |harness|::ByteStream = |harness|::byte_stream_empty();
                 stream.bytes[0u64] = (word & 255u32) as u8;
@@ -238,13 +238,13 @@ public machine encode_narrow_load(
                     false -> 183u8 // 0xb7 MOVZX r32, r/m16
                 };
                 let rm_bits: u8 = (base & 7u16) as u8;
-                let reg_bits: u8 = (destination & 7u16) as u8;
+                let register_bits: u8 = (destination & 7u16) as u8;
                 let use_disp0: bool8 = byte_offset == 0u32 && rm_bits != 5u8;
                 let mod_bits: u8 = match use_disp0 {
                     true -> 0u8,
                     false -> 128u8
                 };
-                let modrm: u8 = mod_bits | (reg_bits * 8u8) | rm_bits;
+                let modrm: u8 = mod_bits | (register_bits * 8u8) | rm_bits;
                 let need_sib: bool8 = rm_bits == 4u8;
 
                 let cursor: u64 = match need_rex {
@@ -260,7 +260,7 @@ public machine encode_narrow_load(
                 stream.bytes[cursor] = 15u8; // 0x0f
                 stream.bytes[cursor + 1u64] = opcode_second;
                 stream.bytes[cursor + 2u64] = modrm;
-                let disp_cursor: u64 = match need_sib {
+                let displacement_cursor: u64 = match need_sib {
                     true -> {
                         stream.bytes[cursor + 3u64] = 36u8; // 0x24 SIB: scale=1, index=none(4), base=4(+REX.B=r12)
                         cursor + 4u64
@@ -269,14 +269,14 @@ public machine encode_narrow_load(
                 };
                 match use_disp0 {
                     true -> {
-                        stream.length = disp_cursor;
+                        stream.length = displacement_cursor;
                     },
                     false -> {
-                        stream.bytes[disp_cursor] = (byte_offset & 255u32) as u8;
-                        stream.bytes[disp_cursor + 1u64] = ((byte_offset / 256u32) & 255u32) as u8;
-                        stream.bytes[disp_cursor + 2u64] = ((byte_offset / 65536u32) & 255u32) as u8;
-                        stream.bytes[disp_cursor + 3u64] = ((byte_offset / 16777216u32) & 255u32) as u8;
-                        stream.length = disp_cursor + 4u64;
+                        stream.bytes[displacement_cursor] = (byte_offset & 255u32) as u8;
+                        stream.bytes[displacement_cursor + 1u64] = ((byte_offset / 256u32) & 255u32) as u8;
+                        stream.bytes[displacement_cursor + 2u64] = ((byte_offset / 65536u32) & 255u32) as u8;
+                        stream.bytes[displacement_cursor + 3u64] = ((byte_offset / 16777216u32) & 255u32) as u8;
+                        stream.length = displacement_cursor + 4u64;
                     }
                 };
 
@@ -366,7 +366,7 @@ public machine run_narrow_load_conformance_slice(
         target_arch: u8,
         width: u16,
         target_bases: @[u16],
-        target_dest: u16,
+        target_destination: u16,
         offsets: @[u32],
         offset_index: u64,
         checked_cases: u64,
@@ -385,7 +385,7 @@ public machine run_narrow_load_conformance_slice(
                     width,
                     byte_offset,
                     target_bases,
-                    target_dest,
+                    target_destination,
                     0u64,
                     checked_cases,
                     checked_mutations
@@ -397,7 +397,7 @@ public machine run_narrow_load_conformance_slice(
                             target_arch,
                             width,
                             target_bases,
-                            target_dest,
+                            target_destination,
                             offsets,
                             offset_index + 1u64,
                             bases_verdict.checked_cases,
@@ -414,7 +414,7 @@ public machine run_narrow_load_conformance_slice(
         width: u16,
         byte_offset: u32,
         target_bases: @[u16],
-        target_dest: u16,
+        target_destination: u16,
         base_index: u64,
         checked_cases: u64,
         checked_mutations: u64
@@ -427,7 +427,7 @@ public machine run_narrow_load_conformance_slice(
             false -> |harness|::verdict_pass(checked_cases, checked_mutations),
             true -> {
                 let base: u16 = target_bases[base_index];
-                let destination: u16 = target_dest;
+                let destination: u16 = target_destination;
                 let family: u8 = family_for_width(width);
                 let alternative: |harness|::MachineAlternativeKey = |harness|::MachineAlternativeKey { family: family, variant: 0u16 };
                 let kind: SelectedLoadKind = load_kind_for_width(width, byte_offset);
@@ -485,7 +485,7 @@ public machine run_narrow_load_conformance_slice(
                                                     width,
                                                     byte_offset,
                                                     target_bases,
-                                                    target_dest,
+                                                    target_destination,
                                                     base_index + 1u64,
                                                     |harness|::saturating_add_u64(mut_verdict.checked_cases, 1u64),
                                                     mut_verdict.checked_mutations
@@ -577,7 +577,7 @@ public machine run_narrow_load_conformance_slice(
                                             displacement,
                                             stream
                                         ).ok;
-                                        let sub_dest_dest: bool8 = validate_narrow_load(
+                                        let sub_destination_destination: bool8 = validate_narrow_load(
                                             target_arch,
                                             kind,
                                             alternative,
@@ -593,7 +593,7 @@ public machine run_narrow_load_conformance_slice(
                                             displacement,
                                             stream
                                         ).ok;
-                                        match sub_swapped || sub_dest_dest || sub_base_base {
+                                        match sub_swapped || sub_destination_destination || sub_base_base {
                                             true ->
                                                 |harness|::verdict_fail(
                                                     NARROW_LOAD_ERR_OPERAND_SUB_ACCEPTED,

@@ -5,7 +5,7 @@
 // - `source-rust/subsystems/compiler/build/inputs/source/source_imports/build_library/build_prelude.rs`
 // - `source-rust/subsystems/compiler/build/inputs/source/source_imports/build_library/supplied_library.rs`
 
-use build_declarations.omg as bd;
+use build_declarations.omg;
 
 public const SUPPLIED_OK: u8 = 0u8;
 public const SUPPLIED_ERR_NOT_BUILD_PACKAGE: u8 = 1u8;
@@ -145,7 +145,7 @@ public machine validate_supplied_build_library(
     spec: SuppliedLibrarySpec,
     alias: @[u8]
 ) -> u8 {
-    let outcome: u8 = match spec.root_role != |bd|::BUILD_DECL_PACKAGE || spec.purpose != |bd|::PURPOSE_BUILD {
+    let outcome: u8 = match spec.root_role != |build_declarations|::BUILD_DECL_PACKAGE || spec.purpose != |build_declarations|::PURPOSE_BUILD {
         true -> SUPPLIED_ERR_NOT_BUILD_PACKAGE,
         false -> {
             match !spec.all_closure_sources_captured {
@@ -154,11 +154,12 @@ public machine validate_supplied_build_library(
                     match !spec.has_handoff {
                         true -> SUPPLIED_ERR_MISSING_HANDOFF,
                         false -> {
-                            let ok_handoff: bool8 = spec.handoff_package == spec.root_package && spec.handoff_purpose == |bd|::PURPOSE_BUILD && spec.handoff_closure_digest == spec.closure_digest;
+                            let ok_handoff: bool8 = spec.handoff_package == spec.root_package && spec.handoff_purpose == |build_declarations|::PURPOSE_BUILD
+                                && spec.handoff_closure_digest == spec.closure_digest;
                             match !ok_handoff {
                                 true -> SUPPLIED_ERR_HANDOFF_MISMATCH,
                                 false -> {
-                                    match !|bd|::project_name_is_valid(alias) {
+                                    match !|build_declarations|::project_name_is_valid(alias) {
                                         true -> SUPPLIED_ERR_INVALID_ALIAS,
                                         false -> SUPPLIED_OK
                                     }
@@ -217,7 +218,7 @@ public machine supplied_library_validate_handoff(
             true -> SUPPLIED_ERR_HANDOFF_NOT_IN_JOIN,
             false -> {
                 let row: ProviderHandoffRow = joined_handoffs[index];
-                match row.purpose == |bd|::PURPOSE_BUILD && row.handoff_id == expected_handoff_id {
+                match row.purpose == |build_declarations|::PURPOSE_BUILD && row.handoff_id == expected_handoff_id {
                     true -> SUPPLIED_OK,
                     false -> walk(expected_handoff_id, joined_handoffs, index + 1u64)
                 }
@@ -251,7 +252,7 @@ public machine supplied_library_provider_handoff(
             true -> ProviderHandoffLookup { found: false, handoff_id: 0u64 },
             false -> {
                 let row: ProviderHandoffRow = dep_handoffs[index];
-                match row.purpose == |bd|::PURPOSE_PRODUCT && row.package_id == owner {
+                match row.purpose == |build_declarations|::PURPOSE_PRODUCT && row.package_id == owner {
                     true -> ProviderHandoffLookup { found: true, handoff_id: row.handoff_id },
                     false -> walk(dep_handoffs, owner, index + 1u64)
                 }
@@ -308,7 +309,7 @@ public machine collect_supplied_library_declaration_scope(
                 overflow: false
             },
         false -> {
-            let owner_pkg: u64 = match has_check_owner {
+            let owner_package: u64 = match has_check_owner {
                 true -> 1u64,
                 false -> 0u64
             };
@@ -316,7 +317,7 @@ public machine collect_supplied_library_declaration_scope(
                 true -> library_roots.length,
                 false -> 0u64
             };
-            let pkgs_fit: bool8 = owner_pkg <= out_packages.length && closure_packages.length <= out_packages.length - owner_pkg;
+            let pkgs_fit: bool8 = owner_package <= out_packages.length && closure_packages.length <= out_packages.length - owner_package;
             let edges_fit: bool8 = closure_edges.length <= out_edges.length && owner_edges <= out_edges.length - closure_edges.length;
             match !pkgs_fit || !edges_fit {
                 true -> ScopeCollectResult {
@@ -464,7 +465,7 @@ public machine supplied_library_allows_selection(
     file: SuppliedLibraryFileInfo,
     libraries: @[SuppliedLibraryBinding]
 ) -> bool8 {
-    let basic_ok: bool8 = capture_allows_requester_build && file.exists && file.is_selected && file.origin == SOURCE_ORIGIN_USER && file.dependency_scope == |bd|::PURPOSE_BUILD
+    let basic_ok: bool8 = capture_allows_requester_build && file.exists && file.is_selected && file.origin == SOURCE_ORIGIN_USER && file.dependency_scope == |build_declarations|::PURPOSE_BUILD
         && file.span_start <= file.span_end && file.span_end <= file.source_len && file.has_package_identity;
     transition !basic_ok {
         true -> false,

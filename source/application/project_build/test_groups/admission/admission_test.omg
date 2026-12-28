@@ -1,5 +1,5 @@
-use {system}/virtual_memory/dynamic_buffer.omg as dyn;
-use {system}/virtual_memory/virtual_memory.omg as os_vm;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
 use {compiler_source_to_psi}/driver/source_batch/support/adapter_requests.omg;
 use {compiler_facade_test_support}/registration.omg as fixture;
 use planning/preflight.omg;
@@ -36,7 +36,7 @@ use {symbol_table}/source_selection.omg as scopes;
 
 public trait RegistrationTests {
     machine run()
-        reaches |os_vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
         terminates?
         crashes? Trap;
 }
@@ -87,7 +87,7 @@ machine change_generation(
 )
     crashes? Trap
 {
-    let rows: @mutable [|typing|::TypedRange] = |dyn|::as_mut_slice::<|typing|::TypedRange>(@mutable entry.page.ranges);
+    let rows: @mutable [|typing|::TypedRange] = |dynamic_buffer|::as_mut_slice::<|typing|::TypedRange>(@mutable entry.page.ranges);
     check(rows.length > 0);
     rows[0].generation = generation;
 }
@@ -102,7 +102,7 @@ machine prepare_in_block(
     scratch: @mutable |syntax|::ParsedText
 )
     requires 24 <= product_start && product_start <= pool.length
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     // The Build has two additional toolchain pages. The Product entry
@@ -205,7 +205,7 @@ machine prepare(
     workspace: @mutable |frontend|::Stage06Workspace
 )
     requires 24 <= product_start && product_start <= pool.length
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     match |packed|::block_create() {
@@ -239,7 +239,7 @@ machine resolve_and_type<'a>(
     output: @mutable Entry,
     workspace: @mutable |frontend|::Stage06Workspace
 )
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     let imports: [|scopes|::SourceImportBinding; 0] = [];
@@ -270,17 +270,17 @@ machine resolve_and_type<'a>(
 
 machine install(
     session: @mutable |installed|::Session,
-    act_bufs: @mutable |tickets|::ActivationBuffers,
+    activation_buffers: @mutable |tickets|::ActivationBuffers,
     owner: |tickets|::Owner
 )
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    |tickets|::begin(@mutable session.host.roots, act_bufs, owner, |tickets|::Receiver { root: 9, record_type: 1 });
+    |tickets|::begin(@mutable session.host.roots, activation_buffers, owner, |tickets|::Receiver { root: 9, record_type: 1 });
     let layout: |tickets|::GroupLayout = |tickets|::GroupLayout { tests_field: 3, tests_type: 2, settings_reference: 5 };
     check(|tickets|::install_group(
         @mutable session.host.roots,
-        act_bufs,
+        activation_buffers,
         |tickets|::Site { machine_id: 1, operation_id: 1, boundary_id: 7 },
         |tickets|::Site { machine_id: 1, operation_id: 2, boundary_id: 8 },
         0,
@@ -288,7 +288,7 @@ machine install(
     ));
     check(|tickets|::install_group(
         @mutable session.host.roots,
-        act_bufs,
+        activation_buffers,
         |tickets|::Site { machine_id: 1, operation_id: 3, boundary_id: 7 },
         |tickets|::Site { machine_id: 1, operation_id: 4, boundary_id: 8 },
         1,
@@ -298,16 +298,16 @@ machine install(
 
 machine execute(
     session: @mutable |installed|::Session,
-    act_bufs: @mutable |tickets|::ActivationBuffers,
+    activation_buffers: @mutable |tickets|::ActivationBuffers,
     site: u64,
     ticket: u64
 )
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     requires site < 2
 {
     let owner: |tickets|::Owner = session.host.roots.owner;
-    let pairs: @[|tickets|::Pair] = |tickets|::pairs_slice(act_bufs);
+    let pairs: @[|tickets|::Pair] = |tickets|::pairs_slice(activation_buffers);
     match site < pairs.length {
         false -> {
             crash Trap;
@@ -316,14 +316,14 @@ machine execute(
             let pair: |tickets|::Pair = pairs[site];
             check(|tickets|::dispatch(
                 @mutable session.host.roots,
-                act_bufs,
+                activation_buffers,
                 owner,
                 pair.prepare,
                 |tickets|::Arguments::Tests { root: 9, field: 3, structural_type: 2 }
             ) in |tickets|::Result::Ticket);
             check(|tickets|::dispatch(
                 @mutable session.host.roots,
-                act_bufs,
+                activation_buffers,
                 owner,
                 pair.commit,
                 |tickets|::Arguments::RegisterGroup {
@@ -346,7 +346,7 @@ machine run(
     product_ws: @|frontend|::Stage06Workspace,
     rows: @mutable [|policy|::AdmittedTestGroupRow]
 ) -> |policy|::DeclarationAdmission
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let page: |typing|::TypedPage = |typing|::page_at(@product.page, 0);
     |admission|::admit(
@@ -374,7 +374,7 @@ machine prepare_test_product(
     binding: @|resolution|::ResolvedPage,
     pages: @|typing|::TypedBatch
 ) -> bool8
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let none: [|adapter_requests|::Request; 0] = [];
     prepare_selected(pool, file, workspace, binding, pages, @none[..])
@@ -389,7 +389,7 @@ machine prepare_selected_in_block(
     requests: @[|adapter_requests|::Request],
     empty_block: @|packed|::Block
 ) -> bool8
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     |fixture|::revoke(workspace);
     let additional: |packed|::View = |packed|::view(empty_block);
@@ -438,7 +438,7 @@ machine prepare_selected(
     pages: @|typing|::TypedBatch,
     requests: @[|adapter_requests|::Request]
 ) -> bool8
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let outcome: bool8 = match |packed|::block_create() {
         |packed|::BlockCreateOutcome::Failed -> false,
@@ -511,10 +511,10 @@ machine check_selection_with_scratch(
     expected: u64,
     failures: u64,
     workspace: @mutable |frontend|::ApplicationPublicationWorkspace,
-    vm: @mutable |storage|::InterpreterState,
+    interpreter: @mutable |storage|::InterpreterState,
     parsed_scratch: @mutable |syntax|::ParsedText
 )
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     terminates?
     crashes? Trap
 {
@@ -558,8 +558,8 @@ machine check_selection_with_scratch(
             crash Trap;
         },
         |storage|::CatalogBuffersOutcome::Ok { buffers as owned_cat } -> {
-            mutable catalog_bufs: |storage|::CatalogBuffers = move owned_cat;
-            let res: |entries|::GroupRunResult = |entries|::execute_plan(
+            mutable catalog_buffers: |storage|::CatalogBuffers = move owned_cat;
+            let group_run_result: |entries|::GroupRunResult = |entries|::execute_plan(
                 @mutable report,
                 session,
                 groups_streams,
@@ -575,13 +575,13 @@ machine check_selection_with_scratch(
                 10000,
                 @mutable metadata,
                 @mutable tables,
-                @mutable catalog_bufs,
+                @mutable catalog_buffers,
                 @mutable stdout[..],
                 @mutable stderr[..],
-                vm
+                interpreter
             );
-            |storage|::release_catalog_buffers(move catalog_bufs);
-            res
+            |storage|::release_catalog_buffers(move catalog_buffers);
+            group_run_result
         }
     };
     match summary {
@@ -626,9 +626,9 @@ machine check_selection(
     expected: u64,
     failures: u64,
     workspace: @mutable |frontend|::ApplicationPublicationWorkspace,
-    vm: @mutable |storage|::InterpreterState
+    interpreter: @mutable |storage|::InterpreterState
 )
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     terminates?
     crashes? Trap
 {
@@ -651,7 +651,7 @@ machine check_selection(
                 expected,
                 failures,
                 workspace,
-                vm,
+                interpreter,
                 @mutable parsed_scratch
             );
             |syntax|::parsed_text_release(move parsed_scratch);
@@ -669,7 +669,7 @@ machine check_entries(
     product: @mutable Entry,
     product_ws: @mutable |frontend|::Stage06Workspace
 )
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     terminates?
     crashes? Trap
 {
@@ -738,7 +738,7 @@ machine check_entries(
                             crash Trap;
                         },
                         |storage|::CatalogBuffersOutcome::Ok { buffers as owned_cat } -> {
-                            mutable catalog_bufs: |storage|::CatalogBuffers = move owned_cat;
+                            mutable catalog_buffers: |storage|::CatalogBuffers = move owned_cat;
                             let artifact: @[u8] = @bytes[..alpha.written];
                             check(|native_admission|::inspect(
                                 artifact,
@@ -748,7 +748,7 @@ machine check_entries(
                                 @mutable declarations[..],
                                 @mutable metadata,
                                 @mutable tables,
-                                @mutable catalog_bufs
+                                @mutable catalog_buffers
                             ) in |native_admission|::Result::Direct);
                             check(|native_admission|::inspect(
                                 artifact,
@@ -758,9 +758,9 @@ machine check_entries(
                                 @mutable declarations[..],
                                 @mutable metadata,
                                 @mutable tables,
-                                @mutable catalog_bufs
+                                @mutable catalog_buffers
                             ) in |native_admission|::Result::Invalid);
-                            |storage|::release_catalog_buffers(move catalog_bufs);
+                            |storage|::release_catalog_buffers(move catalog_buffers);
                         }
                     };
                 }
@@ -850,7 +850,7 @@ machine run_registrations_in_workspace(
     build_ws: @mutable |frontend|::Stage06Workspace
 )
     requires pool.length > 170
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     terminates?
     crashes? Trap
 {
@@ -895,7 +895,7 @@ machine run_registrations_in_workspace(
 
 public machine test_registrations_use_checked_product_requirements_in_execution_order()
     satisfies RegistrationTests::run
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     terminates?
     crashes? Trap
 {
@@ -923,7 +923,7 @@ machine exercise_product_in_workspace(
     session_buffers: @mutable |installed|::SessionBuffers
 )
     requires pool.length > 170
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     terminates?
     crashes? Trap
 {
@@ -1022,7 +1022,7 @@ machine exercise_product(
     session_buffers: @mutable |installed|::SessionBuffers
 )
     requires pool.length > 170
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     terminates?
     crashes? Trap
 {
@@ -1043,7 +1043,7 @@ machine run_adapter_pairs_in_workspace(
     product_ws: @mutable |frontend|::Stage06Workspace
 )
     requires pool.length > 24
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     terminates?
     crashes? Trap
 {
@@ -1083,7 +1083,7 @@ machine run_adapter_pairs_in_workspace(
 // lowering discovers the satisfiers before any fixture is selected.
 public machine test_selected_adapter_pairs_survive_repreparation()
     satisfies RegistrationTests::run
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     terminates?
     crashes? Trap
 {

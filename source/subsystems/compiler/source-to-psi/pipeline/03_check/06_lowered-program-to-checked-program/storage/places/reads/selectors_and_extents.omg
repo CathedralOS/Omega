@@ -291,13 +291,13 @@ machine captured_read_selector_step(
     let outcome: u64 = match index < candidates.length {
         false -> NO_ID,
         true -> {
-            let cand: CapturedSelectorCandidate = candidates[index];
-            match cand.dominates_use && is_selector_capturing_op(cand.op_kind) {
+            let candidate: CapturedSelectorCandidate = candidates[index];
+            match candidate.dominates_use && is_selector_capturing_op(candidate.op_kind) {
                 false -> captured_read_selector_step(candidates, values, expected, index + 1u64),
                 true -> {
-                    let actual: ReadCoordinate = resolve_read_coordinate(ReadCoordinate { kind: SEG_RUNTIME_INDEX, payload: cand.selector_value }, values);
+                    let actual: ReadCoordinate = resolve_read_coordinate(ReadCoordinate { kind: SEG_RUNTIME_INDEX, payload: candidate.selector_value }, values);
                     match read_coordinate_eq(actual, expected) {
-                        true -> cand.selector_value,
+                        true -> candidate.selector_value,
                         false -> captured_read_selector_step(candidates, values, expected, index + 1u64)
                     }
                 }

@@ -224,38 +224,38 @@ public machine compare_path_slices(
 machine copy_path_range(
     source_pool: @[CanonicalPathSegment],
     source_start: u64,
-    source_len: u64,
+    source_length: u64,
     destination: @mutable [CanonicalPathSegment],
     destination_offset: u64
 ) -> bool8
     requires source_start <= source_pool.length
-    requires source_len <= source_pool.length - source_start
+    requires source_length <= source_pool.length - source_start
     requires destination_offset <= destination.length
 {
-    transition source_len > destination.length - destination_offset {
+    transition source_length > destination.length - destination_offset {
         true -> false,
-        false -> copy_loop(source_pool, source_start, source_len, destination, destination_offset, 0u64)
+        false -> copy_loop(source_pool, source_start, source_length, destination, destination_offset, 0u64)
     }
 
     machine copy_loop(
         src_pool: @[CanonicalPathSegment],
-        src_base: u64,
+        source_base: u64,
         count: u64,
-        dst_pool: @mutable [CanonicalPathSegment],
-        dst_base: u64,
+        destination_pool: @mutable [CanonicalPathSegment],
+        destination_base: u64,
         element_index: u64
     ) -> bool8
-        requires src_base <= src_pool.length
-        requires count <= src_pool.length - src_base
-        requires dst_base <= dst_pool.length
-        requires count <= dst_pool.length - dst_base
+        requires source_base <= src_pool.length
+        requires count <= src_pool.length - source_base
+        requires destination_base <= destination_pool.length
+        requires count <= destination_pool.length - destination_base
         requires element_index <= count
         terminates by count - element_index
     {
         let outcome: bool8 = match element_index < count {
             true -> {
-                dst_pool[dst_base + element_index] = src_pool[src_base + element_index];
-                copy_loop(src_pool, src_base, count, dst_pool, dst_base, element_index + 1u64)
+                destination_pool[destination_base + element_index] = src_pool[source_base + element_index];
+                copy_loop(src_pool, source_base, count, destination_pool, destination_base, element_index + 1u64)
             },
             false -> true
         };
@@ -290,13 +290,13 @@ machine compare_entry_with_view(
     entry: ScalarProjectionEntry,
     segment_pool: @[CanonicalPathSegment],
     view_path: @[CanonicalPathSegment],
-    view_len: u64
+    view_length: u64
 ) -> u8
-    requires view_len <= view_path.length
+    requires view_length <= view_path.length
 {
     transition entry.view_start > segment_pool.length || entry.view_len > segment_pool.length - entry.view_start {
         true -> PATH_CMP_LESS,
-        false -> compare_path_slices(view_path, 0u64, view_len, segment_pool, entry.view_start, entry.view_len)
+        false -> compare_path_slices(view_path, 0u64, view_length, segment_pool, entry.view_start, entry.view_len)
     }
 }
 
@@ -307,13 +307,13 @@ machine binary_search_interior_projection(
     span: u64,
     segment_pool: @[CanonicalPathSegment],
     view_path: @[CanonicalPathSegment],
-    view_len: u64,
+    view_length: u64,
     destination: @mutable [CanonicalPathSegment]
 ) -> ScalarPathResolution
     requires limit_index <= projections.length
     requires low_index <= limit_index
     requires span <= limit_index - low_index
-    requires view_len <= view_path.length
+    requires view_length <= view_path.length
     terminates by span
 {
     let outcome: ScalarPathResolution = match span == 0u64 {
@@ -329,7 +329,7 @@ machine binary_search_interior_projection(
                     match entry_view_in_bounds(middle_entry, segment_pool) {
                         false -> ScalarPathResolution { status: PATH_RESOLVE_NONE, resolved_len: 0u64 },
                         true -> {
-                            let cmp: u8 = compare_entry_with_view(middle_entry, segment_pool, view_path, view_len);
+                            let cmp: u8 = compare_entry_with_view(middle_entry, segment_pool, view_path, view_length);
                             match cmp == PATH_CMP_EQUAL {
                                 true -> copy_projection_target(middle_entry, segment_pool, destination),
                                 false ->
@@ -342,7 +342,7 @@ machine binary_search_interior_projection(
                                                 half,
                                                 segment_pool,
                                                 view_path,
-                                                view_len,
+                                                view_length,
                                                 destination
                                             ),
                                         false ->
@@ -353,7 +353,7 @@ machine binary_search_interior_projection(
                                                 span_minus_one - half,
                                                 segment_pool,
                                                 view_path,
-                                                view_len,
+                                                view_length,
                                                 destination
                                             )
                                     }
@@ -369,26 +369,26 @@ machine binary_search_interior_projection(
 
 machine resolve_projected_scalar_path(
     proj_start: u64,
-    proj_len: u64,
+    proj_length: u64,
     projections: @[ScalarProjectionEntry],
     segment_pool: @[CanonicalPathSegment],
     view_path: @[CanonicalPathSegment],
-    view_len: u64,
+    view_length: u64,
     destination: @mutable [CanonicalPathSegment]
 ) -> ScalarPathResolution
-    requires view_len <= view_path.length
+    requires view_length <= view_path.length
 {
     let none_result: ScalarPathResolution = ScalarPathResolution { status: PATH_RESOLVE_NONE, resolved_len: 0u64 };
-    let outcome: ScalarPathResolution = match proj_len > 0u64 && proj_start < projections.length && proj_len <= projections.length - proj_start {
+    let outcome: ScalarPathResolution = match proj_length > 0u64 && proj_start < projections.length && proj_length <= projections.length - proj_start {
         false -> none_result,
         true -> {
-            let proj_end: u64 = proj_start + proj_len;
+            let proj_end: u64 = proj_start + proj_length;
             let first_entry: ScalarProjectionEntry = projections[proj_start];
-            let first_cmp: u8 = compare_entry_with_view(first_entry, segment_pool, view_path, view_len);
+            let first_comparison: u8 = compare_entry_with_view(first_entry, segment_pool, view_path, view_length);
             match {
-                first_cmp == PATH_CMP_LESS -> none_result,
-                first_cmp == PATH_CMP_EQUAL -> copy_projection_target(first_entry, segment_pool, destination),
-                proj_len == 1u64 -> none_result,
+                first_comparison == PATH_CMP_LESS -> none_result,
+                first_comparison == PATH_CMP_EQUAL -> copy_projection_target(first_entry, segment_pool, destination),
+                proj_length == 1u64 -> none_result,
                 _ -> {
                     let last_index: u64 = proj_end - 1u64;
                     match last_index < projections.length {
@@ -398,11 +398,11 @@ machine resolve_projected_scalar_path(
                             match entry_view_in_bounds(last_entry, segment_pool) {
                                 false -> none_result,
                                 true -> {
-                                    let last_cmp: u8 = compare_entry_with_view(last_entry, segment_pool, view_path, view_len);
+                                    let last_comparison: u8 = compare_entry_with_view(last_entry, segment_pool, view_path, view_length);
                                     let interior_start: u64 = proj_start + 1u64;
                                     match {
-                                        last_cmp == PATH_CMP_GREATER -> none_result,
-                                        last_cmp == PATH_CMP_EQUAL -> copy_projection_target(last_entry, segment_pool, destination),
+                                        last_comparison == PATH_CMP_GREATER -> none_result,
+                                        last_comparison == PATH_CMP_EQUAL -> copy_projection_target(last_entry, segment_pool, destination),
                                         interior_start >= last_index -> none_result,
                                         _ ->
                                             binary_search_interior_projection(
@@ -412,7 +412,7 @@ machine resolve_projected_scalar_path(
                                                 last_index - interior_start,
                                                 segment_pool,
                                                 view_path,
-                                                view_len,
+                                                view_length,
                                                 destination
                                             )
                                     }
@@ -429,23 +429,27 @@ machine resolve_projected_scalar_path(
 
 machine resolve_referent_scalar_path(
     ref_start: u64,
-    ref_len: u64,
+    ref_length: u64,
     segment_pool: @[CanonicalPathSegment],
     view_path: @[CanonicalPathSegment],
-    view_len: u64,
+    view_length: u64,
     destination: @mutable [CanonicalPathSegment]
 ) -> ScalarPathResolution
-    requires view_len <= view_path.length
+    requires view_length <= view_path.length
 {
     let outcome: ScalarPathResolution = match {
-        ref_start > segment_pool.length || ref_len > segment_pool.length - ref_start -> ScalarPathResolution { status: PATH_RESOLVE_NONE, resolved_len: 0u64 },
-        ref_len > destination.length || view_len > destination.length - ref_len ->
+        ref_start > segment_pool.length || ref_length > segment_pool.length - ref_start ->
+            ScalarPathResolution { status: PATH_RESOLVE_NONE, resolved_len: 0u64 },
+        ref_length > destination.length || view_length > destination.length - ref_length ->
             ScalarPathResolution { status: PATH_RESOLVE_CAPACITY_EXHAUSTED, resolved_len: 0u64 },
         _ -> {
-            let referent_ok: bool8 = copy_path_range(segment_pool, ref_start, ref_len, destination, 0u64);
-            let view_ok: bool8 = copy_path_range(view_path, 0u64, view_len, destination, ref_len);
+            let referent_ok: bool8 = copy_path_range(segment_pool, ref_start, ref_length, destination, 0u64);
+            let view_ok: bool8 = copy_path_range(view_path, 0u64, view_length, destination, ref_length);
             match referent_ok && view_ok {
-                true -> ScalarPathResolution { status: PATH_RESOLVE_FOUND, resolved_len: ref_len + view_len },
+                true -> ScalarPathResolution {
+                        status: PATH_RESOLVE_FOUND,
+                        resolved_len: ref_length + view_length
+                    },
                 false -> ScalarPathResolution { status: PATH_RESOLVE_CAPACITY_EXHAUSTED, resolved_len: 0u64 }
             }
         }

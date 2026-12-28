@@ -1,4 +1,4 @@
-use descriptor_regions.omg as dr;
+use descriptor_regions.omg;
 
 public trait DescriptorRegionsTests {
     machine run()
@@ -8,7 +8,8 @@ public trait DescriptorRegionsTests {
 machine require_true(
     cond: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition cond {
         true -> ok(),
         _ -> fail()
@@ -18,255 +19,333 @@ machine require_true(
     }
 
     machine fail()
-        crashes? Trap {
+        crashes? Trap
+    {
         crash Trap;
     }
 }
 
 public machine test_retained_projection_extent()
     satisfies DescriptorRegionsTests::run
-    crashes? Trap {
-    let raw: [|dr|::PathSegmentRow; 4] = [
-        |dr|::PathSegmentRow { kind: |dr|::SEG_FIELD, payload: 7 },
-        |dr|::PathSegmentRow { kind: |dr|::SEG_RUNTIME_INDEX, payload: 0 },
-        |dr|::PathSegmentRow { kind: |dr|::SEG_FIXED_RANGE, payload: 10 },
-        |dr|::PathSegmentRow { kind: |dr|::SEG_UNSUPPORTED, payload: 99 }
+    crashes? Trap
+{
+    let raw: [|descriptor_regions|::PathSegmentRow; 4] = [
+        |descriptor_regions|::PathSegmentRow { kind: |descriptor_regions|::SEG_FIELD, payload: 7 },
+        |descriptor_regions|::PathSegmentRow { kind: |descriptor_regions|::SEG_RUNTIME_INDEX, payload: 0 },
+        |descriptor_regions|::PathSegmentRow { kind: |descriptor_regions|::SEG_FIXED_RANGE, payload: 10 },
+        |descriptor_regions|::PathSegmentRow { kind: |descriptor_regions|::SEG_UNSUPPORTED, payload: 99 }
     ];
-    let element: |dr|::ReferenceOriginProjection = |dr|::ReferenceOriginProjection { kind: |dr|::PROJ_ELEMENT, .. };
-    let field: |dr|::ReferenceOriginProjection = |dr|::ReferenceOriginProjection { kind: |dr|::PROJ_EXACT, segment: raw[0] };
-    let stripped: [|dr|::ReferenceOriginProjection; 2] = [element, field];
-    let empty: |dr|::ReferenceOriginProjection = |dr|::ReferenceOriginProjection { .. };
-    mutable path: [|dr|::ReferenceOriginProjection; 3] = [empty, empty, empty];
+    let element: |descriptor_regions|::ReferenceOriginProjection = |descriptor_regions|::ReferenceOriginProjection {
+        kind: |descriptor_regions|::PROJ_ELEMENT,
+        ..
+    };
+    let field: |descriptor_regions|::ReferenceOriginProjection = |descriptor_regions|::ReferenceOriginProjection {
+        kind: |descriptor_regions|::PROJ_EXACT,
+        segment: raw[0]
+    };
+    let stripped: [|descriptor_regions|::ReferenceOriginProjection; 2] = [element, field];
+    let empty: |descriptor_regions|::ReferenceOriginProjection = |descriptor_regions|::ReferenceOriginProjection { .. };
+    mutable path: [|descriptor_regions|::ReferenceOriginProjection; 3] = [empty, empty, empty];
 
-    let fixed: [|dr|::PathSegmentRow; 1] = [|dr|::PathSegmentRow { kind: |dr|::SEG_FIXED_INDEX, payload: 0 }];
-    let first: |dr|::ProjectionResult = |dr|::append_projection(false, true, @stripped[..0], @fixed[..], @mutable path[..], 0);
-    require_true(first.status == |dr|::ERR_OK && first.count == 1 && first.extent == |dr|::EXTENT_PROJECTED);
-    require_true(path[0].kind == |dr|::PROJ_EXACT && path[0].segment.kind == |dr|::SEG_FIXED_INDEX && path[0].segment.payload == 0);
+    let fixed: [|descriptor_regions|::PathSegmentRow; 1] = [|descriptor_regions|::PathSegmentRow { kind: |descriptor_regions|::SEG_FIXED_INDEX, payload: 0 }];
+    let first: |descriptor_regions|::ProjectionResult = |descriptor_regions|::append_projection(false, true, @stripped[..0], @fixed[..], @mutable path[..], 0);
+    require_true(first.status == |descriptor_regions|::ERR_OK && first.count == 1 && first.extent == |descriptor_regions|::EXTENT_PROJECTED);
+    require_true(path[0].kind == |descriptor_regions|::PROJ_EXACT && path[0].segment.kind == |descriptor_regions|::SEG_FIXED_INDEX && path[0].segment.payload == 0);
 
     // The fixed range stops the raw path before the unsupported suffix.
-    let exact: |dr|::ProjectionResult = |dr|::append_projection(false, true, @stripped[..0], @raw[..], @mutable path[..2], 0);
-    require_true(exact.status == |dr|::ERR_OK && exact.count == 2 && exact.extent == |dr|::EXTENT_PROJECTED);
-    require_true(path[0].kind == |dr|::PROJ_EXACT && path[0].segment.kind == |dr|::SEG_FIELD && path[0].segment.payload == 7);
-    require_true(path[1].kind == |dr|::PROJ_ELEMENT);
+    let exact: |descriptor_regions|::ProjectionResult = |descriptor_regions|::append_projection(false, true, @stripped[..0], @raw[..], @mutable path[..2], 0);
+    require_true(exact.status == |descriptor_regions|::ERR_OK && exact.count == 2 && exact.extent == |descriptor_regions|::EXTENT_PROJECTED);
+    require_true(path[0].kind == |descriptor_regions|::PROJ_EXACT && path[0].segment.kind == |descriptor_regions|::SEG_FIELD && path[0].segment.payload == 7);
+    require_true(path[1].kind == |descriptor_regions|::PROJ_ELEMENT);
 
     // An erased selector retains the field after it, even on an inexact carrier.
-    let retained: |dr|::ProjectionResult = |dr|::append_projection(false, false, @stripped[..], @raw[3..], @mutable path[..], 1);
-    require_true(retained.status == |dr|::ERR_OK && retained.count == 3 && retained.extent == |dr|::EXTENT_PROJECTED);
-    require_true(path[0].segment.payload == 7 && path[1].kind == |dr|::PROJ_ELEMENT);
-    require_true(path[2].kind == |dr|::PROJ_EXACT && path[2].segment.payload == 7);
-    let shared: u8 = |dr|::ACCESS_SHARED_BORROW;
-    let projected: |dr|::ExtentClassifyResult = |dr|::classify_reference_origin_extent(|dr|::ORIGIN_INCOMING_CONTENTS, false, false, retained, false, shared);
-    require_true(projected.status == |dr|::ERR_OK && projected.extent == |dr|::EXTENT_PROJECTED);
+    let retained: |descriptor_regions|::ProjectionResult = |descriptor_regions|::append_projection(false, false, @stripped[..], @raw[3..], @mutable path[..], 1);
+    require_true(retained.status == |descriptor_regions|::ERR_OK && retained.count == 3 && retained.extent == |descriptor_regions|::EXTENT_PROJECTED);
+    require_true(path[0].segment.payload == 7 && path[1].kind == |descriptor_regions|::PROJ_ELEMENT);
+    require_true(path[2].kind == |descriptor_regions|::PROJ_EXACT && path[2].segment.payload == 7);
+    let shared: u8 = |descriptor_regions|::ACCESS_SHARED_BORROW;
+    let projected: |descriptor_regions|::ExtentClassifyResult = |descriptor_regions|::classify_reference_origin_extent(
+        |descriptor_regions|::ORIGIN_INCOMING_CONTENTS,
+        false,
+        false,
+        retained,
+        false,
+        shared
+    );
+    require_true(projected.status == |descriptor_regions|::ERR_OK && projected.extent == |descriptor_regions|::EXTENT_PROJECTED);
 
-    let forgotten: |dr|::ProjectionResult = |dr|::append_projection(false, false, @stripped[..0], @raw[..0], @mutable path[..], 0);
-    require_true(forgotten.status == |dr|::ERR_OK && forgotten.count == 0 && forgotten.extent == |dr|::EXTENT_WITHIN_REGION);
-    let within: |dr|::ExtentClassifyResult = |dr|::classify_reference_origin_extent(
-        |dr|::ORIGIN_PARAMETER,
+    let forgotten: |descriptor_regions|::ProjectionResult = |descriptor_regions|::append_projection(
+        false,
+        false,
+        @stripped[..0],
+        @raw[..0],
+        @mutable path[..],
+        0
+    );
+    require_true(forgotten.status == |descriptor_regions|::ERR_OK && forgotten.count == 0 && forgotten.extent == |descriptor_regions|::EXTENT_WITHIN_REGION);
+    let within: |descriptor_regions|::ExtentClassifyResult = |descriptor_regions|::classify_reference_origin_extent(
+        |descriptor_regions|::ORIGIN_PARAMETER,
         false,
         false,
         forgotten,
         true,
-        |dr|::ACCESS_MUTABLE_BORROW
+        |descriptor_regions|::ACCESS_MUTABLE_BORROW
     );
-    require_true(within.status == |dr|::ERR_OK && within.extent == |dr|::EXTENT_WITHIN_REGION);
+    require_true(within.status == |descriptor_regions|::ERR_OK && within.extent == |descriptor_regions|::EXTENT_WITHIN_REGION);
     require_true(within.upgraded && within.input_access == shared);
-    let window: |dr|::ExtentClassifyResult = |dr|::classify_reference_origin_extent(|dr|::ORIGIN_INCOMING_CONTENTS, false, true, exact, false, shared);
-    require_true(window.status == |dr|::ERR_ORIGIN_NON_STATIC);
-    let absent: |dr|::ProjectionResult = |dr|::ProjectionResult { .. };
-    let unformed: |dr|::ExtentClassifyResult = |dr|::classify_reference_origin_extent(|dr|::ORIGIN_PARAMETER, false, false, absent, false, shared);
-    require_true(unformed.status == |dr|::ERR_ORIGIN_NON_STATIC);
-    let slot: |dr|::ExtentClassifyResult = |dr|::classify_reference_origin_extent(
-        |dr|::ORIGIN_INCOMING_SLOT,
+    let window: |descriptor_regions|::ExtentClassifyResult = |descriptor_regions|::classify_reference_origin_extent(
+        |descriptor_regions|::ORIGIN_INCOMING_CONTENTS,
+        false,
+        true,
+        exact,
+        false,
+        shared
+    );
+    require_true(window.status == |descriptor_regions|::ERR_ORIGIN_NON_STATIC);
+    let absent: |descriptor_regions|::ProjectionResult = |descriptor_regions|::ProjectionResult { .. };
+    let unformed: |descriptor_regions|::ExtentClassifyResult = |descriptor_regions|::classify_reference_origin_extent(
+        |descriptor_regions|::ORIGIN_PARAMETER,
+        false,
+        false,
+        absent,
+        false,
+        shared
+    );
+    require_true(unformed.status == |descriptor_regions|::ERR_ORIGIN_NON_STATIC);
+    let slot: |descriptor_regions|::ExtentClassifyResult = |descriptor_regions|::classify_reference_origin_extent(
+        |descriptor_regions|::ORIGIN_INCOMING_SLOT,
         false,
         false,
         forgotten,
         true,
-        |dr|::ACCESS_MUTABLE_BORROW
+        |descriptor_regions|::ACCESS_MUTABLE_BORROW
     );
-    require_true(slot.status == |dr|::ERR_OK && slot.extent == |dr|::EXTENT_PROJECTED && !slot.upgraded);
+    require_true(slot.status == |descriptor_regions|::ERR_OK && slot.extent == |descriptor_regions|::EXTENT_PROJECTED && !slot.upgraded);
 
-    let indirect: |dr|::ProjectionResult = |dr|::append_projection(true, false, @stripped[..], @raw[..], @mutable path[..], 1);
-    require_true(indirect.status == |dr|::ERR_INDIRECT_BACKING && indirect.count == 1);
-    let denied: |dr|::ExtentClassifyResult = |dr|::classify_reference_origin_extent(|dr|::ORIGIN_PARAMETER, false, false, indirect, false, shared);
-    require_true(denied.status == |dr|::ERR_ORIGIN_NON_STATIC);
-    let short: |dr|::ProjectionResult = |dr|::append_projection(false, false, @stripped[..], @raw[..], @mutable path[..2], 1);
-    require_true(short.status == |dr|::ERR_BUFFER_OVERFLOW && short.count == 1 && short.extent == 0);
-    let truncated: |dr|::ExtentClassifyResult = |dr|::classify_reference_origin_extent(|dr|::ORIGIN_PARAMETER, false, false, short, false, shared);
-    require_true(truncated.status == |dr|::ERR_BUFFER_OVERFLOW);
-    let unsupported: |dr|::ProjectionResult = |dr|::append_projection(false, true, @stripped[..0], @raw[3..], @mutable path[..], 1);
-    require_true(unsupported.status == |dr|::ERR_UNSUPPORTED_SEGMENT);
-    let missing_selector: |dr|::ProjectionResult = |dr|::append_projection(false, false, @stripped[1..], @raw[..0], @mutable path[..], 1);
-    require_true(missing_selector.status == |dr|::ERR_UNSUPPORTED_SEGMENT && missing_selector.count == 1);
-    let invalid: [|dr|::ReferenceOriginProjection; 2] = [element, empty];
-    let malformed: |dr|::ProjectionResult = |dr|::append_projection(false, false, @invalid[..], @raw[..0], @mutable path[..], 1);
-    require_true(malformed.status == |dr|::ERR_UNSUPPORTED_SEGMENT && malformed.count == 1 && path[0].segment.payload == 7);
-    let bad_element: [|dr|::ReferenceOriginProjection; 1] = [|dr|::ReferenceOriginProjection { kind: |dr|::PROJ_ELEMENT, segment: raw[0] }];
-    let conflicting: |dr|::ProjectionResult = |dr|::append_projection(false, false, @bad_element[..], @raw[..0], @mutable path[..], 1);
-    require_true(conflicting.status == |dr|::ERR_UNSUPPORTED_SEGMENT && conflicting.extent == 0);
+    let indirect: |descriptor_regions|::ProjectionResult = |descriptor_regions|::append_projection(true, false, @stripped[..], @raw[..], @mutable path[..], 1);
+    require_true(indirect.status == |descriptor_regions|::ERR_INDIRECT_BACKING && indirect.count == 1);
+    let denied: |descriptor_regions|::ExtentClassifyResult = |descriptor_regions|::classify_reference_origin_extent(
+        |descriptor_regions|::ORIGIN_PARAMETER,
+        false,
+        false,
+        indirect,
+        false,
+        shared
+    );
+    require_true(denied.status == |descriptor_regions|::ERR_ORIGIN_NON_STATIC);
+    let short: |descriptor_regions|::ProjectionResult = |descriptor_regions|::append_projection(false, false, @stripped[..], @raw[..], @mutable path[..2], 1);
+    require_true(short.status == |descriptor_regions|::ERR_BUFFER_OVERFLOW && short.count == 1 && short.extent == 0);
+    let truncated: |descriptor_regions|::ExtentClassifyResult = |descriptor_regions|::classify_reference_origin_extent(
+        |descriptor_regions|::ORIGIN_PARAMETER,
+        false,
+        false,
+        short,
+        false,
+        shared
+    );
+    require_true(truncated.status == |descriptor_regions|::ERR_BUFFER_OVERFLOW);
+    let unsupported: |descriptor_regions|::ProjectionResult = |descriptor_regions|::append_projection(
+        false,
+        true,
+        @stripped[..0],
+        @raw[3..],
+        @mutable path[..],
+        1
+    );
+    require_true(unsupported.status == |descriptor_regions|::ERR_UNSUPPORTED_SEGMENT);
+    let missing_selector: |descriptor_regions|::ProjectionResult = |descriptor_regions|::append_projection(
+        false,
+        false,
+        @stripped[1..],
+        @raw[..0],
+        @mutable path[..],
+        1
+    );
+    require_true(missing_selector.status == |descriptor_regions|::ERR_UNSUPPORTED_SEGMENT && missing_selector.count == 1);
+    let invalid: [|descriptor_regions|::ReferenceOriginProjection; 2] = [element, empty];
+    let malformed: |descriptor_regions|::ProjectionResult = |descriptor_regions|::append_projection(false, false, @invalid[..], @raw[..0], @mutable path[..], 1);
+    require_true(malformed.status == |descriptor_regions|::ERR_UNSUPPORTED_SEGMENT && malformed.count == 1 && path[0].segment.payload == 7);
+    let bad_element: [|descriptor_regions|::ReferenceOriginProjection; 1] = [|descriptor_regions|::ReferenceOriginProjection { kind: |descriptor_regions|::PROJ_ELEMENT, segment: raw[0] }];
+    let conflicting: |descriptor_regions|::ProjectionResult = |descriptor_regions|::append_projection(
+        false,
+        false,
+        @bad_element[..],
+        @raw[..0],
+        @mutable path[..],
+        1
+    );
+    require_true(conflicting.status == |descriptor_regions|::ERR_UNSUPPORTED_SEGMENT && conflicting.extent == 0);
 }
 
 public machine test_literal_regions()
     satisfies DescriptorRegionsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Equal paths can live in different parts of the pool.
-    let segments: [|dr|::PathSegmentRow; 5] = [
-        |dr|::PathSegmentRow { kind: |dr|::SEG_FIELD, payload: 7 },
-        |dr|::PathSegmentRow { kind: |dr|::SEG_FIXED_INDEX, payload: 0 },
-        |dr|::PathSegmentRow { kind: |dr|::SEG_FIELD, payload: 7 },
-        |dr|::PathSegmentRow { kind: |dr|::SEG_FIXED_INDEX, payload: 0 },
-        |dr|::PathSegmentRow { kind: |dr|::SEG_FIXED_INDEX, payload: 7 }
+    let segments: [|descriptor_regions|::PathSegmentRow; 5] = [
+        |descriptor_regions|::PathSegmentRow { kind: |descriptor_regions|::SEG_FIELD, payload: 7 },
+        |descriptor_regions|::PathSegmentRow { kind: |descriptor_regions|::SEG_FIXED_INDEX, payload: 0 },
+        |descriptor_regions|::PathSegmentRow { kind: |descriptor_regions|::SEG_FIELD, payload: 7 },
+        |descriptor_regions|::PathSegmentRow { kind: |descriptor_regions|::SEG_FIXED_INDEX, payload: 0 },
+        |descriptor_regions|::PathSegmentRow { kind: |descriptor_regions|::SEG_FIXED_INDEX, payload: 7 }
     ];
-    let leaf: |dr|::ResultPath = |dr|::ResultPath { start: 0, len: 2 };
-    let index_path: |dr|::ResultPath = |dr|::ResultPath { start: 4, len: 1 };
-    let field_path: |dr|::ResultPath = |dr|::ResultPath { start: 0, len: 1 };
-    let shared: u8 = |dr|::ACCESS_SHARED_BORROW;
-    mutable regions: [|dr|::DynamicRegionRow; 2] = [
-        |dr|::DynamicRegionRow {
-            path: |dr|::ResultPath { start: 2, len: 2 },
+    let leaf: |descriptor_regions|::ResultPath = |descriptor_regions|::ResultPath { start: 0, len: 2 };
+    let index_path: |descriptor_regions|::ResultPath = |descriptor_regions|::ResultPath { start: 4, len: 1 };
+    let field_path: |descriptor_regions|::ResultPath = |descriptor_regions|::ResultPath { start: 0, len: 1 };
+    let shared: u8 = |descriptor_regions|::ACCESS_SHARED_BORROW;
+    mutable regions: [|descriptor_regions|::DynamicRegionRow; 2] = [
+        |descriptor_regions|::DynamicRegionRow {
+            path: |descriptor_regions|::ResultPath { start: 2, len: 2 },
             access: shared,
             argument_index: 0u32,
             is_parameter_origin: true,
             input_region_valid: true
         },
-        |dr|::DynamicRegionRow {
+        |descriptor_regions|::DynamicRegionRow {
             path: index_path,
-            access: |dr|::ACCESS_MUTABLE_BORROW,
+            access: |descriptor_regions|::ACCESS_MUTABLE_BORROW,
             argument_index: 1u32,
             is_parameter_origin: true,
             input_region_valid: true
         }
     ];
-    require_true(|dr|::validate_literal_view_contract(shared, leaf, @segments[..], @regions[..], 2) == |dr|::ERR_OK);
-    require_true(|dr|::validate_literal_view_contract(|dr|::ACCESS_MUTABLE_BORROW, leaf, @segments[..], @regions[..], 2) == |dr|::ERR_LITERAL_ACCESS);
-    require_true(|dr|::validate_literal_view_contract(shared, index_path, @segments[..], @regions[..], 2) == |dr|::ERR_LITERAL_REGION_ACCESS);
-    require_true(|dr|::validate_literal_view_contract(shared, field_path, @segments[..], @regions[..], 2) == |dr|::ERR_LITERAL_NOT_ADVERTISED);
+    require_true(|descriptor_regions|::validate_literal_view_contract(shared, leaf, @segments[..], @regions[..], 2) == |descriptor_regions|::ERR_OK);
+    require_true(|descriptor_regions|::validate_literal_view_contract(|descriptor_regions|::ACCESS_MUTABLE_BORROW, leaf, @segments[..], @regions[..], 2) == |descriptor_regions|::ERR_LITERAL_ACCESS);
+    require_true(|descriptor_regions|::validate_literal_view_contract(shared, index_path, @segments[..], @regions[..], 2) == |descriptor_regions|::ERR_LITERAL_REGION_ACCESS);
+    require_true(|descriptor_regions|::validate_literal_view_contract(shared, field_path, @segments[..], @regions[..], 2) == |descriptor_regions|::ERR_LITERAL_NOT_ADVERTISED);
 
     // A later matching region must also authorize the literal.
     regions[1].path = leaf;
-    require_true(|dr|::validate_literal_view_contract(shared, leaf, @segments[..], @regions[..], 2) == |dr|::ERR_LITERAL_REGION_ACCESS);
+    require_true(|descriptor_regions|::validate_literal_view_contract(shared, leaf, @segments[..], @regions[..], 2) == |descriptor_regions|::ERR_LITERAL_REGION_ACCESS);
     regions[1].access = shared;
-    require_true(|dr|::validate_literal_view_contract(shared, leaf, @segments[..], @regions[..], 1) == |dr|::ERR_LITERAL_BAD_FORMAL);
+    require_true(|descriptor_regions|::validate_literal_view_contract(shared, leaf, @segments[..], @regions[..], 1) == |descriptor_regions|::ERR_LITERAL_BAD_FORMAL);
     regions[1].input_region_valid = false;
-    require_true(|dr|::validate_literal_view_contract(shared, leaf, @segments[..], @regions[..], 2) == |dr|::ERR_LITERAL_BAD_FORMAL);
+    require_true(|descriptor_regions|::validate_literal_view_contract(shared, leaf, @segments[..], @regions[..], 2) == |descriptor_regions|::ERR_LITERAL_BAD_FORMAL);
     regions[1].is_parameter_origin = false;
-    require_true(|dr|::validate_literal_view_contract(shared, leaf, @segments[..], @regions[..], 2) == |dr|::ERR_LITERAL_NO_PARAM_REGION);
-    regions[1].path = |dr|::ResultPath { start: 1, len: 18446744073709551615u64 };
-    require_true(|dr|::validate_literal_view_contract(shared, leaf, @segments[..], @regions[..], 2) == |dr|::ERR_INVALID_RESULT_PATH);
+    require_true(|descriptor_regions|::validate_literal_view_contract(shared, leaf, @segments[..], @regions[..], 2) == |descriptor_regions|::ERR_LITERAL_NO_PARAM_REGION);
+    regions[1].path = |descriptor_regions|::ResultPath { start: 1, len: 18446744073709551615u64 };
+    require_true(|descriptor_regions|::validate_literal_view_contract(shared, leaf, @segments[..], @regions[..], 2) == |descriptor_regions|::ERR_INVALID_RESULT_PATH);
 }
 
 public machine test_unresolved_slots_require_exact_resolved_view_paths()
     satisfies DescriptorRegionsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Resolved fields carry nonzero 64-bit IDs. Index zero remains a valid element.
-    let segments: [|dr|::PathSegmentRow; 9] = [
-        |dr|::PathSegmentRow { kind: |dr|::SEG_FIELD, payload: 2 },
-        |dr|::PathSegmentRow { kind: |dr|::SEG_FIELD, payload: 4294967298u64 },
-        |dr|::PathSegmentRow { kind: |dr|::SEG_CASE, payload: 7 },
-        |dr|::PathSegmentRow { kind: |dr|::SEG_FIELD, payload: 2 },
-        |dr|::PathSegmentRow { kind: |dr|::SEG_FIXED_INDEX, payload: 0 },
-        |dr|::PathSegmentRow { kind: |dr|::SEG_FIXED_INDEX, payload: 2 },
-        |dr|::PathSegmentRow { kind: |dr|::SEG_FIXED_INDEX, payload: 3 },
-        |dr|::PathSegmentRow { kind: |dr|::SEG_FIELD, payload: 0 },
-        |dr|::PathSegmentRow { kind: |dr|::SEG_RUNTIME_INDEX, payload: 2 }
+    let segments: [|descriptor_regions|::PathSegmentRow; 9] = [
+        |descriptor_regions|::PathSegmentRow { kind: |descriptor_regions|::SEG_FIELD, payload: 2 },
+        |descriptor_regions|::PathSegmentRow {
+            kind: |descriptor_regions|::SEG_FIELD,
+            payload: 4294967298u64
+        },
+        |descriptor_regions|::PathSegmentRow { kind: |descriptor_regions|::SEG_CASE, payload: 7 },
+        |descriptor_regions|::PathSegmentRow { kind: |descriptor_regions|::SEG_FIELD, payload: 2 },
+        |descriptor_regions|::PathSegmentRow { kind: |descriptor_regions|::SEG_FIXED_INDEX, payload: 0 },
+        |descriptor_regions|::PathSegmentRow { kind: |descriptor_regions|::SEG_FIXED_INDEX, payload: 2 },
+        |descriptor_regions|::PathSegmentRow { kind: |descriptor_regions|::SEG_FIXED_INDEX, payload: 3 },
+        |descriptor_regions|::PathSegmentRow { kind: |descriptor_regions|::SEG_FIELD, payload: 0 },
+        |descriptor_regions|::PathSegmentRow { kind: |descriptor_regions|::SEG_RUNTIME_INDEX, payload: 2 }
     ];
-    let field: |dr|::ResultPath = |dr|::ResultPath { start: 0, len: 1 };
-    let wide: |dr|::ResultPath = |dr|::ResultPath { start: 1, len: 1 };
-    let payload: |dr|::ResultPath = |dr|::ResultPath { start: 2, len: 2 };
-    let same_field: |dr|::ResultPath = |dr|::ResultPath { start: 3, len: 1 };
-    let first: |dr|::ResultPath = |dr|::ResultPath { start: 4, len: 1 };
-    let third: |dr|::ResultPath = |dr|::ResultPath { start: 5, len: 1 };
-    let last: |dr|::ResultPath = |dr|::ResultPath { start: 6, len: 1 };
-    let views: [|dr|::ResultPath; 6] = [field, wide, payload, first, third, last];
-    let paths: [|dr|::ResultPath; 5] = [same_field, first, third, third, last];
-    let shuffled: [|dr|::ResultPath; 3] = [last, first, third];
-    let reversed: [|dr|::ResultPath; 3] = [payload, wide, same_field];
-    let missing: u64 = |dr|::ERR_UNRESOLVED_SPATIAL_ORIGIN;
-    require_true(|dr|::check_unresolved_slots_are_views(@paths[..], @views[..], @segments[..]) == |dr|::ERR_OK);
-    require_true(|dr|::check_unresolved_slots_are_views(@shuffled[..], @views[..], @segments[..]) == |dr|::ERR_OK);
-    require_true(|dr|::check_unresolved_slots_are_views(@reversed[..], @views[..], @segments[..]) == |dr|::ERR_OK);
-    require_true(|dr|::check_unresolved_slots_are_views(@reversed[..], @views[1..], @segments[..]) == missing);
-    require_true(|dr|::check_unresolved_slots_are_views(@paths[1..], @shuffled[..], @segments[..]) == |dr|::ERR_OK);
-    require_true(|dr|::check_unresolved_slots_are_views(@paths[..], @shuffled[..], @segments[..]) == missing);
-    require_true(|dr|::check_unresolved_slots_are_views(@paths[..], @views[..5], @segments[..]) == missing);
-    require_true(|dr|::check_unresolved_slots_are_views(@shuffled[..], @views[..5], @segments[..]) == missing);
-    require_true(|dr|::check_unresolved_slots_are_views(@paths[..1], @views[1..], @segments[..]) == missing);
-    require_true(|dr|::check_unresolved_slots_are_views(@views[1..2], @views[..1], @segments[..]) == missing);
-    require_true(|dr|::check_unresolved_slots_are_views(@views[2..3], @views[..2], @segments[..]) == missing);
-    require_true(|dr|::check_unresolved_slots_are_views(@paths[..0], @views[..0], @segments[..]) == |dr|::ERR_OK);
-    require_true(|dr|::check_unresolved_slots_are_views(@paths[..1], @views[..0], @segments[..]) == missing);
+    let field: |descriptor_regions|::ResultPath = |descriptor_regions|::ResultPath { start: 0, len: 1 };
+    let wide: |descriptor_regions|::ResultPath = |descriptor_regions|::ResultPath { start: 1, len: 1 };
+    let payload: |descriptor_regions|::ResultPath = |descriptor_regions|::ResultPath { start: 2, len: 2 };
+    let same_field: |descriptor_regions|::ResultPath = |descriptor_regions|::ResultPath { start: 3, len: 1 };
+    let first: |descriptor_regions|::ResultPath = |descriptor_regions|::ResultPath { start: 4, len: 1 };
+    let third: |descriptor_regions|::ResultPath = |descriptor_regions|::ResultPath { start: 5, len: 1 };
+    let last: |descriptor_regions|::ResultPath = |descriptor_regions|::ResultPath { start: 6, len: 1 };
+    let views: [|descriptor_regions|::ResultPath; 6] = [field, wide, payload, first, third, last];
+    let paths: [|descriptor_regions|::ResultPath; 5] = [same_field, first, third, third, last];
+    let shuffled: [|descriptor_regions|::ResultPath; 3] = [last, first, third];
+    let reversed: [|descriptor_regions|::ResultPath; 3] = [payload, wide, same_field];
+    let missing: u64 = |descriptor_regions|::ERR_UNRESOLVED_SPATIAL_ORIGIN;
+    require_true(|descriptor_regions|::check_unresolved_slots_are_views(@paths[..], @views[..], @segments[..]) == |descriptor_regions|::ERR_OK);
+    require_true(|descriptor_regions|::check_unresolved_slots_are_views(@shuffled[..], @views[..], @segments[..]) == |descriptor_regions|::ERR_OK);
+    require_true(|descriptor_regions|::check_unresolved_slots_are_views(@reversed[..], @views[..], @segments[..]) == |descriptor_regions|::ERR_OK);
+    require_true(|descriptor_regions|::check_unresolved_slots_are_views(@reversed[..], @views[1..], @segments[..]) == missing);
+    require_true(|descriptor_regions|::check_unresolved_slots_are_views(@paths[1..], @shuffled[..], @segments[..]) == |descriptor_regions|::ERR_OK);
+    require_true(|descriptor_regions|::check_unresolved_slots_are_views(@paths[..], @shuffled[..], @segments[..]) == missing);
+    require_true(|descriptor_regions|::check_unresolved_slots_are_views(@paths[..], @views[..5], @segments[..]) == missing);
+    require_true(|descriptor_regions|::check_unresolved_slots_are_views(@shuffled[..], @views[..5], @segments[..]) == missing);
+    require_true(|descriptor_regions|::check_unresolved_slots_are_views(@paths[..1], @views[1..], @segments[..]) == missing);
+    require_true(|descriptor_regions|::check_unresolved_slots_are_views(@views[1..2], @views[..1], @segments[..]) == missing);
+    require_true(|descriptor_regions|::check_unresolved_slots_are_views(@views[2..3], @views[..2], @segments[..]) == missing);
+    require_true(|descriptor_regions|::check_unresolved_slots_are_views(@paths[..0], @views[..0], @segments[..]) == |descriptor_regions|::ERR_OK);
+    require_true(|descriptor_regions|::check_unresolved_slots_are_views(@paths[..1], @views[..0], @segments[..]) == missing);
 
-    let root: [|dr|::ResultPath; 1] = [|dr|::ResultPath { .. }];
-    require_true(|dr|::check_unresolved_slots_are_views(@root[..], @root[..], @segments[..]) == |dr|::ERR_OK);
-    require_true(|dr|::check_unresolved_slots_are_views(@root[..], @views[..], @segments[..]) == missing);
-    let invalid: [|dr|::ResultPath; 3] = [
-        |dr|::ResultPath { start: 7, len: 1 },
-        |dr|::ResultPath { start: 8, len: 1 },
-        |dr|::ResultPath { start: 1, len: 18446744073709551615u64 }
+    let root: [|descriptor_regions|::ResultPath; 1] = [|descriptor_regions|::ResultPath { .. }];
+    require_true(|descriptor_regions|::check_unresolved_slots_are_views(@root[..], @root[..], @segments[..]) == |descriptor_regions|::ERR_OK);
+    require_true(|descriptor_regions|::check_unresolved_slots_are_views(@root[..], @views[..], @segments[..]) == missing);
+    let invalid: [|descriptor_regions|::ResultPath; 3] = [
+        |descriptor_regions|::ResultPath { start: 7, len: 1 },
+        |descriptor_regions|::ResultPath { start: 8, len: 1 },
+        |descriptor_regions|::ResultPath { start: 1, len: 18446744073709551615u64 }
     ];
-    require_true(|dr|::check_unresolved_slots_are_views(@invalid[..1], @invalid[..1], @segments[..]) == |dr|::ERR_INVALID_RESULT_PATH);
-    require_true(|dr|::check_unresolved_slots_are_views(@invalid[1..2], @views[..], @segments[..]) == |dr|::ERR_INVALID_RESULT_PATH);
-    require_true(|dr|::check_unresolved_slots_are_views(@paths[..], @invalid[2..], @segments[..]) == |dr|::ERR_INVALID_RESULT_PATH);
+    require_true(|descriptor_regions|::check_unresolved_slots_are_views(@invalid[..1], @invalid[..1], @segments[..]) == |descriptor_regions|::ERR_INVALID_RESULT_PATH);
+    require_true(|descriptor_regions|::check_unresolved_slots_are_views(@invalid[1..2], @views[..], @segments[..]) == |descriptor_regions|::ERR_INVALID_RESULT_PATH);
+    require_true(|descriptor_regions|::check_unresolved_slots_are_views(@paths[..], @invalid[2..], @segments[..]) == |descriptor_regions|::ERR_INVALID_RESULT_PATH);
     // The same wide descriptor ID is not a public TerminalIdentityIndex.
-    let none: [|dr|::DynamicRegionRow; 1] = [|dr|::DynamicRegionRow { .. }];
-    require_true(|dr|::validate_literal_view_contract(|dr|::ACCESS_SHARED_BORROW, wide, @segments[..], @none[..0], 1) == |dr|::ERR_INVALID_RESULT_PATH);
+    let none: [|descriptor_regions|::DynamicRegionRow; 1] = [|descriptor_regions|::DynamicRegionRow { .. }];
+    require_true(|descriptor_regions|::validate_literal_view_contract(|descriptor_regions|::ACCESS_SHARED_BORROW, wide, @segments[..], @none[..0], 1) == |descriptor_regions|::ERR_INVALID_RESULT_PATH);
 }
 
 public machine test_reference_storage_and_referent_access()
     satisfies DescriptorRegionsTests::run
-    crashes? Trap {
-    let owned: u8 = |dr|::ACCESS_OWNED;
-    let shared: u8 = |dr|::ACCESS_SHARED_BORROW;
-    let writable: u8 = |dr|::ACCESS_MUTABLE_BORROW;
-    let write_only: u8 = |dr|::ACCESS_WRITE_ONLY_BORROW;
-    mutable loan: |dr|::OriginAccessCheckInput = |dr|::OriginAccessCheckInput {
-        extent: |dr|::EXTENT_WITHIN_REGION,
+    crashes? Trap
+{
+    let owned: u8 = |descriptor_regions|::ACCESS_OWNED;
+    let shared: u8 = |descriptor_regions|::ACCESS_SHARED_BORROW;
+    let writable: u8 = |descriptor_regions|::ACCESS_MUTABLE_BORROW;
+    let write_only: u8 = |descriptor_regions|::ACCESS_WRITE_ONLY_BORROW;
+    mutable loan: |descriptor_regions|::OriginAccessCheckInput = |descriptor_regions|::OriginAccessCheckInput {
+        extent: |descriptor_regions|::EXTENT_WITHIN_REGION,
         parameter_access: owned,
         input_access: owned,
         path_accessible: true,
         ..
     };
-    require_true(|dr|::validate_reference_origin_access_and_escape(loan) == |dr|::ERR_ORIGIN_EXCEEDS_ACCESS);
+    require_true(|descriptor_regions|::validate_reference_origin_access_and_escape(loan) == |descriptor_regions|::ERR_ORIGIN_EXCEEDS_ACCESS);
     loan.input_access = 0;
-    require_true(|dr|::validate_reference_origin_access_and_escape(loan) == |dr|::ERR_ORIGIN_EXCEEDS_ACCESS);
+    require_true(|descriptor_regions|::validate_reference_origin_access_and_escape(loan) == |descriptor_regions|::ERR_ORIGIN_EXCEEDS_ACCESS);
     loan.input_access = write_only;
-    require_true(|dr|::validate_reference_origin_access_and_escape(loan) == |dr|::ERR_OK);
+    require_true(|descriptor_regions|::validate_reference_origin_access_and_escape(loan) == |descriptor_regions|::ERR_OK);
     loan.parameter_access = writable;
-    require_true(|dr|::validate_reference_origin_access_and_escape(loan) == |dr|::ERR_OK);
+    require_true(|descriptor_regions|::validate_reference_origin_access_and_escape(loan) == |descriptor_regions|::ERR_OK);
     loan.parameter_access = write_only;
-    require_true(|dr|::validate_reference_origin_access_and_escape(loan) == |dr|::ERR_OK);
+    require_true(|descriptor_regions|::validate_reference_origin_access_and_escape(loan) == |descriptor_regions|::ERR_OK);
     loan.input_access = shared;
-    require_true(|dr|::validate_reference_origin_access_and_escape(loan) == |dr|::ERR_ORIGIN_EXCEEDS_ACCESS);
+    require_true(|descriptor_regions|::validate_reference_origin_access_and_escape(loan) == |descriptor_regions|::ERR_ORIGIN_EXCEEDS_ACCESS);
 
     // Crossing a stored reference requires permission to read the carrier.
-    loan.extent = |dr|::EXTENT_PROJECTED;
+    loan.extent = |descriptor_regions|::EXTENT_PROJECTED;
     loan.endpoint_is_reference = true;
     loan.stored_admits = true;
     loan.stored_ceiling_access = write_only;
     loan.input_access = write_only;
-    require_true(|dr|::validate_reference_origin_access_and_escape(loan) == |dr|::ERR_ORIGIN_PATH_INACCESSIBLE);
+    require_true(|descriptor_regions|::validate_reference_origin_access_and_escape(loan) == |descriptor_regions|::ERR_ORIGIN_PATH_INACCESSIBLE);
     loan.parameter_access = writable;
-    require_true(|dr|::validate_reference_origin_access_and_escape(loan) == |dr|::ERR_OK);
+    require_true(|descriptor_regions|::validate_reference_origin_access_and_escape(loan) == |descriptor_regions|::ERR_OK);
     loan.input_access = shared;
-    require_true(|dr|::validate_reference_origin_access_and_escape(loan) == |dr|::ERR_ORIGIN_CHANGES_REFERENT);
+    require_true(|descriptor_regions|::validate_reference_origin_access_and_escape(loan) == |descriptor_regions|::ERR_ORIGIN_CHANGES_REFERENT);
     loan.stored_ceiling_access = owned;
-    require_true(|dr|::validate_reference_origin_access_and_escape(loan) == |dr|::ERR_ORIGIN_CHANGES_REFERENT);
+    require_true(|descriptor_regions|::validate_reference_origin_access_and_escape(loan) == |descriptor_regions|::ERR_ORIGIN_CHANGES_REFERENT);
     loan.stored_ceiling_access = writable;
     loan.input_access = owned;
-    require_true(|dr|::validate_reference_origin_access_and_escape(loan) == |dr|::ERR_ORIGIN_CHANGES_REFERENT);
+    require_true(|descriptor_regions|::validate_reference_origin_access_and_escape(loan) == |descriptor_regions|::ERR_ORIGIN_CHANGES_REFERENT);
     loan.input_access = shared;
     loan.path_accessible = false;
-    require_true(|dr|::validate_reference_origin_access_and_escape(loan) == |dr|::ERR_ORIGIN_PATH_INACCESSIBLE);
+    require_true(|descriptor_regions|::validate_reference_origin_access_and_escape(loan) == |descriptor_regions|::ERR_ORIGIN_PATH_INACCESSIBLE);
     loan.extent = 0;
-    require_true(|dr|::validate_reference_origin_access_and_escape(loan) == |dr|::ERR_ORIGIN_NON_STATIC);
+    require_true(|descriptor_regions|::validate_reference_origin_access_and_escape(loan) == |descriptor_regions|::ERR_ORIGIN_NON_STATIC);
 }
 
 public machine test_unknown_contents_extent_and_escape_checks()
     satisfies DescriptorRegionsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. Unknown contents packet validation.
-    let origins: [|dr|::PacketOriginRow; 2] = [
-        |dr|::PacketOriginRow {
-            kind: |dr|::PACKET_PRODUCED,
+    let origins: [|descriptor_regions|::PacketOriginRow; 2] = [
+        |descriptor_regions|::PacketOriginRow {
+            kind: |descriptor_regions|::PACKET_PRODUCED,
             structural_type: 50u64,
             has_empty_projection: true,
             ends_with_unknown_contents: false,
@@ -278,8 +357,8 @@ public machine test_unknown_contents_extent_and_escape_checks()
             shared_accessible: true,
             mutable_accessible: true
         },
-        |dr|::PacketOriginRow {
-            kind: |dr|::PACKET_INCOMING_CONTENTS,
+        |descriptor_regions|::PacketOriginRow {
+            kind: |descriptor_regions|::PACKET_INCOMING_CONTENTS,
             has_empty_projection: true,
             ends_with_unknown_contents: true,
             parameter_index: 0u64,
@@ -292,36 +371,36 @@ public machine test_unknown_contents_extent_and_escape_checks()
             mutable_accessible: false
         }
     ];
-    let complete_packet: |dr|::UnknownPacketRow = |dr|::UnknownPacketRow {
+    let complete_packet: |descriptor_regions|::UnknownPacketRow = |descriptor_regions|::UnknownPacketRow {
         path_handle: 1u64,
         excluded_by_case_facts: false,
         origin_start: 0u64,
         origin_len: 2u64
     };
-    require_true(|dr|::validate_unknown_packet(complete_packet, 50u64, @origins[..], 1u64) == |dr|::ERR_OK);
+    require_true(|descriptor_regions|::validate_unknown_packet(complete_packet, 50u64, @origins[..], 1u64) == |descriptor_regions|::ERR_OK);
 
-    let excluded_packet: |dr|::UnknownPacketRow = |dr|::UnknownPacketRow {
+    let excluded_packet: |descriptor_regions|::UnknownPacketRow = |descriptor_regions|::UnknownPacketRow {
         path_handle: 2u64,
         excluded_by_case_facts: true,
         origin_start: 0u64,
         origin_len: 0u64
     };
-    require_true(|dr|::validate_unknown_packet(excluded_packet, 50u64, @origins[..], 1u64) == |dr|::ERR_OK);
+    require_true(|descriptor_regions|::validate_unknown_packet(excluded_packet, 50u64, @origins[..], 1u64) == |descriptor_regions|::ERR_OK);
 
-    let empty_packet: |dr|::UnknownPacketRow = |dr|::UnknownPacketRow {
+    let empty_packet: |descriptor_regions|::UnknownPacketRow = |descriptor_regions|::UnknownPacketRow {
         path_handle: 3u64,
         excluded_by_case_facts: false,
         origin_start: 0u64,
         origin_len: 0u64
     };
-    require_true(|dr|::validate_unknown_packet(empty_packet, 50u64, @origins[..], 1u64) == |dr|::ERR_UNKNOWN_EMPTY_UNEXCLUDED);
+    require_true(|descriptor_regions|::validate_unknown_packet(empty_packet, 50u64, @origins[..], 1u64) == |descriptor_regions|::ERR_UNKNOWN_EMPTY_UNEXCLUDED);
 
     // 2. A direct owned parameter cannot escape. Dereferencing a stored
     // reference inside the parameter appends Referent and passes.
-    let owned_escape: |dr|::OriginAccessCheckInput = |dr|::OriginAccessCheckInput {
-        extent: |dr|::EXTENT_PROJECTED,
-        parameter_access: |dr|::ACCESS_OWNED,
-        input_access: |dr|::ACCESS_SHARED_BORROW,
+    let owned_escape: |descriptor_regions|::OriginAccessCheckInput = |descriptor_regions|::OriginAccessCheckInput {
+        extent: |descriptor_regions|::EXTENT_PROJECTED,
+        parameter_access: |descriptor_regions|::ACCESS_OWNED,
+        input_access: |descriptor_regions|::ACCESS_SHARED_BORROW,
         endpoint_admits: true,
         endpoint_is_reference: false,
         stored_admits: false,
@@ -329,32 +408,41 @@ public machine test_unknown_contents_extent_and_escape_checks()
         path_has_referent: false,
         path_accessible: true
     };
-    require_true(|dr|::validate_reference_origin_access_and_escape(owned_escape) == |dr|::ERR_ORIGIN_ESCAPES_OWNED);
+    require_true(|descriptor_regions|::validate_reference_origin_access_and_escape(owned_escape) == |descriptor_regions|::ERR_ORIGIN_ESCAPES_OWNED);
 
-    let owned_via_ref: |dr|::OriginAccessCheckInput = |dr|::OriginAccessCheckInput {
-        extent: |dr|::EXTENT_PROJECTED,
-        parameter_access: |dr|::ACCESS_OWNED,
-        input_access: |dr|::ACCESS_SHARED_BORROW,
+    let owned_via_ref: |descriptor_regions|::OriginAccessCheckInput = |descriptor_regions|::OriginAccessCheckInput {
+        extent: |descriptor_regions|::EXTENT_PROJECTED,
+        parameter_access: |descriptor_regions|::ACCESS_OWNED,
+        input_access: |descriptor_regions|::ACCESS_SHARED_BORROW,
         endpoint_admits: false,
         endpoint_is_reference: true,
         stored_admits: true,
-        stored_ceiling_access: |dr|::ACCESS_MUTABLE_BORROW,
+        stored_ceiling_access: |descriptor_regions|::ACCESS_MUTABLE_BORROW,
         path_has_referent: false,
         path_accessible: true
     };
-    require_true(|dr|::validate_reference_origin_access_and_escape(owned_via_ref) == |dr|::ERR_OK);
+    require_true(|descriptor_regions|::validate_reference_origin_access_and_escape(owned_via_ref) == |descriptor_regions|::ERR_OK);
 }
 
 public machine test_unknown_packets_match_each_carrier_once()
     satisfies DescriptorRegionsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let high: u64 = 18446744073709551615u64;
     let types: [u64; 3] = [high, 1, high];
-    let origins: [|dr|::PacketOriginRow; 3] = [
-        |dr|::PacketOriginRow { kind: |dr|::PACKET_PRODUCED, structural_type: high, .. },
-        |dr|::PacketOriginRow { kind: |dr|::PACKET_PRODUCED, structural_type: 1, .. },
-        |dr|::PacketOriginRow {
-            kind: |dr|::PACKET_INCOMING_SLOT,
+    let origins: [|descriptor_regions|::PacketOriginRow; 3] = [
+        |descriptor_regions|::PacketOriginRow {
+            kind: |descriptor_regions|::PACKET_PRODUCED,
+            structural_type: high,
+            ..
+        },
+        |descriptor_regions|::PacketOriginRow {
+            kind: |descriptor_regions|::PACKET_PRODUCED,
+            structural_type: 1,
+            ..
+        },
+        |descriptor_regions|::PacketOriginRow {
+            kind: |descriptor_regions|::PACKET_INCOMING_SLOT,
             structural_type: high,
             ends_with_unknown_contents: true,
             is_exact_location: true,
@@ -363,44 +451,45 @@ public machine test_unknown_packets_match_each_carrier_once()
             ..
         }
     ];
-    let first: |dr|::UnknownPacketRow = |dr|::UnknownPacketRow { path_handle: 1, origin_start: 0, origin_len: 1, .. };
-    let second: |dr|::UnknownPacketRow = |dr|::UnknownPacketRow { path_handle: 2, origin_start: 1, origin_len: 1, .. };
-    let third: |dr|::UnknownPacketRow = |dr|::UnknownPacketRow { path_handle: 3, origin_start: 2, origin_len: 1, .. };
-    let ordered: [|dr|::UnknownPacketRow; 3] = [first, second, third];
-    let shuffled: [|dr|::UnknownPacketRow; 3] = [third, first, second];
-    let duplicate: [|dr|::UnknownPacketRow; 3] = [third, first, third];
+    let first: |descriptor_regions|::UnknownPacketRow = |descriptor_regions|::UnknownPacketRow { path_handle: 1, origin_start: 0, origin_len: 1, .. };
+    let second: |descriptor_regions|::UnknownPacketRow = |descriptor_regions|::UnknownPacketRow { path_handle: 2, origin_start: 1, origin_len: 1, .. };
+    let third: |descriptor_regions|::UnknownPacketRow = |descriptor_regions|::UnknownPacketRow { path_handle: 3, origin_start: 2, origin_len: 1, .. };
+    let ordered: [|descriptor_regions|::UnknownPacketRow; 3] = [first, second, third];
+    let shuffled: [|descriptor_regions|::UnknownPacketRow; 3] = [third, first, second];
+    let duplicate: [|descriptor_regions|::UnknownPacketRow; 3] = [third, first, third];
     mutable scratch: [u64; 4] = [7, 8, 9, 10];
-    require_true(|dr|::validate_unknown_packets(@types[0..0], @ordered[0..0], @origins[..], 1, @mutable scratch[0..0]) == |dr|::ERR_OK);
-    require_true(|dr|::validate_unknown_packets(@types[..], @ordered[..], @origins[..], 1, @mutable scratch[0..0]) == |dr|::ERR_OK);
-    require_true(|dr|::validate_unknown_packets(@types[..], @shuffled[..], @origins[..], 1, @mutable scratch[..]) == |dr|::ERR_OK);
+    require_true(|descriptor_regions|::validate_unknown_packets(@types[0..0], @ordered[0..0], @origins[..], 1, @mutable scratch[0..0]) == |descriptor_regions|::ERR_OK);
+    require_true(|descriptor_regions|::validate_unknown_packets(@types[..], @ordered[..], @origins[..], 1, @mutable scratch[0..0]) == |descriptor_regions|::ERR_OK);
+    require_true(|descriptor_regions|::validate_unknown_packets(@types[..], @shuffled[..], @origins[..], 1, @mutable scratch[..]) == |descriptor_regions|::ERR_OK);
     require_true(scratch[3] == 10);
-    require_true(|dr|::validate_unknown_packets(@types[..], @shuffled[..], @origins[..], 1, @mutable scratch[0..2]) == |dr|::ERR_BUFFER_OVERFLOW);
-    require_true(|dr|::validate_unknown_packets(@types[..], @duplicate[..], @origins[..], 1, @mutable scratch[..]) == |dr|::ERR_UNKNOWN_COUNT_OR_DUP);
-    require_true(|dr|::validate_unknown_packets(@types[..], @ordered[0..2], @origins[..], 1, @mutable scratch[..]) == |dr|::ERR_UNKNOWN_COUNT_OR_DUP);
-    let invalid: [|dr|::UnknownPacketRow; 2] = [
-        |dr|::UnknownPacketRow { .. },
-        |dr|::UnknownPacketRow { path_handle: high, .. }
+    require_true(|descriptor_regions|::validate_unknown_packets(@types[..], @shuffled[..], @origins[..], 1, @mutable scratch[0..2]) == |descriptor_regions|::ERR_BUFFER_OVERFLOW);
+    require_true(|descriptor_regions|::validate_unknown_packets(@types[..], @duplicate[..], @origins[..], 1, @mutable scratch[..]) == |descriptor_regions|::ERR_UNKNOWN_COUNT_OR_DUP);
+    require_true(|descriptor_regions|::validate_unknown_packets(@types[..], @ordered[0..2], @origins[..], 1, @mutable scratch[..]) == |descriptor_regions|::ERR_UNKNOWN_COUNT_OR_DUP);
+    let invalid: [|descriptor_regions|::UnknownPacketRow; 2] = [
+        |descriptor_regions|::UnknownPacketRow { .. },
+        |descriptor_regions|::UnknownPacketRow { path_handle: high, .. }
     ];
-    require_true(|dr|::validate_unknown_packets(@types[0..1], @invalid[0..1], @origins[..], 1, @mutable scratch[..]) == |dr|::ERR_UNKNOWN_COUNT_OR_DUP);
-    require_true(|dr|::validate_unknown_packets(@types[0..1], @invalid[1..2], @origins[..], 1, @mutable scratch[..]) == |dr|::ERR_UNKNOWN_COUNT_OR_DUP);
+    require_true(|descriptor_regions|::validate_unknown_packets(@types[0..1], @invalid[0..1], @origins[..], 1, @mutable scratch[..]) == |descriptor_regions|::ERR_UNKNOWN_COUNT_OR_DUP);
+    require_true(|descriptor_regions|::validate_unknown_packets(@types[0..1], @invalid[1..2], @origins[..], 1, @mutable scratch[..]) == |descriptor_regions|::ERR_UNKNOWN_COUNT_OR_DUP);
     let absent: [u64; 3] = [high, 0, high];
-    require_true(|dr|::validate_unknown_packets(@absent[..], @ordered[..], @origins[..], 1, @mutable scratch[..]) == |dr|::ERR_UNKNOWN_TYPE_MISMATCH);
+    require_true(|descriptor_regions|::validate_unknown_packets(@absent[..], @ordered[..], @origins[..], 1, @mutable scratch[..]) == |descriptor_regions|::ERR_UNKNOWN_TYPE_MISMATCH);
     let wrong: [u64; 3] = [1, high, high];
-    require_true(|dr|::validate_unknown_packets(@wrong[..], @shuffled[..], @origins[..], 1, @mutable scratch[..]) == |dr|::ERR_UNKNOWN_TYPE_MISMATCH);
+    require_true(|descriptor_regions|::validate_unknown_packets(@wrong[..], @shuffled[..], @origins[..], 1, @mutable scratch[..]) == |descriptor_regions|::ERR_UNKNOWN_TYPE_MISMATCH);
 }
 
 public machine test_unknown_packet_spans_and_custody()
     satisfies DescriptorRegionsTests::run
-    crashes? Trap {
-    mutable packet: |dr|::UnknownPacketRow = |dr|::UnknownPacketRow {
+    crashes? Trap
+{
+    mutable packet: |descriptor_regions|::UnknownPacketRow = |descriptor_regions|::UnknownPacketRow {
         path_handle: 1,
         origin_start: 1,
         excluded_by_case_facts: true,
         ..
     };
-    mutable origins: [|dr|::PacketOriginRow; 1];
-    origins[0] = |dr|::PacketOriginRow {
-        kind: |dr|::PACKET_INCOMING_CONTENTS,
+    mutable origins: [|descriptor_regions|::PacketOriginRow; 1];
+    origins[0] = |descriptor_regions|::PacketOriginRow {
+        kind: |descriptor_regions|::PACKET_INCOMING_CONTENTS,
         has_empty_projection: true,
         ends_with_unknown_contents: true,
         structural_type: 1,
@@ -408,86 +497,93 @@ public machine test_unknown_packet_spans_and_custody()
         shared_accessible: true,
         ..
     };
-    require_true(|dr|::validate_unknown_packet(packet, 1, @origins[..], 1) == |dr|::ERR_OK);
+    require_true(|descriptor_regions|::validate_unknown_packet(packet, 1, @origins[..], 1) == |descriptor_regions|::ERR_OK);
     packet.origin_start = 18446744073709551615u64;
-    require_true(|dr|::validate_unknown_packet(packet, 1, @origins[..], 1) == |dr|::ERR_UNKNOWN_BAD_PRODUCER);
+    require_true(|descriptor_regions|::validate_unknown_packet(packet, 1, @origins[..], 1) == |descriptor_regions|::ERR_UNKNOWN_BAD_PRODUCER);
     packet.origin_len = 2;
-    require_true(|dr|::validate_unknown_packet(packet, 1, @origins[..], 1) == |dr|::ERR_UNKNOWN_BAD_PRODUCER);
+    require_true(|descriptor_regions|::validate_unknown_packet(packet, 1, @origins[..], 1) == |descriptor_regions|::ERR_UNKNOWN_BAD_PRODUCER);
     packet.origin_start = 0;
-    require_true(|dr|::validate_unknown_packet(packet, 1, @origins[..], 1) == |dr|::ERR_UNKNOWN_BAD_PRODUCER);
+    require_true(|descriptor_regions|::validate_unknown_packet(packet, 1, @origins[..], 1) == |descriptor_regions|::ERR_UNKNOWN_BAD_PRODUCER);
     packet.origin_len = 1;
-    require_true(|dr|::validate_unknown_packet(packet, 0, @origins[..], 1) == |dr|::ERR_UNKNOWN_TYPE_MISMATCH);
-    require_true(|dr|::validate_unknown_packet(packet, 1, @origins[..], 0) == |dr|::ERR_UNKNOWN_BAD_PRODUCER);
-    require_true(|dr|::validate_unknown_packet(packet, 1, @origins[..], 1) == |dr|::ERR_UNKNOWN_INDEXED_NONCOPY);
+    require_true(|descriptor_regions|::validate_unknown_packet(packet, 0, @origins[..], 1) == |descriptor_regions|::ERR_UNKNOWN_TYPE_MISMATCH);
+    require_true(|descriptor_regions|::validate_unknown_packet(packet, 1, @origins[..], 0) == |descriptor_regions|::ERR_UNKNOWN_BAD_PRODUCER);
+    require_true(|descriptor_regions|::validate_unknown_packet(packet, 1, @origins[..], 1) == |descriptor_regions|::ERR_UNKNOWN_INDEXED_NONCOPY);
     origins[0].is_exact_location = true;
-    require_true(|dr|::validate_unknown_packet(packet, 1, @origins[..], 1) == |dr|::ERR_UNKNOWN_NO_ACCESS);
+    require_true(|descriptor_regions|::validate_unknown_packet(packet, 1, @origins[..], 1) == |descriptor_regions|::ERR_UNKNOWN_NO_ACCESS);
     origins[0].mutable_accessible = true;
-    require_true(|dr|::validate_unknown_packet(packet, 1, @origins[..], 1) == |dr|::ERR_OK);
+    require_true(|descriptor_regions|::validate_unknown_packet(packet, 1, @origins[..], 1) == |descriptor_regions|::ERR_OK);
     origins[0].carries_hidden_contents = false;
-    require_true(|dr|::validate_unknown_packet(packet, 1, @origins[..], 1) == |dr|::ERR_UNKNOWN_NO_ACCESS);
+    require_true(|descriptor_regions|::validate_unknown_packet(packet, 1, @origins[..], 1) == |descriptor_regions|::ERR_UNKNOWN_NO_ACCESS);
     origins[0].carries_hidden_contents = true;
     origins[0].ends_with_unknown_contents = false;
-    require_true(|dr|::validate_unknown_packet(packet, 1, @origins[..], 1) == |dr|::ERR_UNKNOWN_BAD_PRODUCER);
+    require_true(|descriptor_regions|::validate_unknown_packet(packet, 1, @origins[..], 1) == |descriptor_regions|::ERR_UNKNOWN_BAD_PRODUCER);
     origins[0].ends_with_unknown_contents = true;
     origins[0].has_empty_projection = false;
-    require_true(|dr|::validate_unknown_packet(packet, 1, @origins[..], 1) == |dr|::ERR_UNKNOWN_BAD_PRODUCER);
+    require_true(|descriptor_regions|::validate_unknown_packet(packet, 1, @origins[..], 1) == |descriptor_regions|::ERR_UNKNOWN_BAD_PRODUCER);
 }
 
 public machine test_unique_leaf_slot_matching()
     satisfies DescriptorRegionsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Case precedes Field in structural order. Segment kinds and full-width
     // indices distinguish paths even when their payloads or prefixes agree.
-    let segments: [|dr|::PathSegmentRow; 8] = [
-        |dr|::PathSegmentRow { kind: |dr|::SEG_CASE, payload: 5 },
-        |dr|::PathSegmentRow { kind: |dr|::SEG_FIELD, payload: 5 },
-        |dr|::PathSegmentRow { kind: |dr|::SEG_FIXED_INDEX, payload: 5 },
-        |dr|::PathSegmentRow { kind: |dr|::SEG_FIELD, payload: 5 },
-        |dr|::PathSegmentRow {
-            kind: |dr|::SEG_FIXED_INDEX,
+    let segments: [|descriptor_regions|::PathSegmentRow; 8] = [
+        |descriptor_regions|::PathSegmentRow { kind: |descriptor_regions|::SEG_CASE, payload: 5 },
+        |descriptor_regions|::PathSegmentRow { kind: |descriptor_regions|::SEG_FIELD, payload: 5 },
+        |descriptor_regions|::PathSegmentRow { kind: |descriptor_regions|::SEG_FIXED_INDEX, payload: 5 },
+        |descriptor_regions|::PathSegmentRow { kind: |descriptor_regions|::SEG_FIELD, payload: 5 },
+        |descriptor_regions|::PathSegmentRow {
+            kind: |descriptor_regions|::SEG_FIXED_INDEX,
             payload: 18446744073709551615u64
         },
-        |dr|::PathSegmentRow { kind: |dr|::SEG_FIXED_INDEX, payload: 5 },
-        |dr|::PathSegmentRow { kind: |dr|::SEG_FIELD, payload: 0 },
-        |dr|::PathSegmentRow { kind: |dr|::SEG_RUNTIME_INDEX, payload: 5 }
+        |descriptor_regions|::PathSegmentRow { kind: |descriptor_regions|::SEG_FIXED_INDEX, payload: 5 },
+        |descriptor_regions|::PathSegmentRow { kind: |descriptor_regions|::SEG_FIELD, payload: 0 },
+        |descriptor_regions|::PathSegmentRow { kind: |descriptor_regions|::SEG_RUNTIME_INDEX, payload: 5 }
     ];
-    let root: |dr|::ResultPath = |dr|::ResultPath { .. };
-    let field: |dr|::ResultPath = |dr|::ResultPath { start: 1, len: 1 };
-    let indexed: |dr|::ResultPath = |dr|::ResultPath { start: 1, len: 2 };
-    let last: |dr|::ResultPath = |dr|::ResultPath { start: 3, len: 2 };
-    let index_path: |dr|::ResultPath = |dr|::ResultPath { start: 2, len: 1 };
-    let leaves: [|dr|::ResultPath; 3] = [field, indexed, index_path];
-    mutable slots: [|dr|::ResultSlot; 5] = [
-        |dr|::ResultSlot { path: |dr|::ResultPath { start: 0, len: 2 }, origin_count: 1 },
-        |dr|::ResultSlot { path: field, origin_count: 2 },
-        |dr|::ResultSlot { path: indexed, origin_count: 1 },
-        |dr|::ResultSlot { path: last, origin_count: 3 },
-        |dr|::ResultSlot { path: |dr|::ResultPath { start: 5, len: 1 }, origin_count: 1 }
+    let root: |descriptor_regions|::ResultPath = |descriptor_regions|::ResultPath { .. };
+    let field: |descriptor_regions|::ResultPath = |descriptor_regions|::ResultPath { start: 1, len: 1 };
+    let indexed: |descriptor_regions|::ResultPath = |descriptor_regions|::ResultPath { start: 1, len: 2 };
+    let last: |descriptor_regions|::ResultPath = |descriptor_regions|::ResultPath { start: 3, len: 2 };
+    let index_path: |descriptor_regions|::ResultPath = |descriptor_regions|::ResultPath { start: 2, len: 1 };
+    let leaves: [|descriptor_regions|::ResultPath; 3] = [field, indexed, index_path];
+    mutable slots: [|descriptor_regions|::ResultSlot; 5] = [
+        |descriptor_regions|::ResultSlot {
+            path: |descriptor_regions|::ResultPath { start: 0, len: 2 },
+            origin_count: 1
+        },
+        |descriptor_regions|::ResultSlot { path: field, origin_count: 2 },
+        |descriptor_regions|::ResultSlot { path: indexed, origin_count: 1 },
+        |descriptor_regions|::ResultSlot { path: last, origin_count: 3 },
+        |descriptor_regions|::ResultSlot {
+            path: |descriptor_regions|::ResultPath { start: 5, len: 1 },
+            origin_count: 1
+        }
     ];
     mutable matched: [u64; 3] = [0u64, 0u64, 0u64];
-    require_true(|dr|::match_sorted_leaves_to_unique_slots(@leaves[..], @slots[..], @segments[..], @mutable matched[..]) == |dr|::ERR_OK);
+    require_true(|descriptor_regions|::match_sorted_leaves_to_unique_slots(@leaves[..], @slots[..], @segments[..], @mutable matched[..]) == |descriptor_regions|::ERR_OK);
     require_true(matched[0] == 1 && matched[1] == 2 && matched[2] == 4);
-    let reversed: [|dr|::ResultPath; 2] = [indexed, field];
-    require_true(|dr|::match_sorted_leaves_to_unique_slots(@reversed[..], @slots[..], @segments[..], @mutable matched[..]) == |dr|::ERR_INVALID_RESULT_PATH);
-    require_true(|dr|::match_sorted_leaves_to_unique_slots(@leaves[..], @slots[..], @segments[..], @mutable matched[..2]) == |dr|::ERR_BUFFER_OVERFLOW);
-    require_true(|dr|::match_sorted_leaves_to_unique_slots(@leaves[..], @slots[..4], @segments[..], @mutable matched[..]) == |dr|::ERR_LEAF_SLOT_MISSING);
+    let reversed: [|descriptor_regions|::ResultPath; 2] = [indexed, field];
+    require_true(|descriptor_regions|::match_sorted_leaves_to_unique_slots(@reversed[..], @slots[..], @segments[..], @mutable matched[..]) == |descriptor_regions|::ERR_INVALID_RESULT_PATH);
+    require_true(|descriptor_regions|::match_sorted_leaves_to_unique_slots(@leaves[..], @slots[..], @segments[..], @mutable matched[..2]) == |descriptor_regions|::ERR_BUFFER_OVERFLOW);
+    require_true(|descriptor_regions|::match_sorted_leaves_to_unique_slots(@leaves[..], @slots[..4], @segments[..], @mutable matched[..]) == |descriptor_regions|::ERR_LEAF_SLOT_MISSING);
     slots[2].path = last;
-    require_true(|dr|::match_sorted_leaves_to_unique_slots(@leaves[..], @slots[..], @segments[..], @mutable matched[..]) == |dr|::ERR_LEAF_SLOT_MISSING);
-    slots[2].path = |dr|::ResultPath { start: 3, len: 1 };
-    require_true(|dr|::match_sorted_leaves_to_unique_slots(@leaves[..], @slots[..], @segments[..], @mutable matched[..]) == |dr|::ERR_LEAF_SLOT_AMBIGUOUS_OR_EMPTY);
+    require_true(|descriptor_regions|::match_sorted_leaves_to_unique_slots(@leaves[..], @slots[..], @segments[..], @mutable matched[..]) == |descriptor_regions|::ERR_LEAF_SLOT_MISSING);
+    slots[2].path = |descriptor_regions|::ResultPath { start: 3, len: 1 };
+    require_true(|descriptor_regions|::match_sorted_leaves_to_unique_slots(@leaves[..], @slots[..], @segments[..], @mutable matched[..]) == |descriptor_regions|::ERR_LEAF_SLOT_AMBIGUOUS_OR_EMPTY);
     slots[2].path = indexed;
     slots[2].origin_count = 0;
-    require_true(|dr|::match_sorted_leaves_to_unique_slots(@leaves[..], @slots[..], @segments[..], @mutable matched[..]) == |dr|::ERR_LEAF_SLOT_AMBIGUOUS_OR_EMPTY);
+    require_true(|descriptor_regions|::match_sorted_leaves_to_unique_slots(@leaves[..], @slots[..], @segments[..], @mutable matched[..]) == |descriptor_regions|::ERR_LEAF_SLOT_AMBIGUOUS_OR_EMPTY);
 
-    let roots: [|dr|::ResultPath; 1] = [root];
-    slots[0].path = |dr|::ResultPath { start: 8, len: 0 };
-    require_true(|dr|::match_sorted_leaves_to_unique_slots(@roots[..], @slots[..1], @segments[..], @mutable matched[..]) == |dr|::ERR_OK);
-    slots[1].path = |dr|::ResultPath { start: 8, len: 1 };
-    require_true(|dr|::match_sorted_leaves_to_unique_slots(@roots[..], @slots[..2], @segments[..], @mutable matched[..]) == |dr|::ERR_INVALID_RESULT_PATH);
-    slots[0].path = |dr|::ResultPath { start: 9, len: 0 };
-    require_true(|dr|::match_sorted_leaves_to_unique_slots(@roots[..], @slots[..1], @segments[..], @mutable matched[..]) == |dr|::ERR_INVALID_RESULT_PATH);
-    slots[0].path = |dr|::ResultPath { start: 6, len: 1 };
-    require_true(|dr|::match_sorted_leaves_to_unique_slots(@roots[..], @slots[..1], @segments[..], @mutable matched[..]) == |dr|::ERR_INVALID_RESULT_PATH);
-    slots[0].path = |dr|::ResultPath { start: 7, len: 1 };
-    require_true(|dr|::match_sorted_leaves_to_unique_slots(@roots[..], @slots[..1], @segments[..], @mutable matched[..]) == |dr|::ERR_INVALID_RESULT_PATH);
+    let roots: [|descriptor_regions|::ResultPath; 1] = [root];
+    slots[0].path = |descriptor_regions|::ResultPath { start: 8, len: 0 };
+    require_true(|descriptor_regions|::match_sorted_leaves_to_unique_slots(@roots[..], @slots[..1], @segments[..], @mutable matched[..]) == |descriptor_regions|::ERR_OK);
+    slots[1].path = |descriptor_regions|::ResultPath { start: 8, len: 1 };
+    require_true(|descriptor_regions|::match_sorted_leaves_to_unique_slots(@roots[..], @slots[..2], @segments[..], @mutable matched[..]) == |descriptor_regions|::ERR_INVALID_RESULT_PATH);
+    slots[0].path = |descriptor_regions|::ResultPath { start: 9, len: 0 };
+    require_true(|descriptor_regions|::match_sorted_leaves_to_unique_slots(@roots[..], @slots[..1], @segments[..], @mutable matched[..]) == |descriptor_regions|::ERR_INVALID_RESULT_PATH);
+    slots[0].path = |descriptor_regions|::ResultPath { start: 6, len: 1 };
+    require_true(|descriptor_regions|::match_sorted_leaves_to_unique_slots(@roots[..], @slots[..1], @segments[..], @mutable matched[..]) == |descriptor_regions|::ERR_INVALID_RESULT_PATH);
+    slots[0].path = |descriptor_regions|::ResultPath { start: 7, len: 1 };
+    require_true(|descriptor_regions|::match_sorted_leaves_to_unique_slots(@roots[..], @slots[..1], @segments[..], @mutable matched[..]) == |descriptor_regions|::ERR_INVALID_RESULT_PATH);
 }

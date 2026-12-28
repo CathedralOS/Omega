@@ -30,7 +30,7 @@ machine build(builder: @mutable BuildPlan) {
     Build::bind(builder, macos_x86_64::ProgramEntry, |app|::entry_start);
 }
 "#;
-    let main = r#"
+    let main_source = r#"
 public boundary trait RawHost {
     machine read(seed: u64) -> u64 reaches RawHost;
 }
@@ -69,7 +69,7 @@ machine entry_start() reaches RawHost {
         || {
             program::project::stage(
                 "invokes-entry-ceiling-provider-chain",
-                &[("build.omg", build), ("main.omg", main)],
+                &[("build.omg", build), ("main.omg", main_source)],
             )
         },
         &[

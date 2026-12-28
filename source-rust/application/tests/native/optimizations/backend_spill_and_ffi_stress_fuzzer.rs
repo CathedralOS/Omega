@@ -157,7 +157,7 @@ fn optimization_lines(profile_index: u64) -> String {
 }
 
 fn render_pure_build_plan(name: &str, profile_index: u64) -> String {
-    let opts = optimization_lines(profile_index);
+    let optimization_settings = optimization_lines(profile_index);
     format!(
         r#"use {{omega}}/build/dependency.omg;
 use {{omega}}/language/core/process/process_exit.omg;
@@ -173,7 +173,7 @@ machine build(builder: @mutable BuildPlan) {{
         Build::service::<|process_exit|::ProcessExit>(builder)
     ];
     _ = |dependency|::add(builder, sys, @services[..]);
-{opts}    Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
+{optimization_settings}    Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
     Build::bind(builder, linux_arm64::ProgramEntry, |app|::main);
     Build::bind(builder, macos_arm64::ProgramEntry, |app|::main);
     Build::bind(builder, macos_x86_64::ProgramEntry, |app|::main);
@@ -185,19 +185,19 @@ machine build(builder: @mutable BuildPlan) {{
 }
 
 fn generate_pure_spill_program(seed: u64) -> String {
-    let mut rng = SplitMix64::new(seed ^ 0xA5A5_5A5A_1357_2468);
-    let u64_count = 8 + rng.range(3);
-    let u32_count = 4 + rng.range(2);
-    let u8_count = 3 + rng.range(2);
-    let i64_count = 3 + rng.range(2);
-    let f64_count = 5 + rng.range(3);
-    let f32_count = 5 + rng.range(3);
-    let loop_iters = 3 + rng.range(3);
-    let large_idx_a = 400 + rng.range(90);
-    let large_idx_b = 400 + rng.range(90);
-    let large_idx_c = 400 + rng.range(90);
-    let branch_const = (rng.next_u64() & 0xFF) | 1;
-    let cmp_const = 10 + rng.range(200);
+    let mut generator = SplitMix64::new(seed ^ 0xA5A5_5A5A_1357_2468);
+    let u64_count = 8 + generator.range(3);
+    let u32_count = 4 + generator.range(2);
+    let u8_count = 3 + generator.range(2);
+    let i64_count = 3 + generator.range(2);
+    let f64_count = 5 + generator.range(3);
+    let f32_count = 5 + generator.range(3);
+    let loop_iters = 3 + generator.range(3);
+    let large_index_a = 400 + generator.range(90);
+    let large_index_b = 400 + generator.range(90);
+    let large_index_c = 400 + generator.range(90);
+    let branch_const = (generator.next_u64() & 0xFF) | 1;
+    let cmp_const = 10 + generator.range(200);
 
     let mut source = String::new();
     let _ = writeln!(
@@ -306,9 +306,9 @@ machine inlined_mix(
     let ext_narrow: u64 = narrow_a as u64;
     let ext_byte: u64 = byte_a as u64;
     let slice_len: u64 = slice.length;
-    let high_word: u64 = arena.words[{large_idx_a}];
-    let high_dbl: f64 = arena.doubles[{large_idx_b}] + dbl_a * 0.5 - dbl_b * 0.25;
-    let high_flt: f32 = arena.floats[{large_idx_c}] + flt_a * 0.5 - flt_b * 0.25;
+    let high_word: u64 = arena.words[{large_index_a}];
+    let high_dbl: f64 = arena.doubles[{large_index_b}] + dbl_a * 0.5 - dbl_b * 0.25;
+    let high_flt: f32 = arena.floats[{large_index_c}] + flt_a * 0.5 - flt_b * 0.25;
     let from_mode: u64 = dispatch_mode(mode, high_dbl, high_flt);
     let cmp_bit: u64 = select_cmp_bit(ext_narrow);
     (word_a ^ word_b ^ high_word ^ from_mode)
@@ -434,59 +434,59 @@ machine stress_kernel(arena: @mutable LargeArena, entry_byte: u8, entry_narrow: 
     );
 
     for index in 0..u64_count {
-        let offset = 380 + ((index * 17 + rng.range(31)) % 130);
-        let imm = (rng.next_u64() & 0xFFFF) | 1;
+        let offset = 380 + ((index * 17 + generator.range(31)) % 130);
+        let immediate = (generator.next_u64() & 0xFFFF) | 1;
         let _ = writeln!(
             source,
-            "        let word_{index}: u64 = (arena.words[{offset}] ^ acc) +% {imm}u64;"
+            "        let word_{index}: u64 = (arena.words[{offset}] ^ acc) +% {immediate}u64;"
         );
     }
     for index in 0..u32_count {
-        let offset = 380 + ((index * 13 + rng.range(31)) % 130);
-        let imm = (rng.next_u64() & 0xFFF) as u32 | 1;
+        let offset = 380 + ((index * 13 + generator.range(31)) % 130);
+        let immediate = (generator.next_u64() & 0xFFF) as u32 | 1;
         let _ = writeln!(
             source,
-            "        let narrow_{index}: u32 = (((arena.words[{offset}] & 4294967295u64) as u32) ^ edge_narrow) +% {imm}u32;"
+            "        let narrow_{index}: u32 = (((arena.words[{offset}] & 4294967295u64) as u32) ^ edge_narrow) +% {immediate}u32;"
         );
     }
     for index in 0..u8_count {
-        let offset = 400 + ((index * 19 + rng.range(37)) % 180);
-        let imm = (rng.next_u64() & 0x7F) as u8 | 1;
+        let offset = 400 + ((index * 19 + generator.range(37)) % 180);
+        let immediate = (generator.next_u64() & 0x7F) as u8 | 1;
         let _ = writeln!(
             source,
-            "        let byte_{index}: u8 = (arena.bytes[{offset}] ^ edge_byte) +% {imm}u8;"
+            "        let byte_{index}: u8 = (arena.bytes[{offset}] ^ edge_byte) +% {immediate}u8;"
         );
     }
     for index in 0..i64_count {
-        let offset = 380 + ((index * 23 + rng.range(29)) % 130);
-        let imm = ((rng.next_u64() & 0x7FF) as i64) - 512;
+        let offset = 380 + ((index * 23 + generator.range(29)) % 130);
+        let immediate = ((generator.next_u64() & 0x7FF) as i64) - 512;
         let _ = writeln!(
             source,
-            "        let signed_{index}: i64 = ((arena.words[{offset}] & 2147483647u64) as i64) +% ({imm}i64);"
+            "        let signed_{index}: i64 = ((arena.words[{offset}] & 2147483647u64) as i64) +% ({immediate}i64);"
         );
     }
     for index in 0..f64_count {
-        let offset = 380 + ((index * 11 + rng.range(31)) % 130);
-        let prev = if index == 0 {
+        let offset = 380 + ((index * 11 + generator.range(31)) % 130);
+        let previous_expression = if index == 0 {
             "0.125".to_string()
         } else {
             format!("dbl_{} * 0.25", index - 1)
         };
         let _ = writeln!(
             source,
-            "        let dbl_{index}: f64 = arena.doubles[{offset}] + {prev};"
+            "        let dbl_{index}: f64 = arena.doubles[{offset}] + {previous_expression};"
         );
     }
     for index in 0..f32_count {
-        let offset = 380 + ((index * 7 + rng.range(31)) % 130);
-        let prev = if index == 0 {
+        let offset = 380 + ((index * 7 + generator.range(31)) % 130);
+        let previous_expression = if index == 0 {
             "0.125".to_string()
         } else {
             format!("flt_{} * 0.25", index - 1)
         };
         let _ = writeln!(
             source,
-            "        let flt_{index}: f32 = arena.floats[{offset}] + {prev};"
+            "        let flt_{index}: f32 = arena.floats[{offset}] + {previous_expression};"
         );
     }
 
@@ -494,9 +494,9 @@ machine stress_kernel(arena: @mutable LargeArena, entry_byte: u8, entry_narrow: 
         source,
         r#"        let ext_edge_b: u64 = edge_byte as u64;
         let ext_edge_n: u64 = edge_narrow as u64;
-        let cse_word_repeat: u64 = arena.words[{large_idx_a}] +% arena.words[{large_idx_b}];
-        let cse_dbl_repeat: f64 = arena.doubles[{large_idx_a}] + arena.doubles[{large_idx_b}];
-        let cse_flt_repeat: f32 = arena.floats[{large_idx_a}] + arena.floats[{large_idx_c}];
+        let cse_word_repeat: u64 = arena.words[{large_index_a}] +% arena.words[{large_index_b}];
+        let cse_dbl_repeat: f64 = arena.doubles[{large_index_a}] + arena.doubles[{large_index_b}];
+        let cse_flt_repeat: f32 = arena.floats[{large_index_a}] + arena.floats[{large_index_c}];
         let eq_flag: bool8 = (ext_edge_b == 0u64) == false;
         let ne_flag: bool8 = ext_edge_n != {cmp_const}u64;
         let mode_val: DispatchMode = build_mode(
@@ -589,9 +589,9 @@ machine stress_kernel(arena: @mutable LargeArena, entry_byte: u8, entry_narrow: 
         let part_dbl: u64 = {dbl_sum};
         let part_flt: u64 = {flt_sum};
         let next_acc: u64 = (part_u64 +% part_small) ^ (part_dbl +% part_flt);
-        arena.words[{large_idx_a}] = next_acc;
-        arena.doubles[{large_idx_b}] = dbl_0 + cse_dbl_repeat * 0.125;
-        arena.floats[{large_idx_c}] = flt_0 + cse_flt_repeat * 0.125;
+        arena.words[{large_index_a}] = next_acc;
+        arena.doubles[{large_index_b}] = dbl_0 + cse_dbl_repeat * 0.125;
+        arena.floats[{large_index_c}] = flt_0 + cse_flt_repeat * 0.125;
         let next_byte: u8 = (edge_byte +% byte_0 +% 3u8);
         let next_narrow: u32 = (edge_narrow +% narrow_0 +% 11u32);
         transition {{ _ -> run(arena, next_byte, next_narrow, iter +% 1u64, limit, next_acc) }}
@@ -670,7 +670,7 @@ public machine main() reaches |process_authority|::StandardOutput + |process_exi
 }
 
 fn compile_all_targets_with_every_validator(
-    project_dir: &Path,
+    project_directory: &Path,
     targets: &[TargetProfile],
     label: &str,
 ) -> Option<std::path::PathBuf> {
@@ -679,23 +679,29 @@ fn compile_all_targets_with_every_validator(
     let mut linux_x64_binary = None;
 
     for &profile in targets {
-        let out_dir = project_dir.join(format!("out-{profile:?}"));
+        let output_directory = project_directory.join(format!("out-{profile:?}"));
         let planned = package_manager::project::open_product(
-            &project_dir.join("build.omg"),
+            &project_directory.join("build.omg"),
             profile,
             false,
-            &out_dir,
+            &output_directory,
             None,
         )
-        .unwrap_or_else(|diags| panic!("{label} [{profile:?}]: open_product failed:\n{diags:#?}"));
-
-        let stage = planned.product_stage(&[profile]).unwrap_or_else(|diags| {
-            panic!("{label} [{profile:?}]: product_stage failed:\n{diags:#?}")
+        .unwrap_or_else(|diagnostics| {
+            panic!("{label} [{profile:?}]: open_product failed:\n{diagnostics:#?}")
         });
 
-        let program = stage.program(profile, Vec::new()).unwrap_or_else(|diags| {
-            panic!("{label} [{profile:?}]: stage.program failed:\n{diags:#?}")
-        });
+        let stage = planned
+            .product_stage(&[profile])
+            .unwrap_or_else(|diagnostics| {
+                panic!("{label} [{profile:?}]: product_stage failed:\n{diagnostics:#?}")
+            });
+
+        let program = stage
+            .program(profile, Vec::new())
+            .unwrap_or_else(|diagnostics| {
+                panic!("{label} [{profile:?}]: stage.program failed:\n{diagnostics:#?}")
+            });
 
         let compiled = compiler::compile(
             compiler::CompileRequest::Native {
@@ -707,8 +713,8 @@ fn compile_all_targets_with_every_validator(
                 ..Default::default()
             },
         )
-        .unwrap_or_else(|err| {
-            panic!("{label} [{profile:?}]: native compile / --every-validator failed:\n{err:#?}")
+        .unwrap_or_else(|error| {
+            panic!("{label} [{profile:?}]: native compile / --every-validator failed:\n{error:#?}")
         });
 
         assert!(
@@ -720,8 +726,8 @@ fn compile_all_targets_with_every_validator(
             && let compiler::Artifact::Native(report) = compiled.artifact
         {
             let published = report
-                .publish(&project_dir.join("build.omg"), &out_dir)
-                .unwrap_or_else(|err| panic!("{label} [LinuxX64]: publish failed: {err:?}"));
+                .publish(&project_directory.join("build.omg"), &output_directory)
+                .unwrap_or_else(|error| panic!("{label} [LinuxX64]: publish failed: {error:?}"));
             linux_x64_binary = Some(
                 published
                     .checked_native_executable_path()
@@ -746,7 +752,7 @@ fn deterministic_spill_and_branch_fuzzer_passes_every_validator_and_agrees_with_
             &[("build.omg", &build_source), ("main.omg", &main_source)],
         );
 
-        let linux_bin =
+        let linux_binary =
             compile_all_targets_with_every_validator(scratch.path(), CROSS_TARGETS, &label);
 
         let psi = project::omega(scratch.path(), &["run", "build.omg"]);
@@ -760,10 +766,12 @@ fn deterministic_spill_and_branch_fuzzer_passes_every_validator_and_agrees_with_
         );
 
         if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
-            let bin = linux_bin.expect("LinuxX64 binary published");
-            let native = std::process::Command::new(&bin)
+            let binary_path = linux_binary.expect("LinuxX64 binary published");
+            let native = std::process::Command::new(&binary_path)
                 .output()
-                .unwrap_or_else(|err| panic!("{label}: failed to execute native binary: {err}"));
+                .unwrap_or_else(|error| {
+                    panic!("{label}: failed to execute native binary: {error}")
+                });
             assert_eq!(
                 native.status.code(),
                 Some(0),
@@ -781,14 +789,14 @@ fn deterministic_spill_and_branch_fuzzer_passes_every_validator_and_agrees_with_
 }
 
 fn generate_ffi_gdiplus_stress_program(seed: u64) -> (String, String) {
-    let mut rng = SplitMix64::new(seed ^ 0xDEAD_BEEF_CAFE_BABE);
-    let u64_count = 7 + rng.range(3);
-    let u32_count = 4 + rng.range(2);
+    let mut generator = SplitMix64::new(seed ^ 0xDEAD_BEEF_CAFE_BABE);
+    let u64_count = 7 + generator.range(3);
+    let u32_count = 4 + generator.range(2);
     let u8_count = 3;
     let i64_count = 3;
-    let f64_count = 6 + rng.range(2);
-    let f32_count = 6 + rng.range(2);
-    let large_idx = 410 + rng.range(80);
+    let f64_count = 6 + generator.range(2);
+    let f32_count = 6 + generator.range(2);
+    let large_index = 410 + generator.range(80);
 
     let mut main_source = String::new();
     let _ = writeln!(
@@ -900,56 +908,56 @@ machine ffi_render_pass(
     );
 
     for index in 0..u64_count {
-        let offset = 380 + ((index * 13 + rng.range(23)) % 120);
-        let imm = (rng.next_u64() & 0xFFFF) | 1;
+        let offset = 380 + ((index * 13 + generator.range(23)) % 120);
+        let immediate = (generator.next_u64() & 0xFFFF) | 1;
         let _ = writeln!(
             main_source,
-            "        let word_{index}: u64 = (canvas.words[{offset}] ^ acc) +% {imm}u64;"
+            "        let word_{index}: u64 = (canvas.words[{offset}] ^ acc) +% {immediate}u64;"
         );
     }
     for index in 0..u32_count {
-        let offset = 380 + ((index * 11 + rng.range(19)) % 120);
+        let offset = 380 + ((index * 11 + generator.range(19)) % 120);
         let _ = writeln!(
             main_source,
             "        let narrow_{index}: u32 = (((canvas.words[{offset}] & 4294967295u64) as u32) ^ edge_flags) +% 7u32;"
         );
     }
     for index in 0..u8_count {
-        let offset = 400 + ((index * 17 + rng.range(29)) % 160);
+        let offset = 400 + ((index * 17 + generator.range(29)) % 160);
         let _ = writeln!(
             main_source,
             "        let byte_{index}: u8 = (canvas.bytes[{offset}] ^ edge_byte) +% 3u8;"
         );
     }
     for index in 0..i64_count {
-        let offset = 380 + ((index * 19 + rng.range(23)) % 120);
+        let offset = 380 + ((index * 19 + generator.range(23)) % 120);
         let _ = writeln!(
             main_source,
             "        let signed_{index}: i64 = ((canvas.words[{offset}] & 2147483647u64) as i64) +% 11i64;"
         );
     }
     for index in 0..f64_count {
-        let offset = 380 + ((index * 7 + rng.range(23)) % 120);
-        let prev = if index == 0 {
+        let offset = 380 + ((index * 7 + generator.range(23)) % 120);
+        let previous_expression = if index == 0 {
             "0.25".to_string()
         } else {
             format!("dbl_{} * 0.5", index - 1)
         };
         let _ = writeln!(
             main_source,
-            "        let dbl_{index}: f64 = canvas.doubles[{offset}] + {prev};"
+            "        let dbl_{index}: f64 = canvas.doubles[{offset}] + {previous_expression};"
         );
     }
     for index in 0..f32_count {
-        let offset = 380 + ((index * 5 + rng.range(23)) % 120);
-        let prev = if index == 0 {
+        let offset = 380 + ((index * 5 + generator.range(23)) % 120);
+        let previous_expression = if index == 0 {
             "0.25".to_string()
         } else {
             format!("flt_{} * 0.5", index - 1)
         };
         let _ = writeln!(
             main_source,
-            "        let flt_{index}: f32 = canvas.floats[{offset}] + {prev};"
+            "        let flt_{index}: f32 = canvas.floats[{offset}] + {previous_expression};"
         );
     }
 
@@ -1045,9 +1053,9 @@ machine ffi_render_pass(
         let part_dbl: u64 = {dbl_mix};
         let part_flt: u64 = {flt_mix};
         let next_acc: u64 = (part_u64 +% part_small) ^ (part_dbl +% part_flt);
-        canvas.words[{large_idx}] = next_acc;
-        canvas.doubles[{large_idx}] = measured + dbl_0;
-        canvas.floats[{large_idx}] = flt_0 + flt_5;
+        canvas.words[{large_index}] = next_acc;
+        canvas.doubles[{large_index}] = measured + dbl_0;
+        canvas.floats[{large_index}] = flt_0 + flt_5;
         transition {{ _ -> loop_pass(canvas, edge_byte +% byte_0, edge_flags +% narrow_0, iter +% 1u64, limit, next_acc) }}
     }}
 
@@ -1103,7 +1111,7 @@ public machine main() reaches |trust|::ForeignCodeExecution + |process_exit|::Pr
 "#
     );
 
-    let opts = optimization_lines(seed);
+    let optimization_settings = optimization_lines(seed);
     let build_source = format!(
         r#"use {{omega}}/build/dependency.omg;
 use {{omega}}/language/core/memory/unsafe.omg as trust;
@@ -1119,7 +1127,7 @@ machine build(builder: @mutable BuildPlan) {{
         Build::service::<|process_exit|::ProcessExit>(builder)
     ];
     _ = |dependency|::add(builder, sys, @services[..]);
-{opts}
+{optimization_settings}
     Build::bind_native::<|app|::GraphicsHost::create_font>(builder, linux_x86_64,
         |native|::ForeignBinding::DllImport {{ import: |native|::DllImport::ElfVersioned {{
             object: "libc.so.6", symbol: "gdip_create_font", version: "GLIBC_2.2.5"
@@ -1202,7 +1210,7 @@ fn high_pressure_ffi_gdiplus_style_spills_pass_every_validator_all_targets() {
 #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
 #[test]
 fn high_pressure_ffi_live_execution_with_libm_agrees_with_expected() {
-    let opts = optimization_lines(0);
+    let optimization_settings = optimization_lines(0);
     let main_source = r#"use {omega}/language/core/memory/unsafe.omg as trust;
 use {omega}/language/core/float/float.omg as flt;
 use {omega}/language/core/process/process_exit.omg;
@@ -1314,7 +1322,7 @@ machine build(builder: @mutable BuildPlan) {{
         Build::service::<|process_exit|::ProcessExit>(builder)
     ];
     _ = |dependency|::add(builder, sys, @services[..]);
-{opts}
+{optimization_settings}
     Build::bind_native::<|app|::HostMath::fma_f64>(builder, linux_x86_64,
         |native|::ForeignBinding::DllImport {{ import: |native|::DllImport::ElfVersioned {{
             object: "libm.so.6", symbol: "fma", version: "GLIBC_2.2.5"
@@ -1332,14 +1340,14 @@ machine build(builder: @mutable BuildPlan) {{
         "ffi-live-libm-spill",
         &[("build.omg", &build_source), ("main.omg", main_source)],
     );
-    let linux_bin = compile_all_targets_with_every_validator(
+    let linux_binary = compile_all_targets_with_every_validator(
         scratch.path(),
         &[TargetProfile::LinuxX64],
         "ffi-live-libm-spill",
     )
     .expect("LinuxX64 binary published");
 
-    let run = std::process::Command::new(&linux_bin)
+    let run = std::process::Command::new(&linux_binary)
         .output()
         .expect("run ffi-live-libm-spill");
     assert_eq!(

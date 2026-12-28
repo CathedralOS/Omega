@@ -496,11 +496,11 @@ public machine validate_scalar_loan_capture_parameters(
     spec: ScalarLoanCaptureSpec
 ) -> u8 {
     let reading_borrow: bool8 = spec.parameter_access == ACCESS_SHARED_BORROW || spec.parameter_access == ACCESS_MUTABLE_BORROW;
-    let mutable_quals_ok: bool8 = spec.parameter_access != ACCESS_MUTABLE_BORROW || (!spec.has_parameter_qualifications && !spec.has_parameter_projected_qualifications);
+    let mutable_qualifications_ok: bool8 = spec.parameter_access != ACCESS_MUTABLE_BORROW || (!spec.has_parameter_qualifications && !spec.has_parameter_projected_qualifications);
     let encoding_ok: bool8 = !(spec.has_restriction && spec.has_encoding) || spec.encoded_source_matches_endpoint;
     let restriction_ok: bool8 = !spec.has_restriction || spec.original_satisfies_restriction;
     transition spec.parameter_is_primitive_scalar && spec.parameter_access == spec.argument_access && reading_borrow && spec.parameter_multiplicity == MULTIPLICITY_UNRESTRICTED
-            && mutable_quals_ok && spec.loan_scalar_type_id == spec.expected_scalar_type_id && encoding_ok && restriction_ok {
+            && mutable_qualifications_ok && spec.loan_scalar_type_id == spec.expected_scalar_type_id && encoding_ok && restriction_ok {
         true -> SCALAR_LOAN_OK,
         false -> SCALAR_LOAN_ERR_MALFORMED
     }
@@ -659,12 +659,12 @@ public machine validate_projected_scalar_fragments_restrictions(
         let outcome: u8 = match index < fragments.length {
             false -> SCALAR_LOAN_OK,
             true -> {
-                let frag: ProjectedFragmentRestriction = fragments[index];
-                match frag.has_restriction && frag.restriction_kind > FIELD_RESTRICTION_NON_SCALAR {
+                let fragment: ProjectedFragmentRestriction = fragments[index];
+                match fragment.has_restriction && fragment.restriction_kind > FIELD_RESTRICTION_NON_SCALAR {
                     true -> SCALAR_LOAN_ERR_MALFORMED,
                     false -> {
-                        let unrestricted: bool8 = frag.restriction_kind == FIELD_RESTRICTION_UNRESTRICTED_SCALAR || frag.restriction_kind == FIELD_RESTRICTION_IEEE_FLOAT;
-                        match frag.has_restriction && access != ACCESS_SHARED_BORROW && !unrestricted {
+                        let unrestricted: bool8 = fragment.restriction_kind == FIELD_RESTRICTION_UNRESTRICTED_SCALAR || fragment.restriction_kind == FIELD_RESTRICTION_IEEE_FLOAT;
+                        match fragment.has_restriction && access != ACCESS_SHARED_BORROW && !unrestricted {
                             true -> SCALAR_LOAN_ERR_PROJECTED_RESTRICTION_DENIED,
                             false -> scan_fragments(fragments, access, index + 1u64)
                         }

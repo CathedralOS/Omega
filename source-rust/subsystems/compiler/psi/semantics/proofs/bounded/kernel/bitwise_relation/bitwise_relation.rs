@@ -156,15 +156,15 @@ pub(super) fn establishes(goal: &Proposition) -> Result<bool, ClosedIntegerEvalu
                     }
                 }
             }
-            let (lhs, rhs) = (values[left] ^ bias, values[right] ^ bias);
+            let (left_operand, right_operand) = (values[left] ^ bias, values[right] ^ bias);
             if equality {
-                if lhs != rhs {
+                if left_operand != right_operand {
                     return Ok(false);
                 }
                 continue;
             }
-            may_be_greater |= lhs & !rhs;
-            must_be_less &= !lhs & rhs;
+            may_be_greater |= left_operand & !right_operand;
+            must_be_less &= !left_operand & right_operand;
             // `may_be_greater` only grows and `must_be_less` only shrinks, so
             // once `may_be_greater > must_be_less` the final outcome for this
             // limb is guaranteed `Ordering::Greater` (both `<` and `<=` fail).

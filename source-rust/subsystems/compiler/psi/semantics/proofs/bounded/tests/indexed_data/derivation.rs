@@ -45,19 +45,19 @@ fn grammar_declarations(arena: &mut TermArena) -> Vec<Declaration> {
     let mut declarations = Vec::new();
     declarations.push(Declaration::assumption(0, type_sort(arena, 0))); // 0: Ctx
     declarations.push(Declaration::assumption(0, type_sort(arena, 0))); // 1: Frm
-    let cons_ty = {
+    let cons_type = {
         let f = frm(arena);
         let c = ctx(arena);
         let inner = pi(arena, c, c);
         pi(arena, f, inner)
     };
-    declarations.push(Declaration::assumption(0, cons_ty)); // 2: consF
-    let imp_ty = {
+    declarations.push(Declaration::assumption(0, cons_type)); // 2: consF
+    let imp_type = {
         let f = frm(arena);
         let inner = pi(arena, f, f);
         pi(arena, f, inner)
     };
-    declarations.push(Declaration::assumption(0, imp_ty)); // 3: impF
+    declarations.push(Declaration::assumption(0, imp_type)); // 3: impF
     declarations
 }
 
@@ -65,7 +65,7 @@ fn derivation_declarations(arena: &mut TermArena) -> Vec<Declaration> {
     let mut declarations = grammar_declarations(arena);
 
     // `Deriv : Π(Γ : Ctx). Π(φ : Frm). Type 0`
-    let deriv_ty = {
+    let deriv_type = {
         let c = ctx(arena);
         let f = frm(arena);
         let t0 = type_sort(arena, 0);
@@ -74,7 +74,7 @@ fn derivation_declarations(arena: &mut TermArena) -> Vec<Declaration> {
     };
 
     // `assm : Π(φ : Frm). Π(Γ : Ctx). Deriv (consF φ Γ) φ`
-    let assm_ty = {
+    let assm_type = {
         let f = frm(arena);
         let c = ctx(arena);
         let phi = variable(arena, 1);
@@ -86,7 +86,7 @@ fn derivation_declarations(arena: &mut TermArena) -> Vec<Declaration> {
     };
 
     // `impI : Π(φ : Frm). Π(ψ : Frm). Π(Γ : Ctx). Π(d : Deriv (consF φ Γ) ψ). Deriv Γ (impF φ ψ)`
-    let impi_ty = {
+    let impi_type = {
         let f = frm(arena);
         let c = ctx(arena);
         let d_ty = {
@@ -111,7 +111,7 @@ fn derivation_declarations(arena: &mut TermArena) -> Vec<Declaration> {
 
     // `impE : Π(φ : Frm). Π(ψ : Frm). Π(Γ : Ctx).
     //         Π(d1 : Deriv Γ (impF φ ψ)). Π(d2 : Deriv Γ φ). Deriv Γ ψ`
-    let impe_ty = {
+    let impe_type = {
         let f = frm(arena);
         let c = ctx(arena);
         let d1_ty = {
@@ -143,8 +143,8 @@ fn derivation_declarations(arena: &mut TermArena) -> Vec<Declaration> {
         DERIV,
         0,
         0,
-        deriv_ty,
-        &[assm_ty, impi_ty, impe_ty],
+        deriv_type,
+        &[assm_type, impi_type, impe_type],
     ));
     declarations
 }
@@ -202,7 +202,7 @@ fn induction_with_a_dependent_motive_proves_the_conclusion_identity() {
             let ext = cons_f(&mut arena, phi, gamma);
             deriv_at(&mut arena, ext, psi)
         };
-        let ih_ty = {
+        let induction_hypothesis_type = {
             let phi = variable(&mut arena, 3);
             let psi = variable(&mut arena, 2);
             let gamma = variable(&mut arena, 1);
@@ -216,7 +216,7 @@ fn induction_with_a_dependent_motive_proves_the_conclusion_identity() {
             let imp = imp_f(&mut arena, phi, psi);
             refl(&mut arena, f, imp)
         };
-        let l5 = lambda(&mut arena, ih_ty, body);
+        let l5 = lambda(&mut arena, induction_hypothesis_type, body);
         let l4 = lambda(&mut arena, d_ty, l5);
         let l3 = lambda(&mut arena, c, l4);
         let l2 = lambda(&mut arena, f, l3);
@@ -366,14 +366,14 @@ fn derivations_reject_wrong_judgments_and_malformed_declarations() {
 
     // `impE` lands at `Deriv Γ ψ`, never at `Deriv Γ φ`.
     let wrong_conclusion = deriv_at(&mut arena, gamma, phi);
-    let err = check_type(&mut arena, &context, mp, wrong_conclusion, &mut budget).unwrap_err();
-    assert!(matches!(err, CoreError::TypeMismatch { .. }));
+    let error = check_type(&mut arena, &context, mp, wrong_conclusion, &mut budget).unwrap_err();
+    assert!(matches!(error, CoreError::TypeMismatch { .. }));
 
     // …nor at the extended context `Deriv (consF φ Γ) ψ`.
     let ext = cons_f(&mut arena, phi, gamma);
     let wrong_context = deriv_at(&mut arena, ext, psi);
-    let err = check_type(&mut arena, &context, mp, wrong_context, &mut budget).unwrap_err();
-    assert!(matches!(err, CoreError::TypeMismatch { .. }));
+    let error = check_type(&mut arena, &context, mp, wrong_context, &mut budget).unwrap_err();
+    assert!(matches!(error, CoreError::TypeMismatch { .. }));
 
     // Swapping major and minor premises is refused.
     let swapped = apps(&mut arena, impe, &[phi, psi, gamma, d2, d1]);
@@ -383,8 +383,8 @@ fn derivations_reject_wrong_judgments_and_malformed_declarations() {
     // `assm φ Γ` lands at `Deriv (consF φ Γ) φ`, never at `Deriv Γ φ`.
     let assm = constant(&mut arena, ASSM, Vec::new());
     let leaf = apps(&mut arena, assm, &[phi, gamma]);
-    let err = check_type(&mut arena, &context, leaf, wrong_conclusion, &mut budget).unwrap_err();
-    assert!(matches!(err, CoreError::TypeMismatch { .. }));
+    let error = check_type(&mut arena, &context, leaf, wrong_conclusion, &mut budget).unwrap_err();
+    assert!(matches!(error, CoreError::TypeMismatch { .. }));
 
     // `impI φ φ Γ (assm φ Γ)` lands at `Deriv Γ (impF φ φ)`.
     let impi = constant(&mut arena, IMP_I, Vec::new());
@@ -396,7 +396,7 @@ fn derivations_reject_wrong_judgments_and_malformed_declarations() {
     // A malformed inductive declaration whose constructor supplies a `Frm`
     // where a `Ctx` index is required is rejected by `check_signature`.
     let mut bad_decls = grammar_declarations(&mut arena);
-    let deriv_ty = {
+    let deriv_type = {
         let t0 = type_sort(&mut arena, 0);
         let inner = pi(&mut arena, f, t0);
         pi(&mut arena, c, inner)
@@ -411,12 +411,12 @@ fn derivations_reject_wrong_judgments_and_malformed_declarations() {
         DERIV,
         0,
         0,
-        deriv_ty,
+        deriv_type,
         &[bad_ctor],
     ));
-    let err = check_signature(&mut arena, &bad_decls, &mut budget).unwrap_err();
+    let error = check_signature(&mut arena, &bad_decls, &mut budget).unwrap_err();
     assert!(matches!(
-        err,
+        error,
         CoreError::ArgumentTypeMismatch { .. } | CoreError::TypeMismatch { .. }
     ));
 }

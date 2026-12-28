@@ -295,13 +295,13 @@ impl TerminalExecution<'_> {
     pub(crate) fn checked_byte_array_extent(
         &self,
         storage: &ArrayStorage,
-        ty: StructuralTypeId,
+        type_id: StructuralTypeId,
     ) -> Option<u64> {
         if storage.home == ArrayStorageHome::Component {
             let lender = self.component_byte_arrays.get(&storage.referent)?;
             return u64::try_from(lender.cells.cells().len()).ok();
         }
-        super::byte_array_length(&self.structural_types(), ty)
+        super::byte_array_length(&self.structural_types(), type_id)
     }
 
     pub(crate) fn stored_byte_array_read_view(

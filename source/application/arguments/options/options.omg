@@ -3,9 +3,9 @@
 // argument helpers, and flag/artifact validation behind one surface.
 
 use build_section.omg as bsec;
-use compile.omg as comp;
-use subcommands.omg as sub;
-use validation.omg as val;
+use compile.omg;
+use subcommands.omg;
+use validation.omg;
 
 public machine build_section_diagnostic(
     issue: |bsec|::Issue
@@ -14,35 +14,35 @@ public machine build_section_diagnostic(
 }
 
 public machine combine_two_outcomes(
-    combined: |comp|::BatchOutcomeKind,
-    next: |comp|::BatchOutcomeKind
-) -> |comp|::BatchOutcomeKind {
-    |comp|::combine_two_outcomes(combined, next)
+    combined: |compile|::BatchOutcomeKind,
+    next: |compile|::BatchOutcomeKind
+) -> |compile|::BatchOutcomeKind {
+    |compile|::combine_two_outcomes(combined, next)
 }
 
 public machine combine_batch_outcomes(
-    outcomes: @[|comp|::BatchOutcomeKind]
-) -> |comp|::BatchOutcomeKind {
-    |comp|::combine_batch_outcomes(outcomes)
+    outcomes: @[|compile|::BatchOutcomeKind]
+) -> |compile|::BatchOutcomeKind {
+    |compile|::combine_batch_outcomes(outcomes)
 }
 
 public machine bytes_equal(
     left: @[u8],
     right: @[u8]
 ) -> bool8 {
-    |sub|::bytes_equal(left, right)
+    |subcommands|::bytes_equal(left, right)
 }
 
 public machine is_trimmed_non_empty(
     bytes: @[u8]
 ) -> bool8 {
-    |sub|::is_trimmed_non_empty(bytes)
+    |subcommands|::is_trimmed_non_empty(bytes)
 }
 
 public machine trusted_artifact_digest_valid(
     bytes: @[u8]
 ) -> bool8 {
-    |val|::trusted_artifact_digest_valid(bytes)
+    |validation|::trusted_artifact_digest_valid(bytes)
 }
 
 public machine validate_run_flag_combinations(
@@ -52,6 +52,6 @@ public machine validate_run_flag_combinations(
     has_trusted_artifact: bool8,
     has_max_psi_input_bytes: bool8,
     tests: bool8
-) -> |val|::RunFlagValidation {
-    |val|::validate_run_flag_combinations(is_saved_psi, has_build_dirs, has_build_inputs, has_trusted_artifact, has_max_psi_input_bytes, tests)
+) -> |validation|::RunFlagValidation {
+    |validation|::validate_run_flag_combinations(is_saved_psi, has_build_dirs, has_build_inputs, has_trusted_artifact, has_max_psi_input_bytes, tests)
 }

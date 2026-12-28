@@ -4,21 +4,21 @@
 // - `bounded_reader_and_escaped_atoms.omg`   — bounded reader and escaped-atom codecs
 // - `permission_acceptance_and_locators.omg` — permission acceptance and locator encoding
 
-use bounded_reader_and_escaped_atoms.omg as bre;
-use permission_acceptance_and_locators.omg as pal;
+use bounded_reader_and_escaped_atoms.omg;
+use permission_acceptance_and_locators.omg;
 
 public machine framing_matches_escaped_bytes(
     raw: @[u8],
     escaped: @[u8]
 ) -> bool8 {
-    |bre|::matches_escaped_bytes(raw, escaped)
+    |bounded_reader_and_escaped_atoms|::matches_escaped_bytes(raw, escaped)
 }
 
 public machine framing_compare_permission_rows(
-    checked: @[|pal|::PermissionRowKey],
-    accepted: @[|pal|::PermissionRowKey],
-    checked_scratch: @mutable [|pal|::PermissionRowKey],
-    accepted_scratch: @mutable [|pal|::PermissionRowKey]
+    checked: @[|permission_acceptance_and_locators|::PermissionRowKey],
+    accepted: @[|permission_acceptance_and_locators|::PermissionRowKey],
+    checked_scratch: @mutable [|permission_acceptance_and_locators|::PermissionRowKey],
+    accepted_scratch: @mutable [|permission_acceptance_and_locators|::PermissionRowKey]
 ) -> u8 {
-    |pal|::compare_permission_rows(checked, accepted, checked_scratch, accepted_scratch)
+    |permission_acceptance_and_locators|::compare_permission_rows(checked, accepted, checked_scratch, accepted_scratch)
 }

@@ -322,17 +322,22 @@ impl Denotation {
         if value { self.two_one } else { self.two_zero }
     }
 
-    pub(super) fn ctx_has_type(&self, ctx: &[(TermHandle, TermHandle)], ty: TermHandle) -> bool {
-        ctx.iter()
-            .any(|&(h_ty, _)| self.arena.structurally_equal(h_ty, ty))
+    pub(super) fn ctx_has_type(
+        &self,
+        context: &[(TermHandle, TermHandle)],
+        value_type: TermHandle,
+    ) -> bool {
+        context
+            .iter()
+            .any(|&(h_ty, _)| self.arena.structurally_equal(h_ty, value_type))
     }
 
     pub(super) fn ctx_has_two_lit(
         &self,
-        ctx: &[(TermHandle, TermHandle)],
+        context: &[(TermHandle, TermHandle)],
         atom: TermHandle,
     ) -> bool {
-        ctx.iter().any(|&(h_ty, _)| {
+        context.iter().any(|&(h_ty, _)| {
             self.identity_parts(h_ty)
                 .is_some_and(|(carrier, left_term, right_term)| {
                     self.arena.structurally_equal(carrier, self.two)
@@ -404,11 +409,11 @@ impl Denotation {
 
     pub(super) fn pick_two_split_atom(
         &mut self,
-        ctx: &[(TermHandle, TermHandle)],
+        context: &[(TermHandle, TermHandle)],
         goal: TermHandle,
         rem: &mut u64,
     ) -> Option<TermHandle> {
-        for &(h_ty, _) in ctx {
+        for &(h_ty, _) in context {
             let Some((carrier, left_term, right_term)) = self.identity_parts(h_ty) else {
                 continue;
             };
@@ -418,27 +423,27 @@ impl Denotation {
             let l_is_lit = self.two_literal_bool(left_term).is_some();
             let r_is_lit = self.two_literal_bool(right_term).is_some();
             if l_is_lit || r_is_lit {
-                let expr = if l_is_lit { right_term } else { left_term };
-                if let Some(atom) = self.first_boolean_atom(expr, rem)
-                    && !self.ctx_has_two_lit(ctx, atom)
+                let expression = if l_is_lit { right_term } else { left_term };
+                if let Some(atom) = self.first_boolean_atom(expression, rem)
+                    && !self.ctx_has_two_lit(context, atom)
                 {
                     return Some(atom);
                 }
                 continue;
             }
             if let Some(atom) = self.first_boolean_atom(left_term, rem)
-                && !self.ctx_has_two_lit(ctx, atom)
+                && !self.ctx_has_two_lit(context, atom)
             {
                 return Some(atom);
             }
             if let Some(atom) = self.first_boolean_atom(right_term, rem)
-                && !self.ctx_has_two_lit(ctx, atom)
+                && !self.ctx_has_two_lit(context, atom)
             {
                 return Some(atom);
             }
         }
         if let Some(atom) = self.first_boolean_atom(goal, rem)
-            && !self.ctx_has_two_lit(ctx, atom)
+            && !self.ctx_has_two_lit(context, atom)
         {
             return Some(atom);
         }
@@ -607,7 +612,7 @@ impl Denotation {
                     if !self.arena.structurally_equal(carrier, self.two) {
                         continue;
                     }
-                    let (expr, lit_val) =
+                    let (expression, lit_val) =
                         if let Some(literal_bool) = self.two_literal_bool(left_term) {
                             (right_term, literal_bool)
                         } else if let Some(literal_bool) = self.two_literal_bool(right_term) {
@@ -615,7 +620,7 @@ impl Denotation {
                         } else {
                             continue;
                         };
-                    if let Some(inner) = self.two_not_inner(expr) {
+                    if let Some(inner) = self.two_not_inner(expression) {
                         let target = self.id(self.two, inner, self.two_literal(!lit_val));
                         if !self.ctx_has_type(&context, target)
                             && let Some(nev) =
@@ -629,8 +634,8 @@ impl Denotation {
                 }
                 unwrapped_end = context_length;
 
-                let len = context.len();
-                for &(eq_type, eq_ev) in &context[scanned_eq_end..len] {
+                let context_entry_count = context.len();
+                for &(eq_type, eq_ev) in &context[scanned_eq_end..context_entry_count] {
                     if let Some((carrier, left, right)) = self.identity_parts(eq_type)
                         && self.arena.structurally_equal(carrier, self.two)
                         && !self.arena.structurally_equal(left, right)
@@ -638,7 +643,7 @@ impl Denotation {
                         bool_equalities.push((eq_type, eq_ev, left, right));
                     }
                 }
-                scanned_eq_end = len;
+                scanned_eq_end = context_entry_count;
                 let bool_eq_len = bool_equalities.len();
 
                 'trans: for first_equality_index in 0..bool_eq_len {
@@ -728,17 +733,18 @@ impl Denotation {
                 if !self.arena.structurally_equal(carrier, self.two) {
                     continue;
                 }
-                let (expr, lit_val) = if let Some(literal_bool) = self.two_literal_bool(left_term) {
-                    (right_term, literal_bool)
-                } else if let Some(literal_bool) = self.two_literal_bool(right_term) {
-                    (left_term, literal_bool)
-                } else {
-                    continue;
-                };
+                let (expression, lit_val) =
+                    if let Some(literal_bool) = self.two_literal_bool(left_term) {
+                        (right_term, literal_bool)
+                    } else if let Some(literal_bool) = self.two_literal_bool(right_term) {
+                        (left_term, literal_bool)
+                    } else {
+                        continue;
+                    };
                 let Term::Apply {
                     function,
                     argument: second_arg,
-                } = self.arena.get(expr)
+                } = self.arena.get(expression)
                 else {
                     continue;
                 };
@@ -870,13 +876,13 @@ impl Denotation {
 
     pub(super) fn integer_goal_from_ctx(
         &mut self,
-        ctx: &[(TermHandle, TermHandle)],
+        context: &[(TermHandle, TermHandle)],
         goal: TermHandle,
     ) -> Result<Option<TermHandle>, BoundedDenotationError> {
         let Some(goal_rel) = self.integer_relation(goal) else {
             return Ok(None);
         };
-        for &(h_ty, h_ev) in ctx {
+        for &(h_ty, h_ev) in context {
             if let Some(ev) = self.symmetry_evidence(h_ty, goal, h_ev) {
                 return Ok(Some(ev));
             }
@@ -890,8 +896,8 @@ impl Denotation {
                 return Ok(Some(ev));
             }
         }
-        for &(f_ty, f_ev) in ctx {
-            for &(s_ty, s_ev) in ctx {
+        for &(f_ty, f_ev) in context {
+            for &(s_ty, s_ev) in context {
                 if let Some(ev) = self.order_transitivity_evidence(f_ty, f_ev, s_ty, s_ev, goal)? {
                     return Ok(Some(ev));
                 }
@@ -1051,9 +1057,9 @@ impl Denotation {
                     !self.occurs_free(zero_arm, 0) && !self.occurs_free(one_arm, 0)
                 })
         }) {
-            let (sum_ty, sum_ev) = context[found_index];
+            let (sum_type, sum_ev) = context[found_index];
             let (motive_term, zero_arm, one_arm) =
-                self.tagged_sum_parts(sum_ty).expect("tagged_sum checked");
+                self.tagged_sum_parts(sum_type).expect("tagged_sum checked");
             let mut base_rest = Vec::with_capacity(context.len() - 1);
             for (entry_index, &(target_term, entry_ev)) in context.iter().enumerate() {
                 if entry_index != found_index {
@@ -1197,10 +1203,10 @@ impl Denotation {
                                             .get_or_insert_with(|| self.id(self.two, cmp_app, lit));
                                         let int = self.integer_constant()?;
                                         let rev_eq = self.symmetry(int, left, right, h_ev);
-                                        let le_rev_ty = self.order_term(false, right, left)?;
+                                        let le_rev_type = self.order_term(false, right, left)?;
                                         let le_rev_ev = self.le_of_eq(right, left, rev_eq)?;
                                         if let Some(ev) = self.integer_comparison_to_two(
-                                            le_rev_ty,
+                                            le_rev_type,
                                             target_term,
                                             le_rev_ev,
                                         )? {
@@ -2017,30 +2023,30 @@ impl Denotation {
 
     pub(in crate::bounded_denotation) fn expand_equations(
         &mut self,
-        stmt: TermHandle,
+        statement: TermHandle,
         eqs: &[Equation],
         rem: &mut u64,
     ) -> Result<Option<(TermHandle, Vec<Replacement>)>, BoundedDenotationError> {
         let mut reachable = DenseIndexSet::for_arena(&self.arena);
         let mut memo = ReplacementTable::default();
-        self.expand_equations_with_scratch(stmt, eqs, rem, &mut reachable, &mut memo)
+        self.expand_equations_with_scratch(statement, eqs, rem, &mut reachable, &mut memo)
     }
 
     pub(super) fn expand_equations_with_scratch(
         &mut self,
-        mut stmt: TermHandle,
+        mut statement: TermHandle,
         eqs: &[Equation],
         rem: &mut u64,
         reachable: &mut DenseIndexSet,
         memo: &mut ReplacementTable,
     ) -> Result<Option<(TermHandle, Vec<Replacement>)>, BoundedDenotationError> {
         if eqs.is_empty() {
-            return Ok(Some((stmt, Vec::new())));
+            return Ok(Some((statement, Vec::new())));
         }
         let mut reps = Vec::new();
         let mut missed_mask = 0u64;
         reachable.clear();
-        self.collect_reachable_handles(stmt, reachable);
+        self.collect_reachable_handles(statement, reachable);
         for _ in 0..=eqs.len() {
             let mut changed = false;
             for (eq_index, &eq) in eqs.iter().enumerate().rev() {
@@ -2052,16 +2058,16 @@ impl Denotation {
                 }
                 memo.clear();
                 let Some((next, context)) =
-                    self.replacement_context_memo(stmt, eq, 0, rem, memo)?
+                    self.replacement_context_memo(statement, eq, 0, rem, memo)?
                 else {
                     return Ok(None);
                 };
-                if next != stmt {
+                if next != statement {
                     reps.push(Replacement {
                         equation: eq,
                         context,
                     });
-                    stmt = next;
+                    statement = next;
                     self.collect_reachable_handles(eq.to, reachable);
                     missed_mask = 0;
                     changed = true;
@@ -2070,7 +2076,7 @@ impl Denotation {
                 }
             }
             if !changed {
-                return Ok(Some((stmt, reps)));
+                return Ok(Some((statement, reps)));
             }
         }
         Ok(None)
@@ -2253,13 +2259,13 @@ impl Denotation {
         &mut self,
         prem: TermHandle,
         ev: TermHandle,
-        decl: u32,
+        declaration: u32,
         a: TermHandle,
         b: TermHandle,
         expected: TermHandle,
         lemma: u32,
     ) -> Result<Option<TermHandle>, BoundedDenotationError> {
-        let head = self.constant(decl);
+        let head = self.constant(declaration);
         let app = self.arena.apply_binary(head, a, b);
         let target = self.id(self.two, app, expected);
         let Some(bool_ev) = self.boolean_goal_transport(prem, target, ev, true)? else {
@@ -2272,22 +2278,22 @@ impl Denotation {
     pub(super) fn try_bridge_to_two(
         &mut self,
         goal: TermHandle,
-        decl: u32,
+        declaration: u32,
         a: TermHandle,
         b: TermHandle,
         expected: TermHandle,
         lemma: u32,
         src_ev: TermHandle,
     ) -> Result<Option<TermHandle>, BoundedDenotationError> {
-        let head = self.constant(decl);
+        let head = self.constant(declaration);
         let app = self.arena.apply_binary(head, a, b);
-        let mid_ty = self.id(self.two, app, expected);
+        let mid_type = self.id(self.two, app, expected);
         let lemma_c = self.constant(lemma);
         let mid_ev = self.arena.apply_arguments(lemma_c, &[a, b, src_ev]);
-        if self.arena.structurally_equal(mid_ty, goal) {
+        if self.arena.structurally_equal(mid_type, goal) {
             return Ok(Some(mid_ev));
         }
-        self.boolean_goal_transport(mid_ty, goal, mid_ev, true)
+        self.boolean_goal_transport(mid_type, goal, mid_ev, true)
     }
 
     pub(super) fn integer_comparison_from_two(
@@ -2499,11 +2505,11 @@ impl Denotation {
             let eq_ty = denotation.id(denotation.two, lit, cmp_app);
             let eq_var = denotation.var(0);
             let cmp_eq = denotation.symmetry(denotation.two, lit, cmp_app, eq_var);
-            let cmp_eq_ty = denotation.id(denotation.two, cmp_app, lit);
+            let comparison_eq_type = denotation.id(denotation.two, cmp_app, lit);
             let id_self = denotation.id(denotation.two, lit, lit);
             let pair_val = if denotation.arena.structurally_equal(domain, id_self) {
                 let Some(rel_ev) =
-                    denotation.integer_comparison_from_two(cmp_eq_ty, codomain, cmp_eq)?
+                    denotation.integer_comparison_from_two(comparison_eq_type, codomain, cmp_eq)?
                 else {
                     return Ok(None);
                 };
@@ -2511,7 +2517,7 @@ impl Denotation {
                 denotation.pair(refl_proof, rel_ev)
             } else if denotation.arena.structurally_equal(codomain, id_self) {
                 let Some(rel_ev) =
-                    denotation.integer_comparison_from_two(cmp_eq_ty, domain, cmp_eq)?
+                    denotation.integer_comparison_from_two(comparison_eq_type, domain, cmp_eq)?
                 else {
                     return Ok(None);
                 };

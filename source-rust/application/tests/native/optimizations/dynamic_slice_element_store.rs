@@ -112,7 +112,7 @@ machine build(builder: @mutable BuildPlan) {
     assert!(psi_ok, "Psi run failed:\n{psi_report}");
 
     // Validate native builds on both `macos_arm64` and `linux_x86_64` with `--every-validator`.
-    for (target, out_dir) in [
+    for (target, output_directory) in [
         ("macos_arm64", "out-macos-arm64"),
         ("linux_x86_64", "out-linux-x86_64"),
     ] {
@@ -124,21 +124,21 @@ machine build(builder: @mutable BuildPlan) {
                 "--target",
                 target,
                 "--build-dir",
-                out_dir,
+                output_directory,
                 "build.omg",
             ],
         );
-        let (ok, report) = project::status(&output);
-        assert!(ok, "build for {target} failed:\n{report}");
+        let (command_succeeded, report) = project::status(&output);
+        assert!(command_succeeded, "build for {target} failed:\n{report}");
     }
 
     // Disassembly check on `macos_arm64` (available on macOS hosts via `objdump -d`).
     if cfg!(target_os = "macos") {
-        let arm64_bin = scratch
+        let arm64_binary = scratch
             .path()
             .join("out-macos-arm64/dynamic_slice_element_store");
         if cfg!(target_arch = "aarch64") {
-            let run = std::process::Command::new(&arm64_bin).output().unwrap();
+            let run = std::process::Command::new(&arm64_binary).output().unwrap();
             assert_eq!(
                 run.status.code(),
                 Some(0),
@@ -147,7 +147,7 @@ machine build(builder: @mutable BuildPlan) {
         }
         let disasm = std::process::Command::new("objdump")
             .args(["-d"])
-            .arg(&arm64_bin)
+            .arg(&arm64_binary)
             .output()
             .unwrap();
         assert!(disasm.status.success(), "objdump macos_arm64 failed");
@@ -180,16 +180,19 @@ machine build(builder: @mutable BuildPlan) {
         );
 
         // Also disassemble the cross-compiled `linux_x86_64` ELF binary on macOS.
-        let x64_bin = scratch
+        let x64_binary = scratch
             .path()
             .join("out-linux-x86_64/dynamic_slice_element_store");
-        let x64_disasm = std::process::Command::new("objdump")
+        let x64_disassembly = std::process::Command::new("objdump")
             .args(["-d"])
-            .arg(&x64_bin)
+            .arg(&x64_binary)
             .output()
             .unwrap();
-        assert!(x64_disasm.status.success(), "objdump linux_x86_64 failed");
-        let x64_text = String::from_utf8_lossy(&x64_disasm.stdout);
+        assert!(
+            x64_disassembly.status.success(),
+            "objdump linux_x86_64 failed"
+        );
+        let x64_text = String::from_utf8_lossy(&x64_disassembly.stdout);
         assert!(
             !x64_text.contains("cmpq\t$0x8"),
             "unexpected runtime codec dispatch in linux_x86_64 disassembly:\n{x64_text}"
@@ -211,22 +214,25 @@ machine build(builder: @mutable BuildPlan) {
             "expected direct `vmovq` for `[f64]` store in linux_x86_64 disassembly:\n{x64_text}"
         );
     } else if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
-        let x64_bin = scratch
+        let x64_binary = scratch
             .path()
             .join("out-linux-x86_64/dynamic_slice_element_store");
-        let run = std::process::Command::new(&x64_bin).output().unwrap();
+        let run = std::process::Command::new(&x64_binary).output().unwrap();
         assert_eq!(
             run.status.code(),
             Some(0),
             "linux_x86_64 native run failed: {run:?}"
         );
-        let x64_disasm = std::process::Command::new("objdump")
+        let x64_disassembly = std::process::Command::new("objdump")
             .args(["-d"])
-            .arg(&x64_bin)
+            .arg(&x64_binary)
             .output()
             .unwrap();
-        assert!(x64_disasm.status.success(), "objdump linux_x86_64 failed");
-        let x64_text = String::from_utf8_lossy(&x64_disasm.stdout);
+        assert!(
+            x64_disassembly.status.success(),
+            "objdump linux_x86_64 failed"
+        );
+        let x64_text = String::from_utf8_lossy(&x64_disassembly.stdout);
         assert!(
             !x64_text.contains("cmpq\t$0x8") && !x64_text.contains("cmp\t$0x8"),
             "unexpected runtime codec dispatch in linux_x86_64 disassembly:\n{x64_text}"
@@ -292,7 +298,7 @@ machine build(builder: @mutable BuildPlan) {
     let (psi_ok, psi_report) = project::status(&psi);
     assert!(psi_ok, "Psi run failed:\n{psi_report}");
 
-    for (target, out_dir) in [
+    for (target, output_directory) in [
         ("macos_arm64", "out-macos-arm64"),
         ("linux_x86_64", "out-linux-x86_64"),
     ] {
@@ -304,25 +310,28 @@ machine build(builder: @mutable BuildPlan) {
                 "--target",
                 target,
                 "--build-dir",
-                out_dir,
+                output_directory,
                 "build.omg",
             ],
         );
-        let (ok, report) = project::status(&output);
-        assert!(ok, "unoptimized build for {target} failed:\n{report}");
+        let (command_succeeded, report) = project::status(&output);
+        assert!(
+            command_succeeded,
+            "unoptimized build for {target} failed:\n{report}"
+        );
     }
 
     if cfg!(target_os = "macos") {
-        let arm64_bin = scratch
+        let arm64_binary = scratch
             .path()
             .join("out-macos-arm64/dynamic_slice_element_store_unopt");
         if cfg!(target_arch = "aarch64") {
-            let run = std::process::Command::new(&arm64_bin).output().unwrap();
+            let run = std::process::Command::new(&arm64_binary).output().unwrap();
             assert_eq!(run.status.code(), Some(0));
         }
         let disasm = std::process::Command::new("objdump")
             .args(["-d"])
-            .arg(&arm64_bin)
+            .arg(&arm64_binary)
             .output()
             .unwrap();
         assert!(disasm.status.success());

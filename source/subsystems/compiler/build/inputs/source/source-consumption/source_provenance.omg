@@ -2,8 +2,8 @@
 // `source_content_digest`, `toolchain_source_revision_digest`, `toolchain_owned_identity_digest`).
 // Mirrors `source-rust/subsystems/compiler/foundation/source-provenance/source_provenance.rs` 1:1.
 
-use {wire}/codec_bytes.omg as cb;
-use {wire}/hashes/digest_encoder.omg as dde;
+use {wire}/codec_bytes.omg;
+use {wire}/hashes/digest_encoder.omg;
 
 // Wire tag values (`append_canonical_consumed_unit`, `source_provenance.rs:174-181`).
 public const UNIT_KIND_PACKAGE_AUTHORED: u8 = 0u8;
@@ -168,8 +168,8 @@ public machine validate_consumed_source_unit(
     {
         let outcome: bool8 = match index < end {
             true -> {
-                let seg: SegmentSpan = segs[index];
-                match seg.len > 0u64 && seg.start <= pool.length && seg.len <= pool.length - seg.start {
+                let segment_span: SegmentSpan = segs[index];
+                match segment_span.len > 0u64 && segment_span.start <= pool.length && segment_span.len <= pool.length - segment_span.start {
                     true -> check_segments(pool, segs, index + 1u64, end),
                     false -> false
                 }
@@ -182,20 +182,20 @@ public machine validate_consumed_source_unit(
 
 // `source_provenance.rs::source_content_digest`.
 public machine source_content_digest(
-    enc: @mutable |dde|::DomainDigestEncoder,
+    domain_digest_encoder: @mutable |digest_encoder|::DomainDigestEncoder,
     source: @[u8]
 ) -> [u8; 32] {
     let domain: [u8; 33] = source_content_domain();
-    |dde|::dde_content(enc, @domain[..], source)
+    |digest_encoder|::dde_content(domain_digest_encoder, @domain[..], source)
 }
 
 // `source_provenance.rs::toolchain_source_revision_digest`.
 public machine toolchain_source_revision_digest(
-    enc: @mutable |dde|::DomainDigestEncoder,
+    domain_digest_encoder: @mutable |digest_encoder|::DomainDigestEncoder,
     custody_entry: @[u8]
 ) -> [u8; 32] {
     let domain: [u8; 38] = toolchain_source_domain();
-    |dde|::dde_content(enc, @domain[..], custody_entry)
+    |digest_encoder|::dde_content(domain_digest_encoder, @domain[..], custody_entry)
 }
 
 // Computes exact serialized byte length matching `canonical_consumed_unit_len` (`source_provenance.rs:150`).
@@ -207,7 +207,7 @@ public machine canonical_consumed_unit_len(
     let outcome: UnitLenResult = match !validate_consumed_source_unit(unit, pool, segments) {
         true -> UnitLenResult { ok: false, byte_len: 0u64 },
         false -> {
-            let pkg_bytes: u64 = match unit.has_package {
+            let package_bytes: u64 = match unit.has_package {
                 true -> 40u64,
                 false -> 0u64
             };
@@ -219,7 +219,7 @@ public machine canonical_consumed_unit_len(
                         false -> 0u64
                     };
                     // 1 (kind) + 1 (pkg tag) + pkg + 1 (ns tag) + ns + 8 (seg count) + 8 (byte_count) + 8 + 32 (digest)
-                    let base: u64 = 59u64 + pkg_bytes + ns_bytes;
+                    let base: u64 = 59u64 + package_bytes + ns_bytes;
                     match unit.seg_start <= segments.length && unit.seg_len <= segments.length - unit.seg_start {
                         true -> sum_segs(segments, unit.seg_start, unit.seg_start + unit.seg_len, base),
                         false -> UnitLenResult { ok: false, byte_len: 0u64 }
@@ -255,7 +255,7 @@ public machine canonical_consumed_unit_len(
 
 // Streams canonical unit bytes directly into `enc` (`append_canonical_consumed_unit`, zero scratch buffer).
 public machine stream_canonical_consumed_unit(
-    enc: @mutable |dde|::DomainDigestEncoder,
+    enc: @mutable |digest_encoder|::DomainDigestEncoder,
     unit: ConsumedSourceUnitRow,
     pool: @[u8],
     segments: @[SegmentSpan]
@@ -263,28 +263,28 @@ public machine stream_canonical_consumed_unit(
     let outcome: bool8 = match !validate_consumed_source_unit(unit, pool, segments) {
         true -> false,
         false -> {
-            |dde|::dde_byte(enc, unit.kind);
+            |digest_encoder|::dde_byte(enc, unit.kind);
             match unit.has_package {
                 true -> {
-                    |dde|::dde_byte(enc, 1u8);
-                    |dde|::dde_bytes(enc, @unit.package_digest[..]);
+                    |digest_encoder|::dde_byte(enc, 1u8);
+                    |digest_encoder|::dde_bytes(enc, @unit.package_digest[..]);
                 },
-                false -> |dde|::dde_byte(enc, 0u8)
+                false -> |digest_encoder|::dde_byte(enc, 0u8)
             };
             match unit.has_namespace {
                 true -> {
                     match unit.ns_start <= pool.length && unit.ns_len <= pool.length - unit.ns_start {
                         true -> {
                             let ns_end: u64 = unit.ns_start + unit.ns_len;
-                            |dde|::dde_byte(enc, 1u8);
-                            |dde|::dde_bytes(enc, @pool[unit.ns_start..ns_end]);
+                            |digest_encoder|::dde_byte(enc, 1u8);
+                            |digest_encoder|::dde_bytes(enc, @pool[unit.ns_start..ns_end]);
                             stream_rest(enc, unit, pool, segments)
                         },
                         false -> false
                     }
                 },
                 false -> {
-                    |dde|::dde_byte(enc, 0u8);
+                    |digest_encoder|::dde_byte(enc, 0u8);
                     stream_rest(enc, unit, pool, segments)
                 }
             }
@@ -293,19 +293,19 @@ public machine stream_canonical_consumed_unit(
     outcome
 
     machine stream_rest(
-        enc: @mutable |dde|::DomainDigestEncoder,
+        enc: @mutable |digest_encoder|::DomainDigestEncoder,
         unit: ConsumedSourceUnitRow,
         pool: @[u8],
         segments: @[SegmentSpan]
     ) -> bool8 {
         let outcome: bool8 = match unit.seg_start <= segments.length && unit.seg_len <= segments.length - unit.seg_start {
             true -> {
-                |dde|::dde_u64(enc, unit.seg_len);
+                |digest_encoder|::dde_u64(enc, unit.seg_len);
                 let ok_segs: bool8 = stream_segs(enc, pool, segments, unit.seg_start, unit.seg_start + unit.seg_len);
                 match ok_segs {
                     true -> {
-                        |dde|::dde_u64(enc, unit.byte_count);
-                        |dde|::dde_bytes(enc, @unit.content_digest[..]);
+                        |digest_encoder|::dde_u64(enc, unit.byte_count);
+                        |digest_encoder|::dde_bytes(enc, @unit.content_digest[..]);
                         true
                     },
                     false -> false
@@ -317,7 +317,7 @@ public machine stream_canonical_consumed_unit(
     }
 
     machine stream_segs(
-        enc: @mutable |dde|::DomainDigestEncoder,
+        enc: @mutable |digest_encoder|::DomainDigestEncoder,
         pool: @[u8],
         segs: @[SegmentSpan],
         index: u64,
@@ -328,11 +328,11 @@ public machine stream_canonical_consumed_unit(
     {
         let outcome: bool8 = match index < end {
             true -> {
-                let seg: SegmentSpan = segs[index];
-                match seg.start <= pool.length && seg.len <= pool.length - seg.start {
+                let segment_span: SegmentSpan = segs[index];
+                match segment_span.start <= pool.length && segment_span.len <= pool.length - segment_span.start {
                     true -> {
-                        let seg_end: u64 = seg.start + seg.len;
-                        |dde|::dde_bytes(enc, @pool[seg.start..seg_end]);
+                        let seg_end: u64 = segment_span.start + segment_span.len;
+                        |digest_encoder|::dde_bytes(enc, @pool[segment_span.start..seg_end]);
                         stream_segs(enc, pool, segs, index + 1u64, end)
                     },
                     false -> false
@@ -349,58 +349,71 @@ public machine encode_canonical_consumed_unit(
     unit: ConsumedSourceUnitRow,
     pool: @[u8],
     segments: @[SegmentSpan],
-    out: @mutable [u8]
-) -> |cb|::WriteResult {
-    let outcome: |cb|::WriteResult = match !validate_consumed_source_unit(unit, pool, segments) {
-        true -> |cb|::WriteResult { ok: false, next_pos: 0u64 },
+    output_bytes: @mutable [u8]
+) -> |codec_bytes|::WriteResult {
+    let outcome: |codec_bytes|::WriteResult = match !validate_consumed_source_unit(unit, pool, segments) {
+        true -> |codec_bytes|::WriteResult { ok: false, next_pos: 0u64 },
         false -> {
-            let w0: |cb|::WriteResult = |cb|::write_byte(out, 0u64, unit.kind);
-            match !w0.ok {
-                true -> |cb|::WriteResult { ok: false, next_pos: 0u64 },
+            let unit_kind_write_result: |codec_bytes|::WriteResult = |codec_bytes|::write_byte(output_bytes, 0u64, unit.kind);
+            match !unit_kind_write_result.ok {
+                true -> |codec_bytes|::WriteResult { ok: false, next_pos: 0u64 },
                 false -> {
-                    let w1: |cb|::WriteResult = match unit.has_package {
-                        true -> write_opt_field(out, w0.next_pos, @unit.package_digest[..]),
-                        false -> |cb|::write_byte(out, w0.next_pos, 0u8)
+                    let package_digest_write_result: |codec_bytes|::WriteResult = match unit.has_package {
+                        true -> write_opt_field(output_bytes, unit_kind_write_result.next_pos, @unit.package_digest[..]),
+                        false -> |codec_bytes|::write_byte(output_bytes, unit_kind_write_result.next_pos, 0u8)
                     };
-                    match !w1.ok {
-                        true -> |cb|::WriteResult { ok: false, next_pos: 0u64 },
+                    match !package_digest_write_result.ok {
+                        true -> |codec_bytes|::WriteResult { ok: false, next_pos: 0u64 },
                         false -> {
-                            let w2: |cb|::WriteResult = match unit.has_namespace {
+                            let byte_0_write_result: |codec_bytes|::WriteResult = match unit.has_namespace {
                                 true ->
                                     match unit.ns_start <= pool.length && unit.ns_len <= pool.length - unit.ns_start {
-                                        true -> write_opt_field(out, w1.next_pos, @pool[unit.ns_start..(unit.ns_start + unit.ns_len)]),
-                                        false -> |cb|::WriteResult { ok: false, next_pos: 0u64 }
+                                        true ->
+                                            write_opt_field(
+                                                output_bytes,
+                                                package_digest_write_result.next_pos,
+                                                @pool[unit.ns_start..(unit.ns_start + unit.ns_len)]
+                                            ),
+                                        false -> |codec_bytes|::WriteResult { ok: false, next_pos: 0u64 }
                                     },
-                                false -> |cb|::write_byte(out, w1.next_pos, 0u8)
+                                false -> |codec_bytes|::write_byte(output_bytes, package_digest_write_result.next_pos, 0u8)
                             };
-                            match !w2.ok {
-                                true -> |cb|::WriteResult { ok: false, next_pos: 0u64 },
+                            match !byte_0_write_result.ok {
+                                true -> |codec_bytes|::WriteResult { ok: false, next_pos: 0u64 },
                                 false -> {
-                                    let cnt_le: [u8; 8] = |cb|::u64_to_le_bytes(unit.seg_len);
-                                    let w3: |cb|::WriteResult = |cb|::write_bytes(out, w2.next_pos, @cnt_le[..]);
-                                    match w3.ok && unit.seg_start <= segments.length && unit.seg_len <= segments.length - unit.seg_start {
+                                    let count_le: [u8; 8] = |codec_bytes|::u64_to_le_bytes(unit.seg_len);
+                                    let count_le_write_result: |codec_bytes|::WriteResult = |codec_bytes|::write_bytes(
+                                        output_bytes,
+                                        byte_0_write_result.next_pos,
+                                        @count_le[..]
+                                    );
+                                    match count_le_write_result.ok && unit.seg_start <= segments.length && unit.seg_len <= segments.length - unit.seg_start {
                                         true -> {
-                                            let w4: |cb|::WriteResult = write_segs(
-                                                out,
-                                                w3.next_pos,
+                                            let segments_write_result: |codec_bytes|::WriteResult = write_segs(
+                                                output_bytes,
+                                                count_le_write_result.next_pos,
                                                 pool,
                                                 segments,
                                                 unit.seg_start,
                                                 unit.seg_start + unit.seg_len
                                             );
-                                            match !w4.ok {
-                                                true -> |cb|::WriteResult { ok: false, next_pos: 0u64 },
+                                            match !segments_write_result.ok {
+                                                true -> |codec_bytes|::WriteResult { ok: false, next_pos: 0u64 },
                                                 false -> {
-                                                    let bc_le: [u8; 8] = |cb|::u64_to_le_bytes(unit.byte_count);
-                                                    let w5: |cb|::WriteResult = |cb|::write_bytes(out, w4.next_pos, @bc_le[..]);
-                                                    match !w5.ok {
-                                                        true -> |cb|::WriteResult { ok: false, next_pos: 0u64 },
-                                                        false -> write_len_prefixed(out, w5.next_pos, @unit.content_digest[..])
+                                                    let bc_le: [u8; 8] = |codec_bytes|::u64_to_le_bytes(unit.byte_count);
+                                                    let bc_le_write_result: |codec_bytes|::WriteResult = |codec_bytes|::write_bytes(
+                                                        output_bytes,
+                                                        segments_write_result.next_pos,
+                                                        @bc_le[..]
+                                                    );
+                                                    match !bc_le_write_result.ok {
+                                                        true -> |codec_bytes|::WriteResult { ok: false, next_pos: 0u64 },
+                                                        false -> write_len_prefixed(output_bytes, bc_le_write_result.next_pos, @unit.content_digest[..])
                                                     }
                                                 }
                                             }
                                         },
-                                        false -> |cb|::WriteResult { ok: false, next_pos: 0u64 }
+                                        false -> |codec_bytes|::WriteResult { ok: false, next_pos: 0u64 }
                                     }
                                 }
                             }
@@ -416,12 +429,12 @@ public machine encode_canonical_consumed_unit(
         destination: @mutable [u8],
         position: u64,
         source: @[u8]
-    ) -> |cb|::WriteResult {
-        let len_le: [u8; 8] = |cb|::u64_to_le_bytes(source.length);
-        let second_param: |cb|::WriteResult = |cb|::write_bytes(destination, position, @len_le[..]);
-        transition second_param.ok {
-            true -> |cb|::write_bytes(destination, second_param.next_pos, source),
-            false -> second_param
+    ) -> |codec_bytes|::WriteResult {
+        let length_le: [u8; 8] = |codec_bytes|::u64_to_le_bytes(source.length);
+        let length_le_write_result: |codec_bytes|::WriteResult = |codec_bytes|::write_bytes(destination, position, @length_le[..]);
+        transition length_le_write_result.ok {
+            true -> |codec_bytes|::write_bytes(destination, length_le_write_result.next_pos, source),
+            false -> length_le_write_result
         }
     }
 
@@ -429,11 +442,11 @@ public machine encode_canonical_consumed_unit(
         destination: @mutable [u8],
         position: u64,
         source: @[u8]
-    ) -> |cb|::WriteResult {
-        let first_param: |cb|::WriteResult = |cb|::write_byte(destination, position, 1u8);
-        transition first_param.ok {
-            true -> write_len_prefixed(destination, first_param.next_pos, source),
-            false -> first_param
+    ) -> |codec_bytes|::WriteResult {
+        let byte_1_write_result: |codec_bytes|::WriteResult = |codec_bytes|::write_byte(destination, position, 1u8);
+        transition byte_1_write_result.ok {
+            true -> write_len_prefixed(destination, byte_1_write_result.next_pos, source),
+            false -> byte_1_write_result
         }
     }
 
@@ -444,25 +457,29 @@ public machine encode_canonical_consumed_unit(
         segs: @[SegmentSpan],
         index: u64,
         end: u64
-    ) -> |cb|::WriteResult
+    ) -> |codec_bytes|::WriteResult
         requires index <= end && end <= segs.length
         terminates by end - index
     {
-        let outcome: |cb|::WriteResult = match index < end {
+        let outcome: |codec_bytes|::WriteResult = match index < end {
             true -> {
-                let seg: SegmentSpan = segs[index];
-                match seg.start <= pool.length && seg.len <= pool.length - seg.start {
+                let segment_span: SegmentSpan = segs[index];
+                match segment_span.start <= pool.length && segment_span.len <= pool.length - segment_span.start {
                     true -> {
-                        let writer: |cb|::WriteResult = write_len_prefixed(destination, position, @pool[seg.start..(seg.start + seg.len)]);
+                        let writer: |codec_bytes|::WriteResult = write_len_prefixed(
+                            destination,
+                            position,
+                            @pool[segment_span.start..(segment_span.start + segment_span.len)]
+                        );
                         match writer.ok {
                             true -> write_segs(destination, writer.next_pos, pool, segs, index + 1u64, end),
                             false -> writer
                         }
                     },
-                    false -> |cb|::WriteResult { ok: false, next_pos: position }
+                    false -> |codec_bytes|::WriteResult { ok: false, next_pos: position }
                 }
             },
-            false -> |cb|::WriteResult { ok: true, next_pos: position }
+            false -> |codec_bytes|::WriteResult { ok: true, next_pos: position }
         };
         outcome
     }
@@ -470,7 +487,7 @@ public machine encode_canonical_consumed_unit(
 
 // Streaming `toolchain_owned_identity_digest` (`source_provenance.rs:244-294`, zero row allocation).
 public machine toolchain_owned_identity_digest(
-    enc: @mutable |dde|::DomainDigestEncoder,
+    enc: @mutable |digest_encoder|::DomainDigestEncoder,
     namespace: @[u8],
     pool: @[u8],
     segments: @[SegmentSpan],
@@ -489,25 +506,25 @@ public machine toolchain_owned_identity_digest(
                         true -> fail,
                         false -> {
                             // 1 (kind=3) + 1 (pkg=0) + 1 (ns=1) + 8 + ns.len + 8 (seg_count) + 8 (byte_count) + 8 + 32 (digest)
-                            let base_len: u64 = 67u64 + namespace.length;
-                            let total_len: UnitLenResult = sum_seg_lens(segments, 0u64, base_len);
-                            match !total_len.ok {
+                            let base_length: u64 = 67u64 + namespace.length;
+                            let total_length: UnitLenResult = sum_seg_lens(segments, 0u64, base_length);
+                            match !total_length.ok {
                                 true -> fail,
                                 false -> {
                                     let dom: [u8; 38] = toolchain_source_domain();
-                                    |dde|::dde_init(enc, @dom[..]);
-                                    |dde|::dde_u64(enc, total_len.byte_len);
-                                    |dde|::dde_byte(enc, UNIT_KIND_TOOLCHAIN_OWNED);
-                                    |dde|::dde_byte(enc, 0u8);
-                                    |dde|::dde_byte(enc, 1u8);
-                                    |dde|::dde_bytes(enc, namespace);
-                                    |dde|::dde_u64(enc, segments.length);
+                                    |digest_encoder|::dde_init(enc, @dom[..]);
+                                    |digest_encoder|::dde_u64(enc, total_length.byte_len);
+                                    |digest_encoder|::dde_byte(enc, UNIT_KIND_TOOLCHAIN_OWNED);
+                                    |digest_encoder|::dde_byte(enc, 0u8);
+                                    |digest_encoder|::dde_byte(enc, 1u8);
+                                    |digest_encoder|::dde_bytes(enc, namespace);
+                                    |digest_encoder|::dde_u64(enc, segments.length);
                                     let streamed: bool8 = emit_segs(enc, pool, segments, 0u64);
                                     match streamed {
                                         true -> {
-                                            |dde|::dde_u64(enc, source.length);
-                                            |dde|::dde_bytes(enc, @content_dig[..]);
-                                            DigestResult { ok: true, digest: |dde|::dde_finish(enc) }
+                                            |digest_encoder|::dde_u64(enc, source.length);
+                                            |digest_encoder|::dde_bytes(enc, @content_dig[..]);
+                                            DigestResult { ok: true, digest: |digest_encoder|::dde_finish(enc) }
                                         },
                                         false -> fail
                                     }
@@ -568,7 +585,7 @@ public machine toolchain_owned_identity_digest(
     }
 
     machine emit_segs(
-        enc: @mutable |dde|::DomainDigestEncoder,
+        enc: @mutable |digest_encoder|::DomainDigestEncoder,
         pool: @[u8],
         segs: @[SegmentSpan],
         index: u64
@@ -581,7 +598,7 @@ public machine toolchain_owned_identity_digest(
                 let seg: SegmentSpan = segs[index];
                 match seg.start <= pool.length && seg.len <= pool.length - seg.start {
                     true -> {
-                        |dde|::dde_bytes(enc, @pool[seg.start..(seg.start + seg.len)]);
+                        |digest_encoder|::dde_bytes(enc, @pool[seg.start..(seg.start + seg.len)]);
                         emit_segs(enc, pool, segs, index + 1u64)
                     },
                     false -> false

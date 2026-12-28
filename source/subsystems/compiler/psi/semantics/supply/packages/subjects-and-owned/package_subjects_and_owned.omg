@@ -153,24 +153,24 @@ machine chain_contains(
     obs: @[Observation],
     chain: @[u64],
     byte_length: u64,
-    cand_idx: u64,
+    candidate_index: u64,
     position: u64
 ) -> bool8
     requires position <= chain.length
     terminates by chain.length - position
 {
-    let outcome: bool8 = match (position < byte_length && position < chain.length && cand_idx < obs.length) {
+    let outcome: bool8 = match (position < byte_length && position < chain.length && candidate_index < obs.length) {
         false -> false,
         true -> {
-            let prev_idx: u64 = chain[position];
-            match (prev_idx < obs.length) {
+            let previous_index: u64 = chain[position];
+            match (previous_index < obs.length) {
                 false -> false,
                 true -> {
-                    let prev: Observation = obs[prev_idx];
-                    let cand: Observation = obs[cand_idx];
-                    match (prev.home_id == cand.home_id && prev.at_site == cand.at_site) {
+                    let previous_observation: Observation = obs[previous_index];
+                    let cand: Observation = obs[candidate_index];
+                    match (previous_observation.home_id == cand.home_id && previous_observation.at_site == cand.at_site) {
                         true -> true,
-                        false -> chain_contains(obs, chain, byte_length, cand_idx, position + 1u64)
+                        false -> chain_contains(obs, chain, byte_length, candidate_index, position + 1u64)
                     }
                 }
             }
@@ -186,7 +186,7 @@ data AncestryBuildResult [copy] {
 
 machine build_ancestry_loop(
     obs: @[Observation],
-    cur_idx: u64,
+    current_index: u64,
     chain: @mutable [u64],
     byte_length: u64
 ) -> AncestryBuildResult
@@ -194,20 +194,20 @@ machine build_ancestry_loop(
     ensures result.len <= chain.length
     terminates by chain.length - byte_length
 {
-    let outcome: AncestryBuildResult = match (cur_idx < obs.length) {
+    let outcome: AncestryBuildResult = match (current_index < obs.length) {
         false -> AncestryBuildResult { len: byte_length, truncated: false },
         true -> {
-            let offset: Observation = obs[cur_idx];
+            let offset: Observation = obs[current_index];
             match (!offset.valid) {
                 true -> AncestryBuildResult { len: byte_length, truncated: false },
                 false -> {
-                    match (chain_contains(obs, @chain[..], byte_length, cur_idx, 0u64)) {
+                    match (chain_contains(obs, @chain[..], byte_length, current_index, 0u64)) {
                         true -> AncestryBuildResult { len: byte_length, truncated: false },
                         false -> {
                             match (byte_length < chain.length) {
                                 false -> AncestryBuildResult { len: byte_length, truncated: true },
                                 true -> {
-                                    chain[byte_length] = cur_idx;
+                                    chain[byte_length] = current_index;
                                     build_ancestry_loop(obs, offset.copied_from_idx, chain, byte_length + 1u64)
                                 }
                             }
@@ -224,13 +224,13 @@ machine any_pair_inner(
     obs: @[Observation],
     left: Observation,
     right: @[u64],
-    right_len: u64,
+    right_length: u64,
     rj: u64
 ) -> bool8
     requires rj <= right.length
     terminates by right.length - rj
 {
-    let outcome: bool8 = match (rj < right_len && rj < right.length) {
+    let outcome: bool8 = match (rj < right_length && rj < right.length) {
         false -> false,
         true -> {
             let ridx: u64 = right[rj];
@@ -239,7 +239,7 @@ machine any_pair_inner(
                 true -> {
                     match (same_observed_value(left, obs[ridx])) {
                         true -> true,
-                        false -> any_pair_inner(obs, left, right, right_len, rj + 1u64)
+                        false -> any_pair_inner(obs, left, right, right_length, rj + 1u64)
                     }
                 }
             }
@@ -251,24 +251,24 @@ machine any_pair_inner(
 machine any_pair_outer(
     obs: @[Observation],
     left: @[u64],
-    left_len: u64,
+    left_length: u64,
     right: @[u64],
-    right_len: u64,
+    right_length: u64,
     li: u64
 ) -> bool8
     requires li <= left.length
     terminates by left.length - li
 {
-    let outcome: bool8 = match (li < left_len && li < left.length) {
+    let outcome: bool8 = match (li < left_length && li < left.length) {
         false -> false,
         true -> {
             let lidx: u64 = left[li];
             match (lidx < obs.length) {
                 false -> false,
                 true -> {
-                    match (any_pair_inner(obs, obs[lidx], right, right_len, 0u64)) {
+                    match (any_pair_inner(obs, obs[lidx], right, right_length, 0u64)) {
                         true -> true,
-                        false -> any_pair_outer(obs, left, left_len, right, right_len, li + 1u64)
+                        false -> any_pair_outer(obs, left, left_length, right, right_length, li + 1u64)
                     }
                 }
             }
@@ -284,8 +284,8 @@ public machine ancestry_related_with_scratch(
     is_unrestricted_record: bool8,
     left_has_rt_index: bool8,
     right_has_rt_index: bool8,
-    left_start_idx: u64,
-    right_start_idx: u64,
+    left_start_index: u64,
+    right_start_index: u64,
     requires_copy: bool8,
     left_chain: @mutable [u64],
     right_chain: @mutable [u64]
@@ -293,25 +293,25 @@ public machine ancestry_related_with_scratch(
     let outcome: bool8 = match (!is_unrestricted_record || left_has_rt_index || right_has_rt_index) {
         true -> false,
         false -> {
-            let left_res: AncestryBuildResult = build_ancestry_loop(obs, left_start_idx, left_chain, 0u64);
+            let left_result: AncestryBuildResult = build_ancestry_loop(obs, left_start_index, left_chain, 0u64);
             // Short-circuit before building right ancestry (matching Rust backport).
-            match (left_res.truncated || left_res.len == 0u64) {
+            match (left_result.truncated || left_result.len == 0u64) {
                 true -> false,
                 false -> {
-                    let right_res: AncestryBuildResult = build_ancestry_loop(obs, right_start_idx, right_chain, 0u64);
-                    match (right_res.truncated || right_res.len == 0u64) {
+                    let right_result: AncestryBuildResult = build_ancestry_loop(obs, right_start_index, right_chain, 0u64);
+                    match (right_result.truncated || right_result.len == 0u64) {
                         true -> false,
                         false -> {
-                            let l0_idx: u64 = left_chain[0u64];
-                            let r0_idx: u64 = right_chain[0u64];
-                            match (l0_idx < obs.length && r0_idx < obs.length) {
+                            let l0_index: u64 = left_chain[0u64];
+                            let r0_index: u64 = right_chain[0u64];
+                            match (l0_index < obs.length && r0_index < obs.length) {
                                 false -> false,
                                 true -> {
-                                    let same_home_blocked: bool8 = requires_copy && obs[l0_idx].home_id == obs[r0_idx].home_id;
+                                    let same_home_blocked: bool8 = requires_copy && obs[l0_index].home_id == obs[r0_index].home_id;
                                     match (same_home_blocked) {
                                         true -> false,
                                         false -> {
-                                            any_pair_outer(obs, @left_chain[..], left_res.len, @right_chain[..], right_res.len, 0u64)
+                                            any_pair_outer(obs, @left_chain[..], left_result.len, @right_chain[..], right_result.len, 0u64)
                                         }
                                     }
                                 }

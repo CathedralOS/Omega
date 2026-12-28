@@ -1,5 +1,5 @@
-use machine_lowering.omg as ml;
-use state_lowering.omg as sl;
+use machine_lowering.omg;
+use state_lowering.omg;
 
 public trait Stage02MachineLoweringTests {
     machine run()
@@ -10,7 +10,8 @@ machine assert_equal_u32(
     actual: u32,
     expected: u32
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition actual == expected {
         true -> {},
         false -> {
@@ -23,7 +24,8 @@ machine assert_equal_u8(
     actual: u8,
     expected: u8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition actual == expected {
         true -> {},
         false -> {
@@ -36,7 +38,8 @@ machine assert_equal_u64(
     actual: u64,
     expected: u64
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition actual == expected {
         true -> {},
         false -> {
@@ -49,7 +52,8 @@ machine assert_equal_bool(
     actual: bool8,
     expected: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition actual == expected {
         true -> {},
         false -> {
@@ -61,8 +65,9 @@ machine assert_equal_bool(
 // 1. Interface exposure and nested-machine header validation.
 public machine test_exposure_and_nested_header()
     satisfies Stage02MachineLoweringTests::run
-    crashes? Trap {
-    let private_fn: |ml|::MachineHeaderFlags = |ml|::MachineHeaderFlags {
+    crashes? Trap
+{
+    let private_function: |machine_lowering|::MachineHeaderFlags = |machine_lowering|::MachineHeaderFlags {
         is_public: false,
         is_boundary: false,
         is_bodyless: false,
@@ -71,11 +76,11 @@ public machine test_exposure_and_nested_header()
         has_satisfies: false,
         has_lexical_parent: false
     };
-    assert_equal_u8(|ml|::machine_interface_exposure(private_fn), |ml|::EXPOSURE_PRIVATE);
-    assert_equal_bool(|ml|::is_bare_bodyless_signature(private_fn), false);
+    assert_equal_u8(|machine_lowering|::machine_interface_exposure(private_function), |machine_lowering|::EXPOSURE_PRIVATE);
+    assert_equal_bool(|machine_lowering|::is_bare_bodyless_signature(private_function), false);
 
     // Non-token boundary machine exports its contract even when not `public`.
-    let boundary_fn: |ml|::MachineHeaderFlags = |ml|::MachineHeaderFlags {
+    let boundary_function: |machine_lowering|::MachineHeaderFlags = |machine_lowering|::MachineHeaderFlags {
         is_public: false,
         is_boundary: true,
         is_bodyless: true,
@@ -84,11 +89,11 @@ public machine test_exposure_and_nested_header()
         has_satisfies: false,
         has_lexical_parent: false
     };
-    assert_equal_u8(|ml|::machine_interface_exposure(boundary_fn), |ml|::EXPOSURE_PUBLIC);
-    assert_equal_bool(|ml|::is_token_bearing_boundary_signature(boundary_fn), false);
+    assert_equal_u8(|machine_lowering|::machine_interface_exposure(boundary_function), |machine_lowering|::EXPOSURE_PUBLIC);
+    assert_equal_bool(|machine_lowering|::is_token_bearing_boundary_signature(boundary_function), false);
 
     // Token-bearing boundary signature (`boundary machine + Owner::name(...);`) stays private exposure.
-    let token_boundary: |ml|::MachineHeaderFlags = |ml|::MachineHeaderFlags {
+    let token_boundary: |machine_lowering|::MachineHeaderFlags = |machine_lowering|::MachineHeaderFlags {
         is_public: false,
         is_boundary: true,
         is_bodyless: true,
@@ -97,11 +102,11 @@ public machine test_exposure_and_nested_header()
         has_satisfies: false,
         has_lexical_parent: false
     };
-    assert_equal_bool(|ml|::is_token_bearing_boundary_signature(token_boundary), true);
-    assert_equal_u8(|ml|::machine_interface_exposure(token_boundary), |ml|::EXPOSURE_PRIVATE);
+    assert_equal_bool(|machine_lowering|::is_token_bearing_boundary_signature(token_boundary), true);
+    assert_equal_u8(|machine_lowering|::machine_interface_exposure(token_boundary), |machine_lowering|::EXPOSURE_PRIVATE);
 
     // Nested machines must be private independent declarations.
-    let valid_nested: |ml|::MachineHeaderFlags = |ml|::MachineHeaderFlags {
+    let valid_nested: |machine_lowering|::MachineHeaderFlags = |machine_lowering|::MachineHeaderFlags {
         is_public: false,
         is_boundary: false,
         is_bodyless: false,
@@ -110,7 +115,7 @@ public machine test_exposure_and_nested_header()
         has_satisfies: false,
         has_lexical_parent: true
     };
-    let public_nested: |ml|::MachineHeaderFlags = |ml|::MachineHeaderFlags {
+    let public_nested: |machine_lowering|::MachineHeaderFlags = |machine_lowering|::MachineHeaderFlags {
         is_public: true,
         is_boundary: false,
         is_bodyless: false,
@@ -119,7 +124,7 @@ public machine test_exposure_and_nested_header()
         has_satisfies: false,
         has_lexical_parent: true
     };
-    let attached_nested: |ml|::MachineHeaderFlags = |ml|::MachineHeaderFlags {
+    let attached_nested: |machine_lowering|::MachineHeaderFlags = |machine_lowering|::MachineHeaderFlags {
         is_public: false,
         is_boundary: false,
         is_bodyless: false,
@@ -128,16 +133,17 @@ public machine test_exposure_and_nested_header()
         has_satisfies: false,
         has_lexical_parent: true
     };
-    assert_equal_bool(|ml|::nested_machine_header_is_valid(valid_nested), true);
-    assert_equal_bool(|ml|::nested_machine_header_is_valid(public_nested), false);
-    assert_equal_bool(|ml|::nested_machine_header_is_valid(attached_nested), false);
+    assert_equal_bool(|machine_lowering|::nested_machine_header_is_valid(valid_nested), true);
+    assert_equal_bool(|machine_lowering|::nested_machine_header_is_valid(public_nested), false);
+    assert_equal_bool(|machine_lowering|::nested_machine_header_is_valid(attached_nested), false);
 }
 
 // 2. Machine supply-mode classification across compiler-provided, boundary, external, and checked bodies.
 public machine test_supply_mode_classification()
     satisfies Stage02MachineLoweringTests::run
-    crashes? Trap {
-    let bare_bodyless: |ml|::MachineHeaderFlags = |ml|::MachineHeaderFlags {
+    crashes? Trap
+{
+    let bare_bodyless: |machine_lowering|::MachineHeaderFlags = |machine_lowering|::MachineHeaderFlags {
         is_public: true,
         is_boundary: false,
         is_bodyless: true,
@@ -147,7 +153,7 @@ public machine test_supply_mode_classification()
         has_lexical_parent: false
     };
     assert_equal_u8(
-        |ml|::classify_machine_supply_mode(|ml|::SupplyClassificationInput {
+        |machine_lowering|::classify_machine_supply_mode(|machine_lowering|::SupplyClassificationInput {
             header: bare_bodyless,
             is_float_operation_requirement: false,
             has_via_binding: false,
@@ -155,10 +161,10 @@ public machine test_supply_mode_classification()
             is_compiler_owned_boundary: false,
             authors_ensures_fact: false
         }),
-        |ml|::SUPPLY_COMPILER_PROVIDED
+        |machine_lowering|::SUPPLY_COMPILER_PROVIDED
     );
 
-    let boundary_bodyless: |ml|::MachineHeaderFlags = |ml|::MachineHeaderFlags {
+    let boundary_bodyless: |machine_lowering|::MachineHeaderFlags = |machine_lowering|::MachineHeaderFlags {
         is_public: true,
         is_boundary: true,
         is_bodyless: true,
@@ -168,7 +174,7 @@ public machine test_supply_mode_classification()
         has_lexical_parent: false
     };
     assert_equal_u8(
-        |ml|::classify_machine_supply_mode(|ml|::SupplyClassificationInput {
+        |machine_lowering|::classify_machine_supply_mode(|machine_lowering|::SupplyClassificationInput {
             header: boundary_bodyless,
             is_float_operation_requirement: true,
             has_via_binding: false,
@@ -176,10 +182,10 @@ public machine test_supply_mode_classification()
             is_compiler_owned_boundary: false,
             authors_ensures_fact: true
         }),
-        |ml|::SUPPLY_TOP_LEVEL_REQUIREMENT
+        |machine_lowering|::SUPPLY_TOP_LEVEL_REQUIREMENT
     );
     assert_equal_u8(
-        |ml|::classify_machine_supply_mode(|ml|::SupplyClassificationInput {
+        |machine_lowering|::classify_machine_supply_mode(|machine_lowering|::SupplyClassificationInput {
             header: boundary_bodyless,
             is_float_operation_requirement: false,
             has_via_binding: false,
@@ -187,10 +193,10 @@ public machine test_supply_mode_classification()
             is_compiler_owned_boundary: true,
             authors_ensures_fact: true
         }),
-        |ml|::SUPPLY_BOUNDARY
+        |machine_lowering|::SUPPLY_BOUNDARY
     );
     assert_equal_u8(
-        |ml|::classify_machine_supply_mode(|ml|::SupplyClassificationInput {
+        |machine_lowering|::classify_machine_supply_mode(|machine_lowering|::SupplyClassificationInput {
             header: boundary_bodyless,
             is_float_operation_requirement: false,
             has_via_binding: false,
@@ -198,10 +204,10 @@ public machine test_supply_mode_classification()
             is_compiler_owned_boundary: false,
             authors_ensures_fact: true
         }),
-        |ml|::SUPPLY_ADMISSION_CLAIM
+        |machine_lowering|::SUPPLY_ADMISSION_CLAIM
     );
 
-    let external_leaf: |ml|::MachineHeaderFlags = |ml|::MachineHeaderFlags {
+    let external_leaf: |machine_lowering|::MachineHeaderFlags = |machine_lowering|::MachineHeaderFlags {
         is_public: true,
         is_boundary: false,
         is_bodyless: true,
@@ -211,7 +217,7 @@ public machine test_supply_mode_classification()
         has_lexical_parent: false
     };
     assert_equal_u8(
-        |ml|::classify_machine_supply_mode(|ml|::SupplyClassificationInput {
+        |machine_lowering|::classify_machine_supply_mode(|machine_lowering|::SupplyClassificationInput {
             header: external_leaf,
             is_float_operation_requirement: false,
             has_via_binding: true,
@@ -219,10 +225,10 @@ public machine test_supply_mode_classification()
             is_compiler_owned_boundary: false,
             authors_ensures_fact: false
         }),
-        |ml|::SUPPLY_EXTERNAL_REALIZATION
+        |machine_lowering|::SUPPLY_EXTERNAL_REALIZATION
     );
 
-    let ordinary_body: |ml|::MachineHeaderFlags = |ml|::MachineHeaderFlags {
+    let ordinary_body: |machine_lowering|::MachineHeaderFlags = |machine_lowering|::MachineHeaderFlags {
         is_public: false,
         is_boundary: false,
         is_bodyless: false,
@@ -232,7 +238,7 @@ public machine test_supply_mode_classification()
         has_lexical_parent: false
     };
     assert_equal_u8(
-        |ml|::classify_machine_supply_mode(|ml|::SupplyClassificationInput {
+        |machine_lowering|::classify_machine_supply_mode(|machine_lowering|::SupplyClassificationInput {
             header: ordinary_body,
             is_float_operation_requirement: false,
             has_via_binding: true,
@@ -240,15 +246,16 @@ public machine test_supply_mode_classification()
             is_compiler_owned_boundary: false,
             authors_ensures_fact: false
         }),
-        |ml|::SUPPLY_CHECKED_BODY
+        |machine_lowering|::SUPPLY_CHECKED_BODY
     );
 }
 
 // 3. Compiler-derived selection partition inheritance and synthetic conformance gating.
 public machine test_compiler_selection_partition()
     satisfies Stage02MachineLoweringTests::run
-    crashes? Trap {
-    let inherited: |ml|::PartitionResult = |ml|::resolve_compiler_selection_partition(|ml|::PartitionClassificationInput {
+    crashes? Trap
+{
+    let inherited: |machine_lowering|::PartitionResult = |machine_lowering|::resolve_compiler_selection_partition(|machine_lowering|::PartitionClassificationInput {
         parent_has_partition: true,
         parent_partition_ordinal: 7u64,
         machine_ordinal: 12u64,
@@ -266,7 +273,7 @@ public machine test_compiler_selection_partition()
     assert_equal_bool(inherited.has_partition, true);
     assert_equal_u64(inherited.ordinal, 7u64);
 
-    let source_backed: |ml|::PartitionResult = |ml|::resolve_compiler_selection_partition(|ml|::PartitionClassificationInput {
+    let source_backed: |machine_lowering|::PartitionResult = |machine_lowering|::resolve_compiler_selection_partition(|machine_lowering|::PartitionClassificationInput {
         parent_has_partition: false,
         parent_partition_ordinal: 0u64,
         machine_ordinal: 12u64,
@@ -283,7 +290,7 @@ public machine test_compiler_selection_partition()
     });
     assert_equal_bool(source_backed.has_partition, false);
 
-    let synthetic_conformance: |ml|::PartitionResult = |ml|::resolve_compiler_selection_partition(|ml|::PartitionClassificationInput {
+    let synthetic_conformance: |machine_lowering|::PartitionResult = |machine_lowering|::resolve_compiler_selection_partition(|machine_lowering|::PartitionClassificationInput {
         parent_has_partition: false,
         parent_partition_ordinal: 0u64,
         machine_ordinal: 19u64,
@@ -301,7 +308,7 @@ public machine test_compiler_selection_partition()
     assert_equal_bool(synthetic_conformance.has_partition, true);
     assert_equal_u64(synthetic_conformance.ordinal, 19u64);
 
-    let authored_via_conformance: |ml|::PartitionResult = |ml|::resolve_compiler_selection_partition(|ml|::PartitionClassificationInput {
+    let authored_via_conformance: |machine_lowering|::PartitionResult = |machine_lowering|::resolve_compiler_selection_partition(|machine_lowering|::PartitionClassificationInput {
         parent_has_partition: false,
         parent_partition_ordinal: 0u64,
         machine_ordinal: 19u64,
@@ -322,80 +329,83 @@ public machine test_compiler_selection_partition()
 // 4. Termination plan summary, body deferral status, structural equations, and assembly targets.
 public machine test_termination_body_status_and_asm_targets()
     satisfies Stage02MachineLoweringTests::run
-    crashes? Trap {
-    let plan_term: |ml|::TerminationPlanSummary = |ml|::build_termination_plan_summary(true, false, false, 2u32, true);
-    assert_equal_u8(plan_term.interface_kind, |ml|::TERM_PUBLISHED_TERMINATES);
+    crashes? Trap
+{
+    let plan_term: |machine_lowering|::TerminationPlanSummary = |machine_lowering|::build_termination_plan_summary(true, false, false, 2u32, true);
+    assert_equal_u8(plan_term.interface_kind, |machine_lowering|::TERM_PUBLISHED_TERMINATES);
     assert_equal_bool(plan_term.has_implementation_witness, true);
     assert_equal_bool(plan_term.has_rank_range, true);
 
-    let plan_internal: |ml|::TerminationPlanSummary = |ml|::build_termination_plan_summary(false, false, false, 0u32, true);
-    assert_equal_u8(plan_internal.interface_kind, |ml|::TERM_INTERNAL_DERIVED);
+    let plan_internal: |machine_lowering|::TerminationPlanSummary = |machine_lowering|::build_termination_plan_summary(false, false, false, 0u32, true);
+    assert_equal_u8(plan_internal.interface_kind, |machine_lowering|::TERM_INTERNAL_DERIVED);
     assert_equal_bool(plan_internal.has_implementation_witness, false);
     assert_equal_bool(plan_internal.has_rank_range, false);
 
-    assert_equal_u8(|ml|::classify_machine_body_status(true, false), |ml|::BODY_STATUS_DEFERRED);
-    assert_equal_u8(|ml|::classify_machine_body_status(true, true), |ml|::BODY_STATUS_COMPLETE);
-    assert_equal_bool(|ml|::structural_type_equations_pending(true, false, false), true);
-    assert_equal_bool(|ml|::structural_type_equations_pending(true, false, true), false);
+    assert_equal_u8(|machine_lowering|::classify_machine_body_status(true, false), |machine_lowering|::BODY_STATUS_DEFERRED);
+    assert_equal_u8(|machine_lowering|::classify_machine_body_status(true, true), |machine_lowering|::BODY_STATUS_COMPLETE);
+    assert_equal_bool(|machine_lowering|::structural_type_equations_pending(true, false, false), true);
+    assert_equal_bool(|machine_lowering|::structural_type_equations_pending(true, false, true), false);
 
     mutable ok_targets: [u8; 3];
-    ok_targets[0u64] = |ml|::ASM_TARGET_ANY;
-    ok_targets[1u64] = |ml|::ASM_TARGET_X86_64;
-    ok_targets[2u64] = |ml|::ASM_TARGET_X86_64;
+    ok_targets[0u64] = |machine_lowering|::ASM_TARGET_ANY;
+    ok_targets[1u64] = |machine_lowering|::ASM_TARGET_X86_64;
+    ok_targets[2u64] = |machine_lowering|::ASM_TARGET_X86_64;
 
     mutable bad_targets: [u8; 3];
-    bad_targets[0u64] = |ml|::ASM_TARGET_ANY;
-    bad_targets[1u64] = |ml|::ASM_TARGET_X86_64;
-    bad_targets[2u64] = |ml|::ASM_TARGET_AARCH64;
+    bad_targets[0u64] = |machine_lowering|::ASM_TARGET_ANY;
+    bad_targets[1u64] = |machine_lowering|::ASM_TARGET_X86_64;
+    bad_targets[2u64] = |machine_lowering|::ASM_TARGET_AARCH64;
 
-    assert_equal_u8(|ml|::fold_state_asm_target_requirements(@ok_targets[..]), |ml|::ASM_TARGET_X86_64);
-    assert_equal_u8(|ml|::fold_state_asm_target_requirements(@bad_targets[..]), |ml|::ASM_TARGET_CONFLICT);
+    assert_equal_u8(|machine_lowering|::fold_state_asm_target_requirements(@ok_targets[..]), |machine_lowering|::ASM_TARGET_X86_64);
+    assert_equal_u8(|machine_lowering|::fold_state_asm_target_requirements(@bad_targets[..]), |machine_lowering|::ASM_TARGET_CONFLICT);
 }
 
 // 5. State signature exposure, boundary reference-struct classification, and outcome ensures validation.
 public machine test_state_exposure_and_outcome_contracts()
     satisfies Stage02MachineLoweringTests::run
-    crashes? Trap {
-    assert_equal_u8(|sl|::state_signature_exposure(true), |sl|::STATE_EXPOSURE_PUBLIC);
-    assert_equal_u8(|sl|::state_signature_exposure(false), |sl|::STATE_EXPOSURE_PRIVATE);
+    crashes? Trap
+{
+    assert_equal_u8(|state_lowering|::state_signature_exposure(true), |state_lowering|::STATE_EXPOSURE_PUBLIC);
+    assert_equal_u8(|state_lowering|::state_signature_exposure(false), |state_lowering|::STATE_EXPOSURE_PRIVATE);
 
-    assert_equal_bool(|sl|::is_reference_struct_parameter(true, false, true), true);
-    assert_equal_bool(|sl|::is_reference_struct_parameter(true, true, true), false);
-    assert_equal_bool(|sl|::is_reference_struct_parameter(true, false, false), false);
-    assert_equal_bool(|sl|::is_reference_struct_parameter(false, false, true), false);
+    assert_equal_bool(|state_lowering|::is_reference_struct_parameter(true, false, true), true);
+    assert_equal_bool(|state_lowering|::is_reference_struct_parameter(true, true, true), false);
+    assert_equal_bool(|state_lowering|::is_reference_struct_parameter(true, false, false), false);
+    assert_equal_bool(|state_lowering|::is_reference_struct_parameter(false, false, true), false);
 
-    assert_equal_u8(|sl|::validate_outcome_ensures_contract(false, 2u32, true, true), |sl|::CONTRACT_ERR_NOT_TOP_LEVEL);
-    assert_equal_u8(|sl|::validate_outcome_ensures_contract(true, 1u32, true, true), |sl|::CONTRACT_ERR_BAD_PATH_LEN);
-    assert_equal_u8(|sl|::validate_outcome_ensures_contract(true, 2u32, false, true), |sl|::CONTRACT_ERR_WRONG_RESULT_SUM);
-    assert_equal_u8(|sl|::validate_outcome_ensures_contract(true, 2u32, true, false), |sl|::CONTRACT_ERR_UNKNOWN_CASE);
-    assert_equal_u8(|sl|::validate_outcome_ensures_contract(true, 2u32, true, true), |sl|::CONTRACT_OK);
+    assert_equal_u8(|state_lowering|::validate_outcome_ensures_contract(false, 2u32, true, true), |state_lowering|::CONTRACT_ERR_NOT_TOP_LEVEL);
+    assert_equal_u8(|state_lowering|::validate_outcome_ensures_contract(true, 1u32, true, true), |state_lowering|::CONTRACT_ERR_BAD_PATH_LEN);
+    assert_equal_u8(|state_lowering|::validate_outcome_ensures_contract(true, 2u32, false, true), |state_lowering|::CONTRACT_ERR_WRONG_RESULT_SUM);
+    assert_equal_u8(|state_lowering|::validate_outcome_ensures_contract(true, 2u32, true, false), |state_lowering|::CONTRACT_ERR_UNKNOWN_CASE);
+    assert_equal_u8(|state_lowering|::validate_outcome_ensures_contract(true, 2u32, true, true), |state_lowering|::CONTRACT_OK);
 }
 
 // 6. Transition-run hoisting shifts origin offsets monotonically while preserving non-run statements.
 public machine test_transition_run_hoisting_and_origin_offsets()
     satisfies Stage02MachineLoweringTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable offsets: [u32; 4];
-    mutable ids: [u32; 4];
+    mutable identifiers: [u32; 4];
     offsets[0u64] = 0u32;
     offsets[1u64] = 0u32;
     offsets[2u64] = 0u32;
     offsets[3u64] = 0u32;
-    ids[0u64] = 0u32;
-    ids[1u64] = 0u32;
-    ids[2u64] = 0u32;
-    ids[3u64] = 0u32;
+    identifiers[0u64] = 0u32;
+    identifiers[1u64] = 0u32;
+    identifiers[2u64] = 0u32;
+    identifiers[3u64] = 0u32;
 
-    let s0: |sl|::PendingRunState = |sl|::PendingRunState {
+    let first_pending_run_state: |state_lowering|::PendingRunState = |state_lowering|::PendingRunState {
         pending_len: 0u32,
         has_run_start: false,
         run_start: 0u32,
         origin_count: 0u32
     };
     // Statement 10: LocalData (1 stmt) -> pending [0], origin (0, 10)
-    let s1: |sl|::PendingRunState = |sl|::apply_statement_chunk(
-        s0,
-        |sl|::StatementChunkInfo {
+    let second_pending_run_state: |state_lowering|::PendingRunState = |state_lowering|::apply_statement_chunk(
+        first_pending_run_state,
+        |state_lowering|::StatementChunkInfo {
             total_statements: 1u32,
             ends_in_transition: false,
             ends_dispatch: false,
@@ -403,13 +413,13 @@ public machine test_transition_run_hoisting_and_origin_offsets()
         },
         true,
         @mutable offsets[..],
-        @mutable ids[..],
+        @mutable identifiers[..],
         10u32
     );
     // Statement 11: Transition with 1 hoisted let (2 stmts) -> run_start = 1 + 1 = 2, pending len = 3
-    let s2: |sl|::PendingRunState = |sl|::apply_statement_chunk(
-        s1,
-        |sl|::StatementChunkInfo {
+    let third_pending_run_state: |state_lowering|::PendingRunState = |state_lowering|::apply_statement_chunk(
+        second_pending_run_state,
+        |state_lowering|::StatementChunkInfo {
             total_statements: 2u32,
             ends_in_transition: true,
             ends_dispatch: false,
@@ -417,18 +427,18 @@ public machine test_transition_run_hoisting_and_origin_offsets()
         },
         true,
         @mutable offsets[..],
-        @mutable ids[..],
+        @mutable identifiers[..],
         11u32
     );
-    assert_equal_bool(s2.has_run_start, true);
-    assert_equal_u32(s2.run_start, 2u32);
-    assert_equal_u32(s2.pending_len, 3u32);
+    assert_equal_bool(third_pending_run_state.has_run_start, true);
+    assert_equal_u32(third_pending_run_state.run_start, 2u32);
+    assert_equal_u32(third_pending_run_state.pending_len, 3u32);
 
     // Statement 12: Call inside transition chunk (1 let + 1 transition = 2 stmts) -> hoists 1 let before run_start=2;
     // origin (0, 10) < 2 stays 0; new origin recorded at 5 - 1 = 4 -> (4, 12).
-    let s3: |sl|::PendingRunState = |sl|::apply_statement_chunk(
-        s2,
-        |sl|::StatementChunkInfo {
+    let fourth_pending_run_state: |state_lowering|::PendingRunState = |state_lowering|::apply_statement_chunk(
+        third_pending_run_state,
+        |state_lowering|::StatementChunkInfo {
             total_statements: 2u32,
             ends_in_transition: true,
             ends_dispatch: false,
@@ -436,18 +446,18 @@ public machine test_transition_run_hoisting_and_origin_offsets()
         },
         true,
         @mutable offsets[..],
-        @mutable ids[..],
+        @mutable identifiers[..],
         12u32
     );
-    assert_equal_u32(s3.pending_len, 5u32);
-    assert_equal_u32(s3.origin_count, 2u32);
+    assert_equal_u32(fourth_pending_run_state.pending_len, 5u32);
+    assert_equal_u32(fourth_pending_run_state.origin_count, 2u32);
     assert_equal_u32(offsets[0u64], 0u32);
     assert_equal_u32(offsets[1u64], 4u32);
 
     // Statement 13: Transition with 2 hoisted lets ending dispatch -> shifts origin >= 2 by +2 (4 -> 6), ends run.
-    let s4: |sl|::PendingRunState = |sl|::apply_statement_chunk(
-        s3,
-        |sl|::StatementChunkInfo {
+    let fifth_pending_run_state: |state_lowering|::PendingRunState = |state_lowering|::apply_statement_chunk(
+        fourth_pending_run_state,
+        |state_lowering|::StatementChunkInfo {
             total_statements: 3u32,
             ends_in_transition: true,
             ends_dispatch: true,
@@ -455,11 +465,11 @@ public machine test_transition_run_hoisting_and_origin_offsets()
         },
         true,
         @mutable offsets[..],
-        @mutable ids[..],
+        @mutable identifiers[..],
         13u32
     );
-    assert_equal_bool(s4.has_run_start, false);
-    assert_equal_u32(s4.pending_len, 8u32);
+    assert_equal_bool(fifth_pending_run_state.has_run_start, false);
+    assert_equal_u32(fifth_pending_run_state.pending_len, 8u32);
     assert_equal_u32(offsets[0u64], 0u32);
     assert_equal_u32(offsets[1u64], 6u32);
 }
@@ -467,57 +477,86 @@ public machine test_transition_run_hoisting_and_origin_offsets()
 // 7. Linear cursor origin matcher locates exact origins in O(N) without quadratic scans.
 public machine test_origin_cursor_linear_matching()
     satisfies Stage02MachineLoweringTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable offsets: [u32; 3];
-    mutable ids: [u32; 3];
+    mutable identifiers: [u32; 3];
     offsets[0u64] = 0u32;
     offsets[1u64] = 3u32;
     offsets[2u64] = 6u32;
-    ids[0u64] = 100u32;
-    ids[1u64] = 200u32;
-    ids[2u64] = 300u32;
+    identifiers[0u64] = 100u32;
+    identifiers[1u64] = 200u32;
+    identifiers[2u64] = 300u32;
 
-    let m0: |sl|::OriginMatchResult = |sl|::match_statement_origin_at_cursor(@offsets[..], @ids[..], 3u32, 0u32, 0u32);
-    assert_equal_bool(m0.matched, true);
-    assert_equal_u32(m0.origin_id, 100u32);
-    assert_equal_u32(m0.next_cursor, 0u32);
+    let first_origin_match_result: |state_lowering|::OriginMatchResult = |state_lowering|::match_statement_origin_at_cursor(
+        @offsets[..],
+        @identifiers[..],
+        3u32,
+        0u32,
+        0u32
+    );
+    assert_equal_bool(first_origin_match_result.matched, true);
+    assert_equal_u32(first_origin_match_result.origin_id, 100u32);
+    assert_equal_u32(first_origin_match_result.next_cursor, 0u32);
 
-    let m1: |sl|::OriginMatchResult = |sl|::match_statement_origin_at_cursor(@offsets[..], @ids[..], 3u32, m0.next_cursor, 2u32);
-    assert_equal_bool(m1.matched, false);
-    assert_equal_u32(m1.next_cursor, 1u32);
+    let second_origin_match_result: |state_lowering|::OriginMatchResult = |state_lowering|::match_statement_origin_at_cursor(
+        @offsets[..],
+        @identifiers[..],
+        3u32,
+        first_origin_match_result.next_cursor,
+        2u32
+    );
+    assert_equal_bool(second_origin_match_result.matched, false);
+    assert_equal_u32(second_origin_match_result.next_cursor, 1u32);
 
-    let m2: |sl|::OriginMatchResult = |sl|::match_statement_origin_at_cursor(@offsets[..], @ids[..], 3u32, m1.next_cursor, 3u32);
-    assert_equal_bool(m2.matched, true);
-    assert_equal_u32(m2.origin_id, 200u32);
-    assert_equal_u32(m2.next_cursor, 1u32);
+    let third_origin_match_result: |state_lowering|::OriginMatchResult = |state_lowering|::match_statement_origin_at_cursor(
+        @offsets[..],
+        @identifiers[..],
+        3u32,
+        second_origin_match_result.next_cursor,
+        3u32
+    );
+    assert_equal_bool(third_origin_match_result.matched, true);
+    assert_equal_u32(third_origin_match_result.origin_id, 200u32);
+    assert_equal_u32(third_origin_match_result.next_cursor, 1u32);
 
-    let m3: |sl|::OriginMatchResult = |sl|::match_statement_origin_at_cursor(@offsets[..], @ids[..], 3u32, m2.next_cursor, 6u32);
-    assert_equal_bool(m3.matched, true);
-    assert_equal_u32(m3.origin_id, 300u32);
-    assert_equal_u32(m3.next_cursor, 2u32);
+    let fourth_origin_match_result: |state_lowering|::OriginMatchResult = |state_lowering|::match_statement_origin_at_cursor(
+        @offsets[..],
+        @identifiers[..],
+        3u32,
+        third_origin_match_result.next_cursor,
+        6u32
+    );
+    assert_equal_bool(fourth_origin_match_result.matched, true);
+    assert_equal_u32(fourth_origin_match_result.origin_id, 300u32);
+    assert_equal_u32(fourth_origin_match_result.next_cursor, 2u32);
 }
 
 // 8. Single-pass satisfies external-via summary retains the first binding and detects via expressions.
 public machine test_single_pass_external_via_summary()
     satisfies Stage02MachineLoweringTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let empty_ids: [u32; 0] = [];
-    let empty_exprs: [bool8; 0] = [];
-    let s_empty: |ml|::ExternalViaSummary = |ml|::collect_first_external_via(@empty_ids[..], @empty_exprs[..]);
+    let empty_expressions: [bool8; 0] = [];
+    let s_empty: |machine_lowering|::ExternalViaSummary = |machine_lowering|::collect_first_external_via(@empty_ids[..], @empty_expressions[..]);
     assert_equal_bool(s_empty.has_binding, false);
-    assert_equal_u32(s_empty.first_binding_id, |ml|::NO_EXTERNAL_BINDING_ID);
+    assert_equal_u32(s_empty.first_binding_id, |machine_lowering|::NO_EXTERNAL_BINDING_ID);
     assert_equal_bool(s_empty.has_via_expression, false);
 
-    let ids: [u32; 3] = [|ml|::NO_EXTERNAL_BINDING_ID, 42u32, 99u32];
-    let exprs: [bool8; 3] = [false, false, true];
-    let s_mixed: |ml|::ExternalViaSummary = |ml|::collect_first_external_via(@ids[..], @exprs[..]);
+    let identifiers: [u32; 3] = [|machine_lowering|::NO_EXTERNAL_BINDING_ID, 42u32, 99u32];
+    let expressions: [bool8; 3] = [false, false, true];
+    let s_mixed: |machine_lowering|::ExternalViaSummary = |machine_lowering|::collect_first_external_via(@identifiers[..], @expressions[..]);
     assert_equal_bool(s_mixed.has_binding, true);
     assert_equal_u32(s_mixed.first_binding_id, 42u32);
     assert_equal_bool(s_mixed.has_via_expression, true);
 
-    let expr_only_ids: [u32; 2] = [|ml|::NO_EXTERNAL_BINDING_ID, |ml|::NO_EXTERNAL_BINDING_ID];
-    let expr_only_flags: [bool8; 2] = [true, false];
-    let s_expr: |ml|::ExternalViaSummary = |ml|::collect_first_external_via(@expr_only_ids[..], @expr_only_flags[..]);
+    let expression_only_ids: [u32; 2] = [
+        |machine_lowering|::NO_EXTERNAL_BINDING_ID,
+        |machine_lowering|::NO_EXTERNAL_BINDING_ID
+    ];
+    let expression_only_flags: [bool8; 2] = [true, false];
+    let s_expr: |machine_lowering|::ExternalViaSummary = |machine_lowering|::collect_first_external_via(@expression_only_ids[..], @expression_only_flags[..]);
     assert_equal_bool(s_expr.has_binding, false);
     assert_equal_bool(s_expr.has_via_expression, true);
 }
@@ -525,19 +564,24 @@ public machine test_single_pass_external_via_summary()
 // 9. Empty-body states skip entering state scope and copying boundary parameter names.
 public machine test_state_body_scope_empty_fast_path()
     satisfies Stage02MachineLoweringTests::run
-    crashes? Trap {
-    assert_equal_bool(|ml|::should_enter_state_scope_for_body(0u64), false);
-    assert_equal_bool(|ml|::should_enter_state_scope_for_body(1u64), true);
-    assert_equal_bool(|ml|::should_enter_state_scope_for_body(5u64), true);
+    crashes? Trap
+{
+    assert_equal_bool(|machine_lowering|::should_enter_state_scope_for_body(0u64), false);
+    assert_equal_bool(|machine_lowering|::should_enter_state_scope_for_body(1u64), true);
+    assert_equal_bool(|machine_lowering|::should_enter_state_scope_for_body(5u64), true);
 }
 
 public machine test_wired_all_machine_lowering_entrypoints()
     satisfies Stage02MachineLoweringTests::run
-    crashes? Trap {
-    assert_equal_bool(|ml|::should_enter_state_scope_for_body(0u64), false);
-    assert_equal_bool(|ml|::should_enter_state_scope_for_body(2u64), true);
-    assert_equal_u8(|ml|::intersect_asm_target_applicability(|ml|::ASM_TARGET_X86_64, |ml|::ASM_TARGET_AARCH64), |ml|::ASM_TARGET_CONFLICT);
-    assert_equal_u8(|sl|::state_signature_exposure(true), |sl|::STATE_EXPOSURE_PUBLIC);
-    assert_equal_u8(|sl|::validate_outcome_ensures_contract(false, 2u32, true, true), |sl|::CONTRACT_ERR_NOT_TOP_LEVEL);
-    assert_equal_u8(|sl|::validate_outcome_ensures_contract(true, 2u32, true, true), |sl|::CONTRACT_OK);
+    crashes? Trap
+{
+    assert_equal_bool(|machine_lowering|::should_enter_state_scope_for_body(0u64), false);
+    assert_equal_bool(|machine_lowering|::should_enter_state_scope_for_body(2u64), true);
+    assert_equal_u8(
+        |machine_lowering|::intersect_asm_target_applicability(|machine_lowering|::ASM_TARGET_X86_64, |machine_lowering|::ASM_TARGET_AARCH64),
+        |machine_lowering|::ASM_TARGET_CONFLICT
+    );
+    assert_equal_u8(|state_lowering|::state_signature_exposure(true), |state_lowering|::STATE_EXPOSURE_PUBLIC);
+    assert_equal_u8(|state_lowering|::validate_outcome_ensures_contract(false, 2u32, true, true), |state_lowering|::CONTRACT_ERR_NOT_TOP_LEVEL);
+    assert_equal_u8(|state_lowering|::validate_outcome_ensures_contract(true, 2u32, true, true), |state_lowering|::CONTRACT_OK);
 }

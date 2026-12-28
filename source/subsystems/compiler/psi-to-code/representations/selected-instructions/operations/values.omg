@@ -98,63 +98,63 @@ machine put_le_u64(
 public machine origin_encode_identity(
     offset: VirtualRegisterOrigin
 ) -> EncodedOriginBytes {
-    mutable out: EncodedOriginBytes;
-    out.bytes[0] = offset.tag;
+    mutable output: EncodedOriginBytes;
+    output.bytes[0] = offset.tag;
     match offset.tag {
         10u8 -> {
-            out.len = 1u64;
+            output.len = 1u64;
         },
         9u8 -> {
-            put_le_u32(@mutable out.bytes[..], 1u64, offset.inst_or_block);
-            put_le_u16(@mutable out.bytes[..], 5u64, (offset.extra_u64 & 65535u64) as u16);
-            out.len = 7u64;
+            put_le_u32(@mutable output.bytes[..], 1u64, offset.inst_or_block);
+            put_le_u16(@mutable output.bytes[..], 5u64, (offset.extra_u64 & 65535u64) as u16);
+            output.len = 7u64;
         },
         8u8 -> {
-            put_le_u32(@mutable out.bytes[..], 1u64, offset.inst_or_block);
-            put_le_u64(@mutable out.bytes[..], 5u64, offset.id_u64);
-            put_le_u32(@mutable out.bytes[..], 13u64, (offset.extra_u64 & 4294967295u64) as u32);
-            out.len = 17u64;
+            put_le_u32(@mutable output.bytes[..], 1u64, offset.inst_or_block);
+            put_le_u64(@mutable output.bytes[..], 5u64, offset.id_u64);
+            put_le_u32(@mutable output.bytes[..], 13u64, (offset.extra_u64 & 4294967295u64) as u32);
+            output.len = 17u64;
         },
         7u8 -> {
-            put_le_u32(@mutable out.bytes[..], 1u64, offset.inst_or_block);
-            put_le_u64(@mutable out.bytes[..], 5u64, offset.id_u64);
-            out.len = 13u64;
+            put_le_u32(@mutable output.bytes[..], 1u64, offset.inst_or_block);
+            put_le_u64(@mutable output.bytes[..], 5u64, offset.id_u64);
+            output.len = 13u64;
         },
         6u8 -> {
-            put_le_u32(@mutable out.bytes[..], 1u64, offset.inst_or_block);
-            put_le_u32(@mutable out.bytes[..], 5u64, (offset.extra_u64 & 4294967295u64) as u32);
-            out.len = 9u64;
+            put_le_u32(@mutable output.bytes[..], 1u64, offset.inst_or_block);
+            put_le_u32(@mutable output.bytes[..], 5u64, (offset.extra_u64 & 4294967295u64) as u32);
+            output.len = 9u64;
         },
         5u8 -> {
-            put_le_u32(@mutable out.bytes[..], 1u64, offset.inst_or_block);
-            put_le_u64(@mutable out.bytes[..], 5u64, offset.id_u64);
-            put_le_u32(@mutable out.bytes[..], 13u64, (offset.extra_u64 & 4294967295u64) as u32);
-            out.len = 17u64;
+            put_le_u32(@mutable output.bytes[..], 1u64, offset.inst_or_block);
+            put_le_u64(@mutable output.bytes[..], 5u64, offset.id_u64);
+            put_le_u32(@mutable output.bytes[..], 13u64, (offset.extra_u64 & 4294967295u64) as u32);
+            output.len = 17u64;
         },
         4u8 -> {
-            put_le_u64(@mutable out.bytes[..], 1u64, offset.id_u64);
-            put_le_u64(@mutable out.bytes[..], 9u64, offset.extra_u64);
-            out.len = 17u64;
+            put_le_u64(@mutable output.bytes[..], 1u64, offset.id_u64);
+            put_le_u64(@mutable output.bytes[..], 9u64, offset.extra_u64);
+            output.len = 17u64;
         },
         3u8 -> {
-            put_le_u64(@mutable out.bytes[..], 1u64, offset.id_u64);
-            put_le_u32(@mutable out.bytes[..], 9u64, offset.inst_or_block);
-            put_le_u64(@mutable out.bytes[..], 13u64, offset.extra_u64);
-            out.len = 21u64;
+            put_le_u64(@mutable output.bytes[..], 1u64, offset.id_u64);
+            put_le_u32(@mutable output.bytes[..], 9u64, offset.inst_or_block);
+            put_le_u64(@mutable output.bytes[..], 13u64, offset.extra_u64);
+            output.len = 21u64;
         },
         0u8 -> {
-            put_le_u64(@mutable out.bytes[..], 1u64, offset.id_u64);
-            put_le_u64(@mutable out.bytes[..], 9u64, offset.extra_u64);
-            out.len = 17u64;
+            put_le_u64(@mutable output.bytes[..], 1u64, offset.id_u64);
+            put_le_u64(@mutable output.bytes[..], 9u64, offset.extra_u64);
+            output.len = 17u64;
         },
         1u8 -> {
-            put_le_u32(@mutable out.bytes[..], 1u64, offset.inst_or_block);
-            put_le_u64(@mutable out.bytes[..], 5u64, offset.id_u64);
-            out.len = 13u64;
+            put_le_u32(@mutable output.bytes[..], 1u64, offset.inst_or_block);
+            put_le_u64(@mutable output.bytes[..], 5u64, offset.id_u64);
+            output.len = 13u64;
         },
         _ -> {
-            out.len = 0u64;
+            output.len = 0u64;
         }
     };
-    out
+    output
 }

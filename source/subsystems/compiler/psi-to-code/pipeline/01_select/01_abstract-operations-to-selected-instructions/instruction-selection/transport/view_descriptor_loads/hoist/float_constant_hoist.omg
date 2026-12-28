@@ -13,7 +13,7 @@ float_constant_hoist.omg:
 Zero `terminates?`: every traversal and fixpoint carries a proved `terminates by` bound.
 */
 
-use model/descriptor_model.omg as vdl;
+use model/descriptor_model.omg;
 
 public const NO_PREHEADER: u64 = 18446744073709551615u64;
 public const ACTION_SKIP: u8 = 0u8;
@@ -144,7 +144,7 @@ public machine compute_float_hoist_budget(
 public machine find_unique_jump_preheader(
     header_block: u64,
     entry_block: u64,
-    blocks: @[|vdl|::BlockEdges],
+    blocks: @[|descriptor_model|::BlockEdges],
     pred_pool: @[u64],
     idom: @[u64],
     in_loop: @[bool8],
@@ -160,7 +160,7 @@ public machine find_unique_jump_preheader(
     let outcome: u64 = match header_block == entry_block || header_block >= blocks.length {
         true -> NO_PREHEADER,
         false -> {
-            let header_edges: |vdl|::BlockEdges = blocks[header_block];
+            let header_edges: |descriptor_model|::BlockEdges = blocks[header_block];
             let pred_start: u64 = header_edges.pred_start;
             let pred_count: u64 = header_edges.pred_count;
             match pred_start <= pred_pool.length && pred_count <= pred_pool.length - pred_start {
@@ -209,14 +209,15 @@ public machine find_unique_jump_preheader(
             false -> state,
             true -> {
                 let pred_block: u64 = pred_pool[pred_start + edge_index];
-                let is_outside_reachable: bool8 = pred_block < idom.length && !in_loop[pred_block] && idom[pred_block] != |vdl|::UNREACHABLE_BLOCK;
+                let is_outside_reachable: bool8 = pred_block < idom.length && !in_loop[pred_block] && idom[pred_block] != |descriptor_model|::UNREACHABLE_BLOCK;
                 let next_state: PreheaderScanState = match is_outside_reachable {
                     false -> state,
                     true -> {
-                        let next_count: u64 = match state.found_count < 18446744073709551615u64 {
-                            true -> state.found_count + 1u64,
-                            false -> state.found_count
-                        };
+                        let next_count: u64 = match
+                        state.found_count < 18446744073709551615u64 {
+                            true -> state.found_count + 1u64, false -> state.found_count
+                        }
+                        ;
                         PreheaderScanState { found_count: next_count, preheader_block: pred_block }
                     }
                 };
@@ -232,7 +233,7 @@ public machine find_unique_jump_preheader(
 // Unbounded caller-scratch version of `compute_loop_fp_liveness_and_peaks`, lifting
 // the 256-block and 256-loop-block caps via caller-owned `param_mask_by_block`.
 public machine compute_loop_fp_liveness_and_peaks_with_scratch(
-    blocks: @[|vdl|::BlockEdges],
+    blocks: @[|descriptor_model|::BlockEdges],
     succ_pool: @[u64],
     in_loop: @[bool8],
     loop_blocks: @[LoopBlockLivenessInfo],
@@ -259,20 +260,20 @@ public machine compute_loop_fp_liveness_and_peaks_with_scratch(
 
     machine init_liveness(
         live_in: @mutable [u64],
-        live_out: @mutable [u64],
-        param_mask_by_block: @mutable [u64],
+        live_output: @mutable [u64],
+        parameter_mask_by_block: @mutable [u64],
         block_index: u64
     )
-        requires live_in.length == live_out.length && live_in.length <= param_mask_by_block.length && block_index <= live_in.length
+        requires live_in.length == live_output.length && live_in.length <= parameter_mask_by_block.length && block_index <= live_in.length
         terminates by live_in.length - block_index
     {
         match (block_index < live_in.length) {
             false -> {},
             true -> {
                 live_in[block_index] = 0u64;
-                live_out[block_index] = 0u64;
-                param_mask_by_block[block_index] = 0u64;
-                init_liveness(live_in, live_out, param_mask_by_block, block_index + 1u64)
+                live_output[block_index] = 0u64;
+                parameter_mask_by_block[block_index] = 0u64;
+                init_liveness(live_in, live_output, parameter_mask_by_block, block_index + 1u64)
             }
         };
     }
@@ -280,10 +281,10 @@ public machine compute_loop_fp_liveness_and_peaks_with_scratch(
     machine seed_loop_live_in_and_params(
         loop_blocks: @[LoopBlockLivenessInfo],
         live_in: @mutable [u64],
-        param_mask_by_block: @mutable [u64],
+        parameter_mask_by_block: @mutable [u64],
         loop_index: u64
     )
-        requires live_in.length <= param_mask_by_block.length && loop_index <= loop_blocks.length
+        requires live_in.length <= parameter_mask_by_block.length && loop_index <= loop_blocks.length
         terminates by loop_blocks.length - loop_index
     {
         match (loop_index < loop_blocks.length) {
@@ -293,11 +294,11 @@ public machine compute_loop_fp_liveness_and_peaks_with_scratch(
                 match info.block_index < live_in.length {
                     true -> {
                         live_in[info.block_index] = info.block_use_mask;
-                        param_mask_by_block[info.block_index] = info.block_param_mask;
+                        parameter_mask_by_block[info.block_index] = info.block_param_mask;
                     },
                     false -> {}
                 };
-                seed_loop_live_in_and_params(loop_blocks, live_in, param_mask_by_block, loop_index + 1u64)
+                seed_loop_live_in_and_params(loop_blocks, live_in, parameter_mask_by_block, loop_index + 1u64)
             }
         };
     }
@@ -307,12 +308,12 @@ public machine compute_loop_fp_liveness_and_peaks_with_scratch(
         succ_start: u64,
         succ_count: u64,
         in_loop: @[bool8],
-        param_mask_by_block: @[u64],
+        parameter_mask_by_block: @[u64],
         live_in: @[u64],
         edge_index: u64,
         acc_mask: u64
     ) -> u64
-        requires in_loop.length == live_in.length && in_loop.length <= param_mask_by_block.length
+        requires in_loop.length == live_in.length && in_loop.length <= parameter_mask_by_block.length
         requires succ_start <= succ_pool.length && succ_count <= succ_pool.length - succ_start
         requires edge_index <= succ_count
         terminates by succ_count - edge_index
@@ -324,32 +325,32 @@ public machine compute_loop_fp_liveness_and_peaks_with_scratch(
                 let next_mask: u64 = match succ_block < in_loop.length && in_loop[succ_block] {
                     false -> acc_mask,
                     true -> {
-                        let succ_params: u64 = param_mask_by_block[succ_block];
-                        acc_mask | (live_in[succ_block] & (~succ_params))
+                        let succ_parameters: u64 = parameter_mask_by_block[succ_block];
+                        acc_mask | (live_in[succ_block] & (~succ_parameters))
                     }
                 };
-                union_succ_live_in(succ_pool, succ_start, succ_count, in_loop, param_mask_by_block, live_in, edge_index + 1u64, next_mask)
+                union_succ_live_in(succ_pool, succ_start, succ_count, in_loop, parameter_mask_by_block, live_in, edge_index + 1u64, next_mask)
             }
         };
         outcome
     }
 
     machine sweep_liveness_reverse(
-        blocks: @[|vdl|::BlockEdges],
+        blocks: @[|descriptor_model|::BlockEdges],
         succ_pool: @[u64],
         in_loop: @[bool8],
         loop_blocks: @[LoopBlockLivenessInfo],
-        param_mask_by_block: @[u64],
+        parameter_mask_by_block: @[u64],
         live_in: @mutable [u64],
-        live_out: @mutable [u64],
+        live_output: @mutable [u64],
         remaining: u64,
         changed: bool8
     ) -> bool8
         requires
         blocks.length == in_loop.length &&
         blocks.length == live_in.length &&
-        blocks.length == live_out.length &&
-        blocks.length <= param_mask_by_block.length
+        blocks.length == live_output.length &&
+        blocks.length <= parameter_mask_by_block.length
         requires remaining <= loop_blocks.length
         terminates by remaining
     {
@@ -359,9 +360,20 @@ public machine compute_loop_fp_liveness_and_peaks_with_scratch(
                 let info: LoopBlockLivenessInfo = loop_blocks[remaining - 1u64];
                 let b_idx: u64 = info.block_index;
                 match b_idx < blocks.length {
-                    false -> sweep_liveness_reverse(blocks, succ_pool, in_loop, loop_blocks, param_mask_by_block, live_in, live_out, remaining - 1u64, changed),
+                    false ->
+                        sweep_liveness_reverse(
+                            blocks,
+                            succ_pool,
+                            in_loop,
+                            loop_blocks,
+                            parameter_mask_by_block,
+                            live_in,
+                            live_output,
+                            remaining - 1u64,
+                            changed
+                        ),
                     true -> {
-                        let edges: |vdl|::BlockEdges = blocks[b_idx];
+                        let edges: |descriptor_model|::BlockEdges = blocks[b_idx];
                         let s_start: u64 = edges.succ_start;
                         let s_count: u64 = edges.succ_count;
                         match s_start <= succ_pool.length && s_count <= succ_pool.length - s_start {
@@ -371,26 +383,35 @@ public machine compute_loop_fp_liveness_and_peaks_with_scratch(
                                     succ_pool,
                                     in_loop,
                                     loop_blocks,
-                                    param_mask_by_block,
+                                    parameter_mask_by_block,
                                     live_in,
-                                    live_out,
+                                    live_output,
                                     remaining - 1u64,
                                     changed
                                 ),
                             true -> {
-                                let new_out: u64 = union_succ_live_in(succ_pool, s_start, s_count, in_loop, param_mask_by_block, @live_in[..], 0u64, 0u64);
-                                let new_in: u64 = info.block_use_mask | (new_out & (~info.block_def_mask));
-                                let block_changed: bool8 = new_out != live_out[b_idx] || new_in != live_in[b_idx];
-                                live_out[b_idx] = new_out;
+                                let new_output: u64 = union_succ_live_in(
+                                    succ_pool,
+                                    s_start,
+                                    s_count,
+                                    in_loop,
+                                    parameter_mask_by_block,
+                                    @live_in[..],
+                                    0u64,
+                                    0u64
+                                );
+                                let new_in: u64 = info.block_use_mask | (new_output & (~info.block_def_mask));
+                                let block_changed: bool8 = new_output != live_output[b_idx] || new_in != live_in[b_idx];
+                                live_output[b_idx] = new_output;
                                 live_in[b_idx] = new_in;
                                 sweep_liveness_reverse(
                                     blocks,
                                     succ_pool,
                                     in_loop,
                                     loop_blocks,
-                                    param_mask_by_block,
+                                    parameter_mask_by_block,
                                     live_in,
-                                    live_out,
+                                    live_output,
                                     remaining - 1u64,
                                     changed || block_changed
                                 )
@@ -404,20 +425,20 @@ public machine compute_loop_fp_liveness_and_peaks_with_scratch(
     }
 
     machine run_liveness_fixpoint(
-        blocks: @[|vdl|::BlockEdges],
+        blocks: @[|descriptor_model|::BlockEdges],
         succ_pool: @[u64],
         in_loop: @[bool8],
         loop_blocks: @[LoopBlockLivenessInfo],
-        param_mask_by_block: @[u64],
+        parameter_mask_by_block: @[u64],
         live_in: @mutable [u64],
-        live_out: @mutable [u64],
+        live_output: @mutable [u64],
         budget: u64
     )
         requires
         blocks.length == in_loop.length &&
         blocks.length == live_in.length &&
-        blocks.length == live_out.length &&
-        blocks.length <= param_mask_by_block.length
+        blocks.length == live_output.length &&
+        blocks.length <= parameter_mask_by_block.length
         terminates by budget
     {
         match (budget == 0u64) {
@@ -428,15 +449,15 @@ public machine compute_loop_fp_liveness_and_peaks_with_scratch(
                     succ_pool,
                     in_loop,
                     loop_blocks,
-                    param_mask_by_block,
+                    parameter_mask_by_block,
                     live_in,
-                    live_out,
+                    live_output,
                     loop_blocks.length,
                     false
                 );
                 match changed {
                     false -> {},
-                    true -> run_liveness_fixpoint(blocks, succ_pool, in_loop, loop_blocks, param_mask_by_block, live_in, live_out, budget - 1u64)
+                    true -> run_liveness_fixpoint(blocks, succ_pool, in_loop, loop_blocks, parameter_mask_by_block, live_in, live_output, budget - 1u64)
                 }
             }
         };
@@ -454,32 +475,32 @@ public machine compute_loop_fp_liveness_and_peaks_with_scratch(
 
     machine scan_block_insts_reverse(
         instructions: @[LoopFpInst],
-        inst_start: u64,
+        instruction_start: u64,
         remaining: u64,
         live_mask: u64,
         peaks: PeakFpLiveness
     ) -> PeakFpLiveness
-        requires inst_start <= 4294967295u64 && remaining <= 4294967295u64
+        requires instruction_start <= 4294967295u64 && remaining <= 4294967295u64
         terminates by remaining
     {
         let outcome: PeakFpLiveness = match (remaining == 0u64) {
             true -> peaks,
             false -> {
-                let inst_index: u64 = inst_start + (remaining - 1u64);
-                match inst_index < instructions.length {
-                    false -> scan_block_insts_reverse(instructions, inst_start, remaining - 1u64, live_mask, peaks),
+                let instruction_index: u64 = instruction_start + (remaining - 1u64);
+                match instruction_index < instructions.length {
+                    false -> scan_block_insts_reverse(instructions, instruction_start, remaining - 1u64, live_mask, peaks),
                     true -> {
-                        let inst: LoopFpInst = instructions[inst_index];
-                        let after_def: u64 = live_mask & (~inst.def_mask);
-                        let call_peak: u64 = match inst.is_machine_call {
-                            true -> max_u64(peaks.peak_live_across_call, popcount_u64(after_def)),
+                        let instruction: LoopFpInst = instructions[instruction_index];
+                        let after_definition: u64 = live_mask & (~instruction.def_mask);
+                        let call_peak: u64 = match instruction.is_machine_call {
+                            true -> max_u64(peaks.peak_live_across_call, popcount_u64(after_definition)),
                             false -> peaks.peak_live_across_call
                         };
-                        let after_use: u64 = after_def | inst.use_mask;
+                        let after_use: u64 = after_definition | instruction.use_mask;
                         let fp_peak: u64 = max_u64(peaks.peak_live_fp, popcount_u64(after_use));
                         scan_block_insts_reverse(
                             instructions,
-                            inst_start,
+                            instruction_start,
                             remaining - 1u64,
                             after_use,
                             PeakFpLiveness { peak_live_fp: fp_peak, peak_live_across_call: call_peak }
@@ -494,7 +515,7 @@ public machine compute_loop_fp_liveness_and_peaks_with_scratch(
     machine compute_peaks(
         loop_blocks: @[LoopBlockLivenessInfo],
         instructions: @[LoopFpInst],
-        live_out: @[u64],
+        live_output: @[u64],
         loop_index: u64,
         peaks: PeakFpLiveness
     ) -> PeakFpLiveness
@@ -505,17 +526,17 @@ public machine compute_loop_fp_liveness_and_peaks_with_scratch(
             false -> peaks,
             true -> {
                 let info: LoopBlockLivenessInfo = loop_blocks[loop_index];
-                let out_mask: u64 = match info.block_index < live_out.length {
-                    true -> live_out[info.block_index],
+                let output_mask: u64 = match info.block_index < live_output.length {
+                    true -> live_output[info.block_index],
                     false -> 0u64
                 };
-                let start_live: u64 = out_mask | info.edge_arg_mask | info.term_use_mask;
+                let start_live: u64 = output_mask | info.edge_arg_mask | info.term_use_mask;
                 let init_peaks: PeakFpLiveness = PeakFpLiveness {
                     peak_live_fp: max_u64(peaks.peak_live_fp, popcount_u64(start_live)),
                     peak_live_across_call: peaks.peak_live_across_call
                 };
                 let updated: PeakFpLiveness = scan_block_insts_reverse(instructions, info.inst_start as u64, info.inst_count as u64, start_live, init_peaks);
-                compute_peaks(loop_blocks, instructions, live_out, loop_index + 1u64, updated)
+                compute_peaks(loop_blocks, instructions, live_output, loop_index + 1u64, updated)
             }
         };
         outcome
@@ -613,13 +634,13 @@ machine emit_sorted_candidates_direct(
     capped_budget: u64,
     hoisted_keys: @mutable [HoistedKeyEntry],
     hoisted_count: u64,
-    actions_out: @mutable [FloatHoistAction],
+    actions_output: @mutable [FloatHoistAction],
     max_actions: u64,
     action_count: u64,
     scan_index: u64
 ) -> u64
     requires capped_budget <= 4u64 && hoisted_keys.length == 4u64 && hoisted_count <= 4u64
-    requires max_actions == actions_out.length && action_count <= max_actions
+    requires max_actions == actions_output.length && action_count <= max_actions
     requires scan_index <= candidates.length
     terminates by candidates.length - scan_index
 {
@@ -632,7 +653,7 @@ machine emit_sorted_candidates_direct(
                 true -> {
                     let next_actions: u64 = match action_count < max_actions {
                         true -> {
-                            actions_out[action_count] = FloatHoistAction {
+                            actions_output[action_count] = FloatHoistAction {
                                 action_kind: ACTION_REUSE,
                                 candidate_index: scan_index,
                                 reuse_register: lookup.dest_register
@@ -646,7 +667,7 @@ machine emit_sorted_candidates_direct(
                         capped_budget,
                         hoisted_keys,
                         hoisted_count,
-                        actions_out,
+                        actions_output,
                         max_actions,
                         next_actions,
                         scan_index + 1u64
@@ -663,7 +684,7 @@ machine emit_sorted_candidates_direct(
                             };
                             let next_actions: u64 = match action_count < max_actions {
                                 true -> {
-                                    actions_out[action_count] = FloatHoistAction {
+                                    actions_output[action_count] = FloatHoistAction {
                                         action_kind: ACTION_HOIST,
                                         candidate_index: scan_index,
                                         reuse_register: 0u32
@@ -677,7 +698,7 @@ machine emit_sorted_candidates_direct(
                                 capped_budget,
                                 hoisted_keys,
                                 hoisted_count + 1u64,
-                                actions_out,
+                                actions_output,
                                 max_actions,
                                 next_actions,
                                 scan_index + 1u64
@@ -689,7 +710,7 @@ machine emit_sorted_candidates_direct(
                                 capped_budget,
                                 hoisted_keys,
                                 hoisted_count,
-                                actions_out,
+                                actions_output,
                                 max_actions,
                                 action_count,
                                 scan_index + 1u64
@@ -755,11 +776,11 @@ public machine select_hoisted_float_constants_with_order(
 
     machine order_worse(
         candidates: @[FloatConstCandidate],
-        left_cand: u64,
-        right_cand: u64
+        left_candidate: u64,
+        right_candidate: u64
     ) -> bool8 {
-        transition left_cand < candidates.length && right_cand < candidates.length {
-            true -> candidate_index_comes_before(candidates, right_cand, left_cand),
+        transition left_candidate < candidates.length && right_candidate < candidates.length {
+            true -> candidate_index_comes_before(candidates, right_candidate, left_candidate),
             false -> false
         }
     }
@@ -849,22 +870,22 @@ public machine select_hoisted_float_constants_with_order(
         capped_budget: u64,
         hoisted_keys: @mutable [HoistedKeyEntry],
         hoisted_count: u64,
-        actions_out: @mutable [FloatHoistAction],
+        actions_output: @mutable [FloatHoistAction],
         max_actions: u64,
         action_count: u64,
         position: u64
     ) -> u64
         requires count == candidates.length && count <= order.length
         requires capped_budget <= 4u64 && hoisted_keys.length == 4u64 && hoisted_count <= 4u64
-        requires max_actions == actions_out.length && action_count <= max_actions
+        requires max_actions == actions_output.length && action_count <= max_actions
         requires position <= count
         terminates by count - position
     {
         let outcome: u64 = match position < count {
             false -> action_count,
             true -> {
-                let cand_idx: u64 = order[position];
-                match cand_idx < candidates.length {
+                let candidate_index: u64 = order[position];
+                match candidate_index < candidates.length {
                     false ->
                         emit_from_order(
                             candidates,
@@ -873,21 +894,21 @@ public machine select_hoisted_float_constants_with_order(
                             capped_budget,
                             hoisted_keys,
                             hoisted_count,
-                            actions_out,
+                            actions_output,
                             max_actions,
                             action_count,
                             position + 1u64
                         ),
                     true -> {
-                        let candidate: FloatConstCandidate = candidates[cand_idx];
+                        let candidate: FloatConstCandidate = candidates[candidate_index];
                         let lookup: HoistedLookupResult = find_hoisted_key_entry(@hoisted_keys[..], hoisted_count, candidate, 0u64);
                         match lookup.found {
                             true -> {
                                 let next_actions: u64 = match action_count < max_actions {
                                     true -> {
-                                        actions_out[action_count] = FloatHoistAction {
+                                        actions_output[action_count] = FloatHoistAction {
                                             action_kind: ACTION_REUSE,
-                                            candidate_index: cand_idx,
+                                            candidate_index: candidate_index,
                                             reuse_register: lookup.dest_register
                                         };
                                         action_count + 1u64
@@ -901,7 +922,7 @@ public machine select_hoisted_float_constants_with_order(
                                     capped_budget,
                                     hoisted_keys,
                                     hoisted_count,
-                                    actions_out,
+                                    actions_output,
                                     max_actions,
                                     next_actions,
                                     position + 1u64
@@ -918,9 +939,9 @@ public machine select_hoisted_float_constants_with_order(
                                         };
                                         let next_actions: u64 = match action_count < max_actions {
                                             true -> {
-                                                actions_out[action_count] = FloatHoistAction {
+                                                actions_output[action_count] = FloatHoistAction {
                                                     action_kind: ACTION_HOIST,
-                                                    candidate_index: cand_idx,
+                                                    candidate_index: candidate_index,
                                                     reuse_register: 0u32
                                                 };
                                                 action_count + 1u64
@@ -934,7 +955,7 @@ public machine select_hoisted_float_constants_with_order(
                                             capped_budget,
                                             hoisted_keys,
                                             hoisted_count + 1u64,
-                                            actions_out,
+                                            actions_output,
                                             max_actions,
                                             next_actions,
                                             position + 1u64
@@ -948,7 +969,7 @@ public machine select_hoisted_float_constants_with_order(
                                             capped_budget,
                                             hoisted_keys,
                                             hoisted_count,
-                                            actions_out,
+                                            actions_output,
                                             max_actions,
                                             action_count,
                                             position + 1u64

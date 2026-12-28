@@ -5,7 +5,7 @@
 // Also provides the bounded CFG vector-register deadness proof (`vector_unused_in_cfg`)
 // used by `aarch64_neon` and `aarch64_lanes`.
 
-use ldpstp.omg as ldp;
+use ldpstp.omg;
 
 const A64_REG_MASK: u32 = 31u32;
 const A64_RET_WORD: u32 = 0xd65f_03c0u32;
@@ -60,14 +60,14 @@ public machine is_vec_shl_imm(
 public machine accumulate(
     shift: u32,
     add: u32
-) -> |ldp|::OptWord {
+) -> |ldpstp|::OptWord {
     let size: u8 = vec_shr_imm_size(shift);
-    let outcome: |ldp|::OptWord = match size > 3u8 {
-        true -> |ldp|::OptWord { some: false, word: 0u32 },
+    let outcome: |ldpstp|::OptWord = match size > 3u8 {
+        true -> |ldpstp|::OptWord { some: false, word: 0u32 },
         false -> {
             let expected_add: u32 = 0x4e20_8400u32 | ((size as u32) <<% 22u32);
             match (add & 0xffe0_fc00u32) != expected_add {
-                true -> |ldp|::OptWord { some: false, word: 0u32 },
+                true -> |ldpstp|::OptWord { some: false, word: 0u32 },
                 false -> {
                     let temporary: u32 = shift & A64_REG_MASK;
                     let destination: u32 = add & A64_REG_MASK;
@@ -75,11 +75,11 @@ public machine accumulate(
                     let right: u32 = (add >> 16u32) & A64_REG_MASK;
                     let matches_acc: bool8 = temporary != destination && ((left == temporary && right == destination) || (right == temporary && left == destination));
                     match matches_acc {
-                        true -> |ldp|::OptWord {
+                        true -> |ldpstp|::OptWord {
                                 some: true,
                                 word: (shift & 0xffff_ffe0u32) | 0x1000u32 | destination
                             },
-                        false -> |ldp|::OptWord { some: false, word: 0u32 }
+                        false -> |ldpstp|::OptWord { some: false, word: 0u32 }
                     }
                 }
             }
@@ -144,7 +144,7 @@ public machine ends_lifetime(
             match is_three_same && !is_write_only_add_sub && !is_write_only_mul {
                 true -> LIFE_USED,
                 false -> {
-                    let dec: |ldp|::A64Decoded = |ldp|::decode_aarch64(word);
+                    let dec: |ldpstp|::A64Decoded = |ldpstp|::decode_aarch64(word);
                     let mask: u64 = 1u64 <<% (32u64 + (register as u64));
                     match {
                         dec.is_barrier || (dec.reads & mask) != 0u64 -> LIFE_USED,
@@ -174,7 +174,7 @@ public machine scan_words_lifetime(
         true -> LIFE_SKIP,
         false -> {
             let width: u32 = words[start];
-            match width == |ldp|::WORD_ELIDED {
+            match width == |ldpstp|::WORD_ELIDED {
                 true -> scan_words_lifetime(words, start + 1u64, end, temporary),
                 false -> {
                     let st: u8 = ends_lifetime(width, temporary);
@@ -290,20 +290,20 @@ public machine vector_unused_in_cfg(
         cursor: u64,
         count: u64,
         budget: u64,
-        block_idx: u64,
+        block_index: u64,
         offset: u64,
         temporary: u32,
         discard_on_return: bool8,
         steps: u64
     ) -> bool8
-        requires block_idx <
+        requires block_index <
         blocks.length && cursor <= count && count <= queue.length
         terminates by steps
     {
         let outcome: bool8 = match steps == 0u64 {
             true -> false,
             false -> {
-                let block: NeonCfgBlock = blocks[block_idx];
+                let block: NeonCfgBlock = blocks[block_index];
                 let valid_span: bool8 = offset <= block.word_count && block.word_start <= words.length && block.word_count <= words.length - block.word_start;
                 match !valid_span || block.has_blocking_fixup {
                     true -> false,
@@ -319,22 +319,22 @@ public machine vector_unused_in_cfg(
                                     true -> abs_end - 1u64,
                                     false -> abs_end
                                 };
-                                let st: u8 = scan_words_lifetime(words, abs_start, scan_end, temporary);
-                                match st == LIFE_USED {
+                                let status: u8 = scan_words_lifetime(words, abs_start, scan_end, temporary);
+                                match status == LIFE_USED {
                                     true -> false,
                                     false -> {
                                         let ret_ok: bool8 = block.ends_with_return && discard_on_return && ends_with_ret_word(words, abs_start, abs_end);
-                                        match st == LIFE_SKIP && block.ends_with_return && !ret_ok {
+                                        match status == LIFE_SKIP && block.ends_with_return && !ret_ok {
                                             true -> false,
                                             false -> {
-                                                let killed: bool8 = st == LIFE_KILLED || ret_ok;
+                                                let killed: bool8 = status == LIFE_KILLED || ret_ok;
                                                 match killed {
                                                     true -> {
                                                         match cursor == count {
                                                             true -> true,
                                                             false -> {
-                                                                let next_blk: u64 = queue[cursor];
-                                                                match next_blk < blocks.length {
+                                                                let next_block: u64 = queue[cursor];
+                                                                match next_block < blocks.length {
                                                                     true ->
                                                                         walk_cfg(
                                                                             blocks,
@@ -344,7 +344,7 @@ public machine vector_unused_in_cfg(
                                                                             cursor + 1u64,
                                                                             count,
                                                                             next_budget,
-                                                                            next_blk,
+                                                                            next_block,
                                                                             0u64,
                                                                             temporary,
                                                                             discard_on_return,
@@ -374,8 +374,8 @@ public machine vector_unused_in_cfg(
                                                                         match cursor >= enq.new_count {
                                                                             true -> true,
                                                                             false -> {
-                                                                                let next_blk: u64 = queue[cursor];
-                                                                                match next_blk < blocks.length {
+                                                                                let next_block: u64 = queue[cursor];
+                                                                                match next_block < blocks.length {
                                                                                     true ->
                                                                                         walk_cfg(
                                                                                             blocks,
@@ -385,7 +385,7 @@ public machine vector_unused_in_cfg(
                                                                                             cursor + 1u64,
                                                                                             enq.new_count,
                                                                                             next_budget,
-                                                                                            next_blk,
+                                                                                            next_block,
                                                                                             0u64,
                                                                                             temporary,
                                                                                             discard_on_return,
@@ -429,76 +429,83 @@ public machine fold_shift_add_words(
     }
 
     machine dead_after(
-        ws: @[u32],
+        workspace_words: @[u32],
         start: u64,
         register: u32,
-        disp_mask: u32,
+        displacement_mask: u32,
         ret_at_end: bool8
     ) -> bool8
-        requires start <= ws.length
+        requires start <= workspace_words.length
     {
-        let end_scan: u64 = match ret_at_end && ws.length > start && ws[ws.length - 1u64] == A64_RET_WORD {
-            true -> ws.length - 1u64,
-            false -> ws.length
+        let end_scan: u64 = match ret_at_end && workspace_words.length > start && workspace_words[workspace_words.length - 1u64] == A64_RET_WORD {
+            true -> workspace_words.length - 1u64,
+            false -> workspace_words.length
         };
-        let st: u8 = scan_words_lifetime(ws, start, end_scan, register);
-        let can_discard: bool8 = ret_at_end && ws.length > start && ws[ws.length - 1u64] == A64_RET_WORD && (disp_mask & (1u32 <<% (register & A64_REG_MASK))) != 0u32;
-        st == LIFE_KILLED || (st == LIFE_SKIP && can_discard)
+        let status: u8 = scan_words_lifetime(workspace_words, start, end_scan, register);
+        let can_discard: bool8 = ret_at_end && workspace_words.length > start && workspace_words[workspace_words.length - 1u64] == A64_RET_WORD
+            && (displacement_mask & (1u32 <<% (register & A64_REG_MASK))) != 0u32;
+        status == LIFE_KILLED || (status == LIFE_SKIP && can_discard)
     }
 
     machine walk(
-        ws: @mutable [u32],
+        workspace_words: @mutable [u32],
         index: u64,
-        disp_mask: u32,
+        displacement_mask: u32,
         ret_at_end: bool8,
         changed: bool8
     ) -> bool8
-        requires index >= 1u64 && index <= ws.length
-        terminates by ws.length - index
+        requires index >= 1u64 && index <= workspace_words.length
+        terminates by workspace_words.length - index
     {
-        let outcome: bool8 = match index >= ws.length {
+        let outcome: bool8 = match index >= workspace_words.length {
             true -> changed,
             false -> {
-                let shift: u32 = ws[index - 1u64];
-                let add: u32 = ws[index];
+                let shift: u32 = workspace_words[index - 1u64];
+                let add: u32 = workspace_words[index];
                 let size: u8 = vec_shr_imm_size(shift);
-                let fused: |ldp|::OptWord = accumulate(shift, add);
+                let fused: |ldpstp|::OptWord = accumulate(shift, add);
                 match size > 3u8 || !fused.some {
-                    true -> walk(ws, index + 1u64, disp_mask, ret_at_end, changed),
+                    true -> walk(workspace_words, index + 1u64, displacement_mask, ret_at_end, changed),
                     false -> {
                         let temporary: u32 = shift & A64_REG_MASK;
-                        let tmp_dead: bool8 = dead_after(@ws[..], index + 1u64, temporary, disp_mask, ret_at_end);
-                        match !tmp_dead {
-                            true -> walk(ws, index + 1u64, disp_mask, ret_at_end, changed),
+                        let temporary_dead: bool8 = dead_after(@workspace_words[..], index + 1u64, temporary, displacement_mask, ret_at_end);
+                        match !temporary_dead {
+                            true -> walk(workspace_words, index + 1u64, displacement_mask, ret_at_end, changed),
                             false -> {
                                 let accumulator: u32 = fused.word & A64_REG_MASK;
                                 let matching_sub: u32 = 0x6e20_8400u32 | ((size as u32) <<% 22u32);
-                                let can_try_sub: bool8 = index + 1u64 < ws.length;
+                                let can_try_sub: bool8 = index + 1u64 < workspace_words.length;
                                 match can_try_sub {
                                     true -> {
-                                        let sub: u32 = ws[index + 1u64];
-                                        let sub_dst: u32 = sub & A64_REG_MASK;
+                                        let sub: u32 = workspace_words[index + 1u64];
+                                        let sub_destination: u32 = sub & A64_REG_MASK;
                                         let sub_shape: bool8 = (sub & 0xffe0_fc00u32) == matching_sub && ((sub >> 5u32) & A64_REG_MASK) == accumulator
-                                            && ((sub >> 16u32) & A64_REG_MASK) != accumulator && sub_dst != ((fused.word >> 5u32) & A64_REG_MASK);
-                                        let acc_ok: bool8 = sub_dst == accumulator || dead_after(@ws[..], index + 2u64, accumulator, disp_mask, ret_at_end);
+                                            && ((sub >> 16u32) & A64_REG_MASK) != accumulator && sub_destination != ((fused.word >> 5u32) & A64_REG_MASK);
+                                        let acc_ok: bool8 = sub_destination == accumulator || dead_after(
+                                            @workspace_words[..],
+                                            index + 2u64,
+                                            accumulator,
+                                            displacement_mask,
+                                            ret_at_end
+                                        );
                                         match sub_shape && acc_ok {
                                             true -> {
-                                                ws[index - 1u64] = |ldp|::WORD_ELIDED;
-                                                ws[index] = sub;
-                                                ws[index + 1u64] = (fused.word & 0xffff_ffe0u32) | sub_dst;
-                                                walk(ws, index + 1u64, disp_mask, ret_at_end, true)
+                                                workspace_words[index - 1u64] = |ldpstp|::WORD_ELIDED;
+                                                workspace_words[index] = sub;
+                                                workspace_words[index + 1u64] = (fused.word & 0xffff_ffe0u32) | sub_destination;
+                                                walk(workspace_words, index + 1u64, displacement_mask, ret_at_end, true)
                                             },
                                             false -> {
-                                                ws[index - 1u64] = |ldp|::WORD_ELIDED;
-                                                ws[index] = fused.word;
-                                                walk(ws, index + 1u64, disp_mask, ret_at_end, true)
+                                                workspace_words[index - 1u64] = |ldpstp|::WORD_ELIDED;
+                                                workspace_words[index] = fused.word;
+                                                walk(workspace_words, index + 1u64, displacement_mask, ret_at_end, true)
                                             }
                                         }
                                     },
                                     false -> {
-                                        ws[index - 1u64] = |ldp|::WORD_ELIDED;
-                                        ws[index] = fused.word;
-                                        walk(ws, index + 1u64, disp_mask, ret_at_end, true)
+                                        workspace_words[index - 1u64] = |ldpstp|::WORD_ELIDED;
+                                        workspace_words[index] = fused.word;
+                                        walk(workspace_words, index + 1u64, displacement_mask, ret_at_end, true)
                                     }
                                 }
                             }

@@ -230,21 +230,21 @@ public machine encoding_subject(
 ) -> EncodingSubjectOutcome {
     let phys: PhysicalEmissionFacts = contracts.facts.physical;
     let sem: SemanticEmissionFacts = contracts.facts.semantic;
-    let inst: BoundInstallationAuthority = contracts.installations;
+    let instruction: BoundInstallationAuthority = contracts.installations;
     let outcome: EncodingSubjectOutcome = match (!phys.has_execution_facts) {
         true -> EncodingSubjectOutcome {
                 status: BODY_FACTS_ERR_MISSING_EXECUTION_FACTS,
                 subject: empty_encoding_subject()
             },
         false -> {
-            let roots_ok: bool8 = inst.entry_psi == phys.roots_psi && inst.entry_machine == phys.roots_entry;
-            let calls_ok: bool8 = phys.calls_psi == inst.entry_psi && phys.calls_target == inst.entry_target;
-            let stack_ok: bool8 = phys.stack_psi == inst.entry_psi && phys.stack_target == inst.entry_target && phys.stack_entry == inst.entry_machine;
-            let foreign_ok: bool8 = !phys.has_ok_foreign_calls || (phys.foreign_psi == inst.entry_psi && phys.foreign_target == inst.entry_target
+            let roots_ok: bool8 = instruction.entry_psi == phys.roots_psi && instruction.entry_machine == phys.roots_entry;
+            let calls_ok: bool8 = phys.calls_psi == instruction.entry_psi && phys.calls_target == instruction.entry_target;
+            let stack_ok: bool8 = phys.stack_psi == instruction.entry_psi && phys.stack_target == instruction.entry_target && phys.stack_entry == instruction.entry_machine;
+            let foreign_ok: bool8 = !phys.has_ok_foreign_calls || (phys.foreign_psi == instruction.entry_psi && phys.foreign_target == instruction.entry_target
                 && phys.foreign_physical_identity == phys.calls_physical_identity);
-            let sem_prog_ok: bool8 = sem.program_psi == inst.entry_psi && sem.program_entry == inst.entry_machine;
-            let admission_ok: bool8 = inst.admitted_interrupts_digest == sem.installed_interrupts_digest && inst.admitted_callbacks_digest == sem.native_callbacks_digest;
-            let frame_ok: bool8 = inst.bound_physical_identity == phys.calls_physical_identity && inst.bound_frame_digest == frame_digest;
+            let sem_prog_ok: bool8 = sem.program_psi == instruction.entry_psi && sem.program_entry == instruction.entry_machine;
+            let admission_ok: bool8 = instruction.admitted_interrupts_digest == sem.installed_interrupts_digest && instruction.admitted_callbacks_digest == sem.native_callbacks_digest;
+            let frame_ok: bool8 = instruction.bound_physical_identity == phys.calls_physical_identity && instruction.bound_frame_digest == frame_digest;
             let all_ok: bool8 = roots_ok && calls_ok && stack_ok && foreign_ok && sem_prog_ok && admission_ok && frame_ok;
             match (!all_ok) {
                 true -> EncodingSubjectOutcome {
@@ -256,7 +256,7 @@ public machine encoding_subject(
                         status: BODY_FACTS_OK,
                         subject: BoundEncodingSubject {
                             contracts_identity_digest: phys.contracts_identity_digest,
-                            target: inst.entry_target,
+                            target: instruction.entry_target,
                             physical_identity: phys.calls_physical_identity,
                             frame_digest: frame_digest
                         }

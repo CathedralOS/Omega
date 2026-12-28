@@ -163,14 +163,14 @@ public data ClassifiedBoundaryAccess [copy] {
 //   5 = Other
 public machine classify_closed_boundary_arg_access(
     formal_access: u64,
-    arg_shape_kind: u64,
+    argument_shape_kind: u64,
     has_shared_mutation: bool8
 ) -> ClassifiedBoundaryAccess {
-    let outcome: ClassifiedBoundaryAccess = match (arg_shape_kind >= 5u64 || formal_access >= 4u64) {
+    let outcome: ClassifiedBoundaryAccess = match (argument_shape_kind >= 5u64 || formal_access >= 4u64) {
         true -> ClassifiedBoundaryAccess { ok: false, operation: 0u64, is_borrowed_byte_view: false },
         false -> {
-            let shared_can_write: bool8 = arg_shape_kind == 0u64 || ((arg_shape_kind == 2u64 || arg_shape_kind == 4u64) && has_shared_mutation);
-            let is_bytes: bool8 = arg_shape_kind == 2u64;
+            let shared_can_write: bool8 = argument_shape_kind == 0u64 || ((argument_shape_kind == 2u64 || argument_shape_kind == 4u64) && has_shared_mutation);
+            let is_bytes: bool8 = argument_shape_kind == 2u64;
             match (formal_access == 2u64 && (!shared_can_write)) {
                 true -> ClassifiedBoundaryAccess { ok: true, operation: 0u64, is_borrowed_byte_view: is_bytes },
                 false -> {
@@ -317,23 +317,23 @@ public data WitnessOpRow [copy] {
 }
 
 machine scan_witness_ops_loop(
-    ops: @[WitnessOpRow],
+    operations: @[WitnessOpRow],
     forward_op_id: u64,
     root: u64,
     index: u64,
     from_formal: bool8
 ) -> bool8
-    requires index <= ops.length
-    terminates by ops.length - index
+    requires index <= operations.length
+    terminates by operations.length - index
 {
-    let outcome: bool8 = match (index >= ops.length) {
+    let outcome: bool8 = match (index >= operations.length) {
         true -> from_formal,
         false -> {
-            let operation: WitnessOpRow = ops[index];
+            let operation: WitnessOpRow = operations[index];
             let next_from: bool8 = from_formal || (operation.is_move_from_formal && operation.result_place == root && operation.result_type_matches);
             match (operation.op_id != forward_op_id && operation.uses_root_outside_forward) {
                 true -> false,
-                false -> scan_witness_ops_loop(ops, forward_op_id, root, index + 1u64, next_from)
+                false -> scan_witness_ops_loop(operations, forward_op_id, root, index + 1u64, next_from)
             }
         }
     };
@@ -348,7 +348,7 @@ public machine witness_supplies_root_check(
     actual_path_empty: bool8,
     root: u64,
     forward_op_id: u64,
-    ops: @[WitnessOpRow],
+    operations: @[WitnessOpRow],
     any_other_terminator_uses_root: bool8
 ) -> bool8 {
     let outcome: bool8 = match (formal_place == root) {
@@ -356,7 +356,7 @@ public machine witness_supplies_root_check(
         false -> {
             match (formal_owned && actual_owned && actual_place == root && actual_path_empty && (!any_other_terminator_uses_root)) {
                 false -> false,
-                true -> scan_witness_ops_loop(ops, forward_op_id, root, 0u64, false)
+                true -> scan_witness_ops_loop(operations, forward_op_id, root, 0u64, false)
             }
         }
     };

@@ -236,18 +236,18 @@ public machine st_staged_side_records_split_cleanly(
         target_id: u32,
         want_write: bool8,
         footprint: u32,
-        idx: u64
+        index: u64
     ) -> bool8
-        requires idx <= items.length
-        terminates by items.length - idx
+        requires index <= items.length
+        terminates by items.length - index
     {
-        let outcome: bool8 = match idx >= items.length {
+        let outcome: bool8 = match index >= items.length {
             true -> true,
             false -> {
-                let row: StAccess = items[idx];
+                let row: StAccess = items[index];
                 match row.inst_id == target_id && row.is_write == want_write && row.byte_count != footprint {
                     true -> false,
-                    false -> scan(items, target_id, want_write, footprint, idx + 1u64)
+                    false -> scan(items, target_id, want_write, footprint, index + 1u64)
                 }
             }
         };
@@ -258,17 +258,17 @@ public machine st_staged_side_records_split_cleanly(
 machine st_slot_is_non_escaping(
     non_escaping: @[u32],
     slot_id: u32,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= non_escaping.length
-    terminates by non_escaping.length - idx
+    requires index <= non_escaping.length
+    terminates by non_escaping.length - index
 {
-    let outcome: bool8 = match idx >= non_escaping.length {
+    let outcome: bool8 = match index >= non_escaping.length {
         true -> false,
         false ->
-            match non_escaping[idx] == slot_id {
+            match non_escaping[index] == slot_id {
                 true -> true,
-                false -> st_slot_is_non_escaping(non_escaping, slot_id, idx + 1u64)
+                false -> st_slot_is_non_escaping(non_escaping, slot_id, index + 1u64)
             }
     };
     outcome
@@ -290,18 +290,18 @@ public machine st_lookup_local_ptr(
         items: @[StLocalPointer],
         limit: u64,
         target: u32,
-        idx: u64,
+        index: u64,
         fallback: StLocalPointer
     ) -> StLocalPointer
-        requires limit <= items.length && idx <= limit
-        terminates by limit - idx
+        requires limit <= items.length && index <= limit
+        terminates by limit - index
     {
-        let outcome: StLocalPointer = match idx >= limit {
+        let outcome: StLocalPointer = match index >= limit {
             true -> fallback,
             false ->
-                match items[idx].valid && items[idx].vreg == target {
-                    true -> items[idx],
-                    false -> scan(items, limit, target, idx + 1u64, fallback)
+                match items[index].valid && items[index].vreg == target {
+                    true -> items[index],
+                    false -> scan(items, limit, target, index + 1u64, fallback)
                 }
         };
         outcome
@@ -320,26 +320,26 @@ public machine st_collect_local_slot_pointers(
     machine pass(
         items: @[StRow],
         ne: @[u32],
-        ptrs: @mutable [StLocalPointer],
+        pointers: @mutable [StLocalPointer],
         count: u64,
-        idx: u64
+        index: u64
     ) -> u64
-        requires idx <= items.length && count <= ptrs.length
-        ensures result <= ptrs.length && result >= count
-        terminates by items.length - idx
+        requires index <= items.length && count <= pointers.length
+        ensures result <= pointers.length && result >= count
+        terminates by items.length - index
     {
-        let outcome: u64 = match idx >= items.length {
+        let outcome: u64 = match index >= items.length {
             true -> count,
             false -> {
-                let row: StRow = items[idx];
-                let maybe: StLocalPointer = resolve_local_pointer(row, ne, @ptrs[..], count);
-                let already: bool8 = maybe.valid && st_lookup_local_ptr(@ptrs[..], count, maybe.vreg).valid;
-                match maybe.valid && !already && count < ptrs.length {
+                let row: StRow = items[index];
+                let maybe: StLocalPointer = resolve_local_pointer(row, ne, @pointers[..], count);
+                let already: bool8 = maybe.valid && st_lookup_local_ptr(@pointers[..], count, maybe.vreg).valid;
+                match maybe.valid && !already && count < pointers.length {
                     true -> {
-                        ptrs[count] = maybe;
-                        pass(items, ne, ptrs, count + 1u64, idx + 1u64)
+                        pointers[count] = maybe;
+                        pass(items, ne, pointers, count + 1u64, index + 1u64)
                     },
-                    false -> pass(items, ne, ptrs, count, idx + 1u64)
+                    false -> pass(items, ne, pointers, count, index + 1u64)
                 }
             }
         };
@@ -349,10 +349,10 @@ public machine st_collect_local_slot_pointers(
     machine resolve_local_pointer(
         row: StRow,
         ne: @[u32],
-        ptrs: @[StLocalPointer],
+        pointers: @[StLocalPointer],
         count: u64
     ) -> StLocalPointer
-        requires count <= ptrs.length
+        requires count <= pointers.length
     {
         let none: StLocalPointer = StLocalPointer { valid: false, vreg: 0u32, slot_id: 0u32, byte_offset: 0u32 };
         let outcome: StLocalPointer = match row.kind == ST_KIND_FRAME_ADDR && row.operand_count == 1u8 && row.is_local_slot && !row.op0_multi_def
@@ -363,22 +363,22 @@ public machine st_collect_local_slot_pointers(
                     slot_id: row.slot_id,
                     byte_offset: row.byte_offset
                 },
-            false -> resolve_derived_pointer(row, ptrs, count, none)
+            false -> resolve_derived_pointer(row, pointers, count, none)
         };
         outcome
     }
 
     machine resolve_derived_pointer(
         row: StRow,
-        ptrs: @[StLocalPointer],
+        pointers: @[StLocalPointer],
         count: u64,
         none: StLocalPointer
     ) -> StLocalPointer
-        requires count <= ptrs.length
+        requires count <= pointers.length
     {
         let outcome: StLocalPointer = match row.kind == ST_KIND_COPY_I64 && row.operand_count == 2u8 && !row.op1_multi_def {
             true -> {
-                let orig: StLocalPointer = st_lookup_local_ptr(ptrs, count, row.op0_vreg);
+                let orig: StLocalPointer = st_lookup_local_ptr(pointers, count, row.op0_vreg);
                 StLocalPointer {
                     valid: orig.valid,
                     vreg: row.op1_vreg,
@@ -386,22 +386,22 @@ public machine st_collect_local_slot_pointers(
                     byte_offset: orig.byte_offset
                 }
             },
-            false -> resolve_offset_pointer(row, ptrs, count, none)
+            false -> resolve_offset_pointer(row, pointers, count, none)
         };
         outcome
     }
 
     machine resolve_offset_pointer(
         row: StRow,
-        ptrs: @[StLocalPointer],
+        pointers: @[StLocalPointer],
         count: u64,
         none: StLocalPointer
     ) -> StLocalPointer
-        requires count <= ptrs.length
+        requires count <= pointers.length
     {
         let outcome: StLocalPointer = match row.kind == ST_KIND_ADDRESS_OFFSET && row.operand_count == 2u8 && !row.op1_multi_def {
             true -> {
-                let orig: StLocalPointer = st_lookup_local_ptr(ptrs, count, row.op0_vreg);
+                let orig: StLocalPointer = st_lookup_local_ptr(pointers, count, row.op0_vreg);
                 let sum: u64 = (orig.byte_offset as u64) + (row.byte_offset as u64);
                 match orig.valid && sum <= 4294967295u64 {
                     true -> StLocalPointer {
@@ -421,17 +421,17 @@ public machine st_collect_local_slot_pointers(
     machine fixpoint(
         items: @[StRow],
         ne: @[u32],
-        ptrs: @mutable [StLocalPointer],
+        pointers: @mutable [StLocalPointer],
         count: u64
     ) -> u64
-        requires count <= ptrs.length
-        ensures result <= ptrs.length
-        terminates by ptrs.length - count
+        requires count <= pointers.length
+        ensures result <= pointers.length
+        terminates by pointers.length - count
     {
-        let next_count: u64 = pass(items, ne, ptrs, count, 0u64);
-        transition next_count == count || next_count >= ptrs.length {
+        let next_count: u64 = pass(items, ne, pointers, count, 0u64);
+        transition next_count == count || next_count >= pointers.length {
             true -> next_count,
-            false -> fixpoint(items, ne, ptrs, next_count)
+            false -> fixpoint(items, ne, pointers, next_count)
         }
     }
 }
@@ -443,16 +443,16 @@ public machine st_cells_clear(
 
     machine loop(
         items: @mutable [StCellEntry],
-        idx: u64
+        index: u64
     )
-        requires idx <= items.length
-        terminates by items.length - idx
+        requires index <= items.length
+        terminates by items.length - index
     {
-        match idx >= items.length {
+        match index >= items.length {
             true -> {},
             false -> {
-                items[idx].active = false;
-                loop (items, idx + 1u64)
+                items[index].active = false;
+                loop (items, index + 1u64)
             }
         };
     }
@@ -467,21 +467,21 @@ public machine st_cells_forget_slot(
     machine loop(
         items: @mutable [StCellEntry],
         slot: u32,
-        idx: u64
+        index: u64
     )
-        requires idx <= items.length
-        terminates by items.length - idx
+        requires index <= items.length
+        terminates by items.length - index
     {
-        match idx >= items.length {
+        match index >= items.length {
             true -> {},
             false -> {
-                match items[idx].active && items[idx].slot_id == slot {
+                match items[index].active && items[index].slot_id == slot {
                     true -> {
-                        items[idx].active = false;
+                        items[index].active = false;
                     },
                     false -> {}
                 };
-                loop (items, slot, idx + 1u64)
+                loop (items, slot, index + 1u64)
             }
         };
     }
@@ -494,32 +494,32 @@ public machine st_cells_forget_range(
     byte_count: u32
 ) {
     let start: u64 = byte_offset as u64;
-    let end_off: u64 = start + (byte_count as u64);
-    loop (cells, slot_id, start, end_off, 0u64);
+    let end_offset: u64 = start + (byte_count as u64);
+    loop (cells, slot_id, start, end_offset, 0u64);
 
     machine loop(
         items: @mutable [StCellEntry],
         slot: u32,
         start_b: u64,
         end_b: u64,
-        idx: u64
+        index: u64
     )
-        requires idx <= items.length
-        terminates by items.length - idx
+        requires index <= items.length
+        terminates by items.length - index
     {
-        match idx >= items.length {
+        match index >= items.length {
             true -> {},
             false -> {
-                let row: StCellEntry = items[idx];
+                let row: StCellEntry = items[index];
                 let cstart: u64 = row.byte_offset as u64;
                 let overlaps: bool8 = row.active && row.slot_id == slot && cstart + 8u64 > start_b && cstart < end_b;
                 match overlaps {
                     true -> {
-                        items[idx].active = false;
+                        items[index].active = false;
                     },
                     false -> {}
                 };
-                loop (items, slot, start_b, end_b, idx + 1u64)
+                loop (items, slot, start_b, end_b, index + 1u64)
             }
         };
     }
@@ -540,26 +540,26 @@ public machine st_cells_record(
         slot: u32,
         offset: u32,
         ckind: u8,
-        reg: u32,
-        idx: u64
+        register_number: u32,
+        index: u64
     )
-        requires idx <= items.length
-        terminates by items.length - idx
+        requires index <= items.length
+        terminates by items.length - index
     {
-        match idx >= items.length {
+        match index >= items.length {
             true -> {},
             false ->
-                match !items[idx].active {
+                match !items[index].active {
                     true -> {
-                        items[idx] = StCellEntry {
+                        items[index] = StCellEntry {
                             active: true,
                             slot_id: slot,
                             byte_offset: offset,
                             cell_kind: ckind,
-                            reg_id: reg
+                            reg_id: register_number
                         };
                     },
-                    false -> insert(items, slot, offset, ckind, reg, idx + 1u64)
+                    false -> insert(items, slot, offset, ckind, register_number, index + 1u64)
                 }
         };
     }
@@ -576,12 +576,12 @@ machine st_cells_find(
         items: @[StCellEntry],
         slot: u32,
         offset: u32,
-        idx: u64
+        index: u64
     ) -> StCellEntry
-        requires idx <= items.length
-        terminates by items.length - idx
+        requires index <= items.length
+        terminates by items.length - index
     {
-        let outcome: StCellEntry = match idx >= items.length {
+        let outcome: StCellEntry = match index >= items.length {
             true -> StCellEntry {
                     active: false,
                     slot_id: 0u32,
@@ -590,10 +590,10 @@ machine st_cells_find(
                     reg_id: 0u32
                 },
             false -> {
-                let row: StCellEntry = items[idx];
+                let row: StCellEntry = items[index];
                 match row.active && row.slot_id == slot && row.byte_offset == offset {
                     true -> row,
-                    false -> scan(items, slot, offset, idx + 1u64)
+                    false -> scan(items, slot, offset, index + 1u64)
                 }
             }
         };
@@ -631,11 +631,11 @@ machine st_plane_source_16(
     low: StCellEntry,
     reload: StPlaneSource
 ) -> StPlaneSource {
-    let hi_off: u64 = (byte_offset as u64) + 8u64;
-    let outcome: StPlaneSource = match hi_off > 4294967295u64 {
+    let hi_offset: u64 = (byte_offset as u64) + 8u64;
+    let outcome: StPlaneSource = match hi_offset > 4294967295u64 {
         true -> reload,
         false -> {
-            let high: StCellEntry = st_cells_find(cells, slot_id, hi_off as u32);
+            let high: StCellEntry = st_cells_find(cells, slot_id, hi_offset as u32);
             match !high.active {
                 true -> reload,
                 false -> st_plane_pair(low, high, reload)
@@ -699,26 +699,26 @@ public machine st_plane_source(
 machine st_observe_packed_store_128(
     cells: @mutable [StCellEntry],
     row: StRow,
-    ptrs: @[StLocalPointer],
-    ptr_count: u64
+    pointers: @[StLocalPointer],
+    pointer_count: u64
 )
-    requires ptr_count <= ptrs.length
+    requires pointer_count <= pointers.length
 {
-    let lp: StLocalPointer = st_lookup_local_ptr(ptrs, ptr_count, row.op0_vreg);
+    let lp: StLocalPointer = st_lookup_local_ptr(pointers, pointer_count, row.op0_vreg);
     match !lp.valid {
         true -> {},
         false -> {
-            let lo_off: u64 = (lp.byte_offset as u64) + (row.byte_offset as u64);
-            let hi_off: u64 = lo_off + 8u64;
-            match lo_off <= 4294967295u64 && hi_off <= 4294967295u64 && !row.op1_multi_def {
+            let lo_offset: u64 = (lp.byte_offset as u64) + (row.byte_offset as u64);
+            let hi_offset: u64 = lo_offset + 8u64;
+            match lo_offset <= 4294967295u64 && hi_offset <= 4294967295u64 && !row.op1_multi_def {
                 true -> {
-                    st_cells_record(cells, lp.slot_id, lo_off as u32, ST_CELL_VEC_LOW, row.op1_vreg);
-                    st_cells_record(cells, lp.slot_id, hi_off as u32, ST_CELL_VEC_HIGH, row.op1_vreg);
+                    st_cells_record(cells, lp.slot_id, lo_offset as u32, ST_CELL_VEC_LOW, row.op1_vreg);
+                    st_cells_record(cells, lp.slot_id, hi_offset as u32, ST_CELL_VEC_HIGH, row.op1_vreg);
                 },
                 false ->
-                    match lo_off <= 4294967295u64 {
+                    match lo_offset <= 4294967295u64 {
                         true -> {
-                            st_cells_forget_range(cells, lp.slot_id, lo_off as u32, 16u32);
+                            st_cells_forget_range(cells, lp.slot_id, lo_offset as u32, 16u32);
                         },
                         false -> {
                             st_cells_forget_slot(cells, lp.slot_id);
@@ -732,24 +732,24 @@ machine st_observe_packed_store_128(
 machine st_observe_store_8(
     cells: @mutable [StCellEntry],
     row: StRow,
-    ptrs: @[StLocalPointer],
-    ptr_count: u64
+    pointers: @[StLocalPointer],
+    pointer_count: u64
 )
-    requires ptr_count <= ptrs.length
+    requires pointer_count <= pointers.length
 {
-    let lp: StLocalPointer = st_lookup_local_ptr(ptrs, ptr_count, row.op0_vreg);
+    let lp: StLocalPointer = st_lookup_local_ptr(pointers, pointer_count, row.op0_vreg);
     match !lp.valid {
         true -> {},
         false -> {
-            let off: u64 = (lp.byte_offset as u64) + (row.byte_offset as u64);
-            match off <= 4294967295u64 && !row.op1_multi_def {
+            let offset: u64 = (lp.byte_offset as u64) + (row.byte_offset as u64);
+            match offset <= 4294967295u64 && !row.op1_multi_def {
                 true -> {
-                    st_cells_record(cells, lp.slot_id, off as u32, ST_CELL_GPR, row.op1_vreg);
+                    st_cells_record(cells, lp.slot_id, offset as u32, ST_CELL_GPR, row.op1_vreg);
                 },
                 false ->
-                    match off <= 4294967295u64 {
+                    match offset <= 4294967295u64 {
                         true -> {
-                            st_cells_forget_range(cells, lp.slot_id, off as u32, 8u32);
+                            st_cells_forget_range(cells, lp.slot_id, offset as u32, 8u32);
                         },
                         false -> {
                             st_cells_forget_slot(cells, lp.slot_id);
@@ -763,10 +763,10 @@ machine st_observe_store_8(
 machine st_observe_other_write(
     cells: @mutable [StCellEntry],
     row: StRow,
-    ptrs: @[StLocalPointer],
-    ptr_count: u64
+    pointers: @[StLocalPointer],
+    pointer_count: u64
 )
-    requires ptr_count <= ptrs.length
+    requires pointer_count <= pointers.length
 {
     match row.kind == ST_KIND_DIRECT_FRAME_WRITE && row.is_local_slot {
         true -> {
@@ -775,11 +775,11 @@ machine st_observe_other_write(
         false ->
             match row.kind == ST_KIND_PTR_WRITE {
                 true -> {
-                    let lp: StLocalPointer = st_lookup_local_ptr(ptrs, ptr_count, row.op0_vreg);
-                    let off: u64 = (lp.byte_offset as u64) + (row.byte_offset as u64);
-                    match lp.valid && off <= 4294967295u64 {
+                    let lp: StLocalPointer = st_lookup_local_ptr(pointers, pointer_count, row.op0_vreg);
+                    let offset: u64 = (lp.byte_offset as u64) + (row.byte_offset as u64);
+                    match lp.valid && offset <= 4294967295u64 {
                         true -> {
-                            st_cells_forget_range(cells, lp.slot_id, off as u32, row.byte_count);
+                            st_cells_forget_range(cells, lp.slot_id, offset as u32, row.byte_count);
                         },
                         false -> {
                             st_cells_clear(cells);
@@ -852,9 +852,9 @@ public machine st_match_copy_out(
     let outcome: StCopyOutResult = match interleave_pos >= rows.length || (footprint % 16u32) != 0u32 || chunks == 0u32 || chunks > 4u32 {
         true -> miss,
         false -> {
-            mutable load_idx: [u64; 4] = [rows.length, rows.length, rows.length, rows.length];
-            mutable store_idx: [u64; 4] = [rows.length, rows.length, rows.length, rows.length];
-            mutable loaded_vreg: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
+            mutable load_index: [u64; 4] = [rows.length, rows.length, rows.length, rows.length];
+            mutable store_index: [u64; 4] = [rows.length, rows.length, rows.length, rows.length];
+            mutable loaded_virtual_register: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
             scan(
                 rows,
                 interleave_pos + 1u64,
@@ -867,9 +867,9 @@ public machine st_match_copy_out(
                 0u32,
                 0u8,
                 0u64,
-                @mutable load_idx,
-                @mutable store_idx,
-                @mutable loaded_vreg,
+                @mutable load_index,
+                @mutable store_index,
+                @mutable loaded_virtual_register,
                 miss
             )
         }
@@ -882,17 +882,17 @@ public machine st_match_copy_out(
         sentinel: u64,
         chunk_count: u8,
         target: u32,
-        idx: u8
+        index: u8
     ) -> u8
-        requires regs.length >= 4u64 && loads.length >= 4u64 && chunk_count <= 4u8 && idx <= chunk_count
-        terminates by chunk_count - idx
+        requires regs.length >= 4u64 && loads.length >= 4u64 && chunk_count <= 4u8 && index <= chunk_count
+        terminates by chunk_count - index
     {
-        let outcome: u8 = match idx >= chunk_count {
+        let outcome: u8 = match index >= chunk_count {
             true -> 4u8,
             false ->
-                match loads[idx as u64] != sentinel && regs[idx as u64] == target {
-                    true -> idx,
-                    false -> find_loaded_chunk(regs, loads, sentinel, chunk_count, target, idx + 1u8)
+                match loads[index as u64] != sentinel && regs[index as u64] == target {
+                    true -> index,
+                    false -> find_loaded_chunk(regs, loads, sentinel, chunk_count, target, index + 1u8)
                 }
         };
         outcome
@@ -900,47 +900,47 @@ public machine st_match_copy_out(
 
     machine scan(
         items: @[StRow],
-        idx: u64,
+        index: u64,
         slot: u32,
         base_off: u32,
         chunks: u8,
         lptrs: @[StLocalPointer],
-        lptr_cnt: u64,
-        has_dst: bool8,
-        dst_vreg: u32,
+        lptr_count: u64,
+        has_destination: bool8,
+        destination_virtual_register: u32,
         stores_found: u8,
         last_store: u64,
         loads: @mutable [u64; 4],
         stores: @mutable [u64; 4],
-        loaded_regs: @mutable [u32; 4],
+        loaded_registers: @mutable [u32; 4],
         fallback: StCopyOutResult
     ) -> StCopyOutResult
-        requires idx <= items.length && chunks >= 1u8 && chunks <= 4u8 && stores_found < chunks && lptr_cnt <= lptrs.length
-        terminates by items.length - idx
+        requires index <= items.length && chunks >= 1u8 && chunks <= 4u8 && stores_found < chunks && lptr_count <= lptrs.length
+        terminates by items.length - index
     {
-        let outcome: StCopyOutResult = match idx >= items.length {
+        let outcome: StCopyOutResult = match index >= items.length {
             true -> fallback,
             false -> {
-                let row: StRow = items[idx];
+                let row: StRow = items[index];
                 let plain_pair: bool8 = row.operand_count == 2u8 && row.plain;
                 match row.kind == ST_KIND_PACKED_LOAD_128 && plain_pair {
                     true ->
                         scan_load_chunk(
                             items,
-                            idx,
+                            index,
                             row,
                             slot,
                             base_off,
                             chunks,
                             lptrs,
-                            lptr_cnt,
-                            has_dst,
-                            dst_vreg,
+                            lptr_count,
+                            has_destination,
+                            destination_virtual_register,
                             stores_found,
                             last_store,
                             loads,
                             stores,
-                            loaded_regs,
+                            loaded_registers,
                             fallback
                         ),
                     false ->
@@ -948,20 +948,20 @@ public machine st_match_copy_out(
                             true ->
                                 scan_store_chunk(
                                     items,
-                                    idx,
+                                    index,
                                     row,
                                     slot,
                                     base_off,
                                     chunks,
                                     lptrs,
-                                    lptr_cnt,
-                                    has_dst,
-                                    dst_vreg,
+                                    lptr_count,
+                                    has_destination,
+                                    destination_virtual_register,
                                     stores_found,
                                     last_store,
                                     loads,
                                     stores,
-                                    loaded_regs,
+                                    loaded_registers,
                                     fallback
                                 ),
                             false ->
@@ -969,19 +969,19 @@ public machine st_match_copy_out(
                                     true ->
                                         scan(
                                             items,
-                                            idx + 1u64,
+                                            index + 1u64,
                                             slot,
                                             base_off,
                                             chunks,
                                             lptrs,
-                                            lptr_cnt,
-                                            has_dst,
-                                            dst_vreg,
+                                            lptr_count,
+                                            has_destination,
+                                            destination_virtual_register,
                                             stores_found,
                                             last_store,
                                             loads,
                                             stores,
-                                            loaded_regs,
+                                            loaded_registers,
                                             fallback
                                         ),
                                     false -> fallback
@@ -995,51 +995,51 @@ public machine st_match_copy_out(
 
     machine scan_load_chunk(
         items: @[StRow],
-        idx: u64,
+        index: u64,
         row: StRow,
         slot: u32,
         base_off: u32,
         chunks: u8,
         lptrs: @[StLocalPointer],
-        lptr_cnt: u64,
-        has_dst: bool8,
-        dst_vreg: u32,
+        lptr_count: u64,
+        has_destination: bool8,
+        destination_virtual_register: u32,
         stores_found: u8,
         last_store: u64,
         loads: @mutable [u64; 4],
         stores: @mutable [u64; 4],
-        loaded_regs: @mutable [u32; 4],
+        loaded_registers: @mutable [u32; 4],
         fallback: StCopyOutResult
     ) -> StCopyOutResult
-        requires idx < items.length && chunks >= 1u8 && chunks <= 4u8 && stores_found < chunks && lptr_cnt <= lptrs.length
+        requires index < items.length && chunks >= 1u8 && chunks <= 4u8 && stores_found < chunks && lptr_count <= lptrs.length
     {
-        let lp: StLocalPointer = st_lookup_local_ptr(lptrs, lptr_cnt, row.op0_vreg);
-        let abs_off: u64 = (lp.byte_offset as u64) + (row.byte_offset as u64);
+        let lp: StLocalPointer = st_lookup_local_ptr(lptrs, lptr_count, row.op0_vreg);
+        let abs_offset: u64 = (lp.byte_offset as u64) + (row.byte_offset as u64);
         let base_u64: u64 = base_off as u64;
         let outcome: StCopyOutResult = match !lp.valid || lp.slot_id != slot {
             true -> fallback,
             false -> {
-                match abs_off < base_u64 {
+                match abs_offset < base_u64 {
                     true -> fallback,
                     false ->
                         after_base(
                             items,
-                            idx,
+                            index,
                             row,
                             slot,
                             base_off,
                             base_u64,
-                            abs_off,
+                            abs_offset,
                             chunks,
                             lptrs,
-                            lptr_cnt,
-                            has_dst,
-                            dst_vreg,
+                            lptr_count,
+                            has_destination,
+                            destination_virtual_register,
                             stores_found,
                             last_store,
                             loads,
                             stores,
-                            loaded_regs,
+                            loaded_registers,
                             fallback
                         )
                 }
@@ -1050,27 +1050,27 @@ public machine st_match_copy_out(
 
     machine after_base(
         items: @[StRow],
-        idx: u64,
+        index: u64,
         row: StRow,
         slot: u32,
         base_off: u32,
         base_u64: u64,
-        abs_off: u64,
+        abs_offset: u64,
         chunks: u8,
         lptrs: @[StLocalPointer],
-        lptr_cnt: u64,
-        has_dst: bool8,
-        dst_vreg: u32,
+        lptr_count: u64,
+        has_destination: bool8,
+        destination_virtual_register: u32,
         stores_found: u8,
         last_store: u64,
         loads: @mutable [u64; 4],
         stores: @mutable [u64; 4],
-        loaded_regs: @mutable [u32; 4],
+        loaded_registers: @mutable [u32; 4],
         fallback: StCopyOutResult
     ) -> StCopyOutResult
-        requires idx < items.length && chunks >= 1u8 && chunks <= 4u8 && stores_found < chunks && lptr_cnt <= lptrs.length && abs_off >= base_u64
+        requires index < items.length && chunks >= 1u8 && chunks <= 4u8 && stores_found < chunks && lptr_count <= lptrs.length && abs_offset >= base_u64
     {
-        let rel: u64 = abs_off - base_u64;
+        let rel: u64 = abs_offset - base_u64;
         let chunk: u64 = rel / 16u64;
         let outcome: StCopyOutResult = match (rel % 16u64) != 0u64 || chunk >= (chunks as u64) || chunk >= 4u64 {
             true -> fallback,
@@ -1078,23 +1078,23 @@ public machine st_match_copy_out(
                 match loads[chunk] != items.length || row.op1_multi_def || row.op1_use_count != 1u32 {
                     true -> fallback,
                     false -> {
-                        loads[chunk] = idx;
-                        loaded_regs[chunk] = row.op1_vreg;
+                        loads[chunk] = index;
+                        loaded_registers[chunk] = row.op1_vreg;
                         scan(
                             items,
-                            idx + 1u64,
+                            index + 1u64,
                             slot,
                             base_off,
                             chunks,
                             lptrs,
-                            lptr_cnt,
-                            has_dst,
-                            dst_vreg,
+                            lptr_count,
+                            has_destination,
+                            destination_virtual_register,
                             stores_found,
                             last_store,
                             loads,
                             stores,
-                            loaded_regs,
+                            loaded_registers,
                             fallback
                         )
                     }
@@ -1106,35 +1106,35 @@ public machine st_match_copy_out(
 
     machine scan_store_chunk(
         items: @[StRow],
-        idx: u64,
+        index: u64,
         row: StRow,
         slot: u32,
         base_off: u32,
         chunks: u8,
         lptrs: @[StLocalPointer],
-        lptr_cnt: u64,
-        has_dst: bool8,
-        dst_vreg: u32,
+        lptr_count: u64,
+        has_destination: bool8,
+        destination_virtual_register: u32,
         stores_found: u8,
         last_store: u64,
         loads: @mutable [u64; 4],
         stores: @mutable [u64; 4],
-        loaded_regs: @mutable [u32; 4],
+        loaded_registers: @mutable [u32; 4],
         fallback: StCopyOutResult
     ) -> StCopyOutResult
-        requires idx < items.length && chunks >= 1u8 && chunks <= 4u8 && stores_found < chunks && lptr_cnt <= lptrs.length
+        requires index < items.length && chunks >= 1u8 && chunks <= 4u8 && stores_found < chunks && lptr_count <= lptrs.length
     {
-        let chunk: u8 = find_loaded_chunk(@loaded_regs[..], @loads[..], items.length, chunks, row.op1_vreg, 0u8);
-        let ptr_lp: StLocalPointer = st_lookup_local_ptr(lptrs, lptr_cnt, row.op0_vreg);
+        let chunk: u8 = find_loaded_chunk(@loaded_registers[..], @loads[..], items.length, chunks, row.op1_vreg, 0u8);
+        let pointer_lp: StLocalPointer = st_lookup_local_ptr(lptrs, lptr_count, row.op0_vreg);
         let ok: bool8 = chunk < chunks && row.byte_offset == (chunk as u32) * 16u32 && stores[chunk as u64] == items.length && !row.op0_multi_def
-            && (!ptr_lp.valid || ptr_lp.slot_id != slot) && (!has_dst || dst_vreg == row.op0_vreg);
+            && (!pointer_lp.valid || pointer_lp.slot_id != slot) && (!has_destination || destination_virtual_register == row.op0_vreg);
         let outcome: StCopyOutResult = match !ok {
             true -> fallback,
             false -> {
-                stores[chunk as u64] = idx;
+                stores[chunk as u64] = index;
                 let next_found: u8 = stores_found + 1u8;
-                let next_last: u64 = match idx > last_store {
-                    true -> idx,
+                let next_last: u64 = match index > last_store {
+                    true -> index,
                     false -> last_store
                 };
                 match next_found == chunks {
@@ -1150,19 +1150,19 @@ public machine st_match_copy_out(
                     false ->
                         scan(
                             items,
-                            idx + 1u64,
+                            index + 1u64,
                             slot,
                             base_off,
                             chunks,
                             lptrs,
-                            lptr_cnt,
+                            lptr_count,
                             true,
                             row.op0_vreg,
                             next_found,
                             next_last,
                             loads,
                             stores,
-                            loaded_regs,
+                            loaded_registers,
                             fallback
                         )
                 }

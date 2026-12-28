@@ -99,8 +99,8 @@ pub(super) fn plan_machine_states(
                 }
             };
             if let Some(requirement) = member_requirement {
-                let state_sig = context.syntax.items.state_signature(requirement.signature);
-                let reaches_span = state_sig.service_reaches;
+                let state_signature = context.syntax.items.state_signature(requirement.signature);
+                let reaches_span = state_signature.service_reaches;
                 if !reaches_span.is_empty() {
                     let mut trait_param_names: Vec<&str> = Vec::new();
                     if let Some(trait_item) = context.item_for_symbol(requirement.owner.raw())
@@ -119,11 +119,11 @@ pub(super) fn plan_machine_states(
                         context
                             .syntax
                             .items
-                            .type_parameters(state_sig.type_parameters)
+                            .type_parameters(state_signature.type_parameters)
                             .iter()
                             .map(|param| param.name.as_str(context.syntax)),
                     );
-                    let spec_type_args: Vec<u32> = if let Some(id) = spec_id {
+                    let spec_type_arguments: Vec<u32> = if let Some(id) = spec_id {
                         context.prepared.specialization_type_args(id).to_vec()
                     } else if let Some(spec_index) = synthetic_spec {
                         context
@@ -137,7 +137,7 @@ pub(super) fn plan_machine_states(
                     let mut services = context.lower_service_reaches_in_scope(
                         reaches_span,
                         &trait_param_names,
-                        &spec_type_args,
+                        &spec_type_arguments,
                     );
                     match &mut signature.reaches {
                         Ceiling::Authored(existing) => {
@@ -245,10 +245,10 @@ pub(super) fn lower_signature_result(
     machine_id: MachineId,
     type_reference: syntax_trees::types::TypeReferenceHandle,
     concrete: TypeId,
-    type_args: &[u32],
+    type_arguments: &[u32],
 ) -> Checked<Option<crate::body::ValueType>> {
     let mut return_type =
-        context.lower_type_for_reference(machine_id, type_reference, concrete, type_args)?;
+        context.lower_type_for_reference(machine_id, type_reference, concrete, type_arguments)?;
     if let Some(crate::body::ValueType::Scalar(_, ref mut qualification)) = return_type
         && qualification.policy.is_none()
         && let Some(policy) = context.policy_for_type_reference(type_reference)
@@ -347,23 +347,26 @@ pub(in crate::side_table_lowering) fn register_specialized_boundary_machine(
     context: &mut SideTableContext<'_>,
     machine_id: MachineId,
     symbol_id: u32,
-    machine_decl: &Machine,
-    spec_type_args: &[u32],
+    machine_declaration: &Machine,
+    spec_type_arguments: &[u32],
     spec_type_arg_refs: &[syntax_trees::types::TypeReferenceHandle],
 ) -> Checked<semantic_vocabulary::BoundaryMachineId> {
     let prev_active_arg_refs = std::mem::replace(
         &mut context.active_spec_type_arg_refs,
         spec_type_arg_refs.to_vec(),
     );
-    let states = context.syntax.items.state_handles(machine_decl.states);
+    let states = context
+        .syntax
+        .items
+        .state_handles(machine_declaration.states);
     let first_state = states
         .first()
         .map(|&state_handle| context.syntax.items.state(state_handle));
     let result = lower_machine_signature(
         context,
         MachineSignatureRequest {
-            explicit_type_args: Some(spec_type_args),
-            ..MachineSignatureRequest::new(machine_id, symbol_id, machine_decl, first_state)
+            explicit_type_args: Some(spec_type_arguments),
+            ..MachineSignatureRequest::new(machine_id, symbol_id, machine_declaration, first_state)
         },
     );
     context.active_spec_type_arg_refs = prev_active_arg_refs;
@@ -371,16 +374,15 @@ pub(in crate::side_table_lowering) fn register_specialized_boundary_machine(
     if matches!(signature.crashes, CrashCeiling::Inferred) {
         signature.crashes = CrashCeiling::DeclaredNone;
     }
-    let lifecycle_op = match machine_decl.name.as_str(context.syntax) {
+    let lifecycle_op = match machine_declaration.name.as_str(context.syntax) {
         "view_backing_from_profile" | "view_backing_mut_from_profile" => {
             Some(terminal_psi::TerminalAccessLifecycleOperation::View)
         }
         _ => None,
     };
-    let is_core_access = context
-        .sources
-        .and_then(|sources| sources.bundled_core_file(machine_decl.name.source_span().source_id))
-        == Some(language_core::bundled_files::BundledFile::CoreAccess);
+    let is_core_access = context.sources.and_then(|sources| {
+        sources.bundled_core_file(machine_declaration.name.source_span().source_id)
+    }) == Some(language_core::bundled_files::BundledFile::CoreAccess);
     let lifecycle_info = if let Some(operation) = lifecycle_op
         && is_core_access
         && let Some(crate::body::ValueType::Record(extent_carrier, ..)) =
@@ -397,8 +399,8 @@ pub(in crate::side_table_lowering) fn register_specialized_boundary_machine(
             _ => profile_carrier,
         };
         let view_ref = spec_type_arg_refs.first().copied().unwrap_or_default();
-        if spec_type_args.len() == 2
-            && let Some(view_ty_id) = typed_trees::side_table::TypeId::new(spec_type_args[0])
+        if spec_type_arguments.len() == 2
+            && let Some(view_ty_id) = typed_trees::side_table::TypeId::new(spec_type_arguments[0])
             && let Some(crate::body::ValueType::Record(view_carrier, ..)) =
                 context.lower_type_for_reference(machine_id, view_ref, view_ty_id, &[])?
         {
@@ -407,7 +409,7 @@ pub(in crate::side_table_lowering) fn register_specialized_boundary_machine(
                 extent_carrier,
                 profile_carrier,
                 view_carrier,
-                spec_type_args[1],
+                spec_type_arguments[1],
             ))
         } else {
             None
@@ -415,13 +417,15 @@ pub(in crate::side_table_lowering) fn register_specialized_boundary_machine(
     } else {
         None
     };
-    let boundary_name = machine_decl.name.as_str(context.syntax).to_owned();
+    let boundary_name = machine_declaration.name.as_str(context.syntax).to_owned();
     let boundary_id = context.register_boundary(
         symbol_id,
         None,
         boundary_name,
         signature,
-        crate::declare::boundary_sources::BoundaryOrigin::Authored(machine_decl.name.source_span()),
+        crate::declare::boundary_sources::BoundaryOrigin::Authored(
+            machine_declaration.name.source_span(),
+        ),
     );
     let has_lifecycle_plan = lifecycle_info.is_some();
     if let Some((operation, extent_carrier, profile_carrier, schema, role_type)) = lifecycle_info
@@ -467,7 +471,7 @@ pub(in crate::side_table_lowering) fn register_specialized_boundary_machine(
     {
         boundary.execution = Some(execution);
     }
-    if machine_decl.terminates_guarantee
+    if machine_declaration.terminates_guarantee
         && let Some(boundary) = context.boundaries.rows.get_mut(boundary_id)
     {
         boundary.envelope.termination = terminal_psi::TerminalCallableTermination::Terminates {
@@ -538,7 +542,7 @@ pub(crate) fn lower_machine_signature(
     context.active_machine_type_parameters = context.active_type_parameters;
     let spec_id = plan.and_then(|plan| plan.spec_id);
     let synthetic_spec = plan.and_then(|plan| plan.synthetic_spec);
-    let spec_type_args: Vec<u32> = if let Some(explicit) = explicit_type_args {
+    let spec_type_arguments: Vec<u32> = if let Some(explicit) = explicit_type_args {
         explicit.to_vec()
     } else if let Some(id) = spec_id {
         context.prepared.specialization_type_args(id).to_vec()
@@ -561,7 +565,7 @@ pub(crate) fn lower_machine_signature(
             state,
         },
         plan,
-        spec_type_args,
+        spec_type_arguments,
     );
     context.active_type_parameters = prev_active_tparams;
     context.active_machine_type_parameters = prev_active_machine_tparams;
@@ -597,13 +601,13 @@ fn lower_machine_signature_body(
     let mut borrowed = Vec::new();
 
     if let Some(state) = state {
-        let param_handles = context.syntax.items.state_parameters(state.parameters);
-        for &param_handle in param_handles {
-            let param = context.syntax.items.state_parameter(param_handle);
+        let parameter_handles = context.syntax.items.state_parameters(state.parameters);
+        for &param_handle in parameter_handles {
+            let parameter = context.syntax.items.state_parameter(param_handle);
             // Value-indexed mathematical families have no runtime storage: erased formals
             // occupy a placeholder `bool` slot in `erased`, and runtime uses fail closed.
-            if super::super::indexed::family(context, param.type_reference).is_some() {
-                if param.relevance != language_core::BindingRelevance::Erased {
+            if super::super::indexed::family(context, parameter.type_reference).is_some() {
+                if parameter.relevance != language_core::BindingRelevance::Erased {
                     return Err(Unserved::Parameter("runtime use of indexed evidence")
                         .at_machine(machine_id));
                 }
@@ -614,7 +618,7 @@ fn lower_machine_signature_body(
                 continue;
             }
             let raw_type_id = context
-                .type_reference_type(param.type_reference)
+                .type_reference_type(parameter.type_reference)
                 .ok_or_else(|| {
                     Unserved::Parameter("parameter missing TypeId in TypedSideTable")
                         .at_machine(machine_id)
@@ -622,13 +626,13 @@ fn lower_machine_signature_body(
             let concrete_type_id = resolve_machine_type_param_reference(
                 context,
                 machine_decl,
-                param.type_reference,
+                parameter.type_reference,
                 raw_type_id,
                 &spec_type_args,
             );
             let Some(mut value_type) = context.lower_parameter_carrier(
                 machine_id,
-                param.type_reference,
+                parameter.type_reference,
                 concrete_type_id,
                 &spec_type_args,
             )?
@@ -639,7 +643,7 @@ fn lower_machine_signature_body(
             };
             if let crate::body::ValueType::Scalar(_, ref mut qualification) = value_type
                 && qualification.policy.is_none()
-                && let Some(policy) = context.policy_for_type_reference(param.type_reference)
+                && let Some(policy) = context.policy_for_type_reference(parameter.type_reference)
             {
                 qualification.policy = Some(policy);
             }
@@ -647,7 +651,7 @@ fn lower_machine_signature_body(
             let syntax_ref_info = match context
                 .syntax
                 .type_references
-                .type_reference(param.type_reference)
+                .type_reference(parameter.type_reference)
             {
                 syntax_trees::types::TypeReferenceNode::Reference {
                     access, referee, ..
@@ -692,7 +696,7 @@ fn lower_machine_signature_body(
                 borrowed.push(Borrowed {
                     position,
                     proof_fields: std::sync::Arc::from(
-                        reference_observations(context, param.relevance, access, value_type)
+                        reference_observations(context, parameter.relevance, access, value_type)
                             .ok_or_else(|| {
                                 Unserved::Parameter(
                                     "erased reference requires shared scalar observations",
@@ -706,7 +710,7 @@ fn lower_machine_signature_body(
                     home,
                 });
             }
-            if param.relevance == language_core::BindingRelevance::Erased {
+            if parameter.relevance == language_core::BindingRelevance::Erased {
                 erased.push(position);
             }
             parameters.push(value_type);
@@ -714,11 +718,11 @@ fn lower_machine_signature_body(
         // Append runtime `TypeParameterKind::Value` binders (e.g. `machine read_at<Index: u32>`)
         // as trailing runtime formals so callers pass runtime locals/fields/literals and Stage 06
         // checks `requires`/`ensures` contracts over the exact runtime parameter slot.
-        let type_params = context
+        let type_parameters = context
             .syntax
             .items
             .type_parameters(machine_decl.type_parameters);
-        for type_param in type_params {
+        for type_param in type_parameters {
             let syntax_trees::item::TypeParameterKind::Value { type_reference } = type_param.kind
             else {
                 continue;
@@ -767,13 +771,13 @@ fn lower_machine_signature_body(
         && let Some(row) = context.typed.type_pool.row(machine_type_id)
         && row.kind == typed_trees::side_table::TypeKind::Machine
     {
-        let raw_params: Vec<u32> = context
+        let raw_parameters: Vec<u32> = context
             .typed
             .type_pool
             .arguments_slice(row.data_first, row.data_second)
             .to_vec();
-        for raw_param_ty in raw_params {
-            if let Some(param_ty) = TypeId::new(raw_param_ty) {
+        for raw_parameter_type in raw_parameters {
+            if let Some(param_ty) = TypeId::new(raw_parameter_type) {
                 let concrete = substitute_generic_param_type(context, param_ty, &spec_type_args);
                 if let Some(value_type) =
                     context.lower_type(machine_id, concrete, &spec_type_args)?
@@ -874,7 +878,7 @@ fn lower_machine_signature_body(
                     .items
                     .type_parameters(conformance_def.type_parameters)
                     .iter()
-                    .map(|param| param.name.as_str(context.syntax)),
+                    .map(|parameter| parameter.name.as_str(context.syntax)),
             );
         }
         param_names.extend(
@@ -883,7 +887,7 @@ fn lower_machine_signature_body(
                 .items
                 .type_parameters(machine_decl.type_parameters)
                 .iter()
-                .map(|param| param.name.as_str(context.syntax)),
+                .map(|parameter| parameter.name.as_str(context.syntax)),
         );
         Ceiling::Authored(context.lower_service_reaches_in_scope(
             machine_decl.service_reaches,
@@ -954,21 +958,22 @@ pub(crate) fn policy_for_type_reference_qualified(
 /// formal references before falling back to `substitute_generic_param_type`.
 pub(super) fn resolve_machine_type_param_reference(
     context: &SideTableContext<'_>,
-    machine_decl: &Machine,
+    machine_declaration: &Machine,
     type_reference: syntax_trees::types::TypeReferenceHandle,
     raw_type_id: TypeId,
-    spec_type_args: &[u32],
+    spec_type_arguments: &[u32],
 ) -> TypeId {
-    if !spec_type_args.is_empty() && type_reference.is_valid() {
+    if !spec_type_arguments.is_empty() && type_reference.is_valid() {
         let machine_tparams = context
             .syntax
             .items
-            .type_parameters(machine_decl.type_parameters);
+            .type_parameters(machine_declaration.type_parameters);
         if !machine_tparams.is_empty() {
             // The lexical prefix precedes local arguments in every prepared
             // specialization, including a nested helper shadowing a trait binder.
-            let method_args =
-                &spec_type_args[spec_type_args.len().saturating_sub(machine_tparams.len())..];
+            let method_arguments = &spec_type_arguments[spec_type_arguments
+                .len()
+                .saturating_sub(machine_tparams.len())..];
             let target_ref = match context
                 .syntax
                 .type_references
@@ -984,7 +989,7 @@ pub(super) fn resolve_machine_type_param_reference(
                 if let Some(ordinal) = machine_tparams.iter().position(|tp| {
                     matches!(tp.kind, syntax_trees::item::TypeParameterKind::Type)
                         && tp.name.as_str(context.syntax) == name
-                }) && let Some(&raw_arg) = method_args.get(ordinal)
+                }) && let Some(&raw_arg) = method_arguments.get(ordinal)
                     && let Some(arg_type) = TypeId::new(raw_arg)
                 {
                     return arg_type;
@@ -992,7 +997,7 @@ pub(super) fn resolve_machine_type_param_reference(
             }
         }
     }
-    substitute_generic_param_type(context, raw_type_id, spec_type_args)
+    substitute_generic_param_type(context, raw_type_id, spec_type_arguments)
 }
 
 /// Substitutes a `TypeKind::GenericParam` row using the specialization's concrete `type_args`
@@ -1000,17 +1005,17 @@ pub(super) fn resolve_machine_type_param_reference(
 pub(crate) fn substitute_generic_param_type(
     context: &SideTableContext<'_>,
     type_id: TypeId,
-    spec_type_args: &[u32],
+    spec_type_arguments: &[u32],
 ) -> TypeId {
-    if spec_type_args.is_empty() {
+    if spec_type_arguments.is_empty() {
         return type_id;
     }
     let Some(row) = context.typed.type_pool.row(type_id) else {
         return type_id;
     };
     if row.kind == typed_trees::side_table::TypeKind::GenericParam {
-        let spec_index = context.generic_param_spec_index(None, row, spec_type_args.len());
-        if let Some(&raw_arg) = spec_type_args.get(spec_index)
+        let spec_index = context.generic_param_spec_index(None, row, spec_type_arguments.len());
+        if let Some(&raw_arg) = spec_type_arguments.get(spec_index)
             && let Some(arg_type) = TypeId::new(raw_arg)
         {
             return arg_type;

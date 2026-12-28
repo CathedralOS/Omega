@@ -1,5 +1,5 @@
 use {syntax_trees_text}/expressions/values.omg as expressions;
-use {syntax_trees_text}/storage/relocation.omg as rel;
+use {syntax_trees_text}/storage/relocation.omg;
 // Build::bind root-binding validation from statements/root_bindings.rs.
 
 public data CallCandidate [copy] {
@@ -103,21 +103,21 @@ public machine candidate(
 public machine validate_operands(
     table: @|expressions|::ExpressionTable,
     shape: CallCandidate,
-    slot: |rel|::PageHandle,
-    implementation: |rel|::PageHandle
+    slot: |relocation|::PageHandle,
+    implementation: |relocation|::PageHandle
 ) -> RootBindingValidation {
     validate_root_binding_declaration(shape, operand(table, slot), operand(table, implementation))
 }
 
 machine operand(
     table: @|expressions|::ExpressionTable,
-    handle: |rel|::PageHandle
+    handle: |relocation|::PageHandle
 ) -> u8 {
-    let at: u64 = handle.arena_index as u64;
-    let outcome: u8 = match at > 0 && at <= table.count && at <= table.nodes.length {
+    let handle_index: u64 = handle.arena_index as u64;
+    let outcome: u8 = match handle_index > 0 && handle_index <= table.count && handle_index <= table.nodes.length {
         false -> 3,
         true ->
-            match |expressions|::expr_nodes_get(table, at - 1) {
+            match |expressions|::expr_nodes_get(table, handle_index - 1) {
                 |expressions|::ExpressionNode::Name { members, extra } ->
                     match {
                         extra > 0u32 && (|expressions|::has_application(|expressions|::name_application(table, extra)) || |expressions|::name_application(table, extra).member.arena_index != 0) ->

@@ -499,8 +499,8 @@ impl SharedKnowledgeIndex {
     }
 
     #[inline]
-    pub(super) fn row_values(&self, row_idx: u32) -> &[u32] {
-        let (start, end) = self.rows[row_idx as usize].val_range;
+    pub(super) fn row_values(&self, row_index: u32) -> &[u32] {
+        let (start, end) = self.rows[row_index as usize].val_range;
         &self.row_vals[start as usize..end as usize]
     }
 
@@ -548,13 +548,13 @@ impl SharedKnowledgeIndex {
     pub(super) fn dominates_row(
         &self,
         graph: &Graph,
-        row_idx: usize,
+        row_index: usize,
         point: ProgramPoint,
         used_block: semantic_vocabulary::BlockId,
         used_pos: usize,
         used_dom: &terminal_semantics::control_graph::DominanceInterval,
     ) -> Checked<bool> {
-        let row = &self.rows[row_idx];
+        let row = &self.rows[row_index];
         match row.location {
             RowLocation::Block { block, position } => {
                 if block == used_block {

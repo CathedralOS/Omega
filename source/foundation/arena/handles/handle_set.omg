@@ -1,7 +1,7 @@
 // Insertion-ordered set of arena handles with inline-to-open-addressed spill.
 // Mirrors `source-rust/foundation/arena/src/handle_set.rs` 1:1.
 
-use handles/handles.omg as h;
+use handles/handles.omg;
 
 public const HSET_INLINE_LIMIT: u64 = 16u64;
 public const HSET_MAX_ITEMS: u64 = 256u64;
@@ -11,7 +11,7 @@ const HSET_BUCKET_MASK: u64 = 511u64;
 public data HandleSet {
     len: u64;
     spilled: bool8;
-    items: [|h|::Handle; 256];
+    items: [|handles|::Handle; 256];
     // Open-addressed table storing `item_index + 1`, or `0` for empty.
     buckets: [u32; 512];
 }
@@ -97,7 +97,7 @@ public machine hset_reset(
 
 public machine hset_contains(
     set: @HandleSet,
-    handle: |h|::Handle
+    handle: |handles|::Handle
 ) -> bool8 {
     let outcome: bool8 = match set.len == 0u64 || set.len > HSET_MAX_ITEMS {
         true -> false,
@@ -105,7 +105,7 @@ public machine hset_contains(
             match !set.spilled {
                 true -> scan_inline(set, handle, 0u64, set.len),
                 _ -> {
-                    let start_slot: u64 = |h|::handle_hash(handle) & HSET_BUCKET_MASK;
+                    let start_slot: u64 = |handles|::handle_hash(handle) & HSET_BUCKET_MASK;
                     probe_contains(set, handle, start_slot, 0u64, set.len)
                 }
             }
@@ -114,7 +114,7 @@ public machine hset_contains(
 
     machine scan_inline(
         set: @HandleSet,
-        handle: |h|::Handle,
+        handle: |handles|::Handle,
         item_index: u64,
         item_count: u64
     ) -> bool8
@@ -128,7 +128,7 @@ public machine hset_contains(
 
         machine scan_inline_advance(
             set: @HandleSet,
-            handle: |h|::Handle,
+            handle: |handles|::Handle,
             item_index: u64,
             item_count: u64
         ) -> bool8
@@ -136,7 +136,7 @@ public machine hset_contains(
             terminates by item_count - item_index
             requires item_index < item_count
         {
-            let selected_branch: bool8 = |h|::handle_eq(set.items[item_index], handle);
+            let selected_branch: bool8 = |handles|::handle_eq(set.items[item_index], handle);
             transition selected_branch {
                 true -> true,
                 _ -> scan_inline(set, handle, item_index + 1u64, item_count)
@@ -146,7 +146,7 @@ public machine hset_contains(
 
     machine probe_contains(
         set: @HandleSet,
-        handle: |h|::Handle,
+        handle: |handles|::Handle,
         bucket_slot: u64,
         probe_steps: u64,
         item_count: u64
@@ -161,7 +161,7 @@ public machine hset_contains(
 
         machine probe_contains_advance(
             set: @HandleSet,
-            handle: |h|::Handle,
+            handle: |handles|::Handle,
             bucket_slot: u64,
             probe_steps: u64,
             item_count: u64
@@ -178,7 +178,7 @@ public machine hset_contains(
 
             machine probe_contains_step_2(
                 set: @HandleSet,
-                handle: |h|::Handle,
+                handle: |handles|::Handle,
                 bucket_slot: u64,
                 probe_steps: u64,
                 item_count: u64,
@@ -190,7 +190,7 @@ public machine hset_contains(
                 requires entry > 0u32
             {
                 let item_index: u64 = (entry - 1u32) as u64;
-                let selected_branch: bool8 = item_index < item_count && |h|::handle_eq(set.items[item_index], handle);
+                let selected_branch: bool8 = item_index < item_count && |handles|::handle_eq(set.items[item_index], handle);
                 transition selected_branch {
                     true -> true,
                     _ -> probe_contains(set, handle, (bucket_slot + 1u64) & HSET_BUCKET_MASK, probe_steps + 1u64, item_count)
@@ -202,10 +202,10 @@ public machine hset_contains(
 
 machine insert_bucket(
     set: @mutable HandleSet,
-    handle: |h|::Handle,
+    handle: |handles|::Handle,
     item_entry: u32
 ) -> bool8 {
-    let start_slot: u64 = |h|::handle_hash(handle) & HSET_BUCKET_MASK;
+    let start_slot: u64 = |handles|::handle_hash(handle) & HSET_BUCKET_MASK;
     probe_empty(set, start_slot, 0u64, item_entry)
 
     machine probe_empty(
@@ -322,7 +322,7 @@ machine spill_set(
             terminates by item_count - item_index
             requires item_index < item_count
         {
-            let item: |h|::Handle = set.items[item_index];
+            let item: |handles|::Handle = set.items[item_index];
             let selected_branch: bool8 = insert_bucket(set, item, (item_index + 1u64) as u32);
             transition selected_branch {
                 true -> rehash_all(set, item_index + 1u64, item_count),
@@ -334,7 +334,7 @@ machine spill_set(
 
 public machine hset_insert(
     set: @mutable HandleSet,
-    handle: |h|::Handle
+    handle: |handles|::Handle
 ) -> HandleInsertResult {
     let outcome: HandleInsertResult = match set.len > HSET_MAX_ITEMS {
         true -> HandleInsertResult { ok: false, inserted: false },
@@ -420,7 +420,7 @@ public machine hset_eq(
             terminates by item_count - item_index
             requires item_index < item_count
         {
-            let selected_branch: bool8 = |h|::handle_eq(left.items[item_index], right.items[item_index]);
+            let selected_branch: bool8 = |handles|::handle_eq(left.items[item_index], right.items[item_index]);
             transition selected_branch {
                 true -> check_same_order(left, right, item_index + 1u64, item_count),
                 _ -> false
@@ -467,7 +467,7 @@ public machine hset_eq(
 public machine hset_difference(
     left: @HandleSet,
     right: @HandleSet,
-    out: @mutable [|h|::Handle]
+    out: @mutable [|handles|::Handle]
 ) -> HandleCountResult {
     let outcome: HandleCountResult = match left.len <= HSET_MAX_ITEMS && right.len <= HSET_MAX_ITEMS {
         false -> HandleCountResult { ok: false, count: 0u64 },
@@ -507,7 +507,7 @@ public machine hset_difference(
             terminates by item_count - item_index
             requires item_index < item_count
         {
-            let candidate: |h|::Handle = left.items[item_index];
+            let candidate: |handles|::Handle = left.items[item_index];
             let next_count: u64 = match !hset_contains(right, candidate) {
                 true -> diff_count + 1u64,
                 _ -> diff_count
@@ -519,76 +519,76 @@ public machine hset_difference(
     machine scan(
         left: @HandleSet,
         right: @HandleSet,
-        out: @mutable [|h|::Handle],
+        output: @mutable [|handles|::Handle],
         item_index: u64,
         item_count: u64,
         written: u64
     ) -> HandleCountResult
-        requires item_index <= item_count && item_count <= HSET_MAX_ITEMS && written <= out.length
+        requires item_index <= item_count && item_count <= HSET_MAX_ITEMS && written <= output.length
         terminates by item_count - item_index
     {
         transition item_index < item_count {
-            true -> scan_advance(left, right, out, item_index, item_count, written),
+            true -> scan_advance(left, right, output, item_index, item_count, written),
             _ -> HandleCountResult { ok: true, count: written }
         }
 
         machine scan_advance(
             left: @HandleSet,
             right: @HandleSet,
-            out: @mutable [|h|::Handle],
+            output: @mutable [|handles|::Handle],
             item_index: u64,
             item_count: u64,
             written: u64
         ) -> HandleCountResult
-            requires item_index <= item_count && item_count <= HSET_MAX_ITEMS && written <= out.length
+            requires item_index <= item_count && item_count <= HSET_MAX_ITEMS && written <= output.length
             terminates by item_count - item_index
             requires item_index < item_count
         {
-            let candidate: |h|::Handle = left.items[item_index];
+            let candidate: |handles|::Handle = left.items[item_index];
             let selected_branch: bool8 = !hset_contains(right, candidate);
             transition selected_branch {
-                true -> scan_step_2(left, right, out, item_index, item_count, written, selected_branch, move candidate),
-                _ -> scan(left, right, out, item_index + 1u64, item_count, written)
+                true -> scan_step_2(left, right, output, item_index, item_count, written, selected_branch, move candidate),
+                _ -> scan(left, right, output, item_index + 1u64, item_count, written)
             }
 
             machine scan_step_2(
                 left: @HandleSet,
                 right: @HandleSet,
-                out: @mutable [|h|::Handle],
+                output: @mutable [|handles|::Handle],
                 item_index: u64,
                 item_count: u64,
                 written: u64,
                 selected_branch: bool8,
-                candidate: |h|::Handle
+                candidate: |handles|::Handle
             ) -> HandleCountResult
-                requires item_index <= item_count && item_count <= HSET_MAX_ITEMS && written <= out.length
+                requires item_index <= item_count && item_count <= HSET_MAX_ITEMS && written <= output.length
                 terminates by item_count - item_index
                 requires item_index < item_count
                 requires selected_branch
             {
-                transition written < out.length {
-                    true -> scan_step_3(left, right, out, item_index, item_count, written, selected_branch, move candidate),
+                transition written < output.length {
+                    true -> scan_step_3(left, right, output, item_index, item_count, written, selected_branch, move candidate),
                     _ -> HandleCountResult { ok: false, count: 0u64 }
                 }
 
                 machine scan_step_3(
                     left: @HandleSet,
                     right: @HandleSet,
-                    out: @mutable [|h|::Handle],
+                    output: @mutable [|handles|::Handle],
                     item_index: u64,
                     item_count: u64,
                     written: u64,
                     selected_branch: bool8,
-                    candidate: |h|::Handle
+                    candidate: |handles|::Handle
                 ) -> HandleCountResult
-                    requires item_index <= item_count && item_count <= HSET_MAX_ITEMS && written <= out.length
+                    requires item_index <= item_count && item_count <= HSET_MAX_ITEMS && written <= output.length
                     terminates by item_count - item_index
                     requires item_index < item_count
                     requires selected_branch
-                    requires written < out.length
+                    requires written < output.length
                 {
-                    out[written] = candidate;
-                    scan(left, right, out, item_index + 1u64, item_count, written + 1u64)
+                    output[written] = candidate;
+                    scan(left, right, output, item_index + 1u64, item_count, written + 1u64)
                 }
             }
         }
@@ -622,53 +622,53 @@ public machine hset_retain_max_index(
     machine compact(
         set: @mutable HandleSet,
         limit: u32,
-        read_idx: u64,
+        read_index: u64,
         count: u64,
-        write_idx: u64
+        write_index: u64
     ) -> u64
-        requires read_idx <= count && write_idx <= read_idx && count <= HSET_MAX_ITEMS
+        requires read_index <= count && write_index <= read_index && count <= HSET_MAX_ITEMS
         ensures result <= count
-        terminates by count - read_idx
+        terminates by count - read_index
     {
-        transition read_idx < count {
-            true -> compact_advance(set, limit, read_idx, count, write_idx),
-            _ -> write_idx
+        transition read_index < count {
+            true -> compact_advance(set, limit, read_index, count, write_index),
+            _ -> write_index
         }
 
         machine compact_advance(
             set: @mutable HandleSet,
             limit: u32,
-            read_idx: u64,
+            read_index: u64,
             count: u64,
-            write_idx: u64
+            write_index: u64
         ) -> u64
-            requires read_idx <= count && write_idx <= read_idx && count <= HSET_MAX_ITEMS
+            requires read_index <= count && write_index <= read_index && count <= HSET_MAX_ITEMS
             ensures result <= count
-            terminates by count - read_idx
-            requires read_idx < count
+            terminates by count - read_index
+            requires read_index < count
         {
-            let item: |h|::Handle = set.items[read_idx];
+            let item: |handles|::Handle = set.items[read_index];
             transition item.arena_index <= limit {
-                true -> compact_step_2(set, limit, read_idx, count, write_idx, move item),
-                _ -> compact(set, limit, read_idx + 1u64, count, write_idx)
+                true -> compact_step_2(set, limit, read_index, count, write_index, move item),
+                _ -> compact(set, limit, read_index + 1u64, count, write_index)
             }
 
             machine compact_step_2(
                 set: @mutable HandleSet,
                 limit: u32,
-                read_idx: u64,
+                read_index: u64,
                 count: u64,
-                write_idx: u64,
-                item: |h|::Handle
+                write_index: u64,
+                item: |handles|::Handle
             ) -> u64
-                requires read_idx <= count && write_idx <= read_idx && count <= HSET_MAX_ITEMS
+                requires read_index <= count && write_index <= read_index && count <= HSET_MAX_ITEMS
                 ensures result <= count
-                terminates by count - read_idx
-                requires read_idx < count
+                terminates by count - read_index
+                requires read_index < count
                 requires item.arena_index <= limit
             {
-                set.items[write_idx] = item;
-                compact(set, limit, read_idx + 1u64, count, write_idx + 1u64)
+                set.items[write_index] = item;
+                compact(set, limit, read_index + 1u64, count, write_index + 1u64)
             }
         }
     }
@@ -690,7 +690,7 @@ public machine hset_is_sorted_canonical(
     outcome
 
     machine canonical_key(
-        handle: |h|::Handle
+        handle: |handles|::Handle
     ) -> u64 {
         ((handle.arena_index as u64) << 32u64) | (handle.generation as u64)
     }
@@ -730,7 +730,7 @@ public machine hset_is_sorted_canonical(
 // Fails atomically without mutating `set` on capacity overflow or corrupted set length. Mirrors `HandleSet::extend`.
 public machine hset_extend_slice(
     set: @mutable HandleSet,
-    incoming: @[|h|::Handle]
+    incoming: @[|handles|::Handle]
 ) -> HandleCountResult {
     let outcome: HandleCountResult = match set.len > HSET_MAX_ITEMS {
         true -> HandleCountResult { ok: false, count: 0u64 },
@@ -758,8 +758,8 @@ public machine hset_extend_slice(
     outcome
 
     machine seen_earlier(
-        handles: @[|h|::Handle],
-        target: |h|::Handle,
+        handles: @[|handles|::Handle],
+        target: |handles|::Handle,
         scan_index: u64,
         limit: u64
     ) -> bool8
@@ -772,8 +772,8 @@ public machine hset_extend_slice(
         }
 
         machine seen_earlier_advance(
-            handles: @[|h|::Handle],
-            target: |h|::Handle,
+            handles: @[|handles|::Handle],
+            target: |handles|::Handle,
             scan_index: u64,
             limit: u64
         ) -> bool8
@@ -781,7 +781,7 @@ public machine hset_extend_slice(
             terminates by limit - scan_index
             requires scan_index < limit
         {
-            let selected_branch: bool8 = |h|::handle_eq(handles[scan_index], target);
+            let selected_branch: bool8 = |handles|::handle_eq(handles[scan_index], target);
             transition selected_branch {
                 true -> true,
                 _ -> seen_earlier(handles, target, scan_index + 1u64, limit)
@@ -791,7 +791,7 @@ public machine hset_extend_slice(
 
     machine new_handles_fit(
         set: @HandleSet,
-        handles: @[|h|::Handle],
+        handles: @[|handles|::Handle],
         handle_index: u64,
         new_count: u64,
         remaining: u64
@@ -806,7 +806,7 @@ public machine hset_extend_slice(
 
         machine new_handles_fit_advance(
             set: @HandleSet,
-            handles: @[|h|::Handle],
+            handles: @[|handles|::Handle],
             handle_index: u64,
             new_count: u64,
             remaining: u64
@@ -815,7 +815,7 @@ public machine hset_extend_slice(
             terminates by handles.length - handle_index
             requires handle_index < handles.length
         {
-            let candidate: |h|::Handle = handles[handle_index];
+            let candidate: |handles|::Handle = handles[handle_index];
             let selected_branch: bool8 = hset_contains(set, candidate) || seen_earlier(handles, candidate, 0u64, handle_index);
             transition selected_branch {
                 true -> new_handles_fit(set, handles, handle_index + 1u64, new_count, remaining),
@@ -824,7 +824,7 @@ public machine hset_extend_slice(
 
             machine new_handles_fit_step_2(
                 set: @HandleSet,
-                handles: @[|h|::Handle],
+                handles: @[|handles|::Handle],
                 handle_index: u64,
                 new_count: u64,
                 remaining: u64,
@@ -845,7 +845,7 @@ public machine hset_extend_slice(
 
     machine feed_all(
         set: @mutable HandleSet,
-        handles: @[|h|::Handle],
+        handles: @[|handles|::Handle],
         handle_index: u64,
         inserted_count: u64
     ) -> HandleCountResult
@@ -859,7 +859,7 @@ public machine hset_extend_slice(
 
         machine feed_all_advance(
             set: @mutable HandleSet,
-            handles: @[|h|::Handle],
+            handles: @[|handles|::Handle],
             handle_index: u64,
             inserted_count: u64
         ) -> HandleCountResult
@@ -875,7 +875,7 @@ public machine hset_extend_slice(
 
             machine feed_all_step_2(
                 set: @mutable HandleSet,
-                handles: @[|h|::Handle],
+                handles: @[|handles|::Handle],
                 handle_index: u64,
                 inserted_count: u64,
                 outcome: HandleInsertResult
@@ -900,8 +900,8 @@ public machine hset_extend_slice(
 // `HSET_MAX_ITEMS` or `out.length`.
 public machine unique_handles_in_order(
     scratch: @mutable HandleSet,
-    handles: @[|h|::Handle],
-    out: @mutable [|h|::Handle]
+    handles: @[|handles|::Handle],
+    out: @mutable [|handles|::Handle]
 ) -> HandleCountResult {
     hset_reset(scratch);
     let outcome: HandleCountResult = match feed(scratch, handles, 0u64) {
@@ -918,7 +918,7 @@ public machine unique_handles_in_order(
 
     machine feed(
         set: @mutable HandleSet,
-        handles: @[|h|::Handle],
+        handles: @[|handles|::Handle],
         handle_index: u64
     ) -> bool8
         requires handle_index <= handles.length
@@ -931,7 +931,7 @@ public machine unique_handles_in_order(
 
         machine feed_advance(
             set: @mutable HandleSet,
-            handles: @[|h|::Handle],
+            handles: @[|handles|::Handle],
             handle_index: u64
         ) -> bool8
             requires handle_index <= handles.length
@@ -948,7 +948,7 @@ public machine unique_handles_in_order(
 
     machine copy_out(
         set: @HandleSet,
-        output: @mutable [|h|::Handle],
+        output: @mutable [|handles|::Handle],
         item_index: u64,
         unique_count: u64
     ) -> u64
@@ -962,7 +962,7 @@ public machine unique_handles_in_order(
 
         machine copy_out_advance(
             set: @HandleSet,
-            output: @mutable [|h|::Handle],
+            output: @mutable [|handles|::Handle],
             item_index: u64,
             unique_count: u64
         ) -> u64
@@ -986,7 +986,7 @@ public data HandleSetView [copy] {
 }
 
 public machine hset_view_init(
-    items: @[|h|::Handle],
+    items: @[|handles|::Handle],
     buckets: @mutable [u32]
 ) -> HandleSetView {
     let is_pow2: bool8 = buckets.length >= 2u64 && ((buckets.length & (buckets.length - 1u64)) == 0u64);
@@ -1075,9 +1075,9 @@ public machine hset_view_clear(
 
 public machine hset_view_contains(
     view: @HandleSetView,
-    items: @[|h|::Handle],
+    items: @[|handles|::Handle],
     buckets: @[u32],
-    handle: |h|::Handle
+    handle: |handles|::Handle
 ) -> bool8 {
     let is_pow2: bool8 = view.bucket_cap >= 2u64 && ((view.bucket_cap & (view.bucket_cap - 1u64)) == 0u64);
     let outcome: bool8 = match view.len > 0u64 && view.len <= view.item_cap && view.len <= items.length {
@@ -1089,7 +1089,7 @@ public machine hset_view_contains(
                     match is_pow2 && view.bucket_cap <= buckets.length {
                         true -> {
                             let mask: u64 = view.bucket_cap - 1u64;
-                            let start_slot: u64 = |h|::handle_hash(handle) & mask;
+                            let start_slot: u64 = |handles|::handle_hash(handle) & mask;
                             probe_contains(items, buckets, handle, start_slot, 0u64, view.len, view.bucket_cap, mask)
                         },
                         _ -> false
@@ -1100,8 +1100,8 @@ public machine hset_view_contains(
     outcome
 
     machine scan_inline(
-        items: @[|h|::Handle],
-        handle: |h|::Handle,
+        items: @[|handles|::Handle],
+        handle: |handles|::Handle,
         item_index: u64,
         item_count: u64
     ) -> bool8
@@ -1114,8 +1114,8 @@ public machine hset_view_contains(
         }
 
         machine scan_inline_advance(
-            items: @[|h|::Handle],
-            handle: |h|::Handle,
+            items: @[|handles|::Handle],
+            handle: |handles|::Handle,
             item_index: u64,
             item_count: u64
         ) -> bool8
@@ -1123,7 +1123,7 @@ public machine hset_view_contains(
             terminates by item_count - item_index
             requires item_index < item_count
         {
-            let selected_branch: bool8 = |h|::handle_eq(items[item_index], handle);
+            let selected_branch: bool8 = |handles|::handle_eq(items[item_index], handle);
             transition selected_branch {
                 true -> true,
                 _ -> scan_inline(items, handle, item_index + 1u64, item_count)
@@ -1132,92 +1132,92 @@ public machine hset_view_contains(
     }
 
     machine probe_contains(
-        items: @[|h|::Handle],
+        items: @[|handles|::Handle],
         buckets: @[u32],
-        handle: |h|::Handle,
+        handle: |handles|::Handle,
         bucket_slot: u64,
         probe_steps: u64,
         item_count: u64,
-        bucket_cap: u64,
+        bucket_capacity: u64,
         mask: u64
     ) -> bool8
-        requires bucket_slot < bucket_cap && bucket_cap <= buckets.length
-        requires probe_steps <= bucket_cap && item_count <= items.length
-        requires mask == bucket_cap - 1u64
-        terminates by bucket_cap - probe_steps
+        requires bucket_slot < bucket_capacity && bucket_capacity <= buckets.length
+        requires probe_steps <= bucket_capacity && item_count <= items.length
+        requires mask == bucket_capacity - 1u64
+        terminates by bucket_capacity - probe_steps
     {
-        transition probe_steps < bucket_cap {
-            true -> probe_contains_advance(items, buckets, move handle, bucket_slot, probe_steps, item_count, bucket_cap, mask),
+        transition probe_steps < bucket_capacity {
+            true -> probe_contains_advance(items, buckets, move handle, bucket_slot, probe_steps, item_count, bucket_capacity, mask),
             _ -> false
         }
 
         machine probe_contains_advance(
-            items: @[|h|::Handle],
+            items: @[|handles|::Handle],
             buckets: @[u32],
-            handle: |h|::Handle,
+            handle: |handles|::Handle,
             bucket_slot: u64,
             probe_steps: u64,
             item_count: u64,
-            bucket_cap: u64,
+            bucket_capacity: u64,
             mask: u64
         ) -> bool8
-            requires bucket_slot < bucket_cap && bucket_cap <= buckets.length
-            requires probe_steps <= bucket_cap && item_count <= items.length
-            requires mask == bucket_cap - 1u64
-            terminates by bucket_cap - probe_steps
-            requires probe_steps < bucket_cap
+            requires bucket_slot < bucket_capacity && bucket_capacity <= buckets.length
+            requires probe_steps <= bucket_capacity && item_count <= items.length
+            requires mask == bucket_capacity - 1u64
+            terminates by bucket_capacity - probe_steps
+            requires probe_steps < bucket_capacity
         {
             let entry: u32 = buckets[bucket_slot];
             transition entry == 0u32 {
                 true -> false,
-                _ -> probe_contains_step_2(items, buckets, move handle, bucket_slot, probe_steps, item_count, bucket_cap, mask, entry)
+                _ -> probe_contains_step_2(items, buckets, move handle, bucket_slot, probe_steps, item_count, bucket_capacity, mask, entry)
             }
 
             machine probe_contains_step_2(
-                items: @[|h|::Handle],
+                items: @[|handles|::Handle],
                 buckets: @[u32],
-                handle: |h|::Handle,
+                handle: |handles|::Handle,
                 bucket_slot: u64,
                 probe_steps: u64,
                 item_count: u64,
-                bucket_cap: u64,
+                bucket_capacity: u64,
                 mask: u64,
                 entry: u32
             ) -> bool8
-                requires bucket_slot < bucket_cap && bucket_cap <= buckets.length
-                requires probe_steps <= bucket_cap && item_count <= items.length
-                requires mask == bucket_cap - 1u64
-                terminates by bucket_cap - probe_steps
-                requires probe_steps < bucket_cap
+                requires bucket_slot < bucket_capacity && bucket_capacity <= buckets.length
+                requires probe_steps <= bucket_capacity && item_count <= items.length
+                requires mask == bucket_capacity - 1u64
+                terminates by bucket_capacity - probe_steps
+                requires probe_steps < bucket_capacity
                 requires entry > 0u32
             {
                 let stored_index: u64 = (entry - 1u32) as u64;
                 transition stored_index < item_count {
-                    true -> probe_contains_step_3(items, buckets, move handle, bucket_slot, probe_steps, item_count, bucket_cap, mask, entry, stored_index),
+                    true -> probe_contains_step_3(items, buckets, move handle, bucket_slot, probe_steps, item_count, bucket_capacity, mask, entry, stored_index),
                     _ -> false
                 }
 
                 machine probe_contains_step_3(
-                    items: @[|h|::Handle],
+                    items: @[|handles|::Handle],
                     buckets: @[u32],
-                    handle: |h|::Handle,
+                    handle: |handles|::Handle,
                     bucket_slot: u64,
                     probe_steps: u64,
                     item_count: u64,
-                    bucket_cap: u64,
+                    bucket_capacity: u64,
                     mask: u64,
                     entry: u32,
                     stored_index: u64
                 ) -> bool8
-                    requires bucket_slot < bucket_cap && bucket_cap <= buckets.length
-                    requires probe_steps <= bucket_cap && item_count <= items.length
-                    requires mask == bucket_cap - 1u64
-                    terminates by bucket_cap - probe_steps
-                    requires probe_steps < bucket_cap
+                    requires bucket_slot < bucket_capacity && bucket_capacity <= buckets.length
+                    requires probe_steps <= bucket_capacity && item_count <= items.length
+                    requires mask == bucket_capacity - 1u64
+                    terminates by bucket_capacity - probe_steps
+                    requires probe_steps < bucket_capacity
                     requires entry > 0u32
                     requires stored_index < item_count
                 {
-                    let selected_branch: bool8 = |h|::handle_eq(items[stored_index], handle);
+                    let selected_branch: bool8 = |handles|::handle_eq(items[stored_index], handle);
                     transition selected_branch {
                         true -> true,
                         _ ->
@@ -1228,7 +1228,7 @@ public machine hset_view_contains(
                                 bucket_slot,
                                 probe_steps,
                                 item_count,
-                                bucket_cap,
+                                bucket_capacity,
                                 mask,
                                 entry,
                                 stored_index,
@@ -1237,30 +1237,30 @@ public machine hset_view_contains(
                     }
 
                     machine probe_contains_step_4(
-                        items: @[|h|::Handle],
+                        items: @[|handles|::Handle],
                         buckets: @[u32],
-                        handle: |h|::Handle,
+                        handle: |handles|::Handle,
                         bucket_slot: u64,
                         probe_steps: u64,
                         item_count: u64,
-                        bucket_cap: u64,
+                        bucket_capacity: u64,
                         mask: u64,
                         entry: u32,
                         stored_index: u64,
                         selected_branch: bool8
                     ) -> bool8
-                        requires bucket_slot < bucket_cap && bucket_cap <= buckets.length
-                        requires probe_steps <= bucket_cap && item_count <= items.length
-                        requires mask == bucket_cap - 1u64
-                        terminates by bucket_cap - probe_steps
-                        requires probe_steps < bucket_cap
+                        requires bucket_slot < bucket_capacity && bucket_capacity <= buckets.length
+                        requires probe_steps <= bucket_capacity && item_count <= items.length
+                        requires mask == bucket_capacity - 1u64
+                        terminates by bucket_capacity - probe_steps
+                        requires probe_steps < bucket_capacity
                         requires entry > 0u32
                         requires stored_index < item_count
                         requires !(selected_branch)
                     {
                         let next_slot: u64 = (bucket_slot + 1u64) & mask;
-                        transition next_slot < bucket_cap {
-                            true -> probe_contains(items, buckets, handle, next_slot, probe_steps + 1u64, item_count, bucket_cap, mask),
+                        transition next_slot < bucket_capacity {
+                            true -> probe_contains(items, buckets, handle, next_slot, probe_steps + 1u64, item_count, bucket_capacity, mask),
                             _ -> false
                         }
                     }
@@ -1273,14 +1273,14 @@ public machine hset_view_contains(
 machine hset_view_insert_bucket_entry(
     buckets: @mutable [u32],
     bucket_cap: u64,
-    handle: |h|::Handle,
+    handle: |handles|::Handle,
     item_index: u64
 ) -> bool8
     requires bucket_cap >= 2u64 && bucket_cap <= buckets.length
     requires item_index < 4294967295u64
 {
     let mask: u64 = bucket_cap - 1u64;
-    let start_slot: u64 = |h|::handle_hash(handle) & mask;
+    let start_slot: u64 = |handles|::handle_hash(handle) & mask;
     transition start_slot < bucket_cap {
         true -> probe_place(buckets, start_slot, 0u64, (item_index + 1u64) as u32, bucket_cap, mask),
         _ -> false
@@ -1291,16 +1291,16 @@ machine hset_view_insert_bucket_entry(
         bucket_slot: u64,
         probe_steps: u64,
         encoded_entry: u32,
-        bucket_cap: u64,
+        bucket_capacity: u64,
         mask: u64
     ) -> bool8
-        requires bucket_slot < bucket_cap && bucket_cap <= buckets.length
-        requires probe_steps <= bucket_cap
-        requires mask == bucket_cap - 1u64
-        terminates by bucket_cap - probe_steps
+        requires bucket_slot < bucket_capacity && bucket_capacity <= buckets.length
+        requires probe_steps <= bucket_capacity
+        requires mask == bucket_capacity - 1u64
+        terminates by bucket_capacity - probe_steps
     {
-        transition probe_steps < bucket_cap {
-            true -> probe_place_advance(buckets, bucket_slot, probe_steps, encoded_entry, bucket_cap, mask),
+        transition probe_steps < bucket_capacity {
+            true -> probe_place_advance(buckets, bucket_slot, probe_steps, encoded_entry, bucket_capacity, mask),
             _ -> false
         }
 
@@ -1309,18 +1309,18 @@ machine hset_view_insert_bucket_entry(
             bucket_slot: u64,
             probe_steps: u64,
             encoded_entry: u32,
-            bucket_cap: u64,
+            bucket_capacity: u64,
             mask: u64
         ) -> bool8
-            requires bucket_slot < bucket_cap && bucket_cap <= buckets.length
-            requires probe_steps <= bucket_cap
-            requires mask == bucket_cap - 1u64
-            terminates by bucket_cap - probe_steps
-            requires probe_steps < bucket_cap
+            requires bucket_slot < bucket_capacity && bucket_capacity <= buckets.length
+            requires probe_steps <= bucket_capacity
+            requires mask == bucket_capacity - 1u64
+            terminates by bucket_capacity - probe_steps
+            requires probe_steps < bucket_capacity
         {
             transition buckets[bucket_slot] == 0u32 {
-                true -> probe_place_step_2(buckets, bucket_slot, probe_steps, encoded_entry, bucket_cap, mask),
-                _ -> probe_place_step_3(buckets, bucket_slot, probe_steps, encoded_entry, bucket_cap, mask)
+                true -> probe_place_step_2(buckets, bucket_slot, probe_steps, encoded_entry, bucket_capacity, mask),
+                _ -> probe_place_step_3(buckets, bucket_slot, probe_steps, encoded_entry, bucket_capacity, mask)
             }
 
             machine probe_place_step_2(
@@ -1328,14 +1328,14 @@ machine hset_view_insert_bucket_entry(
                 bucket_slot: u64,
                 probe_steps: u64,
                 encoded_entry: u32,
-                bucket_cap: u64,
+                bucket_capacity: u64,
                 mask: u64
             ) -> bool8
-                requires bucket_slot < bucket_cap && bucket_cap <= buckets.length
-                requires probe_steps <= bucket_cap
-                requires mask == bucket_cap - 1u64
-                terminates by bucket_cap - probe_steps
-                requires probe_steps < bucket_cap
+                requires bucket_slot < bucket_capacity && bucket_capacity <= buckets.length
+                requires probe_steps <= bucket_capacity
+                requires mask == bucket_capacity - 1u64
+                terminates by bucket_capacity - probe_steps
+                requires probe_steps < bucket_capacity
                 requires buckets[bucket_slot] == 0u32
             {
                 buckets[bucket_slot] = encoded_entry;
@@ -1347,19 +1347,19 @@ machine hset_view_insert_bucket_entry(
                 bucket_slot: u64,
                 probe_steps: u64,
                 encoded_entry: u32,
-                bucket_cap: u64,
+                bucket_capacity: u64,
                 mask: u64
             ) -> bool8
-                requires bucket_slot < bucket_cap && bucket_cap <= buckets.length
-                requires probe_steps <= bucket_cap
-                requires mask == bucket_cap - 1u64
-                terminates by bucket_cap - probe_steps
-                requires probe_steps < bucket_cap
+                requires bucket_slot < bucket_capacity && bucket_capacity <= buckets.length
+                requires probe_steps <= bucket_capacity
+                requires mask == bucket_capacity - 1u64
+                terminates by bucket_capacity - probe_steps
+                requires probe_steps < bucket_capacity
                 requires buckets[bucket_slot] > 0u32
             {
                 let next_slot: u64 = (bucket_slot + 1u64) & mask;
-                transition next_slot < bucket_cap {
-                    true -> probe_place(buckets, next_slot, probe_steps + 1u64, encoded_entry, bucket_cap, mask),
+                transition next_slot < bucket_capacity {
+                    true -> probe_place(buckets, next_slot, probe_steps + 1u64, encoded_entry, bucket_capacity, mask),
                     _ -> false
                 }
             }
@@ -1368,7 +1368,7 @@ machine hset_view_insert_bucket_entry(
 }
 
 machine hset_view_rehash_all(
-    items: @[|h|::Handle],
+    items: @[|handles|::Handle],
     buckets: @mutable [u32],
     item_count: u64,
     bucket_cap: u64
@@ -1382,79 +1382,79 @@ machine hset_view_rehash_all(
     machine zero_buckets(
         buckets: @mutable [u32],
         bucket_index: u64,
-        bucket_cap: u64
+        bucket_capacity: u64
     )
-        requires bucket_index <= bucket_cap && bucket_cap <= buckets.length
-        terminates by bucket_cap - bucket_index
+        requires bucket_index <= bucket_capacity && bucket_capacity <= buckets.length
+        terminates by bucket_capacity - bucket_index
     {
-        transition bucket_index < bucket_cap {
-            true -> zero_buckets_advance(buckets, bucket_index, bucket_cap),
+        transition bucket_index < bucket_capacity {
+            true -> zero_buckets_advance(buckets, bucket_index, bucket_capacity),
             _ -> {}
         }
 
         machine zero_buckets_advance(
             buckets: @mutable [u32],
             bucket_index: u64,
-            bucket_cap: u64
+            bucket_capacity: u64
         )
-            requires bucket_index <= bucket_cap && bucket_cap <= buckets.length
-            terminates by bucket_cap - bucket_index
-            requires bucket_index < bucket_cap
+            requires bucket_index <= bucket_capacity && bucket_capacity <= buckets.length
+            terminates by bucket_capacity - bucket_index
+            requires bucket_index < bucket_capacity
         {
             buckets[bucket_index] = 0u32;
-            zero_buckets(buckets, bucket_index + 1u64, bucket_cap)
+            zero_buckets(buckets, bucket_index + 1u64, bucket_capacity)
         }
     }
 
     machine insert_all(
-        items: @[|h|::Handle],
+        items: @[|handles|::Handle],
         buckets: @mutable [u32],
         item_index: u64,
         item_count: u64,
-        bucket_cap: u64
+        bucket_capacity: u64
     ) -> bool8
         requires item_index <= item_count && item_count <= items.length
-        requires bucket_cap >= 2u64 && bucket_cap <= buckets.length
+        requires bucket_capacity >= 2u64 && bucket_capacity <= buckets.length
         terminates by item_count - item_index
     {
         transition item_index < item_count {
-            true -> insert_all_advance(items, buckets, item_index, item_count, bucket_cap),
+            true -> insert_all_advance(items, buckets, item_index, item_count, bucket_capacity),
             _ -> true
         }
 
         machine insert_all_advance(
-            items: @[|h|::Handle],
+            items: @[|handles|::Handle],
             buckets: @mutable [u32],
             item_index: u64,
             item_count: u64,
-            bucket_cap: u64
+            bucket_capacity: u64
         ) -> bool8
             requires item_index <= item_count && item_count <= items.length
-            requires bucket_cap >= 2u64 && bucket_cap <= buckets.length
+            requires bucket_capacity >= 2u64 && bucket_capacity <= buckets.length
             terminates by item_count - item_index
             requires item_index < item_count
         {
             transition item_index < 4294967295u64 {
-                true -> insert_all_step_2(items, buckets, item_index, item_count, bucket_cap),
+                true -> insert_all_step_2(items, buckets, item_index, item_count, bucket_capacity),
                 _ -> false
             }
 
             machine insert_all_step_2(
-                items: @[|h|::Handle],
+                items: @[|handles|::Handle],
                 buckets: @mutable [u32],
                 item_index: u64,
                 item_count: u64,
-                bucket_cap: u64
+                bucket_capacity: u64
             ) -> bool8
                 requires item_index <= item_count && item_count <= items.length
-                requires bucket_cap >= 2u64 && bucket_cap <= buckets.length
+                requires bucket_capacity >= 2u64 && bucket_capacity <= buckets.length
                 terminates by item_count - item_index
                 requires item_index < item_count
                 requires item_index < 4294967295u64
             {
-                let selected_branch: bool8 = hset_view_insert_bucket_entry(buckets, bucket_cap, items[item_index], item_index);
+                let selected_branch: bool8 = hset_view_insert_bucket_entry(buckets, bucket_capacity, items[item_index], item_index);
                 transition selected_branch {
-                    true -> insert_all(items, buckets, item_index + 1u64, item_count, bucket_cap),
+                    true -> insert_all(items, buckets, item_index + 1u64, item_count, bucket_capacity),
                     _ -> false
                 }
             }
@@ -1466,9 +1466,9 @@ machine hset_view_rehash_all(
 // backing slices are exhausted (caller should call `hset_view_grow` and retry).
 public machine hset_view_insert(
     view: @mutable HandleSetView,
-    items: @mutable [|h|::Handle],
+    items: @mutable [|handles|::Handle],
     buckets: @mutable [u32],
-    handle: |h|::Handle
+    handle: |handles|::Handle
 ) -> HandleInsertResult {
     let is_pow2: bool8 = view.bucket_cap >= 2u64 && ((view.bucket_cap & (view.bucket_cap - 1u64)) == 0u64);
     let outcome: HandleInsertResult = match view.item_cap > 0u64 && view.item_cap <= items.length && view.len <= view.item_cap && is_pow2 && view.bucket_cap <= buckets.length {
@@ -1541,8 +1541,8 @@ public machine hset_view_insert(
 // power-of-two `new_buckets`, rehashing if spilled. Fails closed on invalid sizes.
 public machine hset_view_grow(
     view: @mutable HandleSetView,
-    old_items: @[|h|::Handle],
-    new_items: @mutable [|h|::Handle],
+    old_items: @[|handles|::Handle],
+    new_items: @mutable [|handles|::Handle],
     new_buckets: @mutable [u32]
 ) -> bool8 {
     let new_pow2: bool8 = new_buckets.length >= 2u64 && ((new_buckets.length & (new_buckets.length - 1u64)) == 0u64);
@@ -1572,8 +1572,8 @@ public machine hset_view_grow(
     outcome
 
     machine copy_items(
-        source: @[|h|::Handle],
-        destination: @mutable [|h|::Handle],
+        source: @[|handles|::Handle],
+        destination: @mutable [|handles|::Handle],
         item_index: u64,
         item_count: u64
     )
@@ -1586,8 +1586,8 @@ public machine hset_view_grow(
         }
 
         machine copy_items_advance(
-            source: @[|h|::Handle],
-            destination: @mutable [|h|::Handle],
+            source: @[|handles|::Handle],
+            destination: @mutable [|handles|::Handle],
             item_index: u64,
             item_count: u64
         )

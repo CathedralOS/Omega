@@ -1,5 +1,5 @@
 use {lowered_program_names}/lowered_types.omg;
-use {lowered_program_names}/lowered_program_ir.omg as lpir;
+use {lowered_program_names}/lowered_program_ir.omg as lowered_program;
 use {checked_program}/checked_program_verdict.omg as cverdict;
 use {stage06_proof_counterexample}/known_bits.omg as s6_kb;
 use engine/check_workspace.omg;
@@ -24,7 +24,7 @@ machine common_bits(
 }
 
 machine jump_facts(
-    program: @|lpir|::LoweredProgram,
+    program: @|lowered_program|::LoweredProgram,
     facts: @|lowered_types|::LoweredTypes,
     workspace: @|check_workspace|::MachineCheckWorkspace,
     verdict: @|cverdict|::CheckedProgramVerdict,
@@ -34,11 +34,13 @@ machine jump_facts(
     let outcome: ArgumentFacts = match slot < program.blocks.length {
         false -> ArgumentFacts { .. },
         true -> {
-            let jump: |lpir|::LoweredBlock = |lpir|::blocks_at(program, slot);
+            let jump: |lowered_program|::LoweredBlock = |lowered_program|::blocks_at(program, slot);
             let value: u64 = jump.term_val_a as u64;
-            match jump.terminator_kind == |lpir|::TERM_JUMP && value > 0 && value <= program.inst_count as u64 && value <= program.insts.length
-                    && value <= |cverdict|::MAX_CHECKED_VALUES && |cverdict|::range_known_at(verdict, value - 1) && (|lpir|::insts_at(program, value - 1).type_id == ty
-                    || |scalar_facts|::unwrap_integer_carrier(@facts.pool, |lpir|::insts_at(program, value - 1).type_id as u32) == |scalar_facts|::unwrap_integer_carrier(
+            match jump.terminator_kind == |lowered_program|::TERM_JUMP && value > 0 && value <= program.inst_count as u64 && value <= program.insts.length
+                    && value <= |cverdict|::MAX_CHECKED_VALUES && |cverdict|::range_known_at(verdict, value - 1) && (|lowered_program|::insts_at(
+                    program,
+                    value - 1
+                ).type_id == ty || |scalar_facts|::unwrap_integer_carrier(@facts.pool, |lowered_program|::insts_at(program, value - 1).type_id as u32) == |scalar_facts|::unwrap_integer_carrier(
                     @facts.pool,
                     ty
                 )) {
@@ -57,7 +59,7 @@ machine jump_facts(
 // Every feasible predecessor jumping into a block parameter must pass an
 // incoming value whose type is compatible with the block parameter's type.
 machine check_block_param_types(
-    program: @|lpir|::LoweredProgram,
+    program: @|lowered_program|::LoweredProgram,
     facts: @|lowered_types|::LoweredTypes,
     workspace: @|check_workspace|::MachineCheckWorkspace,
     first: u32,
@@ -84,17 +86,17 @@ machine check_block_param_types(
                     let pred_slot: u64 = (first as u64) + source;
                     match pred_slot < program.blocks.length {
                         true -> {
-                            let pred_blk: |lpir|::LoweredBlock = |lpir|::blocks_at(program, pred_slot);
-                            let incoming_id: u32 = pred_blk.term_val_a;
+                            let predecessor_block: |lowered_program|::LoweredBlock = |lowered_program|::blocks_at(program, pred_slot);
+                            let incoming_id: u32 = predecessor_block.term_val_a;
                             let incoming_slot: u64 = (incoming_id as u64) -| 1u64;
-                            match pred_blk.terminator_kind == |lpir|::TERM_JUMP && incoming_id != 0u32 && incoming_slot < program.insts.length {
+                            match predecessor_block.terminator_kind == |lowered_program|::TERM_JUMP && incoming_id != 0u32 && incoming_slot < program.insts.length {
                                 true -> {
-                                    let incoming_ty: u32 = |lpir|::insts_at(program, incoming_slot).type_id as u32;
-                                    let same_untyped_policy: bool8 = expected_ty == incoming_ty || (|lowered_types|::type_kind(@facts.pool, expected_ty) == |lowered_types|::TY_KIND_POLICY_INTEGER
+                                    let incoming_type: u32 = |lowered_program|::insts_at(program, incoming_slot).type_id as u32;
+                                    let same_untyped_policy: bool8 = expected_ty == incoming_type || (|lowered_types|::type_kind(@facts.pool, expected_ty) == |lowered_types|::TY_KIND_POLICY_INTEGER
                                         && |lowered_types|::type_kind(@facts.pool, |lowered_types|::type_data_a(@facts.pool, expected_ty)) == |lowered_types|::TY_KIND_UNTYPED_INT
-                                        && |lowered_types|::type_kind(@facts.pool, incoming_ty) == |lowered_types|::TY_KIND_UNTYPED_INT);
-                                    match expected_ty != |lowered_types|::TYPE_NONE && incoming_ty != |lowered_types|::TYPE_NONE && !same_untyped_policy
-                                            && !|lowered_types|::runtime_types_compatible(facts, expected_ty, incoming_ty) {
+                                        && |lowered_types|::type_kind(@facts.pool, incoming_type) == |lowered_types|::TY_KIND_UNTYPED_INT);
+                                    match expected_ty != |lowered_types|::TYPE_NONE && incoming_type != |lowered_types|::TYPE_NONE && !same_untyped_policy
+                                            && !|lowered_types|::runtime_types_compatible(facts, expected_ty, incoming_type) {
                                         true ->
                                             |cverdict|::record_refusal(
                                                 verdict,
@@ -102,7 +104,7 @@ machine check_block_param_types(
                                                 machine_idx,
                                                 block_idx,
                                                 inst_id,
-                                                incoming_ty
+                                                incoming_type
                                             ),
                                         false -> {}
                                     };
@@ -124,7 +126,7 @@ machine check_block_param_types(
 // reverse postorder its arguments have already passed the terminator SSA
 // check. An absent or unbounded arrival prevents a proof on the join.
 machine argument_bounds(
-    program: @|lpir|::LoweredProgram,
+    program: @|lowered_program|::LoweredProgram,
     facts: @|lowered_types|::LoweredTypes,
     workspace: @|check_workspace|::MachineCheckWorkspace,
     verdict: @|cverdict|::CheckedProgramVerdict,
@@ -172,7 +174,7 @@ machine argument_bounds(
 }
 
 machine argument_collection_length(
-    program: @|lpir|::LoweredProgram,
+    program: @|lowered_program|::LoweredProgram,
     workspace: @|check_workspace|::MachineCheckWorkspace,
     first: u32,
     edge: u64,
@@ -192,19 +194,22 @@ machine argument_collection_length(
                     match |check_workspace|::block_checked_at(workspace, source) && !|check_workspace|::normal_entry_at(workspace, source) {
                         true -> argument_collection_length(program, workspace, first, edge + 1u64, end, result),
                         false -> {
-                            let pred: u64 = (first as u64) + source;
-                            match |check_workspace|::block_checked_at(workspace, source) && pred < program.blocks.length && |lpir|::blocks_at(program, pred).terminator_kind == |lpir|::TERM_JUMP {
+                            let predecessor: u64 = (first as u64) + source;
+                            match |check_workspace|::block_checked_at(workspace, source) && predecessor < program.blocks.length && |lowered_program|::blocks_at(
+                                    program,
+                                    predecessor
+                                ).terminator_kind == |lowered_program|::TERM_JUMP {
                                 false -> |cverdict|::Interval { .. },
                                 true -> {
-                                    let arg_id: u64 = |lpir|::blocks_at(program, pred).term_val_a as u64;
-                                    match arg_id > 0u64 {
+                                    let argument_id: u64 = |lowered_program|::blocks_at(program, predecessor).term_val_a as u64;
+                                    match argument_id > 0u64 {
                                         false -> |cverdict|::Interval { .. },
                                         true -> {
-                                            let arg_slot: u64 = arg_id - 1u64;
-                                            match |check_workspace|::inst_slot_in_window(workspace, arg_slot) {
+                                            let argument_slot: u64 = argument_id - 1u64;
+                                            match |check_workspace|::inst_slot_in_window(workspace, argument_slot) {
                                                 false -> |cverdict|::Interval { .. },
                                                 true -> {
-                                                    let incoming: |cverdict|::Interval = |check_workspace|::collection_length_at(workspace, arg_slot);
+                                                    let incoming: |cverdict|::Interval = |check_workspace|::collection_length_at(workspace, argument_slot);
                                                     match incoming.known {
                                                         false -> |cverdict|::Interval { .. },
                                                         true -> {

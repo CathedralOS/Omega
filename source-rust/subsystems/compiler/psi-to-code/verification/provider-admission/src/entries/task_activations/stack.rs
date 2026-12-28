@@ -326,24 +326,24 @@ pub(super) fn compose_task_stack_demand(
 }
 
 fn compose_retained_frame(
-    frame_idx: usize,
+    frame_index: usize,
     frames: &[(u64, ValidatedTaskStackFrameSummary)],
     totals: &mut [Option<(u64, u64)>],
 ) -> Result<(u64, u64), TaskPlanDiagnostic> {
-    if let Some(result) = totals[frame_idx] {
+    if let Some(result) = totals[frame_index] {
         return Ok(result);
     }
-    let summary = frames[frame_idx].1.summary();
+    let summary = frames[frame_index].1.summary();
     let local = summary.local_bytes;
     let mut peak = local;
     let mut alignment = summary.alignment;
     for &call in &summary.calls {
-        let callee_idx =
+        let callee_index =
             find_frame_index(frames, call).expect("checked endpoint validation ran above");
-        if !frames[callee_idx].1.summary().may_suspend {
+        if !frames[callee_index].1.summary().may_suspend {
             continue;
         }
-        let (child_bytes, child_alignment) = compose_retained_frame(callee_idx, frames, totals)?;
+        let (child_bytes, child_alignment) = compose_retained_frame(callee_index, frames, totals)?;
         let child_base = align_up(local, child_alignment)?;
         let child_peak = child_base.checked_add(child_bytes).ok_or_else(|| {
             TaskPlanDiagnostic("task retained WCSU composition addition overflowed".into())
@@ -352,54 +352,54 @@ fn compose_retained_frame(
         alignment = alignment.max(child_alignment);
     }
     let result = (peak, alignment);
-    totals[frame_idx] = Some(result);
+    totals[frame_index] = Some(result);
     Ok(result)
 }
 
 // DFS reachability and cycle check: both non-lowered recursion and unreachable
 // frames fail closed because WCSU composition requires a rooted DAG.
 fn collect_reachable(
-    frame_idx: usize,
+    frame_index: usize,
     frames: &[(u64, ValidatedTaskStackFrameSummary)],
     visiting: &mut [bool],
     reachable: &mut [bool],
 ) -> Result<(), TaskPlanDiagnostic> {
-    if reachable[frame_idx] {
+    if reachable[frame_index] {
         return Ok(());
     }
-    if visiting[frame_idx] {
+    if visiting[frame_index] {
         return Err(TaskPlanDiagnostic::new(format!(
             "task WCSU graph contains a non-lowered call cycle through frame 0x{:016x}",
-            frames[frame_idx].0
+            frames[frame_index].0
         )));
     }
-    visiting[frame_idx] = true;
-    for &call in &frames[frame_idx].1.summary().calls {
-        let callee_idx =
+    visiting[frame_index] = true;
+    for &call in &frames[frame_index].1.summary().calls {
+        let callee_index =
             find_frame_index(frames, call).expect("checked endpoint validation ran above");
-        collect_reachable(callee_idx, frames, visiting, reachable)?;
+        collect_reachable(callee_index, frames, visiting, reachable)?;
     }
-    visiting[frame_idx] = false;
-    reachable[frame_idx] = true;
+    visiting[frame_index] = false;
+    reachable[frame_index] = true;
     Ok(())
 }
 
 fn compose_frame(
-    frame_idx: usize,
+    frame_index: usize,
     frames: &[(u64, ValidatedTaskStackFrameSummary)],
     memo: &mut [Option<(u64, u64)>],
 ) -> Result<(u64, u64), TaskPlanDiagnostic> {
-    if let Some(result) = memo[frame_idx] {
+    if let Some(result) = memo[frame_index] {
         return Ok(result);
     }
-    let summary = frames[frame_idx].1.summary();
+    let summary = frames[frame_index].1.summary();
     let local = summary.local_bytes;
     let mut peak = local;
     let mut alignment = summary.alignment;
     for &call in &summary.calls {
-        let callee_idx =
+        let callee_index =
             find_frame_index(frames, call).expect("checked endpoint validation ran above");
-        let (child_bytes, child_alignment) = compose_frame(callee_idx, frames, memo)?;
+        let (child_bytes, child_alignment) = compose_frame(callee_index, frames, memo)?;
         let child_base = align_up(local, child_alignment)?;
         let child_peak = child_base.checked_add(child_bytes).ok_or_else(|| {
             TaskPlanDiagnostic("task WCSU composition addition overflowed".into())
@@ -408,7 +408,7 @@ fn compose_frame(
         alignment = alignment.max(child_alignment);
     }
     let result = (peak, alignment);
-    memo[frame_idx] = Some(result);
+    memo[frame_index] = Some(result);
     Ok(result)
 }
 

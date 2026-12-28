@@ -138,8 +138,8 @@ pub mod fs {
             ));
         }
         let mut target_parts = Vec::new();
-        for comp in target.components() {
-            match comp {
+        for component in target.components() {
+            match component {
                 Component::CurDir => {}
                 Component::ParentDir => target_parts.push(OsString::from("..")),
                 Component::Normal(part) => target_parts.push(part.to_os_string()),
@@ -175,8 +175,8 @@ pub mod fs {
     pub(super) fn validate_relative_path(path: &Path) -> io::Result<ValidatedPath<'_>> {
         let mut parents = Vec::new();
         let mut leaf: Option<&std::ffi::OsStr> = None;
-        for comp in path.components() {
-            match comp {
+        for component in path.components() {
+            match component {
                 Component::CurDir => {}
                 Component::Normal(part) => {
                     if part.is_empty() {
@@ -555,7 +555,7 @@ pub mod fs {
                         other.volume_serial_number(),
                         other.file_index(),
                     ),
-                    (Some(lv), Some(li), Some(rv), Some(ri)) if lv == rv && li == ri
+                    (Some(left_volume), Some(left_index), Some(right_volume), Some(right_index)) if left_volume == right_volume && left_index == right_index
                 )
             }
         }
@@ -584,8 +584,8 @@ pub mod fs {
             self.0.set_len(size)
         }
 
-        pub fn set_permissions(&self, perm: Permissions) -> io::Result<()> {
-            imp::set_file_permissions(&self.0, perm.0)
+        pub fn set_permissions(&self, permissions: Permissions) -> io::Result<()> {
+            imp::set_file_permissions(&self.0, permissions.0)
         }
 
         pub fn set_times(&self, times: std::fs::FileTimes) -> io::Result<()> {
@@ -771,9 +771,9 @@ pub mod fs {
         }
 
         pub fn open(&self, path: impl AsRef<Path>) -> io::Result<File> {
-            let mut opts = OpenOptions::new();
-            opts.read(true);
-            self.open_with(path, &opts)
+            let mut open_options = OpenOptions::new();
+            open_options.read(true);
+            self.open_with(path, &open_options)
         }
 
         pub fn open_with(&self, path: impl AsRef<Path>, options: &OpenOptions) -> io::Result<File> {
@@ -851,8 +851,12 @@ pub mod fs {
             self.metadata(path).is_ok()
         }
 
-        pub fn set_permissions(&self, path: impl AsRef<Path>, perm: Permissions) -> io::Result<()> {
-            self.0.set_permissions(path.as_ref(), perm.0)
+        pub fn set_permissions(
+            &self,
+            path: impl AsRef<Path>,
+            permissions: Permissions,
+        ) -> io::Result<()> {
+            self.0.set_permissions(path.as_ref(), permissions.0)
         }
 
         pub fn remove_file(&self, path: impl AsRef<Path>) -> io::Result<()> {
@@ -874,20 +878,23 @@ pub mod fs {
         pub fn rename(
             &self,
             from: impl AsRef<Path>,
-            to_dir: &Self,
+            to_directory: &Self,
             to: impl AsRef<Path>,
         ) -> io::Result<()> {
-            self.0.rename(from.as_ref(), &to_dir.0, to.as_ref())
+            self.0.rename(from.as_ref(), &to_directory.0, to.as_ref())
         }
 
         pub fn hard_link(
             &self,
-            src_path: impl AsRef<Path>,
-            dst_dir: &Self,
-            dst_path: impl AsRef<Path>,
+            source_path: impl AsRef<Path>,
+            destination_directory: &Self,
+            destination_path: impl AsRef<Path>,
         ) -> io::Result<()> {
-            self.0
-                .hard_link(src_path.as_ref(), &dst_dir.0, dst_path.as_ref())
+            self.0.hard_link(
+                source_path.as_ref(),
+                &destination_directory.0,
+                destination_path.as_ref(),
+            )
         }
 
         pub fn read_link_contents(&self, path: impl AsRef<Path>) -> io::Result<PathBuf> {
@@ -923,8 +930,8 @@ pub mod fs {
             }
 
             let mut queue: VecDeque<OsString> = VecDeque::new();
-            for comp in path.components() {
-                match comp {
+            for component in path.components() {
+                match component {
                     Component::CurDir => {}
                     Component::ParentDir => queue.push_back(OsString::from("..")),
                     Component::Normal(part) => queue.push_back(part.to_os_string()),
@@ -960,8 +967,8 @@ pub mod fs {
                 }
                 candidate.push(&part);
 
-                let meta = self.symlink_metadata(&candidate)?;
-                if meta.is_symlink() {
+                let metadata = self.symlink_metadata(&candidate)?;
+                if metadata.is_symlink() {
                     symlinks_followed += 1;
                     if symlinks_followed > MAX_SYMLINK_HOPS {
                         return Err(io::Error::new(
@@ -973,7 +980,7 @@ pub mod fs {
                     candidate.pop();
                     push_confined_symlink_target(&target, &mut queue)?;
                 } else {
-                    if !queue.is_empty() && !meta.is_dir() {
+                    if !queue.is_empty() && !metadata.is_dir() {
                         return Err(io::Error::new(
                             io::ErrorKind::NotADirectory,
                             "path component is not a directory",
@@ -1033,15 +1040,15 @@ pub mod fs {
 
     #[cfg(windows)]
     impl From<Dir> for std::os::windows::io::OwnedHandle {
-        fn from(dir: Dir) -> Self {
-            dir.0.into_owned_handle()
+        fn from(directory: Dir) -> Self {
+            directory.0.into_owned_handle()
         }
     }
 
     #[cfg(unix)]
     impl From<Dir> for std::os::fd::OwnedFd {
-        fn from(dir: Dir) -> Self {
-            dir.0.into_owned_fd()
+        fn from(directory: Dir) -> Self {
+            directory.0.into_owned_fd()
         }
     }
 
@@ -1054,62 +1061,79 @@ pub mod fs {
         #[test]
         fn capability_dir_rejects_parent_and_absolute_escapes() {
             let test_directory = TemporaryDirectory::create("capability-escape", false).unwrap();
-            let dir =
+            let directory =
                 Dir::open_ambient_dir(test_directory.path(), super::super::ambient_authority())
                     .unwrap();
-            for bad in ["../outside", "a/../../outside", "/etc/passwd"] {
-                assert!(dir.open_dir_nofollow(bad).is_err(), "must reject {bad}");
-                assert!(dir.symlink_metadata(bad).is_err(), "must reject {bad}");
-                assert!(dir.canonicalize(bad).is_err(), "must reject {bad}");
-                let mut opts = OpenOptions::new();
-                opts.read(true).follow(FollowSymlinks::No);
-                assert!(dir.open_with(bad, &opts).is_err(), "must reject {bad}");
+            for invalid_path in ["../outside", "a/../../outside", "/etc/passwd"] {
+                assert!(
+                    directory.open_dir_nofollow(invalid_path).is_err(),
+                    "must reject {invalid_path}"
+                );
+                assert!(
+                    directory.symlink_metadata(invalid_path).is_err(),
+                    "must reject {invalid_path}"
+                );
+                assert!(
+                    directory.canonicalize(invalid_path).is_err(),
+                    "must reject {invalid_path}"
+                );
+                let mut open_options = OpenOptions::new();
+                open_options.read(true).follow(FollowSymlinks::No);
+                assert!(
+                    directory.open_with(invalid_path, &open_options).is_err(),
+                    "must reject {invalid_path}"
+                );
             }
         }
 
         #[test]
         fn capability_dir_round_trips_files_links_renames_and_recursive_removal() {
             let test_directory = TemporaryDirectory::create("capability-ops", false).unwrap();
-            let dir =
+            let directory =
                 Dir::open_ambient_dir(test_directory.path(), super::super::ambient_authority())
                     .unwrap();
-            dir.create_dir_all("nested/child").unwrap();
-            let sub = dir.open_dir_nofollow("nested/child").unwrap();
+            directory.create_dir_all("nested/child").unwrap();
+            let subdirectory = directory.open_dir_nofollow("nested/child").unwrap();
             let mut create = OpenOptions::new();
             create
                 .read(true)
                 .write(true)
                 .create_new(true)
                 .follow(FollowSymlinks::No);
-            let mut file = sub.open_with("alpha.bin", &create).unwrap();
+            let mut file = subdirectory.open_with("alpha.bin", &create).unwrap();
             file.write_all(b"hello capability").unwrap();
             file.sync_all().unwrap();
-            let meta_a = file.metadata().unwrap();
+            let file_metadata = file.metadata().unwrap();
             drop(file);
 
-            sub.hard_link("alpha.bin", &sub, "beta.bin").unwrap();
-            let meta_b = sub.symlink_metadata("beta.bin").unwrap();
-            assert!(meta_a.same_identity(&meta_b));
+            subdirectory
+                .hard_link("alpha.bin", &subdirectory, "beta.bin")
+                .unwrap();
+            let hard_link_metadata = subdirectory.symlink_metadata("beta.bin").unwrap();
+            assert!(file_metadata.same_identity(&hard_link_metadata));
 
-            sub.rename("beta.bin", &sub, "gamma.bin").unwrap();
-            assert!(sub.symlink_metadata("beta.bin").is_err());
+            subdirectory
+                .rename("beta.bin", &subdirectory, "gamma.bin")
+                .unwrap();
+            assert!(subdirectory.symlink_metadata("beta.bin").is_err());
             let mut read_back = String::new();
-            sub.open("gamma.bin")
+            subdirectory
+                .open("gamma.bin")
                 .unwrap()
                 .read_to_string(&mut read_back)
                 .unwrap();
             assert_eq!(read_back, "hello capability");
 
-            let names: Vec<OsString> = sub
+            let names: Vec<OsString> = subdirectory
                 .entries()
                 .unwrap()
-                .map(|e| e.unwrap().file_name())
+                .map(|entry| entry.unwrap().file_name())
                 .collect();
             assert_eq!(names.len(), 2);
 
-            let nested = dir.open_dir_nofollow("nested").unwrap();
+            let nested = directory.open_dir_nofollow("nested").unwrap();
             nested.remove_open_dir_all().unwrap();
-            assert!(dir.symlink_metadata("nested").is_err());
+            assert!(directory.symlink_metadata("nested").is_err());
         }
 
         #[cfg(unix)]
@@ -1117,39 +1141,47 @@ pub mod fs {
         fn canonicalize_resolves_nested_symlinks_and_rejects_escapes_and_loops() {
             let test_directory =
                 TemporaryDirectory::create("capability-canonicalize", false).unwrap();
-            let dir =
+            let directory =
                 Dir::open_ambient_dir(test_directory.path(), super::super::ambient_authority())
                     .unwrap();
-            dir.create_dir_all("alpha/beta").unwrap();
+            directory.create_dir_all("alpha/beta").unwrap();
             let mut create = OpenOptions::new();
             create.write(true).create_new(true);
-            drop(dir.open_with("alpha/beta/target.txt", &create).unwrap());
-            dir.symlink_file("beta/target.txt", "alpha/link.txt")
+            drop(
+                directory
+                    .open_with("alpha/beta/target.txt", &create)
+                    .unwrap(),
+            );
+            directory
+                .symlink_file("beta/target.txt", "alpha/link.txt")
                 .unwrap();
-            dir.symlink_file("../link.txt", "alpha/beta/back_link.txt")
+            directory
+                .symlink_file("../link.txt", "alpha/beta/back_link.txt")
                 .unwrap();
-            dir.symlink_file("../../outside.txt", "alpha/escape.txt")
+            directory
+                .symlink_file("../../outside.txt", "alpha/escape.txt")
                 .unwrap();
-            dir.symlink_file("loop_b", "loop_a").unwrap();
-            dir.symlink_file("loop_a", "loop_b").unwrap();
+            directory.symlink_file("loop_b", "loop_a").unwrap();
+            directory.symlink_file("loop_a", "loop_b").unwrap();
 
-            assert_eq!(dir.canonicalize(".").unwrap(), PathBuf::from("."));
+            assert_eq!(directory.canonicalize(".").unwrap(), PathBuf::from("."));
             assert_eq!(
-                dir.canonicalize("alpha/beta/..").unwrap(),
+                directory.canonicalize("alpha/beta/..").unwrap(),
                 PathBuf::from("alpha")
             );
             assert_eq!(
-                dir.canonicalize("alpha/beta/back_link.txt").unwrap(),
+                directory.canonicalize("alpha/beta/back_link.txt").unwrap(),
                 PathBuf::from("alpha/beta/target.txt")
             );
-            assert!(dir.canonicalize("alpha/escape.txt").is_err());
-            assert!(dir.canonicalize("loop_a").is_err());
+            assert!(directory.canonicalize("alpha/escape.txt").is_err());
+            assert!(directory.canonicalize("loop_a").is_err());
             assert_eq!(
-                dir.canonicalize("").unwrap_err().kind(),
+                directory.canonicalize("").unwrap_err().kind(),
                 io::ErrorKind::NotFound
             );
             assert_eq!(
-                dir.canonicalize("alpha/beta/target.txt/..")
+                directory
+                    .canonicalize("alpha/beta/target.txt/..")
                     .unwrap_err()
                     .kind(),
                 io::ErrorKind::NotADirectory
@@ -1164,73 +1196,92 @@ pub mod fs {
             let test_directory =
                 TemporaryDirectory::create("capability-symlink-confinement", false).unwrap();
             let root_path = test_directory.path().join("root");
-            let outside_dir = test_directory.path().join("outside");
-            let outside_file = outside_dir.join("secret.txt");
-            let outside_new = outside_dir.join("created.txt");
+            let outside_directory = test_directory.path().join("outside");
+            let outside_file = outside_directory.join("secret.txt");
+            let outside_new = outside_directory.join("created.txt");
             std::fs::create_dir_all(&root_path).unwrap();
-            std::fs::create_dir_all(&outside_dir).unwrap();
+            std::fs::create_dir_all(&outside_directory).unwrap();
             std::fs::write(&outside_file, b"outside secret").unwrap();
             std::fs::set_permissions(&outside_file, std::fs::Permissions::from_mode(0o600))
                 .unwrap();
 
-            let dir = Dir::open_ambient_dir(&root_path, super::super::ambient_authority()).unwrap();
-            dir.create_dir_all("sub/inner").unwrap();
+            let directory =
+                Dir::open_ambient_dir(&root_path, super::super::ambient_authority()).unwrap();
+            directory.create_dir_all("sub/inner").unwrap();
             {
                 let mut create = OpenOptions::new();
                 create.write(true).create_new(true);
-                let mut f = dir.open_with("sub/inner/data.txt", &create).unwrap();
-                f.write_all(b"inside data").unwrap();
+                let mut data_file = directory.open_with("sub/inner/data.txt", &create).unwrap();
+                data_file.write_all(b"inside data").unwrap();
             }
 
             // Internal relative links (leaf, intermediate directory, and parent climb within root).
-            dir.symlink_file("sub/inner/data.txt", "internal_file_link")
+            directory
+                .symlink_file("sub/inner/data.txt", "internal_file_link")
                 .unwrap();
-            dir.symlink_file("sub/inner", "internal_dir_link").unwrap();
-            dir.symlink_file("../inner/data.txt", "sub/inner/loopback.txt")
+            directory
+                .symlink_file("sub/inner", "internal_dir_link")
                 .unwrap();
-            dir.symlink_file("sub/new_inside.txt", "dangling_inside")
+            directory
+                .symlink_file("../inner/data.txt", "sub/inner/loopback.txt")
+                .unwrap();
+            directory
+                .symlink_file("sub/new_inside.txt", "dangling_inside")
                 .unwrap();
 
             // Escaping links (relative parent climb, absolute target, directory escape, dangling escape, and loop).
-            dir.symlink_file("../outside/secret.txt", "rel_escape_file")
+            directory
+                .symlink_file("../outside/secret.txt", "rel_escape_file")
                 .unwrap();
-            dir.symlink_file(&outside_file, "abs_escape_file").unwrap();
-            dir.symlink_file("../outside", "rel_escape_dir").unwrap();
-            dir.symlink_file(&outside_dir, "abs_escape_dir").unwrap();
-            dir.symlink_file("../outside/created.txt", "dangling_escape")
+            directory
+                .symlink_file(&outside_file, "abs_escape_file")
                 .unwrap();
-            dir.symlink_file("cycle_b", "cycle_a").unwrap();
-            dir.symlink_file("cycle_a", "cycle_b").unwrap();
+            directory
+                .symlink_file("../outside", "rel_escape_dir")
+                .unwrap();
+            directory
+                .symlink_file(&outside_directory, "abs_escape_dir")
+                .unwrap();
+            directory
+                .symlink_file("../outside/created.txt", "dangling_escape")
+                .unwrap();
+            directory.symlink_file("cycle_b", "cycle_a").unwrap();
+            directory.symlink_file("cycle_a", "cycle_b").unwrap();
 
             // Internal links resolve cleanly across open, open_dir, metadata, set_permissions, and DirEntry.
             let mut content = String::new();
-            dir.open("internal_file_link")
+            directory
+                .open("internal_file_link")
                 .unwrap()
                 .read_to_string(&mut content)
                 .unwrap();
             assert_eq!(content, "inside data");
 
             content.clear();
-            dir.open("internal_dir_link/data.txt")
+            directory
+                .open("internal_dir_link/data.txt")
                 .unwrap()
                 .read_to_string(&mut content)
                 .unwrap();
             assert_eq!(content, "inside data");
 
             content.clear();
-            dir.open("sub/inner/loopback.txt")
+            directory
+                .open("sub/inner/loopback.txt")
                 .unwrap()
                 .read_to_string(&mut content)
                 .unwrap();
             assert_eq!(content, "inside data");
 
-            let inner_dir = dir.open_dir("internal_dir_link").unwrap();
-            assert!(inner_dir.metadata("data.txt").unwrap().is_file());
-            assert!(dir.metadata("internal_file_link").unwrap().is_file());
-            dir.set_permissions("internal_file_link", Permissions::from_mode(0o640))
+            let inner_directory = directory.open_dir("internal_dir_link").unwrap();
+            assert!(inner_directory.metadata("data.txt").unwrap().is_file());
+            assert!(directory.metadata("internal_file_link").unwrap().is_file());
+            directory
+                .set_permissions("internal_file_link", Permissions::from_mode(0o640))
                 .unwrap();
             assert_eq!(
-                dir.symlink_metadata("sub/inner/data.txt")
+                directory
+                    .symlink_metadata("sub/inner/data.txt")
                     .unwrap()
                     .permissions()
                     .mode()
@@ -1239,9 +1290,10 @@ pub mod fs {
             );
 
             // Creating through an internal dangling symlink creates the file inside the root.
-            let mut create_opts = OpenOptions::new();
-            create_opts.write(true).create(true);
-            dir.open_with("dangling_inside", &create_opts)
+            let mut create_options = OpenOptions::new();
+            create_options.write(true).create(true);
+            directory
+                .open_with("dangling_inside", &create_options)
                 .unwrap()
                 .write_all(b"created inside")
                 .unwrap();
@@ -1251,10 +1303,14 @@ pub mod fs {
             );
 
             // FollowSymlinks::No still rejects even internal symlinks.
-            let mut nofollow_opts = OpenOptions::new();
-            nofollow_opts.read(true).follow(FollowSymlinks::No);
-            assert!(dir.open_with("internal_file_link", &nofollow_opts).is_err());
-            assert!(dir.open_dir_nofollow("internal_dir_link").is_err());
+            let mut nofollow_options = OpenOptions::new();
+            nofollow_options.read(true).follow(FollowSymlinks::No);
+            assert!(
+                directory
+                    .open_with("internal_file_link", &nofollow_options)
+                    .is_err()
+            );
+            assert!(directory.open_dir_nofollow("internal_dir_link").is_err());
 
             // Escaping file links are refused by open, open_with (read/write/truncate), metadata, and set_permissions.
             for escape in [
@@ -1264,24 +1320,28 @@ pub mod fs {
                 "abs_escape_dir/secret.txt",
             ] {
                 assert_eq!(
-                    dir.open(escape).unwrap_err().kind(),
+                    directory.open(escape).unwrap_err().kind(),
                     io::ErrorKind::PermissionDenied,
                     "open must reject {escape}"
                 );
-                let mut write_trunc = OpenOptions::new();
-                write_trunc.write(true).truncate(true);
+                let mut write_truncated = OpenOptions::new();
+                write_truncated.write(true).truncate(true);
                 assert_eq!(
-                    dir.open_with(escape, &write_trunc).unwrap_err().kind(),
+                    directory
+                        .open_with(escape, &write_truncated)
+                        .unwrap_err()
+                        .kind(),
                     io::ErrorKind::PermissionDenied,
                     "open_with(write+trunc) must reject {escape}"
                 );
                 assert_eq!(
-                    dir.metadata(escape).unwrap_err().kind(),
+                    directory.metadata(escape).unwrap_err().kind(),
                     io::ErrorKind::PermissionDenied,
                     "metadata must reject {escape}"
                 );
                 assert_eq!(
-                    dir.set_permissions(escape, Permissions::from_mode(0o666))
+                    directory
+                        .set_permissions(escape, Permissions::from_mode(0o666))
                         .unwrap_err()
                         .kind(),
                     io::ErrorKind::PermissionDenied,
@@ -1290,17 +1350,18 @@ pub mod fs {
             }
 
             // Escaping directory links are refused by open_dir.
-            for escape_dir in ["rel_escape_dir", "abs_escape_dir"] {
+            for escape_directory in ["rel_escape_dir", "abs_escape_dir"] {
                 assert_eq!(
-                    dir.open_dir(escape_dir).unwrap_err().kind(),
+                    directory.open_dir(escape_directory).unwrap_err().kind(),
                     io::ErrorKind::PermissionDenied,
-                    "open_dir must reject {escape_dir}"
+                    "open_dir must reject {escape_directory}"
                 );
             }
 
             // Dangling escaping link must not create files outside the capability root.
             assert_eq!(
-                dir.open_with("dangling_escape", &create_opts)
+                directory
+                    .open_with("dangling_escape", &create_options)
                     .unwrap_err()
                     .kind(),
                 io::ErrorKind::PermissionDenied
@@ -1308,16 +1369,17 @@ pub mod fs {
             assert!(!outside_new.exists());
 
             // Symlink loops fail closed without hanging.
-            assert!(dir.open("cycle_a").is_err());
-            assert!(dir.open_dir("cycle_a").is_err());
-            assert!(dir.metadata("cycle_a").is_err());
+            assert!(directory.open("cycle_a").is_err());
+            assert!(directory.open_dir("cycle_a").is_err());
+            assert!(directory.metadata("cycle_a").is_err());
             assert!(
-                dir.set_permissions("cycle_a", Permissions::from_mode(0o644))
+                directory
+                    .set_permissions("cycle_a", Permissions::from_mode(0o644))
                     .is_err()
             );
 
             // DirEntry::open and DirEntry::open_dir also confine symlink traversal.
-            for entry in dir.entries().unwrap() {
+            for entry in directory.entries().unwrap() {
                 let entry = entry.unwrap();
                 let name = entry.file_name();
                 if name == "rel_escape_file" || name == "abs_escape_file" {
@@ -1339,8 +1401,8 @@ pub mod fs {
                         .unwrap();
                     assert_eq!(entry_content, "inside data");
                 } else if name == "internal_dir_link" {
-                    let opened_sub = entry.open_dir().unwrap();
-                    assert!(opened_sub.metadata("data.txt").unwrap().is_file());
+                    let opened_subdirectory = entry.open_dir().unwrap();
+                    assert!(opened_subdirectory.metadata("data.txt").unwrap().is_file());
                 }
             }
 
@@ -1361,16 +1423,17 @@ pub mod fs {
         fn remove_dir_all_handles_deep_wide_readonly_trees_without_following_symlinks() {
             let test_directory =
                 TemporaryDirectory::create("capability-remove-deep-wide", false).unwrap();
-            let outside_dir = test_directory.path().join("outside");
-            let outside_keep = outside_dir.join("keep.txt");
+            let outside_directory = test_directory.path().join("outside");
+            let outside_keep = outside_directory.join("keep.txt");
             let root_path = test_directory.path().join("root");
-            std::fs::create_dir_all(&outside_dir).unwrap();
+            std::fs::create_dir_all(&outside_directory).unwrap();
             std::fs::write(&outside_keep, b"preserved").unwrap();
             std::fs::create_dir_all(&root_path).unwrap();
 
-            let dir = Dir::open_ambient_dir(&root_path, super::super::ambient_authority()).unwrap();
-            dir.create_dir("target").unwrap();
-            let target = dir.open_dir_nofollow("target").unwrap();
+            let directory =
+                Dir::open_ambient_dir(&root_path, super::super::ambient_authority()).unwrap();
+            directory.create_dir("target").unwrap();
+            let target = directory.open_dir_nofollow("target").unwrap();
 
             // 1. Wide directory with 150 files (stresses unlinking after closing readdir).
             target.create_dir("wide").unwrap();
@@ -1386,10 +1449,14 @@ pub mod fs {
 
             // 2. Read-only (0o500) subdirectory containing a child file and external symlink.
             target.create_dir("readonly_sub").unwrap();
-            let readonly_sub = target.open_dir_nofollow("readonly_sub").unwrap();
-            drop(readonly_sub.open_with("inner.txt", &create).unwrap());
-            readonly_sub
-                .symlink_file(&outside_dir, "escape_link")
+            let readonly_subdirectory = target.open_dir_nofollow("readonly_sub").unwrap();
+            drop(
+                readonly_subdirectory
+                    .open_with("inner.txt", &create)
+                    .unwrap(),
+            );
+            readonly_subdirectory
+                .symlink_file(&outside_directory, "escape_link")
                 .unwrap();
             target
                 .set_permissions("readonly_sub", Permissions::from_mode(0o500))
@@ -1405,12 +1472,12 @@ pub mod fs {
             }
             drop(current.open_with("leaf.txt", &create).unwrap());
             drop(current);
-            drop(readonly_sub);
+            drop(readonly_subdirectory);
             drop(wide);
             drop(target);
 
-            dir.remove_dir_all("target").unwrap();
-            assert!(dir.symlink_metadata("target").is_err());
+            directory.remove_dir_all("target").unwrap();
+            assert!(directory.symlink_metadata("target").is_err());
             assert_eq!(std::fs::read(&outside_keep).unwrap(), b"preserved");
         }
 
@@ -1419,51 +1486,55 @@ pub mod fs {
         fn trailing_directory_separators_reject_non_directories_and_allow_directories() {
             let test_directory =
                 TemporaryDirectory::create("capability-trailing-directory", false).unwrap();
-            let dir =
+            let directory =
                 Dir::open_ambient_dir(test_directory.path(), super::super::ambient_authority())
                     .unwrap();
-            dir.create_dir_all("subdir/nested/").unwrap();
+            directory.create_dir_all("subdir/nested/").unwrap();
             {
                 let mut create = OpenOptions::new();
                 create.write(true).create_new(true);
-                let mut file = dir.open_with("subdir/regular.txt", &create).unwrap();
+                let mut file = directory.open_with("subdir/regular.txt", &create).unwrap();
                 file.write_all(b"payload").unwrap();
             }
-            dir.symlink_file("subdir/regular.txt", "file_link").unwrap();
-            dir.symlink_file("subdir/regular.txt/", "file_slash_link")
+            directory
+                .symlink_file("subdir/regular.txt", "file_link")
                 .unwrap();
-            dir.symlink_file("subdir/regular.txt/.", "file_dot_link")
+            directory
+                .symlink_file("subdir/regular.txt/", "file_slash_link")
                 .unwrap();
-            dir.symlink_file("subdir", "dir_link").unwrap();
-            dir.symlink_file("subdir/", "dir_slash_link").unwrap();
+            directory
+                .symlink_file("subdir/regular.txt/.", "file_dot_link")
+                .unwrap();
+            directory.symlink_file("subdir", "dir_link").unwrap();
+            directory.symlink_file("subdir/", "dir_slash_link").unwrap();
 
             // Positive twins: genuine directories and symlinks to directories accept trailing `/` and `/.`.
             for directory_path in ["subdir/", "subdir/.", "subdir/nested/"] {
-                assert!(dir.open_dir(directory_path).is_ok());
-                assert!(dir.open_dir_nofollow(directory_path).is_ok());
-                assert!(dir.metadata(directory_path).unwrap().is_dir());
-                assert!(dir.symlink_metadata(directory_path).unwrap().is_dir());
+                assert!(directory.open_dir(directory_path).is_ok());
+                assert!(directory.open_dir_nofollow(directory_path).is_ok());
+                assert!(directory.metadata(directory_path).unwrap().is_dir());
+                assert!(directory.symlink_metadata(directory_path).unwrap().is_dir());
             }
             assert_eq!(
-                dir.canonicalize("subdir/").unwrap(),
+                directory.canonicalize("subdir/").unwrap(),
                 PathBuf::from("subdir")
             );
             assert_eq!(
-                dir.canonicalize("subdir/.").unwrap(),
+                directory.canonicalize("subdir/.").unwrap(),
                 PathBuf::from("subdir")
             );
             assert_eq!(
-                dir.canonicalize("dir_link/").unwrap(),
+                directory.canonicalize("dir_link/").unwrap(),
                 PathBuf::from("subdir")
             );
             assert_eq!(
-                dir.canonicalize("dir_slash_link").unwrap(),
+                directory.canonicalize("dir_slash_link").unwrap(),
                 PathBuf::from("subdir")
             );
-            assert!(dir.open_dir("dir_link/").is_ok());
-            assert!(dir.open_dir("dir_slash_link").is_ok());
-            assert!(dir.metadata("dir_link/").unwrap().is_dir());
-            assert!(dir.metadata("dir_slash_link").unwrap().is_dir());
+            assert!(directory.open_dir("dir_link/").is_ok());
+            assert!(directory.open_dir("dir_slash_link").is_ok());
+            assert!(directory.metadata("dir_link/").unwrap().is_dir());
+            assert!(directory.metadata("dir_slash_link").unwrap().is_dir());
 
             // Negative twins: trailing `/` or `/.` on regular files and file symlinks must fail with NotADirectory.
             for non_directory_path in [
@@ -1475,27 +1546,31 @@ pub mod fs {
                 "file_dot_link",
             ] {
                 assert_eq!(
-                    dir.open(non_directory_path).unwrap_err().kind(),
+                    directory.open(non_directory_path).unwrap_err().kind(),
                     io::ErrorKind::NotADirectory,
                     "open must reject {non_directory_path}"
                 );
                 assert_eq!(
-                    dir.metadata(non_directory_path).unwrap_err().kind(),
+                    directory.metadata(non_directory_path).unwrap_err().kind(),
                     io::ErrorKind::NotADirectory,
                     "metadata must reject {non_directory_path}"
                 );
                 assert_eq!(
-                    dir.canonicalize(non_directory_path).unwrap_err().kind(),
+                    directory
+                        .canonicalize(non_directory_path)
+                        .unwrap_err()
+                        .kind(),
                     io::ErrorKind::NotADirectory,
                     "canonicalize must reject {non_directory_path}"
                 );
                 assert_eq!(
-                    dir.open_dir(non_directory_path).unwrap_err().kind(),
+                    directory.open_dir(non_directory_path).unwrap_err().kind(),
                     io::ErrorKind::NotADirectory,
                     "open_dir must reject {non_directory_path}"
                 );
                 assert_eq!(
-                    dir.set_permissions(non_directory_path, Permissions::from_mode(0o600))
+                    directory
+                        .set_permissions(non_directory_path, Permissions::from_mode(0o600))
                         .unwrap_err()
                         .kind(),
                     io::ErrorKind::NotADirectory,
@@ -1516,99 +1591,124 @@ pub mod fs {
 
             for regular_trailing in ["subdir/regular.txt/", "subdir/regular.txt/."] {
                 assert_eq!(
-                    dir.open_with(regular_trailing, &nofollow_read)
+                    directory
+                        .open_with(regular_trailing, &nofollow_read)
                         .unwrap_err()
                         .kind(),
                     io::ErrorKind::NotADirectory
                 );
                 assert_eq!(
-                    dir.symlink_metadata(regular_trailing).unwrap_err().kind(),
-                    io::ErrorKind::NotADirectory
-                );
-                assert_eq!(
-                    dir.remove_file(regular_trailing).unwrap_err().kind(),
-                    io::ErrorKind::NotADirectory
-                );
-                assert_eq!(
-                    dir.remove_dir_all(regular_trailing).unwrap_err().kind(),
-                    io::ErrorKind::NotADirectory
-                );
-                assert_eq!(
-                    dir.rename(regular_trailing, &dir, "subdir/renamed.txt")
+                    directory
+                        .symlink_metadata(regular_trailing)
                         .unwrap_err()
                         .kind(),
                     io::ErrorKind::NotADirectory
                 );
                 assert_eq!(
-                    dir.hard_link(regular_trailing, &dir, "subdir/linked.txt")
+                    directory.remove_file(regular_trailing).unwrap_err().kind(),
+                    io::ErrorKind::NotADirectory
+                );
+                assert_eq!(
+                    directory
+                        .remove_dir_all(regular_trailing)
+                        .unwrap_err()
+                        .kind(),
+                    io::ErrorKind::NotADirectory
+                );
+                assert_eq!(
+                    directory
+                        .rename(regular_trailing, &directory, "subdir/renamed.txt")
+                        .unwrap_err()
+                        .kind(),
+                    io::ErrorKind::NotADirectory
+                );
+                assert_eq!(
+                    directory
+                        .hard_link(regular_trailing, &directory, "subdir/linked.txt")
                         .unwrap_err()
                         .kind(),
                     io::ErrorKind::NotADirectory
                 );
             }
             assert_eq!(
-                dir.rename("subdir/regular.txt", &dir, "subdir/renamed.txt/")
+                directory
+                    .rename("subdir/regular.txt", &directory, "subdir/renamed.txt/")
                     .unwrap_err()
                     .kind(),
                 io::ErrorKind::NotADirectory
             );
             assert_eq!(
-                dir.hard_link("subdir/regular.txt", &dir, "subdir/linked.txt/")
+                directory
+                    .hard_link("subdir/regular.txt", &directory, "subdir/linked.txt/")
                     .unwrap_err()
                     .kind(),
                 io::ErrorKind::NotADirectory
             );
             assert_eq!(
-                dir.read_link_contents("file_link/").unwrap_err().kind(),
-                io::ErrorKind::NotADirectory
-            );
-            assert_eq!(
-                dir.symlink_file("subdir/regular.txt", "new_link/")
+                directory
+                    .read_link_contents("file_link/")
                     .unwrap_err()
                     .kind(),
                 io::ErrorKind::NotADirectory
             );
             assert_eq!(
-                dir.open_with("subdir/must_not_create/", &create_write)
+                directory
+                    .symlink_file("subdir/regular.txt", "new_link/")
+                    .unwrap_err()
+                    .kind(),
+                io::ErrorKind::NotADirectory
+            );
+            assert_eq!(
+                directory
+                    .open_with("subdir/must_not_create/", &create_write)
                     .unwrap_err()
                     .kind(),
                 io::ErrorKind::NotFound
             );
             assert_eq!(
-                dir.open_with("subdir/must_not_create_nofollow/", &nofollow_create)
+                directory
+                    .open_with("subdir/must_not_create_nofollow/", &nofollow_create)
                     .unwrap_err()
                     .kind(),
                 io::ErrorKind::NotFound
             );
             assert_eq!(
-                dir.remove_file("subdir/").unwrap_err().kind(),
+                directory.remove_file("subdir/").unwrap_err().kind(),
                 io::ErrorKind::IsADirectory
             );
 
             // Original regular file remains untouched and uncreated targets stay absent.
             let mut content = String::new();
-            dir.open("subdir/regular.txt")
+            directory
+                .open("subdir/regular.txt")
                 .unwrap()
                 .read_to_string(&mut content)
                 .unwrap();
             assert_eq!(content, "payload");
-            assert!(dir.symlink_metadata("subdir/must_not_create").is_err());
             assert!(
-                dir.symlink_metadata("subdir/must_not_create_nofollow")
+                directory
+                    .symlink_metadata("subdir/must_not_create")
                     .is_err()
             );
-            assert!(dir.symlink_metadata("new_link").is_err());
+            assert!(
+                directory
+                    .symlink_metadata("subdir/must_not_create_nofollow")
+                    .is_err()
+            );
+            assert!(directory.symlink_metadata("new_link").is_err());
 
             // Directory rename and removal with trailing `/` still succeed.
-            dir.rename("subdir/nested/", &dir, "subdir/nested_moved/")
+            directory
+                .rename("subdir/nested/", &directory, "subdir/nested_moved/")
                 .unwrap();
             assert!(
-                dir.symlink_metadata("subdir/nested_moved")
+                directory
+                    .symlink_metadata("subdir/nested_moved")
                     .unwrap()
                     .is_dir()
             );
-            dir.remove_dir_all("subdir/nested_moved/").unwrap();
-            assert!(dir.symlink_metadata("subdir/nested_moved").is_err());
+            directory.remove_dir_all("subdir/nested_moved/").unwrap();
+            assert!(directory.symlink_metadata("subdir/nested_moved").is_err());
         }
 
         #[test]
@@ -1753,18 +1853,21 @@ pub mod fs {
         fn windows_rejects_alternate_data_stream_components() {
             let test_directory =
                 TemporaryDirectory::create("capability-windows-ads", false).unwrap();
-            let dir =
+            let directory =
                 Dir::open_ambient_dir(test_directory.path(), super::super::ambient_authority())
                     .unwrap();
             let mut create = OpenOptions::new();
             create.write(true).create(true);
-            for bad in ["file.txt:stream", "file.txt::$DATA", ":stream"] {
+            for invalid_path in ["file.txt:stream", "file.txt::$DATA", ":stream"] {
                 assert_eq!(
-                    dir.open_with(bad, &create).unwrap_err().kind(),
+                    directory
+                        .open_with(invalid_path, &create)
+                        .unwrap_err()
+                        .kind(),
                     io::ErrorKind::InvalidInput
                 );
                 assert_eq!(
-                    dir.create_dir(bad).unwrap_err().kind(),
+                    directory.create_dir(invalid_path).unwrap_err().kind(),
                     io::ErrorKind::InvalidInput
                 );
             }

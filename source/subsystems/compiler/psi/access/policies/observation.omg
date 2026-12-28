@@ -1,7 +1,7 @@
 // 1:1 port of `source-rust/subsystems/compiler/psi/access/policies/observation.rs`.
 // Observation demand variants and their canonical order.
 
-use fields.omg as fld;
+use fields.omg;
 
 public const DEMAND_STABLE: u8 = 0u8;
 public const DEMAND_EXTERNAL: u8 = 1u8;
@@ -15,7 +15,7 @@ public data ObservationDemand [copy] {
     stable_swap: bool8;
     ext_read: u8;
     ext_write: bool8;
-    atomic: |fld|::AtomicPermissions;
+    atomic: |fields|::AtomicPermissions;
 }
 
 public machine demand_stable(
@@ -32,9 +32,9 @@ public machine demand_stable(
         stable_take: take,
         stable_write: write,
         stable_swap: swap,
-        ext_read: |fld|::EXT_READ_NONE,
+        ext_read: |fields|::EXT_READ_NONE,
         ext_write: false,
-        atomic: |fld|::atomic_perms_empty()
+        atomic: |fields|::atomic_perms_empty()
     }
 }
 
@@ -52,12 +52,12 @@ public machine demand_external(
         stable_swap: false,
         ext_read: read,
         ext_write: write,
-        atomic: |fld|::atomic_perms_empty()
+        atomic: |fields|::atomic_perms_empty()
     }
 }
 
 public machine demand_atomic(
-    ops: |fld|::AtomicPermissions
+    atomic_permissions: |fields|::AtomicPermissions
 ) -> ObservationDemand
     reaches none
 {
@@ -67,9 +67,9 @@ public machine demand_atomic(
         stable_take: false,
         stable_write: false,
         stable_swap: false,
-        ext_read: |fld|::EXT_READ_NONE,
+        ext_read: |fields|::EXT_READ_NONE,
         ext_write: false,
-        atomic: ops
+        atomic: atomic_permissions
     }
 }
 
@@ -89,8 +89,8 @@ public machine demand_any(
 {
     transition {
         depth.kind == DEMAND_STABLE -> (depth.stable_read || depth.stable_take || depth.stable_write || depth.stable_swap),
-        depth.kind == DEMAND_EXTERNAL -> (depth.ext_read != |fld|::EXT_READ_NONE || depth.ext_write),
-        _ -> |fld|::atomic_perms_any(depth.atomic)
+        depth.kind == DEMAND_EXTERNAL -> (depth.ext_read != |fields|::EXT_READ_NONE || depth.ext_write),
+        _ -> |fields|::atomic_perms_any(depth.atomic)
     }
 }
 
@@ -121,7 +121,7 @@ public machine demand_cmp(
                 _ -> 1u8
             }
         },
-        _ -> |fld|::atomic_perms_cmp(first.atomic, right.atomic)
+        _ -> |fields|::atomic_perms_cmp(first.atomic, right.atomic)
     };
     outcome
 

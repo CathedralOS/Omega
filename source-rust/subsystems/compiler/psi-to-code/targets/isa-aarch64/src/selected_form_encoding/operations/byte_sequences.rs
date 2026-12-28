@@ -38,10 +38,10 @@ enum ScanLabel {
 
 fn scan_layout(
     predicate: ByteSequencePredicate,
-    regs: [u8; 5],
+    registers: [u8; 5],
 ) -> Vec<(Option<ScanLabel>, Step<ScanLabel>)> {
     use ScanLabel as L;
-    let [base, count, cursor, byte, result] = regs;
+    let [base, count, cursor, byte, result] = registers;
     let cmp_br = |lbl, imm, cond, target| {
         [
             (lbl, Step::CmpImm(byte, imm)),

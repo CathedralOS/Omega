@@ -1996,11 +1996,11 @@ mod tests {
         let layers: u64 = 40;
         let left_name = identities.intern("left");
         let right_name = identities.intern("right");
-        let mut decls = Vec::new();
+        let mut declarations = Vec::new();
         for layer in 1..=layers {
             let next_id = StructuralTypeId::new(layer + 1).unwrap();
             let type_name = identities.intern(&format!("layer_{layer}"));
-            decls.push(make_decl(
+            declarations.push(make_decl(
                 layer,
                 type_name,
                 StructuralTypeShape::Record {
@@ -2015,7 +2015,7 @@ mod tests {
         // Terminal leaf at layer + 1, plus an unrelated cyclic pair (100 <-> 101) and a sparse ID.
         let leaf_id = StructuralTypeId::new(layers + 1).unwrap();
         let leaf_name = identities.intern("leaf");
-        decls.push(make_decl(
+        declarations.push(make_decl(
             layers + 1,
             leaf_name,
             StructuralTypeShape::Opaque,
@@ -2024,7 +2024,7 @@ mod tests {
         let cycle_b = StructuralTypeId::new(101).unwrap();
         let cycle_a_name = identities.intern("cycle_a");
         let cycle_b_name = identities.intern("cycle_b");
-        decls.push(make_decl(
+        declarations.push(make_decl(
             100,
             cycle_a_name,
             StructuralTypeShape::Reference {
@@ -2032,7 +2032,7 @@ mod tests {
                 access: terminal_psi::StructuralAccess::SharedBorrow,
             },
         ));
-        decls.push(make_decl(
+        declarations.push(make_decl(
             101,
             cycle_b_name,
             StructuralTypeShape::Reference {
@@ -2042,7 +2042,7 @@ mod tests {
         ));
         let sparse_id = StructuralTypeId::new(70_000).unwrap();
         let sparse_name = identities.intern("sparse");
-        decls.push(make_decl(
+        declarations.push(make_decl(
             70_000,
             sparse_name,
             StructuralTypeShape::Reference {
@@ -2052,7 +2052,7 @@ mod tests {
         ));
 
         module.identities = identities.build();
-        module.types.structural_types = decls;
+        module.types.structural_types = declarations;
 
         let root_id = StructuralTypeId::new(1).unwrap();
         let mut scratch = StructuralTypeSearchScratch::default();

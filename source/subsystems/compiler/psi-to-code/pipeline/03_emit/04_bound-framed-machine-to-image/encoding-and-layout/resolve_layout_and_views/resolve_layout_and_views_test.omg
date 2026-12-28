@@ -1,4 +1,4 @@
-use resolve_layout_and_views.omg as rlv;
+use resolve_layout_and_views.omg;
 
 public trait ResolveLayoutAndViewsTests {
     machine run()
@@ -14,11 +14,11 @@ public machine run_resolve_layout_and_views_test<const Test: ResolveLayoutAndVie
 }
 
 machine assert_true(
-    cond: bool8
+    condition: bool8
 )
     crashes? Trap
 {
-    transition cond {
+    transition condition {
         true -> {},
         false -> {
             crash Trap;
@@ -30,92 +30,110 @@ public machine test_sealed_routing_and_resolve_layout()
     satisfies ResolveLayoutAndViewsTests::run
     crashes? Trap
 {
-    let unsealed: |rlv|::SealedRouteResult = |rlv|::route_bound_form(|rlv|::FORM_FUNCTION_BODY, false);
-    assert_true(!unsealed.accepted && unsealed.output_kind == |rlv|::ENCODED_NONE);
+    let unsealed: |resolve_layout_and_views|::SealedRouteResult = |resolve_layout_and_views|::route_bound_form(
+        |resolve_layout_and_views|::FORM_FUNCTION_BODY,
+        false
+    );
+    assert_true(!unsealed.accepted && unsealed.output_kind == |resolve_layout_and_views|::ENCODED_NONE);
 
-    let body_enc: |rlv|::SealedRouteResult = |rlv|::route_bound_form(|rlv|::FORM_FUNCTION_BODY, true);
-    assert_true(body_enc.accepted && body_enc.output_kind == |rlv|::ENCODED_BODY);
+    let body_enc: |resolve_layout_and_views|::SealedRouteResult = |resolve_layout_and_views|::route_bound_form(
+        |resolve_layout_and_views|::FORM_FUNCTION_BODY,
+        true
+    );
+    assert_true(body_enc.accepted && body_enc.output_kind == |resolve_layout_and_views|::ENCODED_BODY);
 
-    let hosted_enc: |rlv|::SealedRouteResult = |rlv|::route_bound_form(|rlv|::FORM_HOSTED_ENTRY, true);
-    assert_true(hosted_enc.accepted && hosted_enc.output_kind == |rlv|::ENCODED_ENTRY);
+    let hosted_enc: |resolve_layout_and_views|::SealedRouteResult = |resolve_layout_and_views|::route_bound_form(
+        |resolve_layout_and_views|::FORM_HOSTED_ENTRY,
+        true
+    );
+    assert_true(hosted_enc.accepted && hosted_enc.output_kind == |resolve_layout_and_views|::ENCODED_ENTRY);
 
-    let fixed_enc: |rlv|::SealedRouteResult = |rlv|::route_bound_form(|rlv|::FORM_FIXED_ACTIVATION, true);
-    assert_true(fixed_enc.accepted && fixed_enc.output_kind == |rlv|::ENCODED_ENTRY);
+    let fixed_enc: |resolve_layout_and_views|::SealedRouteResult = |resolve_layout_and_views|::route_bound_form(
+        |resolve_layout_and_views|::FORM_FIXED_ACTIVATION,
+        true
+    );
+    assert_true(fixed_enc.accepted && fixed_enc.output_kind == |resolve_layout_and_views|::ENCODED_ENTRY);
 
-    let unknown_enc: |rlv|::SealedRouteResult = |rlv|::route_bound_form(99u64, true);
-    assert_true(!unknown_enc.accepted && unknown_enc.output_kind == |rlv|::ENCODED_NONE);
+    let unknown_enc: |resolve_layout_and_views|::SealedRouteResult = |resolve_layout_and_views|::route_bound_form(99u64, true);
+    assert_true(!unknown_enc.accepted && unknown_enc.output_kind == |resolve_layout_and_views|::ENCODED_NONE);
 
-    let pub_body: |rlv|::SealedRouteResult = |rlv|::route_encoded_form(|rlv|::ENCODED_BODY, true);
-    assert_true(pub_body.accepted && pub_body.output_kind == |rlv|::PUBLISHED_FUNCTION_OBJECT);
+    let pub_body: |resolve_layout_and_views|::SealedRouteResult = |resolve_layout_and_views|::route_encoded_form(|resolve_layout_and_views|::ENCODED_BODY, true);
+    assert_true(pub_body.accepted && pub_body.output_kind == |resolve_layout_and_views|::PUBLISHED_FUNCTION_OBJECT);
 
-    let pub_entry: |rlv|::SealedRouteResult = |rlv|::route_encoded_form(|rlv|::ENCODED_ENTRY, true);
-    assert_true(pub_entry.accepted && pub_entry.output_kind == |rlv|::PUBLISHED_ENTRY_OBJECT);
+    let pub_entry: |resolve_layout_and_views|::SealedRouteResult = |resolve_layout_and_views|::route_encoded_form(
+        |resolve_layout_and_views|::ENCODED_ENTRY,
+        true
+    );
+    assert_true(pub_entry.accepted && pub_entry.output_kind == |resolve_layout_and_views|::PUBLISHED_ENTRY_OBJECT);
 
-    let pub_forged: |rlv|::SealedRouteResult = |rlv|::route_encoded_form(|rlv|::ENCODED_BODY, false);
-    assert_true(!pub_forged.accepted && pub_forged.output_kind == |rlv|::PUBLISHED_NONE);
+    let pub_forged: |resolve_layout_and_views|::SealedRouteResult = |resolve_layout_and_views|::route_encoded_form(
+        |resolve_layout_and_views|::ENCODED_BODY,
+        false
+    );
+    assert_true(!pub_forged.accepted && pub_forged.output_kind == |resolve_layout_and_views|::PUBLISHED_NONE);
 
     let rows: [u64; 8] = [4u64, 6u64, 2u64, 0u64, 0u64, 0u64, 0u64, 0u64];
-    let good_header: |rlv|::BaselineHeaderInput = |rlv|::BaselineHeaderInput {
+    let good_header: |resolve_layout_and_views|::BaselineHeaderInput = |resolve_layout_and_views|::BaselineHeaderInput {
         pre_layout_machine: 7u64,
         input_machine: 7u64,
-        target_arch: |rlv|::ARCH_X86_64,
-        physical_arch: |rlv|::ARCH_X86_64,
+        target_arch: |resolve_layout_and_views|::ARCH_X86_64,
+        physical_arch: |resolve_layout_and_views|::ARCH_X86_64,
         function_count: 3u64,
         alternative_count: 3u64,
         total_pre_rows: 12u64,
         duplicate_instruction: false
     };
-    assert_true(|rlv|::validate_compute_header(good_header, @rows[..]) == |rlv|::LAYOUT_ERR_NONE);
+    assert_true(|resolve_layout_and_views|::validate_compute_header(good_header, @rows[..]) == |resolve_layout_and_views|::LAYOUT_ERR_NONE);
 
-    let bad_machine: |rlv|::BaselineHeaderInput = |rlv|::BaselineHeaderInput {
+    let bad_machine: |resolve_layout_and_views|::BaselineHeaderInput = |resolve_layout_and_views|::BaselineHeaderInput {
         pre_layout_machine: 8u64,
         input_machine: 7u64,
-        target_arch: |rlv|::ARCH_X86_64,
-        physical_arch: |rlv|::ARCH_X86_64,
+        target_arch: |resolve_layout_and_views|::ARCH_X86_64,
+        physical_arch: |resolve_layout_and_views|::ARCH_X86_64,
         function_count: 3u64,
         alternative_count: 3u64,
         total_pre_rows: 12u64,
         duplicate_instruction: false
     };
-    assert_true(|rlv|::validate_compute_header(bad_machine, @rows[..]) == |rlv|::LAYOUT_ERR_BASELINE_ROOT_MISMATCH);
+    assert_true(|resolve_layout_and_views|::validate_compute_header(bad_machine, @rows[..]) == |resolve_layout_and_views|::LAYOUT_ERR_BASELINE_ROOT_MISMATCH);
 
-    let bad_arch: |rlv|::BaselineHeaderInput = |rlv|::BaselineHeaderInput {
+    let bad_arch: |resolve_layout_and_views|::BaselineHeaderInput = |resolve_layout_and_views|::BaselineHeaderInput {
         pre_layout_machine: 7u64,
         input_machine: 7u64,
-        target_arch: |rlv|::ARCH_X86_64,
-        physical_arch: |rlv|::ARCH_AARCH64,
+        target_arch: |resolve_layout_and_views|::ARCH_X86_64,
+        physical_arch: |resolve_layout_and_views|::ARCH_AARCH64,
         function_count: 3u64,
         alternative_count: 3u64,
         total_pre_rows: 12u64,
         duplicate_instruction: false
     };
-    assert_true(|rlv|::validate_compute_header(bad_arch, @rows[..]) == |rlv|::LAYOUT_ERR_BASELINE_ROOT_MISMATCH);
+    assert_true(|resolve_layout_and_views|::validate_compute_header(bad_arch, @rows[..]) == |resolve_layout_and_views|::LAYOUT_ERR_BASELINE_ROOT_MISMATCH);
 
-    let leftover_rows: |rlv|::BaselineHeaderInput = |rlv|::BaselineHeaderInput {
+    let leftover_rows: |resolve_layout_and_views|::BaselineHeaderInput = |resolve_layout_and_views|::BaselineHeaderInput {
         pre_layout_machine: 7u64,
         input_machine: 7u64,
-        target_arch: |rlv|::ARCH_X86_64,
-        physical_arch: |rlv|::ARCH_X86_64,
+        target_arch: |resolve_layout_and_views|::ARCH_X86_64,
+        physical_arch: |resolve_layout_and_views|::ARCH_X86_64,
         function_count: 3u64,
         alternative_count: 3u64,
         total_pre_rows: 13u64,
         duplicate_instruction: false
     };
-    assert_true(|rlv|::validate_compute_header(leftover_rows, @rows[..]) == |rlv|::LAYOUT_ERR_BASELINE_ROOT_MISMATCH);
+    assert_true(|resolve_layout_and_views|::validate_compute_header(leftover_rows, @rows[..]) == |resolve_layout_and_views|::LAYOUT_ERR_BASELINE_ROOT_MISMATCH);
 
-    let dup_inst: |rlv|::BaselineHeaderInput = |rlv|::BaselineHeaderInput {
+    let dup_instruction: |resolve_layout_and_views|::BaselineHeaderInput = |resolve_layout_and_views|::BaselineHeaderInput {
         pre_layout_machine: 7u64,
         input_machine: 7u64,
-        target_arch: |rlv|::ARCH_X86_64,
-        physical_arch: |rlv|::ARCH_X86_64,
+        target_arch: |resolve_layout_and_views|::ARCH_X86_64,
+        physical_arch: |resolve_layout_and_views|::ARCH_X86_64,
         function_count: 3u64,
         alternative_count: 3u64,
         total_pre_rows: 12u64,
         duplicate_instruction: true
     };
-    assert_true(|rlv|::validate_compute_header(dup_inst, @rows[..]) == |rlv|::LAYOUT_ERR_BASELINE_DUPLICATE_INSTRUCTION);
+    assert_true(|resolve_layout_and_views|::validate_compute_header(dup_instruction, @rows[..]) == |resolve_layout_and_views|::LAYOUT_ERR_BASELINE_DUPLICATE_INSTRUCTION);
 
-    let unknown_arch: |rlv|::BaselineHeaderInput = |rlv|::BaselineHeaderInput {
+    let unknown_arch: |resolve_layout_and_views|::BaselineHeaderInput = |resolve_layout_and_views|::BaselineHeaderInput {
         pre_layout_machine: 7u64,
         input_machine: 7u64,
         target_arch: 9u64,
@@ -125,39 +143,39 @@ public machine test_sealed_routing_and_resolve_layout()
         total_pre_rows: 12u64,
         duplicate_instruction: false
     };
-    assert_true(|rlv|::validate_compute_header(unknown_arch, @rows[..]) == |rlv|::LAYOUT_ERR_BASELINE_ROOT_MISMATCH);
+    assert_true(|resolve_layout_and_views|::validate_compute_header(unknown_arch, @rows[..]) == |resolve_layout_and_views|::LAYOUT_ERR_BASELINE_ROOT_MISMATCH);
 
     let overflow_rows: [u64; 8] = [
         0xffffffffffffffffu64, 1u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64
     ];
-    let overflow_header: |rlv|::BaselineHeaderInput = |rlv|::BaselineHeaderInput {
+    let overflow_header: |resolve_layout_and_views|::BaselineHeaderInput = |resolve_layout_and_views|::BaselineHeaderInput {
         pre_layout_machine: 7u64,
         input_machine: 7u64,
-        target_arch: |rlv|::ARCH_X86_64,
-        physical_arch: |rlv|::ARCH_X86_64,
+        target_arch: |resolve_layout_and_views|::ARCH_X86_64,
+        physical_arch: |resolve_layout_and_views|::ARCH_X86_64,
         function_count: 2u64,
         alternative_count: 2u64,
         total_pre_rows: 0xffffffffffffffffu64,
         duplicate_instruction: false
     };
-    assert_true(|rlv|::validate_compute_header(overflow_header, @overflow_rows[..]) == |rlv|::LAYOUT_ERR_BASELINE_ROOT_MISMATCH);
+    assert_true(|resolve_layout_and_views|::validate_compute_header(overflow_header, @overflow_rows[..]) == |resolve_layout_and_views|::LAYOUT_ERR_BASELINE_ROOT_MISMATCH);
 
     // Slice-backed `validate_compute_header` lifts the 8-function cap and fails closed on short slices.
     let ten_rows: [u64; 10] = [1u64, 2u64, 3u64, 4u64, 5u64, 6u64, 7u64, 8u64, 9u64, 10u64];
-    let ten_header: |rlv|::BaselineHeaderInput = |rlv|::BaselineHeaderInput {
+    let ten_header: |resolve_layout_and_views|::BaselineHeaderInput = |resolve_layout_and_views|::BaselineHeaderInput {
         pre_layout_machine: 7u64,
         input_machine: 7u64,
-        target_arch: |rlv|::ARCH_X86_64,
-        physical_arch: |rlv|::ARCH_X86_64,
+        target_arch: |resolve_layout_and_views|::ARCH_X86_64,
+        physical_arch: |resolve_layout_and_views|::ARCH_X86_64,
         function_count: 10u64,
         alternative_count: 10u64,
         total_pre_rows: 55u64,
         duplicate_instruction: false
     };
-    assert_true(|rlv|::validate_compute_header(ten_header, @ten_rows[..]) == |rlv|::LAYOUT_ERR_NONE);
-    assert_true(|rlv|::validate_compute_header(ten_header, @rows[..]) == |rlv|::LAYOUT_ERR_BASELINE_ROOT_MISMATCH);
+    assert_true(|resolve_layout_and_views|::validate_compute_header(ten_header, @ten_rows[..]) == |resolve_layout_and_views|::LAYOUT_ERR_NONE);
+    assert_true(|resolve_layout_and_views|::validate_compute_header(ten_header, @rows[..]) == |resolve_layout_and_views|::LAYOUT_ERR_BASELINE_ROOT_MISMATCH);
 
-    let full_ok: |rlv|::BodyPublishOutcome = |rlv|::evaluate_publish_function_body(|rlv|::BodyPublishRequest {
+    let full_ok: |resolve_layout_and_views|::BodyPublishOutcome = |resolve_layout_and_views|::evaluate_publish_function_body(|resolve_layout_and_views|::BodyPublishRequest {
         baseline_ok: true,
         audit_requested: true,
         audit_valid: true,
@@ -170,10 +188,10 @@ public machine test_sealed_routing_and_resolve_layout()
         place_ok: true,
         publish_object_ok: true
     });
-    assert_true(full_ok.stage == |rlv|::BODY_STAGE_OK && full_ok.has_baseline_for_audit && full_ok.has_retained_frame_application && full_ok.fragments_entered_delta == 1u64
-        && |rlv|::unimplemented_optimization(full_ok.layout_err) == 0u64);
+    assert_true(full_ok.stage == |resolve_layout_and_views|::BODY_STAGE_OK && full_ok.has_baseline_for_audit && full_ok.has_retained_frame_application
+        && full_ok.fragments_entered_delta == 1u64 && |resolve_layout_and_views|::unimplemented_optimization(full_ok.layout_err) == 0u64);
 
-    let unsupported_opt: |rlv|::BodyPublishOutcome = |rlv|::evaluate_publish_function_body(|rlv|::BodyPublishRequest {
+    let unsupported_opt: |resolve_layout_and_views|::BodyPublishOutcome = |resolve_layout_and_views|::evaluate_publish_function_body(|resolve_layout_and_views|::BodyPublishRequest {
         baseline_ok: true,
         audit_requested: false,
         audit_valid: true,
@@ -186,9 +204,9 @@ public machine test_sealed_routing_and_resolve_layout()
         place_ok: true,
         publish_object_ok: true
     });
-    assert_true(unsupported_opt.stage == |rlv|::BODY_STAGE_LAYOUT && unsupported_opt.fragments_entered_delta == 0u64 && |rlv|::unimplemented_optimization(unsupported_opt.layout_err) == 42u64);
+    assert_true(unsupported_opt.stage == |resolve_layout_and_views|::BODY_STAGE_LAYOUT && unsupported_opt.fragments_entered_delta == 0u64 && |resolve_layout_and_views|::unimplemented_optimization(unsupported_opt.layout_err) == 42u64);
 
-    let audit_fail: |rlv|::BodyPublishOutcome = |rlv|::evaluate_publish_function_body(|rlv|::BodyPublishRequest {
+    let audit_fail: |resolve_layout_and_views|::BodyPublishOutcome = |resolve_layout_and_views|::evaluate_publish_function_body(|resolve_layout_and_views|::BodyPublishRequest {
         baseline_ok: true,
         audit_requested: true,
         audit_valid: false,
@@ -201,9 +219,10 @@ public machine test_sealed_routing_and_resolve_layout()
         place_ok: true,
         publish_object_ok: true
     });
-    assert_true(audit_fail.stage == |rlv|::BODY_STAGE_LAYOUT && audit_fail.layout_err.kind == |rlv|::LAYOUT_ERR_BASELINE_AUDIT_FAILED && audit_fail.fragments_entered_delta == 0u64);
+    assert_true(audit_fail.stage == |resolve_layout_and_views|::BODY_STAGE_LAYOUT && audit_fail.layout_err.kind == |resolve_layout_and_views|::LAYOUT_ERR_BASELINE_AUDIT_FAILED
+        && audit_fail.fragments_entered_delta == 0u64);
 
-    let emit_fail: |rlv|::BodyPublishOutcome = |rlv|::evaluate_publish_function_body(|rlv|::BodyPublishRequest {
+    let emit_fail: |resolve_layout_and_views|::BodyPublishOutcome = |resolve_layout_and_views|::evaluate_publish_function_body(|resolve_layout_and_views|::BodyPublishRequest {
         baseline_ok: true,
         audit_requested: false,
         audit_valid: true,
@@ -216,24 +235,24 @@ public machine test_sealed_routing_and_resolve_layout()
         place_ok: true,
         publish_object_ok: true
     });
-    assert_true(emit_fail.stage == |rlv|::BODY_STAGE_FRAGMENT && emit_fail.fragments_entered_delta == 1u64);
+    assert_true(emit_fail.stage == |resolve_layout_and_views|::BODY_STAGE_FRAGMENT && emit_fail.fragments_entered_delta == 1u64);
 }
 
 public machine test_linux_argument_views_stubs_and_behavior()
     satisfies ResolveLayoutAndViewsTests::run
     crashes? Trap
 {
-    let x86: [u8; 128] = |rlv|::linux_arg_views_x86_64_stub();
-    assert_true(|rlv|::verify_x86_64_branch_targets(@x86[..]));
+    let x86: [u8; 128] = |resolve_layout_and_views|::linux_arg_views_x86_64_stub();
+    assert_true(|resolve_layout_and_views|::verify_x86_64_branch_targets(@x86[..]));
     assert_true(x86[0u64] == 0x48u8 && x86[55u64] == 0x0fu8 && x86[56u64] == 0x05u8 && x86[127u64] == 0xe7u8);
     let short_x86: [u8; 4] = [0u8, 0u8, 0u8, 0u8];
-    assert_true(!|rlv|::verify_x86_64_branch_targets(@short_x86[..]));
+    assert_true(!|resolve_layout_and_views|::verify_x86_64_branch_targets(@short_x86[..]));
 
-    let arm: [u32; 32] = |rlv|::linux_arg_views_aarch64_stub();
-    assert_true(|rlv|::verify_aarch64_branch_targets(@arm[..]));
+    let arm: [u32; 32] = |resolve_layout_and_views|::linux_arg_views_aarch64_stub();
+    assert_true(|resolve_layout_and_views|::verify_aarch64_branch_targets(@arm[..]));
     assert_true(arm[0u64] == 0xf94003e1u32 && arm[11u64] == 0xd2801bc8u32 && arm[12u64] == 0xd4000001u32 && arm[31u64] == 0x910003e0u32);
     let short_arm: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
-    assert_true(!|rlv|::verify_aarch64_branch_targets(@short_arm[..]));
+    assert_true(!|resolve_layout_and_views|::verify_aarch64_branch_targets(@short_arm[..]));
 
     mutable mem: [u8; 64];
     mem[0u64] = 0x6fu8;
@@ -246,58 +265,72 @@ public machine test_linux_argument_views_stubs_and_behavior()
     mem[7u64] = 0x2du8;
     mem[8u64] = 0x76u8;
     mem[9u64] = 0x00u8;
-    let ptrs: [u64; 8] = [0u64, 6u64, 7u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    let pointers: [u64; 8] = [0u64, 6u64, 7u64, 0u64, 0u64, 0u64, 0u64, 0u64];
 
-    mutable descs: [|rlv|::ArgDescriptor; 8];
-    let zero_plan: |rlv|::ArgViewPlanHeader = |rlv|::simulate_linux_argument_views_into(
+    mutable descs: [|resolve_layout_and_views|::ArgDescriptor; 8];
+    let zero_plan: |resolve_layout_and_views|::ArgViewPlanHeader = |resolve_layout_and_views|::simulate_linux_argument_views_into(
         0u64,
         0xfffffffffffffff4u64,
         @mem[..],
         10u64,
-        @ptrs[..],
+        @pointers[..],
         @mutable descs[..]
     );
-    assert_true(zero_plan.status == |rlv|::ARG_VIEW_OK && !zero_plan.used_mmap && zero_plan.allocated_bytes == 0u64 && zero_plan.stack_delta == 16u64);
+    assert_true(zero_plan.status == |resolve_layout_and_views|::ARG_VIEW_OK && !zero_plan.used_mmap && zero_plan.allocated_bytes == 0u64 && zero_plan.stack_delta == 16u64);
 
-    let overflow_plan: |rlv|::ArgViewPlanHeader = |rlv|::simulate_linux_argument_views_into(
+    let overflow_plan: |resolve_layout_and_views|::ArgViewPlanHeader = |resolve_layout_and_views|::simulate_linux_argument_views_into(
         1u64 << 60u64,
         0x70000000u64,
         @mem[..],
         10u64,
-        @ptrs[..],
+        @pointers[..],
         @mutable descs[..]
     );
-    assert_true(overflow_plan.status == |rlv|::ARG_VIEW_BAD_ARGC_OVERFLOW && !overflow_plan.used_mmap);
+    assert_true(overflow_plan.status == |resolve_layout_and_views|::ARG_VIEW_BAD_ARGC_OVERFLOW && !overflow_plan.used_mmap);
 
-    let too_many_plan: |rlv|::ArgViewPlanHeader = |rlv|::simulate_linux_argument_views_into(9u64, 0x70000000u64, @mem[..], 10u64, @ptrs[..], @mutable descs[..]);
-    assert_true(too_many_plan.status == |rlv|::ARG_VIEW_BAD_ARGC_OVERFLOW && too_many_plan.descriptor_count == 0u64);
+    let too_many_plan: |resolve_layout_and_views|::ArgViewPlanHeader = |resolve_layout_and_views|::simulate_linux_argument_views_into(
+        9u64,
+        0x70000000u64,
+        @mem[..],
+        10u64,
+        @pointers[..],
+        @mutable descs[..]
+    );
+    assert_true(too_many_plan.status == |resolve_layout_and_views|::ARG_VIEW_BAD_ARGC_OVERFLOW && too_many_plan.descriptor_count == 0u64);
 
-    let mmap_err_plan: |rlv|::ArgViewPlanHeader = |rlv|::simulate_linux_argument_views_into(
+    let mmap_error_plan: |resolve_layout_and_views|::ArgViewPlanHeader = |resolve_layout_and_views|::simulate_linux_argument_views_into(
         3u64,
         0xfffffffffffffff4u64,
         @mem[..],
         10u64,
-        @ptrs[..],
+        @pointers[..],
         @mutable descs[..]
     );
-    assert_true(mmap_err_plan.status == |rlv|::ARG_VIEW_BAD_MMAP_FAILURE && mmap_err_plan.used_mmap && mmap_err_plan.allocated_bytes == 48u64);
+    assert_true(mmap_error_plan.status == |resolve_layout_and_views|::ARG_VIEW_BAD_MMAP_FAILURE && mmap_error_plan.used_mmap && mmap_error_plan.allocated_bytes == 48u64);
 
-    let ok_plan: |rlv|::ArgViewPlanHeader = |rlv|::simulate_linux_argument_views_into(3u64, 0x70000000u64, @mem[..], 10u64, @ptrs[..], @mutable descs[..]);
-    assert_true(ok_plan.status == |rlv|::ARG_VIEW_OK && ok_plan.used_mmap && ok_plan.allocated_bytes == 48u64 && ok_plan.descriptor_count == 3u64
+    let ok_plan: |resolve_layout_and_views|::ArgViewPlanHeader = |resolve_layout_and_views|::simulate_linux_argument_views_into(
+        3u64,
+        0x70000000u64,
+        @mem[..],
+        10u64,
+        @pointers[..],
+        @mutable descs[..]
+    );
+    assert_true(ok_plan.status == |resolve_layout_and_views|::ARG_VIEW_OK && ok_plan.used_mmap && ok_plan.allocated_bytes == 48u64 && ok_plan.descriptor_count == 3u64
         && ok_plan.stack_delta == 16u64 && descs[0u64].ptr == 0u64 && descs[0u64].len == 5u64 && descs[1u64].ptr == 6u64 && descs[1u64].len == 0u64
         && descs[2u64].ptr == 7u64 && descs[2u64].len == 2u64);
 
     // Slice-backed `simulate_linux_argument_views_into` supports >8 arguments cleanly.
-    let ten_ptrs: [u64; 10] = [0u64, 6u64, 7u64, 0u64, 6u64, 7u64, 0u64, 6u64, 7u64, 0u64];
-    mutable ten_descs: [|rlv|::ArgDescriptor; 10];
-    let ten_hdr: |rlv|::ArgViewPlanHeader = |rlv|::simulate_linux_argument_views_into(
+    let ten_pointers: [u64; 10] = [0u64, 6u64, 7u64, 0u64, 6u64, 7u64, 0u64, 6u64, 7u64, 0u64];
+    mutable ten_descriptors: [|resolve_layout_and_views|::ArgDescriptor; 10];
+    let ten_header: |resolve_layout_and_views|::ArgViewPlanHeader = |resolve_layout_and_views|::simulate_linux_argument_views_into(
         10u64,
         0x70000000u64,
         @mem[..],
         10u64,
-        @ten_ptrs[..],
-        @mutable ten_descs[..]
+        @ten_pointers[..],
+        @mutable ten_descriptors[..]
     );
-    assert_true(ten_hdr.status == |rlv|::ARG_VIEW_OK && ten_hdr.descriptor_count == 10u64 && ten_hdr.allocated_bytes == 160u64 && ten_descs[9u64].ptr == 0u64
-        && ten_descs[9u64].len == 5u64);
+    assert_true(ten_header.status == |resolve_layout_and_views|::ARG_VIEW_OK && ten_header.descriptor_count == 10u64 && ten_header.allocated_bytes == 160u64
+        && ten_descriptors[9u64].ptr == 0u64 && ten_descriptors[9u64].len == 5u64);
 }

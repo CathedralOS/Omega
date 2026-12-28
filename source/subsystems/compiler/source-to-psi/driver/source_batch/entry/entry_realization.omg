@@ -6,8 +6,8 @@ use driver/source_batch/entry/entry_calling.omg as calling;
 use driver/source_batch/entry/entry_vocabulary.omg as vocabulary;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
 use {syntax_trees_text}/names/machine_declarations.omg as machines;
-use {syntax_trees_text}/names/identifiers.omg as ids;
-use {syntax_trees_text}/storage/relocation.omg as rel;
+use {syntax_trees_text}/names/identifiers.omg;
+use {syntax_trees_text}/storage/relocation.omg;
 use {syntax_trees_to_symbol_resolved_trees}/resolve_syntax.omg as resolve;
 use {psi_tokens}/keywords.omg;
 
@@ -18,8 +18,8 @@ public data Realization [copy] {
     machine: u32;
 
     root_index: u64;
-    name: |ids|::Identifier;
-    entry: |ids|::Identifier;
+    name: |identifiers|::Identifier;
+    entry: |identifiers|::Identifier;
 }
 
 // Only the unique closed CallingPolicy row admitted by the two installed
@@ -97,7 +97,7 @@ machine materialize(
     owner_index: u32,
     conform: |machines|::ConformanceItem,
     declaration: |machines|::Machine,
-    entry: |ids|::Identifier,
+    entry: |identifiers|::Identifier,
     roots: @mutable |parser|::ParsedRootItems,
     symbols: @mutable |resolve|::ResolvedSyntaxSideTable
 ) -> Realization {
@@ -108,16 +108,21 @@ machine materialize(
         root >= roots.items.length || root > 4294967295u64 || slot >= roots.members.length || slot >= 4294967295u64 -> missing,
         _ -> {
             let member_index: u32 = (slot + 1) as u32;
-            let parts: [|ids|::Identifier; 2] = [conform.alias, entry];
-            mutable name: |ids|::Identifier = |ids|::ident_join_path_with(source, @mutable roots.tables.type_references.generated_names, @parts[..], "::");
-            match name.kind == |ids|::IDENT_KIND_OWNED && name.owned_len > 0 {
+            let parts: [|identifiers|::Identifier; 2] = [conform.alias, entry];
+            mutable name: |identifiers|::Identifier = |identifiers|::ident_join_path_with(
+                source,
+                @mutable roots.tables.type_references.generated_names,
+                @parts[..],
+                "::"
+            );
+            match name.kind == |identifiers|::IDENT_KIND_OWNED && name.owned_len > 0 {
                 false -> missing,
                 true -> {
                     name.source_span = entry.source_span;
                     mutable machine_row: |machines|::Machine = declaration;
                     machine_row.is_public = conform.is_public;
-                    machine_row.path = |rel|::PageHandleSpan {
-                        start: |rel|::PageHandle { generation: generation, arena_index: member_index },
+                    machine_row.path = |relocation|::PageHandleSpan {
+                        start: |relocation|::PageHandle { generation: generation, arena_index: member_index },
                         count: 1
                     };
                     |parser|::root_members_set(roots, slot, name);

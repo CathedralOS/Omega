@@ -8,42 +8,44 @@
 // - `signatures.omg` — value signature definitions
 // - `values_test.omg` — package tests
 
-use opaque_storage.omg as opq;
-use places.omg as pl;
-use signatures.omg as sig;
+use opaque_storage.omg;
+use places.omg;
+use signatures.omg;
 
 public machine psi_types_values_take_opaque_storage_shapes_into(
-    types: @mutable [|opq|::StructuralTypeRow],
-    types_len: u64,
+    types: @mutable [|opaque_storage|::StructuralTypeRow],
+    types_length: u64,
     opaque_ids: @[u64],
-    opaque_len: u64,
-    out_items: @mutable [|opq|::SavedOpaqueShape]
-) -> |opq|::SavedOpaqueShapesHeader
-    requires types_len <= types.length
-    requires opaque_len <= opaque_ids.length {
-    |opq|::take_opaque_storage_shapes_into(types, types_len, opaque_ids, opaque_len, out_items)
+    opaque_length: u64,
+    out_items: @mutable [|opaque_storage|::SavedOpaqueShape]
+) -> |opaque_storage|::SavedOpaqueShapesHeader
+    requires types_length <= types.length
+    requires opaque_length <= opaque_ids.length
+{
+    |opaque_storage|::take_opaque_storage_shapes_into(types, types_length, opaque_ids, opaque_length, out_items)
 }
 
 public machine psi_types_values_restore_opaque_storage_shapes_into(
-    header: |opq|::SavedOpaqueShapesHeader,
-    saved: @[|opq|::SavedOpaqueShape],
-    types: @mutable [|opq|::StructuralTypeRow],
-    types_len: u64,
+    header: |opaque_storage|::SavedOpaqueShapesHeader,
+    saved: @[|opaque_storage|::SavedOpaqueShape],
+    types: @mutable [|opaque_storage|::StructuralTypeRow],
+    types_length: u64,
     seen_slots: @mutable [bool8]
 ) -> u8
-    requires types_len <= types.length {
-    |opq|::restore_opaque_storage_shapes_into(header, saved, types, types_len, seen_slots)
+    requires types_length <= types.length
+{
+    |opaque_storage|::restore_opaque_storage_shapes_into(header, saved, types, types_length, seen_slots)
 }
 
 public machine psi_types_values_resolved_segment_eq(
-    length: |pl|::ResolvedSegment,
-    range_value: |pl|::ResolvedSegment
+    length: |places|::ResolvedSegment,
+    range_value: |places|::ResolvedSegment
 ) -> bool8 {
-    |pl|::resolved_segment_eq(length, range_value)
+    |places|::resolved_segment_eq(length, range_value)
 }
 
 public machine psi_types_values_param_is_unqualified_root(
-    parameter: |sig|::StructuralParamDecl
+    parameter: |signatures|::StructuralParamDecl
 ) -> bool8 {
-    |sig|::param_is_unqualified_root(parameter)
+    |signatures|::param_is_unqualified_root(parameter)
 }

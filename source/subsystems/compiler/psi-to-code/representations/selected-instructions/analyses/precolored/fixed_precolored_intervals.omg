@@ -83,7 +83,7 @@ machine has_early_clobber_loop(
     index: u64,
     instruction: u32,
     operand: u16,
-    vreg: u32
+    virtual_register: u32
 ) -> bool8
     requires index <= byte_length
     terminates by byte_length - index
@@ -92,9 +92,9 @@ machine has_early_clobber_loop(
         true -> false,
         false -> {
             let row: EarlyClobberRow = early[index];
-            match (row.instruction == instruction && row.def_operand == operand && row.def_virtual_register == vreg) {
+            match (row.instruction == instruction && row.def_operand == operand && row.def_virtual_register == virtual_register) {
                 true -> true,
-                false -> has_early_clobber_loop(early, byte_length, index + 1u64, instruction, operand, vreg)
+                false -> has_early_clobber_loop(early, byte_length, index + 1u64, instruction, operand, virtual_register)
             }
         }
     };
@@ -113,29 +113,29 @@ public machine reject_early_clobber_fixed(
 }
 
 machine first_fragment_start_for_vreg(
-    frags: @[LiveFragmentRow],
+    fragments: @[LiveFragmentRow],
     byte_length: u64,
     index: u64,
-    vreg: u32
+    virtual_register: u32
 ) -> ResolvedPoint
     requires index <= byte_length
     terminates by byte_length - index
 {
-    let outcome: ResolvedPoint = match (index >= byte_length || index >= frags.length) {
+    let outcome: ResolvedPoint = match (index >= byte_length || index >= fragments.length) {
         true -> ResolvedPoint {
                 status: INTERVAL_ERR_CONSTRAINT_POINT_MISSING,
                 block: 0u32,
                 point: 0u32
             },
         false -> {
-            let field_value: LiveFragmentRow = frags[index];
-            match (field_value.virtual_register == vreg) {
+            let field_value: LiveFragmentRow = fragments[index];
+            match (field_value.virtual_register == virtual_register) {
                 true -> ResolvedPoint {
                         status: INTERVAL_OK,
                         block: field_value.block,
                         point: field_value.start
                     },
-                false -> first_fragment_start_for_vreg(frags, byte_length, index + 1u64, vreg)
+                false -> first_fragment_start_for_vreg(fragments, byte_length, index + 1u64, virtual_register)
             }
         }
     };
@@ -143,10 +143,10 @@ machine first_fragment_start_for_vreg(
 }
 
 machine find_unique_fragment_block(
-    frags: @[LiveFragmentRow],
+    fragments: @[LiveFragmentRow],
     byte_length: u64,
     index: u64,
-    vreg: u32,
+    virtual_register: u32,
     point: u32,
     found_count: u64,
     found_block: u32
@@ -154,7 +154,7 @@ machine find_unique_fragment_block(
     requires index <= byte_length
     terminates by byte_length - index
 {
-    let outcome: ResolvedPoint = match (index >= byte_length || index >= frags.length) {
+    let outcome: ResolvedPoint = match (index >= byte_length || index >= fragments.length) {
         true -> {
             match (found_count == 1u64) {
                 true -> ResolvedPoint { status: INTERVAL_OK, block: found_block, point: point },
@@ -166,8 +166,8 @@ machine find_unique_fragment_block(
             }
         },
         false -> {
-            let field_value: LiveFragmentRow = frags[index];
-            match (field_value.virtual_register == vreg && field_value.start <= point && point < field_value.end) {
+            let field_value: LiveFragmentRow = fragments[index];
+            match (field_value.virtual_register == virtual_register && field_value.start <= point && point < field_value.end) {
                 true -> {
                     match (found_count >= 1u64) {
                         true -> ResolvedPoint {
@@ -175,10 +175,10 @@ machine find_unique_fragment_block(
                                 block: 0u32,
                                 point: point
                             },
-                        false -> find_unique_fragment_block(frags, byte_length, index + 1u64, vreg, point, 1u64, field_value.block)
+                        false -> find_unique_fragment_block(fragments, byte_length, index + 1u64, virtual_register, point, 1u64, field_value.block)
                     }
                 },
-                false -> find_unique_fragment_block(frags, byte_length, index + 1u64, vreg, point, found_count, found_block)
+                false -> find_unique_fragment_block(fragments, byte_length, index + 1u64, virtual_register, point, found_count, found_block)
             }
         }
     };
@@ -214,26 +214,26 @@ public machine resolve_point(
 
 machine require_view_loop(
     spans: @[LegalitySpanRow],
-    span_len: u64,
-    cand_pool: @[u16],
+    span_length: u64,
+    candidate_pool: @[u16],
     index: u64,
-    vreg: u32,
+    virtual_register: u32,
     block: u32,
     point: u32,
     view: u16,
     found_count: u64,
-    found_idx: u64
+    found_index: u64
 ) -> u8
-    requires index <= span_len
-    terminates by span_len - index
+    requires index <= span_length
+    terminates by span_length - index
 {
-    let outcome: u8 = match (index >= span_len || index >= spans.length) {
+    let outcome: u8 = match (index >= span_length || index >= spans.length) {
         true -> {
-            match (found_count != 1u64 || found_idx >= spans.length) {
+            match (found_count != 1u64 || found_index >= spans.length) {
                 true -> INTERVAL_ERR_CONSTRAINT_POINT_MISSING,
                 false -> {
-                    let span: LegalitySpanRow = spans[found_idx];
-                    match (span.cands_len == 1u64 && span.cands_start < cand_pool.length && cand_pool[span.cands_start] == view) {
+                    let span: LegalitySpanRow = spans[found_index];
+                    match (span.cands_len == 1u64 && span.cands_start < candidate_pool.length && candidate_pool[span.cands_start] == view) {
                         true -> INTERVAL_OK,
                         false -> INTERVAL_ERR_CONSTRAINT_VIEW_MISMATCH
                     }
@@ -242,14 +242,14 @@ machine require_view_loop(
         },
         false -> {
             let byte_span: LegalitySpanRow = spans[index];
-            match (byte_span.virtual_register == vreg && byte_span.block == block && byte_span.start <= point && point < byte_span.end) {
+            match (byte_span.virtual_register == virtual_register && byte_span.block == block && byte_span.start <= point && point < byte_span.end) {
                 true -> {
                     match (found_count >= 1u64) {
                         true -> INTERVAL_ERR_CONSTRAINT_POINT_MISSING,
-                        false -> require_view_loop(spans, span_len, cand_pool, index + 1u64, vreg, block, point, view, 1u64, index)
+                        false -> require_view_loop(spans, span_length, candidate_pool, index + 1u64, virtual_register, block, point, view, 1u64, index)
                     }
                 },
-                false -> require_view_loop(spans, span_len, cand_pool, index + 1u64, vreg, block, point, view, found_count, found_idx)
+                false -> require_view_loop(spans, span_length, candidate_pool, index + 1u64, virtual_register, block, point, view, found_count, found_index)
             }
         }
     };
@@ -308,20 +308,20 @@ machine intervals_non_decreasing(
 machine interval_heap_sift_down(
     rows: @mutable [FixedPrecoloredInterval],
     root_index: u64,
-    heap_len: u64
+    heap_length: u64
 )
-    requires heap_len <= rows.length && root_index < heap_len
-    terminates by heap_len - root_index
+    requires heap_length <= rows.length && root_index < heap_length
+    terminates by heap_length - root_index
 {
-    let tail_count: u64 = heap_len - root_index;
+    let tail_count: u64 = heap_length - root_index;
     match tail_count > root_index + 1u64 {
         false -> {},
         true -> {
             let rem_after_left: u64 = tail_count - (root_index + 1u64);
-            let left_child: u64 = heap_len - rem_after_left;
+            let left_child: u64 = heap_length - rem_after_left;
             let best_child: u64 = match rem_after_left > 1u64 {
                 true -> {
-                    let right_child: u64 = heap_len - (rem_after_left - 1u64);
+                    let right_child: u64 = heap_length - (rem_after_left - 1u64);
                     match interval_less(rows[left_child], rows[right_child]) {
                         true -> right_child,
                         false -> left_child
@@ -329,12 +329,12 @@ machine interval_heap_sift_down(
                 },
                 false -> left_child
             };
-            match best_child > root_index && heap_len - best_child < heap_len - root_index && interval_less(rows[root_index], rows[best_child]) {
+            match best_child > root_index && heap_length - best_child < heap_length - root_index && interval_less(rows[root_index], rows[best_child]) {
                 true -> {
                     let temporary: FixedPrecoloredInterval = rows[root_index];
                     rows[root_index] = rows[best_child];
                     rows[best_child] = temporary;
-                    interval_heap_sift_down(rows, best_child, heap_len)
+                    interval_heap_sift_down(rows, best_child, heap_length)
                 },
                 false -> {}
             }
@@ -362,15 +362,15 @@ machine interval_heap_build(
 
 machine interval_heap_extract(
     rows: @mutable [FixedPrecoloredInterval],
-    heap_len: u64
+    heap_length: u64
 )
-    requires heap_len <= rows.length
-    terminates by heap_len
+    requires heap_length <= rows.length
+    terminates by heap_length
 {
-    match heap_len <= 1u64 {
+    match heap_length <= 1u64 {
         true -> {},
         false -> {
-            let last_index: u64 = heap_len - 1u64;
+            let last_index: u64 = heap_length - 1u64;
             let max_row: FixedPrecoloredInterval = rows[0u64];
             rows[0u64] = rows[last_index];
             rows[last_index] = max_row;
@@ -403,27 +403,27 @@ machine derive_intervals_loop(
     constraints: @[FixedConstraintRow],
     c_len: u64,
     index: u64,
-    frags: @[LiveFragmentRow],
-    frag_len: u64,
+    fragments: @[LiveFragmentRow],
+    fragment_length: u64,
     spans: @[LegalitySpanRow],
-    span_len: u64,
-    cand_pool: @[u16],
+    span_length: u64,
+    candidate_pool: @[u16],
     early: @[EarlyClobberRow],
-    early_len: u64,
-    out: @mutable [FixedPrecoloredInterval],
-    out_len: u64
+    early_length: u64,
+    output: @mutable [FixedPrecoloredInterval],
+    output_length: u64
 ) -> DeriveIntervalsResult
     requires index <= c_len
     terminates by c_len - index
 {
     let outcome: DeriveIntervalsResult = match (index >= c_len || index >= constraints.length) {
         true -> {
-            match (out_len > 1u64 && out_len <= out.length) {
+            match (output_length > 1u64 && output_length <= output.length) {
                 true -> {
-                    sort_intervals_heapsort(out, out_len);
+                    sort_intervals_heapsort(output, output_length);
                     DeriveIntervalsResult {
                         status: INTERVAL_OK,
-                        count: out_len,
+                        count: output_length,
                         error_register: 0u32,
                         error_point: 0u32,
                         error_view: 0u16
@@ -431,7 +431,7 @@ machine derive_intervals_loop(
                 },
                 false -> DeriveIntervalsResult {
                         status: INTERVAL_OK,
-                        count: out_len,
+                        count: output_length,
                         error_register: 0u32,
                         error_point: 0u32,
                         error_view: 0u16
@@ -440,26 +440,26 @@ machine derive_intervals_loop(
         },
         false -> {
             let third: FixedConstraintRow = constraints[index];
-            match (reject_early_clobber_fixed(third, early, early_len)) {
+            match (reject_early_clobber_fixed(third, early, early_length)) {
                 true ->
                     DeriveIntervalsResult {
                         status: INTERVAL_ERR_UNSUPPORTED_EARLY_CLOBBER,
-                        count: out_len,
+                        count: output_length,
                         error_register: third.virtual_register,
                         error_point: third.point,
                         error_view: third.view
                     },
                 false -> {
-                    let pt: ResolvedPoint = resolve_point(third, frags, frag_len);
+                    let pt: ResolvedPoint = resolve_point(third, fragments, fragment_length);
                     let v_status: u8 = match pt.status == INTERVAL_OK {
-                        true -> require_view(spans, span_len, cand_pool, third.virtual_register, pt.block, pt.point, third.view),
+                        true -> require_view(spans, span_length, candidate_pool, third.virtual_register, pt.block, pt.point, third.view),
                         false -> INTERVAL_OK
                     };
                     match {
                         pt.status != INTERVAL_OK ->
                             DeriveIntervalsResult {
                                 status: pt.status,
-                                count: out_len,
+                                count: output_length,
                                 error_register: third.virtual_register,
                                 error_point: pt.point,
                                 error_view: third.view
@@ -467,7 +467,7 @@ machine derive_intervals_loop(
                         v_status != INTERVAL_OK ->
                             DeriveIntervalsResult {
                                 status: v_status,
-                                count: out_len,
+                                count: output_length,
                                 error_register: third.virtual_register,
                                 error_point: pt.point,
                                 error_view: third.view
@@ -475,21 +475,21 @@ machine derive_intervals_loop(
                         pt.point == 4294967295u32 ->
                             DeriveIntervalsResult {
                                 status: INTERVAL_ERR_INTERVAL_OVERFLOW,
-                                count: out_len,
+                                count: output_length,
                                 error_register: third.virtual_register,
                                 error_point: pt.point,
                                 error_view: third.view
                             },
-                        out_len >= out.length ->
+                        output_length >= output.length ->
                             DeriveIntervalsResult {
                                 status: INTERVAL_ERR_CAPACITY,
-                                count: out_len,
+                                count: output_length,
                                 error_register: third.virtual_register,
                                 error_point: pt.point,
                                 error_view: third.view
                             },
                         _ -> {
-                            out[out_len] = FixedPrecoloredInterval {
+                            output[output_length] = FixedPrecoloredInterval {
                                 virtual_register: third.virtual_register,
                                 class_id: third.class_id,
                                 site_tag: third.site_tag,
@@ -506,15 +506,15 @@ machine derive_intervals_loop(
                                 constraints,
                                 c_len,
                                 index + 1u64,
-                                frags,
-                                frag_len,
+                                fragments,
+                                fragment_length,
                                 spans,
-                                span_len,
-                                cand_pool,
+                                span_length,
+                                candidate_pool,
                                 early,
-                                early_len,
-                                out,
-                                out_len + 1u64
+                                early_length,
+                                output,
+                                output_length + 1u64
                             )
                         }
                     }

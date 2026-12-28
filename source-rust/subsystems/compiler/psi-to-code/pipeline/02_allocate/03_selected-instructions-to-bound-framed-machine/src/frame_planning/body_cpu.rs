@@ -621,8 +621,8 @@ mod tests {
             MachineStateSet::empty(),
             MachineStateSet::empty(),
         );
-        for arch in [target::Architecture::Riscv64, target::Architecture::Alpha] {
-            assert_eq!(planned_call_effects(arch), expected);
+        for architecture in [target::Architecture::Riscv64, target::Architecture::Alpha] {
+            assert_eq!(planned_call_effects(architecture), expected);
         }
     }
 }

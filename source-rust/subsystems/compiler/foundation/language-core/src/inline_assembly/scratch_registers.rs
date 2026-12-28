@@ -177,7 +177,7 @@ pub fn scratch_register(
             // Match raw ASCII bytes rather than `str::parse` so leading zeros
             // (`w00`), signs, and reserved registers (`w29` fp, `w30` lr, `w31`/`wzr`)
             // are rejected directly.
-            let reg = match bytes {
+            let register = match bytes {
                 [b'w', d0 @ b'0'..=b'9'] => (d0 - b'0') as usize,
                 [b'w', d0 @ b'1'..=b'2', d1 @ b'0'..=b'9'] => {
                     let value = ((d0 - b'0') * 10 + (d1 - b'0')) as usize;
@@ -190,9 +190,9 @@ pub fn scratch_register(
                 _ => return None,
             };
             Some((
-                ASM_ARM_REGISTER_START + reg,
+                ASM_ARM_REGISTER_START + register,
                 super::AsmTargetApplicability::Aarch64,
-                ASM_ARM_CLOBBERS[reg],
+                ASM_ARM_CLOBBERS[register],
             ))
         }
     }

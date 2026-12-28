@@ -3,11 +3,11 @@
 // selected x86-64 forms.
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/targets/target-x86_64/src/form_effects/` 1:1.
 
-use {compiler_foundation}/language-core/machine/native_arch.omg as na;
-use {backend_target}/target_profile.omg as tp;
-use model/float_sizes.omg as fs;
-use entry/hosted_kernel.omg as hk;
-use model/physical_model.omg as pm;
+use {compiler_foundation}/language-core/machine/native_arch.omg as native_architecture;
+use {backend_target}/target_profile.omg;
+use model/float_sizes.omg;
+use entry/hosted_kernel.omg;
+use model/physical_model.omg;
 
 // Canonical x86-64 physical unit IDs (pinned by `physical_model.omg`, 0..99).
 public const UNIT_RAX_0: u16 = 0u16;
@@ -227,9 +227,9 @@ public data FormSummary [copy] {
 // --- Normalized foreign call register encoding (`normalized_foreign_call.rs`) ---
 
 public machine x86_64_machine_register_encoding(
-    register: |na|::MachineRegister
+    register: |native_architecture|::MachineRegister
 ) -> OptU8 {
-    let outcome: OptU8 = match register.wire_class != |na|::REG_CLASS_X86_GPR {
+    let outcome: OptU8 = match register.wire_class != |native_architecture|::REG_CLASS_X86_GPR {
         true -> OptU8 { some: false, value: 0u8 },
         _ -> {
             match register.index {
@@ -265,7 +265,7 @@ public machine x86_64_table_address(
     any_param_uses_r11: bool8,
     any_indirect_res_uses_r11: bool8,
     table_op_is_single_8b_zero_reg: bool8,
-    table_op_reg: |na|::MachineRegister
+    table_op_reg: |native_architecture|::MachineRegister
 ) -> TableAddressResult {
     let outcome: TableAddressResult = match !has_table_dispatch || has_callbacks || byte_offset > 2147483647u32 || any_param_uses_r11 || any_indirect_res_uses_r11
             || !table_op_is_single_8b_zero_reg {
@@ -286,13 +286,13 @@ public machine x86_64_table_address(
 public machine carrier_is_signed(
     carrier: u8
 ) -> bool8 {
-    carrier <= |fs|::INT_CARRIER_I64
+    carrier <= |float_sizes|::INT_CARRIER_I64
 }
 
 public machine carrier_is_narrow(
     carrier: u8
 ) -> bool8 {
-    carrier != |fs|::INT_CARRIER_I64 && carrier != |fs|::INT_CARRIER_U64
+    carrier != |float_sizes|::INT_CARRIER_I64 && carrier != |float_sizes|::INT_CARRIER_U64
 }
 
 public machine carrier_bits(
@@ -468,14 +468,14 @@ public machine saturating_form_accepts_registers(
 
 machine range_check_bytes(
     kind: u8,
-    param: u16
+    parameter: u16
 ) -> u16
     ensures result <= 11u16
 {
     let outcome: u16 = match kind {
         0u8 -> 0u16,
         1u8 -> {
-            match param == 32u16 {
+            match parameter == 32u16 {
                 true -> 10u16,
                 _ -> 11u16
             }
@@ -529,10 +529,10 @@ public machine trapping_shape_of(
     };
     let outcome: TrappingShape = match operation {
         0u8 -> {
-            let rk: u8 = match (source_is_signed && carrier == |fs|::INT_CARRIER_I64) || (!source_is_signed && carrier == |fs|::INT_CARRIER_U64) {
+            let rk: u8 = match (source_is_signed && carrier == |float_sizes|::INT_CARRIER_I64) || (!source_is_signed && carrier == |float_sizes|::INT_CARRIER_U64) {
                 true -> RANGE_NONE,
                 _ -> {
-                    match source_is_signed && carrier == |fs|::INT_CARRIER_U64 {
+                    match source_is_signed && carrier == |float_sizes|::INT_CARRIER_U64 {
                         true -> RANGE_HIGH_BITS,
                         _ -> {
                             match source_is_signed && signed {
@@ -546,7 +546,7 @@ public machine trapping_shape_of(
             let rp: u16 = match rk == RANGE_NONE {
                 true -> 0u16,
                 _ -> {
-                    match source_is_signed && carrier == |fs|::INT_CARRIER_U64 {
+                    match source_is_signed && carrier == |float_sizes|::INT_CARRIER_U64 {
                         true -> 63u16,
                         _ -> {
                             match !source_is_signed && signed {
@@ -571,7 +571,7 @@ public machine trapping_shape_of(
             }
         },
         3u8 -> {
-            match carrier == |fs|::INT_CARRIER_U64 {
+            match carrier == |float_sizes|::INT_CARRIER_U64 {
                 true ->
                     TrappingShape {
                         kind: TRAP_SHAPE_MUL_HIGH_HALF,
@@ -584,7 +584,7 @@ public machine trapping_shape_of(
                         signed: false
                     },
                 _ -> {
-                    let sk: u8 = match carrier == |fs|::INT_CARRIER_I64 {
+                    let sk: u8 = match carrier == |float_sizes|::INT_CARRIER_I64 {
                         true -> TRAP_SHAPE_OVERFLOW_FLAG,
                         _ -> TRAP_SHAPE_NARROW_RANGE
                     };
@@ -602,10 +602,10 @@ public machine trapping_shape_of(
             }
         },
         1u8 -> {
-            let sk: u8 = match carrier == |fs|::INT_CARRIER_I64 {
+            let sk: u8 = match carrier == |float_sizes|::INT_CARRIER_I64 {
                 true -> TRAP_SHAPE_OVERFLOW_FLAG,
                 _ -> {
-                    match carrier == |fs|::INT_CARRIER_U64 {
+                    match carrier == |float_sizes|::INT_CARRIER_U64 {
                         true -> TRAP_SHAPE_CARRY_FLAG,
                         _ -> TRAP_SHAPE_NARROW_RANGE
                     }
@@ -623,10 +623,10 @@ public machine trapping_shape_of(
             }
         },
         2u8 -> {
-            let sk: u8 = match carrier == |fs|::INT_CARRIER_I64 {
+            let sk: u8 = match carrier == |float_sizes|::INT_CARRIER_I64 {
                 true -> TRAP_SHAPE_OVERFLOW_FLAG,
                 _ -> {
-                    match carrier == |fs|::INT_CARRIER_U64 {
+                    match carrier == |float_sizes|::INT_CARRIER_U64 {
                         true -> TRAP_SHAPE_CARRY_FLAG,
                         _ -> TRAP_SHAPE_NARROW_RANGE
                     }
@@ -937,9 +937,9 @@ public machine port_write_form_summary(
 }
 
 public machine hosted_write_byte_leaf_bytes(
-    target: |tp|::NativeTarget
+    target: |target_profile|::NativeTarget
 ) -> u16 {
-    let key: |hk|::OptHostedKernel = |hk|::hosted_kernel(target);
+    let key: |hosted_kernel|::OptHostedKernel = |hosted_kernel|::hosted_kernel(target);
     transition key.some && key.value.carry_reports_failure {
         true -> 42u16,
         _ -> 40u16
@@ -964,7 +964,7 @@ public machine hosted_exit_form_summary(
 }
 
 public machine hosted_write_form_summary(
-    target: |tp|::NativeTarget
+    target: |target_profile|::NativeTarget
 ) -> FormSummary {
     FormSummary {
         memory: MEM_HOSTED_WRITE_BYTE,
@@ -975,7 +975,7 @@ public machine hosted_write_form_summary(
         read_count: 1u8,
         write_count: 0u8,
         temp_stack_bytes: 0u16,
-        stack_pointer_view: |pm|::VIEW_RSP,
+        stack_pointer_view: |physical_model|::VIEW_RSP,
         clobbers_flags: true,
         clobbers_rax: true
     }
@@ -997,7 +997,7 @@ public machine floating_control_form_summary(
         read_count: 0u8,
         write_count: 0u8,
         temp_stack_bytes: 0u16,
-        stack_pointer_view: |pm|::VIEW_RSP,
+        stack_pointer_view: |physical_model|::VIEW_RSP,
         clobbers_flags: false,
         clobbers_rax: false
     }
@@ -1006,8 +1006,8 @@ public machine floating_control_form_summary(
 public machine float_result_policy_form_summary(
     policy: u8
 ) -> FormSummary {
-    let trapping: bool8 = policy == |fs|::FLOAT_POLICY_TRAPPING;
-    let byte_size: |fs|::MachineSizeBounds = |fs|::float_result_policy_size(policy);
+    let trapping: bool8 = policy == |float_sizes|::FLOAT_POLICY_TRAPPING;
+    let byte_size: |float_sizes|::MachineSizeBounds = |float_sizes|::float_result_policy_size(policy);
     FormSummary {
         memory: MEM_NONE,
         trap: match trapping {
@@ -1040,9 +1040,10 @@ public machine ieee_float_conversion_control(
     int_carrier: u8,
     trunc_domain: u8
 ) -> bool8 {
-    op_kind == |fs|::FLOAT_OP_IS_NAN || op_kind == |fs|::FLOAT_OP_IS_INFINITE || op_kind == |fs|::FLOAT_OP_IS_FINITE || op_kind == |fs|::FLOAT_OP_IS_NORMAL
-        || op_kind == |fs|::FLOAT_OP_IS_SUBNORMAL || op_kind == |fs|::FLOAT_OP_CLASSIFY || (op_kind == |fs|::FLOAT_OP_FROM_INTEGER && int_carrier == |fs|::INT_CARRIER_U64)
-        || (op_kind == |fs|::FLOAT_OP_TRUNCATE_TO_INTEGER && (int_carrier == |fs|::INT_CARRIER_U64 || trunc_domain == |fs|::TRUNC_DOMAIN_TRAPPING))
+    op_kind == |float_sizes|::FLOAT_OP_IS_NAN || op_kind == |float_sizes|::FLOAT_OP_IS_INFINITE || op_kind == |float_sizes|::FLOAT_OP_IS_FINITE
+        || op_kind == |float_sizes|::FLOAT_OP_IS_NORMAL || op_kind == |float_sizes|::FLOAT_OP_IS_SUBNORMAL || op_kind == |float_sizes|::FLOAT_OP_CLASSIFY
+        || (op_kind == |float_sizes|::FLOAT_OP_FROM_INTEGER && int_carrier == |float_sizes|::INT_CARRIER_U64) || (op_kind == |float_sizes|::FLOAT_OP_TRUNCATE_TO_INTEGER
+        && (int_carrier == |float_sizes|::INT_CARRIER_U64 || trunc_domain == |float_sizes|::TRUNC_DOMAIN_TRAPPING))
 }
 
 public machine ieee_float_form_summary(
@@ -1051,9 +1052,9 @@ public machine ieee_float_form_summary(
     int_carrier: u8,
     trunc_domain: u8
 ) -> FormSummary {
-    let directed: bool8 = op_kind == |fs|::FLOAT_OP_DIRECTED_BINARY || op_kind == |fs|::FLOAT_OP_DIRECTED_SQUARE_ROOT || op_kind == |fs|::FLOAT_OP_DIRECTED_FUSED_MULTIPLY_ADD;
-    let trapping: bool8 = op_kind == |fs|::FLOAT_OP_TRUNCATE_TO_INTEGER && trunc_domain == |fs|::TRUNC_DOMAIN_TRAPPING;
-    let byte_size: |fs|::MachineSizeBounds = |fs|::ieee_float_arithmetic_size(op_kind, format, int_carrier, trunc_domain);
+    let directed: bool8 = op_kind == |float_sizes|::FLOAT_OP_DIRECTED_BINARY || op_kind == |float_sizes|::FLOAT_OP_DIRECTED_SQUARE_ROOT || op_kind == |float_sizes|::FLOAT_OP_DIRECTED_FUSED_MULTIPLY_ADD;
+    let trapping: bool8 = op_kind == |float_sizes|::FLOAT_OP_TRUNCATE_TO_INTEGER && trunc_domain == |float_sizes|::TRUNC_DOMAIN_TRAPPING;
+    let byte_size: |float_sizes|::MachineSizeBounds = |float_sizes|::ieee_float_arithmetic_size(op_kind, format, int_carrier, trunc_domain);
     let inputs: u8 = match op_kind {
         11u8 -> 3u8,
         12u8 -> 3u8,
@@ -1098,7 +1099,7 @@ public machine ieee_float_form_summary(
             _ -> 0u16
         },
         stack_pointer_view: match directed {
-            true -> |pm|::VIEW_RSP,
+            true -> |physical_model|::VIEW_RSP,
             _ -> 0u16
         },
         clobbers_flags: ieee_float_conversion_control(op_kind, int_carrier, trunc_domain) && inputs != 3u8,
@@ -1120,7 +1121,7 @@ public machine installed_interrupt_form_summary(
                 read_count: 3u8,
                 write_count: 1u8,
                 temp_stack_bytes: 8u16,
-                stack_pointer_view: |pm|::VIEW_RSP,
+                stack_pointer_view: |physical_model|::VIEW_RSP,
                 clobbers_flags: true,
                 clobbers_rax: false
             },
@@ -1134,7 +1135,7 @@ public machine installed_interrupt_form_summary(
                 read_count: 3u8,
                 write_count: 0u8,
                 temp_stack_bytes: 8u16,
-                stack_pointer_view: |pm|::VIEW_RSP,
+                stack_pointer_view: |physical_model|::VIEW_RSP,
                 clobbers_flags: true,
                 clobbers_rax: true
             },
@@ -1200,7 +1201,7 @@ public machine register_access_form_summary(
         _ -> 0u16
     };
     let sp_view: u16 = match stack_b > 0u16 {
-        true -> |pm|::VIEW_RSP,
+        true -> |physical_model|::VIEW_RSP,
         _ -> 0u16
     };
     FormSummary {

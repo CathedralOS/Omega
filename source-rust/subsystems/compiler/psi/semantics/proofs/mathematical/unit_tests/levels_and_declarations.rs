@@ -147,18 +147,29 @@ fn stuck_constants_convert_at_semantically_equal_instantiations() {
     let axiom = Declaration::assumption(1, type_u);
     let signature = check_signature(&mut arena, &[axiom], &mut budget).unwrap();
     let context = Context::with_level_arity(2).with_signature(signature);
-    let u = Level::Parameter(0);
-    let v = Level::Parameter(1);
+    let first_level = Level::Parameter(0);
+    let second_level = Level::Parameter(1);
 
-    let left = constant(&mut arena, 0, vec![u.clone().maximum(v.clone())]);
-    let right = constant(&mut arena, 0, vec![v.clone().maximum(u.clone())]);
-    let shared = sort_level(&mut arena, u.clone().maximum(v.clone()));
+    let left = constant(
+        &mut arena,
+        0,
+        vec![first_level.clone().maximum(second_level.clone())],
+    );
+    let right = constant(
+        &mut arena,
+        0,
+        vec![second_level.clone().maximum(first_level.clone())],
+    );
+    let shared = sort_level(
+        &mut arena,
+        first_level.clone().maximum(second_level.clone()),
+    );
     assert!(
         convertible(&mut arena, &context, left, right, shared, &mut budget).unwrap(),
         "the same assumption at equal levels must convert"
     );
 
-    let other = constant(&mut arena, 0, vec![u.clone()]);
+    let other = constant(&mut arena, 0, vec![first_level.clone()]);
     assert!(matches!(
         convertible(&mut arena, &context, left, other, shared, &mut budget),
         Err(CoreError::TypeMismatch { .. })

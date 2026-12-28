@@ -82,8 +82,8 @@ pub struct FlatSlab {
 }
 
 impl FlatSlab {
-    fn zeroed(len: usize) -> Result<Self, SlabError> {
-        let capacity = len
+    fn zeroed(element_count: usize) -> Result<Self, SlabError> {
+        let capacity = element_count
             .checked_add(SLAB_ALIGNMENT - 1)
             .ok_or(SlabError::TooLarge)?;
         let storage = vec![0; capacity];
@@ -92,7 +92,7 @@ impl FlatSlab {
         Ok(Self {
             storage,
             start,
-            len,
+            len: element_count,
         })
     }
 
@@ -137,9 +137,9 @@ pub struct FlatSlabWriter {
 }
 
 impl FlatSlabWriter {
-    pub fn new(byte_len: usize) -> Result<Self, SlabError> {
+    pub fn new(byte_length: usize) -> Result<Self, SlabError> {
         Ok(Self {
-            slab: FlatSlab::zeroed(byte_len)?,
+            slab: FlatSlab::zeroed(byte_length)?,
             written: 0,
         })
     }
@@ -320,11 +320,11 @@ mod tests {
 
     #[test]
     fn every_owned_slab_and_clone_is_aligned() {
-        for len in 0..200 {
-            let slab = FlatSlab::from_bytes(&vec![5; len]).unwrap();
+        for element_count in 0..200 {
+            let slab = FlatSlab::from_bytes(&vec![5; element_count]).unwrap();
             let copy = slab.clone();
             for bytes in [slab.as_bytes(), copy.as_bytes()] {
-                assert_eq!(bytes.len(), len);
+                assert_eq!(bytes.len(), element_count);
                 assert!((bytes.as_ptr() as usize).is_multiple_of(SLAB_ALIGNMENT));
             }
             assert_eq!(slab, copy);

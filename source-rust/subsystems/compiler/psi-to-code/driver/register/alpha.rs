@@ -173,9 +173,9 @@ fn lower(
 }
 
 fn elide_fallthrough_jumps(code: &mut Vec<Instruction>) {
-    let len = code.len();
+    let instruction_count = code.len();
     let mut write = 0usize;
-    for read in 0..len {
+    for read in 0..instruction_count {
         let instruction = code[read];
         if let Instruction::Jump(target) = instruction {
             let mut lookahead = read + 1;

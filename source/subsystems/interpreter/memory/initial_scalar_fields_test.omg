@@ -1,7 +1,7 @@
 use engine_test.omg as engine;
-use {system}/virtual_memory/dynamic_buffer.omg as dyn;
+use {system}/virtual_memory/dynamic_buffer.omg;
 use memory/storage.omg;
-use instructions/values.omg as vals;
+use instructions/values.omg as scalar_values;
 use {psi_artifact_codec}/publication/canonical_publish.omg as publish;
 
 public trait InitialScalarFieldTests {
@@ -15,7 +15,8 @@ public trait InitialScalarFieldTests {
 machine check(
     ok: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition ok {
         true -> {},
         false -> {
@@ -25,13 +26,14 @@ machine check(
 }
 
 machine stage(
-    vm: @mutable |storage|::InterpreterState,
+    interpreter: @mutable |storage|::InterpreterState,
     type_id: u64
 ) -> u64
-    crashes? Trap {
-    let root: u64 = |storage|::fresh_root_id(vm);
+    crashes? Trap
+{
+    let root: u64 = |storage|::fresh_root_id(interpreter);
     |engine|::set_vm_tmp_place(
-        vm,
+        interpreter,
         0,
         |storage|::PlaceBinding {
             kind: |storage|::PLACE_HOME,
@@ -49,7 +51,8 @@ public machine test_index_last_published_field(
 )
     satisfies InitialScalarFieldTests::run
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     let fields: u64 = |publish|::CANONICAL_MAX_STRUCTURAL_FIELDS;
     let types: u64 = |publish|::CANONICAL_MAX_STRUCTURAL_TYPES;
     let machines: u64 = |publish|::CANONICAL_MAX_MACHINES;
@@ -84,27 +87,28 @@ public machine test_nested_policy_uses_field_id_only_on_its_parent(
 )
     satisfies InitialScalarFieldTests::run
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     let root: u64 = stage(@mutable bufs.vm, 3);
     let zeroed: [bool8; 1] = [true];
     let layout: |storage|::ScalarViewLayout = |storage|::plain_layout();
     check(|storage|::register_field_map(@mutable bufs.vm, 3, 4, 7, 0, layout));
-    |engine|::set_vm_field_zero(@mutable bufs.vm, 0, |vals|::bool_val(false));
+    |engine|::set_vm_field_zero(@mutable bufs.vm, 0, |scalar_values|::bool_val(false));
     check(|storage|::register_field_map(@mutable bufs.vm, 3, 6, 8, 2, layout));
     check(|storage|::register_field_map(@mutable bufs.vm, 2, 4, 5, 0, layout));
-    |engine|::set_vm_field_zero(@mutable bufs.vm, 2, |vals|::u64_val(0));
+    |engine|::set_vm_field_zero(@mutable bufs.vm, 2, |scalar_values|::u64_val(0));
     let parent: |storage|::PathKey = |storage|::path_append(|storage|::empty_path(), |storage|::SEG_KIND_FIELD, 8);
     let leaf: |storage|::PathKey = |storage|::path_append(parent, |storage|::SEG_KIND_FIELD, 5);
     mutable input: |storage|::ScalarFieldOverride = |storage|::ScalarFieldOverride {
         argument_index: 0,
         parent: parent,
         field_id: 4,
-        value: |vals|::u64_val(64)
+        value: |scalar_values|::u64_val(64)
     };
     check(|storage|::apply_zero_initialized_override(@mutable bufs.vm, @zeroed[..], input));
     let supplied: |storage|::ScalarLookupResult = |storage|::cell_get(@bufs.vm, root, leaf);
     check(supplied.found && supplied.val.lo == 64 && bufs.vm.cell_count == 1);
-    input.value = |vals|::u64_val(0);
+    input.value = |scalar_values|::u64_val(0);
     check(|storage|::apply_zero_initialized_override(@mutable bufs.vm, @zeroed[..], input));
     let replaced: |storage|::ScalarLookupResult = |storage|::cell_get(@bufs.vm, root, leaf);
     check(replaced.found && replaced.val.lo == 0 && bufs.vm.cell_count == 1);
@@ -113,7 +117,7 @@ public machine test_nested_policy_uses_field_id_only_on_its_parent(
     input.field_id = 4;
     input.parent = |storage|::empty_path();
     check(!|storage|::apply_zero_initialized_override(@mutable bufs.vm, @zeroed[..], input));
-    input.value = |vals|::bool_val(true);
+    input.value = |scalar_values|::bool_val(true);
     check(|storage|::apply_zero_initialized_override(@mutable bufs.vm, @zeroed[..], input));
     check(bufs.vm.cell_count == 2);
 }
@@ -123,22 +127,23 @@ public machine test_only_zeroed_staged_arguments_accept_scalar_contents(
 )
     satisfies InitialScalarFieldTests::run
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     let root: u64 = stage(@mutable bufs.vm, 3);
     check(|storage|::register_field_map(@mutable bufs.vm, 3, 2, 9, 0, |storage|::plain_layout()));
-    |engine|::set_vm_field_zero(@mutable bufs.vm, 0, |vals|::u64_val(0));
+    |engine|::set_vm_field_zero(@mutable bufs.vm, 0, |scalar_values|::u64_val(0));
     let zeroed: [bool8; 2] = [false, true];
-    mutable input: |storage|::ScalarFieldOverride = |storage|::ScalarFieldOverride { field_id: 2, value: |vals|::u64_val(1), .. };
+    mutable input: |storage|::ScalarFieldOverride = |storage|::ScalarFieldOverride { field_id: 2, value: |scalar_values|::u64_val(1), .. };
     check(!|storage|::apply_zero_initialized_override(@mutable bufs.vm, @zeroed[..], input));
     input.argument_index = 1;
     check(!|storage|::apply_zero_initialized_override(@mutable bufs.vm, @zeroed[..], input));
-    let first_tmp: |storage|::PlaceBinding = |engine|::vm_tmp_place(@bufs.vm, 0);
-    |engine|::set_vm_tmp_place(@mutable bufs.vm, 1, first_tmp);
+    let first_temporary: |storage|::PlaceBinding = |engine|::vm_tmp_place(@bufs.vm, 0);
+    |engine|::set_vm_tmp_place(@mutable bufs.vm, 1, first_temporary);
     |engine|::set_vm_tmp_place(@mutable bufs.vm, 0, |storage|::empty_place());
     check(!|storage|::apply_zero_initialized_override(@mutable bufs.vm, @zeroed[..1], input));
-    input.value = |vals|::i64_val(1, false);
+    input.value = |scalar_values|::i64_val(1, false);
     check(!|storage|::apply_zero_initialized_override(@mutable bufs.vm, @zeroed[..], input));
-    input.value = |vals|::u64_val(1);
+    input.value = |scalar_values|::u64_val(1);
     input.value.hi = 1;
     check(!|storage|::apply_zero_initialized_override(@mutable bufs.vm, @zeroed[..], input));
     input.value.hi = 0;
@@ -160,13 +165,14 @@ public machine test_indexed_parent_must_fit_the_declared_array_and_path(
 )
     satisfies InitialScalarFieldTests::run
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     let root: u64 = stage(@mutable bufs.vm, 11);
     check(|storage|::register_array_shape(@mutable bufs.vm, 11, 12, 2));
     check(|storage|::register_field_map(@mutable bufs.vm, 12, 9, 3, 0, |storage|::plain_layout()));
-    |engine|::set_vm_field_zero(@mutable bufs.vm, 0, |vals|::u64_val(0));
+    |engine|::set_vm_field_zero(@mutable bufs.vm, 0, |scalar_values|::u64_val(0));
     let zeroed: [bool8; 1] = [true];
-    mutable input: |storage|::ScalarFieldOverride = |storage|::ScalarFieldOverride { field_id: 9, value: |vals|::u64_val(23), .. };
+    mutable input: |storage|::ScalarFieldOverride = |storage|::ScalarFieldOverride { field_id: 9, value: |scalar_values|::u64_val(23), .. };
     input.parent.len = 8;
     check(!|storage|::apply_zero_initialized_override(@mutable bufs.vm, @zeroed[..], input));
     input.parent = |storage|::path_append(|storage|::empty_path(), |storage|::SEG_KIND_INDEX, 2);
@@ -185,7 +191,8 @@ public machine test_nested_array_copy_uses_the_final_live_cell(
 )
     satisfies InitialScalarFieldTests::run
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     let source: u64 = stage(@mutable bufs.vm, 1);
     let pair: u64 = |storage|::fresh_root_id(@mutable bufs.vm);
     let outer: u64 = |storage|::fresh_root_id(@mutable bufs.vm);
@@ -197,15 +204,15 @@ public machine test_nested_array_copy_uses_the_final_live_cell(
     let last: |storage|::PathKey = |storage|::path_append(nested, |storage|::SEG_KIND_INDEX, 1365);
     let limit: u64 = |storage|::MAX_LEAF_CELLS;
     // Exercise the legacy boundary and confirm cells grow dynamically past it.
-    check(|dyn|::ensure_len_zeroed_in_place::<|storage|::LeafCell>(@mutable bufs.vm.cells, limit - 3));
+    check(|dynamic_buffer|::ensure_len_zeroed_in_place::<|storage|::LeafCell>(@mutable bufs.vm.cells, limit - 3));
     bufs.vm.cell_count = limit - 3;
-    check(|storage|::cell_set(@mutable bufs.vm, source, element, |vals|::u64_val(7)));
+    check(|storage|::cell_set(@mutable bufs.vm, source, element, |scalar_values|::u64_val(7)));
     check(|storage|::copy_payload(@mutable bufs.vm, source, empty, pair, field));
     check(|storage|::copy_payload(@mutable bufs.vm, pair, empty, outer, field));
     check(bufs.vm.cell_count == limit && |storage|::cell_get(@bufs.vm, outer, last).val.lo == 7);
-    check(|storage|::cell_set(@mutable bufs.vm, outer, empty, |vals|::u64_val(8)));
+    check(|storage|::cell_set(@mutable bufs.vm, outer, empty, |scalar_values|::u64_val(8)));
     check(bufs.vm.cell_count == limit + 1 && bufs.vm.cells.length >= limit + 1);
-    check(|storage|::cell_set(@mutable bufs.vm, pair, inner, |vals|::u64_val(9)));
+    check(|storage|::cell_set(@mutable bufs.vm, pair, inner, |scalar_values|::u64_val(9)));
     check(bufs.vm.cell_count == limit + 1 && |storage|::cell_get(@bufs.vm, pair, inner).val.lo == 9);
     check(|storage|::cell_get(@bufs.vm, outer, empty).val.lo == 8);
     check(|storage|::cell_get(@bufs.vm, source, element).val.lo == 7 && |storage|::cell_get(@bufs.vm, outer, last).val.lo == 7);

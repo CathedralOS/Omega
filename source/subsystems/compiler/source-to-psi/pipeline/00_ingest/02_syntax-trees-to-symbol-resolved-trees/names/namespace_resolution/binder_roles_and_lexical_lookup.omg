@@ -142,7 +142,7 @@ public machine lookup_binder_role_at(
     let outcome: u8 = match target == SCOPE_SYM_INVALID {
         true -> BINDER_ROLE_DECLARATION,
         false -> {
-            let decl: u32 = match target_kind == SYM_KIND_STATE {
+            let declaration: u32 = match target_kind == SYM_KIND_STATE {
                 true ->
                     match parent_kind == SYM_KIND_TRAIT {
                         true -> target,
@@ -154,24 +154,24 @@ public machine lookup_binder_role_at(
                         false -> SCOPE_SYM_INVALID
                     }
             };
-            match decl == SCOPE_SYM_INVALID {
+            match declaration == SCOPE_SYM_INVALID {
                 true -> BINDER_ROLE_DECLARATION,
                 false -> {
-                    let slot: u64 = bsearch_decl_range(ranges, decl, 0u64, ranges.length);
+                    let slot: u64 = bsearch_decl_range(ranges, declaration, 0u64, ranges.length);
                     match slot < ranges.length {
                         false -> BINDER_ROLE_DECLARATION,
                         true -> {
                             let row: BinderRoleRangeRow = ranges[slot];
-                            match row.decl_symbol == decl && row.start <= row.end {
+                            match row.decl_symbol == declaration && row.start <= row.end {
                                 false -> BINDER_ROLE_DECLARATION,
                                 true -> {
                                     let byte_length: u64 = (row.end - row.start) as u64;
                                     match position < byte_length {
                                         false -> BINDER_ROLE_DECLARATION,
                                         true -> {
-                                            let role_idx: u64 = (row.start as u64) + position;
-                                            match role_idx < roles.length {
-                                                true -> roles[role_idx],
+                                            let role_index: u64 = (row.start as u64) + position;
+                                            match role_index < roles.length {
+                                                true -> roles[role_index],
                                                 false -> BINDER_ROLE_DECLARATION
                                             }
                                         }

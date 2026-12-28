@@ -20,13 +20,13 @@ pub(super) struct Arithmetic {
 impl Arithmetic {
     pub(super) fn new(
         operator: Op,
-        ty: IntegerType,
+        value_type: IntegerType,
         memory64: bool,
         left: u32,
         right: u32,
     ) -> Result<Self, Vec<Diagnostic>> {
-        let bits = checked_width(ty, memory64)?;
-        let signed = ty.sign() == IntegerSign::Signed;
+        let bits = checked_width(value_type, memory64)?;
+        let signed = value_type.sign() == IntegerSign::Signed;
         let top = 1_u64 << (bits - 1);
         let (low, high) = if signed {
             (top.wrapping_neg() as i64, (top - 1) as i64)
@@ -38,16 +38,16 @@ impl Arithmetic {
             left,
             right,
             signed,
-            small: integer_to_val_type(ty, memory64) == ValType::I32,
+            small: integer_to_val_type(value_type, memory64) == ValType::I32,
             low,
             high,
         })
     }
 
-    fn load(&self, local: u32, out: &mut Vec<Instruction>) {
-        out.push(Instruction::LocalGet(local));
+    fn load(&self, local: u32, output_instructions: &mut Vec<Instruction>) {
+        output_instructions.push(Instruction::LocalGet(local));
         if self.small {
-            out.push(if self.signed {
+            output_instructions.push(if self.signed {
                 Instruction::I64ExtendI32S
             } else {
                 Instruction::I64ExtendI32U
@@ -57,20 +57,20 @@ impl Arithmetic {
 
     // A negative right operand reverses addition or subtraction. A
     // product's sign comes from both inputs.
-    fn toward_min(&self, out: &mut Vec<Instruction>) {
+    fn toward_min(&self, output_instructions: &mut Vec<Instruction>) {
         use Instruction::*;
-        self.load(self.right, out);
+        self.load(self.right, output_instructions);
         if self.operator == Op::Multiply {
-            self.load(self.left, out);
-            out.push(I64Xor);
+            self.load(self.left, output_instructions);
+            output_instructions.push(I64Xor);
         }
-        out.extend([I64Const(0), I64LtS]);
+        output_instructions.extend([I64Const(0), I64LtS]);
         if self.operator == Op::Subtract {
-            out.push(I32Eqz);
+            output_instructions.push(I32Eqz);
         }
     }
 
-    fn endpoint(&self, absolute: bool, out: &mut Vec<Instruction>) {
+    fn endpoint(&self, absolute: bool, output_instructions: &mut Vec<Instruction>) {
         use Instruction::*;
         if self.signed {
             let low = if absolute {
@@ -78,11 +78,11 @@ impl Arithmetic {
             } else {
                 self.low
             };
-            out.extend([I64Const(low), I64Const(self.high)]);
-            self.toward_min(out);
-            out.push(Select);
+            output_instructions.extend([I64Const(low), I64Const(self.high)]);
+            self.toward_min(output_instructions);
+            output_instructions.push(Select);
         } else {
-            out.push(I64Const(if self.operator == Op::Subtract {
+            output_instructions.push(I64Const(if self.operator == Op::Subtract {
                 0
             } else {
                 self.high
@@ -90,113 +90,113 @@ impl Arithmetic {
         }
     }
 
-    fn magnitude(&self, local: u32, out: &mut Vec<Instruction>) {
+    fn magnitude(&self, local: u32, output_instructions: &mut Vec<Instruction>) {
         use Instruction::*;
         if self.signed {
-            out.push(I64Const(0));
-            self.load(local, out);
-            out.push(I64Sub);
-            self.load(local, out);
-            self.load(local, out);
-            out.extend([I64Const(0), I64LtS, Select]);
+            output_instructions.push(I64Const(0));
+            self.load(local, output_instructions);
+            output_instructions.push(I64Sub);
+            self.load(local, output_instructions);
+            self.load(local, output_instructions);
+            output_instructions.extend([I64Const(0), I64LtS, Select]);
         } else {
-            self.load(local, out);
+            self.load(local, output_instructions);
         }
     }
 
-    fn overflow(&self, out: &mut Vec<Instruction>) {
+    fn overflow(&self, output_instructions: &mut Vec<Instruction>) {
         use Instruction::*;
         match self.operator {
             Op::Multiply => {
                 // A zero multiplier gives a representable product. Use
                 // one as the divisor only in the overflow comparison.
-                self.endpoint(true, out);
-                out.push(I64Const(1));
-                self.magnitude(self.left, out);
-                self.load(self.left, out);
-                out.extend([I64Eqz, Select, I64DivU]);
+                self.endpoint(true, output_instructions);
+                output_instructions.push(I64Const(1));
+                self.magnitude(self.left, output_instructions);
+                self.load(self.left, output_instructions);
+                output_instructions.extend([I64Eqz, Select, I64DivU]);
             }
-            Op::Subtract if !self.signed => self.load(self.left, out),
+            Op::Subtract if !self.signed => self.load(self.left, output_instructions),
             Op::Add | Op::Subtract => {
                 if self.signed {
-                    self.load(self.left, out);
-                    out.extend([I64Const(self.low), I64Sub]);
+                    self.load(self.left, output_instructions);
+                    output_instructions.extend([I64Const(self.low), I64Sub]);
                 }
-                out.push(I64Const(self.high));
-                self.load(self.left, out);
-                out.push(I64Sub);
+                output_instructions.push(I64Const(self.high));
+                self.load(self.left, output_instructions);
+                output_instructions.push(I64Sub);
                 if self.signed {
-                    self.toward_min(out);
-                    out.push(Select);
+                    self.toward_min(output_instructions);
+                    output_instructions.push(Select);
                 }
             }
             Op::Divide | Op::Remainder => {
-                self.load(self.left, out);
-                out.extend([I64Const(self.low), I64Eq]);
-                self.load(self.right, out);
-                out.extend([I64Const(-1), I64Eq, I32And]);
+                self.load(self.left, output_instructions);
+                output_instructions.extend([I64Const(self.low), I64Eq]);
+                self.load(self.right, output_instructions);
+                output_instructions.extend([I64Const(-1), I64Eq, I32And]);
                 return;
             }
         }
-        self.magnitude(self.right, out);
-        out.push(I64LtU);
+        self.magnitude(self.right, output_instructions);
+        output_instructions.push(I64LtU);
     }
 
     // Wasm signed division traps on MIN / -1 before any clamp can
     // run. For that pair alone select -MAX / -1 or MIN / 1 instead.
-    fn divisor_pair(&self, saturate: bool, out: &mut Vec<Instruction>) {
+    fn divisor_pair(&self, saturate: bool, output_instructions: &mut Vec<Instruction>) {
         use Instruction::*;
         if saturate {
-            out.push(I64Const(-self.high));
-            self.load(self.left, out);
+            output_instructions.push(I64Const(-self.high));
+            self.load(self.left, output_instructions);
         } else {
-            self.load(self.left, out);
-            out.push(I64Const(1));
-            self.load(self.right, out);
+            self.load(self.left, output_instructions);
+            output_instructions.push(I64Const(1));
+            self.load(self.right, output_instructions);
         }
-        self.overflow(out);
-        out.push(Select);
+        self.overflow(output_instructions);
+        output_instructions.push(Select);
         if saturate {
-            self.load(self.right, out);
+            self.load(self.right, output_instructions);
         }
     }
 
-    pub(super) fn emit_trapping(&self, out: &mut Vec<Instruction>) {
+    pub(super) fn emit_trapping(&self, output_instructions: &mut Vec<Instruction>) {
         // Unproved trapping arithmetic (`+!`, `-!`, `*!`, `/!`, `%!`): always
         // enforce runtime overflow traps, including signed `MIN % -1` where
         // Wasm `rem_s` would otherwise silently return zero.
         let division = matches!(self.operator, Op::Divide | Op::Remainder);
         if !division || self.signed {
-            self.overflow(out);
-            emit_trap_if_true(out);
+            self.overflow(output_instructions);
+            emit_trap_if_true(output_instructions);
         }
-        self.emit_unchecked(out);
+        self.emit_unchecked(output_instructions);
     }
 
-    pub(super) fn emit(&self, policy: Policy, out: &mut Vec<Instruction>) {
+    pub(super) fn emit(&self, policy: Policy, output_instructions: &mut Vec<Instruction>) {
         use Instruction::*;
         if policy == Policy::Exact {
             // Proved exact arithmetic carries a checked obligation in an
             // authorized Terminal Psi artifact; trust the proof and emit
             // native-width Wasm instructions directly, matching x86_64/arm64.
-            self.emit_unchecked(out);
+            self.emit_unchecked(output_instructions);
             return;
         }
         let division = matches!(self.operator, Op::Divide | Op::Remainder);
         let clamp = policy == Policy::Saturating && !division;
         if clamp {
-            self.endpoint(false, out);
+            self.endpoint(false, output_instructions);
         }
         let wide = !self.small || clamp || division;
         if self.signed && self.operator == Op::Divide {
-            self.divisor_pair(policy == Policy::Saturating, out);
+            self.divisor_pair(policy == Policy::Saturating, output_instructions);
         } else if wide {
-            self.load(self.left, out);
-            self.load(self.right, out);
+            self.load(self.left, output_instructions);
+            self.load(self.right, output_instructions);
         } else {
-            out.extend([LocalGet(self.left), LocalGet(self.right)]);
+            output_instructions.extend([LocalGet(self.left), LocalGet(self.right)]);
         }
-        out.push(match self.operator {
+        output_instructions.push(match self.operator {
             Op::Add if !wide => I32Add,
             Op::Subtract if !wide => I32Sub,
             Op::Multiply if !wide => I32Mul,
@@ -209,18 +209,18 @@ impl Arithmetic {
             Op::Remainder => I64RemU,
         });
         if clamp {
-            self.overflow(out);
-            out.push(Select);
+            self.overflow(output_instructions);
+            output_instructions.push(Select);
         }
         if wide && self.small {
-            out.push(I32WrapI64);
+            output_instructions.push(I32WrapI64);
         }
     }
 
-    fn emit_unchecked(&self, out: &mut Vec<Instruction>) {
+    fn emit_unchecked(&self, output_instructions: &mut Vec<Instruction>) {
         use Instruction::*;
-        out.extend([LocalGet(self.left), LocalGet(self.right)]);
-        out.push(match (self.small, self.operator, self.signed) {
+        output_instructions.extend([LocalGet(self.left), LocalGet(self.right)]);
+        output_instructions.push(match (self.small, self.operator, self.signed) {
             (true, Op::Add, _) => I32Add,
             (true, Op::Subtract, _) => I32Sub,
             (true, Op::Multiply, _) => I32Mul,

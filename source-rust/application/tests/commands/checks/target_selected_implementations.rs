@@ -282,10 +282,10 @@ machine build(builder: @mutable BuildPlan) {
         ],
     );
     for (mode, options) in [("native", &["build"][..]), ("check", &["--check"][..])] {
-        let out = directory.path().join(mode);
+        let output_directory = directory.path().join(mode);
         let result = compile_targets(
             directory.path(),
-            &out,
+            &output_directory,
             &["alpha_bootstrap", "windows_x86_64", "linux_x86_64"],
             options,
         );
@@ -296,14 +296,18 @@ machine build(builder: @mutable BuildPlan) {
         assert_source_publications(&result, 2);
         assert!(!text.contains("target alpha_bootstrap failed"), "{text}");
         assert_eq!(
-            out.join("alpha_bootstrap/omega-program.tape").is_file(),
+            output_directory
+                .join("alpha_bootstrap/omega-program.tape")
+                .is_file(),
             mode == "native",
             "{text}"
         );
         assert!(text.contains("has no bound required root slot"), "{text}");
         assert!(!text.contains("target linux_x86_64 failed"), "{text}");
         assert_eq!(
-            out.join("linux_x86_64/one_native_entry").is_file(),
+            output_directory
+                .join("linux_x86_64/one_native_entry")
+                .is_file(),
             mode == "native",
             "{text}"
         );

@@ -182,17 +182,17 @@ machine find_view_by_id(
 {
     let outcome: ViewLookup = match entry_index == 0u64 && views.length > 0u64 {
         true -> {
-            let v64: u64 = view_id as u64;
-            match v64 < views.length && views[v64].view_id == view_id {
-                true -> ViewLookup { found: true, index: v64 },
+            let requested_view_id: u64 = view_id as u64;
+            match requested_view_id < views.length && views[requested_view_id].view_id == view_id {
+                true -> ViewLookup { found: true, index: requested_view_id },
                 false ->
-                    match v64 > 0u64 && v64 - 1u64 < views.length && views[v64 - 1u64].view_id == view_id {
-                        true -> ViewLookup { found: true, index: v64 - 1u64 },
+                    match requested_view_id > 0u64 && requested_view_id - 1u64 < views.length && views[requested_view_id - 1u64].view_id == view_id {
+                        true -> ViewLookup { found: true, index: requested_view_id - 1u64 },
                         false -> {
                             let first_id: u64 = views[0u64].view_id as u64;
-                            match v64 >= first_id {
+                            match requested_view_id >= first_id {
                                 true -> {
-                                    let delta: u64 = v64 - first_id;
+                                    let delta: u64 = requested_view_id - first_id;
                                     match delta < views.length && views[delta].view_id == view_id {
                                         true -> ViewLookup { found: true, index: delta },
                                         false -> scan(views, 0u64, view_id)
@@ -537,12 +537,12 @@ public machine surviving_home_exists(
         false -> false,
         true -> {
             let empty: UnitMask128 = UnitMask128 { all_fit: true, lo: 0u64, hi: 0u64 };
-            let res_mask: UnitMask128 = build_mask128_step(reserved, 0u64, empty);
-            let b1: UnitMask128 = build_mask128_step(implicit_use, 0u64, res_mask);
-            let b2: UnitMask128 = build_mask128_step(pinned, 0u64, b1);
-            let blocked_mask: UnitMask128 = build_mask128_step(written, 0u64, b2);
+            let reserved_mask: UnitMask128 = build_mask128_step(reserved, 0u64, empty);
+            let mask_with_implicit_uses: UnitMask128 = build_mask128_step(implicit_use, 0u64, reserved_mask);
+            let mask_with_pinned_units: UnitMask128 = build_mask128_step(pinned, 0u64, mask_with_implicit_uses);
+            let blocked_mask: UnitMask128 = build_mask128_step(written, 0u64, mask_with_pinned_units);
             match blocked_mask.all_fit {
-                true -> any_surviving_home_fast(class_view_ids, 0u64, views, view_units_pool, view_write_units_pool, res_mask, blocked_mask),
+                true -> any_surviving_home_fast(class_view_ids, 0u64, views, view_units_pool, view_write_units_pool, reserved_mask, blocked_mask),
                 false ->
                     any_surviving_home_fallback(class_view_ids, 0u64, views, view_units_pool, view_write_units_pool, reserved, implicit_use, pinned, written)
             }

@@ -1258,8 +1258,9 @@ impl RegionScratch {
             // `FactTransportAccounting` can verify both operands against Stage 04.
             if !checked_arithmetic.is_empty() {
                 for &(_, original_position, ..) in &checked_arithmetic {
-                    for operand_reg in region[original_position].vreg_uses() {
-                        let raw_class = scratch.vregs[operand_reg.0 as usize].register_to_class;
+                    for operand_register in region[original_position].vreg_uses() {
+                        let raw_class =
+                            scratch.vregs[operand_register.0 as usize].register_to_class;
                         if raw_class == NO_REGION_POS {
                             continue;
                         }
@@ -1273,12 +1274,12 @@ impl RegionScratch {
                             region[..original_position].iter().rposition(|inst| {
                                 inst.operands.last().is_some_and(|operand| {
                                     operand.access.writes()
-                                        && operand.virtual_register == operand_reg
+                                        && operand.virtual_register == operand_register
                                 })
                             })
                         {
                             classes[operand_class.0 as usize].checked_operand =
-                                Some((operand_reg, def_position));
+                                Some((operand_register, def_position));
                         }
                     }
                 }
@@ -1847,14 +1848,15 @@ impl RegionScratch {
 fn region_peak_live_regs(
     region: &[SelectedInstruction],
     virtual_register_capacity: usize,
-    vregs: &mut [RegionVregSlot],
+    virtual_registers: &mut [RegionVregSlot],
     live_out_vregs: &[(VirtualRegisterId, usize)],
     remaining_uses: &mut [u32],
 ) -> usize {
-    for inst in region {
-        for operand in &inst.operands[..inst.operands.len() - 1] {
+    for instruction in region {
+        for operand in &instruction.operands[..instruction.operands.len() - 1] {
             let register_index = operand.virtual_register.0 as usize;
-            if register_index < virtual_register_capacity && vregs[register_index].defined_in_region
+            if register_index < virtual_register_capacity
+                && virtual_registers[register_index].defined_in_region
             {
                 remaining_uses[register_index] += 1;
             }
@@ -1865,23 +1867,25 @@ fn region_peak_live_regs(
     }
     let mut current_live = 0usize;
     let mut peak = 0usize;
-    for inst in region {
-        for operand in &inst.operands[..inst.operands.len() - 1] {
+    for instruction in region {
+        for operand in &instruction.operands[..instruction.operands.len() - 1] {
             let register_index = operand.virtual_register.0 as usize;
             if register_index < virtual_register_capacity
-                && vregs[register_index].peak_live
+                && virtual_registers[register_index].peak_live
                 && remaining_uses[register_index] > 0
             {
                 remaining_uses[register_index] -= 1;
                 if remaining_uses[register_index] == 0 {
-                    vregs[register_index].peak_live = false;
+                    virtual_registers[register_index].peak_live = false;
                     current_live -= 1;
                 }
             }
         }
-        let destination = inst.operands[inst.operands.len() - 1].virtual_register.0 as usize;
-        if remaining_uses[destination] > 0 && !vregs[destination].peak_live {
-            vregs[destination].peak_live = true;
+        let destination = instruction.operands[instruction.operands.len() - 1]
+            .virtual_register
+            .0 as usize;
+        if remaining_uses[destination] > 0 && !virtual_registers[destination].peak_live {
+            virtual_registers[destination].peak_live = true;
             current_live += 1;
             peak = peak.max(current_live);
         }

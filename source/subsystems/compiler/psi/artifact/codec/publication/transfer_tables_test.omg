@@ -1,7 +1,7 @@
 // Positive and negative tests for PSI-10 table validation in
 // `closed_module.omg` and `synchronization.omg`, mirroring
 // `synchronization/transfers.rs:110-135, 185-193, 356-434`.
-use publication/closed_module.omg as cm;
+use publication/closed_module.omg;
 use publication/synchronization.omg as sync;
 
 public trait TransferTablesTests {
@@ -12,7 +12,8 @@ public trait TransferTablesTests {
 machine assert_true(
     condition: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition condition {
         true -> ok(),
         _ -> fail()
@@ -22,16 +23,18 @@ machine assert_true(
     }
 
     machine fail()
-        crashes? Trap {
+        crashes? Trap
+    {
         crash Trap;
     }
 }
 
 public machine test_closed_module_descriptors_and_candidates()
     satisfies TransferTablesTests::run
-    crashes? Trap {
-    let machines: [|cm|::DirectGraphMachineRow; 2] = [
-        |cm|::DirectGraphMachineRow {
+    crashes? Trap
+{
+    let machines: [|closed_module|::DirectGraphMachineRow; 2] = [
+        |closed_module|::DirectGraphMachineRow {
             machine_id: 1u64,
             published_may_suspend: true,
             declared_must_suspend: false,
@@ -40,7 +43,7 @@ public machine test_closed_module_descriptors_and_candidates()
             op_start: 0u64,
             op_len: 1u64
         },
-        |cm|::DirectGraphMachineRow {
+        |closed_module|::DirectGraphMachineRow {
             machine_id: 2u64,
             published_may_suspend: true,
             declared_must_suspend: false,
@@ -50,17 +53,17 @@ public machine test_closed_module_descriptors_and_candidates()
             op_len: 0u64
         }
     ];
-    let ops: [|cm|::DirectGraphOpRow; 1] = [|cm|::DirectGraphOpRow { operation_id: 10u64, row_kind: |cm|::SYNC_OP_LOCAL_OR_CLAIM_OR_ATOMIC, direct_or_boundary_id: 2u64, has_suspension_crossing: true, suspension_crossing_id: 20u64, boundary_result_is_unit: false, boundary_is_provider: false }];
-    let plans: [|cm|::SuspensionPlanRow; 1] = [|cm|::SuspensionPlanRow { operation_id: 10u64, crossing_id: 20u64, target_kind: |cm|::SUSP_TARGET_MACHINE, target_id: 2u64 }];
-    let sites: [|cm|::SuspensionPlanRow; 1] = [plans[0u64]];
-    let empty_waits: [|cm|::BuildCallSite; 0] = [];
+    let operations: [|closed_module|::DirectGraphOpRow; 1] = [|closed_module|::DirectGraphOpRow { operation_id: 10u64, row_kind: |closed_module|::SYNC_OP_LOCAL_OR_CLAIM_OR_ATOMIC, direct_or_boundary_id: 2u64, has_suspension_crossing: true, suspension_crossing_id: 20u64, boundary_result_is_unit: false, boundary_is_provider: false }];
+    let plans: [|closed_module|::SuspensionPlanRow; 1] = [|closed_module|::SuspensionPlanRow { operation_id: 10u64, crossing_id: 20u64, target_kind: |closed_module|::SUSP_TARGET_MACHINE, target_id: 2u64 }];
+    let sites: [|closed_module|::SuspensionPlanRow; 1] = [plans[0u64]];
+    let empty_waits: [|closed_module|::BuildCallSite; 0] = [];
     let descriptors: [u64; 1] = [2u64];
-    let candidates: [|cm|::DirectGraphProviderCandidateRow; 1] = [|cm|::DirectGraphProviderCandidateRow { boundary_id: 77u64, candidate_machine_id: 2u64 }];
+    let candidates: [|closed_module|::DirectGraphProviderCandidateRow; 1] = [|closed_module|::DirectGraphProviderCandidateRow { boundary_id: 77u64, candidate_machine_id: 2u64 }];
     let boundary_ids: [u64; 1] = [77u64];
     mutable covered: [bool8; 1] = [false];
 
     // Valid descriptors and provider candidates pass when frontier checks succeed.
-    let globals_ok: |cm|::DirectGraphGlobals = |cm|::DirectGraphGlobals {
+    let globals_ok: |closed_module|::DirectGraphGlobals = |closed_module|::DirectGraphGlobals {
         suspension_call_plan_count: 1u64,
         task_activation_demand_count: 0u64,
         callable_descriptor_count: 1u64,
@@ -68,10 +71,10 @@ public machine test_closed_module_descriptors_and_candidates()
         callback_application_count: 0u64,
         installed_interrupt_count: 0u64
     };
-    assert_true(|cm|::direct_suspension_graph_admits_waits_with_tables(
+    assert_true(|closed_module|::direct_suspension_graph_admits_waits_with_tables(
         globals_ok,
         @machines[..],
-        @ops[..],
+        @operations[..],
         @plans[..],
         @sites[..],
         @empty_waits[..],
@@ -83,10 +86,10 @@ public machine test_closed_module_descriptors_and_candidates()
     ));
 
     // Negative: frontier check failure fails closed when descriptors/candidates exist.
-    assert_true(!|cm|::direct_suspension_graph_admits_waits_with_tables(
+    assert_true(!|closed_module|::direct_suspension_graph_admits_waits_with_tables(
         globals_ok,
         @machines[..],
-        @ops[..],
+        @operations[..],
         @plans[..],
         @sites[..],
         @empty_waits[..],
@@ -98,14 +101,22 @@ public machine test_closed_module_descriptors_and_candidates()
     ));
 
     // Negative: legacy wrapper still fails closed when counts are nonzero without tables.
-    assert_true(!|cm|::direct_suspension_graph_admits_waits(globals_ok, @machines[..], @ops[..], @plans[..], @sites[..], @empty_waits[..], @mutable covered[..]));
+    assert_true(!|closed_module|::direct_suspension_graph_admits_waits(
+        globals_ok,
+        @machines[..],
+        @operations[..],
+        @plans[..],
+        @sites[..],
+        @empty_waits[..],
+        @mutable covered[..]
+    ));
 
     // Negative: missing descriptor machine, missing candidate machine, missing candidate boundary.
     let bad_descriptor: [u64; 1] = [99u64];
-    assert_true(!|cm|::direct_suspension_graph_admits_waits_with_tables(
+    assert_true(!|closed_module|::direct_suspension_graph_admits_waits_with_tables(
         globals_ok,
         @machines[..],
-        @ops[..],
+        @operations[..],
         @plans[..],
         @sites[..],
         @empty_waits[..],
@@ -115,11 +126,11 @@ public machine test_closed_module_descriptors_and_candidates()
         true,
         @mutable covered[..]
     ));
-    let bad_cand_machine: [|cm|::DirectGraphProviderCandidateRow; 1] = [|cm|::DirectGraphProviderCandidateRow { boundary_id: 77u64, candidate_machine_id: 99u64 }];
-    assert_true(!|cm|::direct_suspension_graph_admits_waits_with_tables(
+    let bad_cand_machine: [|closed_module|::DirectGraphProviderCandidateRow; 1] = [|closed_module|::DirectGraphProviderCandidateRow { boundary_id: 77u64, candidate_machine_id: 99u64 }];
+    assert_true(!|closed_module|::direct_suspension_graph_admits_waits_with_tables(
         globals_ok,
         @machines[..],
-        @ops[..],
+        @operations[..],
         @plans[..],
         @sites[..],
         @empty_waits[..],
@@ -129,11 +140,11 @@ public machine test_closed_module_descriptors_and_candidates()
         true,
         @mutable covered[..]
     ));
-    let bad_cand_boundary: [|cm|::DirectGraphProviderCandidateRow; 1] = [|cm|::DirectGraphProviderCandidateRow { boundary_id: 88u64, candidate_machine_id: 2u64 }];
-    assert_true(!|cm|::direct_suspension_graph_admits_waits_with_tables(
+    let bad_cand_boundary: [|closed_module|::DirectGraphProviderCandidateRow; 1] = [|closed_module|::DirectGraphProviderCandidateRow { boundary_id: 88u64, candidate_machine_id: 2u64 }];
+    assert_true(!|closed_module|::direct_suspension_graph_admits_waits_with_tables(
         globals_ok,
         @machines[..],
-        @ops[..],
+        @operations[..],
         @plans[..],
         @sites[..],
         @empty_waits[..],
@@ -145,11 +156,11 @@ public machine test_closed_module_descriptors_and_candidates()
     ));
 
     // Negative: provider candidates reject non-empty waits.
-    let waits: [|cm|::BuildCallSite; 1] = [|cm|::BuildCallSite { machine_id: 1u64, operation_id: 10u64, boundary_id: 77u64 }];
-    assert_true(!|cm|::direct_suspension_graph_admits_waits_with_tables(
+    let waits: [|closed_module|::BuildCallSite; 1] = [|closed_module|::BuildCallSite { machine_id: 1u64, operation_id: 10u64, boundary_id: 77u64 }];
+    assert_true(!|closed_module|::direct_suspension_graph_admits_waits_with_tables(
         globals_ok,
         @machines[..],
-        @ops[..],
+        @operations[..],
         @plans[..],
         @sites[..],
         @waits[..],
@@ -161,7 +172,7 @@ public machine test_closed_module_descriptors_and_candidates()
     ));
 
     // Negative: direct mode still rejects task activation demands, callbacks, and interrupts.
-    let globals_demand: |cm|::DirectGraphGlobals = |cm|::DirectGraphGlobals {
+    let globals_demand: |closed_module|::DirectGraphGlobals = |closed_module|::DirectGraphGlobals {
         suspension_call_plan_count: 1u64,
         task_activation_demand_count: 1u64,
         callable_descriptor_count: 1u64,
@@ -169,10 +180,10 @@ public machine test_closed_module_descriptors_and_candidates()
         callback_application_count: 0u64,
         installed_interrupt_count: 0u64
     };
-    assert_true(!|cm|::direct_suspension_graph_admits_waits_with_tables(
+    assert_true(!|closed_module|::direct_suspension_graph_admits_waits_with_tables(
         globals_demand,
         @machines[..],
-        @ops[..],
+        @operations[..],
         @plans[..],
         @sites[..],
         @empty_waits[..],
@@ -182,7 +193,7 @@ public machine test_closed_module_descriptors_and_candidates()
         true,
         @mutable covered[..]
     ));
-    let globals_cb: |cm|::DirectGraphGlobals = |cm|::DirectGraphGlobals {
+    let globals_cb: |closed_module|::DirectGraphGlobals = |closed_module|::DirectGraphGlobals {
         suspension_call_plan_count: 1u64,
         task_activation_demand_count: 0u64,
         callable_descriptor_count: 1u64,
@@ -190,10 +201,10 @@ public machine test_closed_module_descriptors_and_candidates()
         callback_application_count: 1u64,
         installed_interrupt_count: 0u64
     };
-    assert_true(!|cm|::direct_suspension_graph_admits_waits_with_tables(
+    assert_true(!|closed_module|::direct_suspension_graph_admits_waits_with_tables(
         globals_cb,
         @machines[..],
-        @ops[..],
+        @operations[..],
         @plans[..],
         @sites[..],
         @empty_waits[..],
@@ -203,7 +214,7 @@ public machine test_closed_module_descriptors_and_candidates()
         true,
         @mutable covered[..]
     ));
-    let globals_irq: |cm|::DirectGraphGlobals = |cm|::DirectGraphGlobals {
+    let globals_irq: |closed_module|::DirectGraphGlobals = |closed_module|::DirectGraphGlobals {
         suspension_call_plan_count: 1u64,
         task_activation_demand_count: 0u64,
         callable_descriptor_count: 1u64,
@@ -211,10 +222,10 @@ public machine test_closed_module_descriptors_and_candidates()
         callback_application_count: 0u64,
         installed_interrupt_count: 1u64
     };
-    assert_true(!|cm|::direct_suspension_graph_admits_waits_with_tables(
+    assert_true(!|closed_module|::direct_suspension_graph_admits_waits_with_tables(
         globals_irq,
         @machines[..],
-        @ops[..],
+        @operations[..],
         @plans[..],
         @sites[..],
         @empty_waits[..],
@@ -228,7 +239,8 @@ public machine test_closed_module_descriptors_and_candidates()
 
 public machine test_sync_direct_and_portable_transfer_tables()
     satisfies TransferTablesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let machines: [|sync|::SyncMachineRow; 2] = [
         |sync|::SyncMachineRow {
             machine_id: 1u64,
@@ -264,7 +276,7 @@ public machine test_sync_direct_and_portable_transfer_tables()
         }
     ];
     let blocks: [|sync|::SyncBlockRow; 1] = [|sync|::SyncBlockRow { op_start: 0u64, op_count: 2u64, terminator_kind: |sync|::TERM_POLICY_ALLOWED, exit_boundary_id: 0u64, has_assembly_exit: false, has_cleanup_invoke: false }];
-    let ops: [|sync|::TransferOperationRow; 2] = [
+    let operations: [|sync|::TransferOperationRow; 2] = [
         |sync|::TransferOperationRow {
             operation_id: 10u64,
             row: |sync|::SynchronizationRow {
@@ -329,7 +341,7 @@ public machine test_sync_direct_and_portable_transfer_tables()
         @machines[..],
         @boundaries[..],
         @blocks[..],
-        @ops[..],
+        @operations[..],
         @op_checks[..],
         @plans[..],
         @sites[..],
@@ -348,7 +360,7 @@ public machine test_sync_direct_and_portable_transfer_tables()
         @machines[..],
         @boundaries[..],
         @blocks[..],
-        @ops[..],
+        @operations[..],
         @op_checks[..],
         @plans[..],
         @sites[..],
@@ -365,7 +377,7 @@ public machine test_sync_direct_and_portable_transfer_tables()
         @machines[..],
         @boundaries[..],
         @blocks[..],
-        @ops[..],
+        @operations[..],
         @op_checks[..],
         @plans[..],
         @sites[..],
@@ -379,7 +391,7 @@ public machine test_sync_direct_and_portable_transfer_tables()
 
     // Negative: portable mode rejects owned-activation boundary call with a suspension crossing.
     let ops_bad_act: [|sync|::TransferOperationRow; 2] = [
-        ops[0u64],
+        operations[0u64],
         |sync|::TransferOperationRow {
             operation_id: 11u64,
             row: |sync|::SynchronizationRow {
@@ -425,7 +437,7 @@ public machine test_sync_direct_and_portable_transfer_tables()
         @machines[..],
         @boundaries[..],
         @blocks[..],
-        @ops[..],
+        @operations[..],
         @op_checks[..],
         @plans[..],
         @sites[..],
@@ -450,7 +462,7 @@ public machine test_sync_direct_and_portable_transfer_tables()
         @machines[..],
         @boundaries[..],
         @blocks[..],
-        @ops[..],
+        @operations[..],
         @op_checks[..],
         @plans[..],
         @sites[..],

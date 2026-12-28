@@ -33,23 +33,25 @@ pub enum IntegerWidthClosureError {
 }
 
 impl std::fmt::Display for IntegerWidthClosureError {
-    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    fn fmt(&self, output_formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Parameter(parameter) => write!(
-                out,
+                output_formatter,
                 "unresolved integer width parameter {} in machine {}",
                 parameter.value.get(),
                 parameter.owner.get()
             ),
             Self::InvalidWidth(bits) => write!(
-                out,
+                output_formatter,
                 "integer width {bits} is outside the current host integer representation"
             ),
             Self::Unbounded(sign) => write!(
-                out,
+                output_formatter,
                 "{sign:?} unbounded integer requires an admitted runtime realization"
             ),
-            Self::SignedAddress => out.write_str("an address carrier must be unsigned"),
+            Self::SignedAddress => {
+                output_formatter.write_str("an address carrier must be unsigned")
+            }
         }
     }
 }

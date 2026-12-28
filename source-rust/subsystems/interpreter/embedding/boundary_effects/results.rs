@@ -1013,7 +1013,7 @@ pub(crate) mod tests {
         use terminal_psi::ValueDeclaration;
 
         let u8_type = IntegerType::new(IntegerSign::Unsigned, 8).unwrap();
-        let addr_type = IntegerType::address(64).unwrap();
+        let address_type = IntegerType::address(64).unwrap();
         let mut execution = TerminalExecution::start_with_program(
             empty_program(),
             &[],
@@ -1042,25 +1042,25 @@ pub(crate) mod tests {
         );
         assert!(execution.values.get(&u8_decl.id).is_none());
 
-        let addr_decl = ValueDeclaration {
+        let address_declaration = ValueDeclaration {
             id: ValueId::new(2).unwrap(),
-            scalar_type: ScalarType::Integer(addr_type),
+            scalar_type: ScalarType::Integer(address_type),
             qualifications: Default::default(),
         };
-        let addr_expected = BoundaryMachineResult::Scalar(addr_decl.value_type());
+        let address_expected = BoundaryMachineResult::Scalar(address_declaration.value_type());
         assert!(
             execution
                 .commit_boundary_result(
-                    &OperationResult::Scalar(addr_decl),
-                    &addr_expected,
+                    &OperationResult::Scalar(address_declaration),
+                    &address_expected,
                     TerminalEffectResult::Scalar(TerminalScalarValue::HostAddress {
-                        scalar_type: addr_type,
+                        scalar_type: address_type,
                         address: 0,
                     }),
                 )
                 .is_err()
         );
-        assert!(execution.values.get(&addr_decl.id).is_none());
+        assert!(execution.values.get(&address_declaration.id).is_none());
 
         // Positive control: valid u8 scalar commits cleanly.
         execution
@@ -1127,7 +1127,7 @@ pub(crate) mod tests {
         let baseline_cells = sponsor.live_storage_cells();
         assert_eq!(baseline_cells, 1);
         let place = PlaceId::new(1).unwrap();
-        let result_decl = terminal_psi::StructuralOperationResult {
+        let result_declaration = terminal_psi::StructuralOperationResult {
             place,
             structural_type: opaque_id,
             multiplicity: StructuralMultiplicity::Unrestricted,
@@ -1147,7 +1147,7 @@ pub(crate) mod tests {
         assert!(
             bounded
                 .commit_boundary_result(
-                    &OperationResult::Structural(std::sync::Arc::new(result_decl)),
+                    &OperationResult::Structural(std::sync::Arc::new(result_declaration)),
                     &expected_opaque,
                     TerminalEffectResult::Structural(TerminalStructuralValue {
                         opaque_identity: 99,
@@ -1255,28 +1255,28 @@ pub(crate) mod tests {
             },
         ));
 
-        let decls = program.structural_types();
+        let declarations = program.structural_types();
         assert!(!requires_materialized_host_custody(
-            &decls,
+            &declarations,
             StructuralTypeId::new(1).unwrap()
         ));
         assert!(requires_materialized_host_custody(
-            &decls,
+            &declarations,
             StructuralTypeId::new(2).unwrap()
         ));
         assert!(requires_materialized_host_custody(
-            &decls,
+            &declarations,
             StructuralTypeId::new(3).unwrap()
         ));
         assert!(requires_materialized_host_custody(
-            &decls,
+            &declarations,
             StructuralTypeId::new(4).unwrap()
         ));
 
         // Verify commit_boundary_result accepts opaque Structural for plain record (1)
         // and rejects opaque Structural for Mixed (2), Atomic (3), and AtomicBoundedInteger (4).
         for (raw_id, should_accept) in [(1, true), (2, false), (3, false), (4, false)] {
-            let ty = StructuralTypeId::new(raw_id).unwrap();
+            let structural_type_id = StructuralTypeId::new(raw_id).unwrap();
             let mut execution = TerminalExecution::start_with_program(
                 Arc::clone(&program),
                 &[],
@@ -1285,9 +1285,9 @@ pub(crate) mod tests {
                 None,
             )
             .unwrap();
-            let decl = terminal_psi::StructuralOperationResult {
+            let declaration = terminal_psi::StructuralOperationResult {
                 place: PlaceId::new(1).unwrap(),
-                structural_type: ty,
+                structural_type: structural_type_id,
                 multiplicity: StructuralMultiplicity::Unrestricted,
                 qualifications: Vec::new(),
                 projected_qualifications: Vec::new(),
@@ -1296,17 +1296,17 @@ pub(crate) mod tests {
                 qualification_establishments: Vec::new(),
             };
             let expected = BoundaryMachineResult::Structural(BoundaryStructuralResultDeclaration {
-                structural_type: ty,
+                structural_type: structural_type_id,
                 multiplicity: StructuralMultiplicity::Unrestricted,
                 qualifications: Vec::new(),
                 projected_qualifications: Vec::new(),
             });
             let result = execution.commit_boundary_result(
-                &OperationResult::Structural(std::sync::Arc::new(decl)),
+                &OperationResult::Structural(std::sync::Arc::new(declaration)),
                 &expected,
                 TerminalEffectResult::Structural(TerminalStructuralValue::minted(
                     7,
-                    ty,
+                    structural_type_id,
                     Vec::new(),
                 )),
             );

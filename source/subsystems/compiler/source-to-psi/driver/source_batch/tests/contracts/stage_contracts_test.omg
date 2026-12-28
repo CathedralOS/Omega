@@ -42,10 +42,10 @@ public machine test_source_to_psi_subpackage_entrypoints()
     require_true(sum.status == |s04_cvs|::EVAL_VALUE && sum.value == 25);
     require_true(overflow.status == |s04_cvs|::EVAL_REJECTED_RANGE);
 
-    let yes: u8 = |s05_tt|::TRUTH_KNOWN_TRUE;
-    let no: u8 = |s05_tt|::TRUTH_KNOWN_FALSE;
-    require_true(|s05_tt|::truth_and(yes, |s05_tt|::truth_not(no)) == yes);
-    require_true(|s05_tt|::truth_and(yes, |s05_tt|::truth_not(yes)) == no);
+    let known_true: u8 = |s05_tt|::TRUTH_KNOWN_TRUE;
+    let known_false: u8 = |s05_tt|::TRUTH_KNOWN_FALSE;
+    require_true(|s05_tt|::truth_and(known_true, |s05_tt|::truth_not(known_false)) == known_true);
+    require_true(|s05_tt|::truth_and(known_true, |s05_tt|::truth_not(known_true)) == known_false);
     require_true(|s06_ranges|::varying_low_bits_mask(8, 11) == 3);
     require_true(|s06_ranges|::varying_low_bits_mask(9, 9) == 0);
 }

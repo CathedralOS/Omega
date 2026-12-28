@@ -6,43 +6,43 @@
 // - `shape.omg`: machine signature and body shape extraction.
 // - `machine_shape_and_components_test.omg`: Psi + native verification suite.
 
-use components.omg as cp;
-use shape.omg as sh;
+use components.omg;
+use shape.omg;
 
 public machine is_unapplied_map_body(
     has_owner: bool8,
-    owner: |cp|::ConformanceMapRow
+    owner: |components|::ConformanceMapRow
 ) -> bool8 {
-    |cp|::is_unapplied_map_body(has_owner, owner)
+    |components|::is_unapplied_map_body(has_owner, owner)
 }
 
 public machine shares_enclosing_map(
     rigid_mode: bool8,
     caller_has_owner: bool8,
-    caller_owner: |cp|::ConformanceMapRow,
+    caller_owner: |components|::ConformanceMapRow,
     member_has_owner: bool8,
-    member_owner: |cp|::ConformanceMapRow
+    member_owner: |components|::ConformanceMapRow
 ) -> bool8 {
-    |cp|::shares_enclosing_map(rigid_mode, caller_has_owner, caller_owner, member_has_owner, member_owner)
+    |components|::shares_enclosing_map(rigid_mode, caller_has_owner, caller_owner, member_has_owner, member_owner)
 }
 
 public machine select_served_refusal(
-    rows: @[|sh|::DeferredRefusalRow],
+    rows: @[|shape|::DeferredRefusalRow],
     decl_symbol: u64,
     has_alternative: bool8
-) -> |sh|::ServedResult {
-    |sh|::select_served_refusal(rows, decl_symbol, has_alternative)
+) -> |shape|::ServedResult {
+    |shape|::select_served_refusal(rows, decl_symbol, has_alternative)
 }
 
 public machine validate_machine_declaration(
-    decl: |sh|::MachineDeclRow
-) -> |sh|::DeclCheckResult {
-    |sh|::validate_machine_declaration(decl)
+    decl: |shape|::MachineDeclRow
+) -> |shape|::DeclCheckResult {
+    |shape|::validate_machine_declaration(decl)
 }
 
 public machine validate_machine_shape(
-    params: @[|sh|::TypeParamRow],
-    input: |sh|::MachineShapeInput
+    params: @[|shape|::TypeParamRow],
+    input: |shape|::MachineShapeInput
 ) -> u64 {
-    |sh|::validate_machine_shape(params, input)
+    |shape|::validate_machine_shape(params, input)
 }

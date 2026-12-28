@@ -608,11 +608,11 @@ public machine check_forwarded_loans(
             false -> {
                 let write: |homes|::BorrowedWrite = operations[remaining - 1].borrowed_write;
                 let place: u64 = write.place as u64;
-                let args: |inputs|::Span = operations[remaining - 1].record_arguments;
+                let arguments: |inputs|::Span = operations[remaining - 1].record_arguments;
                 match {
                     place != 0 && |sets|::contains (reached, place) && ((write.last as u64) >= width || !permitted_range(body.frame, @body.layout.field_keys[..], first, write.first as u64, write.last as u64, write.stride as u64)) ->
                         false,
-                    !remember(rows, reached, formal, args.first as u64, args.count as u64) -> false,
+                    !remember(rows, reached, formal, arguments.first as u64, arguments.count as u64) -> false,
                     _ -> uses(body, operations, rows, reached, formal, first, width, remaining - 1)
                 }
             }

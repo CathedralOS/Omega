@@ -145,16 +145,16 @@ fn assert_subtraction_mapping_is_sound(integer_type: IntegerType, subtrahends: &
                     continue;
                 };
                 accepted += 1;
-                for x in minimum..=maximum {
-                    if !holds(&relation, &operand, x)
-                        || !required.iter().all(|fact| holds(fact, &operand, x))
+                for minuend in minimum..=maximum {
+                    if !holds(&relation, &operand, minuend)
+                        || !required.iter().all(|fact| holds(fact, &operand, minuend))
                     {
                         continue;
                     }
-                    let y = wrap(x - subtrahend);
+                    let wrapped_difference = wrap(minuend - subtrahend);
                     assert!(
-                        holds(&conclusion, &defined, y),
-                        "{premise:?} admits x={x}, whose difference {y} breaks {conclusion:?}",
+                        holds(&conclusion, &defined, wrapped_difference),
+                        "{premise:?} admits x={minuend}, whose difference {wrapped_difference} breaks {conclusion:?}",
                     );
                 }
             }

@@ -133,7 +133,7 @@ machine derive_groups_step(
     modified_count: u64,
     groups: @[StorageGroupSpec],
     group_units: @[u16],
-    out_slots: @mutable [CalleeSaveSlotOut]
+    output_slots: @mutable [CalleeSaveSlotOut]
 ) -> DeriveStep
     requires index <= group_count
     requires group_count <= groups.length
@@ -149,8 +149,8 @@ machine derive_groups_step(
                 covered_modified: covered_modified
             },
         false -> {
-            let grp: StorageGroupSpec = groups[index];
-            match grp.unit_start <= grp.unit_end && grp.unit_end <= group_units.length {
+            let group: StorageGroupSpec = groups[index];
+            match group.unit_start <= group.unit_end && group.unit_end <= group_units.length {
                 false -> DeriveStep {
                         status: STORAGE_ERR_CAPACITY,
                         slot_count: 0u64,
@@ -159,7 +159,7 @@ machine derive_groups_step(
                         covered_modified: 0u64
                     },
                 true -> {
-                    let hits: u64 = count_modified_in_group(0u64, modified_count, 0u64, modified_units, group_units, grp.unit_start, grp.unit_end);
+                    let hits: u64 = count_modified_in_group(0u64, modified_count, 0u64, modified_units, group_units, group.unit_start, group.unit_end);
                     match hits == 0u64 {
                         true ->
                             derive_groups_step(
@@ -173,10 +173,10 @@ machine derive_groups_step(
                                 modified_count,
                                 groups,
                                 group_units,
-                                out_slots
+                                output_slots
                             ),
                         false -> {
-                            match grp.size_bytes == 0u64 {
+                            match group.size_bytes == 0u64 {
                                 true -> DeriveStep {
                                         status: STORAGE_ERR_OVERFLOW,
                                         slot_count: 0u64,
@@ -185,7 +185,7 @@ machine derive_groups_step(
                                         covered_modified: 0u64
                                     },
                                 false -> {
-                                    let aligned: AlignResult = align_up_storage(extent, grp.alignment_bytes);
+                                    let aligned: AlignResult = align_up_storage(extent, group.alignment_bytes);
                                     match !aligned.ok {
                                         true ->
                                             DeriveStep {
@@ -196,7 +196,7 @@ machine derive_groups_step(
                                                 covered_modified: 0u64
                                             },
                                         false -> {
-                                            match aligned.value > 18446744073709551615u64 - grp.size_bytes {
+                                            match aligned.value > 18446744073709551615u64 - group.size_bytes {
                                                 true ->
                                                     DeriveStep {
                                                         status: STORAGE_ERR_OVERFLOW,
@@ -206,9 +206,9 @@ machine derive_groups_step(
                                                         covered_modified: 0u64
                                                     },
                                                 false -> {
-                                                    let next_extent: u64 = aligned.value + grp.size_bytes;
-                                                    let next_max_align: u64 = match grp.alignment_bytes > max_align {
-                                                        true -> grp.alignment_bytes,
+                                                    let next_extent: u64 = aligned.value + group.size_bytes;
+                                                    let next_max_align: u64 = match group.alignment_bytes > max_align {
+                                                        true -> group.alignment_bytes,
                                                         false -> max_align
                                                     };
                                                     match slot_count >= 65535u64 {
@@ -221,7 +221,7 @@ machine derive_groups_step(
                                                                 covered_modified: 0u64
                                                             },
                                                         false -> {
-                                                            match slot_count >= out_slots.length {
+                                                            match slot_count >= output_slots.length {
                                                                 true ->
                                                                     DeriveStep {
                                                                         status: STORAGE_ERR_CAPACITY,
@@ -231,13 +231,13 @@ machine derive_groups_step(
                                                                         covered_modified: 0u64
                                                                     },
                                                                 false -> {
-                                                                    out_slots[slot_count] = CalleeSaveSlotOut {
+                                                                    output_slots[slot_count] = CalleeSaveSlotOut {
                                                                         slot_id: slot_count as u16,
-                                                                        storage_group: grp.group_id,
-                                                                        storage_view: grp.storage_view,
+                                                                        storage_group: group.group_id,
+                                                                        storage_view: group.storage_view,
                                                                         abstract_offset_bytes: aligned.value,
-                                                                        size_bytes: grp.size_bytes,
-                                                                        alignment_bytes: grp.alignment_bytes,
+                                                                        size_bytes: group.size_bytes,
+                                                                        alignment_bytes: group.alignment_bytes,
                                                                         modified_count: hits
                                                                     };
                                                                     let next_covered: u64 = match covered_modified <= 18446744073709551615u64 - hits {
@@ -257,7 +257,7 @@ machine derive_groups_step(
                                                                         modified_count,
                                                                         groups,
                                                                         group_units,
-                                                                        out_slots
+                                                                        output_slots
                                                                     )
                                                                 }
                                                             }
@@ -371,9 +371,9 @@ machine unit_in_any_group(
     let outcome: bool8 = match index >= group_count {
         true -> false,
         false -> {
-            let grp: StorageGroupSpec = groups[index];
-            let found: bool8 = match grp.unit_start <= grp.unit_end && grp.unit_end <= group_units.length {
-                true -> slice_contains_u16(group_units, grp.unit_start, grp.unit_end, unit),
+            let group: StorageGroupSpec = groups[index];
+            let found: bool8 = match group.unit_start <= group.unit_end && group.unit_end <= group_units.length {
+                true -> slice_contains_u16(group_units, group.unit_start, group.unit_end, unit),
                 false -> false
             };
             match found {

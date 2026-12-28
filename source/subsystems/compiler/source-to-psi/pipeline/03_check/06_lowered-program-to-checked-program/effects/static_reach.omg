@@ -71,17 +71,17 @@ machine binary_search_u64_loop(
     let outcome: bool8 = match lo >= hi {
         true -> false,
         false -> {
-            let mid: u64 = lo + ((hi - lo) / 2u64);
-            match mid >= lo && mid < hi && hi - (mid + 1u64) < hi - lo && mid - lo < hi - lo {
+            let midpoint: u64 = lo + ((hi - lo) / 2u64);
+            match midpoint >= lo && midpoint < hi && hi - (midpoint + 1u64) < hi - lo && midpoint - lo < hi - lo {
                 false -> false,
                 true -> {
-                    let value: u64 = sorted[mid];
+                    let value: u64 = sorted[midpoint];
                     match value == target {
                         true -> true,
                         false ->
                             match value < target {
-                                true -> binary_search_u64_loop(sorted, mid + 1u64, hi, target),
-                                false -> binary_search_u64_loop(sorted, lo, mid, target)
+                                true -> binary_search_u64_loop(sorted, midpoint + 1u64, hi, target),
+                                false -> binary_search_u64_loop(sorted, lo, midpoint, target)
                             }
                     }
                 }
@@ -128,11 +128,11 @@ machine binary_search_generic_decl_loop(
     let outcome: bool8 = match lo >= hi {
         true -> false,
         false -> {
-            let mid: u64 = lo + ((hi - lo) / 2u64);
-            match mid >= lo && mid < hi && hi - (mid + 1u64) < hi - lo && mid - lo < hi - lo {
+            let midpoint: u64 = lo + ((hi - lo) / 2u64);
+            match midpoint >= lo && midpoint < hi && hi - (midpoint + 1u64) < hi - lo && midpoint - lo < hi - lo {
                 false -> false,
                 true -> {
-                    let value: u64 = decls[mid].
+                    let value: u64 = decls[midpoint].
 
                     machine;
 
@@ -140,8 +140,8 @@ machine binary_search_generic_decl_loop(
                         true -> true,
                         false ->
                             match value < target_machine {
-                                true -> binary_search_generic_decl_loop(decls, mid + 1u64, hi, target_machine),
-                                false -> binary_search_generic_decl_loop(decls, lo, mid, target_machine)
+                                true -> binary_search_generic_decl_loop(decls, midpoint + 1u64, hi, target_machine),
+                                false -> binary_search_generic_decl_loop(decls, lo, midpoint, target_machine)
                             }
                     }
                 }
@@ -164,17 +164,17 @@ machine find_machine_meta_bsearch_loop(
     let outcome: u64 = match lo >= hi {
         true -> machines.length,
         false -> {
-            let mid: u64 = lo + ((hi - lo) / 2u64);
-            match mid >= lo && mid < hi && hi - (mid + 1u64) < hi - lo && mid - lo < hi - lo {
+            let midpoint: u64 = lo + ((hi - lo) / 2u64);
+            match midpoint >= lo && midpoint < hi && hi - (midpoint + 1u64) < hi - lo && midpoint - lo < hi - lo {
                 false -> machines.length,
                 true -> {
-                    let value: u64 = machines[mid].id;
+                    let value: u64 = machines[midpoint].id;
                     match value == target_id {
-                        true -> mid,
+                        true -> midpoint,
                         false ->
                             match value < target_id {
-                                true -> find_machine_meta_bsearch_loop(machines, mid + 1u64, hi, target_id),
-                                false -> find_machine_meta_bsearch_loop(machines, lo, mid, target_id)
+                                true -> find_machine_meta_bsearch_loop(machines, midpoint + 1u64, hi, target_id),
+                                false -> find_machine_meta_bsearch_loop(machines, lo, midpoint, target_id)
                             }
                     }
                 }
@@ -328,11 +328,11 @@ machine push_app_children_loop(
     let outcome: PushChildrenResult = match offset < child_count {
         false -> PushChildrenResult { ok: true, sp: sp },
         true -> {
-            let child_idx: u64 = child_start + offset;
-            match child_idx < arg_count && sp < pending.length {
+            let child_index: u64 = child_start + offset;
+            match child_index < arg_count && sp < pending.length {
                 false -> PushChildrenResult { ok: false, sp: sp },
                 true -> {
-                    pending[sp] = child_idx;
+                    pending[sp] = child_index;
                     push_app_children_loop(child_start, child_count, offset + 1u64, arg_count, pending, sp + 1u64)
                 }
             }
@@ -423,12 +423,12 @@ machine validate_app_stack_loop(
             match index < arg_count {
                 false -> STATIC_REACH_REFINEMENT_MISMATCH,
                 true -> {
-                    let word_idx: u64 = index >> 6u64;
-                    match word_idx < visited.length {
+                    let word_index: u64 = index >> 6u64;
+                    match word_index < visited.length {
                         false -> STATIC_REACH_REFINEMENT_MISMATCH,
                         true -> {
                             let bit_mask: u64 = 1u64 << (index & 63u64);
-                            match (visited[word_idx] & bit_mask) != 0u64 {
+                            match (visited[word_index] & bit_mask) != 0u64 {
                                 true ->
                                     validate_app_stack_loop(
                                         args,
@@ -443,17 +443,17 @@ machine validate_app_stack_loop(
                                         top
                                     ),
                                 false -> {
-                                    visited[word_idx] = visited[word_idx] | bit_mask;
-                                    let arg: StaticAppArgRow = args[index];
-                                    match check_app_arg_refinement(arg, conformances, conformance_count, params, param_count) {
+                                    visited[word_index] = visited[word_index] | bit_mask;
+                                    let argument_value: StaticAppArgRow = args[index];
+                                    match check_app_arg_refinement(argument_value, conformances, conformance_count, params, param_count) {
                                         false -> STATIC_REACH_REFINEMENT_MISMATCH,
                                         true ->
-                                            match arg.child_start <= 1048576u64 && arg.child_count <= 1048576u64 {
+                                            match argument_value.child_start <= 1048576u64 && argument_value.child_count <= 1048576u64 {
                                                 false -> STATIC_REACH_REFINEMENT_MISMATCH,
                                                 true -> {
                                                     let pushed: PushChildrenResult = push_app_children_loop(
-                                                        arg.child_start,
-                                                        arg.child_count,
+                                                        argument_value.child_start,
+                                                        argument_value.child_count,
                                                         0u64,
                                                         arg_count,
                                                         pending,
@@ -575,8 +575,8 @@ machine validate_generic_decls_loop(
     let outcome: u64 = match index < generic_decl_count {
         false -> STATIC_REACH_OK,
         true -> {
-            let decl: GenericCallableDeclRow = generic_decls[index];
-            let slot: u64 = find_machine_meta(machines, machine_count, decl.machine);
+            let declaration: GenericCallableDeclRow = generic_decls[index];
+            let slot: u64 = find_machine_meta(machines, machine_count, declaration.machine);
             match slot < machine_count {
                 false -> STATIC_REACH_OVERLAPPING_AUTHORITY,
                 true -> {
@@ -585,12 +585,12 @@ machine validate_generic_decls_loop(
                         sorted_requirements,
                         0u64,
                         req_count,
-                        decl.machine
-                    ) || decl.has_specialization || machine_entry.has_runtime_envelope;
+                        declaration.machine
+                    ) || declaration.has_specialization || machine_entry.has_runtime_envelope;
                     match overlaps {
                         true -> STATIC_REACH_OVERLAPPING_AUTHORITY,
                         false ->
-                            match decl.published_may_suspend != machine_entry.published_may_suspend || decl.published_may_block != machine_entry.published_may_block {
+                            match declaration.published_may_suspend != machine_entry.published_may_suspend || declaration.published_may_block != machine_entry.published_may_block {
                                 true -> STATIC_REACH_OPERATIONAL_BOUNDS_MISMATCH,
                                 false ->
                                     validate_generic_decls_loop(
@@ -671,9 +671,9 @@ public machine validate_static_reach_module_into(
                             match param_count == 0u64 && app_root_count == 0u64 && generic_decl_count == 0u64 {
                                 true -> STATIC_REACH_OK,
                                 false -> {
-                                    let param_status: u64 = check_reach_params_loop(params, param_count, 0u64);
-                                    match param_status != STATIC_REACH_OK {
-                                        true -> param_status,
+                                    let parameter_status: u64 = check_reach_params_loop(params, param_count, 0u64);
+                                    match parameter_status != STATIC_REACH_OK {
+                                        true -> parameter_status,
                                         false -> {
                                             let app_status: u64 = validate_root_apps_loop(
                                                 app_roots,

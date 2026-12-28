@@ -226,12 +226,9 @@ public machine is_byte_view_slice(
     let outcome: bool8 = match hit.found && hit.value < types.length {
         false -> false,
         true -> {
-            let decl: LauncherTypeRow = types[hit.value];
-            decl.shape == SHAPE_ELEMENT_VIEW && (decl.access == ACCESS_NONE || decl.access == ACCESS_SHARED) && byte_view_permits(
-                types,
-                decl.element_type,
-                ACCESS_SHARED
-            )
+            let launcher_type_row: LauncherTypeRow = types[hit.value];
+            launcher_type_row.shape == SHAPE_ELEMENT_VIEW && (launcher_type_row.access == ACCESS_NONE || launcher_type_row.access == ACCESS_SHARED)
+                && byte_view_permits(types, launcher_type_row.element_type, ACCESS_SHARED)
         }
     };
     outcome
@@ -421,8 +418,8 @@ public machine match_run_result(
     let outcome: RunResultShape = match hit.found && hit.value < types.length {
         false -> empty_run_result(),
         true -> {
-            let decl: LauncherTypeRow = types[hit.value];
-            match decl.shape == SHAPE_SUM && decl.member_len == 5u64 {
+            let launcher_type_row: LauncherTypeRow = types[hit.value];
+            match launcher_type_row.shape == SHAPE_SUM && launcher_type_row.member_len == 5u64 {
                 false -> empty_run_result(),
                 true -> {
                     let seed: RunResultShape = RunResultShape {
@@ -435,7 +432,7 @@ public machine match_run_result(
                         abnormal_exit: 0u64,
                         timed_out: 0u64
                     };
-                    match_run_cases_loop(cases, fields, decl.member_start, decl.member_len, 0u64, 0u64, seed)
+                    match_run_cases_loop(cases, fields, launcher_type_row.member_start, launcher_type_row.member_len, 0u64, 0u64, seed)
                 }
             }
         }
@@ -744,8 +741,8 @@ public machine match_captured_run_result(
     let outcome: CapturedRunResultShape = match hit.found && hit.value < types.length {
         false -> empty_captured_result(),
         true -> {
-            let decl: LauncherTypeRow = types[hit.value];
-            match decl.shape == SHAPE_RECORD && decl.member_len == 8u64 {
+            let launcher_type_row: LauncherTypeRow = types[hit.value];
+            match launcher_type_row.shape == SHAPE_RECORD && launcher_type_row.member_len == 8u64 {
                 false -> empty_captured_result(),
                 true -> {
                     let seed: CapturedRunResultShape = CapturedRunResultShape {
@@ -761,7 +758,7 @@ public machine match_captured_run_result(
                         cpu_ns: 0u64,
                         peak_rss_bytes: 0u64
                     };
-                    match_captured_fields_loop(types, cases, fields, decl.member_start, decl.member_len, 0u64, 0u64, seed)
+                    match_captured_fields_loop(types, cases, fields, launcher_type_row.member_start, launcher_type_row.member_len, 0u64, 0u64, seed)
                 }
             }
         }
@@ -771,17 +768,17 @@ public machine match_captured_run_result(
 
 machine bytes_param(
     types: @[LauncherTypeRow],
-    param: StructuralParamRow,
+    parameter: StructuralParamRow,
     access: u64
 ) -> bool8 {
-    param.is_unrestricted && !param.has_qualifications && param.access == access && byte_view_permits(types, param.structural_type, access)
+    parameter.is_unrestricted && !parameter.has_qualifications && parameter.access == access && byte_view_permits(types, parameter.structural_type, access)
 }
 
 machine list_param(
     types: @[LauncherTypeRow],
-    param: StructuralParamRow
+    parameter: StructuralParamRow
 ) -> bool8 {
-    param.is_unrestricted && !param.has_qualifications && param.access == ACCESS_SHARED && is_byte_view_slice(types, param.structural_type)
+    parameter.is_unrestricted && !parameter.has_qualifications && parameter.access == ACCESS_SHARED && is_byte_view_slice(types, parameter.structural_type)
 }
 
 // The declaration interleaves structural inputs, scalar controls and
@@ -793,7 +790,7 @@ public machine hosted_program_launcher(
     boundary: BoundaryLauncherRow,
     order: @[u64],
     scalars: @[u64],
-    params: @[StructuralParamRow]
+    parameters: @[StructuralParamRow]
 ) -> HostedLauncherResult {
     let none: HostedLauncherResult = HostedLauncherResult {
         kind: HOSTED_NONE,
@@ -811,8 +808,8 @@ public machine hosted_program_launcher(
         !boundary.has_exact_program_launch_service || !boundary.has_structural_result || !boundary.result_unrestricted_plain -> none,
         !program && !env && boundary.display_kind != DISPLAY_LAUNCH_CAPTURED -> none,
         !valid_order(order, scalars, program, env) -> none,
-        params.length < 2 || !bytes_param(types, params[0], ACCESS_SHARED) || !list_param(types, params[1]) -> none,
-        program && params.length != 2 -> none,
+        parameters.length < 2 || !bytes_param(types, parameters[0], ACCESS_SHARED) || !list_param(types, parameters[1]) -> none,
+        program && parameters.length != 2 -> none,
         program -> {
             let shape: RunResultShape = match_run_result(types, cases, fields, boundary.result_type);
             match shape.found {
@@ -824,9 +821,9 @@ public machine hosted_program_launcher(
                 false -> none
             }
         },
-        params.length != output + 2 -> none,
-        env && (params.length < 4 || !list_param(types, params[2]) || !bytes_param(types, params[3], ACCESS_SHARED)) -> none,
-        !bytes_param(types, params[output], ACCESS_MUTABLE) || !bytes_param(types, params[output + 1], ACCESS_MUTABLE) -> none,
+        parameters.length != output + 2 -> none,
+        env && (parameters.length < 4 || !list_param(types, parameters[2]) || !bytes_param(types, parameters[3], ACCESS_SHARED)) -> none,
+        !bytes_param(types, parameters[output], ACCESS_MUTABLE) || !bytes_param(types, parameters[output + 1], ACCESS_MUTABLE) -> none,
         _ -> {
             let shape: CapturedRunResultShape = match_captured_run_result(types, cases, fields, boundary.result_type);
             let kind: u64 = match env {
@@ -895,16 +892,19 @@ machine collect_formal_places_loop(
                     match row.boundary_index == index && row.candidate_index == index {
                         false -> FormalPlacesResult { status: CONS_ERR_PARAM_ORDER, len: 0u64 },
                         true -> {
-                            let req: ConservationParamRow = boundary_inputs[index];
+                            let conservation_parameter_row: ConservationParamRow = boundary_inputs[index];
                             let act: ConservationParamRow = body_inputs[index];
-                            match act.structural_type == req.structural_type && act.position == req.position {
+                            match act.structural_type == conservation_parameter_row.structural_type && act.position == conservation_parameter_row.position {
                                 false -> FormalPlacesResult { status: CONS_ERR_CARRIER_OR_POS, len: 0u64 },
                                 true -> {
                                     let next_mono: bool8 = match index == 0u64 {
                                         true -> strictly_increasing,
-                                        false -> strictly_increasing && out_places[index - 1u64].formal_place < req.place
+                                        false -> strictly_increasing && out_places[index - 1u64].formal_place < conservation_parameter_row.place
                                     };
-                                    out_places[index] = PlaceBindingRow { formal_place: req.place, actual_place: act.place };
+                                    out_places[index] = PlaceBindingRow {
+                                        formal_place: conservation_parameter_row.place,
+                                        actual_place: act.place
+                                    };
                                     collect_formal_places_loop(boundary_inputs, body_inputs, mappings, index + 1u64, next_mono, out_places)
                                 }
                             }
@@ -929,11 +929,11 @@ machine sift_down_places(
     match tail_count > root_index + 1u64 {
         false -> {},
         true -> {
-            let rem_after_left: u64 = tail_count - (root_index + 1u64);
-            let left_child: u64 = heap_length - rem_after_left;
-            let best_child: u64 = match rem_after_left > 1u64 {
+            let remaining_after_left: u64 = tail_count - (root_index + 1u64);
+            let left_child: u64 = heap_length - remaining_after_left;
+            let best_child: u64 = match remaining_after_left > 1u64 {
                 true -> {
-                    let right_child: u64 = heap_length - (rem_after_left - 1u64);
+                    let right_child: u64 = heap_length - (remaining_after_left - 1u64);
                     match buffer[left_child].formal_place < buffer[right_child].formal_place {
                         true -> right_child,
                         false -> left_child

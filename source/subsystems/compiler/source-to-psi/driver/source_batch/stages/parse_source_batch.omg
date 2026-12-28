@@ -8,7 +8,7 @@ use source-syntax/source_syntax.omg as syntax;
 use driver/source_batch/stages/parse_scalar_source_batch.omg as scalar_batch;
 use driver/source_batch/support/packed_syntax.omg as packed;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
-use {system}/virtual_memory/virtual_memory.omg as vm;
+use {system}/virtual_memory/virtual_memory.omg;
 
 public data ParsedSource = |scalar_batch|::ParsedSource;
 public data BatchResult = |scalar_batch|::BatchResult;
@@ -23,7 +23,7 @@ public machine parse_selected(
     first_page: u32,
     pages: @mutable ParsedSource
 ) -> BatchResult
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     parse_selected_slices(files, bytes, selection.kind, @selection.flags[..], selection.flag_len, first_page, pages)
@@ -38,7 +38,7 @@ public machine parse_selected_slices(
     first_page: u32,
     pages: @mutable ParsedSource
 ) -> BatchResult
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     let explicit: bool8 = kind == |sources|::SEL_EXPLICIT && flag_len == files.length && files.length <= flags.length;
@@ -98,7 +98,7 @@ public machine parse_selected_slices(
         used: u64,
         prior: BatchResult
     ) -> BatchResult
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         requires index <= files.length
         terminates by files.length - index
@@ -166,7 +166,7 @@ public machine parse_range(
     first: u64,
     blocks: @mutable ParsedSource
 ) -> BatchResult
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     let outcome: BatchResult = match |syntax|::parsed_text_create() {
@@ -190,7 +190,7 @@ public machine parse_range_with_scratch(
     blocks: @mutable ParsedSource,
     scratch: @mutable |syntax|::ParsedText
 ) -> BatchResult
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     let outcome: BatchResult = match {
@@ -219,7 +219,7 @@ public machine parse_range_with_scratch(
         parse_scratch: @mutable |syntax|::ParseScratch,
         prior: BatchResult
     ) -> BatchResult
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         requires index > 0 && index <= files.length
         terminates by files.length - index

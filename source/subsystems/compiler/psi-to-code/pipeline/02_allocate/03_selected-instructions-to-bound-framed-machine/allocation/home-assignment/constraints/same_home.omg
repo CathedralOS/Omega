@@ -29,26 +29,26 @@ public data BuildSummary [copy] {
 machine collect_endpoints_loop(
     rels: @[SameHomeRelation],
     index: u64,
-    out_regs: @mutable [u32],
-    out_len: u64
+    output_registers: @mutable [u32],
+    output_length: u64
 ) -> u64
-    requires index <= rels.length && out_len <= out_regs.length
-    ensures result <= out_regs.length
+    requires index <= rels.length && output_length <= output_registers.length
+    ensures result <= output_registers.length
     terminates by rels.length - index
 {
     let outcome: u64 = match index < rels.length {
         true -> {
             let rel: SameHomeRelation = rels[index];
-            match out_regs.length >= 2u64 && out_len <= out_regs.length - 2u64 {
+            match output_registers.length >= 2u64 && output_length <= output_registers.length - 2u64 {
                 true -> {
-                    out_regs[out_len] = rel.left;
-                    out_regs[out_len + 1u64] = rel.right;
-                    collect_endpoints_loop(rels, index + 1u64, out_regs, out_len + 2u64)
+                    output_registers[output_length] = rel.left;
+                    output_registers[output_length + 1u64] = rel.right;
+                    collect_endpoints_loop(rels, index + 1u64, output_registers, output_length + 2u64)
                 },
-                false -> out_len
+                false -> output_length
             }
         },
-        false -> out_len
+        false -> output_length
     };
     outcome
 }
@@ -146,26 +146,26 @@ machine sort_u32_heapsort(
 machine dedup_sorted_u32_loop(
     array: @mutable [u32],
     byte_length: u64,
-    read_idx: u64,
-    write_len: u64
+    read_index: u64,
+    write_length: u64
 ) -> u64
-    requires read_idx <= byte_length && byte_length <= array.length && write_len <= read_idx
+    requires read_index <= byte_length && byte_length <= array.length && write_length <= read_index
     ensures result <= byte_length
-    terminates by byte_length - read_idx
+    terminates by byte_length - read_index
 {
-    let outcome: u64 = match read_idx < byte_length {
+    let outcome: u64 = match read_index < byte_length {
         true -> {
-            let value: u32 = array[read_idx];
-            let keep: bool8 = write_len == 0u64 || array[write_len - 1u64] != value;
+            let value: u32 = array[read_index];
+            let keep: bool8 = write_length == 0u64 || array[write_length - 1u64] != value;
             match keep {
                 true -> {
-                    array[write_len] = value;
-                    dedup_sorted_u32_loop(array, byte_length, read_idx + 1u64, write_len + 1u64)
+                    array[write_length] = value;
+                    dedup_sorted_u32_loop(array, byte_length, read_index + 1u64, write_length + 1u64)
                 },
-                false -> dedup_sorted_u32_loop(array, byte_length, read_idx + 1u64, write_len)
+                false -> dedup_sorted_u32_loop(array, byte_length, read_index + 1u64, write_length)
             }
         },
-        false -> write_len
+        false -> write_length
     };
     outcome
 }
@@ -242,24 +242,24 @@ machine populate_pos_by_id_loop(
 // Bounded path-halving root finder (depth <= reg_count).
 machine find_root_halving(
     parents: @mutable [u32],
-    reg_count: u64,
+    register_count: u64,
     position: u64,
     budget: u64
 ) -> u64
-    requires position < reg_count && reg_count <= parents.length
-    ensures result < reg_count
+    requires position < register_count && register_count <= parents.length
+    ensures result < register_count
     terminates by budget
 {
     let outcome: u64 = match budget > 0u64 {
         true -> {
             let pointer: u64 = parents[position] as u64;
-            match pointer < reg_count && pointer != position {
+            match pointer < register_count && pointer != position {
                 true -> {
                     let gp: u32 = parents[pointer];
                     parents[position] = gp;
                     let gp64: u64 = gp as u64;
-                    match gp64 < reg_count {
-                        true -> find_root_halving(parents, reg_count, gp64, budget - 1u64),
+                    match gp64 < register_count {
+                        true -> find_root_halving(parents, register_count, gp64, budget - 1u64),
                         false -> pointer
                     }
                 },
@@ -274,11 +274,11 @@ machine find_root_halving(
 machine union_relations_loop(
     rels: @[SameHomeRelation],
     index: u64,
-    pos_by_id: @[u32],
+    position_by_id: @[u32],
     parents: @mutable [u32],
-    reg_count: u64
+    register_count: u64
 )
-    requires index <= rels.length && reg_count <= parents.length
+    requires index <= rels.length && register_count <= parents.length
     terminates by rels.length - index
 {
     match index < rels.length {
@@ -286,26 +286,26 @@ machine union_relations_loop(
             let rel: SameHomeRelation = rels[index];
             let lid: u64 = rel.left as u64;
             let rid: u64 = rel.right as u64;
-            match lid < pos_by_id.length && rid < pos_by_id.length {
+            match lid < position_by_id.length && rid < position_by_id.length {
                 true -> {
-                    let lpos: u64 = pos_by_id[lid] as u64;
-                    let rpos: u64 = pos_by_id[rid] as u64;
-                    match lpos < reg_count && rpos < reg_count {
+                    let lpos: u64 = position_by_id[lid] as u64;
+                    let rpos: u64 = position_by_id[rid] as u64;
+                    match lpos < register_count && rpos < register_count {
                         true -> {
-                            let lroot: u64 = find_root_halving(parents, reg_count, lpos, reg_count);
-                            let rroot: u64 = find_root_halving(parents, reg_count, rpos, reg_count);
+                            let lroot: u64 = find_root_halving(parents, register_count, lpos, register_count);
+                            let rroot: u64 = find_root_halving(parents, register_count, rpos, register_count);
                             match lroot <= 4294967294u64 {
                                 true -> {
                                     parents[rroot] = lroot as u32;
-                                    union_relations_loop(rels, index + 1u64, pos_by_id, parents, reg_count)
+                                    union_relations_loop(rels, index + 1u64, position_by_id, parents, register_count)
                                 },
-                                false -> union_relations_loop(rels, index + 1u64, pos_by_id, parents, reg_count)
+                                false -> union_relations_loop(rels, index + 1u64, position_by_id, parents, register_count)
                             }
                         },
-                        false -> union_relations_loop(rels, index + 1u64, pos_by_id, parents, reg_count)
+                        false -> union_relations_loop(rels, index + 1u64, position_by_id, parents, register_count)
                     }
                 },
-                false -> union_relations_loop(rels, index + 1u64, pos_by_id, parents, reg_count)
+                false -> union_relations_loop(rels, index + 1u64, position_by_id, parents, register_count)
             }
         },
         false -> {}
@@ -377,14 +377,14 @@ machine flatten_roots_and_count_loop(
 machine maybe_add_u32_slot(
     offsets: @mutable [u32],
     index: u64,
-    prev: u32
+    previous: u32
 )
     requires index < offsets.length
 {
     let current: u32 = offsets[index];
-    match current <= 4294967295u32 - prev {
+    match current <= 4294967295u32 - previous {
         true -> {
-            offsets[index] = current + prev;
+            offsets[index] = current + previous;
         },
         false -> {}
     };
@@ -392,17 +392,17 @@ machine maybe_add_u32_slot(
 
 machine prefix_sum_offsets_loop(
     offsets: @mutable [u32],
-    reg_count: u64,
+    register_count: u64,
     index: u64
 )
-    requires index <= reg_count && offsets.length > reg_count
-    terminates by reg_count - index
+    requires index <= register_count && offsets.length > register_count
+    terminates by register_count - index
 {
-    match index < reg_count {
+    match index < register_count {
         true -> {
-            let prev: u32 = offsets[index];
-            maybe_add_u32_slot(offsets, index + 1u64, prev);
-            prefix_sum_offsets_loop(offsets, reg_count, index + 1u64)
+            let previous: u32 = offsets[index];
+            maybe_add_u32_slot(offsets, index + 1u64, previous);
+            prefix_sum_offsets_loop(offsets, register_count, index + 1u64)
         },
         false -> {}
     };
@@ -493,7 +493,7 @@ machine maybe_sort_u32(
 
 machine relations_fit_buffers(
     rels: @[SameHomeRelation],
-    root_by_id_len: u64,
+    root_by_id_length: u64,
     index: u64
 ) -> bool8
     requires index <= rels.length
@@ -505,9 +505,9 @@ machine relations_fit_buffers(
             let rel: SameHomeRelation = rels[index];
             let lid: u64 = rel.left as u64;
             let rid: u64 = rel.right as u64;
-            match rel.left != ROOT_UNASSIGNED && rel.right != ROOT_UNASSIGNED && lid < root_by_id_len && rid < root_by_id_len {
+            match rel.left != ROOT_UNASSIGNED && rel.right != ROOT_UNASSIGNED && lid < root_by_id_length && rid < root_by_id_length {
                 false -> false,
-                true -> relations_fit_buffers(rels, root_by_id_len, index + 1u64)
+                true -> relations_fit_buffers(rels, root_by_id_length, index + 1u64)
             }
         }
     };

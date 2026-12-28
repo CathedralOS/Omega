@@ -4,22 +4,22 @@
 use {build_entry}/profiles.omg as discovery;
 use project_build/inputs/profiles.omg;
 use {compiler_facade}/source/source_declarations.omg as declarations;
-use {omega}/language/core/authority/filesystem_authority.omg as auth;
+use {omega}/language/core/authority/filesystem_authority.omg;
 use {omega}/language/core/authority/process_authority.omg as process;
 use {omega}/language/core/collections/byte_observation.omg as bytes;
 use {wire}/codec_bytes.omg as wire;
-use {system}/console/console.omg as out;
-use {system}/filesystem/filesystem.omg as fs;
+use {system}/console/console.omg;
+use {system}/filesystem/filesystem.omg;
 use {system}/filesystem/filesystem_host.omg as paths;
-use {system}/virtual_memory/dynamic_buffer.omg as dyn;
-use {system}/virtual_memory/virtual_memory.omg as vm;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
 
 // Directories use build.omg when it is a file, otherwise main.omg.
 public machine select_file(
     path: @mutable [u8],
     length: u64
 ) -> u64
-    reaches |auth|::FilesystemMetadataQuery
+    reaches |filesystem_authority|::FilesystemMetadataQuery
     blocks?
     terminates?
 {
@@ -68,7 +68,7 @@ data PathKind [copy] {
 machine metadata(
     path: @[u8]
 ) -> PathKind
-    reaches |auth|::FilesystemMetadataQuery
+    reaches |filesystem_authority|::FilesystemMetadataQuery
     blocks?
     terminates?
 {
@@ -82,15 +82,15 @@ machine metadata(
         path: @[u8]
     ) -> PathKind
         requires |bytes|::no_nul(path)
-        reaches |auth|::FilesystemMetadataQuery
+        reaches |filesystem_authority|::FilesystemMetadataQuery
         blocks?
         terminates?
     {
-        let outcome: PathKind = match blocks? |fs|::Filesystem::metadata_path(path as + |paths|::Path) {
-            |fs|::MetadataResult::Ok { meta } ->
+        let outcome: PathKind = match blocks? |filesystem|::Filesystem::metadata_path(path as + |paths|::Path) {
+            |filesystem|::MetadataResult::Ok { meta } ->
                 match {
-                    |fs|::metadata_is_dir(@meta) -> PathKind::Directory,
-                    |fs|::metadata_is_file(@meta) -> PathKind::File,
+                    |filesystem|::metadata_is_dir(@meta) -> PathKind::Directory,
+                    |filesystem|::metadata_is_file(@meta) -> PathKind::File,
                     _ -> PathKind::Other
                 },
             _ -> PathKind::Other
@@ -113,7 +113,7 @@ machine list_in(
     let outcome: bool8 = match |profiles|::inspect(|profiles|::Command::List, path, source, page, names) {
         |profiles|::Catalog::Refused -> false,
         |profiles|::Catalog::Ready { count } -> {
-            |out|::Console::write_line("default");
+            |console|::Console::write_line("default");
             emit(source, @names[..], 0, count)
         }
     };
@@ -147,18 +147,18 @@ machine list_large(
     source: @[u8],
     page: @|declarations|::Page
 ) -> bool8
-    reaches |process|::StandardError + |process|::StandardOutput + |vm|::OsPageMemory
+    reaches |process|::StandardError + |process|::StandardOutput + |virtual_memory|::OsPageMemory
 {
     let needed: u64 = match page.roots.count > |declarations|::NAME_CAPACITY {
         true -> page.roots.count,
         false -> |declarations|::NAME_CAPACITY
     };
-    let outcome: bool8 = match |dyn|::allocate_zeroed::<|discovery|::Name>(needed) {
-        |dyn|::CreateOutcome::Failed -> false,
-        |dyn|::CreateOutcome::Ok { buffer } -> {
-            mutable names: |dyn|::DynamicBuffer<|discovery|::Name> = move buffer;
-            let ok: bool8 = list_in(path, source, page, |dyn|::as_mut_slice::<|discovery|::Name>(@mutable names));
-            |dyn|::release::<|discovery|::Name>(move names);
+    let outcome: bool8 = match |dynamic_buffer|::allocate_zeroed::<|discovery|::Name>(needed) {
+        |dynamic_buffer|::CreateOutcome::Failed -> false,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer } -> {
+            mutable names: |dynamic_buffer|::DynamicBuffer<|discovery|::Name> = move buffer;
+            let ok: bool8 = list_in(path, source, page, |dynamic_buffer|::as_mut_slice::<|discovery|::Name>(@mutable names));
+            |dynamic_buffer|::release::<|discovery|::Name>(move names);
             ok
         }
     };
@@ -170,7 +170,7 @@ public machine list(
     source: @[u8],
     page: @|declarations|::Page
 ) -> bool8
-    reaches |process|::StandardError + |process|::StandardOutput + |vm|::OsPageMemory
+    reaches |process|::StandardError + |process|::StandardOutput + |virtual_memory|::OsPageMemory
 {
     let count: u64 = page.roots.count;
     transition {
@@ -198,7 +198,7 @@ machine emit(
             match name.start <= name.end && name.end <= source.length {
                 false -> false,
                 true -> {
-                    |out|::Console::write_line(@source[name.start..name.end]);
+                    |console|::Console::write_line(@source[name.start..name.end]);
                     emit(source, names, index + 1, count)
                 }
             }

@@ -1,7 +1,7 @@
 // Dense 1-based `ProviderIdentityId` and caller-slice provider identity pool.
 // Mirrors `source-rust/subsystems/compiler/psi/interfaces/service-surface/service_surface.rs::identities` 1:1.
 
-use {wire}/codec_bytes.omg as cb;
+use {wire}/codec_bytes.omg;
 
 public const MAX_PROVIDER_IDENTITIES: u64 = 128u64;
 // A Linux x86-64 storage entry retains 4195 bytes across 14 names,
@@ -134,18 +134,18 @@ public machine provider_slices_intern(
         true -> existing,
         false -> {
             let slot: u64 = cursors.count;
-            let pool_len: u64 = cursors.pool_len;
-            match slot < starts.length && slot < lens.length && slot < 4294967295u64 && pool_len <= pool.length && text.length <= pool.length - pool_len {
+            let pool_length: u64 = cursors.pool_len;
+            match slot < starts.length && slot < lens.length && slot < 4294967295u64 && pool_length <= pool.length && text.length <= pool.length - pool_length {
                 false -> provider_id_invalid(),
                 true -> {
-                    let write_result: |cb|::WriteResult = |cb|::write_bytes(pool, pool_len, text);
+                    let write_result: |codec_bytes|::WriteResult = |codec_bytes|::write_bytes(pool, pool_length, text);
                     match write_result.ok {
                         false -> provider_id_invalid(),
                         true -> {
-                            starts[slot] = pool_len;
+                            starts[slot] = pool_length;
                             lens[slot] = text.length;
                             cursors.count = slot + 1u64;
-                            cursors.pool_len = pool_len + text.length;
+                            cursors.pool_len = pool_length + text.length;
                             ProviderIdentityId { raw: (slot + 1u64) as u32 }
                         }
                     }
@@ -161,7 +161,7 @@ public machine provider_slices_span(
     starts: @[u64],
     lens: @[u64],
     count: u64,
-    pool_len: u64,
+    pool_length: u64,
     id: ProviderIdentityId
 ) -> ProviderIdentitySpan
     requires count <= starts.length && count <= lens.length
@@ -173,7 +173,7 @@ public machine provider_slices_span(
             let slot: u64 = raw - 1u64;
             let start: u64 = starts[slot];
             let byte_length: u64 = lens[slot];
-            match start <= pool_len && byte_length <= pool_len - start {
+            match start <= pool_length && byte_length <= pool_length - start {
                 true -> ProviderIdentitySpan { start: start, len: byte_length },
                 false -> ProviderIdentitySpan { start: 0u64, len: 0u64 }
             }

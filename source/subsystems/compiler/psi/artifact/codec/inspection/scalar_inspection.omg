@@ -84,15 +84,15 @@ public machine load_machine_into(
     rl_clauses: @[|conditions|::Comparison],
     machines: @[MachineSummary],
     index: u64,
-    out: @mutable LoadedMachine
+    output: @mutable LoadedMachine
 ) -> bool8 {
     let outcome: bool8 = match {
         index >= program.count || index >= machines.length -> false,
-        !|retained|::restore_entry(@program.layouts, rl_clauses, machines[index].body.requirements, @mutable out.body.requirements) -> false,
-        !|retained|::restore_clauses(@program.layouts, rl_clauses, machines[index].body.result_bound.exit_conditions, @mutable out.body.result_bound.exit_conditions) ->
+        !|retained|::restore_entry(@program.layouts, rl_clauses, machines[index].body.requirements, @mutable output.body.requirements) -> false,
+        !|retained|::restore_clauses(@program.layouts, rl_clauses, machines[index].body.result_bound.exit_conditions, @mutable output.body.result_bound.exit_conditions) ->
             false,
         _ -> {
-            |field_layout|::reset_field_layout_prefix(@mutable out.body.layout);
+            |field_layout|::reset_field_layout_prefix(@mutable output.body.layout);
             match |retained|::restore(
                     @program.layouts,
                     rl_places,
@@ -100,17 +100,17 @@ public machine load_machine_into(
                     rl_key_segments,
                     rl_domains,
                     @machines[index].body.layout,
-                    @mutable out.body.layout
+                    @mutable output.body.layout
                 ) {
                 false -> false,
                 true -> {
                     let row: MachineSummary = machines[index];
-                    out.recursive_group = row.recursive_group;
-                    out.callable_parameter = row.callable_parameter;
-                    out.id = row.id;
-                    out.first_parameter = row.first_parameter;
-                    out.first_operation = row.first_operation;
-                    |retained|::expand_body_meta_into(@row.body, @mutable out.body);
+                    output.recursive_group = row.recursive_group;
+                    output.callable_parameter = row.callable_parameter;
+                    output.id = row.id;
+                    output.first_parameter = row.first_parameter;
+                    output.first_operation = row.first_operation;
+                    |retained|::expand_body_meta_into(@row.body, @mutable output.body);
                     true
                 }
             }
@@ -497,7 +497,7 @@ public machine inspect_program(
     operations: @mutable [|scalar|::ScalarOperation],
     arguments: @mutable [u64],
     block_rows: @mutable [|scalar|::ScalarBlock],
-    block_params: @mutable [|scalar|::ScalarValue],
+    block_parameters: @mutable [|scalar|::ScalarValue],
     block_literals: @mutable [u8],
     record_rows: @mutable [|inputs|::Input],
     proof_rows: @mutable [[u64; 4]],
@@ -527,7 +527,7 @@ public machine inspect_program(
         operations,
         arguments,
         block_rows,
-        block_params,
+        block_parameters,
         block_literals,
         record_rows,
         proof_rows,
@@ -594,7 +594,7 @@ public machine inspect_program_with_tables(
     wrappers: @mutable [PureWrapper],
     visits: @mutable [|components|::Visit],
     open: @mutable [u64],
-    expr_rows: @mutable [|conditions|::Term],
+    expression_rows: @mutable [|conditions|::Term],
     domain_rows: @mutable [|obligations|::Obligation],
     selection_rows: @mutable [|closed_cb|::Selection],
     route_rows: @mutable [|crash_routes|::RoutePredicates],
@@ -615,7 +615,7 @@ public machine inspect_program_with_tables(
     operations: @mutable [|scalar|::ScalarOperation],
     arguments: @mutable [u64],
     block_rows: @mutable [|scalar|::ScalarBlock],
-    block_params: @mutable [|scalar|::ScalarValue],
+    block_parameters: @mutable [|scalar|::ScalarValue],
     block_literals: @mutable [u8],
     record_rows: @mutable [|inputs|::Input],
     proof_rows: @mutable [[u64; 4]],
@@ -779,7 +779,7 @@ public machine inspect_program_with_tables(
                                     operations,
                                     arguments,
                                     block_rows,
-                                    block_params,
+                                    block_parameters,
                                     block_literals,
                                     record_rows,
                                     proof_rows,
@@ -796,7 +796,7 @@ public machine inspect_program_with_tables(
                                     @mutable saved,
                                     visits,
                                     open,
-                                    expr_rows,
+                                    expression_rows,
                                     domain_rows,
                                     selection_rows,
                                     route_rows,
@@ -866,7 +866,7 @@ machine inspect_program_in(
     operations: @mutable [|scalar|::ScalarOperation],
     arguments: @mutable [u64],
     block_rows: @mutable [|scalar|::ScalarBlock],
-    block_params: @mutable [|scalar|::ScalarValue],
+    block_parameters: @mutable [|scalar|::ScalarValue],
     block_literals: @mutable [u8],
     record_rows: @mutable [|inputs|::Input],
     proof_rows: @mutable [[u64; 4]],
@@ -936,7 +936,7 @@ machine inspect_program_in(
                     operations,
                     arguments,
                     block_rows,
-                    block_params,
+                    block_parameters,
                     block_literals,
                     record_rows,
                     proof_rows,
@@ -980,7 +980,7 @@ machine inspect_program_small(
     operations: @mutable [|scalar|::ScalarOperation],
     arguments: @mutable [u64],
     block_rows: @mutable [|scalar|::ScalarBlock],
-    block_params: @mutable [|scalar|::ScalarValue],
+    block_parameters: @mutable [|scalar|::ScalarValue],
     block_literals: @mutable [u8],
     record_rows: @mutable [|inputs|::Input],
     proof_rows: @mutable [[u64; 4]],
@@ -1041,7 +1041,7 @@ machine inspect_program_small(
         operations,
         arguments,
         block_rows,
-        block_params,
+        block_parameters,
         block_literals,
         record_rows,
         proof_rows,
@@ -1073,7 +1073,7 @@ machine inspect_program_medium(
     operations: @mutable [|scalar|::ScalarOperation],
     arguments: @mutable [u64],
     block_rows: @mutable [|scalar|::ScalarBlock],
-    block_params: @mutable [|scalar|::ScalarValue],
+    block_parameters: @mutable [|scalar|::ScalarValue],
     block_literals: @mutable [u8],
     record_rows: @mutable [|inputs|::Input],
     proof_rows: @mutable [[u64; 4]],
@@ -1134,7 +1134,7 @@ machine inspect_program_medium(
         operations,
         arguments,
         block_rows,
-        block_params,
+        block_parameters,
         block_literals,
         record_rows,
         proof_rows,
@@ -1166,7 +1166,7 @@ machine inspect_program_large(
     operations: @mutable [|scalar|::ScalarOperation],
     arguments: @mutable [u64],
     block_rows: @mutable [|scalar|::ScalarBlock],
-    block_params: @mutable [|scalar|::ScalarValue],
+    block_parameters: @mutable [|scalar|::ScalarValue],
     block_literals: @mutable [u8],
     record_rows: @mutable [|inputs|::Input],
     proof_rows: @mutable [[u64; 4]],
@@ -1227,7 +1227,7 @@ machine inspect_program_large(
             operations,
             arguments,
             block_rows,
-            block_params,
+            block_parameters,
             block_literals,
             record_rows,
             proof_rows,
@@ -1263,7 +1263,7 @@ public machine inspect_program_with_externals(
     operations: @mutable [|scalar|::ScalarOperation],
     arguments: @mutable [u64],
     block_rows: @mutable [|scalar|::ScalarBlock],
-    block_params: @mutable [|scalar|::ScalarValue],
+    block_parameters: @mutable [|scalar|::ScalarValue],
     block_literals: @mutable [u8],
     record_rows: @mutable [|inputs|::Input],
     proof_rows: @mutable [[u64; 4]],
@@ -1295,7 +1295,7 @@ public machine inspect_program_with_externals(
                     operations,
                     arguments,
                     block_rows,
-                    block_params,
+                    block_parameters,
                     block_literals,
                     record_rows,
                     proof_rows,
@@ -1326,7 +1326,7 @@ public machine inspect_program_with_externals(
                             operations,
                             arguments,
                             block_rows,
-                            block_params,
+                            block_parameters,
                             block_literals,
                             record_rows,
                             proof_rows,
@@ -1357,7 +1357,7 @@ public machine inspect_program_with_externals(
                                 operations,
                                 arguments,
                                 block_rows,
-                                block_params,
+                                block_parameters,
                                 block_literals,
                                 record_rows,
                                 proof_rows,
@@ -1389,7 +1389,7 @@ public machine inspect_program_with_externals(
                     operations,
                     arguments,
                     block_rows,
-                    block_params,
+                    block_parameters,
                     block_literals,
                     record_rows,
                     proof_rows,
@@ -1420,7 +1420,7 @@ public machine inspect_program_with_externals(
                         operations,
                         arguments,
                         block_rows,
-                        block_params,
+                        block_parameters,
                         block_literals,
                         record_rows,
                         proof_rows,
@@ -1451,7 +1451,7 @@ public machine inspect_program_with_externals(
                 operations,
                 arguments,
                 block_rows,
-                block_params,
+                block_parameters,
                 block_literals,
                 record_rows,
                 proof_rows,
@@ -1499,7 +1499,7 @@ public machine inspect_bodies(
     operations: @mutable [|scalar|::ScalarOperation],
     arguments: @mutable [u64],
     block_rows: @mutable [|scalar|::ScalarBlock],
-    block_params: @mutable [|scalar|::ScalarValue],
+    block_parameters: @mutable [|scalar|::ScalarValue],
     block_literals: @mutable [u8],
     record_rows: @mutable [|inputs|::Input],
     proof_rows: @mutable [[u64; 4]],
@@ -1541,7 +1541,7 @@ public machine inspect_bodies(
         operations,
         arguments,
         block_rows,
-        block_params,
+        block_parameters,
         block_literals,
         record_rows,
         proof_rows,
@@ -1584,7 +1584,7 @@ public machine inspect_bodies_with_externals(
     operations: @mutable [|scalar|::ScalarOperation],
     arguments: @mutable [u64],
     block_rows: @mutable [|scalar|::ScalarBlock],
-    block_params: @mutable [|scalar|::ScalarValue],
+    block_parameters: @mutable [|scalar|::ScalarValue],
     block_literals: @mutable [u8],
     record_rows: @mutable [|inputs|::Input],
     proof_rows: @mutable [[u64; 4]],
@@ -1646,7 +1646,7 @@ public machine inspect_bodies_with_externals(
                 operations,
                 arguments,
                 block_rows,
-                block_params,
+                block_parameters,
                 block_literals,
                 record_rows,
                 proof_rows,
@@ -1681,7 +1681,7 @@ machine inspect_bodies_with_externals_and_bindings(
     operations: @mutable [|scalar|::ScalarOperation],
     arguments: @mutable [u64],
     block_rows: @mutable [|scalar|::ScalarBlock],
-    block_params: @mutable [|scalar|::ScalarValue],
+    block_parameters: @mutable [|scalar|::ScalarValue],
     block_literals: @mutable [u8],
     record_rows: @mutable [|inputs|::Input],
     proof_rows: @mutable [[u64; 4]],
@@ -1748,7 +1748,7 @@ machine inspect_bodies_with_externals_and_bindings(
                 operations,
                 arguments,
                 block_rows,
-                block_params,
+                block_parameters,
                 block_literals,
                 record_rows,
                 proof_rows,
@@ -1798,7 +1798,7 @@ machine close_scalar(
     operations: @mutable [|scalar|::ScalarOperation],
     arguments: @mutable [u64],
     block_rows: @mutable [|scalar|::ScalarBlock],
-    block_params: @mutable [|scalar|::ScalarValue],
+    block_parameters: @mutable [|scalar|::ScalarValue],
     block_literals: @mutable [u8],
     record_rows: @mutable [|inputs|::Input],
     proof_rows: @mutable [[u64; 4]],
@@ -1849,7 +1849,7 @@ machine close_scalar(
                 operations,
                 arguments,
                 block_rows,
-                block_params,
+                block_parameters,
                 block_literals,
                 record_rows,
                 proof_rows,
@@ -1894,7 +1894,7 @@ machine close_scalar(
                 operations,
                 arguments,
                 block_rows,
-                block_params,
+                block_parameters,
                 block_literals,
                 record_rows,
                 proof_rows,
@@ -1941,7 +1941,7 @@ machine close_scalar_small_bindings(
     operations: @mutable [|scalar|::ScalarOperation],
     arguments: @mutable [u64],
     block_rows: @mutable [|scalar|::ScalarBlock],
-    block_params: @mutable [|scalar|::ScalarValue],
+    block_parameters: @mutable [|scalar|::ScalarValue],
     block_literals: @mutable [u8],
     record_rows: @mutable [|inputs|::Input],
     proof_rows: @mutable [[u64; 4]],
@@ -1988,7 +1988,7 @@ machine close_scalar_small_bindings(
         operations,
         arguments,
         block_rows,
-        block_params,
+        block_parameters,
         block_literals,
         record_rows,
         proof_rows,
@@ -2035,7 +2035,7 @@ machine close_scalar_large_bindings(
     operations: @mutable [|scalar|::ScalarOperation],
     arguments: @mutable [u64],
     block_rows: @mutable [|scalar|::ScalarBlock],
-    block_params: @mutable [|scalar|::ScalarValue],
+    block_parameters: @mutable [|scalar|::ScalarValue],
     block_literals: @mutable [u8],
     record_rows: @mutable [|inputs|::Input],
     proof_rows: @mutable [[u64; 4]],
@@ -2084,7 +2084,7 @@ machine close_scalar_large_bindings(
         operations,
         arguments,
         block_rows,
-        block_params,
+        block_parameters,
         block_literals,
         record_rows,
         proof_rows,
@@ -2146,7 +2146,7 @@ machine close_scalar_with_bindings(
     operations: @mutable [|scalar|::ScalarOperation],
     arguments: @mutable [u64],
     block_rows: @mutable [|scalar|::ScalarBlock],
-    block_params: @mutable [|scalar|::ScalarValue],
+    block_parameters: @mutable [|scalar|::ScalarValue],
     block_literals: @mutable [u8],
     record_rows: @mutable [|inputs|::Input],
     proof_rows: @mutable [[u64; 4]],
@@ -2199,7 +2199,7 @@ machine close_scalar_with_bindings(
                 operations,
                 arguments,
                 block_rows,
-                block_params,
+                block_parameters,
                 block_literals,
                 record_rows,
                 proof_rows,
@@ -2245,7 +2245,7 @@ machine close_scalar_with_bindings(
                 operations,
                 arguments,
                 block_rows,
-                block_params,
+                block_parameters,
                 block_literals,
                 record_rows,
                 proof_rows,
@@ -2291,7 +2291,7 @@ machine close_scalar_with_bindings(
                 operations,
                 arguments,
                 block_rows,
-                block_params,
+                block_parameters,
                 block_literals,
                 record_rows,
                 proof_rows,
@@ -2337,7 +2337,7 @@ machine close_scalar_with_bindings(
                 operations,
                 arguments,
                 block_rows,
-                block_params,
+                block_parameters,
                 block_literals,
                 record_rows,
                 proof_rows,
@@ -2385,7 +2385,7 @@ machine close_scalar_sites_tiny(
     operations: @mutable [|scalar|::ScalarOperation],
     arguments: @mutable [u64],
     block_rows: @mutable [|scalar|::ScalarBlock],
-    block_params: @mutable [|scalar|::ScalarValue],
+    block_parameters: @mutable [|scalar|::ScalarValue],
     block_literals: @mutable [u8],
     record_rows: @mutable [|inputs|::Input],
     proof_rows: @mutable [[u64; 4]],
@@ -2434,7 +2434,7 @@ machine close_scalar_sites_tiny(
         operations,
         arguments,
         block_rows,
-        block_params,
+        block_parameters,
         block_literals,
         record_rows,
         proof_rows,
@@ -2483,7 +2483,7 @@ machine close_scalar_sites_small(
     operations: @mutable [|scalar|::ScalarOperation],
     arguments: @mutable [u64],
     block_rows: @mutable [|scalar|::ScalarBlock],
-    block_params: @mutable [|scalar|::ScalarValue],
+    block_parameters: @mutable [|scalar|::ScalarValue],
     block_literals: @mutable [u8],
     record_rows: @mutable [|inputs|::Input],
     proof_rows: @mutable [[u64; 4]],
@@ -2534,7 +2534,7 @@ machine close_scalar_sites_small(
         operations,
         arguments,
         block_rows,
-        block_params,
+        block_parameters,
         block_literals,
         record_rows,
         proof_rows,
@@ -2583,7 +2583,7 @@ machine close_scalar_sites_medium(
     operations: @mutable [|scalar|::ScalarOperation],
     arguments: @mutable [u64],
     block_rows: @mutable [|scalar|::ScalarBlock],
-    block_params: @mutable [|scalar|::ScalarValue],
+    block_parameters: @mutable [|scalar|::ScalarValue],
     block_literals: @mutable [u8],
     record_rows: @mutable [|inputs|::Input],
     proof_rows: @mutable [[u64; 4]],
@@ -2634,7 +2634,7 @@ machine close_scalar_sites_medium(
         operations,
         arguments,
         block_rows,
-        block_params,
+        block_parameters,
         block_literals,
         record_rows,
         proof_rows,
@@ -2683,7 +2683,7 @@ machine close_scalar_sites_large(
     operations: @mutable [|scalar|::ScalarOperation],
     arguments: @mutable [u64],
     block_rows: @mutable [|scalar|::ScalarBlock],
-    block_params: @mutable [|scalar|::ScalarValue],
+    block_parameters: @mutable [|scalar|::ScalarValue],
     block_literals: @mutable [u8],
     record_rows: @mutable [|inputs|::Input],
     proof_rows: @mutable [[u64; 4]],
@@ -2734,7 +2734,7 @@ machine close_scalar_sites_large(
         operations,
         arguments,
         block_rows,
-        block_params,
+        block_parameters,
         block_literals,
         record_rows,
         proof_rows,
@@ -2783,7 +2783,7 @@ machine close_scalar_with_sites(
     operations: @mutable [|scalar|::ScalarOperation],
     arguments: @mutable [u64],
     block_rows: @mutable [|scalar|::ScalarBlock],
-    block_params: @mutable [|scalar|::ScalarValue],
+    block_parameters: @mutable [|scalar|::ScalarValue],
     block_literals: @mutable [u8],
     record_rows: @mutable [|inputs|::Input],
     proof_rows: @mutable [[u64; 4]],
@@ -2882,7 +2882,7 @@ machine close_scalar_with_sites(
                         operations,
                         arguments,
                         block_rows,
-                        block_params,
+                        block_parameters,
                         block_literals,
                         record_rows,
                         proof_rows,
@@ -2923,7 +2923,7 @@ machine close_scalar_with_sites(
                                 operations,
                                 arguments,
                                 block_rows,
-                                block_params,
+                                block_parameters,
                                 block_literals,
                                 record_rows,
                                 proof_rows,
@@ -2964,7 +2964,7 @@ machine close_scalar_with_sites(
                                         operations,
                                         arguments,
                                         block_rows,
-                                        block_params,
+                                        block_parameters,
                                         block_literals,
                                         record_rows,
                                         proof_rows,
@@ -3006,7 +3006,7 @@ machine close_scalar_with_sites(
                         operations,
                         arguments,
                         block_rows,
-                        block_params,
+                        block_parameters,
                         block_literals,
                         record_rows,
                         proof_rows,
@@ -3047,7 +3047,7 @@ machine close_scalar_with_sites(
                                 operations,
                                 arguments,
                                 block_rows,
-                                block_params,
+                                block_parameters,
                                 block_literals,
                                 record_rows,
                                 proof_rows,
@@ -3087,7 +3087,7 @@ machine close_scalar_with_sites(
                         operations,
                         arguments,
                         block_rows,
-                        block_params,
+                        block_parameters,
                         block_literals,
                         record_rows,
                         proof_rows,
@@ -3124,7 +3124,7 @@ machine close_scalar_with_sites(
                         operations,
                         arguments,
                         block_rows,
-                        block_params,
+                        block_parameters,
                         block_literals,
                         record_rows,
                         proof_rows,
@@ -3166,7 +3166,7 @@ machine close_scalar_micro_links(
     operations: @mutable [|scalar|::ScalarOperation],
     arguments: @mutable [u64],
     block_rows: @mutable [|scalar|::ScalarBlock],
-    block_params: @mutable [|scalar|::ScalarValue],
+    block_parameters: @mutable [|scalar|::ScalarValue],
     block_literals: @mutable [u8],
     record_rows: @mutable [|inputs|::Input],
     proof_rows: @mutable [[u64; 4]],
@@ -3222,7 +3222,7 @@ machine close_scalar_micro_links(
         operations,
         arguments,
         block_rows,
-        block_params,
+        block_parameters,
         block_literals,
         record_rows,
         proof_rows,
@@ -3272,7 +3272,7 @@ machine close_scalar_tiny_links(
     operations: @mutable [|scalar|::ScalarOperation],
     arguments: @mutable [u64],
     block_rows: @mutable [|scalar|::ScalarBlock],
-    block_params: @mutable [|scalar|::ScalarValue],
+    block_parameters: @mutable [|scalar|::ScalarValue],
     block_literals: @mutable [u8],
     record_rows: @mutable [|inputs|::Input],
     proof_rows: @mutable [[u64; 4]],
@@ -3328,7 +3328,7 @@ machine close_scalar_tiny_links(
         operations,
         arguments,
         block_rows,
-        block_params,
+        block_parameters,
         block_literals,
         record_rows,
         proof_rows,
@@ -3378,7 +3378,7 @@ machine close_scalar_small_links(
     operations: @mutable [|scalar|::ScalarOperation],
     arguments: @mutable [u64],
     block_rows: @mutable [|scalar|::ScalarBlock],
-    block_params: @mutable [|scalar|::ScalarValue],
+    block_parameters: @mutable [|scalar|::ScalarValue],
     block_literals: @mutable [u8],
     record_rows: @mutable [|inputs|::Input],
     proof_rows: @mutable [[u64; 4]],
@@ -3436,7 +3436,7 @@ machine close_scalar_small_links(
         operations,
         arguments,
         block_rows,
-        block_params,
+        block_parameters,
         block_literals,
         record_rows,
         proof_rows,
@@ -3486,7 +3486,7 @@ machine close_scalar_large_links(
     operations: @mutable [|scalar|::ScalarOperation],
     arguments: @mutable [u64],
     block_rows: @mutable [|scalar|::ScalarBlock],
-    block_params: @mutable [|scalar|::ScalarValue],
+    block_parameters: @mutable [|scalar|::ScalarValue],
     block_literals: @mutable [u8],
     record_rows: @mutable [|inputs|::Input],
     proof_rows: @mutable [[u64; 4]],
@@ -3544,7 +3544,7 @@ machine close_scalar_large_links(
         operations,
         arguments,
         block_rows,
-        block_params,
+        block_parameters,
         block_literals,
         record_rows,
         proof_rows,
@@ -3594,7 +3594,7 @@ machine close_scalar_in_slices(
     operations: @mutable [|scalar|::ScalarOperation],
     arguments: @mutable [u64],
     block_rows: @mutable [|scalar|::ScalarBlock],
-    block_params: @mutable [|scalar|::ScalarValue],
+    block_parameters: @mutable [|scalar|::ScalarValue],
     block_literals: @mutable [u8],
     record_rows: @mutable [|inputs|::Input],
     proof_rows: @mutable [[u64; 4]],
@@ -3611,7 +3611,7 @@ machine close_scalar_in_slices(
     saved: @mutable SavedWrappers,
     visits: @mutable [|components|::Visit],
     open: @mutable [u64],
-    expr_rows: @mutable [|conditions|::Term],
+    expression_rows: @mutable [|conditions|::Term],
     domain_rows: @mutable [|obligations|::Obligation],
     selection_rows: @mutable [|closed_cb|::Selection],
     route_rows: @mutable [|crash_routes|::RoutePredicates]
@@ -3635,13 +3635,13 @@ machine close_scalar_in_slices(
     let outcome: InspectionStatus = match {
         !|scope|::index_primitive_domains(bytes, @structural_types[..record_count], @scratch.tables.structural_domains[..], module.counts.structural_domain_count, @mutable scratch.tables.qualifications) ->
             InspectionStatus::UnsupportedShape,
-        !bodies(types, bytes, @scratch.tables.qualifications, @callable_contracts[..module.counts.callable_contract_count], native_admission, @scratch.tables.evidence_rows[..], keys, @goals[..checked], @mutable work, @structural_types[..record_count], scalar_invariants, @scratch.graph, @graph_rows[..], graph_sites, identities, machines, parameters, operations, arguments, block_rows, block_params, block_literals, record_rows, proof_rows, rt_rows, rr_rows, @mutable scratch.summary, rl_places, rl_fields, rl_key_segments, rl_domains, rl_clauses, domain_rows, selection_rows, route_rows, heads, wrappers, @mutable policy_bindings, @mutable array_defs, @mutable scratch.local_places, @mutable block_defs, @mutable scratch.row_scratch.body, 0, 0, 0, 0) ->
+        !bodies(types, bytes, @scratch.tables.qualifications, @callable_contracts[..module.counts.callable_contract_count], native_admission, @scratch.tables.evidence_rows[..], keys, @goals[..checked], @mutable work, @structural_types[..record_count], scalar_invariants, @scratch.graph, @graph_rows[..], graph_sites, identities, machines, parameters, operations, arguments, block_rows, block_parameters, block_literals, record_rows, proof_rows, rt_rows, rr_rows, @mutable scratch.summary, rl_places, rl_fields, rl_key_segments, rl_domains, rl_clauses, domain_rows, selection_rows, route_rows, heads, wrappers, @mutable policy_bindings, @mutable array_defs, @mutable scratch.local_places, @mutable block_defs, @mutable scratch.row_scratch.body, 0, 0, 0, 0) ->
             InspectionStatus::UnsupportedShape,
         !|callbacks|::resolve(@scratch.graph, @graph_rows[..], @scratch.summary, @machines[..], parameters, operations, arguments, @callable_descriptors[..module.counts.callable_descriptor_count], formals) ->
             InspectionStatus::UnsupportedShape,
         !call_rows_slices(@scratch.graph, @graph_rows[..], graph_sites, @machines[..], heads, folded_by, formals, visits, open, @mutable discovered, @mutable open_count, operations, @callable_descriptors[..module.counts.callable_descriptor_count], 0) ->
             InspectionStatus::UnsupportedShape,
-        !linked_slices(@mutable proof.changes[..], @mutable proof.bindings[..], bytes, scalar_invariants, @scratch.graph, @graph_rows[..], graph_progress, loans, heads, wrappers, saved, @visits[..], @mutable scratch.summary, @rl_places[..], @rl_fields[..], @rl_key_segments[..], @rl_domains[..], @rl_clauses[..], @machines[..], @block_rows[..], @block_params[..], @record_rows[..], @rt_rows[..], @rr_rows[..], expr_rows, @domain_rows[..], @selection_rows[..], @route_rows[..], parameters, operations, arguments, @mutable scratch.row_scratch, @mutable scratch.callee_scratch, 0) ->
+        !linked_slices(@mutable proof.changes[..], @mutable proof.bindings[..], bytes, scalar_invariants, @scratch.graph, @graph_rows[..], graph_progress, loans, heads, wrappers, saved, @visits[..], @mutable scratch.summary, @rl_places[..], @rl_fields[..], @rl_key_segments[..], @rl_domains[..], @rl_clauses[..], @machines[..], @block_rows[..], @block_parameters[..], @record_rows[..], @rt_rows[..], @rr_rows[..], expression_rows, @domain_rows[..], @selection_rows[..], @route_rows[..], parameters, operations, arguments, @mutable scratch.row_scratch, @mutable scratch.callee_scratch, 0) ->
             InspectionStatus::UnsupportedShape,
         !|inputs|::resolve_loans(@loans[..], @mutable scratch.summary.blocks.records, record_rows, record_rows.length) -> InspectionStatus::UnsupportedShape,
         !|components|::publish_groups_in_slices(visits, scratch.summary.count, machines, 0) -> InspectionStatus::UnsupportedShape,
@@ -3671,7 +3671,7 @@ machine close_scalar_in_slices_with_flow(
     operations: @mutable [|scalar|::ScalarOperation],
     arguments: @mutable [u64],
     block_rows: @mutable [|scalar|::ScalarBlock],
-    block_params: @mutable [|scalar|::ScalarValue],
+    block_parameters: @mutable [|scalar|::ScalarValue],
     block_literals: @mutable [u8],
     record_rows: @mutable [|inputs|::Input],
     proof_rows: @mutable [[u64; 4]],
@@ -3688,7 +3688,7 @@ machine close_scalar_in_slices_with_flow(
     saved: @mutable SavedWrappers,
     visits: @mutable [|components|::Visit],
     open: @mutable [u64],
-    expr_rows: @mutable [|conditions|::Term],
+    expression_rows: @mutable [|conditions|::Term],
     domain_rows: @mutable [|obligations|::Obligation],
     selection_rows: @mutable [|closed_cb|::Selection],
     route_rows: @mutable [|crash_routes|::RoutePredicates],
@@ -3730,13 +3730,13 @@ machine close_scalar_in_slices_with_flow(
     let outcome: InspectionStatus = match {
         !|scope|::index_primitive_domains(bytes, @structural_types[..record_count], @scratch.tables.structural_domains[..], module.counts.structural_domain_count, @mutable scratch.tables.qualifications) ->
             InspectionStatus::UnsupportedShape,
-        !bodies_with_flow(types, bytes, @scratch.tables.qualifications, @callable_contracts[..module.counts.callable_contract_count], native_admission, @scratch.tables.evidence_rows[..], keys, @goals[..checked], @mutable work, @structural_types[..record_count], scalar_invariants, @scratch.graph, graph_rows, graph_sites, identities, machines, parameters, operations, arguments, block_rows, block_params, block_literals, record_rows, proof_rows, rt_rows, rr_rows, @mutable scratch.summary, rl_places, rl_fields, rl_key_segments, rl_domains, rl_clauses, domain_rows, selection_rows, route_rows, heads, wrappers, @mutable policy_bindings, @mutable array_defs, @mutable scratch.local_places, @mutable block_defs, tail_edges, tail_callees, runtime_ids, block_transfers, flow_offsets, flow_targets, flow_order, flow_stack, flow_marks, flow_cursors, flow_reached, flow_parents, @mutable scratch.row_scratch.body, 0, 0, 0, 0) ->
+        !bodies_with_flow(types, bytes, @scratch.tables.qualifications, @callable_contracts[..module.counts.callable_contract_count], native_admission, @scratch.tables.evidence_rows[..], keys, @goals[..checked], @mutable work, @structural_types[..record_count], scalar_invariants, @scratch.graph, graph_rows, graph_sites, identities, machines, parameters, operations, arguments, block_rows, block_parameters, block_literals, record_rows, proof_rows, rt_rows, rr_rows, @mutable scratch.summary, rl_places, rl_fields, rl_key_segments, rl_domains, rl_clauses, domain_rows, selection_rows, route_rows, heads, wrappers, @mutable policy_bindings, @mutable array_defs, @mutable scratch.local_places, @mutable block_defs, tail_edges, tail_callees, runtime_ids, block_transfers, flow_offsets, flow_targets, flow_order, flow_stack, flow_marks, flow_cursors, flow_reached, flow_parents, @mutable scratch.row_scratch.body, 0, 0, 0, 0) ->
             InspectionStatus::UnsupportedShape,
         !|callbacks|::resolve(@scratch.graph, graph_rows, @scratch.summary, @machines[..], parameters, operations, arguments, @callable_descriptors[..module.counts.callable_descriptor_count], formals) ->
             InspectionStatus::UnsupportedShape,
         !call_rows_slices(@scratch.graph, graph_rows, graph_sites, @machines[..], heads, folded_by, formals, visits, open, @mutable discovered, @mutable open_count, operations, @callable_descriptors[..module.counts.callable_descriptor_count], 0) ->
             InspectionStatus::UnsupportedShape,
-        !linked_slices(changes, field_bindings, bytes, scalar_invariants, @scratch.graph, graph_rows, graph_progress, loans, heads, wrappers, saved, @visits[..], @mutable scratch.summary, @rl_places[..], @rl_fields[..], @rl_key_segments[..], @rl_domains[..], @rl_clauses[..], @machines[..], @block_rows[..], @block_params[..], @record_rows[..], @rt_rows[..], @rr_rows[..], expr_rows, @domain_rows[..], @selection_rows[..], @route_rows[..], parameters, operations, arguments, @mutable scratch.row_scratch, @mutable scratch.callee_scratch, 0) ->
+        !linked_slices(changes, field_bindings, bytes, scalar_invariants, @scratch.graph, graph_rows, graph_progress, loans, heads, wrappers, saved, @visits[..], @mutable scratch.summary, @rl_places[..], @rl_fields[..], @rl_key_segments[..], @rl_domains[..], @rl_clauses[..], @machines[..], @block_rows[..], @block_parameters[..], @record_rows[..], @rt_rows[..], @rr_rows[..], expression_rows, @domain_rows[..], @selection_rows[..], @route_rows[..], parameters, operations, arguments, @mutable scratch.row_scratch, @mutable scratch.callee_scratch, 0) ->
             InspectionStatus::UnsupportedShape,
         !|inputs|::resolve_loans(@loans[..], @mutable scratch.summary.blocks.records, record_rows, record_rows.length) -> InspectionStatus::UnsupportedShape,
         !|components|::publish_groups_in_slices(visits, scratch.summary.count, machines, 0) -> InspectionStatus::UnsupportedShape,
@@ -3766,7 +3766,7 @@ machine bodies_with_flow(
     operations: @mutable [|scalar|::ScalarOperation],
     arguments: @mutable [u64],
     block_rows: @mutable [|scalar|::ScalarBlock],
-    block_params: @mutable [|scalar|::ScalarValue],
+    block_parameters: @mutable [|scalar|::ScalarValue],
     block_literals: @mutable [u8],
     record_rows: @mutable [|inputs|::Input],
     proof_rows: @mutable [[u64; 4]],
@@ -3853,7 +3853,7 @@ machine bodies_with_flow(
                         first_argument,
                         @mutable summary.blocks,
                         block_rows,
-                        block_params,
+                        block_parameters,
                         block_literals,
                         record_rows,
                         rt_rows,
@@ -3899,9 +3899,9 @@ machine bodies_with_flow(
                         needs_owner && !machine_row.owns_obligations -> false,
                         arrival_only && !declared_invariant && !body.has_runtime_arrival -> false,
                         !|retained|::retain_entry(@mutable summary.layouts, rl_clauses, @body.requirements, @mutable requirements) -> false,
-                        declared_invariant && !|retained|::retain_parameter_facts(@mutable summary.layouts, rl_clauses, bytes, invariants[owner - 1].start, invariants[owner - 1].end, local_places, body, @block_rows[..], @block_params[..], @mutable parameter_facts) ->
+                        declared_invariant && !|retained|::retain_parameter_facts(@mutable summary.layouts, rl_clauses, bytes, invariants[owner - 1].start, invariants[owner - 1].end, local_places, body, @block_rows[..], @block_parameters[..], @mutable parameter_facts) ->
                             false,
-                        declared_invariant && !|scalar|::proves_dispatch_arrival_with_ranges(@parameters[first_parameter..pc], @rr_rows[..], bytes, invariants, owner, @mutable summary.blocks, @block_rows[..], @block_params[..], @record_rows[..], @rt_rows[..], local_places, body, @operations[first_operation..oc], arguments, @rl_clauses[..], parameter_facts.first, parameter_facts.count) && !|transfers|::request(@rr_rows[..], bytes, invariants, owner, @mutable summary.blocks, @block_rows[..], @block_params[..], @record_rows[..], @rt_rows[..], local_places, body, @mutable operations[first_operation..oc], arguments, @rl_clauses[..], parameter_facts.first, parameter_facts.count) ->
+                        declared_invariant && !|scalar|::proves_dispatch_arrival_with_ranges(@parameters[first_parameter..pc], @rr_rows[..], bytes, invariants, owner, @mutable summary.blocks, @block_rows[..], @block_parameters[..], @record_rows[..], @rt_rows[..], local_places, body, @operations[first_operation..oc], arguments, @rl_clauses[..], parameter_facts.first, parameter_facts.count) && !|transfers|::request(@rr_rows[..], bytes, invariants, owner, @mutable summary.blocks, @block_rows[..], @block_parameters[..], @record_rows[..], @rt_rows[..], local_places, body, @mutable operations[first_operation..oc], arguments, @rl_clauses[..], parameter_facts.first, parameter_facts.count) ->
                             false,
                         !|retained|::retain_clauses(@mutable summary.layouts, rl_clauses, @body.result_bound.exit_conditions, @mutable exits) -> false,
                         !|retained|::retain(@mutable summary.layouts, rl_places, rl_fields, rl_key_segments, rl_domains, @body.layout, @mutable span) -> false,
@@ -3947,7 +3947,7 @@ machine bodies_with_flow(
                                 operations,
                                 arguments,
                                 block_rows,
-                                block_params,
+                                block_parameters,
                                 block_literals,
                                 record_rows,
                                 proof_rows,
@@ -4004,7 +4004,7 @@ machine checked_body_into_with_flow(
     contracts: @[|callables|::CallableContractRow],
     native_admission: bool8,
     storage: @[|record_types|::StructuralRow],
-    decl: |scope|::ScalarDeclarationLayout,
+    declaration: |scope|::ScalarDeclarationLayout,
     start: u64,
     sites: @[|scalar|::CallSite],
     exit_edges: @[u64],
@@ -4015,7 +4015,7 @@ machine checked_body_into_with_flow(
     first_argument: u64,
     blocks: @mutable |scalar|::ScalarBlocks,
     block_rows: @mutable [|scalar|::ScalarBlock],
-    block_params: @mutable [|scalar|::ScalarValue],
+    block_parameters: @mutable [|scalar|::ScalarValue],
     block_literals: @mutable [u8],
     record_rows: @mutable [|inputs|::Input],
     rt_rows: @mutable [|scalar|::RuntimeIndex],
@@ -4049,9 +4049,9 @@ machine checked_body_into_with_flow(
         qualifications,
         identities,
         start,
-        decl.machine,
-        decl.declaration_start,
-        decl.declaration_end,
+        declaration.machine,
+        declaration.declaration_start,
+        declaration.declaration_end,
         types,
         parameters,
         operations,
@@ -4061,7 +4061,7 @@ machine checked_body_into_with_flow(
         first_argument,
         blocks,
         block_rows,
-        block_params,
+        block_parameters,
         block_literals,
         record_rows,
         rt_rows,
@@ -4072,7 +4072,7 @@ machine checked_body_into_with_flow(
         heads,
         native_admission,
         storage,
-        decl.contract,
+        declaration.contract,
         policy_bindings,
         array_defs,
         local_places,
@@ -4091,11 +4091,20 @@ machine checked_body_into_with_flow(
         flow_parents,
         body
     );
-    let result: u64 = decl.result_type as u64;
+    let result: u64 = declaration.result_type as u64;
     let arity: u64 = body.parameter_count +| (body.layout.parameters.span.count as u64);
     let result_matches: bool8 = body.record_result.storage != 0 || |scope|::signature_matches(bytes, identities, result, body.result.scalar_type);
-    body.ok = body.ok && valid_termination(body, decl) && arity == decl.parameter_count && body.parameter_count <= parameters.length && body.operation_count <= operations.length
-        && result_matches && matching_parameters(bytes, contracts, decl.invoked_parameter, @types[..], identities, parameters, body.parameter_count, 0);
+    body.ok = body.ok && valid_termination(body, declaration) && arity == declaration.parameter_count && body.parameter_count <= parameters.length
+        && body.operation_count <= operations.length && result_matches && matching_parameters(
+        bytes,
+        contracts,
+        declaration.invoked_parameter,
+        @types[..],
+        identities,
+        parameters,
+        body.parameter_count,
+        0
+    );
 }
 
 machine matches_entry(
@@ -4129,7 +4138,7 @@ machine bodies(
     operations: @mutable [|scalar|::ScalarOperation],
     arguments: @mutable [u64],
     block_rows: @mutable [|scalar|::ScalarBlock],
-    block_params: @mutable [|scalar|::ScalarValue],
+    block_parameters: @mutable [|scalar|::ScalarValue],
     block_literals: @mutable [u8],
     record_rows: @mutable [|inputs|::Input],
     proof_rows: @mutable [[u64; 4]],
@@ -4200,7 +4209,7 @@ machine bodies(
                         first_argument,
                         @mutable summary.blocks,
                         block_rows,
-                        block_params,
+                        block_parameters,
                         block_literals,
                         record_rows,
                         rt_rows,
@@ -4234,9 +4243,9 @@ machine bodies(
                         needs_owner && !machine_row.owns_obligations -> false,
                         arrival_only && !declared_invariant && !body.has_runtime_arrival -> false,
                         !|retained|::retain_entry(@mutable summary.layouts, rl_clauses, @body.requirements, @mutable requirements) -> false,
-                        declared_invariant && !|retained|::retain_parameter_facts(@mutable summary.layouts, rl_clauses, bytes, invariants[owner - 1].start, invariants[owner - 1].end, local_places, body, @block_rows[..], @block_params[..], @mutable parameter_facts) ->
+                        declared_invariant && !|retained|::retain_parameter_facts(@mutable summary.layouts, rl_clauses, bytes, invariants[owner - 1].start, invariants[owner - 1].end, local_places, body, @block_rows[..], @block_parameters[..], @mutable parameter_facts) ->
                             false,
-                        declared_invariant && !|scalar|::proves_dispatch_arrival_with_ranges(@parameters[first_parameter..pc], @rr_rows[..], bytes, invariants, owner, @mutable summary.blocks, @block_rows[..], @block_params[..], @record_rows[..], @rt_rows[..], local_places, body, @operations[first_operation..oc], arguments, @rl_clauses[..], parameter_facts.first, parameter_facts.count) && !|transfers|::request(@rr_rows[..], bytes, invariants, owner, @mutable summary.blocks, @block_rows[..], @block_params[..], @record_rows[..], @rt_rows[..], local_places, body, @mutable operations[first_operation..oc], arguments, @rl_clauses[..], parameter_facts.first, parameter_facts.count) ->
+                        declared_invariant && !|scalar|::proves_dispatch_arrival_with_ranges(@parameters[first_parameter..pc], @rr_rows[..], bytes, invariants, owner, @mutable summary.blocks, @block_rows[..], @block_parameters[..], @record_rows[..], @rt_rows[..], local_places, body, @operations[first_operation..oc], arguments, @rl_clauses[..], parameter_facts.first, parameter_facts.count) && !|transfers|::request(@rr_rows[..], bytes, invariants, owner, @mutable summary.blocks, @block_rows[..], @block_parameters[..], @record_rows[..], @rt_rows[..], local_places, body, @mutable operations[first_operation..oc], arguments, @rl_clauses[..], parameter_facts.first, parameter_facts.count) ->
                             false,
                         !|retained|::retain_clauses(@mutable summary.layouts, rl_clauses, @body.result_bound.exit_conditions, @mutable exits) -> false,
                         !|retained|::retain(@mutable summary.layouts, rl_places, rl_fields, rl_key_segments, rl_domains, @body.layout, @mutable span) -> false,
@@ -4282,7 +4291,7 @@ machine bodies(
                                 operations,
                                 arguments,
                                 block_rows,
-                                block_params,
+                                block_parameters,
                                 block_literals,
                                 record_rows,
                                 proof_rows,
@@ -4325,16 +4334,16 @@ machine bind_index(
     link: |evidence|::GoalLink,
     proofs: @mutable |scalar|::ProofWordPool,
     proof_rows: @mutable [[u64; 4]],
-    rt_idx: |scalar|::RuntimeIndex,
+    runtime_index: |scalar|::RuntimeIndex,
     operation: @mutable |scalar|::ScalarOperation,
     expected: @mutable |integer|::Payload
 ) -> bool8 {
     let start: u64 = link.fingerprint_start;
     let outcome: bool8 = match {
         operation.obligation != 0 || start > section.length || section.length - start < 32 -> false,
-        rt_idx.end != 0 && !|slices|::encode_goal(expected, rt_idx) -> false,
-        rt_idx.end == 0 && rt_idx.measurement != 0 && !|measured|::encode_goal(expected, rt_idx) -> false,
-        rt_idx.measurement == 0 && !|integer|::encode_index_goal(expected, rt_idx) -> false,
+        runtime_index.end != 0 && !|slices|::encode_goal(expected, runtime_index) -> false,
+        runtime_index.end == 0 && runtime_index.measurement != 0 && !|measured|::encode_goal(expected, runtime_index) -> false,
+        runtime_index.measurement == 0 && !|integer|::encode_index_goal(expected, runtime_index) -> false,
         !|records|::goal_matches(section, link, expected) -> false,
         _ -> {
             let fingerprint: [u8; 32] = |loading|::read_bytes32_from(@section[start..start + 32]);
@@ -4606,12 +4615,12 @@ machine bind_operation_seals_with_payload(
         false -> true,
         true -> {
             let operation: |scalar|::ScalarOperation = operations[index];
-            let rt_idx: |scalar|::RuntimeIndex = |scalar|::get_runtime_index(runtime_indices, rt_rows, operation.runtime_index_slot);
+            let runtime_index: |scalar|::RuntimeIndex = |scalar|::get_runtime_index(runtime_indices, rt_rows, operation.runtime_index_slot);
             match {
                 (operation.store_obligation == 0) != (operation.store_predicates == 0) -> false,
                 operation.store_obligation != 0 && !matches_receiving_range(section, keys, goals, work, owner, @operation, expected) -> false,
-                rt_idx.value != 0 -> {
-                    let outer_ok: bool8 = match rt_idx.outer_value != 0 {
+                runtime_index.value != 0 -> {
+                    let outer_ok: bool8 = match runtime_index.outer_value != 0 {
                         false -> true,
                         true -> {
                             let outer_link: |evidence|::GoalLink = |evidence|::projection_goal(
@@ -4619,15 +4628,15 @@ machine bind_operation_seals_with_payload(
                                 goals,
                                 owner,
                                 operation.id,
-                                rt_idx.outer_value,
-                                rt_idx.outer_obligation,
+                                runtime_index.outer_value,
+                                runtime_index.outer_obligation,
                                 work
                             );
                             let outer_index: |scalar|::RuntimeIndex = |scalar|::RuntimeIndex {
-                                value: rt_idx.outer_value,
-                                obligation: rt_idx.outer_obligation,
-                                extent: rt_idx.outer_extent,
-                                carrier: rt_idx.outer_carrier,
+                                value: runtime_index.outer_value,
+                                obligation: runtime_index.outer_obligation,
+                                extent: runtime_index.outer_extent,
+                                carrier: runtime_index.outer_carrier,
                                 ..
                             };
                             outer_link.fingerprint_start <= section.length && section.length - outer_link.fingerprint_start >= 32 && |integer|::encode_index_goal(
@@ -4636,8 +4645,16 @@ machine bind_operation_seals_with_payload(
                             ) && |records|::goal_matches(section, outer_link, expected)
                         }
                     };
-                    let link: |evidence|::GoalLink = |evidence|::projection_goal(keys, goals, owner, operation.id, rt_idx.value, rt_idx.obligation, work);
-                    match outer_ok && bind_index(section, link, proofs, proof_rows, rt_idx, @mutable operations[index], expected) {
+                    let link: |evidence|::GoalLink = |evidence|::projection_goal(
+                        keys,
+                        goals,
+                        owner,
+                        operation.id,
+                        runtime_index.value,
+                        runtime_index.obligation,
+                        work
+                    );
+                    match outer_ok && bind_index(section, link, proofs, proof_rows, runtime_index, @mutable operations[index], expected) {
                         true ->
                             bind_operation_seals_with_payload(
                                 section,
@@ -4710,7 +4727,7 @@ machine checked_body_into(
     contracts: @[|callables|::CallableContractRow],
     native_admission: bool8,
     storage: @[|record_types|::StructuralRow],
-    decl: |scope|::ScalarDeclarationLayout,
+    declaration: |scope|::ScalarDeclarationLayout,
     start: u64,
     sites: @[|scalar|::CallSite],
     exit_edges: @[u64],
@@ -4721,7 +4738,7 @@ machine checked_body_into(
     first_argument: u64,
     blocks: @mutable |scalar|::ScalarBlocks,
     block_rows: @mutable [|scalar|::ScalarBlock],
-    block_params: @mutable [|scalar|::ScalarValue],
+    block_parameters: @mutable [|scalar|::ScalarValue],
     block_literals: @mutable [u8],
     record_rows: @mutable [|inputs|::Input],
     rt_rows: @mutable [|scalar|::RuntimeIndex],
@@ -4742,9 +4759,9 @@ machine checked_body_into(
         qualifications,
         identities,
         start,
-        decl.machine,
-        decl.declaration_start,
-        decl.declaration_end,
+        declaration.machine,
+        declaration.declaration_start,
+        declaration.declaration_end,
         types,
         parameters,
         operations,
@@ -4754,7 +4771,7 @@ machine checked_body_into(
         first_argument,
         blocks,
         block_rows,
-        block_params,
+        block_parameters,
         block_literals,
         record_rows,
         rt_rows,
@@ -4765,29 +4782,39 @@ machine checked_body_into(
         heads,
         native_admission,
         storage,
-        decl.contract,
+        declaration.contract,
         policy_bindings,
         array_defs,
         local_places,
         block_defs,
         body
     );
-    let result: u64 = decl.result_type as u64;
+    let result: u64 = declaration.result_type as u64;
     let arity: u64 = body.parameter_count +| (body.layout.parameters.span.count as u64);
     // The wire reader already matched a structural result against the
     // declared record identity and multiplicity. Its ABI field type
     // describes a register, not the machine declaration.
     let result_matches: bool8 = body.record_result.storage != 0 || |scope|::signature_matches(bytes, identities, result, body.result.scalar_type);
-    body.ok = body.ok && valid_termination(body, decl) && arity == decl.parameter_count && body.parameter_count <= parameters.length && body.operation_count <= operations.length
-        && result_matches && matching_parameters(bytes, contracts, decl.invoked_parameter, @types[..], identities, parameters, body.parameter_count, 0);
+    body.ok = body.ok && valid_termination(body, declaration) && arity == declaration.parameter_count && body.parameter_count <= parameters.length
+        && body.operation_count <= operations.length && result_matches && matching_parameters(
+        bytes,
+        contracts,
+        declaration.invoked_parameter,
+        @types[..],
+        identities,
+        parameters,
+        body.parameter_count,
+        0
+    );
 }
 
 public machine valid_termination(
     body: @|scalar|::ScalarBodyResult,
-    decl: |scope|::ScalarDeclarationLayout
+    declaration: |scope|::ScalarDeclarationLayout
 ) -> bool8 {
     let terminates: bool8 = !body.cyclic || body.has_ranked_scc;
-    decl.local_terminates == terminates && (!body.termination_guaranteed || decl.envelope_terminates) && (!decl.envelope_terminates || terminates)
+    declaration.local_terminates == terminates && (!body.termination_guaranteed || declaration.envelope_terminates) && (!declaration.envelope_terminates
+        || terminates)
 }
 
 // Check published declaration owners against the complete catalog, even
@@ -4823,16 +4850,16 @@ machine linked_slices(
     rl_clauses: @[|conditions|::Comparison],
     machines: @[MachineSummary],
     block_rows: @[|scalar|::ScalarBlock],
-    block_params: @[|scalar|::ScalarValue],
+    block_parameters: @[|scalar|::ScalarValue],
     record_rows: @[|inputs|::Input],
     rt_rows: @[|scalar|::RuntimeIndex],
     rr_rows: @[|inputs|::RecordResult],
-    expr_rows: @mutable [|conditions|::Term],
+    expression_rows: @mutable [|conditions|::Term],
     domain_rows: @[|obligations|::Obligation],
     selection_rows: @[|closed_cb|::Selection],
     route_rows: @[|crash_routes|::RoutePredicates],
-    params: @[|scalar|::ScalarValue],
-    ops: @mutable [|scalar|::ScalarOperation],
+    parameters: @[|scalar|::ScalarValue],
+    operations: @mutable [|scalar|::ScalarOperation],
     arguments: @[u64],
     row: @mutable LoadedMachine,
     callee_scratch: @mutable LoadedMachine,
@@ -4858,9 +4885,9 @@ machine linked_slices(
                     machine_index,
                     row
                 ) && row.body.ok && (row.body.result_bound.forwarded_callee == 0 || verify_forwarded_result_bound(bytes, machines, machine_index, 8u64))
-                    && (row.body.requirements.count == 0 || !matches_entry(summary.entry, row.id)) && row.first_operation <= ops.length && row.body.operation_count <= ops.length - row.first_operation
-                    && row.first_parameter <= params.length && row.body.parameter_count <= params.length - row.first_parameter && (row.body.tail_count == 0
-                    || linked_heads_slices(
+                    && (row.body.requirements.count == 0 || !matches_entry(summary.entry, row.id)) && row.first_operation <= operations.length
+                    && row.body.operation_count <= operations.length - row.first_operation && row.first_parameter <= parameters.length && row.body.parameter_count <= parameters.length - row.first_parameter
+                    && (row.body.tail_count == 0 || linked_heads_slices(
                     @row.body.layout,
                     callee_scratch,
                     bytes,
@@ -4877,9 +4904,9 @@ machine linked_slices(
                     rl_clauses,
                     machines,
                     block_rows,
-                    block_params,
+                    block_parameters,
                     record_rows,
-                    params,
+                    parameters,
                     machine_index,
                     row.body.block_count
                 )) && check_calls_slices(
@@ -4902,17 +4929,17 @@ machine linked_slices(
                     rl_clauses,
                     machines,
                     block_rows,
-                    block_params,
+                    block_parameters,
                     record_rows,
                     rt_rows,
                     rr_rows,
-                    expr_rows,
+                    expression_rows,
                     domain_rows,
                     selection_rows,
                     route_rows,
-                    params,
-                    @params[row.first_parameter..row.first_parameter + row.body.parameter_count],
-                    @mutable ops[row.first_operation..row.first_operation + row.body.operation_count],
+                    parameters,
+                    @parameters[row.first_parameter..row.first_parameter + row.body.parameter_count],
+                    @mutable operations[row.first_operation..row.first_operation + row.body.operation_count],
                     arguments,
                     row,
                     callee_scratch,
@@ -4943,16 +4970,16 @@ machine linked_slices(
                         rl_clauses,
                         machines,
                         block_rows,
-                        block_params,
+                        block_parameters,
                         record_rows,
                         rt_rows,
                         rr_rows,
-                        expr_rows,
+                        expression_rows,
                         domain_rows,
                         selection_rows,
                         route_rows,
-                        params,
-                        ops,
+                        parameters,
+                        operations,
                         arguments,
                         row,
                         callee_scratch,
@@ -5050,7 +5077,7 @@ machine linked_heads_slices(
     rl_clauses: @[|conditions|::Comparison],
     machines: @[MachineSummary],
     block_rows: @[|scalar|::ScalarBlock],
-    block_params: @[|scalar|::ScalarValue],
+    block_parameters: @[|scalar|::ScalarValue],
     record_rows: @[|inputs|::Input],
     params: @[|scalar|::ScalarValue],
     owner: u64,
@@ -5093,7 +5120,7 @@ machine linked_heads_slices(
                                 rl_clauses,
                                 machines,
                                 block_rows,
-                                block_params,
+                                block_parameters,
                                 record_rows,
                                 params,
                                 owner,
@@ -5116,7 +5143,7 @@ machine linked_heads_slices(
                                     false,
                                 caller.body.record_result.storage != callee.body.record_result.storage -> false,
                                 !|scalar|::same_qualified_type(caller.body.result.scalar_type, callee.body.result.scalar_type) -> false,
-                                !|scalar|::signature_matches(block_params, head_row, @params[first..], callee.body.parameter_count, 0) -> false,
+                                !|scalar|::signature_matches(block_parameters, head_row, @params[first..], callee.body.parameter_count, 0) -> false,
                                 _ ->
                                     linked_heads_slices(
                                         caller_layout,
@@ -5135,7 +5162,7 @@ machine linked_heads_slices(
                                         rl_clauses,
                                         machines,
                                         block_rows,
-                                        block_params,
+                                        block_parameters,
                                         record_rows,
                                         params,
                                         owner,
@@ -5173,16 +5200,16 @@ machine check_calls_slices(
     rl_clauses: @[|conditions|::Comparison],
     machines: @[MachineSummary],
     block_rows: @[|scalar|::ScalarBlock],
-    block_params: @[|scalar|::ScalarValue],
+    block_parameters: @[|scalar|::ScalarValue],
     record_rows: @[|inputs|::Input],
     rt_rows: @[|scalar|::RuntimeIndex],
     rr_rows: @[|inputs|::RecordResult],
-    expr_rows: @mutable [|conditions|::Term],
+    expression_rows: @mutable [|conditions|::Term],
     domain_rows: @[|obligations|::Obligation],
     selection_rows: @[|closed_cb|::Selection],
     route_rows: @[|crash_routes|::RoutePredicates],
     params: @[|scalar|::ScalarValue],
-    caller_params: @[|scalar|::ScalarValue],
+    caller_parameters: @[|scalar|::ScalarValue],
     caller_ops: @mutable [|scalar|::ScalarOperation],
     arguments: @[u64],
     caller: @LoadedMachine,
@@ -5203,12 +5230,12 @@ machine check_calls_slices(
                 @caller.body,
                 @summary.blocks,
                 block_rows,
-                block_params,
+                block_parameters,
                 record_rows,
                 rt_rows,
                 rr_rows,
-                @expr_rows[..],
-                caller_params,
+                @expression_rows[..],
+                caller_parameters,
                 @caller_ops[..],
                 arguments
             );
@@ -5228,12 +5255,12 @@ machine check_calls_slices(
                         @caller.body,
                         @summary.blocks,
                         block_rows,
-                        block_params,
+                        block_parameters,
                         record_rows,
                         rt_rows,
                         rr_rows,
                         arguments,
-                        caller_params,
+                        caller_parameters,
                         @caller_ops[..],
                         operation_index
                     );
@@ -5248,21 +5275,25 @@ machine check_calls_slices(
             };
             // Initializers and stores can use earlier call results. Their
             // intervals are available only after checking those calls.
-            let cur_domain: |obligations|::Obligation = |obligations|::get_domain(@summary.blocks.domains, domain_rows, caller_ops[operation_index].domain_slot);
-            match !|obligations|::pending(@cur_domain) || |obligations|::proves_with_scratch(
+            let current_domain: |obligations|::Obligation = |obligations|::get_domain(
+                @summary.blocks.domains,
+                domain_rows,
+                caller_ops[operation_index].domain_slot
+            );
+            match !|obligations|::pending(@current_domain) || |obligations|::proves_with_scratch(
                     changes,
                     field_bindings,
                     bytes,
                     @caller.body,
                     @summary.blocks,
                     block_rows,
-                    block_params,
+                    block_parameters,
                     record_rows,
                     rt_rows,
                     rr_rows,
                     domain_rows,
                     arguments,
-                    caller_params,
+                    caller_parameters,
                     @caller_ops[..],
                     @caller_ops[..operation_index],
                     caller_ops[operation_index]
@@ -5289,16 +5320,16 @@ machine check_calls_slices(
                         rl_clauses,
                         machines,
                         block_rows,
-                        block_params,
+                        block_parameters,
                         record_rows,
                         rt_rows,
                         rr_rows,
-                        expr_rows,
+                        expression_rows,
                         domain_rows,
                         selection_rows,
                         route_rows,
                         params,
-                        caller_params,
+                        caller_parameters,
                         caller_ops,
                         arguments,
                         caller,
@@ -5331,16 +5362,16 @@ machine check_calls_slices(
                 rl_clauses,
                 machines,
                 block_rows,
-                block_params,
+                block_parameters,
                 record_rows,
                 rt_rows,
                 rr_rows,
-                expr_rows,
+                expression_rows,
                 domain_rows,
                 selection_rows,
                 route_rows,
                 params,
-                caller_params,
+                caller_parameters,
                 caller_ops,
                 arguments,
                 caller,
@@ -5397,16 +5428,16 @@ machine check_calls_slices(
                         rl_clauses,
                         machines,
                         block_rows,
-                        block_params,
+                        block_parameters,
                         record_rows,
                         rt_rows,
                         rr_rows,
-                        expr_rows,
+                        expression_rows,
                         domain_rows,
                         selection_rows,
                         route_rows,
                         params,
-                        caller_params,
+                        caller_parameters,
                         caller_ops,
                         arguments,
                         caller,
@@ -5446,13 +5477,13 @@ machine check_calls_slices(
                                     @callee.body,
                                     @summary.blocks,
                                     block_rows,
-                                    block_params,
+                                    block_parameters,
                                     record_rows,
                                     rt_rows,
                                     rr_rows,
                                     selection_rows,
                                     route_rows,
-                                    caller_params,
+                                    caller_parameters,
                                     @caller_ops[..],
                                     @params[callee.first_parameter..params.length],
                                     arguments,
@@ -5489,14 +5520,14 @@ machine check_calls_slices(
                                         callee,
                                         @mutable summary.blocks,
                                         block_rows,
-                                        block_params,
+                                        block_parameters,
                                         record_rows,
                                         rt_rows,
                                         rr_rows,
-                                        expr_rows,
+                                        expression_rows,
                                         @caller.body,
                                         params,
-                                        caller_params,
+                                        caller_parameters,
                                         arguments,
                                         @caller_ops[..operation_index]
                                     );
@@ -5513,11 +5544,11 @@ machine check_calls_slices(
                                                 @caller.body,
                                                 @mutable summary.blocks,
                                                 block_rows,
-                                                block_params,
+                                                block_parameters,
                                                 record_rows,
                                                 rt_rows,
                                                 rr_rows,
-                                                caller_params,
+                                                caller_parameters,
                                                 caller_ops,
                                                 arguments,
                                                 operation_index,
@@ -5547,16 +5578,16 @@ machine check_calls_slices(
                                                 rl_clauses,
                                                 machines,
                                                 block_rows,
-                                                block_params,
+                                                block_parameters,
                                                 record_rows,
                                                 rt_rows,
                                                 rr_rows,
-                                                expr_rows,
+                                                expression_rows,
                                                 domain_rows,
                                                 selection_rows,
                                                 route_rows,
                                                 params,
-                                                caller_params,
+                                                caller_parameters,
                                                 caller_ops,
                                                 arguments,
                                                 caller,
@@ -5589,14 +5620,14 @@ machine link_result(
     callee: @LoadedMachine,
     blocks: @mutable |scalar|::ScalarBlocks,
     block_rows: @[|scalar|::ScalarBlock],
-    block_params: @[|scalar|::ScalarValue],
+    block_parameters: @[|scalar|::ScalarValue],
     record_rows: @[|inputs|::Input],
     rt_rows: @[|scalar|::RuntimeIndex],
     rr_rows: @[|inputs|::RecordResult],
-    expr_rows: @mutable [|conditions|::Term],
+    expression_rows: @mutable [|conditions|::Term],
     caller: @|scalar|::ScalarBodyResult,
-    params: @[|scalar|::ScalarValue],
-    caller_params: @[|scalar|::ScalarValue],
+    parameters: @[|scalar|::ScalarValue],
+    caller_parameters: @[|scalar|::ScalarValue],
     arguments: @[u64],
     prior: @[|scalar|::ScalarOperation]
 ) -> |scalar|::ScalarOperation {
@@ -5619,7 +5650,7 @@ machine link_result(
     let start: u64 = callee.first_parameter;
     let end: u64 = start +| callee.body.parameter_count;
     let stop: u64 = operation.argument_start +| operation.argument_count;
-    result.bit_argument = match available && callee.body.result_bound.direct_proved && start <= end && end <= params.length && operation.argument_start <= stop
+    result.bit_argument = match available && callee.body.result_bound.direct_proved && start <= end && end <= parameters.length && operation.argument_start <= stop
             && stop <= arguments.length && operation.kind == |scalar|::SCALAR_CALL && |scalar|::same_type(
             operation.result.scalar_type,
             callee.body.result.scalar_type
@@ -5627,7 +5658,7 @@ machine link_result(
         true ->
             |float_results|::linked_word(
                 callee.body.result_bound.bit_return,
-                @params[start..end],
+                @parameters[start..end],
                 @arguments[operation.argument_start..stop],
                 operation.result.scalar_type
             ),
@@ -5643,7 +5674,7 @@ machine link_result(
             };
             result
         },
-        start > end || end > params.length || operation.argument_start > stop || stop > arguments.length -> {
+        start > end || end > parameters.length || operation.argument_start > stop || stop > arguments.length -> {
             match op_index < blocks.intervals.rows.length {
                 true -> {
                     blocks.intervals.rows[op_index] = out_interval;
@@ -5653,9 +5684,9 @@ machine link_result(
             result
         },
         _ -> {
-            let expr: |conditions|::Term = |scalar|::substitute(
+            let term: |conditions|::Term = |scalar|::substitute(
                 callee.body.result_bound.expression,
-                @params[start..end],
+                @parameters[start..end],
                 @arguments[operation.argument_start..stop],
                 blocks,
                 block_rows,
@@ -5667,16 +5698,16 @@ machine link_result(
                 operation.record_arguments,
                 prior
             );
-            let _stored: bool8 = |conditions|::set_expression(@mutable blocks.expressions, expr_rows, @mutable result.expression_slot, expr);
+            let _stored: bool8 = |conditions|::set_expression(@mutable blocks.expressions, expression_rows, @mutable result.expression_slot, term);
             let derived: |ranges|::ScalarInterval = |scalar|::term_range(
-                expr,
+                term,
                 operation.result.scalar_type,
                 blocks,
                 block_rows,
-                block_params,
+                block_parameters,
                 caller,
                 arguments,
-                caller_params,
+                caller_parameters,
                 prior
             );
             match derived.valid {
@@ -5732,30 +5763,31 @@ machine classify_pure_wrapper(
     body: @|scalar|::ScalarBodyResult,
     block_rows: @[|scalar|::ScalarBlock],
     params: @[|scalar|::ScalarValue],
-    ops: @[|scalar|::ScalarOperation]
+    operations: @[|scalar|::ScalarOperation]
 ) -> PureWrapper {
     let outcome: PureWrapper = match {
-        body.block_count != 1u64 || body.parameter_count != 2u64 || body.operation_count != 1u64 || body.requirements.count != 0u64 || body.layout.parameters.span.count != 0 || body.record_result.storage != 0u64 || body.first_block >= block_rows.length || params.length != 2u64 || ops.length != 1u64 ->
+        body.block_count != 1u64 || body.parameter_count != 2u64 || body.operation_count != 1u64 || body.requirements.count != 0u64 || body.layout.parameters.span.count != 0 || body.record_result.storage != 0u64 || body.first_block >= block_rows.length || params.length != 2u64 || operations.length != 1u64 ->
             PureWrapper { .. },
         _ -> {
-            let inner: |scalar|::ScalarOperation = ops[0];
-            let first_param: u64 = params[0].id;
-            let second_param: u64 = params[1].id;
+            let inner: |scalar|::ScalarOperation = operations[0];
+            let first_parameter: u64 = params[0].id;
+            let second_parameter: u64 = params[1].id;
             let first_row: |scalar|::ScalarBlock = block_rows[body.first_block];
             let returns_inner: bool8 = match first_row.exit {
                 |scalar|::ScalarExit::Return { edge as _, value } -> value == inner.result.id,
                 _ -> false
             };
             match {
-                !returns_inner || !is_pure_wrapper_op(inner) || first_param == 0u64 || second_param == 0u64 || first_param == second_param -> PureWrapper { .. },
-                inner.left == first_param && inner.right == second_param ->
+                !returns_inner || !is_pure_wrapper_op(inner) || first_parameter == 0u64 || second_parameter == 0u64 || first_parameter == second_parameter ->
+                    PureWrapper { .. },
+                inner.left == first_parameter && inner.right == second_parameter ->
                     PureWrapper {
                         kind: inner.kind,
                         constant: inner.constant,
                         swapped: false,
                         valid: true
                     },
-                inner.left == second_param && inner.right == first_param ->
+                inner.left == second_parameter && inner.right == first_parameter ->
                     PureWrapper {
                         kind: inner.kind,
                         constant: inner.constant,
@@ -5774,11 +5806,11 @@ machine apply_pure_wrapper(
     caller_body: @|scalar|::ScalarBodyResult,
     blocks: @mutable |scalar|::ScalarBlocks,
     block_rows: @[|scalar|::ScalarBlock],
-    block_params: @[|scalar|::ScalarValue],
+    block_parameters: @[|scalar|::ScalarValue],
     record_rows: @[|inputs|::Input],
     rt_rows: @[|scalar|::RuntimeIndex],
     rr_rows: @[|inputs|::RecordResult],
-    caller_params: @[|scalar|::ScalarValue],
+    caller_parameters: @[|scalar|::ScalarValue],
     caller_ops: @mutable [|scalar|::ScalarOperation],
     arguments: @[u64],
     operation_index: u64,
@@ -5803,17 +5835,17 @@ machine apply_pure_wrapper(
                 constant: caller_ops[operation_index].constant
             };
             saved.count = save_slot + 1u64;
-            let arg_first: u64 = arguments[operation.argument_start];
-            let arg_second_slot: u64 = operation.argument_start +| 1u64;
-            let arg_second: u64 = arguments[arg_second_slot];
+            let argument_first: u64 = arguments[operation.argument_start];
+            let argument_second_slot: u64 = operation.argument_start +| 1u64;
+            let argument_second: u64 = arguments[argument_second_slot];
             caller_ops[operation_index].kind = wrapper.kind;
             caller_ops[operation_index].left = match wrapper.swapped {
-                true -> arg_second,
-                false -> arg_first
+                true -> argument_second,
+                false -> argument_first
             };
             caller_ops[operation_index].right = match wrapper.swapped {
-                true -> arg_first,
-                false -> arg_second
+                true -> argument_first,
+                false -> argument_second
             };
             caller_ops[operation_index].constant = wrapper.constant;
             match operation_index < blocks.intervals.rows.length {
@@ -5824,12 +5856,12 @@ machine apply_pure_wrapper(
                         caller_body,
                         blocks,
                         block_rows,
-                        block_params,
+                        block_parameters,
                         record_rows,
                         rt_rows,
                         rr_rows,
                         arguments,
-                        caller_params,
+                        caller_parameters,
                         @caller_ops[..],
                         operation_index
                     );
@@ -6096,12 +6128,12 @@ machine matching_parameters(
         parameter_index >= types.length || parameter_index >= values.length -> false,
         _ -> {
             let type_index: u64 = types[parameter_index] as u64;
-            let ty: |scalar|::ScalarType = values[parameter_index].scalar_type;
-            let slot: u64 = ty.contract_id -| 1;
+            let scalar_type_2: |scalar|::ScalarType = values[parameter_index].scalar_type;
+            let slot: u64 = scalar_type_2.contract_id -| 1;
             match {
-                (ty.contract_id != 0) != (parameter_index + 1 == invoked) -> false,
-                ty.contract_id == 0 && !|scope|::signature_matches(bytes, identities, type_index, ty) -> false,
-                ty.contract_id != 0 && (slot >= contracts.length || contracts[slot].contract_id != ty.contract_id || (contracts[slot].identity as u64) != type_index || !|scalar|::same_qualified_type(ty, |scalar|::callable_type(ty.contract_id))) ->
+                (scalar_type_2.contract_id != 0) != (parameter_index + 1 == invoked) -> false,
+                scalar_type_2.contract_id == 0 && !|scope|::signature_matches(bytes, identities, type_index, scalar_type_2) -> false,
+                scalar_type_2.contract_id != 0 && (slot >= contracts.length || contracts[slot].contract_id != scalar_type_2.contract_id || (contracts[slot].identity as u64) != type_index || !|scalar|::same_qualified_type(scalar_type_2, |scalar|::callable_type(scalar_type_2.contract_id))) ->
                     false,
                 _ -> matching_parameters(bytes, contracts, invoked, types, identities, values, count, parameter_index + 1)
             }

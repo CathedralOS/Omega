@@ -189,15 +189,15 @@ public machine loc_span_transported_into(
             || dest.start > segments.length || dest.len > segments.length - dest.start {
         true -> fail,
         _ -> {
-            let suffix_len: u64 = loc.len - source.len;
+            let suffix_length: u64 = loc.len - source.len;
             let suffix_start: u64 = loc.start + source.len;
-            match suffix_start <= segments.length && suffix_len <= segments.length - suffix_start && dest.len <= out_segments.length && suffix_len <= out_segments.length - dest.len
-                    && dest.len <= 18446744073709551615u64 - suffix_len {
+            match suffix_start <= segments.length && suffix_length <= segments.length - suffix_start && dest.len <= out_segments.length && suffix_length <= out_segments.length - dest.len
+                    && dest.len <= 18446744073709551615u64 - suffix_length {
                 false -> fail,
                 true -> {
                     copy_segs(segments, dest.start, out_segments, 0u64, dest.len, 0u64);
-                    copy_segs(segments, suffix_start, out_segments, dest.len, suffix_len, 0u64);
-                    TransportedLocSpan { ok: true, root: dest.root, len: dest.len + suffix_len }
+                    copy_segs(segments, suffix_start, out_segments, dest.len, suffix_length, 0u64);
+                    TransportedLocSpan { ok: true, root: dest.root, len: dest.len + suffix_length }
                 }
             }
         }
@@ -291,14 +291,14 @@ public machine dep_span_transported_into(
     segments: @[PathSeg],
     dep: DepSpan,
     source: LocSpan,
-    dest: LocSpan,
+    destination: LocSpan,
     out_segments: @mutable [PathSeg]
 ) -> TransportedLocSpan {
     let outcome: TransportedLocSpan = match dep.kind == DEP_VALUE_IMAGE {
-        true -> loc_span_transported_into(segments, dep.loc, source, dest, out_segments),
+        true -> loc_span_transported_into(segments, dep.loc, source, destination, out_segments),
         _ ->
             match first_referent_crossing_span(segments, dep.loc) < dep.loc.len {
-                true -> loc_span_transported_into(segments, dep.loc, source, dest, out_segments),
+                true -> loc_span_transported_into(segments, dep.loc, source, destination, out_segments),
                 _ -> TransportedLocSpan { ok: false, root: dep.loc.root, len: 0u64 }
             }
     };
@@ -504,13 +504,13 @@ machine seg_eq(
 machine set_seg(
     loc: LocPath,
     index: u64,
-    seg: PathSeg
+    path_segment: PathSeg
 ) -> LocPath {
     let outcome: LocPath = match index == 0u64 {
         true -> LocPath {
                 root: loc.root,
                 len: loc.len,
-                s0: seg,
+                s0: path_segment,
                 s1: loc.s1,
                 s2: loc.s2,
                 s3: loc.s3
@@ -521,7 +521,7 @@ machine set_seg(
                         root: loc.root,
                         len: loc.len,
                         s0: loc.s0,
-                        s1: seg,
+                        s1: path_segment,
                         s2: loc.s2,
                         s3: loc.s3
                     },
@@ -532,7 +532,7 @@ machine set_seg(
                                 len: loc.len,
                                 s0: loc.s0,
                                 s1: loc.s1,
-                                s2: seg,
+                                s2: path_segment,
                                 s3: loc.s3
                             },
                         _ -> LocPath {
@@ -541,7 +541,7 @@ machine set_seg(
                                 s0: loc.s0,
                                 s1: loc.s1,
                                 s2: loc.s2,
-                                s3: seg
+                                s3: path_segment
                             }
                     }
             }
@@ -623,24 +623,24 @@ public machine loc_overlaps(
 public machine loc_transported(
     loc: LocPath,
     source: LocPath,
-    dest: LocPath
+    destination: LocPath
 ) -> TransportedLoc {
-    let outcome: TransportedLoc = match !loc_contains(source, loc) || loc.len > MAX_PATH || source.len > loc.len || dest.len > MAX_PATH {
+    let outcome: TransportedLoc = match !loc_contains(source, loc) || loc.len > MAX_PATH || source.len > loc.len || destination.len > MAX_PATH {
         true -> TransportedLoc { ok: false, loc: loc },
         _ -> {
             let suffix_len: u64 = loc.len - source.len;
-            match suffix_len > MAX_PATH - dest.len {
+            match suffix_len > MAX_PATH - destination.len {
                 true -> TransportedLoc { ok: false, loc: loc },
                 _ -> {
                     let base: LocPath = LocPath {
-                        root: dest.root,
-                        len: dest.len + suffix_len,
-                        s0: dest.s0,
-                        s1: dest.s1,
-                        s2: dest.s2,
-                        s3: dest.s3
+                        root: destination.root,
+                        len: destination.len + suffix_len,
+                        s0: destination.s0,
+                        s1: destination.s1,
+                        s2: destination.s2,
+                        s3: destination.s3
                     };
-                    let built: LocPath = append_suffix(loc, source.len, dest.len, suffix_len, 0u64, base);
+                    let built: LocPath = append_suffix(loc, source.len, destination.len, suffix_len, 0u64, base);
                     TransportedLoc { ok: true, loc: built }
                 }
             }
@@ -666,8 +666,8 @@ public machine loc_transported(
         let outcome: LocPath = match index < suffix_len {
             false -> accumulator,
             true -> {
-                let next_acc: LocPath = set_seg(accumulator, dst_len + index, seg_at(loc, src_len + index));
-                append_suffix(loc, src_len, dst_len, suffix_len, index + 1u64, next_acc)
+                let next_accumulator: LocPath = set_seg(accumulator, dst_len + index, seg_at(loc, src_len + index));
+                append_suffix(loc, src_len, dst_len, suffix_len, index + 1u64, next_accumulator)
             }
         };
         outcome
@@ -724,9 +724,9 @@ public machine rewrites_only_own_carrier(
 public machine dep_transported(
     dep: DepItem,
     source: LocPath,
-    dest: LocPath
+    destination: LocPath
 ) -> DepItem {
-    let tr: TransportedLoc = loc_transported(dep.loc, source, dest);
+    let tr: TransportedLoc = loc_transported(dep.loc, source, destination);
     let outcome: DepItem = match dep.kind == DEP_VALUE_IMAGE {
         true ->
             match tr.ok {

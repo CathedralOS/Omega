@@ -5,19 +5,19 @@ pub(super) fn build_spec_const_env(
     resolved: &ResolvedSideTable,
     typed: &TypedSideTable,
     prepared: &mut PreparedSideTable,
-    enclosing_conf_params: &[TypeParameter],
-    machine_type_params: &[TypeParameter],
-    active_spec_args: &[u32],
+    enclosing_conf_parameters: &[TypeParameter],
+    machine_type_parameters: &[TypeParameter],
+    active_spec_arguments: &[u32],
 ) {
     env.clear();
-    let total_params = enclosing_conf_params.len() + machine_type_params.len();
-    if total_params == 0 || active_spec_args.is_empty() {
+    let total_parameters = enclosing_conf_parameters.len() + machine_type_parameters.len();
+    if total_parameters == 0 || active_spec_arguments.is_empty() {
         return;
     }
-    let all_params = enclosing_conf_params
+    let all_parameters = enclosing_conf_parameters
         .iter()
-        .chain(machine_type_params.iter());
-    for (param, &raw_arg) in all_params.zip(active_spec_args.iter()) {
+        .chain(machine_type_parameters.iter());
+    for (param, &raw_arg) in all_parameters.zip(active_spec_arguments.iter()) {
         if !matches!(
             param.kind,
             TypeParameterKind::Const { .. } | TypeParameterKind::Value { .. }
@@ -65,7 +65,7 @@ pub(super) fn build_spec_const_env(
 pub(super) fn evaluate_static_const_arg(
     inputs: IndexedPreparationInputs<'_>,
     prepared: &mut PreparedSideTable,
-    static_arg: &StaticMachineArgument,
+    static_argument: &StaticMachineArgument,
     spec_const_env: &[(SymbolId, ConstValueId)],
     owner_symbol_id: u32,
 ) -> Option<ConstValueId> {
@@ -75,10 +75,10 @@ pub(super) fn evaluate_static_const_arg(
         typed,
         ..
     } = inputs;
-    if static_arg.type_reference.is_valid()
+    if static_argument.type_reference.is_valid()
         && let TypeReferenceNode::ConstExpression(expr) = syntax
             .type_references
-            .type_reference(static_arg.type_reference)
+            .type_reference(static_argument.type_reference)
     {
         return evaluate_const_expression_in_env(
             inputs,
@@ -91,13 +91,13 @@ pub(super) fn evaluate_static_const_arg(
             },
         )
         .or_else(|| {
-            let slot = dense_index.type_reference_slot(static_arg.type_reference)?;
+            let slot = dense_index.type_reference_slot(static_argument.type_reference)?;
             let argument = typed.type_reference_type(slot)?;
             let value = typed.type_pool.const_u64_value(argument)?;
             Some(prepared.push_const_value(PreparedConstValue::Uint(value)))
         });
     }
-    if let Some(const_literal) = &static_arg.const_literal {
+    if let Some(const_literal) = &static_argument.const_literal {
         if let Some(unsigned_val) = const_literal.value_u64() {
             return Some(prepared.push_const_value(PreparedConstValue::Uint(unsigned_val)));
         }
@@ -107,7 +107,7 @@ pub(super) fn evaluate_static_const_arg(
     }
     let symbol = inputs
         .resolved
-        .static_argument_symbol(dense_index, static_arg)?;
+        .static_argument_symbol(dense_index, static_argument)?;
     spec_const_env
         .iter()
         .find_map(|&(parameter, value)| (parameter == symbol).then_some(value))
@@ -120,18 +120,18 @@ pub(super) fn validate_applied_conformance_const_arguments(
     inputs: IndexedPreparationInputs<'_>,
     prepared: &mut PreparedSideTable,
     callee_machine: &Machine,
-    static_args: &[StaticMachineArgument],
-    call_type_args: &[u32],
+    static_arguments: &[StaticMachineArgument],
+    call_type_arguments: &[u32],
     spec_const_env: &[(SymbolId, ConstValueId)],
     owner_symbol_id: u32,
 ) -> Option<String> {
     let syntax = inputs.syntax;
-    let callee_type_params = syntax.items.type_parameters(callee_machine.type_parameters);
-    for (param_index, callee_param) in callee_type_params.iter().enumerate() {
-        let TypeParameterKind::Const { type_reference } = callee_param.kind else {
+    let callee_type_parameters = syntax.items.type_parameters(callee_machine.type_parameters);
+    for (parameter_index, callee_parameter) in callee_type_parameters.iter().enumerate() {
+        let TypeParameterKind::Const { type_reference } = callee_parameter.kind else {
             continue;
         };
-        let Some(static_arg) = static_args.get(param_index) else {
+        let Some(static_arg) = static_arguments.get(parameter_index) else {
             continue;
         };
         let Some(application) = &static_arg.application else {
@@ -203,24 +203,24 @@ pub(super) fn validate_applied_conformance_const_arguments(
         else {
             continue;
         };
-        let conf_params = syntax.items.type_parameters(conformance.type_parameters);
-        let conf_trait_args = syntax
+        let conf_parameters = syntax.items.type_parameters(conformance.type_parameters);
+        let conf_trait_arguments = syntax
             .type_references
             .type_reference_handles(conformance.trait_arguments);
         for (req_arg_ref, &conf_trait_arg_ref) in references
             .iter()
             .copied()
             .chain(selections.iter().map(|argument| argument.type_reference))
-            .zip(conf_trait_args)
+            .zip(conf_trait_arguments)
         {
             // Resolve callee's required const arg (e.g. `Required` -> `call_type_args[0]`).
             let required_const_id = match syntax.type_references.type_reference(req_arg_ref) {
                 TypeReferenceNode::Named(ident) => {
                     let req_name = ident.as_str(syntax);
-                    callee_type_params
+                    callee_type_parameters
                         .iter()
                         .position(|tp| tp.name.as_str(syntax) == req_name)
-                        .and_then(|ord| call_type_args.get(ord).copied())
+                        .and_then(|ord| call_type_arguments.get(ord).copied())
                         .and_then(decode_spec_const_value)
                 }
                 TypeReferenceNode::ConstExpression(expr) => evaluate_const_expression_in_env(
@@ -249,7 +249,7 @@ pub(super) fn validate_applied_conformance_const_arguments(
             {
                 TypeReferenceNode::Named(ident) => {
                     let conf_param_name = ident.as_str(syntax);
-                    conf_params
+                    conf_parameters
                         .iter()
                         .position(|tp| tp.name.as_str(syntax) == conf_param_name)
                         .and_then(|ord| application.arguments.get(ord))
@@ -289,7 +289,7 @@ pub(super) fn validate_applied_conformance_const_arguments(
             {
                 return Some(format!(
                     "cannot bind `{}` to conformance `{conformance_name}`: expected a complete `{required_trait_name}` implementation with the instantiated trait arguments",
-                    callee_param.name.as_str(syntax)
+                    callee_parameter.name.as_str(syntax)
                 ));
             }
         }
@@ -321,7 +321,7 @@ pub(super) fn collect_static_call_args(
         spec_const_env,
         owner_symbol_id,
     } = scope;
-    for (ordinal, static_arg) in arguments.iter().enumerate() {
+    for (ordinal, static_argument) in arguments.iter().enumerate() {
         // A Product operand is resolved only after the Build selects the Product.
         // Keep its frozen occurrence distinct from static Build declarations.
         if let Some(slot) = call_slot
@@ -346,7 +346,7 @@ pub(super) fn collect_static_call_args(
         // Unwrap const aliases pointing to boundary traits (`const RealClock = WallClock`)
         // and encode boundary traits uniformly as spec symbols so `WallClock`, `RealClock`,
         // and `TransitiveView` share one canonical specialization key.
-        let selected = resolved.static_argument_symbol(dense_index, static_arg);
+        let selected = resolved.static_argument_symbol(dense_index, static_argument);
         let unwrapped = selected.map(|symbol| unwrap_const_symbol_alias(inputs, symbol));
         if let Some(unwrapped) = unwrapped {
             let is_boundary_trait =
@@ -369,7 +369,7 @@ pub(super) fn collect_static_call_args(
         }
         // Preserve the applied conformance in the specialization key. The
         // declaration descriptor alone erases its selected type arguments.
-        if let [name] = static_arg.path.as_ref()
+        if let [name] = static_argument.path.as_ref()
             && let Some((symbol, _)) = resolved.static_conformance_argument(name.source_span())
         {
             if let Some(application) =
@@ -398,10 +398,10 @@ pub(super) fn collect_static_call_args(
         // Explicit requirement bindings Ã¢â‚¬â€ either inline `(clear satisfies ElementStep<u64>::apply)`
         // or via a `const` alias `const clear_a = (clear satisfies A::clear)` Ã¢â‚¬â€ carry both their
         // target machine symbol and their bound `(trait, requirement)` identity across forwarding.
-        let req_binding_expr = if static_arg.type_reference.is_valid()
+        let req_binding_expression = if static_argument.type_reference.is_valid()
             && let TypeReferenceNode::ConstExpression(expr) = syntax
                 .type_references
-                .type_reference(static_arg.type_reference)
+                .type_reference(static_argument.type_reference)
             && matches!(
                 syntax.expressions.expression(*expr),
                 ExpressionNode::RequirementBinding(_)
@@ -410,7 +410,7 @@ pub(super) fn collect_static_call_args(
         } else {
             selected.and_then(|symbol| inputs.index.requirement_binding(syntax, symbol))
         };
-        if let Some(binding_expr) = req_binding_expr
+        if let Some(binding_expr) = req_binding_expression
             && let ExpressionNode::RequirementBinding(binding) =
                 syntax.expressions.expression(binding_expr)
             && binding.machine.is_valid()
@@ -449,14 +449,14 @@ pub(super) fn collect_static_call_args(
         // Resolve parameterized width types (`u<N>` / `i<N>`) whether stored in
         // `static_arg.type_reference` (`TypeReferenceNode::Generic`) or as an applied
         // `static_arg.path` (`["u"]` + `application: Some([N])`).
-        let width_ctor_spec: Option<(bool, u64)> = if static_arg.type_reference.is_valid()
+        let width_ctor_spec: Option<(bool, u64)> = if static_argument.type_reference.is_valid()
             && let TypeReferenceNode::Generic {
                 base_name,
                 arguments,
                 ..
             } = syntax
                 .type_references
-                .type_reference(static_arg.type_reference)
+                .type_reference(static_argument.type_reference)
             && matches!(base_name.as_str(syntax), "u" | "i")
             && let &[width_ref] = syntax.type_references.type_reference_handles(*arguments)
         {
@@ -508,9 +508,9 @@ pub(super) fn collect_static_call_args(
                 | TypeReferenceNode::Unit => None,
             };
             width_bits.map(|bits| (base_name.as_str(syntax) == "i", bits))
-        } else if let [base] = static_arg.path.as_ref()
+        } else if let [base] = static_argument.path.as_ref()
             && matches!(base.as_str(syntax), "u" | "i")
-            && let Some(app) = &static_arg.application
+            && let Some(app) = &static_argument.application
             && let [width_arg] = app.arguments.as_ref()
         {
             let width_bits = evaluate_static_const_arg(
@@ -597,11 +597,11 @@ pub(super) fn collect_static_call_args(
             out.push(application.raw());
             continue;
         }
-        if static_arg.type_reference.is_valid()
+        if static_argument.type_reference.is_valid()
             && matches!(
                 syntax
                     .type_references
-                    .type_reference(static_arg.type_reference),
+                    .type_reference(static_argument.type_reference),
                 TypeReferenceNode::Named(_)
             )
         {
@@ -627,29 +627,30 @@ pub(super) fn collect_static_call_args(
                 continue;
             }
         }
-        if static_arg.type_reference.is_valid()
+        if static_argument.type_reference.is_valid()
             && matches!(
                 syntax
                     .type_references
-                    .type_reference(static_arg.type_reference),
+                    .type_reference(static_argument.type_reference),
                 TypeReferenceNode::ConstExpression(_)
             )
             && let Some(const_id) = evaluate_static_const_arg(
                 inputs,
                 prepared,
-                static_arg,
+                static_argument,
                 spec_const_env,
                 owner_symbol_id,
             )
         {
             out.push(encode_spec_const_value(const_id));
-        } else if static_arg.type_reference.is_valid()
-            && let Some(type_ref_slot) = dense_index.type_reference_slot(static_arg.type_reference)
+        } else if static_argument.type_reference.is_valid()
+            && let Some(type_ref_slot) =
+                dense_index.type_reference_slot(static_argument.type_reference)
             && let Some(arg_type) = typed.type_reference_type(type_ref_slot)
         {
-            let concrete_arg = substitute_type_id(arg_type, typed, active_spec_args);
-            out.push(concrete_arg);
-        } else if let Some(const_literal) = &static_arg.const_literal {
+            let concrete_argument = substitute_type_id(arg_type, typed, active_spec_args);
+            out.push(concrete_argument);
+        } else if let Some(const_literal) = &static_argument.const_literal {
             // Encode constant integer static arguments via `encode_spec_const_value` so
             // they never collide with `TypeId` slots and decode cleanly in Stage 05.
             if let Some(unsigned_val) = const_literal.value_u64() {
@@ -661,9 +662,9 @@ pub(super) fn collect_static_call_args(
             } else {
                 out.push(1);
             }
-        } else if let Some(last_ident) = static_arg.path.last() {
+        } else if let Some(last_ident) = static_argument.path.last() {
             let name = last_ident.as_str(syntax);
-            if static_arg.path.len() == 1 && matches!(name, "true" | "false") {
+            if static_argument.path.len() == 1 && matches!(name, "true" | "false") {
                 let constant = prepared.push_const_value(PreparedConstValue::Bool(name == "true"));
                 out.push(encode_spec_const_value(constant));
             } else if let Some(symbol) = selected
@@ -674,7 +675,7 @@ pub(super) fn collect_static_call_args(
                 out.push(encode_spec_const_value(const_id));
             } else if let Some(resolved_arg) = resolve_static_type_argument(
                 inputs,
-                static_arg,
+                static_argument,
                 selected,
                 caller_type_params,
                 active_spec_args,
@@ -712,7 +713,7 @@ pub(super) fn collect_static_call_args(
         } else {
             use prepared_source::side_table::StaticSyntaxArgument;
             let syntax_key = dense_index
-                .type_reference_slot(static_arg.type_reference)
+                .type_reference_slot(static_argument.type_reference)
                 .map(StaticSyntaxArgument::TypeReference)
                 .or_else(|| {
                     Some(StaticSyntaxArgument::Projection {
@@ -841,8 +842,8 @@ fn resolve_static_type_argument(
     inputs: IndexedPreparationInputs<'_>,
     argument: &StaticMachineArgument,
     selected: Option<SymbolId>,
-    caller_type_params: &[syntax_trees::item::TypeParameter],
-    active_spec_args: &[u32],
+    caller_type_parameters: &[syntax_trees::item::TypeParameter],
+    active_spec_arguments: &[u32],
 ) -> Option<u32> {
     let IndexedPreparationInputs {
         syntax,
@@ -852,11 +853,11 @@ fn resolve_static_type_argument(
         index,
     } = inputs;
     if let Some(symbol) = selected
-        && let Some(ordinal) = caller_type_params.iter().position(|parameter| {
+        && let Some(ordinal) = caller_type_parameters.iter().position(|parameter| {
             resolved.parameter_symbol(parameter.name.source_span()) == Some(symbol)
         })
     {
-        return active_spec_args
+        return active_spec_arguments
             .get(ordinal)
             .copied()
             .filter(|&value| value != NONE_SENTINEL);
@@ -980,12 +981,12 @@ impl CompoundTypeIndex {
 pub(super) fn substitute_type_id(
     type_id: TypeId,
     typed: &TypedSideTable,
-    spec_args: &[u32],
+    spec_arguments: &[u32],
 ) -> u32 {
-    if spec_args.is_empty() {
+    if spec_arguments.is_empty() {
         return type_id.raw();
     }
-    substitute_type_id_with_params(type_id, None, typed, &[], spec_args, None)
+    substitute_type_id_with_params(type_id, None, typed, &[], spec_arguments, None)
 }
 
 /// Like `substitute_type_id`, resolving `GenericParam` symbols against
@@ -995,8 +996,8 @@ pub(super) fn substitute_type_id_with_params(
     type_id: TypeId,
     resolved: Option<&ResolvedSideTable>,
     typed: &TypedSideTable,
-    caller_type_params: &[syntax_trees::item::TypeParameter],
-    spec_args: &[u32],
+    caller_type_parameters: &[syntax_trees::item::TypeParameter],
+    spec_arguments: &[u32],
     mut compound_index: Option<&mut CompoundTypeIndex>,
 ) -> u32 {
     let Some(row) = typed.type_pool.row(type_id) else {
@@ -1005,10 +1006,10 @@ pub(super) fn substitute_type_id_with_params(
     match row.kind {
         TypeKind::GenericParam => {
             let symbol_ordinal = resolved.and_then(|resolved| {
-                if caller_type_params.len() != spec_args.len() {
+                if caller_type_parameters.len() != spec_arguments.len() {
                     return None;
                 }
-                caller_type_params.iter().rposition(|param| {
+                caller_type_parameters.iter().rposition(|param| {
                     resolved
                         .parameter_symbol(param.name.source_span())
                         .is_some_and(|sym| sym.raw() == row.data_first)
@@ -1017,10 +1018,10 @@ pub(super) fn substitute_type_id_with_params(
             let ordinal = symbol_ordinal.unwrap_or_else(|| {
                 row.data_first
                     .checked_sub(1)
-                    .filter(|&ord| (ord as usize) < spec_args.len() && row.data_second == 0)
+                    .filter(|&ord| (ord as usize) < spec_arguments.len() && row.data_second == 0)
                     .unwrap_or(row.data_second) as usize
             });
-            if let Some(&concrete_type_id) = spec_args.get(ordinal)
+            if let Some(&concrete_type_id) = spec_arguments.get(ordinal)
                 && concrete_type_id != NONE_SENTINEL
                 && (concrete_type_id & 0xC000_0000) == 0
             {
@@ -1036,8 +1037,8 @@ pub(super) fn substitute_type_id_with_params(
                 inner_id,
                 resolved,
                 typed,
-                caller_type_params,
-                spec_args,
+                caller_type_parameters,
+                spec_arguments,
                 compound_index.as_deref_mut(),
             );
             if substituted_inner == row.data_first {
@@ -1093,15 +1094,15 @@ pub(super) fn expression_declared_type_ref(
     typed: &TypedSideTable,
     index: &DeclarationIndex,
     caller_machine: &Machine,
-    expr_handle: ExpressionHandle,
+    expression_handle: ExpressionHandle,
 ) -> Option<TypeReferenceHandle> {
-    match syntax.expressions.expression(expr_handle) {
+    match syntax.expressions.expression(expression_handle) {
         ExpressionNode::Call(_) => {
-            let slot = dense_index.expression_slot(expr_handle)?;
-            let sym = typed
+            let slot = dense_index.expression_slot(expression_handle)?;
+            let symbol = typed
                 .call_target_for_expression(slot)
                 .or_else(|| resolved_expression_symbol_by_slot(resolved, slot))?;
-            let tmpl = index.machine_by_symbol(sym)?;
+            let tmpl = index.machine_by_symbol(symbol)?;
             let callee = index.machine_syntax(syntax, tmpl)?;
             let first_state = *syntax.items.state_handles(callee.states).first()?;
             let return_type = syntax.items.state(first_state).return_type;
@@ -1118,9 +1119,10 @@ pub(super) fn expression_declared_type_ref(
             for &state_h in syntax.items.state_handles(caller_machine.states) {
                 let state = syntax.items.state(state_h);
                 for &param_h in syntax.items.state_parameters(state.parameters) {
-                    let param = syntax.items.state_parameter(param_h);
-                    if param.name.as_str(syntax) == name && param.type_reference.is_valid() {
-                        return Some(param.type_reference);
+                    let parameter = syntax.items.state_parameter(param_h);
+                    if parameter.name.as_str(syntax) == name && parameter.type_reference.is_valid()
+                    {
+                        return Some(parameter.type_reference);
                     }
                 }
                 for &stmt_h in syntax.items.statements(state.statements) {
@@ -1177,20 +1179,20 @@ pub(super) fn infer_domain_const_index_from_call(
     prepared: &mut PreparedSideTable,
     caller_machine: &Machine,
     callee_machine: &Machine,
-    param_index: usize,
-    arg_handles: &[ExpressionHandle],
+    parameter_index: usize,
+    argument_handles: &[ExpressionHandle],
 ) -> Option<u32> {
-    let callee_type_params = syntax.items.type_parameters(callee_machine.type_parameters);
-    let target_param = callee_type_params.get(param_index)?;
-    if !matches!(target_param.kind, TypeParameterKind::Const { .. }) {
+    let callee_type_parameters = syntax.items.type_parameters(callee_machine.type_parameters);
+    let target_parameter = callee_type_parameters.get(parameter_index)?;
+    if !matches!(target_parameter.kind, TypeParameterKind::Const { .. }) {
         return None;
     }
-    let target_param_name = target_param.name.as_str(syntax);
+    let target_param_name = target_parameter.name.as_str(syntax);
     let first_state_handle = *syntax.items.state_handles(callee_machine.states).first()?;
     let first_state = syntax.items.state(first_state_handle);
-    let formal_params = syntax.items.state_parameters(first_state.parameters);
+    let formal_parameters = syntax.items.state_parameters(first_state.parameters);
 
-    for (&formal_handle, &arg_expr) in formal_params.iter().zip(arg_handles.iter()) {
+    for (&formal_handle, &arg_expr) in formal_parameters.iter().zip(argument_handles.iter()) {
         let formal = syntax.items.state_parameter(formal_handle);
         if !formal.type_reference.is_valid() {
             continue;
@@ -1279,19 +1281,22 @@ pub(super) fn infer_generic_argument_from_call(
     typed: &TypedSideTable,
     prepared: &mut PreparedSideTable,
     callee_machine: &Machine,
-    param_index: usize,
-    arg_handles: &[ExpressionHandle],
-    active_spec_args: &[u32],
-    inferred_call_args: &[u32],
+    parameter_index: usize,
+    argument_handles: &[ExpressionHandle],
+    active_spec_arguments: &[u32],
+    inferred_call_arguments: &[u32],
     worklist: &mut Vec<ExpressionHandle>,
 ) -> Option<u32> {
-    let callee_type_params = syntax.items.type_parameters(callee_machine.type_parameters);
-    let target_param_name = callee_type_params.get(param_index)?.name.as_str(syntax);
+    let callee_type_parameters = syntax.items.type_parameters(callee_machine.type_parameters);
+    let target_param_name = callee_type_parameters
+        .get(parameter_index)?
+        .name
+        .as_str(syntax);
     let first_state_handle = *syntax.items.state_handles(callee_machine.states).first()?;
     let first_state = syntax.items.state(first_state_handle);
-    let formal_params = syntax.items.state_parameters(first_state.parameters);
+    let formal_parameters = syntax.items.state_parameters(first_state.parameters);
 
-    for (&formal_handle, &arg_expr) in formal_params.iter().zip(arg_handles.iter()) {
+    for (&formal_handle, &arg_expr) in formal_parameters.iter().zip(argument_handles.iter()) {
         let formal = syntax.items.state_parameter(formal_handle);
         let Some(arg_slot) = dense_index.expression_slot(arg_expr) else {
             continue;
@@ -1299,7 +1304,7 @@ pub(super) fn infer_generic_argument_from_call(
         let Some(raw_arg_ty) = typed.expression_type(arg_slot) else {
             continue;
         };
-        let actual_type_id = substitute_type_id(raw_arg_ty, typed, active_spec_args);
+        let actual_type_id = substitute_type_id(raw_arg_ty, typed, active_spec_arguments);
         if actual_type_id == NONE_SENTINEL {
             continue;
         }
@@ -1318,7 +1323,7 @@ pub(super) fn infer_generic_argument_from_call(
             if inferred & 0xC000_0000 == 0
                 && let Some(ty) = TypeId::new(inferred)
             {
-                return Some(substitute_type_id(ty, typed, active_spec_args));
+                return Some(substitute_type_id(ty, typed, active_spec_arguments));
             }
             return Some(inferred);
         }
@@ -1333,7 +1338,7 @@ pub(super) fn infer_generic_argument_from_call(
         prepared,
         callee_machine,
         target_param_name,
-        inferred_call_args,
+        inferred_call_arguments,
         worklist,
     )
 }
@@ -1358,15 +1363,15 @@ pub(super) fn infer_generic_argument_from_requires_equations(
     prepared: &mut PreparedSideTable,
     callee_machine: &Machine,
     target_param_name: &str,
-    inferred_call_args: &[u32],
+    inferred_call_arguments: &[u32],
     worklist: &mut Vec<ExpressionHandle>,
 ) -> Option<u32> {
     use syntax_trees::item::{CapabilityContractKind, ProofFact};
 
-    if inferred_call_args.is_empty() {
+    if inferred_call_arguments.is_empty() {
         return None;
     }
-    let callee_type_params = syntax.items.type_parameters(callee_machine.type_parameters);
+    let callee_type_parameters = syntax.items.type_parameters(callee_machine.type_parameters);
     worklist.clear();
     for contract in syntax.items.capability_contracts(callee_machine.contracts) {
         if !matches!(contract.kind, CapabilityContractKind::Requires) {
@@ -1390,12 +1395,13 @@ pub(super) fn infer_generic_argument_from_requires_equations(
         if binary.operator != BinaryOperator::Equal {
             continue;
         }
-        for (param_side, ref_side) in [(binary.left, binary.right), (binary.right, binary.left)] {
+        for (parameter_side, ref_side) in [(binary.left, binary.right), (binary.right, binary.left)]
+        {
             let ExpressionNode::Name {
                 members,
                 application: None,
                 ..
-            } = syntax.expressions.expression(param_side)
+            } = syntax.expressions.expression(parameter_side)
             else {
                 continue;
             };
@@ -1404,13 +1410,13 @@ pub(super) fn infer_generic_argument_from_requires_equations(
                 continue;
             }
             let bound_name = idents[0].as_str(syntax);
-            let Some(other_idx) = callee_type_params
+            let Some(other_idx) = callee_type_parameters
                 .iter()
                 .position(|param| param.name.as_str(syntax) == bound_name)
             else {
                 continue;
             };
-            let Some(&bound_type_id) = inferred_call_args.get(other_idx) else {
+            let Some(&bound_type_id) = inferred_call_arguments.get(other_idx) else {
                 continue;
             };
             if bound_type_id == NONE_SENTINEL {
@@ -1474,12 +1480,12 @@ pub(super) fn infer_generic_argument_from_requires_equations(
                                     return Some(encode_spec_const_value(const_id));
                                 }
                             } else if row.kind == TypeKind::GenericInstance {
-                                let actual_args = typed
+                                let actual_arguments = typed
                                     .type_pool
                                     .arguments_slice(row.data_second, row.data_third);
-                                if app.arguments.len() == actual_args.len() {
+                                if app.arguments.len() == actual_arguments.len() {
                                     for (arg_pat, &actual_arg) in
-                                        app.arguments.iter().zip(actual_args.iter())
+                                        app.arguments.iter().zip(actual_arguments.iter())
                                     {
                                         if arg_pat.type_reference.is_valid() {
                                             if let Some(found) = unify_type_param_from_reference(
@@ -1698,13 +1704,13 @@ pub(super) fn unify_type_param_from_reference(
             ..
         } => {
             let row = actual_row?;
-            let arg_refs = syntax.type_references.type_reference_handles(*arguments);
+            let argument_refs = syntax.type_references.type_reference_handles(*arguments);
             if row.kind == TypeKind::Int {
                 let base = base_name.as_str(syntax);
                 if ((base == "u" && row.data_first == 0) || (base == "i" && row.data_first != 0))
-                    && arg_refs.len() == 1
+                    && argument_refs.len() == 1
                     && matches!(
-                        syntax.type_references.type_reference(arg_refs[0]),
+                        syntax.type_references.type_reference(argument_refs[0]),
                         TypeReferenceNode::Named(id) if id.as_str(syntax) == target_param_name
                     )
                 {
@@ -1717,11 +1723,11 @@ pub(super) fn unify_type_param_from_reference(
             if row.kind != TypeKind::GenericInstance {
                 return None;
             }
-            let arg_refs = syntax.type_references.type_reference_handles(*arguments);
-            let actual_args = typed
+            let argument_refs = syntax.type_references.type_reference_handles(*arguments);
+            let actual_arguments = typed
                 .type_pool
                 .arguments_slice(row.data_second, row.data_third);
-            for (&arg_ref, &actual_arg) in arg_refs.iter().zip(actual_args.iter()) {
+            for (&arg_ref, &actual_arg) in argument_refs.iter().zip(actual_arguments.iter()) {
                 if let Some(found) = unify_type_param_from_reference(
                     syntax,
                     typed,
@@ -1742,10 +1748,12 @@ pub(super) fn unify_type_param_from_reference(
             if row.kind != TypeKind::GenericInstance {
                 return None;
             }
-            let actual_args = typed
+            let actual_arguments = typed
                 .type_pool
                 .arguments_slice(row.data_second, row.data_third);
-            for (static_arg, &actual_arg) in application.arguments.iter().zip(actual_args.iter()) {
+            for (static_arg, &actual_arg) in
+                application.arguments.iter().zip(actual_arguments.iter())
+            {
                 if static_arg.type_reference.is_valid() {
                     if let Some(found) = unify_type_param_from_reference(
                         syntax,

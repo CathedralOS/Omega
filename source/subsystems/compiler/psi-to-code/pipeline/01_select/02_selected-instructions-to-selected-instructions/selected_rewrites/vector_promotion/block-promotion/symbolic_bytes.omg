@@ -192,9 +192,9 @@ public machine sym_word_all_const_u64(
     let outcome: OptionalU64 = match all_const {
         false -> OptionalU64 { is_some: false, value: 0u64 },
         true -> {
-            let lo: u64 = (word.b0.const_value as u64) + (word.b1.const_value as u64) * 256u64 + (word.b2.const_value as u64) * 65536u64 + (word.b3.const_value as u64) * 16777216u64;
-            let hi: u64 = (word.b4.const_value as u64) + (word.b5.const_value as u64) * 256u64 + (word.b6.const_value as u64) * 65536u64 + (word.b7.const_value as u64) * 16777216u64;
-            OptionalU64 { is_some: true, value: lo + hi * 4294967296u64 }
+            let low_word: u64 = (word.b0.const_value as u64) + (word.b1.const_value as u64) * 256u64 + (word.b2.const_value as u64) * 65536u64 + (word.b3.const_value as u64) * 16777216u64;
+            let high_word: u64 = (word.b4.const_value as u64) + (word.b5.const_value as u64) * 256u64 + (word.b6.const_value as u64) * 65536u64 + (word.b7.const_value as u64) * 16777216u64;
+            OptionalU64 { is_some: true, value: low_word + high_word * 4294967296u64 }
         }
     };
     outcome
@@ -323,20 +323,20 @@ public machine shift_bytes_const(
 }
 
 machine and_mask_lane(
-    src_byte: SymByte,
+    source_byte: SymByte,
     mask_byte: u8,
-    dst_vreg: u32,
+    destination_virtual_register: u32,
     lane_index: u8
 ) -> SymByte {
     let outcome: SymByte = match mask_byte == 255u8 {
-        true -> src_byte,
+        true -> source_byte,
         false ->
             match mask_byte == 0u8 {
                 true -> sym_const(0u8),
                 false ->
-                    match src_byte.kind == SYM_BYTE_CONST {
-                        true -> sym_const(src_byte.const_value & mask_byte),
-                        false -> sym_gpr_byte(dst_vreg, lane_index)
+                    match source_byte.kind == SYM_BYTE_CONST {
+                        true -> sym_const(source_byte.const_value & mask_byte),
+                        false -> sym_gpr_byte(destination_virtual_register, lane_index)
                     }
             }
     };
@@ -361,23 +361,23 @@ public machine bitwise_and_mask_bytes(
 }
 
 machine or_lane_bytes(
-    lhs: SymByte,
-    rhs: SymByte,
-    dst_vreg: u32,
+    left_operand: SymByte,
+    right_operand: SymByte,
+    destination_virtual_register: u32,
     lane_index: u8
 ) -> SymByte {
-    let outcome: SymByte = match lhs.kind == SYM_BYTE_CONST && lhs.const_value == 0u8 {
-        true -> rhs,
+    let outcome: SymByte = match left_operand.kind == SYM_BYTE_CONST && left_operand.const_value == 0u8 {
+        true -> right_operand,
         false ->
-            match rhs.kind == SYM_BYTE_CONST && rhs.const_value == 0u8 {
-                true -> lhs,
+            match right_operand.kind == SYM_BYTE_CONST && right_operand.const_value == 0u8 {
+                true -> left_operand,
                 false ->
-                    match lhs.kind == SYM_BYTE_CONST && rhs.kind == SYM_BYTE_CONST {
-                        true -> sym_const(lhs.const_value | rhs.const_value),
+                    match left_operand.kind == SYM_BYTE_CONST && right_operand.kind == SYM_BYTE_CONST {
+                        true -> sym_const(left_operand.const_value | right_operand.const_value),
                         false ->
-                            match lhs.kind != SYM_BYTE_UNKNOWN && lhs.kind <= SYM_BYTE_FPR && sym_byte_equal(lhs, rhs) {
-                                true -> lhs,
-                                false -> sym_gpr_byte(dst_vreg, lane_index)
+                            match left_operand.kind != SYM_BYTE_UNKNOWN && left_operand.kind <= SYM_BYTE_FPR && sym_byte_equal(left_operand, right_operand) {
+                                true -> left_operand,
+                                false -> sym_gpr_byte(destination_virtual_register, lane_index)
                             }
                     }
             }
@@ -403,20 +403,21 @@ public machine bitwise_or_bytes(
 }
 
 machine and_lane_bytes(
-    lhs: SymByte,
-    rhs: SymByte,
-    dst_vreg: u32,
+    left_operand: SymByte,
+    right_operand: SymByte,
+    destination_virtual_register: u32,
     lane_index: u8
 ) -> SymByte {
-    let outcome: SymByte = match (lhs.kind == SYM_BYTE_CONST && lhs.const_value == 0u8) || (rhs.kind == SYM_BYTE_CONST && rhs.const_value == 0u8) {
+    let outcome: SymByte = match (left_operand.kind == SYM_BYTE_CONST && left_operand.const_value == 0u8) || (right_operand.kind == SYM_BYTE_CONST
+            && right_operand.const_value == 0u8) {
         true -> sym_const(0u8),
         false ->
-            match lhs.kind == SYM_BYTE_CONST && rhs.kind == SYM_BYTE_CONST {
-                true -> sym_const(lhs.const_value & rhs.const_value),
+            match left_operand.kind == SYM_BYTE_CONST && right_operand.kind == SYM_BYTE_CONST {
+                true -> sym_const(left_operand.const_value & right_operand.const_value),
                 false ->
-                    match lhs.kind != SYM_BYTE_UNKNOWN && lhs.kind <= SYM_BYTE_FPR && sym_byte_equal(lhs, rhs) {
-                        true -> lhs,
-                        false -> sym_gpr_byte(dst_vreg, lane_index)
+                    match left_operand.kind != SYM_BYTE_UNKNOWN && left_operand.kind <= SYM_BYTE_FPR && sym_byte_equal(left_operand, right_operand) {
+                        true -> left_operand,
+                        false -> sym_gpr_byte(destination_virtual_register, lane_index)
                     }
             }
     };
@@ -441,23 +442,23 @@ public machine bitwise_and_bytes(
 }
 
 machine xor_lane_bytes(
-    lhs: SymByte,
-    rhs: SymByte,
-    dst_vreg: u32,
+    left_operand: SymByte,
+    right_operand: SymByte,
+    destination_virtual_register: u32,
     lane_index: u8
 ) -> SymByte {
-    let outcome: SymByte = match lhs.kind == SYM_BYTE_CONST && lhs.const_value == 0u8 {
-        true -> rhs,
+    let outcome: SymByte = match left_operand.kind == SYM_BYTE_CONST && left_operand.const_value == 0u8 {
+        true -> right_operand,
         false ->
-            match rhs.kind == SYM_BYTE_CONST && rhs.const_value == 0u8 {
-                true -> lhs,
+            match right_operand.kind == SYM_BYTE_CONST && right_operand.const_value == 0u8 {
+                true -> left_operand,
                 false ->
-                    match lhs.kind == SYM_BYTE_CONST && rhs.kind == SYM_BYTE_CONST {
-                        true -> sym_const(lhs.const_value ^ rhs.const_value),
+                    match left_operand.kind == SYM_BYTE_CONST && right_operand.kind == SYM_BYTE_CONST {
+                        true -> sym_const(left_operand.const_value ^ right_operand.const_value),
                         false ->
-                            match lhs.kind != SYM_BYTE_UNKNOWN && lhs.kind <= SYM_BYTE_FPR && sym_byte_equal(lhs, rhs) {
+                            match left_operand.kind != SYM_BYTE_UNKNOWN && left_operand.kind <= SYM_BYTE_FPR && sym_byte_equal(left_operand, right_operand) {
                                 true -> sym_const(0u8),
-                                false -> sym_gpr_byte(dst_vreg, lane_index)
+                                false -> sym_gpr_byte(destination_virtual_register, lane_index)
                             }
                     }
             }

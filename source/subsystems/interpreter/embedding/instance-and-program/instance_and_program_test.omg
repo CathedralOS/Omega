@@ -1,8 +1,8 @@
-use declarations_and_instance.omg as dai;
-use call_observations_and_adapters.omg as coa;
-use storage_observation.omg as sobs;
+use declarations_and_instance.omg;
+use call_observations_and_adapters.omg;
+use storage_observation.omg;
 use program_execution.omg as pexec;
-use instance_errors.omg as ierr;
+use instance_errors.omg;
 use program_facade.omg as pfac;
 use component_binding.omg as cbind;
 use instance_and_program.omg as iap_ep;
@@ -30,66 +30,114 @@ public machine test_declaration_overlay_and_discard_custody()
     satisfies InterpreterEmbeddingInstanceAndProgramTests::run
     crashes? Trap
 {
-    let base: [|dai|::DeclarationEntry; 3] = [
-        |dai|::DeclarationEntry { declaration_id: 2u64, payload_revision: 10u64 },
-        |dai|::DeclarationEntry { declaration_id: 5u64, payload_revision: 20u64 },
-        |dai|::DeclarationEntry { declaration_id: 9u64, payload_revision: 30u64 }
+    let base: [|declarations_and_instance|::DeclarationEntry; 3] = [
+        |declarations_and_instance|::DeclarationEntry { declaration_id: 2u64, payload_revision: 10u64 },
+        |declarations_and_instance|::DeclarationEntry { declaration_id: 5u64, payload_revision: 20u64 },
+        |declarations_and_instance|::DeclarationEntry { declaration_id: 9u64, payload_revision: 30u64 }
     ];
-    let replacements: [|dai|::DeclarationEntry; 1] = [|dai|::DeclarationEntry { declaration_id: 5u64, payload_revision: 99u64 }];
+    let replacements: [|declarations_and_instance|::DeclarationEntry; 1] = [|declarations_and_instance|::DeclarationEntry { declaration_id: 5u64, payload_revision: 99u64 }];
 
     // Empty replacements fast path hits base declaration directly.
-    let base_hit: |dai|::DeclarationLookupResult = |dai|::lookup_program_declaration(@base[..], 3u64, @replacements[..], 0u64, 5u64);
-    require_true(base_hit.source_kind == |dai|::DECLARATION_SOURCE_BASE && base_hit.payload_revision == 20u64);
+    let base_hit: |declarations_and_instance|::DeclarationLookupResult = |declarations_and_instance|::lookup_program_declaration(
+        @base[..],
+        3u64,
+        @replacements[..],
+        0u64,
+        5u64
+    );
+    require_true(base_hit.source_kind == |declarations_and_instance|::DECLARATION_SOURCE_BASE && base_hit.payload_revision == 20u64);
 
     // With replacement active, id 5 returns replacement and id 9 falls through to base.
-    let repl_hit: |dai|::DeclarationLookupResult = |dai|::lookup_program_declaration(@base[..], 3u64, @replacements[..], 1u64, 5u64);
-    require_true(repl_hit.source_kind == |dai|::DECLARATION_SOURCE_REPLACEMENT && repl_hit.payload_revision == 99u64);
-    let fallback_hit: |dai|::DeclarationLookupResult = |dai|::lookup_program_declaration(@base[..], 3u64, @replacements[..], 1u64, 9u64);
-    require_true(fallback_hit.source_kind == |dai|::DECLARATION_SOURCE_BASE && fallback_hit.payload_revision == 30u64);
-    let miss: |dai|::DeclarationLookupResult = |dai|::lookup_program_declaration(@base[..], 3u64, @replacements[..], 1u64, 7u64);
-    require_true(miss.source_kind == |dai|::DECLARATION_SOURCE_MISSING);
-    require_true(|dai|::lookup_program_declaration(@base[..], 3u64, @replacements[..], 1u64, 1u64).source_kind == |dai|::DECLARATION_SOURCE_MISSING);
-    require_true(|dai|::lookup_program_declaration(@base[..], 3u64, @replacements[..], 1u64, 12u64).source_kind == |dai|::DECLARATION_SOURCE_MISSING);
+    let repl_hit: |declarations_and_instance|::DeclarationLookupResult = |declarations_and_instance|::lookup_program_declaration(
+        @base[..],
+        3u64,
+        @replacements[..],
+        1u64,
+        5u64
+    );
+    require_true(repl_hit.source_kind == |declarations_and_instance|::DECLARATION_SOURCE_REPLACEMENT && repl_hit.payload_revision == 99u64);
+    let fallback_hit: |declarations_and_instance|::DeclarationLookupResult = |declarations_and_instance|::lookup_program_declaration(
+        @base[..],
+        3u64,
+        @replacements[..],
+        1u64,
+        9u64
+    );
+    require_true(fallback_hit.source_kind == |declarations_and_instance|::DECLARATION_SOURCE_BASE && fallback_hit.payload_revision == 30u64);
+    let miss: |declarations_and_instance|::DeclarationLookupResult = |declarations_and_instance|::lookup_program_declaration(
+        @base[..],
+        3u64,
+        @replacements[..],
+        1u64,
+        7u64
+    );
+    require_true(miss.source_kind == |declarations_and_instance|::DECLARATION_SOURCE_MISSING);
+    require_true(|declarations_and_instance|::lookup_program_declaration(@base[..], 3u64, @replacements[..], 1u64, 1u64).source_kind == |declarations_and_instance|::DECLARATION_SOURCE_MISSING);
+    require_true(|declarations_and_instance|::lookup_program_declaration(@base[..], 3u64, @replacements[..], 1u64, 12u64).source_kind == |declarations_and_instance|::DECLARATION_SOURCE_MISSING);
 
     // Dense 1-based base declarations hit O(1) direct probe.
-    let dense_base: [|dai|::DeclarationEntry; 4] = [
-        |dai|::DeclarationEntry { declaration_id: 1u64, payload_revision: 11u64 },
-        |dai|::DeclarationEntry { declaration_id: 2u64, payload_revision: 22u64 },
-        |dai|::DeclarationEntry { declaration_id: 3u64, payload_revision: 33u64 },
-        |dai|::DeclarationEntry { declaration_id: 4u64, payload_revision: 44u64 }
+    let dense_base: [|declarations_and_instance|::DeclarationEntry; 4] = [
+        |declarations_and_instance|::DeclarationEntry { declaration_id: 1u64, payload_revision: 11u64 },
+        |declarations_and_instance|::DeclarationEntry { declaration_id: 2u64, payload_revision: 22u64 },
+        |declarations_and_instance|::DeclarationEntry { declaration_id: 3u64, payload_revision: 33u64 },
+        |declarations_and_instance|::DeclarationEntry { declaration_id: 4u64, payload_revision: 44u64 }
     ];
-    let dense_hit: |dai|::DeclarationLookupResult = |dai|::lookup_program_declaration(@dense_base[..], 4u64, @replacements[..], 0u64, 3u64);
-    require_true(dense_hit.source_kind == |dai|::DECLARATION_SOURCE_BASE && dense_hit.entry_index == 2u64 && dense_hit.payload_revision == 33u64);
+    let dense_hit: |declarations_and_instance|::DeclarationLookupResult = |declarations_and_instance|::lookup_program_declaration(
+        @dense_base[..],
+        4u64,
+        @replacements[..],
+        0u64,
+        3u64
+    );
+    require_true(dense_hit.source_kind == |declarations_and_instance|::DECLARATION_SOURCE_BASE && dense_hit.entry_index == 2u64 && dense_hit.payload_revision == 33u64);
 
-    let initial_discard: |dai|::DiscardCustodyState = |dai|::DiscardCustodyState {
+    let initial_discard: |declarations_and_instance|::DiscardCustodyState = |declarations_and_instance|::DiscardCustodyState {
         has_abandoned_call: true,
         retained_bytes: 0u64,
         has_charge_lease: false,
         has_charge_refusal: false,
         has_provider_refusal: false
     };
-    let charged: |dai|::DiscardCustodyState = |dai|::observe_discard_outcome(initial_discard, |dai|::ABANDONED_OUTCOME_OUTSTANDING, 512u64, true);
+    let charged: |declarations_and_instance|::DiscardCustodyState = |declarations_and_instance|::observe_discard_outcome(
+        initial_discard,
+        |declarations_and_instance|::ABANDONED_OUTCOME_OUTSTANDING,
+        512u64,
+        true
+    );
     require_true(charged.has_abandoned_call && charged.retained_bytes == 512u64 && charged.has_charge_lease && !charged.has_charge_refusal);
 
-    let refused: |dai|::DiscardCustodyState = |dai|::observe_discard_outcome(charged, |dai|::ABANDONED_OUTCOME_PROVIDER_REFUSED, 0u64, true);
+    let refused: |declarations_and_instance|::DiscardCustodyState = |declarations_and_instance|::observe_discard_outcome(
+        charged,
+        |declarations_and_instance|::ABANDONED_OUTCOME_PROVIDER_REFUSED,
+        0u64,
+        true
+    );
     require_true(refused.has_abandoned_call && refused.has_provider_refusal && refused.retained_bytes == 512u64);
 
-    let settled: |dai|::DiscardCustodyState = |dai|::observe_discard_outcome(refused, |dai|::ABANDONED_OUTCOME_SETTLED, 0u64, true);
+    let settled: |declarations_and_instance|::DiscardCustodyState = |declarations_and_instance|::observe_discard_outcome(
+        refused,
+        |declarations_and_instance|::ABANDONED_OUTCOME_SETTLED,
+        0u64,
+        true
+    );
     require_true(!settled.has_abandoned_call && settled.retained_bytes == 0u64 && !settled.has_charge_lease);
 
-    let parent_summary: |dai|::OutstandingCustodySummary = |dai|::OutstandingCustodySummary {
+    let parent_summary: |declarations_and_instance|::OutstandingCustodySummary = |declarations_and_instance|::OutstandingCustodySummary {
         provider_operation_count: 1u64,
         retained_bytes: 100u64,
         has_charge_refusal: false,
         has_provider_refusal: false
     };
-    let nested_summary: |dai|::OutstandingCustodySummary = |dai|::OutstandingCustodySummary {
+    let nested_summary: |declarations_and_instance|::OutstandingCustodySummary = |declarations_and_instance|::OutstandingCustodySummary {
         provider_operation_count: 2u64,
         retained_bytes: 250u64,
         has_charge_refusal: true,
         has_provider_refusal: false
     };
-    let merged: |dai|::OutstandingCustodySummary = |dai|::merge_nested_discard_custody(parent_summary, nested_summary);
+    let merged: |declarations_and_instance|::OutstandingCustodySummary = |declarations_and_instance|::merge_nested_discard_custody(
+        parent_summary,
+        nested_summary
+    );
     require_true(merged.provider_operation_count == 3u64 && merged.retained_bytes == 350u64 && merged.has_charge_refusal);
 }
 
@@ -97,7 +145,7 @@ public machine test_component_return_and_import_binding_contracts()
     satisfies InterpreterEmbeddingInstanceAndProgramTests::run
     crashes? Trap
 {
-    let valid_linear_return: |dai|::ComponentReturnCheckInput = |dai|::ComponentReturnCheckInput {
+    let valid_linear_return: |declarations_and_instance|::ComponentReturnCheckInput = |declarations_and_instance|::ComponentReturnCheckInput {
         instance_closed: false,
         instance_invoked: true,
         provider_matches: true,
@@ -106,7 +154,7 @@ public machine test_component_return_and_import_binding_contracts()
         live_claims_empty: true,
         affine_frontier_empty: true,
         has_normal_result: true,
-        result_kind: |dai|::RETURN_KIND_STRUCTURAL,
+        result_kind: |declarations_and_instance|::RETURN_KIND_STRUCTURAL,
         all_qualifications_admitted: true,
         projected_qualifications_empty: true,
         result_path_empty: true,
@@ -118,9 +166,9 @@ public machine test_component_return_and_import_binding_contracts()
         has_matching_host_atom: true,
         has_exposure_namespace: true
     };
-    require_true(|dai|::validate_component_return_contract(valid_linear_return) == |dai|::COMPONENT_RETURN_OK);
+    require_true(|declarations_and_instance|::validate_component_return_contract(valid_linear_return) == |declarations_and_instance|::COMPONENT_RETURN_OK);
 
-    let missing_transfer: |dai|::ComponentReturnCheckInput = |dai|::ComponentReturnCheckInput {
+    let missing_transfer: |declarations_and_instance|::ComponentReturnCheckInput = |declarations_and_instance|::ComponentReturnCheckInput {
         instance_closed: false,
         instance_invoked: true,
         provider_matches: true,
@@ -129,7 +177,7 @@ public machine test_component_return_and_import_binding_contracts()
         live_claims_empty: true,
         affine_frontier_empty: true,
         has_normal_result: true,
-        result_kind: |dai|::RETURN_KIND_STRUCTURAL,
+        result_kind: |declarations_and_instance|::RETURN_KIND_STRUCTURAL,
         all_qualifications_admitted: true,
         projected_qualifications_empty: true,
         result_path_empty: true,
@@ -141,9 +189,9 @@ public machine test_component_return_and_import_binding_contracts()
         has_matching_host_atom: false,
         has_exposure_namespace: true
     };
-    require_true(|dai|::validate_component_return_contract(missing_transfer) == |dai|::COMPONENT_RETURN_MISSING_STORAGE_TRANSFER);
+    require_true(|declarations_and_instance|::validate_component_return_contract(missing_transfer) == |declarations_and_instance|::COMPONENT_RETURN_MISSING_STORAGE_TRANSFER);
 
-    let valid_binding: |dai|::InstanceImportBindingCheck = |dai|::InstanceImportBindingCheck {
+    let valid_binding: |declarations_and_instance|::InstanceImportBindingCheck = |declarations_and_instance|::InstanceImportBindingCheck {
         instance_closed_or_discarded: false,
         declaration_exists: true,
         declaration_is_external_completion: false,
@@ -155,9 +203,9 @@ public machine test_component_return_and_import_binding_contracts()
         adapter_serves_contained: true,
         program_is_contained: true
     };
-    require_true(|dai|::validate_instance_import_binding(valid_binding) == |dai|::BIND_IMPORT_OK);
+    require_true(|declarations_and_instance|::validate_instance_import_binding(valid_binding) == |declarations_and_instance|::BIND_IMPORT_OK);
 
-    let uncontained_binding: |dai|::InstanceImportBindingCheck = |dai|::InstanceImportBindingCheck {
+    let uncontained_binding: |declarations_and_instance|::InstanceImportBindingCheck = |declarations_and_instance|::InstanceImportBindingCheck {
         instance_closed_or_discarded: false,
         declaration_exists: true,
         declaration_is_external_completion: false,
@@ -169,7 +217,7 @@ public machine test_component_return_and_import_binding_contracts()
         adapter_serves_contained: false,
         program_is_contained: true
     };
-    require_true(|dai|::validate_instance_import_binding(uncontained_binding) == |dai|::BIND_IMPORT_UNCONTAINED_ADAPTER);
+    require_true(|declarations_and_instance|::validate_instance_import_binding(uncontained_binding) == |declarations_and_instance|::BIND_IMPORT_UNCONTAINED_ADAPTER);
 }
 
 public machine test_call_observations_adapters_and_case_preservation()
@@ -178,82 +226,102 @@ public machine test_call_observations_adapters_and_case_preservation()
 {
     // 1. Parameter carrier index counting.
     let order: [u8; 5] = [
-        |coa|::PARAMETER_KIND_SCALAR,
-        |coa|::PARAMETER_KIND_STRUCTURAL,
-        |coa|::PARAMETER_KIND_SCALAR,
-        |coa|::PARAMETER_KIND_STRUCTURAL,
-        |coa|::PARAMETER_KIND_SCALAR
+        |call_observations_and_adapters|::PARAMETER_KIND_SCALAR,
+        |call_observations_and_adapters|::PARAMETER_KIND_STRUCTURAL,
+        |call_observations_and_adapters|::PARAMETER_KIND_SCALAR,
+        |call_observations_and_adapters|::PARAMETER_KIND_STRUCTURAL,
+        |call_observations_and_adapters|::PARAMETER_KIND_SCALAR
     ];
-    require_true(|coa|::count_prior_parameters_of_kind(@order[..], 3u64, |coa|::PARAMETER_KIND_STRUCTURAL) == 1u64);
-    require_true(|coa|::count_prior_parameters_of_kind(@order[..], 4u64, |coa|::PARAMETER_KIND_SCALAR) == 2u64);
+    require_true(|call_observations_and_adapters|::count_prior_parameters_of_kind(@order[..], 3u64, |call_observations_and_adapters|::PARAMETER_KIND_STRUCTURAL) == 1u64);
+    require_true(|call_observations_and_adapters|::count_prior_parameters_of_kind(@order[..], 4u64, |call_observations_and_adapters|::PARAMETER_KIND_SCALAR) == 2u64);
 
     // 2. Sorted selector uniqueness & O(log S + K) direct-call observation range lookup.
-    let selectors: [|coa|::CallObservationKey; 4] = [
-        |coa|::CallObservationKey {
+    let selectors: [|call_observations_and_adapters|::CallObservationKey; 4] = [
+        |call_observations_and_adapters|::CallObservationKey {
             caller_machine_id: 1u32,
             operation_id: 2u32,
             callee_machine_id: 10u32,
             argument_position: 0u32
         },
-        |coa|::CallObservationKey {
+        |call_observations_and_adapters|::CallObservationKey {
             caller_machine_id: 1u32,
             operation_id: 5u32,
             callee_machine_id: 20u32,
             argument_position: 0u32
         },
-        |coa|::CallObservationKey {
+        |call_observations_and_adapters|::CallObservationKey {
             caller_machine_id: 1u32,
             operation_id: 5u32,
             callee_machine_id: 20u32,
             argument_position: 2u32
         },
-        |coa|::CallObservationKey {
+        |call_observations_and_adapters|::CallObservationKey {
             caller_machine_id: 2u32,
             operation_id: 1u32,
             callee_machine_id: 30u32,
             argument_position: 1u32
         }
     ];
-    require_true(|coa|::validate_sorted_observation_selectors(false, @selectors[..]) == |coa|::OBSERVE_OK);
-    require_true(|coa|::validate_sorted_observation_selectors(true, @selectors[..]) == |coa|::OBSERVE_ERR_ALREADY_INSTALLED);
+    require_true(|call_observations_and_adapters|::validate_sorted_observation_selectors(false, @selectors[..]) == |call_observations_and_adapters|::OBSERVE_OK);
+    require_true(|call_observations_and_adapters|::validate_sorted_observation_selectors(true, @selectors[..]) == |call_observations_and_adapters|::OBSERVE_ERR_ALREADY_INSTALLED);
 
-    let duplicate_selectors: [|coa|::CallObservationKey; 2] = [selectors[1u64], selectors[1u64]];
-    require_true(|coa|::validate_sorted_observation_selectors(false, @duplicate_selectors[..]) == |coa|::OBSERVE_ERR_UNORDERED_OR_DUPLICATE);
+    let duplicate_selectors: [|call_observations_and_adapters|::CallObservationKey; 2] = [selectors[1u64], selectors[1u64]];
+    require_true(|call_observations_and_adapters|::validate_sorted_observation_selectors(false, @duplicate_selectors[..]) == |call_observations_and_adapters|::OBSERVE_ERR_UNORDERED_OR_DUPLICATE);
 
-    let empty_selectors: [|coa|::CallObservationKey; 0] = [];
-    require_true(|coa|::find_call_observation_range(@empty_selectors[..], 1u32, 2u32, 10u32).match_count == 0u64);
-    require_true(|coa|::find_call_observation_range(@selectors[..], 1u32, 1u32, 1u32).match_count == 0u64);
-    let first_range: |coa|::CallObservationRange = |coa|::find_call_observation_range(@selectors[..], 1u32, 2u32, 10u32);
+    let empty_selectors: [|call_observations_and_adapters|::CallObservationKey; 0] = [];
+    require_true(|call_observations_and_adapters|::find_call_observation_range(@empty_selectors[..], 1u32, 2u32, 10u32).match_count == 0u64);
+    require_true(|call_observations_and_adapters|::find_call_observation_range(@selectors[..], 1u32, 1u32, 1u32).match_count == 0u64);
+    let first_range: |call_observations_and_adapters|::CallObservationRange = |call_observations_and_adapters|::find_call_observation_range(
+        @selectors[..],
+        1u32,
+        2u32,
+        10u32
+    );
     require_true(first_range.start_index == 0u64 && first_range.match_count == 1u64);
-    let hit_range: |coa|::CallObservationRange = |coa|::find_call_observation_range(@selectors[..], 1u32, 5u32, 20u32);
+    let hit_range: |call_observations_and_adapters|::CallObservationRange = |call_observations_and_adapters|::find_call_observation_range(
+        @selectors[..],
+        1u32,
+        5u32,
+        20u32
+    );
     require_true(hit_range.start_index == 1u64 && hit_range.match_count == 2u64);
-    let miss_range: |coa|::CallObservationRange = |coa|::find_call_observation_range(@selectors[..], 1u32, 4u32, 20u32);
+    let miss_range: |call_observations_and_adapters|::CallObservationRange = |call_observations_and_adapters|::find_call_observation_range(
+        @selectors[..],
+        1u32,
+        4u32,
+        20u32
+    );
     require_true(miss_range.match_count == 0u64);
-    require_true(|coa|::find_call_observation_range(@selectors[..], 9u32, 1u32, 1u32).match_count == 0u64);
+    require_true(|call_observations_and_adapters|::find_call_observation_range(@selectors[..], 9u32, 1u32, 1u32).match_count == 0u64);
 
     // 3. Observation storage charge accounting.
-    let charge_ok: |coa|::ObservationChargeResult = |coa|::compute_observation_storage_charge(5u64, 64u64, 48u64, 80u64);
-    require_true(charge_ok.status == |coa|::OBSERVE_OK && charge_ok.cells == 7u64 && charge_ok.bytes == 512u64);
-    require_true(|coa|::compute_observation_storage_charge(18446744073709551614u64, 64u64, 48u64, 80u64).status == |coa|::OBSERVE_ERR_CHARGE_OVERFLOW);
+    let charge_ok: |call_observations_and_adapters|::ObservationChargeResult = |call_observations_and_adapters|::compute_observation_storage_charge(
+        5u64,
+        64u64,
+        48u64,
+        80u64
+    );
+    require_true(charge_ok.status == |call_observations_and_adapters|::OBSERVE_OK && charge_ok.cells == 7u64 && charge_ok.bytes == 512u64);
+    require_true(|call_observations_and_adapters|::compute_observation_storage_charge(18446744073709551614u64, 64u64, 48u64, 80u64).status == |call_observations_and_adapters|::OBSERVE_ERR_CHARGE_OVERFLOW);
 
     // 4. Plain import adapter admission & argument type matching.
-    require_true(|coa|::admit_plain_import_adapter(true, 0u64, true, true, false) == |coa|::ADAPTER_OK);
-    require_true(|coa|::admit_plain_import_adapter(false, 0u64, true, true, false) == |coa|::ADAPTER_ERR_EXTERNAL_COMPLETION);
-    require_true(|coa|::admit_plain_import_adapter(true, 1u64, true, true, false) == |coa|::ADAPTER_ERR_STRUCTURAL_PARAMETERS);
-    require_true(|coa|::admit_plain_import_adapter(true, 0u64, false, true, false) == |coa|::ADAPTER_ERR_RESULT_KIND);
+    require_true(|call_observations_and_adapters|::admit_plain_import_adapter(true, 0u64, true, true, false) == |call_observations_and_adapters|::ADAPTER_OK);
+    require_true(|call_observations_and_adapters|::admit_plain_import_adapter(false, 0u64, true, true, false) == |call_observations_and_adapters|::ADAPTER_ERR_EXTERNAL_COMPLETION);
+    require_true(|call_observations_and_adapters|::admit_plain_import_adapter(true, 1u64, true, true, false) == |call_observations_and_adapters|::ADAPTER_ERR_STRUCTURAL_PARAMETERS);
+    require_true(|call_observations_and_adapters|::admit_plain_import_adapter(true, 0u64, false, true, false) == |call_observations_and_adapters|::ADAPTER_ERR_RESULT_KIND);
 
     let expected_types: [u32; 2] = [10u32, 20u32];
     let actual_ok: [u32; 2] = [10u32, 20u32];
     let actual_bad: [u32; 2] = [10u32, 21u32];
-    require_true(|coa|::check_adapter_scalar_arguments(@expected_types[..], @actual_ok[..]));
-    require_true(!|coa|::check_adapter_scalar_arguments(@expected_types[..], @actual_bad[..]));
+    require_true(|call_observations_and_adapters|::check_adapter_scalar_arguments(@expected_types[..], @actual_ok[..]));
+    require_true(!|call_observations_and_adapters|::check_adapter_scalar_arguments(@expected_types[..], @actual_bad[..]));
 
     // 5. Normal inactive case-preservation guard.
-    let unsafe_transition: [|coa|::InactiveQualificationStep; 1] = [|coa|::InactiveQualificationStep { expected_case_id: 2u32, actual_case_id: 1u32, returned_case_id: 2u32 }];
-    require_true(|coa|::validate_inactive_case_preservation_path(@unsafe_transition[..]) == |coa|::CASE_PRESERVE_ERR_ESTABLISHES_UNCAPTURED);
+    let unsafe_transition: [|call_observations_and_adapters|::InactiveQualificationStep; 1] = [|call_observations_and_adapters|::InactiveQualificationStep { expected_case_id: 2u32, actual_case_id: 1u32, returned_case_id: 2u32 }];
+    require_true(|call_observations_and_adapters|::validate_inactive_case_preservation_path(@unsafe_transition[..]) == |call_observations_and_adapters|::CASE_PRESERVE_ERR_ESTABLISHES_UNCAPTURED);
 
-    let safe_unchanged: [|coa|::InactiveQualificationStep; 1] = [|coa|::InactiveQualificationStep { expected_case_id: 2u32, actual_case_id: 1u32, returned_case_id: 1u32 }];
-    require_true(|coa|::validate_inactive_case_preservation_path(@safe_unchanged[..]) == |coa|::CASE_PRESERVE_OK);
+    let safe_unchanged: [|call_observations_and_adapters|::InactiveQualificationStep; 1] = [|call_observations_and_adapters|::InactiveQualificationStep { expected_case_id: 2u32, actual_case_id: 1u32, returned_case_id: 1u32 }];
+    require_true(|call_observations_and_adapters|::validate_inactive_case_preservation_path(@safe_unchanged[..]) == |call_observations_and_adapters|::CASE_PRESERVE_OK);
 }
 
 public machine test_borrowed_entry_lookup_across_owned_arguments()
@@ -264,29 +332,50 @@ public machine test_borrowed_entry_lookup_across_owned_arguments()
     require_true(returned(@indices[..], 0u32).borrowed_entry_handle == 1u64);
     require_true(returned(@indices[..], 2u32).borrowed_entry_handle == 2u64);
     require_true(returned(@indices[..], 5u32).borrowed_entry_handle == 3u64);
-    require_true(returned(@indices[..], 1u32).status == |sobs|::OBS_ERR_NOT_BORROWED_ENTRY_ARGUMENT);
+    require_true(returned(@indices[..], 1u32).status == |storage_observation|::OBS_ERR_NOT_BORROWED_ENTRY_ARGUMENT);
     require_true(returned(@indices[..], 4u32).borrowed_entry_handle == 0u64);
-    require_true(returned(@indices[..], 4294967295u32).status == |sobs|::OBS_ERR_NOT_BORROWED_ENTRY_ARGUMENT);
-    require_true(returned(@indices[0u64..0u64], 0u32).status == |sobs|::OBS_ERR_NOT_BORROWED_ENTRY_ARGUMENT);
+    require_true(returned(@indices[..], 4294967295u32).status == |storage_observation|::OBS_ERR_NOT_BORROWED_ENTRY_ARGUMENT);
+    require_true(returned(@indices[0u64..0u64], 0u32).status == |storage_observation|::OBS_ERR_NOT_BORROWED_ENTRY_ARGUMENT);
     require_true(returned(@indices[1u64..], 0u32).borrowed_entry_handle == 0u64);
 
-    let pending: |sobs|::ObservationRootAdmitResult = |sobs|::admit_observation_root(
+    let pending: |storage_observation|::ObservationRootAdmitResult = |storage_observation|::admit_observation_root(
         false,
-        |sobs|::OBS_ROOT_ARGUMENT_AT_HOST_CALL,
-        |sobs|::EXECUTION_RESULT_NONE,
+        |storage_observation|::OBS_ROOT_ARGUMENT_AT_HOST_CALL,
+        |storage_observation|::EXECUTION_RESULT_NONE,
         true,
         @indices[..],
         5u32
     );
-    require_true(pending.status == |sobs|::OBS_OK && pending.borrowed_entry_handle == 3u64);
-    require_true(|sobs|::admit_observation_root(false, |sobs|::OBS_ROOT_ARGUMENT_AT_HOST_CALL, |sobs|::EXECUTION_RESULT_NONE, true, @indices[..], 1u32).status == |sobs|::OBS_ERR_NOT_BORROWED_ENTRY_ARGUMENT);
-    require_true(|sobs|::admit_observation_root(false, |sobs|::OBS_ROOT_RETURNED_ARGUMENT, |sobs|::EXECUTION_RESULT_NONE, false, @indices[..], 1u32).status == |sobs|::OBS_ERR_NORMAL_RETURN_REQUIRED);
+    require_true(pending.status == |storage_observation|::OBS_OK && pending.borrowed_entry_handle == 3u64);
+    require_true(|storage_observation|::admit_observation_root(
+        false,
+        |storage_observation|::OBS_ROOT_ARGUMENT_AT_HOST_CALL,
+        |storage_observation|::EXECUTION_RESULT_NONE,
+        true,
+        @indices[..],
+        1u32
+    ).status == |storage_observation|::OBS_ERR_NOT_BORROWED_ENTRY_ARGUMENT);
+    require_true(|storage_observation|::admit_observation_root(
+        false,
+        |storage_observation|::OBS_ROOT_RETURNED_ARGUMENT,
+        |storage_observation|::EXECUTION_RESULT_NONE,
+        false,
+        @indices[..],
+        1u32
+    ).status == |storage_observation|::OBS_ERR_NORMAL_RETURN_REQUIRED);
 
     machine returned(
         indices: @[u32],
         argument_index: u32
-    ) -> |sobs|::ObservationRootAdmitResult {
-        |sobs|::admit_observation_root(false, |sobs|::OBS_ROOT_RETURNED_ARGUMENT, |sobs|::EXECUTION_RESULT_UNIT, false, indices, argument_index)
+    ) -> |storage_observation|::ObservationRootAdmitResult {
+        |storage_observation|::admit_observation_root(
+            false,
+            |storage_observation|::OBS_ROOT_RETURNED_ARGUMENT,
+            |storage_observation|::EXECUTION_RESULT_UNIT,
+            false,
+            indices,
+            argument_index
+        )
     }
 }
 
@@ -296,43 +385,64 @@ public machine test_storage_observation_roots_walker_and_array_offsets()
 {
     let borrowed: [u32; 2] = [0u32, 1u32];
     // 1. Observation root admission across closed, pending host call, and return kinds.
-    require_true(|sobs|::admit_observation_root(true, |sobs|::OBS_ROOT_RESULT, |sobs|::EXECUTION_RESULT_STRUCTURAL, false, @borrowed[..], 0u32).status == |sobs|::OBS_ERR_CLOSED);
-    let returned: |sobs|::ObservationRootAdmitResult = |sobs|::admit_observation_root(
+    require_true(|storage_observation|::admit_observation_root(
+        true,
+        |storage_observation|::OBS_ROOT_RESULT,
+        |storage_observation|::EXECUTION_RESULT_STRUCTURAL,
         false,
-        |sobs|::OBS_ROOT_RETURNED_ARGUMENT,
-        |sobs|::EXECUTION_RESULT_UNIT,
+        @borrowed[..],
+        0u32
+    ).status == |storage_observation|::OBS_ERR_CLOSED);
+    let returned: |storage_observation|::ObservationRootAdmitResult = |storage_observation|::admit_observation_root(
+        false,
+        |storage_observation|::OBS_ROOT_RETURNED_ARGUMENT,
+        |storage_observation|::EXECUTION_RESULT_UNIT,
         false,
         @borrowed[..],
         1u32
     );
-    require_true(returned.status == |sobs|::OBS_OK && returned.borrowed_entry_handle == 2u64 && returned.cursor_target_kind == |sobs|::CURSOR_TARGET_BORROWED_ARGUMENT);
-    require_true(|sobs|::admit_observation_root(false, |sobs|::OBS_ROOT_ARGUMENT_AT_HOST_CALL, |sobs|::EXECUTION_RESULT_NONE, false, @borrowed[..], 2u32).status == |sobs|::OBS_ERR_PENDING_HOST_COMPUTATION_REQUIRED);
-    let fallback_ok: |sobs|::ObservationRootAdmitResult = |sobs|::admit_observation_root(
+    require_true(returned.status == |storage_observation|::OBS_OK && returned.borrowed_entry_handle == 2u64 && returned.cursor_target_kind == |storage_observation|::CURSOR_TARGET_BORROWED_ARGUMENT);
+    require_true(|storage_observation|::admit_observation_root(
         false,
-        |sobs|::OBS_ROOT_RESULT,
-        |sobs|::EXECUTION_RESULT_SCALAR_ARRAY,
+        |storage_observation|::OBS_ROOT_ARGUMENT_AT_HOST_CALL,
+        |storage_observation|::EXECUTION_RESULT_NONE,
+        false,
+        @borrowed[..],
+        2u32
+    ).status == |storage_observation|::OBS_ERR_PENDING_HOST_COMPUTATION_REQUIRED);
+    let fallback_ok: |storage_observation|::ObservationRootAdmitResult = |storage_observation|::admit_observation_root(
+        false,
+        |storage_observation|::OBS_ROOT_RESULT,
+        |storage_observation|::EXECUTION_RESULT_SCALAR_ARRAY,
         false,
         @borrowed[..],
         0u32
     );
-    require_true(fallback_ok.status == |sobs|::OBS_OK && fallback_ok.borrowed_entry_handle == 0u64 && fallback_ok.cursor_target_kind == |sobs|::CURSOR_TARGET_RESULT_FALLBACK);
-    require_true(|sobs|::admit_observation_root(false, |sobs|::OBS_ROOT_RESULT, |sobs|::EXECUTION_RESULT_SCALAR, false, @borrowed[..], 0u32).status == |sobs|::OBS_ERR_NOT_STRUCTURAL_RESULT);
+    require_true(fallback_ok.status == |storage_observation|::OBS_OK && fallback_ok.borrowed_entry_handle == 0u64 && fallback_ok.cursor_target_kind == |storage_observation|::CURSOR_TARGET_RESULT_FALLBACK);
+    require_true(|storage_observation|::admit_observation_root(
+        false,
+        |storage_observation|::OBS_ROOT_RESULT,
+        |storage_observation|::EXECUTION_RESULT_SCALAR,
+        false,
+        @borrowed[..],
+        0u32
+    ).status == |storage_observation|::OBS_ERR_NOT_STRUCTURAL_RESULT);
 
     // 2. Direct walker eligibility & root-scoped byte-storage detection.
-    let owners: [|sobs|::LiveOwnerEntry; 2] = [
-        |sobs|::LiveOwnerEntry {
+    let owners: [|storage_observation|::LiveOwnerEntry; 2] = [
+        |storage_observation|::LiveOwnerEntry {
             opaque_identity: 10u64,
             path_fingerprint: 1u64,
             structural_type_id: 5u64
         },
-        |sobs|::LiveOwnerEntry {
+        |storage_observation|::LiveOwnerEntry {
             opaque_identity: 20u64,
             path_fingerprint: 2u64,
             structural_type_id: 6u64
         }
     ];
     let other_byte_storage: [u64; 1] = [20u64];
-    let walker_clean: |sobs|::DirectWalkerEligibility = |sobs|::evaluate_direct_walker_eligibility(
+    let walker_clean: |storage_observation|::DirectWalkerEligibility = |storage_observation|::evaluate_direct_walker_eligibility(
         5u64,
         5u64,
         false,
@@ -348,7 +458,7 @@ public machine test_storage_observation_roots_walker_and_array_offsets()
     require_true(walker_clean.eligible && !walker_clean.root_has_byte_storage);
 
     let same_byte_storage: [u64; 1] = [10u64];
-    let walker_with_bytes: |sobs|::DirectWalkerEligibility = |sobs|::evaluate_direct_walker_eligibility(
+    let walker_with_bytes: |storage_observation|::DirectWalkerEligibility = |storage_observation|::evaluate_direct_walker_eligibility(
         5u64,
         5u64,
         false,
@@ -363,19 +473,19 @@ public machine test_storage_observation_roots_walker_and_array_offsets()
     );
     require_true(walker_with_bytes.eligible && walker_with_bytes.root_has_byte_storage);
 
-    let conflicting_owners: [|sobs|::LiveOwnerEntry; 2] = [
-        |sobs|::LiveOwnerEntry {
+    let conflicting_owners: [|storage_observation|::LiveOwnerEntry; 2] = [
+        |storage_observation|::LiveOwnerEntry {
             opaque_identity: 10u64,
             path_fingerprint: 1u64,
             structural_type_id: 5u64
         },
-        |sobs|::LiveOwnerEntry {
+        |storage_observation|::LiveOwnerEntry {
             opaque_identity: 10u64,
             path_fingerprint: 9u64,
             structural_type_id: 5u64
         }
     ];
-    require_true(!|sobs|::evaluate_direct_walker_eligibility(
+    require_true(!|storage_observation|::evaluate_direct_walker_eligibility(
         5u64,
         5u64,
         false,
@@ -392,37 +502,67 @@ public machine test_storage_observation_roots_walker_and_array_offsets()
     // 3. Walker scalar field validation & descriptor home check.
     let unique_fields: [u64; 3] = [1u64, 2u64, 3u64];
     let duplicate_fields: [u64; 3] = [1u64, 2u64, 2u64];
-    require_true(|sobs|::validate_walker_scalar_field_observation(false, |sobs|::OBS_FIELD_SCALAR, false, @unique_fields[..], 3u64, 2u64, true) == |sobs|::OBS_OK);
-    require_true(|sobs|::validate_walker_scalar_field_observation(false, |sobs|::OBS_FIELD_SCALAR, false, @duplicate_fields[..], 3u64, 2u64, true) == |sobs|::OBS_ERR_MALFORMED);
-    require_true(|sobs|::validate_walker_scalar_field_observation(false, |sobs|::OBS_FIELD_ATOMIC, false, @unique_fields[..], 3u64, 2u64, true) == |sobs|::OBS_ERR_UNKNOWN_PATH);
+    require_true(|storage_observation|::validate_walker_scalar_field_observation(
+        false,
+        |storage_observation|::OBS_FIELD_SCALAR,
+        false,
+        @unique_fields[..],
+        3u64,
+        2u64,
+        true
+    ) == |storage_observation|::OBS_OK);
+    require_true(|storage_observation|::validate_walker_scalar_field_observation(
+        false,
+        |storage_observation|::OBS_FIELD_SCALAR,
+        false,
+        @duplicate_fields[..],
+        3u64,
+        2u64,
+        true
+    ) == |storage_observation|::OBS_ERR_MALFORMED);
+    require_true(|storage_observation|::validate_walker_scalar_field_observation(
+        false,
+        |storage_observation|::OBS_FIELD_ATOMIC,
+        false,
+        @unique_fields[..],
+        3u64,
+        2u64,
+        true
+    ) == |storage_observation|::OBS_ERR_UNKNOWN_PATH);
 
-    require_true(|sobs|::validate_byte_view_descriptor_home(true, true, true, true, true, true, false, false, false) == |sobs|::OBS_OK);
-    require_true(|sobs|::validate_byte_view_descriptor_home(false, false, true, true, true, true, true, true, true) == |sobs|::OBS_OK);
-    require_true(|sobs|::validate_byte_view_descriptor_home(false, false, true, true, true, true, true, false, true) == |sobs|::OBS_ERR_MALFORMED);
+    require_true(|storage_observation|::validate_byte_view_descriptor_home(true, true, true, true, true, true, false, false, false) == |storage_observation|::OBS_OK);
+    require_true(|storage_observation|::validate_byte_view_descriptor_home(false, false, true, true, true, true, true, true, true) == |storage_observation|::OBS_OK);
+    require_true(|storage_observation|::validate_byte_view_descriptor_home(false, false, true, true, true, true, true, false, true) == |storage_observation|::OBS_ERR_MALFORMED);
 
     // 4. Sum-case path observation & multi-dimensional scalar array offset projection.
-    require_true(|sobs|::validate_case_observation_path(true, 3u32, 0u64, false, 0u32, false, false, false) == |sobs|::OBS_OK);
-    require_true(|sobs|::validate_case_observation_path(true, 3u32, 2u64, true, 3u32, true, true, true) == |sobs|::OBS_OK);
-    require_true(|sobs|::validate_case_observation_path(true, 3u32, 2u64, true, 4u32, true, true, true) == |sobs|::OBS_ERR_UNKNOWN_PATH);
+    require_true(|storage_observation|::validate_case_observation_path(true, 3u32, 0u64, false, 0u32, false, false, false) == |storage_observation|::OBS_OK);
+    require_true(|storage_observation|::validate_case_observation_path(true, 3u32, 2u64, true, 3u32, true, true, true) == |storage_observation|::OBS_OK);
+    require_true(|storage_observation|::validate_case_observation_path(true, 3u32, 2u64, true, 4u32, true, true, true) == |storage_observation|::OBS_ERR_UNKNOWN_PATH);
 
     // 3 x 4 array (12 elements), path [2, 1] -> offset 2*4 + 1 = 9.
-    let array_steps: [|sobs|::ArrayDimensionStep; 2] = [
-        |sobs|::ArrayDimensionStep {
+    let array_steps: [|storage_observation|::ArrayDimensionStep; 2] = [
+        |storage_observation|::ArrayDimensionStep {
             index_value: 2u64,
             dimension_length: 3u64,
             segment_is_fixed_index: true,
             shape_is_literal_fixed_array: true
         },
-        |sobs|::ArrayDimensionStep {
+        |storage_observation|::ArrayDimensionStep {
             index_value: 1u64,
             dimension_length: 4u64,
             segment_is_fixed_index: true,
             shape_is_literal_fixed_array: true
         }
     ];
-    let offset_ok: |sobs|::ArrayOffsetResult = |sobs|::compute_scalar_array_observation_offset(12u64, @array_steps[..], 2u64, true, true);
-    require_true(offset_ok.status == |sobs|::OBS_OK && offset_ok.linear_offset == 9u64);
-    require_true(|sobs|::compute_scalar_array_observation_offset(12u64, @array_steps[..], 1u64, true, true).status == |sobs|::OBS_ERR_MALFORMED);
+    let offset_ok: |storage_observation|::ArrayOffsetResult = |storage_observation|::compute_scalar_array_observation_offset(
+        12u64,
+        @array_steps[..],
+        2u64,
+        true,
+        true
+    );
+    require_true(offset_ok.status == |storage_observation|::OBS_OK && offset_ok.linear_offset == 9u64);
+    require_true(|storage_observation|::compute_scalar_array_observation_offset(12u64, @array_steps[..], 1u64, true, true).status == |storage_observation|::OBS_ERR_MALFORMED);
 }
 
 public machine test_program_execution_supplies_preparation_and_readiness()
@@ -430,7 +570,7 @@ public machine test_program_execution_supplies_preparation_and_readiness()
     crashes? Trap
 {
     // 1. Fail-fast runtime supply admission & external supply selection.
-    let valid_supply_req: |pexec|::RuntimeSupplyRequestCheck = |pexec|::RuntimeSupplyRequestCheck {
+    let valid_supply_request: |pexec|::RuntimeSupplyRequestCheck = |pexec|::RuntimeSupplyRequestCheck {
         has_installation: true,
         installation_identity_matches: true,
         has_target_machines: true,
@@ -443,9 +583,9 @@ public machine test_program_execution_supplies_preparation_and_readiness()
         layouts_accept_program_and_target: true,
         all_layout_machines_exist: true
     };
-    require_true(|pexec|::admit_runtime_supply_request(valid_supply_req) == |pexec|::EXEC_OK);
+    require_true(|pexec|::admit_runtime_supply_request(valid_supply_request) == |pexec|::EXEC_OK);
 
-    let bad_x86_req: |pexec|::RuntimeSupplyRequestCheck = |pexec|::RuntimeSupplyRequestCheck {
+    let bad_x86_request: |pexec|::RuntimeSupplyRequestCheck = |pexec|::RuntimeSupplyRequestCheck {
         has_installation: true,
         installation_identity_matches: true,
         has_target_machines: true,
@@ -458,7 +598,7 @@ public machine test_program_execution_supplies_preparation_and_readiness()
         layouts_accept_program_and_target: true,
         all_layout_machines_exist: true
     };
-    require_true(|pexec|::admit_runtime_supply_request(bad_x86_req) == |pexec|::EXEC_ERR_UNSUPPORTED_VARIANT);
+    require_true(|pexec|::admit_runtime_supply_request(bad_x86_request) == |pexec|::EXEC_ERR_UNSUPPORTED_VARIANT);
 
     let numeric_host_import: |pexec|::ExternalSupplySelectionCheck = |pexec|::ExternalSupplySelectionCheck {
         declaration_exists: true,
@@ -594,66 +734,90 @@ public machine test_program_execution_supplies_preparation_and_readiness()
     require_true(|pexec|::validate_issued_layout_target_arguments(true, true, @dup_layouts[..], 2u64) == |pexec|::EXEC_ERR_UNSUPPORTED_VARIANT);
 
     // 5. O(depth * log T) ProgramDeclarations::scalar_array_leaf_shape over base + replacement overlays.
-    let base_types: [|dai|::StructuralArrayTypeEntry; 4] = [
-        |dai|::StructuralArrayTypeEntry {
+    let base_types: [|declarations_and_instance|::StructuralArrayTypeEntry; 4] = [
+        |declarations_and_instance|::StructuralArrayTypeEntry {
             type_id: 1u64,
-            shape_kind: |dai|::TYPE_SHAPE_PRIMITIVE_SCALAR,
+            shape_kind: |declarations_and_instance|::TYPE_SHAPE_PRIMITIVE_SCALAR,
             element_type_id: 0u64,
             literal_length: 0u64,
             scalar_type_id: 8u32
         },
-        |dai|::StructuralArrayTypeEntry {
+        |declarations_and_instance|::StructuralArrayTypeEntry {
             type_id: 2u64,
-            shape_kind: |dai|::TYPE_SHAPE_FIXED_ARRAY_LITERAL,
+            shape_kind: |declarations_and_instance|::TYPE_SHAPE_FIXED_ARRAY_LITERAL,
             element_type_id: 1u64,
             literal_length: 4u64,
             scalar_type_id: 0u32
         },
-        |dai|::StructuralArrayTypeEntry {
+        |declarations_and_instance|::StructuralArrayTypeEntry {
             type_id: 3u64,
-            shape_kind: |dai|::TYPE_SHAPE_FIXED_ARRAY_LITERAL,
+            shape_kind: |declarations_and_instance|::TYPE_SHAPE_FIXED_ARRAY_LITERAL,
             element_type_id: 2u64,
             literal_length: 3u64,
             scalar_type_id: 0u32
         },
-        |dai|::StructuralArrayTypeEntry {
+        |declarations_and_instance|::StructuralArrayTypeEntry {
             type_id: 4u64,
-            shape_kind: |dai|::TYPE_SHAPE_FIXED_ARRAY_LITERAL,
+            shape_kind: |declarations_and_instance|::TYPE_SHAPE_FIXED_ARRAY_LITERAL,
             element_type_id: 3u64,
             literal_length: 0u64,
             scalar_type_id: 0u32
         }
     ];
-    let replacement_types: [|dai|::StructuralArrayTypeEntry; 1] = [|dai|::StructuralArrayTypeEntry { type_id: 2u64, shape_kind: |dai|::TYPE_SHAPE_FIXED_ARRAY_LITERAL, element_type_id: 1u64, literal_length: 5u64, scalar_type_id: 0u32 }];
-    let shape_base: |dai|::ScalarArrayLeafShapeResult = |dai|::resolve_scalar_array_leaf_shape(@base_types[..], 4u64, @replacement_types[..], 0u64, 3u64);
+    let replacement_types: [|declarations_and_instance|::StructuralArrayTypeEntry; 1] = [|declarations_and_instance|::StructuralArrayTypeEntry { type_id: 2u64, shape_kind: |declarations_and_instance|::TYPE_SHAPE_FIXED_ARRAY_LITERAL, element_type_id: 1u64, literal_length: 5u64, scalar_type_id: 0u32 }];
+    let shape_base: |declarations_and_instance|::ScalarArrayLeafShapeResult = |declarations_and_instance|::resolve_scalar_array_leaf_shape(
+        @base_types[..],
+        4u64,
+        @replacement_types[..],
+        0u64,
+        3u64
+    );
     require_true(shape_base.found && shape_base.scalar_type_id == 8u32 && shape_base.total_leaf_count == 12u64);
 
-    let shape_replaced: |dai|::ScalarArrayLeafShapeResult = |dai|::resolve_scalar_array_leaf_shape(@base_types[..], 4u64, @replacement_types[..], 1u64, 3u64);
+    let shape_replaced: |declarations_and_instance|::ScalarArrayLeafShapeResult = |declarations_and_instance|::resolve_scalar_array_leaf_shape(
+        @base_types[..],
+        4u64,
+        @replacement_types[..],
+        1u64,
+        3u64
+    );
     require_true(shape_replaced.found && shape_replaced.scalar_type_id == 8u32 && shape_replaced.total_leaf_count == 15u64);
 
-    let shape_empty: |dai|::ScalarArrayLeafShapeResult = |dai|::resolve_scalar_array_leaf_shape(@base_types[..], 4u64, @replacement_types[..], 0u64, 4u64);
+    let shape_empty: |declarations_and_instance|::ScalarArrayLeafShapeResult = |declarations_and_instance|::resolve_scalar_array_leaf_shape(
+        @base_types[..],
+        4u64,
+        @replacement_types[..],
+        0u64,
+        4u64
+    );
     require_true(shape_empty.found && shape_empty.scalar_type_id == 8u32 && shape_empty.total_leaf_count == 0u64);
 
-    require_true(!|dai|::resolve_scalar_array_leaf_shape(@base_types[..], 4u64, @replacement_types[..], 0u64, 1u64).found);
-    require_true(!|dai|::resolve_scalar_array_leaf_shape(@base_types[..], 4u64, @replacement_types[..], 1u64, 0u64).found);
-    require_true(!|dai|::resolve_scalar_array_leaf_shape(@base_types[..], 4u64, @replacement_types[..], 1u64, 99u64).found);
+    require_true(!|declarations_and_instance|::resolve_scalar_array_leaf_shape(@base_types[..], 4u64, @replacement_types[..], 0u64, 1u64).found);
+    require_true(!|declarations_and_instance|::resolve_scalar_array_leaf_shape(@base_types[..], 4u64, @replacement_types[..], 1u64, 0u64).found);
+    require_true(!|declarations_and_instance|::resolve_scalar_array_leaf_shape(@base_types[..], 4u64, @replacement_types[..], 1u64, 99u64).found);
 
     // 6. O(N + R) lockstep declaration overlay sweep (`ProgramDeclarations::values`).
-    let overlay_base: [|dai|::DeclarationEntry; 4] = [
-        |dai|::DeclarationEntry { declaration_id: 2u64, payload_revision: 10u64 },
-        |dai|::DeclarationEntry { declaration_id: 4u64, payload_revision: 20u64 },
-        |dai|::DeclarationEntry { declaration_id: 6u64, payload_revision: 30u64 },
-        |dai|::DeclarationEntry { declaration_id: 8u64, payload_revision: 40u64 }
+    let overlay_base: [|declarations_and_instance|::DeclarationEntry; 4] = [
+        |declarations_and_instance|::DeclarationEntry { declaration_id: 2u64, payload_revision: 10u64 },
+        |declarations_and_instance|::DeclarationEntry { declaration_id: 4u64, payload_revision: 20u64 },
+        |declarations_and_instance|::DeclarationEntry { declaration_id: 6u64, payload_revision: 30u64 },
+        |declarations_and_instance|::DeclarationEntry { declaration_id: 8u64, payload_revision: 40u64 }
     ];
-    let overlay_replacements: [|dai|::DeclarationEntry; 5] = [
-        |dai|::DeclarationEntry { declaration_id: 1u64, payload_revision: 101u64 },
-        |dai|::DeclarationEntry { declaration_id: 4u64, payload_revision: 204u64 },
-        |dai|::DeclarationEntry { declaration_id: 5u64, payload_revision: 105u64 },
-        |dai|::DeclarationEntry { declaration_id: 8u64, payload_revision: 208u64 },
-        |dai|::DeclarationEntry { declaration_id: 10u64, payload_revision: 110u64 }
+    let overlay_replacements: [|declarations_and_instance|::DeclarationEntry; 5] = [
+        |declarations_and_instance|::DeclarationEntry { declaration_id: 1u64, payload_revision: 101u64 },
+        |declarations_and_instance|::DeclarationEntry { declaration_id: 4u64, payload_revision: 204u64 },
+        |declarations_and_instance|::DeclarationEntry { declaration_id: 5u64, payload_revision: 105u64 },
+        |declarations_and_instance|::DeclarationEntry { declaration_id: 8u64, payload_revision: 208u64 },
+        |declarations_and_instance|::DeclarationEntry { declaration_id: 10u64, payload_revision: 110u64 }
     ];
-    mutable merged_values: [|dai|::DeclarationEntry; 4] = overlay_base;
-    let merged_count: u64 = |dai|::collect_declaration_values_lockstep(@overlay_base[..], 4u64, @overlay_replacements[..], 5u64, @mutable merged_values[..]);
+    mutable merged_values: [|declarations_and_instance|::DeclarationEntry; 4] = overlay_base;
+    let merged_count: u64 = |declarations_and_instance|::collect_declaration_values_lockstep(
+        @overlay_base[..],
+        4u64,
+        @overlay_replacements[..],
+        5u64,
+        @mutable merged_values[..]
+    );
     require_true(merged_count == 4u64);
     require_true(merged_values[0u64].declaration_id == 2u64 && merged_values[0u64].payload_revision == 10u64);
     require_true(merged_values[1u64].declaration_id == 4u64 && merged_values[1u64].payload_revision == 204u64);
@@ -665,84 +829,103 @@ public machine test_instance_errors_and_sponsor_exhaustion_chain()
     satisfies InterpreterEmbeddingInstanceAndProgramTests::run
     crashes? Trap
 {
-    let dup_rej: |ierr|::BindingRejectionRecord = |ierr|::binding_rejection_for_boundary(|ierr|::BIND_REJ_DUPLICATE_BINDING, 7u64);
-    let closed_rej: |ierr|::BindingRejectionRecord = |ierr|::binding_rejection_instance_closed();
-    require_true(|ierr|::binding_rejection_is_valid(dup_rej) && dup_rej.boundary_id == 7u64);
-    require_true(|ierr|::binding_rejection_is_valid(closed_rej) && !closed_rej.has_boundary);
-    require_true(|ierr|::instance_close_check(0u64) == |ierr|::CLOSE_ERR_OK);
-    require_true(|ierr|::instance_close_check(2u64) == |ierr|::CLOSE_ERR_BUSY);
+    let dup_rej: |instance_errors|::BindingRejectionRecord = |instance_errors|::binding_rejection_for_boundary(
+        |instance_errors|::BIND_REJ_DUPLICATE_BINDING,
+        7u64
+    );
+    let closed_rej: |instance_errors|::BindingRejectionRecord = |instance_errors|::binding_rejection_instance_closed();
+    require_true(|instance_errors|::binding_rejection_is_valid(dup_rej) && dup_rej.boundary_id == 7u64);
+    require_true(|instance_errors|::binding_rejection_is_valid(closed_rej) && !closed_rej.has_boundary);
+    require_true(|instance_errors|::instance_close_check(0u64) == |instance_errors|::CLOSE_ERR_OK);
+    require_true(|instance_errors|::instance_close_check(2u64) == |instance_errors|::CLOSE_ERR_BUSY);
 
-    let discarded_err: |ierr|::InstanceErrorSummary = |ierr|::InstanceErrorSummary {
-        kind: |ierr|::INST_ERR_DISCARDED,
+    let discarded_error: |instance_errors|::InstanceErrorSummary = |instance_errors|::InstanceErrorSummary {
+        kind: |instance_errors|::INST_ERR_DISCARDED,
         missing_count: 0u64,
         cause_code: 0u32
     };
-    let exec_err: |ierr|::InstanceErrorSummary = |ierr|::InstanceErrorSummary {
-        kind: |ierr|::INST_ERR_EXECUTION,
+    let exec_error: |instance_errors|::InstanceErrorSummary = |instance_errors|::InstanceErrorSummary {
+        kind: |instance_errors|::INST_ERR_EXECUTION,
         missing_count: 0u64,
         cause_code: 1u32
     };
-    require_true(!|ierr|::instance_error_allows_resume(discarded_err));
-    require_true(|ierr|::instance_error_allows_resume(exec_err));
+    require_true(!|instance_errors|::instance_error_allows_resume(discarded_error));
+    require_true(|instance_errors|::instance_error_allows_resume(exec_error));
 
     // Walk ExecutionSite -> StructuralReplacement -> EffectRejected(exhaustion=55)
-    let chain: [|ierr|::ExecutionErrorChainNode; 4] = [
-        |ierr|::ExecutionErrorChainNode {
-            node_kind: |ierr|::CHAIN_EXECUTION_SITE,
+    let chain: [|instance_errors|::ExecutionErrorChainNode; 4] = [
+        |instance_errors|::ExecutionErrorChainNode {
+            node_kind: |instance_errors|::CHAIN_EXECUTION_SITE,
             has_exhaustion: false,
             exhaustion_code: 0u32,
             has_next: true,
             next_index: 1u64
         },
-        |ierr|::ExecutionErrorChainNode {
-            node_kind: |ierr|::CHAIN_STRUCTURAL_REPLACEMENT,
+        |instance_errors|::ExecutionErrorChainNode {
+            node_kind: |instance_errors|::CHAIN_STRUCTURAL_REPLACEMENT,
             has_exhaustion: false,
             exhaustion_code: 0u32,
             has_next: true,
             next_index: 2u64
         },
-        |ierr|::ExecutionErrorChainNode {
-            node_kind: |ierr|::CHAIN_EFFECT_REJECTED,
+        |instance_errors|::ExecutionErrorChainNode {
+            node_kind: |instance_errors|::CHAIN_EFFECT_REJECTED,
             has_exhaustion: true,
             exhaustion_code: 55u32,
             has_next: false,
             next_index: 0u64
         },
-        |ierr|::ExecutionErrorChainNode {
-            node_kind: |ierr|::CHAIN_OTHER,
+        |instance_errors|::ExecutionErrorChainNode {
+            node_kind: |instance_errors|::CHAIN_OTHER,
             has_exhaustion: false,
             exhaustion_code: 0u32,
             has_next: false,
             next_index: 0u64
         }
     ];
-    let hit: |ierr|::SponsorExhaustionResult = |ierr|::instance_error_sponsor_exhaustion(|ierr|::INST_ERR_EXECUTION, @chain[..], 0u64);
+    let hit: |instance_errors|::SponsorExhaustionResult = |instance_errors|::instance_error_sponsor_exhaustion(
+        |instance_errors|::INST_ERR_EXECUTION,
+        @chain[..],
+        0u64
+    );
     require_true(hit.found && hit.exhaustion_code == 55u32 && hit.depth_traversed == 3u64);
 
-    let non_exec: |ierr|::SponsorExhaustionResult = |ierr|::instance_error_sponsor_exhaustion(|ierr|::INST_ERR_CLOSED, @chain[..], 0u64);
+    let non_exec: |instance_errors|::SponsorExhaustionResult = |instance_errors|::instance_error_sponsor_exhaustion(
+        |instance_errors|::INST_ERR_CLOSED,
+        @chain[..],
+        0u64
+    );
     require_true(!non_exec.found);
 
-    let leaf_miss: |ierr|::SponsorExhaustionResult = |ierr|::instance_error_sponsor_exhaustion(|ierr|::INST_ERR_EXECUTION, @chain[..], 3u64);
+    let leaf_miss: |instance_errors|::SponsorExhaustionResult = |instance_errors|::instance_error_sponsor_exhaustion(
+        |instance_errors|::INST_ERR_EXECUTION,
+        @chain[..],
+        3u64
+    );
     require_true(!leaf_miss.found);
 
     // Cyclic chain terminates safely with found == false
-    let cyclic: [|ierr|::ExecutionErrorChainNode; 2] = [
-        |ierr|::ExecutionErrorChainNode {
-            node_kind: |ierr|::CHAIN_EXECUTION_SITE,
+    let cyclic: [|instance_errors|::ExecutionErrorChainNode; 2] = [
+        |instance_errors|::ExecutionErrorChainNode {
+            node_kind: |instance_errors|::CHAIN_EXECUTION_SITE,
             has_exhaustion: false,
             exhaustion_code: 0u32,
             has_next: true,
             next_index: 1u64
         },
-        |ierr|::ExecutionErrorChainNode {
-            node_kind: |ierr|::CHAIN_EXECUTION_SITE,
+        |instance_errors|::ExecutionErrorChainNode {
+            node_kind: |instance_errors|::CHAIN_EXECUTION_SITE,
             has_exhaustion: false,
             exhaustion_code: 0u32,
             has_next: true,
             next_index: 0u64
         }
     ];
-    let cyc_res: |ierr|::SponsorExhaustionResult = |ierr|::instance_error_sponsor_exhaustion(|ierr|::INST_ERR_EXECUTION, @cyclic[..], 0u64);
+    let cyc_res: |instance_errors|::SponsorExhaustionResult = |instance_errors|::instance_error_sponsor_exhaustion(
+        |instance_errors|::INST_ERR_EXECUTION,
+        @cyclic[..],
+        0u64
+    );
     require_true(!cyc_res.found && cyc_res.depth_traversed == 2u64);
 }
 
@@ -920,50 +1103,74 @@ public machine test_sealed_storage_run_and_local_storage_admission()
     crashes? Trap
 {
     // 1. Sealed storage run recognition across all 5 sealed operations (#18597 & #19059).
-    require_true(|dai|::is_sealed_storage_run(true, |dai|::SEALED_EXEC_INITIALIZE_ZEROED_BYTES, true, false, false, false));
-    require_true(!|dai|::is_sealed_storage_run(true, |dai|::SEALED_EXEC_INITIALIZE_ZEROED_BYTES, false, true, true, true));
-    require_true(|dai|::is_sealed_storage_run(true, |dai|::SEALED_EXEC_ZEROED_RUN, false, true, false, false));
-    require_true(!|dai|::is_sealed_storage_run(true, |dai|::SEALED_EXEC_ZEROED_RUN, true, false, true, true));
-    require_true(|dai|::is_sealed_storage_run(true, |dai|::SEALED_EXEC_RETIRE_BYTE_RUN, false, false, true, false));
-    require_true(|dai|::is_sealed_storage_run(true, |dai|::SEALED_EXEC_RETIRE_PLAIN_RUN, false, false, true, false));
-    require_true(!|dai|::is_sealed_storage_run(true, |dai|::SEALED_EXEC_RETIRE_PLAIN_RUN, true, true, false, true));
-    require_true(|dai|::is_sealed_storage_run(true, |dai|::SEALED_EXEC_RUN_SLICE, false, false, false, true));
-    require_true(!|dai|::is_sealed_storage_run(true, |dai|::SEALED_EXEC_RUN_SLICE, true, true, true, false));
-    require_true(!|dai|::is_sealed_storage_run(true, |dai|::SEALED_EXEC_OTHER, true, true, true, true));
-    require_true(!|dai|::is_sealed_storage_run(false, |dai|::SEALED_EXEC_ZEROED_RUN, true, true, true, true));
+    require_true(|declarations_and_instance|::is_sealed_storage_run(
+        true,
+        |declarations_and_instance|::SEALED_EXEC_INITIALIZE_ZEROED_BYTES,
+        true,
+        false,
+        false,
+        false
+    ));
+    require_true(!|declarations_and_instance|::is_sealed_storage_run(
+        true,
+        |declarations_and_instance|::SEALED_EXEC_INITIALIZE_ZEROED_BYTES,
+        false,
+        true,
+        true,
+        true
+    ));
+    require_true(|declarations_and_instance|::is_sealed_storage_run(true, |declarations_and_instance|::SEALED_EXEC_ZEROED_RUN, false, true, false, false));
+    require_true(!|declarations_and_instance|::is_sealed_storage_run(true, |declarations_and_instance|::SEALED_EXEC_ZEROED_RUN, true, false, true, true));
+    require_true(|declarations_and_instance|::is_sealed_storage_run(true, |declarations_and_instance|::SEALED_EXEC_RETIRE_BYTE_RUN, false, false, true, false));
+    require_true(|declarations_and_instance|::is_sealed_storage_run(true, |declarations_and_instance|::SEALED_EXEC_RETIRE_PLAIN_RUN, false, false, true, false));
+    require_true(!|declarations_and_instance|::is_sealed_storage_run(true, |declarations_and_instance|::SEALED_EXEC_RETIRE_PLAIN_RUN, true, true, false, true));
+    require_true(|declarations_and_instance|::is_sealed_storage_run(true, |declarations_and_instance|::SEALED_EXEC_RUN_SLICE, false, false, false, true));
+    require_true(!|declarations_and_instance|::is_sealed_storage_run(true, |declarations_and_instance|::SEALED_EXEC_RUN_SLICE, true, true, true, false));
+    require_true(!|declarations_and_instance|::is_sealed_storage_run(true, |declarations_and_instance|::SEALED_EXEC_OTHER, true, true, true, true));
+    require_true(!|declarations_and_instance|::is_sealed_storage_run(false, |declarations_and_instance|::SEALED_EXEC_ZEROED_RUN, true, true, true, true));
 
     // 2. Storage resolver binding & local storage checks (mirrors `storage_admission_requires_the_installed_resolver`).
-    require_true(|dai|::can_bind_storage_resolver(false, false, false));
-    require_true(!|dai|::can_bind_storage_resolver(false, false, true));
-    require_true(!|dai|::can_bind_storage_resolver(true, false, false));
-    require_true(!|dai|::can_bind_storage_resolver(false, true, false));
+    require_true(|declarations_and_instance|::can_bind_storage_resolver(false, false, false));
+    require_true(!|declarations_and_instance|::can_bind_storage_resolver(false, false, true));
+    require_true(!|declarations_and_instance|::can_bind_storage_resolver(true, false, false));
+    require_true(!|declarations_and_instance|::can_bind_storage_resolver(false, true, false));
 
-    require_true(!|dai|::uses_local_storage(false, 0u64, 101u64, true, false, false, false));
-    require_true(|dai|::uses_local_storage(true, 101u64, 101u64, true, false, false, false));
-    require_true(!|dai|::uses_local_storage(true, 101u64, 202u64, true, false, false, false));
-    require_true(!|dai|::uses_local_storage(true, 101u64, 101u64, false, false, false, false));
-    require_true(!|dai|::uses_local_storage(true, 101u64, 101u64, true, true, false, false));
-    require_true(!|dai|::uses_local_storage(true, 101u64, 101u64, true, false, true, false));
-    require_true(!|dai|::uses_local_storage(true, 101u64, 101u64, true, false, false, true));
+    require_true(!|declarations_and_instance|::uses_local_storage(false, 0u64, 101u64, true, false, false, false));
+    require_true(|declarations_and_instance|::uses_local_storage(true, 101u64, 101u64, true, false, false, false));
+    require_true(!|declarations_and_instance|::uses_local_storage(true, 101u64, 202u64, true, false, false, false));
+    require_true(!|declarations_and_instance|::uses_local_storage(true, 101u64, 101u64, false, false, false, false));
+    require_true(!|declarations_and_instance|::uses_local_storage(true, 101u64, 101u64, true, true, false, false));
+    require_true(!|declarations_and_instance|::uses_local_storage(true, 101u64, 101u64, true, false, true, false));
+    require_true(!|declarations_and_instance|::uses_local_storage(true, 101u64, 101u64, true, false, false, true));
 
     // 3. Serial projection fact promotion (253 -> 12) and fact-12 authorization.
-    let promoted: |dai|::SerialSealedStorageFactResult = |dai|::admit_serial_sealed_storage_fact(true, |dai|::SERIAL_FACT_UNBOUND_IMPORT, false, true);
-    require_true(promoted.admitted && promoted.effective_fact == |dai|::SERIAL_FACT_LOCAL_INTERPRETER);
+    let promoted: |declarations_and_instance|::SerialSealedStorageFactResult = |declarations_and_instance|::admit_serial_sealed_storage_fact(
+        true,
+        |declarations_and_instance|::SERIAL_FACT_UNBOUND_IMPORT,
+        false,
+        true
+    );
+    require_true(promoted.admitted && promoted.effective_fact == |declarations_and_instance|::SERIAL_FACT_LOCAL_INTERPRETER);
 
-    let pass_through: |dai|::SerialSealedStorageFactResult = |dai|::admit_serial_sealed_storage_fact(false, 7u8, true, false);
+    let pass_through: |declarations_and_instance|::SerialSealedStorageFactResult = |declarations_and_instance|::admit_serial_sealed_storage_fact(
+        false,
+        7u8,
+        true,
+        false
+    );
     require_true(pass_through.admitted && pass_through.effective_fact == 7u8);
 
     // Negative twins: wrong raw fact, competing provider, or inactive local storage refuse promotion.
-    require_true(!|dai|::admit_serial_sealed_storage_fact(true, 12u8, false, true).admitted);
-    require_true(!|dai|::admit_serial_sealed_storage_fact(true, |dai|::SERIAL_FACT_UNBOUND_IMPORT, true, true).admitted);
-    require_true(!|dai|::admit_serial_sealed_storage_fact(true, |dai|::SERIAL_FACT_UNBOUND_IMPORT, false, false).admitted);
+    require_true(!|declarations_and_instance|::admit_serial_sealed_storage_fact(true, 12u8, false, true).admitted);
+    require_true(!|declarations_and_instance|::admit_serial_sealed_storage_fact(true, |declarations_and_instance|::SERIAL_FACT_UNBOUND_IMPORT, true, true).admitted);
+    require_true(!|declarations_and_instance|::admit_serial_sealed_storage_fact(true, |declarations_and_instance|::SERIAL_FACT_UNBOUND_IMPORT, false, false).admitted);
 
     // Second serial check: fact 12 requires placement or sealed storage (declared), or generated accessor (undeclared).
-    require_true(|dai|::serial_fact_12_is_authorized(true, true, false, false));
-    require_true(|dai|::serial_fact_12_is_authorized(true, false, true, false));
-    require_true(!|dai|::serial_fact_12_is_authorized(true, false, false, true));
-    require_true(|dai|::serial_fact_12_is_authorized(false, false, false, true));
-    require_true(!|dai|::serial_fact_12_is_authorized(false, true, true, false));
+    require_true(|declarations_and_instance|::serial_fact_12_is_authorized(true, true, false, false));
+    require_true(|declarations_and_instance|::serial_fact_12_is_authorized(true, false, true, false));
+    require_true(!|declarations_and_instance|::serial_fact_12_is_authorized(true, false, false, true));
+    require_true(|declarations_and_instance|::serial_fact_12_is_authorized(false, false, false, true));
+    require_true(!|declarations_and_instance|::serial_fact_12_is_authorized(false, true, true, false));
 }
 
 public machine test_storage_observation_walker_cursor_host_atom_and_leaf_dispatch()
@@ -971,13 +1178,13 @@ public machine test_storage_observation_walker_cursor_host_atom_and_leaf_dispatc
     crashes? Trap
 {
     // 1. Walker sum-case observation type check.
-    require_true(|sobs|::validate_walker_sum_case_observation(true, 42u64, 42u64) == |sobs|::OBS_OK);
-    require_true(|sobs|::validate_walker_sum_case_observation(true, 42u64, 99u64) == |sobs|::OBS_ERR_MALFORMED);
-    require_true(|sobs|::validate_walker_sum_case_observation(false, 42u64, 42u64) == |sobs|::OBS_ERR_MALFORMED);
+    require_true(|storage_observation|::validate_walker_sum_case_observation(true, 42u64, 42u64) == |storage_observation|::OBS_OK);
+    require_true(|storage_observation|::validate_walker_sum_case_observation(true, 42u64, 99u64) == |storage_observation|::OBS_ERR_MALFORMED);
+    require_true(|storage_observation|::validate_walker_sum_case_observation(false, 42u64, 42u64) == |storage_observation|::OBS_ERR_MALFORMED);
 
     // 2. Walker primitive-scalar endpoint selection & byte-storage conflict/prefix guards.
-    let field_fallback: |sobs|::PrimitiveScalarEndpointResult = |sobs|::resolve_walker_primitive_scalar_endpoint(
-        |sobs|::PATH_SEG_FIELD,
+    let field_fallback: |storage_observation|::PrimitiveScalarEndpointResult = |storage_observation|::resolve_walker_primitive_scalar_endpoint(
+        |storage_observation|::PATH_SEG_FIELD,
         true,
         true,
         true,
@@ -986,10 +1193,10 @@ public machine test_storage_observation_walker_cursor_host_atom_and_leaf_dispatc
         false,
         false
     );
-    require_true(field_fallback.outcome == |sobs|::OBS_PRIMITIVE_FALLBACK && field_fallback.status == |sobs|::OBS_OK);
+    require_true(field_fallback.outcome == |storage_observation|::OBS_PRIMITIVE_FALLBACK && field_fallback.status == |storage_observation|::OBS_OK);
 
-    let no_byte_storage: |sobs|::PrimitiveScalarEndpointResult = |sobs|::resolve_walker_primitive_scalar_endpoint(
-        |sobs|::PATH_SEG_NONE,
+    let no_byte_storage: |storage_observation|::PrimitiveScalarEndpointResult = |storage_observation|::resolve_walker_primitive_scalar_endpoint(
+        |storage_observation|::PATH_SEG_NONE,
         false,
         false,
         false,
@@ -998,10 +1205,10 @@ public machine test_storage_observation_walker_cursor_host_atom_and_leaf_dispatc
         false,
         true
     );
-    require_true(no_byte_storage.outcome == |sobs|::OBS_PRIMITIVE_ENDPOINT_SCALAR && no_byte_storage.status == |sobs|::OBS_OK);
+    require_true(no_byte_storage.outcome == |storage_observation|::OBS_PRIMITIVE_ENDPOINT_SCALAR && no_byte_storage.status == |storage_observation|::OBS_OK);
 
-    let byte_elem_ok: |sobs|::PrimitiveScalarEndpointResult = |sobs|::resolve_walker_primitive_scalar_endpoint(
-        |sobs|::PATH_SEG_FIXED_INDEX,
+    let byte_element_ok: |storage_observation|::PrimitiveScalarEndpointResult = |storage_observation|::resolve_walker_primitive_scalar_endpoint(
+        |storage_observation|::PATH_SEG_FIXED_INDEX,
         true,
         true,
         true,
@@ -1010,106 +1217,151 @@ public machine test_storage_observation_walker_cursor_host_atom_and_leaf_dispatc
         false,
         false
     );
-    require_true(byte_elem_ok.outcome == |sobs|::OBS_PRIMITIVE_ENDPOINT_ARRAY_ELEMENT && byte_elem_ok.element_index == 3u64);
+    require_true(byte_element_ok.outcome == |storage_observation|::OBS_PRIMITIVE_ENDPOINT_ARRAY_ELEMENT && byte_element_ok.element_index == 3u64);
 
     // Negative twins: non-u8 scalar, OOB index, conflicting primitive storage, and byte-storage prefix.
-    require_true(|sobs|::resolve_walker_primitive_scalar_endpoint(|sobs|::PATH_SEG_FIXED_INDEX, true, true, false, 3u64, 8u64, false, false).status == |sobs|::OBS_ERR_MALFORMED);
-    require_true(|sobs|::resolve_walker_primitive_scalar_endpoint(|sobs|::PATH_SEG_FIXED_INDEX, true, true, true, 8u64, 8u64, false, false).status == |sobs|::OBS_ERR_MALFORMED);
-    require_true(|sobs|::resolve_walker_primitive_scalar_endpoint(|sobs|::PATH_SEG_FIXED_INDEX, true, true, true, 3u64, 8u64, true, false).status == |sobs|::OBS_ERR_MALFORMED);
-    require_true(|sobs|::resolve_walker_primitive_scalar_endpoint(|sobs|::PATH_SEG_FIXED_INDEX, true, false, true, 3u64, 8u64, false, true).status == |sobs|::OBS_ERR_MALFORMED);
-    require_true(|sobs|::resolve_walker_primitive_scalar_endpoint(|sobs|::PATH_SEG_NONE, true, false, true, 0u64, 0u64, false, false).outcome == |sobs|::OBS_PRIMITIVE_ENDPOINT_SCALAR);
+    require_true(|storage_observation|::resolve_walker_primitive_scalar_endpoint(
+        |storage_observation|::PATH_SEG_FIXED_INDEX,
+        true,
+        true,
+        false,
+        3u64,
+        8u64,
+        false,
+        false
+    ).status == |storage_observation|::OBS_ERR_MALFORMED);
+    require_true(|storage_observation|::resolve_walker_primitive_scalar_endpoint(
+        |storage_observation|::PATH_SEG_FIXED_INDEX,
+        true,
+        true,
+        true,
+        8u64,
+        8u64,
+        false,
+        false
+    ).status == |storage_observation|::OBS_ERR_MALFORMED);
+    require_true(|storage_observation|::resolve_walker_primitive_scalar_endpoint(
+        |storage_observation|::PATH_SEG_FIXED_INDEX,
+        true,
+        true,
+        true,
+        3u64,
+        8u64,
+        true,
+        false
+    ).status == |storage_observation|::OBS_ERR_MALFORMED);
+    require_true(|storage_observation|::resolve_walker_primitive_scalar_endpoint(
+        |storage_observation|::PATH_SEG_FIXED_INDEX,
+        true,
+        false,
+        true,
+        3u64,
+        8u64,
+        false,
+        true
+    ).status == |storage_observation|::OBS_ERR_MALFORMED);
+    require_true(|storage_observation|::resolve_walker_primitive_scalar_endpoint(
+        |storage_observation|::PATH_SEG_NONE,
+        true,
+        false,
+        true,
+        0u64,
+        0u64,
+        false,
+        false
+    ).outcome == |storage_observation|::OBS_PRIMITIVE_ENDPOINT_SCALAR);
 
-    require_true(|sobs|::validate_walker_primitive_scalar_restriction(false, false) == |sobs|::OBS_OK);
-    require_true(|sobs|::validate_walker_primitive_scalar_restriction(true, true) == |sobs|::OBS_OK);
-    require_true(|sobs|::validate_walker_primitive_scalar_restriction(true, false) == |sobs|::OBS_ERR_MALFORMED);
+    require_true(|storage_observation|::validate_walker_primitive_scalar_restriction(false, false) == |storage_observation|::OBS_OK);
+    require_true(|storage_observation|::validate_walker_primitive_scalar_restriction(true, true) == |storage_observation|::OBS_OK);
+    require_true(|storage_observation|::validate_walker_primitive_scalar_restriction(true, false) == |storage_observation|::OBS_ERR_MALFORMED);
 
     // 3. Cursor sequence_length and descend_element checks.
-    require_true(|sobs|::validate_cursor_sequence_length(
-        |sobs|::CURSOR_TARGET_STRUCTURAL_RESULT,
+    require_true(|storage_observation|::validate_cursor_sequence_length(
+        |storage_observation|::CURSOR_TARGET_STRUCTURAL_RESULT,
         true,
-        |sobs|::LEAF_KIND_OPAQUE,
-        |sobs|::SHAPE_KIND_ELEMENT_VIEW,
+        |storage_observation|::LEAF_KIND_OPAQUE,
+        |storage_observation|::SHAPE_KIND_ELEMENT_VIEW,
         true
-    ) == |sobs|::OBS_OK);
-    require_true(|sobs|::validate_cursor_sequence_length(
-        |sobs|::CURSOR_TARGET_RESULT_FALLBACK,
+    ) == |storage_observation|::OBS_OK);
+    require_true(|storage_observation|::validate_cursor_sequence_length(
+        |storage_observation|::CURSOR_TARGET_RESULT_FALLBACK,
         true,
-        |sobs|::LEAF_KIND_OPAQUE,
-        |sobs|::SHAPE_KIND_ELEMENT_VIEW,
+        |storage_observation|::LEAF_KIND_OPAQUE,
+        |storage_observation|::SHAPE_KIND_ELEMENT_VIEW,
         true
-    ) == |sobs|::OBS_ERR_NOT_STRUCTURAL_RESULT);
-    require_true(|sobs|::validate_cursor_sequence_length(
-        |sobs|::CURSOR_TARGET_BORROWED_ARGUMENT,
+    ) == |storage_observation|::OBS_ERR_NOT_STRUCTURAL_RESULT);
+    require_true(|storage_observation|::validate_cursor_sequence_length(
+        |storage_observation|::CURSOR_TARGET_BORROWED_ARGUMENT,
         true,
-        |sobs|::LEAF_KIND_SCALAR,
-        |sobs|::SHAPE_KIND_ELEMENT_VIEW,
+        |storage_observation|::LEAF_KIND_SCALAR,
+        |storage_observation|::SHAPE_KIND_ELEMENT_VIEW,
         true
-    ) == |sobs|::OBS_ERR_UNKNOWN_PATH);
-    require_true(|sobs|::validate_cursor_sequence_length(
-        |sobs|::CURSOR_TARGET_BORROWED_ARGUMENT,
+    ) == |storage_observation|::OBS_ERR_UNKNOWN_PATH);
+    require_true(|storage_observation|::validate_cursor_sequence_length(
+        |storage_observation|::CURSOR_TARGET_BORROWED_ARGUMENT,
         true,
-        |sobs|::LEAF_KIND_OPAQUE,
-        |sobs|::SHAPE_KIND_OPAQUE,
+        |storage_observation|::LEAF_KIND_OPAQUE,
+        |storage_observation|::SHAPE_KIND_OPAQUE,
         true
-    ) == |sobs|::OBS_ERR_UNKNOWN_PATH);
-    require_true(|sobs|::validate_cursor_sequence_length(
-        |sobs|::CURSOR_TARGET_BORROWED_ARGUMENT,
+    ) == |storage_observation|::OBS_ERR_UNKNOWN_PATH);
+    require_true(|storage_observation|::validate_cursor_sequence_length(
+        |storage_observation|::CURSOR_TARGET_BORROWED_ARGUMENT,
         true,
-        |sobs|::LEAF_KIND_OPAQUE,
-        |sobs|::SHAPE_KIND_ELEMENT_VIEW,
+        |storage_observation|::LEAF_KIND_OPAQUE,
+        |storage_observation|::SHAPE_KIND_ELEMENT_VIEW,
         false
-    ) == |sobs|::OBS_ERR_MALFORMED);
+    ) == |storage_observation|::OBS_ERR_MALFORMED);
 
-    require_true(|sobs|::validate_cursor_descend_element(
-        |sobs|::CURSOR_TARGET_BORROWED_ARGUMENT,
+    require_true(|storage_observation|::validate_cursor_descend_element(
+        |storage_observation|::CURSOR_TARGET_BORROWED_ARGUMENT,
         true,
-        |sobs|::LEAF_KIND_OPAQUE,
-        |sobs|::SHAPE_KIND_ELEMENT_VIEW,
+        |storage_observation|::LEAF_KIND_OPAQUE,
+        |storage_observation|::SHAPE_KIND_ELEMENT_VIEW,
         true,
         2u64,
         5u64,
         true,
         77u64,
         77u64
-    ) == |sobs|::OBS_OK);
-    require_true(|sobs|::validate_cursor_descend_element(
-        |sobs|::CURSOR_TARGET_BORROWED_ARGUMENT,
+    ) == |storage_observation|::OBS_OK);
+    require_true(|storage_observation|::validate_cursor_descend_element(
+        |storage_observation|::CURSOR_TARGET_BORROWED_ARGUMENT,
         true,
-        |sobs|::LEAF_KIND_OPAQUE,
-        |sobs|::SHAPE_KIND_ELEMENT_VIEW,
+        |storage_observation|::LEAF_KIND_OPAQUE,
+        |storage_observation|::SHAPE_KIND_ELEMENT_VIEW,
         true,
         5u64,
         5u64,
         true,
         77u64,
         77u64
-    ) == |sobs|::OBS_ERR_MALFORMED);
-    require_true(|sobs|::validate_cursor_descend_element(
-        |sobs|::CURSOR_TARGET_BORROWED_ARGUMENT,
+    ) == |storage_observation|::OBS_ERR_MALFORMED);
+    require_true(|storage_observation|::validate_cursor_descend_element(
+        |storage_observation|::CURSOR_TARGET_BORROWED_ARGUMENT,
         true,
-        |sobs|::LEAF_KIND_OPAQUE,
-        |sobs|::SHAPE_KIND_ELEMENT_VIEW,
+        |storage_observation|::LEAF_KIND_OPAQUE,
+        |storage_observation|::SHAPE_KIND_ELEMENT_VIEW,
         true,
         2u64,
         5u64,
         true,
         88u64,
         77u64
-    ) == |sobs|::OBS_ERR_MALFORMED);
+    ) == |storage_observation|::OBS_ERR_MALFORMED);
 
     // 4. Borrowed entry host-atom lifecycle, path, and payload validation.
     let borrowed: [u32; 2] = [0u32, 3u32];
-    let ok_steps: [|sobs|::HostAtomPathStep; 2] = [
-        |sobs|::HostAtomPathStep {
-            segment_kind: |sobs|::PATH_SEG_CASE,
+    let ok_steps: [|storage_observation|::HostAtomPathStep; 2] = [
+        |storage_observation|::HostAtomPathStep {
+            segment_kind: |storage_observation|::PATH_SEG_CASE,
             case_id: 2u32,
             carrier_type_id: 100u64,
             has_case_tag: true,
             tag_structural_type_id: 100u64,
             tag_case_id: 2u32
         },
-        |sobs|::HostAtomPathStep {
-            segment_kind: |sobs|::PATH_SEG_FIELD,
+        |storage_observation|::HostAtomPathStep {
+            segment_kind: |storage_observation|::PATH_SEG_FIELD,
             case_id: 0u32,
             carrier_type_id: 0u64,
             has_case_tag: false,
@@ -1117,7 +1369,7 @@ public machine test_storage_observation_walker_cursor_host_atom_and_leaf_dispatc
             tag_case_id: 0u32
         }
     ];
-    let issued_atom: |sobs|::BorrowedEntryHostAtomResult = |sobs|::validate_borrowed_entry_host_atom(
+    let issued_atom: |storage_observation|::BorrowedEntryHostAtomResult = |storage_observation|::validate_borrowed_entry_host_atom(
         false,
         true,
         @borrowed[..],
@@ -1125,12 +1377,12 @@ public machine test_storage_observation_walker_cursor_host_atom_and_leaf_dispatc
         @ok_steps[..],
         2u64,
         true,
-        |sobs|::HOST_ATOM_OPAQUE,
+        |storage_observation|::HOST_ATOM_OPAQUE,
         true
     );
-    require_true(issued_atom.status == |sobs|::OBS_OK && issued_atom.outcome == |sobs|::HOST_ATOM_OUTCOME_ISSUED);
+    require_true(issued_atom.status == |storage_observation|::OBS_OK && issued_atom.outcome == |storage_observation|::HOST_ATOM_OUTCOME_ISSUED);
 
-    let guest_atom: |sobs|::BorrowedEntryHostAtomResult = |sobs|::validate_borrowed_entry_host_atom(
+    let guest_atom: |storage_observation|::BorrowedEntryHostAtomResult = |storage_observation|::validate_borrowed_entry_host_atom(
         false,
         true,
         @borrowed[..],
@@ -1138,25 +1390,75 @@ public machine test_storage_observation_walker_cursor_host_atom_and_leaf_dispatc
         @ok_steps[..],
         2u64,
         true,
-        |sobs|::HOST_ATOM_NONE,
+        |storage_observation|::HOST_ATOM_NONE,
         false
     );
-    require_true(guest_atom.status == |sobs|::OBS_OK && guest_atom.outcome == |sobs|::HOST_ATOM_OUTCOME_NONE);
+    require_true(guest_atom.status == |storage_observation|::OBS_OK && guest_atom.outcome == |storage_observation|::HOST_ATOM_OUTCOME_NONE);
 
     // Negative twins: missing normal return, non-borrowed arg, wrong case tag, non-opaque payload, unforwardable atom.
-    require_true(|sobs|::validate_borrowed_entry_host_atom(false, false, @borrowed[..], 3u32, @ok_steps[..], 2u64, true, |sobs|::HOST_ATOM_OPAQUE, true).status == |sobs|::OBS_ERR_NORMAL_RETURN_REQUIRED);
-    require_true(|sobs|::validate_borrowed_entry_host_atom(false, true, @borrowed[..], 1u32, @ok_steps[..], 2u64, true, |sobs|::HOST_ATOM_OPAQUE, true).status == |sobs|::OBS_ERR_MALFORMED);
-    require_true(|sobs|::validate_borrowed_entry_host_atom(false, true, @borrowed[..], 3u32, @ok_steps[..], 2u64, true, |sobs|::HOST_ATOM_OTHER, true).status == |sobs|::OBS_ERR_MALFORMED);
-    require_true(|sobs|::validate_borrowed_entry_host_atom(false, true, @borrowed[..], 3u32, @ok_steps[..], 2u64, true, |sobs|::HOST_ATOM_OPAQUE, false).status == |sobs|::OBS_ERR_MALFORMED);
+    require_true(|storage_observation|::validate_borrowed_entry_host_atom(
+        false,
+        false,
+        @borrowed[..],
+        3u32,
+        @ok_steps[..],
+        2u64,
+        true,
+        |storage_observation|::HOST_ATOM_OPAQUE,
+        true
+    ).status == |storage_observation|::OBS_ERR_NORMAL_RETURN_REQUIRED);
+    require_true(|storage_observation|::validate_borrowed_entry_host_atom(
+        false,
+        true,
+        @borrowed[..],
+        1u32,
+        @ok_steps[..],
+        2u64,
+        true,
+        |storage_observation|::HOST_ATOM_OPAQUE,
+        true
+    ).status == |storage_observation|::OBS_ERR_MALFORMED);
+    require_true(|storage_observation|::validate_borrowed_entry_host_atom(
+        false,
+        true,
+        @borrowed[..],
+        3u32,
+        @ok_steps[..],
+        2u64,
+        true,
+        |storage_observation|::HOST_ATOM_OTHER,
+        true
+    ).status == |storage_observation|::OBS_ERR_MALFORMED);
+    require_true(|storage_observation|::validate_borrowed_entry_host_atom(
+        false,
+        true,
+        @borrowed[..],
+        3u32,
+        @ok_steps[..],
+        2u64,
+        true,
+        |storage_observation|::HOST_ATOM_OPAQUE,
+        false
+    ).status == |storage_observation|::OBS_ERR_MALFORMED);
 
-    let bad_steps: [|sobs|::HostAtomPathStep; 1] = [|sobs|::HostAtomPathStep { segment_kind: |sobs|::PATH_SEG_CASE, case_id: 2u32, carrier_type_id: 100u64, has_case_tag: true, tag_structural_type_id: 100u64, tag_case_id: 5u32 }];
-    require_true(|sobs|::validate_borrowed_entry_host_atom(false, true, @borrowed[..], 3u32, @bad_steps[..], 1u64, true, |sobs|::HOST_ATOM_OPAQUE, true).status == |sobs|::OBS_ERR_MALFORMED);
+    let bad_steps: [|storage_observation|::HostAtomPathStep; 1] = [|storage_observation|::HostAtomPathStep { segment_kind: |storage_observation|::PATH_SEG_CASE, case_id: 2u32, carrier_type_id: 100u64, has_case_tag: true, tag_structural_type_id: 100u64, tag_case_id: 5u32 }];
+    require_true(|storage_observation|::validate_borrowed_entry_host_atom(
+        false,
+        true,
+        @borrowed[..],
+        3u32,
+        @bad_steps[..],
+        1u64,
+        true,
+        |storage_observation|::HOST_ATOM_OPAQUE,
+        true
+    ).status == |storage_observation|::OBS_ERR_MALFORMED);
 
     // 5. Leaf observation classification across opaque, scalar/case, byte field, empty/byte array, and byte view.
-    let opaque_ok: |sobs|::LeafObservationPlan = |sobs|::classify_leaf_observation(|sobs|::LeafObservationInput {
+    let opaque_ok: |storage_observation|::LeafObservationPlan = |storage_observation|::classify_leaf_observation(|storage_observation|::LeafObservationInput {
         leaf_found: true,
-        leaf_kind: |sobs|::LEAF_KIND_OPAQUE,
-        declaration_shape_kind: |sobs|::SHAPE_KIND_OPAQUE,
+        leaf_kind: |storage_observation|::LEAF_KIND_OPAQUE,
+        declaration_shape_kind: |storage_observation|::SHAPE_KIND_OPAQUE,
         destination_matches_selected_prefix: true,
         forward_host_atom_ok: true,
         selected_differs_from_root: false,
@@ -1165,11 +1467,11 @@ public machine test_storage_observation_walker_cursor_host_atom_and_leaf_dispatc
         initialized_empty_array: false,
         has_byte_storage_entry: false
     });
-    require_true(opaque_ok.status == |sobs|::OBS_OK && opaque_ok.value_kind == |sobs|::OBS_VALUE_OPAQUE);
-    require_true(|sobs|::classify_leaf_observation(|sobs|::LeafObservationInput {
+    require_true(opaque_ok.status == |storage_observation|::OBS_OK && opaque_ok.value_kind == |storage_observation|::OBS_VALUE_OPAQUE);
+    require_true(|storage_observation|::classify_leaf_observation(|storage_observation|::LeafObservationInput {
         leaf_found: true,
-        leaf_kind: |sobs|::LEAF_KIND_OPAQUE,
-        declaration_shape_kind: |sobs|::SHAPE_KIND_OPAQUE,
+        leaf_kind: |storage_observation|::LEAF_KIND_OPAQUE,
+        declaration_shape_kind: |storage_observation|::SHAPE_KIND_OPAQUE,
         destination_matches_selected_prefix: false,
         forward_host_atom_ok: true,
         selected_differs_from_root: false,
@@ -1177,11 +1479,11 @@ public machine test_storage_observation_walker_cursor_host_atom_and_leaf_dispatc
         is_zero_len_byte_array: false,
         initialized_empty_array: false,
         has_byte_storage_entry: false
-    }).status == |sobs|::OBS_ERR_UNKNOWN_PATH);
-    require_true(|sobs|::classify_leaf_observation(|sobs|::LeafObservationInput {
+    }).status == |storage_observation|::OBS_ERR_UNKNOWN_PATH);
+    require_true(|storage_observation|::classify_leaf_observation(|storage_observation|::LeafObservationInput {
         leaf_found: true,
-        leaf_kind: |sobs|::LEAF_KIND_OPAQUE,
-        declaration_shape_kind: |sobs|::SHAPE_KIND_OPAQUE,
+        leaf_kind: |storage_observation|::LEAF_KIND_OPAQUE,
+        declaration_shape_kind: |storage_observation|::SHAPE_KIND_OPAQUE,
         destination_matches_selected_prefix: true,
         forward_host_atom_ok: false,
         selected_differs_from_root: false,
@@ -1189,12 +1491,12 @@ public machine test_storage_observation_walker_cursor_host_atom_and_leaf_dispatc
         is_zero_len_byte_array: false,
         initialized_empty_array: false,
         has_byte_storage_entry: false
-    }).status == |sobs|::OBS_ERR_OPAQUE_CONTENTS);
+    }).status == |storage_observation|::OBS_ERR_OPAQUE_CONTENTS);
 
-    let scalar_backed: |sobs|::LeafObservationPlan = |sobs|::classify_leaf_observation(|sobs|::LeafObservationInput {
+    let scalar_backed: |storage_observation|::LeafObservationPlan = |storage_observation|::classify_leaf_observation(|storage_observation|::LeafObservationInput {
         leaf_found: true,
-        leaf_kind: |sobs|::LEAF_KIND_SCALAR,
-        declaration_shape_kind: |sobs|::SHAPE_KIND_OTHER,
+        leaf_kind: |storage_observation|::LEAF_KIND_SCALAR,
+        declaration_shape_kind: |storage_observation|::SHAPE_KIND_OTHER,
         destination_matches_selected_prefix: false,
         forward_host_atom_ok: false,
         selected_differs_from_root: true,
@@ -1203,12 +1505,13 @@ public machine test_storage_observation_walker_cursor_host_atom_and_leaf_dispatc
         initialized_empty_array: false,
         has_byte_storage_entry: false
     });
-    require_true(scalar_backed.status == |sobs|::OBS_OK && scalar_backed.value_kind == |sobs|::OBS_VALUE_STORAGE && scalar_backed.use_retained_source_owner);
+    require_true(scalar_backed.status == |storage_observation|::OBS_OK && scalar_backed.value_kind == |storage_observation|::OBS_VALUE_STORAGE
+        && scalar_backed.use_retained_source_owner);
 
-    let byte_field_payload: |sobs|::LeafObservationPlan = |sobs|::classify_leaf_observation(|sobs|::LeafObservationInput {
+    let byte_field_payload: |storage_observation|::LeafObservationPlan = |storage_observation|::classify_leaf_observation(|storage_observation|::LeafObservationInput {
         leaf_found: true,
-        leaf_kind: |sobs|::LEAF_KIND_BYTE_FIELD,
-        declaration_shape_kind: |sobs|::SHAPE_KIND_OTHER,
+        leaf_kind: |storage_observation|::LEAF_KIND_BYTE_FIELD,
+        declaration_shape_kind: |storage_observation|::SHAPE_KIND_OTHER,
         destination_matches_selected_prefix: false,
         forward_host_atom_ok: false,
         selected_differs_from_root: false,
@@ -1217,13 +1520,13 @@ public machine test_storage_observation_walker_cursor_host_atom_and_leaf_dispatc
         initialized_empty_array: false,
         has_byte_storage_entry: false
     });
-    require_true(byte_field_payload.status == |sobs|::OBS_OK && byte_field_payload.value_kind == |sobs|::OBS_VALUE_BYTES && byte_field_payload.byte_field_namespace == |sobs|::BYTE_FIELD_NS_CASE_PAYLOAD
-        && !byte_field_payload.pass_returned_root_to_byte_view);
+    require_true(byte_field_payload.status == |storage_observation|::OBS_OK && byte_field_payload.value_kind == |storage_observation|::OBS_VALUE_BYTES
+        && byte_field_payload.byte_field_namespace == |storage_observation|::BYTE_FIELD_NS_CASE_PAYLOAD && !byte_field_payload.pass_returned_root_to_byte_view);
 
-    let empty_scalar_ok: |sobs|::LeafObservationPlan = |sobs|::classify_leaf_observation(|sobs|::LeafObservationInput {
+    let empty_scalar_ok: |storage_observation|::LeafObservationPlan = |storage_observation|::classify_leaf_observation(|storage_observation|::LeafObservationInput {
         leaf_found: true,
-        leaf_kind: |sobs|::LEAF_KIND_EMPTY_SCALAR_ARRAY,
-        declaration_shape_kind: |sobs|::SHAPE_KIND_OTHER,
+        leaf_kind: |storage_observation|::LEAF_KIND_EMPTY_SCALAR_ARRAY,
+        declaration_shape_kind: |storage_observation|::SHAPE_KIND_OTHER,
         destination_matches_selected_prefix: false,
         forward_host_atom_ok: false,
         selected_differs_from_root: false,
@@ -1232,11 +1535,11 @@ public machine test_storage_observation_walker_cursor_host_atom_and_leaf_dispatc
         initialized_empty_array: true,
         has_byte_storage_entry: false
     });
-    require_true(empty_scalar_ok.status == |sobs|::OBS_OK && empty_scalar_ok.value_kind == |sobs|::OBS_VALUE_EMPTY_BYTES);
-    require_true(|sobs|::classify_leaf_observation(|sobs|::LeafObservationInput {
+    require_true(empty_scalar_ok.status == |storage_observation|::OBS_OK && empty_scalar_ok.value_kind == |storage_observation|::OBS_VALUE_EMPTY_BYTES);
+    require_true(|storage_observation|::classify_leaf_observation(|storage_observation|::LeafObservationInput {
         leaf_found: true,
-        leaf_kind: |sobs|::LEAF_KIND_EMPTY_SCALAR_ARRAY,
-        declaration_shape_kind: |sobs|::SHAPE_KIND_OTHER,
+        leaf_kind: |storage_observation|::LEAF_KIND_EMPTY_SCALAR_ARRAY,
+        declaration_shape_kind: |storage_observation|::SHAPE_KIND_OTHER,
         destination_matches_selected_prefix: false,
         forward_host_atom_ok: false,
         selected_differs_from_root: false,
@@ -1244,12 +1547,12 @@ public machine test_storage_observation_walker_cursor_host_atom_and_leaf_dispatc
         is_zero_len_byte_array: false,
         initialized_empty_array: true,
         has_byte_storage_entry: false
-    }).status == |sobs|::OBS_ERR_OPAQUE_CONTENTS);
+    }).status == |storage_observation|::OBS_ERR_OPAQUE_CONTENTS);
 
-    let byte_view_ok: |sobs|::LeafObservationPlan = |sobs|::classify_leaf_observation(|sobs|::LeafObservationInput {
+    let byte_view_ok: |storage_observation|::LeafObservationPlan = |storage_observation|::classify_leaf_observation(|storage_observation|::LeafObservationInput {
         leaf_found: true,
-        leaf_kind: |sobs|::LEAF_KIND_OPAQUE,
-        declaration_shape_kind: |sobs|::SHAPE_KIND_SHARED_READABLE_BYTE_VIEW,
+        leaf_kind: |storage_observation|::LEAF_KIND_OPAQUE,
+        declaration_shape_kind: |storage_observation|::SHAPE_KIND_SHARED_READABLE_BYTE_VIEW,
         destination_matches_selected_prefix: false,
         forward_host_atom_ok: false,
         selected_differs_from_root: false,
@@ -1258,7 +1561,7 @@ public machine test_storage_observation_walker_cursor_host_atom_and_leaf_dispatc
         initialized_empty_array: false,
         has_byte_storage_entry: false
     });
-    require_true(byte_view_ok.status == |sobs|::OBS_OK && byte_view_ok.value_kind == |sobs|::OBS_VALUE_BYTES && byte_view_ok.pass_returned_root_to_byte_view);
+    require_true(byte_view_ok.status == |storage_observation|::OBS_OK && byte_view_ok.value_kind == |storage_observation|::OBS_VALUE_BYTES && byte_view_ok.pass_returned_root_to_byte_view);
 }
 
 public machine test_component_binding_admission_lookup_prepare_and_invoke()
@@ -1353,31 +1656,31 @@ public machine test_component_binding_admission_lookup_prepare_and_invoke()
     require_true(!|cbind|::is_component_admitted_for_parent_sync(true, true, true, true, false));
 
     // 3. Unbound imports, require_ready, storage resolver, bind_import, and bind_component.
-    let req: [u64; 3] = [1u64, 4u64, 9u64];
+    let request: [u64; 3] = [1u64, 4u64, 9u64];
     let bound_imp: [u64; 1] = [1u64];
     let bound_comp: [u64; 1] = [9u64];
-    require_true(|cbind|::count_unbound_imports(@req[..], @bound_imp[..], @bound_comp[..]) == 1u64);
-    require_true(|cbind|::validate_component_ready(false, @req[..], @bound_imp[..], @bound_comp[..], true) == |cbind|::CBIND_ERR_NOT_READY);
+    require_true(|cbind|::count_unbound_imports(@request[..], @bound_imp[..], @bound_comp[..]) == 1u64);
+    require_true(|cbind|::validate_component_ready(false, @request[..], @bound_imp[..], @bound_comp[..], true) == |cbind|::CBIND_ERR_NOT_READY);
 
     let all_imp: [u64; 2] = [1u64, 4u64];
-    require_true(|cbind|::validate_component_ready(false, @req[..], @all_imp[..], @bound_comp[..], true) == |cbind|::CBIND_OK);
-    require_true(|cbind|::validate_component_ready(true, @req[..], @all_imp[..], @bound_comp[..], true) == |cbind|::CBIND_ERR_NOT_READY);
-    require_true(|cbind|::validate_component_ready(false, @req[..], @all_imp[..], @bound_comp[..], false) == |cbind|::CBIND_ERR_NOT_READY);
+    require_true(|cbind|::validate_component_ready(false, @request[..], @all_imp[..], @bound_comp[..], true) == |cbind|::CBIND_OK);
+    require_true(|cbind|::validate_component_ready(true, @request[..], @all_imp[..], @bound_comp[..], true) == |cbind|::CBIND_ERR_NOT_READY);
+    require_true(|cbind|::validate_component_ready(false, @request[..], @all_imp[..], @bound_comp[..], false) == |cbind|::CBIND_ERR_NOT_READY);
 
     require_true(|cbind|::validate_bind_storage_resolver(false, false) == |cbind|::CBIND_OK);
     require_true(|cbind|::validate_bind_storage_resolver(true, false) == |cbind|::CBIND_ERR_ACTIVE_OR_BOUND);
     require_true(|cbind|::validate_bind_storage_resolver(false, true) == |cbind|::CBIND_ERR_ACTIVE_OR_BOUND);
 
-    require_true(|cbind|::validate_bind_import(@req[..], @bound_imp[..], @bound_comp[..], 4u64, true, false, |cbind|::CBIND_SUPPLY_HOST_IMPORT, true) == |cbind|::CBIND_OK);
-    require_true(|cbind|::validate_bind_import(@req[..], @bound_imp[..], @bound_comp[..], 2u64, true, false, |cbind|::CBIND_SUPPLY_NONE, true) == |cbind|::CBIND_ERR_SLOT_NOT_DEMANDED);
-    require_true(|cbind|::validate_bind_import(@req[..], @bound_imp[..], @bound_comp[..], 1u64, true, false, |cbind|::CBIND_SUPPLY_NONE, true) == |cbind|::CBIND_ERR_ACTIVE_OR_BOUND);
-    require_true(|cbind|::validate_bind_import(@req[..], @bound_imp[..], @bound_comp[..], 4u64, true, false, |cbind|::CBIND_SUPPLY_COMPONENT_PROVIDER, true) == |cbind|::CBIND_ERR_CANNOT_REPLACE_PROVIDER);
-    require_true(|cbind|::validate_bind_import(@req[..], @bound_imp[..], @bound_comp[..], 4u64, true, false, |cbind|::CBIND_SUPPLY_NONE, false) == |cbind|::CBIND_ERR_SIGNATURE_MISMATCH);
+    require_true(|cbind|::validate_bind_import(@request[..], @bound_imp[..], @bound_comp[..], 4u64, true, false, |cbind|::CBIND_SUPPLY_HOST_IMPORT, true) == |cbind|::CBIND_OK);
+    require_true(|cbind|::validate_bind_import(@request[..], @bound_imp[..], @bound_comp[..], 2u64, true, false, |cbind|::CBIND_SUPPLY_NONE, true) == |cbind|::CBIND_ERR_SLOT_NOT_DEMANDED);
+    require_true(|cbind|::validate_bind_import(@request[..], @bound_imp[..], @bound_comp[..], 1u64, true, false, |cbind|::CBIND_SUPPLY_NONE, true) == |cbind|::CBIND_ERR_ACTIVE_OR_BOUND);
+    require_true(|cbind|::validate_bind_import(@request[..], @bound_imp[..], @bound_comp[..], 4u64, true, false, |cbind|::CBIND_SUPPLY_COMPONENT_PROVIDER, true) == |cbind|::CBIND_ERR_CANNOT_REPLACE_PROVIDER);
+    require_true(|cbind|::validate_bind_import(@request[..], @bound_imp[..], @bound_comp[..], 4u64, true, false, |cbind|::CBIND_SUPPLY_NONE, false) == |cbind|::CBIND_ERR_SIGNATURE_MISMATCH);
 
-    require_true(|cbind|::validate_bind_component(@req[..], @bound_imp[..], @bound_comp[..], 4u64, false, true, true, true) == |cbind|::CBIND_OK);
-    require_true(|cbind|::validate_bind_component(@req[..], @bound_imp[..], @bound_comp[..], 4u64, false, false, true, true) == |cbind|::CBIND_ERR_NESTED_SLOT_MISMATCH);
-    require_true(|cbind|::validate_bind_component(@req[..], @bound_imp[..], @bound_comp[..], 9u64, false, true, true, true) == |cbind|::CBIND_ERR_NESTED_SLOT_MISMATCH);
-    require_true(|cbind|::validate_bind_component(@req[..], @bound_imp[..], @bound_comp[..], 4u64, false, true, true, false) == |cbind|::CBIND_ERR_NOT_READY);
+    require_true(|cbind|::validate_bind_component(@request[..], @bound_imp[..], @bound_comp[..], 4u64, false, true, true, true) == |cbind|::CBIND_OK);
+    require_true(|cbind|::validate_bind_component(@request[..], @bound_imp[..], @bound_comp[..], 4u64, false, false, true, true) == |cbind|::CBIND_ERR_NESTED_SLOT_MISMATCH);
+    require_true(|cbind|::validate_bind_component(@request[..], @bound_imp[..], @bound_comp[..], 9u64, false, true, true, true) == |cbind|::CBIND_ERR_NESTED_SLOT_MISMATCH);
+    require_true(|cbind|::validate_bind_component(@request[..], @bound_imp[..], @bound_comp[..], 4u64, false, true, true, false) == |cbind|::CBIND_ERR_NOT_READY);
 
     // 4. Component prepare & invoke classification.
     require_true(|cbind|::validate_component_prepare(|cbind|::ComponentPrepareSpec {
@@ -1425,7 +1728,7 @@ public machine test_component_binding_admission_lookup_prepare_and_invoke()
     });
     require_true(invoke_ok.outcome_kind == |cbind|::CBIND_INVOKE_COMPLETE && invoke_ok.status == |cbind|::CBIND_OK && !invoke_ok.retain_instance_on_error);
 
-    let invoke_custody_err: |cbind|::ComponentInvokeOutcome = |cbind|::classify_component_invoke(|cbind|::ComponentInvokeSpec {
+    let invoke_custody_error: |cbind|::ComponentInvokeOutcome = |cbind|::classify_component_invoke(|cbind|::ComponentInvokeSpec {
         has_pending: true,
         caller_matches: true,
         operation_matches: true,
@@ -1440,7 +1743,7 @@ public machine test_component_binding_admission_lookup_prepare_and_invoke()
         execution_status_kind: |cbind|::CBIND_EXEC_COMPLETE,
         into_component_return_ok: false
     });
-    require_true(invoke_custody_err.outcome_kind == |cbind|::CBIND_INVOKE_RETURN_CUSTODY_ERR && invoke_custody_err.retain_instance_on_error);
+    require_true(invoke_custody_error.outcome_kind == |cbind|::CBIND_INVOKE_RETURN_CUSTODY_ERR && invoke_custody_error.retain_instance_on_error);
 
     let invoke_sponsor: |cbind|::ComponentInvokeOutcome = |cbind|::classify_component_invoke(|cbind|::ComponentInvokeSpec {
         has_pending: true,
@@ -1594,17 +1897,17 @@ public machine test_wired_all_instance_and_program_entrypoints()
     // 1. call_observations_and_adapters + component_binding
     let order: [u8; 4] = [1u8, 2u8, 1u8, 2u8];
     require_true(|iap_ep|::iap_count_prior_parameters_of_kind(@order[..], 3u64, 1u8) == 2u64);
-    let ids: [u64; 3] = [10u64, 20u64, 30u64];
-    require_true(|iap_ep|::iap_contains_sorted_boundary_id(@ids[..], 20u64));
-    require_true(!|iap_ep|::iap_contains_sorted_boundary_id(@ids[..], 25u64));
+    let identifiers: [u64; 3] = [10u64, 20u64, 30u64];
+    require_true(|iap_ep|::iap_contains_sorted_boundary_id(@identifiers[..], 20u64));
+    require_true(!|iap_ep|::iap_contains_sorted_boundary_id(@identifiers[..], 25u64));
 
     // 2. declarations_and_instance + instance_errors
-    let base: [|dai|::DeclarationEntry; 1] = [|dai|::DeclarationEntry { declaration_id: 5u64, payload_revision: 1u64 }];
-    let repl: [|dai|::DeclarationEntry; 1] = [|dai|::DeclarationEntry { declaration_id: 5u64, payload_revision: 2u64 }];
-    let hit: |dai|::DeclarationLookupResult = |iap_ep|::iap_lookup_program_declaration(@base[..], 1u64, @repl[..], 1u64, 5u64);
+    let base: [|declarations_and_instance|::DeclarationEntry; 1] = [|declarations_and_instance|::DeclarationEntry { declaration_id: 5u64, payload_revision: 1u64 }];
+    let repl: [|declarations_and_instance|::DeclarationEntry; 1] = [|declarations_and_instance|::DeclarationEntry { declaration_id: 5u64, payload_revision: 2u64 }];
+    let hit: |declarations_and_instance|::DeclarationLookupResult = |iap_ep|::iap_lookup_program_declaration(@base[..], 1u64, @repl[..], 1u64, 5u64);
     require_true(hit.payload_revision == 2u64);
-    let rej: |ierr|::BindingRejectionRecord = |iap_ep|::iap_binding_rejection_for_boundary(|ierr|::BIND_REJ_UNKNOWN_IMPORT, 77u64);
-    require_true(rej.kind == |ierr|::BIND_REJ_UNKNOWN_IMPORT && rej.has_boundary && rej.boundary_id == 77u64);
+    let rej: |instance_errors|::BindingRejectionRecord = |iap_ep|::iap_binding_rejection_for_boundary(|instance_errors|::BIND_REJ_UNKNOWN_IMPORT, 77u64);
+    require_true(rej.kind == |instance_errors|::BIND_REJ_UNKNOWN_IMPORT && rej.has_boundary && rej.boundary_id == 77u64);
 
     // 3. program_execution + program_facade + storage_observation
     let ok_sup: |pexec|::RuntimeSupplyRequestCheck = |pexec|::RuntimeSupplyRequestCheck {
@@ -1641,18 +1944,18 @@ public machine test_wired_all_instance_and_program_entrypoints()
     ];
     require_true(|iap_ep|::iap_program_has_provider(@cands[..], 2u64, 9u64));
     require_true(!|iap_ep|::iap_program_has_provider(@cands[..], 2u64, 4u64));
-    let empty_idx: [u32; 0] = [];
-    let closed_obs: |sobs|::ObservationRootAdmitResult = |iap_ep|::iap_admit_observation_root(true, 0u32, 0u32, false, @empty_idx[..], 0u32);
-    require_true(closed_obs.status == |sobs|::OBS_ERR_CLOSED);
+    let empty_index: [u32; 0] = [];
+    let closed_obs: |storage_observation|::ObservationRootAdmitResult = |iap_ep|::iap_admit_observation_root(true, 0u32, 0u32, false, @empty_index[..], 0u32);
+    require_true(closed_obs.status == |storage_observation|::OBS_ERR_CLOSED);
 }
 
 public machine test_storage_observation_zeroed_byte_array_support()
     satisfies InterpreterEmbeddingInstanceAndProgramTests::run
     crashes? Trap
 {
-    let empty_owners: [|sobs|::LiveOwnerEntry; 0] = [];
+    let empty_owners: [|storage_observation|::LiveOwnerEntry; 0] = [];
     let empty_ids: [u64; 0] = [];
-    let with_zeroed: |sobs|::DirectWalkerEligibility = |sobs|::evaluate_direct_walker_eligibility_with_zeroed(
+    let with_zeroed: |storage_observation|::DirectWalkerEligibility = |storage_observation|::evaluate_direct_walker_eligibility_with_zeroed(
         10u64,
         10u64,
         false,
@@ -1668,7 +1971,7 @@ public machine test_storage_observation_zeroed_byte_array_support()
     );
     require_true(with_zeroed.eligible && with_zeroed.root_has_byte_storage);
 
-    let without_zeroed: |sobs|::DirectWalkerEligibility = |sobs|::evaluate_direct_walker_eligibility_with_zeroed(
+    let without_zeroed: |storage_observation|::DirectWalkerEligibility = |storage_observation|::evaluate_direct_walker_eligibility_with_zeroed(
         10u64,
         10u64,
         false,
@@ -1684,10 +1987,10 @@ public machine test_storage_observation_zeroed_byte_array_support()
     );
     require_true(without_zeroed.eligible && !without_zeroed.root_has_byte_storage);
 
-    let leaf_zeroed: |sobs|::ByteLeafObservationOutcome = |sobs|::observe_byte_array_leaf_storage(false, 0u64, true, 64u64, false);
-    require_true(leaf_zeroed.status == |sobs|::OBS_OK && leaf_zeroed.is_zeroed_view && leaf_zeroed.byte_length == 64u64);
-    let leaf_opaque: |sobs|::ByteLeafObservationOutcome = |sobs|::observe_byte_array_leaf_storage(false, 0u64, false, 0u64, false);
-    require_true(leaf_opaque.status == |sobs|::OBS_ERR_OPAQUE_CONTENTS);
+    let leaf_zeroed: |storage_observation|::ByteLeafObservationOutcome = |storage_observation|::observe_byte_array_leaf_storage(false, 0u64, true, 64u64, false);
+    require_true(leaf_zeroed.status == |storage_observation|::OBS_OK && leaf_zeroed.is_zeroed_view && leaf_zeroed.byte_length == 64u64);
+    let leaf_opaque: |storage_observation|::ByteLeafObservationOutcome = |storage_observation|::observe_byte_array_leaf_storage(false, 0u64, false, 0u64, false);
+    require_true(leaf_opaque.status == |storage_observation|::OBS_ERR_OPAQUE_CONTENTS);
 }
 
 public machine test_entry_scalar_and_boolean_field_merge_and_error_attribution()
@@ -1738,24 +2041,30 @@ public machine test_instance_and_program_enum_overlay_and_observation_hardening(
 
     // 2. declarations_and_instance: unknown discard outcome preserves retained bytes & sets provider_refusal;
     //    overlay-only scalar array element resolves when base_count == 1 and replacement defines element.
-    let prev_discard: |dai|::DiscardCustodyState = |dai|::DiscardCustodyState {
+    let previous_discard: |declarations_and_instance|::DiscardCustodyState = |declarations_and_instance|::DiscardCustodyState {
         has_abandoned_call: true,
         retained_bytes: 512u64,
         has_charge_lease: true,
         has_charge_refusal: false,
         has_provider_refusal: false
     };
-    let bad_discard: |dai|::DiscardCustodyState = |dai|::observe_discard_outcome(prev_discard, 99u8, 0u64, true);
+    let bad_discard: |declarations_and_instance|::DiscardCustodyState = |declarations_and_instance|::observe_discard_outcome(previous_discard, 99u8, 0u64, true);
     require_true(bad_discard.has_abandoned_call && bad_discard.retained_bytes == 512u64 && bad_discard.has_charge_lease && bad_discard.has_provider_refusal);
 
-    let base_arr: [|dai|::StructuralArrayTypeEntry; 1] = [|dai|::StructuralArrayTypeEntry { type_id: 1u64, shape_kind: |dai|::TYPE_SHAPE_FIXED_ARRAY_LITERAL, element_type_id: 2u64, literal_length: 4u64, scalar_type_id: 0u32 }];
-    let repl_elem: [|dai|::StructuralArrayTypeEntry; 1] = [|dai|::StructuralArrayTypeEntry { type_id: 2u64, shape_kind: |dai|::TYPE_SHAPE_PRIMITIVE_SCALAR, element_type_id: 0u64, literal_length: 0u64, scalar_type_id: 7u32 }];
-    let resolved_overlay: |dai|::ScalarArrayLeafShapeResult = |dai|::resolve_scalar_array_leaf_shape(@base_arr[..], 1u64, @repl_elem[..], 1u64, 1u64);
+    let base_array: [|declarations_and_instance|::StructuralArrayTypeEntry; 1] = [|declarations_and_instance|::StructuralArrayTypeEntry { type_id: 1u64, shape_kind: |declarations_and_instance|::TYPE_SHAPE_FIXED_ARRAY_LITERAL, element_type_id: 2u64, literal_length: 4u64, scalar_type_id: 0u32 }];
+    let repl_element: [|declarations_and_instance|::StructuralArrayTypeEntry; 1] = [|declarations_and_instance|::StructuralArrayTypeEntry { type_id: 2u64, shape_kind: |declarations_and_instance|::TYPE_SHAPE_PRIMITIVE_SCALAR, element_type_id: 0u64, literal_length: 0u64, scalar_type_id: 7u32 }];
+    let resolved_overlay: |declarations_and_instance|::ScalarArrayLeafShapeResult = |declarations_and_instance|::resolve_scalar_array_leaf_shape(
+        @base_array[..],
+        1u64,
+        @repl_element[..],
+        1u64,
+        1u64
+    );
     require_true(resolved_overlay.found && resolved_overlay.scalar_type_id == 7u32 && resolved_overlay.total_leaf_count == 4u64);
 
     // 3. instance_errors: unknown error kinds (0 and 99) do not allow resume.
-    require_true(!|ierr|::instance_error_allows_resume(|ierr|::InstanceErrorSummary { kind: 0u8, missing_count: 0u64, cause_code: 0u32 }));
-    require_true(!|ierr|::instance_error_allows_resume(|ierr|::InstanceErrorSummary { kind: 99u8, missing_count: 0u64, cause_code: 0u32 }));
+    require_true(!|instance_errors|::instance_error_allows_resume(|instance_errors|::InstanceErrorSummary { kind: 0u8, missing_count: 0u64, cause_code: 0u32 }));
+    require_true(!|instance_errors|::instance_error_allows_resume(|instance_errors|::InstanceErrorSummary { kind: 99u8, missing_count: 0u64, cause_code: 0u32 }));
 
     // 4. program_execution: unknown boundary_execution_kind and requested_supply_kind fail closed.
     require_true(|pexec|::validate_external_supply_selection(|pexec|::ExternalSupplySelectionCheck {
@@ -1790,51 +2099,60 @@ public machine test_instance_and_program_enum_overlay_and_observation_hardening(
 
     // 6. storage_observation: unknown root_kind, unknown execution_result_kind, and unknown last_segment_kind fail closed.
     let borrowed: [u32; 1] = [0u32];
-    require_true(|sobs|::admit_observation_root(false, 99u32, |sobs|::EXECUTION_RESULT_STRUCTURAL, false, @borrowed[..], 0u32).status == |sobs|::OBS_ERR_MALFORMED);
-    require_true(|sobs|::admit_observation_root(false, |sobs|::OBS_ROOT_RETURNED_ARGUMENT, 99u32, false, @borrowed[..], 0u32).status == |sobs|::OBS_ERR_MALFORMED);
-    let bad_seg: |sobs|::PrimitiveScalarEndpointResult = |sobs|::resolve_walker_primitive_scalar_endpoint(99u32, false, false, false, 0u64, 0u64, false, false);
-    require_true(bad_seg.outcome == |sobs|::OBS_PRIMITIVE_ERR && bad_seg.status == |sobs|::OBS_ERR_MALFORMED);
+    require_true(|storage_observation|::admit_observation_root(false, 99u32, |storage_observation|::EXECUTION_RESULT_STRUCTURAL, false, @borrowed[..], 0u32).status == |storage_observation|::OBS_ERR_MALFORMED);
+    require_true(|storage_observation|::admit_observation_root(false, |storage_observation|::OBS_ROOT_RETURNED_ARGUMENT, 99u32, false, @borrowed[..], 0u32).status == |storage_observation|::OBS_ERR_MALFORMED);
+    let bad_segment: |storage_observation|::PrimitiveScalarEndpointResult = |storage_observation|::resolve_walker_primitive_scalar_endpoint(
+        99u32,
+        false,
+        false,
+        false,
+        0u64,
+        0u64,
+        false,
+        false
+    );
+    require_true(bad_segment.outcome == |storage_observation|::OBS_PRIMITIVE_ERR && bad_segment.status == |storage_observation|::OBS_ERR_MALFORMED);
 }
 
 public machine test_scalar_array_leaf_shape_overflow_and_inner_empty_dimension()
     satisfies InterpreterEmbeddingInstanceAndProgramTests::run
     crashes? Trap
 {
-    let max_u64: u64 = 18446744073709551615u64;
+    let maximum_u64: u64 = 18446744073709551615u64;
     // Nested [[[u8; 0]; u64::MAX]; u64::MAX]: outer dimensions overflow u64,
     // but the inner zero-length dimension still makes total leaf count 0.
-    let overflow_then_empty: [|dai|::StructuralArrayTypeEntry; 4] = [
-        |dai|::StructuralArrayTypeEntry {
+    let overflow_then_empty: [|declarations_and_instance|::StructuralArrayTypeEntry; 4] = [
+        |declarations_and_instance|::StructuralArrayTypeEntry {
             type_id: 1u64,
-            shape_kind: |dai|::TYPE_SHAPE_PRIMITIVE_SCALAR,
+            shape_kind: |declarations_and_instance|::TYPE_SHAPE_PRIMITIVE_SCALAR,
             element_type_id: 0u64,
             literal_length: 0u64,
             scalar_type_id: 8u32
         },
-        |dai|::StructuralArrayTypeEntry {
+        |declarations_and_instance|::StructuralArrayTypeEntry {
             type_id: 2u64,
-            shape_kind: |dai|::TYPE_SHAPE_FIXED_ARRAY_LITERAL,
+            shape_kind: |declarations_and_instance|::TYPE_SHAPE_FIXED_ARRAY_LITERAL,
             element_type_id: 1u64,
             literal_length: 0u64,
             scalar_type_id: 0u32
         },
-        |dai|::StructuralArrayTypeEntry {
+        |declarations_and_instance|::StructuralArrayTypeEntry {
             type_id: 3u64,
-            shape_kind: |dai|::TYPE_SHAPE_FIXED_ARRAY_LITERAL,
+            shape_kind: |declarations_and_instance|::TYPE_SHAPE_FIXED_ARRAY_LITERAL,
             element_type_id: 2u64,
-            literal_length: max_u64,
+            literal_length: maximum_u64,
             scalar_type_id: 0u32
         },
-        |dai|::StructuralArrayTypeEntry {
+        |declarations_and_instance|::StructuralArrayTypeEntry {
             type_id: 4u64,
-            shape_kind: |dai|::TYPE_SHAPE_FIXED_ARRAY_LITERAL,
+            shape_kind: |declarations_and_instance|::TYPE_SHAPE_FIXED_ARRAY_LITERAL,
             element_type_id: 3u64,
-            literal_length: max_u64,
+            literal_length: maximum_u64,
             scalar_type_id: 0u32
         }
     ];
-    let no_replacements: [|dai|::StructuralArrayTypeEntry; 0] = [];
-    let resolved_empty: |dai|::ScalarArrayLeafShapeResult = |dai|::resolve_scalar_array_leaf_shape(
+    let no_replacements: [|declarations_and_instance|::StructuralArrayTypeEntry; 0] = [];
+    let resolved_empty: |declarations_and_instance|::ScalarArrayLeafShapeResult = |declarations_and_instance|::resolve_scalar_array_leaf_shape(
         @overflow_then_empty[..],
         4u64,
         @no_replacements[..],
@@ -1844,8 +2162,8 @@ public machine test_scalar_array_leaf_shape_overflow_and_inner_empty_dimension()
     require_true(resolved_empty.found && resolved_empty.scalar_type_id == 8u32 && resolved_empty.total_leaf_count == 0u64);
 
     // Replacing the inner dimension with 1 makes the overflowing product non-empty -> rejected.
-    let non_empty_replacement: [|dai|::StructuralArrayTypeEntry; 1] = [|dai|::StructuralArrayTypeEntry { type_id: 2u64, shape_kind: |dai|::TYPE_SHAPE_FIXED_ARRAY_LITERAL, element_type_id: 1u64, literal_length: 1u64, scalar_type_id: 0u32 }];
-    let resolved_overflow: |dai|::ScalarArrayLeafShapeResult = |dai|::resolve_scalar_array_leaf_shape(
+    let non_empty_replacement: [|declarations_and_instance|::StructuralArrayTypeEntry; 1] = [|declarations_and_instance|::StructuralArrayTypeEntry { type_id: 2u64, shape_kind: |declarations_and_instance|::TYPE_SHAPE_FIXED_ARRAY_LITERAL, element_type_id: 1u64, literal_length: 1u64, scalar_type_id: 0u32 }];
+    let resolved_overflow: |declarations_and_instance|::ScalarArrayLeafShapeResult = |declarations_and_instance|::resolve_scalar_array_leaf_shape(
         @overflow_then_empty[..],
         4u64,
         @non_empty_replacement[..],
@@ -1855,25 +2173,25 @@ public machine test_scalar_array_leaf_shape_overflow_and_inner_empty_dimension()
     require_true(!resolved_overflow.found && resolved_overflow.scalar_type_id == 0u32 && resolved_overflow.total_leaf_count == 0u64);
 
     // Replacing a non-scalar inner element after overflowing dimensions still fails closed.
-    let other_replacement: [|dai|::StructuralArrayTypeEntry; 1] = [|dai|::StructuralArrayTypeEntry { type_id: 1u64, shape_kind: |dai|::TYPE_SHAPE_OTHER, element_type_id: 0u64, literal_length: 0u64, scalar_type_id: 0u32 }];
-    require_true(!|dai|::resolve_scalar_array_leaf_shape(@overflow_then_empty[..], 4u64, @other_replacement[..], 1u64, 4u64).found);
+    let other_replacement: [|declarations_and_instance|::StructuralArrayTypeEntry; 1] = [|declarations_and_instance|::StructuralArrayTypeEntry { type_id: 1u64, shape_kind: |declarations_and_instance|::TYPE_SHAPE_OTHER, element_type_id: 0u64, literal_length: 0u64, scalar_type_id: 0u32 }];
+    require_true(!|declarations_and_instance|::resolve_scalar_array_leaf_shape(@overflow_then_empty[..], 4u64, @other_replacement[..], 1u64, 4u64).found);
 
     // Cyclic fixed-array declarations terminate and fail closed even if a dimension is empty.
-    let cyclic_arrays: [|dai|::StructuralArrayTypeEntry; 2] = [
-        |dai|::StructuralArrayTypeEntry {
+    let cyclic_arrays: [|declarations_and_instance|::StructuralArrayTypeEntry; 2] = [
+        |declarations_and_instance|::StructuralArrayTypeEntry {
             type_id: 1u64,
-            shape_kind: |dai|::TYPE_SHAPE_FIXED_ARRAY_LITERAL,
+            shape_kind: |declarations_and_instance|::TYPE_SHAPE_FIXED_ARRAY_LITERAL,
             element_type_id: 2u64,
             literal_length: 0u64,
             scalar_type_id: 0u32
         },
-        |dai|::StructuralArrayTypeEntry {
+        |declarations_and_instance|::StructuralArrayTypeEntry {
             type_id: 2u64,
-            shape_kind: |dai|::TYPE_SHAPE_FIXED_ARRAY_LITERAL,
+            shape_kind: |declarations_and_instance|::TYPE_SHAPE_FIXED_ARRAY_LITERAL,
             element_type_id: 1u64,
             literal_length: 2u64,
             scalar_type_id: 0u32
         }
     ];
-    require_true(!|dai|::resolve_scalar_array_leaf_shape(@cyclic_arrays[..], 2u64, @no_replacements[..], 0u64, 1u64).found);
+    require_true(!|declarations_and_instance|::resolve_scalar_array_leaf_shape(@cyclic_arrays[..], 2u64, @no_replacements[..], 0u64, 1u64).found);
 }

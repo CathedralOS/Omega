@@ -13,7 +13,8 @@ machine wrap(
     value: i32 in |numeric_policy|::Wrapping,
     box: i32 in |numeric_policy|::Wrapping
 ) -> i32 in |numeric_policy|::Wrapping
-    requires box > 0 {
+    requires box > 0
+{
     let remainder: i32 in |numeric_policy|::Wrapping = value % box;
     transition remainder < 0 {
         true -> (remainder + box),
@@ -26,7 +27,8 @@ machine separation(
     second: i32,
     box: i32
 ) -> f64
-    crashes? Trap {
+    crashes? Trap
+{
     transition box > 0 {
         true -> calculate(first, second, box),
         _ -> invalid_box()
@@ -38,7 +40,8 @@ machine separation(
         box: i32
     ) -> f64
         requires box > 0
-        crashes? Trap {
+        crashes? Trap
+    {
         let left: i32 in |numeric_policy|::Wrapping = wrap(first as i32 + |numeric_policy|::Wrapping, box as i32 + |numeric_policy|::Wrapping);
         let right: i32 in |numeric_policy|::Wrapping = wrap(second as i32 + |numeric_policy|::Wrapping, box as i32 + |numeric_policy|::Wrapping);
         let delta: i32 in |numeric_policy|::Wrapping = left - right;
@@ -50,7 +53,8 @@ machine separation(
 
     machine invalid_box(
     ) -> f64
-        crashes? Trap {
+        crashes? Trap
+    {
         crash Trap;
     }
 
@@ -70,7 +74,8 @@ public machine histogram(
     distribution: @mutable |model|::Distribution
 )
     crashes? Trap
-    terminates? {
+    terminates?
+{
     transition {
         _ -> visit_snapshot(distribution, 0 as + |numeric_policy|::Wrapping)
     }
@@ -80,7 +85,8 @@ public machine histogram(
         snapshot: i32 in |numeric_policy|::Wrapping
     )
         crashes? Trap
-        terminates? {
+        terminates?
+    {
         transition snapshot >= 0 && snapshot < 8 && snapshot < distribution.snapshots {
             true -> first_particle(distribution, snapshot, 0 as + |numeric_policy|::Wrapping),
             _ -> done()
@@ -93,7 +99,8 @@ public machine histogram(
         first: i32 in |numeric_policy|::Wrapping
     )
         crashes? Trap
-        terminates? {
+        terminates?
+    {
         transition first >= 0 && first < distribution.particles - 1 {
             true -> second_particle(distribution, snapshot, first, first + 1),
             _ -> visit_snapshot(distribution, snapshot + 1)
@@ -107,7 +114,8 @@ public machine histogram(
         second: i32 in |numeric_policy|::Wrapping
     )
         crashes? Trap
-        terminates? {
+        terminates?
+    {
         transition second >= 0 && second < distribution.particles {
             true -> indices(distribution, snapshot, first, second),
             _ -> first_particle(distribution, snapshot, first + 1)
@@ -121,7 +129,8 @@ public machine histogram(
         second: i32 in |numeric_policy|::Wrapping
     )
         crashes? Trap
-        terminates? {
+        terminates?
+    {
         let left: i32 in |numeric_policy|::Wrapping = 3 * (snapshot * distribution.particles + first);
         let right: i32 in |numeric_policy|::Wrapping = 3 * (snapshot * distribution.particles + second);
         transition left >= 0 && left < 766 && right >= 0 && right < 766 {
@@ -140,18 +149,19 @@ public machine histogram(
     )
         requires left >= 0 && left < 766 && right >= 0 && right < 766
         crashes? Trap
-        terminates? {
-        let first_value: f64 = separation(
+        terminates?
+    {
+        let separation_x: f64 = separation(
             distribution.coordinates[left as - |numeric_policy|::Wrapping],
             distribution.coordinates[right as - |numeric_policy|::Wrapping],
             distribution.box
         );
-        let second_value: f64 = separation(
+        let separation_y: f64 = separation(
             distribution.coordinates[(left + 1) as - |numeric_policy|::Wrapping],
             distribution.coordinates[(right + 1) as - |numeric_policy|::Wrapping],
             distribution.box
         );
-        let third_value: f64 = separation(
+        let separation_z: f64 = separation(
             distribution.coordinates[(left + 2) as - |numeric_policy|::Wrapping],
             distribution.coordinates[(right + 2) as - |numeric_policy|::Wrapping],
             distribution.box
@@ -163,7 +173,7 @@ public machine histogram(
                     snapshot,
                     first,
                     second,
-                    first_value * first_value + second_value * second_value + third_value * third_value,
+                    separation_x * separation_x + separation_y * separation_y + separation_z * separation_z,
                     0 as + |numeric_policy|::Wrapping
                 )
         }
@@ -178,7 +188,8 @@ public machine histogram(
         bin: i32 in |numeric_policy|::Wrapping
     )
         crashes? Trap
-        terminates? {
+        terminates?
+    {
         transition bin >= 0 && bin < 16 && bin < distribution.bins {
             true -> endpoint(distribution, snapshot, first, second, squared, bin),
             _ -> second_particle(distribution, snapshot, first, second + 1)
@@ -195,7 +206,8 @@ public machine histogram(
     )
         requires bin >= 0 && bin < 16
         crashes? Trap
-        terminates? {
+        terminates?
+    {
         let edge: f64 = |float_operations|::F64::from_i32(distribution.edges[bin as - |numeric_policy|::Wrapping]);
         transition squared < edge * edge || (bin == distribution.bins - 1 && squared == edge * edge) {
             true -> count(distribution, snapshot, first, second, bin),
@@ -212,7 +224,8 @@ public machine histogram(
     )
         requires bin >= 0 && bin < 16
         crashes? Trap
-        terminates? {
+        terminates?
+    {
         distribution.counts[bin as - |numeric_policy|::Wrapping] = distribution.counts[bin as - |numeric_policy|::Wrapping] + 1;
         transition {
             _ -> second_particle(distribution, snapshot, first, second + 1)
@@ -229,7 +242,8 @@ public machine report(
     reaches |process_authority|::StandardOutput
     invokes |console|::Console
     crashes? Trap
-    terminates? {
+    terminates?
+{
     |console|::Console::write_line("molecular_pair_distribution bin count g coordination");
     transition {
         _ -> row(distribution, 0 as + |numeric_policy|::Wrapping, 0.0, 0 as + |numeric_policy|::Wrapping)
@@ -242,7 +256,8 @@ public machine report(
         cumulative: i32 in |numeric_policy|::Wrapping
     )
         crashes? Trap
-        terminates? {
+        terminates?
+    {
         transition bin >= 0 && bin < 16 && bin < distribution.bins {
             true -> values(distribution, bin, lower, cumulative),
             _ -> done()
@@ -257,7 +272,8 @@ public machine report(
     )
         requires bin >= 0 && bin < 16
         crashes? Trap
-        terminates? {
+        terminates?
+    {
         let upper: f64 = |float_operations|::F64::from_i32(distribution.edges[bin as - |numeric_policy|::Wrapping]);
         let count: i32 in |numeric_policy|::Wrapping = distribution.counts[bin as - |numeric_policy|::Wrapping];
         let total: i32 in |numeric_policy|::Wrapping = cumulative + count;

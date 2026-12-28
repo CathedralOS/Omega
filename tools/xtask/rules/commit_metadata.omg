@@ -3,17 +3,18 @@
 // `Gate:`, `Proof:`, and `Spec:` trailers on compiler-lane PRs.
 
 use bytes_core.omg as byte_helpers;
-use dynamic_storage.omg as dyn;
-use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
+use dynamic_storage.omg;
+use {omega}/language/core/authority/filesystem_authority.omg;
 use {system}/virtual_memory/pages.omg;
-use {system}/virtual_memory/virtual_memory.omg as vm_api;
+use {system}/virtual_memory/virtual_memory.omg;
 
 const SUBJECT_LIMIT: u64 = 85;
 
 public machine is_gate_lane(
     lane: @[u8]
 ) -> bool8
-    reaches none {
+    reaches none
+{
     |byte_helpers|::slice_equal(lane, "psi") || |byte_helpers|::slice_equal(lane, "omega") || |byte_helpers|::slice_equal(lane, "backend") || |byte_helpers|::slice_equal(
         lane,
         "compiler"
@@ -23,7 +24,8 @@ public machine is_gate_lane(
 machine is_release_gate(
     gate: @[u8]
 ) -> bool8
-    reaches none {
+    reaches none
+{
     |byte_helpers|::slice_equal(gate, "RC-REPOSITORY") || |byte_helpers|::slice_equal(gate, "RC-SOURCE-SEMANTICS") || |byte_helpers|::slice_equal(
         gate,
         "RC-BUILD-AND-PACKAGES"
@@ -36,7 +38,8 @@ machine is_release_gate(
 machine is_agent_name(
     name: @[u8]
 ) -> bool8
-    reaches none {
+    reaches none
+{
     |byte_helpers|::slice_equal(name, "Claude Code") || |byte_helpers|::slice_equal(name, "Codex") || |byte_helpers|::slice_equal(name, "ChatGPT")
         || |byte_helpers|::slice_equal(name, "Cursor") || |byte_helpers|::slice_equal(name, "Devin") || |byte_helpers|::slice_equal(name, "Antigravity")
         || |byte_helpers|::slice_equal(name, "Dot") || |byte_helpers|::slice_equal(name, "Human")
@@ -45,14 +48,16 @@ machine is_agent_name(
 machine is_lane_byte(
     byte: u8
 ) -> bool8
-    reaches none {
+    reaches none
+{
     (byte >= 97 && byte <= 122) || (byte >= 48 && byte <= 57) || byte == 45
 }
 
 machine all_lane_bytes(
     slice: @[u8]
 ) -> bool8
-    reaches none {
+    reaches none
+{
     step(slice, 0, slice.length)
 
     machine step(
@@ -62,7 +67,8 @@ machine all_lane_bytes(
     ) -> bool8
         requires remaining <= slice.length && index == slice.length - remaining
         reaches none
-        terminates by remaining {
+        terminates by remaining
+    {
         let outcome: bool8 = match remaining > 0 {
             false -> true,
             true ->
@@ -78,7 +84,8 @@ machine all_lane_bytes(
 public machine utf8_char_count(
     bytes: @[u8]
 ) -> u64
-    reaches none {
+    reaches none
+{
     step(bytes, 0, bytes.length, 0)
 
     machine step(
@@ -89,7 +96,8 @@ public machine utf8_char_count(
     ) -> u64
         requires remaining <= bytes.length && index == bytes.length - remaining
         reaches none
-        terminates by remaining {
+        terminates by remaining
+    {
         let outcome: u64 = match remaining > 0 {
             false -> count,
             true -> {
@@ -107,12 +115,13 @@ public machine utf8_char_count(
 
 public machine parse_lanes(
     agents_text: @[u8],
-    out_lanes: |dyn|::StringMap
-) -> |dyn|::StringMap
+    out_lanes: |dynamic_storage|::StringMap
+) -> |dynamic_storage|::StringMap
     crashes? Trap
     crashes? Abort
     terminates?
-    reaches |vm_api|::OsPageMemory {
+    reaches |virtual_memory|::OsPageMemory
+{
     let section: @[u8] = match |byte_helpers|::find_subslice_from(agents_text, "## Commit naming", 0) {
         |byte_helpers|::FindOutcome::Found { index } -> {
             let after: u64 = index + 16;
@@ -125,21 +134,22 @@ public machine parse_lanes(
     machine scan_lines(
         section: @[u8],
         offset: u64,
-        map: |dyn|::StringMap
-    ) -> |dyn|::StringMap
+        map: |dynamic_storage|::StringMap
+    ) -> |dynamic_storage|::StringMap
         crashes? Trap
         crashes? Abort
         terminates?
-        reaches |vm_api|::OsPageMemory {
-        let outcome: |dyn|::StringMap = match offset < section.length {
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let outcome: |dynamic_storage|::StringMap = match offset < section.length {
             false -> move map,
             true -> {
-                let split: |dyn|::LineSplit = |dyn|::next_line_split(section, offset);
+                let split: |dynamic_storage|::LineSplit = |dynamic_storage|::next_line_split(section, offset);
                 match split.has_line {
                     false -> move map,
                     true -> {
                         let line: @[u8] = @section[split.line_start..split.line_end];
-                        let next_map: |dyn|::StringMap = match |byte_helpers|::starts_with(line, "| `") {
+                        let next_map: |dynamic_storage|::StringMap = match |byte_helpers|::starts_with(line, "| `") {
                             false -> move map,
                             true -> extract_col_lanes(line, move map)
                         };
@@ -153,13 +163,14 @@ public machine parse_lanes(
 
     machine extract_col_lanes(
         line: @[u8],
-        map: |dyn|::StringMap
-    ) -> |dyn|::StringMap
+        map: |dynamic_storage|::StringMap
+    ) -> |dynamic_storage|::StringMap
         crashes? Trap
         crashes? Abort
         terminates?
-        reaches |vm_api|::OsPageMemory {
-        let outcome: |dyn|::StringMap = match |byte_helpers|::find_byte_from(line, 124, 0) {
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let outcome: |dynamic_storage|::StringMap = match |byte_helpers|::find_byte_from(line, 124, 0) {
             |byte_helpers|::FindOutcome::NotFound -> move map,
             |byte_helpers|::FindOutcome::Found { index as first_pipe } ->
                 match |byte_helpers|::find_byte_from(line, 124, first_pipe + 1) {
@@ -173,26 +184,28 @@ public machine parse_lanes(
     machine scan_backticks(
         col: @[u8],
         scan_position: u64,
-        map: |dyn|::StringMap
-    ) -> |dyn|::StringMap
+        map: |dynamic_storage|::StringMap
+    ) -> |dynamic_storage|::StringMap
         crashes? Trap
         crashes? Abort
         terminates?
-        reaches |vm_api|::OsPageMemory {
-        let outcome: |dyn|::StringMap = match |byte_helpers|::find_byte_from(col, 96, scan_position) {
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let outcome: |dynamic_storage|::StringMap = match |byte_helpers|::find_byte_from(col, 96, scan_position) {
             |byte_helpers|::FindOutcome::NotFound -> move map,
             |byte_helpers|::FindOutcome::Found { index as open } ->
                 match |byte_helpers|::find_byte_from(col, 96, open + 1) {
                     |byte_helpers|::FindOutcome::NotFound -> move map,
                     |byte_helpers|::FindOutcome::Found { index as close } -> {
                         let lane: @[u8] = @col[(open + 1)..close];
-                        let next_map: |dyn|::StringMap = match lane.length > 0 && all_lane_bytes(lane) {
+                        let next_map: |dynamic_storage|::StringMap = match lane.length > 0 && all_lane_bytes(lane) {
                             false -> move map,
                             true ->
-                                match |dyn|::string_map_insert_or_set(move map, lane, 1) {
-                                    |dyn|::MapInsertOutcome::Inserted { map as updated_map_entry, entry_index as _ } -> move updated_map_entry,
-                                    |dyn|::MapInsertOutcome::Updated { map as updated_map_entry, entry_index as _, previous as _ } -> move updated_map_entry,
-                                    |dyn|::MapInsertOutcome::Failed { map as updated_map_entry } -> move updated_map_entry
+                                match |dynamic_storage|::string_map_insert_or_set(move map, lane, 1) {
+                                    |dynamic_storage|::MapInsertOutcome::Inserted { map as updated_map_entry, entry_index as _ } -> move updated_map_entry,
+                                    |dynamic_storage|::MapInsertOutcome::Updated { map as updated_map_entry, entry_index as _, previous as _ } ->
+                                        move updated_map_entry,
+                                    |dynamic_storage|::MapInsertOutcome::Failed { map as updated_map_entry } -> move updated_map_entry
                                 }
                         };
                         scan_backticks(col, close + 1, move next_map)
@@ -204,15 +217,16 @@ public machine parse_lanes(
 }
 
 machine push_violation(
-    violations: |dyn|::StringList,
+    violations: |dynamic_storage|::StringList,
     message: @[u8]
-) -> |dyn|::StringList
+) -> |dynamic_storage|::StringList
     crashes? Trap
     crashes? Abort
-    reaches |vm_api|::OsPageMemory {
-    let outcome: |dyn|::StringList = match |dyn|::string_list_push(move violations, message) {
-        |dyn|::StringListPushOutcome::Ok { list } -> move list,
-        |dyn|::StringListPushOutcome::Failed { list } -> move list
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: |dynamic_storage|::StringList = match |dynamic_storage|::string_list_push(move violations, message) {
+        |dynamic_storage|::StringListPushOutcome::Ok { list } -> move list,
+        |dynamic_storage|::StringListPushOutcome::Failed { list } -> move list
     };
     outcome
 }
@@ -223,7 +237,8 @@ machine append_slice_ok(
 ) -> |byte_helpers|::DynamicBytes
     crashes? Trap
     crashes? Abort
-    reaches |vm_api|::OsPageMemory {
+    reaches |virtual_memory|::OsPageMemory
+{
     let outcome: |byte_helpers|::DynamicBytes = match |byte_helpers|::buffer_append_bytes(move buffer, slice) {
         |byte_helpers|::BufferAppendOutcome::Ok { buffer as next_storage } -> move next_storage,
         |byte_helpers|::BufferAppendOutcome::Failed { buffer as failed } -> move failed
@@ -233,13 +248,14 @@ machine append_slice_ok(
 
 public machine subject_violations(
     subject: @[u8],
-    allowed: @|dyn|::StringMap,
-    violations: |dyn|::StringList
-) -> |dyn|::StringList
+    allowed: @|dynamic_storage|::StringMap,
+    violations: |dynamic_storage|::StringList
+) -> |dynamic_storage|::StringList
     crashes? Trap
     crashes? Abort
     terminates?
-    reaches |vm_api|::OsPageMemory {
+    reaches |virtual_memory|::OsPageMemory
+{
     let valid_lane: bool8 = match |byte_helpers|::find_subslice_from(subject, ": ", 0) {
         |byte_helpers|::FindOutcome::NotFound -> false,
         |byte_helpers|::FindOutcome::Found { index as colon } -> {
@@ -251,15 +267,15 @@ public machine subject_violations(
                     match |byte_helpers|::is_ascii_whitespace(subject[rest_start]) {
                         true -> false,
                         false ->
-                            match |dyn|::string_map_lookup(allowed, lane) {
-                                |dyn|::MapLookupOutcome::Found { entry_index as _, value as _ } -> true,
-                                |dyn|::MapLookupOutcome::NotFound -> false
+                            match |dynamic_storage|::string_map_lookup(allowed, lane) {
+                                |dynamic_storage|::MapLookupOutcome::Found { entry_index as _, value as _ } -> true,
+                                |dynamic_storage|::MapLookupOutcome::NotFound -> false
                             }
                     }
             }
         }
     };
-    let outcome: |dyn|::StringList = match valid_lane {
+    let outcome: |dynamic_storage|::StringList = match valid_lane {
         false -> emit_bad_lane(subject, allowed, move violations),
         true -> {
             let char_count: u64 = utf8_char_count(subject);
@@ -273,14 +289,15 @@ public machine subject_violations(
 
     machine emit_bad_lane(
         subject: @[u8],
-        allowed: @|dyn|::StringMap,
-        violations: |dyn|::StringList
-    ) -> |dyn|::StringList
+        allowed: @|dynamic_storage|::StringMap,
+        violations: |dynamic_storage|::StringList
+    ) -> |dynamic_storage|::StringList
         crashes? Trap
         crashes? Abort
         terminates?
-        reaches |vm_api|::OsPageMemory {
-        let outcome: |dyn|::StringList = match |byte_helpers|::buffer_allocate(4096) {
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let outcome: |dynamic_storage|::StringList = match |byte_helpers|::buffer_allocate(4096) {
             |byte_helpers|::BufferCreateOutcome::Failed -> move violations,
             |byte_helpers|::BufferCreateOutcome::Ok { buffer as message } -> {
                 let message_step_zero: |byte_helpers|::DynamicBytes = append_slice_ok(move message, "title \"");
@@ -291,9 +308,9 @@ public machine subject_violations(
                 );
                 let message_step_three: |byte_helpers|::DynamicBytes = append_sorted_lanes(allowed, move message_step_two);
                 let message_step_four: |byte_helpers|::DynamicBytes = append_slice_ok(move message_step_three, ")");
-                let next_v: |dyn|::StringList = match |dyn|::string_list_push_buffer(move violations, @message_step_four) {
-                    |dyn|::StringListPushOutcome::Ok { list as ok } -> move ok,
-                    |dyn|::StringListPushOutcome::Failed { list as failed_item } -> move failed_item
+                let next_v: |dynamic_storage|::StringList = match |dynamic_storage|::string_list_push_buffer(move violations, @message_step_four) {
+                    |dynamic_storage|::StringListPushOutcome::Ok { list as ok } -> move ok,
+                    |dynamic_storage|::StringListPushOutcome::Failed { list as failed_item } -> move failed_item
                 };
                 |byte_helpers|::buffer_release(move message_step_four);
                 move next_v
@@ -303,40 +320,42 @@ public machine subject_violations(
     }
 
     machine append_sorted_lanes(
-        allowed: @|dyn|::StringMap,
+        allowed: @|dynamic_storage|::StringMap,
         buffer: |byte_helpers|::DynamicBytes
     ) -> |byte_helpers|::DynamicBytes
         crashes? Trap
         crashes? Abort
         terminates?
-        reaches |vm_api|::OsPageMemory {
-        let outcome: |byte_helpers|::DynamicBytes = match |dyn|::string_map_sorted_indices(allowed) {
-            |dyn|::SortedIndicesOutcome::Failed { indices as dropped } -> {
-                |dyn|::u64_list_release(move dropped);
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let outcome: |byte_helpers|::DynamicBytes = match |dynamic_storage|::string_map_sorted_indices(allowed) {
+            |dynamic_storage|::SortedIndicesOutcome::Failed { indices as dropped } -> {
+                |dynamic_storage|::u64_list_release(move dropped);
                 move buffer
             },
-            |dyn|::SortedIndicesOutcome::Ok { indices as sorted } -> {
+            |dynamic_storage|::SortedIndicesOutcome::Ok { indices as sorted } -> {
                 let allowed_text: @[u8] = |pages|::as_slice::<u8>(@allowed.text.run);
                 let allowed_entries: @[u8] = |pages|::as_slice::<u8>(@allowed.entries.run);
                 let call_outcome: |byte_helpers|::DynamicBytes = join_loop(allowed, allowed_text, allowed_entries, @sorted, 0, move buffer);
-                |dyn|::u64_list_release(move sorted);
+                |dynamic_storage|::u64_list_release(move sorted);
                 move call_outcome
             }
         };
         outcome
 
         machine join_loop(
-            allowed: @|dyn|::StringMap,
+            allowed: @|dynamic_storage|::StringMap,
             allowed_text: @[u8],
             allowed_entries: @[u8],
-            sorted: @|dyn|::U64List,
+            sorted: @|dynamic_storage|::U64List,
             scan_position: u64,
             buffer: |byte_helpers|::DynamicBytes
         ) -> |byte_helpers|::DynamicBytes
             crashes? Trap
             crashes? Abort
             terminates?
-            reaches |vm_api|::OsPageMemory {
+            reaches |virtual_memory|::OsPageMemory
+        {
             let outcome: |byte_helpers|::DynamicBytes = match scan_position < sorted.count {
                 false -> move buffer,
                 true -> {
@@ -344,8 +363,8 @@ public machine subject_violations(
                         true -> append_slice_ok(move buffer, ", "),
                         false -> move buffer
                     };
-                    let entry_index: u64 = |dyn|::u64_list_get(sorted, scan_position);
-                    let key_span: |byte_helpers|::ByteSpan = |dyn|::string_map_span(allowed, entry_index, allowed_text.length);
+                    let entry_index: u64 = |dynamic_storage|::u64_list_get(sorted, scan_position);
+                    let key_span: |byte_helpers|::ByteSpan = |dynamic_storage|::string_map_span(allowed, entry_index, allowed_text.length);
                     let key_slice: @[u8] = @allowed_text[key_span.start..key_span.end_offset];
                     let joined_buffer: |byte_helpers|::DynamicBytes = append_slice_ok(move comma_buffer, key_slice);
                     join_loop(allowed, allowed_text, allowed_entries, sorted, scan_position + 1, move joined_buffer)
@@ -357,12 +376,13 @@ public machine subject_violations(
 
     machine emit_too_long(
         char_count: u64,
-        violations: |dyn|::StringList
-    ) -> |dyn|::StringList
+        violations: |dynamic_storage|::StringList
+    ) -> |dynamic_storage|::StringList
         crashes? Trap
         crashes? Abort
-        reaches |vm_api|::OsPageMemory {
-        let outcome: |dyn|::StringList = match |byte_helpers|::buffer_allocate(4096) {
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let outcome: |dynamic_storage|::StringList = match |byte_helpers|::buffer_allocate(4096) {
             |byte_helpers|::BufferCreateOutcome::Failed -> move violations,
             |byte_helpers|::BufferCreateOutcome::Ok { buffer as message } -> {
                 let message_step_zero: |byte_helpers|::DynamicBytes = append_slice_ok(move message, "title is ");
@@ -371,9 +391,9 @@ public machine subject_violations(
                     |byte_helpers|::BufferAppendOutcome::Failed { buffer as failed_item } -> move failed_item
                 };
                 let message_step_two: |byte_helpers|::DynamicBytes = append_slice_ok(move message_step_one, " characters; the limit is 85");
-                let next_v: |dyn|::StringList = match |dyn|::string_list_push_buffer(move violations, @message_step_two) {
-                    |dyn|::StringListPushOutcome::Ok { list as ok } -> move ok,
-                    |dyn|::StringListPushOutcome::Failed { list as failed_item } -> move failed_item
+                let next_v: |dynamic_storage|::StringList = match |dynamic_storage|::string_list_push_buffer(move violations, @message_step_two) {
+                    |dynamic_storage|::StringListPushOutcome::Ok { list as ok } -> move ok,
+                    |dynamic_storage|::StringListPushOutcome::Failed { list as failed_item } -> move failed_item
                 };
                 |byte_helpers|::buffer_release(move message_step_two);
                 move next_v
@@ -385,13 +405,14 @@ public machine subject_violations(
 
 public machine provenance_violations(
     body: @[u8],
-    violations: |dyn|::StringList
-) -> |dyn|::StringList
+    violations: |dynamic_storage|::StringList
+) -> |dynamic_storage|::StringList
     crashes? Trap
     crashes? Abort
     terminates?
-    reaches |vm_api|::OsPageMemory {
-    let outcome: |dyn|::StringList = match has_valid_agent(body, 0) {
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: |dynamic_storage|::StringList = match has_valid_agent(body, 0) {
         true -> move violations,
         false ->
             push_violation(
@@ -406,11 +427,12 @@ public machine provenance_violations(
         offset: u64
     ) -> bool8
         terminates?
-        reaches none {
+        reaches none
+    {
         let outcome: bool8 = match offset < body.length {
             false -> false,
             true -> {
-                let split: |dyn|::LineSplit = |dyn|::next_line_split(body, offset);
+                let split: |dynamic_storage|::LineSplit = |dynamic_storage|::next_line_split(body, offset);
                 match split.has_line {
                     false -> false,
                     true -> {
@@ -442,7 +464,8 @@ public machine provenance_violations(
 machine title_lane<'a>(
     title: @'a [u8]
 ) -> @'a [u8]
-    reaches none {
+    reaches none
+{
     let source_bytes: @'a [u8] = match |byte_helpers|::find_byte_from(title, 58, 0) {
         |byte_helpers|::FindOutcome::Found { index } -> @title[0..index],
         |byte_helpers|::FindOutcome::NotFound -> title
@@ -457,11 +480,12 @@ machine find_line_with_prefix<'a>(
 ) -> |byte_helpers|::FindOutcome
     ensures (match result { |byte_helpers|::FindOutcome::NotFound { } -> true, |byte_helpers|::FindOutcome::Found { index } -> index <= body.length })
     terminates?
-    reaches none {
+    reaches none
+{
     let outcome: |byte_helpers|::FindOutcome = match offset < body.length {
         false -> |byte_helpers|::FindOutcome::NotFound,
         true -> {
-            let split: |dyn|::LineSplit = |dyn|::next_line_split(body, offset);
+            let split: |dynamic_storage|::LineSplit = |dynamic_storage|::next_line_split(body, offset);
             match split.has_line {
                 false -> |byte_helpers|::FindOutcome::NotFound,
                 true -> {
@@ -480,20 +504,21 @@ machine find_line_with_prefix<'a>(
 public machine gate_violations(
     title: @[u8],
     body: @[u8],
-    violations: |dyn|::StringList
-) -> |dyn|::StringList
+    violations: |dynamic_storage|::StringList
+) -> |dynamic_storage|::StringList
     crashes? Trap
     crashes? Abort
     terminates?
-    reaches |vm_api|::OsPageMemory {
+    reaches |virtual_memory|::OsPageMemory
+{
     let lane: @[u8] = title_lane(title);
-    let outcome: |dyn|::StringList = match is_gate_lane(lane) {
+    let outcome: |dynamic_storage|::StringList = match is_gate_lane(lane) {
         false -> move violations,
         true ->
             match find_line_with_prefix(body, "Gate: ", 0) {
                 |byte_helpers|::FindOutcome::NotFound -> emit_missing_gate(lane, move violations),
                 |byte_helpers|::FindOutcome::Found { index } -> {
-                    let split: |dyn|::LineSplit = |dyn|::next_line_split(body, index);
+                    let split: |dynamic_storage|::LineSplit = |dynamic_storage|::next_line_split(body, index);
                     let content_start: u64 = |byte_helpers|::min_u64(split.line_start +| 6, split.line_end);
                     let content: @[u8] = @body[content_start..split.line_end];
                     let pipe_opt: |byte_helpers|::FindOutcome = |byte_helpers|::find_byte_from(content, 124, 0);
@@ -521,7 +546,7 @@ public machine gate_violations(
                             |byte_helpers|::trim_ascii_whitespace(@rest[0..second_end]).length > 0
                         }
                     };
-                    let violations_step_one: |dyn|::StringList = match is_release_gate(gate_field) {
+                    let violations_step_one: |dynamic_storage|::StringList = match is_release_gate(gate_field) {
                         true -> move violations,
                         false -> emit_bad_gate_name(gate_field, move violations)
                     };
@@ -540,12 +565,13 @@ public machine gate_violations(
 
     machine emit_missing_gate(
         lane: @[u8],
-        violations: |dyn|::StringList
-    ) -> |dyn|::StringList
+        violations: |dynamic_storage|::StringList
+    ) -> |dynamic_storage|::StringList
         crashes? Trap
         crashes? Abort
-        reaches |vm_api|::OsPageMemory {
-        let outcome: |dyn|::StringList = match |byte_helpers|::buffer_allocate(4096) {
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let outcome: |dynamic_storage|::StringList = match |byte_helpers|::buffer_allocate(4096) {
             |byte_helpers|::BufferCreateOutcome::Failed -> move violations,
             |byte_helpers|::BufferCreateOutcome::Ok { buffer as output_storage } -> {
                 let message_step_zero: |byte_helpers|::DynamicBytes = append_slice_ok(move output_storage, lane);
@@ -553,9 +579,9 @@ public machine gate_violations(
                     move message_step_zero,
                     " pull request description has no `Gate: <release-gate> | <what the change makes work>` (AGENTS.md 'Explain the change')"
                 );
-                let next_v: |dyn|::StringList = match |dyn|::string_list_push_buffer(move violations, @message_step_one) {
-                    |dyn|::StringListPushOutcome::Ok { list as ok } -> move ok,
-                    |dyn|::StringListPushOutcome::Failed { list as failed_item } -> move failed_item
+                let next_v: |dynamic_storage|::StringList = match |dynamic_storage|::string_list_push_buffer(move violations, @message_step_one) {
+                    |dynamic_storage|::StringListPushOutcome::Ok { list as ok } -> move ok,
+                    |dynamic_storage|::StringListPushOutcome::Failed { list as failed_item } -> move failed_item
                 };
                 |byte_helpers|::buffer_release(move message_step_one);
                 move next_v
@@ -566,12 +592,13 @@ public machine gate_violations(
 
     machine emit_bad_gate_name(
         gate_field: @[u8],
-        violations: |dyn|::StringList
-    ) -> |dyn|::StringList
+        violations: |dynamic_storage|::StringList
+    ) -> |dynamic_storage|::StringList
         crashes? Trap
         crashes? Abort
-        reaches |vm_api|::OsPageMemory {
-        let outcome: |dyn|::StringList = match |byte_helpers|::buffer_allocate(4096) {
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let outcome: |dynamic_storage|::StringList = match |byte_helpers|::buffer_allocate(4096) {
             |byte_helpers|::BufferCreateOutcome::Failed -> move violations,
             |byte_helpers|::BufferCreateOutcome::Ok { buffer as output_storage } -> {
                 let message_step_zero: |byte_helpers|::DynamicBytes = append_slice_ok(move output_storage, "`Gate:` names `");
@@ -580,9 +607,9 @@ public machine gate_violations(
                     move message_step_one,
                     "`, not one of RC-REPOSITORY, RC-SOURCE-SEMANTICS, RC-BUILD-AND-PACKAGES, RC-NATIVE-MATRIX, RC-DIAGNOSTICS, RC-REPRESENTATIVE-PROGRAMS"
                 );
-                let next_v: |dyn|::StringList = match |dyn|::string_list_push_buffer(move violations, @message_step_two) {
-                    |dyn|::StringListPushOutcome::Ok { list as ok } -> move ok,
-                    |dyn|::StringListPushOutcome::Failed { list as failed_item } -> move failed_item
+                let next_v: |dynamic_storage|::StringList = match |dynamic_storage|::string_list_push_buffer(move violations, @message_step_two) {
+                    |dynamic_storage|::StringListPushOutcome::Ok { list as ok } -> move ok,
+                    |dynamic_storage|::StringListPushOutcome::Failed { list as failed_item } -> move failed_item
                 };
                 |byte_helpers|::buffer_release(move message_step_two);
                 move next_v
@@ -595,20 +622,21 @@ public machine gate_violations(
 public machine proof_violations(
     title: @[u8],
     body: @[u8],
-    violations: |dyn|::StringList
-) -> |dyn|::StringList
+    violations: |dynamic_storage|::StringList
+) -> |dynamic_storage|::StringList
     crashes? Trap
     crashes? Abort
     terminates?
-    reaches |vm_api|::OsPageMemory {
+    reaches |virtual_memory|::OsPageMemory
+{
     let lane: @[u8] = title_lane(title);
-    let outcome: |dyn|::StringList = match is_gate_lane(lane) {
+    let outcome: |dynamic_storage|::StringList = match is_gate_lane(lane) {
         false -> move violations,
         true ->
             match find_line_with_prefix(body, "Proof: ", 0) {
                 |byte_helpers|::FindOutcome::NotFound -> emit_missing_proof(lane, move violations),
                 |byte_helpers|::FindOutcome::Found { index } -> {
-                    let split: |dyn|::LineSplit = |dyn|::next_line_split(body, index);
+                    let split: |dynamic_storage|::LineSplit = |dynamic_storage|::next_line_split(body, index);
                     let content_start: u64 = |byte_helpers|::min_u64(split.line_start +| 7, split.line_end);
                     let content: @[u8] = @body[content_start..split.line_end];
                     match check_pipe_fields_nonempty(content, 0, 0) {
@@ -631,7 +659,8 @@ public machine proof_violations(
     ) -> bool8
         requires scan_position <= content.length
         terminates?
-        reaches none {
+        reaches none
+    {
         let outcome: bool8 = match |byte_helpers|::find_byte_from(content, 124, scan_position) {
             |byte_helpers|::FindOutcome::NotFound -> {
                 let part: @[u8] = |byte_helpers|::trim_ascii_whitespace(@content[scan_position..content.length]);
@@ -650,12 +679,13 @@ public machine proof_violations(
 
     machine emit_missing_proof(
         lane: @[u8],
-        violations: |dyn|::StringList
-    ) -> |dyn|::StringList
+        violations: |dynamic_storage|::StringList
+    ) -> |dynamic_storage|::StringList
         crashes? Trap
         crashes? Abort
-        reaches |vm_api|::OsPageMemory {
-        let outcome: |dyn|::StringList = match |byte_helpers|::buffer_allocate(4096) {
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let outcome: |dynamic_storage|::StringList = match |byte_helpers|::buffer_allocate(4096) {
             |byte_helpers|::BufferCreateOutcome::Failed -> move violations,
             |byte_helpers|::BufferCreateOutcome::Ok { buffer as output_storage } -> {
                 let message_step_zero: |byte_helpers|::DynamicBytes = append_slice_ok(move output_storage, lane);
@@ -663,9 +693,9 @@ public machine proof_violations(
                     move message_step_zero,
                     " pull request description has no `Proof: <tests on the change and the area around it> | <clean, or what failed and what it turned out to be>` (AGENTS.md 'Explain the change')"
                 );
-                let next_v: |dyn|::StringList = match |dyn|::string_list_push_buffer(move violations, @message_step_one) {
-                    |dyn|::StringListPushOutcome::Ok { list as ok } -> move ok,
-                    |dyn|::StringListPushOutcome::Failed { list as failed_item } -> move failed_item
+                let next_v: |dynamic_storage|::StringList = match |dynamic_storage|::string_list_push_buffer(move violations, @message_step_one) {
+                    |dynamic_storage|::StringListPushOutcome::Ok { list as ok } -> move ok,
+                    |dynamic_storage|::StringListPushOutcome::Failed { list as failed_item } -> move failed_item
                 };
                 |byte_helpers|::buffer_release(move message_step_one);
                 move next_v
@@ -679,21 +709,22 @@ public machine spec_violations(
     title: @[u8],
     body: @[u8],
     repo_root: @[u8],
-    violations: |dyn|::StringList
-) -> |dyn|::StringList
+    violations: |dynamic_storage|::StringList
+) -> |dynamic_storage|::StringList
     blocks?
     crashes? Trap
     crashes? Abort
     terminates?
-    reaches |fs_auth|::FilesystemMetadataQuery + |vm_api|::OsPageMemory {
+    reaches |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
+{
     let lane: @[u8] = title_lane(title);
-    let outcome: |dyn|::StringList = match is_gate_lane(lane) {
+    let outcome: |dynamic_storage|::StringList = match is_gate_lane(lane) {
         false -> move violations,
         true ->
             match find_line_with_prefix(body, "Spec: ", 0) {
                 |byte_helpers|::FindOutcome::NotFound -> emit_missing_spec(lane, move violations),
                 |byte_helpers|::FindOutcome::Found { index } -> {
-                    let split: |dyn|::LineSplit = |dyn|::next_line_split(body, index);
+                    let split: |dynamic_storage|::LineSplit = |dynamic_storage|::next_line_split(body, index);
                     let content_start: u64 = |byte_helpers|::min_u64(split.line_start +| 6, split.line_end);
                     let content: @[u8] = @body[content_start..split.line_end];
                     let pipe_opt: |byte_helpers|::FindOutcome = |byte_helpers|::find_byte_from(content, 124, 0);
@@ -743,14 +774,15 @@ public machine spec_violations(
         pages_field: @[u8],
         scan_position: u64,
         repo_root: @[u8],
-        violations: |dyn|::StringList
-    ) -> |dyn|::StringList
+        violations: |dynamic_storage|::StringList
+    ) -> |dynamic_storage|::StringList
         requires scan_position <= pages_field.length
         blocks?
         crashes? Trap
         crashes? Abort
         terminates?
-        reaches |fs_auth|::FilesystemMetadataQuery + |vm_api|::OsPageMemory {
+        reaches |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
+    {
         let comma_position: u64 = match |byte_helpers|::find_byte_from(pages_field, 44, scan_position) {
             |byte_helpers|::FindOutcome::Found { index } -> index,
             |byte_helpers|::FindOutcome::NotFound -> pages_field.length
@@ -760,7 +792,7 @@ public machine spec_violations(
             |byte_helpers|::FindOutcome::Found { index } -> @page[0..index],
             |byte_helpers|::FindOutcome::NotFound -> page
         };
-        let next_v: |dyn|::StringList = match !|byte_helpers|::starts_with(path, "wiki/spec/") || !|byte_helpers|::ends_with(path, ".md") {
+        let next_v: |dynamic_storage|::StringList = match !|byte_helpers|::starts_with(path, "wiki/spec/") || !|byte_helpers|::ends_with(path, ".md") {
             true -> emit_bad_spec_page(page, move violations),
             false -> blocks? check_spec_file_exists(repo_root, path, move violations)
         };
@@ -773,16 +805,17 @@ public machine spec_violations(
     machine check_spec_file_exists(
         repo_root: @[u8],
         rel_path: @[u8],
-        violations: |dyn|::StringList
-    ) -> |dyn|::StringList
+        violations: |dynamic_storage|::StringList
+    ) -> |dynamic_storage|::StringList
         blocks?
         crashes? Trap
         crashes? Abort
-        reaches |fs_auth|::FilesystemMetadataQuery + |vm_api|::OsPageMemory {
-        let outcome: |dyn|::StringList = match |byte_helpers|::buffer_allocate(repo_root.length +| rel_path.length +| 4) {
+        reaches |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
+    {
+        let outcome: |dynamic_storage|::StringList = match |byte_helpers|::buffer_allocate(repo_root.length +| rel_path.length +| 4) {
             |byte_helpers|::BufferCreateOutcome::Failed -> move violations,
             |byte_helpers|::BufferCreateOutcome::Ok { buffer as path_storage } ->
-                match |dyn|::path_join_posix(move path_storage, repo_root, rel_path) {
+                match |dynamic_storage|::path_join_posix(move path_storage, repo_root, rel_path) {
                     |byte_helpers|::BufferAppendOutcome::Failed { buffer as failed } -> {
                         |byte_helpers|::buffer_release(move failed);
                         move violations
@@ -790,7 +823,7 @@ public machine spec_violations(
                     |byte_helpers|::BufferAppendOutcome::Ok { buffer as joined } -> {
                         let joined_view: @[u8] = |pages|::as_slice::<u8>(@joined.run);
                         let safe_joined_length: u64 = |byte_helpers|::min_u64(joined.length, joined_view.length);
-                        let exists: bool8 = blocks? |dyn|::is_regular_file_checked(@joined_view[0..safe_joined_length]);
+                        let exists: bool8 = blocks? |dynamic_storage|::is_regular_file_checked(@joined_view[0..safe_joined_length]);
                         |byte_helpers|::buffer_release(move joined);
                         match exists {
                             true -> move violations,
@@ -804,12 +837,13 @@ public machine spec_violations(
 
     machine emit_missing_spec(
         lane: @[u8],
-        violations: |dyn|::StringList
-    ) -> |dyn|::StringList
+        violations: |dynamic_storage|::StringList
+    ) -> |dynamic_storage|::StringList
         crashes? Trap
         crashes? Abort
-        reaches |vm_api|::OsPageMemory {
-        let outcome: |dyn|::StringList = match |byte_helpers|::buffer_allocate(4096) {
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let outcome: |dynamic_storage|::StringList = match |byte_helpers|::buffer_allocate(4096) {
             |byte_helpers|::BufferCreateOutcome::Failed -> move violations,
             |byte_helpers|::BufferCreateOutcome::Ok { buffer as output_storage } -> {
                 let message_step_zero: |byte_helpers|::DynamicBytes = append_slice_ok(move output_storage, lane);
@@ -817,9 +851,9 @@ public machine spec_violations(
                     move message_step_zero,
                     " pull request description has no `Spec: <wiki/spec/...md[#anchor]>[, <page>...]` or `Spec: none | <why no page governs this>` (AGENTS.md 'Explain the change')"
                 );
-                let next_v: |dyn|::StringList = match |dyn|::string_list_push_buffer(move violations, @message_step_one) {
-                    |dyn|::StringListPushOutcome::Ok { list as ok } -> move ok,
-                    |dyn|::StringListPushOutcome::Failed { list as failed_item } -> move failed_item
+                let next_v: |dynamic_storage|::StringList = match |dynamic_storage|::string_list_push_buffer(move violations, @message_step_one) {
+                    |dynamic_storage|::StringListPushOutcome::Ok { list as ok } -> move ok,
+                    |dynamic_storage|::StringListPushOutcome::Failed { list as failed_item } -> move failed_item
                 };
                 |byte_helpers|::buffer_release(move message_step_one);
                 move next_v
@@ -830,12 +864,13 @@ public machine spec_violations(
 
     machine emit_bad_spec_page(
         page: @[u8],
-        violations: |dyn|::StringList
-    ) -> |dyn|::StringList
+        violations: |dynamic_storage|::StringList
+    ) -> |dynamic_storage|::StringList
         crashes? Trap
         crashes? Abort
-        reaches |vm_api|::OsPageMemory {
-        let outcome: |dyn|::StringList = match |byte_helpers|::buffer_allocate(4096) {
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let outcome: |dynamic_storage|::StringList = match |byte_helpers|::buffer_allocate(4096) {
             |byte_helpers|::BufferCreateOutcome::Failed -> move violations,
             |byte_helpers|::BufferCreateOutcome::Ok { buffer as output_storage } -> {
                 let message_step_zero: |byte_helpers|::DynamicBytes = append_slice_ok(move output_storage, "`Spec:` names `");
@@ -844,9 +879,9 @@ public machine spec_violations(
                     move message_step_one,
                     "`, which is not a page under wiki/spec/; `Spec: <wiki/spec/...md[#anchor]>[, <page>...]` or `Spec: none | <why no page governs this>` (AGENTS.md 'Explain the change')"
                 );
-                let next_v: |dyn|::StringList = match |dyn|::string_list_push_buffer(move violations, @message_step_two) {
-                    |dyn|::StringListPushOutcome::Ok { list as ok } -> move ok,
-                    |dyn|::StringListPushOutcome::Failed { list as failed_item } -> move failed_item
+                let next_v: |dynamic_storage|::StringList = match |dynamic_storage|::string_list_push_buffer(move violations, @message_step_two) {
+                    |dynamic_storage|::StringListPushOutcome::Ok { list as ok } -> move ok,
+                    |dynamic_storage|::StringListPushOutcome::Failed { list as failed_item } -> move failed_item
                 };
                 |byte_helpers|::buffer_release(move message_step_two);
                 move next_v
@@ -857,20 +892,21 @@ public machine spec_violations(
 
     machine emit_missing_spec_file(
         rel_path: @[u8],
-        violations: |dyn|::StringList
-    ) -> |dyn|::StringList
+        violations: |dynamic_storage|::StringList
+    ) -> |dynamic_storage|::StringList
         crashes? Trap
         crashes? Abort
-        reaches |vm_api|::OsPageMemory {
-        let outcome: |dyn|::StringList = match |byte_helpers|::buffer_allocate(4096) {
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let outcome: |dynamic_storage|::StringList = match |byte_helpers|::buffer_allocate(4096) {
             |byte_helpers|::BufferCreateOutcome::Failed -> move violations,
             |byte_helpers|::BufferCreateOutcome::Ok { buffer as output_storage } -> {
                 let message_step_zero: |byte_helpers|::DynamicBytes = append_slice_ok(move output_storage, "`Spec:` names `");
                 let message_step_one: |byte_helpers|::DynamicBytes = append_slice_ok(move message_step_zero, rel_path);
                 let message_step_two: |byte_helpers|::DynamicBytes = append_slice_ok(move message_step_one, "`, which does not exist");
-                let next_v: |dyn|::StringList = match |dyn|::string_list_push_buffer(move violations, @message_step_two) {
-                    |dyn|::StringListPushOutcome::Ok { list as ok } -> move ok,
-                    |dyn|::StringListPushOutcome::Failed { list as failed_item } -> move failed_item
+                let next_v: |dynamic_storage|::StringList = match |dynamic_storage|::string_list_push_buffer(move violations, @message_step_two) {
+                    |dynamic_storage|::StringListPushOutcome::Ok { list as ok } -> move ok,
+                    |dynamic_storage|::StringListPushOutcome::Failed { list as failed_item } -> move failed_item
                 };
                 |byte_helpers|::buffer_release(move message_step_two);
                 move next_v

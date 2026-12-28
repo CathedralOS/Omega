@@ -100,9 +100,9 @@ public machine validate_product_alias_input(
             match check.is_product_input {
                 false -> ALIAS_NOT_PRODUCT_INPUT,
                 true -> {
-                    let ok: bool8 = check.head_matches && check.input_occurrence == check.alias_reference && check.input_declaration == check.alias_declaration
+                    let check_passed: bool8 = check.head_matches && check.input_occurrence == check.alias_reference && check.input_declaration == check.alias_declaration
                         && check.decl_is_valid_type_alias && check.provenance_matches && check.args_len_matches;
-                    match ok {
+                    match check_passed {
                         true -> ALIAS_OK,
                         false -> ALIAS_MISMATCH
                     }
@@ -256,22 +256,22 @@ machine bsearch_sorted_u64_loop(
     let outcome: bool8 = match low >= high {
         true -> false,
         false -> {
-            let mid: u64 = low + (high - low) / 2u64;
-            let value: u64 = items[mid];
+            let midpoint: u64 = low + (high - low) / 2u64;
+            let value: u64 = items[midpoint];
             match value == target {
                 true -> true,
                 false ->
                     match value < target {
                         true -> {
-                            let next_low: u64 = mid + 1u64;
+                            let next_low: u64 = midpoint + 1u64;
                             match high - next_low < high - low {
                                 true -> bsearch_sorted_u64_loop(items, target, next_low, high),
                                 false -> false
                             }
                         },
                         false ->
-                            match mid - low < high - low {
-                                true -> bsearch_sorted_u64_loop(items, target, low, mid),
+                            match midpoint - low < high - low {
+                                true -> bsearch_sorted_u64_loop(items, target, low, midpoint),
                                 false -> false
                             }
                     }

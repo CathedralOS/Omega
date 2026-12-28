@@ -80,7 +80,7 @@ public machine acquire_retained_verified(
 
 machine acquire_verified_with_member(
     host: @|requests|::Host,
-    host_bufs: @|requests|::HostBuffers,
+    host_buffers: @|requests|::HostBuffers,
     identity: u64,
     structural_type: u64,
     library: @[u8; 32],
@@ -92,17 +92,17 @@ machine acquire_verified_with_member(
     catalog_index: @[|catalog|::Entry],
     output: @mutable [|member|::Entry]
 ) -> Acquisition {
-    let host_issued: @[|registrations|::Registration] = |requests|::issued_slice(host_bufs);
-    let host_deps: @[|requests|::Dependency] = |requests|::dependencies_slice(host_bufs);
-    let host_text: @[u8] = |requests|::text_slice(host_bufs);
+    let host_issued: @[|registrations|::Registration] = |requests|::issued_slice(host_buffers);
+    let host_dependencies: @[|requests|::Dependency] = |requests|::dependencies_slice(host_buffers);
+    let host_text: @[u8] = |requests|::text_slice(host_buffers);
     let found: |registrations|::Lookup = |registrations|::lookup(@host.registrations, host_issued, identity, structural_type);
     let outcome: Acquisition = match found {
         |registrations|::Lookup::Registered { slot, dependency, prepared } -> {
             match {
                 prepared || !(dependency.purpose in |registrations|::Purpose::Product) || dependency.request_ordinal != slot -> Acquisition::InvalidRequest,
-                host.registrations.product_count != host.registrations.count || slot >= host_deps.length -> Acquisition::InvalidRequest,
+                host.registrations.product_count != host.registrations.count || slot >= host_dependencies.length -> Acquisition::InvalidRequest,
                 _ -> {
-                    let row: |requests|::Dependency = host_deps[slot];
+                    let row: |requests|::Dependency = host_dependencies[slot];
                     let name: |views|::FieldSpan = row.locator;
                     let alias: |views|::FieldSpan = row.alias;
                     let first: u64 = alias.offset;

@@ -3,11 +3,11 @@
 // Each block goes from unreached to one fact, then at most once to no fact.
 use compare_flags.omg as flags;
 use instruction_uses.omg as uses;
-use {native_selected_instructions}/selected_instruction_program.omg as ir;
+use {native_selected_instructions}/selected_instruction_program.omg;
 use {selected_analyses_dataflow}/dataflow/reachability.omg;
 
-const BLOCKS: u64 = |ir|::MAX_SELECTED_BLOCKS;
-const REGISTERS: u64 = |ir|::MAX_SELECTED_VREGS;
+const BLOCKS: u64 = |selected_instruction_program|::MAX_SELECTED_BLOCKS;
+const REGISTERS: u64 = |selected_instruction_program|::MAX_SELECTED_VREGS;
 const LISTED: u64 = 16;
 
 // The constant folder needs one actual writer. Compare removal can
@@ -63,10 +63,10 @@ public data Analysis {
 machine index_rows(
     state: @mutable Analysis,
     a_defs: @mutable [Definition],
-    rows: @[|ir|::SelectedInstructionEntry],
+    rows: @[|selected_instruction_program|::SelectedInstructionEntry],
     first: u64,
     index: u64,
-    track_defs: bool8,
+    track_definitions: bool8,
     epoch: u32
 )
     requires a_defs.length == REGISTERS && index <= rows.length
@@ -75,10 +75,10 @@ machine index_rows(
     match index < rows.length {
         false -> {},
         true -> {
-            let inst: @|ir|::SelectedInstructionEntry = @rows[index];
-            let operation: u8 = inst.opcode;
-            let is_cmp: bool8 = operation < 64u8 && ((PLAIN_COMPARE_MASK >>(operation as u64)) & 1u64) != 0u64 && inst.auxiliary_kind == |ir|::SEL_CMP_RR_PLAIN
-                && inst.shift_amount == 0 && |flags|::row_is_scalar_compare(inst);
+            let instruction: @|selected_instruction_program|::SelectedInstructionEntry = @rows[index];
+            let operation: u8 = instruction.opcode;
+            let is_cmp: bool8 = operation < 64u8 && ((PLAIN_COMPARE_MASK >>(operation as u64)) & 1u64) != 0u64 && instruction.auxiliary_kind == |selected_instruction_program|::SEL_CMP_RR_PLAIN
+                && instruction.shift_amount == 0 && |flags|::row_is_scalar_compare(instruction);
             match is_cmp {
                 true -> {
                     let listed: u64 = state.compare_count;
@@ -92,19 +92,19 @@ machine index_rows(
                 },
                 false -> {}
             };
-            match track_defs && !is_cmp && operation != |ir|::SEL_OP_NOP {
+            match track_definitions && !is_cmp && operation != |selected_instruction_program|::SEL_OP_NOP {
                 false -> {},
                 true -> {
-                    let destination: u64 = (inst.destination_vreg as u64);
-                    let upper: u64 = (inst.high_result_vreg as u64);
+                    let destination: u64 = (instruction.destination_vreg as u64);
+                    let upper: u64 = (instruction.high_result_vreg as u64);
                     match destination < REGISTERS && |uses|::writes_destination(operation) {
                         true -> {
-                            match operation == |ir|::SEL_OP_MOV_IMM64 {
+                            match operation == |selected_instruction_program|::SEL_OP_MOV_IMM64 {
                                 true -> {
                                     let single: bool8 = destination > state.parameters && a_defs[destination].epoch != epoch;
                                     a_defs[destination].epoch = epoch;
                                     a_defs[destination].literal = single;
-                                    a_defs[destination].bits = inst.immediate_value;
+                                    a_defs[destination].bits = instruction.immediate_value;
                                 },
                                 false -> {
                                     a_defs[destination].epoch = epoch;
@@ -123,7 +123,7 @@ machine index_rows(
                     };
                 }
             };
-            index_rows(state, a_defs, rows, first, index + 1, track_defs, epoch)
+            index_rows(state, a_defs, rows, first, index + 1, track_definitions, epoch)
         }
     };
 }
@@ -144,35 +144,35 @@ machine operand(
 machine comparison(
     state: @Analysis,
     a_defs: @[Definition],
-    inst: @|ir|::SelectedInstructionEntry,
+    instruction: @|selected_instruction_program|::SelectedInstructionEntry,
     block: u64,
     position: u64
 ) -> Condition
     requires a_defs.length == REGISTERS
 {
-    let right: Operand = match inst.opcode {
-        |ir|::SEL_OP_CMP_RR -> operand(state, a_defs, (inst.source_right_vreg as u64)),
-        |ir|::SEL_OP_CMP_RI -> Operand { literal: true, value: inst.immediate_value },
+    let right: Operand = match instruction.opcode {
+        |selected_instruction_program|::SEL_OP_CMP_RR -> operand(state, a_defs, (instruction.source_right_vreg as u64)),
+        |selected_instruction_program|::SEL_OP_CMP_RI -> Operand { literal: true, value: instruction.immediate_value },
         _ -> Operand { literal: true, value: 0 }
     };
     Condition {
         known: true,
         block: block,
         position: position,
-        opcode: inst.opcode,
-        left: operand(state, a_defs, (inst.source_left_vreg as u64)),
+        opcode: instruction.opcode,
+        left: operand(state, a_defs, (instruction.source_left_vreg as u64)),
         right: right
     }
 }
 
-const PLAIN_COMPARE_MASK: u64 = (1u64 << (|ir|::SEL_OP_CMP_RR as u64)) | (1u64 << (|ir|::SEL_OP_CMP_RI as u64)) | (1u64 << (|ir|::SEL_OP_CMP_ZERO as u64));
+const PLAIN_COMPARE_MASK: u64 = (1u64 << (|selected_instruction_program|::SEL_OP_CMP_RR as u64)) | (1u64 << (|selected_instruction_program|::SEL_OP_CMP_RI as u64)) | (1u64 << (|selected_instruction_program|::SEL_OP_CMP_ZERO as u64));
 
 machine is_plain_compare(
-    inst: @|ir|::SelectedInstructionEntry
+    instruction: @|selected_instruction_program|::SelectedInstructionEntry
 ) -> bool8 {
-    let operation: u8 = inst.opcode;
-    operation < 64u8 && ((PLAIN_COMPARE_MASK >>(operation as u64)) & 1u64) != 0u64 && inst.auxiliary_kind == |ir|::SEL_CMP_RR_PLAIN && inst.shift_amount == 0
-        && |flags|::row_is_scalar_compare(inst)
+    let operation: u8 = instruction.opcode;
+    operation < 64u8 && ((PLAIN_COMPARE_MASK >>(operation as u64)) & 1u64) != 0u64 && instruction.auxiliary_kind == |selected_instruction_program|::SEL_CMP_RR_PLAIN
+        && instruction.shift_amount == 0 && |flags|::row_is_scalar_compare(instruction)
 }
 
 // Following flags through the blocks pays only when some comparison can answer
@@ -182,7 +182,7 @@ machine is_plain_compare(
 machine can_answer(
     state: @Analysis,
     a_defs: @[Definition],
-    rows: @[|ir|::SelectedInstructionEntry]
+    rows: @[|selected_instruction_program|::SelectedInstructionEntry]
 ) -> bool8
     requires a_defs.length == REGISTERS
 {
@@ -196,7 +196,7 @@ machine can_answer(
     machine any_constant(
         state: @Analysis,
         a_defs: @[Definition],
-        rows: @[|ir|::SelectedInstructionEntry],
+        rows: @[|selected_instruction_program|::SelectedInstructionEntry],
         count: u64,
         index: u64
     ) -> bool8
@@ -225,7 +225,7 @@ machine can_answer(
     machine any_pair(
         state: @Analysis,
         a_defs: @[Definition],
-        rows: @[|ir|::SelectedInstructionEntry],
+        rows: @[|selected_instruction_program|::SelectedInstructionEntry],
         count: u64,
         index: u64
     ) -> bool8
@@ -254,7 +254,7 @@ machine can_answer(
     machine matches_earlier(
         state: @Analysis,
         a_defs: @[Definition],
-        rows: @[|ir|::SelectedInstructionEntry],
+        rows: @[|selected_instruction_program|::SelectedInstructionEntry],
         fact: @Condition,
         limit: u64,
         index: u64
@@ -308,7 +308,7 @@ machine depends_on(
 machine transfer(
     state: @mutable Analysis,
     a_defs: @[Definition],
-    rows: @mutable [|ir|::SelectedInstructionEntry],
+    rows: @mutable [|selected_instruction_program|::SelectedInstructionEntry],
     index: u64,
     block: u64,
     facts: @mutable Condition,
@@ -320,15 +320,15 @@ machine transfer(
     match index < rows.length {
         false -> {},
         true -> {
-            let inst: @|ir|::SelectedInstructionEntry = @rows[index];
-            match is_plain_compare(inst) {
+            let instruction: @|selected_instruction_program|::SelectedInstructionEntry = @rows[index];
+            match is_plain_compare(instruction) {
                 true -> {
-                    let candidate: Condition = comparison(state, a_defs, inst, block, index);
+                    let candidate: Condition = comparison(state, a_defs, instruction, block, index);
                     match agree(facts, @candidate, state.query) {
                         true -> {
                             match publish {
                                 true -> {
-                                    rows[index].opcode = |ir|::SEL_OP_NOP;
+                                    rows[index].opcode = |selected_instruction_program|::SEL_OP_NOP;
                                 },
                                 false -> {
                                     state.any_match = true;
@@ -340,7 +340,7 @@ machine transfer(
                     $facts = candidate;
                 },
                 false -> {
-                    facts.known = facts.known && !ends_comparison(facts, inst);
+                    facts.known = facts.known && !ends_comparison(facts, instruction);
                 }
             };
             transfer(state, a_defs, rows, index + 1, block, facts, publish)
@@ -350,10 +350,10 @@ machine transfer(
 
 machine ends_comparison(
     facts: @Condition,
-    inst: @|ir|::SelectedInstructionEntry
+    instruction: @|selected_instruction_program|::SelectedInstructionEntry
 ) -> bool8 {
-    |flags|::row_clobbers(inst) || (|uses|::writes_destination(inst.opcode) && depends_on(facts, (inst.destination_vreg as u64))) || ((inst.high_result_vreg as u64) != 0
-        && depends_on(facts, (inst.high_result_vreg as u64)))
+    |flags|::row_clobbers(instruction) || (|uses|::writes_destination(instruction.opcode) && depends_on(facts, (instruction.destination_vreg as u64)))
+        || ((instruction.high_result_vreg as u64) != 0 && depends_on(facts, (instruction.high_result_vreg as u64)))
 }
 
 machine offer(
@@ -391,14 +391,14 @@ machine offer(
 }
 
 machine solve(
-    program: @mutable |ir|::SelectedInstructionProgram,
-    si_functions: @mutable [|ir|::SelectedFunctionEntry],
-    si_blocks: @mutable [|ir|::SelectedBlockEntry],
-    si_instructions: @mutable [|ir|::SelectedInstructionEntry],
-    si_terminators: @mutable [|ir|::SelectedTerminatorEntry],
-    si_trapping: @mutable [|ir|::TrappingInteger],
-    si_arg_vregs: @mutable [u64],
-    si_arg_param_bits: @mutable [u16],
+    program: @mutable |selected_instruction_program|::SelectedInstructionProgram,
+    selected_functions: @mutable [|selected_instruction_program|::SelectedFunctionEntry],
+    selected_blocks: @mutable [|selected_instruction_program|::SelectedBlockEntry],
+    selected_instructions: @mutable [|selected_instruction_program|::SelectedInstructionEntry],
+    selected_terminators: @mutable [|selected_instruction_program|::SelectedTerminatorEntry],
+    si_trapping: @mutable [|selected_instruction_program|::TrappingInteger],
+    selected_argument_virtual_registers: @mutable [u64],
+    selected_argument_parameter_bits: @mutable [u16],
     start: u64,
     spans: @[|reachability|::BlockSuccessorSpan],
     targets: @[u32],
@@ -416,13 +416,13 @@ machine solve(
         && head <= 2 * BLOCKS
         && start <= BLOCKS
         && spans.length <= BLOCKS - start
-    requires si_functions.length == |ir|::MAX_SELECTED_FUNCTIONS
-    requires si_blocks.length == |ir|::MAX_SELECTED_BLOCKS
-    requires si_instructions.length == |ir|::MAX_SELECTED_INSTRUCTIONS
-    requires si_terminators.length == |ir|::MAX_SELECTED_BLOCKS
-    requires si_trapping.length == |ir|::MAX_SELECTED_TRAPPING
-    requires si_arg_vregs.length == |ir|::MAX_SELECTED_INSTRUCTIONS
-    requires si_arg_param_bits.length == |ir|::MAX_SELECTED_INSTRUCTIONS
+    requires selected_functions.length == |selected_instruction_program|::MAX_SELECTED_FUNCTIONS
+    requires selected_blocks.length == |selected_instruction_program|::MAX_SELECTED_BLOCKS
+    requires selected_instructions.length == |selected_instruction_program|::MAX_SELECTED_INSTRUCTIONS
+    requires selected_terminators.length == |selected_instruction_program|::MAX_SELECTED_BLOCKS
+    requires si_trapping.length == |selected_instruction_program|::MAX_SELECTED_TRAPPING
+    requires selected_argument_virtual_registers.length == |selected_instruction_program|::MAX_SELECTED_INSTRUCTIONS
+    requires selected_argument_parameter_bits.length == |selected_instruction_program|::MAX_SELECTED_INSTRUCTIONS
     terminates by 2 * BLOCKS - head
 {
     let outcome: bool8 = match {
@@ -433,17 +433,18 @@ machine solve(
             match {
                 local >= spans.length || local >= BLOCKS || start + local >= BLOCKS -> false,
                 _ -> {
-                    let block: @|ir|::SelectedBlockEntry = @si_blocks[start + local];
+                    let block: @|selected_instruction_program|::SelectedBlockEntry = @selected_blocks[start + local];
                     let first: u64 = block.instructions_start;
                     let byte_length: u64 = block.instructions_len;
                     let slot: u64 = spans[local].successor_start as u64;
                     let arms: u32 = spans[local].successor_count;
                     match {
-                        first > |ir|::MAX_SELECTED_INSTRUCTIONS || byte_length > |ir|::MAX_SELECTED_INSTRUCTIONS - first -> false,
+                        first > |selected_instruction_program|::MAX_SELECTED_INSTRUCTIONS || byte_length > |selected_instruction_program|::MAX_SELECTED_INSTRUCTIONS - first ->
+                            false,
                         slot > targets.length || (arms as u64) > targets.length - slot || arms > 2 -> false,
                         _ -> {
                             mutable output: Condition = a_input[local];
-                            transfer(state, a_defs, @mutable si_instructions[first..first + byte_length], 0, local, @mutable output, false);
+                            transfer(state, a_defs, @mutable selected_instructions[first..first + byte_length], 0, local, @mutable output, false);
                             match {
                                 arms >= 1 && slot < targets.length && !offer(state, a_reached, a_input, a_queue, targets[slot] as u64, spans.length, @output) ->
                                     false,
@@ -452,13 +453,13 @@ machine solve(
                                 _ ->
                                     solve(
                                         program,
-                                        si_functions,
-                                        si_blocks,
-                                        si_instructions,
-                                        si_terminators,
+                                        selected_functions,
+                                        selected_blocks,
+                                        selected_instructions,
+                                        selected_terminators,
                                         si_trapping,
-                                        si_arg_vregs,
-                                        si_arg_param_bits,
+                                        selected_argument_virtual_registers,
+                                        selected_argument_parameter_bits,
                                         start,
                                         spans,
                                         targets,
@@ -480,14 +481,14 @@ machine solve(
 }
 
 machine visit_blocks(
-    program: @mutable |ir|::SelectedInstructionProgram,
-    si_functions: @mutable [|ir|::SelectedFunctionEntry],
-    si_blocks: @mutable [|ir|::SelectedBlockEntry],
-    si_instructions: @mutable [|ir|::SelectedInstructionEntry],
-    si_terminators: @mutable [|ir|::SelectedTerminatorEntry],
-    si_trapping: @mutable [|ir|::TrappingInteger],
-    si_arg_vregs: @mutable [u64],
-    si_arg_param_bits: @mutable [u16],
+    program: @mutable |selected_instruction_program|::SelectedInstructionProgram,
+    selected_functions: @mutable [|selected_instruction_program|::SelectedFunctionEntry],
+    selected_blocks: @mutable [|selected_instruction_program|::SelectedBlockEntry],
+    selected_instructions: @mutable [|selected_instruction_program|::SelectedInstructionEntry],
+    selected_terminators: @mutable [|selected_instruction_program|::SelectedTerminatorEntry],
+    si_trapping: @mutable [|selected_instruction_program|::TrappingInteger],
+    selected_argument_virtual_registers: @mutable [u64],
+    selected_argument_parameter_bits: @mutable [u16],
     start: u64,
     count: u64,
     state: @mutable Analysis,
@@ -503,13 +504,13 @@ machine visit_blocks(
         && start <= BLOCKS
         && count <= BLOCKS - start
         && local <= count
-    requires si_functions.length == |ir|::MAX_SELECTED_FUNCTIONS
-    requires si_blocks.length == |ir|::MAX_SELECTED_BLOCKS
-    requires si_instructions.length == |ir|::MAX_SELECTED_INSTRUCTIONS
-    requires si_terminators.length == |ir|::MAX_SELECTED_BLOCKS
-    requires si_trapping.length == |ir|::MAX_SELECTED_TRAPPING
-    requires si_arg_vregs.length == |ir|::MAX_SELECTED_INSTRUCTIONS
-    requires si_arg_param_bits.length == |ir|::MAX_SELECTED_INSTRUCTIONS
+    requires selected_functions.length == |selected_instruction_program|::MAX_SELECTED_FUNCTIONS
+    requires selected_blocks.length == |selected_instruction_program|::MAX_SELECTED_BLOCKS
+    requires selected_instructions.length == |selected_instruction_program|::MAX_SELECTED_INSTRUCTIONS
+    requires selected_terminators.length == |selected_instruction_program|::MAX_SELECTED_BLOCKS
+    requires si_trapping.length == |selected_instruction_program|::MAX_SELECTED_TRAPPING
+    requires selected_argument_virtual_registers.length == |selected_instruction_program|::MAX_SELECTED_INSTRUCTIONS
+    requires selected_argument_parameter_bits.length == |selected_instruction_program|::MAX_SELECTED_INSTRUCTIONS
     terminates by count - local
 {
     let outcome: bool8 = match {
@@ -518,13 +519,13 @@ machine visit_blocks(
         publish && !a_reached[local] ->
             visit_blocks(
                 program,
-                si_functions,
-                si_blocks,
-                si_instructions,
-                si_terminators,
+                selected_functions,
+                selected_blocks,
+                selected_instructions,
+                selected_terminators,
                 si_trapping,
-                si_arg_vregs,
-                si_arg_param_bits,
+                selected_argument_virtual_registers,
+                selected_argument_parameter_bits,
                 start,
                 count,
                 state,
@@ -535,32 +536,41 @@ machine visit_blocks(
                 publish
             ),
         _ -> {
-            let block: @|ir|::SelectedBlockEntry = @si_blocks[start + local];
+            let block: @|selected_instruction_program|::SelectedBlockEntry = @selected_blocks[start + local];
             let first: u64 = block.instructions_start;
             let byte_length: u64 = block.instructions_len;
             match {
-                first > |ir|::MAX_SELECTED_INSTRUCTIONS || byte_length > |ir|::MAX_SELECTED_INSTRUCTIONS - first -> false,
+                first > |selected_instruction_program|::MAX_SELECTED_INSTRUCTIONS || byte_length > |selected_instruction_program|::MAX_SELECTED_INSTRUCTIONS - first ->
+                    false,
                 _ -> {
                     match publish {
                         false -> {
                             a_reached[local] = false;
                             a_input[local].known = false;
-                            index_rows(state, a_defs, @si_instructions[first..first + byte_length], first, 0, !(state.query in Query::Redundant), state.epoch);
+                            index_rows(
+                                state,
+                                a_defs,
+                                @selected_instructions[first..first + byte_length],
+                                first,
+                                0,
+                                !(state.query in Query::Redundant),
+                                state.epoch
+                            );
                         },
                         true -> {
                             mutable facts: Condition = a_input[local];
-                            transfer(state, a_defs, @mutable si_instructions[first..first + byte_length], 0, local, @mutable facts, true);
+                            transfer(state, a_defs, @mutable selected_instructions[first..first + byte_length], 0, local, @mutable facts, true);
                         }
                     };
                     visit_blocks(
                         program,
-                        si_functions,
-                        si_blocks,
-                        si_instructions,
-                        si_terminators,
+                        selected_functions,
+                        selected_blocks,
+                        selected_instructions,
+                        selected_terminators,
                         si_trapping,
-                        si_arg_vregs,
-                        si_arg_param_bits,
+                        selected_argument_virtual_registers,
+                        selected_argument_parameter_bits,
                         start,
                         count,
                         state,
@@ -624,14 +634,14 @@ machine save_incoming(
 }
 
 machine begin(
-    program: @mutable |ir|::SelectedInstructionProgram,
-    si_functions: @mutable [|ir|::SelectedFunctionEntry],
-    si_blocks: @mutable [|ir|::SelectedBlockEntry],
-    si_instructions: @mutable [|ir|::SelectedInstructionEntry],
-    si_terminators: @mutable [|ir|::SelectedTerminatorEntry],
-    si_trapping: @mutable [|ir|::TrappingInteger],
-    si_arg_vregs: @mutable [u64],
-    si_arg_param_bits: @mutable [u16],
+    program: @mutable |selected_instruction_program|::SelectedInstructionProgram,
+    selected_functions: @mutable [|selected_instruction_program|::SelectedFunctionEntry],
+    selected_blocks: @mutable [|selected_instruction_program|::SelectedBlockEntry],
+    selected_instructions: @mutable [|selected_instruction_program|::SelectedInstructionEntry],
+    selected_terminators: @mutable [|selected_instruction_program|::SelectedTerminatorEntry],
+    si_trapping: @mutable [|selected_instruction_program|::TrappingInteger],
+    selected_argument_virtual_registers: @mutable [u64],
+    selected_argument_parameter_bits: @mutable [u16],
     start: u64,
     count: u64,
     state: @mutable Analysis,
@@ -646,24 +656,24 @@ machine begin(
         && start <= BLOCKS
         && count <= BLOCKS - start
         && previous < 4294967295u32
-    requires si_functions.length == |ir|::MAX_SELECTED_FUNCTIONS
-    requires si_blocks.length == |ir|::MAX_SELECTED_BLOCKS
-    requires si_instructions.length == |ir|::MAX_SELECTED_INSTRUCTIONS
-    requires si_terminators.length == |ir|::MAX_SELECTED_BLOCKS
-    requires si_trapping.length == |ir|::MAX_SELECTED_TRAPPING
-    requires si_arg_vregs.length == |ir|::MAX_SELECTED_INSTRUCTIONS
-    requires si_arg_param_bits.length == |ir|::MAX_SELECTED_INSTRUCTIONS
+    requires selected_functions.length == |selected_instruction_program|::MAX_SELECTED_FUNCTIONS
+    requires selected_blocks.length == |selected_instruction_program|::MAX_SELECTED_BLOCKS
+    requires selected_instructions.length == |selected_instruction_program|::MAX_SELECTED_INSTRUCTIONS
+    requires selected_terminators.length == |selected_instruction_program|::MAX_SELECTED_BLOCKS
+    requires si_trapping.length == |selected_instruction_program|::MAX_SELECTED_TRAPPING
+    requires selected_argument_virtual_registers.length == |selected_instruction_program|::MAX_SELECTED_INSTRUCTIONS
+    requires selected_argument_parameter_bits.length == |selected_instruction_program|::MAX_SELECTED_INSTRUCTIONS
 {
     state.epoch = previous + 1u32;
     visit_blocks(
         program,
-        si_functions,
-        si_blocks,
-        si_instructions,
-        si_terminators,
+        selected_functions,
+        selected_blocks,
+        selected_instructions,
+        selected_terminators,
         si_trapping,
-        si_arg_vregs,
-        si_arg_param_bits,
+        selected_argument_virtual_registers,
+        selected_argument_parameter_bits,
         start,
         count,
         state,
@@ -676,12 +686,12 @@ machine begin(
 }
 
 public machine analyze(
-    program: @mutable |ir|::SelectedInstructionProgram,
-    si_functions: @mutable [|ir|::SelectedFunctionEntry],
-    si_blocks: @mutable [|ir|::SelectedBlockEntry],
-    si_instructions: @mutable [|ir|::SelectedInstructionEntry],
-    si_terminators: @mutable [|ir|::SelectedTerminatorEntry],
-    si_trapping: @mutable [|ir|::TrappingInteger],
+    program: @mutable |selected_instruction_program|::SelectedInstructionProgram,
+    si_functions: @mutable [|selected_instruction_program|::SelectedFunctionEntry],
+    si_blocks: @mutable [|selected_instruction_program|::SelectedBlockEntry],
+    si_instructions: @mutable [|selected_instruction_program|::SelectedInstructionEntry],
+    si_terminators: @mutable [|selected_instruction_program|::SelectedTerminatorEntry],
+    si_trapping: @mutable [|selected_instruction_program|::TrappingInteger],
     si_arg_vregs: @mutable [u64],
     si_arg_param_bits: @mutable [u16],
     start: u64,
@@ -703,13 +713,13 @@ public machine analyze(
         && a_queue.length == 2 * BLOCKS
         && start <= BLOCKS
         && spans.length <= BLOCKS - start
-    requires si_functions.length == |ir|::MAX_SELECTED_FUNCTIONS
-    requires si_blocks.length == |ir|::MAX_SELECTED_BLOCKS
-    requires si_instructions.length == |ir|::MAX_SELECTED_INSTRUCTIONS
-    requires si_terminators.length == |ir|::MAX_SELECTED_BLOCKS
-    requires si_trapping.length == |ir|::MAX_SELECTED_TRAPPING
-    requires si_arg_vregs.length == |ir|::MAX_SELECTED_INSTRUCTIONS
-    requires si_arg_param_bits.length == |ir|::MAX_SELECTED_INSTRUCTIONS
+    requires si_functions.length == |selected_instruction_program|::MAX_SELECTED_FUNCTIONS
+    requires si_blocks.length == |selected_instruction_program|::MAX_SELECTED_BLOCKS
+    requires si_instructions.length == |selected_instruction_program|::MAX_SELECTED_INSTRUCTIONS
+    requires si_terminators.length == |selected_instruction_program|::MAX_SELECTED_BLOCKS
+    requires si_trapping.length == |selected_instruction_program|::MAX_SELECTED_TRAPPING
+    requires si_arg_vregs.length == |selected_instruction_program|::MAX_SELECTED_INSTRUCTIONS
+    requires si_arg_param_bits.length == |selected_instruction_program|::MAX_SELECTED_INSTRUCTIONS
 {
     state.query = query;
     state.tail = 0;

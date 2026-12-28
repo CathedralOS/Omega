@@ -187,7 +187,7 @@ fn inlined_callees_disable_value_id_constant_resolution_and_flag_inlined_origins
     }];
     let mut clone_work =
         ForwardingWork::new(OptimizationWorkBudget::new(1, 1, 10_000, 1, 1).unwrap());
-    let clone_idx =
+    let clone_index =
         ForwardingIndex::build(&function, &inlined, &specialized, &mut clone_work).unwrap();
-    assert!(clone_idx.is_inlined_origin(SelectedMemoryAccessOrigin::Operation(inlined_call_op)));
+    assert!(clone_index.is_inlined_origin(SelectedMemoryAccessOrigin::Operation(inlined_call_op)));
 }

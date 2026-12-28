@@ -329,9 +329,9 @@ public machine bitset_next(
 ) -> u64
     reaches none
 {
-    let first_word: u64 = first_id >> 6u64;
-    transition first_word < words.length {
-        true -> scan_words(words, first_word, (words[first_word] >>(first_id & 63u64)) <<% (first_id & 63u64)),
+    let first_word_index: u64 = first_id >> 6u64;
+    transition first_word_index < words.length {
+        true -> scan_words(words, first_word_index, (words[first_word_index] >>(first_id & 63u64)) <<% (first_id & 63u64)),
         false -> BITSET_NONE
     }
 

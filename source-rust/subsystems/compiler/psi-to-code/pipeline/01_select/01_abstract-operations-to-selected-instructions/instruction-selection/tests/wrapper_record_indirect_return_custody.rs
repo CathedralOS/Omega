@@ -115,7 +115,7 @@ fn build_and_select(target: NativeTarget) -> selected_instructions::SelectedInst
     let v2 = val(2);
     let c1 = IntegerValue::Unsigned(11);
     let c2 = IntegerValue::Unsigned(22);
-    let result_decl = StructuralResultDeclaration {
+    let result_declaration = StructuralResultDeclaration {
         place: place(99),
         structural_type: ty(2),
         multiplicity: StructuralMultiplicity::Unrestricted,
@@ -190,7 +190,7 @@ fn build_and_select(target: NativeTarget) -> selected_instructions::SelectedInst
         entry: block_id(1),
         parameters: std::sync::Arc::from([]),
         structural_parameters: std::sync::Arc::from([]),
-        result: AbstractFunctionResult::Structural(result_decl),
+        result: AbstractFunctionResult::Structural(result_declaration),
         entry_claims: std::sync::Arc::from([]),
         block_entry_claims: std::sync::Arc::from([]),
         published_service_ceiling: std::sync::Arc::from([]),

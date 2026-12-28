@@ -6,15 +6,15 @@
 // - `authored_selection_ledger/`, `call_selection_and_inference/`, `conformance_blocks/`,
 //   `domain_and_token_selections/`, `service_reaches_and_requirements/`: child selection subpackages.
 
-use {system}/virtual_memory/virtual_memory.omg as vm;
+use {system}/virtual_memory/virtual_memory.omg;
 use {stage02_authored_selection_ledger}/statement_selections.omg as sel_ledger;
 use {stage02_call_selection_and_inference}/static_arguments_and_inference.omg as sel_call;
 use {stage02_conformance_blocks}/flat_symbol_map.omg as sel_conf;
 use {stage02_domain_and_token_selections}/domain_and_token_selections.omg as sel_dom_ep;
-use {stage02_service_reaches_and_requirements}/service_reaches.omg as sel_svc;
-use conformance_retention.omg as cr;
-use member_index.omg as mi;
-use sorted_handles.omg as seh;
+use {stage02_service_reaches_and_requirements}/service_reaches.omg;
+use conformance_retention.omg;
+use member_index.omg;
+use sorted_handles.omg;
 
 public machine sel_validate_conformance_reference_selection(
     has_authored_span: bool8,
@@ -54,28 +54,29 @@ public machine sel_validate_service_application(
     has_arguments: bool8,
     has_lifetime_arguments: bool8
 ) -> u32 {
-    |sel_svc|::validate_service_application(service_is_generic, has_arguments, has_lifetime_arguments)
+    |service_reaches|::validate_service_application(service_is_generic, has_arguments, has_lifetime_arguments)
 }
 
 public machine sel_plan_conformance_retention(
-    machines: @[|cr|::MachineOwnerRow],
-    selected_realizations: @|seh|::SortedExpressionHandles,
-    synthesized_candidates: @[|seh|::ExprHandleKey],
-    discarded_roots_scratch: @mutable |seh|::SortedExpressionHandles,
-    plan: @mutable |cr|::RetentionPlan
+    machines: @[|conformance_retention|::MachineOwnerRow],
+    selected_realizations: @|sorted_handles|::SortedExpressionHandles,
+    synthesized_candidates: @[|sorted_handles|::ExprHandleKey],
+    discarded_roots_scratch: @mutable |sorted_handles|::SortedExpressionHandles,
+    plan: @mutable |conformance_retention|::RetentionPlan
 ) -> bool8
-    reaches |vm|::OsPageMemory {
-    |cr|::cr_plan_retention(machines, selected_realizations, synthesized_candidates, discarded_roots_scratch, plan)
+    reaches |virtual_memory|::OsPageMemory
+{
+    |conformance_retention|::cr_plan_retention(machines, selected_realizations, synthesized_candidates, discarded_roots_scratch, plan)
 }
 
 public machine sel_member_index_reset(
-    index: @mutable |mi|::MemberIndex
+    index: @mutable |member_index|::MemberIndex
 ) {
-    |mi|::mi_reset(index);
+    |member_index|::mi_reset(index);
 }
 
 public machine sel_expr_handle_key_is_valid(
-    key: |seh|::ExprHandleKey
+    key: |sorted_handles|::ExprHandleKey
 ) -> bool8 {
-    |seh|::ehk_is_valid(key)
+    |sorted_handles|::ehk_is_valid(key)
 }

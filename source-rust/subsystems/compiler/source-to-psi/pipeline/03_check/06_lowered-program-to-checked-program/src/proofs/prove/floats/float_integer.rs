@@ -174,8 +174,8 @@ mod tests {
 
     #[test]
     fn float_integer_equalities_keep_earliest_fact_per_subject_and_precondition() {
-        let x = float_var(1);
-        let y = float_var(2);
+        let equality_subject = float_var(1);
+        let exact_conversion_source = float_var(2);
         let one = float_lit(1.0_f64.to_bits());
         let two = float_lit(2.0_f64.to_bits());
         let target = IntegerType::new(IntegerSign::Signed, 64).expect("i64");
@@ -185,35 +185,36 @@ mod tests {
             Proposition::ScalarIeeeFloatComparison {
                 kind: IeeeFloatComparisonKind::Equal,
                 format: IeeeFloatFormat::Binary64,
-                left: x.clone(),
+                left: equality_subject.clone(),
                 right: one.clone(),
             },
             Proposition::IeeeFloatIntegerExact {
-                source: y.clone(),
+                source: exact_conversion_source.clone(),
                 target,
             },
             Proposition::ScalarIeeeFloatComparison {
                 kind: IeeeFloatComparisonKind::Equal,
                 format: IeeeFloatFormat::Binary64,
-                left: x.clone(),
+                left: equality_subject.clone(),
                 right: two,
             },
             Proposition::IeeeFloatIntegerExact {
-                source: y.clone(),
+                source: exact_conversion_source.clone(),
                 target,
             },
         ];
 
         let table = Equalities::from_propositions(props.iter().enumerate());
         // Subject `x` appears at facts 1 and 3: earliest fact (1) must win.
-        assert_eq!(table.get(&x), Some(1));
-        assert_eq!(table.get(&y), None);
+        assert_eq!(table.get(&equality_subject), Some(1));
+        assert_eq!(table.get(&exact_conversion_source), None);
 
         // Preconditions derived from `IeeeFloatIntegerExact(y, i64)` appear at facts 2 and 4:
         // earliest fact (2) must win for every derived precondition row.
         let carrier = semantic_vocabulary::fixed_integer_type(target).expect("fixed i64");
         let expected_rows =
-            semantic_vocabulary::float_integer_preconditions(y, carrier).expect("preconditions");
+            semantic_vocabulary::float_integer_preconditions(exact_conversion_source, carrier)
+                .expect("preconditions");
         assert!(!expected_rows.is_empty());
         for row in &expected_rows {
             assert_eq!(table.precondition(row), Some(2));

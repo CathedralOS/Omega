@@ -70,11 +70,11 @@ machine rooted_in_name(
 ) -> bool8
     terminates by handle.arena_index
 {
-    let id: u64 = handle.arena_index as u64;
-    let outcome: bool8 = match id > 0 && id <= table.nodes.length {
+    let handle_index: u64 = handle.arena_index as u64;
+    let outcome: bool8 = match handle_index > 0 && handle_index <= table.nodes.length {
         false -> false,
         true -> {
-            match |values|::expr_nodes_get(table, id - 1) {
+            match |values|::expr_nodes_get(table, handle_index - 1) {
                 |values|::ExpressionNode::Name { .. } -> true,
                 |values|::ExpressionNode::Member { slot } if (slot as u64) < table.member_expressions.length -> {
                     let receiver: |spans|::PageHandle = |values|::expr_member_expressions_get(table, slot as u64).receiver;
@@ -138,7 +138,7 @@ machine projections(
         index >= table.expressions.match_fields.length -> false,
         _ -> {
             let row: |values|::TableMatchField = |values|::expr_match_fields_get(@table.expressions, index);
-            let ok: bool8 = match row.action {
+            let check_passed: bool8 = match row.action {
                 |values|::MatchFieldAction::Bind { binding } -> {
                     let member: |values|::TableMemberExpression = |values|::TableMemberExpression {
                         record_projection: true,
@@ -157,7 +157,7 @@ machine projections(
                 |values|::MatchFieldAction::Waive -> true,
                 |values|::MatchFieldAction::Equal -> true
             };
-            match ok {
+            match check_passed {
                 true -> projections(table, subject, index + 1, end),
                 false -> false
             }

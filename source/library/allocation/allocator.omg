@@ -1,4 +1,4 @@
-use extent.omg as ext;
+use extent.omg;
 
 // Library-defined `Allocator` boundary trait and `Allocation` handle over
 // untrusted `omega::allocation::Extent`.
@@ -27,8 +27,9 @@ public data AllocationOutcome<Claim> {
 }
 
 public data Allocation<'lifetime, Backing, Rights, Reclamation> [linear]
-    requires self.align > 0u64 {
-    extent: |ext|::Extent;
+    requires self.align > 0u64
+{
+    extent: |extent|::Extent;
     align: u64;
 }
 
@@ -45,9 +46,10 @@ public machine split_allocation<'lifetime, Backing, Rights, Reclamation>(
     ensures result.left.align == whole.align, result.right.align == whole.align, result.left.extent.base == whole.extent.base, result.left.extent.length == requested, result.right.extent.length == whole.extent.length - requested, requested != 0u64
         || result.right.extent.base == whole.extent.base, result.right.extent.length == 0u64
         || embed(result.right.extent.base) == embed(whole.extent.base) + embed(requested)
-    reaches none {
+    reaches none
+{
     let { extent, align } = move whole;
-    let parts: |ext|::VacantExtentParts = |ext|::split_extent(move extent, requested);
+    let parts: |extent|::VacantExtentParts = |extent|::split_extent(move extent, requested);
     let { taken, rest } = move parts;
     AllocationParts {
         left: Allocation { extent: move taken, align: align },
@@ -65,10 +67,11 @@ public machine merge_allocations<'lifetime, Backing, Rights, Reclamation>(
     ensures result.align == left.align, embed(result.extent.length) == embed(left.extent.length) + embed(right.extent.length), left.extent.length == 0u64
         || result.extent.base == left.extent.base, left.extent.length != 0u64
         || result.extent.base == right.extent.base
-    reaches none {
+    reaches none
+{
     let { extent as left_extent, align as left_align } = move left;
     let { extent as right_extent, align as _ } = move right;
-    let combined: |ext|::Extent = |ext|::merge_extents(move left_extent, move right_extent);
+    let combined: |extent|::Extent = |extent|::merge_extents(move left_extent, move right_extent);
     Allocation { extent: move combined, align: left_align }
 }
 

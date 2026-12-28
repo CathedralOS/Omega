@@ -1,10 +1,10 @@
-use {lowered_program_names}/lowered_program_ir.omg as lpir;
+use {lowered_program_names}/lowered_program_ir.omg as lowered_program;
 
 public machine float_const_is_nan(
-    inst: |lpir|::LoweredInst
+    inst: |lowered_program|::LoweredInst
 ) -> bool8 {
     transition {
-        inst.op != |lpir|::OP_CONST_FLOAT -> false,
+        inst.op != |lowered_program|::OP_CONST_FLOAT -> false,
         inst.arg_a == 0u32 -> (inst.imm_u64 & 2139095040u64) == 2139095040u64 && (inst.imm_u64 & 8388607u64) != 0u64,
         inst.arg_a == 1u32 -> (inst.imm_u64 & 9218868437227405312u64) == 9218868437227405312u64 && (inst.imm_u64 & 4503599627370495u64) != 0u64,
         _ -> false
@@ -14,21 +14,21 @@ public machine float_const_is_nan(
 // Recover the exact SSA value stored into a local earlier in the same block.
 // Stops fail-closed at any field write to the local, borrow, call, or index write.
 public machine reaching_local_store_value(
-    program: @|lpir|::LoweredProgram,
+    program: @|lowered_program|::LoweredProgram,
     block_idx: u32,
     before_inst: u32,
     local_id: u32
 ) -> u32 {
-    let blk_slot: u64 = (block_idx as u64) -| 1u64;
+    let block_slot: u64 = (block_idx as u64) -| 1u64;
     let before_slot: u64 = (before_inst as u64) -| 1u64;
     let outcome: u32 = match {
-        local_id == |lpir|::LOCAL_NONE || block_idx == 0u32 || blk_slot >= program.blocks.length -> |lpir|::VALUE_NONE,
-        before_inst <= 1u32 || before_slot == 0u64 || before_slot > |lpir|::MAX_LOWERED_INSTS -> |lpir|::VALUE_NONE,
+        local_id == |lowered_program|::LOCAL_NONE || block_idx == 0u32 || block_slot >= program.blocks.length -> |lowered_program|::VALUE_NONE,
+        before_inst <= 1u32 || before_slot == 0u64 || before_slot > |lowered_program|::MAX_LOWERED_INSTS -> |lowered_program|::VALUE_NONE,
         _ -> {
-            let start: u64 = |lpir|::blocks_at(program, blk_slot).inst_start as u64;
+            let start: u64 = |lowered_program|::blocks_at(program, block_slot).inst_start as u64;
             let cursor: u64 = before_slot - 1u64;
-            match cursor >= |lpir|::MAX_LOWERED_INSTS || start > cursor {
-                true -> |lpir|::VALUE_NONE,
+            match cursor >= |lowered_program|::MAX_LOWERED_INSTS || start > cursor {
+                true -> |lowered_program|::VALUE_NONE,
                 false -> scan_store(program, start, cursor, local_id)
             }
         }
@@ -36,44 +36,47 @@ public machine reaching_local_store_value(
     outcome
 
     machine scan_store(
-        program: @|lpir|::LoweredProgram,
+        program: @|lowered_program|::LoweredProgram,
         start: u64,
         cursor: u64,
         local_id: u32
     ) -> u32
-        requires cursor < |lpir|::MAX_LOWERED_INSTS && start <= cursor
+        requires cursor < |lowered_program|::MAX_LOWERED_INSTS && start <= cursor
         terminates by cursor - start
     {
-        let cand: |lpir|::LoweredInst = |lpir|::insts_at(program, cursor);
+        let candidate_instruction: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, cursor);
         transition {
-            cand.op == |lpir|::OP_STORE_LOCAL && cand.arg_a == local_id -> cand.arg_b,
-            cand.op == |lpir|::OP_FIELD_WRITE || cand.op == |lpir|::OP_BORROW || cand.op == |lpir|::OP_CALL || cand.op == |lpir|::OP_BOUNDARY_CALL || cand.op == |lpir|::OP_INDIRECT_CALL || cand.op == |lpir|::OP_INDEX_WRITE || cand.op == |lpir|::OP_BYTE_WORD_WRITE ->
-                |lpir|::VALUE_NONE,
+            candidate_instruction.op == |lowered_program|::OP_STORE_LOCAL && candidate_instruction.arg_a == local_id -> candidate_instruction.arg_b,
+            candidate_instruction.op == |lowered_program|::OP_FIELD_WRITE || candidate_instruction.op == |lowered_program|::OP_BORROW || candidate_instruction.op == |lowered_program|::OP_CALL || candidate_instruction.op == |lowered_program|::OP_BOUNDARY_CALL || candidate_instruction.op == |lowered_program|::OP_INDIRECT_CALL || candidate_instruction.op == |lowered_program|::OP_INDEX_WRITE || candidate_instruction.op == |lowered_program|::OP_BYTE_WORD_WRITE ->
+                |lowered_program|::VALUE_NONE,
             cursor > start -> scan_store(program, start, cursor - 1u64, local_id),
-            _ -> |lpir|::VALUE_NONE
+            _ -> |lowered_program|::VALUE_NONE
         }
     }
 }
 
 public machine resolve_immutable_local_init(
-    program: @|lpir|::LoweredProgram,
+    program: @|lowered_program|::LoweredProgram,
     block_idx: u32,
     value_id: u32
 ) -> u32 {
-    let blk_slot: u64 = (block_idx as u64) -| 1u64;
-    let val_slot: u64 = (value_id as u64) -| 1u64;
-    let outcome: u32 = match block_idx == 0u32 || blk_slot >= program.blocks.length || value_id == 0u32 || val_slot >= program.insts.length {
+    let block_slot: u64 = (block_idx as u64) -| 1u64;
+    let value_slot: u64 = (value_id as u64) -| 1u64;
+    let outcome: u32 = match block_idx == 0u32 || block_slot >= program.blocks.length || value_id == 0u32 || value_slot >= program.insts.length {
         true -> value_id,
         false -> {
-            let inst: |lpir|::LoweredInst = |lpir|::insts_at(program, val_slot);
-            let local_id: u32 = inst.arg_a;
+            let instruction: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, value_slot);
+            let local_id: u32 = instruction.arg_a;
             let local_slot: u64 = (local_id as u64) -| 1u64;
-            match inst.op == |lpir|::OP_LOAD_LOCAL && local_id > 0u32 && local_slot < program.locals.length && !|lpir|::locals_at(program, local_slot).is_mutable {
+            match instruction.op == |lowered_program|::OP_LOAD_LOCAL && local_id > 0u32 && local_slot < program.locals.length && !|lowered_program|::locals_at(
+                    program,
+                    local_slot
+                ).is_mutable {
                 false -> value_id,
                 true -> {
-                    let blk: |lpir|::LoweredBlock = |lpir|::blocks_at(program, blk_slot);
-                    let start: u64 = blk.inst_start as u64;
-                    let limit: u64 = val_slot;
+                    let block_row: |lowered_program|::LoweredBlock = |lowered_program|::blocks_at(program, block_slot);
+                    let start: u64 = block_row.inst_start as u64;
+                    let limit: u64 = value_slot;
                     match start <= limit && limit <= program.insts.length {
                         false -> value_id,
                         true -> find_store_in_block(program, local_id, start, limit, value_id)
@@ -85,7 +88,7 @@ public machine resolve_immutable_local_init(
     outcome
 
     machine find_store_in_block(
-        program: @|lpir|::LoweredProgram,
+        program: @|lowered_program|::LoweredProgram,
         local_id: u32,
         start: u64,
         cursor: u64,
@@ -97,11 +100,11 @@ public machine resolve_immutable_local_init(
         let outcome: u32 = match cursor == start {
             true -> fallback,
             false -> {
-                let prev: u64 = cursor - 1u64;
-                let candidate: |lpir|::LoweredInst = |lpir|::insts_at(program, prev);
-                match candidate.op == |lpir|::OP_STORE_LOCAL && candidate.arg_a == local_id && candidate.arg_b > 0u32 {
+                let previous: u64 = cursor - 1u64;
+                let candidate: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, previous);
+                match candidate.op == |lowered_program|::OP_STORE_LOCAL && candidate.arg_a == local_id && candidate.arg_b > 0u32 {
                     true -> candidate.arg_b,
-                    false -> find_store_in_block(program, local_id, start, prev, fallback)
+                    false -> find_store_in_block(program, local_id, start, previous, fallback)
                 }
             }
         };
@@ -117,7 +120,7 @@ data StoreSearch [copy] {
 // Locals are appended in machine order. Search for the owning span,
 // then inspect only that machine's blocks. Empty spans own no locals.
 public machine unique_store(
-    program: @|lpir|::LoweredProgram,
+    program: @|lowered_program|::LoweredProgram,
     local_id: u32
 ) -> u32 {
     let end: u64 = program.machine_count as u64;
@@ -127,7 +130,7 @@ public machine unique_store(
     }
 
     machine find(
-        program: @|lpir|::LoweredProgram,
+        program: @|lowered_program|::LoweredProgram,
         local_id: u32,
         lo: u64,
         hi: u64
@@ -138,11 +141,11 @@ public machine unique_store(
         let outcome: u32 = match lo < hi {
             false -> 0,
             true -> {
-                let mid: u64 = lo + (hi - lo) / 2;
-                let owner: |lpir|::LoweredMachine = |lpir|::machines_at(program, mid);
+                let midpoint: u64 = lo + (hi - lo) / 2;
+                let owner: |lowered_program|::LoweredMachine = |lowered_program|::machines_at(program, midpoint);
                 match {
-                    local_id <= owner.local_start -> find(program, local_id, lo, mid),
-                    local_id - owner.local_start > owner.local_count -> find(program, local_id, mid + 1, hi),
+                    local_id <= owner.local_start -> find(program, local_id, lo, midpoint),
+                    local_id - owner.local_start > owner.local_count -> find(program, local_id, midpoint + 1, hi),
                     _ -> in_machine(program, owner, local_id)
                 }
             }
@@ -152,8 +155,8 @@ public machine unique_store(
 }
 
 machine in_machine(
-    program: @|lpir|::LoweredProgram,
-    machine_row: |lpir|::LoweredMachine,
+    program: @|lowered_program|::LoweredProgram,
+    machine_row: |lowered_program|::LoweredMachine,
     local_id: u32
 ) -> u32 {
     let start_block: u64 = machine_row.block_start as u64;
@@ -173,7 +176,7 @@ machine in_machine(
 }
 
 machine scan_blocks_for_store(
-    program: @|lpir|::LoweredProgram,
+    program: @|lowered_program|::LoweredProgram,
     local_id: u32,
     block_index: u64,
     block_end: u64,
@@ -183,27 +186,29 @@ machine scan_blocks_for_store(
     blocks.length
     terminates by block_end - block_index
 {
-    let outcome: StoreSearch = match block_index == block_end || state.ambiguous {
-        true -> state,
-        false -> {
-            let block_row: |lpir|::LoweredBlock = |lpir|::blocks_at(program, block_index);
-            let inst_start: u64 = block_row.inst_start as u64;
-            let inst_count: u64 = block_row.inst_count as u64;
-            match program.inst_count > program.insts.length || inst_start + inst_count > program.inst_count || inst_start > program.insts.length
-                    || inst_count > program.insts.length - inst_start {
+    let outcome: StoreSearch = match block_index == block_end ||
+    state.ambiguous {
+        true ->
+        state, false -> {
+            let block_row: |lowered_program|::LoweredBlock = |lowered_program|::blocks_at(program, block_index);
+            let instruction_start: u64 = block_row.inst_start as u64;
+            let instruction_count: u64 = block_row.inst_count as u64;
+            match program.inst_count > program.insts.length || instruction_start + instruction_count > program.inst_count || instruction_start > program.insts.length
+                    || instruction_count > program.insts.length - instruction_start {
                 true -> StoreSearch { found_value: 0u32, ambiguous: true },
                 false -> {
-                    let next_state: StoreSearch = scan_insts_for_store(program, local_id, inst_start, inst_start + inst_count, state);
+                    let next_state: StoreSearch = scan_insts_for_store(program, local_id, instruction_start, instruction_start + instruction_count, state);
                     scan_blocks_for_store(program, local_id, block_index + 1u64, block_end, next_state)
                 }
             }
         }
-    };
+    }
+    ;
     outcome
 }
 
 machine scan_insts_for_store(
-    program: @|lpir|::LoweredProgram,
+    program: @|lowered_program|::LoweredProgram,
     local_id: u32,
     inst_index: u64,
     inst_end: u64,
@@ -212,21 +217,23 @@ machine scan_insts_for_store(
     requires inst_index <= inst_end && inst_end <= program.insts.length
     terminates by inst_end - inst_index
 {
-    let outcome: StoreSearch = match inst_index == inst_end || state.ambiguous {
-        true -> state,
-        false -> {
-            let row: |lpir|::LoweredInst = |lpir|::insts_at(program, inst_index);
-            let next_state: StoreSearch = match row.op == |lpir|::OP_STORE_LOCAL && row.arg_a == local_id {
+    let outcome: StoreSearch = match inst_index == inst_end ||
+    state.ambiguous {
+        true ->
+        state, false -> {
+            let row: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, inst_index);
+            let next_state: StoreSearch = match row.op == |lowered_program|::OP_STORE_LOCAL && row.arg_a == local_id {
                 false -> state,
                 true ->
                     match state.found_value == 0u32 && row.arg_b != 0u32 && row.arg_b <= program.inst_count && local_id > 0 && local_id <= program.locals.length
-                            && row.type_id == |lpir|::locals_at(program, (local_id as u64) - 1).type_id {
+                            && row.type_id == |lowered_program|::locals_at(program, (local_id as u64) - 1).type_id {
                         true -> StoreSearch { found_value: row.arg_b, ambiguous: false },
                         false -> StoreSearch { found_value: 0u32, ambiguous: true }
                     }
             };
             scan_insts_for_store(program, local_id, inst_index + 1u64, inst_end, next_state)
         }
-    };
+    }
+    ;
     outcome
 }

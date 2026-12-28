@@ -96,11 +96,11 @@ machine si_lower_bound_slice(
             let half_span: u64 = remaining_span / 2u64;
             match half_span <= remaining_after_mid && half_span <= end_bound - low_index {
                 true -> {
-                    let mid: u64 = low_index + half_span;
-                    match mid < end_bound {
+                    let midpoint: u64 = low_index + half_span;
+                    match midpoint < end_bound {
                         true ->
-                            match carrier_lt(carriers[mid], target) {
-                                true -> si_lower_bound_slice(carriers, end_bound, mid + 1u64, remaining_after_mid - half_span, target),
+                            match carrier_lt(carriers[midpoint], target) {
+                                true -> si_lower_bound_slice(carriers, end_bound, midpoint + 1u64, remaining_after_mid - half_span, target),
                                 false -> si_lower_bound_slice(carriers, end_bound, low_index, half_span, target)
                             },
                         false -> low_index
@@ -166,11 +166,11 @@ public machine si_insert_sorted_unique_slice(
                         true -> SpelledIntInsertResult { ok: true, inserted: false, new_len: byte_length },
                         false -> {
                             let position: u64 = si_lower_bound_slice(@carriers[..], byte_length, 0u64, byte_length, count);
-                            let dup: bool8 = match position < byte_length {
+                            let duplicate: bool8 = match position < byte_length {
                                 true -> carrier_eq(carriers[position], count),
                                 false -> false
                             };
-                            match dup {
+                            match duplicate {
                                 true -> SpelledIntInsertResult { ok: true, inserted: false, new_len: byte_length },
                                 false ->
                                     match byte_length < carriers.length && position <= byte_length {
@@ -240,15 +240,15 @@ public machine si_record_name_slice(
                                         true -> SIGN_UNSIGNED,
                                         false -> SIGN_SIGNED
                                     };
-                                    let ins: SpelledIntInsertResult = si_insert_sorted_unique_slice(
+                                    let insertion_result: SpelledIntInsertResult = si_insert_sorted_unique_slice(
                                         carriers,
                                         carrier_len,
                                         FixedIntCarrier { sign: sign, bits: bits }
                                     );
                                     SpelledIntRecordResult {
-                                        ok: ins.ok,
-                                        inserted: ins.inserted,
-                                        new_len: ins.new_len,
+                                        ok: insertion_result.ok,
+                                        inserted: insertion_result.inserted,
+                                        new_len: insertion_result.new_len,
                                         family_heads: family_heads
                                     }
                                 },

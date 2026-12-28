@@ -1024,10 +1024,10 @@ public machine extend_inhabitation(
     ensures result.case_count <= pending_case_owner.length
     ensures result.error_code != EXTEND_OK || result.link_count <= link_is_case.length
 {
-    let total_len: u64 = contracts.length;
+    let total_length: u64 = contracts.length;
     let field_count: u64 = fields.length;
     let start: u64 = meta.type_count;
-    let outcome: InhabitationMeta = match total_len < start {
+    let outcome: InhabitationMeta = match total_length < start {
         true ->
             InhabitationMeta {
                 type_count: meta.type_count,
@@ -1038,7 +1038,7 @@ public machine extend_inhabitation(
                 error_id: 0u64
             },
         false ->
-            match total_len > type_empty.length || total_len > MAX_TABLE_COUNT || meta.case_count > MAX_TABLE_COUNT {
+            match total_length > type_empty.length || total_length > MAX_TABLE_COUNT || meta.case_count > MAX_TABLE_COUNT {
                 true ->
                     InhabitationMeta {
                         type_count: meta.type_count,
@@ -1050,7 +1050,7 @@ public machine extend_inhabitation(
                     },
                 false -> {
                     let previous_id: u64 = last_type_id(sparse_ids, start - meta.dense_count, start);
-                    let id_check: InhabitationMeta = check_ids_step(contracts, total_len, start, previous_id, meta.dense_count, meta.case_count, 0u64);
+                    let id_check: InhabitationMeta = check_ids_step(contracts, total_length, start, previous_id, meta.dense_count, meta.case_count, 0u64);
                     match id_check.error_code != EXTEND_OK {
                         true ->
                             InhabitationMeta {
@@ -1063,7 +1063,7 @@ public machine extend_inhabitation(
                             },
                         false -> {
                             let dense_count: u64 = id_check.dense_count;
-                            let capacity_available: bool8 = dense_count <= total_len && total_len - dense_count <= sparse_ids.length && id_check.case_count <= pending_case_owner.length
+                            let capacity_available: bool8 = dense_count <= total_length && total_length - dense_count <= sparse_ids.length && id_check.case_count <= pending_case_owner.length
                                 && meta.case_count <= excluded_cases.length && id_check.case_count <= excluded_cases.length && id_check.link_count <= link_is_case.length;
                             match capacity_available {
                                 false ->
@@ -1076,7 +1076,7 @@ public machine extend_inhabitation(
                                         error_id: 0u64
                                     },
                                 true -> {
-                                    let edge_check: EdgeCheck = validate_edges_step(contracts, total_len, fields, field_count, dense_count, start);
+                                    let edge_check: EdgeCheck = validate_edges_step(contracts, total_length, fields, field_count, dense_count, start);
                                     match edge_check.error_code != EXTEND_OK {
                                         true ->
                                             InhabitationMeta {
@@ -1091,7 +1091,7 @@ public machine extend_inhabitation(
                                             init_types_step(
                                                 excluded_cases,
                                                 contracts,
-                                                total_len,
+                                                total_length,
                                                 start,
                                                 meta.case_count,
                                                 dense_count,
@@ -1104,7 +1104,7 @@ public machine extend_inhabitation(
                                             );
                                             let wired: PropagationState = wire_types_step(
                                                 contracts,
-                                                total_len,
+                                                total_length,
                                                 fields,
                                                 dense_count,
                                                 start,
@@ -1135,7 +1135,7 @@ public machine extend_inhabitation(
                                                 queue
                                             );
                                             InhabitationMeta {
-                                                type_count: total_len,
+                                                type_count: total_length,
                                                 case_count: id_check.case_count,
                                                 link_count: wired.link_count,
                                                 dense_count: dense_count,

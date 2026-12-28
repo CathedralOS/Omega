@@ -383,13 +383,17 @@ mod symbol_index_tests {
 
     #[test]
     fn machine_index_keeps_earliest_machine_for_duplicate_symbol_keys() {
-        let m1 = MachineId::new(1).unwrap();
-        let m2 = MachineId::new(2).unwrap();
-        let m3 = MachineId::new(3).unwrap();
-        let mut rows = vec![((10, 1), m3), ((5, 0), m2), ((10, 1), m1)];
+        let machine_1 = MachineId::new(1).unwrap();
+        let machine_2 = MachineId::new(2).unwrap();
+        let machine_3 = MachineId::new(3).unwrap();
+        let mut rows = vec![
+            ((10, 1), machine_3),
+            ((5, 0), machine_2),
+            ((10, 1), machine_1),
+        ];
         finalize_machine_index(&mut rows);
-        assert_eq!(lookup_machine_index(&rows, (10, 1)), Some(m1));
-        assert_eq!(lookup_machine_index(&rows, (5, 0)), Some(m2));
+        assert_eq!(lookup_machine_index(&rows, (10, 1)), Some(machine_1));
+        assert_eq!(lookup_machine_index(&rows, (5, 0)), Some(machine_2));
         assert_eq!(lookup_machine_index(&rows, (99, 0)), None);
     }
 

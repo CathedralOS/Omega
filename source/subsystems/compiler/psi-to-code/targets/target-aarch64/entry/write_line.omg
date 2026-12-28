@@ -1,7 +1,7 @@
 // Inspect the Linux AArch64 write loop, its address/branch words, and aligned literal.
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/targets/target-aarch64/src/write_line.rs` 1:1.
 
-use {wire}/codec_bytes.omg as cb;
+use {wire}/codec_bytes.omg;
 
 public data WriteLineLayout [copy] {
     ok: bool8;
@@ -55,7 +55,7 @@ machine word_at_off(
 ) -> u32
     requires bytes.length >= 4u64 && offset <= bytes.length - 4u64
 {
-    |cb|::u32_from_le_bytes(bytes[offset], bytes[offset + 1u64], bytes[offset + 2u64], bytes[offset + 3u64])
+    |codec_bytes|::u32_from_le_bytes(bytes[offset], bytes[offset + 1u64], bytes[offset + 2u64], bytes[offset + 3u64])
 }
 
 machine all_zero(
@@ -89,16 +89,16 @@ public machine decode(
             match (adr & 2667577375u32) != 268435457u32 || (low & 4292870175u32) != 3531603970u32 {
                 true -> WriteLineDecode { ok: false, literal_start: 0u64, literal_end: 0u64 },
                 false -> {
-                    let base_len: u32 = (low >> 5u32) & 65535u32;
+                    let base_length: u32 = (low >> 5u32) & 65535u32;
                     let high: u32 = word_at_off(bytes, 8u64);
                     let is_wide: bool8 = (high & 4292870175u32) == 4070572034u32;
                     let length: u32 = match is_wide {
                         true -> {
-                            base_len | (((high >> 5u32) & 65535u32) << 16u32)
+                            base_length | (((high >> 5u32) & 65535u32) << 16u32)
                         },
-                        false -> base_len
+                        false -> base_length
                     };
-                    let call_off: u64 = match is_wide {
+                    let call_offset: u64 = match is_wide {
                         true -> 12u64,
                         false -> 8u64
                     };
@@ -106,18 +106,18 @@ public machine decode(
                         true -> WriteLineDecode { ok: false, literal_start: 0u64, literal_end: 0u64 },
                         false -> {
                             let lay: WriteLineLayout = layout((length - 1u32) as u64);
-                            let data_off: u64 = ((((adr >> 5u32) & 524287u32) << 2u32) | ((adr >> 29u32) & 3u32)) as u64;
-                            match lay.ok && bytes.length == lay.total_end && data_off == lay.data_start && call_off + 40u64 == lay.data_start
+                            let data_offset: u64 = ((((adr >> 5u32) & 524287u32) << 2u32) | ((adr >> 29u32) & 3u32)) as u64;
+                            match lay.ok && bytes.length == lay.total_end && data_offset == lay.data_start && call_offset + 40u64 == lay.data_start
                                     && lay.data_end > lay.data_start {
                                 true -> {
-                                    let loop_ok: bool8 = word_at_off(bytes, call_off) == 3531606024u32 && word_at_off(bytes, call_off + 4u64) == 3531604000u32
-                                        && word_at_off(bytes, call_off + 8u64) == 3556769793u32 && word_at_off(bytes, call_off + 12u64) == 4043309087u32
-                                        && word_at_off(bytes, call_off + 16u64) == 1409286317u32 && word_at_off(bytes, call_off + 20u64) == 2332033057u32
-                                        && word_at_off(bytes, call_off + 24u64) == 3942645826u32 && word_at_off(bytes, call_off + 28u64) == 1426063169u32;
-                                    let skip_off: u64 = call_off + 32u64;
-                                    let branch: u32 = word_at_off(bytes, skip_off);
-                                    let brk: u32 = word_at_off(bytes, skip_off + 4u64);
-                                    let br_ok: bool8 = (branch & 4227858432u32) == 335544320u32 && ((branch & 67108863u32) as u64) == (lay.total_end - skip_off) / 4u64
+                                    let loop_ok: bool8 = word_at_off(bytes, call_offset) == 3531606024u32 && word_at_off(bytes, call_offset + 4u64) == 3531604000u32
+                                        && word_at_off(bytes, call_offset + 8u64) == 3556769793u32 && word_at_off(bytes, call_offset + 12u64) == 4043309087u32
+                                        && word_at_off(bytes, call_offset + 16u64) == 1409286317u32 && word_at_off(bytes, call_offset + 20u64) == 2332033057u32
+                                        && word_at_off(bytes, call_offset + 24u64) == 3942645826u32 && word_at_off(bytes, call_offset + 28u64) == 1426063169u32;
+                                    let skip_offset: u64 = call_offset + 32u64;
+                                    let branch: u32 = word_at_off(bytes, skip_offset);
+                                    let brk: u32 = word_at_off(bytes, skip_offset + 4u64);
+                                    let br_ok: bool8 = (branch & 4227858432u32) == 335544320u32 && ((branch & 67108863u32) as u64) == (lay.total_end - skip_offset) / 4u64
                                         && brk == 3558866944u32 && all_zero(bytes, lay.data_end, lay.total_end) && bytes[lay.data_end - 1u64] == 10u8;
                                     match loop_ok && br_ok {
                                         true -> WriteLineDecode {

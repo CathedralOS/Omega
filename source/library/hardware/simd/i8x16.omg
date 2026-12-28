@@ -239,8 +239,8 @@ public machine cmp_ne(
     left: @|simd|::Lanes<i8, 16>,
     right: @|simd|::Lanes<i8, 16>
 ) -> |mask|::Mask<u8, 16> {
-    let eq: |mask|::Mask<u8, 16> = cmp_eq(left, right);
-    |mask|::not_u8x16(@eq)
+    let equal_mask: |mask|::Mask<u8, 16> = cmp_eq(left, right);
+    |mask|::not_u8x16(@equal_mask)
 }
 
 public machine cmp_gt(
@@ -265,16 +265,16 @@ public machine cmp_ge(
     left: @|simd|::Lanes<i8, 16>,
     right: @|simd|::Lanes<i8, 16>
 ) -> |mask|::Mask<u8, 16> {
-    let lt: |mask|::Mask<u8, 16> = cmp_gt(right, left);
-    |mask|::not_u8x16(@lt)
+    let less_than_mask: |mask|::Mask<u8, 16> = cmp_gt(right, left);
+    |mask|::not_u8x16(@less_than_mask)
 }
 
 public machine cmp_le(
     left: @|simd|::Lanes<i8, 16>,
     right: @|simd|::Lanes<i8, 16>
 ) -> |mask|::Mask<u8, 16> {
-    let gt: |mask|::Mask<u8, 16> = cmp_gt(left, right);
-    |mask|::not_u8x16(@gt)
+    let greater_than_mask: |mask|::Mask<u8, 16> = cmp_gt(left, right);
+    |mask|::not_u8x16(@greater_than_mask)
 }
 
 public machine select(
@@ -345,8 +345,8 @@ public machine clamp(
 ) -> |simd|::Lanes<i8, 16>
     crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Sse4_1)
 {
-    let bounded_lo: |simd|::Lanes<i8, 16> = max(input, lo);
-    min(@bounded_lo, hi)
+    let bounded_low: |simd|::Lanes<i8, 16> = max(input, lo);
+    min(@bounded_low, hi)
 }
 
 public machine shift_elements_left(
@@ -426,8 +426,8 @@ public machine reduce_min(
     let raw: |simd|::Lanes<u8, 16> = to_u8x16(input);
     let bias: |simd|::Lanes<u8, 16> = |u8x16|::splat(128u8);
     let biased: |simd|::Lanes<u8, 16> = |u8x16|::bit_xor(@raw, @bias);
-    let min_biased: u8 = |u8x16|::reduce_min(@biased);
-    |convert|::narrow_u8_to_i8_wrapping(min_biased ^ 128u8)
+    let minimum_biased: u8 = |u8x16|::reduce_min(@biased);
+    |convert|::narrow_u8_to_i8_wrapping(minimum_biased ^ 128u8)
 }
 
 public machine reduce_max(
@@ -436,8 +436,8 @@ public machine reduce_max(
     let raw: |simd|::Lanes<u8, 16> = to_u8x16(input);
     let bias: |simd|::Lanes<u8, 16> = |u8x16|::splat(128u8);
     let biased: |simd|::Lanes<u8, 16> = |u8x16|::bit_xor(@raw, @bias);
-    let max_biased: u8 = |u8x16|::reduce_max(@biased);
-    |convert|::narrow_u8_to_i8_wrapping(max_biased ^ 128u8)
+    let maximum_biased: u8 = |u8x16|::reduce_max(@biased);
+    |convert|::narrow_u8_to_i8_wrapping(maximum_biased ^ 128u8)
 }
 
 public machine align_right_const<const Count: u64>(

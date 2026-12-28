@@ -2,7 +2,7 @@
 // revocation receipts, and destination restoration.
 // Mirrors `source-rust/subsystems/interpreter/memory/extents/mapping.rs`.
 
-use extent.omg as ext;
+use extent.omg;
 
 public const SOURCE_OWNED: u8 = 0u8;
 public const SOURCE_BORROWED_SHARED: u8 = 1u8;
@@ -41,7 +41,7 @@ public data MappingState [copy] {
     source_mode: u8;
     source_base: u64;
     source_length: u64;
-    mapped: |ext|::Extent;
+    mapped: |extent|::Extent;
     saved_dest_rights: u64;
     saved_dest_provenance: u64;
     saved_dest_era: u64;
@@ -71,7 +71,7 @@ public data MapTransitionResult [copy] {
 
 public data UnmapResult [copy] {
     status: u8;
-    restored_destination: |ext|::Extent;
+    restored_destination: |extent|::Extent;
 }
 
 machine empty_mapping_state(
@@ -83,7 +83,7 @@ machine empty_mapping_state(
         source_mode: SOURCE_OWNED,
         source_base: 0u64,
         source_length: 0u64,
-        mapped: |ext|::empty_extent(),
+        mapped: |extent|::empty_extent(),
         saved_dest_rights: 0u64,
         saved_dest_provenance: 0u64,
         saved_dest_era: 0u64,
@@ -99,11 +99,11 @@ public machine begin_mapping(
     source_length: u64,
     source_space: u64,
     source_rights: u64,
-    destination: |ext|::Extent,
+    destination: |extent|::Extent,
     identity: u64,
     grant: MappingGrant
 ) -> MapStartResult {
-    let outcome: MapStartResult = match (source_mode > SOURCE_BORROWED_EXCLUSIVE || source_mode != grant.source_mode || destination.sharing > |ext|::SHARING_PEER_SHARED) {
+    let outcome: MapStartResult = match (source_mode > SOURCE_BORROWED_EXCLUSIVE || source_mode != grant.source_mode || destination.sharing > |extent|::SHARING_PEER_SHARED) {
         true -> MapStartResult {
                 status: MAP_ERR_SOURCE_MODE,
                 state: empty_mapping_state(grant)
@@ -112,19 +112,19 @@ public machine begin_mapping(
             match (source_space != grant.source_space || destination.address_space != grant.destination_space) {
                 true -> MapStartResult { status: MAP_ERR_SPACE, state: empty_mapping_state(grant) },
                 false -> {
-                    match (!|ext|::rights_contains(source_rights, grant.required_source_rights) || !|ext|::rights_contains(
+                    match (!|extent|::rights_contains(source_rights, grant.required_source_rights) || !|extent|::rights_contains(
                             destination.rights_mask,
                             grant.required_destination_rights
                         )) {
                         true -> MapStartResult { status: MAP_ERR_RIGHTS, state: empty_mapping_state(grant) },
                         false -> {
-                            match (source_length != destination.length || !|ext|::validate_range(source_base, source_length) || !|ext|::validate_range(
+                            match (source_length != destination.length || !|extent|::validate_range(source_base, source_length) || !|extent|::validate_range(
                                     destination.base,
                                     destination.length
                                 )) {
                                 true -> MapStartResult { status: MAP_ERR_LENGTH, state: empty_mapping_state(grant) },
                                 false -> {
-                                    let mapped: |ext|::Extent = |ext|::Extent {
+                                    let mapped: |extent|::Extent = |extent|::Extent {
                                         base: destination.base,
                                         length: destination.length,
                                         address_space: destination.address_space,
@@ -176,7 +176,7 @@ public machine verify_transition_receipt(
             match (!receipt.established) {
                 true -> MAP_ERR_NOT_ESTABLISHED,
                 false -> {
-                    match (!|ext|::rights_contains(receipt.established_facts, obligations)) {
+                    match (!|extent|::rights_contains(receipt.established_facts, obligations)) {
                         true -> MAP_ERR_OBLIGATIONS,
                         false -> MAP_OK
                     }
@@ -195,9 +195,9 @@ public machine complete_map_activation(
     let outcome: MapTransitionResult = match (state.activated) {
         true -> MapTransitionResult { status: MAP_ERR_NOT_ESTABLISHED, state: state },
         false -> {
-            let st: u8 = verify_transition_receipt(state, state.grant.map_obligations, receipt);
-            match (st != MAP_OK) {
-                true -> MapTransitionResult { status: st, state: state },
+            let status: u8 = verify_transition_receipt(state, state.grant.map_obligations, receipt);
+            match (status != MAP_OK) {
+                true -> MapTransitionResult { status: status, state: state },
                 false ->
                     MapTransitionResult {
                         status: MAP_OK,
@@ -232,9 +232,9 @@ public machine complete_peer_write_revocation(
             match (state.source_mode != SOURCE_BORROWED_SHARED) {
                 true -> MapTransitionResult { status: MAP_ERR_REVOCATION_MODE, state: state },
                 false -> {
-                    let st: u8 = verify_transition_receipt(state, state.grant.peer_revocation_obligations, receipt);
-                    match (st != MAP_OK) {
-                        true -> MapTransitionResult { status: st, state: state },
+                    let status: u8 = verify_transition_receipt(state, state.grant.peer_revocation_obligations, receipt);
+                    match (status != MAP_OK) {
+                        true -> MapTransitionResult { status: status, state: state },
                         false ->
                             MapTransitionResult {
                                 status: MAP_OK,
@@ -275,8 +275,8 @@ public machine mapped_loan_mut(
                     match (state.source_mode == SOURCE_BORROWED_SHARED) {
                         true -> MAP_ERR_SHARED_MUTABLE,
                         false -> {
-                            let outcome: |ext|::LoanResult = |ext|::extent_loan(state.mapped, offset, length, |ext|::POLARITY_EXCLUSIVE);
-                            match (outcome.status == |ext|::EXT_OK) {
+                            let outcome: |extent|::LoanResult = |extent|::extent_loan(state.mapped, offset, length, |extent|::POLARITY_EXCLUSIVE);
+                            match (outcome.status == |extent|::EXT_OK) {
                                 true -> MAP_OK,
                                 false -> MAP_ERR_LENGTH
                             }
@@ -304,8 +304,8 @@ public machine mapped_stable_loan(
                     match (state.source_mode == SOURCE_BORROWED_SHARED && !state.peer_write_revoked) {
                         true -> MAP_ERR_STABLE_UNREVOKED,
                         false -> {
-                            let outcome: |ext|::LoanResult = |ext|::extent_loan(state.mapped, offset, length, |ext|::POLARITY_SHARED);
-                            match (outcome.status == |ext|::EXT_OK) {
+                            let outcome: |extent|::LoanResult = |extent|::extent_loan(state.mapped, offset, length, |extent|::POLARITY_SHARED);
+                            match (outcome.status == |extent|::EXT_OK) {
                                 true -> MAP_OK,
                                 false -> MAP_ERR_LENGTH
                             }
@@ -326,16 +326,19 @@ public machine complete_unmap(
     let outcome: UnmapResult = match (!state.activated) {
         true -> UnmapResult {
                 status: MAP_ERR_NOT_ESTABLISHED,
-                restored_destination: |ext|::empty_extent()
+                restored_destination: |extent|::empty_extent()
             },
         false -> {
-            let st: u8 = verify_transition_receipt(state, state.grant.unmap_obligations, receipt);
-            match (st != MAP_OK) {
-                true -> UnmapResult { status: st, restored_destination: |ext|::empty_extent() },
+            let status: u8 = verify_transition_receipt(state, state.grant.unmap_obligations, receipt);
+            match (status != MAP_OK) {
+                true -> UnmapResult {
+                        status: status,
+                        restored_destination: |extent|::empty_extent()
+                    },
                 false ->
                     UnmapResult {
                         status: MAP_OK,
-                        restored_destination: |ext|::Extent {
+                        restored_destination: |extent|::Extent {
                             base: state.mapped.base,
                             length: state.mapped.length,
                             address_space: state.mapped.address_space,

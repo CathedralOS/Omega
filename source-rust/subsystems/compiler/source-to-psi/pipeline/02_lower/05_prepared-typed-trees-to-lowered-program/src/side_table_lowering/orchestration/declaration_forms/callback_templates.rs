@@ -27,12 +27,12 @@ pub(super) fn lower_open_callback_template_forms(
             if machine_def.bodyless || machine_def.boundary {
                 continue;
             }
-            let type_params = input
+            let type_parameters = input
                 .syntax
                 .items
                 .type_parameters(machine_def.type_parameters);
-            if type_params.is_empty()
-                || !type_params
+            if type_parameters.is_empty()
+                || !type_parameters
                     .iter()
                     .all(|tp| matches!(tp.kind, TypeParameterKind::Const { .. }))
             {
@@ -99,7 +99,7 @@ pub(super) fn lower_open_callback_template_forms(
                 syntax_trees::item::StateSignatureHandle,
             )> = Vec::new();
             let mut all_callback_binders = true;
-            for tp in type_params {
+            for tp in type_parameters {
                 let TypeParameterKind::Const { type_reference } = tp.kind else {
                     all_callback_binders = false;
                     break;
@@ -136,18 +136,18 @@ pub(super) fn lower_open_callback_template_forms(
             {
                 let req_id = MachineId::new((binder_offset as u64) + 2)
                     .expect("nonzero requirement machine id");
-                let state_sig = input.syntax.items.state_signature(*sig_handle).clone();
-                let param_handles = input
+                let state_signature = input.syntax.items.state_signature(*sig_handle).clone();
+                let parameter_handles = input
                     .syntax
                     .items
-                    .state_parameters(state_sig.parameters)
+                    .state_parameters(state_signature.parameters)
                     .to_vec();
-                let mut parameters = Vec::with_capacity(param_handles.len());
+                let mut parameters = Vec::with_capacity(parameter_handles.len());
                 let mut erased = Vec::new();
                 let mut borrowed = Vec::new();
                 let mut sig_ok = true;
-                for param_handle in param_handles {
-                    let param = input.syntax.items.state_parameter(param_handle);
+                for parameter_handle in parameter_handles {
+                    let param = input.syntax.items.state_parameter(parameter_handle);
                     let Some(raw_ty) = context.type_reference_type(param.type_reference) else {
                         sig_ok = false;
                         break;
@@ -212,14 +212,15 @@ pub(super) fn lower_open_callback_template_forms(
                     binders_ok = false;
                     break;
                 }
-                let result = if state_sig.return_type.is_valid() {
-                    let Some(ret_ty) = context.type_reference_type(state_sig.return_type) else {
+                let result = if state_signature.return_type.is_valid() {
+                    let Some(ret_ty) = context.type_reference_type(state_signature.return_type)
+                    else {
                         binders_ok = false;
                         break;
                     };
                     let Ok(lowered) = context.lower_type_for_reference(
                         req_id,
-                        state_sig.return_type,
+                        state_signature.return_type,
                         ret_ty,
                         &[],
                     ) else {
@@ -234,22 +235,25 @@ pub(super) fn lower_open_callback_template_forms(
                 } else {
                     None
                 };
-                let reaches = if !state_sig.service_reaches.is_empty() {
+                let reaches = if !state_signature.service_reaches.is_empty() {
                     crate::body::Ceiling::Authored(
-                        context.lower_service_reaches(state_sig.service_reaches),
+                        context.lower_service_reaches(state_signature.service_reaches),
                     )
-                } else if !state_sig.service_reach_keyword_source_spans.is_empty() {
+                } else if !state_signature
+                    .service_reach_keyword_source_spans
+                    .is_empty()
+                {
                     crate::body::Ceiling::Authored(Vec::new())
                 } else {
                     crate::body::Ceiling::Inferred
                 };
                 let mut req_sig = crate::body::Signature {
                     operational: crate::body::OperationalCeilings {
-                        suspension: Some(state_sig.suspends),
-                        blocking: Some(state_sig.blocks),
-                        must_suspend: state_sig.suspend_modality
+                        suspension: Some(state_signature.suspends),
+                        blocking: Some(state_signature.blocks),
+                        must_suspend: state_signature.suspend_modality
                             == language_core::OperationalModality::Must,
-                        must_block: state_sig.block_modality
+                        must_block: state_signature.block_modality
                             == language_core::OperationalModality::Must,
                         must_crash: false,
                     },
@@ -329,12 +333,12 @@ pub(super) fn lower_open_callback_template_forms(
                 .items
                 .state_parameters(entry_state.parameters)
                 .iter()
-                .map(|&param_handle| {
+                .map(|&parameter_handle| {
                     Box::from(
                         input
                             .syntax
                             .items
-                            .state_parameter(param_handle)
+                            .state_parameter(parameter_handle)
                             .name
                             .as_str(input.syntax),
                     )

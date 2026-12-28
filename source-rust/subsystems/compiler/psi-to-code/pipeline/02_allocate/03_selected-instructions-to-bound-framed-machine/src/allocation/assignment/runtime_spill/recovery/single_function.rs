@@ -76,12 +76,12 @@ pub(crate) fn recover_single_function_no_candidate_views(
         first_iteration = false;
         let selected = current.selected();
         let register = VirtualRegisterId(current_site.register);
-        let reg_idx = register.0 as usize;
-        if reg_idx >= attempted.len() {
-            attempted.resize(reg_idx + 1, 0);
+        let register_index = register.0 as usize;
+        if register_index >= attempted.len() {
+            attempted.resize(register_index + 1, 0);
         }
-        let step = if (attempted[reg_idx] & ATTEMPTED_STANDARD) == 0 {
-            attempted[reg_idx] |= ATTEMPTED_STANDARD;
+        let step = if (attempted[register_index] & ATTEMPTED_STANDARD) == 0 {
+            attempted[register_index] |= ATTEMPTED_STANDARD;
             let step_dom = step_dominance(&mut dominance, &selected, 0)?;
             match rematerialize_selected_runtime_value(
                 &selected,
@@ -133,8 +133,8 @@ pub(crate) fn recover_single_function_no_candidate_views(
                     Err(error) => return Err(RuntimeSpillAllocationError::Rewrite(error)),
                 },
             }
-        } else if (attempted[reg_idx] & ATTEMPTED_PER_USE) == 0 {
-            attempted[reg_idx] |= ATTEMPTED_PER_USE;
+        } else if (attempted[register_index] & ATTEMPTED_PER_USE) == 0 {
+            attempted[register_index] |= ATTEMPTED_PER_USE;
             let step_dom = step_dominance(&mut dominance, &selected, 0)?;
             match spill_selected_runtime_value_with_crossing_status(
                 &selected,
@@ -678,9 +678,12 @@ fn recover_single_function_pass(
             && batch_indices.get(failed_index).is_none_or(Option::is_none)
             && let Some(func_ranges) = current_facts.range_functions().get(failed_index)
         {
-            let func_body = selected.plan().functions.get(failed_index);
+            let function_body = selected.plan().functions.get(failed_index);
             let topology = cached_topology.get_or_insert_with(|| {
-                std::sync::Arc::new(candidates::compute_loop_topology(func_ranges, func_body))
+                std::sync::Arc::new(candidates::compute_loop_topology(
+                    func_ranges,
+                    function_body,
+                ))
             });
             focus.clear();
             let push_failure = |home_error: &crate::allocation::RegisterHomeError,
@@ -723,7 +726,7 @@ fn recover_single_function_pass(
             }
             batch_indices[failed_index] = Some(BatchFunctionIndex::build_reusing(
                 func_ranges,
-                func_body,
+                function_body,
                 current_facts
                     .legality_functions()
                     .get(failed_index)

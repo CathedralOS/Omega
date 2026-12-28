@@ -10,21 +10,22 @@ const BUILD: &str = include_str!("../fixtures/collections/run_cells/host.omg");
 const PRELUDE: &str = include_str!("../fixtures/collections/run_cells/support.omg");
 
 fn command(directory: &std::path::Path) -> Command {
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_omega"));
-    cmd.current_dir(directory)
+    let mut command = Command::new(env!("CARGO_BIN_EXE_omega"));
+    command
+        .current_dir(directory)
         .env(
             "OMEGA_LIBRARY_ROOT",
             support::repository_root().join("source/library"),
         )
         .stdin(Stdio::null());
-    cmd
+    command
 }
 
 fn run_psi_and_native(name: &str, body: &str) {
     let source = format!("{PRELUDE}\n{body}");
-    let dir = project::stage(name, &[("main.omg", &source), ("build.omg", BUILD)]);
+    let directory = project::stage(name, &[("main.omg", &source), ("build.omg", BUILD)]);
 
-    let interpreted = command(dir.path())
+    let interpreted = command(directory.path())
         .args(["run", "build.omg"])
         .output()
         .unwrap();
@@ -34,7 +35,8 @@ fn run_psi_and_native(name: &str, body: &str) {
         "Psi failed for {name}:\n{report}"
     );
 
-    let native = project::build_and_run_command(command(dir.path()).args(["build", "build.omg"]));
+    let native =
+        project::build_and_run_command(command(directory.path()).args(["build", "build.omg"]));
     assert!(
         native.compiler.status.success(),
         "Native build failed for {name}:\n{}",
@@ -104,8 +106,8 @@ fn run_custody_refuses_invalid_transfers_and_lender_writes() {
         ),
     ] {
         let source = format!("{PRELUDE}\n{body}");
-        let dir = project::stage(name, &[("main.omg", &source), ("build.omg", BUILD)]);
-        let rejected = command(dir.path())
+        let directory = project::stage(name, &[("main.omg", &source), ("build.omg", BUILD)]);
+        let rejected = command(directory.path())
             .args(["psi", "inspect", "--machine", "invalid", "build.omg"])
             .output()
             .unwrap();

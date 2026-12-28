@@ -2,13 +2,13 @@
 // At, and scalar Bits placements).
 // Mirrors `source-rust/subsystems/interpreter/memory/materialization/field_codec.rs`.
 
-use fragment_writes.omg as fw;
-use materialization.omg as mat;
+use fragment_writes.omg;
+use materialization.omg;
 
 machine stage_scalar_field_loop(
-    entries: @[|fw|::LayoutEntry],
+    entries: @[|fragment_writes|::LayoutEntry],
     entry_count: u64,
-    layout_byte_len: u64,
+    layout_byte_length: u64,
     field_key: u64,
     width_bits: u64,
     value: u64,
@@ -23,24 +23,35 @@ machine stage_scalar_field_loop(
     let outcome: u8 = match (index >= entry_count || index >= entries.length) {
         true -> {
             match (matched) {
-                true -> |mat|::MAT_OK,
-                false -> |mat|::MAT_ERR_ABSENT_FIELD
+                true -> |materialization|::MAT_OK,
+                false -> |materialization|::MAT_ERR_ABSENT_FIELD
             }
         },
         false -> {
-            let entry: |fw|::LayoutEntry = entries[index];
+            let entry: |fragment_writes|::LayoutEntry = entries[index];
             match (entry.field_key != field_key) {
                 true ->
-                    stage_scalar_field_loop(entries, entry_count, layout_byte_len, field_key, width_bits, value, byte_order, destination, index + 1u64, matched),
+                    stage_scalar_field_loop(
+                        entries,
+                        entry_count,
+                        layout_byte_length,
+                        field_key,
+                        width_bits,
+                        value,
+                        byte_order,
+                        destination,
+                        index + 1u64,
+                        matched
+                    ),
                 false -> {
-                    let st: u8 = |mat|::apply_scalar_entry(destination, layout_byte_len, byte_order, entry, width_bits, value);
-                    match (st != |mat|::MAT_OK) {
-                        true -> st,
+                    let status: u8 = |materialization|::apply_scalar_entry(destination, layout_byte_length, byte_order, entry, width_bits, value);
+                    match (status != |materialization|::MAT_OK) {
+                        true -> status,
                         false ->
                             stage_scalar_field_loop(
                                 entries,
                                 entry_count,
-                                layout_byte_len,
+                                layout_byte_length,
                                 field_key,
                                 width_bits,
                                 value,
@@ -58,9 +69,9 @@ machine stage_scalar_field_loop(
 }
 
 machine preflight_stage_scalar_field_loop(
-    entries: @[|fw|::LayoutEntry],
+    entries: @[|fragment_writes|::LayoutEntry],
     entry_count: u64,
-    layout_byte_len: u64,
+    layout_byte_length: u64,
     field_key: u64,
     width_bits: u64,
     index: u64,
@@ -73,19 +84,19 @@ machine preflight_stage_scalar_field_loop(
     let outcome: u8 = match (index >= entry_count) {
         true -> {
             match (matched) {
-                true -> |mat|::MAT_OK,
-                false -> |mat|::MAT_ERR_ABSENT_FIELD
+                true -> |materialization|::MAT_OK,
+                false -> |materialization|::MAT_ERR_ABSENT_FIELD
             }
         },
         false -> {
-            let entry: |fw|::LayoutEntry = entries[index];
+            let entry: |fragment_writes|::LayoutEntry = entries[index];
             match (entry.field_key != field_key) {
-                true -> preflight_stage_scalar_field_loop(entries, entry_count, layout_byte_len, field_key, width_bits, index + 1u64, matched),
+                true -> preflight_stage_scalar_field_loop(entries, entry_count, layout_byte_length, field_key, width_bits, index + 1u64, matched),
                 false -> {
-                    let frag_res: |fw|::ScalarFragmentResult = |fw|::scalar_fragment(entry, width_bits);
-                    match (!frag_res.ok || !|fw|::validate_fragment(layout_byte_len, frag_res.fragment)) {
-                        true -> |mat|::MAT_ERR_INVALID_FRAGMENT,
-                        false -> preflight_stage_scalar_field_loop(entries, entry_count, layout_byte_len, field_key, width_bits, index + 1u64, true)
+                    let fragment_res: |fragment_writes|::ScalarFragmentResult = |fragment_writes|::scalar_fragment(entry, width_bits);
+                    match (!fragment_res.ok || !|fragment_writes|::validate_fragment(layout_byte_length, fragment_res.fragment)) {
+                        true -> |materialization|::MAT_ERR_INVALID_FRAGMENT,
+                        false -> preflight_stage_scalar_field_loop(entries, entry_count, layout_byte_length, field_key, width_bits, index + 1u64, true)
                     }
                 }
             }
@@ -97,7 +108,7 @@ machine preflight_stage_scalar_field_loop(
 // Mirrors `field_codec::stage_scalar_field`.
 // Pre-validates all matching entries before mutating `destination`.
 public machine stage_scalar_field(
-    entries: @[|fw|::LayoutEntry],
+    entries: @[|fragment_writes|::LayoutEntry],
     entry_count: u64,
     layout_byte_len: u64,
     field_key: u64,
@@ -107,16 +118,16 @@ public machine stage_scalar_field(
     destination: @mutable [u8]
 ) -> u8 {
     let outcome: u8 = match (destination.length < layout_byte_len) {
-        true -> |mat|::MAT_ERR_BUFFER_TOO_SHORT,
+        true -> |materialization|::MAT_ERR_BUFFER_TOO_SHORT,
         false -> {
             match (entry_count > entries.length) {
-                true -> |mat|::MAT_ERR_INVALID_SHAPE,
+                true -> |materialization|::MAT_ERR_INVALID_SHAPE,
                 false -> {
-                    match (byte_order > |fw|::BYTE_ORDER_BIG) {
-                        true -> |mat|::MAT_ERR_INVALID_FRAGMENT,
+                    match (byte_order > |fragment_writes|::BYTE_ORDER_BIG) {
+                        true -> |materialization|::MAT_ERR_INVALID_FRAGMENT,
                         false -> {
                             let preflight: u8 = preflight_stage_scalar_field_loop(entries, entry_count, layout_byte_len, field_key, width_bits, 0u64, false);
-                            match (preflight != |mat|::MAT_OK) {
+                            match (preflight != |materialization|::MAT_OK) {
                                 true -> preflight,
                                 false ->
                                     stage_scalar_field_loop(
@@ -152,7 +163,7 @@ data FieldScanSummary [copy] {
 }
 
 machine scan_field_entries_loop(
-    entries: @[|fw|::LayoutEntry],
+    entries: @[|fragment_writes|::LayoutEntry],
     entry_count: u64,
     field_key: u64,
     index: u64,
@@ -164,15 +175,15 @@ machine scan_field_entries_loop(
     let outcome: FieldScanSummary = match (index >= entry_count || index >= entries.length) {
         true -> summary,
         false -> {
-            let entry: |fw|::LayoutEntry = entries[index];
+            let entry: |fragment_writes|::LayoutEntry = entries[index];
             match (entry.field_key != field_key) {
                 true -> scan_field_entries_loop(entries, entry_count, field_key, index + 1u64, summary),
                 false -> {
-                    match (summary.match_count == |fw|::U64_MAX_VALUE) {
+                    match (summary.match_count == |fragment_writes|::U64_MAX_VALUE) {
                         true -> summary,
                         false -> {
                             let next_count: u64 = summary.match_count + 1u64;
-                            match (entry.placement_kind == |fw|::PLACEMENT_AT) {
+                            match (entry.placement_kind == |fragment_writes|::PLACEMENT_AT) {
                                 true -> {
                                     let next_sum: FieldScanSummary = FieldScanSummary {
                                         match_count: next_count,
@@ -186,7 +197,7 @@ machine scan_field_entries_loop(
                                     scan_field_entries_loop(entries, entry_count, field_key, index + 1u64, next_sum)
                                 },
                                 false -> {
-                                    match (entry.placement_kind != |fw|::PLACEMENT_BITS) {
+                                    match (entry.placement_kind != |fragment_writes|::PLACEMENT_BITS) {
                                         true ->
                                             FieldScanSummary {
                                                 match_count: next_count,
@@ -198,7 +209,7 @@ machine scan_field_entries_loop(
                                                 single_at_offset: summary.single_at_offset
                                             },
                                         false -> {
-                                            match (entry.source_lsb > |fw|::U64_MAX_VALUE - entry.width) {
+                                            match (entry.source_lsb > |fragment_writes|::U64_MAX_VALUE - entry.width) {
                                                 true ->
                                                     FieldScanSummary {
                                                         match_count: next_count,
@@ -211,13 +222,13 @@ machine scan_field_entries_loop(
                                                     },
                                                 false -> {
                                                     let end_bit: u64 = entry.source_lsb + entry.width;
-                                                    let next_max: u64 = max_u64(summary.max_source_end, end_bit);
+                                                    let next_maximum: u64 = max_u64(summary.max_source_end, end_bit);
                                                     let next_sum: FieldScanSummary = FieldScanSummary {
                                                         match_count: next_count,
                                                         has_at: summary.has_at,
                                                         has_bits: true,
                                                         has_invalid_kind: summary.has_invalid_kind,
-                                                        max_source_end: next_max,
+                                                        max_source_end: next_maximum,
                                                         overflowed: summary.overflowed,
                                                         single_at_offset: summary.single_at_offset
                                                     };
@@ -248,30 +259,30 @@ machine max_u64(
 }
 
 machine collect_at_offsets_loop(
-    entries: @[|fw|::LayoutEntry],
+    entries: @[|fragment_writes|::LayoutEntry],
     entry_count: u64,
     field_key: u64,
     index: u64,
-    offsets_out: @mutable [u64],
+    offsets_output: @mutable [u64],
     written: u64
 ) -> u64
     requires index <= entries.length
-    requires written <= offsets_out.length
-    ensures result <= offsets_out.length
+    requires written <= offsets_output.length
+    ensures result <= offsets_output.length
     terminates by entries.length - index
 {
     let outcome: u64 = match (index >= entry_count || index >= entries.length) {
         true -> written,
         false -> {
-            let entry: |fw|::LayoutEntry = entries[index];
+            let entry: |fragment_writes|::LayoutEntry = entries[index];
             match (entry.field_key != field_key) {
-                true -> collect_at_offsets_loop(entries, entry_count, field_key, index + 1u64, offsets_out, written),
+                true -> collect_at_offsets_loop(entries, entry_count, field_key, index + 1u64, offsets_output, written),
                 false -> {
-                    match (written >= offsets_out.length) {
+                    match (written >= offsets_output.length) {
                         true -> written,
                         false -> {
-                            offsets_out[written] = entry.offset_or_container;
-                            collect_at_offsets_loop(entries, entry_count, field_key, index + 1u64, offsets_out, written + 1u64)
+                            offsets_output[written] = entry.offset_or_container;
+                            collect_at_offsets_loop(entries, entry_count, field_key, index + 1u64, offsets_output, written + 1u64)
                         }
                     }
                 }
@@ -283,29 +294,38 @@ machine collect_at_offsets_loop(
 
 machine gather_chunks_loop(
     source: @[u8],
-    layout_byte_len: u64,
+    layout_byte_length: u64,
     offsets: @[u64],
     offset_count: u64,
     chunk_size: u64,
     destination: @mutable [u8],
-    dst_pos: u64,
+    destination_position: u64,
     index: u64
 ) -> u8
     requires index <= offsets.length
     terminates by offsets.length - index
 {
     let outcome: u8 = match (index >= offset_count || index >= offsets.length) {
-        true -> |mat|::MAT_OK,
+        true -> |materialization|::MAT_OK,
         false -> {
             let offset: u64 = offsets[index];
-            match (offset > |fw|::U64_MAX_VALUE - chunk_size || offset + chunk_size > layout_byte_len) {
-                true -> |mat|::MAT_ERR_OUT_OF_BOUNDS,
+            match (offset > |fragment_writes|::U64_MAX_VALUE - chunk_size || offset + chunk_size > layout_byte_length) {
+                true -> |materialization|::MAT_ERR_OUT_OF_BOUNDS,
                 false -> {
-                    match (dst_pos > |fw|::U64_MAX_VALUE - chunk_size || dst_pos + chunk_size > destination.length) {
-                        true -> |mat|::MAT_ERR_BUFFER_TOO_SHORT,
+                    match (destination_position > |fragment_writes|::U64_MAX_VALUE - chunk_size || destination_position + chunk_size > destination.length) {
+                        true -> |materialization|::MAT_ERR_BUFFER_TOO_SHORT,
                         false -> {
-                            |mat|::copy_slice_loop(source, offset, destination, dst_pos, chunk_size, 0u64);
-                            gather_chunks_loop(source, layout_byte_len, offsets, offset_count, chunk_size, destination, dst_pos + chunk_size, index + 1u64)
+                            |materialization|::copy_slice_loop(source, offset, destination, destination_position, chunk_size, 0u64);
+                            gather_chunks_loop(
+                                source,
+                                layout_byte_length,
+                                offsets,
+                                offset_count,
+                                chunk_size,
+                                destination,
+                                destination_position + chunk_size,
+                                index + 1u64
+                            )
                         }
                     }
                 }
@@ -316,7 +336,7 @@ machine gather_chunks_loop(
 }
 
 machine preflight_gather_chunks_loop(
-    layout_byte_len: u64,
+    layout_byte_length: u64,
     offsets: @[u64],
     offset_count: u64,
     chunk_size: u64,
@@ -330,9 +350,9 @@ machine preflight_gather_chunks_loop(
         true -> true,
         false -> {
             let offset: u64 = offsets[index];
-            match (offset > |fw|::U64_MAX_VALUE - chunk_size || offset + chunk_size > layout_byte_len) {
+            match (offset > |fragment_writes|::U64_MAX_VALUE - chunk_size || offset + chunk_size > layout_byte_length) {
                 true -> false,
-                false -> preflight_gather_chunks_loop(layout_byte_len, offsets, offset_count, chunk_size, index + 1u64)
+                false -> preflight_gather_chunks_loop(layout_byte_length, offsets, offset_count, chunk_size, index + 1u64)
             }
         }
     };
@@ -342,20 +362,20 @@ machine preflight_gather_chunks_loop(
 // Mirrors `field_codec::decode_aggregate_field_into` with zero-alloc single-At
 // and direct Bits fast paths.
 public machine decode_aggregate_field_into(
-    entries: @[|fw|::LayoutEntry],
+    entries: @[|fragment_writes|::LayoutEntry],
     entry_count: u64,
     layout_byte_len: u64,
-    field: |mat|::AggregateFieldSchema,
+    field: |materialization|::AggregateFieldSchema,
     byte_order: u8,
     source: @[u8],
     destination: @mutable [u8],
     scratch_offsets: @mutable [u64]
 ) -> u8 {
     let outcome: u8 = match (source.length < layout_byte_len) {
-        true -> |mat|::MAT_ERR_BUFFER_TOO_SHORT,
+        true -> |materialization|::MAT_ERR_BUFFER_TOO_SHORT,
         false -> {
-            match (entry_count > entries.length || byte_order > |fw|::BYTE_ORDER_BIG) {
-                true -> |mat|::MAT_ERR_INVALID_SHAPE,
+            match (entry_count > entries.length || byte_order > |fragment_writes|::BYTE_ORDER_BIG) {
+                true -> |materialization|::MAT_ERR_INVALID_SHAPE,
                 false -> {
                     let init: FieldScanSummary = FieldScanSummary {
                         match_count: 0u64,
@@ -368,10 +388,10 @@ public machine decode_aggregate_field_into(
                     };
                     let summary: FieldScanSummary = scan_field_entries_loop(entries, entry_count, field.field_key, 0u64, init);
                     match (summary.match_count == 0u64) {
-                        true -> |mat|::MAT_ERR_ABSENT_FIELD,
+                        true -> |materialization|::MAT_ERR_ABSENT_FIELD,
                         false -> {
                             match (summary.has_invalid_kind) {
-                                true -> |mat|::MAT_ERR_INVALID_FRAGMENT,
+                                true -> |materialization|::MAT_ERR_INVALID_FRAGMENT,
                                 false -> {
                                     match (summary.has_bits) {
                                         true ->
@@ -400,44 +420,44 @@ public machine decode_aggregate_field_into(
 }
 
 machine decode_bits_aggregate_field(
-    entries: @[|fw|::LayoutEntry],
+    entries: @[|fragment_writes|::LayoutEntry],
     entry_count: u64,
-    layout_byte_len: u64,
-    field: |mat|::AggregateFieldSchema,
+    layout_byte_length: u64,
+    field: |materialization|::AggregateFieldSchema,
     byte_order: u8,
     source: @[u8],
     destination: @mutable [u8],
     summary: FieldScanSummary
 ) -> u8 {
     let outcome: u8 = match (field.is_repeated || field.byte_size == 0u64 || field.byte_size > 8u64) {
-        true -> |mat|::MAT_ERR_INVALID_SHAPE,
+        true -> |materialization|::MAT_ERR_INVALID_SHAPE,
         false -> {
             match (summary.has_at) {
-                true -> |mat|::MAT_ERR_MIXED_PLACEMENTS,
+                true -> |materialization|::MAT_ERR_MIXED_PLACEMENTS,
                 false -> {
                     match (summary.overflowed || summary.max_source_end > field.byte_size * 8u64) {
-                        true -> |mat|::MAT_ERR_INVALID_FRAGMENT,
+                        true -> |materialization|::MAT_ERR_INVALID_FRAGMENT,
                         false -> {
                             match (destination.length != field.byte_size) {
-                                true -> |mat|::MAT_ERR_BUFFER_TOO_SHORT,
+                                true -> |materialization|::MAT_ERR_BUFFER_TOO_SHORT,
                                 false -> {
-                                    let schema: |mat|::ScalarFieldSchema = |mat|::ScalarFieldSchema {
+                                    let schema: |materialization|::ScalarFieldSchema = |materialization|::ScalarFieldSchema {
                                         field_key: field.field_key,
                                         width_bits: summary.max_source_end
                                     };
-                                    let decoded: |mat|::ScalarDecodeResult = |mat|::decode_scalar_field(
+                                    let decoded: |materialization|::ScalarDecodeResult = |materialization|::decode_scalar_field(
                                         entries,
                                         entry_count,
-                                        layout_byte_len,
+                                        layout_byte_length,
                                         schema,
                                         byte_order,
                                         source
                                     );
-                                    match (decoded.status != |mat|::MAT_OK) {
+                                    match (decoded.status != |materialization|::MAT_OK) {
                                         true -> decoded.status,
                                         false -> {
-                                            |fw|::write_container(destination, 0u64, field.byte_size, byte_order, decoded.value);
-                                            |mat|::MAT_OK
+                                            |fragment_writes|::write_container(destination, 0u64, field.byte_size, byte_order, decoded.value);
+                                            |materialization|::MAT_OK
                                         }
                                     }
                                 }
@@ -452,61 +472,61 @@ machine decode_bits_aggregate_field(
 }
 
 machine decode_at_aggregate_field(
-    entries: @[|fw|::LayoutEntry],
+    entries: @[|fragment_writes|::LayoutEntry],
     entry_count: u64,
-    layout_byte_len: u64,
-    field: |mat|::AggregateFieldSchema,
+    layout_byte_length: u64,
+    field: |materialization|::AggregateFieldSchema,
     source: @[u8],
     destination: @mutable [u8],
     scratch_offsets: @mutable [u64],
     summary: FieldScanSummary
 ) -> u8 {
     let outcome: u8 = match (destination.length != field.byte_size) {
-        true -> |mat|::MAT_ERR_BUFFER_TOO_SHORT,
+        true -> |materialization|::MAT_ERR_BUFFER_TOO_SHORT,
         false -> {
             // Fast path: single At placement (zero scratch offsets sort).
             match (summary.match_count == 1u64) {
                 true -> {
                     let offset: u64 = summary.single_at_offset;
-                    match (offset > |fw|::U64_MAX_VALUE - field.byte_size || offset + field.byte_size > layout_byte_len) {
-                        true -> |mat|::MAT_ERR_OUT_OF_BOUNDS,
+                    match (offset > |fragment_writes|::U64_MAX_VALUE - field.byte_size || offset + field.byte_size > layout_byte_length) {
+                        true -> |materialization|::MAT_ERR_OUT_OF_BOUNDS,
                         false -> {
-                            |mat|::copy_slice_loop(source, offset, destination, 0u64, field.byte_size, 0u64);
-                            |mat|::MAT_OK
+                            |materialization|::copy_slice_loop(source, offset, destination, 0u64, field.byte_size, 0u64);
+                            |materialization|::MAT_OK
                         }
                     }
                 },
                 false -> {
                     match (!field.is_repeated || summary.match_count > scratch_offsets.length) {
-                        true -> |mat|::MAT_ERR_INVALID_SHAPE,
+                        true -> |materialization|::MAT_ERR_INVALID_SHAPE,
                         false -> {
                             let collected: u64 = collect_at_offsets_loop(entries, entry_count, field.field_key, 0u64, scratch_offsets, 0u64);
-                            |mat|::sort_offsets_loop(scratch_offsets, collected, 0u64);
-                            match (!|mat|::verify_repeated_geometry(
+                            |materialization|::sort_offsets_loop(scratch_offsets, collected, 0u64);
+                            match (!|materialization|::verify_repeated_geometry(
                                     scratch_offsets,
                                     collected,
                                     field.element_byte_size,
                                     field.element_align,
                                     field.element_count
                                 )) {
-                                true -> |mat|::MAT_ERR_STRIDE_OR_ALIGN,
+                                true -> |materialization|::MAT_ERR_STRIDE_OR_ALIGN,
                                 false -> {
                                     let extent_matches: bool8 = collected > 0u64 && field.byte_size % collected == 0u64 && field.byte_size / collected == field.element_byte_size;
                                     match (!extent_matches) {
-                                        true -> |mat|::MAT_ERR_INVALID_SHAPE,
+                                        true -> |materialization|::MAT_ERR_INVALID_SHAPE,
                                         false -> {
                                             match (!preflight_gather_chunks_loop(
-                                                    layout_byte_len,
+                                                    layout_byte_length,
                                                     @scratch_offsets[..],
                                                     collected,
                                                     field.element_byte_size,
                                                     0u64
                                                 )) {
-                                                true -> |mat|::MAT_ERR_OUT_OF_BOUNDS,
+                                                true -> |materialization|::MAT_ERR_OUT_OF_BOUNDS,
                                                 false ->
                                                     gather_chunks_loop(
                                                         source,
-                                                        layout_byte_len,
+                                                        layout_byte_length,
                                                         scratch_offsets,
                                                         collected,
                                                         field.element_byte_size,

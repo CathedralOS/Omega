@@ -1,9 +1,9 @@
 // Candidate review set coverage, target/profile agreement, and source-custody validation.
 // Mirrors `source-rust/subsystems/package-manager/review/compare/projection.rs` 1:1.
 
-use diff/limits.omg as lim;
-use diff/merge.omg as mrg;
-use diff/replacements.omg as rep;
+use diff/limits.omg;
+use diff/merge.omg;
+use diff/replacements.omg;
 
 public const PROJ_ERR_DUPLICATE_OCCURRENCE: u8 = 20u8;
 public const PROJ_ERR_ROSTER_COUNT_MISMATCH: u8 = 21u8;
@@ -22,7 +22,7 @@ public data CandidateReviewHeader [copy] {
     key_digest: [u8; 32];
     policy_owner_digest: [u8; 32];
     resolution_digest: [u8; 32];
-    context: |mrg|::CheckedContextSummary;
+    context: |merge|::CheckedContextSummary;
     policy_target_len: u64;
     policy_target_start: u64;
     build_machine_id_len: u64;
@@ -59,9 +59,9 @@ machine review_key_cmp(
     left: @CandidateReviewHeader,
     right: @CandidateReviewHeader
 ) -> i8 {
-    let c0: i8 = |rep|::digest32_cmp(@left.key_digest, @right.key_digest);
-    let outcome: i8 = match c0 != 0i8 {
-        true -> c0,
+    let digest32_comparison_result: i8 = |replacements|::digest32_cmp(@left.key_digest, @right.key_digest);
+    let outcome: i8 = match digest32_comparison_result != 0i8 {
+        true -> digest32_comparison_result,
         _ ->
             match left.context.purpose < right.context.purpose {
                 true -> -1i8,
@@ -135,11 +135,11 @@ machine sort_review_indices(
         let tail_count: u64 = end - root;
         match tail_count > root + 1u64 {
             true -> {
-                let rem_after_left: u64 = tail_count - (root + 1u64);
-                let left: u64 = end - rem_after_left;
-                let best: u64 = match rem_after_left > 1u64 {
+                let remaining_after_left: u64 = tail_count - (root + 1u64);
+                let left: u64 = end - remaining_after_left;
+                let best: u64 = match remaining_after_left > 1u64 {
                     true -> {
-                        let right: u64 = end - (rem_after_left - 1u64);
+                        let right: u64 = end - (remaining_after_left - 1u64);
                         match review_idx_lt(reviews, order[left], order[right]) {
                             true -> right,
                             _ -> left
@@ -208,7 +208,7 @@ machine custody_idx_lt(
 ) -> bool8 {
     let outcome: bool8 = match a_idx < custodies.length && b_idx < custodies.length {
         true -> {
-            let count: i8 = |rep|::digest32_cmp(@custodies[a_idx].key_digest, @custodies[b_idx].key_digest);
+            let count: i8 = |replacements|::digest32_cmp(@custodies[a_idx].key_digest, @custodies[b_idx].key_digest);
             count < 0i8 || (count == 0i8 && a_idx < b_idx)
         },
         _ -> a_idx < b_idx
@@ -261,11 +261,11 @@ machine sort_custody_indices(
         let tail_count: u64 = end - root;
         match tail_count > root + 1u64 {
             true -> {
-                let rem_after_left: u64 = tail_count - (root + 1u64);
-                let left: u64 = end - rem_after_left;
-                let best: u64 = match rem_after_left > 1u64 {
+                let remaining_after_left: u64 = tail_count - (root + 1u64);
+                let left: u64 = end - remaining_after_left;
+                let best: u64 = match remaining_after_left > 1u64 {
                     true -> {
-                        let right: u64 = end - (rem_after_left - 1u64);
+                        let right: u64 = end - (remaining_after_left - 1u64);
                         match custody_idx_lt(custodies, order[left], order[right]) {
                             true -> right,
                             _ -> left
@@ -333,9 +333,9 @@ machine roster_key_cmp(
     b_key: @[u8; 32],
     b_purpose: u8
 ) -> i8 {
-    let c0: i8 = |rep|::digest32_cmp(a_key, b_key);
-    let outcome: i8 = match c0 != 0i8 {
-        true -> c0,
+    let digest32_comparison_result: i8 = |replacements|::digest32_cmp(a_key, b_key);
+    let outcome: i8 = match digest32_comparison_result != 0i8 {
+        true -> digest32_comparison_result,
         _ ->
             match a_purpose < b_purpose {
                 true -> -1i8,
@@ -430,7 +430,7 @@ machine roster_contains(
     {
         let outcome: bool8 = match index < roster.length {
             true ->
-                match roster[index].purpose == purpose && |rep|::digest32_cmp(@roster[index].key_digest, key) == 0i8 {
+                match roster[index].purpose == purpose && |replacements|::digest32_cmp(@roster[index].key_digest, key) == 0i8 {
                     true -> true,
                     _ -> scan(roster, key, purpose, index + 1u64)
                 },
@@ -442,10 +442,10 @@ machine roster_contains(
 
 machine build_profile_eq(
     text_pool: @[u8],
-    left: @|mrg|::CheckedContextSummary,
-    right: @|mrg|::CheckedContextSummary
+    left: @|merge|::CheckedContextSummary,
+    right: @|merge|::CheckedContextSummary
 ) -> bool8 {
-    left.has_build_profile == right.has_build_profile && (!left.has_build_profile || |mrg|::text_compare(
+    left.has_build_profile == right.has_build_profile && (!left.has_build_profile || |merge|::text_compare(
         text_pool,
         left.build_profile_start,
         left.build_profile_len,
@@ -466,50 +466,50 @@ public machine validate_candidate_reviews_unbounded(
     custodies: @[CustodyHeader],
     roster: @[RosterOccurrence],
     product_target: @[u8],
-    budget: @mutable |lim|::Budget,
+    budget: @mutable |limits|::Budget,
     out_order: @mutable [u64],
     custody_order_scratch: @mutable [u64]
 ) -> CandidateProjectionResult {
     let max_pkgs: u64 = budget.limits.maximum_packages;
-    let max_reviews: u64 = match max_pkgs <= |lim|::U64_MAX / 2u64 {
+    let max_reviews: u64 = match max_pkgs <= |limits|::U64_MAX / 2u64 {
         true -> max_pkgs * 2u64,
-        _ -> |lim|::U64_MAX
+        _ -> |limits|::U64_MAX
     };
     let outcome: CandidateProjectionResult = match reviews.length > max_reviews || custodies.length > max_pkgs {
         true -> CandidateProjectionResult {
-                status: |lim|::CMP_ERR_LIMIT_PACKAGES,
+                status: |limits|::CMP_ERR_LIMIT_PACKAGES,
                 count: 0u64,
                 offending_index: 0u64
             },
         _ ->
             match reviews.length > out_order.length || custodies.length > custody_order_scratch.length {
                 true -> CandidateProjectionResult {
-                        status: |lim|::CMP_ERR_CAPACITY,
+                        status: |limits|::CMP_ERR_CAPACITY,
                         count: 0u64,
                         offending_index: 0u64
                     },
                 _ -> {
-                    let review_slot_bytes: u64 = match reviews.length <= |lim|::U64_MAX / REVIEW_PTR_SLOT_BYTES {
+                    let review_slot_bytes: u64 = match reviews.length <= |limits|::U64_MAX / REVIEW_PTR_SLOT_BYTES {
                         true -> reviews.length * REVIEW_PTR_SLOT_BYTES,
-                        _ -> |lim|::U64_MAX
+                        _ -> |limits|::U64_MAX
                     };
-                    let custody_slot_bytes: u64 = match custodies.length <= |lim|::U64_MAX / CUSTODY_PTR_SLOT_BYTES {
+                    let custody_slot_bytes: u64 = match custodies.length <= |limits|::U64_MAX / CUSTODY_PTR_SLOT_BYTES {
                         true -> custodies.length * CUSTODY_PTR_SLOT_BYTES,
-                        _ -> |lim|::U64_MAX
+                        _ -> |limits|::U64_MAX
                     };
-                    let slot_bytes: u64 = match custody_slot_bytes <= |lim|::U64_MAX - review_slot_bytes {
+                    let slot_bytes: u64 = match custody_slot_bytes <= |limits|::U64_MAX - review_slot_bytes {
                         true -> review_slot_bytes + custody_slot_bytes,
-                        _ -> |lim|::U64_MAX
+                        _ -> |limits|::U64_MAX
                     };
-                    let slot_charge: u8 = |lim|::budget_charge_context(budget, slot_bytes);
-                    match slot_charge != |lim|::CMP_OK {
+                    let slot_charge: u8 = |limits|::budget_charge_context(budget, slot_bytes);
+                    match slot_charge != |limits|::CMP_OK {
                         true -> CandidateProjectionResult { status: slot_charge, count: 0u64, offending_index: 0u64 },
                         _ -> {
                             sort_review_indices(reviews, reviews.length, out_order);
                             sort_custody_indices(custodies, custodies.length, custody_order_scratch);
-                            let dup: CandidateProjectionResult = check_duplicates(reviews, out_order, reviews.length, 0u64);
-                            match dup.status != |lim|::CMP_OK {
-                                true -> dup,
+                            let candidate_projection_result: CandidateProjectionResult = check_duplicates(reviews, out_order, reviews.length, 0u64);
+                            match candidate_projection_result.status != |limits|::CMP_OK {
+                                true -> candidate_projection_result,
                                 _ ->
                                     match reviews.length != roster.length {
                                         true -> CandidateProjectionResult {
@@ -518,18 +518,18 @@ public machine validate_candidate_reviews_unbounded(
                                                 offending_index: 0u64
                                             },
                                         _ -> {
-                                            let first_ctx: |mrg|::CheckedContextSummary = match reviews.length > 0u64 {
+                                            let first_ctx: |merge|::CheckedContextSummary = match reviews.length > 0u64 {
                                                 true -> {
                                                     let f_idx: u64 = out_order[0u64];
                                                     match f_idx < reviews.length {
                                                         true -> reviews[f_idx].context,
-                                                        _ -> |mrg|::empty_context()
+                                                        _ -> |merge|::empty_context()
                                                     }
                                                 },
-                                                _ -> |mrg|::empty_context()
+                                                _ -> |merge|::empty_context()
                                             };
                                             let roster_sorted: bool8 = roster.length <= 1u64 || is_roster_sorted(roster, 1u64);
-                                            let check_res: CandidateProjectionResult = validate_each_review(
+                                            let check_result: CandidateProjectionResult = validate_each_review(
                                                 text_pool,
                                                 reviews,
                                                 out_order,
@@ -540,8 +540,8 @@ public machine validate_candidate_reviews_unbounded(
                                                 budget,
                                                 0u64
                                             );
-                                            match check_res.status != |lim|::CMP_OK {
-                                                true -> check_res,
+                                            match check_result.status != |limits|::CMP_OK {
+                                                true -> check_result,
                                                 _ ->
                                                     match_custodies(
                                                         reviews,
@@ -587,7 +587,7 @@ public machine validate_candidate_reviews_unbounded(
                 }
             },
             _ -> CandidateProjectionResult {
-                    status: |lim|::CMP_OK,
+                    status: |limits|::CMP_OK,
                     count: total_count,
                     offending_index: 0u64
                 }
@@ -602,8 +602,8 @@ public machine validate_candidate_reviews_unbounded(
         roster: @[RosterOccurrence],
         roster_sorted: bool8,
         product_target: @[u8],
-        first_ctx: @|mrg|::CheckedContextSummary,
-        budget: @mutable |lim|::Budget,
+        first_ctx: @|merge|::CheckedContextSummary,
+        budget: @mutable |limits|::Budget,
         index: u64
     ) -> CandidateProjectionResult
         requires reviews.length <= order.length && index <= reviews.length
@@ -614,57 +614,62 @@ public machine validate_candidate_reviews_unbounded(
                 let r_idx: u64 = order[index];
                 match r_idx < reviews.length {
                     false -> CandidateProjectionResult {
-                            status: |lim|::CMP_ERR_CAPACITY,
+                            status: |limits|::CMP_ERR_CAPACITY,
                             count: 0u64,
                             offending_index: 0u64
                         },
                     _ -> {
-                        let rev: CandidateReviewHeader = reviews[r_idx];
-                        let ch: u8 = |lim|::budget_charge_context(budget, rev.build_machine_id_len);
-                        match ch != |lim|::CMP_OK {
+                        let candidate_review_header: CandidateReviewHeader = reviews[r_idx];
+                        let ch: u8 = |limits|::budget_charge_context(budget, candidate_review_header.build_machine_id_len);
+                        match ch != |limits|::CMP_OK {
                             true -> CandidateProjectionResult { status: ch, count: 0u64, offending_index: r_idx },
                             _ ->
-                                match |rep|::digest32_cmp(@rev.policy_owner_digest, @rev.key_digest) != 0i8 {
+                                match |replacements|::digest32_cmp(@candidate_review_header.policy_owner_digest, @candidate_review_header.key_digest) != 0i8 {
                                     true -> CandidateProjectionResult {
                                             status: PROJ_ERR_OWNER_MISMATCH,
                                             count: 0u64,
                                             offending_index: r_idx
                                         },
                                     _ ->
-                                        match !roster_contains(roster, roster_sorted, @rev.key_digest, rev.context.purpose) {
+                                        match !roster_contains(
+                                                roster,
+                                                roster_sorted,
+                                                @candidate_review_header.key_digest,
+                                                candidate_review_header.context.purpose
+                                            ) {
                                             true -> CandidateProjectionResult {
                                                     status: PROJ_ERR_PURPOSE_MISMATCH,
                                                     count: 0u64,
                                                     offending_index: r_idx
                                                 },
                                             _ -> {
-                                                let target_ok: bool8 = match rev.context.purpose == |mrg|::PURPOSE_PRODUCT {
+                                                let target_ok: bool8 = match candidate_review_header.context.purpose == |merge|::PURPOSE_PRODUCT {
                                                     true ->
-                                                        |mrg|::text_compare(
+                                                        |merge|::text_compare(
                                                             text_pool,
-                                                            rev.context.target_start,
-                                                            rev.context.target_len,
+                                                            candidate_review_header.context.target_start,
+                                                            candidate_review_header.context.target_len,
                                                             product_target,
                                                             0,
                                                             product_target.length
                                                         ) == 0i8,
                                                     _ ->
-                                                        first_ctx.has_build_profile && |mrg|::text_compare(
+                                                        first_ctx.has_build_profile && |merge|::text_compare(
                                                             text_pool,
-                                                            rev.context.target_start,
-                                                            rev.context.target_len,
+                                                            candidate_review_header.context.target_start,
+                                                            candidate_review_header.context.target_len,
                                                             text_pool,
                                                             first_ctx.build_profile_start,
                                                             first_ctx.build_profile_len
                                                         ) == 0i8
                                                 };
-                                                let policy_target_ok: bool8 = |mrg|::text_compare(
+                                                let policy_target_ok: bool8 = |merge|::text_compare(
                                                     text_pool,
-                                                    rev.policy_target_start,
-                                                    rev.policy_target_len,
+                                                    candidate_review_header.policy_target_start,
+                                                    candidate_review_header.policy_target_len,
                                                     text_pool,
-                                                    rev.context.target_start,
-                                                    rev.context.target_len
+                                                    candidate_review_header.context.target_start,
+                                                    candidate_review_header.context.target_len
                                                 ) == 0i8;
                                                 match !target_ok || !policy_target_ok {
                                                     true -> CandidateProjectionResult {
@@ -673,7 +678,7 @@ public machine validate_candidate_reviews_unbounded(
                                                             offending_index: r_idx
                                                         },
                                                     _ ->
-                                                        match !build_profile_eq(text_pool, @rev.context, first_ctx) {
+                                                        match !build_profile_eq(text_pool, @candidate_review_header.context, first_ctx) {
                                                             true ->
                                                                 CandidateProjectionResult {
                                                                     status: PROJ_ERR_PROFILE_MISMATCH,
@@ -702,7 +707,7 @@ public machine validate_candidate_reviews_unbounded(
                 }
             },
             _ -> CandidateProjectionResult {
-                    status: |lim|::CMP_OK,
+                    status: |limits|::CMP_OK,
                     count: reviews.length,
                     offending_index: 0u64
                 }
@@ -725,7 +730,7 @@ public machine validate_candidate_reviews_unbounded(
         let outcome: SkipLessResult = match ri < reviews.length {
             true -> {
                 let r_idx: u64 = rev_ord[ri];
-                match r_idx < reviews.length && |rep|::digest32_cmp(@reviews[r_idx].key_digest, cust_key) < 0i8 {
+                match r_idx < reviews.length && |replacements|::digest32_cmp(@reviews[r_idx].key_digest, cust_key) < 0i8 {
                     true -> {
                         let next_unexp: u64 = match has_unexp {
                             true -> unexp_idx,
@@ -763,16 +768,16 @@ public machine validate_candidate_reviews_unbounded(
         let outcome: MatchEqResult = match ri < reviews.length {
             true -> {
                 let r_idx: u64 = rev_ord[ri];
-                match r_idx < reviews.length && |rep|::digest32_cmp(@reviews[r_idx].key_digest, cust_key) == 0i8 {
+                match r_idx < reviews.length && |replacements|::digest32_cmp(@reviews[r_idx].key_digest, cust_key) == 0i8 {
                     true ->
-                        match |rep|::digest32_cmp(@reviews[r_idx].resolution_digest, cust_res) != 0i8 {
+                        match |replacements|::digest32_cmp(@reviews[r_idx].resolution_digest, cust_res) != 0i8 {
                             true -> MatchEqResult { status: PROJ_ERR_RESOLUTION_MISMATCH, next_ri: ri },
                             _ -> scan_equal_reviews(reviews, rev_ord, cust_key, cust_res, ri + 1u64)
                         },
-                    _ -> MatchEqResult { status: |lim|::CMP_OK, next_ri: ri }
+                    _ -> MatchEqResult { status: |limits|::CMP_OK, next_ri: ri }
                 }
             },
-            _ -> MatchEqResult { status: |lim|::CMP_OK, next_ri: ri }
+            _ -> MatchEqResult { status: |limits|::CMP_OK, next_ri: ri }
         };
         outcome
     }
@@ -795,7 +800,7 @@ public machine validate_candidate_reviews_unbounded(
                 let c_idx: u64 = cust_ord[ci];
                 match c_idx < custodies.length {
                     false -> CandidateProjectionResult {
-                            status: |lim|::CMP_ERR_CAPACITY,
+                            status: |limits|::CMP_ERR_CAPACITY,
                             count: 0u64,
                             offending_index: 0u64
                         },
@@ -803,7 +808,7 @@ public machine validate_candidate_reviews_unbounded(
                         let cust: CustodyHeader = custodies[c_idx];
                         let skipped: SkipLessResult = skip_less_reviews(reviews, rev_ord, @cust.key_digest, ri, has_unexp, unexp_idx);
                         let matched: MatchEqResult = scan_equal_reviews(reviews, rev_ord, @cust.key_digest, @cust.resolution_digest, skipped.next_ri);
-                        match matched.status != |lim|::CMP_OK {
+                        match matched.status != |limits|::CMP_OK {
                             true -> CandidateProjectionResult { status: matched.status, count: 0u64, offending_index: c_idx },
                             _ ->
                                 match matched.next_ri == skipped.next_ri {
@@ -843,7 +848,7 @@ public machine validate_candidate_reviews_unbounded(
                                     offending_index: rev_ord[ri]
                                 },
                             _ -> CandidateProjectionResult {
-                                    status: |lim|::CMP_OK,
+                                    status: |limits|::CMP_OK,
                                     count: reviews.length,
                                     offending_index: 0u64
                                 }

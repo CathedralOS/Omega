@@ -15,7 +15,7 @@
 // - Any malformed CSR, capacity overflow, or stack overflow fails closed by
 //   marking every machine dirty.
 
-use {omega_arena}/csr_table.omg as csr;
+use {omega_arena}/csr_table.omg;
 use {omega_arena}/epoch_marks.omg as marks;
 
 public const READ_DEP_OK: u8 = 0u8;
@@ -42,7 +42,7 @@ public data ProofReadRecorder [copy] {
 
 public data ProofReadFinalizeResult [copy] {
     status: u8;
-    rev_csr: |csr|::CsrHeader;
+    rev_csr: |csr_table|::CsrHeader;
 }
 
 public data ProofMachineDigest [copy] {
@@ -76,11 +76,11 @@ public machine proof_read_init(
     machine_count: u32,
     seen_marks: @mutable [u32]
 ) -> ProofReadRecorder {
-    let active_len: u64 = match (machine_count as u64) <= seen_marks.length {
+    let active_length: u64 = match (machine_count as u64) <= seen_marks.length {
         true -> machine_count as u64,
         false -> seen_marks.length
     };
-    let seen_hdr: |marks|::EpochMarksHeader = |marks|::epoch_marks_init(seen_marks, active_len);
+    let seen_hdr: |marks|::EpochMarksHeader = |marks|::epoch_marks_init(seen_marks, active_length);
     ProofReadRecorder {
         machine_count: machine_count,
         active_prover: 0u32,
@@ -132,11 +132,11 @@ public machine proof_read_record(
                     match !outcome.newly_marked {
                         true -> READ_DEP_OK,
                         false -> {
-                            let edge_idx: u64 = recorder.edge_count as u64;
-                            match recorder.edge_count == 4294967295u32 || edge_idx >= edges.length {
+                            let edge_index: u64 = recorder.edge_count as u64;
+                            match recorder.edge_count == 4294967295u32 || edge_index >= edges.length {
                                 true -> READ_DEP_ERR_EDGE_CAPACITY,
                                 false -> {
-                                    edges[edge_idx] = ProofReadEdge {
+                                    edges[edge_index] = ProofReadEdge {
                                         proving_machine: recorder.active_prover,
                                         read_callee: read_callee
                                     };
@@ -163,30 +163,40 @@ public machine proof_read_finalize_reverse_csr(
     rev_cursors: @mutable [u32],
     rev_items: @mutable [u32]
 ) -> ProofReadFinalizeResult {
-    let empty_hdr: |csr|::CsrHeader = |csr|::CsrHeader { row_count: 0u32, item_count: 0u32 };
+    let empty_hdr: |csr_table|::CsrHeader = |csr_table|::CsrHeader { row_count: 0u32, item_count: 0u32 };
     let count_u64: u64 = edge_count as u64;
     let outcome: ProofReadFinalizeResult = match count_u64 > edges.length {
         true -> ProofReadFinalizeResult { status: READ_DEP_ERR_EDGE_CAPACITY, rev_csr: empty_hdr },
         false -> {
-            let s0: |csr|::CsrStatus = |csr|::csr_begin_count(machine_count, rev_offsets);
-            match s0.code != |csr|::CSR_OK {
+            let first_csr_status: |csr_table|::CsrStatus = |csr_table|::csr_begin_count(machine_count, rev_offsets);
+            match first_csr_status.code != |csr_table|::CSR_OK {
                 true -> ProofReadFinalizeResult { status: READ_DEP_ERR_CSR_INVALID, rev_csr: empty_hdr },
                 false -> {
                     let s1: u8 = count_reverse_edges(machine_count, edges, count_u64, rev_offsets, 0u64);
                     match s1 != READ_DEP_OK {
                         true -> ProofReadFinalizeResult { status: s1, rev_csr: empty_hdr },
                         false -> {
-                            mutable rev_hdr: |csr|::CsrHeader = empty_hdr;
-                            let s2: |csr|::CsrStatus = |csr|::csr_start_fill(machine_count, rev_offsets, rev_cursors, rev_items.length, @mutable rev_hdr);
-                            match s2.code != |csr|::CSR_OK {
+                            mutable rev_hdr: |csr_table|::CsrHeader = empty_hdr;
+                            let second_csr_status: |csr_table|::CsrStatus = |csr_table|::csr_start_fill(
+                                machine_count,
+                                rev_offsets,
+                                rev_cursors,
+                                rev_items.length,
+                                @mutable rev_hdr
+                            );
+                            match second_csr_status.code != |csr_table|::CSR_OK {
                                 true -> ProofReadFinalizeResult { status: READ_DEP_ERR_CSR_INVALID, rev_csr: empty_hdr },
                                 false -> {
                                     let s3: u8 = fill_reverse_edges(@rev_hdr, rev_offsets, rev_cursors, rev_items, edges, count_u64, 0u64);
                                     match s3 != READ_DEP_OK {
                                         true -> ProofReadFinalizeResult { status: s3, rev_csr: empty_hdr },
                                         false -> {
-                                            let s4: |csr|::CsrStatus = |csr|::csr_fill_finish(@rev_hdr, @rev_offsets[..], @rev_cursors[..]);
-                                            match s4.code != |csr|::CSR_OK {
+                                            let third_csr_status: |csr_table|::CsrStatus = |csr_table|::csr_fill_finish(
+                                                @rev_hdr,
+                                                @rev_offsets[..],
+                                                @rev_cursors[..]
+                                            );
+                                            match third_csr_status.code != |csr_table|::CSR_OK {
                                                 true -> ProofReadFinalizeResult { status: READ_DEP_ERR_CSR_INVALID, rev_csr: empty_hdr },
                                                 false -> ProofReadFinalizeResult { status: READ_DEP_OK, rev_csr: rev_hdr }
                                             }
@@ -219,8 +229,8 @@ public machine proof_read_finalize_reverse_csr(
                 match edge.proving_machine >= machine_count || edge.read_callee >= machine_count {
                     true -> READ_DEP_ERR_BAD_MACHINE,
                     false -> {
-                        let st: |csr|::CsrStatus = |csr|::csr_count(machine_count, rev_offsets, edge.read_callee);
-                        match st.code != |csr|::CSR_OK {
+                        let fourth_csr_status: |csr_table|::CsrStatus = |csr_table|::csr_count(machine_count, rev_offsets, edge.read_callee);
+                        match fourth_csr_status.code != |csr_table|::CSR_OK {
                             true -> READ_DEP_ERR_CSR_INVALID,
                             false -> count_reverse_edges(machine_count, edges, count, rev_offsets, index + 1u64)
                         }
@@ -232,7 +242,7 @@ public machine proof_read_finalize_reverse_csr(
     }
 
     machine fill_reverse_edges(
-        rev_hdr: @|csr|::CsrHeader,
+        rev_hdr: @|csr_table|::CsrHeader,
         rev_offsets: @[u32],
         rev_cursors: @mutable [u32],
         rev_items: @mutable [u32],
@@ -247,8 +257,15 @@ public machine proof_read_finalize_reverse_csr(
             false -> READ_DEP_OK,
             true -> {
                 let edge: ProofReadEdge = edges[index];
-                let st: |csr|::CsrStatus = |csr|::csr_fill_push_u32(rev_hdr, rev_offsets, rev_cursors, rev_items, edge.read_callee, edge.proving_machine);
-                match st.code != |csr|::CSR_OK {
+                let fifth_csr_status: |csr_table|::CsrStatus = |csr_table|::csr_fill_push_u32(
+                    rev_hdr,
+                    rev_offsets,
+                    rev_cursors,
+                    rev_items,
+                    edge.read_callee,
+                    edge.proving_machine
+                );
+                match fifth_csr_status.code != |csr_table|::CSR_OK {
                     true -> READ_DEP_ERR_CSR_INVALID,
                     false -> fill_reverse_edges(rev_hdr, rev_offsets, rev_cursors, rev_items, edges, count, index + 1u64)
                 }
@@ -271,7 +288,7 @@ public machine proof_read_compute_recheck_set(
     machine_count: u32,
     prior: @[ProofMachineDigest],
     current: @[ProofMachineDigest],
-    rev_csr: @|csr|::CsrHeader,
+    rev_csr: @|csr_table|::CsrHeader,
     rev_offsets: @[u32],
     rev_items: @[u32],
     dirty_header: @mutable |marks|::EpochMarksHeader,
@@ -464,7 +481,7 @@ public machine proof_read_compute_recheck_set(
     }
 
     machine propagate_abi_dirty(
-        rev_csr: @|csr|::CsrHeader,
+        rev_csr: @|csr_table|::CsrHeader,
         rev_offsets: @[u32],
         rev_items: @[u32],
         machine_count: u32,
@@ -487,7 +504,7 @@ public machine proof_read_compute_recheck_set(
                             true -> READ_DEP_ERR_STACK_OVERFLOW,
                             false -> {
                                 let dirty_callee: u32 = work_stack[top];
-                                let range: |csr|::CsrRowRange = |csr|::csr_row_range(rev_csr, rev_offsets, rev_items.length, dirty_callee);
+                                let range: |csr_table|::CsrRowRange = |csr_table|::csr_row_range(rev_csr, rev_offsets, rev_items.length, dirty_callee);
                                 match !range.valid || range.start > rev_items.length {
                                     true -> READ_DEP_ERR_CSR_INVALID,
                                     false -> {

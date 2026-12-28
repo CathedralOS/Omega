@@ -723,11 +723,17 @@ fn side_table_type_geometry_inner(
             // Fall back to Data reflection for non-LayoutStorage generic records
             // (e.g. Envelope<'view, T> when T is a reference or scalar).
             let data_symbol_id = row.data_first;
-            let type_args = context
+            let type_arguments = context
                 .typed
                 .type_pool
                 .arguments_slice(row.data_second, row.data_third);
-            side_table_data_geometry_inner(context, data_symbol_id, type_args, target, visiting)
+            side_table_data_geometry_inner(
+                context,
+                data_symbol_id,
+                type_arguments,
+                target,
+                visiting,
+            )
         }
         _ => Err(format!(
             "side-table layout reflection does not yet support type kind {:?}",
@@ -754,7 +760,7 @@ fn align_up(offset: u64, alignment: u64) -> Result<u64, String> {
 fn side_table_data_geometry_inner(
     context: &SideTableContext<'_>,
     data_symbol_id: u32,
-    type_args: &[u32],
+    type_arguments: &[u32],
     target: &LayoutTargetFacts,
     visiting: &mut Vec<u32>,
 ) -> Result<(StorageGeometry, PlanLaidSchemaFieldKind), String> {
@@ -785,7 +791,7 @@ fn side_table_data_geometry_inner(
     let Item::Data(data) = context.syntax.items.item(data_item) else {
         unreachable!();
     };
-    let type_params = context.syntax.items.type_parameters(data.type_parameters);
+    let type_parameters = context.syntax.items.type_parameters(data.type_parameters);
     visiting.push(data_symbol_id);
     let mut record_offset = 0u64;
     let mut record_align = 1u64;
@@ -804,7 +810,8 @@ fn side_table_data_geometry_inner(
             .typed
             .type_reference_type(type_slot)
             .ok_or("nested data field has no resolved side-table type")?;
-        let field_type = substitute_type_param(context, raw_field_type, type_params, type_args);
+        let field_type =
+            substitute_type_param(context, raw_field_type, type_parameters, type_arguments);
         let (geom, _) = side_table_type_geometry_inner(
             context,
             field_type,
@@ -831,25 +838,25 @@ fn side_table_data_geometry_inner(
 fn substitute_type_param(
     context: &SideTableContext<'_>,
     type_id: TypeId,
-    type_params: &[syntax_trees::item::TypeParameter],
-    type_args: &[u32],
+    type_parameters: &[syntax_trees::item::TypeParameter],
+    type_arguments: &[u32],
 ) -> TypeId {
-    if type_args.is_empty() || type_params.is_empty() {
+    if type_arguments.is_empty() || type_parameters.is_empty() {
         return type_id;
     }
     let Some(row) = context.typed.type_pool.row(type_id) else {
         return type_id;
     };
     if row.kind == TypeKind::GenericParam {
-        let param_sym = row.data_first;
-        for (param_index, param) in type_params.iter().enumerate() {
+        let parameter_symbol = row.data_first;
+        for (parameter_index, parameter) in type_parameters.iter().enumerate() {
             let matches_sym = context
                 .resolved
-                .parameter_symbol(param.name.source_span())
+                .parameter_symbol(parameter.name.source_span())
                 .map(|symbol| symbol.raw())
-                == Some(param_sym);
+                == Some(parameter_symbol);
             if matches_sym
-                && let Some(&arg_raw) = type_args.get(param_index)
+                && let Some(&arg_raw) = type_arguments.get(parameter_index)
                 && let Some(arg_ty) = TypeId::new(arg_raw)
             {
                 return arg_ty;
@@ -901,7 +908,7 @@ fn type_has_unresolved_generic_param(
 fn reflect_data_layout_schema_with_args(
     context: &SideTableContext<'_>,
     data_item: ItemHandle,
-    type_args: &[u32],
+    type_arguments: &[u32],
     target: &LayoutTargetFacts,
 ) -> Result<(LayoutSchema, Vec<std::sync::Arc<str>>), String> {
     let Item::Data(data) = context.syntax.items.item(data_item) else {
@@ -910,7 +917,7 @@ fn reflect_data_layout_schema_with_args(
     if data.quotient.is_some() {
         return Err("layout reflection needs the selected quotient representation".into());
     }
-    let type_params = context.syntax.items.type_parameters(data.type_parameters);
+    let type_parameters = context.syntax.items.type_parameters(data.type_parameters);
     let mut last_key = 0u64;
     let mut next_key = || {
         last_key = last_key
@@ -935,7 +942,7 @@ fn reflect_data_layout_schema_with_args(
                     .type_reference_type(type_slot)
                     .ok_or("layout field has no resolved side-table type")?;
                 let field_type =
-                    substitute_type_param(context, raw_field_type, type_params, type_args);
+                    substitute_type_param(context, raw_field_type, type_parameters, type_arguments);
                 let (geometry, kind, layout_source) =
                     side_table_type_geometry_and_source(context, field_type, target)?;
                 let schema_field = PlanLaidSchemaField {
@@ -976,8 +983,12 @@ fn reflect_data_layout_schema_with_args(
                         .typed
                         .type_reference_type(type_slot)
                         .ok_or("layout variant payload has no resolved side-table type")?;
-                    let field_type =
-                        substitute_type_param(context, raw_field_type, type_params, type_args);
+                    let field_type = substitute_type_param(
+                        context,
+                        raw_field_type,
+                        type_parameters,
+                        type_arguments,
+                    );
                     let (geometry, kind, layout_source) =
                         side_table_type_geometry_and_source(context, field_type, target)?;
                     payload_fields.push(PlanLaidSchemaField {
@@ -1111,16 +1122,16 @@ fn collect_private_fields_in_expression(
     syntax: &SyntaxTrees,
     dense_index: &DenseSyntaxIndex,
     resolved: &ResolvedSideTable,
-    expr_handle: syntax_trees::expression::ExpressionHandle,
+    expression_handle: syntax_trees::expression::ExpressionHandle,
     out: &mut Vec<prepared_source::side_table::PreparedPrivateFieldStorage>,
 ) {
     use syntax_trees::expression::ExpressionNode;
-    if !expr_handle.is_valid() {
+    if !expression_handle.is_valid() {
         return;
     }
-    match syntax.expressions.expression(expr_handle) {
+    match syntax.expressions.expression(expression_handle) {
         ExpressionNode::Call(call) => {
-            let callee_name_and_args = if call.callee.is_valid()
+            let callee_name_and_arguments = if call.callee.is_valid()
                 && let ExpressionNode::Name {
                     members,
                     application,
@@ -1132,55 +1143,54 @@ fn collect_private_fields_in_expression(
                     .last()
                     .map(|id| id.as_str(syntax))
                     .unwrap_or("");
-                let app_args = application
+                let app_arguments = application
                     .as_deref()
                     .map(|app| &app.arguments[..])
                     .unwrap_or(&[]);
-                (name, app_args)
+                (name, app_arguments)
             } else {
                 ("", &[][..])
             };
             let target_name = if !call.target.as_str(syntax).is_empty() {
                 call.target.as_str(syntax)
             } else {
-                callee_name_and_args.0
+                callee_name_and_arguments.0
             };
-            let explicit_static_args = if !call.machine_arguments.is_empty() {
+            let explicit_static_arguments = if !call.machine_arguments.is_empty() {
                 &call.machine_arguments[..]
             } else {
-                callee_name_and_args.1
+                callee_name_and_arguments.1
             };
-            let args = syntax.expressions.expression_handles(call.arguments);
+            let arguments = syntax.expressions.expression_handles(call.arguments);
             let bare_target_name = target_name.rsplit("::").next().unwrap_or(target_name);
             if matches!(
                 bare_target_name,
                 "layout_plan_place_private" | "layout_plan_place_private_field"
-            ) && explicit_static_args.len() == 1
-                && args.len() == 2
+            ) && explicit_static_arguments.len() == 1
+                && arguments.len() == 2
             {
-                let slot_arg = &explicit_static_args[0];
-                let slot_symbol_id = if slot_arg.type_reference.is_valid() {
+                let slot_argument = &explicit_static_arguments[0];
+                let slot_symbol_id = if slot_argument.type_reference.is_valid() {
                     resolved
-                        .type_symbol(dense_index, slot_arg.type_reference)
+                        .type_symbol(dense_index, slot_argument.type_reference)
                         .map(|sym| sym.raw())
                 } else {
                     None
                 }
                 .or_else(|| {
-                    let slot_name =
-                        slot_arg
-                            .path
-                            .last()
-                            .map(|id| id.as_str(syntax))
-                            .or_else(|| {
-                                slot_arg.type_reference.is_valid().then(|| {
-                                    syntax
-                                        .type_references
-                                        .type_reference(slot_arg.type_reference)
-                                        .as_named()
-                                        .map(|id| id.as_str(syntax))
-                                })?
-                            })?;
+                    let slot_name = slot_argument
+                        .path
+                        .last()
+                        .map(|id| id.as_str(syntax))
+                        .or_else(|| {
+                            slot_argument.type_reference.is_valid().then(|| {
+                                syntax
+                                    .type_references
+                                    .type_reference(slot_argument.type_reference)
+                                    .as_named()
+                                    .map(|id| id.as_str(syntax))
+                            })?
+                        })?;
                     syntax.roots.items.iter().copied().find_map(|item_handle| {
                         let Item::Conformance(conformance) = syntax.items.item(item_handle) else {
                             return None;
@@ -1195,12 +1205,12 @@ fn collect_private_fields_in_expression(
                     })
                 });
                 let offset = if bare_target_name == "layout_plan_place_private" {
-                    match syntax.expressions.expression(args[1]) {
+                    match syntax.expressions.expression(arguments[1]) {
                         ExpressionNode::Integer(lit) => lit.value_u64(),
                         _ => None,
                     }
                 } else {
-                    match syntax.expressions.expression(args[1]) {
+                    match syntax.expressions.expression(arguments[1]) {
                         ExpressionNode::StructLiteral(lit_handle) => syntax
                             .expressions
                             .struct_fields(syntax.expressions.struct_literal(*lit_handle).fields)
@@ -1227,7 +1237,7 @@ fn collect_private_fields_in_expression(
             }
             collect_private_fields_in_expression(syntax, dense_index, resolved, call.callee, out);
             collect_private_fields_in_expression(syntax, dense_index, resolved, call.receiver, out);
-            for &arg in args {
+            for &arg in arguments {
                 collect_private_fields_in_expression(syntax, dense_index, resolved, arg, out);
             }
         }
@@ -1398,27 +1408,27 @@ pub fn layout_storage_data_name(
 fn types_equal_with_policy_subst(
     resolved: &ResolvedSideTable,
     typed: &TypedSideTable,
-    expected_ty: TypeId,
-    declared_ty: TypeId,
-    conformance_type_params: &[syntax_trees::item::TypeParameter],
-    raw_policy_args: &[u32],
+    expected_type: TypeId,
+    declared_type: TypeId,
+    conformance_type_parameters: &[syntax_trees::item::TypeParameter],
+    raw_policy_arguments: &[u32],
     depth: usize,
 ) -> bool {
     if depth > 16 {
         return true;
     }
-    let Some(declared_row) = typed.type_pool.row(declared_ty) else {
+    let Some(declared_row) = typed.type_pool.row(declared_type) else {
         return true;
     };
-    let substituted_ty = if declared_row.kind == TypeKind::GenericParam {
-        let matched = conformance_type_params
+    let substituted_type = if declared_row.kind == TypeKind::GenericParam {
+        let matched = conformance_type_parameters
             .iter()
             .enumerate()
             .find_map(|(param_index, param)| {
                 let param_sym = resolved.parameter_symbol(param.name.source_span())?;
                 (param_sym.raw() == declared_row.data_first)
                     .then(|| {
-                        raw_policy_args
+                        raw_policy_arguments
                             .get(param_index)
                             .copied()
                             .and_then(TypeId::new)
@@ -1426,7 +1436,7 @@ fn types_equal_with_policy_subst(
                     .flatten()
             })
             .or_else(|| {
-                raw_policy_args
+                raw_policy_arguments
                     .get(declared_row.data_second as usize)
                     .copied()
                     .and_then(TypeId::new)
@@ -1436,14 +1446,14 @@ fn types_equal_with_policy_subst(
         };
         actual
     } else {
-        declared_ty
+        declared_type
     };
-    if substituted_ty == expected_ty {
+    if substituted_type == expected_type {
         return true;
     }
     let (Some(exp_row), Some(sub_row)) = (
-        typed.type_pool.row(expected_ty),
-        typed.type_pool.row(substituted_ty),
+        typed.type_pool.row(expected_type),
+        typed.type_pool.row(substituted_type),
     ) else {
         return true;
     };
@@ -1456,29 +1466,32 @@ fn types_equal_with_policy_subst(
             if exp_row.data_first != sub_row.data_first {
                 return false;
             }
-            let exp_args = typed
+            let exp_arguments = typed
                 .type_pool
                 .arguments_slice(exp_row.data_second, exp_row.data_third);
-            let sub_args = typed
+            let sub_arguments = typed
                 .type_pool
                 .arguments_slice(sub_row.data_second, sub_row.data_third);
-            if exp_args.len() != sub_args.len() {
+            if exp_arguments.len() != sub_arguments.len() {
                 return false;
             }
-            exp_args.iter().zip(sub_args).all(|(&e_raw, &s_raw)| {
-                let (Some(e_id), Some(s_id)) = (TypeId::new(e_raw), TypeId::new(s_raw)) else {
-                    return e_raw == s_raw;
-                };
-                types_equal_with_policy_subst(
-                    resolved,
-                    typed,
-                    e_id,
-                    s_id,
-                    conformance_type_params,
-                    raw_policy_args,
-                    depth + 1,
-                )
-            })
+            exp_arguments
+                .iter()
+                .zip(sub_arguments)
+                .all(|(&e_raw, &s_raw)| {
+                    let (Some(e_id), Some(s_id)) = (TypeId::new(e_raw), TypeId::new(s_raw)) else {
+                        return e_raw == s_raw;
+                    };
+                    types_equal_with_policy_subst(
+                        resolved,
+                        typed,
+                        e_id,
+                        s_id,
+                        conformance_type_parameters,
+                        raw_policy_arguments,
+                        depth + 1,
+                    )
+                })
         }
         _ => {
             exp_row.kind == sub_row.kind
@@ -1570,10 +1583,10 @@ pub fn validate_layout_storage_applications_from_side_tables(
         }) else {
             continue;
         };
-        let trait_args = syntax
+        let trait_arguments = syntax
             .type_references
             .type_reference_handles(conformance.trait_arguments);
-        let &[target_ref] = trait_args else {
+        let &[target_ref] = trait_arguments else {
             continue;
         };
         let Some(target_slot) = dense_index.type_reference_slot(target_ref) else {
@@ -1582,13 +1595,13 @@ pub fn validate_layout_storage_applications_from_side_tables(
         let Some(declared_target_ty) = typed.type_reference_type(target_slot) else {
             continue;
         };
-        let type_params = syntax.items.type_parameters(conformance.type_parameters);
+        let type_parameters = syntax.items.type_parameters(conformance.type_parameters);
         if !types_equal_with_policy_subst(
             resolved,
             typed,
             value_ty,
             declared_target_ty,
-            type_params,
+            type_parameters,
             &raw_policy_args,
             0,
         ) {
@@ -1889,11 +1902,11 @@ fn settle_one_layout_storage_type(
                 nested_layout_types.push(field_ty);
             }
         }
-        for nested_ty in nested_layout_types {
+        for nested_type in nested_layout_types {
             settle_one_layout_storage_type(
                 context,
                 prepared,
-                nested_ty,
+                nested_type,
                 &[],
                 visiting,
                 compiled_plans,
@@ -1942,21 +1955,21 @@ fn settle_one_layout_storage_type(
         return Ok(());
     };
 
-    let mut policy_const_args = Vec::new();
-    let mut expected_policy_args: Vec<(Option<u64>, u32)> =
+    let mut policy_const_arguments = Vec::new();
+    let mut expected_policy_arguments: Vec<(Option<u64>, u32)> =
         Vec::with_capacity(raw_policy_args.len());
     for (arg_index, &raw_arg) in raw_policy_args.iter().enumerate() {
         if let Some(&(_, override_u64)) = policy_const_overrides
             .iter()
             .find(|&&(idx, _)| idx == arg_index)
         {
-            policy_const_args.push(override_u64);
-            expected_policy_args.push((Some(override_u64), raw_arg));
+            policy_const_arguments.push(override_u64);
+            expected_policy_arguments.push((Some(override_u64), raw_arg));
         } else if let Some(arg_ty) = TypeId::new(raw_arg)
             && let Some(const_u64) = typed.type_pool.const_u64_value(arg_ty)
         {
-            policy_const_args.push(const_u64);
-            expected_policy_args.push((Some(const_u64), raw_arg));
+            policy_const_arguments.push(const_u64);
+            expected_policy_arguments.push((Some(const_u64), raw_arg));
         } else {
             if let Some(arg_ty) = TypeId::new(raw_arg)
                 && type_has_unresolved_generic_param(typed, arg_ty, 0)
@@ -1964,20 +1977,20 @@ fn settle_one_layout_storage_type(
                 visiting.pop();
                 return Ok(());
             }
-            expected_policy_args.push((None, raw_arg));
+            expected_policy_arguments.push((None, raw_arg));
         }
     }
     if prepared.fixed_layouts.iter().any(|entry| {
         entry.value_symbol_id == value_symbol_id
             && entry.policy_symbol_id == policy_symbol_id
-            && entry.policy_const_args == policy_const_args
+            && entry.policy_const_args == policy_const_arguments
             && entry.target_name.as_ref() == target.profile.as_ref()
     }) {
         visiting.pop();
         return Ok(());
     }
 
-    let plan_spec_id = if expected_policy_args.is_empty() {
+    let plan_spec_id = if expected_policy_arguments.is_empty() {
         prepared
             .find_monomorphic_specialization(plan_symbol_id)
             .or_else(|| {
@@ -1994,11 +2007,11 @@ fn settle_one_layout_storage_type(
                 if spec.declaration_symbol_id != plan_symbol_id {
                     return None;
                 }
-                let spec_args = prepared.specialization_type_args(spec_id);
-                if spec_args.len() != expected_policy_args.len() {
+                let spec_arguments = prepared.specialization_type_args(spec_id);
+                if spec_arguments.len() != expected_policy_arguments.len() {
                     return None;
                 }
-                let matches = spec_args.iter().zip(&expected_policy_args).all(
+                let matches = spec_arguments.iter().zip(&expected_policy_arguments).all(
                     |(&spec_arg, &(expected_const, raw_arg))| match expected_const {
                         Some(expected_u64) => {
                             decode_spec_const_value(spec_arg)
@@ -2011,14 +2024,14 @@ fn settle_one_layout_storage_type(
                 matches.then_some(spec_id)
             })
             .or_else(|| {
-                let mut encoded_args = Vec::with_capacity(expected_policy_args.len());
-                for &(expected_const, raw_arg) in &expected_policy_args {
+                let mut encoded_arguments = Vec::with_capacity(expected_policy_arguments.len());
+                for &(expected_const, raw_arg) in &expected_policy_arguments {
                     if let Some(const_u64) = expected_const {
                         let cid = prepared.push_const_value(PreparedConstValue::Uint(const_u64));
-                        encoded_args
+                        encoded_arguments
                             .push(prepared_source::side_table::encode_spec_const_value(cid));
                     } else {
-                        encoded_args.push(raw_arg);
+                        encoded_arguments.push(raw_arg);
                     }
                 }
                 let decl_index = dense_index.item_slot(conformance_item).unwrap_or(0);
@@ -2026,7 +2039,7 @@ fn settle_one_layout_storage_type(
                     plan_symbol_id,
                     decl_index,
                     false,
-                    &encoded_args,
+                    &encoded_arguments,
                     0,
                     0,
                 )
@@ -2093,7 +2106,7 @@ fn settle_one_layout_storage_type(
         layout_type_id.raw(),
         value_symbol_id,
         policy_symbol_id,
-        policy_const_args,
+        policy_const_arguments,
         policy_name.clone(),
         format!("{policy_name}::plan"),
         &schema,

@@ -11,12 +11,12 @@ use {build_host_requests}/registrations.omg;
 use {build_entry}/host/bundled/bundled_requests.omg as bundled;
 use {pm_bundled_build_store}/catalog.omg;
 use {pm_bundled_build_store}/member.omg;
-use {omega}/language/core/authority/filesystem_authority.omg as auth;
+use {omega}/language/core/authority/filesystem_authority.omg;
 use {omega}/language/core/authority/process_authority.omg as process;
 use {wire}/record_views.omg as views;
 use {backend_target}/target_profile.omg as targets;
-use {system}/virtual_memory/virtual_memory.omg as vm;
-use {system}/virtual_memory/dynamic_buffer.omg as db;
+use {system}/virtual_memory/virtual_memory.omg;
+use {system}/virtual_memory/dynamic_buffer.omg;
 
 public data RetainedMember [copy] {
     name_offset: u64;
@@ -57,11 +57,11 @@ public data Batch {
 
 public data WorkspaceBuffers [linear] {
     audit: |packages|::PackageAuditBuffers;
-    retained_members: |db|::DynamicBuffer<RetainedMember>;
-    retained_names: |db|::DynamicBuffer<u8>;
-    catalog: |db|::DynamicBuffer<|catalog|::Entry>;
-    batch_members: |db|::DynamicBuffer<|member|::Entry>;
-    batch_sources: |db|::DynamicBuffer<Source>;
+    retained_members: |dynamic_buffer|::DynamicBuffer<RetainedMember>;
+    retained_names: |dynamic_buffer|::DynamicBuffer<u8>;
+    catalog: |dynamic_buffer|::DynamicBuffer<|catalog|::Entry>;
+    batch_members: |dynamic_buffer|::DynamicBuffer<|member|::Entry>;
+    batch_sources: |dynamic_buffer|::DynamicBuffer<Source>;
 }
 
 public data WorkspaceBuffersOutcome {
@@ -71,32 +71,32 @@ public data WorkspaceBuffersOutcome {
 
 public machine allocate_workspace_buffers(
 ) -> WorkspaceBuffersOutcome
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let outcome: WorkspaceBuffersOutcome = match |packages|::allocate_audit_buffers() {
         |packages|::PackageAuditBuffersOutcome::Failed -> WorkspaceBuffersOutcome::Failed,
         |packages|::PackageAuditBuffersOutcome::Ok { buffers as audit } ->
-            match |db|::allocate::<RetainedMember>(32u64) {
-                |db|::CreateOutcome::<RetainedMember>::Failed -> {
+            match |dynamic_buffer|::allocate::<RetainedMember>(32u64) {
+                |dynamic_buffer|::CreateOutcome::<RetainedMember>::Failed -> {
                     |packages|::release_audit_buffers(move audit);
                     WorkspaceBuffersOutcome::Failed
                 },
-                |db|::CreateOutcome::<RetainedMember>::Ok { buffer as retained_members } ->
-                    match |db|::allocate::<u8>(1024u64) {
-                        |db|::CreateOutcome::<u8>::Failed -> {
-                            |db|::release::<RetainedMember>(move retained_members);
+                |dynamic_buffer|::CreateOutcome::<RetainedMember>::Ok { buffer as retained_members } ->
+                    match |dynamic_buffer|::allocate::<u8>(1024u64) {
+                        |dynamic_buffer|::CreateOutcome::<u8>::Failed -> {
+                            |dynamic_buffer|::release::<RetainedMember>(move retained_members);
                             |packages|::release_audit_buffers(move audit);
                             WorkspaceBuffersOutcome::Failed
                         },
-                        |db|::CreateOutcome::<u8>::Ok { buffer as retained_names } ->
-                            match |db|::allocate::<|catalog|::Entry>(64u64) {
-                                |db|::CreateOutcome::<|catalog|::Entry>::Failed -> {
-                                    |db|::release::<u8>(move retained_names);
-                                    |db|::release::<RetainedMember>(move retained_members);
+                        |dynamic_buffer|::CreateOutcome::<u8>::Ok { buffer as retained_names } ->
+                            match |dynamic_buffer|::allocate::<|catalog|::Entry>(64u64) {
+                                |dynamic_buffer|::CreateOutcome::<|catalog|::Entry>::Failed -> {
+                                    |dynamic_buffer|::release::<u8>(move retained_names);
+                                    |dynamic_buffer|::release::<RetainedMember>(move retained_members);
                                     |packages|::release_audit_buffers(move audit);
                                     WorkspaceBuffersOutcome::Failed
                                 },
-                                |db|::CreateOutcome::<|catalog|::Entry>::Ok { buffer as catalog } ->
+                                |dynamic_buffer|::CreateOutcome::<|catalog|::Entry>::Ok { buffer as catalog } ->
                                     allocate_workspace_buffers_tail(move audit, move retained_members, move retained_names, move catalog)
                             }
                     }
@@ -107,31 +107,31 @@ public machine allocate_workspace_buffers(
 
 machine allocate_workspace_buffers_tail(
     audit: |packages|::PackageAuditBuffers,
-    retained_members: |db|::DynamicBuffer<RetainedMember>,
-    retained_names: |db|::DynamicBuffer<u8>,
-    catalog: |db|::DynamicBuffer<|catalog|::Entry>
+    retained_members: |dynamic_buffer|::DynamicBuffer<RetainedMember>,
+    retained_names: |dynamic_buffer|::DynamicBuffer<u8>,
+    catalog: |dynamic_buffer|::DynamicBuffer<|catalog|::Entry>
 ) -> WorkspaceBuffersOutcome
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: WorkspaceBuffersOutcome = match |db|::allocate::<|member|::Entry>(64u64) {
-        |db|::CreateOutcome::<|member|::Entry>::Failed -> {
-            |db|::release::<|catalog|::Entry>(move catalog);
-            |db|::release::<u8>(move retained_names);
-            |db|::release::<RetainedMember>(move retained_members);
+    let outcome: WorkspaceBuffersOutcome = match |dynamic_buffer|::allocate::<|member|::Entry>(64u64) {
+        |dynamic_buffer|::CreateOutcome::<|member|::Entry>::Failed -> {
+            |dynamic_buffer|::release::<|catalog|::Entry>(move catalog);
+            |dynamic_buffer|::release::<u8>(move retained_names);
+            |dynamic_buffer|::release::<RetainedMember>(move retained_members);
             |packages|::release_audit_buffers(move audit);
             WorkspaceBuffersOutcome::Failed
         },
-        |db|::CreateOutcome::<|member|::Entry>::Ok { buffer as batch_members } ->
-            match |db|::allocate::<Source>(16u64) {
-                |db|::CreateOutcome::<Source>::Failed -> {
-                    |db|::release::<|member|::Entry>(move batch_members);
-                    |db|::release::<|catalog|::Entry>(move catalog);
-                    |db|::release::<u8>(move retained_names);
-                    |db|::release::<RetainedMember>(move retained_members);
+        |dynamic_buffer|::CreateOutcome::<|member|::Entry>::Ok { buffer as batch_members } ->
+            match |dynamic_buffer|::allocate::<Source>(16u64) {
+                |dynamic_buffer|::CreateOutcome::<Source>::Failed -> {
+                    |dynamic_buffer|::release::<|member|::Entry>(move batch_members);
+                    |dynamic_buffer|::release::<|catalog|::Entry>(move catalog);
+                    |dynamic_buffer|::release::<u8>(move retained_names);
+                    |dynamic_buffer|::release::<RetainedMember>(move retained_members);
                     |packages|::release_audit_buffers(move audit);
                     WorkspaceBuffersOutcome::Failed
                 },
-                |db|::CreateOutcome::<Source>::Ok { buffer as batch_sources } ->
+                |dynamic_buffer|::CreateOutcome::<Source>::Ok { buffer as batch_sources } ->
                     WorkspaceBuffersOutcome::Ok {
                         buffers: WorkspaceBuffers {
                             audit: move audit,
@@ -150,7 +150,7 @@ machine allocate_workspace_buffers_tail(
 public machine release_workspace_buffers(
     buffers: WorkspaceBuffers
 )
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let {
         audit,
@@ -160,11 +160,11 @@ public machine release_workspace_buffers(
         batch_members,
         batch_sources
     } = move buffers;
-    |db|::release::<Source>(move batch_sources);
-    |db|::release::<|member|::Entry>(move batch_members);
-    |db|::release::<|catalog|::Entry>(move catalog);
-    |db|::release::<u8>(move retained_names);
-    |db|::release::<RetainedMember>(move retained_members);
+    |dynamic_buffer|::release::<Source>(move batch_sources);
+    |dynamic_buffer|::release::<|member|::Entry>(move batch_members);
+    |dynamic_buffer|::release::<|catalog|::Entry>(move catalog);
+    |dynamic_buffer|::release::<u8>(move retained_names);
+    |dynamic_buffer|::release::<RetainedMember>(move retained_members);
     |packages|::release_audit_buffers(move audit);
 }
 
@@ -197,12 +197,12 @@ public machine reset(
     workspace.library = |snapshot|::Snapshot::Unavailable;
     workspace.batch.count = 0;
     workspace.batch.used = 0;
-    |db|::clear::<RetainedMember>(@mutable buffers.retained_members);
-    |db|::clear::<u8>(@mutable buffers.retained_names);
-    |db|::clear::<|catalog|::Entry>(@mutable buffers.catalog);
-    |db|::clear::<|member|::Entry>(@mutable buffers.batch_members);
-    |db|::clear::<Source>(@mutable buffers.batch_sources);
-    |db|::clear::<|member|::Entry>(@mutable buffers.audit.records);
+    |dynamic_buffer|::clear::<RetainedMember>(@mutable buffers.retained_members);
+    |dynamic_buffer|::clear::<u8>(@mutable buffers.retained_names);
+    |dynamic_buffer|::clear::<|catalog|::Entry>(@mutable buffers.catalog);
+    |dynamic_buffer|::clear::<|member|::Entry>(@mutable buffers.batch_members);
+    |dynamic_buffer|::clear::<Source>(@mutable buffers.batch_sources);
+    |dynamic_buffer|::clear::<|member|::Entry>(@mutable buffers.audit.records);
 }
 
 machine name_bytes_equal(
@@ -226,8 +226,8 @@ public machine find_retained_member(
     name: @[u8],
     index: u64
 ) -> |member|::VerifiedMember {
-    let members_view: @[RetainedMember] = |db|::as_slice::<RetainedMember>(@buffers.retained_members);
-    let names_view: @[u8] = |db|::as_slice::<u8>(@buffers.retained_names);
+    let members_view: @[RetainedMember] = |dynamic_buffer|::as_slice::<RetainedMember>(@buffers.retained_members);
+    let names_view: @[u8] = |dynamic_buffer|::as_slice::<u8>(@buffers.retained_names);
     transition {
         !workspace.verified_ready || workspace.retained_member_count > members_view.length || workspace.retained_name_used > names_view.length ->
             |member|::VerifiedMember::Missing,
@@ -264,24 +264,24 @@ machine remember_retained_member(
     name: @[u8],
     found: |member|::VerifiedMember
 )
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let slot: u64 = workspace.retained_member_count;
     let start: u64 = workspace.retained_name_used;
     match name.length > 0u64 && find_retained_member(workspace, buffers, name, 0u64) in |member|::VerifiedMember::Missing {
         false -> {},
         true -> {
-            match |db|::extend_from_slice_in_place::<u8>(@mutable buffers.retained_names, name) {
+            match |dynamic_buffer|::extend_from_slice_in_place::<u8>(@mutable buffers.retained_names, name) {
                 false -> {},
                 true -> {
                     let entry: RetainedMember = RetainedMember { name_offset: start, name_len: name.length, member: found };
-                    match |db|::push_in_place::<RetainedMember>(@mutable buffers.retained_members, entry) {
+                    match |dynamic_buffer|::push_in_place::<RetainedMember>(@mutable buffers.retained_members, entry) {
                         false -> {
-                            |db|::truncate::<u8>(@mutable buffers.retained_names, start);
+                            |dynamic_buffer|::truncate::<u8>(@mutable buffers.retained_names, start);
                         },
                         true -> {
-                            workspace.retained_member_count = |db|::len::<RetainedMember>(@buffers.retained_members);
-                            workspace.retained_name_used = |db|::len::<u8>(@buffers.retained_names);
+                            workspace.retained_member_count = |dynamic_buffer|::len::<RetainedMember>(@buffers.retained_members);
+                            workspace.retained_name_used = |dynamic_buffer|::len::<u8>(@buffers.retained_names);
                         }
                     };
                 }
@@ -298,7 +298,7 @@ public machine view<'library>(
     |bundled_view|::View {
         snapshot: workspace.library,
         bytes: library_bytes,
-        records: |db|::as_slice::<|member|::Entry>(@buffers.audit.records)
+        records: |dynamic_buffer|::as_slice::<|member|::Entry>(@buffers.audit.records)
     }
 }
 
@@ -311,9 +311,9 @@ public machine collect(
     expected: @[u8],
     workspace: @mutable Workspace,
     buffers: @mutable WorkspaceBuffers,
-    library_bytes: @mutable |db|::DynamicBuffer<u8>
+    library_bytes: @mutable |dynamic_buffer|::DynamicBuffer<u8>
 ) -> Result
-    reaches |vm|::OsPageMemory + |process|::ProcessArguments + |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration
+    reaches |virtual_memory|::OsPageMemory + |process|::ProcessArguments + |process|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration
     blocks?
     terminates?
 {
@@ -332,9 +332,9 @@ public machine collect_one(
     expected: @[u8],
     workspace: @mutable Workspace,
     buffers: @mutable WorkspaceBuffers,
-    library_bytes: @mutable |db|::DynamicBuffer<u8>
+    library_bytes: @mutable |dynamic_buffer|::DynamicBuffer<u8>
 ) -> Result
-    reaches |vm|::OsPageMemory + |process|::ProcessArguments + |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration
+    reaches |virtual_memory|::OsPageMemory + |process|::ProcessArguments + |process|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration
     blocks?
     terminates?
 {
@@ -343,31 +343,31 @@ public machine collect_one(
 
 machine collect_range(
     host: @|requests|::Host,
-    host_bufs: @|requests|::HostBuffers,
+    host_buffers: @|requests|::HostBuffers,
     first: u64,
     end: u64,
     profile: u8,
     expected: @[u8],
     workspace: @mutable Workspace,
     buffers: @mutable WorkspaceBuffers,
-    library_bytes: @mutable |db|::DynamicBuffer<u8>
+    library_bytes: @mutable |dynamic_buffer|::DynamicBuffer<u8>
 ) -> Result
-    reaches |vm|::OsPageMemory + |process|::ProcessArguments + |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration
+    reaches |virtual_memory|::OsPageMemory + |process|::ProcessArguments + |process|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration
     blocks?
     terminates?
 {
     workspace.batch.count = 0;
     workspace.batch.used = 0;
-    |db|::clear::<|member|::Entry>(@mutable buffers.batch_members);
-    |db|::clear::<Source>(@mutable buffers.batch_sources);
+    |dynamic_buffer|::clear::<|member|::Entry>(@mutable buffers.batch_members);
+    |dynamic_buffer|::clear::<Source>(@mutable buffers.batch_sources);
     let count: u64 = host.registrations.count;
-    let host_issued: @[|registrations|::Registration] = |requests|::issued_slice(host_bufs);
-    let host_deps: @[|requests|::Dependency] = |requests|::dependencies_slice(host_bufs);
+    let host_issued: @[|registrations|::Registration] = |requests|::issued_slice(host_buffers);
+    let host_dependencies: @[|requests|::Dependency] = |requests|::dependencies_slice(host_buffers);
     let outcome: Result = match {
-        count != host.registrations.product_count || count > host_issued.length || count > host_deps.length -> Result::InvalidRequest,
+        count != host.registrations.product_count || count > host_issued.length || count > host_dependencies.length -> Result::InvalidRequest,
         first > end || end > count -> Result::InvalidRequest,
         count == 0 -> Result::Empty,
-        !all_bundled(@host_deps[first..end], 0) -> Result::OtherSource,
+        !all_bundled(@host_dependencies[first..end], 0) -> Result::OtherSource,
         profile != |targets|::PROFILE_LINUX_X64 && profile != |targets|::PROFILE_LINUX_ARM64 && profile != |targets|::PROFILE_WINDOWS_X64 && profile != |targets|::PROFILE_WINDOWS_ARM64 && profile != |targets|::PROFILE_MACOS_X64 && profile != |targets|::PROFILE_MACOS_ARM64 ->
             Result::UnsupportedHost,
         _ -> {
@@ -380,7 +380,7 @@ machine collect_range(
                 },
                 true -> {}
             };
-            stage_from_opened(host, host_bufs, first, end, expected, workspace, buffers, |db|::as_slice::<u8>(@$library_bytes))
+            stage_from_opened(host, host_buffers, first, end, expected, workspace, buffers, |dynamic_buffer|::as_slice::<u8>(@$library_bytes))
         }
     };
     outcome
@@ -394,27 +394,27 @@ machine ensure_library_verified(
     buffers: @mutable WorkspaceBuffers,
     library_bytes: @[u8]
 )
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     requires initial_used <= library_bytes.length
 {
     match workspace.verified_ready {
         true -> {},
         false -> {
-            match |db|::ensure_len_zeroed_in_place::<|catalog|::Entry>(@mutable buffers.catalog, entries) {
+            match |dynamic_buffer|::ensure_len_zeroed_in_place::<|catalog|::Entry>(@mutable buffers.catalog, entries) {
                 false -> {
                     workspace.verified = |member|::VerifiedLibrary::InvalidLibrary;
                 },
                 true -> {
-                    let audit_records: @[|member|::Entry] = |db|::as_slice::<|member|::Entry>(@buffers.audit.records);
-                    let catalog_mut: @mutable [|catalog|::Entry] = |db|::as_mut_slice::<|catalog|::Entry>(@mutable buffers.catalog);
+                    let audit_records: @[|member|::Entry] = |dynamic_buffer|::as_slice::<|member|::Entry>(@buffers.audit.records);
+                    let mutable_catalog: @mutable [|catalog|::Entry] = |dynamic_buffer|::as_mut_slice::<|catalog|::Entry>(@mutable buffers.catalog);
                     match entries <= audit_records.length {
                         false -> {
                             workspace.verified = |member|::VerifiedLibrary::InvalidLibrary;
                         },
                         true -> {
                             workspace.verified = match workspace.release {
-                                false -> |member|::index_captured_library(identity, @library_bytes[..initial_used], @audit_records[..entries], catalog_mut),
-                                true -> |member|::verify_library(identity, @library_bytes[..initial_used], @audit_records[..entries], catalog_mut)
+                                false -> |member|::index_captured_library(identity, @library_bytes[..initial_used], @audit_records[..entries], mutable_catalog),
+                                true -> |member|::verify_library(identity, @library_bytes[..initial_used], @audit_records[..entries], mutable_catalog)
                             };
                         }
                     };
@@ -427,7 +427,7 @@ machine ensure_library_verified(
 
 machine stage_verified_batch(
     host: @|requests|::Host,
-    host_bufs: @|requests|::HostBuffers,
+    host_buffers: @|requests|::HostBuffers,
     first: u64,
     end: u64,
     entries: u64,
@@ -437,18 +437,18 @@ machine stage_verified_batch(
     buffers: @mutable WorkspaceBuffers,
     library_bytes: @[u8]
 ) -> Result
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     requires first <= end && final_used <= library_bytes.length
 {
     let verified: |member|::VerifiedLibrary = workspace.verified;
-    let staged: Result = match |db|::ensure_len_zeroed_in_place::<Source>(@mutable buffers.batch_sources, end - first) {
+    let staged: Result = match |dynamic_buffer|::ensure_len_zeroed_in_place::<Source>(@mutable buffers.batch_sources, end - first) {
         false -> Result::Capacity,
         true -> {
-            let retained_members_view: @[RetainedMember] = |db|::as_slice::<RetainedMember>(@buffers.retained_members);
-            let retained_names_view: @[u8] = |db|::as_slice::<u8>(@buffers.retained_names);
-            let audit_records_view: @[|member|::Entry] = |db|::as_slice::<|member|::Entry>(@buffers.audit.records);
-            let catalog_view: @[|catalog|::Entry] = |db|::as_slice::<|catalog|::Entry>(@buffers.catalog);
-            let batch_sources_mut: @mutable [Source] = |db|::as_mut_slice::<Source>(@mutable buffers.batch_sources);
+            let retained_members_view: @[RetainedMember] = |dynamic_buffer|::as_slice::<RetainedMember>(@buffers.retained_members);
+            let retained_names_view: @[u8] = |dynamic_buffer|::as_slice::<u8>(@buffers.retained_names);
+            let audit_records_view: @[|member|::Entry] = |dynamic_buffer|::as_slice::<|member|::Entry>(@buffers.audit.records);
+            let catalog_view: @[|catalog|::Entry] = |dynamic_buffer|::as_slice::<|catalog|::Entry>(@buffers.catalog);
+            let mutable_batch_sources: @mutable [Source] = |dynamic_buffer|::as_mut_slice::<Source>(@mutable buffers.batch_sources);
             let retained_count: u64 = match workspace.retained_member_count <= retained_members_view.length {
                 true -> workspace.retained_member_count,
                 false -> 0u64
@@ -462,7 +462,7 @@ machine stage_verified_batch(
                 true ->
                     stage(
                         host,
-                        host_bufs,
+                        host_buffers,
                         first,
                         end - first,
                         identity,
@@ -474,7 +474,7 @@ machine stage_verified_batch(
                         catalog_view,
                         @mutable workspace.batch,
                         @mutable buffers.batch_members,
-                        batch_sources_mut,
+                        mutable_batch_sources,
                         0,
                         0
                     )
@@ -482,7 +482,7 @@ machine stage_verified_batch(
         }
     };
     match staged in Result::Captured {
-        true -> retain_batch(host, host_bufs, workspace, buffers, 0u64),
+        true -> retain_batch(host, host_buffers, workspace, buffers, 0u64),
         false -> {}
     };
     staged
@@ -490,7 +490,7 @@ machine stage_verified_batch(
 
 machine stage_from_opened(
     host: @|requests|::Host,
-    host_bufs: @|requests|::HostBuffers,
+    host_buffers: @|requests|::HostBuffers,
     first: u64,
     end: u64,
     expected: @[u8],
@@ -498,7 +498,7 @@ machine stage_from_opened(
     buffers: @mutable WorkspaceBuffers,
     library_bytes: @[u8]
 ) -> Result
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     requires first <= end
 {
     let opened_snapshot: |snapshot|::Snapshot = workspace.library;
@@ -510,10 +510,10 @@ machine stage_from_opened(
             match {
                 workspace.release != (expected.length != 0) -> Result::InvalidDigest,
                 workspace.release && !|views|::view_bytes_equal(@identity[..], |views|::FieldSpan { offset: 0, length: 32 }, expected) -> Result::InvalidDigest,
-                entries > |db|::len::<|member|::Entry>(@buffers.audit.records) || initial_used > library_bytes.length -> Result::LibraryUnavailable,
+                entries > |dynamic_buffer|::len::<|member|::Entry>(@buffers.audit.records) || initial_used > library_bytes.length -> Result::LibraryUnavailable,
                 _ -> {
                     ensure_library_verified(entries, initial_used, @identity, workspace, buffers, library_bytes);
-                    stage_verified_batch(host, host_bufs, first, end, entries, initial_used, @identity, workspace, buffers, library_bytes)
+                    stage_verified_batch(host, host_buffers, first, end, entries, initial_used, @identity, workspace, buffers, library_bytes)
                 }
             }
         },
@@ -524,26 +524,26 @@ machine stage_from_opened(
 
 machine retain_batch(
     host: @|requests|::Host,
-    host_bufs: @|requests|::HostBuffers,
+    host_buffers: @|requests|::HostBuffers,
     workspace: @mutable Workspace,
     buffers: @mutable WorkspaceBuffers,
     index: u64
 )
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     terminates by workspace.batch.count -| index
 {
-    let sources_view: @[Source] = |db|::as_slice::<Source>(@buffers.batch_sources);
-    let host_deps: @[|requests|::Dependency] = |requests|::dependencies_slice(host_bufs);
-    let host_text: @[u8] = |requests|::text_slice(host_bufs);
+    let sources_view: @[Source] = |dynamic_buffer|::as_slice::<Source>(@buffers.batch_sources);
+    let host_dependencies: @[|requests|::Dependency] = |requests|::dependencies_slice(host_buffers);
+    let host_text: @[u8] = |requests|::text_slice(host_buffers);
     match index < workspace.batch.count && index < sources_view.length {
         false -> {},
         true -> {
             let source: Source = sources_view[index];
             let slot: u64 = source.slot;
-            match slot < host_deps.length && host.used <= host_text.length {
+            match slot < host_dependencies.length && host.used <= host_text.length {
                 false -> {},
                 true -> {
-                    let name: |views|::FieldSpan = host_deps[slot].locator;
+                    let name: |views|::FieldSpan = host_dependencies[slot].locator;
                     match name.length > 0u64 && name.offset <= host.used && name.length <= host.used - name.offset {
                         false -> {},
                         true -> {
@@ -560,7 +560,7 @@ machine retain_batch(
                     }
                 }
             };
-            retain_batch(host, host_bufs, workspace, buffers, index + 1u64)
+            retain_batch(host, host_buffers, workspace, buffers, index + 1u64)
         }
     };
 }
@@ -581,7 +581,7 @@ machine all_bundled(
 
 machine stage(
     host: @|requests|::Host,
-    host_bufs: @|requests|::HostBuffers,
+    host_buffers: @|requests|::HostBuffers,
     first: u64,
     total: u64,
     library: @[u8; 32],
@@ -592,19 +592,19 @@ machine stage(
     entries: @[|member|::Entry],
     catalog_index: @[|catalog|::Entry],
     batch: @mutable Batch,
-    batch_members: @mutable |db|::DynamicBuffer<|member|::Entry>,
+    batch_members: @mutable |dynamic_buffer|::DynamicBuffer<|member|::Entry>,
     batch_sources: @mutable [Source],
     index: u64,
     start: u64
 ) -> Result
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     requires index <= total
     terminates by total - index
 {
     let request: u64 = first +| index;
-    let host_issued: @[|registrations|::Registration] = |requests|::issued_slice(host_bufs);
-    let host_deps: @[|requests|::Dependency] = |requests|::dependencies_slice(host_bufs);
-    let host_text: @[u8] = |requests|::text_slice(host_bufs);
+    let host_issued: @[|registrations|::Registration] = |requests|::issued_slice(host_buffers);
+    let host_dependencies: @[|requests|::Dependency] = |requests|::dependencies_slice(host_buffers);
+    let host_text: @[u8] = |requests|::text_slice(host_buffers);
     let outcome: Result = match {
         start > batch_members.length -> Result::Capacity,
         index == total -> {
@@ -614,14 +614,14 @@ machine stage(
         },
         request >= host_issued.length || index >= batch_sources.length -> Result::InvalidRequest,
         entries.length > 18446744073709551615u64 - start -> Result::Capacity,
-        !|db|::ensure_len_zeroed_in_place::<|member|::Entry>(batch_members, start + entries.length) -> Result::Capacity,
+        !|dynamic_buffer|::ensure_len_zeroed_in_place::<|member|::Entry>(batch_members, start + entries.length) -> Result::Capacity,
         _ -> {
             let identity: u64 = host_issued[request].marker.opaque_identity;
             let kind: u64 = host_issued[request].marker.structural_type;
             let limits: |member|::Limits = |member|::Limits { entries: entries.length, bytes: bytes.length, depth: 64 };
-            let retained: |member|::VerifiedMember = match request < host_deps.length && host.used <= host_text.length {
+            let retained: |member|::VerifiedMember = match request < host_dependencies.length && host.used <= host_text.length {
                 true -> {
-                    let span: |views|::FieldSpan = host_deps[request].locator;
+                    let span: |views|::FieldSpan = host_dependencies[request].locator;
                     match span.length > 0u64 && span.offset <= host.used && span.length <= host.used - span.offset {
                         true -> find_retained_in_slices(retained_members, retained_names, @host_text[span.offset..span.offset + span.length], 0u64),
                         false -> |member|::VerifiedMember::Missing
@@ -629,13 +629,13 @@ machine stage(
                 },
                 false -> |member|::VerifiedMember::Missing
             };
-            let window: @mutable [|member|::Entry] = |db|::as_mut_slice::<|member|::Entry>(batch_members);
+            let window: @mutable [|member|::Entry] = |dynamic_buffer|::as_mut_slice::<|member|::Entry>(batch_members);
             let acquired: |bundled|::Acquisition = match start <= window.length {
                 false -> |bundled|::Acquisition::Capacity,
                 true ->
                     |bundled|::acquire_retained_verified(
                         host,
-                        host_bufs,
+                        host_buffers,
                         identity,
                         kind,
                         library,
@@ -667,7 +667,7 @@ machine stage(
                             };
                             stage(
                                 host,
-                                host_bufs,
+                                host_buffers,
                                 first,
                                 total,
                                 library,

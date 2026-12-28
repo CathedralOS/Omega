@@ -949,9 +949,9 @@ pub(crate) mod tests {
         };
 
         let mut boundary = idle_boundary();
-        let ty = StructuralTypeId::new(1).unwrap();
+        let structural_type_id = StructuralTypeId::new(1).unwrap();
         boundary.result = BoundaryMachineResult::Structural(BoundaryStructuralResultDeclaration {
-            structural_type: ty,
+            structural_type: structural_type_id,
             multiplicity: StructuralMultiplicity::Unrestricted,
             qualifications: Vec::new(),
             projected_qualifications: Vec::new(),
@@ -964,7 +964,7 @@ pub(crate) mod tests {
         }];
         let returned = |selected| {
             crate::TerminalEffectResult::Aggregate(crate::TerminalAggregateValue::from_scalars(
-                ty,
+                structural_type_id,
                 selected,
                 Vec::new(),
             ))

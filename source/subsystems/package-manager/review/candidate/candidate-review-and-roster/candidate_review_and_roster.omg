@@ -158,20 +158,20 @@ data WorklistStep [copy] {
 machine validate_edges_loop(
     package_count: u64,
     edges: @[DependencyEdge],
-    edge_idx: u64
+    edge_index: u64
 ) -> u8
-    requires edge_idx <= edges.length
-    terminates by edges.length - edge_idx
+    requires edge_index <= edges.length
+    terminates by edges.length - edge_index
 {
-    let outcome: u8 = match edge_idx < edges.length {
+    let outcome: u8 = match edge_index < edges.length {
         true -> {
-            let edge: DependencyEdge = edges[edge_idx];
+            let edge: DependencyEdge = edges[edge_index];
             match edge.requester_idx >= package_count || edge.selected_idx >= package_count {
                 true -> ROSTER_ERR_UNKNOWN_PACKAGE,
                 false ->
                     match edge.purpose != PURPOSE_PRODUCT && edge.purpose != PURPOSE_BUILD {
                         true -> ROSTER_ERR_INVALID_PURPOSE,
-                        false -> validate_edges_loop(package_count, edges, edge_idx + 1)
+                        false -> validate_edges_loop(package_count, edges, edge_index + 1)
                     }
             }
         },
@@ -182,23 +182,23 @@ machine validate_edges_loop(
 
 machine propagate_edges_for_requester(
     package_count: u64,
-    requester_idx: u64,
+    requester_index: u64,
     requester_mask: u8,
     edges: @[DependencyEdge],
-    edge_idx: u64,
+    edge_index: u64,
     masks: @mutable [u8],
     worklist: @mutable [u64],
     worklist_len: u64,
     unpopulated_bits: u64
 ) -> WorklistStep
-    requires package_count <= masks.length, edge_idx <= edges.length, worklist_len <= worklist.length, worklist_len <= 2000000, unpopulated_bits <= 2000000, worklist_len + unpopulated_bits <= 2000000
+    requires package_count <= masks.length, edge_index <= edges.length, worklist_len <= worklist.length, worklist_len <= 2000000, unpopulated_bits <= 2000000, worklist_len + unpopulated_bits <= 2000000
     ensures result.worklist_len <= worklist.length, result.worklist_len <= 2000000, result.unpopulated_bits <= unpopulated_bits
-    terminates by edges.length - edge_idx
+    terminates by edges.length - edge_index
 {
-    let outcome: WorklistStep = match edge_idx < edges.length {
+    let outcome: WorklistStep = match edge_index < edges.length {
         true -> {
-            let edge: DependencyEdge = edges[edge_idx];
-            match edge.requester_idx == requester_idx {
+            let edge: DependencyEdge = edges[edge_index];
+            match edge.requester_idx == requester_index {
                 true -> {
                     match edge.selected_idx < package_count {
                         true -> {
@@ -223,10 +223,10 @@ machine propagate_edges_for_requester(
                                                     worklist[worklist_len] = edge.selected_idx;
                                                     propagate_edges_for_requester(
                                                         package_count,
-                                                        requester_idx,
+                                                        requester_index,
                                                         requester_mask,
                                                         edges,
-                                                        edge_idx + 1,
+                                                        edge_index + 1,
                                                         masks,
                                                         worklist,
                                                         worklist_len + 1,
@@ -243,10 +243,10 @@ machine propagate_edges_for_requester(
                                         false ->
                                             propagate_edges_for_requester(
                                                 package_count,
-                                                requester_idx,
+                                                requester_index,
                                                 requester_mask,
                                                 edges,
-                                                edge_idx + 1,
+                                                edge_index + 1,
                                                 masks,
                                                 worklist,
                                                 worklist_len,
@@ -266,10 +266,10 @@ machine propagate_edges_for_requester(
                 false ->
                     propagate_edges_for_requester(
                         package_count,
-                        requester_idx,
+                        requester_index,
                         requester_mask,
                         edges,
-                        edge_idx + 1,
+                        edge_index + 1,
                         masks,
                         worklist,
                         worklist_len,
@@ -291,31 +291,31 @@ machine run_roster_worklist(
     edges: @[DependencyEdge],
     masks: @mutable [u8],
     worklist: @mutable [u64],
-    worklist_len: u64,
+    worklist_length: u64,
     unpopulated_bits: u64
 ) -> u8
-    requires package_count <= masks.length, worklist_len <= worklist.length, worklist_len <= 2000000, unpopulated_bits <= 2000000, worklist_len + unpopulated_bits <= 2000000
-    terminates by 2 * unpopulated_bits + worklist_len
+    requires package_count <= masks.length, worklist_length <= worklist.length, worklist_length <= 2000000, unpopulated_bits <= 2000000, worklist_length + unpopulated_bits <= 2000000
+    terminates by 2 * unpopulated_bits + worklist_length
 {
-    let outcome: u8 = match worklist_len > 0 {
+    let outcome: u8 = match worklist_length > 0 {
         true -> {
-            let next_len: u64 = worklist_len - 1;
-            let requester: u64 = worklist[next_len];
+            let next_length: u64 = worklist_length - 1;
+            let requester: u64 = worklist[next_length];
             match requester < package_count {
                 true -> {
-                    let req_mask: u8 = masks[requester];
+                    let requester_mask: u8 = masks[requester];
                     let step: WorklistStep = propagate_edges_for_requester(
                         package_count,
                         requester,
-                        req_mask,
+                        requester_mask,
                         edges,
                         0,
                         masks,
                         worklist,
-                        next_len,
+                        next_length,
                         unpopulated_bits
                     );
-                    match step.status == ROSTER_OK && step.worklist_len + step.unpopulated_bits <= 2000000 && 2 * step.unpopulated_bits + step.worklist_len < 2 * unpopulated_bits + worklist_len {
+                    match step.status == ROSTER_OK && step.worklist_len + step.unpopulated_bits <= 2000000 && 2 * step.unpopulated_bits + step.worklist_len < 2 * unpopulated_bits + worklist_length {
                         true -> run_roster_worklist(package_count, edges, masks, worklist, step.worklist_len, step.unpopulated_bits),
                         false ->
                             match step.status == ROSTER_OK {
@@ -359,32 +359,32 @@ machine validate_and_count_masks(
 
 public machine derive_occurrence_roster(
     package_count: u64,
-    root_idx: u64,
+    root_index: u64,
     edges: @[DependencyEdge],
     out_masks: @mutable [u8],
     worklist: @mutable [u64]
 ) -> RosterResult
     requires package_count <= out_masks.length, package_count <= 1000000
 {
-    let outcome: RosterResult = match root_idx < package_count {
+    let outcome: RosterResult = match root_index < package_count {
         true -> {
             let edge_status: u8 = validate_edges_loop(package_count, edges, 0);
             match edge_status != ROSTER_OK {
                 true -> RosterResult { status: edge_status, occurrence_count: 0 },
                 false -> {
                     let _z: u64 = zero_u8_prefix(out_masks, package_count, 0);
-                    out_masks[root_idx] = PURPOSE_PRODUCT_BIT;
+                    out_masks[root_index] = PURPOSE_PRODUCT_BIT;
                     match edges.length == 0 {
                         true -> validate_and_count_masks(out_masks, package_count, 0, 0),
                         false -> {
                             match worklist.length >= 1 {
                                 true -> {
-                                    worklist[0] = root_idx;
+                                    worklist[0] = root_index;
                                     let unpopulated_bits: u64 = package_count * 2 - 1;
-                                    let st: u8 = run_roster_worklist(package_count, edges, out_masks, worklist, 1, unpopulated_bits);
-                                    match st == ROSTER_OK {
+                                    let run_roster_worklist_status: u8 = run_roster_worklist(package_count, edges, out_masks, worklist, 1, unpopulated_bits);
+                                    match run_roster_worklist_status == ROSTER_OK {
                                         true -> validate_and_count_masks(out_masks, package_count, 0, 0),
-                                        false -> RosterResult { status: st, occurrence_count: 0 }
+                                        false -> RosterResult { status: run_roster_worklist_status, occurrence_count: 0 }
                                     }
                                 },
                                 false -> RosterResult { status: ROSTER_ERR_WORKLIST_CAPACITY, occurrence_count: 0 }

@@ -4,21 +4,21 @@ use {psi_artifact_wire}/codecs/sections/contracts/service_reach_catalog.omg as w
 use {compiler_foundation}/semantic-records/source/source_selections.omg as catalog;
 use {compiler_foundation}/language-core/core_vocabulary.omg as vocabulary;
 use binding_tickets.omg as tickets;
-use {system}/virtual_memory/virtual_memory.omg as vm;
+use {system}/virtual_memory/virtual_memory.omg;
 
 const LEGACY_PAIR_COUNT: u64 = 2048u64;
 
 public trait BindingTests {
     machine bounds()
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
         crashes? Trap;
 
     machine growth()
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
         crashes? Trap;
 
     machine run()
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
         crashes? Trap;
 }
 
@@ -44,7 +44,7 @@ machine probe(
     first: |tickets|::Binding,
     second: |tickets|::Binding
 )
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     check(host.count == 2);
@@ -98,7 +98,7 @@ machine probe(
 
 public machine test_helper_calls_authenticate_their_site_receiver_and_ticket()
     satisfies BindingTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     mutable host: |tickets|::Activation;
@@ -137,7 +137,7 @@ public machine test_helper_calls_authenticate_their_site_receiver_and_ticket()
 
 public machine test_repeated_execution_issues_fresh_tickets_and_preserves_commit_order()
     satisfies BindingTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     mutable host: |tickets|::Activation;
@@ -185,7 +185,7 @@ public machine test_repeated_execution_issues_fresh_tickets_and_preserves_commit
 
 public machine test_service_descriptions_share_tickets_but_never_execute_roots()
     satisfies BindingTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     mutable host: |tickets|::Activation;
@@ -265,7 +265,7 @@ public machine test_service_descriptions_share_tickets_but_never_execute_roots()
 
 public machine test_product_service_tickets_issue_only_the_performed_path()
     satisfies BindingTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     mutable host: |tickets|::Activation;
@@ -363,7 +363,7 @@ public machine test_product_service_tickets_issue_only_the_performed_path()
 
 public machine test_reflected_service_catalog_admits_only_complete_graphs()
     satisfies BindingTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     mutable catalog: |reflection|::Catalog = |reflection|::Catalog { .. };
@@ -407,7 +407,7 @@ machine site(
 
 public machine test_unsafe_atoms_require_an_executed_pair_and_the_returned_owner()
     satisfies BindingTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     mutable host: |tickets|::Activation;
@@ -462,7 +462,7 @@ public machine test_unsafe_atoms_require_an_executed_pair_and_the_returned_owner
 
 public machine test_unconsumed_ticket_discards_committed_unsafe_atoms()
     satisfies BindingTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     mutable host: |tickets|::Activation;
@@ -506,7 +506,7 @@ machine native_arguments(
 // and unsafe selections. Drive the host through the last valid pair and ticket.
 public machine test_native_batch_reaches_the_last_ticket()
     satisfies BindingTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     mutable host: |tickets|::Activation;
@@ -535,8 +535,8 @@ public machine test_native_batch_reaches_the_last_ticket()
                     crash Trap;
                 }
             };
-            let extra_args: |tickets|::Arguments = native_arguments(count, 0, |vocabulary|::EXT_BIND_FOREIGN, count +| 1);
-            check(|tickets|::dispatch(@mutable host, @mutable buffers, owner, site(2, 2), extra_args) in |tickets|::Result::Unit);
+            let extra_arguments: |tickets|::Arguments = native_arguments(count, 0, |vocabulary|::EXT_BIND_FOREIGN, count +| 1);
+            check(|tickets|::dispatch(@mutable host, @mutable buffers, owner, site(2, 2), extra_arguments) in |tickets|::Result::Unit);
             check(host.issued == count +| 1 && host.consumed == count +| 1 && host.native_count == count +| 1);
             let native_view: @[|tickets|::Native] = |tickets|::native_slice(@buffers);
             check(native_view.length == count +| 1);
@@ -564,7 +564,7 @@ public machine test_native_batch_reaches_the_last_ticket()
         limit: u64
     )
         requires index <= limit
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         terminates by limit - index
     {
@@ -586,7 +586,7 @@ public machine test_native_batch_reaches_the_last_ticket()
         remaining: u64
     )
         requires remaining <= LEGACY_PAIR_COUNT
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         terminates by remaining
     {
@@ -595,8 +595,8 @@ public machine test_native_batch_reaches_the_last_ticket()
                 let operation: u64 = (remaining - 1) *| 2;
                 let ticket: u64 = LEGACY_PAIR_COUNT - remaining;
                 check(|tickets|::dispatch(host, buffers, owner, site(operation +| 1, 1), receiver) in |tickets|::Result::Ticket);
-                let args: |tickets|::Arguments = native_arguments(ticket, 0, |vocabulary|::EXT_BIND_FOREIGN, ticket +| 1);
-                check(|tickets|::dispatch(host, buffers, owner, site(operation +| 2, 2), args) in |tickets|::Result::Unit);
+                let arguments: |tickets|::Arguments = native_arguments(ticket, 0, |vocabulary|::EXT_BIND_FOREIGN, ticket +| 1);
+                check(|tickets|::dispatch(host, buffers, owner, site(operation +| 2, 2), arguments) in |tickets|::Result::Unit);
                 run_batch(host, buffers, owner, receiver, remaining - 1)
             },
             false -> {}
@@ -607,7 +607,7 @@ public machine test_native_batch_reaches_the_last_ticket()
 // All three selection kinds share the same growable pair table.
 public machine test_mixed_system_scale_batch_grows_across_legacy_boundary()
     satisfies BindingTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     mutable host: |tickets|::Activation;
@@ -685,7 +685,7 @@ public machine test_mixed_system_scale_batch_grows_across_legacy_boundary()
         limit: u64
     )
         requires index <= limit && limit <= 1000
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         terminates by limit - index
     {
@@ -708,7 +708,7 @@ public machine test_mixed_system_scale_batch_grows_across_legacy_boundary()
         base_op: u64
     )
         requires index <= limit
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         terminates by limit - index
     {
@@ -730,7 +730,7 @@ public machine test_mixed_system_scale_batch_grows_across_legacy_boundary()
         base_op: u64
     )
         requires index <= limit
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         terminates by limit - index
     {
@@ -753,7 +753,7 @@ public machine test_mixed_system_scale_batch_grows_across_legacy_boundary()
         limit: u64
     )
         requires index <= limit
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         terminates by limit - index
     {
@@ -779,7 +779,7 @@ public machine test_mixed_system_scale_batch_grows_across_legacy_boundary()
         ticket_base: u64
     )
         requires index <= limit
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         terminates by limit - index
     {
@@ -807,7 +807,7 @@ public machine test_mixed_system_scale_batch_grows_across_legacy_boundary()
         ticket_base: u64
     )
         requires index <= limit
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         terminates by limit - index
     {
@@ -827,7 +827,7 @@ public machine test_mixed_system_scale_batch_grows_across_legacy_boundary()
 
 public machine test_discarded_pairs_release_both_colliding_operations_for_retry()
     satisfies BindingTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     mutable host: |tickets|::Activation;
@@ -861,7 +861,7 @@ public machine test_discarded_pairs_release_both_colliding_operations_for_retry(
 
 public machine test_colliding_operations_keep_their_exact_site_and_boundary()
     satisfies BindingTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     mutable host: |tickets|::Activation;
@@ -880,10 +880,10 @@ public machine test_colliding_operations_keep_their_exact_site_and_boundary()
             check(!|tickets|::install_native(@mutable host, @mutable buffers, site(2, 1), site(4097, 3), 1, kind));
             check(|tickets|::install_native(@mutable host, @mutable buffers, site(2, 1), site(8193, 3), 1, kind));
             check(|tickets|::dispatch(@mutable host, @mutable buffers, owner, site(1, 1), receiver) in |tickets|::Result::Ticket);
-            let args: |tickets|::Arguments = native_arguments(0, 0, kind, 1);
-            check(|tickets|::dispatch(@mutable host, @mutable buffers, owner, site(4097, 3), args) in |tickets|::Result::Refused);
-            check(|tickets|::dispatch(@mutable host, @mutable buffers, owner, site(8193, 3), args) in |tickets|::Result::Refused);
-            check(|tickets|::dispatch(@mutable host, @mutable buffers, owner, site(4097, 2), args) in |tickets|::Result::Unit);
+            let arguments: |tickets|::Arguments = native_arguments(0, 0, kind, 1);
+            check(|tickets|::dispatch(@mutable host, @mutable buffers, owner, site(4097, 3), arguments) in |tickets|::Result::Refused);
+            check(|tickets|::dispatch(@mutable host, @mutable buffers, owner, site(8193, 3), arguments) in |tickets|::Result::Refused);
+            check(|tickets|::dispatch(@mutable host, @mutable buffers, owner, site(4097, 2), arguments) in |tickets|::Result::Unit);
             check(|tickets|::finish(@mutable host, @mutable buffers, owner, true) in |tickets|::Completion::Returned);
             |tickets|::begin(@mutable host, @mutable buffers, owner, original);
             check(|tickets|::install_native(@mutable host, @mutable buffers, site(1, 1), site(4097, 2), 0, kind));
@@ -895,7 +895,7 @@ public machine test_colliding_operations_keep_their_exact_site_and_boundary()
 
 public machine test_native_tickets_preserve_the_source_pair_and_decoded_locator_order()
     satisfies BindingTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     mutable host: |tickets|::Activation;
@@ -951,7 +951,7 @@ public machine test_native_tickets_preserve_the_source_pair_and_decoded_locator_
 
 public machine test_an_unfinished_build_discards_its_native_selections()
     satisfies BindingTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     mutable host: |tickets|::Activation;
@@ -982,7 +982,7 @@ public machine test_an_unfinished_build_discards_its_native_selections()
 
 public machine test_provider_options_belong_to_one_pair_and_commit_in_execution_order()
     satisfies BindingTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     mutable host: |tickets|::Activation;
@@ -1038,7 +1038,7 @@ public machine test_provider_options_belong_to_one_pair_and_commit_in_execution_
 
 public machine test_provider_and_root_tickets_cannot_cross_or_escape_on_failed_return()
     satisfies BindingTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     mutable host: |tickets|::Activation;
@@ -1085,14 +1085,14 @@ machine group_layout(
 machine tests_facet(
     root: u64,
     field: u32,
-    ty: u64
+    type_handle: u64
 ) -> |tickets|::Arguments {
-    |tickets|::Arguments::Tests { root: root, field: field, structural_type: ty }
+    |tickets|::Arguments::Tests { root: root, field: field, structural_type: type_handle }
 }
 
 public machine test_group_tickets_require_the_original_tests_facet_and_paired_commit()
     satisfies BindingTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     mutable host: |tickets|::Activation;
@@ -1161,7 +1161,7 @@ public machine test_group_tickets_require_the_original_tests_facet_and_paired_co
 
 public machine test_incomplete_activation_discards_group_registrations()
     satisfies BindingTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     mutable host: |tickets|::Activation;
@@ -1193,7 +1193,7 @@ public machine test_incomplete_activation_discards_group_registrations()
 
 public machine test_targeted_provider_requires_the_original_group_execution()
     satisfies BindingTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     mutable host: |tickets|::Activation;
@@ -1337,13 +1337,13 @@ machine fill_large_service_catalog_inputs(
 }
 
 machine verify_large_service_catalog_entries(
-    dst_ids: @[u64],
-    dst_services: @[|options|::ServiceNode],
+    destination_ids: @[u64],
+    destination_services: @[|options|::ServiceNode],
     index_prime: @[u64],
     index_exact: @[u64],
     index: u64
 )
-    requires dst_ids.length == 160u64 && dst_services.length == 160u64
+    requires destination_ids.length == 160u64 && destination_services.length == 160u64
     requires index <= 160u64
     crashes? Trap
     terminates by 160u64 - index
@@ -1353,24 +1353,24 @@ machine verify_large_service_catalog_entries(
         false -> {
             let expected_ident: u32 = ((index + 1u64) * 3u64) as u32;
             let expected_sid: u64 = 1000u64 + (159u64 - index) * 7u64;
-            check(dst_services[index].identity_index == expected_ident);
-            check(dst_ids[index] == expected_sid);
-            check(|reflection|::lookup_slot_indexed(dst_ids, index_prime, expected_sid) == index);
-            check(|reflection|::identity_indexed(dst_ids, dst_services, index_prime, expected_sid) == expected_ident);
-            check(|reflection|::lookup_slot_indexed(dst_ids, index_exact, expected_sid) == index);
-            check(|reflection|::identity_indexed(dst_ids, dst_services, index_exact, expected_sid) == expected_ident);
-            verify_large_service_catalog_entries(dst_ids, dst_services, index_prime, index_exact, index + 1u64)
+            check(destination_services[index].identity_index == expected_ident);
+            check(destination_ids[index] == expected_sid);
+            check(|reflection|::lookup_slot_indexed(destination_ids, index_prime, expected_sid) == index);
+            check(|reflection|::identity_indexed(destination_ids, destination_services, index_prime, expected_sid) == expected_ident);
+            check(|reflection|::lookup_slot_indexed(destination_ids, index_exact, expected_sid) == index);
+            check(|reflection|::identity_indexed(destination_ids, destination_services, index_exact, expected_sid) == expected_ident);
+            verify_large_service_catalog_entries(destination_ids, destination_services, index_prime, index_exact, index + 1u64)
         }
     };
 }
 
 machine verify_resolved_parents_loop(
-    dst_ids: @[u64],
+    destination_ids: @[u64],
     raw_parents: @[u64],
-    dst_parents: @[u64],
+    destination_parents: @[u64],
     index: u64
 )
-    requires raw_parents.length == dst_parents.length
+    requires raw_parents.length == destination_parents.length
     requires index <= raw_parents.length
     crashes? Trap
     terminates by raw_parents.length - index
@@ -1378,23 +1378,23 @@ machine verify_resolved_parents_loop(
     match index == raw_parents.length {
         true -> {},
         false -> {
-            let slot_idx: u64 = dst_parents[index];
-            match slot_idx < dst_ids.length {
+            let slot_index: u64 = destination_parents[index];
+            match slot_index < destination_ids.length {
                 false -> {
                     crash Trap;
                 },
                 true -> {
-                    check(dst_ids[slot_idx] == raw_parents[index]);
+                    check(destination_ids[slot_index] == raw_parents[index]);
                 }
             };
-            verify_resolved_parents_loop(dst_ids, raw_parents, dst_parents, index + 1u64)
+            verify_resolved_parents_loop(destination_ids, raw_parents, destination_parents, index + 1u64)
         }
     };
 }
 
 public machine test_service_catalog_unbounded_slices_and_id_index()
     satisfies BindingTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     // Reverse identity order, beyond the host module buffer sizes.
@@ -1606,7 +1606,7 @@ public machine test_service_catalog_unbounded_slices_and_id_index()
 
 public machine test_aud5_boundary_acceptance_and_representation_selection_tickets()
     satisfies BindingTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     mutable host: |tickets|::Activation;
@@ -1636,8 +1636,8 @@ public machine test_aud5_boundary_acceptance_and_representation_selection_ticket
             check(|tickets|::install_boundary_acceptance(@mutable host, @mutable buffers, ba_prep, ba_sel, 1u32, "pkg::Boundary"));
             check(|tickets|::install_representation_selection(@mutable host, @mutable buffers, rp_prep, rp_sel, 2u32, "pkg::Opaque"));
 
-            let t0: |tickets|::Result = |tickets|::dispatch(@mutable host, @mutable buffers, owner, ba_prep, receiver);
-            check(t0 in |tickets|::Result::Ticket);
+            let result: |tickets|::Result = |tickets|::dispatch(@mutable host, @mutable buffers, owner, ba_prep, receiver);
+            check(result in |tickets|::Result::Ticket);
             // Negative twin: cross-pair commit refused.
             check(|tickets|::dispatch(@mutable host, @mutable buffers, owner, rp_sel, |tickets|::Arguments::Unsigned { ticket: 0u64 }) in |tickets|::Result::Refused);
             // Positive twin: matching commit consumes ticket.
@@ -1658,7 +1658,7 @@ public machine test_aud5_boundary_acceptance_and_representation_selection_ticket
 
 public machine test_pair_count_must_fit_live_storage_and_site_encoding()
     satisfies BindingTests::bounds
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     mutable host: |tickets|::Activation;
@@ -1682,7 +1682,7 @@ public machine test_pair_count_must_fit_live_storage_and_site_encoding()
 
 public machine test_binding_tickets_grows_sites_beyond_legacy_8192_slots()
     satisfies BindingTests::growth
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     mutable host: |tickets|::Activation;
@@ -1733,7 +1733,7 @@ public machine test_binding_tickets_grows_sites_beyond_legacy_8192_slots()
         limit: u64
     )
         requires index <= limit && limit <= 10000u64
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         terminates by limit - index
     {
@@ -1762,7 +1762,7 @@ public machine test_binding_tickets_grows_sites_beyond_legacy_8192_slots()
         expected_ticket: u64
     )
         requires pair_index <= 10000u64
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
         crashes? Trap
     {
         let op_base: u64 = pair_index * 2u64 + 1u64;

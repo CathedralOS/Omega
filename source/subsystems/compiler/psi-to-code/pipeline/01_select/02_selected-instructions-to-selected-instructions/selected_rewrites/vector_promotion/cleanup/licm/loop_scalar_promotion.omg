@@ -9,7 +9,7 @@
 // caller-owned flat slices keyed by dense indices (zero fixed-capacity arrays
 // in non-test data declarations and zero hash maps).
 
-use dominators_and_pressure.omg as dp;
+use dominators_and_pressure.omg;
 
 public const LSP_MAX_PROMOTED_SCALAR_FIELDS_PER_LOOP: u64 = 6u64;
 public const LSP_MAX_DIRECT_INTERNAL_CALLS: u64 = 2u64;
@@ -278,29 +278,29 @@ public machine lsp_check_loop_call_budget(
     scan_blocks(ordered_blocks, insts, 0u64, 0u64)
 
     machine scan_insts(
-        insts: @[LspLoopInstMeta],
+        instructions: @[LspLoopInstMeta],
         start: u64,
         count: u64,
         offset: u64,
         direct_calls: u64
     ) -> LspCallBudgetResult
-        requires start <= insts.length && count <= insts.length - start && offset <= count
+        requires start <= instructions.length && count <= instructions.length - start && offset <= count
         terminates by count - offset
     {
         let outcome: LspCallBudgetResult = match offset < count {
             false -> LspCallBudgetResult { admitted: true, direct_call_count: direct_calls },
             true -> {
-                let inst: LspLoopInstMeta = insts[start + offset];
-                match inst.kind == LSP_INST_FOREIGN_OR_BARRIER_CALL {
+                let instruction: LspLoopInstMeta = instructions[start + offset];
+                match instruction.kind == LSP_INST_FOREIGN_OR_BARRIER_CALL {
                     true -> LspCallBudgetResult { admitted: false, direct_call_count: direct_calls },
                     false ->
-                        match inst.kind == LSP_INST_DIRECT_INTERNAL_CALL {
-                            false -> scan_insts(insts, start, count, offset + 1u64, direct_calls),
+                        match instruction.kind == LSP_INST_DIRECT_INTERNAL_CALL {
+                            false -> scan_insts(instructions, start, count, offset + 1u64, direct_calls),
                             true -> {
                                 let next_calls: u64 = direct_calls +| 1u64;
                                 match next_calls > LSP_MAX_DIRECT_INTERNAL_CALLS {
                                     true -> LspCallBudgetResult { admitted: false, direct_call_count: next_calls },
-                                    false -> scan_insts(insts, start, count, offset + 1u64, next_calls)
+                                    false -> scan_insts(instructions, start, count, offset + 1u64, next_calls)
                                 }
                             }
                         }
@@ -312,26 +312,26 @@ public machine lsp_check_loop_call_budget(
 
     machine scan_blocks(
         blocks: @[LspLoopBlockMeta],
-        insts: @[LspLoopInstMeta],
-        blk_idx: u64,
+        instructions: @[LspLoopInstMeta],
+        block_index: u64,
         direct_calls: u64
     ) -> LspCallBudgetResult
-        requires blk_idx <=
+        requires block_index <=
         blocks.length
         terminates by
-        blocks.length - blk_idx
+        blocks.length - block_index
     {
-        let outcome: LspCallBudgetResult = match blk_idx < blocks.length {
+        let outcome: LspCallBudgetResult = match block_index < blocks.length {
             false -> LspCallBudgetResult { admitted: true, direct_call_count: direct_calls },
             true -> {
-                let blk: LspLoopBlockMeta = blocks[blk_idx];
-                match blk.has_settlement || blk.terminator_kind == LSP_TERM_UNSUPPORTED_EXIT || blk.inst_start > insts.length || blk.inst_count > insts.length - blk.inst_start {
+                let block: LspLoopBlockMeta = blocks[block_index];
+                match block.has_settlement || block.terminator_kind == LSP_TERM_UNSUPPORTED_EXIT || block.inst_start > instructions.length || block.inst_count > instructions.length - block.inst_start {
                     true -> LspCallBudgetResult { admitted: false, direct_call_count: direct_calls },
                     false -> {
-                        let res: LspCallBudgetResult = scan_insts(insts, blk.inst_start, blk.inst_count, 0u64, direct_calls);
-                        match !res.admitted {
-                            true -> res,
-                            false -> scan_blocks(blocks, insts, blk_idx + 1u64, res.direct_call_count)
+                        let lsp_call_budget_result: LspCallBudgetResult = scan_insts(instructions, block.inst_start, block.inst_count, 0u64, direct_calls);
+                        match !lsp_call_budget_result.admitted {
+                            true -> lsp_call_budget_result,
+                            false -> scan_blocks(blocks, instructions, block_index + 1u64, lsp_call_budget_result.direct_call_count)
                         }
                     }
                 }
@@ -389,10 +389,10 @@ public machine lsp_collect_natural_loop(
     ordered_out: @mutable [u64]
 ) -> u64 {
     let outcome: u64 = match epoch == 0u32 || num_blocks == 0u64 || header_idx >= num_blocks || pred_offsets.length <= num_blocks || in_loop_mark.length < num_blocks
-            || worklist.length < num_blocks || ordered_out.length < num_blocks || !|dp|::dp_is_reachable(dom_tin, header_idx) {
+            || worklist.length < num_blocks || ordered_out.length < num_blocks || !|dominators_and_pressure|::dp_is_reachable(dom_tin, header_idx) {
         true -> 0u64,
         false -> {
-            let span: |dp|::DpSpan = |dp|::dp_csr_neighbors(pred_offsets, pred_targets.length, header_idx);
+            let span: |dominators_and_pressure|::DpSpan = |dominators_and_pressure|::dp_csr_neighbors(pred_offsets, pred_targets.length, header_idx);
             let seeded: u64 = seed_backedges(pred_targets, span.start, span.end, header_idx, dom_tin, dom_tout, worklist, 0u64);
             match seeded == 0u64 {
                 true -> 0u64,
@@ -422,26 +422,26 @@ public machine lsp_collect_natural_loop(
     machine seed_backedges(
         pred_targets: @[u64],
         cursor: u64,
-        end_pos: u64,
-        header_idx: u64,
+        end_position: u64,
+        header_index: u64,
         dom_tin: @[u32],
         dom_tout: @[u32],
         worklist: @mutable [u64],
-        work_len: u64
+        work_length: u64
     ) -> u64
-        requires end_pos <= pred_targets.length && cursor <= end_pos
-        terminates by end_pos - cursor
+        requires end_position <= pred_targets.length && cursor <= end_position
+        terminates by end_position - cursor
     {
-        let outcome: u64 = match cursor < end_pos {
-            false -> work_len,
+        let outcome: u64 = match cursor < end_position {
+            false -> work_length,
             true -> {
-                let pred_idx: u64 = pred_targets[cursor];
-                match |dp|::dp_dominates(dom_tin, dom_tout, header_idx, pred_idx) && work_len < worklist.length {
+                let pred_index: u64 = pred_targets[cursor];
+                match |dominators_and_pressure|::dp_dominates(dom_tin, dom_tout, header_index, pred_index) && work_length < worklist.length {
                     true -> {
-                        worklist[work_len] = pred_idx;
-                        seed_backedges(pred_targets, cursor + 1u64, end_pos, header_idx, dom_tin, dom_tout, worklist, work_len + 1u64)
+                        worklist[work_length] = pred_index;
+                        seed_backedges(pred_targets, cursor + 1u64, end_position, header_index, dom_tin, dom_tout, worklist, work_length + 1u64)
                     },
-                    false -> seed_backedges(pred_targets, cursor + 1u64, end_pos, header_idx, dom_tin, dom_tout, worklist, work_len)
+                    false -> seed_backedges(pred_targets, cursor + 1u64, end_position, header_index, dom_tin, dom_tout, worklist, work_length)
                 }
             }
         };
@@ -451,26 +451,26 @@ public machine lsp_collect_natural_loop(
     machine push_unmarked_preds(
         pred_targets: @[u64],
         cursor: u64,
-        end_pos: u64,
+        end_position: u64,
         num_blocks: u64,
         epoch: u32,
         in_loop_mark: @[u32],
         worklist: @mutable [u64],
-        work_len: u64
+        work_length: u64
     ) -> u64
-        requires end_pos <= pred_targets.length && cursor <= end_pos && num_blocks <= in_loop_mark.length
-        terminates by end_pos - cursor
+        requires end_position <= pred_targets.length && cursor <= end_position && num_blocks <= in_loop_mark.length
+        terminates by end_position - cursor
     {
-        let outcome: u64 = match cursor < end_pos {
-            false -> work_len,
+        let outcome: u64 = match cursor < end_position {
+            false -> work_length,
             true -> {
-                let pred_idx: u64 = pred_targets[cursor];
-                match pred_idx < num_blocks && in_loop_mark[pred_idx] != epoch && work_len < worklist.length {
+                let pred_index: u64 = pred_targets[cursor];
+                match pred_index < num_blocks && in_loop_mark[pred_index] != epoch && work_length < worklist.length {
                     true -> {
-                        worklist[work_len] = pred_idx;
-                        push_unmarked_preds(pred_targets, cursor + 1u64, end_pos, num_blocks, epoch, in_loop_mark, worklist, work_len + 1u64)
+                        worklist[work_length] = pred_index;
+                        push_unmarked_preds(pred_targets, cursor + 1u64, end_position, num_blocks, epoch, in_loop_mark, worklist, work_length + 1u64)
                     },
-                    false -> push_unmarked_preds(pred_targets, cursor + 1u64, end_pos, num_blocks, epoch, in_loop_mark, worklist, work_len)
+                    false -> push_unmarked_preds(pred_targets, cursor + 1u64, end_position, num_blocks, epoch, in_loop_mark, worklist, work_length)
                 }
             }
         };
@@ -485,15 +485,15 @@ public machine lsp_collect_natural_loop(
         epoch: u32,
         in_loop_mark: @mutable [u32],
         worklist: @mutable [u64],
-        ordered_out: @mutable [u64],
+        ordered_output: @mutable [u64],
         next_top: u64,
-        ordered_len: u64
+        ordered_length: u64
     ) -> u64
-        requires node < num_blocks && num_blocks <= in_loop_mark.length && num_blocks <= ordered_out.length && ordered_len < ordered_out.length
+        requires node < num_blocks && num_blocks <= in_loop_mark.length && num_blocks <= ordered_output.length && ordered_length < ordered_output.length
     {
         in_loop_mark[node] = epoch;
-        ordered_out[ordered_len] = node;
-        let span: |dp|::DpSpan = |dp|::dp_csr_neighbors(pred_offsets, pred_targets.length, node);
+        ordered_output[ordered_length] = node;
+        let span: |dominators_and_pressure|::DpSpan = |dominators_and_pressure|::dp_csr_neighbors(pred_offsets, pred_targets.length, node);
         push_unmarked_preds(pred_targets, span.start, span.end, num_blocks, epoch, @in_loop_mark[..], worklist, next_top)
     }
 
@@ -504,28 +504,28 @@ public machine lsp_collect_natural_loop(
         epoch: u32,
         in_loop_mark: @mutable [u32],
         worklist: @mutable [u64],
-        ordered_out: @mutable [u64],
-        work_len: u64,
-        ordered_len: u64,
+        ordered_output: @mutable [u64],
+        work_length: u64,
+        ordered_length: u64,
         steps_left: u64
     ) -> u64
         requires num_blocks <= in_loop_mark.length
-            && num_blocks <= ordered_out.length
+            && num_blocks <= ordered_output.length
             && num_blocks < pred_offsets.length
-            && ordered_len >= 1u64
-            && ordered_len <= ordered_out.length
-        ensures result >= 1u64 && result <= ordered_out.length
+            && ordered_length >= 1u64
+            && ordered_length <= ordered_output.length
+        ensures result >= 1u64 && result <= ordered_output.length
         terminates by steps_left
     {
-        let outcome: u64 = match work_len == 0u64 || steps_left == 0u64 {
-            true -> ordered_len,
+        let outcome: u64 = match work_length == 0u64 || steps_left == 0u64 {
+            true -> ordered_length,
             false -> {
-                let next_top: u64 = work_len - 1u64;
+                let next_top: u64 = work_length - 1u64;
                 match next_top < worklist.length {
-                    false -> ordered_len,
+                    false -> ordered_length,
                     true -> {
                         let node: u64 = worklist[next_top];
-                        match node < num_blocks && in_loop_mark[node] != epoch && ordered_len < ordered_out.length {
+                        match node < num_blocks && in_loop_mark[node] != epoch && ordered_length < ordered_output.length {
                             false ->
                                 expand_loop(
                                     num_blocks,
@@ -534,13 +534,13 @@ public machine lsp_collect_natural_loop(
                                     epoch,
                                     in_loop_mark,
                                     worklist,
-                                    ordered_out,
+                                    ordered_output,
                                     next_top,
-                                    ordered_len,
+                                    ordered_length,
                                     steps_left - 1u64
                                 ),
                             true -> {
-                                let pushed_len: u64 = expand_one_node(
+                                let pushed_length: u64 = expand_one_node(
                                     num_blocks,
                                     node,
                                     pred_offsets,
@@ -548,9 +548,9 @@ public machine lsp_collect_natural_loop(
                                     epoch,
                                     in_loop_mark,
                                     worklist,
-                                    ordered_out,
+                                    ordered_output,
                                     next_top,
-                                    ordered_len
+                                    ordered_length
                                 );
                                 expand_loop(
                                     num_blocks,
@@ -559,9 +559,9 @@ public machine lsp_collect_natural_loop(
                                     epoch,
                                     in_loop_mark,
                                     worklist,
-                                    ordered_out,
-                                    pushed_len,
-                                    ordered_len + 1u64,
+                                    ordered_output,
+                                    pushed_length,
+                                    ordered_length + 1u64,
                                     steps_left - 1u64
                                 )
                             }
@@ -575,24 +575,24 @@ public machine lsp_collect_natural_loop(
 
     machine shift_insert(
         buffer: @mutable [u64],
-        pos: u64,
+        position: u64,
         value: u64
     )
-        requires pos < buffer.length
-        terminates by pos
+        requires position < buffer.length
+        terminates by position
     {
-        match pos == 0u64 {
+        match position == 0u64 {
             true -> {
                 buffer[0u64] = value;
             },
             false ->
-                match buffer[pos - 1u64] > value {
+                match buffer[position - 1u64] > value {
                     false -> {
-                        buffer[pos] = value;
+                        buffer[position] = value;
                     },
                     true -> {
-                        buffer[pos] = buffer[pos - 1u64];
-                        shift_insert(buffer, pos - 1u64, value)
+                        buffer[position] = buffer[position - 1u64];
+                        shift_insert(buffer, position - 1u64, value)
                     }
                 }
         };
@@ -601,17 +601,17 @@ public machine lsp_collect_natural_loop(
     machine insertion_sort_u64(
         buffer: @mutable [u64],
         count: u64,
-        idx: u64
+        index: u64
     )
-        requires count <= buffer.length && idx <= count
-        terminates by count - idx
+        requires count <= buffer.length && index <= count
+        terminates by count - index
     {
-        match idx < count {
+        match index < count {
             false -> {},
             true -> {
-                let value: u64 = buffer[idx];
-                shift_insert(buffer, idx, value);
-                insertion_sort_u64(buffer, count, idx + 1u64)
+                let value: u64 = buffer[index];
+                shift_insert(buffer, index, value);
+                insertion_sort_u64(buffer, count, index + 1u64)
             }
         };
     }
@@ -651,43 +651,43 @@ public machine lsp_propagate_ptr_origins(
     machine sweep_edges(
         edges: @[LspPtrEdge],
         origins: @mutable [LspPtrOrigin],
-        idx: u64,
+        index: u64,
         added: u64
     ) -> u64
-        requires idx <= edges.length
-        terminates by edges.length - idx
+        requires index <= edges.length
+        terminates by edges.length - index
     {
-        let outcome: u64 = match idx < edges.length {
+        let outcome: u64 = match index < edges.length {
             false -> added,
             true -> {
-                let edge: LspPtrEdge = edges[idx];
-                let src_idx: u64 = edge.source_vreg as u64;
-                let dst_idx: u64 = edge.dest_vreg as u64;
-                match src_idx < origins.length && dst_idx < origins.length {
-                    false -> sweep_edges(edges, origins, idx + 1u64, added),
+                let edge: LspPtrEdge = edges[index];
+                let source_index: u64 = edge.source_vreg as u64;
+                let destination_index: u64 = edge.dest_vreg as u64;
+                match source_index < origins.length && destination_index < origins.length {
+                    false -> sweep_edges(edges, origins, index + 1u64, added),
                     true -> {
-                        let src_origin: LspPtrOrigin = origins[src_idx];
-                        let dst_origin: LspPtrOrigin = origins[dst_idx];
-                        match src_origin.valid && !dst_origin.valid {
-                            false -> sweep_edges(edges, origins, idx + 1u64, added),
+                        let source_origin: LspPtrOrigin = origins[source_index];
+                        let destination_origin: LspPtrOrigin = origins[destination_index];
+                        match source_origin.valid && !destination_origin.valid {
+                            false -> sweep_edges(edges, origins, index + 1u64, added),
                             true -> {
                                 let delta: u32 = match edge.has_offset {
                                     true -> edge.byte_offset,
                                     false -> 0u32
                                 };
-                                match src_origin.base_offset <= 4294967295u32 - delta {
-                                    false -> sweep_edges(edges, origins, idx + 1u64, added),
+                                match source_origin.base_offset <= 4294967295u32 - delta {
+                                    false -> sweep_edges(edges, origins, index + 1u64, added),
                                     true -> {
-                                        origins[dst_idx] = LspPtrOrigin {
+                                        origins[destination_index] = LspPtrOrigin {
                                             valid: true,
-                                            root_kind: src_origin.root_kind,
-                                            root_id: src_origin.root_id,
-                                            structural_access: src_origin.structural_access,
-                                            base_offset: src_origin.base_offset + delta,
-                                            escaped: src_origin.escaped,
-                                            is_view_place: src_origin.is_view_place
+                                            root_kind: source_origin.root_kind,
+                                            root_id: source_origin.root_id,
+                                            structural_access: source_origin.structural_access,
+                                            base_offset: source_origin.base_offset + delta,
+                                            escaped: source_origin.escaped,
+                                            is_view_place: source_origin.is_view_place
                                         };
-                                        sweep_edges(edges, origins, idx + 1u64, added +| 1u64)
+                                        sweep_edges(edges, origins, index + 1u64, added +| 1u64)
                                     }
                                 }
                             }
@@ -708,31 +708,31 @@ machine lsp_same_root(
 }
 
 machine lsp_candidate_is_eligible(
-    cand: LspCandidate,
+    candidate: LspCandidate,
     architecture: u8,
     direct_call_count: u64
 ) -> bool8 {
-    let root_ok: bool8 = match cand.key.root_kind {
-        1u8 -> !cand.root_escaped && ((cand.key.total_offset as u64) +| (cand.key.width as u64)) <= cand.root_slot_size,
+    let root_ok: bool8 = match candidate.key.root_kind {
+        1u8 -> !candidate.root_escaped && ((candidate.key.total_offset as u64) +| (candidate.key.width as u64)) <= candidate.root_slot_size,
         2u8 ->
-            !cand.root_is_view_place && (cand.key.structural_access == LSP_ACCESS_MUTABLE_BORROW || cand.key.structural_access == LSP_ACCESS_OWNED)
-                && !cand.root_escaped,
+            !candidate.root_is_view_place && (candidate.key.structural_access == LSP_ACCESS_MUTABLE_BORROW || candidate.key.structural_access == LSP_ACCESS_OWNED)
+                && !candidate.root_escaped,
         _ -> false
     };
     let min_accesses: u64 = 2u64 *| (direct_call_count +| 1u64);
-    let total_accesses: u64 = cand.load_count +| cand.store_count;
-    !cand.disqualified && root_ok && lsp_offset_fits_scalar_encoding(architecture, cand.key.total_offset, cand.key.width) && cand.store_count > 0u64
-        && total_accesses >= min_accesses && cand.load_row_ok && cand.store_row_ok
+    let total_accesses: u64 = candidate.load_count +| candidate.store_count;
+    !candidate.disqualified && root_ok && lsp_offset_fits_scalar_encoding(architecture, candidate.key.total_offset, candidate.key.width) && candidate.store_count > 0u64
+        && total_accesses >= min_accesses && candidate.load_row_ok && candidate.store_row_ok
 }
 
 machine lsp_candidate_better(
     candidate: LspCandidate,
     current: LspCandidate
 ) -> bool8 {
-    let cand_total: u64 = candidate.load_count +| candidate.store_count;
-    let cur_total: u64 = current.load_count +| current.store_count;
-    let outcome: bool8 = match cand_total != cur_total {
-        true -> cand_total > cur_total,
+    let candidate_total: u64 = candidate.load_count +| candidate.store_count;
+    let current_total: u64 = current.load_count +| current.store_count;
+    let outcome: bool8 = match candidate_total != current_total {
+        true -> candidate_total > current_total,
         false ->
             match candidate.key.total_offset != current.key.total_offset {
                 true -> candidate.key.total_offset < current.key.total_offset,
@@ -811,16 +811,16 @@ public machine lsp_select_viable_candidates(
     machine clear_flags(
         flags: @mutable [bool8],
         count: u64,
-        idx: u64
+        index: u64
     )
-        requires count <= flags.length && idx <= count
-        terminates by count - idx
+        requires count <= flags.length && index <= count
+        terminates by count - index
     {
-        match idx < count {
+        match index < count {
             false -> {},
             true -> {
-                flags[idx] = false;
-                clear_flags(flags, count, idx + 1u64)
+                flags[index] = false;
+                clear_flags(flags, count, index + 1u64)
             }
         };
     }
@@ -829,25 +829,25 @@ public machine lsp_select_viable_candidates(
         candidates: @[LspCandidate],
         count: u64,
         overlapping: @mutable [bool8],
-        left_idx: u64,
-        right_idx: u64
+        left_index: u64,
+        right_index: u64
     )
-        requires count <= candidates.length && count <= overlapping.length && left_idx < count && right_idx <= count
-        terminates by count - right_idx
+        requires count <= candidates.length && count <= overlapping.length && left_index < count && right_index <= count
+        terminates by count - right_index
     {
-        match right_idx < count {
+        match right_index < count {
             false -> {},
             true -> {
-                let left: LspCandidate = candidates[left_idx];
-                let right: LspCandidate = candidates[right_idx];
+                let left: LspCandidate = candidates[left_index];
+                let right: LspCandidate = candidates[right_index];
                 match lsp_same_root(left.key, right.key) && lsp_ranges_overlap(left.key.total_offset, left.key.width, right.key.total_offset, right.key.width) {
                     true -> {
-                        overlapping[left_idx] = true;
-                        overlapping[right_idx] = true;
+                        overlapping[left_index] = true;
+                        overlapping[right_index] = true;
                     },
                     false -> {}
                 };
-                mark_overlaps_inner(candidates, count, overlapping, left_idx, right_idx + 1u64)
+                mark_overlaps_inner(candidates, count, overlapping, left_index, right_index + 1u64)
             }
         };
     }
@@ -856,16 +856,16 @@ public machine lsp_select_viable_candidates(
         candidates: @[LspCandidate],
         count: u64,
         overlapping: @mutable [bool8],
-        left_idx: u64
+        left_index: u64
     )
-        requires count <= candidates.length && count <= overlapping.length && left_idx <= count
-        terminates by count - left_idx
+        requires count <= candidates.length && count <= overlapping.length && left_index <= count
+        terminates by count - left_index
     {
-        match left_idx < count {
+        match left_index < count {
             false -> {},
             true -> {
-                mark_overlaps_inner(candidates, count, overlapping, left_idx, left_idx + 1u64);
-                mark_overlaps_outer(candidates, count, overlapping, left_idx + 1u64)
+                mark_overlaps_inner(candidates, count, overlapping, left_index, left_index + 1u64);
+                mark_overlaps_outer(candidates, count, overlapping, left_index + 1u64)
             }
         };
     }
@@ -876,22 +876,22 @@ public machine lsp_select_viable_candidates(
         overlapping: @[bool8],
         architecture: u8,
         direct_call_count: u64,
-        out_indices: @mutable [u64],
-        idx: u64,
-        write_len: u64
+        output_indices: @mutable [u64],
+        index: u64,
+        write_length: u64
     ) -> u64
-        requires count <= candidates.length && count <= overlapping.length && count <= out_indices.length && idx <= count && write_len <= idx
+        requires count <= candidates.length && count <= overlapping.length && count <= output_indices.length && index <= count && write_length <= index
         ensures result <= count
-        terminates by count - idx
+        terminates by count - index
     {
-        let outcome: u64 = match idx < count {
-            false -> write_len,
+        let outcome: u64 = match index < count {
+            false -> write_length,
             true ->
-                match !overlapping[idx] && lsp_candidate_is_eligible(candidates[idx], architecture, direct_call_count) {
-                    false -> collect_viable(candidates, count, overlapping, architecture, direct_call_count, out_indices, idx + 1u64, write_len),
+                match !overlapping[index] && lsp_candidate_is_eligible(candidates[index], architecture, direct_call_count) {
+                    false -> collect_viable(candidates, count, overlapping, architecture, direct_call_count, output_indices, index + 1u64, write_length),
                     true -> {
-                        out_indices[write_len] = idx;
-                        collect_viable(candidates, count, overlapping, architecture, direct_call_count, out_indices, idx + 1u64, write_len + 1u64)
+                        output_indices[write_length] = index;
+                        collect_viable(candidates, count, overlapping, architecture, direct_call_count, output_indices, index + 1u64, write_length + 1u64)
                     }
                 }
         };
@@ -901,25 +901,25 @@ public machine lsp_select_viable_candidates(
     machine shift_index(
         candidates: @[LspCandidate],
         indices: @mutable [u64],
-        pos: u64,
-        cand_idx: u64
+        position: u64,
+        candidate_index: u64
     )
-        requires pos < indices.length && cand_idx < candidates.length
-        terminates by pos
+        requires position < indices.length && candidate_index < candidates.length
+        terminates by position
     {
-        match pos == 0u64 {
+        match position == 0u64 {
             true -> {
-                indices[0u64] = cand_idx;
+                indices[0u64] = candidate_index;
             },
             false -> {
-                let prev_idx: u64 = indices[pos - 1u64];
-                match prev_idx < candidates.length && lsp_candidate_better(candidates[cand_idx], candidates[prev_idx]) {
+                let previous_index: u64 = indices[position - 1u64];
+                match previous_index < candidates.length && lsp_candidate_better(candidates[candidate_index], candidates[previous_index]) {
                     false -> {
-                        indices[pos] = cand_idx;
+                        indices[position] = candidate_index;
                     },
                     true -> {
-                        indices[pos] = prev_idx;
-                        shift_index(candidates, indices, pos - 1u64, cand_idx)
+                        indices[position] = previous_index;
+                        shift_index(candidates, indices, position - 1u64, candidate_index)
                     }
                 }
             }
@@ -930,22 +930,22 @@ public machine lsp_select_viable_candidates(
         candidates: @[LspCandidate],
         indices: @mutable [u64],
         count: u64,
-        idx: u64
+        index: u64
     )
-        requires count <= candidates.length && count <= indices.length && idx <= count
-        terminates by count - idx
+        requires count <= candidates.length && count <= indices.length && index <= count
+        terminates by count - index
     {
-        match idx < count {
+        match index < count {
             false -> {},
             true -> {
-                let cand_idx: u64 = indices[idx];
-                match cand_idx < candidates.length {
+                let candidate_index: u64 = indices[index];
+                match candidate_index < candidates.length {
                     true -> {
-                        shift_index(candidates, indices, idx, cand_idx);
+                        shift_index(candidates, indices, index, candidate_index);
                     },
                     false -> {}
                 };
-                sort_indices(candidates, indices, count, idx + 1u64)
+                sort_indices(candidates, indices, count, index + 1u64)
             }
         };
     }

@@ -102,11 +102,11 @@ public machine sort_and_dedup_bindings(
         let tail_count: u64 = heap_len - root_index;
         match tail_count > root_index + 1u64 {
             true -> {
-                let rem_after_left: u64 = tail_count - (root_index + 1u64);
-                let left_child: u64 = heap_len - rem_after_left;
-                let largest_child: u64 = match rem_after_left > 1u64 {
+                let remaining_after_left: u64 = tail_count - (root_index + 1u64);
+                let left_child: u64 = heap_len - remaining_after_left;
+                let largest_child: u64 = match remaining_after_left > 1u64 {
                     true -> {
-                        let right_child: u64 = heap_len - (rem_after_left - 1u64);
+                        let right_child: u64 = heap_len - (remaining_after_left - 1u64);
                         match binding_pair_lt(xs[left_child], xs[right_child]) {
                             true -> right_child,
                             false -> left_child
@@ -326,16 +326,16 @@ public machine advance_binding_closure_step(
 public machine order_selected_provider_roots(
     bindings: @[CallableBoundaryImpl],
     selected_requirements: @[u32],
-    out: @mutable [CallableBoundaryImpl]
+    output: @mutable [CallableBoundaryImpl]
 ) -> SelectedRootOrderResult {
-    let collected: SelectedRootOrderResult = collect_selected(bindings, selected_requirements, out, 0u64, 0u64);
-    let outcome: SelectedRootOrderResult = match !collected.ok || collected.count <= 1u64 || collected.count > out.length {
+    let collected: SelectedRootOrderResult = collect_selected(bindings, selected_requirements, output, 0u64, 0u64);
+    let outcome: SelectedRootOrderResult = match !collected.ok || collected.count <= 1u64 || collected.count > output.length {
         true -> collected,
         false -> {
-            match is_roots_sorted(@out[..], collected.count, 1u64) {
+            match is_roots_sorted(@output[..], collected.count, 1u64) {
                 true -> collected,
                 false -> {
-                    sort_roots_heapsort(out, collected.count);
+                    sort_roots_heapsort(output, collected.count);
                     collected
                 }
             }
@@ -507,11 +507,11 @@ public machine order_selected_provider_roots(
         match tail_count > root_index + 1u64 {
             false -> {},
             true -> {
-                let rem_after_left: u64 = tail_count - (root_index + 1u64);
-                let left_child: u64 = heap_count - rem_after_left;
-                let best_child: u64 = match rem_after_left > 1u64 {
+                let remaining_after_left: u64 = tail_count - (root_index + 1u64);
+                let left_child: u64 = heap_count - remaining_after_left;
+                let best_child: u64 = match remaining_after_left > 1u64 {
                     true -> {
-                        let right_child: u64 = heap_count - (rem_after_left - 1u64);
+                        let right_child: u64 = heap_count - (remaining_after_left - 1u64);
                         match root_lt(rows[left_child], rows[right_child]) {
                             true -> right_child,
                             false -> left_child

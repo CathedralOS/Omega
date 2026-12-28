@@ -693,7 +693,7 @@ mod function_unwind_tests {
         assert!(dense_lookup.fallback.is_none());
 
         // 2. Sparse sorted (> 8 rows) selects zero-alloc DirectSorted.
-        let sparse_ids: Vec<u64> = (1..=12).map(|k| k * 10).collect();
+        let sparse_ids: Vec<u64> = (1..=12).map(|machine_index| machine_index * 10).collect();
         let sparse = make_function_locations(&sparse_ids);
         let mut sparse_lookup = ObjectFunctionLookup::new(&sparse);
         for (idx, &id) in sparse_ids.iter().enumerate() {
@@ -712,8 +712,8 @@ mod function_unwind_tests {
         let mut small = make_function_locations(&[30, 10, 20, 10]);
         small[3].text_offset = 777;
         let mut small_lookup = ObjectFunctionLookup::new(&small);
-        let first_10 = small_lookup.find(MachineId::new(10).unwrap()).unwrap();
-        assert_eq!(first_10.text_offset, 64);
+        let first_machine_10 = small_lookup.find(MachineId::new(10).unwrap()).unwrap();
+        assert_eq!(first_machine_10.text_offset, 64);
         assert!(matches!(
             small_lookup.fallback,
             Some(ObjectFunctionFallback::SmallLinear)
@@ -721,7 +721,10 @@ mod function_unwind_tests {
         assert!(small_lookup.find(MachineId::new(25).unwrap()).is_none());
 
         // 4. Large unsorted (> 8 rows) selects SortedIndex and preserves first-match order.
-        let mut large_ids: Vec<u64> = (1..=12).map(|k| k * 13).rev().collect();
+        let mut large_ids: Vec<u64> = (1..=12)
+            .map(|machine_index| machine_index * 13)
+            .rev()
+            .collect();
         large_ids.push(39);
         let mut large = make_function_locations(&large_ids);
         large[12].text_offset = 999;

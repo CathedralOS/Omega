@@ -10,9 +10,9 @@
 // - `rearrangement.omg`: algebraic rearrangement rules for equality proofs.
 // - `declarations_and_search_test.omg`, `equality_test.omg`: Psi + native verification suites.
 
-use abstraction.omg as abs;
-use declarations.omg as ds;
-use product_identity.omg as pi;
+use abstraction.omg;
+use declarations.omg;
+use product_identity.omg;
 use rearrangement.omg as rear;
 use search.omg;
 
@@ -20,83 +20,90 @@ use search.omg;
 public machine equality_preorder_weight(
     tree_depth: u64
 ) -> u64
-    requires tree_depth <= |abs|::MAX_TREE_DEPTH
-    ensures result >= 1u64 {
-    |abs|::preorder_weight(tree_depth)
+    requires tree_depth <= |abstraction|::MAX_TREE_DEPTH
+    ensures result >= 1u64
+{
+    |abstraction|::preorder_weight(tree_depth)
 }
 
 public machine equality_structurally_equal_shifted_with_scratch(
-    nodes: @[|abs|::TermNode],
+    nodes: @[|abstraction|::TermNode],
     byte_length: u64,
     target: u64,
     focus: u64,
     depth: u64,
-    stack: @mutable [|abs|::EqPair]
+    stack: @mutable [|abstraction|::EqPair]
 ) -> bool8
-    requires byte_length <= nodes.length {
-    |abs|::structurally_equal_shifted_with_scratch(nodes, byte_length, target, focus, depth, stack)
+    requires byte_length <= nodes.length
+{
+    |abstraction|::structurally_equal_shifted_with_scratch(nodes, byte_length, target, focus, depth, stack)
 }
 
 public machine equality_operands_of_with_scratch(
-    nodes: @[|abs|::TermNode],
+    nodes: @[|abstraction|::TermNode],
     byte_length: u64,
     operation: u64,
     term: u64,
-    eq_stack: @mutable [|abs|::EqPair]
-) -> |abs|::BinaryOperands
-    requires byte_length <= nodes.length {
-    |abs|::operands_of_with_scratch(nodes, byte_length, operation, term, eq_stack)
+    eq_stack: @mutable [|abstraction|::EqPair]
+) -> |abstraction|::BinaryOperands
+    requires byte_length <= nodes.length
+{
+    |abstraction|::operands_of_with_scratch(nodes, byte_length, operation, term, eq_stack)
 }
 
 public machine equality_term_size_with_scratch(
-    nodes: @[|abs|::TermNode],
+    nodes: @[|abstraction|::TermNode],
     byte_length: u64,
     root: u64,
-    stack: @mutable [|abs|::DepthNode]
+    stack: @mutable [|abstraction|::DepthNode]
 ) -> u64
-    requires byte_length <= nodes.length {
-    |abs|::term_size_with_scratch(nodes, byte_length, root, stack)
+    requires byte_length <= nodes.length
+{
+    |abstraction|::term_size_with_scratch(nodes, byte_length, root, stack)
 }
 
 public machine equality_mentions_with_scratch(
-    nodes: @[|abs|::TermNode],
+    nodes: @[|abstraction|::TermNode],
     byte_length: u64,
     needle: u64,
     root: u64,
-    stack: @mutable [|abs|::DepthNode],
-    eq_stack: @mutable [|abs|::EqPair],
+    stack: @mutable [|abstraction|::DepthNode],
+    eq_stack: @mutable [|abstraction|::EqPair],
     visited: @mutable [bool8]
 ) -> bool8
-    requires byte_length <= nodes.length {
-    |abs|::mentions_with_scratch(nodes, byte_length, needle, root, stack, eq_stack, visited)
+    requires byte_length <= nodes.length
+{
+    |abstraction|::mentions_with_scratch(nodes, byte_length, needle, root, stack, eq_stack, visited)
 }
 
 public machine equality_shift_term_with_scratch(
-    nodes: @mutable [|abs|::TermNode],
+    nodes: @mutable [|abstraction|::TermNode],
     byte_length: u64,
     term: u64,
     cutoff: u64,
     delta: u64,
-    stack: @mutable [|abs|::WalkFrame],
+    stack: @mutable [|abstraction|::WalkFrame],
     results: @mutable [u64]
-) -> |abs|::ArenaWriteResult
+) -> |abstraction|::ArenaWriteResult
     requires byte_length <= nodes.length
     requires delta <= 4611686018427387903u64
-    requires cutoff <= 4611686018427387903u64 {
-    |abs|::shift_term_with_scratch(nodes, byte_length, term, cutoff, delta, stack, results)
+    requires cutoff <= 4611686018427387903u64
+{
+    |abstraction|::shift_term_with_scratch(nodes, byte_length, term, cutoff, delta, stack, results)
 }
 
 public machine equality_abstracted_with_scratch(
-    nodes: @mutable [|abs|::TermNode],
+    nodes: @mutable [|abstraction|::TermNode],
     byte_length: u64,
     term: u64,
     target: u64,
-    stack: @mutable [|abs|::WalkFrame],
+    stack: @mutable [|abstraction|::WalkFrame],
     results: @mutable [u64],
-    eq_stack: @mutable [|abs|::EqPair]
-) -> |abs|::ArenaWriteResult
-    requires byte_length <= nodes.length {
-    |abs|::abstracted_with_scratch(nodes, byte_length, term, target, stack, results, eq_stack)
+    eq_stack: @mutable [|abstraction|::EqPair]
+) -> |abstraction|::ArenaWriteResult
+    requires byte_length <= nodes.length
+{
+    |abstraction|::abstracted_with_scratch(nodes, byte_length, term, target, stack, results, eq_stack)
 }
 
 // 2. rearrangement.omg
@@ -108,7 +115,7 @@ public machine equality_summands_within_budget(
 }
 
 public machine equality_count_summands_with_scratch(
-    nodes: @[|abs|::TermNode],
+    nodes: @[|abstraction|::TermNode],
     byte_length: u64,
     outer_op: u64,
     inner_op: u64,
@@ -116,9 +123,10 @@ public machine equality_count_summands_with_scratch(
     root: u64,
     stack_scratch: @mutable [|rear|::SummandFrame],
     results_scratch: @mutable [u64],
-    eq_stack: @mutable [|abs|::EqPair]
+    eq_stack: @mutable [|abstraction|::EqPair]
 ) -> |rear|::SummandCountResult
-    requires byte_length <= nodes.length {
+    requires byte_length <= nodes.length
+{
     |rear|::count_summands_with_scratch(nodes, byte_length, outer_op, inner_op, expands_mode, root, stack_scratch, results_scratch, eq_stack)
 }
 
@@ -129,21 +137,23 @@ public machine equality_build_expansion_attempts_with_scratch(
     one_way_scratch: @mutable [u64],
     dirs_scratch: @mutable [u64]
 ) -> |rear|::ExpansionAttemptsResult
-    requires offsets_out.length >= 2u64 {
+    requires offsets_out.length >= 2u64
+{
     |rear|::build_expansion_attempts_with_scratch(dists, offsets_out, entries_out, one_way_scratch, dirs_scratch)
 }
 
 public machine equality_canonicalize_ac_operands_with_scratch(
-    nodes: @mutable [|abs|::TermNode],
+    nodes: @mutable [|abstraction|::TermNode],
     byte_length: u64,
     operation: u64,
     has_commutes: bool8,
     root: u64,
     operands_out: @mutable [u64],
     stack_scratch: @mutable [|rear|::FlattenFrame],
-    eq_stack: @mutable [|abs|::EqPair]
+    eq_stack: @mutable [|abstraction|::EqPair]
 ) -> |rear|::AcCanonicalResult
-    requires byte_length <= nodes.length {
+    requires byte_length <= nodes.length
+{
     |rear|::canonicalize_ac_operands_with_scratch(nodes, byte_length, operation, has_commutes, root, operands_out, stack_scratch, eq_stack)
 }
 
@@ -151,40 +161,41 @@ public machine equality_canonicalize_ac_operands_with_scratch(
 public machine equality_map_core_error(
     core_error: u8
 ) -> u8 {
-    |ds|::map_core_error_to_search_status(core_error)
+    |declarations|::map_core_error_to_search_status(core_error)
 }
 
 public machine equality_classify_declaration_refusal(
     error_code: u8
 ) -> u8 {
-    |ds|::classify_declaration_refusal(error_code)
+    |declarations|::classify_declaration_refusal(error_code)
 }
 
 public machine equality_validate_and_instantiate_law_citation_slice(
-    nodes: @mutable [|abs|::TermNode],
+    nodes: @mutable [|abstraction|::TermNode],
     node_count: u64,
     has_scalar_identities: bool8,
     original_left: u64,
     original_right: u64,
     actual_left: u64,
     actual_right: u64,
-    original_values: @[|ds|::ClauseValueSpec],
+    original_values: @[|declarations|::ClauseValueSpec],
     original_value_count: u64,
-    actual_values: @[|ds|::ClauseValueSpec],
+    actual_values: @[|declarations|::ClauseValueSpec],
     actual_value_count: u64,
-    binders: @[|ds|::LawBinderSpec],
+    binders: @[|declarations|::LawBinderSpec],
     binder_count: u64,
     law_handle: u64,
     instantiated_arguments_out: @mutable [u64],
     bound_flags: @mutable [bool8]
-) -> |ds|::LawCitationResult
+) -> |declarations|::LawCitationResult
     requires node_count <= nodes.length
     requires original_value_count <= original_values.length
     requires actual_value_count <= actual_values.length
     requires binder_count <= binders.length
     requires binder_count <= instantiated_arguments_out.length
-    ensures result.next_node_count <= nodes.length {
-    |ds|::validate_and_instantiate_law_citation_slice(
+    ensures result.next_node_count <= nodes.length
+{
+    |declarations|::validate_and_instantiate_law_citation_slice(
         nodes,
         node_count,
         has_scalar_identities,
@@ -205,93 +216,99 @@ public machine equality_validate_and_instantiate_law_citation_slice(
 }
 
 public machine equality_collect_connected_scalar_equalities_slice(
-    premises: @[|ds|::ScalarEqualityPremise],
+    premises: @[|declarations|::ScalarEqualityPremise],
     premise_count: u64,
     connected_terms: @mutable [u64],
     initial_connected_count: u64,
     admitted_rows_out: @mutable [u64],
     used_flags: @mutable [bool8]
-) -> |ds|::ScalarClosureResult
+) -> |declarations|::ScalarClosureResult
     requires premise_count <= premises.length
-    requires initial_connected_count <= connected_terms.length {
-    |ds|::collect_connected_scalar_equalities_slice(premises, premise_count, connected_terms, initial_connected_count, admitted_rows_out, used_flags)
+    requires initial_connected_count <= connected_terms.length
+{
+    |declarations|::collect_connected_scalar_equalities_slice(premises, premise_count, connected_terms, initial_connected_count, admitted_rows_out, used_flags)
 }
 
 public machine equality_compare_term_order_slice(
-    nodes: @[|abs|::TermNode],
+    nodes: @[|abstraction|::TermNode],
     node_count: u64,
     left_term: u64,
     right_term: u64,
-    stack: @mutable [|ds|::OrderPair]
+    stack: @mutable [|declarations|::OrderPair]
 ) -> u8
-    requires node_count <= nodes.length {
+    requires node_count <= nodes.length
+{
     |search|::compare_term_order_slice(nodes, node_count, left_term, right_term, stack)
 }
 
 public machine equality_is_larger_term_slice(
-    nodes: @[|abs|::TermNode],
+    nodes: @[|abstraction|::TermNode],
     node_count: u64,
     left_term: u64,
     right_term: u64,
-    stack: @mutable [|ds|::OrderPair]
+    stack: @mutable [|declarations|::OrderPair]
 ) -> bool8
-    requires node_count <= nodes.length {
+    requires node_count <= nodes.length
+{
     |search|::is_larger_term_slice(nodes, node_count, left_term, right_term, stack)
 }
 
 public machine equality_find_first_rewrite_slice(
-    nodes: @[|abs|::TermNode],
+    nodes: @[|abstraction|::TermNode],
     node_count: u64,
-    rules: @[|ds|::EqualityRule],
+    rules: @[|declarations|::EqualityRule],
     rule_count: u64,
     root_term: u64,
     slots_out: @mutable [u8],
-    stack: @mutable [|ds|::RewriteWalkFrame]
-) -> |ds|::RewriteMatch
+    stack: @mutable [|declarations|::RewriteWalkFrame]
+) -> |declarations|::RewriteMatch
     requires node_count <= nodes.length
-    requires rule_count <= rules.length {
+    requires rule_count <= rules.length
+{
     |search|::find_first_rewrite_slice(nodes, node_count, rules, rule_count, root_term, slots_out, stack)
 }
 
 public machine equality_apply_slot_rewrite_slice(
-    nodes: @mutable [|abs|::TermNode],
+    nodes: @mutable [|abstraction|::TermNode],
     node_count: u64,
     root_term: u64,
     slots: @[u8],
     slot_count: u64,
     replacement: u64,
-    path: @mutable [|ds|::SurroundingFrame]
-) -> |abs|::ArenaWriteResult
+    path: @mutable [|declarations|::SurroundingFrame]
+) -> |abstraction|::ArenaWriteResult
     requires node_count <= nodes.length
     requires slot_count <= slots.length
-    ensures result.next_len <= nodes.length {
+    ensures result.next_len <= nodes.length
+{
     |search|::apply_slot_rewrite_slice(nodes, node_count, root_term, slots, slot_count, replacement, path)
 }
 
 public machine equality_search_equality_bounded_slice(
-    nodes: @mutable [|abs|::TermNode],
+    nodes: @mutable [|abstraction|::TermNode],
     node_count: u64,
     carrier: u64,
     left_term: u64,
     right_term: u64,
-    citations: @[|ds|::EqualityRule],
+    citations: @[|declarations|::EqualityRule],
     citation_count: u64,
-    licenses: @[|ds|::OperationLicense],
+    licenses: @[|declarations|::OperationLicense],
     license_count: u64,
     search_steps: u64,
-    usable_rules: @mutable [|ds|::EqualityRule],
-    left_reached: @mutable [|ds|::ReachedEntry],
-    right_reached: @mutable [|ds|::ReachedEntry],
-    waiting: @mutable [|ds|::WaitingEntry],
-    walk_stack: @mutable [|ds|::SubtermWalkFrame],
-    path: @mutable [|ds|::SurroundingFrame],
+    usable_rules: @mutable [|declarations|::EqualityRule],
+    left_reached: @mutable [|declarations|::ReachedEntry],
+    right_reached: @mutable [|declarations|::ReachedEntry],
+    waiting: @mutable [|declarations|::WaitingEntry],
+    walk_stack: @mutable [|declarations|::SubtermWalkFrame],
+    path: @mutable [|declarations|::SurroundingFrame],
     operands_buffer: @mutable [u64],
     max_frontier_pops: u64
-) -> |ds|::EqualitySearchResult
+) -> |declarations|::EqualitySearchResult
     requires node_count <= nodes.length
     requires citation_count <= citations.length
     requires license_count <= licenses.length
-    ensures result.next_node_count <= nodes.length {
+    ensures result.next_node_count <= nodes.length
+{
     |search|::search_equality_bounded_slice(
         nodes,
         node_count,
@@ -315,25 +332,26 @@ public machine equality_search_equality_bounded_slice(
 }
 
 public machine equality_settle_term_with_rules_slice(
-    nodes: @mutable [|abs|::TermNode],
+    nodes: @mutable [|abstraction|::TermNode],
     node_count: u64,
-    rules: @[|ds|::EqualityRule],
+    rules: @[|declarations|::EqualityRule],
     rule_count: u64,
-    licenses: @[|ds|::OperationLicense],
+    licenses: @[|declarations|::OperationLicense],
     license_count: u64,
     start_term: u64,
     remaining_steps: u64,
     arena_ceiling: u64,
     slots_buffer: @mutable [u8],
-    walk_stack: @mutable [|ds|::RewriteWalkFrame],
-    path: @mutable [|ds|::SurroundingFrame],
+    walk_stack: @mutable [|declarations|::RewriteWalkFrame],
+    path: @mutable [|declarations|::SurroundingFrame],
     operands_buffer: @mutable [u64]
-) -> |ds|::EqualitySearchResult
+) -> |declarations|::EqualitySearchResult
     requires node_count <= nodes.length
     requires rule_count <= rules.length
     requires license_count <= licenses.length
     ensures result.next_node_count <= nodes.length
-    ensures result.remaining_steps <= remaining_steps {
+    ensures result.remaining_steps <= remaining_steps
+{
     |search|::settle_term_with_rules_slice(
         nodes,
         node_count,
@@ -352,28 +370,29 @@ public machine equality_settle_term_with_rules_slice(
 }
 
 public machine equality_complete_equality_bounded_slice(
-    nodes: @mutable [|abs|::TermNode],
+    nodes: @mutable [|abstraction|::TermNode],
     node_count: u64,
     carrier: u64,
     left_term: u64,
     right_term: u64,
-    stated: @[|ds|::EqualityRule],
+    stated: @[|declarations|::EqualityRule],
     stated_count: u64,
-    licenses: @[|ds|::OperationLicense],
+    licenses: @[|declarations|::OperationLicense],
     license_count: u64,
     search_steps: u64,
-    queue: @mutable [|ds|::EqualityRule],
-    rules: @mutable [|ds|::EqualityRule],
+    queue: @mutable [|declarations|::EqualityRule],
+    rules: @mutable [|declarations|::EqualityRule],
     slots_buffer: @mutable [u8],
-    walk_stack: @mutable [|ds|::RewriteWalkFrame],
-    path: @mutable [|ds|::SurroundingFrame],
-    order_stack: @mutable [|ds|::OrderPair],
+    walk_stack: @mutable [|declarations|::RewriteWalkFrame],
+    path: @mutable [|declarations|::SurroundingFrame],
+    order_stack: @mutable [|declarations|::OrderPair],
     operands_buffer: @mutable [u64]
-) -> |ds|::EqualitySearchResult
+) -> |declarations|::EqualitySearchResult
     requires node_count <= nodes.length
     requires stated_count <= stated.length
     requires license_count <= licenses.length
-    ensures result.next_node_count <= nodes.length {
+    ensures result.next_node_count <= nodes.length
+{
     |search|::complete_equality_bounded_slice(
         nodes,
         node_count,
@@ -396,14 +415,14 @@ public machine equality_complete_equality_bounded_slice(
 }
 
 public machine equality_prove_equality_licensed_slice(
-    nodes: @mutable [|abs|::TermNode],
+    nodes: @mutable [|abstraction|::TermNode],
     node_count: u64,
     carrier: u64,
     left_term: u64,
     right_term: u64,
-    citations: @[|ds|::EqualityRule],
+    citations: @[|declarations|::EqualityRule],
     citation_count: u64,
-    licenses: @[|ds|::OperationLicense],
+    licenses: @[|declarations|::OperationLicense],
     license_count: u64,
     distributions: @[|rear|::DistributionLaw],
     distribution_count: u64,
@@ -413,12 +432,13 @@ public machine equality_prove_equality_licensed_slice(
     entries: @mutable [u64],
     one_way_scratch: @mutable [u64],
     dirs_scratch: @mutable [u64]
-) -> |ds|::EqualitySearchResult
+) -> |declarations|::EqualitySearchResult
     requires node_count <= nodes.length
     requires citation_count <= citations.length
     requires license_count <= licenses.length
     requires distribution_count <= distributions.length
-    ensures result.next_node_count <= nodes.length {
+    ensures result.next_node_count <= nodes.length
+{
     |search|::prove_equality_licensed_slice(
         nodes,
         node_count,
@@ -441,30 +461,30 @@ public machine equality_prove_equality_licensed_slice(
 }
 
 public machine equality_prove_identity_with_decomposition_slice(
-    nodes: @mutable [|abs|::TermNode],
+    nodes: @mutable [|abstraction|::TermNode],
     node_count: u64,
-    carrier: |ds|::FieldCarrierSpec,
+    carrier: |declarations|::FieldCarrierSpec,
     carrier_term: u64,
     boolean_carrier: u64,
     left_term: u64,
     right_term: u64,
-    citations: @[|ds|::EqualityRule],
+    citations: @[|declarations|::EqualityRule],
     citation_count: u64,
-    licenses: @[|ds|::OperationLicense],
+    licenses: @[|declarations|::OperationLicense],
     license_count: u64,
-    records: @[|ds|::ProductRecordSpec],
+    records: @[|declarations|::ProductRecordSpec],
     record_count: u64,
-    fields: @[|ds|::ProductFieldSpec],
+    fields: @[|declarations|::ProductFieldSpec],
     total_field_count: u64,
-    sums: @[|ds|::FiniteSumSpec],
+    sums: @[|declarations|::FiniteSumSpec],
     sum_count: u64,
-    sum_cases: @[|ds|::FiniteSumCaseSpec],
+    sum_cases: @[|declarations|::FiniteSumCaseSpec],
     total_sum_case_count: u64,
     search_steps: u64,
     unproved_field_path_out: @mutable [u64],
-    stack: @mutable [|ds|::ProductDecomposeFrame],
+    stack: @mutable [|declarations|::ProductDecomposeFrame],
     max_stack_steps: u64
-) -> |ds|::IdentityProveResult
+) -> |declarations|::IdentityProveResult
     requires node_count <= nodes.length
     requires citation_count <= citations.length
     requires license_count <= licenses.length
@@ -472,8 +492,9 @@ public machine equality_prove_identity_with_decomposition_slice(
     requires total_field_count <= fields.length
     requires sum_count <= sums.length
     requires total_sum_case_count <= sum_cases.length
-    ensures result.next_node_count <= nodes.length {
-    |pi|::prove_identity_with_decomposition_slice(
+    ensures result.next_node_count <= nodes.length
+{
+    |product_identity|::prove_identity_with_decomposition_slice(
         nodes,
         node_count,
         carrier,

@@ -1,4 +1,4 @@
-use capture_and_syscalls.omg as cas;
+use capture_and_syscalls.omg;
 
 public trait CaptureAndSyscallsTests {
     machine run()
@@ -7,12 +7,12 @@ public trait CaptureAndSyscallsTests {
 }
 
 machine require_true(
-    cond: bool8
+    condition: bool8
 )
     crashes? Trap
     reaches none
 {
-    transition cond {
+    transition condition {
         true -> pass(),
         _ -> fail()
     }
@@ -35,17 +35,17 @@ public machine test_capture_limits_deadlines_and_stream_modes()
     crashes? Trap
     reaches none
 {
-    require_true(|cas|::validate_capture_limits(1000u64, 200u64, 10u64));
-    require_true(!|cas|::validate_capture_limits(0u64, 200u64, 10u64));
-    require_true(!|cas|::validate_capture_limits(1000u64, 0u64, 10u64));
-    require_true(!|cas|::validate_capture_limits(1000u64, 200u64, 0u64));
+    require_true(|capture_and_syscalls|::validate_capture_limits(1000u64, 200u64, 10u64));
+    require_true(!|capture_and_syscalls|::validate_capture_limits(0u64, 200u64, 10u64));
+    require_true(!|capture_and_syscalls|::validate_capture_limits(1000u64, 0u64, 10u64));
+    require_true(!|capture_and_syscalls|::validate_capture_limits(1000u64, 200u64, 0u64));
 
     // Cleanup reserve is min(cleanup_timeout, timeout / 4).
-    require_true(|cas|::compute_execution_budget_ns(1000u64, 500u64) == 750u64);
-    require_true(|cas|::compute_execution_budget_ns(1000u64, 100u64) == 900u64);
+    require_true(|capture_and_syscalls|::compute_execution_budget_ns(1000u64, 500u64) == 750u64);
+    require_true(|capture_and_syscalls|::compute_execution_budget_ns(1000u64, 100u64) == 900u64);
 
     // Strict mode rejects stream overflow; truncating mode drains up to aggregate budget.
-    mutable strict_s: |cas|::StreamCaptureState = |cas|::StreamCaptureState {
+    mutable strict_s: |capture_and_syscalls|::StreamCaptureState = |capture_and_syscalls|::StreamCaptureState {
         captured_bytes: 0u64,
         stream_limit: 16u64,
         aggregate_used: 0u64,
@@ -53,12 +53,12 @@ public machine test_capture_limits_deadlines_and_stream_modes()
         truncate: false,
         truncated: false
     };
-    let s1: |cas|::StreamStepOutcome = |cas|::capture_stream_chunk(@mutable strict_s, 10u64);
-    require_true(s1.code == |cas|::CAPTURE_OK && s1.kept_bytes == 10u64 && strict_s.captured_bytes == 10u64);
-    let s2: |cas|::StreamStepOutcome = |cas|::capture_stream_chunk(@mutable strict_s, 7u64);
-    require_true(s2.code == |cas|::CAPTURE_OVERFLOW);
+    let s1: |capture_and_syscalls|::StreamStepOutcome = |capture_and_syscalls|::capture_stream_chunk(@mutable strict_s, 10u64);
+    require_true(s1.code == |capture_and_syscalls|::CAPTURE_OK && s1.kept_bytes == 10u64 && strict_s.captured_bytes == 10u64);
+    let s2: |capture_and_syscalls|::StreamStepOutcome = |capture_and_syscalls|::capture_stream_chunk(@mutable strict_s, 7u64);
+    require_true(s2.code == |capture_and_syscalls|::CAPTURE_OVERFLOW);
 
-    mutable trunc_s: |cas|::StreamCaptureState = |cas|::StreamCaptureState {
+    mutable trunc_s: |capture_and_syscalls|::StreamCaptureState = |capture_and_syscalls|::StreamCaptureState {
         captured_bytes: 0u64,
         stream_limit: 16u64,
         aggregate_used: 0u64,
@@ -66,15 +66,15 @@ public machine test_capture_limits_deadlines_and_stream_modes()
         truncate: true,
         truncated: false
     };
-    let t1: |cas|::StreamStepOutcome = |cas|::capture_stream_chunk(@mutable trunc_s, 24u64);
-    require_true(t1.code == |cas|::CAPTURE_OK && t1.kept_bytes == 16u64 && trunc_s.truncated && trunc_s.aggregate_used == 24u64);
-    let t2: |cas|::StreamStepOutcome = |cas|::capture_stream_chunk(@mutable trunc_s, 10u64);
-    require_true(t2.code == |cas|::CAPTURE_AGGREGATE_OVERFLOW);
+    let t1: |capture_and_syscalls|::StreamStepOutcome = |capture_and_syscalls|::capture_stream_chunk(@mutable trunc_s, 24u64);
+    require_true(t1.code == |capture_and_syscalls|::CAPTURE_OK && t1.kept_bytes == 16u64 && trunc_s.truncated && trunc_s.aggregate_used == 24u64);
+    let t2: |capture_and_syscalls|::StreamStepOutcome = |capture_and_syscalls|::capture_stream_chunk(@mutable trunc_s, 10u64);
+    require_true(t2.code == |capture_and_syscalls|::CAPTURE_AGGREGATE_OVERFLOW);
 
     // Poll state invariants: complete only when status + input + stdout + stderr all ready.
-    require_true(|cas|::classify_poll_state(100u64, 1000u64, 800u64, true, true, true, true, false) == |cas|::POLL_COMPLETE);
-    require_true(|cas|::classify_poll_state(100u64, 1000u64, 800u64, false, true, true, false, true) == |cas|::POLL_WORKERS_ENDED_EARLY);
-    require_true(|cas|::classify_poll_state(800u64, 1000u64, 800u64, false, true, true, false, false) == |cas|::POLL_TIMED_OUT);
+    require_true(|capture_and_syscalls|::classify_poll_state(100u64, 1000u64, 800u64, true, true, true, true, false) == |capture_and_syscalls|::POLL_COMPLETE);
+    require_true(|capture_and_syscalls|::classify_poll_state(100u64, 1000u64, 800u64, false, true, true, false, true) == |capture_and_syscalls|::POLL_WORKERS_ENDED_EARLY);
+    require_true(|capture_and_syscalls|::classify_poll_state(800u64, 1000u64, 800u64, false, true, true, false, false) == |capture_and_syscalls|::POLL_TIMED_OUT);
 }
 
 public machine test_seccomp_policy_and_descriptor_closure()
@@ -82,26 +82,41 @@ public machine test_seccomp_policy_and_descriptor_closure()
     crashes? Trap
     reaches none
 {
-    require_true(!|cas|::purpose_requires_seccomp(|cas|::PURPOSE_NATIVE_TEST));
-    require_true(|cas|::purpose_requires_seccomp(|cas|::PURPOSE_REVIEWED_PROGRAM));
-    require_true(|cas|::purpose_requires_seccomp(|cas|::PURPOSE_ADMISSION_PROBE));
-    require_true(!|cas|::purpose_uses_synthetic_argv0(|cas|::PURPOSE_NATIVE_TEST));
-    require_true(|cas|::purpose_uses_synthetic_argv0(|cas|::PURPOSE_REVIEWED_PROGRAM));
+    require_true(!|capture_and_syscalls|::purpose_requires_seccomp(|capture_and_syscalls|::PURPOSE_NATIVE_TEST));
+    require_true(|capture_and_syscalls|::purpose_requires_seccomp(|capture_and_syscalls|::PURPOSE_REVIEWED_PROGRAM));
+    require_true(|capture_and_syscalls|::purpose_requires_seccomp(|capture_and_syscalls|::PURPOSE_ADMISSION_PROBE));
+    require_true(!|capture_and_syscalls|::purpose_uses_synthetic_argv0(|capture_and_syscalls|::PURPOSE_NATIVE_TEST));
+    require_true(|capture_and_syscalls|::purpose_uses_synthetic_argv0(|capture_and_syscalls|::PURPOSE_REVIEWED_PROGRAM));
 
     // Seccomp BPF filter: wrong arch -> KILL_PROCESS, allowed nr -> ALLOW, other -> ENOSYS.
     let allowed: [u32; 4] = [0u32, 1u32, 60u32, 231u32];
-    require_true(|cas|::evaluate_seccomp_filter_slice(|cas|::AUDIT_ARCH_X86_64, |cas|::AUDIT_ARCH_AARCH64, @allowed[..], 1u32) == |cas|::SECCOMP_KILL_PROCESS);
-    require_true(|cas|::evaluate_seccomp_filter_slice(|cas|::AUDIT_ARCH_X86_64, |cas|::AUDIT_ARCH_X86_64, @allowed[..], 231u32) == |cas|::SECCOMP_ALLOW);
-    require_true(|cas|::evaluate_seccomp_filter_slice(|cas|::AUDIT_ARCH_X86_64, |cas|::AUDIT_ARCH_X86_64, @allowed[..], 41u32) == |cas|::SECCOMP_ERRNO_ENOSYS);
-    require_true(|cas|::evaluate_seccomp_filter_slice(0x12345678u32, 0x12345678u32, @allowed[..], 231u32) == |cas|::SECCOMP_KILL_PROCESS);
+    require_true(|capture_and_syscalls|::evaluate_seccomp_filter_slice(
+        |capture_and_syscalls|::AUDIT_ARCH_X86_64,
+        |capture_and_syscalls|::AUDIT_ARCH_AARCH64,
+        @allowed[..],
+        1u32
+    ) == |capture_and_syscalls|::SECCOMP_KILL_PROCESS);
+    require_true(|capture_and_syscalls|::evaluate_seccomp_filter_slice(
+        |capture_and_syscalls|::AUDIT_ARCH_X86_64,
+        |capture_and_syscalls|::AUDIT_ARCH_X86_64,
+        @allowed[..],
+        231u32
+    ) == |capture_and_syscalls|::SECCOMP_ALLOW);
+    require_true(|capture_and_syscalls|::evaluate_seccomp_filter_slice(
+        |capture_and_syscalls|::AUDIT_ARCH_X86_64,
+        |capture_and_syscalls|::AUDIT_ARCH_X86_64,
+        @allowed[..],
+        41u32
+    ) == |capture_and_syscalls|::SECCOMP_ERRNO_ENOSYS);
+    require_true(|capture_and_syscalls|::evaluate_seccomp_filter_slice(0x12345678u32, 0x12345678u32, @allowed[..], 231u32) == |capture_and_syscalls|::SECCOMP_KILL_PROCESS);
 
     // Ambient descriptors >= 3 closed unless explicitly retained.
     let retained: [u32; 2] = [5u32, 9u32];
-    require_true(|cas|::descriptor_survives_exec_slice(0u32, @retained[..]));
-    require_true(|cas|::descriptor_survives_exec_slice(2u32, @retained[..]));
-    require_true(!|cas|::descriptor_survives_exec_slice(3u32, @retained[..]));
-    require_true(|cas|::descriptor_survives_exec_slice(5u32, @retained[..]));
-    require_true(!|cas|::descriptor_survives_exec_slice(7u32, @retained[..]));
+    require_true(|capture_and_syscalls|::descriptor_survives_exec_slice(0u32, @retained[..]));
+    require_true(|capture_and_syscalls|::descriptor_survives_exec_slice(2u32, @retained[..]));
+    require_true(!|capture_and_syscalls|::descriptor_survives_exec_slice(3u32, @retained[..]));
+    require_true(|capture_and_syscalls|::descriptor_survives_exec_slice(5u32, @retained[..]));
+    require_true(!|capture_and_syscalls|::descriptor_survives_exec_slice(7u32, @retained[..]));
 }
 
 public machine test_private_root_observations_validation_and_merge()
@@ -110,102 +125,129 @@ public machine test_private_root_observations_validation_and_merge()
     reaches none
 {
     // 1. Single-pass private relative path validation (mirrors observations.rs unit tests).
-    require_true(|cas|::is_valid_private_relative_path("a/b/c"));
-    require_true(|cas|::is_valid_private_relative_path("..."));
-    require_true(!|cas|::is_valid_private_relative_path("/result"));
-    require_true(!|cas|::is_valid_private_relative_path("../result"));
-    require_true(!|cas|::is_valid_private_relative_path("a//b"));
-    require_true(!|cas|::is_valid_private_relative_path("."));
-    require_true(!|cas|::is_valid_private_relative_path(""));
-    require_true(!|cas|::is_valid_private_relative_path("a/"));
-    require_true(!|cas|::is_valid_private_relative_path("a\0b"));
+    require_true(|capture_and_syscalls|::is_valid_private_relative_path("a/b/c"));
+    require_true(|capture_and_syscalls|::is_valid_private_relative_path("..."));
+    require_true(!|capture_and_syscalls|::is_valid_private_relative_path("/result"));
+    require_true(!|capture_and_syscalls|::is_valid_private_relative_path("../result"));
+    require_true(!|capture_and_syscalls|::is_valid_private_relative_path("a//b"));
+    require_true(!|capture_and_syscalls|::is_valid_private_relative_path("."));
+    require_true(!|capture_and_syscalls|::is_valid_private_relative_path(""));
+    require_true(!|capture_and_syscalls|::is_valid_private_relative_path("a/"));
+    require_true(!|capture_and_syscalls|::is_valid_private_relative_path("a\0b"));
 
     // 255-byte segment allowed; 256-byte segment rejected.
     mutable seg255: [u8; 255];
     mutable seg256: [u8; 256];
     fill_a(@mutable seg255[..], 0u64);
     fill_a(@mutable seg256[..], 0u64);
-    require_true(|cas|::is_valid_private_relative_path(@seg255[..]));
-    require_true(!|cas|::is_valid_private_relative_path(@seg256[..]));
+    require_true(|capture_and_syscalls|::is_valid_private_relative_path(@seg255[..]));
+    require_true(!|capture_and_syscalls|::is_valid_private_relative_path(@seg256[..]));
 
     // 2. Seed file cannot also be a parent directory ("a" + "a/b").
     let collide_pool: @[u8] = "aa/b";
-    let collide_files: [|cas|::PrivateFileSlice; 2] = [
-        |cas|::PrivateFileSlice { start: 0u64, len: 1u64 },
-        |cas|::PrivateFileSlice { start: 1u64, len: 3u64 }
+    let collide_files: [|capture_and_syscalls|::PrivateFileSlice; 2] = [
+        |capture_and_syscalls|::PrivateFileSlice { start: 0u64, len: 1u64 },
+        |capture_and_syscalls|::PrivateFileSlice { start: 1u64, len: 3u64 }
     ];
     let collide_lens: [u64; 2] = [0u64, 0u64];
-    require_true(|cas|::validate_sorted_initial_files_contents(collide_pool, @collide_files[..], @collide_lens[..]) == |cas|::OBSERVATION_SETUP_ERR_FILE_IS_PARENT_DIR);
+    require_true(|capture_and_syscalls|::validate_sorted_initial_files_contents(collide_pool, @collide_files[..], @collide_lens[..]) == |capture_and_syscalls|::OBSERVATION_SETUP_ERR_FILE_IS_PARENT_DIR);
 
     // Valid sorted files + 64 MiB capacity boundary.
     // Pool: "dir/in.txt" (0..10), "dir/out.txt" (10..21), "dir/sub/extra.txt" (21..38)
     let ok_pool: @[u8] = "dir/in.txtdir/out.txtdir/sub/extra.txt";
-    let ok_files: [|cas|::PrivateFileSlice; 2] = [
-        |cas|::PrivateFileSlice { start: 0u64, len: 10u64 },
-        |cas|::PrivateFileSlice { start: 10u64, len: 11u64 }
+    let ok_files: [|capture_and_syscalls|::PrivateFileSlice; 2] = [
+        |capture_and_syscalls|::PrivateFileSlice { start: 0u64, len: 10u64 },
+        |capture_and_syscalls|::PrivateFileSlice { start: 10u64, len: 11u64 }
     ];
     let ok_lens: [u64; 2] = [2u64, 4u64];
-    let over_lens: [u64; 2] = [|cas|::PRIVATE_FS_MAX_INITIAL_BYTES, 1u64];
-    require_true(|cas|::validate_sorted_initial_files_contents(ok_pool, @ok_files[..], @ok_lens[..]) == |cas|::OBSERVATION_SETUP_OK);
-    require_true(|cas|::validate_sorted_initial_files_contents(ok_pool, @ok_files[..], @over_lens[..]) == |cas|::OBSERVATION_SETUP_ERR_CAPACITY_EXCEEDED);
+    let over_lens: [u64; 2] = [|capture_and_syscalls|::PRIVATE_FS_MAX_INITIAL_BYTES, 1u64];
+    require_true(|capture_and_syscalls|::validate_sorted_initial_files_contents(ok_pool, @ok_files[..], @ok_lens[..]) == |capture_and_syscalls|::OBSERVATION_SETUP_OK);
+    require_true(|capture_and_syscalls|::validate_sorted_initial_files_contents(ok_pool, @ok_files[..], @over_lens[..]) == |capture_and_syscalls|::OBSERVATION_SETUP_ERR_CAPACITY_EXCEEDED);
 
     // 3. Protected inputs O(F + O) sorted merge marks non-outputs read-only.
-    let ok_outputs: [|cas|::PrivateFileSlice; 2] = [
-        |cas|::PrivateFileSlice { start: 10u64, len: 11u64 },
-        |cas|::PrivateFileSlice { start: 21u64, len: 17u64 }
+    let ok_outputs: [|capture_and_syscalls|::PrivateFileSlice; 2] = [
+        |capture_and_syscalls|::PrivateFileSlice { start: 10u64, len: 11u64 },
+        |capture_and_syscalls|::PrivateFileSlice { start: 21u64, len: 17u64 }
     ];
     mutable ro_flags: [bool8; 2] = [false, false];
-    require_true(|cas|::mark_protected_input_read_only(ok_pool, @ok_files[..], @ok_outputs[..], true, @mutable ro_flags[..]));
+    require_true(|capture_and_syscalls|::mark_protected_input_read_only(ok_pool, @ok_files[..], @ok_outputs[..], true, @mutable ro_flags[..]));
     require_true(ro_flags[0u64] && !ro_flags[1u64]);
-    require_true(|cas|::mark_protected_input_read_only(ok_pool, @ok_files[..], @ok_outputs[..], false, @mutable ro_flags[..]));
+    require_true(|capture_and_syscalls|::mark_protected_input_read_only(ok_pool, @ok_files[..], @ok_outputs[..], false, @mutable ro_flags[..]));
     require_true(!ro_flags[0u64] && !ro_flags[1u64]);
 
     // 4. Collect entry classification & SCM_RIGHTS receive_root validation.
-    require_true(|cas|::classify_collected_output_entry(|cas|::OPENAT2_ERR_NOENT, false, 0u64, 0u64, 100u64).code == |cas|::COLLECT_ENTRY_ABSENT);
-    require_true(|cas|::classify_collected_output_entry(|cas|::OPENAT2_ERR_NOTDIR, false, 0u64, 0u64, 100u64).code == |cas|::COLLECT_ENTRY_ABSENT);
-    require_true(|cas|::classify_collected_output_entry(|cas|::OPENAT2_ERR_NONE, false, 10u64, 10u64, 100u64).code == |cas|::COLLECT_ENTRY_ERR_NOT_REGULAR);
-    let c_ok: |cas|::CollectEntryResult = |cas|::classify_collected_output_entry(|cas|::OPENAT2_ERR_NONE, true, 40u64, 40u64, 100u64);
-    require_true(c_ok.code == |cas|::COLLECT_ENTRY_OK && c_ok.remaining_budget == 60u64);
-    let c_over: |cas|::CollectEntryResult = |cas|::classify_collected_output_entry(|cas|::OPENAT2_ERR_NONE, true, 61u64, 61u64, c_ok.remaining_budget);
-    require_true(c_over.code == |cas|::COLLECT_ENTRY_ERR_ALLOWANCE_EXCEEDED && c_over.remaining_budget == 60u64);
+    require_true(|capture_and_syscalls|::classify_collected_output_entry(|capture_and_syscalls|::OPENAT2_ERR_NOENT, false, 0u64, 0u64, 100u64).code == |capture_and_syscalls|::COLLECT_ENTRY_ABSENT);
+    require_true(|capture_and_syscalls|::classify_collected_output_entry(|capture_and_syscalls|::OPENAT2_ERR_NOTDIR, false, 0u64, 0u64, 100u64).code == |capture_and_syscalls|::COLLECT_ENTRY_ABSENT);
+    require_true(|capture_and_syscalls|::classify_collected_output_entry(|capture_and_syscalls|::OPENAT2_ERR_NONE, false, 10u64, 10u64, 100u64).code == |capture_and_syscalls|::COLLECT_ENTRY_ERR_NOT_REGULAR);
+    let c_ok: |capture_and_syscalls|::CollectEntryResult = |capture_and_syscalls|::classify_collected_output_entry(
+        |capture_and_syscalls|::OPENAT2_ERR_NONE,
+        true,
+        40u64,
+        40u64,
+        100u64
+    );
+    require_true(c_ok.code == |capture_and_syscalls|::COLLECT_ENTRY_OK && c_ok.remaining_budget == 60u64);
+    let c_over: |capture_and_syscalls|::CollectEntryResult = |capture_and_syscalls|::classify_collected_output_entry(
+        |capture_and_syscalls|::OPENAT2_ERR_NONE,
+        true,
+        61u64,
+        61u64,
+        c_ok.remaining_budget
+    );
+    require_true(c_over.code == |capture_and_syscalls|::COLLECT_ENTRY_ERR_ALLOWANCE_EXCEEDED && c_over.remaining_budget == 60u64);
 
-    require_true(|cas|::validate_receive_root_message(1u64, 82u8, false, false, 0u64, 1u64));
-    require_true(!|cas|::validate_receive_root_message(1u64, 83u8, false, false, 0u64, 1u64));
-    require_true(!|cas|::validate_receive_root_message(1u64, 82u8, true, false, 0u64, 1u64));
-    require_true(!|cas|::validate_receive_root_message(1u64, 82u8, false, false, 0u64, 2u64));
+    require_true(|capture_and_syscalls|::validate_receive_root_message(1u64, 82u8, false, false, 0u64, 1u64));
+    require_true(!|capture_and_syscalls|::validate_receive_root_message(1u64, 83u8, false, false, 0u64, 1u64));
+    require_true(!|capture_and_syscalls|::validate_receive_root_message(1u64, 82u8, true, false, 0u64, 1u64));
+    require_true(!|capture_and_syscalls|::validate_receive_root_message(1u64, 82u8, false, false, 0u64, 2u64));
 
     // 5. FlatOutputPaths CSR pool (`#21466`): empty, pack/slice parity, O(F + O) flat merge, and fail-closed guards.
-    mutable flat_out_bytes: [u8; 64];
-    mutable flat_out_ends: [u64; 4];
-    let empty_slices: [|cas|::PrivateFileSlice; 0] = [];
-    let empty_flat: |cas|::FlatOutputPathsSummary = |cas|::build_flat_output_paths(
+    mutable flat_output_bytes: [u8; 64];
+    mutable flat_output_ends: [u64; 4];
+    let empty_slices: [|capture_and_syscalls|::PrivateFileSlice; 0] = [];
+    let empty_flat: |capture_and_syscalls|::FlatOutputPathsSummary = |capture_and_syscalls|::build_flat_output_paths(
         ok_pool,
         @empty_slices[..],
-        @mutable flat_out_bytes[..],
-        @mutable flat_out_ends[..]
+        @mutable flat_output_bytes[..],
+        @mutable flat_output_ends[..]
     );
-    require_true(empty_flat.ok && empty_flat.path_count == 0u64 && empty_flat.byte_len == 0u64 && |cas|::flat_output_paths_is_empty(empty_flat.path_count));
+    require_true(empty_flat.ok && empty_flat.path_count == 0u64 && empty_flat.byte_len == 0u64 && |capture_and_syscalls|::flat_output_paths_is_empty(empty_flat.path_count));
 
-    let flat_sum: |cas|::FlatOutputPathsSummary = |cas|::build_flat_output_paths(
+    let flat_sum: |capture_and_syscalls|::FlatOutputPathsSummary = |capture_and_syscalls|::build_flat_output_paths(
         ok_pool,
         @ok_outputs[..],
-        @mutable flat_out_bytes[..],
-        @mutable flat_out_ends[..]
+        @mutable flat_output_bytes[..],
+        @mutable flat_output_ends[..]
     );
-    require_true(flat_sum.ok && flat_sum.path_count == 2u64 && flat_sum.byte_len == 28u64 && !|cas|::flat_output_paths_is_empty(flat_sum.path_count));
-    let first_param: |cas|::FlatOutputPathSliceResult = |cas|::flat_output_paths_get_slice(@flat_out_ends[..], flat_sum.path_count, flat_sum.byte_len, 0u64);
-    let second_param: |cas|::FlatOutputPathSliceResult = |cas|::flat_output_paths_get_slice(@flat_out_ends[..], flat_sum.path_count, flat_sum.byte_len, 1u64);
-    let p_oob: |cas|::FlatOutputPathSliceResult = |cas|::flat_output_paths_get_slice(@flat_out_ends[..], flat_sum.path_count, flat_sum.byte_len, 2u64);
-    require_true(first_param.ok && first_param.slice.start == 0u64 && first_param.slice.len == 11u64);
-    require_true(second_param.ok && second_param.slice.start == 11u64 && second_param.slice.len == 17u64);
+    require_true(flat_sum.ok && flat_sum.path_count == 2u64 && flat_sum.byte_len == 28u64 && !|capture_and_syscalls|::flat_output_paths_is_empty(flat_sum.path_count));
+    let first_parameter: |capture_and_syscalls|::FlatOutputPathSliceResult = |capture_and_syscalls|::flat_output_paths_get_slice(
+        @flat_output_ends[..],
+        flat_sum.path_count,
+        flat_sum.byte_len,
+        0u64
+    );
+    let second_parameter: |capture_and_syscalls|::FlatOutputPathSliceResult = |capture_and_syscalls|::flat_output_paths_get_slice(
+        @flat_output_ends[..],
+        flat_sum.path_count,
+        flat_sum.byte_len,
+        1u64
+    );
+    let p_oob: |capture_and_syscalls|::FlatOutputPathSliceResult = |capture_and_syscalls|::flat_output_paths_get_slice(
+        @flat_output_ends[..],
+        flat_sum.path_count,
+        flat_sum.byte_len,
+        2u64
+    );
+    require_true(first_parameter.ok && first_parameter.slice.start == 0u64 && first_parameter.slice.len == 11u64);
+    require_true(second_parameter.ok && second_parameter.slice.start == 11u64 && second_parameter.slice.len == 17u64);
     require_true(!p_oob.ok);
 
     mutable flat_ro_flags: [bool8; 2] = [false, false];
-    require_true(|cas|::mark_protected_input_read_only_flat(
+    require_true(|capture_and_syscalls|::mark_protected_input_read_only_flat(
         ok_pool,
         @ok_files[..],
-        @flat_out_bytes[0u64..28u64],
-        @flat_out_ends[..],
+        @flat_output_bytes[0u64..28u64],
+        @flat_output_ends[..],
         flat_sum.path_count,
         true,
         @mutable flat_ro_flags[..]
@@ -217,68 +259,78 @@ public machine test_private_root_observations_validation_and_merge()
         165u8, 165u8, 165u8, 165u8, 165u8, 165u8, 165u8, 165u8, 165u8, 165u8, 165u8, 165u8, 165u8, 165u8, 165u8, 165u8
     ];
     mutable sentinel_ends: [u64; 2] = [777u64, 888u64];
-    let too_small: |cas|::FlatOutputPathsSummary = |cas|::build_flat_output_paths(ok_pool, @ok_outputs[..], @mutable tiny_bytes[..], @mutable sentinel_ends[..]);
+    let too_small: |capture_and_syscalls|::FlatOutputPathsSummary = |capture_and_syscalls|::build_flat_output_paths(
+        ok_pool,
+        @ok_outputs[..],
+        @mutable tiny_bytes[..],
+        @mutable sentinel_ends[..]
+    );
     require_true(!too_small.ok && too_small.path_count == 0u64 && too_small.byte_len == 0u64);
     require_true(tiny_bytes[0u64] == 165u8 && tiny_bytes[10u64] == 165u8 && sentinel_ends[0u64] == 777u64 && sentinel_ends[1u64] == 888u64);
-    let oob_second: [|cas|::PrivateFileSlice; 2] = [
-        |cas|::PrivateFileSlice { start: 10u64, len: 4u64 },
-        |cas|::PrivateFileSlice { start: 30u64, len: 20u64 }
+    let oob_second: [|capture_and_syscalls|::PrivateFileSlice; 2] = [
+        |capture_and_syscalls|::PrivateFileSlice { start: 10u64, len: 4u64 },
+        |capture_and_syscalls|::PrivateFileSlice { start: 30u64, len: 20u64 }
     ];
-    let oob_flat: |cas|::FlatOutputPathsSummary = |cas|::build_flat_output_paths(ok_pool, @oob_second[..], @mutable tiny_bytes[..], @mutable sentinel_ends[..]);
+    let oob_flat: |capture_and_syscalls|::FlatOutputPathsSummary = |capture_and_syscalls|::build_flat_output_paths(
+        ok_pool,
+        @oob_second[..],
+        @mutable tiny_bytes[..],
+        @mutable sentinel_ends[..]
+    );
     require_true(!oob_flat.ok && tiny_bytes[0u64] == 165u8 && tiny_bytes[3u64] == 165u8 && sentinel_ends[0u64] == 777u64 && sentinel_ends[1u64] == 888u64);
     let bad_ends: [u64; 2] = [20u64, 10u64];
-    let bad_slice: |cas|::FlatOutputPathSliceResult = |cas|::flat_output_paths_get_slice(@bad_ends[..], 2u64, 28u64, 1u64);
+    let bad_slice: |capture_and_syscalls|::FlatOutputPathSliceResult = |capture_and_syscalls|::flat_output_paths_get_slice(@bad_ends[..], 2u64, 28u64, 1u64);
     require_true(!bad_slice.ok);
 
     // 6. Ordering and bounds fail-closed regression checks.
     // Unsorted ["a/b", "a"] and duplicate ["a", "a"] must not bypass validation.
-    let unsorted_collide_files: [|cas|::PrivateFileSlice; 2] = [
-        |cas|::PrivateFileSlice { start: 1u64, len: 3u64 },
-        |cas|::PrivateFileSlice { start: 0u64, len: 1u64 }
+    let unsorted_collide_files: [|capture_and_syscalls|::PrivateFileSlice; 2] = [
+        |capture_and_syscalls|::PrivateFileSlice { start: 1u64, len: 3u64 },
+        |capture_and_syscalls|::PrivateFileSlice { start: 0u64, len: 1u64 }
     ];
-    require_true(|cas|::validate_sorted_initial_files_contents(collide_pool, @unsorted_collide_files[..], @collide_lens[..]) == |cas|::OBSERVATION_SETUP_ERR_INVALID_PATH);
-    let duplicate_files: [|cas|::PrivateFileSlice; 2] = [
-        |cas|::PrivateFileSlice { start: 0u64, len: 1u64 },
-        |cas|::PrivateFileSlice { start: 0u64, len: 1u64 }
+    require_true(|capture_and_syscalls|::validate_sorted_initial_files_contents(collide_pool, @unsorted_collide_files[..], @collide_lens[..]) == |capture_and_syscalls|::OBSERVATION_SETUP_ERR_INVALID_PATH);
+    let duplicate_files: [|capture_and_syscalls|::PrivateFileSlice; 2] = [
+        |capture_and_syscalls|::PrivateFileSlice { start: 0u64, len: 1u64 },
+        |capture_and_syscalls|::PrivateFileSlice { start: 0u64, len: 1u64 }
     ];
-    require_true(|cas|::validate_sorted_initial_files_contents(collide_pool, @duplicate_files[..], @collide_lens[..]) == |cas|::OBSERVATION_SETUP_ERR_INVALID_PATH);
+    require_true(|capture_and_syscalls|::validate_sorted_initial_files_contents(collide_pool, @duplicate_files[..], @collide_lens[..]) == |capture_and_syscalls|::OBSERVATION_SETUP_ERR_INVALID_PATH);
 
     // mark_protected_input_read_only rejects unsorted files, unsorted outputs, and out-of-bounds outputs without mutating `out_read_only`.
-    let unsorted_files: [|cas|::PrivateFileSlice; 2] = [
-        |cas|::PrivateFileSlice { start: 10u64, len: 11u64 },
-        |cas|::PrivateFileSlice { start: 0u64, len: 10u64 }
+    let unsorted_files: [|capture_and_syscalls|::PrivateFileSlice; 2] = [
+        |capture_and_syscalls|::PrivateFileSlice { start: 10u64, len: 11u64 },
+        |capture_and_syscalls|::PrivateFileSlice { start: 0u64, len: 10u64 }
     ];
-    let unsorted_outputs: [|cas|::PrivateFileSlice; 2] = [
-        |cas|::PrivateFileSlice { start: 21u64, len: 17u64 },
-        |cas|::PrivateFileSlice { start: 10u64, len: 11u64 }
+    let unsorted_outputs: [|capture_and_syscalls|::PrivateFileSlice; 2] = [
+        |capture_and_syscalls|::PrivateFileSlice { start: 21u64, len: 17u64 },
+        |capture_and_syscalls|::PrivateFileSlice { start: 10u64, len: 11u64 }
     ];
-    let oob_outputs: [|cas|::PrivateFileSlice; 2] = [
-        |cas|::PrivateFileSlice { start: 10u64, len: 11u64 },
-        |cas|::PrivateFileSlice { start: 30u64, len: 20u64 }
+    let oob_outputs: [|capture_and_syscalls|::PrivateFileSlice; 2] = [
+        |capture_and_syscalls|::PrivateFileSlice { start: 10u64, len: 11u64 },
+        |capture_and_syscalls|::PrivateFileSlice { start: 30u64, len: 20u64 }
     ];
     mutable sentinel_ro: [bool8; 2] = [false, true];
-    require_true(!|cas|::mark_protected_input_read_only(ok_pool, @unsorted_files[..], @ok_outputs[..], true, @mutable sentinel_ro[..]));
+    require_true(!|capture_and_syscalls|::mark_protected_input_read_only(ok_pool, @unsorted_files[..], @ok_outputs[..], true, @mutable sentinel_ro[..]));
     require_true(!sentinel_ro[0u64] && sentinel_ro[1u64]);
-    require_true(!|cas|::mark_protected_input_read_only(ok_pool, @ok_files[..], @unsorted_outputs[..], true, @mutable sentinel_ro[..]));
+    require_true(!|capture_and_syscalls|::mark_protected_input_read_only(ok_pool, @ok_files[..], @unsorted_outputs[..], true, @mutable sentinel_ro[..]));
     require_true(!sentinel_ro[0u64] && sentinel_ro[1u64]);
-    require_true(!|cas|::mark_protected_input_read_only(ok_pool, @ok_files[..], @oob_outputs[..], true, @mutable sentinel_ro[..]));
+    require_true(!|capture_and_syscalls|::mark_protected_input_read_only(ok_pool, @ok_files[..], @oob_outputs[..], true, @mutable sentinel_ro[..]));
     require_true(!sentinel_ro[0u64] && sentinel_ro[1u64]);
 
     // Positive twin: non-decreasing duplicate outputs still merge cleanly.
-    let dup_outputs: [|cas|::PrivateFileSlice; 2] = [
-        |cas|::PrivateFileSlice { start: 10u64, len: 11u64 },
-        |cas|::PrivateFileSlice { start: 10u64, len: 11u64 }
+    let dup_outputs: [|capture_and_syscalls|::PrivateFileSlice; 2] = [
+        |capture_and_syscalls|::PrivateFileSlice { start: 10u64, len: 11u64 },
+        |capture_and_syscalls|::PrivateFileSlice { start: 10u64, len: 11u64 }
     ];
     mutable dup_ro: [bool8; 2] = [false, true];
-    require_true(|cas|::mark_protected_input_read_only(ok_pool, @ok_files[..], @dup_outputs[..], true, @mutable dup_ro[..]));
+    require_true(|capture_and_syscalls|::mark_protected_input_read_only(ok_pool, @ok_files[..], @dup_outputs[..], true, @mutable dup_ro[..]));
     require_true(dup_ro[0u64] && !dup_ro[1u64]);
 
     // mark_protected_input_read_only_flat rejects non-monotonic ends, out-of-bounds ends, unsorted flat outputs, and unsorted files without mutating `out_read_only`.
     mutable flat_sentinel_ro: [bool8; 2] = [false, true];
-    require_true(!|cas|::mark_protected_input_read_only_flat(
+    require_true(!|capture_and_syscalls|::mark_protected_input_read_only_flat(
         ok_pool,
         @ok_files[..],
-        @flat_out_bytes[0u64..28u64],
+        @flat_output_bytes[0u64..28u64],
         @bad_ends[..],
         2u64,
         true,
@@ -287,10 +339,10 @@ public machine test_private_root_observations_validation_and_merge()
     require_true(!flat_sentinel_ro[0u64] && flat_sentinel_ro[1u64]);
 
     let oob_ends: [u64; 2] = [11u64, 99u64];
-    require_true(!|cas|::mark_protected_input_read_only_flat(
+    require_true(!|capture_and_syscalls|::mark_protected_input_read_only_flat(
         ok_pool,
         @ok_files[..],
-        @flat_out_bytes[0u64..28u64],
+        @flat_output_bytes[0u64..28u64],
         @oob_ends[..],
         2u64,
         true,
@@ -300,14 +352,14 @@ public machine test_private_root_observations_validation_and_merge()
 
     mutable unsorted_flat_bytes: [u8; 64];
     mutable unsorted_flat_ends: [u64; 4];
-    let unsorted_flat_sum: |cas|::FlatOutputPathsSummary = |cas|::build_flat_output_paths(
+    let unsorted_flat_sum: |capture_and_syscalls|::FlatOutputPathsSummary = |capture_and_syscalls|::build_flat_output_paths(
         ok_pool,
         @unsorted_outputs[..],
         @mutable unsorted_flat_bytes[..],
         @mutable unsorted_flat_ends[..]
     );
     require_true(unsorted_flat_sum.ok && unsorted_flat_sum.byte_len == 28u64);
-    require_true(!|cas|::mark_protected_input_read_only_flat(
+    require_true(!|capture_and_syscalls|::mark_protected_input_read_only_flat(
         ok_pool,
         @ok_files[..],
         @unsorted_flat_bytes[0u64..28u64],
@@ -318,11 +370,11 @@ public machine test_private_root_observations_validation_and_merge()
     ));
     require_true(!flat_sentinel_ro[0u64] && flat_sentinel_ro[1u64]);
 
-    require_true(!|cas|::mark_protected_input_read_only_flat(
+    require_true(!|capture_and_syscalls|::mark_protected_input_read_only_flat(
         ok_pool,
         @unsorted_files[..],
-        @flat_out_bytes[0u64..28u64],
-        @flat_out_ends[..],
+        @flat_output_bytes[0u64..28u64],
+        @flat_output_ends[..],
         flat_sum.path_count,
         true,
         @mutable flat_sentinel_ro[..]
@@ -365,51 +417,71 @@ public machine test_seccomp_and_descriptors_unbounded_slices()
     // 1. 48-syscall allowlist (> legacy MAX_SYSCALLS = 16).
     mutable syscalls_48: [u32; 48];
     fill_step(@mutable syscalls_48[..], 0u64, 100u32, 3u32);
-    require_true(|cas|::evaluate_seccomp_filter_slice(|cas|::AUDIT_ARCH_AARCH64, |cas|::AUDIT_ARCH_AARCH64, @syscalls_48[..], 100u32) == |cas|::SECCOMP_ALLOW);
-    require_true(|cas|::evaluate_seccomp_filter_slice(|cas|::AUDIT_ARCH_AARCH64, |cas|::AUDIT_ARCH_AARCH64, @syscalls_48[..], 241u32) == |cas|::SECCOMP_ALLOW);
-    require_true(|cas|::evaluate_seccomp_filter_slice(|cas|::AUDIT_ARCH_AARCH64, |cas|::AUDIT_ARCH_AARCH64, @syscalls_48[..], 242u32) == |cas|::SECCOMP_ERRNO_ENOSYS);
-    require_true(|cas|::evaluate_seccomp_filter_slice(|cas|::AUDIT_ARCH_AARCH64, |cas|::AUDIT_ARCH_X86_64, @syscalls_48[..], 100u32) == |cas|::SECCOMP_KILL_PROCESS);
+    require_true(|capture_and_syscalls|::evaluate_seccomp_filter_slice(
+        |capture_and_syscalls|::AUDIT_ARCH_AARCH64,
+        |capture_and_syscalls|::AUDIT_ARCH_AARCH64,
+        @syscalls_48[..],
+        100u32
+    ) == |capture_and_syscalls|::SECCOMP_ALLOW);
+    require_true(|capture_and_syscalls|::evaluate_seccomp_filter_slice(
+        |capture_and_syscalls|::AUDIT_ARCH_AARCH64,
+        |capture_and_syscalls|::AUDIT_ARCH_AARCH64,
+        @syscalls_48[..],
+        241u32
+    ) == |capture_and_syscalls|::SECCOMP_ALLOW);
+    require_true(|capture_and_syscalls|::evaluate_seccomp_filter_slice(
+        |capture_and_syscalls|::AUDIT_ARCH_AARCH64,
+        |capture_and_syscalls|::AUDIT_ARCH_AARCH64,
+        @syscalls_48[..],
+        242u32
+    ) == |capture_and_syscalls|::SECCOMP_ERRNO_ENOSYS);
+    require_true(|capture_and_syscalls|::evaluate_seccomp_filter_slice(
+        |capture_and_syscalls|::AUDIT_ARCH_AARCH64,
+        |capture_and_syscalls|::AUDIT_ARCH_X86_64,
+        @syscalls_48[..],
+        100u32
+    ) == |capture_and_syscalls|::SECCOMP_KILL_PROCESS);
 
     // 2. 24 retained FDs (> legacy MAX_FDS = 16).
-    mutable fds_24: [u32; 24];
-    fill_step(@mutable fds_24[..], 0u64, 10u32, 2u32);
-    require_true(|cas|::descriptor_survives_exec_slice(0u32, @fds_24[..]));
-    require_true(|cas|::descriptor_survives_exec_slice(2u32, @fds_24[..]));
-    require_true(|cas|::descriptor_survives_exec_slice(10u32, @fds_24[..]));
-    require_true(|cas|::descriptor_survives_exec_slice(56u32, @fds_24[..]));
-    require_true(!|cas|::descriptor_survives_exec_slice(3u32, @fds_24[..]));
-    require_true(!|cas|::descriptor_survives_exec_slice(57u32, @fds_24[..]));
+    mutable file_descriptors_24: [u32; 24];
+    fill_step(@mutable file_descriptors_24[..], 0u64, 10u32, 2u32);
+    require_true(|capture_and_syscalls|::descriptor_survives_exec_slice(0u32, @file_descriptors_24[..]));
+    require_true(|capture_and_syscalls|::descriptor_survives_exec_slice(2u32, @file_descriptors_24[..]));
+    require_true(|capture_and_syscalls|::descriptor_survives_exec_slice(10u32, @file_descriptors_24[..]));
+    require_true(|capture_and_syscalls|::descriptor_survives_exec_slice(56u32, @file_descriptors_24[..]));
+    require_true(!|capture_and_syscalls|::descriptor_survives_exec_slice(3u32, @file_descriptors_24[..]));
+    require_true(!|capture_and_syscalls|::descriptor_survives_exec_slice(57u32, @file_descriptors_24[..]));
 
     machine fill_step(
-        out: @mutable [u32],
+        output: @mutable [u32],
         index: u64,
         base: u32,
         stride: u32
     )
-        requires index <= out.length && out.length <= 64u64
+        requires index <= output.length && output.length <= 64u64
         requires base <= 1000u32 && stride <= 10u32
-        terminates by out.length - index
+        terminates by output.length - index
         reaches none
     {
-        transition index < out.length {
+        transition index < output.length {
             false -> {},
-            true -> fill_step_advance(out, index, base, stride)
+            true -> fill_step_advance(output, index, base, stride)
         }
 
         machine fill_step_advance(
-            out: @mutable [u32],
+            output: @mutable [u32],
             index: u64,
             base: u32,
             stride: u32
         )
-            requires index <= out.length && out.length <= 64u64
+            requires index <= output.length && output.length <= 64u64
             requires base <= 1000u32 && stride <= 10u32
-            terminates by out.length - index
+            terminates by output.length - index
             reaches none
-            requires index < out.length
+            requires index < output.length
         {
-            out[index] = base + (index as u32) * stride;
-            fill_step(out, index + 1u64, base, stride)
+            output[index] = base + (index as u32) * stride;
+            fill_step(output, index + 1u64, base, stride)
         }
     }
 }

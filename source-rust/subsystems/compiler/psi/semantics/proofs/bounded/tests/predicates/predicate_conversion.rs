@@ -185,7 +185,7 @@ fn unbounded_identity_proof_evidence_replays_at_the_original_sign_and_magnitude(
     for sign in [IntegerSign::Signed, IntegerSign::Unsigned] {
         let integer = IntegerType::unbounded(sign);
         let scalar = ScalarType::Integer(integer);
-        let x = ScalarTerm::value(id, scalar);
+        let predicate_term = ScalarTerm::value(id, scalar);
         let literal = |high| {
             ScalarTerm::integer_literal(
                 integer,
@@ -195,7 +195,7 @@ fn unbounded_identity_proof_evidence_replays_at_the_original_sign_and_magnitude(
         };
         let same = |right: ScalarTerm| {
             Proposition::DeclarationIdentity(ClauseIdentity {
-                values: [x.clone(), right]
+                values: [predicate_term.clone(), right]
                     .map(|term| ClauseValue {
                         carrier: ClauseCarrier::Scalar(scalar),
                         operand: ClauseOperand::Scalar(term),
@@ -207,7 +207,7 @@ fn unbounded_identity_proof_evidence_replays_at_the_original_sign_and_magnitude(
         };
         let equals = |right| {
             Proposition::Equal(
-                ScalarTerm::integer_equal(integer, x.clone(), right).unwrap(),
+                ScalarTerm::integer_equal(integer, predicate_term.clone(), right).unwrap(),
                 ScalarTerm::boolean(true),
             )
         };
@@ -230,7 +230,7 @@ fn unbounded_identity_proof_evidence_replays_at_the_original_sign_and_magnitude(
                 &mut proof_admission::Budget::default(),
             )
         };
-        let numeric = |right| Proposition::Equal(x.clone(), right);
+        let numeric = |right| Proposition::Equal(predicate_term.clone(), right);
         for (given, owed, changed) in [
             (equals(literal(1)), numeric(literal(1)), numeric(literal(2))),
             (numeric(literal(1)), equals(literal(1)), equals(literal(2))),

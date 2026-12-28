@@ -48,11 +48,11 @@ machine clear_dirty_loop(
     match remaining > 0u64 {
         false -> {},
         true -> {
-            let vreg: u64 = dso_dirty[remaining - 1u64] as u64;
-            match vreg < MAX_VREGS {
+            let virtual_register: u64 = dso_dirty[remaining - 1u64] as u64;
+            match virtual_register < MAX_VREGS {
                 true -> {
-                    dso_last[vreg] = 0u32;
-                    dso_is_dirty[vreg] = false;
+                    dso_last[virtual_register] = 0u32;
+                    dso_is_dirty[virtual_register] = false;
                 },
                 false -> {}
             };
@@ -97,13 +97,13 @@ machine clear_defs_only(
 
 machine mark_read(
     dso_last: @mutable [u32],
-    vreg: u64
+    virtual_register: u64
 )
     requires dso_last.length == MAX_VREGS
 {
-    match vreg < MAX_VREGS && dso_last[vreg] != 0u32 {
+    match virtual_register < MAX_VREGS && dso_last[virtual_register] != 0u32 {
         true -> {
-            dso_last[vreg] = 0u32;
+            dso_last[virtual_register] = 0u32;
         },
         false -> {}
     };
@@ -114,7 +114,7 @@ machine record_def(
     dso_last: @mutable [u32],
     dso_dirty: @mutable [u16],
     dso_is_dirty: @mutable [bool8],
-    vreg: u64,
+    virtual_register: u64,
     cursor: u64
 )
     requires dso_last.length == MAX_VREGS
@@ -122,15 +122,15 @@ machine record_def(
         && dso_is_dirty.length == MAX_VREGS
         && cursor < |selected_ir|::MAX_SELECTED_INSTRUCTIONS
 {
-    match vreg < MAX_VREGS {
+    match virtual_register < MAX_VREGS {
         true -> {
-            dso_last[vreg] = (cursor + 1u64) as u32;
-            match !dso_is_dirty[vreg] && state.dirty_count < MAX_VREGS {
+            dso_last[virtual_register] = (cursor + 1u64) as u32;
+            match !dso_is_dirty[virtual_register] && state.dirty_count < MAX_VREGS {
                 true -> {
                     let slot: u64 = state.dirty_count;
-                    dso_dirty[slot] = vreg as u16;
+                    dso_dirty[slot] = virtual_register as u16;
                     state.dirty_count = slot + 1u64;
-                    dso_is_dirty[vreg] = true;
+                    dso_is_dirty[virtual_register] = true;
                 },
                 false -> {}
             };
@@ -140,10 +140,10 @@ machine record_def(
 }
 
 machine is_overwritable_row(
-    inst: @|selected_ir|::SelectedInstructionEntry
+    instruction: @|selected_ir|::SelectedInstructionEntry
 ) -> bool8 {
-    |operands|::removable_row(inst) && !inst.reads_flags && !inst.writes_flags && inst.high_result_vreg == 0u16 && inst.result_storage_bytes == 0u16
-        && inst.local_storage_bytes == 0u32 && inst.trapping_index == 0u16
+    |operands|::removable_row(instruction) && !instruction.reads_flags && !instruction.writes_flags && instruction.high_result_vreg == 0u16 && instruction.result_storage_bytes == 0u16
+        && instruction.local_storage_bytes == 0u32 && instruction.trapping_index == 0u16
 }
 
 machine is_memory_or_call_barrier(
@@ -167,36 +167,36 @@ machine is_full_def_barrier(
 
 machine sweep_step_store(
     program: @mutable |selected_ir|::SelectedInstructionProgram,
-    si_instructions: @mutable [|selected_ir|::SelectedInstructionEntry],
+    selected_instructions: @mutable [|selected_ir|::SelectedInstructionEntry],
     cursor: u64,
     left: u64,
     right: u64,
     is_store: bool8,
-    mem_off: u32,
-    mem_w: u8,
-    reg_cls: u8,
-    mem_barrier: bool8,
+    memory_offset: u32,
+    memory_w: u8,
+    register_cls: u8,
+    memory_barrier: bool8,
     state: @mutable DeadStoreAndOverwriteState
 )
-    requires cursor < |selected_ir|::MAX_SELECTED_INSTRUCTIONS && si_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires cursor < |selected_ir|::MAX_SELECTED_INSTRUCTIONS && selected_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
 {
     match is_store {
         true -> {
-            let same_slot: bool8 = state.store_active && state.store_base == left && state.store_offset == mem_off && state.store_width == mem_w
-                && state.store_class == reg_cls;
+            let same_slot: bool8 = state.store_active && state.store_base == left && state.store_offset == memory_offset && state.store_width == memory_w
+                && state.store_class == register_cls;
             match same_slot {
                 true ->
                     match state.store_val_live && state.store_val == right {
                         true -> {
                             // Redundant identical store: drop the second store.
-                            si_instructions[cursor].opcode = |selected_ir|::SEL_OP_NOP;
+                            selected_instructions[cursor].opcode = |selected_ir|::SEL_OP_NOP;
                             program.redundant_copies_removed = |ctrack|::saturating_inc_u64(program.redundant_copies_removed);
                         },
                         false -> {
                             // Overwriting dead store: drop the earlier store.
                             match state.store_cursor < cursor {
                                 true -> {
-                                    si_instructions[state.store_cursor].opcode = |selected_ir|::SEL_OP_NOP;
+                                    selected_instructions[state.store_cursor].opcode = |selected_ir|::SEL_OP_NOP;
                                     program.redundant_copies_removed = |ctrack|::saturating_inc_u64(program.redundant_copies_removed);
                                 },
                                 false -> {}
@@ -212,14 +212,14 @@ machine sweep_step_store(
                     state.store_cursor = cursor;
                     state.store_base = left;
                     state.store_val = right;
-                    state.store_offset = mem_off;
-                    state.store_width = mem_w;
-                    state.store_class = reg_cls;
+                    state.store_offset = memory_offset;
+                    state.store_width = memory_w;
+                    state.store_class = register_cls;
                 }
             };
         },
         false ->
-            match mem_barrier {
+            match memory_barrier {
                 true -> {
                     state.store_active = false;
                     state.store_val_live = false;
@@ -231,10 +231,10 @@ machine sweep_step_store(
 
 machine sweep_step_destination(
     program: @mutable |selected_ir|::SelectedInstructionProgram,
-    si_instructions: @mutable [|selected_ir|::SelectedInstructionEntry],
+    selected_instructions: @mutable [|selected_ir|::SelectedInstructionEntry],
     cursor: u64,
     destination: u64,
-    high_dst: u64,
+    high_destination: u64,
     overwritable: bool8,
     state: @mutable DeadStoreAndOverwriteState,
     dso_last: @mutable [u32],
@@ -246,7 +246,7 @@ machine sweep_step_destination(
         && dso_last.length == MAX_VREGS
         && dso_dirty.length == MAX_VREGS
         && dso_is_dirty.length == MAX_VREGS
-        && si_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+        && selected_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
 {
     match state.store_active && state.store_base == destination {
         true -> {
@@ -261,15 +261,15 @@ machine sweep_step_destination(
                 false -> {}
             }
     };
-    match overwritable && high_dst == 0u64 {
+    match overwritable && high_destination == 0u64 {
         true -> {
-            let prev_plus_one: u32 = dso_last[destination];
-            match prev_plus_one != 0u32 && ((prev_plus_one as u64) - 1u64) < cursor {
+            let previous_plus_one: u32 = dso_last[destination];
+            match previous_plus_one != 0u32 && ((previous_plus_one as u64) - 1u64) < cursor {
                 true -> {
-                    let prev_idx: u64 = (prev_plus_one as u64) - 1u64;
-                    match is_overwritable_row(@si_instructions[prev_idx]) {
+                    let previous_index: u64 = (previous_plus_one as u64) - 1u64;
+                    match is_overwritable_row(@selected_instructions[previous_index]) {
                         true -> {
-                            si_instructions[prev_idx].opcode = |selected_ir|::SEL_OP_NOP;
+                            selected_instructions[previous_index].opcode = |selected_ir|::SEL_OP_NOP;
                             program.redundant_copies_removed = |ctrack|::saturating_inc_u64(program.redundant_copies_removed);
                         },
                         false -> {}
@@ -281,21 +281,21 @@ machine sweep_step_destination(
         },
         false -> {
             dso_last[destination] = 0u32;
-            match high_dst != 0u64 && high_dst < MAX_VREGS {
+            match high_destination != 0u64 && high_destination < MAX_VREGS {
                 true -> {
-                    dso_last[high_dst] = 0u32;
+                    dso_last[high_destination] = 0u32;
                 },
                 false -> {}
             };
         }
     };
-    match state.store_active && high_dst != 0u64 && state.store_base == high_dst {
+    match state.store_active && high_destination != 0u64 && state.store_base == high_destination {
         true -> {
             state.store_active = false;
             state.store_val_live = false;
         },
         false ->
-            match state.store_active && high_dst != 0u64 && state.store_val == high_dst {
+            match state.store_active && high_destination != 0u64 && state.store_val == high_destination {
                 true -> {
                     state.store_val_live = false;
                 },
@@ -306,13 +306,13 @@ machine sweep_step_destination(
 
 machine sweep_block_loop(
     program: @mutable |selected_ir|::SelectedInstructionProgram,
-    si_functions: @mutable [|selected_ir|::SelectedFunctionEntry],
-    si_blocks: @mutable [|selected_ir|::SelectedBlockEntry],
-    si_instructions: @mutable [|selected_ir|::SelectedInstructionEntry],
-    si_terminators: @mutable [|selected_ir|::SelectedTerminatorEntry],
+    selected_functions: @mutable [|selected_ir|::SelectedFunctionEntry],
+    selected_blocks: @mutable [|selected_ir|::SelectedBlockEntry],
+    selected_instructions: @mutable [|selected_ir|::SelectedInstructionEntry],
+    selected_terminators: @mutable [|selected_ir|::SelectedTerminatorEntry],
     si_trapping: @mutable [|selected_ir|::TrappingInteger],
-    si_arg_vregs: @mutable [u64],
-    si_arg_param_bits: @mutable [u16],
+    selected_argument_virtual_registers: @mutable [u64],
+    selected_argument_parameter_bits: @mutable [u16],
     cursor: u64,
     end: u64,
     state: @mutable DeadStoreAndOverwriteState,
@@ -325,45 +325,45 @@ machine sweep_block_loop(
         && dso_is_dirty.length == MAX_VREGS
         && cursor <= end
         && end <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires si_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
-    requires si_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires si_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires si_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
+    requires selected_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
+    requires selected_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
+    requires selected_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires selected_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
     requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
-    requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires selected_argument_virtual_registers.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires selected_argument_parameter_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
     terminates by end - cursor
 {
     match cursor >= end {
         true -> {},
         false -> {
-            let inst: @|selected_ir|::SelectedInstructionEntry = @si_instructions[cursor];
-            let operation: u8 = inst.opcode;
-            let destination: u64 = inst.destination_vreg as u64;
-            let high_dst: u64 = inst.high_result_vreg as u64;
-            let left: u64 = inst.source_left_vreg as u64;
-            let right: u64 = inst.source_right_vreg as u64;
+            let instruction: @|selected_ir|::SelectedInstructionEntry = @selected_instructions[cursor];
+            let operation: u8 = instruction.opcode;
+            let destination: u64 = instruction.destination_vreg as u64;
+            let high_destination: u64 = instruction.high_result_vreg as u64;
+            let left: u64 = instruction.source_left_vreg as u64;
+            let right: u64 = instruction.source_right_vreg as u64;
             let is_store: bool8 = operation == |selected_ir|::SEL_OP_STORE_MEM;
-            let mem_off: u32 = inst.memory_offset;
-            let mem_w: u8 = normalized_width(inst.memory_width_bytes);
-            let reg_cls: u8 = inst.register_class;
-            let overwritable: bool8 = is_overwritable_row(inst);
-            let has_dst: bool8 = |operands|::writes_destination(operation);
+            let memory_offset: u32 = instruction.memory_offset;
+            let memory_w: u8 = normalized_width(instruction.memory_width_bytes);
+            let register_cls: u8 = instruction.register_class;
+            let overwritable: bool8 = is_overwritable_row(instruction);
+            let has_destination: bool8 = |operands|::writes_destination(operation);
             let reads_l: bool8 = |operands|::opcode_reads_left_operand(operation);
             let reads_r: bool8 = |operands|::opcode_reads_right_operand(operation);
-            let mem_barrier: bool8 = is_memory_or_call_barrier(operation) || inst.trapping_index != 0u16;
-            let def_barrier: bool8 = is_full_def_barrier(operation) || inst.trapping_index != 0u16;
+            let memory_barrier: bool8 = is_memory_or_call_barrier(operation) || instruction.trapping_index != 0u16;
+            let definition_barrier: bool8 = is_full_def_barrier(operation) || instruction.trapping_index != 0u16;
             match operation == |selected_ir|::SEL_OP_NOP {
                 true ->
                     sweep_block_loop(
                         program,
-                        si_functions,
-                        si_blocks,
-                        si_instructions,
-                        si_terminators,
+                        selected_functions,
+                        selected_blocks,
+                        selected_instructions,
+                        selected_terminators,
                         si_trapping,
-                        si_arg_vregs,
-                        si_arg_param_bits,
+                        selected_argument_virtual_registers,
+                        selected_argument_parameter_bits,
                         cursor + 1u64,
                         end,
                         state,
@@ -373,7 +373,7 @@ machine sweep_block_loop(
                     ),
                 false -> {
                     // 1. Invalidate any tracked dead-def candidates read by this instruction.
-                    match def_barrier {
+                    match definition_barrier {
                         true -> clear_defs_only(state, dso_last, dso_dirty, dso_is_dirty),
                         false -> {
                             match reads_l {
@@ -387,16 +387,28 @@ machine sweep_block_loop(
                         }
                     };
                     // 2. Handle dead-store and redundant-store elimination.
-                    sweep_step_store(program, si_instructions, cursor, left, right, is_store, mem_off, mem_w, reg_cls, mem_barrier, state);
+                    sweep_step_store(
+                        program,
+                        selected_instructions,
+                        cursor,
+                        left,
+                        right,
+                        is_store,
+                        memory_offset,
+                        memory_w,
+                        register_cls,
+                        memory_barrier,
+                        state
+                    );
                     // 3. Handle destination definition: kill earlier overwritten pure def, and invalidate store base/value aliases.
-                    match has_dst && destination < MAX_VREGS {
+                    match has_destination && destination < MAX_VREGS {
                         true ->
                             sweep_step_destination(
                                 program,
-                                si_instructions,
+                                selected_instructions,
                                 cursor,
                                 destination,
-                                high_dst,
+                                high_destination,
                                 overwritable,
                                 state,
                                 dso_last,
@@ -407,13 +419,13 @@ machine sweep_block_loop(
                     };
                     sweep_block_loop(
                         program,
-                        si_functions,
-                        si_blocks,
-                        si_instructions,
-                        si_terminators,
+                        selected_functions,
+                        selected_blocks,
+                        selected_instructions,
+                        selected_terminators,
                         si_trapping,
-                        si_arg_vregs,
-                        si_arg_param_bits,
+                        selected_argument_virtual_registers,
+                        selected_argument_parameter_bits,
                         cursor + 1u64,
                         end,
                         state,

@@ -821,7 +821,7 @@ mod cursor_tests {
         });
 
         let ret_row = env.constraint(keys.return_unit).unwrap();
-        let ret_inst = SelectedInstruction {
+        let return_instruction = SelectedInstruction {
             id: SelectedInstructionId(1),
             kind: SelectedInstructionKind::ReturnUnit,
             constraint: ret_row.key,
@@ -831,7 +831,7 @@ mod cursor_tests {
             clobbers: (ret_row.clobbers.as_slice()).into(),
             provenance: Default::default(),
         };
-        let mut clobber_inst = crate::allocation::rewrites::instruction(
+        let mut clobber_instruction = crate::allocation::rewrites::instruction(
             SelectedInstructionId(0),
             SelectedInstructionKind::CopyI64,
             env.constraint(keys.copy_i64).unwrap(),
@@ -841,7 +841,8 @@ mod cursor_tests {
         // UnitWriteCrossing check must stay on the populated bitmask path rather than
         // falling back to empty Vecs.
         let last_view_unit = model.views[usize::from(last_view.0)].units[0];
-        clobber_inst.clobbers = (vec![last_view_unit, register_model::RegisterUnitId(300)]).into();
+        clobber_instruction.clobbers =
+            (vec![last_view_unit, register_model::RegisterUnitId(300)]).into();
 
         let make_fn = |virtual_registers: Vec<VirtualRegister>| SelectedFunction {
             contracts: Arc::new(SelectedFunctionContracts {
@@ -862,9 +863,9 @@ mod cursor_tests {
             blocks: SelectedBlocks::from(vec![SelectedBlock {
                 id: SelectedBlockId(0),
                 origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
-                instructions: vec![clobber_inst.clone(), clobber_inst.clone()],
+                instructions: vec![clobber_instruction.clone(), clobber_instruction.clone()],
                 terminator: SelectedTerminator::Return {
-                    instruction: ret_inst.clone(),
+                    instruction: return_instruction.clone(),
                     psi_return_edge: EdgeId::new(1).unwrap(),
                 },
             }]),
@@ -967,13 +968,17 @@ mod pressure_span_tests {
         ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap())
     }
 
-    fn make_vreg(id: u32, class: register_model::RegisterClassId, inst: u32) -> VirtualRegister {
+    fn make_vreg(
+        id: u32,
+        class: register_model::RegisterClassId,
+        instruction: u32,
+    ) -> VirtualRegister {
         VirtualRegister {
             id: VirtualRegisterId(id),
             class,
             scalar_type: unsigned64(),
             origin: VirtualRegisterOrigin::InstructionResult {
-                instruction: SelectedInstructionId(inst),
+                instruction: SelectedInstructionId(instruction),
                 source_value: ValueId::new(u64::from(id) + 1).unwrap(),
             },
             definition_site: None,
@@ -986,10 +991,15 @@ mod pressure_span_tests {
         environment: &ValidatedTargetRegisterEnvironment,
         key: register_model::RegisterConstraintKey,
         kind: SelectedInstructionKind,
-        vregs: &[VirtualRegisterId],
+        virtual_registers: &[VirtualRegisterId],
     ) -> SelectedInstruction {
         let row = environment.constraint(key).unwrap();
-        crate::allocation::rewrites::instruction(SelectedInstructionId(id), kind, row, vregs)
+        crate::allocation::rewrites::instruction(
+            SelectedInstructionId(id),
+            kind,
+            row,
+            virtual_registers,
+        )
     }
 
     fn gpr_capacity(
@@ -1130,18 +1140,18 @@ mod pressure_span_tests {
                 .fixed_view
                 .unwrap();
 
-            let mut next_inst = 0u32;
-            let mut next_reg = 0u32;
-            let mut vregs = Vec::new();
+            let mut next_instruction = 0u32;
+            let mut next_register = 0u32;
+            let mut virtual_registers = Vec::new();
             let mut push_inst = |key, kind, ops: &[VirtualRegisterId]| {
-                let inst = make_inst(next_inst, &environment, key, kind, ops);
-                next_inst += 1;
+                let inst = make_inst(next_instruction, &environment, key, kind, ops);
+                next_instruction += 1;
                 inst
             };
 
-            let seed = VirtualRegisterId(next_reg);
-            next_reg += 1;
-            vregs.push(VirtualRegister {
+            let seed = VirtualRegisterId(next_register);
+            next_register += 1;
+            virtual_registers.push(VirtualRegister {
                 id: seed,
                 class: gpr_class,
                 scalar_type: unsigned64(),
@@ -1154,23 +1164,23 @@ mod pressure_span_tests {
             });
 
             // Block 0 (entry): compute non-rematerializable `victim = seed + seed`.
-            let victim_copy = VirtualRegisterId(next_reg);
-            next_reg += 1;
-            let copy_inst = push_inst(
+            let victim_copy = VirtualRegisterId(next_register);
+            next_register += 1;
+            let copy_instruction = push_inst(
                 keys.copy_i64,
                 SelectedInstructionKind::CopyI64,
                 &[seed, victim_copy],
             );
-            vregs.push(make_vreg(victim_copy.0, gpr_class, copy_inst.id.0));
+            virtual_registers.push(make_vreg(victim_copy.0, gpr_class, copy_instruction.id.0));
 
-            let victim = VirtualRegisterId(next_reg);
-            next_reg += 1;
-            let def_inst = push_inst(
+            let victim = VirtualRegisterId(next_register);
+            next_register += 1;
+            let def_instruction = push_inst(
                 keys.add_i64,
                 SelectedInstructionKind::WrappingAddI64,
                 &[victim_copy, seed, victim],
             );
-            vregs.push(make_vreg(victim.0, gpr_class, def_inst.id.0));
+            virtual_registers.push(make_vreg(victim.0, gpr_class, def_instruction.id.0));
 
             let entry_jump = push_inst(keys.jump, SelectedInstructionKind::Jump, &[]);
 
@@ -1190,34 +1200,34 @@ mod pressure_span_tests {
             let mut peak_regs = Vec::with_capacity(peak_count as usize);
             let mut chain_prev = seed;
             for _ in 0..peak_count {
-                let copy_reg = VirtualRegisterId(next_reg);
-                next_reg += 1;
+                let copy_register = VirtualRegisterId(next_register);
+                next_register += 1;
                 let copy_op = push_inst(
                     keys.copy_i64,
                     SelectedInstructionKind::CopyI64,
-                    &[chain_prev, copy_reg],
+                    &[chain_prev, copy_register],
                 );
-                vregs.push(make_vreg(copy_reg.0, gpr_class, copy_op.id.0));
+                virtual_registers.push(make_vreg(copy_register.0, gpr_class, copy_op.id.0));
                 body_insts.push(copy_op);
 
-                let peak_reg = VirtualRegisterId(next_reg);
-                next_reg += 1;
+                let peak_register = VirtualRegisterId(next_register);
+                next_register += 1;
                 let add_op = push_inst(
                     keys.add_i64,
                     SelectedInstructionKind::WrappingAddI64,
-                    &[copy_reg, seed, peak_reg],
+                    &[copy_register, seed, peak_register],
                 );
-                vregs.push(make_vreg(peak_reg.0, gpr_class, add_op.id.0));
+                virtual_registers.push(make_vreg(peak_register.0, gpr_class, add_op.id.0));
                 body_insts.push(add_op);
-                peak_regs.push(peak_reg);
-                chain_prev = peak_reg;
+                peak_regs.push(peak_register);
+                chain_prev = peak_register;
             }
             for _ in 0..8 {
-                for &peak_reg in &peak_regs {
+                for &peak_register in &peak_regs {
                     body_insts.push(push_inst(
                         keys.compare_i64_zero,
                         SelectedInstructionKind::CompareI64Zero,
-                        &[peak_reg],
+                        &[peak_register],
                     ));
                 }
             }
@@ -1235,7 +1245,8 @@ mod pressure_span_tests {
                 SelectedInstructionKind::ConditionalBranchZero,
                 &[],
             );
-            let ret_inst = push_inst(keys.return_unit, SelectedInstructionKind::ReturnUnit, &[]);
+            let return_instruction =
+                push_inst(keys.return_unit, SelectedInstructionKind::ReturnUnit, &[]);
 
             let make_succ = |edge_id: u64, block_id: u32| SelectedSuccessor {
                 role: SelectedSuccessorRole::Semantic,
@@ -1261,14 +1272,14 @@ mod pressure_span_tests {
                     normalized_foreign_calls: Vec::new(),
                     memory_accesses: Vec::new(),
                     boundary_settlements: Vec::new(),
-                    virtual_registers: vregs,
+                    virtual_registers,
                 }),
                 entry_block: SelectedBlockId(0),
                 blocks: SelectedBlocks::from(vec![
                     SelectedBlock {
                         id: SelectedBlockId(0),
                         origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
-                        instructions: vec![copy_inst, def_inst],
+                        instructions: vec![copy_instruction, def_instruction],
                         terminator: SelectedTerminator::Jump {
                             instruction: entry_jump,
                             successor: make_succ(1, 1),
@@ -1289,7 +1300,7 @@ mod pressure_span_tests {
                         origin: SelectedBlockOrigin::Source(BlockId::new(3).unwrap()),
                         instructions: Vec::new(),
                         terminator: SelectedTerminator::Return {
-                            instruction: ret_inst,
+                            instruction: return_instruction,
                             psi_return_edge: EdgeId::new(4).unwrap(),
                         },
                     },
@@ -1445,19 +1456,19 @@ mod pressure_span_tests {
             .fixed_view
             .unwrap();
 
-        let mut next_inst = 0u32;
-        let mut next_reg = 0u32;
-        let mut vregs = Vec::new();
-        let mut insts = Vec::new();
+        let mut next_instruction = 0u32;
+        let mut next_register = 0u32;
+        let mut virtual_registers = Vec::new();
+        let mut instructions = Vec::new();
         let mut push_inst = |key, kind, ops: &[VirtualRegisterId]| {
-            let inst = make_inst(next_inst, &environment, key, kind, ops);
-            next_inst += 1;
+            let inst = make_inst(next_instruction, &environment, key, kind, ops);
+            next_instruction += 1;
             inst
         };
 
-        let seed = VirtualRegisterId(next_reg);
-        next_reg += 1;
-        vregs.push(VirtualRegister {
+        let seed = VirtualRegisterId(next_register);
+        next_register += 1;
+        virtual_registers.push(VirtualRegister {
             id: seed,
             class: gpr_class,
             scalar_type: unsigned64(),
@@ -1469,71 +1480,72 @@ mod pressure_span_tests {
             entry_fixed_view: Some(arg0_view),
         });
 
-        let victim_copy = VirtualRegisterId(next_reg);
-        next_reg += 1;
+        let victim_copy = VirtualRegisterId(next_register);
+        next_register += 1;
         let copy_op = push_inst(
             keys.copy_i64,
             SelectedInstructionKind::CopyI64,
             &[seed, victim_copy],
         );
-        vregs.push(make_vreg(victim_copy.0, gpr_class, copy_op.id.0));
-        insts.push(copy_op);
+        virtual_registers.push(make_vreg(victim_copy.0, gpr_class, copy_op.id.0));
+        instructions.push(copy_op);
 
-        let victim = VirtualRegisterId(next_reg);
-        next_reg += 1;
+        let victim = VirtualRegisterId(next_register);
+        next_register += 1;
         let victim_def = push_inst(
             keys.add_i64,
             SelectedInstructionKind::WrappingAddI64,
             &[victim_copy, seed, victim],
         );
-        vregs.push(make_vreg(victim.0, gpr_class, victim_def.id.0));
-        insts.push(victim_def);
+        virtual_registers.push(make_vreg(victim.0, gpr_class, victim_def.id.0));
+        instructions.push(victim_def);
 
         // Occupy every allocatable GPR across the entire upcoming burst of `victim` uses.
         let mut crowd_regs = Vec::with_capacity(live_crowd as usize);
         let mut chain_prev = seed;
         for _ in 0..live_crowd {
-            let copy_reg = VirtualRegisterId(next_reg);
-            next_reg += 1;
+            let copy_register = VirtualRegisterId(next_register);
+            next_register += 1;
             let copy_i = push_inst(
                 keys.copy_i64,
                 SelectedInstructionKind::CopyI64,
-                &[chain_prev, copy_reg],
+                &[chain_prev, copy_register],
             );
-            vregs.push(make_vreg(copy_reg.0, gpr_class, copy_i.id.0));
-            insts.push(copy_i);
+            virtual_registers.push(make_vreg(copy_register.0, gpr_class, copy_i.id.0));
+            instructions.push(copy_i);
 
-            let crowd_reg = VirtualRegisterId(next_reg);
-            next_reg += 1;
+            let crowd_register = VirtualRegisterId(next_register);
+            next_register += 1;
             let add_i = push_inst(
                 keys.add_i64,
                 SelectedInstructionKind::WrappingAddI64,
-                &[copy_reg, seed, crowd_reg],
+                &[copy_register, seed, crowd_register],
             );
-            vregs.push(make_vreg(crowd_reg.0, gpr_class, add_i.id.0));
-            insts.push(add_i);
-            crowd_regs.push(crowd_reg);
-            chain_prev = crowd_reg;
+            virtual_registers.push(make_vreg(crowd_register.0, gpr_class, add_i.id.0));
+            instructions.push(add_i);
+            crowd_regs.push(crowd_register);
+            chain_prev = crowd_register;
         }
 
         // 3 consecutive uses of `victim` while all `crowd_regs` remain live.
-        let burst_start = insts.len();
+        let burst_start = instructions.len();
         for _ in 0..3 {
-            insts.push(push_inst(
+            instructions.push(push_inst(
                 keys.compare_i64_zero,
                 SelectedInstructionKind::CompareI64Zero,
                 &[victim],
             ));
         }
         // Consume all `crowd_regs` after the burst so they stay live across it.
-        for &crowd_reg in &crowd_regs {
-            insts.push(push_inst(
+        for &crowd_register in &crowd_regs {
+            instructions.push(push_inst(
                 keys.compare_i64_zero,
                 SelectedInstructionKind::CompareI64Zero,
-                &[crowd_reg],
+                &[crowd_register],
             ));
         }
-        let ret_inst = push_inst(keys.return_unit, SelectedInstructionKind::ReturnUnit, &[]);
+        let return_instruction =
+            push_inst(keys.return_unit, SelectedInstructionKind::ReturnUnit, &[]);
 
         let function = SelectedFunction {
             contracts: Arc::new(SelectedFunctionContracts {
@@ -1548,15 +1560,15 @@ mod pressure_span_tests {
                 normalized_foreign_calls: Vec::new(),
                 memory_accesses: Vec::new(),
                 boundary_settlements: Vec::new(),
-                virtual_registers: vregs,
+                virtual_registers,
             }),
             entry_block: SelectedBlockId(0),
             blocks: SelectedBlocks::from(vec![SelectedBlock {
                 id: SelectedBlockId(0),
                 origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
-                instructions: insts,
+                instructions,
                 terminator: SelectedTerminator::Return {
-                    instruction: ret_inst,
+                    instruction: return_instruction,
                     psi_return_edge: EdgeId::new(1).unwrap(),
                 },
             }]),
@@ -1637,7 +1649,7 @@ mod pressure_span_tests {
             definition_site: None,
             entry_fixed_view: None,
         };
-        let insts = vec![
+        let instructions = vec![
             make_inst(
                 0,
                 &environment,
@@ -1676,7 +1688,7 @@ mod pressure_span_tests {
                 &[victim.id],
             ),
         ];
-        let ret_inst = make_inst(
+        let return_instruction = make_inst(
             5,
             &environment,
             keys.return_unit,
@@ -1703,9 +1715,9 @@ mod pressure_span_tests {
             blocks: SelectedBlocks::from(vec![SelectedBlock {
                 id: SelectedBlockId(0),
                 origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
-                instructions: insts,
+                instructions,
                 terminator: SelectedTerminator::Return {
-                    instruction: ret_inst,
+                    instruction: return_instruction,
                     psi_return_edge: EdgeId::new(1).unwrap(),
                 },
             }]),

@@ -265,11 +265,11 @@ public machine competing_indices_pair(
                 right_seg: empty
             },
         true -> {
-            let min_len: u64 = match left.seg_len <= right.seg_len {
+            let minimum_length: u64 = match left.seg_len <= right.seg_len {
                 true -> left.seg_len,
                 false -> right.seg_len
             };
-            match min_len <= pool.length - left.seg_offset && min_len <= pool.length - right.seg_offset {
+            match minimum_length <= pool.length - left.seg_offset && minimum_length <= pool.length - right.seg_offset {
                 false -> CompetingIndicesResult {
                         found: false,
                         diff_pos: 0u64,
@@ -277,8 +277,8 @@ public machine competing_indices_pair(
                         right_seg: empty
                     },
                 true -> {
-                    let diff: u64 = first_diff_pos(pool, left.seg_offset, right.seg_offset, min_len, 0u64);
-                    match diff < min_len && diff <= pool.length - left.seg_offset && diff < left.seg_len && diff < right.seg_len {
+                    let difference: u64 = first_diff_pos(pool, left.seg_offset, right.seg_offset, minimum_length, 0u64);
+                    match difference < minimum_length && difference <= pool.length - left.seg_offset && difference < left.seg_len && difference < right.seg_len {
                         false -> CompetingIndicesResult {
                                 found: false,
                                 diff_pos: 0u64,
@@ -286,13 +286,17 @@ public machine competing_indices_pair(
                                 right_seg: empty
                             },
                         true -> {
-                            let ls: PathSegment = pool[left.seg_offset + diff];
-                            let rs: PathSegment = pool[right.seg_offset + diff];
-                            let valid: bool8 = is_index_selector(ls.kind) && is_index_selector(rs.kind) && all_inline_prefix(pool, left.seg_offset, diff, 0u64)
-                                && all_fields_suffix(pool, left.seg_offset, diff + 1u64, left.seg_len) && all_fields_suffix(
+                            let first_path_segment: PathSegment = pool[left.seg_offset + difference];
+                            let second_path_segment: PathSegment = pool[right.seg_offset + difference];
+                            let valid: bool8 = is_index_selector(first_path_segment.kind) && is_index_selector(second_path_segment.kind) && all_inline_prefix(
+                                pool,
+                                left.seg_offset,
+                                difference,
+                                0u64
+                            ) && all_fields_suffix(pool, left.seg_offset, difference + 1u64, left.seg_len) && all_fields_suffix(
                                 pool,
                                 right.seg_offset,
-                                diff + 1u64,
+                                difference + 1u64,
                                 right.seg_len
                             );
                             match valid {
@@ -302,7 +306,13 @@ public machine competing_indices_pair(
                                         left_seg: empty,
                                         right_seg: empty
                                     },
-                                true -> CompetingIndicesResult { found: true, diff_pos: diff, left_seg: ls, right_seg: rs }
+                                true ->
+                                    CompetingIndicesResult {
+                                        found: true,
+                                        diff_pos: difference,
+                                        left_seg: first_path_segment,
+                                        right_seg: second_path_segment
+                                    }
                             }
                         }
                     }
@@ -469,14 +479,14 @@ machine covers_whole_children_step(
         false -> true,
         true -> {
             let count: CapturedRegion = children[c_idx];
-            let ok: bool8 = !count.native_storage && count.root == parent.root && segments_starts_with(
+            let check_passed: bool8 = !count.native_storage && count.root == parent.root && segments_starts_with(
                 pool,
                 count.seg_offset,
                 count.seg_len,
                 parent.seg_offset,
                 parent.seg_len
             );
-            match ok {
+            match check_passed {
                 false -> false,
                 true -> covers_whole_children_step(pool, parent, children, c_idx + 1u64)
             }
@@ -516,10 +526,10 @@ machine expanded_children_step(
         false -> true,
         true -> {
             let count: CapturedRegion = children[c_idx];
-            let ok: bool8 = count.native_storage == parent.native_storage && count.root == parent.root && count.seg_len >= parent.seg_len && parent.seg_offset <= pool.length
-                && parent.seg_len <= pool.length - parent.seg_offset && count.seg_offset <= pool.length && count.seg_len <= pool.length - count.seg_offset
+            let within_bounds: bool8 = count.native_storage == parent.native_storage && count.root == parent.root && count.seg_len >= parent.seg_len
+                && parent.seg_offset <= pool.length && parent.seg_len <= pool.length - parent.seg_offset && count.seg_offset <= pool.length && count.seg_len <= pool.length - count.seg_offset
                 && parent.seg_len <= pool.length - count.seg_offset && expanded_seg_match_step(pool, parent.seg_offset, count.seg_offset, parent.seg_len, 0u64);
-            match ok {
+            match within_bounds {
                 false -> false,
                 true -> expanded_children_step(pool, parent, children, c_idx + 1u64)
             }
@@ -543,11 +553,11 @@ machine expanded_seg_match_step(
     let outcome: bool8 = match index < byte_length {
         false -> true,
         true -> {
-            let ps: PathSegment = pool[p_off + index];
-            let cs: PathSegment = pool[c_off + index];
-            let exact: bool8 = ps.kind == cs.kind && ps.payload == cs.payload;
-            let refined_rt: bool8 = ps.kind == SEG_RUNTIME_INDEX && (cs.kind == SEG_FIXED_INDEX || cs.kind == SEG_ANY_ELEMENT);
-            let refined_any: bool8 = ps.kind == SEG_ANY_ELEMENT && (cs.kind == SEG_RUNTIME_INDEX || cs.kind == SEG_FIXED_INDEX);
+            let first_path_segment: PathSegment = pool[p_off + index];
+            let second_path_segment: PathSegment = pool[c_off + index];
+            let exact: bool8 = first_path_segment.kind == second_path_segment.kind && first_path_segment.payload == second_path_segment.payload;
+            let refined_rt: bool8 = first_path_segment.kind == SEG_RUNTIME_INDEX && (second_path_segment.kind == SEG_FIXED_INDEX || second_path_segment.kind == SEG_ANY_ELEMENT);
+            let refined_any: bool8 = first_path_segment.kind == SEG_ANY_ELEMENT && (second_path_segment.kind == SEG_RUNTIME_INDEX || second_path_segment.kind == SEG_FIXED_INDEX);
             match exact || refined_rt || refined_any {
                 false -> false,
                 true -> expanded_seg_match_step(pool, p_off, c_off, byte_length, index + 1u64)

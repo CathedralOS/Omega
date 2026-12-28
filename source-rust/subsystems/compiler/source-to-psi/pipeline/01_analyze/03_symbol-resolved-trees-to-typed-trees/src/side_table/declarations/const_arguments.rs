@@ -15,12 +15,12 @@ impl<'input> SideTableTyper<'input> {
 
     pub(super) fn local_call_result_type(
         &self,
-        expr: ExpressionHandle,
+        expression: ExpressionHandle,
         call: &TableCallExpression,
     ) -> Option<TypeId> {
         let symbol = self
             .resolved
-            .expression_symbol(self.dense_index, expr)
+            .expression_symbol(self.dense_index, expression)
             .or_else(|| {
                 call.callee
                     .is_valid()
@@ -40,16 +40,16 @@ impl<'input> SideTableTyper<'input> {
 
     pub(super) fn expression_has_non_unsigned_const_param(
         &self,
-        expr: ExpressionHandle,
+        expression: ExpressionHandle,
         depth: usize,
     ) -> bool {
-        if depth >= 16 || !expr.is_valid() {
+        if depth >= 16 || !expression.is_valid() {
             return false;
         }
-        match self.ast.expressions.expression(expr) {
+        match self.ast.expressions.expression(expression) {
             ExpressionNode::Name { .. } => self
                 .resolved
-                .expression_symbol(self.dense_index, expr)
+                .expression_symbol(self.dense_index, expression)
                 .and_then(|symbol| self.const_parameter(symbol))
                 .and_then(|parameter| parameter.const_type)
                 .is_some_and(|ty| !self.is_unsigned_integer_type(ty)),
@@ -57,7 +57,7 @@ impl<'input> SideTableTyper<'input> {
                 true
             }
             ExpressionNode::Call(call) => self
-                .local_call_result_type(expr, call)
+                .local_call_result_type(expression, call)
                 .is_some_and(|ret_ty| !self.is_unsigned_integer_type(ret_ty)),
             ExpressionNode::Integer(literal) => literal
                 .landing()
@@ -93,12 +93,12 @@ impl<'input> SideTableTyper<'input> {
 
     pub(super) fn unwrap_array_const_elements(
         &self,
-        expr: ExpressionHandle,
+        expression: ExpressionHandle,
     ) -> Option<Vec<ExpressionHandle>> {
-        if !expr.is_valid() {
+        if !expression.is_valid() {
             return None;
         }
-        match self.ast.expressions.expression(expr) {
+        match self.ast.expressions.expression(expression) {
             ExpressionNode::ArrayLiteral(array) => {
                 Some(self.ast.expressions.expression_handles(*array).to_vec())
             }
@@ -139,15 +139,19 @@ impl<'input> SideTableTyper<'input> {
         }
     }
 
-    pub(super) fn is_array_const_expression(&self, expr: ExpressionHandle) -> bool {
-        self.unwrap_array_const_elements(expr).is_some()
+    pub(super) fn is_array_const_expression(&self, expression: ExpressionHandle) -> bool {
+        self.unwrap_array_const_elements(expression).is_some()
     }
 
-    pub(super) fn eval_closed_const_i128(&self, expr: ExpressionHandle, depth: u8) -> Option<i128> {
-        if depth > 16 || !expr.is_valid() {
+    pub(super) fn eval_closed_const_i128(
+        &self,
+        expression: ExpressionHandle,
+        depth: u8,
+    ) -> Option<i128> {
+        if depth > 16 || !expression.is_valid() {
             return None;
         }
-        match self.ast.expressions.expression(expr) {
+        match self.ast.expressions.expression(expression) {
             ExpressionNode::Integer(literal) => literal.value_u64().map(i128::from),
             ExpressionNode::Binary(binary) => {
                 let left = self.eval_closed_const_i128(binary.left, depth + 1)?;
@@ -209,16 +213,16 @@ impl<'input> SideTableTyper<'input> {
 
     pub(super) fn const_array_element_is_valid(
         &mut self,
-        expr: ExpressionHandle,
-        elem_ty: TypeId,
+        expression: ExpressionHandle,
+        element_type: TypeId,
         depth: u8,
     ) -> bool {
-        if depth > 16 || !expr.is_valid() {
+        if depth > 16 || !expression.is_valid() {
             return false;
         }
-        match self.ast.expressions.expression(expr).clone() {
+        match self.ast.expressions.expression(expression).clone() {
             ExpressionNode::Integer(literal) => {
-                let Some(elem_row) = self.typed.type_pool.row(elem_ty) else {
+                let Some(elem_row) = self.typed.type_pool.row(element_type) else {
                     return false;
                 };
                 if elem_row.kind != TypeKind::Int {
@@ -227,9 +231,9 @@ impl<'input> SideTableTyper<'input> {
                 let expected_signed = elem_row.data_first == 1;
                 let expected_width = elem_row.data_second;
                 if let Some(landing) = literal.landing() {
-                    let landed_ty =
+                    let landed_type =
                         type_id_from_landed_integer(&mut self.typed.type_pool, landing.landed_type);
-                    if landed_ty != elem_ty {
+                    if landed_type != element_type {
                         return false;
                     }
                 }
@@ -245,7 +249,7 @@ impl<'input> SideTableTyper<'input> {
             }
             ExpressionNode::Name { .. } => true,
             ExpressionNode::Unary(unary) => {
-                self.const_array_element_is_valid(unary.operand, elem_ty, depth + 1)
+                self.const_array_element_is_valid(unary.operand, element_type, depth + 1)
             }
             ExpressionNode::Binary(binary) => {
                 if matches!(
@@ -254,13 +258,13 @@ impl<'input> SideTableTyper<'input> {
                 ) {
                     return false;
                 }
-                if !self.const_array_element_is_valid(binary.left, elem_ty, depth + 1)
-                    || !self.const_array_element_is_valid(binary.right, elem_ty, depth + 1)
+                if !self.const_array_element_is_valid(binary.left, element_type, depth + 1)
+                    || !self.const_array_element_is_valid(binary.right, element_type, depth + 1)
                 {
                     return false;
                 }
-                if let Some(value) = self.eval_closed_const_i128(expr, 0)
-                    && let Some(elem_row) = self.typed.type_pool.row(elem_ty)
+                if let Some(value) = self.eval_closed_const_i128(expression, 0)
+                    && let Some(elem_row) = self.typed.type_pool.row(element_type)
                     && elem_row.kind == TypeKind::Int
                 {
                     let signed = elem_row.data_first == 1;
@@ -297,7 +301,7 @@ impl<'input> SideTableTyper<'input> {
                     .statements
                     .block_statements(block.statements)
                     .is_empty()
-                    && self.const_array_element_is_valid(block.tail, elem_ty, depth + 1)
+                    && self.const_array_element_is_valid(block.tail, element_type, depth + 1)
             }
             ExpressionNode::Match(_)
             | ExpressionNode::SavedSubject(_)
@@ -323,11 +327,11 @@ impl<'input> SideTableTyper<'input> {
 
     pub(super) fn validate_const_array_expression(
         &mut self,
-        expr: ExpressionHandle,
+        expression: ExpressionHandle,
         expected_type: Option<TypeId>,
         span: SourceSpan,
     ) -> Option<TypeId> {
-        let elements = self.unwrap_array_const_elements(expr)?;
+        let elements = self.unwrap_array_const_elements(expression)?;
         let Some(expected) = expected_type else {
             self.record_refusal(TypeRefusalKind::ContractMismatch, span, None, None);
             return None;
@@ -375,8 +379,8 @@ impl<'input> SideTableTyper<'input> {
             }
         }
         let refusals_before = self.typed.refusals().len();
-        for elem in elements {
-            if !self.const_array_element_is_valid(elem, elem_ty, 0) {
+        for element in elements {
+            if !self.const_array_element_is_valid(element, elem_ty, 0) {
                 self.record_refusal(
                     TypeRefusalKind::ContractMismatch,
                     span,
@@ -385,7 +389,7 @@ impl<'input> SideTableTyper<'input> {
                 );
                 return None;
             }
-            let elem_actual = self.type_expression(elem, Some(elem_ty));
+            let elem_actual = self.type_expression(element, Some(elem_ty));
             if self.typed.refusals().len() > refusals_before
                 || elem_actual.is_none_or(|actual| {
                     !self.types_compatible_with_generic_expected(elem_ty, actual, 0)
@@ -405,16 +409,16 @@ impl<'input> SideTableTyper<'input> {
 
     pub(super) fn validate_const_generic_argument(
         &mut self,
-        arg_ref: TypeReferenceHandle,
+        argument_ref: TypeReferenceHandle,
         expected_type: Option<TypeId>,
-        is_value_param: bool,
+        is_value_parameter: bool,
         owner_name: Option<&str>,
-        param_name: Option<&str>,
+        parameter_name: Option<&str>,
         span: SourceSpan,
     ) -> bool {
         // A named implementation supplies its own arguments explicitly, even
         // when its trait application or the enclosing alias erases them.
-        let argument = self.ast.type_references.type_reference(arg_ref);
+        let argument = self.ast.type_references.type_reference(argument_ref);
         let selection = match argument {
             TypeReferenceNode::Named(name) => Some((name, 0)),
             TypeReferenceNode::Generic {
@@ -433,9 +437,9 @@ impl<'input> SideTableTyper<'input> {
             | TypeReferenceNode::SomeOpening(_)
             | TypeReferenceNode::Unit => None,
         };
-        if !is_value_param
+        if !is_value_parameter
             && let Some((name, received)) = selection
-            && let Some(symbol) = self.resolved.type_symbol(self.dense_index, arg_ref)
+            && let Some(symbol) = self.resolved.type_symbol(self.dense_index, argument_ref)
             && let Some(Item::Conformance(provider)) = self.root_declaration(symbol)
             && received != provider.type_parameters.len()
         {
@@ -477,7 +481,7 @@ impl<'input> SideTableTyper<'input> {
                             {
                                 if let (Some(owner), Some(param), Some(exp_desc), Some(act_desc)) = (
                                     owner_name,
-                                    param_name,
+                                    parameter_name,
                                     self.type_description(expected, 0, None),
                                     self.type_description(actual, 0, None),
                                 ) {
@@ -511,7 +515,7 @@ impl<'input> SideTableTyper<'input> {
                                 (expected_type, active.const_type)
                                 && !self.types_compatible_with_generic_expected(expected, actual, 0)
                             {
-                                if let (Some(owner), Some(param)) = (owner_name, param_name) {
+                                if let (Some(owner), Some(param)) = (owner_name, parameter_name) {
                                     self.record_diagnostic(
                                         TypeRefusalKind::TypeMismatch,
                                         span,
@@ -531,7 +535,7 @@ impl<'input> SideTableTyper<'input> {
                                 }
                                 return false;
                             }
-                        } else if !is_value_param
+                        } else if !is_value_parameter
                             && !resolved
                                 .is_some_and(|symbol| self.const_symbols[symbol.zero_based_index()])
                         {
@@ -651,7 +655,7 @@ impl<'input> SideTableTyper<'input> {
                         {
                             if let (Some(owner), Some(param), Some(exp_desc), Some(act_desc)) = (
                                 owner_name,
-                                param_name,
+                                parameter_name,
                                 self.type_description(expected, 0, None),
                                 self.type_description(actual, 0, None),
                             ) {
@@ -682,7 +686,7 @@ impl<'input> SideTableTyper<'input> {
                                 || !machine.invokes.is_empty()
                                 || machine.boundary;
                             if reaches_runtime_service {
-                                let prefix = match (owner_name, param_name) {
+                                let prefix = match (owner_name, parameter_name) {
                                     (Some(owner), Some(param)) => {
                                         format!("const argument for `{param}` of `{owner}`: ")
                                     }
@@ -705,7 +709,7 @@ impl<'input> SideTableTyper<'input> {
                                 && let Some(signed_val) = self.eval_const_i128(expr, 0)
                                 && signed_val < 0
                             {
-                                let prefix = match (owner_name, param_name) {
+                                let prefix = match (owner_name, parameter_name) {
                                     (Some(owner), Some(param)) => {
                                         format!("const argument for `{param}` of `{owner}`: ")
                                     }
@@ -749,7 +753,7 @@ impl<'input> SideTableTyper<'input> {
                 true
             }
             TypeReferenceNode::Named(identifier) => {
-                let resolved_sym = self.resolved.type_symbol(self.dense_index, arg_ref);
+                let resolved_sym = self.resolved.type_symbol(self.dense_index, argument_ref);
                 let active_match = resolved_sym
                     .and_then(|symbol| self.const_parameter(symbol))
                     .or_else(|| {
@@ -763,7 +767,7 @@ impl<'input> SideTableTyper<'input> {
                     if let (Some(expected), Some(actual)) = (expected_type, active.const_type)
                         && !self.types_compatible_with_generic_expected(expected, actual, 0)
                     {
-                        if let (Some(owner), Some(param)) = (owner_name, param_name) {
+                        if let (Some(owner), Some(param)) = (owner_name, parameter_name) {
                             self.record_diagnostic(
                                 TypeRefusalKind::TypeMismatch,
                                 identifier.source_span(),
@@ -801,7 +805,7 @@ impl<'input> SideTableTyper<'input> {
                     }
                     return true;
                 }
-                if is_value_param
+                if is_value_parameter
                     && let (Some(expected), Some(sym)) = (expected_type, resolved_sym)
                     && let Some(actual) = self.symbol_type(sym)
                     && !self.types_compatible_with_generic_expected(expected, actual, 0)
@@ -814,7 +818,7 @@ impl<'input> SideTableTyper<'input> {
                     );
                     return false;
                 }
-                if !is_value_param
+                if !is_value_parameter
                     && let Some(expected) = expected_type
                     && self.typed.type_pool.row(expected).is_some_and(|row| {
                         matches!(
@@ -839,13 +843,13 @@ impl<'input> SideTableTyper<'input> {
                     return self.validate_const_generic_argument(
                         inner,
                         expected_type,
-                        is_value_param,
+                        is_value_parameter,
                         owner_name,
-                        param_name,
+                        parameter_name,
                         span,
                     );
                 }
-                let resolved_sym = self.resolved.type_symbol(self.dense_index, arg_ref);
+                let resolved_sym = self.resolved.type_symbol(self.dense_index, argument_ref);
                 if let Some(sym) = resolved_sym
                     && self.const_value_for_symbol(sym).is_some()
                 {
@@ -863,7 +867,7 @@ impl<'input> SideTableTyper<'input> {
                     }
                     return true;
                 }
-                if !is_value_param
+                if !is_value_parameter
                     && let Some(expected) = expected_type
                     && self.typed.type_pool.row(expected).is_some_and(|row| {
                         matches!(
@@ -886,7 +890,7 @@ impl<'input> SideTableTyper<'input> {
             | TypeReferenceNode::Callable { .. }
             | TypeReferenceNode::SomeOpening(_)
             | TypeReferenceNode::Unit => {
-                if !is_value_param
+                if !is_value_parameter
                     && let Some(expected) = expected_type
                     && self.typed.type_pool.row(expected).is_some_and(|row| {
                         matches!(

@@ -25,182 +25,182 @@ public machine counting(
 }
 
 machine reserve(
-    enc: @mutable Encoder,
+    encoder: @mutable Encoder,
     size: u64
 ) -> bool8 {
-    let outcome: bool8 = match enc.failed || enc.length > enc.maximum || size > enc.maximum - enc.length {
+    let outcome: bool8 = match encoder.failed || encoder.length > encoder.maximum || size > encoder.maximum - encoder.length {
         true -> {
-            enc.failed = true;
+            encoder.failed = true;
             false
         },
         false -> {
-            enc.length = enc.length + size;
-            enc.hashing
+            encoder.length = encoder.length + size;
+            encoder.hashing
         }
     };
     outcome
 }
 
 public machine fixed(
-    enc: @mutable Encoder,
+    encoder: @mutable Encoder,
     value: @[u8]
 ) {
-    match reserve(enc, value.length) {
-        true -> |blake3|::update_slice(@mutable enc.hasher, value),
+    match reserve(encoder, value.length) {
+        true -> |blake3|::update_slice(@mutable encoder.hasher, value),
         false -> {}
     };
 }
 
 public machine byte(
-    enc: @mutable Encoder,
+    encoder: @mutable Encoder,
     value: u8
 ) {
-    match reserve(enc, 1u64) {
-        true -> |blake3|::update_byte(@mutable enc.hasher, value),
+    match reserve(encoder, 1u64) {
+        true -> |blake3|::update_byte(@mutable encoder.hasher, value),
         false -> {}
     };
 }
 
 public machine short(
-    enc: @mutable Encoder,
+    encoder: @mutable Encoder,
     value: u16
 ) {
-    byte(enc, (value & 255u16) as u8);
-    byte(enc, (value >> 8u16) as u8);
+    byte(encoder, (value & 255u16) as u8);
+    byte(encoder, (value >> 8u16) as u8);
 }
 
 public machine count(
-    enc: @mutable Encoder,
+    encoder: @mutable Encoder,
     value: u64
 ) {
     match value > 4294967295u64 {
         true -> {
-            enc.failed = true;
+            encoder.failed = true;
         },
         false -> {
             mutable field: [u8; 4];
             |bytes|::store_u32_le(@mutable field[..], 0u64, value as u32);
-            fixed(enc, @field[..]);
+            fixed(encoder, @field[..]);
         }
     };
 }
 
 public machine field(
-    enc: @mutable Encoder,
+    encoder: @mutable Encoder,
     pool: @[u8],
     span: |wire|::WireSpan
 ) {
     match span.offset > pool.length || span.length > pool.length - span.offset {
         true -> {
-            enc.failed = true;
+            encoder.failed = true;
         },
         false -> {
-            count(enc, span.length);
-            fixed(enc, @pool[span.offset..span.offset + span.length]);
+            count(encoder, span.length);
+            fixed(encoder, @pool[span.offset..span.offset + span.length]);
         }
     };
 }
 
 public machine optional(
-    enc: @mutable Encoder,
+    encoder: @mutable Encoder,
     pool: @[u8],
     present: bool8,
     span: |wire|::WireSpan
 ) {
     match present {
         true -> {
-            byte(enc, 1u8);
-            field(enc, pool, span);
+            byte(encoder, 1u8);
+            field(encoder, pool, span);
         },
-        false -> byte(enc, 0u8)
+        false -> byte(encoder, 0u8)
     };
 }
 
 public machine lineage(
-    enc: @mutable Encoder,
+    encoder: @mutable Encoder,
     pool: @[u8],
     source: @|wire|::WireLineage
 ) {
     match {
         source.kind == |wire|::LINEAGE_GITHUB -> {
-            byte(enc, 0u8);
-            field(enc, pool, source.field_a);
-            field(enc, pool, source.field_b);
+            byte(encoder, 0u8);
+            field(encoder, pool, source.field_a);
+            field(encoder, pool, source.field_b);
         },
         source.kind == |wire|::LINEAGE_GITLAB -> {
-            byte(enc, 1u8);
-            field(enc, pool, source.field_a);
+            byte(encoder, 1u8);
+            field(encoder, pool, source.field_a);
         },
         source.kind == |wire|::LINEAGE_GIT_HTTPS || source.kind == |wire|::LINEAGE_GIT_SSH || source.kind == |wire|::LINEAGE_GIT_SCP -> {
-            byte(enc, 2u8);
-            byte(enc, (source.kind - |wire|::LINEAGE_GIT_HTTPS) as u8);
-            optional(enc, pool, source.field_a.length != 0u64, source.field_a);
-            field(enc, pool, source.field_b);
+            byte(encoder, 2u8);
+            byte(encoder, (source.kind - |wire|::LINEAGE_GIT_HTTPS) as u8);
+            optional(encoder, pool, source.field_a.length != 0u64, source.field_a);
+            field(encoder, pool, source.field_b);
             match {
-                !source.has_port -> byte(enc, 0u8),
+                !source.has_port -> byte(encoder, 0u8),
                 source.kind == |wire|::LINEAGE_GIT_SCP -> {
-                    enc.failed = true;
+                    encoder.failed = true;
                 },
                 _ -> {
-                    byte(enc, 1u8);
-                    short(enc, source.port);
+                    byte(encoder, 1u8);
+                    short(encoder, source.port);
                 }
             };
-            field(enc, pool, source.field_c);
+            field(encoder, pool, source.field_c);
         },
         source.kind == |wire|::LINEAGE_BUNDLED || source.kind == |wire|::LINEAGE_WORKSPACE || source.kind == |wire|::LINEAGE_EXTERNAL_LOCAL -> {
             byte(
-                enc,
+                encoder,
                 match {
                     source.kind == |wire|::LINEAGE_BUNDLED -> 5u8,
                     source.kind == |wire|::LINEAGE_WORKSPACE -> 3u8,
                     _ -> 4u8
                 }
             );
-            fixed(enc, @source.digest[..]);
-            field(enc, pool, source.field_b);
+            fixed(encoder, @source.digest[..]);
+            field(encoder, pool, source.field_b);
         },
         _ -> {
-            enc.failed = true;
+            encoder.failed = true;
         }
     };
 }
 
 public machine key(
-    enc: @mutable Encoder,
+    encoder: @mutable Encoder,
     pool: @[u8],
     package: @|wire|::WirePackageKey
 ) {
-    field(enc, pool, package.name);
-    lineage(enc, pool, @package.lineage);
+    field(encoder, pool, package.name);
+    lineage(encoder, pool, @package.lineage);
 }
 
 public machine resolution(
-    enc: @mutable Encoder,
+    encoder: @mutable Encoder,
     pool: @[u8],
     resolved: @|wire|::WireResolution
 ) {
     match {
         resolved.kind == |wire|::RES_GIT -> {
-            byte(enc, 0u8);
-            field(enc, pool, resolved.commit_hex);
-            field(enc, pool, resolved.tree_hex);
+            byte(encoder, 0u8);
+            field(encoder, pool, resolved.commit_hex);
+            field(encoder, pool, resolved.tree_hex);
         },
-        resolved.kind == |wire|::RES_WORKSPACE -> byte(enc, 1u8),
-        resolved.kind == |wire|::RES_EXTERNAL_LOCAL -> byte(enc, 2u8),
-        resolved.kind == |wire|::RES_BUNDLED -> byte(enc, 3u8),
+        resolved.kind == |wire|::RES_WORKSPACE -> byte(encoder, 1u8),
+        resolved.kind == |wire|::RES_EXTERNAL_LOCAL -> byte(encoder, 2u8),
+        resolved.kind == |wire|::RES_BUNDLED -> byte(encoder, 3u8),
         _ -> {
-            enc.failed = true;
+            encoder.failed = true;
         }
     };
-    fixed(enc, @resolved.content[..]);
+    fixed(encoder, @resolved.content[..]);
 }
 
 public machine identity(
-    enc: @mutable Encoder,
+    encoder: @mutable Encoder,
     pool: @[u8],
     source: @|wire|::WireResolvedSource
 ) {
-    key(enc, pool, @source.key);
-    resolution(enc, pool, @source.resolution);
+    key(encoder, pool, @source.key);
+    resolution(encoder, pool, @source.resolution);
 }

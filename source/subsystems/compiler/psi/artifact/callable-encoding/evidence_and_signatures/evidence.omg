@@ -5,7 +5,7 @@
 // (1=Requires, 2=Ensures), Subject (1=Parameter, 2=Result, 3=Closed, 4=Unknown),
 // EvidenceTerm headers, and EvidenceLane headers with tight Subject count bound (5).
 
-use signatures.omg as sig;
+use signatures.omg;
 
 public const OWNER_MACHINE: u8 = 1u8;
 public const OWNER_RUNTIME: u8 = 2u8;
@@ -92,20 +92,20 @@ public machine encode_callable_owner(
     buffer: @mutable [u8],
     offset: u64,
     row: CallableOwnerRow
-) -> |sig|::WireCursor {
-    let outcome: |sig|::WireCursor = match row.tag != OWNER_MACHINE && row.tag != OWNER_RUNTIME {
-        true -> |sig|::WireCursor { code: |sig|::ERR_INVALID_TAG, offset: offset },
+) -> |signatures|::WireCursor {
+    let outcome: |signatures|::WireCursor = match row.tag != OWNER_MACHINE && row.tag != OWNER_RUNTIME {
+        true -> |signatures|::WireCursor { code: |signatures|::ERR_INVALID_TAG, offset: offset },
         false ->
             match row.id == 0u32 {
-                true -> |sig|::WireCursor { code: |sig|::ERR_ZERO_IDENTITY, offset: offset },
+                true -> |signatures|::WireCursor { code: |signatures|::ERR_ZERO_IDENTITY, offset: offset },
                 false ->
-                    match |sig|::has_space(buffer.length, offset, 5u64) {
-                        false -> |sig|::WireCursor { code: |sig|::ERR_BUFFER_TOO_SMALL, offset: offset },
+                    match |signatures|::has_space(buffer.length, offset, 5u64) {
+                        false -> |signatures|::WireCursor { code: |signatures|::ERR_BUFFER_TOO_SMALL, offset: offset },
                         true -> {
-                            let c0: |sig|::WireCursor = |sig|::write_u8(buffer, offset, row.tag);
-                            match c0.code != |sig|::OK {
-                                true -> |sig|::WireCursor { code: c0.code, offset: offset },
-                                false -> |sig|::write_id(buffer, c0.offset, row.id)
+                            let after_tag: |signatures|::WireCursor = |signatures|::write_u8(buffer, offset, row.tag);
+                            match after_tag.code != |signatures|::OK {
+                                true -> |signatures|::WireCursor { code: after_tag.code, offset: offset },
+                                false -> |signatures|::write_id(buffer, after_tag.offset, row.id)
                             }
                         }
                     }
@@ -118,22 +118,23 @@ public machine decode_callable_owner(
     buffer: @[u8],
     offset: u64
 ) -> DecodedCallableOwner {
-    let r_tag: |sig|::ReadU8 = |sig|::read_u8(buffer, offset);
-    let outcome: DecodedCallableOwner = match r_tag.code != |sig|::OK {
+    let r_tag: |signatures|::ReadU8 = |signatures|::read_u8(buffer, offset);
+    let outcome: DecodedCallableOwner = match r_tag.code != |signatures|::OK {
         true -> DecodedCallableOwner { code: r_tag.code, offset: offset, row: empty_owner() },
         false ->
             match r_tag.value != OWNER_MACHINE && r_tag.value != OWNER_RUNTIME {
                 true -> DecodedCallableOwner {
-                        code: |sig|::ERR_INVALID_TAG,
+                        code: |signatures|::ERR_INVALID_TAG,
                         offset: offset,
                         row: empty_owner()
                     },
                 false -> {
-                    let r_id: |sig|::ReadU32 = |sig|::read_id(buffer, r_tag.offset);
-                    match r_id.code != |sig|::OK {
+                    let r_id: |signatures|::ReadU32 = |signatures|::read_id(buffer, r_tag.offset);
+                    match r_id.code != |signatures|::OK {
                         true -> DecodedCallableOwner { code: r_id.code, offset: offset, row: empty_owner() },
-                        false -> DecodedCallableOwner {
-                                code: |sig|::OK,
+                        false ->
+                            DecodedCallableOwner {
+                                code: |signatures|::OK,
                                 offset: r_id.offset,
                                 row: CallableOwnerRow { tag: r_tag.value, id: r_id.value }
                             }
@@ -148,23 +149,27 @@ public machine encode_lane_kind(
     buffer: @mutable [u8],
     offset: u64,
     kind: u8
-) -> |sig|::WireCursor {
+) -> |signatures|::WireCursor {
     transition kind != LANE_REQUIRES && kind != LANE_ENSURES {
-        true -> |sig|::WireCursor { code: |sig|::ERR_INVALID_TAG, offset: offset },
-        false -> |sig|::write_u8(buffer, offset, kind)
+        true -> |signatures|::WireCursor { code: |signatures|::ERR_INVALID_TAG, offset: offset },
+        false -> |signatures|::write_u8(buffer, offset, kind)
     }
 }
 
 public machine decode_lane_kind(
     buffer: @[u8],
     offset: u64
-) -> |sig|::ReadU8 {
-    let range_value: |sig|::ReadU8 = |sig|::read_u8(buffer, offset);
-    let outcome: |sig|::ReadU8 = match range_value.code != |sig|::OK {
+) -> |signatures|::ReadU8 {
+    let range_value: |signatures|::ReadU8 = |signatures|::read_u8(buffer, offset);
+    let outcome: |signatures|::ReadU8 = match range_value.code != |signatures|::OK {
         true -> range_value,
         false ->
             match range_value.value != LANE_REQUIRES && range_value.value != LANE_ENSURES {
-                true -> |sig|::ReadU8 { code: |sig|::ERR_INVALID_TAG, offset: offset, value: 0u8 },
+                true -> |signatures|::ReadU8 {
+                        code: |signatures|::ERR_INVALID_TAG,
+                        offset: offset,
+                        value: 0u8
+                    },
                 false -> range_value
             }
     };
@@ -175,24 +180,24 @@ public machine encode_subject(
     buffer: @mutable [u8],
     offset: u64,
     row: SubjectRow
-) -> |sig|::WireCursor {
-    let outcome: |sig|::WireCursor = match row.tag == SUBJECT_PARAMETER {
+) -> |signatures|::WireCursor {
+    let outcome: |signatures|::WireCursor = match row.tag == SUBJECT_PARAMETER {
         true -> {
             let needed: u64 = match row.has_steps {
                 true -> 14u64,
                 false -> 10u64
             };
-            match |sig|::has_space(buffer.length, offset, needed) {
-                false -> |sig|::WireCursor { code: |sig|::ERR_BUFFER_TOO_SMALL, offset: offset },
+            match |signatures|::has_space(buffer.length, offset, needed) {
+                false -> |signatures|::WireCursor { code: |signatures|::ERR_BUFFER_TOO_SMALL, offset: offset },
                 true -> {
-                    let c0: |sig|::WireCursor = |sig|::write_u8(buffer, offset, SUBJECT_PARAMETER);
-                    match c0.code != |sig|::OK {
-                        true -> |sig|::WireCursor { code: c0.code, offset: offset },
+                    let c0: |signatures|::WireCursor = |signatures|::write_u8(buffer, offset, SUBJECT_PARAMETER);
+                    match c0.code != |signatures|::OK {
+                        true -> |signatures|::WireCursor { code: c0.code, offset: offset },
                         false ->
-                            |sig|::encode_argument_substitution(
+                            |signatures|::encode_argument_substitution(
                                 buffer,
                                 c0.offset,
-                                |sig|::ArgumentSubstitutionRow {
+                                |signatures|::ArgumentSubstitutionRow {
                                     argument_position: row.argument_position,
                                     parameter_position: row.parameter_position,
                                     has_steps: row.has_steps,
@@ -206,17 +211,17 @@ public machine encode_subject(
         false ->
             match row.tag >= SUBJECT_RESULT && row.tag <= SUBJECT_UNKNOWN {
                 true ->
-                    match |sig|::has_space(buffer.length, offset, 5u64) {
-                        false -> |sig|::WireCursor { code: |sig|::ERR_BUFFER_TOO_SMALL, offset: offset },
+                    match |signatures|::has_space(buffer.length, offset, 5u64) {
+                        false -> |signatures|::WireCursor { code: |signatures|::ERR_BUFFER_TOO_SMALL, offset: offset },
                         true -> {
-                            let c0: |sig|::WireCursor = |sig|::write_u8(buffer, offset, row.tag);
-                            match c0.code != |sig|::OK {
-                                true -> |sig|::WireCursor { code: c0.code, offset: offset },
-                                false -> |sig|::write_u32_le(buffer, c0.offset, row.argument_position)
+                            let c0: |signatures|::WireCursor = |signatures|::write_u8(buffer, offset, row.tag);
+                            match c0.code != |signatures|::OK {
+                                true -> |signatures|::WireCursor { code: c0.code, offset: offset },
+                                false -> |signatures|::write_u32_le(buffer, c0.offset, row.argument_position)
                             }
                         }
                     },
-                false -> |sig|::WireCursor { code: |sig|::ERR_INVALID_TAG, offset: offset }
+                false -> |signatures|::WireCursor { code: |signatures|::ERR_INVALID_TAG, offset: offset }
             }
     };
     outcome
@@ -226,18 +231,18 @@ public machine decode_subject(
     buffer: @[u8],
     offset: u64
 ) -> DecodedSubject {
-    let r_tag: |sig|::ReadU8 = |sig|::read_u8(buffer, offset);
-    let outcome: DecodedSubject = match r_tag.code != |sig|::OK {
+    let r_tag: |signatures|::ReadU8 = |signatures|::read_u8(buffer, offset);
+    let outcome: DecodedSubject = match r_tag.code != |signatures|::OK {
         true -> DecodedSubject { code: r_tag.code, offset: offset, row: empty_subject() },
         false ->
             match r_tag.value == SUBJECT_PARAMETER {
                 true -> {
-                    let r_sub: |sig|::DecodedArgumentSubstitution = |sig|::decode_argument_substitution(buffer, r_tag.offset);
-                    match r_sub.code != |sig|::OK {
+                    let r_sub: |signatures|::DecodedArgumentSubstitution = |signatures|::decode_argument_substitution(buffer, r_tag.offset);
+                    match r_sub.code != |signatures|::OK {
                         true -> DecodedSubject { code: r_sub.code, offset: offset, row: empty_subject() },
                         false ->
                             DecodedSubject {
-                                code: |sig|::OK,
+                                code: |signatures|::OK,
                                 offset: r_sub.offset,
                                 row: SubjectRow {
                                     tag: SUBJECT_PARAMETER,
@@ -252,12 +257,12 @@ public machine decode_subject(
                 false ->
                     match r_tag.value >= SUBJECT_RESULT && r_tag.value <= SUBJECT_UNKNOWN {
                         true -> {
-                            let r_pos: |sig|::ReadU32 = |sig|::read_u32_le(buffer, r_tag.offset);
-                            match r_pos.code != |sig|::OK {
+                            let r_pos: |signatures|::ReadU32 = |signatures|::read_u32_le(buffer, r_tag.offset);
+                            match r_pos.code != |signatures|::OK {
                                 true -> DecodedSubject { code: r_pos.code, offset: offset, row: empty_subject() },
                                 false ->
                                     DecodedSubject {
-                                        code: |sig|::OK,
+                                        code: |signatures|::OK,
                                         offset: r_pos.offset,
                                         row: SubjectRow {
                                             tag: r_tag.value,
@@ -270,7 +275,7 @@ public machine decode_subject(
                             }
                         },
                         false -> DecodedSubject {
-                                code: |sig|::ERR_INVALID_TAG,
+                                code: |signatures|::ERR_INVALID_TAG,
                                 offset: offset,
                                 row: empty_subject()
                             }
@@ -284,49 +289,53 @@ public machine encode_evidence_lane_head(
     buffer: @mutable [u8],
     offset: u64,
     row: EvidenceLaneRow
-) -> |sig|::WireCursor {
-    let outcome: |sig|::WireCursor = match row.term_id == 0u32 || row.owner.id == 0u32 {
-        true -> |sig|::WireCursor { code: |sig|::ERR_ZERO_IDENTITY, offset: offset },
+) -> |signatures|::WireCursor {
+    let outcome: |signatures|::WireCursor = match row.term_id == 0u32 || row.owner.id == 0u32 {
+        true -> |signatures|::WireCursor { code: |signatures|::ERR_ZERO_IDENTITY, offset: offset },
         false ->
             match (row.kind != LANE_REQUIRES && row.kind != LANE_ENSURES) || (row.owner.tag != OWNER_MACHINE && row.owner.tag != OWNER_RUNTIME) {
-                true -> |sig|::WireCursor { code: |sig|::ERR_INVALID_TAG, offset: offset },
+                true -> |signatures|::WireCursor { code: |signatures|::ERR_INVALID_TAG, offset: offset },
                 false -> {
                     let needed: u64 = match row.has_output_field {
                         true -> 23u64,
                         false -> 19u64
                     };
-                    match |sig|::has_space(buffer.length, offset, needed) {
-                        false -> |sig|::WireCursor { code: |sig|::ERR_BUFFER_TOO_SMALL, offset: offset },
+                    match |signatures|::has_space(buffer.length, offset, needed) {
+                        false -> |signatures|::WireCursor { code: |signatures|::ERR_BUFFER_TOO_SMALL, offset: offset },
                         true -> {
-                            let c0: |sig|::WireCursor = encode_callable_owner(buffer, offset, row.owner);
-                            match c0.code != |sig|::OK {
-                                true -> |sig|::WireCursor { code: c0.code, offset: offset },
+                            let after_owner: |signatures|::WireCursor = encode_callable_owner(buffer, offset, row.owner);
+                            match after_owner.code != |signatures|::OK {
+                                true -> |signatures|::WireCursor { code: after_owner.code, offset: offset },
                                 false -> {
-                                    let c1: |sig|::WireCursor = encode_lane_kind(buffer, c0.offset, row.kind);
-                                    match c1.code != |sig|::OK {
-                                        true -> |sig|::WireCursor { code: c1.code, offset: offset },
+                                    let after_kind: |signatures|::WireCursor = encode_lane_kind(buffer, after_owner.offset, row.kind);
+                                    match after_kind.code != |signatures|::OK {
+                                        true -> |signatures|::WireCursor { code: after_kind.code, offset: offset },
                                         false -> {
-                                            let c2: |sig|::WireCursor = |sig|::write_u32_le(buffer, c1.offset, row.position);
-                                            match c2.code != |sig|::OK {
-                                                true -> |sig|::WireCursor { code: c2.code, offset: offset },
+                                            let after_u32_le: |signatures|::WireCursor = |signatures|::write_u32_le(buffer, after_kind.offset, row.position);
+                                            match after_u32_le.code != |signatures|::OK {
+                                                true -> |signatures|::WireCursor { code: after_u32_le.code, offset: offset },
                                                 false -> {
-                                                    let c3: |sig|::WireCursor = |sig|::write_id(buffer, c2.offset, row.term_id);
-                                                    match c3.code != |sig|::OK {
-                                                        true -> |sig|::WireCursor { code: c3.code, offset: offset },
+                                                    let after_term_id: |signatures|::WireCursor = |signatures|::write_id(
+                                                        buffer,
+                                                        after_u32_le.offset,
+                                                        row.term_id
+                                                    );
+                                                    match after_term_id.code != |signatures|::OK {
+                                                        true -> |signatures|::WireCursor { code: after_term_id.code, offset: offset },
                                                         false -> {
-                                                            let c4: |sig|::WireCursor = match row.has_output_field {
-                                                                false -> |sig|::write_u8(buffer, c3.offset, 0u8),
+                                                            let after_byte_0: |signatures|::WireCursor = match row.has_output_field {
+                                                                false -> |signatures|::write_u8(buffer, after_term_id.offset, 0u8),
                                                                 true -> {
-                                                                    let cb: |sig|::WireCursor = |sig|::write_u8(buffer, c3.offset, 1u8);
-                                                                    match cb.code != |sig|::OK {
+                                                                    let cb: |signatures|::WireCursor = |signatures|::write_u8(buffer, after_term_id.offset, 1u8);
+                                                                    match cb.code != |signatures|::OK {
                                                                         true -> cb,
-                                                                        false -> |sig|::write_u32_le(buffer, cb.offset, 0u32)
+                                                                        false -> |signatures|::write_u32_le(buffer, cb.offset, 0u32)
                                                                     }
                                                                 }
                                                             };
-                                                            match c4.code != |sig|::OK {
-                                                                true -> |sig|::WireCursor { code: c4.code, offset: offset },
-                                                                false -> |sig|::write_u32_le(buffer, c4.offset, row.subject_count)
+                                                            match after_byte_0.code != |signatures|::OK {
+                                                                true -> |signatures|::WireCursor { code: after_byte_0.code, offset: offset },
+                                                                false -> |signatures|::write_u32_le(buffer, after_byte_0.offset, row.subject_count)
                                                             }
                                                         }
                                                     }
@@ -349,71 +358,71 @@ public machine decode_evidence_lane_head(
     offset: u64
 ) -> DecodedEvidenceLane {
     let r_own: DecodedCallableOwner = decode_callable_owner(buffer, offset);
-    let outcome: DecodedEvidenceLane = match r_own.code != |sig|::OK {
+    let outcome: DecodedEvidenceLane = match r_own.code != |signatures|::OK {
         true -> DecodedEvidenceLane { code: r_own.code, offset: offset, row: empty_lane() },
         false -> {
-            let r_kind: |sig|::ReadU8 = decode_lane_kind(buffer, r_own.offset);
-            match r_kind.code != |sig|::OK {
+            let r_kind: |signatures|::ReadU8 = decode_lane_kind(buffer, r_own.offset);
+            match r_kind.code != |signatures|::OK {
                 true -> DecodedEvidenceLane { code: r_kind.code, offset: offset, row: empty_lane() },
                 false -> {
-                    let r_pos: |sig|::ReadU32 = |sig|::read_u32_le(buffer, r_kind.offset);
-                    match r_pos.code != |sig|::OK {
+                    let r_pos: |signatures|::ReadU32 = |signatures|::read_u32_le(buffer, r_kind.offset);
+                    match r_pos.code != |signatures|::OK {
                         true -> DecodedEvidenceLane { code: r_pos.code, offset: offset, row: empty_lane() },
                         false -> {
-                            let r_term: |sig|::ReadU32 = |sig|::read_id(buffer, r_pos.offset);
-                            match r_term.code != |sig|::OK {
+                            let r_term: |signatures|::ReadU32 = |signatures|::read_id(buffer, r_pos.offset);
+                            match r_term.code != |signatures|::OK {
                                 true -> DecodedEvidenceLane { code: r_term.code, offset: offset, row: empty_lane() },
                                 false -> {
-                                    let r_of: |sig|::ReadU8 = |sig|::read_u8(buffer, r_term.offset);
-                                    match r_of.code != |sig|::OK {
+                                    let r_of: |signatures|::ReadU8 = |signatures|::read_u8(buffer, r_term.offset);
+                                    match r_of.code != |signatures|::OK {
                                         true -> DecodedEvidenceLane { code: r_of.code, offset: offset, row: empty_lane() },
                                         false ->
                                             match r_of.value > 1u8 {
                                                 true -> DecodedEvidenceLane {
-                                                        code: |sig|::ERR_INVALID_BOOL,
+                                                        code: |signatures|::ERR_INVALID_BOOL,
                                                         offset: offset,
                                                         row: empty_lane()
                                                     },
                                                 false -> {
                                                     let has_of: bool8 = r_of.value == 1u8;
-                                                    let r_len: |sig|::ReadU32 = match has_of {
-                                                        false -> |sig|::ReadU32 { code: |sig|::OK, offset: r_of.offset, value: 0u32 },
-                                                        true -> |sig|::read_bounded_count(buffer, r_of.offset, 1u64)
+                                                    let r_len: |signatures|::ReadU32 = match has_of {
+                                                        false -> |signatures|::ReadU32 { code: |signatures|::OK, offset: r_of.offset, value: 0u32 },
+                                                        true -> |signatures|::read_bounded_count(buffer, r_of.offset, 1u64)
                                                     };
-                                                    match r_len.code != |sig|::OK {
+                                                    match r_len.code != |signatures|::OK {
                                                         true -> DecodedEvidenceLane { code: r_len.code, offset: offset, row: empty_lane() },
                                                         false -> {
                                                             // Advance past the optional output-field text bytes before decoding subject_count.
                                                             let base_off: u64 = r_len.offset;
-                                                            let text_len: u64 = r_len.value as u64;
+                                                            let text_length: u64 = r_len.value as u64;
                                                             match base_off <= buffer.length {
                                                                 false ->
                                                                     DecodedEvidenceLane {
-                                                                        code: |sig|::ERR_UNEXPECTED_END,
+                                                                        code: |signatures|::ERR_UNEXPECTED_END,
                                                                         offset: offset,
                                                                         row: empty_lane()
                                                                     },
                                                                 true ->
-                                                                    match text_len <= buffer.length - base_off && base_off <= 0xffffffffffffffffu64 - text_len {
+                                                                    match text_length <= buffer.length - base_off && base_off <= 0xffffffffffffffffu64 - text_length {
                                                                         false ->
                                                                             DecodedEvidenceLane {
-                                                                                code: |sig|::ERR_UNEXPECTED_END,
+                                                                                code: |signatures|::ERR_UNEXPECTED_END,
                                                                                 offset: offset,
                                                                                 row: empty_lane()
                                                                             },
                                                                         true -> {
-                                                                            let after_text: u64 = base_off + text_len;
-                                                                            let r_sub: |sig|::ReadU32 = |sig|::read_bounded_count(
+                                                                            let after_text: u64 = base_off + text_length;
+                                                                            let r_sub: |signatures|::ReadU32 = |signatures|::read_bounded_count(
                                                                                 buffer,
                                                                                 after_text,
                                                                                 MIN_SUBJECT_BYTES
                                                                             );
-                                                                            match r_sub.code != |sig|::OK {
+                                                                            match r_sub.code != |signatures|::OK {
                                                                                 true ->
                                                                                     DecodedEvidenceLane { code: r_sub.code, offset: offset, row: empty_lane() },
                                                                                 false ->
                                                                                     DecodedEvidenceLane {
-                                                                                        code: |sig|::OK,
+                                                                                        code: |signatures|::OK,
                                                                                         offset: r_sub.offset,
                                                                                         row: EvidenceLaneRow {
                                                                                             owner: r_own.row,

@@ -192,14 +192,14 @@ machine dim_pos_insert_if_new(
     dimensions: @[PointerRepetitionDimension],
     seen_slots: @mutable [u16],
     dim_index: u64,
-    target_pos: u64,
-    slot_pos: u64,
+    target_position: u64,
+    slot_position: u64,
     step: u64
 ) -> bool8
     requires dim_index < dimensions.length
         && dim_index < DIM_HASH_LIMIT
         && seen_slots.length >= DIM_HASH_SLOTS
-        && slot_pos < DIM_HASH_SLOTS
+        && slot_position < DIM_HASH_SLOTS
         && step <= DIM_HASH_SLOTS
     reaches none
     terminates by DIM_HASH_SLOTS - step
@@ -207,17 +207,17 @@ machine dim_pos_insert_if_new(
     let outcome: bool8 = match step == DIM_HASH_SLOTS {
         true -> false,
         false -> {
-            let encoded: u64 = seen_slots[slot_pos] as u64;
+            let encoded: u64 = seen_slots[slot_position] as u64;
             match encoded == 0u64 {
                 true -> {
-                    seen_slots[slot_pos] = (dim_index + 1u64) as u16;
+                    seen_slots[slot_position] = (dim_index + 1u64) as u16;
                     false
                 },
                 false -> {
                     let stored: u64 = encoded - 1u64;
-                    match stored < dim_index && dimensions[stored].path_position == target_pos {
+                    match stored < dim_index && dimensions[stored].path_position == target_position {
                         true -> true,
-                        false -> dim_pos_insert_if_new(dimensions, seen_slots, dim_index, target_pos, (slot_pos + 1u64) & DIM_HASH_MASK, step + 1u64)
+                        false -> dim_pos_insert_if_new(dimensions, seen_slots, dim_index, target_position, (slot_position + 1u64) & DIM_HASH_MASK, step + 1u64)
                     }
                 }
             }
@@ -232,7 +232,7 @@ machine validate_repetition_dimensions_indexed(
     dimensions: @[PointerRepetitionDimension],
     dimension_index: u64,
     dimension_count: u64,
-    max_byte_offset: u64,
+    maximum_byte_offset: u64,
     seen_slots: @mutable [u16]
 ) -> u8
     requires template_count <= template_segments.length
@@ -264,9 +264,9 @@ machine validate_repetition_dimensions_indexed(
                             match template_segment != 0u64 || duplicate {
                                 true -> VALIDATE_DIMS_INVALID,
                                 false -> {
-                                    let max_element_index: u64 = dimension.element_length - 1u64;
-                                    let displacement: CheckedProduct = checked_multiply_u64(max_element_index, dimension.byte_stride);
-                                    match displacement.overflowed || max_byte_offset >(U64_MAX_VALUE - displacement.value) {
+                                    let maximum_element_index: u64 = dimension.element_length - 1u64;
+                                    let displacement: CheckedProduct = checked_multiply_u64(maximum_element_index, dimension.byte_stride);
+                                    match displacement.overflowed || maximum_byte_offset >(U64_MAX_VALUE - displacement.value) {
                                         true -> VALIDATE_DIMS_INVALID,
                                         false ->
                                             validate_repetition_dimensions_indexed(
@@ -275,7 +275,7 @@ machine validate_repetition_dimensions_indexed(
                                                 dimensions,
                                                 dimension_index + 1u64,
                                                 dimension_count,
-                                                max_byte_offset + displacement.value,
+                                                maximum_byte_offset + displacement.value,
                                                 seen_slots
                                             )
                                     }
@@ -324,7 +324,7 @@ machine validate_repetition_dimensions(
     dimensions: @[PointerRepetitionDimension],
     dimension_index: u64,
     dimension_count: u64,
-    max_byte_offset: u64
+    maximum_byte_offset: u64
 ) -> u8
     requires template_count <= template_segments.length
     requires dimension_count <= dimensions.length
@@ -347,9 +347,9 @@ machine validate_repetition_dimensions(
                             match template_segment != 0u64 || duplicate {
                                 true -> VALIDATE_DIMS_INVALID,
                                 false -> {
-                                    let max_element_index: u64 = dimension.element_length - 1u64;
-                                    let displacement: CheckedProduct = checked_multiply_u64(max_element_index, dimension.byte_stride);
-                                    match displacement.overflowed || max_byte_offset >(U64_MAX_VALUE - displacement.value) {
+                                    let maximum_element_index: u64 = dimension.element_length - 1u64;
+                                    let displacement: CheckedProduct = checked_multiply_u64(maximum_element_index, dimension.byte_stride);
+                                    match displacement.overflowed || maximum_byte_offset >(U64_MAX_VALUE - displacement.value) {
                                         true -> VALIDATE_DIMS_INVALID,
                                         false ->
                                             validate_repetition_dimensions(
@@ -358,7 +358,7 @@ machine validate_repetition_dimensions(
                                                 dimensions,
                                                 dimension_index + 1u64,
                                                 dimension_count,
-                                                max_byte_offset + displacement.value
+                                                maximum_byte_offset + displacement.value
                                             )
                                     }
                                 }
@@ -704,11 +704,11 @@ machine resolve_kind_indices_for_native_loop(
     kind_index_by_formal: @[u64],
     native_ordinal: u64,
     parameter_count: u64,
-    kind_index_by_native_out: @mutable [u64]
+    kind_index_by_native_output: @mutable [u64]
 ) -> u8
     requires parameter_count <= formal_by_native.length
     requires parameter_count <= kind_index_by_formal.length
-    requires parameter_count <= kind_index_by_native_out.length
+    requires parameter_count <= kind_index_by_native_output.length
     requires native_ordinal <= parameter_count
     reaches none
     terminates by parameter_count - native_ordinal
@@ -720,13 +720,13 @@ machine resolve_kind_indices_for_native_loop(
             match formal_ordinal >= parameter_count || formal_ordinal >= kind_index_by_formal.length {
                 true -> ORDINALS_OUT_OF_RANGE,
                 false -> {
-                    kind_index_by_native_out[native_ordinal] = kind_index_by_formal[formal_ordinal];
+                    kind_index_by_native_output[native_ordinal] = kind_index_by_formal[formal_ordinal];
                     resolve_kind_indices_for_native_loop(
                         formal_by_native,
                         kind_index_by_formal,
                         native_ordinal + 1u64,
                         parameter_count,
-                        kind_index_by_native_out
+                        kind_index_by_native_output
                     )
                 }
             }

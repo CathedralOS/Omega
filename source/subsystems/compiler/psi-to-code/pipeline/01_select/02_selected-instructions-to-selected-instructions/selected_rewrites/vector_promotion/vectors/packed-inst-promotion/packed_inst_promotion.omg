@@ -197,13 +197,13 @@ public machine can_promote_packed_op(
 }
 
 machine try_match_bsl_pair(
-    and_vreg: u32,
-    andnot_vreg: u32,
+    and_virtual_register: u32,
+    andnot_virtual_register: u32,
     bit_and_origin: @[BitPairOrigin],
     bit_andnot_origin: @[BitPairOrigin]
 ) -> BslFusionMatch {
-    let and_slot: u64 = and_vreg as u64;
-    let andnot_slot: u64 = andnot_vreg as u64;
+    let and_slot: u64 = and_virtual_register as u64;
+    let andnot_slot: u64 = andnot_virtual_register as u64;
     let outcome: BslFusionMatch = match and_slot < bit_and_origin.length && andnot_slot < bit_andnot_origin.length {
         false -> no_bsl_fusion(),
         true -> {
@@ -212,22 +212,24 @@ machine try_match_bsl_pair(
             match and_pair.is_present && andnot_pair.is_present {
                 false -> no_bsl_fusion(),
                 true -> {
-                    let mask_vreg: u32 = andnot_pair.left_vreg;
-                    let if_false_vreg: u32 = andnot_pair.right_vreg;
-                    match and_pair.left_vreg == mask_vreg {
-                        true -> BslFusionMatch {
+                    let mask_virtual_register: u32 = andnot_pair.left_vreg;
+                    let if_false_virtual_register: u32 = andnot_pair.right_vreg;
+                    match and_pair.left_vreg == mask_virtual_register {
+                        true ->
+                            BslFusionMatch {
                                 matched: true,
-                                mask_vreg: mask_vreg,
+                                mask_vreg: mask_virtual_register,
                                 if_true_vreg: and_pair.right_vreg,
-                                if_false_vreg: if_false_vreg
+                                if_false_vreg: if_false_virtual_register
                             },
                         false ->
-                            match and_pair.right_vreg == mask_vreg {
-                                true -> BslFusionMatch {
+                            match and_pair.right_vreg == mask_virtual_register {
+                                true ->
+                                    BslFusionMatch {
                                         matched: true,
-                                        mask_vreg: mask_vreg,
+                                        mask_vreg: mask_virtual_register,
                                         if_true_vreg: and_pair.left_vreg,
-                                        if_false_vreg: if_false_vreg
+                                        if_false_vreg: if_false_virtual_register
                                     },
                                 false -> no_bsl_fusion()
                             }
@@ -261,20 +263,21 @@ public machine match_bsl_fusion(
 
 machine try_match_clmul_side(
     clmul_origin: @[BitPairOrigin],
-    candidate_vreg: u32,
-    other_vreg: u32
+    candidate_virtual_register: u32,
+    other_virtual_register: u32
 ) -> ClmulXorFusionMatch {
-    let slot: u64 = candidate_vreg as u64;
+    let slot: u64 = candidate_virtual_register as u64;
     let outcome: ClmulXorFusionMatch = match slot < clmul_origin.length {
         false -> no_clmul_xor_fusion(),
         true -> {
             let pair: BitPairOrigin = clmul_origin[slot];
             match pair.is_present {
-                true -> ClmulXorFusionMatch {
+                true ->
+                    ClmulXorFusionMatch {
                         matched: true,
                         clmul_lhs_vreg: pair.left_vreg,
                         clmul_rhs_vreg: pair.right_vreg,
-                        xor_other_vreg: other_vreg
+                        xor_other_vreg: other_virtual_register
                     },
                 false -> no_clmul_xor_fusion()
             }
@@ -329,14 +332,20 @@ machine standard_decision(
 }
 
 machine plan_bsl_or_standard(
-    has_bit_select_i16x8_reg: bool8,
+    has_bit_select_i16x8_register: bool8,
     bit_and_origin: @[BitPairOrigin],
     bit_andnot_origin: @[BitPairOrigin],
-    input_0_vreg: u32,
-    input_1_vreg: u32,
+    input_0_virtual_register: u32,
+    input_1_virtual_register: u32,
     need_zext: bool8
 ) -> PackedPromotionDecision {
-    let bsl: BslFusionMatch = match_bsl_fusion(has_bit_select_i16x8_reg, bit_and_origin, bit_andnot_origin, input_0_vreg, input_1_vreg);
+    let bsl: BslFusionMatch = match_bsl_fusion(
+        has_bit_select_i16x8_register,
+        bit_and_origin,
+        bit_andnot_origin,
+        input_0_virtual_register,
+        input_1_virtual_register
+    );
     transition bsl.matched {
         true ->
             PackedPromotionDecision {
@@ -355,15 +364,15 @@ machine plan_bsl_or_standard(
 }
 
 machine plan_bit_or(
-    has_bit_select_i16x8_reg: bool8,
+    has_bit_select_i16x8_register: bool8,
     bit_and_origin: @[BitPairOrigin],
     bit_andnot_origin: @[BitPairOrigin],
-    input_0_vreg: u32,
-    input_1_vreg: u32,
+    input_0_virtual_register: u32,
+    input_1_virtual_register: u32,
     is_pure_provenance: bool8,
     need_zext: bool8
 ) -> PackedPromotionDecision {
-    transition input_0_vreg == input_1_vreg && is_pure_provenance {
+    transition input_0_virtual_register == input_1_virtual_register && is_pure_provenance {
         true ->
             PackedPromotionDecision {
                 action: EMIT_ACTION_FOLD_SELF_OR_ZERO_COST,
@@ -372,11 +381,19 @@ machine plan_bit_or(
                 record_bit_and_origin: false,
                 record_bit_andnot_origin: false,
                 record_clmul_origin: false,
-                fused_op_0: input_0_vreg,
+                fused_op_0: input_0_virtual_register,
                 fused_op_1: 0u32,
                 fused_op_2: 0u32
             },
-        false -> plan_bsl_or_standard(has_bit_select_i16x8_reg, bit_and_origin, bit_andnot_origin, input_0_vreg, input_1_vreg, need_zext)
+        false ->
+            plan_bsl_or_standard(
+                has_bit_select_i16x8_register,
+                bit_and_origin,
+                bit_andnot_origin,
+                input_0_virtual_register,
+                input_1_virtual_register,
+                need_zext
+            )
     }
 }
 

@@ -164,12 +164,12 @@ pub(crate) fn collect_protected_foreign_ops(
 
 pub(crate) fn collect_protected_foreign_ops_into(
     function: &SelectedFunction,
-    ops: &mut Vec<semantic_vocabulary::OperationId>,
+    operations: &mut Vec<semantic_vocabulary::OperationId>,
 ) {
     use target_vocabulary::TargetUnitScalarArgumentSource as Src;
 
-    ops.clear();
-    ops.extend(
+    operations.clear();
+    operations.extend(
         function
             .blocks
             .iter()
@@ -184,10 +184,10 @@ pub(crate) fn collect_protected_foreign_ops_into(
     );
     for record in &function.normalized_foreign_calls {
         if let Some(operation) = record.invocation_site.operation() {
-            ops.push(operation);
+            operations.push(operation);
         }
-        for arg in record.call.scalar_arguments.iter() {
-            let defining_operation = match arg.source {
+        for argument in record.call.scalar_arguments.iter() {
+            let defining_operation = match argument.source {
                 Src::Home(home) => Some(home.defining_operation),
                 Src::IntegerImmediate {
                     defining_operation, ..
@@ -201,22 +201,22 @@ pub(crate) fn collect_protected_foreign_ops_into(
                 Src::BlockParameter(_) | Src::Parameter { .. } => None,
             };
             if let Some(operation) = defining_operation {
-                ops.push(operation);
+                operations.push(operation);
             }
         }
     }
-    if ops.len() > 1 && !ops.is_sorted() {
-        ops.sort_unstable();
+    if operations.len() > 1 && !operations.is_sorted() {
+        operations.sort_unstable();
     }
-    ops.dedup();
+    operations.dedup();
 }
 
 pub(crate) fn has_protected_foreign_op(
-    inst: &SelectedInstruction,
+    instruction: &SelectedInstruction,
     protected_foreign_ops: &[semantic_vocabulary::OperationId],
 ) -> bool {
     !protected_foreign_ops.is_empty()
-        && inst
+        && instruction
             .provenance
             .operations
             .iter()
@@ -224,14 +224,14 @@ pub(crate) fn has_protected_foreign_op(
 }
 
 pub(crate) fn is_protected_foreign_instruction(
-    inst: &SelectedInstruction,
+    instruction: &SelectedInstruction,
     protected_foreign_ops: &[semantic_vocabulary::OperationId],
     protected_foreign_return_insts: &[SelectedInstructionId],
 ) -> bool {
-    has_protected_foreign_op(inst, protected_foreign_ops)
+    has_protected_foreign_op(instruction, protected_foreign_ops)
         || (!protected_foreign_return_insts.is_empty()
             && protected_foreign_return_insts
-                .binary_search(&inst.id)
+                .binary_search(&instruction.id)
                 .is_ok())
 }
 
@@ -266,8 +266,8 @@ fn collect_foreign_transport_into(
             let end = transport
                 .normalization_position
                 .min(block.instructions.len().saturating_sub(1));
-            for inst in &block.instructions[transport.call_position..=end] {
-                ids.push(inst.id);
+            for instruction in &block.instructions[transport.call_position..=end] {
+                ids.push(instruction.id);
             }
         }
     }
@@ -408,12 +408,12 @@ pub(super) fn reconcile_memory_accesses_with_scratch<'a>(
 
 pub(super) fn make_operands(
     row: &RegisterInstructionConstraint,
-    vregs: &[VirtualRegisterId],
+    virtual_registers: &[VirtualRegisterId],
 ) -> Vec<SelectedOperand> {
-    assert_eq!(row.operands.len(), vregs.len());
+    assert_eq!(row.operands.len(), virtual_registers.len());
     row.operands
         .iter()
-        .zip(vregs.iter().copied())
+        .zip(virtual_registers.iter().copied())
         .map(|(constraint_operand, vreg)| SelectedOperand {
             operand: constraint_operand.operand,
             virtual_register: vreg,
@@ -435,18 +435,18 @@ pub(super) fn is_pure_scalar_provenance(provenance: &SelectedInstructionProvenan
 }
 
 fn is_provenance_transfer_host(
-    inst: &SelectedInstruction,
+    instruction: &SelectedInstruction,
     protected_foreign_ops: &[semantic_vocabulary::OperationId],
     protected_foreign_return_insts: &[SelectedInstructionId],
 ) -> bool {
-    !is_call_like_inst(&inst.kind)
+    !is_call_like_inst(&instruction.kind)
         && !matches!(
-            inst.kind,
+            instruction.kind,
             SelectedInstructionKind::NormalizedForeignCall { .. }
                 | SelectedInstructionKind::FrameAddress { .. }
         )
         && !is_protected_foreign_instruction(
-            inst,
+            instruction,
             protected_foreign_ops,
             protected_foreign_return_insts,
         )

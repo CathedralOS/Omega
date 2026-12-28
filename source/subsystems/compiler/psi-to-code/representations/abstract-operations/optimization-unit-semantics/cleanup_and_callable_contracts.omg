@@ -8,7 +8,7 @@ cleanup_and_callable_contracts.omg:
 Zero `terminates?`: every traversal carries a proved `terminates by` bound.
 */
 
-use storage_and_access.omg as sa;
+use storage_and_access.omg;
 
 public const CLEANUP_CONTRACT_OK: u64 = 0u64;
 public const CLEANUP_ERR_NO_NOMINAL_CLEANUP: u64 = 1u64;
@@ -96,7 +96,7 @@ public machine validate_owned_cleanup_contract(
             match cleanup.nominal_declaration_identity != cleanup.declaration_identity || cleanup.nominal_cleanup_machine_id != cleanup.cleanup_machine_id {
                 true -> CLEANUP_ERR_DECLARATION_OR_MACHINE_MISMATCH,
                 false ->
-                    match cleanup.subject_access != |sa|::ACCESS_OWNED {
+                    match cleanup.subject_access != |storage_and_access|::ACCESS_OWNED {
                         true -> CLEANUP_ERR_SUBJECT_NOT_OWNED,
                         false ->
                             match cleanup.path_contains_referent {
@@ -146,7 +146,7 @@ public machine validate_owned_cleanup_contract(
                         match !callee.returns_unit || callee.scalar_parameter_count != 0u64 || callee.structural_parameter_count != 1u64 {
                             true -> CLEANUP_ERR_CALLEE_LOOKUP_OR_SIGNATURE,
                             false ->
-                                match callee.first_formal_position != 0u64 || callee.first_formal_type_id != action.structural_type_id || callee.first_formal_access != |sa|::ACCESS_OWNED
+                                match callee.first_formal_position != 0u64 || callee.first_formal_type_id != action.structural_type_id || callee.first_formal_access != |storage_and_access|::ACCESS_OWNED
                                         || callee.first_formal_multiplicity != action.declared_owned_multiplicity {
                                     true -> CLEANUP_ERR_FORMAL_CONTRACT_MISMATCH,
                                     false -> CLEANUP_CONTRACT_OK
@@ -167,9 +167,9 @@ public machine resolve_structural_source_contract(
 ) -> ResolvedSourceContract
     reaches none
 {
-    let param_result: ResolvedSourceContract = scan_arrival_parameters(arrival_parameters, target_place_id, 0u64);
-    transition param_result.found {
-        true -> param_result,
+    let parameter_result: ResolvedSourceContract = scan_arrival_parameters(arrival_parameters, target_place_id, 0u64);
+    transition parameter_result.found {
+        true -> parameter_result,
         false -> scan_block_nodes(block_nodes, target_place_id, 0u64, false, 0u64, false, 0u64)
     }
 
@@ -224,8 +224,8 @@ public machine resolve_structural_source_contract(
                         ResolvedSourceContract {
                             found: true,
                             structural_type_id: trivial_affine_type,
-                            multiplicity: |sa|::MULT_AFFINE,
-                            access: |sa|::ACCESS_OWNED
+                            multiplicity: |storage_and_access|::MULT_AFFINE,
+                            access: |storage_and_access|::ACCESS_OWNED
                         },
                     false ->
                         match has_byte_literal {
@@ -233,8 +233,8 @@ public machine resolve_structural_source_contract(
                                 ResolvedSourceContract {
                                     found: true,
                                     structural_type_id: byte_literal_type,
-                                    multiplicity: |sa|::MULT_UNRESTRICTED,
-                                    access: |sa|::ACCESS_SHARED_BORROW
+                                    multiplicity: |storage_and_access|::MULT_UNRESTRICTED,
+                                    access: |storage_and_access|::ACCESS_SHARED_BORROW
                                 },
                             false -> ResolvedSourceContract {
                                     found: false,

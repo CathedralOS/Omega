@@ -109,17 +109,17 @@ public machine bsf_is_byte_store(
 
 machine bsf_find_def(
     rows: @[BsfRow],
-    end_pos: u64,
-    vreg: u32
+    end_position: u64,
+    virtual_register: u32
 ) -> u64 {
-    let outcome: u64 = match end_pos > rows.length {
+    let outcome: u64 = match end_position > rows.length {
         true -> rows.length,
         false -> {
-            let floor: u64 = match end_pos > BSF_WINDOW {
-                true -> end_pos - BSF_WINDOW,
+            let floor: u64 = match end_position > BSF_WINDOW {
+                true -> end_position - BSF_WINDOW,
                 false -> 0u64
             };
-            scan(rows, end_pos, floor, vreg)
+            scan(rows, end_position, floor, virtual_register)
         }
     };
     outcome
@@ -137,10 +137,10 @@ machine bsf_find_def(
         let outcome: u64 = match remaining <= floor {
             true -> items.length,
             false -> {
-                let idx: u64 = remaining - 1u64;
-                match items[idx].has_def && items[idx].def_vreg == target {
-                    true -> idx,
-                    false -> scan(items, idx, floor, target)
+                let index: u64 = remaining - 1u64;
+                match items[index].has_def && items[index].def_vreg == target {
+                    true -> index,
+                    false -> scan(items, index, floor, target)
                 }
             }
         };
@@ -150,15 +150,15 @@ machine bsf_find_def(
 
 machine bsf_extraction(
     rows: @[BsfRow],
-    end_pos: u64,
-    vreg: u32
+    end_position: u64,
+    virtual_register: u32
 ) -> BsfExtractResult {
     let miss: BsfExtractResult = BsfExtractResult { found: false, word_vreg: 0u32, shift: 0u8 };
-    let def_pos: u64 = bsf_find_def(rows, end_pos, vreg);
-    let outcome: BsfExtractResult = match def_pos >= rows.length {
+    let definition_position: u64 = bsf_find_def(rows, end_position, virtual_register);
+    let outcome: BsfExtractResult = match definition_position >= rows.length {
         true -> miss,
         false -> {
-            let row: BsfRow = rows[def_pos];
+            let row: BsfRow = rows[definition_position];
             match row.operand_count != 2u8 {
                 true -> miss,
                 false ->
@@ -186,17 +186,17 @@ machine bsf_extraction(
 
 machine bsf_immediate_offset(
     rows: @[BsfRow],
-    end_pos: u64,
-    index_vreg: u32,
-    original_vreg: u32,
+    end_position: u64,
+    index_virtual_register: u32,
+    original_virtual_register: u32,
     offset: u32
 ) -> bool8 {
-    let def_pos: u64 = bsf_find_def(rows, end_pos, index_vreg);
-    let outcome: bool8 = match def_pos >= rows.length {
+    let definition_position: u64 = bsf_find_def(rows, end_position, index_virtual_register);
+    let outcome: bool8 = match definition_position >= rows.length {
         true -> false,
         false -> {
-            let row: BsfRow = rows[def_pos];
-            match row.operand_count != 2u8 || row.op0_vreg != original_vreg {
+            let row: BsfRow = rows[definition_position];
+            match row.operand_count != 2u8 || row.op0_vreg != original_virtual_register {
                 true -> false,
                 false ->
                     match row.kind == BSF_KIND_WRAPPING_ADD_I64_IMM || row.kind == BSF_KIND_EXACT_ADD_I64_IMM {
@@ -247,7 +247,7 @@ public machine bsf_destination_of(
 
 machine bsf_matches_lane(
     rows: @[BsfRow],
-    end_pos: u64,
+    end_position: u64,
     first: BsfDest,
     other: BsfDest,
     lane: u32,
@@ -262,17 +262,17 @@ machine bsf_matches_lane(
                     let same_base: bool8 = first.base_vreg == other.base_vreg || (has_descriptor && bsf_suffix_has_descriptor(
                         rows,
                         after_first_store,
-                        end_pos,
+                        end_position,
                         other.base_vreg
                     ));
-                    same_base && bsf_immediate_offset(rows, end_pos, other.index_vreg, first.index_vreg, lane)
+                    same_base && bsf_immediate_offset(rows, end_position, other.index_vreg, first.index_vreg, lane)
                 },
                 false -> {
-                    let def_pos: u64 = bsf_find_def(rows, end_pos, other.base_vreg);
-                    match other.byte_offset != lane || def_pos >= rows.length {
+                    let definition_position: u64 = bsf_find_def(rows, end_position, other.base_vreg);
+                    match other.byte_offset != lane || definition_position >= rows.length {
                         true -> false,
                         false -> {
-                            let drow: BsfRow = rows[def_pos];
+                            let drow: BsfRow = rows[definition_position];
                             (drow.kind == BSF_KIND_WRAPPING_ADD_I64 || drow.kind == BSF_KIND_BYTE_VIEW_ADDRESS) && drow.operand_count == 3u8 && ((drow.op0_vreg == first.base_vreg
                                 && drow.op1_vreg == first.index_vreg) || (drow.op1_vreg == first.base_vreg && drow.op0_vreg == first.index_vreg))
                         }
@@ -328,15 +328,15 @@ machine bsf_write_target(
 
     machine scan_access(
         items: @[BsfAccess],
-        inst_id: u32,
-        idx: u64,
+        instruction_id: u32,
+        index: u64,
         hits: u8,
         acc: BsfWriteTarget
     ) -> BsfWriteTarget
-        requires idx <= items.length
-        terminates by items.length - idx
+        requires index <= items.length
+        terminates by items.length - index
     {
-        let outcome: BsfWriteTarget = match idx >= items.length {
+        let outcome: BsfWriteTarget = match index >= items.length {
             true ->
                 match hits == 1u8 {
                     true -> acc,
@@ -349,9 +349,9 @@ machine bsf_write_target(
                         }
                 },
             false -> {
-                let row: BsfAccess = items[idx];
-                match row.inst_id != inst_id {
-                    true -> scan_access(items, inst_id, idx + 1u64, hits, acc),
+                let row: BsfAccess = items[index];
+                match row.inst_id != instruction_id {
+                    true -> scan_access(items, instruction_id, index + 1u64, hits, acc),
                     false -> {
                         let role_ok: bool8 = row.is_operation_origin && row.byte_offset == 0u32 && ((row.role == BSF_ROLE_WRITE_BYTE_SEQUENCE
                             && row.byte_count == 1u32) || (row.role == BSF_ROLE_WRITE_BYTE_SPAN && row.byte_count == 0u32));
@@ -366,8 +366,8 @@ machine bsf_write_target(
                             false ->
                                 scan_access(
                                     items,
-                                    inst_id,
-                                    idx + 1u64,
+                                    instruction_id,
+                                    index + 1u64,
                                     1u8,
                                     BsfWriteTarget {
                                         valid: true,
@@ -396,18 +396,18 @@ machine bsf_is_allowed_between_kind(
 machine bsf_pos_in_stores(
     stores: @[u64],
     width: u64,
-    pos: u64,
-    idx: u64
+    position: u64,
+    index: u64
 ) -> bool8
-    requires width <= stores.length && idx <= width
-    terminates by width - idx
+    requires width <= stores.length && index <= width
+    terminates by width - index
 {
-    let outcome: bool8 = match idx >= width {
+    let outcome: bool8 = match index >= width {
         true -> false,
         false ->
-            match stores[idx] == pos {
+            match stores[index] == position {
                 true -> true,
-                false -> bsf_pos_in_stores(stores, width, pos, idx + 1u64)
+                false -> bsf_pos_in_stores(stores, width, position, index + 1u64)
             }
     };
     outcome
@@ -425,17 +425,17 @@ machine bsf_check_sunk_obligations(
     let outcome: bool8 = match store_slot >= width - 1u64 {
         true -> true,
         false -> {
-            let store_pos: u64 = stores[store_slot];
-            let last_pos: u64 = stores[width - 1u64];
-            match store_pos >= rows.length || last_pos >= rows.length {
+            let store_position: u64 = stores[store_slot];
+            let last_position: u64 = stores[width - 1u64];
+            match store_position >= rows.length || last_position >= rows.length {
                 true -> false,
                 false -> {
-                    let srow: BsfRow = rows[store_pos];
+                    let srow: BsfRow = rows[store_position];
                     let ok: bool8 = match !srow.has_work && !srow.has_obligations {
                         true -> true,
                         false ->
-                            match store_pos <= last_pos {
-                                true -> check_between(rows, stores, width, store_pos + 1u64, last_pos),
+                            match store_position <= last_position {
+                                true -> check_between(rows, stores, width, store_position + 1u64, last_position),
                                 false -> false
                             }
                     };
@@ -451,22 +451,23 @@ machine bsf_check_sunk_obligations(
 
     machine check_between(
         items: @[BsfRow],
-        st: @[u64],
-        w: u64,
-        idx: u64,
+        store_positions: @[u64],
+        store_count: u64,
+        index: u64,
         last: u64
     ) -> bool8
-        requires w <= st.length && last < items.length && idx <= last + 1u64
-        terminates by last + 1u64 - idx
+        requires store_count <= store_positions.length && last < items.length && index <= last + 1u64
+        terminates by last + 1u64 - index
     {
-        let outcome: bool8 = match idx >= last {
+        let outcome: bool8 = match index >= last {
             true -> true,
             false -> {
-                let row: BsfRow = items[idx];
-                let blocked: bool8 = !bsf_pos_in_stores(st, w, idx, 0u64) && (row.has_work || row.has_obligations || row.is_call_or_barrier || row.may_trap);
+                let row: BsfRow = items[index];
+                let blocked: bool8 = !bsf_pos_in_stores(store_positions, store_count, index, 0u64) && (row.has_work || row.has_obligations || row.is_call_or_barrier
+                    || row.may_trap);
                 match blocked {
                     true -> false,
-                    false -> check_between(items, st, w, idx + 1u64, last)
+                    false -> check_between(items, store_positions, store_count, index + 1u64, last)
                 }
             }
         };
@@ -491,8 +492,8 @@ public machine bsf_match_word(
     let outcome: BsfWordMatch = match start_pos >= rows.length {
         true -> miss,
         false -> {
-            let dest: BsfDest = bsf_destination_of(rows[start_pos]);
-            let ext: BsfExtractResult = bsf_extraction(rows, start_pos, dest.value_vreg);
+            let destination: BsfDest = bsf_destination_of(rows[start_pos]);
+            let ext: BsfExtractResult = bsf_extraction(rows, start_pos, destination.value_vreg);
             let width: u8 = match ext.shift == 56u8 {
                 true -> 8u8,
                 false ->
@@ -502,15 +503,16 @@ public machine bsf_match_word(
                     }
             };
             let target: BsfWriteTarget = bsf_write_target(rows[start_pos], accesses);
-            let aligned: bool8 = width != 0u8 && (dest.byte_offset % (width as u32)) == 0u32;
-            match !dest.valid || !ext.found || !aligned || !target.valid || rows[start_pos].op_multi_def {
+            let aligned: bool8 = width != 0u8 && (destination.byte_offset % (width as u32)) == 0u32;
+            match !destination.valid || !ext.found || !aligned || !target.valid || rows[start_pos].op_multi_def {
                 true -> miss,
                 false -> {
-                    let prev_floor: u64 = match start_pos > 0u64 {
+                    let previous_floor: u64 = match start_pos > 0u64 {
                         true -> start_pos - 1u64,
                         false -> 0u64
                     };
-                    let has_desc: bool8 = prev_floor < start_pos && rows[prev_floor].has_def && rows[prev_floor].def_vreg == dest.base_vreg && rows[prev_floor].kind == BSF_KIND_LOAD64_BLOCK_PARAM_DESC;
+                    let has_descriptor: bool8 = previous_floor < start_pos && rows[previous_floor].has_def && rows[previous_floor].def_vreg == destination.base_vreg
+                        && rows[previous_floor].kind == BSF_KIND_LOAD64_BLOCK_PARAM_DESC;
                     let limit: u64 = match rows.length - start_pos > BSF_WINDOW {
                         true -> start_pos + BSF_WINDOW,
                         false -> rows.length
@@ -525,7 +527,21 @@ public machine bsf_match_word(
                         start_pos,
                         start_pos
                     ];
-                    scan_window(rows, accesses, start_pos, limit, dest, ext.word_vreg, ext.shift, width, target, has_desc, 0u8, @mutable stores, miss)
+                    scan_window(
+                        rows,
+                        accesses,
+                        start_pos,
+                        limit,
+                        destination,
+                        ext.word_vreg,
+                        ext.shift,
+                        width,
+                        target,
+                        has_descriptor,
+                        0u8,
+                        @mutable stores,
+                        miss
+                    )
                 }
             }
         }
@@ -535,55 +551,70 @@ public machine bsf_match_word(
     machine scan_window(
         items: @[BsfRow],
         accs: @[BsfAccess],
-        idx: u64,
+        index: u64,
         limit: u64,
-        first_dest: BsfDest,
+        first_destination: BsfDest,
         word: u32,
         shift: u8,
         width: u8,
         target: BsfWriteTarget,
-        has_desc: bool8,
+        has_descriptor: bool8,
         lane: u8,
-        stores_out: @mutable [u64; 8],
+        stores_output: @mutable [u64; 8],
         fallback: BsfWordMatch
     ) -> BsfWordMatch
-        requires limit <= items.length && idx <= limit && width >= 4u8 && width <= 8u8 && lane < width
-        terminates by limit - idx
+        requires limit <= items.length && index <= limit && width >= 4u8 && width <= 8u8 && lane < width
+        terminates by limit - index
     {
-        let outcome: BsfWordMatch = match idx >= limit {
+        let outcome: BsfWordMatch = match index >= limit {
             true -> fallback,
             false -> {
-                let row: BsfRow = items[idx];
-                let is_desc: bool8 = has_desc && row.kind == BSF_KIND_LOAD64_BLOCK_PARAM_DESC;
-                let row_clean: bool8 = !row.has_edges && !row.has_implicit_defs && (!row.has_implicit_uses || is_desc) && !row.has_clobbers && !row.has_fixed_tied_or_early_clobber
-                    && !row.op_multi_def;
+                let row: BsfRow = items[index];
+                let is_descriptor: bool8 = has_descriptor && row.kind == BSF_KIND_LOAD64_BLOCK_PARAM_DESC;
+                let row_clean: bool8 = !row.has_edges && !row.has_implicit_defs && (!row.has_implicit_uses || is_descriptor) && !row.has_clobbers
+                    && !row.has_fixed_tied_or_early_clobber && !row.op_multi_def;
                 match !row_clean {
                     true -> fallback,
                     false ->
                         match bsf_is_byte_store(row) {
                             false -> {
-                                let mid_ok: bool8 = !row.has_obligations && !row.may_trap && (bsf_is_allowed_between_kind(row.kind) || is_desc);
+                                let mid_ok: bool8 = !row.has_obligations && !row.may_trap && (bsf_is_allowed_between_kind(row.kind) || is_descriptor);
                                 match mid_ok {
                                     true ->
                                         scan_window(
                                             items,
                                             accs,
-                                            idx + 1u64,
+                                            index + 1u64,
                                             limit,
-                                            first_dest,
+                                            first_destination,
                                             word,
                                             shift,
                                             width,
                                             target,
-                                            has_desc,
+                                            has_descriptor,
                                             lane,
-                                            stores_out,
+                                            stores_output,
                                             fallback
                                         ),
                                     false -> fallback
                                 }
                             },
-                            true -> handle_store_lane(items, accs, idx, limit, first_dest, word, shift, width, target, has_desc, lane, stores_out, fallback)
+                            true ->
+                                handle_store_lane(
+                                    items,
+                                    accs,
+                                    index,
+                                    limit,
+                                    first_destination,
+                                    word,
+                                    shift,
+                                    width,
+                                    target,
+                                    has_descriptor,
+                                    lane,
+                                    stores_output,
+                                    fallback
+                                )
                         }
                 }
             }
@@ -594,52 +625,67 @@ public machine bsf_match_word(
     machine handle_store_lane(
         items: @[BsfRow],
         accs: @[BsfAccess],
-        idx: u64,
+        index: u64,
         limit: u64,
-        first_dest: BsfDest,
+        first_destination: BsfDest,
         word: u32,
         shift: u8,
         width: u8,
         target: BsfWriteTarget,
-        has_desc: bool8,
+        has_descriptor: bool8,
         lane: u8,
-        stores_out: @mutable [u64; 8],
+        stores_output: @mutable [u64; 8],
         fallback: BsfWordMatch
     ) -> BsfWordMatch
-        requires limit <= items.length && idx < limit && width >= 4u8 && width <= 8u8 && lane < width
-        terminates by limit - idx
+        requires limit <= items.length && index < limit && width >= 4u8 && width <= 8u8 && lane < width
+        terminates by limit - index
     {
-        let row: BsfRow = items[idx];
-        let addr: BsfDest = bsf_destination_of(row);
-        let cur_target: BsfWriteTarget = bsf_write_target(row, accs);
+        let row: BsfRow = items[index];
+        let address: BsfDest = bsf_destination_of(row);
+        let current_target: BsfWriteTarget = bsf_write_target(row, accs);
         let expected_shift: u8 = shift -| (lane *| 8u8);
-        let lane_ok: bool8 = lane == 0u8 || bsf_matches_lane(items, idx, first_dest, addr, lane as u32, has_desc, stores_out[0u64] +| 1u64);
-        let ext_i: BsfExtractResult = bsf_extraction(items, idx, addr.value_vreg);
-        let byte_ok: bool8 = (expected_shift == 0u8 && addr.value_vreg == word) || (ext_i.found && ext_i.word_vreg == word && ext_i.shift == expected_shift);
-        let tgt_ok: bool8 = addr.valid && cur_target.valid && cur_target.place_id == target.place_id && cur_target.byte_count == target.byte_count
-            && cur_target.op_id == target.op_id && cur_target.inline_machine_id == target.inline_machine_id;
-        let outcome: BsfWordMatch = match !(tgt_ok && lane_ok && byte_ok && row.work_settles_only_claimed_sites) {
+        let lane_ok: bool8 = lane == 0u8 || bsf_matches_lane(items, index, first_destination, address, lane as u32, has_descriptor, stores_output[0u64] +| 1u64);
+        let ext_i: BsfExtractResult = bsf_extraction(items, index, address.value_vreg);
+        let byte_ok: bool8 = (expected_shift == 0u8 && address.value_vreg == word) || (ext_i.found && ext_i.word_vreg == word && ext_i.shift == expected_shift);
+        let target_ok: bool8 = address.valid && current_target.valid && current_target.place_id == target.place_id && current_target.byte_count == target.byte_count
+            && current_target.op_id == target.op_id && current_target.inline_machine_id == target.inline_machine_id;
+        let outcome: BsfWordMatch = match !(target_ok && lane_ok && byte_ok && row.work_settles_only_claimed_sites) {
             true -> fallback,
             false -> {
-                stores_out[lane as u64] = idx;
+                stores_output[lane as u64] = index;
                 let next_lane: u8 = lane + 1u8;
                 match next_lane == width {
-                    false -> scan_window(items, accs, idx + 1u64, limit, first_dest, word, shift, width, target, has_desc, next_lane, stores_out, fallback),
+                    false ->
+                        scan_window(
+                            items,
+                            accs,
+                            index + 1u64,
+                            limit,
+                            first_destination,
+                            word,
+                            shift,
+                            width,
+                            target,
+                            has_descriptor,
+                            next_lane,
+                            stores_output,
+                            fallback
+                        ),
                     true ->
-                        match bsf_check_sunk_obligations(items, @stores_out[..], width as u64, 0u64) {
+                        match bsf_check_sunk_obligations(items, @stores_output[..], width as u64, 0u64) {
                             false -> fallback,
                             true ->
                                 BsfWordMatch {
                                     matched: true,
                                     word_vreg: word,
                                     width: width,
-                                    first_pos: stores_out[0u64],
-                                    last_pos: idx,
+                                    first_pos: stores_output[0u64],
+                                    last_pos: index,
                                     reverse_kind: match width == 8u8 {
                                         true -> BSF_KIND_SWAP_BYTES_U64,
                                         false -> BSF_KIND_SWAP_BYTES_U32
                                     },
-                                    store_positions: $stores_out
+                                    store_positions: $stores_output
                                 }
                         }
                 }

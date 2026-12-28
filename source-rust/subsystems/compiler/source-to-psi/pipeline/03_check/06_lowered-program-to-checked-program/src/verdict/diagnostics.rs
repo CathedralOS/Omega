@@ -511,11 +511,11 @@ fn retained_access_conflict(
     let access = conflict.retained_access.as_ref()?;
     let describe = |location: &terminal_semantics::descriptor_lifetimes::DescriptorLocation| {
         let local = owned_local_name(body, sources, names, location.root)?;
-        let ty = body.structural_place_type(location.root)?;
+        let value_type = body.structural_place_type(location.root)?;
         let path = terminal_psi::types::descriptor_locations::canonical_path(&location.path)?;
         Some(crate::reports::describe::named_path(
             &elaboration.module,
-            ty,
+            value_type,
             local,
             path,
         ))

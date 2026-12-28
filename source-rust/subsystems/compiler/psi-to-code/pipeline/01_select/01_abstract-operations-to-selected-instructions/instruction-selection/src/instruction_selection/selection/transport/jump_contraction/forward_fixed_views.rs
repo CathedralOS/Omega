@@ -57,24 +57,24 @@ fn view_overlaps_units(
         .any(|unit| units.contains(unit))
 }
 
-fn is_call(inst: &SelectedInstruction) -> bool {
-    inst.kind.call_target().is_some()
+fn is_call(instruction: &SelectedInstruction) -> bool {
+    instruction.kind.call_target().is_some()
         || matches!(
-            inst.kind,
+            instruction.kind,
             SelectedInstructionKind::NormalizedForeignCall { .. }
         )
 }
 
 fn inst_clobbers_view(
     physical: &ValidatedPhysicalRegisterModel,
-    inst: &SelectedInstruction,
+    instruction: &SelectedInstruction,
     view: RegisterViewId,
 ) -> bool {
-    if is_call(inst) {
+    if is_call(instruction) {
         return true;
     }
-    view_overlaps_units(physical, view, &inst.clobbers)
-        || view_overlaps_units(physical, view, &inst.implicit_defs)
+    view_overlaps_units(physical, view, &instruction.clobbers)
+        || view_overlaps_units(physical, view, &instruction.implicit_defs)
 }
 
 const NONE_INDEX: u32 = u32::MAX;
@@ -137,12 +137,12 @@ pub(crate) struct ForwardFixedViewsScratch {
 }
 
 fn record_fixed_view(
-    vregs: &mut [VregForwardInfo],
+    virtual_registers: &mut [VregForwardInfo],
     fixed_views_extra: &mut Vec<(u32, RegisterViewId)>,
-    reg: VirtualRegisterId,
+    virtual_register_id: VirtualRegisterId,
     view: RegisterViewId,
 ) {
-    let Some(entry) = vregs.get_mut(reg.0 as usize) else {
+    let Some(entry) = virtual_registers.get_mut(virtual_register_id.0 as usize) else {
         return;
     };
     match entry.fixed_view_first {
@@ -150,7 +150,7 @@ fn record_fixed_view(
         Some(existing) if existing == view => {}
         Some(_) => {
             entry.flags |= FLAG_HAS_EXTRA_FIXED_VIEWS;
-            fixed_views_extra.push((reg.0, view));
+            fixed_views_extra.push((virtual_register_id.0, view));
         }
     }
 }
@@ -164,12 +164,12 @@ fn finish_fixed_views(fixed_views_extra: &mut Vec<(u32, RegisterViewId)>) {
 
 fn vreg_fixed_views_overlap(
     physical: &ValidatedPhysicalRegisterModel,
-    vregs: &[VregForwardInfo],
+    virtual_registers: &[VregForwardInfo],
     fixed_views_extra: &[(u32, RegisterViewId)],
-    reg: VirtualRegisterId,
+    virtual_register_id: VirtualRegisterId,
     view: RegisterViewId,
 ) -> bool {
-    let Some(entry) = vregs.get(reg.0 as usize) else {
+    let Some(entry) = virtual_registers.get(virtual_register_id.0 as usize) else {
         return false;
     };
     let Some(first) = entry.fixed_view_first else {
@@ -181,9 +181,9 @@ fn vreg_fixed_views_overlap(
     if entry.flags & FLAG_HAS_EXTRA_FIXED_VIEWS == 0 {
         return false;
     }
-    let start = fixed_views_extra.partition_point(|&(reg_id, _)| reg_id < reg.0);
+    let start = fixed_views_extra.partition_point(|&(reg_id, _)| reg_id < virtual_register_id.0);
     for &(reg_id, extra_view) in &fixed_views_extra[start..] {
-        if reg_id != reg.0 {
+        if reg_id != virtual_register_id.0 {
             break;
         }
         if views_overlap(physical, extra_view, view) {
@@ -194,12 +194,12 @@ fn vreg_fixed_views_overlap(
 }
 
 fn for_each_vreg_fixed_view(
-    vregs: &[VregForwardInfo],
+    virtual_registers: &[VregForwardInfo],
     fixed_views_extra: &[(u32, RegisterViewId)],
-    reg: VirtualRegisterId,
+    virtual_register_id: VirtualRegisterId,
     mut visitor: impl FnMut(RegisterViewId),
 ) {
-    let Some(entry) = vregs.get(reg.0 as usize) else {
+    let Some(entry) = virtual_registers.get(virtual_register_id.0 as usize) else {
         return;
     };
     let Some(first) = entry.fixed_view_first else {
@@ -209,9 +209,9 @@ fn for_each_vreg_fixed_view(
     if entry.flags & FLAG_HAS_EXTRA_FIXED_VIEWS == 0 {
         return;
     }
-    let start = fixed_views_extra.partition_point(|&(reg_id, _)| reg_id < reg.0);
+    let start = fixed_views_extra.partition_point(|&(reg_id, _)| reg_id < virtual_register_id.0);
     for &(reg_id, extra_view) in &fixed_views_extra[start..] {
-        if reg_id != reg.0 {
+        if reg_id != virtual_register_id.0 {
             break;
         }
         visitor(extra_view);

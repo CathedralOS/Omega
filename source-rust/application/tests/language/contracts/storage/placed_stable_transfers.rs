@@ -342,12 +342,12 @@ machine main() crashes? Trap {
 
     program::assert_silent_return(PLACED_LINEAR_ARRAY);
 
-    let refill0 = "|layout|::write::<|layout|::Accessor<Token>, Token>(@mutable view.tokens[0], Token { id: 53, guard: 404 });";
-    let duplicate0 = format!(
-        "let duplicate0: Token = |layout|::take::<|layout|::Accessor<Token>, Token>(@mutable view.tokens[0]);\n    consume_token(duplicate0);\n    {refill0}"
+    let refill_first_slot = "|layout|::write::<|layout|::Accessor<Token>, Token>(@mutable view.tokens[0], Token { id: 53, guard: 404 });";
+    let duplicate_first_slot = format!(
+        "let duplicate0: Token = |layout|::take::<|layout|::Accessor<Token>, Token>(@mutable view.tokens[0]);\n    consume_token(duplicate0);\n    {refill_first_slot}"
     );
     let (output, report) = program::invoke(
-        &PLACED_LINEAR_ARRAY.replace(refill0, &duplicate0),
+        &PLACED_LINEAR_ARRAY.replace(refill_first_slot, &duplicate_first_slot),
         &["--check"],
     );
     assert!(!output.status.success(), "{report}");

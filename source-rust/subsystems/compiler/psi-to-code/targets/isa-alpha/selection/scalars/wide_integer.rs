@@ -195,22 +195,22 @@ impl Selector<'_> {
         destination: ValueId,
         operand: ValueId,
     ) -> Result<(), String> {
-        let dst_wide = self.is_wide_value(destination);
-        let src_wide = self.is_wide_value(operand);
-        match (src_wide, dst_wide) {
+        let destination_wide = self.is_wide_value(destination);
+        let source_wide = self.is_wide_value(operand);
+        match (source_wide, destination_wide) {
             (true, true) => {
                 self.load_wide_pair(operand, TEMP1, TEMP2)?;
                 self.store_wide_pair(destination, TEMP1, TEMP2)
             }
             (false, true) => {
-                let src_signed = self.value_type(operand).is_some_and(|ty| {
+                let source_signed = self.value_type(operand).is_some_and(|ty| {
                     matches!(
                         ty,
                         ClosedScalarType::Integer(int) if int.sign() == IntegerSign::Signed
                     )
                 });
                 self.code.push(Instruction::Mov(TEMP1, Value(operand)));
-                self.emit_extend_u64_to_wide_hi(TEMP1, TEMP2, src_signed);
+                self.emit_extend_u64_to_wide_hi(TEMP1, TEMP2, source_signed);
                 self.store_wide_pair(destination, TEMP1, TEMP2)
             }
             (true, false) => {
@@ -495,18 +495,18 @@ impl Selector<'_> {
                 return self.store_wide_pair(result, W0, W1);
             }
             if shift >= 64 {
-                let rem = shift - 64;
+                let remaining_count = shift - 64;
                 if !right {
                     self.code.push(Instruction::Mov(SCRATCH, W0));
-                    if rem > 0 {
-                        self.shift_left_const(rem);
+                    if remaining_count > 0 {
+                        self.shift_left_const(remaining_count);
                     }
                     self.code
                         .extend([Instruction::Mov(W1, SCRATCH), Instruction::Imm(W0, 0)]);
                 } else {
                     self.code.push(Instruction::Mov(SCRATCH, W1));
-                    if rem > 0 {
-                        self.shift_right_const(rem, signed);
+                    if remaining_count > 0 {
+                        self.shift_right_const(remaining_count, signed);
                     }
                     self.code.push(Instruction::Mov(W0, SCRATCH));
                     self.emit_extend_u64_to_wide_hi(W0, W1, signed);

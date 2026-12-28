@@ -28,8 +28,8 @@ fn a_specialized_issuer_preserves_the_value_and_its_selected_index() {
 #[test]
 fn a_different_index_cannot_supply_the_consumer() {
     let wrong = ISSUER.replace("read(mark::<Tag>", "read(mark::<Other>");
-    let (out, report) = program::invoke(&wrong, &["--check"]);
-    assert!(!out.status.success(), "{report}");
+    let (command_output, report) = program::invoke(&wrong, &["--check"]);
+    assert!(!command_output.status.success(), "{report}");
     assert!(
         report.contains("carries `Cell::Marked` at (Other)")
             && report.contains("declares `Cell::Marked` at (Tag)"),
@@ -43,8 +43,8 @@ fn another_generic_machine_cannot_issue_the_same_membership() {
         "machine read(",
         "machine forge<I>(cell: Cell) -> Cell in Cell::Marked<I> { cell as +Cell::Marked<I> }\nmachine read(",
     ).replace("read(mark::<Tag>", "read(forge::<Tag>");
-    let (out, report) = program::invoke(&source, &["--check"]);
-    assert!(!out.status.success(), "{report}");
+    let (command_output, report) = program::invoke(&source, &["--check"]);
+    assert!(!command_output.status.success(), "{report}");
     assert!(
         report.contains("not one of the domain's establishment routes")
             && report.contains("in machine `forge`"),

@@ -294,7 +294,7 @@ impl TerminalExecution<'_> {
         else {
             return Err(malformed());
         };
-        let (owner, execution_arg) = match structural_arguments.as_slice() {
+        let (owner, execution_argument) = match structural_arguments.as_slice() {
             [owner] => (owner, None),
             [owner, execution] => (owner, Some(execution)),
             _ => return Err(malformed()),
@@ -320,7 +320,7 @@ impl TerminalExecution<'_> {
             parked_selected.preparation,
         )
         .map_err(|_| malformed())?;
-        let execution_backing = if let Some(execution) = execution_arg {
+        let execution_backing = if let Some(execution) = execution_argument {
             let (rejected_case, rejected_owner) = shape.rejected.ok_or(malformed())?;
             let carrier = shape.execution_carrier.ok_or(malformed())?;
             let formal = boundary.structural_parameters.get(1).ok_or(malformed())?;
@@ -554,19 +554,19 @@ impl TerminalExecution<'_> {
             .ok_or(malformed())?
             .into();
         let mut ref_type = None;
-        for ty in &self.program.catalogs.types.structural_types {
-            if let StructuralTypeShape::Reference { referent, access } = ty.shape
+        for value_type in &self.program.catalogs.types.structural_types {
+            if let StructuralTypeShape::Reference { referent, access } = value_type.shape
                 && referent == shape.payload_type
             {
                 if access == expected_access {
-                    ref_type = Some(ty.id);
+                    ref_type = Some(value_type.id);
                     break;
                 }
                 if expected_access == StructuralAccess::MutableBorrow
                     && access == StructuralAccess::SharedBorrow
                     && ref_type.is_none()
                 {
-                    ref_type = Some(ty.id);
+                    ref_type = Some(value_type.id);
                 }
             }
         }
@@ -703,9 +703,9 @@ impl TerminalExecution<'_> {
         {
             return Err(malformed());
         }
-        let dest = operation.result.as_structural().ok_or(malformed())?;
-        if dest.structural_type != shape.result_reference
-            || self.structural_values.contains_key(&dest.place)
+        let destination = operation.result.as_structural().ok_or(malformed())?;
+        if destination.structural_type != shape.result_reference
+            || self.structural_values.contains_key(&destination.place)
         {
             return Err(malformed());
         }
@@ -713,15 +713,15 @@ impl TerminalExecution<'_> {
         let loans = self.loan_completions_for_operation(operation.id)?;
         let carrier = crate::boundary::values::TerminalStructuralValue::minted(
             self.local_structural_identities.allocate()?,
-            dest.structural_type,
-            dest.qualifications.clone(),
+            destination.structural_type,
+            destination.qualifications.clone(),
         );
         self.reference_referents.insert(
             crate::boundary::values::StructuralRuntimePlace::from(&carrier),
             referent,
         )?;
-        self.structural_values.insert(dest.place, carrier)?;
-        self.track_affine_result(dest);
+        self.structural_values.insert(destination.place, carrier)?;
+        self.track_affine_result(destination);
         self.complete_loan_custody(&loans)?;
         Ok(OperationFlow::Advance)
     }

@@ -189,17 +189,17 @@ public machine adm_supports_unsigned_field(
 }
 
 machine safe_midpoint(
-    lo: u64,
-    hi: u64
+    lower_bound: u64,
+    upper_bound: u64
 ) -> u64
-    requires lo < hi
-    ensures result >= lo && result < hi
+    requires lower_bound < upper_bound
+    ensures result >= lower_bound && result < upper_bound
 {
-    let diff: u64 = hi - lo;
+    let diff: u64 = upper_bound - lower_bound;
     let step: u64 = diff / 2u64;
     transition step < diff {
-        true -> lo + step,
-        _ -> lo
+        true -> lower_bound + step,
+        _ -> lower_bound
     }
 }
 
@@ -216,14 +216,14 @@ machine sorted_contains_u32_loop(
     let outcome: bool8 = match steps_remaining == 0u64 || lo >= hi {
         true -> false,
         _ -> {
-            let mid: u64 = safe_midpoint(lo, hi);
-            let value: u32 = items[mid];
+            let midpoint: u64 = safe_midpoint(lo, hi);
+            let value: u32 = items[midpoint];
             match value == needle {
                 true -> true,
                 _ -> {
                     match value < needle {
-                        true -> sorted_contains_u32_loop(items, mid + 1u64, hi, needle, steps_remaining - 1u64),
-                        _ -> sorted_contains_u32_loop(items, lo, mid, needle, steps_remaining - 1u64)
+                        true -> sorted_contains_u32_loop(items, midpoint + 1u64, hi, needle, steps_remaining - 1u64),
+                        _ -> sorted_contains_u32_loop(items, lo, midpoint, needle, steps_remaining - 1u64)
                     }
                 }
             }
@@ -245,14 +245,14 @@ machine sorted_contains_u64_loop(
     let outcome: bool8 = match steps_remaining == 0u64 || lo >= hi {
         true -> false,
         _ -> {
-            let mid: u64 = safe_midpoint(lo, hi);
-            let value: u64 = items[mid];
+            let midpoint: u64 = safe_midpoint(lo, hi);
+            let value: u64 = items[midpoint];
             match value == needle {
                 true -> true,
                 _ -> {
                     match value < needle {
-                        true -> sorted_contains_u64_loop(items, mid + 1u64, hi, needle, steps_remaining - 1u64),
-                        _ -> sorted_contains_u64_loop(items, lo, mid, needle, steps_remaining - 1u64)
+                        true -> sorted_contains_u64_loop(items, midpoint + 1u64, hi, needle, steps_remaining - 1u64),
+                        _ -> sorted_contains_u64_loop(items, lo, midpoint, needle, steps_remaining - 1u64)
                     }
                 }
             }
@@ -262,20 +262,20 @@ machine sorted_contains_u64_loop(
 }
 
 machine admits_vec_kind(
-    inst: AdmissionInstSpec,
+    instruction: AdmissionInstSpec,
     n_ops: u64,
     caps: AdmissionEmitCaps
 ) -> bool8 {
-    let outcome: bool8 = match inst.kind {
+    let outcome: bool8 = match instruction.kind {
         32u8 -> n_ops == 1u64 && has_cap(caps, ADM_CAP_VEC_ZERO),
         33u8 -> n_ops == 2u64 && has_cap(caps, ADM_CAP_VEC_COPY_128),
         34u8 -> n_ops == 3u64 && has_cap(caps, ADM_CAP_VEC_ADD_I16X8),
         35u8 -> n_ops == 3u64 && has_cap(caps, ADM_CAP_VEC_SUB_I16X8),
         36u8 -> n_ops == 3u64 && has_cap(caps, ADM_CAP_VEC_MUL_I16X8),
         37u8 -> n_ops == 4u64 && has_cap(caps, ADM_CAP_VEC_MUL_ADD_I16X8),
-        38u8 -> n_ops == 2u64 && inst.shift_or_count >= 1u8 && inst.shift_or_count <= 16u8 && has_cap(caps, ADM_CAP_VEC_SRA_I16X8),
+        38u8 -> n_ops == 2u64 && instruction.shift_or_count >= 1u8 && instruction.shift_or_count <= 16u8 && has_cap(caps, ADM_CAP_VEC_SRA_I16X8),
         39u8 -> n_ops == 2u64 && has_cap(caps, ADM_CAP_VEC_NARROW_I16X8_U8X8),
-        40u8 -> n_ops == 2u64 && inst.shift_or_count >= 1u8 && inst.shift_or_count <= 8u8 && has_cap(caps, ADM_CAP_VEC_NARROW_I16X8_U8X8),
+        40u8 -> n_ops == 2u64 && instruction.shift_or_count >= 1u8 && instruction.shift_or_count <= 8u8 && has_cap(caps, ADM_CAP_VEC_NARROW_I16X8_U8X8),
         41u8 -> n_ops == 3u64 && has_cap(caps, ADM_CAP_VEC_ADD_U32X4),
         42u8 -> n_ops == 3u64 && has_cap(caps, ADM_CAP_VEC_SUB_I32X4),
         43u8 -> n_ops == 3u64 && has_cap(caps, ADM_CAP_VEC_MUL_I32X4),
@@ -297,7 +297,7 @@ machine admits_vec_kind(
         59u8 -> n_ops == 2u64 && has_cap(caps, ADM_CAP_VEC_WIDEN_LOW_I16X8_I32X4),
         60u8 -> n_ops == 2u64 && has_cap(caps, ADM_CAP_VEC_WIDEN_HIGH_I16X8_I32X4),
         61u8 -> n_ops == 3u64 && has_cap(caps, ADM_CAP_VEC_PACK_I32X4_PAIR_I16X8_SAT),
-        62u8 -> n_ops == 2u64 && inst.shift_or_count >= 1u8 && inst.shift_or_count <= 31u8 && has_cap(caps, ADM_CAP_VEC_SRA_I32X4),
+        62u8 -> n_ops == 2u64 && instruction.shift_or_count >= 1u8 && instruction.shift_or_count <= 31u8 && has_cap(caps, ADM_CAP_VEC_SRA_I32X4),
         63u8 -> n_ops == 3u64 && has_cap(caps, ADM_CAP_VEC_SAT_ADD_I16X8),
         64u8 -> n_ops == 3u64 && has_cap(caps, ADM_CAP_VEC_SAT_SUB_I16X8),
         _ -> false
@@ -306,32 +306,32 @@ machine admits_vec_kind(
 }
 
 machine admits_scalar_kind(
-    inst: AdmissionInstSpec,
+    instruction: AdmissionInstSpec,
     n_ops: u64,
     caps: AdmissionEmitCaps
 ) -> bool8 {
-    let outcome: bool8 = match inst.kind {
-        1u8 -> n_ops == 1u64 && inst.imm_fits_u64,
+    let outcome: bool8 = match instruction.kind {
+        1u8 -> n_ops == 1u64 && instruction.imm_fits_u64,
         2u8 -> n_ops == 2u64,
-        3u8 -> n_ops == 2u64 && inst.shift_or_count >= 1u8 && inst.shift_or_count <= 63u8,
-        4u8 -> n_ops == 2u64 && adm_supports_unsigned_field(caps.arch, inst.shift_or_count, inst.width),
-        5u8 -> n_ops == 2u64 && inst.width >= 1u8 && inst.width <= 63u8,
-        6u8 -> n_ops == 2u64 && has_cap(caps, ADM_CAP_ADD_IMM) && adm_admits_scalar_add_offset(caps.arch, inst.imm_offset),
+        3u8 -> n_ops == 2u64 && instruction.shift_or_count >= 1u8 && instruction.shift_or_count <= 63u8,
+        4u8 -> n_ops == 2u64 && adm_supports_unsigned_field(caps.arch, instruction.shift_or_count, instruction.width),
+        5u8 -> n_ops == 2u64 && instruction.width >= 1u8 && instruction.width <= 63u8,
+        6u8 -> n_ops == 2u64 && has_cap(caps, ADM_CAP_ADD_IMM) && adm_admits_scalar_add_offset(caps.arch, instruction.imm_offset),
         7u8 ->
-            n_ops == 2u64 && has_cap(caps, ADM_CAP_ADD_IMM) && inst.imm_is_unsigned && inst.imm_fits_u64 && adm_admits_scalar_unsigned_immediate(
+            n_ops == 2u64 && has_cap(caps, ADM_CAP_ADD_IMM) && instruction.imm_is_unsigned && instruction.imm_fits_u64 && adm_admits_scalar_unsigned_immediate(
                 caps.arch,
-                inst.imm_u64
+                instruction.imm_u64
             ),
         8u8 ->
-            n_ops == 2u64 && has_cap(caps, ADM_CAP_SUB_IMM) && inst.imm_is_unsigned && inst.imm_fits_u64 && adm_admits_scalar_unsigned_immediate(
+            n_ops == 2u64 && has_cap(caps, ADM_CAP_SUB_IMM) && instruction.imm_is_unsigned && instruction.imm_fits_u64 && adm_admits_scalar_unsigned_immediate(
                 caps.arch,
-                inst.imm_u64
+                instruction.imm_u64
             ),
         9u8 -> n_ops == 3u64,
-        10u8 -> n_ops == 3u64 && inst.shift_or_count >= 1u8 && inst.shift_or_count <= 63u8,
-        11u8 -> n_ops == 3u64 && inst.shift_or_count >= 1u8 && inst.shift_or_count <= 63u8,
+        10u8 -> n_ops == 3u64 && instruction.shift_or_count >= 1u8 && instruction.shift_or_count <= 63u8,
+        11u8 -> n_ops == 3u64 && instruction.shift_or_count >= 1u8 && instruction.shift_or_count <= 63u8,
         12u8 -> n_ops == 4u64,
-        13u8 -> n_ops == 3u64 && has_cap(caps, ADM_CAP_SELECT) && !inst.has_clobbers,
+        13u8 -> n_ops == 3u64 && has_cap(caps, ADM_CAP_SELECT) && !instruction.has_clobbers,
         _ -> false
     };
     outcome
@@ -342,24 +342,24 @@ machine check_operands_loop(
     n_ops: u64,
     index: u64,
     expect_vec: bool8,
-    vreg_count: u64,
+    virtual_register_count: u64,
     is_gpr64: @[bool8],
     is_vec128: @[bool8]
 ) -> bool8
-    requires n_ops <= operands.length && index <= n_ops && vreg_count <= is_gpr64.length && vreg_count <= is_vec128.length
+    requires n_ops <= operands.length && index <= n_ops && virtual_register_count <= is_gpr64.length && virtual_register_count <= is_vec128.length
     terminates by n_ops - index
 {
     let outcome: bool8 = match index >= n_ops {
         true -> true,
         _ -> {
-            let operation: AdmissionOperandSpec = operands[index];
-            let v_idx: u64 = operation.vreg as u64;
+            let operand: AdmissionOperandSpec = operands[index];
+            let v_idx: u64 = operand.vreg as u64;
             let expected_access: u8 = expected_operand_access(index, n_ops);
-            match v_idx < vreg_count && !operation.has_fixed_view && !operation.has_tied_to && operation.access == expected_access {
+            match v_idx < virtual_register_count && !operand.has_fixed_view && !operand.has_tied_to && operand.access == expected_access {
                 true -> {
                     let bank_ok: bool8 = operand_bank_ok(expect_vec, is_gpr64[v_idx], is_vec128[v_idx]);
                     match bank_ok {
-                        true -> check_operands_loop(operands, n_ops, index + 1u64, expect_vec, vreg_count, is_gpr64, is_vec128),
+                        true -> check_operands_loop(operands, n_ops, index + 1u64, expect_vec, virtual_register_count, is_gpr64, is_vec128),
                         _ -> false
                     }
                 },
@@ -394,14 +394,14 @@ machine operand_bank_ok(
 }
 
 machine admits_kind_for_bank(
-    inst: AdmissionInstSpec,
+    instruction: AdmissionInstSpec,
     n_ops: u64,
     expect_vec: bool8,
     caps: AdmissionEmitCaps
 ) -> bool8 {
     transition expect_vec {
-        true -> admits_vec_kind(inst, n_ops, caps),
-        _ -> admits_scalar_kind(inst, n_ops, caps)
+        true -> admits_vec_kind(instruction, n_ops, caps),
+        _ -> admits_scalar_kind(instruction, n_ops, caps)
     }
 }
 
@@ -427,17 +427,17 @@ public machine adm_is_pure_aegraph_inst(
     let outcome: bool8 = match header_bad {
         true -> false,
         _ -> {
-            let dst_idx: u64 = operands[n_ops - 1u64].vreg as u64;
-            match dst_idx < def_count.length {
+            let destination_index: u64 = operands[n_ops - 1u64].vreg as u64;
+            match destination_index < def_count.length {
                 true -> {
-                    let dst_bad: bool8 = def_count[dst_idx] != 1u32 || is_edge_transfer_arg[dst_idx];
-                    match dst_bad {
+                    let destination_bad: bool8 = def_count[destination_index] != 1u32 || is_edge_transfer_arg[destination_index];
+                    match destination_bad {
                         true -> false,
                         _ -> {
-                            let expect_vec: bool8 = is_vec128[dst_idx];
+                            let expect_vec: bool8 = is_vec128[destination_index];
                             match admits_kind_for_bank(inst, n_ops, expect_vec, caps) {
                                 true -> {
-                                    let is_mem: bool8 = sorted_contains_u32_loop(mem_inst_ids, 0u64, mem_inst_ids.length, inst.inst_id, 64u64);
+                                    let is_memory: bool8 = sorted_contains_u32_loop(mem_inst_ids, 0u64, mem_inst_ids.length, inst.inst_id, 64u64);
                                     let is_foreign: bool8 = inst.has_source_operation && sorted_contains_u64_loop(
                                         protected_foreign_ops,
                                         0u64,
@@ -445,7 +445,7 @@ public machine adm_is_pure_aegraph_inst(
                                         inst.source_operation,
                                         64u64
                                     );
-                                    match is_mem || is_foreign {
+                                    match is_memory || is_foreign {
                                         true -> false,
                                         _ -> check_operands_loop(operands, n_ops, 0u64, expect_vec, def_count.length, is_gpr64, is_vec128)
                                     }

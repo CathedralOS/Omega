@@ -69,10 +69,10 @@ machine csr_insert_u32_step(
             buffer[start] = key;
         },
         false -> {
-            let prev: u32 = buffer[position - 1u64];
-            match prev > key {
+            let previous_value: u32 = buffer[position - 1u64];
+            match previous_value > key {
                 true -> {
-                    buffer[position] = prev;
+                    buffer[position] = previous_value;
                     csr_insert_u32_step(buffer, start, position - 1u64, key)
                 },
                 false -> {
@@ -119,25 +119,25 @@ machine csr_sort_range_u32_step(
 
 machine csr_dedup_deps_step(
     in_deps: @mutable [u32],
-    read_pos: u64,
+    read_position: u64,
     end: u64,
-    write_pos: u64,
-    has_prev: bool8,
-    prev: u32
+    write_position: u64,
+    has_previous: bool8,
+    previous: u32
 ) -> u64
-    requires write_pos <= read_pos && read_pos <= end && end <= in_deps.length
+    requires write_position <= read_position && read_position <= end && end <= in_deps.length
     ensures result <= end
-    terminates by end - read_pos
+    terminates by end - read_position
 {
-    let outcome: u64 = match read_pos < end {
-        false -> write_pos,
+    let outcome: u64 = match read_position < end {
+        false -> write_position,
         true -> {
-            let current: u32 = in_deps[read_pos];
-            match current != REACH_DEP_NONE && has_prev && prev == current {
-                true -> csr_dedup_deps_step(in_deps, read_pos + 1u64, end, write_pos, true, prev),
+            let current: u32 = in_deps[read_position];
+            match current != REACH_DEP_NONE && has_previous && previous == current {
+                true -> csr_dedup_deps_step(in_deps, read_position + 1u64, end, write_position, true, previous),
                 false -> {
-                    in_deps[write_pos] = current;
-                    csr_dedup_deps_step(in_deps, read_pos + 1u64, end, write_pos + 1u64, current != REACH_DEP_NONE, current)
+                    in_deps[write_position] = current;
+                    csr_dedup_deps_step(in_deps, read_position + 1u64, end, write_position + 1u64, current != REACH_DEP_NONE, current)
                 }
             }
         }
@@ -192,8 +192,8 @@ machine csr_count_row_deps_step(
                                         total_edges: total_edges
                                     },
                                 true -> {
-                                    let cur_deg: u64 = parent_offsets[next_slot] as u64;
-                                    match cur_deg < 4294967295u64 && total_edges < 4294967295u64 {
+                                    let current_deg: u64 = parent_offsets[next_slot] as u64;
+                                    match current_deg < 4294967295u64 && total_edges < 4294967295u64 {
                                         false ->
                                             CsrStepResult {
                                                 status: REACH_ERR_CAPACITY,
@@ -203,7 +203,7 @@ machine csr_count_row_deps_step(
                                                 total_edges: total_edges
                                             },
                                         true -> {
-                                            parent_offsets[next_slot] = (cur_deg + 1u64) as u32;
+                                            parent_offsets[next_slot] = (current_deg + 1u64) as u32;
                                             csr_count_row_deps_step(row, row_count, cursor + 1u64, dep_end, in_deps, parent_offsets, total_edges + 1u64)
                                         }
                                     }
@@ -273,15 +273,15 @@ machine csr_prepare_rows_step(
                             },
                         true -> {
                             row_dep_end[row] = new_end as u32;
-                            let count_res: CsrStepResult = csr_count_row_deps_step(row, row_count, d_start, new_end, in_deps, parent_offsets, total_edges);
-                            match count_res.status == REACH_OK {
+                            let count_result: CsrStepResult = csr_count_row_deps_step(row, row_count, d_start, new_end, in_deps, parent_offsets, total_edges);
+                            match count_result.status == REACH_OK {
                                 false ->
                                     CsrStepResult {
-                                        status: count_res.status,
-                                        err_row: count_res.err_row,
-                                        err_dep: count_res.err_dep,
+                                        status: count_result.status,
+                                        err_row: count_result.err_row,
+                                        err_dep: count_result.err_dep,
                                         ready_len: ready_len,
-                                        total_edges: count_res.total_edges
+                                        total_edges: count_result.total_edges
                                     },
                                 true -> {
                                     let deg: u64 = new_end - d_start;
@@ -299,7 +299,7 @@ machine csr_prepare_rows_step(
                                                 remaining,
                                                 ready,
                                                 ready_len + 1u64,
-                                                count_res.total_edges
+                                                count_result.total_edges
                                             )
                                         },
                                         false ->
@@ -313,7 +313,7 @@ machine csr_prepare_rows_step(
                                                 remaining,
                                                 ready,
                                                 ready_len,
-                                                count_res.total_edges
+                                                count_result.total_edges
                                             )
                                     }
                                 }
@@ -383,12 +383,12 @@ machine csr_fill_row_parent_edges_step(
                             match next_slot < parent_offsets.length {
                                 false -> false,
                                 true -> {
-                                    let write_pos: u64 = parent_offsets[next_slot] as u64;
-                                    match write_pos < parent_edges.length && write_pos < 4294967295u64 {
+                                    let write_position: u64 = parent_offsets[next_slot] as u64;
+                                    match write_position < parent_edges.length && write_position < 4294967295u64 {
                                         false -> false,
                                         true -> {
-                                            parent_edges[write_pos] = row as u32;
-                                            parent_offsets[next_slot] = (write_pos + 1u64) as u32;
+                                            parent_edges[write_position] = row as u32;
+                                            parent_offsets[next_slot] = (write_position + 1u64) as u32;
                                             csr_fill_row_parent_edges_step(row, row_count, cursor + 1u64, dep_end, in_deps, parent_offsets, parent_edges)
                                         }
                                     }
@@ -442,21 +442,21 @@ machine csr_append_slice_step(
     cursor: u64,
     end: u64,
     destination: @mutable [u32],
-    dst_len: u64
+    destination_length: u64
 ) -> CsrLenResult
     requires cursor <= end && end <= source.length
-    requires dst_len <= destination.length
+    requires destination_length <= destination.length
     ensures result.len <= destination.length
     terminates by end - cursor
 {
     let outcome: CsrLenResult = match cursor == end {
-        true -> CsrLenResult { ok: true, len: dst_len },
+        true -> CsrLenResult { ok: true, len: destination_length },
         false ->
-            match dst_len < destination.length {
-                false -> CsrLenResult { ok: false, len: dst_len },
+            match destination_length < destination.length {
+                false -> CsrLenResult { ok: false, len: destination_length },
                 true -> {
-                    destination[dst_len] = source[cursor];
-                    csr_append_slice_step(source, cursor + 1u64, end, destination, dst_len + 1u64)
+                    destination[destination_length] = source[cursor];
+                    csr_append_slice_step(source, cursor + 1u64, end, destination, destination_length + 1u64)
                 }
             }
     };
@@ -471,32 +471,33 @@ machine csr_collect_child_items_step(
     out_start: @[u32],
     out_end: @[u32],
     out_items: @[u32],
-    row_acc: @mutable [u32],
-    acc_len: u64
+    row_accumulator: @mutable [u32],
+    accumulator_length: u64
 ) -> CsrLenResult
     requires cursor <= dep_end && dep_end <= in_deps.length
     requires row_count <= out_start.length && row_count <= out_end.length
-    requires acc_len <= row_acc.length
-    ensures result.len <= row_acc.length
+    requires accumulator_length <= row_accumulator.length
+    ensures result.len <= row_accumulator.length
     terminates by dep_end - cursor
 {
     let outcome: CsrLenResult = match cursor == dep_end {
-        true -> CsrLenResult { ok: true, len: acc_len },
+        true -> CsrLenResult { ok: true, len: accumulator_length },
         false -> {
             let dep: u32 = in_deps[cursor];
             match dep == REACH_DEP_NONE {
-                true -> csr_collect_child_items_step(cursor + 1u64, dep_end, row_count, in_deps, out_start, out_end, out_items, row_acc, acc_len),
+                true ->
+                    csr_collect_child_items_step(cursor + 1u64, dep_end, row_count, in_deps, out_start, out_end, out_items, row_accumulator, accumulator_length),
                 false -> {
                     let dep_u64: u64 = dep as u64;
                     match dep_u64 < row_count {
-                        false -> CsrLenResult { ok: false, len: acc_len },
+                        false -> CsrLenResult { ok: false, len: accumulator_length },
                         true -> {
                             let c_start: u64 = out_start[dep_u64] as u64;
                             let c_end: u64 = out_end[dep_u64] as u64;
                             match c_start <= c_end && c_end <= out_items.length {
-                                false -> CsrLenResult { ok: false, len: acc_len },
+                                false -> CsrLenResult { ok: false, len: accumulator_length },
                                 true -> {
-                                    let copied: CsrLenResult = csr_append_slice_step(out_items, c_start, c_end, row_acc, acc_len);
+                                    let copied: CsrLenResult = csr_append_slice_step(out_items, c_start, c_end, row_accumulator, accumulator_length);
                                     match copied.ok {
                                         false -> copied,
                                         true ->
@@ -508,7 +509,7 @@ machine csr_collect_child_items_step(
                                                 out_start,
                                                 out_end,
                                                 out_items,
-                                                row_acc,
+                                                row_accumulator,
                                                 copied.len
                                             )
                                     }
@@ -524,31 +525,31 @@ machine csr_collect_child_items_step(
 }
 
 machine csr_emit_dedup_step(
-    row_acc: @[u32],
+    row_accumulator: @[u32],
     cursor: u64,
-    raw_len: u64,
+    raw_length: u64,
     out_items: @mutable [u32],
-    out_len: u64,
-    has_prev: bool8,
-    prev: u32
+    output_length: u64,
+    has_previous: bool8,
+    previous: u32
 ) -> CsrLenResult
-    requires cursor <= raw_len && raw_len <= row_acc.length
-    requires out_len <= out_items.length
+    requires cursor <= raw_length && raw_length <= row_accumulator.length
+    requires output_length <= out_items.length
     ensures result.len <= out_items.length
-    terminates by raw_len - cursor
+    terminates by raw_length - cursor
 {
-    let outcome: CsrLenResult = match cursor == raw_len {
-        true -> CsrLenResult { ok: true, len: out_len },
+    let outcome: CsrLenResult = match cursor == raw_length {
+        true -> CsrLenResult { ok: true, len: output_length },
         false -> {
-            let current: u32 = row_acc[cursor];
-            match has_prev && current == prev {
-                true -> csr_emit_dedup_step(row_acc, cursor + 1u64, raw_len, out_items, out_len, true, prev),
+            let current: u32 = row_accumulator[cursor];
+            match has_previous && current == previous {
+                true -> csr_emit_dedup_step(row_accumulator, cursor + 1u64, raw_length, out_items, output_length, true, previous),
                 false ->
-                    match out_len < out_items.length && out_len < 4294967295u64 {
-                        false -> CsrLenResult { ok: false, len: out_len },
+                    match output_length < out_items.length && output_length < 4294967295u64 {
+                        false -> CsrLenResult { ok: false, len: output_length },
                         true -> {
-                            out_items[out_len] = current;
-                            csr_emit_dedup_step(row_acc, cursor + 1u64, raw_len, out_items, out_len + 1u64, true, current)
+                            out_items[output_length] = current;
+                            csr_emit_dedup_step(row_accumulator, cursor + 1u64, raw_length, out_items, output_length + 1u64, true, current)
                         }
                     }
             }
@@ -564,32 +565,32 @@ machine csr_notify_parents_step(
     parent_edges: @[u32],
     remaining: @mutable [u32],
     ready: @mutable [u32],
-    ready_len: u64
+    ready_length: u64
 ) -> CsrLenResult
     requires cursor <= edge_end && edge_end <= parent_edges.length
     requires row_count <= remaining.length && row_count <= ready.length
-    requires ready_len <= row_count
+    requires ready_length <= row_count
     ensures result.len <= row_count
     terminates by edge_end - cursor
 {
     let outcome: CsrLenResult = match cursor == edge_end {
-        true -> CsrLenResult { ok: true, len: ready_len },
+        true -> CsrLenResult { ok: true, len: ready_length },
         false -> {
             let parent: u32 = parent_edges[cursor];
             let parent_u64: u64 = parent as u64;
             match parent_u64 < row_count && remaining[parent_u64] > 0u32 {
-                false -> CsrLenResult { ok: false, len: ready_len },
+                false -> CsrLenResult { ok: false, len: ready_length },
                 true -> {
-                    let next_rem: u32 = remaining[parent_u64] - 1u32;
-                    remaining[parent_u64] = next_rem;
-                    match next_rem == 0u32 {
-                        false -> csr_notify_parents_step(cursor + 1u64, edge_end, row_count, parent_edges, remaining, ready, ready_len),
+                    let next_remaining: u32 = remaining[parent_u64] - 1u32;
+                    remaining[parent_u64] = next_remaining;
+                    match next_remaining == 0u32 {
+                        false -> csr_notify_parents_step(cursor + 1u64, edge_end, row_count, parent_edges, remaining, ready, ready_length),
                         true ->
-                            match ready_len < row_count {
-                                false -> CsrLenResult { ok: false, len: ready_len },
+                            match ready_length < row_count {
+                                false -> CsrLenResult { ok: false, len: ready_length },
                                 true -> {
-                                    ready[ready_len] = parent;
-                                    csr_notify_parents_step(cursor + 1u64, edge_end, row_count, parent_edges, remaining, ready, ready_len + 1u64)
+                                    ready[ready_length] = parent;
+                                    csr_notify_parents_step(cursor + 1u64, edge_end, row_count, parent_edges, remaining, ready, ready_length + 1u64)
                                 }
                             }
                     }
@@ -605,14 +606,14 @@ machine csr_collect_unresolved_step(
     row_count: u64,
     remaining: @[u32],
     unresolved_rows: @mutable [u32],
-    unresolved_rem: @mutable [u32],
+    unresolved_remaining: @mutable [u32],
     out_count: u64
 ) -> u64
     requires row_count < 4294967295u64
     requires row <= row_count
     requires row_count <= remaining.length
     requires row_count <= unresolved_rows.length
-    requires row_count <= unresolved_rem.length
+    requires row_count <= unresolved_remaining.length
     requires out_count <= row
     ensures result <= row_count
     terminates by row_count - row
@@ -624,10 +625,10 @@ machine csr_collect_unresolved_step(
             match remaining_count != 0u32 {
                 true -> {
                     unresolved_rows[out_count] = row as u32;
-                    unresolved_rem[out_count] = remaining_count;
-                    csr_collect_unresolved_step(row + 1u64, row_count, remaining, unresolved_rows, unresolved_rem, out_count + 1u64)
+                    unresolved_remaining[out_count] = remaining_count;
+                    csr_collect_unresolved_step(row + 1u64, row_count, remaining, unresolved_rows, unresolved_remaining, out_count + 1u64)
                 },
-                false -> csr_collect_unresolved_step(row + 1u64, row_count, remaining, unresolved_rows, unresolved_rem, out_count)
+                false -> csr_collect_unresolved_step(row + 1u64, row_count, remaining, unresolved_rows, unresolved_remaining, out_count)
             }
         }
     };
@@ -636,7 +637,7 @@ machine csr_collect_unresolved_step(
 
 machine csr_kahn_step(
     head: u64,
-    ready_len: u64,
+    ready_length: u64,
     row_count: u64,
     in_fixed: @[u32],
     row_fixed_start: @[u32],
@@ -648,26 +649,26 @@ machine csr_kahn_step(
     parent_edges: @[u32],
     remaining: @mutable [u32],
     ready: @mutable [u32],
-    row_acc: @mutable [u32],
+    row_accumulator: @mutable [u32],
     out_items: @mutable [u32],
     out_items_len: u64,
     out_start: @mutable [u32],
     out_end: @mutable [u32],
     unresolved_rows: @mutable [u32],
-    unresolved_rem: @mutable [u32]
+    unresolved_remaining: @mutable [u32]
 ) -> ReachCsrResult
     requires row_count < 4294967295u64
-    requires head <= ready_len && ready_len <= row_count
+    requires head <= ready_length && ready_length <= row_count
     requires row_count <= row_fixed_start.length && row_count <= row_fixed_end.length
     requires row_count <= row_dep_start.length && row_count <= row_dep_end.length
     requires row_count + 1u64 <= parent_offsets.length
     requires row_count <= remaining.length && row_count <= ready.length
     requires out_items_len <= out_items.length
     requires row_count <= out_start.length && row_count <= out_end.length
-    requires row_count <= unresolved_rows.length && row_count <= unresolved_rem.length
+    requires row_count <= unresolved_rows.length && row_count <= unresolved_remaining.length
     terminates by row_count - head
 {
-    let outcome: ReachCsrResult = match head == ready_len {
+    let outcome: ReachCsrResult = match head == ready_length {
         true ->
             match head == row_count {
                 true -> ReachCsrResult {
@@ -678,7 +679,7 @@ machine csr_kahn_step(
                         out_items_len: out_items_len
                     },
                 false -> {
-                    let unresolved_count: u64 = csr_collect_unresolved_step(0u64, row_count, remaining, unresolved_rows, unresolved_rem, 0u64);
+                    let unresolved_count: u64 = csr_collect_unresolved_step(0u64, row_count, remaining, unresolved_rows, unresolved_remaining, 0u64);
                     ReachCsrResult {
                         status: REACH_ERR_UNRESOLVED,
                         err_row: 0u64,
@@ -718,7 +719,7 @@ machine csr_kahn_step(
                                 true -> in_deps[d_start] != REACH_DEP_NONE,
                                 false -> false
                             };
-                            let next_out_res: CsrLenResult = match is_passthrough && d_start < in_deps.length {
+                            let next_output_result: CsrLenResult = match is_passthrough && d_start < in_deps.length {
                                 true -> {
                                     let child: u64 = in_deps[d_start] as u64;
                                     match child < row_count {
@@ -731,7 +732,7 @@ machine csr_kahn_step(
                                     }
                                 },
                                 false -> {
-                                    let fixed_copied: CsrLenResult = csr_append_slice_step(in_fixed, f_start, f_end, row_acc, 0u64);
+                                    let fixed_copied: CsrLenResult = csr_append_slice_step(in_fixed, f_start, f_end, row_accumulator, 0u64);
                                     match fixed_copied.ok {
                                         false -> CsrLenResult { ok: false, len: out_items_len },
                                         true -> {
@@ -743,15 +744,15 @@ machine csr_kahn_step(
                                                 out_start,
                                                 out_end,
                                                 out_items,
-                                                row_acc,
+                                                row_accumulator,
                                                 fixed_copied.len
                                             );
                                             match all_copied.ok {
                                                 false -> CsrLenResult { ok: false, len: out_items_len },
                                                 true -> {
-                                                    csr_sort_range_u32_step(row_acc, 0u64, all_copied.len, 0u64);
+                                                    csr_sort_range_u32_step(row_accumulator, 0u64, all_copied.len, 0u64);
                                                     let emitted: CsrLenResult = csr_emit_dedup_step(
-                                                        row_acc,
+                                                        row_accumulator,
                                                         0u64,
                                                         all_copied.len,
                                                         out_items,
@@ -773,7 +774,7 @@ machine csr_kahn_step(
                                     }
                                 }
                             };
-                            match next_out_res.ok && next_out_res.len <= out_items.length {
+                            match next_output_result.ok && next_output_result.len <= out_items.length {
                                 false ->
                                     ReachCsrResult {
                                         status: REACH_ERR_CAPACITY,
@@ -792,7 +793,7 @@ machine csr_kahn_step(
                                                 err_row: position,
                                                 err_dep: 0u64,
                                                 unresolved_count: 0u64,
-                                                out_items_len: next_out_res.len
+                                                out_items_len: next_output_result.len
                                             },
                                         true -> {
                                             let notified: CsrLenResult = csr_notify_parents_step(
@@ -802,7 +803,7 @@ machine csr_kahn_step(
                                                 parent_edges,
                                                 remaining,
                                                 ready,
-                                                ready_len
+                                                ready_length
                                             );
                                             match notified.ok && head + 1u64 <= notified.len {
                                                 false ->
@@ -811,7 +812,7 @@ machine csr_kahn_step(
                                                         err_row: position,
                                                         err_dep: 0u64,
                                                         unresolved_count: 0u64,
-                                                        out_items_len: next_out_res.len
+                                                        out_items_len: next_output_result.len
                                                     },
                                                 true ->
                                                     csr_kahn_step(
@@ -828,13 +829,13 @@ machine csr_kahn_step(
                                                         parent_edges,
                                                         remaining,
                                                         ready,
-                                                        row_acc,
+                                                        row_accumulator,
                                                         out_items,
-                                                        next_out_res.len,
+                                                        next_output_result.len,
                                                         out_start,
                                                         out_end,
                                                         unresolved_rows,
-                                                        unresolved_rem
+                                                        unresolved_remaining
                                                     )
                                             }
                                         }
@@ -862,12 +863,12 @@ public machine reach_resolve_csr(
     parent_edges: @mutable [u32],
     remaining: @mutable [u32],
     ready: @mutable [u32],
-    row_acc: @mutable [u32],
+    row_accumulator: @mutable [u32],
     out_items: @mutable [u32],
     out_start: @mutable [u32],
     out_end: @mutable [u32],
     unresolved_rows: @mutable [u32],
-    unresolved_rem: @mutable [u32]
+    unresolved_remaining: @mutable [u32]
 ) -> ReachCsrResult {
     let outcome: ReachCsrResult = match row_count == 0u64 {
         true -> ReachCsrResult {
@@ -880,7 +881,7 @@ public machine reach_resolve_csr(
         false ->
             match row_count < 4294967295u64 && row_count <= row_fixed_start.length && row_count <= row_fixed_end.length && row_count <= row_dep_start.length
                     && row_count <= row_dep_end.length && row_count + 1u64 <= parent_offsets.length && row_count <= remaining.length && row_count <= ready.length
-                    && row_count <= out_start.length && row_count <= out_end.length && row_count <= unresolved_rows.length && row_count <= unresolved_rem.length {
+                    && row_count <= out_start.length && row_count <= out_end.length && row_count <= unresolved_rows.length && row_count <= unresolved_remaining.length {
                 false -> ReachCsrResult {
                         status: REACH_ERR_CAPACITY,
                         err_row: row_count,
@@ -947,13 +948,13 @@ public machine reach_resolve_csr(
                                                 parent_edges,
                                                 remaining,
                                                 ready,
-                                                row_acc,
+                                                row_accumulator,
                                                 out_items,
                                                 0u64,
                                                 out_start,
                                                 out_end,
                                                 unresolved_rows,
-                                                unresolved_rem
+                                                unresolved_remaining
                                             )
                                     }
                             }

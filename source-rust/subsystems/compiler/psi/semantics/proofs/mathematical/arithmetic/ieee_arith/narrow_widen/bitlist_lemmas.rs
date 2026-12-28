@@ -319,26 +319,26 @@ pub(super) fn emit_bitlist_lemmas(
                 let ms = (lam [s_: st] {
                     let r1 = (shift rest_term, 0, 1);
                     let in_spec = {
-                        let br1 = (lam [t: bl, c: ct] {
+                        let lambda_term_1 = (lam [t: bl, c: ct] {
                             let tail_term = (var t);
-                            let r3 = (shift r1, 0, 2);
+                            let shifted_term_3 = (shift r1, 0, 2);
                             (sigma [_1: (id ct, (call bitlist_len, tail_term), (var c))]
-                                (id pos_type, (call prepend_bits, (shift tail_term, 0, 1), (decl bin.pos_one)), (shift r3, 0, 1)))
+                                (id pos_type, (call prepend_bits, (shift tail_term, 0, 1), (decl bin.pos_one)), (shift shifted_term_3, 0, 1)))
                         });
-                        (apply srec1, (lam [_: st] (type_sort 0)), br1, (var s_))
+                        (apply srec1, (lam [_: st] (type_sort 0)), lambda_term_1, (var s_))
                     };
                     let out_s = {
                         let br0 = (lam [t: bl, c: ct] (call strip_mk, (call bctor, (var t)), (call count_s, (var c))));
                         (apply srec0, (lam [_: st] st), br0, (var s_))
                     };
                     let out_spec = {
-                        let br1 = (lam [t: bl, c: ct] {
+                        let lambda_term_1 = (lam [t: bl, c: ct] {
                             let tail_term = (var t);
                             let xr = (call pctor, (shift r1, 0, 2));
                             (sigma [_1: (id ct, (call bitlist_len, tail_term), (var c))]
                                 (id pos_type, (call prepend_bits, (shift tail_term, 0, 1), (decl bin.pos_one)), (shift xr, 0, 1)))
                         });
-                        (apply srec1, (lam [_: st] (type_sort 0)), br1, out_s)
+                        (apply srec1, (lam [_: st] (type_sort 0)), lambda_term_1, out_s)
                     };
                     (arrow in_spec, out_spec)
                 });
@@ -352,10 +352,10 @@ pub(super) fn emit_bitlist_lemmas(
                         let rest_term = (var r);
                         let p2 = (cong pos_type, pos_type, (lam [_z: pos_type] (call pctor, (var _z))),
                             (call prepend_bits, tail_term, (decl bin.pos_one)), rest_term, (snd (var h)));
-                        let out_ty = (sigma [_1: (id ct, (call count_s, (call bitlist_len, tail_term)), (call count_s, (var c)))]
+                        let out_type = (sigma [_1: (id ct, (call count_s, (call bitlist_len, tail_term)), (call count_s, (var c)))]
                             (id pos_type, (call pctor, (call prepend_bits, (shift tail_term, 0, 1), (decl bin.pos_one))),
                                 (call pctor, (shift rest_term, 0, 1))));
-                        (ascribe out_ty,
+                        (ascribe out_type,
                             (pair
                                 (cong ct, ct, (lam [_z: ct] (call count_s, (var _z))), (call bitlist_len, tail_term), (var c), (fst (var h))),
                                 p2))
@@ -515,13 +515,13 @@ pub(super) fn emit_bitlist_lemmas(
                         let remaining_count = (var k);
                         let sl_eq = {
                             let mst = (lam [st_: st] {
-                                let lhs = (apply strec0, (lam [_: st] ct), (lam [_t: bl, c: ct] (var c)),
+                                let left_term = (apply strec0, (lam [_: st] ct), (lam [_t: bl, c: ct] (var c)),
                                     (apply strec0, (lam [_: st] st),
                                         (lam [t: bl, c: ct]
                                             (call strip_mk, (call bctor, (var t)), (call count_s, (var c)))),
                                         (var st_)));
-                                let rhs = (call count_s, (apply strec0, (lam [_: st] ct), (lam [_t: bl, c: ct] (var c)), (var st_)));
-                                (id ct, lhs, rhs)
+                                let right_term = (call count_s, (apply strec0, (lam [_: st] ct), (lam [_t: bl, c: ct] (var c)), (var st_)));
+                                (id ct, left_term, right_term)
                             });
                             (apply strec0, mst, (lam [_t: bl, c: ct] (refl ct, (call count_s, (var c)))), (call strip_msb, prefix_term))
                         };
@@ -530,12 +530,12 @@ pub(super) fn emit_bitlist_lemmas(
                             (call strip_len, (call pctor, prefix_term)),
                             (sym ct, (call strip_len, (call pctor, prefix_term)), (call count_s, (call strip_len, prefix_term)), sl_eq),
                             (snd (var h)));
-                        let out_ty = (sigma [_1: (id pos_type, (call pctor, prefix_term), (call pctor, (var r)))]
+                        let out_type = (sigma [_1: (id pos_type, (call pctor, prefix_term), (call pctor, (var r)))]
                             (id two,
                                 (call count_lt, (call strip_len, (call pctor, (shift prefix_term, 0, 1))),
                                     (call count_s, (shift remaining_count, 0, 1))),
                                 (two_one)));
-                        (ascribe out_ty,
+                        (ascribe out_type,
                             (pair
                                 (cong pos_type, pos_type, (lam [_z: pos_type] (call pctor, (var _z))), prefix_term, (var r), (fst (var h))),
                                 p2))
@@ -553,10 +553,10 @@ pub(super) fn emit_bitlist_lemmas(
                         let rest_term = (var r);
                         let p2 = (cong pos_type, pos_type, (lam [_z: pos_type] (call pctor, (var _z))), (call prepend_bits, low_term, high_term),
                             rest_term, (snd (var h)));
-                        let out_ty = (sigma [_1: (id ct, (call count_s, (call bitlist_len, low_term)), (call count_s, (var k)))]
+                        let out_type = (sigma [_1: (id ct, (call count_s, (call bitlist_len, low_term)), (call count_s, (var k)))]
                             (id pos_type, (call pctor, (call prepend_bits, (shift low_term, 0, 1), (shift high_term, 0, 1))),
                                 (call pctor, (shift rest_term, 0, 1))));
-                        (ascribe out_ty,
+                        (ascribe out_type,
                             (pair
                                 (cong ct, ct, (lam [_z: ct] (call count_s, (var _z))), (call bitlist_len, low_term), (var k), (fst (var h))),
                                 p2))
@@ -723,10 +723,10 @@ pub(super) fn emit_bitlist_lemmas(
                                     });
         (lam [r: pos_type] {
             let sn = (call count_s, (var k));
-            let ihp_ty = (arrow (id two, (call count_lt, (call strip_len, (var r)), sn), (two_one)),
+            let ihp_type = (arrow (id two, (call count_lt, (call strip_len, (var r)), sn), (two_one)),
                 (id bi, (call bitlist_to_bin, (call pad_to_bits, sn, (var r))), (call bin.bin_pos_ctor, (var r))));
             (lam [
-                _ihp: ihp_ty,
+                _ihp: ihp_type,
                 h: (id two, (call count_lt, (call strip_len, (call pctor, (var r))), (call count_s, (var k))), (two_one)),
             ] {
                 let remaining_count = (var k);
@@ -774,10 +774,10 @@ pub(super) fn emit_bitlist_lemmas(
                     (arrow (id ri, (call bitlist_rem_info, (call bitlist_zeros, (var j_))), zz),
                         (id ri, (call bitlist_rem_info, (call bit_0, (call bitlist_zeros, (var j_)))), zz)));
                 let bs = (lam [k: ct] {
-                    let ih2_ty = (arrow (id ri, (call bitlist_rem_info, (call bitlist_zeros, (var k))), zz),
+                    let function_type_2 = (arrow (id ri, (call bitlist_rem_info, (call bitlist_zeros, (var k))), zz),
                         (id ri, (call bitlist_rem_info, (call bit_0, (call bitlist_zeros, (var k)))), zz));
                     (lam [
-                        _ih2: ih2_ty,
+                        _ih2: function_type_2,
                         h: (id ri, (call bitlist_rem_info, (call bitlist_zeros, (call count_s, (var k)))), zz),
                     ]
                         (var h))

@@ -18,30 +18,30 @@
 //   `provider_replay_and_scope/`, `provisions_and_fragments/`
 
 use {backend_target}/target_profile.omg;
-use symbol_map.omg as na_sym;
-use {native_artifact_abi_and_artifact_validation}/abi_and_artifact_validation.omg as abi_val;
+use symbol_map.omg;
+use {native_artifact_abi_and_artifact_validation}/abi_and_artifact_validation.omg;
 use {native_artifact_emission_and_identity}/artifact_emission_and_identity.omg as emit_id;
 use {native_artifact_foreign_calls}/foreign_calls.omg as fcalls;
 use {native_artifact_internal_and_fragment_custody}/internal_and_fragment_custody.omg as frag_cust;
-use {native_artifact_operator_applications}/operator_applications.omg as op_app;
+use {native_artifact_operator_applications}/operator_applications.omg;
 use {native_artifact_physical_hashing_and_projection}/physical_hashing_and_projection.omg as phys_proj;
 use {native_artifact_provider_custody}/provider_custody.omg as prov_cust;
 use {native_artifact_provider_replay_and_scope}/provider_replay_and_scope.omg as prov_replay;
 use {native_artifact_provisions_and_fragments}/provisions_and_fragments.omg as prov_frag;
-use {wire}/hashes/digest_encoder.omg as na_de;
-use layout_and_identity/artifact_identity_v20.omg as na_aid;
-use layout_and_identity/component_description.omg as na_cd;
-use layout_and_identity/evidence.omg as na_ev;
-use layout_and_identity/runtime_layout.omg as na_rl;
+use {wire}/hashes/digest_encoder.omg;
+use layout_and_identity/artifact_identity_v20.omg;
+use layout_and_identity/component_description.omg;
+use layout_and_identity/evidence.omg;
+use layout_and_identity/runtime_layout.omg;
 use providers/hosted_builtins_and_settlement_identity.omg as na_hbsi;
-use providers/native_artifact_replay.omg as na_nar;
-use providers/provider_execution.omg as na_pe;
-use providers/provider_settlements.omg as na_ps;
+use providers/native_artifact_replay.omg;
+use providers/provider_execution.omg;
+use providers/provider_settlements.omg;
 use publication/alpha.omg as na_alpha;
-use publication/fragment_and_receipt_publication.omg as na_frp;
+use publication/fragment_and_receipt_publication.omg;
 use publication/package_publication.omg as na_pkgpub;
-use publication/package_wasm_and_dynamic_elf.omg as na_pwd;
-use publication/publication_and_identities.omg as na_pi;
+use publication/package_wasm_and_dynamic_elf.omg;
+use publication/publication_and_identities.omg;
 use publication/riscv64.omg as na_rv64;
 
 public const ARTIFACT_OK: u64 = 0u64;
@@ -64,13 +64,13 @@ public data NativeArtifactAdmissionResult [copy] {
 public machine admit_and_validate_native_artifact(
     declared_attachment: u64,
     retained_attachment: u64,
-    declared_scalars: @[|abi_val|::ScalarParamRow],
-    retained_scalars: @[|abi_val|::ScalarParamRow],
+    declared_scalars: @[|abi_and_artifact_validation|::ScalarParamRow],
+    retained_scalars: @[|abi_and_artifact_validation|::ScalarParamRow],
     has_scalar_result: bool8,
-    declared_result: |abi_val|::ScalarParamRow,
-    retained_result: |abi_val|::ScalarParamRow,
-    declared_structurals: @[|abi_val|::StructuralParamRow],
-    retained_structurals: @[|abi_val|::StructuralParamRow],
+    declared_result: |abi_and_artifact_validation|::ScalarParamRow,
+    retained_result: |abi_and_artifact_validation|::ScalarParamRow,
+    declared_structurals: @[|abi_and_artifact_validation|::StructuralParamRow],
+    retained_structurals: @[|abi_and_artifact_validation|::StructuralParamRow],
     scope_tag: u8,
     foreign_spans: @[|fcalls|::ByteSpan],
     foreign_offset: u64,
@@ -88,7 +88,7 @@ public machine admit_and_validate_native_artifact(
     operation_id: u64,
     object_offset: u64,
     object_end: u64,
-    relocation: |op_app|::RelocationRecord,
+    relocation: |operator_applications|::RelocationRecord,
     original_ids: @[u64],
     port_write_bytes: @[u8],
     expected_port: u16,
@@ -106,7 +106,7 @@ public machine admit_and_validate_native_artifact(
     image_target: u32,
     application_target: u32
 ) -> NativeArtifactAdmissionResult {
-    let abi_ok: bool8 = |abi_val|::matches_terminal_machine_abi(
+    let abi_ok: bool8 = |abi_and_artifact_validation|::matches_terminal_machine_abi(
         declared_attachment,
         retained_attachment,
         declared_scalars,
@@ -147,7 +147,7 @@ public machine admit_and_validate_native_artifact(
                                 internal_call_present: false
                             },
                         true -> {
-                            let reloc_ok: bool8 = |op_app|::validate_checked_call_relocation(
+                            let relocation_ok: bool8 = |operator_applications|::validate_checked_call_relocation(
                                 expected_callee,
                                 emitted_callee,
                                 call_byte_count,
@@ -159,7 +159,7 @@ public machine admit_and_validate_native_artifact(
                                 object_end,
                                 relocation
                             );
-                            match reloc_ok {
+                            match relocation_ok {
                                 false ->
                                     NativeArtifactAdmissionResult {
                                         status: ARTIFACT_ERR_OPERATOR_RELOC,
@@ -168,8 +168,8 @@ public machine admit_and_validate_native_artifact(
                                         internal_call_present: true
                                     },
                                 true -> {
-                                    let uniq_err: u8 = |phys_proj|::validate_originals_unique(original_ids);
-                                    match uniq_err == |phys_proj|::ERR_OK {
+                                    let uniq_error: u8 = |phys_proj|::validate_originals_unique(original_ids);
+                                    match uniq_error == |phys_proj|::ERR_OK {
                                         false ->
                                             NativeArtifactAdmissionResult {
                                                 status: ARTIFACT_ERR_DUPLICATE_ORIGINAL,
@@ -209,7 +209,7 @@ public machine admit_and_validate_native_artifact(
                                                                 internal_call_present: true
                                                             },
                                                         true -> {
-                                                            let body_err: u8 = |prov_frag|::validate_component_product_body(
+                                                            let body_error: u8 = |prov_frag|::validate_component_product_body(
                                                                 image_psi,
                                                                 selection_provider,
                                                                 image_entry,
@@ -217,7 +217,7 @@ public machine admit_and_validate_native_artifact(
                                                                 image_target,
                                                                 application_target
                                                             );
-                                                            match body_err == |prov_frag|::ERR_OK {
+                                                            match body_error == |prov_frag|::ERR_OK {
                                                                 false ->
                                                                     NativeArtifactAdmissionResult {
                                                                         status: ARTIFACT_ERR_COMPONENT_BODY,
@@ -261,33 +261,33 @@ public machine na_riscv64_executable_file_name(
 }
 
 public machine na_foreign_call_custody_digest(
-    enc: @mutable |na_de|::DomainDigestEncoder,
-    calls: @[|na_aid|::ForeignCallCustodyRow],
+    enc: @mutable |digest_encoder|::DomainDigestEncoder,
+    calls: @[|artifact_identity_v20|::ForeignCallCustodyRow],
     byte_pool: @[u8]
 ) -> [u8; 32] {
-    |na_aid|::foreign_call_custody_digest(enc, calls, byte_pool)
+    |artifact_identity_v20|::foreign_call_custody_digest(enc, calls, byte_pool)
 }
 
 public machine na_component_references_requirement(
     called_requirements: @[u64],
-    candidates: @[|na_cd|::ProviderCandidateRow],
+    candidates: @[|component_description|::ProviderCandidateRow],
     provider_type_id: u64,
     requirement_id: u64
 ) -> bool8 {
-    |na_cd|::component_references_requirement(called_requirements, candidates, provider_type_id, requirement_id)
+    |component_description|::component_references_requirement(called_requirements, candidates, provider_type_id, requirement_id)
 }
 
 public machine na_settlement_key_eq(
-    left: |na_ev|::SettlementKey,
-    right: |na_ev|::SettlementKey
+    left: |evidence|::SettlementKey,
+    right: |evidence|::SettlementKey
 ) -> bool8 {
-    |na_ev|::settlement_key_eq(left, right)
+    |evidence|::settlement_key_eq(left, right)
 }
 
 public machine na_is_local_single_component_filename(
     name: @[u8]
 ) -> bool8 {
-    |na_frp|::is_local_single_component_filename(name)
+    |fragment_and_receipt_publication|::is_local_single_component_filename(name)
 }
 
 public machine na_hosted_builtin_supports_target(
@@ -297,10 +297,10 @@ public machine na_hosted_builtin_supports_target(
 }
 
 public machine na_terminal_psi_id_eq(
-    left: |na_nar|::TerminalPsiId,
-    right: |na_nar|::TerminalPsiId
+    left: |native_artifact_replay|::TerminalPsiId,
+    right: |native_artifact_replay|::TerminalPsiId
 ) -> bool8 {
-    |na_nar|::terminal_psi_id_eq(left, right)
+    |native_artifact_replay|::terminal_psi_id_eq(left, right)
 }
 
 public machine na_package_root_basename_matches(
@@ -316,82 +316,82 @@ public machine na_validate_wasm_artifact_contents(
     file_name: @[u8],
     wasm_bytes: @[u8]
 ) -> u8 {
-    |na_pwd|::validate_wasm_artifact_contents(is_wasm_profile, is_wasi_p2_component, file_name, wasm_bytes)
+    |package_wasm_and_dynamic_elf|::validate_wasm_artifact_contents(is_wasm_profile, is_wasi_p2_component, file_name, wasm_bytes)
 }
 
 public machine na_req_spans_eq(
-    left: |na_pe|::ReqSpan,
-    right: |na_pe|::ReqSpan,
+    left: |provider_execution|::ReqSpan,
+    right: |provider_execution|::ReqSpan,
     bytes: @[u8]
 ) -> bool8 {
-    |na_pe|::req_spans_eq(left, right, bytes)
+    |provider_execution|::req_spans_eq(left, right, bytes)
 }
 
 public machine na_is_supported_inplace_realization(
     realization_kind: u8
 ) -> bool8 {
-    |na_ps|::is_supported_inplace_realization(realization_kind)
+    |provider_settlements|::is_supported_inplace_realization(realization_kind)
 }
 
 public machine na_bytes32_eq(
     left_slice: [u8; 32],
     bytes: [u8; 32]
 ) -> bool8 {
-    |na_pi|::bytes32_eq(left_slice, bytes)
+    |publication_and_identities|::bytes32_eq(left_slice, bytes)
 }
 
 public machine na_validate_unique_root_descriptors(
-    rows: @[|na_rl|::RootDescriptorKey]
+    rows: @[|runtime_layout|::RootDescriptorKey]
 ) -> bool8 {
-    |na_rl|::validate_unique_root_descriptors(rows)
+    |runtime_layout|::validate_unique_root_descriptors(rows)
 }
 
 public machine validate_exact_physical_child_coordinates(
     projection_id: u64,
-    expected: @[|na_ev|::PhysicalOccurrence],
-    children: @[|na_ev|::PhysicalChildCoord],
+    expected: @[|evidence|::PhysicalOccurrence],
+    children: @[|evidence|::PhysicalChildCoord],
     seen: @mutable [u8]
 ) -> u8
     requires expected.length <= seen.length
 {
-    |na_ev|::validate_exact_physical_child_coordinates(projection_id, expected, children, seen)
+    |evidence|::validate_exact_physical_child_coordinates(projection_id, expected, children, seen)
 }
 
 public machine validate_exact_physical_child_coordinates_indexed(
     projection_id: u64,
-    expected: @[|na_ev|::PhysicalOccurrence],
-    children: @[|na_ev|::PhysicalChildCoord],
+    expected: @[|evidence|::PhysicalOccurrence],
+    children: @[|evidence|::PhysicalChildCoord],
     order_scratch: @mutable [u64],
     seen: @mutable [u8]
 ) -> u8
     requires expected.length <= order_scratch.length
     requires expected.length <= seen.length
 {
-    |na_ev|::validate_exact_physical_child_coordinates_indexed(projection_id, expected, children, order_scratch, seen)
+    |evidence|::validate_exact_physical_child_coordinates_indexed(projection_id, expected, children, order_scratch, seen)
 }
 
 public machine validate_provider_execution_reports(
-    plans: @[|na_ev|::SelectedPlanRow],
-    reported: @[|na_ev|::ProviderExecutionRow],
-    required: @[|na_ev|::ProviderExecutionRow]
+    plans: @[|evidence|::SelectedPlanRow],
+    reported: @[|evidence|::ProviderExecutionRow],
+    required: @[|evidence|::ProviderExecutionRow]
 ) -> u8 {
-    |na_ev|::validate_provider_execution_reports(plans, reported, required)
+    |evidence|::validate_provider_execution_reports(plans, reported, required)
 }
 
 public machine build_sealed_provider_table_slice_with_scratch(
-    source: @[|na_pi|::SealedProviderEntry],
-    destination: @mutable [|na_pi|::SealedProviderEntry],
+    source: @[|publication_and_identities|::SealedProviderEntry],
+    destination: @mutable [|publication_and_identities|::SealedProviderEntry],
     order_scratch: @mutable [u64]
-) -> |na_pi|::SealedTableBuildResult {
-    |na_pi|::build_sealed_provider_table_slice_with_scratch(source, destination, order_scratch)
+) -> |publication_and_identities|::SealedTableBuildResult {
+    |publication_and_identities|::build_sealed_provider_table_slice_with_scratch(source, destination, order_scratch)
 }
 
 public machine lookup_sealed_provider_slice(
-    entries: @[|na_pi|::SealedProviderEntry],
+    entries: @[|publication_and_identities|::SealedProviderEntry],
     count: u64,
     req_hash: u64
-) -> |na_pi|::SealLookup {
-    |na_pi|::lookup_sealed_provider_slice(entries, count, req_hash)
+) -> |publication_and_identities|::SealLookup {
+    |publication_and_identities|::lookup_sealed_provider_slice(entries, count, req_hash)
 }
 
 public machine read_runtime_code_layout_slices(
@@ -401,11 +401,21 @@ public machine read_runtime_code_layout_slices(
     data: @[u8],
     machine_id: u64,
     offset: u64,
-    out_header: @mutable |na_rl|::RuntimeCodeLayoutHeader,
+    out_header: @mutable |runtime_layout|::RuntimeCodeLayoutHeader,
     out_region_bases: @mutable [u64],
     out_region_lengths: @mutable [u64]
 ) -> bool8 {
-    |na_rl|::read_runtime_code_layout_slices(text_address, text_len, data_address, data, machine_id, offset, out_header, out_region_bases, out_region_lengths)
+    |runtime_layout|::read_runtime_code_layout_slices(
+        text_address,
+        text_len,
+        data_address,
+        data,
+        machine_id,
+        offset,
+        out_header,
+        out_region_bases,
+        out_region_lengths
+    )
 }
 
 // The relocation field follows the opcode on x86 and includes it on Arm.
@@ -418,32 +428,32 @@ public machine resolved_direct_call_matches(
     transition {
         text.length < 4 || field > text.length - 4 || callee >= text.length -> false,
         architecture == |target_profile|::ARCH_AARCH64 ->
-            |op_app|::validate_resolved_call_destination(|op_app|::ARCH_AARCH64, field, @text[field..field + 4], callee),
+            |operator_applications|::validate_resolved_call_destination(|operator_applications|::ARCH_AARCH64, field, @text[field..field + 4], callee),
         architecture == |target_profile|::ARCH_X86_64 && field > 0 ->
-            |op_app|::validate_resolved_call_destination(|op_app|::ARCH_X86_64, field - 1, @text[field - 1..field + 4], callee),
+            |operator_applications|::validate_resolved_call_destination(|operator_applications|::ARCH_X86_64, field - 1, @text[field - 1..field + 4], callee),
         _ -> false
     }
 }
 
 public machine na_render_symbol_map_rows(
     text_pool: @[u8],
-    rows: @[|na_sym|::SymbolMapRow],
+    rows: @[|symbol_map|::SymbolMapRow],
     order_scratch: @mutable [u64],
     output: @mutable [u8]
-) -> |na_sym|::SymbolMapRenderResult
+) -> |symbol_map|::SymbolMapRenderResult
     ensures result.bytes_written <= output.length
 {
-    |na_sym|::render_symbol_map_rows(text_pool, rows, order_scratch, output)
+    |symbol_map|::render_symbol_map_rows(text_pool, rows, order_scratch, output)
 }
 
 public machine na_render_machine_symbol_map(
     text_pool: @[u8],
-    rows: @[|na_sym|::SymbolMapRow],
+    rows: @[|symbol_map|::SymbolMapRow],
     has_provenance: bool8,
     order_scratch: @mutable [u64],
     output: @mutable [u8]
-) -> |na_sym|::SymbolMapRenderResult
+) -> |symbol_map|::SymbolMapRenderResult
     ensures result.bytes_written <= output.length
 {
-    |na_sym|::render_machine_symbol_map(text_pool, rows, has_provenance, order_scratch, output)
+    |symbol_map|::render_machine_symbol_map(text_pool, rows, has_provenance, order_scratch, output)
 }

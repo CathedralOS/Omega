@@ -43,19 +43,22 @@ fn dynamic_tables_deduplicate_and_ignore_import_insertion_order() {
     let reversed = [IMPORTS[2], IMPORTS[1], IMPORTS[0]];
     let (reverse_img, reverse_interp, reverse_imports) =
         dynamic_import_inputs(profile, &reversed, "__omega_rev_", "valid", "valid");
-    let t1 =
+    let forward_tables =
         build_dynamic_import_tables(&forward_imports, forward_interp.interpreter_path()).unwrap();
-    let t2 =
+    let reverse_tables =
         build_dynamic_import_tables(&reverse_imports, reverse_interp.interpreter_path()).unwrap();
-    assert_eq!(t1.dynstr(), t2.dynstr());
-    assert_eq!(t1.dynsym, t2.dynsym);
-    assert_eq!(t1.sysv_hash, t2.sysv_hash);
-    assert_eq!(t1.gnu_hash, t2.gnu_hash);
-    assert_eq!(t1.versym, t2.versym);
-    assert_eq!(t1.verneed, t2.verneed);
-    assert_eq!(t1.contents.needed, t2.contents.needed);
-    assert_eq!(t1.contents.verneed.len(), 2);
-    assert_eq!(t1.contents.needed.len(), 2);
+    assert_eq!(forward_tables.dynstr(), reverse_tables.dynstr());
+    assert_eq!(forward_tables.dynsym, reverse_tables.dynsym);
+    assert_eq!(forward_tables.sysv_hash, reverse_tables.sysv_hash);
+    assert_eq!(forward_tables.gnu_hash, reverse_tables.gnu_hash);
+    assert_eq!(forward_tables.versym, reverse_tables.versym);
+    assert_eq!(forward_tables.verneed, reverse_tables.verneed);
+    assert_eq!(
+        forward_tables.contents.needed,
+        reverse_tables.contents.needed
+    );
+    assert_eq!(forward_tables.contents.verneed.len(), 2);
+    assert_eq!(forward_tables.contents.needed.len(), 2);
     let _ = (forward_img, reverse_img);
 }
 

@@ -311,8 +311,8 @@ impl SourceMap {
             let returned = sources
                 .returned_product
                 .as_ref()
-                .filter(|r| r.build == requester);
-            let product = returned.map_or(requester, |r| r.product);
+                .filter(|returned_product| returned_product.build == requester);
+            let product = returned.map_or(requester, |returned_product| returned_product.product);
             (returned, sources.product_dependencies.get(&product))
         }
         scope(self, requester) == scope(other, requester)

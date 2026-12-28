@@ -6,42 +6,43 @@
 // - `ranges.omg`: unsigned carrier interval helpers.
 // - `counterexample_test.omg`: Psi + native verification suite.
 
-use known_bits.omg as kb;
-use ranges.omg as rg;
+use known_bits.omg;
+use ranges.omg;
 
 public machine counterexample_all_bits_u64(
     width: u32
 ) -> u64 {
-    |kb|::all_bits_u64(width)
+    |known_bits|::all_bits_u64(width)
 }
 
 public machine counterexample_carrier_interval_u64(
     bits: u32
-) -> |rg|::UnsignedInterval {
-    |rg|::carrier_interval_u64(bits)
+) -> |ranges|::UnsignedInterval {
+    |ranges|::carrier_interval_u64(bits)
 }
 
 public machine counterexample_relax_var_orders_csr_worklist(
     var_count: u64,
-    constraints: @[|rg|::RangeConstraint],
+    constraints: @[|ranges|::RangeConstraint],
     lower_offsets: @[u64],
     lower_edges: @[u64],
     upper_offsets: @[u64],
     upper_edges: @[u64],
-    intervals: @mutable [|rg|::UnsignedInterval],
+    intervals: @mutable [|ranges|::UnsignedInterval],
     in_worklist: @mutable [bool8],
     pop_counts: @mutable [u64],
     worklist: @mutable [u64]
 )
     requires var_count >= 1u64
-    requires var_count <= |rg|::MAX_COUNTEREXAMPLE_VARS
+    requires var_count <= |ranges|::MAX_COUNTEREXAMPLE_VARS
     requires var_count + 1u64 <= lower_offsets.length
     requires var_count + 1u64 <= upper_offsets.length
     requires var_count <= intervals.length
     requires var_count <= in_worklist.length
     requires var_count <= pop_counts.length
-    requires var_count <= worklist.length {
-    |rg|::relax_var_orders_csr_worklist(
+    requires var_count <= worklist.length
+{
+    |ranges|::relax_var_orders_csr_worklist(
         var_count,
         constraints,
         lower_offsets,
@@ -57,7 +58,7 @@ public machine counterexample_relax_var_orders_csr_worklist(
 
 public machine counterexample_propagate_determined_equations_kahn(
     value_count: u64,
-    rules: @[|rg|::DirectedEquationRule],
+    rules: @[|ranges|::DirectedEquationRule],
     rule_inputs: @[u64],
     unreached: @[bool8],
     has_override: bool8,
@@ -69,7 +70,7 @@ public machine counterexample_propagate_determined_equations_kahn(
     queue: @mutable [u64],
     queued: @mutable [bool8]
 ) -> u64
-    requires value_count <= |rg|::MAX_COUNTEREXAMPLE_VARS
+    requires value_count <= |ranges|::MAX_COUNTEREXAMPLE_VARS
     requires unreached.length >= value_count
     requires determined.length >= value_count
     requires watcher_offsets.length >= value_count + 1u64
@@ -77,8 +78,9 @@ public machine counterexample_propagate_determined_equations_kahn(
     requires remaining_inputs.length >= rules.length
     requires queue.length >= value_count
     requires queued.length >= value_count
-    ensures result <= value_count {
-    |rg|::propagate_determined_equations_kahn(
+    ensures result <= value_count
+{
+    |ranges|::propagate_determined_equations_kahn(
         value_count,
         rules,
         rule_inputs,
@@ -97,26 +99,27 @@ public machine counterexample_propagate_determined_equations_kahn(
 public machine counterexample_propagate_equalities_worklist(
     eq_count: u64,
     node_count: u64,
-    eqs: @[|kb|::BitEquality],
-    nodes: @[|kb|::BitTermNode],
+    eqs: @[|known_bits|::BitEquality],
+    nodes: @[|known_bits|::BitTermNode],
     watch_offsets: @[u64],
     watch_equalities: @[u64],
-    values: @mutable [|kb|::KnownBits],
-    node_bits: @mutable [|kb|::KnownBits],
-    node_targets: @mutable [|kb|::KnownBits],
+    values: @mutable [|known_bits|::KnownBits],
+    node_bits: @mutable [|known_bits|::KnownBits],
+    node_targets: @mutable [|known_bits|::KnownBits],
     eval_counts: @mutable [u64],
     in_worklist: @mutable [bool8],
     worklist: @mutable [u64]
 ) -> bool8
-    requires eq_count <= |kb|::MAX_KNOWN_BITS_EQUALITIES
+    requires eq_count <= |known_bits|::MAX_KNOWN_BITS_EQUALITIES
     requires eq_count <= eqs.length
     requires node_count <= nodes.length
     requires node_count <= node_bits.length
     requires node_count <= node_targets.length
     requires eq_count <= eval_counts.length
     requires eq_count <= in_worklist.length
-    requires eq_count <= worklist.length {
-    |kb|::propagate_equalities_worklist(
+    requires eq_count <= worklist.length
+{
+    |known_bits|::propagate_equalities_worklist(
         eq_count,
         node_count,
         eqs,

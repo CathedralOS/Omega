@@ -716,7 +716,9 @@ mod tests {
         policy
             .callables
             .callables
-            .sort_by(|a, b| a.identity.cmp(&b.identity));
+            .sort_by(|left_requirement, right_requirement| {
+                left_requirement.identity.cmp(&right_requirement.identity)
+            });
         policy
             .semantic_dependencies
             .push(PackagePolicySemanticDependency::Declaration {

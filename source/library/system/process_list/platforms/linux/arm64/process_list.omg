@@ -1,13 +1,14 @@
 use process_list/platforms/linux/arm64/process_list_io.omg as linux_arm64_proc_io;
 use process_list/process_list.omg as listing;
-use process_list/platforms/linux/process_list.omg as proc;
+use process_list/platforms/linux/process_list.omg;
 
-Arm64ProcFile satisfies |proc|::ProcIo {
+Arm64ProcFile satisfies |process_list|::ProcIo {
     machine open(
         directory: i32,
         path: @[u8; 16]
     ) -> i32
-        reaches |listing|::ProcessListHost {
+        reaches |listing|::ProcessListHost
+    {
         |linux_arm64_proc_io|::Arm64ProcIo::openat(directory, path, 524288, 0)
     }
 
@@ -15,7 +16,8 @@ Arm64ProcFile satisfies |proc|::ProcIo {
         directory: i32,
         buffer: @mutable [u8]
     ) -> i64
-        reaches |listing|::ProcessListHost {
+        reaches |listing|::ProcessListHost
+    {
         |linux_arm64_proc_io|::Arm64ProcIo::getdents64(directory, buffer)
     }
 
@@ -23,14 +25,16 @@ Arm64ProcFile satisfies |proc|::ProcIo {
         descriptor: i32,
         buffer: @mutable [u8]
     ) -> i64
-        reaches |listing|::ProcessListHost {
+        reaches |listing|::ProcessListHost
+    {
         |linux_arm64_proc_io|::Arm64ProcIo::read(descriptor, buffer)
     }
 
     machine close(
         descriptor: i32
     ) -> i32
-        reaches none {
+        reaches none
+    {
         |linux_arm64_proc_io|::Arm64ProcIo::close(descriptor)
     }
 }
@@ -38,7 +42,8 @@ Arm64ProcFile satisfies |proc|::ProcIo {
 public LinuxArm64ProcessList satisfies |listing|::ProcessListHost {
     machine current_id(
     ) -> u32
-        reaches |listing|::ProcessListHost {
+        reaches |listing|::ProcessListHost
+    {
         |linux_arm64_proc_io|::Arm64ProcIo::getpid()
     }
 
@@ -46,7 +51,8 @@ public LinuxArm64ProcessList satisfies |listing|::ProcessListHost {
         entries: @mutable [|listing|::ProcessEntry],
         names: @mutable [u8]
     ) -> |listing|::ProcessListResult
-        reaches |listing|::ProcessListHost {
-        |proc|::snapshot::<Arm64ProcFile>(entries, names)
+        reaches |listing|::ProcessListHost
+    {
+        |process_list|::snapshot::<Arm64ProcFile>(entries, names)
     }
 }

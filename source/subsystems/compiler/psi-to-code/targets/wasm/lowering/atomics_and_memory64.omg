@@ -658,33 +658,40 @@ machine encode_leb_u32_bytes(
                     true -> low_seven,
                     false -> low_seven | 0x80u8
                 };
-                let nb0: u8 = match length == 0u8 {
+                let next_byte_0: u8 = match length == 0u8 {
                     true -> encoded,
                     false -> b0
                 };
-                let nb1: u8 = match length == 1u8 {
+                let next_byte_1: u8 = match length == 1u8 {
                     true -> encoded,
                     false -> b1
                 };
-                let nb2: u8 = match length == 2u8 {
+                let next_byte_2: u8 = match length == 2u8 {
                     true -> encoded,
                     false -> b2
                 };
-                let nb3: u8 = match length == 3u8 {
+                let next_byte_3: u8 = match length == 3u8 {
                     true -> encoded,
                     false -> b3
                 };
-                let nb4: u8 = match length == 4u8 {
+                let next_byte_4: u8 = match length == 4u8 {
                     true -> encoded,
                     false -> b4
                 };
-                let next_len: u8 = match length < 5u8 {
+                let next_length: u8 = match length < 5u8 {
                     true -> length + 1u8,
                     false -> length
                 };
                 match shifted == 0u32 {
-                    true -> LebBytes { len: next_len, b0: nb0, b1: nb1, b2: nb2, b3: nb3, b4: nb4 },
-                    false -> step(shifted, next_len, nb0, nb1, nb2, nb3, nb4, remaining_bytes - 1u64)
+                    true -> LebBytes {
+                            len: next_length,
+                            b0: next_byte_0,
+                            b1: next_byte_1,
+                            b2: next_byte_2,
+                            b3: next_byte_3,
+                            b4: next_byte_4
+                        },
+                    false -> step(shifted, next_length, next_byte_0, next_byte_1, next_byte_2, next_byte_3, next_byte_4, remaining_bytes - 1u64)
                 }
             }
         };
@@ -696,7 +703,7 @@ public machine memory_init_instruction(
     data_index: u32
 ) -> WasmOp {
     let leb: LebBytes = encode_leb_u32_bytes(data_index);
-    let total_len: u8 = match leb.len <= 5u8 {
+    let total_length: u8 = match leb.len <= 5u8 {
         true -> leb.len + 1u8,
         false -> 6u8
     };
@@ -710,7 +717,7 @@ public machine memory_init_instruction(
         subopcode: SUBOP_MEMORY_INIT,
         imm_u32: 0u32,
         imm_u64: 0u64,
-        imm_len: total_len,
+        imm_len: total_length,
         imm0: leb.b0,
         imm1: match leb.len == 1u8 {
             true -> 0u8,
@@ -757,37 +764,38 @@ public machine data_drop_instruction(
 }
 
 machine push_op(
-    out: @mutable [WasmOp],
+    output: @mutable [WasmOp],
     state: EmitStreamResult,
     operation: WasmOp
 ) -> EmitStreamResult
-    requires state.count <= out.length
-    ensures result.count <= out.length
+    requires state.count <= output.length
+    ensures result.count <= output.length
 {
-    let outcome: EmitStreamResult = match !state.ok || state.count >= out.length {
-        true -> EmitStreamResult { ok: false, count: state.count },
-        false -> {
-            out[state.count] = operation;
+    let outcome: EmitStreamResult = match !
+    state.ok || state.count >= output.length {
+        true -> EmitStreamResult { ok: false, count: state.count }, false -> {
+            output[state.count] = operation;
             EmitStreamResult { ok: true, count: state.count + 1u64 }
         }
-    };
+    }
+    ;
     outcome
 }
 
 machine push_addr_const(
-    out: @mutable [WasmOp],
+    output: @mutable [WasmOp],
     state: EmitStreamResult,
     address: u64,
     is_memory64: bool8
 ) -> EmitStreamResult
-    requires state.count <= out.length
-    ensures result.count <= out.length
+    requires state.count <= output.length
+    ensures result.count <= output.length
 {
     let outcome: EmitStreamResult = match is_memory64 {
-        true -> push_op(out, state, wasm_op_i64(OP_I64_CONST, address)),
+        true -> push_op(output, state, wasm_op_i64(OP_I64_CONST, address)),
         false ->
             match address <= 0xFFFFFFFFu64 {
-                true -> push_op(out, state, wasm_op_u32(OP_I32_CONST, address as u32)),
+                true -> push_op(output, state, wasm_op_u32(OP_I32_CONST, address as u32)),
                 false -> EmitStreamResult { ok: false, count: state.count }
             }
     };
@@ -814,24 +822,28 @@ public machine emit_trap_if_unaligned(
             match (align_bytes & mask) != 0u64 || (!is_memory64 && align_bytes > 0xFFFFFFFFu64) {
                 true -> EmitStreamResult { ok: false, count: start_count },
                 false -> {
-                    let s1: EmitStreamResult = push_op(out, init, wasm_op_u32(OP_LOCAL_GET, addr_local));
-                    let s5: EmitStreamResult = match is_memory64 {
+                    let stream_after_get_address_local: EmitStreamResult = push_op(out, init, wasm_op_u32(OP_LOCAL_GET, addr_local));
+                    let stream_after_constant_mask: EmitStreamResult = match is_memory64 {
                         true -> {
-                            let s2: EmitStreamResult = push_op(out, s1, wasm_op_i64(OP_I64_CONST, mask));
-                            let s3: EmitStreamResult = push_op(out, s2, wasm_op_simple(OP_I64_AND));
-                            let s4: EmitStreamResult = push_op(out, s3, wasm_op_i64(OP_I64_CONST, 0u64));
-                            push_op(out, s4, wasm_op_simple(OP_I64_NE))
+                            let stream_after_constant_mask_2: EmitStreamResult = push_op(out, stream_after_get_address_local, wasm_op_i64(OP_I64_CONST, mask));
+                            let s3: EmitStreamResult = push_op(out, stream_after_constant_mask_2, wasm_op_simple(OP_I64_AND));
+                            let stream_after_constant_0: EmitStreamResult = push_op(out, s3, wasm_op_i64(OP_I64_CONST, 0u64));
+                            push_op(out, stream_after_constant_0, wasm_op_simple(OP_I64_NE))
                         },
                         false -> {
-                            let s2: EmitStreamResult = push_op(out, s1, wasm_op_u32(OP_I32_CONST, mask as u32));
-                            let s3: EmitStreamResult = push_op(out, s2, wasm_op_simple(OP_I32_AND));
-                            let s4: EmitStreamResult = push_op(out, s3, wasm_op_u32(OP_I32_CONST, 0u32));
-                            push_op(out, s4, wasm_op_simple(OP_I32_NE))
+                            let stream_after_constant_mask_2: EmitStreamResult = push_op(
+                                out,
+                                stream_after_get_address_local,
+                                wasm_op_u32(OP_I32_CONST, mask as u32)
+                            );
+                            let s3: EmitStreamResult = push_op(out, stream_after_constant_mask_2, wasm_op_simple(OP_I32_AND));
+                            let stream_after_constant_0: EmitStreamResult = push_op(out, s3, wasm_op_u32(OP_I32_CONST, 0u32));
+                            push_op(out, stream_after_constant_0, wasm_op_simple(OP_I32_NE))
                         }
                     };
-                    let s6: EmitStreamResult = push_op(out, s5, wasm_op_block(OP_IF, BLOCK_EMPTY));
-                    let s7: EmitStreamResult = push_op(out, s6, wasm_op_simple(OP_UNREACHABLE));
-                    push_op(out, s7, wasm_op_simple(OP_END))
+                    let stream_after_if: EmitStreamResult = push_op(out, stream_after_constant_mask, wasm_op_block(OP_IF, BLOCK_EMPTY));
+                    let stream_after_unreachable: EmitStreamResult = push_op(out, stream_after_if, wasm_op_simple(OP_UNREACHABLE));
+                    push_op(out, stream_after_unreachable, wasm_op_simple(OP_END))
                 }
             }
         }
@@ -850,11 +862,11 @@ public machine emit_atomic_wait32(
     requires start_count <= out.length
     ensures result.count <= out.length
 {
-    let s0: EmitStreamResult = emit_trap_if_unaligned(addr_local, 4u64, is_memory64, out, start_count);
-    let s1: EmitStreamResult = push_op(out, s0, wasm_op_u32(OP_LOCAL_GET, addr_local));
-    let s2: EmitStreamResult = push_op(out, s1, wasm_op_u32(OP_LOCAL_GET, expected_local));
-    let s3: EmitStreamResult = push_op(out, s2, wasm_op_u32(OP_LOCAL_GET, timeout_local));
-    push_op(out, s3, atomic_instruction(SUBOP_MEMORY_ATOMIC_WAIT32, true, 2u32, 0u64))
+    let stream_after_trap_if_unaligned: EmitStreamResult = emit_trap_if_unaligned(addr_local, 4u64, is_memory64, out, start_count);
+    let stream_after_get_address_local: EmitStreamResult = push_op(out, stream_after_trap_if_unaligned, wasm_op_u32(OP_LOCAL_GET, addr_local));
+    let stream_after_get_expected_local: EmitStreamResult = push_op(out, stream_after_get_address_local, wasm_op_u32(OP_LOCAL_GET, expected_local));
+    let stream_after_get_timeout_local: EmitStreamResult = push_op(out, stream_after_get_expected_local, wasm_op_u32(OP_LOCAL_GET, timeout_local));
+    push_op(out, stream_after_get_timeout_local, atomic_instruction(SUBOP_MEMORY_ATOMIC_WAIT32, true, 2u32, 0u64))
 }
 
 public machine emit_atomic_wait64(
@@ -868,11 +880,11 @@ public machine emit_atomic_wait64(
     requires start_count <= out.length
     ensures result.count <= out.length
 {
-    let s0: EmitStreamResult = emit_trap_if_unaligned(addr_local, 8u64, is_memory64, out, start_count);
-    let s1: EmitStreamResult = push_op(out, s0, wasm_op_u32(OP_LOCAL_GET, addr_local));
-    let s2: EmitStreamResult = push_op(out, s1, wasm_op_u32(OP_LOCAL_GET, expected_local));
-    let s3: EmitStreamResult = push_op(out, s2, wasm_op_u32(OP_LOCAL_GET, timeout_local));
-    push_op(out, s3, atomic_instruction(SUBOP_MEMORY_ATOMIC_WAIT64, true, 3u32, 0u64))
+    let stream_after_trap_if_unaligned: EmitStreamResult = emit_trap_if_unaligned(addr_local, 8u64, is_memory64, out, start_count);
+    let stream_after_get_address_local: EmitStreamResult = push_op(out, stream_after_trap_if_unaligned, wasm_op_u32(OP_LOCAL_GET, addr_local));
+    let stream_after_get_expected_local: EmitStreamResult = push_op(out, stream_after_get_address_local, wasm_op_u32(OP_LOCAL_GET, expected_local));
+    let stream_after_get_timeout_local: EmitStreamResult = push_op(out, stream_after_get_expected_local, wasm_op_u32(OP_LOCAL_GET, timeout_local));
+    push_op(out, stream_after_get_timeout_local, atomic_instruction(SUBOP_MEMORY_ATOMIC_WAIT64, true, 3u32, 0u64))
 }
 
 public machine emit_atomic_notify(
@@ -885,10 +897,10 @@ public machine emit_atomic_notify(
     requires start_count <= out.length
     ensures result.count <= out.length
 {
-    let s0: EmitStreamResult = emit_trap_if_unaligned(addr_local, 4u64, is_memory64, out, start_count);
-    let s1: EmitStreamResult = push_op(out, s0, wasm_op_u32(OP_LOCAL_GET, addr_local));
-    let s2: EmitStreamResult = push_op(out, s1, wasm_op_u32(OP_LOCAL_GET, count_local));
-    push_op(out, s2, atomic_instruction(SUBOP_MEMORY_ATOMIC_NOTIFY, true, 2u32, 0u64))
+    let stream_after_trap_if_unaligned: EmitStreamResult = emit_trap_if_unaligned(addr_local, 4u64, is_memory64, out, start_count);
+    let stream_after_get_address_local: EmitStreamResult = push_op(out, stream_after_trap_if_unaligned, wasm_op_u32(OP_LOCAL_GET, addr_local));
+    let stream_after_get_count_local: EmitStreamResult = push_op(out, stream_after_get_address_local, wasm_op_u32(OP_LOCAL_GET, count_local));
+    push_op(out, stream_after_get_count_local, atomic_instruction(SUBOP_MEMORY_ATOMIC_NOTIFY, true, 2u32, 0u64))
 }
 
 // Generates `$__wasm_init_memory` for shared linear memories:
@@ -906,73 +918,93 @@ public machine build_shared_memory_init_body(
     requires start_count <= out.length
     ensures result.count <= out.length
 {
-    let s0: EmitStreamResult = EmitStreamResult { ok: true, count: start_count };
+    let initial_stream: EmitStreamResult = EmitStreamResult { ok: true, count: start_count };
     // Fast path: if *flag_addr == 2, already initialized.
-    let s1: EmitStreamResult = push_addr_const(out, s0, flag_addr, is_memory64);
-    let s2: EmitStreamResult = push_op(out, s1, atomic_instruction(SUBOP_I32_ATOMIC_LOAD, true, 2u32, 0u64));
-    let s3: EmitStreamResult = push_op(out, s2, wasm_op_u32(OP_I32_CONST, 2u32));
-    let s4: EmitStreamResult = push_op(out, s3, wasm_op_simple(OP_I32_EQ));
-    let s5: EmitStreamResult = push_op(out, s4, wasm_op_block(OP_IF, BLOCK_EMPTY));
-    let s6: EmitStreamResult = push_op(out, s5, wasm_op_u32(OP_I32_CONST, 1u32));
-    let s7: EmitStreamResult = push_op(out, s6, wasm_op_u32(OP_GLOBAL_SET, GLOBAL_INIT_ONCE));
-    let s8: EmitStreamResult = push_op(out, s7, wasm_op_simple(OP_RETURN));
-    let s9: EmitStreamResult = push_op(out, s8, wasm_op_simple(OP_END));
+    let stream_after_address_const: EmitStreamResult = push_addr_const(out, initial_stream, flag_addr, is_memory64);
+    let stream_after_atomic_instruction: EmitStreamResult = push_op(
+        out,
+        stream_after_address_const,
+        atomic_instruction(SUBOP_I32_ATOMIC_LOAD, true, 2u32, 0u64)
+    );
+    let stream_after_constant_2: EmitStreamResult = push_op(out, stream_after_atomic_instruction, wasm_op_u32(OP_I32_CONST, 2u32));
+    let stream_after_i32_eq: EmitStreamResult = push_op(out, stream_after_constant_2, wasm_op_simple(OP_I32_EQ));
+    let stream_after_if: EmitStreamResult = push_op(out, stream_after_i32_eq, wasm_op_block(OP_IF, BLOCK_EMPTY));
+    let stream_after_constant_1: EmitStreamResult = push_op(out, stream_after_if, wasm_op_u32(OP_I32_CONST, 1u32));
+    let stream_after_global_set_global_init_once: EmitStreamResult = push_op(out, stream_after_constant_1, wasm_op_u32(OP_GLOBAL_SET, GLOBAL_INIT_ONCE));
+    let stream_after_return: EmitStreamResult = push_op(out, stream_after_global_set_global_init_once, wasm_op_simple(OP_RETURN));
+    let stream_after_end: EmitStreamResult = push_op(out, stream_after_return, wasm_op_simple(OP_END));
 
     // Try CAS(0 -> 1) on flag_addr.
-    let s10: EmitStreamResult = push_addr_const(out, s9, flag_addr, is_memory64);
-    let s11: EmitStreamResult = push_op(out, s10, wasm_op_u32(OP_I32_CONST, 0u32));
-    let s12: EmitStreamResult = push_op(out, s11, wasm_op_u32(OP_I32_CONST, 1u32));
-    let s13: EmitStreamResult = push_op(out, s12, atomic_instruction(SUBOP_I32_ATOMIC_RMW_CMPXCHG, true, 2u32, 0u64));
-    let s14: EmitStreamResult = push_op(out, s13, wasm_op_u32(OP_LOCAL_SET, status_local));
-    let s15: EmitStreamResult = push_op(out, s14, wasm_op_u32(OP_LOCAL_GET, status_local));
-    let s16: EmitStreamResult = push_op(out, s15, wasm_op_simple(OP_I32_EQZ));
-    let s17: EmitStreamResult = push_op(out, s16, wasm_op_block(OP_IF, BLOCK_EMPTY));
+    let stream_after_address_const_2: EmitStreamResult = push_addr_const(out, stream_after_end, flag_addr, is_memory64);
+    let stream_after_constant_0: EmitStreamResult = push_op(out, stream_after_address_const_2, wasm_op_u32(OP_I32_CONST, 0u32));
+    let stream_after_constant_1_2: EmitStreamResult = push_op(out, stream_after_constant_0, wasm_op_u32(OP_I32_CONST, 1u32));
+    let stream_after_atomic_instruction_2: EmitStreamResult = push_op(
+        out,
+        stream_after_constant_1_2,
+        atomic_instruction(SUBOP_I32_ATOMIC_RMW_CMPXCHG, true, 2u32, 0u64)
+    );
+    let stream_after_set_status_local: EmitStreamResult = push_op(out, stream_after_atomic_instruction_2, wasm_op_u32(OP_LOCAL_SET, status_local));
+    let stream_after_get_status_local: EmitStreamResult = push_op(out, stream_after_set_status_local, wasm_op_u32(OP_LOCAL_GET, status_local));
+    let stream_after_i32_eqz: EmitStreamResult = push_op(out, stream_after_get_status_local, wasm_op_simple(OP_I32_EQZ));
+    let stream_after_if_2: EmitStreamResult = push_op(out, stream_after_i32_eqz, wasm_op_block(OP_IF, BLOCK_EMPTY));
 
-    let s18: EmitStreamResult = emit_passive_segments(passive_segments, 0u64, is_memory64, out, s17);
+    let stream_after_passive_segments: EmitStreamResult = emit_passive_segments(passive_segments, 0u64, is_memory64, out, stream_after_if_2);
 
-    let s19: EmitStreamResult = push_op(out, s18, atomic_fence());
-    let s20: EmitStreamResult = push_addr_const(out, s19, flag_addr, is_memory64);
-    let s21: EmitStreamResult = push_op(out, s20, wasm_op_u32(OP_I32_CONST, 2u32));
-    let s22: EmitStreamResult = push_op(out, s21, atomic_instruction(SUBOP_I32_ATOMIC_STORE, true, 2u32, 0u64));
-    let s23: EmitStreamResult = push_op(out, s22, wasm_op_simple(OP_ELSE));
-    let s24: EmitStreamResult = push_op(out, s23, wasm_op_block(OP_LOOP, BLOCK_EMPTY));
-    let s25: EmitStreamResult = push_addr_const(out, s24, flag_addr, is_memory64);
-    let s26: EmitStreamResult = push_op(out, s25, atomic_instruction(SUBOP_I32_ATOMIC_LOAD, true, 2u32, 0u64));
-    let s27: EmitStreamResult = push_op(out, s26, wasm_op_u32(OP_I32_CONST, 2u32));
-    let s28: EmitStreamResult = push_op(out, s27, wasm_op_simple(OP_I32_NE));
-    let s29: EmitStreamResult = push_op(out, s28, wasm_op_u32(OP_BR_IF, 0u32));
-    let s30: EmitStreamResult = push_op(out, s29, wasm_op_simple(OP_END));
-    let s31: EmitStreamResult = push_op(out, s30, wasm_op_simple(OP_END));
-    let s32: EmitStreamResult = push_op(out, s31, wasm_op_u32(OP_I32_CONST, 1u32));
-    push_op(out, s32, wasm_op_u32(OP_GLOBAL_SET, GLOBAL_INIT_ONCE))
+    let stream_after_atomic_fence_operation: EmitStreamResult = push_op(out, stream_after_passive_segments, atomic_fence());
+    let stream_after_address_const_3: EmitStreamResult = push_addr_const(out, stream_after_atomic_fence_operation, flag_addr, is_memory64);
+    let stream_after_constant_2_2: EmitStreamResult = push_op(out, stream_after_address_const_3, wasm_op_u32(OP_I32_CONST, 2u32));
+    let stream_after_atomic_instruction_3: EmitStreamResult = push_op(
+        out,
+        stream_after_constant_2_2,
+        atomic_instruction(SUBOP_I32_ATOMIC_STORE, true, 2u32, 0u64)
+    );
+    let stream_after_else: EmitStreamResult = push_op(out, stream_after_atomic_instruction_3, wasm_op_simple(OP_ELSE));
+    let stream_after_loop: EmitStreamResult = push_op(out, stream_after_else, wasm_op_block(OP_LOOP, BLOCK_EMPTY));
+    let stream_after_address_const_4: EmitStreamResult = push_addr_const(out, stream_after_loop, flag_addr, is_memory64);
+    let stream_after_atomic_instruction_4: EmitStreamResult = push_op(
+        out,
+        stream_after_address_const_4,
+        atomic_instruction(SUBOP_I32_ATOMIC_LOAD, true, 2u32, 0u64)
+    );
+    let stream_after_constant_2_3: EmitStreamResult = push_op(out, stream_after_atomic_instruction_4, wasm_op_u32(OP_I32_CONST, 2u32));
+    let stream_after_i32_ne: EmitStreamResult = push_op(out, stream_after_constant_2_3, wasm_op_simple(OP_I32_NE));
+    let stream_after_branch_if: EmitStreamResult = push_op(out, stream_after_i32_ne, wasm_op_u32(OP_BR_IF, 0u32));
+    let stream_after_end_2: EmitStreamResult = push_op(out, stream_after_branch_if, wasm_op_simple(OP_END));
+    let stream_after_end_3: EmitStreamResult = push_op(out, stream_after_end_2, wasm_op_simple(OP_END));
+    let stream_after_constant_1_3: EmitStreamResult = push_op(out, stream_after_end_3, wasm_op_u32(OP_I32_CONST, 1u32));
+    push_op(out, stream_after_constant_1_3, wasm_op_u32(OP_GLOBAL_SET, GLOBAL_INIT_ONCE))
 
     machine emit_passive_segments(
         segments: @[PassiveSegmentDescriptor],
         segment_index: u64,
         is_memory64: bool8,
-        out: @mutable [WasmOp],
+        output: @mutable [WasmOp],
         state: EmitStreamResult
     ) -> EmitStreamResult
-        requires segment_index <= segments.length && state.count <= out.length
-        ensures result.count <= out.length
+        requires segment_index <= segments.length && state.count <= output.length
+        ensures result.count <= output.length
         terminates by segments.length - segment_index
     {
         let outcome: EmitStreamResult = match segment_index < segments.length {
             false -> state,
             _ -> {
-                let seg: PassiveSegmentDescriptor = segments[segment_index];
-                let seg_id: u32 = (segment_index & 0xFFFFFFFFu64) as u32;
-                let after_init: EmitStreamResult = match seg.byte_len > 0u32 {
+                let segment: PassiveSegmentDescriptor = segments[segment_index];
+                let segment_id: u32 = (segment_index & 0xFFFFFFFFu64) as u32;
+                let after_init: EmitStreamResult = match segment.byte_len > 0u32 {
                     true -> {
-                        let first_arg: EmitStreamResult = push_addr_const(out, state, seg.dest_offset, is_memory64);
-                        let second_arg: EmitStreamResult = push_op(out, first_arg, wasm_op_u32(OP_I32_CONST, 0u32));
-                        let a2: EmitStreamResult = push_op(out, second_arg, wasm_op_u32(OP_I32_CONST, seg.byte_len));
-                        push_op(out, a2, memory_init_instruction(seg_id))
+                        let stream_after_address_const_5: EmitStreamResult = push_addr_const(output, state, segment.dest_offset, is_memory64);
+                        let stream_after_constant_0_2: EmitStreamResult = push_op(output, stream_after_address_const_5, wasm_op_u32(OP_I32_CONST, 0u32));
+                        let stream_after_constant_segment_byte_length: EmitStreamResult = push_op(
+                            output,
+                            stream_after_constant_0_2,
+                            wasm_op_u32(OP_I32_CONST, segment.byte_len)
+                        );
+                        push_op(output, stream_after_constant_segment_byte_length, memory_init_instruction(segment_id))
                     },
                     false -> state
                 };
-                let after_drop: EmitStreamResult = push_op(out, after_init, data_drop_instruction(seg_id));
-                emit_passive_segments(segments, segment_index + 1u64, is_memory64, out, after_drop)
+                let after_drop: EmitStreamResult = push_op(output, after_init, data_drop_instruction(segment_id));
+                emit_passive_segments(segments, segment_index + 1u64, is_memory64, output, after_drop)
             }
         };
         outcome
@@ -989,15 +1021,15 @@ public machine emit_checked_u64_to_i32(
     requires start_count <= out.length
     ensures result.count <= out.length
 {
-    let s0: EmitStreamResult = EmitStreamResult { ok: true, count: start_count };
-    let s1: EmitStreamResult = push_op(out, s0, wasm_op_u32(OP_LOCAL_TEE, scratch_i64));
-    let s2: EmitStreamResult = push_op(out, s1, wasm_op_i64(OP_I64_CONST, 4294967295u64));
-    let s3: EmitStreamResult = push_op(out, s2, wasm_op_simple(OP_I64_GT_U));
-    let s4: EmitStreamResult = push_op(out, s3, wasm_op_block(OP_IF, BLOCK_EMPTY));
-    let s5: EmitStreamResult = push_op(out, s4, wasm_op_simple(OP_UNREACHABLE));
-    let s6: EmitStreamResult = push_op(out, s5, wasm_op_simple(OP_END));
-    let s7: EmitStreamResult = push_op(out, s6, wasm_op_u32(OP_LOCAL_GET, scratch_i64));
-    push_op(out, s7, wasm_op_simple(OP_I32_WRAP_I64))
+    let initial_stream: EmitStreamResult = EmitStreamResult { ok: true, count: start_count };
+    let stream_after_tee_scratch_i64: EmitStreamResult = push_op(out, initial_stream, wasm_op_u32(OP_LOCAL_TEE, scratch_i64));
+    let stream_after_constant_4294967295: EmitStreamResult = push_op(out, stream_after_tee_scratch_i64, wasm_op_i64(OP_I64_CONST, 4294967295u64));
+    let stream_after_i64_gt_u: EmitStreamResult = push_op(out, stream_after_constant_4294967295, wasm_op_simple(OP_I64_GT_U));
+    let stream_after_if: EmitStreamResult = push_op(out, stream_after_i64_gt_u, wasm_op_block(OP_IF, BLOCK_EMPTY));
+    let stream_after_unreachable: EmitStreamResult = push_op(out, stream_after_if, wasm_op_simple(OP_UNREACHABLE));
+    let stream_after_end: EmitStreamResult = push_op(out, stream_after_unreachable, wasm_op_simple(OP_END));
+    let stream_after_get_scratch_i64: EmitStreamResult = push_op(out, stream_after_end, wasm_op_u32(OP_LOCAL_GET, scratch_i64));
+    push_op(out, stream_after_get_scratch_i64, wasm_op_simple(OP_I32_WRAP_I64))
 }
 
 // Converts a top-of-stack `i64` byte offset or length into the target's address
@@ -1030,69 +1062,69 @@ public machine emit_wasm_memory_grow(
     requires start_count <= out.length
     ensures result.count <= out.length
 {
-    let s0: EmitStreamResult = EmitStreamResult { ok: true, count: start_count };
-    let s1: EmitStreamResult = push_op(out, s0, wasm_op_u32(OP_LOCAL_GET, delta_local));
-    let s2: EmitStreamResult = push_op(out, s1, wasm_op_simple(OP_I64_EQZ));
-    let s3: EmitStreamResult = push_op(out, s2, wasm_op_block(OP_IF, BLOCK_VAL_I64));
-    let s4: EmitStreamResult = push_op(out, s3, memory_size_instruction());
-    let s5: EmitStreamResult = match !is_memory64 {
-        true -> push_op(out, s4, wasm_op_simple(OP_I64_EXTEND_I32_U)),
-        false -> s4
+    let initial_stream: EmitStreamResult = EmitStreamResult { ok: true, count: start_count };
+    let stream_after_get_delta_local: EmitStreamResult = push_op(out, initial_stream, wasm_op_u32(OP_LOCAL_GET, delta_local));
+    let stream_after_i64_eqz: EmitStreamResult = push_op(out, stream_after_get_delta_local, wasm_op_simple(OP_I64_EQZ));
+    let stream_after_if: EmitStreamResult = push_op(out, stream_after_i64_eqz, wasm_op_block(OP_IF, BLOCK_VAL_I64));
+    let stream_after_memory_size_instruction: EmitStreamResult = push_op(out, stream_after_if, memory_size_instruction());
+    let stream_after_i64_extend_i32_u: EmitStreamResult = match !is_memory64 {
+        true -> push_op(out, stream_after_memory_size_instruction, wasm_op_simple(OP_I64_EXTEND_I32_U)),
+        false -> stream_after_memory_size_instruction
     };
-    let s6: EmitStreamResult = push_op(out, s5, wasm_op_simple(OP_ELSE));
+    let stream_after_else: EmitStreamResult = push_op(out, stream_after_i64_extend_i32_u, wasm_op_simple(OP_ELSE));
     let after_branch: EmitStreamResult = match !is_memory64 {
         true -> {
-            let b0: EmitStreamResult = push_op(out, s6, wasm_op_u32(OP_LOCAL_GET, delta_local));
-            let b1: EmitStreamResult = push_op(out, b0, wasm_op_i64(OP_I64_CONST, 65535u64));
-            let b2: EmitStreamResult = push_op(out, b1, wasm_op_simple(OP_I64_GT_U));
+            let b0: EmitStreamResult = push_op(out, stream_after_else, wasm_op_u32(OP_LOCAL_GET, delta_local));
+            let stream_after_constant_65535: EmitStreamResult = push_op(out, b0, wasm_op_i64(OP_I64_CONST, 65535u64));
+            let b2: EmitStreamResult = push_op(out, stream_after_constant_65535, wasm_op_simple(OP_I64_GT_U));
             let b3: EmitStreamResult = push_op(out, b2, wasm_op_block(OP_IF, BLOCK_VAL_I64));
-            let b4: EmitStreamResult = push_op(out, b3, wasm_op_i64(OP_I64_CONST, 0xFFFFFFFFFFFFFFFFu64));
-            let b5: EmitStreamResult = push_op(out, b4, wasm_op_simple(OP_ELSE));
-            let b6: EmitStreamResult = push_op(out, b5, wasm_op_u32(OP_LOCAL_GET, delta_local));
-            let b7: EmitStreamResult = push_op(out, b6, wasm_op_simple(OP_I32_WRAP_I64));
-            let b8: EmitStreamResult = push_op(out, b7, memory_grow_instruction());
-            let b9: EmitStreamResult = push_op(out, b8, wasm_op_simple(OP_I64_EXTEND_I32_S));
-            let b10: EmitStreamResult = push_op(out, b9, wasm_op_u32(OP_LOCAL_TEE, old_pages_i64));
+            let stream_after_i64_const: EmitStreamResult = push_op(out, b3, wasm_op_i64(OP_I64_CONST, 0xFFFFFFFFFFFFFFFFu64));
+            let stream_after_else_2: EmitStreamResult = push_op(out, stream_after_i64_const, wasm_op_simple(OP_ELSE));
+            let b6: EmitStreamResult = push_op(out, stream_after_else_2, wasm_op_u32(OP_LOCAL_GET, delta_local));
+            let stream_after_i32_wrap_i64: EmitStreamResult = push_op(out, b6, wasm_op_simple(OP_I32_WRAP_I64));
+            let b8: EmitStreamResult = push_op(out, stream_after_i32_wrap_i64, memory_grow_instruction());
+            let stream_after_i64_extend_i32_s: EmitStreamResult = push_op(out, b8, wasm_op_simple(OP_I64_EXTEND_I32_S));
+            let b10: EmitStreamResult = push_op(out, stream_after_i64_extend_i32_s, wasm_op_u32(OP_LOCAL_TEE, old_pages_i64));
             let b11: EmitStreamResult = push_op(out, b10, wasm_op_i64(OP_I64_CONST, 0u64));
             let b12: EmitStreamResult = push_op(out, b11, wasm_op_simple(OP_I64_GE_S));
             let b13: EmitStreamResult = push_op(out, b12, wasm_op_block(OP_IF, BLOCK_EMPTY));
             let b14: EmitStreamResult = push_op(out, b13, wasm_op_u32(OP_LOCAL_GET, old_pages_i64));
-            let b15: EmitStreamResult = push_op(out, b14, wasm_op_u32(OP_LOCAL_GET, delta_local));
-            let b16: EmitStreamResult = push_op(out, b15, wasm_op_simple(OP_I64_ADD));
+            let stream_after_get_delta_local_4: EmitStreamResult = push_op(out, b14, wasm_op_u32(OP_LOCAL_GET, delta_local));
+            let b16: EmitStreamResult = push_op(out, stream_after_get_delta_local_4, wasm_op_simple(OP_I64_ADD));
             let b17: EmitStreamResult = push_op(out, b16, wasm_op_i64(OP_I64_CONST, 16u64));
             let b18: EmitStreamResult = push_op(out, b17, wasm_op_simple(OP_I64_SHL));
-            let b19: EmitStreamResult = push_op(out, b18, wasm_op_u32(OP_LOCAL_TEE, old_pages_i64));
-            let b20: EmitStreamResult = push_op(out, b19, wasm_op_i64(OP_I64_CONST, 4294967295u64));
-            let b21: EmitStreamResult = push_op(out, b20, wasm_op_simple(OP_I64_GT_U));
-            let b22: EmitStreamResult = push_op(out, b21, wasm_op_block(OP_IF, BLOCK_EMPTY));
-            let b23: EmitStreamResult = push_op(out, b22, wasm_op_u32(OP_I32_CONST, 0xFFFFFFFFu32));
-            let b24: EmitStreamResult = push_op(out, b23, wasm_op_u32(OP_LOCAL_SET, new_end_addr));
-            let b25: EmitStreamResult = push_op(out, b24, wasm_op_simple(OP_ELSE));
-            let b26: EmitStreamResult = push_op(out, b25, wasm_op_u32(OP_LOCAL_GET, old_pages_i64));
-            let b27: EmitStreamResult = push_op(out, b26, wasm_op_simple(OP_I32_WRAP_I64));
-            let b28: EmitStreamResult = push_op(out, b27, wasm_op_u32(OP_LOCAL_SET, new_end_addr));
-            let b29: EmitStreamResult = push_op(out, b28, wasm_op_simple(OP_END));
+            let stream_after_tee_old_pages_i64_2: EmitStreamResult = push_op(out, b18, wasm_op_u32(OP_LOCAL_TEE, old_pages_i64));
+            let stream_after_constant_4294967295: EmitStreamResult = push_op(out, stream_after_tee_old_pages_i64_2, wasm_op_i64(OP_I64_CONST, 4294967295u64));
+            let stream_after_i64_gt_u_2: EmitStreamResult = push_op(out, stream_after_constant_4294967295, wasm_op_simple(OP_I64_GT_U));
+            let stream_after_if_4: EmitStreamResult = push_op(out, stream_after_i64_gt_u_2, wasm_op_block(OP_IF, BLOCK_EMPTY));
+            let stream_after_i32_const: EmitStreamResult = push_op(out, stream_after_if_4, wasm_op_u32(OP_I32_CONST, 0xFFFFFFFFu32));
+            let stream_after_set_new_end_address: EmitStreamResult = push_op(out, stream_after_i32_const, wasm_op_u32(OP_LOCAL_SET, new_end_addr));
+            let stream_after_else_3: EmitStreamResult = push_op(out, stream_after_set_new_end_address, wasm_op_simple(OP_ELSE));
+            let stream_after_get_old_pages_i64_2: EmitStreamResult = push_op(out, stream_after_else_3, wasm_op_u32(OP_LOCAL_GET, old_pages_i64));
+            let stream_after_i32_wrap_i64_2: EmitStreamResult = push_op(out, stream_after_get_old_pages_i64_2, wasm_op_simple(OP_I32_WRAP_I64));
+            let stream_after_set_new_end_address_2: EmitStreamResult = push_op(out, stream_after_i32_wrap_i64_2, wasm_op_u32(OP_LOCAL_SET, new_end_addr));
+            let b29: EmitStreamResult = push_op(out, stream_after_set_new_end_address_2, wasm_op_simple(OP_END));
             let b30: EmitStreamResult = push_op(out, b29, wasm_op_u32(OP_LOCAL_GET, new_end_addr));
             let b31: EmitStreamResult = push_op(out, b30, wasm_op_u32(OP_GLOBAL_GET, GLOBAL_HEAP_CURSOR));
-            let b32: EmitStreamResult = push_op(out, b31, wasm_op_simple(OP_I32_GT_U));
-            let b33: EmitStreamResult = push_op(out, b32, wasm_op_block(OP_IF, BLOCK_EMPTY));
-            let b34: EmitStreamResult = push_op(out, b33, wasm_op_u32(OP_LOCAL_GET, new_end_addr));
-            let b35: EmitStreamResult = push_op(out, b34, wasm_op_u32(OP_GLOBAL_SET, GLOBAL_HEAP_CURSOR));
+            let stream_after_i32_gt_u: EmitStreamResult = push_op(out, b31, wasm_op_simple(OP_I32_GT_U));
+            let stream_after_if_5: EmitStreamResult = push_op(out, stream_after_i32_gt_u, wasm_op_block(OP_IF, BLOCK_EMPTY));
+            let stream_after_get_new_end_address_2: EmitStreamResult = push_op(out, stream_after_if_5, wasm_op_u32(OP_LOCAL_GET, new_end_addr));
+            let b35: EmitStreamResult = push_op(out, stream_after_get_new_end_address_2, wasm_op_u32(OP_GLOBAL_SET, GLOBAL_HEAP_CURSOR));
             let b36: EmitStreamResult = push_op(out, b35, wasm_op_simple(OP_END));
-            let b37: EmitStreamResult = push_op(out, b36, memory_size_instruction());
-            let b38: EmitStreamResult = push_op(out, b37, wasm_op_simple(OP_I64_EXTEND_I32_U));
-            let b39: EmitStreamResult = push_op(out, b38, wasm_op_u32(OP_LOCAL_GET, delta_local));
-            let b40: EmitStreamResult = push_op(out, b39, wasm_op_simple(OP_I64_SUB));
-            let b41: EmitStreamResult = push_op(out, b40, wasm_op_u32(OP_LOCAL_SET, old_pages_i64));
-            let b42: EmitStreamResult = push_op(out, b41, wasm_op_simple(OP_ELSE));
-            let b43: EmitStreamResult = push_op(out, b42, wasm_op_i64(OP_I64_CONST, 0xFFFFFFFFFFFFFFFFu64));
-            let b44: EmitStreamResult = push_op(out, b43, wasm_op_u32(OP_LOCAL_SET, old_pages_i64));
-            let b45: EmitStreamResult = push_op(out, b44, wasm_op_simple(OP_END));
-            let b46: EmitStreamResult = push_op(out, b45, wasm_op_u32(OP_LOCAL_GET, old_pages_i64));
-            push_op(out, b46, wasm_op_simple(OP_END))
+            let stream_after_memory_size_instruction_2: EmitStreamResult = push_op(out, b36, memory_size_instruction());
+            let stream_after_i64_extend_i32_u_2: EmitStreamResult = push_op(out, stream_after_memory_size_instruction_2, wasm_op_simple(OP_I64_EXTEND_I32_U));
+            let stream_after_get_delta_local_5: EmitStreamResult = push_op(out, stream_after_i64_extend_i32_u_2, wasm_op_u32(OP_LOCAL_GET, delta_local));
+            let stream_after_i64_subtract: EmitStreamResult = push_op(out, stream_after_get_delta_local_5, wasm_op_simple(OP_I64_SUB));
+            let stream_after_set_old_pages_i64: EmitStreamResult = push_op(out, stream_after_i64_subtract, wasm_op_u32(OP_LOCAL_SET, old_pages_i64));
+            let stream_after_else_4: EmitStreamResult = push_op(out, stream_after_set_old_pages_i64, wasm_op_simple(OP_ELSE));
+            let stream_after_i64_const_2: EmitStreamResult = push_op(out, stream_after_else_4, wasm_op_i64(OP_I64_CONST, 0xFFFFFFFFFFFFFFFFu64));
+            let stream_after_set_old_pages_i64_2: EmitStreamResult = push_op(out, stream_after_i64_const_2, wasm_op_u32(OP_LOCAL_SET, old_pages_i64));
+            let stream_after_end_3: EmitStreamResult = push_op(out, stream_after_set_old_pages_i64_2, wasm_op_simple(OP_END));
+            let stream_after_get_old_pages_i64_3: EmitStreamResult = push_op(out, stream_after_end_3, wasm_op_u32(OP_LOCAL_GET, old_pages_i64));
+            push_op(out, stream_after_get_old_pages_i64_3, wasm_op_simple(OP_END))
         },
         false -> {
-            let m0: EmitStreamResult = push_op(out, s6, wasm_op_u32(OP_LOCAL_GET, delta_local));
+            let m0: EmitStreamResult = push_op(out, stream_after_else, wasm_op_u32(OP_LOCAL_GET, delta_local));
             let m1: EmitStreamResult = push_op(out, m0, memory_grow_instruction());
             let m2: EmitStreamResult = push_op(out, m1, wasm_op_u32(OP_LOCAL_TEE, old_pages_i64));
             let m3: EmitStreamResult = push_op(out, m2, wasm_op_i64(OP_I64_CONST, 0u64));
@@ -1114,8 +1146,8 @@ public machine emit_wasm_memory_grow(
             let m9: EmitStreamResult = push_op(out, m8g, wasm_op_i64(OP_I64_CONST, 16u64));
             let m10: EmitStreamResult = push_op(out, m9, wasm_op_simple(OP_I64_SHL));
             let m10a: EmitStreamResult = push_op(out, m10, wasm_op_simple(OP_END));
-            let m11: EmitStreamResult = push_op(out, m10a, wasm_op_u32(OP_LOCAL_TEE, new_end_addr));
-            let m12: EmitStreamResult = push_op(out, m11, wasm_op_u32(OP_GLOBAL_GET, GLOBAL_HEAP_CURSOR));
+            let stream_after_tee_new_end_address: EmitStreamResult = push_op(out, m10a, wasm_op_u32(OP_LOCAL_TEE, new_end_addr));
+            let m12: EmitStreamResult = push_op(out, stream_after_tee_new_end_address, wasm_op_u32(OP_GLOBAL_GET, GLOBAL_HEAP_CURSOR));
             let m13: EmitStreamResult = push_op(out, m12, wasm_op_simple(OP_I64_GT_U));
             let m14: EmitStreamResult = push_op(out, m13, wasm_op_block(OP_IF, BLOCK_EMPTY));
             let m15: EmitStreamResult = push_op(out, m14, wasm_op_u32(OP_LOCAL_GET, new_end_addr));

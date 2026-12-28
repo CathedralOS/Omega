@@ -23,14 +23,14 @@ machine build(builder: @mutable BuildPlan) {{
     fs::write(root.join("main.omg"), "machine main() {}").unwrap();
 }
 
-fn run_omega(cwd: &Path, args: &[&str]) -> std::process::Output {
+fn run_omega(working_directory: &Path, arguments: &[&str]) -> std::process::Output {
     Command::new(env!("CARGO_BIN_EXE_omega"))
-        .args(args)
+        .args(arguments)
         .env(
             "OMEGA_LIBRARY_ROOT",
             support::repository_root().join("source/library"),
         )
-        .current_dir(cwd)
+        .current_dir(working_directory)
         .output()
         .unwrap()
 }
@@ -46,27 +46,27 @@ fn public_cli_isolates_locks_targets_and_acceptance_per_root() {
     let host_name = host.target_name();
     let other_name = other.target_name();
 
-    let temp = TemporaryDirectory::create("cli-root-isolation", false).unwrap();
-    let root_a = temp.path().join("root_a");
-    let root_b = temp.path().join("root_b");
+    let temporary_directory = TemporaryDirectory::create("cli-root-isolation", false).unwrap();
+    let root_a = temporary_directory.path().join("root_a");
+    let root_b = temporary_directory.path().join("root_b");
     write_application(&root_a, "root_a", host_name);
     write_application(&root_b, "root_b", host_name);
 
-    let root_a_str = root_a.to_str().unwrap();
-    let root_b_str = root_b.to_str().unwrap();
+    let root_a_text = root_a.to_str().unwrap();
+    let root_b_text = root_b.to_str().unwrap();
     let root_a_entry = root_a.join("build.omg");
     let root_b_entry = root_b.join("build.omg");
-    let root_a_entry_str = root_a_entry.to_str().unwrap();
-    let root_b_entry_str = root_b_entry.to_str().unwrap();
+    let root_a_entry_text = root_a_entry.to_str().unwrap();
+    let root_b_entry_text = root_b_entry.to_str().unwrap();
 
     // Positive: lock, audit, check, staged build, and run all succeed for root_a on host.
     let update = run_omega(
-        temp.path(),
+        temporary_directory.path(),
         &[
             "packages",
             "update",
             "--project",
-            root_a_str,
+            root_a_text,
             "--offline",
             "--target",
             host_name,
@@ -80,12 +80,12 @@ fn public_cli_isolates_locks_targets_and_acceptance_per_root() {
     );
 
     let audit_a = run_omega(
-        temp.path(),
+        temporary_directory.path(),
         &[
             "packages",
             "audit",
             "--project",
-            root_a_str,
+            root_a_text,
             "--offline",
             "--target",
             host_name,
@@ -99,13 +99,13 @@ fn public_cli_isolates_locks_targets_and_acceptance_per_root() {
     );
 
     let check_a = run_omega(
-        temp.path(),
+        temporary_directory.path(),
         &[
             "--check",
             "--offline",
             "--target",
             host_name,
-            root_a_entry_str,
+            root_a_entry_text,
         ],
     );
     assert!(
@@ -116,13 +116,13 @@ fn public_cli_isolates_locks_targets_and_acceptance_per_root() {
     );
 
     let build_a = run_omega(
-        temp.path(),
+        temporary_directory.path(),
         &[
             "build",
             "--offline",
             "--target",
             host_name,
-            root_a_entry_str,
+            root_a_entry_text,
         ],
     );
     assert!(
@@ -133,8 +133,8 @@ fn public_cli_isolates_locks_targets_and_acceptance_per_root() {
     );
 
     let run_a = run_omega(
-        temp.path(),
-        &["run", "--target", host_name, root_a_entry_str],
+        temporary_directory.path(),
+        &["run", "--target", host_name, root_a_entry_text],
     );
     assert!(
         run_a.status.success(),
@@ -145,12 +145,12 @@ fn public_cli_isolates_locks_targets_and_acceptance_per_root() {
 
     // Negative twin 1: target isolation on root_a — an unaccepted target is refused by both audit and check.
     let audit_other = run_omega(
-        temp.path(),
+        temporary_directory.path(),
         &[
             "packages",
             "audit",
             "--project",
-            root_a_str,
+            root_a_text,
             "--offline",
             "--target",
             other_name,
@@ -164,13 +164,13 @@ fn public_cli_isolates_locks_targets_and_acceptance_per_root() {
     );
 
     let check_other = run_omega(
-        temp.path(),
+        temporary_directory.path(),
         &[
             "--check",
             "--offline",
             "--target",
             other_name,
-            root_a_entry_str,
+            root_a_entry_text,
         ],
     );
     assert_eq!(check_other.status.code(), Some(1));
@@ -185,12 +185,12 @@ fn public_cli_isolates_locks_targets_and_acceptance_per_root() {
     fs::copy(root_a.join("omega.lock"), root_b.join("omega.lock")).unwrap();
 
     let audit_b = run_omega(
-        temp.path(),
+        temporary_directory.path(),
         &[
             "packages",
             "audit",
             "--project",
-            root_b_str,
+            root_b_text,
             "--offline",
             "--target",
             host_name,
@@ -208,13 +208,13 @@ fn public_cli_isolates_locks_targets_and_acceptance_per_root() {
     );
 
     let check_b = run_omega(
-        temp.path(),
+        temporary_directory.path(),
         &[
             "--check",
             "--offline",
             "--target",
             host_name,
-            root_b_entry_str,
+            root_b_entry_text,
         ],
     );
     assert_eq!(check_b.status.code(), Some(1));
@@ -227,13 +227,13 @@ fn public_cli_isolates_locks_targets_and_acceptance_per_root() {
     // Staged `omega build` and `omega run` do not discover a neighboring omega.lock,
     // so root_b still builds and runs cleanly on the staged route.
     let build_b = run_omega(
-        temp.path(),
+        temporary_directory.path(),
         &[
             "build",
             "--offline",
             "--target",
             host_name,
-            root_b_entry_str,
+            root_b_entry_text,
         ],
     );
     assert!(
@@ -244,8 +244,8 @@ fn public_cli_isolates_locks_targets_and_acceptance_per_root() {
     );
 
     let run_b = run_omega(
-        temp.path(),
-        &["run", "--target", host_name, root_b_entry_str],
+        temporary_directory.path(),
+        &["run", "--target", host_name, root_b_entry_text],
     );
     assert!(
         run_b.status.success(),
@@ -260,10 +260,10 @@ fn public_cli_isolates_locks_targets_and_acceptance_per_root() {
 fn offline_local_packages_supply_each_roots_native_output() {
     use super::project;
 
-    let temp = TemporaryDirectory::create("local-package-roots", false).unwrap();
-    let first = temp.path().join("first");
-    let second = temp.path().join("second");
-    let check_args = [
+    let temporary_directory = TemporaryDirectory::create("local-package-roots", false).unwrap();
+    let first = temporary_directory.path().join("first");
+    let second = temporary_directory.path().join("second");
+    let check_arguments = [
         "--check",
         "--offline",
         "--target",
@@ -329,7 +329,7 @@ machine main() reaches |process_authority|::StandardOutput {
     }
 
     for (root, expected) in [(&first, b"A"), (&second, b"B")] {
-        let check = run_omega(root, &check_args);
+        let check = run_omega(root, &check_arguments);
         assert!(check.status.success(), "{root:?}: {check:?}");
         let native = project::build_and_run_command(
             Command::new(env!("CARGO_BIN_EXE_omega"))
@@ -355,13 +355,13 @@ machine main() reaches |process_authority|::StandardOutput {
     }
 
     fs::copy(first.join("omega.lock"), second.join("omega.lock")).unwrap();
-    let rejected = run_omega(&second, &check_args);
+    let rejected = run_omega(&second, &check_arguments);
     assert_eq!(rejected.status.code(), Some(1), "{rejected:?}");
     assert!(
         String::from_utf8_lossy(&rejected.stderr)
             .contains("accepted Git pins belong to another root request"),
         "{rejected:?}",
     );
-    let intact = run_omega(&first, &check_args);
+    let intact = run_omega(&first, &check_arguments);
     assert!(intact.status.success(), "{intact:?}");
 }

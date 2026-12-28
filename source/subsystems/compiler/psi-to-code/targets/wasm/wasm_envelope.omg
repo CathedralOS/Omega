@@ -3,12 +3,12 @@ use {backend_wasm_id_table_and_imports_exports}/id_table_and_imports_exports.omg
 use {backend_wasm_lower_function_and_coroutine}/lower_function_and_coroutine.omg as wasm_fn;
 use {backend_wasm_lower_ops}/lower_ops.omg as wasm_ops;
 use wasm.omg as wasm_ep;
-use binary/leb128.omg as leb;
-use binary/validator_binary.omg as vb;
+use binary/leb128.omg;
+use binary/validator_binary.omg;
 use components/cabi_realloc.omg as cabi;
-use components/component_model.omg as cm;
-use components/component_validator.omg as cv;
-use lowering/atomics_and_memory64.omg as am;
+use components/component_model.omg;
+use components/component_validator.omg;
+use lowering/atomics_and_memory64.omg;
 use lowering/memory_layout.omg as mlay;
 use simd/simd_stream.omg;
 use simd/simd_v128.omg as sv128;
@@ -86,14 +86,14 @@ public machine admit_wasm_closure(
     mutable by_boundary_count: u64 = 0u64;
     mutable by_module_name: [|wasm_ids|::WasmImportKeyEntry; 4];
     mutable unique_import_count: u64 = 0u64;
-    mutable entry_func_indices: [u64; 4];
+    mutable entry_function_indices: [u64; 4];
     mutable entry_count: u64 = 0u64;
     _ = |wasm_ids|::import_plan_push_slice(
         @mutable by_boundary[..],
         @mutable by_boundary_count,
         @mutable by_module_name[..],
         @mutable unique_import_count,
-        @mutable entry_func_indices[..],
+        @mutable entry_function_indices[..],
         @mutable entry_count,
         spec.boundary_id_a,
         100u64,
@@ -104,7 +104,7 @@ public machine admit_wasm_closure(
         @mutable by_boundary_count,
         @mutable by_module_name[..],
         @mutable unique_import_count,
-        @mutable entry_func_indices[..],
+        @mutable entry_function_indices[..],
         @mutable entry_count,
         spec.boundary_id_b,
         100u64,
@@ -117,7 +117,7 @@ public machine admit_wasm_closure(
                 @mutable by_boundary_count,
                 @mutable by_module_name[..],
                 @mutable unique_import_count,
-                @mutable entry_func_indices[..],
+                @mutable entry_function_indices[..],
                 @mutable entry_count,
                 999u64,
                 |wasm_ids|::WASI_SNAPSHOT_PREVIEW1_MODULE_ID,
@@ -127,22 +127,22 @@ public machine admit_wasm_closure(
         false -> {}
     };
     mutable has_proc_exit: bool8 = false;
-    mutable proc_exit_func: u64 = 0u64;
+    mutable proc_exit_function: u64 = 0u64;
     match unique_import_count <= by_module_name.length {
-        true -> |wasm_ids|::import_plan_proc_exit_func_slice(@by_module_name[0u64..unique_import_count], @mutable has_proc_exit, @mutable proc_exit_func),
+        true -> |wasm_ids|::import_plan_proc_exit_func_slice(@by_module_name[0u64..unique_import_count], @mutable has_proc_exit, @mutable proc_exit_function),
         false -> {}
     };
 
-    let boundary_params: [|wasm_ids|::BoundaryParamSpec; 1] = [|wasm_ids|::BoundaryParamSpec { param_kind: |wasm_ids|::PARAM_KIND_SCALAR, scalar_val_type: |wasm_ids|::VAL_TYPE_I32 }];
-    mutable lowered_param_types: [u64; 4];
+    let boundary_parameters: [|wasm_ids|::BoundaryParamSpec; 1] = [|wasm_ids|::BoundaryParamSpec { param_kind: |wasm_ids|::PARAM_KIND_SCALAR, scalar_val_type: |wasm_ids|::VAL_TYPE_I32 }];
+    mutable lowered_parameter_types: [u64; 4];
     mutable lowered_sig: |wasm_ids|::LoweredBoundarySignatureHeader;
     |wasm_ids|::plan_boundary_func_signature_slice(
-        @boundary_params[..],
+        @boundary_parameters[..],
         |wasm_ids|::RESULT_KIND_UNIT,
         |wasm_ids|::VAL_TYPE_I32,
         false,
         false,
-        @mutable lowered_param_types[..],
+        @mutable lowered_parameter_types[..],
         @mutable lowered_sig
     );
 
@@ -155,7 +155,7 @@ public machine admit_wasm_closure(
         false -> 1u64
     };
     let imports_ok: bool8 = entry_count == expected_entries && unique_import_count == expected_unique && lowered_sig.ok && lowered_sig.param_count == 1u64
-        && (!spec.require_proc_exit || (has_proc_exit && proc_exit_func == 1u64));
+        && (!spec.require_proc_exit || (has_proc_exit && proc_exit_function == 1u64));
 
     let outcome: WasmEnvelopeResult = match imports_ok {
         false -> WasmEnvelopeResult {
@@ -165,8 +165,8 @@ public machine admit_wasm_closure(
         true -> {
             // 2. backend_wasm_lower_ops: opcode selection, fixed element-view range bounds, and compact bswap.
             let arith_opcode: u64 = |wasm_ops|::select_integer_arithmetic_opcode(spec.arith_value_kind, spec.arith_operator, spec.arith_signed);
-            let range_args_valid: bool8 = spec.range_start <= 0x00000000FFFFFFFFu64 && spec.element_stride_bytes <= 0x00000000FFFFFFFFu64;
-            let range_ok: bool8 = match range_args_valid {
+            let range_arguments_valid: bool8 = spec.range_start <= 0x00000000FFFFFFFFu64 && spec.element_stride_bytes <= 0x00000000FFFFFFFFu64;
+            let range_ok: bool8 = match range_arguments_valid {
                 false -> false,
                 true -> {
                     let range_plan: |wasm_ops|::ElementViewFixedRangePlan = |wasm_ops|::plan_element_view_fixed_range(
@@ -257,27 +257,28 @@ public machine verify_wasm_direct_modules_readiness(
 ) -> bool8
     requires align_input <= 1073741824u64
 {
-    mutable enc_buf: [u8; 8];
-    let enc_res: |leb|::EncodeResult = |wasm_ep|::wasm_encode_u32(@mutable enc_buf[..], 0u64, value_to_encode);
+    mutable enc_buffer: [u8; 8];
+    let enc_result: |leb128|::EncodeResult = |wasm_ep|::wasm_encode_u32(@mutable enc_buffer[..], 0u64, value_to_encode);
     let aligned: u64 = |wasm_ep|::wasm_align_up_u64(align_input, 16u64);
-    let len_u32: u64 = |wasm_ep|::wasm_uleb128_u32_len(value_to_encode);
+    let length_u32: u64 = |wasm_ep|::wasm_uleb128_u32_len(value_to_encode);
     let rank: u8 = |wasm_ep|::wasm_canonical_section_order_rank(section_id);
     let cabi_sig: |cabi|::CabiReallocSignature = |wasm_ep|::wasm_cabi_realloc_signature();
-    let idx_sp: |cm|::ComponentIndexSpaces = |wasm_ep|::wasm_component_index_spaces_new();
-    let val_sp: |cv|::ComponentValidatorSpaces = |wasm_ep|::wasm_component_validator_spaces_new();
+    let index_sp: |component_model|::ComponentIndexSpaces = |wasm_ep|::wasm_component_index_spaces_new();
+    let value_sp: |component_validator|::ComponentValidatorSpaces = |wasm_ep|::wasm_component_validator_spaces_new();
     let wasi_mask: u64 = |wasm_ep|::wasm_expand_wasi_p2_closure(0u64);
     let raw_id: [u8; 3] = [65u8, 95u8, 66u8];
     let fb_id: [u8; 1] = [120u8];
-    mutable kebab_buf: [u8; 8];
-    let kebab_res: |leb|::EncodeResult = |wasm_ep|::wasm_to_kebab_ident(@raw_id[..], @fb_id[..], @mutable kebab_buf[..], 0u64);
+    mutable kebab_buffer: [u8; 8];
+    let kebab_result: |leb128|::EncodeResult = |wasm_ep|::wasm_to_kebab_ident(@raw_id[..], @fb_id[..], @mutable kebab_buffer[..], 0u64);
     let bad_wasm: [u8; 4] = [0u8, 0u8, 0u8, 0u8];
-    let scan_bad: |vb|::SectionScanResult = |wasm_ep|::wasm_validate_core_binary(@bad_wasm[..], 4u64);
-    let op_ret: |am|::WasmOp = |wasm_ep|::wasm_op_simple(|am|::OP_RETURN);
+    let scan_bad: |validator_binary|::SectionScanResult = |wasm_ep|::wasm_validate_core_binary(@bad_wasm[..], 4u64);
+    let operation_ret: |atomics_and_memory64|::WasmOp = |wasm_ep|::wasm_op_simple(|atomics_and_memory64|::OP_RETURN);
     let frame_sz: u64 = |wasm_ep|::wasm_frame_total_size(12u64);
     let cfg32: |mlay|::WasmTargetLayoutConfig = |wasm_ep|::wasm_32_layout_config();
     let simd_st: |simd_stream|::SimdScratchState = |wasm_ep|::wasm_simd_scratch_init(4u32, false);
     let pimm: |sv128|::PrefixedImm = |wasm_ep|::wasm_prefixed_imm_none();
-    enc_res.status == |leb|::CODEC_OK && enc_res.next_cursor == len_u32 && aligned >= align_input && rank > 0u8 && cabi_sig.param_types.length == |cabi|::CABI_REALLOC_PARAM_COUNT
-        && idx_sp.next_core_module == 0u32 && val_sp.core_modules == 0u32 && wasi_mask == 0u64 && kebab_res.status == |leb|::CODEC_OK && scan_bad.status != |vb|::VALIDATE_OK
-        && op_ret.kind == |am|::OP_RETURN && frame_sz >= 12u64 && cfg32.pointer_size == 4u64 && simd_st.next_local_index == 4u32 && pimm.byte_len == 0u8
+    enc_result.status == |leb128|::CODEC_OK && enc_result.next_cursor == length_u32 && aligned >= align_input && rank > 0u8 && cabi_sig.param_types.length == |cabi|::CABI_REALLOC_PARAM_COUNT
+        && index_sp.next_core_module == 0u32 && value_sp.core_modules == 0u32 && wasi_mask == 0u64 && kebab_result.status == |leb128|::CODEC_OK
+        && scan_bad.status != |validator_binary|::VALIDATE_OK && operation_ret.kind == |atomics_and_memory64|::OP_RETURN && frame_sz >= 12u64
+        && cfg32.pointer_size == 4u64 && simd_st.next_local_index == 4u32 && pimm.byte_len == 0u8
 }

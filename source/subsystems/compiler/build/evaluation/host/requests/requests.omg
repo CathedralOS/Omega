@@ -6,17 +6,17 @@
 // - `registrations.omg`      — host request registrations
 // - `workspace_catalogs.omg` — workspace catalog queries
 
-use activation_handles.omg as ah;
+use activation_handles.omg;
 use dependency_options.omg as opts;
-use registrations.omg as reg;
-use workspace_catalogs.omg as wc;
+use registrations.omg;
+use workspace_catalogs.omg;
 
 // 1. activation_handles.omg
 public machine host_req_activation_prefix(
-    handles: |ah|::ActivationHandles,
+    handles: |activation_handles|::ActivationHandles,
     kind: u8
 ) -> u64 {
-    |ah|::activation_prefix(handles, kind)
+    |activation_handles|::activation_prefix(handles, kind)
 }
 
 // 2. dependency_options.omg
@@ -30,20 +30,20 @@ public machine host_req_lookup_service_slot(
 
 // 3. registrations.omg
 public machine host_req_lookup_registration(
-    state: @|reg|::Registrations,
-    issued: @[|reg|::Registration],
+    state: @|registrations|::Registrations,
+    issued: @[|registrations|::Registration],
     identity: u64,
     structural_type: u64
-) -> |reg|::Lookup {
-    |reg|::lookup(state, issued, identity, structural_type)
+) -> |registrations|::Lookup {
+    |registrations|::lookup(state, issued, identity, structural_type)
 }
 
 // 4. workspace_catalogs.omg
 public machine host_req_lookup_snapshot_index(
-    members: @[|wc|::WorkspaceMemberEntry],
+    members: @[|workspace_catalogs|::WorkspaceMemberEntry],
     member_count: u64,
     opaque_identity: u64,
     structural_type: u64
 ) -> u64 {
-    |wc|::lookup_snapshot_index(members, member_count, opaque_identity, structural_type)
+    |workspace_catalogs|::lookup_snapshot_index(members, member_count, opaque_identity, structural_type)
 }

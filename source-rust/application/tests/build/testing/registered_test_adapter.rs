@@ -174,7 +174,7 @@ fn an_adapter_observes_returned_values_and_mutated_fields_across_both_engines() 
         calling_imports,
         calling_clause,
         binding,
-        write_sig,
+        write_signature,
         write_call,
     ) = match host {
         target::TargetProfile::WindowsX64 | target::TargetProfile::WindowsArm64 => (
@@ -235,7 +235,7 @@ machine build(builder: @mutable BuildPlan) {{
         r#"use {{omega}}/language/core/authority/process_authority.omg;
 {calling_imports}
 boundary trait Out{calling_clause} {{
-    {write_sig} reaches |process_authority|::StandardOutput;
+    {write_signature} reaches |process_authority|::StandardOutput;
 }}
 
 data Registers {{ status: u32; transmit: u8; }}

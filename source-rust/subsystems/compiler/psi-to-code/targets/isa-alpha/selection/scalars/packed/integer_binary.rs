@@ -52,11 +52,11 @@ impl Selector<'_> {
 
     fn emit_load_two_words(
         &mut self,
-        arg: &StructuralArgument,
+        argument: &StructuralArgument,
         lo_reg: Register,
         hi_reg: Register,
     ) -> Result<(), String> {
-        self.resolve_packed_argument(arg)?;
+        self.resolve_packed_argument(argument)?;
         self.code.extend([
             Instruction::Mov(TEMP1, SCRATCH),
             Instruction::Load(lo_reg, TEMP1),
@@ -66,9 +66,13 @@ impl Selector<'_> {
         Ok(())
     }
 
-    fn emit_store_words(&mut self, result_place: PlaceId, regs: &[Register]) -> Result<(), String> {
+    fn emit_store_words(
+        &mut self,
+        result_place: PlaceId,
+        registers: &[Register],
+    ) -> Result<(), String> {
         self.local_address(result_place)?;
-        for (index, &reg) in regs.iter().enumerate() {
+        for (index, &reg) in registers.iter().enumerate() {
             if index > 0 {
                 self.code.push(Instruction::Add(SCRATCH, STRIDE));
             }

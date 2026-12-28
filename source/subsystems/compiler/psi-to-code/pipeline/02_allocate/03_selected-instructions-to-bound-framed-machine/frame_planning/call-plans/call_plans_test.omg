@@ -1,13 +1,13 @@
 // Tests for Native Stage 03 foreign and internal call plan custody.
 
-use descriptor_input.omg as di;
-use foreign/foreign_call_results.omg as fcr;
-use foreign/foreign_call_transport.omg as fct;
-use foreign/foreign_calls.omg as fc;
-use internal/internal_call_publication.omg as icp;
-use internal/internal_calls.omg as ic;
-use primitive_locals.omg as pl;
-use call_plans.omg as cp_ep;
+use descriptor_input.omg;
+use foreign/foreign_call_results.omg;
+use foreign/foreign_call_transport.omg;
+use foreign/foreign_calls.omg;
+use internal/internal_call_publication.omg;
+use internal/internal_calls.omg;
+use primitive_locals.omg;
+use call_plans.omg;
 
 public trait CallPlansTests {
     machine run()
@@ -23,12 +23,12 @@ public machine run_call_plans_test<const Test: CallPlansTestFn>()
 }
 
 machine assert_true(
-    cond: bool8
+    condition: bool8
 )
-    ensures cond
+    ensures condition
     crashes? Trap
 {
-    transition cond {
+    transition condition {
         true -> {},
         false -> {
             crash Trap;
@@ -40,15 +40,15 @@ public machine test_floating_control_plan_validates_envelope_alignment_and_spans
     satisfies CallPlansTests::run
     crashes? Trap
 {
-    let block_inst_ids: [u64; 5] = [10u64, 20u64, 30u64, 40u64, 50u64];
-    let homes: [|fc|::BoundaryLocalSlot; 1] = [|fc|::BoundaryLocalSlot { is_boundary: true, operation: 77u64, byte_size: 8u64, alignment: 8u64 }];
-    let placements: [|fc|::FrameLocalPlacement; 1] = [|fc|::FrameLocalPlacement { is_boundary: true, operation: 77u64, size_bytes: 8u64, alignment_bytes: 8u64, frame_offset_bytes: 32u64 }];
-    let frame: |fc|::FrameGeometrySummary = |fc|::FrameGeometrySummary {
+    let block_instruction_ids: [u64; 5] = [10u64, 20u64, 30u64, 40u64, 50u64];
+    let homes: [|foreign_calls|::BoundaryLocalSlot; 1] = [|foreign_calls|::BoundaryLocalSlot { is_boundary: true, operation: 77u64, byte_size: 8u64, alignment: 8u64 }];
+    let placements: [|foreign_calls|::FrameLocalPlacement; 1] = [|foreign_calls|::FrameLocalPlacement { is_boundary: true, operation: 77u64, size_bytes: 8u64, alignment_bytes: 8u64, frame_offset_bytes: 32u64 }];
+    let frame: |foreign_calls|::FrameGeometrySummary = |foreign_calls|::FrameGeometrySummary {
         frame_size_bytes: 64u64,
         outgoing_abi_area_bytes: 16u64,
         red_zone_resident_bytes: 8u64
     };
-    let req: |fc|::FloatingControlRequest = |fc|::FloatingControlRequest {
+    let request: |foreign_calls|::FloatingControlRequest = |foreign_calls|::FloatingControlRequest {
         has_operation: true,
         operation: 77u64,
         call_inst_id: 20u64,
@@ -59,17 +59,17 @@ public machine test_floating_control_plan_validates_envelope_alignment_and_spans
         has_save_position: true,
         ..
     };
-    mutable spans: [|fc|::SpanObligationRecord; 4] = [
-        |fc|::empty_span_obligation(),
-        |fc|::empty_span_obligation(),
-        |fc|::empty_span_obligation(),
-        |fc|::empty_span_obligation()
+    mutable spans: [|foreign_calls|::SpanObligationRecord; 4] = [
+        |foreign_calls|::empty_span_obligation(),
+        |foreign_calls|::empty_span_obligation(),
+        |foreign_calls|::empty_span_obligation(),
+        |foreign_calls|::empty_span_obligation()
     ];
-    mutable seq_ids: [u64; 8];
-    let outcome: |fc|::FloatingControlPlanResult = |fc|::derive_floating_control_plan(
-        req,
+    mutable sequence_ids: [u64; 8];
+    let outcome: |foreign_calls|::FloatingControlPlanResult = |foreign_calls|::derive_floating_control_plan(
+        request,
         frame,
-        @block_inst_ids[..],
+        @block_instruction_ids[..],
         5u64,
         @homes[..],
         1u64,
@@ -77,23 +77,23 @@ public machine test_floating_control_plan_validates_envelope_alignment_and_spans
         1u64,
         @mutable spans[..],
         0u64,
-        @mutable seq_ids[..],
+        @mutable sequence_ids[..],
         0u64
     );
-    assert_true(outcome.error_code == |fc|::FC_OK);
+    assert_true(outcome.error_code == |foreign_calls|::FC_OK);
     assert_true(outcome.saved_slot_byte_offset == 24u64);
     assert_true(outcome.save_inst_id == 10u64 && outcome.restore_inst_id == 40u64);
     assert_true(outcome.span_count == 2u64 && outcome.seq_len == 3u64);
-    assert_true(spans[0u64].kind == |fc|::SPAN_BEFORE && spans[0u64].first_inst_id == 10u64 && spans[0u64].second_inst_id == 20u64);
-    assert_true(spans[1u64].kind == |fc|::SPAN_CONTIGUOUS_RANGE && spans[1u64].range_len == 3u64);
-    assert_true(seq_ids[0u64] == 20u64 && seq_ids[1u64] == 30u64 && seq_ids[2u64] == 40u64);
+    assert_true(spans[0u64].kind == |foreign_calls|::SPAN_BEFORE && spans[0u64].first_inst_id == 10u64 && spans[0u64].second_inst_id == 20u64);
+    assert_true(spans[1u64].kind == |foreign_calls|::SPAN_CONTIGUOUS_RANGE && spans[1u64].range_len == 3u64);
+    assert_true(sequence_ids[0u64] == 20u64 && sequence_ids[1u64] == 30u64 && sequence_ids[2u64] == 40u64);
 
     // Negative: unaligned frame placement inside outgoing ABI area fails extent/alignment check.
-    let bad_placements: [|fc|::FrameLocalPlacement; 1] = [|fc|::FrameLocalPlacement { is_boundary: true, operation: 77u64, size_bytes: 8u64, alignment_bytes: 8u64, frame_offset_bytes: 12u64 }];
-    let bad_res: |fc|::FloatingControlPlanResult = |fc|::derive_floating_control_plan(
-        req,
+    let bad_placements: [|foreign_calls|::FrameLocalPlacement; 1] = [|foreign_calls|::FrameLocalPlacement { is_boundary: true, operation: 77u64, size_bytes: 8u64, alignment_bytes: 8u64, frame_offset_bytes: 12u64 }];
+    let invalid_result: |foreign_calls|::FloatingControlPlanResult = |foreign_calls|::derive_floating_control_plan(
+        request,
         frame,
-        @block_inst_ids[..],
+        @block_instruction_ids[..],
         5u64,
         @homes[..],
         1u64,
@@ -101,39 +101,39 @@ public machine test_floating_control_plan_validates_envelope_alignment_and_spans
         1u64,
         @mutable spans[..],
         0u64,
-        @mutable seq_ids[..],
+        @mutable sequence_ids[..],
         0u64
     );
-    assert_true(bad_res.error_code == |fc|::FC_ERR_SLOT_EXTENT_OR_ALIGN);
+    assert_true(invalid_result.error_code == |foreign_calls|::FC_ERR_SLOT_EXTENT_OR_ALIGN);
 }
 
 public machine test_foreign_scalar_argument_spans_cover_register_and_remat_stack_paths()
     satisfies CallPlansTests::run
     crashes? Trap
 {
-    let call_ops: [|fc|::CallOperandMeta; 1] = [|fc|::CallOperandMeta { operand_slot: 0u64, virtual_register: 0u64, fixed_view_matches: true }];
-    let vregs: [|fc|::ArgVirtualRegMeta; 3] = [
-        |fc|::ArgVirtualRegMeta {
-            origin_kind: |fc|::VREG_INSTRUCTION_RESULT,
+    let call_operands: [|foreign_calls|::CallOperandMeta; 1] = [|foreign_calls|::CallOperandMeta { operand_slot: 0u64, virtual_register: 0u64, fixed_view_matches: true }];
+    let virtual_registers: [|foreign_calls|::ArgVirtualRegMeta; 3] = [
+        |foreign_calls|::ArgVirtualRegMeta {
+            origin_kind: |foreign_calls|::VREG_INSTRUCTION_RESULT,
             origin_inst_id: 100u64,
             origin_source_value: 500u64
         },
-        |fc|::ArgVirtualRegMeta {
-            origin_kind: |fc|::VREG_SCALAR_ABI_ADDRESS,
+        |foreign_calls|::ArgVirtualRegMeta {
+            origin_kind: |foreign_calls|::VREG_SCALAR_ABI_ADDRESS,
             origin_inst_id: 200u64,
             origin_source_value: 501u64
         },
-        |fc|::ArgVirtualRegMeta {
-            origin_kind: |fc|::VREG_INSTRUCTION_RESULT,
+        |foreign_calls|::ArgVirtualRegMeta {
+            origin_kind: |foreign_calls|::VREG_INSTRUCTION_RESULT,
             origin_inst_id: 201u64,
             origin_source_value: 501u64
         }
     ];
-    let outgoing: [|fc|::OutgoingArgSlotMeta; 1] = [|fc|::OutgoingArgSlotMeta { invocation_site: 9u64, argument_index: 1u64, is_argument_role: true, abi_stack_byte_offset: 32u64, byte_size: 8u64, alignment: 8u64 }];
-    let block_insts: [|fc|::ArgBlockInst; 3] = [
-        |fc|::ArgBlockInst {
+    let outgoing: [|foreign_calls|::OutgoingArgSlotMeta; 1] = [|foreign_calls|::OutgoingArgSlotMeta { invocation_site: 9u64, argument_index: 1u64, is_argument_role: true, abi_stack_byte_offset: 32u64, byte_size: 8u64, alignment: 8u64 }];
+    let block_instructions: [|foreign_calls|::ArgBlockInst; 3] = [
+        |foreign_calls|::ArgBlockInst {
             id: 200u64,
-            kind: |fc|::INST_FRAME_ADDR_OUTGOING,
+            kind: |foreign_calls|::INST_FRAME_ADDR_OUTGOING,
             outgoing_invocation_site: 9u64,
             outgoing_argument_index: 1u64,
             outgoing_is_argument_role: true,
@@ -145,9 +145,9 @@ public machine test_foreign_scalar_argument_spans_cover_register_and_remat_stack
             op0_vreg: 1u64,
             ..
         },
-        |fc|::ArgBlockInst {
+        |foreign_calls|::ArgBlockInst {
             id: 201u64,
-            kind: |fc|::INST_REMAT_ARG,
+            kind: |foreign_calls|::INST_REMAT_ARG,
             byte_size: 8u64,
             invocation_prov_matches: true,
             single_prov_value_matches: true,
@@ -157,9 +157,9 @@ public machine test_foreign_scalar_argument_spans_cover_register_and_remat_stack
             rematerializes_expected_arg: true,
             ..
         },
-        |fc|::ArgBlockInst {
+        |foreign_calls|::ArgBlockInst {
             id: 202u64,
-            kind: |fc|::INST_STORE,
+            kind: |foreign_calls|::INST_STORE,
             byte_size: 8u64,
             invocation_prov_matches: true,
             single_prov_value_matches: true,
@@ -171,119 +171,119 @@ public machine test_foreign_scalar_argument_spans_cover_register_and_remat_stack
             ..
         }
     ];
-    mutable out_ids: [u64; 4];
+    mutable output_ids: [u64; 4];
 
     // Register argument span returns [100].
-    let reg_arg: |fc|::ScalarArgSpec = |fc|::ScalarArgSpec {
+    let register_argument: |foreign_calls|::ScalarArgSpec = |foreign_calls|::ScalarArgSpec {
         invocation_site: 9u64,
         source_value: 500u64,
-        location_kind: |fc|::LOC_REGISTER,
+        location_kind: |foreign_calls|::LOC_REGISTER,
         location_byte_size: 8u64,
         shape_byte_size: 8u64,
         alignment: 8u64,
         ..
     };
-    let reg_res: |fc|::ArgSpanResult = |fc|::derive_scalar_argument_span(
-        reg_arg,
-        @call_ops[..],
+    let register_result: |foreign_calls|::ArgSpanResult = |foreign_calls|::derive_scalar_argument_span(
+        register_argument,
+        @call_operands[..],
         1u64,
-        @vregs[..],
+        @virtual_registers[..],
         3u64,
         @outgoing[..],
         1u64,
-        @block_insts[..],
+        @block_instructions[..],
         3u64,
-        @mutable out_ids[..]
+        @mutable output_ids[..]
     );
-    assert_true(reg_res.valid && reg_res.span_len == 1u64 && out_ids[0u64] == 100u64);
+    assert_true(register_result.valid && register_result.span_len == 1u64 && output_ids[0u64] == 100u64);
 
     // Stack argument span with rematerialization returns [200, 201, 202].
-    let stack_arg: |fc|::ScalarArgSpec = |fc|::ScalarArgSpec {
+    let stack_argument: |foreign_calls|::ScalarArgSpec = |foreign_calls|::ScalarArgSpec {
         invocation_site: 9u64,
         parameter_index: 1u64,
         source_value: 501u64,
-        location_kind: |fc|::LOC_STACK,
+        location_kind: |foreign_calls|::LOC_STACK,
         location_byte_size: 8u64,
         shape_byte_size: 8u64,
         stack_byte_offset: 32u64,
         alignment: 8u64,
         ..
     };
-    let stack_res: |fc|::ArgSpanResult = |fc|::derive_scalar_argument_span(
-        stack_arg,
-        @call_ops[..],
+    let stack_result: |foreign_calls|::ArgSpanResult = |foreign_calls|::derive_scalar_argument_span(
+        stack_argument,
+        @call_operands[..],
         1u64,
-        @vregs[..],
+        @virtual_registers[..],
         3u64,
         @outgoing[..],
         1u64,
-        @block_insts[..],
+        @block_instructions[..],
         3u64,
-        @mutable out_ids[..]
+        @mutable output_ids[..]
     );
-    assert_true(stack_res.valid && stack_res.span_len == 3u64);
-    assert_true(out_ids[0u64] == 200u64 && out_ids[1u64] == 201u64 && out_ids[2u64] == 202u64);
+    assert_true(stack_result.valid && stack_result.span_len == 3u64);
+    assert_true(output_ids[0u64] == 200u64 && output_ids[1u64] == 201u64 && output_ids[2u64] == 202u64);
 
     // Negative: wrong stack byte offset is rejected.
-    let bad_stack_arg: |fc|::ScalarArgSpec = |fc|::ScalarArgSpec {
+    let bad_stack_argument: |foreign_calls|::ScalarArgSpec = |foreign_calls|::ScalarArgSpec {
         invocation_site: 9u64,
         parameter_index: 1u64,
         source_value: 501u64,
-        location_kind: |fc|::LOC_STACK,
+        location_kind: |foreign_calls|::LOC_STACK,
         location_byte_size: 8u64,
         shape_byte_size: 8u64,
         stack_byte_offset: 40u64,
         alignment: 8u64,
         ..
     };
-    let bad_res: |fc|::ArgSpanResult = |fc|::derive_scalar_argument_span(
-        bad_stack_arg,
-        @call_ops[..],
+    let invalid_result: |foreign_calls|::ArgSpanResult = |foreign_calls|::derive_scalar_argument_span(
+        bad_stack_argument,
+        @call_operands[..],
         1u64,
-        @vregs[..],
+        @virtual_registers[..],
         3u64,
         @outgoing[..],
         1u64,
-        @block_insts[..],
+        @block_instructions[..],
         3u64,
-        @mutable out_ids[..]
+        @mutable output_ids[..]
     );
-    assert_true(!bad_res.valid);
+    assert_true(!invalid_result.valid);
 }
 
 public machine test_internal_scalar_call_result_validates_authored_tail_and_call_scalar()
     satisfies CallPlansTests::run
     crashes? Trap
 {
-    let machine_rows: [|ic|::MachineIndexRow; 3] = [
-        |ic|::MachineIndexRow { machine_id: 1u64, payload_index: 10u64 },
-        |ic|::MachineIndexRow { machine_id: 2u64, payload_index: 20u64 },
-        |ic|::MachineIndexRow { machine_id: 2u64, payload_index: 21u64 }
+    let machine_rows: [|internal_calls|::MachineIndexRow; 3] = [
+        |internal_calls|::MachineIndexRow { machine_id: 1u64, payload_index: 10u64 },
+        |internal_calls|::MachineIndexRow { machine_id: 2u64, payload_index: 20u64 },
+        |internal_calls|::MachineIndexRow { machine_id: 2u64, payload_index: 21u64 }
     ];
-    let hit1: |ic|::UniqueMachineHit = |ic|::find_unique_machine(@machine_rows[..], 3u64, 1u64);
+    let hit1: |internal_calls|::UniqueMachineHit = |internal_calls|::find_unique_machine(@machine_rows[..], 3u64, 1u64);
     assert_true(hit1.found_unique && hit1.payload_index == 10u64);
-    let hit2: |ic|::UniqueMachineHit = |ic|::find_unique_machine(@machine_rows[..], 3u64, 2u64);
+    let hit2: |internal_calls|::UniqueMachineHit = |internal_calls|::find_unique_machine(@machine_rows[..], 3u64, 2u64);
     assert_true(!hit2.found_unique);
 
-    let abstract_rows: [|ic|::AbstractScalarCallRow; 2] = [
-        |ic|::AbstractScalarCallRow {
+    let abstract_rows: [|internal_calls|::AbstractScalarCallRow; 2] = [
+        |internal_calls|::AbstractScalarCallRow {
             operation: 50u64,
-            origin_kind: |ic|::CALL_ORIGIN_AUTHORED,
+            origin_kind: |internal_calls|::CALL_ORIGIN_AUTHORED,
             authored_callee: 7u64,
             result_scalar_type: 64u64,
             result_value: 900u64,
             ..
         },
-        |ic|::AbstractScalarCallRow {
+        |internal_calls|::AbstractScalarCallRow {
             operation: 51u64,
-            origin_kind: |ic|::CALL_ORIGIN_BOUNDARY,
+            origin_kind: |internal_calls|::CALL_ORIGIN_BOUNDARY,
             boundary_id: 12u64,
             result_scalar_type: 32u64,
             result_value: 901u64,
             ..
         }
     ];
-    let callee_abi: |ic|::CalleeScalarAbiSpec = |ic|::CalleeScalarAbiSpec {
+    let callee_abi: |internal_calls|::CalleeScalarAbiSpec = |internal_calls|::CalleeScalarAbiSpec {
         callee_result_is_scalar: true,
         callee_result_scalar_type: 64u64,
         has_mixed_structural_scalar: true,
@@ -291,10 +291,10 @@ public machine test_internal_scalar_call_result_validates_authored_tail_and_call
         abi_result_placement_tag: 3u64,
         abi_call_plan_tag: 5u64
     };
-    let insts: [|ic|::SelectedCallInstMeta; 2] = [
-        |ic|::SelectedCallInstMeta {
+    let instructions: [|internal_calls|::SelectedCallInstMeta; 2] = [
+        |internal_calls|::SelectedCallInstMeta {
             id: 70u64,
-            kind: |ic|::CALL_INST_CALL_SCALAR,
+            kind: |internal_calls|::CALL_INST_CALL_SCALAR,
             target_machine: 7u64,
             has_output_vreg: true,
             output_vreg_scalar_type: 64u64,
@@ -302,14 +302,14 @@ public machine test_internal_scalar_call_result_validates_authored_tail_and_call
             output_vreg_defining_inst: 70u64,
             output_vreg_source_value: 900u64
         },
-        |ic|::SelectedCallInstMeta {
+        |internal_calls|::SelectedCallInstMeta {
             id: 71u64,
-            kind: |ic|::CALL_INST_TAIL_CALL,
+            kind: |internal_calls|::CALL_INST_TAIL_CALL,
             target_machine: 7u64,
             ..
         }
     ];
-    let call_contract: |ic|::CallContractSpec = |ic|::CallContractSpec {
+    let call_contract: |internal_calls|::CallContractSpec = |internal_calls|::CallContractSpec {
         has_callee_machine: true,
         callee_machine: 7u64,
         has_result_placement: true,
@@ -320,11 +320,18 @@ public machine test_internal_scalar_call_result_validates_authored_tail_and_call
         instruction_id: 70u64,
         ..
     };
-    let ok_call: |ic|::ScalarCallResultCheck = |ic|::validate_scalar_call_result(call_contract, @abstract_rows[..], 2u64, callee_abi, @insts[..], 2u64);
-    assert_true(ok_call.error_code == |ic|::IC_OK && ok_call.has_result && ok_call.result_value == 900u64);
+    let ok_call: |internal_calls|::ScalarCallResultCheck = |internal_calls|::validate_scalar_call_result(
+        call_contract,
+        @abstract_rows[..],
+        2u64,
+        callee_abi,
+        @instructions[..],
+        2u64
+    );
+    assert_true(ok_call.error_code == |internal_calls|::IC_OK && ok_call.has_result && ok_call.result_value == 900u64);
 
     // Tail call skips output vreg check and succeeds.
-    let tail_contract: |ic|::CallContractSpec = |ic|::CallContractSpec {
+    let tail_contract: |internal_calls|::CallContractSpec = |internal_calls|::CallContractSpec {
         has_callee_machine: true,
         callee_machine: 7u64,
         has_result_placement: true,
@@ -335,11 +342,18 @@ public machine test_internal_scalar_call_result_validates_authored_tail_and_call
         instruction_id: 71u64,
         ..
     };
-    let ok_tail: |ic|::ScalarCallResultCheck = |ic|::validate_scalar_call_result(tail_contract, @abstract_rows[..], 2u64, callee_abi, @insts[..], 2u64);
-    assert_true(ok_tail.error_code == |ic|::IC_OK && ok_tail.has_result);
+    let ok_tail: |internal_calls|::ScalarCallResultCheck = |internal_calls|::validate_scalar_call_result(
+        tail_contract,
+        @abstract_rows[..],
+        2u64,
+        callee_abi,
+        @instructions[..],
+        2u64
+    );
+    assert_true(ok_tail.error_code == |internal_calls|::IC_OK && ok_tail.has_result);
 
     // Negative: mismatched ABI call plan tag fails.
-    let bad_abi: |ic|::CalleeScalarAbiSpec = |ic|::CalleeScalarAbiSpec {
+    let bad_abi: |internal_calls|::CalleeScalarAbiSpec = |internal_calls|::CalleeScalarAbiSpec {
         callee_result_is_scalar: true,
         callee_result_scalar_type: 64u64,
         has_mixed_structural_scalar: true,
@@ -347,49 +361,56 @@ public machine test_internal_scalar_call_result_validates_authored_tail_and_call
         abi_result_placement_tag: 3u64,
         abi_call_plan_tag: 99u64
     };
-    let bad_res: |ic|::ScalarCallResultCheck = |ic|::validate_scalar_call_result(call_contract, @abstract_rows[..], 2u64, bad_abi, @insts[..], 2u64);
-    assert_true(bad_res.error_code == |ic|::IC_ERR_SCALAR_RESULT_MISMATCH);
+    let invalid_result: |internal_calls|::ScalarCallResultCheck = |internal_calls|::validate_scalar_call_result(
+        call_contract,
+        @abstract_rows[..],
+        2u64,
+        bad_abi,
+        @instructions[..],
+        2u64
+    );
+    assert_true(invalid_result.error_code == |internal_calls|::IC_ERR_SCALAR_RESULT_MISMATCH);
 }
 
 public machine test_established_and_block_view_custody_validates_carriers_and_rejects_red_zone()
     satisfies CallPlansTests::run
     crashes? Trap
 {
-    let arg: |ic|::ViewArgumentSpec = |ic|::ViewArgumentSpec {
+    let argument: |internal_calls|::ViewArgumentSpec = |internal_calls|::ViewArgumentSpec {
         place: 4u64,
         root_structural_type: 12u64,
         structural_type: 12u64,
-        access: |ic|::ACCESS_SHARED_BORROW,
-        carrier_kind: |ic|::CARRIER_BORROWED_VIEW,
+        access: |internal_calls|::ACCESS_SHARED_BORROW,
+        carrier_kind: |internal_calls|::CARRIER_BORROWED_VIEW,
         path_segments_valid: true,
         shape_byte_size: 16u64,
         shape_alignment: 8u64,
         referent_unchanged: true,
         ..
     };
-    let producers: [|ic|::DescriptorProducerRow; 1] = [|ic|::DescriptorProducerRow { operation: 80u64, kind: |ic|::DESC_ELEMENT_VIEW, place: 4u64, structural_type: 12u64, is_nonlinear_multiplicity: true, qualifications_empty: true, projected_qualifications_empty: false, projected_qualifications_valid: true, claims_empty: true }];
-    let prod_ok: u64 = |ic|::validate_established_view_producer(@producers[..], 1u64, 80u64, arg);
-    assert_true(prod_ok == |ic|::IC_OK);
+    let producers: [|internal_calls|::DescriptorProducerRow; 1] = [|internal_calls|::DescriptorProducerRow { operation: 80u64, kind: |internal_calls|::DESC_ELEMENT_VIEW, place: 4u64, structural_type: 12u64, is_nonlinear_multiplicity: true, qualifications_empty: true, projected_qualifications_empty: false, projected_qualifications_valid: true, claims_empty: true }];
+    let prod_ok: u64 = |internal_calls|::validate_established_view_producer(@producers[..], 1u64, 80u64, argument);
+    assert_true(prod_ok == |internal_calls|::IC_OK);
 
     // Block parameter MutableBorrow can be read as SharedBorrow.
-    let bparam: |ic|::BlockParamViewSpec = |ic|::BlockParamViewSpec {
+    let bparam: |internal_calls|::BlockParamViewSpec = |internal_calls|::BlockParamViewSpec {
         place: 4u64,
         structural_type: 12u64,
-        param_access: |ic|::ACCESS_MUTABLE_BORROW,
-        descriptor_access: |ic|::ACCESS_MUTABLE_BORROW,
+        param_access: |internal_calls|::ACCESS_MUTABLE_BORROW,
+        descriptor_access: |internal_calls|::ACCESS_MUTABLE_BORROW,
         qualifications_empty: true,
         ..
     };
-    assert_true(|ic|::validate_block_view_parameter(bparam, arg) == |ic|::IC_OK);
+    assert_true(|internal_calls|::validate_block_view_parameter(bparam, argument) == |internal_calls|::IC_OK);
 
-    let local_slots: [|ic|::LocalViewSlotMeta; 1] = [|ic|::LocalViewSlotMeta { slot_id: 5u64, byte_size: 16u64, alignment: 8u64 }];
-    let frame_slots: [|ic|::LocalViewFrameSlot; 1] = [|ic|::LocalViewFrameSlot { slot_id: 5u64, size_bytes: 16u64, alignment_bytes: 8u64, frame_offset_bytes: 16u64 }];
-    let accesses: [|ic|::ViewMemoryAccessMeta; 1] = [|ic|::ViewMemoryAccessMeta { origin_kind: |ic|::ORIGIN_OPERATION, origin_id: 80u64, place: 4u64, is_address_local: true, slot_id: 5u64, byte_offset: 0u64, byte_count: 16u64, instruction_id: 300u64 }];
-    let insts: [|ic|::ViewFrameAddrInst; 1] = [|ic|::ViewFrameAddrInst { id: 300u64, is_local_frame_address: true, slot_id: 5u64, byte_offset: 0u64, last_prov_op_matches: true, prov_is_empty: false, belongs_to_owner_block: false }];
-    let loc_ok: |ic|::ViewLocationResult = |ic|::validate_local_view_location(
-        arg,
+    let local_slots: [|internal_calls|::LocalViewSlotMeta; 1] = [|internal_calls|::LocalViewSlotMeta { slot_id: 5u64, byte_size: 16u64, alignment: 8u64 }];
+    let frame_slots: [|internal_calls|::LocalViewFrameSlot; 1] = [|internal_calls|::LocalViewFrameSlot { slot_id: 5u64, size_bytes: 16u64, alignment_bytes: 8u64, frame_offset_bytes: 16u64 }];
+    let accesses: [|internal_calls|::ViewMemoryAccessMeta; 1] = [|internal_calls|::ViewMemoryAccessMeta { origin_kind: |internal_calls|::ORIGIN_OPERATION, origin_id: 80u64, place: 4u64, is_address_local: true, slot_id: 5u64, byte_offset: 0u64, byte_count: 16u64, instruction_id: 300u64 }];
+    let instructions: [|internal_calls|::ViewFrameAddrInst; 1] = [|internal_calls|::ViewFrameAddrInst { id: 300u64, is_local_frame_address: true, slot_id: 5u64, byte_offset: 0u64, last_prov_op_matches: true, prov_is_empty: false, belongs_to_owner_block: false }];
+    let location_ok: |internal_calls|::ViewLocationResult = |internal_calls|::validate_local_view_location(
+        argument,
         5u64,
-        |ic|::ORIGIN_OPERATION,
+        |internal_calls|::ORIGIN_OPERATION,
         80u64,
         64u64,
         0u64,
@@ -399,16 +420,16 @@ public machine test_established_and_block_view_custody_validates_carriers_and_re
         1u64,
         @accesses[..],
         1u64,
-        @insts[..],
+        @instructions[..],
         1u64
     );
-    assert_true(loc_ok.error_code == |ic|::IC_OK && loc_ok.frame_offset_bytes == 16u64 && loc_ok.byte_size == 16u64);
+    assert_true(location_ok.error_code == |internal_calls|::IC_OK && location_ok.frame_offset_bytes == 16u64 && location_ok.byte_size == 16u64);
 
     // Negative: non-zero red-zone residency must fail frame check.
-    let loc_rz: |ic|::ViewLocationResult = |ic|::validate_local_view_location(
-        arg,
+    let location_rz: |internal_calls|::ViewLocationResult = |internal_calls|::validate_local_view_location(
+        argument,
         5u64,
-        |ic|::ORIGIN_OPERATION,
+        |internal_calls|::ORIGIN_OPERATION,
         80u64,
         64u64,
         16u64,
@@ -418,10 +439,10 @@ public machine test_established_and_block_view_custody_validates_carriers_and_re
         1u64,
         @accesses[..],
         1u64,
-        @insts[..],
+        @instructions[..],
         1u64
     );
-    assert_true(loc_rz.error_code == |ic|::IC_ERR_LOCAL_VIEW_FRAME);
+    assert_true(location_rz.error_code == |internal_calls|::IC_ERR_LOCAL_VIEW_FRAME);
 }
 
 public machine test_primitive_locals_establishment_argument_and_frame_location()
@@ -429,60 +450,60 @@ public machine test_primitive_locals_establishment_argument_and_frame_location()
     crashes? Trap
 {
     // 1. Primitive size table.
-    assert_true(|pl|::primitive_size(|pl|::SCALAR_KIND_INTEGER, 8u16) == 1u8);
-    assert_true(|pl|::primitive_size(|pl|::SCALAR_KIND_INTEGER, 16u16) == 2u8);
-    assert_true(|pl|::primitive_size(|pl|::SCALAR_KIND_INTEGER, 32u16) == 4u8);
-    assert_true(|pl|::primitive_size(|pl|::SCALAR_KIND_INTEGER, 64u16) == 8u8);
-    assert_true(|pl|::primitive_size(|pl|::SCALAR_KIND_INTEGER, 128u16) == 0u8);
-    assert_true(|pl|::primitive_size(|pl|::SCALAR_KIND_BOOLEAN, 0u16) == 1u8);
-    assert_true(|pl|::primitive_size(|pl|::SCALAR_KIND_F32, 0u16) == 4u8);
-    assert_true(|pl|::primitive_size(|pl|::SCALAR_KIND_F64, 0u16) == 8u8);
-    assert_true(|pl|::primitive_size(|pl|::SCALAR_KIND_CALLABLE, 0u16) == 8u8);
+    assert_true(|primitive_locals|::primitive_size(|primitive_locals|::SCALAR_KIND_INTEGER, 8u16) == 1u8);
+    assert_true(|primitive_locals|::primitive_size(|primitive_locals|::SCALAR_KIND_INTEGER, 16u16) == 2u8);
+    assert_true(|primitive_locals|::primitive_size(|primitive_locals|::SCALAR_KIND_INTEGER, 32u16) == 4u8);
+    assert_true(|primitive_locals|::primitive_size(|primitive_locals|::SCALAR_KIND_INTEGER, 64u16) == 8u8);
+    assert_true(|primitive_locals|::primitive_size(|primitive_locals|::SCALAR_KIND_INTEGER, 128u16) == 0u8);
+    assert_true(|primitive_locals|::primitive_size(|primitive_locals|::SCALAR_KIND_BOOLEAN, 0u16) == 1u8);
+    assert_true(|primitive_locals|::primitive_size(|primitive_locals|::SCALAR_KIND_F32, 0u16) == 4u8);
+    assert_true(|primitive_locals|::primitive_size(|primitive_locals|::SCALAR_KIND_F64, 0u16) == 8u8);
+    assert_true(|primitive_locals|::primitive_size(|primitive_locals|::SCALAR_KIND_CALLABLE, 0u16) == 8u8);
 
     // 2. Valid primitive-local establishment (u64 scalar, op=10, place=3, type=7).
-    let spec: |pl|::EstablishmentSpec = |pl|::EstablishmentSpec {
+    let spec: |primitive_locals|::EstablishmentSpec = |primitive_locals|::EstablishmentSpec {
         operation: 10u64,
         place_id: 3u64,
         structural_type: 7u64,
-        multiplicity: |pl|::MULT_UNRESTRICTED,
-        scalar_kind: |pl|::SCALAR_KIND_INTEGER,
+        multiplicity: |primitive_locals|::MULT_UNRESTRICTED,
+        scalar_kind: |primitive_locals|::SCALAR_KIND_INTEGER,
         integer_bits: 64u16,
         scalar_tag: 64u64,
         source_value: 99u64,
         ..
     };
-    let places: [|pl|::StructuralPlaceRow; 1] = [|pl|::StructuralPlaceRow { place_id: 3u64, is_op_result: true, producer_op: 10u64, structural_type: 7u64 }];
-    let types: [|pl|::StructuralTypeRow; 2] = [
-        |pl|::StructuralTypeRow { type_id: 7u64, is_primitive_scalar: true, scalar_tag: 64u64 },
-        |pl|::StructuralTypeRow { type_id: 8u64, is_primitive_scalar: true, scalar_tag: 65u64 }
+    let places: [|primitive_locals|::StructuralPlaceRow; 1] = [|primitive_locals|::StructuralPlaceRow { place_id: 3u64, is_op_result: true, producer_op: 10u64, structural_type: 7u64 }];
+    let types: [|primitive_locals|::StructuralTypeRow; 2] = [
+        |primitive_locals|::StructuralTypeRow { type_id: 7u64, is_primitive_scalar: true, scalar_tag: 64u64 },
+        |primitive_locals|::StructuralTypeRow { type_id: 8u64, is_primitive_scalar: true, scalar_tag: 65u64 }
     ];
-    let local_slots: [|pl|::LocalSlotRow; 1] = [|pl|::LocalSlotRow { is_structural: true, operation: 10u64, place_id: 3u64, byte_size: 8u32, alignment: 8u16 }];
-    let accesses: [|pl|::MemoryAccessRow; 2] = [
-        |pl|::MemoryAccessRow {
+    let local_slots: [|primitive_locals|::LocalSlotRow; 1] = [|primitive_locals|::LocalSlotRow { is_structural: true, operation: 10u64, place_id: 3u64, byte_size: 8u32, alignment: 8u16 }];
+    let accesses: [|primitive_locals|::MemoryAccessRow; 2] = [
+        |primitive_locals|::MemoryAccessRow {
             is_op_origin: true,
             operation: 10u64,
             place_id: 3u64,
             byte_count: 8u32,
-            role: |pl|::ROLE_ADDRESS_LOCAL,
+            role: |primitive_locals|::ROLE_ADDRESS_LOCAL,
             slot_operation: 10u64,
             slot_place: 3u64,
             instruction_id: 20u32,
             ..
         },
-        |pl|::MemoryAccessRow {
+        |primitive_locals|::MemoryAccessRow {
             is_op_origin: true,
             operation: 10u64,
             place_id: 3u64,
             byte_count: 8u32,
-            role: |pl|::ROLE_WRITE_PLACE,
+            role: |primitive_locals|::ROLE_WRITE_PLACE,
             instruction_id: 21u32,
             ..
         }
     ];
-    let insts: [|pl|::BlockInstRow; 2] = [
-        |pl|::BlockInstRow {
+    let instructions: [|primitive_locals|::BlockInstRow; 2] = [
+        |primitive_locals|::BlockInstRow {
             instruction_id: 20u32,
-            kind: |pl|::INST_KIND_FRAME_ADDRESS,
+            kind: |primitive_locals|::INST_KIND_FRAME_ADDRESS,
             slot_operation: 10u64,
             slot_place: 3u64,
             operand_count: 1u8,
@@ -491,9 +512,9 @@ public machine test_primitive_locals_establishment_argument_and_frame_location()
             last_op: 10u64,
             ..
         },
-        |pl|::BlockInstRow {
+        |primitive_locals|::BlockInstRow {
             instruction_id: 21u32,
-            kind: |pl|::INST_KIND_STORE,
+            kind: |primitive_locals|::INST_KIND_STORE,
             byte_size: 8u8,
             operand_count: 2u8,
             op0_vreg: 1u32,
@@ -504,68 +525,129 @@ public machine test_primitive_locals_establishment_argument_and_frame_location()
             ..
         }
     ];
-    let vregs: [|pl|::VregRow; 2] = [
-        |pl|::VregRow {
+    let virtual_registers: [|primitive_locals|::VregRow; 2] = [
+        |primitive_locals|::VregRow {
             vreg_id: 1u32,
             scalar_tag: 64u64,
-            origin_kind: |pl|::VREG_ORIGIN_ABI_TRANSPORT,
+            origin_kind: |primitive_locals|::VREG_ORIGIN_ABI_TRANSPORT,
             abi_instruction_id: 20u32,
             abi_place: 3u64,
             ..
         },
-        |pl|::VregRow {
+        |primitive_locals|::VregRow {
             vreg_id: 2u32,
             scalar_tag: 64u64,
-            origin_kind: |pl|::VREG_ORIGIN_VALUE_PRODUCER,
+            origin_kind: |primitive_locals|::VREG_ORIGIN_VALUE_PRODUCER,
             source_value: 99u64,
             ..
         }
     ];
-    let est: |pl|::EstablishmentResult = |pl|::validate_primitive_local_establishment(
+    let est: |primitive_locals|::EstablishmentResult = |primitive_locals|::validate_primitive_local_establishment(
         spec,
         @places[..],
         @types[..],
         @local_slots[..],
         @accesses[..],
-        @insts[..],
-        @vregs[..]
+        @instructions[..],
+        @virtual_registers[..]
     );
-    assert_true(est.error == |pl|::PL_OK && est.operation == 10u64 && est.size_bytes == 8u8);
+    assert_true(est.error == |primitive_locals|::PL_OK && est.operation == 10u64 && est.size_bytes == 8u8);
 
     // Negative: reversed instruction order (store before FrameAddress) rejected.
-    let insts_rev: [|pl|::BlockInstRow; 2] = [insts[1u64], insts[0u64]];
-    let est_bad: |pl|::EstablishmentResult = |pl|::validate_primitive_local_establishment(
+    let instructions_rev: [|primitive_locals|::BlockInstRow; 2] = [instructions[1u64], instructions[0u64]];
+    let est_bad: |primitive_locals|::EstablishmentResult = |primitive_locals|::validate_primitive_local_establishment(
         spec,
         @places[..],
         @types[..],
         @local_slots[..],
         @accesses[..],
-        @insts_rev[..],
-        @vregs[..]
+        @instructions_rev[..],
+        @virtual_registers[..]
     );
-    assert_true(est_bad.error == |pl|::PL_ERR_INSTRUCTION_PAIR_INVALID);
+    assert_true(est_bad.error == |primitive_locals|::PL_ERR_INSTRUCTION_PAIR_INVALID);
 
     // 3. Frame location validation (valid aligned offset, misaligned offset, non-zero red zone).
-    let frame_slots: [|pl|::FrameSlotRow; 1] = [|pl|::FrameSlotRow { is_structural: true, operation: 10u64, place_id: 3u64, size_bytes: 8u32, alignment_bytes: 8u16, frame_offset_bytes: 24u64 }];
-    let loc_ok: |pl|::FrameLocationResult = |pl|::validate_primitive_local_frame_location(@frame_slots[..], 64u64, 0u64, 10u64, 3u64, 8u8);
-    assert_true(loc_ok.error == |pl|::PL_OK && loc_ok.byte_offset == 24u32);
-    let loc_rz: |pl|::FrameLocationResult = |pl|::validate_primitive_local_frame_location(@frame_slots[..], 64u64, 16u64, 10u64, 3u64, 8u8);
-    assert_true(loc_rz.error == |pl|::PL_ERR_RED_ZONE_NONZERO);
-    let loc_oob: |pl|::FrameLocationResult = |pl|::validate_primitive_local_frame_location(@frame_slots[..], 28u64, 0u64, 10u64, 3u64, 8u8);
-    assert_true(loc_oob.error == |pl|::PL_ERR_FRAME_SLOT_INVALID);
+    let frame_slots: [|primitive_locals|::FrameSlotRow; 1] = [|primitive_locals|::FrameSlotRow { is_structural: true, operation: 10u64, place_id: 3u64, size_bytes: 8u32, alignment_bytes: 8u16, frame_offset_bytes: 24u64 }];
+    let location_ok: |primitive_locals|::FrameLocationResult = |primitive_locals|::validate_primitive_local_frame_location(
+        @frame_slots[..],
+        64u64,
+        0u64,
+        10u64,
+        3u64,
+        8u8
+    );
+    assert_true(location_ok.error == |primitive_locals|::PL_OK && location_ok.byte_offset == 24u32);
+    let location_rz: |primitive_locals|::FrameLocationResult = |primitive_locals|::validate_primitive_local_frame_location(
+        @frame_slots[..],
+        64u64,
+        16u64,
+        10u64,
+        3u64,
+        8u8
+    );
+    assert_true(location_rz.error == |primitive_locals|::PL_ERR_RED_ZONE_NONZERO);
+    let location_oob: |primitive_locals|::FrameLocationResult = |primitive_locals|::validate_primitive_local_frame_location(
+        @frame_slots[..],
+        28u64,
+        0u64,
+        10u64,
+        3u64,
+        8u8
+    );
+    assert_true(location_oob.error == |primitive_locals|::PL_ERR_FRAME_SLOT_INVALID);
 
     // 4. argument_matches_primitive_source (exact type, referent view conversion, owned rejection).
-    assert_true(|pl|::argument_matches_primitive_source(7u64, 7u64, true, false, |pl|::ACCESS_SHARED_BORROW, 7u64, 64u64, false, @types[..]));
-    assert_true(|pl|::argument_matches_primitive_source(7u64, 8u64, false, true, |pl|::ACCESS_MUTABLE_BORROW, 7u64, 64u64, true, @types[..]));
-    assert_true(!|pl|::argument_matches_primitive_source(7u64, 8u64, true, false, |pl|::ACCESS_MUTABLE_BORROW, 7u64, 64u64, true, @types[..]));
-    assert_true(!|pl|::argument_matches_primitive_source(7u64, 7u64, true, false, |pl|::ACCESS_OWNED, 7u64, 64u64, false, @types[..]));
+    assert_true(|primitive_locals|::argument_matches_primitive_source(
+        7u64,
+        7u64,
+        true,
+        false,
+        |primitive_locals|::ACCESS_SHARED_BORROW,
+        7u64,
+        64u64,
+        false,
+        @types[..]
+    ));
+    assert_true(|primitive_locals|::argument_matches_primitive_source(
+        7u64,
+        8u64,
+        false,
+        true,
+        |primitive_locals|::ACCESS_MUTABLE_BORROW,
+        7u64,
+        64u64,
+        true,
+        @types[..]
+    ));
+    assert_true(!|primitive_locals|::argument_matches_primitive_source(
+        7u64,
+        8u64,
+        true,
+        false,
+        |primitive_locals|::ACCESS_MUTABLE_BORROW,
+        7u64,
+        64u64,
+        true,
+        @types[..]
+    ));
+    assert_true(!|primitive_locals|::argument_matches_primitive_source(
+        7u64,
+        7u64,
+        true,
+        false,
+        |primitive_locals|::ACCESS_OWNED,
+        7u64,
+        64u64,
+        false,
+        @types[..]
+    ));
 }
 
 public machine test_descriptor_input_guard_validation()
     satisfies CallPlansTests::run
     crashes? Trap
 {
-    let spec: |di|::DescriptorGuardSpec = |di|::DescriptorGuardSpec {
+    let spec: |descriptor_input|::DescriptorGuardSpec = |descriptor_input|::DescriptorGuardSpec {
         has_guard: true,
         has_operation: true,
         operation: 50u64,
@@ -574,10 +656,10 @@ public machine test_descriptor_input_guard_validation()
         max_bytes: 1024u64,
         call_instruction_id: 30u32
     };
-    let scalar_args: [u64; 2] = [10u64, 77u64];
-    let inst_mat: |di|::DescriptorBlockInst = |di|::DescriptorBlockInst {
+    let scalar_arguments: [u64; 2] = [10u64, 77u64];
+    let instruction_mat: |descriptor_input|::DescriptorBlockInst = |descriptor_input|::DescriptorBlockInst {
         instruction_id: 10u32,
-        kind: |di|::DI_INST_MATERIALIZE_U64,
+        kind: |descriptor_input|::DI_INST_MATERIALIZE_U64,
         materialize_value: 1024u64,
         single_op: true,
         op_id: 50u64,
@@ -586,9 +668,9 @@ public machine test_descriptor_input_guard_validation()
         operand_count: 1u8,
         ..
     };
-    let inst_guard: |di|::DescriptorBlockInst = |di|::DescriptorBlockInst {
+    let instruction_guard: |descriptor_input|::DescriptorBlockInst = |descriptor_input|::DescriptorBlockInst {
         instruction_id: 20u32,
-        kind: |di|::DI_INST_TRAPPING_SUB,
+        kind: |descriptor_input|::DI_INST_TRAPPING_SUB,
         carrier_type_tag: 64u64,
         single_op: true,
         op_id: 50u64,
@@ -600,113 +682,118 @@ public machine test_descriptor_input_guard_validation()
         op3_vreg: 3u32,
         ..
     };
-    let inst_call: |di|::DescriptorBlockInst = |di|::DescriptorBlockInst {
+    let instruction_call: |descriptor_input|::DescriptorBlockInst = |descriptor_input|::DescriptorBlockInst {
         instruction_id: 30u32,
-        kind: |di|::DI_INST_OTHER,
+        kind: |descriptor_input|::DI_INST_OTHER,
         single_op: true,
         op_id: 50u64,
         ..
     };
-    let vregs: [|di|::DescriptorVreg; 4] = [
-        |di|::DescriptorVreg {
+    let virtual_registers: [|descriptor_input|::DescriptorVreg; 4] = [
+        |descriptor_input|::DescriptorVreg {
             scalar_type_tag: 64u64,
-            origin_kind: |di|::DI_VREG_INST_SCRATCH,
+            origin_kind: |descriptor_input|::DI_VREG_INST_SCRATCH,
             scratch_instruction_id: 10u32,
             ..
         },
-        |di|::DescriptorVreg {
+        |descriptor_input|::DescriptorVreg {
             scalar_type_tag: 64u64,
-            origin_kind: |di|::DI_VREG_VALUE_PRODUCER,
+            origin_kind: |descriptor_input|::DI_VREG_VALUE_PRODUCER,
             source_value: 77u64,
             ..
         },
-        |di|::DescriptorVreg {
+        |descriptor_input|::DescriptorVreg {
             scalar_type_tag: 64u64,
-            origin_kind: |di|::DI_VREG_INST_SCRATCH,
+            origin_kind: |descriptor_input|::DI_VREG_INST_SCRATCH,
             scratch_instruction_id: 20u32,
             scratch_operand: 2u16,
             ..
         },
-        |di|::DescriptorVreg {
+        |descriptor_input|::DescriptorVreg {
             scalar_type_tag: 64u64,
-            origin_kind: |di|::DI_VREG_INST_SCRATCH,
+            origin_kind: |descriptor_input|::DI_VREG_INST_SCRATCH,
             scratch_instruction_id: 20u32,
             scratch_operand: 3u16,
             ..
         }
     ];
-    let block_ok: [|di|::DescriptorBlockInst; 3] = [inst_mat, inst_guard, inst_call];
-    assert_true(|di|::validate_descriptor_input_guard(spec, @scalar_args[..], @block_ok[..], @vregs[..]) == |di|::DI_OK);
+    let block_ok: [|descriptor_input|::DescriptorBlockInst; 3] = [instruction_mat, instruction_guard, instruction_call];
+    assert_true(|descriptor_input|::validate_descriptor_input_guard(spec, @scalar_arguments[..], @block_ok[..], @virtual_registers[..]) == |descriptor_input|::DI_OK);
 
     // Negative: materialize appearing AFTER guard fails bounded prefix search.
-    let block_late_mat: [|di|::DescriptorBlockInst; 3] = [inst_guard, inst_mat, inst_call];
-    assert_true(|di|::validate_descriptor_input_guard(spec, @scalar_args[..], @block_late_mat[..], @vregs[..]) == |di|::DI_ERR_BAD_BOUND_OR_MAT);
+    let block_late_mat: [|descriptor_input|::DescriptorBlockInst; 3] = [instruction_guard, instruction_mat, instruction_call];
+    assert_true(|descriptor_input|::validate_descriptor_input_guard(spec, @scalar_arguments[..], @block_late_mat[..], @virtual_registers[..]) == |descriptor_input|::DI_ERR_BAD_BOUND_OR_MAT);
 
     // Negative: duplicate guard before call fails uniqueness.
-    let block_dup: [|di|::DescriptorBlockInst; 4] = [inst_mat, inst_guard, inst_guard, inst_call];
-    assert_true(|di|::validate_descriptor_input_guard(spec, @scalar_args[..], @block_dup[..], @vregs[..]) == |di|::DI_ERR_GUARD_NOT_UNIQUE);
+    let block_dup: [|descriptor_input|::DescriptorBlockInst; 4] = [
+        instruction_mat,
+        instruction_guard,
+        instruction_guard,
+        instruction_call
+    ];
+    assert_true(|descriptor_input|::validate_descriptor_input_guard(spec, @scalar_arguments[..], @block_dup[..], @virtual_registers[..]) == |descriptor_input|::DI_ERR_GUARD_NOT_UNIQUE);
 
     // Negative: mismatched scratch operand origin fails closed.
-    mutable bad_scratch_vregs: [|di|::DescriptorVreg; 4] = vregs;
-    bad_scratch_vregs[3u64].scratch_operand = 1u16;
-    assert_true(|di|::validate_descriptor_input_guard(spec, @scalar_args[..], @block_ok[..], @bad_scratch_vregs[..]) == |di|::DI_ERR_BAD_SCRATCH_ORIGINS);
+    mutable bad_scratch_virtual_registers: [|descriptor_input|::DescriptorVreg; 4] = virtual_registers;
+    bad_scratch_virtual_registers[3u64].scratch_operand = 1u16;
+    assert_true(|descriptor_input|::validate_descriptor_input_guard(spec, @scalar_arguments[..], @block_ok[..], @bad_scratch_virtual_registers[..]) == |descriptor_input|::DI_ERR_BAD_SCRATCH_ORIGINS);
 
     // No guard requested -> immediately OK.
-    let no_guard: |di|::DescriptorGuardSpec = |di|::DescriptorGuardSpec { count_arg_index: 99u64, .. };
-    assert_true(|di|::validate_descriptor_input_guard(no_guard, @scalar_args[..], @block_ok[..], @vregs[..]) == |di|::DI_OK);
+    let no_guard: |descriptor_input|::DescriptorGuardSpec = |descriptor_input|::DescriptorGuardSpec { count_arg_index: 99u64, .. };
+    assert_true(|descriptor_input|::validate_descriptor_input_guard(no_guard, @scalar_arguments[..], @block_ok[..], @virtual_registers[..]) == |descriptor_input|::DI_OK);
 }
 
 public machine test_hosted_floating_spill_reloads_and_stack_argument_reloads()
     satisfies CallPlansTests::run
     crashes? Trap
 {
-    let empty_op: |fc|::TransportOperand = |fc|::empty_transport_operand();
-    let slots: [|fc|::SpillSlotRecord; 1] = [|fc|::SpillSlotRecord { spill_register: 0u64, byte_size: 8u64, alignment: 8u64 }];
+    let empty_operand: |foreign_calls|::TransportOperand = |foreign_calls|::empty_transport_operand();
+    let slots: [|foreign_calls|::SpillSlotRecord; 1] = [|foreign_calls|::SpillSlotRecord { spill_register: 0u64, byte_size: 8u64, alignment: 8u64 }];
 
     // 1. Mirrors `hosted_argument_reload_requires_the_exact_source_and_type` (`#15816`):
-    let word_row: |fc|::SpillRowSpec = |fc|::SpillRowSpec {
+    let word_row: |foreign_calls|::SpillRowSpec = |foreign_calls|::SpillRowSpec {
         present: true,
         constraint_key: 7u64,
         implicit_uses_hash: 101u64,
         implicit_defs_empty: true,
         clobbers_hash: 202u64,
         operand_count: 1u64,
-        op0_access: |fc|::RT_ACCESS_DEF,
+        op0_access: |foreign_calls|::RT_ACCESS_DEF,
         op0_class: 1u64,
         op1_slot: 1u64,
-        op1_access: |fc|::RT_ACCESS_DEF,
+        op1_access: |foreign_calls|::RT_ACCESS_DEF,
         ..
     };
-    let word_rows: |fc|::SpillRows = |fc|::SpillRows {
+    let word_rows: |foreign_calls|::SpillRows = |foreign_calls|::SpillRows {
         word: word_row,
-        float_load: |fc|::empty_spill_row_spec(),
-        float_store: |fc|::empty_spill_row_spec()
+        float_load: |foreign_calls|::empty_spill_row_spec(),
+        float_store: |foreign_calls|::empty_spill_row_spec()
     };
-    let vregs_word: [|fc|::TransportVReg; 2] = [
-        |fc|::TransportVReg {
+    let virtual_registers_word: [|foreign_calls|::TransportVReg; 2] = [
+        |foreign_calls|::TransportVReg {
             reg_class: 1u64,
-            scalar_kind: |fc|::RT_SCALAR_INT,
+            scalar_kind: |foreign_calls|::RT_SCALAR_INT,
             scalar_width_bits: 64u64,
             definition_site: 10u64,
-            origin_kind: |fc|::RT_ORIGIN_ENTRY_PARAM,
+            origin_kind: |foreign_calls|::RT_ORIGIN_ENTRY_PARAM,
             origin_source_value: 17u64,
             ..
         },
-        |fc|::TransportVReg {
+        |foreign_calls|::TransportVReg {
             id: 1u64,
             reg_class: 1u64,
-            scalar_kind: |fc|::RT_SCALAR_INT,
+            scalar_kind: |foreign_calls|::RT_SCALAR_INT,
             scalar_width_bits: 64u64,
             definition_site: 10u64,
-            origin_kind: |fc|::RT_ORIGIN_INST_RESULT,
+            origin_kind: |foreign_calls|::RT_ORIGIN_INST_RESULT,
             origin_inst_id: 2u64,
             origin_source_value: 17u64,
             ..
         }
     ];
-    let save_inst: |fc|::TransportBlockInst = |fc|::TransportBlockInst {
+    let save_instruction: |foreign_calls|::TransportBlockInst = |foreign_calls|::TransportBlockInst {
         id: 1u64,
-        kind: |fc|::RT_KIND_SAVE_FLOAT_CTRL,
+        kind: |foreign_calls|::RT_KIND_SAVE_FLOAT_CTRL,
         slot_boundary_operation: 77u64,
         prov_op_count: 1u64,
         prov_first_op: 77u64,
@@ -717,13 +804,13 @@ public machine test_hosted_floating_spill_reloads_and_stack_argument_reloads()
         implicit_uses_empty: true,
         implicit_defs_empty: true,
         clobbers_empty: true,
-        op0: empty_op,
-        op1: empty_op,
+        op0: empty_operand,
+        op1: empty_operand,
         ..
     };
-    let reload_inst: |fc|::TransportBlockInst = |fc|::TransportBlockInst {
+    let reload_instruction: |foreign_calls|::TransportBlockInst = |foreign_calls|::TransportBlockInst {
         id: 2u64,
-        kind: |fc|::RT_KIND_LOAD64_FRAME_SPILL,
+        kind: |foreign_calls|::RT_KIND_LOAD64_FRAME_SPILL,
         constraint_key: 7u64,
         slot_spill_register: 0u64,
         slot_boundary_operation: 0u64,
@@ -742,17 +829,17 @@ public machine test_hosted_floating_spill_reloads_and_stack_argument_reloads()
         clobbers_hash: 202u64,
         has_memory_access: false,
         operand_count: 1u64,
-        op0: |fc|::TransportOperand {
+        op0: |foreign_calls|::TransportOperand {
             virtual_register: 1u64,
-            access: |fc|::RT_ACCESS_DEF,
+            access: |foreign_calls|::RT_ACCESS_DEF,
             reg_class: 1u64,
             ..
         },
-        op1: empty_op
+        op1: empty_operand
     };
-    let call_inst: |fc|::TransportBlockInst = |fc|::TransportBlockInst {
+    let call_instruction: |foreign_calls|::TransportBlockInst = |foreign_calls|::TransportBlockInst {
         id: 3u64,
-        kind: |fc|::RT_KIND_OTHER,
+        kind: |foreign_calls|::RT_KIND_OTHER,
         prov_op_count: 1u64,
         prov_first_op: 77u64,
         prov_edges_empty: true,
@@ -762,14 +849,26 @@ public machine test_hosted_floating_spill_reloads_and_stack_argument_reloads()
         implicit_uses_empty: true,
         implicit_defs_empty: true,
         clobbers_empty: true,
-        op0: empty_op,
-        op1: empty_op,
+        op0: empty_operand,
+        op1: empty_operand,
         ..
     };
-    mutable word_block: [|fc|::TransportBlockInst; 3] = [save_inst, reload_inst, call_inst];
-    assert_true(|fc|::reloads_stack_argument(@vregs_word[..], 2u64, @slots[..], 1u64, @word_block[..], 3u64, 1u64, word_rows, 17u64, |fc|::RT_SCALAR_INT, 64u64));
-    assert_true(!|fc|::reloads_stack_argument(
-        @vregs_word[..],
+    mutable word_block: [|foreign_calls|::TransportBlockInst; 3] = [save_instruction, reload_instruction, call_instruction];
+    assert_true(|foreign_calls|::reloads_stack_argument(
+        @virtual_registers_word[..],
+        2u64,
+        @slots[..],
+        1u64,
+        @word_block[..],
+        3u64,
+        1u64,
+        word_rows,
+        17u64,
+        |foreign_calls|::RT_SCALAR_INT,
+        64u64
+    ));
+    assert_true(!|foreign_calls|::reloads_stack_argument(
+        @virtual_registers_word[..],
         2u64,
         @slots[..],
         1u64,
@@ -778,11 +877,11 @@ public machine test_hosted_floating_spill_reloads_and_stack_argument_reloads()
         1u64,
         word_rows,
         18u64,
-        |fc|::RT_SCALAR_INT,
+        |foreign_calls|::RT_SCALAR_INT,
         64u64
     ));
-    assert_true(!|fc|::reloads_stack_argument(
-        @vregs_word[..],
+    assert_true(!|foreign_calls|::reloads_stack_argument(
+        @virtual_registers_word[..],
         2u64,
         @slots[..],
         1u64,
@@ -791,13 +890,13 @@ public machine test_hosted_floating_spill_reloads_and_stack_argument_reloads()
         1u64,
         word_rows,
         17u64,
-        |fc|::RT_SCALAR_INT,
+        |foreign_calls|::RT_SCALAR_INT,
         32u64
     ));
     // Clearing implicit_uses breaks target row check:
     word_block[1u64].implicit_uses_hash = 0u64;
-    assert_true(!|fc|::reloads_stack_argument(
-        @vregs_word[..],
+    assert_true(!|foreign_calls|::reloads_stack_argument(
+        @virtual_registers_word[..],
         2u64,
         @slots[..],
         1u64,
@@ -806,30 +905,30 @@ public machine test_hosted_floating_spill_reloads_and_stack_argument_reloads()
         1u64,
         word_rows,
         17u64,
-        |fc|::RT_SCALAR_INT,
+        |foreign_calls|::RT_SCALAR_INT,
         64u64
     ));
     word_block[1u64].implicit_uses_hash = 101u64;
 
     // Integrate into `derive_scalar_argument_span_with_reloads` (address + reload + store):
-    let call_ops: [|fc|::CallOperandMeta; 1] = [|fc|::CallOperandMeta { operand_slot: 0u64, virtual_register: 0u64, fixed_view_matches: true }];
-    let arg_vregs: [|fc|::ArgVirtualRegMeta; 2] = [
-        |fc|::ArgVirtualRegMeta {
-            origin_kind: |fc|::VREG_SCALAR_ABI_ADDRESS,
+    let call_operands: [|foreign_calls|::CallOperandMeta; 1] = [|foreign_calls|::CallOperandMeta { operand_slot: 0u64, virtual_register: 0u64, fixed_view_matches: true }];
+    let argument_virtual_registers: [|foreign_calls|::ArgVirtualRegMeta; 2] = [
+        |foreign_calls|::ArgVirtualRegMeta {
+            origin_kind: |foreign_calls|::VREG_SCALAR_ABI_ADDRESS,
             origin_inst_id: 1u64,
             origin_source_value: 17u64
         },
-        |fc|::ArgVirtualRegMeta {
-            origin_kind: |fc|::VREG_INSTRUCTION_RESULT,
+        |foreign_calls|::ArgVirtualRegMeta {
+            origin_kind: |foreign_calls|::VREG_INSTRUCTION_RESULT,
             origin_inst_id: 2u64,
             origin_source_value: 17u64
         }
     ];
-    let outgoing: [|fc|::OutgoingArgSlotMeta; 1] = [|fc|::OutgoingArgSlotMeta { invocation_site: 9u64, argument_index: 1u64, is_argument_role: true, abi_stack_byte_offset: 32u64, byte_size: 8u64, alignment: 8u64 }];
-    let arg_block: [|fc|::ArgBlockInst; 3] = [
-        |fc|::ArgBlockInst {
+    let outgoing: [|foreign_calls|::OutgoingArgSlotMeta; 1] = [|foreign_calls|::OutgoingArgSlotMeta { invocation_site: 9u64, argument_index: 1u64, is_argument_role: true, abi_stack_byte_offset: 32u64, byte_size: 8u64, alignment: 8u64 }];
+    let argument_block: [|foreign_calls|::ArgBlockInst; 3] = [
+        |foreign_calls|::ArgBlockInst {
             id: 1u64,
-            kind: |fc|::INST_FRAME_ADDR_OUTGOING,
+            kind: |foreign_calls|::INST_FRAME_ADDR_OUTGOING,
             outgoing_invocation_site: 9u64,
             outgoing_argument_index: 1u64,
             outgoing_is_argument_role: true,
@@ -840,17 +939,17 @@ public machine test_hosted_floating_spill_reloads_and_stack_argument_reloads()
             has_op0: true,
             ..
         },
-        |fc|::ArgBlockInst {
+        |foreign_calls|::ArgBlockInst {
             id: 2u64,
-            kind: |fc|::INST_OTHER,
+            kind: |foreign_calls|::INST_OTHER,
             byte_size: 8u64,
             has_op0: true,
             op0_vreg: 1u64,
             ..
         },
-        |fc|::ArgBlockInst {
+        |foreign_calls|::ArgBlockInst {
             id: 3u64,
-            kind: |fc|::INST_STORE,
+            kind: |foreign_calls|::INST_STORE,
             byte_size: 8u64,
             invocation_prov_matches: true,
             single_prov_value_matches: true,
@@ -861,145 +960,145 @@ public machine test_hosted_floating_spill_reloads_and_stack_argument_reloads()
             ..
         }
     ];
-    let stack_arg: |fc|::ScalarArgSpec = |fc|::ScalarArgSpec {
+    let stack_argument: |foreign_calls|::ScalarArgSpec = |foreign_calls|::ScalarArgSpec {
         invocation_site: 9u64,
         parameter_index: 1u64,
         source_value: 17u64,
-        location_kind: |fc|::LOC_STACK,
+        location_kind: |foreign_calls|::LOC_STACK,
         location_byte_size: 8u64,
         shape_byte_size: 8u64,
         stack_byte_offset: 32u64,
         alignment: 8u64,
         ..
     };
-    mutable out_ids: [u64; 4];
-    let reload_span: |fc|::ArgSpanResult = |fc|::derive_scalar_argument_span_with_reloads(
-        stack_arg,
+    mutable output_ids: [u64; 4];
+    let reload_span: |foreign_calls|::ArgSpanResult = |foreign_calls|::derive_scalar_argument_span_with_reloads(
+        stack_argument,
         true,
-        |fc|::RT_SCALAR_INT,
+        |foreign_calls|::RT_SCALAR_INT,
         64u64,
-        @call_ops[..],
+        @call_operands[..],
         1u64,
-        @arg_vregs[..],
+        @argument_virtual_registers[..],
         2u64,
         @outgoing[..],
         1u64,
-        @arg_block[..],
+        @argument_block[..],
         @word_block[..],
         3u64,
-        @vregs_word[..],
+        @virtual_registers_word[..],
         2u64,
         @slots[..],
         1u64,
         word_rows,
-        @mutable out_ids[..]
+        @mutable output_ids[..]
     );
-    assert_true(reload_span.valid && reload_span.span_len == 3u64 && out_ids[0u64] == 1u64 && out_ids[1u64] == 2u64 && out_ids[2u64] == 3u64);
+    assert_true(reload_span.valid && reload_span.span_len == 3u64 && output_ids[0u64] == 1u64 && output_ids[1u64] == 2u64 && output_ids[2u64] == 3u64);
     // Reject when source is NOT a Home argument:
-    let non_home_span: |fc|::ArgSpanResult = |fc|::derive_scalar_argument_span_with_reloads(
-        stack_arg,
+    let non_home_span: |foreign_calls|::ArgSpanResult = |foreign_calls|::derive_scalar_argument_span_with_reloads(
+        stack_argument,
         false,
-        |fc|::RT_SCALAR_INT,
+        |foreign_calls|::RT_SCALAR_INT,
         64u64,
-        @call_ops[..],
+        @call_operands[..],
         1u64,
-        @arg_vregs[..],
+        @argument_virtual_registers[..],
         2u64,
         @outgoing[..],
         1u64,
-        @arg_block[..],
+        @argument_block[..],
         @word_block[..],
         3u64,
-        @vregs_word[..],
+        @virtual_registers_word[..],
         2u64,
         @slots[..],
         1u64,
         word_rows,
-        @mutable out_ids[..]
+        @mutable output_ids[..]
     );
     assert_true(!non_home_span.valid);
 
     // 2. Mirrors `hosted_float_reload_requires_matching_target_rows_scratch_and_last_writer` (`#15816`):
-    let fl_load_row: |fc|::SpillRowSpec = |fc|::SpillRowSpec {
+    let fl_load_row: |foreign_calls|::SpillRowSpec = |foreign_calls|::SpillRowSpec {
         present: true,
         constraint_key: 7u64,
         implicit_uses_hash: 101u64,
         implicit_defs_empty: true,
         clobbers_hash: 202u64,
         operand_count: 2u64,
-        op0_access: |fc|::RT_ACCESS_DEF,
+        op0_access: |foreign_calls|::RT_ACCESS_DEF,
         op0_class: 5u64,
         op1_slot: 1u64,
-        op1_access: |fc|::RT_ACCESS_DEF,
+        op1_access: |foreign_calls|::RT_ACCESS_DEF,
         op1_class: 1u64,
         ..
     };
-    let fl_store_row: |fc|::SpillRowSpec = |fc|::SpillRowSpec {
+    let fl_store_row: |foreign_calls|::SpillRowSpec = |foreign_calls|::SpillRowSpec {
         present: true,
         constraint_key: 8u64,
         implicit_uses_hash: 101u64,
         implicit_defs_empty: true,
         clobbers_hash: 202u64,
         operand_count: 2u64,
-        op0_access: |fc|::RT_ACCESS_USE,
+        op0_access: |foreign_calls|::RT_ACCESS_USE,
         op0_class: 5u64,
         op1_slot: 1u64,
-        op1_access: |fc|::RT_ACCESS_DEF,
+        op1_access: |foreign_calls|::RT_ACCESS_DEF,
         op1_class: 1u64,
         ..
     };
-    let fl_rows: |fc|::SpillRows = |fc|::SpillRows {
-        word: |fc|::empty_spill_row_spec(),
+    let fl_rows: |foreign_calls|::SpillRows = |foreign_calls|::SpillRows {
+        word: |foreign_calls|::empty_spill_row_spec(),
         float_load: fl_load_row,
         float_store: fl_store_row
     };
-    let vregs_fl: [|fc|::TransportVReg; 4] = [
-        |fc|::TransportVReg {
+    let virtual_registers_fl: [|foreign_calls|::TransportVReg; 4] = [
+        |foreign_calls|::TransportVReg {
             reg_class: 5u64,
-            scalar_kind: |fc|::RT_SCALAR_FLOAT32,
+            scalar_kind: |foreign_calls|::RT_SCALAR_FLOAT32,
             scalar_width_bits: 32u64,
             definition_site: 10u64,
-            origin_kind: |fc|::RT_ORIGIN_ENTRY_PARAM,
+            origin_kind: |foreign_calls|::RT_ORIGIN_ENTRY_PARAM,
             origin_source_value: 17u64,
             ..
         },
-        |fc|::TransportVReg {
+        |foreign_calls|::TransportVReg {
             id: 1u64,
             reg_class: 5u64,
-            scalar_kind: |fc|::RT_SCALAR_FLOAT32,
+            scalar_kind: |foreign_calls|::RT_SCALAR_FLOAT32,
             scalar_width_bits: 32u64,
             definition_site: 10u64,
-            origin_kind: |fc|::RT_ORIGIN_INST_RESULT,
+            origin_kind: |foreign_calls|::RT_ORIGIN_INST_RESULT,
             origin_inst_id: 2u64,
             origin_source_value: 17u64,
             ..
         },
-        |fc|::TransportVReg {
+        |foreign_calls|::TransportVReg {
             id: 2u64,
             reg_class: 1u64,
-            scalar_kind: |fc|::RT_SCALAR_INT,
+            scalar_kind: |foreign_calls|::RT_SCALAR_INT,
             scalar_width_bits: 64u64,
             definition_site: 11u64,
-            origin_kind: |fc|::RT_ORIGIN_INST_SCRATCH,
+            origin_kind: |foreign_calls|::RT_ORIGIN_INST_SCRATCH,
             origin_inst_id: 2u64,
             origin_operand: 1u64,
             ..
         },
-        |fc|::TransportVReg {
+        |foreign_calls|::TransportVReg {
             id: 3u64,
             reg_class: 1u64,
-            scalar_kind: |fc|::RT_SCALAR_INT,
+            scalar_kind: |foreign_calls|::RT_SCALAR_INT,
             scalar_width_bits: 64u64,
             definition_site: 12u64,
-            origin_kind: |fc|::RT_ORIGIN_INST_SCRATCH,
+            origin_kind: |foreign_calls|::RT_ORIGIN_INST_SCRATCH,
             origin_inst_id: 5u64,
             origin_operand: 1u64,
             ..
         }
     ];
-    let fl_store_inst: |fc|::TransportBlockInst = |fc|::TransportBlockInst {
+    let fl_store_instruction: |foreign_calls|::TransportBlockInst = |foreign_calls|::TransportBlockInst {
         id: 5u64,
-        kind: |fc|::RT_KIND_STORE_FLOAT64_FRAME_SPILL,
+        kind: |foreign_calls|::RT_KIND_STORE_FLOAT64_FRAME_SPILL,
         constraint_key: 8u64,
         slot_spill_register: 0u64,
         slot_boundary_operation: 0u64,
@@ -1018,18 +1117,18 @@ public machine test_hosted_floating_spill_reloads_and_stack_argument_reloads()
         clobbers_hash: 202u64,
         has_memory_access: false,
         operand_count: 2u64,
-        op0: |fc|::TransportOperand { access: |fc|::RT_ACCESS_USE, reg_class: 5u64, .. },
-        op1: |fc|::TransportOperand {
+        op0: |foreign_calls|::TransportOperand { access: |foreign_calls|::RT_ACCESS_USE, reg_class: 5u64, .. },
+        op1: |foreign_calls|::TransportOperand {
             operand_slot: 1u64,
             virtual_register: 3u64,
-            access: |fc|::RT_ACCESS_DEF,
+            access: |foreign_calls|::RT_ACCESS_DEF,
             reg_class: 1u64,
             ..
         }
     };
-    let fl_load_inst: |fc|::TransportBlockInst = |fc|::TransportBlockInst {
+    let fl_load_instruction: |foreign_calls|::TransportBlockInst = |foreign_calls|::TransportBlockInst {
         id: 2u64,
-        kind: |fc|::RT_KIND_LOAD_FLOAT64_FRAME_SPILL,
+        kind: |foreign_calls|::RT_KIND_LOAD_FLOAT64_FRAME_SPILL,
         constraint_key: 7u64,
         slot_spill_register: 0u64,
         slot_boundary_operation: 0u64,
@@ -1048,32 +1147,47 @@ public machine test_hosted_floating_spill_reloads_and_stack_argument_reloads()
         clobbers_hash: 202u64,
         has_memory_access: false,
         operand_count: 2u64,
-        op0: |fc|::TransportOperand {
+        op0: |foreign_calls|::TransportOperand {
             virtual_register: 1u64,
-            access: |fc|::RT_ACCESS_DEF,
+            access: |foreign_calls|::RT_ACCESS_DEF,
             reg_class: 5u64,
             ..
         },
-        op1: |fc|::TransportOperand {
+        op1: |foreign_calls|::TransportOperand {
             operand_slot: 1u64,
             virtual_register: 2u64,
-            access: |fc|::RT_ACCESS_DEF,
+            access: |foreign_calls|::RT_ACCESS_DEF,
             reg_class: 1u64,
             ..
         }
     };
-    mutable fl_block: [|fc|::TransportBlockInst; 4] = [fl_store_inst, save_inst, fl_load_inst, call_inst];
-    let sp_ok: |fc|::SavePositionResult = |fc|::validate_save_position(@vregs_fl[..], 4u64, @slots[..], 1u64, @fl_block[..], 4u64, 3u64, 77u64, fl_rows);
+    mutable fl_block: [|foreign_calls|::TransportBlockInst; 4] = [
+        fl_store_instruction,
+        save_instruction,
+        fl_load_instruction,
+        call_instruction
+    ];
+    let sp_ok: |foreign_calls|::SavePositionResult = |foreign_calls|::validate_save_position(
+        @virtual_registers_fl[..],
+        4u64,
+        @slots[..],
+        1u64,
+        @fl_block[..],
+        4u64,
+        3u64,
+        77u64,
+        fl_rows
+    );
     assert_true(sp_ok.found && sp_ok.position == 1u64);
 
     // Missing float_store or float_load row -> rejected!
-    let no_store_rows: |fc|::SpillRows = |fc|::SpillRows {
-        word: |fc|::empty_spill_row_spec(),
+    let no_store_rows: |foreign_calls|::SpillRows = |foreign_calls|::SpillRows {
+        word: |foreign_calls|::empty_spill_row_spec(),
         float_load: fl_load_row,
-        float_store: |fc|::empty_spill_row_spec()
+        float_store: |foreign_calls|::empty_spill_row_spec()
     };
-    let sp_no_store: |fc|::SavePositionResult = |fc|::validate_save_position(
-        @vregs_fl[..],
+    let sp_no_store: |foreign_calls|::SavePositionResult = |foreign_calls|::validate_save_position(
+        @virtual_registers_fl[..],
         4u64,
         @slots[..],
         1u64,
@@ -1084,13 +1198,13 @@ public machine test_hosted_floating_spill_reloads_and_stack_argument_reloads()
         no_store_rows
     );
     assert_true(!sp_no_store.found);
-    let no_load_rows: |fc|::SpillRows = |fc|::SpillRows {
-        word: |fc|::empty_spill_row_spec(),
-        float_load: |fc|::empty_spill_row_spec(),
+    let no_load_rows: |foreign_calls|::SpillRows = |foreign_calls|::SpillRows {
+        word: |foreign_calls|::empty_spill_row_spec(),
+        float_load: |foreign_calls|::empty_spill_row_spec(),
         float_store: fl_store_row
     };
-    let sp_no_load: |fc|::SavePositionResult = |fc|::validate_save_position(
-        @vregs_fl[..],
+    let sp_no_load: |foreign_calls|::SavePositionResult = |foreign_calls|::validate_save_position(
+        @virtual_registers_fl[..],
         4u64,
         @slots[..],
         1u64,
@@ -1104,18 +1218,18 @@ public machine test_hosted_floating_spill_reloads_and_stack_argument_reloads()
 
     // Wrong scratch owner on load -> rejected!
     fl_block[2u64].op1.virtual_register = 0u64;
-    assert_true(!|fc|::validate_save_position(@vregs_fl[..], 4u64, @slots[..], 1u64, @fl_block[..], 4u64, 3u64, 77u64, fl_rows).found);
+    assert_true(!|foreign_calls|::validate_save_position(@virtual_registers_fl[..], 4u64, @slots[..], 1u64, @fl_block[..], 4u64, 3u64, 77u64, fl_rows).found);
     fl_block[2u64].op1.virtual_register = 2u64;
 
     // Missing clobber on store -> rejected!
     fl_block[0u64].clobbers_hash = 0u64;
-    assert_true(!|fc|::validate_save_position(@vregs_fl[..], 4u64, @slots[..], 1u64, @fl_block[..], 4u64, 3u64, 77u64, fl_rows).found);
+    assert_true(!|foreign_calls|::validate_save_position(@virtual_registers_fl[..], 4u64, @slots[..], 1u64, @fl_block[..], 4u64, 3u64, 77u64, fl_rows).found);
     fl_block[0u64].clobbers_hash = 202u64;
 
     // Intervening integer Store64 overwrite of float spill slot -> rejected (no mixed int/float transfer)!
-    let overwrite_inst: |fc|::TransportBlockInst = |fc|::TransportBlockInst {
+    let overwrite_instruction: |foreign_calls|::TransportBlockInst = |foreign_calls|::TransportBlockInst {
         id: 6u64,
-        kind: |fc|::RT_KIND_STORE64_SPILL,
+        kind: |foreign_calls|::RT_KIND_STORE64_SPILL,
         constraint_key: 8u64,
         writes_spill_slot: true,
         prov_edges_empty: true,
@@ -1126,18 +1240,18 @@ public machine test_hosted_floating_spill_reloads_and_stack_argument_reloads()
         implicit_defs_empty: true,
         clobbers_hash: 202u64,
         operand_count: 2u64,
-        op0: fl_store_inst.op0,
-        op1: fl_store_inst.op1,
+        op0: fl_store_instruction.op0,
+        op1: fl_store_instruction.op1,
         ..
     };
-    let fl_block_mixed: [|fc|::TransportBlockInst; 5] = [
-        fl_store_inst,
-        overwrite_inst,
-        save_inst,
-        fl_load_inst,
-        call_inst
+    let fl_block_mixed: [|foreign_calls|::TransportBlockInst; 5] = [
+        fl_store_instruction,
+        overwrite_instruction,
+        save_instruction,
+        fl_load_instruction,
+        call_instruction
     ];
-    assert_true(!|fc|::validate_save_position(@vregs_fl[..], 4u64, @slots[..], 1u64, @fl_block_mixed[..], 5u64, 4u64, 77u64, fl_rows).found);
+    assert_true(!|foreign_calls|::validate_save_position(@virtual_registers_fl[..], 4u64, @slots[..], 1u64, @fl_block_mixed[..], 5u64, 4u64, 77u64, fl_rows).found);
 }
 
 public machine test_call_plans_fail_closed_guards()
@@ -1147,14 +1261,17 @@ public machine test_call_plans_fail_closed_guards()
     // 1. foreign_calls: derive_floating_control_plan enforces save_position < call_position < restore_position
     //    and block_inst_ids[call_position] == call_inst_id.
     let block_ids: [u64; 4] = [10u64, 20u64, 30u64, 40u64];
-    let fc_homes: [|fc|::BoundaryLocalSlot; 1] = [|fc|::BoundaryLocalSlot { is_boundary: true, operation: 7u64, byte_size: 8u64, alignment: 8u64 }];
-    let fc_places: [|fc|::FrameLocalPlacement; 1] = [|fc|::FrameLocalPlacement { is_boundary: true, operation: 7u64, size_bytes: 8u64, alignment_bytes: 8u64, frame_offset_bytes: 16u64 }];
-    let fc_frame: |fc|::FrameGeometrySummary = |fc|::FrameGeometrySummary { frame_size_bytes: 64u64, .. };
-    mutable spans: [|fc|::SpanObligationRecord; 2] = [|fc|::empty_span_obligation(), |fc|::empty_span_obligation()];
+    let fc_homes: [|foreign_calls|::BoundaryLocalSlot; 1] = [|foreign_calls|::BoundaryLocalSlot { is_boundary: true, operation: 7u64, byte_size: 8u64, alignment: 8u64 }];
+    let fc_places: [|foreign_calls|::FrameLocalPlacement; 1] = [|foreign_calls|::FrameLocalPlacement { is_boundary: true, operation: 7u64, size_bytes: 8u64, alignment_bytes: 8u64, frame_offset_bytes: 16u64 }];
+    let fc_frame: |foreign_calls|::FrameGeometrySummary = |foreign_calls|::FrameGeometrySummary { frame_size_bytes: 64u64, .. };
+    mutable spans: [|foreign_calls|::SpanObligationRecord; 2] = [
+        |foreign_calls|::empty_span_obligation(),
+        |foreign_calls|::empty_span_obligation()
+    ];
     mutable seq: [u64; 4];
 
     // save_position == call_position refused.
-    let bad_save: |fc|::FloatingControlRequest = |fc|::FloatingControlRequest {
+    let bad_save: |foreign_calls|::FloatingControlRequest = |foreign_calls|::FloatingControlRequest {
         operation: 7u64,
         call_inst_id: 20u64,
         call_position: 1u64,
@@ -1165,7 +1282,7 @@ public machine test_call_plans_fail_closed_guards()
         has_restore_position: true,
         has_save_position: true
     };
-    assert_true(|fc|::derive_floating_control_plan(
+    assert_true(|foreign_calls|::derive_floating_control_plan(
         bad_save,
         fc_frame,
         @block_ids[..],
@@ -1178,10 +1295,10 @@ public machine test_call_plans_fail_closed_guards()
         0u64,
         @mutable seq[..],
         0u64
-    ).error_code == |fc|::FC_ERR_INVALID_SAVE_ENVELOPE);
+    ).error_code == |foreign_calls|::FC_ERR_INVALID_SAVE_ENVELOPE);
 
     // restore_position == call_position refused.
-    let bad_restore: |fc|::FloatingControlRequest = |fc|::FloatingControlRequest {
+    let bad_restore: |foreign_calls|::FloatingControlRequest = |foreign_calls|::FloatingControlRequest {
         operation: 7u64,
         call_inst_id: 20u64,
         call_position: 1u64,
@@ -1192,7 +1309,7 @@ public machine test_call_plans_fail_closed_guards()
         has_save_position: true,
         ..
     };
-    assert_true(|fc|::derive_floating_control_plan(
+    assert_true(|foreign_calls|::derive_floating_control_plan(
         bad_restore,
         fc_frame,
         @block_ids[..],
@@ -1205,10 +1322,10 @@ public machine test_call_plans_fail_closed_guards()
         0u64,
         @mutable seq[..],
         0u64
-    ).error_code == |fc|::FC_ERR_RESTORE_OUTSIDE_BLOCK);
+    ).error_code == |foreign_calls|::FC_ERR_RESTORE_OUTSIDE_BLOCK);
 
     // Mismatched call_inst_id at call_position refused.
-    let bad_call_id: |fc|::FloatingControlRequest = |fc|::FloatingControlRequest {
+    let bad_call_id: |foreign_calls|::FloatingControlRequest = |foreign_calls|::FloatingControlRequest {
         operation: 7u64,
         call_inst_id: 999u64,
         call_position: 1u64,
@@ -1219,7 +1336,7 @@ public machine test_call_plans_fail_closed_guards()
         has_save_position: true,
         ..
     };
-    assert_true(|fc|::derive_floating_control_plan(
+    assert_true(|foreign_calls|::derive_floating_control_plan(
         bad_call_id,
         fc_frame,
         @block_ids[..],
@@ -1232,51 +1349,51 @@ public machine test_call_plans_fail_closed_guards()
         0u64,
         @mutable seq[..],
         0u64
-    ).error_code == |fc|::FC_ERR_RESTORE_OUTSIDE_BLOCK);
+    ).error_code == |foreign_calls|::FC_ERR_RESTORE_OUTSIDE_BLOCK);
 
     // Zero-size LOC_STACK argument rejected.
-    let zero_stack_arg: |fc|::ScalarArgSpec = |fc|::ScalarArgSpec {
+    let zero_stack_argument: |foreign_calls|::ScalarArgSpec = |foreign_calls|::ScalarArgSpec {
         invocation_site: 1u64,
         source_value: 1u64,
-        location_kind: |fc|::LOC_STACK,
+        location_kind: |foreign_calls|::LOC_STACK,
         ..
     };
-    let dummy_ops: [|fc|::CallOperandMeta; 1] = [|fc|::CallOperandMeta { operand_slot: 0u64, virtual_register: 0u64, fixed_view_matches: false }];
-    let dummy_vregs: [|fc|::ArgVirtualRegMeta; 1] = [|fc|::ArgVirtualRegMeta { origin_kind: 0u64, origin_inst_id: 0u64, origin_source_value: 0u64 }];
-    let dummy_out: [|fc|::OutgoingArgSlotMeta; 1] = [|fc|::OutgoingArgSlotMeta { invocation_site: 1u64, argument_index: 0u64, is_argument_role: true, abi_stack_byte_offset: 0u64, byte_size: 0u64, alignment: 0u64 }];
-    let dummy_insts: [|fc|::ArgBlockInst; 1] = [|fc|::ArgBlockInst { id: 1u64, kind: 0u64, outgoing_invocation_site: 0u64, outgoing_argument_index: 0u64, byte_offset: 0u64, byte_size: 0u64, single_prov_value: 0u64, op0_vreg: 0u64, op1_vreg: 0u64, outgoing_is_argument_role: false, invocation_prov_matches: false, single_prov_value_matches: false, has_op0: false, has_op1: false, rematerializes_expected_arg: false }];
-    mutable arg_ids: [u64; 2];
-    assert_true(!|fc|::derive_scalar_argument_span(
-        zero_stack_arg,
-        @dummy_ops[..],
+    let dummy_operands: [|foreign_calls|::CallOperandMeta; 1] = [|foreign_calls|::CallOperandMeta { operand_slot: 0u64, virtual_register: 0u64, fixed_view_matches: false }];
+    let dummy_virtual_registers: [|foreign_calls|::ArgVirtualRegMeta; 1] = [|foreign_calls|::ArgVirtualRegMeta { origin_kind: 0u64, origin_inst_id: 0u64, origin_source_value: 0u64 }];
+    let dummy_output: [|foreign_calls|::OutgoingArgSlotMeta; 1] = [|foreign_calls|::OutgoingArgSlotMeta { invocation_site: 1u64, argument_index: 0u64, is_argument_role: true, abi_stack_byte_offset: 0u64, byte_size: 0u64, alignment: 0u64 }];
+    let dummy_instructions: [|foreign_calls|::ArgBlockInst; 1] = [|foreign_calls|::ArgBlockInst { id: 1u64, kind: 0u64, outgoing_invocation_site: 0u64, outgoing_argument_index: 0u64, byte_offset: 0u64, byte_size: 0u64, single_prov_value: 0u64, op0_vreg: 0u64, op1_vreg: 0u64, outgoing_is_argument_role: false, invocation_prov_matches: false, single_prov_value_matches: false, has_op0: false, has_op1: false, rematerializes_expected_arg: false }];
+    mutable argument_ids: [u64; 2];
+    assert_true(!|foreign_calls|::derive_scalar_argument_span(
+        zero_stack_argument,
+        @dummy_operands[..],
         1u64,
-        @dummy_vregs[..],
+        @dummy_virtual_registers[..],
         1u64,
-        @dummy_out[..],
+        @dummy_output[..],
         1u64,
-        @dummy_insts[..],
+        @dummy_instructions[..],
         1u64,
-        @mutable arg_ids[..]
+        @mutable argument_ids[..]
     ).valid);
 
     // validate_save_position rejects call_position == block_len.
-    let save_only_block: [|fc|::TransportBlockInst; 1] = [|fc|::TransportBlockInst { id: 1u64, kind: |fc|::RT_KIND_SAVE_FLOAT_CTRL, constraint_key: 0u64, slot_spill_register: 0u64, slot_boundary_operation: 7u64, byte_offset: 0u64, writes_spill_slot: false, prov_op_count: 1u64, prov_first_op: 7u64, prov_edges_empty: true, prov_obligations_empty: true, prov_work_empty: true, prov_values_empty: true, implicit_uses_empty: true, implicit_uses_hash: 0u64, implicit_defs_empty: true, clobbers_empty: true, clobbers_hash: 0u64, has_memory_access: false, operand_count: 0u64, op0: |fc|::empty_transport_operand(), op1: |fc|::empty_transport_operand() }];
-    let empty_tv: [|fc|::TransportVReg; 1] = [|fc|::TransportVReg { id: 0u64, reg_class: 0u64, scalar_kind: 0u8, scalar_width_bits: 0u64, definition_site: 0u64, has_entry_fixed_view: false, origin_kind: 0u8, origin_inst_id: 0u64, origin_operand: 0u64, origin_source_value: 0u64, origin_place: 0u64, origin_byte_offset: 0u64 }];
-    let empty_ss: [|fc|::SpillSlotRecord; 1] = [|fc|::SpillSlotRecord { spill_register: 0u64, byte_size: 8u64, alignment: 8u64 }];
-    let empty_rows: |fc|::SpillRows = |fc|::SpillRows {
-        word: |fc|::empty_spill_row_spec(),
-        float_load: |fc|::empty_spill_row_spec(),
-        float_store: |fc|::empty_spill_row_spec()
+    let save_only_block: [|foreign_calls|::TransportBlockInst; 1] = [|foreign_calls|::TransportBlockInst { id: 1u64, kind: |foreign_calls|::RT_KIND_SAVE_FLOAT_CTRL, constraint_key: 0u64, slot_spill_register: 0u64, slot_boundary_operation: 7u64, byte_offset: 0u64, writes_spill_slot: false, prov_op_count: 1u64, prov_first_op: 7u64, prov_edges_empty: true, prov_obligations_empty: true, prov_work_empty: true, prov_values_empty: true, implicit_uses_empty: true, implicit_uses_hash: 0u64, implicit_defs_empty: true, clobbers_empty: true, clobbers_hash: 0u64, has_memory_access: false, operand_count: 0u64, op0: |foreign_calls|::empty_transport_operand(), op1: |foreign_calls|::empty_transport_operand() }];
+    let empty_tv: [|foreign_calls|::TransportVReg; 1] = [|foreign_calls|::TransportVReg { id: 0u64, reg_class: 0u64, scalar_kind: 0u8, scalar_width_bits: 0u64, definition_site: 0u64, has_entry_fixed_view: false, origin_kind: 0u8, origin_inst_id: 0u64, origin_operand: 0u64, origin_source_value: 0u64, origin_place: 0u64, origin_byte_offset: 0u64 }];
+    let empty_ss: [|foreign_calls|::SpillSlotRecord; 1] = [|foreign_calls|::SpillSlotRecord { spill_register: 0u64, byte_size: 8u64, alignment: 8u64 }];
+    let empty_rows: |foreign_calls|::SpillRows = |foreign_calls|::SpillRows {
+        word: |foreign_calls|::empty_spill_row_spec(),
+        float_load: |foreign_calls|::empty_spill_row_spec(),
+        float_store: |foreign_calls|::empty_spill_row_spec()
     };
-    assert_true(!|fc|::validate_save_position(@empty_tv[..], 0u64, @empty_ss[..], 0u64, @save_only_block[..], 1u64, 1u64, 7u64, empty_rows).found);
+    assert_true(!|foreign_calls|::validate_save_position(@empty_tv[..], 0u64, @empty_ss[..], 0u64, @save_only_block[..], 1u64, 1u64, 7u64, empty_rows).found);
 
     // 2. internal_calls: unknown arg.access on path view, unknown origin_kind, and unknown param descriptor_access refused.
-    let bad_path_arg: |ic|::ViewArgumentSpec = |ic|::ViewArgumentSpec {
+    let bad_path_argument: |internal_calls|::ViewArgumentSpec = |internal_calls|::ViewArgumentSpec {
         place: 1u64,
         root_structural_type: 2u64,
         structural_type: 2u64,
         access: 99u64,
-        carrier_kind: |ic|::CARRIER_BORROWED_VIEW,
+        carrier_kind: |internal_calls|::CARRIER_BORROWED_VIEW,
         shape_byte_size: 16u64,
         shape_alignment: 8u64,
         has_path: true,
@@ -1284,12 +1401,12 @@ public machine test_call_plans_fail_closed_guards()
         referent_unchanged: true,
         ..
     };
-    let ok_path_arg: |ic|::ViewArgumentSpec = |ic|::ViewArgumentSpec {
+    let ok_path_argument: |internal_calls|::ViewArgumentSpec = |internal_calls|::ViewArgumentSpec {
         place: 1u64,
         root_structural_type: 2u64,
         structural_type: 2u64,
-        access: |ic|::ACCESS_SHARED_BORROW,
-        carrier_kind: |ic|::CARRIER_BORROWED_VIEW,
+        access: |internal_calls|::ACCESS_SHARED_BORROW,
+        carrier_kind: |internal_calls|::CARRIER_BORROWED_VIEW,
         shape_byte_size: 16u64,
         shape_alignment: 8u64,
         has_path: true,
@@ -1297,14 +1414,14 @@ public machine test_call_plans_fail_closed_guards()
         referent_unchanged: true,
         ..
     };
-    let lv_slots: [|ic|::LocalViewSlotMeta; 1] = [|ic|::LocalViewSlotMeta { slot_id: 5u64, byte_size: 16u64, alignment: 8u64 }];
-    let fv_slots: [|ic|::LocalViewFrameSlot; 1] = [|ic|::LocalViewFrameSlot { slot_id: 5u64, size_bytes: 16u64, alignment_bytes: 8u64, frame_offset_bytes: 0u64 }];
-    let bad_origin_acc: [|ic|::ViewMemoryAccessMeta; 1] = [|ic|::ViewMemoryAccessMeta { origin_kind: 99u64, origin_id: 1u64, place: 1u64, is_address_local: true, slot_id: 5u64, byte_offset: 0u64, byte_count: 16u64, instruction_id: 10u64 }];
-    let lv_insts: [|ic|::ViewFrameAddrInst; 1] = [|ic|::ViewFrameAddrInst { id: 10u64, slot_id: 5u64, byte_offset: 0u64, is_local_frame_address: true, last_prov_op_matches: true, prov_is_empty: true, belongs_to_owner_block: true }];
-    assert_true(|ic|::validate_local_view_location(
-        bad_path_arg,
+    let lv_slots: [|internal_calls|::LocalViewSlotMeta; 1] = [|internal_calls|::LocalViewSlotMeta { slot_id: 5u64, byte_size: 16u64, alignment: 8u64 }];
+    let fv_slots: [|internal_calls|::LocalViewFrameSlot; 1] = [|internal_calls|::LocalViewFrameSlot { slot_id: 5u64, size_bytes: 16u64, alignment_bytes: 8u64, frame_offset_bytes: 0u64 }];
+    let bad_origin_acc: [|internal_calls|::ViewMemoryAccessMeta; 1] = [|internal_calls|::ViewMemoryAccessMeta { origin_kind: 99u64, origin_id: 1u64, place: 1u64, is_address_local: true, slot_id: 5u64, byte_offset: 0u64, byte_count: 16u64, instruction_id: 10u64 }];
+    let lv_instructions: [|internal_calls|::ViewFrameAddrInst; 1] = [|internal_calls|::ViewFrameAddrInst { id: 10u64, slot_id: 5u64, byte_offset: 0u64, is_local_frame_address: true, last_prov_op_matches: true, prov_is_empty: true, belongs_to_owner_block: true }];
+    assert_true(|internal_calls|::validate_local_view_location(
+        bad_path_argument,
         5u64,
-        |ic|::ORIGIN_BLOCK,
+        |internal_calls|::ORIGIN_BLOCK,
         1u64,
         64u64,
         0u64,
@@ -1314,11 +1431,11 @@ public machine test_call_plans_fail_closed_guards()
         1u64,
         @bad_origin_acc[..],
         1u64,
-        @lv_insts[..],
+        @lv_instructions[..],
         1u64
-    ).error_code == |ic|::IC_ERR_LOCAL_VIEW_CARRIER);
-    assert_true(|ic|::validate_local_view_location(
-        ok_path_arg,
+    ).error_code == |internal_calls|::IC_ERR_LOCAL_VIEW_CARRIER);
+    assert_true(|internal_calls|::validate_local_view_location(
+        ok_path_argument,
         5u64,
         99u64,
         1u64,
@@ -1330,65 +1447,65 @@ public machine test_call_plans_fail_closed_guards()
         1u64,
         @bad_origin_acc[..],
         1u64,
-        @lv_insts[..],
+        @lv_instructions[..],
         1u64
-    ).error_code == |ic|::IC_ERR_LOCAL_VIEW_INST);
-    let owned_arg: |ic|::ViewArgumentSpec = |ic|::ViewArgumentSpec {
+    ).error_code == |internal_calls|::IC_ERR_LOCAL_VIEW_INST);
+    let owned_argument: |internal_calls|::ViewArgumentSpec = |internal_calls|::ViewArgumentSpec {
         place: 1u64,
         root_structural_type: 2u64,
         structural_type: 2u64,
-        access: |ic|::ACCESS_OWNED,
-        carrier_kind: |ic|::CARRIER_BORROWED_VIEW,
+        access: |internal_calls|::ACCESS_OWNED,
+        carrier_kind: |internal_calls|::CARRIER_BORROWED_VIEW,
         shape_byte_size: 16u64,
         shape_alignment: 8u64,
         referent_unchanged: true,
         ..
     };
-    let bad_param_desc: |ic|::BlockParamViewSpec = |ic|::BlockParamViewSpec {
+    let bad_parameter_descriptor: |internal_calls|::BlockParamViewSpec = |internal_calls|::BlockParamViewSpec {
         place: 1u64,
         structural_type: 2u64,
-        param_access: |ic|::ACCESS_OWNED,
+        param_access: |internal_calls|::ACCESS_OWNED,
         descriptor_access: 99u64,
         owned_transfer_matches: true,
         qualifications_empty: true
     };
-    assert_true(|ic|::validate_block_view_parameter(bad_param_desc, owned_arg) == |ic|::IC_ERR_BLOCK_VIEW_MISMATCH);
+    assert_true(|internal_calls|::validate_block_view_parameter(bad_parameter_descriptor, owned_argument) == |internal_calls|::IC_ERR_BLOCK_VIEW_MISMATCH);
 
     // 3. primitive_locals: duplicate place_id/type_id/inst_id/vreg_id and non-power-of-two size (3u8) refused.
-    let pl_spec: |pl|::EstablishmentSpec = |pl|::EstablishmentSpec {
+    let pl_spec: |primitive_locals|::EstablishmentSpec = |primitive_locals|::EstablishmentSpec {
         operation: 10u64,
         place_id: 20u64,
         structural_type: 30u64,
-        multiplicity: |pl|::MULT_UNRESTRICTED,
-        scalar_kind: |pl|::SCALAR_KIND_INTEGER,
+        multiplicity: |primitive_locals|::MULT_UNRESTRICTED,
+        scalar_kind: |primitive_locals|::SCALAR_KIND_INTEGER,
         integer_bits: 32u16,
         scalar_tag: 40u64,
         source_value: 50u64,
         ..
     };
-    let dup_places: [|pl|::StructuralPlaceRow; 2] = [
-        |pl|::StructuralPlaceRow {
+    let dup_places: [|primitive_locals|::StructuralPlaceRow; 2] = [
+        |primitive_locals|::StructuralPlaceRow {
             place_id: 20u64,
             is_op_result: true,
             producer_op: 10u64,
             structural_type: 30u64
         },
-        |pl|::StructuralPlaceRow {
+        |primitive_locals|::StructuralPlaceRow {
             place_id: 20u64,
             producer_op: 99u64,
             structural_type: 99u64,
             ..
         }
     ];
-    let ok_places: [|pl|::StructuralPlaceRow; 1] = [dup_places[0u64]];
-    let dup_types: [|pl|::StructuralTypeRow; 2] = [
-        |pl|::StructuralTypeRow { type_id: 30u64, is_primitive_scalar: true, scalar_tag: 40u64 },
-        |pl|::StructuralTypeRow { type_id: 30u64, scalar_tag: 99u64, .. }
+    let ok_places: [|primitive_locals|::StructuralPlaceRow; 1] = [dup_places[0u64]];
+    let dup_types: [|primitive_locals|::StructuralTypeRow; 2] = [
+        |primitive_locals|::StructuralTypeRow { type_id: 30u64, is_primitive_scalar: true, scalar_tag: 40u64 },
+        |primitive_locals|::StructuralTypeRow { type_id: 30u64, scalar_tag: 99u64, .. }
     ];
-    let ok_types: [|pl|::StructuralTypeRow; 1] = [dup_types[0u64]];
-    let pl_slots: [|pl|::LocalSlotRow; 1] = [|pl|::LocalSlotRow { operation: 10u64, place_id: 20u64, byte_size: 4u32, alignment: 4u16, is_structural: true }];
-    let pl_accs: [|pl|::MemoryAccessRow; 2] = [
-        |pl|::MemoryAccessRow {
+    let ok_types: [|primitive_locals|::StructuralTypeRow; 1] = [dup_types[0u64]];
+    let pl_slots: [|primitive_locals|::LocalSlotRow; 1] = [|primitive_locals|::LocalSlotRow { operation: 10u64, place_id: 20u64, byte_size: 4u32, alignment: 4u16, is_structural: true }];
+    let pl_accs: [|primitive_locals|::MemoryAccessRow; 2] = [
+        |primitive_locals|::MemoryAccessRow {
             operation: 10u64,
             place_id: 20u64,
             slot_operation: 10u64,
@@ -1396,119 +1513,119 @@ public machine test_call_plans_fail_closed_guards()
             byte_count: 4u32,
             instruction_id: 1u32,
             is_op_origin: true,
-            role: |pl|::ROLE_ADDRESS_LOCAL,
+            role: |primitive_locals|::ROLE_ADDRESS_LOCAL,
             ..
         },
-        |pl|::MemoryAccessRow {
+        |primitive_locals|::MemoryAccessRow {
             operation: 10u64,
             place_id: 20u64,
             byte_count: 4u32,
             instruction_id: 2u32,
             is_op_origin: true,
-            role: |pl|::ROLE_WRITE_PLACE,
+            role: |primitive_locals|::ROLE_WRITE_PLACE,
             ..
         }
     ];
-    let dup_pl_insts: [|pl|::BlockInstRow; 3] = [
-        |pl|::BlockInstRow {
+    let dup_pl_instructions: [|primitive_locals|::BlockInstRow; 3] = [
+        |primitive_locals|::BlockInstRow {
             slot_operation: 10u64,
             slot_place: 20u64,
             last_op: 10u64,
             instruction_id: 1u32,
             op0_vreg: 100u32,
-            kind: |pl|::INST_KIND_FRAME_ADDRESS,
+            kind: |primitive_locals|::INST_KIND_FRAME_ADDRESS,
             operand_count: 1u8,
             has_last_op: true,
             ..
         },
-        |pl|::BlockInstRow {
+        |primitive_locals|::BlockInstRow {
             last_op: 10u64,
             instruction_id: 2u32,
             op0_vreg: 100u32,
             op1_vreg: 101u32,
-            kind: |pl|::INST_KIND_STORE,
+            kind: |primitive_locals|::INST_KIND_STORE,
             byte_size: 4u8,
             operand_count: 2u8,
             has_last_op: true,
             contains_source_value: true,
             ..
         },
-        |pl|::BlockInstRow {
+        |primitive_locals|::BlockInstRow {
             slot_operation: 10u64,
             slot_place: 20u64,
             last_op: 10u64,
             instruction_id: 1u32,
             op0_vreg: 100u32,
-            kind: |pl|::INST_KIND_FRAME_ADDRESS,
+            kind: |primitive_locals|::INST_KIND_FRAME_ADDRESS,
             operand_count: 1u8,
             has_last_op: true,
             ..
         }
     ];
-    let ok_pl_insts: [|pl|::BlockInstRow; 2] = [dup_pl_insts[0u64], dup_pl_insts[1u64]];
-    let dup_pl_vregs: [|pl|::VregRow; 3] = [
-        |pl|::VregRow {
+    let ok_pl_instructions: [|primitive_locals|::BlockInstRow; 2] = [dup_pl_instructions[0u64], dup_pl_instructions[1u64]];
+    let dup_pl_virtual_registers: [|primitive_locals|::VregRow; 3] = [
+        |primitive_locals|::VregRow {
             abi_place: 20u64,
             vreg_id: 100u32,
             abi_instruction_id: 1u32,
-            origin_kind: |pl|::VREG_ORIGIN_ABI_TRANSPORT,
+            origin_kind: |primitive_locals|::VREG_ORIGIN_ABI_TRANSPORT,
             ..
         },
-        |pl|::VregRow {
+        |primitive_locals|::VregRow {
             scalar_tag: 40u64,
             source_value: 50u64,
             vreg_id: 101u32,
-            origin_kind: |pl|::VREG_ORIGIN_VALUE_PRODUCER,
+            origin_kind: |primitive_locals|::VREG_ORIGIN_VALUE_PRODUCER,
             ..
         },
-        |pl|::VregRow {
+        |primitive_locals|::VregRow {
             abi_place: 20u64,
             vreg_id: 101u32,
-            origin_kind: |pl|::VREG_ORIGIN_OTHER,
+            origin_kind: |primitive_locals|::VREG_ORIGIN_OTHER,
             ..
         }
     ];
-    assert_true(|pl|::validate_primitive_local_establishment(
+    assert_true(|primitive_locals|::validate_primitive_local_establishment(
         pl_spec,
         @dup_places[..],
         @ok_types[..],
         @pl_slots[..],
         @pl_accs[..],
-        @ok_pl_insts[..],
-        @dup_pl_vregs[0u64..2u64]
-    ).error == |pl|::PL_ERR_PLACE_OR_TYPE_NOT_UNIQUE);
-    assert_true(|pl|::validate_primitive_local_establishment(
+        @ok_pl_instructions[..],
+        @dup_pl_virtual_registers[0u64..2u64]
+    ).error == |primitive_locals|::PL_ERR_PLACE_OR_TYPE_NOT_UNIQUE);
+    assert_true(|primitive_locals|::validate_primitive_local_establishment(
         pl_spec,
         @ok_places[..],
         @dup_types[..],
         @pl_slots[..],
         @pl_accs[..],
-        @ok_pl_insts[..],
-        @dup_pl_vregs[0u64..2u64]
-    ).error == |pl|::PL_ERR_PLACE_OR_TYPE_NOT_UNIQUE);
-    assert_true(|pl|::validate_primitive_local_establishment(
+        @ok_pl_instructions[..],
+        @dup_pl_virtual_registers[0u64..2u64]
+    ).error == |primitive_locals|::PL_ERR_PLACE_OR_TYPE_NOT_UNIQUE);
+    assert_true(|primitive_locals|::validate_primitive_local_establishment(
         pl_spec,
         @ok_places[..],
         @ok_types[..],
         @pl_slots[..],
         @pl_accs[..],
-        @dup_pl_insts[..],
-        @dup_pl_vregs[0u64..2u64]
-    ).error == |pl|::PL_ERR_INSTRUCTION_PAIR_INVALID);
-    assert_true(|pl|::validate_primitive_local_establishment(
+        @dup_pl_instructions[..],
+        @dup_pl_virtual_registers[0u64..2u64]
+    ).error == |primitive_locals|::PL_ERR_INSTRUCTION_PAIR_INVALID);
+    assert_true(|primitive_locals|::validate_primitive_local_establishment(
         pl_spec,
         @ok_places[..],
         @ok_types[..],
         @pl_slots[..],
         @pl_accs[..],
-        @ok_pl_insts[..],
-        @dup_pl_vregs[..]
-    ).error == |pl|::PL_ERR_INSTRUCTION_PAIR_INVALID);
-    let bad_size_homes: [|pl|::FrameSlotRow; 1] = [|pl|::FrameSlotRow { operation: 10u64, place_id: 20u64, frame_offset_bytes: 0u64, size_bytes: 3u32, alignment_bytes: 3u16, is_structural: true }];
-    assert_true(|pl|::validate_primitive_local_frame_location(@bad_size_homes[..], 64u64, 0u64, 10u64, 20u64, 3u8).error == |pl|::PL_ERR_FRAME_SLOT_INVALID);
+        @ok_pl_instructions[..],
+        @dup_pl_virtual_registers[..]
+    ).error == |primitive_locals|::PL_ERR_INSTRUCTION_PAIR_INVALID);
+    let bad_size_homes: [|primitive_locals|::FrameSlotRow; 1] = [|primitive_locals|::FrameSlotRow { operation: 10u64, place_id: 20u64, frame_offset_bytes: 0u64, size_bytes: 3u32, alignment_bytes: 3u16, is_structural: true }];
+    assert_true(|primitive_locals|::validate_primitive_local_frame_location(@bad_size_homes[..], 64u64, 0u64, 10u64, 20u64, 3u8).error == |primitive_locals|::PL_ERR_FRAME_SLOT_INVALID);
 
     // 4. descriptor_input: duplicate call_instruction_id and duplicate materialize instruction_id refused.
-    let di_spec: |di|::DescriptorGuardSpec = |di|::DescriptorGuardSpec {
+    let di_spec: |descriptor_input|::DescriptorGuardSpec = |descriptor_input|::DescriptorGuardSpec {
         operation: 5u64,
         count_type_tag: 64u64,
         max_bytes: 128u64,
@@ -1517,47 +1634,47 @@ public machine test_call_plans_fail_closed_guards()
         has_operation: true,
         ..
     };
-    let di_args: [u64; 1] = [77u64];
-    let di_vregs: [|di|::DescriptorVreg; 4] = [
-        |di|::DescriptorVreg {
+    let di_arguments: [u64; 1] = [77u64];
+    let di_virtual_registers: [|descriptor_input|::DescriptorVreg; 4] = [
+        |descriptor_input|::DescriptorVreg {
             scalar_type_tag: 64u64,
             scratch_instruction_id: 10u32,
-            origin_kind: |di|::DI_VREG_INST_SCRATCH,
+            origin_kind: |descriptor_input|::DI_VREG_INST_SCRATCH,
             ..
         },
-        |di|::DescriptorVreg {
+        |descriptor_input|::DescriptorVreg {
             scalar_type_tag: 64u64,
             source_value: 77u64,
-            origin_kind: |di|::DI_VREG_VALUE_PRODUCER,
+            origin_kind: |descriptor_input|::DI_VREG_VALUE_PRODUCER,
             ..
         },
-        |di|::DescriptorVreg {
+        |descriptor_input|::DescriptorVreg {
             scalar_type_tag: 64u64,
             scratch_instruction_id: 20u32,
             scratch_operand: 2u16,
-            origin_kind: |di|::DI_VREG_INST_SCRATCH,
+            origin_kind: |descriptor_input|::DI_VREG_INST_SCRATCH,
             ..
         },
-        |di|::DescriptorVreg {
+        |descriptor_input|::DescriptorVreg {
             scalar_type_tag: 64u64,
             scratch_instruction_id: 20u32,
             scratch_operand: 3u16,
-            origin_kind: |di|::DI_VREG_INST_SCRATCH,
+            origin_kind: |descriptor_input|::DI_VREG_INST_SCRATCH,
             ..
         }
     ];
-    let di_mat: |di|::DescriptorBlockInst = |di|::DescriptorBlockInst {
+    let di_mat: |descriptor_input|::DescriptorBlockInst = |descriptor_input|::DescriptorBlockInst {
         materialize_value: 128u64,
         op_id: 5u64,
         value_id: 77u64,
         instruction_id: 10u32,
-        kind: |di|::DI_INST_MATERIALIZE_U64,
+        kind: |descriptor_input|::DI_INST_MATERIALIZE_U64,
         single_op: true,
         single_value: true,
         operand_count: 1u8,
         ..
     };
-    let di_guard: |di|::DescriptorBlockInst = |di|::DescriptorBlockInst {
+    let di_guard: |descriptor_input|::DescriptorBlockInst = |descriptor_input|::DescriptorBlockInst {
         carrier_type_tag: 64u64,
         op_id: 5u64,
         value_id: 77u64,
@@ -1565,35 +1682,35 @@ public machine test_call_plans_fail_closed_guards()
         op1_vreg: 1u32,
         op2_vreg: 2u32,
         op3_vreg: 3u32,
-        kind: |di|::DI_INST_TRAPPING_SUB,
+        kind: |descriptor_input|::DI_INST_TRAPPING_SUB,
         single_op: true,
         single_value: true,
         operand_count: 4u8,
         ..
     };
-    let di_call: |di|::DescriptorBlockInst = |di|::DescriptorBlockInst {
+    let di_call: |descriptor_input|::DescriptorBlockInst = |descriptor_input|::DescriptorBlockInst {
         op_id: 5u64,
         instruction_id: 30u32,
-        kind: |di|::DI_INST_OTHER,
+        kind: |descriptor_input|::DI_INST_OTHER,
         ..
     };
-    let dup_call_block: [|di|::DescriptorBlockInst; 4] = [di_mat, di_guard, di_call, di_call];
-    assert_true(|di|::validate_descriptor_input_guard(di_spec, @di_args[..], @dup_call_block[..], @di_vregs[..]) == |di|::DI_ERR_NO_CALL_POS);
-    let dup_mat_block: [|di|::DescriptorBlockInst; 4] = [di_mat, di_mat, di_guard, di_call];
-    assert_true(|di|::validate_descriptor_input_guard(di_spec, @di_args[..], @dup_mat_block[..], @di_vregs[..]) == |di|::DI_ERR_BAD_BOUND_OR_MAT);
+    let dup_call_block: [|descriptor_input|::DescriptorBlockInst; 4] = [di_mat, di_guard, di_call, di_call];
+    assert_true(|descriptor_input|::validate_descriptor_input_guard(di_spec, @di_arguments[..], @dup_call_block[..], @di_virtual_registers[..]) == |descriptor_input|::DI_ERR_NO_CALL_POS);
+    let dup_mat_block: [|descriptor_input|::DescriptorBlockInst; 4] = [di_mat, di_mat, di_guard, di_call];
+    assert_true(|descriptor_input|::validate_descriptor_input_guard(di_spec, @di_arguments[..], @dup_mat_block[..], @di_virtual_registers[..]) == |descriptor_input|::DI_ERR_BAD_BOUND_OR_MAT);
 
     // 5. foreign_calls: duplicate spill_register rows, duplicate outgoing address insts,
     //    duplicate TransportVReg IDs, and duplicate spill-address instruction IDs fail closed.
-    let dup_word_slots: [|fc|::SpillSlotRecord; 2] = [
-        |fc|::SpillSlotRecord { spill_register: 0u64, byte_size: 8u64, alignment: 8u64 },
-        |fc|::SpillSlotRecord { spill_register: 0u64, byte_size: 16u64, alignment: 16u64 }
+    let dup_word_slots: [|foreign_calls|::SpillSlotRecord; 2] = [
+        |foreign_calls|::SpillSlotRecord { spill_register: 0u64, byte_size: 8u64, alignment: 8u64 },
+        |foreign_calls|::SpillSlotRecord { spill_register: 0u64, byte_size: 16u64, alignment: 16u64 }
     ];
-    assert_true(!|fc|::find_word_spill_slot(@dup_word_slots[..], 2u64, 0u64, 0u64));
-    assert_true(|fc|::find_word_spill_slot(@dup_word_slots[..], 1u64, 0u64, 0u64));
+    assert_true(!|foreign_calls|::find_word_spill_slot(@dup_word_slots[..], 2u64, 0u64, 0u64));
+    assert_true(|foreign_calls|::find_word_spill_slot(@dup_word_slots[..], 1u64, 0u64, 0u64));
 
-    let dup_arg_addr: |fc|::ArgBlockInst = |fc|::ArgBlockInst {
+    let dup_argument_address: |foreign_calls|::ArgBlockInst = |foreign_calls|::ArgBlockInst {
         id: 1u64,
-        kind: |fc|::INST_FRAME_ADDR_OUTGOING,
+        kind: |foreign_calls|::INST_FRAME_ADDR_OUTGOING,
         outgoing_invocation_site: 9u64,
         outgoing_argument_index: 1u64,
         outgoing_is_argument_role: true,
@@ -1604,9 +1721,9 @@ public machine test_call_plans_fail_closed_guards()
         has_op0: true,
         ..
     };
-    let dup_arg_store: |fc|::ArgBlockInst = |fc|::ArgBlockInst {
+    let dup_argument_store: |foreign_calls|::ArgBlockInst = |foreign_calls|::ArgBlockInst {
         id: 2u64,
-        kind: |fc|::INST_STORE,
+        kind: |foreign_calls|::INST_STORE,
         byte_size: 8u64,
         invocation_prov_matches: true,
         single_prov_value_matches: true,
@@ -1614,78 +1731,78 @@ public machine test_call_plans_fail_closed_guards()
         has_op0: true,
         ..
     };
-    let dup_addr_block: [|fc|::ArgBlockInst; 3] = [dup_arg_addr, dup_arg_store, dup_arg_addr];
-    let fc_call_ops: [|fc|::CallOperandMeta; 1] = [|fc|::CallOperandMeta { operand_slot: 0u64, virtual_register: 0u64, fixed_view_matches: true }];
-    let fc_arg_vregs: [|fc|::ArgVirtualRegMeta; 1] = [|fc|::ArgVirtualRegMeta { origin_kind: |fc|::VREG_SCALAR_ABI_ADDRESS, origin_inst_id: 1u64, origin_source_value: 17u64 }];
-    let fc_outgoing: [|fc|::OutgoingArgSlotMeta; 1] = [|fc|::OutgoingArgSlotMeta { invocation_site: 9u64, argument_index: 1u64, is_argument_role: true, abi_stack_byte_offset: 32u64, byte_size: 8u64, alignment: 8u64 }];
-    let fc_stack_arg: |fc|::ScalarArgSpec = |fc|::ScalarArgSpec {
+    let dup_address_block: [|foreign_calls|::ArgBlockInst; 3] = [dup_argument_address, dup_argument_store, dup_argument_address];
+    let fc_call_operands: [|foreign_calls|::CallOperandMeta; 1] = [|foreign_calls|::CallOperandMeta { operand_slot: 0u64, virtual_register: 0u64, fixed_view_matches: true }];
+    let fc_argument_virtual_registers: [|foreign_calls|::ArgVirtualRegMeta; 1] = [|foreign_calls|::ArgVirtualRegMeta { origin_kind: |foreign_calls|::VREG_SCALAR_ABI_ADDRESS, origin_inst_id: 1u64, origin_source_value: 17u64 }];
+    let fc_outgoing: [|foreign_calls|::OutgoingArgSlotMeta; 1] = [|foreign_calls|::OutgoingArgSlotMeta { invocation_site: 9u64, argument_index: 1u64, is_argument_role: true, abi_stack_byte_offset: 32u64, byte_size: 8u64, alignment: 8u64 }];
+    let fc_stack_argument: |foreign_calls|::ScalarArgSpec = |foreign_calls|::ScalarArgSpec {
         invocation_site: 9u64,
         parameter_index: 1u64,
         source_value: 17u64,
-        location_kind: |fc|::LOC_STACK,
+        location_kind: |foreign_calls|::LOC_STACK,
         location_byte_size: 8u64,
         shape_byte_size: 8u64,
         stack_byte_offset: 32u64,
         alignment: 8u64,
         ..
     };
-    mutable fc_out_ids: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
-    assert_true(!|fc|::derive_scalar_argument_span(
-        fc_stack_arg,
-        @fc_call_ops[..],
+    mutable fc_output_ids: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    assert_true(!|foreign_calls|::derive_scalar_argument_span(
+        fc_stack_argument,
+        @fc_call_operands[..],
         1u64,
-        @fc_arg_vregs[..],
+        @fc_argument_virtual_registers[..],
         1u64,
         @fc_outgoing[..],
         1u64,
-        @dup_addr_block[..],
+        @dup_address_block[..],
         3u64,
-        @mutable fc_out_ids[..]
+        @mutable fc_output_ids[..]
     ).valid);
-    assert_true(|fc|::derive_scalar_argument_span(
-        fc_stack_arg,
-        @fc_call_ops[..],
+    assert_true(|foreign_calls|::derive_scalar_argument_span(
+        fc_stack_argument,
+        @fc_call_operands[..],
         1u64,
-        @fc_arg_vregs[..],
+        @fc_argument_virtual_registers[..],
         1u64,
         @fc_outgoing[..],
         1u64,
-        @dup_addr_block[..],
+        @dup_address_block[..],
         2u64,
-        @mutable fc_out_ids[..]
+        @mutable fc_output_ids[..]
     ).valid);
 
-    let fc_empty_op: |fc|::TransportOperand = |fc|::empty_transport_operand();
-    let fc_empty_rows: |fc|::SpillRows = |fc|::SpillRows {
-        word: |fc|::empty_spill_row_spec(),
-        float_load: |fc|::empty_spill_row_spec(),
-        float_store: |fc|::empty_spill_row_spec()
+    let fc_empty_operand: |foreign_calls|::TransportOperand = |foreign_calls|::empty_transport_operand();
+    let fc_empty_rows: |foreign_calls|::SpillRows = |foreign_calls|::SpillRows {
+        word: |foreign_calls|::empty_spill_row_spec(),
+        float_load: |foreign_calls|::empty_spill_row_spec(),
+        float_store: |foreign_calls|::empty_spill_row_spec()
     };
-    let dup_tvregs: [|fc|::TransportVReg; 2] = [
-        |fc|::TransportVReg {
+    let dup_tvregs: [|foreign_calls|::TransportVReg; 2] = [
+        |foreign_calls|::TransportVReg {
             id: 7u64,
             reg_class: 1u64,
-            scalar_kind: |fc|::RT_SCALAR_INT,
+            scalar_kind: |foreign_calls|::RT_SCALAR_INT,
             scalar_width_bits: 64u64,
             definition_site: 1u64,
-            origin_kind: |fc|::RT_ORIGIN_SPILL_ADDR,
+            origin_kind: |foreign_calls|::RT_ORIGIN_SPILL_ADDR,
             origin_inst_id: 10u64,
             ..
         },
-        |fc|::TransportVReg {
+        |foreign_calls|::TransportVReg {
             id: 7u64,
             reg_class: 1u64,
-            scalar_kind: |fc|::RT_SCALAR_INT,
+            scalar_kind: |foreign_calls|::RT_SCALAR_INT,
             scalar_width_bits: 64u64,
             definition_site: 1u64,
-            origin_kind: |fc|::RT_ORIGIN_OTHER,
+            origin_kind: |foreign_calls|::RT_ORIGIN_OTHER,
             origin_inst_id: 99u64,
             ..
         }
     ];
-    let addr_spill_inst: |fc|::TransportBlockInst = |fc|::TransportBlockInst {
+    let address_spill_instruction: |foreign_calls|::TransportBlockInst = |foreign_calls|::TransportBlockInst {
         id: 10u64,
-        kind: |fc|::RT_KIND_FRAME_ADDR_SPILL,
+        kind: |foreign_calls|::RT_KIND_FRAME_ADDR_SPILL,
         constraint_key: 0u64,
         slot_spill_register: 0u64,
         slot_boundary_operation: 0u64,
@@ -1704,17 +1821,17 @@ public machine test_call_plans_fail_closed_guards()
         clobbers_hash: 0u64,
         has_memory_access: false,
         operand_count: 1u64,
-        op0: |fc|::TransportOperand {
+        op0: |foreign_calls|::TransportOperand {
             virtual_register: 7u64,
-            access: |fc|::RT_ACCESS_DEF,
+            access: |foreign_calls|::RT_ACCESS_DEF,
             reg_class: 1u64,
             ..
         },
-        op1: fc_empty_op
+        op1: fc_empty_operand
     };
-    let load64_inst: |fc|::TransportBlockInst = |fc|::TransportBlockInst {
+    let load64_instruction: |foreign_calls|::TransportBlockInst = |foreign_calls|::TransportBlockInst {
         id: 20u64,
-        kind: |fc|::RT_KIND_LOAD64,
+        kind: |foreign_calls|::RT_KIND_LOAD64,
         constraint_key: 0u64,
         slot_spill_register: 0u64,
         slot_boundary_operation: 0u64,
@@ -1733,42 +1850,46 @@ public machine test_call_plans_fail_closed_guards()
         clobbers_hash: 0u64,
         has_memory_access: false,
         operand_count: 2u64,
-        op0: |fc|::TransportOperand {
+        op0: |foreign_calls|::TransportOperand {
             virtual_register: 7u64,
-            access: |fc|::RT_ACCESS_USE,
+            access: |foreign_calls|::RT_ACCESS_USE,
             reg_class: 1u64,
             ..
         },
-        op1: |fc|::TransportOperand {
+        op1: |foreign_calls|::TransportOperand {
             operand_slot: 1u64,
             virtual_register: 8u64,
-            access: |fc|::RT_ACCESS_DEF,
+            access: |foreign_calls|::RT_ACCESS_DEF,
             reg_class: 1u64,
             ..
         }
     };
-    let ok_tblock: [|fc|::TransportBlockInst; 2] = [addr_spill_inst, load64_inst];
-    let dup_id_tblock: [|fc|::TransportBlockInst; 3] = [addr_spill_inst, addr_spill_inst, load64_inst];
-    assert_true(|fc|::validate_private_transport(@dup_tvregs[..], 1u64, @dup_word_slots[..], 1u64, @ok_tblock[..], 2u64, 1u64, fc_empty_rows));
-    assert_true(!|fc|::validate_private_transport(@dup_tvregs[..], 2u64, @dup_word_slots[..], 1u64, @ok_tblock[..], 2u64, 1u64, fc_empty_rows));
-    assert_true(!|fc|::validate_private_transport(@dup_tvregs[..], 1u64, @dup_word_slots[..], 1u64, @dup_id_tblock[..], 3u64, 2u64, fc_empty_rows));
+    let ok_tblock: [|foreign_calls|::TransportBlockInst; 2] = [address_spill_instruction, load64_instruction];
+    let dup_id_tblock: [|foreign_calls|::TransportBlockInst; 3] = [
+        address_spill_instruction,
+        address_spill_instruction,
+        load64_instruction
+    ];
+    assert_true(|foreign_calls|::validate_private_transport(@dup_tvregs[..], 1u64, @dup_word_slots[..], 1u64, @ok_tblock[..], 2u64, 1u64, fc_empty_rows));
+    assert_true(!|foreign_calls|::validate_private_transport(@dup_tvregs[..], 2u64, @dup_word_slots[..], 1u64, @ok_tblock[..], 2u64, 1u64, fc_empty_rows));
+    assert_true(!|foreign_calls|::validate_private_transport(@dup_tvregs[..], 1u64, @dup_word_slots[..], 1u64, @dup_id_tblock[..], 3u64, 2u64, fc_empty_rows));
 }
 
 public machine test_foreign_calls_save_uniqueness_provenance_and_reload_sync()
     satisfies CallPlansTests::run
     crashes? Trap
 {
-    let empty_op: |fc|::TransportOperand = |fc|::empty_transport_operand();
-    let empty_rows: |fc|::SpillRows = |fc|::SpillRows {
-        word: |fc|::empty_spill_row_spec(),
-        float_load: |fc|::empty_spill_row_spec(),
-        float_store: |fc|::empty_spill_row_spec()
+    let empty_operand: |foreign_calls|::TransportOperand = |foreign_calls|::empty_transport_operand();
+    let empty_rows: |foreign_calls|::SpillRows = |foreign_calls|::SpillRows {
+        word: |foreign_calls|::empty_spill_row_spec(),
+        float_load: |foreign_calls|::empty_spill_row_spec(),
+        float_store: |foreign_calls|::empty_spill_row_spec()
     };
-    let tv_dummy: [|fc|::TransportVReg; 1] = [|fc|::TransportVReg { id: 7u64, reg_class: 1u64, scalar_kind: |fc|::RT_SCALAR_INT, scalar_width_bits: 64u64, definition_site: 1u64, has_entry_fixed_view: false, origin_kind: |fc|::RT_ORIGIN_SPILL_ADDR, origin_inst_id: 10u64, origin_operand: 0u64, origin_source_value: 0u64, origin_place: 0u64, origin_byte_offset: 0u64 }];
-    let ss_dummy: [|fc|::SpillSlotRecord; 1] = [|fc|::SpillSlotRecord { spill_register: 0u64, byte_size: 8u64, alignment: 8u64 }];
-    let save_ok: |fc|::TransportBlockInst = |fc|::TransportBlockInst {
+    let tv_dummy: [|foreign_calls|::TransportVReg; 1] = [|foreign_calls|::TransportVReg { id: 7u64, reg_class: 1u64, scalar_kind: |foreign_calls|::RT_SCALAR_INT, scalar_width_bits: 64u64, definition_site: 1u64, has_entry_fixed_view: false, origin_kind: |foreign_calls|::RT_ORIGIN_SPILL_ADDR, origin_inst_id: 10u64, origin_operand: 0u64, origin_source_value: 0u64, origin_place: 0u64, origin_byte_offset: 0u64 }];
+    let ss_dummy: [|foreign_calls|::SpillSlotRecord; 1] = [|foreign_calls|::SpillSlotRecord { spill_register: 0u64, byte_size: 8u64, alignment: 8u64 }];
+    let save_ok: |foreign_calls|::TransportBlockInst = |foreign_calls|::TransportBlockInst {
         id: 1u64,
-        kind: |fc|::RT_KIND_SAVE_FLOAT_CTRL,
+        kind: |foreign_calls|::RT_KIND_SAVE_FLOAT_CTRL,
         slot_boundary_operation: 77u64,
         prov_op_count: 1u64,
         prov_first_op: 77u64,
@@ -1779,13 +1900,13 @@ public machine test_foreign_calls_save_uniqueness_provenance_and_reload_sync()
         implicit_uses_empty: true,
         implicit_defs_empty: true,
         clobbers_empty: true,
-        op0: empty_op,
-        op1: empty_op,
+        op0: empty_operand,
+        op1: empty_operand,
         ..
     };
-    let call_inst: |fc|::TransportBlockInst = |fc|::TransportBlockInst {
+    let call_instruction: |foreign_calls|::TransportBlockInst = |foreign_calls|::TransportBlockInst {
         id: 2u64,
-        kind: |fc|::RT_KIND_OTHER,
+        kind: |foreign_calls|::RT_KIND_OTHER,
         prov_op_count: 1u64,
         prov_first_op: 77u64,
         prov_edges_empty: true,
@@ -1795,14 +1916,14 @@ public machine test_foreign_calls_save_uniqueness_provenance_and_reload_sync()
         implicit_uses_empty: true,
         implicit_defs_empty: true,
         clobbers_empty: true,
-        op0: empty_op,
-        op1: empty_op,
+        op0: empty_operand,
+        op1: empty_operand,
         ..
     };
 
     // 1. Positive baseline: single valid SaveFloatingControl before call succeeds.
-    let single_save_block: [|fc|::TransportBlockInst; 2] = [save_ok, call_inst];
-    let ok_sp: |fc|::SavePositionResult = |fc|::validate_save_position(
+    let single_save_block: [|foreign_calls|::TransportBlockInst; 2] = [save_ok, call_instruction];
+    let ok_sp: |foreign_calls|::SavePositionResult = |foreign_calls|::validate_save_position(
         @tv_dummy[..],
         0u64,
         @ss_dummy[..],
@@ -1816,28 +1937,28 @@ public machine test_foreign_calls_save_uniqueness_provenance_and_reload_sync()
     assert_true(ok_sp.found && ok_sp.position == 0u64);
 
     // 2. Duplicate SaveFloatingControl (either before call or after call) fails closed.
-    let dup_before_block: [|fc|::TransportBlockInst; 3] = [save_ok, save_ok, call_inst];
-    assert_true(!|fc|::validate_save_position(@tv_dummy[..], 0u64, @ss_dummy[..], 0u64, @dup_before_block[..], 3u64, 2u64, 77u64, empty_rows).found);
-    let dup_after_block: [|fc|::TransportBlockInst; 3] = [save_ok, call_inst, save_ok];
-    assert_true(!|fc|::validate_save_position(@tv_dummy[..], 0u64, @ss_dummy[..], 0u64, @dup_after_block[..], 3u64, 1u64, 77u64, empty_rows).found);
+    let dup_before_block: [|foreign_calls|::TransportBlockInst; 3] = [save_ok, save_ok, call_instruction];
+    assert_true(!|foreign_calls|::validate_save_position(@tv_dummy[..], 0u64, @ss_dummy[..], 0u64, @dup_before_block[..], 3u64, 2u64, 77u64, empty_rows).found);
+    let dup_after_block: [|foreign_calls|::TransportBlockInst; 3] = [save_ok, call_instruction, save_ok];
+    assert_true(!|foreign_calls|::validate_save_position(@tv_dummy[..], 0u64, @ss_dummy[..], 0u64, @dup_after_block[..], 3u64, 1u64, 77u64, empty_rows).found);
 
     // 3. Corrupted SaveFloatingControl provenance (wrong op, extra op, or non-empty edges/values/obligations/work) fails closed.
-    mutable bad_prov_block: [|fc|::TransportBlockInst; 2] = [save_ok, call_inst];
+    mutable bad_prov_block: [|foreign_calls|::TransportBlockInst; 2] = [save_ok, call_instruction];
     bad_prov_block[0u64].prov_op_count = 0u64;
-    assert_true(!|fc|::validate_save_position(@tv_dummy[..], 0u64, @ss_dummy[..], 0u64, @bad_prov_block[..], 2u64, 1u64, 77u64, empty_rows).found);
+    assert_true(!|foreign_calls|::validate_save_position(@tv_dummy[..], 0u64, @ss_dummy[..], 0u64, @bad_prov_block[..], 2u64, 1u64, 77u64, empty_rows).found);
     bad_prov_block[0u64].prov_op_count = 2u64;
-    assert_true(!|fc|::validate_save_position(@tv_dummy[..], 0u64, @ss_dummy[..], 0u64, @bad_prov_block[..], 2u64, 1u64, 77u64, empty_rows).found);
+    assert_true(!|foreign_calls|::validate_save_position(@tv_dummy[..], 0u64, @ss_dummy[..], 0u64, @bad_prov_block[..], 2u64, 1u64, 77u64, empty_rows).found);
     bad_prov_block[0u64].prov_op_count = 1u64;
     bad_prov_block[0u64].prov_first_op = 88u64;
-    assert_true(!|fc|::validate_save_position(@tv_dummy[..], 0u64, @ss_dummy[..], 0u64, @bad_prov_block[..], 2u64, 1u64, 77u64, empty_rows).found);
+    assert_true(!|foreign_calls|::validate_save_position(@tv_dummy[..], 0u64, @ss_dummy[..], 0u64, @bad_prov_block[..], 2u64, 1u64, 77u64, empty_rows).found);
     bad_prov_block[0u64].prov_first_op = 77u64;
     bad_prov_block[0u64].prov_edges_empty = false;
-    assert_true(!|fc|::validate_save_position(@tv_dummy[..], 0u64, @ss_dummy[..], 0u64, @bad_prov_block[..], 2u64, 1u64, 77u64, empty_rows).found);
+    assert_true(!|foreign_calls|::validate_save_position(@tv_dummy[..], 0u64, @ss_dummy[..], 0u64, @bad_prov_block[..], 2u64, 1u64, 77u64, empty_rows).found);
 
     // 4. RT_KIND_LOAD64 rejects duplicate spill-address instruction ID appearing AFTER the load.
-    let addr_spill: |fc|::TransportBlockInst = |fc|::TransportBlockInst {
+    let address_spill: |foreign_calls|::TransportBlockInst = |foreign_calls|::TransportBlockInst {
         id: 10u64,
-        kind: |fc|::RT_KIND_FRAME_ADDR_SPILL,
+        kind: |foreign_calls|::RT_KIND_FRAME_ADDR_SPILL,
         constraint_key: 0u64,
         slot_spill_register: 0u64,
         slot_boundary_operation: 0u64,
@@ -1856,17 +1977,17 @@ public machine test_foreign_calls_save_uniqueness_provenance_and_reload_sync()
         clobbers_hash: 0u64,
         has_memory_access: false,
         operand_count: 1u64,
-        op0: |fc|::TransportOperand {
+        op0: |foreign_calls|::TransportOperand {
             virtual_register: 7u64,
-            access: |fc|::RT_ACCESS_DEF,
+            access: |foreign_calls|::RT_ACCESS_DEF,
             reg_class: 1u64,
             ..
         },
-        op1: empty_op
+        op1: empty_operand
     };
-    let load64_inst: |fc|::TransportBlockInst = |fc|::TransportBlockInst {
+    let load64_instruction: |foreign_calls|::TransportBlockInst = |foreign_calls|::TransportBlockInst {
         id: 20u64,
-        kind: |fc|::RT_KIND_LOAD64,
+        kind: |foreign_calls|::RT_KIND_LOAD64,
         constraint_key: 0u64,
         slot_spill_register: 0u64,
         slot_boundary_operation: 0u64,
@@ -1885,68 +2006,68 @@ public machine test_foreign_calls_save_uniqueness_provenance_and_reload_sync()
         clobbers_hash: 0u64,
         has_memory_access: false,
         operand_count: 2u64,
-        op0: |fc|::TransportOperand {
+        op0: |foreign_calls|::TransportOperand {
             virtual_register: 7u64,
-            access: |fc|::RT_ACCESS_USE,
+            access: |foreign_calls|::RT_ACCESS_USE,
             reg_class: 1u64,
             ..
         },
-        op1: |fc|::TransportOperand {
+        op1: |foreign_calls|::TransportOperand {
             operand_slot: 1u64,
             virtual_register: 8u64,
-            access: |fc|::RT_ACCESS_DEF,
+            access: |foreign_calls|::RT_ACCESS_DEF,
             reg_class: 1u64,
             ..
         }
     };
-    let dup_after_load_block: [|fc|::TransportBlockInst; 3] = [addr_spill, load64_inst, addr_spill];
-    assert_true(|fc|::validate_private_transport(@tv_dummy[..], 1u64, @ss_dummy[..], 1u64, @dup_after_load_block[..], 2u64, 1u64, empty_rows));
-    assert_true(!|fc|::validate_private_transport(@tv_dummy[..], 1u64, @ss_dummy[..], 1u64, @dup_after_load_block[..], 3u64, 1u64, empty_rows));
+    let dup_after_load_block: [|foreign_calls|::TransportBlockInst; 3] = [address_spill, load64_instruction, address_spill];
+    assert_true(|foreign_calls|::validate_private_transport(@tv_dummy[..], 1u64, @ss_dummy[..], 1u64, @dup_after_load_block[..], 2u64, 1u64, empty_rows));
+    assert_true(!|foreign_calls|::validate_private_transport(@tv_dummy[..], 1u64, @ss_dummy[..], 1u64, @dup_after_load_block[..], 3u64, 1u64, empty_rows));
 
     // 5. derive_scalar_argument_span_with_reloads rejects mismatched block_insts vs transport_insts at reload slot.
-    let word_row: |fc|::SpillRowSpec = |fc|::SpillRowSpec {
+    let word_row: |foreign_calls|::SpillRowSpec = |foreign_calls|::SpillRowSpec {
         present: true,
         constraint_key: 7u64,
         implicit_uses_hash: 101u64,
         implicit_defs_empty: true,
         clobbers_hash: 202u64,
         operand_count: 1u64,
-        op0_access: |fc|::RT_ACCESS_DEF,
+        op0_access: |foreign_calls|::RT_ACCESS_DEF,
         op0_class: 1u64,
         op1_slot: 1u64,
-        op1_access: |fc|::RT_ACCESS_DEF,
+        op1_access: |foreign_calls|::RT_ACCESS_DEF,
         ..
     };
-    let word_rows: |fc|::SpillRows = |fc|::SpillRows {
+    let word_rows: |foreign_calls|::SpillRows = |foreign_calls|::SpillRows {
         word: word_row,
-        float_load: |fc|::empty_spill_row_spec(),
-        float_store: |fc|::empty_spill_row_spec()
+        float_load: |foreign_calls|::empty_spill_row_spec(),
+        float_store: |foreign_calls|::empty_spill_row_spec()
     };
-    let vregs_word: [|fc|::TransportVReg; 2] = [
-        |fc|::TransportVReg {
+    let virtual_registers_word: [|foreign_calls|::TransportVReg; 2] = [
+        |foreign_calls|::TransportVReg {
             reg_class: 1u64,
-            scalar_kind: |fc|::RT_SCALAR_INT,
+            scalar_kind: |foreign_calls|::RT_SCALAR_INT,
             scalar_width_bits: 64u64,
             definition_site: 10u64,
-            origin_kind: |fc|::RT_ORIGIN_ENTRY_PARAM,
+            origin_kind: |foreign_calls|::RT_ORIGIN_ENTRY_PARAM,
             origin_source_value: 17u64,
             ..
         },
-        |fc|::TransportVReg {
+        |foreign_calls|::TransportVReg {
             id: 1u64,
             reg_class: 1u64,
-            scalar_kind: |fc|::RT_SCALAR_INT,
+            scalar_kind: |foreign_calls|::RT_SCALAR_INT,
             scalar_width_bits: 64u64,
             definition_site: 10u64,
-            origin_kind: |fc|::RT_ORIGIN_INST_RESULT,
+            origin_kind: |foreign_calls|::RT_ORIGIN_INST_RESULT,
             origin_inst_id: 2u64,
             origin_source_value: 17u64,
             ..
         }
     ];
-    let reload_tinst: |fc|::TransportBlockInst = |fc|::TransportBlockInst {
+    let reload_tinst: |foreign_calls|::TransportBlockInst = |foreign_calls|::TransportBlockInst {
         id: 2u64,
-        kind: |fc|::RT_KIND_LOAD64_FRAME_SPILL,
+        kind: |foreign_calls|::RT_KIND_LOAD64_FRAME_SPILL,
         constraint_key: 7u64,
         slot_spill_register: 0u64,
         slot_boundary_operation: 0u64,
@@ -1965,33 +2086,33 @@ public machine test_foreign_calls_save_uniqueness_provenance_and_reload_sync()
         clobbers_hash: 202u64,
         has_memory_access: false,
         operand_count: 1u64,
-        op0: |fc|::TransportOperand {
+        op0: |foreign_calls|::TransportOperand {
             virtual_register: 1u64,
-            access: |fc|::RT_ACCESS_DEF,
+            access: |foreign_calls|::RT_ACCESS_DEF,
             reg_class: 1u64,
             ..
         },
-        op1: empty_op
+        op1: empty_operand
     };
-    let word_tblock: [|fc|::TransportBlockInst; 3] = [save_ok, reload_tinst, call_inst];
-    let call_ops: [|fc|::CallOperandMeta; 1] = [|fc|::CallOperandMeta { operand_slot: 0u64, virtual_register: 0u64, fixed_view_matches: true }];
-    let arg_vregs: [|fc|::ArgVirtualRegMeta; 2] = [
-        |fc|::ArgVirtualRegMeta {
-            origin_kind: |fc|::VREG_SCALAR_ABI_ADDRESS,
+    let word_tblock: [|foreign_calls|::TransportBlockInst; 3] = [save_ok, reload_tinst, call_instruction];
+    let call_operands: [|foreign_calls|::CallOperandMeta; 1] = [|foreign_calls|::CallOperandMeta { operand_slot: 0u64, virtual_register: 0u64, fixed_view_matches: true }];
+    let argument_virtual_registers: [|foreign_calls|::ArgVirtualRegMeta; 2] = [
+        |foreign_calls|::ArgVirtualRegMeta {
+            origin_kind: |foreign_calls|::VREG_SCALAR_ABI_ADDRESS,
             origin_inst_id: 1u64,
             origin_source_value: 17u64
         },
-        |fc|::ArgVirtualRegMeta {
-            origin_kind: |fc|::VREG_INSTRUCTION_RESULT,
+        |foreign_calls|::ArgVirtualRegMeta {
+            origin_kind: |foreign_calls|::VREG_INSTRUCTION_RESULT,
             origin_inst_id: 2u64,
             origin_source_value: 17u64
         }
     ];
-    let outgoing: [|fc|::OutgoingArgSlotMeta; 1] = [|fc|::OutgoingArgSlotMeta { invocation_site: 9u64, argument_index: 1u64, is_argument_role: true, abi_stack_byte_offset: 32u64, byte_size: 8u64, alignment: 8u64 }];
-    let desync_arg_block: [|fc|::ArgBlockInst; 3] = [
-        |fc|::ArgBlockInst {
+    let outgoing: [|foreign_calls|::OutgoingArgSlotMeta; 1] = [|foreign_calls|::OutgoingArgSlotMeta { invocation_site: 9u64, argument_index: 1u64, is_argument_role: true, abi_stack_byte_offset: 32u64, byte_size: 8u64, alignment: 8u64 }];
+    let desync_argument_block: [|foreign_calls|::ArgBlockInst; 3] = [
+        |foreign_calls|::ArgBlockInst {
             id: 1u64,
-            kind: |fc|::INST_FRAME_ADDR_OUTGOING,
+            kind: |foreign_calls|::INST_FRAME_ADDR_OUTGOING,
             outgoing_invocation_site: 9u64,
             outgoing_argument_index: 1u64,
             outgoing_is_argument_role: true,
@@ -2002,17 +2123,17 @@ public machine test_foreign_calls_save_uniqueness_provenance_and_reload_sync()
             has_op0: true,
             ..
         },
-        |fc|::ArgBlockInst {
+        |foreign_calls|::ArgBlockInst {
             id: 999u64,
-            kind: |fc|::INST_OTHER,
+            kind: |foreign_calls|::INST_OTHER,
             byte_size: 8u64,
             has_op0: true,
             op0_vreg: 1u64,
             ..
         },
-        |fc|::ArgBlockInst {
+        |foreign_calls|::ArgBlockInst {
             id: 3u64,
-            kind: |fc|::INST_STORE,
+            kind: |foreign_calls|::INST_STORE,
             byte_size: 8u64,
             invocation_prov_matches: true,
             single_prov_value_matches: true,
@@ -2023,38 +2144,38 @@ public machine test_foreign_calls_save_uniqueness_provenance_and_reload_sync()
             ..
         }
     ];
-    let stack_arg: |fc|::ScalarArgSpec = |fc|::ScalarArgSpec {
+    let stack_argument: |foreign_calls|::ScalarArgSpec = |foreign_calls|::ScalarArgSpec {
         invocation_site: 9u64,
         parameter_index: 1u64,
         source_value: 17u64,
-        location_kind: |fc|::LOC_STACK,
+        location_kind: |foreign_calls|::LOC_STACK,
         location_byte_size: 8u64,
         shape_byte_size: 8u64,
         stack_byte_offset: 32u64,
         alignment: 8u64,
         ..
     };
-    mutable out_ids: [u64; 4];
-    assert_true(!|fc|::derive_scalar_argument_span_with_reloads(
-        stack_arg,
+    mutable output_ids: [u64; 4];
+    assert_true(!|foreign_calls|::derive_scalar_argument_span_with_reloads(
+        stack_argument,
         true,
-        |fc|::RT_SCALAR_INT,
+        |foreign_calls|::RT_SCALAR_INT,
         64u64,
-        @call_ops[..],
+        @call_operands[..],
         1u64,
-        @arg_vregs[..],
+        @argument_virtual_registers[..],
         2u64,
         @outgoing[..],
         1u64,
-        @desync_arg_block[..],
+        @desync_argument_block[..],
         @word_tblock[..],
         3u64,
-        @vregs_word[..],
+        @virtual_registers_word[..],
         2u64,
         @ss_dummy[..],
         1u64,
         word_rows,
-        @mutable out_ids[..]
+        @mutable output_ids[..]
     ).valid);
 }
 
@@ -2063,86 +2184,116 @@ public machine test_foreign_call_durable_homes_and_producer_resolution()
     crashes? Trap
 {
     // Unsorted candidates with duplicate op 100 and unaligned sizes -> sorted by inst_id, deduped, 8-byte aligned.
-    let cands: [|fct|::DurableProducerCandidate; 4] = [
-        |fct|::DurableProducerCandidate { instruction_id: 20u32, operation_id: 200u64, byte_size: 4u32 },
-        |fct|::DurableProducerCandidate { instruction_id: 5u32, operation_id: 100u64, byte_size: 1u32 },
-        |fct|::DurableProducerCandidate { instruction_id: 8u32, operation_id: 100u64, byte_size: 1u32 },
-        |fct|::DurableProducerCandidate {
+    let cands: [|foreign_call_transport|::DurableProducerCandidate; 4] = [
+        |foreign_call_transport|::DurableProducerCandidate { instruction_id: 20u32, operation_id: 200u64, byte_size: 4u32 },
+        |foreign_call_transport|::DurableProducerCandidate { instruction_id: 5u32, operation_id: 100u64, byte_size: 1u32 },
+        |foreign_call_transport|::DurableProducerCandidate { instruction_id: 8u32, operation_id: 100u64, byte_size: 1u32 },
+        |foreign_call_transport|::DurableProducerCandidate {
             instruction_id: 30u32,
             operation_id: 300u64,
             byte_size: 12u32
         }
     ];
-    mutable scratch: [|fct|::DurableProducerCandidate; 4] = cands;
-    mutable offsets: [|fct|::DurableHomeOffset; 4];
-    let outcome: |fct|::DurableHomeLayoutResult = |fct|::compute_durable_home_offsets(@cands[..], @mutable scratch[..], @mutable offsets[..]);
+    mutable scratch: [|foreign_call_transport|::DurableProducerCandidate; 4] = cands;
+    mutable offsets: [|foreign_call_transport|::DurableHomeOffset; 4];
+    let outcome: |foreign_call_transport|::DurableHomeLayoutResult = |foreign_call_transport|::compute_durable_home_offsets(
+        @cands[..],
+        @mutable scratch[..],
+        @mutable offsets[..]
+    );
     assert_true(outcome.ok && outcome.count == 3u64 && outcome.total_bytes == 28u32);
     assert_true(offsets[0u64].operation_id == 100u64 && offsets[0u64].byte_offset == 0u32);
     assert_true(offsets[1u64].operation_id == 200u64 && offsets[1u64].byte_offset == 8u32);
     assert_true(offsets[2u64].operation_id == 300u64 && offsets[2u64].byte_offset == 16u32);
 
     // Producer resolution priority: internal call -> foreign call -> unique observation (ambiguous observation rejected).
-    let ic: [|fct|::CallProducerRow; 1] = [|fct|::CallProducerRow { operation_id: 10u64, instruction_id: 101u32, has_recorded_home: false, recorded_home_matches: false }];
-    let fc_rows: [|fct|::CallProducerRow; 1] = [|fct|::CallProducerRow { operation_id: 20u64, instruction_id: 202u32, has_recorded_home: true, recorded_home_matches: true }];
-    let obs: [|fct|::ObservationProducerRow; 3] = [
-        |fct|::ObservationProducerRow {
+    let ic: [|foreign_call_transport|::CallProducerRow; 1] = [|foreign_call_transport|::CallProducerRow { operation_id: 10u64, instruction_id: 101u32, has_recorded_home: false, recorded_home_matches: false }];
+    let fc_rows: [|foreign_call_transport|::CallProducerRow; 1] = [|foreign_call_transport|::CallProducerRow { operation_id: 20u64, instruction_id: 202u32, has_recorded_home: true, recorded_home_matches: true }];
+    let obs: [|foreign_call_transport|::ObservationProducerRow; 3] = [
+        |foreign_call_transport|::ObservationProducerRow {
             instruction_id: 303u32,
             operation_id: 30u64,
             source_value: 7u64
         },
-        |fct|::ObservationProducerRow {
+        |foreign_call_transport|::ObservationProducerRow {
             instruction_id: 401u32,
             operation_id: 40u64,
             source_value: 8u64
         },
-        |fct|::ObservationProducerRow {
+        |foreign_call_transport|::ObservationProducerRow {
             instruction_id: 402u32,
             operation_id: 40u64,
             source_value: 8u64
         }
     ];
-    assert_true(|fct|::resolve_producer_instruction(@ic[..], @fc_rows[..], @obs[..], 10u64, 1u64) == 101u32);
-    assert_true(|fct|::resolve_producer_instruction(@ic[..], @fc_rows[..], @obs[..], 20u64, 1u64) == 202u32);
-    assert_true(|fct|::resolve_producer_instruction(@ic[..], @fc_rows[..], @obs[..], 30u64, 7u64) == 303u32);
-    assert_true(|fct|::resolve_producer_instruction(@ic[..], @fc_rows[..], @obs[..], 40u64, 8u64) == |fct|::NO_PRODUCER_INST);
+    assert_true(|foreign_call_transport|::resolve_producer_instruction(@ic[..], @fc_rows[..], @obs[..], 10u64, 1u64) == 101u32);
+    assert_true(|foreign_call_transport|::resolve_producer_instruction(@ic[..], @fc_rows[..], @obs[..], 20u64, 1u64) == 202u32);
+    assert_true(|foreign_call_transport|::resolve_producer_instruction(@ic[..], @fc_rows[..], @obs[..], 30u64, 7u64) == 303u32);
+    assert_true(|foreign_call_transport|::resolve_producer_instruction(@ic[..], @fc_rows[..], @obs[..], 40u64, 8u64) == |foreign_call_transport|::NO_PRODUCER_INST);
 
-    assert_true(|fct|::verify_scalar_call_result_producer(@ic[..], @fc_rows[..], @obs[..], 20u64, 1u64, true));
-    assert_true(!|fct|::verify_scalar_call_result_producer(@ic[..], @fc_rows[..], @obs[..], 20u64, 1u64, false));
-    assert_true(|fct|::verify_scalar_call_result_producer(@ic[..], @fc_rows[..], @obs[..], 30u64, 7u64, true));
-    assert_true(!|fct|::verify_scalar_call_result_producer(@ic[..], @fc_rows[..], @obs[..], 40u64, 8u64, true));
+    assert_true(|foreign_call_transport|::verify_scalar_call_result_producer(@ic[..], @fc_rows[..], @obs[..], 20u64, 1u64, true));
+    assert_true(!|foreign_call_transport|::verify_scalar_call_result_producer(@ic[..], @fc_rows[..], @obs[..], 20u64, 1u64, false));
+    assert_true(|foreign_call_transport|::verify_scalar_call_result_producer(@ic[..], @fc_rows[..], @obs[..], 30u64, 7u64, true));
+    assert_true(!|foreign_call_transport|::verify_scalar_call_result_producer(@ic[..], @fc_rows[..], @obs[..], 40u64, 8u64, true));
 }
 
 public machine test_foreign_call_result_counts_normalization_and_provenance()
     satisfies CallPlansTests::run
     crashes? Trap
 {
-    let empty_locs: [u8; 0] = [];
-    let reg_pair: [u8; 2] = [|fct|::RESULT_LOC_REGISTER, |fct|::RESULT_LOC_REGISTER];
-    let mixed_locs: [u8; 2] = [|fct|::RESULT_LOC_REGISTER, |fct|::RESULT_LOC_STACK];
-    let ind_reg: [u8; 1] = [|fct|::RESULT_LOC_INDIRECT_REG];
+    let empty_locations: [u8; 0] = [];
+    let register_pair: [u8; 2] = [
+        |foreign_call_transport|::RESULT_LOC_REGISTER,
+        |foreign_call_transport|::RESULT_LOC_REGISTER
+    ];
+    let mixed_locations: [u8; 2] = [
+        |foreign_call_transport|::RESULT_LOC_REGISTER,
+        |foreign_call_transport|::RESULT_LOC_STACK
+    ];
+    let ind_register: [u8; 1] = [|foreign_call_transport|::RESULT_LOC_INDIRECT_REG];
 
-    let r_unit: |fct|::ResultOperandCountResult = |fct|::foreign_result_operand_count(|fct|::RESULT_UNIT, false, @empty_locs[..]);
-    let r_scalar: |fct|::ResultOperandCountResult = |fct|::foreign_result_operand_count(|fct|::RESULT_SCALAR, true, @reg_pair[..]);
-    let r_struct_regs: |fct|::ResultOperandCountResult = |fct|::foreign_result_operand_count(|fct|::RESULT_STRUCTURAL, true, @reg_pair[..]);
-    let r_struct_ind: |fct|::ResultOperandCountResult = |fct|::foreign_result_operand_count(|fct|::RESULT_STRUCTURAL, true, @ind_reg[..]);
-    let r_struct_bad: |fct|::ResultOperandCountResult = |fct|::foreign_result_operand_count(|fct|::RESULT_STRUCTURAL, true, @mixed_locs[..]);
+    let r_unit: |foreign_call_transport|::ResultOperandCountResult = |foreign_call_transport|::foreign_result_operand_count(
+        |foreign_call_transport|::RESULT_UNIT,
+        false,
+        @empty_locations[..]
+    );
+    let r_scalar: |foreign_call_transport|::ResultOperandCountResult = |foreign_call_transport|::foreign_result_operand_count(
+        |foreign_call_transport|::RESULT_SCALAR,
+        true,
+        @register_pair[..]
+    );
+    let r_struct_registers: |foreign_call_transport|::ResultOperandCountResult = |foreign_call_transport|::foreign_result_operand_count(
+        |foreign_call_transport|::RESULT_STRUCTURAL,
+        true,
+        @register_pair[..]
+    );
+    let r_struct_ind: |foreign_call_transport|::ResultOperandCountResult = |foreign_call_transport|::foreign_result_operand_count(
+        |foreign_call_transport|::RESULT_STRUCTURAL,
+        true,
+        @ind_register[..]
+    );
+    let r_struct_bad: |foreign_call_transport|::ResultOperandCountResult = |foreign_call_transport|::foreign_result_operand_count(
+        |foreign_call_transport|::RESULT_STRUCTURAL,
+        true,
+        @mixed_locations[..]
+    );
     assert_true(r_unit.ok && r_unit.operand_count == 0u64);
     assert_true(r_scalar.ok && r_scalar.operand_count == 1u64);
-    assert_true(r_struct_regs.ok && r_struct_regs.operand_count == 2u64);
+    assert_true(r_struct_registers.ok && r_struct_registers.operand_count == 2u64);
     assert_true(r_struct_ind.ok && r_struct_ind.operand_count == 1u64);
     assert_true(!r_struct_bad.ok);
 
     // Scalar result normalization kinds (direct vs indirect floats, bool, signed/unsigned ints).
-    assert_true(|fct|::scalar_result_normalization_kind(|fct|::SCALAR_FLOAT32, 0u16, false) == |fct|::NORM_FLOAT32_TO_BITS);
-    assert_true(|fct|::scalar_result_normalization_kind(|fct|::SCALAR_FLOAT64, 0u16, false) == |fct|::NORM_FLOAT64_TO_BITS);
-    assert_true(|fct|::scalar_result_normalization_kind(|fct|::SCALAR_FLOAT64, 0u16, true) == |fct|::NORM_COPY_I64);
-    assert_true(|fct|::scalar_result_normalization_kind(|fct|::SCALAR_BOOL, 0u16, false) == |fct|::NORM_ZERO_EXTEND_U8);
-    assert_true(|fct|::scalar_result_normalization_kind(|fct|::SCALAR_UNSIGNED_INT, 16u16, false) == |fct|::NORM_ZERO_EXTEND_U16);
-    assert_true(|fct|::scalar_result_normalization_kind(|fct|::SCALAR_SIGNED_INT, 32u16, false) == |fct|::NORM_SIGN_EXTEND_I32);
-    assert_true(|fct|::scalar_result_normalization_kind(|fct|::SCALAR_CALLABLE, 0u16, false) == |fct|::NORM_NONE);
+    assert_true(|foreign_call_transport|::scalar_result_normalization_kind(|foreign_call_transport|::SCALAR_FLOAT32, 0u16, false) == |foreign_call_transport|::NORM_FLOAT32_TO_BITS);
+    assert_true(|foreign_call_transport|::scalar_result_normalization_kind(|foreign_call_transport|::SCALAR_FLOAT64, 0u16, false) == |foreign_call_transport|::NORM_FLOAT64_TO_BITS);
+    assert_true(|foreign_call_transport|::scalar_result_normalization_kind(|foreign_call_transport|::SCALAR_FLOAT64, 0u16, true) == |foreign_call_transport|::NORM_COPY_I64);
+    assert_true(|foreign_call_transport|::scalar_result_normalization_kind(|foreign_call_transport|::SCALAR_BOOL, 0u16, false) == |foreign_call_transport|::NORM_ZERO_EXTEND_U8);
+    assert_true(|foreign_call_transport|::scalar_result_normalization_kind(|foreign_call_transport|::SCALAR_UNSIGNED_INT, 16u16, false) == |foreign_call_transport|::NORM_ZERO_EXTEND_U16);
+    assert_true(|foreign_call_transport|::scalar_result_normalization_kind(|foreign_call_transport|::SCALAR_SIGNED_INT, 32u16, false) == |foreign_call_transport|::NORM_SIGN_EXTEND_I32);
+    assert_true(|foreign_call_transport|::scalar_result_normalization_kind(|foreign_call_transport|::SCALAR_CALLABLE, 0u16, false) == |foreign_call_transport|::NORM_NONE);
 
     // Rematerialized argument & invocation provenance checks.
-    let remat_ok: |fct|::RematerializeArgCheck = |fct|::RematerializeArgCheck {
+    let remat_ok: |foreign_call_transport|::RematerializeArgCheck = |foreign_call_transport|::RematerializeArgCheck {
         source_is_int_immediate: true,
         source_value: 7u64,
         source_scalar_type: 64u64,
@@ -2171,29 +2322,29 @@ public machine test_foreign_call_result_counts_normalization_and_provenance()
         prov_value_0: 7u64,
         ..
     };
-    assert_true(|fct|::check_rematerializes_argument(remat_ok));
-    mutable remat_bad: |fct|::RematerializeArgCheck = remat_ok;
+    assert_true(|foreign_call_transport|::check_rematerializes_argument(remat_ok));
+    mutable remat_bad: |foreign_call_transport|::RematerializeArgCheck = remat_ok;
     remat_bad.output_early_clobber = true;
-    assert_true(!|fct|::check_rematerializes_argument(remat_bad));
+    assert_true(!|foreign_call_transport|::check_rematerializes_argument(remat_bad));
 
-    let prov_op: |fct|::ForeignProvenanceCheck = |fct|::ForeignProvenanceCheck {
-        site_kind: |fct|::INVOCATION_OPERATION,
+    let prov_operation: |foreign_call_transport|::ForeignProvenanceCheck = |foreign_call_transport|::ForeignProvenanceCheck {
+        site_kind: |foreign_call_transport|::INVOCATION_OPERATION,
         site_id: 55u64,
         has_last_op: true,
         last_op: 55u64,
         work_settles_only_claimed_sites: true,
         ..
     };
-    let prov_ext: |fct|::ForeignProvenanceCheck = |fct|::ForeignProvenanceCheck {
-        site_kind: |fct|::INVOCATION_EXTERNAL_COMPLETION,
+    let prov_ext: |foreign_call_transport|::ForeignProvenanceCheck = |foreign_call_transport|::ForeignProvenanceCheck {
+        site_kind: |foreign_call_transport|::INVOCATION_EXTERNAL_COMPLETION,
         site_id: 88u64,
         edges_len: 1u64,
         edge_0: 88u64,
         work_settles_only_claimed_sites: true,
         ..
     };
-    let prov_cleanup: |fct|::ForeignProvenanceCheck = |fct|::ForeignProvenanceCheck {
-        site_kind: |fct|::INVOCATION_CLEANUP,
+    let prov_cleanup: |foreign_call_transport|::ForeignProvenanceCheck = |foreign_call_transport|::ForeignProvenanceCheck {
+        site_kind: |foreign_call_transport|::INVOCATION_CLEANUP,
         site_id: 88u64,
         has_last_op: true,
         last_op: 88u64,
@@ -2201,9 +2352,9 @@ public machine test_foreign_call_result_counts_normalization_and_provenance()
         edge_0: 88u64,
         work_settles_only_claimed_sites: true
     };
-    assert_true(|fct|::foreign_invocation_provenance_matches(prov_op));
-    assert_true(|fct|::foreign_invocation_provenance_matches(prov_ext));
-    assert_true(!|fct|::foreign_invocation_provenance_matches(prov_cleanup));
+    assert_true(|foreign_call_transport|::foreign_invocation_provenance_matches(prov_operation));
+    assert_true(|foreign_call_transport|::foreign_invocation_provenance_matches(prov_ext));
+    assert_true(!|foreign_call_transport|::foreign_invocation_provenance_matches(prov_cleanup));
 }
 
 public machine test_foreign_call_structural_result_indirect_and_direct_capture()
@@ -2211,36 +2362,36 @@ public machine test_foreign_call_structural_result_indirect_and_direct_capture()
     crashes? Trap
 {
     // 1. ScalarReferenceLayout::NATIVE vs ordinary structural layout check.
-    let sref_ok: |fcr|::StructuralResultLayoutCheck = |fcr|::StructuralResultLayoutCheck {
+    let sref_ok: |foreign_call_results|::StructuralResultLayoutCheck = |foreign_call_results|::StructuralResultLayoutCheck {
         has_scalar_ref_codec: true,
         scalar_ref_codec: 3u64,
         has_declared_codec: true,
         declared_codec: 3u64,
         shape_is_integer: true,
-        shape_byte_size: |fcr|::SCALAR_REF_BYTE_SIZE,
-        shape_alignment: |fcr|::SCALAR_REF_ALIGNMENT,
+        shape_byte_size: |foreign_call_results|::SCALAR_REF_BYTE_SIZE,
+        shape_alignment: |foreign_call_results|::SCALAR_REF_ALIGNMENT,
         placement_is_integer: true,
-        placement_byte_size: |fcr|::SCALAR_REF_ADDRESS_BYTE_SIZE,
-        placement_alignment: |fcr|::SCALAR_REF_ALIGNMENT,
+        placement_byte_size: |foreign_call_results|::SCALAR_REF_ADDRESS_BYTE_SIZE,
+        placement_alignment: |foreign_call_results|::SCALAR_REF_ALIGNMENT,
         placement_single_register: true,
         placement_complete_scalar: true,
         operation_matches_invocation: true,
         result_target_declared: true,
         result_type_declared: true,
         matching_slot_count: 1u64,
-        storage_byte_size: |fcr|::SCALAR_REF_BYTE_SIZE,
-        storage_alignment: |fcr|::SCALAR_REF_ALIGNMENT
+        storage_byte_size: |foreign_call_results|::SCALAR_REF_BYTE_SIZE,
+        storage_alignment: |foreign_call_results|::SCALAR_REF_ALIGNMENT
     };
-    assert_true(|fcr|::verify_structural_result_layout(sref_ok));
-    mutable sref_bad: |fcr|::StructuralResultLayoutCheck = sref_ok;
+    assert_true(|foreign_call_results|::verify_structural_result_layout(sref_ok));
+    mutable sref_bad: |foreign_call_results|::StructuralResultLayoutCheck = sref_ok;
     sref_bad.declared_codec = 4u64;
-    assert_true(!|fcr|::verify_structural_result_layout(sref_bad));
+    assert_true(!|foreign_call_results|::verify_structural_result_layout(sref_bad));
 
     // 2. Indirect hidden-pointer CopyI64 split-chain tracing back to FrameAddress.
-    let chain_insts: [|fcr|::CaptureInstRow; 3] = [
-        |fcr|::CaptureInstRow {
+    let chain_instructions: [|foreign_call_results|::CaptureInstRow; 3] = [
+        |foreign_call_results|::CaptureInstRow {
             inst_id: 10u32,
-            kind: |fcr|::CAP_INST_FRAME_ADDRESS,
+            kind: |foreign_call_results|::CAP_INST_FRAME_ADDRESS,
             operand_count: 1u8,
             slot_id: 7u32,
             byte_size: 16u32,
@@ -2249,45 +2400,52 @@ public machine test_foreign_call_structural_result_indirect_and_direct_capture()
             prov_matches_invocation: true,
             ..
         },
-        |fcr|::CaptureInstRow {
+        |foreign_call_results|::CaptureInstRow {
             inst_id: 11u32,
-            kind: |fcr|::CAP_INST_COPY_I64,
+            kind: |foreign_call_results|::CAP_INST_COPY_I64,
             operand_count: 2u8,
             op1_vreg: 1u32,
             byte_size: 8u32,
             ..
         },
-        |fcr|::CaptureInstRow {
+        |foreign_call_results|::CaptureInstRow {
             inst_id: 12u32,
-            kind: |fcr|::CAP_INST_OTHER,
+            kind: |foreign_call_results|::CAP_INST_OTHER,
             operand_count: 1u8,
             op0_vreg: 1u32,
             ..
         }
     ];
-    let chain_vregs: [|fcr|::AbiTransportVregRow; 2] = [
-        |fcr|::AbiTransportVregRow {
+    let chain_virtual_registers: [|foreign_call_results|::AbiTransportVregRow; 2] = [
+        |foreign_call_results|::AbiTransportVregRow {
             is_abi_transport: true,
             instruction_id: 10u32,
             target_id: 99u64,
             ..
         },
-        |fcr|::AbiTransportVregRow {
+        |foreign_call_results|::AbiTransportVregRow {
             is_abi_transport: true,
             instruction_id: 11u32,
             target_id: 99u64,
             ..
         }
     ];
-    let tr_ok: |fcr|::IndirectTraceResult = |fcr|::trace_indirect_result_preparation(@chain_insts[..], 2u64, @chain_vregs[..], 99u64, 7u32, 1u32);
+    let tr_ok: |foreign_call_results|::IndirectTraceResult = |foreign_call_results|::trace_indirect_result_preparation(
+        @chain_instructions[..],
+        2u64,
+        @chain_virtual_registers[..],
+        99u64,
+        7u32,
+        1u32
+    );
     assert_true(tr_ok.ok && tr_ok.prepared_inst_id == 10u32);
-    assert_true(!|fcr|::trace_indirect_result_preparation(@chain_insts[..], 2u64, @chain_vregs[..], 99u64, 8u32, 1u32).ok);
+    assert_true(!|foreign_call_results|::trace_indirect_result_preparation(@chain_instructions[..], 2u64, @chain_virtual_registers[..], 99u64, 8u32, 1u32).ok);
 
     // 3. Direct register-location Float64ToBits + Store + ScalarReference codec MaterializeI64 + Store.
-    let dir_insts: [|fcr|::CaptureInstRow; 4] = [
-        |fcr|::CaptureInstRow {
+    let dir_instructions: [|foreign_call_results|::CaptureInstRow; 4] = [
+        |foreign_call_results|::CaptureInstRow {
             inst_id: 20u32,
-            kind: |fcr|::CAP_INST_FLOAT64_TO_BITS,
+            kind: |foreign_call_results|::CAP_INST_FLOAT64_TO_BITS,
             operand_count: 2u8,
             op0_vreg: 1u32,
             op1_vreg: 2u32,
@@ -2295,9 +2453,9 @@ public machine test_foreign_call_structural_result_indirect_and_direct_capture()
             prov_matches_invocation: true,
             ..
         },
-        |fcr|::CaptureInstRow {
+        |foreign_call_results|::CaptureInstRow {
             inst_id: 21u32,
-            kind: |fcr|::CAP_INST_STORE,
+            kind: |foreign_call_results|::CAP_INST_STORE,
             operand_count: 2u8,
             op1_vreg: 2u32,
             byte_size: 8u32,
@@ -2306,9 +2464,9 @@ public machine test_foreign_call_structural_result_indirect_and_direct_capture()
             prov_matches_invocation: true,
             ..
         },
-        |fcr|::CaptureInstRow {
+        |foreign_call_results|::CaptureInstRow {
             inst_id: 22u32,
-            kind: |fcr|::CAP_INST_MATERIALIZE_I64,
+            kind: |foreign_call_results|::CAP_INST_MATERIALIZE_I64,
             operand_count: 1u8,
             op0_vreg: 3u32,
             byte_offset: 8u32,
@@ -2317,9 +2475,9 @@ public machine test_foreign_call_structural_result_indirect_and_direct_capture()
             prov_matches_invocation: true,
             ..
         },
-        |fcr|::CaptureInstRow {
+        |foreign_call_results|::CaptureInstRow {
             inst_id: 23u32,
-            kind: |fcr|::CAP_INST_STORE,
+            kind: |foreign_call_results|::CAP_INST_STORE,
             operand_count: 2u8,
             op1_vreg: 3u32,
             byte_offset: 8u32,
@@ -2330,42 +2488,62 @@ public machine test_foreign_call_structural_result_indirect_and_direct_capture()
             ..
         }
     ];
-    let dir_vregs: [|fcr|::AbiTransportVregRow; 4] = [
-        |fcr|::AbiTransportVregRow {
+    let dir_virtual_registers: [|foreign_call_results|::AbiTransportVregRow; 4] = [
+        |foreign_call_results|::AbiTransportVregRow {
             is_abi_transport: true,
             instruction_id: 19u32,
             target_id: 50u64,
             ..
         },
-        |fcr|::AbiTransportVregRow { .. },
-        |fcr|::AbiTransportVregRow {
+        |foreign_call_results|::AbiTransportVregRow { .. },
+        |foreign_call_results|::AbiTransportVregRow {
             is_abi_transport: true,
             instruction_id: 20u32,
             target_id: 50u64,
             ..
         },
-        |fcr|::AbiTransportVregRow {
+        |foreign_call_results|::AbiTransportVregRow {
             is_abi_transport: true,
             instruction_id: 22u32,
             target_id: 50u64,
             byte_offset: 8u32
         }
     ];
-    let dir_locs: [|fcr|::DirectResultLocationRow; 1] = [|fcr|::DirectResultLocationRow { is_register: true, value_byte_offset: 0u32, byte_size: 8u32, result_vreg: 1u32 }];
-    assert_true(|fcr|::verify_direct_result_capture_stores(@dir_insts[..], @dir_vregs[..], @dir_locs[..], 0u64, 0u32, 50u64, 16u32, true, 3u64));
-    assert_true(!|fcr|::verify_direct_result_capture_stores(@dir_insts[..], @dir_vregs[..], @dir_locs[..], 0u64, 0u32, 50u64, 16u32, true, 99u64));
+    let dir_locations: [|foreign_call_results|::DirectResultLocationRow; 1] = [|foreign_call_results|::DirectResultLocationRow { is_register: true, value_byte_offset: 0u32, byte_size: 8u32, result_vreg: 1u32 }];
+    assert_true(|foreign_call_results|::verify_direct_result_capture_stores(
+        @dir_instructions[..],
+        @dir_virtual_registers[..],
+        @dir_locations[..],
+        0u64,
+        0u32,
+        50u64,
+        16u32,
+        true,
+        3u64
+    ));
+    assert_true(!|foreign_call_results|::verify_direct_result_capture_stores(
+        @dir_instructions[..],
+        @dir_virtual_registers[..],
+        @dir_locations[..],
+        0u64,
+        0u32,
+        50u64,
+        16u32,
+        true,
+        99u64
+    ));
 }
 
 public machine test_foreign_call_scalar_result_custody_and_durable_lookup()
     satisfies CallPlansTests::run
     crashes? Trap
 {
-    let offsets: [|fct|::DurableHomeOffset; 2] = [
-        |fct|::DurableHomeOffset { operation_id: 100u64, byte_offset: 0u32 },
-        |fct|::DurableHomeOffset { operation_id: 200u64, byte_offset: 16u32 }
+    let offsets: [|foreign_call_transport|::DurableHomeOffset; 2] = [
+        |foreign_call_transport|::DurableHomeOffset { operation_id: 100u64, byte_offset: 0u32 },
+        |foreign_call_transport|::DurableHomeOffset { operation_id: 200u64, byte_offset: 16u32 }
     ];
-    let ok_scalar: |fcr|::ScalarResultCustodyInput = |fcr|::ScalarResultCustodyInput {
-        result_kind: |fct|::RESULT_SCALAR,
+    let ok_scalar: |foreign_call_results|::ScalarResultCustodyInput = |foreign_call_results|::ScalarResultCustodyInput {
+        result_kind: |foreign_call_transport|::RESULT_SCALAR,
         has_placement: true,
         has_scalar_shape: true,
         defining_operation: 200u64,
@@ -2376,10 +2554,10 @@ public machine test_foreign_call_scalar_result_custody_and_durable_lookup()
         placement_complete_scalar: true,
         has_return_transport: true,
         has_normalization_inst: true,
-        scalar_kind: |fct|::SCALAR_SIGNED_INT,
+        scalar_kind: |foreign_call_transport|::SCALAR_SIGNED_INT,
         int_bits: 32u16,
         norm_inst_id: 77u32,
-        norm_kind: |fct|::NORM_SIGN_EXTEND_I32,
+        norm_kind: |foreign_call_transport|::NORM_SIGN_EXTEND_I32,
         norm_operand_count: 2u8,
         norm_input_vreg: 4u32,
         norm_output_vreg: 5u32,
@@ -2395,317 +2573,469 @@ public machine test_foreign_call_scalar_result_custody_and_durable_lookup()
         output_origin_source_value: 9u64,
         ..
     };
-    let r_ok: |fcr|::ScalarResultCustodyOutcome = |fcr|::verify_foreign_scalar_result_custody(ok_scalar, @offsets[..]);
-    assert_true(r_ok.status == |fcr|::RES_CUSTODY_OK_SCALAR_PLAN && r_ok.durable_byte_offset == 16u32 && r_ok.normalization_inst_id == 77u32);
+    let r_ok: |foreign_call_results|::ScalarResultCustodyOutcome = |foreign_call_results|::verify_foreign_scalar_result_custody(ok_scalar, @offsets[..]);
+    assert_true(r_ok.status == |foreign_call_results|::RES_CUSTODY_OK_SCALAR_PLAN && r_ok.durable_byte_offset == 16u32 && r_ok.normalization_inst_id == 77u32);
 
     // Unit agreement vs Unit/placement disagreement.
-    mutable unit_ok: |fcr|::ScalarResultCustodyInput = ok_scalar;
-    unit_ok.result_kind = |fct|::RESULT_UNIT;
+    mutable unit_ok: |foreign_call_results|::ScalarResultCustodyInput = ok_scalar;
+    unit_ok.result_kind = |foreign_call_transport|::RESULT_UNIT;
     unit_ok.has_placement = false;
-    assert_true(|fcr|::verify_foreign_scalar_result_custody(unit_ok, @offsets[..]).status == |fcr|::RES_CUSTODY_OK_NONE);
+    assert_true(|foreign_call_results|::verify_foreign_scalar_result_custody(unit_ok, @offsets[..]).status == |foreign_call_results|::RES_CUSTODY_OK_NONE);
     unit_ok.has_placement = true;
-    assert_true(|fcr|::verify_foreign_scalar_result_custody(unit_ok, @offsets[..]).status == |fcr|::RES_CUSTODY_ERR_UNIT_MISMATCH);
+    assert_true(|foreign_call_results|::verify_foreign_scalar_result_custody(unit_ok, @offsets[..]).status == |foreign_call_results|::RES_CUSTODY_ERR_UNIT_MISMATCH);
 
     // Wrong normalization kind, bad provenance, and missing durable offset.
-    mutable bad_norm: |fcr|::ScalarResultCustodyInput = ok_scalar;
-    bad_norm.norm_kind = |fct|::NORM_ZERO_EXTEND_U32;
-    assert_true(|fcr|::verify_foreign_scalar_result_custody(bad_norm, @offsets[..]).status == |fcr|::RES_CUSTODY_ERR_NORM_KIND);
+    mutable bad_norm: |foreign_call_results|::ScalarResultCustodyInput = ok_scalar;
+    bad_norm.norm_kind = |foreign_call_transport|::NORM_ZERO_EXTEND_U32;
+    assert_true(|foreign_call_results|::verify_foreign_scalar_result_custody(bad_norm, @offsets[..]).status == |foreign_call_results|::RES_CUSTODY_ERR_NORM_KIND);
 
-    mutable bad_prov: |fcr|::ScalarResultCustodyInput = ok_scalar;
+    mutable bad_prov: |foreign_call_results|::ScalarResultCustodyInput = ok_scalar;
     bad_prov.norm_prov_value_0 = 999u64;
-    assert_true(|fcr|::verify_foreign_scalar_result_custody(bad_prov, @offsets[..]).status == |fcr|::RES_CUSTODY_ERR_NORM_PROVENANCE);
+    assert_true(|foreign_call_results|::verify_foreign_scalar_result_custody(bad_prov, @offsets[..]).status == |foreign_call_results|::RES_CUSTODY_ERR_NORM_PROVENANCE);
 
-    mutable bad_off: |fcr|::ScalarResultCustodyInput = ok_scalar;
-    bad_off.defining_operation = 300u64;
-    bad_off.invocation_operation = 300u64;
-    bad_off.norm_prov_op_0 = 300u64;
-    assert_true(|fcr|::verify_foreign_scalar_result_custody(bad_off, @offsets[..]).status == |fcr|::RES_CUSTODY_ERR_MISSING_DURABLE_OFFSET);
+    mutable bad_offset: |foreign_call_results|::ScalarResultCustodyInput = ok_scalar;
+    bad_offset.defining_operation = 300u64;
+    bad_offset.invocation_operation = 300u64;
+    bad_offset.norm_prov_op_0 = 300u64;
+    assert_true(|foreign_call_results|::verify_foreign_scalar_result_custody(bad_offset, @offsets[..]).status == |foreign_call_results|::RES_CUSTODY_ERR_MISSING_DURABLE_OFFSET);
 }
 
 public machine test_internal_call_incoming_location_and_parameter_homes()
     satisfies CallPlansTests::run
     crashes? Trap
 {
-    let empty_loc: |icp|::AbiLocationEntry = |icp|::AbiLocationEntry {
-        kind: |icp|::LOC_REGISTER,
+    let empty_location: |internal_call_publication|::AbiLocationEntry = |internal_call_publication|::AbiLocationEntry {
+        kind: |internal_call_publication|::LOC_REGISTER,
         register_id: 2u32,
         byte_size: 8u32,
         alignment: 8u16,
-        ptr_kind: |icp|::PTR_REGISTER,
+        ptr_kind: |internal_call_publication|::PTR_REGISTER,
         ptr_alignment: 8u16,
         ..
     };
-    let int8_shape: |icp|::ValueShapeSpec = |icp|::ValueShapeSpec {
-        class_kind: |icp|::VAL_CLASS_INTEGER,
+    let int8_shape: |internal_call_publication|::ValueShapeSpec = |internal_call_publication|::ValueShapeSpec {
+        class_kind: |internal_call_publication|::VAL_CLASS_INTEGER,
         byte_size: 8u32,
         alignment: 8u16
     };
-    let int16_shape: |icp|::ValueShapeSpec = |icp|::ValueShapeSpec {
-        class_kind: |icp|::VAL_CLASS_INTEGER,
+    let int16_shape: |internal_call_publication|::ValueShapeSpec = |internal_call_publication|::ValueShapeSpec {
+        class_kind: |internal_call_publication|::VAL_CLASS_INTEGER,
         byte_size: 16u32,
         alignment: 8u16
     };
-    let borrow_ref_shape: |icp|::ValueShapeSpec = |icp|::ValueShapeSpec {
-        class_kind: |icp|::VAL_CLASS_BORROWED_REF,
+    let borrow_reference_shape: |internal_call_publication|::ValueShapeSpec = |internal_call_publication|::ValueShapeSpec {
+        class_kind: |internal_call_publication|::VAL_CLASS_BORROWED_REF,
         byte_size: 64u32,
         alignment: 16u16
     };
-    let scalar_ref_shape: |icp|::ValueShapeSpec = |icp|::ValueShapeSpec {
-        class_kind: |icp|::VAL_CLASS_BORROWED_SCALAR_REF,
+    let scalar_reference_shape: |internal_call_publication|::ValueShapeSpec = |internal_call_publication|::ValueShapeSpec {
+        class_kind: |internal_call_publication|::VAL_CLASS_BORROWED_SCALAR_REF,
         byte_size: 16u32,
         alignment: 8u16
     };
 
     // 1. Opaque borrowed word in register (mirrors `an_opaque_borrowed_word_retains_its_incoming_pointer`).
-    let reg_locs: [|icp|::AbiLocationEntry; 1] = [empty_loc];
-    let opq_ok: |icp|::IncomingLocationOutcome = |icp|::incoming_location(
-        |icp|::ICP_ACCESS_SHARED_BORROW,
+    let register_locations: [|internal_call_publication|::AbiLocationEntry; 1] = [empty_location];
+    let opq_ok: |internal_call_publication|::IncomingLocationOutcome = |internal_call_publication|::incoming_location(
+        |internal_call_publication|::ICP_ACCESS_SHARED_BORROW,
         int8_shape,
-        @reg_locs[..],
+        @register_locations[..],
         0u64,
         1u64,
-        |icp|::DECL_OPAQUE
+        |internal_call_publication|::DECL_OPAQUE
     );
-    assert_true(opq_ok.status == |icp|::ICP_OK && opq_ok.location_kind == |icp|::SRC_LOC_INCOMING_OPAQUE_POINTER && opq_ok.ptr_kind == |icp|::PTR_REGISTER
-        && opq_ok.register_id == 2u32);
+    assert_true(opq_ok.status == |internal_call_publication|::ICP_OK && opq_ok.location_kind == |internal_call_publication|::SRC_LOC_INCOMING_OPAQUE_POINTER
+        && opq_ok.ptr_kind == |internal_call_publication|::PTR_REGISTER && opq_ok.register_id == 2u32);
     // Non-opaque decl with integer shape rejected; Owned opaque with register loc rejected; substituted BorrowedRef shape rejected.
-    assert_true(|icp|::incoming_location(|icp|::ICP_ACCESS_SHARED_BORROW, int8_shape, @reg_locs[..], 0u64, 1u64, |icp|::DECL_OTHER).status == |icp|::ICP_ERR_MISMATCH);
-    assert_true(|icp|::incoming_location(|icp|::ICP_ACCESS_OWNED, int8_shape, @reg_locs[..], 0u64, 1u64, |icp|::DECL_OPAQUE).status == |icp|::ICP_ERR_MISMATCH);
-    assert_true(|icp|::incoming_location(|icp|::ICP_ACCESS_SHARED_BORROW, borrow_ref_shape, @reg_locs[..], 0u64, 1u64, |icp|::DECL_OPAQUE).status == |icp|::ICP_ERR_MISMATCH);
+    assert_true(|internal_call_publication|::incoming_location(
+        |internal_call_publication|::ICP_ACCESS_SHARED_BORROW,
+        int8_shape,
+        @register_locations[..],
+        0u64,
+        1u64,
+        |internal_call_publication|::DECL_OTHER
+    ).status == |internal_call_publication|::ICP_ERR_MISMATCH);
+    assert_true(|internal_call_publication|::incoming_location(
+        |internal_call_publication|::ICP_ACCESS_OWNED,
+        int8_shape,
+        @register_locations[..],
+        0u64,
+        1u64,
+        |internal_call_publication|::DECL_OPAQUE
+    ).status == |internal_call_publication|::ICP_ERR_MISMATCH);
+    assert_true(|internal_call_publication|::incoming_location(
+        |internal_call_publication|::ICP_ACCESS_SHARED_BORROW,
+        borrow_reference_shape,
+        @register_locations[..],
+        0u64,
+        1u64,
+        |internal_call_publication|::DECL_OPAQUE
+    ).status == |internal_call_publication|::ICP_ERR_MISMATCH);
 
     // 2. Owned indirect register and stack pointer (mirrors `owned_indirect_location_keeps_owned_copy_meaning`).
-    let owned_reg_loc: |icp|::AbiLocationEntry = |icp|::AbiLocationEntry {
-        kind: |icp|::LOC_INDIRECT,
+    let owned_register_location: |internal_call_publication|::AbiLocationEntry = |internal_call_publication|::AbiLocationEntry {
+        kind: |internal_call_publication|::LOC_INDIRECT,
         byte_size: 16u32,
         alignment: 8u16,
-        ptr_kind: |icp|::PTR_REGISTER,
+        ptr_kind: |internal_call_publication|::PTR_REGISTER,
         has_copy_stack_byte_offset: true,
         ..
     };
-    let owned_stk_loc: |icp|::AbiLocationEntry = |icp|::AbiLocationEntry {
-        kind: |icp|::LOC_INDIRECT,
+    let owned_stack_location: |internal_call_publication|::AbiLocationEntry = |internal_call_publication|::AbiLocationEntry {
+        kind: |internal_call_publication|::LOC_INDIRECT,
         byte_size: 16u32,
         stack_byte_offset: 32u32,
         alignment: 8u16,
-        ptr_kind: |icp|::PTR_STACK,
+        ptr_kind: |internal_call_publication|::PTR_STACK,
         ptr_alignment: 8u16,
         has_copy_stack_byte_offset: true,
         ..
     };
-    let scalar_ref_indirect: |icp|::AbiLocationEntry = |icp|::AbiLocationEntry {
-        kind: |icp|::LOC_INDIRECT,
+    let scalar_reference_indirect: |internal_call_publication|::AbiLocationEntry = |internal_call_publication|::AbiLocationEntry {
+        kind: |internal_call_publication|::LOC_INDIRECT,
         byte_size: 16u32,
         stack_byte_offset: 40u32,
         alignment: 8u16,
-        ptr_kind: |icp|::PTR_STACK,
+        ptr_kind: |internal_call_publication|::PTR_STACK,
         ptr_alignment: 8u16,
         ..
     };
-    let all_locs: [|icp|::AbiLocationEntry; 4] = [empty_loc, owned_reg_loc, owned_stk_loc, scalar_ref_indirect];
+    let all_locations: [|internal_call_publication|::AbiLocationEntry; 4] = [
+        empty_location,
+        owned_register_location,
+        owned_stack_location,
+        scalar_reference_indirect
+    ];
 
-    let own_r: |icp|::IncomingLocationOutcome = |icp|::incoming_location(|icp|::ICP_ACCESS_OWNED, int16_shape, @all_locs[..], 1u64, 1u64, |icp|::DECL_OTHER);
-    assert_true(own_r.status == |icp|::ICP_OK && own_r.location_kind == |icp|::SRC_LOC_INCOMING_INDIRECT_POINTER && own_r.register_id == 0u32);
-    let own_s: |icp|::IncomingLocationOutcome = |icp|::incoming_location(|icp|::ICP_ACCESS_OWNED, int16_shape, @all_locs[..], 2u64, 1u64, |icp|::DECL_OTHER);
-    assert_true(own_s.status == |icp|::ICP_OK && own_s.location_kind == |icp|::SRC_LOC_INCOMING_INDIRECT_STACK_POINTER && own_s.stack_byte_offset == 32u32
-        && own_s.alignment == 8u16);
-    assert_true(|icp|::incoming_location(|icp|::ICP_ACCESS_OWNED, int8_shape, @all_locs[..], 2u64, 1u64, |icp|::DECL_OTHER).status == |icp|::ICP_ERR_MISMATCH);
+    let own_r: |internal_call_publication|::IncomingLocationOutcome = |internal_call_publication|::incoming_location(
+        |internal_call_publication|::ICP_ACCESS_OWNED,
+        int16_shape,
+        @all_locations[..],
+        1u64,
+        1u64,
+        |internal_call_publication|::DECL_OTHER
+    );
+    assert_true(own_r.status == |internal_call_publication|::ICP_OK && own_r.location_kind == |internal_call_publication|::SRC_LOC_INCOMING_INDIRECT_POINTER
+        && own_r.register_id == 0u32);
+    let own_s: |internal_call_publication|::IncomingLocationOutcome = |internal_call_publication|::incoming_location(
+        |internal_call_publication|::ICP_ACCESS_OWNED,
+        int16_shape,
+        @all_locations[..],
+        2u64,
+        1u64,
+        |internal_call_publication|::DECL_OTHER
+    );
+    assert_true(own_s.status == |internal_call_publication|::ICP_OK && own_s.location_kind == |internal_call_publication|::SRC_LOC_INCOMING_INDIRECT_STACK_POINTER
+        && own_s.stack_byte_offset == 32u32 && own_s.alignment == 8u16);
+    assert_true(|internal_call_publication|::incoming_location(
+        |internal_call_publication|::ICP_ACCESS_OWNED,
+        int8_shape,
+        @all_locations[..],
+        2u64,
+        1u64,
+        |internal_call_publication|::DECL_OTHER
+    ).status == |internal_call_publication|::ICP_ERR_MISMATCH);
 
     // Borrowed scalar reference accepts indirect copy pointer with aligned stack offset, rejects bare register.
-    let sref_ok: |icp|::IncomingLocationOutcome = |icp|::incoming_location(
-        |icp|::ICP_ACCESS_SHARED_BORROW,
-        scalar_ref_shape,
-        @all_locs[..],
+    let sref_ok: |internal_call_publication|::IncomingLocationOutcome = |internal_call_publication|::incoming_location(
+        |internal_call_publication|::ICP_ACCESS_SHARED_BORROW,
+        scalar_reference_shape,
+        @all_locations[..],
         3u64,
         1u64,
-        |icp|::DECL_OTHER
+        |internal_call_publication|::DECL_OTHER
     );
-    assert_true(sref_ok.status == |icp|::ICP_OK && sref_ok.location_kind == |icp|::SRC_LOC_INCOMING_BORROWED_POINTER && sref_ok.stack_byte_offset == 40u32);
-    assert_true(|icp|::incoming_location(|icp|::ICP_ACCESS_SHARED_BORROW, scalar_ref_shape, @all_locs[..], 0u64, 1u64, |icp|::DECL_OTHER).status == |icp|::ICP_ERR_UNSUPPORTED);
-    assert_true(|icp|::indirect_pointer_supports_copy(|icp|::PTR_STACK, 40u32, 8u16));
-    assert_true(!|icp|::indirect_pointer_supports_copy(|icp|::PTR_STACK, 44u32, 8u16));
+    assert_true(sref_ok.status == |internal_call_publication|::ICP_OK && sref_ok.location_kind == |internal_call_publication|::SRC_LOC_INCOMING_BORROWED_POINTER
+        && sref_ok.stack_byte_offset == 40u32);
+    assert_true(|internal_call_publication|::incoming_location(
+        |internal_call_publication|::ICP_ACCESS_SHARED_BORROW,
+        scalar_reference_shape,
+        @all_locations[..],
+        0u64,
+        1u64,
+        |internal_call_publication|::DECL_OTHER
+    ).status == |internal_call_publication|::ICP_ERR_UNSUPPORTED);
+    assert_true(|internal_call_publication|::indirect_pointer_supports_copy(|internal_call_publication|::PTR_STACK, 40u32, 8u16));
+    assert_true(!|internal_call_publication|::indirect_pointer_supports_copy(|internal_call_publication|::PTR_STACK, 44u32, 8u16));
 
     // 3. `source_location` and `collect_parameter_homes` (skipping inline-owned parameter).
-    let decls: [|icp|::StructuralTypeDeclRow; 2] = [
-        |icp|::StructuralTypeDeclRow { type_id: 10u64, shape_kind: |icp|::DECL_OPAQUE },
-        |icp|::StructuralTypeDeclRow { type_id: 20u64, shape_kind: |icp|::DECL_OTHER }
+    let declarations: [|internal_call_publication|::StructuralTypeDeclRow; 2] = [
+        |internal_call_publication|::StructuralTypeDeclRow {
+            type_id: 10u64,
+            shape_kind: |internal_call_publication|::DECL_OPAQUE
+        },
+        |internal_call_publication|::StructuralTypeDeclRow {
+            type_id: 20u64,
+            shape_kind: |internal_call_publication|::DECL_OTHER
+        }
     ];
-    let params: [|icp|::IncomingParamRow; 2] = [
-        |icp|::IncomingParamRow {
+    let parameters: [|internal_call_publication|::IncomingParamRow; 2] = [
+        |internal_call_publication|::IncomingParamRow {
             slot_id: 1u64,
             structural_type: 20u64,
-            access: |icp|::ICP_ACCESS_OWNED,
+            access: |internal_call_publication|::ICP_ACCESS_OWNED,
             shape: int8_shape,
             loc_len: 1u64,
             ..
         },
-        |icp|::IncomingParamRow {
+        |internal_call_publication|::IncomingParamRow {
             slot_id: 2u64,
             structural_type: 10u64,
-            access: |icp|::ICP_ACCESS_SHARED_BORROW,
+            access: |internal_call_publication|::ICP_ACCESS_SHARED_BORROW,
             shape: int8_shape,
             loc_len: 1u64,
             ..
         }
     ];
-    assert_true(|icp|::source_location(true, @params[..], @decls[..], @all_locs[..], 2u64).status == |icp|::ICP_OK);
-    assert_true(|icp|::source_location(false, @params[..], @decls[..], @all_locs[..], 2u64).status == |icp|::ICP_ERR_MISMATCH);
-    assert_true(|icp|::source_location(true, @params[..], @decls[..], @all_locs[..], 99u64).status == |icp|::ICP_ERR_MISMATCH);
+    assert_true(|internal_call_publication|::source_location(true, @parameters[..], @declarations[..], @all_locations[..], 2u64).status == |internal_call_publication|::ICP_OK);
+    assert_true(|internal_call_publication|::source_location(false, @parameters[..], @declarations[..], @all_locations[..], 2u64).status == |internal_call_publication|::ICP_ERR_MISMATCH);
+    assert_true(|internal_call_publication|::source_location(true, @parameters[..], @declarations[..], @all_locations[..], 99u64).status == |internal_call_publication|::ICP_ERR_MISMATCH);
 
-    mutable homes: [|icp|::ParameterHomeRecord; 2] = [|icp|::empty_parameter_home(), |icp|::empty_parameter_home()];
-    let ph: |icp|::ParameterHomesOutcome = |icp|::collect_parameter_homes(false, true, @params[..], @all_locs[..], @decls[..], @mutable homes[..]);
-    assert_true(ph.status == |icp|::ICP_OK && ph.home_count == 1u64 && homes[0u64].slot_id == 2u64 && homes[0u64].indirect);
-    let ph_hw: |icp|::ParameterHomesOutcome = |icp|::collect_parameter_homes(true, true, @params[..], @all_locs[..], @decls[..], @mutable homes[..]);
-    assert_true(ph_hw.status == |icp|::ICP_OK && ph_hw.home_count == 0u64);
+    mutable homes: [|internal_call_publication|::ParameterHomeRecord; 2] = [
+        |internal_call_publication|::empty_parameter_home(),
+        |internal_call_publication|::empty_parameter_home()
+    ];
+    let ph: |internal_call_publication|::ParameterHomesOutcome = |internal_call_publication|::collect_parameter_homes(
+        false,
+        true,
+        @parameters[..],
+        @all_locations[..],
+        @declarations[..],
+        @mutable homes[..]
+    );
+    assert_true(ph.status == |internal_call_publication|::ICP_OK && ph.home_count == 1u64 && homes[0u64].slot_id == 2u64 && homes[0u64].indirect);
+    let ph_hw: |internal_call_publication|::ParameterHomesOutcome = |internal_call_publication|::collect_parameter_homes(
+        true,
+        true,
+        @parameters[..],
+        @all_locations[..],
+        @declarations[..],
+        @mutable homes[..]
+    );
+    assert_true(ph_hw.status == |internal_call_publication|::ICP_OK && ph_hw.home_count == 0u64);
 }
 
 public machine test_internal_call_published_call_and_owned_span()
     satisfies CallPlansTests::run
     crashes? Trap
 {
-    let reg_loc: |icp|::AbiLocationEntry = |icp|::AbiLocationEntry {
-        kind: |icp|::LOC_REGISTER,
+    let register_location: |internal_call_publication|::AbiLocationEntry = |internal_call_publication|::AbiLocationEntry {
+        kind: |internal_call_publication|::LOC_REGISTER,
         register_id: 1u32,
         byte_size: 8u32,
         alignment: 8u16,
-        ptr_kind: |icp|::PTR_REGISTER,
+        ptr_kind: |internal_call_publication|::PTR_REGISTER,
         ptr_alignment: 8u16,
         ..
     };
-    let ind_loc: |icp|::AbiLocationEntry = |icp|::AbiLocationEntry {
-        kind: |icp|::LOC_INDIRECT,
+    let ind_location: |internal_call_publication|::AbiLocationEntry = |internal_call_publication|::AbiLocationEntry {
+        kind: |internal_call_publication|::LOC_INDIRECT,
         register_id: 1u32,
         byte_size: 16u32,
         alignment: 8u16,
-        ptr_kind: |icp|::PTR_REGISTER,
+        ptr_kind: |internal_call_publication|::PTR_REGISTER,
         ptr_alignment: 8u16,
         has_copy_stack_byte_offset: true,
         ..
     };
-    let locs: [|icp|::AbiLocationEntry; 2] = [reg_loc, ind_loc];
-    let int8: |icp|::ValueShapeSpec = |icp|::ValueShapeSpec {
-        class_kind: |icp|::VAL_CLASS_INTEGER,
+    let locations: [|internal_call_publication|::AbiLocationEntry; 2] = [register_location, ind_location];
+    let int8: |internal_call_publication|::ValueShapeSpec = |internal_call_publication|::ValueShapeSpec {
+        class_kind: |internal_call_publication|::VAL_CLASS_INTEGER,
         byte_size: 8u32,
         alignment: 8u16
     };
-    let int16: |icp|::ValueShapeSpec = |icp|::ValueShapeSpec {
-        class_kind: |icp|::VAL_CLASS_INTEGER,
+    let int16: |internal_call_publication|::ValueShapeSpec = |internal_call_publication|::ValueShapeSpec {
+        class_kind: |internal_call_publication|::VAL_CLASS_INTEGER,
         byte_size: 16u32,
         alignment: 8u16
     };
-    let bref: |icp|::ValueShapeSpec = |icp|::ValueShapeSpec {
-        class_kind: |icp|::VAL_CLASS_BORROWED_REF,
+    let bref: |internal_call_publication|::ValueShapeSpec = |internal_call_publication|::ValueShapeSpec {
+        class_kind: |internal_call_publication|::VAL_CLASS_BORROWED_REF,
         byte_size: 16u32,
         alignment: 8u16
     };
-    let sref: |icp|::ValueShapeSpec = |icp|::ValueShapeSpec {
-        class_kind: |icp|::VAL_CLASS_BORROWED_SCALAR_REF,
+    let sref: |internal_call_publication|::ValueShapeSpec = |internal_call_publication|::ValueShapeSpec {
+        class_kind: |internal_call_publication|::VAL_CLASS_BORROWED_SCALAR_REF,
         byte_size: 16u32,
         alignment: 8u16
     };
 
-    let decls: [|icp|::StructuralTypeDeclRow; 2] = [
-        |icp|::StructuralTypeDeclRow { type_id: 30u64, shape_kind: |icp|::DECL_BORROWED_VIEW },
-        |icp|::StructuralTypeDeclRow { type_id: 31u64, shape_kind: |icp|::DECL_OTHER }
+    let declarations: [|internal_call_publication|::StructuralTypeDeclRow; 2] = [
+        |internal_call_publication|::StructuralTypeDeclRow {
+            type_id: 30u64,
+            shape_kind: |internal_call_publication|::DECL_BORROWED_VIEW
+        },
+        |internal_call_publication|::StructuralTypeDeclRow {
+            type_id: 31u64,
+            shape_kind: |internal_call_publication|::DECL_OTHER
+        }
     ];
-    let params: [|icp|::IncomingParamRow; 1] = [|icp|::IncomingParamRow { slot_id: 5u64, structural_type: 31u64, access: |icp|::ICP_ACCESS_OWNED, shape: int8, loc_start: 0u64, loc_len: 1u64 }];
-    let bparams: [|icp|::BlockParamRow; 1] = [|icp|::BlockParamRow { block_id: 9u64, slot_id: 7u64, structural_type: 30u64, is_address_join: false }];
+    let parameters: [|internal_call_publication|::IncomingParamRow; 1] = [|internal_call_publication|::IncomingParamRow { slot_id: 5u64, structural_type: 31u64, access: |internal_call_publication|::ICP_ACCESS_OWNED, shape: int8, loc_start: 0u64, loc_len: 1u64 }];
+    let bparams: [|internal_call_publication|::BlockParamRow; 1] = [|internal_call_publication|::BlockParamRow { block_id: 9u64, slot_id: 7u64, structural_type: 30u64, is_address_join: false }];
 
-    let base_call: |icp|::CallContractInput = |icp|::CallContractInput {
+    let base_call: |internal_call_publication|::CallContractInput = |internal_call_publication|::CallContractInput {
         has_direct_machine_target: true,
         owner_is_operation: true,
         has_result_binding: true,
         ..
     };
     // Valid published call with block-parameter BorrowedView structural argument and result binding.
-    let ok_arg: |icp|::StructuralArgRow = |icp|::StructuralArgRow {
+    let ok_argument: |internal_call_publication|::StructuralArgRow = |internal_call_publication|::StructuralArgRow {
         is_structural: true,
         slot_id: 7u64,
         root_structural_type: 30u64,
-        access: |icp|::ICP_ACCESS_SHARED_BORROW,
+        access: |internal_call_publication|::ICP_ACCESS_SHARED_BORROW,
         shape: bref,
         dest_shape: bref,
         dest_loc_len: 1u64,
-        source_kind: |icp|::ARG_SRC_BLOCK_PARAMETER,
+        source_kind: |internal_call_publication|::ARG_SRC_BLOCK_PARAMETER,
         src_shape: bref,
         src_block_id: 9u64,
         src_slot_id: 7u64,
         ..
     };
-    let ok_args: [|icp|::StructuralArgRow; 1] = [ok_arg];
-    assert_true(|icp|::is_published_call(base_call, @ok_args[..], @locs[..], @locs[..], true, @params[..], @locs[..], @bparams[..], @decls[..]));
+    let ok_arguments: [|internal_call_publication|::StructuralArgRow; 1] = [ok_argument];
+    assert_true(|internal_call_publication|::is_published_call(
+        base_call,
+        @ok_arguments[..],
+        @locations[..],
+        @locations[..],
+        true,
+        @parameters[..],
+        @locations[..],
+        @bparams[..],
+        @declarations[..]
+    ));
 
     // Inline depth > 0 or borrowed scalar reference or structural home or inline-owned incoming param rejects publication.
-    mutable inlined_call: |icp|::CallContractInput = base_call;
+    mutable inlined_call: |internal_call_publication|::CallContractInput = base_call;
     inlined_call.inline_depth = 1u64;
-    assert_true(!|icp|::is_published_call(inlined_call, @ok_args[..], @locs[..], @locs[..], true, @params[..], @locs[..], @bparams[..], @decls[..]));
+    assert_true(!|internal_call_publication|::is_published_call(
+        inlined_call,
+        @ok_arguments[..],
+        @locations[..],
+        @locations[..],
+        true,
+        @parameters[..],
+        @locations[..],
+        @bparams[..],
+        @declarations[..]
+    ));
 
-    mutable sref_arg: |icp|::StructuralArgRow = ok_arg;
-    sref_arg.shape = sref;
-    let sref_args: [|icp|::StructuralArgRow; 1] = [sref_arg];
-    assert_true(!|icp|::is_published_call(base_call, @sref_args[..], @locs[..], @locs[..], true, @params[..], @locs[..], @bparams[..], @decls[..]));
+    mutable sref_argument: |internal_call_publication|::StructuralArgRow = ok_argument;
+    sref_argument.shape = sref;
+    let sref_arguments: [|internal_call_publication|::StructuralArgRow; 1] = [sref_argument];
+    assert_true(!|internal_call_publication|::is_published_call(
+        base_call,
+        @sref_arguments[..],
+        @locations[..],
+        @locations[..],
+        true,
+        @parameters[..],
+        @locations[..],
+        @bparams[..],
+        @declarations[..]
+    ));
 
-    let inline_owned_param_arg: |icp|::StructuralArgRow = |icp|::StructuralArgRow {
+    let inline_owned_parameter_argument: |internal_call_publication|::StructuralArgRow = |internal_call_publication|::StructuralArgRow {
         is_structural: true,
         slot_id: 5u64,
         root_structural_type: 31u64,
-        access: |icp|::ICP_ACCESS_OWNED,
+        access: |internal_call_publication|::ICP_ACCESS_OWNED,
         shape: int16,
         dest_shape: int16,
         dest_loc_start: 1u64,
         dest_loc_len: 1u64,
-        source_kind: |icp|::ARG_SRC_ABI_BINDING,
+        source_kind: |internal_call_publication|::ARG_SRC_ABI_BINDING,
         src_shape: int8,
         src_loc_len: 1u64,
         ..
     };
-    let iop_args: [|icp|::StructuralArgRow; 1] = [inline_owned_param_arg];
-    assert_true(!|icp|::is_published_call(base_call, @iop_args[..], @locs[..], @locs[..], true, @params[..], @locs[..], @bparams[..], @decls[..]));
+    let iop_arguments: [|internal_call_publication|::StructuralArgRow; 1] = [inline_owned_parameter_argument];
+    assert_true(!|internal_call_publication|::is_published_call(
+        base_call,
+        @iop_arguments[..],
+        @locations[..],
+        @locations[..],
+        true,
+        @parameters[..],
+        @locations[..],
+        @bparams[..],
+        @declarations[..]
+    ));
 
     // Scalar-only call with result binding is not published; without result binding it is published.
-    let scalar_only: [|icp|::StructuralArgRow; 1] = [|icp|::StructuralArgRow { is_structural: false, slot_id: 0u64, root_structural_type: 0u64, access: 0u8, shape: int8, dest_shape: int8, dest_loc_start: 0u64, dest_loc_len: 0u64, source_kind: 0u8, src_shape: int8, src_loc_start: 0u64, src_loc_len: 0u64, src_block_id: 0u64, src_slot_id: 0u64 }];
-    assert_true(!|icp|::is_published_call(base_call, @scalar_only[..], @locs[..], @locs[..], true, @params[..], @locs[..], @bparams[..], @decls[..]));
-    mutable no_res_call: |icp|::CallContractInput = base_call;
+    let scalar_only: [|internal_call_publication|::StructuralArgRow; 1] = [|internal_call_publication|::StructuralArgRow { is_structural: false, slot_id: 0u64, root_structural_type: 0u64, access: 0u8, shape: int8, dest_shape: int8, dest_loc_start: 0u64, dest_loc_len: 0u64, source_kind: 0u8, src_shape: int8, src_loc_start: 0u64, src_loc_len: 0u64, src_block_id: 0u64, src_slot_id: 0u64 }];
+    assert_true(!|internal_call_publication|::is_published_call(
+        base_call,
+        @scalar_only[..],
+        @locations[..],
+        @locations[..],
+        true,
+        @parameters[..],
+        @locations[..],
+        @bparams[..],
+        @declarations[..]
+    ));
+    mutable no_res_call: |internal_call_publication|::CallContractInput = base_call;
     no_res_call.has_result_binding = false;
-    assert_true(|icp|::is_published_call(no_res_call, @scalar_only[..], @locs[..], @locs[..], true, @params[..], @locs[..], @bparams[..], @decls[..]));
+    assert_true(|internal_call_publication|::is_published_call(
+        no_res_call,
+        @scalar_only[..],
+        @locations[..],
+        @locations[..],
+        true,
+        @parameters[..],
+        @locations[..],
+        @bparams[..],
+        @declarations[..]
+    ));
 
     // Owned argument span extraction separates extent (all non-AddressOutgoing) vs transfers (ReadTarget / WriteOutgoing).
-    let accesses: [|icp|::OwnedMemoryAccessRow; 4] = [
-        |icp|::OwnedMemoryAccessRow {
+    let accesses: [|internal_call_publication|::OwnedMemoryAccessRow; 4] = [
+        |internal_call_publication|::OwnedMemoryAccessRow {
             origin_is_operation: true,
             origin_operation: 42u64,
             slot_id: 7u64,
-            role: |icp|::MEM_ROLE_ADDRESS_OUTGOING,
+            role: |internal_call_publication|::MEM_ROLE_ADDRESS_OUTGOING,
             instruction_id: 10u32
         },
-        |icp|::OwnedMemoryAccessRow {
+        |internal_call_publication|::OwnedMemoryAccessRow {
             origin_is_operation: true,
             origin_operation: 42u64,
             slot_id: 7u64,
-            role: |icp|::MEM_ROLE_OTHER,
+            role: |internal_call_publication|::MEM_ROLE_OTHER,
             instruction_id: 11u32
         },
-        |icp|::OwnedMemoryAccessRow {
+        |internal_call_publication|::OwnedMemoryAccessRow {
             origin_is_operation: true,
             origin_operation: 42u64,
             slot_id: 7u64,
-            role: |icp|::MEM_ROLE_READ_TARGET,
+            role: |internal_call_publication|::MEM_ROLE_READ_TARGET,
             instruction_id: 12u32
         },
-        |icp|::OwnedMemoryAccessRow {
+        |internal_call_publication|::OwnedMemoryAccessRow {
             origin_is_operation: true,
             origin_operation: 42u64,
             slot_id: 7u64,
-            role: |icp|::MEM_ROLE_WRITE_OUTGOING,
+            role: |internal_call_publication|::MEM_ROLE_WRITE_OUTGOING,
             instruction_id: 13u32
         }
     ];
     mutable ext: [u32; 4];
     mutable tr: [u32; 4];
-    let sp: |icp|::OwnedSpanOutcome = |icp|::collect_owned_argument_span(true, 42u64, 7u64, @accesses[..], @mutable ext[..], @mutable tr[..]);
-    assert_true(sp.status == |icp|::ICP_OK && sp.extent_len == 3u64 && sp.transfers_len == 2u64);
+    let sp: |internal_call_publication|::OwnedSpanOutcome = |internal_call_publication|::collect_owned_argument_span(
+        true,
+        42u64,
+        7u64,
+        @accesses[..],
+        @mutable ext[..],
+        @mutable tr[..]
+    );
+    assert_true(sp.status == |internal_call_publication|::ICP_OK && sp.extent_len == 3u64 && sp.transfers_len == 2u64);
     assert_true(ext[0u64] == 11u32 && ext[1u64] == 12u32 && ext[2u64] == 13u32);
     assert_true(tr[0u64] == 12u32 && tr[1u64] == 13u32);
-    assert_true(|icp|::collect_owned_argument_span(false, 42u64, 7u64, @accesses[..], @mutable ext[..], @mutable tr[..]).status == |icp|::ICP_ERR_MISMATCH);
+    assert_true(|internal_call_publication|::collect_owned_argument_span(false, 42u64, 7u64, @accesses[..], @mutable ext[..], @mutable tr[..]).status == |internal_call_publication|::ICP_ERR_MISMATCH);
 }
 
 public machine test_wired_all_call_plans_entrypoints()
@@ -2713,36 +3043,36 @@ public machine test_wired_all_call_plans_entrypoints()
     crashes? Trap
 {
     // 1. descriptor_input
-    mutable spec: |di|::DescriptorGuardSpec;
+    mutable spec: |descriptor_input|::DescriptorGuardSpec;
     spec.has_operation = false;
     spec.has_guard = true;
     let empty_u64: [u64; 0] = [];
-    let empty_insts: [|di|::DescriptorBlockInst; 0] = [];
-    let empty_vregs: [|di|::DescriptorVreg; 0] = [];
-    assert_true(|cp_ep|::cp_validate_descriptor_input_guard(spec, @empty_u64[..], @empty_insts[..], @empty_vregs[..]) == |di|::DI_ERR_NO_OPERATION);
+    let empty_instructions: [|descriptor_input|::DescriptorBlockInst; 0] = [];
+    let empty_virtual_registers: [|descriptor_input|::DescriptorVreg; 0] = [];
+    assert_true(|call_plans|::cp_validate_descriptor_input_guard(spec, @empty_u64[..], @empty_instructions[..], @empty_virtual_registers[..]) == |descriptor_input|::DI_ERR_NO_OPERATION);
 
     // 2. foreign_call_results
-    mutable fcr_chk: |fcr|::StructuralResultLayoutCheck;
+    mutable fcr_chk: |foreign_call_results|::StructuralResultLayoutCheck;
     fcr_chk.has_scalar_ref_codec = false;
     fcr_chk.has_declared_codec = true;
-    assert_true(!|cp_ep|::cp_verify_structural_result_layout(fcr_chk));
+    assert_true(!|call_plans|::cp_verify_structural_result_layout(fcr_chk));
 
     // 3. foreign_call_transport
-    let empty_obs: [|fct|::ObservationProducerRow; 0] = [];
-    let prod: u32 = |cp_ep|::cp_resolve_scalar_observation_producer(@empty_obs[..], 1u64, 2u64);
-    assert_true(prod == |fct|::NO_PRODUCER_INST);
+    let empty_obs: [|foreign_call_transport|::ObservationProducerRow; 0] = [];
+    let prod: u32 = |call_plans|::cp_resolve_scalar_observation_producer(@empty_obs[..], 1u64, 2u64);
+    assert_true(prod == |foreign_call_transport|::NO_PRODUCER_INST);
 
     // 4. foreign_calls
-    let emp_ob: |fc|::SpanObligationRecord = |cp_ep|::cp_empty_span_obligation();
+    let emp_ob: |foreign_calls|::SpanObligationRecord = |call_plans|::cp_empty_span_obligation();
     assert_true(emp_ob.range_len == 0u64);
 
     // 5. internal_call_publication
-    assert_true(!|cp_ep|::cp_indirect_pointer_supports_copy(255u8, 0u32, 8u16));
+    assert_true(!|call_plans|::cp_indirect_pointer_supports_copy(255u8, 0u32, 8u16));
 
     // 6. internal_calls
-    let empty_rows: [|ic|::MachineIndexRow; 0] = [];
-    assert_true(!|cp_ep|::cp_find_unique_machine(@empty_rows[..], 0u64, 7u64).found_unique);
+    let empty_rows: [|internal_calls|::MachineIndexRow; 0] = [];
+    assert_true(!|call_plans|::cp_find_unique_machine(@empty_rows[..], 0u64, 7u64).found_unique);
 
     // 7. primitive_locals
-    assert_true(|cp_ep|::cp_primitive_size(255u8, 64u16) == 0u8);
+    assert_true(|call_plans|::cp_primitive_size(255u8, 64u16) == 0u8);
 }

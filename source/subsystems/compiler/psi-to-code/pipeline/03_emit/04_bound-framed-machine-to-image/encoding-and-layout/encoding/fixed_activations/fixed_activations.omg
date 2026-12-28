@@ -16,11 +16,11 @@ machine read_u32_le(
 ) -> u32
     requires bytes.length >= 4u64 && offset <= bytes.length - 4u64
 {
-    let b0: u32 = bytes[offset] as u32;
-    let b1: u32 = (bytes[offset + 1u64] as u32) << 8u32;
-    let b2: u32 = (bytes[offset + 2u64] as u32) << 16u32;
-    let b3: u32 = (bytes[offset + 3u64] as u32) << 24u32;
-    b0 | b1 | b2 | b3
+    let input_byte_0: u32 = bytes[offset] as u32;
+    let shifted_byte_1: u32 = (bytes[offset + 1u64] as u32) << 8u32;
+    let shifted_byte_2: u32 = (bytes[offset + 2u64] as u32) << 16u32;
+    let shifted_byte_3: u32 = (bytes[offset + 3u64] as u32) << 24u32;
+    input_byte_0 | shifted_byte_1 | shifted_byte_2 | shifted_byte_3
 }
 
 machine write_u32_le(
@@ -115,8 +115,8 @@ public machine resolve_call(
             match field >= 1u64 && text.length >= 5u64 && field <= text.length - 4u64 {
                 false -> false,
                 true -> {
-                    let opcode_off: u64 = field - 1u64;
-                    match text[opcode_off] == 0xe8u8 && read_u32_le(@text[..], field) == 0u32 {
+                    let opcode_offset: u64 = field - 1u64;
+                    match text[opcode_offset] == 0xe8u8 && read_u32_le(@text[..], field) == 0u32 {
                         false -> false,
                         true -> patch_x86_rel32(text, field, target)
                     }
@@ -150,8 +150,8 @@ public machine resolve_branch(
             match field >= 1u64 && text.length >= 5u64 && field <= text.length - 4u64 {
                 false -> false,
                 true -> {
-                    let opcode_off: u64 = field - 1u64;
-                    match text[opcode_off] == 0xe9u8 && read_u32_le(@text[..], field) == 0u32 {
+                    let opcode_offset: u64 = field - 1u64;
+                    match text[opcode_offset] == 0xe9u8 && read_u32_le(@text[..], field) == 0u32 {
                         false -> false,
                         true -> patch_x86_rel32(text, field, target)
                     }
@@ -337,27 +337,27 @@ public machine find_unique_fixed_call_index(
         offs: @[u64],
         tm: u64,
         to: u64,
-        lo: u64,
+        lower_bound: u64,
         byte_length: u64
     ) -> u64
-        requires ms.length == offs.length && lo <= ms.length && byte_length <= ms.length - lo
+        requires ms.length == offs.length && lower_bound <= ms.length && byte_length <= ms.length - lower_bound
         ensures result <= ms.length
         terminates by byte_length
     {
         let outcome: u64 = match byte_length == 0u64 {
-            true -> lo,
+            true -> lower_bound,
             false -> {
                 let half: u64 = byte_length / 2u64;
-                match half < byte_length && half < ms.length - lo {
-                    false -> lo,
+                match half < byte_length && half < ms.length - lower_bound {
+                    false -> lower_bound,
                     true -> {
-                        let mid: u64 = lo + half;
-                        let cm: u64 = ms[mid];
-                        let co: u64 = offs[mid];
+                        let midpoint: u64 = lower_bound + half;
+                        let cm: u64 = ms[midpoint];
+                        let co: u64 = offs[midpoint];
                         let less: bool8 = cm < tm || (cm == tm && co < to);
                         match less {
-                            true -> lower_bound_pair(ms, offs, tm, to, mid + 1u64, byte_length - half - 1u64),
-                            false -> lower_bound_pair(ms, offs, tm, to, lo, half)
+                            true -> lower_bound_pair(ms, offs, tm, to, midpoint + 1u64, byte_length - half - 1u64),
+                            false -> lower_bound_pair(ms, offs, tm, to, lower_bound, half)
                         }
                     }
                 }
@@ -373,21 +373,21 @@ public machine find_unique_fixed_call_index(
         to: u64,
         entry_index: u64,
         has_match: bool8,
-        found_idx: u64
+        found_index: u64
     ) -> FixedCallLookupResult
-        requires ms.length == offs.length && entry_index <= ms.length && found_idx <= ms.length
+        requires ms.length == offs.length && entry_index <= ms.length && found_index <= ms.length
         ensures result.index <= ms.length
         terminates by ms.length - entry_index
     {
         let outcome: FixedCallLookupResult = match entry_index < ms.length {
             false ->
                 match has_match {
-                    true -> FixedCallLookupResult { status: FIXED_CALL_FOUND, index: found_idx },
+                    true -> FixedCallLookupResult { status: FIXED_CALL_FOUND, index: found_index },
                     false -> FixedCallLookupResult { status: FIXED_CALL_ABSENT, index: ms.length }
                 },
             true ->
                 match ms[entry_index] == tm && offs[entry_index] == to {
-                    false -> scan_unique_linear(ms, offs, tm, to, entry_index + 1u64, has_match, found_idx),
+                    false -> scan_unique_linear(ms, offs, tm, to, entry_index + 1u64, has_match, found_index),
                     true ->
                         match has_match {
                             true -> FixedCallLookupResult { status: FIXED_CALL_DUPLICATE, index: ms.length },

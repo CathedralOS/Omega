@@ -17,7 +17,7 @@ fn repo_root() -> PathBuf {
         .expect("canonical repo root")
 }
 
-fn omega_bin() -> PathBuf {
+fn omega_executable() -> PathBuf {
     PathBuf::from(env!("CARGO_BIN_EXE_omega"))
 }
 
@@ -33,16 +33,16 @@ fn show(output: &Output) -> String {
 #[test]
 fn tools_bench_psi_runner_lists_runs_floor_and_diffs() {
     let root = repo_root();
-    let omega = omega_bin();
+    let omega = omega_executable();
     let bench_build = root.join("tools/bench/build.omg");
     let workloads = root.join("tools/bench/workloads");
     let scratch = TemporaryDirectory::create("bench-psi-runner", false).unwrap();
-    let out_dir = scratch.path().join("out");
-    fs::create_dir(&out_dir).unwrap();
+    let output_directory = scratch.path().join("out");
+    fs::create_dir(&output_directory).unwrap();
 
-    let ro_mount = format!("{}::/workloads", workloads.display());
-    let ro_tools = format!("{}::/tools", omega.parent().unwrap().display());
-    let rw_mount = format!("{}::/out", out_dir.display());
+    let read_only_mount = format!("{}::/workloads", workloads.display());
+    let read_only_tools = format!("{}::/tools", omega.parent().unwrap().display());
+    let read_write_mount = format!("{}::/out", output_directory.display());
 
     // 1. `list` prints the frozen suite/v1 roster.
     let list = Command::new(&omega)
@@ -51,11 +51,11 @@ fn tools_bench_psi_runner_lists_runs_floor_and_diffs() {
         .args([
             "run",
             "--run-directories-readonly",
-            &ro_mount,
+            &read_only_mount,
             "--run-directories-readonly",
-            &ro_tools,
+            &read_only_tools,
             "--run-directories-readwrite",
-            &rw_mount,
+            &read_write_mount,
             "--run-allow",
             "ProgramLaunch",
         ])
@@ -89,11 +89,11 @@ fn tools_bench_psi_runner_lists_runs_floor_and_diffs() {
         .args([
             "run",
             "--run-directories-readonly",
-            &ro_mount,
+            &read_only_mount,
             "--run-directories-readonly",
-            &ro_tools,
+            &read_only_tools,
             "--run-directories-readwrite",
-            &rw_mount,
+            &read_write_mount,
             "--run-allow",
             "ProgramLaunch",
         ])
@@ -121,7 +121,7 @@ fn tools_bench_psi_runner_lists_runs_floor_and_diffs() {
         show(&run)
     );
 
-    let base_tsv = fs::read_to_string(out_dir.join("base.tsv")).unwrap();
+    let base_tsv = fs::read_to_string(output_directory.join("base.tsv")).unwrap();
     assert!(
         base_tsv.starts_with("# omega-bench-results/1\n"),
         "unexpected base.tsv:\n{base_tsv}"
@@ -163,12 +163,12 @@ fn tools_bench_psi_runner_lists_runs_floor_and_diffs() {
         }
     }
     fs::write(
-        out_dir.join("synth_base.tsv"),
+        output_directory.join("synth_base.tsv"),
         synthetic_base.to_owned() + &scaling_rows,
     )
     .unwrap();
     fs::write(
-        out_dir.join("synth_cand.tsv"),
+        output_directory.join("synth_cand.tsv"),
         synthetic_cand.to_owned() + &scaling_rows,
     )
     .unwrap();
@@ -179,11 +179,11 @@ fn tools_bench_psi_runner_lists_runs_floor_and_diffs() {
         .args([
             "run",
             "--run-directories-readonly",
-            &ro_mount,
+            &read_only_mount,
             "--run-directories-readonly",
-            &ro_tools,
+            &read_only_tools,
             "--run-directories-readwrite",
-            &rw_mount,
+            &read_write_mount,
             "--run-allow",
             "ProgramLaunch",
         ])
@@ -225,16 +225,16 @@ fn tools_bench_psi_runner_lists_runs_floor_and_diffs() {
 #[test]
 fn tools_bench_runtime_lists_verifies_runs_and_diffs() {
     let root = repo_root();
-    let omega = omega_bin();
+    let omega = omega_executable();
     let bench_build = root.join("tools/bench/build.omg");
     let workloads = root.join("tools/bench/workloads");
-    let runtime_dir = root.join("tools/bench/runtime");
-    let omega_source_dir = root.join("source/subsystems/source");
+    let runtime_directory = root.join("tools/bench/runtime");
+    let omega_source_directory = root.join("source/subsystems/source");
     let scratch = TemporaryDirectory::create("bench-runtime-runner", false).unwrap();
-    let out_dir = scratch.path().join("out");
-    let bins_dir = out_dir.join("bins");
+    let output_directory = scratch.path().join("out");
+    let binaries_directory = output_directory.join("bins");
     let build_call_heavy = scratch.path().join("build_call_heavy");
-    fs::create_dir_all(&bins_dir).unwrap();
+    fs::create_dir_all(&binaries_directory).unwrap();
 
     // Build one lightweight frozen runtime kernel (`call_heavy`) natively so the
     // test verifies native/Psi agreement and real native timing end-to-end.
@@ -243,30 +243,33 @@ fn tools_bench_runtime_lists_verifies_runs_and_diffs() {
         .env("OMEGA_LIBRARY_ROOT", root.join("source/library"))
         .args(["build", "--build-dir"])
         .arg(&build_call_heavy)
-        .arg(runtime_dir.join("call_heavy/build.omg"))
+        .arg(runtime_directory.join("call_heavy/build.omg"))
         .output()
         .unwrap();
     assert!(built.status.success(), "{}", show(&built));
 
-    let exe_name = if cfg!(windows) {
+    let executable_name = if cfg!(windows) {
         "bench_runtime_call_heavy.exe"
     } else {
         "bench_runtime_call_heavy"
     };
-    let bin_name = if cfg!(windows) {
+    let binary_name = if cfg!(windows) {
         "bench_runtime_call_heavy.exe"
     } else {
         "bench_runtime_call_heavy"
     };
-    let built_exe = build_call_heavy.join(exe_name);
-    let copied_bin = bins_dir.join(bin_name);
-    fs::copy(&built_exe, &copied_bin).unwrap();
+    let built_executable = build_call_heavy.join(executable_name);
+    let copied_binary = binaries_directory.join(binary_name);
+    fs::copy(&built_executable, &copied_binary).unwrap();
 
-    let ro_workloads = format!("{}::/workloads", workloads.display());
-    let ro_tools = format!("{}::/tools", omega.parent().unwrap().display());
-    let ro_runtime = format!("{}::/tools/bench/runtime", runtime_dir.display());
-    let ro_source = format!("{}::/source/subsystems/source", omega_source_dir.display());
-    let rw_out = format!("{}::/out", out_dir.display());
+    let read_only_workloads = format!("{}::/workloads", workloads.display());
+    let read_only_tools = format!("{}::/tools", omega.parent().unwrap().display());
+    let read_only_runtime = format!("{}::/tools/bench/runtime", runtime_directory.display());
+    let read_only_source = format!(
+        "{}::/source/subsystems/source",
+        omega_source_directory.display()
+    );
+    let read_write_output = format!("{}::/out", output_directory.display());
 
     // 1. `runtime-list` prints all 5 frozen runtime/v1 kernels.
     let list = Command::new(&omega)
@@ -275,15 +278,15 @@ fn tools_bench_runtime_lists_verifies_runs_and_diffs() {
         .args([
             "run",
             "--run-directories-readonly",
-            &ro_workloads,
+            &read_only_workloads,
             "--run-directories-readonly",
-            &ro_tools,
+            &read_only_tools,
             "--run-directories-readonly",
-            &ro_runtime,
+            &read_only_runtime,
             "--run-directories-readonly",
-            &ro_source,
+            &read_only_source,
             "--run-directories-readwrite",
-            &rw_out,
+            &read_write_output,
             "--run-allow",
             "ProgramLaunch",
         ])
@@ -314,15 +317,15 @@ fn tools_bench_runtime_lists_verifies_runs_and_diffs() {
         .args([
             "run",
             "--run-directories-readonly",
-            &ro_workloads,
+            &read_only_workloads,
             "--run-directories-readonly",
-            &ro_tools,
+            &read_only_tools,
             "--run-directories-readonly",
-            &ro_runtime,
+            &read_only_runtime,
             "--run-directories-readonly",
-            &ro_source,
+            &read_only_source,
             "--run-directories-readwrite",
-            &rw_out,
+            &read_write_output,
             "--run-allow",
             "ProgramLaunch",
         ])
@@ -352,7 +355,7 @@ fn tools_bench_runtime_lists_verifies_runs_and_diffs() {
     assert!(run_stdout.contains("status: PASS"), "{}", show(&run));
     assert!(run_stdout.contains("bin: "), "{}", show(&run));
 
-    let rt_tsv = fs::read_to_string(out_dir.join("rt_base.tsv")).unwrap();
+    let rt_tsv = fs::read_to_string(output_directory.join("rt_base.tsv")).unwrap();
     assert!(
         rt_tsv.starts_with("# omega-runtime-bench-results/1\n"),
         "unexpected rt_base.tsv:\n{rt_tsv}"
@@ -375,9 +378,9 @@ fn tools_bench_runtime_lists_verifies_runs_and_diffs() {
         "# omega-runtime-bench-results/1\n",
         "R\tcall_heavy\tPASS\tAGREE\t3\t40000\t5120000\tdispatches\t0\t999999999\t150000000\t200000000\t150000000\t3600000\t65536\n",
     );
-    fs::write(out_dir.join("rt_synth_base.tsv"), synth_base).unwrap();
-    fs::write(out_dir.join("rt_synth_fast.tsv"), synth_fast).unwrap();
-    fs::write(out_dir.join("rt_synth_bad.tsv"), synth_bad_chk).unwrap();
+    fs::write(output_directory.join("rt_synth_base.tsv"), synth_base).unwrap();
+    fs::write(output_directory.join("rt_synth_fast.tsv"), synth_fast).unwrap();
+    fs::write(output_directory.join("rt_synth_bad.tsv"), synth_bad_chk).unwrap();
 
     let compare = |candidate: &str| {
         Command::new(&omega)
@@ -386,11 +389,11 @@ fn tools_bench_runtime_lists_verifies_runs_and_diffs() {
             .args([
                 "run",
                 "--run-directories-readonly",
-                &ro_workloads,
+                &read_only_workloads,
                 "--run-directories-readonly",
-                &ro_tools,
+                &read_only_tools,
                 "--run-directories-readwrite",
-                &rw_out,
+                &read_write_output,
                 "--run-allow",
                 "ProgramLaunch",
             ])
@@ -431,7 +434,7 @@ fn tools_bench_runtime_lists_verifies_runs_and_diffs() {
     ] {
         let failed = format!("R\t{name}\tFAIL\tSKIP\t3\t1\t1\tbytes\t1\t12345\t0\t0\t0\t0\t0\n");
         fs::write(
-            out_dir.join("rt_extra.tsv"),
+            output_directory.join("rt_extra.tsv"),
             format!("{synth_fast}{failed}"),
         )
         .unwrap();
@@ -446,18 +449,18 @@ fn tools_bench_runtime_lists_verifies_runs_and_diffs() {
 #[test]
 fn tools_bench_runtime_simd_agrees_between_psi_and_native() {
     let root = repo_root();
-    let omega = omega_bin();
+    let omega = omega_executable();
     let bench_build = root.join("tools/bench/build.omg");
     let simd_build = root.join("tools/bench/runtime/simd/build.omg");
     let workloads = root.join("tools/bench/workloads");
-    let runtime_dir = root.join("tools/bench/runtime");
-    let omega_source_dir = root.join("source/subsystems/source");
+    let runtime_directory = root.join("tools/bench/runtime");
+    let omega_source_directory = root.join("source/subsystems/source");
 
     let scratch = TemporaryDirectory::create("bench-runtime-simd", false).unwrap();
-    let out_dir = scratch.path().join("out");
-    let bins_dir = out_dir.join("bins");
+    let output_directory = scratch.path().join("out");
+    let binaries_directory = output_directory.join("bins");
     let build_host = scratch.path().join("build_host");
-    fs::create_dir_all(&bins_dir).unwrap();
+    fs::create_dir_all(&binaries_directory).unwrap();
 
     // 1. Build `simd` for the host native target.
     let built = Command::new(&omega)
@@ -484,18 +487,18 @@ fn tools_bench_runtime_simd_agrees_between_psi_and_native() {
         assert!(cross.status.success(), "{target}: {}", show(&cross));
     }
 
-    let exe_name = if cfg!(windows) {
+    let executable_name = if cfg!(windows) {
         "bench_runtime_simd.exe"
     } else {
         "bench_runtime_simd"
     };
-    let bin_name = if cfg!(windows) {
+    let binary_name = if cfg!(windows) {
         "bench_runtime_simd.exe"
     } else {
         "bench_runtime_simd"
     };
-    let copied_bin = bins_dir.join(bin_name);
-    fs::copy(build_host.join(exe_name), &copied_bin).unwrap();
+    let copied_binary = binaries_directory.join(binary_name);
+    fs::copy(build_host.join(executable_name), &copied_binary).unwrap();
 
     // 2. Run through `tools/bench` (`runtime --only simd`) to verify Psi/native agreement.
     let run = Command::new(&omega)
@@ -510,11 +513,14 @@ fn tools_bench_runtime_simd_agrees_between_psi_and_native() {
             "--run-directories-readonly",
             &format!("{}::/tools", omega.parent().unwrap().display()),
             "--run-directories-readonly",
-            &format!("{}::/tools/bench/runtime", runtime_dir.display()),
+            &format!("{}::/tools/bench/runtime", runtime_directory.display()),
             "--run-directories-readonly",
-            &format!("{}::/source/subsystems/source", omega_source_dir.display()),
+            &format!(
+                "{}::/source/subsystems/source",
+                omega_source_directory.display()
+            ),
             "--run-directories-readwrite",
-            &format!("{}::/out", out_dir.display()),
+            &format!("{}::/out", output_directory.display()),
             "--run-allow",
             "ProgramLaunch",
         ])

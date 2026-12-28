@@ -148,8 +148,8 @@ machine lookup_sorted_declaration_entry(
                                 payload_revision: first.payload_revision
                             },
                         false -> {
-                            let last_idx: u64 = count - 1u64;
-                            let last: DeclarationEntry = sorted_entries[last_idx];
+                            let last_index: u64 = count - 1u64;
+                            let last: DeclarationEntry = sorted_entries[last_index];
                             match target_id > last.declaration_id {
                                 true -> missing,
                                 false -> {
@@ -157,15 +157,15 @@ machine lookup_sorted_declaration_entry(
                                         true ->
                                             DeclarationLookupResult {
                                                 source_kind: source_kind,
-                                                entry_index: last_idx,
+                                                entry_index: last_index,
                                                 payload_revision: last.payload_revision
                                             },
                                         false ->
-                                            match last_idx <= 1u64 {
+                                            match last_index <= 1u64 {
                                                 true -> missing,
                                                 false -> {
                                                     let slot: u64 = target_id - 1u64;
-                                                    match slot < last_idx {
+                                                    match slot < last_index {
                                                         true -> {
                                                             let cand: DeclarationEntry = sorted_entries[slot];
                                                             match cand.declaration_id == target_id {
@@ -178,10 +178,10 @@ machine lookup_sorted_declaration_entry(
                                                                 false ->
                                                                     binary_search_declaration_loop(
                                                                         sorted_entries,
-                                                                        last_idx,
+                                                                        last_index,
                                                                         target_id,
                                                                         1u64,
-                                                                        last_idx - 1u64,
+                                                                        last_index - 1u64,
                                                                         source_kind
                                                                     )
                                                             }
@@ -189,10 +189,10 @@ machine lookup_sorted_declaration_entry(
                                                         false ->
                                                             binary_search_declaration_loop(
                                                                 sorted_entries,
-                                                                last_idx,
+                                                                last_index,
                                                                 target_id,
                                                                 1u64,
-                                                                last_idx - 1u64,
+                                                                last_index - 1u64,
                                                                 source_kind
                                                             )
                                                     }

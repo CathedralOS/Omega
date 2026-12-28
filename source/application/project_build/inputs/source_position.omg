@@ -2,7 +2,7 @@
 use {checked_program}/checked_program_verdict.omg as verdict;
 use {lowered_program_names}/lowered_program_ir.omg as ir;
 use {compiler_source_to_psi}/source_to_psi_envelope.omg as frontend;
-use {omega_source}/source_encoding.omg as src;
+use {omega_source}/source_encoding.omg;
 
 // diagnostic. Resolve the position while the source bytes are still live.
 // Names and lexical scopes remain in the resolved symbol table.
@@ -21,7 +21,7 @@ public machine position(
         |frontend|::ParseThroughCheckResult::ResolveRefused { refusal } -> {
             match refusal.span_start < refusal.span_end && refusal.span_end <= source.length {
                 true -> {
-                    location.length = |src|::format_source_position(source, refusal.span_start, @mutable location.bytes[..]);
+                    location.length = |source_encoding|::format_source_position(source, refusal.span_start, @mutable location.bytes[..]);
                 },
                 false -> {}
             }
@@ -29,7 +29,7 @@ public machine position(
         |frontend|::ParseThroughCheckResult::TypeRefused { refusal } -> {
             match (refusal.requirement_symbol != 0 || refusal.body_symbol != 0) && refusal.span_start < refusal.span_end && refusal.span_end <= source.length {
                 true -> {
-                    location.length = |src|::format_source_position(source, refusal.span_start, @mutable location.bytes[..]);
+                    location.length = |source_encoding|::format_source_position(source, refusal.span_start, @mutable location.bytes[..]);
                 },
                 false -> {}
             }
@@ -42,7 +42,7 @@ public machine position(
                     let site: |ir|::ExitOrigin = |ir|::blocks_at(lowered, block - 1).exit_origin;
                     match site.source_id == 0u32 && site.start < site.end && (site.end as u64) <= source.length {
                         true -> {
-                            location.length = |src|::format_source_position(source, site.start as u64, @mutable location.bytes[..]);
+                            location.length = |source_encoding|::format_source_position(source, site.start as u64, @mutable location.bytes[..]);
                         },
                         false -> {}
                     }
@@ -52,7 +52,7 @@ public machine position(
                     let origin_end: u64 = (origin.start as u64) + (origin.span_len as u64);
                     match origin.source_id == 0u16 && origin.span_len > 0u16 && origin_end <= source.length {
                         true -> {
-                            location.length = |src|::format_source_position(source, origin.start as u64, @mutable location.bytes[..]);
+                            location.length = |source_encoding|::format_source_position(source, origin.start as u64, @mutable location.bytes[..]);
                         },
                         false -> {}
                     }

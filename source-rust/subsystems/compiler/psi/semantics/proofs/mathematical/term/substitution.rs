@@ -1312,7 +1312,7 @@ fn spill_remap_to_scratch(
     pending: &[Work],
     values: &[TermHandle],
     seen: &[(TermHandle, u32, TermHandle)],
-    shifted_arg: &[Option<TermHandle>; 8],
+    shifted_argument: &[Option<TermHandle>; 8],
 ) -> Result<TermHandle, u32> {
     let mut pooled = PooledScratch::acquire();
     let scratch = pooled
@@ -1325,8 +1325,8 @@ fn spill_remap_to_scratch(
     for &(term, scope, result) in seen {
         scratch.put(term, scope, result);
     }
-    if shifted_arg.iter().any(Option::is_some) {
-        scratch.shifted_argument.extend_from_slice(shifted_arg);
+    if shifted_argument.iter().any(Option::is_some) {
+        scratch.shifted_argument.extend_from_slice(shifted_argument);
     }
     remap_with_scratch_loop(arena, operation, scratch)
 }

@@ -156,30 +156,30 @@ public machine normalized_foreign_terminal_mechanism(
 }
 
 machine find_unique_flat_boundary(
-    decls: @[FlatBoundaryDecl],
+    declarations: @[FlatBoundaryDecl],
     count: u64,
     boundary: u64,
     index: u64,
-    first_idx: u64,
+    first_index: u64,
     matches: u64
 ) -> u64
-    requires count <= decls.length && index <= count && first_idx <= count && matches <= index
+    requires count <= declarations.length && index <= count && first_index <= count && matches <= index
     ensures result <= count
     terminates by count - index
 {
     let outcome: u64 = match index < count {
         true ->
-            match decls[index].id == boundary {
+            match declarations[index].id == boundary {
                 true ->
                     match matches == 0 {
-                        true -> find_unique_flat_boundary(decls, count, boundary, index + 1, index, 1),
+                        true -> find_unique_flat_boundary(declarations, count, boundary, index + 1, index, 1),
                         false -> count
                     },
-                false -> find_unique_flat_boundary(decls, count, boundary, index + 1, first_idx, matches)
+                false -> find_unique_flat_boundary(declarations, count, boundary, index + 1, first_index, matches)
             },
         false ->
             match matches == 1 {
-                true -> first_idx,
+                true -> first_index,
                 false -> count
             }
     };
@@ -191,10 +191,10 @@ machine find_unique_structural_type(
     count: u64,
     type_id: u64,
     index: u64,
-    first_idx: u64,
+    first_index: u64,
     matches: u64
 ) -> u64
-    requires count <= types.length && index <= count && first_idx <= count && matches <= index
+    requires count <= types.length && index <= count && first_index <= count && matches <= index
     ensures result <= count
     terminates by count - index
 {
@@ -206,11 +206,11 @@ machine find_unique_structural_type(
                         true -> find_unique_structural_type(types, count, type_id, index + 1, index, 1),
                         false -> count
                     },
-                false -> find_unique_structural_type(types, count, type_id, index + 1, first_idx, matches)
+                false -> find_unique_structural_type(types, count, type_id, index + 1, first_index, matches)
             },
         false ->
             match matches == 1 {
-                true -> first_idx,
+                true -> first_index,
                 false -> count
             }
     };
@@ -220,23 +220,23 @@ machine find_unique_structural_type(
 machine accesses_match_span_loop(
     call_accesses: @[u64],
     call_start: u64,
-    decl_params: @[StructuralParamDesc],
-    decl_start: u64,
+    declaration_parameters: @[StructuralParamDesc],
+    declaration_start: u64,
     count: u64,
     index: u64
 ) -> bool8
     requires call_start <= call_accesses.length
         && count <= call_accesses.length - call_start
-        && decl_start <= decl_params.length
-        && count <= decl_params.length - decl_start
+        && declaration_start <= declaration_parameters.length
+        && count <= declaration_parameters.length - declaration_start
         && index <= count
     terminates by count - index
 {
     let outcome: bool8 = match index < count {
         true ->
-            match call_accesses[call_start + index] != decl_params[decl_start + index].access {
+            match call_accesses[call_start + index] != declaration_parameters[declaration_start + index].access {
                 true -> false,
-                false -> accesses_match_span_loop(call_accesses, call_start, decl_params, decl_start, count, index + 1)
+                false -> accesses_match_span_loop(call_accesses, call_start, declaration_parameters, declaration_start, count, index + 1)
             },
         false -> true
     };
@@ -298,24 +298,24 @@ machine stream_check_flat_syscall_calls(
 machine count_param_lanes_span(
     order: @[u64],
     order_start: u64,
-    order_len: u64,
+    order_length: u64,
     index: u64,
     scalars: u64,
     structurals: u64,
     exp_scalars: u64,
     exp_structurals: u64
 ) -> bool8
-    requires order_start <= order.length && order_len <= order.length - order_start && index <= order_len && scalars <= index && structurals <= index
-    terminates by order_len - index
+    requires order_start <= order.length && order_length <= order.length - order_start && index <= order_length && scalars <= index && structurals <= index
+    terminates by order_length - index
 {
-    let outcome: bool8 = match index < order_len {
+    let outcome: bool8 = match index < order_length {
         true -> {
             let lane: u64 = order[order_start + index];
             match lane == LANE_SCALAR {
-                true -> count_param_lanes_span(order, order_start, order_len, index + 1, scalars + 1, structurals, exp_scalars, exp_structurals),
+                true -> count_param_lanes_span(order, order_start, order_length, index + 1, scalars + 1, structurals, exp_scalars, exp_structurals),
                 false ->
                     match lane == LANE_STRUCTURAL {
-                        true -> count_param_lanes_span(order, order_start, order_len, index + 1, scalars, structurals + 1, exp_scalars, exp_structurals),
+                        true -> count_param_lanes_span(order, order_start, order_length, index + 1, scalars, structurals + 1, exp_scalars, exp_structurals),
                         false -> false
                     }
             }
@@ -379,20 +379,20 @@ machine encode_scalars_span_loop(
 }
 
 machine encode_structurals_span_loop(
-    params: @[StructuralParamDesc],
-    param_start: u64,
+    parameters: @[StructuralParamDesc],
+    parameter_start: u64,
     count: u64,
     types: @[StructuralTypeDecl],
     type_count: u64,
     index: u64,
     accumulator: u64
 ) -> SyscallMechanismResult
-    requires param_start <= params.length && count <= params.length - param_start && type_count <= types.length && index <= count
+    requires parameter_start <= parameters.length && count <= parameters.length - parameter_start && type_count <= types.length && index <= count
     terminates by count - index
 {
     let outcome: SyscallMechanismResult = match index < count {
         true -> {
-            let parameter: StructuralParamDesc = params[param_start + index];
+            let parameter: StructuralParamDesc = parameters[parameter_start + index];
             match parameter.has_root_quals != 0 || parameter.has_projected_quals != 0 {
                 true -> SyscallMechanismResult {
                         status: ERR_QUALIFICATIONS_UNSUPPORTED,
@@ -423,8 +423,8 @@ machine encode_structurals_span_loop(
                                             },
                                         false ->
                                             encode_structurals_span_loop(
-                                                params,
-                                                param_start,
+                                                parameters,
+                                                parameter_start,
                                                 count,
                                                 types,
                                                 type_count,
@@ -504,33 +504,33 @@ machine encode_flat_syscall_mechanism(
                 call_rc != EM_OK -> syscall_mechanism_err(call_rc),
                 !lanes_valid -> syscall_mechanism_err(ERR_INVALID_PARAM_ORDER),
                 _ -> {
-                    let scalar_res: SyscallMechanismResult = encode_scalars_span_loop(
+                    let scalar_result: SyscallMechanismResult = encode_scalars_span_loop(
                         scalars,
                         decl.scalar_start,
                         decl.scalar_count,
                         0,
                         target ^ syscall_number ^ decl.order_len
                     );
-                    match scalar_res.status != EM_OK {
-                        true -> scalar_res,
+                    match scalar_result.status != EM_OK {
+                        true -> scalar_result,
                         false -> {
-                            let structural_res: SyscallMechanismResult = encode_structurals_span_loop(
+                            let structural_result: SyscallMechanismResult = encode_structurals_span_loop(
                                 structurals,
                                 decl.structural_start,
                                 decl.structural_count,
                                 types,
                                 type_count,
                                 0,
-                                scalar_res.contract_commitment
+                                scalar_result.contract_commitment
                             );
-                            match structural_res.status != EM_OK {
-                                true -> structural_res,
+                            match structural_result.status != EM_OK {
+                                true -> structural_result,
                                 false ->
                                     SyscallMechanismResult {
                                         status: EM_OK,
                                         target: target,
                                         syscall_number: syscall_number,
-                                        contract_commitment: structural_res.contract_commitment
+                                        contract_commitment: structural_result.contract_commitment
                                     }
                             }
                         }
@@ -565,15 +565,15 @@ public machine conservative_syscall_terminal_mechanism_csr(
         syscall_number > U32_MAX -> syscall_mechanism_err(ERR_SYSCALL_NUMBER_RANGE),
         decl_count > decls.length || call_count > calls.length || type_count > types.length -> syscall_mechanism_err(ERR_CAPACITY),
         _ -> {
-            let decl_index: u64 = find_unique_flat_boundary(decls, decl_count, boundary, 0, decl_count, 0);
-            match decl_index < decl_count && decl_index < decls.length {
+            let declaration_index: u64 = find_unique_flat_boundary(decls, decl_count, boundary, 0, decl_count, 0);
+            match declaration_index < decl_count && declaration_index < decls.length {
                 false -> syscall_mechanism_err(ERR_BOUNDARY_DECL_NOT_UNIQUE),
                 true ->
                     encode_flat_syscall_mechanism(
                         target,
                         syscall_number,
                         boundary,
-                        decls[decl_index],
+                        decls[declaration_index],
                         parameter_orders,
                         scalars,
                         structurals,

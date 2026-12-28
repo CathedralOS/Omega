@@ -156,24 +156,24 @@ machine verify_membership_promises_stage(
     let outcome: |refusals|::Verification = match !issuer_establishes {
         true -> |refusals|::refused(|refusals|::REFUSAL_MEMBERSHIP_PROMISE_UNESTABLISHED, config.promise_candidate.domain_id),
         false -> {
-            let refinement_res: |membership_promises|::RefinementCheckResult = |membership_promises|::check_normal_membership_refinement_into(
+            let refinement_result: |membership_promises|::RefinementCheckResult = |membership_promises|::check_normal_membership_refinement_into(
                 promise_required_facts,
                 promise_selected_explicit,
                 promise_selected_declared,
                 promise_domain_edges,
                 promise_visited_scratch
             );
-            match !refinement_res.ok || !refinement_res.holds {
+            match !refinement_result.ok || !refinement_result.holds {
                 true -> |refusals|::refused(|refusals|::REFUSAL_MEMBERSHIP_REFINEMENT_VIOLATED, 1u64),
                 false -> {
-                    let supplies_res: |membership_promises|::DomainSupplyResult = |membership_promises|::domain_supplies_into(
+                    let supplies_result: |membership_promises|::DomainSupplyResult = |membership_promises|::domain_supplies_into(
                         promise_domain_edges,
                         |membership_promises|::DOM_STRUCTURAL,
                         config.promise_actual_domain_id,
                         config.promise_required_domain_id,
                         promise_visited_scratch
                     );
-                    match !supplies_res.ok || !supplies_res.supplies {
+                    match !supplies_result.ok || !supplies_result.supplies {
                         true -> |refusals|::refused(|refusals|::REFUSAL_MEMBERSHIP_DOMAIN_UNSUPPLIED, config.promise_required_domain_id),
                         false -> |refusals|::Verification::Admitted
                     }
@@ -435,22 +435,22 @@ public machine verify_content_quotients_and_forwarding(
 
 machine verify_closed_conformances_stage(
     config: @ClosedConformancesPredicatesReachScalarConfig,
-    conformance_param_kinds: @[u8],
-    conformance_expected_args: @[u64],
+    conformance_parameter_kinds: @[u8],
+    conformance_expected_arguments: @[u64],
     conformance_rows: @[|closed_conformances|::SchemaRowSummary]
 ) -> |refusals|::Verification {
     let class_status: u32 = |closed_conformances|::validate_schema_classification(
         config.conformance_schema_kind,
         config.conformance_lifetime_param_count,
-        conformance_param_kinds,
+        conformance_parameter_kinds,
         config.conformance_has_closure,
-        conformance_expected_args
+        conformance_expected_arguments
     );
     let coverage_status: u32 = |closed_conformances|::validate_schema_row_coverage(
         config.conformance_schema_kind,
         config.conformance_schema_id,
         config.conformance_expected_realization,
-        conformance_expected_args,
+        conformance_expected_arguments,
         conformance_rows
     );
     let purity_status: u32 = |closed_conformances|::validate_clause_contract_purity(config.conformance_clause_purity);
@@ -482,7 +482,7 @@ machine verify_closed_predicates_stage(
     predicate_wide: @[|bignum|::BigInt],
     predicate_float_rows: @[|predicate_ieee|::FloatMeaningRow],
     predicate_work_stack_scratch: @mutable [|predicate_budget|::BudgetWorkItem],
-    predicate_val_stack_scratch: @mutable [|bignum|::BigInt],
+    predicate_value_stack_scratch: @mutable [|bignum|::BigInt],
     predicate_float_scratch: @mutable [|bignum|::ExactFloat]
 ) -> |refusals|::Verification {
     mutable budget: |predicate_budget|::PredicateBudget = |predicate_budget|::budget_new();
@@ -507,7 +507,7 @@ machine verify_closed_predicates_stage(
                 predicate_scalars,
                 predicate_maths,
                 predicate_wide,
-                predicate_val_stack_scratch,
+                predicate_value_stack_scratch,
                 predicate_float_rows,
                 predicate_float_scratch,
                 @mutable evaluator,
@@ -525,7 +525,7 @@ machine verify_closed_predicates_stage(
 machine verify_closed_reach_stage(
     config: @ClosedConformancesPredicatesReachScalarConfig,
     reach_telescope_kinds: @[u8],
-    reach_telescope_params: @[|closed_reach|::TelescopeParam],
+    reach_telescope_parameters: @[|closed_reach|::TelescopeParam],
     reach_services: @[|closed_reach|::ServiceDecl],
     reach_parent_ids: @[u64],
     reach_service_row: @[u64],
@@ -533,7 +533,7 @@ machine verify_closed_reach_stage(
     reach_dependencies: @[u64],
     reach_occurrences: @[u64]
 ) -> |refusals|::Verification {
-    let telescope_status: u8 = |closed_reach|::validate_telescope(reach_telescope_kinds, reach_telescope_params);
+    let telescope_status: u8 = |closed_reach|::validate_telescope(reach_telescope_kinds, reach_telescope_parameters);
     let service_row_status: u8 = |closed_reach|::validate_service_row(reach_services, reach_parent_ids, reach_service_row, 0u64, reach_service_row.length);
     let callback_status: u8 = validate_callback_bindings_loop(reach_callback_bindings, 0u64);
     let union_result: |closed_reach|::ReachUnionResult = |closed_reach|::evaluate_reach_union_with_occurrences(
@@ -564,8 +564,8 @@ machine verify_closed_reach_stage(
 // over caller-owned slices.
 public machine verify_closed_conformances_predicates_and_reach(
     config: @ClosedConformancesPredicatesReachScalarConfig,
-    conformance_param_kinds: @[u8],
-    conformance_expected_args: @[u64],
+    conformance_parameter_kinds: @[u8],
+    conformance_expected_arguments: @[u64],
     conformance_rows: @[|closed_conformances|::SchemaRowSummary],
     predicate_props: @[|predicate_budget|::PropNode],
     predicate_prop_children: @[u32],
@@ -576,10 +576,10 @@ public machine verify_closed_conformances_predicates_and_reach(
     predicate_wide: @[|bignum|::BigInt],
     predicate_float_rows: @[|predicate_ieee|::FloatMeaningRow],
     predicate_work_stack_scratch: @mutable [|predicate_budget|::BudgetWorkItem],
-    predicate_val_stack_scratch: @mutable [|bignum|::BigInt],
+    predicate_value_stack_scratch: @mutable [|bignum|::BigInt],
     predicate_float_scratch: @mutable [|bignum|::ExactFloat],
     reach_telescope_kinds: @[u8],
-    reach_telescope_params: @[|closed_reach|::TelescopeParam],
+    reach_telescope_parameters: @[|closed_reach|::TelescopeParam],
     reach_services: @[|closed_reach|::ServiceDecl],
     reach_parent_ids: @[u64],
     reach_service_row: @[u64],
@@ -592,8 +592,8 @@ public machine verify_closed_conformances_predicates_and_reach(
         false -> {
             let conformances_verdict: |refusals|::Verification = verify_closed_conformances_stage(
                 config,
-                conformance_param_kinds,
-                conformance_expected_args,
+                conformance_parameter_kinds,
+                conformance_expected_arguments,
                 conformance_rows
             );
             match conformances_verdict {
@@ -610,7 +610,7 @@ public machine verify_closed_conformances_predicates_and_reach(
                         predicate_wide,
                         predicate_float_rows,
                         predicate_work_stack_scratch,
-                        predicate_val_stack_scratch,
+                        predicate_value_stack_scratch,
                         predicate_float_scratch
                     );
                     match predicates_verdict {
@@ -619,7 +619,7 @@ public machine verify_closed_conformances_predicates_and_reach(
                             verify_closed_reach_stage(
                                 config,
                                 reach_telescope_kinds,
-                                reach_telescope_params,
+                                reach_telescope_parameters,
                                 reach_services,
                                 reach_parent_ids,
                                 reach_service_row,

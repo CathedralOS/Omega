@@ -420,11 +420,11 @@ pub(in crate::storage::places) fn selector_literal(
     let ValueOrigin::Operation(producer) = tables.values.get(selector)?.origin else {
         return None;
     };
-    let (ty, literal) = terminal_semantics::scalar_operation_literal(
+    let (value_type, literal) = terminal_semantics::scalar_operation_literal(
         storage.lowered.operation(producer)?,
         selector,
     )?;
-    ty.as_integer()?;
+    value_type.as_integer()?;
     Some(literal)
 }
 

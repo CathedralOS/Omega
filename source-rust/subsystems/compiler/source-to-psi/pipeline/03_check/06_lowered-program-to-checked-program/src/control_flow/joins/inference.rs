@@ -152,7 +152,7 @@ fn infer<'a>(
         let binding_scope = dominating_facts
             .or_else(|| (declared_is_truth && candidate.edges.len() == 1).then_some(graph));
         let skip = candidate.skip;
-        let has_int_params = !skip
+        let has_int_parameters = !skip
             && join
                 .parameters
                 .iter()
@@ -175,7 +175,7 @@ fn infer<'a>(
         if !skip && !incoming.is_empty() && dom_index.is_none() {
             dom_index = Some(DominanceRowIndex::new(graph, tables)?);
         }
-        let need_knowledge = !skip && has_int_params && !incoming.is_empty();
+        let need_knowledge = !skip && has_int_parameters && !incoming.is_empty();
         if need_knowledge {
             let needs_rebuild = cached_knowledge.is_none()
                 || (!dirty_blocks.is_empty()

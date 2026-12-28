@@ -264,7 +264,7 @@ fn field_nonzero_info<
             ) {
                 return None;
             }
-            let mut live_fields = fields.iter().filter(|f| !f.relevance.is_erased());
+            let mut live_fields = fields.iter().filter(|field| !field.relevance.is_erased());
             let inner = live_fields.next()?;
             if live_fields.next().is_some() || inner.storage.is_some() {
                 return None;
@@ -485,32 +485,34 @@ fn proposition_proves_nonzero(
                 && is_equality_to_zero(premise, target)
         }
         Proposition::LessThan(left, right) => {
-            (target.matches_scalar(left) && scalar_constant_signum(right).is_some_and(|s| s <= 0))
+            (target.matches_scalar(left)
+                && scalar_constant_signum(right).is_some_and(|sign| sign <= 0))
                 || (target.matches_scalar(right)
-                    && scalar_constant_signum(left).is_some_and(|s| s >= 0))
+                    && scalar_constant_signum(left).is_some_and(|sign| sign >= 0))
         }
         Proposition::LessOrEqual(left, right) => {
             (target.matches_scalar(left) && scalar_constant_signum(right) == Some(-1))
                 || (target.matches_scalar(right) && scalar_constant_signum(left) == Some(1))
         }
         Proposition::Equal(left, right) => {
-            (target.matches_scalar(left) && scalar_constant_signum(right).is_some_and(|s| s != 0))
+            (target.matches_scalar(left)
+                && scalar_constant_signum(right).is_some_and(|sign| sign != 0))
                 || (target.matches_scalar(right)
-                    && scalar_constant_signum(left).is_some_and(|s| s != 0))
+                    && scalar_constant_signum(left).is_some_and(|sign| sign != 0))
         }
         Proposition::IntegerMathLessThan(left, right) => {
-            (target.matches_math(left) && math_constant_signum(right).is_some_and(|s| s <= 0))
+            (target.matches_math(left) && math_constant_signum(right).is_some_and(|sign| sign <= 0))
                 || (target.matches_math(right)
-                    && math_constant_signum(left).is_some_and(|s| s >= 0))
+                    && math_constant_signum(left).is_some_and(|sign| sign >= 0))
         }
         Proposition::IntegerMathLessOrEqual(left, right) => {
             (target.matches_math(left) && math_constant_signum(right) == Some(-1))
                 || (target.matches_math(right) && math_constant_signum(left) == Some(1))
         }
         Proposition::IntegerMathEqual(left, right) => {
-            (target.matches_math(left) && math_constant_signum(right).is_some_and(|s| s != 0))
+            (target.matches_math(left) && math_constant_signum(right).is_some_and(|sign| sign != 0))
                 || (target.matches_math(right)
-                    && math_constant_signum(left).is_some_and(|s| s != 0))
+                    && math_constant_signum(left).is_some_and(|sign| sign != 0))
         }
         Proposition::Truth
         | Proposition::Falsehood

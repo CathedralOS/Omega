@@ -204,24 +204,24 @@ machine range_contains_u32(
 }
 
 machine resolve_base_place(
-    mem_accesses: @[CountedMemAccessRow],
-    mem_count: u64,
-    vregs: @[CountedVregRow],
-    vreg_count: u64,
+    memory_accesses: @[CountedMemAccessRow],
+    memory_count: u64,
+    virtual_registers: @[CountedVregRow],
+    virtual_register_count: u64,
     instruction_id: u32,
-    base_vreg: u32
+    base_virtual_register: u32
 ) -> CountedVregRow
-    requires mem_count <= mem_accesses.length && vreg_count <= vregs.length
+    requires memory_count <= memory_accesses.length && virtual_register_count <= virtual_registers.length
     reaches none
 {
-    let mem_idx: u64 = find_mem(mem_accesses, mem_count, instruction_id, 0u64);
-    transition mem_idx < mem_count {
+    let memory_index: u64 = find_mem(memory_accesses, memory_count, instruction_id, 0u64);
+    transition memory_index < memory_count {
         true -> CountedVregRow {
-                vreg: base_vreg,
+                vreg: base_virtual_register,
                 has_structural_place: true,
-                place: mem_accesses[mem_idx].place
+                place: memory_accesses[memory_index].place
             },
-        false -> find_vreg(vregs, vreg_count, base_vreg, 0u64)
+        false -> find_vreg(virtual_registers, virtual_register_count, base_virtual_register, 0u64)
     }
 
     machine find_mem(
@@ -249,7 +249,7 @@ machine resolve_base_place(
     machine find_vreg(
         rows: @[CountedVregRow],
         count: u64,
-        vreg: u32,
+        virtual_register: u32,
         index: u64
     ) -> CountedVregRow
         requires count <= rows.length && index <= count
@@ -257,11 +257,15 @@ machine resolve_base_place(
         terminates by count - index
     {
         let outcome: CountedVregRow = match index < count {
-            false -> CountedVregRow { vreg: vreg, has_structural_place: false, place: 0u64 },
+            false -> CountedVregRow {
+                    vreg: virtual_register,
+                    has_structural_place: false,
+                    place: 0u64
+                },
             true ->
-                match rows[index].vreg == vreg {
+                match rows[index].vreg == virtual_register {
                     true -> rows[index],
-                    false -> find_vreg(rows, count, vreg, index + 1u64)
+                    false -> find_vreg(rows, count, virtual_register, index + 1u64)
                 }
         };
         outcome
@@ -283,26 +287,26 @@ machine no_header_match(
 
 machine match_header_branch(
     header: CountedBlockRow,
-    insts: @[CountedInstRow],
-    inst_count: u64
+    instructions: @[CountedInstRow],
+    instruction_count: u64
 ) -> HeaderMatch
-    requires inst_count <= insts.length
+    requires instruction_count <= instructions.length
     reaches none
 {
-    let outcome: HeaderMatch = match header.inst_count == 1u64 && header.inst_start < inst_count {
+    let outcome: HeaderMatch = match header.inst_count == 1u64 && header.inst_start < instruction_count {
         false -> no_header_match(),
         true -> {
-            let cmp_inst: CountedInstRow = insts[header.inst_start];
+            let comparison_instruction: CountedInstRow = instructions[header.inst_start];
             match header.term_kind {
                 CountedTermKind::BranchU64LessThan { when_less_block, when_less_has_bindings, when_not_less_block, when_not_less_has_bindings } ->
                     match when_less_has_bindings || when_not_less_has_bindings {
                         true -> no_header_match(),
-                        false -> match_compare(cmp_inst.kind, false, when_less_block, when_not_less_block)
+                        false -> match_compare(comparison_instruction.kind, false, when_less_block, when_not_less_block)
                     },
                 CountedTermKind::BranchU64GreaterThan { when_greater_block, when_greater_has_bindings, when_le_block, when_le_has_bindings } ->
                     match when_greater_has_bindings || when_le_has_bindings {
                         true -> no_header_match(),
-                        false -> match_compare(cmp_inst.kind, true, when_greater_block, when_le_block)
+                        false -> match_compare(comparison_instruction.kind, true, when_greater_block, when_le_block)
                     },
                 CountedTermKind::Jump { target_block as _, has_bindings as _ } -> no_header_match(),
                 CountedTermKind::Other -> no_header_match()
@@ -314,8 +318,8 @@ machine match_header_branch(
     machine match_compare(
         kind: CountedInstKind,
         reversed: bool8,
-        body_blk: u32,
-        exit_blk: u32
+        body_block: u32,
+        exit_block: u32
     ) -> HeaderMatch
         reaches none
     {
@@ -336,8 +340,8 @@ machine match_header_branch(
                             matched: true,
                             induction_variable: iv,
                             bound: LoopBound::Runtime { limit_vreg: limit },
-                            body_block: body_blk,
-                            exit_block: exit_blk
+                            body_block: body_block,
+                            exit_block: exit_block
                         }
                 }
             },
@@ -348,8 +352,8 @@ machine match_header_branch(
                             matched: true,
                             induction_variable: index_vreg,
                             bound: LoopBound::Constant { limit: immediate },
-                            body_block: body_blk,
-                            exit_block: exit_blk
+                            body_block: body_block,
+                            exit_block: exit_block
                         },
                     false -> no_header_match()
                 },
@@ -380,18 +384,18 @@ machine find_induction_step(
     machine scan(
         start: u64,
         count: u64,
-        insts: @[CountedInstRow],
-        inst_count: u64,
-        defs: @[u32],
-        def_total: u64,
+        instructions: @[CountedInstRow],
+        instruction_count: u64,
+        definitions: @[u32],
+        definition_total: u64,
         iv: u32,
         offset: u64,
         found: bool8,
         found_offset: u64,
-        found_dest: u32,
+        found_destination: u32,
         found_step: u64
     ) -> StepMatch
-        requires inst_count <= insts.length && def_total <= defs.length && offset <= count
+        requires instruction_count <= instructions.length && definition_total <= definitions.length && offset <= count
         reaches none
         terminates by count - offset
     {
@@ -399,27 +403,27 @@ machine find_induction_step(
             false -> StepMatch {
                     matched: found,
                     step_offset: found_offset,
-                    next_iv: found_dest,
+                    next_iv: found_destination,
                     step: found_step
                 },
             true ->
-                match start <= inst_count && offset < inst_count - start {
+                match start <= instruction_count && offset < instruction_count - start {
                     false -> StepMatch { matched: false, step_offset: 0u64, next_iv: 0u32, step: 0u64 },
                     true ->
                         scan_row(
                             start,
                             count,
-                            insts,
-                            inst_count,
-                            defs,
-                            def_total,
+                            instructions,
+                            instruction_count,
+                            definitions,
+                            definition_total,
                             iv,
                             offset,
                             found,
                             found_offset,
-                            found_dest,
+                            found_destination,
                             found_step,
-                            insts[start + offset]
+                            instructions[start + offset]
                         )
                 }
         };
@@ -429,23 +433,37 @@ machine find_induction_step(
     machine scan_row(
         start: u64,
         count: u64,
-        insts: @[CountedInstRow],
-        inst_count: u64,
-        defs: @[u32],
-        def_total: u64,
+        instructions: @[CountedInstRow],
+        instruction_count: u64,
+        definitions: @[u32],
+        definition_total: u64,
         iv: u32,
         offset: u64,
         found: bool8,
         found_offset: u64,
-        found_dest: u32,
+        found_destination: u32,
         found_step: u64,
         row: CountedInstRow
     ) -> StepMatch
-        requires inst_count <= insts.length && def_total <= defs.length && offset < count
+        requires instruction_count <= instructions.length && definition_total <= definitions.length && offset < count
         reaches none
     {
-        let outcome: StepMatch = match range_contains_u32(defs, def_total, row.def_start, row.def_count, iv, 0u64) {
-            false -> scan(start, count, insts, inst_count, defs, def_total, iv, offset + 1u64, found, found_offset, found_dest, found_step),
+        let outcome: StepMatch = match range_contains_u32(definitions, definition_total, row.def_start, row.def_count, iv, 0u64) {
+            false ->
+                scan(
+                    start,
+                    count,
+                    instructions,
+                    instruction_count,
+                    definitions,
+                    definition_total,
+                    iv,
+                    offset + 1u64,
+                    found,
+                    found_offset,
+                    found_destination,
+                    found_step
+                ),
             true ->
                 match found {
                     true -> StepMatch { matched: false, step_offset: 0u64, next_iv: 0u32, step: 0u64 },
@@ -453,7 +471,21 @@ machine find_induction_step(
                         match row.kind {
                             CountedInstKind::WrappingAddI64Immediate { source_vreg, dest_vreg, valid_u64, offset as step_imm } ->
                                 match valid_u64 && source_vreg == iv && step_imm > 0u64 && step_imm <= 9223372036854775807u64 {
-                                    true -> scan(start, count, insts, inst_count, defs, def_total, iv, offset + 1u64, true, offset, dest_vreg, step_imm),
+                                    true ->
+                                        scan(
+                                            start,
+                                            count,
+                                            instructions,
+                                            instruction_count,
+                                            definitions,
+                                            definition_total,
+                                            iv,
+                                            offset + 1u64,
+                                            true,
+                                            offset,
+                                            dest_vreg,
+                                            step_imm
+                                        ),
                                     false -> StepMatch { matched: false, step_offset: 0u64, next_iv: 0u32, step: 0u64 }
                                 },
                             CountedInstKind::CompareI64 { left_vreg as _, right_vreg as _ } ->
@@ -534,19 +566,19 @@ public machine discover_counted_vector_loops(
     )
 
     machine zero_preds(
-        buf: @mutable [u64],
+        buffer: @mutable [u64],
         count: u64,
         index: u64
     )
-        requires count <= buf.length && index <= count
+        requires count <= buffer.length && index <= count
         reaches none
         terminates by count - index
     {
         match index < count {
             false -> {},
             true -> {
-                buf[index] = 0u64;
-                zero_preds(buf, count, index + 1u64)
+                buffer[index] = 0u64;
+                zero_preds(buffer, count, index + 1u64)
             }
         };
     }
@@ -650,7 +682,7 @@ public machine discover_counted_vector_loops(
         body_id: u32,
         body_defs: @[u32],
         body_def_count: u64,
-        blk_idx: u64
+        block_index: u64
     ) -> bool8
         requires block_count <=
         blocks.length
@@ -659,14 +691,14 @@ public machine discover_counted_vector_loops(
             && use_total <= uses.length
             && binding_total <= bindings.length
             && body_def_count <= body_defs.length
-            && blk_idx <= block_count
+            && block_index <= block_count
         reaches none
-        terminates by block_count - blk_idx
+        terminates by block_count - block_index
     {
-        let outcome: bool8 = match blk_idx < block_count {
+        let outcome: bool8 = match block_index < block_count {
             false -> true,
             true -> {
-                let row: CountedBlockRow = blocks[blk_idx];
+                let row: CountedBlockRow = blocks[block_index];
                 match row.block_id == body_id {
                     true ->
                         verify_no_escape(
@@ -684,7 +716,7 @@ public machine discover_counted_vector_loops(
                             body_id,
                             body_defs,
                             body_def_count,
-                            blk_idx + 1u64
+                            block_index + 1u64
                         ),
                     false -> {
                         let uses_ok: bool8 = check_block_insts(
@@ -728,7 +760,7 @@ public machine discover_counted_vector_loops(
                                     body_id,
                                     body_defs,
                                     body_def_count,
-                                    blk_idx + 1u64
+                                    block_index + 1u64
                                 )
                         }
                     }
@@ -738,44 +770,56 @@ public machine discover_counted_vector_loops(
         outcome
 
         machine check_block_insts(
-            insts: @[CountedInstRow],
-            inst_count: u64,
-            defs: @[u32],
-            def_total: u64,
+            instructions: @[CountedInstRow],
+            instruction_count: u64,
+            definitions: @[u32],
+            definition_total: u64,
             uses: @[u32],
             use_total: u64,
-            body_defs: @[u32],
-            body_def_count: u64,
+            body_definitions: @[u32],
+            body_definition_count: u64,
             is_header: bool8,
             start: u64,
             count: u64,
             offset: u64
         ) -> bool8
-            requires inst_count <= insts.length && def_total <= defs.length && use_total <= uses.length && body_def_count <= body_defs.length && offset <= count
+            requires instruction_count <= instructions.length
+                && definition_total <= definitions.length
+                && use_total <= uses.length
+                && body_definition_count <= body_definitions.length
+                && offset <= count
             reaches none
             terminates by count - offset
         {
             let outcome: bool8 = match offset < count {
                 false -> true,
                 true ->
-                    match start <= inst_count && offset < inst_count - start {
+                    match start <= instruction_count && offset < instruction_count - start {
                         false -> false,
                         true -> {
-                            let row: CountedInstRow = insts[start + offset];
-                            let use_hit: bool8 = any_overlap(uses, use_total, row.use_start, row.use_count, body_defs, body_def_count, 0u64);
-                            let def_hit: bool8 = is_header && any_overlap(defs, def_total, row.def_start, row.def_count, body_defs, body_def_count, 0u64);
-                            match use_hit || def_hit {
+                            let row: CountedInstRow = instructions[start + offset];
+                            let use_hit: bool8 = any_overlap(uses, use_total, row.use_start, row.use_count, body_definitions, body_definition_count, 0u64);
+                            let definition_hit: bool8 = is_header && any_overlap(
+                                definitions,
+                                definition_total,
+                                row.def_start,
+                                row.def_count,
+                                body_definitions,
+                                body_definition_count,
+                                0u64
+                            );
+                            match use_hit || definition_hit {
                                 true -> false,
                                 false ->
                                     check_block_insts(
-                                        insts,
-                                        inst_count,
-                                        defs,
-                                        def_total,
+                                        instructions,
+                                        instruction_count,
+                                        definitions,
+                                        definition_total,
                                         uses,
                                         use_total,
-                                        body_defs,
-                                        body_def_count,
+                                        body_definitions,
+                                        body_definition_count,
                                         is_header,
                                         start,
                                         count,
@@ -789,15 +833,15 @@ public machine discover_counted_vector_loops(
         }
 
         machine any_overlap(
-            range_buf: @[u32],
+            range_buffer: @[u32],
             range_total: u64,
             start: u64,
             count: u64,
-            body_defs: @[u32],
-            body_def_count: u64,
+            body_definitions: @[u32],
+            body_definition_count: u64,
             offset: u64
         ) -> bool8
-            requires range_total <= range_buf.length && body_def_count <= body_defs.length && offset <= count
+            requires range_total <= range_buffer.length && body_definition_count <= body_definitions.length && offset <= count
             reaches none
             terminates by count - offset
         {
@@ -807,9 +851,9 @@ public machine discover_counted_vector_loops(
                     match start <= range_total && offset < range_total - start {
                         false -> false,
                         true ->
-                            match u32_slice_contains(body_defs, body_def_count, range_buf[start + offset], 0u64) {
+                            match u32_slice_contains(body_definitions, body_definition_count, range_buffer[start + offset], 0u64) {
                                 true -> true,
-                                false -> any_overlap(range_buf, range_total, start, count, body_defs, body_def_count, offset + 1u64)
+                                false -> any_overlap(range_buffer, range_total, start, count, body_definitions, body_definition_count, offset + 1u64)
                             }
                     }
             };
@@ -819,13 +863,13 @@ public machine discover_counted_vector_loops(
         machine check_bindings(
             bindings: @[CountedEdgeBindingRow],
             binding_total: u64,
-            body_defs: @[u32],
-            body_def_count: u64,
+            body_definitions: @[u32],
+            body_definition_count: u64,
             start: u64,
             count: u64,
             offset: u64
         ) -> bool8
-            requires binding_total <= bindings.length && body_def_count <= body_defs.length && offset <= count
+            requires binding_total <= bindings.length && body_definition_count <= body_definitions.length && offset <= count
             reaches none
             terminates by count - offset
         {
@@ -836,15 +880,11 @@ public machine discover_counted_vector_loops(
                         false -> false,
                         true -> {
                             let item: CountedEdgeBindingRow = bindings[start + offset];
-                            let hit: bool8 = item.is_register && (u32_slice_contains(body_defs, body_def_count, item.argument_vreg, 0u64) || u32_slice_contains(
-                                body_defs,
-                                body_def_count,
-                                item.parameter_vreg,
-                                0u64
-                            ));
+                            let hit: bool8 = item.is_register && (u32_slice_contains(body_definitions, body_definition_count, item.argument_vreg, 0u64)
+                                || u32_slice_contains(body_definitions, body_definition_count, item.parameter_vreg, 0u64));
                             match hit {
                                 true -> false,
-                                false -> check_bindings(bindings, binding_total, body_defs, body_def_count, start, count, offset + 1u64)
+                                false -> check_bindings(bindings, binding_total, body_definitions, body_definition_count, start, count, offset + 1u64)
                             }
                         }
                     }
@@ -938,31 +978,31 @@ public machine discover_counted_vector_loops(
         }
 
         machine append_defs(
-            defs: @[u32],
-            def_total: u64,
+            definitions: @[u32],
+            definition_total: u64,
             start: u64,
             count: u64,
             iv: u32,
-            body_defs: @mutable [u32],
-            body_def_count: u64,
+            body_definitions: @mutable [u32],
+            body_definition_count: u64,
             offset: u64
         ) -> u64
-            requires def_total <= defs.length && offset <= count
+            requires definition_total <= definitions.length && offset <= count
             reaches none
             terminates by count - offset
         {
             let outcome: u64 = match offset < count {
-                false -> body_def_count,
+                false -> body_definition_count,
                 true ->
-                    match start <= def_total && offset < def_total - start {
-                        false -> body_def_count,
+                    match start <= definition_total && offset < definition_total - start {
+                        false -> body_definition_count,
                         true -> {
-                            let reg: u32 = defs[start + offset];
-                            match reg == iv || body_def_count >= body_defs.length {
-                                true -> body_def_count +| 1000000000u64,
+                            let register_number: u32 = definitions[start + offset];
+                            match register_number == iv || body_definition_count >= body_definitions.length {
+                                true -> body_definition_count +| 1000000000u64,
                                 false -> {
-                                    body_defs[body_def_count] = reg;
-                                    append_defs(defs, def_total, start, count, iv, body_defs, body_def_count + 1u64, offset + 1u64)
+                                    body_definitions[body_definition_count] = register_number;
+                                    append_defs(definitions, definition_total, start, count, iv, body_definitions, body_definition_count + 1u64, offset + 1u64)
                                 }
                             }
                         }
@@ -978,69 +1018,69 @@ public machine discover_counted_vector_loops(
             body_block_id: u32,
             start: u64,
             count: u64,
-            insts: @[CountedInstRow],
-            inst_count: u64,
-            defs: @[u32],
-            def_total: u64,
+            instructions: @[CountedInstRow],
+            instruction_count: u64,
+            definitions: @[u32],
+            definition_total: u64,
             uses: @[u32],
             use_total: u64,
             bindings: @[CountedEdgeBindingRow],
             binding_total: u64,
-            mem_accesses: @[CountedMemAccessRow],
-            mem_count: u64,
-            vregs: @[CountedVregRow],
-            vreg_count: u64,
+            memory_accesses: @[CountedMemAccessRow],
+            memory_count: u64,
+            virtual_registers: @[CountedVregRow],
+            virtual_register_count: u64,
             iv: u32,
             step: u64,
             step_offset: u64,
-            body_defs: @mutable [u32],
-            out_sources: @mutable [u64],
+            body_definitions: @mutable [u32],
+            output_sources: @mutable [u64],
             source_base: u64,
             offset: u64,
             load_count: u64,
             store_count: u64,
-            body_def_count: u64,
+            body_definition_count: u64,
             transfer_bytes: u32,
             has_strided: bool8,
-            has_dst: bool8,
-            dst_place: u64,
-            src_count: u64
+            has_destination: bool8,
+            destination_place: u64,
+            source_count: u64
         ) -> BodyVerifyResult
             requires block_count <=
             blocks.length
-                && inst_count <= insts.length
-                && def_total <= defs.length
+                && instruction_count <= instructions.length
+                && definition_total <= definitions.length
                 && use_total <= uses.length
                 && binding_total <= bindings.length
-                && mem_count <= mem_accesses.length
-                && vreg_count <= vregs.length
-                && source_base <= out_sources.length
-                && src_count <= out_sources.length - source_base
+                && memory_count <= memory_accesses.length
+                && virtual_register_count <= virtual_registers.length
+                && source_base <= output_sources.length
+                && source_count <= output_sources.length - source_base
                 && offset <= count
             reaches none
             terminates by count - offset
         {
-            let outcome: BodyVerifyResult = match offset < count && start <= inst_count && offset < inst_count - start {
+            let outcome: BodyVerifyResult = match offset < count && start <= instruction_count && offset < instruction_count - start {
                 false -> {
-                    let counts_ok: bool8 = load_count > 0u64 && store_count == 1u64 && body_def_count <= body_defs.length;
+                    let counts_ok: bool8 = load_count > 0u64 && store_count == 1u64 && body_definition_count <= body_definitions.length;
                     match counts_ok {
                         false -> fail_body(),
                         true ->
                             match verify_no_escape(
                                     blocks,
                                     block_count,
-                                    insts,
-                                    inst_count,
-                                    defs,
-                                    def_total,
+                                    instructions,
+                                    instruction_count,
+                                    definitions,
+                                    definition_total,
                                     uses,
                                     use_total,
                                     bindings,
                                     binding_total,
                                     header_id,
                                     body_block_id,
-                                    @body_defs[..],
-                                    body_def_count,
+                                    @body_definitions[..],
+                                    body_definition_count,
                                     0u64
                                 ) {
                                 false -> fail_body(),
@@ -1056,16 +1096,16 @@ public machine discover_counted_vector_loops(
                                     BodyVerifyResult {
                                         ok: true,
                                         topology: topology,
-                                        has_destination_place: has_dst,
-                                        destination_place: dst_place,
-                                        source_count: src_count
+                                        has_destination_place: has_destination,
+                                        destination_place: destination_place,
+                                        source_count: source_count
                                     }
                                 }
                             }
                     }
                 },
                 true -> {
-                    let row: CountedInstRow = insts[start + offset];
+                    let row: CountedInstRow = instructions[start + offset];
                     match row.has_work_provenance {
                         true -> fail_body(),
                         false ->
@@ -1078,37 +1118,46 @@ public machine discover_counted_vector_loops(
                                         body_block_id,
                                         start,
                                         count,
-                                        insts,
-                                        inst_count,
-                                        defs,
-                                        def_total,
+                                        instructions,
+                                        instruction_count,
+                                        definitions,
+                                        definition_total,
                                         uses,
                                         use_total,
                                         bindings,
                                         binding_total,
-                                        mem_accesses,
-                                        mem_count,
-                                        vregs,
-                                        vreg_count,
+                                        memory_accesses,
+                                        memory_count,
+                                        virtual_registers,
+                                        virtual_register_count,
                                         iv,
                                         step,
                                         step_offset,
-                                        body_defs,
-                                        out_sources,
+                                        body_definitions,
+                                        output_sources,
                                         source_base,
                                         offset + 1u64,
                                         load_count,
                                         store_count,
-                                        body_def_count,
+                                        body_definition_count,
                                         transfer_bytes,
                                         has_strided,
-                                        has_dst,
-                                        dst_place,
-                                        src_count
+                                        has_destination,
+                                        destination_place,
+                                        source_count
                                     ),
                                 false -> {
-                                    let next_def_count: u64 = append_defs(defs, def_total, row.def_start, row.def_count, iv, body_defs, body_def_count, 0u64);
-                                    match next_def_count > body_defs.length {
+                                    let next_definition_count: u64 = append_defs(
+                                        definitions,
+                                        definition_total,
+                                        row.def_start,
+                                        row.def_count,
+                                        iv,
+                                        body_definitions,
+                                        body_definition_count,
+                                        0u64
+                                    );
+                                    match next_definition_count > body_definitions.length {
                                         true -> fail_body(),
                                         false ->
                                             step_transfer(
@@ -1119,33 +1168,33 @@ public machine discover_counted_vector_loops(
                                                 row,
                                                 start,
                                                 count,
-                                                insts,
-                                                inst_count,
-                                                defs,
-                                                def_total,
+                                                instructions,
+                                                instruction_count,
+                                                definitions,
+                                                definition_total,
                                                 uses,
                                                 use_total,
                                                 bindings,
                                                 binding_total,
-                                                mem_accesses,
-                                                mem_count,
-                                                vregs,
-                                                vreg_count,
+                                                memory_accesses,
+                                                memory_count,
+                                                virtual_registers,
+                                                virtual_register_count,
                                                 iv,
                                                 step,
                                                 step_offset,
-                                                body_defs,
-                                                out_sources,
+                                                body_definitions,
+                                                output_sources,
                                                 source_base,
                                                 offset,
                                                 load_count,
                                                 store_count,
-                                                next_def_count,
+                                                next_definition_count,
                                                 transfer_bytes,
                                                 has_strided,
-                                                has_dst,
-                                                dst_place,
-                                                src_count
+                                                has_destination,
+                                                destination_place,
+                                                source_count
                                             )
                                     }
                                 }
@@ -1164,44 +1213,44 @@ public machine discover_counted_vector_loops(
             row: CountedInstRow,
             start: u64,
             count: u64,
-            insts: @[CountedInstRow],
-            inst_count: u64,
-            defs: @[u32],
-            def_total: u64,
+            instructions: @[CountedInstRow],
+            instruction_count: u64,
+            definitions: @[u32],
+            definition_total: u64,
             uses: @[u32],
             use_total: u64,
             bindings: @[CountedEdgeBindingRow],
             binding_total: u64,
-            mem_accesses: @[CountedMemAccessRow],
-            mem_count: u64,
-            vregs: @[CountedVregRow],
-            vreg_count: u64,
+            memory_accesses: @[CountedMemAccessRow],
+            memory_count: u64,
+            virtual_registers: @[CountedVregRow],
+            virtual_register_count: u64,
             iv: u32,
             step: u64,
             step_offset: u64,
-            body_defs: @mutable [u32],
-            out_sources: @mutable [u64],
+            body_definitions: @mutable [u32],
+            output_sources: @mutable [u64],
             source_base: u64,
             offset: u64,
             load_count: u64,
             store_count: u64,
-            body_def_count: u64,
+            body_definition_count: u64,
             transfer_bytes: u32,
             has_strided: bool8,
-            has_dst: bool8,
-            dst_place: u64,
-            src_count: u64
+            has_destination: bool8,
+            destination_place: u64,
+            source_count: u64
         ) -> BodyVerifyResult
             requires block_count <=
             blocks.length
-                && inst_count <= insts.length
-                && def_total <= defs.length
+                && instruction_count <= instructions.length
+                && definition_total <= definitions.length
                 && use_total <= uses.length
                 && binding_total <= bindings.length
-                && mem_count <= mem_accesses.length
-                && vreg_count <= vregs.length
-                && source_base <= out_sources.length
-                && src_count <= out_sources.length - source_base
+                && memory_count <= memory_accesses.length
+                && virtual_register_count <= virtual_registers.length
+                && source_base <= output_sources.length
+                && source_count <= output_sources.length - source_base
                 && offset < count
             reaches none
         {
@@ -1214,33 +1263,33 @@ public machine discover_counted_vector_loops(
                         body_block_id,
                         start,
                         count,
-                        insts,
-                        inst_count,
-                        defs,
-                        def_total,
+                        instructions,
+                        instruction_count,
+                        definitions,
+                        definition_total,
                         uses,
                         use_total,
                         bindings,
                         binding_total,
-                        mem_accesses,
-                        mem_count,
-                        vregs,
-                        vreg_count,
+                        memory_accesses,
+                        memory_count,
+                        virtual_registers,
+                        virtual_register_count,
                         iv,
                         step,
                         step_offset,
-                        body_defs,
-                        out_sources,
+                        body_definitions,
+                        output_sources,
                         source_base,
                         offset,
                         load_count,
                         store_count,
-                        body_def_count,
+                        body_definition_count,
                         transfer_bytes,
                         has_strided,
-                        has_dst,
-                        dst_place,
-                        src_count,
+                        has_destination,
+                        destination_place,
+                        source_count,
                         true,
                         scale,
                         16u32,
@@ -1256,33 +1305,33 @@ public machine discover_counted_vector_loops(
                         body_block_id,
                         start,
                         count,
-                        insts,
-                        inst_count,
-                        defs,
-                        def_total,
+                        instructions,
+                        instruction_count,
+                        definitions,
+                        definition_total,
                         uses,
                         use_total,
                         bindings,
                         binding_total,
-                        mem_accesses,
-                        mem_count,
-                        vregs,
-                        vreg_count,
+                        memory_accesses,
+                        memory_count,
+                        virtual_registers,
+                        virtual_register_count,
                         iv,
                         step,
                         step_offset,
-                        body_defs,
-                        out_sources,
+                        body_definitions,
+                        output_sources,
                         source_base,
                         offset,
                         load_count,
                         store_count,
-                        body_def_count,
+                        body_definition_count,
                         transfer_bytes,
                         has_strided,
-                        has_dst,
-                        dst_place,
-                        src_count,
+                        has_destination,
+                        destination_place,
+                        source_count,
                         false,
                         scale,
                         16u32,
@@ -1298,33 +1347,33 @@ public machine discover_counted_vector_loops(
                         body_block_id,
                         start,
                         count,
-                        insts,
-                        inst_count,
-                        defs,
-                        def_total,
+                        instructions,
+                        instruction_count,
+                        definitions,
+                        definition_total,
                         uses,
                         use_total,
                         bindings,
                         binding_total,
-                        mem_accesses,
-                        mem_count,
-                        vregs,
-                        vreg_count,
+                        memory_accesses,
+                        memory_count,
+                        virtual_registers,
+                        virtual_register_count,
                         iv,
                         step,
                         step_offset,
-                        body_defs,
-                        out_sources,
+                        body_definitions,
+                        output_sources,
                         source_base,
                         offset,
                         load_count,
                         store_count,
-                        body_def_count,
+                        body_definition_count,
                         transfer_bytes,
                         has_strided,
-                        has_dst,
-                        dst_place,
-                        src_count,
+                        has_destination,
+                        destination_place,
+                        source_count,
                         true,
                         scale,
                         32u32,
@@ -1340,33 +1389,33 @@ public machine discover_counted_vector_loops(
                         body_block_id,
                         start,
                         count,
-                        insts,
-                        inst_count,
-                        defs,
-                        def_total,
+                        instructions,
+                        instruction_count,
+                        definitions,
+                        definition_total,
                         uses,
                         use_total,
                         bindings,
                         binding_total,
-                        mem_accesses,
-                        mem_count,
-                        vregs,
-                        vreg_count,
+                        memory_accesses,
+                        memory_count,
+                        virtual_registers,
+                        virtual_register_count,
                         iv,
                         step,
                         step_offset,
-                        body_defs,
-                        out_sources,
+                        body_definitions,
+                        output_sources,
                         source_base,
                         offset,
                         load_count,
                         store_count,
-                        body_def_count,
+                        body_definition_count,
                         transfer_bytes,
                         has_strided,
-                        has_dst,
-                        dst_place,
-                        src_count,
+                        has_destination,
+                        destination_place,
+                        source_count,
                         false,
                         scale,
                         32u32,
@@ -1382,33 +1431,33 @@ public machine discover_counted_vector_loops(
                         body_block_id,
                         start,
                         count,
-                        insts,
-                        inst_count,
-                        defs,
-                        def_total,
+                        instructions,
+                        instruction_count,
+                        definitions,
+                        definition_total,
                         uses,
                         use_total,
                         bindings,
                         binding_total,
-                        mem_accesses,
-                        mem_count,
-                        vregs,
-                        vreg_count,
+                        memory_accesses,
+                        memory_count,
+                        virtual_registers,
+                        virtual_register_count,
                         iv,
                         step,
                         step_offset,
-                        body_defs,
-                        out_sources,
+                        body_definitions,
+                        output_sources,
                         source_base,
                         offset + 1u64,
                         load_count,
                         store_count,
-                        body_def_count,
+                        body_definition_count,
                         transfer_bytes,
                         has_strided,
-                        has_dst,
-                        dst_place,
-                        src_count
+                        has_destination,
+                        destination_place,
+                        source_count
                     ),
                 CountedInstKind::CompareI64Immediate { index_vreg as _, valid_unsigned as _, immediate as _ } ->
                     walk_body(
@@ -1418,33 +1467,33 @@ public machine discover_counted_vector_loops(
                         body_block_id,
                         start,
                         count,
-                        insts,
-                        inst_count,
-                        defs,
-                        def_total,
+                        instructions,
+                        instruction_count,
+                        definitions,
+                        definition_total,
                         uses,
                         use_total,
                         bindings,
                         binding_total,
-                        mem_accesses,
-                        mem_count,
-                        vregs,
-                        vreg_count,
+                        memory_accesses,
+                        memory_count,
+                        virtual_registers,
+                        virtual_register_count,
                         iv,
                         step,
                         step_offset,
-                        body_defs,
-                        out_sources,
+                        body_definitions,
+                        output_sources,
                         source_base,
                         offset + 1u64,
                         load_count,
                         store_count,
-                        body_def_count,
+                        body_definition_count,
                         transfer_bytes,
                         has_strided,
-                        has_dst,
-                        dst_place,
-                        src_count
+                        has_destination,
+                        destination_place,
+                        source_count
                     ),
                 CountedInstKind::WrappingAddI64Immediate { source_vreg as _, dest_vreg as _, valid_u64 as _, offset as _ } ->
                     walk_body(
@@ -1454,33 +1503,33 @@ public machine discover_counted_vector_loops(
                         body_block_id,
                         start,
                         count,
-                        insts,
-                        inst_count,
-                        defs,
-                        def_total,
+                        instructions,
+                        instruction_count,
+                        definitions,
+                        definition_total,
                         uses,
                         use_total,
                         bindings,
                         binding_total,
-                        mem_accesses,
-                        mem_count,
-                        vregs,
-                        vreg_count,
+                        memory_accesses,
+                        memory_count,
+                        virtual_registers,
+                        virtual_register_count,
                         iv,
                         step,
                         step_offset,
-                        body_defs,
-                        out_sources,
+                        body_definitions,
+                        output_sources,
                         source_base,
                         offset + 1u64,
                         load_count,
                         store_count,
-                        body_def_count,
+                        body_definition_count,
                         transfer_bytes,
                         has_strided,
-                        has_dst,
-                        dst_place,
-                        src_count
+                        has_destination,
+                        destination_place,
+                        source_count
                     ),
                 CountedInstKind::Other ->
                     walk_body(
@@ -1490,33 +1539,33 @@ public machine discover_counted_vector_loops(
                         body_block_id,
                         start,
                         count,
-                        insts,
-                        inst_count,
-                        defs,
-                        def_total,
+                        instructions,
+                        instruction_count,
+                        definitions,
+                        definition_total,
                         uses,
                         use_total,
                         bindings,
                         binding_total,
-                        mem_accesses,
-                        mem_count,
-                        vregs,
-                        vreg_count,
+                        memory_accesses,
+                        memory_count,
+                        virtual_registers,
+                        virtual_register_count,
                         iv,
                         step,
                         step_offset,
-                        body_defs,
-                        out_sources,
+                        body_definitions,
+                        output_sources,
                         source_base,
                         offset + 1u64,
                         load_count,
                         store_count,
-                        body_def_count,
+                        body_definition_count,
                         transfer_bytes,
                         has_strided,
-                        has_dst,
-                        dst_place,
-                        src_count
+                        has_destination,
+                        destination_place,
+                        source_count
                     )
             }
         }
@@ -1528,50 +1577,50 @@ public machine discover_counted_vector_loops(
             body_block_id: u32,
             start: u64,
             count: u64,
-            insts: @[CountedInstRow],
-            inst_count: u64,
-            defs: @[u32],
-            def_total: u64,
+            instructions: @[CountedInstRow],
+            instruction_count: u64,
+            definitions: @[u32],
+            definition_total: u64,
             uses: @[u32],
             use_total: u64,
             bindings: @[CountedEdgeBindingRow],
             binding_total: u64,
-            mem_accesses: @[CountedMemAccessRow],
-            mem_count: u64,
-            vregs: @[CountedVregRow],
-            vreg_count: u64,
+            memory_accesses: @[CountedMemAccessRow],
+            memory_count: u64,
+            virtual_registers: @[CountedVregRow],
+            virtual_register_count: u64,
             iv: u32,
             step: u64,
             step_offset: u64,
-            body_defs: @mutable [u32],
-            out_sources: @mutable [u64],
+            body_definitions: @mutable [u32],
+            output_sources: @mutable [u64],
             source_base: u64,
             offset: u64,
             load_count: u64,
             store_count: u64,
-            body_def_count: u64,
+            body_definition_count: u64,
             transfer_bytes: u32,
             has_strided: bool8,
-            has_dst: bool8,
-            dst_place: u64,
-            src_count: u64,
+            has_destination: bool8,
+            destination_place: u64,
+            source_count: u64,
             is_load: bool8,
             scale: u8,
             bytes: u32,
-            base_vreg: u32,
-            index_vreg: u32,
-            inst_id: u32
+            base_virtual_register: u32,
+            index_virtual_register: u32,
+            instruction_id: u32
         ) -> BodyVerifyResult
             requires block_count <=
             blocks.length
-                && inst_count <= insts.length
-                && def_total <= defs.length
+                && instruction_count <= instructions.length
+                && definition_total <= definitions.length
                 && use_total <= uses.length
                 && binding_total <= bindings.length
-                && mem_count <= mem_accesses.length
-                && vreg_count <= vregs.length
-                && source_base <= out_sources.length
-                && src_count <= out_sources.length - source_base
+                && memory_count <= memory_accesses.length
+                && virtual_register_count <= virtual_registers.length
+                && source_base <= output_sources.length
+                && source_count <= output_sources.length - source_base
                 && offset < count
             reaches none
         {
@@ -1580,12 +1629,19 @@ public machine discover_counted_vector_loops(
             let stride_ok: bool8 = scale_u64 == 0u64 || step <= 18446744073709551615u64 / scale_u64;
             let bytes_u64: u64 = bytes as u64;
             let width_ok: bool8 = transfer_bytes == 0u32 || transfer_bytes == bytes;
-            let mem_ok: bool8 = stride_ok && offset <= step_offset && width_ok && stride >= bytes_u64 && (bytes != 32u32 || stride == bytes_u64)
-                && index_vreg == iv;
-            let outcome: BodyVerifyResult = match mem_ok {
+            let memory_ok: bool8 = stride_ok && offset <= step_offset && width_ok && stride >= bytes_u64 && (bytes != 32u32 || stride == bytes_u64)
+                && index_virtual_register == iv;
+            let outcome: BodyVerifyResult = match memory_ok {
                 false -> fail_body(),
                 true -> {
-                    let resolved: CountedVregRow = resolve_base_place(mem_accesses, mem_count, vregs, vreg_count, inst_id, base_vreg);
+                    let resolved: CountedVregRow = resolve_base_place(
+                        memory_accesses,
+                        memory_count,
+                        virtual_registers,
+                        virtual_register_count,
+                        instruction_id,
+                        base_virtual_register
+                    );
                     match resolved.has_structural_place {
                         false -> fail_body(),
                         true -> {
@@ -1599,37 +1655,37 @@ public machine discover_counted_vector_loops(
                                         body_block_id,
                                         start,
                                         count,
-                                        insts,
-                                        inst_count,
-                                        defs,
-                                        def_total,
+                                        instructions,
+                                        instruction_count,
+                                        definitions,
+                                        definition_total,
                                         uses,
                                         use_total,
                                         bindings,
                                         binding_total,
-                                        mem_accesses,
-                                        mem_count,
-                                        vregs,
-                                        vreg_count,
+                                        memory_accesses,
+                                        memory_count,
+                                        virtual_registers,
+                                        virtual_register_count,
                                         iv,
                                         step,
                                         step_offset,
-                                        body_defs,
-                                        out_sources,
+                                        body_definitions,
+                                        output_sources,
                                         source_base,
                                         offset,
                                         load_count,
                                         store_count,
-                                        body_def_count,
+                                        body_definition_count,
                                         bytes,
                                         next_strided,
-                                        has_dst,
-                                        dst_place,
-                                        src_count,
+                                        has_destination,
+                                        destination_place,
+                                        source_count,
                                         resolved.place
                                     ),
                                 false ->
-                                    match has_dst && dst_place != resolved.place {
+                                    match has_destination && destination_place != resolved.place {
                                         true -> fail_body(),
                                         false ->
                                             walk_body(
@@ -1639,33 +1695,33 @@ public machine discover_counted_vector_loops(
                                                 body_block_id,
                                                 start,
                                                 count,
-                                                insts,
-                                                inst_count,
-                                                defs,
-                                                def_total,
+                                                instructions,
+                                                instruction_count,
+                                                definitions,
+                                                definition_total,
                                                 uses,
                                                 use_total,
                                                 bindings,
                                                 binding_total,
-                                                mem_accesses,
-                                                mem_count,
-                                                vregs,
-                                                vreg_count,
+                                                memory_accesses,
+                                                memory_count,
+                                                virtual_registers,
+                                                virtual_register_count,
                                                 iv,
                                                 step,
                                                 step_offset,
-                                                body_defs,
-                                                out_sources,
+                                                body_definitions,
+                                                output_sources,
                                                 source_base,
                                                 offset + 1u64,
                                                 load_count,
                                                 store_count +| 1u64,
-                                                body_def_count,
+                                                body_definition_count,
                                                 bytes,
                                                 next_strided,
                                                 true,
                                                 resolved.place,
-                                                src_count
+                                                source_count
                                             )
                                     }
                             }
@@ -1683,49 +1739,49 @@ public machine discover_counted_vector_loops(
             body_block_id: u32,
             start: u64,
             count: u64,
-            insts: @[CountedInstRow],
-            inst_count: u64,
-            defs: @[u32],
-            def_total: u64,
+            instructions: @[CountedInstRow],
+            instruction_count: u64,
+            definitions: @[u32],
+            definition_total: u64,
             uses: @[u32],
             use_total: u64,
             bindings: @[CountedEdgeBindingRow],
             binding_total: u64,
-            mem_accesses: @[CountedMemAccessRow],
-            mem_count: u64,
-            vregs: @[CountedVregRow],
-            vreg_count: u64,
+            memory_accesses: @[CountedMemAccessRow],
+            memory_count: u64,
+            virtual_registers: @[CountedVregRow],
+            virtual_register_count: u64,
             iv: u32,
             step: u64,
             step_offset: u64,
-            body_defs: @mutable [u32],
-            out_sources: @mutable [u64],
+            body_definitions: @mutable [u32],
+            output_sources: @mutable [u64],
             source_base: u64,
             offset: u64,
             load_count: u64,
             store_count: u64,
-            body_def_count: u64,
+            body_definition_count: u64,
             bytes: u32,
             next_strided: bool8,
-            has_dst: bool8,
-            dst_place: u64,
-            src_count: u64,
+            has_destination: bool8,
+            destination_place: u64,
+            source_count: u64,
             place: u64
         ) -> BodyVerifyResult
             requires block_count <=
             blocks.length
-                && inst_count <= insts.length
-                && def_total <= defs.length
+                && instruction_count <= instructions.length
+                && definition_total <= definitions.length
                 && use_total <= uses.length
                 && binding_total <= bindings.length
-                && mem_count <= mem_accesses.length
-                && vreg_count <= vregs.length
-                && source_base <= out_sources.length
-                && src_count <= out_sources.length - source_base
+                && memory_count <= memory_accesses.length
+                && virtual_register_count <= virtual_registers.length
+                && source_base <= output_sources.length
+                && source_count <= output_sources.length - source_base
                 && offset < count
             reaches none
         {
-            let outcome: BodyVerifyResult = match u64_slice_contains(@out_sources[..], source_base, src_count, place, 0u64) {
+            let outcome: BodyVerifyResult = match u64_slice_contains(@output_sources[..], source_base, source_count, place, 0u64) {
                 true ->
                     walk_body(
                         blocks,
@@ -1734,41 +1790,41 @@ public machine discover_counted_vector_loops(
                         body_block_id,
                         start,
                         count,
-                        insts,
-                        inst_count,
-                        defs,
-                        def_total,
+                        instructions,
+                        instruction_count,
+                        definitions,
+                        definition_total,
                         uses,
                         use_total,
                         bindings,
                         binding_total,
-                        mem_accesses,
-                        mem_count,
-                        vregs,
-                        vreg_count,
+                        memory_accesses,
+                        memory_count,
+                        virtual_registers,
+                        virtual_register_count,
                         iv,
                         step,
                         step_offset,
-                        body_defs,
-                        out_sources,
+                        body_definitions,
+                        output_sources,
                         source_base,
                         offset + 1u64,
                         load_count +| 1u64,
                         store_count,
-                        body_def_count,
+                        body_definition_count,
                         bytes,
                         next_strided,
-                        has_dst,
-                        dst_place,
-                        src_count
+                        has_destination,
+                        destination_place,
+                        source_count
                     ),
                 false ->
-                    match source_base <= out_sources.length && src_count < out_sources.length - source_base {
+                    match source_base <= output_sources.length && source_count < output_sources.length - source_base {
                         false -> fail_body(),
                         true -> {
-                            out_sources[source_base + src_count] = place;
-                            let next_src: u64 = src_count + 1u64;
-                            match next_src <= out_sources.length - source_base {
+                            output_sources[source_base + source_count] = place;
+                            let next_source: u64 = source_count + 1u64;
+                            match next_source <= output_sources.length - source_base {
                                 false -> fail_body(),
                                 true ->
                                     walk_body(
@@ -1778,33 +1834,33 @@ public machine discover_counted_vector_loops(
                                         body_block_id,
                                         start,
                                         count,
-                                        insts,
-                                        inst_count,
-                                        defs,
-                                        def_total,
+                                        instructions,
+                                        instruction_count,
+                                        definitions,
+                                        definition_total,
                                         uses,
                                         use_total,
                                         bindings,
                                         binding_total,
-                                        mem_accesses,
-                                        mem_count,
-                                        vregs,
-                                        vreg_count,
+                                        memory_accesses,
+                                        memory_count,
+                                        virtual_registers,
+                                        virtual_register_count,
                                         iv,
                                         step,
                                         step_offset,
-                                        body_defs,
-                                        out_sources,
+                                        body_definitions,
+                                        output_sources,
                                         source_base,
                                         offset + 1u64,
                                         load_count +| 1u64,
                                         store_count,
-                                        body_def_count,
+                                        body_definition_count,
                                         bytes,
                                         next_strided,
-                                        has_dst,
-                                        dst_place,
-                                        next_src
+                                        has_destination,
+                                        destination_place,
+                                        next_source
                                     )
                             }
                         }
@@ -1817,99 +1873,99 @@ public machine discover_counted_vector_loops(
     machine scan_headers(
         blocks: @[CountedBlockRow],
         block_count: u64,
-        insts: @[CountedInstRow],
-        inst_count: u64,
-        defs: @[u32],
-        def_total: u64,
+        instructions: @[CountedInstRow],
+        instruction_count: u64,
+        definitions: @[u32],
+        definition_total: u64,
         uses: @[u32],
         use_total: u64,
         bindings: @[CountedEdgeBindingRow],
         binding_total: u64,
-        mem_accesses: @[CountedMemAccessRow],
-        mem_count: u64,
-        vregs: @[CountedVregRow],
-        vreg_count: u64,
+        memory_accesses: @[CountedMemAccessRow],
+        memory_count: u64,
+        virtual_registers: @[CountedVregRow],
+        virtual_register_count: u64,
         pred_counts: @[u64],
-        scratch_body_defs: @mutable [u32],
-        out_loops: @mutable [CountedVectorLoop],
-        out_sources: @mutable [u64],
-        hdr_idx: u64,
+        scratch_body_definitions: @mutable [u32],
+        output_loops: @mutable [CountedVectorLoop],
+        output_sources: @mutable [u64],
+        header_index: u64,
         loop_count: u64,
         source_used: u64
     ) -> DiscoverLoopsResult
         requires block_count <=
         blocks.length
-            && inst_count <= insts.length
-            && def_total <= defs.length
+            && instruction_count <= instructions.length
+            && definition_total <= definitions.length
             && use_total <= uses.length
             && binding_total <= bindings.length
-            && mem_count <= mem_accesses.length
-            && vreg_count <= vregs.length
+            && memory_count <= memory_accesses.length
+            && virtual_register_count <= virtual_registers.length
             && block_count <= pred_counts.length
-            && hdr_idx <= block_count
-            && source_used <= out_sources.length
+            && header_index <= block_count
+            && source_used <= output_sources.length
         reaches none
-        terminates by block_count - hdr_idx
+        terminates by block_count - header_index
     {
-        let outcome: DiscoverLoopsResult = match hdr_idx < block_count {
+        let outcome: DiscoverLoopsResult = match header_index < block_count {
             false -> DiscoverLoopsResult { loop_count: loop_count, source_place_count: source_used },
             true -> {
-                let header: CountedBlockRow = blocks[hdr_idx];
-                let hmatch: HeaderMatch = match_header_branch(header, insts, inst_count);
-                let body_idx: u64 = find_block_index(blocks, block_count, hmatch.body_block, 0u64);
-                let pre_idx: u64 = find_preheader_block(blocks, block_count, header.block_id, hmatch.body_block, 0u64);
-                let shape_ok: bool8 = pred_counts[hdr_idx] == 2u64 && hmatch.matched && hmatch.body_block != header.block_id && hmatch.exit_block != header.block_id
-                    && hmatch.body_block != hmatch.exit_block && body_idx < block_count && pred_counts[body_idx] == 1u64 && pre_idx < block_count;
+                let header: CountedBlockRow = blocks[header_index];
+                let hmatch: HeaderMatch = match_header_branch(header, instructions, instruction_count);
+                let body_index: u64 = find_block_index(blocks, block_count, hmatch.body_block, 0u64);
+                let pre_index: u64 = find_preheader_block(blocks, block_count, header.block_id, hmatch.body_block, 0u64);
+                let shape_ok: bool8 = pred_counts[header_index] == 2u64 && hmatch.matched && hmatch.body_block != header.block_id && hmatch.exit_block != header.block_id
+                    && hmatch.body_block != hmatch.exit_block && body_index < block_count && pred_counts[body_index] == 1u64 && pre_index < block_count;
                 match shape_ok {
                     false ->
                         scan_headers(
                             blocks,
                             block_count,
-                            insts,
-                            inst_count,
-                            defs,
-                            def_total,
+                            instructions,
+                            instruction_count,
+                            definitions,
+                            definition_total,
                             uses,
                             use_total,
                             bindings,
                             binding_total,
-                            mem_accesses,
-                            mem_count,
-                            vregs,
-                            vreg_count,
+                            memory_accesses,
+                            memory_count,
+                            virtual_registers,
+                            virtual_register_count,
                             pred_counts,
-                            scratch_body_defs,
-                            out_loops,
-                            out_sources,
-                            hdr_idx + 1u64,
+                            scratch_body_definitions,
+                            output_loops,
+                            output_sources,
+                            header_index + 1u64,
                             loop_count,
                             source_used
                         ),
                     true ->
                         try_header(
                             header,
-                            blocks[body_idx],
-                            blocks[pre_idx].block_id,
+                            blocks[body_index],
+                            blocks[pre_index].block_id,
                             hmatch,
                             blocks,
                             block_count,
-                            insts,
-                            inst_count,
-                            defs,
-                            def_total,
+                            instructions,
+                            instruction_count,
+                            definitions,
+                            definition_total,
                             uses,
                             use_total,
                             bindings,
                             binding_total,
-                            mem_accesses,
-                            mem_count,
-                            vregs,
-                            vreg_count,
+                            memory_accesses,
+                            memory_count,
+                            virtual_registers,
+                            virtual_register_count,
                             pred_counts,
-                            scratch_body_defs,
-                            out_loops,
-                            out_sources,
-                            hdr_idx,
+                            scratch_body_definitions,
+                            output_loops,
+                            output_sources,
+                            header_index,
                             loop_count,
                             source_used
                         )
@@ -1926,37 +1982,37 @@ public machine discover_counted_vector_loops(
         hmatch: HeaderMatch,
         blocks: @[CountedBlockRow],
         block_count: u64,
-        insts: @[CountedInstRow],
-        inst_count: u64,
-        defs: @[u32],
-        def_total: u64,
+        instructions: @[CountedInstRow],
+        instruction_count: u64,
+        definitions: @[u32],
+        definition_total: u64,
         uses: @[u32],
         use_total: u64,
         bindings: @[CountedEdgeBindingRow],
         binding_total: u64,
-        mem_accesses: @[CountedMemAccessRow],
-        mem_count: u64,
-        vregs: @[CountedVregRow],
-        vreg_count: u64,
+        memory_accesses: @[CountedMemAccessRow],
+        memory_count: u64,
+        virtual_registers: @[CountedVregRow],
+        virtual_register_count: u64,
         pred_counts: @[u64],
-        scratch_body_defs: @mutable [u32],
-        out_loops: @mutable [CountedVectorLoop],
-        out_sources: @mutable [u64],
-        hdr_idx: u64,
+        scratch_body_definitions: @mutable [u32],
+        output_loops: @mutable [CountedVectorLoop],
+        output_sources: @mutable [u64],
+        header_index: u64,
         loop_count: u64,
         source_used: u64
     ) -> DiscoverLoopsResult
         requires block_count <=
         blocks.length
-            && inst_count <= insts.length
-            && def_total <= defs.length
+            && instruction_count <= instructions.length
+            && definition_total <= definitions.length
             && use_total <= uses.length
             && binding_total <= bindings.length
-            && mem_count <= mem_accesses.length
-            && vreg_count <= vregs.length
+            && memory_count <= memory_accesses.length
+            && virtual_register_count <= virtual_registers.length
             && block_count <= pred_counts.length
-            && hdr_idx < block_count
-            && source_used <= out_sources.length
+            && header_index < block_count
+            && source_used <= output_sources.length
         reaches none
     {
         let latch_ok: bool8 = match body.term_kind {
@@ -1967,30 +2023,30 @@ public machine discover_counted_vector_loops(
                 false,
             CountedTermKind::Other -> false
         };
-        let smatch: StepMatch = find_induction_step(body, insts, inst_count, defs, def_total, hmatch.induction_variable);
+        let smatch: StepMatch = find_induction_step(body, instructions, instruction_count, definitions, definition_total, hmatch.induction_variable);
         let step_ok: bool8 = latch_ok && smatch.matched && smatch.next_iv == hmatch.induction_variable && smatch.step > 0u64 && smatch.step <= 9223372036854775807u64;
         let outcome: DiscoverLoopsResult = match step_ok {
             false ->
                 scan_headers(
                     blocks,
                     block_count,
-                    insts,
-                    inst_count,
-                    defs,
-                    def_total,
+                    instructions,
+                    instruction_count,
+                    definitions,
+                    definition_total,
                     uses,
                     use_total,
                     bindings,
                     binding_total,
-                    mem_accesses,
-                    mem_count,
-                    vregs,
-                    vreg_count,
+                    memory_accesses,
+                    memory_count,
+                    virtual_registers,
+                    virtual_register_count,
                     pred_counts,
-                    scratch_body_defs,
-                    out_loops,
-                    out_sources,
-                    hdr_idx + 1u64,
+                    scratch_body_definitions,
+                    output_loops,
+                    output_sources,
+                    header_index + 1u64,
                     loop_count,
                     source_used
                 ),
@@ -1999,54 +2055,54 @@ public machine discover_counted_vector_loops(
                     blocks,
                     block_count,
                     body,
-                    insts,
-                    inst_count,
-                    defs,
-                    def_total,
+                    instructions,
+                    instruction_count,
+                    definitions,
+                    definition_total,
                     uses,
                     use_total,
                     bindings,
                     binding_total,
-                    mem_accesses,
-                    mem_count,
-                    vregs,
-                    vreg_count,
+                    memory_accesses,
+                    memory_count,
+                    virtual_registers,
+                    virtual_register_count,
                     header.block_id,
                     hmatch.induction_variable,
                     smatch.step,
                     smatch.step_offset,
-                    scratch_body_defs,
-                    out_sources,
+                    scratch_body_definitions,
+                    output_sources,
                     source_used
                 );
-                let emit_ok: bool8 = bres.ok && loop_count < out_loops.length;
+                let emit_ok: bool8 = bres.ok && loop_count < output_loops.length;
                 match emit_ok {
                     false ->
                         scan_headers(
                             blocks,
                             block_count,
-                            insts,
-                            inst_count,
-                            defs,
-                            def_total,
+                            instructions,
+                            instruction_count,
+                            definitions,
+                            definition_total,
                             uses,
                             use_total,
                             bindings,
                             binding_total,
-                            mem_accesses,
-                            mem_count,
-                            vregs,
-                            vreg_count,
+                            memory_accesses,
+                            memory_count,
+                            virtual_registers,
+                            virtual_register_count,
                             pred_counts,
-                            scratch_body_defs,
-                            out_loops,
-                            out_sources,
-                            hdr_idx + 1u64,
+                            scratch_body_definitions,
+                            output_loops,
+                            output_sources,
+                            header_index + 1u64,
                             loop_count,
                             source_used
                         ),
                     true -> {
-                        out_loops[loop_count] = CountedVectorLoop {
+                        output_loops[loop_count] = CountedVectorLoop {
                             preheader_block: preheader_id,
                             header_block: header.block_id,
                             body_block: body.block_id,
@@ -2060,32 +2116,32 @@ public machine discover_counted_vector_loops(
                             source_start: source_used,
                             source_count: bres.source_count
                         };
-                        let next_src: u64 = match bres.source_count <= out_sources.length - source_used {
+                        let next_source: u64 = match bres.source_count <= output_sources.length - source_used {
                             true -> source_used + bres.source_count,
-                            false -> out_sources.length
+                            false -> output_sources.length
                         };
                         scan_headers(
                             blocks,
                             block_count,
-                            insts,
-                            inst_count,
-                            defs,
-                            def_total,
+                            instructions,
+                            instruction_count,
+                            definitions,
+                            definition_total,
                             uses,
                             use_total,
                             bindings,
                             binding_total,
-                            mem_accesses,
-                            mem_count,
-                            vregs,
-                            vreg_count,
+                            memory_accesses,
+                            memory_count,
+                            virtual_registers,
+                            virtual_register_count,
                             pred_counts,
-                            scratch_body_defs,
-                            out_loops,
-                            out_sources,
-                            hdr_idx + 1u64,
+                            scratch_body_definitions,
+                            output_loops,
+                            output_sources,
+                            header_index + 1u64,
                             loop_count + 1u64,
-                            next_src
+                            next_source
                         )
                     }
                 }

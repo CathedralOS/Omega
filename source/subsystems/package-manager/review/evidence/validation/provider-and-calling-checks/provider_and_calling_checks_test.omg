@@ -8,7 +8,8 @@ public trait ProviderAndCallingChecksTests {
 machine assert_true(
     condition: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition condition {
         true -> {},
         false -> {
@@ -19,7 +20,8 @@ machine assert_true(
 
 public machine test_lifetime_partition_and_monotonic_uniqueness()
     satisfies ProviderAndCallingChecksTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Normalized partitions: empty, [0, 0, 1, 0, 2].
     let valid_partition: [u32; 5] = [0u32, 0u32, 1u32, 0u32, 2u32];
     assert_true(|provider_and_calling_checks|::is_normalized_lifetime_partition(@valid_partition[..], 0u64));
@@ -46,7 +48,8 @@ public machine test_lifetime_partition_and_monotonic_uniqueness()
 
 public machine test_indexed_family_plan_range()
     satisfies ProviderAndCallingChecksTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let entries: [|provider_and_calling_checks|::FamilyPlanIndexEntry; 5] = [
         |provider_and_calling_checks|::FamilyPlanIndexEntry {
             schema_identifier: 1u64,
@@ -102,7 +105,8 @@ public machine test_indexed_family_plan_range()
 
 public machine test_calling_parameter_dispatch_sizing()
     satisfies ProviderAndCallingChecksTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let parameters: [|provider_and_calling_checks|::CallingParameterShape; 2] = [
         |provider_and_calling_checks|::CallingParameterShape {
             is_mutable: true,
@@ -125,7 +129,8 @@ public machine test_calling_parameter_dispatch_sizing()
 
 public machine test_lockstep_method_rows_and_sorted_permission_subset()
     satisfies ProviderAndCallingChecksTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let ascending_keys: [u64; 3] = [10u64, 20u64, 30u64];
     let ascending_result: |provider_and_calling_checks|::MonotonicKeyCheckResult = |provider_and_calling_checks|::check_unique_keys_monotonic(
         @ascending_keys[..],
@@ -159,7 +164,7 @@ public machine test_lockstep_method_rows_and_sorted_permission_subset()
             method_name_identifier: 300u64
         }
     ];
-    let wrong_req_rows: [|provider_and_calling_checks|::ProviderRowSummary; 3] = [
+    let wrong_requirement_rows: [|provider_and_calling_checks|::ProviderRowSummary; 3] = [
         |provider_and_calling_checks|::ProviderRowSummary {
             requirement_identifier: 10u64,
             method_name_identifier: 100u64
@@ -188,7 +193,7 @@ public machine test_lockstep_method_rows_and_sorted_permission_subset()
         }
     ];
     assert_true(|provider_and_calling_checks|::verify_methods_match_rows_sorted_lockstep(@methods[..], @matching_rows[..], 3u64) == |provider_and_calling_checks|::METHOD_ROW_MATCH_OK);
-    assert_true(|provider_and_calling_checks|::verify_methods_match_rows_sorted_lockstep(@methods[..], @wrong_req_rows[..], 3u64) == |provider_and_calling_checks|::METHOD_ROW_ERR_REQUIREMENT_MISMATCH);
+    assert_true(|provider_and_calling_checks|::verify_methods_match_rows_sorted_lockstep(@methods[..], @wrong_requirement_rows[..], 3u64) == |provider_and_calling_checks|::METHOD_ROW_ERR_REQUIREMENT_MISMATCH);
     assert_true(|provider_and_calling_checks|::verify_methods_match_rows_sorted_lockstep(@methods[..], @wrong_name_rows[..], 3u64) == |provider_and_calling_checks|::METHOD_ROW_ERR_SPELLING_MISMATCH);
 
     let sorted_methods: [u64; 4] = [10u64, 20u64, 30u64, 40u64];
@@ -203,7 +208,8 @@ public machine test_lockstep_method_rows_and_sorted_permission_subset()
 
 public machine test_fail_closed_unsorted_and_duplicate_inputs()
     satisfies ProviderAndCallingChecksTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Unsorted or duplicate lockstep method/row pairs must fail closed.
     let unsorted_methods: [|provider_and_calling_checks|::ProviderMethodSummary; 2] = [
         |provider_and_calling_checks|::ProviderMethodSummary { requirement_identifier: 20u64, name_identifier: 200u64 },

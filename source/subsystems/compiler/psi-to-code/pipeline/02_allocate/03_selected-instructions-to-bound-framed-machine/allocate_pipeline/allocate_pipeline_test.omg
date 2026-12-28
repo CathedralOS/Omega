@@ -1,4 +1,4 @@
-use {system}/virtual_memory/virtual_memory.omg as vm;
+use {system}/virtual_memory/virtual_memory.omg;
 // Positive and negative twin tests for Stage 03 `allocate_native_pipeline`
 // (`SelectedInstructionProgram` -> `BoundFramedMachineProgram`) across
 // x86-64 (SysV AMD64 & Microsoft x64) AArch64 (Darwin AAPCS64) and Alpha.
@@ -30,21 +30,21 @@ public data AllocateTestBuffers {
     bf_arg_rows: [|bound_ir|::CallArgument; |bound_ir|::MAX_BOUND_INSTRUCTIONS];
 }
 
-public data AllocateTestFn = machine(bufs: @mutable AllocateTestBuffers) reaches |vm|::OsPageMemory crashes? Trap;
+public data AllocateTestFn = machine(bufs: @mutable AllocateTestBuffers) reaches |virtual_memory|::OsPageMemory crashes? Trap;
 
 public machine with_allocate_bufs<const Test: AllocateTestFn>()
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    mutable bufs: AllocateTestBuffers;
-    Test(@mutable bufs);
+    mutable buffers: AllocateTestBuffers;
+    Test(@mutable buffers);
 }
 
 public trait AllocatePipelineTests {
     machine run(
         bufs: @mutable AllocateTestBuffers
     )
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
         crashes? Trap;
 }
 
@@ -52,7 +52,7 @@ machine require_ok(
     condition: bool8
 )
     ensures condition
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     transition condition {
@@ -66,21 +66,21 @@ machine require_ok(
 machine build_two_param_add_and_call(
     arch: u8,
     selected: @mutable |selected_ir|::SelectedInstructionProgram,
-    si_functions: @mutable [|selected_ir|::SelectedFunctionEntry],
-    si_blocks: @mutable [|selected_ir|::SelectedBlockEntry],
-    si_instructions: @mutable [|selected_ir|::SelectedInstructionEntry],
-    si_terminators: @mutable [|selected_ir|::SelectedTerminatorEntry],
+    selected_functions: @mutable [|selected_ir|::SelectedFunctionEntry],
+    selected_blocks: @mutable [|selected_ir|::SelectedBlockEntry],
+    selected_instructions: @mutable [|selected_ir|::SelectedInstructionEntry],
+    selected_terminators: @mutable [|selected_ir|::SelectedTerminatorEntry],
     si_trapping: @mutable [|selected_ir|::TrappingInteger],
-    si_arg_vregs: @mutable [u64],
-    si_arg_param_bits: @mutable [u16]
+    selected_argument_virtual_registers: @mutable [u64],
+    selected_argument_parameter_bits: @mutable [u16]
 )
-    requires si_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
-    requires si_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires si_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires si_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
+    requires selected_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
+    requires selected_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
+    requires selected_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires selected_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
     requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
-    requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires selected_argument_virtual_registers.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires selected_argument_parameter_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
 {
     selected.admitted = true;
     selected.refusal_code = |selected_ir|::REWRITE_OK;
@@ -91,7 +91,7 @@ machine build_two_param_add_and_call(
     selected.block_count = 1u64;
     selected.instruction_count = 2u64;
     selected.vreg_count = 4u64;
-    si_functions[0] = |selected_ir|::SelectedFunctionEntry {
+    selected_functions[0] = |selected_ir|::SelectedFunctionEntry {
         machine_id: 1u64,
         entry_block_id: 1u64,
         parameter_count: 2u64,
@@ -100,7 +100,7 @@ machine build_two_param_add_and_call(
         storage_id: 0u64,
         ..
     };
-    si_blocks[0] = |selected_ir|::SelectedBlockEntry {
+    selected_blocks[0] = |selected_ir|::SelectedBlockEntry {
         block_id: 1u64,
         instructions_start: 0u64,
         instructions_len: 2u64,
@@ -108,7 +108,7 @@ machine build_two_param_add_and_call(
         conditional_bool_source: 0u8
     };
     // v3 = v1 + v2; v4 = call helper(v3); return v4
-    si_instructions[0] = |selected_ir|::SelectedInstructionEntry {
+    selected_instructions[0] = |selected_ir|::SelectedInstructionEntry {
         opcode: |selected_ir|::SEL_OP_ADD_RR,
         register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
         destination_vreg: 3u16,
@@ -116,7 +116,7 @@ machine build_two_param_add_and_call(
         source_right_vreg: 2u16,
         ..
     };
-    si_instructions[1] = |selected_ir|::SelectedInstructionEntry {
+    selected_instructions[1] = |selected_ir|::SelectedInstructionEntry {
         opcode: |selected_ir|::SEL_OP_CALL_DIRECT,
         register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
         destination_vreg: 4u16,
@@ -127,8 +127,8 @@ machine build_two_param_add_and_call(
         ..
     };
     selected.arguments.count = 1;
-    si_arg_vregs[0] = 3;
-    si_terminators[0] = |selected_ir|::SelectedTerminatorEntry {
+    selected_argument_virtual_registers[0] = 3;
+    selected_terminators[0] = |selected_ir|::SelectedTerminatorEntry {
         terminator_kind: |selected_ir|::SEL_TERM_RETURN_VALUE,
         condition_vreg: 4u64,
         ..
@@ -156,7 +156,7 @@ machine allocate_program(
     buffers: @mutable AllocateTestBuffers,
     abi: u8
 ) -> u32
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     |allocator|::allocate_selected_instructions(
         @buffers.carriers[..],
@@ -184,7 +184,7 @@ public machine test_call_binds_repeated_arguments_and_refuses_undefined_last(
     bufs: @mutable AllocateTestBuffers
 )
     satisfies AllocatePipelineTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     seed_add_and_call(bufs, |selected_ir|::SEL_ARCH_AARCH64);
@@ -219,7 +219,7 @@ public machine test_allocate_x86_64_sysv_and_win64_registers_and_frames(
     bufs: @mutable AllocateTestBuffers
 )
     satisfies AllocatePipelineTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     seed_add_and_call(bufs, |selected_ir|::SEL_ARCH_X86_64);
@@ -254,7 +254,7 @@ public machine test_frame_homes_keep_their_full_extents(
     bufs: @mutable AllocateTestBuffers
 )
     satisfies AllocatePipelineTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     seed_add_and_call(bufs, |selected_ir|::SEL_ARCH_AARCH64);
@@ -285,7 +285,7 @@ public machine test_allocate_branch_with_crash_terminator(
     bufs: @mutable AllocateTestBuffers
 )
     satisfies AllocatePipelineTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     bufs.selected.admitted = true;
@@ -356,7 +356,7 @@ public machine test_allocate_aarch64_darwin_registers_calls_and_custody(
     bufs: @mutable AllocateTestBuffers
 )
     satisfies AllocatePipelineTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     seed_add_and_call(bufs, |selected_ir|::SEL_ARCH_AARCH64);
@@ -375,7 +375,7 @@ public machine test_allocate_refuses_unadmitted_abi_mismatch_and_undefined_vreg(
     bufs: @mutable AllocateTestBuffers
 )
     satisfies AllocatePipelineTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     seed_add_and_call(bufs, |selected_ir|::SEL_ARCH_X86_64);
@@ -400,7 +400,7 @@ public machine test_copy_coalescing_respects_live_input(
     bufs: @mutable AllocateTestBuffers
 )
     satisfies AllocatePipelineTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     seed_add_and_call(bufs, |selected_ir|::SEL_ARCH_X86_64);
@@ -427,7 +427,7 @@ public machine test_preserve_live_value_across_call(
     bufs: @mutable AllocateTestBuffers
 )
     satisfies AllocatePipelineTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     seed_add_and_call(bufs, |selected_ir|::SEL_ARCH_AARCH64);
@@ -443,7 +443,7 @@ public machine test_alpha_parameters_and_value_live_across_call(
     bufs: @mutable AllocateTestBuffers
 )
     satisfies AllocatePipelineTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     seed_add_and_call(bufs, |selected_ir|::SEL_ARCH_ALPHA);
@@ -460,7 +460,7 @@ public machine test_copy_chain_exceeds_exact_search_capacity(
     bufs: @mutable AllocateTestBuffers
 )
     satisfies AllocatePipelineTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     seed_add_and_call(bufs, |selected_ir|::SEL_ARCH_X86_64);
@@ -477,23 +477,23 @@ public machine test_copy_chain_exceeds_exact_search_capacity(
 
     machine chain(
         selected: @mutable |selected_ir|::SelectedInstructionProgram,
-        si_instructions: @mutable [|selected_ir|::SelectedInstructionEntry],
+        selected_instructions: @mutable [|selected_ir|::SelectedInstructionEntry],
         index: u64
     )
-        requires index <= 40u64 && si_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+        requires index <= 40u64 && selected_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
         terminates by 40u64 - index
     {
         match index < 40u64 {
             false -> {},
             true -> {
-                si_instructions[index] = |selected_ir|::SelectedInstructionEntry {
+                selected_instructions[index] = |selected_ir|::SelectedInstructionEntry {
                     opcode: |selected_ir|::SEL_OP_COPY_I64,
                     register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
                     destination_vreg: (index + 2u64) as u16,
                     source_left_vreg: (index + 1u64) as u16,
                     ..
                 };
-                chain(selected, si_instructions, index + 1u64)
+                chain(selected, selected_instructions, index + 1u64)
             }
         };
     }
@@ -503,7 +503,7 @@ public machine test_unpinned_volatile_result_uses_return_register(
     bufs: @mutable AllocateTestBuffers
 )
     satisfies AllocatePipelineTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     seed_add_and_call(bufs, |selected_ir|::SEL_ARCH_X86_64);
@@ -536,7 +536,7 @@ public machine test_backedge_call_preserves_the_loop_input(
     bufs: @mutable AllocateTestBuffers
 )
     satisfies AllocatePipelineTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     seed_add_and_call(bufs, |selected_ir|::SEL_ARCH_X86_64);
@@ -587,7 +587,7 @@ public machine test_liveness_through_a_loop_with_an_exit(
     bufs: @mutable AllocateTestBuffers
 )
     satisfies AllocatePipelineTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     seed_add_and_call(bufs, |selected_ir|::SEL_ARCH_X86_64);
@@ -620,7 +620,7 @@ public machine test_out_of_order_dominating_definition_and_bypassed_definition(
     bufs: @mutable AllocateTestBuffers
 )
     satisfies AllocatePipelineTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     seed_add_and_call(bufs, |selected_ir|::SEL_ARCH_X86_64);
@@ -670,7 +670,7 @@ public machine test_reverse_layout_keeps_add_operands_distinct(
     bufs: @mutable AllocateTestBuffers
 )
     satisfies AllocatePipelineTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     seed_add_and_call(bufs, |selected_ir|::SEL_ARCH_X86_64);
@@ -705,7 +705,7 @@ public machine test_parameter_survives_a_call(
     bufs: @mutable AllocateTestBuffers
 )
     satisfies AllocatePipelineTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     seed_add_and_call(bufs, |selected_ir|::SEL_ARCH_X86_64);
@@ -728,7 +728,7 @@ public machine test_disjoint_call_crossings_share_one_saved_register(
     bufs: @mutable AllocateTestBuffers
 )
     satisfies AllocatePipelineTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     seed_add_and_call(bufs, |selected_ir|::SEL_ARCH_X86_64);
@@ -747,30 +747,30 @@ public machine test_disjoint_call_crossings_share_one_saved_register(
 
     machine fill_calls(
         program: @mutable |selected_ir|::SelectedInstructionProgram,
-        si_instructions: @mutable [|selected_ir|::SelectedInstructionEntry],
+        selected_instructions: @mutable [|selected_ir|::SelectedInstructionEntry],
         start: u64
     )
-        requires start <= 18u64 && si_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+        requires start <= 18u64 && selected_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
         terminates by 18u64 - start
     {
         match start <= 15u64 {
             false -> {},
             true -> {
-                si_instructions[start] = |selected_ir|::SelectedInstructionEntry {
+                selected_instructions[start] = |selected_ir|::SelectedInstructionEntry {
                     opcode: |selected_ir|::SEL_OP_MOV_IMM64,
                     register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
                     immediate_value: start + 1u64,
                     destination_vreg: (start + 1u64) as u16,
                     ..
                 };
-                si_instructions[start + 1u64] = |selected_ir|::SelectedInstructionEntry {
+                selected_instructions[start + 1u64] = |selected_ir|::SelectedInstructionEntry {
                     opcode: |selected_ir|::SEL_OP_CALL_DIRECT,
                     register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
                     call_target_id: 2u64,
                     destination_vreg: (start + 2u64) as u16,
                     ..
                 };
-                si_instructions[start + 2u64] = |selected_ir|::SelectedInstructionEntry {
+                selected_instructions[start + 2u64] = |selected_ir|::SelectedInstructionEntry {
                     opcode: |selected_ir|::SEL_OP_ADD_RR,
                     register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
                     source_left_vreg: (start + 1u64) as u16,
@@ -778,7 +778,7 @@ public machine test_disjoint_call_crossings_share_one_saved_register(
                     destination_vreg: (start + 3u64) as u16,
                     ..
                 };
-                fill_calls(program, si_instructions, start + 3u64)
+                fill_calls(program, selected_instructions, start + 3u64)
             }
         };
     }
@@ -788,7 +788,7 @@ public machine test_third_liveness_word_and_call_result(
     bufs: @mutable AllocateTestBuffers
 )
     satisfies AllocatePipelineTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     seed_add_and_call(bufs, |selected_ir|::SEL_ARCH_X86_64);
@@ -810,22 +810,22 @@ public machine test_third_liveness_word_and_call_result(
 
     machine fill(
         program: @mutable |selected_ir|::SelectedInstructionProgram,
-        si_instructions: @mutable [|selected_ir|::SelectedInstructionEntry],
+        selected_instructions: @mutable [|selected_ir|::SelectedInstructionEntry],
         index: u64
     )
-        requires index <= 127u64 && si_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+        requires index <= 127u64 && selected_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
         terminates by 127u64 - index
     {
         match index < 127u64 {
             false -> {},
             true -> {
-                si_instructions[index] = |selected_ir|::SelectedInstructionEntry {
+                selected_instructions[index] = |selected_ir|::SelectedInstructionEntry {
                     opcode: |selected_ir|::SEL_OP_MOV_IMM64,
                     register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
                     destination_vreg: (index + 3u64) as u16,
                     ..
                 };
-                fill(program, si_instructions, index + 1u64)
+                fill(program, selected_instructions, index + 1u64)
             }
         };
     }
@@ -835,7 +835,7 @@ public machine test_parameter_pressure_spills_distinct_incoming_values(
     bufs: @mutable AllocateTestBuffers
 )
     satisfies AllocatePipelineTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     seed_add_and_call(bufs, |selected_ir|::SEL_ARCH_AARCH64);
@@ -873,16 +873,16 @@ public machine test_parameter_pressure_spills_distinct_incoming_values(
 
     machine accumulate(
         program: @mutable |selected_ir|::SelectedInstructionProgram,
-        si_instructions: @mutable [|selected_ir|::SelectedInstructionEntry],
+        selected_instructions: @mutable [|selected_ir|::SelectedInstructionEntry],
         index: u64
     )
-        requires index <= 9u64 && si_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+        requires index <= 9u64 && selected_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
         terminates by 9u64 - index
     {
         match index < 9u64 {
             false -> {},
             true -> {
-                si_instructions[index] = |selected_ir|::SelectedInstructionEntry {
+                selected_instructions[index] = |selected_ir|::SelectedInstructionEntry {
                     opcode: |selected_ir|::SEL_OP_ADD_RR,
                     register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
                     source_left_vreg: (index + 8u64) as u16,
@@ -890,7 +890,7 @@ public machine test_parameter_pressure_spills_distinct_incoming_values(
                     destination_vreg: (index + 9u64) as u16,
                     ..
                 };
-                accumulate(program, si_instructions, index + 1u64)
+                accumulate(program, selected_instructions, index + 1u64)
             }
         };
     }
@@ -900,7 +900,7 @@ public machine test_packed_field_keeps_its_pointer_and_value_out_of_the_byte_scr
     bufs: @mutable AllocateTestBuffers
 )
     satisfies AllocatePipelineTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     check_target(bufs, |selected_ir|::SEL_ARCH_X86_64, |frame_proto|::ABI_SYSV_AMD64);
@@ -911,7 +911,7 @@ public machine test_packed_field_keeps_its_pointer_and_value_out_of_the_byte_scr
         arch: u8,
         abi: u8
     )
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
         crashes? Trap
     {
         seed_add_and_call(bufs, arch);
@@ -951,7 +951,7 @@ public machine test_fixed_pair_preserves_only_live_incoming_divisor(
     bufs: @mutable AllocateTestBuffers
 )
     satisfies AllocatePipelineTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     // Windows passes the divisor in RDX. Division stages it before CQO
@@ -1024,7 +1024,7 @@ public machine test_allocate_preserves_integer_word_extension(
     bufs: @mutable AllocateTestBuffers
 )
     satisfies AllocatePipelineTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     seed_add_and_call(bufs, |selected_ir|::SEL_ARCH_AARCH64);
@@ -1049,7 +1049,7 @@ public machine test_trapping_shift_preserves_psi_site_and_distinct_operand_carri
     bufs: @mutable AllocateTestBuffers
 )
     satisfies AllocatePipelineTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     check_shift(bufs, |selected_ir|::SEL_ARCH_X86_64, |frame_proto|::ABI_SYSV_AMD64, 7, 6);
@@ -1058,25 +1058,25 @@ public machine test_trapping_shift_preserves_psi_site_and_distinct_operand_carri
     check_shift(bufs, |selected_ir|::SEL_ARCH_AARCH64, |frame_proto|::ABI_DARWIN_AAPCS64, 0, 1);
 
     machine check_shift(
-        bufs: @mutable AllocateTestBuffers,
+        buffers: @mutable AllocateTestBuffers,
         architecture: u8,
         abi: u8,
         value_register: u8,
         count_register: u8
     )
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
         crashes? Trap
     {
-        seed_add_and_call(bufs, architecture);
-        bufs.selected.instruction_count = 1;
-        bufs.si_blocks[0].instructions_len = 1;
-        bufs.si_terminators[0].condition_vreg = 3;
-        bufs.si_instructions[0].opcode = |selected_ir|::SEL_OP_TRAPPING_INTEGER;
-        bufs.si_instructions[0].writes_flags = true;
-        bufs.selected.trapping_count = 0u64;
-        bufs.si_instructions[0].trapping_index = |selected_ir|::record_trapping(
-            @mutable bufs.selected,
-            @mutable bufs.si_trapping[..],
+        seed_add_and_call(buffers, architecture);
+        buffers.selected.instruction_count = 1;
+        buffers.si_blocks[0].instructions_len = 1;
+        buffers.si_terminators[0].condition_vreg = 3;
+        buffers.si_instructions[0].opcode = |selected_ir|::SEL_OP_TRAPPING_INTEGER;
+        buffers.si_instructions[0].writes_flags = true;
+        buffers.selected.trapping_count = 0u64;
+        buffers.si_instructions[0].trapping_index = |selected_ir|::record_trapping(
+            @mutable buffers.selected,
+            @mutable buffers.si_trapping[..],
             |selected_ir|::TrappingInteger {
                 psi_operation: 17,
                 form: |arithmetic|::TrappingForm {
@@ -1086,17 +1086,17 @@ public machine test_trapping_shift_preserves_psi_site_and_distinct_operand_carri
                 operand_carrier: |arithmetic|::SAT_U8
             }
         );
-        let status: u32 = allocate_program(bufs, abi);
-        require_ok(status == |bound_ir|::ALLOC_OK && bufs.bound.admitted);
-        let shift: |bound_ir|::BoundInstructionEntry = bufs.bf_instructions[0];
-        let shift_trap: |bound_ir|::TrappingInteger = |bound_ir|::trapping_of(@bufs.bound.trapping, @bufs.bf_trapping[..], shift);
+        let status: u32 = allocate_program(buffers, abi);
+        require_ok(status == |bound_ir|::ALLOC_OK && buffers.bound.admitted);
+        let shift: |bound_ir|::BoundInstructionEntry = buffers.bf_instructions[0];
+        let shift_trap: |bound_ir|::TrappingInteger = |bound_ir|::trapping_of(@buffers.bound.trapping, @buffers.bf_trapping[..], shift);
         require_ok(shift.opcode == |selected_ir|::SEL_OP_TRAPPING_INTEGER && shift.writes_flags && shift_trap.psi_operation == 17);
         require_ok(shift_trap.form.operation == |arithmetic|::TRAP_OP_SHIFT_LEFT);
         require_ok(shift_trap.form.carrier == |arithmetic|::SAT_I16 && shift_trap.operand_carrier == |arithmetic|::SAT_U8);
-        require_ok(bufs.bf_functions[0].parameter_move_mask == 0);
+        require_ok(buffers.bf_functions[0].parameter_move_mask == 0);
         require_ok(shift.source_left_preg == value_register && shift.source_right_preg == count_register);
         require_ok(shift.source_left_spill_slot == |bound_ir|::SPILL_SLOT_NONE && shift.source_right_spill_slot == |bound_ir|::SPILL_SLOT_NONE);
-        require_ok(shift.destination_preg != |bound_ir|::PHYS_REG_NONE && shift.destination_preg == bufs.bf_terminators[0].condition_preg);
+        require_ok(shift.destination_preg != |bound_ir|::PHYS_REG_NONE && shift.destination_preg == buffers.bf_terminators[0].condition_preg);
     }
 }
 
@@ -1104,7 +1104,7 @@ public machine test_private_call_forwards_extended_registers_and_packed_stack_ar
     bufs: @mutable AllocateTestBuffers
 )
     satisfies AllocatePipelineTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     seed_add_and_call(bufs, |selected_ir|::SEL_ARCH_AARCH64);
@@ -1136,14 +1136,14 @@ public machine test_private_call_forwards_extended_registers_and_packed_stack_ar
     machine forward(
         program: @mutable |selected_ir|::SelectedInstructionProgram,
         carriers: @mutable [|arithmetic|::ClosedIntegerDesc],
-        si_arg_vregs: @mutable [u64],
-        si_arg_param_bits: @mutable [u16],
+        selected_argument_virtual_registers: @mutable [u64],
+        selected_argument_parameter_bits: @mutable [u16],
         index: u64
     )
         requires index <= 17
             && carriers.length == 65536u64
-            && si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-            && si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+            && selected_argument_virtual_registers.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+            && selected_argument_parameter_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
         terminates by 17 - index
     {
         match index < 17 {
@@ -1155,9 +1155,9 @@ public machine test_private_call_forwards_extended_registers_and_packed_stack_ar
                     _ -> 64
                 };
                 carriers[index].bits = bits;
-                si_arg_param_bits[index + 1] = bits;
-                si_arg_vregs[index + 1] = index + 1;
-                forward(program, carriers, si_arg_vregs, si_arg_param_bits, index + 1)
+                selected_argument_parameter_bits[index + 1] = bits;
+                selected_argument_virtual_registers[index + 1] = index + 1;
+                forward(program, carriers, selected_argument_virtual_registers, selected_argument_parameter_bits, index + 1)
             }
         };
     }
@@ -1167,7 +1167,7 @@ public machine test_alpha_direct_call_places_overflow_arguments_on_stack(
     bufs: @mutable AllocateTestBuffers
 )
     satisfies AllocatePipelineTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     seed_add_and_call(bufs, |selected_ir|::SEL_ARCH_ALPHA);
@@ -1200,23 +1200,23 @@ public machine test_alpha_direct_call_places_overflow_arguments_on_stack(
     machine forward(
         program: @mutable |selected_ir|::SelectedInstructionProgram,
         carriers: @mutable [|arithmetic|::ClosedIntegerDesc],
-        si_arg_vregs: @mutable [u64],
-        si_arg_param_bits: @mutable [u16],
+        selected_argument_virtual_registers: @mutable [u64],
+        selected_argument_parameter_bits: @mutable [u16],
         index: u64
     )
         requires index <= 10
             && carriers.length == 65536u64
-            && si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-            && si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+            && selected_argument_virtual_registers.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+            && selected_argument_parameter_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
         terminates by 10 - index
     {
         match index < 10 {
             false -> {},
             true -> {
                 carriers[index].bits = 64;
-                si_arg_param_bits[index + 1] = 64;
-                si_arg_vregs[index + 1] = index + 1;
-                forward(program, carriers, si_arg_vregs, si_arg_param_bits, index + 1)
+                selected_argument_parameter_bits[index + 1] = 64;
+                selected_argument_virtual_registers[index + 1] = index + 1;
+                forward(program, carriers, selected_argument_virtual_registers, selected_argument_parameter_bits, index + 1)
             }
         };
     }
@@ -1226,7 +1226,7 @@ public machine test_call_result_words_interfere_and_reach_return(
     bufs: @mutable AllocateTestBuffers
 )
     satisfies AllocatePipelineTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     seed_add_and_call(bufs, |selected_ir|::SEL_ARCH_AARCH64);
@@ -1236,10 +1236,10 @@ public machine test_call_result_words_interfere_and_reach_return(
     let valid: u32 = allocate_program(bufs, |frame_proto|::ABI_AAPCS64);
     require_ok(valid == |bound_ir|::ALLOC_OK);
     let call: |bound_ir|::BoundInstructionEntry = bufs.bf_instructions[1];
-    let term: |bound_ir|::BoundTerminatorEntry = bufs.bf_terminators[0];
-    require_ok(call.high_result.present && term.high_result.present);
+    let terminator: |bound_ir|::BoundTerminatorEntry = bufs.bf_terminators[0];
+    require_ok(call.high_result.present && terminator.high_result.present);
     require_ok(call.high_result.preg != call.destination_preg);
-    require_ok(term.condition_preg == call.destination_preg && term.high_result.preg == call.high_result.preg);
+    require_ok(terminator.condition_preg == call.destination_preg && terminator.high_result.preg == call.high_result.preg);
     bufs.si_instructions[1].high_result_vreg = 4u16;
     bufs.si_terminators[0].high_result_vreg = 4;
     require_ok(allocate_program(bufs, |frame_proto|::ABI_AAPCS64) != |bound_ir|::ALLOC_OK);
@@ -1249,7 +1249,7 @@ public machine test_function_boundaries_retire_parameters_and_sparse_results(
     bufs: @mutable AllocateTestBuffers
 )
     satisfies AllocatePipelineTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     seed_add_and_call(bufs, |selected_ir|::SEL_ARCH_AARCH64);
@@ -1300,7 +1300,7 @@ public machine test_indirect_result_reserves_storage_and_shifts_only_x86_argumen
     bufs: @mutable AllocateTestBuffers
 )
     satisfies AllocatePipelineTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     seed_add_and_call(bufs, |selected_ir|::SEL_ARCH_X86_64);
@@ -1330,7 +1330,7 @@ public machine test_alpha_leaf_return_register_stays_in_allocatable_pool(
     bufs: @mutable AllocateTestBuffers
 )
     satisfies AllocatePipelineTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     bufs.selected.admitted = true;
@@ -1379,13 +1379,13 @@ public machine test_alpha_leaf_return_register_stays_in_allocatable_pool(
     };
     let alpha_status: u32 = allocate_program(bufs, |frame_proto|::ABI_ALPHA);
     require_ok(alpha_status == |bound_ir|::ALLOC_OK && bufs.bound.admitted);
-    let i0: |bound_ir|::BoundInstructionEntry = bufs.bf_instructions[0];
-    let i1: |bound_ir|::BoundInstructionEntry = bufs.bf_instructions[1];
-    let term: |bound_ir|::BoundTerminatorEntry = bufs.bf_terminators[0];
-    require_ok(i0.destination_preg >= 16u8 && i0.destination_preg < 32u8);
-    require_ok(i1.destination_preg >= 16u8 && i1.destination_preg < 32u8);
-    require_ok(i1.source_left_preg == i0.destination_preg && i1.destination_preg != i0.destination_preg);
-    require_ok(term.condition_preg == i1.destination_preg && term.condition_preg != 0u8);
+    let bound_instruction_entry_0: |bound_ir|::BoundInstructionEntry = bufs.bf_instructions[0];
+    let bound_instruction_entry_1: |bound_ir|::BoundInstructionEntry = bufs.bf_instructions[1];
+    let terminator: |bound_ir|::BoundTerminatorEntry = bufs.bf_terminators[0];
+    require_ok(bound_instruction_entry_0.destination_preg >= 16u8 && bound_instruction_entry_0.destination_preg < 32u8);
+    require_ok(bound_instruction_entry_1.destination_preg >= 16u8 && bound_instruction_entry_1.destination_preg < 32u8);
+    require_ok(bound_instruction_entry_1.source_left_preg == bound_instruction_entry_0.destination_preg && bound_instruction_entry_1.destination_preg != bound_instruction_entry_0.destination_preg);
+    require_ok(terminator.condition_preg == bound_instruction_entry_1.destination_preg && terminator.condition_preg != 0u8);
     // Contrast twin: SysV AMD64 keeps RAX (0) in slot 0 and still renames the return value to RAX.
     bufs.selected.target_arch = |selected_ir|::SEL_ARCH_X86_64;
     let sysv_status: u32 = allocate_program(bufs, |frame_proto|::ABI_SYSV_AMD64);
@@ -1398,7 +1398,7 @@ public machine test_nonzero_base_batched_blocks_and_duplicate_block_refusal(
     bufs: @mutable AllocateTestBuffers
 )
     satisfies AllocatePipelineTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     // Batched function packed at blocks_start = 0 with nonzero contiguous block IDs (150 -> 151).
@@ -1468,21 +1468,21 @@ public machine test_nonzero_base_batched_blocks_and_duplicate_block_refusal(
 
 machine same_bound_instructions(
     actual: @|bound_ir|::BoundFramedMachineProgram,
-    actual_insts: @[|bound_ir|::BoundInstructionEntry],
+    actual_instructions: @[|bound_ir|::BoundInstructionEntry],
     expected: @|bound_ir|::BoundFramedMachineProgram,
-    expected_insts: @[|bound_ir|::BoundInstructionEntry],
+    expected_instructions: @[|bound_ir|::BoundInstructionEntry],
     index: u64
 ) -> bool8
     requires index <= |bound_ir|::MAX_BOUND_INSTRUCTIONS
-        && actual_insts.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
-        && expected_insts.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
+        && actual_instructions.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
+        && expected_instructions.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
     terminates by |bound_ir|::MAX_BOUND_INSTRUCTIONS - index
 {
     let outcome: bool8 = match index < expected.instruction_count && index < |bound_ir|::MAX_BOUND_INSTRUCTIONS {
         false -> actual.instruction_count == expected.instruction_count,
         true -> {
-            let left: |bound_ir|::BoundInstructionEntry = actual_insts[index];
-            let right: |bound_ir|::BoundInstructionEntry = expected_insts[index];
+            let left: |bound_ir|::BoundInstructionEntry = actual_instructions[index];
+            let right: |bound_ir|::BoundInstructionEntry = expected_instructions[index];
             let homes: bool8 = left.destination_preg == right.destination_preg && left.source_left_preg == right.source_left_preg && left.source_right_preg == right.source_right_preg
                 && left.destination_spill_slot == right.destination_spill_slot && left.source_left_spill_slot == right.source_left_spill_slot
                 && left.source_right_spill_slot == right.source_right_spill_slot && left.high_result.present == right.high_result.present && left.high_result.preg == right.high_result.preg
@@ -1498,7 +1498,7 @@ machine same_bound_instructions(
                 && left.writes_flags == right.writes_flags;
             match homes && forms && values && calls {
                 false -> false,
-                true -> same_bound_instructions(actual, actual_insts, expected, expected_insts, index + 1)
+                true -> same_bound_instructions(actual, actual_instructions, expected, expected_instructions, index + 1)
             }
         }
     };
@@ -1545,7 +1545,7 @@ public machine test_reused_state_matches_fresh_state_after_success_and_refusal(
     bufs: @mutable AllocateTestBuffers
 )
     satisfies AllocatePipelineTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     mutable state: |allocator|::VregAllocationState;
@@ -1556,7 +1556,7 @@ public machine test_reused_state_matches_fresh_state_after_success_and_refusal(
     mutable reused_bf_instructions: [|bound_ir|::BoundInstructionEntry; |bound_ir|::MAX_BOUND_INSTRUCTIONS];
     mutable reused_bf_terminators: [|bound_ir|::BoundTerminatorEntry; |bound_ir|::MAX_BOUND_BLOCKS];
     mutable reused_bf_trapping: [|bound_ir|::TrappingInteger; |bound_ir|::MAX_BOUND_TRAPPING];
-    mutable reused_bf_arg_rows: [|bound_ir|::CallArgument; |bound_ir|::MAX_BOUND_INSTRUCTIONS];
+    mutable reused_bound_argument_rows: [|bound_ir|::CallArgument; |bound_ir|::MAX_BOUND_INSTRUCTIONS];
     dirty_bound_instruction(@mutable reused_bf_instructions[0]);
     dirty_bound_instruction(@mutable reused_bf_instructions[1]);
     seed_add_and_call(bufs, |selected_ir|::SEL_ARCH_AARCH64);
@@ -1579,7 +1579,7 @@ public machine test_reused_state_matches_fresh_state_after_success_and_refusal(
         @mutable reused_bf_instructions[..],
         @mutable reused_bf_terminators[..],
         @mutable reused_bf_trapping[..],
-        @mutable reused_bf_arg_rows[..],
+        @mutable reused_bound_argument_rows[..],
         @mutable state
     ) == |bound_ir|::ALLOC_OK);
     require_ok(same_bound_instructions(@reused, @reused_bf_instructions[..], @bufs.bound, @bufs.bf_instructions[..], 0));
@@ -1606,7 +1606,7 @@ public machine test_reused_state_matches_fresh_state_after_success_and_refusal(
         @mutable reused_bf_instructions[..],
         @mutable reused_bf_terminators[..],
         @mutable reused_bf_trapping[..],
-        @mutable reused_bf_arg_rows[..],
+        @mutable reused_bound_argument_rows[..],
         @mutable state
     ) == |bound_ir|::ALLOC_REFUSAL_INVALID_VREG);
     require_ok(!reused.admitted);
@@ -1633,7 +1633,7 @@ public machine test_reused_state_matches_fresh_state_after_success_and_refusal(
         @mutable reused_bf_instructions[..],
         @mutable reused_bf_terminators[..],
         @mutable reused_bf_trapping[..],
-        @mutable reused_bf_arg_rows[..],
+        @mutable reused_bound_argument_rows[..],
         @mutable state
     ) != |bound_ir|::ALLOC_OK);
     seed_add_and_call(bufs, |selected_ir|::SEL_ARCH_X86_64);
@@ -1656,7 +1656,7 @@ public machine test_reused_state_matches_fresh_state_after_success_and_refusal(
         @mutable reused_bf_instructions[..],
         @mutable reused_bf_terminators[..],
         @mutable reused_bf_trapping[..],
-        @mutable reused_bf_arg_rows[..],
+        @mutable reused_bound_argument_rows[..],
         @mutable state
     ) == |bound_ir|::ALLOC_OK);
     require_ok(same_bound_instructions(@reused, @reused_bf_instructions[..], @bufs.bound, @bufs.bf_instructions[..], 0));
@@ -1669,40 +1669,40 @@ machine build_rolling_sums(
     window: u64,
     count: u64,
     selected: @mutable |selected_ir|::SelectedInstructionProgram,
-    si_functions: @mutable [|selected_ir|::SelectedFunctionEntry],
-    si_blocks: @mutable [|selected_ir|::SelectedBlockEntry],
+    selected_functions: @mutable [|selected_ir|::SelectedFunctionEntry],
+    selected_blocks: @mutable [|selected_ir|::SelectedBlockEntry],
     si_instructions: @mutable [|selected_ir|::SelectedInstructionEntry],
-    si_terminators: @mutable [|selected_ir|::SelectedTerminatorEntry],
+    selected_terminators: @mutable [|selected_ir|::SelectedTerminatorEntry],
     si_trapping: @mutable [|selected_ir|::TrappingInteger],
-    si_arg_vregs: @mutable [u64],
-    si_arg_param_bits: @mutable [u16]
+    selected_argument_virtual_registers: @mutable [u64],
+    selected_argument_parameter_bits: @mutable [u16]
 )
     requires window > 0 && count <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires si_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
-    requires si_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
+    requires selected_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
+    requires selected_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
     requires si_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires si_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
+    requires selected_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
     requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
-    requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires selected_argument_virtual_registers.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires selected_argument_parameter_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
 {
     build_two_param_add_and_call(
         |selected_ir|::SEL_ARCH_X86_64,
         selected,
-        si_functions,
-        si_blocks,
+        selected_functions,
+        selected_blocks,
         si_instructions,
-        si_terminators,
+        selected_terminators,
         si_trapping,
-        si_arg_vregs,
-        si_arg_param_bits
+        selected_argument_virtual_registers,
+        selected_argument_parameter_bits
     );
-    si_functions[0].parameter_count = 0;
+    selected_functions[0].parameter_count = 0;
     selected.arguments.count = 0;
     selected.instruction_count = count;
     selected.vreg_count = count + 1;
-    si_blocks[0].instructions_len = count;
-    si_terminators[0].condition_vreg = count;
+    selected_blocks[0].instructions_len = count;
+    selected_terminators[0].condition_vreg = count;
     fill(window, count, 0, selected, si_instructions);
 
     machine fill(
@@ -1710,15 +1710,15 @@ machine build_rolling_sums(
         count: u64,
         index: u64,
         selected: @mutable |selected_ir|::SelectedInstructionProgram,
-        si_instructions: @mutable [|selected_ir|::SelectedInstructionEntry]
+        selected_instructions: @mutable [|selected_ir|::SelectedInstructionEntry]
     )
-        requires index <= count && count <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS && si_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+        requires index <= count && count <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS && selected_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
         terminates by count - index
     {
         match index < count {
             false -> {},
             true -> {
-                si_instructions[index] = match index < window {
+                selected_instructions[index] = match index < window {
                     true ->
                         |selected_ir|::SelectedInstructionEntry {
                             opcode: |selected_ir|::SEL_OP_MOV_IMM64,
@@ -1737,7 +1737,7 @@ machine build_rolling_sums(
                             ..
                         }
                 };
-                fill(window, count, index + 1, selected, si_instructions)
+                fill(window, count, index + 1, selected, selected_instructions)
             }
         };
     }
@@ -1749,7 +1749,7 @@ public machine test_reused_state_drops_conflicts_past_the_first_word(
     bufs: @mutable AllocateTestBuffers
 )
     satisfies AllocatePipelineTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     mutable state: |allocator|::VregAllocationState;
@@ -1760,7 +1760,7 @@ public machine test_reused_state_drops_conflicts_past_the_first_word(
     mutable reused_bf_instructions: [|bound_ir|::BoundInstructionEntry; |bound_ir|::MAX_BOUND_INSTRUCTIONS];
     mutable reused_bf_terminators: [|bound_ir|::BoundTerminatorEntry; |bound_ir|::MAX_BOUND_BLOCKS];
     mutable reused_bf_trapping: [|bound_ir|::TrappingInteger; |bound_ir|::MAX_BOUND_TRAPPING];
-    mutable reused_bf_arg_rows: [|bound_ir|::CallArgument; |bound_ir|::MAX_BOUND_INSTRUCTIONS];
+    mutable reused_bound_argument_rows: [|bound_ir|::CallArgument; |bound_ir|::MAX_BOUND_INSTRUCTIONS];
     build_rolling_sums(
         9,
         200,
@@ -1791,7 +1791,7 @@ public machine test_reused_state_drops_conflicts_past_the_first_word(
         @mutable reused_bf_instructions[..],
         @mutable reused_bf_terminators[..],
         @mutable reused_bf_trapping[..],
-        @mutable reused_bf_arg_rows[..],
+        @mutable reused_bound_argument_rows[..],
         @mutable state
     ) == |bound_ir|::ALLOC_OK);
     build_rolling_sums(
@@ -1824,7 +1824,7 @@ public machine test_reused_state_drops_conflicts_past_the_first_word(
         @mutable reused_bf_instructions[..],
         @mutable reused_bf_terminators[..],
         @mutable reused_bf_trapping[..],
-        @mutable reused_bf_arg_rows[..],
+        @mutable reused_bound_argument_rows[..],
         @mutable state
     ) == |bound_ir|::ALLOC_OK);
     require_ok(allocate_program(bufs, |frame_proto|::ABI_SYSV_AMD64) == |bound_ir|::ALLOC_OK);
@@ -1861,7 +1861,7 @@ public machine test_reused_state_drops_conflicts_past_the_first_word(
         @mutable reused_bf_instructions[..],
         @mutable reused_bf_terminators[..],
         @mutable reused_bf_trapping[..],
-        @mutable reused_bf_arg_rows[..],
+        @mutable reused_bound_argument_rows[..],
         @mutable state
     ) == |bound_ir|::ALLOC_OK);
     require_ok(allocate_program(bufs, |frame_proto|::ABI_SYSV_AMD64) == |bound_ir|::ALLOC_OK);
@@ -1947,7 +1947,7 @@ public machine test_linear_fast_path_aarch64_single_block_and_custody(
     bufs: @mutable AllocateTestBuffers
 )
     satisfies AllocatePipelineTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     bufs.selected.admitted = true;
@@ -2021,7 +2021,7 @@ public machine test_linear_fast_path_small_multiblock_x64_and_arm64(
     bufs: @mutable AllocateTestBuffers
 )
     satisfies AllocatePipelineTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     bufs.selected.admitted = true;
@@ -2122,7 +2122,7 @@ public machine test_alpha_large_frame_above_64kib_and_hosted_ceiling(
     bufs: @mutable AllocateTestBuffers
 )
     satisfies AllocatePipelineTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     seed_add_and_call(bufs, |selected_ir|::SEL_ARCH_ALPHA);
@@ -2155,7 +2155,7 @@ public machine test_byte_sequence_equal_requires_exactly_two_valid_extra_args(
     bufs: @mutable AllocateTestBuffers
 )
     satisfies AllocatePipelineTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     bufs.selected.admitted = true;
@@ -2246,7 +2246,7 @@ machine allocate_program_with_ipra(
     abi: u8,
     ipra_enabled: bool8
 ) -> u32
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     |allocator|::allocate_selected_instructions_with_ipra(
         @buffers.carriers[..],
@@ -2362,7 +2362,7 @@ public machine test_ipra_sysv_leaf_preserves_caller_saved_and_rollback_twin(
     bufs: @mutable AllocateTestBuffers
 )
     satisfies AllocatePipelineTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     seed_caller_and_leaf(bufs, |selected_ir|::SEL_ARCH_X86_64);
@@ -2386,7 +2386,7 @@ public machine test_ipra_fail_closed_clobbered_gprs_external_and_cycles(
     bufs: @mutable AllocateTestBuffers
 )
     satisfies AllocatePipelineTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     // A. Leaf keeps 9 values simultaneously live, clobbering all 9 SysV volatile GPRs.
@@ -2573,7 +2573,7 @@ public machine test_ipra_aarch64_leaf_preserves_caller_saved_and_rollback_twin(
     bufs: @mutable AllocateTestBuffers
 )
     satisfies AllocatePipelineTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     seed_caller_and_leaf(bufs, |selected_ir|::SEL_ARCH_AARCH64);
@@ -2596,7 +2596,7 @@ public machine test_alpha_cpu_pause_allocates_without_homes(
     bufs: @mutable AllocateTestBuffers
 )
     satisfies AllocatePipelineTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     seed_add_and_call(bufs, |selected_ir|::SEL_ARCH_ALPHA);

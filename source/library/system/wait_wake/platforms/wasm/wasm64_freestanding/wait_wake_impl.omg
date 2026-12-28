@@ -1,5 +1,5 @@
 use wait_wake/platforms/wasm/shared_wasm_wait_wake.omg as shared;
-use wait_wake/wait_wake.omg as sys_wait;
+use wait_wake/wait_wake.omg as system_wait_wake;
 use {omega}/language/core/concurrency/wait_wake.omg as core_wait;
 
 // `wasm64_freestanding` `WaitWake` provider over `memory.atomic.wait64` and `memory.atomic.notify`.
@@ -32,7 +32,7 @@ public Wasm64FreestandingWaitWake satisfies |core_wait|::WaitWake {
     }
 }
 
-public Wasm64FreestandingAtomicWaitWake satisfies |sys_wait|::AtomicWaitWake {
+public Wasm64FreestandingAtomicWaitWake satisfies |system_wait_wake|::AtomicWaitWake {
     machine wait(
         word: @AtomicU64,
         expected: u64

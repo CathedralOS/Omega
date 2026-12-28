@@ -1680,7 +1680,7 @@ fn relaxed_variable_order_and_mixed_corner_counterexamples_stop_falsehood_splits
         |pos: u32| ScalarTerm::value(values.push(parameter_row(scalar_type, pos)), scalar_type);
     let start = param(0);
     let len = param(1);
-    let src_len = param(2);
+    let source_length = param(2);
     let literal = |n: u128| ScalarTerm::integer(integer, IntegerValue::Unsigned(n)).unwrap();
     let excluded = |v: &ScalarTerm, k: u128| {
         Proposition::Disjunction(vec![
@@ -1694,13 +1694,14 @@ fn relaxed_variable_order_and_mixed_corner_counterexamples_stop_falsehood_splits
     // (as in compiler_snapshot match wildcards). Neither all-min (`0, 4, 0`) nor
     // all-max (`MAX, MAX, MAX`) satisfies `len <= src_len - start`, yet variable
     // relaxation / mixed interior flip finds a concrete witness without splitting.
-    let diff = ScalarTerm::exact_integer_subtract(integer, src_len.clone(), start.clone()).unwrap();
+    let diff =
+        ScalarTerm::exact_integer_subtract(integer, source_length.clone(), start.clone()).unwrap();
     let assumptions = [
         excluded(&len, 0),
         excluded(&len, 1),
         excluded(&len, 2),
         excluded(&len, 3),
-        Proposition::LessOrEqual(start.clone(), src_len.clone()),
+        Proposition::LessOrEqual(start.clone(), source_length.clone()),
         Proposition::LessOrEqual(len.clone(), diff),
     ];
     let mut activity = ProofSearchActivity::default();
@@ -1715,7 +1716,7 @@ fn relaxed_variable_order_and_mixed_corner_counterexamples_stop_falsehood_splits
     // Negative twin: adding `src_len <= 3` makes `len >= 4 && len <= src_len - start`
     // contradictory; counterexample search must return false and prove Falsehood.
     let mut contradictory = assumptions.to_vec();
-    contradictory.push(Proposition::LessOrEqual(src_len, literal(3)));
+    contradictory.push(Proposition::LessOrEqual(source_length, literal(3)));
     let mut prover = Prover::new(&context, &contradictory, &[], &values, &mut activity);
     assert!(!prover.has_scalar_counterexample(&Proposition::Falsehood));
     let proof = prover.prove(&Proposition::Falsehood).unwrap();
@@ -3539,12 +3540,12 @@ fn a_sixty_fifth_combination_is_reported_as_exhausted_search() {
 
 #[test]
 fn an_endpoint_counterexample_must_satisfy_all_correlated_choices() {
-    let ty = IntegerType::new(IntegerSign::Unsigned, 8).unwrap();
-    let scalar = ScalarType::Integer(ty);
+    let integer_type = IntegerType::new(IntegerSign::Unsigned, 8).unwrap();
+    let scalar = ScalarType::Integer(integer_type);
     let mut values = IdTable::default();
     let id = values.push(parameter_row(scalar, 0));
     let tag = values.push(parameter_row(ScalarType::Boolean, 1));
-    let ctx =
+    let context =
         PropositionContext::from_value_types(values.iter().map(|(v, row)| (v, row.scalar_type)))
             .unwrap();
     let x = ScalarTerm::value(id, scalar);
@@ -3554,7 +3555,7 @@ fn an_endpoint_counterexample_must_satisfy_all_correlated_choices() {
             ScalarTerm::Boolean(v),
         )
     };
-    let lit = |n| ScalarTerm::integer(ty, IntegerValue::Unsigned(n)).unwrap();
+    let lit = |n| ScalarTerm::integer(integer_type, IntegerValue::Unsigned(n)).unwrap();
     let eq = |n| Proposition::Equal(x.clone(), lit(n));
     let upper = |n| Proposition::LessOrEqual(x.clone(), lit(n));
     let lower = |n| Proposition::LessOrEqual(lit(n), x.clone());
@@ -3591,10 +3592,10 @@ fn an_endpoint_counterexample_must_satisfy_all_correlated_choices() {
         ),
     ] {
         let mut activity = ProofSearchActivity::default();
-        let mut prover = Prover::new(&ctx, &assumptions, &[], &values, &mut activity);
+        let mut prover = Prover::new(&context, &assumptions, &[], &values, &mut activity);
         let found = prover.literal_bounds(id);
         let proved = prover.prove(&required).ok().is_some_and(|proof| {
-            proof_admission::accept_proof_evidence(&ctx, &required, &assumptions, &[], &proof)
+            proof_admission::accept_proof_evidence(&context, &required, &assumptions, &[], &proof)
                 .is_ok()
         });
         assert_eq!(found, expected, "{assumptions:?}");
@@ -3604,10 +3605,11 @@ fn an_endpoint_counterexample_must_satisfy_all_correlated_choices() {
 
 #[test]
 fn equal_strides_prove_the_cross_product_only_with_both_footprints() {
-    let ty = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
-    let values = parameter_values(ScalarType::Integer(ty), 0..6);
+    let integer_type = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
+    let values = parameter_values(ScalarType::Integer(integer_type), 0..6);
     let context = proof_context(&values);
-    let scalar = |id| ScalarTerm::value(ValueId::new(id).unwrap(), ScalarType::Integer(ty));
+    let scalar =
+        |id| ScalarTerm::value(ValueId::new(id).unwrap(), ScalarType::Integer(integer_type));
     let term = |id| IntegerMathTerm::embed(scalar(id)).unwrap();
     let mul = |left, right| IntegerMathTerm::Multiply(Box::new(left), Box::new(right));
     let footprint = |bytes, count, stride| {
@@ -3618,7 +3620,7 @@ fn equal_strides_prove_the_cross_product_only_with_both_footprints() {
     let left = footprint(1, 2, 5);
     let singleton = Proposition::Equal(
         scalar(4),
-        ScalarTerm::integer(ty, IntegerValue::Unsigned(1)).unwrap(),
+        ScalarTerm::integer(integer_type, IntegerValue::Unsigned(1)).unwrap(),
     );
     let cases = [
         (vec![left.clone(), footprint(3, 4, 5)], true),
@@ -3654,13 +3656,14 @@ fn equal_strides_prove_the_cross_product_only_with_both_footprints() {
 
 #[test]
 fn equal_through_equations_cites_only_reachable_first_wins_equalities() {
-    let ty = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
-    let values = parameter_values(ScalarType::Integer(ty), 0..8);
+    let integer_type = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
+    let values = parameter_values(ScalarType::Integer(integer_type), 0..8);
     let context = proof_context(&values);
-    let scalar = |id| ScalarTerm::value(ValueId::new(id).unwrap(), ScalarType::Integer(ty));
+    let scalar =
+        |id| ScalarTerm::value(ValueId::new(id).unwrap(), ScalarType::Integer(integer_type));
     let term = |id| IntegerMathTerm::embed(scalar(id)).unwrap();
     let add = |left, right| IntegerMathTerm::Add(Box::new(left), Box::new(right));
-    let lit = |value| ScalarTerm::integer(ty, IntegerValue::Unsigned(value)).unwrap();
+    let lit = |value| ScalarTerm::integer(integer_type, IntegerValue::Unsigned(value)).unwrap();
     let assumptions = [
         Proposition::IntegerMathEqual(term(1), add(term(3), term(4))),
         Proposition::IntegerMathEqual(term(2), add(term(3), term(5))),
@@ -3683,13 +3686,14 @@ fn equal_through_equations_cites_only_reachable_first_wins_equalities() {
 
 #[test]
 fn branch_refutation_offsets_assumption_index_for_restated_math_bound() {
-    let ty = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
-    let values = parameter_values(ScalarType::Integer(ty), 0..3);
+    let integer_type = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
+    let values = parameter_values(ScalarType::Integer(integer_type), 0..3);
     let context = proof_context(&values);
-    let scalar = |id| ScalarTerm::value(ValueId::new(id).unwrap(), ScalarType::Integer(ty));
+    let scalar =
+        |id| ScalarTerm::value(ValueId::new(id).unwrap(), ScalarType::Integer(integer_type));
     let term = |id| IntegerMathTerm::embed(scalar(id)).unwrap();
     let add = |left, right| IntegerMathTerm::Add(Box::new(left), Box::new(right));
-    let lit = |value| ScalarTerm::integer(ty, IntegerValue::Unsigned(value)).unwrap();
+    let lit = |value| ScalarTerm::integer(integer_type, IntegerValue::Unsigned(value)).unwrap();
     let m_lit = |value| IntegerMathTerm::embed(lit(value)).unwrap();
     // `v1 == v2 + v3` with `v2 <= 10` and `v3 <= 15` lets mathematical bounds
     // prove `v1 <= 25` via `restate_integer_relation`. When `branch` refutes
@@ -3713,14 +3717,15 @@ fn branch_refutation_offsets_assumption_index_for_restated_math_bound() {
 
 #[test]
 fn unit_disjunction_pre_refutation_offsets_assumption_index_for_restated_order() {
-    let ty = IntegerType::new(IntegerSign::Signed, 64).unwrap();
-    let scalar_type = ScalarType::Integer(ty);
+    let integer_type = IntegerType::new(IntegerSign::Signed, 64).unwrap();
+    let scalar_type = ScalarType::Integer(integer_type);
     let values = parameter_values(scalar_type, 0..2);
     let context = proof_context(&values);
     let scalar = |id| ScalarTerm::value(ValueId::new(id).unwrap(), scalar_type);
     let term = |id| IntegerMathTerm::embed(scalar(id)).unwrap();
-    let lit =
-        |value: i64| ScalarTerm::integer(ty, IntegerValue::Signed(i128::from(value))).unwrap();
+    let lit = |value: i64| {
+        ScalarTerm::integer(integer_type, IntegerValue::Signed(i128::from(value))).unwrap()
+    };
     let m_lit = |value: i64| IntegerMathTerm::embed(lit(value)).unwrap();
 
     // Scalar `v1 <= -1` refutes the mathematical arm `-1 < v1` via
@@ -3755,10 +3760,10 @@ fn unit_disjunction_pre_refutation_offsets_assumption_index_for_restated_order()
 /// substring_search declare such storage).
 #[test]
 fn zeroed_utf8_byte_cases_follow_from_their_impossible_premises() {
-    let ty = IntegerType::new(IntegerSign::Unsigned, 8).unwrap();
+    let integer_type = IntegerType::new(IntegerSign::Unsigned, 8).unwrap();
     let values = IdTable::<ValueId, ValueRow>::default();
     let context = PropositionContext::default();
-    let byte = |value| ScalarTerm::integer(ty, IntegerValue::Unsigned(value)).unwrap();
+    let byte = |value| ScalarTerm::integer(integer_type, IntegerValue::Unsigned(value)).unwrap();
     let within = |low, high| {
         Proposition::Conjunction(vec![
             Proposition::LessOrEqual(byte(low), byte(0)),
@@ -3807,21 +3812,27 @@ fn deep_saturating_contract_equality_chain_proves_on_two_mib_stack() {
         .stack_size(2 * 1024 * 1024)
         .spawn(|| {
             let depth: u32 = 250;
-            let ty = IntegerType::new(IntegerSign::Signed, 32).unwrap();
-            let scalar_type = ScalarType::Integer(ty);
+            let integer_type = IntegerType::new(IntegerSign::Signed, 32).unwrap();
+            let scalar_type = ScalarType::Integer(integer_type);
             let values = parameter_values(scalar_type, 0..=depth + 1);
             let context = proof_context(&values);
             let vid = |index: u32| ValueId::new(u64::from(index) + 1).unwrap();
             let scalar = |index: u32| ScalarTerm::value(vid(index), scalar_type);
-            let lit = |value: i128| ScalarTerm::integer(ty, IntegerValue::Signed(value)).unwrap();
+            let lit = |value: i128| {
+                ScalarTerm::integer(integer_type, IntegerValue::Signed(value)).unwrap()
+            };
             let one_term = scalar(depth + 1);
             let mut assumptions = Vec::with_capacity(depth as usize + 3);
             assumptions.push(Proposition::Equal(one_term.clone(), lit(1)));
             assumptions.push(Proposition::LessOrEqual(lit(0), scalar(0)));
             assumptions.push(Proposition::LessOrEqual(scalar(0), lit(10)));
             for step in 0..depth {
-                let sum =
-                    ScalarTerm::saturating_integer_add(ty, scalar(step), one_term.clone()).unwrap();
+                let sum = ScalarTerm::saturating_integer_add(
+                    integer_type,
+                    scalar(step),
+                    one_term.clone(),
+                )
+                .unwrap();
                 assumptions.push(Proposition::Equal(scalar(step + 1), sum));
             }
             let mut activity = ProofSearchActivity::default();
@@ -3855,18 +3866,21 @@ fn deep_nested_cast_chain_prewarms_on_two_mib_stack() {
         .stack_size(2 * 1024 * 1024)
         .spawn(|| {
             let depth: u32 = 120;
-            let ty = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
-            let scalar_type = ScalarType::Integer(ty);
+            let integer_type = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
+            let scalar_type = ScalarType::Integer(integer_type);
             let values = parameter_values(scalar_type, 0..=depth);
             let context = proof_context(&values);
             let vid = |index: u32| ValueId::new(u64::from(index) + 1).unwrap();
             let scalar = |index: u32| ScalarTerm::value(vid(index), scalar_type);
-            let lit = |value: u128| ScalarTerm::integer(ty, IntegerValue::Unsigned(value)).unwrap();
+            let lit = |value: u128| {
+                ScalarTerm::integer(integer_type, IntegerValue::Unsigned(value)).unwrap()
+            };
             let mut assumptions = Vec::with_capacity(depth as usize + 1);
             assumptions.push(Proposition::Equal(scalar(0), lit(0)));
             for step in 0..depth {
-                let sum = ScalarTerm::wrapping_integer_add(ty, scalar(step), lit(1)).unwrap();
-                let cast = ScalarTerm::integer_exact_cast(ty, ty, sum).unwrap();
+                let sum =
+                    ScalarTerm::wrapping_integer_add(integer_type, scalar(step), lit(1)).unwrap();
+                let cast = ScalarTerm::integer_exact_cast(integer_type, integer_type, sum).unwrap();
                 assumptions.push(Proposition::Equal(scalar(step + 1), cast));
             }
             let mut activity = ProofSearchActivity::default();
@@ -4012,15 +4026,16 @@ fn a_mask_or_an_or_with_a_literal_takes_both_bounds_of_its_operand() {
 
 #[test]
 fn open_self_containing_sum_image_fails_without_exhausting_steps() {
-    let ty = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
-    let scalar_type = ScalarType::Integer(ty);
+    let integer_type = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
+    let scalar_type = ScalarType::Integer(integer_type);
     // 1: base, 2: addend, 3: sum (= base + addend), 4: outer_limit, 5: guard_limit
     let values = parameter_values(scalar_type, 0..5);
     let vid = |index: u32| ValueId::new(u64::from(index)).unwrap();
     let scalar = |index: u32| ScalarTerm::value(vid(index), scalar_type);
-    let lit =
-        |value: u64| ScalarTerm::integer(ty, IntegerValue::Unsigned(u128::from(value))).unwrap();
-    let exact_sum = ScalarTerm::exact_integer_add(ty, scalar(1), scalar(2)).unwrap();
+    let lit = |value: u64| {
+        ScalarTerm::integer(integer_type, IntegerValue::Unsigned(u128::from(value))).unwrap()
+    };
+    let exact_sum = ScalarTerm::exact_integer_add(integer_type, scalar(1), scalar(2)).unwrap();
 
     let base_assumptions = vec![
         Proposition::Equal(scalar(3), exact_sum),
@@ -4055,17 +4070,18 @@ fn open_self_containing_sum_image_fails_without_exhausting_steps() {
 
 #[test]
 fn mutual_open_sum_cycle_terminates_cleanly_at_landing_limit() {
-    let ty = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
-    let scalar_type = ScalarType::Integer(ty);
+    let integer_type = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
+    let scalar_type = ScalarType::Integer(integer_type);
     // 1: x, 2: y, 3: step_one (= 1), 4: x_plus (= y + 1), 5: y_plus (= x + 1), 6: limit
     let values = parameter_values(scalar_type, 0..6);
     let vid = |index: u32| ValueId::new(u64::from(index)).unwrap();
     let scalar = |index: u32| ScalarTerm::value(vid(index), scalar_type);
-    let lit =
-        |value: u64| ScalarTerm::integer(ty, IntegerValue::Unsigned(u128::from(value))).unwrap();
+    let lit = |value: u64| {
+        ScalarTerm::integer(integer_type, IntegerValue::Unsigned(u128::from(value))).unwrap()
+    };
 
-    let x_eq = ScalarTerm::exact_integer_add(ty, scalar(2), lit(1)).unwrap();
-    let y_eq = ScalarTerm::exact_integer_add(ty, scalar(1), lit(1)).unwrap();
+    let x_eq = ScalarTerm::exact_integer_add(integer_type, scalar(2), lit(1)).unwrap();
+    let y_eq = ScalarTerm::exact_integer_add(integer_type, scalar(1), lit(1)).unwrap();
     let mut assumptions = vec![
         Proposition::Equal(scalar(4), x_eq),
         Proposition::Equal(scalar(5), y_eq),
@@ -4102,8 +4118,8 @@ fn mutual_open_sum_cycle_terminates_cleanly_at_landing_limit() {
 
 #[test]
 fn nested_interior_sum_edges_do_not_recurse_reentrantly() {
-    let ty = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
-    let scalar_type = ScalarType::Integer(ty);
+    let integer_type = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
+    let scalar_type = ScalarType::Integer(integer_type);
     let mut values = IdTable::default();
     let mut next_param = |position: u32| {
         let id = values.push(parameter_row(scalar_type, position));
@@ -4133,21 +4149,33 @@ fn nested_interior_sum_edges_do_not_recurse_reentrantly() {
     let unrelated = vars();
 
     let mut assumptions = Vec::new();
-    for i in 0..6 {
-        let gap =
-            ScalarTerm::exact_integer_subtract(ty, ends[i].clone(), starts[i].clone()).unwrap();
-        let sum = ScalarTerm::exact_integer_add(ty, starts[i].clone(), offsets[i].clone()).unwrap();
-        assumptions.push(Proposition::LessOrEqual(starts[i].clone(), ends[i].clone()));
-        assumptions.push(Proposition::LessOrEqual(counts[i].clone(), gap));
+    for end_index in 0..6 {
+        let gap = ScalarTerm::exact_integer_subtract(
+            integer_type,
+            ends[end_index].clone(),
+            starts[end_index].clone(),
+        )
+        .unwrap();
+        let sum = ScalarTerm::exact_integer_add(
+            integer_type,
+            starts[end_index].clone(),
+            offsets[end_index].clone(),
+        )
+        .unwrap();
         assumptions.push(Proposition::LessOrEqual(
-            offsets[i].clone(),
-            counts[i].clone(),
+            starts[end_index].clone(),
+            ends[end_index].clone(),
         ));
-        assumptions.push(Proposition::Equal(sums[i].clone(), sum));
-        if i + 1 < 6 {
+        assumptions.push(Proposition::LessOrEqual(counts[end_index].clone(), gap));
+        assumptions.push(Proposition::LessOrEqual(
+            offsets[end_index].clone(),
+            counts[end_index].clone(),
+        ));
+        assumptions.push(Proposition::Equal(sums[end_index].clone(), sum));
+        if end_index + 1 < 6 {
             assumptions.push(Proposition::LessOrEqual(
-                ends[i].clone(),
-                sums[i + 1].clone(),
+                ends[end_index].clone(),
+                sums[end_index + 1].clone(),
             ));
         }
     }
@@ -4181,8 +4209,8 @@ fn nested_interior_sum_edges_do_not_recurse_reentrantly() {
 
 #[test]
 fn unanimous_disjunction_arm_bounds_discharge_sum_without_splitting() {
-    let ty = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
-    let scalar_type = ScalarType::Integer(ty);
+    let integer_type = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
+    let scalar_type = ScalarType::Integer(integer_type);
     // 1: x, 2: y, 3: base (24 | 54 | 84), 4: delta (0 | 62),
     // 5: x_low (x & 1), 6: scaled_x (40 * x_low), 7: base_plus (base + scaled_x),
     // 8: value (base_plus + delta), 9: y_low (y & 1), 10: scaled_value (4 * value),
@@ -4202,17 +4230,18 @@ fn unanimous_disjunction_arm_bounds_discharge_sum_without_splitting() {
     let values = IdTable::from_rows(rows).unwrap();
     let vid = |index: u32| ValueId::new(u64::from(index)).unwrap();
     let scalar = |index: u32| ScalarTerm::value(vid(index), scalar_type);
-    let lit =
-        |value: u64| ScalarTerm::integer(ty, IntegerValue::Unsigned(u128::from(value))).unwrap();
+    let lit = |value: u64| {
+        ScalarTerm::integer(integer_type, IntegerValue::Unsigned(u128::from(value))).unwrap()
+    };
     let flag = ScalarTerm::value(vid(12), ScalarType::Boolean);
 
-    let x_low_expr = ScalarTerm::IntegerBitwiseAnd {
-        scalar_type: ty,
+    let x_low_expression = ScalarTerm::IntegerBitwiseAnd {
+        scalar_type: integer_type,
         left: Box::new(scalar(1)),
         right: Box::new(lit(1)),
     };
-    let y_low_expr = ScalarTerm::IntegerBitwiseAnd {
-        scalar_type: ty,
+    let y_low_expression = ScalarTerm::IntegerBitwiseAnd {
+        scalar_type: integer_type,
         left: Box::new(scalar(2)),
         right: Box::new(lit(1)),
     };
@@ -4247,27 +4276,27 @@ fn unanimous_disjunction_arm_bounds_discharge_sum_without_splitting() {
     let assumptions = vec![
         base_disjunction,
         delta_disjunction,
-        Proposition::Equal(scalar(5), x_low_expr),
+        Proposition::Equal(scalar(5), x_low_expression),
         Proposition::Equal(
             scalar(6),
-            ScalarTerm::exact_integer_multiply(ty, lit(40), scalar(5)).unwrap(),
+            ScalarTerm::exact_integer_multiply(integer_type, lit(40), scalar(5)).unwrap(),
         ),
         Proposition::Equal(
             scalar(7),
-            ScalarTerm::exact_integer_add(ty, scalar(3), scalar(6)).unwrap(),
+            ScalarTerm::exact_integer_add(integer_type, scalar(3), scalar(6)).unwrap(),
         ),
         Proposition::Equal(
             scalar(8),
-            ScalarTerm::exact_integer_add(ty, scalar(7), scalar(4)).unwrap(),
+            ScalarTerm::exact_integer_add(integer_type, scalar(7), scalar(4)).unwrap(),
         ),
-        Proposition::Equal(scalar(9), y_low_expr),
+        Proposition::Equal(scalar(9), y_low_expression),
         Proposition::Equal(
             scalar(10),
-            ScalarTerm::exact_integer_multiply(ty, lit(4), scalar(8)).unwrap(),
+            ScalarTerm::exact_integer_multiply(integer_type, lit(4), scalar(8)).unwrap(),
         ),
         Proposition::Equal(
             scalar(11),
-            ScalarTerm::exact_integer_add(ty, scalar(10), scalar(9)).unwrap(),
+            ScalarTerm::exact_integer_add(integer_type, scalar(10), scalar(9)).unwrap(),
         ),
     ];
     let context = proof_context(&values);
@@ -4335,8 +4364,8 @@ fn disjunction_arm_bounds_compose_with_other_disjunctions() {
 
 #[test]
 fn linear_equations_preserve_weighted_decimal_budget() {
-    let ty = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
-    let scalar_type = ScalarType::Integer(ty);
+    let integer_type = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
+    let scalar_type = ScalarType::Integer(integer_type);
     let values = parameter_values(scalar_type, 0..4);
     let context = proof_context(&values);
     let term = |id| {
@@ -4378,26 +4407,27 @@ fn linear_equations_preserve_weighted_decimal_budget() {
 
 #[test]
 fn linear_order_proves_multi_stride_sum_and_subtract_headroom() {
-    let ty = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
-    let scalar_type = ScalarType::Integer(ty);
+    let integer_type = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
+    let scalar_type = ScalarType::Integer(integer_type);
     // 1: stride, 2: len, 3: length, 4..=9: s2..=s7, 10: end2 (s2 + len), 11: end7 (s7 + len)
     let values = parameter_values(scalar_type, 0..11);
     let vid = |index: u32| ValueId::new(u64::from(index)).unwrap();
     let scalar = |index: u32| ScalarTerm::value(vid(index), scalar_type);
-    let lit =
-        |value: u64| ScalarTerm::integer(ty, IntegerValue::Unsigned(u128::from(value))).unwrap();
+    let lit = |value: u64| {
+        ScalarTerm::integer(integer_type, IntegerValue::Unsigned(u128::from(value))).unwrap()
+    };
 
-    let s2_def = ScalarTerm::exact_integer_add(ty, scalar(1), scalar(1)).unwrap();
-    let s3_def = ScalarTerm::exact_integer_add(ty, scalar(4), scalar(1)).unwrap();
-    let s4_def = ScalarTerm::exact_integer_add(ty, scalar(5), scalar(1)).unwrap();
-    let s5_def = ScalarTerm::exact_integer_add(ty, scalar(6), scalar(1)).unwrap();
-    let s6_def = ScalarTerm::exact_integer_add(ty, scalar(7), scalar(1)).unwrap();
-    let s7_def = ScalarTerm::exact_integer_add(ty, scalar(8), scalar(1)).unwrap();
-    let end2_def = ScalarTerm::exact_integer_add(ty, scalar(4), scalar(2)).unwrap();
-    let end7_def = ScalarTerm::exact_integer_add(ty, scalar(9), scalar(2)).unwrap();
+    let s2_def = ScalarTerm::exact_integer_add(integer_type, scalar(1), scalar(1)).unwrap();
+    let s3_def = ScalarTerm::exact_integer_add(integer_type, scalar(4), scalar(1)).unwrap();
+    let s4_def = ScalarTerm::exact_integer_add(integer_type, scalar(5), scalar(1)).unwrap();
+    let s5_def = ScalarTerm::exact_integer_add(integer_type, scalar(6), scalar(1)).unwrap();
+    let s6_def = ScalarTerm::exact_integer_add(integer_type, scalar(7), scalar(1)).unwrap();
+    let s7_def = ScalarTerm::exact_integer_add(integer_type, scalar(8), scalar(1)).unwrap();
+    let end2_def = ScalarTerm::exact_integer_add(integer_type, scalar(4), scalar(2)).unwrap();
+    let end7_def = ScalarTerm::exact_integer_add(integer_type, scalar(9), scalar(2)).unwrap();
     let seven_stride_plus_len = ScalarTerm::exact_integer_add(
-        ty,
-        ScalarTerm::exact_integer_multiply(ty, lit(7), scalar(1)).unwrap(),
+        integer_type,
+        ScalarTerm::exact_integer_multiply(integer_type, lit(7), scalar(1)).unwrap(),
         scalar(2),
     )
     .unwrap();
@@ -4431,8 +4461,8 @@ fn linear_order_proves_multi_stride_sum_and_subtract_headroom() {
 
     // Negative twin 1: `6 * stride + len <= length` does NOT prove `s7 + len <= length`.
     let six_stride_plus_len = ScalarTerm::exact_integer_add(
-        ty,
-        ScalarTerm::exact_integer_multiply(ty, lit(6), scalar(1)).unwrap(),
+        integer_type,
+        ScalarTerm::exact_integer_multiply(integer_type, lit(6), scalar(1)).unwrap(),
         scalar(2),
     )
     .unwrap();
@@ -4447,7 +4477,7 @@ fn linear_order_proves_multi_stride_sum_and_subtract_headroom() {
     let mut guard_assumptions = base_defs.clone();
     guard_assumptions.push(Proposition::LessOrEqual(
         s2_def,
-        ScalarTerm::exact_integer_subtract(ty, scalar(3), scalar(2)).unwrap(),
+        ScalarTerm::exact_integer_subtract(integer_type, scalar(3), scalar(2)).unwrap(),
     ));
     let mut activity = ProofSearchActivity::default();
     let mut prover = Prover::new(&context, &guard_assumptions, &[], &values, &mut activity);
@@ -4459,7 +4489,7 @@ fn linear_order_proves_multi_stride_sum_and_subtract_headroom() {
     let mut short_guard = base_defs;
     short_guard.push(Proposition::LessOrEqual(
         scalar(1),
-        ScalarTerm::exact_integer_subtract(ty, scalar(3), scalar(2)).unwrap(),
+        ScalarTerm::exact_integer_subtract(integer_type, scalar(3), scalar(2)).unwrap(),
     ));
     let mut activity = ProofSearchActivity::default();
     let mut prover = Prover::new(&context, &short_guard, &[], &values, &mut activity);
@@ -4468,27 +4498,27 @@ fn linear_order_proves_multi_stride_sum_and_subtract_headroom() {
 
 #[test]
 fn signed_multi_stride_requires_nonnegative_stride_proof() {
-    let ty = IntegerType::new(IntegerSign::Signed, 64).unwrap();
-    let scalar_type = ScalarType::Integer(ty);
+    let integer_type = IntegerType::new(IntegerSign::Signed, 64).unwrap();
+    let scalar_type = ScalarType::Integer(integer_type);
     // 1: stride (i64, possibly negative), 2: len, 3: length, 4: s2 (= stride + stride), 5: s2 + len
     let values = parameter_values(scalar_type, 0..5);
     let vid = |index: u32| ValueId::new(u64::from(index)).unwrap();
     let scalar = |index: u32| ScalarTerm::value(vid(index), scalar_type);
-    let lit = |value: i128| ScalarTerm::integer(ty, IntegerValue::Signed(value)).unwrap();
+    let lit = |value: i128| ScalarTerm::integer(integer_type, IntegerValue::Signed(value)).unwrap();
     let five_stride_plus_len = ScalarTerm::exact_integer_add(
-        ty,
-        ScalarTerm::exact_integer_multiply(ty, lit(5), scalar(1)).unwrap(),
+        integer_type,
+        ScalarTerm::exact_integer_multiply(integer_type, lit(5), scalar(1)).unwrap(),
         scalar(2),
     )
     .unwrap();
     let assumptions = vec![
         Proposition::Equal(
             scalar(4),
-            ScalarTerm::exact_integer_add(ty, scalar(1), scalar(1)).unwrap(),
+            ScalarTerm::exact_integer_add(integer_type, scalar(1), scalar(1)).unwrap(),
         ),
         Proposition::Equal(
             scalar(5),
-            ScalarTerm::exact_integer_add(ty, scalar(4), scalar(2)).unwrap(),
+            ScalarTerm::exact_integer_add(integer_type, scalar(4), scalar(2)).unwrap(),
         ),
         Proposition::LessOrEqual(five_stride_plus_len, scalar(3)),
     ];
@@ -4576,16 +4606,17 @@ fn vacuous_implication_premises_refute_in_place_without_exhausting_steps() {
 /// branches on undecided disjunctions that appear earlier in `facts`.
 #[test]
 fn unit_disjunctions_propagate_before_exponential_branching() {
-    let ty = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
-    let scalar_type = ScalarType::Integer(ty);
+    let integer_type = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
+    let scalar_type = ScalarType::Integer(integer_type);
     // 0: stride, 1: storage_len, 2: merged_base, 3: expected_base, 4..16: distractors
     let total = 16u32;
     let values = parameter_values(scalar_type, 0..total);
     let context = proof_context(&values);
     let term =
         |index: u32| ScalarTerm::value(ValueId::new(u64::from(index) + 1).unwrap(), scalar_type);
-    let lit =
-        |value: u64| ScalarTerm::integer(ty, IntegerValue::Unsigned(u128::from(value))).unwrap();
+    let lit = |value: u64| {
+        ScalarTerm::integer(integer_type, IntegerValue::Unsigned(u128::from(value))).unwrap()
+    };
 
     let stride = term(0);
     let storage_len = term(1);
@@ -4632,14 +4663,15 @@ fn unit_disjunctions_propagate_before_exponential_branching() {
 
 #[test]
 fn repeated_refutation_checks_preserve_scoped_bounds_and_unit_disjunction_state() {
-    let ty = IntegerType::new(IntegerSign::Signed, 64).unwrap();
-    let scalar_type = ScalarType::Integer(ty);
+    let integer_type = IntegerType::new(IntegerSign::Signed, 64).unwrap();
+    let scalar_type = ScalarType::Integer(integer_type);
     let values = parameter_values(scalar_type, 0..4);
     let context = proof_context(&values);
     let term =
         |index: u32| ScalarTerm::value(ValueId::new(u64::from(index) + 1).unwrap(), scalar_type);
-    let lit =
-        |value: i64| ScalarTerm::integer(ty, IntegerValue::Signed(i128::from(value))).unwrap();
+    let lit = |value: i64| {
+        ScalarTerm::integer(integer_type, IntegerValue::Signed(i128::from(value))).unwrap()
+    };
 
     let x = term(0);
     let y = term(1);
@@ -4717,7 +4749,7 @@ fn interior_sum_edges_memoize_without_exhausting_step_budget() {
         let id = values.push(parameter_row(u64_scalar, position));
         ScalarTerm::value(id, u64_scalar)
     };
-    let src_len = next_param(0);
+    let source_length = next_param(0);
     let block_start = next_param(1);
     let block_end = next_param(2);
     let cap_ok = next_param(3);
@@ -4752,8 +4784,8 @@ fn interior_sum_edges_memoize_without_exhausting_step_budget() {
         ];
         let mut assumptions = vec![
             Proposition::LessOrEqual(block_start.clone(), block_end.clone()),
-            Proposition::LessOrEqual(block_end.clone(), src_len.clone()),
-            Proposition::LessOrEqual(src_len.clone(), lit(1_073_741_824)),
+            Proposition::LessOrEqual(block_end.clone(), source_length.clone()),
+            Proposition::LessOrEqual(source_length.clone(), lit(1_073_741_824)),
             Proposition::Disjunction(vec![
                 Proposition::Conjunction(vec![
                     Proposition::LessThan(lit(65_535), gap.clone()),
@@ -4768,10 +4800,10 @@ fn interior_sum_edges_memoize_without_exhausting_step_budget() {
             ]),
         ];
         // Include extra non-unit boolean disjunctions to mirror join facts in scope.
-        for b in &bool_terms {
+        for bool_term in &bool_terms {
             assumptions.push(Proposition::Disjunction(vec![
-                Proposition::Equal(b.clone(), ScalarTerm::Boolean(true)),
-                Proposition::Equal(b.clone(), ScalarTerm::Boolean(false)),
+                Proposition::Equal(bool_term.clone(), ScalarTerm::Boolean(true)),
+                Proposition::Equal(bool_term.clone(), ScalarTerm::Boolean(false)),
             ]));
         }
         (assumptions, axioms)
@@ -4797,8 +4829,8 @@ fn interior_sum_edges_memoize_without_exhausting_step_budget() {
 
 #[test]
 fn proved_constant_u64_resolves_pinned_and_linear_constants_and_skips_ranges() {
-    let ty = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
-    let scalar_type = ScalarType::Integer(ty);
+    let integer_type = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
+    let scalar_type = ScalarType::Integer(integer_type);
     let values = parameter_values(scalar_type, 0..4);
     let context = proof_context(&values);
     let v0 = ValueId::new(1).unwrap();
@@ -4809,7 +4841,8 @@ fn proved_constant_u64_resolves_pinned_and_linear_constants_and_skips_ranges() {
     let t1 = ScalarTerm::value(v1, scalar_type);
     let t2 = ScalarTerm::value(v2, scalar_type);
     let t3 = ScalarTerm::value(v3, scalar_type);
-    let lit = |value: u128| ScalarTerm::integer(ty, IntegerValue::Unsigned(value)).unwrap();
+    let lit =
+        |value: u128| ScalarTerm::integer(integer_type, IntegerValue::Unsigned(value)).unwrap();
     let m1 = IntegerMathTerm::embed(t1.clone()).unwrap();
     let m3 = IntegerMathTerm::embed(t3.clone()).unwrap();
     let m_lit = |value: u128| {
@@ -4850,14 +4883,15 @@ fn proved_constant_u64_resolves_pinned_and_linear_constants_and_skips_ranges() {
 
 #[test]
 fn unit_disjunction_refutation_offsets_nested_binder_assumption_index() {
-    let ty = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
-    let scalar_type = ScalarType::Integer(ty);
+    let integer_type = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
+    let scalar_type = ScalarType::Integer(integer_type);
     let values = parameter_values(scalar_type, 0..2);
     let context = proof_context(&values);
     let x = ScalarTerm::value(ValueId::new(1).unwrap(), scalar_type);
     let z = ScalarTerm::value(ValueId::new(2).unwrap(), scalar_type);
-    let lit =
-        |value: u64| ScalarTerm::integer(ty, IntegerValue::Unsigned(u128::from(value))).unwrap();
+    let lit = |value: u64| {
+        ScalarTerm::integer(integer_type, IntegerValue::Unsigned(u128::from(value))).unwrap()
+    };
 
     // `unit_disjunction_refutations` refutes the `63 < x` arm of the second
     // disjunction by proving `x <= 63` from the first disjunction via an inner
@@ -5317,16 +5351,16 @@ fn open_order_disjunction_unit_propagates_strict_order_from_le() {
     let context =
         PropositionContext::from_value_types([(x_id, scalar_type), (y_id, scalar_type)]).unwrap();
     let tx = ScalarTerm::value(x_id, scalar_type);
-    let ty = ScalarTerm::value(y_id, scalar_type);
+    let value_type = ScalarTerm::value(y_id, scalar_type);
 
     let assumptions = [
-        Proposition::LessOrEqual(tx.clone(), ty.clone()),
+        Proposition::LessOrEqual(tx.clone(), value_type.clone()),
         Proposition::Disjunction(vec![
-            Proposition::LessThan(tx.clone(), ty.clone()),
-            Proposition::LessThan(ty.clone(), tx.clone()),
+            Proposition::LessThan(tx.clone(), value_type.clone()),
+            Proposition::LessThan(value_type.clone(), tx.clone()),
         ]),
     ];
-    let goal = Proposition::LessThan(tx.clone(), ty.clone());
+    let goal = Proposition::LessThan(tx.clone(), value_type.clone());
     let mut activity = ProofSearchActivity::default();
     let mut prover = Prover::new(&context, &assumptions, &[], &values, &mut activity);
     let proof = prover
@@ -5335,8 +5369,8 @@ fn open_order_disjunction_unit_propagates_strict_order_from_le() {
     proof_admission::accept_proof_evidence(&context, &goal, &assumptions, &[], &proof).unwrap();
 
     let neg_assumptions = [Proposition::Disjunction(vec![
-        Proposition::LessThan(tx.clone(), ty.clone()),
-        Proposition::LessThan(ty, tx),
+        Proposition::LessThan(tx.clone(), value_type.clone()),
+        Proposition::LessThan(value_type, tx),
     ])];
     let mut neg_activity = ProofSearchActivity::default();
     let mut neg_prover = Prover::new(&context, &neg_assumptions, &[], &values, &mut neg_activity);

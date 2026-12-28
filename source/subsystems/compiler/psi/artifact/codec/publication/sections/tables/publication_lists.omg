@@ -6,7 +6,7 @@ use publication/machines/graph/machine_graph.omg;
 use {omega}/language/core/collections/byte_observation.omg as byte_obs;
 
 machine write_u64_slice(
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     offset: u64,
     values: @[u64],
     service_invocations: bool8,
@@ -20,15 +20,15 @@ machine write_u64_slice(
         false -> {
             // Only callable envelopes tag the invocation kind. Contracts use plain IDs.
             let tag: |codec_bytes|::WriteResult = match service_invocations {
-                true -> |codec_bytes|::write_byte(out, offset, |callable_contract|::CALLABLE_INVOCATION_SERVICE),
+                true -> |codec_bytes|::write_byte(output_bytes, offset, |callable_contract|::CALLABLE_INVOCATION_SERVICE),
                 false -> |codec_bytes|::WriteResult { ok: true, next_pos: offset }
             };
             let step: |codec_bytes|::WriteResult = match tag.ok {
-                true -> |codec_bytes|::write_u64(out, tag.next_pos, values[index]),
+                true -> |codec_bytes|::write_u64(output_bytes, tag.next_pos, values[index]),
                 false -> tag
             };
             match step.ok {
-                true -> write_u64_slice(out, step.next_pos, values, service_invocations, index + 1u64),
+                true -> write_u64_slice(output_bytes, step.next_pos, values, service_invocations, index + 1u64),
                 false -> step
             }
         }
@@ -37,15 +37,15 @@ machine write_u64_slice(
 }
 
 machine write_u64_list(
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     offset: u64,
     values: @[u64]
 ) -> |codec_bytes|::WriteResult {
-    write_id_list(out, offset, values, false)
+    write_id_list(output_bytes, offset, values, false)
 }
 
 machine write_id_list(
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     offset: u64,
     values: @[u64],
     service_invocations: bool8
@@ -53,10 +53,10 @@ machine write_id_list(
     let outcome: |codec_bytes|::WriteResult = match values.length > 4294967295u64 {
         true -> |codec_bytes|::WriteResult { ok: false, next_pos: offset },
         false -> {
-            let w0: |codec_bytes|::WriteResult = |codec_bytes|::write_u32(out, offset, values.length as u32);
-            match w0.ok {
-                true -> write_u64_slice(out, w0.next_pos, values, service_invocations, 0u64),
-                false -> w0
+            let values_length_write_result: |codec_bytes|::WriteResult = |codec_bytes|::write_u32(output_bytes, offset, values.length as u32);
+            match values_length_write_result.ok {
+                true -> write_u64_slice(output_bytes, values_length_write_result.next_pos, values, service_invocations, 0u64),
+                false -> values_length_write_result
             }
         }
     };
@@ -229,14 +229,18 @@ machine collect_sorted_machine_service_idents(
 
 machine copy_bytes(
     dest: @mutable [u8],
-    dest_offset: u64,
+    destination_offset: u64,
     source_value: @[u8],
     byte_index: u64
 )
-    requires byte_index <= source_value.length, dest_offset <= dest.length, source_value.length <= dest.length - dest_offset
+    requires byte_index <= source_value.length, destination_offset <= dest.length, source_value.length <= dest.length - destination_offset
     terminates by source_value.length - byte_index
 {
-    copy_words_loop(@mutable dest[dest_offset + byte_index..dest_offset + source_value.length], @source_value[byte_index..source_value.length], 0u64);
+    copy_words_loop(
+        @mutable dest[destination_offset + byte_index..destination_offset + source_value.length],
+        @source_value[byte_index..source_value.length],
+        0u64
+    );
 
     machine copy_words_loop(
         destination: @mutable [u8],
@@ -334,7 +338,7 @@ machine slices_equal_u64(
 }
 
 machine write_zero_u32s(
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     offset: u64,
     count: u64
 ) -> |codec_bytes|::WriteResult
@@ -343,9 +347,9 @@ machine write_zero_u32s(
     let outcome: |codec_bytes|::WriteResult = match count == 0u64 {
         true -> |codec_bytes|::WriteResult { ok: true, next_pos: offset },
         false -> {
-            let step: |codec_bytes|::WriteResult = |codec_bytes|::write_u32(out, offset, 0u32);
+            let step: |codec_bytes|::WriteResult = |codec_bytes|::write_u32(output_bytes, offset, 0u32);
             match step.ok {
-                true -> write_zero_u32s(out, step.next_pos, count - 1u64),
+                true -> write_zero_u32s(output_bytes, step.next_pos, count - 1u64),
                 false -> step
             }
         }

@@ -110,11 +110,11 @@ machine read_u32_le(
 ) -> u32
     requires bytes.length >= 4u64 && byte_offset <= bytes.length - 4u64
 {
-    let b0: u32 = bytes[byte_offset] as u32;
-    let b1: u32 = bytes[byte_offset + 1u64] as u32;
-    let b2: u32 = bytes[byte_offset + 2u64] as u32;
-    let b3: u32 = bytes[byte_offset + 3u64] as u32;
-    b0 | (b1 << 8u32) | (b2 << 16u32) | (b3 << 24u32)
+    let input_byte_0: u32 = bytes[byte_offset] as u32;
+    let input_byte_1: u32 = bytes[byte_offset + 1u64] as u32;
+    let input_byte_2: u32 = bytes[byte_offset + 2u64] as u32;
+    let input_byte_3: u32 = bytes[byte_offset + 3u64] as u32;
+    input_byte_0 | (input_byte_1 << 8u32) | (input_byte_2 << 16u32) | (input_byte_3 << 24u32)
 }
 
 machine x86_64_rel32_target_matches(
@@ -129,8 +129,8 @@ machine x86_64_rel32_target_matches(
     let is_negative: bool8 = (raw_word & 2147483648u32) != 0u32;
     let outcome: bool8 = match is_negative {
         false -> {
-            let delta_pos: u64 = raw_word as u64;
-            next_rip <= 18446744073709551615u64 - delta_pos && next_rip + delta_pos == expected_target
+            let delta_position: u64 = raw_word as u64;
+            next_rip <= 18446744073709551615u64 - delta_position && next_rip + delta_position == expected_target
         },
         true -> {
             // Two's complement magnitude: (0x1_0000_0000 - raw_word).
@@ -209,14 +209,14 @@ public machine x86_64_write_line_decode_matches(
     let outcome: bool8 = match bytes.length >= X86_64_WRITE_LINE_CODE_BYTES {
         false -> false,
         true -> {
-            let payload_len: u64 = read_u32_le(bytes, 13u64) as u64;
-            match payload_len >= 1u64 {
+            let payload_length: u64 = read_u32_le(bytes, 13u64) as u64;
+            match payload_length >= 1u64 {
                 false -> false,
                 true -> {
-                    let literal_len: u64 = payload_len - 1u64;
-                    let layout: WriteLineLayoutResult = x86_64_write_line_layout(literal_len);
+                    let literal_length: u64 = payload_length - 1u64;
+                    let layout: WriteLineLayoutResult = x86_64_write_line_layout(literal_length);
                     match layout.valid && layout.data_start < layout.data_end && layout.data_end <= layout.total_bytes && bytes.length == layout.total_bytes
-                            && expected_literal.length == literal_len {
+                            && expected_literal.length == literal_length {
                         false -> false,
                         true -> {
                             let prefix_ok: bool8 = bytes[0u64] == 191u8 && bytes[1u64] == 1u8 && bytes[2u64] == 0u8 && bytes[3u64] == 0u8 && bytes[4u64] == 0u8
@@ -267,10 +267,10 @@ public machine aarch64_write_line_decode_matches(
                 false -> false,
                 true -> {
                     let has_movk: bool8 = (high & 4292870175u32) == 4070572034u32;
-                    let low_imm: u32 = (low >> 5u32) & 65535u32;
+                    let low_immediate: u32 = (low >> 5u32) & 65535u32;
                     let length_u32: u32 = match has_movk {
-                        true -> low_imm | (((high >> 5u32) & 65535u32) << 16u32),
-                        false -> low_imm
+                        true -> low_immediate | (((high >> 5u32) & 65535u32) << 16u32),
+                        false -> low_immediate
                     };
                     let call_word_index: u64 = match has_movk {
                         true -> 3u64,
@@ -280,14 +280,14 @@ public machine aarch64_write_line_decode_matches(
                     match length_u64 >= 1u64 {
                         false -> false,
                         true -> {
-                            let literal_len: u64 = length_u64 - 1u64;
-                            let layout: WriteLineLayoutResult = aarch64_write_line_layout(literal_len);
+                            let literal_length: u64 = length_u64 - 1u64;
+                            let layout: WriteLineLayoutResult = aarch64_write_line_layout(literal_length);
                             let data_offset_u32: u32 = (((adr >> 5u32) & 524287u32) << 2u32) | ((adr >> 29u32) & 3u32);
                             let skip_word_index: u64 = call_word_index + 8u64;
                             let skip_byte_offset: u64 = skip_word_index * 4u64;
                             let brk_byte_offset: u64 = skip_byte_offset + 4u64;
                             match layout.valid && layout.data_start < layout.data_end && layout.data_end <= layout.total_bytes && bytes.length == layout.total_bytes
-                                    && brk_byte_offset <= bytes.length - 4u64 && expected_literal.length == literal_len && (data_offset_u32 as u64) == layout.data_start
+                                    && brk_byte_offset <= bytes.length - 4u64 && expected_literal.length == literal_length && (data_offset_u32 as u64) == layout.data_start
                                     && (call_word_index + 10u64) * 4u64 == layout.data_start {
                                 false -> false,
                                 true -> {
@@ -345,10 +345,10 @@ public machine linux_write_line_custody_is_exact(
             match layout.valid && layout.data_start <= layout.data_end {
                 false -> false,
                 true -> {
-                    let data_len: u64 = layout.data_end - layout.data_start;
+                    let data_length: u64 = layout.data_end - layout.data_start;
                     let offsets_ok: bool8 = settlement.settlement_byte_count == layout.total_bytes && settlement.custody_code_offset == settlement.settlement_code_offset
                         && settlement.custody_code_byte_count == layout.data_start && settlement.settlement_code_offset <= 18446744073709551615u64 - layout.data_start
-                        && settlement.settlement_code_offset + layout.data_start == settlement.custody_data_offset && settlement.custody_data_byte_count == data_len;
+                        && settlement.settlement_code_offset + layout.data_start == settlement.custody_data_offset && settlement.custody_data_byte_count == data_length;
                     match offsets_ok {
                         false -> false,
                         true -> {
@@ -385,11 +385,11 @@ public data AttributionRange [copy] {
 
 machine attr_key_less(
     m_a: u64,
-    off_a: u64,
+    offset_a: u64,
     m_b: u64,
-    off_b: u64
+    offset_b: u64
 ) -> bool8 {
-    m_a < m_b || (m_a == m_b && off_a < off_b)
+    m_a < m_b || (m_a == m_b && offset_a < offset_b)
 }
 
 machine attribution_offsets_sorted_soa_loop(
@@ -403,13 +403,13 @@ machine attribution_offsets_sorted_soa_loop(
     let outcome: bool8 = match index >= machines.length {
         true -> true,
         false -> {
-            let next_idx: u64 = index + 1u64;
-            match next_idx >= machines.length {
+            let next_index: u64 = index + 1u64;
+            match next_index >= machines.length {
                 true -> true,
                 false ->
-                    match attr_key_less(machines[next_idx], code_offsets[next_idx], machines[index], code_offsets[index]) {
+                    match attr_key_less(machines[next_index], code_offsets[next_index], machines[index], code_offsets[index]) {
                         true -> false,
-                        false -> attribution_offsets_sorted_soa_loop(machines, code_offsets, next_idx)
+                        false -> attribution_offsets_sorted_soa_loop(machines, code_offsets, next_index)
                     }
             }
         }
@@ -432,32 +432,32 @@ machine bs_attr_lower_bound_soa(
     code_offsets: @[u64],
     target_machine: u64,
     target_offset: u64,
-    lo: u64,
+    lower_bound: u64,
     span: u64
 ) -> u64
-    requires machines.length == code_offsets.length && lo <= machines.length && span <= machines.length - lo
+    requires machines.length == code_offsets.length && lower_bound <= machines.length && span <= machines.length - lower_bound
     ensures result <= machines.length
     terminates by span
 {
     let half: u64 = span >> 1u64;
-    let outcome: u64 = match half < span && half < machines.length - lo {
-        false -> lo,
+    let outcome: u64 = match half < span && half < machines.length - lower_bound {
+        false -> lower_bound,
         true -> {
-            let mid: u64 = lo + half;
+            let midpoint: u64 = lower_bound + half;
             let remaining: u64 = span - half;
-            match mid < machines.length && remaining >= 1u64 {
-                false -> lo,
+            match midpoint < machines.length && remaining >= 1u64 {
+                false -> lower_bound,
                 true ->
-                    match attr_key_less(machines[mid], code_offsets[mid], target_machine, target_offset) {
+                    match attr_key_less(machines[midpoint], code_offsets[midpoint], target_machine, target_offset) {
                         true -> {
-                            let right_lo: u64 = mid + 1u64;
+                            let right_lo: u64 = midpoint + 1u64;
                             let right_span: u64 = remaining - 1u64;
                             match right_lo <= machines.length && right_span <= machines.length - right_lo {
                                 true -> bs_attr_lower_bound_soa(machines, code_offsets, target_machine, target_offset, right_lo, right_span),
-                                false -> lo
+                                false -> lower_bound
                             }
                         },
-                        false -> bs_attr_lower_bound_soa(machines, code_offsets, target_machine, target_offset, lo, half)
+                        false -> bs_attr_lower_bound_soa(machines, code_offsets, target_machine, target_offset, lower_bound, half)
                     }
             }
         }

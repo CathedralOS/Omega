@@ -2,7 +2,7 @@ use pipeline/00_ingest/01_tokens-to-syntax-trees/dispatch.omg as dispatch_rules;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/declarations/bindings/build_operands.omg;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/declarations/bindings/root_operands.omg;
 use {stage01_file_qualifiers}/file_qualifiers.omg as uses;
-use {system}/virtual_memory/dynamic_buffer.omg as dyn;
+use {system}/virtual_memory/dynamic_buffer.omg;
 // Stage 01. Append roots in source order. Each path refers to the same
 // identifier page, and every import is also addressable in import order.
 use {source_parser_token_input}/token_input.omg as input;
@@ -13,7 +13,7 @@ use {psi_tokens}/keywords.omg;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/declarations/bindings/machine_items.omg;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/declarations/contracts_and_types/conformances.omg;
 use {syntax_trees_text}/syntax_trees.omg as trees;
-use {stage01_types_and_cast_entries}/references.omg as refs;
+use {stage01_types_and_cast_entries}/references.omg;
 use {stage01_statements_and_transitions}/sequence.omg as body;
 use {syntax_trees_text}/storage/owner.omg;
 use {syntax_trees_text}/storage/string_pool.omg;
@@ -21,7 +21,7 @@ use {syntax_trees_text}/mathematics.omg as math;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/declarations/contracts_and_types/mathematical_bindings.omg as bindings;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/declarations/contracts_and_types/measures.omg;
 use {syntax_trees_text}/names/machine_declarations.omg;
-use {syntax_trees_text}/names/identifiers.omg as ids;
+use {syntax_trees_text}/names/identifiers.omg;
 use {syntax_trees_text}/declarations.omg;
 use {stage01_declarations}/item_dispatch.omg as items;
 use {stage01_data_and_domain_declarations}/imports.omg;
@@ -31,11 +31,11 @@ use pipeline/00_ingest/01_tokens-to-syntax-trees/errors/expected.omg;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/declarations/contracts_and_types/data.omg as records;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/declarations/bindings/constants.omg;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/declarations/contracts_and_types/domains.omg;
-use pipeline/00_ingest/01_tokens-to-syntax-trees/declarations/contracts_and_types/traits_and_capabilities.omg as tc;
+use pipeline/00_ingest/01_tokens-to-syntax-trees/declarations/contracts_and_types/traits_and_capabilities.omg;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/declarations/bindings/import_qualifiers.omg as qualifiers;
 use {syntax_trees_text}/names/import_qualifiers.omg as qualifier_page;
 use {syntax_trees_text}/storage/relocation.omg as spans;
-use {system}/virtual_memory/virtual_memory.omg as vm;
+use {system}/virtual_memory/virtual_memory.omg;
 
 public data Root [copy] {
     case Data(item: |records|::DataItem);
@@ -58,16 +58,16 @@ public const ROOT_MEMBER_CAPACITY: u64 = 1024u64;
 public const ROOT_IMPORT_CAPACITY: u64 = 192u64;
 
 public data ParsedRootItems [linear] {
-    items: |dyn|::DynamicBuffer<Root>;
+    items: |dynamic_buffer|::DynamicBuffer<Root>;
     signatures: |machine_declarations|::MachinePage;
     conformances: |machine_declarations|::ConformancePage;
     clauses: |machine_declarations|::ClausePage;
     parameters: |machine_declarations|::ParameterPage;
     count: u64;
     // Each import and declaration can own multiple path components.
-    members: |dyn|::DynamicBuffer<|ids|::Identifier>;
+    members: |dynamic_buffer|::DynamicBuffer<|identifiers|::Identifier>;
     used: u32;
-    imports: |dyn|::DynamicBuffer<|imports|::UseItem>;
+    imports: |dynamic_buffer|::DynamicBuffer<|imports|::UseItem>;
     import_count: u64;
     tables: |trees|::SyntaxTreeTables;
     qualifiers: |qualifiers|::QualifierPage;
@@ -79,7 +79,7 @@ public machine root_items_slice(
     ensures result.length == roots.items.length
     reaches none
 {
-    |dyn|::as_slice::<Root>(@roots.items)
+    |dynamic_buffer|::as_slice::<Root>(@roots.items)
 }
 
 public machine root_items_mut_slice(
@@ -88,7 +88,7 @@ public machine root_items_mut_slice(
     ensures result.length == roots.items.length
     reaches none
 {
-    |dyn|::as_mut_slice::<Root>(@mutable roots.items)
+    |dynamic_buffer|::as_mut_slice::<Root>(@mutable roots.items)
 }
 
 public machine root_items_get(
@@ -97,7 +97,7 @@ public machine root_items_get(
 ) -> Root
     reaches none
 {
-    let rows: @[Root] = |dyn|::as_slice::<Root>(@roots.items);
+    let rows: @[Root] = |dynamic_buffer|::as_slice::<Root>(@roots.items);
     transition slot < rows.length {
         true -> rows[slot],
         false -> zero_value::<Root>()
@@ -112,7 +112,7 @@ public machine root_items_set(
     ensures roots.items.length == old(roots.items.length)
     reaches none
 {
-    let rows: @mutable [Root] = |dyn|::as_mut_slice::<Root>(@mutable roots.items);
+    let rows: @mutable [Root] = |dynamic_buffer|::as_mut_slice::<Root>(@mutable roots.items);
     match slot < rows.length {
         true -> {
             rows[slot] = value;
@@ -126,7 +126,7 @@ public machine root_items_ensure_len(
     needed: u64
 ) -> bool8
     ensures !result || roots.items.length >= needed
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let outcome: bool8 = match {
         needed > 4294967294u64 -> false,
@@ -141,7 +141,7 @@ public machine root_items_ensure_len(
                 true -> doubled,
                 false -> needed
             };
-            |dyn|::resize_zeroed_in_place::<Root>(@mutable roots.items, target)
+            |dynamic_buffer|::resize_zeroed_in_place::<Root>(@mutable roots.items, target)
         }
     };
     outcome
@@ -149,44 +149,44 @@ public machine root_items_ensure_len(
 
 public machine root_members_slice(
     roots: @ParsedRootItems
-) -> @[|ids|::Identifier]
+) -> @[|identifiers|::Identifier]
     ensures result.length == roots.members.length
     reaches none
 {
-    |dyn|::as_slice::<|ids|::Identifier>(@roots.members)
+    |dynamic_buffer|::as_slice::<|identifiers|::Identifier>(@roots.members)
 }
 
 public machine root_members_mut_slice(
     roots: @mutable ParsedRootItems
-) -> @mutable [|ids|::Identifier]
+) -> @mutable [|identifiers|::Identifier]
     ensures result.length == roots.members.length
     reaches none
 {
-    |dyn|::as_mut_slice::<|ids|::Identifier>(@mutable roots.members)
+    |dynamic_buffer|::as_mut_slice::<|identifiers|::Identifier>(@mutable roots.members)
 }
 
 public machine root_members_get(
     roots: @ParsedRootItems,
     slot: u64
-) -> |ids|::Identifier
+) -> |identifiers|::Identifier
     reaches none
 {
-    let rows: @[|ids|::Identifier] = |dyn|::as_slice::<|ids|::Identifier>(@roots.members);
+    let rows: @[|identifiers|::Identifier] = |dynamic_buffer|::as_slice::<|identifiers|::Identifier>(@roots.members);
     transition slot < rows.length {
         true -> rows[slot],
-        false -> |ids|::ident_missing()
+        false -> |identifiers|::ident_missing()
     }
 }
 
 public machine root_members_set(
     roots: @mutable ParsedRootItems,
     slot: u64,
-    value: |ids|::Identifier
+    value: |identifiers|::Identifier
 )
     ensures roots.members.length == old(roots.members.length)
     reaches none
 {
-    let rows: @mutable [|ids|::Identifier] = |dyn|::as_mut_slice::<|ids|::Identifier>(@mutable roots.members);
+    let rows: @mutable [|identifiers|::Identifier] = |dynamic_buffer|::as_mut_slice::<|identifiers|::Identifier>(@mutable roots.members);
     match slot < rows.length {
         true -> {
             rows[slot] = value;
@@ -200,7 +200,7 @@ public machine root_members_ensure_len(
     needed: u64
 ) -> bool8
     ensures !result || roots.members.length >= needed
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let outcome: bool8 = match {
         needed > 4294967294u64 -> false,
@@ -215,7 +215,7 @@ public machine root_members_ensure_len(
                 true -> doubled,
                 false -> needed
             };
-            |dyn|::resize_zeroed_in_place::<|ids|::Identifier>(@mutable roots.members, target)
+            |dynamic_buffer|::resize_zeroed_in_place::<|identifiers|::Identifier>(@mutable roots.members, target)
         }
     };
     outcome
@@ -227,7 +227,7 @@ public machine root_imports_slice(
     ensures result.length == roots.imports.length
     reaches none
 {
-    |dyn|::as_slice::<|imports|::UseItem>(@roots.imports)
+    |dynamic_buffer|::as_slice::<|imports|::UseItem>(@roots.imports)
 }
 
 public machine root_imports_mut_slice(
@@ -236,7 +236,7 @@ public machine root_imports_mut_slice(
     ensures result.length == roots.imports.length
     reaches none
 {
-    |dyn|::as_mut_slice::<|imports|::UseItem>(@mutable roots.imports)
+    |dynamic_buffer|::as_mut_slice::<|imports|::UseItem>(@mutable roots.imports)
 }
 
 public machine root_imports_get(
@@ -245,7 +245,7 @@ public machine root_imports_get(
 ) -> |imports|::UseItem
     reaches none
 {
-    let rows: @[|imports|::UseItem] = |dyn|::as_slice::<|imports|::UseItem>(@roots.imports);
+    let rows: @[|imports|::UseItem] = |dynamic_buffer|::as_slice::<|imports|::UseItem>(@roots.imports);
     transition slot < rows.length {
         true -> rows[slot],
         false -> zero_value::<|imports|::UseItem>()
@@ -273,7 +273,7 @@ public machine root_imports_set(
     ensures roots.imports.length == old(roots.imports.length)
     reaches none
 {
-    let rows: @mutable [|imports|::UseItem] = |dyn|::as_mut_slice::<|imports|::UseItem>(@mutable roots.imports);
+    let rows: @mutable [|imports|::UseItem] = |dynamic_buffer|::as_mut_slice::<|imports|::UseItem>(@mutable roots.imports);
     match slot < rows.length {
         true -> {
             rows[slot] = value;
@@ -287,7 +287,7 @@ public machine root_imports_ensure_len(
     needed: u64
 ) -> bool8
     ensures !result || roots.imports.length >= needed
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let outcome: bool8 = match {
         needed > 4294967294u64 -> false,
@@ -302,7 +302,7 @@ public machine root_imports_ensure_len(
                 true -> doubled,
                 false -> needed
             };
-            |dyn|::resize_zeroed_in_place::<|imports|::UseItem>(@mutable roots.imports, target)
+            |dynamic_buffer|::resize_zeroed_in_place::<|imports|::UseItem>(@mutable roots.imports, target)
         }
     };
     outcome
@@ -316,29 +316,30 @@ public data ParsedRootItemsCreateOutcome {
 public machine parsed_root_items_create(
     tables: |trees|::SyntaxTreeTables
 ) -> ParsedRootItemsCreateOutcome
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: ParsedRootItemsCreateOutcome = match |dyn|::allocate_zeroed::<Root>(ROOT_ITEM_CAPACITY) {
-        |dyn|::CreateOutcome::Failed -> {
+    let outcome: ParsedRootItemsCreateOutcome = match |dynamic_buffer|::allocate_zeroed::<Root>(ROOT_ITEM_CAPACITY) {
+        |dynamic_buffer|::CreateOutcome::Failed -> {
             |trees|::syntax_tree_tables_release(move tables);
             ParsedRootItemsCreateOutcome::Failed
         },
-        |dyn|::CreateOutcome::Ok { buffer as items } ->
-            match |dyn|::allocate_zeroed::<|ids|::Identifier>(ROOT_MEMBER_CAPACITY) {
-                |dyn|::CreateOutcome::Failed -> {
-                    |dyn|::release::<Root>(move items);
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as items } ->
+            match |dynamic_buffer|::allocate_zeroed::<|identifiers|::Identifier>(ROOT_MEMBER_CAPACITY) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<Root>(move items);
                     |trees|::syntax_tree_tables_release(move tables);
                     ParsedRootItemsCreateOutcome::Failed
                 },
-                |dyn|::CreateOutcome::Ok { buffer as members } ->
-                    match |dyn|::allocate_zeroed::<|imports|::UseItem>(ROOT_IMPORT_CAPACITY) {
-                        |dyn|::CreateOutcome::Failed -> {
-                            |dyn|::release::<|ids|::Identifier>(move members);
-                            |dyn|::release::<Root>(move items);
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as members } ->
+                    match |dynamic_buffer|::allocate_zeroed::<|imports|::UseItem>(ROOT_IMPORT_CAPACITY) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |dynamic_buffer|::release::<|identifiers|::Identifier>(move members);
+                            |dynamic_buffer|::release::<Root>(move items);
                             |trees|::syntax_tree_tables_release(move tables);
                             ParsedRootItemsCreateOutcome::Failed
                         },
-                        |dyn|::CreateOutcome::Ok { buffer as imports } -> parsed_root_items_create_pages(move tables, move items, move members, move imports)
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as imports } ->
+                            parsed_root_items_create_pages(move tables, move items, move members, move imports)
                     }
             }
     };
@@ -347,17 +348,17 @@ public machine parsed_root_items_create(
 
 machine parsed_root_items_create_pages(
     tables: |trees|::SyntaxTreeTables,
-    items: |dyn|::DynamicBuffer<Root>,
-    members: |dyn|::DynamicBuffer<|ids|::Identifier>,
-    imports: |dyn|::DynamicBuffer<|imports|::UseItem>
+    items: |dynamic_buffer|::DynamicBuffer<Root>,
+    members: |dynamic_buffer|::DynamicBuffer<|identifiers|::Identifier>,
+    imports: |dynamic_buffer|::DynamicBuffer<|imports|::UseItem>
 ) -> ParsedRootItemsCreateOutcome
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let outcome: ParsedRootItemsCreateOutcome = match |machine_declarations|::machine_page_create() {
         |machine_declarations|::MachinePageCreateOutcome::Failed -> {
-            |dyn|::release::<|imports|::UseItem>(move imports);
-            |dyn|::release::<|ids|::Identifier>(move members);
-            |dyn|::release::<Root>(move items);
+            |dynamic_buffer|::release::<|imports|::UseItem>(move imports);
+            |dynamic_buffer|::release::<|identifiers|::Identifier>(move members);
+            |dynamic_buffer|::release::<Root>(move items);
             |trees|::syntax_tree_tables_release(move tables);
             ParsedRootItemsCreateOutcome::Failed
         },
@@ -365,9 +366,9 @@ machine parsed_root_items_create_pages(
             match |machine_declarations|::conformance_page_create() {
                 |machine_declarations|::ConformancePageCreateOutcome::Failed -> {
                     |machine_declarations|::machine_page_release(move signatures);
-                    |dyn|::release::<|imports|::UseItem>(move imports);
-                    |dyn|::release::<|ids|::Identifier>(move members);
-                    |dyn|::release::<Root>(move items);
+                    |dynamic_buffer|::release::<|imports|::UseItem>(move imports);
+                    |dynamic_buffer|::release::<|identifiers|::Identifier>(move members);
+                    |dynamic_buffer|::release::<Root>(move items);
                     |trees|::syntax_tree_tables_release(move tables);
                     ParsedRootItemsCreateOutcome::Failed
                 },
@@ -376,9 +377,9 @@ machine parsed_root_items_create_pages(
                         |machine_declarations|::ClausePageCreateOutcome::Failed -> {
                             |machine_declarations|::conformance_page_release(move conformances);
                             |machine_declarations|::machine_page_release(move signatures);
-                            |dyn|::release::<|imports|::UseItem>(move imports);
-                            |dyn|::release::<|ids|::Identifier>(move members);
-                            |dyn|::release::<Root>(move items);
+                            |dynamic_buffer|::release::<|imports|::UseItem>(move imports);
+                            |dynamic_buffer|::release::<|identifiers|::Identifier>(move members);
+                            |dynamic_buffer|::release::<Root>(move items);
                             |trees|::syntax_tree_tables_release(move tables);
                             ParsedRootItemsCreateOutcome::Failed
                         },
@@ -388,9 +389,9 @@ machine parsed_root_items_create_pages(
                                     |machine_declarations|::clause_page_release(move clauses);
                                     |machine_declarations|::conformance_page_release(move conformances);
                                     |machine_declarations|::machine_page_release(move signatures);
-                                    |dyn|::release::<|imports|::UseItem>(move imports);
-                                    |dyn|::release::<|ids|::Identifier>(move members);
-                                    |dyn|::release::<Root>(move items);
+                                    |dynamic_buffer|::release::<|imports|::UseItem>(move imports);
+                                    |dynamic_buffer|::release::<|identifiers|::Identifier>(move members);
+                                    |dynamic_buffer|::release::<Root>(move items);
                                     |trees|::syntax_tree_tables_release(move tables);
                                     ParsedRootItemsCreateOutcome::Failed
                                 },
@@ -401,9 +402,9 @@ machine parsed_root_items_create_pages(
                                             |machine_declarations|::clause_page_release(move clauses);
                                             |machine_declarations|::conformance_page_release(move conformances);
                                             |machine_declarations|::machine_page_release(move signatures);
-                                            |dyn|::release::<|imports|::UseItem>(move imports);
-                                            |dyn|::release::<|ids|::Identifier>(move members);
-                                            |dyn|::release::<Root>(move items);
+                                            |dynamic_buffer|::release::<|imports|::UseItem>(move imports);
+                                            |dynamic_buffer|::release::<|identifiers|::Identifier>(move members);
+                                            |dynamic_buffer|::release::<Root>(move items);
                                             |trees|::syntax_tree_tables_release(move tables);
                                             ParsedRootItemsCreateOutcome::Failed
                                         },
@@ -438,7 +439,7 @@ machine parsed_root_items_create_pages(
 public machine parsed_root_items_release(
     roots: ParsedRootItems
 )
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let {
         items,
@@ -459,9 +460,9 @@ public machine parsed_root_items_release(
     |machine_declarations|::clause_page_release(move clauses);
     |machine_declarations|::conformance_page_release(move conformances);
     |machine_declarations|::machine_page_release(move signatures);
-    |dyn|::release::<|imports|::UseItem>(move imports);
-    |dyn|::release::<|ids|::Identifier>(move members);
-    |dyn|::release::<Root>(move items);
+    |dynamic_buffer|::release::<|imports|::UseItem>(move imports);
+    |dynamic_buffer|::release::<|identifiers|::Identifier>(move members);
+    |dynamic_buffer|::release::<Root>(move items);
     |trees|::syntax_tree_tables_release(move tables);
 }
 
@@ -505,7 +506,7 @@ public data ParseScratchCreateOutcome {
 
 public machine parse_scratch_create(
 ) -> ParseScratchCreateOutcome
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let outcome: ParseScratchCreateOutcome = match |qualifiers|::pending_create() {
         |qualifiers|::PendingCreateOutcome::Failed -> ParseScratchCreateOutcome::Failed,
@@ -541,7 +542,7 @@ public machine parse_scratch_create(
 public machine parse_scratch_release(
     scratch: ParseScratch
 )
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let { pending, seq_stack, mitem_stack } = move scratch;
     |machine_items|::stack_release(move mitem_stack);
@@ -556,7 +557,7 @@ public machine parse_into(
     generation: u32,
     roots: @mutable ParsedRootItems
 ) -> ParseResult
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     let outcome: ParseResult = match parse_scratch_create() {
@@ -579,7 +580,7 @@ public machine parse_into_reusing(
     roots: @mutable ParsedRootItems,
     scratch: @mutable ParseScratch
 ) -> ParseResult
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     clear(roots);
@@ -628,7 +629,7 @@ public machine parse_into_reusing(
 machine validate_dispatch(
     roots: @ParsedRootItems
 ) -> ParseResult
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let top: |dispatch_rules|::Violation = declarations(roots, 0);
     let issue: |dispatch_rules|::Violation = match top.kind {
@@ -697,8 +698,8 @@ machine finish_imports(
                     match |qualifiers|::attach(
                             source,
                             generation,
-                            @mutable |dyn|::as_mut_slice::<|imports|::UseItem>(@mutable roots.imports)[0..count],
-                            @|dyn|::as_slice::<|ids|::Identifier>(@roots.members)[..used],
+                            @mutable |dynamic_buffer|::as_mut_slice::<|imports|::UseItem>(@mutable roots.imports)[0..count],
+                            @|dynamic_buffer|::as_slice::<|identifiers|::Identifier>(@roots.members)[..used],
                             pending,
                             @mutable roots.qualifiers
                         ) {
@@ -743,9 +744,9 @@ machine parse_definition(
     word: u32,
     boundary_let: bool8,
     roots: @mutable ParsedRootItems,
-    ref_stack: @mutable |refs|::Stack
+    ref_stack: @mutable |references|::Stack
 ) -> DefinitionResult
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     let outcome: DefinitionResult = match {
@@ -768,7 +769,7 @@ machine parse_definition(
             }
         },
         word == |items|::ITEM_WORD_CAPABILITY -> {
-            match |tc|::parse_capability(
+            match |traits_and_capabilities|::parse_capability(
                     source,
                     stream,
                     cursor,
@@ -778,13 +779,13 @@ machine parse_definition(
                     @mutable roots.tables,
                     ref_stack
                 ) {
-                |tc|::CapabilityResult::Parsed { declaration, rest } ->
+                |traits_and_capabilities|::CapabilityResult::Parsed { declaration, rest } ->
                     DefinitionResult::Parsed {
                         root: Root::Capability { declaration: declaration },
                         rest: rest
                     },
-                |tc|::CapabilityResult::Refused { error } -> DefinitionResult::Refused { error: error },
-                |tc|::CapabilityResult::Incomplete -> DefinitionResult::Incomplete
+                |traits_and_capabilities|::CapabilityResult::Refused { error } -> DefinitionResult::Refused { error: error },
+                |traits_and_capabilities|::CapabilityResult::Incomplete -> DefinitionResult::Incomplete
             }
         },
         word == |items|::ITEM_WORD_DOMAIN -> {
@@ -812,7 +813,7 @@ machine parse_definition(
                     generation,
                     visible,
                     word == |items|::ITEM_WORD_BOUNDARY,
-                    |dyn|::as_mut_slice::<|ids|::Identifier>(@mutable roots.members),
+                    |dynamic_buffer|::as_mut_slice::<|identifiers|::Identifier>(@mutable roots.members),
                     @mutable roots.used,
                     @mutable roots.signatures,
                     @mutable roots.parameters,
@@ -856,7 +857,7 @@ machine parse_input_items(
 ) -> ParseResult
     requires cursor.pos <= cursor.end && slot <= 4294967294u64
     terminates by cursor.end - cursor.pos
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     roots.count = slot;
@@ -911,9 +912,9 @@ machine parse_input_items(
                                     visible,
                                     boundary_machine,
                                     assembly_machine,
-                                    |ids|::ident_missing(),
+                                    |identifiers|::ident_missing(),
                                     generation,
-                                    |dyn|::as_mut_slice::<|ids|::Identifier>(@mutable roots.members),
+                                    |dynamic_buffer|::as_mut_slice::<|identifiers|::Identifier>(@mutable roots.members),
                                     used,
                                     @mutable roots.clauses,
                                     @mutable roots.parameters,
@@ -956,7 +957,7 @@ machine parse_input_items(
                             let owner: |spans|::SyntaxSpan = |spans|::SyntaxSpan { start: region.start as u32, end: region.end as u32 };
                             match {
                                 visible && (word == |items|::ITEM_WORD_CAPABILITY || word == |items|::ITEM_WORD_MEASURE) -> refuse_visibility(stream, rest),
-                                !|qualifiers|::close_declaration(pending, @roots.tables, first, owner, owner, |spans|::SyntaxSpan { .. }, |ids|::ident_missing()) ->
+                                !|qualifiers|::close_declaration(pending, @roots.tables, first, owner, owner, |spans|::SyntaxSpan { .. }, |identifiers|::ident_missing()) ->
                                     ParseResult::Incomplete,
                                 _ -> {
                                     match rest.end == cursor.end && rest.pos > cursor.pos && rest.pos <= rest.end {
@@ -1039,14 +1040,14 @@ machine parse_input_items(
                     match root_members_ensure_len(roots, (used as u64) + 256u64) {
                         false -> ParseResult::Incomplete,
                         true ->
-                            match |tc|::parse_trait(
+                            match |traits_and_capabilities|::parse_trait(
                                     source,
                                     stream,
                                     head,
                                     visible,
                                     boundary_trait,
                                     generation,
-                                    |dyn|::as_mut_slice::<|ids|::Identifier>(@mutable roots.members),
+                                    |dynamic_buffer|::as_mut_slice::<|identifiers|::Identifier>(@mutable roots.members),
                                     used,
                                     @mutable roots.clauses,
                                     @mutable roots.parameters,
@@ -1056,7 +1057,7 @@ machine parse_input_items(
                                     pending,
                                     @mutable roots.signatures
                                 ) {
-                                |tc|::TraitResult::Parsed { declaration, rest, next_member } -> {
+                                |traits_and_capabilities|::TraitResult::Parsed { declaration, rest, next_member } -> {
                                     match rest.end == cursor.end && rest.pos > cursor.pos && rest.pos <= rest.end {
                                         true -> {
                                             roots.used = next_member;
@@ -1066,8 +1067,8 @@ machine parse_input_items(
                                         false -> ParseResult::Incomplete
                                     }
                                 },
-                                |tc|::TraitResult::Refused { error } -> ParseResult::Refused { error: error },
-                                |tc|::TraitResult::Incomplete -> ParseResult::Incomplete
+                                |traits_and_capabilities|::TraitResult::Refused { error } -> ParseResult::Refused { error: error },
+                                |traits_and_capabilities|::TraitResult::Incomplete -> ParseResult::Incomplete
                             }
                     }
                 },
@@ -1103,7 +1104,7 @@ machine parse_input_items(
                                     keyword,
                                     visible,
                                     generation,
-                                    |dyn|::as_mut_slice::<|ids|::Identifier>(@mutable roots.members),
+                                    |dynamic_buffer|::as_mut_slice::<|identifiers|::Identifier>(@mutable roots.members),
                                     @mutable roots.used,
                                     @mutable roots.clauses,
                                     @mutable roots.parameters,
@@ -1146,19 +1147,19 @@ machine resolve_root_operands(
 ) {
     let used: u64 = pending.count;
     let count: u64 = roots.count;
-    match used > 0 && used <= |dyn|::len::<|uses|::Occurrence>(@pending.rows) && count <= roots.items.length {
+    match used > 0 && used <= |dynamic_buffer|::len::<|uses|::Occurrence>(@pending.rows) && count <= roots.items.length {
         true -> {
-            let rows_mut: @mutable [|uses|::Occurrence] = |dyn|::as_mut_slice::<|uses|::Occurrence>(@mutable pending.rows);
-            match used <= rows_mut.length {
+            let mutable_rows: @mutable [|uses|::Occurrence] = |dynamic_buffer|::as_mut_slice::<|uses|::Occurrence>(@mutable pending.rows);
+            match used <= mutable_rows.length {
                 false -> {},
                 true -> {
-                    |build_operands|::mark(source, @roots.tables.expressions, @mutable rows_mut[..used]);
-                    let needed: |uses|::RootScanRequirements = |uses|::analyze_root_scan_requirements(@rows_mut[..used]);
+                    |build_operands|::mark(source, @roots.tables.expressions, @mutable mutable_rows[..used]);
+                    let needed: |uses|::RootScanRequirements = |uses|::analyze_root_scan_requirements(@mutable_rows[..used]);
                     match needed.needs_root_operand_traits {
                         false -> {},
                         true -> {
                             let named: bool8 = record(source, @root_items_slice(roots)[..count], "Build", true, 0);
-                            resolve(source, @root_items_slice(roots)[..count], @roots.tables, named, @mutable rows_mut[..used], 0);
+                            resolve(source, @root_items_slice(roots)[..count], @roots.tables, named, @mutable mutable_rows[..used], 0);
                         }
                     };
                 }
@@ -1212,7 +1213,7 @@ machine resolve_root_operands(
                 let role: |uses|::QualifierUse = rows[index].role;
                 match role {
                     |uses|::QualifierUse::RootOperand { schema } -> {
-                        let name: |ids|::Identifier = |root_operands|::schema_name(tables, schema);
+                        let name: |identifiers|::Identifier = |root_operands|::schema_name(tables, schema);
                         let start: u64 = name.source_span.span.start as u64;
                         let end: u64 = name.source_span.span.end as u64;
                         let local: bool8 = start < end && end <= source.length && record(source, items, @source[start..end], false, 0);
@@ -1261,12 +1262,12 @@ machine retain_spellings(
 ) -> bool8
     requires index <= |tokens|::COMPACT_MAX_TOKENS
 {
-    let token_len: u64 = stream.token_len;
-    let outcome: bool8 = match token_len <= |tokens|::COMPACT_MAX_TOKENS {
+    let token_length: u64 = stream.token_len;
+    let outcome: bool8 = match token_length <= |tokens|::COMPACT_MAX_TOKENS {
         false -> false,
         true ->
             match {
-                index >= token_len -> index == token_len,
+                index >= token_length -> index == token_length,
                 index == 0u64 && |string_pool|::copy_source_bytes(pool, source) -> {
                     pool.last_start = pool.epoch;
                     pool.epoch = |string_pool|::DIRECT_FULL_SOURCE_EPOCH;
@@ -1274,7 +1275,7 @@ machine retain_spellings(
                     pool.length = source.length;
                     true
                 },
-                _ -> retain_spellings_loop(source, stream, token_len, index, |tokens|::stream_start(stream, index), pool, @SPELLING_TOKEN_CLASS)
+                _ -> retain_spellings_loop(source, stream, token_length, index, |tokens|::stream_start(stream, index), pool, @SPELLING_TOKEN_CLASS)
             }
     };
     outcome

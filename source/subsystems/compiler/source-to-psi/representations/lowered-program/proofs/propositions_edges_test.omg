@@ -1,13 +1,13 @@
 // Unit & parity tests for `propositions.omg` and `edges.omg`.
 
-use control_flow/edges.omg as ed;
-use proofs/propositions.omg as pr;
-use lowered_program.omg as lpe;
+use control_flow/edges.omg;
+use proofs/propositions.omg;
+use lowered_program.omg;
 
 public data PropEdgeTestBufs {
-    header: |pr|::MachinePropositionsHeader;
-    nodes: [|pr|::PropNode; 64];
-    inputs: [|pr|::PropInputs; 64];
+    header: |propositions|::MachinePropositionsHeader;
+    nodes: [|propositions|::PropNode; 64];
+    inputs: [|propositions|::PropInputs; 64];
     members: [u64; 128];
     input_values: [u64; 128];
     scratch: [u64; 32];
@@ -25,8 +25,8 @@ public data PropEdgeTestFn = machine(bufs: @mutable PropEdgeTestBufs) crashes? T
 public machine with_prop_edge_bufs<const Test: PropEdgeTestFn>()
     crashes? Trap
 {
-    mutable bufs: PropEdgeTestBufs;
-    Test(@mutable bufs);
+    mutable buffers: PropEdgeTestBufs;
+    Test(@mutable buffers);
 }
 
 machine require_true(
@@ -55,68 +55,68 @@ public machine test_propositions_interning_inputs_and_conjuncts(
     satisfies PropositionsEdgesTests::run
     crashes? Trap
 {
-    bufs.header = |pr|::mp_header_init();
-    let truth_id: u64 = |pr|::mp_intern_truth_slice(@mutable bufs.header, @mutable bufs.nodes[..], @mutable bufs.inputs[..]);
-    let eq_12: u64 = |pr|::mp_intern_binary_values_slice(
+    bufs.header = |propositions|::mp_header_init();
+    let truth_id: u64 = |propositions|::mp_intern_truth_slice(@mutable bufs.header, @mutable bufs.nodes[..], @mutable bufs.inputs[..]);
+    let equal_12: u64 = |propositions|::mp_intern_binary_values_slice(
         @mutable bufs.header,
         @mutable bufs.nodes[..],
         @mutable bufs.inputs[..],
         @mutable bufs.input_values[..],
-        |pr|::NODE_EQUAL,
+        |propositions|::NODE_EQUAL,
         10u64,
         20u64
     );
-    let eq_12_dup: u64 = |pr|::mp_intern_binary_values_slice(
+    let eq_12_dup: u64 = |propositions|::mp_intern_binary_values_slice(
         @mutable bufs.header,
         @mutable bufs.nodes[..],
         @mutable bufs.inputs[..],
         @mutable bufs.input_values[..],
-        |pr|::NODE_EQUAL,
+        |propositions|::NODE_EQUAL,
         10u64,
         20u64
     );
-    require_true(eq_12_dup == eq_12);
-    let eq_in: |pr|::PropInputs = |pr|::mp_inputs_of_slice(@bufs.inputs[..], bufs.header.node_len, eq_12);
+    require_true(eq_12_dup == equal_12);
+    let eq_in: |propositions|::PropInputs = |propositions|::mp_inputs_of_slice(@bufs.inputs[..], bufs.header.node_len, equal_12);
     require_true(eq_in.complete);
     require_true(eq_in.span.len == 2u64);
-    require_true(|pr|::mp_input_value_at_slice(@bufs.input_values[..], eq_in.span, 0u64) == 10u64);
-    require_true(|pr|::mp_input_value_at_slice(@bufs.input_values[..], eq_in.span, 1u64) == 20u64);
+    require_true(|propositions|::mp_input_value_at_slice(@bufs.input_values[..], eq_in.span, 0u64) == 10u64);
+    require_true(|propositions|::mp_input_value_at_slice(@bufs.input_values[..], eq_in.span, 1u64) == 20u64);
 
     // Freeze body prefix, then add phase nodes and verify body ids remain deduplicated.
-    |pr|::mp_share_body_header(@mutable bufs.header);
+    |propositions|::mp_share_body_header(@mutable bufs.header);
     require_true(bufs.header.body_shared);
     require_true(bufs.header.body_node_len == 2u64);
-    require_true(|pr|::mp_intern_binary_values_slice(
+    require_true(|propositions|::mp_intern_binary_values_slice(
         @mutable bufs.header,
         @mutable bufs.nodes[..],
         @mutable bufs.inputs[..],
         @mutable bufs.input_values[..],
-        |pr|::NODE_EQUAL,
+        |propositions|::NODE_EQUAL,
         10u64,
         20u64
-    ) == eq_12);
+    ) == equal_12);
 
-    let lt_23: u64 = |pr|::mp_intern_binary_values_slice(
+    let less_than_23: u64 = |propositions|::mp_intern_binary_values_slice(
         @mutable bufs.header,
         @mutable bufs.nodes[..],
         @mutable bufs.inputs[..],
         @mutable bufs.input_values[..],
-        |pr|::NODE_LESS_THAN,
+        |propositions|::NODE_LESS_THAN,
         30u64,
         20u64
     );
-    let atom: u64 = |pr|::mp_intern_atom_slice(@mutable bufs.header, @mutable bufs.nodes[..], @mutable bufs.inputs[..], 7u64);
-    let decl_id: u64 = |pr|::mp_intern_decl_identity_slice(@mutable bufs.header, @mutable bufs.nodes[..], @mutable bufs.inputs[..], 99u64);
-    require_true(|pr|::mp_is_declaration_identity_slice(@bufs.nodes[..], bufs.header.node_len, decl_id));
-    require_true(!|pr|::mp_is_declaration_identity_slice(@bufs.nodes[..], bufs.header.node_len, atom));
-    require_true(!|pr|::mp_is_declaration_identity_slice(@bufs.nodes[..], bufs.header.node_len, 999u64));
+    let atom: u64 = |propositions|::mp_intern_atom_slice(@mutable bufs.header, @mutable bufs.nodes[..], @mutable bufs.inputs[..], 7u64);
+    let declaration_id: u64 = |propositions|::mp_intern_decl_identity_slice(@mutable bufs.header, @mutable bufs.nodes[..], @mutable bufs.inputs[..], 99u64);
+    require_true(|propositions|::mp_is_declaration_identity_slice(@bufs.nodes[..], bufs.header.node_len, declaration_id));
+    require_true(!|propositions|::mp_is_declaration_identity_slice(@bufs.nodes[..], bufs.header.node_len, atom));
+    require_true(!|propositions|::mp_is_declaration_identity_slice(@bufs.nodes[..], bufs.header.node_len, 999u64));
 
     // Conjunction of [eq_12, eq_12, truth_id] reuses eq_12's exact input span without merging.
     mutable same_parts: [u64; 32];
-    same_parts[0u64] = eq_12;
-    same_parts[1u64] = eq_12;
+    same_parts[0u64] = equal_12;
+    same_parts[1u64] = equal_12;
     same_parts[2u64] = truth_id;
-    let conj_same: u64 = |pr|::mp_intern_conjunction_slice(
+    let conj_same: u64 = |propositions|::mp_intern_conjunction_slice(
         @mutable bufs.header,
         @mutable bufs.nodes[..],
         @mutable bufs.inputs[..],
@@ -126,16 +126,16 @@ public machine test_propositions_interning_inputs_and_conjuncts(
         3u64,
         @mutable bufs.scratch[..]
     );
-    let same_in: |pr|::PropInputs = |pr|::mp_inputs_of_slice(@bufs.inputs[..], bufs.header.node_len, conj_same);
-    require_true(|pr|::prop_span_eq(same_in.span, eq_in.span));
+    let same_in: |propositions|::PropInputs = |propositions|::mp_inputs_of_slice(@bufs.inputs[..], bufs.header.node_len, conj_same);
+    require_true(|propositions|::prop_span_eq(same_in.span, eq_in.span));
     require_true(same_in.complete);
 
     // Nested conjunction [conj_same, lt_23, atom] merges sorted unique inputs {10, 20, 30} and marks incomplete.
     mutable outer_parts: [u64; 32];
     outer_parts[0u64] = conj_same;
-    outer_parts[1u64] = lt_23;
+    outer_parts[1u64] = less_than_23;
     outer_parts[2u64] = atom;
-    let conj_outer: u64 = |pr|::mp_intern_conjunction_slice(
+    let conj_outer: u64 = |propositions|::mp_intern_conjunction_slice(
         @mutable bufs.header,
         @mutable bufs.nodes[..],
         @mutable bufs.inputs[..],
@@ -145,57 +145,57 @@ public machine test_propositions_interning_inputs_and_conjuncts(
         3u64,
         @mutable bufs.scratch[..]
     );
-    let out_in: |pr|::PropInputs = |pr|::mp_inputs_of_slice(@bufs.inputs[..], bufs.header.node_len, conj_outer);
+    let out_in: |propositions|::PropInputs = |propositions|::mp_inputs_of_slice(@bufs.inputs[..], bufs.header.node_len, conj_outer);
     require_true(!out_in.complete);
     require_true(out_in.span.len == 3u64);
-    require_true(|pr|::mp_input_value_at_slice(@bufs.input_values[..], out_in.span, 0u64) == 10u64);
-    require_true(|pr|::mp_input_value_at_slice(@bufs.input_values[..], out_in.span, 1u64) == 20u64);
-    require_true(|pr|::mp_input_value_at_slice(@bufs.input_values[..], out_in.span, 2u64) == 30u64);
+    require_true(|propositions|::mp_input_value_at_slice(@bufs.input_values[..], out_in.span, 0u64) == 10u64);
+    require_true(|propositions|::mp_input_value_at_slice(@bufs.input_values[..], out_in.span, 1u64) == 20u64);
+    require_true(|propositions|::mp_input_value_at_slice(@bufs.input_values[..], out_in.span, 2u64) == 30u64);
 
     // Flattening conjuncts preserves left-to-right order: [eq_12, eq_12, truth_id, lt_23, atom].
-    mutable out: [u64; 32];
-    mutable out_len: u64 = 0u64;
+    mutable output_buffer: [u64; 32];
+    mutable output_length: u64 = 0u64;
     mutable stack: [u64; 32];
     mutable visited: [u8; 64];
-    require_true(|pr|::mp_conjuncts_slice(
+    require_true(|propositions|::mp_conjuncts_slice(
         @bufs.nodes[..],
         bufs.header.node_len,
         @bufs.members[..],
         conj_outer,
-        @mutable out[..],
-        @mutable out_len,
+        @mutable output_buffer[..],
+        @mutable output_length,
         @mutable stack[..],
         @mutable visited[..]
     ));
-    require_true(out_len == 5u64);
-    require_true(out[0u64] == eq_12);
-    require_true(out[1u64] == eq_12);
-    require_true(out[2u64] == truth_id);
-    require_true(out[3u64] == lt_23);
-    require_true(out[4u64] == atom);
+    require_true(output_length == 5u64);
+    require_true(output_buffer[0u64] == equal_12);
+    require_true(output_buffer[1u64] == equal_12);
+    require_true(output_buffer[2u64] == truth_id);
+    require_true(output_buffer[3u64] == less_than_23);
+    require_true(output_buffer[4u64] == atom);
 
     // Non-conjunction fast path and out-of-range refusal.
     mutable leaf_out: [u64; 32];
-    mutable leaf_len: u64 = 0u64;
-    require_true(|pr|::mp_conjuncts_slice(
+    mutable leaf_length: u64 = 0u64;
+    require_true(|propositions|::mp_conjuncts_slice(
         @bufs.nodes[..],
         bufs.header.node_len,
         @bufs.members[..],
-        lt_23,
+        less_than_23,
         @mutable leaf_out[..],
-        @mutable leaf_len,
+        @mutable leaf_length,
         @mutable stack[..],
         @mutable visited[..]
     ));
-    require_true(leaf_len == 1u64);
-    require_true(leaf_out[0u64] == lt_23);
-    require_true(!|pr|::mp_conjuncts_slice(
+    require_true(leaf_length == 1u64);
+    require_true(leaf_out[0u64] == less_than_23);
+    require_true(!|propositions|::mp_conjuncts_slice(
         @bufs.nodes[..],
         bufs.header.node_len,
         @bufs.members[..],
         999u64,
         @mutable leaf_out[..],
-        @mutable leaf_len,
+        @mutable leaf_length,
         @mutable stack[..],
         @mutable visited[..]
     ));
@@ -207,78 +207,90 @@ public machine test_edge_dispositions_and_invocation_rows(
     satisfies PropositionsEdgesTests::run
     crashes? Trap
 {
-    let block_dest: |ed|::Destination = |ed|::Destination { kind: |ed|::DEST_BLOCK, block_id: 2u64 };
-    mutable normal_disps: [|ed|::Disposition; 16];
+    let block_destination: |edges|::Destination = |edges|::Destination { kind: |edges|::DEST_BLOCK, block_id: 2u64 };
+    mutable normal_disps: [|edges|::Disposition; 16];
     mutable slots: [u64; 16];
-    let second_param: |ed|::PushSliceOutcome = |ed|::edge_push_disposition_slice(
+    let second_param: |edges|::PushSliceOutcome = |edges|::edge_push_disposition_slice(
         @mutable normal_disps[..],
         0u64,
         10u64,
-        |ed|::Fate { kind: |ed|::FATE_CONTINUES, home: 3u64 }
+        |edges|::Fate { kind: |edges|::FATE_CONTINUES, home: 3u64 }
     );
     require_true(second_param.ok && second_param.next_len == 1u64);
-    let p2: |ed|::PushSliceOutcome = |ed|::edge_push_disposition_slice(
+    let p2: |edges|::PushSliceOutcome = |edges|::edge_push_disposition_slice(
         @mutable normal_disps[..],
         second_param.next_len,
         11u64,
-        |ed|::Fate { kind: |ed|::FATE_CLEANED_UP, home: 0u64 }
+        |edges|::Fate { kind: |edges|::FATE_CLEANED_UP, home: 0u64 }
     );
     require_true(p2.ok && p2.next_len == 2u64);
-    require_true(|ed|::edge_contains_obligation_slice(@normal_disps[..], p2.next_len, 10u64));
-    require_true(!|ed|::edge_contains_obligation_slice(@normal_disps[..], p2.next_len, 99u64));
-    require_true(|ed|::edge_has_duplicate_obligation_indexed(@normal_disps[..], p2.next_len, @mutable slots[..]) == |ed|::DUP_STATUS_UNIQUE);
-    require_true(|ed|::edge_dispositions_match_destination_slice(block_dest, @normal_disps[..], p2.next_len));
+    require_true(|edges|::edge_contains_obligation_slice(@normal_disps[..], p2.next_len, 10u64));
+    require_true(!|edges|::edge_contains_obligation_slice(@normal_disps[..], p2.next_len, 99u64));
+    require_true(|edges|::edge_has_duplicate_obligation_indexed(@normal_disps[..], p2.next_len, @mutable slots[..]) == |edges|::DUP_STATUS_UNIQUE);
+    require_true(|edges|::edge_dispositions_match_destination_slice(block_destination, @normal_disps[..], p2.next_len));
 
     // Adding an Abandoned fate on a normal Block edge violates destination rules.
-    let p3: |ed|::PushSliceOutcome = |ed|::edge_push_disposition_slice(
+    let third_push_slice_outcome: |edges|::PushSliceOutcome = |edges|::edge_push_disposition_slice(
         @mutable normal_disps[..],
         p2.next_len,
         12u64,
-        |ed|::Fate { kind: |ed|::FATE_ABANDONED, home: 0u64 }
+        |edges|::Fate { kind: |edges|::FATE_ABANDONED, home: 0u64 }
     );
-    require_true(p3.ok && p3.next_len == 3u64);
-    require_true(!|ed|::edge_dispositions_match_destination_slice(block_dest, @normal_disps[..], p3.next_len));
+    require_true(third_push_slice_outcome.ok && third_push_slice_outcome.next_len == 3u64);
+    require_true(!|edges|::edge_dispositions_match_destination_slice(block_destination, @normal_disps[..], third_push_slice_outcome.next_len));
 
     // Duplicate obligation is detected.
-    let p4: |ed|::PushSliceOutcome = |ed|::edge_push_disposition_slice(
+    let fourth_push_slice_outcome: |edges|::PushSliceOutcome = |edges|::edge_push_disposition_slice(
         @mutable normal_disps[..],
-        p3.next_len,
+        third_push_slice_outcome.next_len,
         10u64,
-        |ed|::Fate { kind: |ed|::FATE_DISCARDED, home: 0u64 }
+        |edges|::Fate { kind: |edges|::FATE_DISCARDED, home: 0u64 }
     );
-    require_true(p4.ok && p4.next_len == 4u64);
-    require_true(|ed|::edge_has_duplicate_obligation_indexed(@normal_disps[..], p4.next_len, @mutable slots[..]) == |ed|::DUP_STATUS_DUPLICATE);
+    require_true(fourth_push_slice_outcome.ok && fourth_push_slice_outcome.next_len == 4u64);
+    require_true(|edges|::edge_has_duplicate_obligation_indexed(@normal_disps[..], fourth_push_slice_outcome.next_len, @mutable slots[..]) == |edges|::DUP_STATUS_DUPLICATE);
 
     // NoNormal edge permits Abandoned but rejects Continues.
-    let exit_dest: |ed|::Destination = |ed|::Destination { kind: |ed|::DEST_NO_NORMAL, block_id: 0u64 };
-    mutable exit_disps: [|ed|::Disposition; 16];
-    let e1: |ed|::PushSliceOutcome = |ed|::edge_push_disposition_slice(
+    let exit_destination: |edges|::Destination = |edges|::Destination { kind: |edges|::DEST_NO_NORMAL, block_id: 0u64 };
+    mutable exit_disps: [|edges|::Disposition; 16];
+    let fifth_push_slice_outcome: |edges|::PushSliceOutcome = |edges|::edge_push_disposition_slice(
         @mutable exit_disps[..],
         0u64,
         20u64,
-        |ed|::Fate { kind: |ed|::FATE_ABANDONED, home: 0u64 }
+        |edges|::Fate { kind: |edges|::FATE_ABANDONED, home: 0u64 }
     );
-    require_true(e1.ok && |ed|::edge_dispositions_match_destination_slice(exit_dest, @exit_disps[..], e1.next_len));
-    let e2: |ed|::PushSliceOutcome = |ed|::edge_push_disposition_slice(
+    require_true(fifth_push_slice_outcome.ok && |edges|::edge_dispositions_match_destination_slice(
+        exit_destination,
+        @exit_disps[..],
+        fifth_push_slice_outcome.next_len
+    ));
+    let sixth_push_slice_outcome: |edges|::PushSliceOutcome = |edges|::edge_push_disposition_slice(
         @mutable exit_disps[..],
-        e1.next_len,
+        fifth_push_slice_outcome.next_len,
         21u64,
-        |ed|::Fate { kind: |ed|::FATE_CONTINUES, home: 5u64 }
+        |edges|::Fate { kind: |edges|::FATE_CONTINUES, home: 5u64 }
     );
-    require_true(e2.ok && !|ed|::edge_dispositions_match_destination_slice(exit_dest, @exit_disps[..], e2.next_len));
+    require_true(sixth_push_slice_outcome.ok && !|edges|::edge_dispositions_match_destination_slice(
+        exit_destination,
+        @exit_disps[..],
+        sixth_push_slice_outcome.next_len
+    ));
 
     // Invocation slices preserve argument and requirement ordering.
-    mutable actuals: [|ed|::Actual; 16];
-    mutable reqs: [u64; 16];
-    let second_arg: |ed|::PushSliceOutcome = |ed|::invocation_push_actual_slice(@mutable actuals[..], 0u64, |ed|::Actual { kind: |ed|::ACTUAL_VALUE, id: 1u64 });
-    let a2: |ed|::PushSliceOutcome = |ed|::invocation_push_actual_slice(
+    mutable actuals: [|edges|::Actual; 16];
+    mutable requirements: [u64; 16];
+    let second_arg: |edges|::PushSliceOutcome = |edges|::invocation_push_actual_slice(
+        @mutable actuals[..],
+        0u64,
+        |edges|::Actual { kind: |edges|::ACTUAL_VALUE, id: 1u64 }
+    );
+    let eighth_push_slice_outcome: |edges|::PushSliceOutcome = |edges|::invocation_push_actual_slice(
         @mutable actuals[..],
         second_arg.next_len,
-        |ed|::Actual { kind: |ed|::ACTUAL_PLACE, id: 2u64 }
+        |edges|::Actual { kind: |edges|::ACTUAL_PLACE, id: 2u64 }
     );
-    let second_value: |ed|::PushSliceOutcome = |ed|::invocation_push_requirement_slice(@mutable reqs[..], 0u64, 100u64);
-    require_true(second_arg.ok && a2.ok && a2.next_len == 2u64);
-    require_true(second_value.ok && second_value.next_len == 1u64 && reqs[0u64] == 100u64);
+    let second_value: |edges|::PushSliceOutcome = |edges|::invocation_push_requirement_slice(@mutable requirements[..], 0u64, 100u64);
+    require_true(second_arg.ok && eighth_push_slice_outcome.ok && eighth_push_slice_outcome.next_len == 2u64);
+    require_true(second_value.ok && second_value.next_len == 1u64 && requirements[0u64] == 100u64);
 }
 
 machine fill_u8_dirty(
@@ -299,9 +311,9 @@ machine fill_u8_dirty(
 }
 
 machine intern_many_binary_props(
-    header: @mutable |pr|::MachinePropositionsHeader,
-    nodes: @mutable [|pr|::PropNode],
-    inputs: @mutable [|pr|::PropInputs],
+    header: @mutable |propositions|::MachinePropositionsHeader,
+    nodes: @mutable [|propositions|::PropNode],
+    inputs: @mutable [|propositions|::PropInputs],
     input_values: @mutable [u64],
     parts: @mutable [u64],
     count: u64,
@@ -315,13 +327,21 @@ machine intern_many_binary_props(
     let outcome: bool8 = match index == count {
         true -> true,
         _ -> {
-            let left_val: u64 = 100u64 + index;
-            let right_val: u64 = 200u64 + index;
-            let id: u64 = |lpe|::lp_mp_intern_binary_values_slice(header, nodes, inputs, input_values, |pr|::NODE_EQUAL, left_val, right_val);
-            match id == |pr|::MP_INVALID_FACT {
+            let left_value: u64 = 100u64 + index;
+            let right_value: u64 = 200u64 + index;
+            let interned_id: u64 = |lowered_program|::lp_mp_intern_binary_values_slice(
+                header,
+                nodes,
+                inputs,
+                input_values,
+                |propositions|::NODE_EQUAL,
+                left_value,
+                right_value
+            );
+            match interned_id == |propositions|::MP_INVALID_FACT {
                 true -> false,
                 _ -> {
-                    parts[index] = id;
+                    parts[index] = interned_id;
                     intern_many_binary_props(header, nodes, inputs, input_values, parts, count, index + 1u64)
                 }
             }
@@ -336,9 +356,9 @@ public machine test_propositions_unbounded_slice_arena_and_fail_closed_bounds(
     satisfies PropositionsEdgesTests::run
     crashes? Trap
 {
-    mutable header: |pr|::MachinePropositionsHeader = |pr|::mp_header_init();
-    mutable nodes: [|pr|::PropNode; 96];
-    mutable inputs: [|pr|::PropInputs; 96];
+    mutable header: |propositions|::MachinePropositionsHeader = |propositions|::mp_header_init();
+    mutable nodes: [|propositions|::PropNode; 96];
+    mutable inputs: [|propositions|::PropInputs; 96];
     mutable members: [u64; 160];
     mutable input_values: [u64; 320];
     mutable parts: [u64; 80];
@@ -347,12 +367,12 @@ public machine test_propositions_unbounded_slice_arena_and_fail_closed_bounds(
     require_true(intern_many_binary_props(@mutable header, @mutable nodes[..], @mutable inputs[..], @mutable input_values[..], @mutable parts[..], 80u64, 0u64));
     require_true(header.node_len == 80u64);
     require_true(header.input_value_len == 160u64);
-    let dup79: u64 = |lpe|::lp_mp_intern_binary_values_slice(
+    let dup79: u64 = |lowered_program|::lp_mp_intern_binary_values_slice(
         @mutable header,
         @mutable nodes[..],
         @mutable inputs[..],
         @mutable input_values[..],
-        |pr|::NODE_EQUAL,
+        |propositions|::NODE_EQUAL,
         179u64,
         279u64
     );
@@ -360,7 +380,7 @@ public machine test_propositions_unbounded_slice_arena_and_fail_closed_bounds(
 
     // 2. Negative twin: undersized scratch (32 < 80 merged inputs) fails closed with MP_INVALID_FACT.
     mutable scratch: [u64; 96];
-    let bad_scratch_conj: u64 = |lpe|::lp_mp_intern_conjunction_slice(
+    let bad_scratch_conj: u64 = |lowered_program|::lp_mp_intern_conjunction_slice(
         @mutable header,
         @mutable nodes[..],
         @mutable inputs[..],
@@ -370,14 +390,14 @@ public machine test_propositions_unbounded_slice_arena_and_fail_closed_bounds(
         40u64,
         @mutable scratch[0u64..32u64]
     );
-    require_true(bad_scratch_conj == |pr|::MP_INVALID_FACT);
+    require_true(bad_scratch_conj == |propositions|::MP_INVALID_FACT);
     require_true(header.node_len == 80u64);
 
     // 3. Negative twin: undersized members buffer fails closed instead of interning empty conjunction.
     mutable tiny_members: [u64; 10];
-    mutable tiny_header: |pr|::MachinePropositionsHeader = header;
+    mutable tiny_header: |propositions|::MachinePropositionsHeader = header;
     tiny_header.member_len = 0u64;
-    let bad_members_conj: u64 = |lpe|::lp_mp_intern_conjunction_slice(
+    let bad_members_conj: u64 = |lowered_program|::lp_mp_intern_conjunction_slice(
         @mutable tiny_header,
         @mutable nodes[..],
         @mutable inputs[..],
@@ -387,10 +407,10 @@ public machine test_propositions_unbounded_slice_arena_and_fail_closed_bounds(
         40u64,
         @mutable scratch[..]
     );
-    require_true(bad_members_conj == |pr|::MP_INVALID_FACT);
+    require_true(bad_members_conj == |propositions|::MP_INVALID_FACT);
 
     // 4. Positive twin: 40-member conjunction (> legacy 32 members and 80 > legacy 32 merged inputs).
-    let conj40: u64 = |lpe|::lp_mp_intern_conjunction_slice(
+    let conj40: u64 = |lowered_program|::lp_mp_intern_conjunction_slice(
         @mutable header,
         @mutable nodes[..],
         @mutable inputs[..],
@@ -401,15 +421,15 @@ public machine test_propositions_unbounded_slice_arena_and_fail_closed_bounds(
         @mutable scratch[..]
     );
     require_true(conj40 == 80u64);
-    let conj40_in: |pr|::PropInputs = |lpe|::lp_mp_inputs_of_slice(@inputs[..], header.node_len, conj40);
-    require_true(conj40_in.complete && conj40_in.span.len == 80u64);
-    require_true(|lpe|::lp_mp_input_value_at_slice(@input_values[..], conj40_in.span, 0u64) == 100u64);
-    require_true(|lpe|::lp_mp_input_value_at_slice(@input_values[..], conj40_in.span, 39u64) == 139u64);
-    require_true(|lpe|::lp_mp_input_value_at_slice(@input_values[..], conj40_in.span, 40u64) == 200u64);
-    require_true(|lpe|::lp_mp_input_value_at_slice(@input_values[..], conj40_in.span, 79u64) == 239u64);
+    let proposition_inputs: |propositions|::PropInputs = |lowered_program|::lp_mp_inputs_of_slice(@inputs[..], header.node_len, conj40);
+    require_true(proposition_inputs.complete && proposition_inputs.span.len == 80u64);
+    require_true(|lowered_program|::lp_mp_input_value_at_slice(@input_values[..], proposition_inputs.span, 0u64) == 100u64);
+    require_true(|lowered_program|::lp_mp_input_value_at_slice(@input_values[..], proposition_inputs.span, 39u64) == 139u64);
+    require_true(|lowered_program|::lp_mp_input_value_at_slice(@input_values[..], proposition_inputs.span, 40u64) == 200u64);
+    require_true(|lowered_program|::lp_mp_input_value_at_slice(@input_values[..], proposition_inputs.span, 79u64) == 239u64);
 
     // 5. Implication combining two disjoint 20-member conjunctions -> 80 merged inputs (> 32).
-    let conj_left: u64 = |lpe|::lp_mp_intern_conjunction_slice(
+    let conj_left: u64 = |lowered_program|::lp_mp_intern_conjunction_slice(
         @mutable header,
         @mutable nodes[..],
         @mutable inputs[..],
@@ -419,7 +439,7 @@ public machine test_propositions_unbounded_slice_arena_and_fail_closed_bounds(
         20u64,
         @mutable scratch[..]
     );
-    let conj_right: u64 = |lpe|::lp_mp_intern_conjunction_slice(
+    let conj_right: u64 = |lowered_program|::lp_mp_intern_conjunction_slice(
         @mutable header,
         @mutable nodes[..],
         @mutable inputs[..],
@@ -429,8 +449,8 @@ public machine test_propositions_unbounded_slice_arena_and_fail_closed_bounds(
         20u64,
         @mutable scratch[..]
     );
-    require_true(conj_left != |pr|::MP_INVALID_FACT && conj_right != |pr|::MP_INVALID_FACT);
-    let impl_id: u64 = |lpe|::lp_mp_intern_implication_slice(
+    require_true(conj_left != |propositions|::MP_INVALID_FACT && conj_right != |propositions|::MP_INVALID_FACT);
+    let impl_id: u64 = |lowered_program|::lp_mp_intern_implication_slice(
         @mutable header,
         @mutable nodes[..],
         @mutable inputs[..],
@@ -439,84 +459,84 @@ public machine test_propositions_unbounded_slice_arena_and_fail_closed_bounds(
         conj_right,
         @mutable scratch[..]
     );
-    require_true(impl_id != |pr|::MP_INVALID_FACT);
-    let impl_in: |pr|::PropInputs = |lpe|::lp_mp_inputs_of_slice(@inputs[..], header.node_len, impl_id);
+    require_true(impl_id != |propositions|::MP_INVALID_FACT);
+    let impl_in: |propositions|::PropInputs = |lowered_program|::lp_mp_inputs_of_slice(@inputs[..], header.node_len, impl_id);
     require_true(impl_in.complete && impl_in.span.len == 80u64);
 
     // 6. Flatten conj40 (node_id=80 >= 64, 40 leaves > 32) with dirty visited buffer.
-    mutable out: [u64; 48];
-    mutable out_len: u64 = 0u64;
+    mutable output_buffer: [u64; 48];
+    mutable output_length: u64 = 0u64;
     mutable stack: [u64; 48];
     mutable visited: [u8; 96];
     fill_u8_dirty(@mutable visited[..], 1u8, 0u64);
-    require_true(|lpe|::lp_mp_conjuncts_slice(
+    require_true(|lowered_program|::lp_mp_conjuncts_slice(
         @nodes[..],
         header.node_len,
         @members[..],
         conj40,
-        @mutable out[..],
-        @mutable out_len,
+        @mutable output_buffer[..],
+        @mutable output_length,
         @mutable stack[..],
         @mutable visited[..]
     ));
-    require_true(out_len == 40u64 && out[0u64] == parts[0u64] && out[39u64] == parts[39u64]);
+    require_true(output_length == 40u64 && output_buffer[0u64] == parts[0u64] && output_buffer[39u64] == parts[39u64]);
 
     // 7. Negative twins for mp_conjuncts_slice: undersized stack, visited, and output slices all fail closed.
-    mutable fail_len: u64 = 0u64;
-    require_true(!|lpe|::lp_mp_conjuncts_slice(
+    mutable fail_length: u64 = 0u64;
+    require_true(!|lowered_program|::lp_mp_conjuncts_slice(
         @nodes[..],
         header.node_len,
         @members[..],
         conj40,
-        @mutable out[..],
-        @mutable fail_len,
+        @mutable output_buffer[..],
+        @mutable fail_length,
         @mutable stack[0u64..32u64],
         @mutable visited[..]
     ));
-    fail_len = 0u64;
-    require_true(!|lpe|::lp_mp_conjuncts_slice(
+    fail_length = 0u64;
+    require_true(!|lowered_program|::lp_mp_conjuncts_slice(
         @nodes[..],
         header.node_len,
         @members[..],
         conj40,
-        @mutable out[..],
-        @mutable fail_len,
+        @mutable output_buffer[..],
+        @mutable fail_length,
         @mutable stack[..],
         @mutable visited[0u64..64u64]
     ));
-    fail_len = 0u64;
-    require_true(!|lpe|::lp_mp_conjuncts_slice(
+    fail_length = 0u64;
+    require_true(!|lowered_program|::lp_mp_conjuncts_slice(
         @nodes[..],
         header.node_len,
         @members[..],
         conj40,
-        @mutable out[0u64..20u64],
-        @mutable fail_len,
+        @mutable output_buffer[0u64..20u64],
+        @mutable fail_length,
         @mutable stack[..],
         @mutable visited[..]
     ));
 
     // 8. Truth, falsehood, atom, decl-identity, node-find, and u32-slice hash facade checks + fail-closed capacity.
-    let truth_id: u64 = |lpe|::lp_mp_intern_truth_slice(@mutable header, @mutable nodes[..], @mutable inputs[..]);
-    let false_id: u64 = |lpe|::lp_mp_intern_falsehood_slice(@mutable header, @mutable nodes[..], @mutable inputs[..]);
-    let atom_id: u64 = |lpe|::lp_mp_intern_atom_slice(@mutable header, @mutable nodes[..], @mutable inputs[..], 777u64);
-    let decl_id: u64 = |lpe|::lp_mp_intern_decl_identity_slice(@mutable header, @mutable nodes[..], @mutable inputs[..], 888u64);
-    require_true(truth_id != |pr|::MP_INVALID_FACT && false_id != |pr|::MP_INVALID_FACT);
-    require_true(atom_id != |pr|::MP_INVALID_FACT && decl_id != |pr|::MP_INVALID_FACT);
-    require_true(|lpe|::lp_mp_is_declaration_identity_slice(@nodes[..], header.node_len, decl_id));
-    require_true(!|lpe|::lp_mp_is_declaration_identity_slice(@nodes[..], header.node_len, atom_id));
-    require_true(!|lpe|::lp_mp_is_declaration_identity_slice(@nodes[..], header.node_len, 9999u64));
-    require_true(decl_id < nodes.length && |lpe|::lp_mp_find_node_slice(@nodes[..], header.node_len, nodes[decl_id]) == decl_id);
-    mutable empty_nodes: [|pr|::PropNode; 0];
-    mutable empty_inputs: [|pr|::PropInputs; 0];
-    require_true(|lpe|::lp_mp_intern_truth_slice(@mutable header, @mutable empty_nodes[..], @mutable empty_inputs[..]) == |pr|::MP_INVALID_FACT);
-    require_true(|lpe|::lp_mp_intern_falsehood_slice(@mutable header, @mutable empty_nodes[..], @mutable empty_inputs[..]) == |pr|::MP_INVALID_FACT);
-    require_true(|lpe|::lp_mp_intern_atom_slice(@mutable header, @mutable empty_nodes[..], @mutable empty_inputs[..], 1u64) == |pr|::MP_INVALID_FACT);
-    require_true(|lpe|::lp_mp_intern_decl_identity_slice(@mutable header, @mutable empty_nodes[..], @mutable empty_inputs[..], 1u64) == |pr|::MP_INVALID_FACT);
+    let truth_id: u64 = |lowered_program|::lp_mp_intern_truth_slice(@mutable header, @mutable nodes[..], @mutable inputs[..]);
+    let false_id: u64 = |lowered_program|::lp_mp_intern_falsehood_slice(@mutable header, @mutable nodes[..], @mutable inputs[..]);
+    let atom_id: u64 = |lowered_program|::lp_mp_intern_atom_slice(@mutable header, @mutable nodes[..], @mutable inputs[..], 777u64);
+    let declaration_id: u64 = |lowered_program|::lp_mp_intern_decl_identity_slice(@mutable header, @mutable nodes[..], @mutable inputs[..], 888u64);
+    require_true(truth_id != |propositions|::MP_INVALID_FACT && false_id != |propositions|::MP_INVALID_FACT);
+    require_true(atom_id != |propositions|::MP_INVALID_FACT && declaration_id != |propositions|::MP_INVALID_FACT);
+    require_true(|lowered_program|::lp_mp_is_declaration_identity_slice(@nodes[..], header.node_len, declaration_id));
+    require_true(!|lowered_program|::lp_mp_is_declaration_identity_slice(@nodes[..], header.node_len, atom_id));
+    require_true(!|lowered_program|::lp_mp_is_declaration_identity_slice(@nodes[..], header.node_len, 9999u64));
+    require_true(declaration_id < nodes.length && |lowered_program|::lp_mp_find_node_slice(@nodes[..], header.node_len, nodes[declaration_id]) == declaration_id);
+    mutable empty_nodes: [|propositions|::PropNode; 0];
+    mutable empty_inputs: [|propositions|::PropInputs; 0];
+    require_true(|lowered_program|::lp_mp_intern_truth_slice(@mutable header, @mutable empty_nodes[..], @mutable empty_inputs[..]) == |propositions|::MP_INVALID_FACT);
+    require_true(|lowered_program|::lp_mp_intern_falsehood_slice(@mutable header, @mutable empty_nodes[..], @mutable empty_inputs[..]) == |propositions|::MP_INVALID_FACT);
+    require_true(|lowered_program|::lp_mp_intern_atom_slice(@mutable header, @mutable empty_nodes[..], @mutable empty_inputs[..], 1u64) == |propositions|::MP_INVALID_FACT);
+    require_true(|lowered_program|::lp_mp_intern_decl_identity_slice(@mutable header, @mutable empty_nodes[..], @mutable empty_inputs[..], 1u64) == |propositions|::MP_INVALID_FACT);
     let h_a: [u32; 3] = [1u32, 2u32, 3u32];
     let h_b: [u32; 3] = [1u32, 2u32, 4u32];
-    require_true(|lpe|::lp_pa_hash_u32_slice(@h_a[..]) == |lpe|::lp_pa_hash_u32_slice(@h_a[..]));
-    require_true(|lpe|::lp_pa_hash_u32_slice(@h_a[..]) != |lpe|::lp_pa_hash_u32_slice(@h_b[..]));
+    require_true(|lowered_program|::lp_pa_hash_u32_slice(@h_a[..]) == |lowered_program|::lp_pa_hash_u32_slice(@h_a[..]));
+    require_true(|lowered_program|::lp_pa_hash_u32_slice(@h_a[..]) != |lowered_program|::lp_pa_hash_u32_slice(@h_b[..]));
 }
 
 public machine test_edge_and_invocation_slices_prime_indexed_and_fail_closed(
@@ -526,67 +546,71 @@ public machine test_edge_and_invocation_slices_prime_indexed_and_fail_closed(
     crashes? Trap
 {
     // 61 dispositions (> legacy 16 cap, including obligation 0) checked in O(N) with 61 prime slots at 100% load.
-    mutable disps: [|ed|::Disposition; 61];
+    mutable disps: [|edges|::Disposition; 61];
     mutable slots: [u64; 61];
     fill_dirty_u64(@mutable slots[..], 0u64);
-    let disp_len: u64 = push_dispositions(@mutable disps[..], 0u64, 0u64, 61u64);
-    require_true(disp_len == 61u64);
+    let disp_length: u64 = push_dispositions(@mutable disps[..], 0u64, 0u64, 61u64);
+    require_true(disp_length == 61u64);
 
     // Full slice push fails closed without advancing length.
-    let overflow_disp: |ed|::PushSliceOutcome = |lpe|::lp_edge_push_disposition_slice(
+    let overflow_disp: |edges|::PushSliceOutcome = |lowered_program|::lp_edge_push_disposition_slice(
         @mutable disps[..],
-        disp_len,
+        disp_length,
         999u64,
-        |ed|::Fate { kind: |ed|::FATE_CLEANED_UP, home: 0u64 }
+        |edges|::Fate { kind: |edges|::FATE_CLEANED_UP, home: 0u64 }
     );
     require_true(!overflow_disp.ok && overflow_disp.next_len == 61u64);
 
     // Contains check finds obligation 0 and obligation 60*7=420, misses 999, and fails closed on len > slice.length.
-    require_true(|lpe|::lp_edge_contains_obligation_slice(@disps[..], 61u64, 0u64));
-    require_true(|lpe|::lp_edge_contains_obligation_slice(@disps[..], 61u64, 420u64));
-    require_true(!|lpe|::lp_edge_contains_obligation_slice(@disps[..], 61u64, 999u64));
-    require_true(!|lpe|::lp_edge_contains_obligation_slice(@disps[..], 62u64, 0u64));
+    require_true(|lowered_program|::lp_edge_contains_obligation_slice(@disps[..], 61u64, 0u64));
+    require_true(|lowered_program|::lp_edge_contains_obligation_slice(@disps[..], 61u64, 420u64));
+    require_true(!|lowered_program|::lp_edge_contains_obligation_slice(@disps[..], 61u64, 999u64));
+    require_true(!|lowered_program|::lp_edge_contains_obligation_slice(@disps[..], 62u64, 0u64));
 
     // O(N) indexed duplicate check on dirty 61-prime slots at 100% load: all unique.
-    require_true(|lpe|::lp_edge_has_duplicate_obligation_indexed(@disps[..], 61u64, @mutable slots[..]) == |ed|::DUP_STATUS_UNIQUE);
+    require_true(|lowered_program|::lp_edge_has_duplicate_obligation_indexed(@disps[..], 61u64, @mutable slots[..]) == |edges|::DUP_STATUS_UNIQUE);
 
     // Undersized slots (60 < 61) and over-length disposition_len (62 > 61) fail closed with CAPACITY_EXCEEDED.
-    require_true(|lpe|::lp_edge_has_duplicate_obligation_indexed(@disps[..], 61u64, @mutable slots[..60u64]) == |ed|::DUP_STATUS_CAPACITY_EXCEEDED);
-    require_true(|lpe|::lp_edge_has_duplicate_obligation_indexed(@disps[..], 62u64, @mutable slots[..]) == |ed|::DUP_STATUS_CAPACITY_EXCEEDED);
+    require_true(|lowered_program|::lp_edge_has_duplicate_obligation_indexed(@disps[..], 61u64, @mutable slots[..60u64]) == |edges|::DUP_STATUS_CAPACITY_EXCEEDED);
+    require_true(|lowered_program|::lp_edge_has_duplicate_obligation_indexed(@disps[..], 62u64, @mutable slots[..]) == |edges|::DUP_STATUS_CAPACITY_EXCEEDED);
 
     // Inject duplicate of obligation 0 at last index -> DUP_STATUS_DUPLICATE.
-    disps[60u64] = |ed|::Disposition {
+    disps[60u64] = |edges|::Disposition {
         obligation: 0u64,
-        fate: |ed|::Fate { kind: |ed|::FATE_DISCARDED, home: 0u64 }
+        fate: |edges|::Fate { kind: |edges|::FATE_DISCARDED, home: 0u64 }
     };
-    require_true(|lpe|::lp_edge_has_duplicate_obligation_indexed(@disps[..], 61u64, @mutable slots[..]) == |ed|::DUP_STATUS_DUPLICATE);
+    require_true(|lowered_program|::lp_edge_has_duplicate_obligation_indexed(@disps[..], 61u64, @mutable slots[..]) == |edges|::DUP_STATUS_DUPLICATE);
 
     // Destination compatibility across all 61 dispositions and fail-closed over-length check.
-    let block_dest: |ed|::Destination = |ed|::Destination { kind: |ed|::DEST_BLOCK, block_id: 7u64 };
-    let exit_dest: |ed|::Destination = |ed|::Destination { kind: |ed|::DEST_NO_NORMAL, block_id: 0u64 };
-    require_true(|lpe|::lp_edge_dispositions_match_destination_slice(block_dest, @disps[..], 61u64));
-    require_true(!|lpe|::lp_edge_dispositions_match_destination_slice(exit_dest, @disps[..], 61u64));
-    require_true(!|lpe|::lp_edge_dispositions_match_destination_slice(block_dest, @disps[..], 62u64));
-    disps[60u64] = |ed|::Disposition {
+    let block_destination: |edges|::Destination = |edges|::Destination { kind: |edges|::DEST_BLOCK, block_id: 7u64 };
+    let exit_destination: |edges|::Destination = |edges|::Destination { kind: |edges|::DEST_NO_NORMAL, block_id: 0u64 };
+    require_true(|lowered_program|::lp_edge_dispositions_match_destination_slice(block_destination, @disps[..], 61u64));
+    require_true(!|lowered_program|::lp_edge_dispositions_match_destination_slice(exit_destination, @disps[..], 61u64));
+    require_true(!|lowered_program|::lp_edge_dispositions_match_destination_slice(block_destination, @disps[..], 62u64));
+    disps[60u64] = |edges|::Disposition {
         obligation: 0u64,
-        fate: |ed|::Fate { kind: |ed|::FATE_ABANDONED, home: 0u64 }
+        fate: |edges|::Fate { kind: |edges|::FATE_ABANDONED, home: 0u64 }
     };
-    require_true(!|lpe|::lp_edge_dispositions_match_destination_slice(block_dest, @disps[..], 61u64));
+    require_true(!|lowered_program|::lp_edge_dispositions_match_destination_slice(block_destination, @disps[..], 61u64));
 
     // 40 invocation actuals and 40 requirements (> legacy 16 caps) + full-slice fail-closed refusal.
-    mutable actuals: [|ed|::Actual; 40];
-    mutable reqs: [u64; 40];
-    let act_len: u64 = push_actuals(@mutable actuals[..], 0u64, 0u64, 40u64);
-    let req_len: u64 = push_reqs(@mutable reqs[..], 0u64, 0u64, 40u64);
-    require_true(act_len == 40u64 && req_len == 40u64);
-    require_true(actuals[39u64].id == 39u64 && reqs[39u64] == 139u64);
-    let act_full: |ed|::PushSliceOutcome = |lpe|::lp_invocation_push_actual_slice(
+    mutable actuals: [|edges|::Actual; 40];
+    mutable requirements: [u64; 40];
+    let act_length: u64 = push_actuals(@mutable actuals[..], 0u64, 0u64, 40u64);
+    let requirement_length: u64 = push_reqs(@mutable requirements[..], 0u64, 0u64, 40u64);
+    require_true(act_length == 40u64 && requirement_length == 40u64);
+    require_true(actuals[39u64].id == 39u64 && requirements[39u64] == 139u64);
+    let act_full: |edges|::PushSliceOutcome = |lowered_program|::lp_invocation_push_actual_slice(
         @mutable actuals[..],
-        act_len,
-        |ed|::Actual { kind: |ed|::ACTUAL_VALUE, id: 40u64 }
+        act_length,
+        |edges|::Actual { kind: |edges|::ACTUAL_VALUE, id: 40u64 }
     );
-    let req_full: |ed|::PushSliceOutcome = |lpe|::lp_invocation_push_requirement_slice(@mutable reqs[..], req_len, 140u64);
-    require_true(!act_full.ok && act_full.next_len == 40u64 && !req_full.ok && req_full.next_len == 40u64);
+    let requirement_full: |edges|::PushSliceOutcome = |lowered_program|::lp_invocation_push_requirement_slice(
+        @mutable requirements[..],
+        requirement_length,
+        140u64
+    );
+    require_true(!act_full.ok && act_full.next_len == 40u64 && !requirement_full.ok && requirement_full.next_len == 40u64);
 
     machine fill_dirty_u64(
         buffer: @mutable [u64],
@@ -605,7 +629,7 @@ public machine test_edge_and_invocation_slices_prime_indexed_and_fail_closed(
     }
 
     machine push_dispositions(
-        buffer: @mutable [|ed|::Disposition],
+        buffer: @mutable [|edges|::Disposition],
         cur_len: u64,
         step: u64,
         limit: u64
@@ -617,11 +641,11 @@ public machine test_edge_and_invocation_slices_prime_indexed_and_fail_closed(
         let selected_outcome: u64 = match step < limit {
             false -> cur_len,
             true -> {
-                let outcome: |ed|::PushSliceOutcome = |lpe|::lp_edge_push_disposition_slice(
+                let outcome: |edges|::PushSliceOutcome = |lowered_program|::lp_edge_push_disposition_slice(
                     buffer,
                     cur_len,
                     step * 7u64,
-                    |ed|::Fate { kind: |ed|::FATE_CONTINUES, home: step }
+                    |edges|::Fate { kind: |edges|::FATE_CONTINUES, home: step }
                 );
                 require_true(outcome.ok);
                 push_dispositions(buffer, outcome.next_len, step + 1u64, limit)
@@ -631,7 +655,7 @@ public machine test_edge_and_invocation_slices_prime_indexed_and_fail_closed(
     }
 
     machine push_actuals(
-        buffer: @mutable [|ed|::Actual],
+        buffer: @mutable [|edges|::Actual],
         cur_len: u64,
         step: u64,
         limit: u64
@@ -643,10 +667,10 @@ public machine test_edge_and_invocation_slices_prime_indexed_and_fail_closed(
         let selected_outcome: u64 = match step < limit {
             false -> cur_len,
             true -> {
-                let outcome: |ed|::PushSliceOutcome = |lpe|::lp_invocation_push_actual_slice(
+                let outcome: |edges|::PushSliceOutcome = |lowered_program|::lp_invocation_push_actual_slice(
                     buffer,
                     cur_len,
-                    |ed|::Actual { kind: |ed|::ACTUAL_VALUE, id: step }
+                    |edges|::Actual { kind: |edges|::ACTUAL_VALUE, id: step }
                 );
                 require_true(outcome.ok);
                 push_actuals(buffer, outcome.next_len, step + 1u64, limit)
@@ -668,7 +692,7 @@ public machine test_edge_and_invocation_slices_prime_indexed_and_fail_closed(
         let selected_outcome: u64 = match step < limit {
             false -> cur_len,
             true -> {
-                let outcome: |ed|::PushSliceOutcome = |lpe|::lp_invocation_push_requirement_slice(buffer, cur_len, 100u64 + step);
+                let outcome: |edges|::PushSliceOutcome = |lowered_program|::lp_invocation_push_requirement_slice(buffer, cur_len, 100u64 + step);
                 require_true(outcome.ok);
                 push_reqs(buffer, outcome.next_len, step + 1u64, limit)
             }

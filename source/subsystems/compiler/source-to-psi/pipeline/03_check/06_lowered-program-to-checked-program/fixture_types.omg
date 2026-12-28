@@ -1,12 +1,12 @@
 // Small synthetic programs use dense IDs in the same order as Stage 05.
 // Build only the rows required by a checker test.
 use {lowered_program_names}/lowered_types.omg as facts;
-use {system}/virtual_memory/virtual_memory.omg as vm;
+use {system}/virtual_memory/virtual_memory.omg;
 
 public machine seed(
     output: @mutable |facts|::LoweredTypes
 )
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     output.pool.count = 0;
     output.pool.args_count = 0;
@@ -39,7 +39,7 @@ public machine intern_type(
     second: u32,
     third: u32
 ) -> u32
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let index: u64 = pool.count as u64;
     let found: u32 = locate(pool, kind, first, second, third, 0, index);
@@ -60,17 +60,17 @@ public machine intern_type(
                         true -> |facts|::PrimitiveGeometry::Known { size: (second as u64) >> 3, align: (second as u64) >> 3 },
                         false -> |facts|::PrimitiveGeometry::Unknown
                     };
-                    let st: @mutable [|facts|::PrimitiveGeometry] = |facts|::pool_standalone_mut_slice(pool);
-                    match index < st.length {
+                    let first_primitive_geometry_buffer: @mutable [|facts|::PrimitiveGeometry] = |facts|::pool_standalone_mut_slice(pool);
+                    match index < first_primitive_geometry_buffer.length {
                         true -> {
-                            st[index] = layout;
+                            first_primitive_geometry_buffer[index] = layout;
                         },
                         false -> {}
                     };
-                    let fl: @mutable [|facts|::PrimitiveGeometry] = |facts|::pool_fields_mut_slice(pool);
-                    match index < fl.length {
+                    let second_primitive_geometry_buffer: @mutable [|facts|::PrimitiveGeometry] = |facts|::pool_fields_mut_slice(pool);
+                    match index < second_primitive_geometry_buffer.length {
                         true -> {
-                            fl[index] = layout;
+                            second_primitive_geometry_buffer[index] = layout;
                         },
                         false -> {}
                     };
@@ -129,7 +129,7 @@ public machine intern_shared_reference(
     pool: @mutable |facts|::TypePool,
     referent: u32
 ) -> u32
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     intern_type(pool, |facts|::TY_KIND_REFERENCE, referent, |facts|::REF_ACCESS_SHARED, 0u32)
 }
@@ -138,7 +138,7 @@ public machine intern_mutable_reference(
     pool: @mutable |facts|::TypePool,
     referent: u32
 ) -> u32
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     intern_type(pool, |facts|::TY_KIND_REFERENCE, referent, |facts|::REF_ACCESS_MUTABLE, 0u32)
 }
@@ -147,7 +147,7 @@ public machine intern_boolean(
     pool: @mutable |facts|::TypePool,
     width: u64
 ) -> u32
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     intern_type(pool, |facts|::TY_KIND_BOOL, 0, (width & 4294967295u64) as u32, (width >> 32u64) as u32)
 }
@@ -157,16 +157,16 @@ public machine intern_array(
     element: u32,
     length: |facts|::FixedArrayLength
 ) -> u32
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let index: u64 = pool.length_count as u64;
     let outcome: u32 = match index >= 4294967294u64 || !|facts|::ensure_type_lengths_capacity(pool, index + 1u64) {
         true -> 0u32,
         false -> {
-            let ls: @mutable [|facts|::FixedArrayLength] = |facts|::pool_lengths_mut_slice(pool);
-            match index < ls.length {
+            let fixed_array_length_buffer: @mutable [|facts|::FixedArrayLength] = |facts|::pool_lengths_mut_slice(pool);
+            match index < fixed_array_length_buffer.length {
                 true -> {
-                    ls[index] = length;
+                    fixed_array_length_buffer[index] = length;
                 },
                 false -> {}
             };
@@ -181,16 +181,16 @@ public machine append_type_arg(
     pool: @mutable |facts|::TypePool,
     argument: u32
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let index: u64 = pool.args_count as u64;
     let outcome: bool8 = match index >= 4294967294u64 || !|facts|::ensure_type_args_capacity(pool, index + 1u64) {
         true -> false,
         false -> {
-            let args: @mutable [u32] = |facts|::pool_args_mut_slice(pool);
-            match index < args.length {
+            let arguments: @mutable [u32] = |facts|::pool_args_mut_slice(pool);
+            match index < arguments.length {
                 true -> {
-                    args[index] = argument;
+                    arguments[index] = argument;
                 },
                 false -> {}
             };
@@ -206,7 +206,7 @@ public machine boundary(
     symbol: u32,
     signature: u32
 )
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     output.boundary_count = 1;
     _ = |facts|::set_boundary_application_at(output, 0, |facts|::BoundaryApplication { symbol: symbol, signature: signature,.. });

@@ -2,8 +2,8 @@
 // assumed-installation disambiguation mirroring `entries/task_activations/stack.rs`,
 // `entries/callback_entries.rs`, and `entries/static_interrupts/scopes.rs`.
 
-use {provider_cohorts}/model/cohort_model.omg as coh;
-use {provider_cohorts}/checks/placements.omg as plc;
+use {provider_cohorts}/model/cohort_model.omg;
+use {provider_cohorts}/checks/placements.omg;
 
 public const STACK_OK: u8 = 0u8;
 public const STACK_DUP_FRAME: u8 = 1u8;
@@ -185,11 +185,11 @@ machine validate_edges_for_frame(
     let outcome: u8 = match inner_index < end {
         false -> STACK_OK,
         _ -> {
-            let callee_idx: u64 = lookup_frame_index(frames, call_targets[inner_index]);
-            match callee_idx < frames.length {
+            let callee_index: u64 = lookup_frame_index(frames, call_targets[inner_index]);
+            match callee_index < frames.length {
                 false -> STACK_MISSING_CALLEE,
                 _ ->
-                    match !caller_may_suspend && frames[callee_idx].may_suspend {
+                    match !caller_may_suspend && frames[callee_index].may_suspend {
                         true -> STACK_NON_SUSP_CALLS_SUSP,
                         _ -> validate_edges_for_frame(frames, call_targets, caller_may_suspend, start, end, inner_index + 1u64)
                     }
@@ -295,10 +295,10 @@ machine mark_callees_reachable(
     let outcome: bool8 = match inner_index < end {
         false -> changed,
         _ -> {
-            let callee_idx: u64 = lookup_frame_index(frames, call_targets[inner_index]);
-            match callee_idx < frames.length && callee_idx < visit_state.length && visit_state[callee_idx] == 0u8 {
+            let callee_index: u64 = lookup_frame_index(frames, call_targets[inner_index]);
+            match callee_index < frames.length && callee_index < visit_state.length && visit_state[callee_index] == 0u8 {
                 true -> {
-                    visit_state[callee_idx] = 1u8;
+                    visit_state[callee_index] = 1u8;
                     mark_callees_reachable(frames, call_targets, visit_state, start, end, inner_index + 1u64, true)
                 },
                 _ -> mark_callees_reachable(frames, call_targets, visit_state, start, end, inner_index + 1u64, changed)
@@ -377,21 +377,21 @@ machine try_eval_frame_edges(
     start: u64,
     end: u64,
     inner_index: u64,
-    cur_peak: u64,
-    cur_align: u64
+    current_peak: u64,
+    current_align: u64
 ) -> ComposeStep
     requires frames.length <= memo_bytes.length && frames.length <= memo_align.length
     requires start <= end && end <= call_targets.length && inner_index >= start && inner_index <= end
     terminates by end - inner_index
 {
     let outcome: ComposeStep = match inner_index < end {
-        false -> ComposeStep { status: STEP_READY, peak: cur_peak, align: cur_align },
+        false -> ComposeStep { status: STEP_READY, peak: current_peak, align: current_align },
         _ -> {
-            let callee_idx: u64 = lookup_frame_index(frames, call_targets[inner_index]);
-            match callee_idx < frames.length && callee_idx < memo_bytes.length && callee_idx < memo_align.length {
+            let callee_index: u64 = lookup_frame_index(frames, call_targets[inner_index]);
+            match callee_index < frames.length && callee_index < memo_bytes.length && callee_index < memo_align.length {
                 false -> ComposeStep { status: STEP_WAIT, peak: 0u64, align: 0u64 },
                 _ ->
-                    match only_suspending && !frames[callee_idx].may_suspend {
+                    match only_suspending && !frames[callee_index].may_suspend {
                         true ->
                             try_eval_frame_edges(
                                 frames,
@@ -403,21 +403,21 @@ machine try_eval_frame_edges(
                                 start,
                                 end,
                                 inner_index + 1u64,
-                                cur_peak,
-                                cur_align
+                                current_peak,
+                                current_align
                             ),
                         _ ->
-                            match memo_align[callee_idx] == 0u64 {
+                            match memo_align[callee_index] == 0u64 {
                                 true -> ComposeStep { status: STEP_WAIT, peak: 0u64, align: 0u64 },
                                 _ -> {
-                                    let child_bytes: u64 = memo_bytes[callee_idx];
-                                    let child_align: u64 = memo_align[callee_idx];
+                                    let child_bytes: u64 = memo_bytes[callee_index];
+                                    let child_align: u64 = memo_align[callee_index];
                                     let aligned: AlignResult = align_up_checked(local_bytes, child_align);
                                     match !aligned.ok || child_bytes > 18446744073709551615u64 - aligned.value {
                                         true -> ComposeStep { status: STEP_OVERFLOW, peak: 0u64, align: 0u64 },
                                         _ -> {
-                                            let next_peak: u64 = max_u64(cur_peak, aligned.value + child_bytes);
-                                            let next_align: u64 = max_u64(cur_align, child_align);
+                                            let next_peak: u64 = max_u64(current_peak, aligned.value + child_bytes);
+                                            let next_align: u64 = max_u64(current_align, child_align);
                                             try_eval_frame_edges(
                                                 frames,
                                                 call_targets,
@@ -595,11 +595,11 @@ machine max_split_exec_edges(
     let outcome: ComposeStep = match inner_index < end {
         false -> ComposeStep { status: STEP_READY, peak: exec_bytes, align: exec_align },
         _ -> {
-            let callee_idx: u64 = find_frame_from(frames, 0u64, call_targets[inner_index]);
-            match callee_idx < frames.length && callee_idx < memo_bytes.length && callee_idx < memo_align.length && !frames[callee_idx].may_suspend {
+            let callee_index: u64 = find_frame_from(frames, 0u64, call_targets[inner_index]);
+            match callee_index < frames.length && callee_index < memo_bytes.length && callee_index < memo_align.length && !frames[callee_index].may_suspend {
                 true -> {
-                    let nb: u64 = max_u64(exec_bytes, memo_bytes[callee_idx]);
-                    let na: u64 = max_u64(exec_align, memo_align[callee_idx]);
+                    let nb: u64 = max_u64(exec_bytes, memo_bytes[callee_index]);
+                    let na: u64 = max_u64(exec_align, memo_align[callee_index]);
                     max_split_exec_edges(frames, call_targets, memo_bytes, memo_align, start, end, inner_index + 1u64, nb, na)
                 },
                 _ -> max_split_exec_edges(frames, call_targets, memo_bytes, memo_align, start, end, inner_index + 1u64, exec_bytes, exec_align)
@@ -667,9 +667,9 @@ public machine validate_and_compose_task_stack(
     let outcome: StackResult = match has_dup_frame_loop(frames, 0u64) {
         true -> stack_err(STACK_DUP_FRAME),
         _ -> {
-            let root_idx: u64 = find_frame_from(frames, 0u64, root_id);
-            match root_idx < frames.length && root_idx < visit_state.length && root_idx < memo_bytes.length && root_idx < memo_align.length && root_idx < ret_bytes.length
-                    && root_idx < ret_align.length {
+            let root_index: u64 = find_frame_from(frames, 0u64, root_id);
+            match root_index < frames.length && root_index < visit_state.length && root_index < memo_bytes.length && root_index < memo_align.length
+                    && root_index < ret_bytes.length && root_index < ret_align.length {
                 false -> stack_err(STACK_MISSING_ROOT),
                 _ -> {
                     let edge_rc: u8 = validate_all_edges_loop(frames, call_targets, 0u64);
@@ -677,7 +677,7 @@ public machine validate_and_compose_task_stack(
                         true -> stack_err(edge_rc),
                         _ -> {
                             clear_u8_slice(visit_state, frames.length, 0u64);
-                            visit_state[root_idx] = 1u8;
+                            visit_state[root_index] = 1u8;
                             reach_passes(frames, call_targets, visit_state, frames.length);
                             clear_u64_slice(memo_bytes, frames.length, 0u64);
                             clear_u64_slice(memo_align, frames.length, 0u64);
@@ -691,8 +691,8 @@ public machine validate_and_compose_task_stack(
                                             match all_reachable_loop(@visit_state[..], frames.length, 0u64) {
                                                 false -> stack_err(STACK_UNREACHABLE),
                                                 _ -> {
-                                                    let total_bytes: u64 = memo_bytes[root_idx];
-                                                    let total_align: u64 = memo_align[root_idx];
+                                                    let total_bytes: u64 = memo_bytes[root_index];
+                                                    let total_align: u64 = memo_align[root_index];
                                                     match !is_split {
                                                         true ->
                                                             StackResult {
@@ -705,7 +705,7 @@ public machine validate_and_compose_task_stack(
                                                                 exec_align: 1u64
                                                             },
                                                         _ ->
-                                                            match !frames[root_idx].may_suspend {
+                                                            match !frames[root_index].may_suspend {
                                                                 true -> {
                                                                     let hdr: AlignResult = align_up_checked(ctrl_bytes, ctrl_align);
                                                                     match !hdr.ok {
@@ -749,8 +749,8 @@ public machine validate_and_compose_task_stack(
                                                                                 code: STACK_OK,
                                                                                 total_bytes: total_bytes,
                                                                                 total_align: total_align,
-                                                                                retained_bytes: ret_bytes[root_idx],
-                                                                                retained_align: ret_align[root_idx],
+                                                                                retained_bytes: ret_bytes[root_index],
+                                                                                retained_align: ret_align[root_index],
                                                                                 exec_bytes: exec.peak,
                                                                                 exec_align: exec.align
                                                                             }
@@ -893,17 +893,17 @@ public machine validate_callback_placements(
 // Wired facade over `provider_cohorts::check_entry_execution_current`.
 public machine verify_cohort_entry_execution_current(
     current_psi: [u8; 32],
-    scope: |coh|::AdmittedInstalledInterruptScopeView,
-    entry: |coh|::AdmittedInstalledInterruptEntryView,
-    current_entries: @[|coh|::AdmittedInstalledInterruptEntryView],
-    current_scopes: @[|coh|::AdmittedInstalledInterruptScopeView]
+    scope: |cohort_model|::AdmittedInstalledInterruptScopeView,
+    entry: |cohort_model|::AdmittedInstalledInterruptEntryView,
+    current_entries: @[|cohort_model|::AdmittedInstalledInterruptEntryView],
+    current_scopes: @[|cohort_model|::AdmittedInstalledInterruptScopeView]
 ) -> u8 {
-    |coh|::check_entry_execution_current(current_psi, scope, entry, current_entries, current_scopes)
+    |cohort_model|::check_entry_execution_current(current_psi, scope, entry, current_entries, current_scopes)
 }
 
 // Wired facade over `provider_cohorts::dest_app_kind_valid`.
 public machine callback_destination_application_valid(
-    app: |plc|::PrivateCallbackDestinationApplication
+    app: |placements|::PrivateCallbackDestinationApplication
 ) -> bool8 {
-    |plc|::dest_app_kind_valid(app)
+    |placements|::dest_app_kind_valid(app)
 }

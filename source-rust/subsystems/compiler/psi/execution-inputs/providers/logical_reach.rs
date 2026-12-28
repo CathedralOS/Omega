@@ -545,7 +545,7 @@ struct DirectCloseContext<'a> {
 }
 
 fn try_direct_close_roots(
-    ctx: DirectCloseContext<'_>,
+    context: DirectCloseContext<'_>,
     entry_roots: &[MachineId],
     selected_requirements: &[BoundaryMachineId],
     sorted_selected_requirements: &[BoundaryMachineId],
@@ -558,7 +558,7 @@ fn try_direct_close_roots(
         analyses,
         target,
         machine_id_bound,
-    } = ctx;
+    } = context;
     if entry_roots.is_empty() {
         return None;
     }
@@ -1391,18 +1391,18 @@ fn sorted_subset_of<T: Ord>(previous: &[T], next: &[T]) -> bool {
     if previous[0] < next[0] || previous[previous.len() - 1] > next[next.len() - 1] {
         return false;
     }
-    let mut next_idx = 0usize;
-    for (prev_idx, item) in previous.iter().enumerate() {
-        if previous.len() - prev_idx > next.len() - next_idx {
+    let mut next_index = 0usize;
+    for (previous_index, item) in previous.iter().enumerate() {
+        if previous.len() - previous_index > next.len() - next_index {
             return false;
         }
-        while next_idx < next.len() && &next[next_idx] < item {
-            next_idx += 1;
+        while next_index < next.len() && &next[next_index] < item {
+            next_index += 1;
         }
-        if next.get(next_idx) != Some(item) {
+        if next.get(next_index) != Some(item) {
             return false;
         }
-        next_idx += 1;
+        next_index += 1;
     }
     true
 }
@@ -1711,18 +1711,26 @@ mod invoked_machine_set_tests {
         use super::{normalize_sorted_boundaries, sorted_contains_boundary};
         use semantic_vocabulary::BoundaryMachineId;
 
-        let b1 = BoundaryMachineId::new(1).unwrap();
-        let b2 = BoundaryMachineId::new(2).unwrap();
-        let b5 = BoundaryMachineId::new(5).unwrap();
-        let b9 = BoundaryMachineId::new(9).unwrap();
+        let boundary_machine_1 = BoundaryMachineId::new(1).unwrap();
+        let boundary_machine_2 = BoundaryMachineId::new(2).unwrap();
+        let boundary_machine_5 = BoundaryMachineId::new(5).unwrap();
+        let boundary_machine_9 = BoundaryMachineId::new(9).unwrap();
 
-        let unsorted = [b5, b1, b9, b1];
-        assert!(!sorted_contains_boundary(&unsorted, b1));
+        let unsorted = [
+            boundary_machine_5,
+            boundary_machine_1,
+            boundary_machine_9,
+            boundary_machine_1,
+        ];
+        assert!(!sorted_contains_boundary(&unsorted, boundary_machine_1));
         let normalized = normalize_sorted_boundaries(&unsorted);
-        assert_eq!(normalized.as_ref(), &[b1, b5, b9]);
-        assert!(sorted_contains_boundary(&normalized, b1));
-        assert!(sorted_contains_boundary(&normalized, b5));
-        assert!(sorted_contains_boundary(&normalized, b9));
-        assert!(!sorted_contains_boundary(&normalized, b2));
+        assert_eq!(
+            normalized.as_ref(),
+            &[boundary_machine_1, boundary_machine_5, boundary_machine_9]
+        );
+        assert!(sorted_contains_boundary(&normalized, boundary_machine_1));
+        assert!(sorted_contains_boundary(&normalized, boundary_machine_5));
+        assert!(sorted_contains_boundary(&normalized, boundary_machine_9));
+        assert!(!sorted_contains_boundary(&normalized, boundary_machine_2));
     }
 }

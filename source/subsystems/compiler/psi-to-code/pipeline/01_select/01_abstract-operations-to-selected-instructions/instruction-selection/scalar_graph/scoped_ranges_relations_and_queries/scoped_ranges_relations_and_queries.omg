@@ -240,19 +240,19 @@ public machine observe_checked_access_instruction(
         state: CheckedAccessState,
         observation: CheckedAccessObservation
     ) -> CheckedAccessResult {
-        let outcome: CheckedAccessResult = match state.has_active && observation.effect_input == state.effect_token && !observation.has_ownership {
-            false -> no_checked_access_decision(checked_access_empty()),
-            true ->
-                no_checked_access_decision(CheckedAccessState {
-                    has_active: true,
-                    index_value_id: state.index_value_id,
-                    length_value_id: state.length_value_id,
-                    effect_token: observation.effect_output,
-                    fact_identity: state.fact_identity,
-                    has_maximum_witness: state.has_maximum_witness,
-                    maximum_witness_value_id: state.maximum_witness_value_id
-                })
-        };
+        let outcome: CheckedAccessResult = match
+        state.has_active && observation.effect_input == state.effect_token && !observation.has_ownership {
+            false -> no_checked_access_decision(checked_access_empty()), true -> no_checked_access_decision(CheckedAccessState {
+                has_active: true,
+                index_value_id: state.index_value_id,
+                length_value_id: state.length_value_id,
+                effect_token: observation.effect_output,
+                fact_identity: state.fact_identity,
+                has_maximum_witness: state.has_maximum_witness,
+                maximum_witness_value_id: state.maximum_witness_value_id
+            })
+        }
+        ;
         outcome
     }
 
@@ -260,9 +260,9 @@ public machine observe_checked_access_instruction(
         state: CheckedAccessState,
         observation: CheckedAccessObservation
     ) -> CheckedAccessResult {
-        let outcome: CheckedAccessResult = match state.has_active && observation.effect_input == state.effect_token && !observation.has_ownership {
-            false -> no_checked_access_decision(checked_access_empty()),
-            true -> {
+        let outcome: CheckedAccessResult = match
+        state.has_active && observation.effect_input == state.effect_token && !observation.has_ownership {
+            false -> no_checked_access_decision(checked_access_empty()), true -> {
                 let witness_present: bool8 = match observation.has_result {
                     true -> true,
                     false -> state.has_maximum_witness
@@ -281,7 +281,8 @@ public machine observe_checked_access_instruction(
                     maximum_witness_value_id: witness_value_id
                 })
             }
-        };
+        }
+        ;
         outcome
     }
 
@@ -289,9 +290,9 @@ public machine observe_checked_access_instruction(
         state: CheckedAccessState,
         observation: CheckedAccessObservation
     ) -> CheckedAccessResult {
-        let outcome: CheckedAccessResult = match state.has_active && observation.effect_input == state.effect_token && !observation.has_ownership {
-            false -> no_checked_access_decision(checked_access_empty()),
-            true -> {
+        let outcome: CheckedAccessResult = match
+        state.has_active && observation.effect_input == state.effect_token && !observation.has_ownership {
+            false -> no_checked_access_decision(checked_access_empty()), true -> {
                 let updated: CheckedAccessState = CheckedAccessState {
                     has_active: true,
                     index_value_id: state.index_value_id,
@@ -320,7 +321,8 @@ public machine observe_checked_access_instruction(
                     }
                 }
             }
-        };
+        }
+        ;
         outcome
     }
 
@@ -1760,14 +1762,14 @@ public machine lookup_boolean_guard(
                             }
                         },
                     true -> {
-                        let mid: u64 = low_index + half_span;
-                        let entry: BooleanGuardRow = rows[mid];
+                        let midpoint: u64 = low_index + half_span;
+                        let entry: BooleanGuardRow = rows[midpoint];
                         match entry.operation_id == operation_id {
                             true -> BooleanGuardLookupResult { found: true, row: entry },
                             false ->
                                 match entry.operation_id < operation_id {
                                     true -> {
-                                        let next_low: u64 = mid + 1u64;
+                                        let next_low: u64 = midpoint + 1u64;
                                         let next_span: u64 = remaining_span - half_span - 1u64;
                                         match next_low <= row_count && next_span <= row_count - next_low && next_span < remaining_span {
                                             true -> bsearch_guard_row(rows, row_count, operation_id, next_low, next_span),
@@ -1918,8 +1920,8 @@ public machine analyze_boolean_guards(
                 match half_span < remaining_span && half_span < literal_count - low_index {
                     false -> LiteralLookupResult { found: false, invert: false, constant_operation_id: 0u32 },
                     true -> {
-                        let mid: u64 = low_index + half_span;
-                        let entry: BooleanLiteralEntry = literals[mid];
+                        let midpoint: u64 = low_index + half_span;
+                        let entry: BooleanLiteralEntry = literals[midpoint];
                         match entry.value_id == target_value_id {
                             true -> LiteralLookupResult {
                                     found: true,
@@ -1929,7 +1931,7 @@ public machine analyze_boolean_guards(
                             false ->
                                 match entry.value_id < target_value_id {
                                     true -> {
-                                        let next_low: u64 = mid + 1u64;
+                                        let next_low: u64 = midpoint + 1u64;
                                         let next_span: u64 = remaining_span - half_span - 1u64;
                                         match next_low <= literal_count && next_span <= literal_count - next_low && next_span < remaining_span {
                                             true -> bsearch_literal(literals, literal_count, target_value_id, next_low, next_span),
@@ -1951,13 +1953,13 @@ public machine analyze_boolean_guards(
         literal_count: u64,
         candidates: @[BooleanCompareCandidate],
         candidate_count: u64,
-        rows_out: @mutable [BooleanGuardRow],
+        rows_output: @mutable [BooleanGuardRow],
         candidate_index: u64,
         written_count: u64
     ) -> u64
         requires literal_count <= literals.length
         requires candidate_count <= candidates.length
-        requires candidate_count <= rows_out.length
+        requires candidate_count <= rows_output.length
         requires candidate_index <= candidate_count
         requires written_count <= candidate_index
         ensures result <= candidate_count
@@ -1970,29 +1972,38 @@ public machine analyze_boolean_guards(
                 let right_lookup: LiteralLookupResult = bsearch_literal(literals, literal_count, candidate.right_value_id, 0u64, literal_count);
                 match right_lookup.found {
                     true -> {
-                        rows_out[written_count] = BooleanGuardRow {
+                        rows_output[written_count] = BooleanGuardRow {
                             operation_id: candidate.operation_id,
                             operand_value_id: candidate.left_value_id,
                             constant_value_id: candidate.right_value_id,
                             invert: right_lookup.invert,
                             constant_operation_id: right_lookup.constant_operation_id
                         };
-                        resolve_candidates(literals, literal_count, candidates, candidate_count, rows_out, candidate_index + 1u64, written_count + 1u64)
+                        resolve_candidates(literals, literal_count, candidates, candidate_count, rows_output, candidate_index + 1u64, written_count + 1u64)
                     },
                     false -> {
                         let left_lookup: LiteralLookupResult = bsearch_literal(literals, literal_count, candidate.left_value_id, 0u64, literal_count);
                         match left_lookup.found {
                             true -> {
-                                rows_out[written_count] = BooleanGuardRow {
+                                rows_output[written_count] = BooleanGuardRow {
                                     operation_id: candidate.operation_id,
                                     operand_value_id: candidate.right_value_id,
                                     constant_value_id: candidate.left_value_id,
                                     invert: left_lookup.invert,
                                     constant_operation_id: left_lookup.constant_operation_id
                                 };
-                                resolve_candidates(literals, literal_count, candidates, candidate_count, rows_out, candidate_index + 1u64, written_count + 1u64)
+                                resolve_candidates(
+                                    literals,
+                                    literal_count,
+                                    candidates,
+                                    candidate_count,
+                                    rows_output,
+                                    candidate_index + 1u64,
+                                    written_count + 1u64
+                                )
                             },
-                            false -> resolve_candidates(literals, literal_count, candidates, candidate_count, rows_out, candidate_index + 1u64, written_count)
+                            false ->
+                                resolve_candidates(literals, literal_count, candidates, candidate_count, rows_output, candidate_index + 1u64, written_count)
                         }
                     }
                 }

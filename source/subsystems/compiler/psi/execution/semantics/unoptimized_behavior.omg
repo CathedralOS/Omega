@@ -72,35 +72,35 @@ machine classify_op_reach(
 
 machine capture_block_ops_step(
     block_id: u64,
-    ops: @[OperationReachRow],
+    operations: @[OperationReachRow],
     operation_index: u64,
     span_end: u64,
-    out: @mutable [UnoptimizedBehaviorOp],
+    output: @mutable [UnoptimizedBehaviorOp],
     out_count: u64
 ) -> u64
     requires operation_index <= span_end
-    requires span_end <= ops.length
-    requires out_count <= out.length
+    requires span_end <= operations.length
+    requires out_count <= output.length
     terminates by span_end - operation_index
 {
     let outcome: u64 = match operation_index == span_end {
         true -> out_count,
         false -> {
-            let operation_row: OperationReachRow = ops[operation_index];
+            let operation_row: OperationReachRow = operations[operation_index];
             let record_kind: u8 = classify_op_reach(operation_row);
             match record_kind == 0u8 {
-                true -> capture_block_ops_step(block_id, ops, operation_index + 1u64, span_end, out, out_count),
+                true -> capture_block_ops_step(block_id, operations, operation_index + 1u64, span_end, output, out_count),
                 false -> {
-                    match out_count < out.length {
+                    match out_count < output.length {
                         false -> out_count,
                         true -> {
-                            out[out_count] = UnoptimizedBehaviorOp {
+                            output[out_count] = UnoptimizedBehaviorOp {
                                 kind: record_kind,
                                 block_id: block_id,
                                 site_id: operation_row.operation_id,
                                 target_or_cause: operation_row.target_id
                             };
-                            capture_block_ops_step(block_id, ops, operation_index + 1u64, span_end, out, out_count + 1u64)
+                            capture_block_ops_step(block_id, operations, operation_index + 1u64, span_end, output, out_count + 1u64)
                         }
                     }
                 }
@@ -115,12 +115,12 @@ machine capture_cleanups_step(
     cleanups: @[CleanupActionRow],
     cleanup_index: u64,
     span_end: u64,
-    out: @mutable [UnoptimizedBehaviorOp],
+    output: @mutable [UnoptimizedBehaviorOp],
     out_count: u64
 ) -> u64
     requires cleanup_index <= span_end
     requires span_end <= cleanups.length
-    requires out_count <= out.length
+    requires out_count <= output.length
     terminates by span_end - cleanup_index
 {
     let outcome: u64 = match cleanup_index == span_end {
@@ -128,18 +128,18 @@ machine capture_cleanups_step(
         false -> {
             let action: CleanupActionRow = cleanups[cleanup_index];
             match action.is_invoke_owned {
-                false -> capture_cleanups_step(block_id, cleanups, cleanup_index + 1u64, span_end, out, out_count),
+                false -> capture_cleanups_step(block_id, cleanups, cleanup_index + 1u64, span_end, output, out_count),
                 true -> {
-                    match out_count < out.length {
+                    match out_count < output.length {
                         false -> out_count,
                         true -> {
-                            out[out_count] = UnoptimizedBehaviorOp {
+                            output[out_count] = UnoptimizedBehaviorOp {
                                 kind: BEHAVIOR_NOMINAL_CLEANUP,
                                 block_id: block_id,
                                 site_id: 0u64,
                                 target_or_cause: action.cleanup_machine
                             };
-                            capture_cleanups_step(block_id, cleanups, cleanup_index + 1u64, span_end, out, out_count + 1u64)
+                            capture_cleanups_step(block_id, cleanups, cleanup_index + 1u64, span_end, output, out_count + 1u64)
                         }
                     }
                 }
@@ -151,43 +151,43 @@ machine capture_cleanups_step(
 
 machine emit_terminator_reach(
     block: BlockBehaviorSummary,
-    out: @mutable [UnoptimizedBehaviorOp],
-    out_len: u64
+    output: @mutable [UnoptimizedBehaviorOp],
+    output_length: u64
 ) -> u64
-    requires out_len <= out.length
+    requires output_length <= output.length
 {
     let outcome: u64 = match block.term_reach_kind == REACH_MACHINE {
         true -> {
-            match out_len < out.length {
-                false -> out_len,
+            match output_length < output.length {
+                false -> output_length,
                 true -> {
-                    out[out_len] = UnoptimizedBehaviorOp {
+                    output[output_length] = UnoptimizedBehaviorOp {
                         kind: BEHAVIOR_INVOCATION,
                         block_id: block.block_id,
                         site_id: 0u64,
                         target_or_cause: block.term_reach_target
                     };
-                    out_len + 1u64
+                    output_length + 1u64
                 }
             }
         },
         false -> {
             match block.term_reach_kind == REACH_BOUNDARY {
                 true -> {
-                    match out_len < out.length {
-                        false -> out_len,
+                    match output_length < output.length {
+                        false -> output_length,
                         true -> {
-                            out[out_len] = UnoptimizedBehaviorOp {
+                            output[output_length] = UnoptimizedBehaviorOp {
                                 kind: BEHAVIOR_BOUNDARY_INVOCATION,
                                 block_id: block.block_id,
                                 site_id: 0u64,
                                 target_or_cause: block.term_reach_target
                             };
-                            out_len + 1u64
+                            output_length + 1u64
                         }
                     }
                 },
-                false -> out_len
+                false -> output_length
             }
         }
     };
@@ -196,24 +196,24 @@ machine emit_terminator_reach(
 
 machine emit_terminator_crash(
     block: BlockBehaviorSummary,
-    out: @mutable [UnoptimizedBehaviorOp],
-    out_len: u64
+    output: @mutable [UnoptimizedBehaviorOp],
+    output_length: u64
 ) -> u64
-    requires out_len <= out.length
+    requires output_length <= output.length
 {
     let outcome: u64 = match block.term_is_crash {
-        false -> out_len,
+        false -> output_length,
         true -> {
-            match out_len < out.length {
-                false -> out_len,
+            match output_length < output.length {
+                false -> output_length,
                 true -> {
-                    out[out_len] = UnoptimizedBehaviorOp {
+                    output[output_length] = UnoptimizedBehaviorOp {
                         kind: BEHAVIOR_CRASH,
                         block_id: block.block_id,
                         site_id: 0u64,
                         target_or_cause: block.term_crash_cause as u64
                     };
-                    out_len + 1u64
+                    output_length + 1u64
                 }
             }
         }
@@ -223,18 +223,18 @@ machine emit_terminator_crash(
 
 machine capture_block_ops_checked(
     block: BlockBehaviorSummary,
-    ops: @[OperationReachRow],
-    out: @mutable [UnoptimizedBehaviorOp],
-    out_len: u64
+    operations: @[OperationReachRow],
+    output: @mutable [UnoptimizedBehaviorOp],
+    output_length: u64
 ) -> u64
-    requires out_len <= out.length
+    requires output_length <= output.length
 {
-    let outcome: u64 = match block.ops_start <= ops.length {
-        false -> out_len,
+    let outcome: u64 = match block.ops_start <= operations.length {
+        false -> output_length,
         true -> {
-            match block.ops_len <= ops.length - block.ops_start {
-                false -> out_len,
-                true -> capture_block_ops_step(block.block_id, ops, block.ops_start, block.ops_start + block.ops_len, out, out_len)
+            match block.ops_len <= operations.length - block.ops_start {
+                false -> output_length,
+                true -> capture_block_ops_step(block.block_id, operations, block.ops_start, block.ops_start + block.ops_len, output, output_length)
             }
         }
     };
@@ -244,17 +244,17 @@ machine capture_block_ops_checked(
 machine capture_block_cleanups_checked(
     block: BlockBehaviorSummary,
     cleanups: @[CleanupActionRow],
-    out: @mutable [UnoptimizedBehaviorOp],
-    out_len: u64
+    output: @mutable [UnoptimizedBehaviorOp],
+    output_length: u64
 ) -> u64
-    requires out_len <= out.length
+    requires output_length <= output.length
 {
     let outcome: u64 = match block.cleanups_start <= cleanups.length {
-        false -> out_len,
+        false -> output_length,
         true -> {
             match block.cleanups_len <= cleanups.length - block.cleanups_start {
-                false -> out_len,
-                true -> capture_cleanups_step(block.block_id, cleanups, block.cleanups_start, block.cleanups_start + block.cleanups_len, out, out_len)
+                false -> output_length,
+                true -> capture_cleanups_step(block.block_id, cleanups, block.cleanups_start, block.cleanups_start + block.cleanups_len, output, output_length)
             }
         }
     };
@@ -265,37 +265,38 @@ machine capture_blocks_step(
     blocks: @[BlockBehaviorSummary],
     block_index: u64,
     blocks_count: u64,
-    ops: @[OperationReachRow],
+    operations: @[OperationReachRow],
     cleanups: @[CleanupActionRow],
-    out: @mutable [UnoptimizedBehaviorOp],
+    output: @mutable [UnoptimizedBehaviorOp],
     out_count: u64
 ) -> u64
     requires block_index <= blocks_count
     requires blocks_count <=
     blocks.length
-    requires out_count <= out.length
+    requires out_count <= output.length
     terminates by blocks_count - block_index
 {
     let outcome: u64 = match block_index == blocks_count {
         true -> out_count,
         false -> {
             let block_summary: BlockBehaviorSummary = blocks[block_index];
-            let after_ops_count: u64 = capture_block_ops_checked(block_summary, ops, out, out_count);
-            match after_ops_count <= out.length {
+            let after_ops_count: u64 = capture_block_ops_checked(block_summary, operations, output, out_count);
+            match after_ops_count <= output.length {
                 false -> out_count,
                 true -> {
-                    let after_reach_count: u64 = emit_terminator_reach(block_summary, out, after_ops_count);
-                    match after_reach_count <= out.length {
+                    let after_reach_count: u64 = emit_terminator_reach(block_summary, output, after_ops_count);
+                    match after_reach_count <= output.length {
                         false -> after_ops_count,
                         true -> {
-                            let after_crash_count: u64 = emit_terminator_crash(block_summary, out, after_reach_count);
-                            match after_crash_count <= out.length {
+                            let after_crash_count: u64 = emit_terminator_crash(block_summary, output, after_reach_count);
+                            match after_crash_count <= output.length {
                                 false -> after_reach_count,
                                 true -> {
-                                    let after_cleanups_count: u64 = capture_block_cleanups_checked(block_summary, cleanups, out, after_crash_count);
-                                    match after_cleanups_count <= out.length {
+                                    let after_cleanups_count: u64 = capture_block_cleanups_checked(block_summary, cleanups, output, after_crash_count);
+                                    match after_cleanups_count <= output.length {
                                         false -> after_crash_count,
-                                        true -> capture_blocks_step(blocks, block_index + 1u64, blocks_count, ops, cleanups, out, after_cleanups_count)
+                                        true ->
+                                            capture_blocks_step(blocks, block_index + 1u64, blocks_count, operations, cleanups, output, after_cleanups_count)
                                     }
                                 }
                             }
@@ -311,15 +312,15 @@ machine capture_blocks_step(
 // Mirrors `UnoptimizedMachineBehavior::capture`.
 public machine capture_unoptimized_behavior(
     blocks: @[BlockBehaviorSummary],
-    blocks_len: u64,
-    ops: @[OperationReachRow],
+    blocks_length: u64,
+    operations: @[OperationReachRow],
     cleanups: @[CleanupActionRow],
-    out: @mutable [UnoptimizedBehaviorOp]
+    output: @mutable [UnoptimizedBehaviorOp]
 ) -> u64
-    requires blocks_len <=
+    requires blocks_length <=
     blocks.length
 {
-    capture_blocks_step(blocks, 0u64, blocks_len, ops, cleanups, out, 0u64)
+    capture_blocks_step(blocks, 0u64, blocks_length, operations, cleanups, output, 0u64)
 }
 
 // --- Task activation storage & prepared entry validation ---

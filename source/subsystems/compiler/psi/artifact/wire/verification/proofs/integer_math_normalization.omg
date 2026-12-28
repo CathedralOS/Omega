@@ -16,11 +16,12 @@ machine same_value(
     mutable state: |wire|::WireReader = |wire|::WireReader { offset: 5 };
     mutable mask: |wire|::WireReader = |wire|::WireReader { offset: 5 };
     let value: |wire|::ReadU64Result = |wire|::read_id(@mutable state, scalar);
-    let ty: |places|::ReadScalarTypeResult = |places|::decode_scalar_type_wire(@mutable state, scalar);
+    let scalar_type_read: |places|::ReadScalarTypeResult = |places|::decode_scalar_type_wire(@mutable state, scalar);
     let source: |places|::ReadScalarTypeResult = |places|::decode_integer_type_wire(@mutable mask, math);
     let id: |wire|::ReadU64Result = |wire|::read_id(@mutable mask, math);
-    value.status == |codec|::CODEC_OK && ty.status == |codec|::CODEC_OK && source.status == |codec|::CODEC_OK && id.status == |codec|::CODEC_OK
-        && value.value == id.value && ty.value.tag == |places|::SCALAR_INTEGER && ty.value.sub_tag == source.value.sub_tag && ty.value.width_bits == source.value.width_bits
+    value.status == |codec|::CODEC_OK && scalar_type_read.status == |codec|::CODEC_OK && source.status == |codec|::CODEC_OK && id.status == |codec|::CODEC_OK
+        && value.value == id.value && scalar_type_read.value.tag == |places|::SCALAR_INTEGER && scalar_type_read.value.sub_tag == source.value.sub_tag
+        && scalar_type_read.value.width_bits == source.value.width_bits
 }
 
 machine same_literal(
@@ -29,7 +30,7 @@ machine same_literal(
 ) -> bool8 {
     mutable state: |wire|::WireReader = |wire|::WireReader { offset: 5 };
     mutable mask: |wire|::WireReader = |wire|::WireReader { offset: 5 };
-    let ty: |places|::ReadScalarTypeResult = |places|::decode_integer_type_wire(@mutable state, scalar);
+    let integer_type_read: |places|::ReadScalarTypeResult = |places|::decode_integer_type_wire(@mutable state, scalar);
     mutable literal: |integers|::IntegerValue;
     let status: u8 = |integers|::read_value(@mutable state, scalar, @mutable literal);
     let sign: |wire|::ReadBoolResult = |wire|::read_bool(@mutable mask, math);
@@ -37,7 +38,7 @@ machine same_literal(
     let high: |wire|::ReadU64Result = |wire|::read_u64(@mutable mask, math);
     let negative: bool8 = literal.sign_tag == 1 && (literal.high >> 63) != 0;
     let outcome: bool8 = match {
-        ty.status != |codec|::CODEC_OK || status != |codec|::CODEC_OK || sign.status != |codec|::CODEC_OK || low.status != |codec|::CODEC_OK || high.status != |codec|::CODEC_OK ->
+        integer_type_read.status != |codec|::CODEC_OK || status != |codec|::CODEC_OK || sign.status != |codec|::CODEC_OK || low.status != |codec|::CODEC_OK || high.status != |codec|::CODEC_OK ->
             false,
         negative -> {
             let borrow: u64 = match literal.low == 0 {
@@ -85,24 +86,24 @@ public machine matches_order(
     math: |prop|::Statement,
     allow_lowering: bool8
 ) -> bool8 {
-    let first_value: |prop|::Operands = first.operands;
-    let second_value: |prop|::Operands = last.operands;
+    let operands_2: |prop|::Operands = first.operands;
+    let operands_3: |prop|::Operands = last.operands;
     let mask: |prop|::Operands = math.operands;
     let outcome: bool8 = match {
-        first_value.carrier == 0 || first_value.carrier != second_value.carrier -> false,
-        first_value.left > first_value.right || first_value.right > bytes.length || second_value.right > last.end || last.end > bytes.length -> false,
+        operands_2.carrier == 0 || operands_2.carrier != operands_3.carrier -> false,
+        operands_2.left > operands_2.right || operands_2.right > bytes.length || operands_3.right > last.end || last.end > bytes.length -> false,
         mask.left > mask.right || mask.right > math.end || math.end > bytes.length -> false,
         _ -> {
             let left: @[u8] = @bytes[mask.left..mask.right];
             let right: @[u8] = @bytes[mask.right..math.end];
             match {
-                first_value.address && (!allow_lowering || left.length <= 4 || right.length <= 4 || (left[4] != 2 && right[4] != 2)) -> false,
+                operands_2.address && (!allow_lowering || left.length <= 4 || right.length <= 4 || (left[4] != 2 && right[4] != 2)) -> false,
                 _ ->
-                    endpoint_matches(@bytes[first_value.left..first_value.right], left, allow_lowering, first_value.address) && endpoint_matches(
-                        @bytes[second_value.right..last.end],
+                    endpoint_matches(@bytes[operands_2.left..operands_2.right], left, allow_lowering, operands_2.address) && endpoint_matches(
+                        @bytes[operands_3.right..last.end],
                         right,
                         allow_lowering,
-                        first_value.address
+                        operands_2.address
                     )
             }
         }

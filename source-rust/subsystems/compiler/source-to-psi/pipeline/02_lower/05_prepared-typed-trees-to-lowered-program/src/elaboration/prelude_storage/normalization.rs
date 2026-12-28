@@ -500,8 +500,8 @@ pub(super) fn normalize_boundary(
             &mut checked.source.semantic_declaration,
             &mut identity_texts,
         );
-        for param_type in &mut checked.source.parameter_types {
-            take_identity(identities, param_type, &mut identity_texts);
+        for parameter_type in &mut checked.source.parameter_types {
+            take_identity(identities, parameter_type, &mut identity_texts);
         }
         take_identity(
             identities,

@@ -1,10 +1,10 @@
-use network/network.omg as net;
+use network/network.omg;
 use network/readiness.omg as poll;
 use {omega}/language/core/authority/network_authority.omg as authority;
 
 public SocketPoll satisfies |poll|::Readiness {
     machine set_nonblocking(
-        socket: @mutable |net|::SocketHandle,
+        socket: @mutable |network|::SocketHandle,
         enabled: bool8
     ) -> bool8
         reaches |authority|::Network
@@ -22,7 +22,7 @@ public SocketPoll satisfies |poll|::Readiness {
     machine watch(
         slots: @mutable [|poll|::Slot],
         index: u64,
-        socket: @|net|::SocketHandle,
+        socket: @|network|::SocketHandle,
         read: bool8,
         write: bool8
     ) -> bool8
@@ -52,7 +52,7 @@ public SocketPoll satisfies |poll|::Readiness {
     machine wait(
         slots: @mutable [|poll|::Slot],
         timeout_ms: u32
-    ) -> |net|::TransferOutcome
+    ) -> |network|::TransferOutcome
         blocks?
         reaches |authority|::Network
     {

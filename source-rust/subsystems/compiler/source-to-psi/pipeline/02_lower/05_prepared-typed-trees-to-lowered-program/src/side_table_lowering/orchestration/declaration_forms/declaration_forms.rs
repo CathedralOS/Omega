@@ -208,9 +208,9 @@ pub(crate) fn publish_machine_declarations(
 }
 
 pub(in crate::side_table_lowering) fn scalar_identity(
-    ty: crate::body::ValueType,
+    value_type: crate::body::ValueType,
 ) -> Option<std::sync::Arc<str>> {
-    let crate::body::ValueType::Scalar(scalar, _) = ty else {
+    let crate::body::ValueType::Scalar(scalar, _) = value_type else {
         return None;
     };
     terminal_semantics::calls::owned_activation::scalar_identity(scalar).map(std::sync::Arc::from)

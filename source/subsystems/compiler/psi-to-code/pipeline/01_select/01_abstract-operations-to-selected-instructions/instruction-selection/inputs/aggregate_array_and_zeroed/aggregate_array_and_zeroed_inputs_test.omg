@@ -1,5 +1,5 @@
-use aggregate_array_and_zeroed_inputs.omg as az;
-use aggregate_result_input.omg as ari;
+use aggregate_array_and_zeroed_inputs.omg;
+use aggregate_result_input.omg;
 
 public trait AggregateArrayAndZeroedInputsTests {
     machine run()
@@ -15,11 +15,11 @@ public machine run_aggregate_array_and_zeroed_inputs_test<const Test: AggregateA
 }
 
 machine assert_true(
-    cond: bool8
+    condition: bool8
 )
     crashes? Trap
 {
-    transition cond {
+    transition condition {
         true -> {},
         false -> {
             crash Trap;
@@ -31,27 +31,27 @@ public machine test_scalar_and_structural_array_inputs()
     satisfies AggregateArrayAndZeroedInputsTests::run
     crashes? Trap
 {
-    assert_true(|az|::validate_scalar_array_storage(false, true, false, true));
-    assert_true(!|az|::validate_scalar_array_storage(true, true, false, true));
-    assert_true(!|az|::validate_scalar_array_storage(false, true, true, true));
+    assert_true(|aggregate_array_and_zeroed_inputs|::validate_scalar_array_storage(false, true, false, true));
+    assert_true(!|aggregate_array_and_zeroed_inputs|::validate_scalar_array_storage(true, true, false, true));
+    assert_true(!|aggregate_array_and_zeroed_inputs|::validate_scalar_array_storage(false, true, true, true));
 
     // Stride alignment: 12-byte element aligned to 8 -> stride 16.
-    assert_true(|az|::compute_aligned_stride(12u64, 8u64) == 16u64);
-    assert_true(|az|::compute_aligned_stride(16u64, 8u64) == 16u64);
+    assert_true(|aggregate_array_and_zeroed_inputs|::compute_aligned_stride(12u64, 8u64) == 16u64);
+    assert_true(|aggregate_array_and_zeroed_inputs|::compute_aligned_stride(16u64, 8u64) == 16u64);
 
-    let elem_args: [|az|::StructuralArrayElementSpec; 3] = [
-        |az|::StructuralArrayElementSpec {
-            access: |az|::ACCESS_OWNED,
+    let element_arguments: [|aggregate_array_and_zeroed_inputs|::StructuralArrayElementSpec; 3] = [
+        |aggregate_array_and_zeroed_inputs|::StructuralArrayElementSpec {
+            access: |aggregate_array_and_zeroed_inputs|::ACCESS_OWNED,
             place_id: 1u64,
             shape_matches: true
         },
-        |az|::StructuralArrayElementSpec {
-            access: |az|::ACCESS_OWNED,
+        |aggregate_array_and_zeroed_inputs|::StructuralArrayElementSpec {
+            access: |aggregate_array_and_zeroed_inputs|::ACCESS_OWNED,
             place_id: 2u64,
             shape_matches: true
         },
-        |az|::StructuralArrayElementSpec {
-            access: |az|::ACCESS_OWNED,
+        |aggregate_array_and_zeroed_inputs|::StructuralArrayElementSpec {
+            access: |aggregate_array_and_zeroed_inputs|::ACCESS_OWNED,
             place_id: 3u64,
             shape_matches: true
         }
@@ -59,8 +59,8 @@ public machine test_scalar_and_structural_array_inputs()
     mutable offsets: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
 
     // Fixed array [3; 12B align 8] -> offsets 0, 16, 32.
-    let fixed: |az|::StructuralArrayPlan = |az|::plan_structural_array_elements(
-        |az|::ARR_SHAPE_FIXED_ARRAY,
+    let fixed: |aggregate_array_and_zeroed_inputs|::StructuralArrayPlan = |aggregate_array_and_zeroed_inputs|::plan_structural_array_elements(
+        |aggregate_array_and_zeroed_inputs|::ARR_SHAPE_FIXED_ARRAY,
         3u64,
         0u64,
         0u64,
@@ -69,7 +69,7 @@ public machine test_scalar_and_structural_array_inputs()
         false,
         true,
         99u64,
-        @elem_args[..],
+        @element_arguments[..],
         @mutable offsets[..]
     );
     assert_true(fixed.valid);
@@ -79,8 +79,8 @@ public machine test_scalar_and_structural_array_inputs()
     assert_true(offsets[0u64] == 0u64 && offsets[1u64] == 16u64 && offsets[2u64] == 32u64);
 
     // Owned sequence with elements_offset=16, capacity=4 -> offsets 16, 32, 48, live_length=3.
-    let seq: |az|::StructuralArrayPlan = |az|::plan_structural_array_elements(
-        |az|::ARR_SHAPE_OWNED_SEQUENCE,
+    let seq: |aggregate_array_and_zeroed_inputs|::StructuralArrayPlan = |aggregate_array_and_zeroed_inputs|::plan_structural_array_elements(
+        |aggregate_array_and_zeroed_inputs|::ARR_SHAPE_OWNED_SEQUENCE,
         0u64,
         4u64,
         16u64,
@@ -89,7 +89,7 @@ public machine test_scalar_and_structural_array_inputs()
         false,
         true,
         99u64,
-        @elem_args[..],
+        @element_arguments[..],
         @mutable offsets[..]
     );
     assert_true(seq.valid);
@@ -98,8 +98,8 @@ public machine test_scalar_and_structural_array_inputs()
 
     // Aliasing result place (place_id == 2) rejected without mutating out_offsets.
     offsets[0u64] = 777u64;
-    let aliased: |az|::StructuralArrayPlan = |az|::plan_structural_array_elements(
-        |az|::ARR_SHAPE_FIXED_ARRAY,
+    let aliased: |aggregate_array_and_zeroed_inputs|::StructuralArrayPlan = |aggregate_array_and_zeroed_inputs|::plan_structural_array_elements(
+        |aggregate_array_and_zeroed_inputs|::ARR_SHAPE_FIXED_ARRAY,
         3u64,
         0u64,
         0u64,
@@ -108,7 +108,7 @@ public machine test_scalar_and_structural_array_inputs()
         false,
         true,
         2u64,
-        @elem_args[..],
+        @element_arguments[..],
         @mutable offsets[..]
     );
     assert_true(!aliased.valid && offsets[0u64] == 777u64);
@@ -118,11 +118,11 @@ public machine test_zeroed_structural_home_and_leaf_stores()
     satisfies AggregateArrayAndZeroedInputsTests::run
     crashes? Trap
 {
-    assert_true(|az|::validate_zeroed_home(false, true, false, true, true));
-    assert_true(!|az|::validate_zeroed_home(false, false, false, true, true));
+    assert_true(|aggregate_array_and_zeroed_inputs|::validate_zeroed_home(false, true, false, true, true));
+    assert_true(!|aggregate_array_and_zeroed_inputs|::validate_zeroed_home(false, false, false, true, true));
 
-    let l_rec: |az|::ZeroedLeafSpec = |az|::ZeroedLeafSpec {
-        kind: |az|::LEAF_RECORD_FIELD,
+    let l_rec: |aggregate_array_and_zeroed_inputs|::ZeroedLeafSpec = |aggregate_array_and_zeroed_inputs|::ZeroedLeafSpec {
+        kind: |aggregate_array_and_zeroed_inputs|::LEAF_RECORD_FIELD,
         base_offset: 0u64,
         field_offset: 0u64,
         width_bytes: 8u64,
@@ -135,8 +135,8 @@ public machine test_zeroed_structural_home_and_leaf_stores()
         byte_array_length: 0u64,
         tag_byte_size: 0u64
     };
-    let l_view: |az|::ZeroedLeafSpec = |az|::ZeroedLeafSpec {
-        kind: |az|::LEAF_EMPTY_BYTE_VIEW,
+    let l_view: |aggregate_array_and_zeroed_inputs|::ZeroedLeafSpec = |aggregate_array_and_zeroed_inputs|::ZeroedLeafSpec {
+        kind: |aggregate_array_and_zeroed_inputs|::LEAF_EMPTY_BYTE_VIEW,
         base_offset: 0u64,
         field_offset: 0u64,
         width_bytes: 0u64,
@@ -149,8 +149,8 @@ public machine test_zeroed_structural_home_and_leaf_stores()
         byte_array_length: 0u64,
         tag_byte_size: 0u64
     };
-    let l_bytes: |az|::ZeroedLeafSpec = |az|::ZeroedLeafSpec {
-        kind: |az|::LEAF_BYTE_ARRAY,
+    let l_bytes: |aggregate_array_and_zeroed_inputs|::ZeroedLeafSpec = |aggregate_array_and_zeroed_inputs|::ZeroedLeafSpec {
+        kind: |aggregate_array_and_zeroed_inputs|::LEAF_BYTE_ARRAY,
         base_offset: 24u64,
         field_offset: 0u64,
         width_bytes: 1u64,
@@ -163,8 +163,8 @@ public machine test_zeroed_structural_home_and_leaf_stores()
         byte_array_length: 3u64,
         tag_byte_size: 0u64
     };
-    let l_sum: |az|::ZeroedLeafSpec = |az|::ZeroedLeafSpec {
-        kind: |az|::LEAF_SUM_SELECTION,
+    let l_sum: |aggregate_array_and_zeroed_inputs|::ZeroedLeafSpec = |aggregate_array_and_zeroed_inputs|::ZeroedLeafSpec {
+        kind: |aggregate_array_and_zeroed_inputs|::LEAF_SUM_SELECTION,
         base_offset: 32u64,
         field_offset: 0u64,
         width_bytes: 0u64,
@@ -177,8 +177,8 @@ public machine test_zeroed_structural_home_and_leaf_stores()
         byte_array_length: 0u64,
         tag_byte_size: 3u64
     };
-    let l_skip: |az|::ZeroedLeafSpec = |az|::ZeroedLeafSpec {
-        kind: |az|::LEAF_EMPTY_SCALAR_ARRAY,
+    let l_skip: |aggregate_array_and_zeroed_inputs|::ZeroedLeafSpec = |aggregate_array_and_zeroed_inputs|::ZeroedLeafSpec {
+        kind: |aggregate_array_and_zeroed_inputs|::LEAF_EMPTY_SCALAR_ARRAY,
         base_offset: 0u64,
         field_offset: 0u64,
         width_bytes: 0u64,
@@ -191,21 +191,24 @@ public machine test_zeroed_structural_home_and_leaf_stores()
         byte_array_length: 0u64,
         tag_byte_size: 0u64
     };
-    let leaves: [|az|::ZeroedLeafSpec; 5] = [l_rec, l_view, l_bytes, l_sum, l_skip];
-    let third_value: |az|::ZeroedStoreOp = |az|::ZeroedStoreOp { byte_offset: 0u64, width_bytes: 0u64 };
-    mutable stores: [|az|::ZeroedStoreOp; 10] = [
-        third_value,
-        third_value,
-        third_value,
-        third_value,
-        third_value,
-        third_value,
-        third_value,
-        third_value,
-        third_value,
-        third_value
+    let leaves: [|aggregate_array_and_zeroed_inputs|::ZeroedLeafSpec; 5] = [l_rec, l_view, l_bytes, l_sum, l_skip];
+    let third_zeroed_store_operation: |aggregate_array_and_zeroed_inputs|::ZeroedStoreOp = |aggregate_array_and_zeroed_inputs|::ZeroedStoreOp {
+        byte_offset: 0u64,
+        width_bytes: 0u64
+    };
+    mutable stores: [|aggregate_array_and_zeroed_inputs|::ZeroedStoreOp; 10] = [
+        third_zeroed_store_operation,
+        third_zeroed_store_operation,
+        third_zeroed_store_operation,
+        third_zeroed_store_operation,
+        third_zeroed_store_operation,
+        third_zeroed_store_operation,
+        third_zeroed_store_operation,
+        third_zeroed_store_operation,
+        third_zeroed_store_operation,
+        third_zeroed_store_operation
     ];
-    let plan: |az|::ZeroedStorePlan = |az|::plan_zeroed_stores(@leaves[..], @mutable stores[..]);
+    let plan: |aggregate_array_and_zeroed_inputs|::ZeroedStorePlan = |aggregate_array_and_zeroed_inputs|::plan_zeroed_stores(@leaves[..], @mutable stores[..]);
     assert_true(plan.valid);
     // 1 (record) + 2 (empty byte view ptr+len) + 3 (rev byte array 26,25,24) + 2 (tag 3B = 2+1) = 8!
     assert_true(plan.store_count == 8u64);
@@ -219,19 +222,25 @@ public machine test_zeroed_structural_home_and_leaf_stores()
     assert_true(stores[7u64].byte_offset == 34u64 && stores[7u64].width_bytes == 1u64);
 
     // Typed empty view is rejected (needs layout owner).
-    let l_bad: [|az|::ZeroedLeafSpec; 1] = [|az|::ZeroedLeafSpec { kind: |az|::LEAF_EMPTY_TYPED_VIEW, base_offset: 0u64, field_offset: 0u64, width_bytes: 0u64, has_runtime_elements: false, has_pointer_slots: false, has_descriptor_offset: false, descriptor_offset: 0u64, length_offset: 0u64, case_selector: 0u64, byte_array_length: 0u64, tag_byte_size: 0u64, }];
-    let bad_plan: |az|::ZeroedStorePlan = |az|::plan_zeroed_stores(@l_bad[..], @mutable stores[..]);
+    let l_bad: [|aggregate_array_and_zeroed_inputs|::ZeroedLeafSpec; 1] = [|aggregate_array_and_zeroed_inputs|::ZeroedLeafSpec { kind: |aggregate_array_and_zeroed_inputs|::LEAF_EMPTY_TYPED_VIEW, base_offset: 0u64, field_offset: 0u64, width_bytes: 0u64, has_runtime_elements: false, has_pointer_slots: false, has_descriptor_offset: false, descriptor_offset: 0u64, length_offset: 0u64, case_selector: 0u64, byte_array_length: 0u64, tag_byte_size: 0u64, }];
+    let bad_plan: |aggregate_array_and_zeroed_inputs|::ZeroedStorePlan = |aggregate_array_and_zeroed_inputs|::plan_zeroed_stores(
+        @l_bad[..],
+        @mutable stores[..]
+    );
     assert_true(!bad_plan.valid && bad_plan.store_count == 0u64);
 
     // Insufficient out_stores capacity fails closed without mutating out_stores.
-    stores[0u64] = |az|::ZeroedStoreOp { byte_offset: 999u64, width_bytes: 4u64 };
-    let over_plan: |az|::ZeroedStorePlan = |az|::plan_zeroed_stores(@leaves[..], @mutable stores[..7u64]);
+    stores[0u64] = |aggregate_array_and_zeroed_inputs|::ZeroedStoreOp { byte_offset: 999u64, width_bytes: 4u64 };
+    let over_plan: |aggregate_array_and_zeroed_inputs|::ZeroedStorePlan = |aggregate_array_and_zeroed_inputs|::plan_zeroed_stores(
+        @leaves[..],
+        @mutable stores[..7u64]
+    );
     assert_true(!over_plan.valid && over_plan.store_count == 0u64 && stores[0u64].byte_offset == 999u64);
 
     // Unknown leaf kind fails closed without mutating out_stores.
-    let l_unk: [|az|::ZeroedLeafSpec; 2] = [
+    let l_unk: [|aggregate_array_and_zeroed_inputs|::ZeroedLeafSpec; 2] = [
         l_rec,
-        |az|::ZeroedLeafSpec {
+        |aggregate_array_and_zeroed_inputs|::ZeroedLeafSpec {
             kind: 99u64,
             base_offset: 0u64,
             field_offset: 0u64,
@@ -246,7 +255,10 @@ public machine test_zeroed_structural_home_and_leaf_stores()
             tag_byte_size: 0u64
         }
     ];
-    let unk_plan: |az|::ZeroedStorePlan = |az|::plan_zeroed_stores(@l_unk[..], @mutable stores[..]);
+    let unk_plan: |aggregate_array_and_zeroed_inputs|::ZeroedStorePlan = |aggregate_array_and_zeroed_inputs|::plan_zeroed_stores(
+        @l_unk[..],
+        @mutable stores[..]
+    );
     assert_true(!unk_plan.valid && unk_plan.store_count == 0u64 && stores[0u64].byte_offset == 999u64);
 }
 
@@ -255,22 +267,22 @@ public machine test_aggregate_result_placements_and_home_forwarding()
     crashes? Trap
 {
     // Direct 16B two-register integer aggregate.
-    let shape16: |ari|::PlacementShape = |ari|::PlacementShape {
-        value_class: |ari|::CLASS_INTEGER,
+    let shape16: |aggregate_result_input|::PlacementShape = |aggregate_result_input|::PlacementShape {
+        value_class: |aggregate_result_input|::CLASS_INTEGER,
         byte_size: 16u64,
         alignment: 8u64
     };
-    let two_regs: [|ari|::PlacementLocation; 2] = [
-        |ari|::PlacementLocation {
-            kind: |ari|::LOC_REGISTER,
+    let two_registers: [|aggregate_result_input|::PlacementLocation; 2] = [
+        |aggregate_result_input|::PlacementLocation {
+            kind: |aggregate_result_input|::LOC_REGISTER,
             value_byte_offset: 0u64,
             byte_size: 8u64,
             stack_byte_offset: 0u64,
             alignment: 8u64,
             has_copy_stack_offset: false
         },
-        |ari|::PlacementLocation {
-            kind: |ari|::LOC_REGISTER,
+        |aggregate_result_input|::PlacementLocation {
+            kind: |aggregate_result_input|::LOC_REGISTER,
             value_byte_offset: 8u64,
             byte_size: 8u64,
             stack_byte_offset: 0u64,
@@ -278,48 +290,48 @@ public machine test_aggregate_result_placements_and_home_forwarding()
             has_copy_stack_offset: false
         }
     ];
-    mutable place_scratch: [|ari|::PlacementLocation; 4];
-    assert_true(|ari|::direct_fragments(shape16, @two_regs[..]));
-    assert_true(|ari|::inline_argument_fragments(shape16, @two_regs[..]));
-    assert_true(|ari|::owned_argument_placement_with_scratch(shape16, @two_regs[..], @mutable place_scratch[..]));
+    mutable place_scratch: [|aggregate_result_input|::PlacementLocation; 4];
+    assert_true(|aggregate_result_input|::direct_fragments(shape16, @two_registers[..]));
+    assert_true(|aggregate_result_input|::inline_argument_fragments(shape16, @two_registers[..]));
+    assert_true(|aggregate_result_input|::owned_argument_placement_with_scratch(shape16, @two_registers[..], @mutable place_scratch[..]));
 
     // Vector128 single 16B register placement.
-    let shape_vec: |ari|::PlacementShape = |ari|::PlacementShape {
-        value_class: |ari|::CLASS_VECTOR128,
+    let shape_vec: |aggregate_result_input|::PlacementShape = |aggregate_result_input|::PlacementShape {
+        value_class: |aggregate_result_input|::CLASS_VECTOR128,
         byte_size: 16u64,
         alignment: 16u64
     };
-    let vec_reg: [|ari|::PlacementLocation; 1] = [|ari|::PlacementLocation { kind: |ari|::LOC_REGISTER, value_byte_offset: 0u64, byte_size: 16u64, stack_byte_offset: 0u64, alignment: 16u64, has_copy_stack_offset: false }];
-    assert_true(|ari|::direct_fragments(shape_vec, @vec_reg[..]));
+    let vec_register: [|aggregate_result_input|::PlacementLocation; 1] = [|aggregate_result_input|::PlacementLocation { kind: |aggregate_result_input|::LOC_REGISTER, value_byte_offset: 0u64, byte_size: 16u64, stack_byte_offset: 0u64, alignment: 16u64, has_copy_stack_offset: false }];
+    assert_true(|aggregate_result_input|::direct_fragments(shape_vec, @vec_register[..]));
 
     // Indirect 32B argument (align 16, copy stack offset 32).
-    let shape32: |ari|::PlacementShape = |ari|::PlacementShape {
-        value_class: |ari|::CLASS_INTEGER,
+    let shape32: |aggregate_result_input|::PlacementShape = |aggregate_result_input|::PlacementShape {
+        value_class: |aggregate_result_input|::CLASS_INTEGER,
         byte_size: 32u64,
         alignment: 16u64
     };
-    let ind_ok_loc: [|ari|::PlacementLocation; 1] = [|ari|::PlacementLocation { kind: |ari|::LOC_INDIRECT, value_byte_offset: 0u64, byte_size: 32u64, stack_byte_offset: 32u64, alignment: 16u64, has_copy_stack_offset: true }];
-    let ind_match: |ari|::IndirectArgumentMatch = |ari|::indirect_argument(shape32, @ind_ok_loc[..]);
+    let ind_ok_location: [|aggregate_result_input|::PlacementLocation; 1] = [|aggregate_result_input|::PlacementLocation { kind: |aggregate_result_input|::LOC_INDIRECT, value_byte_offset: 0u64, byte_size: 32u64, stack_byte_offset: 32u64, alignment: 16u64, has_copy_stack_offset: true }];
+    let ind_match: |aggregate_result_input|::IndirectArgumentMatch = |aggregate_result_input|::indirect_argument(shape32, @ind_ok_location[..]);
     assert_true(ind_match.matched && ind_match.copy_stack_byte_offset == 32u64);
-    assert_true(|ari|::owned_argument_placement_with_scratch(shape32, @ind_ok_loc[..], @mutable place_scratch[..]));
+    assert_true(|aggregate_result_input|::owned_argument_placement_with_scratch(shape32, @ind_ok_location[..], @mutable place_scratch[..]));
 
     // Unknown value_class fails closed.
-    let shape_unk: |ari|::PlacementShape = |ari|::PlacementShape { value_class: 99u8, byte_size: 32u64, alignment: 16u64 };
-    assert_true(!|ari|::indirect_argument(shape_unk, @ind_ok_loc[..]).matched);
-    assert_true(!|ari|::owned_argument_placement_with_scratch(shape_unk, @ind_ok_loc[..], @mutable place_scratch[..]));
+    let shape_unk: |aggregate_result_input|::PlacementShape = |aggregate_result_input|::PlacementShape { value_class: 99u8, byte_size: 32u64, alignment: 16u64 };
+    assert_true(!|aggregate_result_input|::indirect_argument(shape_unk, @ind_ok_location[..]).matched);
+    assert_true(!|aggregate_result_input|::owned_argument_placement_with_scratch(shape_unk, @ind_ok_location[..], @mutable place_scratch[..]));
 
     // Out-of-order mixed Register + Stack fragments tiling 16B cleanly.
-    let mixed_ooo: [|ari|::PlacementLocation; 2] = [
-        |ari|::PlacementLocation {
-            kind: |ari|::LOC_STACK,
+    let mixed_ooo: [|aggregate_result_input|::PlacementLocation; 2] = [
+        |aggregate_result_input|::PlacementLocation {
+            kind: |aggregate_result_input|::LOC_STACK,
             value_byte_offset: 8u64,
             byte_size: 8u64,
             stack_byte_offset: 16u64,
             alignment: 8u64,
             has_copy_stack_offset: false
         },
-        |ari|::PlacementLocation {
-            kind: |ari|::LOC_REGISTER,
+        |aggregate_result_input|::PlacementLocation {
+            kind: |aggregate_result_input|::LOC_REGISTER,
             value_byte_offset: 0u64,
             byte_size: 8u64,
             stack_byte_offset: 0u64,
@@ -327,53 +339,53 @@ public machine test_aggregate_result_placements_and_home_forwarding()
             has_copy_stack_offset: false
         }
     ];
-    assert_true(|ari|::owned_argument_placement_with_scratch(shape16, @mixed_ooo[..], @mutable place_scratch[..]));
-    assert_true(!|ari|::direct_fragments(shape16, @mixed_ooo[..]));
+    assert_true(|aggregate_result_input|::owned_argument_placement_with_scratch(shape16, @mixed_ooo[..], @mutable place_scratch[..]));
+    assert_true(!|aggregate_result_input|::direct_fragments(shape16, @mixed_ooo[..]));
 
     // Owned register-to-register forwarding does not require a home, whereas
     // Vector128-to-Integer class mismatch DOES require a home.
-    assert_true(!|ari|::argument_transport_requires_home(true, true, 0u64, 16u64, shape16, @two_regs[..], shape16, @two_regs[..]));
-    assert_true(|ari|::argument_transport_requires_home(true, true, 0u64, 16u64, shape_vec, @vec_reg[..], shape16, @two_regs[..]));
+    assert_true(!|aggregate_result_input|::argument_transport_requires_home(true, true, 0u64, 16u64, shape16, @two_registers[..], shape16, @two_registers[..]));
+    assert_true(|aggregate_result_input|::argument_transport_requires_home(true, true, 0u64, 16u64, shape_vec, @vec_register[..], shape16, @two_registers[..]));
     // Non-owned access always requires a home.
-    assert_true(|ari|::argument_transport_requires_home(false, true, 0u64, 16u64, shape16, @two_regs[..], shape16, @two_regs[..]));
+    assert_true(|aggregate_result_input|::argument_transport_requires_home(false, true, 0u64, 16u64, shape16, @two_registers[..], shape16, @two_registers[..]));
 }
 
 public machine test_wired_all_aggregate_array_and_zeroed_entrypoints()
     satisfies AggregateArrayAndZeroedInputsTests::run
     crashes? Trap
 {
-    assert_true(|az|::compute_aligned_stride(9u64, 8u64) == 16u64);
-    mutable shape: |ari|::PlacementShape;
-    let no_locs: [|ari|::PlacementLocation; 0] = [];
-    let ind: |ari|::IndirectArgumentMatch = |ari|::indirect_argument(shape, @no_locs[..]);
+    assert_true(|aggregate_array_and_zeroed_inputs|::compute_aligned_stride(9u64, 8u64) == 16u64);
+    mutable shape: |aggregate_result_input|::PlacementShape;
+    let no_locations: [|aggregate_result_input|::PlacementLocation; 0] = [];
+    let ind: |aggregate_result_input|::IndirectArgumentMatch = |aggregate_result_input|::indirect_argument(shape, @no_locations[..]);
     assert_true(!ind.matched);
 }
 
 machine fill_128_stack_locs(
-    locs: @mutable [|ari|::PlacementLocation],
-    loc_index: u64,
+    locations: @mutable [|aggregate_result_input|::PlacementLocation],
+    location_index: u64,
     reversed: bool8
 )
-    requires locs.length == 128u64 && loc_index <= 128u64
-    terminates by 128u64 - loc_index
+    requires locations.length == 128u64 && location_index <= 128u64
+    terminates by 128u64 - location_index
 {
-    match loc_index < 128u64 {
+    match location_index < 128u64 {
         false -> {},
         true -> {
             let slot: u64 = match reversed {
-                true -> 127u64 - loc_index,
-                false -> loc_index
+                true -> 127u64 - location_index,
+                false -> location_index
             };
-            let byte_off: u64 = slot * 8u64;
-            locs[loc_index] = |ari|::PlacementLocation {
-                kind: |ari|::LOC_STACK,
-                value_byte_offset: byte_off,
+            let byte_offset: u64 = slot * 8u64;
+            locations[location_index] = |aggregate_result_input|::PlacementLocation {
+                kind: |aggregate_result_input|::LOC_STACK,
+                value_byte_offset: byte_offset,
                 byte_size: 8u64,
-                stack_byte_offset: byte_off,
+                stack_byte_offset: byte_offset,
                 alignment: 8u64,
                 has_copy_stack_offset: false
             };
-            fill_128_stack_locs(locs, loc_index + 1u64, reversed)
+            fill_128_stack_locs(locations, location_index + 1u64, reversed)
         }
     };
 }
@@ -382,20 +394,20 @@ public machine test_owned_argument_placement_above_64_locations_fast_and_sorted(
     satisfies AggregateArrayAndZeroedInputsTests::run
     crashes? Trap
 {
-    let shape1024: |ari|::PlacementShape = |ari|::PlacementShape {
-        value_class: |ari|::CLASS_INTEGER,
+    let shape1024: |aggregate_result_input|::PlacementShape = |aggregate_result_input|::PlacementShape {
+        value_class: |aggregate_result_input|::CLASS_INTEGER,
         byte_size: 1024u64,
         alignment: 8u64
     };
-    mutable ordered_locs: [|ari|::PlacementLocation; 128];
-    mutable reversed_locs: [|ari|::PlacementLocation; 128];
-    mutable scratch: [|ari|::PlacementLocation; 128];
-    fill_128_stack_locs(@mutable ordered_locs[..], 0u64, false);
-    fill_128_stack_locs(@mutable reversed_locs[..], 0u64, true);
+    mutable ordered_locations: [|aggregate_result_input|::PlacementLocation; 128];
+    mutable reversed_locations: [|aggregate_result_input|::PlacementLocation; 128];
+    mutable scratch: [|aggregate_result_input|::PlacementLocation; 128];
+    fill_128_stack_locs(@mutable ordered_locations[..], 0u64, false);
+    fill_128_stack_locs(@mutable reversed_locations[..], 0u64, true);
 
     // Poison scratch[0] to confirm the O(N) contiguous fast path does not touch scratch.
-    scratch[0u64] = |ari|::PlacementLocation {
-        kind: |ari|::LOC_STACK,
+    scratch[0u64] = |aggregate_result_input|::PlacementLocation {
+        kind: |aggregate_result_input|::LOC_STACK,
         value_byte_offset: 777u64,
         byte_size: 8u64,
         stack_byte_offset: 0u64,
@@ -404,18 +416,18 @@ public machine test_owned_argument_placement_above_64_locations_fast_and_sorted(
     };
 
     // Positive twin 1: 128 in-order locations (> legacy 64 cap) via O(N) fast path.
-    assert_true(|ari|::owned_argument_placement_with_scratch(shape1024, @ordered_locs[..], @mutable scratch[..]));
+    assert_true(|aggregate_result_input|::owned_argument_placement_with_scratch(shape1024, @ordered_locations[..], @mutable scratch[..]));
     assert_true(scratch[0u64].value_byte_offset == 777u64);
 
     // Positive twin 2: 128 reverse-ordered locations via O(N log N) heapsort fallback.
-    assert_true(|ari|::owned_argument_placement_with_scratch(shape1024, @reversed_locs[..], @mutable scratch[..]));
+    assert_true(|aggregate_result_input|::owned_argument_placement_with_scratch(shape1024, @reversed_locations[..], @mutable scratch[..]));
     assert_true(scratch[0u64].value_byte_offset == 0u64);
 
     // Negative twin 1: duplicate/gap in reversed tiling fails closed.
-    reversed_locs[0u64].value_byte_offset = 0u64;
-    assert_true(!|ari|::owned_argument_placement_with_scratch(shape1024, @reversed_locs[..], @mutable scratch[..]));
+    reversed_locations[0u64].value_byte_offset = 0u64;
+    assert_true(!|aggregate_result_input|::owned_argument_placement_with_scratch(shape1024, @reversed_locations[..], @mutable scratch[..]));
 
     // Negative twin 2: misaligned stack offset in ordered slice fails closed in the O(N) prelude.
-    ordered_locs[64u64].stack_byte_offset = 515u64;
-    assert_true(!|ari|::owned_argument_placement_with_scratch(shape1024, @ordered_locs[..], @mutable scratch[..]));
+    ordered_locations[64u64].stack_byte_offset = 515u64;
+    assert_true(!|aggregate_result_input|::owned_argument_placement_with_scratch(shape1024, @ordered_locations[..], @mutable scratch[..]));
 }

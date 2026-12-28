@@ -6,28 +6,28 @@
 // - `provenance.omg`: storage provenance lookup helpers.
 // - `reaching_test.omg`: Psi + native verification suite.
 
-use lattice_and_solver.omg as lat;
+use lattice_and_solver.omg;
 use provenance.omg as prov;
 
 public machine reaching_reached_merge(
-    left: |lat|::Reached,
-    right: |lat|::Reached
-) -> |lat|::Reached {
-    |lat|::reached_merge(left, right)
+    left: |lattice_and_solver|::Reached,
+    right: |lattice_and_solver|::Reached
+) -> |lattice_and_solver|::Reached {
+    |lattice_and_solver|::reached_merge(left, right)
 }
 
 public machine reaching_boundary_merge(
-    left: |lat|::BoundaryDepth,
-    right: |lat|::BoundaryDepth
-) -> |lat|::BoundaryDepth {
-    |lat|::boundary_merge(left, right)
+    left: |lattice_and_solver|::BoundaryDepth,
+    right: |lattice_and_solver|::BoundaryDepth
+) -> |lattice_and_solver|::BoundaryDepth {
+    |lattice_and_solver|::boundary_merge(left, right)
 }
 
 public machine reaching_named_case_lookup(
     names: @[|prov|::CaseNameEntry],
     place_id: u64,
     after_op: u64
-) -> |lat|::Reached {
+) -> |lattice_and_solver|::Reached {
     |prov|::named_case_lookup(names, place_id, after_op)
 }
 

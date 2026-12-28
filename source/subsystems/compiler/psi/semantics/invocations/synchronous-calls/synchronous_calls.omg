@@ -112,9 +112,9 @@ machine popcount64(
 ) -> u64
     ensures result <= 64u64
 {
-    let lo: u64 = popcount16(mask & 65535u64) + popcount16((mask >> 16u64) & 65535u64);
-    let hi: u64 = popcount16((mask >> 32u64) & 65535u64) + popcount16((mask >> 48u64) & 65535u64);
-    lo + hi
+    let low_word_popcount: u64 = popcount16(mask & 65535u64) + popcount16((mask >> 16u64) & 65535u64);
+    let high_word_popcount: u64 = popcount16((mask >> 32u64) & 65535u64) + popcount16((mask >> 48u64) & 65535u64);
+    low_word_popcount + high_word_popcount
 }
 
 machine bsearch_u64(
@@ -376,24 +376,24 @@ machine closure_dfs(
     visited_m: @mutable [bool8],
     visited_b: @mutable [bool8],
     out_machines: @mutable [u64],
-    out_m_len: u64,
+    output_machine_count: u64,
     out_boundaries: @mutable [u64],
-    out_b_len: u64,
+    output_boundary_count: u64,
     pending: @mutable [CallableRef],
-    pending_len: u64,
+    pending_length: u64,
     unvisited: u64
 ) -> ClosureResult
-    requires pending.length <= 1000000u64, pending_len <= pending.length, unvisited <= 2000000u64
-    terminates by 1000001u64 * unvisited + pending_len
+    requires pending.length <= 1000000u64, pending_length <= pending.length, unvisited <= 2000000u64
+    terminates by 1000001u64 * unvisited + pending_length
 {
-    let outcome: ClosureResult = match pending_len == 0u64 {
+    let outcome: ClosureResult = match pending_length == 0u64 {
         true -> ClosureResult {
                 status: REACH_OK,
-                machines_len: out_m_len,
-                boundaries_len: out_b_len
+                machines_len: output_machine_count,
+                boundaries_len: output_boundary_count
             },
         false -> {
-            let top: u64 = pending_len - 1u64;
+            let top: u64 = pending_length - 1u64;
             let item: CallableRef = pending[top];
             match item.kind == CALLABLE_BOUNDARY {
                 true -> {
@@ -401,8 +401,8 @@ machine closure_dfs(
                     match b_hit.found && b_hit.value < visited_b.length {
                         false -> ClosureResult {
                                 status: REACH_ABSENT_NODE,
-                                machines_len: out_m_len,
-                                boundaries_len: out_b_len
+                                machines_len: output_machine_count,
+                                boundaries_len: output_boundary_count
                             },
                         true ->
                             match visited_b[b_hit.value] {
@@ -417,34 +417,36 @@ machine closure_dfs(
                                         visited_m,
                                         visited_b,
                                         out_machines,
-                                        out_m_len,
+                                        output_machine_count,
                                         out_boundaries,
-                                        out_b_len,
+                                        output_boundary_count,
                                         pending,
                                         top,
                                         unvisited
                                     ),
                                 false ->
                                     match unvisited == 0u64 {
-                                        true -> ClosureResult {
+                                        true ->
+                                            ClosureResult {
                                                 status: REACH_UNRESOLVED_OR_CYCLIC,
-                                                machines_len: out_m_len,
-                                                boundaries_len: out_b_len
+                                                machines_len: output_machine_count,
+                                                boundaries_len: output_boundary_count
                                             },
                                         false ->
-                                            match out_b_len < out_boundaries.length {
-                                                false -> ClosureResult {
+                                            match output_boundary_count < out_boundaries.length {
+                                                false ->
+                                                    ClosureResult {
                                                         status: REACH_CAPACITY_OR_INVALID,
-                                                        machines_len: out_m_len,
-                                                        boundaries_len: out_b_len
+                                                        machines_len: output_machine_count,
+                                                        boundaries_len: output_boundary_count
                                                     },
                                                 true -> {
                                                     visited_b[b_hit.value] = true;
-                                                    out_boundaries[out_b_len] = b_hit.value;
-                                                    let next_b_len: u64 = out_b_len + 1u64;
+                                                    out_boundaries[output_boundary_count] = b_hit.value;
+                                                    let next_boundary_count: u64 = output_boundary_count + 1u64;
                                                     let stopped: bool8 = bsearch_u64(install_reqs, item.id, 0u64, install_reqs.length);
                                                     let callee: LookupU64 = lookup_boundary_callee(step_workers, bindings, item.id);
-                                                    let next_p_len: u64 = match !stopped && callee.found {
+                                                    let next_pending_length: u64 = match !stopped && callee.found {
                                                         true -> {
                                                             pending[top] = CallableRef { kind: CALLABLE_MACHINE, id: callee.value };
                                                             top + 1u64
@@ -461,11 +463,11 @@ machine closure_dfs(
                                                         visited_m,
                                                         visited_b,
                                                         out_machines,
-                                                        out_m_len,
+                                                        output_machine_count,
                                                         out_boundaries,
-                                                        next_b_len,
+                                                        next_boundary_count,
                                                         pending,
-                                                        next_p_len,
+                                                        next_pending_length,
                                                         unvisited - 1u64
                                                     )
                                                 }
@@ -478,16 +480,16 @@ machine closure_dfs(
                     match item.kind == CALLABLE_MACHINE {
                         false -> ClosureResult {
                                 status: REACH_CAPACITY_OR_INVALID,
-                                machines_len: out_m_len,
-                                boundaries_len: out_b_len
+                                machines_len: output_machine_count,
+                                boundaries_len: output_boundary_count
                             },
                         true -> {
                             let m_hit: LookupU64 = find_machine(machines, item.id);
                             match m_hit.found && m_hit.value < visited_m.length && m_hit.value < machines.length {
                                 false -> ClosureResult {
                                         status: REACH_ABSENT_NODE,
-                                        machines_len: out_m_len,
-                                        boundaries_len: out_b_len
+                                        machines_len: output_machine_count,
+                                        boundaries_len: output_boundary_count
                                     },
                                 true ->
                                     match visited_m[m_hit.value] {
@@ -502,32 +504,33 @@ machine closure_dfs(
                                                 visited_m,
                                                 visited_b,
                                                 out_machines,
-                                                out_m_len,
+                                                output_machine_count,
                                                 out_boundaries,
-                                                out_b_len,
+                                                output_boundary_count,
                                                 pending,
                                                 top,
                                                 unvisited
                                             ),
                                         false ->
                                             match unvisited == 0u64 {
-                                                true -> ClosureResult {
+                                                true ->
+                                                    ClosureResult {
                                                         status: REACH_UNRESOLVED_OR_CYCLIC,
-                                                        machines_len: out_m_len,
-                                                        boundaries_len: out_b_len
+                                                        machines_len: output_machine_count,
+                                                        boundaries_len: output_boundary_count
                                                     },
                                                 false ->
-                                                    match out_m_len < out_machines.length {
+                                                    match output_machine_count < out_machines.length {
                                                         false ->
                                                             ClosureResult {
                                                                 status: REACH_CAPACITY_OR_INVALID,
-                                                                machines_len: out_m_len,
-                                                                boundaries_len: out_b_len
+                                                                machines_len: output_machine_count,
+                                                                boundaries_len: output_boundary_count
                                                             },
                                                         true -> {
                                                             visited_m[m_hit.value] = true;
-                                                            out_machines[out_m_len] = m_hit.value;
-                                                            let next_m_len: u64 = out_m_len + 1u64;
+                                                            out_machines[output_machine_count] = m_hit.value;
+                                                            let next_machine_count: u64 = output_machine_count + 1u64;
                                                             let mrow: MachineRow = machines[m_hit.value];
                                                             let pushed: PushEdgesResult = push_machine_edges_loop(
                                                                 edges,
@@ -538,7 +541,7 @@ machine closure_dfs(
                                                                 0u64
                                                             );
                                                             let next_unvisited: u64 = unvisited - 1u64;
-                                                            match pushed.ok && pushed.pending_len <= pending.length && 1000001u64 * next_unvisited + pushed.pending_len < 1000001u64 * unvisited + pending_len {
+                                                            match pushed.ok && pushed.pending_len <= pending.length && 1000001u64 * next_unvisited + pushed.pending_len < 1000001u64 * unvisited + pending_length {
                                                                 true ->
                                                                     closure_dfs(
                                                                         machines,
@@ -550,9 +553,9 @@ machine closure_dfs(
                                                                         visited_m,
                                                                         visited_b,
                                                                         out_machines,
-                                                                        next_m_len,
+                                                                        next_machine_count,
                                                                         out_boundaries,
-                                                                        out_b_len,
+                                                                        output_boundary_count,
                                                                         pending,
                                                                         pushed.pending_len,
                                                                         next_unvisited
@@ -563,8 +566,8 @@ machine closure_dfs(
                                                                             false -> REACH_CAPACITY_OR_INVALID,
                                                                             true -> REACH_UNRESOLVED_OR_CYCLIC
                                                                         },
-                                                                        machines_len: next_m_len,
-                                                                        boundaries_len: out_b_len
+                                                                        machines_len: next_machine_count,
+                                                                        boundaries_len: output_boundary_count
                                                                     }
                                                             }
                                                         }
@@ -629,29 +632,29 @@ public machine collect_synchronous_closure(
 
 machine collect_instr_services_loop(
     services: @[ServiceRow],
-    instr_services: @[u64],
+    instruction_services: @[u64],
     start: u64,
     byte_length: u64,
     offset: u64,
-    acc_mask: u64
+    accumulator_mask: u64
 ) -> LookupU64
     requires offset <= byte_length
     terminates by byte_length - offset
 {
     let outcome: LookupU64 = match offset < byte_length {
-        false -> LookupU64 { found: true, value: acc_mask },
+        false -> LookupU64 { found: true, value: accumulator_mask },
         true ->
-            match start <= instr_services.length && offset < instr_services.length - start {
+            match start <= instruction_services.length && offset < instruction_services.length - start {
                 false -> LookupU64 { found: false, value: 0u64 },
                 true -> {
                     let index: u64 = start + offset;
-                    let sid: u64 = instr_services[index];
+                    let sid: u64 = instruction_services[index];
                     let s_hit: LookupU64 = find_service_loop(services, sid, 0u64);
                     match sid < 64u64 && s_hit.found && s_hit.value < services.length {
                         false -> LookupU64 { found: false, value: 0u64 },
                         true -> {
-                            let next_mask: u64 = acc_mask | bit_for(sid) | services[s_hit.value].parents_mask;
-                            collect_instr_services_loop(services, instr_services, start, byte_length, offset + 1u64, next_mask)
+                            let next_mask: u64 = accumulator_mask | bit_for(sid) | services[s_hit.value].parents_mask;
+                            collect_instr_services_loop(services, instruction_services, start, byte_length, offset + 1u64, next_mask)
                         }
                     }
                 }
@@ -663,38 +666,47 @@ machine collect_instr_services_loop(
 machine collect_machines_services_loop(
     machines: @[MachineRow],
     services: @[ServiceRow],
-    instr_services: @[u64],
+    instruction_services: @[u64],
     out_machines: @[u64],
     m_len: u64,
     index: u64,
-    acc_mask: u64
+    accumulator_mask: u64
 ) -> LookupU64
     requires index <= m_len
     terminates by m_len - index
 {
     let outcome: LookupU64 = match index < m_len {
-        false -> LookupU64 { found: true, value: acc_mask },
+        false -> LookupU64 { found: true, value: accumulator_mask },
         true ->
             match index < out_machines.length {
                 false -> LookupU64 { found: false, value: 0u64 },
                 true -> {
-                    let m_idx: u64 = out_machines[index];
-                    match m_idx < machines.length {
+                    let machine_index: u64 = out_machines[index];
+                    match machine_index < machines.length {
                         false -> LookupU64 { found: false, value: 0u64 },
                         true -> {
-                            let mrow: MachineRow = machines[m_idx];
-                            let with_decl: u64 = acc_mask | mrow.declared_services_mask;
-                            let instr: LookupU64 = collect_instr_services_loop(
+                            let mrow: MachineRow = machines[machine_index];
+                            let with_declaration: u64 = accumulator_mask | mrow.declared_services_mask;
+                            let instruction: LookupU64 = collect_instr_services_loop(
                                 services,
-                                instr_services,
+                                instruction_services,
                                 mrow.instr_services_start,
                                 mrow.instr_services_len,
                                 0u64,
-                                with_decl
+                                with_declaration
                             );
-                            match instr.found {
+                            match instruction.found {
                                 false -> LookupU64 { found: false, value: 0u64 },
-                                true -> collect_machines_services_loop(machines, services, instr_services, out_machines, m_len, index + 1u64, instr.value)
+                                true ->
+                                    collect_machines_services_loop(
+                                        machines,
+                                        services,
+                                        instruction_services,
+                                        out_machines,
+                                        m_len,
+                                        index + 1u64,
+                                        instruction.value
+                                    )
                             }
                         }
                     }
@@ -732,7 +744,7 @@ machine collect_boundaries_reach_loop(
     out_boundaries: @[u64],
     b_len: u64,
     index: u64,
-    acc_mask: u64,
+    accumulator_mask: u64,
     dep_identities: @mutable [u64],
     deps_len: u64
 ) -> ServiceReachResult
@@ -742,14 +754,14 @@ machine collect_boundaries_reach_loop(
     let outcome: ServiceReachResult = match index < b_len {
         false -> ServiceReachResult {
                 status: REACH_OK,
-                concrete_mask: acc_mask,
+                concrete_mask: accumulator_mask,
                 deps_len: deps_len
             },
         true ->
             match index < out_boundaries.length {
                 false -> ServiceReachResult {
                         status: REACH_CAPACITY_OR_INVALID,
-                        concrete_mask: acc_mask,
+                        concrete_mask: accumulator_mask,
                         deps_len: deps_len
                     },
                 true -> {
@@ -757,7 +769,7 @@ machine collect_boundaries_reach_loop(
                     match b_idx < boundaries.length {
                         false -> ServiceReachResult {
                                 status: REACH_ABSENT_NODE,
-                                concrete_mask: acc_mask,
+                                concrete_mask: accumulator_mask,
                                 deps_len: deps_len
                             },
                         true -> {
@@ -766,23 +778,26 @@ machine collect_boundaries_reach_loop(
                             match is_stop {
                                 true ->
                                     match brow.is_installation_bound {
-                                        false -> ServiceReachResult {
+                                        false ->
+                                            ServiceReachResult {
                                                 status: REACH_FIXED_MARKED_INSTALLATION,
-                                                concrete_mask: acc_mask,
+                                                concrete_mask: accumulator_mask,
                                                 deps_len: deps_len
                                             },
                                         true ->
                                             match has_identity_loop(dep_identities, deps_len, brow.identity, 0u64) {
-                                                true -> ServiceReachResult {
+                                                true ->
+                                                    ServiceReachResult {
                                                         status: REACH_DUPLICATE_IDENTITY,
-                                                        concrete_mask: acc_mask,
+                                                        concrete_mask: accumulator_mask,
                                                         deps_len: deps_len
                                                     },
                                                 false ->
                                                     match deps_len < dep_identities.length {
-                                                        false -> ServiceReachResult {
+                                                        false ->
+                                                            ServiceReachResult {
                                                                 status: REACH_ABSENT_NODE,
-                                                                concrete_mask: acc_mask,
+                                                                concrete_mask: accumulator_mask,
                                                                 deps_len: deps_len
                                                             },
                                                         true -> {
@@ -795,7 +810,7 @@ machine collect_boundaries_reach_loop(
                                                                 out_boundaries,
                                                                 b_len,
                                                                 index + 1u64,
-                                                                acc_mask,
+                                                                accumulator_mask,
                                                                 dep_identities,
                                                                 deps_len + 1u64
                                                             )
@@ -808,9 +823,10 @@ machine collect_boundaries_reach_loop(
                                         true -> {
                                             let callee: LookupU64 = lookup_boundary_callee(step_workers, bindings, brow.id);
                                             match callee.found {
-                                                false -> ServiceReachResult {
+                                                false ->
+                                                    ServiceReachResult {
                                                         status: REACH_UNBOUND_INSTALLATION,
-                                                        concrete_mask: acc_mask,
+                                                        concrete_mask: accumulator_mask,
                                                         deps_len: deps_len
                                                     },
                                                 true ->
@@ -822,7 +838,7 @@ machine collect_boundaries_reach_loop(
                                                         out_boundaries,
                                                         b_len,
                                                         index + 1u64,
-                                                        acc_mask,
+                                                        accumulator_mask,
                                                         dep_identities,
                                                         deps_len
                                                     )
@@ -837,7 +853,7 @@ machine collect_boundaries_reach_loop(
                                                 out_boundaries,
                                                 b_len,
                                                 index + 1u64,
-                                                acc_mask | brow.ceiling_mask,
+                                                accumulator_mask | brow.ceiling_mask,
                                                 dep_identities,
                                                 deps_len
                                             )
@@ -855,7 +871,7 @@ public machine compute_service_reach_from(
     machines: @[MachineRow],
     boundaries: @[BoundaryRow],
     services: @[ServiceRow],
-    instr_services: @[u64],
+    instruction_services: @[u64],
     edges: @[CallableRef],
     step_workers: @[BoundaryBinding],
     bindings: @[BoundaryBinding],
@@ -885,7 +901,7 @@ public machine compute_service_reach_from(
     let outcome: ServiceReachResult = match cl.status == REACH_OK {
         false -> ServiceReachResult { status: cl.status, concrete_mask: 0u64, deps_len: 0u64 },
         true -> {
-            let ms: LookupU64 = collect_machines_services_loop(machines, services, instr_services, out_machines, cl.machines_len, 0u64, 0u64);
+            let ms: LookupU64 = collect_machines_services_loop(machines, services, instruction_services, out_machines, cl.machines_len, 0u64, 0u64);
             match ms.found {
                 false -> ServiceReachResult {
                         status: REACH_ABSENT_NODE,
@@ -924,11 +940,11 @@ machine gather_dep_services_loop(
     let outcome: u64 = match index < count && index < resolved_masks.length {
         false -> accumulator,
         true -> {
-            let next_acc: u64 = match (deps_mask & bit_for(index)) != 0u64 {
+            let next_accumulator: u64 = match (deps_mask & bit_for(index)) != 0u64 {
                 true -> accumulator | resolved_masks[index],
                 false -> accumulator
             };
-            gather_dep_services_loop(resolved_masks, deps_mask, count, index + 1u64, next_acc)
+            gather_dep_services_loop(resolved_masks, deps_mask, count, index + 1u64, next_accumulator)
         }
     };
     outcome
@@ -1109,25 +1125,25 @@ machine include_subject_loop(
     address_model_only: bool8,
     visited: @mutable [bool8],
     index: u64,
-    acc_apps_mask: u64
+    accumulator_apps_mask: u64
 ) -> u64
     requires index <= rows.length
     terminates by rows.length - index
 {
     let outcome: u64 = match index < rows.length {
-        false -> acc_apps_mask,
+        false -> accumulator_apps_mask,
         true -> {
             let row: ConditionRow = rows[index];
             match row.subject_kind == subj_kind && row.subject_id == subj_id {
-                false -> acc_apps_mask,
+                false -> accumulator_apps_mask,
                 true -> {
                     let eligible: bool8 = !address_model_only || row.is_address_model;
                     let next_apps: u64 = match eligible && row.condition_idx < visited.length && !visited[row.condition_idx] {
                         true -> {
                             visited[row.condition_idx] = true;
-                            acc_apps_mask | row.apps_mask
+                            accumulator_apps_mask | row.apps_mask
                         },
-                        false -> acc_apps_mask
+                        false -> accumulator_apps_mask
                     };
                     include_subject_loop(rows, subj_kind, subj_id, address_model_only, visited, index + 1u64, next_apps)
                 }

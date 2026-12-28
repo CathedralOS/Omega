@@ -59,9 +59,9 @@ pub(super) fn emit_core_rem_laws(
             });
             let succ_case = (lam [k: nat_type] {
                 let bb1 = (shift bb, 0, 1);
-                let ih_ty = (id nat_type, (call core.nat_add, (var k), (call core.nat_succ, bb1)),
+                let induction_hypothesis_type = (id nat_type, (call core.nat_add, (var k), (call core.nat_succ, bb1)),
                     (call core.nat_succ, (call core.nat_add, (var k), bb1)));
-                (lam [ih: ih_ty] {
+                (lam [ih: induction_hypothesis_type] {
                     let bb2 = (shift bb, 0, 2);
                     (cong nat_type, nat_type, (decl core.nat_succ), (call core.nat_add, (var k), (call core.nat_succ, bb2)),
                         (call core.nat_succ, (call core.nat_add, (var k), bb2)), (var ih))
@@ -124,11 +124,11 @@ pub(super) fn emit_core_rem_laws(
             });
             let succ_case = (lam [k: nat_type] {
                 let bb1 = (shift bb, 0, 1);
-                let ih_ty = (id nat_type,
+                let induction_hypothesis_type = (id nat_type,
                     (call core.nat_add, (call core.nat_mul, (call div_ops.nat_div, (var k), bb1), bb1),
                         (call div_ops.nat_rem, (var k), bb1)),
                     (var k));
-                (lam [ih: ih_ty] {
+                (lam [ih: induction_hypothesis_type] {
                     let step_nat = (var k);
                     let bb2 = (shift bb, 0, 2);
                     let quotient = (call div_ops.nat_div, step_nat, bb2);
@@ -160,12 +160,12 @@ pub(super) fn emit_core_rem_laws(
                         let sr = (call core.nat_succ, remainder_term);
                         let qb = (call core.nat_mul, (call div_ops.nat_div, (var k), bb3), bb3);
                         let b_plus_qb = (call core.nat_add, bb3, qb);
-                        let e3 = (cong nat_type, nat_type, (lam [_z: nat_type] (call core.nat_add, (shift qb, 0, 1), (var _z))), bb3, sr,
+                        let congruence_proof_3 = (cong nat_type, nat_type, (lam [_z: nat_type] (call core.nat_add, (shift qb, 0, 1), (var _z))), bb3, sr,
                             (sym nat_type, sr, bb3, (call cmp.nat_eq_bool_true_to_eq, sr, bb3, (var h))));
                         (trans_chain nat_type, (call core.nat_add, b_plus_qb, (decl core.nat_zero)),
                             [b_plus_qb, (call nat_add_zero_right, b_plus_qb)],
                             [(call core.nat_add, qb, bb3), (call nat_add_comm, bb3, qb)],
-                            [(call core.nat_add, qb, sr), e3],
+                            [(call core.nat_add, qb, sr), congruence_proof_3],
                             [(call core.nat_succ, (call core.nat_add, qb, remainder_term)), (call nat_add_succ_right, qb, remainder_term)],
                             [(call core.nat_succ, (var k)), (cong nat_type, nat_type, (decl core.nat_succ), (call core.nat_add, qb, remainder_term), (var k), (var ih))])
                     });
@@ -216,17 +216,17 @@ pub(super) fn emit_core_rem_laws(
                     let nr = (call core.int_nonneg, (call div_ops.nat_rem, na1, snb));
                     let nsnb = (call core.int_nonneg, snb);
                     let neg_q = (call core.int_neg, nq);
-                    let m0 = (call core.int_mul, neg_q, (call core.int_neg, nsnb));
-                    let m3 = (call core.int_mul, nq, nsnb);
-                    let em2 = (cong int_type, int_type, (decl core.int_neg), (call core.int_mul, neg_q, nsnb), (call core.int_neg, m3),
+                    let integer_product_0 = (call core.int_mul, neg_q, (call core.int_neg, nsnb));
+                    let integer_product_3 = (call core.int_mul, nq, nsnb);
+                    let congruence_proof_2 = (cong int_type, int_type, (decl core.int_neg), (call core.int_mul, neg_q, nsnb), (call core.int_neg, integer_product_3),
                         (expr int_mul_neg_left(builder, core, mul_laws, nq, nsnb)));
-                    let e1 = (cong int_type, int_type, (lam [_z: int_type] (call core.int_add, (var _z), (shift nr, 0, 1))), m0, m3,
-                        (trans_chain int_type, m0,
+                    let e1 = (cong int_type, int_type, (lam [_z: int_type] (call core.int_add, (var _z), (shift nr, 0, 1))), integer_product_0, integer_product_3,
+                        (trans_chain int_type, integer_product_0,
                             [(call core.int_neg, (call core.int_mul, neg_q, nsnb)), (call mul_laws.int_mul_neg_right, neg_q, nsnb)],
-                            [(call core.int_neg, (call core.int_neg, (call core.int_mul, nq, nsnb))), em2],
-                            [m3, (call order_laws.int_neg_neg, m3)]));
+                            [(call core.int_neg, (call core.int_neg, (call core.int_mul, nq, nsnb))), congruence_proof_2],
+                            [integer_product_3, (call order_laws.int_neg_neg, integer_product_3)]));
                     let e2 = (expr nonneg_div_rem_int(builder, core, order_laws, mul_laws, div_ops, nat_div_rem_spec, na1, snb));
-                    (trans int_type, (call core.int_add, m0, nr), (call core.int_add, m3, nr), (call core.int_nonneg, na1), e1, e2)
+                    (trans int_type, (call core.int_add, integer_product_0, nr), (call core.int_add, integer_product_3, nr), (call core.int_nonneg, na1), e1, e2)
                 });
                 (apply irec, motive_b, b_nonneg, b_negsucc, (shift bb, 0, 1))
             });
@@ -253,11 +253,11 @@ pub(super) fn emit_core_rem_laws(
                     let e1 = (cong int_type, int_type, (lam [_z: int_type] (call core.int_add, (var _z), (shift neg_r, 0, 1))),
                         (call core.int_mul, neg_q, nnb), (call core.int_neg, mul_pos),
                         (expr int_mul_neg_left(builder, core, mul_laws, nq, nnb)));
-                    let e3 = (cong int_type, int_type, (decl core.int_neg), (call core.int_add, mul_pos, nr), (call core.int_nonneg, sna),
+                    let congruence_proof_3 = (cong int_type, int_type, (decl core.int_neg), (call core.int_add, mul_pos, nr), (call core.int_nonneg, sna),
                         (expr nonneg_div_rem_int(builder, core, order_laws, mul_laws, div_ops, nat_div_rem_spec, sna, nb)));
                     (trans_chain int_type, (call core.int_add, (call core.int_mul, neg_q, nnb), neg_r), [s1, e1],
                         [s2, (sym int_type, s2, s1, (call order_laws.int_neg_add, mul_pos, nr))],
-                        [(call core.int_neg, (call core.int_nonneg, sna)), e3])
+                        [(call core.int_neg, (call core.int_nonneg, sna)), congruence_proof_3])
                 });
                 let b_negsucc = (lam [nb: nat_type] {
                     let sna = (call core.nat_succ, (shift na, 0, 1));
@@ -273,11 +273,11 @@ pub(super) fn emit_core_rem_laws(
                     let e1 = (cong int_type, int_type, (lam [_z: int_type] (call core.int_add, (var _z), (shift neg_r, 0, 1))),
                         (call core.int_mul, nq, neg_nsnb), (call core.int_neg, mul_pos),
                         (call mul_laws.int_mul_neg_right, nq, nsnb));
-                    let e3 = (cong int_type, int_type, (decl core.int_neg), (call core.int_add, mul_pos, nr), (call core.int_nonneg, sna),
+                    let congruence_proof_3 = (cong int_type, int_type, (decl core.int_neg), (call core.int_add, mul_pos, nr), (call core.int_nonneg, sna),
                         (expr nonneg_div_rem_int(builder, core, order_laws, mul_laws, div_ops, nat_div_rem_spec, sna, snb)));
                     (trans_chain int_type, (call core.int_add, (call core.int_mul, nq, neg_nsnb), neg_r), [s1, e1],
                         [s2, (sym int_type, s2, s1, (call order_laws.int_neg_add, mul_pos, nr))],
-                        [(call core.int_neg, (call core.int_nonneg, sna)), e3])
+                        [(call core.int_neg, (call core.int_nonneg, sna)), congruence_proof_3])
                 });
                 (apply irec, motive_b, b_nonneg, b_negsucc, (shift bb, 0, 1))
             });
@@ -361,14 +361,14 @@ pub(super) fn emit_core_rem_laws(
             let nr = (call core.int_nonneg, remainder_term);
             let nqb = (call core.int_nonneg, qb);
             let na = (call core.int_nonneg, (var a));
-            let e3 = (cong nat_type, int_type, (decl core.int_nonneg), (call core.nat_add, qb, remainder_term), (var a),
+            let congruence_proof_3 = (cong nat_type, int_type, (decl core.int_nonneg), (call core.nat_add, qb, remainder_term), (var a),
                 (call nat_div_rem_spec, (var a), (var b)));
             (ascribe (call core.int_le, nr, na),
                 (pair qb,
                     (trans_chain int_type, (call core.int_add, nr, nqb),
                         [(call core.int_add, nqb, nr), (call order_laws.int_add_comm, nr, nqb)],
                         [(call core.int_nonneg, (call core.nat_add, qb, remainder_term)), (call order_laws.int_add_nonneg_add, qb, remainder_term)],
-                        [na, e3])))
+                        [na, congruence_proof_3])))
         }
     }?;
 
@@ -499,12 +499,12 @@ pub(super) fn emit_core_rem_laws(
             let e1 = (cong int_type, int_type, (lam [_z: int_type] (call core.int_add, (shift nq, 0, 1), (var _z))), nw,
                 (call core.int_add, nqd, nr),
                 (sym int_type, (call core.int_add, nqd, nr), nw, (call order_laws.int_add_nonneg_add, qd, remainder_term)));
-            let e3 = (cong int_type, int_type, add_nr_r, (call core.int_add, nq, nqd), (call core.int_add, nqd, nq),
+            let congruence_proof_3 = (cong int_type, int_type, add_nr_r, (call core.int_add, nq, nqd), (call core.int_add, nqd, nq),
                 (call order_laws.int_add_comm, nq, nqd));
             let e4 = (cong int_type, int_type, add_nr_r, (call core.int_add, nqd, nq), (call core.int_add, mul_q_dd, nq),
                 (cong int_type, int_type, (lam [_z: int_type] (call core.int_add, (var _z), (shift nq, 0, 1))), nqd, mul_q_dd,
                     (sym int_type, mul_q_dd, nqd, (call mul_laws.int_mul_nonneg_nat, quotient, (var dd)))));
-            let e5 = (cong int_type, int_type, add_nr_r, (call core.int_add, mul_q_dd, nq), (call core.int_mul, nq, nsdd),
+            let congruence_proof_5 = (cong int_type, int_type, add_nr_r, (call core.int_add, mul_q_dd, nq), (call core.int_mul, nq, nsdd),
                 (sym int_type, (call core.int_mul, nq, nsdd), (call core.int_add, mul_q_dd, nq),
                     (call mul_laws.int_mul_succ_right, nq, ndd)));
             let e6 = (expr nonneg_div_rem_int(
@@ -521,9 +521,9 @@ pub(super) fn emit_core_rem_laws(
                 (pair sum_term,
                     (trans_chain int_type, (call core.int_add, nq, nw), [s1, e1],
                         [s2, (sym int_type, s2, s1, (call order_laws.int_add_assoc, nq, nqd, nr))],
-                        [(call core.int_add, (call core.int_add, nqd, nq), nr), e3],
+                        [(call core.int_add, (call core.int_add, nqd, nq), nr), congruence_proof_3],
                         [(call core.int_add, (call core.int_add, mul_q_dd, nq), nr), e4],
-                        [(call core.int_add, (call core.int_mul, nq, nsdd), nr), e5], [na, e6])))
+                        [(call core.int_add, (call core.int_mul, nq, nsdd), nr), congruence_proof_5], [na, e6])))
         }
     }?;
 
@@ -567,10 +567,10 @@ pub(super) fn emit_core_rem_laws(
                         });
                         let nb_s = (lam [dd: nat_type] {
                             let na2 = (shift na1, 0, 1);
-                            let ih_ty = (arrow (call core.int_lt, (decl core.int_zero), (call core.int_nonneg, (var dd))),
+                            let induction_hypothesis_type = (arrow (call core.int_lt, (decl core.int_zero), (call core.int_nonneg, (var dd))),
                                 (call core.int_le, (call core.int_nonneg, (call div_ops.nat_div, na2, (var dd))), (call core.int_nonneg, na2)));
                             (lam [
-                                _ih: ih_ty,
+                                _ih: induction_hypothesis_type,
                                 _hb: (call core.int_lt, (decl core.int_zero), (call core.int_nonneg, (call core.nat_succ, (var dd)))),
                             ]
                                 (call nat_div_le_dividend, (shift na1, 0, 3), (var dd)))
@@ -643,11 +643,11 @@ pub(super) fn emit_core_rem_laws(
                 });
                 let na_s = (lam [a0: nat_type] {
                     let bb2 = (shift bb1, 0, 1);
-                    let ih_ty = (arrow (call core.int_lt, (decl core.int_zero), (call core.int_nonneg, (var a0))),
+                    let induction_hypothesis_type = (arrow (call core.int_lt, (decl core.int_zero), (call core.int_nonneg, (var a0))),
                         (call core.int_lt, (decl core.int_one), bb2),
                         (call core.int_lt, (call div_ops.int_quot, (call core.int_nonneg, (var a0)), bb2),
                             (call core.int_nonneg, (var a0))));
-                    (lam [_ih: ih_ty] {
+                    (lam [_ih: induction_hypothesis_type] {
                         let bb3 = (shift bb1, 0, 2);
                         (lam [
                             _ha: (call core.int_lt, (decl core.int_zero), (call core.int_nonneg, (call core.nat_succ, (var a0)))),
@@ -682,36 +682,36 @@ pub(super) fn emit_core_rem_laws(
                                 });
                                 let nb_s = (lam [m1: nat_type] {
                                     let sa0 = (call core.nat_succ, (shift a01, 0, 1));
-                                    let ih1_ty = (arrow (call core.int_lt, (decl core.int_one), (call core.int_nonneg, (var m1))),
+                                    let function_type_1 = (arrow (call core.int_lt, (decl core.int_one), (call core.int_nonneg, (var m1))),
                                         (call core.int_lt, (call core.int_nonneg, (call div_ops.nat_div, sa0, (var m1))), (call core.int_nonneg, sa0)));
-                                    (lam [_ih1: ih1_ty] {
-                                        let a03 = (shift a01, 0, 2);
+                                    (lam [_ih1: function_type_1] {
+                                        let shifted_term_03 = (shift a01, 0, 2);
                                         let motive_m1 = (lam [dd: nat_type] {
-                                            let sa0 = (call core.nat_succ, (shift a03, 0, 1));
+                                            let sa0 = (call core.nat_succ, (shift shifted_term_03, 0, 1));
                                             let sdd = (call core.nat_succ, (var dd));
                                             (arrow (call core.int_lt, (decl core.int_one), (call core.int_nonneg, sdd)),
                                                 (call core.int_lt, (call core.int_nonneg, (call div_ops.nat_div, sa0, sdd)), (call core.int_nonneg, sa0)))
                                         });
                                         let m1_0 = (lam [hb: (call core.int_lt, (decl core.int_one), (decl core.int_one))] {
-                                            let sa0 = (call core.nat_succ, (shift a03, 0, 1));
+                                            let sa0 = (call core.nat_succ, (shift shifted_term_03, 0, 1));
                                             let target = (call core.int_lt,
                                                 (call core.int_nonneg, (call div_ops.nat_div, sa0, (call core.nat_succ, (decl core.nat_zero)))),
                                                 (call core.int_nonneg, sa0));
                                             (empty_elim target, (call order_laws.int_lt_irrefl, (decl core.int_one), (var hb)))
                                         });
-                                        let m1_s = (lam [d2: nat_type] {
-                                            let sa0 = (call core.nat_succ, (shift a03, 0, 1));
+                                        let lambda_term_1 = (lam [d2: nat_type] {
+                                            let sa0 = (call core.nat_succ, (shift shifted_term_03, 0, 1));
                                             let sd2 = (call core.nat_succ, (var d2));
-                                            let ih2_ty = (arrow (call core.int_lt, (decl core.int_one), (call core.int_nonneg, sd2)),
+                                            let function_type_2 = (arrow (call core.int_lt, (decl core.int_one), (call core.int_nonneg, sd2)),
                                                 (call core.int_lt, (call core.int_nonneg, (call div_ops.nat_div, sa0, sd2)), (call core.int_nonneg, sa0)));
                                             (lam [
-                                                _ih2: ih2_ty,
+                                                _ih2: function_type_2,
                                                 _hb: (call core.int_lt, (decl core.int_one),
                                                     (call core.int_nonneg, (call core.nat_succ, (call core.nat_succ, (var d2))))),
                                             ] {
                                                 let d2 = (var d2);
-                                                let a06 = (shift a03, 0, 3);
-                                                let sa0 = (call core.nat_succ, a06);
+                                                let shifted_term_06 = (shift shifted_term_03, 0, 3);
+                                                let sa0 = (call core.nat_succ, shifted_term_06);
                                                 let nsa0 = (call core.int_nonneg, sa0);
                                                 let ssd2 = (call core.nat_succ, (call core.nat_succ, d2));
                                                 let r_val = (call div_ops.nat_rem, sa0, ssd2);
@@ -740,39 +740,39 @@ pub(super) fn emit_core_rem_laws(
                                                             (call core.int_nonneg, r_val)),
                                                         nsa0),
                                                 ] {
-                                                    let a07 = (shift a06, 0, 1);
+                                                    let shifted_term_07 = (shift shifted_term_06, 0, 1);
                                                     let int_zero_term = (decl core.int_zero);
                                                     let one = (decl core.int_one);
-                                                    let na0 = (call core.int_nonneg, a07);
-                                                    let nsa0 = (call core.int_nonneg, (call core.nat_succ, a07));
+                                                    let na0 = (call core.int_nonneg, shifted_term_07);
+                                                    let nsa0 = (call core.int_nonneg, (call core.nat_succ, shifted_term_07));
                                                     let e1 = (cong int_type, int_type,
                                                         (lam [_x: int_type]
                                                             (call core.int_add, (var _x), (shift na0, 0, 1))),
                                                         (call core.int_add, int_zero_term, one), one,
                                                         (call order_laws.int_add_zero_left, one));
                                                     (ascribe (call core.int_lt, int_zero_term, nsa0),
-                                                        (pair a07,
+                                                        (pair shifted_term_07,
                                                             (trans int_type, (call core.int_add, (call core.int_add, int_zero_term, one), na0),
                                                                 (call core.int_add, one, na0), nsa0, e1,
-                                                                (call order_laws.int_add_nonneg_add, (call core.nat_succ, (decl core.nat_zero)), a07))))
+                                                                (call order_laws.int_add_nonneg_add, (call core.nat_succ, (decl core.nat_zero)), shifted_term_07))))
                                                 });
                                                 let q_s = (lam [q0: nat_type] {
                                                     let nsa0_1 = (shift nsa0, 0, 1);
-                                                    let ih_ty = (arrow
+                                                    let induction_hypothesis_type = (arrow
                                                         (id int_type,
                                                             (call core.int_add,
                                                                 (call core.int_mul, (call core.int_nonneg, (var q0)), (call core.int_nonneg, (shift ssd2, 0, 1))),
                                                                 (call core.int_nonneg, (shift r_val, 0, 1))),
                                                             nsa0_1),
                                                         (call core.int_lt, (call core.int_nonneg, (var q0)), nsa0_1));
-                                                    (lam [_ihq: ih_ty] {
-                                                        let heq_ty = (id int_type,
+                                                    (lam [_ihq: induction_hypothesis_type] {
+                                                        let heq_type = (id int_type,
                                                             (call core.int_add,
                                                                 (call core.int_mul, (call core.int_nonneg, (call core.nat_succ, (var q0))),
                                                                     (call core.int_nonneg, (shift ssd2, 0, 2))),
                                                                 (call core.int_nonneg, (shift r_val, 0, 2))),
                                                             (shift nsa0, 0, 2));
-                                                        (lam [heq: heq_ty] {
+                                                        (lam [heq: heq_type] {
                                                             let d2_3 = (shift d2, 0, 3);
                                                             let r_3 = (shift r_val, 0, 3);
                                                             let nsa0_3 = (shift nsa0, 0, 3);
@@ -808,7 +808,7 @@ pub(super) fn emit_core_rem_laws(
                                                                     (call core.int_add, (shift q_plus_1, 0, 1), (var _z))),
                                                                 nw, (call core.int_add, nq0, nqd_r),
                                                                 (sym int_type, (call core.int_add, nq0, nqd_r), nw, (call order_laws.int_add_nonneg_add, (var q0), qd_r)));
-                                                            let e3 = (cong int_type, int_type, add_nqdr_r, (call core.int_add, q_plus_1, nq0),
+                                                            let congruence_proof_3 = (cong int_type, int_type, add_nqdr_r, (call core.int_add, q_plus_1, nq0),
                                                                 (call core.int_add, nsq0, (call core.int_add, one, nq0)),
                                                                 (call order_laws.int_add_assoc, nsq0, one, nq0));
                                                             let e4 = (cong int_type, int_type, add_nqdr_r, (call core.int_add, nsq0, (call core.int_add, one, nq0)),
@@ -818,44 +818,44 @@ pub(super) fn emit_core_rem_laws(
                                                                         (call core.int_add, (shift nsq0, 0, 1), (var _z))),
                                                                     (call core.int_add, one, nq0), nsq0,
                                                                     (call order_laws.int_add_nonneg_add, (call core.nat_succ, (decl core.nat_zero)), (var q0))));
-                                                            let e5 = (cong int_type, int_type,
+                                                            let congruence_proof_5 = (cong int_type, int_type,
                                                                 (lam [_z: int_type]
                                                                     (call core.int_add, (shift (call core.int_add, nsq0, nsq0), 0, 1), (var _z))),
                                                                 nqd_r, (call core.int_add, nqd, nr),
                                                                 (sym int_type, (call core.int_add, nqd, nr), nqd_r, (call order_laws.int_add_nonneg_add, qd, r_3)));
-                                                            let e7 = (cong int_type, int_type, add_nr_r, (call core.int_add, (call core.int_add, nsq0, nsq0), nqd),
+                                                            let congruence_proof_7 = (cong int_type, int_type, add_nr_r, (call core.int_add, (call core.int_add, nsq0, nsq0), nqd),
                                                                 (call core.int_add, nqd, (call core.int_add, nsq0, nsq0)),
                                                                 (call order_laws.int_add_comm, (call core.int_add, nsq0, nsq0), nqd));
-                                                            let e8 = (cong int_type, int_type, add_nr_r, (call core.int_add, nqd, (call core.int_add, nsq0, nsq0)),
+                                                            let congruence_proof_8 = (cong int_type, int_type, add_nr_r, (call core.int_add, nqd, (call core.int_add, nsq0, nsq0)),
                                                                 (call core.int_add, (call core.int_add, nqd, nsq0), nsq0),
                                                                 (sym int_type, (call core.int_add, (call core.int_add, nqd, nsq0), nsq0),
                                                                     (call core.int_add, nqd, (call core.int_add, nsq0, nsq0)),
                                                                     (call order_laws.int_add_assoc, nqd, nsq0, nsq0)));
-                                                            let e9 = (cong int_type, int_type, add_nr_r, (call core.int_add, (call core.int_add, nqd, nsq0), nsq0),
+                                                            let congruence_proof_9 = (cong int_type, int_type, add_nr_r, (call core.int_add, (call core.int_add, nqd, nsq0), nsq0),
                                                                 (call core.int_add, (call core.int_add, mul_d2, nsq0), nsq0),
                                                                 (cong int_type, int_type, add_nsq0_r, (call core.int_add, nqd, nsq0), (call core.int_add, mul_d2, nsq0),
                                                                     (cong int_type, int_type, add_nsq0_r, nqd, mul_d2,
                                                                         (sym int_type, mul_d2, nqd, (call mul_laws.int_mul_nonneg_nat, sq0, d2_3)))));
-                                                            let e10 = (cong int_type, int_type, add_nr_r, (call core.int_add, (call core.int_add, mul_d2, nsq0), nsq0),
+                                                            let congruence_proof_10 = (cong int_type, int_type, add_nr_r, (call core.int_add, (call core.int_add, mul_d2, nsq0), nsq0),
                                                                 (call core.int_add, mul_sd2, nsq0),
                                                                 (cong int_type, int_type, add_nsq0_r, (call core.int_add, mul_d2, nsq0), mul_sd2,
                                                                     (sym int_type, mul_sd2, (call core.int_add, mul_d2, nsq0), (call mul_laws.int_mul_succ_right, nsq0, nd2))));
-                                                            let e11 = (cong int_type, int_type, add_nr_r, (call core.int_add, mul_sd2, nsq0), (call core.int_mul, nsq0, nssd2),
+                                                            let congruence_proof_11 = (cong int_type, int_type, add_nr_r, (call core.int_add, mul_sd2, nsq0), (call core.int_mul, nsq0, nssd2),
                                                                 (sym int_type, (call core.int_mul, nsq0, nssd2), (call core.int_add, mul_sd2, nsq0),
                                                                     (call mul_laws.int_mul_succ_right, nsq0, nsd2)));
                                                             (ascribe (call core.int_lt, nsq0, nsa0_3),
                                                                 (pair sum_term,
                                                                     (trans_chain int_type, (call core.int_add, q_plus_1, nw), [s1, e1],
                                                                         [s2, (sym int_type, s2, s1, (call order_laws.int_add_assoc, q_plus_1, nq0, nqd_r))],
-                                                                        [(call core.int_add, (call core.int_add, nsq0, (call core.int_add, one, nq0)), nqd_r), e3],
+                                                                        [(call core.int_add, (call core.int_add, nsq0, (call core.int_add, one, nq0)), nqd_r), congruence_proof_3],
                                                                         [(call core.int_add, (call core.int_add, nsq0, nsq0), nqd_r), e4],
-                                                                        [s5, e5],
+                                                                        [s5, congruence_proof_5],
                                                                         [s6, (sym int_type, s6, s5, (call order_laws.int_add_assoc, (call core.int_add, nsq0, nsq0), nqd, nr))],
-                                                                        [(call core.int_add, (call core.int_add, nqd, (call core.int_add, nsq0, nsq0)), nr), e7],
-                                                                        [(call core.int_add, (call core.int_add, (call core.int_add, nqd, nsq0), nsq0), nr), e8],
-                                                                        [(call core.int_add, (call core.int_add, (call core.int_add, mul_d2, nsq0), nsq0), nr), e9],
-                                                                        [(call core.int_add, (call core.int_add, mul_sd2, nsq0), nr), e10],
-                                                                        [(call core.int_add, (call core.int_mul, nsq0, nssd2), nr), e11],
+                                                                        [(call core.int_add, (call core.int_add, nqd, (call core.int_add, nsq0, nsq0)), nr), congruence_proof_7],
+                                                                        [(call core.int_add, (call core.int_add, (call core.int_add, nqd, nsq0), nsq0), nr), congruence_proof_8],
+                                                                        [(call core.int_add, (call core.int_add, (call core.int_add, mul_d2, nsq0), nsq0), nr), congruence_proof_9],
+                                                                        [(call core.int_add, (call core.int_add, mul_sd2, nsq0), nr), congruence_proof_10],
+                                                                        [(call core.int_add, (call core.int_mul, nsq0, nssd2), nr), congruence_proof_11],
                                                                         [nsa0_3, (var heq)])))
                                                         })
                                                     })
@@ -863,7 +863,7 @@ pub(super) fn emit_core_rem_laws(
                                                 (apply (apply nrec, q_motive, q_z, q_s, (call div_ops.nat_div, sa0, ssd2)), eq_base)
                                             })
                                         });
-                                        (apply nrec, motive_m1, m1_0, m1_s, (var m1))
+                                        (apply nrec, motive_m1, m1_0, lambda_term_1, (var m1))
                                     })
                                 });
                                 (apply nrec, motive_nb, nb_0, nb_s, (var nb))
@@ -881,9 +881,9 @@ pub(super) fn emit_core_rem_laws(
                                                 order_laws,
                                                 kernel_term!(builder, (call core.nat_succ, (decl core.nat_zero))),
                                             ));
-                                    let le_0 = (call order_laws.int_lt_to_le, (decl core.int_zero), nnb,
+                                    let integer_lt_to_le_0 = (call order_laws.int_lt_to_le, (decl core.int_zero), nnb,
                                         (call order_laws.int_le_lt_trans, (decl core.int_zero), (decl core.int_one), nnb, le_01, (var hb)));
-                                    let absurd = (expr zero_le_negsucc_absurd(builder, core, order_laws, nb, le_0));
+                                    let absurd = (expr zero_le_negsucc_absurd(builder, core, order_laws, nb, integer_lt_to_le_0));
                                     let nsa0 = (call core.int_nonneg, (call core.nat_succ, (shift a01, 0, 1)));
                                     (empty_elim (call core.int_lt, (call div_ops.int_quot, nsa0, nnb), nsa0), absurd)
                                 })
@@ -902,8 +902,8 @@ pub(super) fn emit_core_rem_laws(
                 ] {
                     let na = (var na);
                     let nna = (call core.int_negsucc, na);
-                    let le_0 = (call order_laws.int_lt_to_le, (decl core.int_zero), nna, (var ha));
-                    let absurd = (expr zero_le_negsucc_absurd(builder, core, order_laws, na, le_0));
+                    let integer_lt_to_le_0 = (call order_laws.int_lt_to_le, (decl core.int_zero), nna, (var ha));
+                    let absurd = (expr zero_le_negsucc_absurd(builder, core, order_laws, na, integer_lt_to_le_0));
                     (empty_elim (call core.int_lt, (call div_ops.int_quot, nna, (shift bb1, 0, 2)), nna), absurd)
                 })
             });

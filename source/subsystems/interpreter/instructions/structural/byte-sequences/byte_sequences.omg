@@ -11,10 +11,10 @@
 // - `predicates/`        -- byte equality (`equality.omg`) and UTF-8 / byte predicates (`predicate.omg`)
 
 use access/read.omg as bs_rd;
-use access/storage.omg as st;
+use access/storage.omg;
 use access/write.omg as bs_wr;
 use fields/field_index_store.omg as bs_fis;
-use fields/field_store.omg as bs_fs;
+use fields/field_store.omg;
 use predicates/equality.omg as bs_eq;
 use predicates/predicate.omg as bs_pred;
 
@@ -43,7 +43,7 @@ public data ReplaceByteResult [copy] {
     status: u8;
     copied_on_write: bool8;
     view: ByteSequenceViewMeta;
-    ledger: |st|::BudgetLedger;
+    ledger: |storage|::BudgetLedger;
 }
 
 public data AddressCoordinateResult [copy] {
@@ -102,7 +102,7 @@ public machine view_storage_address_coordinate(
     let outcome: AddressCoordinateResult = match (!view_window_is_valid(view) || index >= length || view.has_original_array || !view.has_namespace) {
         true -> AddressCoordinateResult { valid: false, namespace_id: 0u64, byte_index: 0u64 },
         false -> {
-            match (view.window_start > |st|::U64_MAX_VALUE - index) {
+            match (view.window_start > |storage|::U64_MAX_VALUE - index) {
                 true -> AddressCoordinateResult { valid: false, namespace_id: 0u64, byte_index: 0u64 },
                 false -> AddressCoordinateResult {
                         valid: true,
@@ -123,19 +123,19 @@ public machine view_subslice(
 ) -> SubsliceResult {
     let length: u64 = view_len(view);
     let outcome: SubsliceResult = match (!view_window_is_valid(view) || start > end || end > length) {
-        true -> SubsliceResult { status: |st|::BS_ERR_BOUNDS, view: view },
+        true -> SubsliceResult { status: |storage|::BS_ERR_BOUNDS, view: view },
         false -> {
             let ws: u64 = view.window_start;
-            match (ws > |st|::U64_MAX_VALUE - start || ws > |st|::U64_MAX_VALUE - end) {
-                true -> SubsliceResult { status: |st|::BS_ERR_BOUNDS, view: view },
+            match (ws > |storage|::U64_MAX_VALUE - start || ws > |storage|::U64_MAX_VALUE - end) {
+                true -> SubsliceResult { status: |storage|::BS_ERR_BOUNDS, view: view },
                 false -> {
-                    match (view.has_original_array && view.array_offset > |st|::U64_MAX_VALUE - start) {
-                        true -> SubsliceResult { status: |st|::BS_ERR_BOUNDS, view: view },
+                    match (view.has_original_array && view.array_offset > |storage|::U64_MAX_VALUE - start) {
+                        true -> SubsliceResult { status: |storage|::BS_ERR_BOUNDS, view: view },
                         false -> {
                             let next_arr_off: u64 = next_array_offset(view.has_original_array, view.array_offset, start);
-                            let next_arr_len: u64 = next_array_len(view.has_original_array, start, end);
+                            let next_array_length: u64 = next_array_len(view.has_original_array, start, end);
                             SubsliceResult {
-                                status: |st|::BS_OK,
+                                status: |storage|::BS_OK,
                                 view: ByteSequenceViewMeta {
                                     backing_id: view.backing_id,
                                     has_namespace: view.has_namespace,
@@ -149,7 +149,7 @@ public machine view_subslice(
                                     home_type: 0u64,
                                     has_original_array: view.has_original_array,
                                     array_offset: next_arr_off,
-                                    array_len: next_arr_len
+                                    array_len: next_array_length
                                 }
                             }
                         }
@@ -166,7 +166,7 @@ machine next_array_offset(
     array_offset: u64,
     start: u64
 ) -> u64 {
-    let outcome: u64 = match (has_orig && array_offset <= |st|::U64_MAX_VALUE - start) {
+    let outcome: u64 = match (has_orig && array_offset <= |storage|::U64_MAX_VALUE - start) {
         true -> {
             array_offset + start
         },
@@ -195,7 +195,7 @@ machine next_array_len(
 //   only the window into `cow_buf`, applies the byte mutation, and detaches
 //   to `fresh_backing_id` with `ref_count == 1`.
 public machine view_replace_byte(
-    ledger: |st|::BudgetLedger,
+    ledger: |storage|::BudgetLedger,
     view: ByteSequenceViewMeta,
     backing_buf: @mutable [u8],
     cow_buf: @mutable [u8],
@@ -206,7 +206,7 @@ public machine view_replace_byte(
     let byte_length: u64 = view_len(view);
     let outcome: ReplaceByteResult = match (!view_window_is_valid(view) || byte_index >= byte_length) {
         true -> ReplaceByteResult {
-                status: |st|::BS_ERR_BOUNDS,
+                status: |storage|::BS_ERR_BOUNDS,
                 copied_on_write: false,
                 view: view,
                 ledger: ledger
@@ -214,15 +214,15 @@ public machine view_replace_byte(
         false -> {
             match (view.ref_count == 0u64) {
                 true -> ReplaceByteResult {
-                        status: |st|::BS_ERR_MALFORMED,
+                        status: |storage|::BS_ERR_MALFORMED,
                         copied_on_write: false,
                         view: view,
                         ledger: ledger
                     },
                 false -> {
-                    match (view.window_start > |st|::U64_MAX_VALUE - byte_index) {
+                    match (view.window_start > |storage|::U64_MAX_VALUE - byte_index) {
                         true -> ReplaceByteResult {
-                                status: |st|::BS_ERR_BOUNDS,
+                                status: |storage|::BS_ERR_BOUNDS,
                                 copied_on_write: false,
                                 view: view,
                                 ledger: ledger
@@ -233,7 +233,7 @@ public machine view_replace_byte(
                                 true -> {
                                     match (storage_index >= backing_buf.length || view.window_end > backing_buf.length) {
                                         true -> ReplaceByteResult {
-                                                status: |st|::BS_ERR_BOUNDS,
+                                                status: |storage|::BS_ERR_BOUNDS,
                                                 copied_on_write: false,
                                                 view: view,
                                                 ledger: ledger
@@ -256,7 +256,7 @@ public machine view_replace_byte(
                                                 array_len: 0u64
                                             };
                                             ReplaceByteResult {
-                                                status: |st|::BS_OK,
+                                                status: |storage|::BS_OK,
                                                 copied_on_write: false,
                                                 view: updated,
                                                 ledger: ledger
@@ -267,14 +267,14 @@ public machine view_replace_byte(
                                 false -> {
                                     match (byte_length > cow_buf.length || view.window_end > backing_buf.length) {
                                         true -> ReplaceByteResult {
-                                                status: |st|::BS_ERR_CAPACITY,
+                                                status: |storage|::BS_ERR_CAPACITY,
                                                 copied_on_write: false,
                                                 view: view,
                                                 ledger: ledger
                                             },
                                         false -> {
-                                            let grown: |st|::BudgetOpResult = |st|::budget_grow(ledger, byte_length);
-                                            match (grown.status != |st|::BS_OK) {
+                                            let grown: |storage|::BudgetOpResult = |storage|::budget_grow(ledger, byte_length);
+                                            match (grown.status != |storage|::BS_OK) {
                                                 true -> ReplaceByteResult {
                                                         status: grown.status,
                                                         copied_on_write: false,
@@ -282,7 +282,7 @@ public machine view_replace_byte(
                                                         ledger: ledger
                                                     },
                                                 false -> {
-                                                    |st|::copy_bytes_loop(backing_buf, view.window_start, cow_buf, 0u64, byte_length, 0u64);
+                                                    |storage|::copy_bytes_loop(backing_buf, view.window_start, cow_buf, 0u64, byte_length, 0u64);
                                                     cow_buf[byte_index] = value;
                                                     let detached: ByteSequenceViewMeta = ByteSequenceViewMeta {
                                                         backing_id: fresh_backing_id,
@@ -300,7 +300,7 @@ public machine view_replace_byte(
                                                         array_len: 0u64
                                                     };
                                                     ReplaceByteResult {
-                                                        status: |st|::BS_OK,
+                                                        status: |storage|::BS_OK,
                                                         copied_on_write: true,
                                                         view: detached,
                                                         ledger: grown.ledger
@@ -376,8 +376,8 @@ public machine bs_readable_field_capacity(
     carrier_kind: u64,
     carrier_access: u64,
     capacity: u64
-) -> |bs_fs|::ReadableFieldResult {
-    |bs_fs|::readable_byte_field_capacity(carrier_kind, carrier_access, capacity)
+) -> |field_store|::ReadableFieldResult {
+    |field_store|::readable_byte_field_capacity(carrier_kind, carrier_access, capacity)
 }
 
 public machine bs_bytes_are_valid_utf8(
@@ -396,50 +396,50 @@ public machine bs_validate_cells_window(
 }
 
 public machine bs_budget_grow(
-    ledger: |st|::BudgetLedger,
+    ledger: |storage|::BudgetLedger,
     delta: u64
-) -> |st|::BudgetOpResult {
-    |st|::budget_grow(ledger, delta)
+) -> |storage|::BudgetOpResult {
+    |storage|::budget_grow(ledger, delta)
 }
 
 public machine bs_storage_copy_into(
-    ledger: |st|::BudgetLedger,
+    ledger: |storage|::BudgetLedger,
     source: @[u8],
     src_len: u64,
     destination: @mutable [u8]
-) -> |st|::StorageCopyResult
+) -> |storage|::StorageCopyResult
     requires src_len <= source.length
     ensures result.new_len <= destination.length
 {
-    |st|::storage_copy_into(ledger, source, src_len, destination)
+    |storage|::storage_copy_into(ledger, source, src_len, destination)
 }
 
 public machine bs_storage_concat_into(
-    ledger: |st|::BudgetLedger,
+    ledger: |storage|::BudgetLedger,
     capacity: u64,
     left: @[u8],
     left_len: u64,
     right: @[u8],
     right_len: u64,
     destination: @mutable [u8]
-) -> |st|::StorageCopyResult
+) -> |storage|::StorageCopyResult
     requires left_len <= left.length && right_len <= right.length
     ensures result.new_len <= destination.length
 {
-    |st|::storage_concat_into(ledger, capacity, left, left_len, right, right_len, destination)
+    |storage|::storage_concat_into(ledger, capacity, left, left_len, right, right_len, destination)
 }
 
 public machine bs_storage_replace_into(
-    ledger: |st|::BudgetLedger,
+    ledger: |storage|::BudgetLedger,
     current_len: u64,
     replacement: @[u8],
     replacement_len: u64,
     buffer: @mutable [u8]
-) -> |st|::StorageCopyResult
+) -> |storage|::StorageCopyResult
     requires current_len <= buffer.length && replacement_len <= replacement.length
     ensures result.new_len <= buffer.length
 {
-    |st|::storage_replace_into(ledger, current_len, replacement, replacement_len, buffer)
+    |storage|::storage_replace_into(ledger, current_len, replacement, replacement_len, buffer)
 }
 
 public machine bs_write_width_for_bits(

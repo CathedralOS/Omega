@@ -45,9 +45,9 @@ pub(super) fn summarize_window(
             continue;
         }
         let store_start = summary.anchored_store_items.len();
-        let inst_len = block.instructions.len();
+        let instruction_length = block.instructions.len();
         for &(index, definition) in block_anchored {
-            if index < inst_len
+            if index < instruction_length
                 && window_definitions.binary_search(&definition).is_ok()
                 && (summary.anchored_store_items.len() == store_start
                     || summary.anchored_store_items.last() != Some(&index))
@@ -104,7 +104,7 @@ impl RawCandidateSlots {
                 access_items: Vec::new(),
             };
         }
-        let max_spill_reg = candidates
+        let max_spill_register = candidates
             .iter()
             .filter_map(|entry| match entry.slot {
                 LocalStorageSlotId::Spill { register } => Some(register.0 as usize),
@@ -123,10 +123,10 @@ impl RawCandidateSlots {
             })
             .max()
             .unwrap_or(0);
-        let mut slot_lookup = vec![u32::MAX; max_spill_reg + 1];
-        for (idx, entry) in candidates.iter().enumerate() {
+        let mut slot_lookup = vec![u32::MAX; max_spill_register + 1];
+        for (candidate_index, entry) in candidates.iter().enumerate() {
             if let LocalStorageSlotId::Spill { register } = entry.slot {
-                slot_lookup[register.0 as usize] = idx as u32;
+                slot_lookup[register.0 as usize] = candidate_index as u32;
             }
         }
         let lookup_slot = |slot: LocalStorageSlotId| -> Option<usize> {
@@ -134,8 +134,8 @@ impl RawCandidateSlots {
                 LocalStorageSlotId::Spill { register } => slot_lookup
                     .get(register.0 as usize)
                     .copied()
-                    .filter(|&idx| idx != u32::MAX)
-                    .map(|idx| idx as usize),
+                    .filter(|&candidate_index| candidate_index != u32::MAX)
+                    .map(|candidate_index| candidate_index as usize),
                 LocalStorageSlotId::InvocationResult { .. }
                 | LocalStorageSlotId::InvocationArgument { .. }
                 | LocalStorageSlotId::StructuralParameter { .. }
@@ -160,8 +160,8 @@ impl RawCandidateSlots {
         let mut first_owner_word = usize::MAX;
 
         let invalidate = |slot: LocalStorageSlotId, invalid: &mut [bool]| {
-            if let Some(idx) = lookup_slot(slot) {
-                invalid[idx] = true;
+            if let Some(candidate_index) = lookup_slot(slot) {
+                invalid[candidate_index] = true;
             }
         };
 
@@ -205,21 +205,21 @@ impl RawCandidateSlots {
                         slot: target,
                         register,
                     } => {
-                        let reg_idx = register.0 as usize;
-                        if reg_idx >= address_owner.len() {
-                            address_owner.resize(reg_idx + 1, NO_OWNER);
+                        let register_index = register.0 as usize;
+                        if register_index >= address_owner.len() {
+                            address_owner.resize(register_index + 1, NO_OWNER);
                         }
-                        let entry = &mut address_owner[reg_idx];
+                        let entry = &mut address_owner[register_index];
                         if let Some(slot_idx) = lookup_slot(target)
                             && !invalid[slot_idx]
                         {
                             if *entry == NO_OWNER {
                                 *entry = slot_idx as u32;
-                                let word = reg_idx >> 6;
+                                let word = register_index >> 6;
                                 if word >= owner_bits.len() {
                                     owner_bits.resize(word + 1, 0);
                                 }
-                                owner_bits[word] |= 1u64 << (reg_idx & 63);
+                                owner_bits[word] |= 1u64 << (register_index & 63);
                                 first_owner_word = first_owner_word.min(word);
                             } else if *entry != slot_idx as u32 {
                                 if *entry < MULTI_OWNER {
@@ -260,8 +260,8 @@ impl RawCandidateSlots {
                     while hit != 0 {
                         let bit = hit.trailing_zeros() as usize;
                         hit &= hit - 1;
-                        let reg_idx = (w << 6) | bit;
-                        let owner = address_owner[reg_idx];
+                        let register_index = (w << 6) | bit;
+                        let owner = address_owner[register_index];
                         if owner < MULTI_OWNER {
                             invalid[owner as usize] = true;
                         }
@@ -326,9 +326,9 @@ impl RawCandidateSlots {
         for (slot_u32, block_index, index, event) in raw_accesses {
             let slot_idx = slot_u32 as usize;
             if !invalid[slot_idx] {
-                let dst = access_write[slot_idx];
-                access_items[dst] = (block_index, index, event);
-                access_write[slot_idx] = dst + 1;
+                let destination_slot = access_write[slot_idx];
+                access_items[destination_slot] = (block_index, index, event);
+                access_write[slot_idx] = destination_slot + 1;
             }
         }
 
@@ -363,8 +363,8 @@ impl RawCandidateSlots {
         }
     }
 
-    pub(super) fn get(&mut self, slot_idx: usize) -> Option<&CandidateAccesses> {
-        let slot = &mut self.slots[slot_idx];
+    pub(super) fn get(&mut self, slot_index: usize) -> Option<&CandidateAccesses> {
+        let slot = &mut self.slots[slot_index];
         if slot.invalid {
             return None;
         }
@@ -378,27 +378,29 @@ impl RawCandidateSlots {
             let mut blocks = Vec::new();
             let mut is_entry_insensitive = true;
 
-            let mut i = 0usize;
-            while i < raw_accesses.len() {
-                let block_index = raw_accesses[i].0;
+            let mut raw_access_index = 0usize;
+            while raw_access_index < raw_accesses.len() {
+                let block_index = raw_accesses[raw_access_index].0;
                 let start = flat_accesses.len() as u32;
                 let mut last_store = None;
                 let mut has_existing_load = false;
                 let mut term_load = false;
-                while i < raw_accesses.len() && raw_accesses[i].0 == block_index {
-                    let idx = raw_accesses[i].1;
-                    let mut event = raw_accesses[i].2;
-                    i += 1;
+                while raw_access_index < raw_accesses.len()
+                    && raw_accesses[raw_access_index].0 == block_index
+                {
+                    let idx = raw_accesses[raw_access_index].1;
+                    let mut event = raw_accesses[raw_access_index].2;
+                    raw_access_index += 1;
                     if matches!(event, Event::TerminalLoad) {
                         term_load = true;
                         continue;
                     }
-                    while i < raw_accesses.len()
-                        && raw_accesses[i].0 == block_index
-                        && raw_accesses[i].1 == idx
+                    while raw_access_index < raw_accesses.len()
+                        && raw_accesses[raw_access_index].0 == block_index
+                        && raw_accesses[raw_access_index].1 == idx
                     {
-                        event = raw_accesses[i].2;
-                        i += 1;
+                        event = raw_accesses[raw_access_index].2;
+                        raw_access_index += 1;
                     }
                     match event {
                         Event::ExistingStore => last_store = Some(idx),

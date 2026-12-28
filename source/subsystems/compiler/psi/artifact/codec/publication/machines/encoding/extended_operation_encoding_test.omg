@@ -16,7 +16,7 @@ use {psi_artifact_wire}/codecs/sections/calling/callable_and_contract_catalog.om
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
 use {psi_artifact_wire}/verification/operation_evidence.omg as evidence;
 use publication/canonical_publish.omg as canon;
-use publication/machines/encoding/extended_operation_encoding.omg as ext_enc;
+use publication/machines/encoding/extended_operation_encoding.omg;
 
 public trait ExtendedOperationEncodingTests {
     machine run(
@@ -68,9 +68,9 @@ machine reset_input(
 
 machine verify_decode_exact(
     bytes: @[u8],
-    encoded_len: u64
+    encoded_length: u64
 ) -> bool8 {
-    let outcome: bool8 = match encoded_len <= bytes.length {
+    let outcome: bool8 = match encoded_length <= bytes.length {
         false -> false,
         true -> {
             mutable reader: |decl_wire|::WireReader = |decl_wire|::WireReader { offset: 0u64 };
@@ -85,7 +85,7 @@ machine verify_decode_exact(
             let result: |mb_fields|::OperationResult = |mb_fields|::OperationResult { .. };
             let status: u8 = |op_decode|::decode_operation_kind(
                 @mutable reader,
-                @bytes[0u64..encoded_len],
+                @bytes[0u64..encoded_length],
                 @mutable selected,
                 @mutable edges[..],
                 |cat_root|::CallableScope::Detached,
@@ -98,7 +98,7 @@ machine verify_decode_exact(
                 @mutable goals[..],
                 result
             );
-            status == |decl_err|::CODEC_OK && reader.offset == encoded_len
+            status == |decl_err|::CODEC_OK && reader.offset == encoded_length
         }
     };
     outcome
@@ -108,21 +108,29 @@ machine round_trip_ok(
     input: @|canon|::CanonicalPublishInput,
     artifact: @mutable [u8],
     sop: |canon|::PublishedStructOp,
-    expected_len: u64
+    expected_length: u64
 ) -> bool8 {
     let outcome: bool8 = match input.path_seg_count <= |canon|::CANONICAL_MAX_PATH_SEGS && input.struct_id_count <= |canon|::CANONICAL_MAX_STRUCT_IDS
-            && expected_len >= 1u64 && expected_len <= artifact.length {
+            && expected_length >= 1u64 && expected_length <= artifact.length {
         false -> false,
         true -> {
-            let valid: bool8 = |ext_enc|::is_extended_struct_op_tag(sop.op_tag) && |ext_enc|::validate_extended_struct_op(input, sop);
+            let valid: bool8 = |extended_operation_encoding|::is_extended_struct_op_tag(sop.op_tag) && |extended_operation_encoding|::validate_extended_struct_op(
+                input,
+                sop
+            );
             mutable writer: |decl_wire|::WireWriter = |decl_wire|::WireWriter { offset: 0u64, role: |decl_wire|::ROLE_CLOSED_PUBLICATION };
-            let enc_status: u8 = |ext_enc|::encode_struct_op_extended(input, artifact, @mutable writer, sop);
+            let enc_status: u8 = |extended_operation_encoding|::encode_struct_op_extended(input, artifact, @mutable writer, sop);
             mutable short_writer: |decl_wire|::WireWriter = |decl_wire|::WireWriter { offset: 0u64, role: |decl_wire|::ROLE_CLOSED_PUBLICATION };
-            let short_status: u8 = |ext_enc|::encode_struct_op_extended(input, @mutable artifact[0u64..expected_len - 1u64], @mutable short_writer, sop);
+            let short_status: u8 = |extended_operation_encoding|::encode_struct_op_extended(
+                input,
+                @mutable artifact[0u64..expected_length - 1u64],
+                @mutable short_writer,
+                sop
+            );
             let truncated_ok: bool8 = short_status == |decl_err|::CODEC_ERR_UNEXPECTED_END && short_writer.offset == 0u64;
-            valid && enc_status == |decl_err|::CODEC_OK && writer.offset == expected_len && artifact[0] == sop.op_tag && truncated_ok && verify_decode_exact(
+            valid && enc_status == |decl_err|::CODEC_OK && writer.offset == expected_length && artifact[0] == sop.op_tag && truncated_ok && verify_decode_exact(
                 @artifact[..],
-                expected_len
+                expected_length
             )
         }
     };
@@ -141,8 +149,8 @@ machine rejects_without_writing(
             artifact[0] = 0xAAu8;
             artifact[1] = 0xBBu8;
             mutable writer: |decl_wire|::WireWriter = |decl_wire|::WireWriter { offset: 0u64, role: |decl_wire|::ROLE_CLOSED_PUBLICATION };
-            let valid: bool8 = |ext_enc|::validate_extended_struct_op(input, sop);
-            let enc_status: u8 = |ext_enc|::encode_struct_op_extended(input, artifact, @mutable writer, sop);
+            let valid: bool8 = |extended_operation_encoding|::validate_extended_struct_op(input, sop);
+            let enc_status: u8 = |extended_operation_encoding|::encode_struct_op_extended(input, artifact, @mutable writer, sop);
             !valid && enc_status != |decl_err|::CODEC_OK && writer.offset == 0u64 && artifact[0] == 0xAAu8 && artifact[1] == 0xBBu8
         }
     };
@@ -179,7 +187,7 @@ public machine test_extended_scalar_and_hardware_ops_round_trip(
 
     // PortWrite (36).
     let port_write: |canon|::PublishedStructOp = |canon|::PublishedStructOp {
-        op_tag: |ext_enc|::OP_PORT_WRITE,
+        op_tag: |extended_operation_encoding|::OP_PORT_WRITE,
         result_kind: |bwire|::TAG_OP_RESULT_UNIT,
         sub_tag: 0x41u8,
         id_a: 3u64,
@@ -190,7 +198,7 @@ public machine test_extended_scalar_and_hardware_ops_round_trip(
 
     // NearestIeeeFloatFusedMultiplyAdd (45).
     let fma: |canon|::PublishedStructOp = |canon|::PublishedStructOp {
-        op_tag: |ext_enc|::OP_NEAREST_IEEE_FLOAT_FMA,
+        op_tag: |extended_operation_encoding|::OP_NEAREST_IEEE_FLOAT_FMA,
         result_kind: |bwire|::TAG_OP_RESULT_SCALAR,
         id_a: 1u64,
         id_b: 2u64,
@@ -219,7 +227,7 @@ public machine test_extended_scalar_and_hardware_ops_round_trip(
 
     // AtomicFence (119).
     let fence: |canon|::PublishedStructOp = |canon|::PublishedStructOp {
-        op_tag: |ext_enc|::OP_ATOMIC_FENCE,
+        op_tag: |extended_operation_encoding|::OP_ATOMIC_FENCE,
         result_kind: |bwire|::TAG_OP_RESULT_UNIT,
         sub_tag: |atomic_wire|::TAG_FENCE_RECEIVE_PUBLISH,
         ..
@@ -326,7 +334,7 @@ public machine test_extended_atomic_and_byte_field_ops_round_trip(
 
     // Structural byte-sequence ops (58, 59, 60, 86, 96, 106).
     let field_store: |canon|::PublishedStructOp = |canon|::PublishedStructOp {
-        op_tag: |ext_enc|::OP_STRUCTURAL_BYTE_SEQ_FIELD_STORE,
+        op_tag: |extended_operation_encoding|::OP_STRUCTURAL_BYTE_SEQ_FIELD_STORE,
         result_kind: |bwire|::TAG_OP_RESULT_UNIT,
         id_a: 1u64,
         id_b: 2u64,
@@ -340,8 +348,8 @@ public machine test_extended_atomic_and_byte_field_ops_round_trip(
     };
     require_ok(round_trip_ok(@buffers.input, @mutable buffers.artifact[..], field_store, 50u64));
 
-    let field_len: |canon|::PublishedStructOp = |canon|::PublishedStructOp {
-        op_tag: |ext_enc|::OP_STRUCTURAL_BYTE_SEQ_FIELD_LENGTH,
+    let field_length: |canon|::PublishedStructOp = |canon|::PublishedStructOp {
+        op_tag: |extended_operation_encoding|::OP_STRUCTURAL_BYTE_SEQ_FIELD_LENGTH,
         result_kind: |bwire|::TAG_OP_RESULT_SCALAR,
         id_a: 1u64,
         id_b: 2u64,
@@ -349,10 +357,10 @@ public machine test_extended_atomic_and_byte_field_ops_round_trip(
         count_a: 1u32,
         ..
     };
-    require_ok(round_trip_ok(@buffers.input, @mutable buffers.artifact[..], field_len, 26u64));
+    require_ok(round_trip_ok(@buffers.input, @mutable buffers.artifact[..], field_length, 26u64));
 
     let field_byte_store: |canon|::PublishedStructOp = |canon|::PublishedStructOp {
-        op_tag: |ext_enc|::OP_STRUCTURAL_BYTE_SEQ_FIELD_BYTE_STORE,
+        op_tag: |extended_operation_encoding|::OP_STRUCTURAL_BYTE_SEQ_FIELD_BYTE_STORE,
         result_kind: |bwire|::TAG_OP_RESULT_UNIT,
         id_a: 1u64,
         id_b: 2u64,
@@ -365,7 +373,7 @@ public machine test_extended_atomic_and_byte_field_ops_round_trip(
     require_ok(round_trip_ok(@buffers.input, @mutable buffers.artifact[..], field_byte_store, 53u64));
 
     let field_read: |canon|::PublishedStructOp = |canon|::PublishedStructOp {
-        op_tag: |ext_enc|::OP_STRUCTURAL_BYTE_SEQ_FIELD_READ,
+        op_tag: |extended_operation_encoding|::OP_STRUCTURAL_BYTE_SEQ_FIELD_READ,
         result_kind: |bwire|::TAG_OP_RESULT_SCALAR,
         id_a: 1u64,
         id_b: 2u64,
@@ -378,7 +386,7 @@ public machine test_extended_atomic_and_byte_field_ops_round_trip(
     require_ok(round_trip_ok(@buffers.input, @mutable buffers.artifact[..], field_read, 45u64));
 
     let seq_store: |canon|::PublishedStructOp = |canon|::PublishedStructOp {
-        op_tag: |ext_enc|::OP_BYTE_SEQUENCE_STORE,
+        op_tag: |extended_operation_encoding|::OP_BYTE_SEQUENCE_STORE,
         result_kind: |bwire|::TAG_OP_RESULT_UNIT,
         id_a: 1u64,
         id_b: 2u64,
@@ -436,7 +444,7 @@ public machine test_extended_ops_fail_closed_without_partial_writes(
         @buffers.input,
         @mutable buffers.artifact[..],
         |canon|::PublishedStructOp {
-            op_tag: |ext_enc|::OP_ATOMIC_FENCE,
+            op_tag: |extended_operation_encoding|::OP_ATOMIC_FENCE,
             result_kind: |bwire|::TAG_OP_RESULT_UNIT,
             sub_tag: 0u8,
             ..
@@ -446,7 +454,7 @@ public machine test_extended_ops_fail_closed_without_partial_writes(
         @buffers.input,
         @mutable buffers.artifact[..],
         |canon|::PublishedStructOp {
-            op_tag: |ext_enc|::OP_ATOMIC_FENCE,
+            op_tag: |extended_operation_encoding|::OP_ATOMIC_FENCE,
             result_kind: |bwire|::TAG_OP_RESULT_UNIT,
             sub_tag: 4u8,
             ..
@@ -514,7 +522,7 @@ public machine test_extended_ops_fail_closed_without_partial_writes(
         @buffers.input,
         @mutable buffers.artifact[..],
         |canon|::PublishedStructOp {
-            op_tag: |ext_enc|::OP_PORT_WRITE,
+            op_tag: |extended_operation_encoding|::OP_PORT_WRITE,
             result_kind: |bwire|::TAG_OP_RESULT_UNIT,
             id_a: 1u64,
             id_b: 65536u64,
@@ -525,7 +533,7 @@ public machine test_extended_ops_fail_closed_without_partial_writes(
         @buffers.input,
         @mutable buffers.artifact[..],
         |canon|::PublishedStructOp {
-            op_tag: |ext_enc|::OP_NEAREST_IEEE_FLOAT_FMA,
+            op_tag: |extended_operation_encoding|::OP_NEAREST_IEEE_FLOAT_FMA,
             result_kind: |bwire|::TAG_OP_RESULT_SCALAR,
             id_a: 1u64,
             id_b: 2u64,

@@ -150,9 +150,9 @@ pub fn resolve<Item: Ord + Clone>(
         let edge_start = parent_offsets[position] as usize;
         let edge_end = parent_offsets[position + 1] as usize;
         for &parent in &parent_edges[edge_start..edge_end] {
-            let parent_idx = parent as usize;
-            remaining[parent_idx] -= 1;
-            if remaining[parent_idx] == 0 {
+            let parent_index = parent as usize;
+            remaining[parent_index] -= 1;
+            if remaining[parent_index] == 0 {
                 ready.push(parent);
             }
         }

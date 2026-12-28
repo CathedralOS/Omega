@@ -1007,7 +1007,7 @@ mod integer_bridge_tests {
             declaration: 3,
             levels: Vec::new(),
         });
-        let ty = arena.insert(Term::Two);
+        let value_type = arena.insert(Term::Two);
         // target = f(a)
         let target = arena.insert(Term::Apply {
             function: f,
@@ -1024,7 +1024,7 @@ mod integer_bridge_tests {
             argument: inner_var,
         });
         let lam = arena.insert(Term::Lambda {
-            domain: ty,
+            domain: value_type,
             body: inner_app2,
         });
         let whole = arena.insert(Term::Apply {
@@ -1045,7 +1045,7 @@ mod integer_bridge_tests {
             argument: inner_var,
         });
         let exp_lam = arena.insert(Term::Lambda {
-            domain: ty,
+            domain: value_type,
             body: exp_inner2,
         });
         let expected = arena.insert(Term::Apply {

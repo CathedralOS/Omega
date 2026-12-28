@@ -830,12 +830,12 @@ fn neon_shift_subtraction_respects_the_shift_input_and_live_accumulator() {
         (0x6ea0_8420, super::str_q(1, 0, 0), false),
         (0x6ea0_8422, super::ldr_q(1, 0, 0), false),
     ] {
-        let f = placed(&[(
+        let placed_function = placed(&[(
             &[prefix[0], prefix[1], sub, next, super::ldr_q(2, 0, 0)],
             Return,
         )]);
         assert_eq!(
-            f.blocks[0].instructions[1].bytes == sub.to_le_bytes(),
+            placed_function.blocks[0].instructions[1].bytes == sub.to_le_bytes(),
             reorder
         );
     }
@@ -847,7 +847,7 @@ fn integer_lane_loads_keep_vector_reads_and_occupied_destinations() {
         (super::str_q(2, 1, 0), false),
         (super::ldr_q(2, 1, 0), true),
     ] {
-        let mut f = placed(&[(
+        let mut placed_function = placed(&[(
             &[
                 super::ldr_q(2, 0, 32),
                 add_imm(4, 10, 3),
@@ -857,18 +857,18 @@ fn integer_lane_loads_keep_vector_reads_and_occupied_destinations() {
             ],
             Return,
         )]);
-        let edges = super::super::spill_reload::build_successors(&f).unwrap();
+        let edges = super::super::spill_reload::build_successors(&placed_function).unwrap();
         assert_eq!(
-            super::super::aarch64::lanes::lower(&mut f, &edges, 1 << 14, 0),
+            super::super::aarch64::lanes::lower(&mut placed_function, &edges, 1 << 14, 0),
             expected
         );
         if expected {
             assert_eq!(
-                f.blocks[0].instructions[0].bytes,
+                placed_function.blocks[0].instructions[0].bytes,
                 0xa942_2c0eu32.to_le_bytes()
             );
             assert_eq!(
-                f.blocks[0].instructions[2].bytes,
+                placed_function.blocks[0].instructions[2].bytes,
                 0xaa0e_03eau32.to_le_bytes()
             );
         }
@@ -881,15 +881,16 @@ fn unused_lane_still_reads_the_full_pair_and_keeps_live_vector_consumers() {
         (super::ldr_q(5, 0, 0), true),
         (super::str_q(5, 0, 0), false),
     ] {
-        let mut f = placed(&[(&[super::ldr_q(5, 7, 32), 0x9e66_00abu32, end], Return)]);
-        let edges = super::super::spill_reload::build_successors(&f).unwrap();
+        let mut placed_function =
+            placed(&[(&[super::ldr_q(5, 7, 32), 0x9e66_00abu32, end], Return)]);
+        let edges = super::super::spill_reload::build_successors(&placed_function).unwrap();
         assert_eq!(
-            super::super::aarch64::lanes::lower(&mut f, &edges, 0, 0),
+            super::super::aarch64::lanes::lower(&mut placed_function, &edges, 0, 0),
             accept
         );
         if accept {
             assert_eq!(
-                f.blocks[0].instructions[0].bytes,
+                placed_function.blocks[0].instructions[0].bytes,
                 0xa942_7cebu32.to_le_bytes()
             )
         }
@@ -1031,7 +1032,7 @@ fn ipra_preserve_unwritten_volatiles_blocks_ramp_and_restricts_lanes_scratch_to_
     ));
     let ramp_bytes: Vec<u8> = ramp_rows
         .iter()
-        .flat_map(|r| r.bytes.iter().copied())
+        .flat_map(|row| row.bytes.iter().copied())
         .collect();
     let ramp_base = FunctionFragment {
         machine,

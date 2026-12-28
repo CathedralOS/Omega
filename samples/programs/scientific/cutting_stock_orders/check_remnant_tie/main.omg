@@ -1,12 +1,12 @@
 // Check the frozen `remnant_required.stdout` transcript by enumerating all
 // labeled cut assignments (`omega run`).
 
-use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
-use {omega}/language/core/authority/process_authority.omg as proc_auth;
-use {omega}/language/core/collections/byte_observation.omg as byte_obs;
-use {omega}/language/core/process/process_exit.omg as proc_exit;
+use {omega}/language/core/authority/filesystem_authority.omg;
+use {omega}/language/core/authority/process_authority.omg;
+use {omega}/language/core/collections/byte_observation.omg;
+use {omega}/language/core/process/process_exit.omg;
 use {system}/console/console.omg;
-use {system}/filesystem/filesystem.omg as fs;
+use {system}/filesystem/filesystem.omg;
 use {system}/filesystem/filesystem_host.omg as paths;
 use {system}/console/stderr.omg;
 
@@ -72,7 +72,8 @@ machine bytes_eq(
     bytes: @[u8]
 ) -> bool8
     reaches none
-    terminates? {
+    terminates?
+{
     transition left_slice.length == bytes.length {
         true -> walk(left_slice, bytes, 0),
         _ -> false
@@ -84,7 +85,8 @@ machine bytes_eq(
         index: u64
     ) -> bool8
         requires left_slice.length == bytes.length
-        terminates? {
+        terminates?
+    {
         transition index < left_slice.length {
             true -> step(left_slice, bytes, index),
             _ -> true
@@ -97,7 +99,8 @@ machine bytes_eq(
         index: u64
     ) -> bool8
         requires left_slice.length == bytes.length && index < left_slice.length
-        terminates? {
+        terminates?
+    {
         transition left_slice[index] == bytes[index] {
             true -> walk(left_slice, bytes, index + 1),
             _ -> false
@@ -108,7 +111,8 @@ machine bytes_eq(
 machine is_ws(
     byte: u8
 ) -> bool8
-    reaches none {
+    reaches none
+{
     byte == 32 || byte == 9 || byte == 10 || byte == 13
 }
 
@@ -119,11 +123,12 @@ machine parse_next_u(
     requires position <= slice.length
     ensures result.next <= slice.length
     reaches none
-    terminates? {
-    let first_param: u64 = skip_ws(slice, position);
-    transition first_param < slice.length {
-        true -> digits(slice, first_param, 0, false),
-        _ -> (UintRes { ok: false, val: 0, next: first_param })
+    terminates?
+{
+    let number_start: u64 = skip_ws(slice, position);
+    transition number_start < slice.length {
+        true -> digits(slice, number_start, 0, false),
+        _ -> (UintRes { ok: false, val: 0, next: number_start })
     }
 
     machine skip_ws(
@@ -132,7 +137,8 @@ machine parse_next_u(
     ) -> u64
         requires index <= slice.length
         ensures result <= slice.length && result >= index
-        terminates? {
+        terminates?
+    {
         transition index < slice.length {
             true -> chk(slice, index),
             _ -> index
@@ -144,7 +150,8 @@ machine parse_next_u(
         ) -> u64
             requires index < slice.length
             ensures result <= slice.length && result >= index
-            terminates? {
+            terminates?
+        {
             let selected_branch: bool8 = is_ws(slice[index]);
             transition selected_branch {
                 true -> skip_ws(slice, index + 1),
@@ -161,7 +168,8 @@ machine parse_next_u(
     ) -> UintRes
         requires index <= slice.length && accumulator >= 0 && accumulator <= 100000
         ensures result.next <= slice.length
-        terminates? {
+        terminates?
+    {
         transition index < slice.length {
             true -> step(slice, index, accumulator, any),
             _ -> (UintRes { ok: any, val: accumulator, next: index })
@@ -176,7 +184,8 @@ machine parse_next_u(
     ) -> UintRes
         requires index < slice.length && accumulator >= 0 && accumulator <= 100000
         ensures result.next <= slice.length
-        terminates? {
+        terminates?
+    {
         let byte: u8 = slice[index];
         transition byte >= 48 && byte <= 57 && accumulator <= 1000 {
             true -> digits(slice, index + 1, accumulator * 10 + ((byte - 48) as i64), true),
@@ -189,7 +198,8 @@ machine parse_input(
     source: @[u8]
 ) -> Input
     reaches none
-    terminates? {
+    terminates?
+{
     mutable value: [i64; 7];
     let ok: bool8 = read_n(source, 0, 0, @mutable value);
     let orders: [i64; 4] = [value[3], value[4], value[5], value[6]];
@@ -208,7 +218,8 @@ machine parse_input(
         destination: @mutable [i64; 7]
     ) -> bool8
         requires position <= source.length && index <= 7
-        terminates? {
+        terminates?
+    {
         transition index < 7 {
             true -> step(source, position, index, destination),
             _ -> true
@@ -222,7 +233,8 @@ machine parse_input(
         destination: @mutable [i64; 7]
     ) -> bool8
         requires position <= source.length && index < 7
-        terminates? {
+        terminates?
+    {
         let range_value: UintRes = parse_next_u(source, position);
         transition range_value.ok && range_value.val >= 0 && range_value.val <= 1000 {
             true -> put(source, range_value.next, index, range_value.val, destination),
@@ -238,7 +250,8 @@ machine parse_input(
         destination: @mutable [i64; 7]
     ) -> bool8
         requires next_pos <= source.length && index < 7
-        terminates? {
+        terminates?
+    {
         destination[index] = value;
         read_n(source, next_pos, index + 1, destination)
     }
@@ -248,7 +261,8 @@ machine score_gt(
     left: Score,
     right: Score
 ) -> bool8
-    reaches none {
+    reaches none
+{
     transition left.count != right.count {
         true -> (left.count > right.count),
         _ -> gt2(left, right)
@@ -258,7 +272,8 @@ machine score_gt(
         left: Score,
         right: Score
     ) -> bool8
-        reaches none {
+        reaches none
+    {
         transition left.useful != right.useful {
             true -> (left.useful > right.useful),
             _ -> gt3(left, right)
@@ -269,7 +284,8 @@ machine score_gt(
         left: Score,
         right: Score
     ) -> bool8
-        reaches none {
+        reaches none
+    {
         transition left.neg_fresh != right.neg_fresh {
             true -> (left.neg_fresh > right.neg_fresh),
             _ -> (left.neg_material > right.neg_material)
@@ -281,7 +297,8 @@ machine score_eq(
     left: Score,
     right: Score
 ) -> bool8
-    reaches none {
+    reaches none
+{
     (left.count == right.count && left.useful == right.useful && left.neg_fresh == right.neg_fresh && left.neg_material == right.neg_material)
 }
 
@@ -293,41 +310,42 @@ machine eval_stock(
     assign: @[u64; 4]
 ) -> StockRow
     requires stock < 4
-    reaches none {
-    let c0: i64 = match assign[0] == stock {
+    reaches none
+{
+    let first_order_count: i64 = match assign[0] == stock {
         true -> 1,
         _ -> 0
     };
-    let c1: i64 = match assign[1] == stock {
+    let second_order_count: i64 = match assign[1] == stock {
         true -> 1,
         _ -> 0
     };
-    let c2: i64 = match assign[2] == stock {
+    let third_order_count: i64 = match assign[2] == stock {
         true -> 1,
         _ -> 0
     };
-    let c3: i64 = match assign[3] == stock {
+    let fourth_order_count: i64 = match assign[3] == stock {
         true -> 1,
         _ -> 0
     };
-    let u0: i64 = match assign[0] == stock && orders[0] >= 0 && orders[0] <= 1000 {
+    let first_order_length: i64 = match assign[0] == stock && orders[0] >= 0 && orders[0] <= 1000 {
         true -> orders[0],
         _ -> 0
     };
-    let u1: i64 = match assign[1] == stock && orders[1] >= 0 && orders[1] <= 1000 {
+    let second_order_length: i64 = match assign[1] == stock && orders[1] >= 0 && orders[1] <= 1000 {
         true -> orders[1],
         _ -> 0
     };
-    let u2: i64 = match assign[2] == stock && orders[2] >= 0 && orders[2] <= 1000 {
+    let third_order_length: i64 = match assign[2] == stock && orders[2] >= 0 && orders[2] <= 1000 {
         true -> orders[2],
         _ -> 0
     };
-    let u3: i64 = match assign[3] == stock && orders[3] >= 0 && orders[3] <= 1000 {
+    let fourth_order_length: i64 = match assign[3] == stock && orders[3] >= 0 && orders[3] <= 1000 {
         true -> orders[3],
         _ -> 0
     };
-    let count: i64 = c0 + c1 + c2 + c3;
-    let useful: i64 = u0 + u1 + u2 + u3;
+    let count: i64 = first_order_count + second_order_count + third_order_count + fourth_order_count;
+    let useful: i64 = first_order_length + second_order_length + third_order_length + fourth_order_length;
     let k_ok: i64 = match kerf >= 0 && kerf <= 1000 {
         true -> kerf,
         _ -> 0
@@ -356,7 +374,8 @@ machine enumerate(
     st: @mutable SearchState
 )
     reaches none
-    terminates? {
+    terminates?
+{
     st.examined = 0;
     st.has_best = false;
     st.winner_count = 0;
@@ -368,7 +387,8 @@ machine enumerate(
         st: @mutable SearchState
     )
         requires code <= 256
-        terminates? {
+        terminates?
+    {
         transition code < 256 {
             true -> step(inp, code, st),
             _ -> {}
@@ -381,18 +401,19 @@ machine enumerate(
         st: @mutable SearchState
     )
         requires code < 256
-        terminates? {
+        terminates?
+    {
         st.examined = match st.examined < 10000 {
             true -> st.examined + 1,
             _ -> st.examined
         };
         let assign: [u64; 4] = [code & 3, (code >> 2) & 3, (code >> 4) & 3, (code >> 6) & 3];
-        let s0: StockRow = eval_stock(0, inp.fresh, inp.kerf, @inp.orders, @assign);
-        let s1: StockRow = eval_stock(1, inp.fresh, inp.kerf, @inp.orders, @assign);
-        let s2: StockRow = eval_stock(2, inp.remnant, inp.kerf, @inp.orders, @assign);
-        let feas: bool8 = s0.left >= 0 && s1.left >= 0 && s2.left >= 0;
+        let first_fresh_stock: StockRow = eval_stock(0, inp.fresh, inp.kerf, @inp.orders, @assign);
+        let second_fresh_stock: StockRow = eval_stock(1, inp.fresh, inp.kerf, @inp.orders, @assign);
+        let remnant_stock: StockRow = eval_stock(2, inp.remnant, inp.kerf, @inp.orders, @assign);
+        let feas: bool8 = first_fresh_stock.left >= 0 && second_fresh_stock.left >= 0 && remnant_stock.left >= 0;
         match feas {
-            true -> consider(code, assign, s0, s1, s2, st),
+            true -> consider(code, assign, first_fresh_stock, second_fresh_stock, remnant_stock, st),
             _ -> {}
         };
         walk(inp, code + 1, st)
@@ -401,65 +422,66 @@ machine enumerate(
     machine consider(
         code: u64,
         assign: [u64; 4],
-        s0: StockRow,
-        s1: StockRow,
-        s2: StockRow,
+        first_fresh_stock: StockRow,
+        second_fresh_stock: StockRow,
+        remnant_stock: StockRow,
         st: @mutable SearchState
     )
         requires code < 256
-        reaches none {
-        let c0: i64 = match s0.count >= 0 && s0.count <= 4 {
-            true -> s0.count,
+        reaches none
+    {
+        let first_fresh_count: i64 = match first_fresh_stock.count >= 0 && first_fresh_stock.count <= 4 {
+            true -> first_fresh_stock.count,
             _ -> 0
         };
-        let c1: i64 = match s1.count >= 0 && s1.count <= 4 {
-            true -> s1.count,
+        let second_fresh_count: i64 = match second_fresh_stock.count >= 0 && second_fresh_stock.count <= 4 {
+            true -> second_fresh_stock.count,
             _ -> 0
         };
-        let c2: i64 = match s2.count >= 0 && s2.count <= 4 {
-            true -> s2.count,
+        let remnant_count: i64 = match remnant_stock.count >= 0 && remnant_stock.count <= 4 {
+            true -> remnant_stock.count,
             _ -> 0
         };
-        let u0: i64 = match s0.useful >= 0 && s0.useful <= 4000 {
-            true -> s0.useful,
+        let first_fresh_useful_length: i64 = match first_fresh_stock.useful >= 0 && first_fresh_stock.useful <= 4000 {
+            true -> first_fresh_stock.useful,
             _ -> 0
         };
-        let u1: i64 = match s1.useful >= 0 && s1.useful <= 4000 {
-            true -> s1.useful,
+        let second_fresh_useful_length: i64 = match second_fresh_stock.useful >= 0 && second_fresh_stock.useful <= 4000 {
+            true -> second_fresh_stock.useful,
             _ -> 0
         };
-        let u2: i64 = match s2.useful >= 0 && s2.useful <= 4000 {
-            true -> s2.useful,
+        let remnant_useful_length: i64 = match remnant_stock.useful >= 0 && remnant_stock.useful <= 4000 {
+            true -> remnant_stock.useful,
             _ -> 0
         };
-        let f0: i64 = match s0.count > 0 {
+        let first_fresh_used: i64 = match first_fresh_stock.count > 0 {
             true -> 1,
             _ -> 0
         };
-        let f1: i64 = match s1.count > 0 {
+        let second_fresh_used: i64 = match second_fresh_stock.count > 0 {
             true -> 1,
             _ -> 0
         };
-        let m0: i64 = match s0.count > 0 && s0.cap >= 0 && s0.cap <= 1000 {
-            true -> s0.cap,
+        let first_fresh_opened_length: i64 = match first_fresh_stock.count > 0 && first_fresh_stock.cap >= 0 && first_fresh_stock.cap <= 1000 {
+            true -> first_fresh_stock.cap,
             _ -> 0
         };
-        let m1: i64 = match s1.count > 0 && s1.cap >= 0 && s1.cap <= 1000 {
-            true -> s1.cap,
+        let second_fresh_opened_length: i64 = match second_fresh_stock.count > 0 && second_fresh_stock.cap >= 0 && second_fresh_stock.cap <= 1000 {
+            true -> second_fresh_stock.cap,
             _ -> 0
         };
-        let m2: i64 = match s2.count > 0 && s2.cap >= 0 && s2.cap <= 1000 {
-            true -> s2.cap,
+        let remnant_opened_length: i64 = match remnant_stock.count > 0 && remnant_stock.cap >= 0 && remnant_stock.cap <= 1000 {
+            true -> remnant_stock.cap,
             _ -> 0
         };
         let sc: Score = Score {
-            count: c0 + c1 + c2,
-            useful: u0 + u1 + u2,
-            neg_fresh: 0 - (f0 + f1),
-            neg_material: 0 - (m0 + m1 + m2)
+            count: first_fresh_count + second_fresh_count + remnant_count,
+            useful: first_fresh_useful_length + second_fresh_useful_length + remnant_useful_length,
+            neg_fresh: 0 - (first_fresh_used + second_fresh_used),
+            neg_material: 0 - (first_fresh_opened_length + second_fresh_opened_length + remnant_opened_length)
         };
         match !st.has_best || score_gt(sc, st.best_score) {
-            true -> new_best(sc, code, assign, s0, s1, s2, st),
+            true -> new_best(sc, code, assign, first_fresh_stock, second_fresh_stock, remnant_stock, st),
             _ -> maybe_tie(sc, code, st)
         };
     }
@@ -468,17 +490,18 @@ machine enumerate(
         sc: Score,
         code: u64,
         assign: [u64; 4],
-        s0: StockRow,
-        s1: StockRow,
-        s2: StockRow,
+        first_fresh_stock: StockRow,
+        second_fresh_stock: StockRow,
+        remnant_stock: StockRow,
         st: @mutable SearchState
     )
-        reaches none {
+        reaches none
+    {
         st.has_best = true;
         st.best_score = sc;
         st.best_code = code;
         st.best_assign = assign;
-        st.best_stocks = [s0, s1, s2];
+        st.best_stocks = [first_fresh_stock, second_fresh_stock, remnant_stock];
         st.winner_codes[0] = code;
         st.winner_count = 1;
     }
@@ -488,7 +511,8 @@ machine enumerate(
         code: u64,
         st: @mutable SearchState
     )
-        reaches none {
+        reaches none
+    {
         let wc: u64 = st.winner_count;
         match score_eq(sc, st.best_score) && wc < 256 {
             true -> add_tie(wc, code, st),
@@ -501,7 +525,8 @@ machine enumerate(
             st: @mutable SearchState
         )
             requires wc < 256
-            reaches none {
+            reaches none
+        {
             st.winner_codes[wc] = code;
             st.winner_count = wc + 1;
         }
@@ -512,7 +537,8 @@ machine push_byte(
     destination: @mutable OutBuf,
     byte: u8
 )
-    reaches none {
+    reaches none
+{
     let index: u64 = destination.len;
     transition index < 1024 {
         true -> put(destination, index, byte),
@@ -525,7 +551,8 @@ machine push_byte(
         byte: u8
     )
         requires index < 1024
-        reaches none {
+        reaches none
+    {
         destination.bytes[index] = byte;
         destination.len = index + 1;
     }
@@ -536,7 +563,8 @@ machine push_str(
     slice: @[u8]
 )
     reaches none
-    terminates? {
+    terminates?
+{
     walk(destination, slice, 0)
 
     machine walk(
@@ -545,7 +573,8 @@ machine push_str(
         index: u64
     )
         requires index <= slice.length
-        terminates? {
+        terminates?
+    {
         transition index < slice.length {
             true -> step(destination, slice, index),
             _ -> {}
@@ -558,7 +587,8 @@ machine push_str(
         index: u64
     )
         requires index < slice.length
-        terminates? {
+        terminates?
+    {
         push_byte(destination, slice[index]);
         walk(destination, slice, index + 1)
     }
@@ -569,7 +599,8 @@ machine push_u64(
     value: u64
 )
     reaches none
-    terminates? {
+    terminates?
+{
     transition value == 0 {
         true -> push_byte(destination, 48),
         _ -> digits(destination, value)
@@ -579,7 +610,8 @@ machine push_u64(
         destination: @mutable OutBuf,
         value: u64
     )
-        terminates? {
+        terminates?
+    {
         mutable rev: [u8; 24];
         let count: u64 = fill(value, @mutable rev[..], 0);
         emit(destination, @rev[..], count, 0)
@@ -592,7 +624,8 @@ machine push_u64(
     ) -> u64
         requires rev.length >= 24 && index <= 20
         ensures result <= 20
-        terminates? {
+        terminates?
+    {
         transition value > 0 && index < 20 {
             true -> step(value, rev, index),
             _ -> index
@@ -605,7 +638,8 @@ machine push_u64(
         ) -> u64
             requires rev.length >= 24 && index < 20
             ensures result <= 20
-            terminates? {
+            terminates?
+        {
             rev[index] = 48 + ((value % 10) as u8);
             fill(value / 10, rev, index + 1)
         }
@@ -618,7 +652,8 @@ machine push_u64(
         index: u64
     )
         requires rev.length >= 24 && count <= 20 && index <= count
-        terminates? {
+        terminates?
+    {
         transition index < count {
             true -> step(destination, rev, count, index),
             _ -> {}
@@ -631,7 +666,8 @@ machine push_u64(
             index: u64
         )
             requires rev.length >= 24 && count <= 20 && index < count
-            terminates? {
+            terminates?
+        {
             push_byte(destination, rev[count - 1 - index]);
             emit(destination, rev, count, index + 1)
         }
@@ -643,7 +679,8 @@ machine push_pad4_u64_sp(
     unit_value: u64
 )
     reaches none
-    terminates? {
+    terminates?
+{
     match unit_value < 1000 {
         true -> push_byte(destination, 48),
         _ -> {}
@@ -665,7 +702,8 @@ machine push_pad4_sp(
     value: i64
 )
     reaches none
-    terminates? {
+    terminates?
+{
     let unit_value: u64 = match value >= 0 {
         true -> value as u64,
         _ -> 0
@@ -679,8 +717,9 @@ machine read_file_all(
 ) -> ReadRes
     blocks?
     terminates?
-    reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemNamespaceMutation {
-    let outcome: ReadRes = match |byte_obs|::no_nul(path) {
+    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation
+{
+    let outcome: ReadRes = match |byte_observation|::no_nul(path) {
         true -> blocks? do_open(path, buffer),
         _ -> (ReadRes { ok: false, len: 0 })
     };
@@ -690,13 +729,14 @@ machine read_file_all(
         position: @[u8],
         buffer: @mutable [u8; 4096]
     ) -> ReadRes
-        requires |byte_obs|::no_nul(position)
+        requires |byte_observation|::no_nul(position)
         blocks?
         terminates?
-        reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemNamespaceMutation {
-        let mr: |fs|::MetadataResult = blocks? |fs|::Filesystem::metadata_path(position as + |paths|::Path);
+        reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation
+    {
+        let mr: |filesystem|::MetadataResult = blocks? |filesystem|::Filesystem::metadata_path(position as + |paths|::Path);
         transition mr {
-            |fs|::MetadataResult::Ok { meta } -> blocks? check_size(position, meta.length, buffer),
+            |filesystem|::MetadataResult::Ok { meta } -> blocks? check_size(position, meta.length, buffer),
             _ -> (ReadRes { ok: false, len: 0 })
         }
     }
@@ -706,10 +746,11 @@ machine read_file_all(
         flen_i: i64,
         buffer: @mutable [u8; 4096]
     ) -> ReadRes
-        requires |byte_obs|::no_nul(position)
+        requires |byte_observation|::no_nul(position)
         blocks?
         terminates?
-        reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemNamespaceMutation {
+        reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation
+    {
         transition flen_i >= 0 && (flen_i as u64) <= FILE_CAP {
             true -> blocks? open_and_read(position, flen_i as u64, buffer),
             _ -> (ReadRes { ok: false, len: 0 })
@@ -721,19 +762,20 @@ machine read_file_all(
         flen: u64,
         buffer: @mutable [u8; 4096]
     ) -> ReadRes
-        requires |byte_obs|::no_nul(position) && flen <= FILE_CAP
+        requires |byte_observation|::no_nul(position) && flen <= FILE_CAP
         blocks?
         terminates?
-        reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemNamespaceMutation {
-        let operation: |fs|::OpenResult = blocks? |fs|::Filesystem::open(position as + |paths|::Path);
+        reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation
+    {
+        let operation: |filesystem|::OpenResult = blocks? |filesystem|::Filesystem::open(position as + |paths|::Path);
         transition operation {
-            |fs|::OpenResult::Ok { file } -> blocks? read_loop(file, buffer, 0, flen),
+            |filesystem|::OpenResult::Ok { file } -> blocks? read_loop(file, buffer, 0, flen),
             _ -> (ReadRes { ok: false, len: 0 })
         }
     }
 
     machine read_loop(
-        file: |fs|::File,
+        file: |filesystem|::File,
         buffer: @mutable [u8; 4096],
         got: u64,
         want: u64
@@ -741,7 +783,8 @@ machine read_file_all(
         requires want <= FILE_CAP && got <= want
         blocks?
         terminates?
-        reaches |fs_auth|::FilesystemContentRead {
+        reaches |filesystem_authority|::FilesystemContentRead
+    {
         transition got < want {
             true -> blocks? read_chunk(file, buffer, got, want),
             _ -> blocks? close_ok(file, got)
@@ -749,7 +792,7 @@ machine read_file_all(
     }
 
     machine read_chunk(
-        file: |fs|::File,
+        file: |filesystem|::File,
         buffer: @mutable [u8; 4096],
         got: u64,
         want: u64
@@ -757,16 +800,17 @@ machine read_file_all(
         requires want <= FILE_CAP && got < want
         blocks?
         terminates?
-        reaches |fs_auth|::FilesystemContentRead {
+        reaches |filesystem_authority|::FilesystemContentRead
+    {
         let remaining: u64 = want - got;
-        let rr: |fs|::IoResult = blocks? |fs|::Filesystem::read(file, @mutable buffer[got..got + remaining], remaining);
+        let rr: |filesystem|::IoResult = blocks? |filesystem|::Filesystem::read(file, @mutable buffer[got..got + remaining], remaining);
         transition rr {
-            |fs|::IoResult::Ok { count } -> blocks? read_chunk_finish(file, buffer, got, want, count),
+            |filesystem|::IoResult::Ok { count } -> blocks? read_chunk_finish(file, buffer, got, want, count),
             _ -> blocks? close_fail(file)
         }
 
         machine read_chunk_finish(
-            file: |fs|::File,
+            file: |filesystem|::File,
             buffer: @mutable [u8; 4096],
             got: u64,
             want: u64,
@@ -775,14 +819,15 @@ machine read_file_all(
             requires want <= FILE_CAP && got < want
             blocks?
             terminates?
-            reaches |fs_auth|::FilesystemContentRead {
+            reaches |filesystem_authority|::FilesystemContentRead
+        {
             transition count == 0 {
                 true -> blocks? close_ok(file, got),
                 _ -> blocks? read_chunk_step_2(file, buffer, got, want, count)
             }
 
             machine read_chunk_step_2(
-                file: |fs|::File,
+                file: |filesystem|::File,
                 buffer: @mutable [u8; 4096],
                 got: u64,
                 want: u64,
@@ -791,8 +836,9 @@ machine read_file_all(
                 requires want <= FILE_CAP && got < want
                 blocks?
                 terminates?
-                reaches |fs_auth|::FilesystemContentRead
-                requires count != 0 {
+                reaches |filesystem_authority|::FilesystemContentRead
+                requires count != 0
+            {
                 transition count <= want - got {
                     true -> blocks? read_loop(file, buffer, got + count, want),
                     _ -> blocks? close_fail(file)
@@ -802,19 +848,21 @@ machine read_file_all(
     }
 
     machine close_ok(
-        file: |fs|::File,
+        file: |filesystem|::File,
         got: u64
     ) -> ReadRes
-        blocks? {
-        let _cl: |fs|::UnitResult = blocks? |fs|::Filesystem::close(file);
+        blocks?
+    {
+        let _cl: |filesystem|::UnitResult = blocks? |filesystem|::Filesystem::close(file);
         ReadRes { ok: true, len: got }
     }
 
     machine close_fail(
-        file: |fs|::File
+        file: |filesystem|::File
     ) -> ReadRes
-        blocks? {
-        let _cl: |fs|::UnitResult = blocks? |fs|::Filesystem::close(file);
+        blocks?
+    {
+        let _cl: |filesystem|::UnitResult = blocks? |filesystem|::Filesystem::close(file);
         ReadRes { ok: false, len: 0 }
     }
 }
@@ -822,19 +870,21 @@ machine read_file_all(
 public machine main()
     blocks?
     terminates?
-    reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |proc_exit|::ProcessExit + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemNamespaceMutation {
+    reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |process_exit|::ProcessExit + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation
+{
     let ok: bool8 = blocks? run_check();
     let code: i32 = match ok {
         true -> 0,
         _ -> 1
     };
-    |proc_exit|::ProcessExit::exit_process(code);
+    |process_exit|::ProcessExit::exit_process(code);
 
     machine run_check(
     ) -> bool8
         blocks?
         terminates?
-        reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemNamespaceMutation {
+        reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation
+    {
         mutable buffer: FileBuf;
         let r_in: ReadRes = blocks? read_file_all("/samples/programs/scientific/cutting_stock_orders/data/remnant_required.stdin", @mutable buffer.bytes);
         transition r_in.ok && r_in.len <= FILE_CAP {
@@ -848,7 +898,8 @@ public machine main()
     ) -> bool8
         blocks?
         terminates?
-        reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemNamespaceMutation {
+        reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation
+    {
         let inp: Input = parse_input(source);
         transition inp.ok {
             true -> blocks? check_solved(@inp),
@@ -861,13 +912,14 @@ public machine main()
     ) -> bool8
         blocks?
         terminates?
-        reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemNamespaceMutation {
+        reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation
+    {
         mutable st: SearchState;
         enumerate(inp, @mutable st);
         let uses_rem: bool8 = st.best_assign[0] == 2 || st.best_assign[1] == 2 || st.best_assign[2] == 2 || st.best_assign[3] == 2;
-        let s0: StockRow = st.best_stocks[0];
-        let s1: StockRow = st.best_stocks[1];
-        let s2: StockRow = st.best_stocks[2];
+        let first_fresh_stock: StockRow = st.best_stocks[0];
+        let second_fresh_stock: StockRow = st.best_stocks[1];
+        let remnant_stock: StockRow = st.best_stocks[2];
         let material: i64 = match st.best_score.neg_material <= 0 && st.best_score.neg_material >= -10000 {
             true -> (0 - st.best_score.neg_material),
             _ -> 0
@@ -876,42 +928,42 @@ public machine main()
             true -> (0 - st.best_score.neg_fresh),
             _ -> 0
         };
-        let l0: i64 = match s0.loss >= 0 && s0.loss <= 4000 {
-            true -> s0.loss,
+        let first_fresh_loss: i64 = match first_fresh_stock.loss >= 0 && first_fresh_stock.loss <= 4000 {
+            true -> first_fresh_stock.loss,
             _ -> 0
         };
-        let l1: i64 = match s1.loss >= 0 && s1.loss <= 4000 {
-            true -> s1.loss,
+        let second_fresh_loss: i64 = match second_fresh_stock.loss >= 0 && second_fresh_stock.loss <= 4000 {
+            true -> second_fresh_stock.loss,
             _ -> 0
         };
-        let l2: i64 = match s2.loss >= 0 && s2.loss <= 4000 {
-            true -> s2.loss,
+        let remnant_loss: i64 = match remnant_stock.loss >= 0 && remnant_stock.loss <= 4000 {
+            true -> remnant_stock.loss,
             _ -> 0
         };
-        let loss: i64 = l0 + l1 + l2;
-        let first_value: i64 = match s0.left >= 5 && s0.left <= 4000 {
-            true -> s0.left,
+        let loss: i64 = first_fresh_loss + second_fresh_loss + remnant_loss;
+        let first_fresh_leftover: i64 = match first_fresh_stock.left >= 5 && first_fresh_stock.left <= 4000 {
+            true -> first_fresh_stock.left,
             _ -> 0
         };
-        let second_value: i64 = match s1.left >= 5 && s1.left <= 4000 {
-            true -> s1.left,
+        let second_fresh_leftover: i64 = match second_fresh_stock.left >= 5 && second_fresh_stock.left <= 4000 {
+            true -> second_fresh_stock.left,
             _ -> 0
         };
-        let r2: i64 = match s2.left >= 5 && s2.left <= 4000 {
-            true -> s2.left,
+        let remnant_leftover: i64 = match remnant_stock.left >= 5 && remnant_stock.left <= 4000 {
+            true -> remnant_stock.left,
             _ -> 0
         };
-        let reuse: i64 = first_value + second_value + r2;
-        let sc0: i64 = match s0.left >= 0 && s0.left < 5 {
-            true -> s0.left,
+        let reuse: i64 = first_fresh_leftover + second_fresh_leftover + remnant_leftover;
+        let sc0: i64 = match first_fresh_stock.left >= 0 && first_fresh_stock.left < 5 {
+            true -> first_fresh_stock.left,
             _ -> 0
         };
-        let sc1: i64 = match s1.left >= 0 && s1.left < 5 {
-            true -> s1.left,
+        let sc1: i64 = match second_fresh_stock.left >= 0 && second_fresh_stock.left < 5 {
+            true -> second_fresh_stock.left,
             _ -> 0
         };
-        let sc2: i64 = match s2.left >= 0 && s2.left < 5 {
-            true -> s2.left,
+        let sc2: i64 = match remnant_stock.left >= 0 && remnant_stock.left < 5 {
+            true -> remnant_stock.left,
             _ -> 0
         };
         let scrap: i64 = sc0 + sc1 + sc2;
@@ -938,7 +990,8 @@ public machine main()
     ) -> bool8
         blocks?
         terminates?
-        reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemNamespaceMutation {
+        reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation
+    {
         mutable out: OutBuf;
         out.len = 0;
         push_str(@mutable out, "summary ");
@@ -980,7 +1033,8 @@ public machine main()
         length: i64,
         label: u64
     )
-        terminates? {
+        terminates?
+    {
         push_str(destination, "order ");
         push_pad4_sp(destination, index);
         push_pad4_sp(destination, length);
@@ -992,7 +1046,8 @@ public machine main()
         destination: @mutable OutBuf,
         row: StockRow
     )
-        terminates? {
+        terminates?
+    {
         push_str(destination, "stock ");
         push_pad4_sp(destination, row.stock);
         push_pad4_sp(destination, row.cap);
@@ -1006,8 +1061,9 @@ public machine main()
     machine print_summary(
         st: @SearchState
     ) -> bool8
-        reaches |proc_auth|::StandardOutput
-        terminates? {
+        reaches |process_authority|::StandardOutput
+        terminates?
+    {
         mutable line: OutBuf;
         line.len = 0;
         push_u64(@mutable line, st.examined);
@@ -1028,7 +1084,8 @@ public machine main()
         st: @SearchState,
         index: u64
     )
-        terminates? {
+        terminates?
+    {
         transition index < st.winner_count && index < 256 {
             true -> step(destination, st, index),
             _ -> {}
@@ -1040,7 +1097,8 @@ public machine main()
             index: u64
         )
             requires index < 256
-            terminates? {
+            terminates?
+        {
             match index > 0 {
                 true -> push_str(destination, ", "),
                 _ -> {}
@@ -1053,7 +1111,8 @@ public machine main()
     machine fail(
         message: @[u8]
     ) -> bool8
-        reaches |proc_auth|::StandardError {
+        reaches |process_authority|::StandardError
+    {
         |stderr|::ErrorConsole::write_line(message);
         false
     }

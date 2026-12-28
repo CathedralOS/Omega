@@ -3,12 +3,12 @@
 use super::project;
 
 /// Run a Build whose application entry is bound only after the wait.
-fn check(name: &str, after: &str, dep: &str) -> (bool, String) {
+fn check(name: &str, preparation_steps: &str, dependency_build_source: &str) -> (bool, String) {
     let build = format!(
         "use main.omg as app;
 machine build(plan: @mutable BuildPlan) suspends? {{
     let registered: DependencyRegistration = Build::dependency(plan, Source::Path {{ location: \"dep\" }});
-{after}
+{preparation_steps}
     plan.product = BuildProduct::Application {{ name: \"prepares\" }};
     Build::bind(plan, linux_x86_64::ProgramEntry, |app|::main);
 }}
@@ -19,7 +19,7 @@ machine build(plan: @mutable BuildPlan) suspends? {{
         &[
             ("main.omg", "public machine main() { }\n"),
             ("build.omg", &build),
-            ("dep/build.omg", dep),
+            ("dep/build.omg", dependency_build_source),
             ("dep/main.omg", "public machine v() -> i32 { 7 }\n"),
         ],
         &["run", "--target", "linux_x86_64", "build.omg"],

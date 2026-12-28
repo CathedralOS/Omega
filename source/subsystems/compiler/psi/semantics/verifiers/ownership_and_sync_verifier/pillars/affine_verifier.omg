@@ -174,7 +174,7 @@ public machine verify_affine_moves_and_access_slices(
                         }
                     },
                 false -> {
-                    let arg_transfer: |region_access|::TransferCheckOutcome = |region_access|::check_argument_transfer(
+                    let argument_transfer: |region_access|::TransferCheckOutcome = |region_access|::check_argument_transfer(
                         config.transfer_consume,
                         config.transfer_affine,
                         config.transfer_access_owned,
@@ -184,10 +184,10 @@ public machine verify_affine_moves_and_access_slices(
                         config.transfer_region_contains_partition,
                         config.transfer_nominal_ancestors_partitioned
                     );
-                    match !arg_transfer.ok {
+                    match !argument_transfer.ok {
                         true ->
                             |refusals|::PillarVerifyOutcome::Refused {
-                                reason: |refusals|::SemanticVerifyRefusal::AffineRegionTransferRefused { code: arg_transfer.code }
+                                reason: |refusals|::SemanticVerifyRefusal::AffineRegionTransferRefused { code: argument_transfer.code }
                             },
                         false -> {
                             let successor_status: u64 = |affine_walk|::validate_successor_access(
@@ -222,8 +222,8 @@ public machine verify_affine_partial_and_shapes_slices(
     shape_types: @[|shape_transfers|::ShapeType],
     shape_fields: @[|shape_transfers|::ShapeField],
     shape_state_scratch: @mutable [u8],
-    shape_stack_idx_scratch: @mutable [u64],
-    shape_stack_cur_scratch: @mutable [u64],
+    shape_stack_index_scratch: @mutable [u64],
+    shape_stack_current_scratch: @mutable [u64],
     domains: @[|shape_transfers|::DomainInfo],
     domain_edges: @[|shape_transfers|::DomainReqEdge],
     claimed_domains: @[u64],
@@ -250,8 +250,8 @@ public machine verify_affine_partial_and_shapes_slices(
                 config.shape_root_id,
                 config.shape_shared_byte_slots,
                 shape_state_scratch,
-                shape_stack_idx_scratch,
-                shape_stack_cur_scratch
+                shape_stack_index_scratch,
+                shape_stack_current_scratch
             );
             let gap_outcome: |shape_transfers|::TransferGapOut = |shape_transfers|::classify_transfer_membership_gap_with_scratch(
                 domains,

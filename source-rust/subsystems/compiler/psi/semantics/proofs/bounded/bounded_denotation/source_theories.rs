@@ -113,14 +113,14 @@ impl SourceIntegerPositions {
             codomain: ctor,
         });
         let expected = [rel, rel, op_type, op_type, op_type, int, ctor, ctor, ctor];
-        for (pos, ty) in order.into_iter().skip(1).zip(expected) {
+        for (pos, value_type) in order.into_iter().skip(1).zip(expected) {
             let Some(declaration) = declarations.get(pos as usize) else {
                 return Err(refused());
             };
             if declaration.kind != mathematical_kernel::DeclarationKind::Ordinary
                 || declaration.body.is_some()
                 || declaration.level_arity != 0
-                || !arena.structurally_equal(declaration.ty, ty)
+                || !arena.structurally_equal(declaration.ty, value_type)
             {
                 return Err(refused());
             }
@@ -464,10 +464,10 @@ impl Denotation {
             | Term::BoxIntro { .. }
             | Term::BoxElim { .. } => {}
         }
-        let sig = Signature::from_declarations(self.declarations.clone());
+        let signature = Signature::from_declarations(self.declarations.clone());
         weak_head_normalize_retaining(
             &mut self.arena,
-            &sig,
+            &signature,
             term,
             &mut Budget::new(DEFAULT_CONVERSION_STEPS),
             &retained,
@@ -503,10 +503,10 @@ impl Denotation {
 
     pub(super) fn source_binary_op(
         &mut self,
-        decl: u32,
+        declaration: u32,
     ) -> Result<Option<BinaryOp>, BoundedDenotationError> {
         for binary_op in [BinaryOp::Add, BinaryOp::Sub, BinaryOp::Mul] {
-            if decl == self.binary_op_position(binary_op)? {
+            if declaration == self.binary_op_position(binary_op)? {
                 return Ok(Some(binary_op));
             }
         }
@@ -515,14 +515,17 @@ impl Denotation {
 
     pub(super) fn source_congruence(
         &mut self,
-        func: TermHandle,
+        function: TermHandle,
         from: TermHandle,
         to: TermHandle,
         proof: TermHandle,
     ) -> Result<TermHandle, BoundedDenotationError> {
-        let (int, start, target_var) =
-            (self.integer_constant()?, self.app(func, from), self.var(1));
-        let end = self.app(func, target_var);
+        let (int, start, target_var) = (
+            self.integer_constant()?,
+            self.app(function, from),
+            self.var(1),
+        );
+        let end = self.app(function, target_var);
         let (body, base) = (self.id(int, start, end), self.refl(int, start));
         Ok(self.id_elim(int, from, to, proof, base, body))
     }

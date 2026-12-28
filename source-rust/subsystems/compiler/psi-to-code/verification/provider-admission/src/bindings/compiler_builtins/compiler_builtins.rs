@@ -597,10 +597,10 @@ pub(crate) fn validate_accessor_container_completeness(
                 let source_field = fields
                     .iter()
                     .find(|candidate| candidate.identity == field.schema_field)?;
-                let source_ty = source_field.field_type.as_structural()?;
+                let source_type = source_field.field_type.as_structural()?;
                 terminal_semantics::reference_storage_layout(
                     module.types.structural_types.iter(),
-                    source_ty,
+                    source_type,
                 )
             });
         let region = placement.placement.access().field_region(entry.key());

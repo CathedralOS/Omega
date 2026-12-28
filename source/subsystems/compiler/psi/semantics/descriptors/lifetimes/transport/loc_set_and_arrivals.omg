@@ -153,9 +153,9 @@ public data FlowBindingSpec [copy] {
 
 public machine flow_binding_accepts_access(
     actual_access: u64,
-    param_access: u64
+    parameter_access: u64
 ) -> bool8 {
-    actual_access <= 2u64 && param_access <= 2u64 && actual_access == param_access
+    actual_access <= 2u64 && parameter_access <= 2u64 && actual_access == parameter_access
 }
 
 // Mirrors DescriptorFlowBinding::indexed_borrow_source:

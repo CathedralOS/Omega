@@ -1,108 +1,125 @@
 // Unified package facade wiring body services, domain issuance routing, and
 // external completion validation into one entrypoint.
 
-use body_services.omg as bs;
-use domain_issuance.omg as di;
-use external_completions.omg as ec;
+use body_services.omg;
+use domain_issuance.omg;
+use external_completions.omg;
 
 public machine validate_service_hierarchy(
-    services: @[|bs|::ServiceDeclRow],
-    services_len: u64
+    services: @[|body_services|::ServiceDeclRow],
+    services_length: u64
 ) -> u8
-    requires services_len <= services.length {
-    |bs|::validate_service_hierarchy(services, services_len)
+    requires services_length <= services.length
+{
+    |body_services|::validate_service_hierarchy(services, services_length)
 }
 
 public machine validate_service_contract_mask(
-    services: @[|bs|::ServiceDeclRow],
-    services_len: u64,
+    services: @[|body_services|::ServiceDeclRow],
+    services_length: u64,
     row_mask: u64
 ) -> u8
-    requires services_len <= services.length {
-    |bs|::validate_service_contract_mask(services, services_len, row_mask)
+    requires services_length <= services.length
+{
+    |body_services|::validate_service_contract_mask(services, services_length, row_mask)
 }
 
 public machine propagate_body_service_reaches(
-    edges: @[|bs|::CallEdgeRow],
+    edges: @[|body_services|::CallEdgeRow],
     edge_count: u64,
     rows: @mutable [u64],
     machine_count: u64
 ) -> u8
-    requires edge_count <= edges.length && machine_count <= rows.length {
-    |bs|::propagate_body_service_reaches(edges, edge_count, rows, machine_count)
+    requires edge_count <= edges.length && machine_count <= rows.length
+{
+    |body_services|::propagate_body_service_reaches(edges, edge_count, rows, machine_count)
 }
 
 public machine issuer_route_authorizes(
-    declaration: |di|::CheckedMachineDeclRow,
-    route: |di|::IssuanceRouteRow,
-    conformances: @[|di|::ConformanceRow],
+    declaration: |domain_issuance|::CheckedMachineDeclRow,
+    route: |domain_issuance|::IssuanceRouteRow,
+    conformances: @[|domain_issuance|::ConformanceRow],
     conformance_count: u64,
-    candidates: @[|di|::ProviderCandidateRow],
+    candidates: @[|domain_issuance|::ProviderCandidateRow],
     candidate_count: u64
 ) -> bool8
     requires conformance_count <= conformances.length
-    requires candidate_count <= candidates.length {
-    |di|::issuer_route_authorizes(declaration, route, conformances, conformance_count, candidates, candidate_count)
+    requires candidate_count <= candidates.length
+{
+    |domain_issuance|::issuer_route_authorizes(declaration, route, conformances, conformance_count, candidates, candidate_count)
 }
 
 public machine excludes_machine(
-    machine: |di|::CheckedMachineDeclRow,
-    routes: @[|di|::IssuanceRouteRow],
-    routes_len: u64,
-    confs: @[|di|::ConformanceRow],
-    confs_len: u64,
-    cands: @[|di|::ProviderCandidateRow],
-    cands_len: u64
+    machine: |domain_issuance|::CheckedMachineDeclRow,
+    routes: @[|domain_issuance|::IssuanceRouteRow],
+    routes_length: u64,
+    confs: @[|domain_issuance|::ConformanceRow],
+    confs_length: u64,
+    cands: @[|domain_issuance|::ProviderCandidateRow],
+    cands_length: u64
 ) -> bool8
-    requires routes_len <= routes.length
-    requires confs_len <= confs.length
-    requires cands_len <= cands.length {
-    |di|::excludes_machine(machine, routes, routes_len, confs, confs_len, cands, cands_len)
+    requires routes_length <= routes.length
+    requires confs_length <= confs.length
+    requires cands_length <= cands.length
+{
+    |domain_issuance|::excludes_machine(machine, routes, routes_length, confs, confs_length, cands, cands_length)
 }
 
 public machine received_value_with_scratch(
     formals: @[u32],
-    formals_len: u64,
-    blocks: @[|ec|::ExtBlockRow],
-    blocks_len: u64,
-    block_params: @[u32],
-    edge_args: @[u32],
+    formals_length: u64,
+    blocks: @[|external_completions|::ExtBlockRow],
+    blocks_length: u64,
+    block_parameters: @[u32],
+    edge_arguments: @[u32],
     value_id: u32,
-    frames: @mutable [|ec|::TraceFrame],
-    done: @mutable [|ec|::TraceDoneEntry]
-) -> |ec|::ReceivedResult
-    requires formals_len <= formals.length
-    requires blocks_len <=
-    blocks.length {
-    |ec|::received_value_with_scratch(formals, formals_len, blocks, blocks_len, block_params, edge_args, value_id, frames, done)
+    frames: @mutable [|external_completions|::TraceFrame],
+    done: @mutable [|external_completions|::TraceDoneEntry]
+) -> |external_completions|::ReceivedResult
+    requires formals_length <= formals.length
+    requires blocks_length <=
+    blocks.length
+{
+    |external_completions|::received_value_with_scratch(
+        formals,
+        formals_length,
+        blocks,
+        blocks_length,
+        block_parameters,
+        edge_arguments,
+        value_id,
+        frames,
+        done
+    )
 }
 
 public machine validate_external_completion_machine_with_scratch(
     has_ext_requirement: bool8,
     expected_kind: u8,
-    has_struct_params: bool8,
+    has_struct_parameters: bool8,
     formals: @[u32],
-    formals_len: u64,
-    blocks: @[|ec|::ExtBlockRow],
-    blocks_len: u64,
-    block_params: @[u32],
-    edge_args: @[u32],
-    frames: @mutable [|ec|::TraceFrame],
-    done: @mutable [|ec|::TraceDoneEntry]
+    formals_length: u64,
+    blocks: @[|external_completions|::ExtBlockRow],
+    blocks_length: u64,
+    block_parameters: @[u32],
+    edge_arguments: @[u32],
+    frames: @mutable [|external_completions|::TraceFrame],
+    done: @mutable [|external_completions|::TraceDoneEntry]
 ) -> u8
-    requires formals_len <= formals.length
-    requires blocks_len <=
-    blocks.length {
-    |ec|::validate_external_completion_machine_with_scratch(
+    requires formals_length <= formals.length
+    requires blocks_length <=
+    blocks.length
+{
+    |external_completions|::validate_external_completion_machine_with_scratch(
         has_ext_requirement,
         expected_kind,
-        has_struct_params,
+        has_struct_parameters,
         formals,
-        formals_len,
+        formals_length,
         blocks,
-        blocks_len,
-        block_params,
-        edge_args,
+        blocks_length,
+        block_parameters,
+        edge_arguments,
         frames,
         done
     )

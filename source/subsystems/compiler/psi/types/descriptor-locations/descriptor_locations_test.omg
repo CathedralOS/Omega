@@ -2,13 +2,13 @@
 
 use {compiler_foundation}/semantic-records/storage/structural_path_encoding.omg as tags;
 use {wire}/codec_bytes.omg as bytes;
-use descriptor_locations.omg as dl;
+use descriptor_locations.omg;
 use structural_path_encoding.omg as pe;
 
 public data TestBufs {
-    overlaps: [|dl|::FieldOverlapPair; 4];
-    left: [|dl|::DescriptorPathSegment; 8];
-    right: [|dl|::DescriptorPathSegment; 8];
+    overlaps: [|descriptor_locations|::FieldOverlapPair; 4];
+    left: [|descriptor_locations|::DescriptorPathSegment; 8];
+    right: [|descriptor_locations|::DescriptorPathSegment; 8];
     bytes: [u8; 32];
 }
 
@@ -22,7 +22,8 @@ public trait DescriptorLocationsTests {
 public data TestFn = machine(bufs: @mutable TestBufs) crashes? Trap;
 
 public machine with_bufs<const Test: TestFn>()
-    crashes? Trap {
+    crashes? Trap
+{
     mutable bufs: TestBufs;
     Test(@mutable bufs);
 }
@@ -30,7 +31,8 @@ public machine with_bufs<const Test: TestFn>()
 machine require_true(
     cond: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition cond {
         true -> {},
         _ -> {
@@ -41,238 +43,243 @@ machine require_true(
 
 // Test 1: Extent disjointness, FixedRange window overlap, and runtime-indexed sibling fields.
 public machine overlap_matrix_test(
-    bufs: @mutable TestBufs
+    buffers: @mutable TestBufs
 )
     satisfies DescriptorLocationsTests::run
-    crashes? Trap {
-    let ext: |dl|::DescriptorPathSegment = |dl|::seg_extent();
-    let first_index: |dl|::DescriptorPathSegment = |dl|::seg_fixed_index(0u64);
-    let rt1: |dl|::DescriptorPathSegment = |dl|::seg_runtime_index(1u64);
-    let rt2: |dl|::DescriptorPathSegment = |dl|::seg_runtime_index(2u64);
-    let f1: |dl|::DescriptorPathSegment = |dl|::seg_field(1u64);
-    let f2: |dl|::DescriptorPathSegment = |dl|::seg_field(2u64);
+    crashes? Trap
+{
+    let ext: |descriptor_locations|::DescriptorPathSegment = |descriptor_locations|::seg_extent();
+    let first_index: |descriptor_locations|::DescriptorPathSegment = |descriptor_locations|::seg_fixed_index(0u64);
+    let descriptor_path_segment: |descriptor_locations|::DescriptorPathSegment = |descriptor_locations|::seg_runtime_index(1u64);
+    let descriptor_path_segment_2: |descriptor_locations|::DescriptorPathSegment = |descriptor_locations|::seg_runtime_index(2u64);
+    let descriptor_path_segment_3: |descriptor_locations|::DescriptorPathSegment = |descriptor_locations|::seg_field(1u64);
+    let descriptor_path_segment_4: |descriptor_locations|::DescriptorPathSegment = |descriptor_locations|::seg_field(2u64);
 
     // Extent disjoint from FixedIndex and RuntimeIndex, overlaps itself, empty, and UnknownContents.
-    bufs.left[0u64] = ext;
-    bufs.right[0u64] = first_index;
-    require_true(!|dl|::may_overlap(@bufs.overlaps[..], 0u64, @bufs.left[..], 1u64, @bufs.right[..], 1u64));
-    require_true(!|dl|::may_overlap(@bufs.overlaps[..], 0u64, @bufs.right[..], 1u64, @bufs.left[..], 1u64));
+    buffers.left[0u64] = ext;
+    buffers.right[0u64] = first_index;
+    require_true(!|descriptor_locations|::may_overlap(@buffers.overlaps[..], 0u64, @buffers.left[..], 1u64, @buffers.right[..], 1u64));
+    require_true(!|descriptor_locations|::may_overlap(@buffers.overlaps[..], 0u64, @buffers.right[..], 1u64, @buffers.left[..], 1u64));
 
-    bufs.right[0u64] = rt1;
-    require_true(!|dl|::may_overlap(@bufs.overlaps[..], 0u64, @bufs.left[..], 1u64, @bufs.right[..], 1u64));
+    buffers.right[0u64] = descriptor_path_segment;
+    require_true(!|descriptor_locations|::may_overlap(@buffers.overlaps[..], 0u64, @buffers.left[..], 1u64, @buffers.right[..], 1u64));
 
-    bufs.right[0u64] = ext;
-    require_true(|dl|::may_overlap(@bufs.overlaps[..], 0u64, @bufs.left[..], 1u64, @bufs.right[..], 1u64));
-    require_true(|dl|::may_overlap(@bufs.overlaps[..], 0u64, @bufs.left[..], 1u64, @bufs.right[..], 0u64));
-    bufs.right[0u64] = |dl|::seg_unknown_contents();
-    require_true(|dl|::may_overlap(@bufs.overlaps[..], 0u64, @bufs.left[..], 1u64, @bufs.right[..], 1u64));
+    buffers.right[0u64] = ext;
+    require_true(|descriptor_locations|::may_overlap(@buffers.overlaps[..], 0u64, @buffers.left[..], 1u64, @buffers.right[..], 1u64));
+    require_true(|descriptor_locations|::may_overlap(@buffers.overlaps[..], 0u64, @buffers.left[..], 1u64, @buffers.right[..], 0u64));
+    buffers.right[0u64] = |descriptor_locations|::seg_unknown_contents();
+    require_true(|descriptor_locations|::may_overlap(@buffers.overlaps[..], 0u64, @buffers.left[..], 1u64, @buffers.right[..], 1u64));
 
     // FixedRange [1, 6) + f1 vs same range + f2 (disjoint), shifted [0, 5) + f2 (overlaps!), [6, 7) + f1 (disjoint), FixedIndex 1/5 (overlaps), 0/6 (disjoint).
-    bufs.left[0u64] = |dl|::seg_fixed_range(1u64, 6u64);
-    bufs.left[1u64] = f1;
+    buffers.left[0u64] = |descriptor_locations|::seg_fixed_range(1u64, 6u64);
+    buffers.left[1u64] = descriptor_path_segment_3;
 
-    bufs.right[0u64] = |dl|::seg_fixed_range(1u64, 6u64);
-    bufs.right[1u64] = f2;
-    require_true(!|dl|::may_overlap(@bufs.overlaps[..], 0u64, @bufs.left[..], 2u64, @bufs.right[..], 2u64));
+    buffers.right[0u64] = |descriptor_locations|::seg_fixed_range(1u64, 6u64);
+    buffers.right[1u64] = descriptor_path_segment_4;
+    require_true(!|descriptor_locations|::may_overlap(@buffers.overlaps[..], 0u64, @buffers.left[..], 2u64, @buffers.right[..], 2u64));
 
-    bufs.right[0u64] = |dl|::seg_fixed_range(0u64, 5u64);
-    require_true(|dl|::may_overlap(@bufs.overlaps[..], 0u64, @bufs.left[..], 2u64, @bufs.right[..], 2u64));
+    buffers.right[0u64] = |descriptor_locations|::seg_fixed_range(0u64, 5u64);
+    require_true(|descriptor_locations|::may_overlap(@buffers.overlaps[..], 0u64, @buffers.left[..], 2u64, @buffers.right[..], 2u64));
 
-    bufs.right[0u64] = |dl|::seg_fixed_range(6u64, 7u64);
-    bufs.right[1u64] = f1;
-    require_true(!|dl|::may_overlap(@bufs.overlaps[..], 0u64, @bufs.left[..], 2u64, @bufs.right[..], 2u64));
+    buffers.right[0u64] = |descriptor_locations|::seg_fixed_range(6u64, 7u64);
+    buffers.right[1u64] = descriptor_path_segment_3;
+    require_true(!|descriptor_locations|::may_overlap(@buffers.overlaps[..], 0u64, @buffers.left[..], 2u64, @buffers.right[..], 2u64));
 
-    bufs.right[0u64] = |dl|::seg_fixed_index(1u64);
-    require_true(|dl|::may_overlap(@bufs.overlaps[..], 0u64, @bufs.left[..], 2u64, @bufs.right[..], 1u64));
-    bufs.right[0u64] = |dl|::seg_fixed_index(5u64);
-    require_true(|dl|::may_overlap(@bufs.overlaps[..], 0u64, @bufs.left[..], 2u64, @bufs.right[..], 1u64));
-    bufs.right[0u64] = |dl|::seg_fixed_index(6u64);
-    require_true(!|dl|::may_overlap(@bufs.overlaps[..], 0u64, @bufs.left[..], 2u64, @bufs.right[..], 1u64));
+    buffers.right[0u64] = |descriptor_locations|::seg_fixed_index(1u64);
+    require_true(|descriptor_locations|::may_overlap(@buffers.overlaps[..], 0u64, @buffers.left[..], 2u64, @buffers.right[..], 1u64));
+    buffers.right[0u64] = |descriptor_locations|::seg_fixed_index(5u64);
+    require_true(|descriptor_locations|::may_overlap(@buffers.overlaps[..], 0u64, @buffers.left[..], 2u64, @buffers.right[..], 1u64));
+    buffers.right[0u64] = |descriptor_locations|::seg_fixed_index(6u64);
+    require_true(!|descriptor_locations|::may_overlap(@buffers.overlaps[..], 0u64, @buffers.left[..], 2u64, @buffers.right[..], 1u64));
 
     // Runtime-indexed sibling fields do not overlap.
-    bufs.left[0u64] = rt1;
-    bufs.left[1u64] = f1;
-    bufs.right[0u64] = rt2;
-    bufs.right[1u64] = f2;
-    require_true(!|dl|::may_overlap(@bufs.overlaps[..], 0u64, @bufs.left[..], 2u64, @bufs.right[..], 2u64));
-    bufs.right[1u64] = f1;
-    require_true(|dl|::may_overlap(@bufs.overlaps[..], 0u64, @bufs.left[..], 2u64, @bufs.right[..], 2u64));
-    require_true(|dl|::may_overlap(@bufs.overlaps[..], 0u64, @bufs.left[..], 2u64, @bufs.right[..], 1u64));
+    buffers.left[0u64] = descriptor_path_segment;
+    buffers.left[1u64] = descriptor_path_segment_3;
+    buffers.right[0u64] = descriptor_path_segment_2;
+    buffers.right[1u64] = descriptor_path_segment_4;
+    require_true(!|descriptor_locations|::may_overlap(@buffers.overlaps[..], 0u64, @buffers.left[..], 2u64, @buffers.right[..], 2u64));
+    buffers.right[1u64] = descriptor_path_segment_3;
+    require_true(|descriptor_locations|::may_overlap(@buffers.overlaps[..], 0u64, @buffers.left[..], 2u64, @buffers.right[..], 2u64));
+    require_true(|descriptor_locations|::may_overlap(@buffers.overlaps[..], 0u64, @buffers.left[..], 2u64, @buffers.right[..], 1u64));
 }
 
 // Test 2: Segment ordering, canonical/captured filters, containment, and location transport.
 public machine ordering_containment_transport_test(
-    bufs: @mutable TestBufs
+    buffers: @mutable TestBufs
 )
     satisfies DescriptorLocationsTests::run
-    crashes? Trap {
-    let s_f1: |dl|::DescriptorPathSegment = |dl|::seg_field(1u64);
-    let s_f2: |dl|::DescriptorPathSegment = |dl|::seg_field(2u64);
-    let s_c1: |dl|::DescriptorPathSegment = |dl|::seg_case(1u64);
-    let s_i0: |dl|::DescriptorPathSegment = |dl|::seg_fixed_index(0u64);
-    let s_r01: |dl|::DescriptorPathSegment = |dl|::seg_fixed_range(0u64, 1u64);
-    let s_r02: |dl|::DescriptorPathSegment = |dl|::seg_fixed_range(0u64, 2u64);
-    let s_ext: |dl|::DescriptorPathSegment = |dl|::seg_extent();
-    let s_rv0: |dl|::DescriptorPathSegment = |dl|::seg_repr_view(1u64, false, 0u8);
-    let s_rv1: |dl|::DescriptorPathSegment = |dl|::seg_repr_view(1u64, true, 1u8);
+    crashes? Trap
+{
+    let s_f1: |descriptor_locations|::DescriptorPathSegment = |descriptor_locations|::seg_field(1u64);
+    let s_f2: |descriptor_locations|::DescriptorPathSegment = |descriptor_locations|::seg_field(2u64);
+    let s_c1: |descriptor_locations|::DescriptorPathSegment = |descriptor_locations|::seg_case(1u64);
+    let s_i0: |descriptor_locations|::DescriptorPathSegment = |descriptor_locations|::seg_fixed_index(0u64);
+    let s_r01: |descriptor_locations|::DescriptorPathSegment = |descriptor_locations|::seg_fixed_range(0u64, 1u64);
+    let s_r02: |descriptor_locations|::DescriptorPathSegment = |descriptor_locations|::seg_fixed_range(0u64, 2u64);
+    let s_ext: |descriptor_locations|::DescriptorPathSegment = |descriptor_locations|::seg_extent();
+    let s_rv0: |descriptor_locations|::DescriptorPathSegment = |descriptor_locations|::seg_repr_view(1u64, false, 0u8);
+    let s_rv1: |descriptor_locations|::DescriptorPathSegment = |descriptor_locations|::seg_repr_view(1u64, true, 1u8);
 
-    require_true(|dl|::segment_lt(s_f1, s_f2));
-    require_true(|dl|::segment_lt(s_f2, s_c1));
-    require_true(|dl|::segment_lt(s_c1, s_i0));
-    require_true(|dl|::segment_lt(s_i0, s_r01));
-    require_true(|dl|::segment_lt(s_r01, s_r02));
-    require_true(|dl|::segment_lt(s_r02, s_ext));
-    require_true(|dl|::segment_lt(s_ext, s_rv0));
-    require_true(|dl|::segment_lt(s_rv0, s_rv1));
+    require_true(|descriptor_locations|::segment_lt(s_f1, s_f2));
+    require_true(|descriptor_locations|::segment_lt(s_f2, s_c1));
+    require_true(|descriptor_locations|::segment_lt(s_c1, s_i0));
+    require_true(|descriptor_locations|::segment_lt(s_i0, s_r01));
+    require_true(|descriptor_locations|::segment_lt(s_r01, s_r02));
+    require_true(|descriptor_locations|::segment_lt(s_r02, s_ext));
+    require_true(|descriptor_locations|::segment_lt(s_ext, s_rv0));
+    require_true(|descriptor_locations|::segment_lt(s_rv0, s_rv1));
 
     // Containment and transport: transport root=1 [f1, i0] from source=(root=1 [f1]) to dest=(root=2 [f2]) -> root=2 [f2, i0].
-    mutable paths: [|dl|::DescriptorPathSegment; 7];
+    mutable paths: [|descriptor_locations|::DescriptorPathSegment; 7];
     paths[0u64] = s_f1;
     paths[1u64] = s_i0;
     paths[2u64] = s_f2;
     paths[3u64] = s_ext;
     paths[4u64] = s_r01;
-    let source: |dl|::DescriptorLocation = |dl|::DescriptorLocation { root: 1u32, end: 1u64, .. };
-    let inner: |dl|::DescriptorLocation = |dl|::DescriptorLocation { root: 1u32, end: 2u64, .. };
-    let destination: |dl|::DescriptorLocation = |dl|::DescriptorLocation { root: 2u32, start: 2u64, end: 3u64 };
-    let whole: |dl|::DescriptorLocation = |dl|::location_whole(1u32);
-    let props: |dl|::PathProperties = |dl|::classify_path(@paths[..], inner);
+    let source: |descriptor_locations|::DescriptorLocation = |descriptor_locations|::DescriptorLocation { root: 1u32, end: 1u64, .. };
+    let inner: |descriptor_locations|::DescriptorLocation = |descriptor_locations|::DescriptorLocation { root: 1u32, end: 2u64, .. };
+    let destination: |descriptor_locations|::DescriptorLocation = |descriptor_locations|::DescriptorLocation { root: 2u32, start: 2u64, end: 3u64 };
+    let whole: |descriptor_locations|::DescriptorLocation = |descriptor_locations|::location_whole(1u32);
+    let props: |descriptor_locations|::PathProperties = |descriptor_locations|::classify_path(@paths[..], inner);
     require_true(props.canonical && props.captured);
-    require_true(|dl|::location_contains(@paths[..], whole, inner));
-    require_true(!|dl|::location_contains(@paths[..], whole, destination));
-    require_true(|dl|::location_contains(@paths[..], source, inner));
-    require_true(!|dl|::location_contains(@paths[..], inner, source));
-    let tr: |dl|::TransportResult = |dl|::location_transported(@mutable paths[..], 5u64, inner, source, destination);
+    require_true(|descriptor_locations|::location_contains(@paths[..], whole, inner));
+    require_true(!|descriptor_locations|::location_contains(@paths[..], whole, destination));
+    require_true(|descriptor_locations|::location_contains(@paths[..], source, inner));
+    require_true(!|descriptor_locations|::location_contains(@paths[..], inner, source));
+    let tr: |descriptor_locations|::TransportResult = |descriptor_locations|::location_transported(@mutable paths[..], 5u64, inner, source, destination);
     match tr {
-        |dl|::TransportResult::Transported { location } -> {
+        |descriptor_locations|::TransportResult::Transported { location } -> {
             require_true(location.root == 2u32 && location.start == 5u64 && location.end == 7u64);
-            require_true(|dl|::location_contains(@paths[..], destination, location));
-            require_true(|dl|::segment_eq(paths[5u64], s_f2) && |dl|::segment_eq(paths[6u64], s_i0));
+            require_true(|descriptor_locations|::location_contains(@paths[..], destination, location));
+            require_true(|descriptor_locations|::segment_eq(paths[5u64], s_f2) && |descriptor_locations|::segment_eq(paths[6u64], s_i0));
         },
         _ -> {
             crash Trap;
         }
     };
-    let ext: |dl|::DescriptorLocation = |dl|::DescriptorLocation { root: 1u32, start: 3u64, end: 4u64 };
-    let extent: |dl|::PathProperties = |dl|::classify_path(@paths[..], ext);
+    let ext: |descriptor_locations|::DescriptorLocation = |descriptor_locations|::DescriptorLocation { root: 1u32, start: 3u64, end: 4u64 };
+    let extent: |descriptor_locations|::PathProperties = |descriptor_locations|::classify_path(@paths[..], ext);
     require_true(!extent.canonical && !extent.captured);
-    let span: |dl|::DescriptorLocation = |dl|::DescriptorLocation { root: 1u32, start: 4u64, end: 5u64 };
-    let range: |dl|::PathProperties = |dl|::classify_path(@paths[..], span);
+    let span: |descriptor_locations|::DescriptorLocation = |descriptor_locations|::DescriptorLocation { root: 1u32, start: 4u64, end: 5u64 };
+    let range: |descriptor_locations|::PathProperties = |descriptor_locations|::classify_path(@paths[..], span);
     require_true(!range.canonical && range.captured);
     paths[4u64] = s_rv1;
-    let view: |dl|::PathProperties = |dl|::classify_path(@paths[..], span);
+    let view: |descriptor_locations|::PathProperties = |descriptor_locations|::classify_path(@paths[..], span);
     require_true(!view.canonical && view.captured);
-    paths[4u64] = |dl|::DescriptorPathSegment { kind: 99u8, .. };
-    require_true(!|dl|::classify_path(@paths[..], span).captured);
-    bufs.left[0u64] = s_f1;
+    paths[4u64] = |descriptor_locations|::DescriptorPathSegment { kind: 99u8, .. };
+    require_true(!|descriptor_locations|::classify_path(@paths[..], span).captured);
+    buffers.left[0u64] = s_f1;
 }
 
 public machine transport_deep_paths(
-    bufs: @mutable TestBufs
+    buffers: @mutable TestBufs
 )
     satisfies DescriptorLocationsTests::run
-    crashes? Trap {
-    mutable paths: [|dl|::DescriptorPathSegment; 165];
-    paths[0u64] = |dl|::seg_field(17u64);
-    paths[79u64] = |dl|::seg_case(3u64);
-    paths[80u64] = |dl|::seg_fixed_index(11u64);
-    paths[81u64] = |dl|::seg_referent();
-    paths[82u64] = |dl|::seg_field(22u64);
-    let loc: |dl|::DescriptorLocation = |dl|::DescriptorLocation { root: 9u32, end: 81u64, .. };
-    let source: |dl|::DescriptorLocation = |dl|::DescriptorLocation { root: 9u32, end: 1u64, .. };
-    let destination: |dl|::DescriptorLocation = |dl|::DescriptorLocation { root: 7u32, start: 81u64, end: 83u64 };
-    let reversed: |dl|::DescriptorLocation = |dl|::DescriptorLocation { root: 9u32, start: 10u64, end: 9u64 };
-    let outside: |dl|::DescriptorLocation = |dl|::DescriptorLocation { root: 9u32, end: 166u64, .. };
-    require_true(!|dl|::location_contains(@paths[..], reversed, loc));
-    require_true(!|dl|::classify_path(@paths[..], outside).canonical);
-    let bad: |dl|::TransportResult = |dl|::location_transported(@mutable paths[..], 82u64, loc, source, destination);
+    crashes? Trap
+{
+    mutable paths: [|descriptor_locations|::DescriptorPathSegment; 165];
+    paths[0u64] = |descriptor_locations|::seg_field(17u64);
+    paths[79u64] = |descriptor_locations|::seg_case(3u64);
+    paths[80u64] = |descriptor_locations|::seg_fixed_index(11u64);
+    paths[81u64] = |descriptor_locations|::seg_referent();
+    paths[82u64] = |descriptor_locations|::seg_field(22u64);
+    let loc: |descriptor_locations|::DescriptorLocation = |descriptor_locations|::DescriptorLocation { root: 9u32, end: 81u64, .. };
+    let source: |descriptor_locations|::DescriptorLocation = |descriptor_locations|::DescriptorLocation { root: 9u32, end: 1u64, .. };
+    let destination: |descriptor_locations|::DescriptorLocation = |descriptor_locations|::DescriptorLocation { root: 7u32, start: 81u64, end: 83u64 };
+    let reversed: |descriptor_locations|::DescriptorLocation = |descriptor_locations|::DescriptorLocation { root: 9u32, start: 10u64, end: 9u64 };
+    let outside: |descriptor_locations|::DescriptorLocation = |descriptor_locations|::DescriptorLocation { root: 9u32, end: 166u64, .. };
+    require_true(!|descriptor_locations|::location_contains(@paths[..], reversed, loc));
+    require_true(!|descriptor_locations|::classify_path(@paths[..], outside).canonical);
+    let bad: |descriptor_locations|::TransportResult = |descriptor_locations|::location_transported(@mutable paths[..], 82u64, loc, source, destination);
     require_true(
         match bad {
-            |dl|::TransportResult::Invalid -> true,
+            |descriptor_locations|::TransportResult::Invalid -> true,
             _ -> false
         }
     );
-    let unrelated: |dl|::TransportResult = |dl|::location_transported(@mutable paths[..], 83u64, loc, destination, source);
+    let unrelated: |descriptor_locations|::TransportResult = |descriptor_locations|::location_transported(@mutable paths[..], 83u64, loc, destination, source);
     require_true(
         match unrelated {
-            |dl|::TransportResult::OutsideSource -> true,
+            |descriptor_locations|::TransportResult::OutsideSource -> true,
             _ -> false
         }
     );
-    let short: |dl|::TransportResult = |dl|::location_transported(@mutable paths[..164], 83u64, loc, source, destination);
+    let short: |descriptor_locations|::TransportResult = |descriptor_locations|::location_transported(@mutable paths[..164], 83u64, loc, source, destination);
     require_true(
         match short {
-            |dl|::TransportResult::Full -> true,
+            |descriptor_locations|::TransportResult::Full -> true,
             _ -> false
         }
     );
-    require_true(paths[83u64].kind == |dl|::SEG_FIELD);
-    let result: |dl|::TransportResult = |dl|::location_transported(@mutable paths[..], 83u64, loc, source, destination);
+    require_true(paths[83u64].kind == |descriptor_locations|::SEG_FIELD);
+    let result: |descriptor_locations|::TransportResult = |descriptor_locations|::location_transported(@mutable paths[..], 83u64, loc, source, destination);
     match result {
-        |dl|::TransportResult::Transported { location } -> {
+        |descriptor_locations|::TransportResult::Transported { location } -> {
             require_true(location.root == 7u32 && location.start == 83u64 && location.end == 165u64);
-            require_true(|dl|::location_contains(@paths[..], destination, location));
-            require_true(|dl|::classify_path(@paths[..], location).canonical);
-            require_true(|dl|::segment_eq(paths[163u64], paths[79u64]) && |dl|::segment_eq(paths[164u64], paths[80u64]));
+            require_true(|descriptor_locations|::location_contains(@paths[..], destination, location));
+            require_true(|descriptor_locations|::classify_path(@paths[..], location).canonical);
+            require_true(|descriptor_locations|::segment_eq(paths[163u64], paths[79u64]) && |descriptor_locations|::segment_eq(paths[164u64], paths[80u64]));
         },
         _ -> {
             crash Trap;
         }
     };
-    let whole: |dl|::DescriptorLocation = |dl|::location_whole(5u32);
-    let empty: |dl|::TransportResult = |dl|::location_transported(@mutable paths[..], 165u64, source, source, whole);
+    let whole: |descriptor_locations|::DescriptorLocation = |descriptor_locations|::location_whole(5u32);
+    let empty: |descriptor_locations|::TransportResult = |descriptor_locations|::location_transported(@mutable paths[..], 165u64, source, source, whole);
     require_true(
         match empty {
-            |dl|::TransportResult::Transported { location } -> location.root == 5u32 && location.end == location.start,
+            |descriptor_locations|::TransportResult::Transported { location } -> location.root == 5u32 && location.end == location.start,
             _ -> false
         }
     );
-    bufs.left[0u64] = paths[0u64];
+    buffers.left[0u64] = paths[0u64];
 }
 
 // Test 3: Published segment byte tags, little-endian payloads, and retired tag rejection.
 public machine path_encoding_test(
-    bufs: @mutable TestBufs
+    buffers: @mutable TestBufs
 )
     satisfies DescriptorLocationsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let empty: [u8; 0] = [];
     let field: |pe|::StructuralPathSegment = |pe|::StructuralPathSegment::Field { index: 4660u32 };
-    let left: |bytes|::WriteResult = |pe|::encode_structural_path_segment(field, @empty[..], @mutable bufs.bytes[..5]);
-    require_true(left.ok && left.next_pos == 5u64 && bufs.bytes[0u64] == 1u8 && bufs.bytes[1u64] == 52u8 && bufs.bytes[2u64] == 18u8 && bufs.bytes[4u64] == 0u8);
+    let left: |bytes|::WriteResult = |pe|::encode_structural_path_segment(field, @empty[..], @mutable buffers.bytes[..5]);
+    require_true(left.ok && left.next_pos == 5u64 && buffers.bytes[0u64] == 1u8 && buffers.bytes[1u64] == 52u8 && buffers.bytes[2u64] == 18u8
+        && buffers.bytes[4u64] == 0u8);
 
     let variant: |pe|::StructuralPathSegment = |pe|::StructuralPathSegment::Case { id: 4294967303u64 };
-    let buffer: |bytes|::WriteResult = |pe|::encode_structural_path_segment(variant, @empty[..], @mutable bufs.bytes[..9]);
-    require_true(buffer.ok && buffer.next_pos == 9u64 && bufs.bytes[0u64] == 7u8 && bufs.bytes[1u64] == 7u8 && bufs.bytes[5u64] == 1u8);
+    let buffer: |bytes|::WriteResult = |pe|::encode_structural_path_segment(variant, @empty[..], @mutable buffers.bytes[..9]);
+    require_true(buffer.ok && buffer.next_pos == 9u64 && buffers.bytes[0u64] == 7u8 && buffers.bytes[1u64] == 7u8 && buffers.bytes[5u64] == 1u8);
     let literal: |pe|::StructuralPathSegment = |pe|::StructuralPathSegment::FixedIndex { index: 2u64 };
-    let index: |bytes|::WriteResult = |pe|::encode_structural_path_segment(literal, @empty[..], @mutable bufs.bytes[..9]);
-    require_true(index.ok && index.next_pos == 9u64 && bufs.bytes[0u64] == 2u8 && bufs.bytes[1u64] == 2u8 && bufs.bytes[5u64] == 0u8);
+    let index: |bytes|::WriteResult = |pe|::encode_structural_path_segment(literal, @empty[..], @mutable buffers.bytes[..9]);
+    require_true(index.ok && index.next_pos == 9u64 && buffers.bytes[0u64] == 2u8 && buffers.bytes[1u64] == 2u8 && buffers.bytes[5u64] == 0u8);
 
     let window: |pe|::StructuralPathSegment = |pe|::StructuralPathSegment::FixedRange { start: 2u64, end: 7u64 };
-    let count: |bytes|::WriteResult = |pe|::encode_structural_path_segment(window, @empty[..], @mutable bufs.bytes[..17]);
-    require_true(count.ok && count.next_pos == 17u64 && bufs.bytes[0u64] == 4u8 && bufs.bytes[1u64] == 2u8 && bufs.bytes[9u64] == 7u8);
+    let count: |bytes|::WriteResult = |pe|::encode_structural_path_segment(window, @empty[..], @mutable buffers.bytes[..17]);
+    require_true(count.ok && count.next_pos == 17u64 && buffers.bytes[0u64] == 4u8 && buffers.bytes[1u64] == 2u8 && buffers.bytes[9u64] == 7u8);
     let selector: |pe|::StructuralPathSegment = |pe|::StructuralPathSegment::RuntimeIndex { index: 2u64, obligation: 7u64 };
-    let depth: |bytes|::WriteResult = |pe|::encode_structural_path_segment(selector, @empty[..], @mutable bufs.bytes[..17]);
-    require_true(depth.ok && depth.next_pos == 17u64 && bufs.bytes[0u64] == 6u8 && bufs.bytes[1u64] == 2u8 && bufs.bytes[9u64] == 7u8);
+    let depth: |bytes|::WriteResult = |pe|::encode_structural_path_segment(selector, @empty[..], @mutable buffers.bytes[..17]);
+    require_true(depth.ok && depth.next_pos == 17u64 && buffers.bytes[0u64] == 6u8 && buffers.bytes[1u64] == 2u8 && buffers.bytes[9u64] == 7u8);
 
-    let ref: |bytes|::WriteResult = |pe|::encode_structural_path_segment(|pe|::StructuralPathSegment::Referent, @empty[..], @mutable bufs.bytes[..1]);
-    require_true(ref.ok && ref.next_pos == 1u64 && bufs.bytes[0u64] == 3u8);
-    let all: |bytes|::WriteResult = |pe|::encode_structural_path_segment(|pe|::StructuralPathSegment::AllElements, @empty[..], @mutable bufs.bytes[..1]);
-    require_true(all.ok && all.next_pos == 1u64 && bufs.bytes[0u64] == 10u8);
+    let ref: |bytes|::WriteResult = |pe|::encode_structural_path_segment(|pe|::StructuralPathSegment::Referent, @empty[..], @mutable buffers.bytes[..1]);
+    require_true(ref.ok && ref.next_pos == 1u64 && buffers.bytes[0u64] == 3u8);
+    let all: |bytes|::WriteResult = |pe|::encode_structural_path_segment(|pe|::StructuralPathSegment::AllElements, @empty[..], @mutable buffers.bytes[..1]);
+    require_true(all.ok && all.next_pos == 1u64 && buffers.bytes[0u64] == 10u8);
 
     let view: |pe|::StructuralPathSegment = |pe|::StructuralPathSegment::RepresentationView { structural_type: 7u64, stored_scalar: true };
     let raw: |pe|::StructuralPathSegment = |pe|::StructuralPathSegment::RepresentationView { structural_type: 7u64, stored_scalar: false };
     let scalar: [u8; 3] = [165u8, 222u8, 173u8];
-    let short: |bytes|::WriteResult = |pe|::encode_structural_path_segment(view, @scalar[..], @mutable bufs.bytes[..12]);
-    require_true(!short.ok && short.next_pos == 0u64 && bufs.bytes[0u64] == 10u8);
-    let plain: |bytes|::WriteResult = |pe|::encode_structural_path_segment(raw, @empty[..], @mutable bufs.bytes[..10]);
-    require_true(plain.ok && plain.next_pos == 10u64 && bufs.bytes[0u64] == 8u8 && bufs.bytes[1u64] == 7u8 && bufs.bytes[9u64] == 0u8);
-    let one: |bytes|::WriteResult = |pe|::encode_structural_path_segment(view, @scalar[..1], @mutable bufs.bytes[..11]);
-    require_true(one.ok && one.next_pos == 11u64 && bufs.bytes[9u64] == 1u8 && bufs.bytes[10u64] == 165u8);
-    let extended: |bytes|::WriteResult = |pe|::encode_structural_path_segment(view, @scalar[..], @mutable bufs.bytes[..13]);
-    require_true(extended.ok && extended.next_pos == 13u64 && bufs.bytes[11u64] == 222u8 && bufs.bytes[12u64] == 173u8);
-    require_true(!|pe|::encode_structural_path_segment(field, @scalar[..], @mutable bufs.bytes[..]).ok);
-    require_true(!|pe|::encode_structural_path_segment(raw, @scalar[..], @mutable bufs.bytes[..]).ok);
+    let short: |bytes|::WriteResult = |pe|::encode_structural_path_segment(view, @scalar[..], @mutable buffers.bytes[..12]);
+    require_true(!short.ok && short.next_pos == 0u64 && buffers.bytes[0u64] == 10u8);
+    let plain: |bytes|::WriteResult = |pe|::encode_structural_path_segment(raw, @empty[..], @mutable buffers.bytes[..10]);
+    require_true(plain.ok && plain.next_pos == 10u64 && buffers.bytes[0u64] == 8u8 && buffers.bytes[1u64] == 7u8 && buffers.bytes[9u64] == 0u8);
+    let one: |bytes|::WriteResult = |pe|::encode_structural_path_segment(view, @scalar[..1], @mutable buffers.bytes[..11]);
+    require_true(one.ok && one.next_pos == 11u64 && buffers.bytes[9u64] == 1u8 && buffers.bytes[10u64] == 165u8);
+    let extended: |bytes|::WriteResult = |pe|::encode_structural_path_segment(view, @scalar[..], @mutable buffers.bytes[..13]);
+    require_true(extended.ok && extended.next_pos == 13u64 && buffers.bytes[11u64] == 222u8 && buffers.bytes[12u64] == 173u8);
+    require_true(!|pe|::encode_structural_path_segment(field, @scalar[..], @mutable buffers.bytes[..]).ok);
+    require_true(!|pe|::encode_structural_path_segment(raw, @scalar[..], @mutable buffers.bytes[..]).ok);
     require_true(|tags|::segment_tag_from_byte(0u8) == |tags|::SEG_TAG_NONE);
     require_true(|tags|::segment_tag_from_byte(5u8) == |tags|::SEG_TAG_NONE);
     require_true(|tags|::segment_tag_from_byte(9u8) == |tags|::SEG_TAG_NONE);

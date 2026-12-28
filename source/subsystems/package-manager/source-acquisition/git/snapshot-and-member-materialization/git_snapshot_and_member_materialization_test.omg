@@ -173,18 +173,18 @@ public machine test_member_repository_namespace_isolation_and_metadata_match()
     // Same repo + same member tree OID shares the exact immutable publication
     assert_true(!|gsmm|::member_roots_are_disjoint(1u64, 1u64, 999u64, 999u64));
 
-    let id1: |gsmm|::SnapshotIdentity = |gsmm|::SnapshotIdentity {
+    let snapshot_identity: |gsmm|::SnapshotIdentity = |gsmm|::SnapshotIdentity {
         file_count: 12u64,
         byte_count: 4096u64,
         content_digest: 555u64
     };
-    let id2: |gsmm|::SnapshotIdentity = |gsmm|::SnapshotIdentity {
+    let snapshot_identity_2: |gsmm|::SnapshotIdentity = |gsmm|::SnapshotIdentity {
         file_count: 12u64,
         byte_count: 4097u64,
         content_digest: 555u64
     };
-    assert_true(|gsmm|::snapshot_metadata_matches(id1, id1));
-    assert_true(!|gsmm|::snapshot_metadata_matches(id1, id2));
+    assert_true(|gsmm|::snapshot_metadata_matches(snapshot_identity, snapshot_identity));
+    assert_true(!|gsmm|::snapshot_metadata_matches(snapshot_identity, snapshot_identity_2));
 }
 
 public machine test_zero_clone_cursor_shape_verification()
@@ -341,14 +341,14 @@ machine init_leaves_64_loop(
 {
     match (index < 64u64) {
         true -> {
-            let is_sym: bool8 = (index % 8u64) == 7u64;
+            let is_symbol: bool8 = (index % 8u64) == 7u64;
             leaves[index] = |gsmm|::ExpectedLeaf {
                 path_id: 1000u64 + ((index + 1u64) * 3u64),
-                kind: match is_sym {
+                kind: match is_symbol {
                     true -> |gsmm|::KIND_SYMLINK,
                     false -> |gsmm|::KIND_FILE
                 },
-                executable: !is_sym && ((index % 2u64) == 1u64)
+                executable: !is_symbol && ((index % 2u64) == 1u64)
             };
             init_leaves_64_loop(leaves, index + 1u64)
         },

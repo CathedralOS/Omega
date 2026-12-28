@@ -85,7 +85,7 @@ impl<'input> SideTableTyper<'input> {
         &mut self,
         destructure: TableDestructurePattern,
         subject_type: Option<TypeId>,
-        subject_expr: Option<ExpressionHandle>,
+        subject_expression: Option<ExpressionHandle>,
     ) {
         let mut pattern_type = subject_type;
         if destructure.application_type.is_valid()
@@ -134,24 +134,24 @@ impl<'input> SideTableTyper<'input> {
                 .identifier_path_members(*members)
                 .first()
         {
-            let bound_ty = pattern_type.unwrap_or(TypeId::UNIT);
+            let bound_type = pattern_type.unwrap_or(TypeId::UNIT);
             let sym = self
                 .resolved
                 .expression_symbol(self.dense_index, destructure.subject_binding);
             if let Some(symbol) = sym {
-                self.bind_symbol_type(symbol, bound_ty);
+                self.bind_symbol_type(symbol, bound_type);
             }
             let bound_name = ident.as_str(self.ast);
             self.check_callable_binding_machine_collision(
                 bound_name,
-                bound_ty,
+                bound_type,
                 ident.source_span(),
             );
             self.local_bindings.push(LocalBindingEntry {
                 type_reference: destructure.application_type,
                 symbol_id: sym,
                 name_text: bound_name,
-                type_id: bound_ty,
+                type_id: bound_type,
                 domain: None,
                 domain_unknown: true,
                 is_parameter: false,
@@ -176,7 +176,7 @@ impl<'input> SideTableTyper<'input> {
                 && self.check_positional_pattern_fields(
                     target_ty,
                     destructure.fields,
-                    subject_expr,
+                    subject_expression,
                     destructure.has_rest,
                 );
             if !positional_failed
@@ -185,7 +185,7 @@ impl<'input> SideTableTyper<'input> {
             {
                 self.check_destructure_field_completeness(target_ty, variant_name, destructure);
             }
-            let bind_target_ty = if subject_type.is_some_and(|st| {
+            let bind_target_type = if subject_type.is_some_and(|st| {
                 self.typed.type_pool.row(st).is_some_and(|row| {
                     row.kind == TypeKind::Reference && row.data_second == REFERENCE_ACCESS_MUTABLE
                 })
@@ -198,7 +198,7 @@ impl<'input> SideTableTyper<'input> {
             } else {
                 target_ty
             };
-            self.bind_pattern_fields(bind_target_ty, variant_name, destructure.fields);
+            self.bind_pattern_fields(bind_target_type, variant_name, destructure.fields);
         } else {
             for field in self.ast.expressions.match_fields(destructure.fields) {
                 match &field.action {
@@ -228,14 +228,14 @@ impl<'input> SideTableTyper<'input> {
     pub(super) fn check_record_pattern_lifetimes(
         &mut self,
         pattern_head: TypeReferenceHandle,
-        subject_expr: ExpressionHandle,
+        subject_expression: ExpressionHandle,
         expected_carrier: TypeId,
     ) {
         let Some((_, expected_map)) = self.data_field_type_ref_and_lifetime_map(pattern_head)
         else {
             return;
         };
-        let actual_type_ref = match self.ast.expressions.expression(subject_expr) {
+        let actual_type_ref = match self.ast.expressions.expression(subject_expression) {
             ExpressionNode::Name { members, .. } => {
                 let path = self.ast.expressions.identifier_path_members(*members);
                 if path.len() == 1 {
@@ -297,7 +297,7 @@ impl<'input> SideTableTyper<'input> {
             {
                 self.record_diagnostic(
                     TypeRefusalKind::PatternMismatch,
-                    self.ast.expressions.source_span(subject_expr),
+                    self.ast.expressions.source_span(subject_expression),
                     Some(expected_carrier),
                     Some(expected_carrier),
                     "this view is of the region of another lifetime of the machine than the record pattern names: nothing relates two lifetimes of one machine".to_owned(),
@@ -307,8 +307,8 @@ impl<'input> SideTableTyper<'input> {
         }
     }
 
-    pub(super) fn format_pattern_subject(&self, expr: ExpressionHandle) -> String {
-        match self.ast.expressions.expression(expr) {
+    pub(super) fn format_pattern_subject(&self, expression: ExpressionHandle) -> String {
+        match self.ast.expressions.expression(expression) {
             ExpressionNode::Name { members, .. } => self
                 .ast
                 .expressions
@@ -354,7 +354,7 @@ impl<'input> SideTableTyper<'input> {
         &mut self,
         target_type: TypeId,
         fields_span: arena::HandleSpan<syntax_trees::expression::TableMatchField>,
-        subject_expr: Option<ExpressionHandle>,
+        subject_expression: Option<ExpressionHandle>,
         has_rest_flag: bool,
     ) -> bool {
         let written_fields = self.ast.expressions.match_fields(fields_span);
@@ -372,7 +372,7 @@ impl<'input> SideTableTyper<'input> {
             .first()
             .map(|field| field.member.source_span())
             .unwrap_or_default();
-        let subject_desc = subject_expr
+        let subject_desc = subject_expression
             .map(|expr| self.format_pattern_subject(expr))
             .unwrap_or_else(|| "this subject".to_owned());
         let peeled = self.typed.type_pool.peel_references(target_type);
@@ -574,13 +574,16 @@ impl<'input> SideTableTyper<'input> {
         let (owner_symbol, bindings) = match self.typed.type_pool.row(carrier) {
             Some(row) if row.kind == TypeKind::Data => (Some(row.data_first), Vec::new()),
             Some(row) if row.kind == TypeKind::GenericInstance => {
-                let type_args = self
+                let type_arguments = self
                     .typed
                     .type_pool
                     .arguments_slice(row.data_second, row.data_third)
                     .to_vec();
-                let bindings =
-                    generic_bindings_for_owner(&self.generic_params, row.data_first, &type_args);
+                let bindings = generic_bindings_for_owner(
+                    &self.generic_params,
+                    row.data_first,
+                    &type_arguments,
+                );
                 (Some(row.data_first), bindings)
             }
             _ => (None, Vec::new()),
@@ -635,10 +638,10 @@ impl<'input> SideTableTyper<'input> {
             match &field.action {
                 MatchFieldAction::Bind(bound_ident) => {
                     let bound_name = bound_ident.as_str(self.ast);
-                    let bound_ty = field_type.unwrap_or(TypeId::UNIT);
+                    let bound_type = field_type.unwrap_or(TypeId::UNIT);
                     self.check_callable_binding_machine_collision(
                         bound_name,
-                        bound_ty,
+                        bound_type,
                         bound_ident.source_span(),
                     );
                     if variant_name.is_none() && field_reference.is_valid() {
@@ -649,7 +652,7 @@ impl<'input> SideTableTyper<'input> {
                         type_reference: field_reference,
                         symbol_id: None,
                         name_text: bound_name,
-                        type_id: bound_ty,
+                        type_id: bound_type,
                         domain: field_domain,
                         domain_unknown: field_domain_unknown,
                         is_parameter: false,

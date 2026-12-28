@@ -4,7 +4,7 @@
 // invalidation/export/forwarding, shortest-prefix unique owned
 // allocation lookup, boundary storage contents validation, and borrowed region coverage.
 
-use bytes/byte_sequence_binding.omg as bsb;
+use bytes/byte_sequence_binding.omg;
 
 public const SS_OK: u32 = 0u32;
 public const SS_ERR_MALFORMED: u32 = 1u32;
@@ -459,11 +459,11 @@ machine scan_owned_allocs_step(
     query: RefHome,
     index: u64,
     has_best: bool8,
-    best_idx: u64,
-    best_len: u32,
+    best_index: u64,
+    best_length: u32,
     competing: bool8
 ) -> OriginalAllocOutcome
-    requires index <= candidates.length && (!has_best || best_idx < candidates.length)
+    requires index <= candidates.length && (!has_best || best_index < candidates.length)
     terminates by candidates.length - index
 {
     let outcome: OriginalAllocOutcome = match index == candidates.length {
@@ -472,11 +472,11 @@ machine scan_owned_allocs_step(
                 competing -> OriginalAllocOutcome { status: SS_ERR_MALFORMED, .. },
                 !has_best -> OriginalAllocOutcome { status: SS_ERR_UNSUPPORTED_VARIANT, .. },
                 _ -> {
-                    let winner: AllocationCandidate = candidates[best_idx];
+                    let winner: AllocationCandidate = candidates[best_index];
                     OriginalAllocOutcome {
                         status: SS_OK,
                         found: true,
-                        candidate_index: best_idx,
+                        candidate_index: best_index,
                         depth: winner.depth,
                         slot_id: winner.slot_id
                     }
@@ -488,12 +488,12 @@ machine scan_owned_allocs_step(
             let eligible: bool8 = cand.home.opaque_identity == query.opaque_identity && seg_chain_starts_with(query.seg, cand.home.seg) && (cand.is_owned_param
                 || cand.is_op_result);
             match eligible {
-                false -> scan_owned_allocs_step(candidates, query, index + 1u64, has_best, best_idx, best_len, competing),
+                false -> scan_owned_allocs_step(candidates, query, index + 1u64, has_best, best_index, best_length, competing),
                 true -> {
                     match {
                         !has_best -> scan_owned_allocs_step(candidates, query, index + 1u64, true, index, cand.home.seg.len, false),
-                        cand.home.seg.len > best_len -> scan_owned_allocs_step(candidates, query, index + 1u64, has_best, best_idx, best_len, competing),
-                        cand.home.seg.len == best_len -> scan_owned_allocs_step(candidates, query, index + 1u64, has_best, best_idx, best_len, true),
+                        cand.home.seg.len > best_length -> scan_owned_allocs_step(candidates, query, index + 1u64, has_best, best_index, best_length, competing),
+                        cand.home.seg.len == best_length -> scan_owned_allocs_step(candidates, query, index + 1u64, has_best, best_index, best_length, true),
                         _ -> scan_owned_allocs_step(candidates, query, index + 1u64, true, index, cand.home.seg.len, false)
                     }
                 }
@@ -518,11 +518,11 @@ public machine find_original_owned_allocation(
 machine bsearch_sorted_keys_step(
     keys: @[u64],
     target: u64,
-    limit_idx: u64,
-    low_idx: u64,
+    limit_index: u64,
+    low_index: u64,
     span: u64
 ) -> KeyLookupOutcome
-    requires limit_idx <= keys.length && low_idx <= limit_idx && span <= limit_idx - low_idx
+    requires limit_index <= keys.length && low_index <= limit_index && span <= limit_index - low_index
     terminates by span
 {
     let outcome: KeyLookupOutcome = match span == 0u64 {
@@ -530,15 +530,15 @@ machine bsearch_sorted_keys_step(
         false -> {
             let span_m1: u64 = span - 1u64;
             let half: u64 = span / 2u64;
-            match half <= span_m1 && half < limit_idx - low_idx {
+            match half <= span_m1 && half < limit_index - low_index {
                 false -> KeyLookupOutcome { found: false, index: 0u64 },
                 true -> {
-                    let mid: u64 = low_idx + half;
-                    let key: u64 = keys[mid];
+                    let midpoint: u64 = low_index + half;
+                    let key: u64 = keys[midpoint];
                     match {
-                        key == target -> KeyLookupOutcome { found: true, index: mid },
-                        key < target -> bsearch_sorted_keys_step(keys, target, limit_idx, mid + 1u64, span_m1 - half),
-                        _ -> bsearch_sorted_keys_step(keys, target, limit_idx, low_idx, half)
+                        key == target -> KeyLookupOutcome { found: true, index: midpoint },
+                        key < target -> bsearch_sorted_keys_step(keys, target, limit_index, midpoint + 1u64, span_m1 - half),
+                        _ -> bsearch_sorted_keys_step(keys, target, limit_index, low_index, half)
                     }
                 }
             }
@@ -561,13 +561,13 @@ public machine lookup_replacement_key(
                 target == first -> KeyLookupOutcome { found: true, index: 0u64 },
                 sorted_keys.length == 1u64 -> KeyLookupOutcome { found: false, index: 0u64 },
                 _ -> {
-                    let last_idx: u64 = sorted_keys.length - 1u64;
-                    let last: u64 = sorted_keys[last_idx];
+                    let last_index: u64 = sorted_keys.length - 1u64;
+                    let last: u64 = sorted_keys[last_index];
                     match {
                         target > last -> KeyLookupOutcome { found: false, index: 0u64 },
-                        target == last -> KeyLookupOutcome { found: true, index: last_idx },
-                        last_idx <= 1u64 -> KeyLookupOutcome { found: false, index: 0u64 },
-                        _ -> bsearch_sorted_keys_step(sorted_keys, target, last_idx, 1u64, last_idx - 1u64)
+                        target == last -> KeyLookupOutcome { found: true, index: last_index },
+                        last_index <= 1u64 -> KeyLookupOutcome { found: false, index: 0u64 },
+                        _ -> bsearch_sorted_keys_step(sorted_keys, target, last_index, 1u64, last_index - 1u64)
                     }
                 }
             }
@@ -620,7 +620,7 @@ public machine include_atomic_storage_leaf(
     lend_atomic_cells: bool8,
     access: u32
 ) -> bool8 {
-    !is_atomic || lend_atomic_cells || access == |bsb|::BSB_ACCESS_MUTABLE_BORROW
+    !is_atomic || lend_atomic_cells || access == |byte_sequence_binding|::BSB_ACCESS_MUTABLE_BORROW
 }
 
 // Mirrors `contents.rs::capture` leaf-level admission rules.
@@ -683,28 +683,28 @@ machine step_at(
 machine match_steps_loop(
     region: RetainedRegion,
     query: SegChain3,
-    step_idx: u32,
-    seg_idx: u32
+    step_index: u32,
+    segment_index: u32
 ) -> SuffixMatchOutcome
-    requires step_idx <= region.step_len && region.step_len <= 2u32 && seg_idx <= query.len && query.len <= 3u32
-    terminates by region.step_len - step_idx
+    requires step_index <= region.step_len && region.step_len <= 2u32 && segment_index <= query.len && query.len <= 3u32
+    terminates by region.step_len - step_index
 {
     let outcome: SuffixMatchOutcome = match {
-        step_idx == region.step_len -> SuffixMatchOutcome { matched: true, suffix_empty: true, .. },
-        seg_idx == query.len -> {
-            let first_rem: OriginStep = step_at(region, step_idx);
-            let elem_or_idx: bool8 = first_rem.kind == SS_ORIGIN_STEP_ELEMENT || (first_rem.kind == SS_ORIGIN_STEP_EXACT && first_rem.exact.tag == SS_SEG_TAG_FIXED_INDEX);
+        step_index == region.step_len -> SuffixMatchOutcome { matched: true, suffix_empty: true, .. },
+        segment_index == query.len -> {
+            let first_remaining: OriginStep = step_at(region, step_index);
+            let element_or_index: bool8 = first_remaining.kind == SS_ORIGIN_STEP_ELEMENT || (first_remaining.kind == SS_ORIGIN_STEP_EXACT && first_remaining.exact.tag == SS_SEG_TAG_FIXED_INDEX);
             SuffixMatchOutcome {
                 matched: true,
-                suffix_starts_with_element_or_index: elem_or_idx,
+                suffix_starts_with_element_or_index: element_or_index,
                 ..
             }
         },
         _ -> {
-            let slice: OriginStep = step_at(region, step_idx);
-            let left: SegAtom = seg_atom_at(query, seg_idx);
+            let slice: OriginStep = step_at(region, step_index);
+            let left: SegAtom = seg_atom_at(query, segment_index);
             match origin_step_matches(slice, left) {
-                true -> match_steps_loop(region, query, step_idx + 1u32, seg_idx + 1u32),
+                true -> match_steps_loop(region, query, step_index + 1u32, segment_index + 1u32),
                 false -> SuffixMatchOutcome { .. }
             }
         }
@@ -883,9 +883,9 @@ public machine retained_insert_whole_in_slices(
             match whole_slots.length == 0u64 {
                 true -> false,
                 false -> {
-                    let slot_cap: u64 = whole_slots.length;
-                    let inserted: bool8 = whole_insert_probe(whole_slots, identity, whole_hash_bucket(identity, slot_cap), slot_cap);
-                    match inserted && header.whole_count < slot_cap {
+                    let slot_capacity: u64 = whole_slots.length;
+                    let inserted: bool8 = whole_insert_probe(whole_slots, identity, whole_hash_bucket(identity, slot_capacity), slot_capacity);
+                    match inserted && header.whole_count < slot_capacity {
                         true -> {
                             header.whole_count = header.whole_count + 1u64;
                             true

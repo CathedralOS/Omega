@@ -308,8 +308,8 @@ public machine validate_native_value_layout(
                 logical_extent: 0u64
             },
         false -> {
-            let max_rounded_size: u64 = I64_MAX_U64 - (alignment - 1u64);
-            match allocated_size > max_rounded_size {
+            let maximum_rounded_size: u64 = I64_MAX_U64 - (alignment - 1u64);
+            match allocated_size > maximum_rounded_size {
                 true -> NativeValueLayoutResult {
                         status: LAYOUT_ERR_SIZE_OVERFLOW,
                         allocated_size: 0u64,

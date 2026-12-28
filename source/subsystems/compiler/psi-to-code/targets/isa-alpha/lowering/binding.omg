@@ -292,18 +292,18 @@ machine lookup_home_bsearch(
     homes: @[AlphaHome],
     spill_offsets: @[u64],
     target_id: u64,
-    lo: u64,
-    hi: u64,
+    lower_bound: u64,
+    upper_bound: u64,
     steps_left: u64
 ) -> ResolvedLocation
-    requires lo <= hi && hi <= homes.length
+    requires lower_bound <= upper_bound && upper_bound <= homes.length
     terminates by steps_left
 {
-    let outcome: ResolvedLocation = match lo == hi || steps_left == 0u64 {
+    let outcome: ResolvedLocation = match lower_bound == upper_bound || steps_left == 0u64 {
         true -> ResolvedLocation { found: false, is_slot: false, phys_reg: 0u8, offset: 0u64 },
         false -> {
-            let mid: u64 = lo + (hi - lo) / 2u64;
-            let row: AlphaHome = homes[mid];
+            let midpoint: u64 = lower_bound + (upper_bound - lower_bound) / 2u64;
+            let row: AlphaHome = homes[midpoint];
             match row.value_id == target_id {
                 true ->
                     match row.is_spill {
@@ -326,8 +326,8 @@ machine lookup_home_bsearch(
                     },
                 false ->
                     match row.value_id < target_id {
-                        true -> lookup_home_bsearch(homes, spill_offsets, target_id, mid + 1u64, hi, steps_left - 1u64),
-                        false -> lookup_home_bsearch(homes, spill_offsets, target_id, lo, mid, steps_left - 1u64)
+                        true -> lookup_home_bsearch(homes, spill_offsets, target_id, midpoint + 1u64, upper_bound, steps_left - 1u64),
+                        false -> lookup_home_bsearch(homes, spill_offsets, target_id, lower_bound, midpoint, steps_left - 1u64)
                     }
             }
         }
@@ -352,17 +352,17 @@ machine resolve_location(
 }
 
 machine emit_inst(
-    out: @mutable [AlphaInst],
+    output: @mutable [AlphaInst],
     cursor: EmitCursor,
-    inst: AlphaInst
+    instruction: AlphaInst
 ) -> EmitCursor {
     let outcome: EmitCursor = match cursor.status != BIND_OK {
         true -> cursor,
         false ->
-            match cursor.written >= out.length {
+            match cursor.written >= output.length {
                 true -> EmitCursor { status: BIND_ERR_OUTPUT_TOO_SMALL, written: cursor.written },
                 false -> {
-                    out[cursor.written] = inst;
+                    output[cursor.written] = instruction;
                     EmitCursor { status: BIND_OK, written: cursor.written + 1u64 }
                 }
             }
@@ -371,41 +371,41 @@ machine emit_inst(
 }
 
 machine emit_address(
-    out: @mutable [AlphaInst],
+    output: @mutable [AlphaInst],
     cursor: EmitCursor,
     frame_size_bytes: u64,
     destination: u8,
     offset: u64
 ) -> EmitCursor {
     let displacement: u64 = offset -% frame_size_bytes;
-    let c1: EmitCursor = emit_inst(out, cursor, inst_reg_imm(INST_IMM, reg_fixed(destination), displacement));
-    emit_inst(out, c1, inst_reg2(INST_ADD, reg_fixed(destination), reg_fixed(|alpha|::FRAME)))
+    let after_immediate_instruction: EmitCursor = emit_inst(output, cursor, inst_reg_imm(INST_IMM, reg_fixed(destination), displacement));
+    emit_inst(output, after_immediate_instruction, inst_reg2(INST_ADD, reg_fixed(destination), reg_fixed(|alpha|::FRAME)))
 }
 
 machine emit_load(
-    out: @mutable [AlphaInst],
+    output: @mutable [AlphaInst],
     cursor: EmitCursor,
     frame_size_bytes: u64,
     destination: u8,
     offset: u64
 ) -> EmitCursor {
-    let c1: EmitCursor = emit_address(out, cursor, frame_size_bytes, ADDRESS_REG, offset);
-    emit_inst(out, c1, inst_reg2(INST_LOAD, reg_fixed(destination), reg_fixed(ADDRESS_REG)))
+    let cursor_after_address: EmitCursor = emit_address(output, cursor, frame_size_bytes, ADDRESS_REG, offset);
+    emit_inst(output, cursor_after_address, inst_reg2(INST_LOAD, reg_fixed(destination), reg_fixed(ADDRESS_REG)))
 }
 
 machine emit_store(
-    out: @mutable [AlphaInst],
+    output: @mutable [AlphaInst],
     cursor: EmitCursor,
     frame_size_bytes: u64,
     offset: u64,
     source: u8
 ) -> EmitCursor {
-    let c1: EmitCursor = emit_address(out, cursor, frame_size_bytes, ADDRESS_REG, offset);
-    emit_inst(out, c1, inst_reg2(INST_STORE, reg_fixed(ADDRESS_REG), reg_fixed(source)))
+    let cursor_after_address: EmitCursor = emit_address(output, cursor, frame_size_bytes, ADDRESS_REG, offset);
+    emit_inst(output, cursor_after_address, inst_reg2(INST_STORE, reg_fixed(ADDRESS_REG), reg_fixed(source)))
 }
 
 machine emit_save_all(
-    out: @mutable [AlphaInst],
+    output: @mutable [AlphaInst],
     cursor: EmitCursor,
     frame_size_bytes: u64,
     saved: @[SavedRegEntry],
@@ -417,15 +417,15 @@ machine emit_save_all(
     let outcome: EmitCursor = match index == saved.length || cursor.status != BIND_OK {
         true -> cursor,
         false -> {
-            let next: EmitCursor = emit_store(out, cursor, frame_size_bytes, saved[index].offset, saved[index].reg_num);
-            emit_save_all(out, next, frame_size_bytes, saved, index + 1u64)
+            let next: EmitCursor = emit_store(output, cursor, frame_size_bytes, saved[index].offset, saved[index].reg_num);
+            emit_save_all(output, next, frame_size_bytes, saved, index + 1u64)
         }
     };
     outcome
 }
 
 machine emit_restore_all_rev(
-    out: @mutable [AlphaInst],
+    output: @mutable [AlphaInst],
     cursor: EmitCursor,
     frame_size_bytes: u64,
     saved: @[SavedRegEntry],
@@ -438,8 +438,8 @@ machine emit_restore_all_rev(
         true -> cursor,
         false -> {
             let index: u64 = remaining - 1u64;
-            let next: EmitCursor = emit_load(out, cursor, frame_size_bytes, saved[index].reg_num, saved[index].offset);
-            emit_restore_all_rev(out, next, frame_size_bytes, saved, index)
+            let next: EmitCursor = emit_load(output, cursor, frame_size_bytes, saved[index].reg_num, saved[index].offset);
+            emit_restore_all_rev(output, next, frame_size_bytes, saved, index)
         }
     };
     outcome
@@ -451,7 +451,7 @@ data ReadRegResult [copy] {
 }
 
 machine emit_read_reg(
-    out: @mutable [AlphaInst],
+    output: @mutable [AlphaInst],
     cursor: EmitCursor,
     homes: @[AlphaHome],
     spill_offsets: @[u64],
@@ -459,18 +459,18 @@ machine emit_read_reg(
     register: AlphaReg,
     temporary: u8
 ) -> ReadRegResult {
-    let loc: ResolvedLocation = resolve_location(homes, spill_offsets, register);
-    let outcome: ReadRegResult = match !loc.found {
+    let location: ResolvedLocation = resolve_location(homes, spill_offsets, register);
+    let outcome: ReadRegResult = match !location.found {
         true -> ReadRegResult {
                 cursor: EmitCursor { status: BIND_ERR_MISSING_HOME, written: cursor.written },
                 phys_reg: 0u8
             },
         false ->
-            match loc.is_slot {
-                false -> ReadRegResult { cursor: cursor, phys_reg: loc.phys_reg },
+            match location.is_slot {
+                false -> ReadRegResult { cursor: cursor, phys_reg: location.phys_reg },
                 true -> {
-                    let c1: EmitCursor = emit_load(out, cursor, frame_size_bytes, temporary, loc.offset);
-                    ReadRegResult { cursor: c1, phys_reg: temporary }
+                    let cursor_after_load: EmitCursor = emit_load(output, cursor, frame_size_bytes, temporary, location.offset);
+                    ReadRegResult { cursor: cursor_after_load, phys_reg: temporary }
                 }
             }
     };
@@ -478,106 +478,108 @@ machine emit_read_reg(
 }
 
 machine lower_instruction(
-    inst: AlphaInst,
+    instruction: AlphaInst,
     homes: @[AlphaHome],
     spill_offsets: @[u64],
     local_offsets: @[u64],
     saved: @[SavedRegEntry],
     frame_size_bytes: u64,
-    out: @mutable [AlphaInst],
+    output: @mutable [AlphaInst],
     cursor: EmitCursor
 ) -> EmitCursor {
-    let key: u8 = inst.kind;
+    let key: u8 = instruction.kind;
     let outcome: EmitCursor = match {
         key == INST_ENTER_FRAME -> {
             let c1: EmitCursor = match frame_size_bytes != 0u64 {
                 true -> {
-                    let c0: EmitCursor = emit_inst(out, cursor, inst_reg_imm(INST_IMM, reg_fixed(ADDRESS_REG), frame_size_bytes));
-                    emit_inst(out, c0, inst_reg2(INST_ADD, reg_fixed(|alpha|::FRAME), reg_fixed(ADDRESS_REG)))
+                    let c0: EmitCursor = emit_inst(output, cursor, inst_reg_imm(INST_IMM, reg_fixed(ADDRESS_REG), frame_size_bytes));
+                    emit_inst(output, c0, inst_reg2(INST_ADD, reg_fixed(|alpha|::FRAME), reg_fixed(ADDRESS_REG)))
                 },
                 false -> cursor
             };
-            emit_save_all(out, c1, frame_size_bytes, saved, 0u64)
+            emit_save_all(output, c1, frame_size_bytes, saved, 0u64)
         },
         key == INST_LEAVE_FRAME -> {
-            let c1: EmitCursor = emit_restore_all_rev(out, cursor, frame_size_bytes, saved, saved.length);
+            let c1: EmitCursor = emit_restore_all_rev(output, cursor, frame_size_bytes, saved, saved.length);
             match frame_size_bytes != 0u64 {
                 true -> {
-                    let c2: EmitCursor = emit_inst(out, c1, inst_reg_imm(INST_IMM, reg_fixed(ADDRESS_REG), frame_size_bytes));
-                    emit_inst(out, c2, inst_reg2(INST_SUB, reg_fixed(|alpha|::FRAME), reg_fixed(ADDRESS_REG)))
+                    let c2: EmitCursor = emit_inst(output, c1, inst_reg_imm(INST_IMM, reg_fixed(ADDRESS_REG), frame_size_bytes));
+                    emit_inst(output, c2, inst_reg2(INST_SUB, reg_fixed(|alpha|::FRAME), reg_fixed(ADDRESS_REG)))
                 },
                 false -> c1
             }
         },
         key == INST_LOCAL_ADDRESS -> {
-            match inst.imm >= local_offsets.length {
+            match instruction.imm >= local_offsets.length {
                 true -> EmitCursor { status: BIND_ERR_MISSING_LOCAL_SLOT, written: cursor.written },
                 false -> {
-                    let byte_offset: u64 = local_offsets[inst.imm];
+                    let byte_offset: u64 = local_offsets[instruction.imm];
                     match !check_frame_offset(frame_size_bytes, byte_offset) {
                         true -> EmitCursor {
                                 status: BIND_ERR_INVALID_FRAME_OFFSET,
                                 written: cursor.written
                             },
-                        false -> emit_address(out, cursor, frame_size_bytes, SCRATCH_REG, byte_offset)
+                        false -> emit_address(output, cursor, frame_size_bytes, SCRATCH_REG, byte_offset)
                     }
                 }
             }
         },
         key == INST_INCOMING_STACK_ADDRESS -> {
-            let displacement: u64 = ((0u64 -% frame_size_bytes) -% WORD_BYTES) -% inst.imm;
-            let c1: EmitCursor = emit_inst(out, cursor, inst_reg_imm(INST_IMM, reg_fixed(SCRATCH_REG), displacement));
-            emit_inst(out, c1, inst_reg2(INST_ADD, reg_fixed(SCRATCH_REG), reg_fixed(|alpha|::FRAME)))
+            let displacement: u64 = ((0u64 -% frame_size_bytes) -% WORD_BYTES) -% instruction.imm;
+            let c1: EmitCursor = emit_inst(output, cursor, inst_reg_imm(INST_IMM, reg_fixed(SCRATCH_REG), displacement));
+            emit_inst(output, c1, inst_reg2(INST_ADD, reg_fixed(SCRATCH_REG), reg_fixed(|alpha|::FRAME)))
         },
         key == INST_IMM -> {
-            let loc: ResolvedLocation = resolve_location(homes, spill_offsets, inst.dst);
-            match !loc.found {
+            let location: ResolvedLocation = resolve_location(homes, spill_offsets, instruction.dst);
+            match !location.found {
                 true -> EmitCursor { status: BIND_ERR_MISSING_HOME, written: cursor.written },
                 false ->
-                    match loc.is_slot {
-                        false -> emit_inst(out, cursor, inst_reg_imm(INST_IMM, reg_fixed(loc.phys_reg), inst.imm)),
+                    match location.is_slot {
+                        false -> emit_inst(output, cursor, inst_reg_imm(INST_IMM, reg_fixed(location.phys_reg), instruction.imm)),
                         true -> {
-                            let c1: EmitCursor = emit_inst(out, cursor, inst_reg_imm(INST_IMM, reg_fixed(LEFT_REG), inst.imm));
-                            emit_store(out, c1, frame_size_bytes, loc.offset, LEFT_REG)
+                            let c1: EmitCursor = emit_inst(output, cursor, inst_reg_imm(INST_IMM, reg_fixed(LEFT_REG), instruction.imm));
+                            emit_store(output, c1, frame_size_bytes, location.offset, LEFT_REG)
                         }
                     }
             }
         },
         key == INST_MOV -> {
-            let dst_loc: ResolvedLocation = resolve_location(homes, spill_offsets, inst.dst);
-            let src_loc: ResolvedLocation = resolve_location(homes, spill_offsets, inst.src);
-            match !dst_loc.found || !src_loc.found {
+            let destination_location: ResolvedLocation = resolve_location(homes, spill_offsets, instruction.dst);
+            let source_location: ResolvedLocation = resolve_location(homes, spill_offsets, instruction.src);
+            match !destination_location.found || !source_location.found {
                 true -> EmitCursor { status: BIND_ERR_MISSING_HOME, written: cursor.written },
                 false -> {
-                    let same: bool8 = dst_loc.is_slot == src_loc.is_slot && ((!dst_loc.is_slot && dst_loc.phys_reg == src_loc.phys_reg) || (dst_loc.is_slot
-                        && dst_loc.offset == src_loc.offset));
+                    let same: bool8 = destination_location.is_slot == source_location.is_slot && ((!destination_location.is_slot && destination_location.phys_reg == source_location.phys_reg)
+                        || (destination_location.is_slot && destination_location.offset == source_location.offset));
                     match {
                         same -> cursor,
-                        !dst_loc.is_slot && !src_loc.is_slot ->
-                            emit_inst(out, cursor, inst_reg2(INST_MOV, reg_fixed(dst_loc.phys_reg), reg_fixed(src_loc.phys_reg))),
-                        !dst_loc.is_slot && src_loc.is_slot -> emit_load(out, cursor, frame_size_bytes, dst_loc.phys_reg, src_loc.offset),
-                        dst_loc.is_slot && !src_loc.is_slot -> emit_store(out, cursor, frame_size_bytes, dst_loc.offset, src_loc.phys_reg),
+                        !destination_location.is_slot && !source_location.is_slot ->
+                            emit_inst(output, cursor, inst_reg2(INST_MOV, reg_fixed(destination_location.phys_reg), reg_fixed(source_location.phys_reg))),
+                        !destination_location.is_slot && source_location.is_slot ->
+                            emit_load(output, cursor, frame_size_bytes, destination_location.phys_reg, source_location.offset),
+                        destination_location.is_slot && !source_location.is_slot ->
+                            emit_store(output, cursor, frame_size_bytes, destination_location.offset, source_location.phys_reg),
                         _ -> {
-                            let c1: EmitCursor = emit_load(out, cursor, frame_size_bytes, LEFT_REG, src_loc.offset);
-                            emit_store(out, c1, frame_size_bytes, dst_loc.offset, LEFT_REG)
+                            let c1: EmitCursor = emit_load(output, cursor, frame_size_bytes, LEFT_REG, source_location.offset);
+                            emit_store(output, c1, frame_size_bytes, destination_location.offset, LEFT_REG)
                         }
                     }
                 }
             }
         },
         key == INST_ADD || key == INST_SUB || key == INST_MUL || key == INST_DIV || key == INST_MOD -> {
-            let left: ReadRegResult = emit_read_reg(out, cursor, homes, spill_offsets, frame_size_bytes, inst.dst, LEFT_REG);
+            let left: ReadRegResult = emit_read_reg(output, cursor, homes, spill_offsets, frame_size_bytes, instruction.dst, LEFT_REG);
             match left.cursor.status != BIND_OK {
                 true -> left.cursor,
                 false -> {
-                    let right: ReadRegResult = emit_read_reg(out, left.cursor, homes, spill_offsets, frame_size_bytes, inst.src, RIGHT_REG);
+                    let right: ReadRegResult = emit_read_reg(output, left.cursor, homes, spill_offsets, frame_size_bytes, instruction.src, RIGHT_REG);
                     match right.cursor.status != BIND_OK {
                         true -> right.cursor,
                         false -> {
-                            let c1: EmitCursor = emit_inst(out, right.cursor, inst_reg2(key, reg_fixed(left.phys_reg), reg_fixed(right.phys_reg)));
-                            let dst_loc: ResolvedLocation = resolve_location(homes, spill_offsets, inst.dst);
-                            match dst_loc.found && dst_loc.is_slot {
-                                true -> emit_store(out, c1, frame_size_bytes, dst_loc.offset, left.phys_reg),
+                            let c1: EmitCursor = emit_inst(output, right.cursor, inst_reg2(key, reg_fixed(left.phys_reg), reg_fixed(right.phys_reg)));
+                            let destination_location: ResolvedLocation = resolve_location(homes, spill_offsets, instruction.dst);
+                            match destination_location.found && destination_location.is_slot {
+                                true -> emit_store(output, c1, frame_size_bytes, destination_location.offset, left.phys_reg),
                                 false -> c1
                             }
                         }
@@ -586,19 +588,23 @@ machine lower_instruction(
             }
         },
         key == INST_LOAD_BYTE || key == INST_LOAD -> {
-            let addr: ReadRegResult = emit_read_reg(out, cursor, homes, spill_offsets, frame_size_bytes, inst.src, RIGHT_REG);
-            match addr.cursor.status != BIND_OK {
-                true -> addr.cursor,
+            let address: ReadRegResult = emit_read_reg(output, cursor, homes, spill_offsets, frame_size_bytes, instruction.src, RIGHT_REG);
+            match address.cursor.status != BIND_OK {
+                true -> address.cursor,
                 false -> {
-                    let dst_loc: ResolvedLocation = resolve_location(homes, spill_offsets, inst.dst);
-                    match !dst_loc.found {
-                        true -> EmitCursor { status: BIND_ERR_MISSING_HOME, written: addr.cursor.written },
+                    let destination_location: ResolvedLocation = resolve_location(homes, spill_offsets, instruction.dst);
+                    match !destination_location.found {
+                        true -> EmitCursor {
+                                status: BIND_ERR_MISSING_HOME,
+                                written: address.cursor.written
+                            },
                         false ->
-                            match dst_loc.is_slot {
-                                false -> emit_inst(out, addr.cursor, inst_reg2(key, reg_fixed(dst_loc.phys_reg), reg_fixed(addr.phys_reg))),
+                            match destination_location.is_slot {
+                                false ->
+                                    emit_inst(output, address.cursor, inst_reg2(key, reg_fixed(destination_location.phys_reg), reg_fixed(address.phys_reg))),
                                 true -> {
-                                    let c1: EmitCursor = emit_inst(out, addr.cursor, inst_reg2(key, reg_fixed(LEFT_REG), reg_fixed(addr.phys_reg)));
-                                    emit_store(out, c1, frame_size_bytes, dst_loc.offset, LEFT_REG)
+                                    let c1: EmitCursor = emit_inst(output, address.cursor, inst_reg2(key, reg_fixed(LEFT_REG), reg_fixed(address.phys_reg)));
+                                    emit_store(output, c1, frame_size_bytes, destination_location.offset, LEFT_REG)
                                 }
                             }
                     }
@@ -606,54 +612,54 @@ machine lower_instruction(
             }
         },
         key == INST_STORE_BYTE || key == INST_STORE -> {
-            let addr: ReadRegResult = emit_read_reg(out, cursor, homes, spill_offsets, frame_size_bytes, inst.dst, LEFT_REG);
-            match addr.cursor.status != BIND_OK {
-                true -> addr.cursor,
+            let address: ReadRegResult = emit_read_reg(output, cursor, homes, spill_offsets, frame_size_bytes, instruction.dst, LEFT_REG);
+            match address.cursor.status != BIND_OK {
+                true -> address.cursor,
                 false -> {
-                    let source: ReadRegResult = emit_read_reg(out, addr.cursor, homes, spill_offsets, frame_size_bytes, inst.src, RIGHT_REG);
+                    let source: ReadRegResult = emit_read_reg(output, address.cursor, homes, spill_offsets, frame_size_bytes, instruction.src, RIGHT_REG);
                     match source.cursor.status != BIND_OK {
                         true -> source.cursor,
-                        false -> emit_inst(out, source.cursor, inst_reg2(key, reg_fixed(addr.phys_reg), reg_fixed(source.phys_reg)))
+                        false -> emit_inst(output, source.cursor, inst_reg2(key, reg_fixed(address.phys_reg), reg_fixed(source.phys_reg)))
                     }
                 }
             }
         },
         key == INST_JUMP_ZERO -> {
-            let cond: ReadRegResult = emit_read_reg(out, cursor, homes, spill_offsets, frame_size_bytes, inst.dst, LEFT_REG);
+            let cond: ReadRegResult = emit_read_reg(output, cursor, homes, spill_offsets, frame_size_bytes, instruction.dst, LEFT_REG);
             match cond.cursor.status != BIND_OK {
                 true -> cond.cursor,
                 false ->
                     emit_inst(
-                        out,
+                        output,
                         cond.cursor,
                         AlphaInst {
                             kind: INST_JUMP_ZERO,
-                            label_kind: inst.label_kind,
+                            label_kind: instruction.label_kind,
                             dst: reg_fixed(cond.phys_reg),
                             src: reg_fixed(0u8),
-                            imm: inst.imm
+                            imm: instruction.imm
                         }
                     )
             }
         },
         key == INST_JUMP_LESS || key == INST_JUMP_EQUAL -> {
-            let left: ReadRegResult = emit_read_reg(out, cursor, homes, spill_offsets, frame_size_bytes, inst.dst, LEFT_REG);
+            let left: ReadRegResult = emit_read_reg(output, cursor, homes, spill_offsets, frame_size_bytes, instruction.dst, LEFT_REG);
             match left.cursor.status != BIND_OK {
                 true -> left.cursor,
                 false -> {
-                    let right: ReadRegResult = emit_read_reg(out, left.cursor, homes, spill_offsets, frame_size_bytes, inst.src, RIGHT_REG);
+                    let right: ReadRegResult = emit_read_reg(output, left.cursor, homes, spill_offsets, frame_size_bytes, instruction.src, RIGHT_REG);
                     match right.cursor.status != BIND_OK {
                         true -> right.cursor,
                         false ->
                             emit_inst(
-                                out,
+                                output,
                                 right.cursor,
                                 AlphaInst {
                                     kind: key,
-                                    label_kind: inst.label_kind,
+                                    label_kind: instruction.label_kind,
                                     dst: reg_fixed(left.phys_reg),
                                     src: reg_fixed(right.phys_reg),
-                                    imm: inst.imm
+                                    imm: instruction.imm
                                 }
                             )
                     }
@@ -661,27 +667,27 @@ machine lower_instruction(
             }
         },
         key == INST_READ -> {
-            let dst_loc: ResolvedLocation = resolve_location(homes, spill_offsets, inst.dst);
-            match !dst_loc.found {
+            let destination_location: ResolvedLocation = resolve_location(homes, spill_offsets, instruction.dst);
+            match !destination_location.found {
                 true -> EmitCursor { status: BIND_ERR_MISSING_HOME, written: cursor.written },
                 false ->
-                    match dst_loc.is_slot {
-                        false -> emit_inst(out, cursor, inst_reg1(INST_READ, reg_fixed(dst_loc.phys_reg))),
+                    match destination_location.is_slot {
+                        false -> emit_inst(output, cursor, inst_reg1(INST_READ, reg_fixed(destination_location.phys_reg))),
                         true -> {
-                            let c1: EmitCursor = emit_inst(out, cursor, inst_reg1(INST_READ, reg_fixed(LEFT_REG)));
-                            emit_store(out, c1, frame_size_bytes, dst_loc.offset, LEFT_REG)
+                            let c1: EmitCursor = emit_inst(output, cursor, inst_reg1(INST_READ, reg_fixed(LEFT_REG)));
+                            emit_store(output, c1, frame_size_bytes, destination_location.offset, LEFT_REG)
                         }
                     }
             }
         },
         key == INST_WRITE || key == INST_HALT -> {
-            let source_value: ReadRegResult = emit_read_reg(out, cursor, homes, spill_offsets, frame_size_bytes, inst.dst, LEFT_REG);
+            let source_value: ReadRegResult = emit_read_reg(output, cursor, homes, spill_offsets, frame_size_bytes, instruction.dst, LEFT_REG);
             match source_value.cursor.status != BIND_OK {
                 true -> source_value.cursor,
-                false -> emit_inst(out, source_value.cursor, inst_reg1(key, reg_fixed(source_value.phys_reg)))
+                false -> emit_inst(output, source_value.cursor, inst_reg1(key, reg_fixed(source_value.phys_reg)))
             }
         },
-        key == INST_LABEL || key == INST_CALL || key == INST_JUMP || key == INST_RETURN || key == INST_TRAP -> emit_inst(out, cursor, inst),
+        key == INST_LABEL || key == INST_CALL || key == INST_JUMP || key == INST_RETURN || key == INST_TRAP -> emit_inst(output, cursor, instruction),
         _ -> EmitCursor {
                 status: BIND_ERR_UNKNOWN_INSTRUCTION,
                 written: cursor.written
@@ -697,7 +703,7 @@ machine lower_all(
     local_offsets: @[u64],
     saved: @[SavedRegEntry],
     frame_size_bytes: u64,
-    out: @mutable [AlphaInst],
+    output: @mutable [AlphaInst],
     index: u64,
     cursor: EmitCursor
 ) -> EmitCursor
@@ -707,8 +713,8 @@ machine lower_all(
     let outcome: EmitCursor = match index == code.length || cursor.status != BIND_OK {
         true -> cursor,
         false -> {
-            let next: EmitCursor = lower_instruction(code[index], homes, spill_offsets, local_offsets, saved, frame_size_bytes, out, cursor);
-            lower_all(code, homes, spill_offsets, local_offsets, saved, frame_size_bytes, out, index + 1u64, next)
+            let next: EmitCursor = lower_instruction(code[index], homes, spill_offsets, local_offsets, saved, frame_size_bytes, output, cursor);
+            lower_all(code, homes, spill_offsets, local_offsets, saved, frame_size_bytes, output, index + 1u64, next)
         }
     };
     outcome

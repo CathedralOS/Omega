@@ -148,7 +148,7 @@ public machine validate_formal_param(
                         proof_field_count: 0u64
                     },
                 false -> {
-                    let is_ref: bool8 = input.ref_access != ACCESS_NONE;
+                    let is_reference: bool8 = input.ref_access != ACCESS_NONE;
                     let is_exclusive: bool8 = input.ref_access == ACCESS_MUTABLE || input.ref_access == ACCESS_WRITE_ONLY;
                     match input.is_mutable && !is_exclusive {
                         true -> FormalCheckResult {
@@ -157,7 +157,7 @@ public machine validate_formal_param(
                                 proof_field_count: 0u64
                             },
                         false ->
-                            match !is_ref {
+                            match !is_reference {
                                 true ->
                                     match input.is_erased && !input.is_mathematical && input.names_indexed_data {
                                         true -> FormalCheckResult {
@@ -554,6 +554,6 @@ public machine mutable_ref_preserves_value_indices(
     has_ensures_place: bool8,
     target_is_generic_param: bool8
 ) -> bool8 {
-    let is_mutable_ref: bool8 = ref_access == ACCESS_MUTABLE || ref_access == ACCESS_WRITE_ONLY;
-    is_mutable_ref && has_ensures_place && !target_is_generic_param
+    let is_mutable_reference: bool8 = ref_access == ACCESS_MUTABLE || ref_access == ACCESS_WRITE_ONLY;
+    is_mutable_reference && has_ensures_place && !target_is_generic_param
 }

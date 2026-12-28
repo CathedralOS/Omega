@@ -1,5 +1,5 @@
-use capture.omg as cap;
-use completed_operators.omg as ops;
+use capture.omg;
+use completed_operators.omg;
 
 public machine classify_selection_target(
     describing: bool8,
@@ -8,36 +8,39 @@ public machine classify_selection_target(
     parent_valid: bool8,
     symbol_id: u64,
     parent_id: u64
-) -> |cap|::TargetClassification {
-    |cap|::classify_selection_target(describing, is_local_kind, symbol_valid, parent_valid, symbol_id, parent_id)
+) -> |capture|::TargetClassification {
+    |capture|::classify_selection_target(describing, is_local_kind, symbol_valid, parent_valid, symbol_id, parent_id)
 }
 
 public machine finish_reads(
-    rows: @mutable [|ops|::CompletedOperatorRead],
+    rows: @mutable [|completed_operators|::CompletedOperatorRead],
     count: u64
 ) -> u64
     requires count <= rows.length
-    ensures result <= count {
-    |ops|::finish_reads(rows, count)
+    ensures result <= count
+{
+    |completed_operators|::finish_reads(rows, count)
 }
 
 public machine contains_read(
-    rows: @[|ops|::CompletedOperatorRead],
+    rows: @[|completed_operators|::CompletedOperatorRead],
     count: u64,
     owner_id: u64,
     expression_id: u64,
     occurrence: u64
 ) -> bool8
-    requires count <= rows.length {
-    |ops|::contains_read(rows, count, owner_id, expression_id, occurrence)
+    requires count <= rows.length
+{
+    |completed_operators|::contains_read(rows, count, owner_id, expression_id, occurrence)
 }
 
 public machine is_vacuous(
-    rows: @[|ops|::VacuousRow],
+    rows: @[|completed_operators|::VacuousRow],
     count: u64,
     owner_id: u64,
     expression_id: u64
 ) -> bool8
-    requires count <= rows.length {
-    |ops|::is_vacuous(rows, count, owner_id, expression_id)
+    requires count <= rows.length
+{
+    |completed_operators|::is_vacuous(rows, count, owner_id, expression_id)
 }

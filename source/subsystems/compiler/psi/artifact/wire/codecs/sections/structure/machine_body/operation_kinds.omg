@@ -438,8 +438,8 @@ machine decode_call_machine(
                         id == 0 || id > contracts || id > formals.length -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
                         _ -> {
                             let expected: |contracts|::CallableContractRow = formals[id - 1];
-                            let ty: |places|::ScalarTypeWire = |places|::ScalarTypeWire { tag: |places|::SCALAR_CALLABLE, contract_id: id, .. };
-                            let status: u8 = |evidence|::require_scalar(values, sites, callee.value, ty);
+                            let scalar_type_wire: |places|::ScalarTypeWire = |places|::ScalarTypeWire { tag: |places|::SCALAR_CALLABLE, contract_id: id, .. };
+                            let status: u8 = |evidence|::require_scalar(values, sites, callee.value, scalar_type_wire);
                             match {
                                 status != |codec|::CODEC_OK -> status,
                                 expected.contract_id != id || !result_matches(bytes, expected, result) -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
@@ -992,10 +992,10 @@ machine decode_element_view_read(
     goals: @mutable [|evidence|::GoalLink],
     projected_element: bool8
 ) -> u8 {
-    let first_word: |wire|::ReadU64Result = |wire|::read_u64(reader, bytes);
+    let read_u64_result: |wire|::ReadU64Result = |wire|::read_u64(reader, bytes);
     let source_status: u8 = match {
-        first_word.status != |codec|::CODEC_OK -> first_word.status,
-        first_word.value != 0u64 -> |codec|::CODEC_OK,
+        read_u64_result.status != |codec|::CODEC_OK -> read_u64_result.status,
+        read_u64_result.value != 0u64 -> |codec|::CODEC_OK,
         _ -> decode_projected_element_view_descriptor(reader, bytes, keys, sites, operation, goals)
     };
     let outcome: u8 = match source_status != |codec|::CODEC_OK {

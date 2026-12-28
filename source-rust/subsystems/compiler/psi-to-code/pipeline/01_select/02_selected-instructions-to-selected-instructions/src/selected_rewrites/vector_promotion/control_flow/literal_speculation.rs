@@ -93,27 +93,27 @@ enum Definition<'f> {
 
 impl LiteralSpeculationSite<'_, '_> {
     /// Admits `inst` as a newly speculative literal load and spends budget.
-    pub(super) fn admits(&self, inst: &SelectedInstruction) -> bool {
+    pub(super) fn admits(&self, instruction: &SelectedInstruction) -> bool {
         if self.policy.speculated.get() >= MAX_SPECULATIVE_LOADS_PER_DIAMOND {
             return false;
         }
-        if !self.proves_safe_literal_read(inst) {
+        if !self.proves_safe_literal_read(instruction) {
             return false;
         }
         self.policy.speculated.set(self.policy.speculated.get() + 1);
         true
     }
 
-    fn proves_safe_literal_read(&self, inst: &SelectedInstruction) -> bool {
-        let Some(shape) = load_shape(inst) else {
+    fn proves_safe_literal_read(&self, instruction: &SelectedInstruction) -> bool {
+        let Some(shape) = load_shape(instruction) else {
             return false;
         };
-        if inst.provenance.has_any_obligations()
-            || !inst.provenance.work.is_empty()
-            || !inst.provenance.edges.is_empty()
-            || !inst.clobbers.is_empty()
-            || !inst.implicit_uses.is_empty()
-            || !inst.implicit_defs.is_empty()
+        if instruction.provenance.has_any_obligations()
+            || !instruction.provenance.work.is_empty()
+            || !instruction.provenance.edges.is_empty()
+            || !instruction.clobbers.is_empty()
+            || !instruction.implicit_uses.is_empty()
+            || !instruction.implicit_defs.is_empty()
         {
             return false;
         }
@@ -121,7 +121,7 @@ impl LiteralSpeculationSite<'_, '_> {
             .function
             .memory_accesses
             .iter()
-            .filter(|access| access.instruction == inst.id)
+            .filter(|access| access.instruction == instruction.id)
             .all(|access| matches!(access.role, SelectedMemoryAccessRole::ReadPlace));
         if !records_are_plain {
             return false;
@@ -275,8 +275,8 @@ impl LiteralSpeculationSite<'_, '_> {
             .origin;
         let mut found: Option<(usize, usize, &SelectedInstruction)> = None;
         for (block_index, block) in function.blocks.iter().enumerate() {
-            for (inst_index, inst) in block.instructions.iter().enumerate() {
-                for operand in &inst.operands {
+            for (instruction_index, instruction) in block.instructions.iter().enumerate() {
+                for operand in &instruction.operands {
                     if operand.virtual_register == register
                         && matches!(
                             operand.access,
@@ -286,7 +286,7 @@ impl LiteralSpeculationSite<'_, '_> {
                         if found.is_some() {
                             return None;
                         }
-                        found = Some((block_index, inst_index, inst));
+                        found = Some((block_index, instruction_index, instruction));
                     }
                 }
             }
@@ -310,11 +310,11 @@ impl LiteralSpeculationSite<'_, '_> {
             }
             (VirtualRegisterOrigin::EntryParameter { .. }, Some(_))
             | (VirtualRegisterOrigin::BlockParameter { .. }, Some(_)) => return None,
-            (_, Some((block_index, inst_index, inst))) => {
-                if block_index == self.header && inst_index >= self.insertion_limit {
+            (_, Some((block_index, instruction_index, instruction))) => {
+                if block_index == self.header && instruction_index >= self.insertion_limit {
                     return None;
                 }
-                Definition::Instruction(block_index, inst)
+                Definition::Instruction(block_index, instruction)
             }
             (_, None) => return None,
         };
@@ -362,28 +362,33 @@ impl LiteralSpeculationSite<'_, '_> {
     }
 }
 
-fn load_shape(inst: &SelectedInstruction) -> Option<LoadShape> {
+fn load_shape(instruction: &SelectedInstruction) -> Option<LoadShape> {
     use RegisterOperandAccess::{Def, Use};
-    let access = |index: usize| inst.operands.get(index).map(|operand| operand.access);
+    let access = |index: usize| {
+        instruction
+            .operands
+            .get(index)
+            .map(|operand| operand.access)
+    };
     let direct = |byte_offset: u32, width: i128| {
-        (inst.operands.len() == 2 && access(0) == Some(Use) && access(1) == Some(Def)).then(|| {
-            LoadShape {
-                base: inst.operands[0].virtual_register,
+        (instruction.operands.len() == 2 && access(0) == Some(Use) && access(1) == Some(Def)).then(
+            || LoadShape {
+                base: instruction.operands[0].virtual_register,
                 index: None,
                 displacement: i128::from(byte_offset),
                 scale: 0,
                 width,
-            }
-        })
+            },
+        )
     };
     let indexed = |displacement: i128, scale: i128, width: i128| {
-        (inst.operands.len() == 3
+        (instruction.operands.len() == 3
             && access(0) == Some(Use)
             && access(1) == Some(Use)
             && access(2) == Some(Def))
         .then(|| LoadShape {
-            base: inst.operands[0].virtual_register,
-            index: Some(inst.operands[1].virtual_register),
+            base: instruction.operands[0].virtual_register,
+            index: Some(instruction.operands[1].virtual_register),
             displacement,
             scale,
             width,
@@ -391,7 +396,7 @@ fn load_shape(inst: &SelectedInstruction) -> Option<LoadShape> {
     };
     #[allow(clippy::wildcard_enum_match_arm)]
     // Only ordinary scalar integer loads can be literal reads.
-    match inst.kind {
+    match instruction.kind {
         SelectedInstructionKind::Load8 { byte_offset } => direct(byte_offset, 1),
         SelectedInstructionKind::Load16 { byte_offset } => direct(byte_offset, 2),
         SelectedInstructionKind::Load32 { byte_offset } => direct(byte_offset, 4),
@@ -591,12 +596,12 @@ mod tests {
     fn op_from(
         row: &RegisterInstructionConstraint,
         index: usize,
-        vreg: VirtualRegisterId,
+        virtual_register: VirtualRegisterId,
     ) -> SelectedOperand {
         let constraint = &row.operands[index];
         SelectedOperand {
             operand: constraint.operand,
-            virtual_register: vreg,
+            virtual_register,
             access: constraint.access,
             class: constraint.class,
             fixed_view: constraint.fixed_view,
@@ -761,7 +766,7 @@ mod tests {
             successor: to,
         };
         let mut blocks = Vec::new();
-        let mut vregs = vec![
+        let mut virtual_registers = vec![
             mk_vreg(
                 0,
                 VirtualRegisterOrigin::EntryParameter {
@@ -793,10 +798,10 @@ mod tests {
             } else {
                 5
             };
-            vregs.push(scratch(5, defining, 1));
+            virtual_registers.push(scratch(5, defining, 1));
         }
         if spec.two_loads {
-            vregs.push(scratch(6, 12, 2));
+            virtual_registers.push(scratch(6, 12, 2));
         }
         let else_target = if spec.two_loads { 3 } else { 2 };
         let else_bindings = if spec.two_loads {
@@ -873,7 +878,7 @@ mod tests {
                 normalized_foreign_calls: vec![],
                 memory_accesses,
                 boundary_settlements: vec![],
-                virtual_registers: vregs,
+                virtual_registers,
             }),
             entry_block: SelectedBlockId(0),
             blocks: SelectedBlocks::from(blocks),

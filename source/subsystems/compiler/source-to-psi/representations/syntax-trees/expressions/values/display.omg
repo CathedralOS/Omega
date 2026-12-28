@@ -2,7 +2,7 @@
 // keeps the displayed arguments and selected members. Borrow its expression
 // span until the first difference requires a normalized spelling.
 use expressions/values.omg;
-use names/identifiers.omg as ids;
+use names/identifiers.omg;
 use storage/relocation.omg as spans;
 use {compiler_foundation}/numeric-literals/numeric_literals.omg as numbers;
 
@@ -27,11 +27,11 @@ public machine display_identifier(
     source: @[u8],
     table: @|values|::ExpressionTable,
     handle: |spans|::PageHandle,
-    arena: @mutable |ids|::IdentifierTextArena
-) -> |ids|::Identifier {
+    arena: @mutable |identifiers|::IdentifierTextArena
+) -> |identifiers|::Identifier {
     let slot: u64 = handle.arena_index as u64;
-    let outcome: |ids|::Identifier = match slot > 0 && slot <= table.count && slot <= table.nodes.length && slot <= table.spans.length {
-        false -> |ids|::ident_missing(),
+    let outcome: |identifiers|::Identifier = match slot > 0 && slot <= table.count && slot <= table.nodes.length && slot <= table.spans.length {
+        false -> |identifiers|::ident_missing(),
         true -> {
             match |values|::expr_nodes_get(table, slot - 1) {
                 |values|::ExpressionNode::Name { members, extra } -> {
@@ -40,29 +40,29 @@ public machine display_identifier(
                     let location: |spans|::SyntaxSourceSpan = |values|::expr_spans_get(table, slot - 1);
                     mutable spelling: Spelling = Spelling { location: location, matched: location.span.start as u64, .. };
                     let base: u64 = arena.owned_len;
-                    let loc_start: u64 = location.span.start as u64;
-                    let loc_end: u64 = location.span.end as u64;
+                    let local_start: u64 = location.span.start as u64;
+                    let local_end: u64 = location.span.end as u64;
                     match {
-                        loc_start >= loc_end || loc_end > source.length -> |ids|::ident_missing(),
+                        local_start >= local_end || local_end > source.length -> |identifiers|::ident_missing(),
                         !write_item(source, table, arena, @mutable spelling, root) || !write_path_parts(source, table, arena, @mutable spelling, 2 * (table.static_count as u64) + 2) -> {
                             arena.owned_len = base;
-                            |ids|::ident_missing()
+                            |identifiers|::ident_missing()
                         },
-                        !spelling.owned && spelling.matched == loc_end -> |ids|::ident_source_backed(handle.generation, location),
-                        !spelling.owned && loc_start <= spelling.matched && spelling.matched <= source.length ->
-                            |ids|::ident_new_owned(arena, @source[loc_start..spelling.matched], location),
-                        spelling.owned && arena.owned_len > base && arena.owned_len <= |ids|::IDENT_TEXT_CAP ->
-                            |ids|::Identifier {
-                                kind: |ids|::IDENT_KIND_OWNED,
+                        !spelling.owned && spelling.matched == local_end -> |identifiers|::ident_source_backed(handle.generation, location),
+                        !spelling.owned && local_start <= spelling.matched && spelling.matched <= source.length ->
+                            |identifiers|::ident_new_owned(arena, @source[local_start..spelling.matched], location),
+                        spelling.owned && arena.owned_len > base && arena.owned_len <= |identifiers|::IDENT_TEXT_CAP ->
+                            |identifiers|::Identifier {
+                                kind: |identifiers|::IDENT_KIND_OWNED,
                                 source_span: location,
                                 owned_start: base as u16,
                                 owned_len: (arena.owned_len - base) as u16,
                                 ..
                             },
-                        _ -> |ids|::ident_missing()
+                        _ -> |identifiers|::ident_missing()
                     }
                 },
-                _ -> |ids|::ident_missing()
+                _ -> |identifiers|::ident_missing()
             }
         }
     };
@@ -71,7 +71,7 @@ public machine display_identifier(
 
 machine append(
     source: @[u8],
-    arena: @mutable |ids|::IdentifierTextArena,
+    arena: @mutable |identifiers|::IdentifierTextArena,
     spelling: @mutable Spelling,
     fragment: @[u8]
 ) -> bool8 {
@@ -79,7 +79,7 @@ machine append(
     let end: u64 = spelling.location.span.end as u64;
     let position: u64 = spelling.matched;
     let outcome: bool8 = match {
-        spelling.owned -> |ids|::ident_new_owned(arena, fragment, spelling.location).kind == |ids|::IDENT_KIND_OWNED,
+        spelling.owned -> |identifiers|::ident_new_owned(arena, fragment, spelling.location).kind == |identifiers|::IDENT_KIND_OWNED,
         start > position || position > end || end > source.length -> false,
         fragment.length <= end - position && end <= 4294967295u64 && matches(@source[position..end], fragment, 0) -> {
             spelling.matched = position +| fragment.length;
@@ -87,7 +87,7 @@ machine append(
         },
         _ -> {
             spelling.owned = true;
-            |ids|::ident_new_owned_with_suffix(arena, @source[start..position], fragment, spelling.location).kind == |ids|::IDENT_KIND_OWNED
+            |identifiers|::ident_new_owned_with_suffix(arena, @source[start..position], fragment, spelling.location).kind == |identifiers|::IDENT_KIND_OWNED
         }
     };
     outcome
@@ -111,19 +111,19 @@ machine append(
 machine write_identifier(
     source: @[u8],
     table: @|values|::ExpressionTable,
-    arena: @mutable |ids|::IdentifierTextArena,
+    arena: @mutable |identifiers|::IdentifierTextArena,
     spelling: @mutable Spelling,
-    identifier: |ids|::Identifier
+    identifier: |identifiers|::Identifier
 ) -> bool8 {
     let location: |spans|::SyntaxSpan = identifier.source_span.span;
-    let loc_start: u64 = location.start as u64;
-    let loc_end: u64 = location.end as u64;
+    let local_start: u64 = location.start as u64;
+    let local_end: u64 = location.end as u64;
     let start: u64 = identifier.owned_start as u64;
     let length: u64 = identifier.owned_len as u64;
     transition {
-        identifier.kind == |ids|::IDENT_KIND_SOURCE_BACKED && loc_start < loc_end && loc_end <= source.length ->
-            append(source, arena, spelling, @source[loc_start..loc_end]),
-        identifier.kind == |ids|::IDENT_KIND_OWNED && start <= table.path_text.owned_len && table.path_text.owned_len <= table.path_text.owned_bytes.length && length <= table.path_text.owned_len - start && start + length <= table.path_text.owned_bytes.length ->
+        identifier.kind == |identifiers|::IDENT_KIND_SOURCE_BACKED && local_start < local_end && local_end <= source.length ->
+            append(source, arena, spelling, @source[local_start..local_end]),
+        identifier.kind == |identifiers|::IDENT_KIND_OWNED && start <= table.path_text.owned_len && table.path_text.owned_len <= table.path_text.owned_bytes.length && length <= table.path_text.owned_len - start && start + length <= table.path_text.owned_bytes.length ->
             append(source, arena, spelling, @table.path_text.owned_bytes[start..start + length]),
         _ -> false
     }
@@ -132,7 +132,7 @@ machine write_identifier(
 machine write_identifiers(
     source: @[u8],
     table: @|values|::ExpressionTable,
-    arena: @mutable |ids|::IdentifierTextArena,
+    arena: @mutable |identifiers|::IdentifierTextArena,
     spelling: @mutable Spelling,
     span: |spans|::PageHandleSpan,
     lifetimes: bool8
@@ -159,9 +159,9 @@ machine write_identifiers(
     machine write_list(
         source: @[u8],
         table: @|values|::ExpressionTable,
-        arena: @mutable |ids|::IdentifierTextArena,
+        arena: @mutable |identifiers|::IdentifierTextArena,
         spelling: @mutable Spelling,
-        items: @[|ids|::Identifier],
+        items: @[|identifiers|::Identifier],
         lifetimes: bool8,
         index: u64
     ) -> bool8
@@ -194,7 +194,7 @@ machine write_identifiers(
 machine write_item(
     source: @[u8],
     table: @|values|::ExpressionTable,
-    arena: @mutable |ids|::IdentifierTextArena,
+    arena: @mutable |identifiers|::IdentifierTextArena,
     spelling: @mutable Spelling,
     item: |values|::StaticMachineArgument
 ) -> bool8 {
@@ -241,7 +241,7 @@ machine write_item(
 machine write_path_parts(
     source: @[u8],
     table: @|values|::ExpressionTable,
-    arena: @mutable |ids|::IdentifierTextArena,
+    arena: @mutable |identifiers|::IdentifierTextArena,
     spelling: @mutable Spelling,
     remaining: u64
 ) -> bool8
@@ -257,7 +257,7 @@ machine write_path_parts(
     machine write_path_parts_advance(
         source: @[u8],
         table: @|values|::ExpressionTable,
-        arena: @mutable |ids|::IdentifierTextArena,
+        arena: @mutable |identifiers|::IdentifierTextArena,
         spelling: @mutable Spelling,
         remaining: u64,
         depth: u64
@@ -297,7 +297,7 @@ machine write_path_parts(
 
 machine write_integer(
     source: @[u8],
-    arena: @mutable |ids|::IdentifierTextArena,
+    arena: @mutable |identifiers|::IdentifierTextArena,
     spelling: @mutable Spelling,
     value: |numbers|::IntegerLiteral,
     digits: |spans|::SyntaxSpan
@@ -326,7 +326,7 @@ machine write_integer(
 
     machine write_digits(
         source: @[u8],
-        arena: @mutable |ids|::IdentifierTextArena,
+        arena: @mutable |identifiers|::IdentifierTextArena,
         spelling: @mutable Spelling,
         raw: @[u8],
         index: u64
@@ -341,7 +341,7 @@ machine write_integer(
 
         machine write_digits_advance(
             source: @[u8],
-            arena: @mutable |ids|::IdentifierTextArena,
+            arena: @mutable |identifiers|::IdentifierTextArena,
             spelling: @mutable Spelling,
             raw: @[u8],
             index: u64

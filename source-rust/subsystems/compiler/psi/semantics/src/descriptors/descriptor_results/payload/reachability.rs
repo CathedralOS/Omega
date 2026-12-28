@@ -127,26 +127,26 @@ impl Reachability {
     }
 }
 
-fn merge_sorted_unique<T: Ord>(dst: &mut Vec<T>, src: Vec<T>) {
-    if src.is_empty() {
+fn merge_sorted_unique<T: Ord>(destination: &mut Vec<T>, source: Vec<T>) {
+    if source.is_empty() {
         return;
     }
-    if dst.is_empty() {
-        *dst = src;
+    if destination.is_empty() {
+        *destination = source;
         return;
     }
-    if dst
+    if destination
         .last()
-        .zip(src.first())
+        .zip(source.first())
         .is_some_and(|(last, first)| last < first)
     {
-        dst.extend(src);
+        destination.extend(source);
         return;
     }
-    let old = std::mem::take(dst);
-    let mut merged = Vec::with_capacity(old.len() + src.len());
+    let old = std::mem::take(destination);
+    let mut merged = Vec::with_capacity(old.len() + source.len());
     let mut left = old.into_iter().peekable();
-    let mut right = src.into_iter().peekable();
+    let mut right = source.into_iter().peekable();
     loop {
         match (left.peek(), right.peek()) {
             (Some(a), Some(b)) => match a.cmp(b) {
@@ -168,7 +168,7 @@ fn merge_sorted_unique<T: Ord>(dst: &mut Vec<T>, src: Vec<T>) {
             (None, None) => break,
         }
     }
-    *dst = merged;
+    *destination = merged;
 }
 
 // Compressed-sparse-row (CSR) index over a `DescriptorMachine`'s flow graph
@@ -202,8 +202,9 @@ impl IncomingFlow {
     }
 
     #[inline]
-    fn incoming_for(&self, dst_idx: usize) -> &[(usize, usize, usize)] {
-        &self.edges[self.node_offsets[dst_idx].0..self.node_offsets[dst_idx + 1].0]
+    fn incoming_for(&self, destination_index: usize) -> &[(usize, usize, usize)] {
+        &self.edges
+            [self.node_offsets[destination_index].0..self.node_offsets[destination_index + 1].0]
     }
 
     #[inline]
@@ -212,8 +213,8 @@ impl IncomingFlow {
     }
 
     #[inline]
-    pub(crate) fn forward_range(&self, src_idx: usize) -> std::ops::Range<usize> {
-        self.node_offsets[src_idx].1..self.node_offsets[src_idx + 1].1
+    pub(crate) fn forward_range(&self, source_index: usize) -> std::ops::Range<usize> {
+        self.node_offsets[source_index].1..self.node_offsets[source_index + 1].1
     }
 
     #[inline]
@@ -265,15 +266,15 @@ impl IncomingFlow {
         bits
     }
 
-    pub(crate) fn is_entry_reachable(&self, entry: DescriptorPosition, node_idx: usize) -> bool {
+    pub(crate) fn is_entry_reachable(&self, entry: DescriptorPosition, node_index: usize) -> bool {
         let (stored_entry, bits) = self
             .entry_reachable
             .get_or_init(|| (entry, self.compute_entry_reachable(entry)));
         if *stored_entry == entry {
-            (bits[node_idx / 64] & (1u64 << (node_idx % 64))) != 0
+            (bits[node_index / 64] & (1u64 << (node_index % 64))) != 0
         } else {
             let fresh = self.compute_entry_reachable(entry);
-            (fresh[node_idx / 64] & (1u64 << (node_idx % 64))) != 0
+            (fresh[node_index / 64] & (1u64 << (node_index % 64))) != 0
         }
     }
 
@@ -327,22 +328,22 @@ pub(crate) fn incoming_flow(
     let mut def_roots = Vec::new();
     let mut param_roots = Vec::new();
     let mut derivation_nodes = Vec::new();
-    for (src_idx, step) in flow.values().enumerate() {
-        node_offsets[src_idx].1 = forward_targets.len();
+    for (source_index, step) in flow.values().enumerate() {
+        node_offsets[source_index].1 = forward_targets.len();
         if !step.derivations.is_empty() {
-            derivation_nodes.push(src_idx);
+            derivation_nodes.push(source_index);
         }
         for def in &step.definitions {
             def_roots.push(def.root);
         }
         for (ordinal, edge) in step.successors.iter().enumerate() {
-            let dst_idx = positions.binary_search(&edge.target).ok()?;
+            let destination_index = positions.binary_search(&edge.target).ok()?;
             let edge_id = forward_targets.len();
-            forward_targets.push(dst_idx);
-            node_offsets[dst_idx + 1].0 += 1;
-            resolved.push((dst_idx, src_idx, ordinal, edge_id));
-            for param in &edge.parameters {
-                param_roots.push(param.root);
+            forward_targets.push(destination_index);
+            node_offsets[destination_index + 1].0 += 1;
+            resolved.push((destination_index, source_index, ordinal, edge_id));
+            for parameter in &edge.parameters {
+                param_roots.push(parameter.root);
             }
         }
     }
@@ -365,10 +366,10 @@ pub(crate) fn incoming_flow(
         .map(|&(inc, _)| inc)
         .collect();
     let mut edges = vec![(0usize, 0usize, 0usize); running];
-    for (dst_idx, src_idx, ordinal, edge_id) in resolved {
-        let slot = cursors[dst_idx];
-        edges[slot] = (src_idx, ordinal, edge_id);
-        cursors[dst_idx] = slot + 1;
+    for (destination_index, source_index, ordinal, edge_id) in resolved {
+        let slot = cursors[destination_index];
+        edges[slot] = (source_index, ordinal, edge_id);
+        cursors[destination_index] = slot + 1;
     }
     Some(IncomingFlow {
         positions,
@@ -516,38 +517,39 @@ impl QueryFlow<'_> {
         query: DescriptorPosition,
         known_reaches_entry: &mut [bool],
     ) -> Option<bool> {
-        let n = incoming.positions.len();
-        if known_reaches_entry.len() != n {
+        let position_count = incoming.positions.len();
+        if known_reaches_entry.len() != position_count {
             return None;
         }
-        let query_idx = incoming.index(query)?;
-        if query == entry || known_reaches_entry[query_idx] {
+        let query_index = incoming.index(query)?;
+        if query == entry || known_reaches_entry[query_index] {
             return Some(true);
         }
-        if !incoming.is_entry_reachable(entry, query_idx) {
+        if !incoming.is_entry_reachable(entry, query_index) {
             return Some(false);
         }
         if self.predicates.is_empty() {
-            known_reaches_entry[query_idx] = true;
+            known_reaches_entry[query_index] = true;
             return Some(true);
         }
-        let mut conditions: Vec<Option<Conditions>> = vec![None; n];
-        conditions[query_idx] = Some(Conditions::new());
-        let mut in_queue = vec![false; n];
-        in_queue[query_idx] = true;
-        let mut pending = VecDeque::from([query_idx]);
+        let mut conditions: Vec<Option<Conditions>> = vec![None; position_count];
+        conditions[query_index] = Some(Conditions::new());
+        let mut in_queue = vec![false; position_count];
+        in_queue[query_index] = true;
+        let mut pending = VecDeque::from([query_index]);
         while let Some(dst_idx) = pending.pop_front() {
             in_queue[dst_idx] = false;
             let destination = incoming.positions[dst_idx];
-            let dst_cond = conditions[dst_idx].as_ref()?.clone();
+            let destination_cond = conditions[dst_idx].as_ref()?.clone();
             for &(src_idx, ordinal, _) in incoming.incoming_for(dst_idx) {
                 let position = incoming.positions[src_idx];
-                let Some(arrival) = self.before_edge(position, ordinal, destination, &dst_cond)
+                let Some(arrival) =
+                    self.before_edge(position, ordinal, destination, &destination_cond)
                 else {
                     continue;
                 };
                 if position == entry || (arrival.is_empty() && known_reaches_entry[src_idx]) {
-                    known_reaches_entry[query_idx] = true;
+                    known_reaches_entry[query_index] = true;
                     return Some(true);
                 }
                 if merge_arrival(&mut conditions[src_idx], arrival) && !in_queue[src_idx] {
@@ -575,16 +577,16 @@ impl QueryFlow<'_> {
         if queries.is_empty() {
             return None;
         }
-        let n = incoming.positions.len();
+        let position_count = incoming.positions.len();
         if self.predicates.is_empty() {
-            let mut visited = vec![false; n];
+            let mut visited = vec![false; position_count];
             let mut edges = Vec::new();
             let mut pending = VecDeque::new();
             for &query in queries {
-                let query_idx = incoming.index(query)?;
-                if !visited[query_idx] {
-                    visited[query_idx] = true;
-                    pending.push_back(query_idx);
+                let query_index = incoming.index(query)?;
+                if !visited[query_index] {
+                    visited[query_index] = true;
+                    pending.push_back(query_index);
                 }
             }
             while let Some(dst_idx) = pending.pop_front() {
@@ -610,25 +612,26 @@ impl QueryFlow<'_> {
             }
             return Some(Reachability { positions, edges });
         }
-        let mut conditions: Vec<Option<Conditions>> = vec![None; n];
+        let mut conditions: Vec<Option<Conditions>> = vec![None; position_count];
         let mut edges = Vec::new();
-        let mut in_queue = vec![false; n];
+        let mut in_queue = vec![false; position_count];
         let mut pending = VecDeque::new();
         for &query in queries {
-            let query_idx = incoming.index(query)?;
-            if conditions[query_idx].is_none() {
-                conditions[query_idx] = Some(Conditions::new());
-                in_queue[query_idx] = true;
-                pending.push_back(query_idx);
+            let query_index = incoming.index(query)?;
+            if conditions[query_index].is_none() {
+                conditions[query_index] = Some(Conditions::new());
+                in_queue[query_index] = true;
+                pending.push_back(query_index);
             }
         }
         while let Some(dst_idx) = pending.pop_front() {
             in_queue[dst_idx] = false;
             let destination = incoming.positions[dst_idx];
-            let dst_cond = conditions[dst_idx].as_ref()?.clone();
+            let destination_condition = conditions[dst_idx].as_ref()?.clone();
             for &(src_idx, ordinal, _) in incoming.incoming_for(dst_idx) {
                 let position = incoming.positions[src_idx];
-                let Some(arrival) = self.before_edge(position, ordinal, destination, &dst_cond)
+                let Some(arrival) =
+                    self.before_edge(position, ordinal, destination, &destination_condition)
                 else {
                     continue;
                 };
@@ -659,13 +662,13 @@ impl QueryFlow<'_> {
         incoming: &IncomingFlow,
         query: DescriptorPosition,
     ) -> Option<Vec<u64>> {
-        let query_idx = incoming.index(query)?;
-        let n = incoming.positions.len();
+        let query_index = incoming.index(query)?;
+        let position_count = incoming.positions.len();
         let mut edge_mask = vec![0u64; incoming.edge_count().div_ceil(64)];
         if self.predicates.is_empty() {
-            let mut visited = vec![false; n];
-            visited[query_idx] = true;
-            let mut pending = VecDeque::from([query_idx]);
+            let mut visited = vec![false; position_count];
+            visited[query_index] = true;
+            let mut pending = VecDeque::from([query_index]);
             while let Some(dst_idx) = pending.pop_front() {
                 for &(src_idx, _, edge_id) in incoming.incoming_for(dst_idx) {
                     edge_mask[edge_id / 64] |= 1u64 << (edge_id % 64);
@@ -677,18 +680,19 @@ impl QueryFlow<'_> {
             }
             return Some(edge_mask);
         }
-        let mut conditions: Vec<Option<Conditions>> = vec![None; n];
-        conditions[query_idx] = Some(Conditions::new());
-        let mut in_queue = vec![false; n];
-        in_queue[query_idx] = true;
-        let mut pending = VecDeque::from([query_idx]);
+        let mut conditions: Vec<Option<Conditions>> = vec![None; position_count];
+        conditions[query_index] = Some(Conditions::new());
+        let mut in_queue = vec![false; position_count];
+        in_queue[query_index] = true;
+        let mut pending = VecDeque::from([query_index]);
         while let Some(dst_idx) = pending.pop_front() {
             in_queue[dst_idx] = false;
             let destination = incoming.positions[dst_idx];
-            let dst_cond = conditions[dst_idx].as_ref()?.clone();
+            let destination_cond = conditions[dst_idx].as_ref()?.clone();
             for &(src_idx, ordinal, edge_id) in incoming.incoming_for(dst_idx) {
                 let position = incoming.positions[src_idx];
-                let Some(arrival) = self.before_edge(position, ordinal, destination, &dst_cond)
+                let Some(arrival) =
+                    self.before_edge(position, ordinal, destination, &destination_cond)
                 else {
                     continue;
                 };

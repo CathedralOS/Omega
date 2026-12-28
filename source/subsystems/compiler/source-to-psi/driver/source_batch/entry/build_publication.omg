@@ -1,5 +1,5 @@
 use {checked_program_to_psi}/production/product_queries.omg as queries;
-use {compiler_foundation}/language-core/build_ops.omg as ops;
+use {compiler_foundation}/language-core/build_ops.omg as build_operations;
 // A host borrows the requests belonging to this exact publication. Keep the
 // source workspace alive until the Build activation has consumed them.
 use source_to_psi_envelope.omg as frontend;
@@ -27,5 +27,5 @@ public data Query = |queries|::Query;
 public machine is_entry_field_description(
     query: Query
 ) -> bool8 {
-    query.operation == |ops|::BUILD_OP_FIELD_DESCRIPTION && query.selecting_machine.source_id == 0
+    query.operation == |build_operations|::BUILD_OP_FIELD_DESCRIPTION && query.selecting_machine.source_id == 0
 }

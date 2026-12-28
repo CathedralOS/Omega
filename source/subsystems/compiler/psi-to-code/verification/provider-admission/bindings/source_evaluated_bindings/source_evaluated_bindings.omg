@@ -1,9 +1,9 @@
 // Prepare only demanded imports and syscalls from the selected provider rows.
 // Handles refer to one selected Terminal identity table, with zero reserved.
 // The emitted plan row retains the full commitment and physical binding.
-use {wire}/hashes/digest_encoder.omg as de;
-use {wire}/hashes/fnv1a.omg as fnv;
-use {wire}/codec_bytes.omg as cb;
+use {wire}/hashes/digest_encoder.omg;
+use {wire}/hashes/fnv1a.omg;
+use {wire}/codec_bytes.omg;
 use {provider_stack_contribution}/admit_same_stack_contribution.omg as stack;
 
 public data Name [copy] {
@@ -115,7 +115,7 @@ machine ignored(
 machine collect(
     slots: @mutable [Demand],
     names: @[Name],
-    text_len: u64,
+    text_length: u64,
     remaining: u64,
     rows: @[PlanRow],
     index: u64,
@@ -132,8 +132,8 @@ machine collect(
             let key: u64 = row.requirement as u64;
             match {
                 key == 0 || key >= names.length -> Result::InvalidIdentity,
-                ignored(slots[key]) -> collect(slots, names, text_len, remaining, rows, index + 1, imports),
-                names[key].start >= names[key].end || names[key].end > text_len -> Result::InvalidIdentity,
+                ignored(slots[key]) -> collect(slots, names, text_length, remaining, rows, index + 1, imports),
+                names[key].start >= names[key].end || names[key].end > text_length -> Result::InvalidIdentity,
                 plan_report(@row.commitment) == 0 -> Result::InvalidPlan,
                 _ ->
                     match row.binding {
@@ -146,7 +146,7 @@ machine collect(
                                     match {
                                         |stack|::digest_is_zero(@locator_digest) -> Result::InvalidPlan,
                                         remaining == 0 -> Result::InsufficientStorage,
-                                        _ -> collect(slots, names, text_len, remaining - 1, rows, index + 1, imports + 1)
+                                        _ -> collect(slots, names, text_length, remaining - 1, rows, index + 1, imports + 1)
                                     }
                                 }
                             },
@@ -155,7 +155,7 @@ machine collect(
                                 Demand::Requested -> {
                                     slots[key] = Demand::SystemCall;
                                     match remaining > 0 {
-                                        true -> collect(slots, names, text_len, remaining - 1, rows, index + 1, imports),
+                                        true -> collect(slots, names, text_length, remaining - 1, rows, index + 1, imports),
                                         false -> Result::InsufficientStorage
                                     }
                                 },
@@ -166,9 +166,9 @@ machine collect(
                                 Demand::SystemCall -> Result::AmbiguousSystemCall,
                                 Demand::Requested -> {
                                     slots[key] = Demand::Other;
-                                    collect(slots, names, text_len, remaining, rows, index + 1, imports)
+                                    collect(slots, names, text_length, remaining, rows, index + 1, imports)
                                 },
-                                _ -> collect(slots, names, text_len, remaining, rows, index + 1, imports)
+                                _ -> collect(slots, names, text_length, remaining, rows, index + 1, imports)
                             }
                     }
             }
@@ -181,11 +181,11 @@ machine collect(
 machine begin_report(
     domain: @[u8],
     name: @[u8]
-) -> |fnv|::Fnv1a {
-    mutable hash: |fnv|::Fnv1a = |fnv|::fnv1a_new();
-    |fnv|::fnv1a_bytes_terminated(@mutable hash, domain, 255u8);
+) -> |fnv1a|::Fnv1a {
+    mutable hash: |fnv1a|::Fnv1a = |fnv1a|::fnv1a_new();
+    |fnv1a|::fnv1a_bytes_terminated(@mutable hash, domain, 255u8);
     match name.length > 0 {
-        true -> |fnv|::fnv1a_bytes_terminated(@mutable hash, name, 255u8),
+        true -> |fnv1a|::fnv1a_bytes_terminated(@mutable hash, name, 255u8),
         false -> {}
     };
     hash
@@ -196,19 +196,19 @@ machine word_report(
     name: @[u8],
     value: u64
 ) -> u64 {
-    mutable hash: |fnv|::Fnv1a = begin_report(domain, name);
-    |fnv|::fnv1a_u64(@mutable hash, value);
-    |fnv|::fnv1a_byte(@mutable hash, 255u8);
-    |fnv|::fnv1a_finish_or(hash, 1)
+    mutable hash: |fnv1a|::Fnv1a = begin_report(domain, name);
+    |fnv1a|::fnv1a_u64(@mutable hash, value);
+    |fnv1a|::fnv1a_byte(@mutable hash, 255u8);
+    |fnv1a|::fnv1a_finish_or(hash, 1)
 }
 
 machine digest_hash(
     domain: @[u8],
     name: @[u8],
     digest: @[u8; 32]
-) -> |fnv|::Fnv1a {
-    mutable hash: |fnv|::Fnv1a = begin_report(domain, name);
-    |fnv|::fnv1a_bytes_terminated(@mutable hash, @digest[..], 255u8);
+) -> |fnv1a|::Fnv1a {
+    mutable hash: |fnv1a|::Fnv1a = begin_report(domain, name);
+    |fnv1a|::fnv1a_bytes_terminated(@mutable hash, @digest[..], 255u8);
     hash
 }
 
@@ -218,16 +218,16 @@ machine syscall_report(
     digest: @[u8; 32],
     number: u32
 ) -> u64 {
-    mutable hash: |fnv|::Fnv1a = digest_hash(domain, name, digest);
-    |fnv|::fnv1a_u64(@mutable hash, number as u64);
-    |fnv|::fnv1a_byte(@mutable hash, 255u8);
-    |fnv|::fnv1a_finish_or(hash, 1)
+    mutable hash: |fnv1a|::Fnv1a = digest_hash(domain, name, digest);
+    |fnv1a|::fnv1a_u64(@mutable hash, number as u64);
+    |fnv1a|::fnv1a_byte(@mutable hash, 255u8);
+    |fnv1a|::fnv1a_finish_or(hash, 1)
 }
 
 machine plan_report(
     depth: @[u8; 32]
 ) -> u64 {
-    |cb|::u64_from_le_bytes(depth[0], depth[1], depth[2], depth[3], depth[4], depth[5], depth[6], depth[7])
+    |codec_bytes|::u64_from_le_bytes(depth[0], depth[1], depth[2], depth[3], depth[4], depth[5], depth[6], depth[7])
 }
 
 machine syscall_execution(
@@ -238,7 +238,7 @@ machine syscall_execution(
 ) -> Execution {
     Execution {
         plan_report: report,
-        identity: |fnv|::fnv1a_finish_or(digest_hash("source-evaluated-syscall-execution", requirement, @row.commitment), 1),
+        identity: |fnv1a|::fnv1a_finish_or(digest_hash("source-evaluated-syscall-execution", requirement, @row.commitment), 1),
         fingerprint: syscall_report("source-evaluated-syscall-fingerprint", requirement, @row.commitment, number),
         contract: syscall_report("source-evaluated-syscall-contract", "", @row.commitment, number)
     }
@@ -252,18 +252,18 @@ machine import_execution(
     Execution {
         plan_report: report,
         identity: word_report("source-evaluated-import-execution", requirement, report),
-        fingerprint: |fnv|::fnv1a_finish_or(digest_hash("source-evaluated-import-fingerprint", requirement, @locator_digest), 1),
-        contract: |fnv|::fnv1a_finish_or(digest_hash("source-evaluated-import-contract", "", @locator_digest), 1)
+        fingerprint: |fnv1a|::fnv1a_finish_or(digest_hash("source-evaluated-import-fingerprint", requirement, @locator_digest), 1),
+        contract: |fnv1a|::fnv1a_finish_or(digest_hash("source-evaluated-import-contract", "", @locator_digest), 1)
     }
 }
 
 machine mint(
-    enc: @mutable |de|::DomainDigestEncoder,
+    digest_encoder: @mutable |digest_encoder|::DomainDigestEncoder,
     text: @[u8],
     names: @[Name],
     rows: @[PlanRow],
     slots: @mutable [Demand],
-    out: @mutable [Settlement],
+    output: @mutable [Settlement],
     index: u64,
     next_import: u64,
     next_syscall: u64
@@ -279,32 +279,32 @@ machine mint(
             let key: u64 = row.requirement as u64;
             match {
                 key >= slots.length -> Result::InvalidIdentity,
-                ignored(slots[key]) -> mint(enc, text, names, rows, slots, out, index + 1, next_import, next_syscall),
+                ignored(slots[key]) -> mint(digest_encoder, text, names, rows, slots, output, index + 1, next_import, next_syscall),
                 names[key].start >= names[key].end || names[key].end > text.length -> Result::InvalidIdentity,
                 _ -> {
                     let requirement: @[u8] = @text[names[key].start..names[key].end];
                     let report: u64 = plan_report(@row.commitment);
                     match row.binding {
-                        Binding::Other -> mint(enc, text, names, rows, slots, out, index + 1, next_import, next_syscall),
+                        Binding::Other -> mint(digest_encoder, text, names, rows, slots, output, index + 1, next_import, next_syscall),
                         Binding::SystemCall { number } ->
                             match {
                                 report == 0 -> Result::InvalidPlan,
-                                next_syscall >= out.length -> Result::InsufficientStorage,
+                                next_syscall >= output.length -> Result::InsufficientStorage,
                                 _ -> {
                                     let execution: Execution = syscall_execution(requirement, row, number, report);
                                     slots[key] = Demand::Published { ordinal: next_syscall };
-                                    out[next_syscall] = Settlement {
+                                    output[next_syscall] = Settlement {
                                         selected: row,
                                         execution: execution,
                                         realization: Realization::SystemCall
                                     };
-                                    mint(enc, text, names, rows, slots, out, index + 1, next_import, next_syscall + 1)
+                                    mint(digest_encoder, text, names, rows, slots, output, index + 1, next_import, next_syscall + 1)
                                 }
                             },
                         Binding::Import { locator_digest, stack_bytes } ->
                             match {
                                 report == 0 -> Result::InvalidPlan,
-                                next_import >= out.length -> Result::InsufficientStorage,
+                                next_import >= output.length -> Result::InsufficientStorage,
                                 _ -> {
                                     let candidate: |stack|::SameStackContributionAdmissionCandidate = |stack|::SameStackContributionAdmissionCandidate {
                                         provider_plan_report_identity: report,
@@ -319,7 +319,7 @@ machine mint(
                                     };
                                     mutable contribution: |stack|::AdmittedSameStackContribution;
                                     let status: u8 = |stack|::admit_same_stack_contribution(
-                                        enc,
+                                        digest_encoder,
                                         @candidate,
                                         report,
                                         @row.commitment,
@@ -331,12 +331,12 @@ machine mint(
                                         true -> {
                                             let execution: Execution = import_execution(requirement, locator_digest, report);
                                             slots[key] = Demand::Published { ordinal: next_import };
-                                            out[next_import] = Settlement {
+                                            output[next_import] = Settlement {
                                                 selected: row,
                                                 execution: execution,
                                                 realization: Realization::Foreign { contribution: contribution }
                                             };
-                                            mint(enc, text, names, rows, slots, out, index + 1, next_import + 1, next_syscall)
+                                            mint(digest_encoder, text, names, rows, slots, output, index + 1, next_import + 1, next_syscall)
                                         }
                                     }
                                 }
@@ -361,7 +361,7 @@ public machine prepare_source_evaluated_bindings(
         demanded.length == 0 || rows.length == 0 -> Result::Prepared { count: 0 },
         scratch.length < names.length -> Result::InsufficientStorage,
         _ -> {
-            mutable enc: |de|::DomainDigestEncoder;
+            mutable digest_encoder: |digest_encoder|::DomainDigestEncoder;
             let slots: @mutable [Demand] = @mutable scratch[0..names.length];
             clear_demand(slots, 0);
             match mark(slots, demanded, 0) {
@@ -369,7 +369,7 @@ public machine prepare_source_evaluated_bindings(
                 true -> {
                     let collected: Result = collect(slots, names, text.length, out.length, rows, 0, 0);
                     match collected {
-                        Result::Prepared { count } -> mint(@mutable enc, text, names, rows, slots, out, 0, 0, count),
+                        Result::Prepared { count } -> mint(@mutable digest_encoder, text, names, rows, slots, out, 0, 0, count),
                         _ -> collected
                     }
                 }

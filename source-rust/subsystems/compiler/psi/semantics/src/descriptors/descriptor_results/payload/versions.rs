@@ -873,11 +873,11 @@ fn direct_owned_storage(
     if !matches!(place.definition, super::DescriptorDefinition::Local) {
         return None;
     }
-    let ty = *machine.place_types.get(&location.root)?;
-    if !super::plain_owned_shape(types.iter(), ty) {
+    let value_type = *machine.place_types.get(&location.root)?;
+    if !super::plain_owned_shape(types.iter(), value_type) {
         return None;
     }
-    crate::descriptors::descriptor_lifetimes::descriptor_path(types, ty, &location.path)?;
+    crate::descriptors::descriptor_lifetimes::descriptor_path(types, value_type, &location.path)?;
     Some(location.clone())
 }
 

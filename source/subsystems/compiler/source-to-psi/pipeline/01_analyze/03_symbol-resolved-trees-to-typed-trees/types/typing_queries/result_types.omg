@@ -3,8 +3,8 @@
 // iterative declared type-argument inference, and call substitution fast paths.
 // Mirrors `expressions/result_types.rs`.
 
-use {system}/virtual_memory/dynamic_buffer.omg as dyn;
-use {system}/virtual_memory/virtual_memory.omg as vm;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
 
 public const RESULT_ABSENT: u32 = 4294967295u32;
 
@@ -264,8 +264,8 @@ machine walk_conformance_traits(
 {
     let outcome: UniqueRequirementResult = match read_cursor == visited_count {
         true -> {
-            let ok: bool8 = accumulator.has_match && !accumulator.ambiguous && (accumulator.ret_type != RESULT_ABSENT);
-            match ok {
+            let check_passed: bool8 = accumulator.has_match && !accumulator.ambiguous && (accumulator.ret_type != RESULT_ABSENT);
+            match check_passed {
                 true -> UniqueRequirementResult {
                         found_unique: true,
                         requirement_symbol: accumulator.req_symbol,
@@ -530,7 +530,7 @@ machine drain_type_arg_inference(
                                     seen_formal[seen_len] = pair.formal;
                                     seen_concrete[seen_len] = pair.concrete;
                                     let next_seen: u64 = seen_len + 1u64;
-                                    let push_res: PushGenericArgsResult = step_type_pair_inference(
+                                    let push_result: PushGenericArgsResult = step_type_pair_inference(
                                         child_args,
                                         param_symbols,
                                         substitutions,
@@ -540,7 +540,7 @@ machine drain_type_arg_inference(
                                         nodes[f_idx],
                                         nodes[c_idx]
                                     );
-                                    match !push_res.overflow && push_res.depth <= stack.length && 1048577u64 * (seen_formal.length - next_seen) + push_res.depth < 1048577u64 * (seen_formal.length - seen_len) + depth {
+                                    match !push_result.overflow && push_result.depth <= stack.length && 1048577u64 * (seen_formal.length - next_seen) + push_result.depth < 1048577u64 * (seen_formal.length - seen_len) + depth {
                                         true ->
                                             drain_type_arg_inference(
                                                 nodes,
@@ -551,7 +551,7 @@ machine drain_type_arg_inference(
                                                 seen_formal,
                                                 seen_concrete,
                                                 next_seen,
-                                                push_res.depth
+                                                push_result.depth
                                             ),
                                         false -> false
                                     }
@@ -695,7 +695,7 @@ machine drain_type_arg_inference_hashed(
                                             seen_formal[seen_len] = pair.formal;
                                             seen_concrete[seen_len] = pair.concrete;
                                             let next_seen: u64 = seen_len + 1u64;
-                                            let push_res: PushGenericArgsResult = step_type_pair_inference(
+                                            let push_result: PushGenericArgsResult = step_type_pair_inference(
                                                 child_args,
                                                 param_symbols,
                                                 substitutions,
@@ -705,7 +705,7 @@ machine drain_type_arg_inference_hashed(
                                                 nodes[f_idx],
                                                 nodes[c_idx]
                                             );
-                                            match !push_res.overflow && push_res.depth <= stack.length && 1048577u64 * (seen_formal.length - next_seen) + push_res.depth < 1048577u64 * (seen_formal.length - seen_len) + depth {
+                                            match !push_result.overflow && push_result.depth <= stack.length && 1048577u64 * (seen_formal.length - next_seen) + push_result.depth < 1048577u64 * (seen_formal.length - seen_len) + depth {
                                                 true ->
                                                     drain_type_arg_inference_hashed(
                                                         nodes,
@@ -718,7 +718,7 @@ machine drain_type_arg_inference_hashed(
                                                         slots,
                                                         mask,
                                                         next_seen,
-                                                        push_res.depth
+                                                        push_result.depth
                                                     ),
                                                 false -> false
                                             }
@@ -751,7 +751,7 @@ public machine infer_declared_type_arguments_with_scratch(
     seen_concrete: @mutable [u32]
 ) -> bool8
     requires param_symbols.length == substitutions.length
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let bad_caps: bool8 = (work_stack.length == 0u64) || (work_stack.length > 1048576u64) || (seen_formal.length != seen_concrete.length) || (seen_formal.length > 1048576u64);
     let outcome: bool8 = match bad_caps {
@@ -762,13 +762,13 @@ public machine infer_declared_type_arguments_with_scratch(
                 true -> drain_type_arg_inference(nodes, child_args, param_symbols, substitutions, work_stack, seen_formal, seen_concrete, 0u64, 1u64),
                 false -> {
                     let bucket_count: u64 = next_pow2_seen_buckets(seen_formal.length + seen_formal.length, 64u64, 57u64);
-                    match |dyn|::allocate_zeroed::<SeenPairSlot>(bucket_count) {
-                        |dyn|::CreateOutcome::Failed ->
+                    match |dynamic_buffer|::allocate_zeroed::<SeenPairSlot>(bucket_count) {
+                        |dynamic_buffer|::CreateOutcome::Failed ->
                             drain_type_arg_inference(nodes, child_args, param_symbols, substitutions, work_stack, seen_formal, seen_concrete, 0u64, 1u64),
-                        |dyn|::CreateOutcome::Ok { buffer } -> {
-                            mutable table: |dyn|::DynamicBuffer<SeenPairSlot> = move buffer;
-                            let slots: @mutable [SeenPairSlot] = |dyn|::as_mut_slice::<SeenPairSlot>(@mutable table);
-                            let ok: bool8 = match slots.length == bucket_count && bucket_count > 0u64 {
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer } -> {
+                            mutable table: |dynamic_buffer|::DynamicBuffer<SeenPairSlot> = move buffer;
+                            let slots: @mutable [SeenPairSlot] = |dynamic_buffer|::as_mut_slice::<SeenPairSlot>(@mutable table);
+                            let check_passed: bool8 = match slots.length == bucket_count && bucket_count > 0u64 {
                                 true ->
                                     drain_type_arg_inference_hashed(
                                         nodes,
@@ -796,8 +796,8 @@ public machine infer_declared_type_arguments_with_scratch(
                                         1u64
                                     )
                             };
-                            |dyn|::release::<SeenPairSlot>(move table);
-                            ok
+                            |dynamic_buffer|::release::<SeenPairSlot>(move table);
+                            check_passed
                         }
                     }
                 }
@@ -820,7 +820,7 @@ public machine infer_declared_type_arguments_iterative(
     work_stack: @mutable [TypePairWork]
 ) -> bool8
     requires param_symbols.length == substitutions.length
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let need: u64 = match nodes.length > 64u64 {
         true -> nodes.length,
@@ -843,18 +843,18 @@ public machine infer_declared_type_arguments_iterative(
             )
         },
         false ->
-            match |dyn|::allocate_zeroed::<u32>(need) {
-                |dyn|::CreateOutcome::Failed -> false,
-                |dyn|::CreateOutcome::Ok { buffer as formal_raw } ->
-                    match |dyn|::allocate_zeroed::<u32>(need) {
-                        |dyn|::CreateOutcome::Failed -> {
-                            |dyn|::release::<u32>(move formal_raw);
+            match |dynamic_buffer|::allocate_zeroed::<u32>(need) {
+                |dynamic_buffer|::CreateOutcome::Failed -> false,
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as formal_raw } ->
+                    match |dynamic_buffer|::allocate_zeroed::<u32>(need) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |dynamic_buffer|::release::<u32>(move formal_raw);
                             false
                         },
-                        |dyn|::CreateOutcome::Ok { buffer as concrete_raw } -> {
-                            mutable formal_buf: |dyn|::DynamicBuffer<u32> = move formal_raw;
-                            mutable concrete_buf: |dyn|::DynamicBuffer<u32> = move concrete_raw;
-                            let ok: bool8 = infer_declared_type_arguments_with_scratch(
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as concrete_raw } -> {
+                            mutable formal_buffer: |dynamic_buffer|::DynamicBuffer<u32> = move formal_raw;
+                            mutable concrete_buffer: |dynamic_buffer|::DynamicBuffer<u32> = move concrete_raw;
+                            let check_passed: bool8 = infer_declared_type_arguments_with_scratch(
                                 nodes,
                                 child_args,
                                 param_symbols,
@@ -862,12 +862,12 @@ public machine infer_declared_type_arguments_iterative(
                                 concrete_root,
                                 substitutions,
                                 work_stack,
-                                |dyn|::as_mut_slice::<u32>(@mutable formal_buf),
-                                |dyn|::as_mut_slice::<u32>(@mutable concrete_buf)
+                                |dynamic_buffer|::as_mut_slice::<u32>(@mutable formal_buffer),
+                                |dynamic_buffer|::as_mut_slice::<u32>(@mutable concrete_buffer)
                             );
-                            |dyn|::release::<u32>(move concrete_buf);
-                            |dyn|::release::<u32>(move formal_buf);
-                            ok
+                            |dynamic_buffer|::release::<u32>(move concrete_buffer);
+                            |dynamic_buffer|::release::<u32>(move formal_buffer);
+                            check_passed
                         }
                     }
             }

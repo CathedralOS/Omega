@@ -148,13 +148,13 @@ public machine slice_cursor_finish(
 machine read_u8_slice(
     bytes: @[u8],
     position: @mutable u64,
-    out: @mutable u8
+    output: @mutable u8
 ) -> u8 {
     let outcome: u8 = match $position >= bytes.length {
         true -> REC_UNEXPECTED_END,
         false -> {
             let pointer: u64 = $position;
-            $out = bytes[pointer];
+            $output = bytes[pointer];
             $position = pointer + 1u64;
             REC_OK
         }
@@ -165,26 +165,26 @@ machine read_u8_slice(
 machine read_u16_le_slice(
     bytes: @[u8],
     position: @mutable u64,
-    out: @mutable u16
+    output: @mutable u16
 ) -> u8 {
-    let saved_pos: u64 = $position;
+    let saved_position: u64 = $position;
     mutable b0: u8 = 0u8;
     mutable b1: u8 = 0u8;
-    let s0: u8 = read_u8_slice(bytes, position, @mutable b0);
-    let outcome: u8 = match s0 != REC_OK {
+    let read_u8_slice_status: u8 = read_u8_slice(bytes, position, @mutable b0);
+    let outcome: u8 = match read_u8_slice_status != REC_OK {
         true -> {
-            $position = saved_pos;
-            s0
+            $position = saved_position;
+            read_u8_slice_status
         },
         false -> {
-            let s1: u8 = read_u8_slice(bytes, position, @mutable b1);
-            match s1 != REC_OK {
+            let read_u8_slice_status_2: u8 = read_u8_slice(bytes, position, @mutable b1);
+            match read_u8_slice_status_2 != REC_OK {
                 true -> {
-                    $position = saved_pos;
-                    s1
+                    $position = saved_position;
+                    read_u8_slice_status_2
                 },
                 false -> {
-                    $out = (b0 as u16) | (((b1 as u16) & 0xffu16) << 8u16);
+                    $output = (b0 as u16) | (((b1 as u16) & 0xffu16) << 8u16);
                     REC_OK
                 }
             }
@@ -196,26 +196,26 @@ machine read_u16_le_slice(
 machine read_u32_le_slice(
     bytes: @[u8],
     position: @mutable u64,
-    out: @mutable u32
+    output: @mutable u32
 ) -> u8 {
-    let saved_pos: u64 = $position;
+    let saved_position: u64 = $position;
     mutable lo: u16 = 0u16;
     mutable hi: u16 = 0u16;
-    let s0: u8 = read_u16_le_slice(bytes, position, @mutable lo);
-    let outcome: u8 = match s0 != REC_OK {
+    let read_u16_le_slice_status: u8 = read_u16_le_slice(bytes, position, @mutable lo);
+    let outcome: u8 = match read_u16_le_slice_status != REC_OK {
         true -> {
-            $position = saved_pos;
-            s0
+            $position = saved_position;
+            read_u16_le_slice_status
         },
         false -> {
-            let s1: u8 = read_u16_le_slice(bytes, position, @mutable hi);
-            match s1 != REC_OK {
+            let read_u16_le_slice_status_2: u8 = read_u16_le_slice(bytes, position, @mutable hi);
+            match read_u16_le_slice_status_2 != REC_OK {
                 true -> {
-                    $position = saved_pos;
-                    s1
+                    $position = saved_position;
+                    read_u16_le_slice_status_2
                 },
                 false -> {
-                    $out = (lo as u32) | (((hi as u32) & 0xffffu32) << 16u32);
+                    $output = (lo as u32) | (((hi as u32) & 0xffffu32) << 16u32);
                     REC_OK
                 }
             }
@@ -227,26 +227,26 @@ machine read_u32_le_slice(
 machine read_u64_le_slice(
     bytes: @[u8],
     position: @mutable u64,
-    out: @mutable u64
+    output: @mutable u64
 ) -> u8 {
-    let saved_pos: u64 = $position;
+    let saved_position: u64 = $position;
     mutable lo: u32 = 0u32;
     mutable hi: u32 = 0u32;
-    let s0: u8 = read_u32_le_slice(bytes, position, @mutable lo);
-    let outcome: u8 = match s0 != REC_OK {
+    let read_u32_le_slice_status: u8 = read_u32_le_slice(bytes, position, @mutable lo);
+    let outcome: u8 = match read_u32_le_slice_status != REC_OK {
         true -> {
-            $position = saved_pos;
-            s0
+            $position = saved_position;
+            read_u32_le_slice_status
         },
         false -> {
-            let s1: u8 = read_u32_le_slice(bytes, position, @mutable hi);
-            match s1 != REC_OK {
+            let read_u32_le_slice_status_2: u8 = read_u32_le_slice(bytes, position, @mutable hi);
+            match read_u32_le_slice_status_2 != REC_OK {
                 true -> {
-                    $position = saved_pos;
-                    s1
+                    $position = saved_position;
+                    read_u32_le_slice_status_2
                 },
                 false -> {
-                    $out = (lo as u64) | (((hi as u64) & 0xffffffffu64) << 32u64);
+                    $output = (lo as u64) | (((hi as u64) & 0xffffffffu64) << 32u64);
                     REC_OK
                 }
             }
@@ -261,8 +261,8 @@ machine decode_canonical_mask_slice_loop(
     position: @mutable u64,
     remaining: u64,
     limit_tag: u8,
-    has_prev: bool8,
-    prev: u8,
+    has_previous: bool8,
+    previous: u8,
     mask: u16,
     count: u64
 ) -> MaskResult
@@ -273,14 +273,14 @@ machine decode_canonical_mask_slice_loop(
         true -> MaskResult { status: REC_OK, mask: mask, count: count },
         false -> {
             mutable tag: u8 = 0u8;
-            let st: u8 = read_u8_slice(bytes, position, @mutable tag);
-            match st != REC_OK {
-                true -> MaskResult { status: st, mask: 0u16, count: 0u64 },
+            let read_u8_slice_status: u8 = read_u8_slice(bytes, position, @mutable tag);
+            match read_u8_slice_status != REC_OK {
+                true -> MaskResult { status: read_u8_slice_status, mask: 0u16, count: 0u64 },
                 false ->
                     match tag >= limit_tag {
                         true -> MaskResult { status: REC_INVALID_TAG, mask: 0u16, count: 0u64 },
                         false ->
-                            match has_prev && prev >= tag {
+                            match has_previous && previous >= tag {
                                 true -> MaskResult { status: REC_NON_CANONICAL, mask: 0u16, count: 0u64 },
                                 false -> {
                                     let bit: u16 = 1u16 << ((tag & 0xfu8) as u16);
@@ -298,25 +298,25 @@ public machine decode_terminal_disposition_slice(
     bytes: @[u8],
     position: @mutable u64
 ) -> MaskResult {
-    let saved_pos: u64 = $position;
+    let saved_position: u64 = $position;
     mutable count: u64 = 0u64;
-    let st: u8 = read_u64_le_slice(bytes, position, @mutable count);
-    let selected_outcome: MaskResult = match st != REC_OK {
+    let read_u64_le_slice_status: u8 = read_u64_le_slice(bytes, position, @mutable count);
+    let selected_outcome: MaskResult = match read_u64_le_slice_status != REC_OK {
         true -> {
-            $position = saved_pos;
-            MaskResult { status: st, mask: 0u16, count: 0u64 }
+            $position = saved_position;
+            MaskResult { status: read_u64_le_slice_status, mask: 0u16, count: 0u64 }
         },
         false ->
             match count >(AUTH_CLASS_COUNT as u64) {
                 true -> {
-                    $position = saved_pos;
+                    $position = saved_position;
                     MaskResult { status: REC_NON_CANONICAL, mask: 0u16, count: 0u64 }
                 },
                 false -> {
                     let outcome: MaskResult = decode_canonical_mask_slice_loop(bytes, position, count, AUTH_CLASS_COUNT, false, 0u8, 0u16, count);
                     match outcome.status != REC_OK {
                         true -> {
-                            $position = saved_pos;
+                            $position = saved_position;
                             outcome
                         },
                         false -> outcome
@@ -332,25 +332,25 @@ public machine decode_state_set_slice(
     bytes: @[u8],
     position: @mutable u64
 ) -> MaskResult {
-    let saved_pos: u64 = $position;
+    let saved_position: u64 = $position;
     mutable count: u64 = 0u64;
-    let st: u8 = read_u64_le_slice(bytes, position, @mutable count);
-    let selected_outcome: MaskResult = match st != REC_OK {
+    let read_u64_le_slice_status: u8 = read_u64_le_slice(bytes, position, @mutable count);
+    let selected_outcome: MaskResult = match read_u64_le_slice_status != REC_OK {
         true -> {
-            $position = saved_pos;
-            MaskResult { status: st, mask: 0u16, count: 0u64 }
+            $position = saved_position;
+            MaskResult { status: read_u64_le_slice_status, mask: 0u16, count: 0u64 }
         },
         false ->
             match count >(MACHINE_STATE_COUNT as u64) {
                 true -> {
-                    $position = saved_pos;
+                    $position = saved_position;
                     MaskResult { status: REC_NON_CANONICAL, mask: 0u16, count: 0u64 }
                 },
                 false -> {
                     let outcome: MaskResult = decode_canonical_mask_slice_loop(bytes, position, count, MACHINE_STATE_COUNT, false, 0u8, 0u16, count);
                     match outcome.status != REC_OK {
                         true -> {
-                            $position = saved_pos;
+                            $position = saved_position;
                             outcome
                         },
                         false -> outcome
@@ -365,24 +365,24 @@ public machine decode_state_set_slice(
 public machine decode_calling_policy_slice(
     bytes: @[u8],
     position: @mutable u64,
-    out: @mutable u8
+    output: @mutable u8
 ) -> u8 {
-    let saved_pos: u64 = $position;
+    let saved_position: u64 = $position;
     mutable tag: u8 = 0u8;
-    let st: u8 = read_u8_slice(bytes, position, @mutable tag);
-    let outcome: u8 = match st != REC_OK {
+    let read_u8_slice_status: u8 = read_u8_slice(bytes, position, @mutable tag);
+    let outcome: u8 = match read_u8_slice_status != REC_OK {
         true -> {
-            $position = saved_pos;
-            st
+            $position = saved_position;
+            read_u8_slice_status
         },
         false ->
             match tag > POLICY_ALPHA {
                 true -> {
-                    $position = saved_pos;
+                    $position = saved_position;
                     REC_INVALID_TAG
                 },
                 false -> {
-                    $out = tag;
+                    $output = tag;
                     REC_OK
                 }
             }
@@ -395,13 +395,13 @@ public machine decode_register_slice(
     bytes: @[u8],
     position: @mutable u64
 ) -> RegisterValue {
-    let saved_pos: u64 = $position;
+    let saved_position: u64 = $position;
     mutable tag: u8 = 0u8;
-    let st: u8 = read_u8_slice(bytes, position, @mutable tag);
-    let outcome: RegisterValue = match st != REC_OK {
+    let read_u8_slice_status: u8 = read_u8_slice(bytes, position, @mutable tag);
+    let outcome: RegisterValue = match read_u8_slice_status != REC_OK {
         true -> {
-            $position = saved_pos;
-            RegisterValue { status: st, kind: 0u8, index: 0u8 }
+            $position = saved_position;
+            RegisterValue { status: read_u8_slice_status, kind: 0u8, index: 0u8 }
         },
         false ->
             match tag <= 15u8 {
@@ -410,17 +410,17 @@ public machine decode_register_slice(
                     match tag <= REG_ALPHA {
                         true -> {
                             mutable entry_index: u8 = 0u8;
-                            let s1: u8 = read_u8_slice(bytes, position, @mutable entry_index);
-                            match s1 != REC_OK {
+                            let read_u8_slice_status_2: u8 = read_u8_slice(bytes, position, @mutable entry_index);
+                            match read_u8_slice_status_2 != REC_OK {
                                 true -> {
-                                    $position = saved_pos;
-                                    RegisterValue { status: s1, kind: 0u8, index: 0u8 }
+                                    $position = saved_position;
+                                    RegisterValue { status: read_u8_slice_status_2, kind: 0u8, index: 0u8 }
                                 },
                                 false -> RegisterValue { status: REC_OK, kind: tag, index: entry_index }
                             }
                         },
                         false -> {
-                            $position = saved_pos;
+                            $position = saved_position;
                             RegisterValue { status: REC_INVALID_TAG, kind: 0u8, index: 0u8 }
                         }
                     }
@@ -434,14 +434,14 @@ public machine decode_entry_control_slice(
     bytes: @[u8],
     position: @mutable u64
 ) -> EntryControlValue {
-    let saved_pos: u64 = $position;
+    let saved_position: u64 = $position;
     mutable tag: u8 = 0u8;
-    let st: u8 = read_u8_slice(bytes, position, @mutable tag);
-    let outcome: EntryControlValue = match st != REC_OK {
+    let read_u8_slice_status: u8 = read_u8_slice(bytes, position, @mutable tag);
+    let outcome: EntryControlValue = match read_u8_slice_status != REC_OK {
         true -> {
-            $position = saved_pos;
+            $position = saved_position;
             EntryControlValue {
-                status: st,
+                status: read_u8_slice_status,
                 kind: 0u8,
                 reg_kind: 0u8,
                 reg_index: 0u8,
@@ -461,7 +461,7 @@ public machine decode_entry_control_slice(
                     let register: RegisterValue = decode_register_slice(bytes, position);
                     match register.status != REC_OK {
                         true -> {
-                            $position = saved_pos;
+                            $position = saved_position;
                             EntryControlValue {
                                 status: register.status,
                                 kind: 0u8,
@@ -472,12 +472,12 @@ public machine decode_entry_control_slice(
                         },
                         false -> {
                             mutable imm: u16 = 0u16;
-                            let s1: u8 = read_u16_le_slice(bytes, position, @mutable imm);
-                            match s1 != REC_OK {
+                            let read_u16_le_slice_status: u8 = read_u16_le_slice(bytes, position, @mutable imm);
+                            match read_u16_le_slice_status != REC_OK {
                                 true -> {
-                                    $position = saved_pos;
+                                    $position = saved_position;
                                     EntryControlValue {
-                                        status: s1,
+                                        status: read_u16_le_slice_status,
                                         kind: 0u8,
                                         reg_kind: 0u8,
                                         reg_index: 0u8,
@@ -504,7 +504,7 @@ public machine decode_entry_control_slice(
                         immediate: 0u16
                     },
                 _ -> {
-                    $position = saved_pos;
+                    $position = saved_position;
                     EntryControlValue {
                         status: REC_INVALID_TAG,
                         kind: 0u8,
@@ -541,18 +541,18 @@ public machine decode_state_plan_slice(
     bytes: @[u8],
     position: @mutable u64
 ) -> StatePlanValue {
-    let saved_pos: u64 = $position;
+    let saved_position: u64 = $position;
     mutable regime: u8 = 0u8;
-    let s0: u8 = read_u8_slice(bytes, position, @mutable regime);
-    let outcome: StatePlanValue = match s0 != REC_OK {
+    let read_u8_slice_status: u8 = read_u8_slice(bytes, position, @mutable regime);
+    let outcome: StatePlanValue = match read_u8_slice_status != REC_OK {
         true -> {
-            $position = saved_pos;
-            empty_state_plan_error(s0)
+            $position = saved_position;
+            empty_state_plan_error(read_u8_slice_status)
         },
         false ->
             match regime > REGIME_ALPHA {
                 true -> {
-                    $position = saved_pos;
+                    $position = saved_position;
                     empty_state_plan_error(REC_INVALID_TAG)
                 },
                 false -> {
@@ -563,27 +563,27 @@ public machine decode_state_plan_slice(
                     };
                     match s_el != REC_OK {
                         true -> {
-                            $position = saved_pos;
+                            $position = saved_position;
                             empty_state_plan_error(s_el)
                         },
                         false -> {
-                            let m0: MaskResult = decode_state_set_slice(bytes, position);
-                            let m1: MaskResult = match m0.status == REC_OK {
+                            let mask_result: MaskResult = decode_state_set_slice(bytes, position);
+                            let mask_result_2: MaskResult = match mask_result.status == REC_OK {
                                 true -> decode_state_set_slice(bytes, position),
-                                false -> m0
+                                false -> mask_result
                             };
-                            let m2: MaskResult = match m1.status == REC_OK {
+                            let mask_result_3: MaskResult = match mask_result_2.status == REC_OK {
                                 true -> decode_state_set_slice(bytes, position),
-                                false -> m1
+                                false -> mask_result_2
                             };
-                            let m3: MaskResult = match m2.status == REC_OK {
+                            let mask_result_4: MaskResult = match mask_result_3.status == REC_OK {
                                 true -> decode_state_set_slice(bytes, position),
-                                false -> m2
+                                false -> mask_result_3
                             };
-                            match m3.status != REC_OK {
+                            match mask_result_4.status != REC_OK {
                                 true -> {
-                                    $position = saved_pos;
-                                    empty_state_plan_error(m3.status)
+                                    $position = saved_position;
+                                    empty_state_plan_error(mask_result_4.status)
                                 },
                                 false -> {
                                     mutable sk: u8 = 0u8;
@@ -621,7 +621,7 @@ public machine decode_state_plan_slice(
                                     };
                                     match s_dp != REC_OK {
                                         true -> {
-                                            $position = saved_pos;
+                                            $position = saved_position;
                                             empty_state_plan_error(s_dp)
                                         },
                                         false ->
@@ -629,10 +629,10 @@ public machine decode_state_plan_slice(
                                                 status: REC_OK,
                                                 regime_kind: regime,
                                                 exception_level: element,
-                                                interrupted_mask: m0.mask,
-                                                saved_mask: m1.mask,
-                                                restored_mask: m2.mask,
-                                                transitive_mask: m3.mask,
+                                                interrupted_mask: mask_result.mask,
+                                                saved_mask: mask_result_2.mask,
+                                                restored_mask: mask_result_3.mask,
+                                                transitive_mask: mask_result_4.mask,
                                                 stack_kind: sk,
                                                 stack_class: s_cls,
                                                 preemption_kind: pk,
@@ -667,18 +667,18 @@ public machine decode_value_shape_slice(
     bytes: @[u8],
     position: @mutable u64
 ) -> ValueShapeValue {
-    let saved_pos: u64 = $position;
+    let saved_position: u64 = $position;
     mutable cls: u8 = 0u8;
-    let s0: u8 = read_u8_slice(bytes, position, @mutable cls);
-    let outcome: ValueShapeValue = match s0 != REC_OK {
+    let read_u8_slice_status: u8 = read_u8_slice(bytes, position, @mutable cls);
+    let outcome: ValueShapeValue = match read_u8_slice_status != REC_OK {
         true -> {
-            $position = saved_pos;
-            empty_value_shape_error(s0)
+            $position = saved_position;
+            empty_value_shape_error(read_u8_slice_status)
         },
         false ->
             match cls > VAL_CLASS_INTEGER_AGGREGATE {
                 true -> {
-                    $position = saved_pos;
+                    $position = saved_position;
                     empty_value_shape_error(REC_INVALID_TAG)
                 },
                 false -> {
@@ -708,18 +708,18 @@ public machine decode_value_shape_slice(
                     };
                     mutable bs: u32 = 0u32;
                     mutable al: u16 = 0u16;
-                    let s1: u8 = match s_aux == REC_OK {
+                    let read_u32_le_slice_status: u8 = match s_aux == REC_OK {
                         true -> read_u32_le_slice(bytes, position, @mutable bs),
                         false -> s_aux
                     };
-                    let s2: u8 = match s1 == REC_OK {
+                    let read_u16_le_slice_status: u8 = match read_u32_le_slice_status == REC_OK {
                         true -> read_u16_le_slice(bytes, position, @mutable al),
-                        false -> s1
+                        false -> read_u32_le_slice_status
                     };
-                    match s2 != REC_OK {
+                    match read_u16_le_slice_status != REC_OK {
                         true -> {
-                            $position = saved_pos;
-                            empty_value_shape_error(s2)
+                            $position = saved_position;
+                            empty_value_shape_error(read_u16_le_slice_status)
                         },
                         false -> ValueShapeValue {
                                 status: REC_OK,
@@ -741,13 +741,13 @@ public machine decode_intrinsic_tag_op_slice(
     bytes: @[u8],
     position: @mutable u64
 ) -> IntrinsicTagResult {
-    let saved_pos: u64 = $position;
+    let saved_position: u64 = $position;
     mutable tag: u8 = 0u8;
-    let s0: u8 = read_u8_slice(bytes, position, @mutable tag);
-    let outcome: IntrinsicTagResult = match s0 != REC_OK {
+    let read_u8_slice_status: u8 = read_u8_slice(bytes, position, @mutable tag);
+    let outcome: IntrinsicTagResult = match read_u8_slice_status != REC_OK {
         true -> {
-            $position = saved_pos;
-            IntrinsicTagResult { status: s0, tag: 0u8, op: 0u8, aux: 0u8 }
+            $position = saved_position;
+            IntrinsicTagResult { status: read_u8_slice_status, tag: 0u8, op: 0u8, aux: 0u8 }
         },
         false ->
             match tag {
@@ -757,7 +757,7 @@ public machine decode_intrinsic_tag_op_slice(
                     let s1: u8 = read_u16_le_slice(bytes, position, @mutable ord);
                     match s1 != REC_OK {
                         true -> {
-                            $position = saved_pos;
+                            $position = saved_position;
                             IntrinsicTagResult { status: s1, tag: 0u8, op: 0u8, aux: 0u8 }
                         },
                         false -> IntrinsicTagResult {
@@ -782,7 +782,7 @@ public machine decode_intrinsic_tag_op_slice(
                     };
                     match st != REC_OK {
                         true -> {
-                            $position = saved_pos;
+                            $position = saved_position;
                             IntrinsicTagResult { status: st, tag: 0u8, op: 0u8, aux: 0u8 }
                         },
                         false -> IntrinsicTagResult { status: REC_OK, tag: tag, op: fmt, aux: 0u8 }
@@ -790,32 +790,32 @@ public machine decode_intrinsic_tag_op_slice(
                 },
                 2u8 -> {
                     // NamedFloatConversion { source: 0..=13, target: 0..=13, domain: 0..=3 }
-                    mutable src_ty: u8 = 0u8;
-                    mutable dst_ty: u8 = 0u8;
+                    mutable source_type: u8 = 0u8;
+                    mutable destination_type: u8 = 0u8;
                     mutable domain: u8 = 0u8;
-                    let s1: u8 = read_u8_slice(bytes, position, @mutable src_ty);
+                    let s1: u8 = read_u8_slice(bytes, position, @mutable source_type);
                     let s2: u8 = match s1 == REC_OK {
-                        true -> read_u8_slice(bytes, position, @mutable dst_ty),
+                        true -> read_u8_slice(bytes, position, @mutable destination_type),
                         false -> s1
                     };
-                    let s3: u8 = match s2 == REC_OK {
+                    let read_u8_slice_status_2: u8 = match s2 == REC_OK {
                         true -> read_u8_slice(bytes, position, @mutable domain),
                         false -> s2
                     };
-                    let st: u8 = match s3 != REC_OK {
-                        true -> s3,
+                    let st: u8 = match read_u8_slice_status_2 != REC_OK {
+                        true -> read_u8_slice_status_2,
                         false ->
-                            match src_ty >= 14u8 || dst_ty >= 14u8 || domain > 3u8 {
+                            match source_type >= 14u8 || destination_type >= 14u8 || domain > 3u8 {
                                 true -> REC_INVALID_TAG,
                                 false -> REC_OK
                             }
                     };
                     match st != REC_OK {
                         true -> {
-                            $position = saved_pos;
+                            $position = saved_position;
                             IntrinsicTagResult { status: st, tag: 0u8, op: 0u8, aux: 0u8 }
                         },
-                        false -> IntrinsicTagResult { status: REC_OK, tag: tag, op: domain, aux: dst_ty }
+                        false -> IntrinsicTagResult { status: REC_OK, tag: tag, op: domain, aux: destination_type }
                     }
                 },
                 3u8 -> {
@@ -837,7 +837,7 @@ public machine decode_intrinsic_tag_op_slice(
                     };
                     match st != REC_OK {
                         true -> {
-                            $position = saved_pos;
+                            $position = saved_position;
                             IntrinsicTagResult { status: st, tag: 0u8, op: 0u8, aux: 0u8 }
                         },
                         false -> IntrinsicTagResult { status: REC_OK, tag: tag, op: operation, aux: fmt }
@@ -857,7 +857,7 @@ public machine decode_intrinsic_tag_op_slice(
                     };
                     match st != REC_OK {
                         true -> {
-                            $position = saved_pos;
+                            $position = saved_position;
                             IntrinsicTagResult { status: st, tag: 0u8, op: 0u8, aux: 0u8 }
                         },
                         false -> IntrinsicTagResult { status: REC_OK, tag: tag, op: code, aux: 0u8 }
@@ -877,7 +877,7 @@ public machine decode_intrinsic_tag_op_slice(
                     };
                     match st != REC_OK {
                         true -> {
-                            $position = saved_pos;
+                            $position = saved_position;
                             IntrinsicTagResult { status: st, tag: 0u8, op: 0u8, aux: 0u8 }
                         },
                         false -> IntrinsicTagResult { status: REC_OK, tag: tag, op: code, aux: 0u8 }
@@ -897,7 +897,7 @@ public machine decode_intrinsic_tag_op_slice(
                     };
                     match st != REC_OK {
                         true -> {
-                            $position = saved_pos;
+                            $position = saved_position;
                             IntrinsicTagResult { status: st, tag: 0u8, op: 0u8, aux: 0u8 }
                         },
                         false -> IntrinsicTagResult { status: REC_OK, tag: tag, op: code, aux: 0u8 }
@@ -917,7 +917,7 @@ public machine decode_intrinsic_tag_op_slice(
                     };
                     match st != REC_OK {
                         true -> {
-                            $position = saved_pos;
+                            $position = saved_position;
                             IntrinsicTagResult { status: st, tag: 0u8, op: 0u8, aux: 0u8 }
                         },
                         false -> IntrinsicTagResult { status: REC_OK, tag: tag, op: op_entry, aux: 0u8 }
@@ -937,7 +937,7 @@ public machine decode_intrinsic_tag_op_slice(
                     };
                     match st != REC_OK {
                         true -> {
-                            $position = saved_pos;
+                            $position = saved_position;
                             IntrinsicTagResult { status: st, tag: 0u8, op: 0u8, aux: 0u8 }
                         },
                         false -> IntrinsicTagResult { status: REC_OK, tag: tag, op: current_operation, aux: 0u8 }
@@ -962,7 +962,7 @@ public machine decode_intrinsic_tag_op_slice(
                     };
                     match st != REC_OK {
                         true -> {
-                            $position = saved_pos;
+                            $position = saved_position;
                             IntrinsicTagResult { status: st, tag: 0u8, op: 0u8, aux: 0u8 }
                         },
                         false -> IntrinsicTagResult { status: REC_OK, tag: tag, op: instruction_op, aux: num_tag }
@@ -973,7 +973,7 @@ public machine decode_intrinsic_tag_op_slice(
                             || tag == INTR_TASK_REGISTER_ACTIVATE || tag == INTR_TASK_REGISTER_READ || tag == INTR_EMPTY_RUN_RELEASE {
                         true -> IntrinsicTagResult { status: REC_OK, tag: tag, op: 0u8, aux: 0u8 },
                         false -> {
-                            $position = saved_pos;
+                            $position = saved_position;
                             IntrinsicTagResult { status: REC_INVALID_TAG, tag: 0u8, op: 0u8, aux: 0u8 }
                         }
                     }

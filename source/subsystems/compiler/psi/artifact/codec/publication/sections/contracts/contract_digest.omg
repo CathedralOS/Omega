@@ -11,10 +11,10 @@ use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
 use {psi_wire_storage_operations}/storage_operations.omg as storage_ops;
 use {psi_wire_block_wire}/block_wire.omg as bwire;
 use {psi_wire_atomic_operations}/atomic_operations.omg as atomic_wire;
-use {psi_artifact_wire}/codecs/structural/structural_operation_encode.omg as sop_enc;
+use {psi_artifact_wire}/codecs/structural/structural_operation_encode.omg;
 use publication/canonical_publish.omg as canon;
 use publication/identities/identity_table.omg;
-use publication/machines/encoding/extended_operation_encoding.omg as ext_enc;
+use publication/machines/encoding/extended_operation_encoding.omg;
 use publication/machines/encoding/packed_and_descriptor_encoding.omg as packed_enc;
 use publication/machines/graph/machine_graph.omg;
 use publication/sections/tables/publication_lists.omg;
@@ -73,20 +73,23 @@ machine publish_empty_frame(
     ) -> bool8 {
         let tag: u8 = operation.op_tag;
         let outcome: bool8 = match {
-            tag == |sop_enc|::OP_TRAPPING_INTEGER || tag == |sop_enc|::OP_BOUNDARY_CALL || tag == |sop_enc|::OP_ESTABLISH_BYTE_SEQUENCE_LITERAL -> true,
+            tag == |structural_operation_encode|::OP_TRAPPING_INTEGER || tag == |structural_operation_encode|::OP_BOUNDARY_CALL || tag == |structural_operation_encode|::OP_ESTABLISH_BYTE_SEQUENCE_LITERAL ->
+                true,
             // The descriptor analysis cannot derive a precise frame for
             // IEEE operations. Omit the claim in both the digest and wire.
-            tag == |sop_enc|::OP_IEEE_FLOAT_CONSTANT || tag == |sop_enc|::OP_IEEE_FLOAT_COMPARE || tag == |sop_enc|::OP_FLOAT_RESULT_POLICY -> true,
-            tag == |sop_enc|::OP_ELEMENT_VIEW_WRITE || tag == |sop_enc|::OP_BYTE_SEQUENCE_WRITE || tag == |bwire|::OP_BYTE_VIEW_FIELD_STORE_PLAIN || tag == |bwire|::OP_BYTE_VIEW_FIELD_STORE_PREDICATE ->
+            tag == |structural_operation_encode|::OP_IEEE_FLOAT_CONSTANT || tag == |structural_operation_encode|::OP_IEEE_FLOAT_COMPARE || tag == |structural_operation_encode|::OP_FLOAT_RESULT_POLICY ->
+                true,
+            tag == |structural_operation_encode|::OP_ELEMENT_VIEW_WRITE || tag == |structural_operation_encode|::OP_BYTE_SEQUENCE_WRITE || tag == |bwire|::OP_BYTE_VIEW_FIELD_STORE_PLAIN || tag == |bwire|::OP_BYTE_VIEW_FIELD_STORE_PREDICATE ->
                 true,
             // Atomic accesses/fences (93, 119, 131) and mutating descriptor/FX-state
             // operations (133 Store, 134, 136, 154 Save) cannot claim an empty write frame.
-            tag == |atomic_wire|::OP_ATOMIC_ACCESS || tag == |atomic_wire|::OP_ATOMIC_ACCESS_RESTRICTED || tag == |ext_enc|::OP_ATOMIC_FENCE -> true,
+            tag == |atomic_wire|::OP_ATOMIC_ACCESS || tag == |atomic_wire|::OP_ATOMIC_ACCESS_RESTRICTED || tag == |extended_operation_encoding|::OP_ATOMIC_FENCE ->
+                true,
             tag == |packed_enc|::OP_ACTIVATE_TASK_REGISTER || tag == |packed_enc|::OP_RELOAD_SEGMENT_DESCRIPTORS -> true,
             (tag == |packed_enc|::OP_GLOBAL_DESCRIPTOR_TABLE && operation.sub_tag == |packed_enc|::GDT_OP_STORE) || (tag == |packed_enc|::OP_FX_STATE && operation.sub_tag == |packed_enc|::FX_STATE_SAVE) ->
                 true,
             |machine_graph|::is_struct_direct_call_tag(tag) -> true,
-            tag == |storage_ops|::OP_STORE_STRUCTURAL_FIELD_VACANT || tag == |storage_ops|::OP_STORE_STRUCTURAL_FIELD_REPLACE || tag == |storage_ops|::OP_STORE_STRUCTURAL_FIELD_STREAMING || tag == |sop_enc|::OP_STRUCTURAL_SCALAR_FIELD_STORE || tag == |sop_enc|::OP_STRUCTURAL_SCALAR_FIELD_STORE_RANGED || tag == |sop_enc|::OP_WRITE_ONLY_PRIMITIVE_STORE || tag == |sop_enc|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED || tag == |sop_enc|::OP_WRITE_ONLY_PRIMITIVE_STORE_RESTRICTED ->
+            tag == |storage_ops|::OP_STORE_STRUCTURAL_FIELD_VACANT || tag == |storage_ops|::OP_STORE_STRUCTURAL_FIELD_REPLACE || tag == |storage_ops|::OP_STORE_STRUCTURAL_FIELD_STREAMING || tag == |structural_operation_encode|::OP_STRUCTURAL_SCALAR_FIELD_STORE || tag == |structural_operation_encode|::OP_STRUCTURAL_SCALAR_FIELD_STORE_RANGED || tag == |structural_operation_encode|::OP_WRITE_ONLY_PRIMITIVE_STORE || tag == |structural_operation_encode|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED || tag == |structural_operation_encode|::OP_WRITE_ONLY_PRIMITIVE_STORE_RESTRICTED ->
                 writable(parameters, operation.id_a, 0),
             _ -> false
         };
@@ -104,8 +107,8 @@ machine publish_empty_frame(
         let outcome: bool8 = match index < parameters.length {
             false -> false,
             true -> {
-                let param: |canon|::PublishedStructuralParam = parameters[index];
-                match (destination == 0 || param.place_id == destination) && (param.access == |decl_tags|::ACCESS_MUTABLE_BORROW || param.access == |decl_tags|::ACCESS_WRITE_ONLY_BORROW) {
+                let parameter: |canon|::PublishedStructuralParam = parameters[index];
+                match (destination == 0 || parameter.place_id == destination) && (parameter.access == |decl_tags|::ACCESS_MUTABLE_BORROW || parameter.access == |decl_tags|::ACCESS_WRITE_ONLY_BORROW) {
                     true -> true,
                     false -> writable(parameters, destination, index + 1)
                 }
@@ -197,7 +200,7 @@ machine operand(
 }
 
 machine commit_clauses(
-    enc: @mutable |digest|::DomainDigestEncoder,
+    domain_digest_encoder: @mutable |digest|::DomainDigestEncoder,
     props: @[|evidence|::ScalarContractProp],
     first: u64,
     count: u64
@@ -223,7 +226,7 @@ machine commit_clauses(
             };
             match (prop.relation_tag == |evidence|::SCALAR_PROP_MATH_LESS_OR_EQUAL && prop.left_literal > 0i128 && prop.left_literal <= (18446744073709551615u64 as i128)
                     && prop.right_literal >= 0i128 && prop.right_literal <= (18446744073709551615u64 as i128) && |comparison|::hash_embedded_sum_for_commitment(
-                    enc,
+                    domain_digest_encoder,
                     prop.carrier.width,
                     prop.carrier.signed,
                     prop.left_value_id,
@@ -231,9 +234,9 @@ machine commit_clauses(
                     prop.left_literal as u64,
                     prop.right_literal as u64
                 )) || ((prop.relation_tag == |evidence|::SCALAR_PROP_EQUAL || prop.relation_tag == |evidence|::SCALAR_PROP_LESS_THAN || prop.relation_tag == |evidence|::SCALAR_PROP_LESS_OR_EQUAL)
-                    && |comparison|::hash_proposition_for_commitment(enc, clause)) {
+                    && |comparison|::hash_proposition_for_commitment(domain_digest_encoder, clause)) {
                 false -> false,
-                true -> commit_clauses(enc, props, first + 1, count - 1)
+                true -> commit_clauses(domain_digest_encoder, props, first + 1, count - 1)
             }
         }
     };
@@ -474,12 +477,12 @@ machine scalar_contract_digest(
                                 && sp_first <= |canon|::CANONICAL_MAX_STRUCTURAL_PARAMS && struct_off < |canon|::CANONICAL_MAX_STRUCTURAL_PARAMS - sp_first {
                             false -> false,
                             true -> {
-                                let sp: |canon|::PublishedStructuralParam = input.structural_params[sp_first + struct_off];
-                                let tslot: u64 = |machine_graph|::find_structural_type_slot_top(input, sp.structural_type, 0u64);
+                                let published_structural_parameter: |canon|::PublishedStructuralParam = input.structural_params[sp_first + struct_off];
+                                let tslot: u64 = |machine_graph|::find_structural_type_slot_top(input, published_structural_parameter.structural_type, 0u64);
                                 match tslot < input.structural_type_count && tslot < |canon|::CANONICAL_MAX_STRUCTURAL_TYPES {
                                     false -> false,
                                     true -> {
-                                        |digest|::dde_bool(enc, sp.is_mutable);
+                                        |digest|::dde_bool(enc, published_structural_parameter.is_mutable);
                                         |digest|::dde_bool(enc, false);
                                         |digest|::dde_u64(enc, 0);
                                         match commit_identity(scratch, scratch.structural_type_id_idx[tslot], enc) {
@@ -513,14 +516,14 @@ machine scalar_contract_digest(
 machine commit_identity(
     scratch: @|canon|::CanonicalPublishScratch,
     id: u32,
-    enc: @mutable |digest|::DomainDigestEncoder
+    domain_digest_encoder: @mutable |digest|::DomainDigestEncoder
 ) -> bool8 {
     let slot: |prefix|::IdentitySlot = |publication_lists|::identity_slot(scratch, id);
     let outcome: bool8 = match slot.start < slot.end && slot.end <= |canon|::CANONICAL_MAX_ID_TEXT {
         true -> {
             // Rust Hash for str terminates UTF-8 with 0xff.
-            |digest|::dde_raw(enc, @scratch.identity_text[slot.start..slot.end]);
-            |digest|::dde_byte(enc, 255);
+            |digest|::dde_raw(domain_digest_encoder, @scratch.identity_text[slot.start..slot.end]);
+            |digest|::dde_byte(domain_digest_encoder, 255);
             true
         },
         false -> false

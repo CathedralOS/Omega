@@ -196,21 +196,21 @@ machine fail_admission(
 }
 
 machine scalar_params_equal_loop(
-    decl_params: @[WordScalarSpec],
-    expected_params: @[WordScalarSpec],
+    declaration_parameters: @[WordScalarSpec],
+    expected_parameters: @[WordScalarSpec],
     index: u64
 ) -> bool8
-    requires decl_params.length == expected_params.length
-    requires index <= decl_params.length
-    terminates by decl_params.length - index
+    requires declaration_parameters.length == expected_parameters.length
+    requires index <= declaration_parameters.length
+    terminates by declaration_parameters.length - index
     reaches none
 {
-    let outcome: bool8 = match index < decl_params.length {
+    let outcome: bool8 = match index < declaration_parameters.length {
         false -> true,
         true ->
-            match word_scalars_equal(decl_params[index], expected_params[index]) {
+            match word_scalars_equal(declaration_parameters[index], expected_parameters[index]) {
                 false -> false,
-                true -> scalar_params_equal_loop(decl_params, expected_params, index + 1u64)
+                true -> scalar_params_equal_loop(declaration_parameters, expected_parameters, index + 1u64)
             }
     };
     outcome
@@ -249,10 +249,10 @@ machine validate_record_fields_loop(
 
 machine validate_native_parameters_loop(
     native_parameters: @[NativeParamEntry],
-    app_param_roots: @[u16],
+    app_parameter_roots: @[u16],
     ordinal: u64
 ) -> bool8
-    requires native_parameters.length == app_param_roots.length
+    requires native_parameters.length == app_parameter_roots.length
     requires ordinal <= native_parameters.length
     terminates by native_parameters.length - ordinal
     reaches none
@@ -263,13 +263,13 @@ machine validate_native_parameters_loop(
             match ordinal <= 4294967295u64 {
                 false -> false,
                 true -> {
-                    let param: NativeParamEntry = native_parameters[ordinal];
+                    let parameter: NativeParamEntry = native_parameters[ordinal];
                     let ord32: u32 = ordinal as u32;
-                    let ok: bool8 = param.native_ordinal == ord32 && param.origin_is_semantic_formal && param.formal_ordinal == ord32 && param.shape_is_semantic
-                        && param.semantic_shape_root == app_param_roots[ordinal];
+                    let ok: bool8 = parameter.native_ordinal == ord32 && parameter.origin_is_semantic_formal && parameter.formal_ordinal == ord32
+                        && parameter.shape_is_semantic && parameter.semantic_shape_root == app_parameter_roots[ordinal];
                     match ok {
                         false -> false,
-                        true -> validate_native_parameters_loop(native_parameters, app_param_roots, ordinal + 1u64)
+                        true -> validate_native_parameters_loop(native_parameters, app_parameter_roots, ordinal + 1u64)
                     }
                 }
             }
@@ -279,30 +279,30 @@ machine validate_native_parameters_loop(
 
 machine validate_input_shapes_loop(
     graph_shapes: @[ValueGraphShape],
-    app_param_roots: @[u16],
-    expected_scalar_params: @[WordScalarSpec],
+    app_parameter_roots: @[u16],
+    expected_scalar_parameters: @[WordScalarSpec],
     index: u64
 ) -> u8
-    requires app_param_roots.length == expected_scalar_params.length
-    requires index <= app_param_roots.length
-    terminates by app_param_roots.length - index
+    requires app_parameter_roots.length == expected_scalar_parameters.length
+    requires index <= app_parameter_roots.length
+    terminates by app_parameter_roots.length - index
     reaches none
 {
-    let outcome: u8 = match index < app_param_roots.length {
+    let outcome: u8 = match index < app_parameter_roots.length {
         false -> SCALAR_REC_STATUS_OK,
         true -> {
-            let root: u64 = app_param_roots[index] as u64;
+            let root: u64 = app_parameter_roots[index] as u64;
             match root < graph_shapes.length {
                 false -> SCALAR_REC_ERR_INPUT_SHAPE_ABSENT,
                 true -> {
-                    let expected_class: u8 = c_word_class(expected_scalar_params[index]);
+                    let expected_class: u8 = c_word_class(expected_scalar_parameters[index]);
                     match expected_class == WORD_CLASS_INVALID {
                         true -> SCALAR_REC_ERR_INVALID_WORD_SCALAR,
                         false -> {
                             let shape: ValueGraphShape = graph_shapes[root];
                             match shape.value_class != expected_class || shape.byte_size != 8u16 || shape.alignment != 8u16 {
                                 true -> SCALAR_REC_ERR_INPUT_GEOMETRY,
-                                false -> validate_input_shapes_loop(graph_shapes, app_param_roots, expected_scalar_params, index + 1u64)
+                                false -> validate_input_shapes_loop(graph_shapes, app_parameter_roots, expected_scalar_parameters, index + 1u64)
                             }
                         }
                     }
@@ -357,10 +357,10 @@ machine validate_native_field_leaves_loop(
 
 machine copy_field_ids_loop(
     fields: @[RecordFieldDecl],
-    out_field_ids: @mutable [u64],
+    output_field_ids: @mutable [u64],
     index: u64
 )
-    requires fields.length <= out_field_ids.length
+    requires fields.length <= output_field_ids.length
     requires index <= fields.length
     terminates by fields.length - index
     reaches none
@@ -368,28 +368,28 @@ machine copy_field_ids_loop(
     match index < fields.length {
         false -> {},
         true -> {
-            out_field_ids[index] = fields[index].field_id;
-            copy_field_ids_loop(fields, out_field_ids, index + 1u64)
+            output_field_ids[index] = fields[index].field_id;
+            copy_field_ids_loop(fields, output_field_ids, index + 1u64)
         }
     };
 }
 
 machine check_scalar_record_signature_and_fields(
     input: ScalarRecordAdmissionInput,
-    decl_scalar_params: @[WordScalarSpec],
-    expected_scalar_params: @[WordScalarSpec],
+    declaration_scalar_parameters: @[WordScalarSpec],
+    expected_scalar_parameters: @[WordScalarSpec],
     record_fields: @[RecordFieldDecl],
     expected_field_types: @[WordScalarSpec]
 ) -> u8
     reaches none
 {
-    let params_match: bool8 = decl_scalar_params.length == expected_scalar_params.length && scalar_params_equal_loop(
-        decl_scalar_params,
-        expected_scalar_params,
+    let parameters_match: bool8 = declaration_scalar_parameters.length == expected_scalar_parameters.length && scalar_params_equal_loop(
+        declaration_scalar_parameters,
+        expected_scalar_parameters,
         0u64
     );
     let mult_ok: bool8 = input.result_multiplicity == MULTIPLICITY_UNRESTRICTED || input.result_multiplicity == MULTIPLICITY_AFFINE;
-    let sig_ok: bool8 = params_match && input.decl_structural_parameter_count == 0u64 && input.parameter_order_all_scalar_matching_count && mult_ok
+    let sig_ok: bool8 = parameters_match && input.decl_structural_parameter_count == 0u64 && input.parameter_order_all_scalar_matching_count && mult_ok
         && input.result_qualification_count == 0u64 && input.result_projected_qualification_count == 0u64;
     let forbidden_storage: bool8 = input.record_storage_kind == RECORD_STORAGE_ACCESS_VIEW || input.record_storage_kind == RECORD_STORAGE_ACCESSOR;
     let fields_ok: bool8 = !input.result_has_quotient_carrier && !forbidden_storage && record_fields.length == expected_field_types.length && validate_record_fields_loop(
@@ -414,22 +414,22 @@ machine check_scalar_record_signature_and_fields(
 
 machine check_scalar_record_application_and_inputs(
     input: ScalarRecordAdmissionInput,
-    expected_scalar_params: @[WordScalarSpec],
-    app_param_roots: @[u16],
+    expected_scalar_parameters: @[WordScalarSpec],
+    app_parameter_roots: @[u16],
     native_parameters: @[NativeParamEntry],
     graph_shapes: @[ValueGraphShape]
 ) -> u8
     reaches none
 {
-    let app_ok: bool8 = app_param_roots.length == expected_scalar_params.length && input.application_plan_matches_binding && input.application_commitment_nonzero
+    let app_ok: bool8 = app_parameter_roots.length == expected_scalar_parameters.length && input.application_plan_matches_binding && input.application_commitment_nonzero
         && input.binding_has_locator && input.application_target_matches_locator && input.application_opaque_count == 0u64;
     let outcome: u8 = match {
         !input.has_application -> SCALAR_REC_ERR_MISSING_APPLICATION,
         !app_ok -> SCALAR_REC_ERR_APPLICATION_MISMATCH,
         !input.native_parameters_present -> SCALAR_REC_ERR_NATIVE_PARAMS_ABSENT,
-        native_parameters.length != app_param_roots.length -> SCALAR_REC_ERR_NATIVE_PARAM_ORDER,
-        !validate_native_parameters_loop(native_parameters, app_param_roots, 0u64) -> SCALAR_REC_ERR_NATIVE_PARAM_ORDER,
-        _ -> validate_input_shapes_loop(graph_shapes, app_param_roots, expected_scalar_params, 0u64)
+        native_parameters.length != app_parameter_roots.length -> SCALAR_REC_ERR_NATIVE_PARAM_ORDER,
+        !validate_native_parameters_loop(native_parameters, app_parameter_roots, 0u64) -> SCALAR_REC_ERR_NATIVE_PARAM_ORDER,
+        _ -> validate_input_shapes_loop(graph_shapes, app_parameter_roots, expected_scalar_parameters, 0u64)
     };
     outcome
 }

@@ -5,7 +5,7 @@
 // - source-rust/.../06_lowered-program-to-checked-program/src/storage/places/structure/arrivals.rs
 // - source-rust/.../06_lowered-program-to-checked-program/src/storage/places/structure/shapes.rs
 
-use view_cells.omg as vc;
+use view_cells.omg;
 
 public const X86_FXSAVE_ALIGNMENT: u64 = 16u64;
 
@@ -133,7 +133,7 @@ public data AlignmentAtCallInput [copy] {
 public machine check_alignment_at_call(
     input: AlignmentAtCallInput
 ) -> u64 {
-    let outcome: u64 = match input.formal_access == |vc|::ACCESS_OWNED || input.formal_access > |vc|::ACCESS_WRITE_ONLY_BORROW {
+    let outcome: u64 = match input.formal_access == |view_cells|::ACCESS_OWNED || input.formal_access > |view_cells|::ACCESS_WRITE_ONLY_BORROW {
         true -> ALIGN_CALL_ERR_OWNED_FORMAL,
         false -> {
             let same_type: bool8 = match input.actual_shape_kind == SHAPE_TYPED {
@@ -172,7 +172,8 @@ public machine is_borrowed_arrival_param(
     param_access: u64,
     param_type_is_descriptor: bool8
 ) -> bool8 {
-    is_block_param && param_place_matches && param_access <= |vc|::ACCESS_WRITE_ONLY_BORROW && param_access != |vc|::ACCESS_OWNED && !param_type_is_descriptor
+    is_block_param && param_place_matches && param_access <= |view_cells|::ACCESS_WRITE_ONLY_BORROW && param_access != |view_cells|::ACCESS_OWNED
+        && !param_type_is_descriptor
 }
 
 public data ArrivalView [copy] {
@@ -324,7 +325,7 @@ machine follows_view_source(
     requested_access: u64
 ) -> bool8 {
     transition {
-        node.op_kind == VIEW_OP_WHOLE_REPRESENTATION -> requested_access == |vc|::ACCESS_SHARED_BORROW && source.view in ArrivalView::Elements,
+        node.op_kind == VIEW_OP_WHOLE_REPRESENTATION -> requested_access == |view_cells|::ACCESS_SHARED_BORROW && source.view in ArrivalView::Elements,
         node.op_kind == VIEW_OP_ESTABLISH_WHOLE || node.op_kind == VIEW_OP_SUBSLICE || node.op_kind == VIEW_OP_LEAF_COPY || node.op_kind == VIEW_OP_CASE_LEAF_COPY ->
             matching_views(node.view, source.view, false),
         _ -> false
@@ -436,7 +437,7 @@ public machine view_arrives_with_element(
     requires node_count <= seen.length
     requires worklist.length >= 1u64
 {
-    let outcome: bool8 = match start_node < node_count && (requested_access == |vc|::ACCESS_SHARED_BORROW || requested_access == |vc|::ACCESS_MUTABLE_BORROW) {
+    let outcome: bool8 = match start_node < node_count && (requested_access == |view_cells|::ACCESS_SHARED_BORROW || requested_access == |view_cells|::ACCESS_MUTABLE_BORROW) {
         false -> false,
         true -> {
             let _z: u64 = zero_bool_buf(seen, node_count, 0u64);

@@ -1,9 +1,9 @@
 // Per-package union counting, root-role contract break detection, and change-set classification.
 // Mirrors `source-rust/subsystems/package-manager/review/compare/{assembly.rs, compare.rs}` 1:1.
 
-use diff/limits.omg as lim;
-use diff/merge.omg as mrg;
-use diff/replacements.omg as rep;
+use diff/limits.omg;
+use diff/merge.omg;
+use diff/replacements.omg;
 
 // Root declaration roles (`BuildDeclarationKind`).
 public const ROLE_PACKAGE: u8 = 0u8;
@@ -54,7 +54,7 @@ public machine detect_root_role_contract_break(
     old_role: u8,
     new_role: u8
 ) -> u8 {
-    let outcome: u8 = match !has_baseline || |rep|::digest32_cmp(old_root_digest, new_root_digest) != 0i8 || old_role == new_role {
+    let outcome: u8 = match !has_baseline || |replacements|::digest32_cmp(old_root_digest, new_root_digest) != 0i8 || old_role == new_role {
         true -> BROKEN_CONTRACT_NONE,
         _ ->
             match old_role == ROLE_PACKAGE && (new_role == ROLE_APPLICATION || new_role == ROLE_SHARED_LIBRARY) {
@@ -79,8 +79,8 @@ public machine count_sorted_package_union(
     old_digests: @[[u8; 32]],
     new_digests: @[[u8; 32]]
 ) -> u64 {
-    let outcome: u64 = match old_digests.length <= |lim|::U64_MAX - new_digests.length {
-        false -> |lim|::U64_MAX,
+    let outcome: u64 = match old_digests.length <= |limits|::U64_MAX - new_digests.length {
+        false -> |limits|::U64_MAX,
         _ -> {
             let total_steps: u64 = old_digests.length + new_digests.length;
             let shared: u64 = count_shared(old_digests, new_digests, 0u64, 0u64, 0u64);
@@ -99,20 +99,20 @@ public machine count_sorted_package_union(
         ni: u64,
         shared: u64
     ) -> u64
-        requires old_digests.length <= |lim|::U64_MAX - new_digests.length
+        requires old_digests.length <= |limits|::U64_MAX - new_digests.length
         requires oi <= old_digests.length && ni <= new_digests.length
         terminates by old_digests.length - oi + new_digests.length - ni
     {
         let outcome: u64 = match oi < old_digests.length && ni < new_digests.length {
             true -> {
-                let cmp: i8 = |rep|::digest32_cmp(@old_digests[oi], @new_digests[ni]);
+                let cmp: i8 = |replacements|::digest32_cmp(@old_digests[oi], @new_digests[ni]);
                 match cmp < 0i8 {
                     true -> count_shared(old_digests, new_digests, oi + 1u64, ni, shared),
                     _ ->
                         match cmp > 0i8 {
                             true -> count_shared(old_digests, new_digests, oi, ni + 1u64, shared),
                             _ ->
-                                match shared < |lim|::U64_MAX {
+                                match shared < |limits|::U64_MAX {
                                     true -> count_shared(old_digests, new_digests, oi + 1u64, ni + 1u64, shared + 1u64),
                                     _ -> shared
                                 }
@@ -132,7 +132,7 @@ public machine align_sorted_package_union(
     new_digests: @[[u8; 32]],
     aligned_out: @mutable [AlignedPackagePair]
 ) -> u64 {
-    transition old_digests.length <= |lim|::U64_MAX - new_digests.length {
+    transition old_digests.length <= |limits|::U64_MAX - new_digests.length {
         false -> 0u64,
         _ -> align_loop(old_digests, new_digests, 0u64, 0u64, 0u64, old_digests.length + new_digests.length, aligned_out)
     }
@@ -155,7 +155,7 @@ public machine align_sorted_package_union(
             true ->
                 match old_index < old_digests.length && new_index < new_digests.length {
                     true -> {
-                        let cmp: i8 = |rep|::digest32_cmp(@old_digests[old_index], @new_digests[new_index]);
+                        let cmp: i8 = |replacements|::digest32_cmp(@old_digests[old_index], @new_digests[new_index]);
                         match cmp < 0i8 {
                             true -> {
                                 aligned_out[written_count] = AlignedPackagePair {
@@ -227,8 +227,8 @@ public machine classify_package_change(
     source_association_changed: bool8,
     occurrence_contexts_changed: bool8,
     has_slack_or_repr_demands: bool8,
-    candidate_rows: @[|mrg|::AcceptanceRowRecord],
-    diff_rows: @[|mrg|::PolicyRowChangeRecord]
+    candidate_rows: @[|merge|::AcceptanceRowRecord],
+    diff_rows: @[|merge|::PolicyRowChangeRecord]
 ) -> PackageChangeSummary {
     let audit_present: bool8 = has_slack_or_repr_demands || any_candidate_audit(candidate_rows, 0u64);
     let diff_flags: FlagPair = scan_diff_flags(diff_rows, 0u64, false, false);
@@ -243,7 +243,7 @@ public machine classify_package_change(
     }
 
     machine any_candidate_audit(
-        rows: @[|mrg|::AcceptanceRowRecord],
+        rows: @[|merge|::AcceptanceRowRecord],
         row_index: u64
     ) -> bool8
         requires row_index <= rows.length
@@ -261,7 +261,7 @@ public machine classify_package_change(
     }
 
     machine scan_diff_flags(
-        rows: @[|mrg|::PolicyRowChangeRecord],
+        rows: @[|merge|::PolicyRowChangeRecord],
         row_index: u64,
         audit_seen: bool8,
         decision_seen: bool8
@@ -291,15 +291,15 @@ public machine summarize_change_set(
     replacement_count: u64,
     packages: @[PackageChangeSummary]
 ) -> ChangeSetSummary {
-    let root_key_changed: bool8 = has_baseline && |rep|::digest32_cmp(old_root_digest, new_root_digest) != 0i8;
+    let root_key_changed: bool8 = has_baseline && |replacements|::digest32_cmp(old_root_digest, new_root_digest) != 0i8;
     let root_changed: bool8 = root_key_changed || (has_baseline && old_role != new_role);
     let broken_contract: u8 = detect_root_role_contract_break(has_baseline, old_root_digest, new_root_digest, old_role, new_role);
-    let pkg_flags: FlagPair = scan_package_flags(packages, 0u64, false, false);
+    let package_flags: FlagPair = scan_package_flags(packages, 0u64, false, false);
     ChangeSetSummary {
         root_changed: root_changed,
         broken_root_role_contract: broken_contract,
-        requires_decision: broken_contract != BROKEN_CONTRACT_NONE || replacement_count > 0u64 || pkg_flags.requires_decision,
-        audit_recommended: source_subject_changed || pkg_flags.audit_recommended
+        requires_decision: broken_contract != BROKEN_CONTRACT_NONE || replacement_count > 0u64 || package_flags.requires_decision,
+        audit_recommended: source_subject_changed || package_flags.audit_recommended
     }
 
     machine scan_package_flags(

@@ -4633,15 +4633,15 @@ machine adapt_operation_body_third_half(
                     step_state.derivation_count = saturating_add_u64(step_state.derivation_count, 1u64);
                     match node.destination_is_whole_place {
                         true -> {
-                            let dest_place_lookup: PlaceIndexLookupResult = find_registered_place_binary(output, node.destination_place_id);
-                            match !dest_place_lookup.found {
+                            let destination_place_lookup: PlaceIndexLookupResult = find_registered_place_binary(output, node.destination_place_id);
+                            match !destination_place_lookup.found {
                                 true -> ADAPT_STATUS_MISSING_OR_MISMATCHED_PLACE_DECLARATION,
                                 false -> {
-                                    let dest_type_id: u64 = output.places[dest_place_lookup.place_index].structural_type_id;
-                                    let dest_type_lookup: TypeLookupResult = find_structural_type_index(types, dest_type_id);
-                                    match dest_type_lookup.found && !types[dest_type_lookup.type_index].is_descriptor && !slot_kind_is_slot(
+                                    let destination_type_id: u64 = output.places[destination_place_lookup.place_index].structural_type_id;
+                                    let destination_type_lookup: TypeLookupResult = find_structural_type_index(types, destination_type_id);
+                                    match destination_type_lookup.found && !types[destination_type_lookup.type_index].is_descriptor && !slot_kind_is_slot(
                                             slot_kind,
-                                            types[dest_type_lookup.type_index]
+                                            types[destination_type_lookup.type_index]
                                         ) {
                                         true ->
                                             append_origination(

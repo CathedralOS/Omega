@@ -3,9 +3,9 @@
 // Mirrors `source-rust/subsystems/interpreter/host/src/execution/components.rs`.
 
 use interpreter.omg as interp;
-use host_boundary.omg as hb;
+use host_boundary.omg;
 use dispatch_and_frames.omg as disp;
-use {interpreter_embedding_instance_and_program}/declarations_and_instance.omg as decl_inst;
+use {interpreter_embedding_instance_and_program}/declarations_and_instance.omg;
 
 public data RuntimeComponentRecord [copy] {
     component_id: u64;
@@ -94,12 +94,12 @@ machine check_component(
 ) -> u8 {
     let program: |interp|::TerminalProgramHandle = |interp|::terminal_program_borrow_produced(@component.artifact);
     transition {
-        program.status != |interp|::ARTIFACT_ERR_OK -> |hb|::RUNTIME_ERR_INVALID_PROVISION_UNTRUSTED,
+        program.status != |interp|::ARTIFACT_ERR_OK -> |host_boundary|::RUNTIME_ERR_INVALID_PROVISION_UNTRUSTED,
         component.runtime_identity != program.terminal_psi_identity || component.runtime_entry != component.selection_candidate || component.authority_subject != program.terminal_psi_identity ->
-            |hb|::RUNTIME_ERR_INVALID_PROVISION_COMPANION,
-        !component.target_layout_supported || (has_cpu_features && !component.cpu_features_admitted) -> |hb|::RUNTIME_ERR_REQUIREMENTS,
-        component.required_import_count <= component.host_satisfied_import_count -> |hb|::RUNTIME_ERR_OK,
-        _ -> |hb|::RUNTIME_ERR_HOST_IMPORT_UNBOUND
+            |host_boundary|::RUNTIME_ERR_INVALID_PROVISION_COMPANION,
+        !component.target_layout_supported || (has_cpu_features && !component.cpu_features_admitted) -> |host_boundary|::RUNTIME_ERR_REQUIREMENTS,
+        component.required_import_count <= component.host_satisfied_import_count -> |host_boundary|::RUNTIME_ERR_OK,
+        _ -> |host_boundary|::RUNTIME_ERR_HOST_IMPORT_UNBOUND
     }
 }
 
@@ -225,7 +225,7 @@ machine finish_binding(
         unbound_import_count: 0
     };
     PrepareComponentOutcome {
-        error_code: |hb|::RUNTIME_ERR_OK,
+        error_code: |host_boundary|::RUNTIME_ERR_OK,
         binding: binding,
         visited_component_count: visited
     }
@@ -234,9 +234,9 @@ machine finish_binding(
 machine merge_child_height(
     parent: @mutable ComponentSlot,
     child_height: u64,
-    max_depth: u64
+    maximum_depth: u64
 ) -> bool8 {
-    let outcome: bool8 = match child_height >= max_depth {
+    let outcome: bool8 = match child_height >= maximum_depth {
         true -> false,
         false -> {
             let height: u64 = child_height + 1;
@@ -261,7 +261,7 @@ machine walk(
     slots: @mutable [ComponentSlot],
     cursor: u64,
     has_cpu_features: bool8,
-    max_depth: u64,
+    maximum_depth: u64,
     visited: u64,
     steps: u64
 ) -> PrepareComponentOutcome
@@ -270,38 +270,38 @@ machine walk(
 {
     let slot: ComponentSlot = slots[cursor];
     let outcome: PrepareComponentOutcome = match {
-        steps == 0 || slot.row >= components.length -> failed(|hb|::RUNTIME_ERR_COMPONENT_BINDING, visited),
+        steps == 0 || slot.row >= components.length -> failed(|host_boundary|::RUNTIME_ERR_COMPONENT_BINDING, visited),
         _ -> {
             let component: RuntimeComponentRecord = components[slot.row];
             let status: u8 = match slot.visiting {
-                true -> |hb|::RUNTIME_ERR_OK,
+                true -> |host_boundary|::RUNTIME_ERR_OK,
                 false -> check_component(@component, has_cpu_features)
             };
             let start: u64 = component.child_start;
             let count: u64 = component.child_count;
             match {
-                status != |hb|::RUNTIME_ERR_OK -> failed(status, visited),
-                start > children.length || count > children.length - start -> failed(|hb|::RUNTIME_ERR_COMPONENT_BINDING, visited),
+                status != |host_boundary|::RUNTIME_ERR_OK -> failed(status, visited),
+                start > children.length || count > children.length - start -> failed(|host_boundary|::RUNTIME_ERR_COMPONENT_BINDING, visited),
                 !slot.visiting && !check_children(slots, @children[start..start + count], component.component_id, 0) ->
-                    failed(|hb|::RUNTIME_ERR_INVALID_PROVISION_COMPANION, visited),
+                    failed(|host_boundary|::RUNTIME_ERR_INVALID_PROVISION_COMPANION, visited),
                 slot.cursor < count -> {
                     let child: u64 = locate(@slots[..], children[start + slot.cursor]);
                     slots[cursor].visiting = true;
                     slots[cursor].cursor = slot.cursor + 1;
                     match {
-                        child >= slots.length || child == cursor -> failed(|hb|::RUNTIME_ERR_COMPONENT_BINDING, visited),
-                        slots[child].visiting -> failed(|hb|::RUNTIME_ERR_COMPONENT_BINDING, visited),
+                        child >= slots.length || child == cursor -> failed(|host_boundary|::RUNTIME_ERR_COMPONENT_BINDING, visited),
+                        slots[child].visiting -> failed(|host_boundary|::RUNTIME_ERR_COMPONENT_BINDING, visited),
                         slots[child].ready -> {
                             let height: u64 = slots[child].height;
-                            match merge_child_height(@mutable slots[cursor], height, max_depth) {
-                                true -> walk(components, children, slots, cursor, has_cpu_features, max_depth, visited, steps - 1),
-                                false -> failed(|hb|::RUNTIME_ERR_COMPONENT_BINDING, visited)
+                            match merge_child_height(@mutable slots[cursor], height, maximum_depth) {
+                                true -> walk(components, children, slots, cursor, has_cpu_features, maximum_depth, visited, steps - 1),
+                                false -> failed(|host_boundary|::RUNTIME_ERR_COMPONENT_BINDING, visited)
                             }
                         },
-                        visited >= components.length -> failed(|hb|::RUNTIME_ERR_COMPONENT_BINDING, visited),
+                        visited >= components.length -> failed(|host_boundary|::RUNTIME_ERR_COMPONENT_BINDING, visited),
                         _ -> {
                             slots[child].parent = cursor;
-                            walk(components, children, slots, child, has_cpu_features, max_depth, visited + 1, steps - 1)
+                            walk(components, children, slots, child, has_cpu_features, maximum_depth, visited + 1, steps - 1)
                         }
                     }
                 },
@@ -309,9 +309,9 @@ machine walk(
                 _ -> {
                     slots[cursor].visiting = false;
                     slots[cursor].ready = true;
-                    match merge_child_height(@mutable slots[slot.parent], slot.height, max_depth) {
-                        true -> walk(components, children, slots, slot.parent, has_cpu_features, max_depth, visited, steps - 1),
-                        false -> failed(|hb|::RUNTIME_ERR_COMPONENT_BINDING, visited)
+                    match merge_child_height(@mutable slots[slot.parent], slot.height, maximum_depth) {
+                        true -> walk(components, children, slots, slot.parent, has_cpu_features, maximum_depth, visited, steps - 1),
+                        false -> failed(|host_boundary|::RUNTIME_ERR_COMPONENT_BINDING, visited)
                     }
                 }
             }
@@ -333,16 +333,16 @@ public machine prepare_component_binding(
     slots: @mutable [ComponentSlot]
 ) -> PrepareComponentOutcome {
     let outcome: PrepareComponentOutcome = match {
-        components.length == 0 || root_component_id == 0 -> failed(|hb|::RUNTIME_ERR_INVALID_PROVISION_COMPANION, 0),
-        slots.length < components.length -> failed(|hb|::RUNTIME_ERR_COMPONENT_BINDING, 0),
+        components.length == 0 || root_component_id == 0 -> failed(|host_boundary|::RUNTIME_ERR_INVALID_PROVISION_COMPANION, 0),
+        slots.length < components.length -> failed(|host_boundary|::RUNTIME_ERR_COMPONENT_BINDING, 0),
         _ -> {
             clear_slots(slots, 0);
             match index_components(components, slots, 0) {
-                false -> failed(|hb|::RUNTIME_ERR_INVALID_PROVISION_COMPANION, 0),
+                false -> failed(|host_boundary|::RUNTIME_ERR_INVALID_PROVISION_COMPANION, 0),
                 true -> {
                     let root: u64 = locate(@slots[..], root_component_id);
                     match {
-                        root >= slots.length || slots[root].id == 0 -> failed(|hb|::RUNTIME_ERR_INVALID_PROVISION_COMPANION, 0),
+                        root >= slots.length || slots[root].id == 0 -> failed(|host_boundary|::RUNTIME_ERR_INVALID_PROVISION_COMPANION, 0),
                         _ -> {
                             slots[root].parent = slots.length;
                             walk(components, child_component_ids, slots, root, has_cpu_features, max_depth, 1, max_steps)
@@ -358,50 +358,50 @@ public machine prepare_component_binding(
 public machine dispatch_prepared_component_call(
     prep: PrepareComponentOutcome,
     dispatch_request: @|disp|::CallAndComponentDispatchRequest,
-    return_check: |decl_inst|::ComponentReturnCheckInput
+    return_check: |declarations_and_instance|::ComponentReturnCheckInput
 ) -> ComponentCallDispatchOutcome {
-    let outcome: ComponentCallDispatchOutcome = match prep.error_code != |hb|::RUNTIME_ERR_OK {
+    let outcome: ComponentCallDispatchOutcome = match prep.error_code != |host_boundary|::RUNTIME_ERR_OK {
         true ->
             ComponentCallDispatchOutcome {
                 error_code: prep.error_code,
                 dispatch_status: |disp|::DISPATCH_ERR_COMPONENT_CUSTODY_REJECTED,
-                return_contract_status: |decl_inst|::COMPONENT_RETURN_INACTIVE_OR_WRONG_PROVIDER,
+                return_contract_status: |declarations_and_instance|::COMPONENT_RETURN_INACTIVE_OR_WRONG_PROVIDER,
                 binding: prep.binding,
                 visited_component_count: prep.visited_component_count,
                 prepared_argument_count: 0u64
             },
         false -> {
-            let call_out: |disp|::CallAndComponentDispatchOutcome = |disp|::dispatch_call_and_component_boundary(dispatch_request);
-            match call_out.status != |disp|::DISPATCH_OK {
+            let call_output: |disp|::CallAndComponentDispatchOutcome = |disp|::dispatch_call_and_component_boundary(dispatch_request);
+            match call_output.status != |disp|::DISPATCH_OK {
                 true ->
                     ComponentCallDispatchOutcome {
-                        error_code: |hb|::RUNTIME_ERR_COMPONENT_BINDING,
-                        dispatch_status: call_out.status,
-                        return_contract_status: |decl_inst|::COMPONENT_RETURN_NOT_RETURNED,
+                        error_code: |host_boundary|::RUNTIME_ERR_COMPONENT_BINDING,
+                        dispatch_status: call_output.status,
+                        return_contract_status: |declarations_and_instance|::COMPONENT_RETURN_NOT_RETURNED,
                         binding: prep.binding,
                         visited_component_count: prep.visited_component_count,
-                        prepared_argument_count: call_out.prepared_argument_count
+                        prepared_argument_count: call_output.prepared_argument_count
                     },
                 false -> {
-                    let return_status: u8 = |decl_inst|::validate_component_return_contract(return_check);
-                    match return_status != |decl_inst|::COMPONENT_RETURN_OK {
+                    let return_status: u8 = |declarations_and_instance|::validate_component_return_contract(return_check);
+                    match return_status != |declarations_and_instance|::COMPONENT_RETURN_OK {
                         true ->
                             ComponentCallDispatchOutcome {
-                                error_code: |hb|::RUNTIME_ERR_COMPONENT_BINDING,
+                                error_code: |host_boundary|::RUNTIME_ERR_COMPONENT_BINDING,
                                 dispatch_status: |disp|::DISPATCH_OK,
                                 return_contract_status: return_status,
                                 binding: prep.binding,
                                 visited_component_count: prep.visited_component_count,
-                                prepared_argument_count: call_out.prepared_argument_count
+                                prepared_argument_count: call_output.prepared_argument_count
                             },
                         false ->
                             ComponentCallDispatchOutcome {
-                                error_code: |hb|::RUNTIME_ERR_OK,
+                                error_code: |host_boundary|::RUNTIME_ERR_OK,
                                 dispatch_status: |disp|::DISPATCH_OK,
                                 return_contract_status: return_status,
                                 binding: prep.binding,
                                 visited_component_count: prep.visited_component_count,
-                                prepared_argument_count: call_out.prepared_argument_count
+                                prepared_argument_count: call_output.prepared_argument_count
                             }
                     }
                 }

@@ -87,13 +87,14 @@ machine build(plan: @mutable BuildPlan) {{
             ("app/main.omg", APPLICATION),
         ],
     );
-    let app = directory.path().join("app");
-    let interpreted = project::omega(&app, &["run", "build.omg"]);
+    let application_directory = directory.path().join("app");
+    let interpreted = project::omega(&application_directory, &["run", "build.omg"]);
     let interpreted_stdout = interpreted.stdout.clone();
     let interpreted_stderr = interpreted.stderr.clone();
     accepted(interpreted);
     assert!(interpreted_stdout.is_empty() && interpreted_stderr.is_empty());
-    let native = project::build_and_run(&app, &["--every-validator", "build.omg"]);
+    let native =
+        project::build_and_run(&application_directory, &["--every-validator", "build.omg"]);
     assert!(native.status.success(), "{native:?}");
     assert_eq!(native.stdout, interpreted_stdout);
     assert_eq!(native.stderr, interpreted_stderr);
@@ -112,7 +113,10 @@ machine build(plan: @mutable BuildPlan) {{
             format!("{changed}\nmachine leak(value: @mutable u8) -> u8 {{ $value }}\n")
         };
         project::write(directory.path(), &[("readers/main.omg", &changed)]);
-        rejected(project::omega(&app, &["--check", "build.omg"]), diagnostic);
+        rejected(
+            project::omega(&application_directory, &["--check", "build.omg"]),
+            diagnostic,
+        );
     }
 }
 

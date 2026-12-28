@@ -424,15 +424,20 @@ fn review_checks_both_sides_of_the_registrar_binding() {
         change(&mut module.interfaces.callback_applications[0]);
         assert!(review_inventory(&module).unwrap_err().contains("tag 152"));
     };
-    reject(|a| a.registrar_machine = semantic_vocabulary::MachineId::new(2).unwrap());
-    reject(|a| a.registrar = semantic_vocabulary::OperationId::new(2).unwrap());
-    reject(|a| a.static_machine_ordinal += 1);
-    reject(|a| a.requirement = format!("{}x", a.requirement).into());
-    reject(|a| a.calling_owner_application = format!("{}x", a.calling_owner_application).into());
-    reject(|a| a.entry_admitted = false);
-    reject(|a| a.boundary = None);
-    reject(|a| a.published_contract[0] ^= 1);
-    reject(|a| a.body.contract[0] ^= 1);
+    reject(|application| {
+        application.registrar_machine = semantic_vocabulary::MachineId::new(2).unwrap()
+    });
+    reject(|application| application.registrar = semantic_vocabulary::OperationId::new(2).unwrap());
+    reject(|application| application.static_machine_ordinal += 1);
+    reject(|application| application.requirement = format!("{}x", application.requirement).into());
+    reject(|application| {
+        application.calling_owner_application =
+            format!("{}x", application.calling_owner_application).into()
+    });
+    reject(|application| application.entry_admitted = false);
+    reject(|application| application.boundary = None);
+    reject(|application| application.published_contract[0] ^= 1);
+    reject(|application| application.body.contract[0] ^= 1);
     let mut module = original.clone();
     let mut duplicate = module.interfaces.callback_applications[0].clone();
     duplicate.application_index += 1;

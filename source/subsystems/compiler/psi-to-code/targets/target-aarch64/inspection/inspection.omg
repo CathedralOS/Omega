@@ -1,14 +1,14 @@
 // Read final AArch64 instruction bytes and check selected operand contracts.
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/targets/target-aarch64/src/inspection.rs` 1:1.
 
-use {wire}/codec_bytes.omg as cb;
-use {compiler_foundation}/language-core/machine/native_arch.omg as na;
-use {backend_target}/target_profile.omg as tp;
-use {backend_target}/features/aarch64_features.omg as af;
-use {backend_register_model}/constraint_catalog.omg as cc;
-use entry/calling_and_keys.omg as ck;
-use model/form_effects.omg as fe;
-use model/catalog_and_effects.omg as ce;
+use {wire}/codec_bytes.omg;
+use {compiler_foundation}/language-core/machine/native_arch.omg as native_architecture;
+use {backend_target}/target_profile.omg;
+use {backend_target}/features/aarch64_features.omg;
+use {backend_register_model}/constraint_catalog.omg;
+use entry/calling_and_keys.omg;
+use model/form_effects.omg;
+use model/catalog_and_effects.omg;
 
 const ADD_EXTENDED_UXTX: u32 = 0x8b20_6000u32;
 const MOVZ_X: u32 = 0xd280_0000u32;
@@ -32,7 +32,7 @@ public data OptU8 [copy] {
 
 public data OptMachineRegister [copy] {
     some: bool8;
-    register: |na|::MachineRegister;
+    register: |native_architecture|::MachineRegister;
 }
 
 public data FloatingControlSlots [copy] {
@@ -49,21 +49,21 @@ public data WriteByteRegDecode [copy] {
 
 public data WriteByteMachineDecode [copy] {
     some: bool8;
-    register: |na|::MachineRegister;
+    register: |native_architecture|::MachineRegister;
     displacement: u32;
 }
 
 public data SelectedSystemCallEffects [copy] {
     some: bool8;
     row_index: u64;
-    constraint_key: |cc|::RegisterConstraintKey;
+    constraint_key: |constraint_catalog|::RegisterConstraintKey;
     encoded_control: u8;
     encoded_trap: u8;
 }
 
 public data SelectedTableCallEffects [copy] {
     some: bool8;
-    effect: |ce|::NormalizedForeignCallEffect;
+    effect: |catalog_and_effects|::NormalizedForeignCallEffect;
 }
 
 machine word_at_off(
@@ -72,7 +72,7 @@ machine word_at_off(
 ) -> u32
     requires bytes.length >= 4u64 && offset <= bytes.length - 4u64
 {
-    |cb|::u32_from_le_bytes(bytes[offset], bytes[offset + 1u64], bytes[offset + 2u64], bytes[offset + 3u64])
+    |codec_bytes|::u32_from_le_bytes(bytes[offset], bytes[offset + 1u64], bytes[offset + 2u64], bytes[offset + 3u64])
 }
 
 public machine decode_address_bytes(
@@ -119,8 +119,8 @@ public machine decode_address_bytes(
         base: u8,
         position: u64,
         offset: u64,
-        has_prev_pages: bool8,
-        prev_pages: u64,
+        has_previous_pages: bool8,
+        previous_pages: u64,
         rem_seen: bool8
     ) -> OptU64
         requires position <= bytes.length
@@ -138,27 +138,37 @@ public machine decode_address_bytes(
                 match bad_head {
                     true -> OptU64 { some: false, value: 0u64 },
                     false -> {
-                        let imm: u64 = ((word >> 10u32) & 4095u32) as u64;
+                        let immediate_value: u64 = ((word >> 10u32) & 4095u32) as u64;
                         match (word & 4194304u32) != 0u32 {
                             true -> {
-                                match imm == 0u64 || (has_prev_pages && prev_pages != 4095u64) {
+                                match immediate_value == 0u64 || (has_previous_pages && previous_pages != 4095u64) {
                                     true -> OptU64 { some: false, value: 0u64 },
                                     false -> {
-                                        let delta: u64 = imm * 4096u64;
+                                        let delta: u64 = immediate_value * 4096u64;
                                         match delta > 18446744073709551615u64 - offset {
                                             true -> OptU64 { some: false, value: 0u64 },
-                                            false -> walk(bytes, destination, base, position + 4u64, offset + delta, true, imm, false)
+                                            false -> walk(bytes, destination, base, position + 4u64, offset + delta, true, immediate_value, false)
                                         }
                                     }
                                 }
                             },
                             false -> {
-                                match imm == 0u64 && position != 0u64 {
+                                match immediate_value == 0u64 && position != 0u64 {
                                     true -> OptU64 { some: false, value: 0u64 },
                                     false -> {
-                                        match imm > 18446744073709551615u64 - offset {
+                                        match immediate_value > 18446744073709551615u64 - offset {
                                             true -> OptU64 { some: false, value: 0u64 },
-                                            false -> walk(bytes, destination, base, position + 4u64, offset + imm, has_prev_pages, prev_pages, true)
+                                            false ->
+                                                walk(
+                                                    bytes,
+                                                    destination,
+                                                    base,
+                                                    position + 4u64,
+                                                    offset + immediate_value,
+                                                    has_previous_pages,
+                                                    previous_pages,
+                                                    true
+                                                )
                                         }
                                     }
                                 }
@@ -176,22 +186,27 @@ public machine decode_address_bytes(
 machine floating_stack_slot(
     bytes: @[u8],
     opcode: u32,
-    addr_reg: u8
+    address_register: u8
 ) -> OptU32 {
     let outcome: OptU32 = match bytes.length < 4u64 || (bytes.length % 4u64) != 0u64 {
         true -> OptU32 { some: false, value: 0u32 },
         false -> {
-            let prefix_len: u64 = bytes.length - 4u64;
-            let word: u32 = |cb|::u32_from_le_bytes(bytes[prefix_len], bytes[prefix_len + 1u64], bytes[prefix_len + 2u64], bytes[prefix_len + 3u64]);
+            let prefix_length: u64 = bytes.length - 4u64;
+            let word: u32 = |codec_bytes|::u32_from_le_bytes(
+                bytes[prefix_length],
+                bytes[prefix_length + 1u64],
+                bytes[prefix_length + 2u64],
+                bytes[prefix_length + 3u64]
+            );
             let base: u32 = (word >> 5u32) & 31u32;
             let low: u32 = ((word >> 10u32) & 4095u32) * 8u32;
             match {
                 (word & 4290773023u32) != opcode -> OptU32 { some: false, value: 0u32 },
-                prefix_len == 0u64 -> OptU32 { some: base == 31u32, value: low },
-                base != (addr_reg as u32) || low >= 4096u32 -> OptU32 { some: false, value: 0u32 },
+                prefix_length == 0u64 -> OptU32 { some: base == 31u32, value: low },
+                base != (address_register as u32) || low >= 4096u32 -> OptU32 { some: false, value: 0u32 },
                 _ -> {
-                    let prefix: @[u8] = bytes[0u64..prefix_len];
-                    let pages_opt: OptU64 = decode_address_bytes(prefix, addr_reg, 31u8);
+                    let prefix: @[u8] = bytes[0u64..prefix_length];
+                    let pages_opt: OptU64 = decode_address_bytes(prefix, address_register, 31u8);
                     match {
                         !pages_opt.some || pages_opt.value > 0xffff_ffffu64 -> OptU32 { some: false, value: 0u32 },
                         _ -> {
@@ -214,21 +229,23 @@ machine floating_stack_slot(
 }
 
 public machine selected_system_call_effects(
-    target: |tp|::NativeTarget,
+    target: |target_profile|::NativeTarget,
     model_identity: @[u8; 32],
     canonical_identity: @[u8; 32],
     is_normalized_foreign_call: bool8,
     alternative_variant: u32,
     expected_alternative_variant: u32,
-    constraints: @[|cc|::RegisterInstructionConstraint],
-    operand_pool: @[|cc|::RegisterOperandConstraint],
+    constraints: @[|constraint_catalog|::RegisterInstructionConstraint],
+    operand_pool: @[|constraint_catalog|::RegisterOperandConstraint],
     operand_views: @[u16],
     operand_accesses: @[u8],
     number: i64,
     bytes: @[u8]
 ) -> SelectedSystemCallEffects {
-    let header_ok: bool8 = |tp|::native_target_eq(target, |tp|::target_linux_arm64()) && number >= 0i64 && |af|::digest32_eq(model_identity, canonical_identity)
-        && is_normalized_foreign_call && alternative_variant == expected_alternative_variant && bytes.length == 20u64;
+    let header_ok: bool8 = |target_profile|::native_target_eq(target, |target_profile|::target_linux_arm64()) && number >= 0i64 && |aarch64_features|::digest32_eq(
+        model_identity,
+        canonical_identity
+    ) && is_normalized_foreign_call && alternative_variant == expected_alternative_variant && bytes.length == 20u64;
     let outcome: SelectedSystemCallEffects = match !header_ok {
         true -> fail_syscall(),
         false -> {
@@ -244,31 +261,31 @@ public machine selected_system_call_effects(
             match !opcodes_ok || decoded != (number as u64) {
                 true -> fail_syscall(),
                 false -> {
-                    let keys: [|cc|::RegisterConstraintKey; 14] = [
-                        |ck|::linux_system_call_key_at(0u64),
-                        |ck|::linux_system_call_key_at(1u64),
-                        |ck|::linux_system_call_key_at(2u64),
-                        |ck|::linux_system_call_key_at(3u64),
-                        |ck|::linux_system_call_key_at(4u64),
-                        |ck|::linux_system_call_key_at(5u64),
-                        |ck|::linux_system_call_key_at(6u64),
-                        |ck|::linux_system_call_key_at(7u64),
-                        |ck|::linux_system_call_key_at(8u64),
-                        |ck|::linux_system_call_key_at(9u64),
-                        |ck|::linux_system_call_key_at(10u64),
-                        |ck|::linux_system_call_key_at(11u64),
-                        |ck|::linux_system_call_key_at(12u64),
-                        |ck|::linux_system_call_key_at(13u64)
+                    let keys: [|constraint_catalog|::RegisterConstraintKey; 14] = [
+                        |calling_and_keys|::linux_system_call_key_at(0u64),
+                        |calling_and_keys|::linux_system_call_key_at(1u64),
+                        |calling_and_keys|::linux_system_call_key_at(2u64),
+                        |calling_and_keys|::linux_system_call_key_at(3u64),
+                        |calling_and_keys|::linux_system_call_key_at(4u64),
+                        |calling_and_keys|::linux_system_call_key_at(5u64),
+                        |calling_and_keys|::linux_system_call_key_at(6u64),
+                        |calling_and_keys|::linux_system_call_key_at(7u64),
+                        |calling_and_keys|::linux_system_call_key_at(8u64),
+                        |calling_and_keys|::linux_system_call_key_at(9u64),
+                        |calling_and_keys|::linux_system_call_key_at(10u64),
+                        |calling_and_keys|::linux_system_call_key_at(11u64),
+                        |calling_and_keys|::linux_system_call_key_at(12u64),
+                        |calling_and_keys|::linux_system_call_key_at(13u64)
                     ];
-                    let row_idx: u64 = |cc|::find_row_matching_sorted(constraints, operand_pool, @keys[..], operand_views, operand_accesses);
-                    match row_idx < constraints.length {
+                    let row_index: u64 = |constraint_catalog|::find_row_matching_sorted(constraints, operand_pool, @keys[..], operand_views, operand_accesses);
+                    match row_index < constraints.length {
                         true ->
                             SelectedSystemCallEffects {
                                 some: true,
-                                row_index: row_idx,
-                                constraint_key: constraints[row_idx].key,
-                                encoded_control: |ce|::CTRL_SUPERVISOR_CALL,
-                                encoded_trap: |fe|::TRAP_MAY_ARCHITECTURAL_FAULT
+                                row_index: row_index,
+                                constraint_key: constraints[row_index].key,
+                                encoded_control: |catalog_and_effects|::CTRL_SUPERVISOR_CALL,
+                                encoded_trap: |form_effects|::TRAP_MAY_ARCHITECTURAL_FAULT
                             },
                         false -> fail_syscall()
                     }
@@ -283,19 +300,19 @@ public machine selected_system_call_effects(
         SelectedSystemCallEffects {
             some: false,
             row_index: 0u64,
-            constraint_key: |ck|::key_call(0u32),
-            encoded_control: |fe|::CTRL_FALL_THROUGH,
-            encoded_trap: |fe|::TRAP_NEVER
+            constraint_key: |calling_and_keys|::key_call(0u32),
+            encoded_control: |form_effects|::CTRL_FALL_THROUGH,
+            encoded_trap: |form_effects|::TRAP_NEVER
         }
     }
 }
 
 public machine selected_table_call_effects(
-    target: |tp|::NativeTarget,
-    table_addr: |fe|::OptTableAddress,
+    target: |target_profile|::NativeTarget,
+    table_addr: |form_effects|::OptTableAddress,
     alternative_variant: u32,
-    row: |cc|::RegisterInstructionConstraint,
-    operand_pool: @[|cc|::RegisterOperandConstraint],
+    row: |constraint_catalog|::RegisterInstructionConstraint,
+    operand_pool: @[|constraint_catalog|::RegisterOperandConstraint],
     views: @[u16],
     accesses: @[u8],
     bytes: @[u8]
@@ -315,8 +332,14 @@ public machine selected_table_call_effects(
             match !words_ok || !row_operands_match(row, operand_pool, views, accesses) {
                 true -> fail_table_call(),
                 false -> {
-                    let empty_cbs: [|ce|::Aarch64CallbackSpec; 0] = [];
-                    let decl: |ce|::NormalizedForeignCallEffect = |ce|::classify_normalized_foreign_call(target, false, true, offset as u64, @empty_cbs[..]);
+                    let empty_cbs: [|catalog_and_effects|::Aarch64CallbackSpec; 0] = [];
+                    let decl: |catalog_and_effects|::NormalizedForeignCallEffect = |catalog_and_effects|::classify_normalized_foreign_call(
+                        target,
+                        false,
+                        true,
+                        offset as u64,
+                        @empty_cbs[..]
+                    );
                     match decl.ok && decl.variant == alternative_variant {
                         true -> SelectedTableCallEffects { some: true, effect: decl },
                         false -> fail_table_call()
@@ -331,35 +354,35 @@ public machine selected_table_call_effects(
     ) -> SelectedTableCallEffects {
         SelectedTableCallEffects {
             some: false,
-            effect: |ce|::NormalizedForeignCallEffect {
+            effect: |catalog_and_effects|::NormalizedForeignCallEffect {
                 ok: false,
-                constraint: |ck|::key_call(0u32),
-                memory: |fe|::MEM_NONE,
-                trap: |fe|::TRAP_NEVER,
-                barrier: |fe|::BARRIER_NONE,
-                call_effect: |ce|::CALL_EFFECT_NONE,
+                constraint: |calling_and_keys|::key_call(0u32),
+                memory: |form_effects|::MEM_NONE,
+                trap: |form_effects|::TRAP_NEVER,
+                barrier: |form_effects|::BARRIER_NONE,
+                call_effect: |catalog_and_effects|::CALL_EFFECT_NONE,
                 pre_call_stack_alignment: 0u16,
                 variant: 0u32,
                 byte_count: 0u16,
-                encoded_memory: |fe|::MEM_NONE,
+                encoded_memory: |form_effects|::MEM_NONE,
                 table_byte_offset: 0u64,
-                encoded_trap: |fe|::TRAP_NEVER,
-                encoded_control: |fe|::CTRL_FALL_THROUGH
+                encoded_trap: |form_effects|::TRAP_NEVER,
+                encoded_control: |form_effects|::CTRL_FALL_THROUGH
             }
         }
     }
 
     machine row_operands_match(
-        row: |cc|::RegisterInstructionConstraint,
-        operand_pool: @[|cc|::RegisterOperandConstraint],
+        row: |constraint_catalog|::RegisterInstructionConstraint,
+        operand_pool: @[|constraint_catalog|::RegisterOperandConstraint],
         views: @[u16],
         accesses: @[u8]
     ) -> bool8 {
         let outcome: bool8 = match row.operands.start <= row.operands.end && row.operands.end <= operand_pool.length {
             true -> {
-                let row_ops: @[|cc|::RegisterOperandConstraint] = operand_pool[row.operands.start..row.operands.end];
-                match views.length == row_ops.length && accesses.length == row_ops.length {
-                    true -> match_op_loop(row_ops, views, accesses, 0u64),
+                let row_operands: @[|constraint_catalog|::RegisterOperandConstraint] = operand_pool[row.operands.start..row.operands.end];
+                match views.length == row_operands.length && accesses.length == row_operands.length {
+                    true -> match_op_loop(row_operands, views, accesses, 0u64),
                     false -> false
                 }
             },
@@ -369,20 +392,20 @@ public machine selected_table_call_effects(
     }
 
     machine match_op_loop(
-        row_ops: @[|cc|::RegisterOperandConstraint],
+        row_operands: @[|constraint_catalog|::RegisterOperandConstraint],
         views: @[u16],
         accesses: @[u8],
-        op_index: u64
+        operand_index: u64
     ) -> bool8
-        requires row_ops.length == views.length && row_ops.length == accesses.length && op_index <= row_ops.length
-        terminates by row_ops.length - op_index
+        requires row_operands.length == views.length && row_operands.length == accesses.length && operand_index <= row_operands.length
+        terminates by row_operands.length - operand_index
     {
-        let outcome: bool8 = match op_index < row_ops.length {
+        let outcome: bool8 = match operand_index < row_operands.length {
             true -> {
-                let op: |cc|::RegisterOperandConstraint = row_ops[op_index];
-                let ok: bool8 = op.has_fixed_view && op.fixed_view == views[op_index] && op.access == accesses[op_index];
+                let operand: |constraint_catalog|::RegisterOperandConstraint = row_operands[operand_index];
+                let ok: bool8 = operand.has_fixed_view && operand.fixed_view == views[operand_index] && operand.access == accesses[operand_index];
                 match ok {
-                    true -> match_op_loop(row_ops, views, accesses, op_index + 1u64),
+                    true -> match_op_loop(row_operands, views, accesses, operand_index + 1u64),
                     false -> false
                 }
             },
@@ -393,16 +416,16 @@ public machine selected_table_call_effects(
 }
 
 public machine aarch64_hosted_write_byte_i32_byte_count(
-    target: |tp|::NativeTarget,
+    target: |target_profile|::NativeTarget,
     displacement: u32
 ) -> OptU64 {
     let address: u64 = match displacement <= 4095u32 {
         true -> 0u64,
-        false -> |fe|::non_aliasing_address_word_count(displacement as u64)
+        false -> |form_effects|::non_aliasing_address_word_count(displacement as u64)
     };
     let outcome: OptU64 = match {
-        |tp|::native_target_eq(target, |tp|::target_linux_arm64()) -> OptU64 { some: true, value: (4u64 + address + 5u64) * 4u64 },
-        |tp|::native_target_eq(target, |tp|::target_macos_arm64()) -> OptU64 { some: true, value: (4u64 + address + 6u64) * 4u64 },
+        |target_profile|::native_target_eq(target, |target_profile|::target_linux_arm64()) -> OptU64 { some: true, value: (4u64 + address + 5u64) * 4u64 },
+        |target_profile|::native_target_eq(target, |target_profile|::target_macos_arm64()) -> OptU64 { some: true, value: (4u64 + address + 6u64) * 4u64 },
         _ -> OptU64 { some: false, value: 0u64 }
     };
     outcome
@@ -415,12 +438,12 @@ public machine floating_control_slots(
     let outcome: FloatingControlSlots = match save.length < 4u64 || restore.length < 16u64 {
         true -> FloatingControlSlots { some: false, save_slot: 0u32, restore_slot: 0u32 },
         false -> {
-            let mrs: u32 = |cb|::u32_from_le_bytes(save[0u64], save[1u64], save[2u64], save[3u64]);
+            let mrs: u32 = |codec_bytes|::u32_from_le_bytes(save[0u64], save[1u64], save[2u64], save[3u64]);
             let t0: u64 = restore.length - 16u64;
-            let w0: u32 = |cb|::u32_from_le_bytes(restore[t0], restore[t0 + 1u64], restore[t0 + 2u64], restore[t0 + 3u64]);
-            let w1: u32 = |cb|::u32_from_le_bytes(restore[t0 + 4u64], restore[t0 + 5u64], restore[t0 + 6u64], restore[t0 + 7u64]);
-            let w2: u32 = |cb|::u32_from_le_bytes(restore[t0 + 8u64], restore[t0 + 9u64], restore[t0 + 10u64], restore[t0 + 11u64]);
-            let w3: u32 = |cb|::u32_from_le_bytes(restore[t0 + 12u64], restore[t0 + 13u64], restore[t0 + 14u64], restore[t0 + 15u64]);
+            let w0: u32 = |codec_bytes|::u32_from_le_bytes(restore[t0], restore[t0 + 1u64], restore[t0 + 2u64], restore[t0 + 3u64]);
+            let w1: u32 = |codec_bytes|::u32_from_le_bytes(restore[t0 + 4u64], restore[t0 + 5u64], restore[t0 + 6u64], restore[t0 + 7u64]);
+            let w2: u32 = |codec_bytes|::u32_from_le_bytes(restore[t0 + 8u64], restore[t0 + 9u64], restore[t0 + 10u64], restore[t0 + 11u64]);
+            let w3: u32 = |codec_bytes|::u32_from_le_bytes(restore[t0 + 12u64], restore[t0 + 13u64], restore[t0 + 14u64], restore[t0 + 15u64]);
             let head_ok: bool8 = mrs == 3577431049u32 && w0 == 3577431056u32 && w1 == 3389587984u32 && w2 == 3019898960u32 && w3 == 3575333897u32;
             match !head_ok {
                 true -> FloatingControlSlots { some: false, save_slot: 0u32, restore_slot: 0u32 },
@@ -443,18 +466,18 @@ public machine floating_control_slots(
 }
 
 public machine decode_hosted_exit_process_register(
-    target: |tp|::NativeTarget,
+    target: |target_profile|::NativeTarget,
     bytes: @[u8]
 ) -> OptU8 {
-    let is_linux: bool8 = |tp|::native_target_eq(target, |tp|::target_linux_arm64());
-    let is_macos: bool8 = |tp|::native_target_eq(target, |tp|::target_macos_arm64());
+    let is_linux: bool8 = |target_profile|::native_target_eq(target, |target_profile|::target_linux_arm64());
+    let is_macos: bool8 = |target_profile|::native_target_eq(target, |target_profile|::target_macos_arm64());
     let outcome: OptU8 = match (!is_linux && !is_macos) || bytes.length != 16u64 {
         true -> OptU8 { some: false, value: 0u8 },
         false -> {
-            let w0: u32 = |cb|::u32_from_le_bytes(bytes[0u64], bytes[1u64], bytes[2u64], bytes[3u64]);
-            let w1: u32 = |cb|::u32_from_le_bytes(bytes[4u64], bytes[5u64], bytes[6u64], bytes[7u64]);
-            let w2: u32 = |cb|::u32_from_le_bytes(bytes[8u64], bytes[9u64], bytes[10u64], bytes[11u64]);
-            let w3: u32 = |cb|::u32_from_le_bytes(bytes[12u64], bytes[13u64], bytes[14u64], bytes[15u64]);
+            let w0: u32 = |codec_bytes|::u32_from_le_bytes(bytes[0u64], bytes[1u64], bytes[2u64], bytes[3u64]);
+            let w1: u32 = |codec_bytes|::u32_from_le_bytes(bytes[4u64], bytes[5u64], bytes[6u64], bytes[7u64]);
+            let w2: u32 = |codec_bytes|::u32_from_le_bytes(bytes[8u64], bytes[9u64], bytes[10u64], bytes[11u64]);
+            let w3: u32 = |codec_bytes|::u32_from_le_bytes(bytes[12u64], bytes[13u64], bytes[14u64], bytes[15u64]);
             let register: u8 = ((w0 >> 16u32) & 31u32) as u8;
             let exp1: u32 = match is_macos {
                 true -> 3531604016u32,
@@ -472,23 +495,29 @@ public machine decode_hosted_exit_process_register(
 }
 
 public machine decode_aarch64_selected_hosted_exit_process_i32(
-    target: |tp|::NativeTarget,
+    target: |target_profile|::NativeTarget,
     bytes: @[u8]
 ) -> OptMachineRegister {
     let range_value: OptU8 = decode_hosted_exit_process_register(target, bytes);
     let outcome: OptMachineRegister = match range_value.some {
-        true -> OptMachineRegister { some: true, register: |na|::reg_aarch64_x(range_value.value) },
-        false -> OptMachineRegister { some: false, register: |na|::reg_aarch64_x(0u8) }
+        true -> OptMachineRegister {
+                some: true,
+                register: |native_architecture|::reg_aarch64_x(range_value.value)
+            },
+        false -> OptMachineRegister {
+                some: false,
+                register: |native_architecture|::reg_aarch64_x(0u8)
+            }
     };
     outcome
 }
 
 public machine decode_hosted_write_byte_register(
-    target: |tp|::NativeTarget,
+    target: |target_profile|::NativeTarget,
     bytes: @[u8]
 ) -> WriteByteRegDecode {
-    let is_linux: bool8 = |tp|::native_target_eq(target, |tp|::target_linux_arm64());
-    let is_macos: bool8 = |tp|::native_target_eq(target, |tp|::target_macos_arm64());
+    let is_linux: bool8 = |target_profile|::native_target_eq(target, |target_profile|::target_linux_arm64());
+    let is_macos: bool8 = |target_profile|::native_target_eq(target, |target_profile|::target_macos_arm64());
     let outcome: WriteByteRegDecode = match (!is_linux && !is_macos) || (bytes.length % 4u64) != 0u64 {
         true -> WriteByteRegDecode { some: false, register: 0u8, displacement: 0u32 },
         false -> {
@@ -499,10 +528,10 @@ public machine decode_hosted_write_byte_register(
             match bytes.length < tail_bytes + 16u64 {
                 true -> WriteByteRegDecode { some: false, register: 0u8, displacement: 0u32 },
                 false -> {
-                    let prefix_len: u64 = bytes.length - tail_bytes;
-                    match !check_tail(is_linux, bytes[prefix_len..bytes.length]) {
+                    let prefix_length: u64 = bytes.length - tail_bytes;
+                    match !check_tail(is_linux, bytes[prefix_length..bytes.length]) {
                         true -> WriteByteRegDecode { some: false, register: 0u8, displacement: 0u32 },
-                        false -> decode_prefix(bytes, prefix_len)
+                        false -> decode_prefix(bytes, prefix_length)
                     }
                 }
             }
@@ -539,39 +568,39 @@ public machine decode_hosted_write_byte_register(
 
     machine decode_prefix(
         bytes: @[u8],
-        prefix_len: u64
+        prefix_length: u64
     ) -> WriteByteRegDecode
-        requires prefix_len >= 16u64 && prefix_len <= bytes.length
+        requires prefix_length >= 16u64 && prefix_length <= bytes.length
     {
-        let outcome: WriteByteRegDecode = match prefix_len == 16u64 {
+        let outcome: WriteByteRegDecode = match prefix_length == 16u64 {
             true -> {
                 let store: u32 = word_at_off(bytes, 0u64);
                 let w1: u32 = word_at_off(bytes, 4u64);
-                let addr: u32 = word_at_off(bytes, 8u64);
+                let address: u32 = word_at_off(bytes, 8u64);
                 let w3: u32 = word_at_off(bytes, 12u64);
-                let disp: u32 = (store >> 10u32) & 4095u32;
+                let displacement: u32 = (store >> 10u32) & 4095u32;
                 let register_id: u8 = (store & 31u32) as u8;
-                let ok: bool8 = (store & 4290773984u32) == 956302304u32 && w1 == 3531604000u32 && addr == (2432697313u32 | (disp << 10u32)) && w3 == 3531604002u32
-                    && register_id < 31u8;
-                WriteByteRegDecode { some: ok, register: register_id, displacement: disp }
+                let ok: bool8 = (store & 4290773984u32) == 956302304u32 && w1 == 3531604000u32 && address == (2432697313u32 | (displacement << 10u32))
+                    && w3 == 3531604002u32 && register_id < 31u8;
+                WriteByteRegDecode { some: ok, register: register_id, displacement: displacement }
             },
             false -> {
                 let copy: u32 = word_at_off(bytes, 0u64);
-                let s1: u32 = word_at_off(bytes, prefix_len - 12u64);
-                let s2: u32 = word_at_off(bytes, prefix_len - 8u64);
-                let s3: u32 = word_at_off(bytes, prefix_len - 4u64);
+                let s1: u32 = word_at_off(bytes, prefix_length - 12u64);
+                let s2: u32 = word_at_off(bytes, prefix_length - 8u64);
+                let s3: u32 = word_at_off(bytes, prefix_length - 4u64);
                 let head_ok: bool8 = (copy & 4292935679u32) == 704644066u32 && s1 == 956301346u32 && s2 == 3531604000u32 && s3 == 3531604002u32;
                 match !head_ok {
                     true -> WriteByteRegDecode { some: false, register: 0u8, displacement: 0u32 },
                     false -> {
-                        let steps_end: u64 = prefix_len - 12u64;
-                        let disp_opt: OptU64 = decode_address_bytes(bytes[4u64..steps_end], 1u8, 31u8);
+                        let steps_end: u64 = prefix_length - 12u64;
+                        let displacement_opt: OptU64 = decode_address_bytes(bytes[4u64..steps_end], 1u8, 31u8);
                         let target_register: u8 = ((copy >> 16u32) & 31u32) as u8;
-                        match disp_opt.some && disp_opt.value > 4095u64 && disp_opt.value <= 4294967295u64 && target_register < 31u8 {
+                        match displacement_opt.some && displacement_opt.value > 4095u64 && displacement_opt.value <= 4294967295u64 && target_register < 31u8 {
                             true -> WriteByteRegDecode {
                                     some: true,
                                     register: target_register,
-                                    displacement: disp_opt.value as u32
+                                    displacement: displacement_opt.value as u32
                                 },
                             false -> WriteByteRegDecode { some: false, register: 0u8, displacement: 0u32 }
                         }
@@ -584,19 +613,20 @@ public machine decode_hosted_write_byte_register(
 }
 
 public machine decode_aarch64_selected_hosted_write_byte_i32(
-    target: |tp|::NativeTarget,
+    target: |target_profile|::NativeTarget,
     bytes: @[u8]
 ) -> WriteByteMachineDecode {
-    let reg_value: WriteByteRegDecode = decode_hosted_write_byte_register(target, bytes);
-    let outcome: WriteByteMachineDecode = match reg_value.some {
-        true -> WriteByteMachineDecode {
+    let register_value: WriteByteRegDecode = decode_hosted_write_byte_register(target, bytes);
+    let outcome: WriteByteMachineDecode = match register_value.some {
+        true ->
+            WriteByteMachineDecode {
                 some: true,
-                register: |na|::reg_aarch64_x(reg_value.register),
-                displacement: reg_value.displacement
+                register: |native_architecture|::reg_aarch64_x(register_value.register),
+                displacement: register_value.displacement
             },
         false -> WriteByteMachineDecode {
                 some: false,
-                register: |na|::reg_aarch64_x(0u8),
+                register: |native_architecture|::reg_aarch64_x(0u8),
                 displacement: 0u32
             }
     };

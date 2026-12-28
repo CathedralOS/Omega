@@ -3,8 +3,8 @@
 // Darwin `errno`, sets `FD_CLOEXEC` and `SO_NOSIGPIPE` on opened/accepted
 // sockets, and supplies Darwin's `sockaddr` length-byte and errno table.
 
-use network/network.omg as net;
-use filesystem/platforms/posix/filesystem_adapter.omg as fs_adapter;
+use network/network.omg;
+use filesystem/platforms/posix/filesystem_adapter.omg;
 use network/platforms/posix/network_host.omg as raw_net;
 use network/platforms/shared_network_common.omg as common;
 use {omega}/language/core/authority/network_authority.omg as authority;
@@ -168,25 +168,25 @@ public DarwinPosixNetworkTarget satisfies |raw_net|::PosixNetworkTarget {
 
     machine error_kind(
         neg_errno: i32
-    ) -> |net|::NetworkErrorKind
+    ) -> |network|::NetworkErrorKind
         reaches none
     {
         transition neg_errno {
-            -4 -> |net|::NetworkErrorKind::Interrupted,
-            -13 -> |net|::NetworkErrorKind::PermissionDenied,
-            -22 -> |net|::NetworkErrorKind::InvalidInput,
-            -35 -> |net|::NetworkErrorKind::WouldBlock,
-            -40 -> |net|::NetworkErrorKind::BufferTooSmall,
-            -45 -> |net|::NetworkErrorKind::Unsupported,
-            -48 -> |net|::NetworkErrorKind::AddrInUse,
-            -49 -> |net|::NetworkErrorKind::AddrNotAvailable,
-            -51 -> |net|::NetworkErrorKind::Unreachable,
-            -54 -> |net|::NetworkErrorKind::Reset,
-            -57 -> |net|::NetworkErrorKind::Closed,
-            -60 -> |net|::NetworkErrorKind::TimedOut,
-            -61 -> |net|::NetworkErrorKind::Refused,
-            -65 -> |net|::NetworkErrorKind::Unreachable,
-            _ -> |net|::NetworkErrorKind::Other
+            -4 -> |network|::NetworkErrorKind::Interrupted,
+            -13 -> |network|::NetworkErrorKind::PermissionDenied,
+            -22 -> |network|::NetworkErrorKind::InvalidInput,
+            -35 -> |network|::NetworkErrorKind::WouldBlock,
+            -40 -> |network|::NetworkErrorKind::BufferTooSmall,
+            -45 -> |network|::NetworkErrorKind::Unsupported,
+            -48 -> |network|::NetworkErrorKind::AddrInUse,
+            -49 -> |network|::NetworkErrorKind::AddrNotAvailable,
+            -51 -> |network|::NetworkErrorKind::Unreachable,
+            -54 -> |network|::NetworkErrorKind::Reset,
+            -57 -> |network|::NetworkErrorKind::Closed,
+            -60 -> |network|::NetworkErrorKind::TimedOut,
+            -61 -> |network|::NetworkErrorKind::Refused,
+            -65 -> |network|::NetworkErrorKind::Unreachable,
+            _ -> |network|::NetworkErrorKind::Other
         }
     }
 }
@@ -195,7 +195,7 @@ machine darwin_neg_errno_i32(
 ) -> i32
     reaches none
 {
-    let code: i64 = |numeric|::widen_i32_to_i64(|fs_adapter|::posix_errno());
+    let code: i64 = |numeric|::widen_i32_to_i64(|filesystem_adapter|::posix_errno());
     let neg: i32 = |numeric|::narrow_i64_to_i32_wrapping(0 - code);
     transition neg < 0 {
         true -> neg,
@@ -207,7 +207,7 @@ machine darwin_neg_errno_i64(
 ) -> i64
     reaches none
 {
-    let code: i64 = |numeric|::widen_i32_to_i64(|fs_adapter|::posix_errno());
+    let code: i64 = |numeric|::widen_i32_to_i64(|filesystem_adapter|::posix_errno());
     let neg: i64 = 0 - code;
     transition neg < 0 {
         true -> neg,
@@ -227,24 +227,24 @@ public machine settle_i32(
 }
 
 machine settle_i64(
-    rc: i64
+    return_code: i64
 ) -> i64
     reaches none
 {
-    transition rc < 0 {
+    transition return_code < 0 {
         true -> darwin_neg_errno_i64(),
-        false -> rc
+        false -> return_code
     }
 }
 
 machine configure_new_socket<const Io: DarwinPosixNetworkIo>(
-    fd: i32
+    file_descriptor: i32
 )
     reaches none
 {
-    _ = Io::fcntl(fd, DARWIN_F_SETFD, DARWIN_FD_CLOEXEC as i64);
+    _ = Io::fcntl(file_descriptor, DARWIN_F_SETFD, DARWIN_FD_CLOEXEC as i64);
     let one: [u8; 4] = [1, 0, 0, 0];
-    _ = Io::setsockopt(fd, DARWIN_SOL_SOCKET, DARWIN_SO_NOSIGPIPE, @one[..]);
+    _ = Io::setsockopt(file_descriptor, DARWIN_SOL_SOCKET, DARWIN_SO_NOSIGPIPE, @one[..]);
 }
 
 public machine darwin_socket_open<const Io: DarwinPosixNetworkIo>(
@@ -254,10 +254,10 @@ public machine darwin_socket_open<const Io: DarwinPosixNetworkIo>(
 ) -> i32
     reaches |authority|::Network
 {
-    let fd: i32 = settle_i32(Io::socket(domain, sock_type, protocol));
-    let outcome: i32 = match fd >= 0 {
+    let file_descriptor: i32 = settle_i32(Io::socket(domain, sock_type, protocol));
+    let outcome: i32 = match file_descriptor >= 0 {
         true -> {
-            configure_new_socket::<Io>(fd);
+            configure_new_socket::<Io>(file_descriptor);
             match sock_type == DARWIN_SOCK_DGRAM {
                 true -> {
                     // Darwin defaults UDP SO_SNDBUF to net.inet.udp.maxdgram (9216 bytes),
@@ -265,13 +265,13 @@ public machine darwin_socket_open<const Io: DarwinPosixNetworkIo>(
                     // Raise SO_SNDBUF to 65536 (little-endian 0x0001_0000) while keeping
                     // >64 KiB payloads rejected with EMSGSIZE (BufferTooSmall).
                     let dgram_sndbuf: [u8; 4] = [0, 0, 1, 0];
-                    _ = Io::setsockopt(fd, DARWIN_SOL_SOCKET, DARWIN_SO_SNDBUF, @dgram_sndbuf[..]);
+                    _ = Io::setsockopt(file_descriptor, DARWIN_SOL_SOCKET, DARWIN_SO_SNDBUF, @dgram_sndbuf[..]);
                 },
                 false -> {}
             };
-            fd
+            file_descriptor
         },
-        false -> fd
+        false -> file_descriptor
     };
     outcome
 }
@@ -309,13 +309,13 @@ public machine darwin_accept_raw<const Io: DarwinPosixNetworkIo>(
 ) -> i32
     reaches |authority|::NetworkServe
 {
-    mutable addr: [u8; 28];
+    mutable address: [u8; 28];
     mutable addrlen: u32 = 28;
-    let cfd: i32 = settle_i32(Io::accept(fd, @mutable addr, @mutable addrlen));
+    let cfd: i32 = settle_i32(Io::accept(fd, @mutable address, @mutable addrlen));
     let outcome: i32 = match cfd >= 0 {
         true -> {
             configure_new_socket::<Io>(cfd);
-            |common|::copy_sockaddr_out(@addr, peer_out);
+            |common|::copy_sockaddr_out(@address, peer_out);
             cfd
         },
         false -> cfd
@@ -366,12 +366,12 @@ public machine darwin_recvfrom_raw<const Io: DarwinPosixNetworkIo>(
     reaches |authority|::NetworkReceive
 {
     let want: u64 = |common|::clamp_u64(count, buffer.length);
-    mutable addr: [u8; 28];
+    mutable address: [u8; 28];
     mutable addrlen: u32 = 28;
-    let total_count: i64 = settle_i64(Io::recvfrom(fd, @mutable buffer[0..want], flags, @mutable addr, @mutable addrlen));
+    let total_count: i64 = settle_i64(Io::recvfrom(fd, @mutable buffer[0..want], flags, @mutable address, @mutable addrlen));
     let outcome: i64 = match total_count >= 0 {
         true -> {
-            |common|::copy_sockaddr_out(@addr, src_addr_out);
+            |common|::copy_sockaddr_out(@address, src_addr_out);
             total_count
         },
         false -> total_count
@@ -396,15 +396,15 @@ public machine darwin_getsockname_raw<const Io: DarwinPosixNetworkIo>(
 ) -> i32
     reaches none
 {
-    mutable addr: [u8; 28];
+    mutable address: [u8; 28];
     mutable addrlen: u32 = 28;
-    let rc: i32 = settle_i32(Io::getsockname(fd, @mutable addr, @mutable addrlen));
-    let outcome: i32 = match rc == 0 {
+    let return_code: i32 = settle_i32(Io::getsockname(fd, @mutable address, @mutable addrlen));
+    let outcome: i32 = match return_code == 0 {
         true -> {
-            |common|::copy_sockaddr_out(@addr, local_out);
+            |common|::copy_sockaddr_out(@address, local_out);
             0
         },
-        false -> rc
+        false -> return_code
     };
     outcome
 }

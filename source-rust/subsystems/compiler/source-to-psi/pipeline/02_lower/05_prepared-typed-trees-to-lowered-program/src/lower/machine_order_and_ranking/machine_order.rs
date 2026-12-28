@@ -850,23 +850,30 @@ mod outcome_tests {
     #[test]
     fn changed_machine_id_set_tracks_monotonic_duplicates_and_out_of_order() {
         let mut changed: arena::IdSet<MachineId> = arena::IdSet::new();
-        let m1 = MachineId::new(1).unwrap();
-        let m2 = MachineId::new(2).unwrap();
-        let m3 = MachineId::new(3).unwrap();
-        let m5 = MachineId::new(5).unwrap();
-        let m65 = MachineId::new(65).unwrap();
-        let m130 = MachineId::new(130).unwrap();
+        let machine_1 = MachineId::new(1).unwrap();
+        let machine_2 = MachineId::new(2).unwrap();
+        let machine_3 = MachineId::new(3).unwrap();
+        let machine_5 = MachineId::new(5).unwrap();
+        let machine_65 = MachineId::new(65).unwrap();
+        let machine_130 = MachineId::new(130).unwrap();
 
-        changed.insert(m2);
-        changed.insert(m5);
-        changed.insert(m5);
-        changed.insert(m1);
-        changed.insert(m130);
-        changed.insert(m3);
-        changed.insert(m65);
-        changed.insert(m2);
+        changed.insert(machine_2);
+        changed.insert(machine_5);
+        changed.insert(machine_5);
+        changed.insert(machine_1);
+        changed.insert(machine_130);
+        changed.insert(machine_3);
+        changed.insert(machine_65);
+        changed.insert(machine_2);
 
-        for id in [m1, m2, m3, m5, m65, m130] {
+        for id in [
+            machine_1,
+            machine_2,
+            machine_3,
+            machine_5,
+            machine_65,
+            machine_130,
+        ] {
             assert!(changed.contains(id));
         }
         assert!(!changed.contains(MachineId::new(4).unwrap()));

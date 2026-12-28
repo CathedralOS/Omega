@@ -128,9 +128,9 @@ public machine test_observed_plan_normalization_zero_tails_and_refusals()
     let str_routes: [u8; 6] = "routes";
     let str_machine: [u8; 7] = "Machine";
     let str_requirement: [u8; 11] = "Requirement";
-    let str_decl_id: [u8; 20] = "declaration_identity";
+    let string_declaration_id: [u8; 20] = "declaration_identity";
     let str_call_id: [u8; 17] = "callable_identity";
-    let str_src_rev: [u8; 15] = "source_revision";
+    let string_source_reverse: [u8; 15] = "source_revision";
     let str_region: [u8; 6] = "region";
     let str_callers: [u8; 7] = "callers";
     let str_subject: [u8; 7] = "Subject";
@@ -143,7 +143,7 @@ public machine test_observed_plan_normalization_zero_tails_and_refusals()
     let str_owner_app: [u8; 17] = "owner_application";
     let str_name: [u8; 4] = "name";
     let str_qtype: [u8; 14] = "qualified_type";
-    let str_decl_pos: [u8; 20] = "declaration_position";
+    let string_declaration_position: [u8; 20] = "declaration_position";
     let str_has_stable: [u8; 17] = "has_stable_number";
     let str_is_erased: [u8; 9] = "is_erased";
     let str_stable_num: [u8; 13] = "stable_number";
@@ -160,11 +160,11 @@ public machine test_observed_plan_normalization_zero_tails_and_refusals()
     let str_img: [u8; 12] = "RuleCell:img";
     let str_rev1: [u8; 4] = "rev1";
     let str_rev_bad: [u8; 4] = "revX";
-    let str_owner_val: [u8; 13] = "demo:RuleCell";
+    let string_owner_value: [u8; 13] = "demo:RuleCell";
     let str_field_mem: [u8; 19] = "demo:RuleCell:value";
     let str_field_bad: [u8; 19] = "demo:RuleCell:bogus";
-    let str_val_name: [u8; 5] = "value";
-    let str_u32: [u8; 3] = "u32";
+    let string_value_name: [u8; 5] = "value";
+    let string_u32: [u8; 3] = "u32";
     let str_m_decl: [u8; 16] = "demo:return_plan";
     let str_m_app: [u8; 18] = "demo:return_plan()";
     let str_r_decl: [u8; 20] = "demo:PlanReader:read";
@@ -186,9 +186,9 @@ public machine test_observed_plan_normalization_zero_tails_and_refusals()
     let s_routes: |reflection|::ByteSpan = copy_bytes_into(@mutable pool[..], 150u64, @str_routes[..]);
     let s_machine: |reflection|::ByteSpan = copy_bytes_into(@mutable pool[..], 160u64, @str_machine[..]);
     let s_requirement: |reflection|::ByteSpan = copy_bytes_into(@mutable pool[..], 170u64, @str_requirement[..]);
-    let s_decl_id: |reflection|::ByteSpan = copy_bytes_into(@mutable pool[..], 184u64, @str_decl_id[..]);
+    let s_decl_id: |reflection|::ByteSpan = copy_bytes_into(@mutable pool[..], 184u64, @string_declaration_id[..]);
     let s_call_id: |reflection|::ByteSpan = copy_bytes_into(@mutable pool[..], 208u64, @str_call_id[..]);
-    let s_src_rev: |reflection|::ByteSpan = copy_bytes_into(@mutable pool[..], 228u64, @str_src_rev[..]);
+    let s_src_rev: |reflection|::ByteSpan = copy_bytes_into(@mutable pool[..], 228u64, @string_source_reverse[..]);
     let s_region: |reflection|::ByteSpan = copy_bytes_into(@mutable pool[..], 246u64, @str_region[..]);
     let s_callers: |reflection|::ByteSpan = copy_bytes_into(@mutable pool[..], 256u64, @str_callers[..]);
     let s_subject: |reflection|::ByteSpan = copy_bytes_into(@mutable pool[..], 266u64, @str_subject[..]);
@@ -201,7 +201,7 @@ public machine test_observed_plan_normalization_zero_tails_and_refusals()
     let s_owner_app: |reflection|::ByteSpan = copy_bytes_into(@mutable pool[..], 350u64, @str_owner_app[..]);
     let s_name: |reflection|::ByteSpan = copy_bytes_into(@mutable pool[..], 370u64, @str_name[..]);
     let s_qtype: |reflection|::ByteSpan = copy_bytes_into(@mutable pool[..], 378u64, @str_qtype[..]);
-    let s_decl_pos: |reflection|::ByteSpan = copy_bytes_into(@mutable pool[..], 396u64, @str_decl_pos[..]);
+    let s_decl_pos: |reflection|::ByteSpan = copy_bytes_into(@mutable pool[..], 396u64, @string_declaration_position[..]);
     let s_has_stable: |reflection|::ByteSpan = copy_bytes_into(@mutable pool[..], 420u64, @str_has_stable[..]);
     let s_is_erased: |reflection|::ByteSpan = copy_bytes_into(@mutable pool[..], 440u64, @str_is_erased[..]);
     let s_stable_num: |reflection|::ByteSpan = copy_bytes_into(@mutable pool[..], 452u64, @str_stable_num[..]);
@@ -218,11 +218,11 @@ public machine test_observed_plan_normalization_zero_tails_and_refusals()
     let s_img: |reflection|::ByteSpan = copy_bytes_into(@mutable pool[..], 578u64, @str_img[..]);
     let s_rev1: |reflection|::ByteSpan = copy_bytes_into(@mutable pool[..], 594u64, @str_rev1[..]);
     let s_rev_bad: |reflection|::ByteSpan = copy_bytes_into(@mutable pool[..], 600u64, @str_rev_bad[..]);
-    let s_owner_val: |reflection|::ByteSpan = copy_bytes_into(@mutable pool[..], 608u64, @str_owner_val[..]);
+    let s_owner_val: |reflection|::ByteSpan = copy_bytes_into(@mutable pool[..], 608u64, @string_owner_value[..]);
     let s_field_mem: |reflection|::ByteSpan = copy_bytes_into(@mutable pool[..], 624u64, @str_field_mem[..]);
     let s_field_bad: |reflection|::ByteSpan = copy_bytes_into(@mutable pool[..], 646u64, @str_field_bad[..]);
-    let s_val_name: |reflection|::ByteSpan = copy_bytes_into(@mutable pool[..], 668u64, @str_val_name[..]);
-    let s_u32: |reflection|::ByteSpan = copy_bytes_into(@mutable pool[..], 676u64, @str_u32[..]);
+    let s_val_name: |reflection|::ByteSpan = copy_bytes_into(@mutable pool[..], 668u64, @string_value_name[..]);
+    let s_u32: |reflection|::ByteSpan = copy_bytes_into(@mutable pool[..], 676u64, @string_u32[..]);
     let s_m_decl: |reflection|::ByteSpan = copy_bytes_into(@mutable pool[..], 684u64, @str_m_decl[..]);
     let s_m_app: |reflection|::ByteSpan = copy_bytes_into(@mutable pool[..], 704u64, @str_m_app[..]);
     let s_r_decl: |reflection|::ByteSpan = copy_bytes_into(@mutable pool[..], 726u64, @str_r_decl[..]);
@@ -812,7 +812,7 @@ public machine test_observed_plan_normalization_zero_tails_and_refusals()
             source_revision: s_rev1
         }
     ];
-    let call_args: [|returned_plan|::PlanCallArgumentBinding; 1] = [|returned_plan|::PlanCallArgumentBinding { constructed_type_valid: true, is_type_schema: true, value_node: 1u32 }];
+    let call_arguments: [|returned_plan|::PlanCallArgumentBinding; 1] = [|returned_plan|::PlanCallArgumentBinding { constructed_type_valid: true, is_type_schema: true, value_node: 1u32 }];
     let empty_collections: [|returned_plan|::FieldCollectionImageEntry; 0] = [];
     let ok_receipt: |returned_plan|::PlanReceiptEnvelope = |returned_plan|::PlanReceiptEnvelope {
         site_matches: true,
@@ -842,7 +842,7 @@ public machine test_observed_plan_normalization_zero_tails_and_refusals()
     // Positive: full observed plan normalizes cleanly, keeping all 3 distinct reader rows and both observations!
     let ok_norm: |returned_plan|::NormalizedAccessPlan = |returned_plan|::normalize_for_schema(
         ok_receipt,
-        @call_args[..],
+        @call_arguments[..],
         schema_header,
         @schema_fields[..],
         @pool[..],
@@ -886,7 +886,7 @@ public machine test_observed_plan_normalization_zero_tails_and_refusals()
     lookalike_receipt.result_core_vocabulary = |reflection|::CORE_VOCAB_NONE;
     let err_lookalike: |returned_plan|::NormalizedAccessPlan = |returned_plan|::normalize_for_schema(
         lookalike_receipt,
-        @call_args[..],
+        @call_arguments[..],
         schema_header,
         @schema_fields[..],
         @pool[..],
@@ -915,7 +915,7 @@ public machine test_observed_plan_normalization_zero_tails_and_refusals()
     nodes[36u64].payload_length = 31u64;
     let err_31: |returned_plan|::NormalizedAccessPlan = |returned_plan|::normalize_for_schema(
         ok_receipt,
-        @call_args[..],
+        @call_arguments[..],
         schema_header,
         @schema_fields[..],
         @pool[..],
@@ -945,7 +945,7 @@ public machine test_observed_plan_normalization_zero_tails_and_refusals()
     nodes[15u64].tag = s_field_bad;
     let err_member: |returned_plan|::NormalizedAccessPlan = |returned_plan|::normalize_for_schema(
         ok_receipt,
-        @call_args[..],
+        @call_arguments[..],
         schema_header,
         @schema_fields[..],
         @pool[..],
@@ -974,7 +974,7 @@ public machine test_observed_plan_normalization_zero_tails_and_refusals()
     // Negative twin 4: mutated source_revision -> PLAN_ERR_FIELD_FOREIGN_OWNER.
     let err_rev: |returned_plan|::NormalizedAccessPlan = |returned_plan|::normalize_for_schema(
         ok_receipt,
-        @call_args[..],
+        @call_arguments[..],
         schema_header,
         @schema_fields[..],
         @pool[..],
@@ -1003,7 +1003,7 @@ public machine test_observed_plan_normalization_zero_tails_and_refusals()
     nodes[11u64].tag = s_requirement;
     let err_auth: |returned_plan|::NormalizedAccessPlan = |returned_plan|::normalize_for_schema(
         ok_receipt,
-        @call_args[..],
+        @call_arguments[..],
         schema_header,
         @schema_fields[..],
         @pool[..],
@@ -1034,7 +1034,7 @@ public machine test_observed_plan_normalization_zero_tails_and_refusals()
     foreign_pkg_receipt.domain_package_identity = s_rev1;
     let err_foreign_pkg: |returned_plan|::NormalizedAccessPlan = |returned_plan|::normalize_for_schema(
         foreign_pkg_receipt,
-        @call_args[..],
+        @call_arguments[..],
         schema_header,
         @schema_fields[..],
         @pool[..],
@@ -1064,7 +1064,7 @@ public machine test_observed_plan_normalization_zero_tails_and_refusals()
     missing_pkg_receipt.domain_package_identity = |reflection|::empty_byte_span();
     let err_missing_pkg: |returned_plan|::NormalizedAccessPlan = |returned_plan|::normalize_for_schema(
         missing_pkg_receipt,
-        @call_args[..],
+        @call_arguments[..],
         schema_header,
         @schema_fields[..],
         @pool[..],
@@ -1093,7 +1093,7 @@ public machine test_observed_plan_normalization_zero_tails_and_refusals()
     fields[51u64].value_node = 2u32;
     let err_no_consumers: |returned_plan|::NormalizedAccessPlan = |returned_plan|::normalize_for_schema(
         ok_receipt,
-        @call_args[..],
+        @call_arguments[..],
         schema_header,
         @schema_fields[..],
         @pool[..],
@@ -1123,7 +1123,7 @@ public machine test_observed_plan_normalization_zero_tails_and_refusals()
     fields[52u64].value_node = 45u32;
     let err_partial_consumer: |returned_plan|::NormalizedAccessPlan = |returned_plan|::normalize_for_schema(
         ok_receipt,
-        @call_args[..],
+        @call_arguments[..],
         schema_header,
         @schema_fields[..],
         @pool[..],
@@ -1153,7 +1153,7 @@ public machine test_observed_plan_normalization_zero_tails_and_refusals()
     nodes[43u64].payload_length = 31u64;
     let err_consumers_31: |returned_plan|::NormalizedAccessPlan = |returned_plan|::normalize_for_schema(
         ok_receipt,
-        @call_args[..],
+        @call_arguments[..],
         schema_header,
         @schema_fields[..],
         @pool[..],
@@ -1183,7 +1183,7 @@ public machine test_observed_plan_normalization_zero_tails_and_refusals()
     fields[52u64].value_node = 47u32;
     let err_cleanup_choice: |returned_plan|::NormalizedAccessPlan = |returned_plan|::normalize_for_schema(
         ok_receipt,
-        @call_args[..],
+        @call_arguments[..],
         schema_header,
         @schema_fields[..],
         @pool[..],
@@ -1213,7 +1213,7 @@ public machine test_observed_plan_normalization_zero_tails_and_refusals()
     nodes[40u64].payload_length = 9u64;
     let err_old_roster: |returned_plan|::NormalizedAccessPlan = |returned_plan|::normalize_for_schema(
         ok_receipt,
-        @call_args[..],
+        @call_arguments[..],
         schema_header,
         @schema_fields[..],
         @pool[..],
@@ -1256,10 +1256,10 @@ public machine test_field_collections_scalar_u32_erased_fields_and_utf8()
 
     // Direct `normalize_access_plan` checks:
     // 1) Erased field rejects active Stable/External/Atomic operation, allows Inaccessible & all-false ops.
-    let str_f1: [u8; 2] = "f1";
-    let str_f2: [u8; 2] = "f2";
-    let f1_span: |reflection|::ByteSpan = copy_bytes_into(@mutable pool[..], 24u64, @str_f1[..]);
-    let f2_span: |reflection|::ByteSpan = copy_bytes_into(@mutable pool[..], 28u64, @str_f2[..]);
+    let string_f1: [u8; 2] = "f1";
+    let string_f2: [u8; 2] = "f2";
+    let f1_span: |reflection|::ByteSpan = copy_bytes_into(@mutable pool[..], 24u64, @string_f1[..]);
+    let f2_span: |reflection|::ByteSpan = copy_bytes_into(@mutable pool[..], 28u64, @string_f2[..]);
     let members: [|returned_plan|::SchemaFieldRecord; 2] = [
         |returned_plan|::SchemaFieldRecord {
             handle: 10u32,
@@ -1498,10 +1498,10 @@ public machine test_fields_collection_scalar_u32_and_precondition_refusals()
     let str_type_schema: [u8; 15] = "core:TypeSchema";
     let str_access_plan: [u8; 15] = "core:AccessPlan";
     let str_img_sum: [u8; 7] = "Sum:img";
-    let str_img_u32: [u8; 7] = "u32:img";
+    let string_img_u32: [u8; 7] = "u32:img";
     let str_rev1: [u8; 4] = "rev1";
     let str_owner_sum: [u8; 8] = "demo:Sum";
-    let str_owner_u32: [u8; 3] = "u32";
+    let string_owner_u32: [u8; 3] = "u32";
     let str_mem_plain: [u8; 11] = "sum:plain_f";
     let str_mem_case: [u8; 11] = "sum:case_pl";
     let str_case_tag: [u8; 6] = "CaseId";
@@ -1526,10 +1526,10 @@ public machine test_fields_collection_scalar_u32_and_precondition_refusals()
     let s_type_schema: |reflection|::ByteSpan = copy_bytes_into(@mutable pool[..], 198u64, @str_type_schema[..]);
     let s_access_plan: |reflection|::ByteSpan = copy_bytes_into(@mutable pool[..], 216u64, @str_access_plan[..]);
     let s_img_sum: |reflection|::ByteSpan = copy_bytes_into(@mutable pool[..], 234u64, @str_img_sum[..]);
-    let s_img_u32: |reflection|::ByteSpan = copy_bytes_into(@mutable pool[..], 244u64, @str_img_u32[..]);
+    let s_img_u32: |reflection|::ByteSpan = copy_bytes_into(@mutable pool[..], 244u64, @string_img_u32[..]);
     let s_rev1: |reflection|::ByteSpan = copy_bytes_into(@mutable pool[..], 254u64, @str_rev1[..]);
     let s_owner_sum: |reflection|::ByteSpan = copy_bytes_into(@mutable pool[..], 260u64, @str_owner_sum[..]);
-    let s_owner_u32: |reflection|::ByteSpan = copy_bytes_into(@mutable pool[..], 270u64, @str_owner_u32[..]);
+    let s_owner_u32: |reflection|::ByteSpan = copy_bytes_into(@mutable pool[..], 270u64, @string_owner_u32[..]);
     let s_mem_plain: |reflection|::ByteSpan = copy_bytes_into(@mutable pool[..], 276u64, @str_mem_plain[..]);
     let s_mem_case: |reflection|::ByteSpan = copy_bytes_into(@mutable pool[..], 290u64, @str_mem_case[..]);
     let s_case_tag: |reflection|::ByteSpan = copy_bytes_into(@mutable pool[..], 304u64, @str_case_tag[..]);
@@ -1787,7 +1787,7 @@ public machine test_fields_collection_scalar_u32_and_precondition_refusals()
         }
     ];
     let empty_known: [|reflection|::CallableDescription; 0] = [];
-    let call_args: [|returned_plan|::PlanCallArgumentBinding; 1] = [|returned_plan|::PlanCallArgumentBinding { constructed_type_valid: true, is_type_schema: true, value_node: 1u32 }];
+    let call_arguments: [|returned_plan|::PlanCallArgumentBinding; 1] = [|returned_plan|::PlanCallArgumentBinding { constructed_type_valid: true, is_type_schema: true, value_node: 1u32 }];
     let ok_receipt: |returned_plan|::PlanReceiptEnvelope = |returned_plan|::PlanReceiptEnvelope {
         site_matches: true,
         charge_valid: true,
@@ -1816,7 +1816,7 @@ public machine test_fields_collection_scalar_u32_and_precondition_refusals()
     // Positive 1: `Fields` on sum skips variant payload handle 20 and yields ONLY handle 10!
     let sum_norm: |returned_plan|::NormalizedAccessPlan = |returned_plan|::normalize_for_schema(
         ok_receipt,
-        @call_args[..],
+        @call_arguments[..],
         sum_header,
         @sum_fields[..],
         @pool[..],
@@ -1847,7 +1847,7 @@ public machine test_fields_collection_scalar_u32_and_precondition_refusals()
     nodes[0u64].tag = s_img_u32;
     let u32_norm: |returned_plan|::NormalizedAccessPlan = |returned_plan|::normalize_for_schema(
         ok_receipt,
-        @call_args[..],
+        @call_arguments[..],
         scalar_u32_header,
         @sum_fields[..],
         @pool[..],
@@ -1875,7 +1875,7 @@ public machine test_fields_collection_scalar_u32_and_precondition_refusals()
     assert_true(u32_norm.writer_row_count == 1u64 && writers[0u64].region_handle == 7u32);
 
     // Negative twin: 2 TypeSchema arguments -> PLAN_ERR_NON_UNIQUE_TYPE_SCHEMA_ARG.
-    let two_schema_args: [|returned_plan|::PlanCallArgumentBinding; 2] = [
+    let two_schema_arguments: [|returned_plan|::PlanCallArgumentBinding; 2] = [
         |returned_plan|::PlanCallArgumentBinding {
             constructed_type_valid: true,
             is_type_schema: true,
@@ -1887,12 +1887,12 @@ public machine test_fields_collection_scalar_u32_and_precondition_refusals()
             value_node: 1u32
         }
     ];
-    mutable two_arg_receipt: |returned_plan|::PlanReceiptEnvelope = ok_receipt;
-    two_arg_receipt.call_argument_count = 2u64;
-    two_arg_receipt.receipt_argument_count = 2u64;
-    let err_two_args: |returned_plan|::NormalizedAccessPlan = |returned_plan|::normalize_for_schema(
-        two_arg_receipt,
-        @two_schema_args[..],
+    mutable two_argument_receipt: |returned_plan|::PlanReceiptEnvelope = ok_receipt;
+    two_argument_receipt.call_argument_count = 2u64;
+    two_argument_receipt.receipt_argument_count = 2u64;
+    let error_two_arguments: |returned_plan|::NormalizedAccessPlan = |returned_plan|::normalize_for_schema(
+        two_argument_receipt,
+        @two_schema_arguments[..],
         scalar_u32_header,
         @sum_fields[..],
         @pool[..],
@@ -1915,13 +1915,13 @@ public machine test_fields_collection_scalar_u32_and_precondition_refusals()
         @mutable reach_services[..],
         @mutable scratch_regions[..]
     );
-    assert_true(err_two_args.status == |returned_plan|::PLAN_ERR_NON_UNIQUE_TYPE_SCHEMA_ARG);
+    assert_true(error_two_arguments.status == |returned_plan|::PLAN_ERR_NON_UNIQUE_TYPE_SCHEMA_ARG);
 
     // Negative twin: duplicate member_identity in schema -> PLAN_ERR_DUPLICATE_MEMBER_IDENTITY.
     let dup_fields: [|returned_plan|::SchemaFieldRecord; 2] = [sum_fields[0u64], sum_fields[0u64]];
     let err_dup: |returned_plan|::NormalizedAccessPlan = |returned_plan|::normalize_for_schema(
         ok_receipt,
-        @call_args[..],
+        @call_arguments[..],
         sum_header,
         @dup_fields[..],
         @pool[..],

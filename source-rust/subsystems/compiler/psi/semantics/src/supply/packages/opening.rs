@@ -63,11 +63,11 @@ pub(super) fn projection(
                 .result
                 .structural()
                 .ok_or("package field copy lacks a structural result")?;
-            let ty = type_index
+            let value_type = type_index
                 .find(value.structural_type)
                 .ok_or("opened reference has no type")?;
             if !matches!(
-                ty.shape,
+                value_type.shape,
                 StructuralTypeShape::Reference {
                     access: StructuralAccess::SharedBorrow,
                     ..
@@ -135,10 +135,10 @@ pub(super) fn subject_reference(
     machine: &TerminalMachine,
     operation: &Operation,
     opening: &TerminalPackageOpening,
-    arg: &StructuralArgument,
+    argument: &StructuralArgument,
     required: FieldMatch,
 ) -> Option<(StructuralTypeId, StructuralAccess)> {
-    let (StructuralPathSegment::Referent, stored) = arg.path.split_last()? else {
+    let (StructuralPathSegment::Referent, stored) = argument.path.split_last()? else {
         return None;
     };
     for (segment_index, segment) in stored.iter().enumerate() {
@@ -147,12 +147,17 @@ pub(super) fn subject_reference(
         };
         let prefix = &stored[..segment_index];
         let same =
-            subjects::same_storage_at(module, machine, operation, opening, arg.place, prefix);
+            subjects::same_storage_at(module, machine, operation, opening, argument.place, prefix);
         if !(same
             || matches!(required, FieldMatch::Witness)
-                && arg.access == StructuralAccess::SharedBorrow
+                && argument.access == StructuralAccess::SharedBorrow
                 && subjects::copies_value_at(
-                    module, machine, operation, opening, arg.place, prefix,
+                    module,
+                    machine,
+                    operation,
+                    opening,
+                    argument.place,
+                    prefix,
                 ))
         {
             continue;

@@ -273,7 +273,7 @@ pub(crate) fn infer_sort_handle_with_stack(
     budget: &mut Budget,
     inferred: &mut InferredTypes,
 ) -> Result<TermHandle, CoreError> {
-    let ty = drive_in_mut_context(
+    let type_term = drive_in_mut_context(
         arena,
         context,
         stack,
@@ -283,7 +283,7 @@ pub(crate) fn infer_sort_handle_with_stack(
         &|_| false,
     )?
     .require_inferred();
-    inferred_sort_handle(arena, context, term, ty, budget)
+    inferred_sort_handle(arena, context, term, type_term, budget)
 }
 
 pub(crate) fn check_formed_with_stack(
@@ -347,10 +347,10 @@ pub(crate) fn check_proof_evidence_context_with_stack(
     let JudgmentScratch { stack, inferred } = scratch;
     // Each binding and the final proof use the same checked signature.
     // The scope key distinguishes terms under different binder prefixes.
-    let checked_sig = context.signature().is_checked();
-    context.set_checked_environment(checked_sig);
+    let checked_signature = context.signature().is_checked();
+    context.set_checked_environment(checked_signature);
     for &binding in bindings {
-        let ty = drive_in_mut_context(
+        let type_term = drive_in_mut_context(
             arena,
             context,
             stack,
@@ -360,7 +360,7 @@ pub(crate) fn check_proof_evidence_context_with_stack(
             &|_| false,
         )?
         .require_inferred();
-        inferred_sort_handle(arena, context, binding, ty, budget)?;
+        inferred_sort_handle(arena, context, binding, type_term, budget)?;
         context.bindings.push(binding);
     }
     if !bindings.is_empty() {
@@ -598,14 +598,14 @@ impl ScopeZeroSlot {
 #[inline]
 fn dense_existing_terms(arena: &TermArena) -> usize {
     let base = arena.base_len_u32() as usize;
-    let len = arena.len();
+    let term_count = arena.len();
     // For frozen-prefix delta arenas, the local suffix (`base + 1..=len`) holds
     // the obligation's own terms; indexing it directly avoids hash probing on
     // every local scope-0 inference while keeping the frozen prefix sparse.
-    if base > 0 && len.saturating_sub(base) <= MAX_DENSE_LOCAL_DELTA {
+    if base > 0 && term_count.saturating_sub(base) <= MAX_DENSE_LOCAL_DELTA {
         base
     } else {
-        len
+        term_count
     }
 }
 
@@ -872,11 +872,11 @@ fn only_binders_introduced_during_inference_receive_scope_keys() {
 #[test]
 fn flat_inferred_types_spills_buckets_and_preserves_scope_zero_across_clear_scoped() {
     let mut arena = TermArena::new();
-    let base_ty = arena.insert(Term::Two);
+    let base_type = arena.insert(Term::Two);
     let mut context = Context::empty();
     let mut inferred = InferredTypes::for_arena(&arena);
-    inferred.insert(InferenceScope(0), base_ty, base_ty);
-    assert_eq!(inferred.get(InferenceScope(0), base_ty), Some(base_ty));
+    inferred.insert(InferenceScope(0), base_type, base_type);
+    assert_eq!(inferred.get(InferenceScope(0), base_type), Some(base_type));
 
     // Create 20 distinct scopes (> FLAT_MAP_LINEAR_LIMIT = 8) so both `scopes`
     // and `types` spill and rehash their open-addressed bucket tables.
@@ -887,7 +887,7 @@ fn flat_inferred_types_spills_buckets_and_preserves_scope_zero_across_clear_scop
         handles.push(var_term);
         let sc = inferred.scope(&context.extend(var_term));
         scope_ids.push(sc);
-        inferred.insert(sc, var_term, base_ty);
+        inferred.insert(sc, var_term, base_type);
     }
     for (scope_index, (&var_term, &sc)) in handles.iter().zip(scope_ids.iter()).enumerate() {
         assert_eq!(
@@ -895,12 +895,12 @@ fn flat_inferred_types_spills_buckets_and_preserves_scope_zero_across_clear_scop
             sc,
             "scope {scope_index}"
         );
-        assert_eq!(inferred.get(sc, var_term), Some(base_ty));
+        assert_eq!(inferred.get(sc, var_term), Some(base_type));
     }
     // `clear_scoped` wipes scoped entries & trie but retains scope-zero cache.
     inferred.clear_scoped();
     assert!(inferred.scopes.is_empty());
-    assert_eq!(inferred.get(InferenceScope(0), base_ty), Some(base_ty));
+    assert_eq!(inferred.get(InferenceScope(0), base_type), Some(base_type));
     assert_eq!(inferred.get(scope_ids[0], handles[0]), None);
     // Re-inserting into cleared spilled buckets works cleanly.
     context.bindings.push(handles[0]);
@@ -971,7 +971,7 @@ fn apply_spine_matches_dependent_telescope_and_reports_exact_errors() {
         domain: two,
         codomain: pi2,
     });
-    let fn_ty = arena.insert(Term::Pi {
+    let function_type = arena.insert(Term::Pi {
         domain: two,
         codomain: pi1,
     });
@@ -979,7 +979,7 @@ fn apply_spine_matches_dependent_telescope_and_reports_exact_errors() {
         ty: two,
         value: zero,
     });
-    let mut context = Context::empty().extend(fn_ty);
+    let mut context = Context::empty().extend(function_type);
     context.set_checked_environment(true);
     let fn_var = arena.insert(Term::Variable(0));
     let app1 = arena.insert(Term::Apply {

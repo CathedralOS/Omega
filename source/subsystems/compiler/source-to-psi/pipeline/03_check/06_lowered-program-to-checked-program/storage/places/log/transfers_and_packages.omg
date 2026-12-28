@@ -5,7 +5,7 @@
 // storage/places/log/{log.rs, package_fields.rs}, adopting O(1) dense visited
 // arrays (instead of linear Vec::contains) and zero-heap output buffers.
 
-use interning_and_index.omg as idx;
+use interning_and_index.omg;
 
 // Segment kinds for pure-value projection checks.
 public const SEG_FIELD: u64 = 0u64;
@@ -187,7 +187,7 @@ machine push_composite_fields(
                 true -> push_composite_fields(field_edges, base_offset, field_len, offset + 1u64, nodes_len, stack, top),
                 false ->
                     match edge.field_kind == FIELD_STRUCTURAL && edge.structural_type < nodes_len && top < stack.length {
-                        false -> |idx|::NOT_FOUND,
+                        false -> |interning_and_index|::NOT_FOUND,
                         true -> {
                             stack[top] = edge.structural_type;
                             push_composite_fields(field_edges, base_offset, field_len, offset + 1u64, nodes_len, stack, top + 1u64)
@@ -214,19 +214,19 @@ machine extent_descriptor_dfs(
         true -> true,
         false -> {
             let next_top: u64 = top - 1u64;
-            let ty: u64 = stack[next_top];
-            match ty < nodes.length {
+            let type_id: u64 = stack[next_top];
+            match type_id < nodes.length {
                 false -> false,
                 true ->
-                    match visited[ty] {
+                    match visited[type_id] {
                         true -> extent_descriptor_dfs(nodes, field_edges, visited, stack, next_top, rem_unvisited),
                         false ->
                             match rem_unvisited == 0u64 {
                                 true -> false,
                                 false -> {
-                                    visited[ty] = true;
+                                    visited[type_id] = true;
                                     let next_rem: u64 = rem_unvisited - 1u64;
-                                    let node: TypeShapeNode = nodes[ty];
+                                    let node: TypeShapeNode = nodes[type_id];
                                     match node.shape_kind == SHAPE_SCALAR {
                                         true -> extent_descriptor_dfs(nodes, field_edges, visited, stack, next_top, next_rem),
                                         false ->
@@ -320,25 +320,25 @@ machine find_package_site_step(
     terminates by hi - lo
 {
     let outcome: u64 = match lo < hi {
-        false -> |idx|::NOT_FOUND,
+        false -> |interning_and_index|::NOT_FOUND,
         true -> {
-            let mid: u64 = lo + ((hi - lo) / 2u64);
-            let state: PackageSiteKey = catalog[mid];
+            let midpoint: u64 = lo + ((hi - lo) / 2u64);
+            let state: PackageSiteKey = catalog[midpoint];
             match state.machine_id == machine_id && state.operation_id == operation_id {
-                true -> mid,
+                true -> midpoint,
                 false ->
                     match state.machine_id < machine_id || (state.machine_id == machine_id && state.operation_id < operation_id) {
                         true -> {
-                            let next_lo: u64 = mid + 1u64;
+                            let next_lo: u64 = midpoint + 1u64;
                             match hi - next_lo < hi - lo {
                                 true -> find_package_site_step(catalog, machine_id, operation_id, next_lo, hi),
-                                false -> |idx|::NOT_FOUND
+                                false -> |interning_and_index|::NOT_FOUND
                             }
                         },
                         false ->
-                            match mid - lo < hi - lo {
-                                true -> find_package_site_step(catalog, machine_id, operation_id, lo, mid),
-                                false -> |idx|::NOT_FOUND
+                            match midpoint - lo < hi - lo {
+                                true -> find_package_site_step(catalog, machine_id, operation_id, lo, midpoint),
+                                false -> |interning_and_index|::NOT_FOUND
                             }
                     }
             }
@@ -397,8 +397,9 @@ machine pair_record_fields_step(
         true -> {
             let inp: RecordFieldMeta = supplied[index];
             let outp: RecordFieldMeta = declared[index];
-            let decl_ok: bool8 = inp.identity == outp.identity && inp.decl_identity != 0u64 && inp.decl_identity == outp.decl_identity && inp.relevance == outp.relevance;
-            match decl_ok {
+            let declaration_valid: bool8 = inp.identity == outp.identity && inp.decl_identity != 0u64 && inp.decl_identity == outp.decl_identity
+                && inp.relevance == outp.relevance;
+            match declaration_valid {
                 false -> PackageFieldMoveOutcome { status: PKG_MOVE_FOREIGN, emitted: emitted },
                 true ->
                     match inp.field_id != outp.field_id && !inp.is_erased {

@@ -1,7 +1,7 @@
 use {omega}/language/core/cryptography/blake3.omg;
 use {compiler_cases}/buffer.omg as byte_buffer;
 use {system}/virtual_memory/pages.omg;
-use {system}/virtual_memory/virtual_memory.omg as vm;
+use {system}/virtual_memory/virtual_memory.omg;
 
 // D authenticates each complete deployment span by length and BLAKE3.
 // The core and every catalog row have the same fixed-size record.
@@ -9,7 +9,8 @@ public machine deployment_record(
     bytes: @[u8]
 ) -> [u8; 36]
     requires bytes.length <= 4294967295u64
-    reaches none {
+    reaches none
+{
     mutable record: [u8; 36];
     record[0] = (bytes.length & 255u64) as u8;
     record[1] = ((bytes.length >> 8u64) & 255u64) as u8;
@@ -26,20 +27,26 @@ public machine deployment_record(
     )
         requires target.length == 36u64 && source.length == 32u64 && index <= 32u64
         terminates by 32u64 - index
-        reaches none {
+        reaches none
+    {
         transition index < 32u64 {
             true -> fill_advance(target, source, index),
             false -> {}
         }
 
-        machine fill_advance(target: @mutable [u8], source: @[u8], index: u64)
-        requires target.length == 36u64 && source.length == 32u64 && index <= 32u64
-        terminates by 32u64 - index
-        reaches none
-            requires index < 32u64 {
-                target [index + 4u64] = source[index];
-                fill(target, source, index + 1u64)
-            }
+        machine fill_advance(
+            target: @mutable [u8],
+            source: @[u8],
+            index: u64
+        )
+            requires target.length == 36u64 && source.length == 32u64 && index <= 32u64
+            terminates by 32u64 - index
+            reaches none
+            requires index < 32u64
+        {
+            target [index + 4u64] = source[index];
+            fill(target, source, index + 1u64)
+        }
     }
 }
 
@@ -50,9 +57,10 @@ public machine push_epsilon_literal(
     data_bytes: @[u8],
     output: |byte_buffer|::ByteBuffer
 ) -> |byte_buffer|::BufferGrowOutcome
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let outcome: |byte_buffer|::BufferGrowOutcome = match |byte_buffer|::buffer_push_byte(move output, 34u8) {
         |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
         |byte_buffer|::BufferGrowOutcome::Ok { buffer as after_open } ->
@@ -67,7 +75,8 @@ public machine push_epsilon_literal(
         value: u8
     ) -> u8
         requires value < 16u8
-        reaches none {
+        reaches none
+    {
         transition value < 10u8 {
             true -> 48u8 + value,
             false -> 87u8 + value
@@ -81,39 +90,45 @@ public machine push_epsilon_literal(
     ) -> |byte_buffer|::BufferGrowOutcome
         requires index <= data_bytes.length
         terminates by data_bytes.length - index
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         transition index < data_bytes.length {
             false -> |byte_buffer|::BufferGrowOutcome::Ok { buffer: move output },
             true -> append_escaped_advance(data_bytes, index, move output)
         }
 
-        machine append_escaped_advance(data_bytes: @[u8], index: u64, output: |byte_buffer|::ByteBuffer) -> |byte_buffer|::BufferGrowOutcome
-        requires index <= data_bytes.length
-        terminates by data_bytes.length - index
-        reaches |vm|::OsPageMemory
-        crashes? Trap
-        crashes? Abort
-            requires index < data_bytes.length {
-                let current_byte: u8 = data_bytes[index];
-                let step: |byte_buffer|::BufferGrowOutcome = match current_byte >= 32u8 && current_byte < 127u8 && current_byte != 34u8 && current_byte != 92u8 {
-                    true -> |byte_buffer|::buffer_push_byte(move output, current_byte),
-                    false -> {
-                        let escaped: [u8; 4] = [
-                            92u8,
-                            120u8,
-                            hex_nibble((current_byte >> 4u8) & 15u8),
-                            hex_nibble(current_byte & 15u8)
-                        ];
-                        |byte_buffer|::buffer_push_slice(move output, @escaped[..])
-                    }
-                };
-                transition step {
-                    |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
-                    |byte_buffer|::BufferGrowOutcome::Ok { buffer as next_output } -> append_escaped(data_bytes, index + 1u64, move next_output)
+        machine append_escaped_advance(
+            data_bytes: @[u8],
+            index: u64,
+            output: |byte_buffer|::ByteBuffer
+        ) -> |byte_buffer|::BufferGrowOutcome
+            requires index <= data_bytes.length
+            terminates by data_bytes.length - index
+            reaches |virtual_memory|::OsPageMemory
+            crashes? Trap
+            crashes? Abort
+            requires index < data_bytes.length
+        {
+            let current_byte: u8 = data_bytes[index];
+            let step: |byte_buffer|::BufferGrowOutcome = match current_byte >= 32u8 && current_byte < 127u8 && current_byte != 34u8 && current_byte != 92u8 {
+                true -> |byte_buffer|::buffer_push_byte(move output, current_byte),
+                false -> {
+                    let escaped: [u8; 4] = [
+                        92u8,
+                        120u8,
+                        hex_nibble((current_byte >> 4u8) & 15u8),
+                        hex_nibble(current_byte & 15u8)
+                    ];
+                    |byte_buffer|::buffer_push_slice(move output, @escaped[..])
                 }
+            };
+            transition step {
+                |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
+                |byte_buffer|::BufferGrowOutcome::Ok { buffer as next_output } -> append_escaped(data_bytes, index + 1u64, move next_output)
             }
+        }
     }
 }
 
@@ -124,9 +139,10 @@ public machine push_fixed_entry(
     verified: @|byte_buffer|::ByteBuffer,
     output: |byte_buffer|::ByteBuffer
 ) -> |byte_buffer|::BufferGrowOutcome
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let raw: @[u8] = |pages|::as_slice::<u8>(@verified.run);
     let outcome: |byte_buffer|::BufferGrowOutcome = match verified.length >= 16u64 && verified.length <= raw.length {
         false -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output },
@@ -146,9 +162,10 @@ public machine push_fixed_entry(
         invocation: @[u8],
         destination: |byte_buffer|::ByteBuffer
     ) -> |byte_buffer|::BufferGrowOutcome
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let prefix: @[u8] = "let approved: @[u8] = ";
         let hook: @[u8] = "let approved: @[u8] = \"\";";
         let outcome: |byte_buffer|::BufferGrowOutcome = match |byte_buffer|::bytes_find_from(template, hook, 0u64) {
@@ -163,7 +180,8 @@ public machine push_fixed_entry(
                             |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept },
                             |byte_buffer|::BufferGrowOutcome::Ok { buffer as before } ->
                                 match push_epsilon_literal(invocation, move before) {
-                                    |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept },
+                                    |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } ->
+                                        |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept },
                                     |byte_buffer|::BufferGrowOutcome::Ok { buffer as bound } ->
                                         |byte_buffer|::buffer_push_slice(move bound, @template[end..template.length])
                                 }

@@ -118,9 +118,9 @@ fn initializer(ty: &str) -> String {
 struct Inputs(Vec<String>);
 
 impl Inputs {
-    fn argument(&mut self, ty: &str) -> String {
-        let Some(referent) = ty.strip_prefix('@') else {
-            return scalar(ty);
+    fn argument(&mut self, value_type: &str) -> String {
+        let Some(referent) = value_type.strip_prefix('@') else {
+            return scalar(value_type);
         };
         let mutable = referent.starts_with("mutable ");
         let mut owned = referent.trim_start_matches("mutable ").to_string();
@@ -181,8 +181,8 @@ pub fn program(probes: &[Probe]) -> String {
                 .map(str::trim)
                 .filter(|line| !line.is_empty())
             {
-                let (param, ty) = line.trim_end_matches(',').split_once(": ").unwrap();
-                names.push(param);
+                let (parameter, ty) = line.trim_end_matches(',').split_once(": ").unwrap();
+                names.push(parameter);
                 arguments.push(inputs.argument(ty));
             }
             let result = qualify(rest.lines().next().unwrap().trim());

@@ -20,7 +20,7 @@ use {compiler_compile_time_fixed_layouts_recasts}/recasts.omg as layout_recast_p
 use {compiler_compile_time_fixed_layouts_reflection}/reflection.omg as layout_reflect_pkg;
 use {compiler_compile_time_fixed_layouts_tagged}/tagged.omg as layout_tagged_pkg;
 use {compiler_compile_time_fixed_layouts_validation}/validation.omg as layout_validate_pkg;
-use refusals.omg as ref;
+use refusals.omg;
 
 public const MAX_REFLECTION_DEPTH_CAP: u64 = 64u64;
 
@@ -42,7 +42,7 @@ public data FixedLayoutGeometryContract [copy] {
 }
 
 public data FixedLayoutsPipelineOutcome [copy] {
-    refusal: |ref|::CtiRefusal;
+    refusal: |refusals|::CtiRefusal;
     requests_geometry: bool8;
     install_status: u8;
     schema_field_count: u64;
@@ -55,7 +55,7 @@ public data FixedLayoutsPipelineOutcome [copy] {
 }
 
 machine empty_layouts_outcome(
-    refusal: |ref|::CtiRefusal
+    refusal: |refusals|::CtiRefusal
 ) -> FixedLayoutsPipelineOutcome
     reaches none
 {
@@ -102,35 +102,35 @@ machine tag_width_capacity_sufficient(
 
 machine validate_geometry_contract(
     contract: FixedLayoutGeometryContract
-) -> |ref|::CtiRefusal
+) -> |refusals|::CtiRefusal
     reaches none
 {
     // 1. Reflection depth bound (must not exceed configured cap or canonical DEPTH_LIMIT = 64).
-    let outcome: |ref|::CtiRefusal = match contract.reflection_depth > contract.max_reflection_depth || contract.max_reflection_depth > MAX_REFLECTION_DEPTH_CAP {
-        true -> |ref|::refusal_with_detail(|ref|::CTI_ERR_LAYOUT_REFLECTION_DEPTH_EXCEEDED, 0u8, contract.reflection_depth),
+    let outcome: |refusals|::CtiRefusal = match contract.reflection_depth > contract.max_reflection_depth || contract.max_reflection_depth > MAX_REFLECTION_DEPTH_CAP {
+        true -> |refusals|::refusal_with_detail(|refusals|::CTI_ERR_LAYOUT_REFLECTION_DEPTH_EXCEEDED, 0u8, contract.reflection_depth),
         false -> {
             // 2. Record alignment must be a non-zero power of two and divide record_size.
             match contract.record_alignment > 0u64 && is_power_of_two_u64(contract.record_alignment) {
-                false -> |ref|::refusal_with_detail(|ref|::CTI_ERR_LAYOUT_ALIGNMENT_INVALID, 1u8, contract.record_alignment),
+                false -> |refusals|::refusal_with_detail(|refusals|::CTI_ERR_LAYOUT_ALIGNMENT_INVALID, 1u8, contract.record_alignment),
                 true -> {
                     match (contract.record_size % contract.record_alignment) == 0u64 {
-                        false -> |ref|::refusal_with_detail(|ref|::CTI_ERR_LAYOUT_ALIGNMENT_INVALID, 2u8, contract.record_size),
+                        false -> |refusals|::refusal_with_detail(|refusals|::CTI_ERR_LAYOUT_ALIGNMENT_INVALID, 2u8, contract.record_size),
                         true -> {
                             // 3. For tagged sums, validate tag width (1/2/4/8), alignment, bounds, and case count capacity.
                             match contract.is_tagged_sum {
-                                false -> |ref|::refusal_ok(),
+                                false -> |refusals|::refusal_ok(),
                                 true -> {
                                     let valid_width: bool8 = contract.tag_width_bytes == 1u64 || contract.tag_width_bytes == 2u64 || contract.tag_width_bytes == 4u64
                                         || contract.tag_width_bytes == 8u64;
                                     match contract.tag_width_bytes > 0u64 && valid_width {
-                                        false -> |ref|::refusal_with_detail(|ref|::CTI_ERR_LAYOUT_TAG_INVALID, 1u8, contract.tag_width_bytes),
+                                        false -> |refusals|::refusal_with_detail(|refusals|::CTI_ERR_LAYOUT_TAG_INVALID, 1u8, contract.tag_width_bytes),
                                         true -> {
                                             let aligned_tag: bool8 = (contract.tag_offset % contract.tag_width_bytes) == 0u64;
                                             let in_bounds: bool8 = contract.tag_offset <= contract.record_size && contract.tag_width_bytes <= contract.record_size - contract.tag_offset;
                                             let fits_cases: bool8 = tag_width_capacity_sufficient(contract.tag_width_bytes, contract.case_count);
                                             match aligned_tag && in_bounds && fits_cases {
-                                                false -> |ref|::refusal_with_detail(|ref|::CTI_ERR_LAYOUT_TAG_INVALID, 2u8, contract.tag_offset),
-                                                true -> |ref|::refusal_ok()
+                                                false -> |refusals|::refusal_with_detail(|refusals|::CTI_ERR_LAYOUT_TAG_INVALID, 2u8, contract.tag_offset),
+                                                true -> |refusals|::refusal_ok()
                                             }
                                         }
                                     }
@@ -150,17 +150,17 @@ machine check_schema_field_alignments(
     field_index: u64,
     field_count: u64,
     record_alignment: u64
-) -> |ref|::CtiRefusal
+) -> |refusals|::CtiRefusal
     requires field_index <= field_count && field_count <= fields.length
     terminates by field_count - field_index
     reaches none
 {
-    let outcome: |ref|::CtiRefusal = match field_index < field_count {
-        false -> |ref|::refusal_ok(),
+    let outcome: |refusals|::CtiRefusal = match field_index < field_count {
+        false -> |refusals|::refusal_ok(),
         true -> {
             let field_align: u64 = fields[field_index].align;
             match is_power_of_two_u64(field_align) && field_align <= record_alignment {
-                false -> |ref|::refusal_with_detail(|ref|::CTI_ERR_LAYOUT_ALIGNMENT_INVALID, 3u8, field_index),
+                false -> |refusals|::refusal_with_detail(|refusals|::CTI_ERR_LAYOUT_ALIGNMENT_INVALID, 3u8, field_index),
                 true -> check_schema_field_alignments(fields, field_index + 1u64, field_count, record_alignment)
             }
         }
@@ -235,18 +235,18 @@ public machine orchestrate_fixed_layouts(
     reaches none
 {
     // 1. Validate alignment, tagged-sum tag, and reflection depth contracts.
-    let geom_refusal: |ref|::CtiRefusal = validate_geometry_contract(geometry_contract);
-    let outcome: FixedLayoutsPipelineOutcome = match |ref|::refusal_is_ok(geom_refusal) {
+    let geom_refusal: |refusals|::CtiRefusal = validate_geometry_contract(geometry_contract);
+    let outcome: FixedLayoutsPipelineOutcome = match |refusals|::refusal_is_ok(geom_refusal) {
         false -> empty_layouts_outcome(geom_refusal),
         true -> {
             // 2. Validate access-policy domain exclusion, target scope facts, and target layout installation policy.
             let has_access_policy: bool8 = |layout_inv_pkg|::has_access_policy_domain(constrained_nodes, 0u64);
             match has_access_policy {
-                true -> empty_layouts_outcome(|ref|::refusal_with_detail(|ref|::CTI_ERR_LAYOUT_ACCESS_POLICY_DOMAIN, 0u8, 0u64)),
+                true -> empty_layouts_outcome(|refusals|::refusal_with_detail(|refusals|::CTI_ERR_LAYOUT_ACCESS_POLICY_DOMAIN, 0u8, 0u64)),
                 false -> {
                     let scope_status: u8 = |layout_inv_pkg|::validate_scope_facts(target_scopes);
                     match scope_status == |layout_inv_pkg|::SCOPE_OK {
-                        false -> empty_layouts_outcome(|ref|::refusal_with_detail(|ref|::CTI_ERR_LAYOUT_SCOPE_FACTS_INVALID, scope_status, 0u64)),
+                        false -> empty_layouts_outcome(|refusals|::refusal_with_detail(|refusals|::CTI_ERR_LAYOUT_SCOPE_FACTS_INVALID, scope_status, 0u64)),
                         true -> {
                             let requests_geometry: bool8 = |layout_inv_pkg|::any_scope_requests_geometry(target_scopes);
                             let install_decision: |layout_inv_pkg|::InstallDecision = |layout_inv_pkg|::select_target_layout_install(
@@ -257,8 +257,8 @@ public machine orchestrate_fixed_layouts(
                             );
                             match install_decision.status == |layout_inv_pkg|::INSTALL_NEW || install_decision.status == |layout_inv_pkg|::INSTALL_EXTEND {
                                 false ->
-                                    empty_layouts_outcome(|ref|::refusal_with_detail(
-                                        |ref|::CTI_ERR_LAYOUT_INSTALL_CONFLICT,
+                                    empty_layouts_outcome(|refusals|::refusal_with_detail(
+                                        |refusals|::CTI_ERR_LAYOUT_INSTALL_CONFLICT,
                                         install_decision.status,
                                         install_decision.layout_index
                                     )),
@@ -279,19 +279,19 @@ public machine orchestrate_fixed_layouts(
                                     );
                                     match schema_summary.status == |layout_schema_pkg|::SCHEMA_OK && schema_summary.field_count <= out_fields.length {
                                         false ->
-                                            empty_layouts_outcome(|ref|::refusal_with_detail(
-                                                |ref|::CTI_ERR_LAYOUT_SCHEMA_BUILD_FAILED,
+                                            empty_layouts_outcome(|refusals|::refusal_with_detail(
+                                                |refusals|::CTI_ERR_LAYOUT_SCHEMA_BUILD_FAILED,
                                                 schema_summary.status,
                                                 0u64
                                             )),
                                         true -> {
-                                            let field_align_refusal: |ref|::CtiRefusal = check_schema_field_alignments(
+                                            let field_align_refusal: |refusals|::CtiRefusal = check_schema_field_alignments(
                                                 @out_fields[..],
                                                 0u64,
                                                 schema_summary.field_count,
                                                 geometry_contract.record_alignment
                                             );
-                                            match |ref|::refusal_is_ok(field_align_refusal) {
+                                            match |refusals|::refusal_is_ok(field_align_refusal) {
                                                 false -> empty_layouts_outcome(field_align_refusal),
                                                 true ->
                                                     check_placements_and_recasts(
@@ -378,11 +378,11 @@ machine check_placements_and_recasts(
         matched_sites
     );
     let outcome: FixedLayoutsPipelineOutcome = match match_outcome.error == |layout_place_pkg|::CALLBACK_OK {
-        false -> empty_layouts_outcome(|ref|::refusal_with_detail(|ref|::CTI_ERR_LAYOUT_PLACEMENT_SITE_FAILED, match_outcome.error, 0u64)),
+        false -> empty_layouts_outcome(|refusals|::refusal_with_detail(|refusals|::CTI_ERR_LAYOUT_PLACEMENT_SITE_FAILED, match_outcome.error, 0u64)),
         true -> {
             let decode_outcome: |layout_place_pkg|::DecodePlanOutcome = |layout_place_pkg|::decode_field_plan(raw_field_plan);
             match decode_outcome.error == |layout_place_pkg|::CALLBACK_OK {
-                false -> empty_layouts_outcome(|ref|::refusal_with_detail(|ref|::CTI_ERR_LAYOUT_PLACEMENT_PLAN_FAILED, decode_outcome.error, 0u64)),
+                false -> empty_layouts_outcome(|refusals|::refusal_with_detail(|refusals|::CTI_ERR_LAYOUT_PLACEMENT_PLAN_FAILED, decode_outcome.error, 0u64)),
                 true -> {
                     let close_outcome: |layout_place_pkg|::CloseReceiptsOutcome = |layout_place_pkg|::group_and_close_receipts(
                         placement_receipts,
@@ -393,7 +393,12 @@ machine check_placements_and_recasts(
                         closed_plans
                     );
                     match close_outcome.error == |layout_place_pkg|::CALLBACK_OK {
-                        false -> empty_layouts_outcome(|ref|::refusal_with_detail(|ref|::CTI_ERR_LAYOUT_PLACEMENT_RECEIPT_FAILED, close_outcome.error, 0u64)),
+                        false ->
+                            empty_layouts_outcome(|refusals|::refusal_with_detail(
+                                |refusals|::CTI_ERR_LAYOUT_PLACEMENT_RECEIPT_FAILED,
+                                close_outcome.error,
+                                0u64
+                            )),
                         true -> {
                             let container_status: u8 = |layout_place_pkg|::validate_bit_fragment_container(
                                 geometry_contract.bit_container_offset,
@@ -403,22 +408,26 @@ machine check_placements_and_recasts(
                             );
                             match container_status == |layout_place_pkg|::CALLBACK_OK {
                                 false ->
-                                    empty_layouts_outcome(|ref|::refusal_with_detail(
-                                        |ref|::CTI_ERR_LAYOUT_PLACEMENT_CONTAINER_INVALID,
+                                    empty_layouts_outcome(|refusals|::refusal_with_detail(
+                                        |refusals|::CTI_ERR_LAYOUT_PLACEMENT_CONTAINER_INVALID,
                                         container_status,
                                         geometry_contract.bit_container_offset
                                     )),
                                 true -> {
                                     match bit_spans.length <= working_spans.length {
                                         false ->
-                                            empty_layouts_outcome(|ref|::refusal_with_detail(|ref|::CTI_ERR_LAYOUT_PLACEMENT_BIT_OVERLAP, 1u8, bit_spans.length)),
+                                            empty_layouts_outcome(|refusals|::refusal_with_detail(
+                                                |refusals|::CTI_ERR_LAYOUT_PLACEMENT_BIT_OVERLAP,
+                                                1u8,
+                                                bit_spans.length
+                                            )),
                                         true -> {
                                             copy_bit_spans(bit_spans, working_spans, 0u64, bit_spans.length);
                                             let span_status: u8 = |layout_place_pkg|::validate_bit_span_disjointness(working_spans, bit_spans.length);
                                             match span_status == |layout_place_pkg|::CALLBACK_OK {
                                                 false ->
-                                                    empty_layouts_outcome(|ref|::refusal_with_detail(
-                                                        |ref|::CTI_ERR_LAYOUT_PLACEMENT_BIT_OVERLAP,
+                                                    empty_layouts_outcome(|refusals|::refusal_with_detail(
+                                                        |refusals|::CTI_ERR_LAYOUT_PLACEMENT_BIT_OVERLAP,
                                                         span_status,
                                                         bit_spans.length
                                                     )),
@@ -434,8 +443,8 @@ machine check_placements_and_recasts(
                                                     );
                                                     match schema_recast.ok {
                                                         false ->
-                                                            empty_layouts_outcome(|ref|::refusal_with_detail(
-                                                                |ref|::CTI_ERR_LAYOUT_RECAST_COLLECT_FAILED,
+                                                            empty_layouts_outcome(|refusals|::refusal_with_detail(
+                                                                |refusals|::CTI_ERR_LAYOUT_RECAST_COLLECT_FAILED,
                                                                 1u8,
                                                                 schema_recast.count
                                                             )),
@@ -454,22 +463,22 @@ machine check_placements_and_recasts(
                                                             );
                                                             match walker_recast.status == |layout_recast_pkg|::RECAST_OK {
                                                                 false ->
-                                                                    empty_layouts_outcome(|ref|::refusal_with_detail(
-                                                                        |ref|::CTI_ERR_LAYOUT_RECAST_COLLECT_FAILED,
+                                                                    empty_layouts_outcome(|refusals|::refusal_with_detail(
+                                                                        |refusals|::CTI_ERR_LAYOUT_RECAST_COLLECT_FAILED,
                                                                         walker_recast.status,
                                                                         walker_recast.count
                                                                     )),
                                                                 true -> {
                                                                     match schema_recast.count == walker_recast.count {
                                                                         false ->
-                                                                            empty_layouts_outcome(|ref|::refusal_with_detail(
-                                                                                |ref|::CTI_ERR_LAYOUT_RECAST_MISMATCH,
+                                                                            empty_layouts_outcome(|refusals|::refusal_with_detail(
+                                                                                |refusals|::CTI_ERR_LAYOUT_RECAST_MISMATCH,
                                                                                 0u8,
                                                                                 walker_recast.count
                                                                             )),
                                                                         true -> {
                                                                             FixedLayoutsPipelineOutcome {
-                                                                                refusal: |ref|::refusal_ok(),
+                                                                                refusal: |refusals|::refusal_ok(),
                                                                                 requests_geometry: requests_geometry,
                                                                                 install_status: install_status,
                                                                                 schema_field_count: schema_field_count,
@@ -502,7 +511,7 @@ machine check_placements_and_recasts(
 }
 
 public data FixedLayoutPlanValidationOutcome [copy] {
-    refusal: |ref|::CtiRefusal;
+    refusal: |refusals|::CtiRefusal;
     reflected_size: u64;
     reflected_alignment: u64;
     retired_count: u64;
@@ -514,7 +523,7 @@ public data FixedLayoutPlanValidationOutcome [copy] {
 }
 
 machine empty_plan_validation_outcome(
-    refusal: |ref|::CtiRefusal
+    refusal: |refusals|::CtiRefusal
 ) -> FixedLayoutPlanValidationOutcome
     reaches none
 {
@@ -586,7 +595,7 @@ public machine orchestrate_fixed_layout_reflection_and_plans(
     reaches none
 {
     // 1. Reflection: resolve field geometry, normalize retired identities, and check canonical order.
-    let geometry_res: |layout_reflect_pkg|::FieldGeometryOutcome = |layout_reflect_pkg|::resolve_field_geometry_slice(
+    let geometry_result: |layout_reflect_pkg|::FieldGeometryOutcome = |layout_reflect_pkg|::resolve_field_geometry_slice(
         reflected_types,
         nested_fields,
         nested_cases,
@@ -602,29 +611,43 @@ public machine orchestrate_fixed_layout_reflection_and_plans(
         refl_case_off_ranges_scratch,
         refl_case_off_scratch
     );
-    let outcome: FixedLayoutPlanValidationOutcome = match geometry_res.error == |layout_reflect_pkg|::REFL_OK {
-        false -> empty_plan_validation_outcome(|ref|::refusal_with_detail(|ref|::CTI_ERR_LAYOUT_REFLECTION_FAILED, geometry_res.error, root_type_index)),
+    let outcome: FixedLayoutPlanValidationOutcome = match geometry_result.error == |layout_reflect_pkg|::REFL_OK {
+        false ->
+            empty_plan_validation_outcome(|refusals|::refusal_with_detail(|refusals|::CTI_ERR_LAYOUT_REFLECTION_FAILED, geometry_result.error, root_type_index)),
         true -> {
-            let retired_res: |layout_reflect_pkg|::RetirementsOutcome = |layout_reflect_pkg|::normalize_retirements(raw_retirements, normalized_retired);
-            match retired_res.error == |layout_reflect_pkg|::REFL_OK {
+            let retired_result: |layout_reflect_pkg|::RetirementsOutcome = |layout_reflect_pkg|::normalize_retirements(raw_retirements, normalized_retired);
+            match retired_result.error == |layout_reflect_pkg|::REFL_OK {
                 false ->
-                    empty_plan_validation_outcome(|ref|::refusal_with_detail(|ref|::CTI_ERR_LAYOUT_REFLECTION_FAILED, retired_res.error, raw_retirements.length)),
+                    empty_plan_validation_outcome(|refusals|::refusal_with_detail(
+                        |refusals|::CTI_ERR_LAYOUT_REFLECTION_FAILED,
+                        retired_result.error,
+                        raw_retirements.length
+                    )),
                 true -> {
-                    match members_len <= members.length && retired_res.count <= normalized_retired.length {
+                    match members_len <= members.length && retired_result.count <= normalized_retired.length {
                         false ->
-                            empty_plan_validation_outcome(|ref|::refusal_with_detail(
-                                |ref|::CTI_ERR_LAYOUT_REFLECTION_FAILED,
+                            empty_plan_validation_outcome(|refusals|::refusal_with_detail(
+                                |refusals|::CTI_ERR_LAYOUT_REFLECTION_FAILED,
                                 |layout_reflect_pkg|::REFL_ERR_CAPACITY,
                                 members_len
                             )),
                         true -> {
-                            let order_err: u8 = |layout_reflect_pkg|::canonical_order_members(members, members_len, @normalized_retired[..], retired_res.count);
+                            let order_err: u8 = |layout_reflect_pkg|::canonical_order_members(
+                                members,
+                                members_len,
+                                @normalized_retired[..],
+                                retired_result.count
+                            );
                             match order_err == |layout_reflect_pkg|::REFL_OK {
                                 false ->
-                                    empty_plan_validation_outcome(|ref|::refusal_with_detail(|ref|::CTI_ERR_LAYOUT_REFLECTION_FAILED, order_err, members_len)),
+                                    empty_plan_validation_outcome(|refusals|::refusal_with_detail(
+                                        |refusals|::CTI_ERR_LAYOUT_REFLECTION_FAILED,
+                                        order_err,
+                                        members_len
+                                    )),
                                 true -> {
                                     // 2. Fixed-record plan validation: check bounds, alignment, bit fragments, and overlays.
-                                    let record_res: |layout_validate_pkg|::RecordPlanOutcome = |layout_validate_pkg|::validate_record_plan_slice(
+                                    let record_result: |layout_validate_pkg|::RecordPlanOutcome = |layout_validate_pkg|::validate_record_plan_slice(
                                         record_header,
                                         record_entries,
                                         record_schema,
@@ -638,16 +661,16 @@ public machine orchestrate_fixed_layout_reflection_and_plans(
                                         record_out_overlay_keys,
                                         record_out_overlay_groups
                                     );
-                                    match record_res.error == |layout_validate_pkg|::VAL_ERR_NONE {
+                                    match record_result.error == |layout_validate_pkg|::VAL_ERR_NONE {
                                         false ->
-                                            empty_plan_validation_outcome(|ref|::refusal_with_detail(
-                                                |ref|::CTI_ERR_LAYOUT_RECORD_PLAN_FAILED,
-                                                record_res.error,
-                                                record_res.first_key
+                                            empty_plan_validation_outcome(|refusals|::refusal_with_detail(
+                                                |refusals|::CTI_ERR_LAYOUT_RECORD_PLAN_FAILED,
+                                                record_result.error,
+                                                record_result.first_key
                                             )),
                                         true -> {
                                             // 3. Tagged-sum layout resolution: restore semantic order and verify tags & live ranges.
-                                            let tagged_res: |layout_tagged_pkg|::TaggedSumOutcome = |layout_tagged_pkg|::resolve_tagged_sum_layout_slice(
+                                            let tagged_result: |layout_tagged_pkg|::TaggedSumOutcome = |layout_tagged_pkg|::resolve_tagged_sum_layout_slice(
                                                 tagged_header,
                                                 tagged_entries,
                                                 tagged_common_fields,
@@ -665,24 +688,24 @@ public machine orchestrate_fixed_layout_reflection_and_plans(
                                                 tagged_out_cases,
                                                 tagged_out_payloads
                                             );
-                                            match tagged_res.error == |layout_tagged_pkg|::FIXED_TAGGED_ERR_NONE {
+                                            match tagged_result.error == |layout_tagged_pkg|::FIXED_TAGGED_ERR_NONE {
                                                 false ->
-                                                    empty_plan_validation_outcome(|ref|::refusal_with_detail(
-                                                        |ref|::CTI_ERR_LAYOUT_TAGGED_SUM_FAILED,
-                                                        tagged_res.error,
-                                                        tagged_res.offending_key
+                                                    empty_plan_validation_outcome(|refusals|::refusal_with_detail(
+                                                        |refusals|::CTI_ERR_LAYOUT_TAGGED_SUM_FAILED,
+                                                        tagged_result.error,
+                                                        tagged_result.offending_key
                                                     )),
                                                 true ->
                                                     FixedLayoutPlanValidationOutcome {
-                                                        refusal: |ref|::refusal_ok(),
-                                                        reflected_size: geometry_res.geometry.byte_size,
-                                                        reflected_alignment: geometry_res.geometry.byte_alignment,
-                                                        retired_count: retired_res.count,
-                                                        record_placement_count: record_res.placement_count,
-                                                        record_bit_span_count: record_res.bit_span_count,
-                                                        record_is_overlay: record_res.is_overlay,
-                                                        tagged_case_count: tagged_res.case_count,
-                                                        tagged_storage_size: tagged_res.storage.byte_size
+                                                        refusal: |refusals|::refusal_ok(),
+                                                        reflected_size: geometry_result.geometry.byte_size,
+                                                        reflected_alignment: geometry_result.geometry.byte_alignment,
+                                                        retired_count: retired_result.count,
+                                                        record_placement_count: record_result.placement_count,
+                                                        record_bit_span_count: record_result.bit_span_count,
+                                                        record_is_overlay: record_result.is_overlay,
+                                                        tagged_case_count: tagged_result.case_count,
+                                                        tagged_storage_size: tagged_result.storage.byte_size
                                                     }
                                             }
                                         }

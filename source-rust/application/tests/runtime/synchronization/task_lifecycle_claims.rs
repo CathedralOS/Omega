@@ -195,7 +195,7 @@ machine build(plan: @mutable BuildPlan) {{
 fn selected_task_runtime_provider_runs_fixed_activation_with_explicit_authority() {
     let target = host_target_name();
     let build = task_runtime_build_file(true);
-    let main = r#"
+    let main_source = r#"
 use {omega}/language/core/process/process_exit.omg;
 use {omega}/language/core/concurrency/task.omg;
 
@@ -248,7 +248,7 @@ suspends? blocks? crashes? Trap crashes? Abort {
 "#;
     let project = project::stage(
         "task-runtime-selected-provider",
-        &[("build.omg", &build), ("main.omg", main)],
+        &[("build.omg", &build), ("main.omg", main_source)],
     );
     let psi = project::observe(
         project.path(),
@@ -295,7 +295,7 @@ suspends? blocks? crashes? Trap crashes? Abort {
 fn selected_task_runtime_provider_works_when_only_start_is_reached() {
     let target = host_target_name();
     let build = task_runtime_build_file(true);
-    let main = r#"
+    let main_source = r#"
 use {omega}/language/core/process/process_exit.omg;
 use {omega}/language/core/concurrency/task.omg;
 
@@ -328,7 +328,7 @@ suspends? blocks? crashes? Trap crashes? Abort {
 "#;
     let project = project::stage(
         "task-runtime-start-only",
-        &[("build.omg", &build), ("main.omg", main)],
+        &[("build.omg", &build), ("main.omg", main_source)],
     );
     let psi = project::observe(
         project.path(),
@@ -420,7 +420,7 @@ machine main() {{}}
 fn task_runtime_launch_without_selected_provider_is_refused() {
     let target = host_target_name();
     let build = task_runtime_build_file(false);
-    let main = r#"
+    let main_source = r#"
 use {omega}/language/core/process/process_exit.omg;
 use {omega}/language/core/concurrency/task.omg;
 
@@ -443,7 +443,7 @@ suspends? blocks? crashes? Trap crashes? Abort {
 "#;
     let project = project::stage(
         "task-runtime-missing-provider",
-        &[("build.omg", &build), ("main.omg", main)],
+        &[("build.omg", &build), ("main.omg", main_source)],
     );
     let psi = project::observe(
         project.path(),

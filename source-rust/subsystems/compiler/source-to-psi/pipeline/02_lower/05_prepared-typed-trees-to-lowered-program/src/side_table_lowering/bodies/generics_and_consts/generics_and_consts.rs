@@ -162,17 +162,17 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 })
                 .unwrap_or_default(),
         };
-        let mut resolved_args = Vec::with_capacity(call.machine_arguments.len());
+        let mut resolved_arguments = Vec::with_capacity(call.machine_arguments.len());
         let mut resolved_arg_refs = Vec::with_capacity(call.machine_arguments.len());
-        for arg in call.machine_arguments.iter() {
-            if let [single] = arg.path.as_ref()
-                && arg.application.is_none()
+        for argument in call.machine_arguments.iter() {
+            if let [single] = argument.path.as_ref()
+                && argument.application.is_none()
                 && let Some(position) = caller_tparams
                     .iter()
                     .position(|&name| name == single.as_str(self.context.syntax))
                 && let Some(&concrete) = self.spec_type_args.get(position)
             {
-                resolved_args.push(concrete);
+                resolved_arguments.push(concrete);
                 resolved_arg_refs.push(
                     self.context
                         .active_spec_type_arg_refs
@@ -180,29 +180,29 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         .copied()
                         .unwrap_or_else(syntax_trees::types::TypeReferenceHandle::invalid),
                 );
-            } else if arg.type_reference.is_valid()
-                && let Some(ty) = self.context.type_reference_type(arg.type_reference)
+            } else if argument.type_reference.is_valid()
+                && let Some(ty) = self.context.type_reference_type(argument.type_reference)
             {
-                resolved_args.push(ty.raw());
+                resolved_arguments.push(ty.raw());
                 let forwarded = if self
                     .context
-                    .type_reference_has_constrained_descendant(arg.type_reference)
+                    .type_reference_has_constrained_descendant(argument.type_reference)
                 {
-                    arg.type_reference
+                    argument.type_reference
                 } else {
                     syntax_trees::types::TypeReferenceHandle::invalid()
                 };
                 resolved_arg_refs.push(forwarded);
-            } else if !arg.type_reference.is_valid()
-                && let [single] = arg.path.as_ref()
-                && arg.application.is_none()
+            } else if !argument.type_reference.is_valid()
+                && let [single] = argument.path.as_ref()
+                && argument.application.is_none()
                 && let Some((ty, target)) =
                     self.context.local_alias_targets(single).find_map(|target| {
                         let ty = self.context.type_reference_type(target)?;
                         Some((ty, target))
                     })
             {
-                resolved_args.push(ty.raw());
+                resolved_arguments.push(ty.raw());
                 let forwarded = if self
                     .context
                     .type_reference_has_constrained_descendant(target)
@@ -216,7 +216,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 return Ok(None);
             }
         }
-        if resolved_args.len()
+        if resolved_arguments.len()
             != self
                 .context
                 .syntax
@@ -231,7 +231,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             self.machine_id,
             symbol.raw(),
             machine_decl,
-            &resolved_args,
+            &resolved_arguments,
             &resolved_arg_refs,
         )?;
         Ok(Some(boundary))
@@ -294,16 +294,16 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         if path.len() != 2 {
             return None;
         }
-        let param_name = path[0].as_str(self.context.syntax);
+        let parameter_name = path[0].as_str(self.context.syntax);
         let method_name = path[1].as_str(self.context.syntax);
         let ordinal = self
             .effective_type_parameters()
             .iter()
-            .position(|param| param.name.as_str(self.context.syntax) == param_name)?;
-        let raw_arg = *self.spec_type_args.get(ordinal)?;
+            .position(|param| param.name.as_str(self.context.syntax) == parameter_name)?;
+        let raw_argument = *self.spec_type_args.get(ordinal)?;
         let conf_symbol =
-            prepared_source::side_table::decode_spec_symbol(raw_arg).or_else(|| {
-                TypeId::new(raw_arg)
+            prepared_source::side_table::decode_spec_symbol(raw_argument).or_else(|| {
+                TypeId::new(raw_argument)
                     .and_then(|ty| self.context.typed.type_pool.row(ty))
                     .map(|row| row.data_first)
             })?;
@@ -621,17 +621,17 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     }
                     TypeReferenceNode::StaticSelection(selection)
                     | TypeReferenceNode::ConstructorCarrier(selection) => {
-                        let mut static_args = Vec::new();
+                        let mut static_arguments = Vec::new();
                         if let Some(app) = &selection.application {
-                            static_args.extend(app.arguments.iter());
+                            static_arguments.extend(app.arguments.iter());
                             if app.member.is_valid()
                                 && let Some(member) = syntax.expressions.static_member(app.member)
                                 && let Some(member_app) = &member.application
                             {
-                                static_args.extend(member_app.arguments.iter());
+                                static_arguments.extend(member_app.arguments.iter());
                             }
                         }
-                        let argument = *static_args.get(index).ok_or_else(invalid)?;
+                        let argument = *static_arguments.get(index).ok_or_else(invalid)?;
                         let value =
                             self.lower_runtime_value_static_arg(argument, Some(expected), source)?;
                         if value.result != Some(expected) {
@@ -1207,32 +1207,32 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
 
     pub(super) fn static_argument_display_name(
         &self,
-        static_arg: &syntax_trees::expression::StaticMachineArgument,
+        static_argument: &syntax_trees::expression::StaticMachineArgument,
     ) -> String {
         let syntax = self.context.syntax;
-        if let Some(const_lit) = &static_arg.const_literal
+        if let Some(const_lit) = &static_argument.const_literal
             && let Some(value) = const_lit.value_bignum()
         {
             return value.to_string();
         }
-        if static_arg.type_reference.is_valid()
+        if static_argument.type_reference.is_valid()
             && let syntax_trees::types::TypeReferenceNode::ConstExpression(expr_handle) = syntax
                 .type_references
-                .type_reference(static_arg.type_reference)
+                .type_reference(static_argument.type_reference)
         {
             return syntax
                 .expressions
                 .expression(*expr_handle)
                 .display_name(syntax);
         }
-        if let Some(proj) = &static_arg.evidence_projection {
+        if let Some(proj) = &static_argument.evidence_projection {
             return format!(
                 "{}.{}",
                 proj.term.as_str(syntax),
                 proj.member.as_str(syntax)
             );
         }
-        static_arg
+        static_argument
             .selected_members(syntax)
             .map(|ident| ident.as_str(syntax))
             .collect::<Vec<_>>()
@@ -1269,7 +1269,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         if !is_quotient {
             return Ok(None);
         }
-        let static_args: Vec<syntax_trees::expression::StaticMachineArgument> =
+        let static_arguments: Vec<syntax_trees::expression::StaticMachineArgument> =
             if !call.machine_arguments.is_empty() {
                 call.machine_arguments.to_vec()
             } else if call.callee.is_valid()
@@ -1282,11 +1282,11 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             } else {
                 Vec::new()
             };
-        let Some(op_arg) = static_args.first() else {
+        let Some(op_arg) = static_arguments.first() else {
             return Err(Unserved::Call("Quotient::lift missing operation argument")
                 .at_machine(self.machine_id));
         };
-        let Some(respects_arg) = static_args.get(1) else {
+        let Some(respects_arg) = static_arguments.get(1) else {
             return Err(
                 Unserved::Call("Quotient::lift missing respects proof argument")
                     .at_machine(self.machine_id),
@@ -1318,20 +1318,20 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             .signatures
             .get(op_machine_id)
             .map(|sig| (sig.parameters.clone(), sig.result));
-        let arg_handles: Vec<ExpressionHandle> = self
+        let argument_handles: Vec<ExpressionHandle> = self
             .context
             .syntax
             .expressions
             .expression_handles(call.arguments)
             .to_vec();
-        let mut arguments = Vec::with_capacity(arg_handles.len());
-        for (arg_index, arg_handle) in arg_handles.into_iter().enumerate() {
-            let mut arg_expr = self.lower_expression(arg_handle)?;
+        let mut arguments = Vec::with_capacity(argument_handles.len());
+        for (argument_index, argument_handle) in argument_handles.into_iter().enumerate() {
+            let mut arg_expr = self.lower_expression(argument_handle)?;
             if let Some(expected_ty) = op_sig_info
                 .as_ref()
-                .and_then(|(params, _)| params.get(arg_index).copied())
+                .and_then(|(params, _)| params.get(argument_index).copied())
             {
-                self.coerce_literal_expression(arg_handle, &mut arg_expr, expected_ty);
+                self.coerce_literal_expression(argument_handle, &mut arg_expr, expected_ty);
             }
             arguments.push(arg_expr);
         }
@@ -1357,9 +1357,9 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
 
     pub(super) fn resolve_theorem_static_arg(
         &self,
-        static_arg: &syntax_trees::expression::StaticMachineArgument,
+        static_argument: &syntax_trees::expression::StaticMachineArgument,
     ) -> Checked<terminal_psi::TheoremSource> {
-        let members: Vec<String> = static_arg
+        let members: Vec<String> = static_argument
             .selected_members(self.context.syntax)
             .map(|ident| ident.as_str(self.context.syntax).to_owned())
             .collect();
@@ -1417,7 +1417,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         else {
             return Ok(None);
         };
-        let param_scalar_types: Vec<ScalarType> = self
+        let parameter_scalar_types: Vec<ScalarType> = self
             .context
             .theorem_parameters
             .iter()
@@ -1433,18 +1433,18 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     .collect()
             })
             .unwrap_or_default();
-        let arg_handles: Vec<ExpressionHandle> = self
+        let argument_handles: Vec<ExpressionHandle> = self
             .context
             .syntax
             .expressions
             .expression_handles(call.arguments)
             .to_vec();
-        let mut arguments = Vec::with_capacity(arg_handles.len());
-        for (arg_index, arg_handle) in arg_handles.into_iter().enumerate() {
-            let mut arg_expr = self.lower_expression(arg_handle)?;
-            if let Some(&scalar_ty) = param_scalar_types.get(arg_index) {
+        let mut arguments = Vec::with_capacity(argument_handles.len());
+        for (argument_index, argument_handle) in argument_handles.into_iter().enumerate() {
+            let mut arg_expr = self.lower_expression(argument_handle)?;
+            if let Some(&scalar_ty) = parameter_scalar_types.get(argument_index) {
                 self.coerce_literal_expression(
-                    arg_handle,
+                    argument_handle,
                     &mut arg_expr,
                     ValueType::plain(scalar_ty),
                 );
@@ -1469,22 +1469,22 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
 
     pub(super) fn lower_runtime_value_static_arg(
         &mut self,
-        static_arg: &syntax_trees::expression::StaticMachineArgument,
+        static_argument: &syntax_trees::expression::StaticMachineArgument,
         expected_type: Option<ValueType>,
         source: SourceOrigin,
     ) -> Checked<Expression> {
-        let argument = self.runtime_value_expression(static_arg, expected_type, source)?;
+        let argument = self.runtime_value_expression(static_argument, expected_type, source)?;
         check_runtime_argument(self.machine_id, expected_type, &argument)?;
         Ok(argument)
     }
 
     fn runtime_value_expression(
         &mut self,
-        static_arg: &syntax_trees::expression::StaticMachineArgument,
+        static_argument: &syntax_trees::expression::StaticMachineArgument,
         expected_type: Option<ValueType>,
         source: SourceOrigin,
     ) -> Checked<Expression> {
-        if let Some(const_lit) = &static_arg.const_literal {
+        if let Some(const_lit) = &static_argument.const_literal {
             let is_signed = matches!(
                 expected_type,
                 Some(ValueType::Scalar(ScalarType::Integer(int_ty), _))
@@ -1507,32 +1507,33 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 source,
             ));
         }
-        if static_arg.type_reference.is_valid()
+        if static_argument.type_reference.is_valid()
             && let syntax_trees::types::TypeReferenceNode::ConstExpression(expr_handle) = self
                 .context
                 .syntax
                 .type_references
-                .type_reference(static_arg.type_reference)
+                .type_reference(static_argument.type_reference)
         {
             return self.lower_expression(*expr_handle);
         }
-        let members: Vec<String> = if let Some(proj) = &static_arg.evidence_projection {
+        let members: Vec<String> = if let Some(proj) = &static_argument.evidence_projection {
             vec![
                 proj.term.as_str(self.context.syntax).to_owned(),
                 proj.member.as_str(self.context.syntax).to_owned(),
             ]
         } else {
-            static_arg
+            static_argument
                 .selected_members(self.context.syntax)
                 .map(|ident| ident.as_str(self.context.syntax).to_owned())
                 .collect()
         };
         if let Some(root_name) = members.first() {
             if let Some(slot) = self.scope.lookup_name(root_name) {
-                let mut current_ty = self.scope.slot_type(slot);
-                let mut expr = Expression::new(ExpressionKind::Slot(slot), current_ty, source);
+                let mut current_type = self.scope.slot_type(slot);
+                let mut expression =
+                    Expression::new(ExpressionKind::Slot(slot), current_type, source);
                 for field_name in members.iter().skip(1) {
-                    let Some(ValueType::Record(record_id, _, _)) = current_ty else {
+                    let Some(ValueType::Record(record_id, _, _)) = current_type else {
                         return Err(Unserved::Expression(
                             "non-record base in runtime value generic projection",
                         )
@@ -1552,22 +1553,22 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                             )
                             .at_machine(self.machine_id)
                         })?;
-                    current_ty = self
+                    current_type = self
                         .context
                         .records
                         .get(record_id)
                         .and_then(|record| record.fields().get(field_index))
                         .map(|field| field.value_type);
-                    expr = Expression::new(
+                    expression = Expression::new(
                         ExpressionKind::Field {
-                            base: std::sync::Arc::new(expr),
+                            base: std::sync::Arc::new(expression),
                             field: field_index,
                         },
-                        current_ty,
+                        current_type,
                         source,
                     );
                 }
-                return Ok(expr);
+                return Ok(expression);
             }
             if members.len() == 1
                 && let Some(const_expr) =
@@ -1588,8 +1589,8 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         result_type: Option<ValueType>,
         source: SourceOrigin,
     ) -> Checked<Option<Expression>> {
-        let param_names = self.effective_type_parameter_names();
-        for (ordinal, (param_name, &raw_arg)) in param_names
+        let parameter_names = self.effective_type_parameter_names();
+        for (ordinal, (param_name, &raw_arg)) in parameter_names
             .iter()
             .zip(self.spec_type_args.iter())
             .enumerate()
@@ -2001,8 +2002,8 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     .identifier_path_members(*members);
                 if idents.len() == 1 {
                     let name = idents[0].as_str(self.context.syntax);
-                    let param_names = self.effective_type_parameter_names();
-                    if let Some(ordinal) = param_names
+                    let parameter_names = self.effective_type_parameter_names();
+                    if let Some(ordinal) = parameter_names
                         .iter()
                         .position(|&param_name| param_name == name)
                         && let Some(&raw_arg) = self.spec_type_args.get(ordinal)
@@ -2049,12 +2050,12 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         if self.spec_type_args.is_empty() {
             return None;
         }
-        let (left_ty, left_is_type) = self.resolve_type_operand_for_equality(left)?;
-        let (right_ty, right_is_type) = self.resolve_type_operand_for_equality(right)?;
+        let (left_type, left_is_type) = self.resolve_type_operand_for_equality(left)?;
+        let (right_type, right_is_type) = self.resolve_type_operand_for_equality(right)?;
         if !left_is_type && !right_is_type {
             return None;
         }
-        let equal = left_ty == right_ty;
+        let equal = left_type == right_type;
         let holds = match operator {
             BinaryOperator::Equal => equal,
             BinaryOperator::NotEqual => !equal,

@@ -1999,22 +1999,22 @@ pub const fn aarch64_logical_immediate_encoding(mut value: u64) -> Option<u32> {
     } else {
         (1u64 << size) - 1
     };
-    let elem = value & elem_mask;
-    if elem == 0 || elem == elem_mask {
+    let element = value & elem_mask;
+    if element == 0 || element == elem_mask {
         return None;
     }
-    let ones = elem.count_ones();
-    let (shift_right, rot) = if (elem & 1) == 0 {
-        let tz = elem.trailing_zeros();
-        (tz, elem >> tz)
+    let ones = element.count_ones();
+    let (shift_right, rot) = if (element & 1) == 0 {
+        let tz = element.trailing_zeros();
+        (tz, element >> tz)
     } else {
-        let inv = (!elem) & elem_mask;
+        let inv = (!element) & elem_mask;
         let start = size - (inv.leading_zeros() - (64 - size));
         let start = if start == size { 0 } else { start };
         let rot = if start == 0 {
-            elem
+            element
         } else {
-            ((elem >> start) | (elem << (size - start))) & elem_mask
+            ((element >> start) | (element << (size - start))) & elem_mask
         };
         (start, rot)
     };

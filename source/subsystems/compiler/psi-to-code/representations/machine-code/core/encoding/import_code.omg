@@ -1,7 +1,7 @@
 // Encoded import bodies and atomic target/resolver/identity composition.
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/representations/machine-code/src/encoding/import_code.rs` 1:1.
 
-use layout/layout.omg as lay;
+use layout/layout.omg;
 
 // ImportOperandKind tags.
 public const IMP_OP_X86_REL32: u8 = 0u8;
@@ -84,7 +84,7 @@ machine import_row_eq(
 public machine import_program_find_unique_body(
     imports: @[EncodedImportRow],
     identity_digest: @[u8; 32]
-) -> |lay|::OptIndex {
+) -> |layout|::OptIndex {
     scan(imports, identity_digest, 0u64, false, 0u64)
 
     machine scan(
@@ -92,22 +92,22 @@ public machine import_program_find_unique_body(
         identity_digest: @[u8; 32],
         entry_index: u64,
         found_one: bool8,
-        found_idx: u64
-    ) -> |lay|::OptIndex
+        found_index: u64
+    ) -> |layout|::OptIndex
         requires entry_index <= imports.length
         terminates by imports.length - entry_index
     {
-        let outcome: |lay|::OptIndex = match entry_index < imports.length {
+        let outcome: |layout|::OptIndex = match entry_index < imports.length {
             true ->
                 match digest32_eq(@imports[entry_index].identity_digest, identity_digest) {
                     true ->
                         match found_one {
-                            true -> |lay|::OptIndex { found: false, index: 0u64 },
+                            true -> |layout|::OptIndex { found: false, index: 0u64 },
                             false -> scan(imports, identity_digest, entry_index + 1u64, true, entry_index)
                         },
-                    false -> scan(imports, identity_digest, entry_index + 1u64, found_one, found_idx)
+                    false -> scan(imports, identity_digest, entry_index + 1u64, found_one, found_index)
                 },
-            false -> |lay|::OptIndex { found: found_one, index: found_idx }
+            false -> |layout|::OptIndex { found: found_one, index: found_index }
         };
         outcome
     }
@@ -116,24 +116,24 @@ public machine import_program_find_unique_body(
 machine find_first_identity(
     imports: @[EncodedImportRow],
     identity_digest: @[u8; 32]
-) -> |lay|::OptIndex {
+) -> |layout|::OptIndex {
     walk(imports, identity_digest, 0u64)
 
     machine walk(
         imports: @[EncodedImportRow],
         identity_digest: @[u8; 32],
         entry_index: u64
-    ) -> |lay|::OptIndex
+    ) -> |layout|::OptIndex
         requires entry_index <= imports.length
         terminates by imports.length - entry_index
     {
-        let outcome: |lay|::OptIndex = match entry_index < imports.length {
+        let outcome: |layout|::OptIndex = match entry_index < imports.length {
             true ->
                 match digest32_eq(@imports[entry_index].identity_digest, identity_digest) {
-                    true -> |lay|::OptIndex { found: true, index: entry_index },
+                    true -> |layout|::OptIndex { found: true, index: entry_index },
                     false -> walk(imports, identity_digest, entry_index + 1u64)
                 },
-            false -> |lay|::OptIndex { found: false, index: 0u64 }
+            false -> |layout|::OptIndex { found: false, index: 0u64 }
         };
         outcome
     }
@@ -175,7 +175,7 @@ public machine import_program_join(
                         true -> res_a,
                         false -> res_b
                     };
-                    let conflict_or_count: |lay|::OptIndex = validate_and_count(@imports_a[0u64..len_a], imports_b, 0u64, 0u64);
+                    let conflict_or_count: |layout|::OptIndex = validate_and_count(@imports_a[0u64..len_a], imports_b, 0u64, 0u64);
                     match conflict_or_count.found {
                         false -> ImportJoinResult {
                                 status: JOIN_ERR_BODY_CONFLICT,
@@ -192,10 +192,10 @@ public machine import_program_join(
                                         resolver_digest: res_a
                                     },
                                 false -> {
-                                    let final_len: u64 = append_unique(imports_a, len_a, imports_b, 0u64);
+                                    let final_length: u64 = append_unique(imports_a, len_a, imports_b, 0u64);
                                     ImportJoinResult {
                                         status: JOIN_OK,
-                                        new_len: final_len,
+                                        new_len: final_length,
                                         has_resolver: final_has_res,
                                         resolver_digest: final_res
                                     }
@@ -213,64 +213,64 @@ public machine import_program_join(
         incoming: @[EncodedImportRow],
         entry_index: u64,
         new_count: u64
-    ) -> |lay|::OptIndex
+    ) -> |layout|::OptIndex
         requires entry_index <= incoming.length
         requires new_count <= entry_index
         terminates by incoming.length - entry_index
     {
-        let outcome: |lay|::OptIndex = match entry_index < incoming.length {
+        let outcome: |layout|::OptIndex = match entry_index < incoming.length {
             true -> {
-                let hit: |lay|::OptIndex = find_first_identity(existing, @incoming[entry_index].identity_digest);
+                let hit: |layout|::OptIndex = find_first_identity(existing, @incoming[entry_index].identity_digest);
                 match hit.found && hit.index < existing.length {
                     true ->
                         match import_row_eq(@existing[hit.index], @incoming[entry_index]) {
                             true -> validate_and_count(existing, incoming, entry_index + 1u64, new_count),
-                            false -> |lay|::OptIndex { found: false, index: 0u64 }
+                            false -> |layout|::OptIndex { found: false, index: 0u64 }
                         },
                     false -> {
-                        let dup_in_prefix: |lay|::OptIndex = find_first_identity(@incoming[0u64..entry_index], @incoming[entry_index].identity_digest);
+                        let dup_in_prefix: |layout|::OptIndex = find_first_identity(@incoming[0u64..entry_index], @incoming[entry_index].identity_digest);
                         match dup_in_prefix.found && dup_in_prefix.index < entry_index {
                             true ->
                                 match import_row_eq(@incoming[dup_in_prefix.index], @incoming[entry_index]) {
                                     true -> validate_and_count(existing, incoming, entry_index + 1u64, new_count),
-                                    false -> |lay|::OptIndex { found: false, index: 0u64 }
+                                    false -> |layout|::OptIndex { found: false, index: 0u64 }
                                 },
                             false -> validate_and_count(existing, incoming, entry_index + 1u64, new_count + 1u64)
                         }
                     }
                 }
             },
-            false -> |lay|::OptIndex { found: true, index: new_count }
+            false -> |layout|::OptIndex { found: true, index: new_count }
         };
         outcome
     }
 
     machine append_unique(
         destination: @mutable [EncodedImportRow],
-        cur_len: u64,
+        current_length: u64,
         incoming: @[EncodedImportRow],
         index: u64
     ) -> u64
-        requires cur_len <= destination.length
+        requires current_length <= destination.length
         requires index <= incoming.length
         terminates by incoming.length - index
     {
         let outcome: u64 = match index < incoming.length {
             true -> {
-                let hit: |lay|::OptIndex = find_first_identity(@destination[0u64..cur_len], @incoming[index].identity_digest);
+                let hit: |layout|::OptIndex = find_first_identity(@destination[0u64..current_length], @incoming[index].identity_digest);
                 match hit.found {
-                    true -> append_unique(destination, cur_len, incoming, index + 1u64),
+                    true -> append_unique(destination, current_length, incoming, index + 1u64),
                     false ->
-                        match cur_len < destination.length {
+                        match current_length < destination.length {
                             true -> {
-                                destination[cur_len] = incoming[index];
-                                append_unique(destination, cur_len + 1u64, incoming, index + 1u64)
+                                destination[current_length] = incoming[index];
+                                append_unique(destination, current_length + 1u64, incoming, index + 1u64)
                             },
-                            false -> cur_len
+                            false -> current_length
                         }
                 }
             },
-            false -> cur_len
+            false -> current_length
         };
         outcome
     }

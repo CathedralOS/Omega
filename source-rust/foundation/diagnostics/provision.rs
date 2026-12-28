@@ -139,8 +139,8 @@ impl record_storage::Record for ExceededProvision {
         input: &mut record_storage::RecordReader<'_, Context>,
     ) -> Result<Self, record_storage::RecordError> {
         input.record(|input| {
-            let resource_len = input.sequence::<u8>()?;
-            let resource = std::str::from_utf8(input.take(resource_len)?)
+            let resource_length = input.sequence::<u8>()?;
+            let resource = std::str::from_utf8(input.take(resource_length)?)
                 .map_err(|_| input.error("invalid UTF-8"))?;
             let limit = u64::read(input)?;
             let requested = u64::read(input)?;

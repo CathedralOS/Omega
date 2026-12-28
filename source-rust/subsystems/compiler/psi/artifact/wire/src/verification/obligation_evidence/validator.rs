@@ -175,9 +175,14 @@ impl<'module, 'seals> EvidenceSealValidator<'module, 'seals> {
         let mut first_error: Option<(usize, EvidenceSealValidationError)> = None;
         for (machine_id, group) in groups {
             let lowered = if machines_sorted {
-                unique_by_id(&module.machines, machine_id, |m| m.id)
+                unique_by_id(&module.machines, machine_id, |candidate_machine| {
+                    candidate_machine.id
+                })
             } else {
-                unique_by_id(&sorted_machines, machine_id, |m| m.id).copied()
+                unique_by_id(&sorted_machines, machine_id, |candidate_machine| {
+                    candidate_machine.id
+                })
+                .copied()
             };
             let Some(lowered) = lowered else {
                 let first_pos = match group {
@@ -204,7 +209,8 @@ impl<'module, 'seals> EvidenceSealValidator<'module, 'seals> {
             wanted_obligations.clear();
             match &group {
                 SealGroup::Range(range) => {
-                    wanted_obligations.extend(seals[range.clone()].iter().map(|s| s.obligation));
+                    wanted_obligations
+                        .extend(seals[range.clone()].iter().map(|seal| seal.obligation));
                 }
                 SealGroup::Indices(positions) => {
                     wanted_obligations.extend(positions.iter().map(|&p| seals[p].obligation));

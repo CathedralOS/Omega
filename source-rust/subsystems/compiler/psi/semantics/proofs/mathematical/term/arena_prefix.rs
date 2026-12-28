@@ -17,9 +17,9 @@ impl FrozenTermPrefix {
         self.terms.len() as u32
     }
 
-    pub(crate) fn all_constants_below(&self, decl_limit: usize) -> bool {
+    pub(crate) fn all_constants_below(&self, declaration_limit: usize) -> bool {
         self.terms.iter().all(|term| match term {
-            Term::Constant { declaration, .. } => (*declaration as usize) < decl_limit,
+            Term::Constant { declaration, .. } => (*declaration as usize) < declaration_limit,
             Term::Dummy
             | Term::Variable(_)
             | Term::Sort(_)

@@ -3,10 +3,10 @@ use {omega}/language/core/collections/slice.omg as slice_ops;
 // Compiler-supplied sealed intrinsic catalog with O(1) file-indexed dispatch.
 
 use language-core/bundled_files.omg as files;
-use language-core/intrinsics/byte_predicates.omg as bp;
+use language-core/intrinsics/byte_predicates.omg;
 use language-core/intrinsics/float_operations.omg as floats;
-use language-core/machine/cpu_features.omg as cf;
-use language-core/machine/native_arch.omg as na;
+use language-core/machine/cpu_features.omg;
+use language-core/machine/native_arch.omg as native_architecture;
 
 // --- SealedIntrinsic primary tags -------------------------------------------
 
@@ -420,10 +420,10 @@ public machine sealed_intrinsic_classify_bundled(
         },
         |files|::BF_CORE_BYTE_OBSERVATION -> {
             match {
-                bytes_eq(declaration, "valid_utf8") -> found_si(SI_COMPILER_PRIMITIVE, CP_BYTE_OBSERVATION, |bp|::PRED_VALID_UTF8),
-                bytes_eq(declaration, "no_nul") -> found_si(SI_COMPILER_PRIMITIVE, CP_BYTE_OBSERVATION, |bp|::PRED_NO_NUL),
-                bytes_eq(declaration, "ascii_only") -> found_si(SI_COMPILER_PRIMITIVE, CP_BYTE_OBSERVATION, |bp|::PRED_ASCII_ONLY),
-                bytes_eq(declaration, "non_empty") -> found_si(SI_COMPILER_PRIMITIVE, CP_BYTE_OBSERVATION, |bp|::PRED_NON_EMPTY),
+                bytes_eq(declaration, "valid_utf8") -> found_si(SI_COMPILER_PRIMITIVE, CP_BYTE_OBSERVATION, |byte_predicates|::PRED_VALID_UTF8),
+                bytes_eq(declaration, "no_nul") -> found_si(SI_COMPILER_PRIMITIVE, CP_BYTE_OBSERVATION, |byte_predicates|::PRED_NO_NUL),
+                bytes_eq(declaration, "ascii_only") -> found_si(SI_COMPILER_PRIMITIVE, CP_BYTE_OBSERVATION, |byte_predicates|::PRED_ASCII_ONLY),
+                bytes_eq(declaration, "non_empty") -> found_si(SI_COMPILER_PRIMITIVE, CP_BYTE_OBSERVATION, |byte_predicates|::PRED_NON_EMPTY),
                 bytes_eq(declaration, "load_u32_le") -> found_si(SI_COMPILER_PRIMITIVE, CP_BYTE_WORD_ACCESS, BYTE_WORD_LOAD_U32_LE),
                 bytes_eq(declaration, "load_u64_le") -> found_si(SI_COMPILER_PRIMITIVE, CP_BYTE_WORD_ACCESS, BYTE_WORD_LOAD_U64_LE),
                 bytes_eq(declaration, "store_u32_le") -> found_si(SI_COMPILER_PRIMITIVE, CP_BYTE_WORD_ACCESS, BYTE_WORD_STORE_U32_LE),
@@ -536,12 +536,16 @@ public machine sealed_intrinsic_classify_bundled(
         |files|::BF_CORE_EACH -> classify_core_each(declaration),
         |files|::BF_CORE_STATIC_INTERRUPT -> {
             match {
-                bytes_eq(declaration, "X86StaticInterruptScope::run") -> found_si(SI_STATIC_INTERRUPT, |na|::STATIC_INT_INSTALL, 0u8),
-                bytes_eq(declaration, "X86StaticInterruptScope::run_with_state") -> found_si(SI_STATIC_INTERRUPT, |na|::STATIC_INT_INSTALL, 0u8),
-                bytes_eq(declaration, "view_static_interrupt_context") -> found_si(SI_STATIC_INTERRUPT, |na|::STATIC_INT_CONTEXT, 0u8),
-                bytes_eq(declaration, "begin_static_interrupt_completion") -> found_si(SI_STATIC_INTERRUPT, |na|::STATIC_INT_BEGIN_COMPLETION, 0u8),
-                bytes_eq(declaration, "finish_static_interrupt_completion") -> found_si(SI_STATIC_INTERRUPT, |na|::STATIC_INT_FINISH_COMPLETION, 0u8),
-                bytes_eq(declaration, "view_static_interrupt_arrival_frame") -> found_si(SI_STATIC_INTERRUPT, |na|::STATIC_INT_ARRIVAL_FRAME, 0u8),
+                bytes_eq(declaration, "X86StaticInterruptScope::run") -> found_si(SI_STATIC_INTERRUPT, |native_architecture|::STATIC_INT_INSTALL, 0u8),
+                bytes_eq(declaration, "X86StaticInterruptScope::run_with_state") ->
+                    found_si(SI_STATIC_INTERRUPT, |native_architecture|::STATIC_INT_INSTALL, 0u8),
+                bytes_eq(declaration, "view_static_interrupt_context") -> found_si(SI_STATIC_INTERRUPT, |native_architecture|::STATIC_INT_CONTEXT, 0u8),
+                bytes_eq(declaration, "begin_static_interrupt_completion") ->
+                    found_si(SI_STATIC_INTERRUPT, |native_architecture|::STATIC_INT_BEGIN_COMPLETION, 0u8),
+                bytes_eq(declaration, "finish_static_interrupt_completion") ->
+                    found_si(SI_STATIC_INTERRUPT, |native_architecture|::STATIC_INT_FINISH_COMPLETION, 0u8),
+                bytes_eq(declaration, "view_static_interrupt_arrival_frame") ->
+                    found_si(SI_STATIC_INTERRUPT, |native_architecture|::STATIC_INT_ARRIVAL_FRAME, 0u8),
                 _ -> none_si()
             }
         },
@@ -608,7 +612,7 @@ public machine sealed_intrinsic_classify_bundled(
         },
         |files|::BF_CORE_AARCH64 ->
             match bytes_eq(declaration, "cpu_supports") {
-                true -> found_si(SI_COMPILER_PRIMITIVE, CP_CPU_SUPPORTS, |cf|::CPU_ARCH_AARCH64),
+                true -> found_si(SI_COMPILER_PRIMITIVE, CP_CPU_SUPPORTS, |cpu_features|::CPU_ARCH_AARCH64),
                 false -> none_si()
             },
         |files|::BF_CORE_CACHE_MEMORY -> {
@@ -640,7 +644,7 @@ public machine sealed_intrinsic_classify_bundled(
         },
         |files|::BF_CORE_X86_64 ->
             match bytes_eq(declaration, "cpu_supports") {
-                true -> found_si(SI_COMPILER_PRIMITIVE, CP_CPU_SUPPORTS, |cf|::CPU_ARCH_X86_64),
+                true -> found_si(SI_COMPILER_PRIMITIVE, CP_CPU_SUPPORTS, |cpu_features|::CPU_ARCH_X86_64),
                 false -> none_si()
             },
         |files|::BF_CORE_ALPHA_PRIMITIVES -> {

@@ -4,11 +4,11 @@
 // callback binder correspondence.
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/targets/calling-conventions/src/boundary_application/` 1:1.
 
-use vocabulary.omg as voc;
-use plans/plan_identity.omg as pi;
-use plans/callback_materializations.omg as cm;
-use plans/boundary_values.omg as bv;
-use layout/terminal_layout.omg as tl;
+use vocabulary.omg;
+use plans/plan_identity.omg;
+use plans/callback_materializations.omg;
+use plans/boundary_values.omg;
+use layout/terminal_layout.omg;
 
 // Error codes (0 = Ok).
 public const BA_OK: u8 = 0u8;
@@ -85,24 +85,24 @@ public data ForeignScalarFormal [copy] {
 }
 
 public data CallbackDataGeom [copy] {
-    identity: |pi|::SliceRange;
+    identity: |plan_identity|::SliceRange;
     has_policy: bool8;
-    policy: |pi|::SliceRange;
+    policy: |plan_identity|::SliceRange;
     layout: u64;
     size: u64;
     alignment: u64;
 }
 
 public data CallbackInlineFieldGeom [copy] {
-    identity: |pi|::SliceRange;
+    identity: |plan_identity|::SliceRange;
     offset: u64;
     child: CallbackDataGeom;
 }
 
 public data CallbackSlotGeom [copy] {
-    identity: |pi|::SliceRange;
-    policy: |pi|::SliceRange;
-    requirement_identity: |pi|::SliceRange;
+    identity: |plan_identity|::SliceRange;
+    policy: |plan_identity|::SliceRange;
+    requirement_identity: |plan_identity|::SliceRange;
     layout: u64;
     slot: u64;
     requirement: u64;
@@ -130,7 +130,7 @@ public data OpaqueApplicationRow [copy] {
 public data CallbackBindingRow [copy] {
     binder: u64;
     requirement: u64;
-    requirement_identity: |pi|::SliceRange;
+    requirement_identity: |plan_identity|::SliceRange;
     static_machine_ordinal: u32;
     invokes_synchronously: bool8;
 }
@@ -183,19 +183,19 @@ public machine callback_param(
 }
 
 machine has_duplicate_id(
-    params: @[NativeParamGeometry],
+    parameters: @[NativeParamGeometry],
     byte_length: u64,
     needle: u64,
     index: u64
 ) -> bool8
-    requires byte_length <= params.length && index <= byte_length
+    requires byte_length <= parameters.length && index <= byte_length
     terminates by byte_length - index
 {
     let outcome: bool8 = match index < byte_length {
         true -> {
-            match params[index].identity == needle {
+            match parameters[index].identity == needle {
                 true -> true,
-                false -> has_duplicate_id(params, byte_length, needle, index + 1u64)
+                false -> has_duplicate_id(parameters, byte_length, needle, index + 1u64)
             }
         },
         false -> false
@@ -215,20 +215,20 @@ public machine close_native_parameter_telescope(
 ) -> TelescopeResult {
     let outcome: TelescopeResult = match semantic.length <= out_params.length && callbacks.length <= out_params.length - semantic.length {
         true -> {
-            let sem_err: u8 = copy_semantic(semantic, out_params, 0u64);
-            match sem_err != BA_OK {
-                true -> TelescopeResult { error: sem_err, count: 0u64 },
+            let sem_error: u8 = copy_semantic(semantic, out_params, 0u64);
+            match sem_error != BA_OK {
+                true -> TelescopeResult { error: sem_error, count: 0u64 },
                 false -> {
-                    let cb_err: u8 = append_callbacks(callbacks, ptr_size, ptr_align, out_params, semantic.length, 0u64);
-                    match cb_err != BA_OK {
-                        true -> TelescopeResult { error: cb_err, count: 0u64 },
+                    let cb_error: u8 = append_callbacks(callbacks, ptr_size, ptr_align, out_params, semantic.length, 0u64);
+                    match cb_error != BA_OK {
+                        true -> TelescopeResult { error: cb_error, count: 0u64 },
                         false -> {
                             let total: u64 = semantic.length + callbacks.length;
                             maybe_sort(out_params, total);
-                            let ord_err: u8 = verify_contiguous(@out_params[..], total, 0u64);
-                            match ord_err == BA_OK {
+                            let ord_error: u8 = verify_contiguous(@out_params[..], total, 0u64);
+                            match ord_error == BA_OK {
                                 true -> TelescopeResult { error: BA_OK, count: total },
-                                false -> TelescopeResult { error: ord_err, count: 0u64 }
+                                false -> TelescopeResult { error: ord_error, count: 0u64 }
                             }
                         }
                     }
@@ -318,19 +318,19 @@ public machine close_native_parameter_telescope(
     machine sift_down_ordinals(
         array: @mutable [NativeParamGeometry],
         root: u64,
-        heap_len: u64
+        heap_length: u64
     )
-        requires heap_len <= array.length && root < heap_len
-        terminates by heap_len - root
+        requires heap_length <= array.length && root < heap_length
+        terminates by heap_length - root
     {
-        let tail_count: u64 = heap_len - root;
+        let tail_count: u64 = heap_length - root;
         match tail_count > root + 1u64 {
             true -> {
                 let rem_after_left: u64 = tail_count - (root + 1u64);
-                let left: u64 = heap_len - rem_after_left;
+                let left: u64 = heap_length - rem_after_left;
                 let largest: u64 = match rem_after_left > 1u64 {
                     true -> {
-                        let right: u64 = heap_len - (rem_after_left - 1u64);
+                        let right: u64 = heap_length - (rem_after_left - 1u64);
                         match array[right].native_ordinal > array[left].native_ordinal {
                             true -> right,
                             false -> left
@@ -338,12 +338,12 @@ public machine close_native_parameter_telescope(
                     },
                     false -> left
                 };
-                match largest > root && heap_len - largest < heap_len - root && array[largest].native_ordinal > array[root].native_ordinal {
+                match largest > root && heap_length - largest < heap_length - root && array[largest].native_ordinal > array[root].native_ordinal {
                     true -> {
                         let temporary: NativeParamGeometry = array[root];
                         array[root] = array[largest];
                         array[largest] = temporary;
-                        sift_down_ordinals(array, largest, heap_len)
+                        sift_down_ordinals(array, largest, heap_length)
                     },
                     false -> {}
                 }
@@ -372,18 +372,18 @@ public machine close_native_parameter_telescope(
 
     machine drain_heap_ordinals(
         array: @mutable [NativeParamGeometry],
-        heap_len: u64
+        heap_length: u64
     )
-        requires heap_len <= array.length
-        terminates by heap_len
+        requires heap_length <= array.length
+        terminates by heap_length
     {
-        match heap_len <= 1u64 {
+        match heap_length <= 1u64 {
             true -> {},
             false -> {
-                let last: u64 = heap_len - 1u64;
-                let max_elem: NativeParamGeometry = array[0u64];
+                let last: u64 = heap_length - 1u64;
+                let max_element: NativeParamGeometry = array[0u64];
                 array[0u64] = array[last];
-                array[last] = max_elem;
+                array[last] = max_element;
                 sift_down_ordinals(array, 0u64, last);
                 drain_heap_ordinals(array, last)
             }
@@ -429,31 +429,31 @@ public machine close_native_parameter_telescope(
 // Mirrors `NativeParameterTelescope::direct_demands`.
 public machine extract_direct_callback_demands(
     params: @[NativeParamGeometry],
-    out_demands: @mutable [|cm|::NativeCallbackDemand]
+    out_demands: @mutable [|callback_materializations|::NativeCallbackDemand]
 ) -> u64 {
     walk(params, out_demands, 0u64, 0u64)
 
     machine walk(
         ps: @[NativeParamGeometry],
-        out: @mutable [|cm|::NativeCallbackDemand],
+        output: @mutable [|callback_materializations|::NativeCallbackDemand],
         index: u64,
         width: u64
     ) -> u64
-        requires index <= ps.length && width <= out.length
+        requires index <= ps.length && width <= output.length
         terminates by ps.length - index
     {
         let outcome: u64 = match index < ps.length {
             true -> {
                 let parameter: NativeParamGeometry = ps[index];
-                match parameter.origin_kind == ORIGIN_PRIVATE_CALLBACK && width < out.length {
+                match parameter.origin_kind == ORIGIN_PRIVATE_CALLBACK && width < output.length {
                     true -> {
-                        out[width] = |cm|::NativeCallbackDemand {
-                            destination: |cm|::place_parameter(parameter.identity),
+                        output[width] = |callback_materializations|::NativeCallbackDemand {
+                            destination: |callback_materializations|::place_parameter(parameter.identity),
                             requirement: parameter.requirement
                         };
-                        walk(ps, out, index + 1u64, width + 1u64)
+                        walk(ps, output, index + 1u64, width + 1u64)
                     },
-                    false -> walk(ps, out, index + 1u64, width)
+                    false -> walk(ps, output, index + 1u64, width)
                 }
             },
             false -> width
@@ -530,15 +530,15 @@ public machine validate_native_call_projection(
 
     machine walk(
         ps: @[NativeParamGeometry],
-        sem_cnt: u64,
-        has_disp: bool8,
-        disp_formal: u32,
+        sem_count: u64,
+        has_displacement: bool8,
+        displacement_formal: u32,
         seen: @mutable [bool8],
         index: u64,
-        found_disp: bool8,
-        disp_native: u64
+        found_displacement: bool8,
+        displacement_native: u64
     ) -> NativeCallProjectionInfo
-        requires sem_cnt <= seen.length && index <= ps.length
+        requires sem_count <= seen.length && index <= ps.length
         terminates by ps.length - index
     {
         let outcome: NativeCallProjectionInfo = match index < ps.length {
@@ -556,7 +556,7 @@ public machine validate_native_call_projection(
                         match parameter.origin_kind == ORIGIN_SEMANTIC_FORMAL {
                             true -> {
                                 let fi: u64 = parameter.formal_ordinal as u64;
-                                match fi >= sem_cnt {
+                                match fi >= sem_count {
                                     true ->
                                         NativeCallProjectionInfo {
                                             error: BA_ERR_SEMANTIC_FORMAL_OUT_OF_RANGE,
@@ -575,25 +575,25 @@ public machine validate_native_call_projection(
                                                 },
                                             false -> {
                                                 seen[fi] = true;
-                                                let is_d: bool8 = has_disp && parameter.formal_ordinal == disp_formal;
-                                                let nf: bool8 = found_disp || is_d;
+                                                let is_d: bool8 = has_displacement && parameter.formal_ordinal == displacement_formal;
+                                                let nf: bool8 = found_displacement || is_d;
                                                 let nd: u64 = match is_d {
                                                     true -> index,
-                                                    false -> disp_native
+                                                    false -> displacement_native
                                                 };
-                                                walk(ps, sem_cnt, has_disp, disp_formal, seen, index + 1u64, nf, nd)
+                                                walk(ps, sem_count, has_displacement, displacement_formal, seen, index + 1u64, nf, nd)
                                             }
                                         }
                                     }
                                 }
                             },
-                            false -> walk(ps, sem_cnt, has_disp, disp_formal, seen, index + 1u64, found_disp, disp_native)
+                            false -> walk(ps, sem_count, has_displacement, displacement_formal, seen, index + 1u64, found_displacement, displacement_native)
                         }
                     }
                 }
             },
             false -> {
-                match has_false_bool(@seen[..], sem_cnt, 0u64) {
+                match has_false_bool(@seen[..], sem_count, 0u64) {
                     true ->
                         NativeCallProjectionInfo {
                             error: BA_ERR_MISSING_SEMANTIC_FORMAL,
@@ -605,8 +605,8 @@ public machine validate_native_call_projection(
                         NativeCallProjectionInfo {
                             error: BA_OK,
                             param_count: ps.length,
-                            has_dispatch_only_native: found_disp,
-                            dispatch_only_native_ordinal: disp_native
+                            has_dispatch_only_native: found_displacement,
+                            dispatch_only_native_ordinal: displacement_native
                         }
                 }
             }
@@ -618,26 +618,26 @@ public machine validate_native_call_projection(
 public machine projection_operand_for_formal(
     params: @[NativeParamGeometry],
     formal: u32
-) -> |voc|::OptU32 {
+) -> |vocabulary|::OptU32 {
     scan(params, formal, 0u64)
 
     machine scan(
         ps: @[NativeParamGeometry],
         target: u32,
         index: u64
-    ) -> |voc|::OptU32
+    ) -> |vocabulary|::OptU32
         requires index <= ps.length
         terminates by ps.length - index
     {
-        let outcome: |voc|::OptU32 = match index < ps.length {
+        let outcome: |vocabulary|::OptU32 = match index < ps.length {
             true -> {
                 let parameter: NativeParamGeometry = ps[index];
                 match parameter.origin_kind == ORIGIN_SEMANTIC_FORMAL && parameter.formal_ordinal == target {
-                    true -> |voc|::OptU32 { some: true, value: parameter.native_ordinal },
+                    true -> |vocabulary|::OptU32 { some: true, value: parameter.native_ordinal },
                     false -> scan(ps, target, index + 1u64)
                 }
             },
-            false -> |voc|::OptU32 { some: false, value: 0u32 }
+            false -> |vocabulary|::OptU32 { some: false, value: 0u32 }
         };
         outcome
     }
@@ -648,20 +648,20 @@ public machine projection_operand_for_formal(
 public machine projection_parameter_ordinal(
     proj: NativeCallProjectionInfo,
     public_ordinal: u32
-) -> |tl|::OptU64Idx {
+) -> |terminal_layout|::OptU64Idx {
     let ord: u64 = public_ordinal as u64;
-    let outcome: |tl|::OptU64Idx = match proj.error != BA_OK || ord >= proj.param_count {
-        true -> |tl|::OptU64Idx { some: false, value: 0u64 },
+    let outcome: |terminal_layout|::OptU64Idx = match proj.error != BA_OK || ord >= proj.param_count {
+        true -> |terminal_layout|::OptU64Idx { some: false, value: 0u64 },
         false -> {
             match proj.has_dispatch_only_native {
                 true -> {
                     match {
-                        ord == proj.dispatch_only_native_ordinal -> |tl|::OptU64Idx { some: false, value: 0u64 },
-                        ord > proj.dispatch_only_native_ordinal -> |tl|::OptU64Idx { some: true, value: ord - 1u64 },
-                        _ -> |tl|::OptU64Idx { some: true, value: ord }
+                        ord == proj.dispatch_only_native_ordinal -> |terminal_layout|::OptU64Idx { some: false, value: 0u64 },
+                        ord > proj.dispatch_only_native_ordinal -> |terminal_layout|::OptU64Idx { some: true, value: ord - 1u64 },
+                        _ -> |terminal_layout|::OptU64Idx { some: true, value: ord }
                     }
                 },
-                false -> |tl|::OptU64Idx { some: true, value: ord }
+                false -> |terminal_layout|::OptU64Idx { some: true, value: ord }
             }
         }
     };
@@ -708,18 +708,18 @@ public machine project_foreign_scalar_parameters(
         fs: @[ForeignScalarFormal],
         target: u64,
         index: u64
-    ) -> |tl|::OptU64Idx
+    ) -> |terminal_layout|::OptU64Idx
         requires index <= fs.length
         terminates by fs.length - index
     {
-        let outcome: |tl|::OptU64Idx = match index < fs.length {
+        let outcome: |terminal_layout|::OptU64Idx = match index < fs.length {
             true -> {
                 match fs[index].formal_ordinal == target {
-                    true -> |tl|::OptU64Idx { some: true, value: index },
+                    true -> |terminal_layout|::OptU64Idx { some: true, value: index },
                     false -> find_formal(fs, target, index + 1u64)
                 }
             },
-            false -> |tl|::OptU64Idx { some: false, value: 0u64 }
+            false -> |terminal_layout|::OptU64Idx { some: false, value: 0u64 }
         };
         outcome
     }
@@ -756,7 +756,7 @@ public machine project_foreign_scalar_parameters(
                                         match formal >= fcnt {
                                             true -> BA_ERR_SEMANTIC_FORMAL_OUT_OF_RANGE,
                                             false -> {
-                                                let hit: |tl|::OptU64Idx = find_formal(fs, formal, 0u64);
+                                                let hit: |terminal_layout|::OptU64Idx = find_formal(fs, formal, 0u64);
                                                 match hit.some && hit.value < fs.length {
                                                     true -> {
                                                         let hidx: u64 = hit.value;
@@ -789,15 +789,15 @@ public machine project_foreign_scalar_parameters(
 
 machine byte_range_valid(
     bytes: @[u8],
-    range_value: |pi|::SliceRange
+    range_value: |plan_identity|::SliceRange
 ) -> bool8 {
     range_value.start <= range_value.end && range_value.end <= bytes.length
 }
 
 machine byte_ranges_eq(
     bytes: @[u8],
-    left: |pi|::SliceRange,
-    right: |pi|::SliceRange
+    left: |plan_identity|::SliceRange,
+    right: |plan_identity|::SliceRange
 ) -> bool8 {
     let sa: u64 = left.start;
     let ea: u64 = left.end;
@@ -845,7 +845,7 @@ public machine callback_data_valid(
 ) -> bool8 {
     let id_ok: bool8 = byte_range_valid(bytes, geom.identity) && geom.identity.end > geom.identity.start;
     let pol_ok: bool8 = !geom.has_policy || (byte_range_valid(bytes, geom.policy) && geom.policy.end > geom.policy.start);
-    id_ok && pol_ok && |tl|::is_power_of_two_u64(geom.alignment)
+    id_ok && pol_ok && |terminal_layout|::is_power_of_two_u64(geom.alignment)
 }
 
 public machine callback_data_contains(
@@ -854,7 +854,7 @@ public machine callback_data_contains(
     size: u64,
     alignment: u64
 ) -> bool8 {
-    let outcome: bool8 = match |tl|::is_power_of_two_u64(alignment) && parent.alignment >= alignment && alignment > 0u64 {
+    let outcome: bool8 = match |terminal_layout|::is_power_of_two_u64(alignment) && parent.alignment >= alignment && alignment > 0u64 {
         true -> {
             (offset % alignment) == 0u64 && offset <= parent.size && size <= parent.size - offset
         },
@@ -868,7 +868,7 @@ public machine callback_data_contains(
 // pointer geometry, and returns the composed byte offset.
 public machine validate_callback_layout_path(
     bytes: @[u8],
-    dest: |cm|::NativePlaceRef,
+    dest: |callback_materializations|::NativePlaceRef,
     dest_slots: @[u64],
     root: CallbackDataGeom,
     inline_fields: @[CallbackInlineFieldGeom],
@@ -876,9 +876,9 @@ public machine validate_callback_layout_path(
     ptr_size: u64,
     ptr_align: u64
 ) -> CallbackPathResult {
-    let fail_res: CallbackPathResult = CallbackPathResult { error: BA_ERR_CB_NOT_FIELD_DEST, composed_offset: 0u64 };
-    let outcome: CallbackPathResult = match dest.place_kind != |pi|::NATIVE_PLACE_FIELD {
-        true -> fail_res,
+    let failure_result: CallbackPathResult = CallbackPathResult { error: BA_ERR_CB_NOT_FIELD_DEST, composed_offset: 0u64 };
+    let outcome: CallbackPathResult = match dest.place_kind != |plan_identity|::NATIVE_PLACE_FIELD {
+        true -> failure_result,
         false -> {
             let fp_start: u64 = dest.field_path.start;
             let fp_end: u64 = dest.field_path.end;
@@ -887,7 +887,7 @@ public machine validate_callback_layout_path(
                 false -> {
                     match fp_start <= fp_end && fp_end <= dest_slots.length {
                         true -> {
-                            mutable seen: [|pi|::SliceRange; 33];
+                            mutable seen: [|plan_identity|::SliceRange; 33];
                             mutable built_path: [u64; 33];
                             match inline_fields.length <= 32u64 {
                                 true -> {
@@ -923,9 +923,9 @@ public machine validate_callback_layout_path(
 
     machine seen_contains(
         bs: @[u8],
-        slice: @[|pi|::SliceRange],
+        slice: @[|plan_identity|::SliceRange],
         byte_length: u64,
-        needle: |pi|::SliceRange,
+        needle: |plan_identity|::SliceRange,
         index: u64
     ) -> bool8
         requires byte_length <= slice.length && index <= byte_length
@@ -977,8 +977,8 @@ public machine validate_callback_layout_path(
         pal: u64,
         index: u64,
         offset: u64,
-        seen: @mutable [|pi|::SliceRange],
-        seen_len: u64,
+        seen: @mutable [|plan_identity|::SliceRange],
+        seen_length: u64,
         bpath: @mutable [u64],
         plen: u64
     ) -> CallbackPathResult
@@ -986,11 +986,11 @@ public machine validate_callback_layout_path(
             && fpe <= dslots.length
             && index <= fs.length
             && fs.length <= 32u64
-            && seen_len <= seen.length
+            && seen_length <= seen.length
             && plen <= bpath.length
             && seen.length == 33u64
             && bpath.length == 33u64
-            && seen_len == index + 1u64
+            && seen_length == index + 1u64
             && plen == index
         terminates by fs.length - index
     {
@@ -998,20 +998,16 @@ public machine validate_callback_layout_path(
             true -> {
                 let field: CallbackInlineFieldGeom = fs[index];
                 let id_ok: bool8 = byte_range_valid(bs, field.identity) && field.identity.end > field.identity.start;
-                match !id_ok || !callback_data_valid(bs, field.child) || seen_contains(bs, @seen[..], seen_len, field.child.identity, 0u64) || !callback_data_contains(
-                        parent,
-                        field.offset,
-                        field.child.size,
-                        field.child.alignment
-                    ) {
+                match !id_ok || !callback_data_valid(bs, field.child) || seen_contains(bs, @seen[..], seen_length, field.child.identity, 0u64)
+                        || !callback_data_contains(parent, field.offset, field.child.size, field.child.alignment) {
                     true -> CallbackPathResult { error: BA_ERR_CB_INVALID_INLINE_FIELD, composed_offset: 0u64 },
                     false -> {
                         let fs0: u64 = field.identity.start;
                         let fe0: u64 = field.identity.end;
                         match fs0 <= fe0 && fe0 <= bs.length && field.offset <= 18446744073709551615u64 - offset {
                             true -> {
-                                bpath[plen] = |cm|::callback_layout_field_slot_id(parent.layout, @bs[fs0..fe0]);
-                                seen[seen_len] = field.child.identity;
+                                bpath[plen] = |callback_materializations|::callback_layout_field_slot_id(parent.layout, @bs[fs0..fe0]);
+                                seen[seen_length] = field.child.identity;
                                 walk_fields(
                                     bs,
                                     dslots,
@@ -1025,7 +1021,7 @@ public machine validate_callback_layout_path(
                                     index + 1u64,
                                     offset + field.offset,
                                     seen,
-                                    seen_len + 1u64,
+                                    seen_length + 1u64,
                                     bpath,
                                     plen + 1u64
                                 )
@@ -1045,8 +1041,8 @@ public machine validate_callback_layout_path(
                 let rid_ok: bool8 = rs < re && re <= bs.length;
                 match pol_match && tid_ok && rid_ok && term.has_nonzero_commitment && term.size == psz && term.alignment == pal {
                     true -> {
-                        let exp_slot: u64 = |cm|::callback_layout_slot_id(term.layout, @bs[ts..te]);
-                        let exp_req: u64 = |cm|::callback_requirement_id(@bs[rs..re]);
+                        let exp_slot: u64 = |callback_materializations|::callback_layout_slot_id(term.layout, @bs[ts..te]);
+                        let exp_req: u64 = |callback_materializations|::callback_requirement_id(@bs[rs..re]);
                         match term.slot == exp_slot && term.requirement == exp_req {
                             true -> {
                                 bpath[plen] = term.slot;
@@ -1136,7 +1132,7 @@ public machine validate_opaque_applications(
 public machine validate_callback_bindings(
     bytes: @[u8],
     bindings: @[CallbackBindingRow],
-    context_binders: @[|cm|::CallbackBinderRequirement]
+    context_binders: @[|callback_materializations|::CallbackBinderRequirement]
 ) -> u8 {
     let b_err: u8 = check_rows(bytes, bindings, 0u64);
     let outcome: u8 = match b_err != BA_OK {
@@ -1187,7 +1183,7 @@ public machine validate_callback_bindings(
                 let re: u64 = right.requirement_identity.end;
                 match rs < re && re <= text.length {
                     true -> {
-                        let exp_req: u64 = |cm|::callback_requirement_id(@text[rs..re]);
+                        let exp_req: u64 = |callback_materializations|::callback_requirement_id(@text[rs..re]);
                         match exp_req != right.requirement || prior_conflicts(bs, right, index, 0u64) {
                             true -> BA_ERR_BINDING_INVALID,
                             false -> check_rows(text, bs, index + 1u64)
@@ -1202,7 +1198,7 @@ public machine validate_callback_bindings(
     }
 
     machine count_matching_ctx(
-        context: @[|cm|::CallbackBinderRequirement],
+        context: @[|callback_materializations|::CallbackBinderRequirement],
         binder: u64,
         req: u64,
         index: u64,
@@ -1213,7 +1209,7 @@ public machine validate_callback_bindings(
     {
         let outcome: u64 = match index < context.length {
             true -> {
-                let count: |cm|::CallbackBinderRequirement = context[index];
+                let count: |callback_materializations|::CallbackBinderRequirement = context[index];
                 let nacc: u64 = match count.binder == binder && count.requirement == req {
                     true -> accumulator + 1u64,
                     false -> accumulator
@@ -1227,7 +1223,7 @@ public machine validate_callback_bindings(
 
     machine check_coverage(
         bs: @[CallbackBindingRow],
-        context: @[|cm|::CallbackBinderRequirement],
+        context: @[|callback_materializations|::CallbackBinderRequirement],
         index: u64
     ) -> u8
         requires index <= bs.length
@@ -1249,16 +1245,16 @@ public machine validate_callback_bindings(
 
 // Mirrors parameter classification & projection loop in `BoundaryCallingApplicationCandidate::validate`.
 public machine validate_candidate_parameter_shapes(
-    shapes: @[|bv|::BoundaryValueShape],
-    fields: @[|bv|::BoundaryValueField],
+    shapes: @[|boundary_values|::BoundaryValueShape],
+    fields: @[|boundary_values|::BoundaryValueField],
     semantic_roots: @[u16],
     native_params: @[NativeParamGeometry],
     proj: NativeCallProjectionInfo,
     policy: u8,
     ptr_size: u16,
     ptr_align: u16,
-    walk_stack_scratch: @mutable [|bv|::BoundaryWalkFrame],
-    out_call_params: @mutable [|voc|::ValueShape]
+    walk_stack_scratch: @mutable [|boundary_values|::BoundaryWalkFrame],
+    out_call_params: @mutable [|vocabulary|::ValueShape]
 ) -> CandidateParamResult {
     transition proj.error != BA_OK {
         true -> CandidateParamResult { error: proj.error, emitted_count: 0u64 },
@@ -1266,20 +1262,20 @@ public machine validate_candidate_parameter_shapes(
     }
 
     machine walk(
-        shs: @[|bv|::BoundaryValueShape],
-        fs: @[|bv|::BoundaryValueField],
+        shs: @[|boundary_values|::BoundaryValueShape],
+        fs: @[|boundary_values|::BoundaryValueField],
         sroots: @[u16],
         nps: @[NativeParamGeometry],
         pr: NativeCallProjectionInfo,
         pol: u8,
         psz: u16,
         pal: u16,
-        wstack: @mutable [|bv|::BoundaryWalkFrame],
-        out: @mutable [|voc|::ValueShape],
+        wstack: @mutable [|boundary_values|::BoundaryWalkFrame],
+        output: @mutable [|vocabulary|::ValueShape],
         index: u64,
         width: u64
     ) -> CandidateParamResult
-        requires index <= nps.length && width <= out.length
+        requires index <= nps.length && width <= output.length
         terminates by nps.length - index
     {
         let outcome: CandidateParamResult = match index < nps.length {
@@ -1291,28 +1287,28 @@ public machine validate_candidate_parameter_shapes(
                         match parameter.origin_kind != ORIGIN_SEMANTIC_FORMAL || fo >= sroots.length || sroots[fo] != parameter.semantic_root {
                             true -> CandidateParamResult { error: BA_ERR_PARAM_ORIGIN_MISMATCH, emitted_count: 0u64 },
                             false -> {
-                                let cls: |bv|::BoundaryClassifyResult = |bv|::classify_boundary_value_with_scratch(
+                                let cls: |boundary_values|::BoundaryClassifyResult = |boundary_values|::classify_boundary_value_with_scratch(
                                     shs,
                                     fs,
                                     parameter.semantic_root,
                                     pol,
                                     wstack
                                 );
-                                match cls.error != |bv|::BV_OK {
+                                match cls.error != |boundary_values|::BV_OK {
                                     true -> CandidateParamResult { error: BA_ERR_PARAM_CLASSIFY_FAILED, emitted_count: 0u64 },
                                     false -> {
-                                        let keep: |tl|::OptU64Idx = projection_parameter_ordinal(pr, parameter.native_ordinal);
+                                        let keep: |terminal_layout|::OptU64Idx = projection_parameter_ordinal(pr, parameter.native_ordinal);
                                         match keep.some {
                                             true -> {
-                                                match width < out.length {
+                                                match width < output.length {
                                                     true -> {
-                                                        out[width] = cls.shape;
-                                                        walk(shs, fs, sroots, nps, pr, pol, psz, pal, wstack, out, index + 1u64, width + 1u64)
+                                                        output[width] = cls.shape;
+                                                        walk(shs, fs, sroots, nps, pr, pol, psz, pal, wstack, output, index + 1u64, width + 1u64)
                                                     },
                                                     false -> CandidateParamResult { error: BA_ERR_BUFFER_TOO_SMALL, emitted_count: 0u64 }
                                                 }
                                             },
-                                            false -> walk(shs, fs, sroots, nps, pr, pol, psz, pal, wstack, out, index + 1u64, width)
+                                            false -> walk(shs, fs, sroots, nps, pr, pol, psz, pal, wstack, output, index + 1u64, width)
                                         }
                                     }
                                 }
@@ -1323,18 +1319,18 @@ public machine validate_candidate_parameter_shapes(
                         match parameter.ptr_byte_size != psz || parameter.ptr_alignment != pal || parameter.origin_kind != ORIGIN_PRIVATE_CALLBACK {
                             true -> CandidateParamResult { error: BA_ERR_PARAM_ORIGIN_MISMATCH, emitted_count: 0u64 },
                             false -> {
-                                let keep: |tl|::OptU64Idx = projection_parameter_ordinal(pr, parameter.native_ordinal);
+                                let keep: |terminal_layout|::OptU64Idx = projection_parameter_ordinal(pr, parameter.native_ordinal);
                                 match keep.some {
                                     true -> {
-                                        match width < out.length {
+                                        match width < output.length {
                                             true -> {
-                                                out[width] = |voc|::shape_integer(parameter.ptr_byte_size as u32, parameter.ptr_alignment);
-                                                walk(shs, fs, sroots, nps, pr, pol, psz, pal, wstack, out, index + 1u64, width + 1u64)
+                                                output[width] = |vocabulary|::shape_integer(parameter.ptr_byte_size as u32, parameter.ptr_alignment);
+                                                walk(shs, fs, sroots, nps, pr, pol, psz, pal, wstack, output, index + 1u64, width + 1u64)
                                             },
                                             false -> CandidateParamResult { error: BA_ERR_BUFFER_TOO_SMALL, emitted_count: 0u64 }
                                         }
                                     },
-                                    false -> walk(shs, fs, sroots, nps, pr, pol, psz, pal, wstack, out, index + 1u64, width)
+                                    false -> walk(shs, fs, sroots, nps, pr, pol, psz, pal, wstack, output, index + 1u64, width)
                                 }
                             }
                         }

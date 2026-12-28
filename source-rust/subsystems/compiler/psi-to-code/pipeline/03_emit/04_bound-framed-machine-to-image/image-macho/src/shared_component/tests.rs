@@ -454,26 +454,26 @@ fn validate_export_trie_checks_header_dyld_info_linkedit_and_signature() {
     let mut text_offset = 0usize;
     let mut dyld_offset = None;
     let mut linkedit_offset = None;
-    let mut sig_offset = None;
+    let mut signature_offset = None;
     let cmd_count = word(&base, 16) as usize;
     let mut cursor = 32usize;
     for _ in 0..cmd_count {
-        let cmd = word(&base, cursor);
+        let command = word(&base, cursor);
         let size = word(&base, cursor + 4) as usize;
-        if cmd == 0x19 && &base[cursor + 8..cursor + 24] == b"__TEXT\0\0\0\0\0\0\0\0\0\0" {
+        if command == 0x19 && &base[cursor + 8..cursor + 24] == b"__TEXT\0\0\0\0\0\0\0\0\0\0" {
             text_offset = word(&base, cursor + 72 + 48) as usize;
-        } else if cmd == 0x19 && &base[cursor + 8..cursor + 24] == b"__LINKEDIT\0\0\0\0\0\0" {
+        } else if command == 0x19 && &base[cursor + 8..cursor + 24] == b"__LINKEDIT\0\0\0\0\0\0" {
             linkedit_offset = Some(cursor);
-        } else if cmd == 0x8000_0022 {
+        } else if command == 0x8000_0022 {
             dyld_offset = Some(cursor);
-        } else if cmd == 0x1d {
-            sig_offset = Some(cursor);
+        } else if command == 0x1d {
+            signature_offset = Some(cursor);
         }
         cursor += size;
     }
     let dyld_at = dyld_offset.expect("dyld info command");
     let linkedit_at = linkedit_offset.expect("linkedit segment");
-    let sig_at = sig_offset.expect("code signature command");
+    let sig_at = signature_offset.expect("code signature command");
 
     // Positive twin: baseline image and rebase-only LC_DYLD_INFO_ONLY with bind_off = 0.
     super::validate_export_trie(&base, emitted.image(), &shared_exports, text_offset, 0)

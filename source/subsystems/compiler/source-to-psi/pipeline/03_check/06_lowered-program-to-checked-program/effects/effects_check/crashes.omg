@@ -1,7 +1,7 @@
 // Stage 06 (`06_lowered-program-to-checked-program`) crash route coverage and
 // undeclared route narrowing, mirroring Rust `src/effects/crashes.rs`.
 
-use ceilings.omg as cc;
+use ceilings.omg;
 
 // ============================================================================
 // Section 4: Crash coverage obligations & undeclared route elimination (`crashes.rs`)
@@ -16,7 +16,7 @@ machine crash_cause_matches(
     let outcome: bool8 = match left_cause != right_cause {
         true -> false,
         false ->
-            match left_cause == |cc|::CRASH_CAUSE_USER {
+            match left_cause == |ceilings|::CRASH_CAUSE_USER {
                 true -> (left_user_id == right_user_id),
                 false -> true
             }
@@ -25,37 +25,37 @@ machine crash_cause_matches(
 }
 
 machine push_prop_node(
-    prop_buffer: @mutable [|cc|::PropNode],
+    prop_buffer: @mutable [|ceilings|::PropNode],
     node_count: u64,
-    node: |cc|::PropNode
-) -> |cc|::PropBuildResult
+    node: |ceilings|::PropNode
+) -> |ceilings|::PropBuildResult
     requires node_count <= prop_buffer.length
     ensures result.node_count <= prop_buffer.length
 {
-    let outcome: |cc|::PropBuildResult = match node_count < prop_buffer.length && node_count <= 4294967295u64 {
+    let outcome: |ceilings|::PropBuildResult = match node_count < prop_buffer.length && node_count <= 4294967295u64 {
         true -> {
             prop_buffer[node_count] = node;
-            |cc|::PropBuildResult { root_index: node_count as u32, node_count: node_count + 1u64 }
+            |ceilings|::PropBuildResult { root_index: node_count as u32, node_count: node_count + 1u64 }
         },
-        false -> |cc|::PropBuildResult { root_index: 0u32, node_count: node_count }
+        false -> |ceilings|::PropBuildResult { root_index: 0u32, node_count: node_count }
     };
     outcome
 }
 
 machine push_prop_node_count(
-    prop_buffer: @mutable [|cc|::PropNode],
+    prop_buffer: @mutable [|ceilings|::PropNode],
     node_count: u64,
-    node: |cc|::PropNode
+    node: |ceilings|::PropNode
 ) -> u64
     requires node_count <= prop_buffer.length
     ensures result <= prop_buffer.length
 {
-    let pushed: |cc|::PropBuildResult = push_prop_node(prop_buffer, node_count, node);
+    let pushed: |ceilings|::PropBuildResult = push_prop_node(prop_buffer, node_count, node);
     pushed.node_count
 }
 
 machine bucket_has_truth_step(
-    guards: @[|cc|::CrashRouteGuardRow],
+    guards: @[|ceilings|::CrashRouteGuardRow],
     guard_index: u64,
     guard_end: u64
 ) -> bool8
@@ -66,7 +66,7 @@ machine bucket_has_truth_step(
     let outcome: bool8 = match guard_index == guard_end {
         true -> false,
         false ->
-            match guards[guard_index].kind == |cc|::GUARD_TRUTH {
+            match guards[guard_index].kind == |ceilings|::GUARD_TRUTH {
                 true -> true,
                 false -> bucket_has_truth_step(guards, guard_index + 1u64, guard_end)
             }
@@ -75,10 +75,10 @@ machine bucket_has_truth_step(
 }
 
 machine push_bucket_predicate_children(
-    guards: @[|cc|::CrashRouteGuardRow],
+    guards: @[|ceilings|::CrashRouteGuardRow],
     guard_index: u64,
     guard_end: u64,
-    prop_buffer: @mutable [|cc|::PropNode],
+    prop_buffer: @mutable [|ceilings|::PropNode],
     node_count: u64
 ) -> u64
     requires guard_index <= guard_end
@@ -90,14 +90,14 @@ machine push_bucket_predicate_children(
     let outcome: u64 = match guard_index == guard_end {
         true -> node_count,
         false -> {
-            let guard_row: |cc|::CrashRouteGuardRow = guards[guard_index];
-            let atom_node: |cc|::PropNode = |cc|::PropNode {
-                kind: |cc|::PROP_ATOM,
+            let guard_row: |ceilings|::CrashRouteGuardRow = guards[guard_index];
+            let atom_node: |ceilings|::PropNode = |ceilings|::PropNode {
+                kind: |ceilings|::PROP_ATOM,
                 atom_or_feature_id: guard_row.predicate_atom_id,
                 first_index: 0u32,
                 second_index: 0u32
             };
-            let next_count: u64 = match guard_row.kind == |cc|::GUARD_PREDICATE {
+            let next_count: u64 = match guard_row.kind == |ceilings|::GUARD_PREDICATE {
                 true -> push_prop_node_count(prop_buffer, node_count, atom_node),
                 false -> node_count
             };
@@ -109,23 +109,23 @@ machine push_bucket_predicate_children(
 
 // Mirrors `crashes::coverage_of_bucket`.
 machine build_bucket_coverage(
-    bucket: |cc|::CrashRouteBucketRow,
-    guards: @[|cc|::CrashRouteGuardRow],
-    prop_buffer: @mutable [|cc|::PropNode],
+    bucket: |ceilings|::CrashRouteBucketRow,
+    guards: @[|ceilings|::CrashRouteGuardRow],
+    prop_buffer: @mutable [|ceilings|::PropNode],
     node_count: u64
-) -> |cc|::PropBuildResult
+) -> |ceilings|::PropBuildResult
     requires node_count <= prop_buffer.length
     ensures result.node_count <= prop_buffer.length
 {
     let alternative_begin: u64 = bucket.alternative_start as u64;
     let alternative_finish: u64 = bucket.alternative_end as u64;
-    let outcome: |cc|::PropBuildResult = match alternative_begin <= alternative_finish && alternative_finish <= guards.length {
+    let outcome: |ceilings|::PropBuildResult = match alternative_begin <= alternative_finish && alternative_finish <= guards.length {
         false ->
             push_prop_node(
                 prop_buffer,
                 node_count,
-                |cc|::PropNode {
-                    kind: |cc|::PROP_FALSEHOOD,
+                |ceilings|::PropNode {
+                    kind: |ceilings|::PROP_FALSEHOOD,
                     atom_or_feature_id: 0u32,
                     first_index: 0u32,
                     second_index: 0u32
@@ -137,8 +137,8 @@ machine build_bucket_coverage(
                     push_prop_node(
                         prop_buffer,
                         node_count,
-                        |cc|::PropNode {
-                            kind: |cc|::PROP_TRUTH,
+                        |ceilings|::PropNode {
+                            kind: |ceilings|::PROP_TRUTH,
                             atom_or_feature_id: 0u32,
                             first_index: 0u32,
                             second_index: 0u32
@@ -150,8 +150,8 @@ machine build_bucket_coverage(
                             push_prop_node(
                                 prop_buffer,
                                 node_count,
-                                |cc|::PropNode {
-                                    kind: |cc|::PROP_FALSEHOOD,
+                                |ceilings|::PropNode {
+                                    kind: |ceilings|::PROP_FALSEHOOD,
                                     atom_or_feature_id: 0u32,
                                     first_index: 0u32,
                                     second_index: 0u32
@@ -164,15 +164,15 @@ machine build_bucket_coverage(
                                     push_prop_node(
                                         prop_buffer,
                                         node_count,
-                                        |cc|::PropNode {
-                                            kind: |cc|::PROP_ATOM,
+                                        |ceilings|::PropNode {
+                                            kind: |ceilings|::PROP_ATOM,
                                             atom_or_feature_id: guards[alternative_begin].predicate_atom_id,
                                             first_index: 0u32,
                                             second_index: 0u32
                                         }
                                     ),
                                 false -> {
-                                    let child_start_u32: u32 = |cc|::clamp_u64_to_u32(node_count);
+                                    let child_start_u32: u32 = |ceilings|::clamp_u64_to_u32(node_count);
                                     let after_children: u64 = push_bucket_predicate_children(
                                         guards,
                                         alternative_begin,
@@ -180,12 +180,12 @@ machine build_bucket_coverage(
                                         prop_buffer,
                                         node_count
                                     );
-                                    let child_end_u32: u32 = |cc|::clamp_u64_to_u32(after_children);
+                                    let child_end_u32: u32 = |ceilings|::clamp_u64_to_u32(after_children);
                                     push_prop_node(
                                         prop_buffer,
                                         after_children,
-                                        |cc|::PropNode {
-                                            kind: |cc|::PROP_DISJUNCTION,
+                                        |ceilings|::PropNode {
+                                            kind: |ceilings|::PROP_DISJUNCTION,
                                             atom_or_feature_id: 0u32,
                                             first_index: child_start_u32,
                                             second_index: child_end_u32
@@ -201,7 +201,7 @@ machine build_bucket_coverage(
 }
 
 machine find_crash_bucket_index(
-    buckets: @[|cc|::CrashRouteBucketRow],
+    buckets: @[|ceilings|::CrashRouteBucketRow],
     bucket_index: u64,
     bucket_end: u64,
     cause: u8,
@@ -215,7 +215,7 @@ machine find_crash_bucket_index(
     let outcome: u64 = match bucket_index == bucket_end {
         true -> bucket_end,
         false -> {
-            let bucket: |cc|::CrashRouteBucketRow = buckets[bucket_index];
+            let bucket: |ceilings|::CrashRouteBucketRow = buckets[bucket_index];
             match crash_cause_matches(bucket.cause, bucket.cause_user_id, cause, cause_user_id) {
                 true -> bucket_index,
                 false -> find_crash_bucket_index(buckets, bucket_index + 1u64, bucket_end, cause, cause_user_id)
@@ -227,29 +227,29 @@ machine find_crash_bucket_index(
 
 // Mirrors `crashes::route`.
 public machine crash_route_of_buckets(
-    buckets: @[|cc|::CrashRouteBucketRow],
+    buckets: @[|ceilings|::CrashRouteBucketRow],
     bucket_start: u32,
     bucket_end: u32,
-    guards: @[|cc|::CrashRouteGuardRow],
+    guards: @[|ceilings|::CrashRouteGuardRow],
     cause: u8,
     cause_user_id: u32,
-    prop_buffer: @mutable [|cc|::PropNode],
+    prop_buffer: @mutable [|ceilings|::PropNode],
     node_count: u64
-) -> |cc|::CrashRouteLookupResult
+) -> |ceilings|::CrashRouteLookupResult
     requires node_count <= prop_buffer.length
     ensures result.node_count <= prop_buffer.length
 {
     let start_index: u64 = bucket_start as u64;
     let end_index: u64 = bucket_end as u64;
-    let outcome: |cc|::CrashRouteLookupResult = match start_index <= end_index && end_index <= buckets.length {
-        false -> |cc|::CrashRouteLookupResult { found: false, root_index: 0u32, node_count: node_count },
+    let outcome: |ceilings|::CrashRouteLookupResult = match start_index <= end_index && end_index <= buckets.length {
+        false -> |ceilings|::CrashRouteLookupResult { found: false, root_index: 0u32, node_count: node_count },
         true -> {
             let found_index: u64 = find_crash_bucket_index(buckets, start_index, end_index, cause, cause_user_id);
             match found_index < end_index {
-                false -> |cc|::CrashRouteLookupResult { found: false, root_index: 0u32, node_count: node_count },
+                false -> |ceilings|::CrashRouteLookupResult { found: false, root_index: 0u32, node_count: node_count },
                 true -> {
-                    let built: |cc|::PropBuildResult = build_bucket_coverage(buckets[found_index], guards, prop_buffer, node_count);
-                    |cc|::CrashRouteLookupResult {
+                    let built: |ceilings|::PropBuildResult = build_bucket_coverage(buckets[found_index], guards, prop_buffer, node_count);
+                    |ceilings|::CrashRouteLookupResult {
                         found: true,
                         root_index: built.root_index,
                         node_count: built.node_count
@@ -263,19 +263,19 @@ public machine crash_route_of_buckets(
 
 // Mirrors `crashes::coverage`.
 public machine crash_coverage_of_buckets(
-    buckets: @[|cc|::CrashRouteBucketRow],
+    buckets: @[|ceilings|::CrashRouteBucketRow],
     bucket_start: u32,
     bucket_end: u32,
-    guards: @[|cc|::CrashRouteGuardRow],
+    guards: @[|ceilings|::CrashRouteGuardRow],
     cause: u8,
     cause_user_id: u32,
-    prop_buffer: @mutable [|cc|::PropNode],
+    prop_buffer: @mutable [|ceilings|::PropNode],
     node_count: u64
-) -> |cc|::PropBuildResult
+) -> |ceilings|::PropBuildResult
     requires node_count <= prop_buffer.length
     ensures result.node_count <= prop_buffer.length
 {
-    let route_lookup: |cc|::CrashRouteLookupResult = crash_route_of_buckets(
+    let route_lookup: |ceilings|::CrashRouteLookupResult = crash_route_of_buckets(
         buckets,
         bucket_start,
         bucket_end,
@@ -286,7 +286,7 @@ public machine crash_coverage_of_buckets(
         node_count
     );
     transition route_lookup.found {
-        true -> |cc|::PropBuildResult {
+        true -> |ceilings|::PropBuildResult {
                 root_index: route_lookup.root_index,
                 node_count: route_lookup.node_count
             },
@@ -294,8 +294,8 @@ public machine crash_coverage_of_buckets(
             push_prop_node(
                 prop_buffer,
                 route_lookup.node_count,
-                |cc|::PropNode {
-                    kind: |cc|::PROP_FALSEHOOD,
+                |ceilings|::PropNode {
+                    kind: |ceilings|::PROP_FALSEHOOD,
                     atom_or_feature_id: 0u32,
                     first_index: 0u32,
                     second_index: 0u32
@@ -305,7 +305,7 @@ public machine crash_coverage_of_buckets(
 }
 
 machine prop_kind_at(
-    prop_buffer: @[|cc|::PropNode],
+    prop_buffer: @[|ceilings|::PropNode],
     node_count: u64,
     prop_index: u32
 ) -> u8
@@ -314,7 +314,7 @@ machine prop_kind_at(
     let index_u64: u64 = prop_index as u64;
     transition index_u64 < node_count {
         true -> prop_buffer[index_u64].kind,
-        false -> |cc|::PROP_FALSEHOOD
+        false -> |ceilings|::PROP_FALSEHOOD
     }
 }
 
@@ -322,7 +322,7 @@ machine copy_path_atoms_to_props(
     path_atoms: @[u32],
     atom_index: u64,
     atom_end: u64,
-    prop_buffer: @mutable [|cc|::PropNode],
+    prop_buffer: @mutable [|ceilings|::PropNode],
     node_count: u64
 ) -> u64
     requires atom_index <= atom_end
@@ -334,11 +334,11 @@ machine copy_path_atoms_to_props(
     let outcome: u64 = match atom_index == atom_end {
         true -> node_count,
         false -> {
-            let pushed: |cc|::PropBuildResult = push_prop_node(
+            let pushed: |ceilings|::PropBuildResult = push_prop_node(
                 prop_buffer,
                 node_count,
-                |cc|::PropNode {
-                    kind: |cc|::PROP_ATOM,
+                |ceilings|::PropNode {
+                    kind: |ceilings|::PROP_ATOM,
                     atom_or_feature_id: path_atoms[atom_index],
                     first_index: 0u32,
                     second_index: 0u32
@@ -356,21 +356,21 @@ machine compose_path_conjunction(
     coverage_root_index: u32,
     include_coverage: bool8,
     path_atoms: @[u32],
-    prop_buffer: @mutable [|cc|::PropNode],
+    prop_buffer: @mutable [|ceilings|::PropNode],
     node_count: u64
-) -> |cc|::PropBuildResult
+) -> |ceilings|::PropBuildResult
     requires path_begin <= path_finish
     requires path_finish <= path_atoms.length
     requires node_count <= prop_buffer.length
     ensures result.node_count <= prop_buffer.length
 {
-    let child_start_u32: u32 = |cc|::clamp_u64_to_u32(node_count);
+    let child_start_u32: u32 = |ceilings|::clamp_u64_to_u32(node_count);
     let after_path: u64 = copy_path_atoms_to_props(path_atoms, path_begin, path_finish, prop_buffer, node_count);
     let coverage_index_u64: u64 = coverage_root_index as u64;
-    let coverage_node: |cc|::PropNode = match coverage_index_u64 < after_path {
+    let coverage_node: |ceilings|::PropNode = match coverage_index_u64 < after_path {
         true -> prop_buffer[coverage_index_u64],
-        false -> |cc|::PropNode {
-                kind: |cc|::PROP_FALSEHOOD,
+        false -> |ceilings|::PropNode {
+                kind: |ceilings|::PROP_FALSEHOOD,
                 atom_or_feature_id: 0u32,
                 first_index: 0u32,
                 second_index: 0u32
@@ -380,12 +380,12 @@ machine compose_path_conjunction(
         true -> push_prop_node_count(prop_buffer, after_path, coverage_node),
         false -> after_path
     };
-    let child_end_u32: u32 = |cc|::clamp_u64_to_u32(after_all);
+    let child_end_u32: u32 = |ceilings|::clamp_u64_to_u32(after_all);
     push_prop_node(
         prop_buffer,
         after_all,
-        |cc|::PropNode {
-            kind: |cc|::PROP_CONJUNCTION,
+        |ceilings|::PropNode {
+            kind: |ceilings|::PROP_CONJUNCTION,
             atom_or_feature_id: 0u32,
             first_index: child_start_u32,
             second_index: child_end_u32
@@ -399,20 +399,20 @@ machine compose_path_guard(
     coverage_root_index: u32,
     coverage_kind: u8,
     path_atoms: @[u32],
-    prop_buffer: @mutable [|cc|::PropNode],
+    prop_buffer: @mutable [|ceilings|::PropNode],
     node_count: u64
-) -> |cc|::PropBuildResult
+) -> |ceilings|::PropBuildResult
     requires path_begin <= path_finish
     requires path_finish <= path_atoms.length
     requires node_count <= prop_buffer.length
     ensures result.node_count <= prop_buffer.length
 {
     let path_length: u64 = path_finish - path_begin;
-    let include_coverage: bool8 = coverage_kind != |cc|::PROP_TRUTH;
-    let outcome: |cc|::PropBuildResult = match include_coverage {
+    let include_coverage: bool8 = coverage_kind != |ceilings|::PROP_TRUTH;
+    let outcome: |ceilings|::PropBuildResult = match include_coverage {
         true ->
             match path_length == 0u64 {
-                true -> |cc|::PropBuildResult { root_index: coverage_root_index, node_count: node_count },
+                true -> |ceilings|::PropBuildResult { root_index: coverage_root_index, node_count: node_count },
                 false -> compose_path_conjunction(path_begin, path_finish, coverage_root_index, true, path_atoms, prop_buffer, node_count)
             },
         false ->
@@ -421,8 +421,8 @@ machine compose_path_guard(
                     push_prop_node(
                         prop_buffer,
                         node_count,
-                        |cc|::PropNode {
-                            kind: |cc|::PROP_TRUTH,
+                        |ceilings|::PropNode {
+                            kind: |ceilings|::PROP_TRUTH,
                             atom_or_feature_id: 0u32,
                             first_index: 0u32,
                             second_index: 0u32
@@ -434,8 +434,8 @@ machine compose_path_guard(
                             push_prop_node(
                                 prop_buffer,
                                 node_count,
-                                |cc|::PropNode {
-                                    kind: |cc|::PROP_ATOM,
+                                |ceilings|::PropNode {
+                                    kind: |ceilings|::PROP_ATOM,
                                     atom_or_feature_id: path_atoms[path_begin],
                                     first_index: 0u32,
                                     second_index: 0u32
@@ -450,34 +450,34 @@ machine compose_path_guard(
 
 // Mirrors `crashes::compose_goal` for `Guard::Unless`, `Guard::Path`, and `Guard::Route`.
 public machine compose_crash_goal(
-    site_guard: |cc|::SiteGuardDescriptor,
+    site_guard: |ceilings|::SiteGuardDescriptor,
     coverage_root_index: u32,
     path_atoms: @[u32],
-    prop_buffer: @mutable [|cc|::PropNode],
+    prop_buffer: @mutable [|ceilings|::PropNode],
     node_count: u64
-) -> |cc|::PropBuildResult
+) -> |ceilings|::PropBuildResult
     requires node_count <= prop_buffer.length
     ensures result.node_count <= prop_buffer.length
 {
     let coverage_kind: u8 = prop_kind_at(prop_buffer, node_count, coverage_root_index);
-    let outcome: |cc|::PropBuildResult = match site_guard.kind {
+    let outcome: |ceilings|::PropBuildResult = match site_guard.kind {
         2u8 ->
             // SITE_GUARD_UNLESS(completes)
-            match coverage_kind == |cc|::PROP_TRUTH {
+            match coverage_kind == |ceilings|::PROP_TRUTH {
                 true ->
                     push_prop_node(
                         prop_buffer,
                         node_count,
-                        |cc|::PropNode {
-                            kind: |cc|::PROP_TRUTH,
+                        |ceilings|::PropNode {
+                            kind: |ceilings|::PROP_TRUTH,
                             atom_or_feature_id: 0u32,
                             first_index: 0u32,
                             second_index: 0u32
                         }
                     ),
                 false ->
-                    match coverage_kind == |cc|::PROP_FALSEHOOD {
-                        true -> |cc|::PropBuildResult {
+                    match coverage_kind == |ceilings|::PROP_FALSEHOOD {
+                        true -> |ceilings|::PropBuildResult {
                                 root_index: site_guard.single_prop_index,
                                 node_count: node_count
                             },
@@ -485,8 +485,8 @@ public machine compose_crash_goal(
                             push_prop_node(
                                 prop_buffer,
                                 node_count,
-                                |cc|::PropNode {
-                                    kind: |cc|::PROP_DISJUNCTION,
+                                |ceilings|::PropNode {
+                                    kind: |ceilings|::PROP_DISJUNCTION,
                                     atom_or_feature_id: 0u32,
                                     first_index: site_guard.single_prop_index,
                                     second_index: coverage_root_index
@@ -506,27 +506,27 @@ public machine compose_crash_goal(
         _ -> {
             // SITE_GUARD_ROUTE(route)
             let route_kind: u8 = prop_kind_at(prop_buffer, node_count, site_guard.single_prop_index);
-            match route_kind == |cc|::PROP_FALSEHOOD || coverage_kind == |cc|::PROP_TRUTH {
+            match route_kind == |ceilings|::PROP_FALSEHOOD || coverage_kind == |ceilings|::PROP_TRUTH {
                 true ->
                     push_prop_node(
                         prop_buffer,
                         node_count,
-                        |cc|::PropNode {
-                            kind: |cc|::PROP_TRUTH,
+                        |ceilings|::PropNode {
+                            kind: |ceilings|::PROP_TRUTH,
                             atom_or_feature_id: 0u32,
                             first_index: 0u32,
                             second_index: 0u32
                         }
                     ),
                 false ->
-                    match route_kind == |cc|::PROP_TRUTH {
-                        true -> |cc|::PropBuildResult { root_index: coverage_root_index, node_count: node_count },
+                    match route_kind == |ceilings|::PROP_TRUTH {
+                        true -> |ceilings|::PropBuildResult { root_index: coverage_root_index, node_count: node_count },
                         false ->
                             push_prop_node(
                                 prop_buffer,
                                 node_count,
-                                |cc|::PropNode {
-                                    kind: |cc|::PROP_IMPLICATION,
+                                |ceilings|::PropNode {
+                                    kind: |ceilings|::PROP_IMPLICATION,
                                     atom_or_feature_id: 0u32,
                                     first_index: site_guard.single_prop_index,
                                     second_index: coverage_root_index
@@ -541,7 +541,7 @@ public machine compose_crash_goal(
 
 // CPU feature fault guard construction from `crashes::operation_site`.
 data CpuGuardBuildResult [copy] {
-    refusal: |cc|::CeilingRefusal;
+    refusal: |ceilings|::CeilingRefusal;
     has_requirements: bool8;
     root_index: u32;
     node_count: u64;
@@ -559,11 +559,11 @@ public data DisabledCpuGuardResult [copy] {
 }
 
 machine build_disabled_cpu_feature_guard_step(
-    cpu_obligations: @[|cc|::CpuFeatureObligationRow],
+    cpu_obligations: @[|ceilings|::CpuFeatureObligationRow],
     obligation_index: u64,
     obligation_count: u64,
     target_operation_id: u64,
-    prop_buffer: @mutable [|cc|::PropNode],
+    prop_buffer: @mutable [|ceilings|::PropNode],
     node_count: u64,
     has_accumulated: bool8,
     accumulated_root: u32
@@ -581,8 +581,8 @@ machine build_disabled_cpu_feature_guard_step(
                 node_count: node_count
             },
         false -> {
-            let obligation_row: |cc|::CpuFeatureObligationRow = cpu_obligations[obligation_index];
-            match obligation_row.operation_id == target_operation_id && obligation_row.policy == |cc|::CPU_POLICY_DISABLED {
+            let obligation_row: |ceilings|::CpuFeatureObligationRow = cpu_obligations[obligation_index];
+            match obligation_row.operation_id == target_operation_id && obligation_row.policy == |ceilings|::CPU_POLICY_DISABLED {
                 false ->
                     build_disabled_cpu_feature_guard_step(
                         cpu_obligations,
@@ -595,11 +595,11 @@ machine build_disabled_cpu_feature_guard_step(
                         accumulated_root
                     ),
                 true -> {
-                    let feature_node: |cc|::PropBuildResult = push_prop_node(
+                    let feature_node: |ceilings|::PropBuildResult = push_prop_node(
                         prop_buffer,
                         node_count,
-                        |cc|::PropNode {
-                            kind: |cc|::PROP_CPU_SUPPORTS,
+                        |ceilings|::PropNode {
+                            kind: |ceilings|::PROP_CPU_SUPPORTS,
                             atom_or_feature_id: obligation_row.feature_id,
                             first_index: 0u32,
                             second_index: 0u32
@@ -618,11 +618,11 @@ machine build_disabled_cpu_feature_guard_step(
                                 feature_node.root_index
                             ),
                         true -> {
-                            let combined_node: |cc|::PropBuildResult = push_prop_node(
+                            let combined_node: |ceilings|::PropBuildResult = push_prop_node(
                                 prop_buffer,
                                 feature_node.node_count,
-                                |cc|::PropNode {
-                                    kind: |cc|::PROP_CONJUNCTION,
+                                |ceilings|::PropNode {
+                                    kind: |ceilings|::PROP_CONJUNCTION,
                                     atom_or_feature_id: 0u32,
                                     first_index: accumulated_root,
                                     second_index: feature_node.root_index
@@ -648,20 +648,20 @@ machine build_disabled_cpu_feature_guard_step(
 }
 
 public machine build_disabled_cpu_feature_guard(
-    cpu_obligations: @[|cc|::CpuFeatureObligationRow],
+    cpu_obligations: @[|ceilings|::CpuFeatureObligationRow],
     obligation_count: u64,
     site_kind: u8,
     target_operation_id: u64,
     cause: u8,
     refusal_reason: u8,
-    prop_buffer: @mutable [|cc|::PropNode],
+    prop_buffer: @mutable [|ceilings|::PropNode],
     node_count: u64
 ) -> DisabledCpuGuardResult
     requires obligation_count <= cpu_obligations.length
     requires node_count <= prop_buffer.length
     ensures result.node_count <= prop_buffer.length
 {
-    transition site_kind == |cc|::CRASH_SITE_OPERATION && cause == |cc|::CRASH_CAUSE_TRAP && refusal_reason == |cc|::REFUSAL_UNSUPPORTED {
+    transition site_kind == |ceilings|::CRASH_SITE_OPERATION && cause == |ceilings|::CRASH_CAUSE_TRAP && refusal_reason == |ceilings|::REFUSAL_UNSUPPORTED {
         false -> DisabledCpuGuardResult { has_guard: false, root_index: 0u32, node_count: node_count },
         true -> build_disabled_cpu_feature_guard_step(cpu_obligations, 0u64, obligation_count, target_operation_id, prop_buffer, node_count, false, 0u32)
     }
@@ -670,20 +670,20 @@ public machine build_disabled_cpu_feature_guard(
 machine baseline_feature_for_arch(
     arch: u8
 ) -> u32 {
-    transition arch == |cc|::CPU_ARCH_X86_64 {
-        true -> |cc|::CPU_FEATURE_X86_SSE2,
-        false -> |cc|::CPU_FEATURE_AARCH64_NEON
+    transition arch == |ceilings|::CPU_ARCH_X86_64 {
+        true -> |ceilings|::CPU_FEATURE_X86_SSE2,
+        false -> |ceilings|::CPU_FEATURE_AARCH64_NEON
     }
 }
 
 machine build_cpu_feature_guard_step(
-    cpu_obligations: @[|cc|::CpuFeatureObligationRow],
+    cpu_obligations: @[|ceilings|::CpuFeatureObligationRow],
     obligation_index: u64,
     obligation_count: u64,
     target_operation_id: u64,
     machine_id: u64,
     obligation_id: u64,
-    prop_buffer: @mutable [|cc|::PropNode],
+    prop_buffer: @mutable [|ceilings|::PropNode],
     node_count: u64,
     matched_count: u64,
     last_root_index: u32,
@@ -699,7 +699,7 @@ machine build_cpu_feature_guard_step(
         true ->
             match matched_count == 0u64 {
                 true -> CpuGuardBuildResult {
-                        refusal: |cc|::make_ok_refusal(),
+                        refusal: |ceilings|::make_ok_refusal(),
                         has_requirements: false,
                         root_index: 0u32,
                         node_count: node_count
@@ -708,25 +708,25 @@ machine build_cpu_feature_guard_step(
                     match matched_count == 1u64 {
                         true ->
                             CpuGuardBuildResult {
-                                refusal: |cc|::make_ok_refusal(),
+                                refusal: |ceilings|::make_ok_refusal(),
                                 has_requirements: true,
                                 root_index: last_root_index,
                                 node_count: node_count
                             },
                         false -> {
-                            let end_u32: u32 = |cc|::clamp_u64_to_u32(node_count);
-                            let built: |cc|::PropBuildResult = push_prop_node(
+                            let end_u32: u32 = |ceilings|::clamp_u64_to_u32(node_count);
+                            let built: |ceilings|::PropBuildResult = push_prop_node(
                                 prop_buffer,
                                 node_count,
-                                |cc|::PropNode {
-                                    kind: |cc|::PROP_DISJUNCTION,
+                                |ceilings|::PropNode {
+                                    kind: |ceilings|::PROP_DISJUNCTION,
                                     atom_or_feature_id: 0u32,
                                     first_index: disjunction_start_u32,
                                     second_index: end_u32
                                 }
                             );
                             CpuGuardBuildResult {
-                                refusal: |cc|::make_ok_refusal(),
+                                refusal: |ceilings|::make_ok_refusal(),
                                 has_requirements: true,
                                 root_index: built.root_index,
                                 node_count: built.node_count
@@ -735,7 +735,7 @@ machine build_cpu_feature_guard_step(
                     }
             },
         false -> {
-            let row: |cc|::CpuFeatureObligationRow = cpu_obligations[obligation_index];
+            let row: |ceilings|::CpuFeatureObligationRow = cpu_obligations[obligation_index];
             match row.operation_id != target_operation_id {
                 true ->
                     build_cpu_feature_guard_step(
@@ -752,15 +752,15 @@ machine build_cpu_feature_guard_step(
                         disjunction_start_u32
                     ),
                 false ->
-                    match row.policy == |cc|::CPU_POLICY_DISABLED {
+                    match row.policy == |ceilings|::CPU_POLICY_DISABLED {
                         true ->
                             CpuGuardBuildResult {
-                                refusal: |cc|::make_refusal(
-                                    |cc|::REFUSAL_UNSUPPORTED,
+                                refusal: |ceilings|::make_refusal(
+                                    |ceilings|::REFUSAL_UNSUPPORTED,
                                     0u8,
-                                    |cc|::DETAIL_CRASH_DISABLED_CPU_FEATURE,
+                                    |ceilings|::DETAIL_CRASH_DISABLED_CPU_FEATURE,
                                     machine_id,
-                                    |cc|::CONSTRUCT_OBLIGATION,
+                                    |ceilings|::CONSTRUCT_OBLIGATION,
                                     obligation_id
                                 ),
                                 has_requirements: false,
@@ -769,51 +769,51 @@ machine build_cpu_feature_guard_step(
                             },
                         false -> {
                             let baseline_id: u32 = baseline_feature_for_arch(row.arch);
-                            let base_prop: |cc|::PropBuildResult = push_prop_node(
+                            let base_prop: |ceilings|::PropBuildResult = push_prop_node(
                                 prop_buffer,
                                 node_count,
-                                |cc|::PropNode {
-                                    kind: |cc|::PROP_CPU_SUPPORTS,
+                                |ceilings|::PropNode {
+                                    kind: |ceilings|::PROP_CPU_SUPPORTS,
                                     atom_or_feature_id: baseline_id,
                                     first_index: 0u32,
                                     second_index: 0u32
                                 }
                             );
-                            let feature_prop: |cc|::PropBuildResult = push_prop_node(
+                            let feature_prop: |ceilings|::PropBuildResult = push_prop_node(
                                 prop_buffer,
                                 base_prop.node_count,
-                                |cc|::PropNode {
-                                    kind: |cc|::PROP_CPU_SUPPORTS,
+                                |ceilings|::PropNode {
+                                    kind: |ceilings|::PROP_CPU_SUPPORTS,
                                     atom_or_feature_id: row.feature_id,
                                     first_index: 0u32,
                                     second_index: 0u32
                                 }
                             );
-                            let false_prop: |cc|::PropBuildResult = push_prop_node(
+                            let false_prop: |ceilings|::PropBuildResult = push_prop_node(
                                 prop_buffer,
                                 feature_prop.node_count,
-                                |cc|::PropNode {
-                                    kind: |cc|::PROP_FALSEHOOD,
+                                |ceilings|::PropNode {
+                                    kind: |ceilings|::PROP_FALSEHOOD,
                                     atom_or_feature_id: 0u32,
                                     first_index: 0u32,
                                     second_index: 0u32
                                 }
                             );
-                            let not_feature_prop: |cc|::PropBuildResult = push_prop_node(
+                            let not_feature_prop: |ceilings|::PropBuildResult = push_prop_node(
                                 prop_buffer,
                                 false_prop.node_count,
-                                |cc|::PropNode {
-                                    kind: |cc|::PROP_IMPLICATION,
+                                |ceilings|::PropNode {
+                                    kind: |ceilings|::PROP_IMPLICATION,
                                     atom_or_feature_id: 0u32,
                                     first_index: feature_prop.root_index,
                                     second_index: false_prop.root_index
                                 }
                             );
-                            let conjunction_prop: |cc|::PropBuildResult = push_prop_node(
+                            let conjunction_prop: |ceilings|::PropBuildResult = push_prop_node(
                                 prop_buffer,
                                 not_feature_prop.node_count,
-                                |cc|::PropNode {
-                                    kind: |cc|::PROP_CONJUNCTION,
+                                |ceilings|::PropNode {
+                                    kind: |ceilings|::PROP_CONJUNCTION,
                                     atom_or_feature_id: 0u32,
                                     first_index: base_prop.root_index,
                                     second_index: not_feature_prop.root_index
@@ -854,7 +854,7 @@ data UniqueInvocationMatch [copy] {
 }
 
 machine find_unique_crash_invocation(
-    invocations: @[|cc|::CrashInvocationRow],
+    invocations: @[|ceilings|::CrashInvocationRow],
     current_index: u64,
     invocation_count: u64,
     site_kind: u8,
@@ -868,7 +868,7 @@ machine find_unique_crash_invocation(
     let outcome: UniqueInvocationMatch = match current_index == invocation_count {
         true -> accumulated,
         false -> {
-            let row: |cc|::CrashInvocationRow = invocations[current_index];
+            let row: |ceilings|::CrashInvocationRow = invocations[current_index];
             match row.site_kind == site_kind && row.site_id == site_id {
                 false -> find_unique_crash_invocation(invocations, current_index + 1u64, invocation_count, site_kind, site_id, accumulated),
                 true ->
@@ -891,7 +891,7 @@ machine find_unique_crash_invocation(
 }
 
 machine find_crash_operation_index(
-    operations: @[|cc|::CrashOperationRow],
+    operations: @[|ceilings|::CrashOperationRow],
     current_index: u64,
     operation_count: u64,
     target_operation_id: u64
@@ -909,7 +909,7 @@ machine find_crash_operation_index(
     }
 
     machine scan(
-        operations: @[|cc|::CrashOperationRow],
+        operations: @[|ceilings|::CrashOperationRow],
         cursor: u64,
         operation_count: u64,
         target_operation_id: u64
@@ -932,21 +932,21 @@ machine find_crash_operation_index(
 }
 
 machine evaluate_crash_call_site(
-    invocations: @[|cc|::CrashInvocationRow],
+    invocations: @[|ceilings|::CrashInvocationRow],
     invocation_count: u64,
     site_kind: u8,
     site_id: u64,
-    buckets: @[|cc|::CrashRouteBucketRow],
-    guards: @[|cc|::CrashRouteGuardRow],
+    buckets: @[|ceilings|::CrashRouteBucketRow],
+    guards: @[|ceilings|::CrashRouteGuardRow],
     cause: u8,
     cause_user_id: u32,
     coverage_root_index: u32,
     path_atoms: @[u32],
     machine_id: u64,
     obligation_id: u64,
-    prop_buffer: @mutable [|cc|::PropNode],
+    prop_buffer: @mutable [|ceilings|::PropNode],
     node_count: u64
-) -> |cc|::CrashCoverageGoalResult
+) -> |ceilings|::CrashCoverageGoalResult
     requires invocation_count <= invocations.length
     requires node_count <= prop_buffer.length
 {
@@ -958,16 +958,21 @@ machine evaluate_crash_call_site(
         site_id,
         UniqueInvocationMatch { match_count: 0u64, matched_index: 0u64 }
     );
-    let outcome: |cc|::CrashCoverageGoalResult = match found.match_count == 1u64 && found.matched_index < invocation_count {
+    let outcome: |ceilings|::CrashCoverageGoalResult = match found.match_count == 1u64 && found.matched_index < invocation_count {
         false ->
-            |cc|::CrashCoverageGoalResult {
-                refusal: |cc|::make_foreign_fault(|cc|::DETAIL_CRASH_INVOCATION_NO_CAUSE, machine_id, |cc|::CONSTRUCT_OBLIGATION, obligation_id),
+            |ceilings|::CrashCoverageGoalResult {
+                refusal: |ceilings|::make_foreign_fault(
+                    |ceilings|::DETAIL_CRASH_INVOCATION_NO_CAUSE,
+                    machine_id,
+                    |ceilings|::CONSTRUCT_OBLIGATION,
+                    obligation_id
+                ),
                 goal_root_index: 0u32,
                 node_count: node_count
             },
         true -> {
-            let invocation_row: |cc|::CrashInvocationRow = invocations[found.matched_index];
-            let callee_route: |cc|::CrashRouteLookupResult = crash_route_of_buckets(
+            let invocation_row: |ceilings|::CrashInvocationRow = invocations[found.matched_index];
+            let callee_route: |ceilings|::CrashRouteLookupResult = crash_route_of_buckets(
                 buckets,
                 invocation_row.callee_bucket_start,
                 invocation_row.callee_bucket_end,
@@ -979,15 +984,20 @@ machine evaluate_crash_call_site(
             );
             match callee_route.found {
                 false ->
-                    |cc|::CrashCoverageGoalResult {
-                        refusal: |cc|::make_foreign_fault(|cc|::DETAIL_CRASH_INVOCATION_NO_CAUSE, machine_id, |cc|::CONSTRUCT_OBLIGATION, obligation_id),
+                    |ceilings|::CrashCoverageGoalResult {
+                        refusal: |ceilings|::make_foreign_fault(
+                            |ceilings|::DETAIL_CRASH_INVOCATION_NO_CAUSE,
+                            machine_id,
+                            |ceilings|::CONSTRUCT_OBLIGATION,
+                            obligation_id
+                        ),
                         goal_root_index: 0u32,
                         node_count: callee_route.node_count
                     },
                 true -> {
-                    let composed: |cc|::PropBuildResult = compose_crash_goal(
-                        |cc|::SiteGuardDescriptor {
-                            kind: |cc|::SITE_GUARD_ROUTE,
+                    let composed: |ceilings|::PropBuildResult = compose_crash_goal(
+                        |ceilings|::SiteGuardDescriptor {
+                            kind: |ceilings|::SITE_GUARD_ROUTE,
                             single_prop_index: callee_route.root_index,
                             path_start: 0u32,
                             path_end: 0u32
@@ -997,8 +1007,8 @@ machine evaluate_crash_call_site(
                         prop_buffer,
                         callee_route.node_count
                     );
-                    |cc|::CrashCoverageGoalResult {
-                        refusal: |cc|::make_ok_refusal(),
+                    |ceilings|::CrashCoverageGoalResult {
+                        refusal: |ceilings|::make_ok_refusal(),
                         goal_root_index: composed.root_index,
                         node_count: composed.node_count
                     }
@@ -1016,44 +1026,49 @@ machine evaluate_crash_block_site_goal(
     block_index: u64,
     cause: u8,
     cause_user_id: u32,
-    blocks: @[|cc|::CrashBlockRow],
+    blocks: @[|ceilings|::CrashBlockRow],
     block_count: u64,
-    invocations: @[|cc|::CrashInvocationRow],
+    invocations: @[|ceilings|::CrashInvocationRow],
     invocation_count: u64,
-    buckets: @[|cc|::CrashRouteBucketRow],
-    guards: @[|cc|::CrashRouteGuardRow],
+    buckets: @[|ceilings|::CrashRouteBucketRow],
+    guards: @[|ceilings|::CrashRouteGuardRow],
     coverage_root_index: u32,
     path_atoms: @[u32],
-    prop_buffer: @mutable [|cc|::PropNode],
+    prop_buffer: @mutable [|ceilings|::PropNode],
     node_count: u64
-) -> |cc|::CrashCoverageGoalResult
+) -> |ceilings|::CrashCoverageGoalResult
     requires block_count <=
     blocks.length
     requires invocation_count <= invocations.length
     requires node_count <= prop_buffer.length
 {
-    let outcome: |cc|::CrashCoverageGoalResult = match block_index < block_count {
+    let outcome: |ceilings|::CrashCoverageGoalResult = match block_index < block_count {
         false ->
-            |cc|::CrashCoverageGoalResult {
-                refusal: |cc|::make_foreign_fault(|cc|::DETAIL_CRASH_SITE_PAST_END, machine_id, |cc|::CONSTRUCT_OBLIGATION, obligation_id),
+            |ceilings|::CrashCoverageGoalResult {
+                refusal: |ceilings|::make_foreign_fault(|ceilings|::DETAIL_CRASH_SITE_PAST_END, machine_id, |ceilings|::CONSTRUCT_OBLIGATION, obligation_id),
                 goal_root_index: 0u32,
                 node_count: node_count
             },
         true -> {
-            let block: |cc|::CrashBlockRow = blocks[block_index];
+            let block: |ceilings|::CrashBlockRow = blocks[block_index];
             match block.terminator_kind {
                 0u8 ->
                     match crash_cause_matches(block.crash_cause, block.crash_user_id, cause, cause_user_id) {
                         false ->
-                            |cc|::CrashCoverageGoalResult {
-                                refusal: |cc|::make_foreign_fault(|cc|::DETAIL_CRASH_BLOCK_NO_CAUSE, machine_id, |cc|::CONSTRUCT_OBLIGATION, obligation_id),
+                            |ceilings|::CrashCoverageGoalResult {
+                                refusal: |ceilings|::make_foreign_fault(
+                                    |ceilings|::DETAIL_CRASH_BLOCK_NO_CAUSE,
+                                    machine_id,
+                                    |ceilings|::CONSTRUCT_OBLIGATION,
+                                    obligation_id
+                                ),
                                 goal_root_index: 0u32,
                                 node_count: node_count
                             },
                         true -> {
-                            let composed: |cc|::PropBuildResult = compose_crash_goal(
-                                |cc|::SiteGuardDescriptor {
-                                    kind: |cc|::SITE_GUARD_PATH,
+                            let composed: |ceilings|::PropBuildResult = compose_crash_goal(
+                                |ceilings|::SiteGuardDescriptor {
+                                    kind: |ceilings|::SITE_GUARD_PATH,
                                     single_prop_index: 0u32,
                                     path_start: block.site_guard_start,
                                     path_end: block.site_guard_end
@@ -1063,8 +1078,8 @@ machine evaluate_crash_block_site_goal(
                                 prop_buffer,
                                 node_count
                             );
-                            |cc|::CrashCoverageGoalResult {
-                                refusal: |cc|::make_ok_refusal(),
+                            |ceilings|::CrashCoverageGoalResult {
+                                refusal: |ceilings|::make_ok_refusal(),
                                 goal_root_index: composed.root_index,
                                 node_count: composed.node_count
                             }
@@ -1074,7 +1089,7 @@ machine evaluate_crash_block_site_goal(
                     evaluate_crash_call_site(
                         invocations,
                         invocation_count,
-                        |cc|::CRASH_TERM_INVOKE_NO_NORMAL,
+                        |ceilings|::CRASH_TERM_INVOKE_NO_NORMAL,
                         block.invocation_site_id,
                         buckets,
                         guards,
@@ -1091,7 +1106,7 @@ machine evaluate_crash_block_site_goal(
                     evaluate_crash_call_site(
                         invocations,
                         invocation_count,
-                        |cc|::CRASH_TERM_EXTERNAL_COMPLETION,
+                        |ceilings|::CRASH_TERM_EXTERNAL_COMPLETION,
                         block.invocation_site_id,
                         buckets,
                         guards,
@@ -1105,8 +1120,13 @@ machine evaluate_crash_block_site_goal(
                         node_count
                     ),
                 _ ->
-                    |cc|::CrashCoverageGoalResult {
-                        refusal: |cc|::make_foreign_fault(|cc|::DETAIL_CRASH_BLOCK_NO_CAUSE, machine_id, |cc|::CONSTRUCT_OBLIGATION, obligation_id),
+                    |ceilings|::CrashCoverageGoalResult {
+                        refusal: |ceilings|::make_foreign_fault(
+                            |ceilings|::DETAIL_CRASH_BLOCK_NO_CAUSE,
+                            machine_id,
+                            |ceilings|::CONSTRUCT_OBLIGATION,
+                            obligation_id
+                        ),
                         goal_root_index: 0u32,
                         node_count: node_count
                     }
@@ -1124,32 +1144,37 @@ machine evaluate_trapping_integer_crash_goal(
     cause: u8,
     coverage_root_index: u32,
     path_atoms: @[u32],
-    prop_buffer: @mutable [|cc|::PropNode],
+    prop_buffer: @mutable [|ceilings|::PropNode],
     node_count: u64
-) -> |cc|::CrashCoverageGoalResult
+) -> |ceilings|::CrashCoverageGoalResult
     requires node_count <= prop_buffer.length
 {
-    let outcome: |cc|::CrashCoverageGoalResult = match cause != |cc|::CRASH_CAUSE_TRAP {
+    let outcome: |ceilings|::CrashCoverageGoalResult = match cause != |ceilings|::CRASH_CAUSE_TRAP {
         true ->
-            |cc|::CrashCoverageGoalResult {
-                refusal: |cc|::make_foreign_fault(|cc|::DETAIL_CRASH_TRAPPING_NON_TRAP_CAUSE, machine_id, |cc|::CONSTRUCT_OBLIGATION, obligation_id),
+            |ceilings|::CrashCoverageGoalResult {
+                refusal: |ceilings|::make_foreign_fault(
+                    |ceilings|::DETAIL_CRASH_TRAPPING_NON_TRAP_CAUSE,
+                    machine_id,
+                    |ceilings|::CONSTRUCT_OBLIGATION,
+                    obligation_id
+                ),
                 goal_root_index: 0u32,
                 node_count: node_count
             },
         false -> {
-            let completes_prop: |cc|::PropBuildResult = push_prop_node(
+            let completes_prop: |ceilings|::PropBuildResult = push_prop_node(
                 prop_buffer,
                 node_count,
-                |cc|::PropNode {
-                    kind: |cc|::PROP_ATOM,
+                |ceilings|::PropNode {
+                    kind: |ceilings|::PROP_ATOM,
                     atom_or_feature_id: completes_atom_id,
                     first_index: 0u32,
                     second_index: 0u32
                 }
             );
-            let composed: |cc|::PropBuildResult = compose_crash_goal(
-                |cc|::SiteGuardDescriptor {
-                    kind: |cc|::SITE_GUARD_UNLESS,
+            let composed: |ceilings|::PropBuildResult = compose_crash_goal(
+                |ceilings|::SiteGuardDescriptor {
+                    kind: |ceilings|::SITE_GUARD_UNLESS,
                     single_prop_index: completes_prop.root_index,
                     path_start: 0u32,
                     path_end: 0u32
@@ -1159,8 +1184,8 @@ machine evaluate_trapping_integer_crash_goal(
                 prop_buffer,
                 completes_prop.node_count
             );
-            |cc|::CrashCoverageGoalResult {
-                refusal: |cc|::make_ok_refusal(),
+            |ceilings|::CrashCoverageGoalResult {
+                refusal: |ceilings|::make_ok_refusal(),
                 goal_root_index: composed.root_index,
                 node_count: composed.node_count
             }
@@ -1176,35 +1201,35 @@ machine evaluate_crash_operation_site_goal(
     operation_id: u64,
     cause: u8,
     cause_user_id: u32,
-    operations: @[|cc|::CrashOperationRow],
+    operations: @[|ceilings|::CrashOperationRow],
     operation_count: u64,
-    invocations: @[|cc|::CrashInvocationRow],
+    invocations: @[|ceilings|::CrashInvocationRow],
     invocation_count: u64,
-    cpu_obligations: @[|cc|::CpuFeatureObligationRow],
+    cpu_obligations: @[|ceilings|::CpuFeatureObligationRow],
     cpu_obligation_count: u64,
-    buckets: @[|cc|::CrashRouteBucketRow],
-    guards: @[|cc|::CrashRouteGuardRow],
+    buckets: @[|ceilings|::CrashRouteBucketRow],
+    guards: @[|ceilings|::CrashRouteGuardRow],
     coverage_root_index: u32,
     path_atoms: @[u32],
-    prop_buffer: @mutable [|cc|::PropNode],
+    prop_buffer: @mutable [|ceilings|::PropNode],
     node_count: u64
-) -> |cc|::CrashCoverageGoalResult
+) -> |ceilings|::CrashCoverageGoalResult
     requires operation_count <= operations.length
     requires invocation_count <= invocations.length
     requires cpu_obligation_count <= cpu_obligations.length
     requires node_count <= prop_buffer.length
 {
     let operation_position: u64 = find_crash_operation_index(operations, 0u64, operation_count, operation_id);
-    let outcome: |cc|::CrashCoverageGoalResult = match operation_position < operation_count {
+    let outcome: |ceilings|::CrashCoverageGoalResult = match operation_position < operation_count {
         false ->
-            |cc|::CrashCoverageGoalResult {
-                refusal: |cc|::make_foreign_fault(|cc|::DETAIL_CRASH_NO_OPERATION, machine_id, |cc|::CONSTRUCT_OBLIGATION, obligation_id),
+            |ceilings|::CrashCoverageGoalResult {
+                refusal: |ceilings|::make_foreign_fault(|ceilings|::DETAIL_CRASH_NO_OPERATION, machine_id, |ceilings|::CONSTRUCT_OBLIGATION, obligation_id),
                 goal_root_index: 0u32,
                 node_count: node_count
             },
         true -> {
-            let operation_row: |cc|::CrashOperationRow = operations[operation_position];
-            let cpu_result: CpuGuardBuildResult = match cause == |cc|::CRASH_CAUSE_TRAP {
+            let operation_row: |ceilings|::CrashOperationRow = operations[operation_position];
+            let cpu_result: CpuGuardBuildResult = match cause == |ceilings|::CRASH_CAUSE_TRAP {
                 true ->
                     build_cpu_feature_guard_step(
                         cpu_obligations,
@@ -1220,23 +1245,23 @@ machine evaluate_crash_operation_site_goal(
                         0u32
                     ),
                 false -> CpuGuardBuildResult {
-                        refusal: |cc|::make_ok_refusal(),
+                        refusal: |ceilings|::make_ok_refusal(),
                         has_requirements: false,
                         root_index: 0u32,
                         node_count: node_count
                     }
             };
             match {
-                cpu_result.refusal.reason != |cc|::REFUSAL_OK ->
-                    |cc|::CrashCoverageGoalResult {
+                cpu_result.refusal.reason != |ceilings|::REFUSAL_OK ->
+                    |ceilings|::CrashCoverageGoalResult {
                         refusal: cpu_result.refusal,
                         goal_root_index: 0u32,
                         node_count: cpu_result.node_count
                     },
                 cpu_result.has_requirements -> {
-                    let composed: |cc|::PropBuildResult = compose_crash_goal(
-                        |cc|::SiteGuardDescriptor {
-                            kind: |cc|::SITE_GUARD_ROUTE,
+                    let composed: |ceilings|::PropBuildResult = compose_crash_goal(
+                        |ceilings|::SiteGuardDescriptor {
+                            kind: |ceilings|::SITE_GUARD_ROUTE,
                             single_prop_index: cpu_result.root_index,
                             path_start: 0u32,
                             path_end: 0u32
@@ -1246,8 +1271,8 @@ machine evaluate_crash_operation_site_goal(
                         prop_buffer,
                         cpu_result.node_count
                     );
-                    |cc|::CrashCoverageGoalResult {
-                        refusal: |cc|::make_ok_refusal(),
+                    |ceilings|::CrashCoverageGoalResult {
+                        refusal: |ceilings|::make_ok_refusal(),
                         goal_root_index: composed.root_index,
                         node_count: composed.node_count
                     }
@@ -1267,7 +1292,7 @@ machine evaluate_crash_operation_site_goal(
                     evaluate_crash_call_site(
                         invocations,
                         invocation_count,
-                        |cc|::CRASH_SITE_OPERATION,
+                        |ceilings|::CRASH_SITE_OPERATION,
                         operation_row.invocation_site_id,
                         buckets,
                         guards,
@@ -1296,26 +1321,26 @@ public machine evaluate_crash_coverage_goal(
     site_index_or_operation_id: u64,
     cause: u8,
     cause_user_id: u32,
-    blocks: @[|cc|::CrashBlockRow],
+    blocks: @[|ceilings|::CrashBlockRow],
     block_count: u64,
-    operations: @[|cc|::CrashOperationRow],
+    operations: @[|ceilings|::CrashOperationRow],
     operation_count: u64,
-    invocations: @[|cc|::CrashInvocationRow],
+    invocations: @[|ceilings|::CrashInvocationRow],
     invocation_count: u64,
-    cpu_obligations: @[|cc|::CpuFeatureObligationRow],
+    cpu_obligations: @[|ceilings|::CpuFeatureObligationRow],
     cpu_obligation_count: u64,
-    buckets: @[|cc|::CrashRouteBucketRow],
-    guards: @[|cc|::CrashRouteGuardRow],
+    buckets: @[|ceilings|::CrashRouteBucketRow],
+    guards: @[|ceilings|::CrashRouteGuardRow],
     path_atoms: @[u32],
-    prop_buffer: @mutable [|cc|::PropNode]
-) -> |cc|::CrashCoverageGoalResult
+    prop_buffer: @mutable [|ceilings|::PropNode]
+) -> |ceilings|::CrashCoverageGoalResult
     requires block_count <=
     blocks.length
     requires operation_count <= operations.length
     requires invocation_count <= invocations.length
     requires cpu_obligation_count <= cpu_obligations.length
 {
-    let coverage_built: |cc|::PropBuildResult = crash_coverage_of_buckets(
+    let coverage_built: |ceilings|::PropBuildResult = crash_coverage_of_buckets(
         buckets,
         machine_bucket_start,
         machine_bucket_end,
@@ -1325,7 +1350,7 @@ public machine evaluate_crash_coverage_goal(
         prop_buffer,
         0u64
     );
-    transition site_kind == |cc|::CRASH_SITE_BLOCK {
+    transition site_kind == |ceilings|::CRASH_SITE_BLOCK {
         true ->
             evaluate_crash_block_site_goal(
                 machine_id,
@@ -1369,10 +1394,10 @@ public machine evaluate_crash_coverage_goal(
 
 // Mirrors `crashes::has_undeclared_unconditional_route`.
 machine any_bucket_has_truth(
-    buckets: @[|cc|::CrashRouteBucketRow],
+    buckets: @[|ceilings|::CrashRouteBucketRow],
     bucket_index: u64,
     bucket_end: u64,
-    guards: @[|cc|::CrashRouteGuardRow]
+    guards: @[|ceilings|::CrashRouteGuardRow]
 ) -> bool8
     requires bucket_index <= bucket_end
     requires bucket_end <= buckets.length
@@ -1381,7 +1406,7 @@ machine any_bucket_has_truth(
     let outcome: bool8 = match bucket_index == bucket_end {
         true -> false,
         false -> {
-            let bucket: |cc|::CrashRouteBucketRow = buckets[bucket_index];
+            let bucket: |ceilings|::CrashRouteBucketRow = buckets[bucket_index];
             let alternative_begin: u64 = bucket.alternative_start as u64;
             let alternative_finish: u64 = bucket.alternative_end as u64;
             let has_truth: bool8 = match alternative_begin <= alternative_finish && alternative_finish <= guards.length {
@@ -1398,9 +1423,9 @@ machine any_bucket_has_truth(
 }
 
 public machine has_undeclared_unconditional_route(
-    machine_row: |cc|::UndeclaredCrashMachineRow,
-    buckets: @[|cc|::CrashRouteBucketRow],
-    guards: @[|cc|::CrashRouteGuardRow]
+    machine_row: |ceilings|::UndeclaredCrashMachineRow,
+    buckets: @[|ceilings|::CrashRouteBucketRow],
+    guards: @[|ceilings|::CrashRouteGuardRow]
 ) -> bool8 {
     let outcome: bool8 = match machine_row.blocks_empty || machine_row.has_declared_crash_routes || machine_row.declared_must_crash {
         true -> false,
@@ -1420,7 +1445,7 @@ public machine has_undeclared_unconditional_route(
 machine postorder_try_push_callee(
     stack_length: u64,
     callee_index_raw: u32,
-    machines: @[|cc|::UndeclaredCrashMachineRow],
+    machines: @[|ceilings|::UndeclaredCrashMachineRow],
     machine_count: u64,
     seen: @mutable [bool8],
     stack_nodes: @mutable [u32],
@@ -1456,7 +1481,7 @@ machine postorder_try_push_callee(
 machine postorder_dfs_loop(
     step_budget: u64,
     stack_length: u64,
-    machines: @[|cc|::UndeclaredCrashMachineRow],
+    machines: @[|ceilings|::UndeclaredCrashMachineRow],
     machine_count: u64,
     callee_indices: @[u32],
     eligible: @[bool8],
@@ -1497,11 +1522,11 @@ machine postorder_dfs_loop(
                         output_count
                     ),
                 true -> {
-                    let node: |cc|::UndeclaredCrashMachineRow = machines[node_index];
+                    let node: |ceilings|::UndeclaredCrashMachineRow = machines[node_index];
                     let callee_end_u64: u64 = node.callee_end as u64;
                     match cursor_u64 < callee_end_u64 && cursor_u64 < callee_indices.length {
                         true -> {
-                            stack_cursors[top_index] = |cc|::clamp_u64_to_u32(cursor_u64 + 1u64);
+                            stack_cursors[top_index] = |ceilings|::clamp_u64_to_u32(cursor_u64 + 1u64);
                             let next_stack_length: u64 = postorder_try_push_callee(
                                 stack_length,
                                 callee_indices[cursor_u64],
@@ -1526,7 +1551,7 @@ machine postorder_dfs_loop(
                             )
                         },
                         false -> {
-                            let next_output_count: u64 = |cc|::push_u64_if(eligible[node_index], output_order, output_count, node.machine_id);
+                            let next_output_count: u64 = |ceilings|::push_u64_if(eligible[node_index], output_order, output_count, node.machine_id);
                             postorder_dfs_loop(
                                 step_budget - 1u64,
                                 top_index,
@@ -1550,11 +1575,11 @@ machine postorder_dfs_loop(
 }
 
 machine mark_eligible_undeclared_step(
-    machines: @[|cc|::UndeclaredCrashMachineRow],
+    machines: @[|ceilings|::UndeclaredCrashMachineRow],
     current_index: u64,
     machine_count: u64,
-    buckets: @[|cc|::CrashRouteBucketRow],
-    guards: @[|cc|::CrashRouteGuardRow],
+    buckets: @[|ceilings|::CrashRouteBucketRow],
+    guards: @[|ceilings|::CrashRouteGuardRow],
     eligible: @mutable [bool8],
     seen: @mutable [bool8]
 ) -> u64
@@ -1578,7 +1603,7 @@ machine mark_eligible_undeclared_step(
 machine callees_first_roots_loop(
     root_index: u64,
     machine_count: u64,
-    machines: @[|cc|::UndeclaredCrashMachineRow],
+    machines: @[|ceilings|::UndeclaredCrashMachineRow],
     callee_indices: @[u32],
     eligible: @[bool8],
     seen: @mutable [bool8],
@@ -1653,11 +1678,11 @@ machine callees_first_roots_loop(
 }
 
 public machine compute_callees_first_undeclared(
-    machines: @[|cc|::UndeclaredCrashMachineRow],
+    machines: @[|ceilings|::UndeclaredCrashMachineRow],
     machine_count: u64,
     callee_indices: @[u32],
-    buckets: @[|cc|::CrashRouteBucketRow],
-    guards: @[|cc|::CrashRouteGuardRow],
+    buckets: @[|ceilings|::CrashRouteBucketRow],
+    guards: @[|ceilings|::CrashRouteGuardRow],
     eligible: @mutable [bool8],
     seen: @mutable [bool8],
     stack_nodes: @mutable [u32],
@@ -1679,7 +1704,7 @@ public machine compute_callees_first_undeclared(
 
 // Mirrors `crashes::narrow_undeclared_machine` narrowing/elimination decision.
 machine any_site_not_impossible(
-    site_decisions: @[|cc|::CrashSiteDecisionRow],
+    site_decisions: @[|ceilings|::CrashSiteDecisionRow],
     site_index: u64,
     site_count: u64,
     cause: u8,
@@ -1692,7 +1717,7 @@ machine any_site_not_impossible(
     let outcome: bool8 = match site_index == site_count {
         true -> false,
         false -> {
-            let decision: |cc|::CrashSiteDecisionRow = site_decisions[site_index];
+            let decision: |ceilings|::CrashSiteDecisionRow = site_decisions[site_index];
             match crash_cause_matches(decision.cause, decision.cause_user_id, cause, cause_user_id) && !decision.proved_impossible {
                 true -> true,
                 false -> any_site_not_impossible(site_decisions, site_index + 1u64, site_count, cause, cause_user_id)
@@ -1703,9 +1728,9 @@ machine any_site_not_impossible(
 }
 
 machine append_crash_guard_row(
-    output_guards: @mutable [|cc|::CrashRouteGuardRow],
+    output_guards: @mutable [|ceilings|::CrashRouteGuardRow],
     guard_count: u64,
-    guard_row: |cc|::CrashRouteGuardRow
+    guard_row: |ceilings|::CrashRouteGuardRow
 ) -> u64
     requires guard_count <= output_guards.length
     ensures result <= output_guards.length
@@ -1721,9 +1746,9 @@ machine append_crash_guard_row(
 }
 
 machine append_crash_bucket_row(
-    output_buckets: @mutable [|cc|::CrashRouteBucketRow],
+    output_buckets: @mutable [|ceilings|::CrashRouteBucketRow],
     bucket_count: u64,
-    bucket_row: |cc|::CrashRouteBucketRow
+    bucket_row: |ceilings|::CrashRouteBucketRow
 ) -> u64
     requires bucket_count <= output_buckets.length
     ensures result <= output_buckets.length
@@ -1739,10 +1764,10 @@ machine append_crash_bucket_row(
 }
 
 machine copy_guards_step(
-    source_guards: @[|cc|::CrashRouteGuardRow],
+    source_guards: @[|ceilings|::CrashRouteGuardRow],
     source_index: u64,
     source_end: u64,
-    output_guards: @mutable [|cc|::CrashRouteGuardRow],
+    output_guards: @mutable [|ceilings|::CrashRouteGuardRow],
     guard_count: u64
 ) -> u64
     requires source_index <= source_end
@@ -1766,18 +1791,18 @@ machine copy_guards_step(
 }
 
 machine narrow_undeclared_buckets_step(
-    source_buckets: @[|cc|::CrashRouteBucketRow],
+    source_buckets: @[|ceilings|::CrashRouteBucketRow],
     bucket_index: u64,
     bucket_end: u64,
-    source_guards: @[|cc|::CrashRouteGuardRow],
-    site_decisions: @[|cc|::CrashSiteDecisionRow],
+    source_guards: @[|ceilings|::CrashRouteGuardRow],
+    site_decisions: @[|ceilings|::CrashSiteDecisionRow],
     site_count: u64,
     has_incoming_callers: bool8,
     falsehood_atom_id: u32,
-    output_buckets: @mutable [|cc|::CrashRouteBucketRow],
-    output_guards: @mutable [|cc|::CrashRouteGuardRow],
-    accumulated: |cc|::NarrowedCrashResult
-) -> |cc|::NarrowedCrashResult
+    output_buckets: @mutable [|ceilings|::CrashRouteBucketRow],
+    output_guards: @mutable [|ceilings|::CrashRouteGuardRow],
+    accumulated: |ceilings|::NarrowedCrashResult
+) -> |ceilings|::NarrowedCrashResult
     requires bucket_index <= bucket_end
     requires bucket_end <= source_buckets.length
     requires site_count <= site_decisions.length
@@ -1787,10 +1812,10 @@ machine narrow_undeclared_buckets_step(
     ensures result.guard_count <= output_guards.length
     terminates by bucket_end - bucket_index
 {
-    let outcome: |cc|::NarrowedCrashResult = match bucket_index == bucket_end {
+    let outcome: |ceilings|::NarrowedCrashResult = match bucket_index == bucket_end {
         true -> accumulated,
         false -> {
-            let bucket: |cc|::CrashRouteBucketRow = source_buckets[bucket_index];
+            let bucket: |ceilings|::CrashRouteBucketRow = source_buckets[bucket_index];
             let alternative_begin: u64 = bucket.alternative_start as u64;
             let alternative_finish: u64 = bucket.alternative_end as u64;
             let has_truth: bool8 = match alternative_begin <= alternative_finish && alternative_finish <= source_guards.length {
@@ -1799,16 +1824,16 @@ machine narrow_undeclared_buckets_step(
             };
             match !has_truth {
                 true -> {
-                    let guard_start_u32: u32 = |cc|::clamp_u64_to_u32(accumulated.guard_count);
+                    let guard_start_u32: u32 = |ceilings|::clamp_u64_to_u32(accumulated.guard_count);
                     let next_guard_count: u64 = match alternative_begin <= alternative_finish && alternative_finish <= source_guards.length {
                         true -> copy_guards_step(source_guards, alternative_begin, alternative_finish, output_guards, accumulated.guard_count),
                         false -> accumulated.guard_count
                     };
-                    let guard_end_u32: u32 = |cc|::clamp_u64_to_u32(next_guard_count);
+                    let guard_end_u32: u32 = |ceilings|::clamp_u64_to_u32(next_guard_count);
                     let next_bucket_count: u64 = append_crash_bucket_row(
                         output_buckets,
                         accumulated.bucket_count,
-                        |cc|::CrashRouteBucketRow {
+                        |ceilings|::CrashRouteBucketRow {
                             cause: bucket.cause,
                             cause_user_id: bucket.cause_user_id,
                             alternative_start: guard_start_u32,
@@ -1826,7 +1851,7 @@ machine narrow_undeclared_buckets_step(
                         falsehood_atom_id,
                         output_buckets,
                         output_guards,
-                        |cc|::NarrowedCrashResult {
+                        |ceilings|::NarrowedCrashResult {
                             changed: accumulated.changed,
                             bucket_count: next_bucket_count,
                             guard_count: next_guard_count
@@ -1837,17 +1862,17 @@ machine narrow_undeclared_buckets_step(
                     let keep_truth: bool8 = any_site_not_impossible(site_decisions, 0u64, site_count, bucket.cause, bucket.cause_user_id);
                     match keep_truth {
                         true -> {
-                            let guard_start_u32: u32 = |cc|::clamp_u64_to_u32(accumulated.guard_count);
+                            let guard_start_u32: u32 = |ceilings|::clamp_u64_to_u32(accumulated.guard_count);
                             let next_guard_count: u64 = append_crash_guard_row(
                                 output_guards,
                                 accumulated.guard_count,
-                                |cc|::CrashRouteGuardRow { kind: |cc|::GUARD_TRUTH, predicate_atom_id: 0u32 }
+                                |ceilings|::CrashRouteGuardRow { kind: |ceilings|::GUARD_TRUTH, predicate_atom_id: 0u32 }
                             );
-                            let guard_end_u32: u32 = |cc|::clamp_u64_to_u32(next_guard_count);
+                            let guard_end_u32: u32 = |ceilings|::clamp_u64_to_u32(next_guard_count);
                             let next_bucket_count: u64 = append_crash_bucket_row(
                                 output_buckets,
                                 accumulated.bucket_count,
-                                |cc|::CrashRouteBucketRow {
+                                |ceilings|::CrashRouteBucketRow {
                                     cause: bucket.cause,
                                     cause_user_id: bucket.cause_user_id,
                                     alternative_start: guard_start_u32,
@@ -1865,7 +1890,7 @@ machine narrow_undeclared_buckets_step(
                                 falsehood_atom_id,
                                 output_buckets,
                                 output_guards,
-                                |cc|::NarrowedCrashResult {
+                                |ceilings|::NarrowedCrashResult {
                                     changed: accumulated.changed,
                                     bucket_count: next_bucket_count,
                                     guard_count: next_guard_count
@@ -1875,20 +1900,20 @@ machine narrow_undeclared_buckets_step(
                         false ->
                             match has_incoming_callers {
                                 true -> {
-                                    let guard_start_u32: u32 = |cc|::clamp_u64_to_u32(accumulated.guard_count);
+                                    let guard_start_u32: u32 = |ceilings|::clamp_u64_to_u32(accumulated.guard_count);
                                     let next_guard_count: u64 = append_crash_guard_row(
                                         output_guards,
                                         accumulated.guard_count,
-                                        |cc|::CrashRouteGuardRow {
-                                            kind: |cc|::GUARD_PREDICATE,
+                                        |ceilings|::CrashRouteGuardRow {
+                                            kind: |ceilings|::GUARD_PREDICATE,
                                             predicate_atom_id: falsehood_atom_id
                                         }
                                     );
-                                    let guard_end_u32: u32 = |cc|::clamp_u64_to_u32(next_guard_count);
+                                    let guard_end_u32: u32 = |ceilings|::clamp_u64_to_u32(next_guard_count);
                                     let next_bucket_count: u64 = append_crash_bucket_row(
                                         output_buckets,
                                         accumulated.bucket_count,
-                                        |cc|::CrashRouteBucketRow {
+                                        |ceilings|::CrashRouteBucketRow {
                                             cause: bucket.cause,
                                             cause_user_id: bucket.cause_user_id,
                                             alternative_start: guard_start_u32,
@@ -1906,7 +1931,7 @@ machine narrow_undeclared_buckets_step(
                                         falsehood_atom_id,
                                         output_buckets,
                                         output_guards,
-                                        |cc|::NarrowedCrashResult {
+                                        |ceilings|::NarrowedCrashResult {
                                             changed: true,
                                             bucket_count: next_bucket_count,
                                             guard_count: next_guard_count
@@ -1925,7 +1950,7 @@ machine narrow_undeclared_buckets_step(
                                         falsehood_atom_id,
                                         output_buckets,
                                         output_guards,
-                                        |cc|::NarrowedCrashResult {
+                                        |ceilings|::NarrowedCrashResult {
                                             changed: true,
                                             bucket_count: accumulated.bucket_count,
                                             guard_count: accumulated.guard_count
@@ -1941,17 +1966,17 @@ machine narrow_undeclared_buckets_step(
 }
 
 public machine narrow_undeclared_crash_routes(
-    source_buckets: @[|cc|::CrashRouteBucketRow],
+    source_buckets: @[|ceilings|::CrashRouteBucketRow],
     bucket_start: u32,
     bucket_end: u32,
-    source_guards: @[|cc|::CrashRouteGuardRow],
-    site_decisions: @[|cc|::CrashSiteDecisionRow],
+    source_guards: @[|ceilings|::CrashRouteGuardRow],
+    site_decisions: @[|ceilings|::CrashSiteDecisionRow],
     site_count: u64,
     has_incoming_callers: bool8,
     falsehood_atom_id: u32,
-    output_buckets: @mutable [|cc|::CrashRouteBucketRow],
-    output_guards: @mutable [|cc|::CrashRouteGuardRow]
-) -> |cc|::NarrowedCrashResult
+    output_buckets: @mutable [|ceilings|::CrashRouteBucketRow],
+    output_guards: @mutable [|ceilings|::CrashRouteGuardRow]
+) -> |ceilings|::NarrowedCrashResult
     requires site_count <= site_decisions.length
     ensures result.bucket_count <= output_buckets.length
     ensures result.guard_count <= output_guards.length
@@ -1959,7 +1984,7 @@ public machine narrow_undeclared_crash_routes(
     let start_index: u64 = bucket_start as u64;
     let end_index: u64 = bucket_end as u64;
     transition start_index <= end_index && end_index <= source_buckets.length {
-        false -> |cc|::NarrowedCrashResult { changed: false, bucket_count: 0u64, guard_count: 0u64 },
+        false -> |ceilings|::NarrowedCrashResult { changed: false, bucket_count: 0u64, guard_count: 0u64 },
         true ->
             narrow_undeclared_buckets_step(
                 source_buckets,
@@ -1972,7 +1997,7 @@ public machine narrow_undeclared_crash_routes(
                 falsehood_atom_id,
                 output_buckets,
                 output_guards,
-                |cc|::NarrowedCrashResult { changed: false, bucket_count: 0u64, guard_count: 0u64 }
+                |ceilings|::NarrowedCrashResult { changed: false, bucket_count: 0u64, guard_count: 0u64 }
             )
     }
 }

@@ -10,8 +10,8 @@
 // physical calling-plan geometry, and complete synchronous/null/current-process
 // scalar argument validation.
 
-use model.omg as fs_core;
-use {omega}/language/core/collections/byte_observation.omg as byte_obs;
+use model.omg as filesystem_model;
+use {omega}/language/core/collections/byte_observation.omg;
 
 // Windows filesystem effect kinds (`windows/windows.rs::Effect`).
 public const WIN_EFFECT_NONE: u8 = 0u8;
@@ -129,12 +129,12 @@ machine bytes_equal(
             false -> {
                 match {
                     first_slice.length - byte_index >= 8u64 ->
-                        match |byte_obs|::load_u64_le(first_slice, byte_index) == |byte_obs|::load_u64_le(second_slice, byte_index) {
+                        match |byte_observation|::load_u64_le(first_slice, byte_index) == |byte_observation|::load_u64_le(second_slice, byte_index) {
                             true -> compare_loop(first_slice, second_slice, byte_index + 8u64),
                             false -> false
                         },
                     first_slice.length - byte_index >= 4u64 ->
-                        match |byte_obs|::load_u32_le(first_slice, byte_index) == |byte_obs|::load_u32_le(second_slice, byte_index) {
+                        match |byte_observation|::load_u32_le(first_slice, byte_index) == |byte_observation|::load_u32_le(second_slice, byte_index) {
                             true -> compare_loop(first_slice, second_slice, byte_index + 4u64),
                             false -> false
                         },
@@ -155,7 +155,7 @@ public machine matching_windows_host(
     target_profile: u8,
     host_profile: u8
 ) -> bool8 {
-    let is_windows_target: bool8 = target_profile == |fs_core|::TARGET_WINDOWS_X64 || target_profile == |fs_core|::TARGET_WINDOWS_ARM64;
+    let is_windows_target: bool8 = target_profile == |filesystem_model|::TARGET_WINDOWS_X64 || target_profile == |filesystem_model|::TARGET_WINDOWS_ARM64;
     is_windows_target && target_profile == host_profile
 }
 
@@ -232,24 +232,24 @@ machine select_ntdll_contract(
     payload_bytes: u32,
     include_confined: bool8
 ) -> WindowsContractMatch {
-    let sym_query_obj: [u8; 13] = "NtQueryObject";
-    let sym_query_info: [u8; 22] = "NtQueryInformationFile";
-    let sym_query_dir: [u8; 20] = "NtQueryDirectoryFile";
-    let sym_open_file: [u8; 10] = "NtOpenFile";
-    let sym_rtl_dos: [u8; 21] = "RtlNtStatusToDosError";
+    let symbol_query_object: [u8; 13] = "NtQueryObject";
+    let symbol_query_info: [u8; 22] = "NtQueryInformationFile";
+    let symbol_query_directory: [u8; 20] = "NtQueryDirectoryFile";
+    let symbol_open_file: [u8; 10] = "NtOpenFile";
+    let symbol_rtl_dos: [u8; 21] = "RtlNtStatusToDosError";
     let outcome: WindowsContractMatch = match {
-        bytes_equal(symbol, @sym_query_obj[..]) ->
+        bytes_equal(symbol, @symbol_query_object[..]) ->
             make_windows_contract(WIN_SYM_NT_QUERY_OBJECT, WIN_EFFECT_USE, 0u32, 56u32, 0u64, 3u64, 2u64, WIN_RESULT_SIGNED_32, false, false),
-        bytes_equal(symbol, @sym_query_info[..]) ->
+        bytes_equal(symbol, @symbol_query_info[..]) ->
             make_windows_contract(WIN_SYM_NT_QUERY_INFORMATION_FILE, WIN_EFFECT_USE, 16u32, 4u32, 0u64, 3u64, 2u64, WIN_RESULT_SIGNED_32, false, false),
-        bytes_equal(symbol, @sym_query_dir[..]) && payload_bytes == 8208u32 ->
+        bytes_equal(symbol, @symbol_query_directory[..]) && payload_bytes == 8208u32 ->
             make_windows_contract(WIN_SYM_NT_QUERY_DIRECTORY_FILE, WIN_EFFECT_DIRECTORY, 12u32, 8208u32, 0u64, 9u64, 2u64, WIN_RESULT_SIGNED_32, false, false),
-        bytes_equal(symbol, @sym_query_dir[..]) && payload_bytes == 8256u32 ->
+        bytes_equal(symbol, @symbol_query_directory[..]) && payload_bytes == 8256u32 ->
             make_windows_contract(WIN_SYM_NT_QUERY_DIRECTORY_FILE, WIN_EFFECT_DIRECTORY, 1u32, 8256u32, 0u64, 9u64, 2u64, WIN_RESULT_SIGNED_32, false, false),
-        bytes_equal(symbol, @sym_query_dir[..]) -> overload_mismatch_contract(WIN_SYM_NT_QUERY_DIRECTORY_FILE),
-        bytes_equal(symbol, @sym_open_file[..]) ->
+        bytes_equal(symbol, @symbol_query_directory[..]) -> overload_mismatch_contract(WIN_SYM_NT_QUERY_DIRECTORY_FILE),
+        bytes_equal(symbol, @symbol_open_file[..]) ->
             make_windows_contract(WIN_SYM_NT_OPEN_FILE, WIN_EFFECT_OPEN_RELATIVE, 0u32, 48u32, 0u64, 3u64, 3u64, WIN_RESULT_SIGNED_32, false, false),
-        include_confined && bytes_equal(symbol, @sym_rtl_dos[..]) ->
+        include_confined && bytes_equal(symbol, @symbol_rtl_dos[..]) ->
             make_windows_contract(
                 WIN_SYM_RTL_NT_STATUS_TO_DOS_ERROR,
                 WIN_EFFECT_NT_STATUS_TO_DOS_ERROR,
@@ -271,28 +271,28 @@ machine select_kernel32_confined_helpers(
     symbol: @[u8],
     include_confined: bool8
 ) -> WindowsContractMatch {
-    let sym_get_err: [u8; 12] = "GetLastError";
-    let sym_set_err: [u8; 12] = "SetLastError";
-    let sym_curr_proc: [u8; 17] = "GetCurrentProcess";
-    let sym_hard_link: [u8; 15] = "CreateHardLinkW";
-    let sym_wide_utf8: [u8; 19] = "WideCharToMultiByte";
-    let sym_lock: [u8; 10] = "LockFileEx";
-    let sym_unlock: [u8; 10] = "UnlockFile";
+    let symbol_get_error: [u8; 12] = "GetLastError";
+    let symbol_set_error: [u8; 12] = "SetLastError";
+    let symbol_current_process: [u8; 17] = "GetCurrentProcess";
+    let symbol_hard_link: [u8; 15] = "CreateHardLinkW";
+    let symbol_wide_utf8: [u8; 19] = "WideCharToMultiByte";
+    let symbol_lock: [u8; 10] = "LockFileEx";
+    let symbol_unlock: [u8; 10] = "UnlockFile";
     let outcome: WindowsContractMatch = match {
         !include_confined -> no_windows_contract(),
-        bytes_equal(symbol, @sym_get_err[..]) ->
+        bytes_equal(symbol, @symbol_get_error[..]) ->
             make_windows_contract(WIN_SYM_GET_LAST_ERROR, WIN_EFFECT_LAST_ERROR, 0u32, 0u32, 0u64, 0u64, 0u64, WIN_RESULT_UNSIGNED_32, true, false),
-        bytes_equal(symbol, @sym_set_err[..]) ->
+        bytes_equal(symbol, @symbol_set_error[..]) ->
             make_windows_contract(WIN_SYM_SET_LAST_ERROR, WIN_EFFECT_SET_LAST_ERROR, 0u32, 0u32, 0u64, 1u64, 0u64, WIN_RESULT_UNIT, true, false),
-        bytes_equal(symbol, @sym_curr_proc[..]) ->
+        bytes_equal(symbol, @symbol_current_process[..]) ->
             make_windows_contract(WIN_SYM_GET_CURRENT_PROCESS, WIN_EFFECT_CURRENT_PROCESS, 0u32, 0u32, 0u64, 0u64, 0u64, WIN_RESULT_SIGNED_64, true, false),
-        bytes_equal(symbol, @sym_hard_link[..]) ->
+        bytes_equal(symbol, @symbol_hard_link[..]) ->
             make_windows_contract(WIN_SYM_CREATE_HARD_LINK_W, WIN_EFFECT_HARD_LINK, 0u32, 0u32, 2u64, 1u64, 2u64, WIN_RESULT_SIGNED_32, true, false),
-        bytes_equal(symbol, @sym_wide_utf8[..]) ->
+        bytes_equal(symbol, @symbol_wide_utf8[..]) ->
             make_windows_contract(WIN_SYM_WIDE_CHAR_TO_MULTI_BYTE, WIN_EFFECT_UTF8_CONVERT, 0u32, 0u32, 0u64, 6u64, 2u64, WIN_RESULT_SIGNED_32, true, false),
-        bytes_equal(symbol, @sym_lock[..]) ->
+        bytes_equal(symbol, @symbol_lock[..]) ->
             make_windows_contract(WIN_SYM_LOCK_FILE_EX, WIN_EFFECT_LOCK, 0u32, 0u32, 0u64, 5u64, 1u64, WIN_RESULT_SIGNED_32, true, false),
-        bytes_equal(symbol, @sym_unlock[..]) ->
+        bytes_equal(symbol, @symbol_unlock[..]) ->
             make_windows_contract(WIN_SYM_UNLOCK_FILE, WIN_EFFECT_UNLOCK, 0u32, 0u32, 0u64, 5u64, 0u64, WIN_RESULT_SIGNED_32, true, false),
         _ -> no_windows_contract()
     };
@@ -345,27 +345,27 @@ machine select_kernel32_batch_two(
     payload_bytes: u32,
     include_confined: bool8
 ) -> WindowsContractMatch {
-    let sym_get_info: [u8; 28] = "GetFileInformationByHandleEx";
-    let sym_set_info: [u8; 26] = "SetFileInformationByHandle";
-    let sym_seek: [u8; 16] = "SetFilePointerEx";
-    let sym_mkdir: [u8; 16] = "CreateDirectoryW";
-    let sym_rmdir: [u8; 16] = "RemoveDirectoryW";
-    let sym_flush: [u8; 16] = "FlushFileBuffers";
-    let sym_final_path: [u8; 25] = "GetFinalPathNameByHandleW";
-    let sym_set_attrs: [u8; 18] = "SetFileAttributesW";
-    let sym_move: [u8; 11] = "MoveFileExW";
+    let symbol_get_info: [u8; 28] = "GetFileInformationByHandleEx";
+    let symbol_set_info: [u8; 26] = "SetFileInformationByHandle";
+    let symbol_seek: [u8; 16] = "SetFilePointerEx";
+    let symbol_mkdir: [u8; 16] = "CreateDirectoryW";
+    let symbol_rmdir: [u8; 16] = "RemoveDirectoryW";
+    let symbol_flush: [u8; 16] = "FlushFileBuffers";
+    let symbol_final_path: [u8; 25] = "GetFinalPathNameByHandleW";
+    let symbol_set_attrs: [u8; 18] = "SetFileAttributesW";
+    let symbol_move: [u8; 11] = "MoveFileExW";
     let outcome: WindowsContractMatch = match {
-        bytes_equal(symbol, @sym_get_info[..]) -> select_kernel32_get_file_info_contract(payload_bytes),
-        bytes_equal(symbol, @sym_set_info[..]) -> select_kernel32_set_file_info_contract(payload_bytes),
-        bytes_equal(symbol, @sym_seek[..]) ->
+        bytes_equal(symbol, @symbol_get_info[..]) -> select_kernel32_get_file_info_contract(payload_bytes),
+        bytes_equal(symbol, @symbol_set_info[..]) -> select_kernel32_set_file_info_contract(payload_bytes),
+        bytes_equal(symbol, @symbol_seek[..]) ->
             make_windows_contract(WIN_SYM_SET_FILE_POINTER_EX, WIN_EFFECT_USE, 0u32, 0u32, 0u64, 3u64, 1u64, WIN_RESULT_SIGNED_32, false, false),
-        bytes_equal(symbol, @sym_mkdir[..]) ->
+        bytes_equal(symbol, @symbol_mkdir[..]) ->
             make_windows_contract(WIN_SYM_CREATE_DIRECTORY_W, WIN_EFFECT_PATH, 0u32, 0u32, 1u64, 1u64, 1u64, WIN_RESULT_SIGNED_32, false, false),
-        bytes_equal(symbol, @sym_rmdir[..]) ->
+        bytes_equal(symbol, @symbol_rmdir[..]) ->
             make_windows_contract(WIN_SYM_REMOVE_DIRECTORY_W, WIN_EFFECT_PATH, 0u32, 0u32, 1u64, 0u64, 1u64, WIN_RESULT_SIGNED_32, false, false),
-        bytes_equal(symbol, @sym_flush[..]) ->
+        bytes_equal(symbol, @symbol_flush[..]) ->
             make_windows_contract(WIN_SYM_FLUSH_FILE_BUFFERS, WIN_EFFECT_USE, 0u32, 0u32, 0u64, 1u64, 0u64, WIN_RESULT_SIGNED_32, false, false),
-        bytes_equal(symbol, @sym_final_path[..]) && payload_bytes >= 2u32 && (payload_bytes & 1u32) == 0u32 ->
+        bytes_equal(symbol, @symbol_final_path[..]) && payload_bytes >= 2u32 && (payload_bytes & 1u32) == 0u32 ->
             make_windows_contract(
                 WIN_SYM_GET_FINAL_PATH_NAME_BY_HANDLE_W,
                 WIN_EFFECT_FINAL_PATH,
@@ -378,7 +378,7 @@ machine select_kernel32_batch_two(
                 false,
                 false
             ),
-        bytes_equal(symbol, @sym_final_path[..]) ->
+        bytes_equal(symbol, @symbol_final_path[..]) ->
             WindowsContractMatch {
                 status: WIN_CONTRACT_ERR_MISSING_LAYOUT,
                 symbol_id: WIN_SYM_GET_FINAL_PATH_NAME_BY_HANDLE_W,
@@ -392,9 +392,9 @@ machine select_kernel32_batch_two(
                 confined_only: false,
                 uses_five_word_byte_view_plan: false
             },
-        bytes_equal(symbol, @sym_set_attrs[..]) ->
+        bytes_equal(symbol, @symbol_set_attrs[..]) ->
             make_windows_contract(WIN_SYM_SET_FILE_ATTRIBUTES_W, WIN_EFFECT_PATH, 0u32, 0u32, 1u64, 1u64, 1u64, WIN_RESULT_SIGNED_32, false, false),
-        bytes_equal(symbol, @sym_move[..]) ->
+        bytes_equal(symbol, @symbol_move[..]) ->
             make_windows_contract(WIN_SYM_MOVE_FILE_EX_W, WIN_EFFECT_PATH, 0u32, 0u32, 2u64, 1u64, 2u64, WIN_RESULT_SIGNED_32, false, false),
         _ -> select_kernel32_confined_helpers(symbol, include_confined)
     };
@@ -406,39 +406,39 @@ machine select_kernel32_batch_one(
     payload_bytes: u32,
     include_confined: bool8
 ) -> WindowsContractMatch {
-    let sym_create_file: [u8; 11] = "CreateFileW";
-    let sym_reopen: [u8; 10] = "ReOpenFile";
-    let sym_close: [u8; 11] = "CloseHandle";
-    let sym_dup: [u8; 15] = "DuplicateHandle";
-    let sym_write: [u8; 9] = "WriteFile";
-    let sym_read: [u8; 8] = "ReadFile";
-    let sym_set_time: [u8; 11] = "SetFileTime";
-    let sym_get_time: [u8; 11] = "GetFileTime";
-    let sym_delete: [u8; 11] = "DeleteFileW";
-    let sym_pipe: [u8; 10] = "CreatePipe";
-    let sym_file_type: [u8; 11] = "GetFileType";
+    let symbol_create_file: [u8; 11] = "CreateFileW";
+    let symbol_reopen: [u8; 10] = "ReOpenFile";
+    let symbol_close: [u8; 11] = "CloseHandle";
+    let symbol_dup: [u8; 15] = "DuplicateHandle";
+    let symbol_write: [u8; 9] = "WriteFile";
+    let symbol_read: [u8; 8] = "ReadFile";
+    let symbol_set_time: [u8; 11] = "SetFileTime";
+    let symbol_get_time: [u8; 11] = "GetFileTime";
+    let symbol_delete: [u8; 11] = "DeleteFileW";
+    let symbol_pipe: [u8; 10] = "CreatePipe";
+    let symbol_file_type: [u8; 11] = "GetFileType";
     let outcome: WindowsContractMatch = match {
-        bytes_equal(symbol, @sym_create_file[..]) ->
+        bytes_equal(symbol, @symbol_create_file[..]) ->
             make_windows_contract(WIN_SYM_CREATE_FILE_W, WIN_EFFECT_ACQUIRE, 0u32, 0u32, 1u64, 6u64, 1u64, WIN_RESULT_SIGNED_64, false, false),
-        bytes_equal(symbol, @sym_reopen[..]) ->
+        bytes_equal(symbol, @symbol_reopen[..]) ->
             make_windows_contract(WIN_SYM_REOPEN_FILE, WIN_EFFECT_REOPEN, 0u32, 0u32, 0u64, 4u64, 0u64, WIN_RESULT_SIGNED_64, false, false),
-        bytes_equal(symbol, @sym_close[..]) ->
+        bytes_equal(symbol, @symbol_close[..]) ->
             make_windows_contract(WIN_SYM_CLOSE_HANDLE, WIN_EFFECT_CLOSE, 0u32, 0u32, 0u64, 1u64, 0u64, WIN_RESULT_SIGNED_32, false, false),
-        bytes_equal(symbol, @sym_dup[..]) ->
+        bytes_equal(symbol, @symbol_dup[..]) ->
             make_windows_contract(WIN_SYM_DUPLICATE_HANDLE, WIN_EFFECT_DUPLICATE, 0u32, 0u32, 0u64, 6u64, 1u64, WIN_RESULT_SIGNED_32, false, false),
-        bytes_equal(symbol, @sym_write[..]) ->
+        bytes_equal(symbol, @symbol_write[..]) ->
             make_windows_contract(WIN_SYM_WRITE_FILE, WIN_EFFECT_USE, 0u32, 0u32, 0u64, 2u64, 2u64, WIN_RESULT_SIGNED_32, false, true),
-        bytes_equal(symbol, @sym_read[..]) ->
+        bytes_equal(symbol, @symbol_read[..]) ->
             make_windows_contract(WIN_SYM_READ_FILE, WIN_EFFECT_USE, 0u32, 0u32, 0u64, 2u64, 2u64, WIN_RESULT_SIGNED_32, false, true),
-        bytes_equal(symbol, @sym_set_time[..]) ->
+        bytes_equal(symbol, @symbol_set_time[..]) ->
             make_windows_contract(WIN_SYM_SET_FILE_TIME, WIN_EFFECT_USE, 0u32, 0u32, 0u64, 2u64, 2u64, WIN_RESULT_SIGNED_32, false, false),
-        bytes_equal(symbol, @sym_get_time[..]) ->
+        bytes_equal(symbol, @symbol_get_time[..]) ->
             make_windows_contract(WIN_SYM_GET_FILE_TIME, WIN_EFFECT_USE, 0u32, 0u32, 0u64, 2u64, 2u64, WIN_RESULT_SIGNED_32, false, false),
-        bytes_equal(symbol, @sym_delete[..]) ->
+        bytes_equal(symbol, @symbol_delete[..]) ->
             make_windows_contract(WIN_SYM_DELETE_FILE_W, WIN_EFFECT_PATH, 0u32, 0u32, 1u64, 0u64, 1u64, WIN_RESULT_SIGNED_32, false, false),
-        bytes_equal(symbol, @sym_pipe[..]) ->
+        bytes_equal(symbol, @symbol_pipe[..]) ->
             make_windows_contract(WIN_SYM_CREATE_PIPE, WIN_EFFECT_PIPE, 0u32, 0u32, 0u64, 2u64, 2u64, WIN_RESULT_SIGNED_32, false, false),
-        bytes_equal(symbol, @sym_file_type[..]) ->
+        bytes_equal(symbol, @symbol_file_type[..]) ->
             make_windows_contract(WIN_SYM_GET_FILE_TYPE, WIN_EFFECT_USE, 0u32, 0u32, 0u64, 1u64, 0u64, WIN_RESULT_UNSIGNED_32, false, false),
         _ -> select_kernel32_batch_two(symbol, payload_bytes, include_confined)
     };
@@ -634,17 +634,20 @@ public machine validate_windows_scalar_arguments(
     outcome
 
     machine validate_directory_arguments(
-        dir_contract: WindowsContractMatch,
+        directory_contract: WindowsContractMatch,
         args: @[WindowsScalarArg]
     ) -> bool8 {
-        let outcome: bool8 = match dir_contract.effect == WIN_EFFECT_DIRECTORY && args.length == 9u64 {
+        let outcome: bool8 = match directory_contract.effect == WIN_EFFECT_DIRECTORY && args.length == 9u64 {
             false -> false,
             true -> {
-                let restart_ok: bool8 = scalar_equals_signed(args[8u64], 0i64) || (dir_contract.info_class == 1u32 && scalar_equals_signed(args[8u64], 1i64));
+                let restart_ok: bool8 = scalar_equals_signed(args[8u64], 0i64) || (directory_contract.info_class == 1u32 && scalar_equals_signed(
+                    args[8u64],
+                    1i64
+                ));
                 scalar_equals_signed(args[1u64], 0i64) && scalar_equals_signed(args[2u64], 0i64) && scalar_equals_signed(args[3u64], 0i64) && scalar_equals_signed(
                     args[4u64],
-                    dir_contract.info_bytes_or_units as i64
-                ) && scalar_equals_signed(args[5u64], dir_contract.info_class as i64) && scalar_equals_signed(args[6u64], 1i64) && scalar_equals_signed(
+                    directory_contract.info_bytes_or_units as i64
+                ) && scalar_equals_signed(args[5u64], directory_contract.info_class as i64) && scalar_equals_signed(args[6u64], 1i64) && scalar_equals_signed(
                     args[7u64],
                     0i64
                 ) && restart_ok

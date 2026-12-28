@@ -109,14 +109,14 @@ public machine extent_intersects(
 ) -> bool8 {
     let offset: u64 = byte_offset as u64;
     let count: u64 = byte_count as u64;
-    let acc_off: u64 = access.byte_offset as u64;
-    let acc_cnt: u64 = access.byte_count as u64;
+    let acc_offset: u64 = access.byte_offset as u64;
+    let acc_count: u64 = access.byte_count as u64;
     let outcome: bool8 = match dynamic_reach {
         true -> {
-            offset < acc_off + acc_cnt
+            offset < acc_offset + acc_count
         },
         _ -> {
-            acc_off < offset + count && offset < acc_off + acc_cnt
+            acc_offset < offset + count && offset < acc_offset + acc_count
         }
     };
     outcome
@@ -156,19 +156,19 @@ public machine resolved_sequence_position(
     {
         let outcome: OptU64 = match index < rows.length {
             true -> {
-                let elem: MemoryAccessExtent = rows[index];
-                match elem.origin == origin && elem.place == place && elem.role_kind == ROLE_INDEXED {
+                let element: MemoryAccessExtent = rows[index];
+                match element.origin == origin && element.place == place && element.role_kind == ROLE_INDEXED {
                     true -> {
-                        match !elem.has_const_index {
+                        match !element.has_const_index {
                             true -> OptU64 { some: false, value: 0u64 },
                             _ -> {
-                                let stride: u64 = elem.stride as u64;
+                                let stride: u64 = element.stride as u64;
                                 match stride == 0u64 {
                                     true -> fold_indexed(origin, place, rows, index + 1u64, landed),
                                     _ -> {
-                                        match elem.const_index <= 4294967295u64 {
+                                        match element.const_index <= 4294967295u64 {
                                             true -> {
-                                                let delta: u64 = elem.const_index * stride;
+                                                let delta: u64 = element.const_index * stride;
                                                 match delta <= 18446744073709551615u64 - landed {
                                                     true -> fold_indexed(origin, place, rows, index + 1u64, landed + delta),
                                                     _ -> OptU64 { some: false, value: 0u64 }

@@ -198,11 +198,11 @@ fn complete_custody_replay_preserves_validation_precedence() {
     );
 
     let mut invalid_argument = valid.clone();
-    let mut args = invalid_argument.arguments.to_vec();
-    args[0].path = vec![StructuralPathSegment::Field(
+    let mut arguments = invalid_argument.arguments.to_vec();
+    arguments[0].path = vec![StructuralPathSegment::Field(
         terminal_psi::TerminalIdentityIndex(0),
     )];
-    invalid_argument.arguments = args.into();
+    invalid_argument.arguments = arguments.into();
     let mut receipts = invalid_argument.completion_receipts.to_vec();
     receipts[0].argument_index = 2;
     invalid_argument.completion_receipts = receipts.into();
@@ -317,11 +317,11 @@ fn large_claim_set_bijection_and_lookup_modes() {
     ));
 
     // Fail-closed: two arguments sharing the same place cannot share one unique receipt claim.
-    let mut dup_place_args = arguments.clone();
-    dup_place_args[1] = argument(20);
+    let mut dup_place_arguments = arguments.clone();
+    dup_place_arguments[1] = argument(20);
     assert!(!completion_receipts_have_exact_custody(
         &Default::default(),
-        &dup_place_args,
+        &dup_place_arguments,
         &sources,
         &receipts
     ));

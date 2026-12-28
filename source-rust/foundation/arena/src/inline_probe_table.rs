@@ -206,9 +206,9 @@ impl<T> InlineProbeTable<T> {
             }
             return entry_index;
         }
-        let current_slot_len = self.slots.as_ref().expect("promoted slots exist").len();
-        if self.entries.len() * 2 > current_slot_len {
-            self.rebuild_slots(current_slot_len * 2);
+        let current_slot_length = self.slots.as_ref().expect("promoted slots exist").len();
+        if self.entries.len() * 2 > current_slot_length {
+            self.rebuild_slots(current_slot_length * 2);
             return entry_index;
         }
         let slots = self.slots.as_mut().expect("promoted slots exist");

@@ -24,20 +24,20 @@ public data LeafCoordsSliceResult [copy] {
 machine prefix_matches_slice_loop(
     prefix: @[u64],
     full: @[u64],
-    prefix_len: u64,
+    prefix_length: u64,
     index: u64
 ) -> bool8
-    requires prefix_len <= prefix.length
-    requires prefix_len <= full.length
-    requires index <= prefix_len
-    terminates by prefix_len - index
+    requires prefix_length <= prefix.length
+    requires prefix_length <= full.length
+    requires index <= prefix_length
+    terminates by prefix_length - index
 {
-    let outcome: bool8 = match (index >= prefix_len) {
+    let outcome: bool8 = match (index >= prefix_length) {
         true -> true,
         false -> {
             match (prefix[index] == full[index]) {
                 false -> false,
-                true -> prefix_matches_slice_loop(prefix, full, prefix_len, index + 1u64)
+                true -> prefix_matches_slice_loop(prefix, full, prefix_length, index + 1u64)
             }
         }
     };
@@ -46,24 +46,24 @@ machine prefix_matches_slice_loop(
 
 machine copy_u64_slice_loop(
     source: @[u64],
-    src_offset: u64,
+    source_offset: u64,
     destination: @mutable [u64],
-    dst_offset: u64,
+    destination_offset: u64,
     count: u64,
     index: u64
 )
-    requires src_offset <= source.length
-    requires count <= source.length - src_offset
-    requires dst_offset <= destination.length
-    requires count <= destination.length - dst_offset
+    requires source_offset <= source.length
+    requires count <= source.length - source_offset
+    requires destination_offset <= destination.length
+    requires count <= destination.length - destination_offset
     requires index <= count
     terminates by count - index
 {
     match (index >= count) {
         true -> {},
         false -> {
-            destination[dst_offset + index] = source[src_offset + index];
-            copy_u64_slice_loop(source, src_offset, destination, dst_offset, count, index + 1u64)
+            destination[destination_offset + index] = source[source_offset + index];
+            copy_u64_slice_loop(source, source_offset, destination, destination_offset, count, index + 1u64)
         }
     };
 }
@@ -88,20 +88,20 @@ public machine relocate_place_into(
             match (!pre_ok) {
                 true -> RelocateSliceResult { matched: false, opaque_identity: 0u64, len: 0u64 },
                 false -> {
-                    let suffix_len: u64 = home_segments.length - source_segments.length;
+                    let suffix_length: u64 = home_segments.length - source_segments.length;
                     match (dest_segments.length > out_segments.length) {
                         true -> RelocateSliceResult { matched: false, opaque_identity: 0u64, len: 0u64 },
                         false -> {
                             let remaining: u64 = out_segments.length - dest_segments.length;
-                            match (suffix_len > remaining) {
+                            match (suffix_length > remaining) {
                                 true -> RelocateSliceResult { matched: false, opaque_identity: 0u64, len: 0u64 },
                                 false -> {
                                     copy_u64_slice_loop(dest_segments, 0u64, out_segments, 0u64, dest_segments.length, 0u64);
-                                    copy_u64_slice_loop(home_segments, source_segments.length, out_segments, dest_segments.length, suffix_len, 0u64);
+                                    copy_u64_slice_loop(home_segments, source_segments.length, out_segments, dest_segments.length, suffix_length, 0u64);
                                     RelocateSliceResult {
                                         matched: true,
                                         opaque_identity: dest_identity,
-                                        len: out_segments.length - (remaining - suffix_len)
+                                        len: out_segments.length - (remaining - suffix_length)
                                     }
                                 }
                             }
@@ -152,24 +152,24 @@ public machine packed_scalars_slice_step_unbounded(
 
 machine decompose_coords_slice_loop(
     dims: @[u64],
-    pos_from_end: u64,
+    position_from_end: u64,
     remaining: u64,
-    out_coords: @mutable [u64]
+    output_coords: @mutable [u64]
 ) -> bool8
-    requires dims.length <= out_coords.length
-    requires pos_from_end <= dims.length
-    terminates by dims.length - pos_from_end
+    requires dims.length <= output_coords.length
+    requires position_from_end <= dims.length
+    terminates by dims.length - position_from_end
 {
-    let outcome: bool8 = match (pos_from_end >= dims.length) {
+    let outcome: bool8 = match (position_from_end >= dims.length) {
         true -> remaining == 0u64,
         false -> {
-            let slot: u64 = (dims.length - 1u64) - pos_from_end;
+            let slot: u64 = (dims.length - 1u64) - position_from_end;
             let axis: u64 = dims[slot];
             match (axis == 0u64) {
                 true -> false,
                 false -> {
-                    out_coords[slot] = remaining % axis;
-                    decompose_coords_slice_loop(dims, pos_from_end + 1u64, remaining / axis, out_coords)
+                    output_coords[slot] = remaining % axis;
+                    decompose_coords_slice_loop(dims, position_from_end + 1u64, remaining / axis, output_coords)
                 }
             }
         }
@@ -179,20 +179,20 @@ machine decompose_coords_slice_loop(
 
 machine validate_coords_slice_loop(
     dims: @[u64],
-    pos_from_end: u64,
+    position_from_end: u64,
     remaining: u64
 ) -> bool8
-    requires pos_from_end <= dims.length
-    terminates by dims.length - pos_from_end
+    requires position_from_end <= dims.length
+    terminates by dims.length - position_from_end
 {
-    let outcome: bool8 = match (pos_from_end >= dims.length) {
+    let outcome: bool8 = match (position_from_end >= dims.length) {
         true -> remaining == 0u64,
         false -> {
-            let slot: u64 = (dims.length - 1u64) - pos_from_end;
+            let slot: u64 = (dims.length - 1u64) - position_from_end;
             let axis: u64 = dims[slot];
             match (axis == 0u64) {
                 true -> false,
-                false -> validate_coords_slice_loop(dims, pos_from_end + 1u64, remaining / axis)
+                false -> validate_coords_slice_loop(dims, position_from_end + 1u64, remaining / axis)
             }
         }
     };
@@ -237,8 +237,8 @@ public machine paths_overlap_slice(
     let outcome: bool8 = match (a_identity != b_identity) {
         true -> false,
         false -> {
-            let min_len: u64 = min_u64(a_segments.length, b_segments.length);
-            prefix_matches_slice_loop(a_segments, b_segments, min_len, 0u64)
+            let minimum_length: u64 = min_u64(a_segments.length, b_segments.length);
+            prefix_matches_slice_loop(a_segments, b_segments, minimum_length, 0u64)
         }
     };
     outcome
@@ -261,16 +261,16 @@ machine any_place_overlaps_csr_loop(
     let outcome: bool8 = match (index >= binding_identities.length) {
         true -> false,
         false -> {
-            let seg_off: u64 = binding_offsets[index];
-            let seg_len: u64 = binding_lengths[index];
-            match (seg_off > binding_segments.length) {
+            let segment_offset: u64 = binding_offsets[index];
+            let segment_length: u64 = binding_lengths[index];
+            match (segment_offset > binding_segments.length) {
                 true -> true,
                 false -> {
-                    let seg_tail: @[u64] = @binding_segments[seg_off..binding_segments.length];
-                    match (seg_len > seg_tail.length) {
+                    let segment_tail: @[u64] = @binding_segments[segment_offset..binding_segments.length];
+                    match (segment_length > segment_tail.length) {
                         true -> true,
                         false -> {
-                            match (paths_overlap_slice(binding_identities[index], @seg_tail[0u64..seg_len], target_identity, target_segments)) {
+                            match (paths_overlap_slice(binding_identities[index], @segment_tail[0u64..segment_length], target_identity, target_segments)) {
                                 true -> true,
                                 false ->
                                     any_place_overlaps_csr_loop(

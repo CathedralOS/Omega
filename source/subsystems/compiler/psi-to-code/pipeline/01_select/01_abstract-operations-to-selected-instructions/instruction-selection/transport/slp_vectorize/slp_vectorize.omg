@@ -271,92 +271,122 @@ public machine slp_trees_match_lane_with_scratch(
         pool: @[SlpTreeNode],
         displacement: u32,
         worklist: @mutable [MatchPair],
-        work_len: u64,
+        work_length: u64,
         checkpoints: @mutable [CommutativeCheckpoint],
-        cp_len: u64,
+        cp_length: u64,
         backtracking: bool8,
         remaining: u64
     ) -> bool8
-        requires work_len <= worklist.length
-        requires cp_len <= checkpoints.length
+        requires work_length <= worklist.length
+        requires cp_length <= checkpoints.length
         terminates by remaining
     {
         let outcome: bool8 = match backtracking {
             true -> {
-                match cp_len > 0u64 && remaining > 0u64 {
+                match cp_length > 0u64 && remaining > 0u64 {
                     false -> false,
                     true -> {
-                        let next_cp_len: u64 = cp_len - 1u64;
-                        let cp: CommutativeCheckpoint = checkpoints[next_cp_len];
-                        let saved_len: u64 = cp.saved_worklist_len;
-                        match worklist.length >= 2u64 && saved_len <= worklist.length - 2u64 {
+                        let next_cp_length: u64 = cp_length - 1u64;
+                        let cp: CommutativeCheckpoint = checkpoints[next_cp_length];
+                        let saved_length: u64 = cp.saved_worklist_len;
+                        match worklist.length >= 2u64 && saved_length <= worklist.length - 2u64 {
                             false -> false,
                             true -> {
-                                worklist[saved_len] = MatchPair { pattern_node: cp.swap_b_pat, candidate_node: cp.swap_b_cand };
-                                worklist[saved_len + 1u64] = MatchPair { pattern_node: cp.swap_a_pat, candidate_node: cp.swap_a_cand };
-                                run_match(pool, displacement, worklist, saved_len + 2u64, checkpoints, next_cp_len, false, remaining - 1u64)
+                                worklist[saved_length] = MatchPair { pattern_node: cp.swap_b_pat, candidate_node: cp.swap_b_cand };
+                                worklist[saved_length + 1u64] = MatchPair { pattern_node: cp.swap_a_pat, candidate_node: cp.swap_a_cand };
+                                run_match(pool, displacement, worklist, saved_length + 2u64, checkpoints, next_cp_length, false, remaining - 1u64)
                             }
                         }
                     }
                 }
             },
             false -> {
-                match work_len == 0u64 {
+                match work_length == 0u64 {
                     true -> true,
                     false -> {
                         match remaining > 0u64 {
                             false -> false,
                             true -> {
-                                let next_work_len: u64 = work_len - 1u64;
-                                let pair: MatchPair = worklist[next_work_len];
-                                let pat_idx: u64 = pair.pattern_node;
-                                let cand_idx: u64 = pair.candidate_node;
-                                match pat_idx < pool.length && cand_idx < pool.length {
-                                    false -> run_match(pool, displacement, worklist, next_work_len, checkpoints, cp_len, true, remaining - 1u64),
+                                let next_work_length: u64 = work_length - 1u64;
+                                let pair: MatchPair = worklist[next_work_length];
+                                let pat_index: u64 = pair.pattern_node;
+                                let candidate_index: u64 = pair.candidate_node;
+                                match pat_index < pool.length && candidate_index < pool.length {
+                                    false -> run_match(pool, displacement, worklist, next_work_length, checkpoints, cp_length, true, remaining - 1u64),
                                     true -> {
-                                        let pat: SlpTreeNode = pool[pat_idx];
-                                        let cand: SlpTreeNode = pool[cand_idx];
-                                        match pat.node_kind == TREE_NODE_LOAD && cand.node_kind == TREE_NODE_LOAD {
+                                        let pat: SlpTreeNode = pool[pat_index];
+                                        let candidate: SlpTreeNode = pool[candidate_index];
+                                        match pat.node_kind == TREE_NODE_LOAD && candidate.node_kind == TREE_NODE_LOAD {
                                             true -> {
-                                                let leaf_ok: bool8 = pat.base_register == cand.base_register && pat.place_id == cand.place_id
-                                                    && pat.access_origin == cand.access_origin && pat.byte_offset <= 4294967295u32 - displacement
-                                                    && pat.byte_offset + displacement == cand.byte_offset;
+                                                let leaf_ok: bool8 = pat.base_register == candidate.base_register && pat.place_id == candidate.place_id
+                                                    && pat.access_origin == candidate.access_origin && pat.byte_offset <= 4294967295u32 - displacement
+                                                    && pat.byte_offset + displacement == candidate.byte_offset;
                                                 match leaf_ok {
-                                                    true -> run_match(pool, displacement, worklist, next_work_len, checkpoints, cp_len, false, remaining - 1u64),
-                                                    false -> run_match(pool, displacement, worklist, next_work_len, checkpoints, cp_len, true, remaining - 1u64)
+                                                    true ->
+                                                        run_match(
+                                                            pool,
+                                                            displacement,
+                                                            worklist,
+                                                            next_work_length,
+                                                            checkpoints,
+                                                            cp_length,
+                                                            false,
+                                                            remaining - 1u64
+                                                        ),
+                                                    false ->
+                                                        run_match(
+                                                            pool,
+                                                            displacement,
+                                                            worklist,
+                                                            next_work_length,
+                                                            checkpoints,
+                                                            cp_length,
+                                                            true,
+                                                            remaining - 1u64
+                                                        )
                                                 }
                                             },
                                             false ->
-                                                match pat.node_kind == TREE_NODE_BINARY && cand.node_kind == TREE_NODE_BINARY && pat.op == cand.op {
-                                                    false -> run_match(pool, displacement, worklist, next_work_len, checkpoints, cp_len, true, remaining - 1u64),
+                                                match pat.node_kind == TREE_NODE_BINARY && candidate.node_kind == TREE_NODE_BINARY && pat.op == candidate.op {
+                                                    false ->
+                                                        run_match(
+                                                            pool,
+                                                            displacement,
+                                                            worklist,
+                                                            next_work_length,
+                                                            checkpoints,
+                                                            cp_length,
+                                                            true,
+                                                            remaining - 1u64
+                                                        ),
                                                     true -> {
-                                                        match worklist.length >= 2u64 && next_work_len <= worklist.length - 2u64 {
+                                                        match worklist.length >= 2u64 && next_work_length <= worklist.length - 2u64 {
                                                             false -> false,
                                                             true -> {
-                                                                worklist[next_work_len] = MatchPair {
+                                                                worklist[next_work_length] = MatchPair {
                                                                     pattern_node: pat.right_node,
-                                                                    candidate_node: cand.right_node
+                                                                    candidate_node: candidate.right_node
                                                                 };
-                                                                worklist[next_work_len + 1u64] = MatchPair {
+                                                                worklist[next_work_length + 1u64] = MatchPair {
                                                                     pattern_node: pat.left_node,
-                                                                    candidate_node: cand.left_node
+                                                                    candidate_node: candidate.left_node
                                                                 };
-                                                                match slp_op_is_commutative(pat.op) && cp_len < checkpoints.length {
+                                                                match slp_op_is_commutative(pat.op) && cp_length < checkpoints.length {
                                                                     true -> {
-                                                                        checkpoints[cp_len] = CommutativeCheckpoint {
-                                                                            saved_worklist_len: next_work_len,
+                                                                        checkpoints[cp_length] = CommutativeCheckpoint {
+                                                                            saved_worklist_len: next_work_length,
                                                                             swap_a_pat: pat.left_node,
-                                                                            swap_a_cand: cand.right_node,
+                                                                            swap_a_cand: candidate.right_node,
                                                                             swap_b_pat: pat.right_node,
-                                                                            swap_b_cand: cand.left_node
+                                                                            swap_b_cand: candidate.left_node
                                                                         };
                                                                         run_match(
                                                                             pool,
                                                                             displacement,
                                                                             worklist,
-                                                                            next_work_len + 2u64,
+                                                                            next_work_length + 2u64,
                                                                             checkpoints,
-                                                                            cp_len + 1u64,
+                                                                            cp_length + 1u64,
                                                                             false,
                                                                             remaining - 1u64
                                                                         )
@@ -366,9 +396,9 @@ public machine slp_trees_match_lane_with_scratch(
                                                                             pool,
                                                                             displacement,
                                                                             worklist,
-                                                                            next_work_len + 2u64,
+                                                                            next_work_length + 2u64,
                                                                             checkpoints,
-                                                                            cp_len,
+                                                                            cp_length,
                                                                             false,
                                                                             remaining - 1u64
                                                                         )
@@ -538,16 +568,17 @@ public machine trace_lane_tree_with_scratch(
                         let frame_before: u64 = frame.before;
                         match frame.stage == FRAME_ENTER {
                             true -> {
-                                let reg_slot: u64 = frame.value_register as u64;
-                                match frame_depth <= MAX_SLP_DEPTH && frame_before <= window_rows.length && reg_slot < occurrences.length && occurrences[reg_slot] == 2u32 {
+                                let register_slot: u64 = frame.value_register as u64;
+                                match frame_depth <= MAX_SLP_DEPTH && frame_before <= window_rows.length && register_slot < occurrences.length
+                                        && occurrences[register_slot] == 2u32 {
                                     false -> fail,
                                     true -> {
-                                        let def_index: u64 = find_defining_row_before(window_rows, frame_before, frame.value_register);
-                                        match def_index < window_rows.length && !used[def_index] {
+                                        let definition_index: u64 = find_defining_row_before(window_rows, frame_before, frame.value_register);
+                                        match definition_index < window_rows.length && !used[definition_index] {
                                             false -> fail,
                                             true -> {
-                                                used[def_index] = true;
-                                                let row: SlpInstructionRow = window_rows[def_index];
+                                                used[definition_index] = true;
+                                                let row: SlpInstructionRow = window_rows[definition_index];
                                                 match row.kind == INSN_LOAD {
                                                     true -> {
                                                         let shape_ok: bool8 = row.access_width == lane_width && row.operand_count == 2u8 && row.is_read_place;
@@ -606,7 +637,7 @@ public machine trace_lane_tree_with_scratch(
                                                                                             input0: row.operand0,
                                                                                             input1: row.operand0,
                                                                                             input_count: 1u8,
-                                                                                            scalar_row_index: def_index,
+                                                                                            scalar_row_index: definition_index,
                                                                                             has_output: true,
                                                                                             output_register: frame.value_register
                                                                                         };
@@ -649,7 +680,7 @@ public machine trace_lane_tree_with_scratch(
                                                                             value_register: frame.value_register,
                                                                             before: frame_before,
                                                                             depth: frame_depth,
-                                                                            def_index: def_index,
+                                                                            def_index: definition_index,
                                                                             op: SLP_OP_NONE,
                                                                             packed_kind: PACKED_NONE,
                                                                             operand0: row.operand0,
@@ -659,7 +690,7 @@ public machine trace_lane_tree_with_scratch(
                                                                         frames[frame_count] = TraceFrame {
                                                                             stage: FRAME_ENTER,
                                                                             value_register: row.operand0,
-                                                                            before: def_index,
+                                                                            before: definition_index,
                                                                             depth: frame_depth + 1u64,
                                                                             def_index: 0u64,
                                                                             op: SLP_OP_NONE,
@@ -702,7 +733,7 @@ public machine trace_lane_tree_with_scratch(
                                                                             value_register: frame.value_register,
                                                                             before: frame_before,
                                                                             depth: frame_depth,
-                                                                            def_index: def_index,
+                                                                            def_index: definition_index,
                                                                             op: operation,
                                                                             packed_kind: packed_kind,
                                                                             operand0: row.operand0,
@@ -712,7 +743,7 @@ public machine trace_lane_tree_with_scratch(
                                                                         frames[frame_count] = TraceFrame {
                                                                             stage: FRAME_ENTER,
                                                                             value_register: row.operand0,
-                                                                            before: def_index,
+                                                                            before: definition_index,
                                                                             depth: frame_depth + 1u64,
                                                                             def_index: 0u64,
                                                                             op: SLP_OP_NONE,
@@ -758,14 +789,14 @@ public machine trace_lane_tree_with_scratch(
                                                 let last_index: u64 = pack_count - 1u64;
                                                 match emit_packs {
                                                     true -> {
-                                                        let prev_step: SlpPackStep = packs[last_index];
+                                                        let previous_step: SlpPackStep = packs[last_index];
                                                         packs[last_index] = SlpPackStep {
-                                                            packed_kind: prev_step.packed_kind,
-                                                            byte_offset: prev_step.byte_offset,
-                                                            input0: prev_step.input0,
-                                                            input1: prev_step.input1,
-                                                            input_count: prev_step.input_count,
-                                                            scalar_row_index: prev_step.scalar_row_index,
+                                                            packed_kind: previous_step.packed_kind,
+                                                            byte_offset: previous_step.byte_offset,
+                                                            input0: previous_step.input0,
+                                                            input1: previous_step.input1,
+                                                            input_count: previous_step.input_count,
+                                                            scalar_row_index: previous_step.scalar_row_index,
                                                             has_output: true,
                                                             output_register: frame.value_register
                                                         };
@@ -1048,7 +1079,7 @@ machine address_defined_in_range(
     rows: @[SlpInstructionRow],
     row_index: u64,
     end_index: u64,
-    addr_register: u32,
+    address_register: u32,
     store_base: u32
 ) -> bool8
     requires end_index <= rows.length && row_index <= end_index
@@ -1058,9 +1089,9 @@ machine address_defined_in_range(
         false -> false,
         true -> {
             let row: SlpInstructionRow = rows[row_index];
-            match row.kind != INSN_STORE && (row.result_register == addr_register || row.result_register == store_base) {
+            match row.kind != INSN_STORE && (row.result_register == address_register || row.result_register == store_base) {
                 true -> true,
-                false -> address_defined_in_range(rows, row_index + 1u64, end_index, addr_register, store_base)
+                false -> address_defined_in_range(rows, row_index + 1u64, end_index, address_register, store_base)
             }
         }
     };
@@ -1199,13 +1230,13 @@ public machine find_slp_candidate(
                                         true -> store_index - MAX_WINDOW_LEN,
                                         false -> 0u64
                                     };
-                                    let window_len: u64 = store_index - lower;
-                                    clear_used_flags(used, window_len, 0u64);
+                                    let window_length: u64 = store_index - lower;
+                                    clear_used_flags(used, window_length, 0u64);
                                     trace_all_lanes(
                                         rows,
                                         store_index,
                                         lower,
-                                        window_len,
+                                        window_length,
                                         lane_count,
                                         width,
                                         first,
@@ -1235,7 +1266,7 @@ public machine find_slp_candidate(
         rows: @[SlpInstructionRow],
         store_index: u64,
         lower: u64,
-        window_len: u64,
+        window_length: u64,
         lane_count: u64,
         lane_width: u32,
         first_store: SlpInstructionRow,
@@ -1252,7 +1283,7 @@ public machine find_slp_candidate(
         pack_count: u64
     ) -> SlpCandidateResult
         requires lower <= store_index && store_index <= rows.length
-        requires window_len == store_index - lower && window_len <= used.length
+        requires window_length == store_index - lower && window_length <= used.length
         requires lane_count <= rows.length - store_index && lane_index <= lane_count
         requires lane_count <= 8u64 && lane_width <= 8u32
         requires node_count <= tree_pool.length && pack_count <= packs.length
@@ -1276,7 +1307,7 @@ public machine find_slp_candidate(
                     first_store.byte_offset,
                     lane_width,
                     store_row.operand1,
-                    window_len,
+                    window_length,
                     lane_index == 0u64,
                     used,
                     tree_pool,
@@ -1299,7 +1330,7 @@ public machine find_slp_candidate(
                                             rows,
                                             store_index,
                                             lower,
-                                            window_len,
+                                            window_length,
                                             lane_count,
                                             lane_width,
                                             first_store,
@@ -1334,7 +1365,7 @@ public machine find_slp_candidate(
                                             rows,
                                             store_index,
                                             lower,
-                                            window_len,
+                                            window_length,
                                             lane_count,
                                             lane_width,
                                             first_store,
@@ -1356,8 +1387,8 @@ public machine find_slp_candidate(
                 }
             },
             false -> {
-                let first_used: u64 = first_used_slot(@used[..], window_len, 0u64);
-                match first_used < window_len && all_used_from(@used[..], window_len, first_used) {
+                let first_used: u64 = first_used_slot(@used[..], window_length, 0u64);
+                match first_used < window_length && all_used_from(@used[..], window_length, first_used) {
                     false -> none,
                     true -> {
                         let start: u64 = lower + first_used;
@@ -1502,12 +1533,12 @@ public machine slp_implicit_unit_set_contains_slice(
                     match header.overflow_count > overflow_units.length {
                         true -> true,
                         false -> {
-                            let overflow_len: u64 = header.overflow_count;
-                            match !slp_u32_strictly_ascending(@overflow_units[..overflow_len], 0u64) {
+                            let overflow_length: u64 = header.overflow_count;
+                            match !slp_u32_strictly_ascending(@overflow_units[..overflow_length], 0u64) {
                                 true -> true,
                                 false -> {
-                                    let position: u64 = slp_sorted_u32_lower_bound(@overflow_units[..overflow_len], 0u64, overflow_len, register_unit);
-                                    position < overflow_len && overflow_units[position] == register_unit
+                                    let position: u64 = slp_sorted_u32_lower_bound(@overflow_units[..overflow_length], 0u64, overflow_length, register_unit);
+                                    position < overflow_length && overflow_units[position] == register_unit
                                 }
                             }
                         }
@@ -1540,20 +1571,20 @@ public machine slp_implicit_unit_set_insert_slice(
                     true
                 },
                 false -> {
-                    let overflow_len: u64 = header.overflow_count;
-                    match !slp_u32_strictly_ascending(@overflow_units[..overflow_len], 0u64) {
+                    let overflow_length: u64 = header.overflow_count;
+                    match !slp_u32_strictly_ascending(@overflow_units[..overflow_length], 0u64) {
                         true -> false,
                         false -> {
-                            let position: u64 = slp_sorted_u32_lower_bound(@overflow_units[..overflow_len], 0u64, overflow_len, register_unit);
-                            match position < overflow_len && overflow_units[position] == register_unit {
+                            let position: u64 = slp_sorted_u32_lower_bound(@overflow_units[..overflow_length], 0u64, overflow_length, register_unit);
+                            match position < overflow_length && overflow_units[position] == register_unit {
                                 true -> true,
                                 false -> {
-                                    match overflow_len < overflow_units.length && position <= overflow_len {
+                                    match overflow_length < overflow_units.length && position <= overflow_length {
                                         false -> false,
                                         true -> {
-                                            shift_overflow_right(overflow_units, position, overflow_len);
+                                            shift_overflow_right(overflow_units, position, overflow_length);
                                             overflow_units[position] = register_unit;
-                                            header.overflow_count = overflow_len + 1u64;
+                                            header.overflow_count = overflow_length + 1u64;
                                             true
                                         }
                                     }
@@ -1578,9 +1609,9 @@ public machine slp_implicit_unit_set_insert_slice(
         match cursor > insert_index {
             false -> {},
             true -> {
-                let prev_index: u64 = cursor - 1u64;
-                overflow_units[cursor] = overflow_units[prev_index];
-                shift_overflow_right(overflow_units, insert_index, prev_index)
+                let previous_index: u64 = cursor - 1u64;
+                overflow_units[cursor] = overflow_units[previous_index];
+                shift_overflow_right(overflow_units, insert_index, previous_index)
             }
         };
     }
@@ -1662,9 +1693,9 @@ public machine slp_collect_vreg_occurrences(
 
     machine bump_occ(
         buffer: @mutable [u32],
-        vreg_id: u32
+        virtual_register_id: u32
     ) {
-        let slot: u64 = vreg_id as u64;
+        let slot: u64 = virtual_register_id as u64;
         match slot < buffer.length {
             true -> {
                 buffer[slot] = slp_sat_inc_u32(buffer[slot]);

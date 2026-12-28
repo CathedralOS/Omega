@@ -1,4 +1,4 @@
-use slp_vectorize.omg as slp;
+use slp_vectorize.omg;
 
 public trait SlpVectorizeTests {
     machine run()
@@ -14,11 +14,11 @@ public machine run_slp_vectorize_test<const Test: SlpVectorizeTestFn>()
 }
 
 machine require_true(
-    cond: bool8
+    condition: bool8
 )
     crashes? Trap
 {
-    transition cond {
+    transition condition {
         true -> ok(),
         _ -> fail()
     }
@@ -37,12 +37,12 @@ machine make_load(
     id: u32,
     width: u32,
     byte_offset: u32,
-    base_reg: u32,
-    res_reg: u32
-) -> |slp|::SlpInstructionRow {
-    |slp|::SlpInstructionRow {
+    base_register: u32,
+    result_register: u32
+) -> |slp_vectorize|::SlpInstructionRow {
+    |slp_vectorize|::SlpInstructionRow {
         instruction_id: id,
-        kind: |slp|::INSN_LOAD,
+        kind: |slp_vectorize|::INSN_LOAD,
         access_width: width,
         byte_offset: byte_offset,
         place_id: 1u32,
@@ -50,9 +50,9 @@ machine make_load(
         is_write_place: false,
         is_read_place: true,
         operand_count: 2u8,
-        operand0: base_reg,
+        operand0: base_register,
         operand1: 0u32,
-        result_register: res_reg,
+        result_register: result_register,
         has_provenance_barrier: false,
         has_implicit_barrier: false,
         distinct_place_disjoint: false
@@ -62,11 +62,11 @@ machine make_load(
 machine make_binop(
     id: u32,
     kind: u8,
-    lhs: u32,
-    rhs: u32,
-    res_reg: u32
-) -> |slp|::SlpInstructionRow {
-    |slp|::SlpInstructionRow {
+    left_operand: u32,
+    right_operand: u32,
+    result_register: u32
+) -> |slp_vectorize|::SlpInstructionRow {
+    |slp_vectorize|::SlpInstructionRow {
         instruction_id: id,
         kind: kind,
         access_width: 0u32,
@@ -76,9 +76,9 @@ machine make_binop(
         is_write_place: false,
         is_read_place: false,
         operand_count: 3u8,
-        operand0: lhs,
-        operand1: rhs,
-        result_register: res_reg,
+        operand0: left_operand,
+        operand1: right_operand,
+        result_register: result_register,
         has_provenance_barrier: false,
         has_implicit_barrier: false,
         distinct_place_disjoint: false
@@ -89,12 +89,12 @@ machine make_store(
     id: u32,
     width: u32,
     byte_offset: u32,
-    base_reg: u32,
-    val_reg: u32
-) -> |slp|::SlpInstructionRow {
-    |slp|::SlpInstructionRow {
+    base_register: u32,
+    value_register: u32
+) -> |slp_vectorize|::SlpInstructionRow {
+    |slp_vectorize|::SlpInstructionRow {
         instruction_id: id,
-        kind: |slp|::INSN_STORE,
+        kind: |slp_vectorize|::INSN_STORE,
         access_width: width,
         byte_offset: byte_offset,
         place_id: 1u32,
@@ -102,8 +102,8 @@ machine make_store(
         is_write_place: true,
         is_read_place: false,
         operand_count: 2u8,
-        operand0: base_reg,
-        operand1: val_reg,
+        operand0: base_register,
+        operand1: value_register,
         result_register: 0u32,
         has_provenance_barrier: false,
         has_implicit_barrier: false,
@@ -115,27 +115,27 @@ public machine test_slp_op_classification_and_offset_rules()
     satisfies SlpVectorizeTests::run
     crashes? Trap
 {
-    require_true(|slp|::slp_op_is_commutative(|slp|::SLP_OP_ADD));
-    require_true(|slp|::slp_op_is_commutative(|slp|::SLP_OP_MUL));
-    require_true(|slp|::slp_op_is_commutative(|slp|::SLP_OP_XOR));
+    require_true(|slp_vectorize|::slp_op_is_commutative(|slp_vectorize|::SLP_OP_ADD));
+    require_true(|slp_vectorize|::slp_op_is_commutative(|slp_vectorize|::SLP_OP_MUL));
+    require_true(|slp_vectorize|::slp_op_is_commutative(|slp_vectorize|::SLP_OP_XOR));
     // IEEE float ops are NOT commutative (NaN payload order must be preserved).
-    require_true(!|slp|::slp_op_is_commutative(|slp|::SLP_OP_FLOAT_ADD));
-    require_true(!|slp|::slp_op_is_commutative(|slp|::SLP_OP_SUB));
+    require_true(!|slp_vectorize|::slp_op_is_commutative(|slp_vectorize|::SLP_OP_FLOAT_ADD));
+    require_true(!|slp_vectorize|::slp_op_is_commutative(|slp_vectorize|::SLP_OP_SUB));
 
-    require_true(|slp|::slp_packed_kind(|slp|::SLP_OP_ADD, 2u32) == |slp|::PACKED_ADD_I16X8);
-    require_true(|slp|::slp_packed_kind(|slp|::SLP_OP_ADD, 4u32) == |slp|::PACKED_ADD_U32X4);
-    require_true(|slp|::slp_packed_kind(|slp|::SLP_OP_ADD, 8u32) == |slp|::PACKED_ADD_U64X2);
-    require_true(|slp|::slp_packed_kind(|slp|::SLP_OP_MUL, 8u32) == |slp|::PACKED_NONE);
-    require_true(|slp|::slp_packed_kind(|slp|::SLP_OP_XOR, 4u32) == |slp|::PACKED_BIT_XOR_U64X2);
-    require_true(|slp|::slp_packed_kind(|slp|::SLP_OP_XOR, 3u32) == |slp|::PACKED_NONE);
-    require_true(|slp|::slp_packed_kind(|slp|::SLP_OP_FLOAT_MUL, 4u32) == |slp|::PACKED_MUL_F32X4);
+    require_true(|slp_vectorize|::slp_packed_kind(|slp_vectorize|::SLP_OP_ADD, 2u32) == |slp_vectorize|::PACKED_ADD_I16X8);
+    require_true(|slp_vectorize|::slp_packed_kind(|slp_vectorize|::SLP_OP_ADD, 4u32) == |slp_vectorize|::PACKED_ADD_U32X4);
+    require_true(|slp_vectorize|::slp_packed_kind(|slp_vectorize|::SLP_OP_ADD, 8u32) == |slp_vectorize|::PACKED_ADD_U64X2);
+    require_true(|slp_vectorize|::slp_packed_kind(|slp_vectorize|::SLP_OP_MUL, 8u32) == |slp_vectorize|::PACKED_NONE);
+    require_true(|slp_vectorize|::slp_packed_kind(|slp_vectorize|::SLP_OP_XOR, 4u32) == |slp_vectorize|::PACKED_BIT_XOR_U64X2);
+    require_true(|slp_vectorize|::slp_packed_kind(|slp_vectorize|::SLP_OP_XOR, 3u32) == |slp_vectorize|::PACKED_NONE);
+    require_true(|slp_vectorize|::slp_packed_kind(|slp_vectorize|::SLP_OP_FLOAT_MUL, 4u32) == |slp_vectorize|::PACKED_MUL_F32X4);
 
-    require_true(|slp|::slp_encodable_offset(0u32));
-    require_true(|slp|::slp_encodable_offset(255u32));
-    require_true(!|slp|::slp_encodable_offset(257u32));
-    require_true(|slp|::slp_encodable_offset(272u32));
-    require_true(|slp|::slp_encodable_offset(65520u32));
-    require_true(!|slp|::slp_encodable_offset(65536u32));
+    require_true(|slp_vectorize|::slp_encodable_offset(0u32));
+    require_true(|slp_vectorize|::slp_encodable_offset(255u32));
+    require_true(!|slp_vectorize|::slp_encodable_offset(257u32));
+    require_true(|slp_vectorize|::slp_encodable_offset(272u32));
+    require_true(|slp_vectorize|::slp_encodable_offset(65520u32));
+    require_true(!|slp_vectorize|::slp_encodable_offset(65536u32));
 }
 
 public machine test_slp_u64x2_commutative_pack_and_overlap_rejection()
@@ -144,25 +144,25 @@ public machine test_slp_u64x2_commutative_pack_and_overlap_rejection()
 {
     // 2-lane u64x2 add: dst[32..48] = src[0..16] + src[16..32], with lane 1 operands swapped (commutative!).
     // reg 0 = base; reg 1,2 = lane 0 loads; reg 3 = lane 0 sum; reg 4,5 = lane 1 loads; reg 6 = lane 1 sum.
-    let rows: [|slp|::SlpInstructionRow; 8] = [
+    let rows: [|slp_vectorize|::SlpInstructionRow; 8] = [
         make_load(0u32, 8u32, 0u32, 0u32, 1u32),
         make_load(1u32, 8u32, 16u32, 0u32, 2u32),
-        make_binop(2u32, |slp|::INSN_WRAP_ADD_I64, 1u32, 2u32, 3u32),
+        make_binop(2u32, |slp_vectorize|::INSN_WRAP_ADD_I64, 1u32, 2u32, 3u32),
         make_load(3u32, 8u32, 8u32, 0u32, 4u32),
         make_load(4u32, 8u32, 24u32, 0u32, 5u32),
-        make_binop(5u32, |slp|::INSN_WRAP_ADD_I64, 5u32, 4u32, 6u32),
+        make_binop(5u32, |slp_vectorize|::INSN_WRAP_ADD_I64, 5u32, 4u32, 6u32),
         make_store(6u32, 8u32, 32u32, 0u32, 3u32),
         make_store(7u32, 8u32, 40u32, 0u32, 6u32)
     ];
     let occurrences: [u32; 8] = [6u32, 2u32, 2u32, 2u32, 2u32, 2u32, 2u32, 0u32];
     mutable used: [bool8; 128];
-    mutable tree_pool: [|slp|::SlpTreeNode; 32];
-    mutable packs: [|slp|::SlpPackStep; 16];
-    mutable frames: [|slp|::TraceFrame; 16];
-    mutable worklist: [|slp|::MatchPair; 64];
-    mutable checkpoints: [|slp|::CommutativeCheckpoint; 32];
+    mutable tree_pool: [|slp_vectorize|::SlpTreeNode; 32];
+    mutable packs: [|slp_vectorize|::SlpPackStep; 16];
+    mutable frames: [|slp_vectorize|::TraceFrame; 16];
+    mutable worklist: [|slp_vectorize|::MatchPair; 64];
+    mutable checkpoints: [|slp_vectorize|::CommutativeCheckpoint; 32];
 
-    let outcome: |slp|::SlpCandidateResult = |slp|::find_slp_candidate(
+    let outcome: |slp_vectorize|::SlpCandidateResult = |slp_vectorize|::find_slp_candidate(
         @rows[..],
         6u64,
         @occurrences[..],
@@ -174,23 +174,23 @@ public machine test_slp_u64x2_commutative_pack_and_overlap_rejection()
         @mutable checkpoints[..]
     );
     require_true(outcome.matched && outcome.window_start == 0u64 && outcome.window_end == 8u64 && outcome.pack_count == 4u64);
-    require_true(packs[0u64].packed_kind == |slp|::PACKED_LOAD_128 && packs[0u64].byte_offset == 0u32);
-    require_true(packs[1u64].packed_kind == |slp|::PACKED_LOAD_128 && packs[1u64].byte_offset == 16u32);
-    require_true(packs[2u64].packed_kind == |slp|::PACKED_ADD_U64X2);
-    require_true(packs[3u64].packed_kind == |slp|::PACKED_STORE_128 && packs[3u64].byte_offset == 32u32);
+    require_true(packs[0u64].packed_kind == |slp_vectorize|::PACKED_LOAD_128 && packs[0u64].byte_offset == 0u32);
+    require_true(packs[1u64].packed_kind == |slp_vectorize|::PACKED_LOAD_128 && packs[1u64].byte_offset == 16u32);
+    require_true(packs[2u64].packed_kind == |slp_vectorize|::PACKED_ADD_U64X2);
+    require_true(packs[3u64].packed_kind == |slp_vectorize|::PACKED_STORE_128 && packs[3u64].byte_offset == 32u32);
 
     // Non-commutative SUB with swapped lane 1 operands MUST be rejected.
-    let sub_rows: [|slp|::SlpInstructionRow; 8] = [
+    let sub_rows: [|slp_vectorize|::SlpInstructionRow; 8] = [
         make_load(0u32, 8u32, 0u32, 0u32, 1u32),
         make_load(1u32, 8u32, 16u32, 0u32, 2u32),
-        make_binop(2u32, |slp|::INSN_WRAP_SUB_I64, 1u32, 2u32, 3u32),
+        make_binop(2u32, |slp_vectorize|::INSN_WRAP_SUB_I64, 1u32, 2u32, 3u32),
         make_load(3u32, 8u32, 8u32, 0u32, 4u32),
         make_load(4u32, 8u32, 24u32, 0u32, 5u32),
-        make_binop(5u32, |slp|::INSN_WRAP_SUB_I64, 5u32, 4u32, 6u32),
+        make_binop(5u32, |slp_vectorize|::INSN_WRAP_SUB_I64, 5u32, 4u32, 6u32),
         make_store(6u32, 8u32, 32u32, 0u32, 3u32),
         make_store(7u32, 8u32, 40u32, 0u32, 6u32)
     ];
-    let sub_res: |slp|::SlpCandidateResult = |slp|::find_slp_candidate(
+    let sub_result: |slp_vectorize|::SlpCandidateResult = |slp_vectorize|::find_slp_candidate(
         @sub_rows[..],
         6u64,
         @occurrences[..],
@@ -201,20 +201,20 @@ public machine test_slp_u64x2_commutative_pack_and_overlap_rejection()
         @mutable worklist[..],
         @mutable checkpoints[..]
     );
-    require_true(!sub_res.matched);
+    require_true(!sub_result.matched);
 
     // Overlapping load/store on shared base (store at offset 8 overlaps load [0..16]) MUST be rejected.
-    let overlap_rows: [|slp|::SlpInstructionRow; 8] = [
+    let overlap_rows: [|slp_vectorize|::SlpInstructionRow; 8] = [
         make_load(0u32, 8u32, 0u32, 0u32, 1u32),
         make_load(1u32, 8u32, 16u32, 0u32, 2u32),
-        make_binop(2u32, |slp|::INSN_WRAP_ADD_I64, 1u32, 2u32, 3u32),
+        make_binop(2u32, |slp_vectorize|::INSN_WRAP_ADD_I64, 1u32, 2u32, 3u32),
         make_load(3u32, 8u32, 8u32, 0u32, 4u32),
         make_load(4u32, 8u32, 24u32, 0u32, 5u32),
-        make_binop(5u32, |slp|::INSN_WRAP_ADD_I64, 4u32, 5u32, 6u32),
+        make_binop(5u32, |slp_vectorize|::INSN_WRAP_ADD_I64, 4u32, 5u32, 6u32),
         make_store(6u32, 8u32, 8u32, 0u32, 3u32),
         make_store(7u32, 8u32, 16u32, 0u32, 6u32)
     ];
-    let ov_res: |slp|::SlpCandidateResult = |slp|::find_slp_candidate(
+    let ov_result: |slp_vectorize|::SlpCandidateResult = |slp_vectorize|::find_slp_candidate(
         @overlap_rows[..],
         6u64,
         @occurrences[..],
@@ -225,60 +225,60 @@ public machine test_slp_u64x2_commutative_pack_and_overlap_rejection()
         @mutable worklist[..],
         @mutable checkpoints[..]
     );
-    require_true(!ov_res.matched);
+    require_true(!ov_result.matched);
 }
 
 public machine test_slp_implicit_unit_set_and_sorted_settlements()
     satisfies SlpVectorizeTests::run
     crashes? Trap
 {
-    mutable unit_set: |slp|::SlpImplicitUnitSetHeader = |slp|::slp_implicit_unit_set_header_empty();
+    mutable unit_set: |slp_vectorize|::SlpImplicitUnitSetHeader = |slp_vectorize|::slp_implicit_unit_set_header_empty();
     mutable overflow_units: [u32; 16];
-    require_true(|slp|::slp_implicit_unit_set_insert_slice(@mutable unit_set, @mutable overflow_units[..], 0u32));
-    require_true(|slp|::slp_implicit_unit_set_insert_slice(@mutable unit_set, @mutable overflow_units[..], 63u32));
-    require_true(|slp|::slp_implicit_unit_set_insert_slice(@mutable unit_set, @mutable overflow_units[..], 64u32));
-    require_true(|slp|::slp_implicit_unit_set_insert_slice(@mutable unit_set, @mutable overflow_units[..], 127u32));
-    require_true(|slp|::slp_implicit_unit_set_insert_slice(@mutable unit_set, @mutable overflow_units[..], 300u32));
-    require_true(|slp|::slp_implicit_unit_set_insert_slice(@mutable unit_set, @mutable overflow_units[..], 128u32));
-    require_true(|slp|::slp_implicit_unit_set_insert_slice(@mutable unit_set, @mutable overflow_units[..], 200u32));
+    require_true(|slp_vectorize|::slp_implicit_unit_set_insert_slice(@mutable unit_set, @mutable overflow_units[..], 0u32));
+    require_true(|slp_vectorize|::slp_implicit_unit_set_insert_slice(@mutable unit_set, @mutable overflow_units[..], 63u32));
+    require_true(|slp_vectorize|::slp_implicit_unit_set_insert_slice(@mutable unit_set, @mutable overflow_units[..], 64u32));
+    require_true(|slp_vectorize|::slp_implicit_unit_set_insert_slice(@mutable unit_set, @mutable overflow_units[..], 127u32));
+    require_true(|slp_vectorize|::slp_implicit_unit_set_insert_slice(@mutable unit_set, @mutable overflow_units[..], 300u32));
+    require_true(|slp_vectorize|::slp_implicit_unit_set_insert_slice(@mutable unit_set, @mutable overflow_units[..], 128u32));
+    require_true(|slp_vectorize|::slp_implicit_unit_set_insert_slice(@mutable unit_set, @mutable overflow_units[..], 200u32));
     // Duplicate overflow insert keeps count unchanged.
-    require_true(|slp|::slp_implicit_unit_set_insert_slice(@mutable unit_set, @mutable overflow_units[..], 200u32));
+    require_true(|slp_vectorize|::slp_implicit_unit_set_insert_slice(@mutable unit_set, @mutable overflow_units[..], 200u32));
     require_true(unit_set.overflow_count == 3u64);
     require_true(overflow_units[0u64] == 128u32);
     require_true(overflow_units[1u64] == 200u32);
     require_true(overflow_units[2u64] == 300u32);
 
-    require_true(|slp|::slp_implicit_unit_set_contains_slice(@unit_set, @overflow_units[..], 0u32));
-    require_true(|slp|::slp_implicit_unit_set_contains_slice(@unit_set, @overflow_units[..], 63u32));
-    require_true(|slp|::slp_implicit_unit_set_contains_slice(@unit_set, @overflow_units[..], 64u32));
-    require_true(|slp|::slp_implicit_unit_set_contains_slice(@unit_set, @overflow_units[..], 127u32));
-    require_true(|slp|::slp_implicit_unit_set_contains_slice(@unit_set, @overflow_units[..], 128u32));
-    require_true(|slp|::slp_implicit_unit_set_contains_slice(@unit_set, @overflow_units[..], 200u32));
-    require_true(|slp|::slp_implicit_unit_set_contains_slice(@unit_set, @overflow_units[..], 300u32));
-    require_true(!|slp|::slp_implicit_unit_set_contains_slice(@unit_set, @overflow_units[..], 1u32));
-    require_true(!|slp|::slp_implicit_unit_set_contains_slice(@unit_set, @overflow_units[..], 65u32));
-    require_true(!|slp|::slp_implicit_unit_set_contains_slice(@unit_set, @overflow_units[..], 250u32));
+    require_true(|slp_vectorize|::slp_implicit_unit_set_contains_slice(@unit_set, @overflow_units[..], 0u32));
+    require_true(|slp_vectorize|::slp_implicit_unit_set_contains_slice(@unit_set, @overflow_units[..], 63u32));
+    require_true(|slp_vectorize|::slp_implicit_unit_set_contains_slice(@unit_set, @overflow_units[..], 64u32));
+    require_true(|slp_vectorize|::slp_implicit_unit_set_contains_slice(@unit_set, @overflow_units[..], 127u32));
+    require_true(|slp_vectorize|::slp_implicit_unit_set_contains_slice(@unit_set, @overflow_units[..], 128u32));
+    require_true(|slp_vectorize|::slp_implicit_unit_set_contains_slice(@unit_set, @overflow_units[..], 200u32));
+    require_true(|slp_vectorize|::slp_implicit_unit_set_contains_slice(@unit_set, @overflow_units[..], 300u32));
+    require_true(!|slp_vectorize|::slp_implicit_unit_set_contains_slice(@unit_set, @overflow_units[..], 1u32));
+    require_true(!|slp_vectorize|::slp_implicit_unit_set_contains_slice(@unit_set, @overflow_units[..], 65u32));
+    require_true(!|slp_vectorize|::slp_implicit_unit_set_contains_slice(@unit_set, @overflow_units[..], 250u32));
 
     // Corrupt unsorted overflow table fails closed (contains -> true, insert -> false without mutating).
     overflow_units[0u64] = 300u32;
     overflow_units[2u64] = 128u32;
-    require_true(|slp|::slp_implicit_unit_set_contains_slice(@unit_set, @overflow_units[..], 250u32));
-    require_true(!|slp|::slp_implicit_unit_set_insert_slice(@mutable unit_set, @mutable overflow_units[..], 250u32));
+    require_true(|slp_vectorize|::slp_implicit_unit_set_contains_slice(@unit_set, @overflow_units[..], 250u32));
+    require_true(!|slp_vectorize|::slp_implicit_unit_set_insert_slice(@mutable unit_set, @mutable overflow_units[..], 250u32));
     require_true(unit_set.overflow_count == 3u64);
     unit_set.overflow_count = 99u64;
-    require_true(|slp|::slp_implicit_unit_set_contains_slice(@unit_set, @overflow_units[..], 250u32));
+    require_true(|slp_vectorize|::slp_implicit_unit_set_contains_slice(@unit_set, @overflow_units[..], 250u32));
 
     let settlement_blocks: [u32; 4] = [2u32, 7u32, 11u32, 29u32];
     let unsorted_settlements: [u32; 3] = [11u32, 2u32, 7u32];
-    require_true(|slp|::slp_block_has_boundary_settlement_sorted(@settlement_blocks[..], 2u32));
-    require_true(|slp|::slp_block_has_boundary_settlement_sorted(@settlement_blocks[..], 11u32));
-    require_true(|slp|::slp_block_has_boundary_settlement_sorted(@settlement_blocks[..], 29u32));
-    require_true(!|slp|::slp_block_has_boundary_settlement_sorted(@settlement_blocks[..], 1u32));
-    require_true(!|slp|::slp_block_has_boundary_settlement_sorted(@settlement_blocks[..], 10u32));
-    require_true(!|slp|::slp_block_has_boundary_settlement_sorted(@settlement_blocks[..], 30u32));
-    require_true(!|slp|::slp_block_has_boundary_settlement_sorted(@settlement_blocks[0u64..0u64], 2u32));
+    require_true(|slp_vectorize|::slp_block_has_boundary_settlement_sorted(@settlement_blocks[..], 2u32));
+    require_true(|slp_vectorize|::slp_block_has_boundary_settlement_sorted(@settlement_blocks[..], 11u32));
+    require_true(|slp_vectorize|::slp_block_has_boundary_settlement_sorted(@settlement_blocks[..], 29u32));
+    require_true(!|slp_vectorize|::slp_block_has_boundary_settlement_sorted(@settlement_blocks[..], 1u32));
+    require_true(!|slp_vectorize|::slp_block_has_boundary_settlement_sorted(@settlement_blocks[..], 10u32));
+    require_true(!|slp_vectorize|::slp_block_has_boundary_settlement_sorted(@settlement_blocks[..], 30u32));
+    require_true(!|slp_vectorize|::slp_block_has_boundary_settlement_sorted(@settlement_blocks[0u64..0u64], 2u32));
     // Unsorted settlement_blocks conservatively returns true.
-    require_true(|slp|::slp_block_has_boundary_settlement_sorted(@unsorted_settlements[..], 99u32));
+    require_true(|slp_vectorize|::slp_block_has_boundary_settlement_sorted(@unsorted_settlements[..], 99u32));
 }
 
 // Mirrors Rust #19125 (`slp_vectorize.rs::vectorize`):
@@ -294,43 +294,43 @@ public machine test_slp_occurrences_count_entry_defs_and_spill_addresses()
     // v3: ordinary instruction result (2 operand occurrences), ALSO referenced by v4 SpillAddress -> 3.
     // v4: SpillAddress referencing v3 -> 1 occurrence on v4 and +1 on v3.
     // v5: edge argument/parameter (1 edge occurrence each).
-    let vregs: [|slp|::SlpVregMeta; 6] = [
-        |slp|::SlpVregMeta {
+    let virtual_registers: [|slp_vectorize|::SlpVregMeta; 6] = [
+        |slp_vectorize|::SlpVregMeta {
             vreg_id: 0u32,
             is_entry_defined: false,
             has_entry_fixed_view: false,
             is_spill_address: false,
             spill_target_vreg: 0u32
         },
-        |slp|::SlpVregMeta {
+        |slp_vectorize|::SlpVregMeta {
             vreg_id: 1u32,
             is_entry_defined: true,
             has_entry_fixed_view: false,
             is_spill_address: false,
             spill_target_vreg: 0u32
         },
-        |slp|::SlpVregMeta {
+        |slp_vectorize|::SlpVregMeta {
             vreg_id: 2u32,
             is_entry_defined: false,
             has_entry_fixed_view: true,
             is_spill_address: false,
             spill_target_vreg: 0u32
         },
-        |slp|::SlpVregMeta {
+        |slp_vectorize|::SlpVregMeta {
             vreg_id: 3u32,
             is_entry_defined: false,
             has_entry_fixed_view: false,
             is_spill_address: false,
             spill_target_vreg: 0u32
         },
-        |slp|::SlpVregMeta {
+        |slp_vectorize|::SlpVregMeta {
             vreg_id: 4u32,
             is_entry_defined: false,
             has_entry_fixed_view: false,
             is_spill_address: true,
             spill_target_vreg: 3u32
         },
-        |slp|::SlpVregMeta {
+        |slp_vectorize|::SlpVregMeta {
             vreg_id: 99u32,
             is_entry_defined: true,
             has_entry_fixed_view: false,
@@ -338,10 +338,10 @@ public machine test_slp_occurrences_count_entry_defs_and_spill_addresses()
             spill_target_vreg: 100u32
         }
     ];
-    let operand_vregs: [u32; 9] = [0u32, 0u32, 1u32, 1u32, 2u32, 2u32, 3u32, 3u32, 99u32];
-    let edge_bindings: [|slp|::SlpEdgeBinding; 1] = [|slp|::SlpEdgeBinding { argument_vreg: 5u32, parameter_vreg: 6u32 }];
+    let operand_virtual_registers: [u32; 9] = [0u32, 0u32, 1u32, 1u32, 2u32, 2u32, 3u32, 3u32, 99u32];
+    let edge_bindings: [|slp_vectorize|::SlpEdgeBinding; 1] = [|slp_vectorize|::SlpEdgeBinding { argument_vreg: 5u32, parameter_vreg: 6u32 }];
     mutable occ: [u32; 7] = [9u32, 9u32, 9u32, 9u32, 9u32, 9u32, 9u32];
-    |slp|::slp_collect_vreg_occurrences(@vregs[..], @operand_vregs[..], @edge_bindings[..], @mutable occ[..]);
+    |slp_vectorize|::slp_collect_vreg_occurrences(@virtual_registers[..], @operand_virtual_registers[..], @edge_bindings[..], @mutable occ[..]);
 
     require_true(occ[0u64] == 2u32);
     require_true(occ[1u64] == 3u32);
@@ -358,10 +358,10 @@ public machine test_slp_match_and_trace_with_scratch()
 {
     // Caller-owned worklist (80 > old 64 cap) and checkpoints (40 > old 32 cap)
     // matching commutative binary SLP trees with displacement 8.
-    let pool: [|slp|::SlpTreeNode; 6] = [
-        |slp|::SlpTreeNode {
-            node_kind: |slp|::TREE_NODE_LOAD,
-            op: |slp|::SLP_OP_NONE,
+    let pool: [|slp_vectorize|::SlpTreeNode; 6] = [
+        |slp_vectorize|::SlpTreeNode {
+            node_kind: |slp_vectorize|::TREE_NODE_LOAD,
+            op: |slp_vectorize|::SLP_OP_NONE,
             base_register: 1u32,
             byte_offset: 0u32,
             place_id: 1u32,
@@ -369,9 +369,9 @@ public machine test_slp_match_and_trace_with_scratch()
             left_node: 0u64,
             right_node: 0u64
         },
-        |slp|::SlpTreeNode {
-            node_kind: |slp|::TREE_NODE_LOAD,
-            op: |slp|::SLP_OP_NONE,
+        |slp_vectorize|::SlpTreeNode {
+            node_kind: |slp_vectorize|::TREE_NODE_LOAD,
+            op: |slp_vectorize|::SLP_OP_NONE,
             base_register: 2u32,
             byte_offset: 0u32,
             place_id: 2u32,
@@ -379,9 +379,9 @@ public machine test_slp_match_and_trace_with_scratch()
             left_node: 0u64,
             right_node: 0u64
         },
-        |slp|::SlpTreeNode {
-            node_kind: |slp|::TREE_NODE_BINARY,
-            op: |slp|::SLP_OP_ADD,
+        |slp_vectorize|::SlpTreeNode {
+            node_kind: |slp_vectorize|::TREE_NODE_BINARY,
+            op: |slp_vectorize|::SLP_OP_ADD,
             base_register: 0u32,
             byte_offset: 0u32,
             place_id: 0u32,
@@ -389,9 +389,9 @@ public machine test_slp_match_and_trace_with_scratch()
             left_node: 0u64,
             right_node: 1u64
         },
-        |slp|::SlpTreeNode {
-            node_kind: |slp|::TREE_NODE_LOAD,
-            op: |slp|::SLP_OP_NONE,
+        |slp_vectorize|::SlpTreeNode {
+            node_kind: |slp_vectorize|::TREE_NODE_LOAD,
+            op: |slp_vectorize|::SLP_OP_NONE,
             base_register: 2u32,
             byte_offset: 8u32,
             place_id: 2u32,
@@ -399,9 +399,9 @@ public machine test_slp_match_and_trace_with_scratch()
             left_node: 0u64,
             right_node: 0u64
         },
-        |slp|::SlpTreeNode {
-            node_kind: |slp|::TREE_NODE_LOAD,
-            op: |slp|::SLP_OP_NONE,
+        |slp_vectorize|::SlpTreeNode {
+            node_kind: |slp_vectorize|::TREE_NODE_LOAD,
+            op: |slp_vectorize|::SLP_OP_NONE,
             base_register: 1u32,
             byte_offset: 8u32,
             place_id: 1u32,
@@ -409,9 +409,9 @@ public machine test_slp_match_and_trace_with_scratch()
             left_node: 0u64,
             right_node: 0u64
         },
-        |slp|::SlpTreeNode {
-            node_kind: |slp|::TREE_NODE_BINARY,
-            op: |slp|::SLP_OP_ADD,
+        |slp_vectorize|::SlpTreeNode {
+            node_kind: |slp_vectorize|::TREE_NODE_BINARY,
+            op: |slp_vectorize|::SLP_OP_ADD,
             base_register: 0u32,
             byte_offset: 0u32,
             place_id: 0u32,
@@ -420,22 +420,22 @@ public machine test_slp_match_and_trace_with_scratch()
             right_node: 4u64
         }
     ];
-    mutable worklist: [|slp|::MatchPair; 80];
-    mutable checkpoints: [|slp|::CommutativeCheckpoint; 40];
-    require_true(|slp|::slp_trees_match_lane_with_scratch(@pool[..], 2u64, 5u64, 8u32, 256u64, @mutable worklist[..], @mutable checkpoints[..]));
+    mutable worklist: [|slp_vectorize|::MatchPair; 80];
+    mutable checkpoints: [|slp_vectorize|::CommutativeCheckpoint; 40];
+    require_true(|slp_vectorize|::slp_trees_match_lane_with_scratch(@pool[..], 2u64, 5u64, 8u32, 256u64, @mutable worklist[..], @mutable checkpoints[..]));
     // Negative twin: wrong displacement fails closed.
-    require_true(!|slp|::slp_trees_match_lane_with_scratch(@pool[..], 2u64, 5u64, 16u32, 256u64, @mutable worklist[..], @mutable checkpoints[..]));
+    require_true(!|slp_vectorize|::slp_trees_match_lane_with_scratch(@pool[..], 2u64, 5u64, 16u32, 256u64, @mutable worklist[..], @mutable checkpoints[..]));
 
     // Caller-owned trace frames (24 > old 16 cap) tracing a load leaf.
-    let rows: [|slp|::SlpInstructionRow; 1] = [make_load(1u32, 8u32, 0u32, 1u32, 10u32)];
+    let rows: [|slp_vectorize|::SlpInstructionRow; 1] = [make_load(1u32, 8u32, 0u32, 1u32, 10u32)];
     let occs: [u32; 11] = [
         0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 2u32
     ];
     mutable used: [bool8; 1] = [false];
-    mutable tree_pool: [|slp|::SlpTreeNode; 4];
-    mutable packs: [|slp|::SlpPackStep; 4];
-    mutable frames: [|slp|::TraceFrame; 24];
-    let traced: |slp|::SlpTraceResult = |slp|::trace_lane_tree_with_scratch(
+    mutable tree_pool: [|slp_vectorize|::SlpTreeNode; 4];
+    mutable packs: [|slp_vectorize|::SlpPackStep; 4];
+    mutable frames: [|slp_vectorize|::TraceFrame; 24];
+    let traced: |slp_vectorize|::SlpTraceResult = |slp_vectorize|::trace_lane_tree_with_scratch(
         @rows[..],
         @occs[..],
         1u32,
@@ -456,7 +456,7 @@ public machine test_slp_match_and_trace_with_scratch()
     require_true(traced.ok && traced.next_node_count == 1u64);
     // Negative twin: overlapping store offset (0 vs load offset 0) fails closed.
     used[0u64] = false;
-    let traced_overlap: |slp|::SlpTraceResult = |slp|::trace_lane_tree_with_scratch(
+    let traced_overlap: |slp_vectorize|::SlpTraceResult = |slp_vectorize|::trace_lane_tree_with_scratch(
         @rows[..],
         @occs[..],
         1u32,
@@ -478,7 +478,7 @@ public machine test_slp_match_and_trace_with_scratch()
 }
 
 machine insert_reverse_overflow_units(
-    header: @mutable |slp|::SlpImplicitUnitSetHeader,
+    header: @mutable |slp_vectorize|::SlpImplicitUnitSetHeader,
     overflow_units: @mutable [u32],
     index: u64,
     count: u64
@@ -492,14 +492,14 @@ machine insert_reverse_overflow_units(
         false -> {},
         true -> {
             let unit_id: u32 = (200u64 + (count - 1u64 - index) * 3u64) as u32;
-            require_true(|slp|::slp_implicit_unit_set_insert_slice(header, overflow_units, unit_id));
+            require_true(|slp_vectorize|::slp_implicit_unit_set_insert_slice(header, overflow_units, unit_id));
             insert_reverse_overflow_units(header, overflow_units, index + 1u64, count)
         }
     };
 }
 
 machine verify_overflow_units(
-    header: @|slp|::SlpImplicitUnitSetHeader,
+    header: @|slp_vectorize|::SlpImplicitUnitSetHeader,
     overflow_units: @[u32],
     index: u64,
     count: u64
@@ -513,8 +513,8 @@ machine verify_overflow_units(
         true -> {
             let expected: u32 = (200u64 + index * 3u64) as u32;
             require_true(overflow_units[index] == expected);
-            require_true(|slp|::slp_implicit_unit_set_contains_slice(header, overflow_units, expected));
-            require_true(!|slp|::slp_implicit_unit_set_contains_slice(header, overflow_units, expected + 1u32));
+            require_true(|slp_vectorize|::slp_implicit_unit_set_contains_slice(header, overflow_units, expected));
+            require_true(!|slp_vectorize|::slp_implicit_unit_set_contains_slice(header, overflow_units, expected + 1u32));
             verify_overflow_units(header, overflow_units, index + 1u64, count)
         }
     };
@@ -524,37 +524,37 @@ public machine test_slp_implicit_unit_set_slices_beyond_legacy_cap()
     satisfies SlpVectorizeTests::run
     crashes? Trap
 {
-    mutable header: |slp|::SlpImplicitUnitSetHeader = |slp|::slp_implicit_unit_set_header_empty();
+    mutable header: |slp_vectorize|::SlpImplicitUnitSetHeader = |slp_vectorize|::slp_implicit_unit_set_header_empty();
     mutable overflow_units: [u32; 40];
 
     // Inline units (< 128) stay O(1) in low_units_0 / low_units_1.
-    require_true(|slp|::slp_implicit_unit_set_insert_slice(@mutable header, @mutable overflow_units[..], 0u32));
-    require_true(|slp|::slp_implicit_unit_set_insert_slice(@mutable header, @mutable overflow_units[..], 63u32));
-    require_true(|slp|::slp_implicit_unit_set_insert_slice(@mutable header, @mutable overflow_units[..], 64u32));
-    require_true(|slp|::slp_implicit_unit_set_insert_slice(@mutable header, @mutable overflow_units[..], 127u32));
+    require_true(|slp_vectorize|::slp_implicit_unit_set_insert_slice(@mutable header, @mutable overflow_units[..], 0u32));
+    require_true(|slp_vectorize|::slp_implicit_unit_set_insert_slice(@mutable header, @mutable overflow_units[..], 63u32));
+    require_true(|slp_vectorize|::slp_implicit_unit_set_insert_slice(@mutable header, @mutable overflow_units[..], 64u32));
+    require_true(|slp_vectorize|::slp_implicit_unit_set_insert_slice(@mutable header, @mutable overflow_units[..], 127u32));
     require_true(header.overflow_count == 0u64);
 
     // Reverse-insert 40 overflow units (> MAX_IMPLICIT_UNIT_OVERFLOW = 16) to exercise sorted insertion and shifting.
     insert_reverse_overflow_units(@mutable header, @mutable overflow_units[..], 0u64, 40u64);
     require_true(header.overflow_count == 40u64);
     // Duplicate overflow insert succeeds without changing overflow_count even at full capacity.
-    require_true(|slp|::slp_implicit_unit_set_insert_slice(@mutable header, @mutable overflow_units[..], 200u32));
+    require_true(|slp_vectorize|::slp_implicit_unit_set_insert_slice(@mutable header, @mutable overflow_units[..], 200u32));
     require_true(header.overflow_count == 40u64);
     verify_overflow_units(@header, @overflow_units[..], 0u64, 40u64);
-    require_true(|slp|::slp_implicit_unit_set_contains_slice(@header, @overflow_units[..], 0u32));
-    require_true(|slp|::slp_implicit_unit_set_contains_slice(@header, @overflow_units[..], 127u32));
-    require_true(!|slp|::slp_implicit_unit_set_contains_slice(@header, @overflow_units[..], 5u32));
+    require_true(|slp_vectorize|::slp_implicit_unit_set_contains_slice(@header, @overflow_units[..], 0u32));
+    require_true(|slp_vectorize|::slp_implicit_unit_set_contains_slice(@header, @overflow_units[..], 127u32));
+    require_true(!|slp_vectorize|::slp_implicit_unit_set_contains_slice(@header, @overflow_units[..], 5u32));
 
     // Negative twin 1: inserting a 41st distinct overflow unit into a full 40-slot slice fails closed.
-    require_true(!|slp|::slp_implicit_unit_set_insert_slice(@mutable header, @mutable overflow_units[..], 9999u32));
+    require_true(!|slp_vectorize|::slp_implicit_unit_set_insert_slice(@mutable header, @mutable overflow_units[..], 9999u32));
     require_true(header.overflow_count == 40u64);
 
     // Negative twin 2: corrupt unsorted overflow slice fails closed (contains -> true, insert -> false).
     overflow_units[0u64] = 999u32;
-    require_true(|slp|::slp_implicit_unit_set_contains_slice(@header, @overflow_units[..], 500u32));
-    require_true(!|slp|::slp_implicit_unit_set_insert_slice(@mutable header, @mutable overflow_units[..], 500u32));
+    require_true(|slp_vectorize|::slp_implicit_unit_set_contains_slice(@header, @overflow_units[..], 500u32));
+    require_true(!|slp_vectorize|::slp_implicit_unit_set_insert_slice(@mutable header, @mutable overflow_units[..], 500u32));
 
     // Negative twin 3: oversized header.overflow_count fails closed (contains -> true).
     header.overflow_count = 41u64;
-    require_true(|slp|::slp_implicit_unit_set_contains_slice(@header, @overflow_units[..], 500u32));
+    require_true(|slp_vectorize|::slp_implicit_unit_set_contains_slice(@header, @overflow_units[..], 500u32));
 }

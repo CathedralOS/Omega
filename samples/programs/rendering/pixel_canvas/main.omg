@@ -175,7 +175,8 @@ machine main(
 )
     terminates?
     blocks?
-    reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+    reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput
+{
     |console|::Console::write_line("pixel_canvas: writing r/g channels of 4 pixel structs, then summing them");
     set_r(main, 0 as + |numeric_policy|::Saturating, 10 as + |numeric_policy|::Saturating);
     set_g(main, 0 as + |numeric_policy|::Saturating, 5 as + |numeric_policy|::Saturating);
@@ -187,11 +188,11 @@ machine main(
     set_g(main, 3 as + |numeric_policy|::Saturating, 0 as + |numeric_policy|::Saturating);
 
     // Sum: (10+5) + (20+10) + (15+5) + (5+0) = 15+30+20+5 = 70.
-    let first_param: i32 in |numeric_policy|::Saturating = main.canvas.pixels[0].r + main.canvas.pixels[0].g;
-    let second_param: i32 in |numeric_policy|::Saturating = main.canvas.pixels[1].r + main.canvas.pixels[1].g;
-    let p2: i32 in |numeric_policy|::Saturating = main.canvas.pixels[2].r + main.canvas.pixels[2].g;
-    let p3: i32 in |numeric_policy|::Saturating = main.canvas.pixels[3].r + main.canvas.pixels[3].g;
-    let total: i32 in |numeric_policy|::Saturating = first_param + second_param + p2 + p3;
+    let first_pixel_sum: i32 in |numeric_policy|::Saturating = main.canvas.pixels[0].r + main.canvas.pixels[0].g;
+    let second_pixel_sum: i32 in |numeric_policy|::Saturating = main.canvas.pixels[1].r + main.canvas.pixels[1].g;
+    let third_pixel_sum: i32 in |numeric_policy|::Saturating = main.canvas.pixels[2].r + main.canvas.pixels[2].g;
+    let fourth_pixel_sum: i32 in |numeric_policy|::Saturating = main.canvas.pixels[3].r + main.canvas.pixels[3].g;
+    let total: i32 in |numeric_policy|::Saturating = first_pixel_sum + second_pixel_sum + third_pixel_sum + fourth_pixel_sum;
 
     transition total == 70 {
         true -> blocks? good(main),
@@ -202,7 +203,8 @@ machine main(
         main: @mutable Main
     )
         terminates?
-        blocks? {
+        blocks?
+    {
         |console|::Console::write_line("PASS: channel sum is 70 (exit 70)");
         |console|::Console::write_line("[press Enter to close]");
         _ = blocks? |console|::Console::read_line(@mutable main.pause[..]);
@@ -214,7 +216,8 @@ machine main(
         total: i32 in |numeric_policy|::Saturating
     )
         terminates?
-        blocks? {
+        blocks?
+    {
         // Exit with a code that encodes the wrong total for debugging.
         |console|::Console::write_line("FAIL: wrong channel sum (exit 71)");
         |console|::Console::write_line("[press Enter to close]");
@@ -227,7 +230,8 @@ machine main(
 machine entry_start()
     terminates?
     blocks?
-    reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+    reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput
+{
     mutable entry_storage: Main;
     blocks? main(@mutable entry_storage);
 }

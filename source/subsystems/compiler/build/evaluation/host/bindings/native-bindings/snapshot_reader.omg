@@ -179,23 +179,23 @@ machine extract_contiguous_loop(
     cells: @[SnapshotCell],
     cell_count: u64,
     prefix_key: u64,
-    start_pos: u64,
+    start_position: u64,
     width: u64,
     out_bytes: @mutable [u8],
     byte_index: u64
 ) -> u8
     requires cell_count <= cells.length
-    requires start_pos < cell_count
+    requires start_position < cell_count
     requires width <= out_bytes.length
     requires byte_index <= width
     terminates by width - byte_index
 {
     let outcome: u8 = match byte_index < width {
         true -> {
-            let remaining: u64 = cell_count - start_pos;
+            let remaining: u64 = cell_count - start_position;
             let position: u64 = match byte_index < remaining {
                 true -> {
-                    let candidate_pos: u64 = start_pos + byte_index;
+                    let candidate_pos: u64 = start_position + byte_index;
                     let count: SnapshotCell = cells[candidate_pos];
                     match count.prefix_key == prefix_key && count.element_index == byte_index {
                         true -> candidate_pos,
@@ -212,7 +212,7 @@ machine extract_contiguous_loop(
                             match cell.scalar_value <= 255u64 {
                                 true -> {
                                     out_bytes[byte_index] = cell.scalar_value as u8;
-                                    extract_contiguous_loop(cells, cell_count, prefix_key, start_pos, width, out_bytes, byte_index + 1u64)
+                                    extract_contiguous_loop(cells, cell_count, prefix_key, start_position, width, out_bytes, byte_index + 1u64)
                                 },
                                 false -> SNAP_ERR_INVALID_BYTE
                             },
@@ -231,21 +231,21 @@ machine validate_contiguous_loop(
     cells: @[SnapshotCell],
     cell_count: u64,
     prefix_key: u64,
-    start_pos: u64,
+    start_position: u64,
     width: u64,
     byte_index: u64
 ) -> u8
     requires cell_count <= cells.length
-    requires start_pos < cell_count
+    requires start_position < cell_count
     requires byte_index <= width
     terminates by width - byte_index
 {
     let outcome: u8 = match byte_index < width {
         true -> {
-            let remaining: u64 = cell_count - start_pos;
+            let remaining: u64 = cell_count - start_position;
             let position: u64 = match byte_index < remaining {
                 true -> {
-                    let candidate_pos: u64 = start_pos + byte_index;
+                    let candidate_pos: u64 = start_position + byte_index;
                     let count: SnapshotCell = cells[candidate_pos];
                     match count.prefix_key == prefix_key && count.element_index == byte_index {
                         true -> candidate_pos,
@@ -258,7 +258,7 @@ machine validate_contiguous_loop(
                 true -> {
                     let cell: SnapshotCell = cells[position];
                     match cell.is_scalar_u8 && cell.scalar_value <= 255u64 {
-                        true -> validate_contiguous_loop(cells, cell_count, prefix_key, start_pos, width, byte_index + 1u64),
+                        true -> validate_contiguous_loop(cells, cell_count, prefix_key, start_position, width, byte_index + 1u64),
                         false -> SNAP_ERR_INVALID_BYTE
                     }
                 },
@@ -321,10 +321,10 @@ public machine compute_widths_budget(
     w1: u64,
     w2: u64
 ) -> BudgetResult {
-    let s1: BudgetResult = checked_add_u64(w0, w1);
-    transition s1.status == SNAP_OK {
-        true -> checked_add_u64(s1.total_bytes, w2),
-        false -> s1
+    let budget_result: BudgetResult = checked_add_u64(w0, w1);
+    transition budget_result.status == SNAP_OK {
+        true -> checked_add_u64(budget_result.total_bytes, w2),
+        false -> budget_result
     }
 }
 

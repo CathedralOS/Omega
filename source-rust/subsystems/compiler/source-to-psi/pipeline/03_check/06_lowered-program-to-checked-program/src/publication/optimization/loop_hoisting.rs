@@ -365,9 +365,9 @@ impl FlatIncomingArgs {
                 if machine.blocks[target_slot].parameters.is_empty() {
                     continue;
                 }
-                for args in block.terminator.scalar_arguments_to(target) {
+                for arguments in block.terminator.scalar_arguments_to(target) {
                     let arg_start = arg_values.len();
-                    arg_values.extend_from_slice(args);
+                    arg_values.extend_from_slice(arguments);
                     arrival_counts[target_slot] += 1;
                     raw_arrivals.push((target_slot, arg_start, arg_values.len()));
                 }
@@ -408,44 +408,44 @@ impl FlatIncomingArgs {
 }
 
 pub(super) fn solve_loop_param_sources_worklist(
-    param_states: &mut [ParamSource],
+    parameter_states: &mut [ParamSource],
     dep_edges: &mut Vec<(usize, usize)>,
 ) {
-    let param_count = param_states.len();
-    if param_count == 0 || dep_edges.is_empty() {
+    let parameter_count = parameter_states.len();
+    if parameter_count == 0 || dep_edges.is_empty() {
         return;
     }
     dep_edges.sort_unstable();
     dep_edges.dedup();
-    let mut offsets = vec![0usize; param_count + 1];
+    let mut offsets = vec![0usize; parameter_count + 1];
     for &(source_param, _) in dep_edges.iter() {
         offsets[source_param + 1] += 1;
     }
-    for param_index in 0..param_count {
-        offsets[param_index + 1] += offsets[param_index];
+    for parameter_index in 0..parameter_count {
+        offsets[parameter_index + 1] += offsets[parameter_index];
     }
     let targets: Vec<usize> = dep_edges
         .iter()
         .map(|&(_, target_param)| target_param)
         .collect();
 
-    let mut in_worklist = vec![false; param_count];
-    let mut worklist = Vec::with_capacity(param_count);
-    for (param_index, &state) in param_states.iter().enumerate() {
+    let mut in_worklist = vec![false; parameter_count];
+    let mut worklist = Vec::with_capacity(parameter_count);
+    for (parameter_index, &state) in parameter_states.iter().enumerate() {
         if state != ParamSource::Unseen {
-            in_worklist[param_index] = true;
-            worklist.push(param_index);
+            in_worklist[parameter_index] = true;
+            worklist.push(parameter_index);
         }
     }
     while let Some(source_param) = worklist.pop() {
         in_worklist[source_param] = false;
-        let source_state = param_states[source_param];
+        let source_state = parameter_states[source_param];
         let start = offsets[source_param];
         let end = offsets[source_param + 1];
         for &target_param in &targets[start..end] {
-            let next = param_states[target_param].join(source_state);
-            if next != param_states[target_param] {
-                param_states[target_param] = next;
+            let next = parameter_states[target_param].join(source_state);
+            if next != parameter_states[target_param] {
+                parameter_states[target_param] = next;
                 if !in_worklist[target_param] {
                     in_worklist[target_param] = true;
                     worklist.push(target_param);
@@ -462,48 +462,50 @@ pub(super) fn loop_invariant_block_parameters(
     tables: &MachineTables,
     graph: &crate::Graph,
     natural_loop: &NaturalLoop,
-    incoming_args: &FlatIncomingArgs,
+    incoming_arguments: &FlatIncomingArgs,
     outside_invariant: &IdSet<ValueId>,
     value_types: &IdTable<ValueId, Option<QualifiedScalarType>>,
 ) -> (IdTable<ValueId, Option<ValueId>>, bool) {
-    let mut param_slot_by_id: IdTable<ValueId, Option<usize>> =
+    let mut parameter_slot_by_id: IdTable<ValueId, Option<usize>> =
         runtime_value_table(machine, tables, None);
-    let mut param_entries: Vec<(BlockId, usize, ValueId, QualifiedScalarType)> = Vec::new();
+    let mut parameter_entries: Vec<(BlockId, usize, ValueId, QualifiedScalarType)> = Vec::new();
     for block in &machine.blocks {
         if !natural_loop.blocks.contains(block.id) || block.parameters.is_empty() {
             continue;
         }
         for (position, formal) in block.parameters.iter().enumerate() {
-            let param_index = param_entries.len();
-            if let Some(slot) = param_slot_by_id.get_mut(formal.id) {
-                *slot = Some(param_index);
-                param_entries.push((block.id, position, formal.id, formal.value_type()));
+            let parameter_index = parameter_entries.len();
+            if let Some(slot) = parameter_slot_by_id.get_mut(formal.id) {
+                *slot = Some(parameter_index);
+                parameter_entries.push((block.id, position, formal.id, formal.value_type()));
             }
         }
     }
     let mut resolved: IdTable<ValueId, Option<ValueId>> =
         runtime_value_table(machine, tables, None);
-    if param_entries.is_empty() {
+    if parameter_entries.is_empty() {
         return (resolved, false);
     }
 
-    let mut param_states = vec![ParamSource::Unseen; param_entries.len()];
+    let mut param_states = vec![ParamSource::Unseen; parameter_entries.len()];
     let mut dep_edges: Vec<(usize, usize)> = Vec::new();
-    for (param_index, &(block_id, position, formal_id, _)) in param_entries.iter().enumerate() {
+    for (parameter_index, &(block_id, position, formal_id, _)) in
+        parameter_entries.iter().enumerate()
+    {
         let block_slot = block_index(block_id);
-        let arrival_count = incoming_args.arrival_count(block_slot);
+        let arrival_count = incoming_arguments.arrival_count(block_slot);
         let expected_preds = graph
             .predecessors(block_id)
             .map(|predecessors| predecessors.len())
             .unwrap_or(0);
         let complete_arrivals = arrival_count > 0 && arrival_count == expected_preds;
         if !complete_arrivals {
-            param_states[param_index] = ParamSource::Varying;
+            param_states[parameter_index] = ParamSource::Varying;
             continue;
         }
         let mut base = ParamSource::Unseen;
-        for args in incoming_args.arrivals(block_slot) {
-            let Some(&arg) = args.get(position) else {
+        for arguments in incoming_arguments.arrivals(block_slot) {
+            let Some(&arg) = arguments.get(position) else {
                 base = ParamSource::Varying;
                 break;
             };
@@ -515,21 +517,21 @@ pub(super) fn loop_invariant_block_parameters(
                 if base == ParamSource::Varying {
                     break;
                 }
-            } else if let Some(dep_param) = param_slot_by_id.get(arg).copied().flatten() {
-                dep_edges.push((dep_param, param_index));
+            } else if let Some(dep_param) = parameter_slot_by_id.get(arg).copied().flatten() {
+                dep_edges.push((dep_param, parameter_index));
             } else {
                 base = ParamSource::Varying;
                 break;
             }
         }
-        param_states[param_index] = base;
+        param_states[parameter_index] = base;
     }
 
     solve_loop_param_sources_worklist(&mut param_states, &mut dep_edges);
 
     let mut has_resolved = false;
-    for (param_index, &(_, _, formal_id, formal_type)) in param_entries.iter().enumerate() {
-        if let ParamSource::Outside(source) = param_states[param_index]
+    for (parameter_index, &(_, _, formal_id, formal_type)) in parameter_entries.iter().enumerate() {
+        if let ParamSource::Outside(source) = param_states[parameter_index]
             && value_types.get(source).copied().flatten() == Some(formal_type)
             && let Some(slot) = resolved.get_mut(formal_id)
         {
@@ -596,7 +598,7 @@ pub(super) fn hoist_loop_invariant_scalars(
         }
     }
 
-    let incoming_args = FlatIncomingArgs::from_machine(machine);
+    let incoming_arguments = FlatIncomingArgs::from_machine(machine);
 
     for natural_loop in loops {
         let preheader = natural_loop.preheader;
@@ -620,18 +622,18 @@ pub(super) fn hoist_loop_invariant_scalars(
             }
         }
 
-        let (param_aliases, has_param_aliases) = loop_invariant_block_parameters(
+        let (parameter_aliases, has_param_aliases) = loop_invariant_block_parameters(
             machine,
             tables,
             &graph,
             &natural_loop,
-            &incoming_args,
+            &incoming_arguments,
             &outside_invariant,
             &value_types,
         );
         let mut invariant_values = outside_invariant;
         if has_param_aliases {
-            for (formal, alias) in param_aliases.iter() {
+            for (formal, alias) in parameter_aliases.iter() {
                 if alias.is_some() {
                     invariant_values.insert(formal);
                 }
@@ -680,7 +682,7 @@ pub(super) fn hoist_loop_invariant_scalars(
                     && operands
                         .into_iter()
                         .flatten()
-                        .any(|operand| param_aliases.get(operand).copied().flatten().is_some());
+                        .any(|operand| parameter_aliases.get(operand).copied().flatten().is_some());
                 let is_comparison_or_boolean = matches!(
                     operation.kind,
                     OperationKind::BooleanNot { .. }
@@ -798,7 +800,7 @@ pub(super) fn hoist_loop_invariant_scalars(
             if let Some(mut operation) = extracted[slot].take() {
                 if has_param_aliases {
                     operation.kind.map_scalar_uses(&mut |id| {
-                        param_aliases.get(id).copied().flatten().unwrap_or(id)
+                        parameter_aliases.get(id).copied().flatten().unwrap_or(id)
                     });
                 }
                 preheader_block.operations.push(operation);

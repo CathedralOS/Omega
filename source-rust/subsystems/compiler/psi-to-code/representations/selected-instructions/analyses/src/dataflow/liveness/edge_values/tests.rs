@@ -512,9 +512,9 @@ fn case_payload_observed_source_unwraps_bits_to_float64_and_rejects_mismatches()
     let psi_edge = EdgeId::new(7).unwrap();
     let target_block = BlockId::new(2).unwrap();
     let place = PlaceId::new(3).unwrap();
-    let addr_reg = VirtualRegisterId(0);
-    let loaded_reg = VirtualRegisterId(1);
-    let float_reg = VirtualRegisterId(2);
+    let address_register = VirtualRegisterId(0);
+    let loaded_register = VirtualRegisterId(1);
+    let float_register = VirtualRegisterId(2);
     let load_inst_id = SelectedInstructionId(0);
     let conv_inst_id = SelectedInstructionId(1);
     let constraint = RegisterConstraintKey {
@@ -527,7 +527,7 @@ fn case_payload_observed_source_unwraps_bits_to_float64_and_rejects_mismatches()
     let mut base = function();
     base.virtual_registers = vec![
         VirtualRegister {
-            id: addr_reg,
+            id: address_register,
             scalar_type: ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap()),
             class: gp_class,
             origin: VirtualRegisterOrigin::EntryParameter {
@@ -538,7 +538,7 @@ fn case_payload_observed_source_unwraps_bits_to_float64_and_rejects_mismatches()
             entry_fixed_view: None,
         },
         VirtualRegister {
-            id: loaded_reg,
+            id: loaded_register,
             scalar_type: ScalarType::IeeeFloat(IeeeFloatFormat::Binary64),
             class: gp_class,
             origin: VirtualRegisterOrigin::StructuralObservation {
@@ -550,7 +550,7 @@ fn case_payload_observed_source_unwraps_bits_to_float64_and_rejects_mismatches()
             entry_fixed_view: None,
         },
         VirtualRegister {
-            id: float_reg,
+            id: float_register,
             scalar_type: ScalarType::IeeeFloat(IeeeFloatFormat::Binary64),
             class: fp_class,
             origin: VirtualRegisterOrigin::AbiTransport {
@@ -586,7 +586,7 @@ fn case_payload_observed_source_unwraps_bits_to_float64_and_rejects_mismatches()
                 operands: (vec![
                     SelectedOperand {
                         operand: 0,
-                        virtual_register: addr_reg,
+                        virtual_register: address_register,
                         class: gp_class,
                         access: register_model::RegisterOperandAccess::Use,
                         fixed_view: None,
@@ -595,7 +595,7 @@ fn case_payload_observed_source_unwraps_bits_to_float64_and_rejects_mismatches()
                     },
                     SelectedOperand {
                         operand: 1,
-                        virtual_register: loaded_reg,
+                        virtual_register: loaded_register,
                         class: gp_class,
                         access: register_model::RegisterOperandAccess::Def,
                         fixed_view: None,
@@ -616,7 +616,7 @@ fn case_payload_observed_source_unwraps_bits_to_float64_and_rejects_mismatches()
                 operands: (vec![
                     SelectedOperand {
                         operand: 0,
-                        virtual_register: loaded_reg,
+                        virtual_register: loaded_register,
                         class: gp_class,
                         access: register_model::RegisterOperandAccess::Use,
                         fixed_view: None,
@@ -625,7 +625,7 @@ fn case_payload_observed_source_unwraps_bits_to_float64_and_rejects_mismatches()
                     },
                     SelectedOperand {
                         operand: 1,
-                        virtual_register: float_reg,
+                        virtual_register: float_register,
                         class: fp_class,
                         access: register_model::RegisterOperandAccess::Def,
                         fixed_view: None,
@@ -661,9 +661,9 @@ fn case_payload_observed_source_unwraps_bits_to_float64_and_rejects_mismatches()
     let observed = super::case_payload::observed_source(
         &index,
         &successor,
-        index.unique_register(float_reg).unwrap(),
+        index.unique_register(float_register).unwrap(),
     );
-    assert_eq!(observed.map(|register| register.id), Some(loaded_reg));
+    assert_eq!(observed.map(|register| register.id), Some(loaded_register));
 
     // Negative 1 (fail-closed): mismatched load width (Load32 feeding BitsToFloat64) is refused.
     let mut wrong_width = base.clone();
@@ -673,7 +673,7 @@ fn case_payload_observed_source_unwraps_bits_to_float64_and_rejects_mismatches()
         super::case_payload::observed_source(
             &wrong_width_index,
             &successor,
-            wrong_width_index.unique_register(float_reg).unwrap(),
+            wrong_width_index.unique_register(float_register).unwrap(),
         )
         .is_none()
     );
@@ -687,7 +687,7 @@ fn case_payload_observed_source_unwraps_bits_to_float64_and_rejects_mismatches()
         super::case_payload::observed_source(
             &same_class_index,
             &successor,
-            same_class_index.unique_register(float_reg).unwrap(),
+            same_class_index.unique_register(float_register).unwrap(),
         )
         .is_none()
     );

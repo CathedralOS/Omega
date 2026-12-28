@@ -986,7 +986,7 @@ mod tests {
         );
 
         // Two-pool capacity cycle (pool 2 -> pool 3 -> pool 2) with acyclic task chain -> CapacityExhausted.
-        let mid_pool_3 = [
+        let middle_task_in_third_pool = [
             token(TaskCompletion, place(1)),
             token(WorkerCapacity, place(3)),
         ];
@@ -1001,11 +1001,11 @@ mod tests {
                     Wait(request_for(ResourceRole::WorkerCapacity, place(3))),
                 ),
                 site(
-                    &mid_pool_3,
+                    &middle_task_in_third_pool,
                     Wait(request_for(ResourceRole::TaskCompletion, place(4))),
                 ),
                 site(
-                    &mid_pool_3,
+                    &middle_task_in_third_pool,
                     Wait(request_for(ResourceRole::WorkerCapacity, place(2))),
                 ),
             ]),

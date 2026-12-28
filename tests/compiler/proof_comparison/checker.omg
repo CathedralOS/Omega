@@ -1,6 +1,6 @@
 use {compiler_source_to_psi}/source_to_psi_envelope.omg as pipeline;
 use {checked_program}/checked_program_verdict.omg as verdict;
-use {system}/virtual_memory/virtual_memory.omg as vm;
+use {system}/virtual_memory/virtual_memory.omg;
 use {xtask_samples}/foundation/byte_text.omg as text;
 use {xtask_samples}/foundation/page_arena.omg as arena;
 use {xtask_samples}/foundation/process_runner.omg as runner;
@@ -26,8 +26,9 @@ public data Outcome [copy] {
 public machine check_omega(
     source: @[u8]
 ) -> Outcome
-    reaches |vm|::OsPageMemory
-    crashes? Trap {
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
     let selected_outcome: Outcome = match |pipeline|::stage06_workspace_create() {
         |pipeline|::Stage06WorkspaceCreateOutcome::Failed -> Outcome::Failed,
         |pipeline|::Stage06WorkspaceCreateOutcome::Ok { workspace as owned } -> {
@@ -59,42 +60,46 @@ machine first_error(
     offset: u64
 ) -> Outcome
     requires offset <= report.length
-    terminates by report.length - offset {
+    terminates by report.length - offset
+{
     transition offset < report.length {
         false -> Outcome::UnknownDiagnostic,
         true -> first_error_advance(report, offset)
     }
 
-    machine first_error_advance(report: @[u8], offset: u64) -> Outcome
-    requires offset <= report.length
-    terminates by report.length - offset
-        requires offset < report.length {
-            let boundary: |text|::LineBoundary = |text|::line_boundary(report, offset);
-            let raw: @[u8] = @report[offset..boundary.end];
-            let span: |text|::ByteSpan = |text|::trim_ascii_span(raw);
-            let line: @[u8] = @raw[span.start..span.end];
-            let condition_met: bool8 = |text|::starts_with(line, "error: cannot prove requires contract for call ");
-            let chosen_arm: u32 = match {
-                condition_met -> 0u32,
-                |text|::starts_with(line, "error: cannot prove ensures contract for exit ") -> 1u32,
-                |text|::starts_with(line, "error: cannot prove requires clause ") -> 2u32,
-                |text|::starts_with(line, "error: exact arithmetic in machine ") && |text|::contains_bytes(line, " may overflow ") -> 3u32,
-                (|text|::starts_with(line, "error: cannot prove operation safety in machine ") || |text|::starts_with(line, "error: cannot prove storage index bounds in machine ")) && |text|::contains_bytes(line, "cannot prove index is within length") -> 4u32,
-                |text|::starts_with(line, "error:") -> 5u32,
-                _ -> 6u32,
-            };
-            transition chosen_arm {
-                0u32 -> Outcome::Refused { kind: |verdict|::CHECK_REFUSAL_PRECONDITION },
-                1u32 -> Outcome::Refused { kind: |verdict|::CHECK_REFUSAL_POSTCONDITION },
-                2u32 -> Outcome::Refused { kind: |verdict|::CHECK_REFUSAL_DOMAIN_RESTORATION },
-                3u32 ->
-                    Outcome::Refused { kind: |verdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW },
-                4u32 ->
-                    Outcome::Refused { kind: |verdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS },
-                5u32 -> Outcome::UnknownDiagnostic,
-                _ -> first_error(report, boundary.next)
-            }
+    machine first_error_advance(
+        report: @[u8],
+        offset: u64
+    ) -> Outcome
+        requires offset <= report.length
+        terminates by report.length - offset
+        requires offset < report.length
+    {
+        let boundary: |text|::LineBoundary = |text|::line_boundary(report, offset);
+        let raw: @[u8] = @report[offset..boundary.end];
+        let span: |text|::ByteSpan = |text|::trim_ascii_span(raw);
+        let line: @[u8] = @raw[span.start..span.end];
+        let condition_met: bool8 = |text|::starts_with(line, "error: cannot prove requires contract for call ");
+        let chosen_arm: u32 = match {
+            condition_met -> 0u32,
+            |text|::starts_with(line, "error: cannot prove ensures contract for exit ") -> 1u32,
+            |text|::starts_with(line, "error: cannot prove requires clause ") -> 2u32,
+            |text|::starts_with(line, "error: exact arithmetic in machine ") && |text|::contains_bytes(line, " may overflow ") -> 3u32,
+            (|text|::starts_with(line, "error: cannot prove operation safety in machine ") || |text|::starts_with(line, "error: cannot prove storage index bounds in machine ")) && |text|::contains_bytes(line, "cannot prove index is within length") ->
+                4u32,
+            |text|::starts_with(line, "error:") -> 5u32,
+            _ -> 6u32
+        };
+        transition chosen_arm {
+            0u32 -> Outcome::Refused { kind: |verdict|::CHECK_REFUSAL_PRECONDITION },
+            1u32 -> Outcome::Refused { kind: |verdict|::CHECK_REFUSAL_POSTCONDITION },
+            2u32 -> Outcome::Refused { kind: |verdict|::CHECK_REFUSAL_DOMAIN_RESTORATION },
+            3u32 -> Outcome::Refused { kind: |verdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW },
+            4u32 -> Outcome::Refused { kind: |verdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS },
+            5u32 -> Outcome::UnknownDiagnostic,
+            _ -> first_error(report, boundary.next)
         }
+    }
 }
 
 machine classify(
@@ -122,9 +127,10 @@ public machine check_rust(
 ) -> Outcome
     blocks?
     terminates?
-    reaches |launch|::ProgramLaunch + |vm|::OsPageMemory + |time_host|::TimeHost
+    reaches |launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |time_host|::TimeHost
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let outcome: Outcome = match |arena|::text_list_open() {
         |arena|::TextListOpenOutcome::Failed -> Outcome::Failed,
         |arena|::TextListOpenOutcome::Ready { list } ->

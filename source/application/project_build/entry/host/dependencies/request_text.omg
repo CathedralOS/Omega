@@ -8,16 +8,16 @@ use {psi_declaration_encoding}/declarations/places.omg;
 
 machine readable(
     semantic: @[u8],
-    vm: @|storage|::InterpreterState,
+    interpreter: @|storage|::InterpreterState,
     view: |storage|::PlaceBinding
 ) -> bool8 {
     transition {
         view.access != |tags|::ACCESS_SHARED_BORROW || view.layout.writable -> false,
         view.kind == |storage|::PLACE_BYTES_SEMANTIC -> view.offset <= semantic.length && view.len <= semantic.length - view.offset,
         view.kind == |storage|::PLACE_BYTES_ARENA ->
-            vm.byte_arena_used <= vm.byte_arena.length && view.offset <= vm.byte_arena_used && view.len <= vm.byte_arena_used - view.offset,
+            interpreter.byte_arena_used <= interpreter.byte_arena.length && view.offset <= interpreter.byte_arena_used && view.len <= interpreter.byte_arena_used - view.offset,
         _ ->
-            view.kind == |storage|::PLACE_ELEM_VIEW && view.root_id != 0 && view.root_id <= vm.next_root_id && view.len <= 18446744073709551615u64 - view.offset
+            view.kind == |storage|::PLACE_ELEM_VIEW && view.root_id != 0 && view.root_id <= interpreter.next_root_id && view.len <= 18446744073709551615u64 - view.offset
                 && (view.path.len as u64) < |storage|::MAX_PATH_DEPTH
     }
 }
@@ -29,11 +29,11 @@ data Byte [copy] {
 
 machine read(
     semantic: @[u8],
-    vm: @|storage|::InterpreterState,
+    interpreter: @|storage|::InterpreterState,
     view: |storage|::PlaceBinding,
     index: u64
 ) -> Byte {
-    let byte: |storage|::ScalarLookupResult = |storage|::read_place_byte_at(semantic, vm, view, index);
+    let byte: |storage|::ScalarLookupResult = |storage|::read_place_byte_at(semantic, interpreter, view, index);
     let value: |values|::ScalarVal = byte.val;
     transition {
         !byte.found || value.tag != |values|::VAL_INT || value.sign != |places|::INT_WIRE_UNSIGNED || value.width_bits != 8 || value.hi != 0 || value.lo > 255 ->
@@ -52,7 +52,7 @@ machine equals(
 
     machine compare(
         semantic: @[u8],
-        vm: @|storage|::InterpreterState,
+        interpreter: @|storage|::InterpreterState,
         view: |storage|::PlaceBinding,
         retained: @[u8],
         index: u64
@@ -62,8 +62,8 @@ machine equals(
     {
         let outcome: bool8 = match {
             index == retained.length -> true,
-            !matches(read(semantic, vm, view, index), retained[index]) -> false,
-            _ -> compare(semantic, vm, view, retained, index + 1)
+            !matches(read(semantic, interpreter, view, index), retained[index]) -> false,
+            _ -> compare(semantic, interpreter, view, retained, index + 1)
         };
         outcome
     }
@@ -81,7 +81,7 @@ machine equals(
 
 machine retain(
     semantic: @[u8],
-    vm: @|storage|::InterpreterState,
+    interpreter: @|storage|::InterpreterState,
     view: |storage|::PlaceBinding,
     output: @mutable [u8],
     start: u64
@@ -90,7 +90,7 @@ machine retain(
         start > output.length || view.len > output.length - start -> false,
         _ -> {
             let end: u64 = start + view.len;
-            snapshot(semantic, vm, view, @mutable output[start..end]) && |bytes|::valid_utf8(@output[start..end])
+            snapshot(semantic, interpreter, view, @mutable output[start..end]) && |bytes|::valid_utf8(@output[start..end])
         }
     };
     outcome
@@ -106,7 +106,7 @@ machine snapshot(
 
     machine copy(
         semantic: @[u8],
-        vm: @|storage|::InterpreterState,
+        interpreter: @|storage|::InterpreterState,
         view: |storage|::PlaceBinding,
         output: @mutable [u8],
         index: u64
@@ -117,11 +117,11 @@ machine snapshot(
         let outcome: bool8 = match index == output.length {
             true -> true,
             false -> {
-                match read(semantic, vm, view, index) {
+                match read(semantic, interpreter, view, index) {
                     Byte::Invalid -> false,
                     Byte::Read { value } -> {
                         output[index] = value;
-                        copy(semantic, vm, view, output, index + 1)
+                        copy(semantic, interpreter, view, output, index + 1)
                     }
                 }
             }

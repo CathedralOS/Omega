@@ -3,16 +3,16 @@
 // the lowered program before the driver reuses this page. They never extend
 // the SSA argument list. See register_specialized_generic_boundary_methods
 // in Rust Stage 05 and wiki/spec/build/private_callbacks.md.
-use {system}/virtual_memory/virtual_memory.omg as vm;
+use {system}/virtual_memory/virtual_memory.omg;
 use {syntax_trees_text}/storage/relocation.omg as location;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
 use {prepared_source}/prepared_syntax_side_table.omg as prepared_source;
-use {lowered_program_names}/lowered_program_ir.omg as ir;
+use {lowered_program_names}/lowered_program_ir.omg as lowered_program;
 use {lowered_program_names}/lowered_types.omg as frozen;
 use lower/freeze_types.omg;
 use {compiler_foundation}/semantic-records/scalars/bit_ranges.omg as bits;
-use {system}/virtual_memory/dynamic_buffer.omg as dyn;
+use {system}/virtual_memory/dynamic_buffer.omg;
 
 data StaticArgument [copy] {
     kind: u8;
@@ -113,24 +113,24 @@ machine append_type(
     pool: @mutable |frozen|::TypePool,
     row: StaticArgument
 ) -> u32
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    let at: u64 = pool.count as u64;
+    let entry_position: u64 = pool.count as u64;
     let outcome: u32 = match {
-        at >= |frozen|::MAX_TYPES || !|frozen|::ensure_type_pool_capacity(pool, at + 1) -> 0,
+        entry_position >= |frozen|::MAX_TYPES || !|frozen|::ensure_type_pool_capacity(pool, entry_position + 1) -> 0,
         _ -> {
-            let kinds: @mutable [u8] = |dyn|::as_mut_slice::<u8>(@mutable pool.kind);
-            let subjects: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable pool.data_a);
-            let low: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable pool.data_b);
-            let high: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable pool.data_c);
+            let kinds: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable pool.kind);
+            let subjects: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable pool.data_a);
+            let low: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable pool.data_b);
+            let high: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable pool.data_c);
             match {
-                at >= kinds.length || at >= subjects.length || at >= low.length || at >= high.length -> 0,
+                entry_position >= kinds.length || entry_position >= subjects.length || entry_position >= low.length || entry_position >= high.length -> 0,
                 _ -> {
-                    kinds[at] = row.kind;
-                    subjects[at] = row.subject;
-                    low[at] = row.low;
-                    high[at] = row.high;
-                    pool.count = (at + 1) as u32;
+                    kinds[entry_position] = row.kind;
+                    subjects[entry_position] = row.subject;
+                    low[entry_position] = row.low;
+                    high[entry_position] = row.high;
+                    pool.count = (entry_position + 1) as u32;
                     pool.count
                 }
             }
@@ -143,14 +143,14 @@ machine append_argument(
     pool: @mutable |frozen|::TypePool,
     row: StaticArgument
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    let at: u64 = pool.args_count as u64;
+    let entry_position: u64 = pool.args_count as u64;
     let argument: u32 = append_type(pool, row);
     let outcome: bool8 = match {
-        argument == 0 || at >= |frozen|::MAX_TYPE_ARGS || !|frozen|::set_pool_arg_at(pool, at, argument) -> false,
+        argument == 0 || entry_position >= |frozen|::MAX_TYPE_ARGS || !|frozen|::set_pool_arg_at(pool, entry_position, argument) -> false,
         _ -> {
-            pool.args_count = (at + 1) as u32;
+            pool.args_count = (entry_position + 1) as u32;
             true
         }
     };
@@ -229,9 +229,9 @@ public machine bind(
     count: u32,
     arity: u32,
     result_type: u32,
-    program: @mutable |ir|::LoweredProgram
+    program: @mutable |lowered_program|::LoweredProgram
 ) -> u32
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let member: u64 = (symbol as u64) -| 1;
     let owner: u32 = |symbols|::symbol_parent_get(resolved, member);
@@ -275,7 +275,7 @@ public machine bind(
                     let index: u64 = program.types.boundary_count;
                     match {
                         tuple == 0 || index >= LAST_APPLICATION -| typed.boundary_count || !|frozen|::push_boundary_application(@mutable program.types, |frozen|::BoundaryApplication { symbol: symbol, signature: signature, member_arguments: tuple,.. }) -> {
-                            |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_CAPACITY, 0, 0, symbol);
+                            |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_CAPACITY, 0, 0, symbol);
                             0
                         },
                         _ -> (LAST_APPLICATION -| index) as u32
@@ -294,9 +294,9 @@ public machine bind(
         formal: u64,
         index: u64,
         remaining: u64,
-        program: @mutable |ir|::LoweredProgram
+        program: @mutable |lowered_program|::LoweredProgram
     ) -> bool8
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
         terminates by remaining
     {
         let outcome: bool8 = match {
@@ -308,7 +308,7 @@ public machine bind(
                 match {
                     argument.kind == 0 -> false,
                     !append_argument(@mutable program.types.pool, argument) -> {
-                        |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_CAPACITY, 0, 0, symbol);
+                        |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_CAPACITY, 0, 0, symbol);
                         false
                     },
                     _ -> collect(resolved, typed, prepared, symbol, formal + 1, index +| 1, remaining - 1, program)
@@ -322,9 +322,9 @@ public machine bind(
 public machine finish(
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     typed: @|types|::TypedSyntaxSideTable,
-    program: @mutable |ir|::LoweredProgram
+    program: @mutable |lowered_program|::LoweredProgram
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let count: u64 = program.types.boundary_count;
     let instruction_count: u64 = program.inst_count as u64;
@@ -336,15 +336,15 @@ public machine finish(
                 |frozen|::LoweredTypesCreateOutcome::Failed -> false,
                 |frozen|::LoweredTypesCreateOutcome::Ok { types as fresh } -> {
                     let pending: |frozen|::LoweredTypes = replace(@mutable program.types, move fresh);
-                    let ok: bool8 = |freeze_types|::freeze(resolved, typed, @mutable program.types, resolved.symbol_count as u64) && publish(
-                        resolved,
-                        @pending,
-                        @mutable program.types,
-                        0,
+                    let freeze_succeeded: bool8 = |freeze_types|::freeze(resolved, typed, @mutable program.types, resolved.symbol_count as u64)
+                        && publish(resolved, @pending, @mutable program.types, 0, count) && relocate(
+                        |lowered_program|::insts_mut_slice(program),
+                        instruction_count,
+                        typed.boundary_count,
                         count
-                    ) && relocate(|ir|::insts_mut_slice(program), instruction_count, typed.boundary_count, count);
+                    );
                     |frozen|::lowered_types_release(move pending);
-                    ok
+                    freeze_succeeded
                 }
             }
     };
@@ -366,7 +366,7 @@ public machine finish(
         index: u64,
         count: u64
     ) -> bool8
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
         requires index <= count
         terminates by count - index
     {
@@ -403,7 +403,7 @@ public machine finish(
         first: u64,
         remaining: u64
     ) -> bool8
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
         terminates by remaining
     {
         let outcome: bool8 = match {
@@ -415,7 +415,7 @@ public machine finish(
     }
 
     machine relocate(
-        instructions: @mutable [|ir|::LoweredInst],
+        instructions: @mutable [|lowered_program|::LoweredInst],
         remaining: u64,
         prefix: u64,
         count: u64
@@ -425,7 +425,7 @@ public machine finish(
         let outcome: bool8 = match {
             remaining == 0 -> true,
             remaining > instructions.length || count > LAST_APPLICATION || prefix > LAST_APPLICATION -> false,
-            instructions[remaining - 1].op != |ir|::OP_BOUNDARY_CALL -> relocate(instructions, remaining - 1, prefix, count),
+            instructions[remaining - 1].op != |lowered_program|::OP_BOUNDARY_CALL -> relocate(instructions, remaining - 1, prefix, count),
             _ -> {
                 let application: u64 = instructions[remaining - 1].arg_a as u64;
                 match {

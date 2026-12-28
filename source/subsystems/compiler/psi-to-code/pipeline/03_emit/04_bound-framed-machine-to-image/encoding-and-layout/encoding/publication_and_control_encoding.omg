@@ -18,8 +18,8 @@ publication_and_control_encoding.omg:
 Zero `terminates?`: every loop carries a proved `terminates by` bound.
 */
 
-use {wire}/hashes/digest_encoder.omg as de;
-use {backend_target}/target_profile.omg as tp;
+use {wire}/hashes/digest_encoder.omg;
+use {backend_target}/target_profile.omg;
 
 // ---------------------------------------------------------------------------
 // 1. Bridge object call relocation & foreign adapter export commitment
@@ -80,7 +80,7 @@ machine copy_byte_slice(
 }
 
 public machine build_foreign_adapter_export(
-    encoder: @mutable |de|::DomainDigestEncoder,
+    encoder: @mutable |digest_encoder|::DomainDigestEncoder,
     application_digest: @[u8],
     locator_identity_digest: @[u8],
     bridge_bytes: @[u8],
@@ -89,26 +89,26 @@ public machine build_foreign_adapter_export(
     out_export_name: @mutable [u8],
     out_symbol_name: @mutable [u8]
 ) -> ForeignAdapterExportResult {
-    let format_ok: bool8 = object_format == |tp|::FMT_ELF || object_format == |tp|::FMT_MACHO || object_format == |tp|::FMT_COFF;
-    let is_macho: bool8 = object_format == |tp|::FMT_MACHO;
-    let required_symbol_len: u64 = match is_macho {
+    let format_ok: bool8 = object_format == |target_profile|::FMT_ELF || object_format == |target_profile|::FMT_MACHO || object_format == |target_profile|::FMT_COFF;
+    let is_macho: bool8 = object_format == |target_profile|::FMT_MACHO;
+    let required_symbol_length: u64 = match is_macho {
         true -> FOREIGN_ADAPTER_EXPORT_LEN + 1u64,
         _ -> FOREIGN_ADAPTER_EXPORT_LEN
     };
     let outcome: ForeignAdapterExportResult = match format_ok && application_digest.length == 32u64 && locator_identity_digest.length == 32u64
-            && out_commitment.length >= 32u64 && out_export_name.length >= FOREIGN_ADAPTER_EXPORT_LEN && out_symbol_name.length >= required_symbol_len {
+            && out_commitment.length >= 32u64 && out_export_name.length >= FOREIGN_ADAPTER_EXPORT_LEN && out_symbol_name.length >= required_symbol_length {
         false -> ForeignAdapterExportResult { ok: false, export_length: 0u64, symbol_length: 0u64 },
         true -> {
             let domain: [u8; 36] = "omega.native-foreign-frame-export.v1";
-            |de|::dde_init(encoder, @domain[..]);
-            |de|::dde_raw(encoder, application_digest);
-            |de|::dde_raw(encoder, locator_identity_digest);
-            |de|::dde_bytes(encoder, bridge_bytes);
-            let commitment: [u8; 32] = |de|::dde_finish(encoder);
+            |digest_encoder|::dde_init(encoder, @domain[..]);
+            |digest_encoder|::dde_raw(encoder, application_digest);
+            |digest_encoder|::dde_raw(encoder, locator_identity_digest);
+            |digest_encoder|::dde_bytes(encoder, bridge_bytes);
+            let commitment: [u8; 32] = |digest_encoder|::dde_finish(encoder);
             copy_byte_slice(@commitment[..], @mutable out_commitment[0u64..32u64], 0u64);
             let prefix: [u8; 22] = "__omega_foreign_frame_";
             copy_byte_slice(@prefix[..], @mutable out_export_name[0u64..22u64], 0u64);
-            let hex_result: |de|::HexEncodeResult = |de|::hex_encode(@commitment[..], @mutable out_export_name[22u64..86u64]);
+            let hex_result: |digest_encoder|::HexEncodeResult = |digest_encoder|::hex_encode(@commitment[..], @mutable out_export_name[22u64..86u64]);
             match hex_result.ok && hex_result.out_len == 64u64 {
                 false -> ForeignAdapterExportResult { ok: false, export_length: 0u64, symbol_length: 0u64 },
                 true -> {
@@ -169,7 +169,7 @@ public machine validate_function_object_publication(
     input: FunctionObjectPublicationInput
 ) -> u8 {
     let target_matches: bool8 = input.imports_target_arch == input.text_section_target_arch && input.imports_target_os == input.text_section_target_os;
-    let windows_x64_ok: bool8 = !input.has_windows_internet || (input.imports_target_arch == |tp|::ARCH_X86_64 && input.imports_target_os == |tp|::FAMILY_WINDOWS);
+    let windows_x64_ok: bool8 = !input.has_windows_internet || (input.imports_target_arch == |target_profile|::ARCH_X86_64 && input.imports_target_os == |target_profile|::FAMILY_WINDOWS);
     let outcome: u8 = match target_matches && windows_x64_ok {
         false -> CONTAINER_ERR_ARTIFACT_MISMATCH,
         true ->
@@ -388,7 +388,7 @@ public machine plan_control_alternatives(
     let outcome: ControlAlternativeGeometry = match kind_valid {
         false -> invalid,
         true ->
-            match architecture == |tp|::ARCH_X86_64 {
+            match architecture == |target_profile|::ARCH_X86_64 {
                 true -> {
                     let is_cbz: bool8 = control_kind == CTRL_KIND_BRANCH_IF_NONZERO_I64 || control_kind == CTRL_KIND_BRANCH_IF_ZERO_I64;
                     match is_cbz {
@@ -437,7 +437,7 @@ public machine plan_control_alternatives(
                     }
                 },
                 false ->
-                    match architecture == |tp|::ARCH_AARCH64 {
+                    match architecture == |target_profile|::ARCH_AARCH64 {
                         false -> invalid,
                         true ->
                             match control_kind == CTRL_KIND_JUMP {
@@ -527,7 +527,7 @@ machine patch_windows_fixups(
     fixups: @[WindowsBranchFixup],
     fixup_count: u64,
     fixup_index: u64,
-    out_bytes: @mutable [u8]
+    output_bytes: @mutable [u8]
 ) -> u8
     requires label_set.length == 4u64
     requires label_offsets.length == 4u64
@@ -539,7 +539,7 @@ machine patch_windows_fixups(
         false -> WIN_ENC_OK,
         true -> {
             let fixup: WindowsBranchFixup = fixups[fixup_index];
-            match fixup.target_label < 4u64 && label_set[fixup.target_label] && fixup.field_offset < out_bytes.length {
+            match fixup.target_label < 4u64 && label_set[fixup.target_label] && fixup.field_offset < output_bytes.length {
                 false ->
                     match fixup.target_label < 4u64 && label_set[fixup.target_label] {
                         false -> WIN_ENC_ERR_MISSING_LABEL,
@@ -554,8 +554,8 @@ machine patch_windows_fixups(
                             match forward_delta <= 127u64 {
                                 false -> WIN_ENC_ERR_BRANCH_RANGE,
                                 true -> {
-                                    out_bytes[fixup.field_offset] = forward_delta as u8;
-                                    patch_windows_fixups(label_set, label_offsets, fixups, fixup_count, fixup_index + 1u64, out_bytes)
+                                    output_bytes[fixup.field_offset] = forward_delta as u8;
+                                    patch_windows_fixups(label_set, label_offsets, fixups, fixup_count, fixup_index + 1u64, output_bytes)
                                 }
                             }
                         },
@@ -564,8 +564,8 @@ machine patch_windows_fixups(
                             match backward_delta >= 1u64 && backward_delta <= 128u64 {
                                 false -> WIN_ENC_ERR_BRANCH_RANGE,
                                 true -> {
-                                    out_bytes[fixup.field_offset] = (256u64 - backward_delta) as u8;
-                                    patch_windows_fixups(label_set, label_offsets, fixups, fixup_count, fixup_index + 1u64, out_bytes)
+                                    output_bytes[fixup.field_offset] = (256u64 - backward_delta) as u8;
+                                    patch_windows_fixups(label_set, label_offsets, fixups, fixup_count, fixup_index + 1u64, output_bytes)
                                 }
                             }
                         }
@@ -591,24 +591,24 @@ public machine encode_windows_internet_steps(
         steps: @[WindowsExportStep],
         payload_pool: @[u8],
         step_index: u64,
-        byte_pos: u64,
+        byte_position: u64,
         fixup_count: u64,
         label_set: @mutable [bool8],
         label_offsets: @mutable [u64],
-        out_bytes: @mutable [u8],
+        output_bytes: @mutable [u8],
         fixups: @mutable [WindowsBranchFixup]
     ) -> WindowsExportEncodeResult
         requires label_set.length == 4u64
         requires label_offsets.length == 4u64
         requires step_index <= steps.length
-        requires byte_pos <= out_bytes.length
+        requires byte_position <= output_bytes.length
         requires fixup_count <= fixups.length
         terminates by steps.length - step_index
     {
         let outcome: WindowsExportEncodeResult = match step_index < steps.length {
             false -> {
-                let patch_status: u8 = patch_windows_fixups(@label_set[..], @label_offsets[..], @fixups[..], fixup_count, 0u64, out_bytes);
-                WindowsExportEncodeResult { status: patch_status, byte_length: byte_pos }
+                let patch_status: u8 = patch_windows_fixups(@label_set[..], @label_offsets[..], @fixups[..], fixup_count, 0u64, output_bytes);
+                WindowsExportEncodeResult { status: patch_status, byte_length: byte_position }
             },
             true -> {
                 let step: WindowsExportStep = steps[step_index];
@@ -616,11 +616,21 @@ public machine encode_windows_internet_steps(
                     true -> {
                         let start: u64 = step.payload_start_or_label;
                         let count: u64 = step.payload_length;
-                        match start <= payload_pool.length && count <= payload_pool.length - start && count <= out_bytes.length - byte_pos {
-                            false -> WindowsExportEncodeResult { status: WIN_ENC_ERR_CAPACITY, byte_length: byte_pos },
+                        match start <= payload_pool.length && count <= payload_pool.length - start && count <= output_bytes.length - byte_position {
+                            false -> WindowsExportEncodeResult { status: WIN_ENC_ERR_CAPACITY, byte_length: byte_position },
                             true -> {
-                                copy_byte_slice(@payload_pool[start..start + count], @mutable out_bytes[byte_pos..byte_pos + count], 0u64);
-                                run_steps(steps, payload_pool, step_index + 1u64, byte_pos + count, fixup_count, label_set, label_offsets, out_bytes, fixups)
+                                copy_byte_slice(@payload_pool[start..start + count], @mutable output_bytes[byte_position..byte_position + count], 0u64);
+                                run_steps(
+                                    steps,
+                                    payload_pool,
+                                    step_index + 1u64,
+                                    byte_position + count,
+                                    fixup_count,
+                                    label_set,
+                                    label_offsets,
+                                    output_bytes,
+                                    fixups
+                                )
                             }
                         }
                     },
@@ -629,22 +639,25 @@ public machine encode_windows_internet_steps(
                             true -> {
                                 let label_index: u64 = step.payload_start_or_label;
                                 match label_index < 4u64 {
-                                    false -> WindowsExportEncodeResult { status: WIN_ENC_ERR_LABEL_RANGE, byte_length: byte_pos },
+                                    false -> WindowsExportEncodeResult { status: WIN_ENC_ERR_LABEL_RANGE, byte_length: byte_position },
                                     true ->
                                         match label_set[label_index] {
-                                            true -> WindowsExportEncodeResult { status: WIN_ENC_ERR_DUPLICATE_LABEL, byte_length: byte_pos },
+                                            true -> WindowsExportEncodeResult {
+                                                    status: WIN_ENC_ERR_DUPLICATE_LABEL,
+                                                    byte_length: byte_position
+                                                },
                                             false -> {
                                                 label_set[label_index] = true;
-                                                label_offsets[label_index] = byte_pos;
+                                                label_offsets[label_index] = byte_position;
                                                 run_steps(
                                                     steps,
                                                     payload_pool,
                                                     step_index + 1u64,
-                                                    byte_pos,
+                                                    byte_position,
                                                     fixup_count,
                                                     label_set,
                                                     label_offsets,
-                                                    out_bytes,
+                                                    output_bytes,
                                                     fixups
                                                 )
                                             }
@@ -660,24 +673,24 @@ public machine encode_windows_internet_steps(
                                             _ -> 0xebu8
                                         }
                                 };
-                                match out_bytes.length >= 2u64 && byte_pos <= out_bytes.length - 2u64 && fixup_count < fixups.length {
-                                    false -> WindowsExportEncodeResult { status: WIN_ENC_ERR_CAPACITY, byte_length: byte_pos },
+                                match output_bytes.length >= 2u64 && byte_position <= output_bytes.length - 2u64 && fixup_count < fixups.length {
+                                    false -> WindowsExportEncodeResult { status: WIN_ENC_ERR_CAPACITY, byte_length: byte_position },
                                     true -> {
-                                        out_bytes[byte_pos] = opcode;
-                                        out_bytes[byte_pos + 1u64] = 0u8;
+                                        output_bytes[byte_position] = opcode;
+                                        output_bytes[byte_position + 1u64] = 0u8;
                                         fixups[fixup_count] = WindowsBranchFixup {
-                                            field_offset: byte_pos + 1u64,
+                                            field_offset: byte_position + 1u64,
                                             target_label: step.payload_start_or_label
                                         };
                                         run_steps(
                                             steps,
                                             payload_pool,
                                             step_index + 1u64,
-                                            byte_pos + 2u64,
+                                            byte_position + 2u64,
                                             fixup_count + 1u64,
                                             label_set,
                                             label_offsets,
-                                            out_bytes,
+                                            output_bytes,
                                             fixups
                                         )
                                     }

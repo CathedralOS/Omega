@@ -774,9 +774,9 @@ fn load_reuse_source(
         return None;
     }
     let def = single_def(instruction).ok()?;
-    let reg = function.virtual_register(def)?;
+    let register = function.virtual_register(def)?;
     if !matches!(
-        reg.origin,
+        register.origin,
         VirtualRegisterOrigin::InstructionResult { instruction: id, .. } if id == instruction.id
     ) {
         return None;

@@ -1,7 +1,7 @@
 // Exact value operands of compiler-owned placement lifecycle operations (`View`).
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/representations/operation-operands/src/access_lifecycles.rs` 1:1.
 
-use structural_stores.omg as ss;
+use structural_stores.omg;
 
 public data StructuralArgRef [copy] {
     place: u64;
@@ -25,8 +25,8 @@ public machine access_lifecycle_from_arguments(
         true -> {
             let storage: StructuralArgRef = arguments[0u64];
             let profile: StructuralArgRef = arguments[1u64];
-            let reading: bool8 = storage.access == |ss|::STRUCT_ACCESS_SHARED_BORROW || storage.access == |ss|::STRUCT_ACCESS_MUTABLE_BORROW;
-            match reading && profile.access == |ss|::STRUCT_ACCESS_SHARED_BORROW {
+            let reading: bool8 = storage.access == |structural_stores|::STRUCT_ACCESS_SHARED_BORROW || storage.access == |structural_stores|::STRUCT_ACCESS_MUTABLE_BORROW;
+            match reading && profile.access == |structural_stores|::STRUCT_ACCESS_SHARED_BORROW {
                 false -> AccessLifecycleOperands::Refused,
                 true -> AccessLifecycleOperands::View { storage: storage, profile: profile }
             }

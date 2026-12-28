@@ -3,7 +3,7 @@
 // includes it in the path.
 use members.omg;
 use production/storage_types.omg as storage;
-use {lowered_program_names}/lowered_program_ir.omg as ir;
+use {lowered_program_names}/lowered_program_ir.omg as lowered_program;
 use {lowered_program_names}/lowered_types.omg as types;
 use {psi_artifact_codec}/publication/canonical_publish.omg as codec;
 use {psi_artifact_codec}/publication/declaration_tags.omg as tags;
@@ -20,7 +20,7 @@ public data Projection {
 
 public machine trace(
     typed: @|types|::LoweredTypes,
-    program: @|ir|::LoweredProgram,
+    program: @|lowered_program|::LoweredProgram,
     map: @|storage|::TypeMap,
     input: @|codec|::CanonicalPublishInput,
     values: @[Place],
@@ -32,20 +32,20 @@ public machine trace(
     let outcome: bool8 = match {
         slot >= program.insts.length || slot >= (program.inst_count as u64) -> false,
         _ -> {
-            let op: |ir|::LoweredInst = |ir|::insts_at(program, slot);
-            let base: u64 = op.arg_a as u64;
-            let write: bool8 = op.op == |ir|::OP_FIELD_WRITE;
+            let slot_instruction: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, slot);
+            let base: u64 = slot_instruction.arg_a as u64;
+            let write: bool8 = slot_instruction.op == |lowered_program|::OP_FIELD_WRITE;
             let depth: u64 = path.count;
             match {
                 // A deferred index carries only its checked segment. Its
                 // storage remains part of the parent, even for affine elements.
                 // A shared element has no addressable place. Its field
                 // path starts at the index instruction itself.
-                op.op == |ir|::OP_INDEX_READ && slot < values.length && values[slot].id == 0 && values[slot].storage != 0 && values[slot].access == |tags|::ACCESS_SHARED_BORROW && values[slot].seg_count == 0 -> {
+                slot_instruction.op == |lowered_program|::OP_INDEX_READ && slot < values.length && values[slot].id == 0 && values[slot].storage != 0 && values[slot].access == |tags|::ACCESS_SHARED_BORROW && values[slot].seg_count == 0 -> {
                     path.root = slot;
                     true
                 },
-                op.op == |ir|::OP_INDEX_READ && slot < values.length && values[slot].id == 0 -> {
+                slot_instruction.op == |lowered_program|::OP_INDEX_READ && slot < values.length && values[slot].id == 0 -> {
                     let segment: u64 = values[slot].first_seg as u64;
                     match {
                         base == 0 || base > slot || depth >= path.segments.length || values[slot].seg_count != 1 -> false,
@@ -63,20 +63,20 @@ public machine trace(
                         }
                     }
                 },
-                op.op != |ir|::OP_FIELD_READ && !write -> {
+                slot_instruction.op != |lowered_program|::OP_FIELD_READ && !write -> {
                     path.root = slot;
                     true
                 },
                 write && depth != 0 -> false,
                 depth >= path.segments.length || base == 0 || base > slot || base > program.insts.length -> false,
                 _ -> {
-                    let receiver: u32 = |ir|::insts_at(program, base - 1).type_id as u32;
-                    let ty: u32 = |types|::reference_carrier(@typed.pool, receiver);
+                    let receiver: u32 = |lowered_program|::insts_at(program, base - 1).type_id as u32;
+                    let type_id: u32 = |types|::reference_carrier(@typed.pool, receiver);
                     let ordinal: u64 = match write {
-                        true -> op.imm_u64,
-                        false -> op.arg_b as u64
+                        true -> slot_instruction.imm_u64,
+                        false -> slot_instruction.arg_b as u64
                     };
-                    let member: Member = field(typed, program, map, input, ty, ordinal, op, slot);
+                    let member: Member = field(typed, program, map, input, type_id, ordinal, slot_instruction, slot);
                     match {
                         member.id == 0 -> false,
                         member.variant != 0 && depth + 1 >= path.segments.length -> false,
@@ -127,12 +127,12 @@ data Member [copy] {
 
 machine field(
     typed: @|types|::LoweredTypes,
-    program: @|ir|::LoweredProgram,
+    program: @|lowered_program|::LoweredProgram,
     map: @|storage|::TypeMap,
     input: @|codec|::CanonicalPublishInput,
     ty: u32,
     ordinal: u64,
-    op: |ir|::LoweredInst,
+    op: |lowered_program|::LoweredInst,
     instruction_slot: u64
 ) -> Member {
     let slot: u64 = (ty as u64) -| 1;
@@ -140,24 +140,27 @@ machine field(
     let outcome: Member = match {
         ty == 0 || slot >= map.ids.length || !nominal(@typed.pool, ty) -> Member { .. },
         _ -> {
-            let id: u64 = |storage|::id_at(map, slot);
-            let index: u64 = id -| 1;
+            let entry_id: u64 = |storage|::id_at(map, slot);
+            let index: u64 = entry_id -| 1;
             match {
-                id == 0 || index >= input.structural_type_count || index >= input.structural_types.length -> Member { .. },
+                entry_id == 0 || index >= input.structural_type_count || index >= input.structural_types.length -> Member { .. },
                 _ -> {
                     let row: |codec|::PublishedStructuralTypeSpec = input.structural_types[index];
-                    let fields: |members|::Roster = match op.op == |ir|::OP_FIELD_WRITE && row.case_count != 0 {
+                    let fields: |members|::Roster = match op.op == |lowered_program|::OP_FIELD_WRITE && row.case_count != 0 {
                         true -> |members|::case_destination(program, input, owner, op, row, instruction_slot),
                         false -> |members|::roster(program, input, owner, op, row)
                     };
                     let source: u64 = fields.source +| ordinal;
-                    let at: u64 = fields.published +| ordinal;
+                    let entry_position: u64 = fields.published +| ordinal;
                     match {
-                        row.id != id || !fields.valid || ordinal >= fields.count -> Member { .. },
+                        row.id != entry_id || !fields.valid || ordinal >= fields.count -> Member { .. },
                         source >= program.field_count || source >= program.fields.length || op.type_id == |types|::TYPE_NONE -> Member { .. },
-                        !|storage|::matches_field_value(typed, ty, |ir|::fields_at(program, source).symbol, op.type_id as u32) -> Member { .. },
-                        at >= input.structural_field_count || at >= input.structural_fields.length -> Member { .. },
-                        _ -> Member { id: input.structural_fields[at].id, variant: fields.variant }
+                        !|storage|::matches_field_value(typed, ty, |lowered_program|::fields_at(program, source).symbol, op.type_id as u32) -> Member { .. },
+                        entry_position >= input.structural_field_count || entry_position >= input.structural_fields.length -> Member { .. },
+                        _ -> Member {
+                                id: input.structural_fields[entry_position].id,
+                                variant: fields.variant
+                            }
                     }
                 }
             }
@@ -174,17 +177,17 @@ public machine append_path(
 ) -> bool8
     terminates by remaining
 {
-    let at: u64 = input.path_seg_count;
+    let entry_position: u64 = input.path_seg_count;
     let outcome: bool8 = match {
         remaining == 0 || (remaining == 1 && omit_leaf) -> true,
         remaining > path.segments.length -> false,
-        at >= input.path_segs.length -> {
+        entry_position >= input.path_segs.length -> {
             input.exhausted = true;
             false
         },
         _ -> {
-            input.path_segs[at] = path.segments[remaining - 1];
-            input.path_seg_count = at + 1;
+            input.path_segs[entry_position] = path.segments[remaining - 1];
+            input.path_seg_count = entry_position + 1;
             append_path(path, input, remaining - 1, omit_leaf)
         }
     };
@@ -230,15 +233,16 @@ public machine projected_root(
     value: Place,
     path: @mutable Projection
 ) -> u64 {
-    let at: u64 = value.first_seg as u64;
+    let entry_position: u64 = value.first_seg as u64;
     let seg_count: u64 = value.seg_count as u64;
     let depth: u64 = path.count;
     let borrow_access: bool8 = value.access == |tags|::ACCESS_SHARED_BORROW || value.access == |tags|::ACCESS_MUTABLE_BORROW || value.access == |tags|::ACCESS_WRITE_ONLY_BORROW;
     let outcome: u64 = match {
         seg_count == 0u64 -> value.id,
         value.id == 0u64 || !borrow_access || depth > path.segments.length || seg_count > path.segments.length - depth -> 0u64,
-        at > input.path_seg_count || seg_count > input.path_seg_count - at || at > input.path_segs.length || seg_count > input.path_segs.length - at -> 0u64,
-        !append_prefix_reversed(input, path, at, depth, seg_count) -> 0u64,
+        entry_position > input.path_seg_count || seg_count > input.path_seg_count - entry_position || entry_position > input.path_segs.length || seg_count > input.path_segs.length - entry_position ->
+            0u64,
+        !append_prefix_reversed(input, path, entry_position, depth, seg_count) -> 0u64,
         _ -> {
             path.count = depth + seg_count;
             value.id
@@ -264,13 +268,13 @@ public machine projected_root(
     machine append_prefix_reversed(
         input: @|codec|::CanonicalPublishInput,
         path: @mutable Projection,
-        at: u64,
+        entry_position: u64,
         dest: u64,
         remaining: u64
     ) -> bool8
         terminates by remaining
     {
-        let src: u64 = at +| (remaining -| 1u64);
+        let src: u64 = entry_position +| (remaining -| 1u64);
         let outcome: bool8 = match {
             remaining == 0u64 -> true,
             src >= input.path_segs.length || dest >= path.segments.length -> false,
@@ -280,7 +284,7 @@ public machine projected_root(
                     false -> false,
                     true -> {
                         path.segments[dest] = seg;
-                        append_prefix_reversed(input, path, at, dest +| 1u64, remaining - 1u64)
+                        append_prefix_reversed(input, path, entry_position, dest +| 1u64, remaining - 1u64)
                     }
                 }
             }
@@ -293,7 +297,7 @@ public machine projected_root(
 // the owned field when evaluated, before subsequent sibling borrows.
 public machine transfer(
     typed: @|types|::LoweredTypes,
-    program: @|ir|::LoweredProgram,
+    program: @|lowered_program|::LoweredProgram,
     map: @|storage|::TypeMap,
     values: @[Place],
     slot: u64,
@@ -309,24 +313,27 @@ public machine transfer(
             invalid,
         _ -> {
             let parent: Place = values[root];
-            let base: |ir|::LoweredInst = |ir|::insts_at(program, root);
+            let base: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, root);
             let local: u64 = (base.arg_a as u64) -| 1;
-            let key: u64 = (|ir|::insts_at(program, slot).type_id as u64) -| 1;
+            let key: u64 = (|lowered_program|::insts_at(program, slot).type_id as u64) -| 1;
             let first: u64 = input.path_seg_count;
-            let local_root: bool8 = (base.op == |ir|::OP_LOAD_LOCAL || base.op == |ir|::OP_PARAM) && base.arg_a != 0 && local < program.locals.length;
-            let rvalue_root: bool8 = base.op == |ir|::OP_CALL || base.op == |ir|::OP_BOUNDARY_CALL || base.op == |ir|::OP_INDIRECT_CALL || base.op == |ir|::OP_CASE_INIT
-                || base.op == |ir|::OP_STRUCT_INIT || base.op == |ir|::OP_BLOCK_PARAM || base.op == |ir|::OP_FIELD_READ;
+            let local_root: bool8 = (base.op == |lowered_program|::OP_LOAD_LOCAL || base.op == |lowered_program|::OP_PARAM) && base.arg_a != 0
+                && local < program.locals.length;
+            let rvalue_root: bool8 = base.op == |lowered_program|::OP_CALL || base.op == |lowered_program|::OP_BOUNDARY_CALL || base.op == |lowered_program|::OP_INDIRECT_CALL
+                || base.op == |lowered_program|::OP_CASE_INIT || base.op == |lowered_program|::OP_STRUCT_INIT || base.op == |lowered_program|::OP_BLOCK_PARAM
+                || base.op == |lowered_program|::OP_FIELD_READ;
             match {
                 !local_root && !rvalue_root -> invalid,
                 parent.access != |tags|::ACCESS_OWNED || whole(parent) == 0 || key >= map.ids.length -> invalid,
                 _ -> {
-                    let id: u64 = |storage|::id_at(map, key);
-                    match id != 0 && append_path(@path, input, path.count, false) {
+                    let entry_id: u64 = |storage|::id_at(map, key);
+                    match entry_id != 0 && append_path(@path, input, path.count, false) {
                         false -> invalid,
-                        true -> Place {
-                                id: |codec|::push_projected_move(input, producer, id, parent.id, first),
+                        true ->
+                            Place {
+                                id: |codec|::push_projected_move(input, producer, entry_id, parent.id, first),
                                 access: |tags|::ACCESS_OWNED,
-                                storage: id,
+                                storage: entry_id,
                                 ..
                             }
                     }
@@ -340,7 +347,7 @@ public machine transfer(
 // A dereference used only to reborrow a write-only place has no value.
 // Keep the checked reference as its source. Never construct an owned copy.
 public machine write_reborrow(
-    program: @|ir|::LoweredProgram,
+    program: @|lowered_program|::LoweredProgram,
     slot: u64,
     reference: u32
 ) -> bool8 {
@@ -348,8 +355,8 @@ public machine write_reborrow(
     let outcome: bool8 = match next < program.insts.length && next < (program.inst_count as u64) {
         false -> false,
         true -> {
-            let loan: |ir|::LoweredInst = |ir|::insts_at(program, next);
-            loan.op == |ir|::OP_BORROW && loan.arg_a as u64 == next && loan.arg_b == |types|::REF_ACCESS_WRITE_ONLY && loan.type_id == reference
+            let loan: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, next);
+            loan.op == |lowered_program|::OP_BORROW && loan.arg_a as u64 == next && loan.arg_b == |types|::REF_ACCESS_WRITE_ONLY && loan.type_id == reference
                 && loan.imm_u64 == 0 && loan.selection == 0
         }
     };
@@ -360,30 +367,31 @@ public machine write_reborrow(
 // field into a temporary. Its consumer receives the original field path.
 public machine lend(
     typed: @|types|::LoweredTypes,
-    program: @|ir|::LoweredProgram,
+    program: @|lowered_program|::LoweredProgram,
     map: @|storage|::TypeMap,
     values: @[Place],
     slot: u64,
     input: @mutable |codec|::CanonicalPublishInput
 ) -> Place {
     let invalid: Place = Place { .. };
-    let loan: |ir|::LoweredInst = |ir|::insts_at(program, slot);
+    let loan: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, slot);
     let source: u64 = loan.arg_a as u64;
-    let ty: u32 = |types|::type_data_a(@typed.pool, loan.type_id as u32);
-    let key: u64 = (ty as u64) -| 1;
+    let type_id: u32 = |types|::type_data_a(@typed.pool, loan.type_id as u32);
+    let key: u64 = (type_id as u64) -| 1;
     let access: u8 = |storage|::borrow_access(loan.arg_b);
     let loan_storage_id: u64 = |storage|::id_at(map, key);
     let outcome: Place = match {
         source == 0 || source > slot || loan.imm_u64 != 0 || access == 0 -> invalid,
         |types|::type_kind(@typed.pool, loan.type_id as u32) != |types|::TY_KIND_REFERENCE || |types|::type_data_b(@typed.pool, loan.type_id as u32) != loan.arg_b ->
             invalid,
-        !owned_call_type(@typed.pool, ty) || ty != |ir|::insts_at(program, source - 1).type_id || key >= map.ids.length || loan_storage_id == 0 -> invalid,
-        |ir|::insts_at(program, source - 1).op == |ir|::OP_DEREF && access == |tags|::ACCESS_WRITE_ONLY_BORROW -> {
-            let origin: u64 = |ir|::insts_at(program, source - 1).arg_a as u64;
+        !owned_call_type(@typed.pool, type_id) || type_id != |lowered_program|::insts_at(program, source - 1).type_id || key >= map.ids.length || loan_storage_id == 0 ->
+            invalid,
+        |lowered_program|::insts_at(program, source - 1).op == |lowered_program|::OP_DEREF && access == |tags|::ACCESS_WRITE_ONLY_BORROW -> {
+            let origin: u64 = |lowered_program|::insts_at(program, source - 1).arg_a as u64;
             let position: u64 = origin -| 1;
             match {
                 source != slot || origin == 0 || origin >= source || position >= program.insts.length || position >= values.length -> invalid,
-                |ir|::insts_at(program, position).type_id != loan.type_id || !write_reborrow(program, source - 1, loan.type_id as u32) -> invalid,
+                |lowered_program|::insts_at(program, position).type_id != loan.type_id || !write_reborrow(program, source - 1, loan.type_id as u32) -> invalid,
                 whole(values[position]) == 0 || values[position].access != access || values[position].storage != loan_storage_id -> invalid,
                 _ -> values[position]
             }
@@ -403,13 +411,13 @@ public machine lend(
                 !valid || root >= slot || root >= values.length || count > 16 -> invalid,
                 first > |codec|::CANONICAL_MAX_PATH_SEGS || count > |codec|::CANONICAL_MAX_PATH_SEGS - first -> invalid,
                 _ -> {
-                    let base: |ir|::LoweredInst = |ir|::insts_at(program, root);
+                    let base: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, root);
                     let local: u64 = base.arg_a as u64;
                     match {
                         place == 0 -> invalid,
                         // An immediately borrowed constructor already owns a
                         // whole place. Its operands are not local indices.
-                        base.op == |ir|::OP_ARRAY_INIT || base.op == |ir|::OP_STRUCT_INIT || base.op == |ir|::OP_CASE_INIT -> {
+                        base.op == |lowered_program|::OP_ARRAY_INIT || base.op == |lowered_program|::OP_STRUCT_INIT || base.op == |lowered_program|::OP_CASE_INIT -> {
                             let storage: u64 = values[root].storage;
                             match {
                                 count != 0 || root != slot -| 1 || access != |tags|::ACCESS_SHARED_BORROW -> invalid,
@@ -419,10 +427,10 @@ public machine lend(
                                 _ -> Place { id: place, storage: storage, access: access, .. }
                             }
                         },
-                        base.op != |ir|::OP_LOAD_LOCAL && base.op != |ir|::OP_PARAM -> invalid,
+                        base.op != |lowered_program|::OP_LOAD_LOCAL && base.op != |lowered_program|::OP_PARAM -> invalid,
                         local == 0 || local > program.locals.length || local >(program.local_count as u64) -> invalid,
-                        |ir|::locals_at(program, local - 1).type_id != base.type_id -> invalid,
-                        !permits_loan(typed, |ir|::locals_at(program, local - 1), loan.arg_b) -> invalid,
+                        |lowered_program|::locals_at(program, local - 1).type_id != base.type_id -> invalid,
+                        !permits_loan(typed, |lowered_program|::locals_at(program, local - 1), loan.arg_b) -> invalid,
                         !append_path(@path, input, count, false) -> invalid,
                         _ ->
                             Place {
@@ -443,7 +451,7 @@ public machine lend(
 
     machine permits_loan(
         typed: @|types|::LoweredTypes,
-        local: |ir|::LoweredLocal,
+        local: |lowered_program|::LoweredLocal,
         requested: u32
     ) -> bool8 {
         let outcome: bool8 = match |types|::type_kind(@typed.pool, local.type_id as u32) == |types|::TY_KIND_REFERENCE {

@@ -66,12 +66,12 @@ public data BSearchResult [copy] {
 
 machine bsearch_u64_loop(
     array: @[u64],
-    lo: u64,
+    lower_bound: u64,
     span: u64,
     needle: u64
 ) -> BSearchResult
-    requires lo <= array.length
-    requires span <= array.length - lo
+    requires lower_bound <= array.length
+    requires span <= array.length - lower_bound
     terminates by span
 {
     let outcome: BSearchResult = match span == 0u64 {
@@ -79,17 +79,17 @@ machine bsearch_u64_loop(
         false -> {
             let span_m1: u64 = span - 1u64;
             let half: u64 = span / 2u64;
-            match half <= span_m1 && half < array.length - lo {
+            match half <= span_m1 && half < array.length - lower_bound {
                 false -> BSearchResult { found: false, idx: 0u64 },
                 true -> {
-                    let mid: u64 = lo + half;
-                    let value: u64 = array[mid];
+                    let midpoint: u64 = lower_bound + half;
+                    let value: u64 = array[midpoint];
                     match value == needle {
-                        true -> BSearchResult { found: true, idx: mid },
+                        true -> BSearchResult { found: true, idx: midpoint },
                         false ->
                             match value < needle {
-                                true -> bsearch_u64_loop(array, mid + 1u64, span_m1 - half, needle),
-                                false -> bsearch_u64_loop(array, lo, half, needle)
+                                true -> bsearch_u64_loop(array, midpoint + 1u64, span_m1 - half, needle),
+                                false -> bsearch_u64_loop(array, lower_bound, half, needle)
                             }
                     }
                 }
@@ -118,31 +118,31 @@ machine zero_u8_prefix_loop(
 
 machine count_ops_single_pass_loop(
     sorted_targets: @[u64],
-    module_ops: @[u64],
-    op_remaining: u64,
+    module_operations: @[u64],
+    operation_remaining: u64,
     counts: @mutable [u8]
 ) -> u8
     requires sorted_targets.length <= counts.length
-    requires op_remaining <= module_ops.length
-    terminates by op_remaining
+    requires operation_remaining <= module_operations.length
+    terminates by operation_remaining
 {
-    let outcome: u8 = match op_remaining == 0u64 {
+    let outcome: u8 = match operation_remaining == 0u64 {
         true -> ERR_OK,
         false -> {
-            let op_idx: u64 = op_remaining - 1u64;
-            let hit: BSearchResult = bsearch_u64_loop(sorted_targets, 0u64, sorted_targets.length, module_ops[op_idx]);
+            let operation_index: u64 = operation_remaining - 1u64;
+            let hit: BSearchResult = bsearch_u64_loop(sorted_targets, 0u64, sorted_targets.length, module_operations[operation_index]);
             match hit.found && hit.idx < sorted_targets.length {
                 true -> {
-                    let prev: u8 = counts[hit.idx];
-                    match prev >= 1u8 {
+                    let previous: u8 = counts[hit.idx];
+                    match previous >= 1u8 {
                         true -> ERR_OP_REJOIN_NON_UNIQUE,
                         false -> {
-                            counts[hit.idx] = prev + 1u8;
-                            count_ops_single_pass_loop(sorted_targets, module_ops, op_idx, counts)
+                            counts[hit.idx] = previous + 1u8;
+                            count_ops_single_pass_loop(sorted_targets, module_operations, operation_index, counts)
                         }
                     }
                 },
-                false -> count_ops_single_pass_loop(sorted_targets, module_ops, op_idx, counts)
+                false -> count_ops_single_pass_loop(sorted_targets, module_operations, operation_index, counts)
             }
         }
     };
@@ -320,8 +320,8 @@ machine closed_rows_valid_loop(
 machine validate_ext_reqs_loop(
     rows: @[ExternalRequirementRow],
     index: u64,
-    has_prev: bool8,
-    prev_req: u64,
+    has_previous: bool8,
+    previous_req: u64,
     plan_report_id: u64,
     plan_digest: u64,
     sorted_req_ids: @[u64],
@@ -335,7 +335,7 @@ machine validate_ext_reqs_loop(
         true -> {
             let row: ExternalRequirementRow = rows[index];
             let in_roster: BSearchResult = bsearch_u64_loop(sorted_req_ids, 0u64, sorted_req_ids.length, row.requirement_id);
-            match (row.requirement_id == 0u64 || row.selected_id == 0u64 || (has_prev && prev_req >= row.requirement_id) || row.requirement_id == row.selected_id
+            match (row.requirement_id == 0u64 || row.selected_id == 0u64 || (has_previous && previous_req >= row.requirement_id) || row.requirement_id == row.selected_id
                     || row.plan_report_id != plan_report_id || row.plan_digest != plan_digest || !in_roster.found || closed_row_conflicts_loop(
                     closed_rows,
                     closed_rows.length,
@@ -385,30 +385,26 @@ public data RetainedValidationSpec [copy] {
 public machine validate_retained_native_artifact(
     state: RetainedValidationSpec
 ) -> u8 {
-    let outcome: u8 = match state.object_psi != state.manifest_semantic || state.image_psi != state.manifest_semantic {
-        true -> ERR_SEMANTIC_DISAGREES,
-        false ->
-            match state.object_target != state.artifact_target || state.image_target != state.artifact_target {
-                true -> ERR_TARGET_DISAGREES,
-                false ->
-                    match !state.closure_matches {
-                        true -> ERR_CLOSURE_DRIFT,
-                        false ->
-                            match state.has_exclusion_receipt && !state.exclusion_matches {
-                                true -> ERR_EXCLUSION_DRIFT,
-                                false ->
-                                    match state.closure_report_id == 0u64 {
-                                        true -> ERR_ZERO_CLOSURE_REPORT,
-                                        false ->
-                                            match !state.identity_matches {
-                                                true -> ERR_IDENTITY_DISAGREES,
-                                                false -> ERR_OK
-                                            }
-                                    }
-                            }
+    let outcome: u8 = match
+    state.object_psi != state.manifest_semantic || state.image_psi != state.manifest_semantic {
+        true -> ERR_SEMANTIC_DISAGREES, false -> match
+        state.object_target != state.artifact_target || state.image_target != state.artifact_target {
+            true -> ERR_TARGET_DISAGREES, false -> match !
+            state.closure_matches {
+                true -> ERR_CLOSURE_DRIFT, false -> match
+                state.has_exclusion_receipt && !state.exclusion_matches {
+                    true -> ERR_EXCLUSION_DRIFT, false -> match
+                    state.closure_report_id == 0u64 {
+                        true -> ERR_ZERO_CLOSURE_REPORT, false -> match !
+                        state.identity_matches {
+                            true -> ERR_IDENTITY_DISAGREES, false -> ERR_OK
+                        }
                     }
+                }
             }
-    };
+        }
+    }
+    ;
     outcome
 }
 

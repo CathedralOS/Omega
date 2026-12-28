@@ -159,8 +159,8 @@ impl TargetCostModel {
 
     // Architecture-only test fixtures use the historical Arm baseline.
     #[cfg(test)]
-    pub(crate) fn for_architecture(arch: Architecture) -> Self {
-        Self::for_target(match arch {
+    pub(crate) fn for_architecture(architecture: Architecture) -> Self {
+        Self::for_target(match architecture {
             Architecture::Aarch64 => NativeTarget::macos_arm64(),
             Architecture::X86_64 => NativeTarget::linux_x64(),
             Architecture::Alpha => NativeTarget::alpha_bootstrap(),

@@ -465,7 +465,7 @@ mod tests {
         let ordered: Vec<_> = family
             .coordinates()
             .iter()
-            .map(|c| c.requirement_identity.as_ref())
+            .map(|choice| choice.requirement_identity.as_ref())
             .collect();
         assert_eq!(ordered, ["op::a", "op::b", "op::c"]);
 
@@ -503,18 +503,21 @@ mod tests {
             canonical_path: "pkg::Clock".into(),
             authored_path: "Clock".into(),
         };
-        let t1 = ProviderSelectionSubject::BoundaryTrait(id.clone());
+        let original_trait_subject = ProviderSelectionSubject::BoundaryTrait(id.clone());
         let mut id_diff = id.clone();
         id_diff.application_identity = Some("<u32>".into());
-        let t2 = ProviderSelectionSubject::BoundaryTrait(id_diff);
+        let different_trait_subject = ProviderSelectionSubject::BoundaryTrait(id_diff);
         let req = ProviderSelectionSubject::BoundaryRequirement(id.clone());
 
-        assert!(t1.same_declaration_as(&ProviderSelectionSubject::BoundaryTrait(id)));
-        assert!(!t1.same_declaration_as(&t2));
-        assert!(!t1.same_declaration_as(&req));
-        assert_eq!(t1.package(), Some(pkg(9)));
-        assert_eq!(t1.canonical_path(), "pkg::Clock");
-        assert_eq!(t1.authored_path(), "Clock");
+        assert!(
+            original_trait_subject
+                .same_declaration_as(&ProviderSelectionSubject::BoundaryTrait(id))
+        );
+        assert!(!original_trait_subject.same_declaration_as(&different_trait_subject));
+        assert!(!original_trait_subject.same_declaration_as(&req));
+        assert_eq!(original_trait_subject.package(), Some(pkg(9)));
+        assert_eq!(original_trait_subject.canonical_path(), "pkg::Clock");
+        assert_eq!(original_trait_subject.authored_path(), "Clock");
 
         let mk_fam = |tag| {
             ProviderSelectionSubject::BoundaryOperatorFamily(

@@ -1,19 +1,19 @@
-use allocation_recovery_catalog.omg as cat;
-use spill_choice.omg as sc;
-use recovery_classification.omg as rc;
-use rewriting.omg as rw;
-use recovery.omg as rep;
+use allocation_recovery_catalog.omg;
+use spill_choice.omg;
+use recovery_classification.omg;
+use rewriting.omg;
+use recovery.omg;
 
 public data RecoveryTestBufs {
     selections: [u16; 4];
-    intervals: [|sc|::VregInterval; 8];
+    intervals: [|spill_choice|::VregInterval; 8];
     cand_pool: [u16; 16];
-    pairs: [|sc|::InterferencePair; 16];
+    pairs: [|spill_choice|::InterferencePair; 16];
     view_masks: [u64; 8];
-    active: [|sc|::ActiveHome; 8];
-    contenders: [|sc|::ContenderRow; 8];
-    operands: [|rw|::OperandEntry; 8];
-    settlements: [|rw|::BoundarySettlementRow; 4];
+    active: [|spill_choice|::ActiveHome; 8];
+    contenders: [|spill_choice|::ContenderRow; 8];
+    operands: [|rewriting|::OperandEntry; 8];
+    settlements: [|rewriting|::BoundarySettlementRow; 4];
 }
 
 public trait RecoveryTests {
@@ -26,16 +26,18 @@ public trait RecoveryTests {
 public data RecoveryTestFn = machine(bufs: @mutable RecoveryTestBufs) crashes? Trap;
 
 public machine with_recovery_bufs<const Test: RecoveryTestFn>()
-    crashes? Trap {
-    mutable bufs: RecoveryTestBufs;
-    Test(@mutable bufs);
+    crashes? Trap
+{
+    mutable buffers: RecoveryTestBufs;
+    Test(@mutable buffers);
 }
 
 machine require_true(
-    cond: bool8
+    condition: bool8
 )
-    crashes? Trap {
-    transition cond {
+    crashes? Trap
+{
+    transition condition {
         true -> {},
         _ -> {
             crash Trap;
@@ -47,29 +49,47 @@ public machine test_allocation_recovery_catalog_selection(
     bufs: @mutable RecoveryTestBufs
 )
     satisfies RecoveryTests::run
-    crashes? Trap {
-    let none: |cat|::CatalogLookupResult = |cat|::select_allocation_recovery_entry(|cat|::PHASE_ALLOCATION_RECOVERY, @bufs.selections[..], 0u64);
-    require_true(none.status == |cat|::CAT_OK_NONE);
+    crashes? Trap
+{
+    let none: |allocation_recovery_catalog|::CatalogLookupResult = |allocation_recovery_catalog|::select_allocation_recovery_entry(
+        |allocation_recovery_catalog|::PHASE_ALLOCATION_RECOVERY,
+        @bufs.selections[..],
+        0u64
+    );
+    require_true(none.status == |allocation_recovery_catalog|::CAT_OK_NONE);
 
-    bufs.selections[0u64] = |cat|::OPT_ACTIVE_RESIDENT_IMMEDIATE_U64_REMAT;
-    let remat: |cat|::CatalogLookupResult = |cat|::select_allocation_recovery_entry(|cat|::PHASE_ALLOCATION_RECOVERY, @bufs.selections[..], 1u64);
-    require_true(remat.status == |cat|::CAT_OK_SELECTED);
-    require_true(remat.rule == |cat|::RULE_PRESSURE_REMATERIALIZATION);
-    require_true(remat.availability == |cat|::AVAIL_ACTIVE_RESIDENT_IMMEDIATE_U64_REMAT);
+    bufs.selections[0u64] = |allocation_recovery_catalog|::OPT_ACTIVE_RESIDENT_IMMEDIATE_U64_REMAT;
+    let remat: |allocation_recovery_catalog|::CatalogLookupResult = |allocation_recovery_catalog|::select_allocation_recovery_entry(
+        |allocation_recovery_catalog|::PHASE_ALLOCATION_RECOVERY,
+        @bufs.selections[..],
+        1u64
+    );
+    require_true(remat.status == |allocation_recovery_catalog|::CAT_OK_SELECTED);
+    require_true(remat.rule == |allocation_recovery_catalog|::RULE_PRESSURE_REMATERIALIZATION);
+    require_true(remat.availability == |allocation_recovery_catalog|::AVAIL_ACTIVE_RESIDENT_IMMEDIATE_U64_REMAT);
 
-    bufs.selections[1u64] = |cat|::OPT_SHARED_ENTRY_FIXED_VIEW_COPY;
-    let comp: |cat|::CatalogLookupResult = |cat|::select_allocation_recovery_entry(|cat|::PHASE_ALLOCATION_RECOVERY, @bufs.selections[..], 2u64);
-    require_true(comp.status == |cat|::CAT_ERR_UNSUPPORTED_COMPOSITION);
+    bufs.selections[1u64] = |allocation_recovery_catalog|::OPT_SHARED_ENTRY_FIXED_VIEW_COPY;
+    let comp: |allocation_recovery_catalog|::CatalogLookupResult = |allocation_recovery_catalog|::select_allocation_recovery_entry(
+        |allocation_recovery_catalog|::PHASE_ALLOCATION_RECOVERY,
+        @bufs.selections[..],
+        2u64
+    );
+    require_true(comp.status == |allocation_recovery_catalog|::CAT_ERR_UNSUPPORTED_COMPOSITION);
 
-    let bad_phase: |cat|::CatalogLookupResult = |cat|::select_allocation_recovery_entry(0u8, @bufs.selections[..], 1u64);
-    require_true(bad_phase.status == |cat|::CAT_ERR_WRONG_PHASE);
+    let bad_phase: |allocation_recovery_catalog|::CatalogLookupResult = |allocation_recovery_catalog|::select_allocation_recovery_entry(
+        0u8,
+        @bufs.selections[..],
+        1u64
+    );
+    require_true(bad_phase.status == |allocation_recovery_catalog|::CAT_ERR_WRONG_PHASE);
 }
 
 public machine test_spill_choice_farthest_end_then_highest_vreg(
     bufs: @mutable RecoveryTestBufs
 )
     satisfies RecoveryTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Two physical views: 0 and 1 (disjoint footprints)
     bufs.view_masks[0u64] = 1u64;
     bufs.view_masks[1u64] = 2u64;
@@ -80,7 +100,7 @@ public machine test_spill_choice_farthest_end_then_highest_vreg(
     // vreg 1: [0, 12) -> view 0
     // vreg 2: [1, 20) -> view 1 (FARTHEST END = 20!)
     // vreg 3: [2, 10) -> pressure! contenders: vreg 3 (end=10), vreg 1 (end=12), vreg 2 (end=20) -> victim = 2!
-    bufs.intervals[0u64] = |sc|::VregInterval {
+    bufs.intervals[0u64] = |spill_choice|::VregInterval {
         virtual_register: 1u32,
         class_id: 0u16,
         block: 0u32,
@@ -89,7 +109,7 @@ public machine test_spill_choice_farthest_end_then_highest_vreg(
         cands_start: 0u64,
         cands_len: 2u64
     };
-    bufs.intervals[1u64] = |sc|::VregInterval {
+    bufs.intervals[1u64] = |spill_choice|::VregInterval {
         virtual_register: 2u32,
         class_id: 0u16,
         block: 0u32,
@@ -98,7 +118,7 @@ public machine test_spill_choice_farthest_end_then_highest_vreg(
         cands_start: 0u64,
         cands_len: 2u64
     };
-    bufs.intervals[2u64] = |sc|::VregInterval {
+    bufs.intervals[2u64] = |spill_choice|::VregInterval {
         virtual_register: 3u32,
         class_id: 0u16,
         block: 0u32,
@@ -107,11 +127,11 @@ public machine test_spill_choice_farthest_end_then_highest_vreg(
         cands_start: 0u64,
         cands_len: 2u64
     };
-    bufs.pairs[0u64] = |sc|::InterferencePair { lower: 1u32, higher: 2u32 };
-    bufs.pairs[1u64] = |sc|::InterferencePair { lower: 1u32, higher: 3u32 };
-    bufs.pairs[2u64] = |sc|::InterferencePair { lower: 2u32, higher: 3u32 };
+    bufs.pairs[0u64] = |spill_choice|::InterferencePair { lower: 1u32, higher: 2u32 };
+    bufs.pairs[1u64] = |spill_choice|::InterferencePair { lower: 1u32, higher: 3u32 };
+    bufs.pairs[2u64] = |spill_choice|::InterferencePair { lower: 2u32, higher: 3u32 };
 
-    let outcome: |sc|::SpillChoiceResult = |sc|::compute_function_spill_choice(
+    let outcome: |spill_choice|::SpillChoiceResult = |spill_choice|::compute_function_spill_choice(
         false,
         @bufs.intervals[..],
         3u64,
@@ -122,14 +142,14 @@ public machine test_spill_choice_farthest_end_then_highest_vreg(
         @mutable bufs.active[..],
         @mutable bufs.contenders[..]
     );
-    require_true(outcome.status == |sc|::SPILL_OK_CHOICE);
+    require_true(outcome.status == |spill_choice|::SPILL_OK_CHOICE);
     require_true(outcome.incoming == 3u32);
     require_true(outcome.selected_victim == 2u32);
     require_true(outcome.active_count == 2u64);
     require_true(outcome.contender_count == 3u64);
 
     // Non-overlapping vreg 3 starts at 20 -> no pressure
-    bufs.intervals[2u64] = |sc|::VregInterval {
+    bufs.intervals[2u64] = |spill_choice|::VregInterval {
         virtual_register: 3u32,
         class_id: 0u16,
         block: 0u32,
@@ -138,7 +158,7 @@ public machine test_spill_choice_farthest_end_then_highest_vreg(
         cands_start: 0u64,
         cands_len: 2u64
     };
-    let ok: |sc|::SpillChoiceResult = |sc|::compute_function_spill_choice(
+    let ok: |spill_choice|::SpillChoiceResult = |spill_choice|::compute_function_spill_choice(
         false,
         @bufs.intervals[..],
         3u64,
@@ -149,10 +169,10 @@ public machine test_spill_choice_farthest_end_then_highest_vreg(
         @mutable bufs.active[..],
         @mutable bufs.contenders[..]
     );
-    require_true(ok.status == |sc|::SPILL_OK_NO_PRESSURE);
+    require_true(ok.status == |spill_choice|::SPILL_OK_NO_PRESSURE);
 
     // Negative: contender buffer capacity overflow fails closed with SPILL_ERR_CAPACITY instead of dropping contenders.
-    bufs.intervals[2u64] = |sc|::VregInterval {
+    bufs.intervals[2u64] = |spill_choice|::VregInterval {
         virtual_register: 3u32,
         class_id: 0u16,
         block: 0u32,
@@ -161,8 +181,8 @@ public machine test_spill_choice_farthest_end_then_highest_vreg(
         cands_start: 0u64,
         cands_len: 2u64
     };
-    mutable tiny_contenders: [|sc|::ContenderRow; 2];
-    let cap_ovf: |sc|::SpillChoiceResult = |sc|::compute_function_spill_choice(
+    mutable tiny_contenders: [|spill_choice|::ContenderRow; 2];
+    let capacity_ovf: |spill_choice|::SpillChoiceResult = |spill_choice|::compute_function_spill_choice(
         false,
         @bufs.intervals[..],
         3u64,
@@ -173,10 +193,10 @@ public machine test_spill_choice_farthest_end_then_highest_vreg(
         @mutable bufs.active[..],
         @mutable tiny_contenders[..]
     );
-    require_true(cap_ovf.status == |sc|::SPILL_ERR_CAPACITY);
+    require_true(capacity_ovf.status == |spill_choice|::SPILL_ERR_CAPACITY);
 
     // Negative: OOB int_len, unsorted pairs, and OOB candidate view index fail closed.
-    require_true(|sc|::compute_function_spill_choice(
+    require_true(|spill_choice|::compute_function_spill_choice(
         false,
         @bufs.intervals[..],
         99u64,
@@ -186,12 +206,12 @@ public machine test_spill_choice_farthest_end_then_highest_vreg(
         @bufs.view_masks[..],
         @mutable bufs.active[..],
         @mutable bufs.contenders[..]
-    ).status == |sc|::SPILL_ERR_CAPACITY);
+    ).status == |spill_choice|::SPILL_ERR_CAPACITY);
 
-    bufs.pairs[0u64] = |sc|::InterferencePair { lower: 2u32, higher: 3u32 };
-    bufs.pairs[1u64] = |sc|::InterferencePair { lower: 1u32, higher: 2u32 };
-    require_true(|sc|::registers_interfere(1u32, 3u32, @bufs.pairs[..], 2u64));
-    require_true(|sc|::compute_function_spill_choice(
+    bufs.pairs[0u64] = |spill_choice|::InterferencePair { lower: 2u32, higher: 3u32 };
+    bufs.pairs[1u64] = |spill_choice|::InterferencePair { lower: 1u32, higher: 2u32 };
+    require_true(|spill_choice|::registers_interfere(1u32, 3u32, @bufs.pairs[..], 2u64));
+    require_true(|spill_choice|::compute_function_spill_choice(
         false,
         @bufs.intervals[..],
         3u64,
@@ -201,12 +221,12 @@ public machine test_spill_choice_farthest_end_then_highest_vreg(
         @bufs.view_masks[..],
         @mutable bufs.active[..],
         @mutable bufs.contenders[..]
-    ).status == |sc|::SPILL_ERR_CAPACITY);
+    ).status == |spill_choice|::SPILL_ERR_CAPACITY);
 
-    bufs.pairs[0u64] = |sc|::InterferencePair { lower: 1u32, higher: 2u32 };
-    bufs.pairs[1u64] = |sc|::InterferencePair { lower: 1u32, higher: 3u32 };
+    bufs.pairs[0u64] = |spill_choice|::InterferencePair { lower: 1u32, higher: 2u32 };
+    bufs.pairs[1u64] = |spill_choice|::InterferencePair { lower: 1u32, higher: 3u32 };
     bufs.cand_pool[1u64] = 99u16;
-    require_true(|sc|::compute_function_spill_choice(
+    require_true(|spill_choice|::compute_function_spill_choice(
         false,
         @bufs.intervals[..],
         3u64,
@@ -216,48 +236,49 @@ public machine test_spill_choice_farthest_end_then_highest_vreg(
         @bufs.view_masks[..],
         @mutable bufs.active[..],
         @mutable bufs.contenders[..]
-    ).status == |sc|::SPILL_ERR_CAPACITY);
+    ).status == |spill_choice|::SPILL_ERR_CAPACITY);
 }
 
 public machine test_recovery_classification_and_rewriting_primitives(
     bufs: @mutable RecoveryTestBufs
 )
     satisfies RecoveryTests::run
-    crashes? Trap {
-    let u64_ty: |rc|::ScalarTypeSpec = |rc|::ScalarTypeSpec {
+    crashes? Trap
+{
+    let u64_type: |recovery_classification|::ScalarTypeSpec = |recovery_classification|::ScalarTypeSpec {
         is_integer: true,
         is_address: false,
         is_unsigned: true,
         has_bits: true,
         bits: 64u16
     };
-    let u32_ty: |rc|::ScalarTypeSpec = |rc|::ScalarTypeSpec {
+    let u32_type: |recovery_classification|::ScalarTypeSpec = |recovery_classification|::ScalarTypeSpec {
         is_integer: true,
         is_address: false,
         is_unsigned: true,
         has_bits: true,
         bits: 32u16
     };
-    require_true(|rc|::is_fixed_unsigned_u64(u64_ty));
-    require_true(!|rc|::is_fixed_unsigned_u64(u32_ty));
+    require_true(|recovery_classification|::is_fixed_unsigned_u64(u64_type));
+    require_true(!|recovery_classification|::is_fixed_unsigned_u64(u32_type));
 
-    let good: u8 = |rc|::classify_immediate_u64_eligibility(|rc|::VictimEligibilityInput {
-        scalar: u64_ty,
-        origin: |rc|::ORIGIN_INSTRUCTION_RESULT,
+    let good: u8 = |recovery_classification|::classify_immediate_u64_eligibility(|recovery_classification|::VictimEligibilityInput {
+        scalar: u64_type,
+        origin: |recovery_classification|::ORIGIN_INSTRUCTION_RESULT,
         has_edge_use: false,
         fragment_count: 1u64,
         fragment_block: 0u32,
         choice_block: 0u32,
         edge_connector_count: 0u64,
         has_future_fixed_use: false,
-        def_kind: |rc|::DEF_KIND_MATERIALIZE_I64,
+        def_kind: |recovery_classification|::DEF_KIND_MATERIALIZE_I64,
         future_use_count: 2u64
     });
-    require_true(good == |rc|::CLASS_ADMITTED_IMMEDIATE_U64_REMAT);
+    require_true(good == |recovery_classification|::CLASS_ADMITTED_IMMEDIATE_U64_REMAT);
 
     // Negative: unknown origin fails closed as CLASS_NO_UNSUPPORTED_RANGE_SHAPE.
-    let bad_origin: u8 = |rc|::classify_immediate_u64_eligibility(|rc|::VictimEligibilityInput {
-        scalar: u64_ty,
+    let bad_origin: u8 = |recovery_classification|::classify_immediate_u64_eligibility(|recovery_classification|::VictimEligibilityInput {
+        scalar: u64_type,
         origin: 99u8,
         has_edge_use: false,
         fragment_count: 1u64,
@@ -265,122 +286,123 @@ public machine test_recovery_classification_and_rewriting_primitives(
         choice_block: 0u32,
         edge_connector_count: 0u64,
         has_future_fixed_use: false,
-        def_kind: |rc|::DEF_KIND_MATERIALIZE_I64,
+        def_kind: |recovery_classification|::DEF_KIND_MATERIALIZE_I64,
         future_use_count: 2u64
     });
-    require_true(bad_origin == |rc|::CLASS_NO_UNSUPPORTED_RANGE_SHAPE);
+    require_true(bad_origin == |recovery_classification|::CLASS_NO_UNSUPPORTED_RANGE_SHAPE);
 
-    let proof_def: u8 = |rc|::classify_immediate_u64_eligibility(|rc|::VictimEligibilityInput {
-        scalar: u64_ty,
-        origin: |rc|::ORIGIN_INSTRUCTION_RESULT,
+    let proof_definition: u8 = |recovery_classification|::classify_immediate_u64_eligibility(|recovery_classification|::VictimEligibilityInput {
+        scalar: u64_type,
+        origin: |recovery_classification|::ORIGIN_INSTRUCTION_RESULT,
         has_edge_use: false,
         fragment_count: 1u64,
         fragment_block: 0u32,
         choice_block: 0u32,
         edge_connector_count: 0u64,
         has_future_fixed_use: false,
-        def_kind: |rc|::DEF_KIND_PROOF_BEARING,
+        def_kind: |recovery_classification|::DEF_KIND_PROOF_BEARING,
         future_use_count: 2u64
     });
-    require_true(proof_def == |rc|::CLASS_NO_PROOF_BEARING_DEF);
+    require_true(proof_definition == |recovery_classification|::CLASS_NO_PROOF_BEARING_DEF);
 
-    let role: |rc|::VictimRoleResult = |rc|::classify_victim_role(2u32, 3u32, true, 1u16, true, 1u16);
-    require_true(role.role == |rc|::ROLE_ACTIVE_RESIDENT);
+    let role: |recovery_classification|::VictimRoleResult = |recovery_classification|::classify_victim_role(2u32, 3u32, true, 1u16, true, 1u16);
+    require_true(role.role == |recovery_classification|::ROLE_ACTIVE_RESIDENT);
     require_true(role.reclaimed_view == 1u16);
 
     // PreAllocationPolicy bitmask operations
-    let second_param: |rw|::PreAllocationPolicy = |rw|::PreAllocationPolicy { enabled: |rw|::POLICY_SAME_BLOCK_COPY_I64 };
-    let p2: |rw|::PreAllocationPolicy = |rw|::PreAllocationPolicy { enabled: |rw|::POLICY_ADDRESS_FOLD };
-    let merged: |rw|::PreAllocationPolicy = |rw|::policy_union(second_param, p2);
-    require_true(|rw|::policy_contains(merged, second_param));
-    require_true(|rw|::policy_contains(merged, p2));
-    require_true(!|rw|::policy_contains(second_param, p2));
+    let second_param: |rewriting|::PreAllocationPolicy = |rewriting|::PreAllocationPolicy { enabled: |rewriting|::POLICY_SAME_BLOCK_COPY_I64 };
+    let p2: |rewriting|::PreAllocationPolicy = |rewriting|::PreAllocationPolicy { enabled: |rewriting|::POLICY_ADDRESS_FOLD };
+    let merged: |rewriting|::PreAllocationPolicy = |rewriting|::policy_union(second_param, p2);
+    require_true(|rewriting|::policy_contains(merged, second_param));
+    require_true(|rewriting|::policy_contains(merged, p2));
+    require_true(!|rewriting|::policy_contains(second_param, p2));
 
     // Operand probes: last_definition_before and register_occurs_once
-    bufs.operands[0u64] = |rw|::OperandEntry {
+    bufs.operands[0u64] = |rewriting|::OperandEntry {
         instruction_index: 1u64,
         virtual_register: 5u32,
-        access: |rw|::ACCESS_DEF
+        access: |rewriting|::ACCESS_DEF
     };
-    bufs.operands[1u64] = |rw|::OperandEntry {
+    bufs.operands[1u64] = |rewriting|::OperandEntry {
         instruction_index: 3u64,
         virtual_register: 5u32,
-        access: |rw|::ACCESS_DEF
+        access: |rewriting|::ACCESS_DEF
     };
-    bufs.operands[2u64] = |rw|::OperandEntry {
+    bufs.operands[2u64] = |rewriting|::OperandEntry {
         instruction_index: 4u64,
         virtual_register: 7u32,
-        access: |rw|::ACCESS_USE
+        access: |rewriting|::ACCESS_USE
     };
-    bufs.operands[3u64] = |rw|::OperandEntry {
+    bufs.operands[3u64] = |rewriting|::OperandEntry {
         instruction_index: 2u64,
         virtual_register: 9u32,
         access: 99u8
     };
-    let ld: |rw|::LastDefResult = |rw|::last_definition_before(@bufs.operands[..], 3u64, 5u64, 5u32);
+    let ld: |rewriting|::LastDefResult = |rewriting|::last_definition_before(@bufs.operands[..], 3u64, 5u64, 5u32);
     require_true(ld.found);
     require_true(ld.position == 3u64);
     // Negative: unknown access tag is not treated as a def, and OOB op_len fails closed.
-    require_true(!|rw|::last_definition_before(@bufs.operands[..], 4u64, 5u64, 9u32).found);
-    require_true(!|rw|::last_definition_before(@bufs.operands[..], 99u64, 5u64, 5u32).found);
-    require_true(!|rw|::register_occurs_once(@bufs.operands[..], 3u64, 5u32));
-    require_true(|rw|::register_occurs_once(@bufs.operands[..], 3u64, 7u32));
-    require_true(!|rw|::register_occurs_once(@bufs.operands[..], 99u64, 7u32));
+    require_true(!|rewriting|::last_definition_before(@bufs.operands[..], 4u64, 5u64, 9u32).found);
+    require_true(!|rewriting|::last_definition_before(@bufs.operands[..], 99u64, 5u64, 5u32).found);
+    require_true(!|rewriting|::register_occurs_once(@bufs.operands[..], 3u64, 5u32));
+    require_true(|rewriting|::register_occurs_once(@bufs.operands[..], 3u64, 7u32));
+    require_true(!|rewriting|::register_occurs_once(@bufs.operands[..], 99u64, 7u32));
 
     // Boundary settlement shifting
-    bufs.settlements[0u64] = |rw|::BoundarySettlementRow { block: 0u32, instruction_index: 1u32 };
-    bufs.settlements[1u64] = |rw|::BoundarySettlementRow { block: 0u32, instruction_index: 4u32 };
-    bufs.settlements[2u64] = |rw|::BoundarySettlementRow { block: 1u32, instruction_index: 4u32 };
-    let sh: u8 = |rw|::shift_boundary_settlements(@mutable bufs.settlements[..], 3u64, 0u32, 5u32, 2u32);
-    require_true(sh == |rw|::SHIFT_OK);
+    bufs.settlements[0u64] = |rewriting|::BoundarySettlementRow { block: 0u32, instruction_index: 1u32 };
+    bufs.settlements[1u64] = |rewriting|::BoundarySettlementRow { block: 0u32, instruction_index: 4u32 };
+    bufs.settlements[2u64] = |rewriting|::BoundarySettlementRow { block: 1u32, instruction_index: 4u32 };
+    let sh: u8 = |rewriting|::shift_boundary_settlements(@mutable bufs.settlements[..], 3u64, 0u32, 5u32, 2u32);
+    require_true(sh == |rewriting|::SHIFT_OK);
     require_true(bufs.settlements[0u64].instruction_index == 1u32);
     require_true(bufs.settlements[1u64].instruction_index == 3u32);
     require_true(bufs.settlements[2u64].instruction_index == 4u32);
 
     // Negative: later out-of-range settlement rejects without mutating earlier rows; OOB len fails closed.
-    bufs.settlements[0u64] = |rw|::BoundarySettlementRow { block: 0u32, instruction_index: 4u32 };
-    bufs.settlements[1u64] = |rw|::BoundarySettlementRow { block: 0u32, instruction_index: 9u32 };
-    require_true(|rw|::shift_boundary_settlements(@mutable bufs.settlements[..], 2u64, 0u32, 5u32, 2u32) == |rw|::SHIFT_ERR_SOURCE_MISMATCH);
+    bufs.settlements[0u64] = |rewriting|::BoundarySettlementRow { block: 0u32, instruction_index: 4u32 };
+    bufs.settlements[1u64] = |rewriting|::BoundarySettlementRow { block: 0u32, instruction_index: 9u32 };
+    require_true(|rewriting|::shift_boundary_settlements(@mutable bufs.settlements[..], 2u64, 0u32, 5u32, 2u32) == |rewriting|::SHIFT_ERR_SOURCE_MISMATCH);
     require_true(bufs.settlements[0u64].instruction_index == 4u32);
-    require_true(|rw|::shift_boundary_settlements(@mutable bufs.settlements[..], 99u64, 0u32, 5u32, 2u32) == |rw|::SHIFT_ERR_SOURCE_MISMATCH);
+    require_true(|rewriting|::shift_boundary_settlements(@mutable bufs.settlements[..], 99u64, 0u32, 5u32, 2u32) == |rewriting|::SHIFT_ERR_SOURCE_MISMATCH);
 }
 
 public machine test_wired_all_recovery_entrypoints(
     bufs: @mutable RecoveryTestBufs
 )
     satisfies RecoveryTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let _s: @mutable [u16; 4] = @mutable bufs.selections;
 
     // 1. allocation_recovery_catalog.omg (fail-closed unknown phase)
     let empty_sel: [u16; 0] = [];
-    let cat_bad: |cat|::CatalogLookupResult = |rep|::rec_select_allocation_recovery_entry(255u8, @empty_sel[..], 0u64);
-    require_true(cat_bad.status == |cat|::CAT_ERR_WRONG_PHASE);
+    let cat_bad: |allocation_recovery_catalog|::CatalogLookupResult = |recovery|::rec_select_allocation_recovery_entry(255u8, @empty_sel[..], 0u64);
+    require_true(cat_bad.status == |allocation_recovery_catalog|::CAT_ERR_WRONG_PHASE);
 
     // 2. recovery_classification.omg (positive u64 vs negative i64)
-    let u64_spec: |rc|::ScalarTypeSpec = |rc|::ScalarTypeSpec {
+    let u64_spec: |recovery_classification|::ScalarTypeSpec = |recovery_classification|::ScalarTypeSpec {
         is_integer: true,
         is_address: false,
         is_unsigned: true,
         has_bits: true,
         bits: 64u16
     };
-    let i64_spec: |rc|::ScalarTypeSpec = |rc|::ScalarTypeSpec {
+    let i64_spec: |recovery_classification|::ScalarTypeSpec = |recovery_classification|::ScalarTypeSpec {
         is_integer: true,
         is_address: false,
         is_unsigned: false,
         has_bits: true,
         bits: 64u16
     };
-    require_true(|rep|::rec_is_fixed_unsigned_u64(u64_spec));
-    require_true(!|rep|::rec_is_fixed_unsigned_u64(i64_spec));
+    require_true(|recovery|::rec_is_fixed_unsigned_u64(u64_spec));
+    require_true(!|recovery|::rec_is_fixed_unsigned_u64(i64_spec));
 
     // 3. rewriting.omg
-    let empty_pol: |rw|::PreAllocationPolicy = |rep|::rec_policy_empty();
-    require_true(|rw|::policy_contains(empty_pol, empty_pol));
+    let empty_pol: |rewriting|::PreAllocationPolicy = |recovery|::rec_policy_empty();
+    require_true(|rewriting|::policy_contains(empty_pol, empty_pol));
 
     // 4. spill_choice.omg (positive interfering pair vs non-interfering)
-    let pairs: [|sc|::InterferencePair; 1] = [|sc|::InterferencePair { lower: 2u32, higher: 5u32 }];
-    require_true(|rep|::rec_registers_interfere(5u32, 2u32, @pairs[..], 1u64));
-    require_true(!|rep|::rec_registers_interfere(2u32, 9u32, @pairs[..], 1u64));
+    let pairs: [|spill_choice|::InterferencePair; 1] = [|spill_choice|::InterferencePair { lower: 2u32, higher: 5u32 }];
+    require_true(|recovery|::rec_registers_interfere(5u32, 2u32, @pairs[..], 1u64));
+    require_true(!|recovery|::rec_registers_interfere(2u32, 9u32, @pairs[..], 1u64));
 }

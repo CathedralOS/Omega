@@ -454,7 +454,7 @@ fn an_ieee_float_order_chain_theorem_checks_within_default_budget() {
     let format = IeeeFloatFormat::Binary64;
     let scalar = ScalarType::IeeeFloat(format);
     let id = ValueId::new(1).unwrap();
-    let x = ScalarTerm::value(id, scalar);
+    let parameter_term = ScalarTerm::value(id, scalar);
     let zero = ScalarTerm::IeeeFloatLiteral(IeeeFloatValue::Binary64(0.0f64.to_bits()));
     let one = ScalarTerm::IeeeFloatLiteral(IeeeFloatValue::Binary64(1.0f64.to_bits()));
     let lt = |left, right| Proposition::ScalarIeeeFloatComparison {
@@ -463,9 +463,9 @@ fn an_ieee_float_order_chain_theorem_checks_within_default_budget() {
         left,
         right,
     };
-    let premise = lt(one.clone(), x.clone());
+    let premise = lt(one.clone(), parameter_term.clone());
     let zero_lt_one = lt(zero.clone(), one);
-    let goal = lt(zero, x.clone());
+    let goal = lt(zero, parameter_term.clone());
     let proof = ProofNode {
         conclusion: goal.clone(),
         rule: ProofRule::IeeeFloatOrderChain(vec![
@@ -503,7 +503,7 @@ fn an_ieee_float_order_chain_theorem_checks_within_default_budget() {
 
     // Negative twin: a stronger unproved goal (x > 2.0f64 from x > 1.0f64) is refused.
     let two = ScalarTerm::IeeeFloatLiteral(IeeeFloatValue::Binary64(2.0f64.to_bits()));
-    let stronger_goal = lt(two.clone(), x);
+    let stronger_goal = lt(two.clone(), parameter_term);
     let forged = ProofNode {
         conclusion: stronger_goal.clone(),
         rule: ProofRule::IeeeFloatOrderChain(vec![

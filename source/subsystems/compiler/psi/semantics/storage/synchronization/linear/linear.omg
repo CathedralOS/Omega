@@ -3,8 +3,8 @@
 // validates readiness continuation chains, and masks entry-input roots in
 // executable scope.
 
-use {sync_model}/token_wait.omg as tw;
-use verdict.omg as vd;
+use {sync_model}/token_wait.omg;
+use verdict.omg;
 
 public const TOKEN_CALL_LOCAL: u8 = 0u8;
 public const TOKEN_CALL_PENDING_PROVIDER: u8 = 1u8;
@@ -16,7 +16,7 @@ public const CALLEE_MACHINE: u8 = 1u8;
 public const CALLEE_BOUNDARY: u8 = 2u8;
 
 public data ReadinessStepRow [copy] {
-    call: |vd|::PausedCall;
+    call: |verdict|::PausedCall;
     matches_expected_machine: bool8;
     callee_kind: u8;
     callee_id: u64;
@@ -33,7 +33,7 @@ public data TokenSiteMeta [copy] {
 // Mirrors `TokenSummary::invocation_scope`: open interface whenever any site
 // performs an internal wait or callback; executable otherwise.
 machine invocation_scope_loop(
-    tokens: @[|tw|::LiveToken],
+    tokens: @[|token_wait|::LiveToken],
     sites: @[TokenSiteMeta],
     cursor: u64
 ) -> u8
@@ -41,10 +41,10 @@ machine invocation_scope_loop(
     terminates by tokens.length - cursor
 {
     let outcome: u8 = match cursor < tokens.length {
-        false -> |vd|::SCOPE_EXECUTABLE,
+        false -> |verdict|::SCOPE_EXECUTABLE,
         true ->
             match tokens[cursor].internal_wait || sites[cursor].is_callback {
-                true -> |vd|::SCOPE_OPEN_INTERFACE,
+                true -> |verdict|::SCOPE_OPEN_INTERFACE,
                 false -> invocation_scope_loop(tokens, sites, cursor + 1u64)
             }
     };
@@ -52,7 +52,7 @@ machine invocation_scope_loop(
 }
 
 public machine invocation_scope(
-    tokens: @[|tw|::LiveToken],
+    tokens: @[|token_wait|::LiveToken],
     sites: @[TokenSiteMeta]
 ) -> u8
     requires tokens.length == sites.length
@@ -64,17 +64,17 @@ public machine invocation_scope(
 // roots below `input_count` represent entry parameters with no proved
 // distinctness and become `UNKNOWN_ROOT` in `SCOPE_EXECUTABLE`.
 machine mask_path_for_executable(
-    path: |tw|::PlacePath,
+    path: |token_wait|::PlacePath,
     input_count: u64
-) -> |tw|::PlacePath {
+) -> |token_wait|::PlacePath {
     transition path.root < input_count {
-        true -> |tw|::PlacePath { root: |tw|::UNKNOWN_ROOT, start: 0u64, length: 0u64 },
+        true -> |token_wait|::PlacePath { root: |token_wait|::UNKNOWN_ROOT, start: 0u64, length: 0u64 },
         false -> path
     }
 }
 
 machine mask_tokens_loop(
-    tokens: @mutable [|tw|::LiveToken],
+    tokens: @mutable [|token_wait|::LiveToken],
     input_count: u64,
     cursor: u64
 )
@@ -84,10 +84,10 @@ machine mask_tokens_loop(
     match cursor < tokens.length {
         false -> {},
         true -> {
-            let current: |tw|::LiveToken = tokens[cursor];
-            let same_root_path: bool8 = current.held.root != |tw|::UNKNOWN_ROOT && current.held.root == current.target.root && current.held.start == current.target.start
+            let current: |token_wait|::LiveToken = tokens[cursor];
+            let same_root_path: bool8 = current.held.root != |token_wait|::UNKNOWN_ROOT && current.held.root == current.target.root && current.held.start == current.target.start
                 && current.held.length == current.target.length && current.held.length == 0u64;
-            match |tw|::is_opposite_channel_wait(current.kind, current.target_role) && same_root_path {
+            match |token_wait|::is_opposite_channel_wait(current.kind, current.target_role) && same_root_path {
                 true -> {
                     tokens[cursor].paired_channel_endpoint = true;
                 },
@@ -101,11 +101,11 @@ machine mask_tokens_loop(
 }
 
 public machine apply_executable_scope(
-    tokens: @mutable [|tw|::LiveToken],
+    tokens: @mutable [|token_wait|::LiveToken],
     scope: u8,
     input_count: u64
 ) {
-    match scope == |vd|::SCOPE_EXECUTABLE {
+    match scope == |verdict|::SCOPE_EXECUTABLE {
         true -> mask_tokens_loop(tokens, input_count, 0u64),
         false -> {}
     };
@@ -117,28 +117,28 @@ machine validate_readiness_loop(
     expected_machine: u64,
     parked_boundary: u64,
     cursor: u64
-) -> |vd|::PrivateWaitFailure
+) -> |verdict|::PrivateWaitFailure
     requires cursor <= steps.length
     terminates by steps.length - cursor
 {
-    let outcome: |vd|::PrivateWaitFailure = match cursor < steps.length {
-        false -> |vd|::ok_wait_result(),
+    let outcome: |verdict|::PrivateWaitFailure = match cursor < steps.length {
+        false -> |verdict|::ok_wait_result(),
         true -> {
             let step: ReadinessStepRow = steps[cursor];
             let is_last: bool8 = cursor + 1u64 == steps.length;
             match !step.matches_expected_machine || step.call.machine_id != expected_machine {
-                true -> |vd|::wait_failure(step.call.machine_id, step.call.operation_id, |vd|::FAIL_UNPROVED_CONTINUATION),
+                true -> |verdict|::wait_failure(step.call.machine_id, step.call.operation_id, |verdict|::FAIL_UNPROVED_CONTINUATION),
                 false ->
                     match is_last {
                         true ->
                             match step.callee_kind == CALLEE_BOUNDARY && step.callee_id == parked_boundary {
-                                true -> |vd|::ok_wait_result(),
-                                false -> |vd|::wait_failure(step.call.machine_id, step.call.operation_id, |vd|::FAIL_UNPROVED_CONTINUATION)
+                                true -> |verdict|::ok_wait_result(),
+                                false -> |verdict|::wait_failure(step.call.machine_id, step.call.operation_id, |verdict|::FAIL_UNPROVED_CONTINUATION)
                             },
                         false ->
                             match step.callee_kind == CALLEE_MACHINE {
                                 true -> validate_readiness_loop(steps, step.callee_id, parked_boundary, cursor + 1u64),
-                                false -> |vd|::wait_failure(step.call.machine_id, step.call.operation_id, |vd|::FAIL_UNPROVED_CONTINUATION)
+                                false -> |verdict|::wait_failure(step.call.machine_id, step.call.operation_id, |verdict|::FAIL_UNPROVED_CONTINUATION)
                             }
                     }
             }
@@ -151,9 +151,9 @@ public machine validate_readiness_chain(
     steps: @[ReadinessStepRow],
     entry_machine: u64,
     parked_boundary: u64
-) -> |vd|::PrivateWaitFailure {
+) -> |verdict|::PrivateWaitFailure {
     transition steps.length == 0u64 {
-        true -> |vd|::wait_failure(entry_machine, 0u64, |vd|::FAIL_UNPROVED_CONTINUATION),
+        true -> |verdict|::wait_failure(entry_machine, 0u64, |verdict|::FAIL_UNPROVED_CONTINUATION),
         false -> validate_readiness_loop(steps, entry_machine, parked_boundary, 0u64)
     }
 }
@@ -180,34 +180,34 @@ machine find_first_unknown_callback(
 // Mirrors `TokenSummary::verify` in `linear.rs`: checks unknown/missing-import
 // callback sites first, then delegates to `token_wait::verify_linear_tokens`.
 public machine verify_token_summary(
-    tokens: @[|tw|::LiveToken],
+    tokens: @[|token_wait|::LiveToken],
     sites: @[TokenSiteMeta],
-    projections: @[|tw|::Projection],
-    installed_handlers: @[|tw|::PlacePath],
-    edges_scratch: @mutable [|tw|::WaitEdge]
-) -> |vd|::PrivateWaitFailure
+    projections: @[|token_wait|::Projection],
+    installed_handlers: @[|token_wait|::PlacePath],
+    edges_scratch: @mutable [|token_wait|::WaitEdge]
+) -> |verdict|::PrivateWaitFailure
     requires tokens.length == sites.length
 {
-    let outcome: |vd|::PrivateWaitFailure = match tokens.length == 0u64 {
-        true -> |vd|::ok_wait_result(),
+    let outcome: |verdict|::PrivateWaitFailure = match tokens.length == 0u64 {
+        true -> |verdict|::ok_wait_result(),
         false -> {
             let bad_cb: u64 = find_first_unknown_callback(sites, 0u64);
             match bad_cb < sites.length {
                 true -> {
                     let meta: TokenSiteMeta = sites[bad_cb];
                     let cause: u8 = match meta.is_missing_import {
-                        true -> |vd|::FAIL_UNPROVED_IMPORT,
-                        false -> |vd|::FAIL_UNKNOWN_CALLBACK
+                        true -> |verdict|::FAIL_UNPROVED_IMPORT,
+                        false -> |verdict|::FAIL_UNKNOWN_CALLBACK
                     };
-                    |vd|::wait_failure(meta.machine_id, meta.operation_id, cause)
+                    |verdict|::wait_failure(meta.machine_id, meta.operation_id, cause)
                 },
                 false -> {
-                    let status: u32 = |tw|::verify_linear_tokens(tokens, projections, installed_handlers, edges_scratch);
-                    match status == |tw|::PROVED {
-                        true -> |vd|::ok_wait_result(),
+                    let status: u32 = |token_wait|::verify_linear_tokens(tokens, projections, installed_handlers, edges_scratch);
+                    match status == |token_wait|::PROVED {
+                        true -> |verdict|::ok_wait_result(),
                         false -> {
                             let first: TokenSiteMeta = sites[0u64];
-                            |vd|::wait_failure(first.machine_id, first.operation_id, |vd|::map_token_wait_status(status, false))
+                            |verdict|::wait_failure(first.machine_id, first.operation_id, |verdict|::map_token_wait_status(status, false))
                         }
                     }
                 }

@@ -108,13 +108,13 @@ machine valid(
 
 machine write_text(
     writer: @mutable |wire|::WireWriter,
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     pool: @[u8],
     span: |text|::ByteSpan
 ) -> bool8 {
     span.len != 0 && span.start <= pool.length && span.len <= pool.length - span.start && |wire|::write_string(
         writer,
-        out,
+        output_bytes,
         @pool[span.start..span.start + span.len]
     ) == |codec|::CODEC_OK
 }
@@ -123,7 +123,7 @@ machine write_text(
 // to a machine, its proof declaration and its callable association.
 // Encodes arbitrary-length caller-owned slices without fixed table caps.
 public machine write_slice(
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     offset: u64,
     pool: @[u8],
     abis: @[Abi],
@@ -142,9 +142,9 @@ public machine write_slice(
 ) -> |bytes|::WriteResult {
     mutable writer: |wire|::WireWriter = |wire|::writer_new();
     writer.offset = offset;
-    let ok: bool8 = |wire|::write_len(@mutable writer, out, abis.length) == |codec|::CODEC_OK && write_abis(
+    let ok: bool8 = |wire|::write_len(@mutable writer, output_bytes, abis.length) == |codec|::CODEC_OK && write_abis(
         @mutable writer,
-        out,
+        output_bytes,
         pool,
         abis,
         operands,
@@ -154,9 +154,9 @@ public machine write_slice(
         operand_keys,
         0,
         0
-    ) && |wire|::write_len(@mutable writer, out, requests.length) == |codec|::CODEC_OK && write_requests(
+    ) && |wire|::write_len(@mutable writer, output_bytes, requests.length) == |codec|::CODEC_OK && write_requests(
         @mutable writer,
-        out,
+        output_bytes,
         pool,
         abis,
         requests,
@@ -178,7 +178,7 @@ public machine write_slice(
 }
 
 public machine write(
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     offset: u64,
     pool: @[u8],
     rows: @CallingPolicies,
@@ -191,7 +191,7 @@ public machine write(
         false -> |bytes|::WriteResult { ok: false, next_pos: offset },
         true ->
             write_slice(
-                out,
+                output_bytes,
                 offset,
                 pool,
                 @rows.abis[..rows.abi_count],
@@ -213,7 +213,7 @@ public machine write(
 
 machine write_abis(
     writer: @mutable |wire|::WireWriter,
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     pool: @[u8],
     abis: @[Abi],
     all_operands: @[|identity|::CallingStaticOperandView],
@@ -249,16 +249,28 @@ machine write_abis(
                         application,
                         operands,
                         pool
-                    ) == row.id && |wire|::write_id(writer, out, row.id) == |codec|::CODEC_OK && |wire|::write_u32(writer, out, requirement_keys[index]) == |codec|::CODEC_OK
-                        && |wire|::write_u32(writer, out, application_keys[index]) == |codec|::CODEC_OK && |wire|::write_len(writer, out, operands.length) == |codec|::CODEC_OK
-                        && write_operands(writer, out, operands, operand_keys, range.first, false, 0) && |wire|::write_len(writer, out, operands.length) == |codec|::CODEC_OK
-                        && write_operands(writer, out, operands, operand_keys, range.first, true, 0) && |wire|::write_bool(writer, out, row.default_eligible) == |codec|::CODEC_OK
-                        && write_storage(writer, out, pool, all_parameters, row);
+                    ) == row.id && |wire|::write_id(writer, output_bytes, row.id) == |codec|::CODEC_OK && |wire|::write_u32(
+                        writer,
+                        output_bytes,
+                        requirement_keys[index]
+                    ) == |codec|::CODEC_OK && |wire|::write_u32(writer, output_bytes, application_keys[index]) == |codec|::CODEC_OK && |wire|::write_len(
+                        writer,
+                        output_bytes,
+                        operands.length
+                    ) == |codec|::CODEC_OK && write_operands(writer, output_bytes, operands, operand_keys, range.first, false, 0) && |wire|::write_len(
+                        writer,
+                        output_bytes,
+                        operands.length
+                    ) == |codec|::CODEC_OK && write_operands(writer, output_bytes, operands, operand_keys, range.first, true, 0) && |wire|::write_bool(
+                        writer,
+                        output_bytes,
+                        row.default_eligible
+                    ) == |codec|::CODEC_OK && write_storage(writer, output_bytes, pool, all_parameters, row);
                     match accepted_row {
                         true ->
                             write_abis(
                                 writer,
-                                out,
+                                output_bytes,
                                 pool,
                                 abis,
                                 all_operands,
@@ -280,7 +292,7 @@ machine write_abis(
 
 machine write_operands(
     writer: @mutable |wire|::WireWriter,
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     operands: @[|identity|::CallingStaticOperandView],
     operand_keys: @[u32],
     first: u64,
@@ -296,13 +308,13 @@ machine write_operands(
         _ -> {
             let operation: |identity|::CallingStaticOperandView = operands[index];
             let key: u32 = operand_keys[first + index];
-            let accepted_row: bool8 = operation.ordinal as u64 == index && key != 0 && |wire|::write_u32(writer, out, operation.ordinal) == |codec|::CODEC_OK
-                && |wire|::write_u8(writer, out, operation.kind) == |codec|::CODEC_OK && match formal {
-                true -> |wire|::write_bool(writer, out, false) == |codec|::CODEC_OK,
-                false -> |wire|::write_u32(writer, out, key) == |codec|::CODEC_OK
+            let accepted_row: bool8 = operation.ordinal as u64 == index && key != 0 && |wire|::write_u32(writer, output_bytes, operation.ordinal) == |codec|::CODEC_OK
+                && |wire|::write_u8(writer, output_bytes, operation.kind) == |codec|::CODEC_OK && match formal {
+                true -> |wire|::write_bool(writer, output_bytes, false) == |codec|::CODEC_OK,
+                false -> |wire|::write_u32(writer, output_bytes, key) == |codec|::CODEC_OK
             };
             match accepted_row {
-                true -> write_operands(writer, out, operands, operand_keys, first, formal, index + 1),
+                true -> write_operands(writer, output_bytes, operands, operand_keys, first, formal, index + 1),
                 false -> false
             }
         }
@@ -312,31 +324,32 @@ machine write_operands(
 
 machine write_storage(
     writer: @mutable |wire|::WireWriter,
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     pool: @[u8],
     all_parameters: @[Parameter],
     row: Abi
 ) -> bool8 {
     let owner_ok: bool8 = row.owner_refusal.len == 0;
     let storage_ok: bool8 = row.storage_refusal.len == 0;
-    let owned: bool8 = |wire|::write_bool(writer, out, owner_ok) == |codec|::CODEC_OK && match owner_ok {
-        true -> row.physical_owner <= |catalog|::CALLING_OWNER_TOP_LEVEL_REQUIREMENT && |wire|::write_u8(writer, out, row.physical_owner) == |codec|::CODEC_OK,
-        false -> write_text(writer, out, pool, row.owner_refusal) == true
+    let owned: bool8 = |wire|::write_bool(writer, output_bytes, owner_ok) == |codec|::CODEC_OK && match owner_ok {
+        true ->
+            row.physical_owner <= |catalog|::CALLING_OWNER_TOP_LEVEL_REQUIREMENT && |wire|::write_u8(writer, output_bytes, row.physical_owner) == |codec|::CODEC_OK,
+        false -> write_text(writer, output_bytes, pool, row.owner_refusal) == true
     };
     let position: Range = row.parameters;
     let outcome: bool8 = match {
-        !owned || |wire|::write_bool(writer, out, storage_ok) != |codec|::CODEC_OK -> false,
-        !storage_ok -> position.count == 0 && row.result_type == 0 && write_text(writer, out, pool, row.storage_refusal),
+        !owned || |wire|::write_bool(writer, output_bytes, storage_ok) != |codec|::CODEC_OK -> false,
+        !storage_ok -> position.count == 0 && row.result_type == 0 && write_text(writer, output_bytes, pool, row.storage_refusal),
         position.first > all_parameters.length || position.count > all_parameters.length - position.first -> false,
         _ -> {
             let parameters: @[Parameter] = @all_parameters[position.first..position.first + position.count];
-            |wire|::write_len(writer, out, position.count) == |codec|::CODEC_OK && write_parameters(writer, out, parameters, false, 0) && |wire|::write_optional_id(
+            |wire|::write_len(writer, output_bytes, position.count) == |codec|::CODEC_OK && write_parameters(writer, output_bytes, parameters, false, 0)
+                && |wire|::write_optional_id(writer, output_bytes, row.result_type != 0, row.result_type) == |codec|::CODEC_OK && |wire|::write_len(
                 writer,
-                out,
-                row.result_type != 0,
-                row.result_type
-            ) == |codec|::CODEC_OK && |wire|::write_len(writer, out, position.count) == |codec|::CODEC_OK && write_parameters(writer, out, parameters, true, 0)
-                && |wire|::write_len(writer, out, 0) == |codec|::CODEC_OK && |wire|::write_len(writer, out, 0) == |codec|::CODEC_OK
+                output_bytes,
+                position.count
+            ) == |codec|::CODEC_OK && write_parameters(writer, output_bytes, parameters, true, 0) && |wire|::write_len(writer, output_bytes, 0) == |codec|::CODEC_OK
+                && |wire|::write_len(writer, output_bytes, 0) == |codec|::CODEC_OK
         }
     };
     outcome
@@ -344,7 +357,7 @@ machine write_storage(
 
 machine write_parameters(
     writer: @mutable |wire|::WireWriter,
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     parameters: @[Parameter],
     formal: bool8,
     index: u64
@@ -359,21 +372,18 @@ machine write_parameters(
             let parameter: Parameter = parameters[index];
             let ok: bool8 = match formal {
                 true ->
-                    unique(@parameters[..index], parameter.identity, 0) && |wire|::write_id(writer, out, parameter.identity) == |codec|::CODEC_OK
-                        && |wire|::write_u32(writer, out, index as u32) == |codec|::CODEC_OK,
+                    unique(@parameters[..index], parameter.identity, 0) && |wire|::write_id(writer, output_bytes, parameter.identity) == |codec|::CODEC_OK
+                        && |wire|::write_u32(writer, output_bytes, index as u32) == |codec|::CODEC_OK,
                 false ->
                     |tags|::decode_structural_access_tag(parameter.access).status == |codec|::CODEC_OK && |wire|::write_id(
                         writer,
-                        out,
+                        output_bytes,
                         parameter.structural_type
-                    ) == |codec|::CODEC_OK && |wire|::write_optional_id(writer, out, true, parameter.structural_type) == |codec|::CODEC_OK && |wire|::write_u8(
-                        writer,
-                        out,
-                        parameter.access
-                    ) == |codec|::CODEC_OK
+                    ) == |codec|::CODEC_OK && |wire|::write_optional_id(writer, output_bytes, true, parameter.structural_type) == |codec|::CODEC_OK
+                        && |wire|::write_u8(writer, output_bytes, parameter.access) == |codec|::CODEC_OK
             };
             match ok {
-                true -> write_parameters(writer, out, parameters, formal, index + 1),
+                true -> write_parameters(writer, output_bytes, parameters, formal, index + 1),
                 false -> false
             }
         }
@@ -398,7 +408,7 @@ machine write_parameters(
 
 machine write_requests(
     writer: @mutable |wire|::WireWriter,
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     pool: @[u8],
     abis: @[Abi],
     requests: @[Request],
@@ -419,22 +429,23 @@ machine write_requests(
         _ -> {
             let request: Request = requests[index];
             let accepted: bool8 = request.refusals.count == 0;
-            let has_owner: bool8 = |wire|::write_bool(writer, out, !request.declaration_refused) == |codec|::CODEC_OK && match request.declaration_refused {
-                true -> write_text(writer, out, pool, request.declaration) == true,
-                false -> declaration_keys[index] != 0 && |wire|::write_u32(writer, out, declaration_keys[index]) == |codec|::CODEC_OK
+            let has_owner: bool8 = |wire|::write_bool(writer, output_bytes, !request.declaration_refused) == |codec|::CODEC_OK && match request.declaration_refused {
+                true -> write_text(writer, output_bytes, pool, request.declaration) == true,
+                false -> declaration_keys[index] != 0 && |wire|::write_u32(writer, output_bytes, declaration_keys[index]) == |codec|::CODEC_OK
             };
             let instances: Range = request.instances;
             let refused: Range = request.refusals;
             match {
-                !has_owner || !write_text(writer, out, pool, request.display_name) || |wire|::write_bool(writer, out, accepted) != |codec|::CODEC_OK -> false,
+                !has_owner || !write_text(writer, output_bytes, pool, request.display_name) || |wire|::write_bool(writer, output_bytes, accepted) != |codec|::CODEC_OK ->
+                    false,
                 !valid(instances, all_instances.length) || !valid(refused, all_refusals.length) -> false,
                 !accepted && instances.count != 0 -> false,
                 _ -> {
                     let ok: bool8 = match accepted {
                         true ->
-                            |wire|::write_len(writer, out, instances.count) == |codec|::CODEC_OK && write_instances(
+                            |wire|::write_len(writer, output_bytes, instances.count) == |codec|::CODEC_OK && write_instances(
                                 writer,
-                                out,
+                                output_bytes,
                                 pool,
                                 abis,
                                 all_instances,
@@ -445,9 +456,9 @@ machine write_requests(
                                 instances.count
                             ),
                         false ->
-                            |wire|::write_len(writer, out, refused.count) == |codec|::CODEC_OK && write_reasons(
+                            |wire|::write_len(writer, output_bytes, refused.count) == |codec|::CODEC_OK && write_reasons(
                                 writer,
-                                out,
+                                output_bytes,
                                 pool,
                                 all_refusals,
                                 refused.first,
@@ -458,7 +469,7 @@ machine write_requests(
                         true ->
                             write_requests(
                                 writer,
-                                out,
+                                output_bytes,
                                 pool,
                                 abis,
                                 requests,
@@ -481,7 +492,7 @@ machine write_requests(
 
 machine write_reasons(
     writer: @mutable |wire|::WireWriter,
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     pool: @[u8],
     reasons: @[|text|::ByteSpan],
     index: u64,
@@ -491,15 +502,15 @@ machine write_reasons(
 {
     let outcome: bool8 = match {
         count == 0 -> true,
-        index >= reasons.length || !write_text(writer, out, pool, reasons[index]) -> false,
-        _ -> write_reasons(writer, out, pool, reasons, index + 1, count - 1)
+        index >= reasons.length || !write_text(writer, output_bytes, pool, reasons[index]) -> false,
+        _ -> write_reasons(writer, output_bytes, pool, reasons, index + 1, count - 1)
     };
     outcome
 }
 
 machine write_instances(
     writer: @mutable |wire|::WireWriter,
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     pool: @[u8],
     abis: @[Abi],
     all_instances: @[Instance],
@@ -516,25 +527,29 @@ machine write_instances(
         index >= all_instances.length || index >= instance_keys.length || instance_keys[index] == 0 -> false,
         _ -> {
             let row: Instance = all_instances[index];
-            let has_decl: bool8 = row.declaration_refusal.len == 0;
+            let has_declaration: bool8 = row.declaration_refusal.len == 0;
             let has_machine: bool8 = row.machine_refusal.len == 0;
-            let decl_ok: bool8 = |wire|::write_u32(writer, out, instance_keys[index]) == |codec|::CODEC_OK && |wire|::write_bool(writer, out, has_decl) == |codec|::CODEC_OK
-                && match has_decl {
-                true -> row.declaration != 0 && row.declaration as u64 <= machine_count && |wire|::write_u32(writer, out, row.declaration) == |codec|::CODEC_OK,
-                false -> row.declaration == 0 && write_text(writer, out, pool, row.declaration_refusal)
-            };
-            let target_ok: bool8 = decl_ok && |wire|::write_bool(writer, out, has_machine) == |codec|::CODEC_OK && match has_machine {
+            let declaration_ok: bool8 = |wire|::write_u32(writer, output_bytes, instance_keys[index]) == |codec|::CODEC_OK && |wire|::write_bool(
+                writer,
+                output_bytes,
+                has_declaration
+            ) == |codec|::CODEC_OK && match has_declaration {
                 true ->
-                    row.machine_id > 0 && row.machine_id <= machine_count && (!has_decl || row.declaration as u64 == row.machine_id) && |wire|::write_u8(
-                        writer,
-                        out,
-                        |catalog|::CALLABLE_TARGET_MACHINE
-                    ) == |codec|::CODEC_OK && |wire|::write_id(writer, out, row.machine_id) == |codec|::CODEC_OK,
-                false -> row.machine_id == 0 && write_text(writer, out, pool, row.machine_refusal)
+                    row.declaration != 0 && row.declaration as u64 <= machine_count && |wire|::write_u32(writer, output_bytes, row.declaration) == |codec|::CODEC_OK,
+                false -> row.declaration == 0 && write_text(writer, output_bytes, pool, row.declaration_refusal)
             };
-            let accepted_row: bool8 = target_ok && write_signatures(writer, out, pool, abis, all_signatures, row);
+            let target_ok: bool8 = declaration_ok && |wire|::write_bool(writer, output_bytes, has_machine) == |codec|::CODEC_OK && match has_machine {
+                true ->
+                    row.machine_id > 0 && row.machine_id <= machine_count && (!has_declaration || row.declaration as u64 == row.machine_id) && |wire|::write_u8(
+                        writer,
+                        output_bytes,
+                        |catalog|::CALLABLE_TARGET_MACHINE
+                    ) == |codec|::CODEC_OK && |wire|::write_id(writer, output_bytes, row.machine_id) == |codec|::CODEC_OK,
+                false -> row.machine_id == 0 && write_text(writer, output_bytes, pool, row.machine_refusal)
+            };
+            let accepted_row: bool8 = target_ok && write_signatures(writer, output_bytes, pool, abis, all_signatures, row);
             match accepted_row {
-                true -> write_instances(writer, out, pool, abis, all_instances, all_signatures, instance_keys, machine_count, index + 1, count - 1),
+                true -> write_instances(writer, output_bytes, pool, abis, all_instances, all_signatures, instance_keys, machine_count, index + 1, count - 1),
                 false -> false
             }
         }
@@ -544,7 +559,7 @@ machine write_instances(
 
 machine write_signatures(
     writer: @mutable |wire|::WireWriter,
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     pool: @[u8],
     abis: @[Abi],
     all_signatures: @[u64],
@@ -553,12 +568,12 @@ machine write_signatures(
     let range: Range = row.signatures;
     let ok: bool8 = row.signatures_refusal.len == 0;
     let outcome: bool8 = match {
-        |wire|::write_bool(writer, out, ok) != |codec|::CODEC_OK -> false,
-        !ok -> range.count == 0 && write_text(writer, out, pool, row.signatures_refusal),
+        |wire|::write_bool(writer, output_bytes, ok) != |codec|::CODEC_OK -> false,
+        !ok -> range.count == 0 && write_text(writer, output_bytes, pool, row.signatures_refusal),
         range.first > all_signatures.length || range.count > all_signatures.length - range.first -> false,
         _ -> {
             let ids: @[u64] = @all_signatures[range.first..range.first + range.count];
-            resolved(ids, abis, 0) && |wire|::write_ids(writer, out, ids) == |codec|::CODEC_OK
+            resolved(ids, abis, 0) && |wire|::write_ids(writer, output_bytes, ids) == |codec|::CODEC_OK
         }
     };
     outcome

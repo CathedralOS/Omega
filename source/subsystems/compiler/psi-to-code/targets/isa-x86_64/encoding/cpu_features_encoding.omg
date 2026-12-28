@@ -177,19 +177,19 @@ machine append_cpuid(
     requires position <= output.length
     ensures result.next_len <= output.length
 {
-    let step_eax_op: |selected_form|::AppendResult = append_byte(output, position, 0xb8u8);
-    let outcome: |selected_form|::AppendResult = match !step_eax_op.ok {
-        true -> step_eax_op,
+    let step_eax_operation: |selected_form|::AppendResult = append_byte(output, position, 0xb8u8);
+    let outcome: |selected_form|::AppendResult = match !step_eax_operation.ok {
+        true -> step_eax_operation,
         false -> {
-            let step_leaf: |selected_form|::AppendResult = append_u32_le(output, step_eax_op.next_len, leaf);
+            let step_leaf: |selected_form|::AppendResult = append_u32_le(output, step_eax_operation.next_len, leaf);
             match !step_leaf.ok {
                 true -> step_leaf,
                 false -> {
-                    let step_ecx_op: |selected_form|::AppendResult = append_byte(output, step_leaf.next_len, 0xb9u8);
-                    match !step_ecx_op.ok {
-                        true -> step_ecx_op,
+                    let step_ecx_operation: |selected_form|::AppendResult = append_byte(output, step_leaf.next_len, 0xb9u8);
+                    match !step_ecx_operation.ok {
+                        true -> step_ecx_operation,
                         false -> {
-                            let step_subleaf: |selected_form|::AppendResult = append_u32_le(output, step_ecx_op.next_len, subleaf);
+                            let step_subleaf: |selected_form|::AppendResult = append_u32_le(output, step_ecx_operation.next_len, subleaf);
                             match !step_subleaf.ok {
                                 true -> step_subleaf,
                                 false -> append_two_bytes(output, step_subleaf.next_len, 0x0fu8, 0xa2u8)
@@ -215,19 +215,19 @@ machine append_require_mask(
     ensures result.next_len <= output.length && result.failure_count <= failures.length
 {
     // AND and CMP the requested bits, then jump to the common false result.
-    let step_and_op: |selected_form|::AppendResult = append_two_bytes(output, position, 0x81u8, 0xe0u8 | register_code);
-    let outcome: RequireMaskResult = match !step_and_op.ok {
+    let step_and_operation: |selected_form|::AppendResult = append_two_bytes(output, position, 0x81u8, 0xe0u8 | register_code);
+    let outcome: RequireMaskResult = match !step_and_operation.ok {
         true -> RequireMaskResult { ok: false, next_len: position, failure_count: failure_count },
         false -> {
-            let step_and_mask: |selected_form|::AppendResult = append_u32_le(output, step_and_op.next_len, mask);
+            let step_and_mask: |selected_form|::AppendResult = append_u32_le(output, step_and_operation.next_len, mask);
             match !step_and_mask.ok {
                 true -> RequireMaskResult { ok: false, next_len: position, failure_count: failure_count },
                 false -> {
-                    let step_cmp_op: |selected_form|::AppendResult = append_two_bytes(output, step_and_mask.next_len, 0x81u8, 0xf8u8 | register_code);
-                    match !step_cmp_op.ok {
+                    let step_cmp_operation: |selected_form|::AppendResult = append_two_bytes(output, step_and_mask.next_len, 0x81u8, 0xf8u8 | register_code);
+                    match !step_cmp_operation.ok {
                         true -> RequireMaskResult { ok: false, next_len: position, failure_count: failure_count },
                         false -> {
-                            let step_cmp_mask: |selected_form|::AppendResult = append_u32_le(output, step_cmp_op.next_len, mask);
+                            let step_cmp_mask: |selected_form|::AppendResult = append_u32_le(output, step_cmp_operation.next_len, mask);
                             match !step_cmp_mask.ok {
                                 true -> RequireMaskResult { ok: false, next_len: position, failure_count: failure_count },
                                 false -> {

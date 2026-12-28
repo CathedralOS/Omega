@@ -137,7 +137,7 @@ public machine plan_subslice_create(
         true -> invalid,
         false -> {
             let reuses_parent: bool8 = spec.source_path_is_empty && spec.has_parent_view;
-            let desc_bytes: u64 = match spec.requires_descriptor {
+            let descriptor_bytes: u64 = match spec.requires_descriptor {
                 true -> 16u64,
                 false -> 0u64
             };
@@ -150,7 +150,7 @@ public machine plan_subslice_create(
                         reuses_parent_view: reuses_parent,
                         emits_offset_add: reuses_parent,
                         materializes_descriptor: spec.requires_descriptor,
-                        descriptor_slot_bytes: desc_bytes
+                        descriptor_slot_bytes: descriptor_bytes
                     },
                 false ->
                     match spec.elem_align == 0u64 || spec.elem_align > 65535u64 || spec.elem_bytes == 0u64 || spec.elem_bytes > 4294967295u64 {
@@ -168,7 +168,7 @@ public machine plan_subslice_create(
                                         reuses_parent_view: reuses_parent,
                                         emits_offset_add: reuses_parent,
                                         materializes_descriptor: spec.requires_descriptor,
-                                        descriptor_slot_bytes: desc_bytes
+                                        descriptor_slot_bytes: descriptor_bytes
                                     }
                                 }
                             }

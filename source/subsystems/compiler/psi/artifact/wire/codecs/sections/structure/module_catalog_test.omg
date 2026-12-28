@@ -1138,7 +1138,7 @@ public machine test_machine_operations_resolve_only_live_callables()
         put_bytes(@mutable writer, bytes, "\0\0\0\0\0\0\0\0");
         put_u32(@mutable writer, bytes, 1);
         put_two_operation_header(@mutable writer, bytes, 1);
-        mutable args: [u64; 1] = [3];
+        mutable arguments: [u64; 1] = [3];
         let select: |scalar|::ScalarOperation = |scalar|::ScalarOperation {
             id: 1,
             kind: |scalar|::SELECT_MACHINE,
@@ -1155,9 +1155,9 @@ public machine test_machine_operations_resolve_only_live_callables()
             result: |scalar|::ScalarValue { id: 4, scalar_type: |scalar|::signed_type(32) },
             ..
         };
-        let first: |codec_bytes|::WriteResult = |scalar|::write_operation(@args[..0], bytes, writer.offset, select);
+        let first: |codec_bytes|::WriteResult = |scalar|::write_operation(@arguments[..0], bytes, writer.offset, select);
         require_true(first.ok);
-        let second: |codec_bytes|::WriteResult = |scalar|::write_operation(@args[..], bytes, first.next_pos, call);
+        let second: |codec_bytes|::WriteResult = |scalar|::write_operation(@arguments[..], bytes, first.next_pos, call);
         require_true(second.ok);
         writer.offset = second.next_pos;
         put_return_four(@mutable writer, bytes);
@@ -1288,9 +1288,9 @@ public machine test_scalar_invariant_prefix_reuse_clears_only_touched_slots()
 {
     mutable storage: ModuleCatalogTestBuffers;
     let buffers: @mutable ModuleCatalogTestBuffers = @mutable storage;
-    let populated_len: u64 = put_module_with_scalar_invariants(@mutable buffers.tables.expanded.layout, @mutable buffers.encoded[..], 1u64, 2u64, 1u64);
-    let first_result: |catalog|::SemanticModuleResult = decode_encoded_slice(buffers, populated_len);
-    require_true(first_result.status == |codec|::CODEC_OK && first_result.counts.scalar_block_invariant_count == 2u64);
+    let populated_length: u64 = put_module_with_scalar_invariants(@mutable buffers.tables.expanded.layout, @mutable buffers.encoded[..], 1u64, 2u64, 1u64);
+    let decode_encoded_slice_result: |catalog|::SemanticModuleResult = decode_encoded_slice(buffers, populated_length);
+    require_true(decode_encoded_slice_result.status == |codec|::CODEC_OK && decode_encoded_slice_result.counts.scalar_block_invariant_count == 2u64);
     require_true(buffers.tables.dirty_scalar_invariant_limit == 2u64);
     require_true(buffers.slices.scalar_invariants[0].start < buffers.slices.scalar_invariants[0].end);
     require_true(buffers.slices.scalar_invariants[1].start < buffers.slices.scalar_invariants[1].end);
@@ -1298,24 +1298,24 @@ public machine test_scalar_invariant_prefix_reuse_clears_only_touched_slots()
     // Sentinel beyond the dirty prefix verifies reuse clears only 0..dirty_scalar_invariant_limit.
     buffers.slices.scalar_invariants[5] = |proof_crash|::InvariantSpan { start: 77u64, end: 88u64 };
 
-    let empty_len: u64 = put_empty_full_module(@mutable buffers.tables.expanded.layout, @mutable buffers.encoded[..]);
-    let second_result: |catalog|::SemanticModuleResult = decode_encoded_slice(buffers, empty_len);
-    require_true(second_result.status == |codec|::CODEC_OK && second_result.counts.scalar_block_invariant_count == 0u64);
+    let empty_length: u64 = put_empty_full_module(@mutable buffers.tables.expanded.layout, @mutable buffers.encoded[..]);
+    let decode_encoded_slice_result_2: |catalog|::SemanticModuleResult = decode_encoded_slice(buffers, empty_length);
+    require_true(decode_encoded_slice_result_2.status == |codec|::CODEC_OK && decode_encoded_slice_result_2.counts.scalar_block_invariant_count == 0u64);
     require_true(buffers.tables.dirty_scalar_invariant_limit == 0u64);
     require_true(buffers.slices.scalar_invariants[0].start == 0u64 && buffers.slices.scalar_invariants[0].end == 0u64);
     require_true(buffers.slices.scalar_invariants[1].start == 0u64 && buffers.slices.scalar_invariants[1].end == 0u64);
     require_true(buffers.slices.scalar_invariants[5].start == 77u64 && buffers.slices.scalar_invariants[5].end == 88u64);
 
     // Partial write followed by non-canonical order failure still records owner 3 so the next decode clears slot 2.
-    let bad_len: u64 = put_module_with_scalar_invariants(@mutable buffers.tables.expanded.layout, @mutable buffers.encoded[..], 3u64, 3u64, 1u64);
-    let failed_result: |catalog|::SemanticModuleResult = decode_encoded_slice(buffers, bad_len);
+    let bad_length: u64 = put_module_with_scalar_invariants(@mutable buffers.tables.expanded.layout, @mutable buffers.encoded[..], 3u64, 3u64, 1u64);
+    let failed_result: |catalog|::SemanticModuleResult = decode_encoded_slice(buffers, bad_length);
     require_true(failed_result.status == |codec|::CODEC_ERR_NON_CANONICAL_ORDER && failed_result.failed_section == |catalog|::SECTION_PROOF_AND_CRASH);
     require_true(buffers.tables.dirty_scalar_invariant_limit == 3u64);
     require_true(buffers.slices.scalar_invariants[2].start < buffers.slices.scalar_invariants[2].end);
 
-    let cleanup_len: u64 = put_empty_full_module(@mutable buffers.tables.expanded.layout, @mutable buffers.encoded[..]);
-    let third_result: |catalog|::SemanticModuleResult = decode_encoded_slice(buffers, cleanup_len);
-    require_true(third_result.status == |codec|::CODEC_OK && third_result.counts.scalar_block_invariant_count == 0u64);
+    let cleanup_length: u64 = put_empty_full_module(@mutable buffers.tables.expanded.layout, @mutable buffers.encoded[..]);
+    let decode_encoded_slice_result_3: |catalog|::SemanticModuleResult = decode_encoded_slice(buffers, cleanup_length);
+    require_true(decode_encoded_slice_result_3.status == |codec|::CODEC_OK && decode_encoded_slice_result_3.counts.scalar_block_invariant_count == 0u64);
     require_true(buffers.tables.dirty_scalar_invariant_limit == 0u64);
     require_true(buffers.slices.scalar_invariants[2].start == 0u64 && buffers.slices.scalar_invariants[2].end == 0u64);
     require_true(buffers.slices.scalar_invariants[5].start == 77u64 && buffers.slices.scalar_invariants[5].end == 88u64);

@@ -6,11 +6,11 @@
 // - `hardware.omg`: bundled architecture-specific hardware declaration sources.
 // - `bundled_declarations_test.omg`: Psi + native verification suite.
 
-use {wire}/hashes/digest_encoder.omg as dde;
-use {compiler_foundation}/language-core/bundled_files.omg as bf;
-use {compiler_foundation}/language-core/core_vocabulary.omg as cv;
-use {compiler_foundation}/language-core/intrinsics/sealed_intrinsics.omg as si;
-use {compiler_foundation}/source-provenance/source_provenance.omg as sp;
+use {wire}/hashes/digest_encoder.omg;
+use {compiler_foundation}/language-core/bundled_files.omg;
+use {compiler_foundation}/language-core/core_vocabulary.omg;
+use {compiler_foundation}/language-core/intrinsics/sealed_intrinsics.omg;
+use {compiler_foundation}/source-provenance/source_provenance.omg;
 
 machine bytes_eq(
     left_slice: @[u8],
@@ -106,13 +106,13 @@ public machine recognize_core_file(
     relative_path: @[u8],
     source: @[u8],
     expected_bytes: @[u8]
-) -> |bf|::BundledFileResult
+) -> |bundled_files|::BundledFileResult
     reaches none
 {
-    let matched: |bf|::BundledFileResult = |bf|::bundled_file_from_core_relative_path(relative_path);
-    let outcome: |bf|::BundledFileResult = match matched.found && bytes_eq(source, expected_bytes) {
+    let matched: |bundled_files|::BundledFileResult = |bundled_files|::bundled_file_from_core_relative_path(relative_path);
+    let outcome: |bundled_files|::BundledFileResult = match matched.found && bytes_eq(source, expected_bytes) {
         true -> matched,
-        _ -> |bf|::BundledFileResult { found: false, file: 0u8 }
+        _ -> |bundled_files|::BundledFileResult { found: false, file: 0u8 }
     };
     outcome
 }
@@ -120,20 +120,20 @@ public machine recognize_core_file(
 // Recognize an admitted core source by its package-relative path, byte length,
 // and exact BLAKE3 `source_content_digest`.
 public machine recognize_core_file_by_digest(
-    enc: @mutable |dde|::DomainDigestEncoder,
+    enc: @mutable |digest_encoder|::DomainDigestEncoder,
     relative_path: @[u8],
     source: @[u8],
     expected_len: u64,
     expected_digest: [u8; 32]
-) -> |bf|::BundledFileResult {
-    let matched: |bf|::BundledFileResult = |bf|::bundled_file_from_core_relative_path(relative_path);
-    let outcome: |bf|::BundledFileResult = match matched.found && source.length == expected_len {
+) -> |bundled_files|::BundledFileResult {
+    let matched: |bundled_files|::BundledFileResult = |bundled_files|::bundled_file_from_core_relative_path(relative_path);
+    let outcome: |bundled_files|::BundledFileResult = match matched.found && source.length == expected_len {
         true ->
-            match digest_eq(|sp|::source_content_digest(enc, source), expected_digest) {
+            match digest_eq(|source_provenance|::source_content_digest(enc, source), expected_digest) {
                 true -> matched,
-                _ -> |bf|::BundledFileResult { found: false, file: 0u8 }
+                _ -> |bundled_files|::BundledFileResult { found: false, file: 0u8 }
             },
-        _ -> |bf|::BundledFileResult { found: false, file: 0u8 }
+        _ -> |bundled_files|::BundledFileResult { found: false, file: 0u8 }
     };
     outcome
 }
@@ -147,45 +147,60 @@ public machine classify_core_vocabulary(
     declaration: @[u8],
     source: @[u8],
     expected_bytes: @[u8]
-) -> |cv|::CoreVocabularyResult
+) -> |core_vocabulary|::CoreVocabularyResult
     reaches none
 {
-    let bf_res: |bf|::BundledFileResult = |bf|::bundled_file_from_core_relative_path(file);
-    let outcome: |cv|::CoreVocabularyResult = match bf_res.found {
+    let bf_result: |bundled_files|::BundledFileResult = |bundled_files|::bundled_file_from_core_relative_path(file);
+    let outcome: |core_vocabulary|::CoreVocabularyResult = match bf_result.found {
         true -> {
-            let cv_res: |cv|::CoreVocabularyResult = |cv|::core_vocabulary_classify_bundled(bf_res.file, declaration);
-            match cv_res.found && bytes_eq(source, expected_bytes) {
-                true -> cv_res,
-                _ -> |cv|::CoreVocabularyResult { found: false, vocab: |cv|::core_vocabulary_new(0u8, 0u8) }
+            let cv_result: |core_vocabulary|::CoreVocabularyResult = |core_vocabulary|::core_vocabulary_classify_bundled(bf_result.file, declaration);
+            match cv_result.found && bytes_eq(source, expected_bytes) {
+                true -> cv_result,
+                _ -> |core_vocabulary|::CoreVocabularyResult {
+                        found: false,
+                        vocab: |core_vocabulary|::core_vocabulary_new(0u8, 0u8)
+                    }
             }
         },
-        _ -> |cv|::CoreVocabularyResult { found: false, vocab: |cv|::core_vocabulary_new(0u8, 0u8) }
+        _ -> |core_vocabulary|::CoreVocabularyResult {
+                found: false,
+                vocab: |core_vocabulary|::core_vocabulary_new(0u8, 0u8)
+            }
     };
     outcome
 }
 
 public machine classify_core_vocabulary_by_digest(
-    enc: @mutable |dde|::DomainDigestEncoder,
+    enc: @mutable |digest_encoder|::DomainDigestEncoder,
     file: @[u8],
     declaration: @[u8],
     source: @[u8],
     expected_len: u64,
     expected_digest: [u8; 32]
-) -> |cv|::CoreVocabularyResult {
-    let bf_res: |bf|::BundledFileResult = |bf|::bundled_file_from_core_relative_path(file);
-    let outcome: |cv|::CoreVocabularyResult = match bf_res.found {
+) -> |core_vocabulary|::CoreVocabularyResult {
+    let bf_result: |bundled_files|::BundledFileResult = |bundled_files|::bundled_file_from_core_relative_path(file);
+    let outcome: |core_vocabulary|::CoreVocabularyResult = match bf_result.found {
         true -> {
-            let cv_res: |cv|::CoreVocabularyResult = |cv|::core_vocabulary_classify_bundled(bf_res.file, declaration);
-            match cv_res.found && source.length == expected_len {
+            let cv_result: |core_vocabulary|::CoreVocabularyResult = |core_vocabulary|::core_vocabulary_classify_bundled(bf_result.file, declaration);
+            match cv_result.found && source.length == expected_len {
                 true ->
-                    match digest_eq(|sp|::source_content_digest(enc, source), expected_digest) {
-                        true -> cv_res,
-                        _ -> |cv|::CoreVocabularyResult { found: false, vocab: |cv|::core_vocabulary_new(0u8, 0u8) }
+                    match digest_eq(|source_provenance|::source_content_digest(enc, source), expected_digest) {
+                        true -> cv_result,
+                        _ -> |core_vocabulary|::CoreVocabularyResult {
+                                found: false,
+                                vocab: |core_vocabulary|::core_vocabulary_new(0u8, 0u8)
+                            }
                     },
-                _ -> |cv|::CoreVocabularyResult { found: false, vocab: |cv|::core_vocabulary_new(0u8, 0u8) }
+                _ -> |core_vocabulary|::CoreVocabularyResult {
+                        found: false,
+                        vocab: |core_vocabulary|::core_vocabulary_new(0u8, 0u8)
+                    }
             }
         },
-        _ -> |cv|::CoreVocabularyResult { found: false, vocab: |cv|::core_vocabulary_new(0u8, 0u8) }
+        _ -> |core_vocabulary|::CoreVocabularyResult {
+                found: false,
+                vocab: |core_vocabulary|::core_vocabulary_new(0u8, 0u8)
+            }
     };
     outcome
 }
@@ -194,19 +209,19 @@ public machine classify_core_source(
     file: @[u8],
     source: @[u8],
     expected_bytes: @[u8]
-) -> |cv|::CoreSourceResult
+) -> |core_vocabulary|::CoreSourceResult
     reaches none
 {
-    let bf_res: |bf|::BundledFileResult = |bf|::bundled_file_from_core_relative_path(file);
-    let outcome: |cv|::CoreSourceResult = match bf_res.found {
+    let bf_result: |bundled_files|::BundledFileResult = |bundled_files|::bundled_file_from_core_relative_path(file);
+    let outcome: |core_vocabulary|::CoreSourceResult = match bf_result.found {
         true -> {
-            let cs_res: |cv|::CoreSourceResult = |cv|::core_source_bundled(bf_res.file);
-            match cs_res.found && bytes_eq(source, expected_bytes) {
-                true -> cs_res,
-                _ -> |cv|::CoreSourceResult { found: false, source: 0u8 }
+            let cs_result: |core_vocabulary|::CoreSourceResult = |core_vocabulary|::core_source_bundled(bf_result.file);
+            match cs_result.found && bytes_eq(source, expected_bytes) {
+                true -> cs_result,
+                _ -> |core_vocabulary|::CoreSourceResult { found: false, source: 0u8 }
             }
         },
-        _ -> |cv|::CoreSourceResult { found: false, source: 0u8 }
+        _ -> |core_vocabulary|::CoreSourceResult { found: false, source: 0u8 }
     };
     outcome
 }
@@ -220,59 +235,59 @@ public machine classify_sealed_intrinsic(
     declaration: @[u8],
     source: @[u8],
     expected_bytes: @[u8]
-) -> |si|::SealedIntrinsicResult
+) -> |sealed_intrinsics|::SealedIntrinsicResult
     reaches none
 {
-    let bf_res: |bf|::BundledFileResult = |bf|::bundled_file_from_core_relative_path(file);
-    let outcome: |si|::SealedIntrinsicResult = match bf_res.found {
+    let bf_result: |bundled_files|::BundledFileResult = |bundled_files|::bundled_file_from_core_relative_path(file);
+    let outcome: |sealed_intrinsics|::SealedIntrinsicResult = match bf_result.found {
         true -> {
-            let si_res: |si|::SealedIntrinsicResult = |si|::sealed_intrinsic_classify_bundled(bf_res.file, declaration);
-            match si_res.found && bytes_eq(source, expected_bytes) {
-                true -> si_res,
-                _ -> |si|::SealedIntrinsicResult {
+            let si_result: |sealed_intrinsics|::SealedIntrinsicResult = |sealed_intrinsics|::sealed_intrinsic_classify_bundled(bf_result.file, declaration);
+            match si_result.found && bytes_eq(source, expected_bytes) {
+                true -> si_result,
+                _ -> |sealed_intrinsics|::SealedIntrinsicResult {
                         found: false,
-                        intrinsic: |si|::sealed_intrinsic_new(0u8, 0u8, 0u8)
+                        intrinsic: |sealed_intrinsics|::sealed_intrinsic_new(0u8, 0u8, 0u8)
                     }
             }
         },
-        _ -> |si|::SealedIntrinsicResult {
+        _ -> |sealed_intrinsics|::SealedIntrinsicResult {
                 found: false,
-                intrinsic: |si|::sealed_intrinsic_new(0u8, 0u8, 0u8)
+                intrinsic: |sealed_intrinsics|::sealed_intrinsic_new(0u8, 0u8, 0u8)
             }
     };
     outcome
 }
 
 public machine classify_sealed_intrinsic_by_digest(
-    enc: @mutable |dde|::DomainDigestEncoder,
+    enc: @mutable |digest_encoder|::DomainDigestEncoder,
     file: @[u8],
     declaration: @[u8],
     source: @[u8],
     expected_len: u64,
     expected_digest: [u8; 32]
-) -> |si|::SealedIntrinsicResult {
-    let bf_res: |bf|::BundledFileResult = |bf|::bundled_file_from_core_relative_path(file);
-    let outcome: |si|::SealedIntrinsicResult = match bf_res.found {
+) -> |sealed_intrinsics|::SealedIntrinsicResult {
+    let bf_result: |bundled_files|::BundledFileResult = |bundled_files|::bundled_file_from_core_relative_path(file);
+    let outcome: |sealed_intrinsics|::SealedIntrinsicResult = match bf_result.found {
         true -> {
-            let si_res: |si|::SealedIntrinsicResult = |si|::sealed_intrinsic_classify_bundled(bf_res.file, declaration);
-            match si_res.found && source.length == expected_len {
+            let si_result: |sealed_intrinsics|::SealedIntrinsicResult = |sealed_intrinsics|::sealed_intrinsic_classify_bundled(bf_result.file, declaration);
+            match si_result.found && source.length == expected_len {
                 true ->
-                    match digest_eq(|sp|::source_content_digest(enc, source), expected_digest) {
-                        true -> si_res,
-                        _ -> |si|::SealedIntrinsicResult {
+                    match digest_eq(|source_provenance|::source_content_digest(enc, source), expected_digest) {
+                        true -> si_result,
+                        _ -> |sealed_intrinsics|::SealedIntrinsicResult {
                                 found: false,
-                                intrinsic: |si|::sealed_intrinsic_new(0u8, 0u8, 0u8)
+                                intrinsic: |sealed_intrinsics|::sealed_intrinsic_new(0u8, 0u8, 0u8)
                             }
                     },
-                _ -> |si|::SealedIntrinsicResult {
+                _ -> |sealed_intrinsics|::SealedIntrinsicResult {
                         found: false,
-                        intrinsic: |si|::sealed_intrinsic_new(0u8, 0u8, 0u8)
+                        intrinsic: |sealed_intrinsics|::sealed_intrinsic_new(0u8, 0u8, 0u8)
                     }
             }
         },
-        _ -> |si|::SealedIntrinsicResult {
+        _ -> |sealed_intrinsics|::SealedIntrinsicResult {
                 found: false,
-                intrinsic: |si|::sealed_intrinsic_new(0u8, 0u8, 0u8)
+                intrinsic: |sealed_intrinsics|::sealed_intrinsic_new(0u8, 0u8, 0u8)
             }
     };
     outcome
@@ -317,13 +332,16 @@ public machine hosted_process_exit_declaration(
 
 public machine hosted_process_exit_bundled_file(
     index: u64
-) -> |bf|::BundledFileResult
+) -> |bundled_files|::BundledFileResult
     reaches none
 {
     transition index {
-        0u64 -> |bf|::BundledFileResult { found: true, file: |bf|::BF_CORE_PROCESS_EXIT_NATIVE },
-        1u64 -> |bf|::BundledFileResult { found: true, file: |bf|::BF_CORE_PROCESS_EXIT },
-        2u64 -> |bf|::BundledFileResult { found: true, file: |bf|::BF_CORE_NEVER },
-        _ -> |bf|::BundledFileResult { found: false, file: 0u8 }
+        0u64 -> |bundled_files|::BundledFileResult {
+                found: true,
+                file: |bundled_files|::BF_CORE_PROCESS_EXIT_NATIVE
+            },
+        1u64 -> |bundled_files|::BundledFileResult { found: true, file: |bundled_files|::BF_CORE_PROCESS_EXIT },
+        2u64 -> |bundled_files|::BundledFileResult { found: true, file: |bundled_files|::BF_CORE_NEVER },
+        _ -> |bundled_files|::BundledFileResult { found: false, file: 0u8 }
     }
 }

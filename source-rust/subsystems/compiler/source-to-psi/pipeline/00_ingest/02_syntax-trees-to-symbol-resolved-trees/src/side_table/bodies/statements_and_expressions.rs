@@ -374,7 +374,7 @@ fn resolve_destructure_pattern(
                     None,
                 );
             } else {
-                let sym = symbols.insert_symbol(
+                let symbol = symbols.insert_symbol(
                     SideTableSymbolKind::PatternBinding,
                     Some(arm_scope),
                     binding_name,
@@ -382,7 +382,7 @@ fn resolve_destructure_pattern(
                     false,
                     None,
                 );
-                sink.bind_expression_symbol(pattern.subject_binding, sym);
+                sink.bind_expression_symbol(pattern.subject_binding, symbol);
             }
         }
     }
@@ -438,13 +438,13 @@ fn resolve_match_value_pattern(
     symbols: &mut SideTableSymbolIndex,
     arm_scope: SymbolId,
     source_id: SourceId,
-    value_expr: ExpressionHandle,
+    value_expression: ExpressionHandle,
 ) {
-    if value_expr.is_valid()
+    if value_expression.is_valid()
         && let ExpressionNode::Name {
             members,
             application: None,
-        } = ast.expressions.expression(value_expr)
+        } = ast.expressions.expression(value_expression)
     {
         let member_idents = ast.expressions.identifier_path_members(*members);
         if member_idents.len() == 1 {
@@ -480,13 +480,21 @@ fn resolve_match_value_pattern(
                         false,
                         None,
                     );
-                    sink.bind_expression_symbol(value_expr, sym);
+                    sink.bind_expression_symbol(value_expression, sym);
                     return;
                 }
             }
         }
     }
-    resolve_expression(ast, sink, symbols, arm_scope, source_id, value_expr, false);
+    resolve_expression(
+        ast,
+        sink,
+        symbols,
+        arm_scope,
+        source_id,
+        value_expression,
+        false,
+    );
 }
 
 const EXPRESSION_NAMESPACES: u32 =
@@ -597,14 +605,14 @@ fn resolve_expression_inner(
             application,
         } => {
             if let Some(app) = application {
-                for arg in app.arguments.iter() {
+                for argument in app.arguments.iter() {
                     resolve_static_machine_argument(
                         ast,
                         sink,
                         symbols,
                         scope,
                         source_id,
-                        arg,
+                        argument,
                         NS_TYPE | NS_VALUE,
                     );
                 }
@@ -895,11 +903,13 @@ fn resolve_expression_inner(
                     }
                 });
             }
-            for &arg in ast
+            for &argument in ast
                 .type_references
                 .type_reference_handles(cast.semantic_domain_arguments)
             {
-                resolve_generic_argument_type_reference(ast, sink, symbols, scope, source_id, arg);
+                resolve_generic_argument_type_reference(
+                    ast, sink, symbols, scope, source_id, argument,
+                );
             }
             None
         }
@@ -976,11 +986,11 @@ fn resolve_expression_inner(
                     }
                 });
             }
-            for &arg in ast
+            for &argument in ast
                 .type_references
                 .type_reference_handles(membership.domain_arguments)
             {
-                resolve_type_reference(ast, sink, symbols, scope, source_id, arg);
+                resolve_type_reference(ast, sink, symbols, scope, source_id, argument);
             }
             sink.expression_symbol(handle)
         }
@@ -1026,11 +1036,11 @@ fn resolve_expression_inner(
         }
         ExpressionNode::RequirementBinding(binding) => {
             resolve_expression(ast, sink, symbols, scope, source_id, binding.machine, false);
-            for &arg in ast
+            for &argument in ast
                 .type_references
                 .type_reference_handles(binding.trait_arguments)
             {
-                resolve_type_reference(ast, sink, symbols, scope, source_id, arg);
+                resolve_type_reference(ast, sink, symbols, scope, source_id, argument);
             }
             if let QualifiedNameLookup::Resolved { symbol, .. } = symbols.resolve_path_str(
                 sink.read_side_table(),
@@ -1305,8 +1315,8 @@ fn resolve_call_expression(
                     == Some(language_core::build_operations::BuildFacetMethod::Group))
             .then_some(BuildOperation::TestGroupRegistration)
         });
-    let arg_handles = ast.expressions.expression_handles(call.arguments);
-    let argument_count = arg_handles.len();
+    let argument_handles = ast.expressions.expression_handles(call.arguments);
+    let argument_count = argument_handles.len();
     let is_root_binding_call = syntax_trees::root_bindings::is_root_binding_candidate(ast, call);
     let possible_query = argument_count == 1
         && call.target_is_static
@@ -1316,7 +1326,7 @@ fn resolve_call_expression(
         && semantic_vocabulary::SourceLocator::parse(call.target.as_str(ast))
             .is_some_and(|locator| locator.alias.is_some());
     if !possible_query {
-        for (position, &argument) in arg_handles.iter().enumerate() {
+        for (position, &argument) in argument_handles.iter().enumerate() {
             if is_root_binding_call
                 && (position == 1
                     || (position == 2
@@ -1585,7 +1595,7 @@ fn resolve_call_expression(
     };
 
     if possible_query {
-        let operand = arg_handles[0];
+        let operand = argument_handles[0];
         if let Some(operation) = resolved_callee.and_then(|target| {
             product_description_operation(ast, sink, symbols, source_id, call, target, operand)
         }) {
@@ -1595,7 +1605,7 @@ fn resolve_call_expression(
         }
     }
     if symbols.has_cpu_feature_modules()
-        && let [operand] = arg_handles
+        && let [operand] = argument_handles
         && let Some(target) = resolved_callee
         && let Some(feature) = cpu_feature_for_call(ast, sink, symbols, call, target, *operand)
     {
@@ -1620,7 +1630,7 @@ fn resolve_call_expression(
     } else {
         NS_TYPE | NS_VALUE
     };
-    for (position, static_arg) in call.machine_arguments.iter().enumerate() {
+    for (position, static_argument) in call.machine_arguments.iter().enumerate() {
         // Designated Build product operands (e.g. `builder.tests.group::<|tests|::Suite::run>()`,
         // `Build::select::<...>`, `Build::bind_native::<...>`) name Product declarations that are
         // resolved against the Product stage after Build runs, not Build-stage values.
@@ -1639,7 +1649,7 @@ fn resolve_call_expression(
             symbols,
             scope,
             source_id,
-            static_arg,
+            static_argument,
             static_arg_namespaces,
         );
     }

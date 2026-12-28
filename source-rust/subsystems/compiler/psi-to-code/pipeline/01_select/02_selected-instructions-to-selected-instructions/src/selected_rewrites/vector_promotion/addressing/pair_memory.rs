@@ -45,26 +45,26 @@ struct PairCandidate {
     byte_offset: u32,
 }
 
-fn classify_candidate(inst: &SelectedInstruction) -> Option<PairCandidate> {
-    if inst.operands.len() != 2
-        || inst.operands.iter().any(|operand| {
+fn classify_candidate(instruction: &SelectedInstruction) -> Option<PairCandidate> {
+    if instruction.operands.len() != 2
+        || instruction.operands.iter().any(|operand| {
             operand.fixed_view.is_some() || operand.tied_to.is_some() || operand.early_clobber
         })
-        || !inst.implicit_uses.is_empty()
-        || !inst.implicit_defs.is_empty()
-        || (!inst.clobbers.is_empty()
+        || !instruction.implicit_uses.is_empty()
+        || !instruction.implicit_defs.is_empty()
+        || (!instruction.clobbers.is_empty()
             && !matches!(
-                inst.kind,
+                instruction.kind,
                 SelectedInstructionKind::PackedStore128Streaming { .. }
             ))
-        || !inst.provenance.edges.is_empty()
-        || inst.provenance.has_any_obligations()
+        || !instruction.provenance.edges.is_empty()
+        || instruction.provenance.has_any_obligations()
     {
         return None;
     }
     #[allow(clippy::wildcard_enum_match_arm)]
     // Targeted AArch64 ldp/stp pairable load/store recognizer; other kinds return None.
-    let (kind, byte_offset) = match inst.kind {
+    let (kind, byte_offset) = match instruction.kind {
         SelectedInstructionKind::Load64 { byte_offset } => (PairKind::Load64, byte_offset),
         SelectedInstructionKind::Store {
             byte_offset,
@@ -83,22 +83,30 @@ fn classify_candidate(inst: &SelectedInstruction) -> Option<PairCandidate> {
     };
     Some(PairCandidate {
         kind,
-        base: inst.operands[0].virtual_register,
-        val_or_dst: inst.operands[1].virtual_register,
+        base: instruction.operands[0].virtual_register,
+        val_or_dst: instruction.operands[1].virtual_register,
         byte_offset,
     })
 }
 
-fn inst_writes_vreg(inst: &SelectedInstruction, vreg: VirtualRegisterId) -> bool {
-    inst.operands
+fn inst_writes_vreg(
+    instruction: &SelectedInstruction,
+    virtual_register: VirtualRegisterId,
+) -> bool {
+    instruction
+        .operands
         .iter()
-        .any(|operand| operand.access.writes() && operand.virtual_register == vreg)
+        .any(|operand| operand.access.writes() && operand.virtual_register == virtual_register)
 }
 
-fn inst_touches_vreg(inst: &SelectedInstruction, vreg: VirtualRegisterId) -> bool {
-    inst.operands
+fn inst_touches_vreg(
+    instruction: &SelectedInstruction,
+    virtual_register: VirtualRegisterId,
+) -> bool {
+    instruction
+        .operands
         .iter()
-        .any(|operand| operand.virtual_register == vreg)
+        .any(|operand| operand.virtual_register == virtual_register)
 }
 
 const fn intervals_disjoint(off1: u64, width1: u64, off2: u64, width2: u64) -> bool {
@@ -111,18 +119,18 @@ const fn intervals_disjoint(off1: u64, width1: u64, off2: u64, width2: u64) -> b
 }
 
 fn block_has_two_pair_candidates(
-    insts: &[SelectedInstruction],
+    instructions: &[SelectedInstruction],
     has_load64: bool,
     has_store64: bool,
     has_vec_load: bool,
     has_vec_store: bool,
 ) -> bool {
-    if insts.len() < 2 {
+    if instructions.len() < 2 {
         return false;
     }
     let mut found = 0usize;
-    for inst in insts {
-        if let Some(candidate) = classify_candidate(inst) {
+    for instruction in instructions {
+        if let Some(candidate) = classify_candidate(instruction) {
             let enabled = match candidate.kind {
                 PairKind::Load64 => has_load64,
                 PairKind::Store64 => has_store64,
@@ -199,10 +207,13 @@ impl<'a> BlockDisjointInfo<'a> {
     #[inline]
     fn is_globally_escaped_outgoing(
         &self,
-        out: selected_instructions::OutgoingArgumentSlotId,
+        outgoing_slot_id: selected_instructions::OutgoingArgumentSlotId,
     ) -> bool {
         !self.globally_escaped_outgoing.is_empty()
-            && self.globally_escaped_outgoing.binary_search(&out).is_ok()
+            && self
+                .globally_escaped_outgoing
+                .binary_search(&outgoing_slot_id)
+                .is_ok()
     }
 
     /// Collects outgoing slots whose pointers appear in more than one block,
@@ -226,14 +237,14 @@ impl<'a> BlockDisjointInfo<'a> {
         let mut copies: Vec<(VirtualRegisterId, VirtualRegisterId, usize, usize)> = Vec::new();
 
         for (b_idx, block) in function.blocks.iter().enumerate() {
-            for (i_idx, inst) in block.instructions.iter().enumerate() {
+            for (i_idx, instruction) in block.instructions.iter().enumerate() {
                 #[allow(clippy::wildcard_enum_match_arm)]
                 // Outgoing-slot pointer collection tracks only FrameAddress/CopyI64/AddressOffset.
-                match inst.kind {
+                match instruction.kind {
                     SelectedInstructionKind::FrameAddress {
                         slot: FrameStorageSlotId::Outgoing(out),
                         ..
-                    } if inst.operands.len() == 1 => {
+                    } if instruction.operands.len() == 1 => {
                         if let Some(&prev_b) = slot_block.get(&out) {
                             if prev_b != b_idx {
                                 escaped.push(out);
@@ -241,7 +252,7 @@ impl<'a> BlockDisjointInfo<'a> {
                         } else {
                             slot_block.insert(out, b_idx);
                         }
-                        let destination = inst.operands[0].virtual_register;
+                        let destination = instruction.operands[0].virtual_register;
                         if multi_def.contains(destination.0) {
                             escaped.push(out);
                         } else {
@@ -250,11 +261,11 @@ impl<'a> BlockDisjointInfo<'a> {
                     }
                     SelectedInstructionKind::CopyI64
                     | SelectedInstructionKind::AddressOffset { .. }
-                        if inst.operands.len() == 2 =>
+                        if instruction.operands.len() == 2 =>
                     {
                         copies.push((
-                            inst.operands[0].virtual_register,
-                            inst.operands[1].virtual_register,
+                            instruction.operands[0].virtual_register,
+                            instruction.operands[1].virtual_register,
                             b_idx,
                             i_idx,
                         ));
@@ -288,8 +299,8 @@ impl<'a> BlockDisjointInfo<'a> {
         }
 
         for (b_idx, block) in function.blocks.iter().enumerate() {
-            for (i_idx, inst) in block.instructions.iter().enumerate() {
-                for operand in &inst.operands {
+            for (i_idx, instruction) in block.instructions.iter().enumerate() {
+                for operand in &instruction.operands {
                     if operand.access.reads()
                         && let Some(&(out, def_b, def_i)) = ptr_out.get(operand.virtual_register.0)
                         && (b_idx != def_b || i_idx <= def_i)
@@ -460,19 +471,19 @@ impl<'a> BlockDisjointInfo<'a> {
         non_escaping
     }
 
-    fn reset_for_block(&mut self, insts: &[SelectedInstruction], multi_def: &StampSet) {
+    fn reset_for_block(&mut self, instructions: &[SelectedInstruction], multi_def: &StampSet) {
         self.vreg_slot.clear();
         self.outgoing_escape_idx.clear();
 
         // Track block-local FrameAddress(Outgoing/Local) definitions and copies.
-        for (inst_index, inst) in insts.iter().enumerate() {
+        for (instruction_index, instruction) in instructions.iter().enumerate() {
             #[allow(clippy::wildcard_enum_match_arm)]
             // Block-local slot pointer tracking recognizes only FrameAddress/CopyI64/AddressOffset.
-            match inst.kind {
+            match instruction.kind {
                 SelectedInstructionKind::FrameAddress { slot, byte_offset }
-                    if inst.operands.len() == 1 =>
+                    if instruction.operands.len() == 1 =>
                 {
-                    let destination = inst.operands[0].virtual_register;
+                    let destination = instruction.operands[0].virtual_register;
                     if !multi_def.contains(destination.0) {
                         match slot {
                             FrameStorageSlotId::Local(local)
@@ -499,9 +510,9 @@ impl<'a> BlockDisjointInfo<'a> {
                         self.outgoing_escape_idx.insert(out, 0);
                     }
                 }
-                SelectedInstructionKind::CopyI64 if inst.operands.len() == 2 => {
-                    let source = inst.operands[0].virtual_register;
-                    let destination = inst.operands[1].virtual_register;
+                SelectedInstructionKind::CopyI64 if instruction.operands.len() == 2 => {
+                    let source = instruction.operands[0].virtual_register;
+                    let destination = instruction.operands[1].virtual_register;
                     let origin = self.vreg_slot.get(source.0).copied().or_else(|| {
                         self.global_local_ptrs
                             .get(source.0)
@@ -514,15 +525,15 @@ impl<'a> BlockDisjointInfo<'a> {
                             self.vreg_slot.insert(destination.0, entry);
                         } else if let FrameStorageSlotId::Outgoing(out) = entry.0 {
                             let esc = self.outgoing_escape_idx.entry(out).or_insert(usize::MAX);
-                            *esc = (*esc).min(inst_index);
+                            *esc = (*esc).min(instruction_index);
                         }
                     }
                 }
                 SelectedInstructionKind::AddressOffset { byte_offset }
-                    if inst.operands.len() == 2 =>
+                    if instruction.operands.len() == 2 =>
                 {
-                    let source = inst.operands[0].virtual_register;
-                    let destination = inst.operands[1].virtual_register;
+                    let source = instruction.operands[0].virtual_register;
+                    let destination = instruction.operands[1].virtual_register;
                     let origin = self.vreg_slot.get(source.0).copied().or_else(|| {
                         self.global_local_ptrs
                             .get(source.0)
@@ -537,7 +548,7 @@ impl<'a> BlockDisjointInfo<'a> {
                             self.vreg_slot.insert(destination.0, (slot, sum));
                         } else if let FrameStorageSlotId::Outgoing(out) = slot {
                             let esc = self.outgoing_escape_idx.entry(out).or_insert(usize::MAX);
-                            *esc = (*esc).min(inst_index);
+                            *esc = (*esc).min(instruction_index);
                         }
                     }
                 }
@@ -546,7 +557,7 @@ impl<'a> BlockDisjointInfo<'a> {
 
             // Record the first index where an Outgoing slot address escapes.
             if !self.outgoing_escape_idx.is_empty() {
-                for (operand_index, operand) in inst.operands.iter().enumerate() {
+                for (operand_index, operand) in instruction.operands.iter().enumerate() {
                     if !operand.access.reads() {
                         continue;
                     }
@@ -554,14 +565,14 @@ impl<'a> BlockDisjointInfo<'a> {
                         self.vreg_slot.get(operand.virtual_register.0)
                     {
                         let safe_use = operand_index == 0
-                            && (inst.kind.pointer_access().is_some()
+                            && (instruction.kind.pointer_access().is_some()
                                 || matches!(
-                                    inst.kind,
+                                    instruction.kind,
                                     SelectedInstructionKind::CopyI64
                                         | SelectedInstructionKind::AddressOffset { .. }
                                 ));
                         if !safe_use && let Some(esc) = self.outgoing_escape_idx.get_mut(&out) {
-                            *esc = (*esc).min(inst_index);
+                            *esc = (*esc).min(instruction_index);
                         }
                     }
                 }
@@ -573,7 +584,7 @@ impl<'a> BlockDisjointInfo<'a> {
         &self,
         pointer_register: VirtualRegisterId,
         extra_offset: u32,
-        before_idx: usize,
+        before_index: usize,
     ) -> SlotOriginLookup {
         let Some((slot, base_off)) =
             self.vreg_slot.get(pointer_register.0).copied().or_else(|| {
@@ -595,7 +606,7 @@ impl<'a> BlockDisjointInfo<'a> {
             }
             FrameStorageSlotId::Outgoing(out) if !self.is_globally_escaped_outgoing(out) => {
                 let esc = self.outgoing_escape_idx.get(&out).copied().unwrap_or(0);
-                if before_idx < esc {
+                if before_index < esc {
                     SlotOriginLookup::Known(SlotAccessOrigin::PreCallOutgoing(out, total))
                 } else {
                     SlotOriginLookup::None
@@ -610,10 +621,10 @@ impl<'a> BlockDisjointInfo<'a> {
 
     fn direct_frame_origin(
         &self,
-        inst: &SelectedInstruction,
-        before_idx: usize,
+        instruction: &SelectedInstruction,
+        before_index: usize,
     ) -> Option<(SlotAccessOrigin, u64)> {
-        let (slot, _writes, byte_offset, width) = inst.kind.direct_frame_access()?;
+        let (slot, _writes, byte_offset, width) = instruction.kind.direct_frame_access()?;
         let width = u64::try_from(width).ok()?;
         let origin = match slot {
             FrameStorageSlotId::Local(local) if self.is_non_escaping_local(local) => {
@@ -621,7 +632,7 @@ impl<'a> BlockDisjointInfo<'a> {
             }
             FrameStorageSlotId::Outgoing(out) if !self.is_globally_escaped_outgoing(out) => {
                 let esc = self.outgoing_escape_idx.get(&out).copied().unwrap_or(0);
-                if before_idx < esc {
+                if before_index < esc {
                     SlotAccessOrigin::PreCallOutgoing(out, u64::from(byte_offset))
                 } else {
                     return None;
@@ -643,9 +654,9 @@ impl<'a> BlockDisjointInfo<'a> {
         base: VirtualRegisterId,
         byte_offset: u32,
         width: u32,
-        before_idx: usize,
+        before_index: usize,
     ) -> bool {
-        let target_slot = self.slot_origin_at(base, byte_offset, before_idx);
+        let target_slot = self.slot_origin_at(base, byte_offset, before_index);
         if matches!(target_slot, SlotOriginLookup::Overflow) {
             return false;
         }
@@ -653,7 +664,7 @@ impl<'a> BlockDisjointInfo<'a> {
         let width_u64 = u64::from(width);
 
         // Case 1: `mid` is a direct frame slot access (`Load*Frame`/`Store*Frame`/`Store64`).
-        if let Some((mid_origin, mid_width)) = self.direct_frame_origin(mid, before_idx) {
+        if let Some((mid_origin, mid_width)) = self.direct_frame_origin(mid, before_index) {
             return match (mid_origin, target_slot) {
                 (
                     SlotAccessOrigin::NonEscapingLocal(l1, o1),
@@ -690,7 +701,7 @@ impl<'a> BlockDisjointInfo<'a> {
             {
                 return true;
             }
-            let mid_slot = self.slot_origin_at(mid_base, mid_off, before_idx);
+            let mid_slot = self.slot_origin_at(mid_base, mid_off, before_index);
             return match (mid_slot, target_slot) {
                 (SlotOriginLookup::Overflow, _) | (_, SlotOriginLookup::Overflow) => false,
                 (
@@ -736,7 +747,7 @@ impl<'a> BlockDisjointInfo<'a> {
             )
             && !mid.operands.is_empty()
             && matches!(
-                self.slot_origin_at(mid.operands[0].virtual_register, 0, before_idx),
+                self.slot_origin_at(mid.operands[0].virtual_register, 0, before_index),
                 SlotOriginLookup::None
             )
     }
@@ -747,9 +758,10 @@ fn collect_multi_def_stamp(function: &SelectedFunction) -> StampSet {
     let mut multi = StampSet::new();
     seen.prepare_len(function.virtual_registers.len());
     multi.prepare_len(function.virtual_registers.len());
-    for vreg in &function.virtual_registers {
-        if vreg.origin.is_entry_defined() || vreg.entry_fixed_view.is_some() {
-            seen.insert(vreg.id.0);
+    for virtual_register in &function.virtual_registers {
+        if virtual_register.origin.is_entry_defined() || virtual_register.entry_fixed_view.is_some()
+        {
+            seen.insert(virtual_register.id.0);
         }
     }
     for block in &function.blocks {
@@ -847,14 +859,14 @@ fn propagate_local_slot_ptr_edges_worklist(
     }
     let mut head_index = 0usize;
     while head_index < worklist.len() {
-        let src_vreg = worklist[head_index];
+        let source_vreg = worklist[head_index];
         head_index += 1;
-        let Some(&(local, base_offset)) = map.get(src_vreg.0) else {
+        let Some(&(local, base_offset)) = map.get(source_vreg.0) else {
             continue;
         };
-        let start_edge = edges.partition_point(|edge| edge.0.0 < src_vreg.0);
+        let start_edge = edges.partition_point(|edge| edge.0.0 < source_vreg.0);
         for &(edge_src, dst_vreg, delta) in &edges[start_edge..] {
-            if edge_src != src_vreg {
+            if edge_src != source_vreg {
                 break;
             }
             if !map.contains_key(dst_vreg.0) {
@@ -1092,13 +1104,13 @@ pub(super) fn pair_aarch64_loads_and_stores(
         }
         disjoint.reset_for_block(&block.instructions, &multi_def);
 
-        let inst_count = block.instructions.len();
+        let instruction_count = block.instructions.len();
         removed.clear();
-        removed.resize(inst_count, false);
+        removed.resize(instruction_count, false);
         let mut block_changed = false;
 
         let mut i1 = 0;
-        while i1 < inst_count {
+        while i1 < instruction_count {
             if removed[i1] || is_protected(&block.instructions[i1]) {
                 i1 += 1;
                 continue;
@@ -1125,7 +1137,7 @@ pub(super) fn pair_aarch64_loads_and_stores(
 
             let stride = c1.kind.stride();
             let max_off = c1.kind.max_offset();
-            let limit = inst_count.min(i1 + 1 + MAX_PAIR_WINDOW);
+            let limit = instruction_count.min(i1 + 1 + MAX_PAIR_WINDOW);
 
             let mut paired_i2: Option<(usize, u32, VirtualRegisterId, VirtualRegisterId, bool)> =
                 None;
@@ -1345,10 +1357,10 @@ pub(super) fn pair_aarch64_loads_and_stores(
         }
 
         if block_changed {
-            let mut keep_idx = 0usize;
+            let mut keep_index = 0usize;
             block.instructions.retain(|_| {
-                let keep = !removed[keep_idx];
-                keep_idx += 1;
+                let keep = !removed[keep_index];
+                keep_index += 1;
                 keep
             });
         }
@@ -1434,7 +1446,8 @@ mod local_ptr_worklist_tests {
         .unwrap();
         let keys = env.selected_keys();
         let gpr = env.constraint(keys.copy_i64).unwrap().operands[0].class;
-        let ty = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
+        let integer_type =
+            ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
         let load_key = keys.load64.unwrap();
         let store_key = keys.store.unwrap();
         let frame_key = keys.frame_address.unwrap();
@@ -1460,7 +1473,7 @@ mod local_ptr_worklist_tests {
         let entry_vreg = |id: u32| VirtualRegister {
             id: VirtualRegisterId(id),
             class: gpr,
-            scalar_type: ty,
+            scalar_type: integer_type,
             origin: VirtualRegisterOrigin::EntryParameter {
                 source_value: semantic_vocabulary::ValueId::new(u64::from(id) + 1).unwrap(),
                 parameter_index: id as usize,
@@ -1471,7 +1484,7 @@ mod local_ptr_worklist_tests {
         let scratch_vreg = |id: u32, inst: u32, operand: u16| VirtualRegister {
             id: VirtualRegisterId(id),
             class: gpr,
-            scalar_type: ty,
+            scalar_type: integer_type,
             origin: VirtualRegisterOrigin::InstructionScratch {
                 instruction: SelectedInstructionId(inst),
                 operand,

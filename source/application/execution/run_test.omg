@@ -2,8 +2,8 @@ use {host_cpu}/host_cpu.omg as probes;
 use {compiler_foundation}/language-core/machine/cpu_features.omg as cpu;
 use execution.omg as entry;
 use host_cpu_features.omg as host_cpu;
-use observation_and_cases.omg as obs;
-use policy.omg as pol;
+use observation_and_cases.omg;
+use policy.omg;
 use {backend_target}/target_profile.omg as targets;
 use run.omg as rsp;
 
@@ -251,18 +251,18 @@ public machine test_unified_execution_entrypoints()
     assert_true(!|entry|::admits_host_observations(|targets|::PROFILE_LINUX_X64, |targets|::PROFILE_LINUX_ARM64, false));
 
     // observation_and_cases: u64 decimal write positive + fail-closed tiny buffer.
-    mutable out: [u8; 8];
+    mutable output: [u8; 8];
     mutable tiny: [u8; 1];
-    let ok_w: |obs|::FormatResult = |entry|::write_u64_decimal(@mutable out[..], 0u64, 123u64);
-    let bad_w: |obs|::FormatResult = |entry|::write_u64_decimal(@mutable tiny[..], 0u64, 123u64);
+    let ok_w: |observation_and_cases|::FormatResult = |entry|::write_u64_decimal(@mutable output[..], 0u64, 123u64);
+    let bad_w: |observation_and_cases|::FormatResult = |entry|::write_u64_decimal(@mutable tiny[..], 0u64, 123u64);
     assert_true(ok_w.status == 0u8 && ok_w.len == 3u64);
     assert_true(bad_w.status != 0u8);
 
     // policy: contained default limits and explicit vs default work budget resolution.
-    let limit: |pol|::ContainedPolicyLimits = |entry|::contained_default_limits();
-    assert_true(limit.stdout_bytes == |pol|::CONTAINED_STDOUT_BYTES);
+    let limit: |policy|::ContainedPolicyLimits = |entry|::contained_default_limits();
+    assert_true(limit.stdout_bytes == |policy|::CONTAINED_STDOUT_BYTES);
     assert_true(|entry|::resolve_run_work_budget(true, 500u64, true) == 500u64);
-    assert_true(|entry|::resolve_run_work_budget(false, 0u64, true) == |pol|::DEFAULT_PSI_WORK_ALLOWANCE);
+    assert_true(|entry|::resolve_run_work_budget(false, 0u64, true) == |policy|::DEFAULT_PSI_WORK_ALLOWANCE);
 
     // run: terminal exit status positive unit vs crash failure.
     assert_true(|entry|::present_terminal_exit_status(|rsp|::RunOutcomeKind::Completed, |rsp|::RunStatusKind::CompleteUnit, 0i32) == 0i32);
@@ -287,18 +287,23 @@ public machine test_unified_execution_entrypoints()
     assert_true(!|entry|::should_stream_run_output(false, true));
 
     // observation_and_cases via unified entrypoint: termination TSV, work TSV, and file stem.
-    mutable tsv_buf: [u8; 64];
-    let ret_tsv: |obs|::FormatResult = |entry|::format_termination_tsv(@mutable tsv_buf[..], |pol|::PsiTerminationKind::Returned, 0i32, "");
-    assert_true(ret_tsv.status == |obs|::FMT_OK && ret_tsv.len == 11u64);
-    let tiny_tsv: |obs|::FormatResult = |entry|::format_termination_tsv(@mutable tiny[..], |pol|::PsiTerminationKind::Returned, 0i32, "");
-    assert_true(tiny_tsv.status == |obs|::FMT_ERR_CAPACITY);
+    mutable tsv_buffer: [u8; 64];
+    let return_tsv: |observation_and_cases|::FormatResult = |entry|::format_termination_tsv(
+        @mutable tsv_buffer[..],
+        |policy|::PsiTerminationKind::Returned,
+        0i32,
+        ""
+    );
+    assert_true(return_tsv.status == |observation_and_cases|::FMT_OK && return_tsv.len == 11u64);
+    let tiny_tsv: |observation_and_cases|::FormatResult = |entry|::format_termination_tsv(@mutable tiny[..], |policy|::PsiTerminationKind::Returned, 0i32, "");
+    assert_true(tiny_tsv.status == |observation_and_cases|::FMT_ERR_CAPACITY);
 
-    let work_tsv: |obs|::FormatResult = |entry|::format_work_tsv(@mutable tsv_buf[..], 100u64, 42u64, "v1");
-    assert_true(work_tsv.status == |obs|::FMT_OK && work_tsv.len > 0u64);
+    let work_tsv: |observation_and_cases|::FormatResult = |entry|::format_work_tsv(@mutable tsv_buffer[..], 100u64, 42u64, "v1");
+    assert_true(work_tsv.status == |observation_and_cases|::FMT_OK && work_tsv.len > 0u64);
 
-    let stem: |obs|::TextSpan = |entry|::extract_file_stem("cases/alpha.stdin");
+    let stem: |observation_and_cases|::TextSpan = |entry|::extract_file_stem("cases/alpha.stdin");
     assert_true(stem.start == 6u64 && stem.len == 5u64);
-    let dot_stem: |obs|::TextSpan = |entry|::extract_file_stem("cases/..");
+    let dot_stem: |observation_and_cases|::TextSpan = |entry|::extract_file_stem("cases/..");
     assert_true(dot_stem.len == 0u64);
 }
 
@@ -306,21 +311,21 @@ public machine test_case_artifact_retention_requires_a_nonempty_eligible_batch()
     satisfies RunAndSavedProgramTests::run
     crashes? Trap
 {
-    let retainable: [|pol|::PsiTerminationKind; 4] = [
-        |pol|::PsiTerminationKind::Returned,
-        |pol|::PsiTerminationKind::Exited,
-        |pol|::PsiTerminationKind::Crashed,
-        |pol|::PsiTerminationKind::Incomplete
+    let retainable: [|policy|::PsiTerminationKind; 4] = [
+        |policy|::PsiTerminationKind::Returned,
+        |policy|::PsiTerminationKind::Exited,
+        |policy|::PsiTerminationKind::Crashed,
+        |policy|::PsiTerminationKind::Incomplete
     ];
-    let failed: [|pol|::PsiTerminationKind; 2] = [
-        |pol|::PsiTerminationKind::Failed,
-        |pol|::PsiTerminationKind::Returned
+    let failed: [|policy|::PsiTerminationKind; 2] = [
+        |policy|::PsiTerminationKind::Failed,
+        |policy|::PsiTerminationKind::Returned
     ];
     assert_true(!|entry|::should_retain_case_artifacts(true, @retainable[..0]));
     assert_true(!|entry|::should_retain_case_artifacts(true, @failed[..]));
-    let blocked: [|pol|::PsiTerminationKind; 2] = [
-        |pol|::PsiTerminationKind::Returned,
-        |pol|::PsiTerminationKind::Unavailable
+    let blocked: [|policy|::PsiTerminationKind; 2] = [
+        |policy|::PsiTerminationKind::Returned,
+        |policy|::PsiTerminationKind::Unavailable
     ];
     assert_true(|entry|::should_retain_case_artifacts(true, @retainable[..2]));
     assert_true(|entry|::should_retain_case_artifacts(true, @retainable[..]));
@@ -371,32 +376,36 @@ public machine test_forward_output_status_and_entry_ram_row_formatting()
     assert_true(|entry|::forwarded_output_exit_status(true, 12u64, 12u64, true, 4u64, 5u64) == |rsp|::RUN_FAILURE_EXIT);
 
     // Positive: empty and populated entry RAM rows match Rust format exactly.
-    mutable row_buf: [u8; 64] = zero_value::<[u8; 64]>();
+    mutable row_buffer: [u8; 64] = zero_value::<[u8; 64]>();
     let empty_bytes: [u8; 0] = [];
-    let empty_row: |obs|::FormatResult = |entry|::format_private_entry_ram_row(@mutable row_buf[..], 7u32, @empty_bytes[..]);
+    let empty_row: |observation_and_cases|::FormatResult = |entry|::format_private_entry_ram_row(@mutable row_buffer[..], 7u32, @empty_bytes[..]);
     let expected_empty: @[u8] = "entry RAM 7: \n";
-    match empty_row.status == |obs|::FMT_OK && empty_row.len == expected_empty.length && empty_row.len <= row_buf.length {
+    match empty_row.status == |observation_and_cases|::FMT_OK && empty_row.len == expected_empty.length && empty_row.len <= row_buffer.length {
         false -> {
             crash Trap;
         },
         true -> {
-            assert_true(slices_equal(@row_buf[0u64..empty_row.len], expected_empty));
+            assert_true(slices_equal(@row_buffer[0u64..empty_row.len], expected_empty));
         }
     };
 
     let sample_bytes: [u8; 3] = [0x0au8, 0x5fu8, 0xffu8];
-    let filled_row: |obs|::FormatResult = |entry|::format_private_entry_ram_row(@mutable row_buf[..], 42u32, @sample_bytes[..]);
+    let filled_row: |observation_and_cases|::FormatResult = |entry|::format_private_entry_ram_row(@mutable row_buffer[..], 42u32, @sample_bytes[..]);
     let expected_filled: @[u8] = "entry RAM 42: 0a5fff\n";
-    match filled_row.status == |obs|::FMT_OK && filled_row.len == expected_filled.length && filled_row.len <= row_buf.length {
+    match filled_row.status == |observation_and_cases|::FMT_OK && filled_row.len == expected_filled.length && filled_row.len <= row_buffer.length {
         false -> {
             crash Trap;
         },
         true -> {
-            assert_true(slices_equal(@row_buf[0u64..filled_row.len], expected_filled));
+            assert_true(slices_equal(@row_buffer[0u64..filled_row.len], expected_filled));
         }
     };
 
     // Negative: 1-byte-short buffer fails closed with FMT_ERR_CAPACITY.
-    let short_row: |obs|::FormatResult = |entry|::format_private_entry_ram_row(@mutable row_buf[0u64..expected_filled.length - 1u64], 42u32, @sample_bytes[..]);
-    assert_true(short_row.status == |obs|::FMT_ERR_CAPACITY && short_row.len == 0u64);
+    let short_row: |observation_and_cases|::FormatResult = |entry|::format_private_entry_ram_row(
+        @mutable row_buffer[0u64..expected_filled.length - 1u64],
+        42u32,
+        @sample_bytes[..]
+    );
+    assert_true(short_row.status == |observation_and_cases|::FMT_ERR_CAPACITY && short_row.len == 0u64);
 }

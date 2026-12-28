@@ -1692,67 +1692,67 @@ mod tests {
         use semantic_vocabulary::{EdgeId, MachineId, TargetMachineCallable};
         use terminal_check_tables::InvocationId;
 
-        let m1 = MachineId::new(1).expect("m1");
-        let m2 = MachineId::new(2).expect("m2");
-        let e10 = EdgeId::new(10).expect("e10");
-        let e11 = EdgeId::new(11).expect("e11");
-        let e12 = EdgeId::new(12).expect("e12");
+        let machine_1 = MachineId::new(1).expect("m1");
+        let machine_2 = MachineId::new(2).expect("m2");
+        let edge_10 = EdgeId::new(10).expect("e10");
+        let edge_11 = EdgeId::new(11).expect("e11");
+        let edge_12 = EdgeId::new(12).expect("e12");
 
         let make_row = |edge: EdgeId, action_ordinal: u32| InvocationRow {
             site: InvocationSite::Cleanup {
                 edge,
                 action_ordinal,
             },
-            callee: Callee::Declared(TargetMachineCallable::Machine(m2)),
+            callee: Callee::Declared(TargetMachineCallable::Machine(machine_2)),
             required_contract: None,
             actuals: Vec::new(),
             requirements: Vec::new(),
         };
 
         let mut inv1: IdTable<InvocationId, InvocationRow> = IdTable::default();
-        inv1.push(make_row(e11, 0));
-        inv1.push(make_row(e10, 0));
-        inv1.push(make_row(e11, 0));
+        inv1.push(make_row(edge_11, 0));
+        inv1.push(make_row(edge_10, 0));
+        inv1.push(make_row(edge_11, 0));
 
         let mut index = MachineCleanupSiteIndex::default();
-        index.prepare_for_machine(m1, &inv1);
+        index.prepare_for_machine(machine_1, &inv1);
         assert_eq!(
             index.existing_count(InvocationSite::Cleanup {
-                edge: e10,
+                edge: edge_10,
                 action_ordinal: 0,
             }),
             1
         );
         assert_eq!(
             index.existing_count(InvocationSite::Cleanup {
-                edge: e11,
+                edge: edge_11,
                 action_ordinal: 0,
             }),
             2
         );
         assert_eq!(
             index.existing_count(InvocationSite::Cleanup {
-                edge: e12,
+                edge: edge_12,
                 action_ordinal: 1,
             }),
             0
         );
-        assert!(!index.contains_minted(e12.get(), 1));
-        assert!(index.record_minted(e12.get(), 1));
-        assert!(index.contains_minted(e12.get(), 1));
-        assert!(!index.record_minted(e12.get(), 1));
+        assert!(!index.contains_minted(edge_12.get(), 1));
+        assert!(index.record_minted(edge_12.get(), 1));
+        assert!(index.contains_minted(edge_12.get(), 1));
+        assert!(!index.record_minted(edge_12.get(), 1));
 
         // Switching machines clears both existing counts and minted sites cleanly.
         let inv2: IdTable<InvocationId, InvocationRow> = IdTable::default();
-        index.prepare_for_machine(m2, &inv2);
+        index.prepare_for_machine(machine_2, &inv2);
         assert_eq!(
             index.existing_count(InvocationSite::Cleanup {
-                edge: e10,
+                edge: edge_10,
                 action_ordinal: 0,
             }),
             0
         );
-        assert!(!index.contains_minted(e12.get(), 1));
+        assert!(!index.contains_minted(edge_12.get(), 1));
     }
 }
 

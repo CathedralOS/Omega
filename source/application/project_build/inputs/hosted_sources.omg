@@ -1,6 +1,6 @@
 use {build_inputs}/dependency_graph.omg as graph;
 use {build_entry}/product/service_declarations.omg as services;
-use {system}/virtual_memory/dynamic_buffer.omg as db;
+use {system}/virtual_memory/dynamic_buffer.omg;
 use project_build/inputs/page_slabs.omg as hosted_pages;
 use {build_entry}/host/dependencies/package_closure.omg as packages;
 use {compiler_source_to_psi}/source-syntax/source_syntax.omg as syntax;
@@ -8,8 +8,8 @@ use {cli_options}/subcommands.omg as tokens;
 use arguments/build_inputs.omg as capture;
 use project_build/planning/local_build_imports.omg as local;
 use project_build/queries/bundled_view.omg as bundled;
-use {omega}/language/core/authority/filesystem_authority.omg as auth;
-use {system}/virtual_memory/virtual_memory.omg as vm;
+use {omega}/language/core/authority/filesystem_authority.omg;
+use {system}/virtual_memory/virtual_memory.omg;
 use {build_inputs_build_execution_inputs}/build_imports.omg as authored;
 use {compiler_source_to_psi}/driver/source_batch/stages/parse_source_batch.omg as batch;
 use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
@@ -106,7 +106,7 @@ public machine retain<'stage, 'library>(
     slabs: @mutable |hosted_pages|::PageStorage,
     origin: Origin<'stage, 'library>
 ) -> |batch|::BatchResult
-    reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
+    reaches |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
     blocks?
     terminates?
     crashes? Trap
@@ -126,7 +126,7 @@ public machine retain_with_packages<'stage, 'library>(
     slabs: @mutable |hosted_pages|::PageStorage,
     origin: Origin<'stage, 'library>
 ) -> |batch|::BatchResult
-    reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
+    reaches |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
     blocks?
     terminates?
     crashes? Trap
@@ -147,7 +147,7 @@ public machine retain_with_extra<'stage, 'library>(
     origin: Origin<'stage, 'library>,
     extras: @|shared|::ExtraMembers
 ) -> |batch|::BatchResult
-    reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
+    reaches |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
     blocks?
     terminates?
     crashes? Trap
@@ -178,7 +178,7 @@ machine retain_with_supply_unbound<'stage, 'library, 'extras>(
     origin: Origin<'stage, 'library>,
     extras: |shared|::ExtraSupply<'extras>
 ) -> |batch|::BatchResult
-    reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
+    reaches |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
     blocks?
     terminates?
     crashes? Trap
@@ -198,12 +198,12 @@ machine retain_with_supply<'stage, 'library, 'extras>(
     prefix: @[u8],
     inventory: @|capture|::Inventory,
     workspace: @mutable |shared|::Workspace,
-    packages_bufs: @mutable |packages|::ClosureBuffers,
+    package_buffers: @mutable |packages|::ClosureBuffers,
     slabs: @mutable |hosted_pages|::PageStorage,
     origin: Origin<'stage, 'library>,
     extras: |shared|::ExtraSupply<'extras>
 ) -> |batch|::BatchResult
-    reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
+    reaches |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
     blocks?
     terminates?
     crashes? Trap
@@ -216,7 +216,7 @@ machine retain_with_supply<'stage, 'library, 'extras>(
             let ready: bool8 = blocks? begin_product(source, logical_path, workspace, slabs, origin);
             match {
                 !ready -> invalid_entry(workspace, slabs, |shared|::BatchCause::Entry),
-                !|services|::reserve_dynamic(@mutable workspace.packages, packages_bufs, @mutable slabs.scratch.sources.requests) ->
+                !|services|::reserve_dynamic(@mutable workspace.packages, package_buffers, @mutable slabs.scratch.sources.requests) ->
                     invalid_entry(workspace, slabs, |shared|::BatchCause::Packages),
                 _ ->
                     blocks? collect_product(
@@ -229,7 +229,7 @@ machine retain_with_supply<'stage, 'library, 'extras>(
                         slabs,
                         origin,
                         extras,
-                        Supply::Registered { buffers: packages_bufs }
+                        Supply::Registered { buffers: package_buffers }
                     )
             }
         }
@@ -247,14 +247,14 @@ machine retain_build<'stage, 'library>(
     slabs: @mutable |hosted_pages|::PageStorage,
     origin: Origin<'stage, 'library>
 ) -> |batch|::BatchResult
-    reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
+    reaches |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
     blocks?
     terminates?
     crashes? Trap
     crashes? Abort
 {
     let needed: u64 = |shared|::snapshot_bytes(source.length +| logical_path.length);
-    let outcome: |batch|::BatchResult = match !|db|::ensure_len_zeroed_in_place::<u8>(@mutable slabs.product_pool, needed) {
+    let outcome: |batch|::BatchResult = match !|dynamic_buffer|::ensure_len_zeroed_in_place::<u8>(@mutable slabs.product_pool, needed) {
         true -> |batch|::BatchResult::PageCapacity,
         false ->
             match |shared|::seed_build(source, parsed, workspace, |hosted_pages|::borrow_bytes(@mutable slabs.product_pool)) {
@@ -291,7 +291,7 @@ machine discover_unbound<'stage, 'library>(
     slabs: @mutable |hosted_pages|::PageStorage,
     cursor: u64
 ) -> |batch|::BatchResult
-    reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
+    reaches |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
     blocks?
     terminates?
     crashes? Trap
@@ -347,11 +347,11 @@ machine begin_product<'stage, 'library>(
     slabs: @mutable |hosted_pages|::PageStorage,
     origin: Origin<'stage, 'library>
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     blocks?
 {
     let outcome: bool8 = match {
-        !|db|::ensure_len_zeroed_in_place::<u8>(@mutable slabs.product_pool, source.length +| logical_path.length) -> false,
+        !|dynamic_buffer|::ensure_len_zeroed_in_place::<u8>(@mutable slabs.product_pool, source.length +| logical_path.length) -> false,
         !|shared|::start_product(logical_path, source, workspace, @mutable slabs.scratch.sources, |hosted_pages|::borrow_bytes(@mutable slabs.product_pool)) ->
             false,
         _ ->
@@ -379,7 +379,7 @@ machine retain_product<'stage, 'library, 'extras>(
     extras: |shared|::ExtraSupply<'extras>,
     supply: Supply
 ) -> |batch|::BatchResult
-    reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
+    reaches |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
     blocks?
     terminates?
     crashes? Trap
@@ -404,7 +404,7 @@ machine collect_product<'stage, 'library, 'extras>(
     extras: |shared|::ExtraSupply<'extras>,
     supply: Supply
 ) -> |batch|::BatchResult
-    reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
+    reaches |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
     blocks?
     terminates?
     crashes? Trap
@@ -492,7 +492,7 @@ machine discover_product<'stage, 'library>(
     supply: Supply,
     graph: |shared|::ImportGraph
 ) -> |batch|::BatchResult
-    reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
+    reaches |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
     blocks?
     terminates?
     crashes? Trap
@@ -517,7 +517,7 @@ machine discover(
     private_count: u64,
     cursor: u64
 ) -> |batch|::BatchResult
-    reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
+    reaches |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
     blocks?
     terminates?
     crashes? Trap
@@ -560,7 +560,7 @@ machine capture_wave(
     cursor: u64,
     limit: u64
 ) -> |batch|::BatchResult
-    reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
+    reaches |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
     blocks?
     terminates?
     crashes? Trap
@@ -569,7 +569,7 @@ machine capture_wave(
     let first: u64 = cursor +| 1;
     let end: u64 = limit +| 1;
     let outcome: |batch|::BatchResult = match {
-        !|db|::ensure_len_zeroed_in_place::<|custody|::SourceFile>(@mutable slabs.scratch.sources.files, end) || !|db|::ensure_len_zeroed_in_place::<bool8>(@mutable slabs.scratch.sources.executable, limit) ->
+        !|dynamic_buffer|::ensure_len_zeroed_in_place::<|custody|::SourceFile>(@mutable slabs.scratch.sources.files, end) || !|dynamic_buffer|::ensure_len_zeroed_in_place::<bool8>(@mutable slabs.scratch.sources.executable, limit) ->
             |batch|::BatchResult::PageCapacity,
         _ -> {
             let captured: |batch|::BatchResult = blocks? read_product(
@@ -579,8 +579,8 @@ machine capture_wave(
                 workspace,
                 @mutable slabs.product_pool,
                 @slabs.scratch.sources.requests,
-                |db|::as_mut_slice::<|custody|::SourceFile>(@mutable slabs.scratch.sources.files),
-                |db|::as_mut_slice::<bool8>(@mutable slabs.scratch.sources.executable),
+                |dynamic_buffer|::as_mut_slice::<|custody|::SourceFile>(@mutable slabs.scratch.sources.files),
+                |dynamic_buffer|::as_mut_slice::<bool8>(@mutable slabs.scratch.sources.executable),
                 cursor
             );
             match {
@@ -606,22 +606,22 @@ machine read_product(
     inventory: @|capture|::Inventory,
     prefix: @[u8],
     workspace: @mutable |shared|::Workspace,
-    pool: @mutable |db|::DynamicBuffer<u8>,
+    pool: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
     requests: @|authored|::DynamicEntryImports,
     files: @mutable [|custody|::SourceFile],
     executable: @mutable [bool8],
     slot: u64
 ) -> |batch|::BatchResult
-    reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
+    reaches |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
     blocks?
     terminates?
     crashes? Trap
     crashes? Abort
 {
     let header: |authored|::EntryImportsHeader = requests.header;
-    let paths: @[u8] = |db|::as_slice::<u8>(@requests.paths);
-    let names: @[|custody|::TextSpan] = |db|::as_slice::<|custody|::TextSpan>(@requests.local_paths);
-    let owners: @[u64] = |db|::as_slice::<u64>(@requests.owners);
+    let paths: @[u8] = |dynamic_buffer|::as_slice::<u8>(@requests.paths);
+    let names: @[|custody|::TextSpan] = |dynamic_buffer|::as_slice::<|custody|::TextSpan>(@requests.local_paths);
+    let owners: @[u64] = |dynamic_buffer|::as_slice::<u64>(@requests.owners);
     let index: u64 = slot +| 1;
     let outcome: |batch|::BatchResult = match {
         slot == header.local_count -> |batch|::BatchResult::Complete { count: index },
@@ -686,12 +686,12 @@ public machine read<'stage, 'library>(
     imports: @|authored|::EntryImports,
     inventory: @|capture|::Inventory,
     prefix: @[u8],
-    pool: @mutable |db|::DynamicBuffer<u8>,
+    pool: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
     captured: @mutable |local|::Captured,
     slot: u64
 ) -> bool8
     requires slot <= imports.local_count
-    reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
+    reaches |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
     blocks?
     terminates?
     crashes? Trap
@@ -738,12 +738,12 @@ public machine read_with_packages<'stage, 'library>(
     imports: @|authored|::EntryImports,
     inventory: @|capture|::Inventory,
     prefix: @[u8],
-    pool: @mutable |db|::DynamicBuffer<u8>,
+    pool: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
     captured: @mutable |local|::Captured,
     slot: u64
 ) -> bool8
     requires slot <= imports.local_count
-    reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
+    reaches |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
     blocks?
     terminates?
     crashes? Trap
@@ -789,13 +789,13 @@ machine read_selected_unbound<'stage, 'library>(
     owner: u64,
     inventory: @|capture|::Inventory,
     prefix: @[u8],
-    pool: @mutable |db|::DynamicBuffer<u8>,
+    pool: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
     captured: @mutable |local|::Captured,
     slot: u64,
     member_slot: u64
 ) -> bool8
     requires slot < captured.files.length && captured.used <= pool.length
-    reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
+    reaches |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
     blocks?
     terminates?
     crashes? Trap
@@ -839,18 +839,18 @@ machine read_selected_unbound<'stage, 'library>(
 machine read_selected<'stage, 'library>(
     origin: Origin<'stage, 'library>,
     graph: @|packages|::Closure,
-    packages_bufs: @|packages|::ClosureBuffers,
+    package_buffers: @|packages|::ClosureBuffers,
     name: @[u8],
     owner: u64,
     inventory: @|capture|::Inventory,
     prefix: @[u8],
-    pool: @mutable |db|::DynamicBuffer<u8>,
+    pool: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
     captured: @mutable |local|::Captured,
     slot: u64,
     member_slot: u64
 ) -> bool8
     requires slot < captured.files.length && captured.used <= pool.length
-    reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
+    reaches |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
     blocks?
     terminates?
     crashes? Trap
@@ -884,7 +884,7 @@ machine read_selected<'stage, 'library>(
                 false ->
                     match access {
                         Access::Application { registered, library,.. } ->
-                            registered && !frozen && blocks? |hosted_imports|::read_member(graph, packages_bufs, library, owner, name, pool, captured, slot),
+                            registered && !frozen && blocks? |hosted_imports|::read_member(graph, package_buffers, library, owner, name, pool, captured, slot),
                         Access::Local -> false
                     }
             },
@@ -901,12 +901,12 @@ machine bound_file(
     name: @[u8],
     inventory: @|capture|::Inventory,
     prefix: @[u8],
-    pool: @mutable |db|::DynamicBuffer<u8>,
+    pool: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
     files: @mutable |local|::Captured,
     slot: u64
 ) -> bool8
     requires slot < files.files.length && files.used <= pool.length
-    reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
+    reaches |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
     blocks?
     terminates?
     crashes? Trap
@@ -920,11 +920,11 @@ machine bound_file(
         |tokens|::bytes_equal(name, @inputs_pool[root.start..root.start + root.len]) -> false,
         prior > inputs.requests.local_count || reserved > inputs.successors.reservations.requests.local_count -> false,
         frozen || (prior == inputs.requests.local_count && reserved < inputs.successors.reservations.requests.local_count) ->
-            |db|::ensure_len_zeroed_in_place::<u8>(pool, files.used +| name.length +| inputs.successors.captured.used) && |shared|::store_captured(
+            |dynamic_buffer|::ensure_len_zeroed_in_place::<u8>(pool, files.used +| name.length +| inputs.successors.captured.used) && |shared|::store_captured(
                 @inputs.successors,
                 inputs_successor_pool,
                 name,
-                |db|::as_mut_slice::<u8>(pool),
+                |dynamic_buffer|::as_mut_slice::<u8>(pool),
                 files,
                 slot
             ),
@@ -940,11 +940,11 @@ machine reuse_member(
     name: @[u8],
     file: |custody|::SourceFile,
     bytes: @[u8],
-    pool: @mutable |db|::DynamicBuffer<u8>,
+    pool: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
     files: @mutable |local|::Captured,
     output: u64
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let first: u64 = file.path.start;
     let body: u64 = file.source.start;
@@ -965,10 +965,10 @@ machine capture_successors(
     inventory: @|capture|::Inventory,
     workspace: @mutable |shared|::Workspace,
     product_pool: @[u8],
-    successor_pool: @mutable |db|::DynamicBuffer<u8>,
+    successor_pool: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
     slot: u64
 ) -> bool8
-    reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
+    reaches |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
     blocks?
     terminates?
     crashes? Trap
@@ -1012,7 +1012,7 @@ machine capture_successors(
                                     mutable page: |syntax|::ParsedText = move owned_page;
                                     let scanned: bool8 = scan_successor(
                                         @mutable workspace.successors,
-                                        |db|::as_slice::<u8>(@$successor_pool),
+                                        |dynamic_buffer|::as_slice::<u8>(@$successor_pool),
                                         @mutable page,
                                         slot
                                     );
@@ -1045,11 +1045,11 @@ machine capture_file(
     captured: @|local|::Captured,
     bytes: @[u8],
     length: u64,
-    pool: @mutable |db|::DynamicBuffer<u8>,
+    pool: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
     future: @mutable |local|::Captured,
     slot: u64
 ) -> |local|::Stored
-    reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
+    reaches |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
     blocks?
     terminates?
     crashes? Trap

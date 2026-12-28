@@ -314,7 +314,7 @@ pub(super) fn emit_nat_div_ops(
                                                                     kernel_term!(builder, (var "y'")),
                                                                     kernel_term!(builder, (var hlt)),
                                                                 ))));
-                                    let h2 = (lam [hlt: (call core.int_lt, nyp, nxp)]
+                                    let lambda_term_2 = (lam [hlt: (call core.int_lt, nyp, nxp)]
                                         (apply (var hyx),
                                             (expr succ_lt(
                                                                     builder,
@@ -323,7 +323,7 @@ pub(super) fn emit_nat_div_ops(
                                                                     kernel_term!(builder, (var hlt)),
                                                                 ))));
                                     (cong nat_type, nat_type, (lam [_w: nat_type] (call core.nat_succ, (var _w))), (var "x'"), (var "y'"),
-                                        (apply (var ihx), (var "y'"), h1, h2))
+                                        (apply (var ihx), (var "y'"), h1, lambda_term_2))
                                 })
                             });
                             (apply nrec, my, cy0, cys, (var y))
@@ -497,17 +497,17 @@ pub(super) fn emit_nat_div_ops(
                                 let nsr_eq_nb = (cong nat_type, int_type, (lam [_w: nat_type] (call core.int_nonneg, (var _w))), (call core.nat_succ, (var r)),
                                     (var b_),
                                     (call cmp.nat_eq_bool_true_to_eq, (call core.nat_succ, (var r)), (var b_), (var ht)));
-                                let e3 = (cong int_type, int_type, (lam [_w: int_type] (call core.int_add, (shift qb, 0, 1), (var _w))), nb, nsr,
+                                let congruence_proof_3 = (cong int_type, int_type, (lam [_w: int_type] (call core.int_add, (shift qb, 0, 1), (var _w))), nb, nsr,
                                     (sym int_type, nsr, nb, nsr_eq_nb));
-                                let e5 = (cong int_type, int_type, (lam [_w: int_type] (call core.int_succ, (var _w))), (call core.int_add, qb, nr),
+                                let congruence_proof_5 = (cong int_type, int_type, (lam [_w: int_type] (call core.int_succ, (var _w))), (call core.int_add, qb, nr),
                                     (call core.int_nonneg, (var "a'")), (fst (var hqr)));
                                 (pair
                                     (trans_chain int_type, (call core.int_add, (call core.int_mul, nsq, nb), (decl core.int_zero)),
                                         [(call core.int_mul, nsq, nb), (call order_laws.int_add_zero_right, (call core.int_mul, nsq, nb))],
                                         [(call core.int_add, qb, nb), (call mul_laws.int_mul_succ_left, nq, nb)],
-                                        [(call core.int_add, qb, nsr), e3],
+                                        [(call core.int_add, qb, nsr), congruence_proof_3],
                                         [(call core.int_succ, (call core.int_add, qb, nr)), (call order_laws.int_add_succ_right, qb, nr)],
-                                        [(call core.int_nonneg, (call core.nat_succ, (var "a'"))), e5]),
+                                        [(call core.int_nonneg, (call core.nat_succ, (var "a'"))), congruence_proof_5]),
                                     (var hb))
                             });
                             (apply (case_two mt, br0, br1, eq_b), (refl two, eq_b))
@@ -555,7 +555,7 @@ pub(super) fn emit_nat_div_ops(
                 let q1b = (call core.int_mul, nq1, nb);
                 let q2b = (call core.int_mul, nq2, nb);
                 let lhs = (call core.int_add, q1b, nr1);
-                let rhs = (call core.int_add, q2b, nr2);
+                let right_term = (call core.int_add, q2b, nr2);
                 let p1_le = (call order_laws.int_add_monotone_both, q1b, q1b, (call core.int_add, nr1, one), nb,
                     (call order_laws.int_le_refl, q1b), (var hr1));
                 let p1 = (call order_laws.int_le_subst_left, (call core.int_add, q1b, (call core.int_add, nr1, one)),
@@ -569,14 +569,14 @@ pub(super) fn emit_nat_div_ops(
                     (call core.int_mul, (call core.int_add, nq1, one), nb), eq_succ, p1);
                 let p3_raw = (call order_laws.int_add_monotone_both, q2b, q2b, (decl core.int_zero), nr2, (call order_laws.int_le_refl, q2b),
                     (call nat_nonneg, (var r2)));
-                let p3 = (call order_laws.int_le_subst_left, (call core.int_add, q2b, (decl core.int_zero)), q2b, rhs,
+                let p3 = (call order_laws.int_le_subst_left, (call core.int_add, q2b, (decl core.int_zero)), q2b, right_term,
                     (call order_laws.int_add_zero_right, q2b), p3_raw);
-                let p23 = (call order_laws.int_le_trans, (call core.int_mul, (call core.int_add, nq1, one), nb), q2b, rhs,
+                let multi_argument_application_23 = (call order_laws.int_le_trans, (call core.int_mul, (call core.int_add, nq1, one), nb), q2b, right_term,
                     (call mul_laws.int_mul_le_mono_right, (call core.int_add, nq1, one), nq2, nb, (call nat_nonneg, (var b_)),
                         (var hqq)),
                     p3);
-                let lt_self = (call order_laws.int_lt_subst_right, lhs, rhs, lhs, (sym int_type, lhs, rhs, (var heq)),
-                    (call order_laws.int_lt_le_trans, lhs, (call core.int_mul, (call core.int_add, nq1, one), nb), rhs, p1b, p23));
+                let lt_self = (call order_laws.int_lt_subst_right, lhs, right_term, lhs, (sym int_type, lhs, right_term, (var heq)),
+                    (call order_laws.int_lt_le_trans, lhs, (call core.int_mul, (call core.int_add, nq1, one), nb), right_term, p1b, multi_argument_application_23));
                 (call order_laws.int_lt_irrefl, lhs, lt_self)
             })
         }
@@ -630,10 +630,10 @@ pub(super) fn emit_nat_div_ops(
                     let nr = (call core.int_nonneg, (var r));
                     let sum0 = (call core.int_add, (call core.int_mul, nq0, nb), nr0);
                     let sum1 = (call core.int_add, (call core.int_mul, nq, nb), nr);
-                    let eq_01 = (trans int_type, sum0, na, sum1, (fst (var h0)), (sym int_type, sum1, na, (var heq)));
+                    let transitivity_proof_01 = (trans int_type, sum0, na, sum1, (fst (var h0)), (sym int_type, sum1, na, (var heq)));
                     let eq_q = (call nat_eq_from_not_lt, (var q0), (var q),
-                        (call div_no_lt, (var b_), (var q0), (var r0), (var q), (var r), eq_01, (snd (var h0))),
-                        (call div_no_lt, (var b_), (var q), (var r), (var q0), (var r0), (sym int_type, sum0, sum1, eq_01), (var hr)));
+                        (call div_no_lt, (var b_), (var q0), (var r0), (var q), (var r), transitivity_proof_01, (snd (var h0))),
+                        (call div_no_lt, (var b_), (var q), (var r), (var q0), (var r0), (sym int_type, sum0, sum1, transitivity_proof_01), (var hr)));
                     let qb_eq = (cong nat_type, int_type,
                         (lam [_w: nat_type]
                             (call core.int_mul, (call core.int_nonneg, (var _w)), (call core.int_nonneg, (var b_)))),
@@ -644,7 +644,7 @@ pub(super) fn emit_nat_div_ops(
                                 (cong int_type, int_type, (lam [_w: int_type] (call core.int_add, (var _w), (shift nr0, 0, 1))),
                                     (call core.int_mul, nq, nb), (call core.int_mul, nq0, nb),
                                     (sym int_type, (call core.int_mul, nq0, nb), (call core.int_mul, nq, nb), qb_eq)),
-                                eq_01)));
+                                transitivity_proof_01)));
                     (trans nat_pair_type, (call np_mk, (var q0), (var r0)), (call np_mk, (var q), (var r0)),
                         (call np_mk, (var q), (var r)),
                         (cong nat_type, nat_pair_type, (lam [_w: nat_type] (call np_mk, (var _w), (var r0))), (var q0), (var q), eq_q),

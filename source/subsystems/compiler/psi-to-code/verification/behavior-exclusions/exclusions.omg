@@ -116,14 +116,14 @@ public machine sorted_u64_contains(
                 match half_span < remaining_span && half_span < items.length - low_index {
                     false -> false,
                     true -> {
-                        let mid: u64 = low_index + half_span;
-                        let value: u64 = items[mid];
+                        let midpoint: u64 = low_index + half_span;
+                        let value: u64 = items[midpoint];
                         match value == needle {
                             true -> true,
                             false -> {
                                 match value < needle {
                                     true -> {
-                                        let next_low: u64 = mid + 1u64;
+                                        let next_low: u64 = midpoint + 1u64;
                                         let next_span: u64 = remaining_span - half_span - 1u64;
                                         match next_low <= items.length && next_span <= items.length - next_low && next_span < remaining_span {
                                             true -> bsearch(items, next_low, next_span, needle),
@@ -230,28 +230,28 @@ machine lower_bound_u64(
     machine search(
         xs: @[u64],
         target: u64,
-        lo: u64,
+        lower_bound: u64,
         span: u64
     ) -> u64
-        requires lo <= xs.length && span <= xs.length - lo
+        requires lower_bound <= xs.length && span <= xs.length - lower_bound
         terminates by span
     {
         let outcome: u64 = match span > 0u64 {
             true -> {
                 let span_m1: u64 = span - 1u64;
                 let half: u64 = span / 2u64;
-                match half <= span_m1 && half < xs.length - lo {
-                    false -> lo,
+                match half <= span_m1 && half < xs.length - lower_bound {
+                    false -> lower_bound,
                     true -> {
-                        let mid: u64 = lo + half;
-                        match xs[mid] < target {
-                            true -> search(xs, target, mid + 1u64, span_m1 - half),
-                            false -> search(xs, target, lo, half)
+                        let midpoint: u64 = lower_bound + half;
+                        match xs[midpoint] < target {
+                            true -> search(xs, target, midpoint + 1u64, span_m1 - half),
+                            false -> search(xs, target, lower_bound, half)
                         }
                     }
                 }
             },
-            false -> lo
+            false -> lower_bound
         };
         outcome
     }
@@ -321,9 +321,9 @@ public machine insert_sorted_unique_u64_into(
     {
         match key > position {
             true -> {
-                let prev: u64 = key - 1u64;
-                xs[key] = xs[prev];
-                shift_right(xs, position, prev)
+                let previous: u64 = key - 1u64;
+                xs[key] = xs[previous];
+                shift_right(xs, position, previous)
             },
             false -> {}
         };
@@ -372,15 +372,15 @@ data UnionCountResult [copy] {
 // union exceeds `cap`.
 machine count_sorted_union_u64_bounded(
     destination: @[u64],
-    dst_n: u64,
-    rhs: @[u64],
-    rhs_n: u64,
+    destination_n: u64,
+    right_operand: @[u64],
+    right_operand_n: u64,
     capacity: u64
 ) -> UnionCountResult
-    requires dst_n <= destination.length && rhs_n <= rhs.length && dst_n <= capacity
+    requires destination_n <= destination.length && right_operand_n <= right_operand.length && destination_n <= capacity
     ensures !result.ok || result.total <= capacity
 {
-    walk(destination, dst_n, rhs, rhs_n, 0u64, 0u64, 0u64, capacity)
+    walk(destination, destination_n, right_operand, right_operand_n, 0u64, 0u64, 0u64, capacity)
 
     machine walk(
         left_slice: @[u64],
@@ -430,18 +430,18 @@ machine count_sorted_union_u64_bounded(
 
 machine copy_u64_offset(
     destination: @mutable [u64],
-    dst_start: u64,
+    destination_start: u64,
     source: @[u64],
     index: u64,
     count: u64
 )
-    requires index <= count && count <= source.length && dst_start <= destination.length && count <= destination.length - dst_start
+    requires index <= count && count <= source.length && destination_start <= destination.length && count <= destination.length - destination_start
     terminates by count - index
 {
     match index < count {
         true -> {
-            destination[dst_start + index] = source[index];
-            copy_u64_offset(destination, dst_start, source, index + 1u64, count)
+            destination[destination_start + index] = source[index];
+            copy_u64_offset(destination, destination_start, source, index + 1u64, count)
         },
         false -> {}
     };
@@ -452,26 +452,26 @@ machine copy_u64_offset(
 // Requires `total` to be the exact deduplicated union size (`total <= dst.length`, `total >= dst_n`).
 machine merge_sorted_union_backward_u64(
     destination: @mutable [u64],
-    dst_n: u64,
-    rhs: @[u64],
-    rhs_n: u64,
+    destination_n: u64,
+    right_operand: @[u64],
+    right_operand_n: u64,
     total: u64
 )
-    requires dst_n <= destination.length && rhs_n <= rhs.length && total <= destination.length && total >= dst_n
+    requires destination_n <= destination.length && right_operand_n <= right_operand.length && total <= destination.length && total >= destination_n
 {
-    match rhs_n == 0u64 {
+    match right_operand_n == 0u64 {
         true -> {},
         false ->
-            match dst_n == 0u64 {
+            match destination_n == 0u64 {
                 true ->
-                    match rhs_n <= destination.length {
-                        true -> copy_u64_offset(destination, 0u64, rhs, 0u64, rhs_n),
+                    match right_operand_n <= destination.length {
+                        true -> copy_u64_offset(destination, 0u64, right_operand, 0u64, right_operand_n),
                         false -> {}
                     },
                 false ->
-                    match destination[dst_n - 1u64] < rhs[0u64] && rhs_n <= destination.length - dst_n {
-                        true -> copy_u64_offset(destination, dst_n, rhs, 0u64, rhs_n),
-                        false -> merge_back(destination, dst_n, rhs, rhs_n, total)
+                    match destination[destination_n - 1u64] < right_operand[0u64] && right_operand_n <= destination.length - destination_n {
+                        true -> copy_u64_offset(destination, destination_n, right_operand, 0u64, right_operand_n),
+                        false -> merge_back(destination, destination_n, right_operand, right_operand_n, total)
                     }
             }
     };
@@ -535,26 +535,33 @@ public machine exclusions_union_into(
     rhs_absent: @[u64],
     rhs_counts: ExclusionCounts
 ) -> bool8 {
-    let dst_s: u64 = dst_counts.service_count;
-    let dst_a: u64 = dst_counts.absent_service_count;
-    let rhs_s: u64 = rhs_counts.service_count;
-    let rhs_a: u64 = rhs_counts.absent_service_count;
-    let outcome: bool8 = match dst_s <= dst_services.length && dst_a <= dst_absent.length && rhs_s <= rhs_services.length && rhs_a <= rhs_absent.length {
+    let destination_s: u64 = dst_counts.service_count;
+    let destination_a: u64 = dst_counts.absent_service_count;
+    let right_operand_s: u64 = rhs_counts.service_count;
+    let right_operand_a: u64 = rhs_counts.absent_service_count;
+    let outcome: bool8 = match destination_s <= dst_services.length && destination_a <= dst_absent.length && right_operand_s <= rhs_services.length
+            && right_operand_a <= rhs_absent.length {
         false -> false,
         true ->
-            match u64_slice_strictly_sorted(@dst_services[..], dst_s) && u64_slice_strictly_sorted(rhs_services, rhs_s) && u64_slice_strictly_sorted(
+            match u64_slice_strictly_sorted(@dst_services[..], destination_s) && u64_slice_strictly_sorted(rhs_services, right_operand_s) && u64_slice_strictly_sorted(
                     @dst_absent[..],
-                    dst_a
-                ) && u64_slice_strictly_sorted(rhs_absent, rhs_a) {
+                    destination_a
+                ) && u64_slice_strictly_sorted(rhs_absent, right_operand_a) {
                 false -> false,
                 true -> {
-                    let s_cnt: UnionCountResult = count_sorted_union_u64_bounded(@dst_services[..], dst_s, rhs_services, rhs_s, dst_services.length);
-                    let a_cnt: UnionCountResult = count_sorted_union_u64_bounded(@dst_absent[..], dst_a, rhs_absent, rhs_a, dst_absent.length);
-                    match s_cnt.ok && a_cnt.ok && s_cnt.total >= dst_s && a_cnt.total >= dst_a {
+                    let s_cnt: UnionCountResult = count_sorted_union_u64_bounded(
+                        @dst_services[..],
+                        destination_s,
+                        rhs_services,
+                        right_operand_s,
+                        dst_services.length
+                    );
+                    let a_cnt: UnionCountResult = count_sorted_union_u64_bounded(@dst_absent[..], destination_a, rhs_absent, right_operand_a, dst_absent.length);
+                    match s_cnt.ok && a_cnt.ok && s_cnt.total >= destination_s && a_cnt.total >= destination_a {
                         false -> false,
                         true -> {
-                            merge_sorted_union_backward_u64(dst_services, dst_s, rhs_services, rhs_s, s_cnt.total);
-                            merge_sorted_union_backward_u64(dst_absent, dst_a, rhs_absent, rhs_a, a_cnt.total);
+                            merge_sorted_union_backward_u64(dst_services, destination_s, rhs_services, right_operand_s, s_cnt.total);
+                            merge_sorted_union_backward_u64(dst_absent, destination_a, rhs_absent, right_operand_a, a_cnt.total);
                             dst_counts.crash_mask = dst_counts.crash_mask | rhs_counts.crash_mask;
                             dst_counts.physical_mask = dst_counts.physical_mask | rhs_counts.physical_mask;
                             dst_counts.service_count = s_cnt.total;

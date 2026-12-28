@@ -78,28 +78,28 @@ pub(in crate::arithmetic) fn emit_binary_ops(
         let rec = (decl_level pos_rec, 0);
         (arrow (decl bin_pos), (decl bin_pos), (decl cmp3), (decl cmp3))
         := {
-            let res_ty = (arrow bin_pos_type, cmp3_type, cmp3_type);
-            let motive = (lam [_: bin_pos_type] res_ty);
+            let comparison_step_type = (arrow bin_pos_type, cmp3_type, cmp3_type);
+            let motive = (lam [_: bin_pos_type] comparison_step_type);
             let c_one = (lam [y: bin_pos_type] {
-                let y0 = (lam [_b: bin_pos_type, _ih: (arrow cmp3_type, cmp3_type), _acc: cmp3_type] (decl cmp_lt));
+                let lambda_term_0 = (lam [_b: bin_pos_type, _ih: (arrow cmp3_type, cmp3_type), _acc: cmp3_type] (decl cmp_lt));
                 let yx1 = (lam [_b: bin_pos_type, _ih: (arrow cmp3_type, cmp3_type), _acc: cmp3_type] (decl cmp_lt));
-                (apply rec, (lam [_: bin_pos_type] (arrow cmp3_type, cmp3_type)), (lam [acc: cmp3_type] (var acc)), y0, yx1,
+                (apply rec, (lam [_: bin_pos_type] (arrow cmp3_type, cmp3_type)), (lam [acc: cmp3_type] (var acc)), lambda_term_0, yx1,
                     (var y))
             });
-            let c_x0 = (lam [_a: bin_pos_type, ih: res_ty, y: bin_pos_type] {
-                let y0 = (lam ["b'": bin_pos_type, _ihy: (arrow cmp3_type, cmp3_type), acc: cmp3_type]
+            let c_x0 = (lam [_a: bin_pos_type, ih: comparison_step_type, y: bin_pos_type] {
+                let lambda_term_0 = (lam ["b'": bin_pos_type, _ihy: (arrow cmp3_type, cmp3_type), acc: cmp3_type]
                     (apply (var ih), (var "b'"), (var acc)));
                 let yx1 = (lam ["b'": bin_pos_type, _ihy: (arrow cmp3_type, cmp3_type), _acc: cmp3_type]
                     (apply (var ih), (var "b'"), (decl cmp_lt)));
-                (apply rec, (lam [_: bin_pos_type] (arrow cmp3_type, cmp3_type)), (lam [_acc: cmp3_type] (decl cmp_gt)), y0, yx1,
+                (apply rec, (lam [_: bin_pos_type] (arrow cmp3_type, cmp3_type)), (lam [_acc: cmp3_type] (decl cmp_gt)), lambda_term_0, yx1,
                     (var y))
             });
-            let c_x1 = (lam [_a: bin_pos_type, ih: res_ty, y: bin_pos_type] {
-                let y0 = (lam ["b'": bin_pos_type, _ihy: (arrow cmp3_type, cmp3_type), _acc: cmp3_type]
+            let c_x1 = (lam [_a: bin_pos_type, ih: comparison_step_type, y: bin_pos_type] {
+                let lambda_term_0 = (lam ["b'": bin_pos_type, _ihy: (arrow cmp3_type, cmp3_type), _acc: cmp3_type]
                     (apply (var ih), (var "b'"), (decl cmp_gt)));
                 let yx1 = (lam ["b'": bin_pos_type, _ihy: (arrow cmp3_type, cmp3_type), acc: cmp3_type]
                     (apply (var ih), (var "b'"), (var acc)));
-                (apply rec, (lam [_: bin_pos_type] (arrow cmp3_type, cmp3_type)), (lam [_acc: cmp3_type] (decl cmp_gt)), y0, yx1,
+                (apply rec, (lam [_: bin_pos_type] (arrow cmp3_type, cmp3_type)), (lam [_acc: cmp3_type] (decl cmp_gt)), lambda_term_0, yx1,
                     (var y))
             });
             (lam [x: bin_pos_type] (apply rec, motive, c_one, c_x0, c_x1, (var x)))

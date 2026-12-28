@@ -8,7 +8,7 @@ edges, enforcing `maximum_dependency_path_steps` and aggregate context-byte
 budgets (zero `terminates?`).
 */
 
-use diff/compare.omg as cmp;
+use diff/compare.omg;
 
 public const PARENT_NONE: u32 = 4294967295u32;
 
@@ -138,13 +138,17 @@ machine expand_requester_edges_slice(
     edges: @[DependencyEdge],
     ei: u64,
     requester: u32,
-    root_idx: u32,
-    pkg_count: u64,
+    root_index: u32,
+    package_count: u64,
     parents: @mutable [ParentLink],
     queue_items: @mutable [u32],
     qlen: u64
 ) -> ExpandResult
-    requires edges.length < MAX_U32_SLOTS && ei <= edges.length && pkg_count <= parents.length && pkg_count <= queue_items.length && qlen <= pkg_count
+    requires edges.length < MAX_U32_SLOTS
+        && ei <= edges.length
+        && package_count <= parents.length
+        && package_count <= queue_items.length
+        && qlen <= package_count
     reaches none
     terminates by edges.length - ei
 {
@@ -156,21 +160,30 @@ machine expand_requester_edges_slice(
                 true -> ExpandResult { status: PATH_OK, queue_len: qlen },
                 _ -> {
                     let sel: u64 = edge_entry.selected_idx as u64;
-                    match sel < pkg_count {
+                    match sel < package_count {
                         false -> ExpandResult { status: PATH_ERR_INVALID_SOURCE_PATH, queue_len: qlen },
                         true -> {
-                            match edge_entry.selected_idx != root_idx && edge_entry.selected_idx != requester && parents[sel].edge == PARENT_NONE {
+                            match edge_entry.selected_idx != root_index && edge_entry.selected_idx != requester && parents[sel].edge == PARENT_NONE {
                                 true -> {
-                                    match qlen < pkg_count {
+                                    match qlen < package_count {
                                         false -> ExpandResult { status: PATH_ERR_ALLOCATION_FAILED, queue_len: qlen },
                                         true -> {
                                             parents[sel] = ParentLink { requester: requester, edge: ei as u32 };
                                             queue_items[qlen] = edge_entry.selected_idx;
-                                            expand_requester_edges_slice(edges, ei + 1u64, requester, root_idx, pkg_count, parents, queue_items, qlen + 1u64)
+                                            expand_requester_edges_slice(
+                                                edges,
+                                                ei + 1u64,
+                                                requester,
+                                                root_index,
+                                                package_count,
+                                                parents,
+                                                queue_items,
+                                                qlen + 1u64
+                                            )
                                         }
                                     }
                                 },
-                                _ -> expand_requester_edges_slice(edges, ei + 1u64, requester, root_idx, pkg_count, parents, queue_items, qlen)
+                                _ -> expand_requester_edges_slice(edges, ei + 1u64, requester, root_index, package_count, parents, queue_items, qlen)
                             }
                         }
                     }
@@ -183,18 +196,22 @@ machine expand_requester_edges_slice(
 
 machine bfs_walk_slice(
     edges: @[DependencyEdge],
-    root_idx: u32,
-    pkg_count: u64,
+    root_index: u32,
+    package_count: u64,
     parents: @mutable [ParentLink],
     queue_items: @mutable [u32],
     qlen: u64,
     position: u64
 ) -> u8
-    requires edges.length < MAX_U32_SLOTS && pkg_count <= parents.length && pkg_count <= queue_items.length && qlen <= pkg_count && position <= pkg_count
+    requires edges.length < MAX_U32_SLOTS
+        && package_count <= parents.length
+        && package_count <= queue_items.length
+        && qlen <= package_count
+        && position <= package_count
     reaches none
-    terminates by pkg_count - position
+    terminates by package_count - position
 {
-    let outcome: u8 = match position < qlen && position < pkg_count {
+    let outcome: u8 = match position < qlen && position < package_count {
         false -> PATH_OK,
         true -> {
             let req: u32 = queue_items[position];
@@ -202,14 +219,14 @@ machine bfs_walk_slice(
             match first <= edges.length {
                 false -> PATH_ERR_ALLOCATION_FAILED,
                 true -> {
-                    let exp: ExpandResult = expand_requester_edges_slice(edges, first, req, root_idx, pkg_count, parents, queue_items, qlen);
-                    match exp.status != PATH_OK || exp.queue_len > pkg_count {
+                    let exp: ExpandResult = expand_requester_edges_slice(edges, first, req, root_index, package_count, parents, queue_items, qlen);
+                    match exp.status != PATH_OK || exp.queue_len > package_count {
                         true ->
                             match exp.status != PATH_OK {
                                 true -> exp.status,
                                 false -> PATH_ERR_ALLOCATION_FAILED
                             },
-                        _ -> bfs_walk_slice(edges, root_idx, pkg_count, parents, queue_items, exp.queue_len, position + 1u64)
+                        _ -> bfs_walk_slice(edges, root_index, package_count, parents, queue_items, exp.queue_len, position + 1u64)
                     }
                 }
             }
@@ -222,10 +239,10 @@ machine bfs_walk_slice(
 // shortest-path parent links from `root_idx` into caller-owned `parents` and
 // `queue_items` slices without any fixed package or edge count cap.
 public machine build_shortest_path_tree_into(
-    pkg_count: u64,
+    package_count: u64,
     root_idx: u32,
     edges: @[DependencyEdge],
-    budget: @mutable |cmp|::ChangeBudget,
+    budget: @mutable |compare|::ChangeBudget,
     parents: @mutable [ParentLink],
     queue_items: @mutable [u32]
 ) -> u8
@@ -233,22 +250,22 @@ public machine build_shortest_path_tree_into(
 {
     let root_u64: u64 = root_idx as u64;
     let outcome: u8 = match {
-        pkg_count >= MAX_U32_SLOTS || edges.length >= MAX_U32_SLOTS -> PATH_ERR_ALLOCATION_FAILED,
-        pkg_count > parents.length || pkg_count > queue_items.length -> PATH_ERR_ALLOCATION_FAILED,
-        root_u64 >= pkg_count -> PATH_ERR_INVALID_SOURCE_PATH,
+        package_count >= MAX_U32_SLOTS || edges.length >= MAX_U32_SLOTS -> PATH_ERR_ALLOCATION_FAILED,
+        package_count > parents.length || package_count > queue_items.length -> PATH_ERR_ALLOCATION_FAILED,
+        root_u64 >= package_count -> PATH_ERR_INVALID_SOURCE_PATH,
         _ -> {
             // Charge ParentLink + queue slot storage matching `Paths::new`.
-            let slot_bytes: u64 = pkg_count * 16u64;
-            let b_st: u8 = |cmp|::budget_charge_context(budget, slot_bytes);
-            match b_st != |cmp|::COMPARE_OK {
+            let slot_bytes: u64 = package_count * 16u64;
+            let b_st: u8 = |compare|::budget_charge_context(budget, slot_bytes);
+            match b_st != |compare|::COMPARE_OK {
                 true -> PATH_ERR_LIMIT_CONTEXT,
                 _ -> {
-                    init_parents_slice(parents, 0u64, pkg_count);
+                    init_parents_slice(parents, 0u64, package_count);
                     match edges.length == 0u64 {
                         true -> PATH_OK,
                         false -> {
                             queue_items[0u64] = root_idx;
-                            bfs_walk_slice(edges, root_idx, pkg_count, parents, queue_items, 1u64, 0u64)
+                            bfs_walk_slice(edges, root_idx, package_count, parents, queue_items, 1u64, 0u64)
                         }
                     }
                 }
@@ -260,18 +277,18 @@ public machine build_shortest_path_tree_into(
 
 machine collect_reversed_steps_slice(
     root_idx: u32,
-    pkg_count: u64,
+    package_count: u64,
     parents: @[ParentLink],
     edges: @[DependencyEdge],
     current: u32,
     steps_limit: u64,
-    budget: @mutable |cmp|::ChangeBudget,
+    budget: @mutable |compare|::ChangeBudget,
     steps_out: @mutable [DependencyPathStep],
     count: u64
 ) -> ExtractedPathSliceResult
-    requires pkg_count <= parents.length && count <= pkg_count
+    requires package_count <= parents.length && count <= package_count
     reaches none
-    terminates by pkg_count - count
+    terminates by package_count - count
 {
     let outcome: ExtractedPathSliceResult = match current == root_idx {
         true -> ExtractedPathSliceResult { root_idx: root_idx, steps_len: count, status: PATH_OK },
@@ -283,7 +300,7 @@ machine collect_reversed_steps_slice(
                         status: PATH_ERR_LIMIT_STEPS
                     },
                 _ -> {
-                    match count >= pkg_count {
+                    match count >= package_count {
                         true -> ExtractedPathSliceResult {
                                 root_idx: root_idx,
                                 steps_len: 0u64,
@@ -297,15 +314,15 @@ machine collect_reversed_steps_slice(
                                         status: PATH_ERR_ALLOCATION_FAILED
                                     },
                                 _ -> {
-                                    let cur_u64: u64 = current as u64;
-                                    match cur_u64 >= pkg_count {
+                                    let current_u64: u64 = current as u64;
+                                    match current_u64 >= package_count {
                                         true -> ExtractedPathSliceResult {
                                                 root_idx: root_idx,
                                                 steps_len: 0u64,
                                                 status: PATH_ERR_INVALID_SOURCE_PATH
                                             },
                                         _ -> {
-                                            let link: ParentLink = parents[cur_u64];
+                                            let link: ParentLink = parents[current_u64];
                                             match link.edge == PARENT_NONE {
                                                 true -> ExtractedPathSliceResult {
                                                         root_idx: root_idx,
@@ -323,8 +340,8 @@ machine collect_reversed_steps_slice(
                                                             },
                                                         _ -> {
                                                             let edge_entry: DependencyEdge = edges[eidx];
-                                                            let b_st: u8 = |cmp|::budget_charge_context(budget, edge_entry.alias_bytes);
-                                                            match b_st != |cmp|::COMPARE_OK {
+                                                            let b_st: u8 = |compare|::budget_charge_context(budget, edge_entry.alias_bytes);
+                                                            match b_st != |compare|::COMPARE_OK {
                                                                 true ->
                                                                     ExtractedPathSliceResult {
                                                                         root_idx: root_idx,
@@ -341,7 +358,7 @@ machine collect_reversed_steps_slice(
                                                                     };
                                                                     collect_reversed_steps_slice(
                                                                         root_idx,
-                                                                        pkg_count,
+                                                                        package_count,
                                                                         parents,
                                                                         edges,
                                                                         link.requester,
@@ -395,17 +412,17 @@ machine reverse_steps_in_place(
 // a second scratch buffer or fixed 32-package limit.
 public machine extract_dependency_path_into(
     root_idx: u32,
-    pkg_count: u64,
+    package_count: u64,
     parents: @[ParentLink],
     edges: @[DependencyEdge],
     target_idx: u32,
-    budget: @mutable |cmp|::ChangeBudget,
+    budget: @mutable |compare|::ChangeBudget,
     steps_out: @mutable [DependencyPathStep]
 ) -> ExtractedPathSliceResult
     reaches none
 {
     let target_u64: u64 = target_idx as u64;
-    let outcome: ExtractedPathSliceResult = match pkg_count > parents.length || target_u64 >= pkg_count {
+    let outcome: ExtractedPathSliceResult = match package_count > parents.length || target_u64 >= package_count {
         true -> ExtractedPathSliceResult {
                 root_idx: root_idx,
                 steps_len: 0u64,
@@ -415,7 +432,7 @@ public machine extract_dependency_path_into(
             let max_steps: u64 = budget.limits.maximum_dependency_path_steps;
             let collected: ExtractedPathSliceResult = collect_reversed_steps_slice(
                 root_idx,
-                pkg_count,
+                package_count,
                 parents,
                 edges,
                 target_idx,

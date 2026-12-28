@@ -50,7 +50,7 @@ impl Default for ScheduleRegionOptions<'static> {
 /// permutation of `0..insns.len()` into `order_out[..insns.len()]`), or
 /// `false` when the schedule equals the original order.
 pub(crate) fn schedule_region_into(
-    insns: &[DecodedInsn],
+    instructions: &[DecodedInsn],
     order_out: &mut [usize; MAX_SCHED_REGION],
     options: ScheduleRegionOptions<'_>,
 ) -> bool {
@@ -63,7 +63,7 @@ pub(crate) fn schedule_region_into(
             &mut local_scratch
         }
     };
-    let instruction_count = insns.len();
+    let instruction_count = instructions.len();
     debug_assert!(instruction_count <= MAX_SCHED_REGION);
     if instruction_count < 3 {
         return false;
@@ -75,16 +75,16 @@ pub(crate) fn schedule_region_into(
     let edge_lat = &mut scratch.edge_lat;
     let mut in_degree = [0_u8; MAX_SCHED_REGION];
 
-    let has_barrier = insns.iter().any(|insn| insn.is_barrier);
+    let has_barrier = instructions.iter().any(|insn| insn.is_barrier);
     for first_index in 0..instruction_count {
-        let first_insn = insns[first_index];
+        let first_insn = instructions[first_index];
         let first_has_mem = !matches!(first_insn.mem, MemAccess::None);
         if !has_barrier && first_insn.writes == 0 && first_insn.reads == 0 && !first_has_mem {
             continue;
         }
         let mut modified_between = 0_u128;
         for second_index in (first_index + 1)..instruction_count {
-            let second_insn = insns[second_index];
+            let second_insn = instructions[second_index];
             let mut dep_latency: Option<u16> = None;
 
             // Barrier serialization: neither side may reorder across a barrier.
@@ -144,7 +144,7 @@ pub(crate) fn schedule_region_into(
     // Critical-path height from each node to the end of the region.
     let mut height = [0_u32; MAX_SCHED_REGION];
     for node_index in (0..instruction_count).rev() {
-        let mut node_height = u32::from(insns[node_index].latency);
+        let mut node_height = u32::from(instructions[node_index].latency);
         let mut mask = succ_mask[node_index];
         while mask != 0 {
             let succ_index = mask.trailing_zeros() as usize;
@@ -160,7 +160,11 @@ pub(crate) fn schedule_region_into(
     let mut ready = [0_u8; MAX_SCHED_REGION];
     let mut ready_len = 0usize;
     let mut remaining_pressure = PortPressure::new();
-    for (node_index, (&deg, insn)) in in_degree[..instruction_count].iter().zip(insns).enumerate() {
+    for (node_index, (&deg, insn)) in in_degree[..instruction_count]
+        .iter()
+        .zip(instructions)
+        .enumerate()
+    {
         remaining_pressure.add_entry(model.entry(insn.scheduling_class));
         if deg == 0 {
             ready[ready_len] = node_index as u8;
@@ -185,7 +189,7 @@ pub(crate) fn schedule_region_into(
             let mut best_pos = 0usize;
             let candidate_key = |node: usize| {
                 let execution_port_mask = model
-                    .entry(insns[node].scheduling_class)
+                    .entry(instructions[node].scheduling_class)
                     .execution_port_mask;
                 (
                     earliest[node].saturating_sub(cycle),
@@ -212,7 +216,7 @@ pub(crate) fn schedule_region_into(
         ready_len -= 1;
         ready[best_pos] = ready[ready_len];
 
-        let chosen_entry = model.entry(insns[chosen].scheduling_class);
+        let chosen_entry = model.entry(instructions[chosen].scheduling_class);
         issued_pressure.add_entry(chosen_entry);
         remaining_pressure.sub_entry(chosen_entry);
 
@@ -246,13 +250,13 @@ pub(crate) fn schedule_region_into(
 /// Returns `Some(order)` (a permutation of `0..insns.len()`) when reordering
 /// reduces or hides stalls, or `None` if the schedule equals the original order.
 #[cfg(test)]
-pub(crate) fn schedule_region(insns: &[DecodedInsn]) -> Option<Vec<usize>> {
-    let instruction_count = insns.len();
+pub(crate) fn schedule_region(instructions: &[DecodedInsn]) -> Option<Vec<usize>> {
+    let instruction_count = instructions.len();
     if instruction_count < 3 {
         return None;
     }
     let mut order = [0usize; MAX_SCHED_REGION];
-    schedule_region_into(insns, &mut order, ScheduleRegionOptions::default())
+    schedule_region_into(instructions, &mut order, ScheduleRegionOptions::default())
         .then(|| order[..instruction_count].to_vec())
 }
 
@@ -281,7 +285,7 @@ mod tests {
         // Without port awareness, original order [0, 1, 2, 3] would bunch both Port-5
         // shuffles back-to-back. With port tie-breaking, the scheduler interleaves a
         // P0|P1 op right after the first Port-5 shuffle.
-        let insns = [
+        let instructions = [
             DecodedInsn::pure_classed(
                 1 << 32,
                 1 << 33,
@@ -310,7 +314,7 @@ mod tests {
 
         let mut first_order = [0usize; MAX_SCHED_REGION];
         let changed = schedule_region_into(
-            &insns,
+            &instructions,
             &mut first_order,
             ScheduleRegionOptions {
                 model: &skylake,
@@ -334,7 +338,7 @@ mod tests {
         let mut second_order = [0usize; MAX_SCHED_REGION];
         assert_eq!(
             schedule_region_into(
-                &insns,
+                &instructions,
                 &mut second_order,
                 ScheduleRegionOptions {
                     model: &skylake,
@@ -343,7 +347,10 @@ mod tests {
             ),
             changed
         );
-        assert_eq!(first_order[..insns.len()], second_order[..insns.len()]);
+        assert_eq!(
+            first_order[..instructions.len()],
+            second_order[..instructions.len()]
+        );
 
         // Uniform port masks remain in original program order (no spurious reordering).
         let uniform = [

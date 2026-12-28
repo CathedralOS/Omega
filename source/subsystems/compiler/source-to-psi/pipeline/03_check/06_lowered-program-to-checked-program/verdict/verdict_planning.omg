@@ -447,11 +447,11 @@ machine bsearch_template_start(
             match half_span < remaining_span && half_span <= upper_bound - low_index {
                 false -> low_index,
                 true -> {
-                    let mid: u64 = low_index + half_span;
-                    let current: FormTemplateEntry = forms[mid];
+                    let midpoint: u64 = low_index + half_span;
+                    let current: FormTemplateEntry = forms[midpoint];
                     match template_lt(current.template_index, current.template_gen, target_idx, target_gen) {
                         true -> {
-                            let next_low: u64 = mid + 1u64;
+                            let next_low: u64 = midpoint + 1u64;
                             let next_span: u64 = (remaining_span - half_span) - 1u64;
                             match next_low <= upper_bound && next_span <= upper_bound - next_low && next_span < remaining_span {
                                 true -> bsearch_template_start(forms, next_low, upper_bound, next_span, target_idx, target_gen),
@@ -544,11 +544,11 @@ machine bsearch_sorted_u32(
                 false -> false,
                 true -> {
                     let mid_index: u64 = low_index + half_span;
-                    let mid_val: u32 = values[mid_index];
-                    match mid_val == target {
+                    let midpoint_value: u32 = values[mid_index];
+                    match midpoint_value == target {
                         true -> true,
                         false ->
-                            match mid_val < target {
+                            match midpoint_value < target {
                                 true -> {
                                     let next_low: u64 = mid_index + 1u64;
                                     let next_span: u64 = (remaining_span - half_span) - 1u64;
@@ -587,11 +587,11 @@ machine bsearch_sorted_u64(
                 false -> false,
                 true -> {
                     let mid_index: u64 = low_index + half_span;
-                    let mid_val: u64 = values[mid_index];
-                    match mid_val == target {
+                    let midpoint_value: u64 = values[mid_index];
+                    match midpoint_value == target {
                         true -> true,
                         false ->
-                            match mid_val < target {
+                            match midpoint_value < target {
                                 true -> {
                                     let next_low: u64 = mid_index + 1u64;
                                     let next_span: u64 = (remaining_span - half_span) - 1u64;

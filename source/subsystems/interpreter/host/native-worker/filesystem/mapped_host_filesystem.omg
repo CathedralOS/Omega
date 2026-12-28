@@ -79,17 +79,17 @@ public machine is_modeled_standard_descriptor(
 machine init_mapped_free_gap_loop(
     slots: @mutable [u8],
     index: u64,
-    end_idx: u64
+    end_index: u64
 )
-    requires end_idx <= slots.length
-    requires index <= end_idx
-    terminates by end_idx - index
+    requires end_index <= slots.length
+    requires index <= end_index
+    terminates by end_index - index
 {
-    match index >= end_idx {
+    match index >= end_index {
         true -> {},
         false -> {
             slots[index] = MAPPED_SLOT_FREE;
-            init_mapped_free_gap_loop(slots, index + 1u64, end_idx)
+            init_mapped_free_gap_loop(slots, index + 1u64, end_index)
         }
     };
 }
@@ -499,19 +499,19 @@ public machine has_valid_canonical_components(
 machine copy_bytes_at(
     source: @[u8],
     destination: @mutable [u8],
-    dest_offset: u64,
+    destination_offset: u64,
     index: u64
 )
-    requires dest_offset <= destination.length
-    requires source.length <= destination.length - dest_offset
+    requires destination_offset <= destination.length
+    requires source.length <= destination.length - destination_offset
     requires index <= source.length
     terminates by source.length - index
 {
     match index < source.length {
         false -> {},
         true -> {
-            destination[dest_offset + index] = source[index];
-            copy_bytes_at(source, destination, dest_offset, index + 1u64)
+            destination[destination_offset + index] = source[index];
+            copy_bytes_at(source, destination, destination_offset, index + 1u64)
         }
     };
 }
@@ -588,13 +588,13 @@ machine mount_prefix_matches_relative_path(
             match mount_prefix.length == 1u64 {
                 true -> true,
                 false -> {
-                    let stripped_len: u64 = mount_prefix.length - 1u64;
-                    match relative_path.length < stripped_len {
+                    let stripped_length: u64 = mount_prefix.length - 1u64;
+                    match relative_path.length < stripped_length {
                         true -> false,
                         false ->
                             match !bytes_prefix_equal(@mount_prefix[1u64..mount_prefix.length], relative_path, 0u64) {
                                 true -> false,
-                                false -> relative_path.length == stripped_len || relative_path[stripped_len] == 47u8
+                                false -> relative_path.length == stripped_length || relative_path[stripped_length] == 47u8
                             }
                     }
                 }
@@ -652,7 +652,7 @@ public machine resolve_mapped_realpath_guest_path(
                                             match leaf_errno != 0i64 {
                                                 true -> MappedRealpathResult { errno: leaf_errno, guest_path_length: 0u64 },
                                                 false -> {
-                                                    let guest_len: u64 = match starts_with_slash {
+                                                    let guest_length: u64 = match starts_with_slash {
                                                         true -> {
                                                             copy_bytes_at(input_path, output_buffer, 0u64, 0u64);
                                                             input_path.length
@@ -663,7 +663,7 @@ public machine resolve_mapped_realpath_guest_path(
                                                             input_path.length + 1u64
                                                         }
                                                     };
-                                                    MappedRealpathResult { errno: 0i64, guest_path_length: guest_len }
+                                                    MappedRealpathResult { errno: 0i64, guest_path_length: guest_length }
                                                 }
                                             }
                                         }

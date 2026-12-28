@@ -23,13 +23,13 @@ impl MachineBindingTypes {
         let mut entries = Vec::with_capacity(
             machine.structural_parameters.len() + machine.structural_places.len(),
         );
-        for param in machine
+        for parameter in machine
             .structural_parameters
             .iter()
             .chain(machine.block_structural_parameters())
         {
-            if seen.insert(param.place) {
-                entries.push((param.place, param.structural_type));
+            if seen.insert(parameter.place) {
+                entries.push((parameter.place, parameter.structural_type));
             }
         }
         for place in &machine.structural_places {
@@ -67,7 +67,7 @@ impl MachineBindingTypes {
 fn quotient_path_tip(
     types: &StructuralTypeIndex<'_>,
     opaque_types: &IdSet<StructuralTypeId>,
-    ty: StructuralTypeId,
+    type_id: StructuralTypeId,
     path: &[terminal_psi::StructuralPathSegment],
 ) -> Result<Option<StructuralTypeId>, &'static str> {
     use terminal_psi::{StructuralPathSegment as P, StructuralTypeShape as S};
@@ -77,7 +77,7 @@ fn quotient_path_tip(
     };
     let tip = crate::structural::primitive_place::projection_tip_with_policy(
         types,
-        ty,
+        type_id,
         path,
         |source, segment| {
             !source.is_some_and(|id| opaque_types.contains(id))
@@ -168,9 +168,9 @@ pub(crate) fn validate_quotient_opacity(module: &TerminalModule) -> Result<(), &
     }
     let types = StructuralTypeIndex::new(&module.types.structural_types);
     let mut opaque_types = IdSet::<StructuralTypeId>::new();
-    for ty in &module.types.structural_types {
-        if ty.quotient_carrier.is_some() {
-            opaque_types.insert(ty.id);
+    for value_type in &module.types.structural_types {
+        if value_type.quotient_carrier.is_some() {
+            opaque_types.insert(value_type.id);
         }
     }
     let mut quotient_rep_ids = IdSet::<StructuralTypeId>::new();

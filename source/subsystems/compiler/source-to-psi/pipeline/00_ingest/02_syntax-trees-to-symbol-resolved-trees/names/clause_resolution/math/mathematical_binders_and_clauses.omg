@@ -64,20 +64,20 @@ machine compute_step_budget(
         false -> 4294967294u64
     };
     let worst_pushes: u64 = capped_nodes * (capped_stack + 1u64);
-    let max_u64: u64 = 18446744073709551615u64;
-    transition initial_depth <= max_u64 - worst_pushes {
+    let maximum_u64: u64 = 18446744073709551615u64;
+    transition initial_depth <= maximum_u64 - worst_pushes {
         true -> initial_depth + worst_pushes,
-        false -> max_u64
+        false -> maximum_u64
     }
 }
 
 machine sat_inc_u64(
     value: u64
 ) -> u64 {
-    let max_u64: u64 = 18446744073709551615u64;
-    transition value < max_u64 {
+    let maximum_u64: u64 = 18446744073709551615u64;
+    transition value < maximum_u64 {
         true -> value + 1u64,
-        false -> max_u64
+        false -> maximum_u64
     }
 }
 

@@ -53,8 +53,8 @@ machine action_rows_are_sorted_loop(
         false -> true,
         true -> {
             let current: ActionCohortRow = rows[index];
-            let prev: ActionCohortRow = rows[index - 1u64];
-            match action_key_lt(current.edge_id, current.action_ordinal, prev.edge_id, prev.action_ordinal) {
+            let previous: ActionCohortRow = rows[index - 1u64];
+            match action_key_lt(current.edge_id, current.action_ordinal, previous.edge_id, previous.action_ordinal) {
                 true -> false,
                 false -> action_rows_are_sorted_loop(rows, row_count, index + 1u64)
             }
@@ -246,8 +246,8 @@ machine compress_action_csr_checked(
             let starts_new_key: bool8 = match key_count == 0u64 {
                 true -> true,
                 false -> {
-                    let prev_key: ActionCohortKey = action_keys[key_count - 1u64];
-                    prev_key.edge_id != current.edge_id || prev_key.action_ordinal != current.action_ordinal
+                    let previous_key: ActionCohortKey = action_keys[key_count - 1u64];
+                    previous_key.edge_id != current.edge_id || previous_key.action_ordinal != current.action_ordinal
                 }
             };
             match starts_new_key {
@@ -748,11 +748,11 @@ machine push_group_seeds(
     let outcome: SeedPushResult = match position >= end_pos {
         true -> SeedPushResult { stack_len: stack_len, overflow: false },
         false -> {
-            let seed_pos: u64 = sorted_seeds[position].position_index;
-            match seed_pos < flow_count && stack_len < stack.length {
+            let seed_position: u64 = sorted_seeds[position].position_index;
+            match seed_position < flow_count && stack_len < stack.length {
                 false -> SeedPushResult { stack_len: stack_len, overflow: true },
                 true -> {
-                    stack[stack_len] = seed_pos;
+                    stack[stack_len] = seed_position;
                     push_group_seeds(sorted_seeds, position + 1u64, end_pos, flow_count, stack_len + 1u64, stack)
                 }
             }
@@ -841,7 +841,7 @@ machine propagate_one_region_dfs(
                 true -> ExposedRegionPropagationResult { emitted: emitted, overflow: true },
                 false -> {
                     let top: u64 = stack[stack_len - 1u64];
-                    let popped_len: u64 = stack_len - 1u64;
+                    let popped_length: u64 = stack_len - 1u64;
                     match top < flow_count && top < relevant.length && top < visited_stamp.length && top < target_slot.length && top + 1u64 < succ_offsets.length {
                         false -> ExposedRegionPropagationResult { emitted: emitted, overflow: true },
                         true ->
@@ -856,7 +856,7 @@ machine propagate_one_region_dfs(
                                         succ_offsets,
                                         succ_targets,
                                         visited_stamp,
-                                        popped_len,
+                                        popped_length,
                                         stack,
                                         emitted,
                                         out_emissions,
@@ -888,7 +888,7 @@ machine propagate_one_region_dfs(
                                                         visited_stamp,
                                                         stamp,
                                                         flow_count,
-                                                        popped_len,
+                                                        popped_length,
                                                         stack
                                                     );
                                                     match pushed.overflow {
@@ -2129,14 +2129,14 @@ machine reaching_key_summary_equal(
 public machine reaching_key_summary_hash(
     key: ReachingKeySummary
 ) -> u64 {
-    let h1: u64 = mix_reaching_u64(key.block_id, key.point_index);
-    let h2: u64 = mix_reaching_u64(h1, key.root_place);
-    let h3: u64 = mix_reaching_u64(h2, key.query_tag);
-    let h4: u64 = match key.has_window {
-        true -> mix_reaching_u64(h3, 2779096410u64),
-        false -> h3
+    let first_hash_state: u64 = mix_reaching_u64(key.block_id, key.point_index);
+    let second_hash_state: u64 = mix_reaching_u64(first_hash_state, key.root_place);
+    let third_hash_state: u64 = mix_reaching_u64(second_hash_state, key.query_tag);
+    let fourth_hash_state: u64 = match key.has_window {
+        true -> mix_reaching_u64(third_hash_state, 2779096410u64),
+        false -> third_hash_state
     };
-    h4 ^ (h4 >> 33u64) ^ (h4 >> 16u64)
+    fourth_hash_state ^ (fourth_hash_state >> 33u64) ^ (fourth_hash_state >> 16u64)
 }
 
 machine probe_reaching_key_lookup_loop(
@@ -2423,22 +2423,22 @@ machine pack_position_bucket_csr_loop(
             let row: PositionBucketPair = pairs[read_idx];
             let is_dup: bool8 = match read_idx > 0u64 {
                 true -> {
-                    let prev: PositionBucketPair = pairs[read_idx - 1u64];
-                    prev.block_id == row.block_id && prev.position_ordinal == row.position_ordinal && prev.loan_index == row.loan_index
+                    let previous: PositionBucketPair = pairs[read_idx - 1u64];
+                    previous.block_id == row.block_id && previous.position_ordinal == row.position_ordinal && previous.loan_index == row.loan_index
                 },
                 false -> false
             };
             match is_dup {
                 true -> pack_position_bucket_csr_loop(read_idx + 1u64, count, pos_count, idx_count, pairs, out_positions, out_offsets, out_indices),
                 false -> {
-                    let is_new_pos: bool8 = match pos_count == 0u64 {
+                    let is_new_position: bool8 = match pos_count == 0u64 {
                         true -> true,
                         false -> {
-                            let last_pos: PositionBucketKey = out_positions[pos_count - 1u64];
-                            last_pos.block_id != row.block_id || last_pos.position_ordinal != row.position_ordinal
+                            let last_position: PositionBucketKey = out_positions[pos_count - 1u64];
+                            last_position.block_id != row.block_id || last_position.position_ordinal != row.position_ordinal
                         }
                     };
-                    let next_pos_count: u64 = match is_new_pos {
+                    let next_position_count: u64 = match is_new_position {
                         true -> {
                             out_offsets[pos_count] = idx_count;
                             out_positions[pos_count] = PositionBucketKey {
@@ -2450,7 +2450,7 @@ machine pack_position_bucket_csr_loop(
                         false -> pos_count
                     };
                     out_indices[idx_count] = row.loan_index;
-                    pack_position_bucket_csr_loop(read_idx + 1u64, count, next_pos_count, idx_count + 1u64, pairs, out_positions, out_offsets, out_indices)
+                    pack_position_bucket_csr_loop(read_idx + 1u64, count, next_position_count, idx_count + 1u64, pairs, out_positions, out_offsets, out_indices)
                 }
             }
         }
@@ -2508,8 +2508,8 @@ machine bsearch_position_bucket(
                 false -> low_index,
                 true -> {
                     let mid_index: u64 = low_index + half_span;
-                    let mid: PositionBucketKey = positions[mid_index];
-                    match position_key_less(mid.block_id, mid.position_ordinal, target_block, target_ord) {
+                    let position_bucket_key: PositionBucketKey = positions[mid_index];
+                    match position_key_less(position_bucket_key.block_id, position_bucket_key.position_ordinal, target_block, target_ord) {
                         true -> {
                             let next_low: u64 = mid_index + 1u64;
                             let next_span: u64 = (remaining_span - half_span) - 1u64;

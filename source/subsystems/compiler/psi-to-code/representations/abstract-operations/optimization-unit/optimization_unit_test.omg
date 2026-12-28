@@ -1,13 +1,13 @@
-use {function_identity}/function_identity.omg as fi;
-use {wire}/hashes/digest_encoder.omg as de;
-use graph/dominance.omg as dom;
-use graph/proof_and_graph.omg as pg;
-use graph/graph_queries.omg as gq;
-use graph/seed_construction.omg as sc;
-use identity/identity_and_unoptimized.omg as iu;
-use identity/proposition_identity.omg as pi;
-use identity/operation_and_unit_identity.omg as oui;
-use optimization_unit.omg as ou_ep;
+use {function_identity}/function_identity.omg;
+use {wire}/hashes/digest_encoder.omg;
+use graph/dominance.omg;
+use graph/proof_and_graph.omg;
+use graph/graph_queries.omg;
+use graph/seed_construction.omg;
+use identity/identity_and_unoptimized.omg;
+use identity/proposition_identity.omg;
+use identity/operation_and_unit_identity.omg;
+use optimization_unit.omg;
 
 public data OuTestBufs {
     out_offsets: [u32; 66];
@@ -20,11 +20,11 @@ public data OuTestBufs {
     dirty: [bool8; 65];
     next_row: [u64; 2];
     rows: [u64; 130];
-    enc: |de|::DomainDigestEncoder;
-    sorted_facts: [|pg|::AcceptedObligationFactRecord; 64];
+    enc: |digest_encoder|::DomainDigestEncoder;
+    sorted_facts: [|proof_and_graph|::AcceptedObligationFactRecord; 64];
     declared_places: [u64; 64];
     entry_claims: [u64; 64];
-    effect_links: [|sc|::SeedNodeEffectLink; 64];
+    effect_links: [|seed_construction|::SeedNodeEffectLink; 64];
 }
 
 public data OuTestFn = machine(bufs: @mutable OuTestBufs) crashes? Trap;
@@ -32,8 +32,8 @@ public data OuTestFn = machine(bufs: @mutable OuTestBufs) crashes? Trap;
 public machine with_ou_bufs<const Test: OuTestFn>()
     crashes? Trap
 {
-    mutable bufs: OuTestBufs;
-    Test(@mutable bufs);
+    mutable buffers: OuTestBufs;
+    Test(@mutable buffers);
 }
 
 public trait OptimizationUnitTests {
@@ -44,11 +44,11 @@ public trait OptimizationUnitTests {
 }
 
 machine require_ok(
-    cond: bool8
+    condition: bool8
 )
     crashes? Trap
 {
-    transition cond {
+    transition condition {
         true -> {},
         _ -> {
             crash Trap;
@@ -95,11 +95,11 @@ machine check_chain65(
     match right < 65u64 {
         true -> {
             require_ok((rows[right * 2u64 + 1u64] >> 1u64) == 0u64);
-            require_ok(|dom|::dom_contains_slices(chain_blocks, 2u64, rows, chain_blocks[right], chain_blocks[right]));
-            require_ok(|dom|::dom_contains_slices(chain_blocks, 2u64, rows, chain_blocks[right], chain_blocks[64u64]));
+            require_ok(|dominance|::dom_contains_slices(chain_blocks, 2u64, rows, chain_blocks[right], chain_blocks[right]));
+            require_ok(|dominance|::dom_contains_slices(chain_blocks, 2u64, rows, chain_blocks[right], chain_blocks[64u64]));
             match right > 0u64 {
                 true -> {
-                    require_ok(!|dom|::dom_contains_slices(chain_blocks, 2u64, rows, chain_blocks[right], chain_blocks[right - 1u64]));
+                    require_ok(!|dominance|::dom_contains_slices(chain_blocks, 2u64, rows, chain_blocks[right], chain_blocks[right - 1u64]));
                 },
                 _ -> {}
             };
@@ -124,7 +124,7 @@ public machine test_dominance_diamond_loop_and_word_boundary(
     let blocks: [u64; 5] = [10u64, 20u64, 30u64, 40u64, 50u64];
     let inc_offsets: [u32; 6] = [0u32, 0u32, 2u32, 3u32, 5u32, 5u32];
     let inc_sources: [u32; 5] = [0u32, 3u32, 0u32, 1u32, 2u32];
-    let ok: bool8 = |dom|::dom_solve_slices(
+    let ok: bool8 = |dominance|::dom_solve_slices(
         @blocks[..],
         true,
         10u64,
@@ -142,18 +142,18 @@ public machine test_dominance_diamond_loop_and_word_boundary(
         @mutable bufs.rows[..]
     );
     require_ok(ok);
-    require_ok(|dom|::dom_contains_slices(@blocks[..], 1u64, @bufs.rows[..], 10u64, 10u64));
-    require_ok(!|dom|::dom_contains_slices(@blocks[..], 1u64, @bufs.rows[..], 10u64, 20u64));
-    require_ok(|dom|::dom_contains_slices(@blocks[..], 1u64, @bufs.rows[..], 20u64, 10u64));
-    require_ok(|dom|::dom_contains_slices(@blocks[..], 1u64, @bufs.rows[..], 20u64, 20u64));
-    require_ok(!|dom|::dom_contains_slices(@blocks[..], 1u64, @bufs.rows[..], 20u64, 40u64));
-    require_ok(|dom|::dom_contains_slices(@blocks[..], 1u64, @bufs.rows[..], 40u64, 10u64));
-    require_ok(!|dom|::dom_contains_slices(@blocks[..], 1u64, @bufs.rows[..], 40u64, 20u64));
-    require_ok(!|dom|::dom_contains_slices(@blocks[..], 1u64, @bufs.rows[..], 40u64, 30u64));
-    require_ok(|dom|::dom_contains_slices(@blocks[..], 1u64, @bufs.rows[..], 40u64, 40u64));
-    require_ok(|dom|::dom_contains_slices(@blocks[..], 1u64, @bufs.rows[..], 50u64, 50u64));
-    require_ok(!|dom|::dom_contains_slices(@blocks[..], 1u64, @bufs.rows[..], 50u64, 10u64));
-    require_ok(!|dom|::dom_contains_slices(@blocks[..], 1u64, @bufs.rows[..], 99u64, 10u64));
+    require_ok(|dominance|::dom_contains_slices(@blocks[..], 1u64, @bufs.rows[..], 10u64, 10u64));
+    require_ok(!|dominance|::dom_contains_slices(@blocks[..], 1u64, @bufs.rows[..], 10u64, 20u64));
+    require_ok(|dominance|::dom_contains_slices(@blocks[..], 1u64, @bufs.rows[..], 20u64, 10u64));
+    require_ok(|dominance|::dom_contains_slices(@blocks[..], 1u64, @bufs.rows[..], 20u64, 20u64));
+    require_ok(!|dominance|::dom_contains_slices(@blocks[..], 1u64, @bufs.rows[..], 20u64, 40u64));
+    require_ok(|dominance|::dom_contains_slices(@blocks[..], 1u64, @bufs.rows[..], 40u64, 10u64));
+    require_ok(!|dominance|::dom_contains_slices(@blocks[..], 1u64, @bufs.rows[..], 40u64, 20u64));
+    require_ok(!|dominance|::dom_contains_slices(@blocks[..], 1u64, @bufs.rows[..], 40u64, 30u64));
+    require_ok(|dominance|::dom_contains_slices(@blocks[..], 1u64, @bufs.rows[..], 40u64, 40u64));
+    require_ok(|dominance|::dom_contains_slices(@blocks[..], 1u64, @bufs.rows[..], 50u64, 50u64));
+    require_ok(!|dominance|::dom_contains_slices(@blocks[..], 1u64, @bufs.rows[..], 50u64, 10u64));
+    require_ok(!|dominance|::dom_contains_slices(@blocks[..], 1u64, @bufs.rows[..], 99u64, 10u64));
 
     // Reversed 65-block chain crossing the 64-bit word boundary:
     mutable chain_blocks: [u64; 65];
@@ -161,7 +161,7 @@ public machine test_dominance_diamond_loop_and_word_boundary(
     mutable chain_sources: [u32; 64];
     fill_chain65(@mutable chain_blocks[..], @mutable chain_offsets[..], @mutable chain_sources[..], 0u64);
 
-    let ok65: bool8 = |dom|::dom_solve_slices(
+    let dom_solve_slices_ok_65: bool8 = |dominance|::dom_solve_slices(
         @chain_blocks[..],
         true,
         chain_blocks[64u64],
@@ -178,11 +178,11 @@ public machine test_dominance_diamond_loop_and_word_boundary(
         @mutable bufs.next_row[..],
         @mutable bufs.rows[..]
     );
-    require_ok(ok65);
+    require_ok(dom_solve_slices_ok_65);
     check_chain65(@bufs.rows[..], @chain_blocks[..], 0u64);
-    require_ok(|dom|::dom_contains_slices(@chain_blocks[..], 2u64, @bufs.rows[..], chain_blocks[0u64], chain_blocks[63u64]));
-    require_ok(|dom|::dom_contains_slices(@chain_blocks[..], 2u64, @bufs.rows[..], chain_blocks[0u64], chain_blocks[64u64]));
-    require_ok(!|dom|::dom_contains_slices(@chain_blocks[..], 2u64, @bufs.rows[..], chain_blocks[63u64], chain_blocks[0u64]));
+    require_ok(|dominance|::dom_contains_slices(@chain_blocks[..], 2u64, @bufs.rows[..], chain_blocks[0u64], chain_blocks[63u64]));
+    require_ok(|dominance|::dom_contains_slices(@chain_blocks[..], 2u64, @bufs.rows[..], chain_blocks[0u64], chain_blocks[64u64]));
+    require_ok(!|dominance|::dom_contains_slices(@chain_blocks[..], 2u64, @bufs.rows[..], chain_blocks[63u64], chain_blocks[0u64]));
 }
 
 public machine test_obligation_fact_identity_and_cleanup_custody(
@@ -199,42 +199,42 @@ public machine test_obligation_fact_identity_and_cleanup_custody(
     fp2[31] = 8u8;
     bundle_fp[0u64] = 42u8;
 
-    let psi1: |fi|::TerminalPsiIdentity = |fi|::TerminalPsiIdentity { vocabulary_marker: 3u16, program_fingerprint: fp1 };
-    let psi2: |fi|::TerminalPsiIdentity = |fi|::TerminalPsiIdentity { vocabulary_marker: 3u16, program_fingerprint: fp2 };
+    let psi1: |function_identity|::TerminalPsiIdentity = |function_identity|::TerminalPsiIdentity { vocabulary_marker: 3u16, program_fingerprint: fp1 };
+    let psi2: |function_identity|::TerminalPsiIdentity = |function_identity|::TerminalPsiIdentity { vocabulary_marker: 3u16, program_fingerprint: fp2 };
 
     let prop_arena: [u8; 8] = [1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 7u8, 8u8];
     let recv_arena: [u8; 4] = [9u8, 10u8, 11u8, 12u8];
 
-    let id_op: [u8; 32] = |pg|::accepted_obligation_fact_identity(
+    let id_operation: [u8; 32] = |proof_and_graph|::accepted_obligation_fact_identity(
         @mutable bufs.enc,
         psi1,
         bundle_fp,
         10u64,
-        |pg|::OWNER_OPERATION,
+        |proof_and_graph|::OWNER_OPERATION,
         100u64,
         1u64,
         @prop_arena[0u64..4u64],
         false,
         @recv_arena[0u64..0u64]
     );
-    let id_edge: [u8; 32] = |pg|::accepted_obligation_fact_identity(
+    let id_edge: [u8; 32] = |proof_and_graph|::accepted_obligation_fact_identity(
         @mutable bufs.enc,
         psi1,
         bundle_fp,
         10u64,
-        |pg|::OWNER_EDGE,
+        |proof_and_graph|::OWNER_EDGE,
         100u64,
         1u64,
         @prop_arena[0u64..4u64],
         false,
         @recv_arena[0u64..0u64]
     );
-    let id_term_recv: [u8; 32] = |pg|::accepted_obligation_fact_identity(
+    let id_term_recv: [u8; 32] = |proof_and_graph|::accepted_obligation_fact_identity(
         @mutable bufs.enc,
         psi1,
         bundle_fp,
         10u64,
-        |pg|::OWNER_TERMINATOR,
+        |proof_and_graph|::OWNER_TERMINATOR,
         100u64,
         1u64,
         @prop_arena[0u64..4u64],
@@ -243,22 +243,22 @@ public machine test_obligation_fact_identity_and_cleanup_custody(
     );
     // Independent BLAKE3 vectors using the canonical framing from
     // optimization-unit/src/proof.rs and optimization-records/src/identities.rs.
-    let expected_op: [u8; 32] = "\xab\x80\xd9\x83\x51\xdf\x8b\xfe\x3f\xc5\x5c\x20\x83\x6a\x60\x67\x31\x98\x0e\x9e\xc9\x97\x85\xc6\x8e\x82\x92\xc6\x20\x34\x8e\x56";
-    require_ok(|pg|::bytes32_eq(id_op, expected_op));
+    let expected_operation: [u8; 32] = "\xab\x80\xd9\x83\x51\xdf\x8b\xfe\x3f\xc5\x5c\x20\x83\x6a\x60\x67\x31\x98\x0e\x9e\xc9\x97\x85\xc6\x8e\x82\x92\xc6\x20\x34\x8e\x56";
+    require_ok(|proof_and_graph|::bytes32_eq(id_operation, expected_operation));
     let expected_edge: [u8; 32] = "\x44\xf1\x86\x2a\x48\x75\x09\x79\x94\xed\x39\xae\x73\xc0\x8c\x9f\xb0\xb5\xf4\x37\x46\xe6\x30\x8b\x8f\xc9\x3b\xf5\xbd\x33\x17\x04";
-    require_ok(|pg|::bytes32_eq(id_edge, expected_edge));
+    require_ok(|proof_and_graph|::bytes32_eq(id_edge, expected_edge));
     let expected_term_recv: [u8; 32] = "\xff\x5e\x44\x5b\xc7\x42\x39\x1c\x63\xfe\x6f\xb1\x41\x28\xb2\x69\x9d\x5e\xcb\x7c\x87\xdf\x90\x3e\x9c\xe8\xdd\x8e\x18\xda\x08\x50";
-    require_ok(|pg|::bytes32_eq(id_term_recv, expected_term_recv));
-    require_ok(!|pg|::bytes32_eq(id_op, id_edge));
-    require_ok(!|pg|::bytes32_eq(id_op, id_term_recv));
-    require_ok(!|pg|::bytes32_eq(id_edge, id_term_recv));
+    require_ok(|proof_and_graph|::bytes32_eq(id_term_recv, expected_term_recv));
+    require_ok(!|proof_and_graph|::bytes32_eq(id_operation, id_edge));
+    require_ok(!|proof_and_graph|::bytes32_eq(id_operation, id_term_recv));
+    require_ok(!|proof_and_graph|::bytes32_eq(id_edge, id_term_recv));
 
-    let f_edge: |pg|::AcceptedObligationFactRecord = |pg|::AcceptedObligationFactRecord {
+    let f_edge: |proof_and_graph|::AcceptedObligationFactRecord = |proof_and_graph|::AcceptedObligationFactRecord {
         identity: id_edge,
         psi: psi1,
         proof_bundle_fp: bundle_fp,
         machine: 10u64,
-        owner_kind: |pg|::OWNER_EDGE,
+        owner_kind: |proof_and_graph|::OWNER_EDGE,
         owner_id: 100u64,
         obligation: 1u64,
         prop_offset: 0u64,
@@ -267,12 +267,12 @@ public machine test_obligation_fact_identity_and_cleanup_custody(
         recv_offset: 0u64,
         recv_len: 0u64
     };
-    let f_op: |pg|::AcceptedObligationFactRecord = |pg|::AcceptedObligationFactRecord {
-        identity: id_op,
+    let f_op: |proof_and_graph|::AcceptedObligationFactRecord = |proof_and_graph|::AcceptedObligationFactRecord {
+        identity: id_operation,
         psi: psi1,
         proof_bundle_fp: bundle_fp,
         machine: 10u64,
-        owner_kind: |pg|::OWNER_OPERATION,
+        owner_kind: |proof_and_graph|::OWNER_OPERATION,
         owner_id: 100u64,
         obligation: 1u64,
         prop_offset: 0u64,
@@ -281,8 +281,8 @@ public machine test_obligation_fact_identity_and_cleanup_custody(
         recv_offset: 0u64,
         recv_len: 0u64
     };
-    let valid_facts: [|pg|::AcceptedObligationFactRecord; 2] = [f_edge, f_op];
-    let rc_ok: u8 = |pg|::attach_accepted_obligation_facts(
+    let valid_facts: [|proof_and_graph|::AcceptedObligationFactRecord; 2] = [f_edge, f_op];
+    let rc_ok: u8 = |proof_and_graph|::attach_accepted_obligation_facts(
         @mutable bufs.enc,
         false,
         psi1,
@@ -291,14 +291,20 @@ public machine test_obligation_fact_identity_and_cleanup_custody(
         @recv_arena[..],
         @mutable bufs.sorted_facts[..]
     );
-    require_ok(rc_ok == |pg|::ATTACH_OK);
-    require_ok(bufs.sorted_facts[0u64].owner_kind == |pg|::OWNER_OPERATION);
-    require_ok(bufs.sorted_facts[1u64].owner_kind == |pg|::OWNER_EDGE);
-    let retained: |pg|::ObligationLookup = |pg|::retained_fact(@bufs.sorted_facts[..2], f_op.machine, f_op.owner_kind, f_op.owner_id, f_op.obligation);
-    require_ok(retained.found && |pg|::bytes32_eq(retained.identity, id_op));
-    require_ok(!|pg|::retained_fact(@bufs.sorted_facts[..2], f_op.machine, |pg|::OWNER_TERMINATOR, f_op.owner_id, f_op.obligation).found);
+    require_ok(rc_ok == |proof_and_graph|::ATTACH_OK);
+    require_ok(bufs.sorted_facts[0u64].owner_kind == |proof_and_graph|::OWNER_OPERATION);
+    require_ok(bufs.sorted_facts[1u64].owner_kind == |proof_and_graph|::OWNER_EDGE);
+    let retained: |proof_and_graph|::ObligationLookup = |proof_and_graph|::retained_fact(
+        @bufs.sorted_facts[..2],
+        f_op.machine,
+        f_op.owner_kind,
+        f_op.owner_id,
+        f_op.obligation
+    );
+    require_ok(retained.found && |proof_and_graph|::bytes32_eq(retained.identity, id_operation));
+    require_ok(!|proof_and_graph|::retained_fact(@bufs.sorted_facts[..2], f_op.machine, |proof_and_graph|::OWNER_TERMINATOR, f_op.owner_id, f_op.obligation).found);
 
-    require_ok(|pg|::attach_accepted_obligation_facts(
+    require_ok(|proof_and_graph|::attach_accepted_obligation_facts(
         @mutable bufs.enc,
         false,
         psi1,
@@ -306,9 +312,9 @@ public machine test_obligation_fact_identity_and_cleanup_custody(
         @prop_arena[..],
         @recv_arena[..],
         @mutable bufs.sorted_facts[0..1]
-    ) == |pg|::ATTACH_CAPACITY_EXCEEDED);
+    ) == |proof_and_graph|::ATTACH_CAPACITY_EXCEEDED);
 
-    require_ok(|pg|::attach_accepted_obligation_facts(
+    require_ok(|proof_and_graph|::attach_accepted_obligation_facts(
         @mutable bufs.enc,
         true,
         psi1,
@@ -316,8 +322,8 @@ public machine test_obligation_fact_identity_and_cleanup_custody(
         @prop_arena[..],
         @recv_arena[..],
         @mutable bufs.sorted_facts[..]
-    ) == |pg|::ATTACH_ALREADY_ATTACHED);
-    require_ok(|pg|::attach_accepted_obligation_facts(
+    ) == |proof_and_graph|::ATTACH_ALREADY_ATTACHED);
+    require_ok(|proof_and_graph|::attach_accepted_obligation_facts(
         @mutable bufs.enc,
         false,
         psi2,
@@ -325,9 +331,12 @@ public machine test_obligation_fact_identity_and_cleanup_custody(
         @prop_arena[..],
         @recv_arena[..],
         @mutable bufs.sorted_facts[..]
-    ) == |pg|::ATTACH_PSI_MISMATCH);
-    let different_vocabulary: |fi|::TerminalPsiIdentity = |fi|::TerminalPsiIdentity { vocabulary_marker: 259, program_fingerprint: fp1 };
-    require_ok(|pg|::attach_accepted_obligation_facts(
+    ) == |proof_and_graph|::ATTACH_PSI_MISMATCH);
+    let different_vocabulary: |function_identity|::TerminalPsiIdentity = |function_identity|::TerminalPsiIdentity {
+        vocabulary_marker: 259,
+        program_fingerprint: fp1
+    };
+    require_ok(|proof_and_graph|::attach_accepted_obligation_facts(
         @mutable bufs.enc,
         false,
         different_vocabulary,
@@ -335,12 +344,12 @@ public machine test_obligation_fact_identity_and_cleanup_custody(
         @prop_arena[..],
         @recv_arena[..],
         @mutable bufs.sorted_facts[..]
-    ) == |pg|::ATTACH_PSI_MISMATCH);
-    mutable forged_fact: |pg|::AcceptedObligationFactRecord;
+    ) == |proof_and_graph|::ATTACH_PSI_MISMATCH);
+    mutable forged_fact: |proof_and_graph|::AcceptedObligationFactRecord;
     forged_fact = f_op;
     forged_fact.identity[0u64] = forged_fact.identity[0u64] ^ 1u8;
-    let forged_list: [|pg|::AcceptedObligationFactRecord; 1] = [forged_fact];
-    require_ok(|pg|::attach_accepted_obligation_facts(
+    let forged_list: [|proof_and_graph|::AcceptedObligationFactRecord; 1] = [forged_fact];
+    require_ok(|proof_and_graph|::attach_accepted_obligation_facts(
         @mutable bufs.enc,
         false,
         psi1,
@@ -348,9 +357,9 @@ public machine test_obligation_fact_identity_and_cleanup_custody(
         @prop_arena[..],
         @recv_arena[..],
         @mutable bufs.sorted_facts[..]
-    ) == |pg|::ATTACH_INVALID_IDENTITY);
+    ) == |proof_and_graph|::ATTACH_INVALID_IDENTITY);
 
-    let id_bad_owner: [u8; 32] = |pg|::accepted_obligation_fact_identity(
+    let id_bad_owner: [u8; 32] = |proof_and_graph|::accepted_obligation_fact_identity(
         @mutable bufs.enc,
         psi1,
         bundle_fp,
@@ -362,12 +371,12 @@ public machine test_obligation_fact_identity_and_cleanup_custody(
         false,
         @recv_arena[0u64..0u64]
     );
-    mutable bad_owner_fact: |pg|::AcceptedObligationFactRecord;
+    mutable bad_owner_fact: |proof_and_graph|::AcceptedObligationFactRecord;
     bad_owner_fact = f_op;
     bad_owner_fact.owner_kind = 99u8;
     bad_owner_fact.identity = id_bad_owner;
-    let bad_owner_list: [|pg|::AcceptedObligationFactRecord; 1] = [bad_owner_fact];
-    require_ok(|pg|::attach_accepted_obligation_facts(
+    let bad_owner_list: [|proof_and_graph|::AcceptedObligationFactRecord; 1] = [bad_owner_fact];
+    require_ok(|proof_and_graph|::attach_accepted_obligation_facts(
         @mutable bufs.enc,
         false,
         psi1,
@@ -375,9 +384,9 @@ public machine test_obligation_fact_identity_and_cleanup_custody(
         @prop_arena[..],
         @recv_arena[..],
         @mutable bufs.sorted_facts[..]
-    ) == |pg|::ATTACH_INVALID_IDENTITY);
-    let dup_list: [|pg|::AcceptedObligationFactRecord; 2] = [f_op, f_op];
-    require_ok(|pg|::attach_accepted_obligation_facts(
+    ) == |proof_and_graph|::ATTACH_INVALID_IDENTITY);
+    let dup_list: [|proof_and_graph|::AcceptedObligationFactRecord; 2] = [f_op, f_op];
+    require_ok(|proof_and_graph|::attach_accepted_obligation_facts(
         @mutable bufs.enc,
         false,
         psi1,
@@ -385,31 +394,31 @@ public machine test_obligation_fact_identity_and_cleanup_custody(
         @prop_arena[..],
         @recv_arena[..],
         @mutable bufs.sorted_facts[..]
-    ) == |pg|::ATTACH_DUPLICATE_OWNER);
+    ) == |proof_and_graph|::ATTACH_DUPLICATE_OWNER);
 
     mutable inv_a: [u8; 32];
     mutable inv_b: [u8; 32];
     inv_a[0u64] = 11u8;
     inv_b[0u64] = 22u8;
-    let cleanups: [|pg|::SourceOwnedCleanupRow; 2] = [
-        |pg|::SourceOwnedCleanupRow {
+    let cleanups: [|proof_and_graph|::SourceOwnedCleanupRow; 2] = [
+        |proof_and_graph|::SourceOwnedCleanupRow {
             machine: 1u64,
             edge: 5u64,
             action_ordinal: 0u32,
             invocation_digest: inv_a
         },
-        |pg|::SourceOwnedCleanupRow {
+        |proof_and_graph|::SourceOwnedCleanupRow {
             machine: 1u64,
             edge: 5u64,
             action_ordinal: 1u32,
             invocation_digest: inv_b
         }
     ];
-    require_ok(|pg|::cleanup_catalog_valid(psi1, psi1, @cleanups[..]));
-    require_ok(!|pg|::cleanup_catalog_valid(psi2, psi1, @cleanups[..]));
-    require_ok(|pg|::owns_cleanup(@cleanups[..], 1u64, 5u64, 1u32, inv_b));
-    require_ok(!|pg|::owns_cleanup(@cleanups[..], 1u64, 5u64, 1u32, inv_a));
-    require_ok(!|pg|::owns_cleanup(@cleanups[..], 1u64, 5u64, 2u32, inv_b));
+    require_ok(|proof_and_graph|::cleanup_catalog_valid(psi1, psi1, @cleanups[..]));
+    require_ok(!|proof_and_graph|::cleanup_catalog_valid(psi2, psi1, @cleanups[..]));
+    require_ok(|proof_and_graph|::owns_cleanup(@cleanups[..], 1u64, 5u64, 1u32, inv_b));
+    require_ok(!|proof_and_graph|::owns_cleanup(@cleanups[..], 1u64, 5u64, 1u32, inv_a));
+    require_ok(!|proof_and_graph|::owns_cleanup(@cleanups[..], 1u64, 5u64, 2u32, inv_b));
 }
 
 public machine test_seed_order_unoptimized_and_structural_descent(
@@ -419,120 +428,126 @@ public machine test_seed_order_unoptimized_and_structural_descent(
     crashes? Trap
 {
     require_ok(bufs.rows.length == 130u64);
-    let good_fns: [|pg|::SeedFunctionHeader; 2] = [
-        |pg|::SeedFunctionHeader { machine: 1u64, block_offset: 0u64, block_count: 2u64 },
-        |pg|::SeedFunctionHeader { machine: 2u64, block_offset: 2u64, block_count: 1u64 }
+    let good_functions: [|proof_and_graph|::SeedFunctionHeader; 2] = [
+        |proof_and_graph|::SeedFunctionHeader { machine: 1u64, block_offset: 0u64, block_count: 2u64 },
+        |proof_and_graph|::SeedFunctionHeader { machine: 2u64, block_offset: 2u64, block_count: 1u64 }
     ];
     let good_blocks: [u64; 3] = [10u64, 20u64, 5u64];
-    require_ok(|pg|::validate_unit_seed_order(@good_fns[..], @good_blocks[..]) == |pg|::SEED_OK);
+    require_ok(|proof_and_graph|::validate_unit_seed_order(@good_functions[..], @good_blocks[..]) == |proof_and_graph|::SEED_OK);
 
     let bad_blocks: [u64; 3] = [20u64, 10u64, 5u64];
-    require_ok(|pg|::validate_unit_seed_order(@good_fns[..], @bad_blocks[..]) == |pg|::SEED_UNORDERED_BLOCK);
+    require_ok(|proof_and_graph|::validate_unit_seed_order(@good_functions[..], @bad_blocks[..]) == |proof_and_graph|::SEED_UNORDERED_BLOCK);
 
-    let empty_fn: [|pg|::SeedFunctionHeader; 1] = [|pg|::SeedFunctionHeader { machine: 1u64, block_offset: 0u64, block_count: 0u64 }];
-    require_ok(|pg|::validate_unit_seed_order(@empty_fn[..], @good_blocks[..]) == |pg|::SEED_MISSING_BLOCKS);
+    let empty_function: [|proof_and_graph|::SeedFunctionHeader; 1] = [|proof_and_graph|::SeedFunctionHeader { machine: 1u64, block_offset: 0u64, block_count: 0u64 }];
+    require_ok(|proof_and_graph|::validate_unit_seed_order(@empty_function[..], @good_blocks[..]) == |proof_and_graph|::SEED_MISSING_BLOCKS);
 
-    let bad_fns: [|pg|::SeedFunctionHeader; 2] = [
-        |pg|::SeedFunctionHeader { machine: 2u64, block_offset: 0u64, block_count: 1u64 },
-        |pg|::SeedFunctionHeader { machine: 2u64, block_offset: 1u64, block_count: 1u64 }
+    let bad_functions: [|proof_and_graph|::SeedFunctionHeader; 2] = [
+        |proof_and_graph|::SeedFunctionHeader { machine: 2u64, block_offset: 0u64, block_count: 1u64 },
+        |proof_and_graph|::SeedFunctionHeader { machine: 2u64, block_offset: 1u64, block_count: 1u64 }
     ];
-    require_ok(|pg|::validate_unit_seed_order(@bad_fns[..], @good_blocks[..]) == |pg|::SEED_UNORDERED_MACHINE);
+    require_ok(|proof_and_graph|::validate_unit_seed_order(@bad_functions[..], @good_blocks[..]) == |proof_and_graph|::SEED_UNORDERED_MACHINE);
 
     mutable fp_a: [u8; 32];
     mutable fp_b: [u8; 32];
     fp_a[0u64] = 1u8;
     fp_b[0u64] = 2u8;
-    let psi_a: |fi|::TerminalPsiIdentity = |fi|::TerminalPsiIdentity { vocabulary_marker: 1u16, program_fingerprint: fp_a };
-    let psi_b: |fi|::TerminalPsiIdentity = |fi|::TerminalPsiIdentity { vocabulary_marker: 1u16, program_fingerprint: fp_b };
-    require_ok(|pg|::validate_unoptimized_admission(0u64, psi_a, psi_a, 1u64, 1u64) == |pg|::UNOPT_OK);
-    require_ok(|pg|::validate_unoptimized_admission(1u64, psi_a, psi_a, 1u64, 1u64) == |pg|::UNOPT_UNCONSUMED_PSI_PHASE);
-    require_ok(|pg|::validate_unoptimized_admission(0u64, psi_a, psi_b, 1u64, 1u64) == |pg|::UNOPT_DETACHED_FROM_PLAN);
-    require_ok(|pg|::validate_unoptimized_admission(0u64, psi_a, psi_a, 1u64, 2u64) == |pg|::UNOPT_DETACHED_FROM_PLAN);
+    let psi_a: |function_identity|::TerminalPsiIdentity = |function_identity|::TerminalPsiIdentity { vocabulary_marker: 1u16, program_fingerprint: fp_a };
+    let psi_b: |function_identity|::TerminalPsiIdentity = |function_identity|::TerminalPsiIdentity { vocabulary_marker: 1u16, program_fingerprint: fp_b };
+    require_ok(|proof_and_graph|::validate_unoptimized_admission(0u64, psi_a, psi_a, 1u64, 1u64) == |proof_and_graph|::UNOPT_OK);
+    require_ok(|proof_and_graph|::validate_unoptimized_admission(1u64, psi_a, psi_a, 1u64, 1u64) == |proof_and_graph|::UNOPT_UNCONSUMED_PSI_PHASE);
+    require_ok(|proof_and_graph|::validate_unoptimized_admission(0u64, psi_a, psi_b, 1u64, 1u64) == |proof_and_graph|::UNOPT_DETACHED_FROM_PLAN);
+    require_ok(|proof_and_graph|::validate_unoptimized_admission(0u64, psi_a, psi_a, 1u64, 2u64) == |proof_and_graph|::UNOPT_DETACHED_FROM_PLAN);
 
-    let types: [|pg|::StructuralTypeEntry; 5] = [
-        |pg|::StructuralTypeEntry {
+    let types: [|proof_and_graph|::StructuralTypeEntry; 5] = [
+        |proof_and_graph|::StructuralTypeEntry {
             type_id: 1u64,
-            shape_kind: |pg|::SHAPE_REFERENCE,
+            shape_kind: |proof_and_graph|::SHAPE_REFERENCE,
             referent_or_element: 2u64,
-            access: |pg|::ACCESS_READ,
+            access: |proof_and_graph|::ACCESS_READ,
             member_offset: 0u64,
             member_count: 0u64
         },
-        |pg|::StructuralTypeEntry {
+        |proof_and_graph|::StructuralTypeEntry {
             type_id: 2u64,
-            shape_kind: |pg|::SHAPE_SUM,
+            shape_kind: |proof_and_graph|::SHAPE_SUM,
             referent_or_element: 0u64,
             access: 0u8,
             member_offset: 0u64,
             member_count: 1u64
         },
-        |pg|::StructuralTypeEntry {
+        |proof_and_graph|::StructuralTypeEntry {
             type_id: 4u64,
-            shape_kind: |pg|::SHAPE_FIXED_ARRAY,
+            shape_kind: |proof_and_graph|::SHAPE_FIXED_ARRAY,
             referent_or_element: 5u64,
             access: 0u8,
             member_offset: 0u64,
             member_count: 0u64
         },
-        |pg|::StructuralTypeEntry {
+        |proof_and_graph|::StructuralTypeEntry {
             type_id: 5u64,
-            shape_kind: |pg|::SHAPE_REFERENCE,
+            shape_kind: |proof_and_graph|::SHAPE_REFERENCE,
             referent_or_element: 6u64,
-            access: |pg|::ACCESS_WRITE_ONLY_BORROW,
+            access: |proof_and_graph|::ACCESS_WRITE_ONLY_BORROW,
             member_offset: 0u64,
             member_count: 0u64
         },
-        |pg|::StructuralTypeEntry {
+        |proof_and_graph|::StructuralTypeEntry {
             type_id: 6u64,
-            shape_kind: |pg|::SHAPE_RECORD,
+            shape_kind: |proof_and_graph|::SHAPE_RECORD,
             referent_or_element: 0u64,
             access: 0u8,
             member_offset: 0u64,
             member_count: 0u64
         }
     ];
-    let fields: [|pg|::StructuralFieldEntry; 1] = [|pg|::StructuralFieldEntry { field_id: 3u64, is_structural: true, next_type_id: 4u64 }];
-    let cases: [|pg|::StructuralCaseEntry; 1] = [|pg|::StructuralCaseEntry { case_id: 7u64, field_offset: 0u64, field_count: 1u64 }];
+    let fields: [|proof_and_graph|::StructuralFieldEntry; 1] = [|proof_and_graph|::StructuralFieldEntry { field_id: 3u64, is_structural: true, next_type_id: 4u64 }];
+    let cases: [|proof_and_graph|::StructuralCaseEntry; 1] = [|proof_and_graph|::StructuralCaseEntry { case_id: 7u64, field_offset: 0u64, field_count: 1u64 }];
 
-    let good_path: [|pg|::PathSegment; 4] = [
-        |pg|::PathSegment { kind: |pg|::SEG_REFERENT, id_or_index: 0u64 },
-        |pg|::PathSegment { kind: |pg|::SEG_CASE, id_or_index: 7u64 },
-        |pg|::PathSegment { kind: |pg|::SEG_FIELD, id_or_index: 3u64 },
-        |pg|::PathSegment { kind: |pg|::SEG_FIXED_INDEX, id_or_index: 0u64 }
+    let good_path: [|proof_and_graph|::PathSegment; 4] = [
+        |proof_and_graph|::PathSegment { kind: |proof_and_graph|::SEG_REFERENT, id_or_index: 0u64 },
+        |proof_and_graph|::PathSegment { kind: |proof_and_graph|::SEG_CASE, id_or_index: 7u64 },
+        |proof_and_graph|::PathSegment { kind: |proof_and_graph|::SEG_FIELD, id_or_index: 3u64 },
+        |proof_and_graph|::PathSegment { kind: |proof_and_graph|::SEG_FIXED_INDEX, id_or_index: 0u64 }
     ];
-    let res_ok: |pg|::DescentResult = |pg|::descend_structural_path(1u64, @good_path[..], @types[..], @fields[..], @cases[..]);
-    require_ok(res_ok.found && res_ok.pos_kind == |pg|::POS_TYPE && res_ok.id_or_case_idx == 5u64);
+    let res_ok: |proof_and_graph|::DescentResult = |proof_and_graph|::descend_structural_path(1u64, @good_path[..], @types[..], @fields[..], @cases[..]);
+    require_ok(res_ok.found && res_ok.pos_kind == |proof_and_graph|::POS_TYPE && res_ok.id_or_case_idx == 5u64);
 
-    let wo_path: [|pg|::PathSegment; 5] = [
-        |pg|::PathSegment { kind: |pg|::SEG_REFERENT, id_or_index: 0u64 },
-        |pg|::PathSegment { kind: |pg|::SEG_CASE, id_or_index: 7u64 },
-        |pg|::PathSegment { kind: |pg|::SEG_FIELD, id_or_index: 3u64 },
-        |pg|::PathSegment { kind: |pg|::SEG_FIXED_INDEX, id_or_index: 0u64 },
-        |pg|::PathSegment { kind: |pg|::SEG_REFERENT, id_or_index: 0u64 }
+    let wo_path: [|proof_and_graph|::PathSegment; 5] = [
+        |proof_and_graph|::PathSegment { kind: |proof_and_graph|::SEG_REFERENT, id_or_index: 0u64 },
+        |proof_and_graph|::PathSegment { kind: |proof_and_graph|::SEG_CASE, id_or_index: 7u64 },
+        |proof_and_graph|::PathSegment { kind: |proof_and_graph|::SEG_FIELD, id_or_index: 3u64 },
+        |proof_and_graph|::PathSegment { kind: |proof_and_graph|::SEG_FIXED_INDEX, id_or_index: 0u64 },
+        |proof_and_graph|::PathSegment { kind: |proof_and_graph|::SEG_REFERENT, id_or_index: 0u64 }
     ];
-    let res_wo: |pg|::DescentResult = |pg|::descend_structural_path(1u64, @wo_path[..], @types[..], @fields[..], @cases[..]);
+    let res_wo: |proof_and_graph|::DescentResult = |proof_and_graph|::descend_structural_path(1u64, @wo_path[..], @types[..], @fields[..], @cases[..]);
     require_ok(!res_wo.found);
 
-    let bad_access_types: [|pg|::StructuralTypeEntry; 2] = [
-        |pg|::StructuralTypeEntry {
+    let bad_access_types: [|proof_and_graph|::StructuralTypeEntry; 2] = [
+        |proof_and_graph|::StructuralTypeEntry {
             type_id: 1u64,
-            shape_kind: |pg|::SHAPE_REFERENCE,
+            shape_kind: |proof_and_graph|::SHAPE_REFERENCE,
             referent_or_element: 2u64,
             access: 99u8,
             member_offset: 0u64,
             member_count: 0u64
         },
-        |pg|::StructuralTypeEntry {
+        |proof_and_graph|::StructuralTypeEntry {
             type_id: 2u64,
-            shape_kind: |pg|::SHAPE_RECORD,
+            shape_kind: |proof_and_graph|::SHAPE_RECORD,
             referent_or_element: 0u64,
             access: 0u8,
             member_offset: 0u64,
             member_count: 0u64
         }
     ];
-    let ref_only_path: [|pg|::PathSegment; 1] = [|pg|::PathSegment { kind: |pg|::SEG_REFERENT, id_or_index: 0u64 }];
-    let res_bad_access: |pg|::DescentResult = |pg|::descend_structural_path(1u64, @ref_only_path[..], @bad_access_types[..], @fields[..], @cases[..]);
+    let reference_only_path: [|proof_and_graph|::PathSegment; 1] = [|proof_and_graph|::PathSegment { kind: |proof_and_graph|::SEG_REFERENT, id_or_index: 0u64 }];
+    let res_bad_access: |proof_and_graph|::DescentResult = |proof_and_graph|::descend_structural_path(
+        1u64,
+        @reference_only_path[..],
+        @bad_access_types[..],
+        @fields[..],
+        @cases[..]
+    );
     require_ok(!res_bad_access.found);
 }
 
@@ -543,89 +558,89 @@ public machine test_graph_queries_and_producers(
     crashes? Trap
 {
     // Dense + fallback lookups for functions, boundary machines, blocks, and places.
-    let funcs: [|gq|::FunctionIndexRow; 3] = [
-        |gq|::FunctionIndexRow { machine_id: 1u64, entry_block_id: 1u64 },
-        |gq|::FunctionIndexRow { machine_id: 2u64, entry_block_id: 1u64 },
-        |gq|::FunctionIndexRow { machine_id: 7u64, entry_block_id: 1u64 }
+    let functions: [|graph_queries|::FunctionIndexRow; 3] = [
+        |graph_queries|::FunctionIndexRow { machine_id: 1u64, entry_block_id: 1u64 },
+        |graph_queries|::FunctionIndexRow { machine_id: 2u64, entry_block_id: 1u64 },
+        |graph_queries|::FunctionIndexRow { machine_id: 7u64, entry_block_id: 1u64 }
     ];
-    require_ok(|gq|::function_index(@funcs[..], 2u64).found && |gq|::function_index(@funcs[..], 2u64).index == 1u64);
-    require_ok(|gq|::function_index(@funcs[..], 7u64).found && |gq|::function_index(@funcs[..], 7u64).index == 2u64);
-    require_ok(!|gq|::function_index(@funcs[..], 4u64).found);
+    require_ok(|graph_queries|::function_index(@functions[..], 2u64).found && |graph_queries|::function_index(@functions[..], 2u64).index == 1u64);
+    require_ok(|graph_queries|::function_index(@functions[..], 7u64).found && |graph_queries|::function_index(@functions[..], 7u64).index == 2u64);
+    require_ok(!|graph_queries|::function_index(@functions[..], 4u64).found);
 
-    let bms: [|gq|::BoundaryMachineRow; 2] = [
-        |gq|::BoundaryMachineRow { boundary_id: 1u64 },
-        |gq|::BoundaryMachineRow { boundary_id: 5u64 }
+    let bms: [|graph_queries|::BoundaryMachineRow; 2] = [
+        |graph_queries|::BoundaryMachineRow { boundary_id: 1u64 },
+        |graph_queries|::BoundaryMachineRow { boundary_id: 5u64 }
     ];
-    require_ok(|gq|::boundary_machine_index(@bms[..], 1u64).found && |gq|::boundary_machine_index(@bms[..], 1u64).index == 0u64);
-    require_ok(|gq|::boundary_machine_index(@bms[..], 5u64).found && |gq|::boundary_machine_index(@bms[..], 5u64).index == 1u64);
-    require_ok(!|gq|::boundary_machine_index(@bms[..], 2u64).found);
+    require_ok(|graph_queries|::boundary_machine_index(@bms[..], 1u64).found && |graph_queries|::boundary_machine_index(@bms[..], 1u64).index == 0u64);
+    require_ok(|graph_queries|::boundary_machine_index(@bms[..], 5u64).found && |graph_queries|::boundary_machine_index(@bms[..], 5u64).index == 1u64);
+    require_ok(!|graph_queries|::boundary_machine_index(@bms[..], 2u64).found);
 
-    let blocks: [|gq|::BlockIndexRow; 3] = [
-        |gq|::BlockIndexRow {
+    let blocks: [|graph_queries|::BlockIndexRow; 3] = [
+        |graph_queries|::BlockIndexRow {
             block_id: 1u64,
             struct_params_start: 0u64,
             struct_params_len: 0u64
         },
-        |gq|::BlockIndexRow {
+        |graph_queries|::BlockIndexRow {
             block_id: 2u64,
             struct_params_start: 0u64,
             struct_params_len: 0u64
         },
-        |gq|::BlockIndexRow {
+        |graph_queries|::BlockIndexRow {
             block_id: 9u64,
             struct_params_start: 0u64,
             struct_params_len: 0u64
         }
     ];
-    require_ok(|gq|::block_index(@blocks[..], 1u64).found && |gq|::block_index(@blocks[..], 1u64).index == 0u64);
-    require_ok(|gq|::block_index(@blocks[..], 9u64).found && |gq|::block_index(@blocks[..], 9u64).index == 2u64);
-    require_ok(!|gq|::block_index(@blocks[..], 3u64).found);
+    require_ok(|graph_queries|::block_index(@blocks[..], 1u64).found && |graph_queries|::block_index(@blocks[..], 1u64).index == 0u64);
+    require_ok(|graph_queries|::block_index(@blocks[..], 9u64).found && |graph_queries|::block_index(@blocks[..], 9u64).index == 2u64);
+    require_ok(!|graph_queries|::block_index(@blocks[..], 3u64).found);
 
-    let places: [|gq|::StructuralPlaceRow; 3] = [
-        |gq|::StructuralPlaceRow {
+    let places: [|graph_queries|::StructuralPlaceRow; 3] = [
+        |graph_queries|::StructuralPlaceRow {
             place_id: 1u64,
-            kind: |gq|::PLACE_PARAMETER,
+            kind: |graph_queries|::PLACE_PARAMETER,
             structural_type: 0u64,
             producer_op: 0u64,
             block_id: 0u64,
             position: 0u32
         },
-        |gq|::StructuralPlaceRow {
+        |graph_queries|::StructuralPlaceRow {
             place_id: 2u64,
-            kind: |gq|::PLACE_OP_RESULT,
+            kind: |graph_queries|::PLACE_OP_RESULT,
             structural_type: 11u64,
             producer_op: 40u64,
             block_id: 0u64,
             position: 0u32
         },
-        |gq|::StructuralPlaceRow {
+        |graph_queries|::StructuralPlaceRow {
             place_id: 6u64,
-            kind: |gq|::PLACE_RESULT,
+            kind: |graph_queries|::PLACE_RESULT,
             structural_type: 0u64,
             producer_op: 0u64,
             block_id: 0u64,
             position: 0u32
         }
     ];
-    require_ok(|gq|::structural_place_index(@places[..], 2u64).found && |gq|::structural_place_index(@places[..], 2u64).index == 1u64);
-    require_ok(|gq|::structural_place_index(@places[..], 6u64).found && |gq|::structural_place_index(@places[..], 6u64).index == 2u64);
-    require_ok(!|gq|::structural_place_index(@places[..], 3u64).found);
+    require_ok(|graph_queries|::structural_place_index(@places[..], 2u64).found && |graph_queries|::structural_place_index(@places[..], 2u64).index == 1u64);
+    require_ok(|graph_queries|::structural_place_index(@places[..], 6u64).found && |graph_queries|::structural_place_index(@places[..], 6u64).index == 2u64);
+    require_ok(!|graph_queries|::structural_place_index(@places[..], 3u64).found);
 
-    let edges: [|gq|::EdgeRow; 2] = [
-        |gq|::EdgeRow { psi_edge: 10u64, target_block: 2u64 },
-        |gq|::EdgeRow { psi_edge: 20u64, target_block: 9u64 }
+    let edges: [|graph_queries|::EdgeRow; 2] = [
+        |graph_queries|::EdgeRow { psi_edge: 10u64, target_block: 2u64 },
+        |graph_queries|::EdgeRow { psi_edge: 20u64, target_block: 9u64 }
     ];
-    require_ok(|gq|::find_edge(@edges[..], 20u64).found && |gq|::find_edge(@edges[..], 20u64).index == 1u64);
-    let binds: [|gq|::BindingRow; 2] = [
-        |gq|::BindingRow { parameter_id: 3u64, argument_id: 8u64 },
-        |gq|::BindingRow { parameter_id: 4u64, argument_id: 9u64 }
+    require_ok(|graph_queries|::find_edge(@edges[..], 20u64).found && |graph_queries|::find_edge(@edges[..], 20u64).index == 1u64);
+    let binds: [|graph_queries|::BindingRow; 2] = [
+        |graph_queries|::BindingRow { parameter_id: 3u64, argument_id: 8u64 },
+        |graph_queries|::BindingRow { parameter_id: 4u64, argument_id: 9u64 }
     ];
-    require_ok(|gq|::find_binding(@binds[..], 4u64).found && |gq|::find_binding(@binds[..], 4u64).index == 1u64);
+    require_ok(|graph_queries|::find_binding(@binds[..], 4u64).found && |graph_queries|::find_binding(@binds[..], 4u64).index == 1u64);
 
     // RootProducer and declared_structural_type.
-    let nodes: [|gq|::ProducerNodeRow; 4] = [
-        |gq|::ProducerNodeRow {
-            op_kind: |gq|::NODE_OP_ESTABLISH_CASE,
+    let nodes: [|graph_queries|::ProducerNodeRow; 4] = [
+        |graph_queries|::ProducerNodeRow {
+            op_kind: |graph_queries|::NODE_OP_ESTABLISH_CASE,
             psi_operation: 40u64,
             result_place: 2u64,
             result_case: 3u64,
@@ -633,8 +648,8 @@ public machine test_graph_queries_and_producers(
             callable_contract: 0u64,
             descriptor_index: 0u64
         },
-        |gq|::ProducerNodeRow {
-            op_kind: |gq|::NODE_OP_DIRECT_CALL,
+        |graph_queries|::ProducerNodeRow {
+            op_kind: |graph_queries|::NODE_OP_DIRECT_CALL,
             psi_operation: 41u64,
             result_place: 0u64,
             result_case: 0u64,
@@ -642,8 +657,8 @@ public machine test_graph_queries_and_producers(
             callable_contract: 0u64,
             descriptor_index: 0u64
         },
-        |gq|::ProducerNodeRow {
-            op_kind: |gq|::NODE_OP_CALLABLE_CALL,
+        |graph_queries|::ProducerNodeRow {
+            op_kind: |graph_queries|::NODE_OP_CALLABLE_CALL,
             psi_operation: 42u64,
             result_place: 0u64,
             result_case: 0u64,
@@ -651,8 +666,8 @@ public machine test_graph_queries_and_producers(
             callable_contract: 99u64,
             descriptor_index: 0u64
         },
-        |gq|::ProducerNodeRow {
-            op_kind: |gq|::NODE_OP_SELECT_MACHINE,
+        |graph_queries|::ProducerNodeRow {
+            op_kind: |graph_queries|::NODE_OP_SELECT_MACHINE,
             psi_operation: 43u64,
             result_place: 0u64,
             result_case: 0u64,
@@ -661,25 +676,25 @@ public machine test_graph_queries_and_producers(
             descriptor_index: 1u64
         }
     ];
-    let prod: |gq|::RootProducer = |gq|::find_root_producer(places[1u64], @nodes[..]);
-    require_ok(prod.kind == |gq|::ROOT_PROD_VARIANT && prod.operation == 40u64 && prod.variant_case == 3u64);
-    require_ok(|gq|::root_producer_operation(prod).some && |gq|::root_producer_operation(prod).value == 40u64);
-    let no_prod: |gq|::RootProducer = |gq|::find_root_producer(places[0u64], @nodes[..]);
-    require_ok(!|gq|::root_producer_operation(no_prod).some);
+    let prod: |graph_queries|::RootProducer = |graph_queries|::find_root_producer(places[1u64], @nodes[..]);
+    require_ok(prod.kind == |graph_queries|::ROOT_PROD_VARIANT && prod.operation == 40u64 && prod.variant_case == 3u64);
+    require_ok(|graph_queries|::root_producer_operation(prod).some && |graph_queries|::root_producer_operation(prod).value == 40u64);
+    let no_prod: |graph_queries|::RootProducer = |graph_queries|::find_root_producer(places[0u64], @nodes[..]);
+    require_ok(!|graph_queries|::root_producer_operation(no_prod).some);
 
-    let fn_params: [|gq|::StructuralParamDecl; 1] = [|gq|::StructuralParamDecl { place_id: 1u64, position: 0u32, structural_type: 10u64 }];
-    let blk_params: [|gq|::StructuralParamDecl; 0] = [];
-    require_ok(|gq|::declared_structural_type(places[0u64], @fn_params[..], @blk_params[..], true, 6u64, 12u64).value == 10u64);
-    require_ok(|gq|::declared_structural_type(places[1u64], @fn_params[..], @blk_params[..], true, 6u64, 12u64).value == 11u64);
-    require_ok(|gq|::declared_structural_type(places[2u64], @fn_params[..], @blk_params[..], true, 6u64, 12u64).value == 12u64);
+    let function_parameters: [|graph_queries|::StructuralParamDecl; 1] = [|graph_queries|::StructuralParamDecl { place_id: 1u64, position: 0u32, structural_type: 10u64 }];
+    let block_parameters: [|graph_queries|::StructuralParamDecl; 0] = [];
+    require_ok(|graph_queries|::declared_structural_type(places[0u64], @function_parameters[..], @block_parameters[..], true, 6u64, 12u64).value == 10u64);
+    require_ok(|graph_queries|::declared_structural_type(places[1u64], @function_parameters[..], @block_parameters[..], true, 6u64, 12u64).value == 11u64);
+    require_ok(|graph_queries|::declared_structural_type(places[2u64], @function_parameters[..], @block_parameters[..], true, 6u64, 12u64).value == 12u64);
 
     // Call & operation machine references.
-    let cref_direct: |gq|::CallMachineReference = |gq|::call_machine_reference(nodes[1u64]);
-    require_ok(cref_direct.kind == |gq|::CALL_REF_DECLARATION && cref_direct.machine_or_callee == 7u64);
-    let cref_call: |gq|::CallMachineReference = |gq|::call_machine_reference(nodes[2u64]);
-    require_ok(cref_call.kind == |gq|::CALL_REF_CALLABLE && cref_call.machine_or_callee == 15u64 && cref_call.contract == 99u64);
+    let cref_direct: |graph_queries|::CallMachineReference = |graph_queries|::call_machine_reference(nodes[1u64]);
+    require_ok(cref_direct.kind == |graph_queries|::CALL_REF_DECLARATION && cref_direct.machine_or_callee == 7u64);
+    let cref_call: |graph_queries|::CallMachineReference = |graph_queries|::call_machine_reference(nodes[2u64]);
+    require_ok(cref_call.kind == |graph_queries|::CALL_REF_CALLABLE && cref_call.machine_or_callee == 15u64 && cref_call.contract == 99u64);
     let descs: [u64; 2] = [100u64, 200u64];
-    let oref_sel: |gq|::OptU64 = |gq|::operation_machine_reference(nodes[3u64], @descs[..]);
+    let oref_sel: |graph_queries|::OptU64 = |graph_queries|::operation_machine_reference(nodes[3u64], @descs[..]);
     require_ok(oref_sel.some && oref_sel.value == 200u64);
 }
 
@@ -691,18 +706,18 @@ public machine test_seed_construction_ordering_effects_and_dedup(
 {
     // Unit machine ordering check.
     let ordered_machines: [u64; 3] = [1u64, 4u64, 9u64];
-    let order_ok: |sc|::SeedOrderCheck = |sc|::validate_unit_machine_order(@ordered_machines[..]);
-    require_ok(order_ok.status == |sc|::SEED_OK);
+    let order_ok: |seed_construction|::SeedOrderCheck = |seed_construction|::validate_unit_machine_order(@ordered_machines[..]);
+    require_ok(order_ok.status == |seed_construction|::SEED_OK);
     let duplicate_machines: [u64; 3] = [1u64, 4u64, 4u64];
-    let order_dup: |sc|::SeedOrderCheck = |sc|::validate_unit_machine_order(@duplicate_machines[..]);
-    require_ok(order_dup.status == |sc|::SEED_ERR_UNORDERED_MACHINE && order_dup.offending_id == 4u64);
+    let order_dup: |seed_construction|::SeedOrderCheck = |seed_construction|::validate_unit_machine_order(@duplicate_machines[..]);
+    require_ok(order_dup.status == |seed_construction|::SEED_ERR_UNORDERED_MACHINE && order_dup.offending_id == 4u64);
 
     // Missing blocks refusal.
-    let empty_blocks: [|sc|::SeedBlockInput; 0] = [];
+    let empty_blocks: [|seed_construction|::SeedBlockInput; 0] = [];
     let empty_u64: [u64; 0] = [];
-    let empty_claims: [|sc|::SeedEntryClaim; 0] = [];
-    let empty_ops: [|sc|::SeedOperationPlace; 0] = [];
-    let missing_res: |sc|::SeedFunctionSummary = |sc|::reconstruct_function_seed_with_scratch(
+    let empty_claims: [|seed_construction|::SeedEntryClaim; 0] = [];
+    let empty_operations: [|seed_construction|::SeedOperationPlace; 0] = [];
+    let missing_res: |seed_construction|::SeedFunctionSummary = |seed_construction|::reconstruct_function_seed_with_scratch(
         7u64,
         0u64,
         @empty_blocks[..],
@@ -711,19 +726,19 @@ public machine test_seed_construction_ordering_effects_and_dedup(
         false,
         0u64,
         @empty_claims[..],
-        @empty_ops[..],
+        @empty_operations[..],
         @mutable bufs.declared_places[..],
         @mutable bufs.entry_claims[..],
         @mutable bufs.effect_links[..]
     );
-    require_ok(missing_res.status == |sc|::SEED_ERR_MISSING_BLOCKS && missing_res.offending_id == 7u64);
+    require_ok(missing_res.status == |seed_construction|::SEED_ERR_MISSING_BLOCKS && missing_res.offending_id == 7u64);
 
     // Unordered blocks refusal.
-    let bad_blocks: [|sc|::SeedBlockInput; 2] = [
-        |sc|::SeedBlockInput { block_id: 5u64, parameter_count: 0u64, operation_count: 1u64 },
-        |sc|::SeedBlockInput { block_id: 3u64, parameter_count: 0u64, operation_count: 1u64 }
+    let bad_blocks: [|seed_construction|::SeedBlockInput; 2] = [
+        |seed_construction|::SeedBlockInput { block_id: 5u64, parameter_count: 0u64, operation_count: 1u64 },
+        |seed_construction|::SeedBlockInput { block_id: 3u64, parameter_count: 0u64, operation_count: 1u64 }
     ];
-    let bad_order_res: |sc|::SeedFunctionSummary = |sc|::reconstruct_function_seed_with_scratch(
+    let bad_order_res: |seed_construction|::SeedFunctionSummary = |seed_construction|::reconstruct_function_seed_with_scratch(
         7u64,
         0u64,
         @bad_blocks[..],
@@ -732,16 +747,16 @@ public machine test_seed_construction_ordering_effects_and_dedup(
         false,
         0u64,
         @empty_claims[..],
-        @empty_ops[..],
+        @empty_operations[..],
         @mutable bufs.declared_places[..],
         @mutable bufs.entry_claims[..],
         @mutable bufs.effect_links[..]
     );
-    require_ok(bad_order_res.status == |sc|::SEED_ERR_UNORDERED_BLOCK && bad_order_res.offending_id == 3u64);
+    require_ok(bad_order_res.status == |seed_construction|::SEED_ERR_UNORDERED_BLOCK && bad_order_res.offending_id == 3u64);
 
     // Parameter index overflow refusal.
-    let one_block: [|sc|::SeedBlockInput; 1] = [|sc|::SeedBlockInput { block_id: 1u64, parameter_count: 0u64, operation_count: 1u64 }];
-    let param_overflow: |sc|::SeedFunctionSummary = |sc|::reconstruct_function_seed_with_scratch(
+    let one_block: [|seed_construction|::SeedBlockInput; 1] = [|seed_construction|::SeedBlockInput { block_id: 1u64, parameter_count: 0u64, operation_count: 1u64 }];
+    let parameter_overflow: |seed_construction|::SeedFunctionSummary = |seed_construction|::reconstruct_function_seed_with_scratch(
         9u64,
         4294967296u64,
         @one_block[..],
@@ -750,36 +765,36 @@ public machine test_seed_construction_ordering_effects_and_dedup(
         false,
         0u64,
         @empty_claims[..],
-        @empty_ops[..],
+        @empty_operations[..],
         @mutable bufs.declared_places[..],
         @mutable bufs.entry_claims[..],
         @mutable bufs.effect_links[..]
     );
-    require_ok(param_overflow.status == |sc|::SEED_ERR_PARAM_INDEX_OVERFLOW && param_overflow.offending_id == 9u64);
+    require_ok(parameter_overflow.status == |seed_construction|::SEED_ERR_PARAM_INDEX_OVERFLOW && parameter_overflow.offending_id == 9u64);
 
     // Full multi-block seed reconstruction with unsorted + duplicate places and claims.
-    let blocks: [|sc|::SeedBlockInput; 2] = [
-        |sc|::SeedBlockInput { block_id: 1u64, parameter_count: 1u64, operation_count: 2u64 },
-        |sc|::SeedBlockInput { block_id: 4u64, parameter_count: 0u64, operation_count: 1u64 }
+    let blocks: [|seed_construction|::SeedBlockInput; 2] = [
+        |seed_construction|::SeedBlockInput { block_id: 1u64, parameter_count: 1u64, operation_count: 2u64 },
+        |seed_construction|::SeedBlockInput { block_id: 4u64, parameter_count: 0u64, operation_count: 1u64 }
     ];
-    let struct_params: [u64; 2] = [30u64, 10u64];
-    let block_struct_params: [u64; 1] = [20u64];
-    let entry_claims: [|sc|::SeedEntryClaim; 3] = [
-        |sc|::SeedEntryClaim { input_place: 10u64, claim_id: 90u64 },
-        |sc|::SeedEntryClaim { input_place: 5u64, claim_id: 50u64 },
-        |sc|::SeedEntryClaim { input_place: 30u64, claim_id: 90u64 }
+    let structural_parameters: [u64; 2] = [30u64, 10u64];
+    let block_struct_parameters: [u64; 1] = [20u64];
+    let entry_claims: [|seed_construction|::SeedEntryClaim; 3] = [
+        |seed_construction|::SeedEntryClaim { input_place: 10u64, claim_id: 90u64 },
+        |seed_construction|::SeedEntryClaim { input_place: 5u64, claim_id: 50u64 },
+        |seed_construction|::SeedEntryClaim { input_place: 30u64, claim_id: 90u64 }
     ];
-    let operations: [|sc|::SeedOperationPlace; 3] = [
-        |sc|::SeedOperationPlace { place_id: 20u64, has_obligation: true },
-        |sc|::SeedOperationPlace { place_id: 0u64, has_obligation: false },
-        |sc|::SeedOperationPlace { place_id: 15u64, has_obligation: true }
+    let operations: [|seed_construction|::SeedOperationPlace; 3] = [
+        |seed_construction|::SeedOperationPlace { place_id: 20u64, has_obligation: true },
+        |seed_construction|::SeedOperationPlace { place_id: 0u64, has_obligation: false },
+        |seed_construction|::SeedOperationPlace { place_id: 15u64, has_obligation: true }
     ];
-    let summary: |sc|::SeedFunctionSummary = |sc|::reconstruct_function_seed_with_scratch(
+    let summary: |seed_construction|::SeedFunctionSummary = |seed_construction|::reconstruct_function_seed_with_scratch(
         11u64,
         2u64,
         @blocks[..],
-        @struct_params[..],
-        @block_struct_params[..],
+        @structural_parameters[..],
+        @block_struct_parameters[..],
         true,
         25u64,
         @entry_claims[..],
@@ -788,7 +803,7 @@ public machine test_seed_construction_ordering_effects_and_dedup(
         @mutable bufs.entry_claims[..],
         @mutable bufs.effect_links[..]
     );
-    require_ok(summary.status == |sc|::SEED_OK);
+    require_ok(summary.status == |seed_construction|::SEED_OK);
     require_ok(summary.node_count == 3u64 && summary.effect_token_end == 3u64);
     require_ok(summary.fact_count == 2u64);
     // Effect links: (block 1, node 0, 0->1), (block 1, node 1, 1->2), (block 4, node 0, 2->3).
@@ -812,12 +827,12 @@ public machine test_seed_construction_ordering_effects_and_dedup(
     require_ok(bufs.entry_claims[1u64] == 90u64);
 
     // Already-sorted fast path with duplicates.
-    let sorted_claims: [|sc|::SeedEntryClaim; 3] = [
-        |sc|::SeedEntryClaim { input_place: 1u64, claim_id: 10u64 },
-        |sc|::SeedEntryClaim { input_place: 2u64, claim_id: 10u64 },
-        |sc|::SeedEntryClaim { input_place: 3u64, claim_id: 20u64 }
+    let sorted_claims: [|seed_construction|::SeedEntryClaim; 3] = [
+        |seed_construction|::SeedEntryClaim { input_place: 1u64, claim_id: 10u64 },
+        |seed_construction|::SeedEntryClaim { input_place: 2u64, claim_id: 10u64 },
+        |seed_construction|::SeedEntryClaim { input_place: 3u64, claim_id: 20u64 }
     ];
-    let sorted_res: |sc|::SeedFunctionSummary = |sc|::reconstruct_function_seed_with_scratch(
+    let sorted_res: |seed_construction|::SeedFunctionSummary = |seed_construction|::reconstruct_function_seed_with_scratch(
         12u64,
         0u64,
         @one_block[..],
@@ -826,12 +841,12 @@ public machine test_seed_construction_ordering_effects_and_dedup(
         false,
         0u64,
         @sorted_claims[..],
-        @empty_ops[..],
+        @empty_operations[..],
         @mutable bufs.declared_places[..],
         @mutable bufs.entry_claims[..],
         @mutable bufs.effect_links[..]
     );
-    require_ok(sorted_res.status == |sc|::SEED_OK);
+    require_ok(sorted_res.status == |seed_construction|::SEED_OK);
     require_ok(sorted_res.declared_place_count == 3u64 && sorted_res.entry_claim_count == 2u64);
     require_ok(bufs.entry_claims[0u64] == 10u64 && bufs.entry_claims[1u64] == 20u64);
 }
@@ -842,16 +857,16 @@ public machine test_identity_encoding_and_unoptimized_guards(
     satisfies OptimizationUnitTests::run
     crashes? Trap
 {
-    require_ok(|iu|::encode_integer_carrier_tag(|iu|::CARRIER_FIXED, false) == 1u8);
-    require_ok(|iu|::encode_integer_carrier_tag(|iu|::CARRIER_FIXED, true) == 2u8);
-    require_ok(|iu|::encode_integer_carrier_tag(|iu|::CARRIER_ADDRESS, false) == 3u8);
-    require_ok(|iu|::encode_integer_carrier_tag(|iu|::CARRIER_ADDRESS, true) == 4u8);
-    require_ok(|iu|::encode_integer_carrier_tag(|iu|::CARRIER_UNBOUNDED, true) == 5u8);
-    require_ok(|iu|::encode_integer_carrier_tag(|iu|::CARRIER_UNBOUNDED, false) == 6u8);
-    require_ok(|iu|::encode_integer_carrier_tag(99u8, false) == 0u8);
-    require_ok(|iu|::encode_optional_access_tag(false, |iu|::ACCESS_OWNED_TAG) == 0u8);
-    require_ok(|iu|::encode_optional_access_tag(true, |iu|::ACCESS_MUTABLE_BORROW_TAG) == 3u8);
-    require_ok(|iu|::encode_optional_access_tag(true, 99u8) == 0u8);
+    require_ok(|identity_and_unoptimized|::encode_integer_carrier_tag(|identity_and_unoptimized|::CARRIER_FIXED, false) == 1u8);
+    require_ok(|identity_and_unoptimized|::encode_integer_carrier_tag(|identity_and_unoptimized|::CARRIER_FIXED, true) == 2u8);
+    require_ok(|identity_and_unoptimized|::encode_integer_carrier_tag(|identity_and_unoptimized|::CARRIER_ADDRESS, false) == 3u8);
+    require_ok(|identity_and_unoptimized|::encode_integer_carrier_tag(|identity_and_unoptimized|::CARRIER_ADDRESS, true) == 4u8);
+    require_ok(|identity_and_unoptimized|::encode_integer_carrier_tag(|identity_and_unoptimized|::CARRIER_UNBOUNDED, true) == 5u8);
+    require_ok(|identity_and_unoptimized|::encode_integer_carrier_tag(|identity_and_unoptimized|::CARRIER_UNBOUNDED, false) == 6u8);
+    require_ok(|identity_and_unoptimized|::encode_integer_carrier_tag(99u8, false) == 0u8);
+    require_ok(|identity_and_unoptimized|::encode_optional_access_tag(false, |identity_and_unoptimized|::ACCESS_OWNED_TAG) == 0u8);
+    require_ok(|identity_and_unoptimized|::encode_optional_access_tag(true, |identity_and_unoptimized|::ACCESS_MUTABLE_BORROW_TAG) == 3u8);
+    require_ok(|identity_and_unoptimized|::encode_optional_access_tag(true, 99u8) == 0u8);
 
     mutable fp_a: [u8; 32];
     mutable fp_b: [u8; 32];
@@ -859,20 +874,20 @@ public machine test_identity_encoding_and_unoptimized_guards(
     mutable digest_b: [u8; 32];
     fill_byte(@mutable fp_a[..], 7u8, 0u64);
     fill_byte(@mutable fp_b[..], 7u8, 0u64);
-    require_ok(|iu|::validate_unoptimized_publication(0u64, 5u16, 5u16, @fp_a[..], @fp_b[..], 1u64, 1u64) == |iu|::UNOPTIMIZED_OK);
-    require_ok(|iu|::validate_unoptimized_publication(1u64, 5u16, 5u16, @fp_a[..], @fp_b[..], 1u64, 1u64) == |iu|::UNOPTIMIZED_ERR_UNCONSUMED_PSI_PHASE);
-    require_ok(|iu|::validate_unoptimized_publication(0u64, 5u16, 6u16, @fp_a[..], @fp_b[..], 1u64, 1u64) == |iu|::UNOPTIMIZED_ERR_UNIT_DETACHED_FROM_PLAN);
+    require_ok(|identity_and_unoptimized|::validate_unoptimized_publication(0u64, 5u16, 5u16, @fp_a[..], @fp_b[..], 1u64, 1u64) == |identity_and_unoptimized|::UNOPTIMIZED_OK);
+    require_ok(|identity_and_unoptimized|::validate_unoptimized_publication(1u64, 5u16, 5u16, @fp_a[..], @fp_b[..], 1u64, 1u64) == |identity_and_unoptimized|::UNOPTIMIZED_ERR_UNCONSUMED_PSI_PHASE);
+    require_ok(|identity_and_unoptimized|::validate_unoptimized_publication(0u64, 5u16, 6u16, @fp_a[..], @fp_b[..], 1u64, 1u64) == |identity_and_unoptimized|::UNOPTIMIZED_ERR_UNIT_DETACHED_FROM_PLAN);
     fp_b[31u64] = 8u8;
-    require_ok(|iu|::validate_unoptimized_publication(0u64, 5u16, 5u16, @fp_a[..], @fp_b[..], 1u64, 1u64) == |iu|::UNOPTIMIZED_ERR_UNIT_DETACHED_FROM_PLAN);
+    require_ok(|identity_and_unoptimized|::validate_unoptimized_publication(0u64, 5u16, 5u16, @fp_a[..], @fp_b[..], 1u64, 1u64) == |identity_and_unoptimized|::UNOPTIMIZED_ERR_UNIT_DETACHED_FROM_PLAN);
 
     let payload_a: [u8; 4] = [1u8, 2u8, 3u8, 4u8];
     let payload_b: [u8; 4] = [1u8, 2u8, 3u8, 5u8];
-    |iu|::scalar_application_values_digest(@mutable bufs.enc, @payload_a[..], @mutable digest_a[..]);
-    |iu|::scalar_application_values_digest(@mutable bufs.enc, @payload_b[..], @mutable digest_b[..]);
+    |identity_and_unoptimized|::scalar_application_values_digest(@mutable bufs.enc, @payload_a[..], @mutable digest_a[..]);
+    |identity_and_unoptimized|::scalar_application_values_digest(@mutable bufs.enc, @payload_b[..], @mutable digest_b[..]);
     require_ok(digest_a[0u64] != digest_b[0u64] || digest_a[1u64] != digest_b[1u64]);
 
     let target_name: [u8; 11] = "macos_arm64";
-    let hdr_a: |iu|::UnitIdentityHeader = |iu|::UnitIdentityHeader {
+    let header_a: |identity_and_unoptimized|::UnitIdentityHeader = |identity_and_unoptimized|::UnitIdentityHeader {
         vocabulary_marker: 5u16,
         work_schedule_marker: 1u32,
         entry_machine_id: 1u64,
@@ -880,7 +895,7 @@ public machine test_identity_encoding_and_unoptimized_guards(
         has_lowering_target: true,
         has_scalar_values_digest: true
     };
-    let hdr_b: |iu|::UnitIdentityHeader = |iu|::UnitIdentityHeader {
+    let header_b: |identity_and_unoptimized|::UnitIdentityHeader = |identity_and_unoptimized|::UnitIdentityHeader {
         vocabulary_marker: 5u16,
         work_schedule_marker: 2u32,
         entry_machine_id: 1u64,
@@ -890,9 +905,9 @@ public machine test_identity_encoding_and_unoptimized_guards(
     };
     mutable unit_digest_a: [u8; 32];
     mutable unit_digest_b: [u8; 32];
-    |iu|::optimization_unit_header_digest(
+    |identity_and_unoptimized|::optimization_unit_header_digest(
         @mutable bufs.enc,
-        hdr_a,
+        header_a,
         @fp_a[..],
         @fp_b[..],
         @target_name[..],
@@ -900,9 +915,9 @@ public machine test_identity_encoding_and_unoptimized_guards(
         @digest_b[..],
         @mutable unit_digest_a[..]
     );
-    |iu|::optimization_unit_header_digest(
+    |identity_and_unoptimized|::optimization_unit_header_digest(
         @mutable bufs.enc,
-        hdr_b,
+        header_b,
         @fp_a[..],
         @fp_b[..],
         @target_name[..],
@@ -964,16 +979,24 @@ public machine test_proposition_and_scalar_term_identity_codecs(
     crashes? Trap
 {
     let dom: [u8; 4] = [80u8, 82u8, 79u8, 80u8];
-    let u64_t: |pi|::WireIntType = |pi|::WireIntType { carrier: |iu|::CARRIER_FIXED, is_signed: false, bits: 64u16 };
-    let i64_t: |pi|::WireIntType = |pi|::WireIntType { carrier: |iu|::CARRIER_FIXED, is_signed: true, bits: 64u16 };
-    let sc_u64: |pi|::WireScalarType = |pi|::WireScalarType {
-        kind: |pi|::SCALAR_INTEGER,
+    let u64_t: |proposition_identity|::WireIntType = |proposition_identity|::WireIntType {
+        carrier: |identity_and_unoptimized|::CARRIER_FIXED,
+        is_signed: false,
+        bits: 64u16
+    };
+    let i64_t: |proposition_identity|::WireIntType = |proposition_identity|::WireIntType {
+        carrier: |identity_and_unoptimized|::CARRIER_FIXED,
+        is_signed: true,
+        bits: 64u16
+    };
+    let sc_u64: |proposition_identity|::WireScalarType = |proposition_identity|::WireScalarType {
+        kind: |proposition_identity|::SCALAR_INTEGER,
         int_type: u64_t,
         float_fmt: 0u8,
         callable_contract: 0u64
     };
-    let z_decl: |pi|::WireClauseDecl = |pi|::WireClauseDecl {
-        kind: |pi|::CLAUSE_DECL_SOURCE_NONE,
+    let z_decl: |proposition_identity|::WireClauseDecl = |proposition_identity|::WireClauseDecl {
+        kind: |proposition_identity|::CLAUSE_DECL_SOURCE_NONE,
         supplier_slot: 0u32,
         supplier_gen: 0u32,
         member_0: 1u32,
@@ -981,27 +1004,30 @@ public machine test_proposition_and_scalar_term_identity_codecs(
         selected_start: 0u32,
         selected_len: 0u32
     };
-    let z_i128: |pi|::WireInt128 = |pi|::WireInt128 { is_unsigned: true, lo: 42u64, hi: 0u64 };
-    let csteps: [|pi|::WireCanonicalStep; 2] = [
-        |pi|::WireCanonicalStep { kind: |pi|::CSTEP_FIELD, id_or_index: 7u64 },
-        |pi|::WireCanonicalStep { kind: |pi|::CSTEP_FIXED_INDEX, id_or_index: 3u64 }
+    let z_i128: |proposition_identity|::WireInt128 = |proposition_identity|::WireInt128 { is_unsigned: true, lo: 42u64, hi: 0u64 };
+    let csteps: [|proposition_identity|::WireCanonicalStep; 2] = [
+        |proposition_identity|::WireCanonicalStep { kind: |proposition_identity|::CSTEP_FIELD, id_or_index: 7u64 },
+        |proposition_identity|::WireCanonicalStep {
+            kind: |proposition_identity|::CSTEP_FIXED_INDEX,
+            id_or_index: 3u64
+        }
     ];
-    let read_steps: [|pi|::WireReadStep; 2] = [
-        |pi|::WireReadStep {
-            kind: |pi|::RSTEP_STATIC,
+    let read_steps: [|proposition_identity|::WireReadStep; 2] = [
+        |proposition_identity|::WireReadStep {
+            kind: |proposition_identity|::RSTEP_STATIC,
             static_step: csteps[0u64],
             index_term: 0u32
         },
-        |pi|::WireReadStep {
-            kind: |pi|::RSTEP_INDEX,
+        |proposition_identity|::WireReadStep {
+            kind: |proposition_identity|::RSTEP_INDEX,
             static_step: csteps[0u64],
             index_term: 0u32
         }
     ];
-    let sterms: [|pi|::WireScalarTermNode; 4] = [
+    let sterms: [|proposition_identity|::WireScalarTermNode; 4] = [
         // 0: Integer(u64, 42)
-        |pi|::WireScalarTermNode {
-            kind: |pi|::STERM_INT,
+        |proposition_identity|::WireScalarTermNode {
+            kind: |proposition_identity|::STERM_INT,
             id_or_root: 0u64,
             bool_val: false,
             is_f64: false,
@@ -1021,8 +1047,8 @@ public machine test_proposition_and_scalar_term_identity_codecs(
             clause_decl: z_decl
         },
         // 1: Value(id=9, u64)
-        |pi|::WireScalarTermNode {
-            kind: |pi|::STERM_VALUE,
+        |proposition_identity|::WireScalarTermNode {
+            kind: |proposition_identity|::STERM_VALUE,
             id_or_root: 9u64,
             bool_val: false,
             is_f64: false,
@@ -1042,8 +1068,8 @@ public machine test_proposition_and_scalar_term_identity_codecs(
             clause_decl: z_decl
         },
         // 2: ExactIntegerAdd(u64, term 1, term 0)
-        |pi|::WireScalarTermNode {
-            kind: |pi|::STERM_EXACT_ADD,
+        |proposition_identity|::WireScalarTermNode {
+            kind: |proposition_identity|::STERM_EXACT_ADD,
             id_or_root: 0u64,
             bool_val: false,
             is_f64: false,
@@ -1063,8 +1089,8 @@ public machine test_proposition_and_scalar_term_identity_codecs(
             clause_decl: z_decl
         },
         // 3: StructuralRead(root=5, read_steps[0..2])
-        |pi|::WireScalarTermNode {
-            kind: |pi|::STERM_STRUCTURAL_READ,
+        |proposition_identity|::WireScalarTermNode {
+            kind: |proposition_identity|::STERM_STRUCTURAL_READ,
             id_or_root: 5u64,
             bool_val: false,
             is_f64: false,
@@ -1084,9 +1110,9 @@ public machine test_proposition_and_scalar_term_identity_codecs(
             clause_decl: z_decl
         }
     ];
-    let mterms: [|pi|::WireMathTermNode; 3] = [
-        |pi|::WireMathTermNode {
-            kind: |pi|::MTERM_LITERAL,
+    let mterms: [|proposition_identity|::WireMathTermNode; 3] = [
+        |proposition_identity|::WireMathTermNode {
+            kind: |proposition_identity|::MTERM_LITERAL,
             is_negative: false,
             lit_lo: 100u64,
             lit_hi: 0u64,
@@ -1095,8 +1121,8 @@ public machine test_proposition_and_scalar_term_identity_codecs(
             left_or_embed: 0u32,
             right: 0u32
         },
-        |pi|::WireMathTermNode {
-            kind: |pi|::MTERM_EMBED,
+        |proposition_identity|::WireMathTermNode {
+            kind: |proposition_identity|::MTERM_EMBED,
             is_negative: false,
             lit_lo: 0u64,
             lit_hi: 0u64,
@@ -1105,8 +1131,8 @@ public machine test_proposition_and_scalar_term_identity_codecs(
             left_or_embed: 2u32,
             right: 0u32
         },
-        |pi|::WireMathTermNode {
-            kind: |pi|::MTERM_ADD,
+        |proposition_identity|::WireMathTermNode {
+            kind: |proposition_identity|::MTERM_ADD,
             is_negative: false,
             lit_lo: 0u64,
             lit_hi: 0u64,
@@ -1120,25 +1146,25 @@ public machine test_proposition_and_scalar_term_identity_codecs(
         1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 7u8, 8u8, 9u8, 10u8, 11u8, 12u8, 13u8, 14u8, 15u8, 16u8, 17u8, 18u8, 19u8, 20u8, 21u8, 22u8, 23u8, 24u8, 25u8, 26u8, 27u8,
         28u8, 29u8, 30u8, 31u8, 32u8
     ];
-    let fc: |pi|::WireFloatContract = |pi|::WireFloatContract {
+    let fc: |proposition_identity|::WireFloatContract = |proposition_identity|::WireFloatContract {
         format: 2u16,
         operation: 1u8,
         declaration: 1u8,
         catalog_version: 1u16,
         commitment: z32
     };
-    let fsem: |pi|::WireFloatSemContract = |pi|::WireFloatSemContract {
-        op_kind: |pi|::FLOAT_SEM_TO_INT_EXACT,
+    let fsem: |proposition_identity|::WireFloatSemContract = |proposition_identity|::WireFloatSemContract {
+        op_kind: |proposition_identity|::FLOAT_SEM_TO_INT_EXACT,
         fixed_row: 0u8,
         carrier_signed: true,
         carrier_width: 64u64,
         catalog_version: 1u16,
         commitment: z32
     };
-    let props: [|pi|::WirePropNode; 4] = [
+    let props: [|proposition_identity|::WirePropNode; 4] = [
         // 0: LessThan(term 2, term 3)
-        |pi|::WirePropNode {
-            kind: |pi|::PROP_LESS_THAN,
+        |proposition_identity|::WirePropNode {
+            kind: |proposition_identity|::PROP_LESS_THAN,
             id_a: 0u64,
             id_b: 0u64,
             u8_a: 0u8,
@@ -1156,8 +1182,8 @@ public machine test_proposition_and_scalar_term_identity_codecs(
             float_sem: fsem
         },
         // 1: IntegerMathLessOrEqual(mterm 2, mterm 0)
-        |pi|::WirePropNode {
-            kind: |pi|::PROP_INT_MATH_LE,
+        |proposition_identity|::WirePropNode {
+            kind: |proposition_identity|::PROP_INT_MATH_LE,
             id_a: 0u64,
             id_b: 0u64,
             u8_a: 0u8,
@@ -1175,8 +1201,8 @@ public machine test_proposition_and_scalar_term_identity_codecs(
             float_sem: fsem
         },
         // 2: Conjunction([0, 1])
-        |pi|::WirePropNode {
-            kind: |pi|::PROP_CONJUNCTION,
+        |proposition_identity|::WirePropNode {
+            kind: |proposition_identity|::PROP_CONJUNCTION,
             id_a: 0u64,
             id_b: 0u64,
             u8_a: 0u8,
@@ -1194,12 +1220,12 @@ public machine test_proposition_and_scalar_term_identity_codecs(
             float_sem: fsem
         },
         // 3: FloatIntegerConversion(term 1, term 0, fc, fsem)
-        |pi|::WirePropNode {
-            kind: |pi|::PROP_FLOAT_INT_CONV,
+        |proposition_identity|::WirePropNode {
+            kind: |proposition_identity|::PROP_FLOAT_INT_CONV,
             id_a: 0u64,
             id_b: 0u64,
             u8_a: 0u8,
-            u8_b: |pi|::FLOAT_FMT_BINARY64,
+            u8_b: |proposition_identity|::FLOAT_FMT_BINARY64,
             child_a: 1u32,
             child_b: 0u32,
             children_start: 0u32,
@@ -1218,10 +1244,10 @@ public machine test_proposition_and_scalar_term_identity_codecs(
     let wide_words: [u64; 1] = [99u64];
     let sel_bytes: [u8; 2] = [1u8, 2u8];
 
-    mutable work_stack: [|pi|::EncodeWorkItem; 32];
+    mutable work_stack: [|proposition_identity|::EncodeWorkItem; 32];
 
-    |de|::dde_init(@mutable bufs.enc, @dom[..]);
-    require_ok(|pi|::encode_proposition(
+    |digest_encoder|::dde_init(@mutable bufs.enc, @dom[..]);
+    require_ok(|proposition_identity|::encode_proposition(
         @mutable bufs.enc,
         2u64,
         @props[..],
@@ -1236,10 +1262,10 @@ public machine test_proposition_and_scalar_term_identity_codecs(
         @mutable work_stack[..],
         64u64
     ));
-    let d_conj: [u8; 32] = |de|::dde_finish(@bufs.enc);
+    let d_conj: [u8; 32] = |digest_encoder|::dde_finish(@bufs.enc);
 
-    |de|::dde_init(@mutable bufs.enc, @dom[..]);
-    require_ok(|pi|::encode_proposition(
+    |digest_encoder|::dde_init(@mutable bufs.enc, @dom[..]);
+    require_ok(|proposition_identity|::encode_proposition(
         @mutable bufs.enc,
         3u64,
         @props[..],
@@ -1254,11 +1280,11 @@ public machine test_proposition_and_scalar_term_identity_codecs(
         @mutable work_stack[..],
         64u64
     ));
-    let d_conv: [u8; 32] = |de|::dde_finish(@bufs.enc);
+    let d_conv: [u8; 32] = |digest_encoder|::dde_finish(@bufs.enc);
     require_ok(!ou_digests_equal(d_conj, d_conv));
 
     // Negative twin: step budget exhaustion fails closed without trapping.
-    require_ok(!|pi|::encode_proposition(
+    require_ok(!|proposition_identity|::encode_proposition(
         @mutable bufs.enc,
         2u64,
         @props[..],
@@ -1275,7 +1301,7 @@ public machine test_proposition_and_scalar_term_identity_codecs(
     ));
 
     // Negative twin: undersized work stack fails closed without trapping.
-    require_ok(!|pi|::encode_proposition(
+    require_ok(!|proposition_identity|::encode_proposition(
         @mutable bufs.enc,
         2u64,
         @props[..],
@@ -1292,7 +1318,7 @@ public machine test_proposition_and_scalar_term_identity_codecs(
     ));
 
     // Negative twin: out-of-range node index fails closed.
-    require_ok(!|pi|::encode_proposition(
+    require_ok(!|proposition_identity|::encode_proposition(
         @mutable bufs.enc,
         99u64,
         @props[..],
@@ -1316,36 +1342,40 @@ public machine test_atomic_and_operation_identity_codecs(
     crashes? Trap
 {
     let dom: [u8; 4] = [65u8, 84u8, 79u8, 77u8];
-    let u64_t: |pi|::WireIntType = |pi|::WireIntType { carrier: |iu|::CARRIER_FIXED, is_signed: false, bits: 64u16 };
-    let sc_u64: |pi|::WireScalarType = |pi|::WireScalarType {
-        kind: |pi|::SCALAR_INTEGER,
+    let u64_t: |proposition_identity|::WireIntType = |proposition_identity|::WireIntType {
+        carrier: |identity_and_unoptimized|::CARRIER_FIXED,
+        is_signed: false,
+        bits: 64u16
+    };
+    let sc_u64: |proposition_identity|::WireScalarType = |proposition_identity|::WireScalarType {
+        kind: |proposition_identity|::SCALAR_INTEGER,
         int_type: u64_t,
         float_fmt: 0u8,
         callable_contract: 0u64
     };
-    let ares: |oui|::WireAbstractResult = |oui|::WireAbstractResult { value_id: 7u64, scalar_type: sc_u64 };
-    let loc_bytes: [u8; 2] = [1u8, 2u8];
-    let out_bytes: [u8; 3] = [3u8, 4u8, 5u8];
+    let ares: |operation_and_unit_identity|::WireAbstractResult = |operation_and_unit_identity|::WireAbstractResult { value_id: 7u64, scalar_type: sc_u64 };
+    let location_bytes: [u8; 2] = [1u8, 2u8];
+    let output_bytes: [u8; 3] = [3u8, 4u8, 5u8];
 
     // 1. Atomic events: CAS_ONCE vs Fence + invalid ordering negative twins.
-    let evt_cas: |oui|::WireAtomicEvent = |oui|::WireAtomicEvent {
-        kind: |oui|::ATOMIC_EVT_CAS_ONCE,
+    let evt_cas: |operation_and_unit_identity|::WireAtomicEvent = |operation_and_unit_identity|::WireAtomicEvent {
+        kind: |operation_and_unit_identity|::ATOMIC_EVT_CAS_ONCE,
         loc_root: 11u64,
         loc_raw_start: 0u32,
         loc_raw_len: 2u32,
         rmw_op: 0u8,
-        ordering_a: |oui|::MEM_ORD_RECEIVE_PUBLISH,
-        ordering_b: |oui|::MEM_ORD_RECEIVE,
+        ordering_a: |operation_and_unit_identity|::MEM_ORD_RECEIVE_PUBLISH,
+        ordering_b: |operation_and_unit_identity|::MEM_ORD_RECEIVE,
         val_a: 1u64,
         val_b: 2u64,
         abstract_res: ares,
-        cas_attempt: |oui|::CAS_ATTEMPT_SINGLE,
-        cas_obs: |oui|::CAS_OBS_OBSERVING,
-        cas_outcome: |oui|::CAS_OUTCOME_TRY_EXCHANGE_ONCE,
+        cas_attempt: |operation_and_unit_identity|::CAS_ATTEMPT_SINGLE,
+        cas_obs: |operation_and_unit_identity|::CAS_OBS_OBSERVING,
+        cas_outcome: |operation_and_unit_identity|::CAS_OUTCOME_TRY_EXCHANGE_ONCE,
         fence_ord: 0u8
     };
-    let evt_fence: |oui|::WireAtomicEvent = |oui|::WireAtomicEvent {
-        kind: |oui|::ATOMIC_EVT_FENCE,
+    let evt_fence: |operation_and_unit_identity|::WireAtomicEvent = |operation_and_unit_identity|::WireAtomicEvent {
+        kind: |operation_and_unit_identity|::ATOMIC_EVT_FENCE,
         loc_root: 0u64,
         loc_raw_start: 0u32,
         loc_raw_len: 0u32,
@@ -1358,10 +1388,10 @@ public machine test_atomic_and_operation_identity_codecs(
         cas_attempt: 0u8,
         cas_obs: 0u8,
         cas_outcome: 0u8,
-        fence_ord: |oui|::ATOMIC_FENCE_PUBLISH
+        fence_ord: |operation_and_unit_identity|::ATOMIC_FENCE_PUBLISH
     };
-    let evt_bad: |oui|::WireAtomicEvent = |oui|::WireAtomicEvent {
-        kind: |oui|::ATOMIC_EVT_FENCE,
+    let evt_bad: |operation_and_unit_identity|::WireAtomicEvent = |operation_and_unit_identity|::WireAtomicEvent {
+        kind: |operation_and_unit_identity|::ATOMIC_EVT_FENCE,
         loc_root: 0u64,
         loc_raw_start: 0u32,
         loc_raw_len: 0u32,
@@ -1376,64 +1406,76 @@ public machine test_atomic_and_operation_identity_codecs(
         cas_outcome: 0u8,
         fence_ord: 99u8
     };
-    |de|::dde_init(@mutable bufs.enc, @dom[..]);
-    require_ok(|oui|::encode_atomic_event(@mutable bufs.enc, evt_cas, @loc_bytes[..], @out_bytes[..]));
-    let da1: [u8; 32] = |de|::dde_finish(@bufs.enc);
-    |de|::dde_init(@mutable bufs.enc, @dom[..]);
-    require_ok(|oui|::encode_atomic_event(@mutable bufs.enc, evt_fence, @loc_bytes[..], @out_bytes[..]));
-    require_ok(!ou_digests_equal(da1, |de|::dde_finish(@bufs.enc)));
-    require_ok(!|oui|::encode_atomic_event(@mutable bufs.enc, evt_bad, @loc_bytes[..], @out_bytes[..]));
+    |digest_encoder|::dde_init(@mutable bufs.enc, @dom[..]);
+    require_ok(|operation_and_unit_identity|::encode_atomic_event(@mutable bufs.enc, evt_cas, @location_bytes[..], @output_bytes[..]));
+    let da1: [u8; 32] = |digest_encoder|::dde_finish(@bufs.enc);
+    |digest_encoder|::dde_init(@mutable bufs.enc, @dom[..]);
+    require_ok(|operation_and_unit_identity|::encode_atomic_event(@mutable bufs.enc, evt_fence, @location_bytes[..], @output_bytes[..]));
+    require_ok(!ou_digests_equal(da1, |digest_encoder|::dde_finish(@bufs.enc)));
+    require_ok(!|operation_and_unit_identity|::encode_atomic_event(@mutable bufs.enc, evt_bad, @location_bytes[..], @output_bytes[..]));
 
     // 2. Atomic residency edge with alternatives.
-    let res_srcs: [|oui|::WireResidencySource; 2] = [
-        |oui|::WireResidencySource { kind: |oui|::RES_SRC_INITIAL, operation_id: 0u64 },
-        |oui|::WireResidencySource { kind: |oui|::RES_SRC_WRITE, operation_id: 42u64 }
+    let res_srcs: [|operation_and_unit_identity|::WireResidencySource; 2] = [
+        |operation_and_unit_identity|::WireResidencySource {
+            kind: |operation_and_unit_identity|::RES_SRC_INITIAL,
+            operation_id: 0u64
+        },
+        |operation_and_unit_identity|::WireResidencySource {
+            kind: |operation_and_unit_identity|::RES_SRC_WRITE,
+            operation_id: 42u64
+        }
     ];
-    let edge_alt: |oui|::WireResidencyEdge = |oui|::WireResidencyEdge {
-        kind: |oui|::RES_EDGE_ALTERNATIVES,
+    let edge_alt: |operation_and_unit_identity|::WireResidencyEdge = |operation_and_unit_identity|::WireResidencyEdge {
+        kind: |operation_and_unit_identity|::RES_EDGE_ALTERNATIVES,
         operation_id: 0u64,
         sources_start: 0u32,
         sources_len: 2u32
     };
-    let edge_bad: |oui|::WireResidencyEdge = |oui|::WireResidencyEdge {
-        kind: |oui|::RES_EDGE_ALTERNATIVES,
+    let edge_bad: |operation_and_unit_identity|::WireResidencyEdge = |operation_and_unit_identity|::WireResidencyEdge {
+        kind: |operation_and_unit_identity|::RES_EDGE_ALTERNATIVES,
         operation_id: 0u64,
         sources_start: 0u32,
         sources_len: 5u32
     };
-    require_ok(|oui|::encode_atomic_residency_edge(@mutable bufs.enc, edge_alt, @res_srcs[..]));
-    require_ok(!|oui|::encode_atomic_residency_edge(@mutable bufs.enc, edge_bad, @res_srcs[..]));
+    require_ok(|operation_and_unit_identity|::encode_atomic_residency_edge(@mutable bufs.enc, edge_alt, @res_srcs[..]));
+    require_ok(!|operation_and_unit_identity|::encode_atomic_residency_edge(@mutable bufs.enc, edge_bad, @res_srcs[..]));
 
     // 3. Packed SIMD, arithmetic, element-view region, and access-ref backing codecs.
     let lanes: [u8; 8] = [0u8, 1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 7u8];
-    require_ok(|oui|::encode_packed_int_unary(@mutable bufs.enc, 31u8, 0xe4u8));
-    require_ok(!|oui|::encode_packed_int_unary(@mutable bufs.enc, 99u8, 0u8));
-    require_ok(|oui|::encode_packed_int_binary(@mutable bufs.enc, 2u8, 0u8, lanes));
-    require_ok(|oui|::encode_packed_int_binary(@mutable bufs.enc, 149u8, 3u8, lanes));
-    require_ok(!|oui|::encode_packed_int_binary(@mutable bufs.enc, 200u8, 0u8, lanes));
-    require_ok(|oui|::encode_packed_float_unary(@mutable bufs.enc, 7u8, 0x1bu8));
-    require_ok(|oui|::encode_packed_float_binary(@mutable bufs.enc, 26u8));
-    require_ok(!|oui|::encode_packed_float_binary(@mutable bufs.enc, 3u8));
-    require_ok(|oui|::encode_packed_int_ternary(@mutable bufs.enc, 9u8));
-    require_ok(|oui|::encode_packed_float_ternary(@mutable bufs.enc, 7u8));
-    require_ok(!|oui|::encode_packed_float_ternary(@mutable bufs.enc, 2u8));
+    require_ok(|operation_and_unit_identity|::encode_packed_int_unary(@mutable bufs.enc, 31u8, 0xe4u8));
+    require_ok(!|operation_and_unit_identity|::encode_packed_int_unary(@mutable bufs.enc, 99u8, 0u8));
+    require_ok(|operation_and_unit_identity|::encode_packed_int_binary(@mutable bufs.enc, 2u8, 0u8, lanes));
+    require_ok(|operation_and_unit_identity|::encode_packed_int_binary(@mutable bufs.enc, 149u8, 3u8, lanes));
+    require_ok(!|operation_and_unit_identity|::encode_packed_int_binary(@mutable bufs.enc, 200u8, 0u8, lanes));
+    require_ok(|operation_and_unit_identity|::encode_packed_float_unary(@mutable bufs.enc, 7u8, 0x1bu8));
+    require_ok(|operation_and_unit_identity|::encode_packed_float_binary(@mutable bufs.enc, 26u8));
+    require_ok(!|operation_and_unit_identity|::encode_packed_float_binary(@mutable bufs.enc, 3u8));
+    require_ok(|operation_and_unit_identity|::encode_packed_int_ternary(@mutable bufs.enc, 9u8));
+    require_ok(|operation_and_unit_identity|::encode_packed_float_ternary(@mutable bufs.enc, 7u8));
+    require_ok(!|operation_and_unit_identity|::encode_packed_float_ternary(@mutable bufs.enc, 2u8));
 
-    let arith: |oui|::WireIntArithmetic = |oui|::WireIntArithmetic {
-        operator: |oui|::ARITH_OP_ADD,
-        policy: |oui|::OVERFLOW_EXACT,
+    let arith: |operation_and_unit_identity|::WireIntArithmetic = |operation_and_unit_identity|::WireIntArithmetic {
+        operator: |operation_and_unit_identity|::ARITH_OP_ADD,
+        policy: |operation_and_unit_identity|::OVERFLOW_EXACT,
         has_obligation: true,
         obligation_id: 5u64
     };
-    require_ok(|oui|::encode_int_arithmetic(@mutable bufs.enc, arith));
-    require_ok(|oui|::encode_element_view_region(@mutable bufs.enc, |oui|::EV_REGION_REPR_BYTES, 1u64, 2u64, 3u64));
-    require_ok(!|oui|::encode_element_view_region(@mutable bufs.enc, 9u8, 0u64, 0u64, 0u64));
+    require_ok(|operation_and_unit_identity|::encode_int_arithmetic(@mutable bufs.enc, arith));
+    require_ok(|operation_and_unit_identity|::encode_element_view_region(
+        @mutable bufs.enc,
+        |operation_and_unit_identity|::EV_REGION_REPR_BYTES,
+        1u64,
+        2u64,
+        3u64
+    ));
+    require_ok(!|operation_and_unit_identity|::encode_element_view_region(@mutable bufs.enc, 9u8, 0u64, 0u64, 0u64));
 
     let z32: [u8; 32] = [
         1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 7u8, 8u8, 9u8, 10u8, 11u8, 12u8, 13u8, 14u8, 15u8, 16u8, 17u8, 18u8, 19u8, 20u8, 21u8, 22u8, 23u8, 24u8, 25u8, 26u8, 27u8,
         28u8, 29u8, 30u8, 31u8, 32u8
     ];
-    let ram_fields: [|oui|::WireRamFieldCodec; 2] = [
-        |oui|::WireRamFieldCodec {
+    let ram_fields: [|operation_and_unit_identity|::WireRamFieldCodec; 2] = [
+        |operation_and_unit_identity|::WireRamFieldCodec {
             access_slot: 0u32,
             source_field: 1u64,
             byte_offset: 0u64,
@@ -1443,7 +1485,7 @@ public machine test_atomic_and_operation_identity_codecs(
             stored_scalar: sc_u64,
             structural_type: 0u64
         },
-        |oui|::WireRamFieldCodec {
+        |operation_and_unit_identity|::WireRamFieldCodec {
             access_slot: 1u32,
             source_field: 2u64,
             byte_offset: 8u64,
@@ -1454,8 +1496,8 @@ public machine test_atomic_and_operation_identity_codecs(
             structural_type: 99u64
         }
     ];
-    let backing_ram: |oui|::WireAccessRefBacking = |oui|::WireAccessRefBacking {
-        kind: |oui|::ACCESS_BACKING_ORDINARY_RAM,
+    let backing_ram: |operation_and_unit_identity|::WireAccessRefBacking = |operation_and_unit_identity|::WireAccessRefBacking {
+        kind: |operation_and_unit_identity|::ACCESS_BACKING_ORDINARY_RAM,
         owner: 0u64,
         schema: 10u64,
         carrier: 20u64,
@@ -1470,8 +1512,8 @@ public machine test_atomic_and_operation_identity_codecs(
         role_resident: 0u64,
         slot_commitment: z32
     };
-    let backing_res: |oui|::WireAccessRefBacking = |oui|::WireAccessRefBacking {
-        kind: |oui|::ACCESS_BACKING_RESIDENT,
+    let backing_res: |operation_and_unit_identity|::WireAccessRefBacking = |operation_and_unit_identity|::WireAccessRefBacking {
+        kind: |operation_and_unit_identity|::ACCESS_BACKING_RESIDENT,
         owner: 1u64,
         schema: 10u64,
         carrier: 20u64,
@@ -1486,12 +1528,12 @@ public machine test_atomic_and_operation_identity_codecs(
         role_resident: 5u64,
         slot_commitment: z32
     };
-    |de|::dde_init(@mutable bufs.enc, @dom[..]);
-    require_ok(|oui|::encode_access_ref_backing(@mutable bufs.enc, backing_ram, @ram_fields[..]));
-    let db1: [u8; 32] = |de|::dde_finish(@bufs.enc);
-    |de|::dde_init(@mutable bufs.enc, @dom[..]);
-    require_ok(|oui|::encode_access_ref_backing(@mutable bufs.enc, backing_res, @ram_fields[..]));
-    require_ok(!ou_digests_equal(db1, |de|::dde_finish(@bufs.enc)));
+    |digest_encoder|::dde_init(@mutable bufs.enc, @dom[..]);
+    require_ok(|operation_and_unit_identity|::encode_access_ref_backing(@mutable bufs.enc, backing_ram, @ram_fields[..]));
+    let db1: [u8; 32] = |digest_encoder|::dde_finish(@bufs.enc);
+    |digest_encoder|::dde_init(@mutable bufs.enc, @dom[..]);
+    require_ok(|operation_and_unit_identity|::encode_access_ref_backing(@mutable bufs.enc, backing_res, @ram_fields[..]));
+    require_ok(!ou_digests_equal(db1, |digest_encoder|::dde_finish(@bufs.enc)));
 }
 
 public machine test_unit_facts_and_access_view_plans_codecs(
@@ -1506,13 +1548,13 @@ public machine test_unit_facts_and_access_view_plans_codecs(
     ];
     let prop_pool: [u8; 4] = [1u8, 2u8, 3u8, 4u8];
     let recv_pool: [u8; 2] = [9u8, 8u8];
-    let fact_with: |oui|::WireAcceptedFact = |oui|::WireAcceptedFact {
+    let fact_with: |operation_and_unit_identity|::WireAcceptedFact = |operation_and_unit_identity|::WireAcceptedFact {
         identity: z32,
         vocabulary_marker: 5u16,
         program_fingerprint: z32,
         proof_bundle_fingerprint: z32,
         machine_id: 1u64,
-        owner_kind: |iu|::FACT_OWNER_OPERATION,
+        owner_kind: |identity_and_unoptimized|::FACT_OWNER_OPERATION,
         owner_id: 10u64,
         obligation_id: 20u64,
         prop_start: 0u32,
@@ -1521,13 +1563,13 @@ public machine test_unit_facts_and_access_view_plans_codecs(
         recv_start: 0u32,
         recv_len: 2u32
     };
-    let fact_without: |oui|::WireAcceptedFact = |oui|::WireAcceptedFact {
+    let fact_without: |operation_and_unit_identity|::WireAcceptedFact = |operation_and_unit_identity|::WireAcceptedFact {
         identity: z32,
         vocabulary_marker: 5u16,
         program_fingerprint: z32,
         proof_bundle_fingerprint: z32,
         machine_id: 1u64,
-        owner_kind: |iu|::FACT_OWNER_OPERATION,
+        owner_kind: |identity_and_unoptimized|::FACT_OWNER_OPERATION,
         owner_id: 10u64,
         obligation_id: 20u64,
         prop_start: 0u32,
@@ -1536,7 +1578,7 @@ public machine test_unit_facts_and_access_view_plans_codecs(
         recv_start: 0u32,
         recv_len: 0u32
     };
-    let fact_bad: |oui|::WireAcceptedFact = |oui|::WireAcceptedFact {
+    let fact_bad: |operation_and_unit_identity|::WireAcceptedFact = |operation_and_unit_identity|::WireAcceptedFact {
         identity: z32,
         vocabulary_marker: 5u16,
         program_fingerprint: z32,
@@ -1551,35 +1593,41 @@ public machine test_unit_facts_and_access_view_plans_codecs(
         recv_start: 0u32,
         recv_len: 0u32
     };
-    |oui|::init_abstract_functions_digest(@mutable bufs.enc);
-    require_ok(|oui|::encode_accepted_obligation_fact(@mutable bufs.enc, fact_with, @prop_pool[..], @recv_pool[..]));
-    let df1: [u8; 32] = |de|::dde_finish(@bufs.enc);
-    |oui|::init_abstract_functions_digest(@mutable bufs.enc);
-    require_ok(|oui|::encode_accepted_obligation_fact(@mutable bufs.enc, fact_without, @prop_pool[..], @recv_pool[..]));
-    require_ok(!ou_digests_equal(df1, |de|::dde_finish(@bufs.enc)));
-    require_ok(!|oui|::encode_accepted_obligation_fact(@mutable bufs.enc, fact_bad, @prop_pool[..], @recv_pool[..]));
+    |operation_and_unit_identity|::init_abstract_functions_digest(@mutable bufs.enc);
+    require_ok(|operation_and_unit_identity|::encode_accepted_obligation_fact(@mutable bufs.enc, fact_with, @prop_pool[..], @recv_pool[..]));
+    let df1: [u8; 32] = |digest_encoder|::dde_finish(@bufs.enc);
+    |operation_and_unit_identity|::init_abstract_functions_digest(@mutable bufs.enc);
+    require_ok(|operation_and_unit_identity|::encode_accepted_obligation_fact(@mutable bufs.enc, fact_without, @prop_pool[..], @recv_pool[..]));
+    require_ok(!ou_digests_equal(df1, |digest_encoder|::dde_finish(@bufs.enc)));
+    require_ok(!|operation_and_unit_identity|::encode_accepted_obligation_fact(@mutable bufs.enc, fact_bad, @prop_pool[..], @recv_pool[..]));
 
     // Structural inputs + access view plans.
-    let bounds: [|oui|::WireOwnedSeqBound; 1] = [|oui|::WireOwnedSeqBound { type_id: 1u64, bound: 64u64 }];
+    let bounds: [|operation_and_unit_identity|::WireOwnedSeqBound; 1] = [|operation_and_unit_identity|::WireOwnedSeqBound { type_id: 1u64, bound: 64u64 }];
     let witnesses: [u64; 2] = [3u64, 4u64];
-    let owners: [|oui|::WireExecOwner; 1] = [|oui|::WireExecOwner { type_id: 2u64, bytes: 16u32, alignment: 8u16 }];
-    let refs: [|oui|::WireReferentRow; 1] = [|oui|::WireReferentRow { id: 5u64, identity: 6u32, foreign_descriptor: true, abstract_opaque: false }];
-    let ops: [|oui|::WireAccessorOpRow; 2] = [
-        |oui|::WireAccessorOpRow { boundary_id: 100u64, kind: |oui|::ACCESSOR_READ },
-        |oui|::WireAccessorOpRow { boundary_id: 101u64, kind: |oui|::ACCESSOR_SWAP }
+    let owners: [|operation_and_unit_identity|::WireExecOwner; 1] = [|operation_and_unit_identity|::WireExecOwner { type_id: 2u64, bytes: 16u32, alignment: 8u16 }];
+    let refs: [|operation_and_unit_identity|::WireReferentRow; 1] = [|operation_and_unit_identity|::WireReferentRow { id: 5u64, identity: 6u32, foreign_descriptor: true, abstract_opaque: false }];
+    let operations: [|operation_and_unit_identity|::WireAccessorOpRow; 2] = [
+        |operation_and_unit_identity|::WireAccessorOpRow {
+            boundary_id: 100u64,
+            kind: |operation_and_unit_identity|::ACCESSOR_READ
+        },
+        |operation_and_unit_identity|::WireAccessorOpRow {
+            boundary_id: 101u64,
+            kind: |operation_and_unit_identity|::ACCESSOR_SWAP
+        }
     ];
-    let bad_ops: [|oui|::WireAccessorOpRow; 1] = [|oui|::WireAccessorOpRow { boundary_id: 100u64, kind: 99u8 }];
-    let fields: [|oui|::WireAccessViewFieldRow; 1] = [|oui|::WireAccessViewFieldRow { access_slot: 0u32, view_field: 1u32, schema_field: 2u32, accessor_id: 7u64, ops_start: 0u32, ops_len: 2u32 }];
-    let plans: [|oui|::WireAccessViewPlanRow; 1] = [|oui|::WireAccessViewPlanRow { carrier: 10u64, schema: 20u64, view_identity: 1u32, policy_identity: 2u32, policy_plan_machine_identity: 3u32, schema_identity: 4u32, commitment: z32, fields_start: 0u32, fields_len: 1u32 }];
-    |oui|::init_abstract_functions_digest(@mutable bufs.enc);
-    |oui|::encode_unit_structural_inputs(@mutable bufs.enc, @bounds[..], @witnesses[..], @owners[..], @refs[..], @prop_pool[..]);
-    require_ok(|oui|::encode_access_view_plans(@mutable bufs.enc, @plans[..], @fields[..], @ops[..]));
-    let dv1: [u8; 32] = |de|::dde_finish(@bufs.enc);
+    let bad_operations: [|operation_and_unit_identity|::WireAccessorOpRow; 1] = [|operation_and_unit_identity|::WireAccessorOpRow { boundary_id: 100u64, kind: 99u8 }];
+    let fields: [|operation_and_unit_identity|::WireAccessViewFieldRow; 1] = [|operation_and_unit_identity|::WireAccessViewFieldRow { access_slot: 0u32, view_field: 1u32, schema_field: 2u32, accessor_id: 7u64, ops_start: 0u32, ops_len: 2u32 }];
+    let plans: [|operation_and_unit_identity|::WireAccessViewPlanRow; 1] = [|operation_and_unit_identity|::WireAccessViewPlanRow { carrier: 10u64, schema: 20u64, view_identity: 1u32, policy_identity: 2u32, policy_plan_machine_identity: 3u32, schema_identity: 4u32, commitment: z32, fields_start: 0u32, fields_len: 1u32 }];
+    |operation_and_unit_identity|::init_abstract_functions_digest(@mutable bufs.enc);
+    |operation_and_unit_identity|::encode_unit_structural_inputs(@mutable bufs.enc, @bounds[..], @witnesses[..], @owners[..], @refs[..], @prop_pool[..]);
+    require_ok(|operation_and_unit_identity|::encode_access_view_plans(@mutable bufs.enc, @plans[..], @fields[..], @operations[..]));
+    let dv1: [u8; 32] = |digest_encoder|::dde_finish(@bufs.enc);
     require_ok(dv1[0u64] != 0u8 || dv1[1u64] != 0u8);
 
     // Negative twin: invalid accessor op kind fails closed.
-    let bad_fields: [|oui|::WireAccessViewFieldRow; 1] = [|oui|::WireAccessViewFieldRow { access_slot: 0u32, view_field: 1u32, schema_field: 2u32, accessor_id: 7u64, ops_start: 0u32, ops_len: 1u32 }];
-    require_ok(!|oui|::encode_access_view_plans(@mutable bufs.enc, @plans[..], @bad_fields[..], @bad_ops[..]));
+    let bad_fields: [|operation_and_unit_identity|::WireAccessViewFieldRow; 1] = [|operation_and_unit_identity|::WireAccessViewFieldRow { access_slot: 0u32, view_field: 1u32, schema_field: 2u32, accessor_id: 7u64, ops_start: 0u32, ops_len: 1u32 }];
+    require_ok(!|operation_and_unit_identity|::encode_access_view_plans(@mutable bufs.enc, @plans[..], @bad_fields[..], @bad_operations[..]));
 }
 
 public machine test_wired_all_optimization_unit_entrypoints(
@@ -1591,25 +1639,25 @@ public machine test_wired_all_optimization_unit_entrypoints(
     // 1. dominance + graph_queries
     let empty_dom_blocks: [u64; 0] = [];
     let empty_dom_rows: [u64; 0] = [];
-    require_ok(!|ou_ep|::ou_dom_contains_slices(@empty_dom_blocks[..], 0u64, @empty_dom_rows[..], 0u64, 0u64));
-    let empty_fns: [|gq|::FunctionIndexRow; 0] = [];
-    require_ok(!|ou_ep|::ou_function_index(@empty_fns[..], 1u64).found);
+    require_ok(!|optimization_unit|::ou_dom_contains_slices(@empty_dom_blocks[..], 0u64, @empty_dom_rows[..], 0u64, 0u64));
+    let empty_functions: [|graph_queries|::FunctionIndexRow; 0] = [];
+    require_ok(!|optimization_unit|::ou_function_index(@empty_functions[..], 1u64).found);
 
     // 2. identity_and_unoptimized + operation_and_unit_identity + proposition_identity
-    require_ok(|ou_ep|::ou_encode_integer_carrier_tag(0u8, false) != 255u8);
+    require_ok(|optimization_unit|::ou_encode_integer_carrier_tag(0u8, false) != 255u8);
     let dom_tag: [u8; 4] = "test";
-    |de|::dde_init(@mutable bufs.enc, @dom_tag[..]);
-    require_ok(!|ou_ep|::ou_encode_memory_ordering(@mutable bufs.enc, 255u8));
-    let bad_it: |pi|::WireIntType = |pi|::WireIntType { carrier: 255u8, is_signed: false, bits: 64u16 };
-    require_ok(!|ou_ep|::ou_encode_integer_type(@mutable bufs.enc, bad_it));
+    |digest_encoder|::dde_init(@mutable bufs.enc, @dom_tag[..]);
+    require_ok(!|optimization_unit|::ou_encode_memory_ordering(@mutable bufs.enc, 255u8));
+    let bad_it: |proposition_identity|::WireIntType = |proposition_identity|::WireIntType { carrier: 255u8, is_signed: false, bits: 64u16 };
+    require_ok(!|optimization_unit|::ou_encode_integer_type(@mutable bufs.enc, bad_it));
 
     // 3. proof_and_graph + seed_construction
-    let z32: [u8; 32] = |de|::dde_finish(@bufs.enc);
-    require_ok(|ou_ep|::ou_bytes32_eq(z32, z32));
+    let z32: [u8; 32] = |digest_encoder|::dde_finish(@bufs.enc);
+    require_ok(|optimization_unit|::ou_bytes32_eq(z32, z32));
     let sorted_ids: [u64; 2] = [1u64, 5u64];
     let bad_ids: [u64; 2] = [5u64, 1u64];
-    require_ok(|ou_ep|::ou_validate_unit_machine_order(@sorted_ids[..]).status == |sc|::SEED_OK);
-    require_ok(|ou_ep|::ou_validate_unit_machine_order(@bad_ids[..]).status == |sc|::SEED_ERR_UNORDERED_MACHINE);
+    require_ok(|optimization_unit|::ou_validate_unit_machine_order(@sorted_ids[..]).status == |seed_construction|::SEED_OK);
+    require_ok(|optimization_unit|::ou_validate_unit_machine_order(@bad_ids[..]).status == |seed_construction|::SEED_ERR_UNORDERED_MACHINE);
 }
 
 public machine test_unbounded_u32_csr_dominance_single_and_three_word_192(
@@ -1621,11 +1669,11 @@ public machine test_unbounded_u32_csr_dominance_single_and_three_word_192(
     require_ok(bufs.rows.length == 130u64);
     // 1. Single-word fast path (4-block diamond: 0 -> {1, 2} -> 3, with empty next_row slice!).
     let d_blocks: [u64; 4] = [10u64, 20u64, 30u64, 40u64];
-    let d_inc_off: [u32; 5] = [0u32, 0u32, 1u32, 2u32, 4u32];
-    let d_inc_src: [u32; 4] = [0u32, 0u32, 1u32, 2u32];
-    mutable d_out_off: [u32; 5];
-    mutable d_out_cur: [u32; 4];
-    mutable d_out_tgt: [u32; 4];
+    let d_inc_offset: [u32; 5] = [0u32, 0u32, 1u32, 2u32, 4u32];
+    let d_inc_source: [u32; 4] = [0u32, 0u32, 1u32, 2u32];
+    mutable d_output_offset: [u32; 5];
+    mutable d_output_current: [u32; 4];
+    mutable d_output_target: [u32; 4];
     mutable d_order: [u32; 4];
     mutable d_seen: [bool8; 4];
     mutable d_sn: [u32; 4];
@@ -1633,15 +1681,15 @@ public machine test_unbounded_u32_csr_dominance_single_and_three_word_192(
     mutable d_dirty: [bool8; 4];
     mutable d_empty_next: [u64; 0];
     mutable d_rows: [u64; 4];
-    require_ok(|ou_ep|::ou_dom_solve_slices(
+    require_ok(|optimization_unit|::ou_dom_solve_slices(
         @d_blocks[..],
         true,
         10u64,
-        @d_inc_off[..],
-        @d_inc_src[..],
-        @mutable d_out_off[..],
-        @mutable d_out_cur[..],
-        @mutable d_out_tgt[..],
+        @d_inc_offset[..],
+        @d_inc_source[..],
+        @mutable d_output_offset[..],
+        @mutable d_output_current[..],
+        @mutable d_output_target[..],
         @mutable d_order[..],
         @mutable d_seen[..],
         @mutable d_sn[..],
@@ -1650,10 +1698,10 @@ public machine test_unbounded_u32_csr_dominance_single_and_three_word_192(
         @mutable d_empty_next[..],
         @mutable d_rows[..]
     ));
-    require_ok(|ou_ep|::ou_dom_contains_slices(@d_blocks[..], 1u64, @d_rows[..], 40u64, 10u64));
-    require_ok(|ou_ep|::ou_dom_contains_slices(@d_blocks[..], 1u64, @d_rows[..], 40u64, 40u64));
-    require_ok(!|ou_ep|::ou_dom_contains_slices(@d_blocks[..], 1u64, @d_rows[..], 40u64, 20u64));
-    require_ok(!|ou_ep|::ou_dom_contains_slices(@d_blocks[..], 1u64, @d_rows[..], 40u64, 30u64));
+    require_ok(|optimization_unit|::ou_dom_contains_slices(@d_blocks[..], 1u64, @d_rows[..], 40u64, 10u64));
+    require_ok(|optimization_unit|::ou_dom_contains_slices(@d_blocks[..], 1u64, @d_rows[..], 40u64, 40u64));
+    require_ok(!|optimization_unit|::ou_dom_contains_slices(@d_blocks[..], 1u64, @d_rows[..], 40u64, 20u64));
+    require_ok(!|optimization_unit|::ou_dom_contains_slices(@d_blocks[..], 1u64, @d_rows[..], 40u64, 30u64));
 
     // 2. Three-word 192-block diamond + loop (> legacy MAX_DOM_BLOCKS = 128, MAX_DOM_WORDS = 2):
     //    entry=0 -> {1, 2} -> merge=3 -> chain 4..191 -> backedge 191 -> 3 (193 edges total).
@@ -1663,9 +1711,9 @@ public machine test_unbounded_u32_csr_dominance_single_and_three_word_192(
     init_192_diamond_loop(@mutable blocks[..], @mutable inc_off[..], @mutable inc_src[..], 0u64);
     inc_off[192u64] = 193u32;
 
-    mutable out_off: [u32; 193];
-    mutable out_cur: [u32; 192];
-    mutable out_tgt: [u32; 193];
+    mutable output_offset: [u32; 193];
+    mutable output_current: [u32; 192];
+    mutable output_target: [u32; 193];
     mutable order: [u32; 192];
     mutable seen: [bool8; 192];
     mutable sn: [u32; 192];
@@ -1674,15 +1722,15 @@ public machine test_unbounded_u32_csr_dominance_single_and_three_word_192(
     mutable next_row: [u64; 3];
     mutable rows: [u64; 576]; // 192 * 3 words
 
-    require_ok(|ou_ep|::ou_dom_solve_slices(
+    require_ok(|optimization_unit|::ou_dom_solve_slices(
         @blocks[..],
         true,
         101u64,
         @inc_off[..],
         @inc_src[..],
-        @mutable out_off[..],
-        @mutable out_cur[..],
-        @mutable out_tgt[..],
+        @mutable output_offset[..],
+        @mutable output_current[..],
+        @mutable output_target[..],
         @mutable order[..],
         @mutable seen[..],
         @mutable sn[..],
@@ -1692,25 +1740,25 @@ public machine test_unbounded_u32_csr_dominance_single_and_three_word_192(
         @mutable rows[..]
     ));
     // block(i) = 101 + i*3: block(0)=101, block(1)=104, block(2)=107, block(3)=110, block(100)=401, block(191)=674.
-    require_ok(|ou_ep|::ou_dom_contains_slices(@blocks[..], 3u64, @rows[..], 110u64, 101u64));
-    require_ok(|ou_ep|::ou_dom_contains_slices(@blocks[..], 3u64, @rows[..], 110u64, 110u64));
-    require_ok(!|ou_ep|::ou_dom_contains_slices(@blocks[..], 3u64, @rows[..], 110u64, 104u64));
-    require_ok(!|ou_ep|::ou_dom_contains_slices(@blocks[..], 3u64, @rows[..], 110u64, 107u64));
-    require_ok(|ou_ep|::ou_dom_contains_slices(@blocks[..], 3u64, @rows[..], 674u64, 101u64));
-    require_ok(|ou_ep|::ou_dom_contains_slices(@blocks[..], 3u64, @rows[..], 674u64, 110u64));
-    require_ok(|ou_ep|::ou_dom_contains_slices(@blocks[..], 3u64, @rows[..], 674u64, 401u64));
-    require_ok(|ou_ep|::ou_dom_contains_slices(@blocks[..], 3u64, @rows[..], 674u64, 674u64));
-    require_ok(!|ou_ep|::ou_dom_contains_slices(@blocks[..], 3u64, @rows[..], 674u64, 104u64));
-    require_ok(!|ou_ep|::ou_dom_contains_slices(@blocks[..], 3u64, @rows[..], 674u64, 107u64));
+    require_ok(|optimization_unit|::ou_dom_contains_slices(@blocks[..], 3u64, @rows[..], 110u64, 101u64));
+    require_ok(|optimization_unit|::ou_dom_contains_slices(@blocks[..], 3u64, @rows[..], 110u64, 110u64));
+    require_ok(!|optimization_unit|::ou_dom_contains_slices(@blocks[..], 3u64, @rows[..], 110u64, 104u64));
+    require_ok(!|optimization_unit|::ou_dom_contains_slices(@blocks[..], 3u64, @rows[..], 110u64, 107u64));
+    require_ok(|optimization_unit|::ou_dom_contains_slices(@blocks[..], 3u64, @rows[..], 674u64, 101u64));
+    require_ok(|optimization_unit|::ou_dom_contains_slices(@blocks[..], 3u64, @rows[..], 674u64, 110u64));
+    require_ok(|optimization_unit|::ou_dom_contains_slices(@blocks[..], 3u64, @rows[..], 674u64, 401u64));
+    require_ok(|optimization_unit|::ou_dom_contains_slices(@blocks[..], 3u64, @rows[..], 674u64, 674u64));
+    require_ok(!|optimization_unit|::ou_dom_contains_slices(@blocks[..], 3u64, @rows[..], 674u64, 104u64));
+    require_ok(!|optimization_unit|::ou_dom_contains_slices(@blocks[..], 3u64, @rows[..], 674u64, 107u64));
 
     machine init_192_diamond_loop(
         blocks: @mutable [u64],
-        inc_off: @mutable [u32],
-        inc_src: @mutable [u32],
+        inc_offset: @mutable [u32],
+        inc_source: @mutable [u32],
         index: u64
     )
         requires
-        blocks.length == 192u64 && inc_off.length == 193u64 && inc_src.length == 193u64 && index <= 192u64
+        blocks.length == 192u64 && inc_offset.length == 193u64 && inc_source.length == 193u64 && index <= 192u64
         terminates by 192u64 - index
     {
         match index < 192u64 {
@@ -1718,38 +1766,38 @@ public machine test_unbounded_u32_csr_dominance_single_and_three_word_192(
                 blocks[index] = 101u64 + index * 3u64;
                 match index == 0u64 {
                     true -> {
-                        inc_off[0u64] = 0u32;
+                        inc_offset[0u64] = 0u32;
                     },
                     _ ->
                         match index == 1u64 {
                             true -> {
-                                inc_off[1u64] = 0u32;
-                                inc_src[0u64] = 0u32;
+                                inc_offset[1u64] = 0u32;
+                                inc_source[0u64] = 0u32;
                             },
                             _ ->
                                 match index == 2u64 {
                                     true -> {
-                                        inc_off[2u64] = 1u32;
-                                        inc_src[1u64] = 0u32;
+                                        inc_offset[2u64] = 1u32;
+                                        inc_source[1u64] = 0u32;
                                     },
                                     _ ->
                                         match index == 3u64 {
                                             true -> {
-                                                inc_off[3u64] = 2u32;
-                                                inc_src[2u64] = 1u32;
-                                                inc_src[3u64] = 2u32;
-                                                inc_src[4u64] = 191u32;
+                                                inc_offset[3u64] = 2u32;
+                                                inc_source[2u64] = 1u32;
+                                                inc_source[3u64] = 2u32;
+                                                inc_source[4u64] = 191u32;
                                             },
                                             _ -> {
-                                                let edge_pos: u64 = index + 1u64;
-                                                inc_off[index] = edge_pos as u32;
-                                                inc_src[edge_pos] = (index - 1u64) as u32;
+                                                let edge_position: u64 = index + 1u64;
+                                                inc_offset[index] = edge_position as u32;
+                                                inc_source[edge_position] = (index - 1u64) as u32;
                                             }
                                         }
                                 }
                         }
                 };
-                init_192_diamond_loop(blocks, inc_off, inc_src, index + 1u64)
+                init_192_diamond_loop(blocks, inc_offset, inc_source, index + 1u64)
             },
             _ -> {}
         };
@@ -1763,17 +1811,17 @@ public machine test_seed_reconstruction_unbounded_over_64(
     crashes? Trap
 {
     // 80 blocks (1 op each), 80 entry claims (reversed order), 80 operations (> legacy MAX_SEED_ENTRIES = 64).
-    mutable blocks: [|sc|::SeedBlockInput; 80];
-    mutable claims: [|sc|::SeedEntryClaim; 80];
-    mutable ops: [|sc|::SeedOperationPlace; 80];
+    mutable blocks: [|seed_construction|::SeedBlockInput; 80];
+    mutable claims: [|seed_construction|::SeedEntryClaim; 80];
+    mutable ops: [|seed_construction|::SeedOperationPlace; 80];
     init_80(@mutable blocks[..], @mutable claims[..], @mutable ops[..], 0u64);
 
     let empty_u64: [u64; 0] = [];
-    mutable places_out: [u64; 200];
-    mutable claims_out: [u64; 80];
-    mutable links_out: [|sc|::SeedNodeEffectLink; 80];
+    mutable places_output: [u64; 200];
+    mutable claims_output: [u64; 80];
+    mutable links_output: [|seed_construction|::SeedNodeEffectLink; 80];
 
-    let ok_sum: |sc|::SeedFunctionSummary = |ou_ep|::ou_reconstruct_function_seed_with_scratch(
+    let ok_sum: |seed_construction|::SeedFunctionSummary = |optimization_unit|::ou_reconstruct_function_seed_with_scratch(
         777u64,
         4u64,
         @blocks[..],
@@ -1783,17 +1831,17 @@ public machine test_seed_reconstruction_unbounded_over_64(
         9999u64,
         @claims[..],
         @ops[..],
-        @mutable places_out[..],
-        @mutable claims_out[..],
-        @mutable links_out[..]
+        @mutable places_output[..],
+        @mutable claims_output[..],
+        @mutable links_output[..]
     );
-    require_ok(ok_sum.status == |sc|::SEED_OK && ok_sum.effect_token_end == 80u64 && ok_sum.node_count == 80u64 && ok_sum.fact_count == 80u64
-        && ok_sum.entry_claim_count == 80u64 && ok_sum.declared_place_count == 81u64 && claims_out[0u64] == 5000u64 && claims_out[79u64] == 5079u64
-        && places_out[0u64] == 1000u64 && places_out[79u64] == 1079u64 && places_out[80u64] == 9999u64 && links_out[79u64].effect_input == 79u64
-        && links_out[79u64].effect_output == 80u64);
+    require_ok(ok_sum.status == |seed_construction|::SEED_OK && ok_sum.effect_token_end == 80u64 && ok_sum.node_count == 80u64 && ok_sum.fact_count == 80u64
+        && ok_sum.entry_claim_count == 80u64 && ok_sum.declared_place_count == 81u64 && claims_output[0u64] == 5000u64 && claims_output[79u64] == 5079u64
+        && places_output[0u64] == 1000u64 && places_output[79u64] == 1079u64 && places_output[80u64] == 9999u64 && links_output[79u64].effect_input == 79u64
+        && links_output[79u64].effect_output == 80u64);
 
     // Negative twin 1: undersized entry_claims_out fails closed with SEED_ERR_CAPACITY_EXCEEDED.
-    let small_claims: |sc|::SeedFunctionSummary = |ou_ep|::ou_reconstruct_function_seed_with_scratch(
+    let small_claims: |seed_construction|::SeedFunctionSummary = |optimization_unit|::ou_reconstruct_function_seed_with_scratch(
         777u64,
         4u64,
         @blocks[..],
@@ -1803,14 +1851,14 @@ public machine test_seed_reconstruction_unbounded_over_64(
         9999u64,
         @claims[..],
         @ops[..],
-        @mutable places_out[..],
-        @mutable claims_out[0u64..64u64],
-        @mutable links_out[..]
+        @mutable places_output[..],
+        @mutable claims_output[0u64..64u64],
+        @mutable links_output[..]
     );
-    require_ok(small_claims.status == |sc|::SEED_ERR_CAPACITY_EXCEEDED);
+    require_ok(small_claims.status == |seed_construction|::SEED_ERR_CAPACITY_EXCEEDED);
 
     // Negative twin 2: undersized effect_links_out fails closed with SEED_ERR_CAPACITY_EXCEEDED.
-    let small_links: |sc|::SeedFunctionSummary = |ou_ep|::ou_reconstruct_function_seed_with_scratch(
+    let small_links: |seed_construction|::SeedFunctionSummary = |optimization_unit|::ou_reconstruct_function_seed_with_scratch(
         777u64,
         4u64,
         @blocks[..],
@@ -1820,34 +1868,34 @@ public machine test_seed_reconstruction_unbounded_over_64(
         9999u64,
         @claims[..],
         @ops[..],
-        @mutable places_out[..],
-        @mutable claims_out[..],
-        @mutable links_out[0u64..64u64]
+        @mutable places_output[..],
+        @mutable claims_output[..],
+        @mutable links_output[0u64..64u64]
     );
-    require_ok(small_links.status == |sc|::SEED_ERR_CAPACITY_EXCEEDED);
+    require_ok(small_links.status == |seed_construction|::SEED_ERR_CAPACITY_EXCEEDED);
 
     machine init_80(
-        blocks: @mutable [|sc|::SeedBlockInput],
-        claims: @mutable [|sc|::SeedEntryClaim],
-        ops: @mutable [|sc|::SeedOperationPlace],
+        blocks: @mutable [|seed_construction|::SeedBlockInput],
+        claims: @mutable [|seed_construction|::SeedEntryClaim],
+        operations: @mutable [|seed_construction|::SeedOperationPlace],
         index: u64
     )
         requires
-        blocks.length == 80u64 && claims.length == 80u64 && ops.length == 80u64 && index <= 80u64
+        blocks.length == 80u64 && claims.length == 80u64 && operations.length == 80u64 && index <= 80u64
         terminates by 80u64 - index
     {
         match index < 80u64 {
             false -> {},
             true -> {
                 let rev: u64 = 79u64 - index;
-                blocks[index] = |sc|::SeedBlockInput {
+                blocks[index] = |seed_construction|::SeedBlockInput {
                     block_id: 10u64 + index,
                     parameter_count: 1u64,
                     operation_count: 1u64
                 };
-                claims[index] = |sc|::SeedEntryClaim { input_place: 1000u64 + rev, claim_id: 5000u64 + rev };
-                ops[index] = |sc|::SeedOperationPlace { place_id: 1000u64 + index, has_obligation: true };
-                init_80(blocks, claims, ops, index + 1u64)
+                claims[index] = |seed_construction|::SeedEntryClaim { input_place: 1000u64 + rev, claim_id: 5000u64 + rev };
+                operations[index] = |seed_construction|::SeedOperationPlace { place_id: 1000u64 + index, has_obligation: true };
+                init_80(blocks, claims, operations, index + 1u64)
             }
         };
     }

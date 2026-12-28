@@ -8,8 +8,8 @@
 //   (`private_root/observations.rs`): single-pass canonical byte path validation, 64 MiB capacity,
 //   parent-directory conflict detection, and read-only input vs writable output classification.
 
-use {bounded_process_capture_and_syscalls}/capture_and_syscalls.omg as cas;
-use {omega}/language/core/collections/byte_observation.omg as byte_obs;
+use {bounded_process_capture_and_syscalls}/capture_and_syscalls.omg;
+use {omega}/language/core/collections/byte_observation.omg;
 
 public const PRIVATE_ROOT_MAX_BYTES: u64 = 67108864u64;
 public const PRIVATE_PATH_MAX_LEN: u64 = 4095u64;
@@ -351,15 +351,15 @@ public machine rusage_maxrss_bytes(
 // --- Single-pass private relative byte path validation ---
 
 machine is_dot_or_dotdot(
-    seg: @[u8]
+    segment: @[u8]
 ) -> bool8
     reaches none
 {
-    let outcome: bool8 = match seg.length == 1u64 {
-        true -> seg[0u64] == 46u8,
+    let outcome: bool8 = match segment.length == 1u64 {
+        true -> segment[0u64] == 46u8,
         false ->
-            match seg.length == 2u64 {
-                true -> seg[0u64] == 46u8 && seg[1u64] == 46u8,
+            match segment.length == 2u64 {
+                true -> segment[0u64] == 46u8 && segment[1u64] == 46u8,
                 false -> false
             }
     };
@@ -367,13 +367,13 @@ machine is_dot_or_dotdot(
 }
 
 machine is_valid_segment(
-    seg: @[u8]
+    segment: @[u8]
 ) -> bool8
     reaches none
 {
-    let outcome: bool8 = match seg.length == 0u64 || seg.length > PRIVATE_SEGMENT_MAX_LEN {
+    let outcome: bool8 = match segment.length == 0u64 || segment.length > PRIVATE_SEGMENT_MAX_LEN {
         true -> false,
-        false -> !is_dot_or_dotdot(seg)
+        false -> !is_dot_or_dotdot(segment)
     };
     outcome
 }
@@ -391,60 +391,60 @@ public machine validate_private_relative_path(
     machine scan(
         position: @[u8],
         index: u64,
-        seg_start: u64
+        segment_start: u64
     ) -> bool8
-        requires index <= position.length && seg_start <= index
+        requires index <= position.length && segment_start <= index
         terminates by position.length - index
     {
         transition index == position.length {
-            true -> is_valid_segment(@position[seg_start..position.length]),
-            false -> scan_advance(position, index, seg_start)
+            true -> is_valid_segment(@position[segment_start..position.length]),
+            false -> scan_advance(position, index, segment_start)
         }
 
         machine scan_advance(
             position: @[u8],
             index: u64,
-            seg_start: u64
+            segment_start: u64
         ) -> bool8
-            requires index <= position.length && seg_start <= index
+            requires index <= position.length && segment_start <= index
             terminates by position.length - index
             requires index != position.length
         {
             let byte: u8 = position[index];
             transition byte == 0u8 {
                 true -> false,
-                false -> scan_step_3(position, index, seg_start, byte)
+                false -> scan_step_3(position, index, segment_start, byte)
             }
 
             machine scan_step_3(
                 position: @[u8],
                 index: u64,
-                seg_start: u64,
+                segment_start: u64,
                 byte: u8
             ) -> bool8
-                requires index <= position.length && seg_start <= index
+                requires index <= position.length && segment_start <= index
                 terminates by position.length - index
                 requires index != position.length
                 requires byte > 0u8
             {
                 transition byte == 47u8 {
-                    true -> scan_step_4(position, index, seg_start, byte),
-                    false -> scan(position, index + 1u64, seg_start)
+                    true -> scan_step_4(position, index, segment_start, byte),
+                    false -> scan(position, index + 1u64, segment_start)
                 }
 
                 machine scan_step_4(
                     position: @[u8],
                     index: u64,
-                    seg_start: u64,
+                    segment_start: u64,
                     byte: u8
                 ) -> bool8
-                    requires index <= position.length && seg_start <= index
+                    requires index <= position.length && segment_start <= index
                     terminates by position.length - index
                     requires index != position.length
                     requires byte > 0u8
                     requires byte == 47u8
                 {
-                    let selected_branch: bool8 = is_valid_segment(@position[seg_start..index]);
+                    let selected_branch: bool8 = is_valid_segment(@position[segment_start..index]);
                     transition selected_branch {
                         false -> false,
                         true -> scan(position, index + 1u64, index + 1u64)
@@ -492,9 +492,9 @@ machine bytes_cmp(
         terminates by first_value.length - index
     {
         let stride: u64 = match {
-            first_value.length - index >= 8u64 && second_value.length - index >= 8u64 && |byte_obs|::load_u64_le(first_value, index) == |byte_obs|::load_u64_le(second_value, index) ->
+            first_value.length - index >= 8u64 && second_value.length - index >= 8u64 && |byte_observation|::load_u64_le(first_value, index) == |byte_observation|::load_u64_le(second_value, index) ->
                 8u64,
-            first_value.length - index >= 4u64 && second_value.length - index >= 4u64 && |byte_obs|::load_u32_le(first_value, index) == |byte_obs|::load_u32_le(second_value, index) ->
+            first_value.length - index >= 4u64 && second_value.length - index >= 4u64 && |byte_observation|::load_u32_le(first_value, index) == |byte_observation|::load_u32_le(second_value, index) ->
                 4u64,
             _ -> 0u64
         };
@@ -541,30 +541,30 @@ machine binary_search_initial(
             match first.start <= pool.length && first.len <= pool.length - first.start {
                 false -> false,
                 true -> {
-                    let first_cmp: i8 = bytes_cmp(@pool[first.start..first.start + first.len], needle);
-                    match first_cmp == 0i8 {
+                    let first_comparison: i8 = bytes_cmp(@pool[first.start..first.start + first.len], needle);
+                    match first_comparison == 0i8 {
                         true -> true,
                         false ->
-                            match first_cmp > 0i8 {
+                            match first_comparison > 0i8 {
                                 true -> false,
                                 false -> {
-                                    let last_idx: u64 = upper_bound - 1u64;
-                                    match last_idx == 0u64 {
+                                    let last_index: u64 = upper_bound - 1u64;
+                                    match last_index == 0u64 {
                                         true -> false,
                                         false -> {
-                                            let last: PathSpan = files[last_idx].path;
+                                            let last: PathSpan = files[last_index].path;
                                             match last.start <= pool.length && last.len <= pool.length - last.start {
                                                 false -> false,
                                                 true -> {
-                                                    let last_cmp: i8 = bytes_cmp(@pool[last.start..last.start + last.len], needle);
-                                                    match last_cmp == 0i8 {
+                                                    let last_comparison: i8 = bytes_cmp(@pool[last.start..last.start + last.len], needle);
+                                                    match last_comparison == 0i8 {
                                                         true -> true,
                                                         false ->
-                                                            match last_cmp < 0i8 {
+                                                            match last_comparison < 0i8 {
                                                                 true -> false,
                                                                 false ->
-                                                                    match last_idx > 1u64 {
-                                                                        true -> bsearch(pool, files, needle, 1u64, last_idx),
+                                                                    match last_index > 1u64 {
+                                                                        true -> bsearch(pool, files, needle, 1u64, last_index),
                                                                         false -> false
                                                                     }
                                                             }
@@ -586,19 +586,19 @@ machine binary_search_initial(
         position: @[u8],
         fs: @[InitialFileSpec],
         count: @[u8],
-        lo: u64,
+        lower_bound: u64,
         hi: u64
     ) -> bool8
-        requires lo <= hi && hi <= fs.length
-        terminates by hi - lo
+        requires lower_bound <= hi && hi <= fs.length
+        terminates by hi - lower_bound
     {
-        let mid: u64 = lo + (hi - lo) / 2u64;
-        let comparison: InitialPathOrder = match mid < hi {
+        let midpoint: u64 = lower_bound + (hi - lower_bound) / 2u64;
+        let comparison: InitialPathOrder = match midpoint < hi {
             false -> InitialPathOrder::Invalid,
             true -> {
-                let sp: PathSpan = fs[mid].path;
-                let st: u64 = sp.start;
-                let ln: u64 = sp.len;
+                let path_span: PathSpan = fs[midpoint].path;
+                let st: u64 = path_span.start;
+                let ln: u64 = path_span.len;
                 match st <= position.length && ln <= position.length - st {
                     false -> InitialPathOrder::Invalid,
                     true -> InitialPathOrder::Compared { order: bytes_cmp(@position[st..st + ln], count) }
@@ -607,8 +607,9 @@ machine binary_search_initial(
         };
         transition comparison {
             InitialPathOrder::Compared { order } if order == 0i8 -> true,
-            InitialPathOrder::Compared { order } if order < 0i8 && lo <= mid && mid < hi -> bsearch(position, fs, count, mid + 1u64, hi),
-            InitialPathOrder::Compared { order } if order > 0i8 && lo <= mid && mid < hi -> bsearch(position, fs, count, lo, mid),
+            InitialPathOrder::Compared { order } if order < 0i8 && lower_bound <= midpoint && midpoint < hi -> bsearch(position, fs, count, midpoint + 1u64, hi),
+            InitialPathOrder::Compared { order } if order > 0i8 && lower_bound <= midpoint && midpoint < hi ->
+                bsearch(position, fs, count, lower_bound, midpoint),
             _ -> false
         }
     }
@@ -648,9 +649,9 @@ machine match_output_cursor(
         reaches none
         requires cursor < outputs.length
     {
-        let sp: PathSpan = outputs[cursor];
-        let st: u64 = sp.start;
-        let ln: u64 = sp.len;
+        let path_span: PathSpan = outputs[cursor];
+        let st: u64 = path_span.start;
+        let ln: u64 = path_span.len;
         transition st <= pool.length && ln <= pool.length - st {
             false -> OutputMatchResult { matched: false, next_cursor: cursor },
             true -> match_output_cursor_step_2(pool, outputs, cursor, needle, ln, st)
@@ -767,9 +768,9 @@ machine verify_outputs_sorted_and_valid(
         let status: u8 = match index == outs.length {
             true -> ROOT_OK,
             false -> {
-                let sp: PathSpan = outs[index];
-                let st: u64 = sp.start;
-                let ln: u64 = sp.len;
+                let path_span: PathSpan = outs[index];
+                let st: u64 = path_span.start;
+                let ln: u64 = path_span.len;
                 match st <= position.length && ln <= position.length - st {
                     false -> ROOT_ERR_INVALID_PATH,
                     true -> {
@@ -780,14 +781,14 @@ machine verify_outputs_sorted_and_valid(
                                 match index > 0u64 {
                                     false -> ROOT_OK,
                                     true -> {
-                                        let prev_sp: PathSpan = outs[index - 1u64];
-                                        let pst: u64 = prev_sp.start;
-                                        let pln: u64 = prev_sp.len;
+                                        let previous_sp: PathSpan = outs[index - 1u64];
+                                        let pst: u64 = previous_sp.start;
+                                        let pln: u64 = previous_sp.len;
                                         match pst <= position.length && pln <= position.length - pst {
                                             false -> ROOT_ERR_INVALID_PATH,
                                             true -> {
-                                                let prev: @[u8] = @position[pst..pst + pln];
-                                                match bytes_cmp(prev, current) <= 0i8 {
+                                                let previous: @[u8] = @position[pst..pst + pln];
+                                                match bytes_cmp(previous, current) <= 0i8 {
                                                     false -> ROOT_ERR_UNSORTED,
                                                     true -> ROOT_OK
                                                 }
@@ -887,10 +888,10 @@ public machine validate_private_root_contents(
 ) -> PrivateRootSummary
     reaches none
 {
-    let out_status: u8 = verify_outputs_sorted_and_valid(pool, outputs);
-    transition out_status != ROOT_OK {
+    let output_status: u8 = verify_outputs_sorted_and_valid(pool, outputs);
+    transition output_status != ROOT_OK {
         true -> PrivateRootSummary {
-                status: out_status,
+                status: output_status,
                 total_bytes: 0u64,
                 read_only_count: 0u64,
                 writable_count: 0u64
@@ -953,13 +954,13 @@ public machine validate_private_root_contents(
                                     entry.byte_len > PRIVATE_ROOT_MAX_BYTES || total_bytes > PRIVATE_ROOT_MAX_BYTES - entry.byte_len -> ROOT_ERR_CAPACITY,
                                     has_parent_in_initial(pool_bytes, initial_files, file_index, current_path) -> ROOT_ERR_FILE_IS_PARENT,
                                     _ -> {
-                                        let out_match: OutputMatchResult = match protect {
+                                        let output_match: OutputMatchResult = match protect {
                                             true -> match_output_cursor(pool_bytes, declared_outputs, output_cursor, current_path),
                                             false -> OutputMatchResult { matched: false, next_cursor: output_cursor }
                                         };
-                                        next_output = out_match.next_cursor;
+                                        next_output = output_match.next_cursor;
                                         next_total = total_bytes + entry.byte_len;
-                                        read_only = protect && !out_match.matched;
+                                        read_only = protect && !output_match.matched;
                                         ROOT_OK
                                     }
                                 }
@@ -1102,8 +1103,8 @@ public machine capture_stream_chunk_step(
                         truncated: false
                     },
                 false -> {
-                    let next_len: u64 = current_len + chunk_bytes;
-                    match next_len > stream_limit {
+                    let next_length: u64 = current_len + chunk_bytes;
+                    match next_length > stream_limit {
                         true -> CaptureChunkOutcome {
                                 status: CAPTURE_ERR_OVERFLOW,
                                 new_len: current_len,
@@ -1122,7 +1123,7 @@ public machine capture_stream_chunk_step(
                                     },
                                 true -> CaptureChunkOutcome {
                                         status: CAPTURE_OK,
-                                        new_len: next_len,
+                                        new_len: next_length,
                                         kept_bytes: chunk_bytes,
                                         truncated: false
                                     }
@@ -1180,7 +1181,7 @@ public data BoundedChildPolicyVerdict [copy] {
 // ambient file descriptors.
 public machine admit_bounded_child_capture_and_syscall_policy(
     req: BoundedChildPolicyRequest,
-    capture_state: @mutable |cas|::StreamCaptureState,
+    capture_state: @mutable |capture_and_syscalls|::StreamCaptureState,
     allowed_syscalls: @[u32],
     retained_fds: @[u32]
 ) -> BoundedChildPolicyVerdict
@@ -1189,18 +1190,18 @@ public machine admit_bounded_child_capture_and_syscall_policy(
     ensures capture_state.captured_bytes <= capture_state.stream_limit
     ensures capture_state.aggregate_used <= capture_state.aggregate_ceiling
 {
-    let valid: bool8 = |cas|::validate_capture_limits(req.timeout_ns, req.cleanup_timeout_ns, req.poll_interval_ns);
+    let valid: bool8 = |capture_and_syscalls|::validate_capture_limits(req.timeout_ns, req.cleanup_timeout_ns, req.poll_interval_ns);
     transition valid {
         false ->
             BoundedChildPolicyVerdict {
                 status: CHILD_POLICY_ERR_INVALID_LIMITS,
                 execution_budget_ns: 0u64,
-                capture_code: |cas|::CAPTURE_OK,
+                capture_code: |capture_and_syscalls|::CAPTURE_OK,
                 kept_bytes: 0u64,
-                poll_state: |cas|::POLL_CONTINUE,
+                poll_state: |capture_and_syscalls|::POLL_CONTINUE,
                 requires_seccomp: false,
                 synthetic_argv0: false,
-                seccomp_verdict: |cas|::SECCOMP_KILL_PROCESS,
+                seccomp_verdict: |capture_and_syscalls|::SECCOMP_KILL_PROCESS,
                 probe_fd_survives: false
             },
         true -> evaluate(req, capture_state, allowed_syscalls, retained_fds)
@@ -1208,7 +1209,7 @@ public machine admit_bounded_child_capture_and_syscall_policy(
 
     machine evaluate(
         req: BoundedChildPolicyRequest,
-        capture_state: @mutable |cas|::StreamCaptureState,
+        capture_state: @mutable |capture_and_syscalls|::StreamCaptureState,
         allowed_syscalls: @[u32],
         retained_fds: @[u32]
     ) -> BoundedChildPolicyVerdict
@@ -1217,8 +1218,8 @@ public machine admit_bounded_child_capture_and_syscall_policy(
         ensures capture_state.captured_bytes <= capture_state.stream_limit
         ensures capture_state.aggregate_used <= capture_state.aggregate_ceiling
     {
-        let exec_budget_ns: u64 = |cas|::compute_execution_budget_ns(req.timeout_ns, req.cleanup_timeout_ns);
-        mutable staged_capture: |cas|::StreamCaptureState = |cas|::StreamCaptureState {
+        let exec_budget_ns: u64 = |capture_and_syscalls|::compute_execution_budget_ns(req.timeout_ns, req.cleanup_timeout_ns);
+        mutable staged_capture: |capture_and_syscalls|::StreamCaptureState = |capture_and_syscalls|::StreamCaptureState {
             captured_bytes: capture_state.captured_bytes,
             stream_limit: capture_state.stream_limit,
             aggregate_used: capture_state.aggregate_used,
@@ -1226,8 +1227,8 @@ public machine admit_bounded_child_capture_and_syscall_policy(
             truncate: capture_state.truncate,
             truncated: capture_state.truncated
         };
-        let step: |cas|::StreamStepOutcome = |cas|::capture_stream_chunk(@mutable staged_capture, req.chunk_len);
-        let poll_state: u8 = |cas|::classify_poll_state(
+        let step: |capture_and_syscalls|::StreamStepOutcome = |capture_and_syscalls|::capture_stream_chunk(@mutable staged_capture, req.chunk_len);
+        let poll_state: u8 = |capture_and_syscalls|::classify_poll_state(
             req.now_ns,
             req.deadline_ns,
             exec_budget_ns,
@@ -1237,7 +1238,7 @@ public machine admit_bounded_child_capture_and_syscall_policy(
             req.stderr_ready,
             req.channel_disconnected
         );
-        let verdict: BoundedChildPolicyVerdict = match step.code != |cas|::CAPTURE_OK {
+        let verdict: BoundedChildPolicyVerdict = match step.code != |capture_and_syscalls|::CAPTURE_OK {
             true ->
                 BoundedChildPolicyVerdict {
                     status: CHILD_POLICY_ERR_CAPTURE_OVERFLOW,
@@ -1247,14 +1248,19 @@ public machine admit_bounded_child_capture_and_syscall_policy(
                     poll_state: poll_state,
                     requires_seccomp: false,
                     synthetic_argv0: false,
-                    seccomp_verdict: |cas|::SECCOMP_KILL_PROCESS,
+                    seccomp_verdict: |capture_and_syscalls|::SECCOMP_KILL_PROCESS,
                     probe_fd_survives: false
                 },
             false -> {
-                let req_seccomp: bool8 = |cas|::purpose_requires_seccomp(req.purpose);
-                let synth_argv0: bool8 = |cas|::purpose_uses_synthetic_argv0(req.purpose);
-                let seccomp_verdict: u32 = |cas|::evaluate_seccomp_filter_slice(req.expected_arch, req.actual_arch, allowed_syscalls, req.syscall_nr);
-                match req_seccomp && seccomp_verdict != |cas|::SECCOMP_ALLOW {
+                let request_seccomp: bool8 = |capture_and_syscalls|::purpose_requires_seccomp(req.purpose);
+                let synth_argv0: bool8 = |capture_and_syscalls|::purpose_uses_synthetic_argv0(req.purpose);
+                let seccomp_verdict: u32 = |capture_and_syscalls|::evaluate_seccomp_filter_slice(
+                    req.expected_arch,
+                    req.actual_arch,
+                    allowed_syscalls,
+                    req.syscall_nr
+                );
+                match request_seccomp && seccomp_verdict != |capture_and_syscalls|::SECCOMP_ALLOW {
                     true ->
                         BoundedChildPolicyVerdict {
                             status: CHILD_POLICY_ERR_SECCOMP_DENIED,
@@ -1262,13 +1268,13 @@ public machine admit_bounded_child_capture_and_syscall_policy(
                             capture_code: step.code,
                             kept_bytes: step.kept_bytes,
                             poll_state: poll_state,
-                            requires_seccomp: req_seccomp,
+                            requires_seccomp: request_seccomp,
                             synthetic_argv0: synth_argv0,
                             seccomp_verdict: seccomp_verdict,
                             probe_fd_survives: false
                         },
                     false -> {
-                        let survives: bool8 = |cas|::descriptor_survives_exec_slice(req.probe_fd, retained_fds);
+                        let survives: bool8 = |capture_and_syscalls|::descriptor_survives_exec_slice(req.probe_fd, retained_fds);
                         match req.expect_probe_fd_closed && survives {
                             true ->
                                 BoundedChildPolicyVerdict {
@@ -1277,7 +1283,7 @@ public machine admit_bounded_child_capture_and_syscall_policy(
                                     capture_code: step.code,
                                     kept_bytes: step.kept_bytes,
                                     poll_state: poll_state,
-                                    requires_seccomp: req_seccomp,
+                                    requires_seccomp: request_seccomp,
                                     synthetic_argv0: synth_argv0,
                                     seccomp_verdict: seccomp_verdict,
                                     probe_fd_survives: survives
@@ -1289,7 +1295,7 @@ public machine admit_bounded_child_capture_and_syscall_policy(
                                     capture_code: step.code,
                                     kept_bytes: step.kept_bytes,
                                     poll_state: poll_state,
-                                    requires_seccomp: req_seccomp,
+                                    requires_seccomp: request_seccomp,
                                     synthetic_argv0: synth_argv0,
                                     seccomp_verdict: seccomp_verdict,
                                     probe_fd_survives: survives
@@ -1307,8 +1313,8 @@ public machine admit_bounded_child_capture_and_syscall_policy(
     }
 
     machine commit(
-        capture_state: @mutable |cas|::StreamCaptureState,
-        staged: |cas|::StreamCaptureState,
+        capture_state: @mutable |capture_and_syscalls|::StreamCaptureState,
+        staged: |capture_and_syscalls|::StreamCaptureState,
         verdict: BoundedChildPolicyVerdict
     ) -> BoundedChildPolicyVerdict
         requires staged.captured_bytes <= capture_state.stream_limit

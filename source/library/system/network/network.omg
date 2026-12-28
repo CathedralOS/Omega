@@ -211,22 +211,22 @@ public machine ipv4_endpoint(
     depth: u8,
     port: u16
 ) -> EndpointAddress {
-    mutable addr: EndpointAddress;
-    addr.family = AddressFamily::Ipv4;
-    set_v4(@mutable addr, first_byte, byte, char_byte, depth, port);
-    addr
+    mutable endpoint_address: EndpointAddress;
+    endpoint_address.family = AddressFamily::Ipv4;
+    set_v4(@mutable endpoint_address, first_byte, byte, char_byte, depth, port);
+    endpoint_address
 
     machine set_v4(
         destination: @mutable EndpointAddress,
         first_byte: u8,
         byte: u8,
-        char_byte: u8,
+        character_byte: u8,
         depth: u8,
         port: u16
     ) {
         destination.octets[0] = first_byte;
         destination.octets[1] = byte;
-        destination.octets[2] = char_byte;
+        destination.octets[2] = character_byte;
         destination.octets[3] = depth;
         destination.port = port;
         destination.scope_id = 0;
@@ -236,10 +236,10 @@ public machine ipv4_endpoint(
 public machine ipv6_loopback(
     port: u16
 ) -> EndpointAddress {
-    mutable addr: EndpointAddress;
-    addr.family = AddressFamily::Ipv6;
-    set_v6(@mutable addr, port);
-    addr
+    mutable endpoint_address: EndpointAddress;
+    endpoint_address.family = AddressFamily::Ipv6;
+    set_v6(@mutable endpoint_address, port);
+    endpoint_address
 
     machine set_v6(
         destination: @mutable EndpointAddress,
@@ -271,27 +271,27 @@ public machine endpoint_is_loopback(
     }
 
     machine check_v6_loopback(
-        addr: @EndpointAddress,
+        endpoint_address: @EndpointAddress,
         index: u64
     ) -> bool8
         requires index <= 15
         terminates by 2 * (15 - index) + 1
     {
         transition index < 15 {
-            true -> step_v6(addr, index),
-            _ -> (addr.octets[15] == 1)
+            true -> step_v6(endpoint_address, index),
+            _ -> (endpoint_address.octets[15] == 1)
         }
     }
 
     machine step_v6(
-        addr: @EndpointAddress,
+        endpoint_address: @EndpointAddress,
         index: u64
     ) -> bool8
         requires index < 15
         terminates by 2 * (15 - index)
     {
-        transition addr.octets[index] == 0 {
-            true -> check_v6_loopback(addr, index + 1),
+        transition endpoint_address.octets[index] == 0 {
+            true -> check_v6_loopback(endpoint_address, index + 1),
             _ -> false
         }
     }

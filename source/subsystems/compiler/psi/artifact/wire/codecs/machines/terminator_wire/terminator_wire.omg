@@ -321,26 +321,30 @@ public machine encode_case_successor_header(
     let outcome: WireCursor = match row.edge_id == 0u64 || row.target_id == 0u64 || row.case_id == 0u64 {
         true -> WireCursor { code: ERR_ZERO_IDENTITY, offset: offset },
         false -> {
-            let c0: WireCursor = write_id(buffer, offset, row.edge_id);
-            match c0.code != OK {
-                true -> c0,
+            let after_edge_id: WireCursor = write_id(buffer, offset, row.edge_id);
+            match after_edge_id.code != OK {
+                true -> after_edge_id,
                 false -> {
-                    let c1: WireCursor = write_id(buffer, c0.offset, row.target_id);
-                    match c1.code != OK {
-                        true -> c1,
+                    let after_target_id: WireCursor = write_id(buffer, after_edge_id.offset, row.target_id);
+                    match after_target_id.code != OK {
+                        true -> after_target_id,
                         false -> {
-                            let c2: WireCursor = write_id(buffer, c1.offset, row.case_id);
-                            match c2.code != OK {
-                                true -> c2,
+                            let after_case_id: WireCursor = write_id(buffer, after_target_id.offset, row.case_id);
+                            match after_case_id.code != OK {
+                                true -> after_case_id,
                                 false -> {
-                                    let c3: WireCursor = write_u32_le(buffer, c2.offset, row.payload_field_count);
-                                    match c3.code != OK {
-                                        true -> c3,
+                                    let after_payload_field_count: WireCursor = write_u32_le(buffer, after_case_id.offset, row.payload_field_count);
+                                    match after_payload_field_count.code != OK {
+                                        true -> after_payload_field_count,
                                         false -> {
-                                            let c4: WireCursor = write_u32_le(buffer, c3.offset, row.structural_arg_count);
-                                            match c4.code != OK {
-                                                true -> c4,
-                                                false -> write_u32_le(buffer, c4.offset, row.cleanup_count)
+                                            let after_structural_argument_count: WireCursor = write_u32_le(
+                                                buffer,
+                                                after_payload_field_count.offset,
+                                                row.structural_arg_count
+                                            );
+                                            match after_structural_argument_count.code != OK {
+                                                true -> after_structural_argument_count,
+                                                false -> write_u32_le(buffer, after_structural_argument_count.offset, row.cleanup_count)
                                             }
                                         }
                                     }
@@ -359,48 +363,64 @@ public machine decode_case_successor_header(
     buffer: @[u8],
     offset: u64
 ) -> DecodedCaseSuccessor {
-    let first_value: ReadId = read_id(buffer, offset);
-    let outcome: DecodedCaseSuccessor = match first_value.code != OK {
+    let edge_id_read: ReadId = read_id(buffer, offset);
+    let outcome: DecodedCaseSuccessor = match edge_id_read.code != OK {
         true -> DecodedCaseSuccessor {
-                code: first_value.code,
+                code: edge_id_read.code,
                 offset: offset,
                 row: empty_case_successor()
             },
         false -> {
-            let second_value: ReadId = read_id(buffer, first_value.offset);
-            match second_value.code != OK {
+            let target_id_read: ReadId = read_id(buffer, edge_id_read.offset);
+            match target_id_read.code != OK {
                 true -> DecodedCaseSuccessor {
-                        code: second_value.code,
+                        code: target_id_read.code,
                         offset: offset,
                         row: empty_case_successor()
                     },
                 false -> {
-                    let r2: ReadId = read_id(buffer, second_value.offset);
-                    match r2.code != OK {
-                        true -> DecodedCaseSuccessor { code: r2.code, offset: offset, row: empty_case_successor() },
+                    let case_id_read: ReadId = read_id(buffer, target_id_read.offset);
+                    match case_id_read.code != OK {
+                        true -> DecodedCaseSuccessor {
+                                code: case_id_read.code,
+                                offset: offset,
+                                row: empty_case_successor()
+                            },
                         false -> {
-                            let r3: ReadU32 = read_u32_le(buffer, r2.offset);
-                            match r3.code != OK {
-                                true -> DecodedCaseSuccessor { code: r3.code, offset: offset, row: empty_case_successor() },
+                            let payload_field_count_read: ReadU32 = read_u32_le(buffer, case_id_read.offset);
+                            match payload_field_count_read.code != OK {
+                                true -> DecodedCaseSuccessor {
+                                        code: payload_field_count_read.code,
+                                        offset: offset,
+                                        row: empty_case_successor()
+                                    },
                                 false -> {
-                                    let r4: ReadU32 = read_u32_le(buffer, r3.offset);
-                                    match r4.code != OK {
-                                        true -> DecodedCaseSuccessor { code: r4.code, offset: offset, row: empty_case_successor() },
+                                    let structural_argument_count_read: ReadU32 = read_u32_le(buffer, payload_field_count_read.offset);
+                                    match structural_argument_count_read.code != OK {
+                                        true -> DecodedCaseSuccessor {
+                                                code: structural_argument_count_read.code,
+                                                offset: offset,
+                                                row: empty_case_successor()
+                                            },
                                         false -> {
-                                            let r5: ReadU32 = read_u32_le(buffer, r4.offset);
-                                            match r5.code != OK {
-                                                true -> DecodedCaseSuccessor { code: r5.code, offset: offset, row: empty_case_successor() },
+                                            let cleanup_count_read: ReadU32 = read_u32_le(buffer, structural_argument_count_read.offset);
+                                            match cleanup_count_read.code != OK {
+                                                true -> DecodedCaseSuccessor {
+                                                        code: cleanup_count_read.code,
+                                                        offset: offset,
+                                                        row: empty_case_successor()
+                                                    },
                                                 false ->
                                                     DecodedCaseSuccessor {
                                                         code: OK,
-                                                        offset: r5.offset,
+                                                        offset: cleanup_count_read.offset,
                                                         row: CaseSuccessorRow {
-                                                            edge_id: first_value.value,
-                                                            target_id: second_value.value,
-                                                            case_id: r2.value,
-                                                            payload_field_count: r3.value,
-                                                            structural_arg_count: r4.value,
-                                                            cleanup_count: r5.value
+                                                            edge_id: edge_id_read.value,
+                                                            target_id: target_id_read.value,
+                                                            case_id: case_id_read.value,
+                                                            payload_field_count: payload_field_count_read.value,
+                                                            structural_arg_count: structural_argument_count_read.value,
+                                                            cleanup_count: cleanup_count_read.value
                                                         }
                                                     }
                                             }
@@ -464,22 +484,22 @@ machine encode_crash(
         edge_id == 0u64 -> WireCursor { code: ERR_ZERO_IDENTITY, offset: offset },
         cause != 1u8 && cause != 2u8 -> WireCursor { code: ERR_INVALID_TAG, offset: offset },
         _ -> {
-            let c0: WireCursor = write_u8(buffer, offset, TAG_CRASH);
-            let c1: WireCursor = match c0.code == OK {
-                true -> write_id(buffer, c0.offset, edge_id),
-                _ -> c0
+            let after_tag_crash: WireCursor = write_u8(buffer, offset, TAG_CRASH);
+            let after_edge_id: WireCursor = match after_tag_crash.code == OK {
+                true -> write_id(buffer, after_tag_crash.offset, edge_id),
+                _ -> after_tag_crash
             };
-            let c2: WireCursor = match c1.code == OK {
-                true -> write_u8(buffer, c1.offset, cause),
-                _ -> c1
+            let after_cause: WireCursor = match after_edge_id.code == OK {
+                true -> write_u8(buffer, after_edge_id.offset, cause),
+                _ -> after_edge_id
             };
-            let c3: WireCursor = match c2.code == OK {
-                true -> write_u32_le(buffer, c2.offset, guard_count),
-                _ -> c2
+            let after_guard_count: WireCursor = match after_cause.code == OK {
+                true -> write_u32_le(buffer, after_cause.offset, guard_count),
+                _ -> after_cause
             };
-            match c3.code == OK {
-                true -> write_u32_le(buffer, c3.offset, witness_count),
-                _ -> c3
+            match after_guard_count.code == OK {
+                true -> write_u32_le(buffer, after_guard_count.offset, witness_count),
+                _ -> after_guard_count
             }
         }
     };
@@ -496,18 +516,18 @@ machine encode_return(
     let outcome: WireCursor = match edge_id == 0u64 || value_id == 0u64 {
         true -> WireCursor { code: ERR_ZERO_IDENTITY, offset: offset },
         false -> {
-            let c0: WireCursor = write_u8(buffer, offset, TAG_RETURN);
-            match c0.code != OK {
-                true -> c0,
+            let after_tag_return: WireCursor = write_u8(buffer, offset, TAG_RETURN);
+            match after_tag_return.code != OK {
+                true -> after_tag_return,
                 false -> {
-                    let c1: WireCursor = write_id(buffer, c0.offset, edge_id);
-                    match c1.code != OK {
-                        true -> c1,
+                    let after_edge_id: WireCursor = write_id(buffer, after_tag_return.offset, edge_id);
+                    match after_edge_id.code != OK {
+                        true -> after_edge_id,
                         false -> {
-                            let c2: WireCursor = write_id(buffer, c1.offset, value_id);
-                            match c2.code != OK {
-                                true -> c2,
-                                false -> write_u32_le(buffer, c2.offset, cleanup_count)
+                            let after_value_id: WireCursor = write_id(buffer, after_edge_id.offset, value_id);
+                            match after_value_id.code != OK {
+                                true -> after_value_id,
+                                false -> write_u32_le(buffer, after_value_id.offset, cleanup_count)
                             }
                         }
                     }
@@ -527,14 +547,14 @@ machine encode_return_unit(
     let outcome: WireCursor = match edge_id == 0u64 {
         true -> WireCursor { code: ERR_ZERO_IDENTITY, offset: offset },
         false -> {
-            let c0: WireCursor = write_u8(buffer, offset, TAG_RETURN_UNIT);
-            match c0.code != OK {
-                true -> c0,
+            let after_tag_return_unit: WireCursor = write_u8(buffer, offset, TAG_RETURN_UNIT);
+            match after_tag_return_unit.code != OK {
+                true -> after_tag_return_unit,
                 false -> {
-                    let c1: WireCursor = write_id(buffer, c0.offset, edge_id);
-                    match c1.code != OK {
-                        true -> c1,
-                        false -> write_u32_le(buffer, c1.offset, cleanup_count)
+                    let after_edge_id: WireCursor = write_id(buffer, after_tag_return_unit.offset, edge_id);
+                    match after_edge_id.code != OK {
+                        true -> after_edge_id,
+                        false -> write_u32_le(buffer, after_edge_id.offset, cleanup_count)
                     }
                 }
             }
@@ -553,18 +573,18 @@ machine encode_eliminate_empty(
     let outcome: WireCursor = match edge_id == 0u64 || source_id == 0u64 {
         true -> WireCursor { code: ERR_ZERO_IDENTITY, offset: offset },
         false -> {
-            let c0: WireCursor = write_u8(buffer, offset, TAG_ELIMINATE_EMPTY);
-            match c0.code != OK {
-                true -> c0,
+            let after_tag_eliminate_empty: WireCursor = write_u8(buffer, offset, TAG_ELIMINATE_EMPTY);
+            match after_tag_eliminate_empty.code != OK {
+                true -> after_tag_eliminate_empty,
                 false -> {
-                    let c1: WireCursor = write_id(buffer, c0.offset, edge_id);
-                    match c1.code != OK {
-                        true -> c1,
+                    let after_edge_id: WireCursor = write_id(buffer, after_tag_eliminate_empty.offset, edge_id);
+                    match after_edge_id.code != OK {
+                        true -> after_edge_id,
                         false -> {
-                            let c2: WireCursor = write_id(buffer, c1.offset, source_id);
-                            match c2.code != OK {
-                                true -> c2,
-                                false -> write_u32_le(buffer, c2.offset, step_count)
+                            let after_source_id: WireCursor = write_id(buffer, after_edge_id.offset, source_id);
+                            match after_source_id.code != OK {
+                                true -> after_source_id,
+                                false -> write_u32_le(buffer, after_source_id.offset, step_count)
                             }
                         }
                     }
@@ -587,18 +607,18 @@ machine encode_external_completion_head(
         !is_valid_completion_kind(kind) -> WireCursor { code: ERR_INVALID_TAG, offset: offset },
         offset > buffer.length || buffer.length - offset < 18u64 -> WireCursor { code: ERR_BUFFER_TOO_SMALL, offset: offset },
         _ -> {
-            let c0: WireCursor = write_u8(buffer, offset, TAG_EXTERNAL_COMPLETION);
-            match c0.code != OK {
-                true -> WireCursor { code: c0.code, offset: offset },
+            let after_tag_external_completion: WireCursor = write_u8(buffer, offset, TAG_EXTERNAL_COMPLETION);
+            match after_tag_external_completion.code != OK {
+                true -> WireCursor { code: after_tag_external_completion.code, offset: offset },
                 false -> {
-                    let c1: WireCursor = write_id(buffer, c0.offset, edge_id);
-                    match c1.code != OK {
-                        true -> WireCursor { code: c1.code, offset: offset },
+                    let after_edge_id: WireCursor = write_id(buffer, after_tag_external_completion.offset, edge_id);
+                    match after_edge_id.code != OK {
+                        true -> WireCursor { code: after_edge_id.code, offset: offset },
                         false -> {
-                            let c2: WireCursor = write_id(buffer, c1.offset, boundary_id);
-                            match c2.code != OK {
-                                true -> WireCursor { code: c2.code, offset: offset },
-                                false -> write_u8(buffer, c2.offset, kind)
+                            let after_boundary_id: WireCursor = write_id(buffer, after_edge_id.offset, boundary_id);
+                            match after_boundary_id.code != OK {
+                                true -> WireCursor { code: after_boundary_id.code, offset: offset },
+                                false -> write_u8(buffer, after_boundary_id.offset, kind)
                             }
                         }
                     }
@@ -623,22 +643,22 @@ machine encode_privilege_exit_head(
             match is_valid_privilege_exit_kind(kind) {
                 false -> WireCursor { code: ERR_INVALID_TAG, offset: offset },
                 true -> {
-                    let c0: WireCursor = write_u8(buffer, offset, TAG_PRIVILEGE_EXIT);
-                    match c0.code != OK {
-                        true -> c0,
+                    let after_tag_privilege_exit: WireCursor = write_u8(buffer, offset, TAG_PRIVILEGE_EXIT);
+                    match after_tag_privilege_exit.code != OK {
+                        true -> after_tag_privilege_exit,
                         false -> {
-                            let c1: WireCursor = write_id(buffer, c0.offset, edge_id);
-                            match c1.code != OK {
-                                true -> c1,
+                            let after_edge_id: WireCursor = write_id(buffer, after_tag_privilege_exit.offset, edge_id);
+                            match after_edge_id.code != OK {
+                                true -> after_edge_id,
                                 false -> {
-                                    let c2: WireCursor = write_id(buffer, c1.offset, machine_control_id);
-                                    match c2.code != OK {
-                                        true -> c2,
+                                    let after_machine_control_id: WireCursor = write_id(buffer, after_edge_id.offset, machine_control_id);
+                                    match after_machine_control_id.code != OK {
+                                        true -> after_machine_control_id,
                                         false -> {
-                                            let c3: WireCursor = write_id(buffer, c2.offset, interrupt_control_id);
-                                            match c3.code != OK {
-                                                true -> c3,
-                                                false -> write_u8(buffer, c3.offset, kind)
+                                            let after_interrupt_control_id: WireCursor = write_id(buffer, after_machine_control_id.offset, interrupt_control_id);
+                                            match after_interrupt_control_id.code != OK {
+                                                true -> after_interrupt_control_id,
+                                                false -> write_u8(buffer, after_interrupt_control_id.offset, kind)
                                             }
                                         }
                                     }
@@ -663,40 +683,40 @@ machine encode_invoke_no_normal_head(
             match head.has_optional_id && head.optional_id == 0u64 {
                 true -> WireCursor { code: ERR_ZERO_IDENTITY, offset: offset },
                 false -> {
-                    let c0: WireCursor = write_u8(buffer, offset, TAG_INVOKE_NO_NORMAL);
-                    match c0.code != OK {
-                        true -> c0,
+                    let after_tag_invoke_no_normal: WireCursor = write_u8(buffer, offset, TAG_INVOKE_NO_NORMAL);
+                    match after_tag_invoke_no_normal.code != OK {
+                        true -> after_tag_invoke_no_normal,
                         false -> {
-                            let c1: WireCursor = write_id(buffer, c0.offset, head.primary_id);
-                            match c1.code != OK {
-                                true -> c1,
+                            let after_primary_id: WireCursor = write_id(buffer, after_tag_invoke_no_normal.offset, head.primary_id);
+                            match after_primary_id.code != OK {
+                                true -> after_primary_id,
                                 false -> {
-                                    let c2: WireCursor = match head.has_optional_u32 {
-                                        false -> write_u8(buffer, c1.offset, 0u8),
+                                    let after_byte_0: WireCursor = match head.has_optional_u32 {
+                                        false -> write_u8(buffer, after_primary_id.offset, 0u8),
                                         true -> {
-                                            let cb: WireCursor = write_u8(buffer, c1.offset, 1u8);
+                                            let cb: WireCursor = write_u8(buffer, after_primary_id.offset, 1u8);
                                             match cb.code != OK {
                                                 true -> cb,
                                                 false -> write_u32_le(buffer, cb.offset, head.optional_u32)
                                             }
                                         }
                                     };
-                                    match c2.code != OK {
-                                        true -> c2,
+                                    match after_byte_0.code != OK {
+                                        true -> after_byte_0,
                                         false -> {
-                                            let c3: WireCursor = match head.has_optional_id {
-                                                false -> write_u8(buffer, c2.offset, 0u8),
+                                            let after_byte_0_step_2: WireCursor = match head.has_optional_id {
+                                                false -> write_u8(buffer, after_byte_0.offset, 0u8),
                                                 true -> {
-                                                    let cb: WireCursor = write_u8(buffer, c2.offset, 1u8);
+                                                    let cb: WireCursor = write_u8(buffer, after_byte_0.offset, 1u8);
                                                     match cb.code != OK {
                                                         true -> cb,
                                                         false -> write_id(buffer, cb.offset, head.optional_id)
                                                     }
                                                 }
                                             };
-                                            match c3.code != OK {
-                                                true -> c3,
-                                                false -> write_id(buffer, c3.offset, head.secondary_id)
+                                            match after_byte_0_step_2.code != OK {
+                                                true -> after_byte_0_step_2,
+                                                false -> write_id(buffer, after_byte_0_step_2.offset, head.secondary_id)
                                             }
                                         }
                                     }
@@ -763,51 +783,59 @@ machine decode_crash(
     offset: u64,
     start: u64
 ) -> DecodedTerminatorHead {
-    let first_value: ReadId = read_id(buffer, offset);
-    let outcome: DecodedTerminatorHead = match first_value.code != OK {
+    let primary_id_read: ReadId = read_id(buffer, offset);
+    let outcome: DecodedTerminatorHead = match primary_id_read.code != OK {
         true -> DecodedTerminatorHead {
-                code: first_value.code,
+                code: primary_id_read.code,
                 offset: start,
                 head: empty_terminator_head()
             },
         _ -> {
-            let second_value: ReadU8 = read_u8(buffer, first_value.offset);
+            let aux_tag_read: ReadU8 = read_u8(buffer, primary_id_read.offset);
             match {
-                second_value.code != OK -> DecodedTerminatorHead {
-                        code: second_value.code,
+                aux_tag_read.code != OK -> DecodedTerminatorHead {
+                        code: aux_tag_read.code,
                         offset: start,
                         head: empty_terminator_head()
                     },
-                second_value.value != 1u8 && second_value.value != 2u8 ->
+                aux_tag_read.value != 1u8 && aux_tag_read.value != 2u8 ->
                     DecodedTerminatorHead {
                         code: ERR_INVALID_TAG,
                         offset: start,
                         head: empty_terminator_head()
                     },
                 _ -> {
-                    let r2: ReadU32 = read_bounded_count(buffer, second_value.offset, 1u64);
-                    match r2.code != OK {
-                        true -> DecodedTerminatorHead { code: r2.code, offset: start, head: empty_terminator_head() },
+                    let list_count_a_read: ReadU32 = read_bounded_count(buffer, aux_tag_read.offset, 1u64);
+                    match list_count_a_read.code != OK {
+                        true -> DecodedTerminatorHead {
+                                code: list_count_a_read.code,
+                                offset: start,
+                                head: empty_terminator_head()
+                            },
                         _ -> {
-                            let r3: ReadU32 = read_bounded_count(buffer, r2.offset, 8u64);
-                            match r3.code != OK {
-                                true -> DecodedTerminatorHead { code: r3.code, offset: start, head: empty_terminator_head() },
+                            let list_count_b_read: ReadU32 = read_bounded_count(buffer, list_count_a_read.offset, 8u64);
+                            match list_count_b_read.code != OK {
+                                true -> DecodedTerminatorHead {
+                                        code: list_count_b_read.code,
+                                        offset: start,
+                                        head: empty_terminator_head()
+                                    },
                                 _ ->
                                     DecodedTerminatorHead {
                                         code: OK,
-                                        offset: r3.offset,
+                                        offset: list_count_b_read.offset,
                                         head: TerminatorHead {
                                             tag: TAG_CRASH,
-                                            primary_id: first_value.value,
+                                            primary_id: primary_id_read.value,
                                             secondary_id: 0u64,
                                             tertiary_id: 0u64,
-                                            aux_tag: second_value.value,
+                                            aux_tag: aux_tag_read.value,
                                             has_optional_u32: false,
                                             optional_u32: 0u32,
                                             has_optional_id: false,
                                             optional_id: 0u64,
-                                            list_count_a: r2.value,
-                                            list_count_b: r3.value
+                                            list_count_a: list_count_a_read.value,
+                                            list_count_b: list_count_b_read.value
                                         }
                                     }
                             }
@@ -825,40 +853,44 @@ machine decode_return(
     offset: u64,
     start: u64
 ) -> DecodedTerminatorHead {
-    let first_value: ReadId = read_id(buffer, offset);
-    let outcome: DecodedTerminatorHead = match first_value.code != OK {
+    let primary_id_read: ReadId = read_id(buffer, offset);
+    let outcome: DecodedTerminatorHead = match primary_id_read.code != OK {
         true -> DecodedTerminatorHead {
-                code: first_value.code,
+                code: primary_id_read.code,
                 offset: start,
                 head: empty_terminator_head()
             },
         false -> {
-            let second_value: ReadId = read_id(buffer, first_value.offset);
-            match second_value.code != OK {
+            let secondary_id_read: ReadId = read_id(buffer, primary_id_read.offset);
+            match secondary_id_read.code != OK {
                 true -> DecodedTerminatorHead {
-                        code: second_value.code,
+                        code: secondary_id_read.code,
                         offset: start,
                         head: empty_terminator_head()
                     },
                 false -> {
-                    let r2: ReadU32 = read_bounded_count(buffer, second_value.offset, 1u64);
-                    match r2.code != OK {
-                        true -> DecodedTerminatorHead { code: r2.code, offset: start, head: empty_terminator_head() },
+                    let list_count_a_read: ReadU32 = read_bounded_count(buffer, secondary_id_read.offset, 1u64);
+                    match list_count_a_read.code != OK {
+                        true -> DecodedTerminatorHead {
+                                code: list_count_a_read.code,
+                                offset: start,
+                                head: empty_terminator_head()
+                            },
                         false ->
                             DecodedTerminatorHead {
                                 code: OK,
-                                offset: r2.offset,
+                                offset: list_count_a_read.offset,
                                 head: TerminatorHead {
                                     tag: TAG_RETURN,
-                                    primary_id: first_value.value,
-                                    secondary_id: second_value.value,
+                                    primary_id: primary_id_read.value,
+                                    secondary_id: secondary_id_read.value,
                                     tertiary_id: 0u64,
                                     aux_tag: 0u8,
                                     has_optional_u32: false,
                                     optional_u32: 0u32,
                                     has_optional_id: false,
                                     optional_id: 0u64,
-                                    list_count_a: r2.value,
+                                    list_count_a: list_count_a_read.value,
                                     list_count_b: 0u32
                                 }
                             }
@@ -875,28 +907,28 @@ machine decode_return_unit(
     offset: u64,
     start: u64
 ) -> DecodedTerminatorHead {
-    let first_value: ReadId = read_id(buffer, offset);
-    let outcome: DecodedTerminatorHead = match first_value.code != OK {
+    let primary_id_read: ReadId = read_id(buffer, offset);
+    let outcome: DecodedTerminatorHead = match primary_id_read.code != OK {
         true -> DecodedTerminatorHead {
-                code: first_value.code,
+                code: primary_id_read.code,
                 offset: start,
                 head: empty_terminator_head()
             },
         false -> {
-            let second_value: ReadU32 = read_bounded_count(buffer, first_value.offset, 1u64);
-            match second_value.code != OK {
+            let list_count_a_read: ReadU32 = read_bounded_count(buffer, primary_id_read.offset, 1u64);
+            match list_count_a_read.code != OK {
                 true -> DecodedTerminatorHead {
-                        code: second_value.code,
+                        code: list_count_a_read.code,
                         offset: start,
                         head: empty_terminator_head()
                     },
                 false ->
                     DecodedTerminatorHead {
                         code: OK,
-                        offset: second_value.offset,
+                        offset: list_count_a_read.offset,
                         head: TerminatorHead {
                             tag: TAG_RETURN_UNIT,
-                            primary_id: first_value.value,
+                            primary_id: primary_id_read.value,
                             secondary_id: 0u64,
                             tertiary_id: 0u64,
                             aux_tag: 0u8,
@@ -904,7 +936,7 @@ machine decode_return_unit(
                             optional_u32: 0u32,
                             has_optional_id: false,
                             optional_id: 0u64,
-                            list_count_a: second_value.value,
+                            list_count_a: list_count_a_read.value,
                             list_count_b: 0u32
                         }
                     }
@@ -919,40 +951,44 @@ machine decode_eliminate_empty(
     offset: u64,
     start: u64
 ) -> DecodedTerminatorHead {
-    let first_value: ReadId = read_id(buffer, offset);
-    let outcome: DecodedTerminatorHead = match first_value.code != OK {
+    let primary_id_read: ReadId = read_id(buffer, offset);
+    let outcome: DecodedTerminatorHead = match primary_id_read.code != OK {
         true -> DecodedTerminatorHead {
-                code: first_value.code,
+                code: primary_id_read.code,
                 offset: start,
                 head: empty_terminator_head()
             },
         false -> {
-            let second_value: ReadId = read_id(buffer, first_value.offset);
-            match second_value.code != OK {
+            let secondary_id_read: ReadId = read_id(buffer, primary_id_read.offset);
+            match secondary_id_read.code != OK {
                 true -> DecodedTerminatorHead {
-                        code: second_value.code,
+                        code: secondary_id_read.code,
                         offset: start,
                         head: empty_terminator_head()
                     },
                 false -> {
-                    let r2: ReadU32 = read_bounded_count(buffer, second_value.offset, 1u64);
-                    match r2.code != OK {
-                        true -> DecodedTerminatorHead { code: r2.code, offset: start, head: empty_terminator_head() },
+                    let list_count_a_read: ReadU32 = read_bounded_count(buffer, secondary_id_read.offset, 1u64);
+                    match list_count_a_read.code != OK {
+                        true -> DecodedTerminatorHead {
+                                code: list_count_a_read.code,
+                                offset: start,
+                                head: empty_terminator_head()
+                            },
                         false ->
                             DecodedTerminatorHead {
                                 code: OK,
-                                offset: r2.offset,
+                                offset: list_count_a_read.offset,
                                 head: TerminatorHead {
                                     tag: TAG_ELIMINATE_EMPTY,
-                                    primary_id: first_value.value,
-                                    secondary_id: second_value.value,
+                                    primary_id: primary_id_read.value,
+                                    secondary_id: secondary_id_read.value,
                                     tertiary_id: 0u64,
                                     aux_tag: 0u8,
                                     has_optional_u32: false,
                                     optional_u32: 0u32,
                                     has_optional_id: false,
                                     optional_id: 0u64,
-                                    list_count_a: r2.value,
+                                    list_count_a: list_count_a_read.value,
                                     list_count_b: 0u32
                                 }
                             }
@@ -969,35 +1005,39 @@ machine decode_external_completion_head(
     offset: u64,
     start: u64
 ) -> DecodedTerminatorHead {
-    let first_value: ReadId = read_id(buffer, offset);
-    let outcome: DecodedTerminatorHead = match first_value.code != OK {
+    let primary_id_read: ReadId = read_id(buffer, offset);
+    let outcome: DecodedTerminatorHead = match primary_id_read.code != OK {
         true -> DecodedTerminatorHead {
-                code: first_value.code,
+                code: primary_id_read.code,
                 offset: start,
                 head: empty_terminator_head()
             },
         false -> {
-            let second_value: ReadId = read_id(buffer, first_value.offset);
-            match second_value.code != OK {
+            let secondary_id_read: ReadId = read_id(buffer, primary_id_read.offset);
+            match secondary_id_read.code != OK {
                 true -> DecodedTerminatorHead {
-                        code: second_value.code,
+                        code: secondary_id_read.code,
                         offset: start,
                         head: empty_terminator_head()
                     },
                 false -> {
-                    let r2: ReadU8 = decode_completion_kind(buffer, second_value.offset);
-                    match r2.code != OK {
-                        true -> DecodedTerminatorHead { code: r2.code, offset: start, head: empty_terminator_head() },
+                    let aux_tag_read: ReadU8 = decode_completion_kind(buffer, secondary_id_read.offset);
+                    match aux_tag_read.code != OK {
+                        true -> DecodedTerminatorHead {
+                                code: aux_tag_read.code,
+                                offset: start,
+                                head: empty_terminator_head()
+                            },
                         false ->
                             DecodedTerminatorHead {
                                 code: OK,
-                                offset: r2.offset,
+                                offset: aux_tag_read.offset,
                                 head: TerminatorHead {
                                     tag: TAG_EXTERNAL_COMPLETION,
-                                    primary_id: first_value.value,
-                                    secondary_id: second_value.value,
+                                    primary_id: primary_id_read.value,
+                                    secondary_id: secondary_id_read.value,
                                     tertiary_id: 0u64,
-                                    aux_tag: r2.value,
+                                    aux_tag: aux_tag_read.value,
                                     has_optional_u32: false,
                                     optional_u32: 0u32,
                                     has_optional_id: false,
@@ -1019,39 +1059,47 @@ machine decode_privilege_exit_head(
     offset: u64,
     start: u64
 ) -> DecodedTerminatorHead {
-    let first_value: ReadId = read_id(buffer, offset);
-    let outcome: DecodedTerminatorHead = match first_value.code != OK {
+    let primary_id_read: ReadId = read_id(buffer, offset);
+    let outcome: DecodedTerminatorHead = match primary_id_read.code != OK {
         true -> DecodedTerminatorHead {
-                code: first_value.code,
+                code: primary_id_read.code,
                 offset: start,
                 head: empty_terminator_head()
             },
         false -> {
-            let second_value: ReadId = read_id(buffer, first_value.offset);
-            match second_value.code != OK {
+            let secondary_id_read: ReadId = read_id(buffer, primary_id_read.offset);
+            match secondary_id_read.code != OK {
                 true -> DecodedTerminatorHead {
-                        code: second_value.code,
+                        code: secondary_id_read.code,
                         offset: start,
                         head: empty_terminator_head()
                     },
                 false -> {
-                    let r2: ReadId = read_id(buffer, second_value.offset);
-                    match r2.code != OK {
-                        true -> DecodedTerminatorHead { code: r2.code, offset: start, head: empty_terminator_head() },
+                    let tertiary_id_read: ReadId = read_id(buffer, secondary_id_read.offset);
+                    match tertiary_id_read.code != OK {
+                        true -> DecodedTerminatorHead {
+                                code: tertiary_id_read.code,
+                                offset: start,
+                                head: empty_terminator_head()
+                            },
                         false -> {
-                            let r3: ReadU8 = decode_privilege_exit_kind(buffer, r2.offset);
-                            match r3.code != OK {
-                                true -> DecodedTerminatorHead { code: r3.code, offset: start, head: empty_terminator_head() },
+                            let aux_tag_read: ReadU8 = decode_privilege_exit_kind(buffer, tertiary_id_read.offset);
+                            match aux_tag_read.code != OK {
+                                true -> DecodedTerminatorHead {
+                                        code: aux_tag_read.code,
+                                        offset: start,
+                                        head: empty_terminator_head()
+                                    },
                                 false ->
                                     DecodedTerminatorHead {
                                         code: OK,
-                                        offset: r3.offset,
+                                        offset: aux_tag_read.offset,
                                         head: TerminatorHead {
                                             tag: TAG_PRIVILEGE_EXIT,
-                                            primary_id: first_value.value,
-                                            secondary_id: second_value.value,
-                                            tertiary_id: r2.value,
-                                            aux_tag: r3.value,
+                                            primary_id: primary_id_read.value,
+                                            secondary_id: secondary_id_read.value,
+                                            tertiary_id: tertiary_id_read.value,
+                                            aux_tag: aux_tag_read.value,
                                             has_optional_u32: false,
                                             optional_u32: 0u32,
                                             has_optional_id: false,
@@ -1240,10 +1288,10 @@ machine encode_structural_case_source(
         source_id == 0u64 -> WireCursor { code: ERR_ZERO_IDENTITY, offset: offset },
         offset > buffer.length || buffer.length - offset < 9u64 -> WireCursor { code: ERR_BUFFER_TOO_SMALL, offset: offset },
         _ -> {
-            let c0: WireCursor = write_u8(buffer, offset, TAG_STRUCTURAL_CASE);
-            match c0.code != OK {
-                true -> WireCursor { code: c0.code, offset: offset },
-                false -> write_id(buffer, c0.offset, source_id)
+            let after_tag_structural_case: WireCursor = write_u8(buffer, offset, TAG_STRUCTURAL_CASE);
+            match after_tag_structural_case.code != OK {
+                true -> WireCursor { code: after_tag_structural_case.code, offset: offset },
+                false -> write_id(buffer, after_tag_structural_case.offset, source_id)
             }
         }
     };
@@ -1255,18 +1303,18 @@ machine decode_structural_case_source(
     offset: u64,
     start: u64
 ) -> DecodedTerminatorHead {
-    let first_value: ReadId = read_id(buffer, offset);
-    let outcome: DecodedTerminatorHead = match first_value.code != OK {
+    let primary_id_read: ReadId = read_id(buffer, offset);
+    let outcome: DecodedTerminatorHead = match primary_id_read.code != OK {
         true -> DecodedTerminatorHead {
-                code: first_value.code,
+                code: primary_id_read.code,
                 offset: start,
                 head: empty_terminator_head()
             },
         false -> {
             mutable head: TerminatorHead = empty_terminator_head();
             head.tag = TAG_STRUCTURAL_CASE;
-            head.primary_id = first_value.value;
-            DecodedTerminatorHead { code: OK, offset: first_value.offset, head: head }
+            head.primary_id = primary_id_read.value;
+            DecodedTerminatorHead { code: OK, offset: primary_id_read.offset, head: head }
         }
     };
     outcome
@@ -1283,22 +1331,22 @@ machine encode_return_structural_prefix(
         edge_id == 0u64 || source_place_id == 0u64 -> WireCursor { code: ERR_ZERO_IDENTITY, offset: offset },
         offset > buffer.length || buffer.length - offset < 21u64 -> WireCursor { code: ERR_BUFFER_TOO_SMALL, offset: offset },
         _ -> {
-            let c0: WireCursor = write_u8(buffer, offset, TAG_RETURN_STRUCTURAL);
-            let c1: WireCursor = match c0.code == OK {
-                true -> write_id(buffer, c0.offset, edge_id),
-                false -> c0
+            let after_tag_return_structural: WireCursor = write_u8(buffer, offset, TAG_RETURN_STRUCTURAL);
+            let after_edge_id: WireCursor = match after_tag_return_structural.code == OK {
+                true -> write_id(buffer, after_tag_return_structural.offset, edge_id),
+                false -> after_tag_return_structural
             };
-            let c2: WireCursor = match c1.code == OK {
-                true -> write_id(buffer, c1.offset, source_place_id),
-                false -> c1
+            let after_source_place_id: WireCursor = match after_edge_id.code == OK {
+                true -> write_id(buffer, after_edge_id.offset, source_place_id),
+                false -> after_edge_id
             };
-            let c3: WireCursor = match c2.code == OK {
-                true -> write_u32_le(buffer, c2.offset, claim_count),
-                false -> c2
+            let after_claim_count: WireCursor = match after_source_place_id.code == OK {
+                true -> write_u32_le(buffer, after_source_place_id.offset, claim_count),
+                false -> after_source_place_id
             };
-            match c3.code == OK {
-                true -> c3,
-                false -> WireCursor { code: c3.code, offset: offset }
+            match after_claim_count.code == OK {
+                true -> after_claim_count,
+                false -> WireCursor { code: after_claim_count.code, offset: offset }
             }
         }
     };
@@ -1310,32 +1358,36 @@ machine decode_return_structural_prefix(
     offset: u64,
     start: u64
 ) -> DecodedTerminatorHead {
-    let first_value: ReadId = read_id(buffer, offset);
-    let outcome: DecodedTerminatorHead = match first_value.code != OK {
+    let primary_id_read: ReadId = read_id(buffer, offset);
+    let outcome: DecodedTerminatorHead = match primary_id_read.code != OK {
         true -> DecodedTerminatorHead {
-                code: first_value.code,
+                code: primary_id_read.code,
                 offset: start,
                 head: empty_terminator_head()
             },
         false -> {
-            let second_value: ReadId = read_id(buffer, first_value.offset);
-            match second_value.code != OK {
+            let secondary_id_read: ReadId = read_id(buffer, primary_id_read.offset);
+            match secondary_id_read.code != OK {
                 true -> DecodedTerminatorHead {
-                        code: second_value.code,
+                        code: secondary_id_read.code,
                         offset: start,
                         head: empty_terminator_head()
                     },
                 false -> {
-                    let r2: ReadU32 = read_bounded_count(buffer, second_value.offset, 12u64);
-                    match r2.code != OK {
-                        true -> DecodedTerminatorHead { code: r2.code, offset: start, head: empty_terminator_head() },
+                    let list_count_a_read: ReadU32 = read_bounded_count(buffer, secondary_id_read.offset, 12u64);
+                    match list_count_a_read.code != OK {
+                        true -> DecodedTerminatorHead {
+                                code: list_count_a_read.code,
+                                offset: start,
+                                head: empty_terminator_head()
+                            },
                         false -> {
                             mutable head: TerminatorHead = empty_terminator_head();
                             head.tag = TAG_RETURN_STRUCTURAL;
-                            head.primary_id = first_value.value;
-                            head.secondary_id = second_value.value;
-                            head.list_count_a = r2.value;
-                            DecodedTerminatorHead { code: OK, offset: r2.offset, head: head }
+                            head.primary_id = primary_id_read.value;
+                            head.secondary_id = secondary_id_read.value;
+                            head.list_count_a = list_count_a_read.value;
+                            DecodedTerminatorHead { code: OK, offset: list_count_a_read.offset, head: head }
                         }
                     }
                 }
@@ -1362,22 +1414,25 @@ public machine encode_structural_case_head(
         offset > buffer.length || buffer.length - offset < 17u64 -> WireCursor { code: ERR_BUFFER_TOO_SMALL, offset: offset },
         _ -> {
             mutable writer: |decl_wire|::WireWriter = |decl_wire|::WireWriter { offset: offset, role: |decl_wire|::ROLE_CLOSED_PUBLICATION };
-            let s0: u8 = |decl_wire|::write_u8(@mutable writer, buffer, TAG_STRUCTURAL_CASE);
-            let s1: u8 = match s0 == |codec|::CODEC_OK {
+            let tag_structural_case_write_status: u8 = |decl_wire|::write_u8(@mutable writer, buffer, TAG_STRUCTURAL_CASE);
+            let source_id_write_status: u8 = match tag_structural_case_write_status == |codec|::CODEC_OK {
                 true -> |decl_wire|::write_id(@mutable writer, buffer, source_id),
-                false -> s0
+                false -> tag_structural_case_write_status
             };
-            let s2: u8 = match s1 == |codec|::CODEC_OK {
+            let path_write_status: u8 = match source_id_write_status == |codec|::CODEC_OK {
                 true -> |places|::encode_structural_path(@mutable writer, buffer, path),
-                false -> s1
+                false -> source_id_write_status
             };
-            let s3: u8 = match s2 == |codec|::CODEC_OK {
+            let case_count_write_status: u8 = match path_write_status == |codec|::CODEC_OK {
                 true -> |decl_wire|::write_u32(@mutable writer, buffer, case_count),
-                false -> s2
+                false -> path_write_status
             };
-            match s3 == |codec|::CODEC_OK {
+            match case_count_write_status == |codec|::CODEC_OK {
                 true -> WireCursor { code: OK, offset: writer.offset },
-                false -> WireCursor { code: codec_status_to_error(s3, true), offset: offset }
+                false -> WireCursor {
+                        code: codec_status_to_error(case_count_write_status, true),
+                        offset: offset
+                    }
             }
         }
     };
@@ -1403,15 +1458,15 @@ public machine decode_structural_case_head(
                 head: empty_terminator_head()
             },
         _ -> {
-            let r_src: ReadId = read_id(buffer, r_tag.offset);
-            match r_src.code != OK {
+            let source_id_read: ReadId = read_id(buffer, r_tag.offset);
+            match source_id_read.code != OK {
                 true -> DecodedTerminatorHead {
-                        code: r_src.code,
+                        code: source_id_read.code,
                         offset: offset,
                         head: empty_terminator_head()
                     },
                 false -> {
-                    mutable reader: |decl_wire|::WireReader = |decl_wire|::WireReader { offset: r_src.offset };
+                    mutable reader: |decl_wire|::WireReader = |decl_wire|::WireReader { offset: source_id_read.offset };
                     let p_status: u8 = |places|::decode_structural_path(@mutable reader, buffer, out_path);
                     match p_status != |codec|::CODEC_OK {
                         true -> {
@@ -1436,7 +1491,7 @@ public machine decode_structural_case_head(
                                 false -> {
                                     mutable head: TerminatorHead = empty_terminator_head();
                                     head.tag = TAG_STRUCTURAL_CASE;
-                                    head.primary_id = r_src.value;
+                                    head.primary_id = source_id_read.value;
                                     head.list_count_a = r_cnt.value;
                                     DecodedTerminatorHead { code: OK, offset: r_cnt.offset, head: head }
                                 }
@@ -1467,22 +1522,25 @@ public machine encode_case_successor_prefix(
         offset > buffer.length || buffer.length - offset < 28u64 -> WireCursor { code: ERR_BUFFER_TOO_SMALL, offset: offset },
         _ -> {
             mutable writer: |decl_wire|::WireWriter = |decl_wire|::WireWriter { offset: offset, role: |decl_wire|::ROLE_CLOSED_PUBLICATION };
-            let s0: u8 = |decl_wire|::write_id(@mutable writer, buffer, edge_id);
-            let s1: u8 = match s0 == |codec|::CODEC_OK {
+            let edge_id_write_status: u8 = |decl_wire|::write_id(@mutable writer, buffer, edge_id);
+            let target_id_write_status: u8 = match edge_id_write_status == |codec|::CODEC_OK {
                 true -> |decl_wire|::write_id(@mutable writer, buffer, target_id),
-                false -> s0
+                false -> edge_id_write_status
             };
-            let s2: u8 = match s1 == |codec|::CODEC_OK {
+            let case_id_write_status: u8 = match target_id_write_status == |codec|::CODEC_OK {
                 true -> |decl_wire|::write_id(@mutable writer, buffer, case_id),
-                false -> s1
+                false -> target_id_write_status
             };
-            let s3: u8 = match s2 == |codec|::CODEC_OK {
+            let payload_fields_write_status: u8 = match case_id_write_status == |codec|::CODEC_OK {
                 true -> |decl_wire|::write_ids(@mutable writer, buffer, payload_fields),
-                false -> s2
+                false -> case_id_write_status
             };
-            match s3 == |codec|::CODEC_OK {
+            match payload_fields_write_status == |codec|::CODEC_OK {
                 true -> WireCursor { code: OK, offset: writer.offset },
-                false -> WireCursor { code: codec_status_to_error(s3, true), offset: offset }
+                false -> WireCursor {
+                        code: codec_status_to_error(payload_fields_write_status, true),
+                        offset: offset
+                    }
             }
         }
     };
@@ -1520,9 +1578,9 @@ machine write_return_claims(
     buffer: @mutable [u8],
     claims: @[ReturnClaimBinding]
 ) -> u8 {
-    let s0: u8 = |decl_wire|::write_len(writer, buffer, claims.length);
-    transition s0 == |codec|::CODEC_OK {
-        false -> s0,
+    let claims_length_write_status: u8 = |decl_wire|::write_len(writer, buffer, claims.length);
+    transition claims_length_write_status == |codec|::CODEC_OK {
+        false -> claims_length_write_status,
         true -> write_loop(writer, buffer, claims, 0u64)
     }
 
@@ -1572,26 +1630,29 @@ public machine encode_return_structural(
         offset > buffer.length || buffer.length - offset < 25u64 -> WireCursor { code: ERR_BUFFER_TOO_SMALL, offset: offset },
         _ -> {
             mutable writer: |decl_wire|::WireWriter = |decl_wire|::WireWriter { offset: offset, role: |decl_wire|::ROLE_CLOSED_PUBLICATION };
-            let s0: u8 = |decl_wire|::write_u8(@mutable writer, buffer, TAG_RETURN_STRUCTURAL);
-            let s1: u8 = match s0 == |codec|::CODEC_OK {
+            let tag_return_structural_write_status: u8 = |decl_wire|::write_u8(@mutable writer, buffer, TAG_RETURN_STRUCTURAL);
+            let edge_id_write_status: u8 = match tag_return_structural_write_status == |codec|::CODEC_OK {
                 true -> |decl_wire|::write_id(@mutable writer, buffer, edge_id),
-                false -> s0
+                false -> tag_return_structural_write_status
             };
-            let s2: u8 = match s1 == |codec|::CODEC_OK {
+            let source_place_id_write_status: u8 = match edge_id_write_status == |codec|::CODEC_OK {
                 true -> |decl_wire|::write_id(@mutable writer, buffer, source_place_id),
-                false -> s1
+                false -> edge_id_write_status
             };
-            let s3: u8 = match s2 == |codec|::CODEC_OK {
+            let returned_claims_write_status: u8 = match source_place_id_write_status == |codec|::CODEC_OK {
                 true -> write_return_claims(@mutable writer, buffer, returned_claims),
-                false -> s2
+                false -> source_place_id_write_status
             };
-            let s4: u8 = match s3 == |codec|::CODEC_OK {
+            let cleanup_count_write_status: u8 = match returned_claims_write_status == |codec|::CODEC_OK {
                 true -> |decl_wire|::write_u32(@mutable writer, buffer, cleanup_count),
-                false -> s3
+                false -> returned_claims_write_status
             };
-            match s4 == |codec|::CODEC_OK {
+            match cleanup_count_write_status == |codec|::CODEC_OK {
                 true -> WireCursor { code: OK, offset: writer.offset },
-                false -> WireCursor { code: codec_status_to_error(s4, true), offset: offset }
+                false -> WireCursor {
+                        code: codec_status_to_error(cleanup_count_write_status, true),
+                        offset: offset
+                    }
             }
         }
     };
@@ -1616,26 +1677,29 @@ public machine encode_external_completion_prefix(
         offset > buffer.length || buffer.length - offset < 22u64 -> WireCursor { code: ERR_BUFFER_TOO_SMALL, offset: offset },
         _ -> {
             mutable writer: |decl_wire|::WireWriter = |decl_wire|::WireWriter { offset: offset, role: |decl_wire|::ROLE_CLOSED_PUBLICATION };
-            let s0: u8 = |decl_wire|::write_u8(@mutable writer, buffer, TAG_EXTERNAL_COMPLETION);
-            let s1: u8 = match s0 == |codec|::CODEC_OK {
+            let tag_external_completion_write_status: u8 = |decl_wire|::write_u8(@mutable writer, buffer, TAG_EXTERNAL_COMPLETION);
+            let edge_id_write_status: u8 = match tag_external_completion_write_status == |codec|::CODEC_OK {
                 true -> |decl_wire|::write_id(@mutable writer, buffer, edge_id),
-                false -> s0
+                false -> tag_external_completion_write_status
             };
-            let s2: u8 = match s1 == |codec|::CODEC_OK {
+            let boundary_id_write_status: u8 = match edge_id_write_status == |codec|::CODEC_OK {
                 true -> |decl_wire|::write_id(@mutable writer, buffer, boundary_id),
-                false -> s1
+                false -> edge_id_write_status
             };
-            let s3: u8 = match s2 == |codec|::CODEC_OK {
+            let kind_write_status: u8 = match boundary_id_write_status == |codec|::CODEC_OK {
                 true -> |decl_wire|::write_u8(@mutable writer, buffer, kind),
-                false -> s2
+                false -> boundary_id_write_status
             };
-            let s4: u8 = match s3 == |codec|::CODEC_OK {
+            let scalar_arguments_write_status: u8 = match kind_write_status == |codec|::CODEC_OK {
                 true -> |decl_wire|::write_ids(@mutable writer, buffer, scalar_arguments),
-                false -> s3
+                false -> kind_write_status
             };
-            match s4 == |codec|::CODEC_OK {
+            match scalar_arguments_write_status == |codec|::CODEC_OK {
                 true -> WireCursor { code: OK, offset: writer.offset },
-                false -> WireCursor { code: codec_status_to_error(s4, true), offset: offset }
+                false -> WireCursor {
+                        code: codec_status_to_error(scalar_arguments_write_status, true),
+                        offset: offset
+                    }
             }
         }
     };
@@ -1654,14 +1718,17 @@ public machine encode_external_completion_tail(
         true -> WireCursor { code: ERR_BUFFER_TOO_SMALL, offset: offset },
         false -> {
             mutable writer: |decl_wire|::WireWriter = |decl_wire|::WireWriter { offset: offset, role: |decl_wire|::ROLE_CLOSED_PUBLICATION };
-            let s0: u8 = |decl_wire|::write_ids(@mutable writer, buffer, requirement_obligations);
-            let s1: u8 = match s0 == |codec|::CODEC_OK {
+            let requirement_obligations_write_status: u8 = |decl_wire|::write_ids(@mutable writer, buffer, requirement_obligations);
+            let frontier_lower_bound_write_status: u8 = match requirement_obligations_write_status == |codec|::CODEC_OK {
                 true -> |decl_wire|::write_ids(@mutable writer, buffer, frontier_lower_bound),
-                false -> s0
+                false -> requirement_obligations_write_status
             };
-            match s1 == |codec|::CODEC_OK {
+            match frontier_lower_bound_write_status == |codec|::CODEC_OK {
                 true -> WireCursor { code: OK, offset: writer.offset },
-                false -> WireCursor { code: codec_status_to_error(s1, true), offset: offset }
+                false -> WireCursor {
+                        code: codec_status_to_error(frontier_lower_bound_write_status, true),
+                        offset: offset
+                    }
             }
         }
     };
@@ -1679,18 +1746,23 @@ public machine encode_external_completion_scalar(
     requirement_obligations: @[u64],
     frontier_lower_bound: @[u64]
 ) -> WireCursor {
-    let first_value: WireCursor = encode_external_completion_prefix(buffer, offset, edge_id, boundary_id, kind, scalar_arguments);
-    let outcome: WireCursor = match first_value.code != OK {
-        true -> WireCursor { code: first_value.code, offset: offset },
+    let after_scalar_arguments: WireCursor = encode_external_completion_prefix(buffer, offset, edge_id, boundary_id, kind, scalar_arguments);
+    let outcome: WireCursor = match after_scalar_arguments.code != OK {
+        true -> WireCursor { code: after_scalar_arguments.code, offset: offset },
         false -> {
-            let second_value: WireCursor = write_u32_le(buffer, first_value.offset, 0u32);
-            match second_value.code != OK {
-                true -> WireCursor { code: second_value.code, offset: offset },
+            let after_u32_le: WireCursor = write_u32_le(buffer, after_scalar_arguments.offset, 0u32);
+            match after_u32_le.code != OK {
+                true -> WireCursor { code: after_u32_le.code, offset: offset },
                 false -> {
-                    let r2: WireCursor = encode_external_completion_tail(buffer, second_value.offset, requirement_obligations, frontier_lower_bound);
-                    match r2.code == OK {
-                        true -> r2,
-                        false -> WireCursor { code: r2.code, offset: offset }
+                    let after_frontier_lower_bound: WireCursor = encode_external_completion_tail(
+                        buffer,
+                        after_u32_le.offset,
+                        requirement_obligations,
+                        frontier_lower_bound
+                    );
+                    match after_frontier_lower_bound.code == OK {
+                        true -> after_frontier_lower_bound,
+                        false -> WireCursor { code: after_frontier_lower_bound.code, offset: offset }
                     }
                 }
             }

@@ -8,7 +8,8 @@ public trait BuildProviderIdentityAndDefaultsTests {
 machine assert_true(
     condition: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition condition {
         true -> {},
         false -> {
@@ -19,7 +20,8 @@ machine assert_true(
 
 public machine test_choice_encoding_and_tags()
     satisfies BuildProviderIdentityAndDefaultsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let declaration_rows: [|provider_identity_and_defaults|::SelectionRowShape; 2] = [
         |provider_identity_and_defaults|::SelectionRowShape { is_operator_family: false, record_constant_count: 0u64 },
         |provider_identity_and_defaults|::SelectionRowShape { is_operator_family: false, record_constant_count: 0u64 }
@@ -69,7 +71,8 @@ public machine test_choice_encoding_and_tags()
 
 public machine test_source_pool_interning()
     satisfies BuildProviderIdentityAndDefaultsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let empty_entry: |provider_identity_and_defaults|::SourceIdentityEntry = |provider_identity_and_defaults|::SourceIdentityEntry {
         source_identifier: 0u64,
         path_digest: 0u64,
@@ -159,7 +162,8 @@ public machine test_source_pool_interning()
 
 public machine test_default_reach_and_custody()
     satisfies BuildProviderIdentityAndDefaultsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let subjects: [u64; 2] = [10u64, 20u64];
     let matching_selected: [u64; 2] = [99u64, 20u64];
     let disjoint_selected: [u64; 2] = [99u64, 88u64];
@@ -227,7 +231,8 @@ public machine test_default_reach_and_custody()
 
 public machine test_fail_closed_owner_tags_and_anonymous_digest_normalization()
     satisfies BuildProviderIdentityAndDefaultsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Invalid owner frame zeroes all tags.
     let bad_frame: |provider_identity_and_defaults|::SourceOwnerFrame = |provider_identity_and_defaults|::encode_source_owner(true, 9u8, 9u8, 9u8);
     assert_true(!bad_frame.valid && bad_frame.byte_count == 0u64 && bad_frame.presence_tag == 0u8 && bad_frame.scope_tag == 0u8 && bad_frame.origin_tag == 0u8
@@ -258,12 +263,12 @@ public machine test_fail_closed_owner_tags_and_anonymous_digest_normalization()
         resolution_stratum: 0u8,
         content_digest: 30u64
     };
-    let bad_res: |provider_identity_and_defaults|::SourceInternOutcome = |provider_identity_and_defaults|::intern_selection_source(
+    let bad_result: |provider_identity_and_defaults|::SourceInternOutcome = |provider_identity_and_defaults|::intern_selection_source(
         @mutable pool[..],
         0u64,
         bad_source
     );
-    assert_true(bad_res.status == |provider_identity_and_defaults|::INTERN_STATUS_INVALID_OWNER && bad_res.next_pool_count == 0u64);
+    assert_true(bad_result.status == |provider_identity_and_defaults|::INTERN_STATUS_INVALID_OWNER && bad_result.next_pool_count == 0u64);
 
     // Anonymous sources ignore stale package_identity_digest and normalize stored digest to 0.
     let anon_a: |provider_identity_and_defaults|::SourceIdentityEntry = |provider_identity_and_defaults|::SourceIdentityEntry {
@@ -288,16 +293,17 @@ public machine test_fail_closed_owner_tags_and_anonymous_digest_normalization()
         resolution_stratum: |provider_identity_and_defaults|::STRATUM_BASE,
         content_digest: 30u64
     };
-    let second_value: |provider_identity_and_defaults|::SourceInternOutcome = |provider_identity_and_defaults|::intern_selection_source(
+    let intern_selection_source_result: |provider_identity_and_defaults|::SourceInternOutcome = |provider_identity_and_defaults|::intern_selection_source(
         @mutable pool[..],
         0u64,
         anon_a
     );
-    assert_true(second_value.status == |provider_identity_and_defaults|::INTERN_STATUS_INSERTED && pool[0u64].package_identity_digest == 0u64);
-    let r2: |provider_identity_and_defaults|::SourceInternOutcome = |provider_identity_and_defaults|::intern_selection_source(
+    assert_true(intern_selection_source_result.status == |provider_identity_and_defaults|::INTERN_STATUS_INSERTED && pool[0u64].package_identity_digest == 0u64);
+    let source_intern_outcome: |provider_identity_and_defaults|::SourceInternOutcome = |provider_identity_and_defaults|::intern_selection_source(
         @mutable pool[..],
-        second_value.next_pool_count,
+        intern_selection_source_result.next_pool_count,
         anon_b
     );
-    assert_true(r2.status == |provider_identity_and_defaults|::INTERN_STATUS_HIT && r2.slot_identifier == 0u64 && r2.next_pool_count == 1u64);
+    assert_true(source_intern_outcome.status == |provider_identity_and_defaults|::INTERN_STATUS_HIT && source_intern_outcome.slot_identifier == 0u64
+        && source_intern_outcome.next_pool_count == 1u64);
 }

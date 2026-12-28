@@ -2,17 +2,17 @@
 // binary validator (`binary/validator_body.omg`).
 
 use binary/validator_body.omg as vbody;
-use binary/validator_sections.omg as vs;
+use binary/validator_sections.omg;
 use wasm.omg as entry;
 
 public data ValidatorBodyTestBufs {
-    types: [|vs|::FuncTypeSpan; 16];
+    types: [|validator_sections|::FuncTypeSpan; 16];
     val_type_pool: [u8; 64];
     imported_func_types: [u32; 16];
     defined_func_types: [u32; 16];
     table_elem_types: [u8; 16];
-    globals: [|vs|::DecodedGlobal; 16];
-    export_spans: [|vs|::ExportNameSpan; 32];
+    globals: [|validator_sections|::DecodedGlobal; 16];
+    export_spans: [|validator_sections|::ExportNameSpan; 32];
     locals_scratch: [u8; 64];
     val_stack: [u8; 128];
     ctrl_stack: [|vbody|::BodyControlFrame; 32];
@@ -22,9 +22,10 @@ public data ValidatorBodyTestBufs {
 public data ValidatorBodyTestFn = machine(bufs: @mutable ValidatorBodyTestBufs) crashes? Trap;
 
 public machine with_validator_body_bufs<const Test: ValidatorBodyTestFn>()
-    crashes? Trap {
-    mutable bufs: ValidatorBodyTestBufs;
-    Test(@mutable bufs);
+    crashes? Trap
+{
+    mutable buffers: ValidatorBodyTestBufs;
+    Test(@mutable buffers);
 }
 
 public trait WasmValidatorBodyTests {
@@ -35,10 +36,11 @@ public trait WasmValidatorBodyTests {
 }
 
 machine require_true(
-    cond: bool8
+    condition: bool8
 )
-    crashes? Trap {
-    transition cond {
+    crashes? Trap
+{
+    transition condition {
         true -> {},
         _ -> {
             crash Trap;
@@ -47,7 +49,7 @@ machine require_true(
 }
 
 machine run_validate(
-    bufs: @mutable ValidatorBodyTestBufs,
+    buffers: @mutable ValidatorBodyTestBufs,
     bytes: @[u8],
     expect_memory64: bool8,
     expected_imports: u64
@@ -57,17 +59,17 @@ machine run_validate(
         bytes.length,
         expect_memory64,
         expected_imports,
-        @mutable bufs.types[..],
-        @mutable bufs.val_type_pool[..],
-        @mutable bufs.imported_func_types[..],
-        @mutable bufs.defined_func_types[..],
-        @mutable bufs.table_elem_types[..],
-        @mutable bufs.globals[..],
-        @mutable bufs.export_spans[..],
-        @mutable bufs.locals_scratch[..],
-        @mutable bufs.val_stack[..],
-        @mutable bufs.ctrl_stack[..],
-        @mutable bufs.br_table_scratch[..]
+        @mutable buffers.types[..],
+        @mutable buffers.val_type_pool[..],
+        @mutable buffers.imported_func_types[..],
+        @mutable buffers.defined_func_types[..],
+        @mutable buffers.table_elem_types[..],
+        @mutable buffers.globals[..],
+        @mutable buffers.export_spans[..],
+        @mutable buffers.locals_scratch[..],
+        @mutable buffers.val_stack[..],
+        @mutable buffers.ctrl_stack[..],
+        @mutable buffers.br_table_scratch[..]
     )
 }
 
@@ -75,7 +77,8 @@ public machine test_wasm_validator_full_module_core_simd_atomics_and_bulk_memory
     bufs: @mutable ValidatorBodyTestBufs
 )
     satisfies WasmValidatorBodyTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Valid multi-function Wasm module exercising Type, Function, Table (funcref),
     // shared Memory32, Global, Export, DataCount, Code (locals, globals, loads,
     // if/else, 0xFE atomics, 0xFD SIMD v128.const/shuffle/any_true, 0xFC bulk
@@ -116,39 +119,40 @@ public machine test_wasm_validator_body_rejects_br_table_rci_simd_and_atomic_err
     bufs: @mutable ValidatorBodyTestBufs
 )
     satisfies WasmValidatorBodyTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Case 1: `br_table` targeting blocks of same arity (1) but mismatched types (i64 vs i32).
     let bad_br_type: [u8; 40] = [
         0x00u8, 0x61u8, 0x73u8, 0x6Du8, 0x01u8, 0x00u8, 0x00u8, 0x00u8, 0x01u8, 0x06u8, 0x01u8, 0x60u8, 0x01u8, 0x7Fu8, 0x01u8, 0x7Fu8, 0x03u8, 0x02u8, 0x01u8,
         0x00u8, 0x0Au8, 0x12u8, 0x01u8, 0x10u8, 0x00u8, 0x02u8, 0x7Eu8, 0x41u8, 0x07u8, 0x20u8, 0x00u8, 0x0Eu8, 0x01u8, 0x00u8, 0x01u8, 0x0Bu8, 0x1Au8, 0x41u8,
         0x00u8, 0x0Bu8
     ];
-    let second_value: |vbody|::ModuleValidateResult = run_validate(bufs, @bad_br_type[..], false, 0u64);
-    require_true(second_value.status == |vbody|::BODY_ERR_TYPE_MISMATCH);
+    let second_module_validate_result: |vbody|::ModuleValidateResult = run_validate(bufs, @bad_br_type[..], false, 0u64);
+    require_true(second_module_validate_result.status == |vbody|::BODY_ERR_TYPE_MISMATCH);
 
     // Case 2: Huge `br_table` count u32::MAX must reject with BODY_ERR_BR_TABLE_COUNT.
     let huge_br: [u8; 30] = [
         0x00u8, 0x61u8, 0x73u8, 0x6Du8, 0x01u8, 0x00u8, 0x00u8, 0x00u8, 0x01u8, 0x04u8, 0x01u8, 0x60u8, 0x00u8, 0x00u8, 0x03u8, 0x02u8, 0x01u8, 0x00u8, 0x0Au8,
         0x0Au8, 0x01u8, 0x08u8, 0x00u8, 0x0Eu8, 0xFFu8, 0xFFu8, 0xFFu8, 0xFFu8, 0x0Fu8, 0x0Bu8
     ];
-    let r2: |vbody|::ModuleValidateResult = run_validate(bufs, @huge_br[..], false, 0u64);
-    require_true(r2.status == |vbody|::BODY_ERR_BR_TABLE_COUNT);
+    let module_validate_result_2: |vbody|::ModuleValidateResult = run_validate(bufs, @huge_br[..], false, 0u64);
+    require_true(module_validate_result_2.status == |vbody|::BODY_ERR_BR_TABLE_COUNT);
 
     // Case 3: `return_call_indirect` targeting an `externref` table must reject with BODY_ERR_BAD_TABLE_ELEM.
     let bad_rci: [u8; 35] = [
         0x00u8, 0x61u8, 0x73u8, 0x6Du8, 0x01u8, 0x00u8, 0x00u8, 0x00u8, 0x01u8, 0x04u8, 0x01u8, 0x60u8, 0x00u8, 0x00u8, 0x03u8, 0x02u8, 0x01u8, 0x00u8, 0x04u8,
         0x04u8, 0x01u8, 0x6Fu8, 0x00u8, 0x01u8, 0x0Au8, 0x09u8, 0x01u8, 0x07u8, 0x00u8, 0x41u8, 0x00u8, 0x13u8, 0x00u8, 0x00u8, 0x0Bu8
     ];
-    let r3: |vbody|::ModuleValidateResult = run_validate(bufs, @bad_rci[..], false, 0u64);
-    require_true(r3.status == |vbody|::BODY_ERR_BAD_TABLE_ELEM);
+    let module_validate_result_3: |vbody|::ModuleValidateResult = run_validate(bufs, @bad_rci[..], false, 0u64);
+    require_true(module_validate_result_3.status == |vbody|::BODY_ERR_BAD_TABLE_ELEM);
 
     // Case 4: `atomic.fence 0x01` (non-zero reserved byte) must reject with BODY_ERR_BAD_ATOMIC_FENCE.
     let bad_fence: [u8; 27] = [
         0x00u8, 0x61u8, 0x73u8, 0x6Du8, 0x01u8, 0x00u8, 0x00u8, 0x00u8, 0x01u8, 0x04u8, 0x01u8, 0x60u8, 0x00u8, 0x00u8, 0x03u8, 0x02u8, 0x01u8, 0x00u8, 0x0Au8,
         0x07u8, 0x01u8, 0x05u8, 0x00u8, 0xFEu8, 0x03u8, 0x01u8, 0x0Bu8
     ];
-    let r4: |vbody|::ModuleValidateResult = run_validate(bufs, @bad_fence[..], false, 0u64);
-    require_true(r4.status == |vbody|::BODY_ERR_BAD_ATOMIC_FENCE);
+    let module_validate_result_4: |vbody|::ModuleValidateResult = run_validate(bufs, @bad_fence[..], false, 0u64);
+    require_true(module_validate_result_4.status == |vbody|::BODY_ERR_BAD_ATOMIC_FENCE);
 
     // Case 5: `i8x16.shuffle` with lane 32 must reject with BODY_ERR_BAD_SIMD_LANE.
     let bad_shuffle: [u8; 79] = [
@@ -158,15 +162,16 @@ public machine test_wasm_validator_body_rejects_br_table_rci_simd_and_atomic_err
         0x00u8, 0x00u8, 0xFDu8, 0x0Du8, 32u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8,
         0x00u8, 0x1Au8, 0x0Bu8
     ];
-    let r5: |vbody|::ModuleValidateResult = run_validate(bufs, @bad_shuffle[..], false, 0u64);
-    require_true(r5.status == |vbody|::BODY_ERR_BAD_SIMD_LANE);
+    let module_validate_result_5: |vbody|::ModuleValidateResult = run_validate(bufs, @bad_shuffle[..], false, 0u64);
+    require_true(module_validate_result_5.status == |vbody|::BODY_ERR_BAD_SIMD_LANE);
 }
 
 public machine test_validator_requires_exact_natural_alignment_for_atomic_ops(
     bufs: @mutable ValidatorBodyTestBufs
 )
     satisfies WasmValidatorBodyTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. Valid wasm32 shared memory with naturally aligned i32.atomic.load (align=2) and memory.atomic.wait64 (align=3).
     let ok_atomic32: [u8; 48] = [
         0x00u8, 0x61u8, 0x73u8, 0x6Du8, 0x01u8, 0x00u8, 0x00u8, 0x00u8, 0x01u8, 0x04u8, 0x01u8, 0x60u8, 0x00u8, 0x00u8, 0x03u8, 0x02u8, 0x01u8, 0x00u8, 0x05u8,

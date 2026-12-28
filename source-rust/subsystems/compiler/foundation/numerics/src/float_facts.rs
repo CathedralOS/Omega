@@ -196,11 +196,11 @@ impl FloatFactFlags {
     /// Note: `finite + finite` can overflow to `±Inf` in quiet IEEE arithmetic,
     /// so finiteness is not preserved unconditionally without range bounds.
     #[inline]
-    pub const fn transfer_add_sub(self, rhs: Self) -> Self {
-        if self.is_known_nan() || rhs.is_known_nan() {
+    pub const fn transfer_add_sub(self, right_operand: Self) -> Self {
+        if self.is_known_nan() || right_operand.is_known_nan() {
             return Self(FLT_KNOWN_NAN);
         }
-        if self.is_known_zero() && rhs.is_known_zero() {
+        if self.is_known_zero() && right_operand.is_known_zero() {
             return Self(FLT_KNOWN_FINITE | FLT_KNOWN_ZERO);
         }
         Self::EMPTY
@@ -208,17 +208,17 @@ impl FloatFactFlags {
 
     /// Sound transfer for quiet IEEE-754 `fmul`.
     #[inline]
-    pub const fn transfer_mul(self, rhs: Self) -> Self {
-        if self.is_known_nan() || rhs.is_known_nan() {
+    pub const fn transfer_mul(self, right_operand: Self) -> Self {
+        if self.is_known_nan() || right_operand.is_known_nan() {
             return Self(FLT_KNOWN_NAN);
         }
-        if (self.is_known_zero() && rhs.is_known_inf())
-            || (self.is_known_inf() && rhs.is_known_zero())
+        if (self.is_known_zero() && right_operand.is_known_inf())
+            || (self.is_known_inf() && right_operand.is_known_zero())
         {
             return Self(FLT_KNOWN_NAN);
         }
-        if (self.is_known_zero() && rhs.is_known_finite())
-            || (rhs.is_known_zero() && self.is_known_finite())
+        if (self.is_known_zero() && right_operand.is_known_finite())
+            || (right_operand.is_known_zero() && self.is_known_finite())
         {
             return Self(FLT_KNOWN_FINITE | FLT_KNOWN_ZERO);
         }
@@ -227,19 +227,19 @@ impl FloatFactFlags {
 
     /// Sound transfer for quiet IEEE-754 `fdiv`.
     #[inline]
-    pub const fn transfer_div(self, rhs: Self) -> Self {
-        if self.is_known_nan() || rhs.is_known_nan() {
+    pub const fn transfer_div(self, right_operand: Self) -> Self {
+        if self.is_known_nan() || right_operand.is_known_nan() {
             return Self(FLT_KNOWN_NAN);
         }
-        if (self.is_known_zero() && rhs.is_known_zero())
-            || (self.is_known_inf() && rhs.is_known_inf())
+        if (self.is_known_zero() && right_operand.is_known_zero())
+            || (self.is_known_inf() && right_operand.is_known_inf())
         {
             return Self(FLT_KNOWN_NAN);
         }
-        if self.is_known_zero() && rhs.is_safe_finite_divisor() {
+        if self.is_known_zero() && right_operand.is_safe_finite_divisor() {
             return Self(FLT_KNOWN_FINITE | FLT_KNOWN_ZERO);
         }
-        if self.is_known_finite() && rhs.is_known_inf() {
+        if self.is_known_finite() && right_operand.is_known_inf() {
             return Self(FLT_KNOWN_FINITE | FLT_KNOWN_ZERO);
         }
         Self::EMPTY

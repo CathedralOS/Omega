@@ -76,10 +76,10 @@ pub(crate) fn admit(
         .iter()
         .enumerate()
         .find_map(|(block_index, block)| {
-            let (start_idx, end_idx) = function
+            let (start_index, end_index) = function
                 .blocks
                 .block_register_instruction_span(block_index, register)?;
-            block.instructions[start_idx..=end_idx]
+            block.instructions[start_index..=end_index]
                 .iter()
                 .position(|candidate| {
                     candidate.operands.iter().any(|operand| {
@@ -87,7 +87,7 @@ pub(crate) fn admit(
                             && operand.access != RegisterOperandAccess::Use
                     })
                 })
-                .map(|offset| (block_index, start_idx + offset))
+                .map(|offset| (block_index, start_index + offset))
         })
         .ok_or(RuntimeSplitError::UnsupportedValue)?;
     let defining = &function.blocks[block_index].instructions[definition_index];
@@ -120,13 +120,15 @@ pub(crate) fn admit(
             continue;
         }
         let previous_uses = uses;
-        if let Some((start_idx, end_idx)) = function
+        if let Some((start_index, end_index)) = function
             .blocks
             .block_register_instruction_span(current_block_index, register)
         {
-            for (offset, instruction) in block.instructions[start_idx..=end_idx].iter().enumerate()
+            for (offset, instruction) in block.instructions[start_index..=end_index]
+                .iter()
+                .enumerate()
             {
-                let instruction_index = start_idx + offset;
+                let instruction_index = start_index + offset;
                 if current_block_index == block_index && instruction_index == definition_index {
                     continue;
                 }

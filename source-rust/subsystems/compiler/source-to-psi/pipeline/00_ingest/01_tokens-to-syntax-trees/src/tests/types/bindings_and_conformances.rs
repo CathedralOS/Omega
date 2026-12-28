@@ -280,12 +280,12 @@ fn assert_binding_relevance(source: &str) {
         | syntax_trees::statement::StatementNode::Dispatch(_)
         | syntax_trees::statement::StatementNode::AuthoredAssembly(_) => panic!("local binding"),
     };
-    let x = local(*first);
-    let y = local(*second);
-    assert_eq!(x.relevance, BindingRelevance::Erased);
-    assert!(!x.is_mutable);
-    assert_eq!(y.relevance, BindingRelevance::Relevant);
-    assert!(y.is_mutable);
+    let first_local = local(*first);
+    let second_local = local(*second);
+    assert_eq!(first_local.relevance, BindingRelevance::Erased);
+    assert!(!first_local.is_mutable);
+    assert_eq!(second_local.relevance, BindingRelevance::Relevant);
+    assert!(second_local.is_mutable);
 }
 
 #[test]

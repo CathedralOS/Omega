@@ -114,18 +114,18 @@ public machine encode_structural_referent(
     let outcome: u8 = match referent_id == 0u64 {
         true -> |codec|::CODEC_ERR_ZERO_IDENTITY,
         false -> {
-            let s0: u8 = |wire|::write_u64(writer, buffer, referent_id);
-            let s1: u8 = match s0 == |codec|::CODEC_OK {
+            let referent_id_write_status: u8 = |wire|::write_u64(writer, buffer, referent_id);
+            let identity_write_status: u8 = match referent_id_write_status == |codec|::CODEC_OK {
                 true -> |wire|::write_u32(writer, buffer, identity),
-                false -> s0
+                false -> referent_id_write_status
             };
-            let s2: u8 = match s1 == |codec|::CODEC_OK {
+            let foreign_descriptor_write_status: u8 = match identity_write_status == |codec|::CODEC_OK {
                 true -> |wire|::write_bool(writer, buffer, foreign_descriptor),
-                false -> s1
+                false -> identity_write_status
             };
-            match s2 == |codec|::CODEC_OK {
+            match foreign_descriptor_write_status == |codec|::CODEC_OK {
                 true -> |wire|::write_bool(writer, buffer, abstract_opaque),
-                false -> s2
+                false -> foreign_descriptor_write_status
             }
         }
     };
@@ -143,20 +143,20 @@ public machine encode_service(
     parents: @[u64]
 ) -> u8 {
     let start_offset: u64 = writer.offset;
-    let s0: u8 = |wire|::write_id(writer, buffer, service_id);
-    let s1: u8 = match s0 == |codec|::CODEC_OK {
+    let service_id_write_status: u8 = |wire|::write_id(writer, buffer, service_id);
+    let identity_write_status: u8 = match service_id_write_status == |codec|::CODEC_OK {
         true -> |wire|::write_u32(writer, buffer, identity),
-        false -> s0
+        false -> service_id_write_status
     };
-    let s2: u8 = match s1 == |codec|::CODEC_OK {
+    let parents_write_status: u8 = match identity_write_status == |codec|::CODEC_OK {
         true -> |wire|::write_ids(writer, buffer, parents),
-        false -> s1
+        false -> identity_write_status
     };
-    let outcome: u8 = match s2 == |codec|::CODEC_OK {
+    let outcome: u8 = match parents_write_status == |codec|::CODEC_OK {
         true -> |codec|::CODEC_OK,
         false -> {
             writer.offset = start_offset;
-            s2
+            parents_write_status
         }
     };
     outcome
@@ -185,16 +185,16 @@ public machine encode_root_service_reach_with_deps(
     dependency_count: u64
 ) -> u8 {
     let start_offset: u64 = writer.offset;
-    let s0: u8 = |wire|::write_ids(writer, buffer, concrete);
-    let s1: u8 = match s0 == |codec|::CODEC_OK {
+    let concrete_write_status: u8 = |wire|::write_ids(writer, buffer, concrete);
+    let dependency_count_write_status: u8 = match concrete_write_status == |codec|::CODEC_OK {
         true -> |wire|::write_len(writer, buffer, dependency_count),
-        false -> s0
+        false -> concrete_write_status
     };
-    let outcome: u8 = match s1 == |codec|::CODEC_OK {
+    let outcome: u8 = match dependency_count_write_status == |codec|::CODEC_OK {
         true -> |codec|::CODEC_OK,
         false -> {
             writer.offset = start_offset;
-            s1
+            dependency_count_write_status
         }
     };
     outcome
@@ -211,16 +211,16 @@ public machine encode_reach_dependency(
     upper_bound: @[u64]
 ) -> u8 {
     let start_offset: u64 = writer.offset;
-    let s0: u8 = |wire|::write_u32(writer, buffer, requirement_identity);
-    let s1: u8 = match s0 == |codec|::CODEC_OK {
+    let requirement_identity_write_status: u8 = |wire|::write_u32(writer, buffer, requirement_identity);
+    let upper_bound_write_status: u8 = match requirement_identity_write_status == |codec|::CODEC_OK {
         true -> |wire|::write_ids(writer, buffer, upper_bound),
-        false -> s0
+        false -> requirement_identity_write_status
     };
-    let outcome: u8 = match s1 == |codec|::CODEC_OK {
+    let outcome: u8 = match upper_bound_write_status == |codec|::CODEC_OK {
         true -> |codec|::CODEC_OK,
         false -> {
             writer.offset = start_offset;
-            s1
+            upper_bound_write_status
         }
     };
     outcome

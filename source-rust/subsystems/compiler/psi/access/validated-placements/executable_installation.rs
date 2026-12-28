@@ -535,15 +535,15 @@ mod tests {
             .freeze()
             .expect("freeze");
         // Final-byte tamper rejects and preserves the frozen placement.
-        let (frozen, err) = validated
+        let (frozen, error) = validated
             .validate_final_bytes([0x99; 32], 4096)
             .expect_err("tampered final bytes must reject");
-        assert!(err.0.contains("digest mismatch"));
+        assert!(error.0.contains("digest mismatch"));
         let validated = frozen
             .validate_final_bytes([0x44; 32], 4096)
             .expect("exact digest passes");
         // Unsupported W^X rejects and preserves the validated placement.
-        let (validated, err) = validated
+        let (validated, error) = validated
             .install(InstallationProviderReport {
                 wx_mode: WriteXorExecuteMode::Unsupported,
                 audience: InstallationAudience::DormantOrLocal,
@@ -552,9 +552,9 @@ mod tests {
                 replacement_quiescence_proved: true,
             })
             .expect_err("Unsupported W^X must reject");
-        assert!(err.0.contains("Unsupported"));
+        assert!(error.0.contains("Unsupported"));
         // Active replacement without quiescence rejects.
-        let (validated, err) = validated
+        let (validated, error) = validated
             .install(InstallationProviderReport {
                 wx_mode: WriteXorExecuteMode::HardwareEnforced,
                 audience: InstallationAudience::ActiveExecutorReplacement,
@@ -563,7 +563,7 @@ mod tests {
                 replacement_quiescence_proved: false,
             })
             .expect_err("missing quiescence must reject");
-        assert!(err.0.contains("quiescence"));
+        assert!(error.0.contains("quiescence"));
         let installed = validated
             .install(InstallationProviderReport {
                 wx_mode: WriteXorExecuteMode::HardwareEnforced,
@@ -574,7 +574,7 @@ mod tests {
             })
             .expect("complete active replacement installs");
         // Incomplete retirement drain quarantines without restoring Writable.
-        let (quarantined, err) = installed
+        let (quarantined, error) = installed
             .retire(RetirementCompletionFacts {
                 quiescent: false,
                 execute_removed: true,
@@ -582,17 +582,17 @@ mod tests {
                 provider_completed: true,
             })
             .expect_err("non-quiescent retirement must quarantine");
-        assert!(err.0.contains("quarantined"));
+        assert!(error.0.contains("quarantined"));
         assert!(matches!(
             quarantined.phase(),
             CodePlacementPhase::Quarantined { .. }
         ));
         // Mutating the artifact destroys AdmittedExecutable.
         artifact.invalidate_on_mutation();
-        let (_, err) = CodePlacement::new_writable(placement_id, 8192)
+        let (_, error) = CodePlacement::new_writable(placement_id, 8192)
             .expect("writable")
             .materialize(&artifact, [0x44; 32])
             .expect_err("mutated artifact must not materialize");
-        assert!(err.0.contains("AdmittedExecutable"));
+        assert!(error.0.contains("AdmittedExecutable"));
     }
 }

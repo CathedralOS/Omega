@@ -1,7 +1,7 @@
 // Backing storage interpreted by a native placed descriptor.
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/representations/operation-operands/src/access_references.rs` 1:1.
 
-use {wire}/codec_bytes.omg as cb;
+use {wire}/codec_bytes.omg;
 
 public const BACKING_ORDINARY_RAM: u8 = 0u8;
 public const BACKING_RESIDENT: u8 = 1u8;
@@ -99,10 +99,10 @@ public machine backing_carrier(
 
 public machine backing_resident_base_field(
     right: AccessReferenceBacking
-) -> |cb|::OptU64 {
+) -> |codec_bytes|::OptU64 {
     transition right.kind == BACKING_RESIDENT {
-        true -> |cb|::OptU64 { some: true, value: right.base_field },
-        _ -> |cb|::OptU64 { some: false, value: 0u64 }
+        true -> |codec_bytes|::OptU64 { some: true, value: right.base_field },
+        _ -> |codec_bytes|::OptU64 { some: false, value: 0u64 }
     }
 }
 

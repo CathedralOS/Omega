@@ -213,9 +213,9 @@ machine push_children_rev(
         let outcome: PushRes = match end_index > start {
             true -> {
                 let child_index: u64 = end_index - 1u64;
-                let push_res: PushRes = push_work(stack, sp, remaining, tag, children[child_index], depth);
-                match push_res.ok && push_res.sp <= stack.length {
-                    true -> loop_push(stack, push_res.sp, remaining, tag, children, start, depth, child_index),
+                let push_result: PushRes = push_work(stack, sp, remaining, tag, children[child_index], depth);
+                match push_result.ok && push_result.sp <= stack.length {
+                    true -> loop_push(stack, push_result.sp, remaining, tag, children, start, depth, child_index),
                     _ -> PushRes { ok: false, sp: sp }
                 }
             },
@@ -268,8 +268,19 @@ public machine budget_charge_proposition(
                         let item: BudgetWorkItem = stack[next_sp];
                         match item.depth < MAX_BUDGET_DEPTH && budget_step(budget, item.depth) {
                             true -> {
-                                let step_res: PushRes = dispatch(budget, props, prop_children, scalars, maths, contents, content_children, stack, next_sp, item);
-                                match step_res.ok && step_res.sp <= stack.length {
+                                let step_result: PushRes = dispatch(
+                                    budget,
+                                    props,
+                                    prop_children,
+                                    scalars,
+                                    maths,
+                                    contents,
+                                    content_children,
+                                    stack,
+                                    next_sp,
+                                    item
+                                );
+                                match step_result.ok && step_result.sp <= stack.length {
                                     true ->
                                         drain(
                                             budget,
@@ -280,7 +291,7 @@ public machine budget_charge_proposition(
                                             contents,
                                             content_children,
                                             stack,
-                                            step_res.sp,
+                                            step_result.sp,
                                             remaining_steps - 1u64
                                         ),
                                     _ -> false

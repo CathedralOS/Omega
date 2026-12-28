@@ -532,11 +532,11 @@ pub fn decode_one(bytes: &[u8]) -> Result<(DecodedInstruction, usize), Malformed
     }
     let modrm = *bytes.get(2).ok_or(MalformedInstruction)?;
     let mode = modrm >> 6;
-    let reg = ((modrm >> 3) & 7) | (rex_r << 3);
+    let register = ((modrm >> 3) & 7) | (rex_r << 3);
     let rm_low = modrm & 7;
     let rm = rm_low | (rex_b << 3);
     if opcode == 0x81 {
-        if mode != 3 || reg != 7 {
+        if mode != 3 || register != 7 {
             return Err(MalformedInstruction);
         }
         let immediate = bytes
@@ -561,48 +561,54 @@ pub fn decode_one(bytes: &[u8]) -> Result<(DecodedInstruction, usize), Malformed
         }
         let decoded = match opcode {
             0x89 => DecodedInstruction::Move {
-                source: reg,
+                source: register,
                 destination: rm,
             },
-            0x85 if reg == rm => DecodedInstruction::Test { register: reg },
+            0x85 if register == rm => DecodedInstruction::Test { register },
             0x39 => DecodedInstruction::Compare {
                 left: rm,
-                right: reg,
+                right: register,
             },
             0x31 => DecodedInstruction::Xor {
-                source: reg,
+                source: register,
                 destination: rm,
             },
             0x29 => DecodedInstruction::Subtract {
-                source: reg,
+                source: register,
                 destination: rm,
             },
             0x21 => DecodedInstruction::BitwiseAnd {
-                source: reg,
+                source: register,
                 destination: rm,
             },
             0x09 => DecodedInstruction::Or {
-                source: reg,
+                source: register,
                 destination: rm,
             },
             0x19 => DecodedInstruction::SubtractWithBorrow {
-                source: reg,
+                source: register,
                 destination: rm,
             },
             0x01 => DecodedInstruction::Add {
-                source: reg,
+                source: register,
                 destination: rm,
             },
-            0xf7 if reg == 2 && rex_x == 0 => DecodedInstruction::Complement { destination: rm },
-            0xf7 if reg == 4 && rex_x == 0 => {
+            0xf7 if register == 2 && rex_x == 0 => {
+                DecodedInstruction::Complement { destination: rm }
+            }
+            0xf7 if register == 4 && rex_x == 0 => {
                 DecodedInstruction::UnsignedMultiply { multiplier: rm }
             }
-            0xf7 if reg == 6 && rex_x == 0 => DecodedInstruction::UnsignedDivide { divisor: rm },
-            0xf7 if reg == 7 && rex_x == 0 => DecodedInstruction::SignedDivide { divisor: rm },
-            0xf7 if reg == 3 && rex_x == 0 => DecodedInstruction::Negate { destination: rm },
-            0xd3 if reg == 4 => DecodedInstruction::ShiftLeftByCl { destination: rm },
-            0xd3 if reg == 5 => DecodedInstruction::ShiftRightLogicalByCl { destination: rm },
-            0xd3 if reg == 7 => DecodedInstruction::ShiftRightArithmeticByCl { destination: rm },
+            0xf7 if register == 6 && rex_x == 0 => {
+                DecodedInstruction::UnsignedDivide { divisor: rm }
+            }
+            0xf7 if register == 7 && rex_x == 0 => DecodedInstruction::SignedDivide { divisor: rm },
+            0xf7 if register == 3 && rex_x == 0 => DecodedInstruction::Negate { destination: rm },
+            0xd3 if register == 4 => DecodedInstruction::ShiftLeftByCl { destination: rm },
+            0xd3 if register == 5 => DecodedInstruction::ShiftRightLogicalByCl { destination: rm },
+            0xd3 if register == 7 => {
+                DecodedInstruction::ShiftRightArithmeticByCl { destination: rm }
+            }
             _ => return Err(MalformedInstruction),
         };
         return Ok((decoded, 3));
@@ -656,7 +662,7 @@ pub fn decode_one(bytes: &[u8]) -> Result<(DecodedInstruction, usize), Malformed
     };
     Ok((
         DecodedInstruction::Lea {
-            destination: reg,
+            destination: register,
             base,
             index,
             displacement,

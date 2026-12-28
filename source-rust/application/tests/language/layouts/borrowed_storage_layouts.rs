@@ -198,12 +198,12 @@ public machine inspect(table: @|tables|::EfiSystemTable) -> u8 {{
     scratch
 }
 
-fn run_firmware_table_package(path: &Path, args: &[&str]) -> std::process::Output {
+fn run_firmware_table_package(path: &Path, arguments: &[&str]) -> std::process::Output {
     let library = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../source/library");
     std::process::Command::new(env!("CARGO_BIN_EXE_omega"))
         .current_dir(path)
         .env("OMEGA_LIBRARY_ROOT", library)
-        .args(args)
+        .args(arguments)
         .output()
         .unwrap()
 }
@@ -338,12 +338,12 @@ machine main() crashes? Trap {
         "exclusive-total-storage-views",
         &[("main.omg", valid_source), ("build.omg", &build)],
     );
-    let run = |args: &[&str]| {
+    let run = |arguments: &[&str]| {
         project::observe_command(
             std::process::Command::new(env!("CARGO_BIN_EXE_omega"))
                 .current_dir(scratch.path())
                 .env("OMEGA_LIBRARY_ROOT", &library)
-                .args(args),
+                .args(arguments),
         )
     };
     let psi = run(&["run", "build.omg"]);
@@ -511,12 +511,12 @@ machine main() crashes? Trap {
         "scalar-recast-parent-restoration",
         &[("main.omg", valid_source), ("build.omg", &build)],
     );
-    let run = |args: &[&str]| {
+    let run = |arguments: &[&str]| {
         project::observe_command(
             std::process::Command::new(env!("CARGO_BIN_EXE_omega"))
                 .current_dir(scratch.path())
                 .env("OMEGA_LIBRARY_ROOT", &library)
-                .args(args),
+                .args(arguments),
         )
     };
     let psi = run(&["run", "build.omg"]);
@@ -621,12 +621,12 @@ machine main() crashes? Trap {
         "deferred-recast-establishment",
         &[("main.omg", valid_source), ("build.omg", &build)],
     );
-    let run = |args: &[&str]| {
+    let run = |arguments: &[&str]| {
         project::observe_command(
             std::process::Command::new(env!("CARGO_BIN_EXE_omega"))
                 .current_dir(scratch.path())
                 .env("OMEGA_LIBRARY_ROOT", &library)
-                .args(args),
+                .args(arguments),
         )
     };
     let psi = run(&["run", "build.omg"]);

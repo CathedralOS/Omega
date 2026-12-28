@@ -225,7 +225,7 @@ impl Lowering<'_> {
         ));
         let mut before_terms = Vec::with_capacity(count);
         let mut after_terms = Vec::with_capacity(count);
-        let mut args = Vec::with_capacity(count * 2);
+        let mut arguments = Vec::with_capacity(count * 2);
         for (index, right) in after.iter().enumerate() {
             let left = self.rank_slice(before_slice)[index];
             if left.integer_type != right.integer_type {
@@ -248,7 +248,7 @@ impl Lowering<'_> {
                 id: before_id,
                 scalar_type,
             });
-            args.push(left.value);
+            arguments.push(left.value);
         }
         for (index, right) in after.iter().enumerate() {
             let scalar_type = ScalarType::Integer(right.integer_type);
@@ -264,7 +264,7 @@ impl Lowering<'_> {
                 id: after_id,
                 scalar_type,
             });
-            args.push(right.value);
+            arguments.push(right.value);
         }
         let last = count - 1;
         let mut predicate =
@@ -290,7 +290,7 @@ impl Lowering<'_> {
                 predicate,
                 arrivals: Vec::new(),
             });
-        self.jump_with_structural(established, args, Vec::new(), source)?;
+        self.jump_with_structural(established, arguments, Vec::new(), source)?;
         self.enter(established);
         Ok(())
     }
@@ -357,18 +357,19 @@ impl Lowering<'_> {
         let mut scalar = scalars.iter();
         let mut places = structural.iter();
         let mut inputs = Vec::with_capacity(signature.parameters.len());
-        for (position, ty) in signature.parameters.iter().enumerate() {
+        for (position, value_type) in signature.parameters.iter().enumerate() {
             if signature.is_erased(position) {
                 inputs.push(Input::Unavailable);
                 continue;
             }
-            let input =
-                if signature.borrowed(position).is_some() || matches!(ty, ValueType::Record(..)) {
-                    places.next().cloned().map(Input::Structural)
-                } else {
-                    scalar.next().copied().map(Input::Scalar)
-                }
-                .ok_or_else(|| self.internal("rank substitution has a missing actual argument"))?;
+            let input = if signature.borrowed(position).is_some()
+                || matches!(value_type, ValueType::Record(..))
+            {
+                places.next().cloned().map(Input::Structural)
+            } else {
+                scalar.next().copied().map(Input::Scalar)
+            }
+            .ok_or_else(|| self.internal("rank substitution has a missing actual argument"))?;
             inputs.push(input);
         }
         if scalar.next().is_some() || places.next().is_some() {

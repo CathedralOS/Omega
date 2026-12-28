@@ -1,7 +1,7 @@
 // Canonical AArch64 `FPCR` save and restore sequences around returning foreign calls.
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/targets/isa-aarch64/src/floating_control.rs` 1:1.
 
-use encoding/immediate_offset.omg as io;
+use encoding/immediate_offset.omg;
 
 const SCRATCH_REGISTER: u8 = 9u8;
 public const SAVE_ADDRESS_REGISTER: u8 = 16u8;
@@ -14,37 +14,37 @@ const STR_X9: u32 = 4177526793u32; // 0xf900_0009
 const LDR_X9: u32 = 4181721097u32; // 0xf940_0009
 
 machine append_stack_access_bytes(
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     position: u64,
     access: u32,
     address: u8,
     byte_offset: u32
-) -> |io|::AppendBytesResult
-    requires position <= out.length && address < 32u8 && (byte_offset % 8u32) == 0u32
-    ensures result.next_len <= out.length
+) -> |immediate_offset|::AppendBytesResult
+    requires position <= output_bytes.length && address < 32u8 && (byte_offset % 8u32) == 0u32
+    ensures result.next_len <= output_bytes.length
 {
     let scaled: u32 = byte_offset / 8u32;
-    let outcome: |io|::AppendBytesResult = match scaled <= 4095u32 {
+    let outcome: |immediate_offset|::AppendBytesResult = match scaled <= 4095u32 {
         true -> {
             let word: u32 = access | ((scaled & 4095u32) << 10u32) | 992u32; // (31 << 5)
-            |io|::append_word(out, position, word)
+            |immediate_offset|::append_word(output_bytes, position, word)
         },
         _ -> {
-            let second_value: |io|::AppendBytesResult = |io|::append_page_step_bytes(
-                out,
+            let after_page_step_bytes: |immediate_offset|::AppendBytesResult = |immediate_offset|::append_page_step_bytes(
+                output_bytes,
                 position,
-                |io|::ADD_IMMEDIATE,
+                |immediate_offset|::ADD_IMMEDIATE,
                 address,
                 31u8,
                 (byte_offset >> 12u32) as u64
             );
-            match second_value.ok {
+            match after_page_step_bytes.ok {
                 true -> {
                     let rem_scaled: u32 = ((byte_offset & 4095u32) >> 3u32) & 511u32;
                     let word: u32 = access | (rem_scaled << 10u32) | ((address as u32) << 5u32);
-                    |io|::append_word(out, second_value.next_len, word)
+                    |immediate_offset|::append_word(output_bytes, after_page_step_bytes.next_len, word)
                 },
-                _ -> second_value
+                _ -> after_page_step_bytes
             }
         }
     };
@@ -54,18 +54,18 @@ machine append_stack_access_bytes(
 public machine encode_save_fpcr_to_sp_displacement(
     byte_offset: u32,
     out: @mutable [u8]
-) -> |io|::AppendBytesResult
+) -> |immediate_offset|::AppendBytesResult
     ensures result.next_len <= out.length
 {
-    let outcome: |io|::AppendBytesResult = match (byte_offset % 8u32) == 0u32 {
+    let outcome: |immediate_offset|::AppendBytesResult = match (byte_offset % 8u32) == 0u32 {
         true -> {
-            let first_value: |io|::AppendBytesResult = |io|::append_word(out, 0u64, MRS_FPCR_X9);
-            match first_value.ok {
-                true -> append_stack_access_bytes(out, first_value.next_len, STR_X9, SAVE_ADDRESS_REGISTER, byte_offset),
-                _ -> first_value
+            let after_word: |immediate_offset|::AppendBytesResult = |immediate_offset|::append_word(out, 0u64, MRS_FPCR_X9);
+            match after_word.ok {
+                true -> append_stack_access_bytes(out, after_word.next_len, STR_X9, SAVE_ADDRESS_REGISTER, byte_offset),
+                _ -> after_word
             }
         },
-        _ -> |io|::AppendBytesResult { ok: false, next_len: 0u64 }
+        _ -> |immediate_offset|::AppendBytesResult { ok: false, next_len: 0u64 }
     };
     outcome
 }
@@ -73,36 +73,44 @@ public machine encode_save_fpcr_to_sp_displacement(
 public machine encode_restore_fpcr_from_sp_displacement(
     byte_offset: u32,
     out: @mutable [u8]
-) -> |io|::AppendBytesResult
+) -> |immediate_offset|::AppendBytesResult
     ensures result.next_len <= out.length
 {
-    let outcome: |io|::AppendBytesResult = match (byte_offset % 8u32) == 0u32 {
+    let outcome: |immediate_offset|::AppendBytesResult = match (byte_offset % 8u32) == 0u32 {
         true -> {
-            let first_value: |io|::AppendBytesResult = append_stack_access_bytes(out, 0u64, LDR_X9, SCRATCH_REGISTER, byte_offset);
-            match first_value.ok {
+            let after_stack_access_bytes: |immediate_offset|::AppendBytesResult = append_stack_access_bytes(out, 0u64, LDR_X9, SCRATCH_REGISTER, byte_offset);
+            match after_stack_access_bytes.ok {
                 true -> {
-                    let second_value: |io|::AppendBytesResult = |io|::append_word(out, first_value.next_len, MRS_FPCR_X16);
-                    match second_value.ok {
+                    let after_word: |immediate_offset|::AppendBytesResult = |immediate_offset|::append_word(
+                        out,
+                        after_stack_access_bytes.next_len,
+                        MRS_FPCR_X16
+                    );
+                    match after_word.ok {
                         true -> {
-                            let r2: |io|::AppendBytesResult = |io|::append_word(out, second_value.next_len, EOR_X16_X16_X9);
-                            match r2.ok {
+                            let after_word_2: |immediate_offset|::AppendBytesResult = |immediate_offset|::append_word(out, after_word.next_len, EOR_X16_X16_X9);
+                            match after_word_2.ok {
                                 true -> {
-                                    let r3: |io|::AppendBytesResult = |io|::append_word(out, r2.next_len, CBZ_X16_SKIP_MSR);
-                                    match r3.ok {
-                                        true -> |io|::append_word(out, r3.next_len, MSR_FPCR_X9),
-                                        _ -> r3
+                                    let after_word_3: |immediate_offset|::AppendBytesResult = |immediate_offset|::append_word(
+                                        out,
+                                        after_word_2.next_len,
+                                        CBZ_X16_SKIP_MSR
+                                    );
+                                    match after_word_3.ok {
+                                        true -> |immediate_offset|::append_word(out, after_word_3.next_len, MSR_FPCR_X9),
+                                        _ -> after_word_3
                                     }
                                 },
-                                _ -> r2
+                                _ -> after_word_2
                             }
                         },
-                        _ -> second_value
+                        _ -> after_word
                     }
                 },
-                _ -> first_value
+                _ -> after_stack_access_bytes
             }
         },
-        _ -> |io|::AppendBytesResult { ok: false, next_len: 0u64 }
+        _ -> |immediate_offset|::AppendBytesResult { ok: false, next_len: 0u64 }
     };
     outcome
 }

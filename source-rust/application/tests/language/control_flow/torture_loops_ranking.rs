@@ -50,19 +50,19 @@ fn assert_positive_native_eq_psi_every_validator(case_name: &str, source: &str) 
         String::from_utf8_lossy(&built.compiler.stdout),
         String::from_utf8_lossy(&built.compiler.stderr),
     );
-    let native_exec = built
+    let native_executable = built
         .execution
         .expect("native binary executed after successful build");
     assert!(
-        native_exec.status.success(),
-        "[{case_name}] native execution failed: {native_exec:?}"
+        native_executable.status.success(),
+        "[{case_name}] native execution failed: {native_executable:?}"
     );
     assert_eq!(
-        native_exec.stdout, psi_stdout,
+        native_executable.stdout, psi_stdout,
         "[{case_name}] native stdout diverged from Psi"
     );
     assert_eq!(
-        native_exec.stderr, psi_stderr,
+        native_executable.stderr, psi_stderr,
         "[{case_name}] native stderr diverged from Psi"
     );
     assert!(

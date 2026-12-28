@@ -56,10 +56,10 @@ public data StageReplacementPlan [copy] {
 
 public machine validate_canonical_origin(
     is_absolute: bool8,
-    has_cur_dir: bool8,
+    has_current_directory: bool8,
     has_parent_dir: bool8
 ) -> bool8 {
-    is_absolute && !has_cur_dir && !has_parent_dir
+    is_absolute && !has_current_directory && !has_parent_dir
 }
 
 machine empty_timings(
@@ -85,7 +85,7 @@ machine exit_or_changed(
 
 public machine plan_direct_recovery_lookup(
     origin_absolute: bool8,
-    origin_has_cur_dir: bool8,
+    origin_has_current_directory: bool8,
     origin_has_parent_dir: bool8,
     lane_identity_ok: bool8,
     collection_exists: bool8,
@@ -99,7 +99,7 @@ public machine plan_direct_recovery_lookup(
     collection_stable_post: bool8,
     collection_stable_exit: bool8
 ) -> RecoveryOutcome {
-    let outcome: RecoveryOutcome = match (validate_canonical_origin(origin_absolute, origin_has_cur_dir, origin_has_parent_dir)) {
+    let outcome: RecoveryOutcome = match (validate_canonical_origin(origin_absolute, origin_has_current_directory, origin_has_parent_dir)) {
         false -> RecoveryOutcome {
                 status: RECOVERY_ERR_ORIGIN_INVALID,
                 collection_verifications: 0u64,
@@ -358,7 +358,7 @@ public machine plan_staged_file_replacement_slice(
     entries: @[StagedEntry],
     target_path_id: u64,
     expected_digest: u64,
-    replacement_len: u64,
+    replacement_length: u64,
     replacement_digest: u64,
     replacement_bytes_identical: bool8,
     current_total_bytes: u64,
@@ -422,7 +422,7 @@ public machine plan_staged_file_replacement_slice(
                                             },
                                         false -> {
                                             let without_old: u64 = current_total_bytes - entry.byte_len;
-                                            match (without_old > U64_MAX_VALUE - replacement_len) {
+                                            match (without_old > U64_MAX_VALUE - replacement_length) {
                                                 true ->
                                                     StageReplacementPlan {
                                                         status: STAGE_ERR_TOO_MANY_BYTES,
@@ -433,7 +433,7 @@ public machine plan_staged_file_replacement_slice(
                                                         rehashed_entries: 0u64
                                                     },
                                                 false -> {
-                                                    let proposed: u64 = without_old + replacement_len;
+                                                    let proposed: u64 = without_old + replacement_length;
                                                     match (proposed > max_bytes) {
                                                         true ->
                                                             StageReplacementPlan {
@@ -447,7 +447,7 @@ public machine plan_staged_file_replacement_slice(
                                                         false -> {
                                                             match (replacement_bytes_identical) {
                                                                 true -> {
-                                                                    match (replacement_len == entry.byte_len && replacement_digest == expected_digest) {
+                                                                    match (replacement_length == entry.byte_len && replacement_digest == expected_digest) {
                                                                         false ->
                                                                             StageReplacementPlan {
                                                                                 status: STAGE_ERR_SOURCE_CHANGED,

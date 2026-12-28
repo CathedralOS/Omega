@@ -153,26 +153,26 @@ public machine aarch64_logical_immediate_encoding(
         _ -> {
             let red: ReducedElement = reduce_element(64u32, item_value);
             let size: u32 = red.size;
-            let elem_mask: u64 = match size == 64u32 {
+            let element_mask: u64 = match size == 64u32 {
                 true -> U64_ALL_ONES,
                 _ -> (1u64 <<% (size as u64)) -% 1u64
             };
-            let elem: u64 = red.val & elem_mask;
-            match elem == 0u64 || elem == elem_mask {
+            let element: u64 = red.val & element_mask;
+            match element == 0u64 || element == element_mask {
                 true -> OptionalU32 { present: false, value: 0u32 },
                 _ -> {
-                    let ones: u32 = popcount_u64(elem);
+                    let ones: u32 = popcount_u64(element);
                     match ones >= 1u32 && ones < 64u32 {
                         true -> {
                             mutable shift_right: u32 = 0u32;
                             mutable rot: u64 = 0u64;
-                            match (elem & 1u64) == 0u64 {
+                            match (element & 1u64) == 0u64 {
                                 true -> {
-                                    let tz: u32 = trailing_zeros_u64(elem);
+                                    let tz: u32 = trailing_zeros_u64(element);
                                     shift_right = tz;
                                     match tz < 64u32 {
                                         true -> {
-                                            rot = elem >>(tz as u64);
+                                            rot = element >>(tz as u64);
                                         },
                                         _ -> {
                                             rot = 0u64;
@@ -180,7 +180,7 @@ public machine aarch64_logical_immediate_encoding(
                                     };
                                 },
                                 _ -> {
-                                    let inv: u64 = (~elem) & elem_mask;
+                                    let inv: u64 = (~element) & element_mask;
                                     let lz: u32 = leading_zeros_u64(inv);
                                     let pad: u32 = 64u32 - size;
                                     let high_zeros: u32 = match lz >= pad {
@@ -195,10 +195,10 @@ public machine aarch64_logical_immediate_encoding(
                                     shift_right = start;
                                     match start == 0u32 {
                                         true -> {
-                                            rot = elem;
+                                            rot = element;
                                         },
                                         _ -> {
-                                            rot = ((elem >>(start as u64)) | (elem <<% ((size - start) as u64))) & elem_mask;
+                                            rot = ((element >>(start as u64)) | (element <<% ((size - start) as u64))) & element_mask;
                                         }
                                     };
                                 }
@@ -477,15 +477,15 @@ public machine aarch64_decode_logical_immediate(
                                 _ -> {
                                     let state: u32 = imms & levels;
                                     let range_value: u32 = immr & levels;
-                                    let welem: u64 = match state + 1u32 == 64u32 {
-                                        true -> U64_ALL_ONES,
-                                        _ ->
-                                            match state + 1u32 < 64u32 {
-                                                true -> (1u64 <<% ((state + 1u32) as u64)) -% 1u64,
-                                                _ -> 0u64
-                                            }
-                                    };
-                                    let elem_mask: u64 = match esize == 64u32 {
+                                    let welem: u64 = match
+                                    state + 1u32 == 64u32 {
+                                        true -> U64_ALL_ONES, _ -> match
+                                        state + 1u32 < 64u32 {
+                                            true -> (1u64 <<% ((state + 1u32) as u64)) -% 1u64, _ -> 0u64
+                                        }
+                                    }
+                                    ;
+                                    let element_mask: u64 = match esize == 64u32 {
                                         true -> U64_ALL_ONES,
                                         _ -> (1u64 <<% (esize as u64)) -% 1u64
                                     };
@@ -493,7 +493,7 @@ public machine aarch64_decode_logical_immediate(
                                         true -> welem,
                                         _ ->
                                             match range_value < esize && esize - range_value < 64u32 {
-                                                true -> ((welem >>(range_value as u64)) | (welem <<% ((esize - range_value) as u64))) & elem_mask,
+                                                true -> ((welem >>(range_value as u64)) | (welem <<% ((esize - range_value) as u64))) & element_mask,
                                                 _ -> 0u64
                                             }
                                     };

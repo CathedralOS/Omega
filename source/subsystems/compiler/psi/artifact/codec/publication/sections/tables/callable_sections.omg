@@ -149,7 +149,7 @@ machine write_checked_decls(
                     body_decl.has_specialization = false;
                     body_decl.crypto_round = |machine_decl|::CRYPTO_ROUND_NONE;
                     scratch.decl_start[machine_index] = w_tag.next_pos;
-                    let enc: |machine_decl|::EncodeResult = match spec.structural_param_count == 0u32 && spec.param_order_count == 0u32 {
+                    let declaration_encoding: |machine_decl|::EncodeResult = match spec.structural_param_count == 0u32 && spec.param_order_count == 0u32 {
                         true ->
                             |machine_decl|::encode_machine_declaration(
                                 semantic_out,
@@ -186,9 +186,9 @@ machine write_checked_decls(
                             }
                         }
                     };
-                    scratch.decl_end[machine_index] = enc.next_offset;
-                    match enc.status == |machine_decl|::CALLABLE_OK {
-                        true -> write_checked_decls(input, scratch, semantic_out, enc.next_offset, machine_index + 1u64),
+                    scratch.decl_end[machine_index] = declaration_encoding.next_offset;
+                    match declaration_encoding.status == |machine_decl|::CALLABLE_OK {
+                        true -> write_checked_decls(input, scratch, semantic_out, declaration_encoding.next_offset, machine_index + 1u64),
                         _ -> |codec_bytes|::WriteResult { ok: false, next_pos: offset }
                     }
                 }
@@ -232,8 +232,8 @@ machine write_checked_decls(
                                 && sp_first <= |canon|::CANONICAL_MAX_STRUCTURAL_PARAMS && struct_off < |canon|::CANONICAL_MAX_STRUCTURAL_PARAMS - sp_first {
                             false -> false,
                             true -> {
-                                let sp: |canon|::PublishedStructuralParam = input.structural_params[sp_first + struct_off];
-                                let tslot: u64 = |machine_graph|::find_structural_type_slot_top(input, sp.structural_type, 0u64);
+                                let published_structural_parameter: |canon|::PublishedStructuralParam = input.structural_params[sp_first + struct_off];
+                                let tslot: u64 = |machine_graph|::find_structural_type_slot_top(input, published_structural_parameter.structural_type, 0u64);
                                 match tslot < input.structural_type_count && tslot < |canon|::CANONICAL_MAX_STRUCTURAL_TYPES {
                                     false -> false,
                                     true -> {
@@ -281,14 +281,18 @@ machine write_service_string_items(
                 false -> |codec_bytes|::WriteResult { ok: false, next_pos: offset },
                 true -> {
                     let text: @[u8] = @scratch.identity_text[slot.start..slot.end];
-                    let w0: |codec_bytes|::WriteResult = |codec_bytes|::write_u32(semantic_out, offset, text.length as u32);
-                    match w0.ok {
-                        false -> w0,
+                    let text_length_write_result: |codec_bytes|::WriteResult = |codec_bytes|::write_u32(semantic_out, offset, text.length as u32);
+                    match text_length_write_result.ok {
+                        false -> text_length_write_result,
                         true -> {
-                            let w1: |codec_bytes|::WriteResult = |codec_bytes|::write_bytes(semantic_out, w0.next_pos, text);
-                            match w1.ok {
-                                true -> write_service_string_items(scratch, semantic_out, w1.next_pos, ids, index + 1u64, remaining - 1u64),
-                                false -> w1
+                            let text_write_result: |codec_bytes|::WriteResult = |codec_bytes|::write_bytes(
+                                semantic_out,
+                                text_length_write_result.next_pos,
+                                text
+                            );
+                            match text_write_result.ok {
+                                true -> write_service_string_items(scratch, semantic_out, text_write_result.next_pos, ids, index + 1u64, remaining - 1u64),
+                                false -> text_write_result
                             }
                         }
                     }
@@ -320,10 +324,10 @@ machine write_machine_service_strings(
                 ) {
                 false -> |codec_bytes|::WriteResult { ok: false, next_pos: offset },
                 true -> {
-                    let w0: |codec_bytes|::WriteResult = |codec_bytes|::write_u32(semantic_out, offset, svc_count as u32);
-                    match w0.ok {
-                        true -> write_service_string_items(scratch, semantic_out, w0.next_pos, @sorted_svcs[..], 0u64, svc_count),
-                        false -> w0
+                    let service_count_write_result: |codec_bytes|::WriteResult = |codec_bytes|::write_u32(semantic_out, offset, svc_count as u32);
+                    match service_count_write_result.ok {
+                        true -> write_service_string_items(scratch, semantic_out, service_count_write_result.next_pos, @sorted_svcs[..], 0u64, svc_count),
+                        false -> service_count_write_result
                     }
                 }
             }
@@ -352,14 +356,14 @@ machine write_callable_headers(
                 true -> |codec_bytes|::WriteResult { ok: false, next_pos: offset },
                 _ -> {
                     let name: @[u8] = @scratch.identity_text[slot.start..slot.end];
-                    let w0: |codec_bytes|::WriteResult = |codec_bytes|::write_u32(semantic_out, offset, (ordinal + 1u64) as u32);
-                    let w1: |codec_bytes|::WriteResult = match w0.ok {
-                        true -> |codec_bytes|::write_byte(semantic_out, w0.next_pos, 1u8),
-                        _ -> w0
+                    let write_result: |codec_bytes|::WriteResult = |codec_bytes|::write_u32(semantic_out, offset, (ordinal + 1u64) as u32);
+                    let byte_1_write_result: |codec_bytes|::WriteResult = match write_result.ok {
+                        true -> |codec_bytes|::write_byte(semantic_out, write_result.next_pos, 1u8),
+                        _ -> write_result
                     };
-                    let w2: |codec_bytes|::WriteResult = match w1.ok {
-                        true -> |codec_bytes|::write_u32(semantic_out, w1.next_pos, row.identity),
-                        _ -> w1
+                    let identity_write_result: |codec_bytes|::WriteResult = match byte_1_write_result.ok {
+                        true -> |codec_bytes|::write_u32(semantic_out, byte_1_write_result.next_pos, row.identity),
+                        _ -> byte_1_write_result
                     };
                     let count: u64 = input.interfaces.entry_count;
                     let installed: bool8 = row.supplies_body && |interfaces|::policy_member(@input.interfaces, ordinal + 1, count);
@@ -367,13 +371,13 @@ machine write_callable_headers(
                         true -> 0,
                         false -> 1
                     };
-                    let w3: |codec_bytes|::WriteResult = match w2.ok {
-                        true -> |codec_bytes|::write_byte(semantic_out, w2.next_pos, package),
-                        _ -> w2
+                    let package_write_result: |codec_bytes|::WriteResult = match identity_write_result.ok {
+                        true -> |codec_bytes|::write_byte(semantic_out, identity_write_result.next_pos, package),
+                        _ -> identity_write_result
                     };
-                    let w4: |codec_bytes|::WriteResult = match w3.ok && !installed {
-                        true -> |codec_bytes|::write_bytes(semantic_out, w3.next_pos, @row.package_key[..]),
-                        _ -> w3
+                    let package_key_write_result: |codec_bytes|::WriteResult = match package_write_result.ok && !installed {
+                        true -> |codec_bytes|::write_bytes(semantic_out, package_write_result.next_pos, @row.package_key[..]),
+                        _ -> package_write_result
                     };
                     let header_flags: [u8; 7] = [
                         1u8,
@@ -387,33 +391,33 @@ machine write_callable_headers(
                         0u8,
                         1u8
                     ];
-                    let w5: |codec_bytes|::WriteResult = match w4.ok {
-                        true -> |codec_bytes|::write_bytes(semantic_out, w4.next_pos, @header_flags[..]),
-                        _ -> w4
+                    let header_flags_write_result: |codec_bytes|::WriteResult = match package_key_write_result.ok {
+                        true -> |codec_bytes|::write_bytes(semantic_out, package_key_write_result.next_pos, @header_flags[..]),
+                        _ -> package_key_write_result
                     };
-                    let w6: |codec_bytes|::WriteResult = match w5.ok {
-                        true -> |codec_bytes|::write_u32(semantic_out, w5.next_pos, name.length as u32),
-                        _ -> w5
+                    let name_length_write_result: |codec_bytes|::WriteResult = match header_flags_write_result.ok {
+                        true -> |codec_bytes|::write_u32(semantic_out, header_flags_write_result.next_pos, name.length as u32),
+                        _ -> header_flags_write_result
                     };
-                    let w7: |codec_bytes|::WriteResult = match w6.ok {
-                        true -> |codec_bytes|::write_bytes(semantic_out, w6.next_pos, name),
-                        _ -> w6
+                    let name_write_result: |codec_bytes|::WriteResult = match name_length_write_result.ok {
+                        true -> |codec_bytes|::write_bytes(semantic_out, name_length_write_result.next_pos, name),
+                        _ -> name_length_write_result
                     };
                     let custody_prefix: [u8; 2] = [1u8, 1u8];
-                    let w8: |codec_bytes|::WriteResult = match {
-                        w7.ok && installed -> |codec_bytes|::write_byte(semantic_out, w7.next_pos, 5u8),
-                        w7.ok -> |codec_bytes|::write_bytes(semantic_out, w7.next_pos, @custody_prefix[..]),
-                        _ -> w7
+                    let byte_5_write_result: |codec_bytes|::WriteResult = match {
+                        name_write_result.ok && installed -> |codec_bytes|::write_byte(semantic_out, name_write_result.next_pos, 5u8),
+                        name_write_result.ok -> |codec_bytes|::write_bytes(semantic_out, name_write_result.next_pos, @custody_prefix[..]),
+                        _ -> name_write_result
                     };
-                    let w9: |codec_bytes|::WriteResult = match w8.ok && !installed {
-                        true -> |codec_bytes|::write_bytes(semantic_out, w8.next_pos, @row.package_key[..]),
-                        _ -> w8
+                    let package_key_write_result_2: |codec_bytes|::WriteResult = match byte_5_write_result.ok && !installed {
+                        true -> |codec_bytes|::write_bytes(semantic_out, byte_5_write_result.next_pos, @row.package_key[..]),
+                        _ -> byte_5_write_result
                     };
                     let w9b: |codec_bytes|::WriteResult = match {
-                        !w9.ok -> w9,
-                        !row.supplies_body -> |codec_bytes|::write_u32(semantic_out, w9.next_pos, 0),
+                        !package_key_write_result_2.ok -> package_key_write_result_2,
+                        !row.supplies_body -> |codec_bytes|::write_u32(semantic_out, package_key_write_result_2.next_pos, 0),
                         ordinal < |canon|::CANONICAL_MAX_MACHINES ->
-                            write_machine_service_strings(input, scratch, semantic_out, w9.next_pos, input.machines[ordinal]),
+                            write_machine_service_strings(input, scratch, semantic_out, package_key_write_result_2.next_pos, input.machines[ordinal]),
                         _ -> |codec_bytes|::WriteResult { ok: false, next_pos: offset }
                     };
                     let local_terminates: u8 = match row.local_terminates {
@@ -447,13 +451,13 @@ machine write_callable_headers(
                         0u8,
                         0u8
                     ];
-                    let w10: |codec_bytes|::WriteResult = match w9b.ok {
+                    let evaluation_tail_write_result: |codec_bytes|::WriteResult = match w9b.ok {
                         true -> |codec_bytes|::write_bytes(semantic_out, w9b.next_pos, @eval_tail[..]),
                         _ -> w9b
                     };
-                    match w10.ok {
-                        true -> write_callable_headers(input, scratch, semantic_out, w10.next_pos, total, ordinal + 1u64),
-                        _ -> w10
+                    match evaluation_tail_write_result.ok {
+                        true -> write_callable_headers(input, scratch, semantic_out, evaluation_tail_write_result.next_pos, total, ordinal + 1u64),
+                        _ -> evaluation_tail_write_result
                     }
                 }
             }
@@ -465,7 +469,7 @@ machine write_callable_headers(
 machine write_associations(
     input: @|canon|::CanonicalPublishInput,
     boundaries: @[u64],
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     offset: u64,
     total: u64,
     ordinal: u64
@@ -492,18 +496,18 @@ machine write_associations(
                     }
                 }
             };
-            let w0: |codec_bytes|::WriteResult = |codec_bytes|::write_u32(out, offset, (ordinal + 1u64) as u32);
-            let w1: |codec_bytes|::WriteResult = match w0.ok {
-                true -> |codec_bytes|::write_byte(out, w0.next_pos, tag),
-                _ -> w0
+            let write_result: |codec_bytes|::WriteResult = |codec_bytes|::write_u32(output_bytes, offset, (ordinal + 1u64) as u32);
+            let tag_write_result: |codec_bytes|::WriteResult = match write_result.ok {
+                true -> |codec_bytes|::write_byte(output_bytes, write_result.next_pos, tag),
+                _ -> write_result
             };
-            let w2: |codec_bytes|::WriteResult = match w1.ok {
-                true -> |codec_bytes|::write_u64(out, w1.next_pos, target),
-                _ -> w1
+            let target_write_result: |codec_bytes|::WriteResult = match tag_write_result.ok {
+                true -> |codec_bytes|::write_u64(output_bytes, tag_write_result.next_pos, target),
+                _ -> tag_write_result
             };
-            match w2.ok {
-                true -> write_associations(input, boundaries, out, w2.next_pos, total, ordinal + 1u64),
-                _ -> w2
+            match target_write_result.ok {
+                true -> write_associations(input, boundaries, output_bytes, target_write_result.next_pos, total, ordinal + 1u64),
+                _ -> target_write_result
             }
         }
     };

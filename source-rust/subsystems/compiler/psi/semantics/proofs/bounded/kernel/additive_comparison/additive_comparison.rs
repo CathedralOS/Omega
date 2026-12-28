@@ -269,11 +269,14 @@ impl Decision {
             };
             values[index] = value;
         }
-        for cmp in &self.comparisons {
-            let (left_bit, right_bit) = (values[cmp.left] ^ sign_bit, values[cmp.right] ^ sign_bit);
-            let cmp_bit = cmp.bit as u16;
+        for comparison in &self.comparisons {
+            let (left_bit, right_bit) = (
+                values[comparison.left] ^ sign_bit,
+                values[comparison.right] ^ sign_bit,
+            );
+            let cmp_bit = comparison.bit as u16;
             let previous = before & cmp_bit != 0;
-            let yes = match cmp.test {
+            let yes = match comparison.test {
                 OrderingTest::Equal => previous && left_bit == right_bit,
                 OrderingTest::Strict | OrderingTest::NonStrict => {
                     if left_bit == right_bit {

@@ -51,11 +51,11 @@ public machine can_invert_fallthrough(
     fallthrough_next: @[u32],
     fallthrough_next_count: u64
 ) -> bool8 {
-    let nz_idx: u64 = old_nonzero as u64;
-    let outcome: bool8 = match nz_idx >= fallthrough_pred_counts.length {
+    let nz_index: u64 = old_nonzero as u64;
+    let outcome: bool8 = match nz_index >= fallthrough_pred_counts.length {
         true -> false,
         false -> {
-            let pred_count: u32 = fallthrough_pred_counts[nz_idx];
+            let pred_count: u32 = fallthrough_pred_counts[nz_index];
             match old_nonzero == entry_block || old_nonzero == block_id || old_nonzero == old_zero || pred_count != 0u32 {
                 true -> false,
                 false -> walk(block_id, old_nonzero, fallthrough_has_next, fallthrough_next, 0u64, fallthrough_next_count)
@@ -134,9 +134,9 @@ machine plan_lt(
 machine plan_le(
     plan_kind: u8,
     cmp_kind: u8,
-    cmp_is_swappable_reg_cmp: bool8,
-    cmp_imm: u64,
-    max_scalar_imm: u64,
+    cmp_is_swappable_register_cmp: bool8,
+    comparison_immediate: u64,
+    max_scalar_immediate: u64,
     true_is_when_zero: bool8,
     can_invert: bool8
 ) -> BoolBranchPlan {
@@ -147,7 +147,7 @@ machine plan_le(
         bumped_imm: 0u64,
         invert_branch: false
     };
-    let outcome: BoolBranchPlan = match cmp_kind == 6u8 && cmp_is_swappable_reg_cmp {
+    let outcome: BoolBranchPlan = match cmp_kind == 6u8 && cmp_is_swappable_register_cmp {
         true ->
             match true_is_when_zero {
                 true -> BoolBranchPlan {
@@ -170,14 +170,14 @@ machine plan_le(
                     }
             },
         false -> {
-            let effective_max: u64 = match plan_kind == 3u8 && max_scalar_imm > 9223372036854775807u64 {
+            let effective_max: u64 = match plan_kind == 3u8 && max_scalar_immediate > 9223372036854775807u64 {
                 true -> 9223372036854775807u64,
-                false -> max_scalar_imm
+                false -> max_scalar_immediate
             };
-            match cmp_kind == 8u8 && cmp_imm < effective_max {
+            match cmp_kind == 8u8 && comparison_immediate < effective_max {
                 false -> none,
                 true -> {
-                    let bumped: u64 = cmp_imm + 1u64;
+                    let bumped: u64 = comparison_immediate + 1u64;
                     match !true_is_when_zero {
                         true -> BoolBranchPlan {
                                 kind: plan_kind,
@@ -266,8 +266,8 @@ public machine mark_dead_booleans_and_compares(
 ) -> u64 {
     let outcome: u64 = match is_block_settled || removed.length < insts.length {
         true -> {
-            let removed_len: u64 = removed.length;
-            clear_removed(removed, removed_len, 0u64);
+            let removed_length: u64 = removed.length;
+            clear_removed(removed, removed_length, 0u64);
             0u64
         },
         false -> {
@@ -296,9 +296,9 @@ public machine mark_dead_booleans_and_compares(
     }
 
     machine walk(
-        insts: @[CleanupInst],
+        instructions: @[CleanupInst],
         use_counts: @[u32],
-        multi_def: @[bool8],
+        multi_definition: @[bool8],
         protected_origin: @[bool8],
         can_transfer_to_term: bool8,
         removed: @mutable [bool8],
@@ -306,63 +306,95 @@ public machine mark_dead_booleans_and_compares(
         nzcv_live: bool8,
         removed_count: u64
     ) -> u64
-        requires remaining <= insts.length && insts.length <= removed.length
+        requires remaining <= instructions.length && instructions.length <= removed.length
         terminates by remaining
     {
         let outcome: u64 = match remaining > 0u64 {
             false -> removed_count,
             true -> {
                 let index: u64 = remaining - 1u64;
-                let inst: CleanupInst = insts[index];
-                let id_idx: u64 = inst.id as u64;
-                let is_prot: bool8 = match id_idx < protected_origin.length {
-                    true -> protected_origin[id_idx],
+                let instruction: CleanupInst = instructions[index];
+                let id_index: u64 = instruction.id as u64;
+                let is_prot: bool8 = match id_index < protected_origin.length {
+                    true -> protected_origin[id_index],
                     false -> true
                 };
-                let prov_ok: bool8 = !inst.has_obligations_or_edges && (can_transfer_to_term || !inst.has_work);
-                let inc_removed: u64 = match removed_count < insts.length {
+                let prov_ok: bool8 = !instruction.has_obligations_or_edges && (can_transfer_to_term || !instruction.has_work);
+                let inc_removed: u64 = match removed_count < instructions.length {
                     true -> removed_count + 1u64,
                     false -> removed_count
                 };
-                match is_materialize_bool(inst.kind) {
+                match is_materialize_bool(instruction.kind) {
                     true -> {
-                        let dst_idx: u64 = inst.dst as u64;
-                        let uses: u32 = match dst_idx < use_counts.length {
-                            true -> use_counts[dst_idx],
+                        let destination_index: u64 = instruction.dst as u64;
+                        let uses: u32 = match destination_index < use_counts.length {
+                            true -> use_counts[destination_index],
                             false -> 1u32
                         };
-                        let is_md: bool8 = match dst_idx < multi_def.length {
-                            true -> multi_def[dst_idx],
+                        let is_md: bool8 = match destination_index < multi_definition.length {
+                            true -> multi_definition[destination_index],
                             false -> true
                         };
                         match uses == 0u32 && !is_md && !is_prot && prov_ok {
                             true -> {
                                 removed[index] = true;
-                                walk(insts, use_counts, multi_def, protected_origin, can_transfer_to_term, removed, index, nzcv_live, inc_removed)
+                                walk(instructions, use_counts, multi_definition, protected_origin, can_transfer_to_term, removed, index, nzcv_live, inc_removed)
                             },
-                            false -> walk(insts, use_counts, multi_def, protected_origin, can_transfer_to_term, removed, index, true, removed_count)
+                            false ->
+                                walk(instructions, use_counts, multi_definition, protected_origin, can_transfer_to_term, removed, index, true, removed_count)
                         }
                     },
                     false ->
-                        match is_scalar_cmp(inst.kind) {
+                        match is_scalar_cmp(instruction.kind) {
                             true ->
                                 match !nzcv_live && !is_prot && prov_ok {
                                     true -> {
                                         removed[index] = true;
-                                        walk(insts, use_counts, multi_def, protected_origin, can_transfer_to_term, removed, index, nzcv_live, inc_removed)
+                                        walk(
+                                            instructions,
+                                            use_counts,
+                                            multi_definition,
+                                            protected_origin,
+                                            can_transfer_to_term,
+                                            removed,
+                                            index,
+                                            nzcv_live,
+                                            inc_removed
+                                        )
                                     },
-                                    false -> walk(insts, use_counts, multi_def, protected_origin, can_transfer_to_term, removed, index, false, removed_count)
+                                    false ->
+                                        walk(
+                                            instructions,
+                                            use_counts,
+                                            multi_definition,
+                                            protected_origin,
+                                            can_transfer_to_term,
+                                            removed,
+                                            index,
+                                            false,
+                                            removed_count
+                                        )
                                 },
                             false -> {
-                                let next_live: bool8 = match inst.uses_flags {
+                                let next_live: bool8 = match instruction.uses_flags {
                                     true -> true,
                                     false ->
-                                        match inst.clobbers_flags {
+                                        match instruction.clobbers_flags {
                                             true -> false,
                                             false -> nzcv_live
                                         }
                                 };
-                                walk(insts, use_counts, multi_def, protected_origin, can_transfer_to_term, removed, index, next_live, removed_count)
+                                walk(
+                                    instructions,
+                                    use_counts,
+                                    multi_definition,
+                                    protected_origin,
+                                    can_transfer_to_term,
+                                    removed,
+                                    index,
+                                    next_live,
+                                    removed_count
+                                )
                             }
                         }
                 }

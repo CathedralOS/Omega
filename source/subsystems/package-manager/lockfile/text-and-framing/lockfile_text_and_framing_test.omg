@@ -1,7 +1,7 @@
-use acceptance_wire.omg as aw;
+use acceptance_wire.omg;
 use text_and_framing.omg as entry;
-use text_framing.omg as tf;
-use lock_acceptance_and_budget.omg as lab;
+use text_framing.omg;
+use lock_acceptance_and_budget.omg;
 
 public trait LockfileTextAndFramingTests {
     machine run()
@@ -46,27 +46,27 @@ public machine test_framed_writer_doubling_and_reader_roundtrip()
 {
     // Build "sec 3\nabc\n" via FramedSliceWriter (10 bytes total) with section_terminator=true.
     mutable buffer: [u8; 64] = zero_value::<[u8; 64]>();
-    mutable writer: |tf|::FramedSliceWriter = |tf|::slice_writer_new(64u64, true);
-    assert_true(|tf|::slice_writer_append(@mutable writer, @mutable buffer[..], "sec 3\n") == |tf|::FRM_OK);
-    assert_true(|tf|::slice_writer_append(@mutable writer, @mutable buffer[..], "abc\n") == |tf|::FRM_OK);
+    mutable writer: |text_framing|::FramedSliceWriter = |text_framing|::slice_writer_new(64u64, true);
+    assert_true(|text_framing|::slice_writer_append(@mutable writer, @mutable buffer[..], "sec 3\n") == |text_framing|::FRM_OK);
+    assert_true(|text_framing|::slice_writer_append(@mutable writer, @mutable buffer[..], "abc\n") == |text_framing|::FRM_OK);
     assert_true(writer.len == 10u64);
 
-    mutable reader: |tf|::FramedReader = |tf|::reader_new(writer.len, true);
-    let sec: |tf|::SliceOutcome = |tf|::reader_section_slice(@mutable reader, @buffer[..], "sec", 16u64);
-    assert_true(sec.status == |tf|::FRM_OK);
+    mutable reader: |text_framing|::FramedReader = |text_framing|::reader_new(writer.len, true);
+    let sec: |text_framing|::SliceOutcome = |text_framing|::reader_section_slice(@mutable reader, @buffer[..], "sec", 16u64);
+    assert_true(sec.status == |text_framing|::FRM_OK);
     assert_true(sec.start == 6u64 && sec.len == 3u64);
-    assert_true(|tf|::reader_finish_slice(reader) == |tf|::FRM_OK);
+    assert_true(|text_framing|::reader_finish_slice(reader) == |text_framing|::FRM_OK);
 
     // Noncanonical leading zero "sec 03\n" rejected with ERR_NONCANONICAL_COUNT.
-    mutable bad_buf: [u8; 64] = zero_value::<[u8; 64]>();
-    mutable w_bad: |tf|::FramedSliceWriter = |tf|::slice_writer_new(64u64, false);
-    assert_true(|tf|::slice_writer_append(@mutable w_bad, @mutable bad_buf[..], "sec 03\n") == |tf|::FRM_OK);
-    mutable r_bad: |tf|::FramedReader = |tf|::reader_new(w_bad.len, false);
-    assert_true(|tf|::reader_count_slice(@mutable r_bad, @bad_buf[..], "sec", 16u64).status == |tf|::ERR_NONCANONICAL_COUNT);
+    mutable bad_buffer: [u8; 64] = zero_value::<[u8; 64]>();
+    mutable w_bad: |text_framing|::FramedSliceWriter = |text_framing|::slice_writer_new(64u64, false);
+    assert_true(|text_framing|::slice_writer_append(@mutable w_bad, @mutable bad_buffer[..], "sec 03\n") == |text_framing|::FRM_OK);
+    mutable r_bad: |text_framing|::FramedReader = |text_framing|::reader_new(w_bad.len, false);
+    assert_true(|text_framing|::reader_count_slice(@mutable r_bad, @bad_buffer[..], "sec", 16u64).status == |text_framing|::ERR_NONCANONICAL_COUNT);
 
     // Tight writer byte limit stops append cleanly.
-    mutable w_tight: |tf|::FramedSliceWriter = |tf|::slice_writer_new(4u64, false);
-    assert_true(|tf|::slice_writer_append(@mutable w_tight, @mutable buffer[..], "sec 3\n") == |tf|::ERR_BYTE_LIMIT);
+    mutable w_tight: |text_framing|::FramedSliceWriter = |text_framing|::slice_writer_new(4u64, false);
+    assert_true(|text_framing|::slice_writer_append(@mutable w_tight, @mutable buffer[..], "sec 3\n") == |text_framing|::ERR_BYTE_LIMIT);
 }
 
 public machine test_framed_writer_direct_rows_and_sections()
@@ -76,61 +76,61 @@ public machine test_framed_writer_direct_rows_and_sections()
     let raw_key: [u8; 3] = [10u8, 255u8, 0u8]; // 0aff00
 
     mutable buffer: [u8; 128] = zero_value::<[u8; 128]>();
-    mutable writer: |tf|::FramedSliceWriter = |tf|::slice_writer_new(128u64, true);
-    assert_true(|tf|::slice_writer_row_bytes(@mutable writer, @mutable buffer[..], "kind", "upd") == |tf|::FRM_OK);
-    assert_true(|tf|::slice_writer_row_u64(@mutable writer, @mutable buffer[..], "cnt", 42u64) == |tf|::FRM_OK);
-    assert_true(|tf|::slice_writer_row_hex(@mutable writer, @mutable buffer[..], "key", @raw_key[..]) == |tf|::FRM_OK);
-    assert_true(|tf|::slice_writer_section(@mutable writer, @mutable buffer[..], "sec", "hi") == |tf|::FRM_OK);
+    mutable writer: |text_framing|::FramedSliceWriter = |text_framing|::slice_writer_new(128u64, true);
+    assert_true(|text_framing|::slice_writer_row_bytes(@mutable writer, @mutable buffer[..], "kind", "upd") == |text_framing|::FRM_OK);
+    assert_true(|text_framing|::slice_writer_row_u64(@mutable writer, @mutable buffer[..], "cnt", 42u64) == |text_framing|::FRM_OK);
+    assert_true(|text_framing|::slice_writer_row_hex(@mutable writer, @mutable buffer[..], "key", @raw_key[..]) == |text_framing|::FRM_OK);
+    assert_true(|text_framing|::slice_writer_section(@mutable writer, @mutable buffer[..], "sec", "hi") == |text_framing|::FRM_OK);
 
-    mutable reader: |tf|::FramedReader = |tf|::reader_new(writer.len, true);
-    let f_kind: |tf|::SliceOutcome = |tf|::reader_field_slice(@mutable reader, @buffer[..], "kind");
-    assert_true(f_kind.status == |tf|::FRM_OK && f_kind.len == 3u64);
-    let c_cnt: |tf|::CountOutcome = |tf|::reader_count_slice(@mutable reader, @buffer[..], "cnt", 100u64);
-    assert_true(c_cnt.status == |tf|::FRM_OK && c_cnt.value == 42u64);
-    let f_hex: |tf|::SliceOutcome = |tf|::reader_field_slice(@mutable reader, @buffer[..], "key");
-    assert_true(f_hex.status == |tf|::FRM_OK && f_hex.len == 6u64);
+    mutable reader: |text_framing|::FramedReader = |text_framing|::reader_new(writer.len, true);
+    let f_kind: |text_framing|::SliceOutcome = |text_framing|::reader_field_slice(@mutable reader, @buffer[..], "kind");
+    assert_true(f_kind.status == |text_framing|::FRM_OK && f_kind.len == 3u64);
+    let c_cnt: |text_framing|::CountOutcome = |text_framing|::reader_count_slice(@mutable reader, @buffer[..], "cnt", 100u64);
+    assert_true(c_cnt.status == |text_framing|::FRM_OK && c_cnt.value == 42u64);
+    let f_hex: |text_framing|::SliceOutcome = |text_framing|::reader_field_slice(@mutable reader, @buffer[..], "key");
+    assert_true(f_hex.status == |text_framing|::FRM_OK && f_hex.len == 6u64);
     assert_hex_0aff00(@buffer[..], f_hex.start);
-    let s_sec: |tf|::SliceOutcome = |tf|::reader_section_slice(@mutable reader, @buffer[..], "sec", 16u64);
-    assert_true(s_sec.status == |tf|::FRM_OK && s_sec.len == 2u64);
-    assert_true(|tf|::reader_finish_slice(reader) == |tf|::FRM_OK);
+    let s_sec: |text_framing|::SliceOutcome = |text_framing|::reader_section_slice(@mutable reader, @buffer[..], "sec", 16u64);
+    assert_true(s_sec.status == |text_framing|::FRM_OK && s_sec.len == 2u64);
+    assert_true(|text_framing|::reader_finish_slice(reader) == |text_framing|::FRM_OK);
 
     // Zero value and plain (unterminated) section roundtrip cleanly.
-    mutable plain_buf: [u8; 64] = zero_value::<[u8; 64]>();
-    mutable w_plain: |tf|::FramedSliceWriter = |tf|::slice_writer_new(64u64, false);
-    assert_true(|tf|::slice_writer_row_u64(@mutable w_plain, @mutable plain_buf[..], "cnt", 0u64) == |tf|::FRM_OK);
-    assert_true(|tf|::slice_writer_section(@mutable w_plain, @mutable plain_buf[..], "sec", "") == |tf|::FRM_OK);
-    mutable r_plain: |tf|::FramedReader = |tf|::reader_new(w_plain.len, false);
-    let c0: |tf|::CountOutcome = |tf|::reader_count_slice(@mutable r_plain, @plain_buf[..], "cnt", 10u64);
-    assert_true(c0.status == |tf|::FRM_OK && c0.value == 0u64);
-    let s0: |tf|::SliceOutcome = |tf|::reader_section_slice(@mutable r_plain, @plain_buf[..], "sec", 10u64);
-    assert_true(s0.status == |tf|::FRM_OK && s0.len == 0u64);
-    assert_true(|tf|::reader_finish_slice(r_plain) == |tf|::FRM_OK);
+    mutable plain_buffer: [u8; 64] = zero_value::<[u8; 64]>();
+    mutable w_plain: |text_framing|::FramedSliceWriter = |text_framing|::slice_writer_new(64u64, false);
+    assert_true(|text_framing|::slice_writer_row_u64(@mutable w_plain, @mutable plain_buffer[..], "cnt", 0u64) == |text_framing|::FRM_OK);
+    assert_true(|text_framing|::slice_writer_section(@mutable w_plain, @mutable plain_buffer[..], "sec", "") == |text_framing|::FRM_OK);
+    mutable r_plain: |text_framing|::FramedReader = |text_framing|::reader_new(w_plain.len, false);
+    let count_outcome: |text_framing|::CountOutcome = |text_framing|::reader_count_slice(@mutable r_plain, @plain_buffer[..], "cnt", 10u64);
+    assert_true(count_outcome.status == |text_framing|::FRM_OK && count_outcome.value == 0u64);
+    let slice_outcome: |text_framing|::SliceOutcome = |text_framing|::reader_section_slice(@mutable r_plain, @plain_buffer[..], "sec", 10u64);
+    assert_true(slice_outcome.status == |text_framing|::FRM_OK && slice_outcome.len == 0u64);
+    assert_true(|text_framing|::reader_finish_slice(r_plain) == |text_framing|::FRM_OK);
 
     // Tight byte limits refuse direct rows and sections cleanly.
-    mutable w_tight_hex: |tf|::FramedSliceWriter = |tf|::slice_writer_new(8u64, false);
-    assert_true(|tf|::slice_writer_row_hex(@mutable w_tight_hex, @mutable plain_buf[..], "key", @raw_key[..]) == |tf|::ERR_BYTE_LIMIT);
-    mutable w_tight_sec: |tf|::FramedSliceWriter = |tf|::slice_writer_new(7u64, true);
-    assert_true(|tf|::slice_writer_section(@mutable w_tight_sec, @mutable plain_buf[..], "sec", "hi") == |tf|::ERR_BYTE_LIMIT);
+    mutable w_tight_hex: |text_framing|::FramedSliceWriter = |text_framing|::slice_writer_new(8u64, false);
+    assert_true(|text_framing|::slice_writer_row_hex(@mutable w_tight_hex, @mutable plain_buffer[..], "key", @raw_key[..]) == |text_framing|::ERR_BYTE_LIMIT);
+    mutable w_tight_sec: |text_framing|::FramedSliceWriter = |text_framing|::slice_writer_new(7u64, true);
+    assert_true(|text_framing|::slice_writer_section(@mutable w_tight_sec, @mutable plain_buffer[..], "sec", "hi") == |text_framing|::ERR_BYTE_LIMIT);
 }
 
 public machine test_acceptance_row_schema_and_ordering()
     satisfies LockfileTextAndFramingTests::run
     crashes? Trap
 {
-    let good_rows: [|lab|::AcceptanceStreamRow; 3] = [
-        |lab|::AcceptanceStreamRow {
+    let good_rows: [|lock_acceptance_and_budget|::AcceptanceStreamRow; 3] = [
+        |lock_acceptance_and_budget|::AcceptanceStreamRow {
             kind: 1u64,
             key_id: 10u64,
             meaning_len: 12u64,
             meaning_ends_with_lf: true
         },
-        |lab|::AcceptanceStreamRow {
+        |lock_acceptance_and_budget|::AcceptanceStreamRow {
             kind: 1u64,
             key_id: 20u64,
             meaning_len: 15u64,
             meaning_ends_with_lf: true
         },
-        |lab|::AcceptanceStreamRow {
+        |lock_acceptance_and_budget|::AcceptanceStreamRow {
             kind: 8u64,
             key_id: 5u64,
             meaning_len: 8u64,
@@ -139,67 +139,93 @@ public machine test_acceptance_row_schema_and_ordering()
     ];
 
     // The current schema succeeds with exact owned_bytes = 3 * 64 + 120 = 312.
-    let ok_res: |lab|::AcceptanceReadOutcome = |lab|::validate_acceptance_rows_stream_in_slice(
-        |lab|::CURRENT_ACCEPTANCE_SCHEMA,
+    let success_acceptance_read_outcome: |lock_acceptance_and_budget|::AcceptanceReadOutcome = |lock_acceptance_and_budget|::validate_acceptance_rows_stream_in_slice(
+        |lock_acceptance_and_budget|::CURRENT_ACCEPTANCE_SCHEMA,
         120u64,
         @good_rows[..],
         3u64,
         16u64,
         1024u64
     );
-    assert_true(ok_res.status == |lab|::TEXT_OK);
-    assert_true(ok_res.row_count == 3u64 && ok_res.owned_bytes == 312u64);
+    assert_true(success_acceptance_read_outcome.status == |lock_acceptance_and_budget|::TEXT_OK);
+    assert_true(success_acceptance_read_outcome.row_count == 3u64 && success_acceptance_read_outcome.owned_bytes == 312u64);
 
     // Superseded schema version 12 rejected.
-    assert_true(|lab|::validate_acceptance_rows_stream_in_slice(12u64, 120u64, @good_rows[..], 3u64, 16u64, 1024u64).status == |lab|::ERR_UNSUPPORTED_VERSION);
+    assert_true(|lock_acceptance_and_budget|::validate_acceptance_rows_stream_in_slice(12u64, 120u64, @good_rows[..], 3u64, 16u64, 1024u64).status == |lock_acceptance_and_budget|::ERR_UNSUPPORTED_VERSION);
 
     // Framing pre-check rejects when text_len < row_count * 22.
-    assert_true(|lab|::validate_acceptance_rows_stream_in_slice(|lab|::CURRENT_ACCEPTANCE_SCHEMA, 40u64, @good_rows[..], 3u64, 16u64, 1024u64).status == |lab|::ERR_INVALID_FRAMING);
+    assert_true(|lock_acceptance_and_budget|::validate_acceptance_rows_stream_in_slice(
+        |lock_acceptance_and_budget|::CURRENT_ACCEPTANCE_SCHEMA,
+        40u64,
+        @good_rows[..],
+        3u64,
+        16u64,
+        1024u64
+    ).status == |lock_acceptance_and_budget|::ERR_INVALID_FRAMING);
 
     // Retired row kind (>= 9) rejected.
-    let retired_rows: [|lab|::AcceptanceStreamRow; 1] = [|lab|::AcceptanceStreamRow { kind: 9u64, key_id: 10u64, meaning_len: 12u64, meaning_ends_with_lf: true }];
-    assert_true(|lab|::validate_acceptance_rows_stream_in_slice(|lab|::CURRENT_ACCEPTANCE_SCHEMA, 60u64, @retired_rows[..], 1u64, 16u64, 1024u64).status == |lab|::ERR_INVALID_FRAMING);
+    let retired_rows: [|lock_acceptance_and_budget|::AcceptanceStreamRow; 1] = [|lock_acceptance_and_budget|::AcceptanceStreamRow { kind: 9u64, key_id: 10u64, meaning_len: 12u64, meaning_ends_with_lf: true }];
+    assert_true(|lock_acceptance_and_budget|::validate_acceptance_rows_stream_in_slice(
+        |lock_acceptance_and_budget|::CURRENT_ACCEPTANCE_SCHEMA,
+        60u64,
+        @retired_rows[..],
+        1u64,
+        16u64,
+        1024u64
+    ).status == |lock_acceptance_and_budget|::ERR_INVALID_FRAMING);
 
     // Unordered rows rejected.
-    let unordered_rows: [|lab|::AcceptanceStreamRow; 2] = [good_rows[1], good_rows[0]];
-    assert_true(|lab|::validate_acceptance_rows_stream_in_slice(|lab|::CURRENT_ACCEPTANCE_SCHEMA, 100u64, @unordered_rows[..], 2u64, 16u64, 1024u64).status == |lab|::ERR_INVALID_FRAMING);
+    let unordered_rows: [|lock_acceptance_and_budget|::AcceptanceStreamRow; 2] = [good_rows[1], good_rows[0]];
+    assert_true(|lock_acceptance_and_budget|::validate_acceptance_rows_stream_in_slice(
+        |lock_acceptance_and_budget|::CURRENT_ACCEPTANCE_SCHEMA,
+        100u64,
+        @unordered_rows[..],
+        2u64,
+        16u64,
+        1024u64
+    ).status == |lock_acceptance_and_budget|::ERR_INVALID_FRAMING);
 }
 
 public machine test_lock_budget_and_cached_occurrence_writer()
     satisfies LockfileTextAndFramingTests::run
     crashes? Trap
 {
-    mutable right: |lab|::LockTextBudget = |lab|::LockTextBudget {
+    mutable right: |lock_acceptance_and_budget|::LockTextBudget = |lock_acceptance_and_budget|::LockTextBudget {
         remaining_owned_bytes: 1000u64,
         remaining_packages: 10u64,
         remaining_dependency_requests: 20u64,
         remaining_policy_elements: 15u64,
         remaining_decisions: 8u64
     };
-    assert_true(|lab|::budget_entries(@mutable right, 2u64, 64u64) == |lab|::TEXT_OK);
-    assert_true(|lab|::budget_charge_source(@mutable right, 200u64, 4u64, 3u64, 5u64) == |lab|::TEXT_OK);
-    assert_true(|lab|::budget_charge_baseline(@mutable right, 300u64, 6u64) == |lab|::TEXT_OK);
-    assert_true(|lab|::budget_charge_decisions(@mutable right, 100u64, 4u64) == |lab|::TEXT_OK);
+    assert_true(|lock_acceptance_and_budget|::budget_entries(@mutable right, 2u64, 64u64) == |lock_acceptance_and_budget|::TEXT_OK);
+    assert_true(|lock_acceptance_and_budget|::budget_charge_source(@mutable right, 200u64, 4u64, 3u64, 5u64) == |lock_acceptance_and_budget|::TEXT_OK);
+    assert_true(|lock_acceptance_and_budget|::budget_charge_baseline(@mutable right, 300u64, 6u64) == |lock_acceptance_and_budget|::TEXT_OK);
+    assert_true(|lock_acceptance_and_budget|::budget_charge_decisions(@mutable right, 100u64, 4u64) == |lock_acceptance_and_budget|::TEXT_OK);
     assert_true(right.remaining_owned_bytes == 272u64);
     assert_true(right.remaining_packages == 6u64);
     assert_true(right.remaining_dependency_requests == 12u64);
     assert_true(right.remaining_policy_elements == 9u64);
     assert_true(right.remaining_decisions == 4u64);
     // Exceeding remaining decisions fails with ERR_COUNT_LIMIT_EXCEEDED.
-    assert_true(|lab|::budget_charge_decisions(@mutable right, 10u64, 5u64) == |lab|::ERR_COUNT_LIMIT_EXCEEDED);
+    assert_true(|lock_acceptance_and_budget|::budget_charge_decisions(@mutable right, 10u64, 5u64) == |lock_acceptance_and_budget|::ERR_COUNT_LIMIT_EXCEEDED);
 
     // 4 occurrences across 2 packages (Product + Build for pkg 100, then Product + Build for pkg 300).
     // With cached identity, only 3 packages scanned (100, 200, 300) -> 3 hashes instead of 5!
-    let pkg_ids: [u64; 3] = [100u64, 200u64, 300u64];
+    let package_ids: [u64; 3] = [100u64, 200u64, 300u64];
     let occ_pkgs: [u64; 4] = [100u64, 100u64, 300u64, 300u64];
-    let mask: |lab|::OccurrenceMatchOutcome = |lab|::match_occurrences_to_packages_in_slice(@pkg_ids[..], 3u64, @occ_pkgs[..], 4u64);
-    assert_true(mask.status == |lab|::TEXT_OK);
+    let mask: |lock_acceptance_and_budget|::OccurrenceMatchOutcome = |lock_acceptance_and_budget|::match_occurrences_to_packages_in_slice(
+        @package_ids[..],
+        3u64,
+        @occ_pkgs[..],
+        4u64
+    );
+    assert_true(mask.status == |lock_acceptance_and_budget|::TEXT_OK);
     assert_true(mask.matched_count == 4u64);
     assert_true(mask.identity_hashes == 3u64);
 
     // Missing package fails with ERR_OCCURRENCE_COVERAGE.
     let bad_occs: [u64; 2] = [100u64, 999u64];
-    assert_true(|lab|::match_occurrences_to_packages_in_slice(@pkg_ids[..], 3u64, @bad_occs[..], 2u64).status == |lab|::ERR_OCCURRENCE_COVERAGE);
+    assert_true(|lock_acceptance_and_budget|::match_occurrences_to_packages_in_slice(@package_ids[..], 3u64, @bad_occs[..], 2u64).status == |lock_acceptance_and_budget|::ERR_OCCURRENCE_COVERAGE);
 }
 
 public machine test_atomic_budgets_and_fail_closed_reader_edges()
@@ -207,69 +233,69 @@ public machine test_atomic_budgets_and_fail_closed_reader_edges()
     crashes? Trap
 {
     // Failed budget charges do not partially debit remaining_owned_bytes or packages.
-    mutable right: |lab|::LockTextBudget = |lab|::LockTextBudget {
+    mutable right: |lock_acceptance_and_budget|::LockTextBudget = |lock_acceptance_and_budget|::LockTextBudget {
         remaining_owned_bytes: 500u64,
         remaining_packages: 5u64,
         remaining_dependency_requests: 3u64,
         remaining_policy_elements: 2u64,
         remaining_decisions: 1u64
     };
-    assert_true(|lab|::budget_charge_source(@mutable right, 100u64, 2u64, 2u64, 2u64) == |lab|::ERR_COUNT_LIMIT_EXCEEDED);
+    assert_true(|lock_acceptance_and_budget|::budget_charge_source(@mutable right, 100u64, 2u64, 2u64, 2u64) == |lock_acceptance_and_budget|::ERR_COUNT_LIMIT_EXCEEDED);
     assert_true(right.remaining_owned_bytes == 500u64 && right.remaining_packages == 5u64 && right.remaining_dependency_requests == 3u64);
-    assert_true(|lab|::budget_charge_baseline(@mutable right, 100u64, 3u64) == |lab|::ERR_COUNT_LIMIT_EXCEEDED);
+    assert_true(|lock_acceptance_and_budget|::budget_charge_baseline(@mutable right, 100u64, 3u64) == |lock_acceptance_and_budget|::ERR_COUNT_LIMIT_EXCEEDED);
     assert_true(right.remaining_owned_bytes == 500u64 && right.remaining_policy_elements == 2u64);
-    assert_true(|lab|::budget_charge_decisions(@mutable right, 100u64, 2u64) == |lab|::ERR_COUNT_LIMIT_EXCEEDED);
+    assert_true(|lock_acceptance_and_budget|::budget_charge_decisions(@mutable right, 100u64, 2u64) == |lock_acceptance_and_budget|::ERR_COUNT_LIMIT_EXCEEDED);
     assert_true(right.remaining_owned_bytes == 500u64 && right.remaining_decisions == 1u64);
-    assert_true(|lab|::budget_charge_decisions(@mutable right, 600u64, 2u64) == |lab|::ERR_ALLOC_LIMIT);
+    assert_true(|lock_acceptance_and_budget|::budget_charge_decisions(@mutable right, 600u64, 2u64) == |lock_acceptance_and_budget|::ERR_ALLOC_LIMIT);
     assert_true(right.remaining_owned_bytes == 500u64 && right.remaining_decisions == 1u64);
 
     // Oversized pkg_count fails closed even when occ_count == 0.
-    let pkg_ids: [u64; 1] = [100u64];
-    assert_true(|lab|::match_occurrences_to_packages_in_slice(@pkg_ids[..], 2u64, @pkg_ids[..], 0u64).status == |lab|::ERR_OCCURRENCE_COVERAGE);
+    let package_ids: [u64; 1] = [100u64];
+    assert_true(|lock_acceptance_and_budget|::match_occurrences_to_packages_in_slice(@package_ids[..], 2u64, @package_ids[..], 0u64).status == |lock_acceptance_and_budget|::ERR_OCCURRENCE_COVERAGE);
 
     // Oversized reader_new total_len fails closed in reader_line_slice and reader_finish_slice.
     mutable buffer: [u8; 64] = zero_value::<[u8; 64]>();
-    mutable writer: |tf|::FramedSliceWriter = |tf|::slice_writer_new(64u64, true);
+    mutable writer: |text_framing|::FramedSliceWriter = |text_framing|::slice_writer_new(64u64, true);
     let max_u64: u64 = 18446744073709551615u64;
-    assert_true(|tf|::slice_writer_row_u64(@mutable writer, @mutable buffer[..], "cnt", max_u64) == |tf|::FRM_OK);
+    assert_true(|text_framing|::slice_writer_row_u64(@mutable writer, @mutable buffer[..], "cnt", max_u64) == |text_framing|::FRM_OK);
 
-    mutable r_over: |tf|::FramedReader = |tf|::reader_new(100u64, false);
-    assert_true(|tf|::reader_line_slice(@mutable r_over, @buffer[..]).status == |tf|::ERR_MISSING_LINE);
-    assert_true(|tf|::reader_finish_slice(r_over) == |tf|::ERR_TRAILING_BYTES);
+    mutable r_over: |text_framing|::FramedReader = |text_framing|::reader_new(100u64, false);
+    assert_true(|text_framing|::reader_line_slice(@mutable r_over, @buffer[..]).status == |text_framing|::ERR_MISSING_LINE);
+    assert_true(|text_framing|::reader_finish_slice(r_over) == |text_framing|::ERR_TRAILING_BYTES);
 
     // Mismatched label rolls back r.pos.
-    mutable r_ok: |tf|::FramedReader = |tf|::reader_new(writer.len, false);
-    assert_true(|tf|::reader_field_slice(@mutable r_ok, @buffer[..], "cn").status == |tf|::ERR_UNEXPECTED_FIELD);
+    mutable r_ok: |text_framing|::FramedReader = |text_framing|::reader_new(writer.len, false);
+    assert_true(|text_framing|::reader_field_slice(@mutable r_ok, @buffer[..], "cn").status == |text_framing|::ERR_UNEXPECTED_FIELD);
     assert_true(r_ok.pos == 0u64);
 
     // Exceeding maximum rolls back r.pos; full u64::MAX parses cleanly afterward.
-    assert_true(|tf|::reader_count_slice(@mutable r_ok, @buffer[..], "cnt", 100u64).status == |tf|::ERR_COUNT_LIMIT);
+    assert_true(|text_framing|::reader_count_slice(@mutable r_ok, @buffer[..], "cnt", 100u64).status == |text_framing|::ERR_COUNT_LIMIT);
     assert_true(r_ok.pos == 0u64);
-    let parsed_max: |tf|::CountOutcome = |tf|::reader_count_slice(@mutable r_ok, @buffer[..], "cnt", max_u64);
-    assert_true(parsed_max.status == |tf|::FRM_OK && parsed_max.value == max_u64);
-    assert_true(|tf|::reader_finish_slice(r_ok) == |tf|::FRM_OK);
+    let parsed_max: |text_framing|::CountOutcome = |text_framing|::reader_count_slice(@mutable r_ok, @buffer[..], "cnt", max_u64);
+    assert_true(parsed_max.status == |text_framing|::FRM_OK && parsed_max.value == max_u64);
+    assert_true(|text_framing|::reader_finish_slice(r_ok) == |text_framing|::FRM_OK);
 
     // u64::MAX + 1 returns ERR_COUNT_OVERFLOW while non-digit suffix retains ERR_NONCANONICAL_COUNT precedence.
-    mutable ovf_buf: [u8; 64] = zero_value::<[u8; 64]>();
-    mutable w_ovf: |tf|::FramedSliceWriter = |tf|::slice_writer_new(64u64, false);
-    assert_true(|tf|::slice_writer_row_bytes(@mutable w_ovf, @mutable ovf_buf[..], "cnt", "18446744073709551616") == |tf|::FRM_OK);
-    mutable r_ovf: |tf|::FramedReader = |tf|::reader_new(w_ovf.len, false);
-    assert_true(|tf|::reader_count_slice(@mutable r_ovf, @ovf_buf[..], "cnt", max_u64).status == |tf|::ERR_COUNT_OVERFLOW);
+    mutable overflow_buffer: [u8; 64] = zero_value::<[u8; 64]>();
+    mutable w_ovf: |text_framing|::FramedSliceWriter = |text_framing|::slice_writer_new(64u64, false);
+    assert_true(|text_framing|::slice_writer_row_bytes(@mutable w_ovf, @mutable overflow_buffer[..], "cnt", "18446744073709551616") == |text_framing|::FRM_OK);
+    mutable r_ovf: |text_framing|::FramedReader = |text_framing|::reader_new(w_ovf.len, false);
+    assert_true(|text_framing|::reader_count_slice(@mutable r_ovf, @overflow_buffer[..], "cnt", max_u64).status == |text_framing|::ERR_COUNT_OVERFLOW);
     assert_true(r_ovf.pos == 0u64);
 
-    mutable bad_buf: [u8; 64] = zero_value::<[u8; 64]>();
-    mutable w_bad: |tf|::FramedSliceWriter = |tf|::slice_writer_new(64u64, false);
-    assert_true(|tf|::slice_writer_row_bytes(@mutable w_bad, @mutable bad_buf[..], "cnt", "18446744073709551616x") == |tf|::FRM_OK);
-    mutable r_bad: |tf|::FramedReader = |tf|::reader_new(w_bad.len, false);
-    assert_true(|tf|::reader_count_slice(@mutable r_bad, @bad_buf[..], "cnt", max_u64).status == |tf|::ERR_NONCANONICAL_COUNT);
+    mutable bad_buffer: [u8; 64] = zero_value::<[u8; 64]>();
+    mutable w_bad: |text_framing|::FramedSliceWriter = |text_framing|::slice_writer_new(64u64, false);
+    assert_true(|text_framing|::slice_writer_row_bytes(@mutable w_bad, @mutable bad_buffer[..], "cnt", "18446744073709551616x") == |text_framing|::FRM_OK);
+    mutable r_bad: |text_framing|::FramedReader = |text_framing|::reader_new(w_bad.len, false);
+    assert_true(|text_framing|::reader_count_slice(@mutable r_bad, @bad_buffer[..], "cnt", max_u64).status == |text_framing|::ERR_NONCANONICAL_COUNT);
     assert_true(r_bad.pos == 0u64);
 
     // Failed reader_section_slice (missing terminator) rolls back r.pos.
-    mutable sec_buf: [u8; 64] = zero_value::<[u8; 64]>();
-    mutable w_sec: |tf|::FramedSliceWriter = |tf|::slice_writer_new(64u64, false);
-    assert_true(|tf|::slice_writer_section(@mutable w_sec, @mutable sec_buf[..], "cnt", "cnt") == |tf|::FRM_OK);
-    mutable r_sec: |tf|::FramedReader = |tf|::reader_new(w_sec.len, true);
-    assert_true(|tf|::reader_section_slice(@mutable r_sec, @sec_buf[..], "cnt", 16u64).status == |tf|::ERR_MISSING_SECTION_TERM);
+    mutable sec_buffer: [u8; 64] = zero_value::<[u8; 64]>();
+    mutable w_sec: |text_framing|::FramedSliceWriter = |text_framing|::slice_writer_new(64u64, false);
+    assert_true(|text_framing|::slice_writer_section(@mutable w_sec, @mutable sec_buffer[..], "cnt", "cnt") == |text_framing|::FRM_OK);
+    mutable r_sec: |text_framing|::FramedReader = |text_framing|::reader_new(w_sec.len, true);
+    assert_true(|text_framing|::reader_section_slice(@mutable r_sec, @sec_buffer[..], "cnt", 16u64).status == |text_framing|::ERR_MISSING_SECTION_TERM);
     assert_true(r_sec.pos == 0u64);
 }
 
@@ -308,109 +334,120 @@ public machine test_canonical_acceptance_wire_encode_recover_and_refusals()
     crashes? Trap
 {
     // Positive 1: Empty acceptance record round-trip matching Rust `acceptance.rs:101`.
-    mutable rows_in: [|aw|::CanonicalAcceptanceRow; 3] = zero_value::<[|aw|::CanonicalAcceptanceRow; 3]>();
-    mutable wire_buf: [u8; 1024] = zero_value::<[u8; 1024]>();
+    mutable rows_in: [|acceptance_wire|::CanonicalAcceptanceRow; 3] = zero_value::<[|acceptance_wire|::CanonicalAcceptanceRow; 3]>();
+    mutable wire_buffer: [u8; 1024] = zero_value::<[u8; 1024]>();
     let pool: @[u8] = "x\ncallable row\ndomain row\n";
-    let enc_empty: |aw|::AcceptanceEncodeResult = |aw|::encode_acceptance_section(
+    let enc_empty: |acceptance_wire|::AcceptanceEncodeResult = |acceptance_wire|::encode_acceptance_section(
         @rows_in[..],
         0u64,
         pool,
-        |aw|::MAXIMUM_ACCEPTANCE_TEXT_BYTES,
-        @mutable wire_buf[..]
+        |acceptance_wire|::MAXIMUM_ACCEPTANCE_TEXT_BYTES,
+        @mutable wire_buffer[..]
     );
-    assert_true(enc_empty.status == |lab|::TEXT_OK);
+    assert_true(enc_empty.status == |lock_acceptance_and_budget|::TEXT_OK);
     let expected_empty: @[u8] = "acceptance_schema 82\nrows 0\nend_acceptance\n";
-    assert_true(slices_equal(@wire_buf[0u64..enc_empty.written], expected_empty));
+    assert_true(slices_equal(@wire_buffer[0u64..enc_empty.written], expected_empty));
 
-    mutable rows_out: [|aw|::CanonicalAcceptanceRow; 4] = zero_value::<[|aw|::CanonicalAcceptanceRow; 4]>();
-    let rec_empty: |aw|::AcceptanceWireRecoveryResult = |aw|::recover_acceptance_section(expected_empty, 1u64, 1024u64, @mutable rows_out[..]);
-    assert_true(rec_empty.status == |lab|::TEXT_OK && rec_empty.row_count == 0u64 && rec_empty.owned_bytes == expected_empty.length);
+    mutable rows_out: [|acceptance_wire|::CanonicalAcceptanceRow; 4] = zero_value::<[|acceptance_wire|::CanonicalAcceptanceRow; 4]>();
+    let rec_empty: |acceptance_wire|::AcceptanceWireRecoveryResult = |acceptance_wire|::recover_acceptance_section(
+        expected_empty,
+        1u64,
+        1024u64,
+        @mutable rows_out[..]
+    );
+    assert_true(rec_empty.status == |lock_acceptance_and_budget|::TEXT_OK && rec_empty.row_count == 0u64 && rec_empty.owned_bytes == expected_empty.length);
 
     // Positive 2: Single terminal_permission row matching Rust `acceptance.rs:116` golden bytes.
     let zero_key: [u8; 32] = zero_value::<[u8; 32]>();
-    rows_in[0u64] = |aw|::CanonicalAcceptanceRow {
-        kind: |aw|::ROW_KIND_TERMINAL_PERMISSION,
+    rows_in[0u64] = |acceptance_wire|::CanonicalAcceptanceRow {
+        kind: |acceptance_wire|::ROW_KIND_TERMINAL_PERMISSION,
         key: zero_key,
         meaning_offset: 0u64,
         meaning_length: 2u64
     };
-    let enc_one: |aw|::AcceptanceEncodeResult = |aw|::encode_acceptance_section(
+    let enc_one: |acceptance_wire|::AcceptanceEncodeResult = |acceptance_wire|::encode_acceptance_section(
         @rows_in[..],
         1u64,
         pool,
-        |aw|::MAXIMUM_ACCEPTANCE_TEXT_BYTES,
-        @mutable wire_buf[..]
+        |acceptance_wire|::MAXIMUM_ACCEPTANCE_TEXT_BYTES,
+        @mutable wire_buffer[..]
     );
-    assert_true(enc_one.status == |lab|::TEXT_OK);
+    assert_true(enc_one.status == |lock_acceptance_and_budget|::TEXT_OK);
     let expected_one: @[u8] = "acceptance_schema 82\nrows 1\nrow terminal_permission\nkey 0000000000000000000000000000000000000000000000000000000000000000\nmeaning 2\nx\nend_acceptance\n";
-    assert_true(slices_equal(@wire_buf[0u64..enc_one.written], expected_one));
+    assert_true(slices_equal(@wire_buffer[0u64..enc_one.written], expected_one));
 
-    let rec_one: |aw|::AcceptanceWireRecoveryResult = |aw|::recover_acceptance_section(expected_one, 4u64, 4096u64, @mutable rows_out[..]);
-    assert_true(rec_one.status == |lab|::TEXT_OK && rec_one.row_count == 1u64);
-    assert_true(rows_out[0u64].kind == |aw|::ROW_KIND_TERMINAL_PERMISSION && rows_out[0u64].meaning_length == 2u64);
-    assert_true(|aw|::digests_equal(@rows_out[0u64].key, @zero_key));
-
-    // Positive 3: Multiple strictly ordered rows across kinds (callable < terminal_permission < domain_issuance).
-    mutable key_b: [u8; 32] = zero_value::<[u8; 32]>();
-    key_b[31u64] = 1u8;
-    rows_in[0u64] = |aw|::CanonicalAcceptanceRow {
-        kind: |aw|::ROW_KIND_CALLABLE,
-        key: key_b,
-        meaning_offset: 2u64,
-        meaning_length: 13u64
-    };
-    rows_in[1u64] = |aw|::CanonicalAcceptanceRow {
-        kind: |aw|::ROW_KIND_TERMINAL_PERMISSION,
-        key: zero_key,
-        meaning_offset: 0u64,
-        meaning_length: 2u64
-    };
-    rows_in[2u64] = |aw|::CanonicalAcceptanceRow {
-        kind: |aw|::ROW_KIND_DOMAIN_ISSUANCE,
-        key: key_b,
-        meaning_offset: 15u64,
-        meaning_length: 11u64
-    };
-    let enc_three: |aw|::AcceptanceEncodeResult = |aw|::encode_acceptance_section(
-        @rows_in[..],
-        3u64,
-        pool,
-        |aw|::MAXIMUM_ACCEPTANCE_TEXT_BYTES,
-        @mutable wire_buf[..]
-    );
-    assert_true(enc_three.status == |lab|::TEXT_OK);
-    let rec_three: |aw|::AcceptanceWireRecoveryResult = |aw|::recover_acceptance_section(
-        @wire_buf[0u64..enc_three.written],
+    let rec_one: |acceptance_wire|::AcceptanceWireRecoveryResult = |acceptance_wire|::recover_acceptance_section(
+        expected_one,
         4u64,
         4096u64,
         @mutable rows_out[..]
     );
-    assert_true(rec_three.status == |lab|::TEXT_OK && rec_three.row_count == 3u64);
-    assert_true(rows_out[0u64].kind == |aw|::ROW_KIND_CALLABLE && rows_out[1u64].kind == |aw|::ROW_KIND_TERMINAL_PERMISSION && rows_out[2u64].kind == |aw|::ROW_KIND_DOMAIN_ISSUANCE);
+    assert_true(rec_one.status == |lock_acceptance_and_budget|::TEXT_OK && rec_one.row_count == 1u64);
+    assert_true(rows_out[0u64].kind == |acceptance_wire|::ROW_KIND_TERMINAL_PERMISSION && rows_out[0u64].meaning_length == 2u64);
+    assert_true(|acceptance_wire|::digests_equal(@rows_out[0u64].key, @zero_key));
+
+    // Positive 3: Multiple strictly ordered rows across kinds (callable < terminal_permission < domain_issuance).
+    mutable key_b: [u8; 32] = zero_value::<[u8; 32]>();
+    key_b[31u64] = 1u8;
+    rows_in[0u64] = |acceptance_wire|::CanonicalAcceptanceRow {
+        kind: |acceptance_wire|::ROW_KIND_CALLABLE,
+        key: key_b,
+        meaning_offset: 2u64,
+        meaning_length: 13u64
+    };
+    rows_in[1u64] = |acceptance_wire|::CanonicalAcceptanceRow {
+        kind: |acceptance_wire|::ROW_KIND_TERMINAL_PERMISSION,
+        key: zero_key,
+        meaning_offset: 0u64,
+        meaning_length: 2u64
+    };
+    rows_in[2u64] = |acceptance_wire|::CanonicalAcceptanceRow {
+        kind: |acceptance_wire|::ROW_KIND_DOMAIN_ISSUANCE,
+        key: key_b,
+        meaning_offset: 15u64,
+        meaning_length: 11u64
+    };
+    let enc_three: |acceptance_wire|::AcceptanceEncodeResult = |acceptance_wire|::encode_acceptance_section(
+        @rows_in[..],
+        3u64,
+        pool,
+        |acceptance_wire|::MAXIMUM_ACCEPTANCE_TEXT_BYTES,
+        @mutable wire_buffer[..]
+    );
+    assert_true(enc_three.status == |lock_acceptance_and_budget|::TEXT_OK);
+    let rec_three: |acceptance_wire|::AcceptanceWireRecoveryResult = |acceptance_wire|::recover_acceptance_section(
+        @wire_buffer[0u64..enc_three.written],
+        4u64,
+        4096u64,
+        @mutable rows_out[..]
+    );
+    assert_true(rec_three.status == |lock_acceptance_and_budget|::TEXT_OK && rec_three.row_count == 3u64);
+    assert_true(rows_out[0u64].kind == |acceptance_wire|::ROW_KIND_CALLABLE && rows_out[1u64].kind == |acceptance_wire|::ROW_KIND_TERMINAL_PERMISSION
+        && rows_out[2u64].kind == |acceptance_wire|::ROW_KIND_DOMAIN_ISSUANCE);
 
     // Negative twin 1: Superseded schema versions (4, 8, 81) refuse with ERR_UNSUPPORTED_VERSION.
-    assert_true(|aw|::recover_acceptance_section("acceptance_schema 4\nrows 0\nend_acceptance\n", 1u64, 1024u64, @mutable rows_out[..]).status == |lab|::ERR_UNSUPPORTED_VERSION);
-    assert_true(|aw|::recover_acceptance_section("acceptance_schema 8\nrows 0\nend_acceptance\n", 1u64, 1024u64, @mutable rows_out[..]).status == |lab|::ERR_UNSUPPORTED_VERSION);
-    assert_true(|aw|::recover_acceptance_section("acceptance_schema 81\nrows 0\nend_acceptance\n", 1u64, 1024u64, @mutable rows_out[..]).status == |lab|::ERR_UNSUPPORTED_VERSION);
+    assert_true(|acceptance_wire|::recover_acceptance_section("acceptance_schema 4\nrows 0\nend_acceptance\n", 1u64, 1024u64, @mutable rows_out[..]).status == |lock_acceptance_and_budget|::ERR_UNSUPPORTED_VERSION);
+    assert_true(|acceptance_wire|::recover_acceptance_section("acceptance_schema 8\nrows 0\nend_acceptance\n", 1u64, 1024u64, @mutable rows_out[..]).status == |lock_acceptance_and_budget|::ERR_UNSUPPORTED_VERSION);
+    assert_true(|acceptance_wire|::recover_acceptance_section("acceptance_schema 81\nrows 0\nend_acceptance\n", 1u64, 1024u64, @mutable rows_out[..]).status == |lock_acceptance_and_budget|::ERR_UNSUPPORTED_VERSION);
 
     // Negative twin 2: Retired `assumed_binding_contract` row kind refuses even with schema 82.
     let retired_wire: @[u8] = "acceptance_schema 82\nrows 1\nrow assumed_binding_contract\nkey 0000000000000000000000000000000000000000000000000000000000000000\nmeaning 2\nx\nend_acceptance\n";
-    assert_true(|aw|::recover_acceptance_section(retired_wire, 1u64, 4096u64, @mutable rows_out[..]).status == |lab|::ERR_INVALID_FRAMING);
+    assert_true(|acceptance_wire|::recover_acceptance_section(retired_wire, 1u64, 4096u64, @mutable rows_out[..]).status == |lock_acceptance_and_budget|::ERR_INVALID_FRAMING);
 
     // Negative twin 3: Meaning without trailing LF refuses on recover and encode.
     let no_lf_wire: @[u8] = "acceptance_schema 82\nrows 1\nrow callable\nkey 0000000000000000000000000000000000000000000000000000000000000000\nmeaning 1\nxend_acceptance\n";
-    assert_true(|aw|::recover_acceptance_section(no_lf_wire, 1u64, 4096u64, @mutable rows_out[..]).status == |lab|::ERR_INVALID_FRAMING);
+    assert_true(|acceptance_wire|::recover_acceptance_section(no_lf_wire, 1u64, 4096u64, @mutable rows_out[..]).status == |lock_acceptance_and_budget|::ERR_INVALID_FRAMING);
 
     // Negative twin 4: Unordered rows refuse with ERR_INVALID_FRAMING.
     let unordered_wire: @[u8] = "acceptance_schema 82\nrows 2\nrow domain_issuance\nkey 0000000000000000000000000000000000000000000000000000000000000000\nmeaning 2\nx\nrow callable\nkey 0000000000000000000000000000000000000000000000000000000000000000\nmeaning 2\nx\nend_acceptance\n";
-    assert_true(|aw|::recover_acceptance_section(unordered_wire, 4u64, 4096u64, @mutable rows_out[..]).status == |lab|::ERR_INVALID_FRAMING);
+    assert_true(|acceptance_wire|::recover_acceptance_section(unordered_wire, 4u64, 4096u64, @mutable rows_out[..]).status == |lock_acceptance_and_budget|::ERR_INVALID_FRAMING);
 
     // Negative twin 5: Row count limit and owned-bytes limit refuse cleanly.
-    assert_true(|aw|::recover_acceptance_section(expected_one, 0u64, 4096u64, @mutable rows_out[..]).status == |lab|::ERR_COUNT_LIMIT_EXCEEDED);
-    assert_true(|aw|::recover_acceptance_section(expected_one, 4u64, 100u64, @mutable rows_out[..]).status == |lab|::ERR_ALLOC_LIMIT);
+    assert_true(|acceptance_wire|::recover_acceptance_section(expected_one, 0u64, 4096u64, @mutable rows_out[..]).status == |lock_acceptance_and_budget|::ERR_COUNT_LIMIT_EXCEEDED);
+    assert_true(|acceptance_wire|::recover_acceptance_section(expected_one, 4u64, 100u64, @mutable rows_out[..]).status == |lock_acceptance_and_budget|::ERR_ALLOC_LIMIT);
 
     // Negative twin 6: Trailing bytes after end_acceptance\n refuse with ERR_INVALID_FRAMING.
-    assert_true(|aw|::recover_acceptance_section("acceptance_schema 82\nrows 0\nend_acceptance\nextra\n", 1u64, 1024u64, @mutable rows_out[..]).status == |lab|::ERR_INVALID_FRAMING);
+    assert_true(|acceptance_wire|::recover_acceptance_section("acceptance_schema 82\nrows 0\nend_acceptance\nextra\n", 1u64, 1024u64, @mutable rows_out[..]).status == |lock_acceptance_and_budget|::ERR_INVALID_FRAMING);
 }
 
 public machine test_unified_text_and_framing_entrypoints()
@@ -418,31 +455,31 @@ public machine test_unified_text_and_framing_entrypoints()
     crashes? Trap
 {
     // acceptance_wire: row kind name round-trip + fail-closed unknown row kind name.
-    let name: @[u8] = |entry|::row_kind_name(|aw|::ROW_KIND_CALLABLE);
-    assert_true(|entry|::parse_row_kind_name(name) == |aw|::ROW_KIND_CALLABLE);
-    assert_true(|entry|::parse_row_kind_name("not_a_row_kind") > |lab|::MAX_VALID_ROW_KIND);
+    let name: @[u8] = |entry|::row_kind_name(|acceptance_wire|::ROW_KIND_CALLABLE);
+    assert_true(|entry|::parse_row_kind_name(name) == |acceptance_wire|::ROW_KIND_CALLABLE);
+    assert_true(|entry|::parse_row_kind_name("not_a_row_kind") > |lock_acceptance_and_budget|::MAX_VALID_ROW_KIND);
 
     // lock_acceptance_and_budget: budget_owned positive + fail-closed over-budget.
-    mutable right: |lab|::LockTextBudget = |lab|::LockTextBudget {
+    mutable right: |lock_acceptance_and_budget|::LockTextBudget = |lock_acceptance_and_budget|::LockTextBudget {
         remaining_owned_bytes: 64u64,
         remaining_packages: 8u64,
         remaining_dependency_requests: 8u64,
         remaining_policy_elements: 8u64,
         remaining_decisions: 8u64
     };
-    assert_true(|entry|::budget_owned(@mutable right, 32u64) == |lab|::TEXT_OK);
-    assert_true(|entry|::budget_owned(@mutable right, 64u64) == |lab|::ERR_ALLOC_LIMIT);
+    assert_true(|entry|::budget_owned(@mutable right, 32u64) == |lock_acceptance_and_budget|::TEXT_OK);
+    assert_true(|entry|::budget_owned(@mutable right, 64u64) == |lock_acceptance_and_budget|::ERR_ALLOC_LIMIT);
 
     // text_framing: slice_writer_append within limit + fail-closed byte-limit overflow.
     mutable fw_buf: [u8; 4] = zero_value::<[u8; 4]>();
-    mutable fw: |tf|::FramedSliceWriter = |entry|::slice_writer_new(2u64, false);
-    assert_true(|entry|::slice_writer_append(@mutable fw, @mutable fw_buf[..], "A") == |tf|::FRM_OK);
-    assert_true(|entry|::slice_writer_append(@mutable fw, @mutable fw_buf[..], "B") == |tf|::FRM_OK);
-    assert_true(|entry|::slice_writer_append(@mutable fw, @mutable fw_buf[..], "C") == |tf|::ERR_BYTE_LIMIT);
+    mutable fw: |text_framing|::FramedSliceWriter = |entry|::slice_writer_new(2u64, false);
+    assert_true(|entry|::slice_writer_append(@mutable fw, @mutable fw_buf[..], "A") == |text_framing|::FRM_OK);
+    assert_true(|entry|::slice_writer_append(@mutable fw, @mutable fw_buf[..], "B") == |text_framing|::FRM_OK);
+    assert_true(|entry|::slice_writer_append(@mutable fw, @mutable fw_buf[..], "C") == |text_framing|::ERR_BYTE_LIMIT);
 }
 
 machine fill_stream_rows_40_loop(
-    rows: @mutable [|lab|::AcceptanceStreamRow],
+    rows: @mutable [|lock_acceptance_and_budget|::AcceptanceStreamRow],
     count: u64,
     index: u64
 )
@@ -452,7 +489,7 @@ machine fill_stream_rows_40_loop(
     match (index >= count) {
         true -> {},
         false -> {
-            rows[index] = |lab|::AcceptanceStreamRow {
+            rows[index] = |lock_acceptance_and_budget|::AcceptanceStreamRow {
                 kind: index / 10u64,
                 key_id: (index % 10u64) + 1u64,
                 meaning_len: 12u64,
@@ -466,27 +503,27 @@ machine fill_stream_rows_40_loop(
 machine fill_pkg_and_occ_ids_loop(
     pkgs: @mutable [u64],
     occs: @mutable [u64],
-    pkg_idx: u64
+    package_index: u64
 )
-    requires pkgs.length >= 40u64 && occs.length >= 60u64 && pkg_idx <= 40u64
-    terminates by 40u64 - pkg_idx
+    requires pkgs.length >= 40u64 && occs.length >= 60u64 && package_index <= 40u64
+    terminates by 40u64 - package_index
 {
-    match (pkg_idx >= 40u64) {
+    match (package_index >= 40u64) {
         true -> {},
         false -> {
-            let pid: u64 = 1000u64 + pkg_idx;
-            pkgs[pkg_idx] = pid;
+            let pid: u64 = 1000u64 + package_index;
+            pkgs[package_index] = pid;
             // First 20 packages have 2 occurrences each (Product + Build -> cached cursor reuse);
             // remaining 20 packages have 1 occurrence each -> 60 occurrences total.
-            match (pkg_idx < 20u64) {
+            match (package_index < 20u64) {
                 true -> {
-                    occs[pkg_idx * 2u64] = pid;
-                    occs[(pkg_idx * 2u64) + 1u64] = pid;
-                    fill_pkg_and_occ_ids_loop(pkgs, occs, pkg_idx + 1u64)
+                    occs[package_index * 2u64] = pid;
+                    occs[(package_index * 2u64) + 1u64] = pid;
+                    fill_pkg_and_occ_ids_loop(pkgs, occs, package_index + 1u64)
                 },
                 false -> {
-                    occs[20u64 + pkg_idx] = pid;
-                    fill_pkg_and_occ_ids_loop(pkgs, occs, pkg_idx + 1u64)
+                    occs[20u64 + package_index] = pid;
+                    fill_pkg_and_occ_ids_loop(pkgs, occs, package_index + 1u64)
                 }
             }
         }
@@ -498,46 +535,46 @@ public machine test_acceptance_stream_and_occurrence_match_in_slice_40_items()
     crashes? Trap
 {
     // 40 strictly ordered acceptance rows (> legacy 16-item cap)
-    mutable rows: [|lab|::AcceptanceStreamRow; 40];
+    mutable rows: [|lock_acceptance_and_budget|::AcceptanceStreamRow; 40];
     fill_stream_rows_40_loop(@mutable rows[..], 40u64, 0u64);
-    let ok_stream: |lab|::AcceptanceReadOutcome = |entry|::validate_acceptance_rows_stream_in_slice(
-        |lab|::CURRENT_ACCEPTANCE_SCHEMA,
+    let ok_stream: |lock_acceptance_and_budget|::AcceptanceReadOutcome = |entry|::validate_acceptance_rows_stream_in_slice(
+        |lock_acceptance_and_budget|::CURRENT_ACCEPTANCE_SCHEMA,
         2048u64,
         @rows[..],
         40u64,
         64u64,
         16384u64
     );
-    assert_true(ok_stream.status == |lab|::TEXT_OK);
+    assert_true(ok_stream.status == |lock_acceptance_and_budget|::TEXT_OK);
     assert_true(ok_stream.row_count == 40u64);
     assert_true(ok_stream.owned_bytes == 4608u64);
 
     // Out-of-order row at index 30 fails closed
     rows[30u64] = rows[29u64];
-    let bad_order: |lab|::AcceptanceReadOutcome = |entry|::validate_acceptance_rows_stream_in_slice(
-        |lab|::CURRENT_ACCEPTANCE_SCHEMA,
+    let bad_order: |lock_acceptance_and_budget|::AcceptanceReadOutcome = |entry|::validate_acceptance_rows_stream_in_slice(
+        |lock_acceptance_and_budget|::CURRENT_ACCEPTANCE_SCHEMA,
         2048u64,
         @rows[..],
         40u64,
         64u64,
         16384u64
     );
-    assert_true(bad_order.status == |lab|::ERR_INVALID_FRAMING);
+    assert_true(bad_order.status == |lock_acceptance_and_budget|::ERR_INVALID_FRAMING);
 
     // 40 packages and 60 occurrences (20 Product+Build pairs + 20 singletons):
     // exactly 40 identity hashes (zero redundant re-hashes on paired occurrences)
     mutable pkgs: [u64; 40];
     mutable occs: [u64; 60];
     fill_pkg_and_occ_ids_loop(@mutable pkgs[..], @mutable occs[..], 0u64);
-    let ok_match: |lab|::OccurrenceMatchOutcome = |entry|::match_occurrences_to_packages_in_slice(@pkgs[..], 40u64, @occs[..], 60u64);
-    assert_true(ok_match.status == |lab|::TEXT_OK);
+    let ok_match: |lock_acceptance_and_budget|::OccurrenceMatchOutcome = |entry|::match_occurrences_to_packages_in_slice(@pkgs[..], 40u64, @occs[..], 60u64);
+    assert_true(ok_match.status == |lock_acceptance_and_budget|::TEXT_OK);
     assert_true(ok_match.matched_count == 60u64);
     assert_true(ok_match.identity_hashes == 40u64);
 
     // Missing package at occurrence 55 fails closed
     occs[55u64] = 999999u64;
-    let miss_match: |lab|::OccurrenceMatchOutcome = |entry|::match_occurrences_to_packages_in_slice(@pkgs[..], 40u64, @occs[..], 60u64);
-    assert_true(miss_match.status == |lab|::ERR_OCCURRENCE_COVERAGE);
+    let miss_match: |lock_acceptance_and_budget|::OccurrenceMatchOutcome = |entry|::match_occurrences_to_packages_in_slice(@pkgs[..], 40u64, @occs[..], 60u64);
+    assert_true(miss_match.status == |lock_acceptance_and_budget|::ERR_OCCURRENCE_COVERAGE);
     assert_true(miss_match.matched_count == 55u64);
 }
 
@@ -570,56 +607,56 @@ public machine test_unbounded_slice_framed_writer_and_reader_512()
     // - section "body 300\n<300 bytes>\n" (310 bytes)
     // Total = 470 bytes > 256 legacy cap!
     mutable buffer: [u8; 512] = zero_value::<[u8; 512]>();
-    mutable writer: |tf|::FramedSliceWriter = |entry|::slice_writer_new(512u64, true);
+    mutable writer: |text_framing|::FramedSliceWriter = |entry|::slice_writer_new(512u64, true);
 
     let lbl_kind: [u8; 4] = [107u8, 105u8, 110u8, 100u8];
-    let val_kind: [u8; 9] = [99u8, 97u8, 110u8, 111u8, 110u8, 105u8, 99u8, 97u8, 108u8];
-    assert_true(|entry|::slice_writer_row_bytes(@mutable writer, @mutable buffer[..], @lbl_kind[..], @val_kind[..]) == |tf|::FRM_OK);
+    let value_kind: [u8; 9] = [99u8, 97u8, 110u8, 111u8, 110u8, 105u8, 99u8, 97u8, 108u8];
+    assert_true(|entry|::slice_writer_row_bytes(@mutable writer, @mutable buffer[..], @lbl_kind[..], @value_kind[..]) == |text_framing|::FRM_OK);
 
     let lbl_count: [u8; 5] = [99u8, 111u8, 117u8, 110u8, 116u8];
-    assert_true(|entry|::slice_writer_row_u64(@mutable writer, @mutable buffer[..], @lbl_count[..], 42u64) == |tf|::FRM_OK);
+    assert_true(|entry|::slice_writer_row_u64(@mutable writer, @mutable buffer[..], @lbl_count[..], 42u64) == |text_framing|::FRM_OK);
 
     let lbl_digest: [u8; 6] = [100u8, 105u8, 103u8, 101u8, 115u8, 116u8];
     mutable raw64: [u8; 64] = zero_value::<[u8; 64]>();
     raw64[0u64] = 0x0au8;
     raw64[63u64] = 0xffu8;
-    assert_true(|entry|::slice_writer_row_hex(@mutable writer, @mutable buffer[..], @lbl_digest[..], @raw64[..]) == |tf|::FRM_OK);
+    assert_true(|entry|::slice_writer_row_hex(@mutable writer, @mutable buffer[..], @lbl_digest[..], @raw64[..]) == |text_framing|::FRM_OK);
 
     let lbl_body: [u8; 4] = [98u8, 111u8, 100u8, 121u8];
     mutable payload300: [u8; 300] = zero_value::<[u8; 300]>();
     fill_ascii_pattern_loop(@mutable payload300[..], 0u64, 97u8);
-    assert_true(|entry|::slice_writer_section(@mutable writer, @mutable buffer[..], @lbl_body[..], @payload300[..]) == |tf|::FRM_OK);
+    assert_true(|entry|::slice_writer_section(@mutable writer, @mutable buffer[..], @lbl_body[..], @payload300[..]) == |text_framing|::FRM_OK);
     assert_true(writer.len == 470u64);
 
     // Tight capacity fails closed without corrupting length
-    mutable small_buf: [u8; 32] = zero_value::<[u8; 32]>();
-    mutable w_small: |tf|::FramedSliceWriter = |entry|::slice_writer_new(512u64, true);
-    assert_true(|entry|::slice_writer_section(@mutable w_small, @mutable small_buf[..], @lbl_body[..], @payload300[..]) == |tf|::ERR_BYTE_LIMIT);
+    mutable small_buffer: [u8; 32] = zero_value::<[u8; 32]>();
+    mutable w_small: |text_framing|::FramedSliceWriter = |entry|::slice_writer_new(512u64, true);
+    assert_true(|entry|::slice_writer_section(@mutable w_small, @mutable small_buffer[..], @lbl_body[..], @payload300[..]) == |text_framing|::ERR_BYTE_LIMIT);
     assert_true(w_small.len == 0u64);
 
     // Round-trip all 470 bytes via unbounded slice reader
-    mutable reader: |tf|::FramedReader = |tf|::reader_new(writer.len, true);
-    let f_kind: |tf|::SliceOutcome = |entry|::reader_field_slice(@mutable reader, @buffer[..], @lbl_kind[..]);
-    assert_true(f_kind.status == |tf|::FRM_OK && f_kind.len == 9u64 && f_kind.start < 512u64);
+    mutable reader: |text_framing|::FramedReader = |text_framing|::reader_new(writer.len, true);
+    let f_kind: |text_framing|::SliceOutcome = |entry|::reader_field_slice(@mutable reader, @buffer[..], @lbl_kind[..]);
+    assert_true(f_kind.status == |text_framing|::FRM_OK && f_kind.len == 9u64 && f_kind.start < 512u64);
     assert_true(buffer[f_kind.start] == 99u8);
 
-    let c_cnt: |tf|::CountOutcome = |entry|::reader_count_slice(@mutable reader, @buffer[..], @lbl_count[..], 100u64);
-    assert_true(c_cnt.status == |tf|::FRM_OK && c_cnt.value == 42u64);
+    let c_cnt: |text_framing|::CountOutcome = |entry|::reader_count_slice(@mutable reader, @buffer[..], @lbl_count[..], 100u64);
+    assert_true(c_cnt.status == |text_framing|::FRM_OK && c_cnt.value == 42u64);
 
-    let f_dig: |tf|::SliceOutcome = |entry|::reader_field_slice(@mutable reader, @buffer[..], @lbl_digest[..]);
-    assert_true(f_dig.status == |tf|::FRM_OK && f_dig.len == 128u64 && f_dig.start <= 384u64);
+    let f_dig: |text_framing|::SliceOutcome = |entry|::reader_field_slice(@mutable reader, @buffer[..], @lbl_digest[..]);
+    assert_true(f_dig.status == |text_framing|::FRM_OK && f_dig.len == 128u64 && f_dig.start <= 384u64);
     assert_true(buffer[f_dig.start] == 48u8 && buffer[f_dig.start + 1u64] == 97u8);
     assert_true(buffer[f_dig.start + 126u64] == 102u8 && buffer[f_dig.start + 127u64] == 102u8);
 
     // Negative twin: section limit smaller than 300 fails closed and preserves cursor
-    let saved_pos: u64 = reader.pos;
-    let bad_lim: |tf|::SliceOutcome = |entry|::reader_section_slice(@mutable reader, @buffer[..], @lbl_body[..], 299u64);
-    assert_true(bad_lim.status == |tf|::ERR_COUNT_LIMIT && reader.pos == saved_pos);
+    let saved_position: u64 = reader.pos;
+    let bad_limit: |text_framing|::SliceOutcome = |entry|::reader_section_slice(@mutable reader, @buffer[..], @lbl_body[..], 299u64);
+    assert_true(bad_limit.status == |text_framing|::ERR_COUNT_LIMIT && reader.pos == saved_position);
 
-    let sec: |tf|::SliceOutcome = |entry|::reader_section_slice(@mutable reader, @buffer[..], @lbl_body[..], 512u64);
-    assert_true(sec.status == |tf|::FRM_OK && sec.len == 300u64 && sec.start <= 212u64);
+    let sec: |text_framing|::SliceOutcome = |entry|::reader_section_slice(@mutable reader, @buffer[..], @lbl_body[..], 512u64);
+    assert_true(sec.status == |text_framing|::FRM_OK && sec.len == 300u64 && sec.start <= 212u64);
     assert_true(buffer[sec.start] == 97u8 && buffer[sec.start + 299u64] == payload300[299u64]);
-    assert_true(|entry|::reader_finish_slice(reader) == |tf|::FRM_OK);
+    assert_true(|entry|::reader_finish_slice(reader) == |text_framing|::FRM_OK);
 }
 
 public machine test_acceptance_wire_encode_and_recover_atomicity()
@@ -631,15 +668,15 @@ public machine test_acceptance_wire_encode_and_recover_atomicity()
     mutable k2: [u8; 32] = zero_value::<[u8; 32]>();
     k1[31u64] = 1u8;
     k2[31u64] = 2u8;
-    let valid_rows: [|aw|::CanonicalAcceptanceRow; 2] = [
-        |aw|::CanonicalAcceptanceRow {
-            kind: |aw|::ROW_KIND_CALLABLE,
+    let valid_rows: [|acceptance_wire|::CanonicalAcceptanceRow; 2] = [
+        |acceptance_wire|::CanonicalAcceptanceRow {
+            kind: |acceptance_wire|::ROW_KIND_CALLABLE,
             key: k1,
             meaning_offset: 0u64,
             meaning_length: 14u64
         },
-        |aw|::CanonicalAcceptanceRow {
-            kind: |aw|::ROW_KIND_CALLABLE,
+        |acceptance_wire|::CanonicalAcceptanceRow {
+            kind: |acceptance_wire|::ROW_KIND_CALLABLE,
             key: k2,
             meaning_offset: 14u64,
             meaning_length: 12u64
@@ -647,76 +684,105 @@ public machine test_acceptance_wire_encode_and_recover_atomicity()
     ];
 
     mutable full_out: [u8; 512] = zero_value::<[u8; 512]>();
-    let enc_full: |aw|::AcceptanceEncodeResult = |aw|::encode_acceptance_section(@valid_rows[..], 2u64, pool, 512u64, @mutable full_out[..]);
-    let enc_len: u64 = enc_full.written;
-    assert_true(enc_full.status == |lab|::TEXT_OK);
-    match enc_len > 20u64 && enc_len <= full_out.length {
+    let enc_full: |acceptance_wire|::AcceptanceEncodeResult = |acceptance_wire|::encode_acceptance_section(
+        @valid_rows[..],
+        2u64,
+        pool,
+        512u64,
+        @mutable full_out[..]
+    );
+    let encoding_length: u64 = enc_full.written;
+    assert_true(enc_full.status == |lock_acceptance_and_budget|::TEXT_OK);
+    match encoding_length > 20u64 && encoding_length <= full_out.length {
         false -> {
             crash Trap;
         },
         true -> {
             // 1. Encode into 1-byte-short buffer preserves sentinels; exact-fit succeeds.
-            mutable short_buf: [u8; 512] = zero_value::<[u8; 512]>();
-            short_buf[0u64] = 0xA5u8;
-            short_buf[enc_len - 2u64] = 0x5Au8;
-            let enc_short: |aw|::AcceptanceEncodeResult = |aw|::encode_acceptance_section(
+            mutable short_buffer: [u8; 512] = zero_value::<[u8; 512]>();
+            short_buffer[0u64] = 0xA5u8;
+            short_buffer[encoding_length - 2u64] = 0x5Au8;
+            let enc_short: |acceptance_wire|::AcceptanceEncodeResult = |acceptance_wire|::encode_acceptance_section(
                 @valid_rows[..],
                 2u64,
                 pool,
                 512u64,
-                @mutable short_buf[0u64..enc_len - 1u64]
+                @mutable short_buffer[0u64..encoding_length - 1u64]
             );
-            assert_true(enc_short.status == |lab|::ERR_INVALID_FRAMING && enc_short.written == 0u64);
-            assert_true(short_buf[0u64] == 0xA5u8 && short_buf[enc_len - 2u64] == 0x5Au8);
+            assert_true(enc_short.status == |lock_acceptance_and_budget|::ERR_INVALID_FRAMING && enc_short.written == 0u64);
+            assert_true(short_buffer[0u64] == 0xA5u8 && short_buffer[encoding_length - 2u64] == 0x5Au8);
 
             // Encode with max_bytes 1 byte short preserves sentinels.
-            let enc_lim: |aw|::AcceptanceEncodeResult = |aw|::encode_acceptance_section(@valid_rows[..], 2u64, pool, enc_len - 1u64, @mutable short_buf[..]);
-            assert_true(enc_lim.status == |lab|::ERR_INVALID_FRAMING && enc_lim.written == 0u64);
-            assert_true(short_buf[0u64] == 0xA5u8 && short_buf[enc_len - 2u64] == 0x5Au8);
+            let acceptance_encoding: |acceptance_wire|::AcceptanceEncodeResult = |acceptance_wire|::encode_acceptance_section(
+                @valid_rows[..],
+                2u64,
+                pool,
+                encoding_length - 1u64,
+                @mutable short_buffer[..]
+            );
+            assert_true(acceptance_encoding.status == |lock_acceptance_and_budget|::ERR_INVALID_FRAMING && acceptance_encoding.written == 0u64);
+            assert_true(short_buffer[0u64] == 0xA5u8 && short_buffer[encoding_length - 2u64] == 0x5Au8);
 
             // Encode with invalid second row (missing trailing LF) preserves sentinels.
-            let bad_second: [|aw|::CanonicalAcceptanceRow; 2] = [
+            let bad_second: [|acceptance_wire|::CanonicalAcceptanceRow; 2] = [
                 valid_rows[0u64],
-                |aw|::CanonicalAcceptanceRow {
-                    kind: |aw|::ROW_KIND_CALLABLE,
+                |acceptance_wire|::CanonicalAcceptanceRow {
+                    kind: |acceptance_wire|::ROW_KIND_CALLABLE,
                     key: k2,
                     meaning_offset: 26u64,
                     meaning_length: 10u64
                 }
             ];
-            let enc_bad: |aw|::AcceptanceEncodeResult = |aw|::encode_acceptance_section(@bad_second[..], 2u64, pool, 512u64, @mutable short_buf[..]);
-            assert_true(enc_bad.status == |lab|::ERR_INVALID_FRAMING && enc_bad.written == 0u64);
-            assert_true(short_buf[0u64] == 0xA5u8 && short_buf[enc_len - 2u64] == 0x5Au8);
+            let enc_bad: |acceptance_wire|::AcceptanceEncodeResult = |acceptance_wire|::encode_acceptance_section(
+                @bad_second[..],
+                2u64,
+                pool,
+                512u64,
+                @mutable short_buffer[..]
+            );
+            assert_true(enc_bad.status == |lock_acceptance_and_budget|::ERR_INVALID_FRAMING && enc_bad.written == 0u64);
+            assert_true(short_buffer[0u64] == 0xA5u8 && short_buffer[encoding_length - 2u64] == 0x5Au8);
 
             // Exact-fit encode succeeds.
-            let enc_exact: |aw|::AcceptanceEncodeResult = |aw|::encode_acceptance_section(
+            let enc_exact: |acceptance_wire|::AcceptanceEncodeResult = |acceptance_wire|::encode_acceptance_section(
                 @valid_rows[..],
                 2u64,
                 pool,
-                enc_len,
-                @mutable short_buf[0u64..enc_len]
+                encoding_length,
+                @mutable short_buffer[0u64..encoding_length]
             );
-            assert_true(enc_exact.status == |lab|::TEXT_OK && enc_exact.written == enc_len);
+            assert_true(enc_exact.status == |lock_acceptance_and_budget|::TEXT_OK && enc_exact.written == encoding_length);
 
             // 2. Recover with tampered trailer after valid rows preserves rows_out[0] sentinel.
             mutable bad_doc: [u8; 512] = full_out;
-            bad_doc[enc_len - 2u64] = 88u8;
+            bad_doc[encoding_length - 2u64] = 88u8;
             mutable sentinel_key: [u8; 32] = zero_value::<[u8; 32]>();
             sentinel_key[0u64] = 0xEEu8;
-            mutable rows_out: [|aw|::CanonicalAcceptanceRow; 2] = zero_value::<[|aw|::CanonicalAcceptanceRow; 2]>();
-            rows_out[0u64] = |aw|::CanonicalAcceptanceRow {
-                kind: |aw|::ROW_KIND_DOMAIN_ISSUANCE,
+            mutable rows_out: [|acceptance_wire|::CanonicalAcceptanceRow; 2] = zero_value::<[|acceptance_wire|::CanonicalAcceptanceRow; 2]>();
+            rows_out[0u64] = |acceptance_wire|::CanonicalAcceptanceRow {
+                kind: |acceptance_wire|::ROW_KIND_DOMAIN_ISSUANCE,
                 key: sentinel_key,
                 meaning_offset: 99u64,
                 meaning_length: 7u64
             };
-            let rec_bad: |aw|::AcceptanceWireRecoveryResult = |aw|::recover_acceptance_section(@bad_doc[0u64..enc_len], 8u64, 4096u64, @mutable rows_out[..]);
-            assert_true(rec_bad.status == |lab|::ERR_INVALID_FRAMING && rec_bad.row_count == 0u64);
-            assert_true(rows_out[0u64].kind == |aw|::ROW_KIND_DOMAIN_ISSUANCE && rows_out[0u64].key[0u64] == 0xEEu8 && rows_out[0u64].meaning_offset == 99u64);
+            let rec_bad: |acceptance_wire|::AcceptanceWireRecoveryResult = |acceptance_wire|::recover_acceptance_section(
+                @bad_doc[0u64..encoding_length],
+                8u64,
+                4096u64,
+                @mutable rows_out[..]
+            );
+            assert_true(rec_bad.status == |lock_acceptance_and_budget|::ERR_INVALID_FRAMING && rec_bad.row_count == 0u64);
+            assert_true(rows_out[0u64].kind == |acceptance_wire|::ROW_KIND_DOMAIN_ISSUANCE && rows_out[0u64].key[0u64] == 0xEEu8 && rows_out[0u64].meaning_offset == 99u64);
 
             // Valid recovery succeeds and populates both rows.
-            let rec_ok: |aw|::AcceptanceWireRecoveryResult = |aw|::recover_acceptance_section(@full_out[0u64..enc_len], 8u64, 4096u64, @mutable rows_out[..]);
-            assert_true(rec_ok.status == |lab|::TEXT_OK && rec_ok.row_count == 2u64 && rows_out[0u64].key[31u64] == 1u8 && rows_out[1u64].key[31u64] == 2u8);
+            let rec_ok: |acceptance_wire|::AcceptanceWireRecoveryResult = |acceptance_wire|::recover_acceptance_section(
+                @full_out[0u64..encoding_length],
+                8u64,
+                4096u64,
+                @mutable rows_out[..]
+            );
+            assert_true(rec_ok.status == |lock_acceptance_and_budget|::TEXT_OK && rec_ok.row_count == 2u64 && rows_out[0u64].key[31u64] == 1u8
+                && rows_out[1u64].key[31u64] == 2u8);
         }
     };
 }

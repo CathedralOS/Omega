@@ -25,21 +25,21 @@ impl Selector<'_> {
                 "missing structural contract for scalar place {place:?}"
             ));
         };
-        let decl = resolver
+        let declaration = resolver
             .declaration(ty)
             .map_err(|error| format!("unknown Alpha scalar type {ty:?}: {error:?}"))?;
-        let StructuralTypeShape::PrimitiveScalar(scalar) = decl.shape else {
+        let StructuralTypeShape::PrimitiveScalar(scalar) = declaration.shape else {
             return Err(format!("Alpha place {place:?} is not a primitive scalar"));
         };
         ClosedScalarType::try_from(scalar)
             .map_err(|_| format!("unclosed Alpha scalar type for place {place:?}"))
     }
 
-    pub(super) fn type_is_scalar_reference(&self, ty: StructuralTypeId) -> bool {
+    pub(super) fn type_is_scalar_reference(&self, type_id: StructuralTypeId) -> bool {
         let Some(resolver) = self.resolver.as_ref() else {
             return false;
         };
-        resolver.declaration(ty).ok().is_some_and(|decl| {
+        resolver.declaration(type_id).ok().is_some_and(|decl| {
             matches!(
                 decl.shape,
                 StructuralTypeShape::Reference { referent, .. }
@@ -240,7 +240,7 @@ impl Selector<'_> {
             ]);
             return Ok(());
         }
-        let copy_local_ref_ptr = path.is_empty()
+        let copy_local_ref_pointer = path.is_empty()
             && indices.is_empty()
             && !self.is_param_pointer(source)
             && self
@@ -272,7 +272,7 @@ impl Selector<'_> {
         } else {
             self.resolve_local_path(source, path, indices)?;
         }
-        if copy_local_ref_ptr {
+        if copy_local_ref_pointer {
             self.code.push(Instruction::Load(TEMP1, SCRATCH));
         } else {
             self.code.push(Instruction::Mov(TEMP1, SCRATCH));
@@ -290,16 +290,16 @@ impl Selector<'_> {
         storage: terminal_psi::ReferenceStorageView,
         indices: &[LegalizedRuntimeIndexOperand],
     ) -> Result<(), String> {
-        let dest_ty = self.place_type(destination)?;
+        let destination_type = self.place_type(destination)?;
         let (access, referent) = {
             let resolver = self
                 .resolver
                 .as_ref()
                 .ok_or("missing structural contract for Alpha storage reference")?;
-            let decl = resolver
-                .declaration(dest_ty)
+            let declaration = resolver
+                .declaration(destination_type)
                 .map_err(|error| format!("unknown Alpha storage reference type: {error:?}"))?;
-            match decl.shape {
+            match declaration.shape {
                 StructuralTypeShape::Reference { access, referent } => (access, referent),
                 StructuralTypeShape::Opaque
                 | StructuralTypeShape::BorrowingOpaque { .. }
@@ -341,7 +341,9 @@ impl Selector<'_> {
                     && self.place_type(source).ok().is_some_and(|src_ty| {
                         self.resolver.as_ref().is_some_and(|resolver| {
                             matches!(
-                                resolver.declaration(src_ty).map(|decl| &decl.shape),
+                                resolver
+                                    .declaration(src_ty)
+                                    .map(|declaration| &declaration.shape),
                                 Ok(StructuralTypeShape::Reference { .. })
                             )
                         })
@@ -361,13 +363,13 @@ impl Selector<'_> {
                 .resolver
                 .as_ref()
                 .ok_or("missing structural contract for Alpha scalar storage reference")?;
-            let referent_decl = resolver
+            let referent_declaration = resolver
                 .declaration(referent)
                 .map_err(|error| format!("unknown Alpha storage referent type: {error:?}"))?;
             let stored = storage
-                .projection_scalar(&referent_decl.shape)
+                .projection_scalar(&referent_declaration.shape)
                 .ok_or("Alpha scalar storage reference missing stored scalar type")?;
-            let effective = match referent_decl.shape {
+            let effective = match referent_declaration.shape {
                 StructuralTypeShape::PrimitiveScalar(logical)
                     if terminal_semantics::reference_storage_byte_width(stored)
                         == terminal_semantics::reference_storage_byte_width(logical) =>
@@ -415,16 +417,16 @@ impl Selector<'_> {
         if source.access == StructuralAccess::Owned {
             return Err("Alpha EstablishAccessReference requires a borrowed source".into());
         }
-        let dest_ty = self.place_type(destination)?;
+        let destination_type = self.place_type(destination)?;
         let (access, referent) = {
             let resolver = self
                 .resolver
                 .as_ref()
                 .ok_or("missing structural contract for Alpha EstablishAccessReference")?;
-            let decl = resolver
-                .declaration(dest_ty)
+            let declaration = resolver
+                .declaration(destination_type)
                 .map_err(|error| format!("unknown Alpha access reference type: {error:?}"))?;
-            match decl.shape {
+            match declaration.shape {
                 StructuralTypeShape::Reference { access, referent } => (access, referent),
                 StructuralTypeShape::Opaque
                 | StructuralTypeShape::BorrowingOpaque { .. }
@@ -462,10 +464,12 @@ impl Selector<'_> {
                         .resolver
                         .as_ref()
                         .ok_or("missing structural contract for Alpha resident access reference")?;
-                    let owner_decl = resolver.declaration(backing.owner).map_err(|error| {
-                        format!("unknown Alpha resident access owner type: {error:?}")
-                    })?;
-                    let StructuralTypeShape::Record { fields, .. } = &owner_decl.shape else {
+                    let owner_declaration =
+                        resolver.declaration(backing.owner).map_err(|error| {
+                            format!("unknown Alpha resident access owner type: {error:?}")
+                        })?;
+                    let StructuralTypeShape::Record { fields, .. } = &owner_declaration.shape
+                    else {
                         return Err("Alpha resident access owner must be a record".into());
                     };
                     fields
@@ -484,10 +488,11 @@ impl Selector<'_> {
                         .resolver
                         .as_ref()
                         .ok_or("missing structural contract for Alpha resident scalar reference")?;
-                    let referent_decl = resolver.declaration(referent).map_err(|error| {
+                    let referent_declaration = resolver.declaration(referent).map_err(|error| {
                         format!("unknown Alpha resident scalar referent type: {error:?}")
                     })?;
-                    let StructuralTypeShape::PrimitiveScalar(scalar) = referent_decl.shape else {
+                    let StructuralTypeShape::PrimitiveScalar(scalar) = referent_declaration.shape
+                    else {
                         return Err(
                             "Alpha resident scalar access reference referent is not a scalar"
                                 .into(),
@@ -523,16 +528,16 @@ impl Selector<'_> {
         path: &[StructuralPathSegment],
         indices: &[LegalizedRuntimeIndexOperand],
     ) -> Result<(), String> {
-        let dest_ty = self.place_type(destination)?;
+        let destination_type = self.place_type(destination)?;
         let resolver = self
             .resolver
             .as_ref()
             .ok_or("missing structural contract for Alpha UpgradeMutability")?;
-        let decl = resolver
-            .declaration(dest_ty)
+        let declaration = resolver
+            .declaration(destination_type)
             .map_err(|error| format!("unknown Alpha UpgradeMutability type: {error:?}"))?;
         if matches!(
-            decl.shape,
+            declaration.shape,
             StructuralTypeShape::ElementView { .. }
                 | StructuralTypeShape::ByteSequence(ByteSequenceCarrier::BorrowedView { .. })
         ) {
@@ -571,18 +576,18 @@ impl Selector<'_> {
                 .resolver
                 .as_ref()
                 .ok_or("missing structural contract for Alpha BorrowAt")?;
-            let decl = resolver
+            let declaration = resolver
                 .declaration(dest_ty)
                 .map_err(|error| format!("unknown Alpha BorrowAt type: {error:?}"))?;
-            let StructuralTypeShape::Reference { referent, .. } = decl.shape else {
+            let StructuralTypeShape::Reference { referent, .. } = declaration.shape else {
                 return Err(format!(
                     "Alpha BorrowAt expected reference type {dest_ty:?}"
                 ));
             };
-            let ref_decl = resolver
+            let ref_declaration = resolver
                 .declaration(referent)
                 .map_err(|error| format!("unknown Alpha BorrowAt referent: {error:?}"))?;
-            let StructuralTypeShape::PrimitiveScalar(scalar) = ref_decl.shape else {
+            let StructuralTypeShape::PrimitiveScalar(scalar) = ref_declaration.shape else {
                 return Err("Alpha scalar BorrowAt referent is not a primitive scalar".into());
             };
             let closed = ClosedScalarType::try_from(scalar)

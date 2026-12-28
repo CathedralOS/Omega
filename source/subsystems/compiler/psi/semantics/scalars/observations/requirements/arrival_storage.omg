@@ -41,17 +41,17 @@ machine find_unique_arr_type_step(
     byte_length: u64,
     target: u32,
     count: u64,
-    first_idx: u64
+    first_index: u64
 ) -> UniqueTypeHit
     requires entry_index <= byte_length
     requires byte_length <= types.length
     terminates by byte_length - entry_index
 {
     let outcome: UniqueTypeHit = match entry_index == byte_length {
-        true -> UniqueTypeHit { unique: count == 1u64, index: first_idx },
+        true -> UniqueTypeHit { unique: count == 1u64, index: first_index },
         false -> {
             match types[entry_index].type_id != target {
-                true -> find_unique_arr_type_step(types, entry_index + 1u64, byte_length, target, count, first_idx),
+                true -> find_unique_arr_type_step(types, entry_index + 1u64, byte_length, target, count, first_index),
                 false -> {
                     match count == 0u64 {
                         true -> find_unique_arr_type_step(types, entry_index + 1u64, byte_length, target, 1u64, entry_index),
@@ -92,15 +92,15 @@ machine is_reading_borrow(
 
 // Single-lookup helper mirroring `view_descriptor_parameter`.
 machine view_descriptor_matches(
-    param: ArrivalParamRow,
-    decl: ArrivalTypeRow
+    parameter: ArrivalParamRow,
+    declaration: ArrivalTypeRow
 ) -> bool8 {
-    let reading: bool8 = is_reading_borrow(param.access);
-    let mult_ok: bool8 = param.multiplicity == ARR_MULT_UNRESTRICTED || param.multiplicity == ARR_MULT_AFFINE;
-    let proj_ok: bool8 = !param.has_projected_quals || (decl.is_element_view && param.all_projected_are_element_membership);
-    let shape_ok: bool8 = decl.is_canonical_view_descriptor || (decl.has_descriptor_value_access && access_admits_referent(
-        param.access,
-        decl.descriptor_value_access
+    let reading: bool8 = is_reading_borrow(parameter.access);
+    let mult_ok: bool8 = parameter.multiplicity == ARR_MULT_UNRESTRICTED || parameter.multiplicity == ARR_MULT_AFFINE;
+    let proj_ok: bool8 = !parameter.has_projected_quals || (declaration.is_element_view && parameter.all_projected_are_element_membership);
+    let shape_ok: bool8 = declaration.is_canonical_view_descriptor || (declaration.has_descriptor_value_access && access_admits_referent(
+        parameter.access,
+        declaration.descriptor_value_access
     ));
     reading && mult_ok && proj_ok && shape_ok
 }
@@ -119,19 +119,19 @@ machine is_valid_descriptor_access(
 
 // Single-lookup helper mirroring `borrowed_storage_reference_ceiling`.
 machine borrowed_storage_ceiling_for_decl(
-    param: ArrivalParamRow,
-    decl: ArrivalTypeRow
+    parameter: ArrivalParamRow,
+    declaration: ArrivalTypeRow
 ) -> u8 {
-    let borrowed_ok: bool8 = param.access != ARR_ACCESS_OWNED && param.multiplicity == ARR_MULT_UNRESTRICTED && !decl.is_canonical_view_descriptor
-        && decl.has_stored_ref_access && is_valid_borrow_access(decl.stored_ref_access);
+    let borrowed_ok: bool8 = parameter.access != ARR_ACCESS_OWNED && parameter.multiplicity == ARR_MULT_UNRESTRICTED && !declaration.is_canonical_view_descriptor
+        && declaration.has_stored_ref_access && is_valid_borrow_access(declaration.stored_ref_access);
     let outcome: u8 = match !borrowed_ok {
         true -> ARR_ACCESS_NONE,
         false -> {
-            match param.access == ARR_ACCESS_SHARED && decl.stored_ref_access != ARR_ACCESS_WRITE_ONLY {
+            match parameter.access == ARR_ACCESS_SHARED && declaration.stored_ref_access != ARR_ACCESS_WRITE_ONLY {
                 true -> ARR_ACCESS_SHARED,
                 false -> {
-                    match param.access == ARR_ACCESS_MUTABLE {
-                        true -> decl.stored_ref_access,
+                    match parameter.access == ARR_ACCESS_MUTABLE {
+                        true -> declaration.stored_ref_access,
                         false -> ARR_ACCESS_NONE
                     }
                 }
@@ -144,31 +144,31 @@ machine borrowed_storage_ceiling_for_decl(
 // Mirrors `descriptor_parameter_access(parameter, declarations)` with a single
 // declaration lookup per call.
 public machine descriptor_parameter_access(
-    param: ArrivalParamRow,
+    parameter: ArrivalParamRow,
     types: @[ArrivalTypeRow],
-    types_len: u64
+    types_length: u64
 ) -> u8
-    requires types_len <= types.length
+    requires types_length <= types.length
 {
-    let hit: UniqueTypeHit = find_unique_arr_type_step(types, 0u64, types_len, param.structural_type_id, 0u64, 0u64);
-    let outcome: u8 = match hit.unique && hit.index < types_len {
+    let hit: UniqueTypeHit = find_unique_arr_type_step(types, 0u64, types_length, parameter.structural_type_id, 0u64, 0u64);
+    let outcome: u8 = match hit.unique && hit.index < types_length {
         false -> ARR_ACCESS_NONE,
         true -> {
-            let decl: ArrivalTypeRow = types[hit.index];
-            match param.access == ARR_ACCESS_OWNED {
+            let arrival_type_row: ArrivalTypeRow = types[hit.index];
+            match parameter.access == ARR_ACCESS_OWNED {
                 true -> {
-                    let proj_ok: bool8 = !param.has_projected_quals || (decl.is_element_view && param.all_projected_are_element_membership);
-                    match proj_ok && decl.has_descriptor_value_access && is_valid_descriptor_access(decl.descriptor_value_access) {
-                        true -> decl.descriptor_value_access,
+                    let proj_ok: bool8 = !parameter.has_projected_quals || (arrival_type_row.is_element_view && parameter.all_projected_are_element_membership);
+                    match proj_ok && arrival_type_row.has_descriptor_value_access && is_valid_descriptor_access(arrival_type_row.descriptor_value_access) {
+                        true -> arrival_type_row.descriptor_value_access,
                         false -> ARR_ACCESS_NONE
                     }
                 },
                 false -> {
-                    match view_descriptor_matches(param, decl) {
-                        true -> param.access,
+                    match view_descriptor_matches(parameter, arrival_type_row) {
+                        true -> parameter.access,
                         false -> {
-                            match decl.has_declared_access {
-                                true -> borrowed_storage_ceiling_for_decl(param, decl),
+                            match arrival_type_row.has_declared_access {
+                                true -> borrowed_storage_ceiling_for_decl(parameter, arrival_type_row),
                                 false -> ARR_ACCESS_NONE
                             }
                         }
@@ -329,11 +329,11 @@ public machine finalize_sorted_block_roots(
         let tail_count: u64 = heap_len - root;
         match tail_count > root + 1u64 {
             true -> {
-                let rem_after_left: u64 = tail_count - (root + 1u64);
-                let left: u64 = heap_len - rem_after_left;
-                let best_child: u64 = match rem_after_left > 1u64 {
+                let remaining_after_left: u64 = tail_count - (root + 1u64);
+                let left: u64 = heap_len - remaining_after_left;
+                let best_child: u64 = match remaining_after_left > 1u64 {
                     true -> {
-                        let right: u64 = heap_len - (rem_after_left - 1u64);
+                        let right: u64 = heap_len - (remaining_after_left - 1u64);
                         match block_root_gt(rows[right], rows[left]) {
                             true -> right,
                             false -> left

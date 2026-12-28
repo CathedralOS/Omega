@@ -4,11 +4,11 @@
 use {package_manager_subject_text_framing}/source_closure_wire.omg as wire;
 use {omega}/language/core/cryptography/blake3.omg;
 use {omega}/language/core/collections/byte_observation.omg as bytes;
-use framing_and_source.omg as f;
+use framing_and_source.omg;
 use subject_selection_encoding.omg as selection;
 
 machine authored_loop(
-    enc: @mutable |f|::Encoder,
+    encoder: @mutable |framing_and_source|::Encoder,
     pool: @[u8],
     rows: @[|wire|::WireAuthoredUse],
     services: @[|wire|::WireSpan],
@@ -17,19 +17,19 @@ machine authored_loop(
     requires index <= rows.length
     terminates by rows.length - index
 {
-    match index < rows.length && !enc.failed {
+    match index < rows.length && !encoder.failed {
         true -> {
             let row: @|wire|::WireAuthoredUse = @rows[index];
-            |selection|::request(enc, pool, @row.request);
-            |selection|::reach(enc, pool, services, row.service_offset, row.service_count, row.deferred_service_count);
-            authored_loop(enc, pool, rows, services, index + 1u64)
+            |selection|::request(encoder, pool, @row.request);
+            |selection|::reach(encoder, pool, services, row.service_offset, row.service_count, row.deferred_service_count);
+            authored_loop(encoder, pool, rows, services, index + 1u64)
         },
         false -> {}
     };
 }
 
 machine scope(
-    enc: @mutable |f|::Encoder,
+    encoder: @mutable |framing_and_source|::Encoder,
     pool: @[u8],
     rows: @[|wire|::WireAuthoredUse],
     services: @[|wire|::WireSpan],
@@ -38,17 +38,17 @@ machine scope(
 ) {
     match offset <= rows.length && size <= rows.length - offset {
         true -> {
-            |f|::count(enc, size);
-            authored_loop(enc, pool, @rows[offset..offset + size], services, 0u64);
+            |framing_and_source|::count(encoder, size);
+            authored_loop(encoder, pool, @rows[offset..offset + size], services, 0u64);
         },
         false -> {
-            enc.failed = true;
+            encoder.failed = true;
         }
     };
 }
 
 machine packages_loop(
-    enc: @mutable |f|::Encoder,
+    encoder: @mutable |framing_and_source|::Encoder,
     pool: @[u8],
     rows: @[|wire|::WirePackageEntry],
     authored: @[|wire|::WireAuthoredUse],
@@ -58,21 +58,21 @@ machine packages_loop(
     requires index <= rows.length
     terminates by rows.length - index
 {
-    match index < rows.length && !enc.failed {
+    match index < rows.length && !encoder.failed {
         true -> {
             let row: @|wire|::WirePackageEntry = @rows[index];
-            |f|::identity(enc, pool, @row.source);
-            |selection|::navigation(enc, pool, row.nav_kind, row.nav_member);
-            scope(enc, pool, authored, services, row.product_offset, row.product_count);
-            scope(enc, pool, authored, services, row.build_offset, row.build_count);
-            packages_loop(enc, pool, rows, authored, services, index + 1u64)
+            |framing_and_source|::identity(encoder, pool, @row.source);
+            |selection|::navigation(encoder, pool, row.nav_kind, row.nav_member);
+            scope(encoder, pool, authored, services, row.product_offset, row.product_count);
+            scope(encoder, pool, authored, services, row.build_offset, row.build_count);
+            packages_loop(encoder, pool, rows, authored, services, index + 1u64)
         },
         false -> {}
     };
 }
 
 machine edges_loop(
-    enc: @mutable |f|::Encoder,
+    encoder: @mutable |framing_and_source|::Encoder,
     pool: @[u8],
     rows: @[|wire|::WireEdgeEntry],
     index: u64
@@ -80,23 +80,23 @@ machine edges_loop(
     requires index <= rows.length
     terminates by rows.length - index
 {
-    match index < rows.length && !enc.failed {
+    match index < rows.length && !encoder.failed {
         true -> {
             let row: @|wire|::WireEdgeEntry = @rows[index];
-            |f|::key(enc, pool, @row.requester);
-            |selection|::purpose(enc, row.purpose);
-            |f|::count(enc, row.ordinal);
-            |selection|::request(enc, pool, @row.request);
-            |f|::field(enc, pool, row.resolved_alias);
-            |f|::identity(enc, pool, @row.selected);
-            edges_loop(enc, pool, rows, index + 1u64)
+            |framing_and_source|::key(encoder, pool, @row.requester);
+            |selection|::purpose(encoder, row.purpose);
+            |framing_and_source|::count(encoder, row.ordinal);
+            |selection|::request(encoder, pool, @row.request);
+            |framing_and_source|::field(encoder, pool, row.resolved_alias);
+            |framing_and_source|::identity(encoder, pool, @row.selected);
+            edges_loop(encoder, pool, rows, index + 1u64)
         },
         false -> {}
     };
 }
 
 machine subject(
-    enc: @mutable |f|::Encoder,
+    encoder: @mutable |framing_and_source|::Encoder,
     pool: @[u8],
     header: @|wire|::WireSubjectHeader,
     packages: @[|wire|::WirePackageEntry],
@@ -111,60 +111,60 @@ machine subject(
     match target.length > 0u64 && package_offset <= packages.length && header.package_count <= packages.length - package_offset && edge_offset <= edges.length
             && header.edge_count <= edges.length - edge_offset {
         false -> {
-            enc.failed = true;
+            encoder.failed = true;
         },
         true -> {
-            |f|::fixed(enc, "OMEGA-SOURCE-CLOSURE-SUBJECT\0");
-            |f|::short(enc, 13u16);
-            |f|::count(enc, target.length);
-            |f|::fixed(enc, target);
-            |selection|::root(enc, pool, @header.root);
-            |f|::count(enc, header.package_count);
-            packages_loop(enc, pool, @packages[package_offset..package_offset + header.package_count], authored, services, 0u64);
-            |f|::count(enc, header.edge_count);
-            edges_loop(enc, pool, @edges[edge_offset..edge_offset + header.edge_count], 0u64);
-            |f|::count(enc, catalog_count);
+            |framing_and_source|::fixed(encoder, "OMEGA-SOURCE-CLOSURE-SUBJECT\0");
+            |framing_and_source|::short(encoder, 13u16);
+            |framing_and_source|::count(encoder, target.length);
+            |framing_and_source|::fixed(encoder, target);
+            |selection|::root(encoder, pool, @header.root);
+            |framing_and_source|::count(encoder, header.package_count);
+            packages_loop(encoder, pool, @packages[package_offset..package_offset + header.package_count], authored, services, 0u64);
+            |framing_and_source|::count(encoder, header.edge_count);
+            edges_loop(encoder, pool, @edges[edge_offset..edge_offset + header.edge_count], 0u64);
+            |framing_and_source|::count(encoder, catalog_count);
         }
     };
 }
 
 machine catalog_request(
-    enc: @mutable |f|::Encoder,
+    encoder: @mutable |framing_and_source|::Encoder,
     pool: @[u8],
     row: @|wire|::WireCatalogDependency,
     services: @[|wire|::WireSpan]
 ) {
     match {
         row.observer_kind == |wire|::CATALOG_OBSERVER_MEMBER -> {
-            |f|::byte(enc, 0u8);
-            |f|::identity(enc, pool, @row.observer_source);
-            |selection|::navigation(enc, pool, row.observer_nav_kind, row.observer_nav_member);
+            |framing_and_source|::byte(encoder, 0u8);
+            |framing_and_source|::identity(encoder, pool, @row.observer_source);
+            |selection|::navigation(encoder, pool, row.observer_nav_kind, row.observer_nav_member);
         },
         row.observer_kind == |wire|::CATALOG_OBSERVER_WORKSPACE -> {
-            |f|::byte(enc, 1u8);
-            |f|::lineage(enc, pool, @row.observer_source.key.lineage);
-            |f|::resolution(enc, pool, @row.observer_source.resolution);
+            |framing_and_source|::byte(encoder, 1u8);
+            |framing_and_source|::lineage(encoder, pool, @row.observer_source.key.lineage);
+            |framing_and_source|::resolution(encoder, pool, @row.observer_source.resolution);
         },
         _ -> {
-            enc.failed = true;
+            encoder.failed = true;
         }
     };
     match row.has_preparation {
         true -> {
-            |f|::byte(enc, 1u8);
-            |f|::count(enc, row.preparation_stage);
-            |f|::field(enc, pool, row.preparation_successor);
+            |framing_and_source|::byte(encoder, 1u8);
+            |framing_and_source|::count(encoder, row.preparation_stage);
+            |framing_and_source|::field(encoder, pool, row.preparation_successor);
         },
-        false -> |f|::byte(enc, 0u8)
+        false -> |framing_and_source|::byte(encoder, 0u8)
     };
-    |f|::count(enc, row.ordinal);
-    |selection|::purpose(enc, row.purpose);
-    |selection|::request(enc, pool, @row.request);
-    |selection|::reach(enc, pool, services, row.service_offset, row.service_count, row.deferred_service_count);
+    |framing_and_source|::count(encoder, row.ordinal);
+    |selection|::purpose(encoder, row.purpose);
+    |selection|::request(encoder, pool, @row.request);
+    |selection|::reach(encoder, pool, services, row.service_offset, row.service_count, row.deferred_service_count);
 }
 
 machine catalog_loop(
-    enc: @mutable |f|::Encoder,
+    encoder: @mutable |framing_and_source|::Encoder,
     pool: @[u8],
     packages: @[|wire|::WirePackageEntry],
     authored: @[|wire|::WireAuthoredUse],
@@ -176,11 +176,11 @@ machine catalog_loop(
     requires index <= rows.length
     terminates by rows.length - index
 {
-    match index < rows.length && !enc.failed {
+    match index < rows.length && !encoder.failed {
         true -> {
             let row: @|wire|::WireCatalogDependency = @rows[index];
-            catalog_request(enc, pool, row, services);
-            mutable nested: |f|::Encoder = |f|::counting(enc.maximum);
+            catalog_request(encoder, pool, row, services);
+            mutable nested: |framing_and_source|::Encoder = |framing_and_source|::counting(encoder.maximum);
             subject(
                 @mutable nested,
                 pool,
@@ -195,21 +195,32 @@ machine catalog_loop(
             );
             match nested.failed {
                 true -> {
-                    enc.failed = true;
+                    encoder.failed = true;
                 },
                 false -> {
-                    |f|::count(enc, nested.length);
-                    subject(enc, pool, @row.provider_header, packages, authored, services, edges, row.provider_package_offset, row.provider_edge_offset, 0u64);
+                    |framing_and_source|::count(encoder, nested.length);
+                    subject(
+                        encoder,
+                        pool,
+                        @row.provider_header,
+                        packages,
+                        authored,
+                        services,
+                        edges,
+                        row.provider_package_offset,
+                        row.provider_edge_offset,
+                        0u64
+                    );
                 }
             };
-            catalog_loop(enc, pool, packages, authored, services, edges, rows, index + 1u64)
+            catalog_loop(encoder, pool, packages, authored, services, edges, rows, index + 1u64)
         },
         false -> {}
     };
 }
 
 machine encode(
-    enc: @mutable |f|::Encoder,
+    encoder: @mutable |framing_and_source|::Encoder,
     pool: @[u8],
     header: @|wire|::WireSubjectHeader,
     packages: @[|wire|::WirePackageEntry],
@@ -218,8 +229,8 @@ machine encode(
     edges: @[|wire|::WireEdgeEntry],
     catalogs: @[|wire|::WireCatalogDependency]
 ) {
-    subject(enc, pool, header, packages, authored, services, edges, 0u64, 0u64, catalogs.length);
-    catalog_loop(enc, pool, packages, authored, services, edges, catalogs, 0u64);
+    subject(encoder, pool, header, packages, authored, services, edges, 0u64, 0u64, catalogs.length);
+    catalog_loop(encoder, pool, packages, authored, services, edges, catalogs, 0u64);
 }
 
 public machine fingerprint(
@@ -233,23 +244,23 @@ public machine fingerprint(
     maximum_record_bytes: u64,
     digest: @mutable [u8; 32]
 ) -> bool8 {
-    mutable enc: |f|::Encoder = |f|::counting(maximum_record_bytes);
-    encode(@mutable enc, pool, header, packages, authored, services, edges, catalogs);
-    let outcome: bool8 = match enc.failed {
+    mutable encoder: |framing_and_source|::Encoder = |framing_and_source|::counting(maximum_record_bytes);
+    encode(@mutable encoder, pool, header, packages, authored, services, edges, catalogs);
+    let outcome: bool8 = match encoder.failed {
         true -> false,
         false -> {
-            let size: u64 = enc.length;
+            let size: u64 = encoder.length;
             mutable size_bytes: [u8; 8];
             |bytes|::store_u64_le(@mutable size_bytes[..], 0u64, size);
-            |blake3|::update_slice(@mutable enc.hasher, "OMEGA-SOURCE-CLOSURE-SUBJECT-FINGERPRINT\0");
-            |blake3|::update_slice(@mutable enc.hasher, @size_bytes[..]);
-            enc.length = 0u64;
-            enc.hashing = true;
-            encode(@mutable enc, pool, header, packages, authored, services, edges, catalogs);
-            match enc.failed || enc.length != size {
+            |blake3|::update_slice(@mutable encoder.hasher, "OMEGA-SOURCE-CLOSURE-SUBJECT-FINGERPRINT\0");
+            |blake3|::update_slice(@mutable encoder.hasher, @size_bytes[..]);
+            encoder.length = 0u64;
+            encoder.hashing = true;
+            encode(@mutable encoder, pool, header, packages, authored, services, edges, catalogs);
+            match encoder.failed || encoder.length != size {
                 true -> false,
                 false -> {
-                    $digest = |blake3|::finalize(@enc.hasher);
+                    $digest = |blake3|::finalize(@encoder.hasher);
                     true
                 }
             }

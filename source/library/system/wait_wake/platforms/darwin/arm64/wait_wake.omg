@@ -1,4 +1,4 @@
-use wait_wake/wait_wake.omg as sys_wait;
+use wait_wake/wait_wake.omg as system_wait_wake;
 use {omega}/language/core/concurrency/wait_wake.omg as core_wait;
 
 // Darwin WaitWake and AtomicWaitWake providers over `/usr/lib/libSystem.B.dylib`:
@@ -133,7 +133,7 @@ public DarwinWaitWake satisfies |core_wait|::WaitWake {
     }
 }
 
-public DarwinAtomicWaitWake satisfies |sys_wait|::AtomicWaitWake {
+public DarwinAtomicWaitWake satisfies |system_wait_wake|::AtomicWaitWake {
     machine wait(
         word: @AtomicU64,
         expected: u64

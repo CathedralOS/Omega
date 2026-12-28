@@ -1,7 +1,7 @@
-use {system}/virtual_memory/dynamic_buffer.omg as dyn;
-use {system}/virtual_memory/virtual_memory.omg as vm;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
 use {backend_runtime_abi}/hosted_imports.omg as runtime_imports;
-use {native_image}/imports_and_thunks.omg as thk;
+use {native_image}/imports_and_thunks.omg;
 use emit_pipeline.omg as pipeline;
 use {backend_target}/target_profile.omg as target_profile_mod;
 use {native_image_elf}/static_executable.omg as elf_static;
@@ -17,20 +17,20 @@ use {omega}/language/core/collections/byte_observation.omg as byte_obs;
 use {image_macho}/plan.omg as macho_plan;
 use {native_stack_demand}/model/physical_stack.omg as physical;
 use {object_file}/names.omg as obj_names;
-use {object_file}/target_matrix.omg as obj_tm;
+use {object_file}/target_matrix.omg;
 
 machine build_pe_import_specs(
     table: @|publication|::ExternalImportTable,
-    out: @mutable [|pe_imports|::PeImportSpec],
+    output: @mutable [|pe_imports|::PeImportSpec],
     index: u64
 )
-    requires index <= out.length && out.length <= table.count && table.count <= table.entries.length
-    terminates by out.length - index
+    requires index <= output.length && output.length <= table.count && table.count <= table.entries.length
+    terminates by output.length - index
 {
-    match index < out.length {
+    match index < output.length {
         true -> {
             let entry: |publication|::ExternalImportEntry = table.entries[index];
-            out[index] = |pe_imports|::PeImportSpec {
+            output[index] = |pe_imports|::PeImportSpec {
                 library: |pe_imports|::PeImportNameSpan {
                     offset: entry.library_start as u64,
                     length: entry.library_len as u64
@@ -42,7 +42,7 @@ machine build_pe_import_specs(
                     length: entry.symbol_len as u64
                 }
             };
-            build_pe_import_specs(table, out, index + 1u64)
+            build_pe_import_specs(table, output, index + 1u64)
         },
         false -> {}
     };
@@ -55,23 +55,23 @@ machine copy_bytes_at(
     source: @[u8],
     count: u64,
     destination: @mutable [u8],
-    dst_offset: u64,
+    destination_offset: u64,
     index: u64
 )
-    requires index <= count && count <= source.length && dst_offset <= destination.length && count <= destination.length - dst_offset
+    requires index <= count && count <= source.length && destination_offset <= destination.length && count <= destination.length - destination_offset
     terminates by count - index
 {
-    match count >= 8u64 && index <= count - 8u64 && source.length >= 8u64 && index <= source.length - 8u64 && destination.length >= 8u64 && dst_offset <= destination.length - 8u64
-            && index <= destination.length - dst_offset - 8u64 {
+    match count >= 8u64 && index <= count - 8u64 && source.length >= 8u64 && index <= source.length - 8u64 && destination.length >= 8u64 && destination_offset <= destination.length - 8u64
+            && index <= destination.length - destination_offset - 8u64 {
         true -> {
-            |byte_obs|::store_u64_le(destination, dst_offset + index, |byte_obs|::load_u64_le(source, index));
-            copy_bytes_at(source, count, destination, dst_offset, index + 8u64)
+            |byte_obs|::store_u64_le(destination, destination_offset + index, |byte_obs|::load_u64_le(source, index));
+            copy_bytes_at(source, count, destination, destination_offset, index + 8u64)
         },
         false ->
             match index < count {
                 true -> {
-                    destination[dst_offset + index] = source[index];
-                    copy_bytes_at(source, count, destination, dst_offset, index + 1u64)
+                    destination[destination_offset + index] = source[index];
+                    copy_bytes_at(source, count, destination, destination_offset, index + 1u64)
                 },
                 false -> {}
             }
@@ -189,24 +189,24 @@ machine sum_macho_dylib_cmd_sizes(
 machine build_macho_import_libraries(
     table: @|publication|::ExternalImportTable,
     pool_offset: u64,
-    pool_len: u64,
-    out: @mutable [|macho_imports|::TextSpan],
+    pool_length: u64,
+    output: @mutable [|macho_imports|::TextSpan],
     index: u64
 ) -> bool8
-    requires index <= out.length && out.length <= table.count && table.count <= table.entries.length
-    terminates by out.length - index
+    requires index <= output.length && output.length <= table.count && table.count <= table.entries.length
+    terminates by output.length - index
 {
-    let outcome: bool8 = match index < out.length {
+    let outcome: bool8 = match index < output.length {
         false -> true,
         true -> {
             let entry: |publication|::ExternalImportEntry = table.entries[index];
             let lib_start: u64 = entry.library_start as u64;
-            let lib_len: u64 = entry.library_len as u64;
-            match lib_len == 0u64 || lib_start > pool_len || lib_len > pool_len - lib_start {
+            let lib_length: u64 = entry.library_len as u64;
+            match lib_length == 0u64 || lib_start > pool_length || lib_length > pool_length - lib_start {
                 true -> false,
                 false -> {
-                    out[index] = |macho_imports|::TextSpan { start: pool_offset +% lib_start, len: lib_len };
-                    build_macho_import_libraries(table, pool_offset, pool_len, out, index + 1u64)
+                    output[index] = |macho_imports|::TextSpan { start: pool_offset +% lib_start, len: lib_length };
+                    build_macho_import_libraries(table, pool_offset, pool_length, output, index + 1u64)
                 }
             }
         }
@@ -218,44 +218,45 @@ machine build_macho_thunk_specs(
     pool: @[u8],
     table: @|publication|::ExternalImportTable,
     pool_offset: u64,
-    pool_len: u64,
+    pool_length: u64,
     dylibs: @[|macho_imports|::TextSpan],
-    out: @mutable [|macho_imports|::MachoImportThunkSpecU32],
+    output: @mutable [|macho_imports|::MachoImportThunkSpecU32],
     index: u64
 ) -> bool8
-    requires index <= out.length
-        && out.length <= table.count
+    requires index <= output.length
+        && output.length <= table.count
         && table.count <= table.entries.length
         && dylibs.length <= 15u64
-        && out.length <= 18446744073709551615u64 / 8u64
-    terminates by out.length - index
+        && output.length <= 18446744073709551615u64 / 8u64
+    terminates by output.length - index
 {
-    let outcome: bool8 = match index < out.length {
+    let outcome: bool8 = match index < output.length {
         false -> true,
         true -> {
             let entry: |publication|::ExternalImportEntry = table.entries[index];
             let lib_start: u64 = entry.library_start as u64;
-            let lib_len: u64 = entry.library_len as u64;
-            let sym_start: u64 = entry.symbol_start as u64;
-            let sym_len: u64 = entry.symbol_len as u64;
-            match lib_len == 0u64 || lib_start > pool_len || lib_len > pool_len - lib_start || sym_len == 0u64 || sym_start > pool_len || sym_len > pool_len - sym_start {
+            let lib_length: u64 = entry.library_len as u64;
+            let symbol_start: u64 = entry.symbol_start as u64;
+            let symbol_length: u64 = entry.symbol_len as u64;
+            match lib_length == 0u64 || lib_start > pool_length || lib_length > pool_length - lib_start || symbol_length == 0u64 || symbol_start > pool_length
+                    || symbol_length > pool_length - symbol_start {
                 true -> false,
                 false -> {
-                    let lib_span: |macho_imports|::TextSpan = |macho_imports|::TextSpan { start: pool_offset +% lib_start, len: lib_len };
-                    let sym_span: |macho_imports|::TextSpan = |macho_imports|::TextSpan { start: pool_offset +% sym_start, len: sym_len };
+                    let lib_span: |macho_imports|::TextSpan = |macho_imports|::TextSpan { start: pool_offset +% lib_start, len: lib_length };
+                    let symbol_span: |macho_imports|::TextSpan = |macho_imports|::TextSpan { start: pool_offset +% symbol_start, len: symbol_length };
                     let ordinal: u8 = find_macho_dylib_ordinal(pool, dylibs, lib_span, 0u64);
                     match ordinal == 0u8 {
                         true -> false,
                         false -> {
-                            out[index] = |macho_imports|::MachoImportThunkSpecU32 {
-                                symbol: sym_span,
-                                bind_symbol: sym_span,
+                            output[index] = |macho_imports|::MachoImportThunkSpecU32 {
+                                symbol: symbol_span,
+                                bind_symbol: symbol_span,
                                 text_offset: 0u64,
                                 data_offset: index * 8u64,
                                 library: lib_span,
                                 dylib_ordinal: ordinal as u32
                             };
-                            build_macho_thunk_specs(pool, table, pool_offset, pool_len, dylibs, out, index + 1u64)
+                            build_macho_thunk_specs(pool, table, pool_offset, pool_length, dylibs, output, index + 1u64)
                         }
                     }
                 }
@@ -269,7 +270,7 @@ machine build_macho_thunk_specs(
 machine patch_macho_call_sites(
     arch: u8,
     code: @mutable [u8],
-    calls: @[|thk|::SlotCallSite],
+    calls: @[|imports_and_thunks|::SlotCallSite],
     import_count: u64,
     text_address: u64,
     data_address: u64,
@@ -281,13 +282,13 @@ machine patch_macho_call_sites(
     let outcome: bool8 = match index < calls.length {
         false -> true,
         true -> {
-            let site: |thk|::SlotCallSite = calls[index];
+            let site: |imports_and_thunks|::SlotCallSite = calls[index];
             match {
                 (site.import_index as u64) >= import_count -> false,
                 data_address > 18446744073709551615u64 - (site.import_index as u64) * 8 -> false,
                 _ -> {
                     let slot: u64 = data_address + (site.import_index as u64) * 8;
-                    match |thk|::patch_slot_call(arch, code, site.text_offset as u64, text_address, slot) == |thk|::THUNK_OK {
+                    match |imports_and_thunks|::patch_slot_call(arch, code, site.text_offset as u64, text_address, slot) == |imports_and_thunks|::THUNK_OK {
                         false -> false,
                         true -> patch_macho_call_sites(arch, code, calls, import_count, text_address, data_address, index + 1)
                     }
@@ -305,31 +306,31 @@ data LocalSymtabCounts [copy] {
 }
 
 machine write_le_u32_sym(
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     position: u64,
     value: u32
 ) -> u64
-    requires out.length >= 4u64 && position <= out.length - 4u64
+    requires output_bytes.length >= 4u64 && position <= output_bytes.length - 4u64
     ensures result == position + 4u64
 {
     let wide: u64 = value as u64;
-    out[position] = (wide & 255u64) as u8;
-    out[position + 1u64] = ((wide >> 8u64) & 255u64) as u8;
-    out[position + 2u64] = ((wide >> 16u64) & 255u64) as u8;
-    out[position + 3u64] = ((wide >> 24u64) & 255u64) as u8;
+    output_bytes[position] = (wide & 255u64) as u8;
+    output_bytes[position + 1u64] = ((wide >> 8u64) & 255u64) as u8;
+    output_bytes[position + 2u64] = ((wide >> 16u64) & 255u64) as u8;
+    output_bytes[position + 3u64] = ((wide >> 24u64) & 255u64) as u8;
     position + 4u64
 }
 
 machine write_le_u64_sym(
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     position: u64,
     value: u64
 ) -> u64
-    requires out.length >= 8u64 && position <= out.length - 8u64
+    requires output_bytes.length >= 8u64 && position <= output_bytes.length - 8u64
     ensures result == position + 8u64
 {
-    let second_param: u64 = write_le_u32_sym(out, position, (value & 4294967295u64) as u32);
-    write_le_u32_sym(out, second_param, ((value >> 32u64) & 4294967295u64) as u32)
+    let write_position_1: u64 = write_le_u32_sym(output_bytes, position, (value & 4294967295u64) as u32);
+    write_le_u32_sym(output_bytes, write_position_1, ((value >> 32u64) & 4294967295u64) as u32)
 }
 
 // Writes Mach-O `nlist_64` records in `sym_buf[0..nlist_cap]` and an 8-byte-aligned
@@ -340,31 +341,31 @@ machine build_macho_local_symtab(
     function_offsets: @[u32],
     text_address: u64,
     text_length: u64,
-    sym_buf: @mutable [u8],
-    nlist_cap: u64,
-    strtab_cap: u64
+    symbol_buffer: @mutable [u8],
+    nlist_capacity: u64,
+    strtab_capacity: u64
 ) -> LocalSymtabCounts
-    ensures result.nlist_len <= nlist_cap && result.strtab_len <= strtab_cap
+    ensures result.nlist_len <= nlist_capacity && result.strtab_len <= strtab_capacity
 {
-    let outcome: LocalSymtabCounts = match nlist_cap >= sym_buf.length || strtab_cap > sym_buf.length - nlist_cap || strtab_cap < 16u64 || nlist_cap < 16u64
-            || functions.length == 0u64 {
+    let outcome: LocalSymtabCounts = match nlist_capacity >= symbol_buffer.length || strtab_capacity > symbol_buffer.length - nlist_capacity || strtab_capacity < 16u64
+            || nlist_capacity < 16u64 || functions.length == 0u64 {
         true -> LocalSymtabCounts { nlist_len: 0u64, strtab_len: 0u64, nsyms: 0u64 },
         false -> {
-            sym_buf[nlist_cap] = 0u8;
+            symbol_buffer[nlist_capacity] = 0u8;
             let raw: LocalSymtabCounts = sym_loop(
                 functions,
                 function_offsets,
                 text_address,
                 text_length,
-                sym_buf,
-                nlist_cap,
-                strtab_cap,
+                symbol_buffer,
+                nlist_capacity,
+                strtab_capacity,
                 0u64,
                 0u64,
                 1u64,
                 0u64
             );
-            match raw.nsyms == 0u64 || raw.strtab_len > strtab_cap || raw.nlist_len > nlist_cap {
+            match raw.nsyms == 0u64 || raw.strtab_len > strtab_capacity || raw.nlist_len > nlist_capacity {
                 true -> LocalSymtabCounts { nlist_len: 0u64, strtab_len: 0u64, nsyms: 0u64 },
                 false -> {
                     let remaining: u64 = raw.strtab_len & 7u64;
@@ -372,15 +373,15 @@ machine build_macho_local_symtab(
                         true -> 0u64,
                         false -> 8u64 - remaining
                     };
-                    match pad > strtab_cap - raw.strtab_len {
+                    match pad > strtab_capacity - raw.strtab_len {
                         true -> LocalSymtabCounts { nlist_len: 0u64, strtab_len: 0u64, nsyms: 0u64 },
                         false -> {
-                            let pad_start: u64 = nlist_cap + raw.strtab_len;
-                            match pad_start > sym_buf.length || pad > sym_buf.length - pad_start || pad_start > 18446744073709551615u64 - pad {
+                            let pad_start: u64 = nlist_capacity + raw.strtab_len;
+                            match pad_start > symbol_buffer.length || pad > symbol_buffer.length - pad_start || pad_start > 18446744073709551615u64 - pad {
                                 true -> LocalSymtabCounts { nlist_len: 0u64, strtab_len: 0u64, nsyms: 0u64 },
                                 false -> {
                                     let pad_end: u64 = pad_start + pad;
-                                    zero_bytes_prefix(@mutable sym_buf[pad_start..pad_end], pad, 0u64);
+                                    zero_bytes_prefix(@mutable symbol_buffer[pad_start..pad_end], pad, 0u64);
                                     LocalSymtabCounts {
                                         nlist_len: raw.nlist_len,
                                         strtab_len: raw.strtab_len + pad,
@@ -399,7 +400,7 @@ machine build_macho_local_symtab(
     machine sym_loop(
         funcs: @[|physical|::PhysicalStackFunction],
         offsets: @[u32],
-        base_addr: u64,
+        base_address: u64,
         text_len: u64,
         buffer: @mutable [u8],
         n_cap: u64,
@@ -417,22 +418,22 @@ machine build_macho_local_symtab(
                 || n_cap - npos < 16u64 || s_cap - spos < 40u64 || nsyms >= 4294967295u64 {
             true -> LocalSymtabCounts { nlist_len: npos, strtab_len: spos, nsyms: nsyms },
             false -> {
-                let fn_off: u64 = offsets[index] as u64;
+                let function_offset: u64 = offsets[index] as u64;
                 let machine_id: u64 = funcs[index].machine_id;
-                let empty_buf: [u8; 1] = [0u8];
+                let empty_buffer: [u8; 1] = [0u8];
                 // Unsigned carry means the symbol address is outside the image address space.
-                let symbol_address: u64 = base_addr +% fn_off;
-                match fn_off >= text_len || symbol_address < base_addr || spos > 4294967295u64 {
-                    true -> sym_loop(funcs, offsets, base_addr, text_len, buffer, n_cap, s_cap, index + 1u64, npos, spos, nsyms),
+                let symbol_address: u64 = base_address +% function_offset;
+                match function_offset >= text_len || symbol_address < base_address || spos > 4294967295u64 {
+                    true -> sym_loop(funcs, offsets, base_address, text_len, buffer, n_cap, s_cap, index + 1u64, npos, spos, nsyms),
                     false -> {
                         let str_start: u64 = n_cap + spos;
                         let str_end: u64 = buffer.length - 1u64;
                         match str_start >= str_end {
                             true -> LocalSymtabCounts { nlist_len: npos, strtab_len: spos, nsyms: nsyms },
                             false -> {
-                                let written: |obj_tm|::WriteNameResult = |obj_names|::write_readable_machine_symbol_name(
+                                let written: |target_matrix|::WriteNameResult = |obj_names|::write_readable_machine_symbol_name(
                                     machine_id,
-                                    @empty_buf[0u64..0u64],
+                                    @empty_buffer[0u64..0u64],
                                     @mutable buffer[str_start..str_end]
                                 );
                                 match !written.ok || written.len == 0u64 || written.len >= s_cap - spos {
@@ -442,24 +443,24 @@ machine build_macho_local_symtab(
                                                 || npos > buffer.length - 16u64 {
                                             true -> LocalSymtabCounts { nlist_len: npos, strtab_len: spos, nsyms: nsyms },
                                             false -> {
-                                                let nul_pos: u64 = str_start + written.len;
-                                                buffer[nul_pos] = 0u8;
-                                                let second_param: u64 = write_le_u32_sym(buffer, npos, spos as u32);
-                                                buffer[second_param] = 0x0eu8;
-                                                buffer[second_param + 1u64] = 1u8;
-                                                buffer[second_param + 2u64] = 0u8;
-                                                buffer[second_param + 3u64] = 0u8;
-                                                let p2: u64 = write_le_u64_sym(buffer, second_param + 4u64, symbol_address);
+                                                let nul_position: u64 = str_start + written.len;
+                                                buffer[nul_position] = 0u8;
+                                                let position_after_spos: u64 = write_le_u32_sym(buffer, npos, spos as u32);
+                                                buffer[position_after_spos] = 0x0eu8;
+                                                buffer[position_after_spos + 1u64] = 1u8;
+                                                buffer[position_after_spos + 2u64] = 0u8;
+                                                buffer[position_after_spos + 3u64] = 0u8;
+                                                let write_position_2: u64 = write_le_u64_sym(buffer, position_after_spos + 4u64, symbol_address);
                                                 sym_loop(
                                                     funcs,
                                                     offsets,
-                                                    base_addr,
+                                                    base_address,
                                                     text_len,
                                                     buffer,
                                                     n_cap,
                                                     s_cap,
                                                     index + 1u64,
-                                                    p2,
+                                                    write_position_2,
                                                     spos + written.len + 1u64,
                                                     nsyms + 1u64
                                                 )
@@ -484,33 +485,33 @@ machine build_elf64_local_symtab(
     function_offsets: @[u32],
     text_address: u64,
     text_length: u64,
-    sym_buf: @mutable [u8],
-    sym_cap: u64,
-    strtab_cap: u64
+    symbol_buffer: @mutable [u8],
+    symbol_capacity: u64,
+    strtab_capacity: u64
 ) -> LocalSymtabCounts
-    ensures result.nlist_len <= sym_cap && result.strtab_len <= strtab_cap
+    ensures result.nlist_len <= symbol_capacity && result.strtab_len <= strtab_capacity
 {
-    let outcome: LocalSymtabCounts = match sym_cap >= sym_buf.length || strtab_cap > sym_buf.length - sym_cap || sym_cap < 48u64 || strtab_cap < 16u64
-            || functions.length == 0u64 {
+    let outcome: LocalSymtabCounts = match symbol_capacity >= symbol_buffer.length || strtab_capacity > symbol_buffer.length - symbol_capacity
+            || symbol_capacity < 48u64 || strtab_capacity < 16u64 || functions.length == 0u64 {
         true -> LocalSymtabCounts { nlist_len: 0u64, strtab_len: 0u64, nsyms: 0u64 },
         false -> {
             // Mandatory index-0 STN_UNDEF symbol (24 zero bytes).
-            zero_bytes_prefix(@mutable sym_buf[0u64..24u64], 24u64, 0u64);
-            sym_buf[sym_cap] = 0u8;
+            zero_bytes_prefix(@mutable symbol_buffer[0u64..24u64], 24u64, 0u64);
+            symbol_buffer[symbol_capacity] = 0u8;
             let raw: LocalSymtabCounts = elf_sym_loop(
                 functions,
                 function_offsets,
                 text_address,
                 text_length,
-                sym_buf,
-                sym_cap,
-                strtab_cap,
+                symbol_buffer,
+                symbol_capacity,
+                strtab_capacity,
                 0u64,
                 24u64,
                 1u64,
                 1u64
             );
-            match raw.nsyms <= 1u64 || raw.nlist_len > sym_cap || raw.strtab_len > strtab_cap {
+            match raw.nsyms <= 1u64 || raw.nlist_len > symbol_capacity || raw.strtab_len > strtab_capacity {
                 true -> LocalSymtabCounts { nlist_len: 0u64, strtab_len: 0u64, nsyms: 0u64 },
                 false -> raw
             }
@@ -521,7 +522,7 @@ machine build_elf64_local_symtab(
     machine elf_sym_loop(
         funcs: @[|physical|::PhysicalStackFunction],
         offsets: @[u32],
-        base_addr: u64,
+        base_address: u64,
         text_len: u64,
         buffer: @mutable [u8],
         n_cap: u64,
@@ -539,22 +540,22 @@ machine build_elf64_local_symtab(
                 || n_cap - npos < 24u64 || s_cap - spos < 40u64 || nsyms >= 4294967295u64 {
             true -> LocalSymtabCounts { nlist_len: npos, strtab_len: spos, nsyms: nsyms },
             false -> {
-                let fn_off: u64 = offsets[index] as u64;
+                let function_offset: u64 = offsets[index] as u64;
                 let machine_id: u64 = funcs[index].machine_id;
-                let empty_buf: [u8; 1] = [0u8];
+                let empty_buffer: [u8; 1] = [0u8];
                 // Unsigned carry means the symbol address is outside the image address space.
-                let symbol_address: u64 = base_addr +% fn_off;
-                match fn_off >= text_len || symbol_address < base_addr || spos > 4294967295u64 {
-                    true -> elf_sym_loop(funcs, offsets, base_addr, text_len, buffer, n_cap, s_cap, index + 1u64, npos, spos, nsyms),
+                let symbol_address: u64 = base_address +% function_offset;
+                match function_offset >= text_len || symbol_address < base_address || spos > 4294967295u64 {
+                    true -> elf_sym_loop(funcs, offsets, base_address, text_len, buffer, n_cap, s_cap, index + 1u64, npos, spos, nsyms),
                     false -> {
                         let str_start: u64 = n_cap + spos;
                         let str_end: u64 = buffer.length - 1u64;
                         match str_start >= str_end {
                             true -> LocalSymtabCounts { nlist_len: npos, strtab_len: spos, nsyms: nsyms },
                             false -> {
-                                let written: |obj_tm|::WriteNameResult = |obj_names|::write_readable_machine_symbol_name(
+                                let written: |target_matrix|::WriteNameResult = |obj_names|::write_readable_machine_symbol_name(
                                     machine_id,
-                                    @empty_buf[0u64..0u64],
+                                    @empty_buffer[0u64..0u64],
                                     @mutable buffer[str_start..str_end]
                                 );
                                 match !written.ok || written.len == 0u64 || written.len >= s_cap - spos {
@@ -564,26 +565,26 @@ machine build_elf64_local_symtab(
                                                 || npos > buffer.length - 24u64 {
                                             true -> LocalSymtabCounts { nlist_len: npos, strtab_len: spos, nsyms: nsyms },
                                             false -> {
-                                                let nul_pos: u64 = str_start + written.len;
-                                                buffer[nul_pos] = 0u8;
+                                                let nul_position: u64 = str_start + written.len;
+                                                buffer[nul_position] = 0u8;
                                                 // Elf64_Sym: st_name(4), st_info(1)=STT_FUNC(2)|STB_LOCAL(0), st_other(1)=0, st_shndx(2)=1(.text), st_value(8), st_size(8)=0
-                                                let second_param: u64 = write_le_u32_sym(buffer, npos, spos as u32);
-                                                buffer[second_param] = 2u8;
-                                                buffer[second_param + 1u64] = 0u8;
-                                                buffer[second_param + 2u64] = 1u8;
-                                                buffer[second_param + 3u64] = 0u8;
-                                                let p2: u64 = write_le_u64_sym(buffer, second_param + 4u64, symbol_address);
-                                                let p3: u64 = write_le_u64_sym(buffer, p2, 0u64);
+                                                let position_after_spos: u64 = write_le_u32_sym(buffer, npos, spos as u32);
+                                                buffer[position_after_spos] = 2u8;
+                                                buffer[position_after_spos + 1u64] = 0u8;
+                                                buffer[position_after_spos + 2u64] = 1u8;
+                                                buffer[position_after_spos + 3u64] = 0u8;
+                                                let write_position_2: u64 = write_le_u64_sym(buffer, position_after_spos + 4u64, symbol_address);
+                                                let position_after_zero: u64 = write_le_u64_sym(buffer, write_position_2, 0u64);
                                                 elf_sym_loop(
                                                     funcs,
                                                     offsets,
-                                                    base_addr,
+                                                    base_address,
                                                     text_len,
                                                     buffer,
                                                     n_cap,
                                                     s_cap,
                                                     index + 1u64,
-                                                    p3,
+                                                    position_after_zero,
                                                     spos + written.len + 1u64,
                                                     nsyms + 1u64
                                                 )
@@ -607,22 +608,33 @@ machine build_pe_coff_local_symtab(
     functions: @[|physical|::PhysicalStackFunction],
     function_offsets: @[u32],
     text_length: u64,
-    sym_buf: @mutable [u8],
-    sym_cap: u64,
-    strtab_cap: u64
+    symbol_buffer: @mutable [u8],
+    symbol_capacity: u64,
+    strtab_capacity: u64
 ) -> LocalSymtabCounts
-    ensures result.nlist_len <= sym_cap && result.strtab_len <= strtab_cap
+    ensures result.nlist_len <= symbol_capacity && result.strtab_len <= strtab_capacity
 {
-    let outcome: LocalSymtabCounts = match sym_cap >= sym_buf.length || strtab_cap > sym_buf.length - sym_cap || sym_cap < 18u64 || strtab_cap < 48u64
-            || functions.length == 0u64 {
+    let outcome: LocalSymtabCounts = match symbol_capacity >= symbol_buffer.length || strtab_capacity > symbol_buffer.length - symbol_capacity
+            || symbol_capacity < 18u64 || strtab_capacity < 48u64 || functions.length == 0u64 {
         true -> LocalSymtabCounts { nlist_len: 0u64, strtab_len: 0u64, nsyms: 0u64 },
         false -> {
-            let raw: LocalSymtabCounts = coff_sym_loop(functions, function_offsets, text_length, sym_buf, sym_cap, strtab_cap, 0u64, 0u64, 4u64, 0u64);
-            match raw.nsyms == 0u64 || raw.nlist_len > sym_cap || raw.strtab_len > strtab_cap || raw.strtab_len > 4294967295u64 || sym_buf.length < 4u64
-                    || sym_cap > sym_buf.length - 4u64 {
+            let raw: LocalSymtabCounts = coff_sym_loop(
+                functions,
+                function_offsets,
+                text_length,
+                symbol_buffer,
+                symbol_capacity,
+                strtab_capacity,
+                0u64,
+                0u64,
+                4u64,
+                0u64
+            );
+            match raw.nsyms == 0u64 || raw.nlist_len > symbol_capacity || raw.strtab_len > strtab_capacity || raw.strtab_len > 4294967295u64 || symbol_buffer.length < 4u64
+                    || symbol_capacity > symbol_buffer.length - 4u64 {
                 true -> LocalSymtabCounts { nlist_len: 0u64, strtab_len: 0u64, nsyms: 0u64 },
                 false -> {
-                    _ = write_le_u32_sym(sym_buf, sym_cap, raw.strtab_len as u32);
+                    _ = write_le_u32_sym(symbol_buffer, symbol_capacity, raw.strtab_len as u32);
                     raw
                 }
             }
@@ -650,10 +662,10 @@ machine build_pe_coff_local_symtab(
                 || n_cap - npos < 18u64 || s_cap - spos < 40u64 || nsyms >= 4294967295u64 {
             true -> LocalSymtabCounts { nlist_len: npos, strtab_len: spos, nsyms: nsyms },
             false -> {
-                let fn_off: u64 = offsets[index] as u64;
+                let function_offset: u64 = offsets[index] as u64;
                 let machine_id: u64 = funcs[index].machine_id;
-                let empty_buf: [u8; 1] = [0u8];
-                match fn_off >= text_len || fn_off > 4294967295u64 || spos > 4294967295u64 {
+                let empty_buffer: [u8; 1] = [0u8];
+                match function_offset >= text_len || function_offset > 4294967295u64 || spos > 4294967295u64 {
                     true -> coff_sym_loop(funcs, offsets, text_len, buffer, n_cap, s_cap, index + 1u64, npos, spos, nsyms),
                     false -> {
                         let str_start: u64 = n_cap + spos;
@@ -661,9 +673,9 @@ machine build_pe_coff_local_symtab(
                         match str_start >= str_end {
                             true -> LocalSymtabCounts { nlist_len: npos, strtab_len: spos, nsyms: nsyms },
                             false -> {
-                                let written: |obj_tm|::WriteNameResult = |obj_names|::write_readable_machine_symbol_name(
+                                let written: |target_matrix|::WriteNameResult = |obj_names|::write_readable_machine_symbol_name(
                                     machine_id,
-                                    @empty_buf[0u64..0u64],
+                                    @empty_buffer[0u64..0u64],
                                     @mutable buffer[str_start..str_end]
                                 );
                                 match !written.ok || written.len == 0u64 || written.len >= s_cap - spos {
@@ -673,18 +685,18 @@ machine build_pe_coff_local_symtab(
                                                 || npos > buffer.length - 18u64 {
                                             true -> LocalSymtabCounts { nlist_len: npos, strtab_len: spos, nsyms: nsyms },
                                             false -> {
-                                                let nul_pos: u64 = str_start + written.len;
-                                                buffer[nul_pos] = 0u8;
+                                                let nul_position: u64 = str_start + written.len;
+                                                buffer[nul_position] = 0u8;
                                                 // IMAGE_SYMBOL: zeroes(4), strtab_off(4), value(4), section(2)=1(.text), type(2)=0x0020(DT_FUNCTION), storage(1)=3(STATIC), aux(1)=0
-                                                let second_param: u64 = write_le_u32_sym(buffer, npos, 0u32);
-                                                let p2: u64 = write_le_u32_sym(buffer, second_param, spos as u32);
-                                                let p3: u64 = write_le_u32_sym(buffer, p2, fn_off as u32);
-                                                buffer[p3] = 1u8;
-                                                buffer[p3 + 1u64] = 0u8;
-                                                buffer[p3 + 2u64] = 32u8;
-                                                buffer[p3 + 3u64] = 0u8;
-                                                buffer[p3 + 4u64] = 3u8;
-                                                buffer[p3 + 5u64] = 0u8;
+                                                let position_after_zero: u64 = write_le_u32_sym(buffer, npos, 0u32);
+                                                let position_after_spos: u64 = write_le_u32_sym(buffer, position_after_zero, spos as u32);
+                                                let position_after_function_offset: u64 = write_le_u32_sym(buffer, position_after_spos, function_offset as u32);
+                                                buffer[position_after_function_offset] = 1u8;
+                                                buffer[position_after_function_offset + 1u64] = 0u8;
+                                                buffer[position_after_function_offset + 2u64] = 32u8;
+                                                buffer[position_after_function_offset + 3u64] = 0u8;
+                                                buffer[position_after_function_offset + 4u64] = 3u8;
+                                                buffer[position_after_function_offset + 5u64] = 0u8;
                                                 coff_sym_loop(
                                                     funcs,
                                                     offsets,
@@ -693,7 +705,7 @@ machine build_pe_coff_local_symtab(
                                                     n_cap,
                                                     s_cap,
                                                     index + 1u64,
-                                                    p3 + 6u64,
+                                                    position_after_function_offset + 6u64,
                                                     spos + written.len + 1u64,
                                                     nsyms + 1u64
                                                 )
@@ -712,11 +724,11 @@ machine build_pe_coff_local_symtab(
 }
 
 data PeImportScratch [linear] {
-    specs: |dyn|::DynamicBuffer<|pe_imports|::PeImportSpec>;
-    scratch_groups: |dyn|::DynamicBuffer<|pe_imports|::PeLibraryGroup>;
-    scratch_next: |dyn|::DynamicBuffer<u64>;
-    scratch_hints: |dyn|::DynamicBuffer<u64>;
-    out_iat_offsets: |dyn|::DynamicBuffer<u64>;
+    specs: |dynamic_buffer|::DynamicBuffer<|pe_imports|::PeImportSpec>;
+    scratch_groups: |dynamic_buffer|::DynamicBuffer<|pe_imports|::PeLibraryGroup>;
+    scratch_next: |dynamic_buffer|::DynamicBuffer<u64>;
+    scratch_hints: |dynamic_buffer|::DynamicBuffer<u64>;
+    out_iat_offsets: |dynamic_buffer|::DynamicBuffer<u64>;
 }
 
 data PeImportScratchOutcome {
@@ -727,7 +739,7 @@ data PeImportScratchOutcome {
 machine release_pe_imports(
     storage: PeImportScratch
 )
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let PeImportScratch {
         specs,
@@ -736,51 +748,51 @@ machine release_pe_imports(
         scratch_hints,
         out_iat_offsets
     } = move storage;
-    |dyn|::release::<|pe_imports|::PeImportSpec>(move specs);
-    |dyn|::release::<|pe_imports|::PeLibraryGroup>(move scratch_groups);
-    |dyn|::release::<u64>(move scratch_next);
-    |dyn|::release::<u64>(move scratch_hints);
-    |dyn|::release::<u64>(move out_iat_offsets);
+    |dynamic_buffer|::release::<|pe_imports|::PeImportSpec>(move specs);
+    |dynamic_buffer|::release::<|pe_imports|::PeLibraryGroup>(move scratch_groups);
+    |dynamic_buffer|::release::<u64>(move scratch_next);
+    |dynamic_buffer|::release::<u64>(move scratch_hints);
+    |dynamic_buffer|::release::<u64>(move out_iat_offsets);
 }
 
 machine allocate_pe_imports(
     count: u64
 ) -> PeImportScratchOutcome
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: PeImportScratchOutcome = match |dyn|::allocate_zeroed::<|pe_imports|::PeImportSpec>(count) {
-        |dyn|::CreateOutcome::Failed -> PeImportScratchOutcome::Failed,
-        |dyn|::CreateOutcome::Ok { buffer as specs } ->
-            match |dyn|::allocate_zeroed::<|pe_imports|::PeLibraryGroup>(count) {
-                |dyn|::CreateOutcome::Failed -> {
-                    |dyn|::release::<|pe_imports|::PeImportSpec>(move specs);
+    let outcome: PeImportScratchOutcome = match |dynamic_buffer|::allocate_zeroed::<|pe_imports|::PeImportSpec>(count) {
+        |dynamic_buffer|::CreateOutcome::Failed -> PeImportScratchOutcome::Failed,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as specs } ->
+            match |dynamic_buffer|::allocate_zeroed::<|pe_imports|::PeLibraryGroup>(count) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<|pe_imports|::PeImportSpec>(move specs);
                     PeImportScratchOutcome::Failed
                 },
-                |dyn|::CreateOutcome::Ok { buffer as scratch_groups } ->
-                    match |dyn|::allocate_zeroed::<u64>(count) {
-                        |dyn|::CreateOutcome::Failed -> {
-                            |dyn|::release::<|pe_imports|::PeImportSpec>(move specs);
-                            |dyn|::release::<|pe_imports|::PeLibraryGroup>(move scratch_groups);
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as scratch_groups } ->
+                    match |dynamic_buffer|::allocate_zeroed::<u64>(count) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |dynamic_buffer|::release::<|pe_imports|::PeImportSpec>(move specs);
+                            |dynamic_buffer|::release::<|pe_imports|::PeLibraryGroup>(move scratch_groups);
                             PeImportScratchOutcome::Failed
                         },
-                        |dyn|::CreateOutcome::Ok { buffer as scratch_next } ->
-                            match |dyn|::allocate_zeroed::<u64>(count) {
-                                |dyn|::CreateOutcome::Failed -> {
-                                    |dyn|::release::<|pe_imports|::PeImportSpec>(move specs);
-                                    |dyn|::release::<|pe_imports|::PeLibraryGroup>(move scratch_groups);
-                                    |dyn|::release::<u64>(move scratch_next);
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as scratch_next } ->
+                            match |dynamic_buffer|::allocate_zeroed::<u64>(count) {
+                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                    |dynamic_buffer|::release::<|pe_imports|::PeImportSpec>(move specs);
+                                    |dynamic_buffer|::release::<|pe_imports|::PeLibraryGroup>(move scratch_groups);
+                                    |dynamic_buffer|::release::<u64>(move scratch_next);
                                     PeImportScratchOutcome::Failed
                                 },
-                                |dyn|::CreateOutcome::Ok { buffer as scratch_hints } ->
-                                    match |dyn|::allocate_zeroed::<u64>(count) {
-                                        |dyn|::CreateOutcome::Failed -> {
-                                            |dyn|::release::<|pe_imports|::PeImportSpec>(move specs);
-                                            |dyn|::release::<|pe_imports|::PeLibraryGroup>(move scratch_groups);
-                                            |dyn|::release::<u64>(move scratch_next);
-                                            |dyn|::release::<u64>(move scratch_hints);
+                                |dynamic_buffer|::CreateOutcome::Ok { buffer as scratch_hints } ->
+                                    match |dynamic_buffer|::allocate_zeroed::<u64>(count) {
+                                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                                            |dynamic_buffer|::release::<|pe_imports|::PeImportSpec>(move specs);
+                                            |dynamic_buffer|::release::<|pe_imports|::PeLibraryGroup>(move scratch_groups);
+                                            |dynamic_buffer|::release::<u64>(move scratch_next);
+                                            |dynamic_buffer|::release::<u64>(move scratch_hints);
                                             PeImportScratchOutcome::Failed
                                         },
-                                        |dyn|::CreateOutcome::Ok { buffer as out_iat_offsets } ->
+                                        |dynamic_buffer|::CreateOutcome::Ok { buffer as out_iat_offsets } ->
                                             PeImportScratchOutcome::Ok {
                                                 storage: PeImportScratch {
                                                     specs: move specs,
@@ -799,9 +811,9 @@ machine allocate_pe_imports(
 }
 
 data MachoImportScratch [linear] {
-    macho_pool: |dyn|::DynamicBuffer<u8>;
-    import_libs: |dyn|::DynamicBuffer<|macho_imports|::TextSpan>;
-    thunks: |dyn|::DynamicBuffer<|macho_imports|::MachoImportThunkSpecU32>;
+    macho_pool: |dynamic_buffer|::DynamicBuffer<u8>;
+    import_libs: |dynamic_buffer|::DynamicBuffer<|macho_imports|::TextSpan>;
+    thunks: |dynamic_buffer|::DynamicBuffer<|macho_imports|::MachoImportThunkSpecU32>;
 }
 
 data MachoImportScratchOutcome {
@@ -812,36 +824,36 @@ data MachoImportScratchOutcome {
 machine release_macho_imports(
     storage: MachoImportScratch
 )
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let MachoImportScratch { macho_pool, import_libs, thunks } = move storage;
-    |dyn|::release::<u8>(move macho_pool);
-    |dyn|::release::<|macho_imports|::TextSpan>(move import_libs);
-    |dyn|::release::<|macho_imports|::MachoImportThunkSpecU32>(move thunks);
+    |dynamic_buffer|::release::<u8>(move macho_pool);
+    |dynamic_buffer|::release::<|macho_imports|::TextSpan>(move import_libs);
+    |dynamic_buffer|::release::<|macho_imports|::MachoImportThunkSpecU32>(move thunks);
 }
 
 machine allocate_macho_imports(
     count: u64,
     pool_length: u64
 ) -> MachoImportScratchOutcome
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: MachoImportScratchOutcome = match |dyn|::allocate_zeroed::<u8>(pool_length) {
-        |dyn|::CreateOutcome::Failed -> MachoImportScratchOutcome::Failed,
-        |dyn|::CreateOutcome::Ok { buffer as macho_pool } ->
-            match |dyn|::allocate_zeroed::<|macho_imports|::TextSpan>(count) {
-                |dyn|::CreateOutcome::Failed -> {
-                    |dyn|::release::<u8>(move macho_pool);
+    let outcome: MachoImportScratchOutcome = match |dynamic_buffer|::allocate_zeroed::<u8>(pool_length) {
+        |dynamic_buffer|::CreateOutcome::Failed -> MachoImportScratchOutcome::Failed,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as macho_pool } ->
+            match |dynamic_buffer|::allocate_zeroed::<|macho_imports|::TextSpan>(count) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<u8>(move macho_pool);
                     MachoImportScratchOutcome::Failed
                 },
-                |dyn|::CreateOutcome::Ok { buffer as import_libs } ->
-                    match |dyn|::allocate_zeroed::<|macho_imports|::MachoImportThunkSpecU32>(count) {
-                        |dyn|::CreateOutcome::Failed -> {
-                            |dyn|::release::<u8>(move macho_pool);
-                            |dyn|::release::<|macho_imports|::TextSpan>(move import_libs);
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as import_libs } ->
+                    match |dynamic_buffer|::allocate_zeroed::<|macho_imports|::MachoImportThunkSpecU32>(count) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |dynamic_buffer|::release::<u8>(move macho_pool);
+                            |dynamic_buffer|::release::<|macho_imports|::TextSpan>(move import_libs);
                             MachoImportScratchOutcome::Failed
                         },
-                        |dyn|::CreateOutcome::Ok { buffer as thunks } ->
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as thunks } ->
                             MachoImportScratchOutcome::Ok {
                                 storage: MachoImportScratch {
                                     macho_pool: move macho_pool,
@@ -870,24 +882,24 @@ machine finalize_pe_coff_image(
 ) -> |pipeline|::EmittedNativeImage
     requires container_scratch.length >= 8192u64 && bytes_written <= image_output.length
 {
-    let pe_sym_cap: u64 = container_scratch.length / 2u64;
-    let pe_str_cap: u64 = container_scratch.length - pe_sym_cap;
-    let pe_syms: LocalSymtabCounts = build_pe_coff_local_symtab(
+    let pe_symbol_capacity: u64 = container_scratch.length / 2u64;
+    let pe_str_capacity: u64 = container_scratch.length - pe_symbol_capacity;
+    let pe_symbols: LocalSymtabCounts = build_pe_coff_local_symtab(
         functions,
         function_offsets,
         text_length,
         @mutable container_scratch[..],
-        pe_sym_cap,
-        pe_str_cap
+        pe_symbol_capacity,
+        pe_str_capacity
     );
-    let final_bytes: u64 = match pe_syms.nsyms > 0u64 && pe_syms.nlist_len <= pe_sym_cap && pe_syms.strtab_len <= pe_str_cap {
+    let final_bytes: u64 = match pe_symbols.nsyms > 0u64 && pe_symbols.nlist_len <= pe_symbol_capacity && pe_symbols.strtab_len <= pe_str_capacity {
         true ->
             |pe_emit|::append_pe_coff_symtab(
                 image_output,
                 bytes_written,
-                @container_scratch[0u64..pe_syms.nlist_len],
-                @container_scratch[pe_sym_cap..pe_sym_cap + pe_syms.strtab_len],
-                pe_syms.nsyms
+                @container_scratch[0u64..pe_symbols.nlist_len],
+                @container_scratch[pe_symbol_capacity..pe_symbol_capacity + pe_symbols.strtab_len],
+                pe_symbols.nsyms
             ),
         false -> bytes_written
     };
@@ -927,7 +939,7 @@ machine run_pe_with_unwind_no_imports(
 {
     mutable empty_specs: [|pe_imports|::PeImportSpec; 0] = [];
     mutable empty_thunks: [|pe_imports|::PeImportThunkRecord; 0] = [];
-    mutable empty_sites: [|thk|::SlotCallSite; 0] = [];
+    mutable empty_sites: [|imports_and_thunks|::SlotCallSite; 0] = [];
     mutable empty_groups: [|pe_imports|::PeLibraryGroup; 0] = [];
     mutable empty_next: [u64; 0] = [];
     mutable empty_hints: [u64; 0] = [];
@@ -981,17 +993,17 @@ machine emit_pe_no_imports_with_unwind(
     image_output: @mutable [u8]
 ) -> |pipeline|::EmittedNativeImage
     requires text_length <= text_store.length && container_scratch.length >= 8192u64
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let outcome: |pipeline|::EmittedNativeImage = match prologue_steps.length > 18446744073709551615u64 - unwind_functions.length {
         true -> |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_IMAGE_EMISSION, unwind_functions.length, selected_profile),
         false -> {
-            let pdata_cap: u64 = unwind_functions.length + prologue_steps.length;
-            match |dyn|::allocate_zeroed::<|pe_unwind|::PePdataRow>(pdata_cap) {
-                |dyn|::CreateOutcome::Failed -> |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_IMAGE_EMISSION, pdata_cap, selected_profile),
-                |dyn|::CreateOutcome::Ok { buffer as raw_pdata } -> {
-                    mutable pdata_buf: |dyn|::DynamicBuffer<|pe_unwind|::PePdataRow> = move raw_pdata;
-                    let pdata_slice: @mutable [|pe_unwind|::PePdataRow] = |dyn|::as_mut_slice::<|pe_unwind|::PePdataRow>(@mutable pdata_buf);
+            let pdata_capacity: u64 = unwind_functions.length + prologue_steps.length;
+            match |dynamic_buffer|::allocate_zeroed::<|pe_unwind|::PePdataRow>(pdata_capacity) {
+                |dynamic_buffer|::CreateOutcome::Failed -> |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_IMAGE_EMISSION, pdata_capacity, selected_profile),
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as raw_pdata } -> {
+                    mutable pdata_buffer: |dynamic_buffer|::DynamicBuffer<|pe_unwind|::PePdataRow> = move raw_pdata;
+                    let pdata_slice: @mutable [|pe_unwind|::PePdataRow] = |dynamic_buffer|::as_mut_slice::<|pe_unwind|::PePdataRow>(@mutable pdata_buffer);
                     let emitted: |pe_emit|::PeEmitWithUnwindResult = run_pe_with_unwind_no_imports(
                         pe_isa,
                         subsystem,
@@ -1008,7 +1020,7 @@ machine emit_pe_no_imports_with_unwind(
                         container_scratch,
                         image_output
                     );
-                    |dyn|::release::<|pe_unwind|::PePdataRow>(move pdata_buf);
+                    |dynamic_buffer|::release::<|pe_unwind|::PePdataRow>(move pdata_buffer);
                     match emitted.base.ok {
                         false ->
                             match emitted.base.output_too_small {
@@ -1052,7 +1064,7 @@ machine run_pe_with_imports_and_unwind(
     empty_slice: @[u8],
     imports: @|publication|::ExternalImportTable,
     import_count: u64,
-    slot_calls: @[|thk|::SlotCallSite],
+    slot_calls: @[|imports_and_thunks|::SlotCallSite],
     iat_count: u64,
     scratch: @mutable PeImportScratch,
     unwind_functions: @[|pe_unwind|::PeFunctionUnwindSpan],
@@ -1070,13 +1082,13 @@ machine run_pe_with_imports_and_unwind(
         && iat_count <= slot_calls.length
     ensures result.base.bytes_written <= image_output.length
 {
-    let specs: @mutable [|pe_imports|::PeImportSpec] = |dyn|::as_mut_slice::<|pe_imports|::PeImportSpec>(@mutable scratch.specs);
-    let scratch_groups: @mutable [|pe_imports|::PeLibraryGroup] = |dyn|::as_mut_slice::<|pe_imports|::PeLibraryGroup>(@mutable scratch.scratch_groups);
-    let scratch_next: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable scratch.scratch_next);
-    let scratch_hints: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable scratch.scratch_hints);
-    let out_iat_offsets: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable scratch.out_iat_offsets);
+    let specs: @mutable [|pe_imports|::PeImportSpec] = |dynamic_buffer|::as_mut_slice::<|pe_imports|::PeImportSpec>(@mutable scratch.specs);
+    let scratch_groups: @mutable [|pe_imports|::PeLibraryGroup] = |dynamic_buffer|::as_mut_slice::<|pe_imports|::PeLibraryGroup>(@mutable scratch.scratch_groups);
+    let scratch_next: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(@mutable scratch.scratch_next);
+    let scratch_hints: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(@mutable scratch.scratch_hints);
+    let output_iat_offsets: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(@mutable scratch.out_iat_offsets);
     let outcome: |pe_emit|::PeEmitWithUnwindResult = match specs.length != import_count || scratch_groups.length != import_count || scratch_next.length != import_count
-            || scratch_hints.length != import_count || out_iat_offsets.length != import_count {
+            || scratch_hints.length != import_count || output_iat_offsets.length != import_count {
         true ->
             |pe_emit|::PeEmitWithUnwindResult {
                 base: |pe_emit|::PeEmitWithImportsResult {
@@ -1106,7 +1118,7 @@ machine run_pe_with_imports_and_unwind(
                 @mutable scratch_groups[..],
                 @mutable scratch_next[..import_count],
                 @mutable scratch_hints[..import_count],
-                @mutable out_iat_offsets[..import_count],
+                @mutable output_iat_offsets[..import_count],
                 unwind_functions,
                 prologue_steps,
                 epilogue_steps,
@@ -1123,7 +1135,7 @@ machine run_pe_with_imports_and_unwind(
 machine emit_pe_imports_with_unwind(
     functions: @[|physical|::PhysicalStackFunction],
     function_offsets: @[u32],
-    slot_calls: @[|thk|::SlotCallSite],
+    slot_calls: @[|imports_and_thunks|::SlotCallSite],
     imports: @|publication|::ExternalImportTable,
     text_store: @mutable [u8],
     selected_profile: u8,
@@ -1150,24 +1162,24 @@ machine emit_pe_imports_with_unwind(
         && imports.name_len <= imports.name_pool.length
         && iat_count <= slot_calls.length
         && container_scratch.length >= 8192u64
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let outcome: |pipeline|::EmittedNativeImage = match prologue_steps.length > 18446744073709551615u64 - unwind_functions.length {
         true -> |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_IMAGE_EMISSION, unwind_functions.length, selected_profile),
         false -> {
-            let pdata_cap: u64 = unwind_functions.length + prologue_steps.length;
+            let pdata_capacity: u64 = unwind_functions.length + prologue_steps.length;
             match allocate_pe_imports(import_count) {
                 PeImportScratchOutcome::Failed -> |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_IMAGE_EMISSION, import_count, selected_profile),
                 PeImportScratchOutcome::Ok { storage } -> {
                     mutable scratch: PeImportScratch = move storage;
-                    match |dyn|::allocate_zeroed::<|pe_unwind|::PePdataRow>(pdata_cap) {
-                        |dyn|::CreateOutcome::Failed -> {
+                    match |dynamic_buffer|::allocate_zeroed::<|pe_unwind|::PePdataRow>(pdata_capacity) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
                             release_pe_imports(move scratch);
-                            |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_IMAGE_EMISSION, pdata_cap, selected_profile)
+                            |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_IMAGE_EMISSION, pdata_capacity, selected_profile)
                         },
-                        |dyn|::CreateOutcome::Ok { buffer as raw_pdata } -> {
-                            mutable pdata_buf: |dyn|::DynamicBuffer<|pe_unwind|::PePdataRow> = move raw_pdata;
-                            let pdata_slice: @mutable [|pe_unwind|::PePdataRow] = |dyn|::as_mut_slice::<|pe_unwind|::PePdataRow>(@mutable pdata_buf);
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as raw_pdata } -> {
+                            mutable pdata_buffer: |dynamic_buffer|::DynamicBuffer<|pe_unwind|::PePdataRow> = move raw_pdata;
+                            let pdata_slice: @mutable [|pe_unwind|::PePdataRow] = |dynamic_buffer|::as_mut_slice::<|pe_unwind|::PePdataRow>(@mutable pdata_buffer);
                             let emitted: |pe_emit|::PeEmitWithUnwindResult = run_pe_with_imports_and_unwind(
                                 pe_isa,
                                 subsystem,
@@ -1189,7 +1201,7 @@ machine emit_pe_imports_with_unwind(
                                 container_scratch,
                                 image_output
                             );
-                            |dyn|::release::<|pe_unwind|::PePdataRow>(move pdata_buf);
+                            |dynamic_buffer|::release::<|pe_unwind|::PePdataRow>(move pdata_buffer);
                             release_pe_imports(move scratch);
                             match emitted.base.ok {
                                 false ->
@@ -1229,7 +1241,7 @@ machine emit_pe_imports_with_unwind(
 machine emit_pe_coff_container(
     functions: @[|physical|::PhysicalStackFunction],
     function_offsets: @[u32],
-    slot_calls: @[|thk|::SlotCallSite],
+    slot_calls: @[|imports_and_thunks|::SlotCallSite],
     imports: @|publication|::ExternalImportTable,
     text_store: @mutable [u8],
     selected_profile: u8,
@@ -1248,9 +1260,9 @@ machine emit_pe_coff_container(
     image_output: @mutable [u8]
 ) -> |pipeline|::EmittedNativeImage
     requires text_length > 0u64 && text_length <= text_store.length && entry_offset < text_length && container_scratch.length >= 8192u64
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    let standalone_meta: |target_profile_mod|::StandaloneAppMeta = |target_profile_mod|::profile_standalone_app_meta(selected_profile);
+    let standalone_metadata: |target_profile_mod|::StandaloneAppMeta = |target_profile_mod|::profile_standalone_app_meta(selected_profile);
     let pe_isa: u8 = match native_target.architecture == |target_profile_mod|::ARCH_X86_64 {
         true -> |pe_headers|::PE_ISA_X86_64,
         false -> |pe_headers|::PE_ISA_AARCH64
@@ -1270,7 +1282,7 @@ machine emit_pe_coff_container(
                 selected_profile,
                 native_target,
                 pe_isa,
-                standalone_meta.subsystem,
+                standalone_metadata.subsystem,
                 encoded_count,
                 text_length,
                 entry_offset,
@@ -1293,7 +1305,7 @@ machine emit_pe_coff_container(
                 selected_profile,
                 native_target,
                 pe_isa,
-                standalone_meta.subsystem,
+                standalone_metadata.subsystem,
                 encoded_count,
                 text_length,
                 entry_offset,
@@ -1310,7 +1322,7 @@ machine emit_pe_coff_container(
             let pe_spec: |pe_emit|::PeContainerSpec = |pe_emit|::PeContainerSpec {
                 isa: pe_isa,
                 kind: |pe_emit|::PE_KIND_EXECUTABLE,
-                subsystem: standalone_meta.subsystem,
+                subsystem: standalone_metadata.subsystem,
                 stack_reserve: stack_reserve,
                 entry_text_offset: entry_offset,
                 bss_size: 0u64,
@@ -1394,7 +1406,7 @@ machine pad_macho_bind_opcodes(
 machine emit_container(
     functions: @[|physical|::PhysicalStackFunction],
     function_offsets: @[u32],
-    slot_calls: @[|thk|::SlotCallSite],
+    slot_calls: @[|imports_and_thunks|::SlotCallSite],
     imports: @|publication|::ExternalImportTable,
     text_store: @mutable [u8],
     selected_profile: u8,
@@ -1414,7 +1426,7 @@ machine emit_container(
         && container_scratch.length >= 8192u64
         && container_scratch.length <= 67108864u64
         && signature_scratch.length >= 1024u64
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     mutable empty_unwind: [|pe_unwind|::PeFunctionUnwindSpan; 0] = [];
     mutable empty_steps: [|pe_unwind|::FrameProtocolStep; 0] = [];
@@ -1446,7 +1458,7 @@ machine emit_container(
 machine emit_container_with_unwind(
     functions: @[|physical|::PhysicalStackFunction],
     function_offsets: @[u32],
-    slot_calls: @[|thk|::SlotCallSite],
+    slot_calls: @[|imports_and_thunks|::SlotCallSite],
     imports: @|publication|::ExternalImportTable,
     text_store: @mutable [u8],
     selected_profile: u8,
@@ -1470,7 +1482,7 @@ machine emit_container_with_unwind(
         && container_scratch.length >= 8192u64
         && container_scratch.length <= 67108864u64
         && signature_scratch.length >= 1024u64
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let empty_buffer: [u8; 1] = [0u8];
     let empty_slice: @[u8] = @empty_buffer[0u64..0u64];
@@ -1488,18 +1500,18 @@ machine emit_container_with_unwind(
             );
             match emitted.status {
                 |elf_static|::ELF_OK -> {
-                    let elf_sym_cap: u64 = container_scratch.length / 2u64;
-                    let elf_str_cap: u64 = container_scratch.length - elf_sym_cap;
-                    let elf_syms: LocalSymtabCounts = build_elf64_local_symtab(
+                    let elf_symbol_capacity: u64 = container_scratch.length / 2u64;
+                    let elf_str_capacity: u64 = container_scratch.length - elf_symbol_capacity;
+                    let elf_symbols: LocalSymtabCounts = build_elf64_local_symtab(
                         functions,
                         function_offsets,
                         emitted.sections.text_address,
                         text_length,
                         @mutable container_scratch[..],
-                        elf_sym_cap,
-                        elf_str_cap
+                        elf_symbol_capacity,
+                        elf_str_capacity
                     );
-                    let final_bytes: u64 = match elf_syms.nsyms > 1u64 && elf_syms.nlist_len <= elf_sym_cap && elf_syms.strtab_len <= elf_str_cap {
+                    let final_bytes: u64 = match elf_symbols.nsyms > 1u64 && elf_symbols.nlist_len <= elf_symbol_capacity && elf_symbols.strtab_len <= elf_str_capacity {
                         true ->
                             |elf_static|::append_elf64_local_symtab(
                                 image_output,
@@ -1507,9 +1519,9 @@ machine emit_container_with_unwind(
                                 emitted.sections.text_address,
                                 emitted.sections.text_offset,
                                 text_length,
-                                @container_scratch[0u64..elf_syms.nlist_len],
-                                @container_scratch[elf_sym_cap..elf_sym_cap + elf_syms.strtab_len],
-                                elf_syms.nsyms
+                                @container_scratch[0u64..elf_symbols.nlist_len],
+                                @container_scratch[elf_symbol_capacity..elf_symbol_capacity + elf_symbols.strtab_len],
+                                elf_symbols.nsyms
                             ),
                         false -> emitted.total_bytes
                     };
@@ -1569,30 +1581,30 @@ machine emit_container_with_unwind(
                 import_count > imports.entries.length || imports.name_len > imports.name_pool.length || call_count > slot_calls.length || (call_count > 0u64 && import_count == 0u64) || (import_count > 0u64 && native_target.architecture != |target_profile_mod|::ARCH_X86_64 && native_target.architecture != |target_profile_mod|::ARCH_AARCH64) ->
                     |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_IMAGE_EMISSION, import_count, selected_profile),
                 import_count > 0u64 -> {
-                    let pool_len: u64 = imports.name_len;
-                    match pool_len > imports.name_pool.length || import_count > container_scratch.length / 8u64 || pool_len > 18446744073709551615u64 - MACHO_LIBSYSTEM_LEN {
-                        true -> |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_IMAGE_EMISSION, pool_len, selected_profile),
+                    let pool_length: u64 = imports.name_len;
+                    match pool_length > imports.name_pool.length || import_count > container_scratch.length / 8u64 || pool_length > 18446744073709551615u64 - MACHO_LIBSYSTEM_LEN {
+                        true -> |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_IMAGE_EMISSION, pool_length, selected_profile),
                         false -> {
-                            let pool_total: u64 = MACHO_LIBSYSTEM_LEN + pool_len;
+                            let pool_total: u64 = MACHO_LIBSYSTEM_LEN + pool_length;
                             match allocate_macho_imports(import_count, pool_total) {
                                 MachoImportScratchOutcome::Failed ->
                                     |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_IMAGE_EMISSION, import_count, selected_profile),
                                 MachoImportScratchOutcome::Ok { storage } -> {
                                     mutable scratch: MachoImportScratch = move storage;
-                                    let macho_pool: @mutable [u8] = |dyn|::as_mut_slice::<u8>(@mutable scratch.macho_pool);
-                                    let import_libs: @mutable [|macho_imports|::TextSpan] = |dyn|::as_mut_slice::<|macho_imports|::TextSpan>(@mutable scratch.import_libs);
-                                    let thunks: @mutable [|macho_imports|::MachoImportThunkSpecU32] = |dyn|::as_mut_slice::<|macho_imports|::MachoImportThunkSpecU32>(@mutable scratch.thunks);
+                                    let macho_pool: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable scratch.macho_pool);
+                                    let import_libs: @mutable [|macho_imports|::TextSpan] = |dynamic_buffer|::as_mut_slice::<|macho_imports|::TextSpan>(@mutable scratch.import_libs);
+                                    let thunks: @mutable [|macho_imports|::MachoImportThunkSpecU32] = |dynamic_buffer|::as_mut_slice::<|macho_imports|::MachoImportThunkSpecU32>(@mutable scratch.thunks);
                                     let result: |pipeline|::EmittedNativeImage = match macho_pool.length == pool_total && import_libs.length == import_count
                                             && thunks.length == import_count {
                                         false -> |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_IMAGE_EMISSION, import_count, selected_profile),
                                         true -> {
                                             copy_bytes_at(@libsystem_path[..], MACHO_LIBSYSTEM_LEN, @mutable macho_pool[..], 0u64, 0u64);
-                                            copy_bytes_at(@imports.name_pool[..], pool_len, @mutable macho_pool[..], MACHO_LIBSYSTEM_LEN, 0u64);
+                                            copy_bytes_at(@imports.name_pool[..], pool_length, @mutable macho_pool[..], MACHO_LIBSYSTEM_LEN, 0u64);
                                             let libsystem_span: |macho_imports|::TextSpan = |macho_imports|::TextSpan { start: 0u64, len: MACHO_LIBSYSTEM_LEN };
                                             let libs_ok: bool8 = build_macho_import_libraries(
                                                 imports,
                                                 MACHO_LIBSYSTEM_LEN,
-                                                pool_len,
+                                                pool_length,
                                                 @mutable import_libs[..import_count],
                                                 0u64
                                             );
@@ -1617,20 +1629,20 @@ machine emit_container_with_unwind(
                                                         @macho_pool[..pool_total],
                                                         imports,
                                                         MACHO_LIBSYSTEM_LEN,
-                                                        pool_len,
+                                                        pool_length,
                                                         @dylib_roster[..roster.dylib_count],
                                                         @mutable thunks[..import_count],
                                                         0u64
                                                     );
-                                                    let data_len: u64 = import_count * 8u64;
-                                                    zero_bytes_prefix(@mutable container_scratch[..], data_len, 0u64);
+                                                    let data_length: u64 = import_count * 8u64;
+                                                    zero_bytes_prefix(@mutable container_scratch[..], data_length, 0u64);
                                                     let bind: |macho_imports|::BindEncodeResult = match thunks_ok {
                                                         true ->
                                                             |macho_imports|::encode_macho_bind_info_u32(
                                                                 @macho_pool[..pool_total],
                                                                 @thunks[..import_count],
                                                                 MACHO_DATA_SEGMENT_INDEX,
-                                                                @mutable container_scratch[data_len..]
+                                                                @mutable container_scratch[data_length..]
                                                             ),
                                                         false ->
                                                             |macho_imports|::BindEncodeResult {
@@ -1639,9 +1651,9 @@ machine emit_container_with_unwind(
                                                             }
                                                     };
                                                     let bind_valid: bool8 = bind.status == |macho_imports|::IMPORT_OK && bind.bytes_written > 0u64
-                                                        && bind.bytes_written <= container_scratch.length - data_len;
+                                                        && bind.bytes_written <= container_scratch.length - data_length;
                                                     let padded_bind_len: u64 = match bind_valid {
-                                                        true -> pad_macho_bind_opcodes(container_scratch, data_len, bind.bytes_written),
+                                                        true -> pad_macho_bind_opcodes(container_scratch, data_length, bind.bytes_written),
                                                         false -> 0u64
                                                     };
                                                     match padded_bind_len == 0u64 {
@@ -1656,7 +1668,7 @@ machine emit_container_with_unwind(
                                                             let dylib_cmds_sz: u64 = sum_macho_dylib_cmd_sizes(@dylib_roster[..roster.dylib_count], 0u64, 0u64);
                                                             let plan_inputs: |macho_plan|::MachOPlanInputs = |macho_plan|::MachOPlanInputs {
                                                                 text_len: text_length,
-                                                                data_len: data_len,
+                                                                data_len: data_length,
                                                                 bss_size: 0u64,
                                                                 bss_alignment: 16u64,
                                                                 import_count: import_count,
@@ -1694,41 +1706,41 @@ machine emit_container_with_unwind(
                                                                         selected_profile
                                                                     ),
                                                                 false -> {
-                                                                    let sym_base: u64 = data_len + padded_bind_len;
-                                                                    let sym_avail: u64 = container_scratch.length - sym_base;
-                                                                    let sym_nlist_cap: u64 = (sym_avail / 32u64) * 16u64;
-                                                                    let sym_counts: LocalSymtabCounts = match sym_nlist_cap <= sym_avail {
+                                                                    let symbol_base: u64 = data_length + padded_bind_len;
+                                                                    let symbol_avail: u64 = container_scratch.length - symbol_base;
+                                                                    let symbol_nlist_capacity: u64 = (symbol_avail / 32u64) * 16u64;
+                                                                    let symbol_counts: LocalSymtabCounts = match symbol_nlist_capacity <= symbol_avail {
                                                                         true -> {
-                                                                            let sym_strtab_cap: u64 = sym_avail - sym_nlist_cap;
+                                                                            let symbol_strtab_capacity: u64 = symbol_avail - symbol_nlist_capacity;
                                                                             build_macho_local_symtab(
                                                                                 functions,
                                                                                 function_offsets,
                                                                                 pre_plan.text_address,
                                                                                 text_length,
-                                                                                @mutable container_scratch[sym_base..],
-                                                                                sym_nlist_cap,
-                                                                                sym_strtab_cap
+                                                                                @mutable container_scratch[symbol_base..],
+                                                                                symbol_nlist_capacity,
+                                                                                symbol_strtab_capacity
                                                                             )
                                                                         },
                                                                         false -> LocalSymtabCounts { nlist_len: 0u64, strtab_len: 0u64, nsyms: 0u64 }
                                                                     };
-                                                                    let sym_str_base: u64 = sym_base + sym_nlist_cap;
-                                                                    let sym_ok: bool8 = sym_counts.nsyms > 0u64 && sym_str_base <= container_scratch.length
-                                                                        && sym_counts.nlist_len <= sym_nlist_cap && sym_counts.strtab_len <= container_scratch.length - sym_str_base;
-                                                                    let sym_n_end: u64 = match sym_ok {
-                                                                        true -> sym_base + sym_counts.nlist_len,
-                                                                        false -> sym_base
+                                                                    let symbol_str_base: u64 = symbol_base + symbol_nlist_capacity;
+                                                                    let symbol_ok: bool8 = symbol_counts.nsyms > 0u64 && symbol_str_base <= container_scratch.length
+                                                                        && symbol_counts.nlist_len <= symbol_nlist_capacity && symbol_counts.strtab_len <= container_scratch.length - symbol_str_base;
+                                                                    let symbol_n_end: u64 = match symbol_ok {
+                                                                        true -> symbol_base + symbol_counts.nlist_len,
+                                                                        false -> symbol_base
                                                                     };
-                                                                    let sym_s_start: u64 = match sym_ok {
-                                                                        true -> sym_str_base,
+                                                                    let symbol_s_start: u64 = match symbol_ok {
+                                                                        true -> symbol_str_base,
                                                                         false -> 0u64
                                                                     };
-                                                                    let sym_s_end: u64 = match sym_ok {
-                                                                        true -> sym_str_base + sym_counts.strtab_len,
+                                                                    let symbol_s_end: u64 = match symbol_ok {
+                                                                        true -> symbol_str_base + symbol_counts.strtab_len,
                                                                         false -> 0u64
                                                                     };
-                                                                    let sym_count_out: u64 = match sym_ok {
-                                                                        true -> sym_counts.nsyms,
+                                                                    let symbol_count_output: u64 = match symbol_ok {
+                                                                        true -> symbol_counts.nsyms,
                                                                         false -> 0u64
                                                                     };
                                                                     emit_macho_checked(
@@ -1738,7 +1750,7 @@ machine emit_container_with_unwind(
                                                                         @text_store[..],
                                                                         text_length,
                                                                         @container_scratch[..],
-                                                                        data_len,
+                                                                        data_length,
                                                                         entry_offset,
                                                                         stack_reserve,
                                                                         empty_slice,
@@ -1746,11 +1758,11 @@ machine emit_container_with_unwind(
                                                                         import_count,
                                                                         @macho_pool[..pool_total],
                                                                         @dylib_roster[..roster.dylib_count],
-                                                                        sym_base,
-                                                                        sym_n_end,
-                                                                        sym_s_start,
-                                                                        sym_s_end,
-                                                                        sym_count_out,
+                                                                        symbol_base,
+                                                                        symbol_n_end,
+                                                                        symbol_s_start,
+                                                                        symbol_s_end,
+                                                                        symbol_count_output,
                                                                         @signature_identifier[..],
                                                                         macho_arch,
                                                                         macho_platform,
@@ -1778,7 +1790,7 @@ machine emit_container_with_unwind(
                 _ -> {
                     let dylib_list: [|macho_imports|::TextSpan; 1] = [|macho_imports|::TextSpan { start: 0u64, len: MACHO_LIBSYSTEM_LEN }];
                     let dylib_cmds_sz: u64 = sum_macho_dylib_cmd_sizes(@dylib_list[..], 0u64, 0u64);
-                    let sym_plan_inputs: |macho_plan|::MachOPlanInputs = |macho_plan|::MachOPlanInputs {
+                    let symbol_plan_inputs: |macho_plan|::MachOPlanInputs = |macho_plan|::MachOPlanInputs {
                         text_len: text_length,
                         data_len: 0u64,
                         bss_size: 0u64,
@@ -1796,29 +1808,29 @@ machine emit_container_with_unwind(
                         symtab_size: 0u64,
                         strtab_size: 0u64
                     };
-                    let sym_plan: |macho_plan|::MachOImagePlan = |macho_plan|::plan_macho_container(sym_plan_inputs);
-                    let sym_nlist_cap: u64 = container_scratch.length / 2u64;
-                    let sym_strtab_cap: u64 = container_scratch.length - sym_nlist_cap;
-                    let sym_counts: LocalSymtabCounts = match sym_plan.ok {
+                    let symbol_plan: |macho_plan|::MachOImagePlan = |macho_plan|::plan_macho_container(symbol_plan_inputs);
+                    let symbol_nlist_capacity: u64 = container_scratch.length / 2u64;
+                    let symbol_strtab_capacity: u64 = container_scratch.length - symbol_nlist_capacity;
+                    let symbol_counts: LocalSymtabCounts = match symbol_plan.ok {
                         true ->
                             build_macho_local_symtab(
                                 functions,
                                 function_offsets,
-                                sym_plan.text_address,
+                                symbol_plan.text_address,
                                 text_length,
                                 @mutable container_scratch[..],
-                                sym_nlist_cap,
-                                sym_strtab_cap
+                                symbol_nlist_capacity,
+                                symbol_strtab_capacity
                             ),
                         false -> LocalSymtabCounts { nlist_len: 0u64, strtab_len: 0u64, nsyms: 0u64 }
                     };
-                    let sym_n_end: u64 = match sym_counts.nlist_len <= sym_nlist_cap && sym_counts.nlist_len <= container_scratch.length {
-                        true -> sym_counts.nlist_len,
+                    let symbol_n_end: u64 = match symbol_counts.nlist_len <= symbol_nlist_capacity && symbol_counts.nlist_len <= container_scratch.length {
+                        true -> symbol_counts.nlist_len,
                         false -> 0u64
                     };
-                    let sym_s_end: u64 = match sym_counts.strtab_len <= sym_strtab_cap && sym_nlist_cap <= container_scratch.length - sym_counts.strtab_len {
-                        true -> sym_nlist_cap + sym_counts.strtab_len,
-                        false -> sym_nlist_cap
+                    let symbol_s_end: u64 = match symbol_counts.strtab_len <= symbol_strtab_capacity && symbol_nlist_capacity <= container_scratch.length - symbol_counts.strtab_len {
+                        true -> symbol_nlist_capacity + symbol_counts.strtab_len,
+                        false -> symbol_nlist_capacity
                     };
                     let emitted: |macho_emit|::MachoEmitResult = |macho_emit|::emit_macho_executable_image_for_platform(
                         imports.darwin,
@@ -1835,9 +1847,9 @@ machine emit_container_with_unwind(
                         0u64,
                         @libsystem_path[..],
                         @dylib_list[..],
-                        @container_scratch[0u64..sym_n_end],
-                        @container_scratch[sym_nlist_cap..sym_s_end],
-                        sym_counts.nsyms,
+                        @container_scratch[0u64..symbol_n_end],
+                        @container_scratch[symbol_nlist_capacity..symbol_s_end],
+                        symbol_counts.nsyms,
                         @signature_identifier[..],
                         macho_arch,
                         macho_platform,
@@ -1876,7 +1888,7 @@ machine emit_macho_checked(
     text_store: @[u8],
     text_length: u64,
     container_scratch: @[u8],
-    data_len: u64,
+    data_length: u64,
     entry_offset: u64,
     stack_reserve: u64,
     empty_slice: @[u8],
@@ -1884,11 +1896,11 @@ machine emit_macho_checked(
     import_count: u64,
     macho_pool: @[u8],
     dylib_roster: @[|macho_imports|::TextSpan],
-    sym_base: u64,
-    sym_n_end: u64,
-    sym_s_start: u64,
-    sym_s_end: u64,
-    sym_count_out: u64,
+    symbol_base: u64,
+    symbol_n_end: u64,
+    symbol_s_start: u64,
+    symbol_s_end: u64,
+    symbol_count_output: u64,
     signature_identifier: @[u8],
     macho_arch: u8,
     macho_platform: u8,
@@ -1898,9 +1910,9 @@ machine emit_macho_checked(
     encoded_count: u64,
     image_output: @mutable [u8]
 ) -> |pipeline|::EmittedNativeImage {
-    let bounds_ok: bool8 = text_length <= text_store.length && text_length <= 67108864u64 && data_len <= container_scratch.length && data_len <= 67108864u64
-        && bind_written <= container_scratch.length - data_len && bind_written <= 67108864u64 && sym_base <= sym_n_end && sym_n_end <= container_scratch.length
-        && sym_n_end - sym_base <= 67108864u64 && sym_s_start <= sym_s_end && sym_s_end <= container_scratch.length && sym_s_end - sym_s_start <= 67108864u64
+    let bounds_ok: bool8 = text_length <= text_store.length && text_length <= 67108864u64 && data_length <= container_scratch.length && data_length <= 67108864u64
+        && bind_written <= container_scratch.length - data_length && bind_written <= 67108864u64 && symbol_base <= symbol_n_end && symbol_n_end <= container_scratch.length
+        && symbol_n_end - symbol_base <= 67108864u64 && symbol_s_start <= symbol_s_end && symbol_s_end <= container_scratch.length && symbol_s_end - symbol_s_start <= 67108864u64
         && empty_slice.length <= 67108864u64 && dylib_roster.length >= 1u64 && dylib_roster.length <= 15u64 && signature_identifier.length >= 1u64
         && signature_identifier.length <= 17u64;
     let outcome: |pipeline|::EmittedNativeImage = match !bounds_ok {
@@ -1911,19 +1923,19 @@ machine emit_macho_checked(
                 @mutable workspace.sha_state,
                 signature_scratch,
                 @text_store[0u64..text_length],
-                @container_scratch[0u64..data_len],
+                @container_scratch[0u64..data_length],
                 0u64,
                 16u64,
                 entry_offset,
                 stack_reserve,
                 empty_slice,
-                @container_scratch[data_len..data_len + bind_written],
+                @container_scratch[data_length..data_length + bind_written],
                 import_count,
                 macho_pool,
                 dylib_roster,
-                @container_scratch[sym_base..sym_n_end],
-                @container_scratch[sym_s_start..sym_s_end],
-                sym_count_out,
+                @container_scratch[symbol_base..symbol_n_end],
+                @container_scratch[symbol_s_start..symbol_s_end],
+                symbol_count_output,
                 signature_identifier,
                 macho_arch,
                 macho_platform,

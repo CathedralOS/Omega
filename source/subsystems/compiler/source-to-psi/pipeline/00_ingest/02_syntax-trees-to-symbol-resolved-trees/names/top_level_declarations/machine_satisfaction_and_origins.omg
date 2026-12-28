@@ -251,11 +251,11 @@ public machine plan_machine_satisfaction_work(
     arg_count: u64,
     target_is_trait: bool8
 ) -> SatisfactionWorkPlan {
-    let has_args: bool8 = arg_count > 0u64;
+    let has_arguments: bool8 = arg_count > 0u64;
     SatisfactionWorkPlan {
         probe_requirement_family: has_requirement && has_top_level_requirements,
-        assign_arguments: has_args,
-        assign_trait_extra_slots: has_args && target_is_trait
+        assign_arguments: has_arguments,
+        assign_trait_extra_slots: has_arguments && target_is_trait
     }
 }
 

@@ -380,7 +380,7 @@ mod target_sum_region_tests {
 
     #[test]
     fn can_dispose_remaining_fields_accepts_affine_target_sum_and_rejects_linear() {
-        let mut decl = StructuralTypeDeclaration {
+        let mut declaration = StructuralTypeDeclaration {
             declaration_identity: Default::default(),
             id: StructuralTypeId::new(1).unwrap(),
             identity: TerminalIdentityIndex(1),
@@ -401,7 +401,7 @@ mod target_sum_region_tests {
         };
         let make_root = |multiplicity| Root {
             lexical_cleanup: false,
-            structural_type: decl.id,
+            structural_type: declaration.id,
             owned: true,
             affine: multiplicity != StructuralMultiplicity::Unrestricted,
             multiplicity,
@@ -411,9 +411,15 @@ mod target_sum_region_tests {
             exclusive: false,
             last_unavailable: None,
         };
-        assert!(make_root(StructuralMultiplicity::Affine).can_dispose_remaining_fields(&decl));
-        assert!(!make_root(StructuralMultiplicity::Linear).can_dispose_remaining_fields(&decl));
-        decl.owns_linear_claim = true;
-        assert!(!make_root(StructuralMultiplicity::Affine).can_dispose_remaining_fields(&decl));
+        assert!(
+            make_root(StructuralMultiplicity::Affine).can_dispose_remaining_fields(&declaration)
+        );
+        assert!(
+            !make_root(StructuralMultiplicity::Linear).can_dispose_remaining_fields(&declaration)
+        );
+        declaration.owns_linear_claim = true;
+        assert!(
+            !make_root(StructuralMultiplicity::Affine).can_dispose_remaining_fields(&declaration)
+        );
     }
 }

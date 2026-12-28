@@ -5,19 +5,20 @@
 // - `service_schemas.omg`: service schema merging and normalization
 // - `reach_applications.omg`: reach parameter slot and closed reach identity checks
 
-use services.omg as svc;
+use services.omg;
 use non_observation.omg as nonobs;
-use service_schemas.omg as sch;
+use service_schemas.omg;
 use reach_applications.omg as reach;
 
 // 1. services.omg
 public machine sc_service_has_unique_declaration(
-    services: @[|svc|::ServiceDeclaration],
+    services: @[|services|::ServiceDeclaration],
     byte_length: u64,
     id: u64
 ) -> bool8
-    requires byte_length <= services.length {
-    |svc|::service_has_unique_declaration(services, byte_length, id)
+    requires byte_length <= services.length
+{
+    |services|::service_has_unique_declaration(services, byte_length, id)
 }
 
 // 2. non_observation.omg
@@ -30,35 +31,37 @@ public machine sc_write_only_bytes(
 }
 
 public machine sc_requires_checked_non_observation_slice(
-    params: @[|nonobs|::BoundaryParam],
-    params_len: u64,
+    parameters: @[|nonobs|::BoundaryParam],
+    parameters_length: u64,
     types: @[|nonobs|::TypeSummary],
-    types_len: u64,
+    types_length: u64,
     cases: @[|nonobs|::CaseSummary],
     fields: @[|nonobs|::FieldSummary],
     pending: @mutable [u64],
     visited_dense: @mutable [bool8],
     visited_sparse: @mutable [u64]
 ) -> bool8
-    requires params_len <= params.length
-    requires types_len <= types.length
-    reaches none {
-    |nonobs|::requires_checked_non_observation_slice(params, params_len, types, types_len, cases, fields, pending, visited_dense, visited_sparse)
+    requires parameters_length <= parameters.length
+    requires types_length <= types.length
+    reaches none
+{
+    |nonobs|::requires_checked_non_observation_slice(parameters, parameters_length, types, types_length, cases, fields, pending, visited_dense, visited_sparse)
 }
 
 // 3. service_schemas.omg
 public machine sc_join_service_schemas_slice(
-    existing: @[|sch|::ServiceSchemaRow],
-    existing_len: u64,
-    incoming: @[|sch|::ServiceSchemaRow],
-    incoming_len: u64,
-    sorted_scratch: @mutable [|sch|::ServiceSchemaRow],
-    output: @mutable [|sch|::ServiceSchemaRow]
-) -> |sch|::JoinSchemasSliceResult
-    requires existing_len <= existing.length
-    requires incoming_len <= incoming.length
-    reaches none {
-    |sch|::join_service_schemas_slice(existing, existing_len, incoming, incoming_len, sorted_scratch, output)
+    existing: @[|service_schemas|::ServiceSchemaRow],
+    existing_length: u64,
+    incoming: @[|service_schemas|::ServiceSchemaRow],
+    incoming_length: u64,
+    sorted_scratch: @mutable [|service_schemas|::ServiceSchemaRow],
+    output: @mutable [|service_schemas|::ServiceSchemaRow]
+) -> |service_schemas|::JoinSchemasSliceResult
+    requires existing_length <= existing.length
+    requires incoming_length <= incoming.length
+    reaches none
+{
+    |service_schemas|::join_service_schemas_slice(existing, existing_length, incoming, incoming_length, sorted_scratch, output)
 }
 
 // 4. reach_applications.omg

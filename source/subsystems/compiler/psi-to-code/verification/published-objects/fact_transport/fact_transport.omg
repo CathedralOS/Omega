@@ -8,7 +8,7 @@
 // - Selected instruction provenance obligation auditing (O(N log N) heapsort + dedup + binary search)
 // - Stage 00 -> Stage 02 -> Stage 04 -> Stage 06 `SealedIndexOrder` 1-to-1 correspondence
 
-use fact_transport/facts/contracts.omg as fc;
+use fact_transport/facts/contracts.omg;
 
 public const EXACT_ADD: u8 = 0u8;
 public const EXACT_SUBTRACT: u8 = 1u8;
@@ -241,12 +241,12 @@ public machine report_total_violations(
 public machine report_total_facts_in(
     report: @FactTransportAuditReport
 ) -> u64 {
-    let s1: u64 = sat_add_u64(report.entry_ranges_in, report.parameter_orders_in);
-    let s2: u64 = sat_add_u64(s1, report.sealed_index_orders_in);
-    let s3: u64 = sat_add_u64(s2, report.exact_tokens_in);
-    let s4: u64 = sat_add_u64(s3, report.provenance_obligations_in);
-    let s5: u64 = sat_add_u64(s4, report.unsupported_facts);
-    sat_add_u64(s5, report.inapplicable_facts)
+    let saturated_sum_1: u64 = sat_add_u64(report.entry_ranges_in, report.parameter_orders_in);
+    let saturated_sum_2: u64 = sat_add_u64(saturated_sum_1, report.sealed_index_orders_in);
+    let saturated_sum_3: u64 = sat_add_u64(saturated_sum_2, report.exact_tokens_in);
+    let saturated_sum_4: u64 = sat_add_u64(saturated_sum_3, report.provenance_obligations_in);
+    let saturated_sum_5: u64 = sat_add_u64(saturated_sum_4, report.unsupported_facts);
+    sat_add_u64(saturated_sum_5, report.inapplicable_facts)
 }
 
 public machine report_preserved_count(
@@ -256,42 +256,42 @@ public machine report_preserved_count(
         true -> report.exact_tokens_retained - report.exact_tokens_commuted,
         false -> 0u64
     };
-    let s1: u64 = sat_add_u64(report.entry_ranges_preserved, report.parameter_orders_preserved);
-    let s2: u64 = sat_add_u64(s1, report.sealed_index_orders_preserved);
-    sat_add_u64(s2, non_commuted_exact)
+    let saturated_sum_1: u64 = sat_add_u64(report.entry_ranges_preserved, report.parameter_orders_preserved);
+    let saturated_sum_2: u64 = sat_add_u64(saturated_sum_1, report.sealed_index_orders_preserved);
+    sat_add_u64(saturated_sum_2, non_commuted_exact)
 }
 
 public machine report_unresolved_count(
     report: @FactTransportAuditReport
 ) -> u64 {
-    let s1: u64 = sat_add_u64(report.entry_ranges_lost, report.entry_ranges_widened);
-    let s2: u64 = sat_add_u64(s1, report.entry_ranges_substituted);
-    let s3: u64 = sat_add_u64(s2, report.parameter_orders_lost);
-    let s4: u64 = sat_add_u64(s3, report.parameter_orders_widened);
-    let s5: u64 = sat_add_u64(s4, report.parameter_orders_substituted);
-    let s6: u64 = sat_add_u64(s5, report.sealed_index_orders_lost);
-    let s7: u64 = sat_add_u64(s6, report.sealed_index_orders_substituted);
-    let s8: u64 = sat_add_u64(s7, report.exact_tokens_absent);
-    let s9: u64 = sat_add_u64(s8, report.exact_tokens_substituted);
-    let s10: u64 = sat_add_u64(s9, report.provenance_obligations_absent);
+    let saturated_sum_1: u64 = sat_add_u64(report.entry_ranges_lost, report.entry_ranges_widened);
+    let saturated_sum_2: u64 = sat_add_u64(saturated_sum_1, report.entry_ranges_substituted);
+    let saturated_sum_3: u64 = sat_add_u64(saturated_sum_2, report.parameter_orders_lost);
+    let saturated_sum_4: u64 = sat_add_u64(saturated_sum_3, report.parameter_orders_widened);
+    let saturated_sum_5: u64 = sat_add_u64(saturated_sum_4, report.parameter_orders_substituted);
+    let saturated_sum_6: u64 = sat_add_u64(saturated_sum_5, report.sealed_index_orders_lost);
+    let saturated_sum_7: u64 = sat_add_u64(saturated_sum_6, report.sealed_index_orders_substituted);
+    let saturated_sum_8: u64 = sat_add_u64(saturated_sum_7, report.exact_tokens_absent);
+    let saturated_sum_9: u64 = sat_add_u64(saturated_sum_8, report.exact_tokens_substituted);
+    let saturated_sum_10: u64 = sat_add_u64(saturated_sum_9, report.provenance_obligations_absent);
     // Neither aggregate claim identifies the fact, the barrier or a discharge witness.
     let unwitnessed: u64 = sat_add_u64(report.invalidated_facts, report.discharged_facts);
-    sat_add_u64(sat_add_u64(s10, report.provenance_obligations_substituted), unwitnessed)
+    sat_add_u64(sat_add_u64(saturated_sum_10, report.provenance_obligations_substituted), unwitnessed)
 }
 
 public machine report_supported_count(
     report: @FactTransportAuditReport
 ) -> u64 {
-    let s1: u64 = sat_add_u64(report_preserved_count(report), report.exact_tokens_commuted);
-    sat_add_u64(s1, report.provenance_obligations_retained)
+    let saturated_sum_1: u64 = sat_add_u64(report_preserved_count(report), report.exact_tokens_commuted);
+    sat_add_u64(saturated_sum_1, report.provenance_obligations_retained)
 }
 
 public machine report_denominators_conserved(
     report: @FactTransportAuditReport
 ) -> bool8 {
-    let s1: u64 = sat_add_u64(report_supported_count(report), report.unsupported_facts);
-    let s2: u64 = sat_add_u64(s1, report_unresolved_count(report));
-    let total_categorized: u64 = sat_add_u64(s2, report.inapplicable_facts);
+    let saturated_sum_1: u64 = sat_add_u64(report_supported_count(report), report.unsupported_facts);
+    let saturated_sum_2: u64 = sat_add_u64(saturated_sum_1, report_unresolved_count(report));
+    let total_categorized: u64 = sat_add_u64(saturated_sum_2, report.inapplicable_facts);
     // Invalidation and discharge are shared. Named outcomes cannot exceed
     // their own inputs even when the overall total balances.
     let ranges: u64 = sat_add_u64(
@@ -1250,22 +1250,22 @@ public machine audit_selected_provenance_obligations(
 
     machine walk_downstream_provenance(
         sorted_upstream: @[ObligationProvenanceKey],
-        upstream_len: u64,
+        upstream_length: u64,
         sorted_downstream: @[ObligationProvenanceKey],
-        downstream_len: u64,
+        downstream_length: u64,
         observed_flags: @mutable [bool8],
         report: @mutable FactTransportAuditReport,
         downstream_index: u64
     )
-        requires upstream_len <= sorted_upstream.length
-        requires upstream_len <= observed_flags.length
-        requires downstream_len <= sorted_downstream.length
-        requires downstream_index <= downstream_len
-        terminates by downstream_len - downstream_index
+        requires upstream_length <= sorted_upstream.length
+        requires upstream_length <= observed_flags.length
+        requires downstream_length <= sorted_downstream.length
+        requires downstream_index <= downstream_length
+        terminates by downstream_length - downstream_index
     {
-        match downstream_index < downstream_len {
+        match downstream_index < downstream_length {
             true -> {
-                let lookup: ProvenanceLookup = find_provenance_key(sorted_upstream, upstream_len, sorted_downstream[downstream_index]);
+                let lookup: ProvenanceLookup = find_provenance_key(sorted_upstream, upstream_length, sorted_downstream[downstream_index]);
                 match lookup.found {
                     true -> {
                         observed_flags[lookup.position] = true;
@@ -1275,7 +1275,15 @@ public machine audit_selected_provenance_obligations(
                         report.silent_substitution_violations = sat_inc_u64(report.silent_substitution_violations);
                     }
                 };
-                walk_downstream_provenance(sorted_upstream, upstream_len, sorted_downstream, downstream_len, observed_flags, report, downstream_index + 1u64)
+                walk_downstream_provenance(
+                    sorted_upstream,
+                    upstream_length,
+                    sorted_downstream,
+                    downstream_length,
+                    observed_flags,
+                    report,
+                    downstream_index + 1u64
+                )
             },
             false -> {}
         };
@@ -1979,27 +1987,28 @@ data ValueMatch [copy] {
 machine find_earliest_matching_field_read(
     rows: @[FieldReadInstruction],
     run_start: u64,
-    current_idx: u64,
+    current_index: u64,
     probe: u64,
     target_place: u64,
-    target_path_len: u8,
+    target_path_length: u8,
     target_path_digest: u64
 ) -> ValueMatch
-    requires run_start <= probe && probe <= current_idx && current_idx < rows.length
-    terminates by current_idx - probe
+    requires run_start <= probe && probe <= current_index && current_index < rows.length
+    terminates by current_index - probe
 {
-    let outcome: ValueMatch = match probe < current_idx {
+    let outcome: ValueMatch = match probe < current_index {
         false -> ValueMatch { found: false, value_id: 0u64, scalar_type: 0u32 },
         true -> {
             let prior: FieldReadInstruction = rows[probe];
-            let matches: bool8 = is_direct_field_read(prior) && prior.source_place_id == target_place && prior.path_len == target_path_len && prior.path_digest == target_path_digest;
+            let matches: bool8 = is_direct_field_read(prior) && prior.source_place_id == target_place && prior.path_len == target_path_length
+                && prior.path_digest == target_path_digest;
             match matches {
                 true -> ValueMatch {
                         found: true,
                         value_id: prior.result_value_id,
                         scalar_type: prior.result_scalar_type
                     },
-                false -> find_earliest_matching_field_read(rows, run_start, current_idx, probe + 1u64, target_place, target_path_len, target_path_digest)
+                false -> find_earliest_matching_field_read(rows, run_start, current_index, probe + 1u64, target_place, target_path_length, target_path_digest)
             }
         }
     };
@@ -2012,13 +2021,13 @@ machine collect_field_reads_loop(
     row_count: u64,
     index: u64,
     run_start: u64,
-    out_forwarded: @mutable [ForwardedValuePair],
+    output_forwarded: @mutable [ForwardedValuePair],
     written: u64
 ) -> u64
     requires row_count <= rows.length
     requires run_start <= index && index <= row_count
-    requires written <= out_forwarded.length
-    ensures result <= out_forwarded.length
+    requires written <= output_forwarded.length
+    ensures result <= output_forwarded.length
     terminates by row_count - index
 {
     let outcome: u64 = match index < row_count {
@@ -2026,10 +2035,10 @@ machine collect_field_reads_loop(
         true -> {
             let row: FieldReadInstruction = rows[index];
             match row.has_ownership_events || !row.is_primitive_scalar_read {
-                true -> collect_field_reads_loop(machine_id, rows, row_count, index + 1u64, index + 1u64, out_forwarded, written),
+                true -> collect_field_reads_loop(machine_id, rows, row_count, index + 1u64, index + 1u64, output_forwarded, written),
                 false ->
                     match is_direct_field_read(row) {
-                        false -> collect_field_reads_loop(machine_id, rows, row_count, index + 1u64, run_start, out_forwarded, written),
+                        false -> collect_field_reads_loop(machine_id, rows, row_count, index + 1u64, run_start, output_forwarded, written),
                         true -> {
                             let earlier: ValueMatch = find_earliest_matching_field_read(
                                 rows,
@@ -2041,17 +2050,17 @@ machine collect_field_reads_loop(
                                 row.path_digest
                             );
                             match earlier.found && earlier.scalar_type == row.result_scalar_type && earlier.value_id != row.result_value_id {
-                                false -> collect_field_reads_loop(machine_id, rows, row_count, index + 1u64, run_start, out_forwarded, written),
+                                false -> collect_field_reads_loop(machine_id, rows, row_count, index + 1u64, run_start, output_forwarded, written),
                                 true -> {
-                                    match written < out_forwarded.length {
+                                    match written < output_forwarded.length {
                                         false -> written,
                                         true -> {
-                                            out_forwarded[written] = ForwardedValuePair {
+                                            output_forwarded[written] = ForwardedValuePair {
                                                 machine_id: machine_id,
                                                 reused_value_id: row.result_value_id,
                                                 original_value_id: earlier.value_id
                                             };
-                                            collect_field_reads_loop(machine_id, rows, row_count, index + 1u64, run_start, out_forwarded, written + 1u64)
+                                            collect_field_reads_loop(machine_id, rows, row_count, index + 1u64, run_start, output_forwarded, written + 1u64)
                                         }
                                     }
                                 }
@@ -2097,8 +2106,8 @@ machine verify_eliminated_blocks_loop(
     entry_block_id: u64,
     header_block_id: u64,
     root_place_id: u64,
-    param_place_id: u64,
-    param_access: u8,
+    parameter_place_id: u64,
+    parameter_access: u8,
     blocks: @[EliminatedDescriptorBlock],
     block_count: u64,
     index: u64,
@@ -2115,14 +2124,14 @@ machine verify_eliminated_blocks_loop(
         true -> {
             let block: EliminatedDescriptorBlock = blocks[index];
             let is_header: bool8 = block.block_id == header_block_id;
-            let params_ok: bool8 = match is_header {
+            let parameters_ok: bool8 = match is_header {
                 true -> !saw_header && block.lowered_params_empty,
                 false -> block.lowered_params_equal_original
             };
             let next_saw_header: bool8 = saw_header || is_header;
-            let ops_ok: bool8 = !block.ops_output_tracks_descriptor && !block.ops_have_unsupported_descriptor_use;
+            let operations_ok: bool8 = !block.ops_output_tracks_descriptor && !block.ops_have_unsupported_descriptor_use;
             let incoming_match: bool8 = block.orig_incoming_to_header == block.lowered_incoming_to_header;
-            match params_ok && ops_ok && incoming_match {
+            match parameters_ok && operations_ok && incoming_match {
                 false -> false,
                 true ->
                     match block.orig_incoming_to_header {
@@ -2134,8 +2143,8 @@ machine verify_eliminated_blocks_loop(
                                         entry_block_id,
                                         header_block_id,
                                         root_place_id,
-                                        param_place_id,
-                                        param_access,
+                                        parameter_place_id,
+                                        parameter_access,
                                         blocks,
                                         block_count,
                                         index + 1u64,
@@ -2147,11 +2156,11 @@ machine verify_eliminated_blocks_loop(
                             let is_entry: bool8 = block.block_id == entry_block_id;
                             let expected_place: u64 = match is_entry {
                                 true -> root_place_id,
-                                false -> param_place_id
+                                false -> parameter_place_id
                             };
                             let edge_ok: bool8 = block.orig_is_jump && block.lowered_is_jump && block.orig_cleanup_empty && block.lowered_cleanup_empty
                                 && block.edges_match && block.lowered_structural_bindings_empty && block.orig_structural_arg_count == 1u8 && block.orig_arg_path_empty
-                                && block.orig_arg_access == param_access && block.orig_arg_place_id == expected_place;
+                                && block.orig_arg_access == parameter_access && block.orig_arg_place_id == expected_place;
                             match edge_ok {
                                 false -> false,
                                 true ->
@@ -2159,8 +2168,8 @@ machine verify_eliminated_blocks_loop(
                                         entry_block_id,
                                         header_block_id,
                                         root_place_id,
-                                        param_place_id,
-                                        param_access,
+                                        parameter_place_id,
+                                        parameter_access,
                                         blocks,
                                         block_count,
                                         index + 1u64,
@@ -2230,16 +2239,16 @@ machine collect_reused_lengths_loop(
     read_count: u64,
     has_eliminated_descriptor: bool8,
     elim_root_place: u64,
-    elim_param_place: u64,
+    elim_parameter_place: u64,
     index: u64,
-    out_forwarded: @mutable [ForwardedValuePair],
+    output_forwarded: @mutable [ForwardedValuePair],
     written: u64
 ) -> u64
     requires entry_count <= entry_lengths.length
     requires read_count <= block_reads.length
     requires index <= read_count
-    requires written <= out_forwarded.length
-    ensures result <= out_forwarded.length
+    requires written <= output_forwarded.length
+    ensures result <= output_forwarded.length
     terminates by read_count - index
 {
     let outcome: u64 = match index < read_count {
@@ -2248,7 +2257,7 @@ machine collect_reused_lengths_loop(
             let row: ByteLengthInstruction = block_reads[index];
             let verified: bool8 = is_verified_original_byte_length(row);
             let identity_ok: bool8 = verified && (row.source_place_id == row.original_source_place_id || (has_eliminated_descriptor && row.source_place_id == elim_root_place
-                && row.original_source_place_id == elim_param_place));
+                && row.original_source_place_id == elim_parameter_place));
             match identity_ok {
                 false ->
                     collect_reused_lengths_loop(
@@ -2259,9 +2268,9 @@ machine collect_reused_lengths_loop(
                         read_count,
                         has_eliminated_descriptor,
                         elim_root_place,
-                        elim_param_place,
+                        elim_parameter_place,
                         index + 1u64,
-                        out_forwarded,
+                        output_forwarded,
                         written
                     ),
                 true -> {
@@ -2276,16 +2285,16 @@ machine collect_reused_lengths_loop(
                                 read_count,
                                 has_eliminated_descriptor,
                                 elim_root_place,
-                                elim_param_place,
+                                elim_parameter_place,
                                 index + 1u64,
-                                out_forwarded,
+                                output_forwarded,
                                 written
                             ),
                         true -> {
-                            match written < out_forwarded.length {
+                            match written < output_forwarded.length {
                                 false -> written,
                                 true -> {
-                                    out_forwarded[written] = ForwardedValuePair {
+                                    output_forwarded[written] = ForwardedValuePair {
                                         machine_id: machine_id,
                                         reused_value_id: row.result_value_id,
                                         original_value_id: entry_hit.value_id
@@ -2298,9 +2307,9 @@ machine collect_reused_lengths_loop(
                                         read_count,
                                         has_eliminated_descriptor,
                                         elim_root_place,
-                                        elim_param_place,
+                                        elim_parameter_place,
                                         index + 1u64,
-                                        out_forwarded,
+                                        output_forwarded,
                                         written + 1u64
                                     )
                                 }
@@ -2411,26 +2420,26 @@ machine exact_def_key_eq(
 
 machine exact_def_lower_bound(
     definitions: @[ExactDefinitionRecord],
-    lo: u64,
-    hi: u64,
+    lower_bound: u64,
+    upper_bound: u64,
     machine_id: u64,
     obligation_id: u64,
     accepted_fact: @[u8; 32]
 ) -> u64
-    requires lo <= hi && hi <= definitions.length
-    ensures result <= hi
-    terminates by hi - lo
+    requires lower_bound <= upper_bound && upper_bound <= definitions.length
+    ensures result <= upper_bound
+    terminates by upper_bound - lower_bound
 {
-    let outcome: u64 = match lo < hi {
-        false -> lo,
+    let outcome: u64 = match lower_bound < upper_bound {
+        false -> lower_bound,
         true -> {
-            let mid: u64 = lo + (hi - lo) / 2u64;
-            match mid >= lo && mid < hi && hi - (mid + 1u64) < hi - lo && mid - lo < hi - lo {
-                false -> lo,
+            let midpoint: u64 = lower_bound + (upper_bound - lower_bound) / 2u64;
+            match midpoint >= lower_bound && midpoint < upper_bound && upper_bound - (midpoint + 1u64) < upper_bound - lower_bound && midpoint - lower_bound < upper_bound - lower_bound {
+                false -> lower_bound,
                 true ->
-                    match exact_def_key_lt(@definitions[mid], machine_id, obligation_id, accepted_fact) {
-                        true -> exact_def_lower_bound(definitions, mid + 1u64, hi, machine_id, obligation_id, accepted_fact),
-                        false -> exact_def_lower_bound(definitions, lo, mid, machine_id, obligation_id, accepted_fact)
+                    match exact_def_key_lt(@definitions[midpoint], machine_id, obligation_id, accepted_fact) {
+                        true -> exact_def_lower_bound(definitions, midpoint + 1u64, upper_bound, machine_id, obligation_id, accepted_fact),
+                        false -> exact_def_lower_bound(definitions, lower_bound, midpoint, machine_id, obligation_id, accepted_fact)
                     }
             }
         }
@@ -2644,9 +2653,9 @@ public machine temporary_exact_result(
     let outcome: TemporaryExactResult = match checked.status == EXACT_DEF_MATCH && checked.definition_index < definitions.length {
         false -> TemporaryExactResult { found: false, value_id: 0u64 },
         true -> {
-            let def_row: ExactDefinitionRecord = definitions[checked.definition_index];
-            match def_row.operator_kind == operator_kind && def_row.scalar_type_id == expected_scalar_type_id {
-                true -> TemporaryExactResult { found: true, value_id: def_row.value_id },
+            let definition_row: ExactDefinitionRecord = definitions[checked.definition_index];
+            match definition_row.operator_kind == operator_kind && definition_row.scalar_type_id == expected_scalar_type_id {
+                true -> TemporaryExactResult { found: true, value_id: definition_row.value_id },
                 false -> TemporaryExactResult { found: false, value_id: 0u64 }
             }
         }
@@ -2678,16 +2687,16 @@ public machine audit_selected_word(
             report.exact_tokens_in = sat_inc_u64(report.exact_tokens_in);
             report.exact_tokens_substituted = sat_inc_u64(report.exact_tokens_substituted);
             report.silent_substitution_violations = sat_inc_u64(report.silent_substitution_violations);
-            let cur_v: u64 = $violation_count;
-            match cur_v < violations.length {
+            let current_v: u64 = $violation_count;
+            match current_v < violations.length {
                 true -> {
-                    violations[cur_v] = FactTransportViolationRecord {
+                    violations[current_v] = FactTransportViolationRecord {
                         violation_kind: VIOLATION_SILENT_SUBSTITUTION,
                         stage_boundary: BOUNDARY_STAGE04_TO_STAGE06,
                         machine_id: machine_id,
                         subject_id: obligation_id
                     };
-                    $violation_count = cur_v + 1u64;
+                    $violation_count = current_v + 1u64;
                 },
                 false -> {}
             };
@@ -2754,7 +2763,7 @@ machine verify_inlined_callee_records_loop(
     index: u64,
     legalized_calls: @[LegalizedAuthoredCallRecord],
     legalized_call_count: u64,
-    verified_edges_out: @mutable [VerifiedInliningEdge],
+    verified_edges_output: @mutable [VerifiedInliningEdge],
     verified_edge_count: u64,
     report: @mutable FactTransportAuditReport,
     violations: @mutable [FactTransportViolationRecord],
@@ -2763,8 +2772,8 @@ machine verify_inlined_callee_records_loop(
     requires record_count <= records.length
         && index <= record_count
         && legalized_call_count <= legalized_calls.length
-        && verified_edge_count <= verified_edges_out.length
-    ensures result <= verified_edges_out.length
+        && verified_edge_count <= verified_edges_output.length
+    ensures result <= verified_edges_output.length
     terminates by record_count - index
 {
     let outcome: u64 = match index < record_count {
@@ -2774,9 +2783,9 @@ machine verify_inlined_callee_records_loop(
             let backed: bool8 = legalized_call_matches(legalized_calls, legalized_call_count, 0u64, @record);
             let next_edge_count: u64 = match backed {
                 true ->
-                    match verified_edge_count < verified_edges_out.length {
+                    match verified_edge_count < verified_edges_output.length {
                         true -> {
-                            verified_edges_out[verified_edge_count] = VerifiedInliningEdge {
+                            verified_edges_output[verified_edge_count] = VerifiedInliningEdge {
                                 callee_machine_id: record.callee_machine_id,
                                 caller_machine_id: record.caller_machine_id
                             };
@@ -2786,16 +2795,16 @@ machine verify_inlined_callee_records_loop(
                     },
                 false -> {
                     report.silent_substitution_violations = sat_inc_u64(report.silent_substitution_violations);
-                    let cur_v: u64 = $violation_count;
-                    match cur_v < violations.length {
+                    let current_v: u64 = $violation_count;
+                    match current_v < violations.length {
                         true -> {
-                            violations[cur_v] = FactTransportViolationRecord {
+                            violations[current_v] = FactTransportViolationRecord {
                                 violation_kind: VIOLATION_SILENT_SUBSTITUTION,
                                 stage_boundary: BOUNDARY_STAGE04_TO_STAGE06,
                                 machine_id: record.callee_machine_id,
                                 subject_id: record.call_operation_id
                             };
-                            $violation_count = cur_v + 1u64;
+                            $violation_count = current_v + 1u64;
                         },
                         false -> {}
                     };
@@ -2808,7 +2817,7 @@ machine verify_inlined_callee_records_loop(
                 index + 1u64,
                 legalized_calls,
                 legalized_call_count,
-                verified_edges_out,
+                verified_edges_output,
                 next_edge_count,
                 report,
                 violations,
@@ -2907,13 +2916,13 @@ machine propagate_inlining_edges_once(
         false -> changed,
         true -> {
             let edge: VerifiedInliningEdge = verified_edges[edge_index];
-            let caller_idx: u64 = find_inventory_machine_index(inventory, inventory_count, 0u64, edge.caller_machine_id);
-            let callee_idx: u64 = find_inventory_machine_index(inventory, inventory_count, 0u64, edge.callee_machine_id);
-            let next_changed: bool8 = match caller_idx < inventory_count && callee_idx < inventory_count {
+            let caller_index: u64 = find_inventory_machine_index(inventory, inventory_count, 0u64, edge.caller_machine_id);
+            let callee_index: u64 = find_inventory_machine_index(inventory, inventory_count, 0u64, edge.callee_machine_id);
+            let next_changed: bool8 = match caller_index < inventory_count && callee_index < inventory_count {
                 true ->
-                    match reachable_flags[caller_idx] && !reachable_flags[callee_idx] {
+                    match reachable_flags[caller_index] && !reachable_flags[callee_index] {
                         true -> {
-                            reachable_flags[callee_idx] = true;
+                            reachable_flags[callee_index] = true;
                             true
                         },
                         false -> changed
@@ -2971,16 +2980,16 @@ machine check_selected_inventory_loop(
                 true -> {},
                 false -> {
                     report.unexplained_loss_violations = sat_inc_u64(report.unexplained_loss_violations);
-                    let cur_v: u64 = $violation_count;
-                    match cur_v < violations.length {
+                    let current_v: u64 = $violation_count;
+                    match current_v < violations.length {
                         true -> {
-                            violations[cur_v] = FactTransportViolationRecord {
+                            violations[current_v] = FactTransportViolationRecord {
                                 violation_kind: VIOLATION_UNEXPLAINED_LOSS,
                                 stage_boundary: BOUNDARY_STAGE04_TO_STAGE06,
                                 machine_id: entry.machine_id,
                                 subject_id: 0u64
                             };
-                            $violation_count = cur_v + 1u64;
+                            $violation_count = current_v + 1u64;
                         },
                         false -> {}
                     };
@@ -3264,25 +3273,25 @@ public machine sort_and_dedup_integer_constants(
 
 machine integer_constant_lower_bound(
     sorted_constants: @[IntegerConstantRecord],
-    lo: u64,
-    hi: u64,
+    lower_bound: u64,
+    upper_bound: u64,
     machine_id: u64,
     value_id: u64
 ) -> u64
-    requires lo <= hi && hi <= sorted_constants.length
-    ensures result <= hi
-    terminates by hi - lo
+    requires lower_bound <= upper_bound && upper_bound <= sorted_constants.length
+    ensures result <= upper_bound
+    terminates by upper_bound - lower_bound
 {
-    let outcome: u64 = match lo < hi {
-        false -> lo,
+    let outcome: u64 = match lower_bound < upper_bound {
+        false -> lower_bound,
         true -> {
-            let mid: u64 = lo + (hi - lo) / 2u64;
-            match mid >= lo && mid < hi && hi - (mid + 1u64) < hi - lo && mid - lo < hi - lo {
-                false -> lo,
+            let midpoint: u64 = lower_bound + (upper_bound - lower_bound) / 2u64;
+            match midpoint >= lower_bound && midpoint < upper_bound && upper_bound - (midpoint + 1u64) < upper_bound - lower_bound && midpoint - lower_bound < upper_bound - lower_bound {
+                false -> lower_bound,
                 true ->
-                    match integer_constant_key_lt(@sorted_constants[mid], machine_id, value_id) {
-                        true -> integer_constant_lower_bound(sorted_constants, mid + 1u64, hi, machine_id, value_id),
-                        false -> integer_constant_lower_bound(sorted_constants, lo, mid, machine_id, value_id)
+                    match integer_constant_key_lt(@sorted_constants[midpoint], machine_id, value_id) {
+                        true -> integer_constant_lower_bound(sorted_constants, midpoint + 1u64, upper_bound, machine_id, value_id),
+                        false -> integer_constant_lower_bound(sorted_constants, lower_bound, midpoint, machine_id, value_id)
                     }
             }
         }
@@ -3379,23 +3388,24 @@ public machine restore_selected_operands(
 ) -> bool8
     requires constant_count <= sorted_constants.length
 {
-    let orig_op: u8 = original.operator_kind;
-    let sel_op: u8 = selected.record.operator_kind;
+    let original_operation: u8 = original.operator_kind;
+    let sel_operation: u8 = selected.record.operator_kind;
     let right_hi: i64 = selected.right_literal_hi;
     let right_lo: u64 = selected.right_literal_lo;
-    let is_add_sub_swap: bool8 = (orig_op == EXACT_ADD && sel_op == EXACT_SUBTRACT) || (orig_op == EXACT_SUBTRACT && sel_op == EXACT_ADD);
+    let is_add_sub_swap: bool8 = (original_operation == EXACT_ADD && sel_operation == EXACT_SUBTRACT) || (original_operation == EXACT_SUBTRACT
+        && sel_operation == EXACT_ADD);
     let effective_right: SignedInt128 = match is_add_sub_swap && selected.has_right_literal {
         true ->
             match right_hi > 0i64 || (right_hi == 0i64 && right_lo > 0u64) {
                 true -> {
-                    selected.record.operator_kind = orig_op;
+                    selected.record.operator_kind = original_operation;
                     signed_128_negate_positive(right_hi, right_lo)
                 },
                 false -> SignedInt128 { hi: right_hi, lo: right_lo }
             },
         false -> SignedInt128 { hi: right_hi, lo: right_lo }
     };
-    let is_comm: bool8 = exact_arithmetic_is_commutative(orig_op);
+    let is_comm: bool8 = exact_arithmetic_is_commutative(original_operation);
     let resolved_left: OptionalValueId = resolve_selected_operand(
         sorted_constants,
         constant_count,
@@ -3594,26 +3604,26 @@ public machine sort_and_dedup_backed_non_exact_facts(
 
 machine backed_fact_lower_bound(
     sorted_backed: @[BackedNonExactFact],
-    lo: u64,
-    hi: u64,
+    lower_bound: u64,
+    upper_bound: u64,
     machine_id: u64,
     obligation_id: u64,
     accepted_fact: @[u8; 32]
 ) -> u64
-    requires lo <= hi && hi <= sorted_backed.length
-    ensures result <= hi
-    terminates by hi - lo
+    requires lower_bound <= upper_bound && upper_bound <= sorted_backed.length
+    ensures result <= upper_bound
+    terminates by upper_bound - lower_bound
 {
-    let outcome: u64 = match lo < hi {
-        false -> lo,
+    let outcome: u64 = match lower_bound < upper_bound {
+        false -> lower_bound,
         true -> {
-            let mid: u64 = lo + (hi - lo) / 2u64;
-            match mid >= lo && mid < hi && hi - (mid + 1u64) < hi - lo && mid - lo < hi - lo {
-                false -> lo,
+            let midpoint: u64 = lower_bound + (upper_bound - lower_bound) / 2u64;
+            match midpoint >= lower_bound && midpoint < upper_bound && upper_bound - (midpoint + 1u64) < upper_bound - lower_bound && midpoint - lower_bound < upper_bound - lower_bound {
+                false -> lower_bound,
                 true ->
-                    match backed_fact_key_lt(@sorted_backed[mid], machine_id, obligation_id, accepted_fact) {
-                        true -> backed_fact_lower_bound(sorted_backed, mid + 1u64, hi, machine_id, obligation_id, accepted_fact),
-                        false -> backed_fact_lower_bound(sorted_backed, lo, mid, machine_id, obligation_id, accepted_fact)
+                    match backed_fact_key_lt(@sorted_backed[midpoint], machine_id, obligation_id, accepted_fact) {
+                        true -> backed_fact_lower_bound(sorted_backed, midpoint + 1u64, upper_bound, machine_id, obligation_id, accepted_fact),
+                        false -> backed_fact_lower_bound(sorted_backed, lower_bound, midpoint, machine_id, obligation_id, accepted_fact)
                     }
             }
         }
@@ -3863,9 +3873,9 @@ machine reconcile_selected_loop(
         false -> remaining_count,
         true -> {
             mutable candidate: SelectedExactTokenRecord = selected_tokens[selected_index];
-            let orig_start: u64 = token_lower_bound(sorted_upstream, upstream_count, @candidate.record);
-            let orig_end: u64 = token_run_end(sorted_upstream, upstream_count, orig_start, @candidate.record);
-            let has_original: bool8 = orig_start < orig_end;
+            let original_start: u64 = token_lower_bound(sorted_upstream, upstream_count, @candidate.record);
+            let original_end: u64 = token_run_end(sorted_upstream, upstream_count, original_start, @candidate.record);
+            let has_original: bool8 = original_start < original_end;
             let next_remaining: u64 = match !digest32_is_zero(@candidate.record.accepted_fact) && !has_original {
                 true -> {
                     let backed_start: u64 = backed_fact_lower_bound(
@@ -3909,8 +3919,8 @@ machine reconcile_selected_loop(
                         true -> {
                             let best_match: SelectedCandidateMatch = rank_and_restore_best_candidate(
                                 sorted_upstream,
-                                orig_start,
-                                orig_end,
+                                original_start,
+                                original_end,
                                 @candidate,
                                 sorted_constants,
                                 constant_count,
@@ -4446,7 +4456,7 @@ public machine resolve_inlined_edge_machine(
 
     machine rest_agree(
         origins: @[InlinedEdgeOriginRecord],
-        src_machine: u64,
+        source_machine: u64,
         edges: @[u64],
         expected_machine: u64,
         index: u64
@@ -4457,8 +4467,8 @@ public machine resolve_inlined_edge_machine(
         let outcome: bool8 = match index >= edges.length {
             true -> true,
             false ->
-                match find_inlined_edge_origin_machine(origins, src_machine, edges[index], 0u64) == expected_machine {
-                    true -> rest_agree(origins, src_machine, edges, expected_machine, index + 1u64),
+                match find_inlined_edge_origin_machine(origins, source_machine, edges[index], 0u64) == expected_machine {
+                    true -> rest_agree(origins, source_machine, edges, expected_machine, index + 1u64),
                     false -> false
                 }
         };
@@ -4515,7 +4525,7 @@ public machine obligation_is_known_with_pruned_callees(
 // from `facts/contracts.omg` into `constants_out`.
 public machine append_singleton_parameter_constants(
     machine_id: u64,
-    parameter_ranges: @[|fc|::ExpectedParameterRange],
+    parameter_ranges: @[|contracts|::ExpectedParameterRange],
     parameter_count: u64,
     constants_out: @mutable [IntegerConstantRecord],
     existing_count: u64
@@ -4527,31 +4537,31 @@ public machine append_singleton_parameter_constants(
 
     machine walk(
         mid: u64,
-        ranges: @[|fc|::ExpectedParameterRange],
+        ranges: @[|contracts|::ExpectedParameterRange],
         total: u64,
         index: u64,
-        out: @mutable [IntegerConstantRecord],
+        output: @mutable [IntegerConstantRecord],
         written: u64
     ) -> u64
-        requires total <= ranges.length && index <= total && written <= out.length
-        ensures result >= written && result <= out.length
+        requires total <= ranges.length && index <= total && written <= output.length
+        ensures result >= written && result <= output.length
         terminates by total - index
     {
         let outcome: u64 = match index >= total {
             true -> written,
             false -> {
-                let entry: |fc|::ExpectedParameterRange = ranges[index];
-                match |fc|::contract_range_is_singleton(entry.range) && written < out.length {
+                let entry: |contracts|::ExpectedParameterRange = ranges[index];
+                match |contracts|::contract_range_is_singleton(entry.range) && written < output.length {
                     true -> {
-                        out[written] = IntegerConstantRecord {
+                        output[written] = IntegerConstantRecord {
                             machine_id: mid,
                             value_id: entry.value_id,
                             value_hi: entry.range.min_hi,
                             value_lo: entry.range.min_lo
                         };
-                        walk(mid, ranges, total, index + 1u64, out, written + 1u64)
+                        walk(mid, ranges, total, index + 1u64, output, written + 1u64)
                     },
-                    false -> walk(mid, ranges, total, index + 1u64, out, written)
+                    false -> walk(mid, ranges, total, index + 1u64, output, written)
                 }
             }
         };

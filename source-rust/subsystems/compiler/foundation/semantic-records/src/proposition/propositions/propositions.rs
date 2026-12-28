@@ -242,8 +242,8 @@ impl Proposition {
                 .validate()
                 .map_err(|error| PropositionError::InvalidFloatIntegerConversion(Box::new(error))),
             Self::IeeeFloatIntegerExact { source, target } => {
-                let source_ty = source.validate_and_type()?;
-                if source_ty.as_ieee_float().is_none() {
+                let source_type = source.validate_and_type()?;
+                if source_type.as_ieee_float().is_none() {
                     return Err(PropositionError::InvalidFloatIntegerConversion(Box::new(
                         crate::FloatIntegerConversionError::Signature(
                             "exact integer cast source has no IEEE float format",
@@ -258,8 +258,8 @@ impl Proposition {
                 Ok(())
             }
             Self::IntegerIeeeFloatExact { source, .. } => {
-                let source_ty = source.validate_and_type()?;
-                let Some(carrier) = source_ty.as_integer() else {
+                let source_type = source.validate_and_type()?;
+                let Some(carrier) = source_type.as_integer() else {
                     return Err(PropositionError::InvalidFloatIntegerConversion(Box::new(
                         crate::FloatIntegerConversionError::Signature(
                             "exact float cast source is not an integer",
@@ -314,8 +314,8 @@ impl Proposition {
             }
             Self::ContentConservation(conservation) => conservation.validate(),
             Self::PortWritten { port, byte } => {
-                let port_ty = port.validate_and_type()?;
-                let byte_ty = byte.validate_and_type()?;
+                let port_type = port.validate_and_type()?;
+                let byte_type = byte.validate_and_type()?;
                 let u16_ty = ScalarType::Integer(
                     IntegerType::new(crate::IntegerSign::Unsigned, 16)
                         .expect("u16 is a valid integer carrier"),
@@ -324,23 +324,23 @@ impl Proposition {
                     IntegerType::new(crate::IntegerSign::Unsigned, 8)
                         .expect("u8 is a valid integer carrier"),
                 );
-                if port_ty != u16_ty {
+                if port_type != u16_ty {
                     return Err(PropositionError::MismatchedScalarTypes {
                         left: u16_ty,
-                        right: port_ty,
+                        right: port_type,
                     });
                 }
-                if byte_ty != u8_ty {
+                if byte_type != u8_ty {
                     return Err(PropositionError::MismatchedScalarTypes {
                         left: u8_ty,
-                        right: byte_ty,
+                        right: byte_type,
                     });
                 }
                 Ok(())
             }
             Self::ModelSpecificWritten { index, value } => {
-                let index_ty = index.validate_and_type()?;
-                let value_ty = value.validate_and_type()?;
+                let index_type = index.validate_and_type()?;
+                let value_type = value.validate_and_type()?;
                 let u32_ty = ScalarType::Integer(
                     IntegerType::new(crate::IntegerSign::Unsigned, 32)
                         .expect("u32 is a valid integer carrier"),
@@ -349,16 +349,16 @@ impl Proposition {
                     IntegerType::new(crate::IntegerSign::Unsigned, 64)
                         .expect("u64 is a valid integer carrier"),
                 );
-                if index_ty != u32_ty {
+                if index_type != u32_ty {
                     return Err(PropositionError::MismatchedScalarTypes {
                         left: u32_ty,
-                        right: index_ty,
+                        right: index_type,
                     });
                 }
-                if value_ty != u64_ty {
+                if value_type != u64_ty {
                     return Err(PropositionError::MismatchedScalarTypes {
                         left: u64_ty,
-                        right: value_ty,
+                        right: value_type,
                     });
                 }
                 Ok(())
@@ -730,27 +730,29 @@ impl PropositionContext {
             | Proposition::Atom(_)
             | Proposition::CpuSupports(_) => Ok(()),
             Proposition::Equal(left, right) => {
-                let left_ty = left.validate_with_context(self)?;
-                let right_ty = right.validate_with_context(self)?;
-                if !compatible_equality(left, right, left_ty, right_ty) {
+                let left_type = left.validate_with_context(self)?;
+                let right_type = right.validate_with_context(self)?;
+                if !compatible_equality(left, right, left_type, right_type) {
                     return Err(PropositionError::MismatchedScalarTypes {
-                        left: left_ty,
-                        right: right_ty,
+                        left: left_type,
+                        right: right_type,
                     });
                 }
                 Ok(())
             }
             Proposition::LessThan(left, right) | Proposition::LessOrEqual(left, right) => {
-                let left_ty = left.validate_with_context(self)?;
-                let right_ty = right.validate_with_context(self)?;
-                if left_ty != right_ty {
+                let left_type = left.validate_with_context(self)?;
+                let right_type = right.validate_with_context(self)?;
+                if left_type != right_type {
                     return Err(PropositionError::MismatchedScalarTypes {
-                        left: left_ty,
-                        right: right_ty,
+                        left: left_type,
+                        right: right_type,
                     });
                 }
-                if !matches!(left_ty, ScalarType::Integer(_)) {
-                    return Err(PropositionError::OrderedComparisonRequiresIntegers(left_ty));
+                if !matches!(left_type, ScalarType::Integer(_)) {
+                    return Err(PropositionError::OrderedComparisonRequiresIntegers(
+                        left_type,
+                    ));
                 }
                 Ok(())
             }
@@ -773,14 +775,14 @@ impl PropositionContext {
                 left,
                 right,
             } => {
-                let left_ty = left.validate_with_context(self)?;
-                let right_ty = right.validate_with_context(self)?;
+                let left_type = left.validate_with_context(self)?;
+                let right_type = right.validate_with_context(self)?;
                 let expected = ScalarType::IeeeFloat(*format);
-                if left_ty != expected || right_ty != expected {
+                if left_type != expected || right_type != expected {
                     return Err(PropositionError::ScalarIeeeFloatOperandTypeMismatch {
                         expected,
-                        left: left_ty,
-                        right: right_ty,
+                        left: left_type,
+                        right: right_type,
                     });
                 }
                 if kind.is_symmetric() && left > right {
@@ -843,8 +845,8 @@ impl PropositionContext {
                 Ok(())
             }
             Proposition::IeeeFloatIntegerExact { source, target } => {
-                let source_ty = source.validate_with_context(self)?;
-                if source_ty.as_ieee_float().is_none() {
+                let source_type = source.validate_with_context(self)?;
+                if source_type.as_ieee_float().is_none() {
                     return Err(PropositionError::InvalidFloatIntegerConversion(Box::new(
                         crate::FloatIntegerConversionError::Signature(
                             "exact integer cast source has no IEEE float format",
@@ -859,8 +861,8 @@ impl PropositionContext {
                 Ok(())
             }
             Proposition::IntegerIeeeFloatExact { source, .. } => {
-                let source_ty = source.validate_with_context(self)?;
-                let Some(carrier) = source_ty.as_integer() else {
+                let source_type = source.validate_with_context(self)?;
+                let Some(carrier) = source_type.as_integer() else {
                     return Err(PropositionError::InvalidFloatIntegerConversion(Box::new(
                         crate::FloatIntegerConversionError::Signature(
                             "exact float cast source is not an integer",
@@ -880,8 +882,8 @@ impl PropositionContext {
                 self.validate_content_term(conservation.right())
             }
             Proposition::PortWritten { port, byte } => {
-                let port_ty = port.validate_with_context(self)?;
-                let byte_ty = byte.validate_with_context(self)?;
+                let port_type = port.validate_with_context(self)?;
+                let byte_type = byte.validate_with_context(self)?;
                 let u16_ty = ScalarType::Integer(
                     IntegerType::new(crate::IntegerSign::Unsigned, 16)
                         .expect("u16 is a valid integer carrier"),
@@ -890,23 +892,23 @@ impl PropositionContext {
                     IntegerType::new(crate::IntegerSign::Unsigned, 8)
                         .expect("u8 is a valid integer carrier"),
                 );
-                if port_ty != u16_ty {
+                if port_type != u16_ty {
                     return Err(PropositionError::MismatchedScalarTypes {
                         left: u16_ty,
-                        right: port_ty,
+                        right: port_type,
                     });
                 }
-                if byte_ty != u8_ty {
+                if byte_type != u8_ty {
                     return Err(PropositionError::MismatchedScalarTypes {
                         left: u8_ty,
-                        right: byte_ty,
+                        right: byte_type,
                     });
                 }
                 Ok(())
             }
             Proposition::ModelSpecificWritten { index, value } => {
-                let index_ty = index.validate_with_context(self)?;
-                let value_ty = value.validate_with_context(self)?;
+                let index_type = index.validate_with_context(self)?;
+                let value_type = value.validate_with_context(self)?;
                 let u32_ty = ScalarType::Integer(
                     IntegerType::new(crate::IntegerSign::Unsigned, 32)
                         .expect("u32 is a valid integer carrier"),
@@ -915,16 +917,16 @@ impl PropositionContext {
                     IntegerType::new(crate::IntegerSign::Unsigned, 64)
                         .expect("u64 is a valid integer carrier"),
                 );
-                if index_ty != u32_ty {
+                if index_type != u32_ty {
                     return Err(PropositionError::MismatchedScalarTypes {
                         left: u32_ty,
-                        right: index_ty,
+                        right: index_type,
                     });
                 }
-                if value_ty != u64_ty {
+                if value_type != u64_ty {
                     return Err(PropositionError::MismatchedScalarTypes {
                         left: u64_ty,
-                        right: value_ty,
+                        right: value_type,
                     });
                 }
                 Ok(())
@@ -1103,8 +1105,8 @@ impl PropositionContext {
 
     #[inline]
     fn validate_integer_math_embed(&self, term: &ScalarTerm) -> Result<(), PropositionError> {
-        let ty = term.validate_with_context(self)?;
-        if ty.as_integer().is_none() {
+        let value_type = term.validate_with_context(self)?;
+        if value_type.as_integer().is_none() {
             return Err(PropositionError::IntegerMathEmbeddingNotInteger);
         }
         if matches!(term, ScalarTerm::Value { .. } | ScalarTerm::Integer { .. }) {
@@ -1254,8 +1256,8 @@ impl PropositionContext {
 fn compatible_equality(
     left: &ScalarTerm,
     right: &ScalarTerm,
-    left_ty: ScalarType,
-    right_ty: ScalarType,
+    left_type: ScalarType,
+    right_type: ScalarType,
 ) -> bool {
     let truth = |term: &ScalarTerm| {
         matches!(
@@ -1270,9 +1272,9 @@ fn compatible_equality(
                 | ScalarTerm::IntegerLessOrEqual { .. }
         )
     };
-    left_ty == right_ty
+    left_type == right_type
         || (matches!(
-            (left_ty, right_ty),
+            (left_type, right_type),
             (ScalarType::BooleanBits(_), ScalarType::BooleanBits(_))
         ) && (truth(left) || truth(right)))
 }
@@ -1281,15 +1283,15 @@ fn require_same_type(
     left: &ScalarTerm,
     right: &ScalarTerm,
 ) -> Result<ScalarType, PropositionError> {
-    let left_ty = left.validate_and_type()?;
-    let right_ty = right.validate_and_type()?;
-    if !compatible_equality(left, right, left_ty, right_ty) {
+    let left_type = left.validate_and_type()?;
+    let right_type = right.validate_and_type()?;
+    if !compatible_equality(left, right, left_type, right_type) {
         return Err(PropositionError::MismatchedScalarTypes {
-            left: left_ty,
-            right: right_ty,
+            left: left_type,
+            right: right_type,
         });
     }
-    Ok(left_ty)
+    Ok(left_type)
 }
 
 fn require_ieee_float_operands(
@@ -1297,14 +1299,14 @@ fn require_ieee_float_operands(
     left: &ScalarTerm,
     right: &ScalarTerm,
 ) -> Result<(), PropositionError> {
-    let left_ty = left.validate_and_type()?;
-    let right_ty = right.validate_and_type()?;
+    let left_type = left.validate_and_type()?;
+    let right_type = right.validate_and_type()?;
     let expected = ScalarType::IeeeFloat(format);
-    if left_ty != expected || right_ty != expected {
+    if left_type != expected || right_type != expected {
         return Err(PropositionError::ScalarIeeeFloatOperandTypeMismatch {
             expected,
-            left: left_ty,
-            right: right_ty,
+            left: left_type,
+            right: right_type,
         });
     }
     Ok(())
@@ -1314,9 +1316,11 @@ fn require_same_integer_type(
     left: &ScalarTerm,
     right: &ScalarTerm,
 ) -> Result<(), PropositionError> {
-    let left_ty = require_same_type(left, right)?;
-    if !matches!(left_ty, ScalarType::Integer(_)) {
-        return Err(PropositionError::OrderedComparisonRequiresIntegers(left_ty));
+    let left_type = require_same_type(left, right)?;
+    if !matches!(left_type, ScalarType::Integer(_)) {
+        return Err(PropositionError::OrderedComparisonRequiresIntegers(
+            left_type,
+        ));
     }
     Ok(())
 }
@@ -1505,15 +1509,18 @@ mod fused_validation_tests {
         let third = ValueId::new(3).unwrap();
         let flag = ScalarType::Boolean;
         let word = ScalarType::Integer(IntegerType::new(crate::IntegerSign::Unsigned, 32).unwrap());
-        let ctx =
+        let context =
             PropositionContext::from_value_types([(second, word), (first, flag), (first, flag)])
                 .unwrap();
-        let shared = ctx.machine_value_types(2).unwrap();
-        assert!(Arc::ptr_eq(&shared, &ctx.machine_value_types(2).unwrap()));
+        let shared = context.machine_value_types(2).unwrap();
+        assert!(Arc::ptr_eq(
+            &shared,
+            &context.machine_value_types(2).unwrap()
+        ));
         assert_eq!(shared.get(first), Some(&flag));
-        assert_eq!(ctx.value_type(second), Some(word));
-        assert_eq!(ctx.value_type(third), None);
-        assert!(ctx.machine_value_types(3).is_none());
+        assert_eq!(context.value_type(second), Some(word));
+        assert_eq!(context.value_type(third), None);
+        assert!(context.machine_value_types(3).is_none());
 
         let sparse = PropositionContext::from_value_types([(third, word), (first, flag)]).unwrap();
         assert!(sparse.machine_value_types(2).is_none());
@@ -1532,7 +1539,7 @@ mod fused_validation_tests {
         let unknown_v = ValueId::new(99).unwrap();
         let known_v = ValueId::new(1).unwrap();
         let unknown_place = PlaceId::new(77).unwrap();
-        let ctx =
+        let context =
             PropositionContext::from_value_types([(known_v, ScalarType::Integer(i32_ty))]).unwrap();
 
         // Unknown value on left, mismatched scalar type on right -> MismatchedScalarTypes wins.
@@ -1544,7 +1551,7 @@ mod fused_validation_tests {
             ScalarTerm::Boolean(true),
         );
         assert_eq!(
-            ctx.validate(&mismatched),
+            context.validate(&mismatched),
             Err(PropositionError::MismatchedScalarTypes {
                 left: ScalarType::Integer(i32_ty),
                 right: ScalarType::Boolean,
@@ -1563,7 +1570,7 @@ mod fused_validation_tests {
             Proposition::Disjunction(vec![Proposition::Truth]),
         ]);
         assert_eq!(
-            ctx.validate(&bad_conj),
+            context.validate(&bad_conj),
             Err(PropositionError::NonCanonicalDisjunctionArity(1))
         );
 
@@ -1577,7 +1584,7 @@ mod fused_validation_tests {
             ScalarTerm::integer(i32_ty, IntegerValue::Signed(0)).unwrap(),
         );
         assert_eq!(
-            ctx.validate(&bad_read),
+            context.validate(&bad_read),
             Err(PropositionError::EmptyStructuralReadPath)
         );
 
@@ -1591,7 +1598,7 @@ mod fused_validation_tests {
             lit_two,
         );
         let expected_structural = bad_math.validate();
-        assert_eq!(ctx.validate(&bad_math), expected_structural);
+        assert_eq!(context.validate(&bad_math), expected_structural);
 
         // Structurally valid with unknown value -> UnknownValue returned.
         let valid_shape_unknown_val = Proposition::Equal(
@@ -1602,12 +1609,12 @@ mod fused_validation_tests {
             ScalarTerm::integer(i32_ty, IntegerValue::Signed(1)).unwrap(),
         );
         assert_eq!(
-            ctx.validate(&valid_shape_unknown_val),
+            context.validate(&valid_shape_unknown_val),
             Err(PropositionError::UnknownValue(unknown_v))
         );
 
         // Structurally valid with wrong value type -> ValueTypeMismatch returned.
-        let wrong_val_ty = Proposition::Equal(
+        let mismatched_value_type = Proposition::Equal(
             ScalarTerm::Value {
                 id: known_v,
                 scalar_type: ScalarType::Boolean,
@@ -1615,7 +1622,7 @@ mod fused_validation_tests {
             ScalarTerm::Boolean(false),
         );
         assert_eq!(
-            ctx.validate(&wrong_val_ty),
+            context.validate(&mismatched_value_type),
             Err(PropositionError::ValueTypeMismatch {
                 id: known_v,
                 expected: ScalarType::Integer(i32_ty),

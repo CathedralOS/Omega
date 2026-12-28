@@ -207,14 +207,14 @@ pub(super) fn fuse_movemask_bitwise_ops(
                                 }
                             }
                         }
-                        let lhs = inst.operands[0].virtual_register;
-                        let rhs = inst.operands[1].virtual_register;
+                        let left_register = inst.operands[0].virtual_register;
+                        let right_register = inst.operands[1].virtual_register;
                         let destination = inst.operands[2].virtual_register;
-                        if lhs == rhs {
+                        if left_register == right_register {
                             continue;
                         }
                         if let (Some((va, chain_a)), Some((vb, chain_b))) =
-                            (mm_defs.get(lhs.0), mm_defs.get(rhs.0))
+                            (mm_defs.get(left_register.0), mm_defs.get(right_register.0))
                             && chain_a
                                 .iter()
                                 .all(|&inst_index| !deleted.contains(inst_index as u32))
@@ -225,8 +225,8 @@ pub(super) fn fuse_movemask_bitwise_ops(
                             let mut prov_ok = true;
                             let mut merged_prov = inst.provenance.clone();
                             for &inst_index in chain_a.iter().chain(chain_b.iter()) {
-                                let src_prov = &block.instructions[inst_index].provenance;
-                                if !src_prov.work.is_empty()
+                                let source_prov = &block.instructions[inst_index].provenance;
+                                if !source_prov.work.is_empty()
                                     && (inst_index + 1..i_idx).any(|between_index| {
                                         !chain_a.contains(&between_index)
                                             && !chain_b.contains(&between_index)
@@ -245,7 +245,10 @@ pub(super) fn fuse_movemask_bitwise_ops(
                                     prov_ok = false;
                                     break;
                                 }
-                                cleanup::merge_provenance_into(&mut merged_prov, src_prov.clone());
+                                cleanup::merge_provenance_into(
+                                    &mut merged_prov,
+                                    source_prov.clone(),
+                                );
                             }
                             if !prov_ok || !merged_prov.work_settles_only_claimed_sites() {
                                 continue;

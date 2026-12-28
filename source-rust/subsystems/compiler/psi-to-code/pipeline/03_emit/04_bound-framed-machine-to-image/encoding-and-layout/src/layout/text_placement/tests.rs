@@ -81,10 +81,12 @@ fn test_alt_key() -> MachineAlternativeKey {
     }
 }
 
-fn empty_provenance(op: OperationId) -> selected_instructions::SelectedInstructionProvenance {
+fn empty_provenance(
+    operation: OperationId,
+) -> selected_instructions::SelectedInstructionProvenance {
     selected_instructions::SelectedInstructionProvenance::from_data(
         selected_instructions::SelectedInstructionProvenanceData {
-            operations: vec![op],
+            operations: vec![operation],
             ..Default::default()
         },
     )
@@ -115,8 +117,8 @@ fn make_fragment(
     instructions: Vec<machine_code::FunctionFragmentInstructionSpan>,
 ) -> FunctionFragment {
     let mut bytes = Vec::new();
-    for inst in &instructions {
-        bytes.extend_from_slice(&inst.bytes);
+    for instruction in &instructions {
+        bytes.extend_from_slice(&instruction.bytes);
     }
     let byte_count = bytes.len() as u64;
     FunctionFragment {
@@ -135,14 +137,14 @@ fn make_fragment(
 }
 
 fn make_call_inst(
-    arch: Architecture,
+    architecture: Architecture,
     id: u32,
     offset: u64,
-    op: OperationId,
+    operation: OperationId,
     callee: MachineId,
     tail: bool,
 ) -> machine_code::FunctionFragmentInstructionSpan {
-    let (bytes, kind, patch_off, ref_off) = match (arch, tail) {
+    let (bytes, kind, patch_off, ref_off) = match (architecture, tail) {
         (Architecture::Aarch64, false) => (
             0x9400_0000_u32.to_le_bytes().to_vec(),
             FunctionFragmentInternalMachineFixupKind::Aarch64BranchLinkImmediate26FromInstructionToInternalMachineV1,
@@ -169,7 +171,7 @@ fn make_call_inst(
         ),
         _ => unreachable!(),
     };
-    let owner = target_vocabulary::CallSiteOwner::Operation(op);
+    let owner = target_vocabulary::CallSiteOwner::Operation(operation);
     let control = if tail {
         FunctionFragmentControlProvenance::TailCall {
             target: selected_instructions::SelectedCallTarget::Machine(callee),
@@ -200,18 +202,18 @@ fn make_call_inst(
         })),
         normalized_foreign_call_fixup: None,
         image_address_fixup: None,
-        provenance: empty_provenance(op),
+        provenance: empty_provenance(operation),
         control,
     }
 }
 
 fn make_ret_inst(
-    arch: Architecture,
+    architecture: Architecture,
     id: u32,
     offset: u64,
-    op: OperationId,
+    operation: OperationId,
 ) -> machine_code::FunctionFragmentInstructionSpan {
-    let bytes = match arch {
+    let bytes = match architecture {
         Architecture::Aarch64 => 0xd65f_03c0_u32.to_le_bytes().to_vec(),
         Architecture::X86_64 => vec![0xc3],
         Architecture::Riscv64
@@ -230,14 +232,17 @@ fn make_ret_inst(
         internal_machine_fixup: None,
         normalized_foreign_call_fixup: None,
         image_address_fixup: None,
-        provenance: empty_provenance(op),
+        provenance: empty_provenance(operation),
         control: FunctionFragmentControlProvenance::Return {
             psi_return_edge: semantic_vocabulary::EdgeId::new(1).unwrap(),
         },
     }
 }
 
-fn make_empty_inst(id: u32, op: OperationId) -> machine_code::FunctionFragmentInstructionSpan {
+fn make_empty_inst(
+    id: u32,
+    operation: OperationId,
+) -> machine_code::FunctionFragmentInstructionSpan {
     machine_code::FunctionFragmentInstructionSpan {
         instruction: SelectedInstructionId(id),
         alternative: test_alt_key(),
@@ -247,7 +252,7 @@ fn make_empty_inst(id: u32, op: OperationId) -> machine_code::FunctionFragmentIn
         internal_machine_fixup: None,
         normalized_foreign_call_fixup: None,
         image_address_fixup: None,
-        provenance: empty_provenance(op),
+        provenance: empty_provenance(operation),
         control: FunctionFragmentControlProvenance::None,
     }
 }
@@ -472,7 +477,7 @@ fn aarch64_multi_hop_tail_call_trampoline_threads_and_validator_rejects_unthread
     let tramp_a = MachineId::new(2).unwrap();
     let tramp_b = MachineId::new(3).unwrap();
     let target = MachineId::new(4).unwrap();
-    let op = OperationId::new(1).unwrap();
+    let operation_id = OperationId::new(1).unwrap();
 
     let plan = make_plan(
         target::NativeTarget::macos_arm64(),
@@ -482,16 +487,16 @@ fn aarch64_multi_hop_tail_call_trampoline_threads_and_validator_rejects_unthread
             make_fragment(
                 caller,
                 vec![
-                    make_call_inst(Architecture::Aarch64, 0, 0, op, tramp_a, false),
-                    make_ret_inst(Architecture::Aarch64, 1, 4, op),
+                    make_call_inst(Architecture::Aarch64, 0, 0, operation_id, tramp_a, false),
+                    make_ret_inst(Architecture::Aarch64, 1, 4, operation_id),
                 ],
             ),
             // offset 8..12: includes a 0-byte row before the single tail-jump instruction
             make_fragment(
                 tramp_a,
                 vec![
-                    make_empty_inst(0, op),
-                    make_call_inst(Architecture::Aarch64, 1, 0, op, tramp_b, true),
+                    make_empty_inst(0, operation_id),
+                    make_call_inst(Architecture::Aarch64, 1, 0, operation_id, tramp_b, true),
                 ],
             ),
             // offset 12..16
@@ -501,13 +506,16 @@ fn aarch64_multi_hop_tail_call_trampoline_threads_and_validator_rejects_unthread
                     Architecture::Aarch64,
                     0,
                     0,
-                    op,
+                    operation_id,
                     target,
                     true,
                 )],
             ),
             // offset 16..20
-            make_fragment(target, vec![make_ret_inst(Architecture::Aarch64, 0, 0, op)]),
+            make_fragment(
+                target,
+                vec![make_ret_inst(Architecture::Aarch64, 0, 0, operation_id)],
+            ),
         ],
     );
 
@@ -552,7 +560,7 @@ fn x86_64_tail_call_trampoline_threads_direct_call_to_target() {
     let caller = MachineId::new(1).unwrap();
     let tramp = MachineId::new(2).unwrap();
     let target = MachineId::new(3).unwrap();
-    let op = OperationId::new(1).unwrap();
+    let operation_id = OperationId::new(1).unwrap();
 
     let plan = make_plan(
         target::NativeTarget::linux_x64(),
@@ -562,17 +570,27 @@ fn x86_64_tail_call_trampoline_threads_direct_call_to_target() {
             make_fragment(
                 caller,
                 vec![
-                    make_call_inst(Architecture::X86_64, 0, 0, op, tramp, false),
-                    make_ret_inst(Architecture::X86_64, 1, 5, op),
+                    make_call_inst(Architecture::X86_64, 0, 0, operation_id, tramp, false),
+                    make_ret_inst(Architecture::X86_64, 1, 5, operation_id),
                 ],
             ),
             // offset 16..21 (`e9 <rel32>`), padded to 32
             make_fragment(
                 tramp,
-                vec![make_call_inst(Architecture::X86_64, 0, 0, op, target, true)],
+                vec![make_call_inst(
+                    Architecture::X86_64,
+                    0,
+                    0,
+                    operation_id,
+                    target,
+                    true,
+                )],
             ),
             // offset 32..33 (`c3`), padded to 48
-            make_fragment(target, vec![make_ret_inst(Architecture::X86_64, 0, 0, op)]),
+            make_fragment(
+                target,
+                vec![make_ret_inst(Architecture::X86_64, 0, 0, operation_id)],
+            ),
         ],
     );
 
@@ -616,7 +634,7 @@ fn cyclic_tail_call_trampolines_do_not_bypass() {
     let caller = MachineId::new(1).unwrap();
     let tramp_a = MachineId::new(2).unwrap();
     let tramp_b = MachineId::new(3).unwrap();
-    let op = OperationId::new(1).unwrap();
+    let operation_id = OperationId::new(1).unwrap();
 
     let plan = make_plan(
         target::NativeTarget::macos_arm64(),
@@ -626,8 +644,8 @@ fn cyclic_tail_call_trampolines_do_not_bypass() {
             make_fragment(
                 caller,
                 vec![
-                    make_call_inst(Architecture::Aarch64, 0, 0, op, tramp_a, false),
-                    make_ret_inst(Architecture::Aarch64, 1, 4, op),
+                    make_call_inst(Architecture::Aarch64, 0, 0, operation_id, tramp_a, false),
+                    make_ret_inst(Architecture::Aarch64, 1, 4, operation_id),
                 ],
             ),
             // offset 8..12
@@ -637,7 +655,7 @@ fn cyclic_tail_call_trampolines_do_not_bypass() {
                     Architecture::Aarch64,
                     0,
                     0,
-                    op,
+                    operation_id,
                     tramp_b,
                     true,
                 )],
@@ -649,7 +667,7 @@ fn cyclic_tail_call_trampolines_do_not_bypass() {
                     Architecture::Aarch64,
                     0,
                     0,
-                    op,
+                    operation_id,
                     tramp_a,
                     true,
                 )],
@@ -670,10 +688,10 @@ fn fixed_activation_plan_disables_trampoline_threading() {
     let caller = MachineId::new(1).unwrap();
     let tramp = MachineId::new(2).unwrap();
     let target = MachineId::new(3).unwrap();
-    let op = OperationId::new(1).unwrap();
-    let site = semantic_vocabulary::InvocationSite::Operation(op);
+    let operation_id = OperationId::new(1).unwrap();
+    let site = semantic_vocabulary::InvocationSite::Operation(operation_id);
 
-    let mut fixed_call = make_ret_inst(Architecture::Aarch64, 1, 4, op);
+    let mut fixed_call = make_ret_inst(Architecture::Aarch64, 1, 4, operation_id);
     fixed_call.bytes = (0x9400_0000_u32.to_le_bytes().to_vec()).into();
     fixed_call.control = FunctionFragmentControlProvenance::NormalizedForeignCall {
         invocation_site: site,
@@ -703,9 +721,9 @@ fn fixed_activation_plan_disables_trampoline_threading() {
             make_fragment(
                 caller,
                 vec![
-                    make_call_inst(Architecture::Aarch64, 0, 0, op, tramp, false),
+                    make_call_inst(Architecture::Aarch64, 0, 0, operation_id, tramp, false),
                     fixed_call,
-                    make_ret_inst(Architecture::Aarch64, 2, 8, op),
+                    make_ret_inst(Architecture::Aarch64, 2, 8, operation_id),
                 ],
             ),
             // offset 12..16
@@ -715,13 +733,16 @@ fn fixed_activation_plan_disables_trampoline_threading() {
                     Architecture::Aarch64,
                     0,
                     0,
-                    op,
+                    operation_id,
                     target,
                     true,
                 )],
             ),
             // offset 16..20
-            make_fragment(target, vec![make_ret_inst(Architecture::Aarch64, 0, 0, op)]),
+            make_fragment(
+                target,
+                vec![make_ret_inst(Architecture::Aarch64, 0, 0, operation_id)],
+            ),
         ],
     );
 
@@ -739,7 +760,7 @@ fn reverse_ordered_multi_hop_trampolines_and_missing_targets_resolve_via_offset_
     let tramp_hi = MachineId::new(40).unwrap();
     let tramp_lo = MachineId::new(20).unwrap();
     let target = MachineId::new(10).unwrap();
-    let op = OperationId::new(1).unwrap();
+    let operation_id = OperationId::new(1).unwrap();
 
     // Reverse machine-ID order exercises the unsorted `raw` sort path in
     // `direct_tail_call_trampolines` while verifying O(1) `offsets.contains`.
@@ -751,8 +772,8 @@ fn reverse_ordered_multi_hop_trampolines_and_missing_targets_resolve_via_offset_
             make_fragment(
                 caller,
                 vec![
-                    make_call_inst(Architecture::Aarch64, 0, 0, op, tramp_hi, false),
-                    make_ret_inst(Architecture::Aarch64, 1, 4, op),
+                    make_call_inst(Architecture::Aarch64, 0, 0, operation_id, tramp_hi, false),
+                    make_ret_inst(Architecture::Aarch64, 1, 4, operation_id),
                 ],
             ),
             // offset 8..12 (40 -> 20)
@@ -762,7 +783,7 @@ fn reverse_ordered_multi_hop_trampolines_and_missing_targets_resolve_via_offset_
                     Architecture::Aarch64,
                     0,
                     0,
-                    op,
+                    operation_id,
                     tramp_lo,
                     true,
                 )],
@@ -774,13 +795,16 @@ fn reverse_ordered_multi_hop_trampolines_and_missing_targets_resolve_via_offset_
                     Architecture::Aarch64,
                     0,
                     0,
-                    op,
+                    operation_id,
                     target,
                     true,
                 )],
             ),
             // offset 16..20
-            make_fragment(target, vec![make_ret_inst(Architecture::Aarch64, 0, 0, op)]),
+            make_fragment(
+                target,
+                vec![make_ret_inst(Architecture::Aarch64, 0, 0, operation_id)],
+            ),
         ],
     );
 

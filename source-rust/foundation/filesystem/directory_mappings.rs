@@ -418,11 +418,11 @@ mod tests {
 
     #[test]
     fn nested_directory_owns_the_path_even_if_only_the_parent_contains_the_file() {
-        let temp =
+        let temporary_directory =
             crate::temporary_directory::TemporaryDirectory::create("mapped-directories", false)
                 .unwrap();
-        let parent = temp.path().join("parent");
-        let child = temp.path().join("child");
+        let parent = temporary_directory.path().join("parent");
+        let child = temporary_directory.path().join("child");
         fs::create_dir_all(parent.join("sdk")).unwrap();
         fs::create_dir(&child).unwrap();
         fs::write(parent.join("sdk/parent-only"), b"wrong").unwrap();

@@ -1,4 +1,4 @@
-use {system}/virtual_memory/virtual_memory.omg as vm;
+use {system}/virtual_memory/virtual_memory.omg;
 // Canonical entry point for `installation_admission`.
 //
 // Directory map:
@@ -10,41 +10,43 @@ use {system}/virtual_memory/virtual_memory.omg as vm;
 //                                   and `selected_expressions/`
 // - `bound-installations/`, `conditions/`, `selected_control_and_spills/`, `selected_expressions/` -- child sub-packages
 
-use guards/admit_installation_guards.omg as grd;
-use guards/arrival.omg as arr;
+use guards/admit_installation_guards.omg;
+use guards/arrival.omg;
 use guards/authority.omg as auth;
 use resources/cpu.omg as cp;
 use resources/ram.omg as rm;
-use selected.omg as sel;
+use selected.omg;
 
 // 1. admit_installation_guards.omg
 public machine ia_is_power_of_two_u32(
     value: u32
 ) -> bool8 {
-    |grd|::is_power_of_two_u32(value)
+    |admit_installation_guards|::is_power_of_two_u32(value)
 }
 
 // 2. arrival.omg
 public machine ia_compose_arrival_domains(
-    scope: |arr|::ArrivalScopeSpec,
-    entries: @[|arr|::ArrivalEntryInput],
-    requirements: @mutable [|grd|::InstalledStackRequirement],
-    physical_root: |arr|::PhysicalStackRoot,
-    scratch: @mutable |arr|::ArrivalComposeScratch
+    scope: |arrival|::ArrivalScopeSpec,
+    entries: @[|arrival|::ArrivalEntryInput],
+    requirements: @mutable [|admit_installation_guards|::InstalledStackRequirement],
+    physical_root: |arrival|::PhysicalStackRoot,
+    scratch: @mutable |arrival|::ArrivalComposeScratch
 ) -> u32
-    reaches |vm|::OsPageMemory {
-    |arr|::compose_arrival_domains(scope, entries, requirements, physical_root, scratch)
+    reaches |virtual_memory|::OsPageMemory
+{
+    |arrival|::compose_arrival_domains(scope, entries, requirements, physical_root, scratch)
 }
 
 public machine ia_compute_simultaneous_placements_csr(
-    entries: @[|arr|::ArrivalEntryInput],
+    entries: @[|arrival|::ArrivalEntryInput],
     sim_offsets: @mutable [u32],
     sim_placements: @mutable [u64]
 ) -> u32
-    requires entries.length <= |arr|::MAX_ARRIVAL_ENTRIES
+    requires entries.length <= |arrival|::MAX_ARRIVAL_ENTRIES
     requires entries.length + 1u64 <= sim_offsets.length
-    requires sim_placements.length <= |arr|::MAX_SIMULTANEOUS_PLACEMENTS {
-    |arr|::compute_simultaneous_placements_csr(entries, sim_offsets, sim_placements)
+    requires sim_placements.length <= |arrival|::MAX_SIMULTANEOUS_PLACEMENTS
+{
+    |arrival|::compute_simultaneous_placements_csr(entries, sim_offsets, sim_placements)
 }
 
 // 3. authority.omg
@@ -79,6 +81,7 @@ public machine ia_validate_installed_ram(
 public machine ia_bit_for_block(
     block_idx: u64
 ) -> u64
-    requires block_idx < 64u64 {
-    |sel|::bit_for_block(block_idx)
+    requires block_idx < 64u64
+{
+    |selected|::bit_for_block(block_idx)
 }

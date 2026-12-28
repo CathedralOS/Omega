@@ -1,7 +1,7 @@
 // Lift Squash evidence after checking premise and conclusion extents.
 
-use {psi_mathematical_term_arena}/core/levels.omg as lv;
-use {psi_mathematical_term_arena}/reduction/terms_and_whnf.omg as tw;
+use {psi_mathematical_term_arena}/core/levels.omg;
+use {psi_mathematical_term_arena}/reduction/terms_and_whnf.omg as term_reduction;
 
 public const STRICT_OK: u8 = 0u8;
 public const STRICT_ERR_STEP_CEILING: u8 = 1u8;
@@ -14,7 +14,7 @@ public const STRICT_ERR_ARENA_FULL: u8 = 6u8;
 public data ContextIndepResult [copy] {
     status: u8;
     independent: bool8;
-    budget: |tw|::Budget;
+    budget: |term_reduction|::Budget;
 }
 
 public data StrictLiftResult [copy] {
@@ -23,7 +23,7 @@ public data StrictLiftResult [copy] {
     next_len: u32;
     term: u32;
     expected: u32;
-    budget: |tw|::Budget;
+    budget: |term_reduction|::Budget;
 }
 
 // One row per arena handle. While a node is active its parent and the
@@ -53,10 +53,10 @@ machine clear_visits(
 }
 
 public machine context_independent(
-    arena: @[|tw|::TermNode],
+    arena: @[|term_reduction|::TermNode],
     arena_len: u32,
     root: u32,
-    budget: |tw|::Budget,
+    budget: |term_reduction|::Budget,
     visits: @mutable [ContextVisit]
 ) -> ContextIndepResult {
     let count: u64 = arena_len as u64;
@@ -74,9 +74,9 @@ public machine context_independent(
 // Charge the root, each child edge and each first completion, in the
 // same last-child-first order as the strict evidence checker in Rust.
 machine check_extent(
-    arena: @[|tw|::TermNode],
+    arena: @[|term_reduction|::TermNode],
     root: u32,
-    budget: |tw|::Budget,
+    budget: |term_reduction|::Budget,
     visits: @mutable [ContextVisit]
 ) -> ContextIndepResult
     requires arena.length == visits.length
@@ -86,7 +86,7 @@ machine check_extent(
         index >= arena.length -> ContextIndepResult { status: STRICT_ERR_INVALID_HANDLE, budget: budget, .. },
         budget.remaining_steps == 0 -> ContextIndepResult { status: STRICT_ERR_STEP_CEILING, budget: budget, .. },
         _ -> {
-            let next: |tw|::Budget = |tw|::Budget { remaining_steps: budget.remaining_steps - 1 };
+            let next: |term_reduction|::Budget = |term_reduction|::Budget { remaining_steps: budget.remaining_steps - 1 };
             match visits[index].done {
                 true -> ContextIndepResult {
                         status: STRICT_OK,
@@ -100,11 +100,11 @@ machine check_extent(
     outcome
 
     machine walk(
-        arena: @[|tw|::TermNode],
+        arena: @[|term_reduction|::TermNode],
         visits: @mutable [ContextVisit],
         root: u32,
         current: u32,
-        budget: |tw|::Budget
+        budget: |term_reduction|::Budget
     ) -> ContextIndepResult
         requires arena.length == visits.length
         terminates by budget.remaining_steps
@@ -113,24 +113,24 @@ machine check_extent(
         let outcome: ContextIndepResult = match {
             index >= arena.length -> ContextIndepResult { status: STRICT_ERR_INVALID_HANDLE, budget: budget, .. },
             _ -> {
-                let node: |tw|::TermNode = arena[index];
+                let node: |term_reduction|::TermNode = arena[index];
                 let row: ContextVisit = visits[index];
-                let count: u64 = |tw|::term_child_count(node.tag);
+                let count: u64 = |term_reduction|::term_child_count(node.tag);
                 match {
-                    node.tag == |tw|::TERM_DUMMY || node.tag > |tw|::TERM_CONSTANT || row.dispatched > count ->
+                    node.tag == |term_reduction|::TERM_DUMMY || node.tag > |term_reduction|::TERM_CONSTANT || row.dispatched > count ->
                         ContextIndepResult { status: STRICT_ERR_INVALID_HANDLE, budget: budget, .. },
                     budget.remaining_steps == 0 -> ContextIndepResult { status: STRICT_ERR_STEP_CEILING, budget: budget, .. },
                     _ -> {
-                        let next: |tw|::Budget = |tw|::Budget { remaining_steps: budget.remaining_steps - 1 };
+                        let next: |term_reduction|::Budget = |term_reduction|::Budget { remaining_steps: budget.remaining_steps - 1 };
                         let slot: u64 = count -| row.dispatched;
                         let extent: u32 = match row.dispatched == 0 {
                             true -> 0,
                             false -> {
-                                let child: u64 = |tw|::term_child_at(node, slot) as u64;
+                                let child: u64 = |term_reduction|::term_child_at(node, slot) as u64;
                                 match child < visits.length && visits[child].done {
-                                    false -> |lv|::U32_MAX,
+                                    false -> |levels|::U32_MAX,
                                     true -> {
-                                        let needed: u32 = visits[child].extent -| |tw|::term_child_binders(node.tag, slot);
+                                        let needed: u32 = visits[child].extent -| |term_reduction|::term_child_binders(node.tag, slot);
                                         match needed > row.extent {
                                             true -> needed,
                                             false -> row.extent
@@ -140,9 +140,9 @@ machine check_extent(
                             }
                         };
                         match {
-                            extent == |lv|::U32_MAX -> ContextIndepResult { status: STRICT_ERR_INVALID_HANDLE, budget: next, .. },
+                            extent == |levels|::U32_MAX -> ContextIndepResult { status: STRICT_ERR_INVALID_HANDLE, budget: next, .. },
                             slot > 0 -> {
-                                let child: u32 = |tw|::term_child_at(node, slot -| 1);
+                                let child: u32 = |term_reduction|::term_child_at(node, slot -| 1);
                                 let ci: u64 = child as u64;
                                 visits[index].extent = extent;
                                 visits[index].dispatched = row.dispatched +| 1;
@@ -156,10 +156,10 @@ machine check_extent(
                                     }
                                 }
                             },
-                            node.tag == |tw|::TERM_VARIABLE && node.payload >= |lv|::U32_MAX - 1 ->
+                            node.tag == |term_reduction|::TERM_VARIABLE && node.payload >= |levels|::U32_MAX - 1 ->
                                 ContextIndepResult { status: STRICT_ERR_CONTEXT_OVERFLOW, budget: next, .. },
                             _ -> {
-                                let required: u32 = match node.tag == |tw|::TERM_VARIABLE {
+                                let required: u32 = match node.tag == |term_reduction|::TERM_VARIABLE {
                                     true -> node.payload +| 1,
                                     false -> extent
                                 };
@@ -182,13 +182,13 @@ machine check_extent(
 // Lift an ordinary proof under Squash after checking all dependencies.
 
 public machine strict_proof_evidence_lift(
-    arena: @mutable [|tw|::TermNode],
+    arena: @mutable [|term_reduction|::TermNode],
     arena_len: u32,
     context: @[u32],
     term: u32,
     expected: u32,
     out_context: @mutable [u32],
-    budget: |tw|::Budget,
+    budget: |term_reduction|::Budget,
     visits: @mutable [ContextVisit]
 ) -> StrictLiftResult {
     let eff_len: u64 = arena_len as u64;
@@ -210,14 +210,14 @@ public machine strict_proof_evidence_lift(
     outcome
 
     machine check_premises(
-        arena: @mutable [|tw|::TermNode],
+        arena: @mutable [|term_reduction|::TermNode],
         byte_length: u32,
         context: @[u32],
         term: u32,
         expected: u32,
         out_context: @mutable [u32],
         premise_index: u64,
-        budget: |tw|::Budget,
+        budget: |term_reduction|::Budget,
         visits: @mutable [ContextVisit]
     ) -> StrictLiftResult
         requires (byte_length as u64) <= arena.length && (byte_length as u64) <= visits.length
@@ -260,13 +260,13 @@ public machine strict_proof_evidence_lift(
     }
 
     machine finish_strict_lift(
-        arena: @mutable [|tw|::TermNode],
+        arena: @mutable [|term_reduction|::TermNode],
         byte_length: u32,
         context: @[u32],
         term: u32,
         expected: u32,
         out_context: @mutable [u32],
-        budget: |tw|::Budget,
+        budget: |term_reduction|::Budget,
         visits: @mutable [ContextVisit]
     ) -> StrictLiftResult
         requires (byte_length as u64) <= arena.length && (byte_length as u64) <= visits.length
@@ -294,11 +294,11 @@ public machine strict_proof_evidence_lift(
                     budget: ce.budget
                 },
             _ -> {
-                let sq_exp: |tw|::TermOpResult = |tw|::term_push(
+                let sq_exp: |term_reduction|::TermOpResult = |term_reduction|::term_push(
                     arena,
                     byte_length,
-                    |tw|::TermNode {
-                        tag: |tw|::TERM_SQUASH,
+                    |term_reduction|::TermNode {
+                        tag: |term_reduction|::TERM_SQUASH,
                         payload: 0u32,
                         c0: expected,
                         c1: 0u32,
@@ -306,7 +306,7 @@ public machine strict_proof_evidence_lift(
                         c3: 0u32
                     }
                 );
-                match sq_exp.status != |tw|::KERNEL_OK || (sq_exp.next_len as u64) > arena.length {
+                match sq_exp.status != |term_reduction|::KERNEL_OK || (sq_exp.next_len as u64) > arena.length {
                     true ->
                         StrictLiftResult {
                             status: STRICT_ERR_ARENA_FULL,
@@ -324,23 +324,23 @@ public machine strict_proof_evidence_lift(
     }
 
     machine finish_strict_lift_intro(
-        arena: @mutable [|tw|::TermNode],
+        arena: @mutable [|term_reduction|::TermNode],
         byte_length: u32,
         context: @[u32],
         term: u32,
         expected: u32,
         sq_expected: u32,
         out_context: @mutable [u32],
-        budget: |tw|::Budget
+        budget: |term_reduction|::Budget
     ) -> StrictLiftResult
         requires (byte_length as u64) <= arena.length
         requires context.length <= out_context.length && context.length <= 4294967295u64
     {
-        let sq_intro: |tw|::TermOpResult = |tw|::term_push(
+        let sq_intro: |term_reduction|::TermOpResult = |term_reduction|::term_push(
             arena,
             byte_length,
-            |tw|::TermNode {
-                tag: |tw|::TERM_SQUASH_INTRO,
+            |term_reduction|::TermNode {
+                tag: |term_reduction|::TERM_SQUASH_INTRO,
                 payload: 0u32,
                 c0: expected,
                 c1: term,
@@ -349,7 +349,7 @@ public machine strict_proof_evidence_lift(
             }
         );
         let outcome: StrictLiftResult = match {
-            sq_intro.status != |tw|::KERNEL_OK || (sq_intro.next_len as u64) > arena.length ->
+            sq_intro.status != |term_reduction|::KERNEL_OK || (sq_intro.next_len as u64) > arena.length ->
                 StrictLiftResult {
                     status: STRICT_ERR_ARENA_FULL,
                     failed_premise: 0u64,
@@ -370,11 +370,11 @@ public machine strict_proof_evidence_lift(
             _ -> {
                 // Hoist `Variable(count - 1)` once outside the premise loop.
                 let scrut_var: u32 = (context.length - 1u64) as u32;
-                let scrut: |tw|::TermOpResult = |tw|::term_push(
+                let scrut: |term_reduction|::TermOpResult = |term_reduction|::term_push(
                     arena,
                     sq_intro.next_len,
-                    |tw|::TermNode {
-                        tag: |tw|::TERM_VARIABLE,
+                    |term_reduction|::TermNode {
+                        tag: |term_reduction|::TERM_VARIABLE,
                         payload: scrut_var,
                         c0: 0u32,
                         c1: 0u32,
@@ -382,7 +382,7 @@ public machine strict_proof_evidence_lift(
                         c3: 0u32
                     }
                 );
-                match scrut.status != |tw|::KERNEL_OK || (scrut.next_len as u64) > arena.length {
+                match scrut.status != |term_reduction|::KERNEL_OK || (scrut.next_len as u64) > arena.length {
                     true ->
                         StrictLiftResult {
                             status: STRICT_ERR_ARENA_FULL,
@@ -400,7 +400,7 @@ public machine strict_proof_evidence_lift(
     }
 
     machine wrap_elims(
-        arena: @mutable [|tw|::TermNode],
+        arena: @mutable [|term_reduction|::TermNode],
         byte_length: u32,
         context: @[u32],
         cur_term: u32,
@@ -408,7 +408,7 @@ public machine strict_proof_evidence_lift(
         scrutinee: u32,
         out_context: @mutable [u32],
         remaining: u64,
-        budget: |tw|::Budget
+        budget: |term_reduction|::Budget
     ) -> StrictLiftResult
         requires (byte_length as u64) <= arena.length
         requires context.length <= out_context.length
@@ -419,11 +419,11 @@ public machine strict_proof_evidence_lift(
             true -> {
                 let index: u64 = remaining - 1u64;
                 let premise: u32 = context[index];
-                let lam: |tw|::TermOpResult = |tw|::term_push(
+                let lam: |term_reduction|::TermOpResult = |term_reduction|::term_push(
                     arena,
                     byte_length,
-                    |tw|::TermNode {
-                        tag: |tw|::TERM_LAMBDA,
+                    |term_reduction|::TermNode {
+                        tag: |term_reduction|::TERM_LAMBDA,
                         payload: 0u32,
                         c0: premise,
                         c1: cur_term,
@@ -431,7 +431,7 @@ public machine strict_proof_evidence_lift(
                         c3: 0u32
                     }
                 );
-                match lam.status != |tw|::KERNEL_OK || (lam.next_len as u64) > arena.length {
+                match lam.status != |term_reduction|::KERNEL_OK || (lam.next_len as u64) > arena.length {
                     true ->
                         StrictLiftResult {
                             status: STRICT_ERR_ARENA_FULL,
@@ -442,11 +442,11 @@ public machine strict_proof_evidence_lift(
                             budget: budget
                         },
                     _ -> {
-                        let elim: |tw|::TermOpResult = |tw|::term_push(
+                        let elim: |term_reduction|::TermOpResult = |term_reduction|::term_push(
                             arena,
                             lam.next_len,
-                            |tw|::TermNode {
-                                tag: |tw|::TERM_SQUASH_ELIM,
+                            |term_reduction|::TermNode {
+                                tag: |term_reduction|::TERM_SQUASH_ELIM,
                                 payload: 0u32,
                                 c0: sq_expected,
                                 c1: lam.handle,
@@ -454,7 +454,7 @@ public machine strict_proof_evidence_lift(
                                 c3: 0u32
                             }
                         );
-                        match elim.status != |tw|::KERNEL_OK || (elim.next_len as u64) > arena.length {
+                        match elim.status != |term_reduction|::KERNEL_OK || (elim.next_len as u64) > arena.length {
                             true ->
                                 StrictLiftResult {
                                     status: STRICT_ERR_ARENA_FULL,
@@ -475,14 +475,14 @@ public machine strict_proof_evidence_lift(
     }
 
     machine squash_context(
-        arena: @mutable [|tw|::TermNode],
+        arena: @mutable [|term_reduction|::TermNode],
         byte_length: u32,
         context: @[u32],
         final_term: u32,
         sq_expected: u32,
         out_context: @mutable [u32],
         premise_index: u64,
-        budget: |tw|::Budget
+        budget: |term_reduction|::Budget
     ) -> StrictLiftResult
         requires (byte_length as u64) <= arena.length
         requires context.length <= out_context.length
@@ -492,11 +492,11 @@ public machine strict_proof_evidence_lift(
         let count: u64 = byte_length as u64;
         let outcome: StrictLiftResult = match premise_index < context.length {
             true -> {
-                let sq_p: |tw|::TermOpResult = |tw|::term_push(
+                let sq_p: |term_reduction|::TermOpResult = |term_reduction|::term_push(
                     arena,
                     byte_length,
-                    |tw|::TermNode {
-                        tag: |tw|::TERM_SQUASH,
+                    |term_reduction|::TermNode {
+                        tag: |term_reduction|::TERM_SQUASH,
                         payload: 0u32,
                         c0: context[premise_index],
                         c1: 0u32,
@@ -504,7 +504,7 @@ public machine strict_proof_evidence_lift(
                         c3: 0u32
                     }
                 );
-                match sq_p.status != |tw|::KERNEL_OK || (sq_p.next_len as u64) > arena.length {
+                match sq_p.status != |term_reduction|::KERNEL_OK || (sq_p.next_len as u64) > arena.length {
                     true ->
                         StrictLiftResult {
                             status: STRICT_ERR_ARENA_FULL,

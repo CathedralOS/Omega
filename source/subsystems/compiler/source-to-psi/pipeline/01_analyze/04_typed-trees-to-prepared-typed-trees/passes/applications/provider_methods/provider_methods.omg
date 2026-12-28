@@ -93,9 +93,9 @@ public machine prepared_pair_hash(
     pair: PreparedPair
 ) -> u64 {
     let member_bits: u64 = (pair.member.arena_index as u64) ^ ((pair.member.generation as u64) << 17u64);
-    let sig_bits: u64 = (pair.signature_symbol.arena_index as u64) ^ ((pair.signature_symbol.generation as u64) << 17u64);
-    let low_sig: u64 = sig_bits & 4294967295u64;
-    let step_0: u64 = member_bits ^ (low_sig << 13u64) ^ (sig_bits >> 11u64);
+    let signature_bits: u64 = (pair.signature_symbol.arena_index as u64) ^ ((pair.signature_symbol.generation as u64) << 17u64);
+    let low_signature: u64 = signature_bits & 4294967295u64;
+    let step_0: u64 = member_bits ^ (low_signature << 13u64) ^ (signature_bits >> 11u64);
     let step_1: u64 = step_0 ^ (step_0 >> 33u64);
     step_1 ^ (step_1 >> 16u64)
 }
@@ -361,8 +361,8 @@ public machine find_provider_rows_for_requirement(
 */
 public machine prepared_pair_set_new(
 ) -> PreparedPairSet {
-    let empty_sym: SymbolKey = SymbolKey { valid: false, arena_index: 0u32, generation: 0u32 };
-    let empty_pair: PreparedPair = PreparedPair { member: empty_sym, signature_symbol: empty_sym };
+    let empty_symbol: SymbolKey = SymbolKey { valid: false, arena_index: 0u32, generation: 0u32 };
+    let empty_pair: PreparedPair = PreparedPair { member: empty_symbol, signature_symbol: empty_symbol };
     PreparedPairSet {
         inline_entries: [
             empty_pair,

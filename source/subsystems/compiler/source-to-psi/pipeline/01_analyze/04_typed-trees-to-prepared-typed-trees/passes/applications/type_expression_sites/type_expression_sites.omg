@@ -201,8 +201,8 @@ machine scan_authored_occurrences_loop(
             },
         true -> {
             let occurrence: TypeOccurrenceRow = occurrences[occurrence_index];
-            let ref_index: u64 = occurrence.type_reference_index;
-            match ref_index < type_references.length {
+            let reference_index: u64 = occurrence.type_reference_index;
+            match reference_index < type_references.length {
                 false ->
                     scan_authored_occurrences_loop(
                         occurrences,
@@ -220,7 +220,7 @@ machine scan_authored_occurrences_loop(
                         site_count
                     ),
                 true -> {
-                    let type_row: TypeReferenceRow = type_references[ref_index];
+                    let type_row: TypeReferenceRow = type_references[reference_index];
                     let root_index: u64 = type_row.root_expression_index;
                     match type_row.kind == TYPE_REF_CONST_EXPRESSION && root_index < root_subtrees.length && |bitset|::bitset_contains(
                             candidate_roots,

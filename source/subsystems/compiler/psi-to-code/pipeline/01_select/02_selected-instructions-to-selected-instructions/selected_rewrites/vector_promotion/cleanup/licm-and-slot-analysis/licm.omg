@@ -24,11 +24,11 @@ public data LoadHoistQuery [copy] {
 }
 
 machine bit_mask_u64(
-    bit_pos: u64
+    bit_position: u64
 ) -> u64
-    requires bit_pos < 64u64
+    requires bit_position < 64u64
 {
-    1u64 << bit_pos
+    1u64 << bit_position
 }
 
 public machine dominates_flat(
@@ -148,9 +148,9 @@ public machine compute_dominators_64(
 ) -> u64
     requires num_blocks <= 64u64
 {
-    let dom_len: u64 = dom_bits.length;
-    clear_u64_prefix(dom_bits, dom_len, 0u64);
-    let valid: bool8 = num_blocks <= dom_len && num_blocks <= reachable.length && (num_blocks == 0u64 || entry_idx < num_blocks) && csr_predecessors_valid(
+    let dom_length: u64 = dom_bits.length;
+    clear_u64_prefix(dom_bits, dom_length, 0u64);
+    let valid: bool8 = num_blocks <= dom_length && num_blocks <= reachable.length && (num_blocks == 0u64 || entry_idx < num_blocks) && csr_predecessors_valid(
         num_blocks,
         pred_starts,
         pred_ends,
@@ -168,7 +168,7 @@ public machine compute_dominators_64(
             let iters: u64 = fixpoint(num_blocks, entry_idx, pred_starts, pred_ends, preds, reachable, dom_bits, 0u64, max_iters);
             match iters == 0u64 {
                 true -> {
-                    clear_u64_prefix(dom_bits, dom_len, 0u64);
+                    clear_u64_prefix(dom_bits, dom_length, 0u64);
                     0u64
                 },
                 false -> iters
@@ -179,7 +179,7 @@ public machine compute_dominators_64(
 
     machine init(
         num_blocks: u64,
-        entry_idx: u64,
+        entry_index: u64,
         all_mask: u64,
         dom_bits: @mutable [u64],
         block_index: u64
@@ -190,15 +190,15 @@ public machine compute_dominators_64(
         match block_index < num_blocks && block_index < dom_bits.length {
             false -> {},
             true -> {
-                match block_index == entry_idx && entry_idx < 64u64 {
+                match block_index == entry_index && entry_index < 64u64 {
                     true -> {
-                        dom_bits[block_index] = bit_mask_u64(entry_idx);
+                        dom_bits[block_index] = bit_mask_u64(entry_index);
                     },
                     false -> {
                         dom_bits[block_index] = all_mask;
                     }
                 };
-                init(num_blocks, entry_idx, all_mask, dom_bits, block_index + 1u64)
+                init(num_blocks, entry_index, all_mask, dom_bits, block_index + 1u64)
             }
         };
     }
@@ -267,7 +267,7 @@ public machine compute_dominators_64(
 
     machine sweep(
         num_blocks: u64,
-        entry_idx: u64,
+        entry_index: u64,
         pred_starts: @[u64],
         pred_ends: @[u64],
         preds: @[u64],
@@ -287,13 +287,13 @@ public machine compute_dominators_64(
                     true -> reachable[block_index],
                     false -> false
                 };
-                match block_index == entry_idx || !b_reach {
-                    true -> sweep(num_blocks, entry_idx, pred_starts, pred_ends, preds, reachable, dom_bits, block_index + 1u64, changed),
+                match block_index == entry_index || !b_reach {
+                    true -> sweep(num_blocks, entry_index, pred_starts, pred_ends, preds, reachable, dom_bits, block_index + 1u64, changed),
                     false -> {
                         let ps: u64 = pred_starts[block_index];
                         let pe: u64 = pred_ends[block_index];
                         match ps <= preds.length && has_reachable_pred(preds, reachable, ps, pe) {
-                            false -> sweep(num_blocks, entry_idx, pred_starts, pred_ends, preds, reachable, dom_bits, block_index + 1u64, changed),
+                            false -> sweep(num_blocks, entry_index, pred_starts, pred_ends, preds, reachable, dom_bits, block_index + 1u64, changed),
                             true -> {
                                 let inter: u64 = intersect_preds(preds, reachable, @dom_bits[..], ps, pe, false, 0u64);
                                 let new_dom: u64 = inter | bit_mask_u64(block_index);
@@ -301,9 +301,9 @@ public machine compute_dominators_64(
                                 match new_dom != old_dom {
                                     true -> {
                                         dom_bits[block_index] = new_dom;
-                                        sweep(num_blocks, entry_idx, pred_starts, pred_ends, preds, reachable, dom_bits, block_index + 1u64, true)
+                                        sweep(num_blocks, entry_index, pred_starts, pred_ends, preds, reachable, dom_bits, block_index + 1u64, true)
                                     },
-                                    false -> sweep(num_blocks, entry_idx, pred_starts, pred_ends, preds, reachable, dom_bits, block_index + 1u64, changed)
+                                    false -> sweep(num_blocks, entry_index, pred_starts, pred_ends, preds, reachable, dom_bits, block_index + 1u64, changed)
                                 }
                             }
                         }
@@ -316,7 +316,7 @@ public machine compute_dominators_64(
 
     machine fixpoint(
         num_blocks: u64,
-        entry_idx: u64,
+        entry_index: u64,
         pred_starts: @[u64],
         pred_ends: @[u64],
         preds: @[u64],
@@ -331,10 +331,10 @@ public machine compute_dominators_64(
         let outcome: u64 = match iters < max_iters {
             false -> 0u64,
             true -> {
-                let changed: bool8 = sweep(num_blocks, entry_idx, pred_starts, pred_ends, preds, reachable, dom_bits, 0u64, false);
+                let changed: bool8 = sweep(num_blocks, entry_index, pred_starts, pred_ends, preds, reachable, dom_bits, 0u64, false);
                 match changed {
                     false -> iters + 1u64,
-                    true -> fixpoint(num_blocks, entry_idx, pred_starts, pred_ends, preds, reachable, dom_bits, iters + 1u64, max_iters)
+                    true -> fixpoint(num_blocks, entry_index, pred_starts, pred_ends, preds, reachable, dom_bits, iters + 1u64, max_iters)
                 }
             }
         };
@@ -351,9 +351,9 @@ public machine mark_natural_loop(
     preds: @[u64],
     in_loop: @mutable [bool8]
 ) -> u64 {
-    let loop_len: u64 = in_loop.length;
-    clear_bool_prefix(in_loop, loop_len, 0u64);
-    let valid: bool8 = header < num_blocks && num_blocks <= loop_len && num_blocks <= dom_bits.length && header < pred_starts.length && header < pred_ends.length
+    let loop_length: u64 = in_loop.length;
+    clear_bool_prefix(in_loop, loop_length, 0u64);
+    let valid: bool8 = header < num_blocks && num_blocks <= loop_length && num_blocks <= dom_bits.length && header < pred_starts.length && header < pred_ends.length
         && csr_predecessors_valid(num_blocks, pred_starts, pred_ends, preds);
     let outcome: u64 = match valid {
         false -> 0u64,
@@ -545,19 +545,19 @@ public machine compute_hoist_headroom(
     let vec_avail: u64 = sat_sub_u64(sat_sub_u64(allocatable_vecs, 4u64), peak_live_vecs);
     let vec_headroom: u64 = min_u64(vec_avail, 16u64);
     let gpr_avail: u64 = sat_sub_u64(sat_sub_u64(allocatable_gprs, 6u64), peak_live_gprs);
-    let gpr_cap: u64 = match allocatable_gprs >= 24u64 {
+    let gpr_capacity: u64 = match allocatable_gprs >= 24u64 {
         true -> 8u64,
         false -> 6u64
     };
-    let gpr_headroom: u64 = min_u64(gpr_avail, gpr_cap);
+    let gpr_headroom: u64 = min_u64(gpr_avail, gpr_capacity);
     Headroom { vec_headroom: vec_headroom, gpr_headroom: gpr_headroom }
 }
 
 public machine load_hoist_is_safe(
     quotient: LoadHoistQuery
 ) -> bool8 {
-    let total_off: u64 = (quotient.base_off as u64) + (quotient.byte_offset as u64);
-    let outcome: bool8 = match !quotient.is_preheader_settled && !quotient.is_loop_block_settled && quotient.load_width > 0u32 && total_off <= 4294967295u64 {
+    let total_offset: u64 = (quotient.base_off as u64) + (quotient.byte_offset as u64);
+    let outcome: bool8 = match !quotient.is_preheader_settled && !quotient.is_loop_block_settled && quotient.load_width > 0u32 && total_offset <= 4294967295u64 {
         false -> false,
         true ->
             match quotient.root_kind {
@@ -565,7 +565,7 @@ public machine load_hoist_is_safe(
                 2u8 -> !quotient.has_unknown_write && !quotient.has_unknown_ptr_write && !quotient.is_written,
                 3u8 -> !quotient.has_unknown_write && !quotient.has_unknown_ptr_write && !quotient.is_escaped && !quotient.is_written,
                 4u8 -> {
-                    let end: u64 = total_off + (quotient.load_width as u64);
+                    let end: u64 = total_offset + (quotient.load_width as u64);
                     !quotient.has_unknown_write && !quotient.is_escaped && !quotient.is_written && end <= quotient.slot_size
                 },
                 _ -> false

@@ -8,7 +8,8 @@ public trait InterpreterOriginalHomesTests {
 machine assert_true(
     cond: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition (cond) {
         true -> {},
         false -> {
@@ -40,7 +41,8 @@ machine assert_refused(
     request: |homes|::OriginalHomeRequest
 )
     requires entries.length == 3u64
-    crashes? Trap {
+    crashes? Trap
+{
     let refused: |homes|::HomeInsertResult = |homes|::ensure_original_home(entries, 3u64, request, 999u64);
     assert_true(refused.status == |homes|::HOME_ERR_MISMATCH && refused.new_count == 3u64);
     assert_true(!|homes|::lookup_original_home(@entries[..], request).found);
@@ -49,7 +51,8 @@ machine assert_refused(
 
 public machine test_original_home_reuse_requires_exact_identity()
     satisfies InterpreterOriginalHomesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable entries: [|homes|::OriginalHomeEntry; 3];
     let last: |homes|::OriginalHomeRequest = typed_home(2u64, 10u64, 32u64, 8u64);
     let middle: |homes|::OriginalHomeRequest = typed_home(1u64, 20u64, 16u64, 4u64);
@@ -90,7 +93,8 @@ public machine test_original_home_reuse_requires_exact_identity()
 
 public machine test_original_home_rejects_invalid_worker_bindings()
     satisfies InterpreterOriginalHomesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable entries: [|homes|::OriginalHomeEntry; 1];
     mutable request: |homes|::OriginalHomeRequest = typed_home(1u64, 1u64, 0u64, 8u64);
     assert_true(|homes|::ensure_original_home(@mutable entries[..], 0u64, request, 0u64).status == |homes|::HOME_ERR_MISMATCH);
@@ -104,7 +108,8 @@ public machine test_original_home_rejects_invalid_worker_bindings()
 
 public machine test_raw_home_is_distinct_from_a_typed_home_with_equal_extent()
     satisfies InterpreterOriginalHomesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable entries: [|homes|::OriginalHomeEntry; 1];
     let typed: |homes|::OriginalHomeRequest = typed_home(1u64, 1u64, 16u64, 1u64);
     mutable raw: |homes|::OriginalHomeRequest = typed;
@@ -119,7 +124,8 @@ public machine test_raw_home_is_distinct_from_a_typed_home_with_equal_extent()
 
 public machine test_reference_path_slots()
     satisfies InterpreterOriginalHomesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Sorted path-slot table with zero-clone slice lookup.
     mutable refs: [|homes|::PathSlotEntry; 8];
     mutable pool: [u64; 32];
@@ -159,10 +165,10 @@ public machine test_reference_path_slots()
     let r_bad: |homes|::PathSlotEnsureResult = |homes|::ensure_reference_slot(@mutable refs[..], ref_count, @mutable pool[..], pool_used, @path_a[..], 24u64);
     assert_true(r_bad.status == |homes|::HOME_ERR_MISMATCH);
 
-    let first_param: |homes|::IndexLookup = |homes|::lookup_path_slot(@refs[..], ref_count, @pool[..], @path_a_short[..]);
-    assert_true(first_param.found && first_param.index == 0u64 && refs[0u64].byte_offset == 0u64);
-    let second_param: |homes|::IndexLookup = |homes|::lookup_path_slot(@refs[..], ref_count, @pool[..], @path_a[..]);
-    assert_true(second_param.found && second_param.index == 1u64 && refs[1u64].byte_offset == 8u64);
+    let first_parameter: |homes|::IndexLookup = |homes|::lookup_path_slot(@refs[..], ref_count, @pool[..], @path_a_short[..]);
+    assert_true(first_parameter.found && first_parameter.index == 0u64 && refs[0u64].byte_offset == 0u64);
+    let second_parameter: |homes|::IndexLookup = |homes|::lookup_path_slot(@refs[..], ref_count, @pool[..], @path_a[..]);
+    assert_true(second_parameter.found && second_parameter.index == 1u64 && refs[1u64].byte_offset == 8u64);
     let p2: |homes|::IndexLookup = |homes|::lookup_path_slot(@refs[..], ref_count, @pool[..], @path_b[..]);
     assert_true(p2.found && p2.index == 2u64 && refs[2u64].byte_offset == 16u64);
 }

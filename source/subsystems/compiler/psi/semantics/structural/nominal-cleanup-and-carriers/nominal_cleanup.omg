@@ -128,9 +128,9 @@ public machine machines_strictly_sorted_loop(
     let outcome: bool8 = match (index + 1u64 >= table.len) {
         true -> true,
         false -> {
-            let prev: CleanupMachineSpec = machine_at(table, index);
+            let previous_cleanup_machine_spec: CleanupMachineSpec = machine_at(table, index);
             let next: CleanupMachineSpec = machine_at(table, index + 1u64);
-            match (prev.id < next.id) {
+            match (previous_cleanup_machine_spec.id < next.id) {
                 true -> machines_strictly_sorted_loop(table, index + 1u64),
                 false -> false
             }
@@ -235,14 +235,14 @@ public machine find_machine_slot(
 }
 
 public machine validate_owned_target(
-    decl: CleanupDeclarationSpec,
+    declaration: CleanupDeclarationSpec,
     target: CleanupMachineSpec
 ) -> CleanupStatus {
     let outcome: CleanupStatus = match (target.structural_param_count != 1u64) {
         true -> status_bad_target_signature(),
         false -> {
-            let valid: bool8 = target.result_is_unit && target.scalar_param_count == 0u64 && target.param0_position == 0u64 && target.param0_structural_type == decl.type_id
-                && target.param0_is_owned && target.param0_multiplicity == decl.multiplicity;
+            let valid: bool8 = target.result_is_unit && target.scalar_param_count == 0u64 && target.param0_position == 0u64 && target.param0_structural_type == declaration.type_id
+                && target.param0_is_owned && target.param0_multiplicity == declaration.multiplicity;
             match (valid) {
                 true -> status_ok(),
                 false -> status_bad_target_signature()
@@ -300,41 +300,42 @@ machine consumers_all_exist_loop(
 
 public machine validate_selection(
     table: CleanupMachineTable,
-    decl: CleanupDeclarationSpec
+    declaration: CleanupDeclarationSpec
 ) -> CleanupStatus
     requires table.len <= 4u64
 {
     let outcome: CleanupStatus = match (!machines_have_unique_ids(table)) {
         true -> status_duplicate_machine(),
         false -> {
-            match (!decl.has_nominal_cleanup) {
+            match (!declaration.has_nominal_cleanup) {
                 true -> status_ok(),
                 false -> {
-                    let bad_decl: bool8 = decl.selection_identity != decl.identity || decl.selection_package == 0u64 || decl.authorized_consumer_count > 4u64;
-                    match (bad_decl) {
+                    let bad_declaration: bool8 = declaration.selection_identity != declaration.identity || declaration.selection_package == 0u64
+                        || declaration.authorized_consumer_count > 4u64;
+                    match (bad_declaration) {
                         true -> status_bad_selection(),
                         false -> {
-                            match (!consumers_all_exist_loop(table, @decl.authorized_consumers[..], decl.authorized_consumer_count, 0u64)) {
+                            match (!consumers_all_exist_loop(table, @declaration.authorized_consumers[..], declaration.authorized_consumer_count, 0u64)) {
                                 true -> status_missing_target(),
                                 false -> {
-                                    match (!decl.has_cleanup_machine) {
+                                    match (!declaration.has_cleanup_machine) {
                                         true -> status_ok(),
                                         false -> {
-                                            match (decl.is_copyable || decl.no_code_affine_cleanup) {
+                                            match (declaration.is_copyable || declaration.no_code_affine_cleanup) {
                                                 true -> status_bad_selection(),
                                                 false -> {
                                                     match (!consumer_in_slice_loop(
-                                                            @decl.authorized_consumers[..],
-                                                            decl.authorized_consumer_count,
-                                                            decl.cleanup_machine,
+                                                            @declaration.authorized_consumers[..],
+                                                            declaration.authorized_consumer_count,
+                                                            declaration.cleanup_machine,
                                                             0u64
                                                         )) {
                                                         true -> status_bad_selection(),
                                                         false -> {
-                                                            let slot: u64 = find_machine_slot(table, decl.cleanup_machine);
+                                                            let slot: u64 = find_machine_slot(table, declaration.cleanup_machine);
                                                             match (slot >= table.len) {
                                                                 true -> status_missing_target(),
-                                                                false -> validate_owned_target(decl, machine_at(table, slot))
+                                                                false -> validate_owned_target(declaration, machine_at(table, slot))
                                                             }
                                                         }
                                                     }
@@ -710,12 +711,12 @@ machine validate_normal_returns_dfs(
     table: CleanupMachineTable,
     stack: DfsStack,
     marks: ColorMarks,
-    rem_unvisited: u64
+    remaining_unvisited: u64
 ) -> CleanupStatus
     requires table.len <= 4u64
     requires stack.len <= 8u64
-    requires rem_unvisited <= 4u64
-    terminates by 9u64 * rem_unvisited + stack.len
+    requires remaining_unvisited <= 4u64
+    terminates by 9u64 * remaining_unvisited + stack.len
 {
     let outcome: CleanupStatus = match (stack.len == 0u64) {
         true -> status_ok(),
@@ -729,8 +730,8 @@ machine validate_normal_returns_dfs(
                 false -> {
                     match (returning) {
                         true -> {
-                            match (popped.len < stack.len && 9u64 * rem_unvisited + popped.len < 9u64 * rem_unvisited + stack.len) {
-                                true -> validate_normal_returns_dfs(table, popped, set_color(marks, slot, 2u64), rem_unvisited),
+                            match (popped.len < stack.len && 9u64 * remaining_unvisited + popped.len < 9u64 * remaining_unvisited + stack.len) {
+                                true -> validate_normal_returns_dfs(table, popped, set_color(marks, slot, 2u64), remaining_unvisited),
                                 false -> status_ok()
                             }
                         },
@@ -738,8 +739,8 @@ machine validate_normal_returns_dfs(
                             let color: u64 = color_at(marks, slot);
                             match (color == 2u64) {
                                 true -> {
-                                    match (popped.len < stack.len && 9u64 * rem_unvisited + popped.len < 9u64 * rem_unvisited + stack.len) {
-                                        true -> validate_normal_returns_dfs(table, popped, marks, rem_unvisited),
+                                    match (popped.len < stack.len && 9u64 * remaining_unvisited + popped.len < 9u64 * remaining_unvisited + stack.len) {
+                                        true -> validate_normal_returns_dfs(table, popped, marks, remaining_unvisited),
                                         false -> status_ok()
                                     }
                                 },
@@ -760,16 +761,20 @@ machine validate_normal_returns_dfs(
                                                                 )) {
                                                                 true -> status_missing_target(),
                                                                 false -> {
-                                                                    let s1: DfsStack = stack_push(popped, slot, true);
-                                                                    let s2: DfsStack = push_callee_if_present(table, s1, machine_entry.callee1);
-                                                                    let s3: DfsStack = push_callee_if_present(table, s2, machine_entry.callee0);
-                                                                    match (rem_unvisited > 0u64 && s3.len <= 8u64 && 9u64 * (rem_unvisited - 1u64) + s3.len < 9u64 * rem_unvisited + stack.len) {
+                                                                    let dfs_stack: DfsStack = stack_push(popped, slot, true);
+                                                                    let dfs_stack_2: DfsStack = push_callee_if_present(table, dfs_stack, machine_entry.callee1);
+                                                                    let dfs_stack_3: DfsStack = push_callee_if_present(
+                                                                        table,
+                                                                        dfs_stack_2,
+                                                                        machine_entry.callee0
+                                                                    );
+                                                                    match (remaining_unvisited > 0u64 && dfs_stack_3.len <= 8u64 && 9u64 * (remaining_unvisited - 1u64) + dfs_stack_3.len < 9u64 * remaining_unvisited + stack.len) {
                                                                         true ->
                                                                             validate_normal_returns_dfs(
                                                                                 table,
-                                                                                s3,
+                                                                                dfs_stack_3,
                                                                                 set_color(marks, slot, 1u64),
-                                                                                rem_unvisited - 1u64
+                                                                                remaining_unvisited - 1u64
                                                                             ),
                                                                         false -> status_ok()
                                                                     }

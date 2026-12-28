@@ -789,8 +789,9 @@ fn closed_range_failure(
     let maximum = integer.maximum_big()?;
     let index = terminal_semantics::MachineScalarIndex::new(machine);
     let operand = |value| {
-        let (ty, literal) = index.constant_value(value)?;
-        (ty == result_type).then(|| semantic_vocabulary::IntegerType::big_from_compact(literal))
+        let (value_type, literal) = index.constant_value(value)?;
+        (value_type == result_type)
+            .then(|| semantic_vocabulary::IntegerType::big_from_compact(literal))
     };
     let result = match operation.kind {
         OperationKind::ExactIntegerAdd { left, right, .. } => operand(left)?.add(&operand(right)?),
@@ -1296,13 +1297,13 @@ enum CounterexampleStep {
 
 pub(crate) fn named_path(
     module: &TerminalModule,
-    ty: semantic_vocabulary::StructuralTypeId,
+    type_id: semantic_vocabulary::StructuralTypeId,
     root_name: &str,
     path: Vec<semantic_vocabulary::CanonicalStructuralPathSegment>,
 ) -> String {
     counterexample_path(
         module,
-        Some(ty),
+        Some(type_id),
         root_name.to_owned(),
         path.into_iter().map(CounterexampleStep::Declared),
     )

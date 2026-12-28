@@ -1,4 +1,4 @@
-use canonical_fs.omg as cfs;
+use canonical_fs.omg;
 use source_entry_and_canonical_fs.omg as entrypoints;
 use stage_entry_roots.omg as entry;
 
@@ -34,21 +34,21 @@ machine require_true(
 
 machine append_literal(
     pool: @mutable [u8],
-    pool_len: u64,
+    pool_length: u64,
     text: @[u8]
 ) -> PoolWrite
-    requires pool_len <= pool.length
+    requires pool_length <= pool.length
     ensures result.next_len <= pool.length
     crashes? Trap
 {
-    let outcome: PoolWrite = match text.length <= pool.length - pool_len {
+    let outcome: PoolWrite = match text.length <= pool.length - pool_length {
         false -> {
             crash Trap;
         },
         true -> {
-            copy_literal(pool, pool_len, text, 0u64);
-            let span: |entry|::TextSpan = |entry|::TextSpan { offset: pool_len, len: text.length };
-            PoolWrite { span: span, next_len: pool_len + text.length }
+            copy_literal(pool, pool_length, text, 0u64);
+            let span: |entry|::TextSpan = |entry|::TextSpan { offset: pool_length, len: text.length };
+            PoolWrite { span: span, next_len: pool_length + text.length }
         }
     };
     outcome
@@ -79,43 +79,43 @@ public machine test_canonical_fs_diagnostics_and_loading()
     crashes? Trap
 {
     // 1. canonical_fs mode, executable, symlink budget, and row ceiling checks.
-    require_true(|cfs|::require_canonical_mode(16749u32, |cfs|::CANONICAL_DIR_MODE) == |cfs|::CFS_OK);
-    require_true(|cfs|::require_canonical_mode(493u32, |cfs|::CANONICAL_DIR_MODE) == |cfs|::CFS_ERR_NONCANONICAL_MODE);
-    require_true(|cfs|::require_canonical_mode(17261u32, |cfs|::CANONICAL_DIR_MODE) == |cfs|::CFS_ERR_NONCANONICAL_MODE); // 0o041555
-    require_true(|cfs|::require_canonical_mode(17773u32, |cfs|::CANONICAL_DIR_MODE) == |cfs|::CFS_ERR_NONCANONICAL_MODE); // 0o042555
+    require_true(|canonical_fs|::require_canonical_mode(16749u32, |canonical_fs|::CANONICAL_DIR_MODE) == |canonical_fs|::CFS_OK);
+    require_true(|canonical_fs|::require_canonical_mode(493u32, |canonical_fs|::CANONICAL_DIR_MODE) == |canonical_fs|::CFS_ERR_NONCANONICAL_MODE);
+    require_true(|canonical_fs|::require_canonical_mode(17261u32, |canonical_fs|::CANONICAL_DIR_MODE) == |canonical_fs|::CFS_ERR_NONCANONICAL_MODE); // 0o041555
+    require_true(|canonical_fs|::require_canonical_mode(17773u32, |canonical_fs|::CANONICAL_DIR_MODE) == |canonical_fs|::CFS_ERR_NONCANONICAL_MODE); // 0o042555
 
-    let f_ro: |cfs|::CanonicalExecutableResult = |cfs|::canonical_file_executable(true, 33060u32);
-    require_true(f_ro.status == |cfs|::CFS_OK && !f_ro.executable);
-    let f_exec: |cfs|::CanonicalExecutableResult = |cfs|::canonical_file_executable(true, 33133u32);
-    require_true(f_exec.status == |cfs|::CFS_OK && f_exec.executable);
-    let f_bad: |cfs|::CanonicalExecutableResult = |cfs|::canonical_file_executable(true, 420u32);
-    require_true(f_bad.status == |cfs|::CFS_ERR_NONCANONICAL_MODE);
-    let f_sticky_ro: |cfs|::CanonicalExecutableResult = |cfs|::canonical_file_executable(true, 33572u32); // 0o101444
-    require_true(f_sticky_ro.status == |cfs|::CFS_ERR_NONCANONICAL_MODE);
-    let f_setgid_ro: |cfs|::CanonicalExecutableResult = |cfs|::canonical_file_executable(true, 34084u32); // 0o102444
-    require_true(f_setgid_ro.status == |cfs|::CFS_ERR_NONCANONICAL_MODE);
-    let f_setuid_exec: |cfs|::CanonicalExecutableResult = |cfs|::canonical_file_executable(true, 35181u32); // 0o104555
-    require_true(f_setuid_exec.status == |cfs|::CFS_ERR_NONCANONICAL_MODE);
-    let f_non_unix: |cfs|::CanonicalExecutableResult = |cfs|::canonical_file_executable(false, 420u32);
-    require_true(f_non_unix.status == |cfs|::CFS_OK && !f_non_unix.executable);
+    let f_ro: |canonical_fs|::CanonicalExecutableResult = |canonical_fs|::canonical_file_executable(true, 33060u32);
+    require_true(f_ro.status == |canonical_fs|::CFS_OK && !f_ro.executable);
+    let f_exec: |canonical_fs|::CanonicalExecutableResult = |canonical_fs|::canonical_file_executable(true, 33133u32);
+    require_true(f_exec.status == |canonical_fs|::CFS_OK && f_exec.executable);
+    let f_bad: |canonical_fs|::CanonicalExecutableResult = |canonical_fs|::canonical_file_executable(true, 420u32);
+    require_true(f_bad.status == |canonical_fs|::CFS_ERR_NONCANONICAL_MODE);
+    let f_sticky_ro: |canonical_fs|::CanonicalExecutableResult = |canonical_fs|::canonical_file_executable(true, 33572u32); // 0o101444
+    require_true(f_sticky_ro.status == |canonical_fs|::CFS_ERR_NONCANONICAL_MODE);
+    let f_setgid_ro: |canonical_fs|::CanonicalExecutableResult = |canonical_fs|::canonical_file_executable(true, 34084u32); // 0o102444
+    require_true(f_setgid_ro.status == |canonical_fs|::CFS_ERR_NONCANONICAL_MODE);
+    let f_setuid_exec: |canonical_fs|::CanonicalExecutableResult = |canonical_fs|::canonical_file_executable(true, 35181u32); // 0o104555
+    require_true(f_setuid_exec.status == |canonical_fs|::CFS_ERR_NONCANONICAL_MODE);
+    let f_non_unix: |canonical_fs|::CanonicalExecutableResult = |canonical_fs|::canonical_file_executable(false, 420u32);
+    require_true(f_non_unix.status == |canonical_fs|::CFS_OK && !f_non_unix.executable);
 
-    let sym_ok: |cfs|::SymlinkAccountingResult = |cfs|::account_symlink_target_bytes(100u64, 28u64, 128u64);
-    require_true(sym_ok.status == |cfs|::CFS_OK && sym_ok.next_aggregate == 128u64);
-    let sym_over: |cfs|::SymlinkAccountingResult = |cfs|::account_symlink_target_bytes(100u64, 29u64, 128u64);
-    require_true(sym_over.status == |cfs|::CFS_ERR_CONTENT_LIMIT);
+    let symbol_ok: |canonical_fs|::SymlinkAccountingResult = |canonical_fs|::account_symlink_target_bytes(100u64, 28u64, 128u64);
+    require_true(symbol_ok.status == |canonical_fs|::CFS_OK && symbol_ok.next_aggregate == 128u64);
+    let symbol_over: |canonical_fs|::SymlinkAccountingResult = |canonical_fs|::account_symlink_target_bytes(100u64, 29u64, 128u64);
+    require_true(symbol_over.status == |canonical_fs|::CFS_ERR_CONTENT_LIMIT);
 
-    require_true(|cfs|::check_metadata_row_ceiling(262140u64, 4u64) == |cfs|::CFS_OK);
-    require_true(|cfs|::check_metadata_row_ceiling(262141u64, 4u64) == |cfs|::CFS_ERR_METADATA_ROW_LIMIT);
+    require_true(|canonical_fs|::check_metadata_row_ceiling(262140u64, 4u64) == |canonical_fs|::CFS_OK);
+    require_true(|canonical_fs|::check_metadata_row_ceiling(262141u64, 4u64) == |canonical_fs|::CFS_ERR_METADATA_ROW_LIMIT);
 
     // 2. diagnostic_locations line/column & attribution.
     mutable pool: [u8; 256];
-    let src_txt: PoolWrite = append_literal(@mutable pool[..], 0u64, "line1\nline2\nabc");
-    let position: |cfs|::LineColumn = |cfs|::compute_line_column(@pool[..], src_txt.span.offset, src_txt.span.len, 14u64);
+    let source_txt: PoolWrite = append_literal(@mutable pool[..], 0u64, "line1\nline2\nabc");
+    let position: |canonical_fs|::LineColumn = |canonical_fs|::compute_line_column(@pool[..], source_txt.span.offset, source_txt.span.len, 14u64);
     require_true(position.line == 3u32 && position.column == 3u32);
 
-    let files: [|cfs|::AdmittedSourceFile; 1] = [|cfs|::AdmittedSourceFile { source_id: 7u64, file_id: 70u64, has_package: true, package_id: 700u64, text_offset: src_txt.span.offset, text_len: src_txt.span.len }];
-    mutable diags: [|cfs|::DiagnosticRecord; 3];
-    diags[0u64] = |cfs|::DiagnosticRecord {
+    let files: [|canonical_fs|::AdmittedSourceFile; 1] = [|canonical_fs|::AdmittedSourceFile { source_id: 7u64, file_id: 70u64, has_package: true, package_id: 700u64, text_offset: source_txt.span.offset, text_len: source_txt.span.len }];
+    mutable diags: [|canonical_fs|::DiagnosticRecord; 3];
+    diags[0u64] = |canonical_fs|::DiagnosticRecord {
         has_resolved_location: false,
         has_source_span: true,
         is_default_span: false,
@@ -127,7 +127,7 @@ public machine test_canonical_fs_diagnostics_and_loading()
         resolved_line: 0u32,
         resolved_column: 0u32
     };
-    diags[1u64] = |cfs|::DiagnosticRecord {
+    diags[1u64] = |canonical_fs|::DiagnosticRecord {
         has_resolved_location: true,
         has_source_span: true,
         is_default_span: false,
@@ -139,7 +139,7 @@ public machine test_canonical_fs_diagnostics_and_loading()
         resolved_line: 9u32,
         resolved_column: 9u32
     };
-    diags[2u64] = |cfs|::DiagnosticRecord {
+    diags[2u64] = |canonical_fs|::DiagnosticRecord {
         has_resolved_location: false,
         has_source_span: true,
         is_default_span: true,
@@ -151,7 +151,7 @@ public machine test_canonical_fs_diagnostics_and_loading()
         resolved_line: 0u32,
         resolved_column: 0u32
     };
-    |cfs|::attribute_diagnostics(@pool[..], @mutable diags[..], 3u64, @files[..], 1u64, true);
+    |canonical_fs|::attribute_diagnostics(@pool[..], @mutable diags[..], 3u64, @files[..], 1u64, true);
     require_true(diags[0u64].has_resolved_location && diags[0u64].resolved_has_package && diags[0u64].resolved_package_id == 700u64 && diags[0u64].resolved_file_id == 70u64
         && diags[0u64].resolved_line == 2u32 && diags[0u64].resolved_column == 3u32);
     // Already-resolved diagnostic untouched; default span skipped.
@@ -159,69 +159,69 @@ public machine test_canonical_fs_diagnostics_and_loading()
     require_true(!diags[2u64].has_resolved_location);
 
     // 3. source_loading preserves order & distinct scopes and reports first unreadable.
-    let reqs: [|cfs|::FrontierRequest; 2] = [
-        |cfs|::FrontierRequest {
+    let reqs: [|canonical_fs|::FrontierRequest; 2] = [
+        |canonical_fs|::FrontierRequest {
             path_id: 5u64,
-            scope: |cfs|::SCOPE_BUILD,
+            scope: |canonical_fs|::SCOPE_BUILD,
             readable: true,
             byte_len: 32u64
         },
-        |cfs|::FrontierRequest {
+        |canonical_fs|::FrontierRequest {
             path_id: 5u64,
-            scope: |cfs|::SCOPE_PRODUCT,
+            scope: |canonical_fs|::SCOPE_PRODUCT,
             readable: true,
             byte_len: 32u64
         }
     ];
-    mutable loaded: [|cfs|::LoadedFrontierEntry; 2];
-    let ld_ok: |cfs|::LoadFrontierOutcome = |cfs|::load_frontier_batch(@reqs[..], 2u64, @mutable loaded[..]);
-    require_true(ld_ok.status == |cfs|::LOAD_OK && ld_ok.loaded_count == 2u64 && ld_ok.total_bytes == 64u64);
-    require_true(loaded[0u64].scope == |cfs|::SCOPE_BUILD && loaded[1u64].scope == |cfs|::SCOPE_PRODUCT);
+    mutable loaded: [|canonical_fs|::LoadedFrontierEntry; 2];
+    let ld_ok: |canonical_fs|::LoadFrontierOutcome = |canonical_fs|::load_frontier_batch(@reqs[..], 2u64, @mutable loaded[..]);
+    require_true(ld_ok.status == |canonical_fs|::LOAD_OK && ld_ok.loaded_count == 2u64 && ld_ok.total_bytes == 64u64);
+    require_true(loaded[0u64].scope == |canonical_fs|::SCOPE_BUILD && loaded[1u64].scope == |canonical_fs|::SCOPE_PRODUCT);
 
-    let bad_reqs: [|cfs|::FrontierRequest; 2] = [
+    let bad_reqs: [|canonical_fs|::FrontierRequest; 2] = [
         reqs[0u64],
-        |cfs|::FrontierRequest {
+        |canonical_fs|::FrontierRequest {
             path_id: 6u64,
-            scope: |cfs|::SCOPE_PRODUCT,
+            scope: |canonical_fs|::SCOPE_PRODUCT,
             readable: false,
             byte_len: 0u64
         }
     ];
-    loaded[0u64] = |cfs|::LoadedFrontierEntry {
+    loaded[0u64] = |canonical_fs|::LoadedFrontierEntry {
         path_id: 777u64,
-        scope: |cfs|::SCOPE_PRODUCT,
+        scope: |canonical_fs|::SCOPE_PRODUCT,
         byte_len: 99u64
     };
-    let ld_err: |cfs|::LoadFrontierOutcome = |cfs|::load_frontier_batch(@bad_reqs[..], 2u64, @mutable loaded[..]);
-    require_true(ld_err.status == |cfs|::LOAD_ERR_UNREADABLE && ld_err.loaded_count == 0u64 && ld_err.total_bytes == 0u64 && ld_err.failed_index == 1u64);
+    let ld_err: |canonical_fs|::LoadFrontierOutcome = |canonical_fs|::load_frontier_batch(@bad_reqs[..], 2u64, @mutable loaded[..]);
+    require_true(ld_err.status == |canonical_fs|::LOAD_ERR_UNREADABLE && ld_err.loaded_count == 0u64 && ld_err.total_bytes == 0u64 && ld_err.failed_index == 1u64);
     require_true(loaded[0u64].path_id == 777u64);
 
     // Unknown scope tag fails closed without mutating out_loaded.
-    let bad_scope_reqs: [|cfs|::FrontierRequest; 2] = [
+    let bad_scope_reqs: [|canonical_fs|::FrontierRequest; 2] = [
         reqs[0u64],
-        |cfs|::FrontierRequest { path_id: 7u64, scope: 99u8, readable: true, byte_len: 10u64 }
+        |canonical_fs|::FrontierRequest { path_id: 7u64, scope: 99u8, readable: true, byte_len: 10u64 }
     ];
-    let ld_scope: |cfs|::LoadFrontierOutcome = |cfs|::load_frontier_batch(@bad_scope_reqs[..], 2u64, @mutable loaded[..]);
-    require_true(ld_scope.status == |cfs|::LOAD_ERR_UNREADABLE && ld_scope.loaded_count == 0u64 && ld_scope.failed_index == 1u64);
+    let ld_scope: |canonical_fs|::LoadFrontierOutcome = |canonical_fs|::load_frontier_batch(@bad_scope_reqs[..], 2u64, @mutable loaded[..]);
+    require_true(ld_scope.status == |canonical_fs|::LOAD_ERR_UNREADABLE && ld_scope.loaded_count == 0u64 && ld_scope.failed_index == 1u64);
     require_true(loaded[0u64].path_id == 777u64);
 
     // Total byte length overflow fails closed with LOAD_ERR_CAPACITY instead of saturating.
-    let overflow_reqs: [|cfs|::FrontierRequest; 2] = [
-        |cfs|::FrontierRequest {
+    let overflow_reqs: [|canonical_fs|::FrontierRequest; 2] = [
+        |canonical_fs|::FrontierRequest {
             path_id: 8u64,
-            scope: |cfs|::SCOPE_BUILD,
+            scope: |canonical_fs|::SCOPE_BUILD,
             readable: true,
             byte_len: 18446744073709551610u64
         },
-        |cfs|::FrontierRequest {
+        |canonical_fs|::FrontierRequest {
             path_id: 9u64,
-            scope: |cfs|::SCOPE_PRODUCT,
+            scope: |canonical_fs|::SCOPE_PRODUCT,
             readable: true,
             byte_len: 10u64
         }
     ];
-    let ld_ovf: |cfs|::LoadFrontierOutcome = |cfs|::load_frontier_batch(@overflow_reqs[..], 2u64, @mutable loaded[..]);
-    require_true(ld_ovf.status == |cfs|::LOAD_ERR_CAPACITY && ld_ovf.loaded_count == 0u64 && ld_ovf.total_bytes == 0u64 && ld_ovf.failed_index == 1u64);
+    let ld_ovf: |canonical_fs|::LoadFrontierOutcome = |canonical_fs|::load_frontier_batch(@overflow_reqs[..], 2u64, @mutable loaded[..]);
+    require_true(ld_ovf.status == |canonical_fs|::LOAD_ERR_CAPACITY && ld_ovf.loaded_count == 0u64 && ld_ovf.total_bytes == 0u64 && ld_ovf.failed_index == 1u64);
     require_true(loaded[0u64].path_id == 777u64);
 }
 
@@ -287,10 +287,14 @@ public machine test_stage_entry_roots_and_spelling()
     let sel_rows: [|entry|::SelectedSourceRow; 2] = [
         |entry|::SelectedSourceRow {
             path_id: 10u64,
-            scope: |cfs|::SCOPE_PRODUCT,
+            scope: |canonical_fs|::SCOPE_PRODUCT,
             source_id: 100u64
         },
-        |entry|::SelectedSourceRow { path_id: 10u64, scope: |cfs|::SCOPE_BUILD, source_id: 200u64 }
+        |entry|::SelectedSourceRow {
+            path_id: 10u64,
+            scope: |canonical_fs|::SCOPE_BUILD,
+            source_id: 200u64
+        }
     ];
     let be_ok: |entry|::BuildEntryResolveOutcome = |entry|::resolve_build_entry(true, 10u64, @sel_rows[..], 2u64);
     require_true(be_ok.status == |entry|::ENTRY_OK && be_ok.source_id == 200u64);
@@ -304,8 +308,8 @@ public machine test_wired_source_entry_and_canonical_fs_entrypoints()
     satisfies SourceEntryAndCanonicalFsTests::run
     crashes? Trap
 {
-    require_true(|entrypoints|::require_canonical_mode(|cfs|::CANONICAL_FILE_MODE, |cfs|::CANONICAL_FILE_MODE) == |cfs|::CFS_OK);
-    require_true(|entrypoints|::require_canonical_mode(511u32, |cfs|::CANONICAL_FILE_MODE) == |cfs|::CFS_ERR_NONCANONICAL_MODE);
+    require_true(|entrypoints|::require_canonical_mode(|canonical_fs|::CANONICAL_FILE_MODE, |canonical_fs|::CANONICAL_FILE_MODE) == |canonical_fs|::CFS_OK);
+    require_true(|entrypoints|::require_canonical_mode(511u32, |canonical_fs|::CANONICAL_FILE_MODE) == |canonical_fs|::CFS_ERR_NONCANONICAL_MODE);
 
     let pool: [u8; 6] = [97u8, 47u8, 98u8, 97u8, 47u8, 99u8];
     let left: |entry|::TextSpan = |entry|::TextSpan { offset: 0u64, len: 3u64 };

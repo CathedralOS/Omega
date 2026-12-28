@@ -1,5 +1,5 @@
-use reference_views.omg as rv;
-use entry_values.omg as ev;
+use reference_views.omg;
+use entry_values.omg;
 use views.omg as entrypoints;
 
 public trait PsiSemanticsReferenceViewsTests {
@@ -10,7 +10,8 @@ public trait PsiSemanticsReferenceViewsTests {
 machine expect(
     cond: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition cond {
         true -> {},
         false -> {
@@ -21,85 +22,114 @@ machine expect(
 
 public machine byte_view_reborrows_respect_all_ceilings()
     satisfies PsiSemanticsReferenceViewsTests::run
-    crashes? Trap {
-    let owned: u8 = |rv|::RV_ACCESS_OWNED;
-    let shared: u8 = |rv|::RV_ACCESS_SHARED;
-    let writable: u8 = |rv|::RV_ACCESS_MUTABLE;
-    let write_only: u8 = |rv|::RV_ACCESS_WRITE_ONLY;
-    let absent: u8 = |rv|::RV_ACCESS_NONE;
-    let plain: |rv|::ViewShapeSpec = |rv|::ViewShapeSpec { kind: |rv|::RV_SHAPE_BORROWED_BYTES, .. };
-    let reader: |rv|::ViewShapeSpec = |rv|::ViewShapeSpec { kind: |rv|::RV_SHAPE_BORROWED_BYTES, access: shared, .. };
-    let writer: |rv|::ViewShapeSpec = |rv|::ViewShapeSpec { kind: |rv|::RV_SHAPE_BORROWED_BYTES, access: write_only, .. };
-    expect(|rv|::descriptor_reborrow_shapes_match(reader, owned, absent, plain, shared));
-    expect(|rv|::descriptor_reborrow_shapes_match(plain, owned, writable, plain, writable));
-    expect(|rv|::descriptor_reborrow_shapes_match(plain, owned, writable, writer, write_only));
-    expect(|rv|::descriptor_reborrow_shapes_match(writer, write_only, absent, plain, write_only));
-    expect(!|rv|::descriptor_reborrow_shapes_match(plain, owned, absent, reader, shared));
-    expect(!|rv|::descriptor_reborrow_shapes_match(plain, owned, owned, plain, owned));
-    expect(!|rv|::descriptor_reborrow_shapes_match(plain, owned, owned, reader, shared));
-    expect(!|rv|::descriptor_reborrow_shapes_match(reader, writable, writable, plain, write_only));
-    expect(!|rv|::descriptor_reborrow_shapes_match(writer, writable, shared, plain, write_only));
-    expect(!|rv|::descriptor_reborrow_shapes_match(writer, writable, absent, reader, write_only));
-    expect(!|rv|::descriptor_reborrow_shapes_match(plain, absent, absent, plain, absent));
+    crashes? Trap
+{
+    let owned: u8 = |reference_views|::RV_ACCESS_OWNED;
+    let shared: u8 = |reference_views|::RV_ACCESS_SHARED;
+    let writable: u8 = |reference_views|::RV_ACCESS_MUTABLE;
+    let write_only: u8 = |reference_views|::RV_ACCESS_WRITE_ONLY;
+    let absent: u8 = |reference_views|::RV_ACCESS_NONE;
+    let plain: |reference_views|::ViewShapeSpec = |reference_views|::ViewShapeSpec { kind: |reference_views|::RV_SHAPE_BORROWED_BYTES, .. };
+    let reader: |reference_views|::ViewShapeSpec = |reference_views|::ViewShapeSpec {
+        kind: |reference_views|::RV_SHAPE_BORROWED_BYTES,
+        access: shared,
+        ..
+    };
+    let writer: |reference_views|::ViewShapeSpec = |reference_views|::ViewShapeSpec {
+        kind: |reference_views|::RV_SHAPE_BORROWED_BYTES,
+        access: write_only,
+        ..
+    };
+    expect(|reference_views|::descriptor_reborrow_shapes_match(reader, owned, absent, plain, shared));
+    expect(|reference_views|::descriptor_reborrow_shapes_match(plain, owned, writable, plain, writable));
+    expect(|reference_views|::descriptor_reborrow_shapes_match(plain, owned, writable, writer, write_only));
+    expect(|reference_views|::descriptor_reborrow_shapes_match(writer, write_only, absent, plain, write_only));
+    expect(!|reference_views|::descriptor_reborrow_shapes_match(plain, owned, absent, reader, shared));
+    expect(!|reference_views|::descriptor_reborrow_shapes_match(plain, owned, owned, plain, owned));
+    expect(!|reference_views|::descriptor_reborrow_shapes_match(plain, owned, owned, reader, shared));
+    expect(!|reference_views|::descriptor_reborrow_shapes_match(reader, writable, writable, plain, write_only));
+    expect(!|reference_views|::descriptor_reborrow_shapes_match(writer, writable, shared, plain, write_only));
+    expect(!|reference_views|::descriptor_reborrow_shapes_match(writer, writable, absent, reader, write_only));
+    expect(!|reference_views|::descriptor_reborrow_shapes_match(plain, absent, absent, plain, absent));
 }
 
 public machine reference_view_reborrow_and_mutability_upgrade_test()
     satisfies PsiSemanticsReferenceViewsTests::run
-    crashes? Trap {
-    let view_mut: |rv|::ViewShapeSpec = |rv|::ViewShapeSpec {
-        kind: |rv|::RV_SHAPE_ELEMENT_VIEW,
+    crashes? Trap
+{
+    let view_mut: |reference_views|::ViewShapeSpec = |reference_views|::ViewShapeSpec {
+        kind: |reference_views|::RV_SHAPE_ELEMENT_VIEW,
         payload_type_id: 7u32,
         byte_capacity: 0u64,
-        access: |rv|::RV_ACCESS_MUTABLE
+        access: |reference_views|::RV_ACCESS_MUTABLE
     };
-    let view_shared: |rv|::ViewShapeSpec = |rv|::ViewShapeSpec {
-        kind: |rv|::RV_SHAPE_ELEMENT_VIEW,
+    let view_shared: |reference_views|::ViewShapeSpec = |reference_views|::ViewShapeSpec {
+        kind: |reference_views|::RV_SHAPE_ELEMENT_VIEW,
         payload_type_id: 7u32,
         byte_capacity: 0u64,
-        access: |rv|::RV_ACCESS_SHARED
+        access: |reference_views|::RV_ACCESS_SHARED
     };
-    let view_other: |rv|::ViewShapeSpec = |rv|::ViewShapeSpec {
-        kind: |rv|::RV_SHAPE_ELEMENT_VIEW,
+    let view_other: |reference_views|::ViewShapeSpec = |reference_views|::ViewShapeSpec {
+        kind: |reference_views|::RV_SHAPE_ELEMENT_VIEW,
         payload_type_id: 8u32,
         byte_capacity: 0u64,
-        access: |rv|::RV_ACCESS_SHARED
+        access: |reference_views|::RV_ACCESS_SHARED
     };
 
     // Mutable view can be reborrowed as Shared; Shared cannot be reborrowed as Mutable.
-    expect(|rv|::descriptor_reborrow_shapes_match(view_mut, |rv|::RV_ACCESS_MUTABLE, |rv|::RV_ACCESS_NONE, view_shared, |rv|::RV_ACCESS_SHARED));
-    expect(!|rv|::descriptor_reborrow_shapes_match(view_shared, |rv|::RV_ACCESS_SHARED, |rv|::RV_ACCESS_NONE, view_mut, |rv|::RV_ACCESS_MUTABLE));
-    expect(!|rv|::descriptor_reborrow_shapes_match(view_mut, |rv|::RV_ACCESS_MUTABLE, |rv|::RV_ACCESS_NONE, view_other, |rv|::RV_ACCESS_SHARED));
+    expect(|reference_views|::descriptor_reborrow_shapes_match(
+        view_mut,
+        |reference_views|::RV_ACCESS_MUTABLE,
+        |reference_views|::RV_ACCESS_NONE,
+        view_shared,
+        |reference_views|::RV_ACCESS_SHARED
+    ));
+    expect(!|reference_views|::descriptor_reborrow_shapes_match(
+        view_shared,
+        |reference_views|::RV_ACCESS_SHARED,
+        |reference_views|::RV_ACCESS_NONE,
+        view_mut,
+        |reference_views|::RV_ACCESS_MUTABLE
+    ));
+    expect(!|reference_views|::descriptor_reborrow_shapes_match(
+        view_mut,
+        |reference_views|::RV_ACCESS_MUTABLE,
+        |reference_views|::RV_ACCESS_NONE,
+        view_other,
+        |reference_views|::RV_ACCESS_SHARED
+    ));
 
     // Mutability upgrade: Shared -> Mutable on same geometry succeeds; Shared -> Shared fails.
-    let ref_shared: |rv|::ViewShapeSpec = |rv|::ViewShapeSpec {
-        kind: |rv|::RV_SHAPE_REFERENCE,
+    let ref_shared: |reference_views|::ViewShapeSpec = |reference_views|::ViewShapeSpec {
+        kind: |reference_views|::RV_SHAPE_REFERENCE,
         payload_type_id: 12u32,
         byte_capacity: 0u64,
-        access: |rv|::RV_ACCESS_SHARED
+        access: |reference_views|::RV_ACCESS_SHARED
     };
-    let ref_mut: |rv|::ViewShapeSpec = |rv|::ViewShapeSpec {
-        kind: |rv|::RV_SHAPE_REFERENCE,
+    let ref_mut: |reference_views|::ViewShapeSpec = |reference_views|::ViewShapeSpec {
+        kind: |reference_views|::RV_SHAPE_REFERENCE,
         payload_type_id: 12u32,
         byte_capacity: 0u64,
-        access: |rv|::RV_ACCESS_MUTABLE
+        access: |reference_views|::RV_ACCESS_MUTABLE
     };
-    expect(|rv|::mutability_upgrade_shapes_match(ref_shared, |rv|::RV_ACCESS_NONE, ref_mut));
-    expect(!|rv|::mutability_upgrade_shapes_match(ref_shared, |rv|::RV_ACCESS_NONE, ref_shared));
-    expect(|rv|::mutability_upgrade_shapes_match(view_shared, |rv|::RV_ACCESS_NONE, view_mut));
+    expect(|reference_views|::mutability_upgrade_shapes_match(ref_shared, |reference_views|::RV_ACCESS_NONE, ref_mut));
+    expect(!|reference_views|::mutability_upgrade_shapes_match(ref_shared, |reference_views|::RV_ACCESS_NONE, ref_shared));
+    expect(|reference_views|::mutability_upgrade_shapes_match(view_shared, |reference_views|::RV_ACCESS_NONE, view_mut));
 }
 
 public machine entry_values_selection_qualifications_and_accessor_boundary_test()
     satisfies PsiSemanticsReferenceViewsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable contracts: [u32; 2];
     contracts[0u64] = 5u32;
     contracts[1u64] = 6u32;
-    mutable descs: [|ev|::CallableDescriptorRow; 1];
-    descs[0u64] = |ev|::CallableDescriptorRow { descriptor_id: 40u32, contract_id: 5u32, machine_id: 77u32 };
+    mutable descs: [|entry_values|::CallableDescriptorRow; 1];
+    descs[0u64] = |entry_values|::CallableDescriptorRow { descriptor_id: 40u32, contract_id: 5u32, machine_id: 77u32 };
 
-    let hit: |ev|::SelectedMachineResult = |ev|::selected_callable_machine(true, 5u32, 40u32, 5u32, @contracts[..], 2u64, @descs[..], 1u64);
+    let hit: |entry_values|::SelectedMachineResult = |entry_values|::selected_callable_machine(true, 5u32, 40u32, 5u32, @contracts[..], 2u64, @descs[..], 1u64);
     expect(hit.found && hit.machine_id == 77u32);
-    let miss: |ev|::SelectedMachineResult = |ev|::selected_callable_machine(true, 6u32, 40u32, 5u32, @contracts[..], 2u64, @descs[..], 1u64);
+    let miss: |entry_values|::SelectedMachineResult = |entry_values|::selected_callable_machine(true, 6u32, 40u32, 5u32, @contracts[..], 2u64, @descs[..], 1u64);
     expect(!miss.found);
 
     mutable quals: [u32; 4];
@@ -108,53 +138,54 @@ public machine entry_values_selection_qualifications_and_accessor_boundary_test(
     add[0u64] = 10u32;
     add[1u64] = 30u32;
     add[2u64] = 20u32;
-    let qlen: u64 = |ev|::absorb_qualifications(@mutable quals[..], 1u64, @add[..], 3u64);
+    let qlen: u64 = |entry_values|::absorb_qualifications(@mutable quals[..], 1u64, @add[..], 3u64);
     expect(qlen == 3u64 && quals[0u64] == 10u32 && quals[1u64] == 20u32 && quals[2u64] == 30u32);
 
-    let proj_ok: |ev|::AccessRegionProjectionResult = |ev|::validate_access_region_leaf(32u32, 32u32, 4u64, 32u64, 16u64, 12u64, 8u64);
-    expect(proj_ok.status == |ev|::ACC_OK && proj_ok.byte_offset == 24u64);
-    let proj_oob: |ev|::AccessRegionProjectionResult = |ev|::validate_access_region_leaf(32u32, 32u32, 4u64, 32u64, 16u64, 10u64, 8u64);
-    expect(proj_oob.status == |ev|::ACC_ERR_BOUNDS_OR_OVERFLOW);
+    let proj_ok: |entry_values|::AccessRegionProjectionResult = |entry_values|::validate_access_region_leaf(32u32, 32u32, 4u64, 32u64, 16u64, 12u64, 8u64);
+    expect(proj_ok.status == |entry_values|::ACC_OK && proj_ok.byte_offset == 24u64);
+    let proj_oob: |entry_values|::AccessRegionProjectionResult = |entry_values|::validate_access_region_leaf(32u32, 32u32, 4u64, 32u64, 16u64, 10u64, 8u64);
+    expect(proj_oob.status == |entry_values|::ACC_ERR_BOUNDS_OR_OVERFLOW);
 
-    expect(|ev|::validate_accessor_structural_read(|ev|::ACC_OP_READ, false) == |ev|::ACC_ERR_NON_COPYABLE_READ);
-    expect(|ev|::validate_accessor_structural_read(|ev|::ACC_OP_WRITE, false) == |ev|::ACC_OK);
+    expect(|entry_values|::validate_accessor_structural_read(|entry_values|::ACC_OP_READ, false) == |entry_values|::ACC_ERR_NON_COPYABLE_READ);
+    expect(|entry_values|::validate_accessor_structural_read(|entry_values|::ACC_OP_WRITE, false) == |entry_values|::ACC_OK);
 }
 
 public machine test_wired_all_reference_views_entrypoints()
     satisfies PsiSemanticsReferenceViewsTests::run
-    crashes? Trap {
-    expect(|entrypoints|::reference_views_validate_accessor_structural_read(|ev|::ACC_OP_READ, false) == |ev|::ACC_ERR_NON_COPYABLE_READ);
-    expect(|entrypoints|::reference_views_validate_accessor_structural_read(|ev|::ACC_OP_WRITE, false) == |ev|::ACC_OK);
+    crashes? Trap
+{
+    expect(|entrypoints|::reference_views_validate_accessor_structural_read(|entry_values|::ACC_OP_READ, false) == |entry_values|::ACC_ERR_NON_COPYABLE_READ);
+    expect(|entrypoints|::reference_views_validate_accessor_structural_read(|entry_values|::ACC_OP_WRITE, false) == |entry_values|::ACC_OK);
 
-    let shape: |rv|::ViewShapeSpec = |rv|::ViewShapeSpec {
-        kind: |rv|::RV_SHAPE_ELEMENT_VIEW,
+    let shape: |reference_views|::ViewShapeSpec = |reference_views|::ViewShapeSpec {
+        kind: |reference_views|::RV_SHAPE_ELEMENT_VIEW,
         payload_type_id: 1u32,
         byte_capacity: 8u64,
-        access: |rv|::RV_ACCESS_SHARED
+        access: |reference_views|::RV_ACCESS_SHARED
     };
-    expect(|entrypoints|::reference_views_descriptor_declared_access(shape) == |rv|::RV_ACCESS_SHARED);
+    expect(|entrypoints|::reference_views_descriptor_declared_access(shape) == |reference_views|::RV_ACCESS_SHARED);
     expect(|entrypoints|::reference_views_descriptor_geometry_matches(shape, shape));
 
     // Nonzero-base contiguous descriptor lookup + tight-capacity duplicate absorb_qualifications.
     let dense_contracts: [u32; 3] = [10u32, 11u32, 12u32];
-    let dense_descs: [|ev|::CallableDescriptorRow; 3] = [
-        |ev|::CallableDescriptorRow {
+    let dense_descs: [|entry_values|::CallableDescriptorRow; 3] = [
+        |entry_values|::CallableDescriptorRow {
             descriptor_id: 100u32,
             contract_id: 10u32,
             machine_id: 500u32
         },
-        |ev|::CallableDescriptorRow {
+        |entry_values|::CallableDescriptorRow {
             descriptor_id: 101u32,
             contract_id: 11u32,
             machine_id: 501u32
         },
-        |ev|::CallableDescriptorRow {
+        |entry_values|::CallableDescriptorRow {
             descriptor_id: 102u32,
             contract_id: 12u32,
             machine_id: 502u32
         }
     ];
-    let hit_nonzero: |ev|::SelectedMachineResult = |ev|::selected_callable_machine(
+    let hit_nonzero: |entry_values|::SelectedMachineResult = |entry_values|::selected_callable_machine(
         true,
         12u32,
         102u32,
@@ -169,6 +200,6 @@ public machine test_wired_all_reference_views_entrypoints()
     // Tight capacity buffer: target has len 2, cap 3, source has 3 entries with 2 duplicates.
     mutable tight: [u32; 3] = [20u32, 10u32, 0u32];
     let tight_add: [u32; 3] = [10u32, 20u32, 15u32];
-    let tight_len: u64 = |ev|::absorb_qualifications(@mutable tight[..], 2u64, @tight_add[..], 3u64);
-    expect(tight_len == 3u64 && tight[0u64] == 10u32 && tight[1u64] == 15u32 && tight[2u64] == 20u32);
+    let tight_length: u64 = |entry_values|::absorb_qualifications(@mutable tight[..], 2u64, @tight_add[..], 3u64);
+    expect(tight_length == 3u64 && tight[0u64] == 10u32 && tight[1u64] == 15u32 && tight[2u64] == 20u32);
 }

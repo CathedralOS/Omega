@@ -547,8 +547,8 @@ impl EdgeWorkTable {
     const LINEAR_LIMIT: usize = 8;
 
     fn new(mut edge_work: Vec<super::EdgeWork>) -> Self {
-        let len = edge_work.len();
-        let keys = if len > Self::LINEAR_LIMIT {
+        let edge_work_count = edge_work.len();
+        let keys = if edge_work_count > Self::LINEAR_LIMIT {
             if !edge_work.is_sorted_by_key(|work| work.edge) {
                 edge_work.sort_by_key(|work| work.edge);
             }
@@ -560,7 +560,7 @@ impl EdgeWorkTable {
         Self {
             entries,
             keys,
-            remaining: len,
+            remaining: edge_work_count,
         }
     }
 
@@ -711,14 +711,14 @@ impl FallthroughChainIndex {
     }
 
     fn record(&mut self, source_id: SelectedBlockId, target: SelectedBlockId) {
-        let target_idx = target.0 as usize;
-        let source_idx = source_id.0 as usize;
-        let needed = target_idx.max(source_idx) + 1;
+        let target_index = target.0 as usize;
+        let source_index = source_id.0 as usize;
+        let needed = target_index.max(source_index) + 1;
         if needed > self.slots.len() {
             self.slots.resize(needed, FallthroughSlot::EMPTY);
         }
-        self.slots[target_idx].claimed = true;
-        self.slots[source_idx].next_target = target.0;
+        self.slots[target_index].claimed = true;
+        self.slots[source_index].next_target = target.0;
     }
 
     fn can_fall_through_directly(
@@ -874,13 +874,13 @@ impl BlockHeatAnalysis {
         // 2. Reachable RPO from `entry_block`.
         let mut rpo: Vec<u32> = Vec::with_capacity(block_count);
         let mut rpo_num = vec![NONE_BLOCK_SLOT; block_count];
-        let entry_idx = block_index
+        let entry_index = block_index
             .get(entry_block.0 as usize)
             .copied()
             .unwrap_or(NONE_BLOCK_SLOT);
-        if entry_idx != NONE_BLOCK_SLOT {
+        if entry_index != NONE_BLOCK_SLOT {
             let mut visited = vec![false; block_count];
-            let mut stack: Vec<(u32, bool)> = vec![(entry_idx, false)];
+            let mut stack: Vec<(u32, bool)> = vec![(entry_index, false)];
             while let Some((node, expanded)) = stack.pop() {
                 if expanded {
                     rpo.push(node);
@@ -981,8 +981,8 @@ impl BlockHeatAnalysis {
 
         // 3. Cooper-Harvey-Kennedy immediate dominators over reachable blocks.
         let mut idom = vec![NONE_BLOCK_SLOT; block_count];
-        if entry_idx != NONE_BLOCK_SLOT {
-            idom[entry_idx as usize] = entry_idx;
+        if entry_index != NONE_BLOCK_SLOT {
+            idom[entry_index as usize] = entry_index;
             let intersect = |mut first_node: u32, mut second_node: u32, idom: &[u32]| -> u32 {
                 while first_node != second_node {
                     while rpo_num[first_node as usize] > rpo_num[second_node as usize] {
@@ -1300,7 +1300,7 @@ fn maybe_invert_branch_for_fallthrough(
         return;
     }
 
-    let dummy_inst = selected_instructions::SelectedInstruction {
+    let dummy_instruction = selected_instructions::SelectedInstruction {
         id: SelectedInstructionId(0),
         kind: SelectedInstructionKind::Jump,
         constraint: register_model::RegisterConstraintKey::instruction(0),
@@ -1311,7 +1311,7 @@ fn maybe_invert_branch_for_fallthrough(
         provenance: SelectedInstructionProvenance::default(),
     };
     let placeholder = SelectedTerminator::Jump {
-        instruction: dummy_inst,
+        instruction: dummy_instruction,
         successor: SelectedSuccessor {
             role: SelectedSuccessorRole::Semantic,
             psi_edge: None,
@@ -1916,35 +1916,37 @@ mod tests {
             .operands[0]
                 .class;
 
-            let param_reg = VirtualRegisterId(0);
-            let arg_reg = VirtualRegisterId(1);
+            let parameter_register = VirtualRegisterId(0);
+            let argument_register = VirtualRegisterId(1);
             let target_block = BlockId::new(2).unwrap();
             let edge_id = EdgeId::new(1).unwrap();
-            let addr_param_place = PlaceId::new(10).unwrap();
-            let addr_arg_place = PlaceId::new(11).unwrap();
+            let address_parameter_place = PlaceId::new(10).unwrap();
+            let address_argument_place = PlaceId::new(11).unwrap();
             let dest_slot = LocalStorageSlotId::StructuralBlockParameter {
                 block: target_block,
-                place: addr_param_place,
+                place: address_parameter_place,
             };
 
-            let jump_inst = crate::instruction_selection::selection::constraints::instruction(
-                SelectedInstructionId(0),
-                SelectedInstructionKind::Jump,
-                constraints.jump,
-                &[],
-                SelectedInstructionProvenance::default(),
-                catalog,
-            )
-            .unwrap();
-            let ret_inst = crate::instruction_selection::selection::constraints::instruction(
-                SelectedInstructionId(1),
-                SelectedInstructionKind::ReturnUnit,
-                constraints.return_unit,
-                &[],
-                SelectedInstructionProvenance::default(),
-                catalog,
-            )
-            .unwrap();
+            let jump_instruction =
+                crate::instruction_selection::selection::constraints::instruction(
+                    SelectedInstructionId(0),
+                    SelectedInstructionKind::Jump,
+                    constraints.jump,
+                    &[],
+                    SelectedInstructionProvenance::default(),
+                    catalog,
+                )
+                .unwrap();
+            let return_instruction =
+                crate::instruction_selection::selection::constraints::instruction(
+                    SelectedInstructionId(1),
+                    SelectedInstructionKind::ReturnUnit,
+                    constraints.return_unit,
+                    &[],
+                    SelectedInstructionProvenance::default(),
+                    catalog,
+                )
+                .unwrap();
 
             let mut function = SelectedFunction {
                 entry_block: SelectedBlockId(0),
@@ -1954,7 +1956,7 @@ mod tests {
                         origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
                         instructions: Vec::new(),
                         terminator: SelectedTerminator::Jump {
-                            instruction: jump_inst,
+                            instruction: jump_instruction,
                             successor: SelectedSuccessor {
                                 role: SelectedSuccessorRole::Semantic,
                                 psi_edge: Some(edge_id),
@@ -1967,20 +1969,20 @@ mod tests {
                                         scalar_type: u64_ty,
                                     },
                                     transport: SelectedValueTransport::Registers {
-                                        argument: arg_reg,
-                                        parameter: param_reg,
+                                        argument: argument_register,
+                                        parameter: parameter_register,
                                     },
                                 }],
                                 structural_bindings: vec![SelectedStructuralBinding {
                                     semantic: AbstractStructuralBinding {
-                                        parameter: addr_param_place,
+                                        parameter: address_parameter_place,
                                         argument: StructuralArgument::whole(
-                                            addr_arg_place,
+                                            address_argument_place,
                                             StructuralAccess::Owned,
                                         ),
                                     },
                                     transport: SelectedStructuralTransport::Address {
-                                        base: SelectedAddressBase::Register(param_reg),
+                                        base: SelectedAddressBase::Register(parameter_register),
                                         byte_offset: 0,
                                         byte_count: 8,
                                         destination: dest_slot,
@@ -1997,7 +1999,7 @@ mod tests {
                         origin: SelectedBlockOrigin::Source(target_block),
                         instructions: Vec::new(),
                         terminator: SelectedTerminator::Return {
-                            instruction: ret_inst,
+                            instruction: return_instruction,
                             psi_return_edge: EdgeId::new(2).unwrap(),
                         },
                     },
@@ -2021,7 +2023,7 @@ mod tests {
                     boundary_settlements: Vec::new(),
                     virtual_registers: vec![
                         VirtualRegister {
-                            id: param_reg,
+                            id: parameter_register,
                             scalar_type: u64_ty,
                             class: gpr,
                             origin: VirtualRegisterOrigin::BlockParameter {
@@ -2033,7 +2035,7 @@ mod tests {
                             entry_fixed_view: None,
                         },
                         VirtualRegister {
-                            id: arg_reg,
+                            id: argument_register,
                             scalar_type: u64_ty,
                             class: gpr,
                             origin: VirtualRegisterOrigin::EntryParameter {
@@ -2073,7 +2075,7 @@ mod tests {
             else {
                 panic!("scalar binding retains register transport");
             };
-            assert_eq!(parameter, param_reg);
+            assert_eq!(parameter, parameter_register);
 
             let last_param_use = bridge
                 .instructions
@@ -2081,7 +2083,7 @@ mod tests {
                 .rposition(|inst| {
                     inst.operands
                         .iter()
-                        .any(|operand| operand.virtual_register == param_reg)
+                        .any(|operand| operand.virtual_register == parameter_register)
                 })
                 .expect("structural address store reads target parameter");
             let transfer_def = bridge

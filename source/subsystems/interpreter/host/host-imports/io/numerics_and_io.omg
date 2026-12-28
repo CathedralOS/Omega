@@ -320,8 +320,8 @@ public machine check_buffered_stream_write(
                     match write_byte_count > stream_remaining {
                         true -> STREAM_WRITE_STREAM_LIMIT_EXCEEDED,
                         false -> {
-                            let max_addable: u64 = 18446744073709551615u64 - current_stdout_bytes;
-                            let combined_current: u64 = match current_stderr_bytes > max_addable {
+                            let maximum_addable: u64 = 18446744073709551615u64 - current_stdout_bytes;
+                            let combined_current: u64 = match current_stderr_bytes > maximum_addable {
                                 true -> 18446744073709551615u64,
                                 false -> current_stdout_bytes + current_stderr_bytes
                             };

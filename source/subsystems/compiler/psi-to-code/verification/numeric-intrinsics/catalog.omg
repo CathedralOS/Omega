@@ -2,10 +2,10 @@
 // and check scalar signatures against the operation catalog.
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/verification/numeric-intrinsics/catalog.rs` 1:1.
 
-use {compiler_foundation}/language-core/intrinsics/builtin_function.omg as bf;
+use {compiler_foundation}/language-core/intrinsics/builtin_function.omg;
 use {compiler_foundation}/numerics/arithmetic.omg as arith;
-use {compiler_foundation}/numerics/integer_carrier.omg as ic;
-use {compiler_foundation}/semantic-records/scalars/scalars.omg as sc;
+use {compiler_foundation}/numerics/integer_carrier.omg;
+use {compiler_foundation}/semantic-records/scalars/scalars.omg;
 
 // CompilerIntrinsicExecutionIdentity kinds.
 public const EXEC_ID_NONE: u8 = 0u8;
@@ -170,7 +170,7 @@ public machine exec_id_is_numeric(
     let outcome: bool8 = match id.kind {
         1u8 -> true,
         2u8 ->
-            match |bf|::builtin_fn_is_float_family(id.builtin_ordinal) {
+            match |builtin_function|::builtin_fn_is_float_family(id.builtin_ordinal) {
                 true -> true,
                 false -> false
             },
@@ -200,13 +200,13 @@ public machine realization_op_eq(
 }
 
 machine nearest_arithmetic(
-    op_entry: u8,
+    operation_entry: u8,
     format: u8
 ) -> OptRealization {
     OptRealization {
         some: true,
         value: NearestIeeeFloatArithmeticRealization {
-            operation: op_entry,
+            operation: operation_entry,
             binary_op: FBIN_NONE,
             compare_rel: 0u8,
             rounding: ROUND_NONE,
@@ -220,7 +220,7 @@ machine nearest_arithmetic(
 }
 
 machine nearest_directed_binary(
-    bin_op: u8,
+    bin_operation: u8,
     rounding: u8,
     format: u8
 ) -> OptRealization {
@@ -228,7 +228,7 @@ machine nearest_directed_binary(
         some: true,
         value: NearestIeeeFloatArithmeticRealization {
             operation: OP_DIRECTED_BINARY,
-            binary_op: bin_op,
+            binary_op: bin_operation,
             compare_rel: 0u8,
             rounding: rounding,
             carrier: CARRIER_NONE,
@@ -283,8 +283,8 @@ machine nearest_directed_fma(
 machine format_bearing_builtin(
     ord: u64
 ) -> OptRealization {
-    let f32: u8 = |sc|::IEEE_FMT_BINARY32;
-    let f64: u8 = |sc|::IEEE_FMT_BINARY64;
+    let f32: u8 = |scalars|::IEEE_FMT_BINARY32;
+    let f64: u8 = |scalars|::IEEE_FMT_BINARY64;
     let outcome: OptRealization = match ord {
         31u64 -> nearest_arithmetic(OP_CLASSIFY, f32),
         32u64 -> nearest_arithmetic(OP_CLASSIFY, f64),
@@ -367,8 +367,8 @@ machine numeric_to_ieee_format(
     numeric: CompilerNumericType
 ) -> u8 {
     transition numeric.kind {
-        1u8 -> |sc|::IEEE_FMT_BINARY32,
-        2u8 -> |sc|::IEEE_FMT_BINARY64,
+        1u8 -> |scalars|::IEEE_FMT_BINARY32,
+        2u8 -> |scalars|::IEEE_FMT_BINARY64,
         _ -> IEEE_FMT_NONE
     }
 }
@@ -382,7 +382,7 @@ public machine catalog_realization(
     let outcome: OptRealization = match identity.kind {
         1u8 -> {
             let fmt: u8 = identity.format;
-            match fmt != |sc|::IEEE_FMT_BINARY32 && fmt != |sc|::IEEE_FMT_BINARY64 {
+            match fmt != |scalars|::IEEE_FMT_BINARY32 && fmt != |scalars|::IEEE_FMT_BINARY64 {
                 true -> none,
                 false ->
                     match identity.primitive_op {
@@ -390,12 +390,12 @@ public machine catalog_realization(
                         2u8 -> nearest_arithmetic(OP_SUBTRACT, fmt),
                         3u8 -> nearest_arithmetic(OP_MULTIPLY, fmt),
                         4u8 -> nearest_arithmetic(OP_DIVIDE, fmt),
-                        5u8 -> make_compare(|sc|::IEEE_CMP_EQUAL, fmt),
-                        6u8 -> make_compare(|sc|::IEEE_CMP_NOT_EQUAL, fmt),
-                        7u8 -> make_compare(|sc|::IEEE_CMP_LESS, fmt),
-                        8u8 -> make_compare(|sc|::IEEE_CMP_LESS_OR_EQUAL, fmt),
-                        9u8 -> make_compare(|sc|::IEEE_CMP_GREATER, fmt),
-                        10u8 -> make_compare(|sc|::IEEE_CMP_GREATER_OR_EQUAL, fmt),
+                        5u8 -> make_compare(|scalars|::IEEE_CMP_EQUAL, fmt),
+                        6u8 -> make_compare(|scalars|::IEEE_CMP_NOT_EQUAL, fmt),
+                        7u8 -> make_compare(|scalars|::IEEE_CMP_LESS, fmt),
+                        8u8 -> make_compare(|scalars|::IEEE_CMP_LESS_OR_EQUAL, fmt),
+                        9u8 -> make_compare(|scalars|::IEEE_CMP_GREATER, fmt),
+                        10u8 -> make_compare(|scalars|::IEEE_CMP_GREATER_OR_EQUAL, fmt),
                         _ -> none
                     }
             }
@@ -405,7 +405,7 @@ public machine catalog_realization(
             match fb.some {
                 true -> fb,
                 false ->
-                    match !has_boundary_format || (boundary_format != |sc|::IEEE_FMT_BINARY32 && boundary_format != |sc|::IEEE_FMT_BINARY64) {
+                    match !has_boundary_format || (boundary_format != |scalars|::IEEE_FMT_BINARY32 && boundary_format != |scalars|::IEEE_FMT_BINARY64) {
                         true -> none,
                         false ->
                             match identity.builtin_ordinal {
@@ -423,18 +423,18 @@ public machine catalog_realization(
             }
         },
         3u8 ->
-            match identity.format == |sc|::IEEE_FMT_BINARY32 || identity.format == |sc|::IEEE_FMT_BINARY64 {
+            match identity.format == |scalars|::IEEE_FMT_BINARY32 || identity.format == |scalars|::IEEE_FMT_BINARY64 {
                 true -> nearest_arithmetic(OP_NEGATE, identity.format),
                 false -> none
             },
         4u8 -> {
-            let src_fmt: u8 = numeric_to_ieee_format(identity.conv_source);
-            let dst_fmt: u8 = numeric_to_ieee_format(identity.conv_target);
+            let source_fmt: u8 = numeric_to_ieee_format(identity.conv_source);
+            let destination_fmt: u8 = numeric_to_ieee_format(identity.conv_target);
             let dom: u8 = identity.conv_domain;
-            match src_fmt != 0u8 && dst_fmt != 0u8 && dom == |arith|::ARITH_EXACT && src_fmt != dst_fmt {
-                true -> nearest_arithmetic(OP_CONVERT_FORMAT, dst_fmt),
+            match source_fmt != 0u8 && destination_fmt != 0u8 && dom == |arith|::ARITH_EXACT && source_fmt != destination_fmt {
+                true -> nearest_arithmetic(OP_CONVERT_FORMAT, destination_fmt),
                 false ->
-                    match src_fmt == 0u8 && dst_fmt != 0u8 && dom == |arith|::ARITH_EXACT {
+                    match source_fmt == 0u8 && destination_fmt != 0u8 && dom == |arith|::ARITH_EXACT {
                         true -> {
                             let byte: u8 = exact_integer_carrier(identity.conv_source);
                             match byte == CARRIER_NONE {
@@ -449,7 +449,7 @@ public machine catalog_realization(
                                             rounding: ROUND_NONE,
                                             carrier: byte,
                                             trunc_domain: F2I_NONE,
-                                            format: dst_fmt,
+                                            format: destination_fmt,
                                             has_x86_fma: false,
                                             x86_fma_profile: 0u8
                                         }
@@ -457,7 +457,7 @@ public machine catalog_realization(
                             }
                         },
                         false ->
-                            match src_fmt != 0u8 && dst_fmt == 0u8 {
+                            match source_fmt != 0u8 && destination_fmt == 0u8 {
                                 true -> {
                                     let f2i_dom: u8 = match dom {
                                         1u8 -> F2I_EXACT,
@@ -478,7 +478,7 @@ public machine catalog_realization(
                                                     rounding: ROUND_NONE,
                                                     carrier: char_byte,
                                                     trunc_domain: f2i_dom,
-                                                    format: src_fmt,
+                                                    format: source_fmt,
                                                     has_x86_fma: false,
                                                     x86_fma_profile: 0u8
                                                 }
@@ -517,10 +517,10 @@ public machine catalog_realization(
 
 public machine carrier_to_scalar(
     carrier: u8
-) -> |sc|::ScalarTypeDesc {
+) -> |scalars|::ScalarTypeDesc {
     let signed: u8 = match carrier <= CARRIER_I64 {
-        true -> |ic|::SIGN_SIGNED,
-        false -> |ic|::SIGN_UNSIGNED
+        true -> |integer_carrier|::SIGN_SIGNED,
+        false -> |integer_carrier|::SIGN_UNSIGNED
     };
     let bits: u16 = match carrier {
         1u8 -> 8u16,
@@ -533,9 +533,9 @@ public machine carrier_to_scalar(
         8u8 -> 64u16,
         _ -> 0u16
     };
-    |sc|::ScalarTypeDesc {
-        kind: |sc|::SCALAR_TYPE_INTEGER,
-        int_carrier: |sc|::INT_CARRIER_FIXED,
+    |scalars|::ScalarTypeDesc {
+        kind: |scalars|::SCALAR_TYPE_INTEGER,
+        int_carrier: |scalars|::INT_CARRIER_FIXED,
         int_sign: signed,
         int_bits: bits,
         float_format: 0u8,
@@ -544,8 +544,8 @@ public machine carrier_to_scalar(
 }
 
 public machine scalar_eq(
-    left: |sc|::ScalarTypeDesc,
-    right: |sc|::ScalarTypeDesc
+    left: |scalars|::ScalarTypeDesc,
+    right: |scalars|::ScalarTypeDesc
 ) -> bool8 {
     left.kind == right.kind && left.int_carrier == right.int_carrier && left.int_sign == right.int_sign && left.int_bits == right.int_bits && left.float_format == right.float_format
         && left.callable_contract_id == right.callable_contract_id
@@ -553,9 +553,9 @@ public machine scalar_eq(
 
 public machine scalar_float(
     fmt: u8
-) -> |sc|::ScalarTypeDesc {
-    |sc|::ScalarTypeDesc {
-        kind: |sc|::SCALAR_TYPE_IEEE_FLOAT,
+) -> |scalars|::ScalarTypeDesc {
+    |scalars|::ScalarTypeDesc {
+        kind: |scalars|::SCALAR_TYPE_IEEE_FLOAT,
         int_carrier: 0u8,
         int_sign: 0u8,
         int_bits: 0u16,
@@ -565,9 +565,9 @@ public machine scalar_float(
 }
 
 public machine scalar_bool(
-) -> |sc|::ScalarTypeDesc {
-    |sc|::ScalarTypeDesc {
-        kind: |sc|::SCALAR_TYPE_BOOLEAN,
+) -> |scalars|::ScalarTypeDesc {
+    |scalars|::ScalarTypeDesc {
+        kind: |scalars|::SCALAR_TYPE_BOOLEAN,
         int_carrier: 0u8,
         int_sign: 0u8,
         int_bits: 0u16,
@@ -578,22 +578,22 @@ public machine scalar_bool(
 
 public machine realization_signature_matches(
     range_value: NearestIeeeFloatArithmeticRealization,
-    scalar_params: @[|sc|::ScalarTypeDesc],
-    result_scalar: |sc|::ScalarTypeDesc
+    scalar_params: @[|scalars|::ScalarTypeDesc],
+    result_scalar: |scalars|::ScalarTypeDesc
 ) -> bool8 {
-    let format_valid: bool8 = range_value.format == |sc|::IEEE_FMT_BINARY32 || range_value.format == |sc|::IEEE_FMT_BINARY64;
+    let format_valid: bool8 = range_value.format == |scalars|::IEEE_FMT_BINARY32 || range_value.format == |scalars|::IEEE_FMT_BINARY64;
     let outcome: bool8 = match format_valid {
         false -> false,
         true -> {
-            let field_value: |sc|::ScalarTypeDesc = scalar_float(range_value.format);
-            let right: |sc|::ScalarTypeDesc = scalar_bool();
-            let other_fmt: u8 = match range_value.format == |sc|::IEEE_FMT_BINARY32 {
-                true -> |sc|::IEEE_FMT_BINARY64,
-                false -> |sc|::IEEE_FMT_BINARY32
+            let field_value: |scalars|::ScalarTypeDesc = scalar_float(range_value.format);
+            let right: |scalars|::ScalarTypeDesc = scalar_bool();
+            let other_fmt: u8 = match range_value.format == |scalars|::IEEE_FMT_BINARY32 {
+                true -> |scalars|::IEEE_FMT_BINARY64,
+                false -> |scalars|::IEEE_FMT_BINARY32
             };
             let carrier_valid: bool8 = range_value.carrier >= CARRIER_I8 && range_value.carrier <= CARRIER_U64;
-            let compare_rel_valid: bool8 = range_value.compare_rel <= |sc|::IEEE_CMP_GREATER_OR_EQUAL;
-            let bin_op_valid: bool8 = range_value.binary_op >= FBIN_ADD && range_value.binary_op <= FBIN_DIVIDE;
+            let compare_rel_valid: bool8 = range_value.compare_rel <= |scalars|::IEEE_CMP_GREATER_OR_EQUAL;
+            let bin_operation_valid: bool8 = range_value.binary_op >= FBIN_ADD && range_value.binary_op <= FBIN_DIVIDE;
             let rounding_valid: bool8 = range_value.rounding >= ROUND_TOWARD_ZERO && range_value.rounding <= ROUND_TOWARD_NEGATIVE;
             let trunc_domain_valid: bool8 = range_value.trunc_domain >= F2I_EXACT && range_value.trunc_domain <= F2I_TRAPPING;
             match range_value.operation {
@@ -647,7 +647,7 @@ public machine realization_signature_matches(
                         field_value
                     ) && scalar_eq(result_scalar, field_value),
                 17u8 ->
-                    bin_op_valid && rounding_valid && scalar_params.length == 2u64 && scalar_eq(scalar_params[0], field_value) && scalar_eq(
+                    bin_operation_valid && rounding_valid && scalar_params.length == 2u64 && scalar_eq(scalar_params[0], field_value) && scalar_eq(
                         scalar_params[1],
                         field_value
                     ) && scalar_eq(result_scalar, field_value),

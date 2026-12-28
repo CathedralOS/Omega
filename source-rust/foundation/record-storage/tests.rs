@@ -149,8 +149,8 @@ fn varint_roundtrip_and_overflow_refusal() {
             decode::<usize>(&bytes, RecordLimits::default()).unwrap(),
             value
         );
-        for len in 0..bytes.len() {
-            assert!(decode::<usize>(&bytes[..len], RecordLimits::default()).is_err());
+        for prefix_length in 0..bytes.len() {
+            assert!(decode::<usize>(&bytes[..prefix_length], RecordLimits::default()).is_err());
         }
     }
     let overflow = [0xffu8, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x02];
@@ -578,16 +578,16 @@ fn bulk_byte_containers_preserve_wire_format_sharing_and_limits() {
     assert!(Arc::ptr_eq(&restored.shared_first, &restored.shared_second));
 
     // Every truncation point of every byte container fails cleanly.
-    for len in 0..encoded_digest.len() {
-        assert!(decode::<[u8; 32]>(&encoded_digest[..len], limits).is_err());
+    for prefix_length in 0..encoded_digest.len() {
+        assert!(decode::<[u8; 32]>(&encoded_digest[..prefix_length], limits).is_err());
     }
     let encoded_vec = encode(&bundle.vec_bytes, limits).unwrap();
-    for len in 0..encoded_vec.len() {
-        assert!(decode::<Vec<u8>>(&encoded_vec[..len], limits).is_err());
+    for prefix_length in 0..encoded_vec.len() {
+        assert!(decode::<Vec<u8>>(&encoded_vec[..prefix_length], limits).is_err());
     }
     let encoded_arc = encode(&bundle.shared_first, limits).unwrap();
-    for len in 0..encoded_arc.len() {
-        assert!(decode::<Arc<[u8]>>(&encoded_arc[..len], limits).is_err());
+    for prefix_length in 0..encoded_arc.len() {
+        assert!(decode::<Arc<[u8]>>(&encoded_arc[..prefix_length], limits).is_err());
     }
 }
 
@@ -690,23 +690,23 @@ fn bulk_primitive_slices_and_arrays_roundtrip_and_reject_malformed() {
 
     // Truncated u32 vec & array fail cleanly.
     let encoded_u32s = encode(&bundle.u32s, limits).unwrap();
-    for len in 0..encoded_u32s.len() {
-        assert!(decode::<Vec<u32>>(&encoded_u32s[..len], limits).is_err());
+    for prefix_length in 0..encoded_u32s.len() {
+        assert!(decode::<Vec<u32>>(&encoded_u32s[..prefix_length], limits).is_err());
     }
     let encoded_fixed = encode(&bundle.fixed_u32, limits).unwrap();
-    for len in 0..encoded_fixed.len() {
-        assert!(decode::<[u32; 4]>(&encoded_fixed[..len], limits).is_err());
+    for prefix_length in 0..encoded_fixed.len() {
+        assert!(decode::<[u32; 4]>(&encoded_fixed[..prefix_length], limits).is_err());
     }
 
     // Invalid boolean byte inside Vec<bool> and [bool; 5] reports exact position.
     let mut bad_flags = encode(&bundle.flags, limits).unwrap();
     bad_flags[3] = 2;
-    let err = decode::<Vec<bool>>(&bad_flags, limits).unwrap_err();
-    assert_eq!(err.position, 4);
+    let decoding_error = decode::<Vec<bool>>(&bad_flags, limits).unwrap_err();
+    assert_eq!(decoding_error.position, 4);
     let mut bad_fixed_flags = encode(&bundle.fixed_flags, limits).unwrap();
     bad_fixed_flags[4] = 9;
-    let err = decode::<[bool; 5]>(&bad_fixed_flags, limits).unwrap_err();
-    assert_eq!(err.position, 5);
+    let decoding_error = decode::<[bool; 5]>(&bad_fixed_flags, limits).unwrap_err();
+    assert_eq!(decoding_error.position, 5);
 }
 
 #[test]
@@ -741,12 +741,12 @@ fn varint_1_byte_2_byte_and_multi_byte_boundaries_roundtrip_and_preserve_error_p
     // 10-byte overflow reports position after the 10th byte; truncation reports EOF.
     let overflow_bytes = [0xffu8, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x02];
     let mut overflow_reader = RecordReader::<()>::new(&overflow_bytes, limits).unwrap();
-    let err = overflow_reader.read_var_u64().unwrap_err();
-    assert_eq!(err.position, 10);
+    let decoding_error = overflow_reader.read_var_u64().unwrap_err();
+    assert_eq!(decoding_error.position, 10);
 
-    let mut trunc_reader = RecordReader::<()>::new(&overflow_bytes[..9], limits).unwrap();
-    let trunc_err = trunc_reader.read_var_u64().unwrap_err();
-    assert_eq!(trunc_err.position, 9);
+    let mut truncated_reader = RecordReader::<()>::new(&overflow_bytes[..9], limits).unwrap();
+    let truncated_error = truncated_reader.read_var_u64().unwrap_err();
+    assert_eq!(truncated_error.position, 9);
 
     let mut u32_over = RecordWriter::new(limits);
     u32_over.write_var_u64((u32::MAX as u64) + 1).unwrap();
@@ -793,14 +793,14 @@ fn direct_boxed_and_arc_primitive_slices_roundtrip_share_and_report_exact_bool_e
 
     let mut bad_box_bool = encode(&Box::<[bool]>::from([true, false, true, true]), limits).unwrap();
     bad_box_bool[3] = 2;
-    let err = decode::<Box<[bool]>>(&bad_box_bool, limits).unwrap_err();
-    assert_eq!(err.position, 4);
+    let decoding_error = decode::<Box<[bool]>>(&bad_box_bool, limits).unwrap_err();
+    assert_eq!(decoding_error.position, 4);
 
     let mut bad_arc_bool = encode(&Arc::<[bool]>::from([true, false, true]), limits).unwrap();
     // Arc<[bool]> wire prefix: 8-byte identity + 1-byte first flag + 1-byte varint len (3) = 10 bytes.
     bad_arc_bool[12] = 7;
-    let err = decode::<Arc<[bool]>>(&bad_arc_bool, limits).unwrap_err();
-    assert_eq!(err.position, 13);
+    let decoding_error = decode::<Arc<[bool]>>(&bad_arc_bool, limits).unwrap_err();
+    assert_eq!(decoding_error.position, 13);
 }
 
 #[test]
@@ -839,11 +839,14 @@ fn shared_values_flat_table_grows_across_rehashes_and_resets_cleanly() {
     payload
         .write(&mut writer)
         .expect("reused writer encodes after clear");
-    let (decoded_fwd, decoded_rev): (Vec<Arc<String>>, Vec<Arc<String>>) =
+    let (decoded_forward, decoded_reverse): (Vec<Arc<String>>, Vec<Arc<String>>) =
         decode(writer.encoded_record_bytes(), limits).expect("decode reused payload");
-    assert_eq!(decoded_fwd.len(), 40);
+    assert_eq!(decoded_forward.len(), 40);
     for index in 0..40 {
-        assert!(Arc::ptr_eq(&decoded_fwd[index], &decoded_rev[39 - index]));
+        assert!(Arc::ptr_eq(
+            &decoded_forward[index],
+            &decoded_reverse[39 - index]
+        ));
     }
 }
 
@@ -1089,8 +1092,8 @@ fn non_canonical_overlong_varints_are_rejected_across_all_widths() {
     }
 
     // Minimal 10-byte encoding for 2^63 must still decode cleanly.
-    let min_ten_byte = [0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x01];
-    let mut reader = RecordReader::<()>::new(&min_ten_byte, limits).unwrap();
+    let minimum_ten_byte = [0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x01];
+    let mut reader = RecordReader::<()>::new(&minimum_ten_byte, limits).unwrap();
     assert_eq!(reader.read_var_u64().unwrap(), 1u64 << 63);
     reader.finish().unwrap();
 }

@@ -1,5 +1,5 @@
-use scoped_ranges.omg as sr;
-use fact_transport.omg as ft;
+use scoped_ranges.omg;
+use fact_transport.omg;
 
 public trait ScopedRangesTests {
     machine run()
@@ -15,11 +15,11 @@ public machine run_scoped_ranges_test<const Test: ScopedRangesTestFn>()
 }
 
 machine require_true(
-    cond: bool8
+    condition: bool8
 )
     crashes? Trap
 {
-    transition cond {
+    transition condition {
         true -> ok(),
         _ -> fail()
     }
@@ -38,13 +38,13 @@ public machine test_interval_lattice_and_guard_refinements()
     satisfies ScopedRangesTests::run
     crashes? Trap
 {
-    let carrier: |sr|::ClosedInterval = |sr|::ClosedInterval { min_value: 0i64, max_value: 255i64 };
-    let initial: |sr|::ClosedInterval = |sr|::ClosedInterval { min_value: 0i64, max_value: 0i64 };
-    let stepped: |sr|::ClosedInterval = |sr|::ClosedInterval { min_value: 1i64, max_value: 1i64 };
+    let carrier: |scoped_ranges|::ClosedInterval = |scoped_ranges|::ClosedInterval { min_value: 0i64, max_value: 255i64 };
+    let initial: |scoped_ranges|::ClosedInterval = |scoped_ranges|::ClosedInterval { min_value: 0i64, max_value: 0i64 };
+    let stepped: |scoped_ranges|::ClosedInterval = |scoped_ranges|::ClosedInterval { min_value: 1i64, max_value: 1i64 };
 
     // Loop header widening pushes growing upper bound to carrier.max, then Phase-2 narrows back to [0, 64].
-    let widened: |sr|::ClosedInterval = |sr|::join_phi_parameter_range(
-        |sr|::OptionalInterval { present: true, interval: initial },
+    let widened: |scoped_ranges|::ClosedInterval = |scoped_ranges|::join_phi_parameter_range(
+        |scoped_ranges|::OptionalInterval { present: true, interval: initial },
         stepped,
         carrier,
         true,
@@ -52,9 +52,9 @@ public machine test_interval_lattice_and_guard_refinements()
     );
     require_true(widened.min_value == 0i64 && widened.max_value == 255i64);
 
-    let narrowed: |sr|::ClosedInterval = |sr|::join_phi_parameter_range(
-        |sr|::OptionalInterval { present: true, interval: widened },
-        |sr|::ClosedInterval { min_value: 0i64, max_value: 64i64 },
+    let narrowed: |scoped_ranges|::ClosedInterval = |scoped_ranges|::join_phi_parameter_range(
+        |scoped_ranges|::OptionalInterval { present: true, interval: widened },
+        |scoped_ranges|::ClosedInterval { min_value: 0i64, max_value: 64i64 },
         carrier,
         false,
         true
@@ -63,127 +63,144 @@ public machine test_interval_lattice_and_guard_refinements()
 
     // Conjunction guard: (v0 < v1) && !(v0 == v2), where v0 in [0, 100], v1 = 64, v2 = 0.
     // On true branch, v0 refines to [1, 63]!
-    mutable def_slots: [|sr|::OptionalInterval; 6];
-    def_slots[0u64] = |sr|::OptionalInterval {
+    mutable definition_slots: [|scoped_ranges|::OptionalInterval; 6];
+    definition_slots[0u64] = |scoped_ranges|::OptionalInterval {
         present: true,
-        interval: |sr|::ClosedInterval { min_value: 0i64, max_value: 100i64 }
+        interval: |scoped_ranges|::ClosedInterval { min_value: 0i64, max_value: 100i64 }
     };
-    def_slots[1u64] = |sr|::OptionalInterval {
+    definition_slots[1u64] = |scoped_ranges|::OptionalInterval {
         present: true,
-        interval: |sr|::ClosedInterval { min_value: 64i64, max_value: 64i64 }
+        interval: |scoped_ranges|::ClosedInterval { min_value: 64i64, max_value: 64i64 }
     };
-    def_slots[2u64] = |sr|::OptionalInterval {
+    definition_slots[2u64] = |scoped_ranges|::OptionalInterval {
         present: true,
-        interval: |sr|::ClosedInterval { min_value: 0i64, max_value: 0i64 }
+        interval: |scoped_ranges|::ClosedInterval { min_value: 0i64, max_value: 0i64 }
     };
-    def_slots[3u64] = |sr|::OptionalInterval {
+    definition_slots[3u64] = |scoped_ranges|::OptionalInterval {
         present: false,
-        interval: |sr|::ClosedInterval { min_value: 0i64, max_value: 0i64 }
+        interval: |scoped_ranges|::ClosedInterval { min_value: 0i64, max_value: 0i64 }
     };
-    def_slots[4u64] = |sr|::OptionalInterval {
+    definition_slots[4u64] = |scoped_ranges|::OptionalInterval {
         present: false,
-        interval: |sr|::ClosedInterval { min_value: 0i64, max_value: 0i64 }
+        interval: |scoped_ranges|::ClosedInterval { min_value: 0i64, max_value: 0i64 }
     };
-    def_slots[5u64] = |sr|::OptionalInterval {
+    definition_slots[5u64] = |scoped_ranges|::OptionalInterval {
         present: false,
-        interval: |sr|::ClosedInterval { min_value: 0i64, max_value: 0i64 }
+        interval: |scoped_ranges|::ClosedInterval { min_value: 0i64, max_value: 0i64 }
     };
 
-    mutable cond_defs: [|sr|::ConditionDefEntry; 6];
-    cond_defs[0u64] = |sr|::ConditionDefEntry {
-        kind: |sr|::ConditionDefKind::None,
-        predicate: |sr|::ComparisonPredicate::Equal,
+    mutable condition_definitions: [|scoped_ranges|::ConditionDefEntry; 6];
+    condition_definitions[0u64] = |scoped_ranges|::ConditionDefEntry {
+        kind: |scoped_ranges|::ConditionDefKind::None,
+        predicate: |scoped_ranges|::ComparisonPredicate::Equal,
         left_value_id: 0u32,
         right_value_id: 0u32,
         invert_flag: false
     };
-    cond_defs[1u64] = |sr|::ConditionDefEntry {
-        kind: |sr|::ConditionDefKind::None,
-        predicate: |sr|::ComparisonPredicate::Equal,
+    condition_definitions[1u64] = |scoped_ranges|::ConditionDefEntry {
+        kind: |scoped_ranges|::ConditionDefKind::None,
+        predicate: |scoped_ranges|::ComparisonPredicate::Equal,
         left_value_id: 0u32,
         right_value_id: 0u32,
         invert_flag: false
     };
-    cond_defs[2u64] = |sr|::ConditionDefEntry {
-        kind: |sr|::ConditionDefKind::None,
-        predicate: |sr|::ComparisonPredicate::Equal,
+    condition_definitions[2u64] = |scoped_ranges|::ConditionDefEntry {
+        kind: |scoped_ranges|::ConditionDefKind::None,
+        predicate: |scoped_ranges|::ComparisonPredicate::Equal,
         left_value_id: 0u32,
         right_value_id: 0u32,
         invert_flag: false
     };
     // cond 3: v0 < v1
-    cond_defs[3u64] = |sr|::ConditionDefEntry {
-        kind: |sr|::ConditionDefKind::Compare,
-        predicate: |sr|::ComparisonPredicate::LessThan,
+    condition_definitions[3u64] = |scoped_ranges|::ConditionDefEntry {
+        kind: |scoped_ranges|::ConditionDefKind::Compare,
+        predicate: |scoped_ranges|::ComparisonPredicate::LessThan,
         left_value_id: 0u32,
         right_value_id: 1u32,
         invert_flag: false
     };
     // cond 4: v0 == v2
-    cond_defs[4u64] = |sr|::ConditionDefEntry {
-        kind: |sr|::ConditionDefKind::Compare,
-        predicate: |sr|::ComparisonPredicate::Equal,
+    condition_definitions[4u64] = |scoped_ranges|::ConditionDefEntry {
+        kind: |scoped_ranges|::ConditionDefKind::Compare,
+        predicate: |scoped_ranges|::ComparisonPredicate::Equal,
         left_value_id: 0u32,
         right_value_id: 2u32,
         invert_flag: false
     };
     // cond 5: !cond4 -> wait, build cond 5 as Or(Not(cond3), cond4) and evaluate expected_true=false!
     // That exercises Or(false) -> Not(false) -> Compare(true) AND Compare(false) in one guard!
-    mutable cond_defs2: [|sr|::ConditionDefEntry; 7];
-    cond_defs2[0u64] = cond_defs[0u64];
-    cond_defs2[1u64] = cond_defs[1u64];
-    cond_defs2[2u64] = cond_defs[2u64];
-    cond_defs2[3u64] = cond_defs[3u64];
-    cond_defs2[4u64] = cond_defs[4u64];
-    cond_defs2[5u64] = |sr|::ConditionDefEntry {
-        kind: |sr|::ConditionDefKind::Not,
-        predicate: |sr|::ComparisonPredicate::Equal,
+    mutable condition_defs2: [|scoped_ranges|::ConditionDefEntry; 7];
+    condition_defs2[0u64] = condition_definitions[0u64];
+    condition_defs2[1u64] = condition_definitions[1u64];
+    condition_defs2[2u64] = condition_definitions[2u64];
+    condition_defs2[3u64] = condition_definitions[3u64];
+    condition_defs2[4u64] = condition_definitions[4u64];
+    condition_defs2[5u64] = |scoped_ranges|::ConditionDefEntry {
+        kind: |scoped_ranges|::ConditionDefKind::Not,
+        predicate: |scoped_ranges|::ComparisonPredicate::Equal,
         left_value_id: 3u32,
         right_value_id: 0u32,
         invert_flag: false
     };
-    cond_defs2[6u64] = |sr|::ConditionDefEntry {
-        kind: |sr|::ConditionDefKind::Or,
-        predicate: |sr|::ComparisonPredicate::Equal,
+    condition_defs2[6u64] = |scoped_ranges|::ConditionDefEntry {
+        kind: |scoped_ranges|::ConditionDefKind::Or,
+        predicate: |scoped_ranges|::ComparisonPredicate::Equal,
         left_value_id: 5u32,
         right_value_id: 4u32,
         invert_flag: false
     };
 
-    mutable refined: [|sr|::RefinementEntry; 4];
-    let count: u64 = |sr|::apply_guard_refinements(6u32, false, @cond_defs2[..], @def_slots[..], @mutable refined[..], 0u64);
+    mutable refined: [|scoped_ranges|::RefinementEntry; 4];
+    let count: u64 = |scoped_ranges|::apply_guard_refinements(6u32, false, @condition_defs2[..], @definition_slots[..], @mutable refined[..], 0u64);
     require_true(count == 1u64);
     require_true(refined[0u64].value_id == 0u32);
     require_true(refined[0u64].interval.min_value == 1i64 && refined[0u64].interval.max_value == 63i64);
 
     // Decision check: [1, 63] < [64, 64] is AlwaysTrue!
-    let dec: |sr|::ComparisonDecision = |sr|::range_compare_decision(|sr|::ComparisonPredicate::LessThan, refined[0u64].interval, def_slots[1u64].interval);
+    let dec: |scoped_ranges|::ComparisonDecision = |scoped_ranges|::range_compare_decision(
+        |scoped_ranges|::ComparisonPredicate::LessThan,
+        refined[0u64].interval,
+        definition_slots[1u64].interval
+    );
     let is_always_true: bool8 = match dec {
-        |sr|::ComparisonDecision::AlwaysTrue -> true,
+        |scoped_ranges|::ComparisonDecision::AlwaysTrue -> true,
         _ -> false
     };
     require_true(is_always_true);
 
     // Inverted intervals must fail closed to Unknown / empty refinement / ignored upsert.
-    let inverted: |sr|::ClosedInterval = |sr|::ClosedInterval { min_value: 10i64, max_value: 5i64 };
-    let valid_rhs: |sr|::ClosedInterval = |sr|::ClosedInterval { min_value: 7i64, max_value: 8i64 };
-    let inv_lt: |sr|::ComparisonDecision = |sr|::range_compare_decision(|sr|::ComparisonPredicate::LessThan, inverted, valid_rhs);
+    let inverted: |scoped_ranges|::ClosedInterval = |scoped_ranges|::ClosedInterval { min_value: 10i64, max_value: 5i64 };
+    let valid_right_operand: |scoped_ranges|::ClosedInterval = |scoped_ranges|::ClosedInterval { min_value: 7i64, max_value: 8i64 };
+    let inv_lt: |scoped_ranges|::ComparisonDecision = |scoped_ranges|::range_compare_decision(
+        |scoped_ranges|::ComparisonPredicate::LessThan,
+        inverted,
+        valid_right_operand
+    );
     require_true(
         match inv_lt {
-            |sr|::ComparisonDecision::Unknown -> true,
+            |scoped_ranges|::ComparisonDecision::Unknown -> true,
             _ -> false
         }
     );
-    let inv_eq: |sr|::ComparisonDecision = |sr|::range_compare_decision(|sr|::ComparisonPredicate::Equal, inverted, valid_rhs);
+    let inv_eq: |scoped_ranges|::ComparisonDecision = |scoped_ranges|::range_compare_decision(
+        |scoped_ranges|::ComparisonPredicate::Equal,
+        inverted,
+        valid_right_operand
+    );
     require_true(
         match inv_eq {
-            |sr|::ComparisonDecision::Unknown -> true,
+            |scoped_ranges|::ComparisonDecision::Unknown -> true,
             _ -> false
         }
     );
-    let inv_ref: |sr|::RefinedPair = |sr|::refine_comparison_pair(|sr|::ComparisonPredicate::Equal, inverted, valid_rhs, false);
-    require_true(!inv_ref.left.present && !inv_ref.right.present);
-    let after_inv_upsert: u64 = |sr|::upsert_refinement(@mutable refined[..], count, 99u32, inverted);
+    let inv_reference: |scoped_ranges|::RefinedPair = |scoped_ranges|::refine_comparison_pair(
+        |scoped_ranges|::ComparisonPredicate::Equal,
+        inverted,
+        valid_right_operand,
+        false
+    );
+    require_true(!inv_reference.left.present && !inv_reference.right.present);
+    let after_inv_upsert: u64 = |scoped_ranges|::upsert_refinement(@mutable refined[..], count, 99u32, inverted);
     require_true(after_inv_upsert == count);
 }
 
@@ -192,12 +209,12 @@ public machine test_cfg_rpo_and_loop_header_detection()
     crashes? Trap
 {
     // CFG: 0 -> 1, 1 -> {2, 3}, 2 -> 1 (backedge => 1 is loop header), 4 unreachable.
-    mutable spans: [|sr|::CfgSuccSpan; 5];
-    spans[0u64] = |sr|::CfgSuccSpan { start_index: 0u32, edge_count: 1u32 };
-    spans[1u64] = |sr|::CfgSuccSpan { start_index: 1u32, edge_count: 2u32 };
-    spans[2u64] = |sr|::CfgSuccSpan { start_index: 3u32, edge_count: 1u32 };
-    spans[3u64] = |sr|::CfgSuccSpan { start_index: 4u32, edge_count: 0u32 };
-    spans[4u64] = |sr|::CfgSuccSpan { start_index: 4u32, edge_count: 0u32 };
+    mutable spans: [|scoped_ranges|::CfgSuccSpan; 5];
+    spans[0u64] = |scoped_ranges|::CfgSuccSpan { start_index: 0u32, edge_count: 1u32 };
+    spans[1u64] = |scoped_ranges|::CfgSuccSpan { start_index: 1u32, edge_count: 2u32 };
+    spans[2u64] = |scoped_ranges|::CfgSuccSpan { start_index: 3u32, edge_count: 1u32 };
+    spans[3u64] = |scoped_ranges|::CfgSuccSpan { start_index: 4u32, edge_count: 0u32 };
+    spans[4u64] = |scoped_ranges|::CfgSuccSpan { start_index: 4u32, edge_count: 0u32 };
 
     mutable pool: [u32; 4];
     pool[0u64] = 1u32;
@@ -212,7 +229,7 @@ public machine test_cfg_rpo_and_loop_header_detection()
     mutable reachable: [bool8; 5];
     mutable is_loop_header: [bool8; 5];
 
-    let rpo_len: u64 = |sr|::compute_cfg_rpo_and_loop_headers(
+    let rpo_length: u64 = |scoped_ranges|::compute_cfg_rpo_and_loop_headers(
         @spans[..],
         @pool[..],
         0u32,
@@ -223,51 +240,51 @@ public machine test_cfg_rpo_and_loop_header_detection()
         @mutable reachable[..],
         @mutable is_loop_header[..]
     );
-    require_true(rpo_len == 4u64);
+    require_true(rpo_length == 4u64);
     require_true(rpo[0u64] == 0u32 && rpo[1u64] == 1u32);
     require_true(reachable[0u64] && reachable[1u64] && reachable[2u64] && reachable[3u64] && !reachable[4u64]);
     require_true(!is_loop_header[0u64] && is_loop_header[1u64] && !is_loop_header[2u64] && !is_loop_header[3u64]);
 
     // Single-block acyclic fast path and sparse op_blocks map gates.
-    require_true(|sr|::can_use_single_block_fast_path(1u64, false));
-    require_true(!|sr|::can_use_single_block_fast_path(1u64, true));
-    require_true(!|sr|::can_use_single_block_fast_path(2u64, false));
-    require_true(!|sr|::should_build_operation_block_map(0u64));
-    require_true(|sr|::should_build_operation_block_map(1u64));
+    require_true(|scoped_ranges|::can_use_single_block_fast_path(1u64, false));
+    require_true(!|scoped_ranges|::can_use_single_block_fast_path(1u64, true));
+    require_true(!|scoped_ranges|::can_use_single_block_fast_path(2u64, false));
+    require_true(!|scoped_ranges|::should_build_operation_block_map(0u64));
+    require_true(|scoped_ranges|::should_build_operation_block_map(1u64));
 }
 
 public machine test_csr_block_refinement_lookup_and_skip_gates()
     satisfies ScopedRangesTests::run
     crashes? Trap
 {
-    require_true(|sr|::can_skip_edge_refinements(false));
-    require_true(!|sr|::can_skip_edge_refinements(true));
-    require_true(|sr|::can_skip_edge_param_ranges(0u64));
-    require_true(!|sr|::can_skip_edge_param_ranges(2u64));
+    require_true(|scoped_ranges|::can_skip_edge_refinements(false));
+    require_true(!|scoped_ranges|::can_skip_edge_refinements(true));
+    require_true(|scoped_ranges|::can_skip_edge_param_ranges(0u64));
+    require_true(!|scoped_ranges|::can_skip_edge_param_ranges(2u64));
 
     // 3 blocks: B0 empty [0..0], B1 has sorted v3=[1, 10] and v9=[0, 63] [0..2], B2 has v5=[4, 8] [2..3].
     let offsets: [u64; 4] = [0u64, 0u64, 2u64, 3u64];
-    let entries: [|sr|::RefinementEntry; 3] = [
-        |sr|::RefinementEntry {
+    let entries: [|scoped_ranges|::RefinementEntry; 3] = [
+        |scoped_ranges|::RefinementEntry {
             value_id: 3u32,
-            interval: |sr|::ClosedInterval { min_value: 1i64, max_value: 10i64 }
+            interval: |scoped_ranges|::ClosedInterval { min_value: 1i64, max_value: 10i64 }
         },
-        |sr|::RefinementEntry {
+        |scoped_ranges|::RefinementEntry {
             value_id: 9u32,
-            interval: |sr|::ClosedInterval { min_value: 0i64, max_value: 63i64 }
+            interval: |scoped_ranges|::ClosedInterval { min_value: 0i64, max_value: 63i64 }
         },
-        |sr|::RefinementEntry {
+        |scoped_ranges|::RefinementEntry {
             value_id: 5u32,
-            interval: |sr|::ClosedInterval { min_value: 4i64, max_value: 8i64 }
+            interval: |scoped_ranges|::ClosedInterval { min_value: 4i64, max_value: 8i64 }
         }
     ];
 
-    let b0_miss: |sr|::OptionalInterval = |sr|::lookup_csr_block_refinement(@offsets[..], @entries[..], 0u64, 3u32);
-    let b1_hit_lo: |sr|::OptionalInterval = |sr|::lookup_csr_block_refinement(@offsets[..], @entries[..], 1u64, 3u32);
-    let b1_hit_hi: |sr|::OptionalInterval = |sr|::lookup_csr_block_refinement(@offsets[..], @entries[..], 1u64, 9u32);
-    let b1_miss: |sr|::OptionalInterval = |sr|::lookup_csr_block_refinement(@offsets[..], @entries[..], 1u64, 5u32);
-    let b2_hit: |sr|::OptionalInterval = |sr|::lookup_csr_block_refinement(@offsets[..], @entries[..], 2u64, 5u32);
-    let oob_miss: |sr|::OptionalInterval = |sr|::lookup_csr_block_refinement(@offsets[..], @entries[..], 3u64, 5u32);
+    let b0_miss: |scoped_ranges|::OptionalInterval = |scoped_ranges|::lookup_csr_block_refinement(@offsets[..], @entries[..], 0u64, 3u32);
+    let b1_hit_lo: |scoped_ranges|::OptionalInterval = |scoped_ranges|::lookup_csr_block_refinement(@offsets[..], @entries[..], 1u64, 3u32);
+    let b1_hit_hi: |scoped_ranges|::OptionalInterval = |scoped_ranges|::lookup_csr_block_refinement(@offsets[..], @entries[..], 1u64, 9u32);
+    let b1_miss: |scoped_ranges|::OptionalInterval = |scoped_ranges|::lookup_csr_block_refinement(@offsets[..], @entries[..], 1u64, 5u32);
+    let b2_hit: |scoped_ranges|::OptionalInterval = |scoped_ranges|::lookup_csr_block_refinement(@offsets[..], @entries[..], 2u64, 5u32);
+    let oob_miss: |scoped_ranges|::OptionalInterval = |scoped_ranges|::lookup_csr_block_refinement(@offsets[..], @entries[..], 3u64, 5u32);
 
     require_true(!b0_miss.present);
     require_true(b1_hit_lo.present && b1_hit_lo.interval.min_value == 1i64 && b1_hit_lo.interval.max_value == 10i64);
@@ -282,80 +299,119 @@ public machine test_flat_edge_binding_ranges_and_inline_refinements()
     crashes? Trap
 {
     // 1. Flat parallel edge_binding_ranges: O(1) direct-slot hit, fallback scan hit, and miss.
-    let binding_params: [u32; 4] = [10u32, 20u32, 30u32, 10u32];
-    let binding_ranges: [|sr|::OptionalInterval; 4] = [
-        |sr|::OptionalInterval {
+    let binding_parameters: [u32; 4] = [10u32, 20u32, 30u32, 10u32];
+    let binding_ranges: [|scoped_ranges|::OptionalInterval; 4] = [
+        |scoped_ranges|::OptionalInterval {
             present: true,
-            interval: |sr|::ClosedInterval { min_value: 0i64, max_value: 5i64 }
+            interval: |scoped_ranges|::ClosedInterval { min_value: 0i64, max_value: 5i64 }
         },
-        |sr|::OptionalInterval {
+        |scoped_ranges|::OptionalInterval {
             present: true,
-            interval: |sr|::ClosedInterval { min_value: 10i64, max_value: 20i64 }
+            interval: |scoped_ranges|::ClosedInterval { min_value: 10i64, max_value: 20i64 }
         },
-        |sr|::OptionalInterval {
+        |scoped_ranges|::OptionalInterval {
             present: false,
-            interval: |sr|::ClosedInterval { min_value: 0i64, max_value: 0i64 }
+            interval: |scoped_ranges|::ClosedInterval { min_value: 0i64, max_value: 0i64 }
         },
-        |sr|::OptionalInterval {
+        |scoped_ranges|::OptionalInterval {
             present: true,
-            interval: |sr|::ClosedInterval { min_value: 1i64, max_value: 9i64 }
+            interval: |scoped_ranges|::ClosedInterval { min_value: 1i64, max_value: 9i64 }
         }
     ];
-    let direct_hit: |sr|::OptionalInterval = |sr|::lookup_flat_edge_binding_range(@binding_params[..], @binding_ranges[..], 0u64, 2u64, 1u64, 20u32);
+    let direct_hit: |scoped_ranges|::OptionalInterval = |scoped_ranges|::lookup_flat_edge_binding_range(
+        @binding_parameters[..],
+        @binding_ranges[..],
+        0u64,
+        2u64,
+        1u64,
+        20u32
+    );
     require_true(direct_hit.present && direct_hit.interval.min_value == 10i64 && direct_hit.interval.max_value == 20i64);
 
     // Reordered edge [2..4]: param 10 is at relative offset 1 when param_position is 0 -> fallback finds it.
-    let fallback_hit: |sr|::OptionalInterval = |sr|::lookup_flat_edge_binding_range(@binding_params[..], @binding_ranges[..], 2u64, 4u64, 0u64, 10u32);
+    let fallback_hit: |scoped_ranges|::OptionalInterval = |scoped_ranges|::lookup_flat_edge_binding_range(
+        @binding_parameters[..],
+        @binding_ranges[..],
+        2u64,
+        4u64,
+        0u64,
+        10u32
+    );
     require_true(fallback_hit.present && fallback_hit.interval.min_value == 1i64 && fallback_hit.interval.max_value == 9i64);
 
     // Missing range on binding 30 -> not present.
-    let unset_hit: |sr|::OptionalInterval = |sr|::lookup_flat_edge_binding_range(@binding_params[..], @binding_ranges[..], 2u64, 4u64, 0u64, 30u32);
+    let unset_hit: |scoped_ranges|::OptionalInterval = |scoped_ranges|::lookup_flat_edge_binding_range(
+        @binding_parameters[..],
+        @binding_ranges[..],
+        2u64,
+        4u64,
+        0u64,
+        30u32
+    );
     require_true(!unset_hit.present);
 
     // 2. InlineRefinementSlot: 0 -> 1 -> unchanged -> 2 -> unchanged -> spill (3) -> clear (0).
-    let zero_entry: |sr|::RefinementEntry = |sr|::RefinementEntry {
+    let zero_entry: |scoped_ranges|::RefinementEntry = |scoped_ranges|::RefinementEntry {
         value_id: 0u32,
-        interval: |sr|::ClosedInterval { min_value: 0i64, max_value: 0i64 }
+        interval: |scoped_ranges|::ClosedInterval { min_value: 0i64, max_value: 0i64 }
     };
-    let e0: |sr|::InlineRefinementSlot = |sr|::InlineRefinementSlot {
+    let inline_refinement_slot_0: |scoped_ranges|::InlineRefinementSlot = |scoped_ranges|::InlineRefinementSlot {
         entry_count: 0u8,
         first_entry: zero_entry,
         second_entry: zero_entry,
         spilled: false
     };
-    let entries: [|sr|::RefinementEntry; 3] = [
-        |sr|::RefinementEntry {
+    let entries: [|scoped_ranges|::RefinementEntry; 3] = [
+        |scoped_ranges|::RefinementEntry {
             value_id: 2u32,
-            interval: |sr|::ClosedInterval { min_value: 0i64, max_value: 7i64 }
+            interval: |scoped_ranges|::ClosedInterval { min_value: 0i64, max_value: 7i64 }
         },
-        |sr|::RefinementEntry {
+        |scoped_ranges|::RefinementEntry {
             value_id: 5u32,
-            interval: |sr|::ClosedInterval { min_value: 1i64, max_value: 15i64 }
+            interval: |scoped_ranges|::ClosedInterval { min_value: 1i64, max_value: 15i64 }
         },
-        |sr|::RefinementEntry {
+        |scoped_ranges|::RefinementEntry {
             value_id: 9u32,
-            interval: |sr|::ClosedInterval { min_value: 4i64, max_value: 8i64 }
+            interval: |scoped_ranges|::ClosedInterval { min_value: 4i64, max_value: 8i64 }
         }
     ];
-    let second_value: |sr|::InlineReplaceOutcome = |sr|::replace_inline_refinement_slot(e0, @entries[..], 1u64);
-    require_true(second_value.changed && !second_value.slot.spilled && second_value.slot.entry_count == 1u8 && second_value.slot.first_entry.value_id == 2u32);
-    let r1_same: |sr|::InlineReplaceOutcome = |sr|::replace_inline_refinement_slot(second_value.slot, @entries[..], 1u64);
+    let second_inline_replace_outcome: |scoped_ranges|::InlineReplaceOutcome = |scoped_ranges|::replace_inline_refinement_slot(
+        inline_refinement_slot_0,
+        @entries[..],
+        1u64
+    );
+    require_true(second_inline_replace_outcome.changed && !second_inline_replace_outcome.slot.spilled && second_inline_replace_outcome.slot.entry_count == 1u8
+        && second_inline_replace_outcome.slot.first_entry.value_id == 2u32);
+    let r1_same: |scoped_ranges|::InlineReplaceOutcome = |scoped_ranges|::replace_inline_refinement_slot(second_inline_replace_outcome.slot, @entries[..], 1u64);
     require_true(!r1_same.changed && !r1_same.slot.spilled && r1_same.slot.entry_count == 1u8);
-    let r2: |sr|::InlineReplaceOutcome = |sr|::replace_inline_refinement_slot(second_value.slot, @entries[..], 2u64);
-    require_true(r2.changed && !r2.slot.spilled && r2.slot.entry_count == 2u8 && r2.slot.second_entry.value_id == 5u32);
-    let r2_same: |sr|::InlineReplaceOutcome = |sr|::replace_inline_refinement_slot(r2.slot, @entries[..], 2u64);
+    let inline_replace_outcome_2: |scoped_ranges|::InlineReplaceOutcome = |scoped_ranges|::replace_inline_refinement_slot(
+        second_inline_replace_outcome.slot,
+        @entries[..],
+        2u64
+    );
+    require_true(inline_replace_outcome_2.changed && !inline_replace_outcome_2.slot.spilled && inline_replace_outcome_2.slot.entry_count == 2u8
+        && inline_replace_outcome_2.slot.second_entry.value_id == 5u32);
+    let r2_same: |scoped_ranges|::InlineReplaceOutcome = |scoped_ranges|::replace_inline_refinement_slot(inline_replace_outcome_2.slot, @entries[..], 2u64);
     require_true(!r2_same.changed);
-    let r3: |sr|::InlineReplaceOutcome = |sr|::replace_inline_refinement_slot(r2.slot, @entries[..], 3u64);
-    require_true(r3.changed && r3.slot.spilled);
-    let first_value: |sr|::InlineReplaceOutcome = |sr|::replace_inline_refinement_slot(r3.slot, @entries[..], 0u64);
-    require_true(first_value.changed && !first_value.slot.spilled && first_value.slot.entry_count == 0u8);
+    let inline_replace_outcome_3: |scoped_ranges|::InlineReplaceOutcome = |scoped_ranges|::replace_inline_refinement_slot(
+        inline_replace_outcome_2.slot,
+        @entries[..],
+        3u64
+    );
+    require_true(inline_replace_outcome_3.changed && inline_replace_outcome_3.slot.spilled);
+    let first_inline_replace_outcome: |scoped_ranges|::InlineReplaceOutcome = |scoped_ranges|::replace_inline_refinement_slot(
+        inline_replace_outcome_3.slot,
+        @entries[..],
+        0u64
+    );
+    require_true(first_inline_replace_outcome.changed && !first_inline_replace_outcome.slot.spilled && first_inline_replace_outcome.slot.entry_count == 0u8);
 }
 
 public machine test_rpo_pass_worklist_and_slot_user_csr()
     satisfies ScopedRangesTests::run
     crashes? Trap
 {
-    let rpo_position: [u64; 5] = [0u64, 1u64, 2u64, 3u64, |sr|::NO_RPO_POSITION];
+    let rpo_position: [u64; 5] = [0u64, 1u64, 2u64, 3u64, |scoped_ranges|::NO_RPO_POSITION];
     // Slot 0 users: blocks [1, 3, 2]; Slot 1 users: blocks [1].
     let user_offsets: [u64; 3] = [0u64, 3u64, 4u64];
     let user_blocks: [u64; 4] = [1u64, 3u64, 2u64, 1u64];
@@ -373,9 +429,9 @@ public machine test_rpo_pass_worklist_and_slot_user_csr()
     in_next_pass[2u64] = false;
     in_next_pass[3u64] = false;
 
-    let c0: |sr|::RpoWorklistCounts = |sr|::RpoWorklistCounts { current_len: 0u64, next_len: 0u64 };
+    let rpo_worklist_counts_0: |scoped_ranges|::RpoWorklistCounts = |scoped_ranges|::RpoWorklistCounts { current_len: 0u64, next_len: 0u64 };
     // Pass 0 (`current_pass_active = false`): back-edge to block 1 from block 2 schedules into next_pass only.
-    let c1: |sr|::RpoWorklistCounts = |sr|::schedule_rpo_worklist_block(
+    let rpo_worklist_counts_1: |scoped_ranges|::RpoWorklistCounts = |scoped_ranges|::schedule_rpo_worklist_block(
         1u64,
         2u64,
         @rpo_position[..],
@@ -384,10 +440,10 @@ public machine test_rpo_pass_worklist_and_slot_user_csr()
         @mutable in_current_pass[..],
         @mutable next_pass[..],
         @mutable in_next_pass[..],
-        c0
+        rpo_worklist_counts_0
     );
     // Unreachable block 4 is ignored; duplicate block 1 is deduplicated.
-    let c2: |sr|::RpoWorklistCounts = |sr|::schedule_rpo_worklist_block(
+    let rpo_worklist_counts_2: |scoped_ranges|::RpoWorklistCounts = |scoped_ranges|::schedule_rpo_worklist_block(
         4u64,
         0u64,
         @rpo_position[..],
@@ -396,9 +452,9 @@ public machine test_rpo_pass_worklist_and_slot_user_csr()
         @mutable in_current_pass[..],
         @mutable next_pass[..],
         @mutable in_next_pass[..],
-        c1
+        rpo_worklist_counts_1
     );
-    let c3: |sr|::RpoWorklistCounts = |sr|::schedule_rpo_worklist_block(
+    let rpo_worklist_counts_3: |scoped_ranges|::RpoWorklistCounts = |scoped_ranges|::schedule_rpo_worklist_block(
         1u64,
         3u64,
         @rpo_position[..],
@@ -407,24 +463,28 @@ public machine test_rpo_pass_worklist_and_slot_user_csr()
         @mutable in_current_pass[..],
         @mutable next_pass[..],
         @mutable in_next_pass[..],
-        c2
+        rpo_worklist_counts_2
     );
-    require_true(c3.current_len == 0u64 && c3.next_len == 1u64);
+    require_true(rpo_worklist_counts_3.current_len == 0u64 && rpo_worklist_counts_3.next_len == 1u64);
 
     // Advance to Pass 1: promotes RPO 1.
-    let c4: |sr|::RpoWorklistCounts = |sr|::advance_rpo_worklist_pass(
+    let rpo_worklist_counts_4: |scoped_ranges|::RpoWorklistCounts = |scoped_ranges|::advance_rpo_worklist_pass(
         @mutable current_pass[..],
         @mutable in_current_pass[..],
         @next_pass[..],
         @mutable in_next_pass[..],
-        c3
+        rpo_worklist_counts_3
     );
-    require_true(c4.current_len == 1u64 && c4.next_len == 0u64);
-    let pop1: |sr|::RpoPopOutcome = |sr|::pop_min_rpo_worklist_block(@mutable current_pass[..], @mutable in_current_pass[..], c4.current_len);
+    require_true(rpo_worklist_counts_4.current_len == 1u64 && rpo_worklist_counts_4.next_len == 0u64);
+    let pop1: |scoped_ranges|::RpoPopOutcome = |scoped_ranges|::pop_min_rpo_worklist_block(
+        @mutable current_pass[..],
+        @mutable in_current_pass[..],
+        rpo_worklist_counts_4.current_len
+    );
     require_true(pop1.present && pop1.rpo_pos == 1u64 && pop1.current_len == 0u64);
 
     // Block 1 updates slot 0: CSR users [1, 3, 2] skips self (block 1) and schedules 3 & 2 into current_pass.
-    let c5: |sr|::RpoWorklistCounts = |sr|::schedule_slot_user_blocks_csr(
+    let rpo_worklist_counts_5: |scoped_ranges|::RpoWorklistCounts = |scoped_ranges|::schedule_slot_user_blocks_csr(
         @user_offsets[..],
         @user_blocks[..],
         0u64,
@@ -436,24 +496,39 @@ public machine test_rpo_pass_worklist_and_slot_user_csr()
         @mutable in_current_pass[..],
         @mutable next_pass[..],
         @mutable in_next_pass[..],
-        |sr|::RpoWorklistCounts { current_len: pop1.current_len, next_len: c4.next_len }
+        |scoped_ranges|::RpoWorklistCounts {
+            current_len: pop1.current_len,
+            next_len: rpo_worklist_counts_4.next_len
+        }
     );
-    require_true(c5.current_len == 2u64 && c5.next_len == 0u64);
+    require_true(rpo_worklist_counts_5.current_len == 2u64 && rpo_worklist_counts_5.next_len == 0u64);
 
     // Pops in strictly increasing RPO order: 2 before 3.
-    let pop2: |sr|::RpoPopOutcome = |sr|::pop_min_rpo_worklist_block(@mutable current_pass[..], @mutable in_current_pass[..], c5.current_len);
+    let pop2: |scoped_ranges|::RpoPopOutcome = |scoped_ranges|::pop_min_rpo_worklist_block(
+        @mutable current_pass[..],
+        @mutable in_current_pass[..],
+        rpo_worklist_counts_5.current_len
+    );
     require_true(pop2.present && pop2.rpo_pos == 2u64 && pop2.current_len == 1u64);
-    let pop3: |sr|::RpoPopOutcome = |sr|::pop_min_rpo_worklist_block(@mutable current_pass[..], @mutable in_current_pass[..], pop2.current_len);
+    let pop3: |scoped_ranges|::RpoPopOutcome = |scoped_ranges|::pop_min_rpo_worklist_block(
+        @mutable current_pass[..],
+        @mutable in_current_pass[..],
+        pop2.current_len
+    );
     require_true(pop3.present && pop3.rpo_pos == 3u64 && pop3.current_len == 0u64);
-    let pop_empty: |sr|::RpoPopOutcome = |sr|::pop_min_rpo_worklist_block(@mutable current_pass[..], @mutable in_current_pass[..], pop3.current_len);
+    let pop_empty: |scoped_ranges|::RpoPopOutcome = |scoped_ranges|::pop_min_rpo_worklist_block(
+        @mutable current_pass[..],
+        @mutable in_current_pass[..],
+        pop3.current_len
+    );
     require_true(!pop_empty.present);
 }
 
 machine has_reg_range_loop(
-    entries: @[|ft|::RegisterRangeEntry],
+    entries: @[|fact_transport|::RegisterRangeEntry],
     byte_length: u64,
     index: u64,
-    reg_id: u64,
+    register_id: u64,
     min_v: i64,
     max_v: i64
 ) -> bool8
@@ -464,10 +539,10 @@ machine has_reg_range_loop(
     let outcome: bool8 = match index >= byte_length {
         true -> false,
         false -> {
-            let entry: |ft|::RegisterRangeEntry = entries[index];
-            match entry.register_id == reg_id && entry.range.min_value == min_v && entry.range.max_value == max_v {
+            let entry: |fact_transport|::RegisterRangeEntry = entries[index];
+            match entry.register_id == register_id && entry.range.min_value == min_v && entry.range.max_value == max_v {
                 true -> true,
-                false -> has_reg_range_loop(entries, byte_length, index + 1u64, reg_id, min_v, max_v)
+                false -> has_reg_range_loop(entries, byte_length, index + 1u64, register_id, min_v, max_v)
             }
         }
     };
@@ -475,14 +550,14 @@ machine has_reg_range_loop(
 }
 
 machine has_reg_range(
-    entries: @[|ft|::RegisterRangeEntry],
+    entries: @[|fact_transport|::RegisterRangeEntry],
     byte_length: u64,
-    reg_id: u64,
+    register_id: u64,
     min_v: i64,
     max_v: i64
 ) -> bool8 {
     transition byte_length <= entries.length {
-        true -> has_reg_range_loop(entries, byte_length, 0u64, reg_id, min_v, max_v),
+        true -> has_reg_range_loop(entries, byte_length, 0u64, register_id, min_v, max_v),
         false -> false
     }
 }
@@ -500,204 +575,204 @@ public machine test_fact_transport_entry_taint_canonical_and_pre_trap_filters()
     // r5: InstructionResult u64 (v1) followed by TrappingInteger reading r5 with v1 in provenance -> pre_trap excluded!
     // r6: InstructionResult u64 (v2) written twice -> multi-def excluded!
     // r7: BlockParameter u8 (v0) in block 1 receiving canonical r2 & r3 -> promoted to canonical!
-    mutable vregs: [|ft|::VirtualRegisterSpec; 8];
-    vregs[0u64] = |ft|::VirtualRegisterSpec {
+    mutable virtual_registers: [|fact_transport|::VirtualRegisterSpec; 8];
+    virtual_registers[0u64] = |fact_transport|::VirtualRegisterSpec {
         id: 0u64,
-        origin_kind: |ft|::VRegOriginKind::EntryParameter,
+        origin_kind: |fact_transport|::VRegOriginKind::EntryParameter,
         source_value: 0u64,
         origin_instruction: 0u64,
         origin_block: 0u64,
         has_entry_fixed_view: true,
         reg_class: 0u64,
-        scalar_kind: |ft|::ScalarTypeKind::Integer,
+        scalar_kind: |fact_transport|::ScalarTypeKind::Integer,
         int_bits: 8u64,
         int_signed: false
     };
-    vregs[1u64] = |ft|::VirtualRegisterSpec {
+    virtual_registers[1u64] = |fact_transport|::VirtualRegisterSpec {
         id: 1u64,
-        origin_kind: |ft|::VRegOriginKind::InstructionResult,
+        origin_kind: |fact_transport|::VRegOriginKind::InstructionResult,
         source_value: 0u64,
         origin_instruction: 10u64,
         origin_block: 0u64,
         has_entry_fixed_view: false,
         reg_class: 0u64,
-        scalar_kind: |ft|::ScalarTypeKind::Integer,
+        scalar_kind: |fact_transport|::ScalarTypeKind::Integer,
         int_bits: 8u64,
         int_signed: false
     };
-    vregs[2u64] = |ft|::VirtualRegisterSpec {
+    virtual_registers[2u64] = |fact_transport|::VirtualRegisterSpec {
         id: 2u64,
-        origin_kind: |ft|::VRegOriginKind::InstructionResult,
+        origin_kind: |fact_transport|::VRegOriginKind::InstructionResult,
         source_value: 0u64,
         origin_instruction: 11u64,
         origin_block: 0u64,
         has_entry_fixed_view: false,
         reg_class: 0u64,
-        scalar_kind: |ft|::ScalarTypeKind::Integer,
+        scalar_kind: |fact_transport|::ScalarTypeKind::Integer,
         int_bits: 8u64,
         int_signed: false
     };
-    vregs[3u64] = |ft|::VirtualRegisterSpec {
+    virtual_registers[3u64] = |fact_transport|::VirtualRegisterSpec {
         id: 3u64,
-        origin_kind: |ft|::VRegOriginKind::InstructionResult,
+        origin_kind: |fact_transport|::VRegOriginKind::InstructionResult,
         source_value: 0u64,
         origin_instruction: 12u64,
         origin_block: 0u64,
         has_entry_fixed_view: false,
         reg_class: 0u64,
-        scalar_kind: |ft|::ScalarTypeKind::Integer,
+        scalar_kind: |fact_transport|::ScalarTypeKind::Integer,
         int_bits: 8u64,
         int_signed: false
     };
-    vregs[4u64] = |ft|::VirtualRegisterSpec {
+    virtual_registers[4u64] = |fact_transport|::VirtualRegisterSpec {
         id: 4u64,
-        origin_kind: |ft|::VRegOriginKind::InstructionResult,
+        origin_kind: |fact_transport|::VRegOriginKind::InstructionResult,
         source_value: 0u64,
         origin_instruction: 13u64,
         origin_block: 0u64,
         has_entry_fixed_view: false,
         reg_class: 0u64,
-        scalar_kind: |ft|::ScalarTypeKind::Integer,
+        scalar_kind: |fact_transport|::ScalarTypeKind::Integer,
         int_bits: 8u64,
         int_signed: false
     };
-    vregs[5u64] = |ft|::VirtualRegisterSpec {
+    virtual_registers[5u64] = |fact_transport|::VirtualRegisterSpec {
         id: 5u64,
-        origin_kind: |ft|::VRegOriginKind::InstructionResult,
+        origin_kind: |fact_transport|::VRegOriginKind::InstructionResult,
         source_value: 1u64,
         origin_instruction: 14u64,
         origin_block: 0u64,
         has_entry_fixed_view: false,
         reg_class: 0u64,
-        scalar_kind: |ft|::ScalarTypeKind::Integer,
+        scalar_kind: |fact_transport|::ScalarTypeKind::Integer,
         int_bits: 64u64,
         int_signed: false
     };
-    vregs[6u64] = |ft|::VirtualRegisterSpec {
+    virtual_registers[6u64] = |fact_transport|::VirtualRegisterSpec {
         id: 6u64,
-        origin_kind: |ft|::VRegOriginKind::InstructionResult,
+        origin_kind: |fact_transport|::VRegOriginKind::InstructionResult,
         source_value: 2u64,
         origin_instruction: 16u64,
         origin_block: 0u64,
         has_entry_fixed_view: false,
         reg_class: 0u64,
-        scalar_kind: |ft|::ScalarTypeKind::Integer,
+        scalar_kind: |fact_transport|::ScalarTypeKind::Integer,
         int_bits: 64u64,
         int_signed: false
     };
-    vregs[7u64] = |ft|::VirtualRegisterSpec {
+    virtual_registers[7u64] = |fact_transport|::VirtualRegisterSpec {
         id: 7u64,
-        origin_kind: |ft|::VRegOriginKind::BlockParameter,
+        origin_kind: |fact_transport|::VRegOriginKind::BlockParameter,
         source_value: 0u64,
         origin_instruction: 0u64,
         origin_block: 1u64,
         has_entry_fixed_view: false,
         reg_class: 0u64,
-        scalar_kind: |ft|::ScalarTypeKind::Integer,
+        scalar_kind: |fact_transport|::ScalarTypeKind::Integer,
         int_bits: 8u64,
         int_signed: false
     };
 
-    mutable operands: [|ft|::SelectedOperandSpec; 14];
+    mutable operands: [|fact_transport|::SelectedOperandSpec; 14];
     // inst 0 (id 10): CopyI64 r0 -> r1
-    operands[0u64] = |ft|::SelectedOperandSpec {
+    operands[0u64] = |fact_transport|::SelectedOperandSpec {
         virtual_register: 0u64,
         reads: true,
         writes: false,
         reg_class: 0u64
     };
-    operands[1u64] = |ft|::SelectedOperandSpec {
+    operands[1u64] = |fact_transport|::SelectedOperandSpec {
         virtual_register: 1u64,
         reads: false,
         writes: true,
         reg_class: 0u64
     };
     // inst 1 (id 11): ZeroExtendU8 r0 -> r2
-    operands[2u64] = |ft|::SelectedOperandSpec {
+    operands[2u64] = |fact_transport|::SelectedOperandSpec {
         virtual_register: 0u64,
         reads: true,
         writes: false,
         reg_class: 0u64
     };
-    operands[3u64] = |ft|::SelectedOperandSpec {
+    operands[3u64] = |fact_transport|::SelectedOperandSpec {
         virtual_register: 2u64,
         reads: false,
         writes: true,
         reg_class: 0u64
     };
     // inst 2 (id 12): CopyI64 r2 -> r3
-    operands[4u64] = |ft|::SelectedOperandSpec {
+    operands[4u64] = |fact_transport|::SelectedOperandSpec {
         virtual_register: 2u64,
         reads: true,
         writes: false,
         reg_class: 0u64
     };
-    operands[5u64] = |ft|::SelectedOperandSpec {
+    operands[5u64] = |fact_transport|::SelectedOperandSpec {
         virtual_register: 3u64,
         reads: false,
         writes: true,
         reg_class: 0u64
     };
     // inst 3 (id 13): SignExtendI8 r0 -> r4
-    operands[6u64] = |ft|::SelectedOperandSpec {
+    operands[6u64] = |fact_transport|::SelectedOperandSpec {
         virtual_register: 0u64,
         reads: true,
         writes: false,
         reg_class: 0u64
     };
-    operands[7u64] = |ft|::SelectedOperandSpec {
+    operands[7u64] = |fact_transport|::SelectedOperandSpec {
         virtual_register: 4u64,
         reads: false,
         writes: true,
         reg_class: 0u64
     };
     // inst 4 (id 14): Other writes r5
-    operands[8u64] = |ft|::SelectedOperandSpec {
+    operands[8u64] = |fact_transport|::SelectedOperandSpec {
         virtual_register: 5u64,
         reads: false,
         writes: true,
         reg_class: 0u64
     };
     // inst 5 (id 15): TrappingInteger reads r5 (prov v1)
-    operands[9u64] = |ft|::SelectedOperandSpec {
+    operands[9u64] = |fact_transport|::SelectedOperandSpec {
         virtual_register: 5u64,
         reads: true,
         writes: false,
         reg_class: 0u64
     };
     // inst 6 (id 16): Other writes r6; inst 7 (id 17): Other writes r6 again
-    operands[10u64] = |ft|::SelectedOperandSpec {
+    operands[10u64] = |fact_transport|::SelectedOperandSpec {
         virtual_register: 6u64,
         reads: false,
         writes: true,
         reg_class: 0u64
     };
-    operands[11u64] = |ft|::SelectedOperandSpec {
+    operands[11u64] = |fact_transport|::SelectedOperandSpec {
         virtual_register: 6u64,
         reads: false,
         writes: true,
         reg_class: 0u64
     };
     // inst 8 (id 18): terminator (0 ops)
-    operands[12u64] = |ft|::SelectedOperandSpec {
+    operands[12u64] = |fact_transport|::SelectedOperandSpec {
         virtual_register: 0u64,
         reads: false,
         writes: false,
         reg_class: 0u64
     };
-    operands[13u64] = |ft|::SelectedOperandSpec {
+    operands[13u64] = |fact_transport|::SelectedOperandSpec {
         virtual_register: 0u64,
         reads: false,
         writes: false,
         reg_class: 0u64
     };
 
-    let prov_vals: [u64; 1] = [1u64];
+    let prov_values: [u64; 1] = [1u64];
 
-    mutable insts: [|ft|::SelectedInstSpec; 9];
-    insts[0u64] = |ft|::SelectedInstSpec {
+    mutable instructions: [|fact_transport|::SelectedInstSpec; 9];
+    instructions[0u64] = |fact_transport|::SelectedInstSpec {
         id: 10u64,
-        kind: |ft|::SelectedInstKind::CopyI64,
+        kind: |fact_transport|::SelectedInstKind::CopyI64,
         ext_signed: false,
         ext_bits: 0u64,
         op_start: 0u64,
@@ -705,9 +780,9 @@ public machine test_fact_transport_entry_taint_canonical_and_pre_trap_filters()
         prov_val_start: 0u64,
         prov_val_len: 0u64
     };
-    insts[1u64] = |ft|::SelectedInstSpec {
+    instructions[1u64] = |fact_transport|::SelectedInstSpec {
         id: 11u64,
-        kind: |ft|::SelectedInstKind::ZeroExtendU8,
+        kind: |fact_transport|::SelectedInstKind::ZeroExtendU8,
         ext_signed: false,
         ext_bits: 8u64,
         op_start: 2u64,
@@ -715,9 +790,9 @@ public machine test_fact_transport_entry_taint_canonical_and_pre_trap_filters()
         prov_val_start: 0u64,
         prov_val_len: 0u64
     };
-    insts[2u64] = |ft|::SelectedInstSpec {
+    instructions[2u64] = |fact_transport|::SelectedInstSpec {
         id: 12u64,
-        kind: |ft|::SelectedInstKind::CopyI64,
+        kind: |fact_transport|::SelectedInstKind::CopyI64,
         ext_signed: false,
         ext_bits: 0u64,
         op_start: 4u64,
@@ -725,9 +800,9 @@ public machine test_fact_transport_entry_taint_canonical_and_pre_trap_filters()
         prov_val_start: 0u64,
         prov_val_len: 0u64
     };
-    insts[3u64] = |ft|::SelectedInstSpec {
+    instructions[3u64] = |fact_transport|::SelectedInstSpec {
         id: 13u64,
-        kind: |ft|::SelectedInstKind::SignExtendI8,
+        kind: |fact_transport|::SelectedInstKind::SignExtendI8,
         ext_signed: true,
         ext_bits: 8u64,
         op_start: 6u64,
@@ -735,9 +810,9 @@ public machine test_fact_transport_entry_taint_canonical_and_pre_trap_filters()
         prov_val_start: 0u64,
         prov_val_len: 0u64
     };
-    insts[4u64] = |ft|::SelectedInstSpec {
+    instructions[4u64] = |fact_transport|::SelectedInstSpec {
         id: 14u64,
-        kind: |ft|::SelectedInstKind::Other,
+        kind: |fact_transport|::SelectedInstKind::Other,
         ext_signed: false,
         ext_bits: 0u64,
         op_start: 8u64,
@@ -745,9 +820,9 @@ public machine test_fact_transport_entry_taint_canonical_and_pre_trap_filters()
         prov_val_start: 0u64,
         prov_val_len: 0u64
     };
-    insts[5u64] = |ft|::SelectedInstSpec {
+    instructions[5u64] = |fact_transport|::SelectedInstSpec {
         id: 15u64,
-        kind: |ft|::SelectedInstKind::TrappingInteger,
+        kind: |fact_transport|::SelectedInstKind::TrappingInteger,
         ext_signed: false,
         ext_bits: 0u64,
         op_start: 9u64,
@@ -755,9 +830,9 @@ public machine test_fact_transport_entry_taint_canonical_and_pre_trap_filters()
         prov_val_start: 0u64,
         prov_val_len: 1u64
     };
-    insts[6u64] = |ft|::SelectedInstSpec {
+    instructions[6u64] = |fact_transport|::SelectedInstSpec {
         id: 16u64,
-        kind: |ft|::SelectedInstKind::Other,
+        kind: |fact_transport|::SelectedInstKind::Other,
         ext_signed: false,
         ext_bits: 0u64,
         op_start: 10u64,
@@ -765,9 +840,9 @@ public machine test_fact_transport_entry_taint_canonical_and_pre_trap_filters()
         prov_val_start: 0u64,
         prov_val_len: 0u64
     };
-    insts[7u64] = |ft|::SelectedInstSpec {
+    instructions[7u64] = |fact_transport|::SelectedInstSpec {
         id: 17u64,
-        kind: |ft|::SelectedInstKind::Other,
+        kind: |fact_transport|::SelectedInstKind::Other,
         ext_signed: false,
         ext_bits: 0u64,
         op_start: 11u64,
@@ -775,9 +850,9 @@ public machine test_fact_transport_entry_taint_canonical_and_pre_trap_filters()
         prov_val_start: 0u64,
         prov_val_len: 0u64
     };
-    insts[8u64] = |ft|::SelectedInstSpec {
+    instructions[8u64] = |fact_transport|::SelectedInstSpec {
         id: 18u64,
-        kind: |ft|::SelectedInstKind::Other,
+        kind: |fact_transport|::SelectedInstKind::Other,
         ext_signed: false,
         ext_bits: 0u64,
         op_start: 0u64,
@@ -786,42 +861,42 @@ public machine test_fact_transport_entry_taint_canonical_and_pre_trap_filters()
         prov_val_len: 0u64
     };
 
-    let bindings: [|ft|::EdgeBindingSpec; 2] = [
-        |ft|::EdgeBindingSpec {
+    let bindings: [|fact_transport|::EdgeBindingSpec; 2] = [
+        |fact_transport|::EdgeBindingSpec {
             is_register_transport: true,
             argument_reg: 2u64,
             parameter_reg: 7u64
         },
-        |ft|::EdgeBindingSpec {
+        |fact_transport|::EdgeBindingSpec {
             is_register_transport: true,
             argument_reg: 3u64,
             parameter_reg: 7u64
         }
     ];
-    let succs: [|ft|::SelectedSuccessorSpec; 2] = [
-        |ft|::SelectedSuccessorSpec {
+    let succs: [|fact_transport|::SelectedSuccessorSpec; 2] = [
+        |fact_transport|::SelectedSuccessorSpec {
             target_block: 1u64,
             has_psi_edge: true,
             psi_edge: 1u64,
-            role: |ft|::SelectedSuccessorRole::Semantic,
+            role: |fact_transport|::SelectedSuccessorRole::Semantic,
             source_target: 1u64,
             bind_start: 0u64,
             bind_len: 1u64
         },
-        |ft|::SelectedSuccessorSpec {
+        |fact_transport|::SelectedSuccessorSpec {
             target_block: 1u64,
             has_psi_edge: true,
             psi_edge: 2u64,
-            role: |ft|::SelectedSuccessorRole::Semantic,
+            role: |fact_transport|::SelectedSuccessorRole::Semantic,
             source_target: 1u64,
             bind_start: 1u64,
             bind_len: 1u64
         }
     ];
-    let blocks: [|ft|::SelectedBlockSpec; 2] = [
-        |ft|::SelectedBlockSpec {
+    let blocks: [|fact_transport|::SelectedBlockSpec; 2] = [
+        |fact_transport|::SelectedBlockSpec {
             id: 0u64,
-            origin_kind: |ft|::SelectedBlockOriginKind::Source,
+            origin_kind: |fact_transport|::SelectedBlockOriginKind::Source,
             origin_source_block: 0u64,
             origin_edge_id: 0u64,
             inst_start: 0u64,
@@ -830,9 +905,9 @@ public machine test_fact_transport_entry_taint_canonical_and_pre_trap_filters()
             succ_start: 0u64,
             succ_len: 2u64
         },
-        |ft|::SelectedBlockSpec {
+        |fact_transport|::SelectedBlockSpec {
             id: 1u64,
-            origin_kind: |ft|::SelectedBlockOriginKind::Source,
+            origin_kind: |fact_transport|::SelectedBlockOriginKind::Source,
             origin_source_block: 1u64,
             origin_edge_id: 0u64,
             inst_start: 0u64,
@@ -843,94 +918,94 @@ public machine test_fact_transport_entry_taint_canonical_and_pre_trap_filters()
         }
     ];
 
-    let defs: [|ft|::ValueDefPair; 3] = [
-        |ft|::ValueDefPair { value_id: 0u64, register_id: 2u64 },
-        |ft|::ValueDefPair { value_id: 1u64, register_id: 5u64 },
-        |ft|::ValueDefPair { value_id: 2u64, register_id: 6u64 }
+    let definitions: [|fact_transport|::ValueDefPair; 3] = [
+        |fact_transport|::ValueDefPair { value_id: 0u64, register_id: 2u64 },
+        |fact_transport|::ValueDefPair { value_id: 1u64, register_id: 5u64 },
+        |fact_transport|::ValueDefPair { value_id: 2u64, register_id: 6u64 }
     ];
     mutable seeded_canonical: [bool8; 8];
-    |ft|::init_canonical_registers_from_definitions(@defs[..], @vregs[..], @mutable seeded_canonical[..]);
+    |fact_transport|::init_canonical_registers_from_definitions(@definitions[..], @virtual_registers[..], @mutable seeded_canonical[..]);
     require_true(seeded_canonical[0u64] && seeded_canonical[2u64] && seeded_canonical[5u64] && seeded_canonical[6u64]);
     require_true(!seeded_canonical[1u64] && !seeded_canonical[3u64] && !seeded_canonical[4u64] && !seeded_canonical[7u64]);
 
-    let def_ranges: [|ft|::DefValueRange; 3] = [
-        |ft|::DefValueRange {
+    let definition_ranges: [|fact_transport|::DefValueRange; 3] = [
+        |fact_transport|::DefValueRange {
             value_id: 0u64,
-            range: |sr|::ClosedInterval { min_value: 0i64, max_value: 100i64 }
+            range: |scoped_ranges|::ClosedInterval { min_value: 0i64, max_value: 100i64 }
         },
-        |ft|::DefValueRange {
+        |fact_transport|::DefValueRange {
             value_id: 1u64,
-            range: |sr|::ClosedInterval { min_value: 1i64, max_value: 10i64 }
+            range: |scoped_ranges|::ClosedInterval { min_value: 1i64, max_value: 10i64 }
         },
-        |ft|::DefValueRange {
+        |fact_transport|::DefValueRange {
             value_id: 2u64,
-            range: |sr|::ClosedInterval { min_value: 5i64, max_value: 20i64 }
+            range: |scoped_ranges|::ClosedInterval { min_value: 5i64, max_value: 20i64 }
         }
     ];
-    let source_edges: [|ft|::SourceEdgeSpec; 2] = [
-        |ft|::SourceEdgeSpec { from_block: 0u64, edge_id: 1u64, to_block: 1u64 },
-        |ft|::SourceEdgeSpec { from_block: 0u64, edge_id: 2u64, to_block: 1u64 }
+    let source_edges: [|fact_transport|::SourceEdgeSpec; 2] = [
+        |fact_transport|::SourceEdgeSpec { from_block: 0u64, edge_id: 1u64, to_block: 1u64 },
+        |fact_transport|::SourceEdgeSpec { from_block: 0u64, edge_id: 2u64, to_block: 1u64 }
     ];
-    let no_refs: [|ft|::SourceBlockRefinement; 0] = [];
+    let no_references: [|fact_transport|::SourceBlockRefinement; 0] = [];
     let no_disq: [u64; 0] = [];
-    mutable reg_ranges_out: [|ft|::RegisterRangeEntry; 16];
-    mutable block_offsets_out: [u64; 8];
-    mutable block_entries_out: [|ft|::RegisterRangeEntry; 16];
-    mutable summaries: [|ft|::RegisterDefSummary; 8];
+    mutable register_ranges_output: [|fact_transport|::RegisterRangeEntry; 16];
+    mutable block_offsets_output: [u64; 8];
+    mutable block_entries_output: [|fact_transport|::RegisterRangeEntry; 16];
+    mutable summaries: [|fact_transport|::RegisterDefSummary; 8];
     mutable pre_trap: [bool8; 8];
     mutable unnormalized: [bool8; 8];
     mutable canonical: [bool8; 8];
-    mutable param_offsets: [u64; 9];
-    mutable param_cursors: [u64; 8];
-    mutable param_args: [u64; 4];
+    mutable parameter_offsets: [u64; 9];
+    mutable parameter_cursors: [u64; 8];
+    mutable parameter_arguments: [u64; 4];
     mutable pred_offsets: [u64; 3];
     mutable pred_cursors: [u64; 2];
-    mutable pred_edges: [|ft|::SelectedIncomingEdge; 4];
-    mutable single_defs: [|ft|::SingleDefReg; 8];
+    mutable pred_edges: [|fact_transport|::SelectedIncomingEdge; 4];
+    mutable single_definitions: [|fact_transport|::SingleDefReg; 8];
 
-    let outcome: |ft|::FactTransportResult = |ft|::project_function_selection_transport_into(
-        @vregs[..],
+    let outcome: |fact_transport|::FactTransportResult = |fact_transport|::project_function_selection_transport_into(
+        @virtual_registers[..],
         @blocks[..],
-        @insts[..],
+        @instructions[..],
         @operands[..],
-        @prov_vals[..],
+        @prov_values[..],
         @succs[..],
         @bindings[..],
         0u64,
         0u64,
         @source_edges[..],
-        @def_ranges[..],
-        @no_refs[..],
+        @definition_ranges[..],
+        @no_references[..],
         true,
         @seeded_canonical[..],
         @no_disq[..],
         0u64,
-        @mutable reg_ranges_out[..],
-        @mutable block_offsets_out[..],
-        @mutable block_entries_out[..],
+        @mutable register_ranges_output[..],
+        @mutable block_offsets_output[..],
+        @mutable block_entries_output[..],
         @mutable summaries[..],
         @mutable pre_trap[..],
         @mutable unnormalized[..],
         @mutable canonical[..],
-        @mutable param_offsets[..],
-        @mutable param_cursors[..],
-        @mutable param_args[..],
+        @mutable parameter_offsets[..],
+        @mutable parameter_cursors[..],
+        @mutable parameter_arguments[..],
         @mutable pred_offsets[..],
         @mutable pred_cursors[..],
         @mutable pred_edges[..],
-        @mutable single_defs[..]
+        @mutable single_definitions[..]
     );
     // r0, r1, r4 tainted (3); r5 pre-trap (1); r6 multi-def; ONLY r2, r3, r7 receive [0, 100]!
     require_true(outcome.has_selected_value_ranges);
     require_true(outcome.tainted_count == 3u64);
     require_true(outcome.pre_trap_count == 1u64);
     require_true(outcome.register_range_count == 3u64);
-    require_true(has_reg_range(@reg_ranges_out[..], outcome.register_range_count, 2u64, 0i64, 100i64));
-    require_true(has_reg_range(@reg_ranges_out[..], outcome.register_range_count, 3u64, 0i64, 100i64));
-    require_true(has_reg_range(@reg_ranges_out[..], outcome.register_range_count, 7u64, 0i64, 100i64));
-    require_true(!has_reg_range(@reg_ranges_out[..], outcome.register_range_count, 0u64, 0i64, 100i64));
-    require_true(!has_reg_range(@reg_ranges_out[..], outcome.register_range_count, 5u64, 1i64, 10i64));
-    require_true(!has_reg_range(@reg_ranges_out[..], outcome.register_range_count, 6u64, 5i64, 20i64));
+    require_true(has_reg_range(@register_ranges_output[..], outcome.register_range_count, 2u64, 0i64, 100i64));
+    require_true(has_reg_range(@register_ranges_output[..], outcome.register_range_count, 3u64, 0i64, 100i64));
+    require_true(has_reg_range(@register_ranges_output[..], outcome.register_range_count, 7u64, 0i64, 100i64));
+    require_true(!has_reg_range(@register_ranges_output[..], outcome.register_range_count, 0u64, 0i64, 100i64));
+    require_true(!has_reg_range(@register_ranges_output[..], outcome.register_range_count, 5u64, 1i64, 10i64));
+    require_true(!has_reg_range(@register_ranges_output[..], outcome.register_range_count, 6u64, 5i64, 20i64));
 }
 
 public machine test_fact_transport_block_refinement_cfg_soundness_and_tracking()
@@ -939,69 +1014,69 @@ public machine test_fact_transport_block_refinement_cfg_soundness_and_tracking()
 {
     // 1) Tracking helpers: disqualify deduplication + transitive folded terminator resolution.
     mutable disq: [u64; 4];
-    let d1: u64 = |ft|::disqualify_refinement_block(@mutable disq[..], 0u64, 3u64);
-    let d2: u64 = |ft|::disqualify_refinement_block(@mutable disq[..], d1, 3u64);
+    let d1: u64 = |fact_transport|::disqualify_refinement_block(@mutable disq[..], 0u64, 3u64);
+    let d2: u64 = |fact_transport|::disqualify_refinement_block(@mutable disq[..], d1, 3u64);
     require_true(d1 == 1u64 && d2 == 1u64);
 
-    mutable folded: [|ft|::FoldedTerminatorSource; 4];
-    let f1: u64 = |ft|::record_folded_terminator_source(@mutable folded[..], 0u64, 10u64, 20u64);
-    let f2: u64 = |ft|::record_folded_terminator_source(@mutable folded[..], f1, 5u64, 10u64);
+    mutable folded: [|fact_transport|::FoldedTerminatorSource; 4];
+    let f1: u64 = |fact_transport|::record_folded_terminator_source(@mutable folded[..], 0u64, 10u64, 20u64);
+    let f2: u64 = |fact_transport|::record_folded_terminator_source(@mutable folded[..], f1, 5u64, 10u64);
     require_true(f2 == 2u64);
-    require_true(|ft|::resolve_terminator_source(@folded[..], f2, 5u64) == 20u64);
-    require_true(|ft|::resolve_terminator_source(@folded[..], f2, 99u64) == 99u64);
+    require_true(|fact_transport|::resolve_terminator_source(@folded[..], f2, 5u64) == 20u64);
+    require_true(|fact_transport|::resolve_terminator_source(@folded[..], f2, 99u64) == 99u64);
 
     // 2) CFG with 5 selected blocks:
     // B0 (Source 0, entry) -> Semantic(e1)-> B1 (Source 1)
     //                      -> Semantic(e2)-> B2 (EdgeTransfer e2 -> Source 2) -> EdgeTransferContinuation -> B3 (Source 2)
     //                      -> Semantic(e3)-> B4 (Source 3, disqualified!)
-    let vregs: [|ft|::VirtualRegisterSpec; 1] = [|ft|::VirtualRegisterSpec { id: 0u64, origin_kind: |ft|::VRegOriginKind::EntryParameter, source_value: 0u64, origin_instruction: 0u64, origin_block: 0u64, has_entry_fixed_view: true, reg_class: 0u64, scalar_kind: |ft|::ScalarTypeKind::Integer, int_bits: 64u64, int_signed: true }];
-    let insts: [|ft|::SelectedInstSpec; 1] = [|ft|::SelectedInstSpec { id: 1u64, kind: |ft|::SelectedInstKind::Other, ext_signed: false, ext_bits: 0u64, op_start: 0u64, op_len: 0u64, prov_val_start: 0u64, prov_val_len: 0u64 }];
-    let operands: [|ft|::SelectedOperandSpec; 0] = [];
-    let prov_vals: [u64; 0] = [];
-    let bindings: [|ft|::EdgeBindingSpec; 0] = [];
+    let virtual_registers: [|fact_transport|::VirtualRegisterSpec; 1] = [|fact_transport|::VirtualRegisterSpec { id: 0u64, origin_kind: |fact_transport|::VRegOriginKind::EntryParameter, source_value: 0u64, origin_instruction: 0u64, origin_block: 0u64, has_entry_fixed_view: true, reg_class: 0u64, scalar_kind: |fact_transport|::ScalarTypeKind::Integer, int_bits: 64u64, int_signed: true }];
+    let instructions: [|fact_transport|::SelectedInstSpec; 1] = [|fact_transport|::SelectedInstSpec { id: 1u64, kind: |fact_transport|::SelectedInstKind::Other, ext_signed: false, ext_bits: 0u64, op_start: 0u64, op_len: 0u64, prov_val_start: 0u64, prov_val_len: 0u64 }];
+    let operands: [|fact_transport|::SelectedOperandSpec; 0] = [];
+    let prov_values: [u64; 0] = [];
+    let bindings: [|fact_transport|::EdgeBindingSpec; 0] = [];
 
-    let succs: [|ft|::SelectedSuccessorSpec; 4] = [
-        |ft|::SelectedSuccessorSpec {
+    let succs: [|fact_transport|::SelectedSuccessorSpec; 4] = [
+        |fact_transport|::SelectedSuccessorSpec {
             target_block: 1u64,
             has_psi_edge: true,
             psi_edge: 1u64,
-            role: |ft|::SelectedSuccessorRole::Semantic,
+            role: |fact_transport|::SelectedSuccessorRole::Semantic,
             source_target: 1u64,
             bind_start: 0u64,
             bind_len: 0u64
         },
-        |ft|::SelectedSuccessorSpec {
+        |fact_transport|::SelectedSuccessorSpec {
             target_block: 2u64,
             has_psi_edge: true,
             psi_edge: 2u64,
-            role: |ft|::SelectedSuccessorRole::Semantic,
+            role: |fact_transport|::SelectedSuccessorRole::Semantic,
             source_target: 2u64,
             bind_start: 0u64,
             bind_len: 0u64
         },
-        |ft|::SelectedSuccessorSpec {
+        |fact_transport|::SelectedSuccessorSpec {
             target_block: 4u64,
             has_psi_edge: true,
             psi_edge: 3u64,
-            role: |ft|::SelectedSuccessorRole::Semantic,
+            role: |fact_transport|::SelectedSuccessorRole::Semantic,
             source_target: 3u64,
             bind_start: 0u64,
             bind_len: 0u64
         },
-        |ft|::SelectedSuccessorSpec {
+        |fact_transport|::SelectedSuccessorSpec {
             target_block: 3u64,
             has_psi_edge: false,
             psi_edge: 0u64,
-            role: |ft|::SelectedSuccessorRole::EdgeTransferContinuation,
+            role: |fact_transport|::SelectedSuccessorRole::EdgeTransferContinuation,
             source_target: 2u64,
             bind_start: 0u64,
             bind_len: 0u64
         }
     ];
-    let blocks: [|ft|::SelectedBlockSpec; 5] = [
-        |ft|::SelectedBlockSpec {
+    let blocks: [|fact_transport|::SelectedBlockSpec; 5] = [
+        |fact_transport|::SelectedBlockSpec {
             id: 0u64,
-            origin_kind: |ft|::SelectedBlockOriginKind::Source,
+            origin_kind: |fact_transport|::SelectedBlockOriginKind::Source,
             origin_source_block: 0u64,
             origin_edge_id: 0u64,
             inst_start: 0u64,
@@ -1010,9 +1085,9 @@ public machine test_fact_transport_block_refinement_cfg_soundness_and_tracking()
             succ_start: 0u64,
             succ_len: 3u64
         },
-        |ft|::SelectedBlockSpec {
+        |fact_transport|::SelectedBlockSpec {
             id: 1u64,
-            origin_kind: |ft|::SelectedBlockOriginKind::Source,
+            origin_kind: |fact_transport|::SelectedBlockOriginKind::Source,
             origin_source_block: 1u64,
             origin_edge_id: 0u64,
             inst_start: 0u64,
@@ -1021,9 +1096,9 @@ public machine test_fact_transport_block_refinement_cfg_soundness_and_tracking()
             succ_start: 0u64,
             succ_len: 0u64
         },
-        |ft|::SelectedBlockSpec {
+        |fact_transport|::SelectedBlockSpec {
             id: 2u64,
-            origin_kind: |ft|::SelectedBlockOriginKind::EdgeTransfer,
+            origin_kind: |fact_transport|::SelectedBlockOriginKind::EdgeTransfer,
             origin_source_block: 2u64,
             origin_edge_id: 2u64,
             inst_start: 0u64,
@@ -1032,9 +1107,9 @@ public machine test_fact_transport_block_refinement_cfg_soundness_and_tracking()
             succ_start: 3u64,
             succ_len: 1u64
         },
-        |ft|::SelectedBlockSpec {
+        |fact_transport|::SelectedBlockSpec {
             id: 3u64,
-            origin_kind: |ft|::SelectedBlockOriginKind::Source,
+            origin_kind: |fact_transport|::SelectedBlockOriginKind::Source,
             origin_source_block: 2u64,
             origin_edge_id: 0u64,
             inst_start: 0u64,
@@ -1043,9 +1118,9 @@ public machine test_fact_transport_block_refinement_cfg_soundness_and_tracking()
             succ_start: 0u64,
             succ_len: 0u64
         },
-        |ft|::SelectedBlockSpec {
+        |fact_transport|::SelectedBlockSpec {
             id: 4u64,
-            origin_kind: |ft|::SelectedBlockOriginKind::Source,
+            origin_kind: |fact_transport|::SelectedBlockOriginKind::Source,
             origin_source_block: 3u64,
             origin_edge_id: 0u64,
             inst_start: 0u64,
@@ -1055,98 +1130,98 @@ public machine test_fact_transport_block_refinement_cfg_soundness_and_tracking()
             succ_len: 0u64
         }
     ];
-    let source_edges: [|ft|::SourceEdgeSpec; 3] = [
-        |ft|::SourceEdgeSpec { from_block: 0u64, edge_id: 1u64, to_block: 1u64 },
-        |ft|::SourceEdgeSpec { from_block: 0u64, edge_id: 2u64, to_block: 2u64 },
-        |ft|::SourceEdgeSpec { from_block: 0u64, edge_id: 3u64, to_block: 3u64 }
+    let source_edges: [|fact_transport|::SourceEdgeSpec; 3] = [
+        |fact_transport|::SourceEdgeSpec { from_block: 0u64, edge_id: 1u64, to_block: 1u64 },
+        |fact_transport|::SourceEdgeSpec { from_block: 0u64, edge_id: 2u64, to_block: 2u64 },
+        |fact_transport|::SourceEdgeSpec { from_block: 0u64, edge_id: 3u64, to_block: 3u64 }
     ];
-    let def_ranges: [|ft|::DefValueRange; 1] = [|ft|::DefValueRange { value_id: 0u64, range: |sr|::ClosedInterval { min_value: 0i64, max_value: 100i64 } }];
+    let definition_ranges: [|fact_transport|::DefValueRange; 1] = [|fact_transport|::DefValueRange { value_id: 0u64, range: |scoped_ranges|::ClosedInterval { min_value: 0i64, max_value: 100i64 } }];
     // Source 1 gets two overlapping refinements [1, 50] & [10, 60] -> intersects to [10, 50].
     // Source 2 gets [0, 100] (equal to def_range -> skipped!) plus [5, 25] -> kept via EdgeTransfer!
     // Source 3 is disqualified -> rejected fail-closed!
-    let refs: [|ft|::SourceBlockRefinement; 5] = [
-        |ft|::SourceBlockRefinement {
+    let refs: [|fact_transport|::SourceBlockRefinement; 5] = [
+        |fact_transport|::SourceBlockRefinement {
             source_block_id: 1u64,
             value_id: 0u64,
-            range: |sr|::ClosedInterval { min_value: 1i64, max_value: 50i64 }
+            range: |scoped_ranges|::ClosedInterval { min_value: 1i64, max_value: 50i64 }
         },
-        |ft|::SourceBlockRefinement {
+        |fact_transport|::SourceBlockRefinement {
             source_block_id: 1u64,
             value_id: 0u64,
-            range: |sr|::ClosedInterval { min_value: 10i64, max_value: 60i64 }
+            range: |scoped_ranges|::ClosedInterval { min_value: 10i64, max_value: 60i64 }
         },
-        |ft|::SourceBlockRefinement {
+        |fact_transport|::SourceBlockRefinement {
             source_block_id: 2u64,
             value_id: 0u64,
-            range: |sr|::ClosedInterval { min_value: 0i64, max_value: 100i64 }
+            range: |scoped_ranges|::ClosedInterval { min_value: 0i64, max_value: 100i64 }
         },
-        |ft|::SourceBlockRefinement {
+        |fact_transport|::SourceBlockRefinement {
             source_block_id: 2u64,
             value_id: 0u64,
-            range: |sr|::ClosedInterval { min_value: 5i64, max_value: 25i64 }
+            range: |scoped_ranges|::ClosedInterval { min_value: 5i64, max_value: 25i64 }
         },
-        |ft|::SourceBlockRefinement {
+        |fact_transport|::SourceBlockRefinement {
             source_block_id: 3u64,
             value_id: 0u64,
-            range: |sr|::ClosedInterval { min_value: 7i64, max_value: 9i64 }
+            range: |scoped_ranges|::ClosedInterval { min_value: 7i64, max_value: 9i64 }
         }
     ];
     let seeded: [bool8; 1] = [true];
-    mutable reg_ranges_out: [|ft|::RegisterRangeEntry; 8];
-    mutable block_offsets_out: [u64; 8];
-    mutable block_entries_out: [|ft|::RegisterRangeEntry; 16];
-    mutable summaries: [|ft|::RegisterDefSummary; 1];
+    mutable register_ranges_output: [|fact_transport|::RegisterRangeEntry; 8];
+    mutable block_offsets_output: [u64; 8];
+    mutable block_entries_output: [|fact_transport|::RegisterRangeEntry; 16];
+    mutable summaries: [|fact_transport|::RegisterDefSummary; 1];
     mutable pre_trap: [bool8; 1];
     mutable unnormalized: [bool8; 1];
     mutable canonical: [bool8; 1];
-    mutable param_offsets: [u64; 2];
-    mutable param_cursors: [u64; 1];
-    mutable param_args: [u64; 1];
+    mutable parameter_offsets: [u64; 2];
+    mutable parameter_cursors: [u64; 1];
+    mutable parameter_arguments: [u64; 1];
     mutable pred_offsets: [u64; 6];
     mutable pred_cursors: [u64; 5];
-    mutable pred_edges: [|ft|::SelectedIncomingEdge; 4];
-    mutable single_defs: [|ft|::SingleDefReg; 1];
+    mutable pred_edges: [|fact_transport|::SelectedIncomingEdge; 4];
+    mutable single_definitions: [|fact_transport|::SingleDefReg; 1];
 
-    let outcome: |ft|::FactTransportResult = |ft|::project_function_selection_transport_into(
-        @vregs[..],
+    let outcome: |fact_transport|::FactTransportResult = |fact_transport|::project_function_selection_transport_into(
+        @virtual_registers[..],
         @blocks[..],
-        @insts[..],
+        @instructions[..],
         @operands[..],
-        @prov_vals[..],
+        @prov_values[..],
         @succs[..],
         @bindings[..],
         0u64,
         0u64,
         @source_edges[..],
-        @def_ranges[..],
+        @definition_ranges[..],
         @refs[..],
         false,
         @seeded[..],
         @disq[..],
         d2,
-        @mutable reg_ranges_out[..],
-        @mutable block_offsets_out[..],
-        @mutable block_entries_out[..],
+        @mutable register_ranges_output[..],
+        @mutable block_offsets_output[..],
+        @mutable block_entries_output[..],
         @mutable summaries[..],
         @mutable pre_trap[..],
         @mutable unnormalized[..],
         @mutable canonical[..],
-        @mutable param_offsets[..],
-        @mutable param_cursors[..],
-        @mutable param_args[..],
+        @mutable parameter_offsets[..],
+        @mutable parameter_cursors[..],
+        @mutable parameter_arguments[..],
         @mutable pred_offsets[..],
         @mutable pred_cursors[..],
         @mutable pred_edges[..],
-        @mutable single_defs[..]
+        @mutable single_definitions[..]
     );
     require_true(outcome.has_selected_value_ranges && outcome.register_range_count == 1u64);
     require_true(outcome.block_offset_count == 6u64 && outcome.block_entry_count == 2u64);
     // Block 0: 0 entries; Block 1: 1 entry ([10, 50]); Block 2 (EdgeTransfer): 0; Block 3 (Source 2): 1 entry ([5, 25]); Block 4 (disqualified): 0.
-    require_true(block_offsets_out[0u64] == 0u64 && block_offsets_out[1u64] == 0u64);
-    require_true(block_offsets_out[2u64] == 1u64 && block_offsets_out[3u64] == 1u64);
-    require_true(block_offsets_out[4u64] == 2u64 && block_offsets_out[5u64] == 2u64);
-    require_true(block_entries_out[0u64].range.min_value == 10i64 && block_entries_out[0u64].range.max_value == 50i64);
-    require_true(block_entries_out[1u64].range.min_value == 5i64 && block_entries_out[1u64].range.max_value == 25i64);
+    require_true(block_offsets_output[0u64] == 0u64 && block_offsets_output[1u64] == 0u64);
+    require_true(block_offsets_output[2u64] == 1u64 && block_offsets_output[3u64] == 1u64);
+    require_true(block_offsets_output[4u64] == 2u64 && block_offsets_output[5u64] == 2u64);
+    require_true(block_entries_output[0u64].range.min_value == 10i64 && block_entries_output[0u64].range.max_value == 50i64);
+    require_true(block_entries_output[1u64].range.min_value == 5i64 && block_entries_output[1u64].range.max_value == 25i64);
 }
 
 public machine test_scoped_ranges_entrypoints()
@@ -1154,23 +1229,23 @@ public machine test_scoped_ranges_entrypoints()
     crashes? Trap
 {
     // fact_transport
-    require_true(|ft|::is_narrow_or_boolean_entry_scalar(|ft|::ScalarTypeKind::Boolean, 1u64));
-    require_true(|ft|::is_narrow_or_boolean_entry_scalar(|ft|::ScalarTypeKind::Integer, 16u64));
-    require_true(!|ft|::is_narrow_or_boolean_entry_scalar(|ft|::ScalarTypeKind::Integer, 64u64));
+    require_true(|fact_transport|::is_narrow_or_boolean_entry_scalar(|fact_transport|::ScalarTypeKind::Boolean, 1u64));
+    require_true(|fact_transport|::is_narrow_or_boolean_entry_scalar(|fact_transport|::ScalarTypeKind::Integer, 16u64));
+    require_true(!|fact_transport|::is_narrow_or_boolean_entry_scalar(|fact_transport|::ScalarTypeKind::Integer, 64u64));
 
     // scoped_ranges
-    let left: |sr|::ClosedInterval = |sr|::ClosedInterval { min_value: 2i64, max_value: 10i64 };
-    let right: |sr|::ClosedInterval = |sr|::ClosedInterval { min_value: 6i64, max_value: 20i64 };
-    let unit_value: |sr|::ClosedInterval = |sr|::range_union(left, right);
+    let left: |scoped_ranges|::ClosedInterval = |scoped_ranges|::ClosedInterval { min_value: 2i64, max_value: 10i64 };
+    let right: |scoped_ranges|::ClosedInterval = |scoped_ranges|::ClosedInterval { min_value: 6i64, max_value: 20i64 };
+    let unit_value: |scoped_ranges|::ClosedInterval = |scoped_ranges|::range_union(left, right);
     require_true(unit_value.min_value == 2i64 && unit_value.max_value == 20i64);
-    let hit: |sr|::OptionalInterval = |sr|::range_intersect(left, right);
+    let hit: |scoped_ranges|::OptionalInterval = |scoped_ranges|::range_intersect(left, right);
     require_true(hit.present && hit.interval.min_value == 6i64 && hit.interval.max_value == 10i64);
-    let count: |sr|::ClosedInterval = |sr|::ClosedInterval { min_value: 30i64, max_value: 40i64 };
-    require_true(!|sr|::range_intersect(left, count).present);
+    let count: |scoped_ranges|::ClosedInterval = |scoped_ranges|::ClosedInterval { min_value: 30i64, max_value: 40i64 };
+    require_true(!|scoped_ranges|::range_intersect(left, count).present);
 }
 
 machine init_300_cfg_chain_loop(
-    spans: @mutable [|sr|::CfgSuccSpan],
+    spans: @mutable [|scoped_ranges|::CfgSuccSpan],
     pool: @mutable [u32],
     index: u64
 )
@@ -1180,7 +1255,7 @@ machine init_300_cfg_chain_loop(
     match index < 300u64 {
         false -> {},
         true -> {
-            spans[index] = |sr|::CfgSuccSpan { start_index: index as u32, edge_count: 1u32 };
+            spans[index] = |scoped_ranges|::CfgSuccSpan { start_index: index as u32, edge_count: 1u32 };
             pool[index] = match index < 299u64 {
                 true -> (index + 1u64) as u32,
                 false -> 1u32
@@ -1191,43 +1266,43 @@ machine init_300_cfg_chain_loop(
 }
 
 machine init_160_vregs_loop(
-    vregs: @mutable [|ft|::VirtualRegisterSpec],
-    def_ranges: @mutable [|ft|::DefValueRange],
+    virtual_registers: @mutable [|fact_transport|::VirtualRegisterSpec],
+    definition_ranges: @mutable [|fact_transport|::DefValueRange],
     seeded: @mutable [bool8],
     index: u64
 )
-    requires vregs.length == 160u64 && def_ranges.length == 160u64 && seeded.length == 160u64 && index <= 160u64
+    requires virtual_registers.length == 160u64 && definition_ranges.length == 160u64 && seeded.length == 160u64 && index <= 160u64
     terminates by 160u64 - index
 {
     match index < 160u64 {
         false -> {},
         true -> {
-            vregs[index] = |ft|::VirtualRegisterSpec {
+            virtual_registers[index] = |fact_transport|::VirtualRegisterSpec {
                 id: index,
-                origin_kind: |ft|::VRegOriginKind::EntryParameter,
+                origin_kind: |fact_transport|::VRegOriginKind::EntryParameter,
                 source_value: index,
                 origin_instruction: 0u64,
                 origin_block: 0u64,
                 has_entry_fixed_view: true,
                 reg_class: 0u64,
-                scalar_kind: |ft|::ScalarTypeKind::Integer,
+                scalar_kind: |fact_transport|::ScalarTypeKind::Integer,
                 int_bits: 64u64,
                 int_signed: true
             };
-            def_ranges[index] = |ft|::DefValueRange {
+            definition_ranges[index] = |fact_transport|::DefValueRange {
                 value_id: index,
-                range: |sr|::ClosedInterval { min_value: 0i64, max_value: 100i64 }
+                range: |scoped_ranges|::ClosedInterval { min_value: 0i64, max_value: 100i64 }
             };
             seeded[index] = true;
-            init_160_vregs_loop(vregs, def_ranges, seeded, index + 1u64)
+            init_160_vregs_loop(virtual_registers, definition_ranges, seeded, index + 1u64)
         }
     };
 }
 
 machine init_80_blocks_chain_loop(
-    blocks: @mutable [|ft|::SelectedBlockSpec],
-    succs: @mutable [|ft|::SelectedSuccessorSpec],
-    source_edges: @mutable [|ft|::SourceEdgeSpec],
+    blocks: @mutable [|fact_transport|::SelectedBlockSpec],
+    succs: @mutable [|fact_transport|::SelectedSuccessorSpec],
+    source_edges: @mutable [|fact_transport|::SourceEdgeSpec],
     index: u64
 )
     requires
@@ -1240,16 +1315,16 @@ machine init_80_blocks_chain_loop(
             let has_next: bool8 = index < 79u64;
             match has_next {
                 true -> {
-                    succs[index] = |ft|::SelectedSuccessorSpec {
+                    succs[index] = |fact_transport|::SelectedSuccessorSpec {
                         target_block: index + 1u64,
                         has_psi_edge: true,
                         psi_edge: index + 1u64,
-                        role: |ft|::SelectedSuccessorRole::Semantic,
+                        role: |fact_transport|::SelectedSuccessorRole::Semantic,
                         source_target: index + 1u64,
                         bind_start: 0u64,
                         bind_len: 0u64
                     };
-                    source_edges[index] = |ft|::SourceEdgeSpec {
+                    source_edges[index] = |fact_transport|::SourceEdgeSpec {
                         from_block: index,
                         edge_id: index + 1u64,
                         to_block: index + 1u64
@@ -1257,9 +1332,9 @@ machine init_80_blocks_chain_loop(
                 },
                 false -> {}
             };
-            blocks[index] = |ft|::SelectedBlockSpec {
+            blocks[index] = |fact_transport|::SelectedBlockSpec {
                 id: index,
-                origin_kind: |ft|::SelectedBlockOriginKind::Source,
+                origin_kind: |fact_transport|::SelectedBlockOriginKind::Source,
                 origin_source_block: index,
                 origin_edge_id: 0u64,
                 inst_start: 0u64,
@@ -1284,7 +1359,7 @@ public machine test_unbounded_cfg_rpo_and_fact_transport_into()
     crashes? Trap
 {
     // 1. compute_cfg_rpo_and_loop_headers on 300 blocks (> legacy 256).
-    mutable spans300: [|sr|::CfgSuccSpan; 300];
+    mutable spans300: [|scoped_ranges|::CfgSuccSpan; 300];
     mutable pool300: [u32; 300];
     init_300_cfg_chain_loop(@mutable spans300[..], @mutable pool300[..], 0u64);
     mutable visit300: [u8; 300];
@@ -1293,7 +1368,7 @@ public machine test_unbounded_cfg_rpo_and_fact_transport_into()
     mutable rpo300: [u32; 300];
     mutable reach300: [bool8; 300];
     mutable loop_hdr300: [bool8; 300];
-    let rpo_len: u64 = |sr|::compute_cfg_rpo_and_loop_headers(
+    let rpo_length: u64 = |scoped_ranges|::compute_cfg_rpo_and_loop_headers(
         @spans300[..],
         @pool300[..],
         0u32,
@@ -1304,104 +1379,105 @@ public machine test_unbounded_cfg_rpo_and_fact_transport_into()
         @mutable reach300[..],
         @mutable loop_hdr300[..]
     );
-    require_true(rpo_len == 300u64 && rpo300[0u64] == 0u32 && rpo300[299u64] == 299u32 && reach300[299u64] && loop_hdr300[1u64] && !loop_hdr300[0u64]);
+    require_true(rpo_length == 300u64 && rpo300[0u64] == 0u32 && rpo300[299u64] == 299u32 && reach300[299u64] && loop_hdr300[1u64] && !loop_hdr300[0u64]);
 
     // 2. project_function_selection_transport_into on 160 vregs (> 128) and 80 blocks (> 64).
-    mutable vregs160: [|ft|::VirtualRegisterSpec; 160];
-    mutable def_ranges160: [|ft|::DefValueRange; 160];
+    mutable vregs160: [|fact_transport|::VirtualRegisterSpec; 160];
+    mutable definition_ranges160: [|fact_transport|::DefValueRange; 160];
     mutable seeded160: [bool8; 160];
-    init_160_vregs_loop(@mutable vregs160[..], @mutable def_ranges160[..], @mutable seeded160[..], 0u64);
+    init_160_vregs_loop(@mutable vregs160[..], @mutable definition_ranges160[..], @mutable seeded160[..], 0u64);
 
-    mutable blocks80: [|ft|::SelectedBlockSpec; 80];
-    mutable succs79: [|ft|::SelectedSuccessorSpec; 79];
-    mutable src_edges79: [|ft|::SourceEdgeSpec; 79];
-    init_80_blocks_chain_loop(@mutable blocks80[..], @mutable succs79[..], @mutable src_edges79[..], 0u64);
+    mutable blocks80: [|fact_transport|::SelectedBlockSpec; 80];
+    mutable succs79: [|fact_transport|::SelectedSuccessorSpec; 79];
+    mutable source_edges79: [|fact_transport|::SourceEdgeSpec; 79];
+    init_80_blocks_chain_loop(@mutable blocks80[..], @mutable succs79[..], @mutable source_edges79[..], 0u64);
 
-    let insts: [|ft|::SelectedInstSpec; 1] = [|ft|::SelectedInstSpec { id: 1u64, kind: |ft|::SelectedInstKind::Other, ext_signed: false, ext_bits: 0u64, op_start: 0u64, op_len: 0u64, prov_val_start: 0u64, prov_val_len: 0u64 }];
-    let empty_ops: [|ft|::SelectedOperandSpec; 0] = [];
+    let instructions: [|fact_transport|::SelectedInstSpec; 1] = [|fact_transport|::SelectedInstSpec { id: 1u64, kind: |fact_transport|::SelectedInstKind::Other, ext_signed: false, ext_bits: 0u64, op_start: 0u64, op_len: 0u64, prov_val_start: 0u64, prov_val_len: 0u64 }];
+    let empty_operands: [|fact_transport|::SelectedOperandSpec; 0] = [];
     let empty_u64: [u64; 0] = [];
-    let empty_binds: [|ft|::EdgeBindingSpec; 0] = [];
-    let refs1: [|ft|::SourceBlockRefinement; 1] = [|ft|::SourceBlockRefinement { source_block_id: 79u64, value_id: 159u64, range: |sr|::ClosedInterval { min_value: 10i64, max_value: 20i64 } }];
+    let empty_binds: [|fact_transport|::EdgeBindingSpec; 0] = [];
+    let refs1: [|fact_transport|::SourceBlockRefinement; 1] = [|fact_transport|::SourceBlockRefinement { source_block_id: 79u64, value_id: 159u64, range: |scoped_ranges|::ClosedInterval { min_value: 10i64, max_value: 20i64 } }];
 
-    mutable reg_ranges_out: [|ft|::RegisterRangeEntry; 160];
-    mutable block_offsets_out: [u64; 81];
-    mutable block_entries_out: [|ft|::RegisterRangeEntry; 4];
+    mutable register_ranges_output: [|fact_transport|::RegisterRangeEntry; 160];
+    mutable block_offsets_output: [u64; 81];
+    mutable block_entries_output: [|fact_transport|::RegisterRangeEntry; 4];
 
-    mutable summaries160: [|ft|::RegisterDefSummary; 160];
+    mutable summaries160: [|fact_transport|::RegisterDefSummary; 160];
     mutable pre_trap160: [bool8; 160];
     mutable unnormalized160: [bool8; 160];
     mutable canonical160: [bool8; 160];
-    mutable param_offsets161: [u64; 161];
-    mutable param_cursors160: [u64; 160];
-    mutable param_args4: [u64; 4];
+    mutable parameter_offsets161: [u64; 161];
+    mutable parameter_cursors160: [u64; 160];
+    mutable parameter_args4: [u64; 4];
     mutable pred_offsets81: [u64; 81];
     mutable pred_cursors80: [u64; 80];
-    mutable pred_edges79: [|ft|::SelectedIncomingEdge; 79];
-    mutable single_defs160: [|ft|::SingleDefReg; 160];
+    mutable pred_edges79: [|fact_transport|::SelectedIncomingEdge; 79];
+    mutable single_defs160: [|fact_transport|::SingleDefReg; 160];
 
-    let ok_res: |ft|::FactTransportResult = |ft|::project_function_selection_transport_into(
+    let success_result: |fact_transport|::FactTransportResult = |fact_transport|::project_function_selection_transport_into(
         @vregs160[..],
         @blocks80[..],
-        @insts[..],
-        @empty_ops[..],
+        @instructions[..],
+        @empty_operands[..],
         @empty_u64[..],
         @succs79[..],
         @empty_binds[..],
         0u64,
         0u64,
-        @src_edges79[..],
-        @def_ranges160[..],
+        @source_edges79[..],
+        @definition_ranges160[..],
         @refs1[..],
         false,
         @seeded160[..],
         @empty_u64[..],
         0u64,
-        @mutable reg_ranges_out[..],
-        @mutable block_offsets_out[..],
-        @mutable block_entries_out[..],
+        @mutable register_ranges_output[..],
+        @mutable block_offsets_output[..],
+        @mutable block_entries_output[..],
         @mutable summaries160[..],
         @mutable pre_trap160[..],
         @mutable unnormalized160[..],
         @mutable canonical160[..],
-        @mutable param_offsets161[..],
-        @mutable param_cursors160[..],
-        @mutable param_args4[..],
+        @mutable parameter_offsets161[..],
+        @mutable parameter_cursors160[..],
+        @mutable parameter_args4[..],
         @mutable pred_offsets81[..],
         @mutable pred_cursors80[..],
         @mutable pred_edges79[..],
         @mutable single_defs160[..]
     );
-    require_true(ok_res.has_selected_value_ranges && ok_res.register_range_count == 160u64 && ok_res.single_def_count == 160u64 && ok_res.block_offset_count == 81u64
-        && ok_res.block_entry_count == 1u64 && block_entries_out[0u64].range.min_value == 10i64 && block_entries_out[0u64].range.max_value == 20i64);
+    require_true(success_result.has_selected_value_ranges && success_result.register_range_count == 160u64 && success_result.single_def_count == 160u64
+        && success_result.block_offset_count == 81u64 && success_result.block_entry_count == 1u64 && block_entries_output[0u64].range.min_value == 10i64
+        && block_entries_output[0u64].range.max_value == 20i64);
 
     // Negative twin 1: undersized summaries scratch (128 < 160) fails closed.
-    let short_sum: |ft|::FactTransportResult = |ft|::project_function_selection_transport_into(
+    let short_sum: |fact_transport|::FactTransportResult = |fact_transport|::project_function_selection_transport_into(
         @vregs160[..],
         @blocks80[..],
-        @insts[..],
-        @empty_ops[..],
+        @instructions[..],
+        @empty_operands[..],
         @empty_u64[..],
         @succs79[..],
         @empty_binds[..],
         0u64,
         0u64,
-        @src_edges79[..],
-        @def_ranges160[..],
+        @source_edges79[..],
+        @definition_ranges160[..],
         @refs1[..],
         false,
         @seeded160[..],
         @empty_u64[..],
         0u64,
-        @mutable reg_ranges_out[..],
-        @mutable block_offsets_out[..],
-        @mutable block_entries_out[..],
+        @mutable register_ranges_output[..],
+        @mutable block_offsets_output[..],
+        @mutable block_entries_output[..],
         @mutable summaries160[0u64..128u64],
         @mutable pre_trap160[..],
         @mutable unnormalized160[..],
         @mutable canonical160[..],
-        @mutable param_offsets161[..],
-        @mutable param_cursors160[..],
-        @mutable param_args4[..],
+        @mutable parameter_offsets161[..],
+        @mutable parameter_cursors160[..],
+        @mutable parameter_args4[..],
         @mutable pred_offsets81[..],
         @mutable pred_cursors80[..],
         @mutable pred_edges79[..],
@@ -1410,33 +1486,33 @@ public machine test_unbounded_cfg_rpo_and_fact_transport_into()
     require_true(!short_sum.has_selected_value_ranges && short_sum.register_range_count == 0u64);
 
     // Negative twin 2: undersized pred_edges scratch (64 < 79) fails closed.
-    let short_pred: |ft|::FactTransportResult = |ft|::project_function_selection_transport_into(
+    let short_pred: |fact_transport|::FactTransportResult = |fact_transport|::project_function_selection_transport_into(
         @vregs160[..],
         @blocks80[..],
-        @insts[..],
-        @empty_ops[..],
+        @instructions[..],
+        @empty_operands[..],
         @empty_u64[..],
         @succs79[..],
         @empty_binds[..],
         0u64,
         0u64,
-        @src_edges79[..],
-        @def_ranges160[..],
+        @source_edges79[..],
+        @definition_ranges160[..],
         @refs1[..],
         false,
         @seeded160[..],
         @empty_u64[..],
         0u64,
-        @mutable reg_ranges_out[..],
-        @mutable block_offsets_out[..],
-        @mutable block_entries_out[..],
+        @mutable register_ranges_output[..],
+        @mutable block_offsets_output[..],
+        @mutable block_entries_output[..],
         @mutable summaries160[..],
         @mutable pre_trap160[..],
         @mutable unnormalized160[..],
         @mutable canonical160[..],
-        @mutable param_offsets161[..],
-        @mutable param_cursors160[..],
-        @mutable param_args4[..],
+        @mutable parameter_offsets161[..],
+        @mutable parameter_cursors160[..],
+        @mutable parameter_args4[..],
         @mutable pred_offsets81[..],
         @mutable pred_cursors80[..],
         @mutable pred_edges79[0u64..64u64],
@@ -1450,12 +1526,12 @@ public machine test_upsert_refinement_binary_search_and_min_heap_worklist()
     crashes? Trap
 {
     // 1. Out-of-order + monotonic tail + duplicate-intersect upsert_refinement over 32 entries.
-    mutable entries: [|sr|::RefinementEntry; 32];
+    mutable entries: [|scoped_ranges|::RefinementEntry; 32];
     let n1: u64 = insert_32_scrambled_refinements(@mutable entries[..], 0u64, 0u64);
     require_true(n1 == 32u64);
     // Tighten entry 15 (mid) and entry 31 (tail fast path) and verify strictly sorted order.
-    let n2: u64 = |sr|::upsert_refinement(@mutable entries[..], n1, 15u32, |sr|::ClosedInterval { min_value: 5i64, max_value: 25i64 });
-    let n3: u64 = |sr|::upsert_refinement(@mutable entries[..], n2, 31u32, |sr|::ClosedInterval { min_value: 10i64, max_value: 20i64 });
+    let n2: u64 = |scoped_ranges|::upsert_refinement(@mutable entries[..], n1, 15u32, |scoped_ranges|::ClosedInterval { min_value: 5i64, max_value: 25i64 });
+    let n3: u64 = |scoped_ranges|::upsert_refinement(@mutable entries[..], n2, 31u32, |scoped_ranges|::ClosedInterval { min_value: 10i64, max_value: 20i64 });
     require_true(n3 == 32u64);
     require_true(verify_sorted_32_refinements(@entries[..], 0u64));
     require_true(entries[15u64].interval.min_value == 5i64 && entries[15u64].interval.max_value == 25i64);
@@ -1465,7 +1541,7 @@ public machine test_upsert_refinement_binary_search_and_min_heap_worklist()
     //    (half via schedule_rpo_worklist_block, half via advance_rpo_worklist_pass) with duplicates.
     mutable rpo_pos: [u64; 65];
     init_rpo_positions(@mutable rpo_pos[..], 0u64);
-    rpo_pos[64u64] = |sr|::NO_RPO_POSITION;
+    rpo_pos[64u64] = |scoped_ranges|::NO_RPO_POSITION;
     mutable current_pass: [u64; 64];
     mutable in_current: [bool8; 64];
     mutable next_pass: [u64; 64];
@@ -1474,19 +1550,19 @@ public machine test_upsert_refinement_binary_search_and_min_heap_worklist()
     clear_64_bools(@mutable in_next[..], 0u64);
 
     // Schedule even blocks into next_pass (cur_rpo_pos = 63 => all <= 63 go to next_pass).
-    let c_next: |sr|::RpoWorklistCounts = push_32_even_to_next(
+    let c_next: |scoped_ranges|::RpoWorklistCounts = push_32_even_to_next(
         @rpo_pos[..],
         @mutable current_pass[..],
         @mutable in_current[..],
         @mutable next_pass[..],
         @mutable in_next[..],
         0u64,
-        |sr|::RpoWorklistCounts { current_len: 0u64, next_len: 0u64 }
+        |scoped_ranges|::RpoWorklistCounts { current_len: 0u64, next_len: 0u64 }
     );
     require_true(c_next.current_len == 0u64 && c_next.next_len == 32u64);
 
     // Advance pass: promotes all 32 even blocks into the binary min-heap.
-    let c_adv: |sr|::RpoWorklistCounts = |sr|::advance_rpo_worklist_pass(
+    let c_adv: |scoped_ranges|::RpoWorklistCounts = |scoped_ranges|::advance_rpo_worklist_pass(
         @mutable current_pass[..],
         @mutable in_current[..],
         @next_pass[..],
@@ -1497,7 +1573,7 @@ public machine test_upsert_refinement_binary_search_and_min_heap_worklist()
 
     // Schedule odd blocks directly into current_pass (cur_rpo_pos = 0 => all odd >= 1 go to current_pass)
     // plus duplicate even block 2 and unreachable block 64.
-    let c_all: |sr|::RpoWorklistCounts = push_32_odd_to_current(
+    let c_all: |scoped_ranges|::RpoWorklistCounts = push_32_odd_to_current(
         @rpo_pos[..],
         @mutable current_pass[..],
         @mutable in_current[..],
@@ -1506,7 +1582,7 @@ public machine test_upsert_refinement_binary_search_and_min_heap_worklist()
         0u64,
         c_adv
     );
-    let c_dup: |sr|::RpoWorklistCounts = |sr|::schedule_rpo_worklist_block(
+    let c_dup: |scoped_ranges|::RpoWorklistCounts = |scoped_ranges|::schedule_rpo_worklist_block(
         2u64,
         0u64,
         @rpo_pos[..],
@@ -1517,7 +1593,7 @@ public machine test_upsert_refinement_binary_search_and_min_heap_worklist()
         @mutable in_next[..],
         c_all
     );
-    let c_unreach: |sr|::RpoWorklistCounts = |sr|::schedule_rpo_worklist_block(
+    let c_unreach: |scoped_ranges|::RpoWorklistCounts = |scoped_ranges|::schedule_rpo_worklist_block(
         64u64,
         0u64,
         @rpo_pos[..],
@@ -1534,7 +1610,7 @@ public machine test_upsert_refinement_binary_search_and_min_heap_worklist()
     require_true(drain_64_ascending(@mutable current_pass[..], @mutable in_current[..], 64u64, 0u64));
 
     machine insert_32_scrambled_refinements(
-        entries: @mutable [|sr|::RefinementEntry],
+        entries: @mutable [|scoped_ranges|::RefinementEntry],
         count: u64,
         step: u64
     ) -> u64
@@ -1546,7 +1622,12 @@ public machine test_upsert_refinement_binary_search_and_min_heap_worklist()
             false -> count,
             true -> {
                 let vid: u32 = (((step * 11u64) + 7u64) % 32u64) as u32;
-                let next_count: u64 = |sr|::upsert_refinement(entries, count, vid, |sr|::ClosedInterval { min_value: 0i64, max_value: 100i64 });
+                let next_count: u64 = |scoped_ranges|::upsert_refinement(
+                    entries,
+                    count,
+                    vid,
+                    |scoped_ranges|::ClosedInterval { min_value: 0i64, max_value: 100i64 }
+                );
                 insert_32_scrambled_refinements(entries, next_count, step + 1u64)
             }
         };
@@ -1554,7 +1635,7 @@ public machine test_upsert_refinement_binary_search_and_min_heap_worklist()
     }
 
     machine verify_sorted_32_refinements(
-        entries: @[|sr|::RefinementEntry],
+        entries: @[|scoped_ranges|::RefinementEntry],
         index: u64
     ) -> bool8
         requires entries.length == 32u64 && index <= 32u64
@@ -1604,48 +1685,68 @@ public machine test_upsert_refinement_binary_search_and_min_heap_worklist()
     }
 
     machine push_32_even_to_next(
-        rpo_pos: @[u64],
+        rpo_position: @[u64],
         current: @mutable [u64],
         in_cur: @mutable [bool8],
         nxt: @mutable [u64],
         in_nxt: @mutable [bool8],
         key: u64,
-        counts: |sr|::RpoWorklistCounts
-    ) -> |sr|::RpoWorklistCounts
+        counts: |scoped_ranges|::RpoWorklistCounts
+    ) -> |scoped_ranges|::RpoWorklistCounts
         requires counts.current_len <= current.length && counts.next_len <= nxt.length && key <= 32u64
         ensures result.current_len <= current.length && result.next_len <= nxt.length
         terminates by 32u64 - key
     {
-        let outcome: |sr|::RpoWorklistCounts = match key < 32u64 {
+        let outcome: |scoped_ranges|::RpoWorklistCounts = match key < 32u64 {
             false -> counts,
             true -> {
                 let block: u64 = (((31u64 - key) * 9u64) % 32u64) * 2u64;
-                let updated: |sr|::RpoWorklistCounts = |sr|::schedule_rpo_worklist_block(block, 63u64, rpo_pos, false, current, in_cur, nxt, in_nxt, counts);
-                push_32_even_to_next(rpo_pos, current, in_cur, nxt, in_nxt, key + 1u64, updated)
+                let updated: |scoped_ranges|::RpoWorklistCounts = |scoped_ranges|::schedule_rpo_worklist_block(
+                    block,
+                    63u64,
+                    rpo_position,
+                    false,
+                    current,
+                    in_cur,
+                    nxt,
+                    in_nxt,
+                    counts
+                );
+                push_32_even_to_next(rpo_position, current, in_cur, nxt, in_nxt, key + 1u64, updated)
             }
         };
         outcome
     }
 
     machine push_32_odd_to_current(
-        rpo_pos: @[u64],
+        rpo_position: @[u64],
         current: @mutable [u64],
         in_cur: @mutable [bool8],
         nxt: @mutable [u64],
         in_nxt: @mutable [bool8],
         key: u64,
-        counts: |sr|::RpoWorklistCounts
-    ) -> |sr|::RpoWorklistCounts
+        counts: |scoped_ranges|::RpoWorklistCounts
+    ) -> |scoped_ranges|::RpoWorklistCounts
         requires counts.current_len <= current.length && counts.next_len <= nxt.length && key <= 32u64
         ensures result.current_len <= current.length && result.next_len <= nxt.length
         terminates by 32u64 - key
     {
-        let outcome: |sr|::RpoWorklistCounts = match key < 32u64 {
+        let outcome: |scoped_ranges|::RpoWorklistCounts = match key < 32u64 {
             false -> counts,
             true -> {
                 let block: u64 = ((((31u64 - key) * 7u64) % 32u64) * 2u64) + 1u64;
-                let updated: |sr|::RpoWorklistCounts = |sr|::schedule_rpo_worklist_block(block, 0u64, rpo_pos, true, current, in_cur, nxt, in_nxt, counts);
-                push_32_odd_to_current(rpo_pos, current, in_cur, nxt, in_nxt, key + 1u64, updated)
+                let updated: |scoped_ranges|::RpoWorklistCounts = |scoped_ranges|::schedule_rpo_worklist_block(
+                    block,
+                    0u64,
+                    rpo_position,
+                    true,
+                    current,
+                    in_cur,
+                    nxt,
+                    in_nxt,
+                    counts
+                );
+                push_32_odd_to_current(rpo_position, current, in_cur, nxt, in_nxt, key + 1u64, updated)
             }
         };
         outcome
@@ -1654,19 +1755,19 @@ public machine test_upsert_refinement_binary_search_and_min_heap_worklist()
     machine drain_64_ascending(
         current: @mutable [u64],
         in_cur: @mutable [bool8],
-        cur_len: u64,
+        current_length: u64,
         expected: u64
     ) -> bool8
-        requires current.length == 64u64 && cur_len <= current.length && expected <= 64u64
+        requires current.length == 64u64 && current_length <= current.length && expected <= 64u64
         terminates by 64u64 - expected
     {
         let outcome: bool8 = match expected < 64u64 {
             false -> {
-                let empty_pop: |sr|::RpoPopOutcome = |sr|::pop_min_rpo_worklist_block(current, in_cur, cur_len);
-                !empty_pop.present && cur_len == 0u64
+                let empty_pop: |scoped_ranges|::RpoPopOutcome = |scoped_ranges|::pop_min_rpo_worklist_block(current, in_cur, current_length);
+                !empty_pop.present && current_length == 0u64
             },
             true -> {
-                let popped: |sr|::RpoPopOutcome = |sr|::pop_min_rpo_worklist_block(current, in_cur, cur_len);
+                let popped: |scoped_ranges|::RpoPopOutcome = |scoped_ranges|::pop_min_rpo_worklist_block(current, in_cur, current_length);
                 match popped.present && popped.rpo_pos == expected {
                     false -> false,
                     true -> drain_64_ascending(current, in_cur, popped.current_len, expected + 1u64)

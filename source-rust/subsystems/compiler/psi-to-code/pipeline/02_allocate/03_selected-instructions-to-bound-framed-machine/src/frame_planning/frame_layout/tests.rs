@@ -1281,20 +1281,22 @@ fn arm64_disjoint_arrays_use_one_reservation() {
     let abi = register_environment::selected_abi_preservation(&environment)
         .unwrap()
         .kind;
-    let locals = [1, 2].map(|n| selected_instructions::SelectedLocalStorageSlot {
-        id: selected_instructions::LocalStorageSlotId::Structural {
-            operation: semantic_vocabulary::OperationId::new(n).unwrap(),
-            place: semantic_vocabulary::PlaceId::new(n).unwrap(),
-        },
-        byte_size: 384,
-        alignment: 16,
-        reason: selected_instructions::StackSlotReason::for_test_slot(
-            selected_instructions::LocalStorageSlotId::Structural {
-                operation: semantic_vocabulary::OperationId::new(n).unwrap(),
-                place: semantic_vocabulary::PlaceId::new(n).unwrap(),
+    let locals = [1, 2].map(
+        |slot_number| selected_instructions::SelectedLocalStorageSlot {
+            id: selected_instructions::LocalStorageSlotId::Structural {
+                operation: semantic_vocabulary::OperationId::new(slot_number).unwrap(),
+                place: semantic_vocabulary::PlaceId::new(slot_number).unwrap(),
             },
-        ),
-    });
+            byte_size: 384,
+            alignment: 16,
+            reason: selected_instructions::StackSlotReason::for_test_slot(
+                selected_instructions::LocalStorageSlotId::Structural {
+                    operation: semantic_vocabulary::OperationId::new(slot_number).unwrap(),
+                    place: semantic_vocabulary::PlaceId::new(slot_number).unwrap(),
+                },
+            ),
+        },
+    );
     let layout = |overlays: &[u32]| {
         function_layout(
             resolve_target_frame_constants(&environment, abi).unwrap(),
@@ -1557,7 +1559,7 @@ fn scalar_frame_shares_word_placement_with_register_leaf_frames() {
         let offsets: Vec<_> = layout
             .local_storage_slots
             .iter()
-            .map(|s| s.frame_offset_bytes)
+            .map(|slot| slot.frame_offset_bytes)
             .collect();
         assert_eq!(offsets.len(), 3);
         assert_eq!(scalar.local_offset(0), Some(offsets[0]));

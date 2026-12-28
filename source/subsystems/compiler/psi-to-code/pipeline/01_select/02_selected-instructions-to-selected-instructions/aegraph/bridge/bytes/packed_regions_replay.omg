@@ -150,26 +150,26 @@ public data PendingAssignment [copy] {
 // =========================================================================
 
 machine prow_is_packed(
-    op_kind: u8
+    operation_kind: u8
 ) -> bool8 {
-    op_kind == PROW_PACKED_ZERO || op_kind == PROW_PACKED_COPY || op_kind == PROW_PACKED_AND_U32X4 || op_kind == PROW_PACKED_OR_U32X4 || op_kind == PROW_PACKED_XOR_U32X4
-        || op_kind == PROW_PACKED_ADD_U32X4
+    operation_kind == PROW_PACKED_ZERO || operation_kind == PROW_PACKED_COPY || operation_kind == PROW_PACKED_AND_U32X4 || operation_kind == PROW_PACKED_OR_U32X4
+        || operation_kind == PROW_PACKED_XOR_U32X4 || operation_kind == PROW_PACKED_ADD_U32X4
 }
 
 machine prow_is_lane_op(
-    op_kind: u8
+    operation_kind: u8
 ) -> bool8 {
-    op_kind == PROW_PACKED_AND_U32X4 || op_kind == PROW_PACKED_OR_U32X4 || op_kind == PROW_PACKED_XOR_U32X4 || op_kind == PROW_PACKED_ADD_U32X4
+    operation_kind == PROW_PACKED_AND_U32X4 || operation_kind == PROW_PACKED_OR_U32X4 || operation_kind == PROW_PACKED_XOR_U32X4 || operation_kind == PROW_PACKED_ADD_U32X4
 }
 
 machine pterm_is_vector(
-    term: PackedTerm
+    terminator: PackedTerm
 ) -> bool8 {
-    let outcome: bool8 = match term.kind == PTERM_SCALAR {
+    let outcome: bool8 = match terminator.kind == PTERM_SCALAR {
         true -> false,
         false ->
-            match term.kind == PTERM_INPUT {
-                true -> term.is_vector,
+            match terminator.kind == PTERM_INPUT {
+                true -> terminator.is_vector,
                 false -> true
             }
     };
@@ -196,7 +196,7 @@ machine pforms_equal(
 machine find_binding_loop(
     buffer: @[PackedRegBinding],
     count: u64,
-    reg_id: u32,
+    register_id: u32,
     cursor: u64
 ) -> u64
     requires cursor <= count
@@ -205,9 +205,9 @@ machine find_binding_loop(
     let outcome: u64 = match cursor >= count || cursor >= buffer.length {
         true -> count,
         false ->
-            match buffer[cursor].register_id == reg_id {
+            match buffer[cursor].register_id == register_id {
                 true -> cursor,
-                false -> find_binding_loop(buffer, count, reg_id, cursor + 1u64)
+                false -> find_binding_loop(buffer, count, register_id, cursor + 1u64)
             }
     };
     outcome
@@ -236,13 +236,13 @@ machine find_term_loop(
 machine intern_packed_term(
     terms: @mutable [PackedTerm],
     term_count: @mutable u64,
-    term: PackedTerm,
-    out_idx: @mutable u32
+    terminator: PackedTerm,
+    output_index: @mutable u32
 ) -> u8 {
-    let existing: u64 = find_term_loop(@terms[..], $term_count, term, 0u64);
+    let existing: u64 = find_term_loop(@terms[..], $term_count, terminator, 0u64);
     let outcome: u8 = match existing < $term_count && existing < terms.length && existing <= 4294967295u64 {
         true -> {
-            $out_idx = existing as u32;
+            $output_index = existing as u32;
             PREG_STATUS_OK
         },
         false ->
@@ -250,9 +250,9 @@ machine intern_packed_term(
                 true -> PREG_STATUS_CAPACITY_EXCEEDED,
                 false -> {
                     let slot: u64 = $term_count;
-                    terms[slot] = term;
+                    terms[slot] = terminator;
                     $term_count = slot + 1u64;
-                    $out_idx = slot as u32;
+                    $output_index = slot as u32;
                     PREG_STATUS_OK
                 }
             }
@@ -265,19 +265,21 @@ machine lookup_state_or_input(
     state_count: u64,
     inputs: @[PackedRegBinding],
     input_count: u64,
-    reg_id: u32
+    register_id: u32
 ) -> u32 {
-    let s_hit: u64 = find_binding_loop(state, state_count, reg_id, 0u64);
-    let outcome: u32 = match s_hit < state_count && s_hit < state.length {
-        true -> state[s_hit].term_index,
-        false -> {
-            let i_hit: u64 = find_binding_loop(inputs, input_count, reg_id, 0u64);
+    let s_hit: u64 = find_binding_loop(state, state_count, register_id, 0u64);
+    let outcome: u32 = match s_hit < state_count && s_hit <
+    state.length {
+        true ->
+        state [s_hit].term_index, false -> {
+            let i_hit: u64 = find_binding_loop(inputs, input_count, register_id, 0u64);
             match i_hit < input_count && i_hit < inputs.length {
                 true -> inputs[i_hit].term_index,
                 false -> PREG_NONE_U32
             }
         }
-    };
+    }
+    ;
     outcome
 }
 
@@ -356,15 +358,15 @@ machine eval_packed_row(
             PREG_STATUS_OK
         },
         _ if (row.op_kind == PROW_PACKED_COPY || row.op_kind == PROW_COPY_I64) && row.read_count == 1u8 -> {
-            let src_term: u32 = lookup_state_or_input(state, state_count, inputs, input_count, row.read0);
-            match src_term == PREG_NONE_U32 || (src_term as u64) >= term_count || (src_term as u64) >= terms.length {
+            let source_term: u32 = lookup_state_or_input(state, state_count, inputs, input_count, row.read0);
+            match source_term == PREG_NONE_U32 || (source_term as u64) >= term_count || (source_term as u64) >= terms.length {
                 true -> PREG_STATUS_UNKNOWN_SOURCE,
                 false -> {
-                    let term: PackedTerm = terms[src_term as u64];
-                    match pterm_is_vector(term) != is_vec {
+                    let terminator: PackedTerm = terms[source_term as u64];
+                    match pterm_is_vector(terminator) != is_vec {
                         true -> PREG_STATUS_CHANGED_BANK,
                         false -> {
-                            $produced = term;
+                            $produced = terminator;
                             $expected_cost = match is_x86 && row.op_kind == PROW_COPY_I64 {
                                 true -> 3u32,
                                 false -> 4u32
@@ -450,21 +452,21 @@ machine execute_single_row(
         _ if !row_bank_valid(row, vector_bank) -> PREG_STATUS_INVALID_BANK,
         _ -> {
             let is_vec: bool8 = prow_is_packed(row.op_kind);
-            let reg_s0: u8 = match is_original && row.read_count >= 1u8 {
-                true -> register_input_if_new(terms, term_count, inputs, input_count, @state[..], $state_count, row.read0, is_vec),
+            let register_s0: u8 = match is_original && row.read_count >= 1u8 {
+                true -> register_input_if_new(terms, term_count, inputs, input_count, @state [..], $state_count, row.read0, is_vec),
                 false -> PREG_STATUS_OK
             };
-            match reg_s0 != PREG_STATUS_OK {
-                true -> reg_s0,
+            match register_s0 != PREG_STATUS_OK {
+                true -> register_s0,
                 false -> {
-                    let reg_s1: u8 = match is_original && row.read_count >= 2u8 {
-                        true -> register_input_if_new(terms, term_count, inputs, input_count, @state[..], $state_count, row.read1, is_vec),
+                    let register_s1: u8 = match is_original && row.read_count >= 2u8 {
+                        true -> register_input_if_new(terms, term_count, inputs, input_count, @state [..], $state_count, row.read1, is_vec),
                         false -> PREG_STATUS_OK
                     };
-                    let dup_dst: u32 = lookup_state_or_input(@state[..], $state_count, @inputs[..], $input_count, row.destination);
+                    let dup_destination: u32 = lookup_state_or_input(@state [..], $state_count, @inputs[..], $input_count, row.destination);
                     match 0u8 {
-                        _ if reg_s1 != PREG_STATUS_OK -> reg_s1,
-                        _ if dup_dst != PREG_NONE_U32 -> PREG_STATUS_REDEFINITION,
+                        _ if register_s1 != PREG_STATUS_OK -> register_s1,
+                        _ if dup_destination != PREG_NONE_U32 -> PREG_STATUS_REDEFINITION,
                         _ -> {
                             mutable produced: PackedTerm = PackedTerm {
                                 kind: PTERM_VECTOR_ZERO,
@@ -484,7 +486,7 @@ machine execute_single_row(
                                 $term_count,
                                 @inputs[..],
                                 $input_count,
-                                @state[..],
+                                @state [..],
                                 $state_count,
                                 @mutable produced,
                                 @mutable expected_cost
@@ -495,14 +497,14 @@ machine execute_single_row(
                                 _ if expected_cost > 4294967295u32 - $total_cost -> PREG_STATUS_CAPACITY_EXCEEDED,
                                 _ -> {
                                     $total_cost = $total_cost + expected_cost;
-                                    mutable term_idx: u32 = 0u32;
-                                    let i_s: u8 = intern_packed_term(terms, term_count, produced, @mutable term_idx);
+                                    mutable terminator_index: u32 = 0u32;
+                                    let i_s: u8 = intern_packed_term(terms, term_count, produced, @mutable terminator_index);
                                     match 0u8 {
                                         _ if i_s != PREG_STATUS_OK -> i_s,
                                         _ if $state_count >= state.length -> PREG_STATUS_CAPACITY_EXCEEDED,
                                         _ -> {
                                             let slot: u64 = $state_count;
-                                            state[slot] = PackedRegBinding { register_id: row.destination, term_index: term_idx };
+                                            state [slot] = PackedRegBinding { register_id: row.destination, term_index: terminator_index };
                                             $state_count = slot + 1u64;
                                             PREG_STATUS_OK
                                         }
@@ -580,7 +582,7 @@ machine execute_rows_loop(
 
 machine count_internal_reads_loop(
     rows: @[PackedRegionRow],
-    reg_id: u32,
+    register_id: u32,
     cursor: u64,
     accumulator: u32
 ) -> u32
@@ -591,15 +593,15 @@ machine count_internal_reads_loop(
         true -> accumulator,
         false -> {
             let row: PackedRegionRow = rows[cursor];
-            let c0: u32 = match row.read_count >= 1u8 && row.read0 == reg_id {
+            let c0: u32 = match row.read_count >= 1u8 && row.read0 == register_id {
                 true -> 1u32,
                 false -> 0u32
             };
-            let c1: u32 = match row.read_count >= 2u8 && row.read1 == reg_id {
+            let c1: u32 = match row.read_count >= 2u8 && row.read1 == register_id {
                 true -> 1u32,
                 false -> 0u32
             };
-            count_internal_reads_loop(rows, reg_id, cursor + 1u64, accumulator +% c0 +% c1)
+            count_internal_reads_loop(rows, register_id, cursor + 1u64, accumulator +% c0 +% c1)
         }
     };
     outcome
@@ -608,8 +610,8 @@ machine count_internal_reads_loop(
 machine collect_outputs_loop(
     original: @[PackedRegionRow],
     cursor: u64,
-    orig_state: @[PackedRegBinding],
-    orig_state_count: u64,
+    original_state: @[PackedRegBinding],
+    original_state_count: u64,
     outputs: @mutable [PackedOutputEntry],
     output_count: @mutable u64
 ) -> u8
@@ -626,20 +628,20 @@ machine collect_outputs_loop(
                 false ->
                     match row.uses > internal {
                         true ->
-                            match $output_count >= outputs.length || cursor >= orig_state_count || cursor >= orig_state.length {
+                            match $output_count >= outputs.length || cursor >= original_state_count || cursor >= original_state.length {
                                 true -> PREG_STATUS_CAPACITY_EXCEEDED,
                                 false -> {
                                     let o_slot: u64 = $output_count;
                                     outputs[o_slot] = PackedOutputEntry {
                                         position: cursor,
                                         destination: row.destination,
-                                        term_index: orig_state[cursor].term_index
+                                        term_index: original_state[cursor].term_index
                                     };
                                     $output_count = o_slot + 1u64;
-                                    collect_outputs_loop(original, cursor + 1u64, orig_state, orig_state_count, outputs, output_count)
+                                    collect_outputs_loop(original, cursor + 1u64, original_state, original_state_count, outputs, output_count)
                                 }
                             },
-                        false -> collect_outputs_loop(original, cursor + 1u64, orig_state, orig_state_count, outputs, output_count)
+                        false -> collect_outputs_loop(original, cursor + 1u64, original_state, original_state_count, outputs, output_count)
                     }
             }
         }
@@ -649,28 +651,28 @@ machine collect_outputs_loop(
 
 machine row_reads_reg(
     row: PackedRegionRow,
-    reg_id: u32
+    register_id: u32
 ) -> bool8 {
-    (row.read_count >= 1u8 && row.read0 == reg_id) || (row.read_count >= 2u8 && row.read1 == reg_id)
+    (row.read_count >= 1u8 && row.read0 == register_id) || (row.read_count >= 2u8 && row.read1 == register_id)
 }
 
 machine last_read_position_loop(
     rows: @[PackedRegionRow],
-    reg_id: u32,
+    register_id: u32,
     cursor: u64,
-    found_pos: u64
+    found_position: u64
 ) -> u64
     requires cursor <= rows.length
     terminates by rows.length - cursor
 {
     let outcome: u64 = match cursor >= rows.length {
-        true -> found_pos,
+        true -> found_position,
         false -> {
-            let next_pos: u64 = match row_reads_reg(rows[cursor], reg_id) {
+            let next_position: u64 = match row_reads_reg(rows[cursor], register_id) {
                 true -> cursor,
-                false -> found_pos
+                false -> found_position
             };
-            last_read_position_loop(rows, reg_id, cursor + 1u64, next_pos)
+            last_read_position_loop(rows, register_id, cursor + 1u64, next_position)
         }
     };
     outcome
@@ -681,7 +683,7 @@ machine output_cutoff_bsearch_loop(
     outputs: @[PackedOutputEntry],
     low_index: u64,
     remaining_span: u64,
-    last_pos: u64
+    last_position: u64
 ) -> u64
     requires low_index <= outputs.length
     requires remaining_span <= outputs.length - low_index
@@ -695,9 +697,9 @@ machine output_cutoff_bsearch_loop(
                 false -> low_index,
                 true -> {
                     let middle_index: u64 = low_index + half_span;
-                    match outputs[middle_index].position < last_pos {
-                        true -> output_cutoff_bsearch_loop(outputs, middle_index + 1u64, (remaining_span - half_span) - 1u64, last_pos),
-                        false -> output_cutoff_bsearch_loop(outputs, low_index, half_span, last_pos)
+                    match outputs[middle_index].position < last_position {
+                        true -> output_cutoff_bsearch_loop(outputs, middle_index + 1u64, (remaining_span - half_span) - 1u64, last_position),
+                        false -> output_cutoff_bsearch_loop(outputs, low_index, half_span, last_position)
                     }
                 }
             }
@@ -709,13 +711,13 @@ machine output_cutoff_bsearch_loop(
 machine output_cutoff_for_pos(
     outputs: @[PackedOutputEntry],
     output_count: u64,
-    last_pos: u64
+    last_position: u64
 ) -> u64 {
     let hi: u64 = match output_count <= outputs.length {
         true -> output_count,
         false -> outputs.length
     };
-    output_cutoff_bsearch_loop(outputs, 0u64, hi, last_pos)
+    output_cutoff_bsearch_loop(outputs, 0u64, hi, last_position)
 }
 
 // =========================================================================
@@ -793,19 +795,19 @@ machine seed_pending_roots_loop(
 
 machine bind_graph_leaf_form_ok(
     form: PackedGraphForm,
-    term: PackedTerm,
+    terminator: PackedTerm,
     is_x86: bool8
 ) -> bool8 {
-    let expect_op: u8 = match 0u8 {
-        _ if term.kind == PTERM_VECTOR_ZERO -> PROW_PACKED_ZERO,
-        _ if term.kind == PTERM_SCALAR -> PROW_MATERIALIZE_U16,
-        _ if term.is_vector -> PROW_INPUT_VECTOR,
+    let expect_operation: u8 = match 0u8 {
+        _ if terminator.kind == PTERM_VECTOR_ZERO -> PROW_PACKED_ZERO,
+        _ if terminator.kind == PTERM_SCALAR -> PROW_MATERIALIZE_U16,
+        _ if terminator.is_vector -> PROW_INPUT_VECTOR,
         _ -> PROW_INPUT_SCALAR
     };
-    let expect_cost: u32 = match term.kind == PTERM_VECTOR_ZERO {
+    let expect_cost: u32 = match terminator.kind == PTERM_VECTOR_ZERO {
         true -> 4u32,
         false ->
-            match term.kind == PTERM_SCALAR {
+            match terminator.kind == PTERM_SCALAR {
                 true ->
                     match is_x86 {
                         true -> 5u32,
@@ -814,12 +816,12 @@ machine bind_graph_leaf_form_ok(
                 false -> 0u32
             }
     };
-    let expect_lat: u32 = match term.kind == PTERM_INPUT {
+    let expect_lat: u32 = match terminator.kind == PTERM_INPUT {
         true -> 0u32,
         false -> 1u32
     };
-    let imm_ok: bool8 = term.kind != PTERM_SCALAR || form.imm_u16 == term.scalar_bits;
-    form.op_kind == expect_op && imm_ok && form.has_bytes && form.encoded_bytes == expect_cost && form.latency == expect_lat && form.child_count == 0u8
+    let immediate_ok: bool8 = terminator.kind != PTERM_SCALAR || form.imm_u16 == terminator.scalar_bits;
+    form.op_kind == expect_operation && immediate_ok && form.has_bytes && form.encoded_bytes == expect_cost && form.latency == expect_lat && form.child_count == 0u8
 }
 
 machine bind_graph_class_step(
@@ -837,40 +839,40 @@ machine bind_graph_class_step(
 {
     $next_sp = top;
     let cls_id: u64 = pending[top].class_id as u64;
-    let term_idx: u32 = pending[top].term;
+    let terminator_index: u32 = pending[top].term;
     let outcome: u8 = match 0u8 {
-        _ if cls_id >= classes.length || (term_idx as u64) >= term_count || (term_idx as u64) >= terms.length -> PREG_STATUS_BAD_PROPOSAL,
+        _ if cls_id >= classes.length || (terminator_index as u64) >= term_count || (terminator_index as u64) >= terms.length -> PREG_STATUS_BAD_PROPOSAL,
         _ if cls_id >= assigned_term.length -> PREG_STATUS_CAPACITY_EXCEEDED,
         _ -> {
             let prior: u32 = assigned_term[cls_id];
             match 0u8 {
-                _ if prior != PREG_NONE_U32 && prior != term_idx -> PREG_STATUS_CLASS_ALIAS,
+                _ if prior != PREG_NONE_U32 && prior != terminator_index -> PREG_STATUS_CLASS_ALIAS,
                 _ if prior != PREG_NONE_U32 -> PREG_STATUS_OK,
                 _ -> {
-                    assigned_term[cls_id] = term_idx;
-                    let form_idx: u64 = classes[cls_id].forms_start as u64;
-                    match form_idx >= forms.length {
+                    assigned_term[cls_id] = terminator_index;
+                    let form_index: u64 = classes[cls_id].forms_start as u64;
+                    match form_index >= forms.length {
                         true -> PREG_STATUS_ACTION_DIFFERS,
                         false -> {
-                            let form: PackedGraphForm = forms[form_idx];
-                            let term: PackedTerm = terms[term_idx as u64];
-                            match term.kind == PTERM_LANES {
+                            let form: PackedGraphForm = forms[form_index];
+                            let terminator: PackedTerm = terms[terminator_index as u64];
+                            match terminator.kind == PTERM_LANES {
                                 true ->
                                     match 0u8 {
                                         _ if form.child_count != 2u8 -> PREG_STATUS_BAD_ARITY,
-                                        _ if form.op_kind != term.lane_op || !form.has_bytes || form.encoded_bytes != 4u32 || form.latency != 2u32 ->
+                                        _ if form.op_kind != terminator.lane_op || !form.has_bytes || form.encoded_bytes != 4u32 || form.latency != 2u32 ->
                                             PREG_STATUS_ACTION_DIFFERS,
                                         _ if pending.length < 2u64 -> PREG_STATUS_CAPACITY_EXCEEDED,
                                         _ if top > pending.length - 2u64 -> PREG_STATUS_CAPACITY_EXCEEDED,
                                         _ -> {
-                                            pending[top] = PendingAssignment { class_id: form.child0, term: term.left_term };
-                                            pending[top + 1u64] = PendingAssignment { class_id: form.child1, term: term.right_term };
+                                            pending[top] = PendingAssignment { class_id: form.child0, term: terminator.left_term };
+                                            pending[top + 1u64] = PendingAssignment { class_id: form.child1, term: terminator.right_term };
                                             $next_sp = top + 2u64;
                                             PREG_STATUS_OK
                                         }
                                     },
                                 false ->
-                                    match bind_graph_leaf_form_ok(form, term, is_x86) {
+                                    match bind_graph_leaf_form_ok(form, terminator, is_x86) {
                                         true -> PREG_STATUS_OK,
                                         false -> PREG_STATUS_ACTION_DIFFERS
                                     }
@@ -937,7 +939,7 @@ machine u32_buf_contains_loop(
 }
 
 machine verify_single_assigned_class(
-    term_idx: u32,
+    terminator_index: u32,
     original: @[PackedRegionRow],
     expected_leaves: @[u32],
     expected_cutoffs: @[u64],
@@ -950,21 +952,22 @@ machine verify_single_assigned_class(
     seen_terms: @mutable [u32]
 ) -> u8 {
     let outcome: u8 = match 0u8 {
-        _ if term_idx == PREG_NONE_U32 || (term_idx as u64) >= term_count || (term_idx as u64) >= terms.length -> PREG_STATUS_UNREACHABLE_FORM,
-        _ if u32_buf_contains_loop(@seen_terms[..], $seen_count, term_idx, 0u64) -> PREG_STATUS_DUPLICATE_CLASS,
+        _ if terminator_index == PREG_NONE_U32 || (terminator_index as u64) >= term_count || (terminator_index as u64) >= terms.length ->
+            PREG_STATUS_UNREACHABLE_FORM,
+        _ if u32_buf_contains_loop(@seen_terms[..], $seen_count, terminator_index, 0u64) -> PREG_STATUS_DUPLICATE_CLASS,
         _ if $seen_count >= seen_terms.length -> PREG_STATUS_CAPACITY_EXCEEDED,
         _ -> {
             let sc: u64 = $seen_count;
-            seen_terms[sc] = term_idx;
+            seen_terms[sc] = terminator_index;
             $seen_count = sc + 1u64;
-            let term: PackedTerm = terms[term_idx as u64];
-            match term.kind != PTERM_INPUT {
+            let terminator: PackedTerm = terms[terminator_index as u64];
+            match terminator.kind != PTERM_INPUT {
                 true -> PREG_STATUS_OK,
                 false -> {
-                    let last: u64 = last_read_position_loop(original, term.register_id, 0u64, original.length);
+                    let last: u64 = last_read_position_loop(original, terminator.register_id, 0u64, original.length);
                     let limit: u64 = output_cutoff_for_pos(outputs, output_count, last);
                     let lc: u64 = $leaf_cursor;
-                    match lc >= expected_leaves.length || lc >= expected_cutoffs.length || expected_leaves[lc] != term.register_id || expected_cutoffs[lc] != limit {
+                    match lc >= expected_leaves.length || lc >= expected_cutoffs.length || expected_leaves[lc] != terminator.register_id || expected_cutoffs[lc] != limit {
                         true -> PREG_STATUS_LEAF_OR_CUTOFF_DIFFERS,
                         false -> {
                             $leaf_cursor = lc + 1u64;
@@ -1127,7 +1130,7 @@ machine verify_packed_region_graph(
 
 machine find_producer_row_loop(
     rows: @[PackedRegionRow],
-    dest_reg: u32,
+    destination_register: u32,
     cursor: u64
 ) -> u64
     requires cursor <= rows.length
@@ -1136,9 +1139,9 @@ machine find_producer_row_loop(
     let outcome: u64 = match cursor >= rows.length {
         true -> rows.length,
         false ->
-            match rows[cursor].destination == dest_reg {
+            match rows[cursor].destination == destination_register {
                 true -> cursor,
-                false -> find_producer_row_loop(rows, dest_reg, cursor + 1u64)
+                false -> find_producer_row_loop(rows, destination_register, cursor + 1u64)
             }
     };
     outcome
@@ -1146,7 +1149,7 @@ machine find_producer_row_loop(
 
 machine find_premise_literal_loop(
     premises: @[PackedPremiseLiteral],
-    reg_id: u32,
+    register_id: u32,
     cursor: u64
 ) -> u64
     requires cursor <= premises.length
@@ -1155,9 +1158,9 @@ machine find_premise_literal_loop(
     let outcome: u64 = match cursor >= premises.length {
         true -> premises.length,
         false ->
-            match premises[cursor].source_reg == reg_id {
+            match premises[cursor].source_reg == register_id {
                 true -> cursor,
-                false -> find_premise_literal_loop(premises, reg_id, cursor + 1u64)
+                false -> find_premise_literal_loop(premises, register_id, cursor + 1u64)
             }
     };
     outcome
@@ -1165,23 +1168,23 @@ machine find_premise_literal_loop(
 
 machine check_one_literal_read(
     row: PackedRegionRow,
-    src_reg: u32,
+    source_register: u32,
     incoming: @[PackedRegionRow],
     premises: @[PackedPremiseLiteral],
     match_cursor: @mutable u64
 ) -> u8 {
-    let prod_idx: u64 = find_producer_row_loop(incoming, src_reg, 0u64);
-    let has_bits: bool8 = match prod_idx < incoming.length {
-        true -> incoming[prod_idx].op_kind == PROW_MATERIALIZE_U16,
-        false -> find_premise_literal_loop(premises, src_reg, 0u64) < premises.length
+    let prod_index: u64 = find_producer_row_loop(incoming, source_register, 0u64);
+    let has_bits: bool8 = match prod_index < incoming.length {
+        true -> incoming[prod_index].op_kind == PROW_MATERIALIZE_U16,
+        false -> find_premise_literal_loop(premises, source_register, 0u64) < premises.length
     };
     let outcome: u8 = match !has_bits {
         true -> PREG_STATUS_OK,
         false -> {
-            let bits: u16 = match prod_idx < incoming.length {
-                true -> incoming[prod_idx].imm_u16,
+            let bits: u16 = match prod_index < incoming.length {
+                true -> incoming[prod_index].imm_u16,
                 false -> {
-                    let p_idx: u64 = find_premise_literal_loop(premises, src_reg, 0u64);
+                    let p_idx: u64 = find_premise_literal_loop(premises, source_register, 0u64);
                     match p_idx < premises.length {
                         true -> premises[p_idx].bits,
                         false -> 0u16
@@ -1192,7 +1195,7 @@ machine check_one_literal_read(
                 true -> PREG_STATUS_LITERAL_IN_VECTOR_BANK,
                 false -> {
                     let mc: u64 = $match_cursor;
-                    match mc >= premises.length || premises[mc].source_reg != src_reg || premises[mc].bits != bits {
+                    match mc >= premises.length || premises[mc].source_reg != source_register || premises[mc].bits != bits {
                         true -> PREG_STATUS_WRONG_LITERAL_INVENTORY,
                         false -> {
                             $match_cursor = mc + 1u64;
@@ -1268,14 +1271,14 @@ machine retain_external_direct_literals_loop(
         true -> PREG_STATUS_OK,
         false -> {
             let position: PackedPremiseLiteral = premises[cursor];
-            let in_idx: u64 = find_binding_loop(inputs, input_count, position.source_reg, 0u64);
-            let is_scalar_input: bool8 = match in_idx < input_count && in_idx < inputs.length {
+            let in_index: u64 = find_binding_loop(inputs, input_count, position.source_reg, 0u64);
+            let is_scalar_input: bool8 = match in_index < input_count && in_index < inputs.length {
                 true -> {
-                    let t_idx: u64 = inputs[in_idx].term_index as u64;
+                    let t_idx: u64 = inputs[in_index].term_index as u64;
                     match t_idx < term_count && t_idx < terms.length {
                         true -> {
-                            let term: PackedTerm = terms[t_idx];
-                            term.kind == PTERM_INPUT && term.register_id == position.source_reg && !term.is_vector
+                            let terminator: PackedTerm = terms[t_idx];
+                            terminator.kind == PTERM_INPUT && terminator.register_id == position.source_reg && !terminator.is_vector
                         },
                         false -> false
                     }
@@ -1323,11 +1326,11 @@ machine find_direct_literal_idx_loop(
 machine canonicalize_transfer_term(
     direct: @[PackedPremiseLiteral],
     direct_count: u64,
-    term: PackedTerm
+    terminator: PackedTerm
 ) -> PackedTerm {
-    let outcome: PackedTerm = match term.kind == PTERM_INPUT && !term.is_vector {
+    let outcome: PackedTerm = match terminator.kind == PTERM_INPUT && !terminator.is_vector {
         true -> {
-            let hit: u64 = find_direct_literal_idx_loop(direct, direct_count, term.register_id, 0u64);
+            let hit: u64 = find_direct_literal_idx_loop(direct, direct_count, terminator.register_id, 0u64);
             match hit < direct_count && hit < direct.length {
                 true ->
                     PackedTerm {
@@ -1339,10 +1342,10 @@ machine canonicalize_transfer_term(
                         left_term: 0u32,
                         right_term: 0u32
                     },
-                false -> term
+                false -> terminator
             }
         },
-        false -> term
+        false -> terminator
     };
     outcome
 }
@@ -1388,8 +1391,8 @@ machine build_tclasses_from_outputs_loop(
             match cursor >= outputs.length || cursor >= tclass_roots.length {
                 true -> PREG_STATUS_CAPACITY_EXCEEDED,
                 false -> {
-                    let out: PackedOutputEntry = outputs[cursor];
-                    let t_idx: u64 = out.term_index as u64;
+                    let output: PackedOutputEntry = outputs[cursor];
+                    let t_idx: u64 = output.term_index as u64;
                     match t_idx >= term_count || t_idx >= terms.length {
                         true -> PREG_STATUS_UNSUPPORTED,
                         false -> {
@@ -1418,7 +1421,7 @@ machine build_tclasses_from_outputs_loop(
                                             let slot: u64 = $tclass_count;
                                             tclasses[slot] = PackedTransferClass {
                                                 canonical_term: canon,
-                                                primary_dest: out.destination,
+                                                primary_dest: output.destination,
                                                 has_winner: false,
                                                 winner_source: 0u32,
                                                 winner_cutoff: 0u64,
@@ -1453,7 +1456,7 @@ machine build_tclasses_from_outputs_loop(
 
 machine all_reads_are_dead_copies_loop(
     incoming: @[PackedRegionRow],
-    source_reg: u32,
+    source_register: u32,
     cursor: u64
 ) -> bool8
     requires cursor <= incoming.length
@@ -1463,10 +1466,10 @@ machine all_reads_are_dead_copies_loop(
         true -> true,
         false -> {
             let row: PackedRegionRow = incoming[cursor];
-            let dead_or_unused: bool8 = !row_reads_reg(row, source_reg) || (row.op_kind == PROW_COPY_I64 && row.uses == 0u32);
+            let dead_or_unused: bool8 = !row_reads_reg(row, source_register) || (row.op_kind == PROW_COPY_I64 && row.uses == 0u32);
             match !dead_or_unused {
                 true -> false,
-                false -> all_reads_are_dead_copies_loop(incoming, source_reg, cursor + 1u64)
+                false -> all_reads_are_dead_copies_loop(incoming, source_register, cursor + 1u64)
             }
         }
     };
@@ -1563,7 +1566,7 @@ machine validate_all_live_inputs_rooted_loop(
 
 machine collect_single_leaf_for_tclass(
     incoming: @[PackedRegionRow],
-    tc_idx: u64,
+    tc_index: u64,
     inp: PackedRegBinding,
     terms: @[PackedTerm],
     term_count: u64,
@@ -1578,7 +1581,7 @@ machine collect_single_leaf_for_tclass(
     gen_forms: @mutable [PackedGraphForm],
     gen_form_count: @mutable u64
 ) -> u8
-    requires tc_idx < tclasses.length
+    requires tc_index < tclasses.length
 {
     let outcome: u8 = match all_reads_are_dead_copies_loop(incoming, inp.register_id, 0u64) {
         true -> PREG_STATUS_OK,
@@ -1589,7 +1592,7 @@ machine collect_single_leaf_for_tclass(
                 false -> {
                     let canon: PackedTerm = canonicalize_transfer_term(direct, direct_count, terms[t_idx]);
                     match 0u8 {
-                        _ if !pterms_equal(canon, tclasses[tc_idx].canonical_term) -> PREG_STATUS_OK,
+                        _ if !pterms_equal(canon, tclasses[tc_index].canonical_term) -> PREG_STATUS_OK,
                         _ if $gen_leaf_count >= gen_leaves.length || $gen_leaf_count >= gen_cutoffs.length || $gen_form_count >= gen_forms.length ->
                             PREG_STATUS_CAPACITY_EXCEEDED,
                         _ -> {
@@ -1601,7 +1604,7 @@ machine collect_single_leaf_for_tclass(
                             $gen_leaf_count = l_slot + 1u64;
                             let f_slot: u64 = $gen_form_count;
                             gen_forms[f_slot] = PackedGraphForm {
-                                op_kind: match pterm_is_vector(tclasses[tc_idx].canonical_term) {
+                                op_kind: match pterm_is_vector(tclasses[tc_index].canonical_term) {
                                     true -> PROW_INPUT_VECTOR,
                                     false -> PROW_INPUT_SCALAR
                                 },
@@ -1614,21 +1617,21 @@ machine collect_single_leaf_for_tclass(
                                 child1: 0u32
                             };
                             $gen_form_count = f_slot + 1u64;
-                            tclasses[tc_idx].leaf_count = tclasses[tc_idx].leaf_count +% 1u64;
-                            let cur_win: bool8 = tclasses[tc_idx].has_winner;
-                            let cur_best: u64 = tclasses[tc_idx].winner_cutoff;
-                            match !cur_win || limit > cur_best {
+                            tclasses[tc_index].leaf_count = tclasses[tc_index].leaf_count +% 1u64;
+                            let current_win: bool8 = tclasses[tc_index].has_winner;
+                            let current_best: u64 = tclasses[tc_index].winner_cutoff;
+                            match !current_win || limit > current_best {
                                 true -> {
-                                    tclasses[tc_idx].has_winner = true;
-                                    tclasses[tc_idx].winner_source = inp.register_id;
-                                    tclasses[tc_idx].winner_cutoff = limit;
-                                    tclasses[tc_idx].winner_term_index = inp.term_index;
-                                    tclasses[tc_idx].winner_tied = false;
+                                    tclasses[tc_index].has_winner = true;
+                                    tclasses[tc_index].winner_source = inp.register_id;
+                                    tclasses[tc_index].winner_cutoff = limit;
+                                    tclasses[tc_index].winner_term_index = inp.term_index;
+                                    tclasses[tc_index].winner_tied = false;
                                 },
                                 false ->
-                                    match limit == cur_best {
+                                    match limit == current_best {
                                         true -> {
-                                            tclasses[tc_idx].winner_tied = true;
+                                            tclasses[tc_index].winner_tied = true;
                                         },
                                         false -> {}
                                     }
@@ -1645,7 +1648,7 @@ machine collect_single_leaf_for_tclass(
 
 machine collect_leaves_for_tclass_loop(
     incoming: @[PackedRegionRow],
-    tc_idx: u64,
+    tc_index: u64,
     inp_cursor: u64,
     terms: @[PackedTerm],
     term_count: u64,
@@ -1668,12 +1671,12 @@ machine collect_leaves_for_tclass_loop(
     let outcome: u8 = match inp_cursor >= input_count {
         true -> PREG_STATUS_OK,
         false ->
-            match inp_cursor >= inputs.length || tc_idx >= tclasses.length {
+            match inp_cursor >= inputs.length || tc_index >= tclasses.length {
                 true -> PREG_STATUS_CAPACITY_EXCEEDED,
                 false -> {
                     let step_s: u8 = collect_single_leaf_for_tclass(
                         incoming,
-                        tc_idx,
+                        tc_index,
                         inputs[inp_cursor],
                         terms,
                         term_count,
@@ -1693,7 +1696,7 @@ machine collect_leaves_for_tclass_loop(
                         false ->
                             collect_leaves_for_tclass_loop(
                                 incoming,
-                                tc_idx,
+                                tc_index,
                                 inp_cursor + 1u64,
                                 terms,
                                 term_count,
@@ -1718,26 +1721,26 @@ machine collect_leaves_for_tclass_loop(
 }
 
 machine tclass_output_row_authorized(
-    out: PackedOutputEntry,
+    output: PackedOutputEntry,
     cls: PackedTransferClass,
     row: PackedRegionRow
 ) -> bool8 {
-    let copy_op: u8 = match pterm_is_vector(cls.canonical_term) {
+    let copy_operation: u8 = match pterm_is_vector(cls.canonical_term) {
         true -> PROW_PACKED_COPY,
         false -> PROW_COPY_I64
     };
     transition 0u8 {
-        _ if out.destination != cls.primary_dest -> row.op_kind == copy_op && row.read_count == 1u8 && row.read0 == cls.primary_dest,
-        _ if cls.has_winner -> row.op_kind == copy_op && row.read_count == 1u8 && row.read0 == cls.winner_source,
+        _ if output.destination != cls.primary_dest -> row.op_kind == copy_operation && row.read_count == 1u8 && row.read0 == cls.primary_dest,
+        _ if cls.has_winner -> row.op_kind == copy_operation && row.read_count == 1u8 && row.read0 == cls.winner_source,
         _ if cls.canonical_term.kind == PTERM_VECTOR_ZERO -> row.op_kind == PROW_PACKED_ZERO,
         _ -> cls.canonical_term.kind == PTERM_SCALAR && row.op_kind == PROW_MATERIALIZE_U16 && row.imm_u16 == cls.canonical_term.scalar_bits
     }
 }
 
 machine verify_single_tclass_output(
-    tc_idx: u64,
+    tc_index: u64,
     retained: @[PackedRegionRow],
-    out_cursor: u64,
+    output_cursor: u64,
     terms: @[PackedTerm],
     term_count: u64,
     outputs: @mutable [PackedOutputEntry],
@@ -1745,29 +1748,29 @@ machine verify_single_tclass_output(
     direct_count: u64,
     tclasses: @[PackedTransferClass]
 ) -> u8
-    requires out_cursor < outputs.length
-    requires tc_idx < tclasses.length
+    requires output_cursor < outputs.length
+    requires tc_index < tclasses.length
 {
-    let out: PackedOutputEntry = outputs[out_cursor];
-    let t_idx: u64 = out.term_index as u64;
+    let output: PackedOutputEntry = outputs[output_cursor];
+    let t_idx: u64 = output.term_index as u64;
     let outcome: u8 = match t_idx >= term_count || t_idx >= terms.length {
         true -> PREG_STATUS_WRONG_OPERAND_TRANSFER,
         false -> {
             let canon: PackedTerm = canonicalize_transfer_term(direct, direct_count, terms[t_idx]);
-            let cls: PackedTransferClass = tclasses[tc_idx];
+            let cls: PackedTransferClass = tclasses[tc_index];
             match !pterms_equal(canon, cls.canonical_term) {
                 true -> PREG_STATUS_OK,
                 false -> {
-                    let r_idx: u64 = find_producer_row_loop(retained, out.destination, 0u64);
+                    let r_idx: u64 = find_producer_row_loop(retained, output.destination, 0u64);
                     match r_idx >= retained.length {
                         true -> PREG_STATUS_WRONG_OPERAND_TRANSFER,
                         false ->
-                            match !tclass_output_row_authorized(out, cls, retained[r_idx]) {
+                            match !tclass_output_row_authorized(output, cls, retained[r_idx]) {
                                 true -> PREG_STATUS_WRONG_OPERAND_TRANSFER,
                                 false -> {
                                     match cls.has_winner {
                                         true -> {
-                                            outputs[out_cursor].term_index = cls.winner_term_index;
+                                            outputs[output_cursor].term_index = cls.winner_term_index;
                                         },
                                         false -> {}
                                     };
@@ -1783,9 +1786,9 @@ machine verify_single_tclass_output(
 }
 
 machine verify_tclass_outputs_loop(
-    tc_idx: u64,
+    tc_index: u64,
     retained: @[PackedRegionRow],
-    out_cursor: u64,
+    output_cursor: u64,
     terms: @[PackedTerm],
     term_count: u64,
     outputs: @mutable [PackedOutputEntry],
@@ -1794,23 +1797,23 @@ machine verify_tclass_outputs_loop(
     direct_count: u64,
     tclasses: @[PackedTransferClass]
 ) -> u8
-    requires out_cursor <= output_count
-    terminates by output_count - out_cursor
+    requires output_cursor <= output_count
+    terminates by output_count - output_cursor
 {
-    let outcome: u8 = match out_cursor >= output_count {
+    let outcome: u8 = match output_cursor >= output_count {
         true -> PREG_STATUS_OK,
         false ->
-            match out_cursor >= outputs.length || tc_idx >= tclasses.length {
+            match output_cursor >= outputs.length || tc_index >= tclasses.length {
                 true -> PREG_STATUS_CAPACITY_EXCEEDED,
                 false -> {
-                    let step_s: u8 = verify_single_tclass_output(tc_idx, retained, out_cursor, terms, term_count, outputs, direct, direct_count, tclasses);
+                    let step_s: u8 = verify_single_tclass_output(tc_index, retained, output_cursor, terms, term_count, outputs, direct, direct_count, tclasses);
                     match step_s != PREG_STATUS_OK {
                         true -> step_s,
                         false ->
                             verify_tclass_outputs_loop(
-                                tc_idx,
+                                tc_index,
                                 retained,
-                                out_cursor + 1u64,
+                                output_cursor + 1u64,
                                 terms,
                                 term_count,
                                 outputs,
@@ -1827,8 +1830,8 @@ machine verify_tclass_outputs_loop(
 }
 
 machine append_tclass_const_form(
-    op_kind: u8,
-    imm_u16: u16,
+    operation_kind: u8,
+    immediate_u16: u16,
     gen_forms: @mutable [PackedGraphForm],
     gen_form_count: @mutable u64
 ) -> bool8 {
@@ -1837,8 +1840,8 @@ machine append_tclass_const_form(
         false -> {
             let f_slot: u64 = $gen_form_count;
             gen_forms[f_slot] = PackedGraphForm {
-                op_kind: op_kind,
-                imm_u16: imm_u16,
+                op_kind: operation_kind,
+                imm_u16: immediate_u16,
                 has_bytes: true,
                 encoded_bytes: 4u32,
                 latency: 1u32,
@@ -1856,7 +1859,7 @@ machine append_tclass_const_form(
 machine finalize_single_tclass(
     incoming: @[PackedRegionRow],
     retained: @[PackedRegionRow],
-    tc_idx: u64,
+    tc_index: u64,
     terms: @[PackedTerm],
     term_count: u64,
     inputs: @[PackedRegBinding],
@@ -1871,17 +1874,17 @@ machine finalize_single_tclass(
     gen_leaf_count: @mutable u64,
     gen_picks: @mutable [u32],
     gen_form_starts: @mutable [u32],
-    gen_form_lens: @mutable [u32],
+    gen_form_lengths: @mutable [u32],
     gen_forms: @mutable [PackedGraphForm],
     gen_form_count: @mutable u64
 ) -> u8
-    requires tc_idx < tclasses.length
-    requires tc_idx < gen_form_starts.length
-    requires tc_idx < gen_form_lens.length
-    requires tc_idx < gen_picks.length
+    requires tc_index < tclasses.length
+    requires tc_index < gen_form_starts.length
+    requires tc_index < gen_form_lengths.length
+    requires tc_index < gen_picks.length
 {
     let form_start: u64 = $gen_form_count;
-    let cls_term: PackedTerm = tclasses[tc_idx].canonical_term;
+    let cls_term: PackedTerm = tclasses[tc_index].canonical_term;
     let outcome: u8 = match cls_term.kind == PTERM_LANES {
         true -> PREG_STATUS_UNSUPPORTED,
         false -> {
@@ -1895,7 +1898,7 @@ machine finalize_single_tclass(
                 false -> {
                     let leaf_s: u8 = collect_leaves_for_tclass_loop(
                         incoming,
-                        tc_idx,
+                        tc_index,
                         0u64,
                         terms,
                         term_count,
@@ -1914,7 +1917,7 @@ machine finalize_single_tclass(
                     );
                     match 0u8 {
                         _ if leaf_s != PREG_STATUS_OK -> leaf_s,
-                        _ if tclasses[tc_idx].has_winner && tclasses[tc_idx].winner_tied -> PREG_STATUS_AMBIGUOUS_SURVIVOR,
+                        _ if tclasses[tc_index].has_winner && tclasses[tc_index].winner_tied -> PREG_STATUS_AMBIGUOUS_SURVIVOR,
                         _ -> {
                             // For `VectorZero`, `VecZero~1@4` follows any leaves.
                             let post_ok: bool8 = match cls_term.kind == PTERM_VECTOR_ZERO {
@@ -1927,15 +1930,15 @@ machine finalize_single_tclass(
                                     PREG_STATUS_CAPACITY_EXCEEDED,
                                 _ if form_count - form_start > 4294967295u64 -> PREG_STATUS_CAPACITY_EXCEEDED,
                                 _ -> {
-                                    let form_len: u64 = form_count - form_start;
-                                    gen_form_starts[tc_idx] = form_start as u32;
-                                    gen_form_lens[tc_idx] = form_len as u32;
-                                    gen_picks[tc_idx] = match cls_term.kind == PTERM_SCALAR && tclasses[tc_idx].has_winner {
+                                    let form_length: u64 = form_count - form_start;
+                                    gen_form_starts[tc_index] = form_start as u32;
+                                    gen_form_lengths[tc_index] = form_length as u32;
+                                    gen_picks[tc_index] = match cls_term.kind == PTERM_SCALAR && tclasses[tc_index].has_winner {
                                         true -> 1u32,
                                         false -> 0u32
                                     };
                                     verify_tclass_outputs_loop(
-                                        tc_idx,
+                                        tc_index,
                                         retained,
                                         0u64,
                                         terms,
@@ -1960,7 +1963,7 @@ machine finalize_single_tclass(
 machine finalize_tclasses_loop(
     incoming: @[PackedRegionRow],
     retained: @[PackedRegionRow],
-    tc_idx: u64,
+    tc_index: u64,
     terms: @[PackedTerm],
     term_count: u64,
     inputs: @[PackedRegBinding],
@@ -1976,23 +1979,23 @@ machine finalize_tclasses_loop(
     gen_leaf_count: @mutable u64,
     gen_picks: @mutable [u32],
     gen_form_starts: @mutable [u32],
-    gen_form_lens: @mutable [u32],
+    gen_form_lengths: @mutable [u32],
     gen_forms: @mutable [PackedGraphForm],
     gen_form_count: @mutable u64
 ) -> u8
-    requires tc_idx <= tclass_count
-    terminates by tclass_count - tc_idx
+    requires tc_index <= tclass_count
+    terminates by tclass_count - tc_index
 {
-    let outcome: u8 = match tc_idx >= tclass_count {
+    let outcome: u8 = match tc_index >= tclass_count {
         true -> PREG_STATUS_OK,
         false ->
-            match tc_idx >= tclasses.length || tc_idx >= gen_form_starts.length || tc_idx >= gen_form_lens.length || tc_idx >= gen_picks.length {
+            match tc_index >= tclasses.length || tc_index >= gen_form_starts.length || tc_index >= gen_form_lengths.length || tc_index >= gen_picks.length {
                 true -> PREG_STATUS_CAPACITY_EXCEEDED,
                 false -> {
                     let step_s: u8 = finalize_single_tclass(
                         incoming,
                         retained,
-                        tc_idx,
+                        tc_index,
                         terms,
                         term_count,
                         inputs,
@@ -2007,7 +2010,7 @@ machine finalize_tclasses_loop(
                         gen_leaf_count,
                         gen_picks,
                         gen_form_starts,
-                        gen_form_lens,
+                        gen_form_lengths,
                         gen_forms,
                         gen_form_count
                     );
@@ -2017,7 +2020,7 @@ machine finalize_tclasses_loop(
                             finalize_tclasses_loop(
                                 incoming,
                                 retained,
-                                tc_idx + 1u64,
+                                tc_index + 1u64,
                                 terms,
                                 term_count,
                                 inputs,
@@ -2033,7 +2036,7 @@ machine finalize_tclasses_loop(
                                 gen_leaf_count,
                                 gen_picks,
                                 gen_form_starts,
-                                gen_form_lens,
+                                gen_form_lengths,
                                 gen_forms,
                                 gen_form_count
                             )
@@ -2116,7 +2119,7 @@ machine verify_generated_classes_loop(
     cursor: u64,
     tclass_count: u64,
     gen_form_starts: @[u32],
-    gen_form_lens: @[u32],
+    gen_form_lengths: @[u32],
     gen_forms: @[PackedGraphForm]
 ) -> bool8
     requires cursor <= tclass_count
@@ -2125,11 +2128,11 @@ machine verify_generated_classes_loop(
     let outcome: bool8 = match cursor >= tclass_count {
         true -> true,
         false ->
-            match cursor >= classes.length || cursor >= gen_form_starts.length || cursor >= gen_form_lens.length {
+            match cursor >= classes.length || cursor >= gen_form_starts.length || cursor >= gen_form_lengths.length {
                 true -> false,
                 false -> {
                     let cls: PackedGraphClass = classes[cursor];
-                    let g_len: u32 = gen_form_lens[cursor];
+                    let g_len: u32 = gen_form_lengths[cursor];
                     match cls.forms_len != g_len {
                         true -> false,
                         false ->
@@ -2142,7 +2145,8 @@ machine verify_generated_classes_loop(
                                     0u64
                                 ) {
                                 true -> false,
-                                false -> verify_generated_classes_loop(classes, forms, cursor + 1u64, tclass_count, gen_form_starts, gen_form_lens, gen_forms)
+                                false ->
+                                    verify_generated_classes_loop(classes, forms, cursor + 1u64, tclass_count, gen_form_starts, gen_form_lengths, gen_forms)
                             }
                     }
                 }
@@ -2166,7 +2170,7 @@ machine verify_generated_literal_transfer_graph(
     gen_leaf_count: u64,
     gen_picks: @[u32],
     gen_form_starts: @[u32],
-    gen_form_lens: @[u32],
+    gen_form_lengths: @[u32],
     gen_forms: @[PackedGraphForm]
 ) -> u8 {
     let leaves_ok: bool8 = gen_leaf_count == expected_leaves.length && u32_slices_match_loop(gen_leaves, expected_leaves, gen_leaf_count, 0u64);
@@ -2179,7 +2183,7 @@ machine verify_generated_literal_transfer_graph(
         0u64,
         tclass_count,
         gen_form_starts,
-        gen_form_lens,
+        gen_form_lengths,
         gen_forms
     );
     transition !leaves_ok || !cutoffs_ok || !picks_ok || !roots_ok || !classes_ok {
@@ -2214,7 +2218,7 @@ machine verify_packed_literal_transfers(
     gen_leaf_count: @mutable u64,
     gen_picks: @mutable [u32],
     gen_form_starts: @mutable [u32],
-    gen_form_lens: @mutable [u32],
+    gen_form_lengths: @mutable [u32],
     gen_forms: @mutable [PackedGraphForm],
     gen_form_count: @mutable u64
 ) -> u8 {
@@ -2281,7 +2285,7 @@ machine verify_packed_literal_transfers(
                                         gen_leaf_count,
                                         gen_picks,
                                         gen_form_starts,
-                                        gen_form_lens,
+                                        gen_form_lengths,
                                         gen_forms,
                                         gen_form_count
                                     );
@@ -2303,7 +2307,7 @@ machine verify_packed_literal_transfers(
                                                 $gen_leaf_count,
                                                 @gen_picks[..],
                                                 @gen_form_starts[..],
-                                                @gen_form_lens[..],
+                                                @gen_form_lengths[..],
                                                 @gen_forms[..]
                                             )
                                     }
@@ -2394,10 +2398,10 @@ machine check_retained_ids_and_banks_loop(
             match row.uses != 0u32 {
                 true -> PREG_STATUS_BAD_REWRITE_SPAN,
                 false -> {
-                    let orig_pos: u64 = find_producer_row_loop(original, row.destination, 0u64);
-                    match orig_pos < original.length {
+                    let original_position: u64 = find_producer_row_loop(original, row.destination, 0u64);
+                    match original_position < original.length {
                         true -> {
-                            let old: PackedRegionRow = original[orig_pos];
+                            let old: PackedRegionRow = original[original_position];
                             match prow_is_packed(old.op_kind) != prow_is_packed(row.op_kind) || old.instruction_id != row.instruction_id {
                                 true -> PREG_STATUS_CHANGED_INST_OR_BANK,
                                 false -> check_retained_ids_and_banks_loop(original, retained, cursor + 1u64)
@@ -2417,26 +2421,26 @@ machine check_retained_ids_and_banks_loop(
 }
 
 machine check_retained_outputs_match_loop(
-    out_count: u64,
+    output_count: u64,
     cursor: u64,
     outputs: @[PackedOutputEntry],
     ret_state: @[PackedRegBinding],
     ret_state_count: u64
 ) -> u8
-    requires cursor <= out_count
-    terminates by out_count - cursor
+    requires cursor <= output_count
+    terminates by output_count - cursor
 {
-    let outcome: u8 = match cursor >= out_count {
+    let outcome: u8 = match cursor >= output_count {
         true -> PREG_STATUS_OK,
         false ->
             match cursor >= outputs.length {
                 true -> PREG_STATUS_CAPACITY_EXCEEDED,
                 false -> {
-                    let out: PackedOutputEntry = outputs[cursor];
-                    let r_hit: u64 = find_binding_loop(ret_state, ret_state_count, out.destination, 0u64);
-                    match r_hit >= ret_state_count || r_hit >= ret_state.length || ret_state[r_hit].term_index != out.term_index {
+                    let output: PackedOutputEntry = outputs[cursor];
+                    let r_hit: u64 = find_binding_loop(ret_state, ret_state_count, output.destination, 0u64);
+                    match r_hit >= ret_state_count || r_hit >= ret_state.length || ret_state[r_hit].term_index != output.term_index {
                         true -> PREG_STATUS_OUTPUT_DIFFERS,
-                        false -> check_retained_outputs_match_loop(out_count, cursor + 1u64, outputs, ret_state, ret_state_count)
+                        false -> check_retained_outputs_match_loop(output_count, cursor + 1u64, outputs, ret_state, ret_state_count)
                     }
                 }
             }
@@ -2447,7 +2451,7 @@ machine check_retained_outputs_match_loop(
 machine is_output_dest_loop(
     outputs: @[PackedOutputEntry],
     count: u64,
-    dest: u32,
+    destination: u32,
     cursor: u64
 ) -> bool8
     requires cursor <= count
@@ -2456,9 +2460,9 @@ machine is_output_dest_loop(
     let outcome: bool8 = match cursor >= count || cursor >= outputs.length {
         true -> false,
         false ->
-            match outputs[cursor].destination == dest {
+            match outputs[cursor].destination == destination {
                 true -> true,
-                false -> is_output_dest_loop(outputs, count, dest, cursor + 1u64)
+                false -> is_output_dest_loop(outputs, count, destination, cursor + 1u64)
             }
     };
     outcome
@@ -2466,7 +2470,7 @@ machine is_output_dest_loop(
 
 machine later_row_reads_reg_loop(
     rows: @[PackedRegionRow],
-    reg_id: u32,
+    register_id: u32,
     cursor: u64
 ) -> bool8
     requires cursor <= rows.length
@@ -2475,9 +2479,9 @@ machine later_row_reads_reg_loop(
     let outcome: bool8 = match cursor >= rows.length {
         true -> false,
         false ->
-            match row_reads_reg(rows[cursor], reg_id) {
+            match row_reads_reg(rows[cursor], register_id) {
                 true -> true,
-                false -> later_row_reads_reg_loop(rows, reg_id, cursor + 1u64)
+                false -> later_row_reads_reg_loop(rows, register_id, cursor + 1u64)
             }
     };
     outcome
@@ -2495,10 +2499,10 @@ machine check_no_unused_scratch_loop(
     let outcome: u8 = match cursor >= retained.length {
         true -> PREG_STATUS_OK,
         false -> {
-            let dest: u32 = retained[cursor].destination;
-            let is_out: bool8 = is_output_dest_loop(outputs, output_count, dest, 0u64);
-            let used_later: bool8 = later_row_reads_reg_loop(retained, dest, cursor + 1u64);
-            match !is_out && !used_later {
+            let destination: u32 = retained[cursor].destination;
+            let is_output: bool8 = is_output_dest_loop(outputs, output_count, destination, 0u64);
+            let used_later: bool8 = later_row_reads_reg_loop(retained, destination, cursor + 1u64);
+            match !is_output && !used_later {
                 true -> PREG_STATUS_UNUSED_SCRATCH,
                 false -> check_no_unused_scratch_loop(retained, cursor + 1u64, outputs, output_count)
             }
@@ -2510,7 +2514,7 @@ machine check_no_unused_scratch_loop(
 machine prefix_writes_reg_loop(
     rows: @[PackedRegionRow],
     limit: u64,
-    reg_id: u32,
+    register_id: u32,
     cursor: u64
 ) -> bool8
     requires cursor <= limit
@@ -2519,9 +2523,9 @@ machine prefix_writes_reg_loop(
     let outcome: bool8 = match cursor >= limit || cursor >= rows.length {
         true -> false,
         false ->
-            match rows[cursor].destination == reg_id {
+            match rows[cursor].destination == register_id {
                 true -> true,
-                false -> prefix_writes_reg_loop(rows, limit, reg_id, cursor + 1u64)
+                false -> prefix_writes_reg_loop(rows, limit, register_id, cursor + 1u64)
             }
     };
     outcome
@@ -2529,23 +2533,23 @@ machine prefix_writes_reg_loop(
 
 machine any_output_hazards_raw_input_loop(
     retained: @[PackedRegionRow],
-    orig_last_read: u64,
+    original_last_read: u64,
     ret_last_read: u64,
-    out_cursor: u64,
+    output_cursor: u64,
     outputs: @[PackedOutputEntry],
     output_count: u64
 ) -> bool8
-    requires out_cursor <= output_count
-    terminates by output_count - out_cursor
+    requires output_cursor <= output_count
+    terminates by output_count - output_cursor
 {
-    let outcome: bool8 = match out_cursor >= output_count || out_cursor >= outputs.length {
+    let outcome: bool8 = match output_cursor >= output_count || output_cursor >= outputs.length {
         true -> false,
         false -> {
-            let out: PackedOutputEntry = outputs[out_cursor];
-            let hazard: bool8 = out.position >= orig_last_read && prefix_writes_reg_loop(retained, ret_last_read, out.destination, 0u64);
+            let output: PackedOutputEntry = outputs[output_cursor];
+            let hazard: bool8 = output.position >= original_last_read && prefix_writes_reg_loop(retained, ret_last_read, output.destination, 0u64);
             match hazard {
                 true -> true,
-                false -> any_output_hazards_raw_input_loop(retained, orig_last_read, ret_last_read, out_cursor + 1u64, outputs, output_count)
+                false -> any_output_hazards_raw_input_loop(retained, original_last_read, ret_last_read, output_cursor + 1u64, outputs, output_count)
             }
         }
     };
@@ -2571,9 +2575,9 @@ machine check_raw_input_hazards_loop(
                 true -> PREG_STATUS_CAPACITY_EXCEEDED,
                 false -> {
                     let source: u32 = inputs[inp_cursor].register_id;
-                    let orig_last: u64 = last_read_position_loop(original, source, 0u64, original.length);
+                    let original_last: u64 = last_read_position_loop(original, source, 0u64, original.length);
                     let ret_last: u64 = last_read_position_loop(retained, source, 0u64, retained.length);
-                    match ret_last < retained.length && any_output_hazards_raw_input_loop(retained, orig_last, ret_last, 0u64, outputs, output_count) {
+                    match ret_last < retained.length && any_output_hazards_raw_input_loop(retained, original_last, ret_last, 0u64, outputs, output_count) {
                         true -> PREG_STATUS_RAW_INPUT_HAZARD,
                         false -> check_raw_input_hazards_loop(original, retained, inp_cursor + 1u64, inputs, input_count, outputs, output_count)
                     }
@@ -2675,7 +2679,7 @@ machine verify_packed_region_rewrite(
     gen_leaf_count: @mutable u64,
     gen_picks: @mutable [u32],
     gen_form_starts: @mutable [u32],
-    gen_form_lens: @mutable [u32],
+    gen_form_lengths: @mutable [u32],
     gen_forms: @mutable [PackedGraphForm],
     gen_form_count: @mutable u64
 ) -> u8 {
@@ -2707,7 +2711,7 @@ machine verify_packed_region_rewrite(
                 gen_leaf_count,
                 gen_picks,
                 gen_form_starts,
-                gen_form_lens,
+                gen_form_lengths,
                 gen_forms,
                 gen_form_count
             ),
@@ -2771,7 +2775,7 @@ public machine verify_packed_region(
 ) -> u8 {
     mutable term_count: u64 = 0u64;
     mutable input_count: u64 = 0u64;
-    mutable orig_state_count: u64 = 0u64;
+    mutable original_state_count: u64 = 0u64;
     mutable ret_state_count: u64 = 0u64;
     mutable output_count: u64 = 0u64;
     mutable direct_count: u64 = 0u64;
@@ -2783,28 +2787,28 @@ public machine verify_packed_region(
         _ if premises.length > 0u64 && (vector_bank != 2u16 || !is_rewrite) -> PREG_STATUS_UNSUPPORTED,
         _ -> {
             let is_x86: bool8 = vector_bank == 5u16;
-            mutable orig_cost: u32 = 0u32;
+            mutable original_cost: u32 = 0u32;
             let exec_o: u8 = execute_rows_loop(
                 original,
                 0u64,
                 true,
                 is_x86,
                 vector_bank,
-                @mutable orig_cost,
+                @mutable original_cost,
                 terms,
                 @mutable term_count,
                 inputs,
                 @mutable input_count,
                 orig_state,
-                @mutable orig_state_count
+                @mutable original_state_count
             );
             match 0u8 {
                 _ if exec_o != PREG_STATUS_OK -> exec_o,
-                _ if orig_cost != before_bytes -> PREG_STATUS_WRONG_COST_SUM,
+                _ if original_cost != before_bytes -> PREG_STATUS_WRONG_COST_SUM,
                 _ -> {
-                    let out_s: u8 = collect_outputs_loop(original, 0u64, @orig_state[..], orig_state_count, outputs, @mutable output_count);
+                    let output_s: u8 = collect_outputs_loop(original, 0u64, @orig_state[..], original_state_count, outputs, @mutable output_count);
                     match 0u8 {
-                        _ if out_s != PREG_STATUS_OK -> out_s,
+                        _ if output_s != PREG_STATUS_OK -> output_s,
                         _ if output_count == 0u64 -> PREG_STATUS_UNSUPPORTED,
                         _ -> {
                             let g_s: u8 = match premises.length == 0u64 {

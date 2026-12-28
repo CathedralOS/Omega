@@ -231,15 +231,15 @@ impl WasmLayouts {
 
     fn compute_decl(
         &mut self,
-        decl: &StructuralTypeDeclaration,
+        declaration: &StructuralTypeDeclaration,
         by_id: &FlatIdMap<StructuralTypeId, &StructuralTypeDeclaration>,
         visiting: &mut Vec<StructuralTypeId>,
     ) -> WasmTypeLayout {
-        match &decl.shape {
+        match &declaration.shape {
             StructuralTypeShape::PrimitiveScalar(scalar) => {
                 let (size, align) = self.scalar_size_align(*scalar);
                 WasmTypeLayout {
-                    id: decl.id,
+                    id: declaration.id,
                     size,
                     align,
                     kind: WasmTypeLayoutKind::Scalar(*scalar),
@@ -253,20 +253,20 @@ impl WasmLayouts {
                     self.scalar_size_align(scalar)
                 };
                 WasmTypeLayout {
-                    id: decl.id,
+                    id: declaration.id,
                     size,
                     align,
                     kind: WasmTypeLayoutKind::Scalar(scalar),
                 }
             }
             StructuralTypeShape::Reference { .. } => WasmTypeLayout {
-                id: decl.id,
+                id: declaration.id,
                 size: self.reference_layout.byte_size as u64,
                 align: self.reference_layout.alignment as u64,
                 kind: WasmTypeLayoutKind::Reference(self.reference_layout),
             },
             StructuralTypeShape::ElementView { .. } => WasmTypeLayout {
-                id: decl.id,
+                id: declaration.id,
                 size: self.fat_descriptor_size(),
                 align: self.fat_descriptor_align(),
                 kind: WasmTypeLayoutKind::FatDescriptor,
@@ -285,7 +285,7 @@ impl WasmLayouts {
                     }
                 };
                 WasmTypeLayout {
-                    id: decl.id,
+                    id: declaration.id,
                     size,
                     align,
                     kind,
@@ -301,7 +301,7 @@ impl WasmLayouts {
                 let stride = align_up(elem_size, eff_align);
                 let total = stride.saturating_mul(count);
                 WasmTypeLayout {
-                    id: decl.id,
+                    id: declaration.id,
                     size: total,
                     align: eff_align,
                     kind: WasmTypeLayoutKind::FixedBytes {
@@ -312,13 +312,13 @@ impl WasmLayouts {
                 }
             }
             StructuralTypeShape::Record { fields, storage } => {
-                self.compute_record(decl.id, fields, storage, by_id, visiting)
+                self.compute_record(declaration.id, fields, storage, by_id, visiting)
             }
             StructuralTypeShape::Sum { cases } => {
-                self.compute_conventional_sum(decl.id, &[], cases, by_id, visiting)
+                self.compute_conventional_sum(declaration.id, &[], cases, by_id, visiting)
             }
             StructuralTypeShape::Mixed { fields, cases } => {
-                self.compute_conventional_sum(decl.id, fields, cases, by_id, visiting)
+                self.compute_conventional_sum(declaration.id, fields, cases, by_id, visiting)
             }
             StructuralTypeShape::TargetSum {
                 storage,
@@ -381,7 +381,7 @@ impl WasmLayouts {
                         });
                     }
                     WasmTypeLayout {
-                        id: decl.id,
+                        id: declaration.id,
                         size: geo.storage.byte_size,
                         align: max_align,
                         kind: WasmTypeLayoutKind::Sum {
@@ -393,18 +393,18 @@ impl WasmLayouts {
                         },
                     }
                 }
-                _ => self.compute_conventional_sum(decl.id, fields, cases, by_id, visiting),
+                _ => self.compute_conventional_sum(declaration.id, fields, cases, by_id, visiting),
             },
             StructuralTypeShape::Opaque | StructuralTypeShape::BorrowingOpaque { .. } => {
                 WasmTypeLayout {
-                    id: decl.id,
+                    id: declaration.id,
                     size: self.pointer_size,
                     align: self.pointer_align,
                     kind: WasmTypeLayoutKind::PointerSized,
                 }
             }
             StructuralTypeShape::TypeParameter => WasmTypeLayout {
-                id: decl.id,
+                id: declaration.id,
                 size: 0,
                 align: 1,
                 kind: WasmTypeLayoutKind::Empty,
@@ -528,13 +528,13 @@ impl WasmLayouts {
         let mut max_case_end = 0u64;
         let mut payload_max_align = 1u64;
         let mut case_layouts = Vec::with_capacity(cases.len());
-        for (case_ordinal, case_decl) in cases.iter().enumerate() {
+        for (case_ordinal, case_declaration) in cases.iter().enumerate() {
             let (case_fields, case_end, case_align) =
-                self.layout_fields_seq(0, &case_decl.fields, by_id, visiting);
+                self.layout_fields_seq(0, &case_declaration.fields, by_id, visiting);
             payload_max_align = payload_max_align.max(case_align);
             max_case_end = max_case_end.max(case_end);
             case_layouts.push(WasmSumCaseLayout {
-                id: case_decl.id,
+                id: case_declaration.id,
                 ordinal: case_ordinal,
                 tag_value: case_ordinal as i64,
                 fields: case_fields,
@@ -616,14 +616,14 @@ mod tests {
     fn wasm_layouts_resolves_records_sums_arrays_and_cycles_without_cloning() {
         let u8_ty = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 8).unwrap());
         let u64_ty = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
-        let addr_ty = ScalarType::Integer(IntegerType::supported_address_representation());
+        let address_type = ScalarType::Integer(IntegerType::supported_address_representation());
 
         let rec_id = StructuralTypeId::new(1).unwrap();
         let arr_id = StructuralTypeId::new(2).unwrap();
         let sum_id = StructuralTypeId::new(3).unwrap();
         let cyc_id = StructuralTypeId::new(4).unwrap();
 
-        let decls = vec![
+        let declarations = vec![
             // Record { flag: bool (1/1), erased (0/1), ptr: usize (4/4 or 8/8), val: u64 (8/8) }
             make_decl(
                 1,
@@ -641,7 +641,7 @@ mod tests {
                         ),
                         make_field(
                             3,
-                            StructuralFieldType::Scalar(addr_ty),
+                            StructuralFieldType::Scalar(address_type),
                             BindingRelevance::Relevant,
                         ),
                         make_field(
@@ -708,7 +708,7 @@ mod tests {
             ),
         ];
 
-        let lay32 = WasmLayouts::build(&decls, &NativeTarget::wasm32_wasi());
+        let lay32 = WasmLayouts::build(&declarations, &NativeTarget::wasm32_wasi());
         let rec32 = lay32.get(rec_id).expect("record layout on wasm32");
         assert_eq!((rec32.size, rec32.align), (16, 8));
         assert_eq!(lay32.get(arr_id).unwrap().size, 48);
@@ -729,7 +729,7 @@ mod tests {
         let cyc32 = lay32.get(cyc_id).expect("cyclic layout on wasm32");
         assert_eq!((cyc32.size, cyc32.align), (4, 4));
 
-        let lay64 = WasmLayouts::build(&decls, &NativeTarget::wasm64_wasi());
+        let lay64 = WasmLayouts::build(&declarations, &NativeTarget::wasm64_wasi());
         let rec64 = lay64.get(rec_id).expect("record layout on wasm64");
         assert_eq!((rec64.size, rec64.align), (24, 8));
         assert_eq!(lay64.get(arr_id).unwrap().size, 72);
@@ -773,7 +773,7 @@ mod tests {
             byte_alignment: 4,
         };
 
-        let decls = vec![
+        let declarations = vec![
             make_decl(
                 10,
                 StructuralTypeShape::Record {
@@ -803,7 +803,7 @@ mod tests {
             ),
         ];
 
-        let layouts = WasmLayouts::build(&decls, &NativeTarget::wasm32_wasi());
+        let layouts = WasmLayouts::build(&declarations, &NativeTarget::wasm32_wasi());
         for id in [view_id, accessor_id] {
             let layout = layouts.get(id).expect("authored view/accessor layout");
             assert_eq!((layout.size, layout.align), (16, 4));

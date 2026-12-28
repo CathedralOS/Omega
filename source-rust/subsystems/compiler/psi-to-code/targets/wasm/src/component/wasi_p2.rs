@@ -202,7 +202,7 @@ pub fn emit_component_imports(
         let crate::wasm::codec::ImportDesc::Func(tidx) = imp.desc else {
             return Err("wasm32_wasi_p2 component imports only support function imports".into());
         };
-        let sig = core_types.get(tidx as usize).ok_or_else(|| {
+        let signature = core_types.get(tidx as usize).ok_or_else(|| {
             format!(
                 "core import `{}.{}` has invalid type index",
                 imp.module, imp.name
@@ -213,7 +213,7 @@ pub fn emit_component_imports(
         } else {
             custom_by_module
                 .or_insert_with(imp.module.as_ref(), Vec::new)
-                .push((imp.name.as_ref(), sig));
+                .push((imp.name.as_ref(), signature));
         }
     }
 
@@ -258,11 +258,11 @@ pub fn emit_component_imports(
     }
 
     // Emit explicit custom non-WASI `WasmImport`s if any.
-    for (module, funcs) in custom_by_module {
-        let mut decls = Vec::with_capacity(funcs.len() * 2);
-        let mut func_names = Vec::with_capacity(funcs.len());
-        for (func_index, (fname, sig)) in funcs.into_iter().enumerate() {
-            let params = sig
+    for (module, functions) in custom_by_module {
+        let mut declarations = Vec::with_capacity(functions.len() * 2);
+        let mut function_names = Vec::with_capacity(functions.len());
+        for (func_index, (fname, signature)) in functions.into_iter().enumerate() {
+            let params = signature
                 .params
                 .iter()
                 .enumerate()
@@ -273,30 +273,30 @@ pub fn emit_component_imports(
                     )
                 })
                 .collect();
-            let result = sig.results.first().map(|vt| core_val_to_comp(*vt));
-            decls.push(InstanceDecl::Type(ComponentTypeDef::Func(
+            let result = signature.results.first().map(|vt| core_val_to_comp(*vt));
+            declarations.push(InstanceDecl::Type(ComponentTypeDef::Func(
                 ComponentFuncType { params, result },
             )));
-            decls.push(InstanceDecl::Export {
+            declarations.push(InstanceDecl::Export {
                 name: ExternName::kebab(fname),
                 desc: ExternDesc::Func(func_index as u32),
             });
-            func_names.push(fname);
+            function_names.push(fname);
         }
-        let inst_ty_idx = builder.push_type(ComponentTypeDef::Instance(decls));
-        let inst_idx = builder.push_import(ComponentImportDef {
+        let instance_type_index = builder.push_type(ComponentTypeDef::Instance(declarations));
+        let imported_instance_index = builder.push_import(ComponentImportDef {
             name: ExternName::kebab(module),
-            desc: ExternDesc::Instance(inst_ty_idx),
+            desc: ExternDesc::Instance(instance_type_index),
         });
         let module_funcs = reg
             .custom_funcs
             .or_insert_with(std::sync::Arc::from(module), FlatMap::new);
-        for fname in func_names {
+        for fname in function_names {
             let fname_arc: std::sync::Arc<str> = std::sync::Arc::from(fname);
             let fn_idx = builder.push_alias(ComponentAlias {
                 sort: ComponentSort::Func,
                 target: AliasTarget::Export {
-                    instance: inst_idx,
+                    instance: imported_instance_index,
                     name: std::sync::Arc::clone(&fname_arc),
                 },
             });
@@ -314,16 +314,17 @@ pub fn emit_component_imports(
         if let Some(iface) = imp.provider.interface {
             if let Some(resource) = WasiResource::drop_import(iface, &imp.name) {
                 let res_name = resource.export_name();
-                let res_type_idx = *reg.types_by_name.get(&(iface, res_name)).ok_or_else(|| {
-                    format!("missing resource type `{res_name}` on `{}`", imp.module)
-                })?;
+                let resource_type_index =
+                    *reg.types_by_name.get(&(iface, res_name)).ok_or_else(|| {
+                        format!("missing resource type `{res_name}` on `{}`", imp.module)
+                    })?;
                 planned.push(PlannedLoweredImport {
                     core_import_idx: import_index,
                     module: imp.module.clone(),
                     name: imp.name.clone(),
                     core_sig,
                     kind: LoweringKind::ResourceDrop,
-                    target_idx: res_type_idx,
+                    target_idx: resource_type_index,
                 });
             } else {
                 let fn_idx = *reg.funcs_by_iface[iface.index()]
@@ -515,36 +516,36 @@ impl InstBuilder {
         type_index
     }
 
-    fn alias_outer_and_export_type(&mut self, name: &'static str, outer_type_idx: u32) -> u32 {
-        let alias_idx = self.next_type;
+    fn alias_outer_and_export_type(&mut self, name: &'static str, outer_type_index: u32) -> u32 {
+        let alias_index = self.next_type;
         self.next_type += 1;
         self.decls.push(InstanceDecl::Alias(ComponentAlias {
             sort: ComponentSort::Type,
             target: AliasTarget::Outer {
                 count: 1,
-                idx: outer_type_idx,
+                idx: outer_type_index,
             },
         }));
-        let exp_idx = self.next_type;
+        let exp_index = self.next_type;
         self.next_type += 1;
         self.decls.push(InstanceDecl::Export {
             name: ExternName::kebab(name),
-            desc: ExternDesc::Type(TypeBound::Eq(alias_idx)),
+            desc: ExternDesc::Type(TypeBound::Eq(alias_index)),
         });
         self.exported_types.insert(name);
-        exp_idx
+        exp_index
     }
 
     fn export_named_type(&mut self, name: &'static str, def: ComponentTypeDef) -> u32 {
         let tidx = self.def_type(def);
-        let exp_idx = self.next_type;
+        let exp_index = self.next_type;
         self.next_type += 1;
         self.decls.push(InstanceDecl::Export {
             name: ExternName::kebab(name),
             desc: ExternDesc::Type(TypeBound::Eq(tidx)),
         });
         self.exported_types.insert(name);
-        exp_idx
+        exp_index
     }
 
     fn export_func(&mut self, name: &'static str, ft: ComponentFuncType) {
@@ -563,18 +564,18 @@ impl InstBuilder {
         used_funcs: &UsedFuncsByInterface<'_>,
         reg: &mut WasiP2Registry,
     ) {
-        let inst_ty = builder.push_type(ComponentTypeDef::Instance(self.decls));
-        let inst_idx = builder.push_import(ComponentImportDef {
+        let instance_type_index = builder.push_type(ComponentTypeDef::Instance(self.decls));
+        let imported_instance_index = builder.push_import(ComponentImportDef {
             name: ExternName::interface(iface.interface_name()),
-            desc: ExternDesc::Instance(inst_ty),
+            desc: ExternDesc::Instance(instance_type_index),
         });
-        reg.instance_by_iface[iface.index()] = Some(inst_idx);
+        reg.instance_by_iface[iface.index()] = Some(imported_instance_index);
 
         for tname in self.exported_types {
             let aliased = builder.push_alias(ComponentAlias {
                 sort: ComponentSort::Type,
                 target: AliasTarget::Export {
-                    instance: inst_idx,
+                    instance: imported_instance_index,
                     name: std::sync::Arc::from(tname),
                 },
             });
@@ -588,7 +589,7 @@ impl InstBuilder {
                 let aliased = builder.push_alias(ComponentAlias {
                     sort: ComponentSort::Func,
                     target: AliasTarget::Export {
-                        instance: inst_idx,
+                        instance: imported_instance_index,
                         name: std::sync::Arc::clone(&fname_arc),
                     },
                 });
@@ -601,17 +602,17 @@ impl InstBuilder {
 fn emit_io_error(
     builder: &mut ComponentBuilder,
     used: &UsedFuncsByInterface<'_>,
-    reg: &mut WasiP2Registry,
+    register: &mut WasiP2Registry,
 ) {
     let mut ib = InstBuilder::new();
     let _err_ty = ib.export_resource("error");
-    ib.finish(builder, WasiP2Interface::IoError, used, reg);
+    ib.finish(builder, WasiP2Interface::IoError, used, register);
 }
 
 fn emit_io_poll(
     builder: &mut ComponentBuilder,
     used: &UsedFuncsByInterface<'_>,
-    reg: &mut WasiP2Registry,
+    register: &mut WasiP2Registry,
 ) {
     let mut ib = InstBuilder::new();
     let pollable = ib.export_resource("pollable");
@@ -634,15 +635,15 @@ fn emit_io_poll(
             },
         );
     }
-    ib.finish(builder, WasiP2Interface::IoPoll, used, reg);
+    ib.finish(builder, WasiP2Interface::IoPoll, used, register);
 }
 
 fn emit_io_streams(
     builder: &mut ComponentBuilder,
     used: &UsedFuncsByInterface<'_>,
-    reg: &mut WasiP2Registry,
+    register: &mut WasiP2Registry,
 ) {
-    let outer_err = reg.types_by_name[&(WasiP2Interface::IoError, "error")];
+    let outer_err = register.types_by_name[&(WasiP2Interface::IoError, "error")];
     let mut ib = InstBuilder::new();
     let err_local = ib.alias_outer_and_export_type("error", outer_err);
     let own_err = ib.def_type(ComponentTypeDef::Defined(DefinedType::Own(err_local)));
@@ -665,7 +666,7 @@ fn emit_io_streams(
         let list_u8 = ib.def_type(ComponentTypeDef::Defined(DefinedType::List(
             ComponentValType::Primitive(ComponentPrimType::U8),
         )));
-        let res_ty = ib.def_type(ComponentTypeDef::Defined(DefinedType::Result {
+        let result_type_index = ib.def_type(ComponentTypeDef::Defined(DefinedType::Result {
             ok: Some(ComponentValType::TypeIdx(list_u8)),
             err: Some(ComponentValType::TypeIdx(stream_err)),
         }));
@@ -679,7 +680,7 @@ fn emit_io_streams(
                         ComponentValType::Primitive(ComponentPrimType::U64),
                     ),
                 ],
-                result: Some(ComponentValType::TypeIdx(res_ty)),
+                result: Some(ComponentValType::TypeIdx(result_type_index)),
             },
         );
     }
@@ -688,7 +689,7 @@ fn emit_io_streams(
         let list_u8 = ib.def_type(ComponentTypeDef::Defined(DefinedType::List(
             ComponentValType::Primitive(ComponentPrimType::U8),
         )));
-        let res_ty = ib.def_type(ComponentTypeDef::Defined(DefinedType::Result {
+        let result_type_index = ib.def_type(ComponentTypeDef::Defined(DefinedType::Result {
             ok: None,
             err: Some(ComponentValType::TypeIdx(stream_err)),
         }));
@@ -699,17 +700,17 @@ fn emit_io_streams(
                     ("self".into(), ComponentValType::TypeIdx(borrow_out)),
                     ("contents".into(), ComponentValType::TypeIdx(list_u8)),
                 ],
-                result: Some(ComponentValType::TypeIdx(res_ty)),
+                result: Some(ComponentValType::TypeIdx(result_type_index)),
             },
         );
     }
-    ib.finish(builder, WasiP2Interface::IoStreams, used, reg);
+    ib.finish(builder, WasiP2Interface::IoStreams, used, register);
 }
 
 fn emit_clocks_wall_clock(
     builder: &mut ComponentBuilder,
     used: &UsedFuncsByInterface<'_>,
-    reg: &mut WasiP2Registry,
+    register: &mut WasiP2Registry,
 ) {
     let mut ib = InstBuilder::new();
     let datetime = ib.export_named_type(
@@ -734,22 +735,22 @@ fn emit_clocks_wall_clock(
             },
         );
     }
-    ib.finish(builder, WasiP2Interface::ClocksWallClock, used, reg);
+    ib.finish(builder, WasiP2Interface::ClocksWallClock, used, register);
 }
 
 fn emit_clocks_monotonic_clock(
     builder: &mut ComponentBuilder,
     used: &UsedFuncsByInterface<'_>,
-    reg: &mut WasiP2Registry,
+    register: &mut WasiP2Registry,
 ) {
-    let outer_pollable = reg.types_by_name[&(WasiP2Interface::IoPoll, "pollable")];
+    let outer_pollable = register.types_by_name[&(WasiP2Interface::IoPoll, "pollable")];
     let mut ib = InstBuilder::new();
     let pollable_local = ib.alias_outer_and_export_type("pollable", outer_pollable);
-    let instant_ty = ib.export_named_type(
+    let instant_type = ib.export_named_type(
         "instant",
         ComponentTypeDef::Defined(DefinedType::Primitive(ComponentPrimType::U64)),
     );
-    let duration_ty = ib.export_named_type(
+    let duration_type = ib.export_named_type(
         "duration",
         ComponentTypeDef::Defined(DefinedType::Primitive(ComponentPrimType::U64)),
     );
@@ -759,7 +760,7 @@ fn emit_clocks_monotonic_clock(
             "now",
             ComponentFuncType {
                 params: Vec::new(),
-                result: Some(ComponentValType::TypeIdx(instant_ty)),
+                result: Some(ComponentValType::TypeIdx(instant_type)),
             },
         );
     }
@@ -768,7 +769,7 @@ fn emit_clocks_monotonic_clock(
             "resolution",
             ComponentFuncType {
                 params: Vec::new(),
-                result: Some(ComponentValType::TypeIdx(duration_ty)),
+                result: Some(ComponentValType::TypeIdx(duration_type)),
             },
         );
     }
@@ -777,38 +778,46 @@ fn emit_clocks_monotonic_clock(
         ib.export_func(
             "subscribe-duration",
             ComponentFuncType {
-                params: vec![("when".into(), ComponentValType::TypeIdx(duration_ty))],
+                params: vec![("when".into(), ComponentValType::TypeIdx(duration_type))],
                 result: Some(ComponentValType::TypeIdx(own_poll)),
             },
         );
     }
-    ib.finish(builder, WasiP2Interface::ClocksMonotonicClock, used, reg);
+    ib.finish(
+        builder,
+        WasiP2Interface::ClocksMonotonicClock,
+        used,
+        register,
+    );
 }
 
 fn emit_cli_exit(
     builder: &mut ComponentBuilder,
     used: &UsedFuncsByInterface<'_>,
-    reg: &mut WasiP2Registry,
+    register: &mut WasiP2Registry,
 ) {
     let mut ib = InstBuilder::new();
-    let res_ty = ib.def_type(ComponentTypeDef::Defined(DefinedType::Result {
+    let result_type_index = ib.def_type(ComponentTypeDef::Defined(DefinedType::Result {
         ok: None,
         err: None,
     }));
     ib.export_func(
         "exit",
         ComponentFuncType {
-            params: vec![("status".into(), ComponentValType::TypeIdx(res_ty))],
+            params: vec![(
+                "status".into(),
+                ComponentValType::TypeIdx(result_type_index),
+            )],
             result: None,
         },
     );
-    ib.finish(builder, WasiP2Interface::CliExit, used, reg);
+    ib.finish(builder, WasiP2Interface::CliExit, used, register);
 }
 
 fn emit_cli_environment(
     builder: &mut ComponentBuilder,
     used: &UsedFuncsByInterface<'_>,
-    reg: &mut WasiP2Registry,
+    register: &mut WasiP2Registry,
 ) {
     let mut ib = InstBuilder::new();
     let list_str = ib.def_type(ComponentTypeDef::Defined(DefinedType::List(
@@ -823,15 +832,15 @@ fn emit_cli_environment(
             },
         );
     }
-    ib.finish(builder, WasiP2Interface::CliEnvironment, used, reg);
+    ib.finish(builder, WasiP2Interface::CliEnvironment, used, register);
 }
 
 fn emit_cli_stdin(
     builder: &mut ComponentBuilder,
     used: &UsedFuncsByInterface<'_>,
-    reg: &mut WasiP2Registry,
+    register: &mut WasiP2Registry,
 ) {
-    let outer_in = reg.types_by_name[&(WasiP2Interface::IoStreams, "input-stream")];
+    let outer_in = register.types_by_name[&(WasiP2Interface::IoStreams, "input-stream")];
     let mut ib = InstBuilder::new();
     let in_local = ib.alias_outer_and_export_type("input-stream", outer_in);
     let own_in = ib.def_type(ComponentTypeDef::Defined(DefinedType::Own(in_local)));
@@ -842,15 +851,15 @@ fn emit_cli_stdin(
             result: Some(ComponentValType::TypeIdx(own_in)),
         },
     );
-    ib.finish(builder, WasiP2Interface::CliStdin, used, reg);
+    ib.finish(builder, WasiP2Interface::CliStdin, used, register);
 }
 
 fn emit_cli_stdout(
     builder: &mut ComponentBuilder,
     used: &UsedFuncsByInterface<'_>,
-    reg: &mut WasiP2Registry,
+    register: &mut WasiP2Registry,
 ) {
-    let outer_out = reg.types_by_name[&(WasiP2Interface::IoStreams, "output-stream")];
+    let outer_out = register.types_by_name[&(WasiP2Interface::IoStreams, "output-stream")];
     let mut ib = InstBuilder::new();
     let out_local = ib.alias_outer_and_export_type("output-stream", outer_out);
     let own_out = ib.def_type(ComponentTypeDef::Defined(DefinedType::Own(out_local)));
@@ -861,15 +870,15 @@ fn emit_cli_stdout(
             result: Some(ComponentValType::TypeIdx(own_out)),
         },
     );
-    ib.finish(builder, WasiP2Interface::CliStdout, used, reg);
+    ib.finish(builder, WasiP2Interface::CliStdout, used, register);
 }
 
 fn emit_cli_stderr(
     builder: &mut ComponentBuilder,
     used: &UsedFuncsByInterface<'_>,
-    reg: &mut WasiP2Registry,
+    register: &mut WasiP2Registry,
 ) {
-    let outer_out = reg.types_by_name[&(WasiP2Interface::IoStreams, "output-stream")];
+    let outer_out = register.types_by_name[&(WasiP2Interface::IoStreams, "output-stream")];
     let mut ib = InstBuilder::new();
     let out_local = ib.alias_outer_and_export_type("output-stream", outer_out);
     let own_out = ib.def_type(ComponentTypeDef::Defined(DefinedType::Own(out_local)));
@@ -880,23 +889,23 @@ fn emit_cli_stderr(
             result: Some(ComponentValType::TypeIdx(own_out)),
         },
     );
-    ib.finish(builder, WasiP2Interface::CliStderr, used, reg);
+    ib.finish(builder, WasiP2Interface::CliStderr, used, register);
 }
 
 fn emit_filesystem_types(
     builder: &mut ComponentBuilder,
     used: &UsedFuncsByInterface<'_>,
-    reg: &mut WasiP2Registry,
+    register: &mut WasiP2Registry,
 ) {
-    let outer_dt = reg.types_by_name[&(WasiP2Interface::ClocksWallClock, "datetime")];
+    let outer_dt = register.types_by_name[&(WasiP2Interface::ClocksWallClock, "datetime")];
     let mut ib = InstBuilder::new();
     let dt_local = ib.alias_outer_and_export_type("datetime", outer_dt);
 
-    let filesize_ty = ib.export_named_type(
+    let filesize_type = ib.export_named_type(
         "filesize",
         ComponentTypeDef::Defined(DefinedType::Primitive(ComponentPrimType::U64)),
     );
-    let descriptor_type_ty = ib.export_named_type(
+    let descriptor_type_handle = ib.export_named_type(
         "descriptor-type",
         ComponentTypeDef::Defined(DefinedType::Enum(vec![
             "unknown".into(),
@@ -909,7 +918,7 @@ fn emit_filesystem_types(
             "socket".into(),
         ])),
     );
-    let descriptor_flags_ty = ib.export_named_type(
+    let descriptor_flags_type = ib.export_named_type(
         "descriptor-flags",
         ComponentTypeDef::Defined(DefinedType::Flags(vec![
             "read".into(),
@@ -920,11 +929,11 @@ fn emit_filesystem_types(
             "mutate-directory".into(),
         ])),
     );
-    let path_flags_ty = ib.export_named_type(
+    let path_flags_type = ib.export_named_type(
         "path-flags",
         ComponentTypeDef::Defined(DefinedType::Flags(vec!["symlink-follow".into()])),
     );
-    let open_flags_ty = ib.export_named_type(
+    let open_flags_type = ib.export_named_type(
         "open-flags",
         ComponentTypeDef::Defined(DefinedType::Flags(vec![
             "create".into(),
@@ -936,15 +945,18 @@ fn emit_filesystem_types(
     let opt_dt = ib.def_type(ComponentTypeDef::Defined(DefinedType::Option(
         ComponentValType::TypeIdx(dt_local),
     )));
-    let descriptor_stat_ty = ib.export_named_type(
+    let descriptor_stat_type = ib.export_named_type(
         "descriptor-stat",
         ComponentTypeDef::Defined(DefinedType::Record(vec![
-            ("type".into(), ComponentValType::TypeIdx(descriptor_type_ty)),
+            (
+                "type".into(),
+                ComponentValType::TypeIdx(descriptor_type_handle),
+            ),
             (
                 "link-count".into(),
                 ComponentValType::Primitive(ComponentPrimType::U64),
             ),
-            ("size".into(), ComponentValType::TypeIdx(filesize_ty)),
+            ("size".into(), ComponentValType::TypeIdx(filesize_type)),
             (
                 "data-access-timestamp".into(),
                 ComponentValType::TypeIdx(opt_dt),
@@ -959,7 +971,7 @@ fn emit_filesystem_types(
             ),
         ])),
     );
-    let new_timestamp_ty = ib.export_named_type(
+    let new_timestamp_type = ib.export_named_type(
         "new-timestamp",
         ComponentTypeDef::Defined(DefinedType::Variant(vec![
             ("no-change".into(), None),
@@ -970,17 +982,20 @@ fn emit_filesystem_types(
             ),
         ])),
     );
-    let dir_entry_ty = ib.export_named_type(
+    let dir_entry_type = ib.export_named_type(
         "directory-entry",
         ComponentTypeDef::Defined(DefinedType::Record(vec![
-            ("type".into(), ComponentValType::TypeIdx(descriptor_type_ty)),
+            (
+                "type".into(),
+                ComponentValType::TypeIdx(descriptor_type_handle),
+            ),
             (
                 "name".into(),
                 ComponentValType::Primitive(ComponentPrimType::String),
             ),
         ])),
     );
-    let error_code_ty = ib.export_named_type(
+    let error_code_type = ib.export_named_type(
         "error-code",
         ComponentTypeDef::Defined(DefinedType::Enum(
             [
@@ -1041,7 +1056,7 @@ fn emit_filesystem_types(
     let own_dir_stream = ib.def_type(ComponentTypeDef::Defined(DefinedType::Own(dir_stream_res)));
     let res_unit_err = ib.def_type(ComponentTypeDef::Defined(DefinedType::Result {
         ok: None,
-        err: Some(ComponentValType::TypeIdx(error_code_ty)),
+        err: Some(ComponentValType::TypeIdx(error_code_type)),
     }));
     let list_u8 = ib.def_type(ComponentTypeDef::Defined(DefinedType::List(
         ComponentValType::Primitive(ComponentPrimType::U8),
@@ -1053,7 +1068,7 @@ fn emit_filesystem_types(
     if has("[method]descriptor.open-at") {
         let res_desc = ib.def_type(ComponentTypeDef::Defined(DefinedType::Result {
             ok: Some(ComponentValType::TypeIdx(own_desc)),
-            err: Some(ComponentValType::TypeIdx(error_code_ty)),
+            err: Some(ComponentValType::TypeIdx(error_code_type)),
         }));
         ib.export_func(
             "[method]descriptor.open-at",
@@ -1062,7 +1077,7 @@ fn emit_filesystem_types(
                     ("self".into(), ComponentValType::TypeIdx(borrow_desc)),
                     (
                         "path-flags".into(),
-                        ComponentValType::TypeIdx(path_flags_ty),
+                        ComponentValType::TypeIdx(path_flags_type),
                     ),
                     (
                         "path".into(),
@@ -1070,11 +1085,11 @@ fn emit_filesystem_types(
                     ),
                     (
                         "open-flags".into(),
-                        ComponentValType::TypeIdx(open_flags_ty),
+                        ComponentValType::TypeIdx(open_flags_type),
                     ),
                     (
                         "flags".into(),
-                        ComponentValType::TypeIdx(descriptor_flags_ty),
+                        ComponentValType::TypeIdx(descriptor_flags_type),
                     ),
                 ],
                 result: Some(ComponentValType::TypeIdx(res_desc)),
@@ -1088,15 +1103,15 @@ fn emit_filesystem_types(
         ])));
         let res_read = ib.def_type(ComponentTypeDef::Defined(DefinedType::Result {
             ok: Some(ComponentValType::TypeIdx(tup)),
-            err: Some(ComponentValType::TypeIdx(error_code_ty)),
+            err: Some(ComponentValType::TypeIdx(error_code_type)),
         }));
         ib.export_func(
             "[method]descriptor.read",
             ComponentFuncType {
                 params: vec![
                     ("self".into(), ComponentValType::TypeIdx(borrow_desc)),
-                    ("length".into(), ComponentValType::TypeIdx(filesize_ty)),
-                    ("offset".into(), ComponentValType::TypeIdx(filesize_ty)),
+                    ("length".into(), ComponentValType::TypeIdx(filesize_type)),
+                    ("offset".into(), ComponentValType::TypeIdx(filesize_type)),
                 ],
                 result: Some(ComponentValType::TypeIdx(res_read)),
             },
@@ -1104,8 +1119,8 @@ fn emit_filesystem_types(
     }
     if has("[method]descriptor.write") {
         let res_write = ib.def_type(ComponentTypeDef::Defined(DefinedType::Result {
-            ok: Some(ComponentValType::TypeIdx(filesize_ty)),
-            err: Some(ComponentValType::TypeIdx(error_code_ty)),
+            ok: Some(ComponentValType::TypeIdx(filesize_type)),
+            err: Some(ComponentValType::TypeIdx(error_code_type)),
         }));
         ib.export_func(
             "[method]descriptor.write",
@@ -1113,7 +1128,7 @@ fn emit_filesystem_types(
                 params: vec![
                     ("self".into(), ComponentValType::TypeIdx(borrow_desc)),
                     ("buffer".into(), ComponentValType::TypeIdx(list_u8)),
-                    ("offset".into(), ComponentValType::TypeIdx(filesize_ty)),
+                    ("offset".into(), ComponentValType::TypeIdx(filesize_type)),
                 ],
                 result: Some(ComponentValType::TypeIdx(res_write)),
             },
@@ -1121,8 +1136,8 @@ fn emit_filesystem_types(
     }
     if has("[method]descriptor.stat") {
         let res_stat = ib.def_type(ComponentTypeDef::Defined(DefinedType::Result {
-            ok: Some(ComponentValType::TypeIdx(descriptor_stat_ty)),
-            err: Some(ComponentValType::TypeIdx(error_code_ty)),
+            ok: Some(ComponentValType::TypeIdx(descriptor_stat_type)),
+            err: Some(ComponentValType::TypeIdx(error_code_type)),
         }));
         ib.export_func(
             "[method]descriptor.stat",
@@ -1134,8 +1149,8 @@ fn emit_filesystem_types(
     }
     if has("[method]descriptor.stat-at") {
         let res_stat = ib.def_type(ComponentTypeDef::Defined(DefinedType::Result {
-            ok: Some(ComponentValType::TypeIdx(descriptor_stat_ty)),
-            err: Some(ComponentValType::TypeIdx(error_code_ty)),
+            ok: Some(ComponentValType::TypeIdx(descriptor_stat_type)),
+            err: Some(ComponentValType::TypeIdx(error_code_type)),
         }));
         ib.export_func(
             "[method]descriptor.stat-at",
@@ -1144,7 +1159,7 @@ fn emit_filesystem_types(
                     ("self".into(), ComponentValType::TypeIdx(borrow_desc)),
                     (
                         "path-flags".into(),
-                        ComponentValType::TypeIdx(path_flags_ty),
+                        ComponentValType::TypeIdx(path_flags_type),
                     ),
                     (
                         "path".into(),
@@ -1245,7 +1260,7 @@ fn emit_filesystem_types(
     if has("[method]descriptor.readlink-at") {
         let res_str = ib.def_type(ComponentTypeDef::Defined(DefinedType::Result {
             ok: Some(ComponentValType::Primitive(ComponentPrimType::String)),
-            err: Some(ComponentValType::TypeIdx(error_code_ty)),
+            err: Some(ComponentValType::TypeIdx(error_code_type)),
         }));
         ib.export_func(
             "[method]descriptor.readlink-at",
@@ -1269,7 +1284,7 @@ fn emit_filesystem_types(
                     ("self".into(), ComponentValType::TypeIdx(borrow_desc)),
                     (
                         "old-path-flags".into(),
-                        ComponentValType::TypeIdx(path_flags_ty),
+                        ComponentValType::TypeIdx(path_flags_type),
                     ),
                     (
                         "old-path".into(),
@@ -1294,7 +1309,7 @@ fn emit_filesystem_types(
             ComponentFuncType {
                 params: vec![
                     ("self".into(), ComponentValType::TypeIdx(borrow_desc)),
-                    ("size".into(), ComponentValType::TypeIdx(filesize_ty)),
+                    ("size".into(), ComponentValType::TypeIdx(filesize_type)),
                 ],
                 result: Some(ComponentValType::TypeIdx(res_unit_err)),
             },
@@ -1308,11 +1323,11 @@ fn emit_filesystem_types(
                     ("self".into(), ComponentValType::TypeIdx(borrow_desc)),
                     (
                         "data-access-timestamp".into(),
-                        ComponentValType::TypeIdx(new_timestamp_ty),
+                        ComponentValType::TypeIdx(new_timestamp_type),
                     ),
                     (
                         "data-modification-timestamp".into(),
-                        ComponentValType::TypeIdx(new_timestamp_ty),
+                        ComponentValType::TypeIdx(new_timestamp_type),
                     ),
                 ],
                 result: Some(ComponentValType::TypeIdx(res_unit_err)),
@@ -1340,7 +1355,7 @@ fn emit_filesystem_types(
     if has("[method]descriptor.read-directory") {
         let res_stream = ib.def_type(ComponentTypeDef::Defined(DefinedType::Result {
             ok: Some(ComponentValType::TypeIdx(own_dir_stream)),
-            err: Some(ComponentValType::TypeIdx(error_code_ty)),
+            err: Some(ComponentValType::TypeIdx(error_code_type)),
         }));
         ib.export_func(
             "[method]descriptor.read-directory",
@@ -1352,11 +1367,11 @@ fn emit_filesystem_types(
     }
     if has("[method]directory-entry-stream.read-directory-entry") {
         let opt_entry = ib.def_type(ComponentTypeDef::Defined(DefinedType::Option(
-            ComponentValType::TypeIdx(dir_entry_ty),
+            ComponentValType::TypeIdx(dir_entry_type),
         )));
         let res_entry = ib.def_type(ComponentTypeDef::Defined(DefinedType::Result {
             ok: Some(ComponentValType::TypeIdx(opt_entry)),
-            err: Some(ComponentValType::TypeIdx(error_code_ty)),
+            err: Some(ComponentValType::TypeIdx(error_code_type)),
         }));
         ib.export_func(
             "[method]directory-entry-stream.read-directory-entry",
@@ -1366,15 +1381,15 @@ fn emit_filesystem_types(
             },
         );
     }
-    ib.finish(builder, WasiP2Interface::FilesystemTypes, used, reg);
+    ib.finish(builder, WasiP2Interface::FilesystemTypes, used, register);
 }
 
 fn emit_filesystem_preopens(
     builder: &mut ComponentBuilder,
     used: &UsedFuncsByInterface<'_>,
-    reg: &mut WasiP2Registry,
+    register: &mut WasiP2Registry,
 ) {
-    let outer_desc = reg.types_by_name[&(WasiP2Interface::FilesystemTypes, "descriptor")];
+    let outer_desc = register.types_by_name[&(WasiP2Interface::FilesystemTypes, "descriptor")];
     let mut ib = InstBuilder::new();
     let desc_local = ib.alias_outer_and_export_type("descriptor", outer_desc);
     let own_desc = ib.def_type(ComponentTypeDef::Defined(DefinedType::Own(desc_local)));
@@ -1392,7 +1407,7 @@ fn emit_filesystem_preopens(
             result: Some(ComponentValType::TypeIdx(list_tup)),
         },
     );
-    ib.finish(builder, WasiP2Interface::FilesystemPreopens, used, reg);
+    ib.finish(builder, WasiP2Interface::FilesystemPreopens, used, register);
 }
 
 #[cfg(test)]

@@ -106,16 +106,17 @@ public machine mk_slice_share_body(
     ensures result.state.body_len <= body.length || !result.ok
 {
     let position: u64 = state.phase_len;
-    let outcome: KnowledgeShareSliceResult = match state.has_shared_body || position > phase.length || position > body.length {
-        true -> KnowledgeShareSliceResult { ok: false, state: state },
-        false -> {
+    let outcome: KnowledgeShareSliceResult = match
+    state.has_shared_body || position > phase.length || position > body.length {
+        true -> KnowledgeShareSliceResult { ok: false, state: state }, false -> {
             copy_phase_to_body_slice(body, phase, 0u64, position);
             KnowledgeShareSliceResult {
                 ok: true,
                 state: MachineKnowledgeSliceState { has_shared_body: true, body_len: position, phase_len: 0u64 }
             }
         }
-    };
+    }
+    ;
     outcome
 }
 
@@ -135,9 +136,9 @@ public machine mk_slice_get(
             match cursor_position < right {
                 true -> KnowledgeLookupResult { found: true, row: body[cursor_position] },
                 false -> {
-                    let phase_pos: u64 = cursor_position - right;
-                    match phase_pos < position {
-                        true -> KnowledgeLookupResult { found: true, row: phase[phase_pos] },
+                    let phase_position: u64 = cursor_position - right;
+                    match phase_position < position {
+                        true -> KnowledgeLookupResult { found: true, row: phase[phase_position] },
                         false -> KnowledgeLookupResult { found: false, row: empty }
                     }
                 }
@@ -166,10 +167,10 @@ public machine mk_slice_set(
                     true
                 },
                 false -> {
-                    let phase_pos: u64 = cursor_position - right;
-                    match phase_pos < position {
+                    let phase_position: u64 = cursor_position - right;
+                    match phase_position < position {
                         true -> {
-                            phase[phase_pos] = row;
+                            phase[phase_position] = row;
                             true
                         },
                         false -> false

@@ -2,45 +2,45 @@
 // models, constraint catalogs, reservation profiles, and preservation-storage catalogs.
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/targets/register-model/src/identities.rs` 1:1.
 
-use {wire}/codec_bytes.omg as cb;
-use {wire}/hashes/digest_encoder.omg as dde;
-use {backend_target}/target_profile.omg as tp;
-use register_vocabulary.omg as rv;
+use {wire}/codec_bytes.omg;
+use {wire}/hashes/digest_encoder.omg;
+use {backend_target}/target_profile.omg;
+use register_vocabulary.omg;
 
 // Computes `BLAKE3(domain || len(canonical) as u64 LE || canonical)`,
 // matching `identities::domain_digest` in Rust byte-for-byte.
 public machine domain_digest(
-    enc: @mutable |dde|::DomainDigestEncoder,
+    enc: @mutable |digest_encoder|::DomainDigestEncoder,
     domain: @[u8],
     canonical: @[u8]
 ) -> [u8; 32] {
-    |dde|::dde_init(enc, domain);
-    |dde|::dde_u64(enc, canonical.length);
-    |dde|::dde_raw(enc, canonical);
-    |dde|::dde_finish(enc)
+    |digest_encoder|::dde_init(enc, domain);
+    |digest_encoder|::dde_u64(enc, canonical.length);
+    |digest_encoder|::dde_raw(enc, canonical);
+    |digest_encoder|::dde_finish(enc)
 }
 
 public machine encode_string(
     out: @mutable [u8],
     position: u64,
     value: @[u8]
-) -> |cb|::WriteResult {
-    let w1: |cb|::WriteResult = |cb|::write_u64(out, position, value.length);
-    transition !w1.ok {
-        true -> w1,
-        _ -> |cb|::write_bytes(out, w1.next_pos, value)
+) -> |codec_bytes|::WriteResult {
+    let after_writing_value_length: |codec_bytes|::WriteResult = |codec_bytes|::write_u64(out, position, value.length);
+    transition !after_writing_value_length.ok {
+        true -> after_writing_value_length,
+        _ -> |codec_bytes|::write_bytes(out, after_writing_value_length.next_pos, value)
     }
 }
 
 public machine encode_string_range(
     out: @mutable [u8],
     position: u64,
-    range_value: |rv|::SliceRange,
+    range_value: |register_vocabulary|::SliceRange,
     pool: @[u8]
-) -> |cb|::WriteResult {
+) -> |codec_bytes|::WriteResult {
     transition range_value.start <= range_value.end && range_value.end <= pool.length {
         true -> encode_string(out, position, pool[range_value.start..range_value.end]),
-        _ -> |cb|::WriteResult { ok: false, next_pos: position }
+        _ -> |codec_bytes|::WriteResult { ok: false, next_pos: position }
     }
 }
 
@@ -48,31 +48,31 @@ public machine encode_u16_list(
     out: @mutable [u8],
     position: u64,
     values: @[u16]
-) -> |cb|::WriteResult {
-    let w1: |cb|::WriteResult = |cb|::write_u64(out, position, values.length);
-    transition !w1.ok {
-        true -> w1,
-        _ -> walk(out, w1.next_pos, values, 0u64)
+) -> |codec_bytes|::WriteResult {
+    let after_writing_values_length: |codec_bytes|::WriteResult = |codec_bytes|::write_u64(out, position, values.length);
+    transition !after_writing_values_length.ok {
+        true -> after_writing_values_length,
+        _ -> walk(out, after_writing_values_length.next_pos, values, 0u64)
     }
 
     machine walk(
-        out: @mutable [u8],
+        output_bytes: @mutable [u8],
         position: u64,
         values: @[u16],
         element_index: u64
-    ) -> |cb|::WriteResult
+    ) -> |codec_bytes|::WriteResult
         requires element_index <= values.length
         terminates by values.length - element_index
     {
-        let outcome: |cb|::WriteResult = match element_index < values.length {
+        let outcome: |codec_bytes|::WriteResult = match element_index < values.length {
             true -> {
-                let writer: |cb|::WriteResult = |cb|::write_u16(out, position, values[element_index]);
+                let writer: |codec_bytes|::WriteResult = |codec_bytes|::write_u16(output_bytes, position, values[element_index]);
                 match !writer.ok {
                     true -> writer,
-                    _ -> walk(out, writer.next_pos, values, element_index + 1u64)
+                    _ -> walk(output_bytes, writer.next_pos, values, element_index + 1u64)
                 }
             },
-            _ -> |cb|::WriteResult { ok: true, next_pos: position }
+            _ -> |codec_bytes|::WriteResult { ok: true, next_pos: position }
         };
         outcome
     }
@@ -81,12 +81,12 @@ public machine encode_u16_list(
 public machine encode_u16_range(
     out: @mutable [u8],
     position: u64,
-    range_value: |rv|::SliceRange,
+    range_value: |register_vocabulary|::SliceRange,
     pool: @[u16]
-) -> |cb|::WriteResult {
+) -> |codec_bytes|::WriteResult {
     transition range_value.start <= range_value.end && range_value.end <= pool.length {
         true -> encode_u16_list(out, position, pool[range_value.start..range_value.end]),
-        _ -> |cb|::WriteResult { ok: false, next_pos: position }
+        _ -> |codec_bytes|::WriteResult { ok: false, next_pos: position }
     }
 }
 
@@ -95,16 +95,16 @@ public machine encode_optional_u16(
     position: u64,
     is_some: bool8,
     value: u16
-) -> |cb|::WriteResult {
-    let outcome: |cb|::WriteResult = match is_some {
+) -> |codec_bytes|::WriteResult {
+    let outcome: |codec_bytes|::WriteResult = match is_some {
         true -> {
-            let w1: |cb|::WriteResult = |cb|::write_byte(out, position, 1u8);
-            match !w1.ok {
-                true -> w1,
-                _ -> |cb|::write_u16(out, w1.next_pos, value)
+            let field_write_1: |codec_bytes|::WriteResult = |codec_bytes|::write_byte(out, position, 1u8);
+            match !field_write_1.ok {
+                true -> field_write_1,
+                _ -> |codec_bytes|::write_u16(out, field_write_1.next_pos, value)
             }
         },
-        _ -> |cb|::write_byte(out, position, 0u8)
+        _ -> |codec_bytes|::write_byte(out, position, 0u8)
     };
     outcome
 }
@@ -112,20 +112,28 @@ public machine encode_optional_u16(
 public machine encode_native_target(
     out: @mutable [u8],
     position: u64,
-    target: |tp|::NativeTarget
-) -> |cb|::WriteResult {
-    let w1: |cb|::WriteResult = |cb|::write_byte(out, position, target.architecture);
-    let outcome: |cb|::WriteResult = match !w1.ok {
-        true -> w1,
+    target: |target_profile|::NativeTarget
+) -> |codec_bytes|::WriteResult {
+    let after_writing_target_architecture: |codec_bytes|::WriteResult = |codec_bytes|::write_byte(out, position, target.architecture);
+    let outcome: |codec_bytes|::WriteResult = match !after_writing_target_architecture.ok {
+        true -> after_writing_target_architecture,
         _ -> {
-            let w2: |cb|::WriteResult = |cb|::write_byte(out, w1.next_pos, target.object_format);
-            match !w2.ok {
-                true -> w2,
+            let after_writing_target_object_format: |codec_bytes|::WriteResult = |codec_bytes|::write_byte(
+                out,
+                after_writing_target_architecture.next_pos,
+                target.object_format
+            );
+            match !after_writing_target_object_format.ok {
+                true -> after_writing_target_object_format,
                 _ -> {
-                    let w3: |cb|::WriteResult = |cb|::write_u64(out, w2.next_pos, target.pointer_size);
-                    match !w3.ok {
-                        true -> w3,
-                        _ -> |cb|::write_u64(out, w3.next_pos, target.pointer_alignment)
+                    let after_writing_target_pointer_size: |codec_bytes|::WriteResult = |codec_bytes|::write_u64(
+                        out,
+                        after_writing_target_object_format.next_pos,
+                        target.pointer_size
+                    );
+                    match !after_writing_target_pointer_size.ok {
+                        true -> after_writing_target_pointer_size,
+                        _ -> |codec_bytes|::write_u64(out, after_writing_target_pointer_size.next_pos, target.pointer_alignment)
                     }
                 }
             }

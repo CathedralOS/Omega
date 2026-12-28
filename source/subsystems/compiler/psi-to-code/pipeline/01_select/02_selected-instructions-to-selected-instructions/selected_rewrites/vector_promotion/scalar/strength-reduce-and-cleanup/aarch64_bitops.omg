@@ -1,5 +1,5 @@
 // Packed AArch64 BSL/BIC selection after register promotion (#11418).
-use cleanup_passes.omg as cp;
+use cleanup_passes.omg;
 
 public const PACKED_XOR: u8 = 27u8;
 public const PACKED_AND: u8 = 28u8;
@@ -8,7 +8,7 @@ public const PACKED_BSL_16B: u8 = 30u8;
 public const PACKED_BIC_16B: u8 = 31u8;
 
 public data BitopRewrite [copy] {
-    row: |cp|::PackedInstRow;
+    row: |cleanup_passes|::PackedInstRow;
     transfer_first: u32;
     transfer_second: u32;
 }
@@ -16,13 +16,13 @@ public data BitopRewrite [copy] {
 public const NO_TRANSFER: u32 = 4294967295u32;
 
 machine producer_at(
-    producers: @[|cp|::ProducerEntry],
+    producers: @[|cleanup_passes|::ProducerEntry],
     register: u32,
     generation: u32,
     tag: u8
-) -> |cp|::ProducerEntry {
+) -> |cleanup_passes|::ProducerEntry {
     let index: u64 = register as u64;
-    let empty: |cp|::ProducerEntry = |cp|::ProducerEntry {
+    let empty: |cleanup_passes|::ProducerEntry = |cleanup_passes|::ProducerEntry {
         stamp: 0u32,
         tag: 0u8,
         prod_idx: 0u32,
@@ -30,9 +30,9 @@ machine producer_at(
         src1: 0u32,
         shift_count: 0u8
     };
-    let outcome: |cp|::ProducerEntry = match index < producers.length {
+    let outcome: |cleanup_passes|::ProducerEntry = match index < producers.length {
         true -> {
-            let producer: |cp|::ProducerEntry = producers[index];
+            let producer: |cleanup_passes|::ProducerEntry = producers[index];
             match producer.stamp == generation && producer.tag == tag {
                 true -> producer,
                 false -> empty
@@ -44,20 +44,20 @@ machine producer_at(
 }
 
 machine blend_order(
-    row: |cp|::PackedInstRow,
-    masked_reg: u32,
+    row: |cleanup_passes|::PackedInstRow,
+    masked_register: u32,
     base: u32,
-    producers: @[|cp|::ProducerEntry],
+    producers: @[|cleanup_passes|::ProducerEntry],
     generation: u32
 ) -> BitopRewrite {
-    let masked: |cp|::ProducerEntry = producer_at(producers, masked_reg, generation, PACKED_AND);
-    let left: |cp|::ProducerEntry = producer_at(producers, masked.src0, generation, PACKED_XOR);
-    let right: |cp|::ProducerEntry = producer_at(producers, masked.src1, generation, PACKED_XOR);
+    let masked: |cleanup_passes|::ProducerEntry = producer_at(producers, masked_register, generation, PACKED_AND);
+    let left: |cleanup_passes|::ProducerEntry = producer_at(producers, masked.src0, generation, PACKED_XOR);
+    let right: |cleanup_passes|::ProducerEntry = producer_at(producers, masked.src1, generation, PACKED_XOR);
     let left_matches: bool8 = left.tag == PACKED_XOR && (left.src0 == base || left.src1 == base);
     let right_matches: bool8 = right.tag == PACKED_XOR && (right.src0 == base || right.src1 == base);
     let outcome: BitopRewrite = match masked.tag == PACKED_AND && (left_matches || right_matches) {
         true -> {
-            let diff: |cp|::ProducerEntry = match left_matches {
+            let diff: |cleanup_passes|::ProducerEntry = match left_matches {
                 true -> left,
                 false -> right
             };
@@ -70,7 +70,7 @@ machine blend_order(
                 false -> diff.src0
             };
             BitopRewrite {
-                row: |cp|::PackedInstRow {
+                row: |cleanup_passes|::PackedInstRow {
                     kind: PACKED_BSL_16B,
                     op0: mask,
                     op1: other,
@@ -91,15 +91,15 @@ machine blend_order(
 }
 
 machine clear_order(
-    row: |cp|::PackedInstRow,
+    row: |cleanup_passes|::PackedInstRow,
     inverted: u32,
     value: u32,
-    producers: @[|cp|::ProducerEntry],
+    producers: @[|cleanup_passes|::ProducerEntry],
     generation: u32
 ) -> BitopRewrite {
-    let diff: |cp|::ProducerEntry = producer_at(producers, inverted, generation, PACKED_XOR);
-    let left: |cp|::ProducerEntry = producer_at(producers, diff.src0, generation, PACKED_INTEGER_EQ);
-    let right: |cp|::ProducerEntry = producer_at(producers, diff.src1, generation, PACKED_INTEGER_EQ);
+    let diff: |cleanup_passes|::ProducerEntry = producer_at(producers, inverted, generation, PACKED_XOR);
+    let left: |cleanup_passes|::ProducerEntry = producer_at(producers, diff.src0, generation, PACKED_INTEGER_EQ);
+    let right: |cleanup_passes|::ProducerEntry = producer_at(producers, diff.src1, generation, PACKED_INTEGER_EQ);
     let outcome: BitopRewrite = match diff.tag == PACKED_XOR && (left.tag == PACKED_INTEGER_EQ || right.tag == PACKED_INTEGER_EQ) {
         true -> {
             let mask: u32 = match left.tag == PACKED_INTEGER_EQ {
@@ -107,7 +107,7 @@ machine clear_order(
                 false -> diff.src0
             };
             BitopRewrite {
-                row: |cp|::PackedInstRow {
+                row: |cleanup_passes|::PackedInstRow {
                     kind: PACKED_BIC_16B,
                     op0: mask,
                     op1: value,
@@ -128,7 +128,7 @@ machine clear_order(
 }
 
 machine unchanged(
-    row: |cp|::PackedInstRow
+    row: |cleanup_passes|::PackedInstRow
 ) -> BitopRewrite {
     BitopRewrite {
         row: row,
@@ -143,16 +143,16 @@ public machine fold_packed_bitop(
     is_aarch64: bool8,
     has_bsl_row: bool8,
     has_bic_row: bool8,
-    row: |cp|::PackedInstRow,
+    row: |cleanup_passes|::PackedInstRow,
     position: u32,
-    producers: @mutable [|cp|::ProducerEntry],
+    producers: @mutable [|cleanup_passes|::ProducerEntry],
     generation: u32
 ) -> BitopRewrite
     requires generation != 0u32
     requires position != NO_TRANSFER
 {
     let destination: u64 = row.dst as u64;
-    let empty: |cp|::ProducerEntry = |cp|::ProducerEntry {
+    let empty: |cleanup_passes|::ProducerEntry = |cleanup_passes|::ProducerEntry {
         stamp: 0u32,
         tag: 0u8,
         prod_idx: 0u32,
@@ -194,7 +194,7 @@ public machine fold_packed_bitop(
                 true ->
                     match rewrite.transfer_first == NO_TRANSFER && (all_ones || single_use_bitop) {
                         true -> {
-                            producers[destination] = |cp|::ProducerEntry {
+                            producers[destination] = |cleanup_passes|::ProducerEntry {
                                 stamp: generation,
                                 tag: row.kind,
                                 prod_idx: position,

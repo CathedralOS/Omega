@@ -8,14 +8,16 @@ public trait AdmitNativeExecutionAndExportsTests {
 public data AdmitNativeExecutionAndExportsTestFn = machine() crashes? Trap;
 
 public machine run_admit_native_execution_and_exports_test<const Test: AdmitNativeExecutionAndExportsTestFn>()
-    crashes? Trap {
+    crashes? Trap
+{
     Test();
 }
 
 machine assert_true(
     condition: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition condition {
         true -> {},
         false -> {
@@ -26,7 +28,8 @@ machine assert_true(
 
 public machine test_direct_external_binding_merge()
     satisfies AdmitNativeExecutionAndExportsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let binding_a: |native_execution_and_exports|::ExternalBindingSlot = |native_execution_and_exports|::ExternalBindingSlot {
         target_id: 1u64,
         requirement_identity_hash: 100u64,
@@ -54,7 +57,8 @@ public machine test_direct_external_binding_merge()
 
 public machine test_shared_library_export_resolution()
     satisfies AdmitNativeExecutionAndExportsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let machine_one: |native_execution_and_exports|::MachineCandidate = |native_execution_and_exports|::MachineCandidate {
         machine_id: 11u64,
         exact_name_hash: 1001u64,
@@ -125,26 +129,27 @@ public machine test_shared_library_export_resolution()
     assert_true(both_res.verdict == |native_execution_and_exports|::EXPORT_TARGET_REFUSE_BOTH_DATA_AND_MACHINE);
 
     // Unknown data match state fails closed.
-    let bad_res: |native_execution_and_exports|::ExportResolution = |native_execution_and_exports|::resolve_shared_library_export(
+    let invalid_result: |native_execution_and_exports|::ExportResolution = |native_execution_and_exports|::resolve_shared_library_export(
         invalid_data,
         1001u64,
         500u64,
         true,
         @machines[..]
     );
-    assert_true(bad_res.verdict == |native_execution_and_exports|::EXPORT_TARGET_REFUSE_UNRESOLVED_OR_AMBIGUOUS);
+    assert_true(invalid_result.verdict == |native_execution_and_exports|::EXPORT_TARGET_REFUSE_UNRESOLVED_OR_AMBIGUOUS);
 }
 
 public machine test_data_only_library_anchor_selection()
     satisfies AdmitNativeExecutionAndExportsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let ordinary_first: |native_execution_and_exports|::MachineCandidate = |native_execution_and_exports|::MachineCandidate {
         machine_id: 10u64,
         exact_name_hash: 1u64,
         leaf_name_hash: 1u64,
         anchor_kind: |native_execution_and_exports|::ANCHOR_KIND_OTHER
     };
-    let unit_zero_param: |native_execution_and_exports|::MachineCandidate = |native_execution_and_exports|::MachineCandidate {
+    let unit_zero_parameter: |native_execution_and_exports|::MachineCandidate = |native_execution_and_exports|::MachineCandidate {
         machine_id: 20u64,
         exact_name_hash: 2u64,
         leaf_name_hash: 2u64,
@@ -169,7 +174,7 @@ public machine test_data_only_library_anchor_selection()
         anchor_kind: |native_execution_and_exports|::ANCHOR_KIND_UNIT_ZERO_PARAM
     };
 
-    let all_three: [|native_execution_and_exports|::MachineCandidate; 3] = [ordinary_first, unit_zero_param, explicit_anchor];
+    let all_three: [|native_execution_and_exports|::MachineCandidate; 3] = [ordinary_first, unit_zero_parameter, explicit_anchor];
     assert_true(|native_execution_and_exports|::select_data_only_library_anchor(@all_three[0u64..3u64]) == 30u64);
     assert_true(|native_execution_and_exports|::select_data_only_library_anchor(@all_three[0u64..2u64]) == 20u64);
     assert_true(|native_execution_and_exports|::select_data_only_library_anchor(@all_three[0u64..1u64]) == 10u64);
@@ -181,14 +186,15 @@ public machine test_data_only_library_anchor_selection()
     let z_exp_sel: |native_execution_and_exports|::DataOnlyAnchorSelection = |native_execution_and_exports|::select_data_only_library_anchor_checked(@zero_explicit_list[..]);
     assert_true(z_exp_sel.found && z_exp_sel.machine_id == 0u64);
 
-    let zero_unit_list: [|native_execution_and_exports|::MachineCandidate; 2] = [zero_id_unit, unit_zero_param];
+    let zero_unit_list: [|native_execution_and_exports|::MachineCandidate; 2] = [zero_id_unit, unit_zero_parameter];
     let z_unit_sel: |native_execution_and_exports|::DataOnlyAnchorSelection = |native_execution_and_exports|::select_data_only_library_anchor_checked(@zero_unit_list[..]);
     assert_true(z_unit_sel.found && z_unit_sel.machine_id == 0u64);
 }
 
 public machine test_selected_intrinsic_provenance()
     satisfies AdmitNativeExecutionAndExportsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let originals: [|native_execution_and_exports|::OriginalPlanRow; 2] = [
         |native_execution_and_exports|::OriginalPlanRow {
             plan_name_hash: 10u64,
@@ -235,7 +241,7 @@ public machine test_selected_intrinsic_provenance()
     ];
 
     // Original plan takes precedence over direct leaves and preserves plan schema hash.
-    let orig_res: |native_execution_and_exports|::PlanProvenanceResult = |native_execution_and_exports|::resolve_selected_intrinsic_provenance(
+    let original_result: |native_execution_and_exports|::PlanProvenanceResult = |native_execution_and_exports|::resolve_selected_intrinsic_provenance(
         |native_execution_and_exports|::SelectedPlanKey {
             plan_name_hash: 10u64,
             plan_content_digest: 100u64,
@@ -244,11 +250,11 @@ public machine test_selected_intrinsic_provenance()
         @originals[..],
         @leaves[..]
     );
-    assert_true(orig_res.verdict == |native_execution_and_exports|::PROVENANCE_ORIGINAL);
-    assert_true(orig_res.semantic_schema_hash == 111u64 && orig_res.row_or_intrinsic_id == 7u64);
+    assert_true(original_result.verdict == |native_execution_and_exports|::PROVENANCE_ORIGINAL);
+    assert_true(original_result.semantic_schema_hash == 111u64 && original_result.row_or_intrinsic_id == 7u64);
 
     // Original plan with missing intrinsic row custody refuses fail-closed.
-    let lost_res: |native_execution_and_exports|::PlanProvenanceResult = |native_execution_and_exports|::resolve_selected_intrinsic_provenance(
+    let lost_result: |native_execution_and_exports|::PlanProvenanceResult = |native_execution_and_exports|::resolve_selected_intrinsic_provenance(
         |native_execution_and_exports|::SelectedPlanKey {
             plan_name_hash: 20u64,
             plan_content_digest: 200u64,
@@ -257,10 +263,10 @@ public machine test_selected_intrinsic_provenance()
         @originals[..],
         @leaves[..]
     );
-    assert_true(lost_res.verdict == |native_execution_and_exports|::PROVENANCE_REFUSE_LOST_INTRINSIC_CUSTODY);
+    assert_true(lost_result.verdict == |native_execution_and_exports|::PROVENANCE_REFUSE_LOST_INTRINSIC_CUSTODY);
 
     // Direct intrinsic leaf carries satisfied_schema_hash and intrinsic_identity_hash.
-    let direct_int: |native_execution_and_exports|::PlanProvenanceResult = |native_execution_and_exports|::resolve_selected_intrinsic_provenance(
+    let direct_integer: |native_execution_and_exports|::PlanProvenanceResult = |native_execution_and_exports|::resolve_selected_intrinsic_provenance(
         |native_execution_and_exports|::SelectedPlanKey {
             plan_name_hash: 30u64,
             plan_content_digest: 300u64,
@@ -269,11 +275,11 @@ public machine test_selected_intrinsic_provenance()
         @originals[..],
         @leaves[..]
     );
-    assert_true(direct_int.verdict == |native_execution_and_exports|::PROVENANCE_DIRECT_INTRINSIC);
-    assert_true(direct_int.semantic_schema_hash == 303u64 && direct_int.row_or_intrinsic_id == 304u64);
+    assert_true(direct_integer.verdict == |native_execution_and_exports|::PROVENANCE_DIRECT_INTRINSIC);
+    assert_true(direct_integer.semantic_schema_hash == 303u64 && direct_integer.row_or_intrinsic_id == 304u64);
 
     // Direct checked-machine / foreign leaf resolves as non-intrinsic with satisfied schema.
-    let direct_non_int: |native_execution_and_exports|::PlanProvenanceResult = |native_execution_and_exports|::resolve_selected_intrinsic_provenance(
+    let direct_non_integer: |native_execution_and_exports|::PlanProvenanceResult = |native_execution_and_exports|::resolve_selected_intrinsic_provenance(
         |native_execution_and_exports|::SelectedPlanKey {
             plan_name_hash: 40u64,
             plan_content_digest: 400u64,
@@ -282,8 +288,8 @@ public machine test_selected_intrinsic_provenance()
         @originals[..],
         @leaves[..]
     );
-    assert_true(direct_non_int.verdict == |native_execution_and_exports|::PROVENANCE_DIRECT_NON_INTRINSIC);
-    assert_true(direct_non_int.semantic_schema_hash == 404u64 && direct_non_int.row_or_intrinsic_id == 0u64);
+    assert_true(direct_non_integer.verdict == |native_execution_and_exports|::PROVENANCE_DIRECT_NON_INTRINSIC);
+    assert_true(direct_non_integer.semantic_schema_hash == 404u64 && direct_non_integer.row_or_intrinsic_id == 0u64);
 
     // Invalid execution kind and unowned plans fail closed.
     let bad_exec: |native_execution_and_exports|::PlanProvenanceResult = |native_execution_and_exports|::resolve_selected_intrinsic_provenance(
@@ -311,7 +317,8 @@ public machine test_selected_intrinsic_provenance()
 
 public machine test_progress_scope_and_reachable_provider_candidates()
     satisfies AdmitNativeExecutionAndExportsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     assert_true(|native_execution_and_exports|::progress_scope_for_root(|native_execution_and_exports|::NATIVE_ROOT_PROGRAM) == |native_execution_and_exports|::PROGRESS_SCOPE_EXECUTABLE);
     assert_true(|native_execution_and_exports|::progress_scope_for_root(|native_execution_and_exports|::NATIVE_ROOT_COMPONENT) == |native_execution_and_exports|::PROGRESS_SCOPE_OPEN_INTERFACE);
     assert_true(|native_execution_and_exports|::progress_scope_for_root(|native_execution_and_exports|::NATIVE_ROOT_SHARED_LIBRARY) == |native_execution_and_exports|::PROGRESS_SCOPE_OPEN_INTERFACE);
@@ -348,7 +355,8 @@ public machine test_progress_scope_and_reachable_provider_candidates()
 
 public machine test_reachable_boundary_demand_admission()
     satisfies AdmitNativeExecutionAndExportsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let slot_existing: |native_execution_and_exports|::ExternalBindingSlot = |native_execution_and_exports|::ExternalBindingSlot {
         target_id: 1u64,
         requirement_identity_hash: 200u64,

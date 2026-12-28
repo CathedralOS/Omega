@@ -7,8 +7,8 @@ Uses power-of-2 flat buckets + 4-byte `previous` chains + stored `hashes`
 backed by growable `DynamicBuffer<T>` (zero fixed-capacity limits, zero HashMap).
 */
 
-use {system}/virtual_memory/dynamic_buffer.omg as dyn;
-use {system}/virtual_memory/virtual_memory.omg as vm;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
 
 public const PA_EMPTY_SLOT: u32 = 4294967295u32;
 const PA_INITIAL_BUCKETS: u64 = 64u64;
@@ -23,9 +23,9 @@ public data ArenaSpan [copy] {
 }
 
 public data ArenaIndex [linear] {
-    buckets: |dyn|::DynamicBuffer<u32>;
-    previous: |dyn|::DynamicBuffer<u32>;
-    hashes: |dyn|::DynamicBuffer<u64>;
+    buckets: |dynamic_buffer|::DynamicBuffer<u32>;
+    previous: |dynamic_buffer|::DynamicBuffer<u32>;
+    hashes: |dynamic_buffer|::DynamicBuffer<u64>;
     len: u64;
 }
 
@@ -35,7 +35,7 @@ public data ArenaIndexCreateOutcome {
 }
 
 public data ArenaRowBlock [linear] {
-    values: |dyn|::DynamicBuffer<u64>;
+    values: |dynamic_buffer|::DynamicBuffer<u64>;
     len: u64;
     index: ArenaIndex;
 }
@@ -59,9 +59,9 @@ public data ArenaRowsCreateOutcome {
 }
 
 public data ArenaOperandBlock [linear] {
-    elements: |dyn|::DynamicBuffer<u32>;
+    elements: |dynamic_buffer|::DynamicBuffer<u32>;
     elements_len: u64;
-    spans: |dyn|::DynamicBuffer<ArenaSpan>;
+    spans: |dynamic_buffer|::DynamicBuffer<ArenaSpan>;
     spans_len: u64;
     index: ArenaIndex;
 }
@@ -84,9 +84,9 @@ public data ArenaSlicesCreateOutcome {
 
 public data ArenaSharedColumn [linear] {
     has_body: bool8;
-    body: |dyn|::DynamicBuffer<u32>;
+    body: |dynamic_buffer|::DynamicBuffer<u32>;
     body_len: u64;
-    phase: |dyn|::DynamicBuffer<u32>;
+    phase: |dynamic_buffer|::DynamicBuffer<u32>;
     phase_len: u64;
 }
 
@@ -112,9 +112,9 @@ public data PostorderNode [copy] {
 }
 
 public data PostorderGraph [linear] {
-    nodes: |dyn|::DynamicBuffer<PostorderNode>;
+    nodes: |dynamic_buffer|::DynamicBuffer<PostorderNode>;
     nodes_len: u64;
-    children: |dyn|::DynamicBuffer<u32>;
+    children: |dynamic_buffer|::DynamicBuffer<u32>;
     children_len: u64;
 }
 
@@ -133,11 +133,11 @@ public data PostorderWork [copy] {
 }
 
 public data PostorderScratch [linear] {
-    work: |dyn|::DynamicBuffer<PostorderWork>;
+    work: |dynamic_buffer|::DynamicBuffer<PostorderWork>;
     work_len: u64;
-    results: |dyn|::DynamicBuffer<u64>;
+    results: |dynamic_buffer|::DynamicBuffer<u64>;
     results_len: u64;
-    visited: |dyn|::DynamicBuffer<u8>;
+    visited: |dynamic_buffer|::DynamicBuffer<u8>;
 }
 
 public data PostorderScratchCreateOutcome {
@@ -182,26 +182,26 @@ machine zero_u8_slice(
 
 public machine pa_index_create(
 ) -> ArenaIndexCreateOutcome
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: ArenaIndexCreateOutcome = match |dyn|::allocate_zeroed::<u32>(PA_INITIAL_BUCKETS) {
-        |dyn|::CreateOutcome::Failed -> ArenaIndexCreateOutcome::Failed,
-        |dyn|::CreateOutcome::Ok { buffer as buckets_init } -> {
-            mutable buckets: |dyn|::DynamicBuffer<u32> = move buckets_init;
-            fill_u32_slice(|dyn|::as_mut_slice::<u32>(@mutable buckets), 0u64, PA_EMPTY_SLOT);
-            match |dyn|::allocate::<u32>(PA_INITIAL_ROWS) {
-                |dyn|::CreateOutcome::Failed -> {
-                    |dyn|::release::<u32>(move buckets);
+    let outcome: ArenaIndexCreateOutcome = match |dynamic_buffer|::allocate_zeroed::<u32>(PA_INITIAL_BUCKETS) {
+        |dynamic_buffer|::CreateOutcome::Failed -> ArenaIndexCreateOutcome::Failed,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as buckets_init } -> {
+            mutable buckets: |dynamic_buffer|::DynamicBuffer<u32> = move buckets_init;
+            fill_u32_slice(|dynamic_buffer|::as_mut_slice::<u32>(@mutable buckets), 0u64, PA_EMPTY_SLOT);
+            match |dynamic_buffer|::allocate::<u32>(PA_INITIAL_ROWS) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<u32>(move buckets);
                     ArenaIndexCreateOutcome::Failed
                 },
-                |dyn|::CreateOutcome::Ok { buffer as previous } -> {
-                    match |dyn|::allocate::<u64>(PA_INITIAL_ROWS) {
-                        |dyn|::CreateOutcome::Failed -> {
-                            |dyn|::release::<u32>(move previous);
-                            |dyn|::release::<u32>(move buckets);
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as previous } -> {
+                    match |dynamic_buffer|::allocate::<u64>(PA_INITIAL_ROWS) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |dynamic_buffer|::release::<u32>(move previous);
+                            |dynamic_buffer|::release::<u32>(move buckets);
                             ArenaIndexCreateOutcome::Failed
                         },
-                        |dyn|::CreateOutcome::Ok { buffer as hashes } ->
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as hashes } ->
                             ArenaIndexCreateOutcome::Ok {
                                 index: ArenaIndex {
                                     buckets: move buckets,
@@ -221,24 +221,24 @@ public machine pa_index_create(
 public machine pa_index_release(
     index: ArenaIndex
 )
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let { buckets, previous, hashes, len as _ } = move index;
-    |dyn|::release::<u64>(move hashes);
-    |dyn|::release::<u32>(move previous);
-    |dyn|::release::<u32>(move buckets);
+    |dynamic_buffer|::release::<u64>(move hashes);
+    |dynamic_buffer|::release::<u32>(move previous);
+    |dynamic_buffer|::release::<u32>(move buckets);
 }
 
 public machine pa_row_block_create(
 ) -> ArenaRowBlockCreateOutcome
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: ArenaRowBlockCreateOutcome = match |dyn|::allocate::<u64>(PA_INITIAL_ROWS) {
-        |dyn|::CreateOutcome::Failed -> ArenaRowBlockCreateOutcome::Failed,
-        |dyn|::CreateOutcome::Ok { buffer as values } -> {
+    let outcome: ArenaRowBlockCreateOutcome = match |dynamic_buffer|::allocate::<u64>(PA_INITIAL_ROWS) {
+        |dynamic_buffer|::CreateOutcome::Failed -> ArenaRowBlockCreateOutcome::Failed,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as values } -> {
             match pa_index_create() {
                 ArenaIndexCreateOutcome::Failed -> {
-                    |dyn|::release::<u64>(move values);
+                    |dynamic_buffer|::release::<u64>(move values);
                     ArenaRowBlockCreateOutcome::Failed
                 },
                 ArenaIndexCreateOutcome::Ok { index } ->
@@ -254,16 +254,16 @@ public machine pa_row_block_create(
 public machine pa_row_block_release(
     block: ArenaRowBlock
 )
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let { values, len as _, index } = move block;
     pa_index_release(move index);
-    |dyn|::release::<u64>(move values);
+    |dynamic_buffer|::release::<u64>(move values);
 }
 
 public machine pa_rows_create(
 ) -> ArenaRowsCreateOutcome
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let outcome: ArenaRowsCreateOutcome = match pa_row_block_create() {
         ArenaRowBlockCreateOutcome::Failed -> ArenaRowsCreateOutcome::Failed,
@@ -286,7 +286,7 @@ public machine pa_rows_create(
 public machine pa_rows_release(
     rows: ArenaRows
 )
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let { has_body as _, body, phase } = move rows;
     pa_row_block_release(move phase);
@@ -295,21 +295,21 @@ public machine pa_rows_release(
 
 public machine pa_operand_block_create(
 ) -> ArenaOperandBlockCreateOutcome
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: ArenaOperandBlockCreateOutcome = match |dyn|::allocate::<u32>(PA_INITIAL_ELEMS) {
-        |dyn|::CreateOutcome::Failed -> ArenaOperandBlockCreateOutcome::Failed,
-        |dyn|::CreateOutcome::Ok { buffer as elements } -> {
-            match |dyn|::allocate::<ArenaSpan>(PA_INITIAL_ROWS) {
-                |dyn|::CreateOutcome::Failed -> {
-                    |dyn|::release::<u32>(move elements);
+    let outcome: ArenaOperandBlockCreateOutcome = match |dynamic_buffer|::allocate::<u32>(PA_INITIAL_ELEMS) {
+        |dynamic_buffer|::CreateOutcome::Failed -> ArenaOperandBlockCreateOutcome::Failed,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as elements } -> {
+            match |dynamic_buffer|::allocate::<ArenaSpan>(PA_INITIAL_ROWS) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<u32>(move elements);
                     ArenaOperandBlockCreateOutcome::Failed
                 },
-                |dyn|::CreateOutcome::Ok { buffer as spans } -> {
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as spans } -> {
                     match pa_index_create() {
                         ArenaIndexCreateOutcome::Failed -> {
-                            |dyn|::release::<ArenaSpan>(move spans);
-                            |dyn|::release::<u32>(move elements);
+                            |dynamic_buffer|::release::<ArenaSpan>(move spans);
+                            |dynamic_buffer|::release::<u32>(move elements);
                             ArenaOperandBlockCreateOutcome::Failed
                         },
                         ArenaIndexCreateOutcome::Ok { index } ->
@@ -333,17 +333,17 @@ public machine pa_operand_block_create(
 public machine pa_operand_block_release(
     block: ArenaOperandBlock
 )
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let { elements, elements_len as _, spans, spans_len as _, index } = move block;
     pa_index_release(move index);
-    |dyn|::release::<ArenaSpan>(move spans);
-    |dyn|::release::<u32>(move elements);
+    |dynamic_buffer|::release::<ArenaSpan>(move spans);
+    |dynamic_buffer|::release::<u32>(move elements);
 }
 
 public machine pa_slices_create(
 ) -> ArenaSlicesCreateOutcome
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let outcome: ArenaSlicesCreateOutcome = match pa_operand_block_create() {
         ArenaOperandBlockCreateOutcome::Failed -> ArenaSlicesCreateOutcome::Failed,
@@ -366,7 +366,7 @@ public machine pa_slices_create(
 public machine pa_slices_release(
     slices: ArenaSlices
 )
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let { has_body as _, body, phase } = move slices;
     pa_operand_block_release(move phase);
@@ -375,17 +375,17 @@ public machine pa_slices_release(
 
 public machine pa_col_create(
 ) -> ArenaSharedColumnCreateOutcome
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: ArenaSharedColumnCreateOutcome = match |dyn|::allocate::<u32>(PA_INITIAL_ROWS) {
-        |dyn|::CreateOutcome::Failed -> ArenaSharedColumnCreateOutcome::Failed,
-        |dyn|::CreateOutcome::Ok { buffer as body } -> {
-            match |dyn|::allocate::<u32>(PA_INITIAL_ROWS) {
-                |dyn|::CreateOutcome::Failed -> {
-                    |dyn|::release::<u32>(move body);
+    let outcome: ArenaSharedColumnCreateOutcome = match |dynamic_buffer|::allocate::<u32>(PA_INITIAL_ROWS) {
+        |dynamic_buffer|::CreateOutcome::Failed -> ArenaSharedColumnCreateOutcome::Failed,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as body } -> {
+            match |dynamic_buffer|::allocate::<u32>(PA_INITIAL_ROWS) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<u32>(move body);
                     ArenaSharedColumnCreateOutcome::Failed
                 },
-                |dyn|::CreateOutcome::Ok { buffer as phase } ->
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as phase } ->
                     ArenaSharedColumnCreateOutcome::Ok {
                         column: ArenaSharedColumn {
                             has_body: false,
@@ -404,26 +404,26 @@ public machine pa_col_create(
 public machine pa_col_release(
     col: ArenaSharedColumn
 )
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let { has_body as _, body, body_len as _, phase, phase_len as _ } = move col;
-    |dyn|::release::<u32>(move phase);
-    |dyn|::release::<u32>(move body);
+    |dynamic_buffer|::release::<u32>(move phase);
+    |dynamic_buffer|::release::<u32>(move body);
 }
 
 public machine pa_postorder_graph_create(
 ) -> PostorderGraphCreateOutcome
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: PostorderGraphCreateOutcome = match |dyn|::allocate::<PostorderNode>(PA_INITIAL_ROWS) {
-        |dyn|::CreateOutcome::Failed -> PostorderGraphCreateOutcome::Failed,
-        |dyn|::CreateOutcome::Ok { buffer as nodes } -> {
-            match |dyn|::allocate::<u32>(PA_INITIAL_ELEMS) {
-                |dyn|::CreateOutcome::Failed -> {
-                    |dyn|::release::<PostorderNode>(move nodes);
+    let outcome: PostorderGraphCreateOutcome = match |dynamic_buffer|::allocate::<PostorderNode>(PA_INITIAL_ROWS) {
+        |dynamic_buffer|::CreateOutcome::Failed -> PostorderGraphCreateOutcome::Failed,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as nodes } -> {
+            match |dynamic_buffer|::allocate::<u32>(PA_INITIAL_ELEMS) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<PostorderNode>(move nodes);
                     PostorderGraphCreateOutcome::Failed
                 },
-                |dyn|::CreateOutcome::Ok { buffer as children } ->
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as children } ->
                     PostorderGraphCreateOutcome::Ok {
                         graph: PostorderGraph {
                             nodes: move nodes,
@@ -441,11 +441,11 @@ public machine pa_postorder_graph_create(
 public machine pa_postorder_graph_release(
     graph: PostorderGraph
 )
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let { nodes, nodes_len as _, children, children_len as _ } = move graph;
-    |dyn|::release::<u32>(move children);
-    |dyn|::release::<PostorderNode>(move nodes);
+    |dynamic_buffer|::release::<u32>(move children);
+    |dynamic_buffer|::release::<PostorderNode>(move nodes);
 }
 
 public machine pa_postorder_graph_reset(
@@ -455,24 +455,24 @@ public machine pa_postorder_graph_reset(
 {
     graph.nodes_len = 0u64;
     graph.children_len = 0u64;
-    |dyn|::clear::<PostorderNode>(@mutable graph.nodes);
-    |dyn|::clear::<u32>(@mutable graph.children);
+    |dynamic_buffer|::clear::<PostorderNode>(@mutable graph.nodes);
+    |dynamic_buffer|::clear::<u32>(@mutable graph.children);
 }
 
 public machine pa_postorder_graph_push_node(
     graph: @mutable PostorderGraph,
     node: PostorderNode
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let slot: u64 = graph.nodes_len;
     let outcome: bool8 = match slot >= PA_MAX_INDEX_SLOTS {
         true -> false,
         false ->
-            match |dyn|::ensure_len_zeroed_in_place::<PostorderNode>(@mutable graph.nodes, slot + 1u64) {
+            match |dynamic_buffer|::ensure_len_zeroed_in_place::<PostorderNode>(@mutable graph.nodes, slot + 1u64) {
                 false -> false,
                 true -> {
-                    let nodes: @mutable [PostorderNode] = |dyn|::as_mut_slice::<PostorderNode>(@mutable graph.nodes);
+                    let nodes: @mutable [PostorderNode] = |dynamic_buffer|::as_mut_slice::<PostorderNode>(@mutable graph.nodes);
                     nodes[slot] = node;
                     graph.nodes_len = slot + 1u64;
                     true
@@ -486,16 +486,16 @@ public machine pa_postorder_graph_push_child(
     graph: @mutable PostorderGraph,
     child: u32
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let slot: u64 = graph.children_len;
     let outcome: bool8 = match slot >= PA_MAX_INDEX_SLOTS {
         true -> false,
         false ->
-            match |dyn|::ensure_len_zeroed_in_place::<u32>(@mutable graph.children, slot + 1u64) {
+            match |dynamic_buffer|::ensure_len_zeroed_in_place::<u32>(@mutable graph.children, slot + 1u64) {
                 false -> false,
                 true -> {
-                    let children: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable graph.children);
+                    let children: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable graph.children);
                     children[slot] = child;
                     graph.children_len = slot + 1u64;
                     true
@@ -507,24 +507,24 @@ public machine pa_postorder_graph_push_child(
 
 public machine pa_postorder_scratch_create(
 ) -> PostorderScratchCreateOutcome
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: PostorderScratchCreateOutcome = match |dyn|::allocate::<PostorderWork>(PA_INITIAL_WORK) {
-        |dyn|::CreateOutcome::Failed -> PostorderScratchCreateOutcome::Failed,
-        |dyn|::CreateOutcome::Ok { buffer as work } -> {
-            match |dyn|::allocate::<u64>(PA_INITIAL_WORK) {
-                |dyn|::CreateOutcome::Failed -> {
-                    |dyn|::release::<PostorderWork>(move work);
+    let outcome: PostorderScratchCreateOutcome = match |dynamic_buffer|::allocate::<PostorderWork>(PA_INITIAL_WORK) {
+        |dynamic_buffer|::CreateOutcome::Failed -> PostorderScratchCreateOutcome::Failed,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as work } -> {
+            match |dynamic_buffer|::allocate::<u64>(PA_INITIAL_WORK) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<PostorderWork>(move work);
                     PostorderScratchCreateOutcome::Failed
                 },
-                |dyn|::CreateOutcome::Ok { buffer as results } -> {
-                    match |dyn|::allocate::<u8>(PA_INITIAL_ROWS) {
-                        |dyn|::CreateOutcome::Failed -> {
-                            |dyn|::release::<u64>(move results);
-                            |dyn|::release::<PostorderWork>(move work);
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as results } -> {
+                    match |dynamic_buffer|::allocate::<u8>(PA_INITIAL_ROWS) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |dynamic_buffer|::release::<u64>(move results);
+                            |dynamic_buffer|::release::<PostorderWork>(move work);
                             PostorderScratchCreateOutcome::Failed
                         },
-                        |dyn|::CreateOutcome::Ok { buffer as visited } ->
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as visited } ->
                             PostorderScratchCreateOutcome::Ok {
                                 scratch: PostorderScratch {
                                     work: move work,
@@ -545,12 +545,12 @@ public machine pa_postorder_scratch_create(
 public machine pa_postorder_scratch_release(
     scratch: PostorderScratch
 )
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let { work, work_len as _, results, results_len as _, visited } = move scratch;
-    |dyn|::release::<u8>(move visited);
-    |dyn|::release::<u64>(move results);
-    |dyn|::release::<PostorderWork>(move work);
+    |dynamic_buffer|::release::<u8>(move visited);
+    |dynamic_buffer|::release::<u64>(move results);
+    |dynamic_buffer|::release::<PostorderWork>(move work);
 }
 
 public machine pa_index_reset(
@@ -559,9 +559,9 @@ public machine pa_index_reset(
     reaches none
 {
     index.len = 0u64;
-    |dyn|::clear::<u32>(@mutable index.previous);
-    |dyn|::clear::<u64>(@mutable index.hashes);
-    fill_u32_slice(|dyn|::as_mut_slice::<u32>(@mutable index.buckets), 0u64, PA_EMPTY_SLOT);
+    |dynamic_buffer|::clear::<u32>(@mutable index.previous);
+    |dynamic_buffer|::clear::<u64>(@mutable index.hashes);
+    fill_u32_slice(|dynamic_buffer|::as_mut_slice::<u32>(@mutable index.buckets), 0u64, PA_EMPTY_SLOT);
 }
 
 public machine pa_hash_u64(
@@ -643,7 +643,7 @@ machine pa_index_maybe_grow_buckets(
     index: @mutable ArenaIndex,
     next_len: u64
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let current_buckets: u64 = index.buckets.length;
     let outcome: bool8 = match is_power_of_two(current_buckets) && next_len <= current_buckets / 2u64 {
@@ -653,12 +653,12 @@ machine pa_index_maybe_grow_buckets(
             match target_buckets == 0u64 || target_buckets > PA_MAX_INDEX_SLOTS {
                 true -> false,
                 false ->
-                    match |dyn|::resize_zeroed_in_place::<u32>(@mutable index.buckets, target_buckets) {
+                    match |dynamic_buffer|::resize_zeroed_in_place::<u32>(@mutable index.buckets, target_buckets) {
                         false -> false,
                         true -> {
-                            let buckets: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable index.buckets);
-                            let previous: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable index.previous);
-                            let hashes: @[u64] = |dyn|::as_slice::<u64>(@index.hashes);
+                            let buckets: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable index.buckets);
+                            let previous: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable index.previous);
+                            let hashes: @[u64] = |dynamic_buffer|::as_slice::<u64>(@index.hashes);
                             fill_u32_slice(buckets, 0u64, PA_EMPTY_SLOT);
                             match index.len <= previous.length && index.len <= hashes.length && buckets.length > 0u64 {
                                 false -> false,
@@ -725,9 +725,9 @@ machine pa_row_find_chain(
                     match hashes[slot] == hash && values[slot] == value {
                         true -> current,
                         _ -> {
-                            let prev: u32 = previous[slot];
-                            match prev < current {
-                                true -> pa_row_find_chain(values, hashes, previous, count, hash, value, prev),
+                            let previous_value: u32 = previous[slot];
+                            match previous_value < current {
+                                true -> pa_row_find_chain(values, hashes, previous, count, hash, value, previous_value),
                                 _ -> PA_EMPTY_SLOT
                             }
                         }
@@ -748,10 +748,10 @@ machine pa_row_block_find(
 ) -> u32
     reaches none
 {
-    let buckets: @[u32] = |dyn|::as_slice::<u32>(@block.index.buckets);
-    let values: @[u64] = |dyn|::as_slice::<u64>(@block.values);
-    let hashes: @[u64] = |dyn|::as_slice::<u64>(@block.index.hashes);
-    let previous: @[u32] = |dyn|::as_slice::<u32>(@block.index.previous);
+    let buckets: @[u32] = |dynamic_buffer|::as_slice::<u32>(@block.index.buckets);
+    let values: @[u64] = |dynamic_buffer|::as_slice::<u64>(@block.values);
+    let hashes: @[u64] = |dynamic_buffer|::as_slice::<u64>(@block.index.hashes);
+    let previous: @[u32] = |dynamic_buffer|::as_slice::<u32>(@block.index.previous);
     let outcome: u32 = match block.len == 0u64 || buckets.length == 0u64 || !is_power_of_two(buckets.length) || block.len > values.length || block.len > hashes.length
             || block.len > previous.length {
         true -> PA_EMPTY_SLOT,
@@ -770,33 +770,33 @@ machine pa_index_append(
     index: @mutable ArenaIndex,
     hash: u64
 ) -> u32
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    let id: u64 = index.len;
-    let outcome: u32 = match id >= PA_MAX_INDEX_SLOTS {
+    let entry_id: u64 = index.len;
+    let outcome: u32 = match entry_id >= PA_MAX_INDEX_SLOTS {
         true -> PA_EMPTY_SLOT,
         false -> {
-            let next_len: u64 = id + 1u64;
-            match pa_index_maybe_grow_buckets(index, next_len) && |dyn|::ensure_len_zeroed_in_place::<u32>(@mutable index.previous, next_len)
-                    && |dyn|::ensure_len_zeroed_in_place::<u64>(@mutable index.hashes, next_len) {
+            let next_length: u64 = entry_id + 1u64;
+            match pa_index_maybe_grow_buckets(index, next_length) && |dynamic_buffer|::ensure_len_zeroed_in_place::<u32>(@mutable index.previous, next_length)
+                    && |dynamic_buffer|::ensure_len_zeroed_in_place::<u64>(@mutable index.hashes, next_length) {
                 false -> PA_EMPTY_SLOT,
                 true -> {
-                    let buckets: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable index.buckets);
-                    let previous: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable index.previous);
-                    let hashes: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable index.hashes);
-                    match buckets.length > 0u64 && is_power_of_two(buckets.length) && id < previous.length && id < hashes.length {
+                    let buckets: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable index.buckets);
+                    let previous: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable index.previous);
+                    let hashes: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(@mutable index.hashes);
+                    match buckets.length > 0u64 && is_power_of_two(buckets.length) && entry_id < previous.length && entry_id < hashes.length {
                         false -> PA_EMPTY_SLOT,
                         true -> {
                             let bucket: u64 = hash & (buckets.length - 1u64);
                             match bucket < buckets.length {
                                 false -> PA_EMPTY_SLOT,
                                 true -> {
-                                    let prev: u32 = buckets[bucket];
-                                    previous[id] = prev;
-                                    hashes[id] = hash;
-                                    buckets[bucket] = id as u32;
-                                    index.len = next_len;
-                                    id as u32
+                                    let previous_value: u32 = buckets[bucket];
+                                    previous[entry_id] = previous_value;
+                                    hashes[entry_id] = hash;
+                                    buckets[bucket] = entry_id as u32;
+                                    index.len = next_length;
+                                    entry_id as u32
                                 }
                             }
                         }
@@ -815,17 +815,17 @@ public machine pa_rows_reset(
 {
     rows.has_body = false;
     rows.body.len = 0u64;
-    |dyn|::clear::<u64>(@mutable rows.body.values);
+    |dynamic_buffer|::clear::<u64>(@mutable rows.body.values);
     pa_index_reset(@mutable rows.body.index);
     rows.phase.len = 0u64;
-    |dyn|::clear::<u64>(@mutable rows.phase.values);
+    |dynamic_buffer|::clear::<u64>(@mutable rows.phase.values);
     pa_index_reset(@mutable rows.phase.index);
 }
 
 public machine pa_rows_share_body(
     rows: @mutable ArenaRows
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let outcome: bool8 = match rows.phase.len == 0u64 {
         true -> true,
@@ -837,24 +837,24 @@ public machine pa_rows_share_body(
                     match count > PA_MAX_INDEX_SLOTS {
                         true -> false,
                         false -> {
-                            match |dyn|::ensure_len_zeroed_in_place::<u64>(@mutable rows.body.values, count) {
+                            match |dynamic_buffer|::ensure_len_zeroed_in_place::<u64>(@mutable rows.body.values, count) {
                                 false -> false,
                                 true -> {
-                                    let src_values: @[u64] = |dyn|::as_slice::<u64>(@rows.phase.values);
-                                    let dst_values: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable rows.body.values);
-                                    let src_hashes: @[u64] = |dyn|::as_slice::<u64>(@rows.phase.index.hashes);
-                                    match count <= src_values.length && count <= dst_values.length && count <= src_hashes.length {
+                                    let source_values: @[u64] = |dynamic_buffer|::as_slice::<u64>(@rows.phase.values);
+                                    let destination_values: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(@mutable rows.body.values);
+                                    let source_hashes: @[u64] = |dynamic_buffer|::as_slice::<u64>(@rows.phase.index.hashes);
+                                    match count <= source_values.length && count <= destination_values.length && count <= source_hashes.length {
                                         false -> false,
                                         true -> {
-                                            copy_u64_slice(src_values, dst_values, 0u64, count);
+                                            copy_u64_slice(source_values, destination_values, 0u64, count);
                                             rows.body.len = count;
                                             pa_index_reset(@mutable rows.body.index);
-                                            match copy_index_entries(@mutable rows.body.index, src_hashes, 0u64, count) {
+                                            match copy_index_entries(@mutable rows.body.index, source_hashes, 0u64, count) {
                                                 false -> false,
                                                 true -> {
                                                     rows.has_body = true;
                                                     rows.phase.len = 0u64;
-                                                    |dyn|::clear::<u64>(@mutable rows.phase.values);
+                                                    |dynamic_buffer|::clear::<u64>(@mutable rows.phase.values);
                                                     pa_index_reset(@mutable rows.phase.index);
                                                     true
                                                 }
@@ -898,7 +898,7 @@ machine copy_index_entries(
     limit: u64
 ) -> bool8
     requires entry_index <= limit && limit <= hashes.length
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     terminates by limit - entry_index
 {
     let outcome: bool8 = match entry_index < limit {
@@ -918,7 +918,7 @@ public machine pa_rows_intern_with_hash(
     value: u64,
     hash: u64
 ) -> u32
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let body_hit: u32 = match rows.has_body {
         true -> pa_row_block_find(@rows.body, hash, value),
@@ -943,10 +943,10 @@ public machine pa_rows_intern_with_hash(
                     let plen: u64 = rows.phase.len;
                     match plen < PA_MAX_INDEX_SLOTS && offset <= PA_MAX_INDEX_SLOTS - plen {
                         true -> {
-                            match |dyn|::ensure_len_zeroed_in_place::<u64>(@mutable rows.phase.values, plen + 1u64) {
+                            match |dynamic_buffer|::ensure_len_zeroed_in_place::<u64>(@mutable rows.phase.values, plen + 1u64) {
                                 false -> PA_EMPTY_SLOT,
                                 true -> {
-                                    let values: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable rows.phase.values);
+                                    let values: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(@mutable rows.phase.values);
                                     values[plen] = value;
                                     let local: u32 = pa_index_append(@mutable rows.phase.index, hash);
                                     match local != PA_EMPTY_SLOT && (local as u64) <= PA_MAX_INDEX_SLOTS - offset {
@@ -972,7 +972,7 @@ public machine pa_rows_intern(
     rows: @mutable ArenaRows,
     value: u64
 ) -> u32
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     pa_rows_intern_with_hash(rows, value, pa_hash_u64(value))
 }
@@ -989,16 +989,16 @@ public machine pa_rows_get(
         _ -> 0u64
     };
     let plen: u64 = rows.phase.len;
-    let body_values: @[u64] = |dyn|::as_slice::<u64>(@rows.body.values);
-    let phase_values: @[u64] = |dyn|::as_slice::<u64>(@rows.phase.values);
+    let body_values: @[u64] = |dynamic_buffer|::as_slice::<u64>(@rows.body.values);
+    let phase_values: @[u64] = |dynamic_buffer|::as_slice::<u64>(@rows.phase.values);
     let outcome: ArenaRowLookup = match blen <= body_values.length && plen <= phase_values.length {
         true -> {
             match index < blen {
                 true -> ArenaRowLookup { found: true, value: body_values[index] },
                 _ -> {
-                    let rel: u64 = index - blen;
-                    match rel < plen {
-                        true -> ArenaRowLookup { found: true, value: phase_values[rel] },
+                    let relation: u64 = index - blen;
+                    match relation < plen {
+                        true -> ArenaRowLookup { found: true, value: phase_values[relation] },
                         _ -> ArenaRowLookup { found: false, value: 0u64 }
                     }
                 }
@@ -1052,13 +1052,13 @@ machine pa_slice_find_chain(
             let slot: u64 = current as u64;
             match slot < slen {
                 true -> {
-                    let prev: u32 = previous[slot];
+                    let previous_value: u32 = previous[slot];
                     let is_hit: bool8 = match hashes[slot] == hash {
                         true -> {
-                            let sp: ArenaSpan = spans[slot];
-                            let sp_start: u64 = sp.start as u64;
-                            let sp_len: u64 = sp.len as u64;
-                            match sp_len == elems.length && sp_start >= offset {
+                            let arena_span: ArenaSpan = spans[slot];
+                            let sp_start: u64 = arena_span.start as u64;
+                            let sp_length: u64 = arena_span.len as u64;
+                            match sp_length == elems.length && sp_start >= offset {
                                 true -> {
                                     let local_start: u64 = sp_start - offset;
                                     match local_start <= elen && local_start <= elements.length && elems.length <= elen - local_start && elems.length <= elements.length - local_start {
@@ -1074,8 +1074,8 @@ machine pa_slice_find_chain(
                     match is_hit {
                         true -> current,
                         _ ->
-                            match prev < current {
-                                true -> pa_slice_find_chain(elements, elen, spans, slen, hashes, previous, offset, hash, elems, prev),
+                            match previous_value < current {
+                                true -> pa_slice_find_chain(elements, elen, spans, slen, hashes, previous, offset, hash, elems, previous_value),
                                 _ -> PA_EMPTY_SLOT
                             }
                     }
@@ -1134,20 +1134,20 @@ public machine pa_slices_reset(
     slices.has_body = false;
     slices.body.elements_len = 0u64;
     slices.body.spans_len = 0u64;
-    |dyn|::clear::<u32>(@mutable slices.body.elements);
-    |dyn|::clear::<ArenaSpan>(@mutable slices.body.spans);
+    |dynamic_buffer|::clear::<u32>(@mutable slices.body.elements);
+    |dynamic_buffer|::clear::<ArenaSpan>(@mutable slices.body.spans);
     pa_index_reset(@mutable slices.body.index);
     slices.phase.elements_len = 0u64;
     slices.phase.spans_len = 0u64;
-    |dyn|::clear::<u32>(@mutable slices.phase.elements);
-    |dyn|::clear::<ArenaSpan>(@mutable slices.phase.spans);
+    |dynamic_buffer|::clear::<u32>(@mutable slices.phase.elements);
+    |dynamic_buffer|::clear::<ArenaSpan>(@mutable slices.phase.spans);
     pa_index_reset(@mutable slices.phase.index);
 }
 
 public machine pa_slices_share_body(
     slices: @mutable ArenaSlices
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let outcome: bool8 = match slices.phase.elements_len == 0u64 {
         true -> true,
@@ -1155,39 +1155,39 @@ public machine pa_slices_share_body(
             match slices.has_body {
                 true -> false,
                 _ -> {
-                    let elem_count: u64 = slices.phase.elements_len;
+                    let element_count: u64 = slices.phase.elements_len;
                     let span_count: u64 = slices.phase.spans_len;
-                    match elem_count > PA_MAX_INDEX_SLOTS || span_count > PA_MAX_INDEX_SLOTS {
+                    match element_count > PA_MAX_INDEX_SLOTS || span_count > PA_MAX_INDEX_SLOTS {
                         true -> false,
                         false -> {
-                            match |dyn|::ensure_len_zeroed_in_place::<u32>(@mutable slices.body.elements, elem_count) && |dyn|::ensure_len_zeroed_in_place::<ArenaSpan>(
+                            match |dynamic_buffer|::ensure_len_zeroed_in_place::<u32>(@mutable slices.body.elements, element_count) && |dynamic_buffer|::ensure_len_zeroed_in_place::<ArenaSpan>(
                                     @mutable slices.body.spans,
                                     span_count
                                 ) {
                                 false -> false,
                                 true -> {
-                                    let src_elems: @[u32] = |dyn|::as_slice::<u32>(@slices.phase.elements);
-                                    let dst_elems: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable slices.body.elements);
-                                    let src_spans: @[ArenaSpan] = |dyn|::as_slice::<ArenaSpan>(@slices.phase.spans);
-                                    let dst_spans: @mutable [ArenaSpan] = |dyn|::as_mut_slice::<ArenaSpan>(@mutable slices.body.spans);
-                                    let src_hashes: @[u64] = |dyn|::as_slice::<u64>(@slices.phase.index.hashes);
-                                    match elem_count <= src_elems.length && elem_count <= dst_elems.length && span_count <= src_spans.length && span_count <= dst_spans.length
-                                            && span_count <= src_hashes.length {
+                                    let source_elems: @[u32] = |dynamic_buffer|::as_slice::<u32>(@slices.phase.elements);
+                                    let destination_elems: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable slices.body.elements);
+                                    let source_spans: @[ArenaSpan] = |dynamic_buffer|::as_slice::<ArenaSpan>(@slices.phase.spans);
+                                    let destination_spans: @mutable [ArenaSpan] = |dynamic_buffer|::as_mut_slice::<ArenaSpan>(@mutable slices.body.spans);
+                                    let source_hashes: @[u64] = |dynamic_buffer|::as_slice::<u64>(@slices.phase.index.hashes);
+                                    match element_count <= source_elems.length && element_count <= destination_elems.length && span_count <= source_spans.length
+                                            && span_count <= destination_spans.length && span_count <= source_hashes.length {
                                         false -> false,
                                         true -> {
-                                            pa_copy_u32_into(dst_elems, 0u64, @src_elems[..elem_count], 0u64);
-                                            pa_copy_spans_into(src_spans, dst_spans, 0u64, span_count);
-                                            slices.body.elements_len = elem_count;
+                                            pa_copy_u32_into(destination_elems, 0u64, @source_elems[..element_count], 0u64);
+                                            pa_copy_spans_into(source_spans, destination_spans, 0u64, span_count);
+                                            slices.body.elements_len = element_count;
                                             slices.body.spans_len = span_count;
                                             pa_index_reset(@mutable slices.body.index);
-                                            match copy_index_entries(@mutable slices.body.index, src_hashes, 0u64, span_count) {
+                                            match copy_index_entries(@mutable slices.body.index, source_hashes, 0u64, span_count) {
                                                 false -> false,
                                                 true -> {
                                                     slices.has_body = true;
                                                     slices.phase.elements_len = 0u64;
                                                     slices.phase.spans_len = 0u64;
-                                                    |dyn|::clear::<u32>(@mutable slices.phase.elements);
-                                                    |dyn|::clear::<ArenaSpan>(@mutable slices.phase.spans);
+                                                    |dynamic_buffer|::clear::<u32>(@mutable slices.phase.elements);
+                                                    |dynamic_buffer|::clear::<ArenaSpan>(@mutable slices.phase.spans);
                                                     pa_index_reset(@mutable slices.phase.index);
                                                     true
                                                 }
@@ -1213,11 +1213,11 @@ machine pa_operand_block_find(
 ) -> u32
     reaches none
 {
-    let buckets: @[u32] = |dyn|::as_slice::<u32>(@block.index.buckets);
-    let elements: @[u32] = |dyn|::as_slice::<u32>(@block.elements);
-    let spans: @[ArenaSpan] = |dyn|::as_slice::<ArenaSpan>(@block.spans);
-    let hashes: @[u64] = |dyn|::as_slice::<u64>(@block.index.hashes);
-    let previous: @[u32] = |dyn|::as_slice::<u32>(@block.index.previous);
+    let buckets: @[u32] = |dynamic_buffer|::as_slice::<u32>(@block.index.buckets);
+    let elements: @[u32] = |dynamic_buffer|::as_slice::<u32>(@block.elements);
+    let spans: @[ArenaSpan] = |dynamic_buffer|::as_slice::<ArenaSpan>(@block.spans);
+    let hashes: @[u64] = |dynamic_buffer|::as_slice::<u64>(@block.index.hashes);
+    let previous: @[u32] = |dynamic_buffer|::as_slice::<u32>(@block.index.previous);
     let outcome: u32 = match block.spans_len == 0u64 || buckets.length == 0u64 || !is_power_of_two(buckets.length) || block.elements_len > elements.length
             || block.spans_len > spans.length || block.spans_len > hashes.length || block.spans_len > previous.length {
         true -> PA_EMPTY_SLOT,
@@ -1236,7 +1236,7 @@ public machine pa_slices_intern(
     slices: @mutable ArenaSlices,
     elems: @[u32]
 ) -> ArenaSpan
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let outcome: ArenaSpan = match elems.length == 0u64 || elems.length > PA_MAX_INDEX_SLOTS {
         true -> ArenaSpan { start: 0u32, len: 0u32 },
@@ -1246,7 +1246,7 @@ public machine pa_slices_intern(
                 true -> pa_operand_block_find(@slices.body, 0u64, hash, elems),
                 _ -> PA_EMPTY_SLOT
             };
-            let body_spans: @[ArenaSpan] = |dyn|::as_slice::<ArenaSpan>(@slices.body.spans);
+            let body_spans: @[ArenaSpan] = |dynamic_buffer|::as_slice::<ArenaSpan>(@slices.body.spans);
             match body_hit != PA_EMPTY_SLOT && (body_hit as u64) < body_spans.length {
                 true -> body_spans[body_hit as u64],
                 _ -> {
@@ -1255,7 +1255,7 @@ public machine pa_slices_intern(
                         _ -> 0u64
                     };
                     let phase_hit: u32 = pa_operand_block_find(@slices.phase, offset, hash, elems);
-                    let phase_spans: @[ArenaSpan] = |dyn|::as_slice::<ArenaSpan>(@slices.phase.spans);
+                    let phase_spans: @[ArenaSpan] = |dynamic_buffer|::as_slice::<ArenaSpan>(@slices.phase.spans);
                     match phase_hit != PA_EMPTY_SLOT && (phase_hit as u64) < phase_spans.length {
                         true -> phase_spans[phase_hit as u64],
                         _ -> {
@@ -1267,26 +1267,26 @@ public machine pa_slices_intern(
                                 true -> {
                                     let next_elen: u64 = elen + elems.length;
                                     let next_slen: u64 = slen + 1u64;
-                                    match |dyn|::ensure_len_zeroed_in_place::<u32>(@mutable slices.phase.elements, next_elen) && |dyn|::ensure_len_zeroed_in_place::<ArenaSpan>(
+                                    match |dynamic_buffer|::ensure_len_zeroed_in_place::<u32>(@mutable slices.phase.elements, next_elen) && |dynamic_buffer|::ensure_len_zeroed_in_place::<ArenaSpan>(
                                             @mutable slices.phase.spans,
                                             next_slen
                                         ) {
                                         false -> ArenaSpan { start: 0u32, len: 0u32 },
                                         true -> {
-                                            let dst_elems: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable slices.phase.elements);
-                                            let dst_spans: @mutable [ArenaSpan] = |dyn|::as_mut_slice::<ArenaSpan>(@mutable slices.phase.spans);
-                                            match elen <= dst_elems.length && elems.length <= dst_elems.length - elen && slen < dst_spans.length {
+                                            let destination_elems: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable slices.phase.elements);
+                                            let destination_spans: @mutable [ArenaSpan] = |dynamic_buffer|::as_mut_slice::<ArenaSpan>(@mutable slices.phase.spans);
+                                            match elen <= destination_elems.length && elems.length <= destination_elems.length - elen && slen < destination_spans.length {
                                                 false -> ArenaSpan { start: 0u32, len: 0u32 },
                                                 true -> {
-                                                    let sp: ArenaSpan = ArenaSpan { start: (offset + elen) as u32, len: elems.length as u32 };
-                                                    pa_copy_u32_into(dst_elems, elen, elems, 0u64);
-                                                    dst_spans[slen] = sp;
+                                                    let arena_span: ArenaSpan = ArenaSpan { start: (offset + elen) as u32, len: elems.length as u32 };
+                                                    pa_copy_u32_into(destination_elems, elen, elems, 0u64);
+                                                    destination_spans[slen] = arena_span;
                                                     let indexed: u32 = pa_index_append(@mutable slices.phase.index, hash);
                                                     match indexed != PA_EMPTY_SLOT {
                                                         true -> {
                                                             slices.phase.elements_len = next_elen;
                                                             slices.phase.spans_len = next_slen;
-                                                            sp
+                                                            arena_span
                                                         },
                                                         false -> ArenaSpan { start: 0u32, len: 0u32 }
                                                     }
@@ -1313,24 +1313,24 @@ public machine pa_col_reset(
     col.has_body = false;
     col.body_len = 0u64;
     col.phase_len = 0u64;
-    |dyn|::clear::<u32>(@mutable col.body);
-    |dyn|::clear::<u32>(@mutable col.phase);
+    |dynamic_buffer|::clear::<u32>(@mutable col.body);
+    |dynamic_buffer|::clear::<u32>(@mutable col.phase);
 }
 
 public machine pa_col_push(
     col: @mutable ArenaSharedColumn,
     value: u32
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let plen: u64 = col.phase_len;
     let outcome: bool8 = match plen < PA_MAX_INDEX_SLOTS {
         false -> false,
         true ->
-            match |dyn|::ensure_len_zeroed_in_place::<u32>(@mutable col.phase, plen + 1u64) {
+            match |dynamic_buffer|::ensure_len_zeroed_in_place::<u32>(@mutable col.phase, plen + 1u64) {
                 false -> false,
                 true -> {
-                    let phase: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable col.phase);
+                    let phase: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable col.phase);
                     phase[plen] = value;
                     col.phase_len = plen + 1u64;
                     true
@@ -1343,7 +1343,7 @@ public machine pa_col_push(
 public machine pa_col_share_body(
     col: @mutable ArenaSharedColumn
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let outcome: bool8 = match col.phase_len == 0u64 {
         true -> true,
@@ -1352,19 +1352,19 @@ public machine pa_col_share_body(
                 true -> false,
                 _ -> {
                     let count: u64 = col.phase_len;
-                    match |dyn|::ensure_len_zeroed_in_place::<u32>(@mutable col.body, count) {
+                    match |dynamic_buffer|::ensure_len_zeroed_in_place::<u32>(@mutable col.body, count) {
                         false -> false,
                         true -> {
-                            let src: @[u32] = |dyn|::as_slice::<u32>(@col.phase);
-                            let dst: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable col.body);
-                            match count <= src.length && count <= dst.length {
+                            let source_value: @[u32] = |dynamic_buffer|::as_slice::<u32>(@col.phase);
+                            let destination: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable col.body);
+                            match count <= source_value.length && count <= destination.length {
                                 false -> false,
                                 true -> {
-                                    pa_copy_u32_into(dst, 0u64, @src[..count], 0u64);
+                                    pa_copy_u32_into(destination, 0u64, @source_value[..count], 0u64);
                                     col.body_len = count;
                                     col.has_body = true;
                                     col.phase_len = 0u64;
-                                    |dyn|::clear::<u32>(@mutable col.phase);
+                                    |dynamic_buffer|::clear::<u32>(@mutable col.phase);
                                     true
                                 }
                             }
@@ -1389,16 +1389,16 @@ public machine pa_col_get(
         _ -> 0u64
     };
     let plen: u64 = col.phase_len;
-    let body: @[u32] = |dyn|::as_slice::<u32>(@col.body);
-    let phase: @[u32] = |dyn|::as_slice::<u32>(@col.phase);
+    let body: @[u32] = |dynamic_buffer|::as_slice::<u32>(@col.body);
+    let phase: @[u32] = |dynamic_buffer|::as_slice::<u32>(@col.phase);
     let outcome: ArenaColLookup = match blen <= body.length && plen <= phase.length {
         true -> {
             match index < blen {
                 true -> ArenaColLookup { found: true, value: body[index] },
                 _ -> {
-                    let rel: u64 = index - blen;
-                    match rel < plen {
-                        true -> ArenaColLookup { found: true, value: phase[rel] },
+                    let relation: u64 = index - blen;
+                    match relation < plen {
+                        true -> ArenaColLookup { found: true, value: phase[relation] },
                         _ -> ArenaColLookup { found: false, value: 0u32 }
                     }
                 }
@@ -1417,7 +1417,7 @@ machine po_push_children_rev(
     end: u64
 ) -> bool8
     requires start <= end && end <= children.length
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     terminates by end - start
 {
     let outcome: bool8 = match end > start {
@@ -1426,10 +1426,10 @@ machine po_push_children_rev(
             match wlen >= PA_MAX_INDEX_SLOTS {
                 true -> false,
                 false ->
-                    match |dyn|::ensure_len_zeroed_in_place::<PostorderWork>(@mutable scratch.work, wlen + 1u64) {
+                    match |dynamic_buffer|::ensure_len_zeroed_in_place::<PostorderWork>(@mutable scratch.work, wlen + 1u64) {
                         false -> false,
                         true -> {
-                            let work: @mutable [PostorderWork] = |dyn|::as_mut_slice::<PostorderWork>(@mutable scratch.work);
+                            let work: @mutable [PostorderWork] = |dynamic_buffer|::as_mut_slice::<PostorderWork>(@mutable scratch.work);
                             let index: u64 = end - 1u64;
                             work[wlen] = PostorderWork {
                                 kind: PO_WORK_VISIT,
@@ -1456,7 +1456,7 @@ machine po_pop_sum(
     terminates by remaining
 {
     let rlen: u64 = scratch.results_len;
-    let results: @[u64] = |dyn|::as_slice::<u64>(@scratch.results);
+    let results: @[u64] = |dynamic_buffer|::as_slice::<u64>(@scratch.results);
     let outcome: u64 = match remaining > 0u64 && rlen > 0u64 && rlen <= results.length {
         true -> {
             let top: u64 = rlen - 1u64;
@@ -1473,16 +1473,16 @@ machine po_push_result(
     scratch: @mutable PostorderScratch,
     value: u64
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let rlen: u64 = scratch.results_len;
     let outcome: bool8 = match rlen >= PA_MAX_INDEX_SLOTS {
         true -> false,
         false ->
-            match |dyn|::ensure_len_zeroed_in_place::<u64>(@mutable scratch.results, rlen + 1u64) {
+            match |dynamic_buffer|::ensure_len_zeroed_in_place::<u64>(@mutable scratch.results, rlen + 1u64) {
                 false -> false,
                 true -> {
-                    let results: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable scratch.results);
+                    let results: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(@mutable scratch.results);
                     results[rlen] = value;
                     scratch.results_len = rlen + 1u64;
                     true
@@ -1496,16 +1496,16 @@ machine po_push_work(
     scratch: @mutable PostorderScratch,
     item: PostorderWork
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let wlen: u64 = scratch.work_len;
     let outcome: bool8 = match wlen >= PA_MAX_INDEX_SLOTS {
         true -> false,
         false ->
-            match |dyn|::ensure_len_zeroed_in_place::<PostorderWork>(@mutable scratch.work, wlen + 1u64) {
+            match |dynamic_buffer|::ensure_len_zeroed_in_place::<PostorderWork>(@mutable scratch.work, wlen + 1u64) {
                 false -> false,
                 true -> {
-                    let work: @mutable [PostorderWork] = |dyn|::as_mut_slice::<PostorderWork>(@mutable scratch.work);
+                    let work: @mutable [PostorderWork] = |dynamic_buffer|::as_mut_slice::<PostorderWork>(@mutable scratch.work);
                     work[wlen] = item;
                     scratch.work_len = wlen + 1u64;
                     true
@@ -1524,9 +1524,9 @@ machine po_step_visit(
     scratch: @mutable PostorderScratch
 ) -> bool8
     requires clen <= children.length
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    let visited: @mutable [u8] = |dyn|::as_mut_slice::<u8>(@mutable scratch.visited);
+    let visited: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable scratch.visited);
     let outcome: bool8 = match n_idx < visited.length && visited[n_idx] == 0u8 {
         false -> false,
         true -> {
@@ -1565,7 +1565,7 @@ machine po_loop(
     budget: u64
 ) -> bool8
     requires nlen <= nodes.length && clen <= children.length
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     terminates by budget
 {
     let wlen: u64 = scratch.work_len;
@@ -1574,7 +1574,7 @@ machine po_loop(
         budget == 0u64 -> false,
         _ -> {
             let top: u64 = wlen - 1u64;
-            let work_view: @[PostorderWork] = |dyn|::as_slice::<PostorderWork>(@scratch.work);
+            let work_view: @[PostorderWork] = |dynamic_buffer|::as_slice::<PostorderWork>(@scratch.work);
             match top < work_view.length {
                 false -> false,
                 true -> {
@@ -1584,10 +1584,10 @@ machine po_loop(
                     match n_idx < nlen {
                         false -> false,
                         true -> {
-                            let nd: PostorderNode = nodes[n_idx];
+                            let postorder_node: PostorderNode = nodes[n_idx];
                             let stepped: bool8 = match job.kind == PO_WORK_FINISH {
-                                true -> po_push_result(scratch, nd.weight +% po_pop_sum(scratch, job.child_count, 0u64)),
-                                _ -> po_step_visit(nd, job.node, n_idx, children, clen, scratch)
+                                true -> po_push_result(scratch, postorder_node.weight +% po_pop_sum(scratch, job.child_count, 0u64)),
+                                _ -> po_step_visit(postorder_node, job.node, n_idx, children, clen, scratch)
                             };
                             match stepped {
                                 true -> po_loop(nodes, nlen, children, clen, scratch, budget - 1u64),
@@ -1607,10 +1607,10 @@ public machine pa_postorder_sum(
     scratch: @mutable PostorderScratch,
     root: u32
 ) -> u64
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    let nodes: @[PostorderNode] = |dyn|::as_slice::<PostorderNode>(@graph.nodes);
-    let children: @[u32] = |dyn|::as_slice::<u32>(@graph.children);
+    let nodes: @[PostorderNode] = |dynamic_buffer|::as_slice::<PostorderNode>(@graph.nodes);
+    let children: @[u32] = |dynamic_buffer|::as_slice::<u32>(@graph.children);
     let nlen: u64 = graph.nodes_len;
     let clen: u64 = graph.children_len;
     let outcome: u64 = match nlen == 0u64 || nlen > nodes.length || clen > children.length || nlen > PA_MAX_INDEX_SLOTS || clen > PA_MAX_INDEX_SLOTS {
@@ -1618,10 +1618,10 @@ public machine pa_postorder_sum(
         false -> {
             scratch.work_len = 0u64;
             scratch.results_len = 0u64;
-            match |dyn|::ensure_len_zeroed_in_place::<u8>(@mutable scratch.visited, nlen) {
+            match |dynamic_buffer|::ensure_len_zeroed_in_place::<u8>(@mutable scratch.visited, nlen) {
                 false -> 0u64,
                 true -> {
-                    let visited: @mutable [u8] = |dyn|::as_mut_slice::<u8>(@mutable scratch.visited);
+                    let visited: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable scratch.visited);
                     zero_u8_slice(@mutable visited[..nlen], 0u64);
                     let root_job: PostorderWork = PostorderWork { kind: PO_WORK_VISIT, node: root, child_count: 0u64 };
                     match po_push_work(scratch, root_job) {
@@ -1629,9 +1629,9 @@ public machine pa_postorder_sum(
                         true -> {
                             // Each node is visited at most once and finishes at most once, plus at most clen edge pops.
                             let budget: u64 = nlen + nlen + clen + 1u64;
-                            let ok: bool8 = po_loop(nodes, nlen, children, clen, scratch, budget);
-                            let results: @[u64] = |dyn|::as_slice::<u64>(@scratch.results);
-                            match ok && scratch.results_len > 0u64 && scratch.results_len <= results.length {
+                            let po_succeeded: bool8 = po_loop(nodes, nlen, children, clen, scratch, budget);
+                            let results: @[u64] = |dynamic_buffer|::as_slice::<u64>(@scratch.results);
+                            match po_succeeded && scratch.results_len > 0u64 && scratch.results_len <= results.length {
                                 true -> results[scratch.results_len - 1u64],
                                 _ -> 0u64
                             }

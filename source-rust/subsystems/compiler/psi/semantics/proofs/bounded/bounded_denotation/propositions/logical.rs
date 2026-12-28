@@ -100,12 +100,12 @@ impl LogicalTable {
         self.logical_buckets.clear();
         self.logical_buckets.resize(new_cap, 0);
         let mask = new_cap - 1;
-        for (entry_idx, entry) in self.logical_entries.iter().enumerate() {
+        for (entry_index, entry) in self.logical_entries.iter().enumerate() {
             let mut slot = (entry.hash as usize) & mask;
             while self.logical_buckets[slot] != 0 {
                 slot = (slot + 1) & mask;
             }
-            self.logical_buckets[slot] = (entry_idx + 1) as u32;
+            self.logical_buckets[slot] = (entry_index + 1) as u32;
         }
     }
 

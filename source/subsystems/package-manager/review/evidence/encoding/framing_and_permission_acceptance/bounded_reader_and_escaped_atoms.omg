@@ -35,14 +35,14 @@ public data FieldSliceResult [copy] {
 }
 
 public machine reader_new(
-    input_len: u64,
+    input_length: u64,
     max_bytes: u64,
     max_field_bytes: u64,
     max_elements: u64,
     max_owned_bytes: u64,
     max_depth: u64
 ) -> BoundedReaderState {
-    let st: u8 = match input_len > max_bytes {
+    let st: u8 = match input_length > max_bytes {
         true -> 1u8,
         false -> 0u8
     };
@@ -60,16 +60,16 @@ public machine reader_new(
 
 public machine reader_finish(
     state: BoundedReaderState,
-    input_len: u64
+    input_length: u64
 ) -> u8 {
-    let outcome: u8 = match state.status != 0u8 {
-        true -> state.status,
-        false ->
-            match state.offset == input_len {
-                true -> 0u8,
-                false -> 8u8
-            }
-    };
+    let outcome: u8 = match
+    state.status != 0u8 {
+        true ->
+        state.status, false -> match state.offset == input_length {
+            true -> 0u8, false -> 8u8
+        }
+    }
+    ;
     outcome
 }
 
@@ -77,24 +77,24 @@ public machine reader_read_bool(
     bytes: @[u8],
     state: BoundedReaderState
 ) -> ReadBoolResult {
-    let outcome: ReadBoolResult = match state.status != 0u8 {
-        true -> ReadBoolResult { state: state, value: false },
-        false ->
-            match state.offset >= bytes.length {
-                true -> ReadBoolResult { state: set_status(state, 6u8), value: false },
-                false -> {
-                    let byte: u8 = bytes[state.offset];
-                    match byte == 0u8 {
-                        true -> ReadBoolResult { state: advance_offset(state, 1u64), value: false },
-                        false ->
-                            match byte == 1u8 {
-                                true -> ReadBoolResult { state: advance_offset(state, 1u64), value: true },
-                                false -> ReadBoolResult { state: set_status(state, 7u8), value: false }
-                            }
-                    }
+    let outcome: ReadBoolResult = match
+    state.status != 0u8 {
+        true -> ReadBoolResult { state: state, value: false }, false -> match
+        state.offset >= bytes.length {
+            true -> ReadBoolResult { state: set_status(state, 6u8), value: false }, false -> {
+                let byte: u8 = bytes[state.offset];
+                match byte == 0u8 {
+                    true -> ReadBoolResult { state: advance_offset(state, 1u64), value: false },
+                    false ->
+                        match byte == 1u8 {
+                            true -> ReadBoolResult { state: advance_offset(state, 1u64), value: true },
+                            false -> ReadBoolResult { state: set_status(state, 7u8), value: false }
+                        }
                 }
             }
-    };
+        }
+    }
+    ;
     outcome
 }
 
@@ -102,17 +102,17 @@ public machine reader_read_u64_le(
     bytes: @[u8],
     state: BoundedReaderState
 ) -> ReadU64Result {
-    let outcome: ReadU64Result = match state.status != 0u8 {
-        true -> ReadU64Result { state: state, value: 0u64 },
-        false ->
-            match state.offset > bytes.length || bytes.length - state.offset < 8u64 {
-                true -> ReadU64Result { state: set_status(state, 6u8), value: 0u64 },
-                false -> {
-                    let item_value: u64 = decode_u64_le(bytes, state.offset, 0u64, 0u64);
-                    ReadU64Result { state: advance_offset(state, 8u64), value: item_value }
-                }
+    let outcome: ReadU64Result = match
+    state.status != 0u8 {
+        true -> ReadU64Result { state: state, value: 0u64 }, false -> match
+        state.offset > bytes.length || bytes.length - state.offset < 8u64 {
+            true -> ReadU64Result { state: set_status(state, 6u8), value: 0u64 }, false -> {
+                let item_value: u64 = decode_u64_le(bytes, state.offset, 0u64, 0u64);
+                ReadU64Result { state: advance_offset(state, 8u64), value: item_value }
             }
-    };
+        }
+    }
+    ;
     outcome
 
     machine decode_u64_le(
@@ -145,42 +145,51 @@ public machine reader_take_field(
     bytes: @[u8],
     state: BoundedReaderState
 ) -> FieldSliceResult {
-    let len_res: ReadU64Result = reader_read_u64_le(bytes, state);
-    let outcome: FieldSliceResult = match len_res.state.status != 0u8 {
-        true -> FieldSliceResult { state: len_res.state, start: 0u64, len: 0u64 },
-        false -> {
-            let byte_length: u64 = len_res.value;
-            let st1: BoundedReaderState = len_res.state;
-            match byte_length > st1.max_field_bytes {
+    let length_result: ReadU64Result = reader_read_u64_le(bytes, state);
+    let outcome: FieldSliceResult = match length_result.
+    state.status != 0u8 {
+        true -> FieldSliceResult { state: length_result.state, start: 0u64, len: 0u64 }, false -> {
+            let byte_length: u64 = length_result.value;
+            let bounded_reader_state: BoundedReaderState = length_result.state;
+            match byte_length > bounded_reader_state.max_field_bytes {
                 true -> FieldSliceResult { state: set_status(state, 2u8), start: 0u64, len: 0u64 },
                 false ->
                     match byte_length == 0u64 {
-                        true -> FieldSliceResult { state: st1, start: st1.offset, len: 0u64 },
+                        true -> FieldSliceResult {
+                                state: bounded_reader_state,
+                                start: bounded_reader_state.offset,
+                                len: 0u64
+                            },
                         false ->
-                            match st1.offset > bytes.length || bytes.length - st1.offset < byte_length {
+                            match bounded_reader_state.offset > bytes.length || bytes.length - bounded_reader_state.offset < byte_length {
                                 true -> FieldSliceResult { state: set_status(state, 6u8), start: 0u64, len: 0u64 },
                                 false ->
-                                    match byte_length > st1.remaining_owned_bytes {
+                                    match byte_length > bounded_reader_state.remaining_owned_bytes {
                                         true -> FieldSliceResult { state: set_status(state, 4u8), start: 0u64, len: 0u64 },
                                         false -> {
-                                            let st2: BoundedReaderState = BoundedReaderState {
-                                                offset: st1.offset + byte_length,
-                                                max_bytes: st1.max_bytes,
-                                                max_field_bytes: st1.max_field_bytes,
-                                                remaining_elements: st1.remaining_elements,
-                                                remaining_owned_bytes: st1.remaining_owned_bytes - byte_length,
-                                                depth: st1.depth,
-                                                max_depth: st1.max_depth,
+                                            let bounded_reader_state_2: BoundedReaderState = BoundedReaderState {
+                                                offset: bounded_reader_state.offset + byte_length,
+                                                max_bytes: bounded_reader_state.max_bytes,
+                                                max_field_bytes: bounded_reader_state.max_field_bytes,
+                                                remaining_elements: bounded_reader_state.remaining_elements,
+                                                remaining_owned_bytes: bounded_reader_state.remaining_owned_bytes - byte_length,
+                                                depth: bounded_reader_state.depth,
+                                                max_depth: bounded_reader_state.max_depth,
                                                 status: 0u8
                                             };
-                                            FieldSliceResult { state: st2, start: st1.offset, len: byte_length }
+                                            FieldSliceResult {
+                                                state: bounded_reader_state_2,
+                                                start: bounded_reader_state.offset,
+                                                len: byte_length
+                                            }
                                         }
                                     }
                             }
                     }
             }
         }
-    };
+    }
+    ;
     outcome
 }
 
@@ -197,55 +206,55 @@ public machine reader_charge_sequence(
     min_encoded_bytes: u64,
     elem_owned_bytes: u64
 ) -> ReadU64Result {
-    let cnt_res: ReadU64Result = reader_read_u64_le(bytes, state);
-    let outcome: ReadU64Result = match cnt_res.state.status != 0u8 {
-        true -> cnt_res,
-        false ->
-            match min_encoded_bytes == 0u64 {
-                true -> ReadU64Result { state: set_status(state, 6u8), value: 0u64 },
-                false -> {
-                    let count: u64 = cnt_res.value;
-                    let st1: BoundedReaderState = cnt_res.state;
-                    match count == 0u64 {
-                        true -> ReadU64Result { state: st1, value: 0u64 },
-                        false ->
-                            match count > st1.remaining_elements {
-                                true -> ReadU64Result { state: set_status(state, 3u8), value: 0u64 },
-                                false ->
-                                    match st1.offset > bytes.length {
-                                        true -> ReadU64Result { state: set_status(state, 6u8), value: 0u64 },
-                                        false -> {
-                                            let avail: u64 = bytes.length - st1.offset;
-                                            let max_fit: u64 = avail / min_encoded_bytes;
-                                            match count > max_fit {
-                                                true -> ReadU64Result { state: set_status(state, 6u8), value: 0u64 },
-                                                false -> {
-                                                    let mul: CheckedMulResult = checked_charge(count, elem_owned_bytes, st1.remaining_owned_bytes);
-                                                    match !mul.ok {
-                                                        true -> ReadU64Result { state: set_status(state, 4u8), value: 0u64 },
-                                                        false -> {
-                                                            let st2: BoundedReaderState = BoundedReaderState {
-                                                                offset: st1.offset,
-                                                                max_bytes: st1.max_bytes,
-                                                                max_field_bytes: st1.max_field_bytes,
-                                                                remaining_elements: st1.remaining_elements - count,
-                                                                remaining_owned_bytes: st1.remaining_owned_bytes - mul.value,
-                                                                depth: st1.depth,
-                                                                max_depth: st1.max_depth,
-                                                                status: 0u8
-                                                            };
-                                                            ReadU64Result { state: st2, value: count }
-                                                        }
+    let count_result: ReadU64Result = reader_read_u64_le(bytes, state);
+    let outcome: ReadU64Result = match count_result.
+    state.status != 0u8 {
+        true -> count_result, false -> match min_encoded_bytes == 0u64 {
+            true -> ReadU64Result { state: set_status(state, 6u8), value: 0u64 },
+            false -> {
+                let count: u64 = count_result.value;
+                let bounded_reader_state: BoundedReaderState = count_result.state;
+                match count == 0u64 {
+                    true -> ReadU64Result { state: bounded_reader_state, value: 0u64 },
+                    false ->
+                        match count > bounded_reader_state.remaining_elements {
+                            true -> ReadU64Result { state: set_status(state, 3u8), value: 0u64 },
+                            false ->
+                                match bounded_reader_state.offset > bytes.length {
+                                    true -> ReadU64Result { state: set_status(state, 6u8), value: 0u64 },
+                                    false -> {
+                                        let avail: u64 = bytes.length - bounded_reader_state.offset;
+                                        let max_fit: u64 = avail / min_encoded_bytes;
+                                        match count > max_fit {
+                                            true -> ReadU64Result { state: set_status(state, 6u8), value: 0u64 },
+                                            false -> {
+                                                let mul: CheckedMulResult = checked_charge(count, elem_owned_bytes, bounded_reader_state.remaining_owned_bytes);
+                                                match !mul.ok {
+                                                    true -> ReadU64Result { state: set_status(state, 4u8), value: 0u64 },
+                                                    false -> {
+                                                        let bounded_reader_state_2: BoundedReaderState = BoundedReaderState {
+                                                            offset: bounded_reader_state.offset,
+                                                            max_bytes: bounded_reader_state.max_bytes,
+                                                            max_field_bytes: bounded_reader_state.max_field_bytes,
+                                                            remaining_elements: bounded_reader_state.remaining_elements - count,
+                                                            remaining_owned_bytes: bounded_reader_state.remaining_owned_bytes - mul.value,
+                                                            depth: bounded_reader_state.depth,
+                                                            max_depth: bounded_reader_state.max_depth,
+                                                            status: 0u8
+                                                        };
+                                                        ReadU64Result { state: bounded_reader_state_2, value: count }
                                                     }
                                                 }
                                             }
                                         }
                                     }
-                            }
-                    }
+                                }
+                        }
                 }
             }
-    };
+        }
+    }
+    ;
     outcome
 
     machine checked_charge(
@@ -297,17 +306,17 @@ public machine reader_charge_sequence(
                             match odd && right > budget - accumulator {
                                 true -> CheckedMulResult { ok: false, value: 0u64 },
                                 false -> {
-                                    let next_acc: u64 = match odd {
+                                    let next_accumulator: u64 = match odd {
                                         true -> accumulator + right,
                                         false -> accumulator
                                     };
                                     let next_a: u64 = left >> 1u64;
                                     match next_a == 0u64 {
-                                        true -> CheckedMulResult { ok: true, value: next_acc },
+                                        true -> CheckedMulResult { ok: true, value: next_accumulator },
                                         false ->
                                             match right > budget || right > budget - right {
                                                 true -> CheckedMulResult { ok: false, value: 0u64 },
-                                                false -> mul_bits(next_a, right + right, budget, next_acc, step + 1u64)
+                                                false -> mul_bits(next_a, right + right, budget, next_accumulator, step + 1u64)
                                             }
                                     }
                                 }
@@ -323,28 +332,26 @@ public machine reader_charge_sequence(
 public machine reader_enter_nested(
     state: BoundedReaderState
 ) -> BoundedReaderState {
-    let outcome: BoundedReaderState = match state.status != 0u8 {
-        true -> state,
-        false ->
-            match state.depth >= state.max_depth {
-                true -> set_status(state, 5u8),
-                false ->
-                    match state.remaining_elements == 0u64 {
-                        true -> set_status(state, 3u8),
-                        false ->
-                            BoundedReaderState {
-                                offset: state.offset,
-                                max_bytes: state.max_bytes,
-                                max_field_bytes: state.max_field_bytes,
-                                remaining_elements: state.remaining_elements - 1u64,
-                                remaining_owned_bytes: state.remaining_owned_bytes,
-                                depth: state.depth + 1u64,
-                                max_depth: state.max_depth,
-                                status: 0u8
-                            }
-                    }
+    let outcome: BoundedReaderState = match
+    state.status != 0u8 {
+        true ->
+        state, false -> match state.depth >= state.max_depth {
+            true -> set_status(state, 5u8), false -> match
+            state.remaining_elements == 0u64 {
+                true -> set_status(state, 3u8), false -> BoundedReaderState {
+                    offset: state.offset,
+                    max_bytes: state.max_bytes,
+                    max_field_bytes: state.max_field_bytes,
+                    remaining_elements: state.remaining_elements - 1u64,
+                    remaining_owned_bytes: state.remaining_owned_bytes,
+                    depth: state.depth + 1u64,
+                    max_depth: state.max_depth,
+                    status: 0u8
+                }
             }
-    };
+        }
+    }
+    ;
     outcome
 }
 

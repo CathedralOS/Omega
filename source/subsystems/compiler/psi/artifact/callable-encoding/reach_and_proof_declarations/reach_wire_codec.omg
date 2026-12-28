@@ -90,21 +90,21 @@ public machine read_u64_le(
 
 machine validate_kinds_step(
     bytes: @[u8],
-    src_start: u64,
+    source_start: u64,
     count: u64,
     index: u64
 ) -> bool8
-    requires src_start <= bytes.length
-    requires count <= bytes.length - src_start
+    requires source_start <= bytes.length
+    requires count <= bytes.length - source_start
     requires index <= count
     terminates by count - index
 {
     let outcome: bool8 = match index == count {
         true -> true,
         false ->
-            match bytes[src_start + index] > 5u8 {
+            match bytes[source_start + index] > 5u8 {
                 true -> false,
-                false -> validate_kinds_step(bytes, src_start, count, index + 1u64)
+                false -> validate_kinds_step(bytes, source_start, count, index + 1u64)
             }
     };
     outcome
@@ -112,26 +112,26 @@ machine validate_kinds_step(
 
 machine copy_kinds_step(
     bytes: @[u8],
-    src_start: u64,
+    source_start: u64,
     count: u64,
     index: u64,
-    out: @mutable [u8]
+    output_bytes: @mutable [u8]
 ) -> bool8
-    requires src_start <= bytes.length
-    requires count <= bytes.length - src_start
-    requires count <= out.length
+    requires source_start <= bytes.length
+    requires count <= bytes.length - source_start
+    requires count <= output_bytes.length
     requires index <= count
     terminates by count - index
 {
     let outcome: bool8 = match index == count {
         true -> true,
         false -> {
-            let kind: u8 = bytes[src_start + index];
+            let kind: u8 = bytes[source_start + index];
             match kind > 5u8 {
                 true -> false,
                 false -> {
-                    out[index] = kind;
-                    copy_kinds_step(bytes, src_start, count, index + 1u64, out)
+                    output_bytes[index] = kind;
+                    copy_kinds_step(bytes, source_start, count, index + 1u64, output_bytes)
                 }
             }
         }
@@ -142,7 +142,7 @@ machine copy_kinds_step(
 public machine decode_reach_parameter_kinds(
     bytes: @[u8],
     offset: u64,
-    out: @mutable [u8]
+    output_bytes: @mutable [u8]
 ) -> KindsDecodeResult {
     let item_count: ReadU32Result = read_u32_le(bytes, offset);
     let outcome: KindsDecodeResult = match item_count.ok {
@@ -156,13 +156,13 @@ public machine decode_reach_parameter_kinds(
                     match base <= bytes.length {
                         false -> KindsDecodeResult { ok: false, count: 0u64, next_offset: offset },
                         true ->
-                            match count <= bytes.length - base && base <= 0xffffffffffffffffu64 - count && count <= out.length {
+                            match count <= bytes.length - base && base <= 0xffffffffffffffffu64 - count && count <= output_bytes.length {
                                 false -> KindsDecodeResult { ok: false, count: 0u64, next_offset: offset },
                                 true ->
                                     match validate_kinds_step(bytes, base, count, 0u64) {
                                         false -> KindsDecodeResult { ok: false, count: 0u64, next_offset: offset },
                                         true ->
-                                            match copy_kinds_step(bytes, base, count, 0u64, out) {
+                                            match copy_kinds_step(bytes, base, count, 0u64, output_bytes) {
                                                 true -> KindsDecodeResult { ok: true, count: count, next_offset: base + count },
                                                 false -> KindsDecodeResult { ok: false, count: 0u64, next_offset: offset }
                                             }
@@ -186,13 +186,13 @@ public machine decode_call_site(
             match tag > 1u8 {
                 true -> CallSite { ok: false, tag: tag, id: 0u64, next_offset: offset },
                 false -> {
-                    let id_res: ReadU64Result = read_u64_le(bytes, offset + 1u64);
-                    match id_res.ok && id_res.value != 0u64 {
+                    let identifier_result: ReadU64Result = read_u64_le(bytes, offset + 1u64);
+                    match identifier_result.ok && identifier_result.value != 0u64 {
                         true -> CallSite {
                                 ok: true,
                                 tag: tag,
-                                id: id_res.value,
-                                next_offset: id_res.next_offset
+                                id: identifier_result.value,
+                                next_offset: identifier_result.next_offset
                             },
                         false -> CallSite { ok: false, tag: tag, id: 0u64, next_offset: offset }
                     }
@@ -226,8 +226,8 @@ public machine decode_closed_reach_argument(
                         next_offset: offset
                     },
                 false -> {
-                    let id_res: ReadU32Result = read_u32_le(bytes, offset + 1u64);
-                    match id_res.ok {
+                    let identifier_result: ReadU32Result = read_u32_le(bytes, offset + 1u64);
+                    match identifier_result.ok {
                         false -> ReachArgument {
                                 ok: false,
                                 tag: tag,
@@ -237,36 +237,39 @@ public machine decode_closed_reach_argument(
                             },
                         true ->
                             match tag {
-                                0u8 -> ReachArgument {
+                                0u8 ->
+                                    ReachArgument {
                                         ok: true,
                                         tag: 0u8,
-                                        identity: id_res.value,
+                                        identity: identifier_result.value,
                                         secondary: 0u32,
-                                        next_offset: id_res.next_offset
+                                        next_offset: identifier_result.next_offset
                                     },
-                                1u8 -> ReachArgument {
+                                1u8 ->
+                                    ReachArgument {
                                         ok: true,
                                         tag: 1u8,
-                                        identity: id_res.value,
+                                        identity: identifier_result.value,
                                         secondary: 0u32,
-                                        next_offset: id_res.next_offset
+                                        next_offset: identifier_result.next_offset
                                     },
-                                2u8 -> ReachArgument {
+                                2u8 ->
+                                    ReachArgument {
                                         ok: true,
                                         tag: 2u8,
-                                        identity: id_res.value,
+                                        identity: identifier_result.value,
                                         secondary: 0u32,
-                                        next_offset: id_res.next_offset
+                                        next_offset: identifier_result.next_offset
                                     },
                                 3u8 ->
-                                    match id_res.next_offset <= bytes.length && 32u64 <= bytes.length - id_res.next_offset {
+                                    match identifier_result.next_offset <= bytes.length && 32u64 <= bytes.length - identifier_result.next_offset {
                                         true ->
                                             ReachArgument {
                                                 ok: true,
                                                 tag: 3u8,
-                                                identity: id_res.value,
+                                                identity: identifier_result.value,
                                                 secondary: 0u32,
-                                                next_offset: id_res.next_offset + 32u64
+                                                next_offset: identifier_result.next_offset + 32u64
                                             },
                                         false -> ReachArgument {
                                                 ok: false,
@@ -277,15 +280,15 @@ public machine decode_closed_reach_argument(
                                             }
                                     },
                                 _ -> {
-                                    let val_res: ReadU32Result = read_u32_le(bytes, id_res.next_offset);
-                                    match val_res.ok {
+                                    let value_result: ReadU32Result = read_u32_le(bytes, identifier_result.next_offset);
+                                    match value_result.ok {
                                         true ->
                                             ReachArgument {
                                                 ok: true,
                                                 tag: 4u8,
-                                                identity: id_res.value,
-                                                secondary: val_res.value,
-                                                next_offset: val_res.next_offset
+                                                identity: identifier_result.value,
+                                                secondary: value_result.value,
+                                                next_offset: value_result.next_offset
                                             },
                                         false -> ReachArgument {
                                                 ok: false,
@@ -310,9 +313,9 @@ machine decode_u32_list_step(
     position: u64,
     count: u64,
     index: u64,
-    out: @mutable [u32]
+    output: @mutable [u32]
 ) -> ReadU64Result
-    requires count <= out.length
+    requires count <= output.length
     requires index <= count
     terminates by count - index
 {
@@ -323,8 +326,8 @@ machine decode_u32_list_step(
             match item.ok {
                 false -> ReadU64Result { ok: false, value: 0u64, next_offset: position },
                 true -> {
-                    out[index] = item.value;
-                    decode_u32_list_step(bytes, item.next_offset, count, index + 1u64, out)
+                    output[index] = item.value;
+                    decode_u32_list_step(bytes, item.next_offset, count, index + 1u64, output)
                 }
             }
         }
@@ -346,7 +349,7 @@ machine dep_decode_err(
 public machine decode_contract_dependency(
     bytes: @[u8],
     offset: u64,
-    out_params: @mutable [u32]
+    output_parameters: @mutable [u32]
 ) -> DependencyDecodeResult {
     let outcome: DependencyDecodeResult = match offset >= bytes.length {
         true -> dep_decode_err(offset),
@@ -367,16 +370,17 @@ public machine decode_contract_dependency(
                                 next_offset: item_count.next_offset
                             },
                         _ ->
-                            match count <= out_params.length && item_count.next_offset <= bytes.length && count <= (bytes.length - item_count.next_offset) / 4u64 {
+                            match count <= output_parameters.length && item_count.next_offset <= bytes.length && count <= (bytes.length - item_count.next_offset) / 4u64 {
                                 false -> dep_decode_err(offset),
                                 true -> {
-                                    let list_res: ReadU64Result = decode_u32_list_step(bytes, item_count.next_offset, count, 0u64, out_params);
-                                    match list_res.ok {
-                                        true -> DependencyDecodeResult {
+                                    let list_result: ReadU64Result = decode_u32_list_step(bytes, item_count.next_offset, count, 0u64, output_parameters);
+                                    match list_result.ok {
+                                        true ->
+                                            DependencyDecodeResult {
                                                 ok: true,
                                                 concrete: concrete,
                                                 param_count: count,
-                                                next_offset: list_res.next_offset
+                                                next_offset: list_result.next_offset
                                             },
                                         false -> dep_decode_err(offset)
                                     }
@@ -400,9 +404,9 @@ machine skip_nonzero_ids_step(
     let outcome: ReadU64Result = match remaining == 0u64 {
         true -> ReadU64Result { ok: true, value: 0u64, next_offset: position },
         false -> {
-            let id_res: ReadU64Result = read_u64_le(bytes, position);
-            match id_res.ok && id_res.value != 0u64 {
-                true -> skip_nonzero_ids_step(bytes, id_res.next_offset, remaining - 1u64),
+            let identifier_result: ReadU64Result = read_u64_le(bytes, position);
+            match identifier_result.ok && identifier_result.value != 0u64 {
+                true -> skip_nonzero_ids_step(bytes, identifier_result.next_offset, remaining - 1u64),
                 false -> ReadU64Result { ok: false, value: 0u64, next_offset: position }
             }
         }
@@ -435,20 +439,20 @@ machine decode_write_frame_callee_target(
     target_kind: u8,
     payload_offset: u64
 ) -> WriteFrameMapping {
-    let target_formal_res: ReadU32Result = read_u32_le(bytes, payload_offset);
-    let outcome: WriteFrameMapping = match target_formal_res.ok {
+    let target_formal_result: ReadU32Result = read_u32_le(bytes, payload_offset);
+    let outcome: WriteFrameMapping = match target_formal_result.ok {
         false -> write_frame_mapping_err(1u8, target_kind, start_offset),
         true -> {
-            let field_count_res: ReadU32Result = read_u32_le(bytes, target_formal_res.next_offset);
-            match field_count_res.ok {
+            let field_count_result: ReadU32Result = read_u32_le(bytes, target_formal_result.next_offset);
+            match field_count_result.ok {
                 false -> write_frame_mapping_err(1u8, target_kind, start_offset),
                 true -> {
-                    let field_count: u64 = field_count_res.value as u64;
-                    match field_count_res.next_offset <= bytes.length && field_count <= (bytes.length - field_count_res.next_offset) / 8u64 {
+                    let field_count: u64 = field_count_result.value as u64;
+                    match field_count_result.next_offset <= bytes.length && field_count <= (bytes.length - field_count_result.next_offset) / 8u64 {
                         false -> write_frame_mapping_err(1u8, target_kind, start_offset),
                         true -> {
-                            let skip_res: ReadU64Result = skip_nonzero_ids_step(bytes, field_count_res.next_offset, field_count);
-                            match skip_res.ok {
+                            let skip_result: ReadU64Result = skip_nonzero_ids_step(bytes, field_count_result.next_offset, field_count);
+                            match skip_result.ok {
                                 false -> write_frame_mapping_err(1u8, target_kind, start_offset),
                                 true ->
                                     WriteFrameMapping {
@@ -457,9 +461,9 @@ machine decode_write_frame_callee_target(
                                         binder: binder_value,
                                         callee_formal: callee_formal,
                                         target_kind: target_kind,
-                                        target_formal: target_formal_res.value,
+                                        target_formal: target_formal_result.value,
                                         field_count: field_count,
-                                        next_offset: skip_res.next_offset
+                                        next_offset: skip_result.next_offset
                                     }
                             }
                         }
@@ -482,47 +486,47 @@ public machine decode_write_frame_mapping(
             match kind > 1u8 {
                 true -> write_frame_mapping_err(kind, 0u8, offset),
                 false -> {
-                    let binder_res: ReadU32Result = read_u32_le(bytes, offset + 1u64);
+                    let binder_result: ReadU32Result = read_u32_le(bytes, offset + 1u64);
                     match {
-                        !binder_res.ok -> write_frame_mapping_err(kind, 0u8, offset),
+                        !binder_result.ok -> write_frame_mapping_err(kind, 0u8, offset),
                         kind == 0u8 ->
                             WriteFrameMapping {
                                 ok: true,
                                 kind: 0u8,
-                                binder: binder_res.value,
+                                binder: binder_result.value,
                                 callee_formal: 0u32,
                                 target_kind: 0u8,
                                 target_formal: 0u32,
                                 field_count: 0u64,
-                                next_offset: binder_res.next_offset
+                                next_offset: binder_result.next_offset
                             },
                         _ -> {
-                            let callee_formal_res: ReadU32Result = read_u32_le(bytes, binder_res.next_offset);
-                            match callee_formal_res.ok && callee_formal_res.next_offset < bytes.length {
+                            let callee_formal_result: ReadU32Result = read_u32_le(bytes, binder_result.next_offset);
+                            match callee_formal_result.ok && callee_formal_result.next_offset < bytes.length {
                                 false -> write_frame_mapping_err(1u8, 0u8, offset),
                                 true -> {
-                                    let target_kind: u8 = bytes[callee_formal_res.next_offset];
+                                    let target_kind: u8 = bytes[callee_formal_result.next_offset];
                                     match {
                                         target_kind == 0u8 ->
                                             WriteFrameMapping {
                                                 ok: true,
                                                 kind: 1u8,
-                                                binder: binder_res.value,
-                                                callee_formal: callee_formal_res.value,
+                                                binder: binder_result.value,
+                                                callee_formal: callee_formal_result.value,
                                                 target_kind: 0u8,
                                                 target_formal: 0u32,
                                                 field_count: 0u64,
-                                                next_offset: callee_formal_res.next_offset + 1u64
+                                                next_offset: callee_formal_result.next_offset + 1u64
                                             },
                                         target_kind > 2u8 -> write_frame_mapping_err(1u8, target_kind, offset),
                                         _ ->
                                             decode_write_frame_callee_target(
                                                 bytes,
                                                 offset,
-                                                binder_res.value,
-                                                callee_formal_res.value,
+                                                binder_result.value,
+                                                callee_formal_result.value,
                                                 target_kind,
-                                                callee_formal_res.next_offset + 1u64
+                                                callee_formal_result.next_offset + 1u64
                                             )
                                     }
                                 }

@@ -1,5 +1,5 @@
 // Boundary byte-view capture, original-write acknowledgment, shared-borrow
-use {omega}/language/core/collections/byte_observation.omg as byte_obs;
+use {omega}/language/core/collections/byte_observation.omg;
 // immutability verification, and structural buffer reference replacement staging.
 // Mirrors `source-rust/subsystems/interpreter/embedding/boundary_storage_inputs/byte_views.rs`
 // and `source-rust/subsystems/interpreter/embedding/boundary_storage_inputs/structural_buffer.rs`.
@@ -55,12 +55,12 @@ public machine validate_byte_view_capture_eligibility(
     reaches none
 {
     let readable_borrow: bool8 = spec.declared_access == BUFFER_ACCESS_SHARED_BORROW || spec.declared_access == BUFFER_ACCESS_MUTABLE_BORROW;
-    let mutable_quals_ok: bool8 = match spec.declared_access == BUFFER_ACCESS_MUTABLE_BORROW {
+    let mutable_qualifications_ok: bool8 = match spec.declared_access == BUFFER_ACCESS_MUTABLE_BORROW {
         false -> true,
         true -> spec.parameter_qualifications_empty && spec.referent_qualifications_empty && spec.referent_projected_qualifications_empty
     };
     let eligible: bool8 = spec.parameter_type_matches_referent && readable_borrow && spec.declared_access == spec.source_access && spec.parameter_projected_qualifications_empty
-        && mutable_quals_ok;
+        && mutable_qualifications_ok;
     transition eligible {
         true -> BUFFER_STATUS_OK,
         false -> BUFFER_STATUS_ERR_CAPTURE_SCOPE
@@ -135,12 +135,12 @@ public machine verify_shared_byte_view_unchanged(
             false -> {
                 match {
                     original.length - byte_index >= 8u64 ->
-                        match |byte_obs|::load_u64_le(original, byte_index) == |byte_obs|::load_u64_le(current, byte_index) {
+                        match |byte_observation|::load_u64_le(original, byte_index) == |byte_observation|::load_u64_le(current, byte_index) {
                             true -> compare_bytes(original, current, byte_index + 8u64),
                             false -> BUFFER_STATUS_ERR_SHARED_MUTATED
                         },
                     original.length - byte_index >= 4u64 ->
-                        match |byte_obs|::load_u32_le(original, byte_index) == |byte_obs|::load_u32_le(current, byte_index) {
+                        match |byte_observation|::load_u32_le(original, byte_index) == |byte_observation|::load_u32_le(current, byte_index) {
                             true -> compare_bytes(original, current, byte_index + 4u64),
                             false -> BUFFER_STATUS_ERR_SHARED_MUTATED
                         },

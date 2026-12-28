@@ -151,16 +151,16 @@ impl<'a> HelperEmitter<'a> {
         ]);
     }
 
-    fn emit_high_bit(&mut self, dst: Register, src: Register) {
+    fn emit_high_bit(&mut self, destination_register: Register, source_register: Register) {
         let is_neg = self.label();
         let done = self.label();
         self.out.extend([
             Instruction::Imm(SCRATCH, 0),
-            Instruction::JumpLess(src, SCRATCH, is_neg),
-            Instruction::Imm(dst, 0),
+            Instruction::JumpLess(source_register, SCRATCH, is_neg),
+            Instruction::Imm(destination_register, 0),
             Instruction::Jump(done),
             Instruction::Label(is_neg),
-            Instruction::Imm(dst, 1),
+            Instruction::Imm(destination_register, 1),
             Instruction::Label(done),
         ]);
     }
@@ -217,8 +217,8 @@ impl<'a> HelperEmitter<'a> {
     }
 }
 
-fn emit_helper(helper: AlphaRuntimeHelper, out: &mut Vec<Instruction>) {
-    let mut e = HelperEmitter::new(helper, out);
+fn emit_helper(helper: AlphaRuntimeHelper, output_instructions: &mut Vec<Instruction>) {
+    let mut e = HelperEmitter::new(helper, output_instructions);
     match helper {
         AlphaRuntimeHelper::BitwiseAnd
         | AlphaRuntimeHelper::BitwiseOr

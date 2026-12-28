@@ -362,26 +362,26 @@ public machine binder_renaming_distinct(
     let outcome: BinderRenamingResult = match callee == caller || entries.length == 0u64 {
         true -> none_result,
         false -> {
-            let callee_pos: u64 = find_index(entries, callee, 0u64);
-            match callee_pos < entries.length {
+            let callee_position: u64 = find_index(entries, callee, 0u64);
+            match callee_position < entries.length {
                 false -> none_result,
                 true -> {
-                    let caller_pos: u64 = find_index(entries, caller, 0u64);
-                    match caller_pos < entries.length {
+                    let caller_position: u64 = find_index(entries, caller, 0u64);
+                    match caller_position < entries.length {
                         false -> none_result,
                         true -> {
-                            let ce: BinderEntry = entries[callee_pos];
-                            let cr: BinderEntry = entries[caller_pos];
-                            let same: bool8 = ce.binder_index == cr.binder_index && ce.binder_generation == cr.binder_generation;
+                            let first_binder_entry: BinderEntry = entries[callee_position];
+                            let second_binder_entry: BinderEntry = entries[caller_position];
+                            let same: bool8 = first_binder_entry.binder_index == second_binder_entry.binder_index && first_binder_entry.binder_generation == second_binder_entry.binder_generation;
                             match same {
                                 true -> none_result,
                                 false ->
                                     BinderRenamingResult {
                                         found: true,
-                                        callee_index: ce.binder_index,
-                                        callee_generation: ce.binder_generation,
-                                        caller_index: cr.binder_index,
-                                        caller_generation: cr.binder_generation
+                                        callee_index: first_binder_entry.binder_index,
+                                        callee_generation: first_binder_entry.binder_generation,
+                                        caller_index: second_binder_entry.binder_index,
+                                        caller_generation: second_binder_entry.binder_generation
                                     }
                             }
                         }

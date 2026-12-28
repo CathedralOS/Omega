@@ -26,7 +26,7 @@ impl<'input> SideTableTyper<'input> {
     }
 
     pub(super) fn type_ref_domain_constraints(&self, handle: TypeReferenceHandle) -> Vec<SymbolId> {
-        let mut out = Vec::new();
+        let mut output_symbol_ids = Vec::new();
         let mut current_handle = handle;
         for _ in 0..16 {
             current_handle = self.unwrap_transparent_alias_ref(current_handle);
@@ -41,7 +41,7 @@ impl<'input> SideTableTyper<'input> {
                 let count = self.ast.type_references.constraints(*constraints).len();
                 for ordinal in 0..count {
                     if let Some(sym) = self.binding_constraint(current_handle, ordinal) {
-                        out.push(sym);
+                        output_symbol_ids.push(sym);
                     }
                 }
                 current_handle = *base_type;
@@ -49,9 +49,9 @@ impl<'input> SideTableTyper<'input> {
             }
             break;
         }
-        out.sort_unstable();
-        out.dedup();
-        out
+        output_symbol_ids.sort_unstable();
+        output_symbol_ids.dedup();
+        output_symbol_ids
     }
 
     pub(super) fn format_type_ref_with_domains(&self, handle: TypeReferenceHandle) -> String {
@@ -275,7 +275,7 @@ impl<'input> SideTableTyper<'input> {
         if identity.argument_types.is_empty() {
             return Some(pool.intern_data(identity.trait_symbol));
         }
-        let raw_args: &[u32] = if row.kind == TypeKind::GenericInstance {
+        let raw_arguments: &[u32] = if row.kind == TypeKind::GenericInstance {
             pool.arguments_slice(row.data_second, row.data_third)
         } else {
             &[]
@@ -283,7 +283,7 @@ impl<'input> SideTableTyper<'input> {
         let mut conformance_bindings = Vec::with_capacity(identity.type_param_symbols.len());
         for (position, &param_symbol) in identity.type_param_symbols.iter().enumerate() {
             if param_symbol != 0
-                && let Some(&raw) = raw_args.get(position)
+                && let Some(&raw) = raw_arguments.get(position)
                 && let Some(arg_type) = TypeId::new(raw)
             {
                 conformance_bindings.push((param_symbol, arg_type));
@@ -381,11 +381,12 @@ pub(super) fn conformance_types_compatible(
             if expected_row.data_first != actual_row.data_first {
                 return false;
             }
-            let expected_args =
+            let expected_arguments =
                 pool.arguments_slice(expected_row.data_second, expected_row.data_third);
-            let actual_args = pool.arguments_slice(actual_row.data_second, actual_row.data_third);
-            expected_args.len() == actual_args.len()
-                && expected_args.iter().zip(actual_args.iter()).all(
+            let actual_arguments =
+                pool.arguments_slice(actual_row.data_second, actual_row.data_third);
+            expected_arguments.len() == actual_arguments.len()
+                && expected_arguments.iter().zip(actual_arguments.iter()).all(
                     |(&expected_raw, &actual_raw)| {
                         TypeId::new(expected_raw).is_some_and(|expected_arg| {
                             TypeId::new(actual_raw).is_some_and(|actual_arg| {

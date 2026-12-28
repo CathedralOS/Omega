@@ -59,7 +59,7 @@ pub fn append_system_call_constraints(
             .view_named(name)
             .expect("canonical kernel register")
     };
-    let arg_views = roster.arguments.map(view);
+    let argument_views = roster.arguments.map(view);
     let result = view(roster.result);
     let mut clobbers_all = roster
         .clobbers
@@ -81,7 +81,7 @@ pub fn append_system_call_constraints(
         let argument_count = position / 2;
         let returns_value = position % 2 != 0;
         let mut operands = Vec::with_capacity(argument_count + usize::from(returns_value));
-        for (operand, register) in arg_views[..argument_count].iter().copied().enumerate() {
+        for (operand, register) in argument_views[..argument_count].iter().copied().enumerate() {
             operands.push(RegisterOperandConstraint::fixed(
                 operand as u16,
                 RegisterOperandAccess::Use,

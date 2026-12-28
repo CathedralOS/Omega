@@ -227,9 +227,9 @@ machine lower_atomic_operands_and_outcome(
     spec: AtomicEventSpec,
     bytes: u32
 ) -> AtomicLoweringResult {
-    let op_count: u8 = event_operand_count(spec.kind);
-    let op0_ok: bool8 = op_count == 0u8 || spec.operand0_scalar_tag == spec.cell_scalar_tag;
-    let op1_ok: bool8 = op_count < 2u8 || spec.operand1_scalar_tag == spec.cell_scalar_tag;
+    let operand_count: u8 = event_operand_count(spec.kind);
+    let op0_ok: bool8 = operand_count == 0u8 || spec.operand0_scalar_tag == spec.cell_scalar_tag;
+    let op1_ok: bool8 = operand_count < 2u8 || spec.operand1_scalar_tag == spec.cell_scalar_tag;
     let has_res: bool8 = event_has_scalar_result(spec.kind);
     let res_ok: bool8 = !has_res || spec.result_scalar_tag == spec.cell_scalar_tag;
     let outcome: AtomicLoweringResult = match op0_ok && op1_ok && res_ok {
@@ -245,7 +245,7 @@ machine lower_atomic_operands_and_outcome(
                         output_kind: OUT_ATOMIC_ACCESS,
                         storage_bytes: bytes,
                         field_byte_offset: spec.field_byte_offset,
-                        operand_count: op_count,
+                        operand_count: operand_count,
                         has_result_home: has_res,
                         has_outcome_home: is_once
                     }

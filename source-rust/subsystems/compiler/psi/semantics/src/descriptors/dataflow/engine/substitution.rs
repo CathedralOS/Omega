@@ -328,15 +328,15 @@ impl<'a> DescriptorDataflow<'a> {
         parameter: usize,
         path: &[DescriptorPathSegment],
     ) -> Option<DescriptorLocation> {
-        let arg = call.arguments.get(parameter)?.as_ref()?;
+        let argument = call.arguments.get(parameter)?.as_ref()?;
         if path.is_empty() {
-            return Some(arg.clone());
+            return Some(argument.clone());
         }
-        let mut combined = Vec::with_capacity(arg.path.len() + path.len());
-        combined.extend_from_slice(&arg.path);
+        let mut combined = Vec::with_capacity(argument.path.len() + path.len());
+        combined.extend_from_slice(&argument.path);
         combined.extend_from_slice(path);
         Some(DescriptorLocation {
-            root: arg.root,
+            root: argument.root,
             path: combined,
         })
     }

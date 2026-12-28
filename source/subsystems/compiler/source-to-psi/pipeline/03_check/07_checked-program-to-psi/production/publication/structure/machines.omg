@@ -28,7 +28,7 @@ use {lowered_program_names}/publication_facts.omg as resolved_table;
 use {lowered_program_names}/lowered_types.omg as typed_table;
 use {lowered_program_names}/lowered_program_ir.omg as lowered_ir;
 use {checked_program}/checked_program_verdict.omg as checked_verdict;
-use {system}/virtual_memory/dynamic_buffer.omg as dyn;
+use {system}/virtual_memory/dynamic_buffer.omg;
 
 machine translate_program(
     resolved: @|resolved_table|::Publication,
@@ -51,20 +51,20 @@ machine translate_program(
             |publisher|::CANONICAL_PUB_CAPACITY,
         numbering.base != base || base > |canonical_publish|::CANONICAL_MAX_MACHINES - count -> |publisher|::CANONICAL_PUB_CAPACITY,
         program.inst_count as u64 > program.insts.length -> |publisher|::CANONICAL_PUB_INVALID_OPERAND,
-        !|dyn|::ensure_len_zeroed_in_place::<u8>(@mutable arenas.block.projections, program.inst_count as u64) -> |publisher|::CANONICAL_PUB_CAPACITY,
+        !|dynamic_buffer|::ensure_len_zeroed_in_place::<u8>(@mutable arenas.block.projections, program.inst_count as u64) -> |publisher|::CANONICAL_PUB_CAPACITY,
         !|scalar_operations|::proved_arithmetic(program, verdict, 0) -> |publisher|::CANONICAL_PUB_UNSUPPORTED_OP,
         _ -> {
-            let projections: @mutable [u8] = |dyn|::as_mut_slice::<u8>(@mutable arenas.block.projections);
+            let projections: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable arenas.block.projections);
             |view_writes|::mark_projections(typed, program, projections, program.inst_count as u64);
             workspace.value_places_dirty = false;
-            let inst_limit: u64 = clamp_limit(program.inst_count as u64, arenas.needs_value.length);
+            let instruction_limit: u64 = clamp_limit(program.inst_count as u64, arenas.needs_value.length);
             let local_limit: u64 = clamp_limit(program.local_count as u64, arenas.last_storage_use.length);
             let selected: bool8 = |place_uses|::mark_value_uses(
                 resolved,
                 typed,
                 program,
-                @mutable |dyn|::as_mut_slice::<bool8>(@mutable arenas.needs_value)[..inst_limit],
-                @mutable |dyn|::as_mut_slice::<u32>(@mutable arenas.last_storage_use)[..local_limit],
+                @mutable |dynamic_buffer|::as_mut_slice::<bool8>(@mutable arenas.needs_value)[..instruction_limit],
+                @mutable |dynamic_buffer|::as_mut_slice::<u32>(@mutable arenas.last_storage_use)[..local_limit],
                 0,
                 false
             );
@@ -118,14 +118,14 @@ public machine begin_local_bindings(
     first: u64,
     count: u64
 ) {
-    let places_slice: @mutable [|projection|::Place] = |dyn|::as_mut_slice::<|projection|::Place>(@mutable arenas.local_places);
-    let val_slice: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable arenas.local_val);
-    let types_slice: @mutable [u16] = |dyn|::as_mut_slice::<u16>(@mutable arenas.local_types);
+    let places_slice: @mutable [|projection|::Place] = |dynamic_buffer|::as_mut_slice::<|projection|::Place>(@mutable arenas.local_places);
+    let value_slice: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(@mutable arenas.local_val);
+    let types_slice: @mutable [u16] = |dynamic_buffer|::as_mut_slice::<u16>(@mutable arenas.local_types);
     let end: u64 = first +| count;
     workspace.local_start = first;
     workspace.local_end = end;
-    match first <= end && end <= places_slice.length && end <= val_slice.length && end <= types_slice.length {
-        true -> |value_bindings|::reset_bindings(@mutable places_slice[first..end], @mutable val_slice[first..end], @mutable types_slice[first..end], 0),
+    match first <= end && end <= places_slice.length && end <= value_slice.length && end <= types_slice.length {
+        true -> |value_bindings|::reset_bindings(@mutable places_slice[first..end], @mutable value_slice[first..end], @mutable types_slice[first..end], 0),
         false -> {}
     };
 }
@@ -146,14 +146,14 @@ machine begin_local_bindings_bounded(
                 true -> end,
                 false -> dirty_high_water
             };
-            let places_slice: @mutable [|projection|::Place] = |dyn|::as_mut_slice::<|projection|::Place>(@mutable arenas.local_places);
-            let val_slice: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable arenas.local_val);
-            let types_slice: @mutable [u16] = |dyn|::as_mut_slice::<u16>(@mutable arenas.local_types);
-            match first <= clear_end && clear_end <= places_slice.length && clear_end <= val_slice.length && clear_end <= types_slice.length {
+            let places_slice: @mutable [|projection|::Place] = |dynamic_buffer|::as_mut_slice::<|projection|::Place>(@mutable arenas.local_places);
+            let value_slice: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(@mutable arenas.local_val);
+            let types_slice: @mutable [u16] = |dynamic_buffer|::as_mut_slice::<u16>(@mutable arenas.local_types);
+            match first <= clear_end && clear_end <= places_slice.length && clear_end <= value_slice.length && clear_end <= types_slice.length {
                 true ->
                     |value_bindings|::reset_bindings(
                         @mutable places_slice[first..clear_end],
-                        @mutable val_slice[first..clear_end],
+                        @mutable value_slice[first..clear_end],
                         @mutable types_slice[first..clear_end],
                         0
                     ),
@@ -229,53 +229,54 @@ machine translate_machines(
                                 false -> |publisher|::CANONICAL_PUB_INVALID_OPERAND
                             },
                         false -> {
-                            let first_param: u64 = workspace.input.param_count;
+                            let first_parameter: u64 = workspace.input.param_count;
                             let first_place: u64 = workspace.input.structural_place_count;
                             let first_extension: u64 = workspace.input.block_ext_count;
                             workspace.byte_literal_count = 0;
                             let first_storage: u64 = workspace.input.structural_param_count;
                             let first_order: u64 = workspace.input.machine_param_order_count;
-                            let param_start: u64 = lowered_machine.param_start as u64;
-                            let param_count: u64 = lowered_machine.param_count as u64;
+                            let parameter_start: u64 = lowered_machine.param_start as u64;
+                            let parameter_count: u64 = lowered_machine.param_count as u64;
                             let local_start: u64 = lowered_machine.local_start as u64;
                             let local_count: u64 = lowered_machine.local_count as u64;
                             let local_cap: u64 = arenas.local_places.length;
                             let locals_valid: bool8 = local_start <= local_cap && local_count <= local_cap - local_start && local_start <= 2147483647u64
                                 && local_count <= 2147483647u64 - local_start && local_start <= program.locals.length && local_count <= program.locals.length - local_start
-                                && param_start <= local_cap && param_count <= local_cap - param_start && param_start <= 2147483647u64 && param_count <= 2147483647u64 - param_start
-                                && (param_count == 0u64 || (param_start >= local_start && (param_start - local_start) <= local_count && param_count <= local_count - (param_start - local_start)));
+                                && parameter_start <= local_cap && parameter_count <= local_cap - parameter_start && parameter_start <= 2147483647u64
+                                && parameter_count <= 2147483647u64 - parameter_start && (parameter_count == 0u64 || (parameter_start >= local_start
+                                && (parameter_start - local_start) <= local_count && parameter_count <= local_count - (parameter_start - local_start)));
                             let next_local_hw: u64 = match locals_valid {
                                 true -> begin_local_bindings_bounded(workspace, arenas, local_start, local_count, local_high_water),
                                 false -> local_high_water
                             };
-                            let params_error: u8 = match locals_valid {
+                            let parameters_error: u8 = match locals_valid {
                                 true ->
                                     emit_params(
                                         resolved,
                                         typed,
                                         program,
                                         machine_slot,
-                                        param_start,
+                                        parameter_start,
                                         0,
-                                        param_count,
-                                        first_param,
+                                        parameter_count,
+                                        first_parameter,
                                         first_storage,
                                         workspace,
                                         arenas
                                     ),
                                 false -> |publisher|::CANONICAL_PUB_CAPACITY
                             };
-                            let result_place: u64 = match shape.storage != 0 && params_error == |publisher|::CANONICAL_PUB_OK {
+                            let result_place: u64 = match shape.storage != 0 && parameters_error == |publisher|::CANONICAL_PUB_OK {
                                 true -> |canonical_publish|::push_result_place(@mutable workspace.input),
                                 false -> 0
                             };
                             match {
-                                params_error != |publisher|::CANONICAL_PUB_OK -> params_error,
+                                parameters_error != |publisher|::CANONICAL_PUB_OK -> parameters_error,
                                 shape.storage != 0 && result_place == 0 -> |publisher|::CANONICAL_PUB_CAPACITY,
-                                workspace.input.param_count < first_param || workspace.input.structural_param_count < first_storage || workspace.input.machine_param_order_count < first_order ->
+                                workspace.input.param_count < first_parameter || workspace.input.structural_param_count < first_storage || workspace.input.machine_param_order_count < first_order ->
                                     |publisher|::CANONICAL_PUB_INVALID_OPERAND,
                                 _ -> {
-                                    let scalars: u64 = workspace.input.param_count -| first_param;
+                                    let scalars: u64 = workspace.input.param_count -| first_parameter;
                                     let places: u64 = workspace.input.structural_param_count -| first_storage;
                                     let order: u64 = workspace.input.machine_param_order_count -| first_order;
                                     let block_start: u64 = lowered_machine.block_start as u64;
@@ -308,10 +309,10 @@ machine translate_machines(
                                                         true -> 0,
                                                         false -> scalars +| 1
                                                     };
-                                                    let machine_sym_slot: u64 = (lowered_machine.sym_id as u64) -| 1u64;
+                                                    let machine_symbol_slot: u64 = (lowered_machine.sym_id as u64) -| 1u64;
                                                     let machine_may_block: bool8 = lowered_machine.sym_id != 0u32 && |semantics|::modality_is_possible(|typed_table|::waiting_at(
                                                         typed,
-                                                        machine_sym_slot
+                                                        machine_symbol_slot
                                                     ).block_modality);
                                                     let initial_state: |block_state|::MachineBlockState = |block_state|::MachineBlockState {
                                                         numbering: numbering,
@@ -368,10 +369,10 @@ machine translate_machines(
                                                                 program,
                                                                 verdict,
                                                                 machine_slot,
-                                                                param_start,
-                                                                param_count,
-                                                                |dyn|::as_slice::<u64>(@arenas.local_val),
-                                                                |dyn|::as_slice::<u16>(@arenas.local_types),
+                                                                parameter_start,
+                                                                parameter_count,
+                                                                |dynamic_buffer|::as_slice::<u64>(@arenas.local_val),
+                                                                |dynamic_buffer|::as_slice::<u16>(@arenas.local_types),
                                                                 declared_result_id,
                                                                 return_scalar_type,
                                                                 declared_mask,
@@ -412,7 +413,7 @@ machine translate_machines(
                                                                 id: machine_id,
                                                                 name_start: name_result.start,
                                                                 name_len: name_result.len,
-                                                                first_param: first_param,
+                                                                first_param: first_parameter,
                                                                 param_count: scalars,
                                                                 first_structural_param: first_storage as u32,
                                                                 structural_param_count: places as u32,
@@ -495,7 +496,7 @@ machine emit_params(
     terminates by count - offset
 {
     let slot: u64 = base + offset;
-    let at: u64 = workspace.input.param_count;
+    let entry_position: u64 = workspace.input.param_count;
     let outcome: u8 = match {
         offset == count && workspace.input.structural_param_count == first_storage -> |publisher|::CANONICAL_PUB_OK,
         offset == count -> emit_order(typed, program, base, 0, count, workspace, arenas),
@@ -510,14 +511,14 @@ machine emit_params(
                         false -> |publisher|::CANONICAL_PUB_UNSUPPORTED_TYPE
                     },
                 !|storage|::value_scalar(scalar) -> storage_parameter(resolved, typed, program, local, slot, first_storage, workspace, arenas),
-                at < first_scalar || at >= workspace.input.params.length -> |publisher|::CANONICAL_PUB_CAPACITY,
+                entry_position < first_scalar || entry_position >= workspace.input.params.length -> |publisher|::CANONICAL_PUB_CAPACITY,
                 _ -> {
-                    let value: u64 = at - first_scalar + 1;
-                    workspace.input.params[at] = |canonical_publish|::PublishedParameter {
+                    let value: u64 = entry_position - first_scalar + 1;
+                    workspace.input.params[entry_position] = |canonical_publish|::PublishedParameter {
                         value: |scalar_body|::ScalarValue { id: value, scalar_type: scalar },
                         is_mutable: local.is_mutable
                     };
-                    workspace.input.param_count = at + 1;
+                    workspace.input.param_count = entry_position + 1;
                     |arenas_mod|::set_local_val(arenas, slot, value);
                     |arenas_mod|::set_local_types(arenas, slot, |value_bindings|::pack_scalar_type(scalar));
                     |publisher|::CANONICAL_PUB_OK
@@ -573,7 +574,7 @@ machine storage_parameter(
     arenas: @mutable |arenas_mod|::Stage07TranslationArenas
 ) -> u8 {
     let reference: bool8 = |typed_table|::type_kind(@typed.pool, local.type_id as u32) == |typed_table|::TY_KIND_REFERENCE;
-    let ty: u32 = match reference {
+    let type_id: u32 = match reference {
         true -> |typed_table|::type_data_a(@typed.pool, local.type_id as u32),
         false -> local.type_id as u32
     };
@@ -604,7 +605,7 @@ machine storage_parameter(
                         false -> |storage|::Declaration::Ready { id: id }
                     }
                 },
-                _ -> |storage|::declare(resolved, typed, program, ty, reference, @mutable arenas.storage_types, @mutable workspace.input)
+                _ -> |storage|::declare(resolved, typed, program, type_id, reference, @mutable arenas.storage_types, @mutable workspace.input)
             };
             match selected {
                 |storage|::Declaration::Unsupported -> |publisher|::CANONICAL_PUB_UNSUPPORTED_TYPE,

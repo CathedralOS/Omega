@@ -141,12 +141,12 @@ public machine advance_clock_with_wait(
     state: @mutable ClockSnapshotState,
     wait_nanoseconds: u64
 ) -> u8 {
-    let outcome: u8 = match state.has_wait_ceiling && wait_nanoseconds > state.remaining_wait_nanoseconds {
-        true -> CLOCK_STATUS_CEILING_EXCEEDED,
-        false -> {
-            let max_u64: u64 = 18446744073709551615u64;
-            let mono_fits: bool8 = state.monotonic_nanoseconds <= (max_u64 - wait_nanoseconds);
-            let unix_fits: bool8 = state.unix_nanoseconds <= (max_u64 - wait_nanoseconds);
+    let outcome: u8 = match
+    state.has_wait_ceiling && wait_nanoseconds > state.remaining_wait_nanoseconds {
+        true -> CLOCK_STATUS_CEILING_EXCEEDED, false -> {
+            let maximum_u64: u64 = 18446744073709551615u64;
+            let mono_fits: bool8 = state.monotonic_nanoseconds <= (maximum_u64 - wait_nanoseconds);
+            let unix_fits: bool8 = state.unix_nanoseconds <= (maximum_u64 - wait_nanoseconds);
             match mono_fits && unix_fits {
                 false -> CLOCK_STATUS_OVERFLOW,
                 true -> {
@@ -162,7 +162,8 @@ public machine advance_clock_with_wait(
                 }
             }
         }
-    };
+    }
+    ;
     outcome
 }
 
@@ -1054,35 +1055,35 @@ public machine validate_clock_effect_buffers(
 
 machine write_le_u64_at(
     value: u64,
-    out: @mutable [u8],
+    output_buffer: @mutable [u8],
     offset: u64,
     remaining: u64
 )
     terminates by remaining
 {
-    match (remaining == 0u64 || offset >= out.length) {
+    match (remaining == 0u64 || offset >= output_buffer.length) {
         true -> {},
         false -> {
-            out[offset] = (value % 256u64) as u8;
-            write_le_u64_at(value / 256u64, out, offset + 1u64, remaining - 1u64)
+            output_buffer[offset] = (value % 256u64) as u8;
+            write_le_u64_at(value / 256u64, output_buffer, offset + 1u64, remaining - 1u64)
         }
     };
 }
 
 machine read_le_u64_end_loop(
     bytes: @[u8],
-    end_pos: u64,
+    end_position: u64,
     remaining: u64,
     accumulator: u64
 ) -> u64
     terminates by remaining
 {
-    let outcome: u64 = match (remaining == 0u64 || end_pos == 0u64 || end_pos > bytes.length || accumulator > 72057594037927935u64) {
+    let outcome: u64 = match (remaining == 0u64 || end_position == 0u64 || end_position > bytes.length || accumulator > 72057594037927935u64) {
         true -> accumulator,
         false -> {
-            let prev: u64 = end_pos - 1u64;
-            let right: u64 = bytes[prev] as u64;
-            read_le_u64_end_loop(bytes, prev, remaining - 1u64, accumulator * 256u64 + right)
+            let previous: u64 = end_position - 1u64;
+            let right: u64 = bytes[previous] as u64;
+            read_le_u64_end_loop(bytes, previous, remaining - 1u64, accumulator * 256u64 + right)
         }
     };
     outcome
@@ -1094,8 +1095,8 @@ machine u64_bits_to_i64(
     let outcome: i64 = match (bits <= 9223372036854775807u64) {
         true -> bits as i64,
         false -> {
-            let offset_from_min: u64 = bits - 9223372036854775808u64;
-            (-9223372036854775807i64 - 1i64) + (offset_from_min as i64)
+            let offset_from_minimum: u64 = bits - 9223372036854775808u64;
+            (-9223372036854775807i64 - 1i64) + (offset_from_minimum as i64)
         }
     };
     outcome

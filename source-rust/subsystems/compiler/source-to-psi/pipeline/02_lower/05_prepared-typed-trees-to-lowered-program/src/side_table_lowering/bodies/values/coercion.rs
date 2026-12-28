@@ -249,10 +249,10 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
     pub(super) fn coerce_reference_field_value(
         &mut self,
         value: &mut Expression,
-        expected_ty: ValueType,
+        expected_type: ValueType,
         source: SourceOrigin,
     ) -> bool {
-        let ValueType::Record(ref_rec_id, _, _) = expected_ty else {
+        let ValueType::Record(ref_rec_id, _, _) = expected_type else {
             return false;
         };
         // A mutable range/slice borrow (`@mutable a[..]` / `@mutable a[0..n]`)
@@ -277,8 +277,10 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         | ExpressionKind::CollectionSubslice { .. }
                 )
         ) {
-            let dummy = Expression::new(ExpressionKind::Boolean(false), None, source);
-            if let ExpressionKind::Borrow { place, .. } = std::mem::replace(value, dummy).kind {
+            let borrow_placeholder = Expression::new(ExpressionKind::Boolean(false), None, source);
+            if let ExpressionKind::Borrow { place, .. } =
+                std::mem::replace(value, borrow_placeholder).kind
+            {
                 *value = std::sync::Arc::unwrap_or_clone(place);
                 return true;
             }
@@ -303,10 +305,10 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     } => std::sync::Arc::make_mut(inner),
                     _ => &mut *arm,
                 };
-                if self.coerce_reference_field_value(selected, expected_ty, selected.source)
-                    || selected.result == Some(expected_ty)
+                if self.coerce_reference_field_value(selected, expected_type, selected.source)
+                    || selected.result == Some(expected_type)
                 {
-                    arm.result = Some(expected_ty);
+                    arm.result = Some(expected_type);
                 } else {
                     complete = false;
                 }
@@ -320,7 +322,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 coerce_arm(std::sync::Arc::make_mut(default_arc));
             }
             if complete {
-                value.result = Some(expected_ty);
+                value.result = Some(expected_type);
             }
             return complete;
         }
@@ -330,7 +332,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         if let ExpressionKind::Slot(slot) = value.kind
             && self.scope.borrowed_access(slot) == Some(language_core::ReferenceAccess::Mutable)
             && let Some(ValueType::Record(actual, qualification, regions)) = value.result
-            && qualification == expected_ty.qualification()
+            && qualification == expected_type.qualification()
             && let Some(element) = self.mutable_slice_element(actual, ref_rec_id)
         {
             let base = Expression {
@@ -350,7 +352,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         }
         // A borrowed slice parameter is caller storage. A stored view must
         // borrow that backing again, never move the caller's descriptor.
-        if value.result == Some(expected_ty)
+        if value.result == Some(expected_type)
             && let ExpressionKind::Slot(slot) = value.kind
             && let Some(access) = self.scope.borrowed_access(slot)
             && let Some(StorageShape::ElementView { element, .. }) = self
@@ -370,7 +372,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     element: *element,
                     contract: None,
                 },
-                Some(expected_ty),
+                Some(expected_type),
                 source,
             );
             return true;
@@ -383,7 +385,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         };
         let ref_access = *ref_access;
         if matches!(value.kind, ExpressionKind::Borrow { .. }) {
-            value.result = Some(expected_ty);
+            value.result = Some(expected_type);
             return true;
         }
         if let ExpressionKind::Match {
@@ -394,12 +396,12 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         {
             let mut all_coerced = !arms.is_empty() || default.is_some();
             crate::body::expressions::mutate_arc_slice(arms, |arms| {
-                for (_, arm_expr) in arms.iter_mut() {
-                    if arm_expr.result != Some(expected_ty)
+                for (_, arm_expression) in arms.iter_mut() {
+                    if arm_expression.result != Some(expected_type)
                         && !self.coerce_reference_field_value(
-                            arm_expr,
-                            expected_ty,
-                            arm_expr.source,
+                            arm_expression,
+                            expected_type,
+                            arm_expression.source,
                         )
                     {
                         all_coerced = false;
@@ -407,19 +409,19 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 }
             });
             if let Some(default_arc) = default.as_mut()
-                && default_arc.result != Some(expected_ty)
+                && default_arc.result != Some(expected_type)
             {
-                let default_expr = std::sync::Arc::make_mut(default_arc);
+                let default_expression = std::sync::Arc::make_mut(default_arc);
                 if !self.coerce_reference_field_value(
-                    default_expr,
-                    expected_ty,
-                    default_expr.source,
+                    default_expression,
+                    expected_type,
+                    default_expression.source,
                 ) {
                     all_coerced = false;
                 }
             }
             if all_coerced {
-                value.result = Some(expected_ty);
+                value.result = Some(expected_type);
                 return true;
             }
         }
@@ -429,14 +431,14 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         } = value.kind
         {
             let tail_source = tail.source;
-            if tail.result == Some(expected_ty)
+            if tail.result == Some(expected_type)
                 || self.coerce_reference_field_value(
                     std::sync::Arc::make_mut(tail),
-                    expected_ty,
+                    expected_type,
                     tail_source,
                 )
             {
-                value.result = Some(expected_ty);
+                value.result = Some(expected_type);
                 return true;
             }
         }
@@ -466,7 +468,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     home: None,
                     window: None,
                 },
-                Some(expected_ty),
+                Some(expected_type),
                 source,
             );
             return true;
@@ -713,7 +715,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         ) {
             const_bindings.push(binding);
         }
-        let type_params: Vec<_> = self
+        let type_parameters: Vec<_> = self
             .context
             .syntax
             .items
@@ -724,34 +726,34 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             })
             .cloned()
             .collect();
-        let domain_args = self
+        let domain_arguments = self
             .context
             .syntax
             .type_references
             .type_reference_handles(cast.semantic_domain_arguments);
-        for (param, &arg_ref) in type_params.iter().zip(domain_args.iter()) {
+        for (param, &arg_ref) in type_parameters.iter().zip(domain_arguments.iter()) {
             if let syntax_trees::types::TypeReferenceNode::ConstExpression(expr_handle) =
                 self.context.syntax.type_references.type_reference(arg_ref)
                 && let ExpressionNode::Integer(literal) =
                     self.context.syntax.expressions.expression(*expr_handle)
                 && let Some(bignum_val) = literal.value_bignum()
             {
-                let declared_int_ty = match param.kind {
+                let declared_integer_type = match param.kind {
                     syntax_trees::item::TypeParameterKind::Const { type_reference } => self
                         .context
                         .type_reference_type(type_reference)
                         .and_then(|ty| self.context.integer_type(ty)),
                     _ => None,
                 };
-                let int_ty = declared_int_ty.unwrap_or_else(|| match scalar_type {
+                let integer_type = declared_integer_type.unwrap_or_else(|| match scalar_type {
                     ScalarType::Integer(int_type) => int_type,
                     _ => IntegerType::new(IntegerSign::Unsigned, 64).expect("u64"),
                 });
-                if let Ok(term) = ScalarTerm::integer_literal(int_ty, bignum_val) {
+                if let Ok(term) = ScalarTerm::integer_literal(integer_type, bignum_val) {
                     const_bindings.push((
                         std::sync::Arc::from(param.name.as_str(self.context.syntax)),
                         term,
-                        ScalarType::Integer(int_ty),
+                        ScalarType::Integer(integer_type),
                     ));
                 }
             }
@@ -771,18 +773,18 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         &mut self,
         handle: ExpressionHandle,
         expr: &mut Expression,
-        target_ty: ValueType,
+        target_type: ValueType,
     ) {
         match (
             self.context.syntax.expressions.expression(handle),
-            target_ty,
+            target_type,
         ) {
             (
                 ExpressionNode::Integer(literal),
                 ValueType::Scalar(scalar @ ScalarType::Integer(_), qual),
             ) => {
                 let coerced_kind =
-                    if let Some(coerced) = integer_value_from_literal(literal, target_ty) {
+                    if let Some(coerced) = integer_value_from_literal(literal, target_type) {
                         Some(ExpressionKind::Integer(coerced))
                     } else if let Some(big) = literal.value_bignum()
                         && scalar
@@ -796,13 +798,13 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 if let Some(coerced_kind) = coerced_kind {
                     if qual.is_none() {
                         expr.kind = coerced_kind;
-                        expr.result = Some(target_ty);
+                        expr.result = Some(target_type);
                     } else {
                         let source = expr.source;
                         expr.kind = ExpressionKind::Requalify(std::sync::Arc::new(
                             Expression::new(coerced_kind, Some(ValueType::plain(scalar)), source),
                         ));
-                        expr.result = Some(target_ty);
+                        expr.result = Some(target_type);
                     }
                 }
             }
@@ -824,7 +826,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         Some(ScalarType::IeeeFloat(fmt)),
                     );
                     expr.kind = ExpressionKind::Float(ieee);
-                    expr.result = Some(target_ty);
+                    expr.result = Some(target_type);
                 }
             }
             (
@@ -854,7 +856,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                             })
                     })
                 {
-                    expr.result = Some(target_ty);
+                    expr.result = Some(target_type);
                 } else if let ExpressionKind::Case {
                     mutable_omission,
                     case,
@@ -877,7 +879,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         })
                     })
                 {
-                    expr.result = Some(target_ty);
+                    expr.result = Some(target_type);
                 }
             }
             (ExpressionNode::String(bytes), ValueType::Record(record_id, _, regions)) => {
@@ -915,7 +917,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 ExpressionNode::ArrayLiteral(elements_span),
                 ValueType::Record(record_id, _, regions),
             ) => {
-                let elem_target_ty =
+                let element_target_type =
                     self.context
                         .records
                         .get(record_id)
@@ -950,7 +952,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                             _ => None,
                         });
                 if let ExpressionKind::Array { elements } = &mut expr.kind {
-                    if let Some(elem_target) = elem_target_ty {
+                    if let Some(elem_target) = element_target_type {
                         let handles = self
                             .context
                             .syntax
@@ -979,14 +981,14 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             (ExpressionNode::Cast(cast_handle), _) => {
                 let cast = self.context.syntax.expressions.cast(*cast_handle);
                 let target_is_reference = matches!(
-                    target_ty,
+                    target_type,
                     ValueType::Record(record, _, _)
                         if matches!(
                             self.context.records.get(record).map(|row| &row.shape),
                             Some(StorageShape::Reference { .. })
                         )
                 );
-                let expr_is_reference = matches!(
+                let expression_is_reference = matches!(
                     expr.result,
                     Some(ValueType::Record(record, _, _))
                         if matches!(
@@ -994,7 +996,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                             Some(StorageShape::Reference { .. })
                         )
                 );
-                if expr_is_reference && !target_is_reference {
+                if expression_is_reference && !target_is_reference {
                     return;
                 }
                 let value_handle = cast.value;
@@ -1003,7 +1005,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         let existing_qualified = expr
                             .result
                             .is_some_and(|result| !result.qualification().is_none());
-                        let inner_target = match (target_ty, inner.result) {
+                        let inner_target = match (target_type, inner.result) {
                             (ValueType::Scalar(scalar, _), _) => ValueType::plain(scalar),
                             (
                                 ValueType::Record(record, _, regions),
@@ -1018,13 +1020,13 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                                 inner_target,
                             );
                         }
-                        if let Some(target_scalar) = target_ty.scalar()
+                        if let Some(target_scalar) = target_type.scalar()
                             && inner.result.and_then(ValueType::scalar) == Some(target_scalar)
                             && (!existing_qualified
                                 || expr.result.map(ValueType::qualification)
-                                    == Some(target_ty.qualification()))
+                                    == Some(target_type.qualification()))
                         {
-                            expr.result = Some(target_ty);
+                            expr.result = Some(target_type);
                         }
                     }
                     ExpressionKind::Establish {
@@ -1040,7 +1042,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         // sees the domain transition and emits its
                         // `StructuralQualificationChange`, while preserving any
                         // qualification already produced by a chained inner cast.
-                        let inner_target = match (target_ty, inner.result) {
+                        let inner_target = match (target_type, inner.result) {
                             (ValueType::Scalar(scalar, _), _) => ValueType::plain(scalar),
                             (
                                 ValueType::Record(record, _, regions),
@@ -1062,9 +1064,9 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         }
                         let qualification_matches = !existing_qualified
                             || expr.result.map(ValueType::qualification)
-                                == Some(target_ty.qualification());
+                                == Some(target_type.qualification());
                         if inner.result == Some(inner_target) && qualification_matches {
-                            expr.result = Some(target_ty);
+                            expr.result = Some(target_type);
                             let selected = self
                                 .context
                                 .dense_index
@@ -1080,7 +1082,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                                     syntax_trees::item::Item::Domain(domain) => Some(domain),
                                     _ => None,
                                 });
-                            if let Some(new_scalar) = target_ty.scalar()
+                            if let Some(new_scalar) = target_type.scalar()
                                 && old_scalar != Some(new_scalar)
                                 && let Ok(Some(relowered)) = self
                                     .lower_domain_entry_clauses_for_cast(cast, new_scalar, selected)
@@ -1090,7 +1092,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         }
                     }
                     _ => {
-                        self.coerce_literal_expression(value_handle, expr, target_ty);
+                        self.coerce_literal_expression(value_handle, expr, target_type);
                     }
                 }
             }
@@ -1098,21 +1100,21 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 let inner_handle = unary.operand;
                 match &mut expr.kind {
                     ExpressionKind::BitwiseNot(operand) => {
-                        if operand.result != Some(target_ty) {
+                        if operand.result != Some(target_type) {
                             self.coerce_literal_expression(
                                 inner_handle,
                                 std::sync::Arc::make_mut(operand),
-                                target_ty,
+                                target_type,
                             );
                         }
-                        if operand.result == Some(target_ty) {
-                            expr.result = Some(target_ty);
+                        if operand.result == Some(target_type) {
+                            expr.result = Some(target_type);
                         }
                     }
                     ExpressionKind::Strict { left, right, .. } => {
                         // Unary `-x` lowers as `0 - x`.
                         if let ExpressionKind::Integer(_) = left.kind
-                            && let ValueType::Scalar(ScalarType::Integer(int_ty), _) = target_ty
+                            && let ValueType::Scalar(ScalarType::Integer(int_ty), _) = target_type
                         {
                             let zero = match int_ty.sign() {
                                 IntegerSign::Signed => IntegerValue::Signed(0),
@@ -1120,17 +1122,17 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                             };
                             let left = std::sync::Arc::make_mut(left);
                             left.kind = ExpressionKind::Integer(zero);
-                            left.result = Some(target_ty);
+                            left.result = Some(target_type);
                         }
-                        if right.result != Some(target_ty) {
+                        if right.result != Some(target_type) {
                             self.coerce_literal_expression(
                                 inner_handle,
                                 std::sync::Arc::make_mut(right),
-                                target_ty,
+                                target_type,
                             );
                         }
-                        if left.result == Some(target_ty) && right.result == Some(target_ty) {
-                            expr.result = Some(target_ty);
+                        if left.result == Some(target_type) && right.result == Some(target_type) {
+                            expr.result = Some(target_type);
                         }
                     }
                     _ => {}
@@ -1144,24 +1146,24 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     BinaryOperator::ShiftLeft | BinaryOperator::ShiftRight
                 );
                 if let ExpressionKind::Strict { left, right, .. } = &mut expr.kind {
-                    if left.result != Some(target_ty) {
+                    if left.result != Some(target_type) {
                         self.coerce_literal_expression(
                             left_handle,
                             std::sync::Arc::make_mut(left),
-                            target_ty,
+                            target_type,
                         );
                     }
-                    if !is_shift && right.result != Some(target_ty) {
+                    if !is_shift && right.result != Some(target_type) {
                         self.coerce_literal_expression(
                             right_handle,
                             std::sync::Arc::make_mut(right),
-                            target_ty,
+                            target_type,
                         );
                     }
-                    if left.result == Some(target_ty)
-                        && (is_shift || right.result == Some(target_ty))
+                    if left.result == Some(target_type)
+                        && (is_shift || right.result == Some(target_type))
                     {
-                        expr.result = Some(target_ty);
+                        expr.result = Some(target_type);
                     }
                 }
             }
@@ -1170,28 +1172,29 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     callee: CallTarget::Boundary { boundary, .. },
                     ..
                 } = &mut expr.kind
-                    && expr.result != Some(target_ty)
+                    && expr.result != Some(target_type)
                     && expr
                         .result
                         .and_then(|ty| ty.qualified(crate::body::Qualification::NONE))
-                        == target_ty.qualified(crate::body::Qualification::NONE)
-                    && let Some(rebound) =
-                        self.context.rebind_boundary_overload(*boundary, target_ty)
+                        == target_type.qualified(crate::body::Qualification::NONE)
+                    && let Some(rebound) = self
+                        .context
+                        .rebind_boundary_overload(*boundary, target_type)
                 {
                     *boundary = rebound;
-                    expr.result = Some(target_ty);
+                    expr.result = Some(target_type);
                 }
             }
             (ExpressionNode::Borrow(borrow), _) => {
                 let target_is_reference = matches!(
-                    target_ty,
+                    target_type,
                     ValueType::Record(record, _, _)
                         if matches!(
                             self.context.records.get(record).map(|row| &row.shape),
                             Some(StorageShape::Reference { .. })
                         )
                 );
-                let expr_is_reference = matches!(
+                let expression_is_reference = matches!(
                     expr.result,
                     Some(ValueType::Record(record, _, _))
                         if matches!(
@@ -1199,7 +1202,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                             Some(StorageShape::Reference { .. })
                         )
                 );
-                if expr_is_reference && !target_is_reference {
+                if expression_is_reference && !target_is_reference {
                     return;
                 }
                 if let ExpressionKind::Borrow { place, home, .. } = &mut expr.kind {
@@ -1209,31 +1212,31 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         ExpressionKind::OwnedTemporary {
                             value, scalar_home, ..
                         } => {
-                            if value.result != Some(target_ty) {
+                            if value.result != Some(target_type) {
                                 self.coerce_literal_expression(
                                     target_handle,
                                     std::sync::Arc::make_mut(value),
-                                    target_ty,
+                                    target_type,
                                 );
                             }
-                            if value.result == Some(target_ty) {
-                                *scalar_home = match target_ty {
+                            if value.result == Some(target_type) {
+                                *scalar_home = match target_type {
                                     ValueType::Scalar(scalar, qual) => Some(
                                         self.context.intern_scalar_element_record(scalar, qual),
                                     ),
                                     _ => None,
                                 };
-                                place.result = Some(target_ty);
-                                expr.result = Some(target_ty);
+                                place.result = Some(target_type);
+                                expr.result = Some(target_type);
                             }
                         }
                         _ => {
-                            if place.result != Some(target_ty) {
-                                self.coerce_literal_expression(target_handle, place, target_ty);
+                            if place.result != Some(target_type) {
+                                self.coerce_literal_expression(target_handle, place, target_type);
                             }
-                            if place.result == Some(target_ty) {
+                            if place.result == Some(target_type) {
                                 if matches!(place.kind, ExpressionKind::Slot(_))
-                                    && let ValueType::Scalar(scalar, qualification) = target_ty
+                                    && let ValueType::Scalar(scalar, qualification) = target_type
                                 {
                                     if qualification.policy.is_some() {
                                         self.context
@@ -1243,7 +1246,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                                         self.context.scalar_home_identity(scalar, qualification),
                                     );
                                 }
-                                expr.result = Some(target_ty);
+                                expr.result = Some(target_type);
                             }
                         }
                     }
@@ -1348,7 +1351,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
 
     fn adapt_parameter(
         &mut self,
-        arg_handle: ExpressionHandle,
+        argument_handle: ExpressionHandle,
         mut arg_expr: Expression,
         position: usize,
         callee_sig_info: Option<&(
@@ -1360,7 +1363,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             if let Some(&expected_ty) = params.get(position)
                 && arg_expr.result != Some(expected_ty)
             {
-                self.coerce_literal_expression(arg_handle, &mut arg_expr, expected_ty);
+                self.coerce_literal_expression(argument_handle, &mut arg_expr, expected_ty);
             }
             let is_reinterpreting_borrow = match &arg_expr.kind {
                 ExpressionKind::Borrow { place, window, .. } => {
@@ -1386,7 +1389,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 && (!matches!(arg_expr.kind, ExpressionKind::Borrow { .. })
                     || is_reinterpreting_borrow)
             {
-                let arg_source = arg_expr.source;
+                let argument_source = arg_expr.source;
                 let is_ref_descriptor = matches!(
                     arg_expr.result,
                     Some(ValueType::Record(rec_id, _, _))
@@ -1399,19 +1402,19 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 // Forward its storage without opening an inner descriptor.
                 let forwards_parameter = matches!(arg_expr.kind, ExpressionKind::Slot(slot)
                     if self.scope.is_borrowed(slot) && params.get(position).copied() == arg_expr.result);
-                let place_expr = if is_ref_descriptor && !forwards_parameter {
+                let place_expression = if is_ref_descriptor && !forwards_parameter {
                     let referent_ty = params.get(position).copied().or(arg_expr.result);
                     Expression::new(
                         ExpressionKind::Referent(std::sync::Arc::new(arg_expr)),
                         referent_ty,
-                        arg_source,
+                        argument_source,
                     )
                 } else {
                     arg_expr
                 };
-                let arg_result = place_expr.result;
-                let home = if matches!(place_expr.kind, ExpressionKind::Slot(_))
-                    && let Some(ValueType::Scalar(scalar, qualification)) = arg_result
+                let argument_result = place_expression.result;
+                let home = if matches!(place_expression.kind, ExpressionKind::Slot(_))
+                    && let Some(ValueType::Scalar(scalar, qualification)) = argument_result
                 {
                     Some(self.context.scalar_home_identity(scalar, qualification))
                 } else {
@@ -1420,12 +1423,12 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 return Expression::new(
                     ExpressionKind::Borrow {
                         access,
-                        place: std::sync::Arc::new(place_expr),
+                        place: std::sync::Arc::new(place_expression),
                         home,
                         window: None,
                     },
-                    arg_result,
-                    arg_source,
+                    argument_result,
+                    argument_source,
                 );
             }
             return arg_expr;
@@ -1435,9 +1438,9 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         if let ExpressionKind::Slot(slot) = arg_expr.kind
             && let Some(access) = self.scope.borrowed_access(slot)
         {
-            let arg_result = arg_expr.result;
-            let arg_source = arg_expr.source;
-            let home = match arg_result {
+            let argument_result = arg_expr.result;
+            let argument_source = arg_expr.source;
+            let home = match argument_result {
                 Some(ValueType::Scalar(scalar, qualification)) => {
                     Some(self.context.scalar_home_identity(scalar, qualification))
                 }
@@ -1450,8 +1453,8 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     home,
                     window: None,
                 },
-                arg_result,
-                arg_source,
+                argument_result,
+                argument_source,
             );
         }
         arg_expr
@@ -1707,11 +1710,14 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         match &mut expr.kind {
             ExpressionKind::Match { arms, default, .. } => {
                 crate::body::expressions::mutate_arc_slice(arms, |arms| {
-                    for (_, arm_expr) in arms.iter_mut() {
-                        let placeholder =
-                            Expression::new(ExpressionKind::Boolean(false), None, arm_expr.source);
-                        let taken = std::mem::replace(arm_expr, placeholder);
-                        *arm_expr = self.wrap_returned_reference(taken);
+                    for (_, arm_expression) in arms.iter_mut() {
+                        let placeholder = Expression::new(
+                            ExpressionKind::Boolean(false),
+                            None,
+                            arm_expression.source,
+                        );
+                        let taken = std::mem::replace(arm_expression, placeholder);
+                        *arm_expression = self.wrap_returned_reference(taken);
                     }
                 });
                 if let Some(default_expr) = default.take() {
@@ -1778,7 +1784,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 }
                 return expr;
             }
-            let expr_source = expr.source;
+            let expression_source = expr.source;
             let home = if matches!(expr.kind, ExpressionKind::Slot(_))
                 && let Some(ValueType::Scalar(scalar, qualification)) = expr.result
             {
@@ -1795,7 +1801,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     window: None,
                 },
                 ret_result,
-                expr_source,
+                expression_source,
             );
         }
         // When returning a borrowed slice (`@mutable [T]` / `@[T]`), unwrap a
@@ -1854,5 +1860,21 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             return std::sync::Arc::unwrap_or_clone(place);
         }
         expr
+    }
+}
+
+pub(super) fn reference_lifetime_name(
+    syntax: &syntax_trees::SyntaxTrees,
+    reference: syntax_trees::types::TypeReferenceHandle,
+) -> Option<String> {
+    if !reference.is_valid() {
+        return None;
+    }
+    match syntax.type_references.type_reference(reference) {
+        syntax_trees::types::TypeReferenceNode::Reference {
+            lifetime: Some(lifetime_name),
+            ..
+        } => Some(lifetime_name.as_str(syntax).to_owned()),
+        _ => None,
     }
 }

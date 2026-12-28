@@ -64,7 +64,8 @@ machine do_deposit(
     index: i32 in |numeric_policy|::Wrapping,
     amount: i32 in |numeric_policy|::Wrapping
 )
-    terminates? {
+    terminates?
+{
     transition index == 0 {
         true -> dep0(main, amount),
         _ -> dep_try1(main, index, amount)
@@ -74,7 +75,8 @@ machine do_deposit(
         main: @mutable Main,
         amount: i32 in |numeric_policy|::Wrapping
     )
-        terminates? {
+        terminates?
+    {
         main.accounts[0].balance = main.accounts[0].balance + amount;
     }
 
@@ -83,7 +85,8 @@ machine do_deposit(
         index: i32 in |numeric_policy|::Wrapping,
         amount: i32 in |numeric_policy|::Wrapping
     )
-        terminates? {
+        terminates?
+    {
         transition index == 1 {
             true -> dep1(main, amount),
             _ -> dep_try2(main, index, amount)
@@ -94,7 +97,8 @@ machine do_deposit(
         main: @mutable Main,
         amount: i32 in |numeric_policy|::Wrapping
     )
-        terminates? {
+        terminates?
+    {
         main.accounts[1].balance = main.accounts[1].balance + amount;
     }
 
@@ -103,7 +107,8 @@ machine do_deposit(
         index: i32 in |numeric_policy|::Wrapping,
         amount: i32 in |numeric_policy|::Wrapping
     )
-        terminates? {
+        terminates?
+    {
         transition index == 2 {
             true -> dep2(main, amount),
             _ -> dep3(main, amount)
@@ -114,7 +119,8 @@ machine do_deposit(
         main: @mutable Main,
         amount: i32 in |numeric_policy|::Wrapping
     )
-        terminates? {
+        terminates?
+    {
         main.accounts[2].balance = main.accounts[2].balance + amount;
     }
 
@@ -122,7 +128,8 @@ machine do_deposit(
         main: @mutable Main,
         amount: i32 in |numeric_policy|::Wrapping
     )
-        terminates? {
+        terminates?
+    {
         main.accounts[3].balance = main.accounts[3].balance + amount;
     }
 }
@@ -132,7 +139,8 @@ machine do_withdraw(
     index: i32 in |numeric_policy|::Wrapping,
     amount: i32 in |numeric_policy|::Wrapping
 )
-    terminates? {
+    terminates?
+{
     transition index == 0 {
         true -> wd0(main, amount),
         _ -> wd_try1(main, index, amount)
@@ -142,7 +150,8 @@ machine do_withdraw(
         main: @mutable Main,
         amount: i32 in |numeric_policy|::Wrapping
     )
-        terminates? {
+        terminates?
+    {
         main.accounts[0].balance = main.accounts[0].balance - amount;
     }
 
@@ -151,7 +160,8 @@ machine do_withdraw(
         index: i32 in |numeric_policy|::Wrapping,
         amount: i32 in |numeric_policy|::Wrapping
     )
-        terminates? {
+        terminates?
+    {
         transition index == 1 {
             true -> wd1(main, amount),
             _ -> wd_try2(main, index, amount)
@@ -162,7 +172,8 @@ machine do_withdraw(
         main: @mutable Main,
         amount: i32 in |numeric_policy|::Wrapping
     )
-        terminates? {
+        terminates?
+    {
         main.accounts[1].balance = main.accounts[1].balance - amount;
     }
 
@@ -171,7 +182,8 @@ machine do_withdraw(
         index: i32 in |numeric_policy|::Wrapping,
         amount: i32 in |numeric_policy|::Wrapping
     )
-        terminates? {
+        terminates?
+    {
         transition index == 2 {
             true -> wd2(main, amount),
             _ -> wd3(main, amount)
@@ -182,7 +194,8 @@ machine do_withdraw(
         main: @mutable Main,
         amount: i32 in |numeric_policy|::Wrapping
     )
-        terminates? {
+        terminates?
+    {
         main.accounts[2].balance = main.accounts[2].balance - amount;
     }
 
@@ -190,7 +203,8 @@ machine do_withdraw(
         main: @mutable Main,
         amount: i32 in |numeric_policy|::Wrapping
     )
-        terminates? {
+        terminates?
+    {
         main.accounts[3].balance = main.accounts[3].balance - amount;
     }
 }
@@ -199,7 +213,8 @@ machine do_freeze(
     main: @mutable Main,
     index: i32 in |numeric_policy|::Wrapping
 )
-    terminates? {
+    terminates?
+{
     transition index == 0 {
         true -> fr0(main),
         _ -> fr_try1(main, index)
@@ -208,7 +223,8 @@ machine do_freeze(
     machine fr0(
         main: @mutable Main
     )
-        terminates? {
+        terminates?
+    {
         main.accounts[0].frozen = 1 as + |numeric_policy|::Wrapping;
     }
 
@@ -216,7 +232,8 @@ machine do_freeze(
         main: @mutable Main,
         index: i32 in |numeric_policy|::Wrapping
     )
-        terminates? {
+        terminates?
+    {
         transition index == 1 {
             true -> fr1(main),
             _ -> fr_try2(main, index)
@@ -226,7 +243,8 @@ machine do_freeze(
     machine fr1(
         main: @mutable Main
     )
-        terminates? {
+        terminates?
+    {
         main.accounts[1].frozen = 1 as + |numeric_policy|::Wrapping;
     }
 
@@ -234,7 +252,8 @@ machine do_freeze(
         main: @mutable Main,
         index: i32 in |numeric_policy|::Wrapping
     )
-        terminates? {
+        terminates?
+    {
         transition index == 2 {
             true -> fr2(main),
             _ -> fr3(main)
@@ -244,14 +263,16 @@ machine do_freeze(
     machine fr2(
         main: @mutable Main
     )
-        terminates? {
+        terminates?
+    {
         main.accounts[2].frozen = 1 as + |numeric_policy|::Wrapping;
     }
 
     machine fr3(
         main: @mutable Main
     )
-        terminates? {
+        terminates?
+    {
         main.accounts[3].frozen = 1 as + |numeric_policy|::Wrapping;
     }
 }
@@ -260,7 +281,8 @@ machine do_unfreeze(
     main: @mutable Main,
     index: i32 in |numeric_policy|::Wrapping
 )
-    terminates? {
+    terminates?
+{
     transition index == 0 {
         true -> uf0(main),
         _ -> uf_try1(main, index)
@@ -269,7 +291,8 @@ machine do_unfreeze(
     machine uf0(
         main: @mutable Main
     )
-        terminates? {
+        terminates?
+    {
         main.accounts[0].frozen = 0 as + |numeric_policy|::Wrapping;
     }
 
@@ -277,7 +300,8 @@ machine do_unfreeze(
         main: @mutable Main,
         index: i32 in |numeric_policy|::Wrapping
     )
-        terminates? {
+        terminates?
+    {
         transition index == 1 {
             true -> uf1(main),
             _ -> uf_try2(main, index)
@@ -287,7 +311,8 @@ machine do_unfreeze(
     machine uf1(
         main: @mutable Main
     )
-        terminates? {
+        terminates?
+    {
         main.accounts[1].frozen = 0 as + |numeric_policy|::Wrapping;
     }
 
@@ -295,7 +320,8 @@ machine do_unfreeze(
         main: @mutable Main,
         index: i32 in |numeric_policy|::Wrapping
     )
-        terminates? {
+        terminates?
+    {
         transition index == 2 {
             true -> uf2(main),
             _ -> uf3(main)
@@ -305,14 +331,16 @@ machine do_unfreeze(
     machine uf2(
         main: @mutable Main
     )
-        terminates? {
+        terminates?
+    {
         main.accounts[2].frozen = 0 as + |numeric_policy|::Wrapping;
     }
 
     machine uf3(
         main: @mutable Main
     )
-        terminates? {
+        terminates?
+    {
         main.accounts[3].frozen = 0 as + |numeric_policy|::Wrapping;
     }
 }
@@ -322,7 +350,8 @@ machine is_frozen(
     main: @mutable Main,
     index: i32 in |numeric_policy|::Wrapping
 ) -> i32 in |numeric_policy|::Wrapping
-    terminates? {
+    terminates?
+{
     transition index == 0 {
         true -> (main.accounts[0].frozen),
         _ -> try_f1(main, index)
@@ -332,7 +361,8 @@ machine is_frozen(
         main: @mutable Main,
         index: i32 in |numeric_policy|::Wrapping
     ) -> i32 in |numeric_policy|::Wrapping
-        terminates? {
+        terminates?
+    {
         transition index == 1 {
             true -> (main.accounts[1].frozen),
             _ -> try_f2(main, index)
@@ -343,7 +373,8 @@ machine is_frozen(
         main: @mutable Main,
         index: i32 in |numeric_policy|::Wrapping
     ) -> i32 in |numeric_policy|::Wrapping
-        terminates? {
+        terminates?
+    {
         transition index == 2 {
             true -> (main.accounts[2].frozen),
             _ -> (main.accounts[3].frozen)
@@ -356,7 +387,8 @@ machine balance_of(
     main: @mutable Main,
     index: i32 in |numeric_policy|::Wrapping
 ) -> i32 in |numeric_policy|::Wrapping
-    terminates? {
+    terminates?
+{
     main.query_count = main.query_count + 1;
     transition index == 0 {
         true -> read0(main),
@@ -366,7 +398,8 @@ machine balance_of(
     machine read0(
         main: @mutable Main
     ) -> i32 in |numeric_policy|::Wrapping
-        terminates? {
+        terminates?
+    {
         let right: i32 in |numeric_policy|::Wrapping = main.accounts[0].balance;
         transition {
             _ -> (right)
@@ -377,7 +410,8 @@ machine balance_of(
         main: @mutable Main,
         index: i32 in |numeric_policy|::Wrapping
     ) -> i32 in |numeric_policy|::Wrapping
-        terminates? {
+        terminates?
+    {
         transition index == 1 {
             true -> read1(main),
             _ -> try2(main, index)
@@ -387,7 +421,8 @@ machine balance_of(
     machine read1(
         main: @mutable Main
     ) -> i32 in |numeric_policy|::Wrapping
-        terminates? {
+        terminates?
+    {
         let right: i32 in |numeric_policy|::Wrapping = main.accounts[1].balance;
         transition {
             _ -> (right)
@@ -398,7 +433,8 @@ machine balance_of(
         main: @mutable Main,
         index: i32 in |numeric_policy|::Wrapping
     ) -> i32 in |numeric_policy|::Wrapping
-        terminates? {
+        terminates?
+    {
         transition index == 2 {
             true -> read2(main),
             _ -> read3(main)
@@ -408,7 +444,8 @@ machine balance_of(
     machine read2(
         main: @mutable Main
     ) -> i32 in |numeric_policy|::Wrapping
-        terminates? {
+        terminates?
+    {
         let right: i32 in |numeric_policy|::Wrapping = main.accounts[2].balance;
         transition {
             _ -> (right)
@@ -418,7 +455,8 @@ machine balance_of(
     machine read3(
         main: @mutable Main
     ) -> i32 in |numeric_policy|::Wrapping
-        terminates? {
+        terminates?
+    {
         let right: i32 in |numeric_policy|::Wrapping = main.accounts[3].balance;
         transition {
             _ -> (right)
@@ -430,7 +468,8 @@ machine balance_of(
 machine total(
     main: @mutable Main
 ) -> i32 in |numeric_policy|::Wrapping
-    terminates? {
+    terminates?
+{
     let target: i32 in |numeric_policy|::Wrapping = main.accounts[0].balance + main.accounts[1].balance + main.accounts[2].balance + main.accounts[3].balance;
     transition {
         _ -> (target)
@@ -443,7 +482,8 @@ machine apply(
     index: i32 in |numeric_policy|::Wrapping,
     tx: Transaction
 )
-    terminates? {
+    terminates?
+{
     transition tx {
         Transaction::Deposit { amount } -> check_frozen_dep(main, index, amount),
         Transaction::Withdraw { amount } -> check_frozen_wd(main, index, amount),
@@ -458,7 +498,8 @@ machine apply(
         index: i32 in |numeric_policy|::Wrapping,
         amount: i32 in |numeric_policy|::Wrapping
     )
-        terminates? {
+        terminates?
+    {
         let frozen: i32 in |numeric_policy|::Wrapping = is_frozen(main, index);
         transition frozen == 0 {
             true -> exec_dep(main, index, amount),
@@ -471,7 +512,8 @@ machine apply(
         index: i32 in |numeric_policy|::Wrapping,
         amount: i32 in |numeric_policy|::Wrapping
     )
-        terminates? {
+        terminates?
+    {
         do_deposit(main, index, amount);
     }
 
@@ -480,7 +522,8 @@ machine apply(
         index: i32 in |numeric_policy|::Wrapping,
         amount: i32 in |numeric_policy|::Wrapping
     )
-        terminates? {
+        terminates?
+    {
         let frozen: i32 in |numeric_policy|::Wrapping = is_frozen(main, index);
         transition frozen == 0 {
             true -> exec_wd(main, index, amount),
@@ -493,7 +536,8 @@ machine apply(
         index: i32 in |numeric_policy|::Wrapping,
         amount: i32 in |numeric_policy|::Wrapping
     )
-        terminates? {
+        terminates?
+    {
         do_withdraw(main, index, amount);
     }
 
@@ -503,7 +547,8 @@ machine apply(
         to: i32 in |numeric_policy|::Wrapping,
         amount: i32 in |numeric_policy|::Wrapping
     )
-        terminates? {
+        terminates?
+    {
         do_withdraw(main, index, amount);
         do_deposit(main, to, amount);
     }
@@ -512,7 +557,8 @@ machine apply(
         main: @mutable Main,
         index: i32 in |numeric_policy|::Wrapping
     )
-        terminates? {
+        terminates?
+    {
         do_freeze(main, index);
     }
 
@@ -520,21 +566,24 @@ machine apply(
         main: @mutable Main,
         index: i32 in |numeric_policy|::Wrapping
     )
-        terminates? {
+        terminates?
+    {
         do_unfreeze(main, index);
     }
 
     machine do_query(
         main: @mutable Main
     )
-        terminates? {
+        terminates?
+    {
         main.query_count = main.query_count + 1;
     }
 
     machine done(
         main: @mutable Main
     )
-        terminates? {
+        terminates?
+    {
     }
 }
 
@@ -544,7 +593,8 @@ machine main(
 )
     terminates?
     blocks?
-    reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+    reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput
+{
     |console|::Console::write_line("account_ledger: event-sourced account ledger -- case-payload dispatch, frozen gates, value-call checksums");
     apply(main, 0 as + |numeric_policy|::Wrapping, Transaction::Deposit { amount: 100 as + |numeric_policy|::Wrapping });
     apply(main, 1 as + |numeric_policy|::Wrapping, Transaction::Deposit { amount: 200 as + |numeric_policy|::Wrapping });
@@ -567,7 +617,8 @@ machine main(
         main: @mutable Main
     )
         terminates?
-        blocks? {
+        blocks?
+    {
         |console|::Console::write_line("FAIL: raw acc[0].balance wrong -- expected 40 (exit 71)");
         |console|::Console::write_line("[press Enter to close]");
         _ = blocks? |console|::Console::read_line(@mutable main.pause[..]);
@@ -578,7 +629,8 @@ machine main(
         main: @mutable Main
     )
         terminates?
-        blocks? {
+        blocks?
+    {
         transition main.accounts[2].balance == 30 {
             true -> blocks? raw_check_acc1(main),
             _ -> blocks? bad_raw2(main)
@@ -589,7 +641,8 @@ machine main(
         main: @mutable Main
     )
         terminates?
-        blocks? {
+        blocks?
+    {
         |console|::Console::write_line("FAIL: raw acc[2].balance wrong -- expected 30 (exit 72)");
         |console|::Console::write_line("[press Enter to close]");
         _ = blocks? |console|::Console::read_line(@mutable main.pause[..]);
@@ -600,7 +653,8 @@ machine main(
         main: @mutable Main
     )
         terminates?
-        blocks? {
+        blocks?
+    {
         transition main.accounts[1].balance == 120 {
             true -> blocks? raw_check_acc3(main),
             _ -> blocks? bad_raw1(main)
@@ -611,7 +665,8 @@ machine main(
         main: @mutable Main
     )
         terminates?
-        blocks? {
+        blocks?
+    {
         |console|::Console::write_line("FAIL: raw acc[1].balance wrong -- expected 120 (exit 73)");
         |console|::Console::write_line("[press Enter to close]");
         _ = blocks? |console|::Console::read_line(@mutable main.pause[..]);
@@ -622,7 +677,8 @@ machine main(
         main: @mutable Main
     )
         terminates?
-        blocks? {
+        blocks?
+    {
         transition main.accounts[3].balance == 40 {
             true -> blocks? vcall_check_b0(main),
             _ -> blocks? bad_raw3(main)
@@ -633,7 +689,8 @@ machine main(
         main: @mutable Main
     )
         terminates?
-        blocks? {
+        blocks?
+    {
         |console|::Console::write_line("FAIL: raw acc[3].balance wrong -- expected 40 (exit 74)");
         |console|::Console::write_line("[press Enter to close]");
         _ = blocks? |console|::Console::read_line(@mutable main.pause[..]);
@@ -645,10 +702,11 @@ machine main(
         main: @mutable Main
     )
         terminates?
-        blocks? {
-        let b0: i32 in |numeric_policy|::Wrapping = balance_of(main, 0 as + |numeric_policy|::Wrapping);
-        transition b0 == 40 {
-            true -> blocks? vcall_check_b2(main, b0),
+        blocks?
+    {
+        let first_account_balance: i32 in |numeric_policy|::Wrapping = balance_of(main, 0 as + |numeric_policy|::Wrapping);
+        transition first_account_balance == 40 {
+            true -> blocks? vcall_check_b2(main, first_account_balance),
             _ -> blocks? bad_vcall0(main)
         }
     }
@@ -657,7 +715,8 @@ machine main(
         main: @mutable Main
     )
         terminates?
-        blocks? {
+        blocks?
+    {
         |console|::Console::write_line("FAIL: balance_of(0) value-call read wrong -- expected 40 (exit 75)");
         |console|::Console::write_line("[press Enter to close]");
         _ = blocks? |console|::Console::read_line(@mutable main.pause[..]);
@@ -666,13 +725,14 @@ machine main(
 
     machine vcall_check_b2(
         main: @mutable Main,
-        b0: i32 in |numeric_policy|::Wrapping
+        first_account_balance: i32 in |numeric_policy|::Wrapping
     )
         terminates?
-        blocks? {
-        let b2: i32 in |numeric_policy|::Wrapping = balance_of(main, 2 as + |numeric_policy|::Wrapping);
-        transition b2 == 30 {
-            true -> blocks? vcall_check_sum(main, b0, b2),
+        blocks?
+    {
+        let third_account_balance: i32 in |numeric_policy|::Wrapping = balance_of(main, 2 as + |numeric_policy|::Wrapping);
+        transition third_account_balance == 30 {
+            true -> blocks? vcall_check_sum(main, first_account_balance, third_account_balance),
             _ -> blocks? bad_vcall2(main)
         }
     }
@@ -681,7 +741,8 @@ machine main(
         main: @mutable Main
     )
         terminates?
-        blocks? {
+        blocks?
+    {
         |console|::Console::write_line("FAIL: balance_of(2) value-call read wrong -- expected 30 (exit 76)");
         |console|::Console::write_line("[press Enter to close]");
         _ = blocks? |console|::Console::read_line(@mutable main.pause[..]);
@@ -692,12 +753,13 @@ machine main(
     // balance_of(0) + balance_of(2) = 40 + 30 = 70 (the key checksum).
     machine vcall_check_sum(
         main: @mutable Main,
-        b0: i32 in |numeric_policy|::Wrapping,
-        b2: i32 in |numeric_policy|::Wrapping
+        first_account_balance: i32 in |numeric_policy|::Wrapping,
+        third_account_balance: i32 in |numeric_policy|::Wrapping
     )
         terminates?
-        blocks? {
-        let checksum: i32 in |numeric_policy|::Wrapping = b0 + b2;
+        blocks?
+    {
+        let checksum: i32 in |numeric_policy|::Wrapping = first_account_balance + third_account_balance;
         transition checksum == 70 {
             true -> blocks? check_total(main),
             _ -> blocks? bad_sum(main)
@@ -708,7 +770,8 @@ machine main(
         main: @mutable Main
     )
         terminates?
-        blocks? {
+        blocks?
+    {
         |console|::Console::write_line("FAIL: balance_of(0)+balance_of(2) checksum wrong -- expected 70 (exit 77)");
         |console|::Console::write_line("[press Enter to close]");
         _ = blocks? |console|::Console::read_line(@mutable main.pause[..]);
@@ -720,7 +783,8 @@ machine main(
         main: @mutable Main
     )
         terminates?
-        blocks? {
+        blocks?
+    {
         let target: i32 in |numeric_policy|::Wrapping = total(main);
         transition target == 230 {
             true -> blocks? good(main),
@@ -732,7 +796,8 @@ machine main(
         main: @mutable Main
     )
         terminates?
-        blocks? {
+        blocks?
+    {
         |console|::Console::write_line("FAIL: total() wrong -- expected 230 (exit 78)");
         |console|::Console::write_line("[press Enter to close]");
         _ = blocks? |console|::Console::read_line(@mutable main.pause[..]);
@@ -743,7 +808,8 @@ machine main(
         main: @mutable Main
     )
         terminates?
-        blocks? {
+        blocks?
+    {
         |console|::Console::write_line("PASS: all 4 balances + value-call checksum 70 + total 230 verified (exit 70)");
         |console|::Console::write_line("[press Enter to close]");
         _ = blocks? |console|::Console::read_line(@mutable main.pause[..]);
@@ -755,7 +821,8 @@ machine main(
 machine entry_start()
     terminates?
     blocks?
-    reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+    reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput
+{
     mutable entry_storage: Main;
     blocks? main(@mutable entry_storage);
 }

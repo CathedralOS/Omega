@@ -169,24 +169,24 @@ machine check_numeric_literal_loop(
             match budget == 0u64 {
                 true -> false,
                 false -> {
-                    let top_len: u64 = stack_len - 1u64;
-                    let handle: u32 = stack[top_len];
+                    let top_length: u64 = stack_len - 1u64;
+                    let handle: u32 = stack[top_length];
                     let index: u64 = handle as u64;
                     match index < nodes.length {
                         false -> false,
                         true -> {
                             let node: NumericExprNode = nodes[index];
                             match node.kind {
-                                0u8 -> check_numeric_literal_loop(nodes, stack, top_len, budget - 1u64),
+                                0u8 -> check_numeric_literal_loop(nodes, stack, top_length, budget - 1u64),
                                 1u8 -> {
-                                    let second_param: ExprPushResult = push_expr(stack, top_len, node.left);
+                                    let second_param: ExprPushResult = push_expr(stack, top_length, node.left);
                                     match second_param.ok {
                                         false -> false,
                                         true -> check_numeric_literal_loop(nodes, stack, second_param.len, budget - 1u64)
                                     }
                                 },
                                 2u8 -> {
-                                    let second_point: ExprPushResult = push_expr(stack, top_len, node.right);
+                                    let second_point: ExprPushResult = push_expr(stack, top_length, node.right);
                                     match second_point.ok {
                                         false -> false,
                                         true -> {
@@ -223,10 +223,10 @@ public machine is_numeric_literal_expr_tree(
                 3u8 -> false,
                 _ -> {
                     let budget: u64 = stack.length;
-                    let first_param: ExprPushResult = push_expr(stack, 0u64, root);
-                    match first_param.ok {
+                    let first_expression_push_result: ExprPushResult = push_expr(stack, 0u64, root);
+                    match first_expression_push_result.ok {
                         false -> false,
-                        true -> check_numeric_literal_loop(nodes, stack, first_param.len, budget)
+                        true -> check_numeric_literal_loop(nodes, stack, first_expression_push_result.len, budget)
                     }
                 }
             }

@@ -102,14 +102,14 @@ pub(super) fn emit_group_laws(
         let nrec = (decl_level core.nat_rec, 0);
         [P: (arrow int_type, (type_sort 0))]
         => {
-            let r1 = (arrow
+            let function_type_1 = (arrow
                 (pi [x: int_type]
                     (arrow (apply (var P), (var x)), (apply (var P), (call core.int_pred, (var x))))),
                 (pi [x: int_type] (apply (var P), (var x))));
             (arrow (apply (var P), (decl core.int_zero)),
                 (pi [x: int_type]
                     (arrow (apply (var P), (var x)), (apply (var P), (call core.int_succ, (var x))))),
-                r1)
+                function_type_1)
         }
         := (lam [
             h0: (apply (var P), (decl core.int_zero)),
@@ -283,14 +283,14 @@ pub(super) fn emit_group_laws(
                     let p_ax = (call core.int_pred, ax);
                     let sp_ax = (call core.int_succ, p_ax);
                     let apx = (call core.int_add, (var a), px);
-                    let e5 = (cong int_type, int_type, (decl core.int_succ), p_ax, apx,
+                    let congruence_proof_5 = (cong int_type, int_type, (decl core.int_succ), p_ax, apx,
                         (sym int_type, apx, p_ax, (call int_add_pred_right, (var a), (var x))));
                     (trans_chain int_type, (call core.int_add, sa, px),
                         [(call core.int_pred, sax), (call int_add_pred_right, sa, (var x))],
                         [(call core.int_pred, s_ax), (cong int_type, int_type, (decl core.int_pred), sax, s_ax, (var ih))],
                         [ax, (call int_pred_succ, ax)],
                         [sp_ax, (sym int_type, sp_ax, ax, (call int_succ_pred, ax))],
-                        [(call core.int_succ, apx), e5])
+                        [(call core.int_succ, apx), congruence_proof_5])
                 })
             });
             (apply ind, motive, (refl int_type, (call core.int_succ, (var a))), hs, hp)
@@ -495,12 +495,12 @@ pub(super) fn emit_group_laws(
                         let nmotive2 = (lam [r: nat_type]
                             (id int_type, (call core.int_neg, (call core.int_nonneg, (var r))),
                                 (call core.int_succ, (call core.int_negsucc, (var r)))));
-                        let s2 = (lam [q: nat_type] {
-                            let ih2_ty = (id int_type, (call core.int_neg, (call core.int_nonneg, (var q))),
+                        let lambda_term_2 = (lam [q: nat_type] {
+                            let equality_type_2 = (id int_type, (call core.int_neg, (call core.int_nonneg, (var q))),
                                 (call core.int_succ, (call core.int_negsucc, (var q))));
-                            (lam [_ih2: ih2_ty] (refl int_type, (call core.int_negsucc, (var q))))
+                            (lam [_ih2: equality_type_2] (refl int_type, (call core.int_negsucc, (var q))))
                         });
-                        (apply nrec, nmotive2, (refl int_type, (decl core.int_zero)), s2, (var m))
+                        (apply nrec, nmotive2, (refl int_type, (decl core.int_zero)), lambda_term_2, (var m))
                     })
                 });
                 (apply nrec, nmotive, (refl int_type, (decl core.int_one)), succ_case, (var k))
@@ -624,16 +624,16 @@ pub(super) fn emit_group_laws(
                     let nanx = (call core.int_add, na, nx);
                     let m3 = (call core.int_pred, nanx);
                     let pnx = (call core.int_pred, nx);
-                    let m4 = (call core.int_add, na, pnx);
+                    let integer_sum_4 = (call core.int_add, na, pnx);
                     let nsx = (call core.int_neg, sx);
-                    let e5 = (cong int_type, int_type, (lam [_w: int_type] (call core.int_add, (call core.int_neg, (var a)), (var _w))), pnx,
+                    let congruence_proof_5 = (cong int_type, int_type, (lam [_w: int_type] (call core.int_add, (call core.int_neg, (var a)), (var _w))), pnx,
                         nsx, (sym int_type, nsx, pnx, (call int_neg_succ, (var x))));
                     (trans_chain int_type, (call core.int_neg, asx),
                         [(call core.int_neg, sax), (cong int_type, int_type, (decl core.int_neg), asx, sax, (call int_add_succ_right, (var a), (var x)))],
                         [(call core.int_pred, nax), (call int_neg_succ, ax)],
                         [m3, (cong int_type, int_type, (decl core.int_pred), nax, nanx, (var ih))],
-                        [m4, (sym int_type, m4, m3, (call int_add_pred_right, na, nx))],
-                        [(call core.int_add, na, nsx), e5])
+                        [integer_sum_4, (sym int_type, integer_sum_4, m3, (call int_add_pred_right, na, nx))],
+                        [(call core.int_add, na, nsx), congruence_proof_5])
                 })
             });
             let hp = (lam [x: int_type] {
@@ -650,16 +650,16 @@ pub(super) fn emit_group_laws(
                     let nanx = (call core.int_add, na, nx);
                     let m3 = (call core.int_succ, nanx);
                     let snx = (call core.int_succ, nx);
-                    let m4 = (call core.int_add, na, snx);
+                    let integer_sum_4 = (call core.int_add, na, snx);
                     let npx = (call core.int_neg, px);
-                    let e5 = (cong int_type, int_type, (lam [_w: int_type] (call core.int_add, (call core.int_neg, (var a)), (var _w))), snx,
+                    let congruence_proof_5 = (cong int_type, int_type, (lam [_w: int_type] (call core.int_add, (call core.int_neg, (var a)), (var _w))), snx,
                         npx, (sym int_type, npx, snx, (call int_neg_pred, (var x))));
                     (trans_chain int_type, (call core.int_neg, apx),
                         [(call core.int_neg, pax), (cong int_type, int_type, (decl core.int_neg), apx, pax, (call int_add_pred_right, (var a), (var x)))],
                         [(call core.int_succ, nax), (call int_neg_pred, ax)],
                         [m3, (cong int_type, int_type, (decl core.int_succ), nax, nanx, (var ih))],
-                        [m4, (sym int_type, m4, m3, (call int_add_succ_right, na, nx))],
-                        [(call core.int_add, na, npx), e5])
+                        [integer_sum_4, (sym int_type, integer_sum_4, m3, (call int_add_succ_right, na, nx))],
+                        [(call core.int_add, na, npx), congruence_proof_5])
                 })
             });
             (apply ind, motive, (refl int_type, (call core.int_neg, (var a))), hs, hp)
@@ -713,14 +713,14 @@ pub(super) fn emit_group_laws(
             let ny = (call core.int_neg, (var y));
             let yny = (call core.int_add, (var y), ny);
             let zero = (decl core.int_zero);
-            let a0 = (call core.int_add, (var a), zero);
+            let integer_sum_0 = (call core.int_add, (var a), zero);
             let a_yny = (call core.int_add, (var a), yny);
             let ay_ny = (call core.int_add, ay, ny);
             let e2 = (cong int_type, int_type, (lam [_w: int_type] (call core.int_add, (var a), (var _w))), zero, yny,
                 (sym int_type, yny, zero, (call int_add_neg_right, (var y))));
             let e4 = (cong int_type, int_type, (lam [_w: int_type] (call core.int_add, (var _w), (call core.int_neg, (var y)))), ay,
                 (var z), (var h));
-            (trans_chain int_type, (var a), [a0, (sym int_type, a0, (var a), (call int_add_zero_right, (var a)))],
+            (trans_chain int_type, (var a), [integer_sum_0, (sym int_type, integer_sum_0, (var a), (call int_add_zero_right, (var a)))],
                 [a_yny, e2], [ay_ny, (sym int_type, ay_ny, a_yny, (call int_add_assoc, (var a), (var y), ny))],
                 [(call core.int_add, (var z), ny), e4])
         }

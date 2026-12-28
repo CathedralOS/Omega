@@ -97,19 +97,19 @@ fn make_vreg(
 }
 
 fn push_scratch_vreg(
-    vregs: &mut Vec<VirtualRegister>,
+    virtual_registers: &mut Vec<VirtualRegister>,
     class: RegisterClassId,
     scalar_type: ScalarType,
-    inst_id: SelectedInstructionId,
+    instruction_id: SelectedInstructionId,
     operand: u16,
 ) -> u32 {
-    let id = vregs.len() as u32;
-    vregs.push(make_vreg(
+    let id = virtual_registers.len() as u32;
+    virtual_registers.push(make_vreg(
         id,
         scalar_type,
         class,
         VirtualRegisterOrigin::InstructionScratch {
-            instruction: inst_id,
+            instruction: instruction_id,
             operand,
         },
         None,
@@ -118,21 +118,21 @@ fn push_scratch_vreg(
 }
 
 fn push_result_vreg(
-    vregs: &mut Vec<VirtualRegister>,
+    virtual_registers: &mut Vec<VirtualRegister>,
     class: RegisterClassId,
     scalar_type: ScalarType,
-    inst_id: SelectedInstructionId,
+    instruction_id: SelectedInstructionId,
     source_value: ValueId,
     block: BlockId,
     node: u32,
 ) -> u32 {
-    let id = vregs.len() as u32;
-    vregs.push(make_vreg(
+    let id = virtual_registers.len() as u32;
+    virtual_registers.push(make_vreg(
         id,
         scalar_type,
         class,
         VirtualRegisterOrigin::InstructionResult {
-            instruction: inst_id,
+            instruction: instruction_id,
             source_value,
         },
         Some(operation_evidence::provenance::ValueDefinitionSite::Node { block, node }),
@@ -141,15 +141,15 @@ fn push_result_vreg(
 }
 
 fn push_param_vreg(
-    vregs: &mut Vec<VirtualRegister>,
+    virtual_registers: &mut Vec<VirtualRegister>,
     class: RegisterClassId,
     scalar_type: ScalarType,
     source_value: ValueId,
     block_index: u32,
     parameter_index: u16,
 ) -> u32 {
-    let id = vregs.len() as u32;
-    vregs.push(make_vreg(
+    let id = virtual_registers.len() as u32;
+    virtual_registers.push(make_vreg(
         id,
         scalar_type,
         class,
@@ -172,8 +172,8 @@ fn value_binding(
     argument: ValueId,
     parameter: ValueId,
     scalar_type: ScalarType,
-    arg_reg: u32,
-    param_reg: u32,
+    argument_register: u32,
+    parameter_register: u32,
 ) -> SelectedValueBinding {
     SelectedValueBinding {
         semantic: ValueBinding {
@@ -182,8 +182,8 @@ fn value_binding(
             scalar_type,
         },
         transport: SelectedValueTransport::Registers {
-            argument: VirtualRegisterId(arg_reg),
-            parameter: VirtualRegisterId(param_reg),
+            argument: VirtualRegisterId(argument_register),
+            parameter: VirtualRegisterId(parameter_register),
         },
     }
 }
@@ -431,9 +431,9 @@ fn assert_abi_home_invariants(
         .convention;
     if target == NativeTarget::macos_arm64() || target == NativeTarget::windows_arm64() {
         let x18_view = model.view_named("x18").expect("aarch64 model defines x18");
-        for reg_home in &homes.assignments {
+        for register_home in &homes.assignments {
             assert_ne!(
-                reg_home.view, x18_view.id,
+                register_home.view, x18_view.id,
                 "{target:?}: platform-reserved x18 must never be assigned as a register home"
             );
         }
@@ -478,11 +478,16 @@ fn make_inst(
     id: u32,
     kind: SelectedInstructionKind,
     key: RegisterConstraintKey,
-    regs: &[u32],
+    registers: &[u32],
 ) -> SelectedInstruction {
     let row = environment.constraint(key).unwrap();
-    let vregs: Vec<_> = regs.iter().copied().map(VirtualRegisterId).collect();
-    crate::allocation::rewrites::instruction(SelectedInstructionId(id), kind, row, &vregs)
+    let virtual_registers: Vec<_> = registers.iter().copied().map(VirtualRegisterId).collect();
+    crate::allocation::rewrites::instruction(
+        SelectedInstructionId(id),
+        kind,
+        row,
+        &virtual_registers,
+    )
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -615,54 +620,54 @@ impl MatrixClass {
 
 fn push_selected_inst(
     environment: &ValidatedTargetRegisterEnvironment,
-    insts: &mut Vec<SelectedInstruction>,
+    instructions: &mut Vec<SelectedInstruction>,
     kind: SelectedInstructionKind,
     key: RegisterConstraintKey,
     ops: &[u32],
 ) -> SelectedInstructionId {
-    let id = insts.len() as u32;
-    insts.push(make_inst(environment, id, kind, key, ops));
+    let id = instructions.len() as u32;
+    instructions.push(make_inst(environment, id, kind, key, ops));
     SelectedInstructionId(id)
 }
 
 fn emit_class_load(
     environment: &ValidatedTargetRegisterEnvironment,
-    insts: &mut Vec<SelectedInstruction>,
-    vregs: &mut Vec<VirtualRegister>,
-    next_inst: &mut u32,
+    instructions: &mut Vec<SelectedInstruction>,
+    virtual_registers: &mut Vec<VirtualRegister>,
+    next_instruction: &mut u32,
     class: MatrixClass,
-    base_ptr: u32,
+    base_pointer: u32,
     byte_offset: u32,
     gpr_class: RegisterClassId,
-    reg_class: RegisterClassId,
+    register_class: RegisterClassId,
     scalar_type: ScalarType,
     result_meta: Option<(ValueId, BlockId, u32)>,
 ) -> u32 {
     let keys = environment.selected_keys();
     let mut emit = |kind, key, ops: &[u32]| {
-        let id = SelectedInstructionId(*next_inst);
-        *next_inst += 1;
-        insts.push(make_inst(environment, id.0, kind, key, ops));
+        let id = SelectedInstructionId(*next_instruction);
+        *next_instruction += 1;
+        instructions.push(make_inst(environment, id.0, kind, key, ops));
         id
     };
     let final_id = match class {
         MatrixClass::Gpr64 => {
-            let v = vregs.len() as u32;
+            let v = virtual_registers.len() as u32;
             emit(
                 SelectedInstructionKind::Load64 { byte_offset },
                 keys.load64.unwrap(),
-                &[base_ptr, v],
+                &[base_pointer, v],
             )
         }
         MatrixClass::Float32 | MatrixClass::Float64 => {
-            let bits_v = vregs.len() as u32;
+            let bits_v = virtual_registers.len() as u32;
             let lid = emit(
                 SelectedInstructionKind::Load64 { byte_offset },
                 keys.load64.unwrap(),
-                &[base_ptr, bits_v],
+                &[base_pointer, bits_v],
             );
-            let bits = push_scratch_vreg(vregs, gpr_class, unsigned(64), lid, 1);
-            let fv = vregs.len() as u32;
+            let bits = push_scratch_vreg(virtual_registers, gpr_class, unsigned(64), lid, 1);
+            let fv = virtual_registers.len() as u32;
             let (kind, key) = if matches!(class, MatrixClass::Float32) {
                 (
                     SelectedInstructionKind::BitsToFloat32,
@@ -677,26 +682,26 @@ fn emit_class_load(
             emit(kind, key, &[bits, fv])
         }
         MatrixClass::Vector128 => {
-            let v = vregs.len() as u32;
+            let v = virtual_registers.len() as u32;
             emit(
                 SelectedInstructionKind::PackedLoad128 { byte_offset },
                 keys.packed_load_128.unwrap(),
-                &[base_ptr, v],
+                &[base_pointer, v],
             )
         }
         MatrixClass::Vector256 => {
-            let v = vregs.len() as u32;
+            let v = virtual_registers.len() as u32;
             emit(
                 SelectedInstructionKind::PackedLoad256 { byte_offset },
                 keys.packed_load_256.unwrap(),
-                &[base_ptr, v],
+                &[base_pointer, v],
             )
         }
     };
     if let Some((source_value, block, node)) = result_meta {
         push_result_vreg(
-            vregs,
-            reg_class,
+            virtual_registers,
+            register_class,
             scalar_type,
             final_id,
             source_value,
@@ -704,26 +709,26 @@ fn emit_class_load(
             node,
         )
     } else {
-        push_scratch_vreg(vregs, reg_class, scalar_type, final_id, 1)
+        push_scratch_vreg(virtual_registers, register_class, scalar_type, final_id, 1)
     }
 }
 
 fn emit_class_store(
     environment: &ValidatedTargetRegisterEnvironment,
-    insts: &mut Vec<SelectedInstruction>,
-    vregs: &mut Vec<VirtualRegister>,
-    next_inst: &mut u32,
+    instructions: &mut Vec<SelectedInstruction>,
+    virtual_registers: &mut Vec<VirtualRegister>,
+    next_instruction: &mut u32,
     class: MatrixClass,
-    base_ptr: u32,
-    val: u32,
+    base_pointer: u32,
+    value: u32,
     byte_offset: u32,
     gpr_class: RegisterClassId,
 ) {
     let keys = environment.selected_keys();
     let mut emit = |kind, key, ops: &[u32]| {
-        let id = SelectedInstructionId(*next_inst);
-        *next_inst += 1;
-        insts.push(make_inst(environment, id.0, kind, key, ops));
+        let id = SelectedInstructionId(*next_instruction);
+        *next_instruction += 1;
+        instructions.push(make_inst(environment, id.0, kind, key, ops));
         id
     };
     match class {
@@ -734,11 +739,11 @@ fn emit_class_store(
                     byte_size: 8,
                 },
                 keys.store.unwrap(),
-                &[base_ptr, val],
+                &[base_pointer, value],
             );
         }
         MatrixClass::Float32 | MatrixClass::Float64 => {
-            let bits_v = vregs.len() as u32;
+            let bits_v = virtual_registers.len() as u32;
             let (kind, key) = if matches!(class, MatrixClass::Float32) {
                 (
                     SelectedInstructionKind::Float32ToBits,
@@ -750,29 +755,29 @@ fn emit_class_store(
                     keys.float64_to_bits.unwrap(),
                 )
             };
-            let cid = emit(kind, key, &[val, bits_v]);
-            let bits = push_scratch_vreg(vregs, gpr_class, unsigned(64), cid, 1);
+            let cid = emit(kind, key, &[value, bits_v]);
+            let bits = push_scratch_vreg(virtual_registers, gpr_class, unsigned(64), cid, 1);
             emit(
                 SelectedInstructionKind::Store {
                     byte_offset,
                     byte_size: 8,
                 },
                 keys.store.unwrap(),
-                &[base_ptr, bits],
+                &[base_pointer, bits],
             );
         }
         MatrixClass::Vector128 => {
             emit(
                 SelectedInstructionKind::PackedStore128 { byte_offset },
                 keys.packed_store_128.unwrap(),
-                &[base_ptr, val],
+                &[base_pointer, value],
             );
         }
         MatrixClass::Vector256 => {
             emit(
                 SelectedInstructionKind::PackedStore256 { byte_offset },
                 keys.packed_store_256.unwrap(),
-                &[base_ptr, val],
+                &[base_pointer, value],
             );
         }
     }
@@ -780,17 +785,17 @@ fn emit_class_store(
 
 fn push_frame_address(
     environment: &ValidatedTargetRegisterEnvironment,
-    insts: &mut Vec<SelectedInstruction>,
-    vregs: &mut Vec<VirtualRegister>,
-    next_inst: &mut u32,
+    instructions: &mut Vec<SelectedInstruction>,
+    virtual_registers: &mut Vec<VirtualRegister>,
+    next_instruction: &mut u32,
     slot: LocalStorageSlotId,
     gpr_class: RegisterClassId,
 ) -> u32 {
     let frame_address = environment.selected_keys().frame_address.unwrap();
-    let ptr_v = vregs.len() as u32;
-    let id = SelectedInstructionId(*next_inst);
-    *next_inst += 1;
-    insts.push(make_inst(
+    let ptr_v = virtual_registers.len() as u32;
+    let id = SelectedInstructionId(*next_instruction);
+    *next_instruction += 1;
+    instructions.push(make_inst(
         environment,
         id.0,
         SelectedInstructionKind::FrameAddress {
@@ -800,13 +805,13 @@ fn push_frame_address(
         frame_address,
         &[ptr_v],
     ));
-    push_scratch_vreg(vregs, gpr_class, unsigned(64), id, 0)
+    push_scratch_vreg(virtual_registers, gpr_class, unsigned(64), id, 0)
 }
 
 fn return_block(
     environment: &ValidatedTargetRegisterEnvironment,
     idx: u32,
-    inst_id: u32,
+    instruction_id: u32,
     instructions: Vec<SelectedInstruction>,
     psi_return_edge: u64,
 ) -> SelectedBlock {
@@ -817,7 +822,7 @@ fn return_block(
         terminator: SelectedTerminator::Return {
             instruction: make_inst(
                 environment,
-                inst_id,
+                instruction_id,
                 SelectedInstructionKind::ReturnUnit,
                 environment.selected_keys().return_unit,
                 &[],
@@ -884,7 +889,7 @@ fn build_forty_two_live_workload(
     let mut insts = Vec::new();
     let mut vregs = Vec::new();
     let mut next_inst = 0u32;
-    let base_ptr = push_frame_address(
+    let base_pointer = push_frame_address(
         environment,
         &mut insts,
         &mut vregs,
@@ -902,7 +907,7 @@ fn build_forty_two_live_workload(
                 &mut vregs,
                 &mut next_inst,
                 class,
-                base_ptr,
+                base_pointer,
                 i * stride,
                 gpr_class,
                 reg_class,
@@ -919,7 +924,7 @@ fn build_forty_two_live_workload(
             &mut vregs,
             &mut next_inst,
             class,
-            base_ptr,
+            base_pointer,
             val,
             (idx as u32) * stride,
             gpr_class,
@@ -1335,7 +1340,7 @@ fn cyclic_back_edge_swap_with_spilled_and_resident_parameters_all_six_targets() 
         //   dies before tmp_b is defined and pb dies before tmp_a is defined;
         //   branch if tmp_a==0 -> B2(tmp_a) else B1(tmp_b -> pa, tmp_a -> pb)
         // B2(exit_v): store exit_v -> slot_out; return
-        let vregs = vec![
+        let virtual_registers = vec![
             node_vreg(0, 0, v_a0, 0, 0),
             node_vreg(1, 1, v_b0, 0, 1),
             param_vreg(2, v_pa, 1, 0),
@@ -1480,7 +1485,7 @@ fn cyclic_back_edge_swap_with_spilled_and_resident_parameters_all_six_targets() 
         let prog = wrap_program(
             &environment,
             vec![local_slot(slot_out, 8, 8)],
-            vregs,
+            virtual_registers,
             vec![b0, b1, b2],
         );
 

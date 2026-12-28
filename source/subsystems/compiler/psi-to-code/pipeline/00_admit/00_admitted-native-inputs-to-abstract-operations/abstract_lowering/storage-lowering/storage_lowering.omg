@@ -489,26 +489,26 @@ public machine build_dedup_predecessor_csr(
     machine prefix_sum_predecessor_offsets(
         block_count: u64,
         cursors: @mutable [u64],
-        offsets_out: @mutable [u64],
+        offsets_output: @mutable [u64],
         block_index: u64,
         running_offset: u64
     )
-        requires block_count < offsets_out.length && block_count <= cursors.length && block_index <= block_count && running_offset <= 1048576u64
+        requires block_count < offsets_output.length && block_count <= cursors.length && block_index <= block_count && running_offset <= 1048576u64
         terminates by block_count - block_index
     {
         match block_index < block_count {
             false -> {
-                offsets_out[block_count] = running_offset;
+                offsets_output[block_count] = running_offset;
             },
             true -> {
                 let block_degree: u64 = cursors[block_index];
-                offsets_out[block_index] = running_offset;
+                offsets_output[block_index] = running_offset;
                 cursors[block_index] = running_offset;
                 let next_offset: u64 = match block_degree <= 1048576u64 - running_offset {
                     true -> running_offset + block_degree,
                     false -> 1048576u64
                 };
-                prefix_sum_predecessor_offsets(block_count, cursors, offsets_out, block_index + 1u64, next_offset)
+                prefix_sum_predecessor_offsets(block_count, cursors, offsets_output, block_index + 1u64, next_offset)
             }
         };
     }
@@ -519,7 +519,7 @@ public machine build_dedup_predecessor_csr(
         grouped: bool8,
         last_seen: @mutable [u32],
         cursors: @mutable [u64],
-        predecessors_out: @mutable [u32],
+        predecessors_output: @mutable [u32],
         edge_index: u64
     )
         requires block_count <= last_seen.length && block_count <= cursors.length && edge_index <= edges.length
@@ -543,9 +543,9 @@ public machine build_dedup_predecessor_csr(
                             true -> {
                                 last_seen[succ_index] = edge.predecessor_block;
                                 let write_slot: u64 = cursors[succ_index];
-                                match write_slot < predecessors_out.length {
+                                match write_slot < predecessors_output.length {
                                     true -> {
-                                        predecessors_out[write_slot] = edge.predecessor_block;
+                                        predecessors_output[write_slot] = edge.predecessor_block;
                                         cursors[succ_index] = write_slot + 1u64;
                                     },
                                     false -> {}
@@ -554,7 +554,7 @@ public machine build_dedup_predecessor_csr(
                         };
                     }
                 };
-                scatter_unique_predecessors(block_count, edges, grouped, last_seen, cursors, predecessors_out, edge_index + 1u64)
+                scatter_unique_predecessors(block_count, edges, grouped, last_seen, cursors, predecessors_output, edge_index + 1u64)
             }
         };
     }
@@ -617,9 +617,9 @@ public machine admit_establish_primitive_local(
 public machine admit_primitive_scalar_read(
     check: PrimitiveScalarReadCheck
 ) -> bool8 {
-    let readable_param: bool8 = check.source_is_parameter && (check.source_parameter_access == ACCESS_OWNED || check.source_parameter_access == ACCESS_SHARED_BORROW
+    let readable_parameter: bool8 = check.source_is_parameter && (check.source_parameter_access == ACCESS_OWNED || check.source_parameter_access == ACCESS_SHARED_BORROW
         || check.source_parameter_access == ACCESS_MUTABLE_BORROW);
-    let source_ok: bool8 = check.source_is_owned_result || readable_param;
+    let source_ok: bool8 = check.source_is_owned_result || readable_parameter;
     let outcome: bool8 = match check.has_scalar_result && source_ok && check.has_storage_leaf_scalar {
         false -> false,
         true -> {

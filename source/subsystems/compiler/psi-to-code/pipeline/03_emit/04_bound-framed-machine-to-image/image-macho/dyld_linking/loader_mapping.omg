@@ -5,9 +5,9 @@ use {backend_runtime_abi}/hosted_imports.omg as runtime_imports;
 // zeroed BSS file-tail, and exact `.text`/`.data` byte equality.
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/image-macho/src/dyld_linking/loader_mapping.rs` 1:1.
 
-use {wire}/codec_bytes.omg as cb;
+use {wire}/codec_bytes.omg;
 use isa.omg as misa;
-use dyld_linking/load_commands.omg as mlc;
+use dyld_linking/load_commands.omg;
 use plan.omg as mplan;
 
 public const MAP_OK: u8 = 0u8;
@@ -82,7 +82,7 @@ machine read_le_u32(
     requires bytes.length >= 4u64 && offset <= bytes.length - 4u64
     reaches none
 {
-    |cb|::u32_from_le_bytes(bytes[offset], bytes[offset + 1u64], bytes[offset + 2u64], bytes[offset + 3u64])
+    |codec_bytes|::u32_from_le_bytes(bytes[offset], bytes[offset + 1u64], bytes[offset + 2u64], bytes[offset + 3u64])
 }
 
 machine read_le_u64(
@@ -92,7 +92,7 @@ machine read_le_u64(
     requires bytes.length >= 8u64 && offset <= bytes.length - 8u64
     reaches none
 {
-    |cb|::u64_from_le_bytes(
+    |codec_bytes|::u64_from_le_bytes(
         bytes[offset],
         bytes[offset + 1u64],
         bytes[offset + 2u64],
@@ -105,17 +105,17 @@ machine read_le_u64(
 }
 
 machine bytes_eq_at(
-    buf_a: @[u8],
+    buffer_a: @[u8],
     start_a: u64,
-    buf_b: @[u8],
+    buffer_b: @[u8],
     start_b: u64,
     byte_length: u64
 ) -> bool8
     reaches none
 {
-    transition byte_length <= buf_a.length && start_a <= buf_a.length - byte_length && byte_length <= buf_b.length && start_b <= buf_b.length - byte_length {
+    transition byte_length <= buffer_a.length && start_a <= buffer_a.length - byte_length && byte_length <= buffer_b.length && start_b <= buffer_b.length - byte_length {
         false -> false,
-        true -> cmp(buf_a, start_a, buf_b, start_b, byte_length, 0u64)
+        true -> cmp(buffer_a, start_a, buffer_b, start_b, byte_length, 0u64)
     }
 
     machine cmp(
@@ -271,22 +271,22 @@ machine read_segment(
                             || read_le_u32(bytes, cmd_start + 68u64) != 0u32 {
                         true -> empty_segment(),
                         false -> {
-                            let addr: u64 = read_le_u64(bytes, cmd_start + 24u64);
-                            let mem_sz: u64 = read_le_u64(bytes, cmd_start + 32u64);
-                            let file_off: u64 = read_le_u64(bytes, cmd_start + 40u64);
+                            let address: u64 = read_le_u64(bytes, cmd_start + 24u64);
+                            let memory_sz: u64 = read_le_u64(bytes, cmd_start + 32u64);
+                            let file_offset: u64 = read_le_u64(bytes, cmd_start + 40u64);
                             let file_sz: u64 = read_le_u64(bytes, cmd_start + 48u64);
                             let page_mask: u64 = page_size - 1u64;
-                            match ((addr | mem_sz | file_off) & page_mask) != 0u64 || file_sz > mem_sz || file_sz > bytes.length || file_off > bytes.length - file_sz
-                                    || mem_sz > 18446744073709551615u64 - addr {
+                            match ((address | memory_sz | file_offset) & page_mask) != 0u64 || file_sz > memory_sz || file_sz > bytes.length || file_offset > bytes.length - file_sz
+                                    || memory_sz > 18446744073709551615u64 - address {
                                 true -> empty_segment(),
                                 false ->
                                     SegmentInfo {
                                         present: true,
                                         sections_start: cmd_start + 72u64,
                                         sections_len: sect_bytes,
-                                        address: addr,
-                                        memory_size: mem_sz,
-                                        file_offset: file_off,
+                                        address: address,
+                                        memory_size: memory_sz,
+                                        file_offset: file_offset,
                                         file_size: file_sz
                                     }
                             }
@@ -301,7 +301,7 @@ machine read_segment(
 
 machine validate_section(
     bytes: @[u8],
-    sect_off: u64,
+    sect_offset: u64,
     name: @[u8],
     segment: @[u8],
     address: u64,
@@ -311,20 +311,17 @@ machine validate_section(
 ) -> bool8
     reaches none
 {
-    let outcome: bool8 = match bytes.length < 80u64 || sect_off > bytes.length - 80u64 || name.length != 16u64 || segment.length != 16u64 {
+    let outcome: bool8 = match bytes.length < 80u64 || sect_offset > bytes.length - 80u64 || name.length != 16u64 || segment.length != 16u64 {
         true -> false,
         false ->
-            bytes_eq_at(bytes, sect_off, name, 0u64, 16u64) && bytes_eq_at(bytes, sect_off + 16u64, segment, 0u64, 16u64) && read_le_u64(
+            bytes_eq_at(bytes, sect_offset, name, 0u64, 16u64) && bytes_eq_at(bytes, sect_offset + 16u64, segment, 0u64, 16u64) && read_le_u64(
                 bytes,
-                sect_off + 32u64
-            ) == address && read_le_u64(bytes, sect_off + 40u64) == size && (read_le_u32(bytes, sect_off + 48u64) as u64) == file_offset && read_le_u32(
+                sect_offset + 32u64
+            ) == address && read_le_u64(bytes, sect_offset + 40u64) == size && (read_le_u32(bytes, sect_offset + 48u64) as u64) == file_offset
+                && read_le_u32(bytes, sect_offset + 64u64) == flags && read_le_u32(bytes, sect_offset + 56u64) == 0u32 && read_le_u32(
                 bytes,
-                sect_off + 64u64
-            ) == flags && read_le_u32(bytes, sect_off + 56u64) == 0u32 && read_le_u32(bytes, sect_off + 60u64) == 0u32 && all_zero(
-                bytes,
-                sect_off + 68u64,
-                sect_off + 80u64
-            )
+                sect_offset + 60u64
+            ) == 0u32 && all_zero(bytes, sect_offset + 68u64, sect_offset + 80u64)
     };
     outcome
 }
@@ -414,7 +411,7 @@ public machine validate_macho_container_mapping(
                                 has_entry: false,
                                 entry_file_offset: 0u64
                             };
-                            let st: ScanState = scan_cmds(
+                            let scan_state: ScanState = scan_cmds(
                                 bytes,
                                 cmd_count,
                                 0u64,
@@ -427,13 +424,13 @@ public machine validate_macho_container_mapping(
                                 init
                             );
                             let pagezero_ok: bool8 = match is_dylib {
-                                true -> !st.pagezero.present,
-                                false -> st.pagezero.present
+                                true -> !scan_state.pagezero.present,
+                                false -> scan_state.pagezero.present
                             };
-                            match !st.ok || (st.singletons & required_singletons) != required_singletons || st.dylib_count == 0u64 || !pagezero_ok
-                                    || !st.text.present || !st.linkedit.present {
+                            match !scan_state.ok || (scan_state.singletons & required_singletons) != required_singletons || scan_state.dylib_count == 0u64
+                                    || !pagezero_ok || !scan_state.text.present || !scan_state.linkedit.present {
                                 true -> MAP_ERR_INVALID,
-                                false -> verify_layout(bytes, layout, final_text, final_data, bss_bytes, isa, page_size, cmds_size, is_dylib, st)
+                                false -> verify_layout(bytes, layout, final_text, final_data, bss_bytes, isa, page_size, cmds_size, is_dylib, scan_state)
                             }
                         }
                     }
@@ -478,12 +475,12 @@ public machine validate_macho_container_mapping(
                         match size < 8u64 || (size & 7u64) != 0u64 || size > cmds_end - cursor || size > bytes.length || cursor > bytes.length - size {
                             true -> fail_state(),
                             false -> {
-                                let next_cur: u64 = cursor + size;
-                                let next_st: ScanState = match cmd {
+                                let next_current: u64 = cursor + size;
+                                let next_state: ScanState = match cmd {
                                     0x19u32 -> handle_segment(bytes, cursor, size, page_size, st),
                                     0xcu32 ->
                                         match size < 32u64 || bytes.length < 25u64 || cursor > bytes.length - 25u64 || read_le_u32(bytes, cursor + 8u64) != 24u32
-                                                || bytes[cursor + 24u64] == 0u8 || !contains_nul(bytes, cursor + 24u64, next_cur) {
+                                                || bytes[cursor + 24u64] == 0u8 || !contains_nul(bytes, cursor + 24u64, next_current) {
                                             true -> fail_state(),
                                             false ->
                                                 ScanState {
@@ -498,24 +495,24 @@ public machine validate_macho_container_mapping(
                                                     entry_file_offset: st.entry_file_offset
                                                 }
                                         },
-                                    0xdu32 -> handle_id_dylib(bytes, cursor, size, next_cur, is_dylib, expected_install_name, st),
+                                    0xdu32 -> handle_id_dylib(bytes, cursor, size, next_current, is_dylib, expected_install_name, st),
                                     0x80000033u32 -> handle_exports_trie(bytes, cursor, size, is_dylib, st),
                                     _ -> handle_singleton(bytes, cmd, cursor, size, is_dylib, stack_size, st)
                                 };
-                                match !next_st.ok || next_st.dylib_count > index + 1u64 {
-                                    true -> next_st,
+                                match !next_state.ok || next_state.dylib_count > index + 1u64 {
+                                    true -> next_state,
                                     false ->
                                         scan_cmds(
                                             bytes,
                                             cmd_count,
                                             index + 1u64,
-                                            next_cur,
+                                            next_current,
                                             cmds_end,
                                             page_size,
                                             is_dylib,
                                             expected_install_name,
                                             stack_size,
-                                            next_st
+                                            next_state
                                         )
                                 }
                             }
@@ -529,21 +526,24 @@ public machine validate_macho_container_mapping(
             bytes: @[u8],
             cursor: u64,
             size: u64,
-            next_cur: u64,
+            next_current: u64,
             is_dylib: bool8,
             expected_install_name: @[u8],
-            st: ScanState
+            scan_state: ScanState
         ) -> ScanState
             requires size <= bytes.length
                 && cursor <= bytes.length - size
-                && next_cur >= cursor
-                && next_cur - cursor == size
+                && next_current >= cursor
+                && next_current - cursor == size
                 && expected_install_name.length <= |mplan|::MAX_MACHO_DYLIB_COMMAND_PATH_LEN
             reaches none
         {
             let expected_size: u64 = |mplan|::macho_dylib_command_size(expected_install_name.length);
-            let meta: |mlc|::MachoDylibMeta = |mlc|::macho_dylib_meta_for_install_name(|runtime_imports|::darwin_runtime(), expected_install_name);
-            let outcome: ScanState = match !is_dylib || (st.singletons & 256u32) != 0u32 || size != expected_size || size < 24u64 || bytes.length < 24u64
+            let meta: |load_commands|::MachoDylibMeta = |load_commands|::macho_dylib_meta_for_install_name(
+                |runtime_imports|::darwin_runtime(),
+                expected_install_name
+            );
+            let outcome: ScanState = match !is_dylib || (scan_state.singletons & 256u32) != 0u32 || size != expected_size || size < 24u64 || bytes.length < 24u64
                     || cursor > bytes.length - 24u64 {
                 true -> fail_state(),
                 false -> {
@@ -551,28 +551,28 @@ public machine validate_macho_container_mapping(
                     match read_le_u32(bytes, cursor + 8u64) != 24u32 || read_le_u32(bytes, cursor + 12u64) != meta.timestamp || read_le_u32(
                             bytes,
                             cursor + 16u64
-                        ) != meta.current_version || read_le_u32(bytes, cursor + 20u64) != meta.compatibility_version || path_start > next_cur
-                            || expected_install_name.length > next_cur - path_start || path_start > 18446744073709551615u64 - expected_install_name.length {
+                        ) != meta.current_version || read_le_u32(bytes, cursor + 20u64) != meta.compatibility_version || path_start > next_current
+                            || expected_install_name.length > next_current - path_start || path_start > 18446744073709551615u64 - expected_install_name.length {
                         true -> fail_state(),
                         false -> {
                             let pad_start: u64 = path_start + expected_install_name.length;
                             match !bytes_eq_at(bytes, path_start, expected_install_name, 0u64, expected_install_name.length) || !all_zero(
                                     bytes,
                                     pad_start,
-                                    next_cur
+                                    next_current
                                 ) {
                                 true -> fail_state(),
                                 false ->
                                     ScanState {
                                         ok: true,
-                                        pagezero: st.pagezero,
-                                        text: st.text,
-                                        data_seg: st.data_seg,
-                                        linkedit: st.linkedit,
-                                        singletons: st.singletons | 256u32,
-                                        dylib_count: st.dylib_count,
-                                        has_entry: st.has_entry,
-                                        entry_file_offset: st.entry_file_offset
+                                        pagezero: scan_state.pagezero,
+                                        text: scan_state.text,
+                                        data_seg: scan_state.data_seg,
+                                        linkedit: scan_state.linkedit,
+                                        singletons: scan_state.singletons | 256u32,
+                                        dylib_count: scan_state.dylib_count,
+                                        has_entry: scan_state.has_entry,
+                                        entry_file_offset: scan_state.entry_file_offset
                                     }
                             }
                         }
@@ -587,29 +587,29 @@ public machine validate_macho_container_mapping(
             cursor: u64,
             size: u64,
             is_dylib: bool8,
-            st: ScanState
+            scan_state: ScanState
         ) -> ScanState
             requires size <= bytes.length && cursor <= bytes.length - size
             reaches none
         {
-            let outcome: ScanState = match !is_dylib || size != 16u64 || (st.singletons & 512u32) != 0u32 || bytes.length < 16u64 || cursor > bytes.length - 16u64 {
+            let outcome: ScanState = match !is_dylib || size != 16u64 || (scan_state.singletons & 512u32) != 0u32 || bytes.length < 16u64 || cursor > bytes.length - 16u64 {
                 true -> fail_state(),
                 false -> {
-                    let trie_off: u64 = read_le_u32(bytes, cursor + 8u64) as u64;
+                    let trie_offset: u64 = read_le_u32(bytes, cursor + 8u64) as u64;
                     let trie_sz: u64 = read_le_u32(bytes, cursor + 12u64) as u64;
-                    match trie_sz == 0u64 || trie_sz > bytes.length || trie_off > bytes.length - trie_sz {
+                    match trie_sz == 0u64 || trie_sz > bytes.length || trie_offset > bytes.length - trie_sz {
                         true -> fail_state(),
                         false ->
                             ScanState {
                                 ok: true,
-                                pagezero: st.pagezero,
-                                text: st.text,
-                                data_seg: st.data_seg,
-                                linkedit: st.linkedit,
-                                singletons: st.singletons | 512u32,
-                                dylib_count: st.dylib_count,
-                                has_entry: st.has_entry,
-                                entry_file_offset: st.entry_file_offset
+                                pagezero: scan_state.pagezero,
+                                text: scan_state.text,
+                                data_seg: scan_state.data_seg,
+                                linkedit: scan_state.linkedit,
+                                singletons: scan_state.singletons | 512u32,
+                                dylib_count: scan_state.dylib_count,
+                                has_entry: scan_state.has_entry,
+                                entry_file_offset: scan_state.entry_file_offset
                             }
                     }
                 }
@@ -622,7 +622,7 @@ public machine validate_macho_container_mapping(
             cursor: u64,
             size: u64,
             page_size: u64,
-            st: ScanState
+            scan_state: ScanState
         ) -> ScanState
             requires size >= 8u64
                 && size <= bytes.length
@@ -635,92 +635,92 @@ public machine validate_macho_container_mapping(
             let outcome: ScanState = match size < 24u64 || bytes.length < 24u64 || cursor > bytes.length - 24u64 {
                 true -> fail_state(),
                 false -> {
-                    let name_off: u64 = cursor + 8u64;
-                    match bytes[name_off + 2u64] {
+                    let name_offset: u64 = cursor + 8u64;
+                    match bytes[name_offset + 2u64] {
                         0x50u8 ->
-                            match bytes_eq_at(bytes, name_off, "__PAGEZERO\0\0\0\0\0\0", 0u64, 16u64) {
+                            match bytes_eq_at(bytes, name_offset, "__PAGEZERO\0\0\0\0\0\0", 0u64, 16u64) {
                                 false -> fail_state(),
                                 true -> {
-                                    let seg: SegmentInfo = read_segment(bytes, cursor, size, 0u32, page_size);
-                                    match !seg.present || st.pagezero.present {
+                                    let segment: SegmentInfo = read_segment(bytes, cursor, size, 0u32, page_size);
+                                    match !segment.present || scan_state.pagezero.present {
                                         true -> fail_state(),
                                         false ->
                                             ScanState {
                                                 ok: true,
-                                                pagezero: seg,
-                                                text: st.text,
-                                                data_seg: st.data_seg,
-                                                linkedit: st.linkedit,
-                                                singletons: st.singletons,
-                                                dylib_count: st.dylib_count,
-                                                has_entry: st.has_entry,
-                                                entry_file_offset: st.entry_file_offset
+                                                pagezero: segment,
+                                                text: scan_state.text,
+                                                data_seg: scan_state.data_seg,
+                                                linkedit: scan_state.linkedit,
+                                                singletons: scan_state.singletons,
+                                                dylib_count: scan_state.dylib_count,
+                                                has_entry: scan_state.has_entry,
+                                                entry_file_offset: scan_state.entry_file_offset
                                             }
                                     }
                                 }
                             },
                         0x54u8 ->
-                            match bytes_eq_at(bytes, name_off, "__TEXT\0\0\0\0\0\0\0\0\0\0", 0u64, 16u64) {
+                            match bytes_eq_at(bytes, name_offset, "__TEXT\0\0\0\0\0\0\0\0\0\0", 0u64, 16u64) {
                                 false -> fail_state(),
                                 true -> {
-                                    let seg: SegmentInfo = read_segment(bytes, cursor, size, 5u32, page_size);
-                                    match !seg.present || st.text.present {
+                                    let segment: SegmentInfo = read_segment(bytes, cursor, size, 5u32, page_size);
+                                    match !segment.present || scan_state.text.present {
                                         true -> fail_state(),
                                         false ->
                                             ScanState {
                                                 ok: true,
-                                                pagezero: st.pagezero,
-                                                text: seg,
-                                                data_seg: st.data_seg,
-                                                linkedit: st.linkedit,
-                                                singletons: st.singletons,
-                                                dylib_count: st.dylib_count,
-                                                has_entry: st.has_entry,
-                                                entry_file_offset: st.entry_file_offset
+                                                pagezero: scan_state.pagezero,
+                                                text: segment,
+                                                data_seg: scan_state.data_seg,
+                                                linkedit: scan_state.linkedit,
+                                                singletons: scan_state.singletons,
+                                                dylib_count: scan_state.dylib_count,
+                                                has_entry: scan_state.has_entry,
+                                                entry_file_offset: scan_state.entry_file_offset
                                             }
                                     }
                                 }
                             },
                         0x44u8 ->
-                            match bytes_eq_at(bytes, name_off, "__DATA\0\0\0\0\0\0\0\0\0\0", 0u64, 16u64) {
+                            match bytes_eq_at(bytes, name_offset, "__DATA\0\0\0\0\0\0\0\0\0\0", 0u64, 16u64) {
                                 false -> fail_state(),
                                 true -> {
-                                    let seg: SegmentInfo = read_segment(bytes, cursor, size, 3u32, page_size);
-                                    match !seg.present || st.data_seg.present {
+                                    let segment: SegmentInfo = read_segment(bytes, cursor, size, 3u32, page_size);
+                                    match !segment.present || scan_state.data_seg.present {
                                         true -> fail_state(),
                                         false ->
                                             ScanState {
                                                 ok: true,
-                                                pagezero: st.pagezero,
-                                                text: st.text,
-                                                data_seg: seg,
-                                                linkedit: st.linkedit,
-                                                singletons: st.singletons,
-                                                dylib_count: st.dylib_count,
-                                                has_entry: st.has_entry,
-                                                entry_file_offset: st.entry_file_offset
+                                                pagezero: scan_state.pagezero,
+                                                text: scan_state.text,
+                                                data_seg: segment,
+                                                linkedit: scan_state.linkedit,
+                                                singletons: scan_state.singletons,
+                                                dylib_count: scan_state.dylib_count,
+                                                has_entry: scan_state.has_entry,
+                                                entry_file_offset: scan_state.entry_file_offset
                                             }
                                     }
                                 }
                             },
                         0x4cu8 ->
-                            match bytes_eq_at(bytes, name_off, "__LINKEDIT\0\0\0\0\0\0", 0u64, 16u64) {
+                            match bytes_eq_at(bytes, name_offset, "__LINKEDIT\0\0\0\0\0\0", 0u64, 16u64) {
                                 false -> fail_state(),
                                 true -> {
-                                    let seg: SegmentInfo = read_segment(bytes, cursor, size, 1u32, page_size);
-                                    match !seg.present || st.linkedit.present {
+                                    let segment: SegmentInfo = read_segment(bytes, cursor, size, 1u32, page_size);
+                                    match !segment.present || scan_state.linkedit.present {
                                         true -> fail_state(),
                                         false ->
                                             ScanState {
                                                 ok: true,
-                                                pagezero: st.pagezero,
-                                                text: st.text,
-                                                data_seg: st.data_seg,
-                                                linkedit: seg,
-                                                singletons: st.singletons,
-                                                dylib_count: st.dylib_count,
-                                                has_entry: st.has_entry,
-                                                entry_file_offset: st.entry_file_offset
+                                                pagezero: scan_state.pagezero,
+                                                text: scan_state.text,
+                                                data_seg: scan_state.data_seg,
+                                                linkedit: segment,
+                                                singletons: scan_state.singletons,
+                                                dylib_count: scan_state.dylib_count,
+                                                has_entry: scan_state.has_entry,
+                                                entry_file_offset: scan_state.entry_file_offset
                                             }
                                     }
                                 }
@@ -739,7 +739,7 @@ public machine validate_macho_container_mapping(
             size: u64,
             is_dylib: bool8,
             stack_size: u64,
-            st: ScanState
+            scan_state: ScanState
         ) -> ScanState
             requires size <= bytes.length && cursor <= bytes.length - size
             reaches none
@@ -767,7 +767,7 @@ public machine validate_macho_container_mapping(
                 _ -> 0u64
             };
             let disallowed_for_dylib: bool8 = is_dylib && (cmd == 0xeu32 || cmd == 0x80000028u32);
-            let outcome: ScanState = match mask == 0u32 || disallowed_for_dylib || size != exp_sz || (st.singletons & mask) != 0u32 {
+            let outcome: ScanState = match mask == 0u32 || disallowed_for_dylib || size != exp_sz || (scan_state.singletons & mask) != 0u32 {
                 true -> fail_state(),
                 false -> {
                     let runtime: |runtime_imports|::DarwinRuntime = |runtime_imports|::darwin_runtime();
@@ -787,11 +787,11 @@ public machine validate_macho_container_mapping(
                             match bytes.length >= 24u64 && cursor <= bytes.length - 24u64 {
                                 false -> false,
                                 true -> {
-                                    let reb_off: u64 = read_le_u32(bytes, cursor + 8u64) as u64;
+                                    let reb_offset: u64 = read_le_u32(bytes, cursor + 8u64) as u64;
                                     let reb_sz: u64 = read_le_u32(bytes, cursor + 12u64) as u64;
-                                    let bind_off: u64 = read_le_u32(bytes, cursor + 16u64) as u64;
+                                    let bind_offset: u64 = read_le_u32(bytes, cursor + 16u64) as u64;
                                     let bind_sz: u64 = read_le_u32(bytes, cursor + 20u64) as u64;
-                                    reb_sz <= bytes.length && reb_off <= bytes.length - reb_sz && bind_sz <= bytes.length && bind_off <= bytes.length - bind_sz
+                                    reb_sz <= bytes.length && reb_offset <= bytes.length - reb_sz && bind_sz <= bytes.length && bind_offset <= bytes.length - bind_sz
                                 }
                             },
                         0x2u32 ->
@@ -805,8 +805,8 @@ public machine validate_macho_container_mapping(
                                     match nsyms == 0u64 {
                                         true -> symoff == 0u64 && stroff == 0u64 && strsize == 0u64,
                                         false -> {
-                                            let sym_bytes: u64 = nsyms << 4u64;
-                                            sym_bytes <= bytes.length && symoff <= bytes.length - sym_bytes && strsize <= bytes.length && stroff <= bytes.length - strsize
+                                            let symbol_bytes: u64 = nsyms << 4u64;
+                                            symbol_bytes <= bytes.length && symoff <= bytes.length - symbol_bytes && strsize <= bytes.length && stroff <= bytes.length - strsize
                                         }
                                     }
                                 }
@@ -830,9 +830,9 @@ public machine validate_macho_container_mapping(
                             match bytes.length >= 16u64 && cursor <= bytes.length - 16u64 {
                                 false -> false,
                                 true -> {
-                                    let sig_off: u64 = read_le_u32(bytes, cursor + 8u64) as u64;
+                                    let sig_offset: u64 = read_le_u32(bytes, cursor + 8u64) as u64;
                                     let sig_sz: u64 = read_le_u32(bytes, cursor + 12u64) as u64;
-                                    sig_sz > 0u64 && sig_sz <= bytes.length && sig_off <= bytes.length - sig_sz
+                                    sig_sz > 0u64 && sig_sz <= bytes.length && sig_offset <= bytes.length - sig_sz
                                 }
                             },
                         0x1bu32 -> true,
@@ -844,17 +844,17 @@ public machine validate_macho_container_mapping(
                         false -> {
                             let new_entry: u64 = match cmd == 0x80000028u32 && bytes.length >= 16u64 && cursor <= bytes.length - 16u64 {
                                 true -> read_le_u64(bytes, cursor + 8u64),
-                                false -> st.entry_file_offset
+                                false -> scan_state.entry_file_offset
                             };
                             ScanState {
                                 ok: true,
-                                pagezero: st.pagezero,
-                                text: st.text,
-                                data_seg: st.data_seg,
-                                linkedit: st.linkedit,
-                                singletons: st.singletons | mask,
-                                dylib_count: st.dylib_count,
-                                has_entry: st.has_entry || cmd == 0x80000028u32,
+                                pagezero: scan_state.pagezero,
+                                text: scan_state.text,
+                                data_seg: scan_state.data_seg,
+                                linkedit: scan_state.linkedit,
+                                singletons: scan_state.singletons | mask,
+                                dylib_count: scan_state.dylib_count,
+                                has_entry: scan_state.has_entry || cmd == 0x80000028u32,
                                 entry_file_offset: new_entry
                             }
                         }
@@ -875,14 +875,14 @@ public machine validate_macho_container_mapping(
         page_size: u64,
         cmds_size: u64,
         is_dylib: bool8,
-        st: ScanState
+        scan_state: ScanState
     ) -> u8
         requires page_size >= 1u64 && cmds_size <= bytes.length
         reaches none
     {
-        let pz: SegmentInfo = st.pagezero;
-        let tx: SegmentInfo = st.text;
-        let le: SegmentInfo = st.linkedit;
+        let pz: SegmentInfo = scan_state.pagezero;
+        let tx: SegmentInfo = scan_state.text;
+        let le: SegmentInfo = scan_state.linkedit;
         let pagezero_invalid: bool8 = match is_dylib {
             true -> pz.present,
             false ->
@@ -903,10 +903,10 @@ public machine validate_macho_container_mapping(
                 };
                 let entry_align: u64 = |misa|::macho_isa_entry_alignment(isa);
                 let entry_invalid: bool8 = match is_dylib {
-                    true -> st.has_entry,
+                    true -> scan_state.has_entry,
                     false ->
-                        !st.has_entry || st.entry_file_offset < text_file || final_text.length > 18446744073709551615u64 - text_file || st.entry_file_offset >= text_file + final_text.length
-                            || (st.entry_file_offset & (entry_align - 1u64)) != 0u64
+                        !scan_state.has_entry || scan_state.entry_file_offset < text_file || final_text.length > 18446744073709551615u64 - text_file
+                            || scan_state.entry_file_offset >= text_file + final_text.length || (scan_state.entry_file_offset & (entry_align - 1u64)) != 0u64
                 };
                 match !exp_text_file.ok || text_file != exp_text_file.value || !exp_text_sz.ok || tx.file_size != exp_text_sz.value || !validate_section(
                         bytes,
@@ -922,7 +922,7 @@ public machine validate_macho_container_mapping(
                     true -> MAP_ERR_INVALID,
                     false -> {
                         let text_end: u64 = tx.address + tx.memory_size;
-                        verify_data_and_linkedit(bytes, layout, final_data, bss_bytes, page_size, text_end, tx.file_size, st.data_seg, le)
+                        verify_data_and_linkedit(bytes, layout, final_data, bss_bytes, page_size, text_end, tx.file_size, scan_state.data_seg, le)
                     }
                 }
             }
@@ -988,7 +988,7 @@ public machine validate_macho_container_mapping(
                             true -> MAP_ERR_INVALID,
                             false -> {
                                 let init_end: u64 = da.address + da.file_size;
-                                let bss_sect_off: u64 = match final_data.length > 0u64 {
+                                let bss_sect_offset: u64 = match final_data.length > 0u64 {
                                     true ->
                                         match da.sections_start <= 18446744073709551535u64 {
                                             true -> da.sections_start + 80u64,
@@ -996,12 +996,12 @@ public machine validate_macho_container_mapping(
                                         },
                                     false -> da.sections_start
                                 };
-                                let storage_res: AlignResult = verify_bss(bytes, layout, bss_bytes, page_size, da, init_end, bss_sect_off);
-                                match !storage_res.ok {
+                                let storage_result: AlignResult = verify_bss(bytes, layout, bss_bytes, page_size, da, init_end, bss_sect_offset);
+                                match !storage_result.ok {
                                     true -> MAP_ERR_INVALID,
                                     false -> {
                                         let mapped_end: u64 = da.address + da.memory_size;
-                                        let req_end: AlignResult = align_checked(storage_res.value, page_size);
+                                        let req_end: AlignResult = align_checked(storage_result.value, page_size);
                                         match !req_end.ok || mapped_end < req_end.value || (bss_bytes > 0u64 && mapped_end != req_end.value) {
                                             true -> MAP_ERR_INVALID,
                                             false -> verify_linkedit(bytes, page_size, mapped_end, da.file_offset + da.file_size, le)
@@ -1024,7 +1024,7 @@ public machine validate_macho_container_mapping(
         page_size: u64,
         da: SegmentInfo,
         init_end: u64,
-        bss_sect_off: u64
+        bss_sect_offset: u64
     ) -> AlignResult
         requires page_size >= 1u64
         reaches none
@@ -1034,17 +1034,17 @@ public machine validate_macho_container_mapping(
             false ->
                 match !validate_section(
                         bytes,
-                        bss_sect_off,
+                        bss_sect_offset,
                         "__bss\0\0\0\0\0\0\0\0\0\0\0",
                         "__DATA\0\0\0\0\0\0\0\0\0\0",
                         layout.bss_address,
                         bss_bytes,
                         0u64,
                         1u32
-                    ) || bytes.length < 56u64 || bss_sect_off > bytes.length - 56u64 {
+                    ) || bytes.length < 56u64 || bss_sect_offset > bytes.length - 56u64 {
                     true -> AlignResult { ok: false, value: 0u64 },
                     false -> {
-                        let align_pow: u32 = read_le_u32(bytes, bss_sect_off + 52u64);
+                        let align_pow: u32 = read_le_u32(bytes, bss_sect_offset + 52u64);
                         let align_r: AlignResult = pow2_u64(align_pow);
                         let exp_bss: AlignResult = match align_r.ok {
                             true -> align_checked(init_end, align_r.value),
@@ -1067,14 +1067,14 @@ public machine validate_macho_container_mapping(
                                             true -> AlignResult { ok: true, value: storage_end },
                                             false -> {
                                                 let bss_rel: u64 = layout.bss_address - da.address;
-                                                let tail_len: u64 = tail_end - layout.bss_address;
-                                                let da_off: u64 = da.file_offset;
-                                                match bss_rel > bytes.length || da_off > bytes.length - bss_rel || da_off > 18446744073709551615u64 - bss_rel {
+                                                let tail_length: u64 = tail_end - layout.bss_address;
+                                                let da_offset: u64 = da.file_offset;
+                                                match bss_rel > bytes.length || da_offset > bytes.length - bss_rel || da_offset > 18446744073709551615u64 - bss_rel {
                                                     true -> AlignResult { ok: false, value: 0u64 },
                                                     false -> {
-                                                        let tail_off: u64 = da_off + bss_rel;
-                                                        match tail_len <= bytes.length && tail_off <= bytes.length - tail_len && tail_off <= 18446744073709551615u64 - tail_len
-                                                                && all_zero(bytes, tail_off, tail_off + tail_len) {
+                                                        let tail_offset: u64 = da_offset + bss_rel;
+                                                        match tail_length <= bytes.length && tail_offset <= bytes.length - tail_length && tail_offset <= 18446744073709551615u64 - tail_length
+                                                                && all_zero(bytes, tail_offset, tail_offset + tail_length) {
                                                             true -> AlignResult { ok: true, value: storage_end },
                                                             false -> AlignResult { ok: false, value: 0u64 }
                                                         }
@@ -1102,9 +1102,9 @@ public machine validate_macho_container_mapping(
         requires page_size >= 1u64
         reaches none
     {
-        let exp_le_off: AlignResult = align_checked(file_end, page_size);
+        let exp_le_offset: AlignResult = align_checked(file_end, page_size);
         let exp_le_vm: AlignResult = align_checked(le.file_size, page_size);
-        transition le.address != mapped_end || le.sections_len != 0u64 || !exp_le_off.ok || le.file_offset != exp_le_off.value || le.file_size > bytes.length
+        transition le.address != mapped_end || le.sections_len != 0u64 || !exp_le_offset.ok || le.file_offset != exp_le_offset.value || le.file_size > bytes.length
                 || le.file_offset != bytes.length - le.file_size || !exp_le_vm.ok || le.memory_size != exp_le_vm.value {
             true -> MAP_ERR_INVALID,
             false -> MAP_OK

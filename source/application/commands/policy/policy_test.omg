@@ -1,4 +1,4 @@
-use policy.omg as ccp;
+use policy.omg;
 
 public trait CliCommandPoliciesTests {
     machine run()
@@ -6,11 +6,11 @@ public trait CliCommandPoliciesTests {
 }
 
 machine assert_true(
-    cond: bool8
+    condition: bool8
 )
     crashes? Trap
 {
-    transition cond {
+    transition condition {
         true -> {},
         false -> {
             crash Trap;
@@ -22,42 +22,42 @@ public machine test_package_and_rewrite_exit_policies()
     satisfies CliCommandPoliciesTests::run
     crashes? Trap
 {
-    assert_true(|ccp|::package_command_exit_status(|ccp|::PackageCommandStatusKind::Published) == 0i32);
-    assert_true(|ccp|::package_command_exit_status(|ccp|::PackageCommandStatusKind::ReviewDiscarded) == 0i32);
-    assert_true(|ccp|::package_command_exit_status(|ccp|::PackageCommandStatusKind::ReviewRequired) == 3i32);
+    assert_true(|policy|::package_command_exit_status(|policy|::PackageCommandStatusKind::Published) == 0i32);
+    assert_true(|policy|::package_command_exit_status(|policy|::PackageCommandStatusKind::ReviewDiscarded) == 0i32);
+    assert_true(|policy|::package_command_exit_status(|policy|::PackageCommandStatusKind::ReviewRequired) == 3i32);
 
-    assert_true(|ccp|::package_audit_exit_status(true, false) == 0i32);
-    assert_true(|ccp|::package_audit_exit_status(true, true) == 3i32);
-    assert_true(|ccp|::package_audit_exit_status(false, false) == 1i32);
+    assert_true(|policy|::package_audit_exit_status(true, false) == 0i32);
+    assert_true(|policy|::package_audit_exit_status(true, true) == 3i32);
+    assert_true(|policy|::package_audit_exit_status(false, false) == 1i32);
 
-    assert_true(|ccp|::should_continue_accept_all(true, |ccp|::PackageCommandStatusKind::ReviewRequired, 3u64));
-    assert_true(!|ccp|::should_continue_accept_all(true, |ccp|::PackageCommandStatusKind::Published, 3u64));
-    assert_true(!|ccp|::should_continue_accept_all(true, |ccp|::PackageCommandStatusKind::ReviewDiscarded, 3u64));
-    assert_true(!|ccp|::should_continue_accept_all(true, |ccp|::PackageCommandStatusKind::ReviewRequired, 4u64));
-    assert_true(!|ccp|::should_continue_accept_all(false, |ccp|::PackageCommandStatusKind::ReviewRequired, 0u64));
+    assert_true(|policy|::should_continue_accept_all(true, |policy|::PackageCommandStatusKind::ReviewRequired, 3u64));
+    assert_true(!|policy|::should_continue_accept_all(true, |policy|::PackageCommandStatusKind::Published, 3u64));
+    assert_true(!|policy|::should_continue_accept_all(true, |policy|::PackageCommandStatusKind::ReviewDiscarded, 3u64));
+    assert_true(!|policy|::should_continue_accept_all(true, |policy|::PackageCommandStatusKind::ReviewRequired, 4u64));
+    assert_true(!|policy|::should_continue_accept_all(false, |policy|::PackageCommandStatusKind::ReviewRequired, 0u64));
 
-    assert_true(|ccp|::rewrite_compiler_failure_exit(1i32) == |ccp|::REWRITE_FAILURE_EXIT);
-    assert_true(|ccp|::rewrite_compiler_failure_exit(2i32) == |ccp|::REWRITE_FAILURE_EXIT);
-    assert_true(|ccp|::rewrite_compiler_failure_exit(3i32) == 3i32);
+    assert_true(|policy|::rewrite_compiler_failure_exit(1i32) == |policy|::REWRITE_FAILURE_EXIT);
+    assert_true(|policy|::rewrite_compiler_failure_exit(2i32) == |policy|::REWRITE_FAILURE_EXIT);
+    assert_true(|policy|::rewrite_compiler_failure_exit(3i32) == 3i32);
 
-    assert_true(|ccp|::rewrite_outcome_exit(true, 2u64) == 1i32);
-    assert_true(|ccp|::rewrite_outcome_exit(false, 2u64) == 0i32);
-    assert_true(|ccp|::rewrite_outcome_exit(true, 0u64) == 0i32);
+    assert_true(|policy|::rewrite_outcome_exit(true, 2u64) == 1i32);
+    assert_true(|policy|::rewrite_outcome_exit(false, 2u64) == 0i32);
+    assert_true(|policy|::rewrite_outcome_exit(true, 0u64) == 0i32);
 
-    assert_true(|ccp|::inspection_artifact_error_exit(true, 2i32) == 2i32);
-    assert_true(|ccp|::inspection_artifact_error_exit(false, 2i32) == 1i32);
+    assert_true(|policy|::inspection_artifact_error_exit(true, 2i32) == 2i32);
+    assert_true(|policy|::inspection_artifact_error_exit(false, 2i32) == 1i32);
 }
 
 public machine test_usage_and_rewrite_exits()
     satisfies CliCommandPoliciesTests::run
     crashes? Trap
 {
-    assert_true(|ccp|::USAGE_ERROR_EXIT == 64i32);
-    assert_true(|ccp|::rewrite_outcome_exit(true, 0u64) == 0i32);
-    assert_true(|ccp|::inspection_artifact_error_exit(false, 200i32) == 1i32);
+    assert_true(|policy|::USAGE_ERROR_EXIT == 64i32);
+    assert_true(|policy|::rewrite_outcome_exit(true, 0u64) == 0i32);
+    assert_true(|policy|::inspection_artifact_error_exit(false, 200i32) == 1i32);
 
-    assert_true(|ccp|::rewrite_outcome_exit(true, 1u64) == 1i32);
-    assert_true(|ccp|::inspection_artifact_error_exit(true, 2i32) == 2i32);
+    assert_true(|policy|::rewrite_outcome_exit(true, 1u64) == 1i32);
+    assert_true(|policy|::inspection_artifact_error_exit(true, 2i32) == 2i32);
 }
 
 public machine test_refusal_precedence_and_source_audit_policies()
@@ -65,37 +65,37 @@ public machine test_refusal_precedence_and_source_audit_policies()
     crashes? Trap
 {
     // Defect error wins over incomplete and ordinary errors.
-    assert_true(|ccp|::compiler_refusal_halt_code(true, true, true) == |ccp|::COMPILER_HALT_INTERNAL_FAILURE);
-    assert_true(|ccp|::compiler_refusal_halt_code(true, true, false) == |ccp|::COMPILER_HALT_INTERNAL_FAILURE);
+    assert_true(|policy|::compiler_refusal_halt_code(true, true, true) == |policy|::COMPILER_HALT_INTERNAL_FAILURE);
+    assert_true(|policy|::compiler_refusal_halt_code(true, true, false) == |policy|::COMPILER_HALT_INTERNAL_FAILURE);
     // All-incomplete errors yield halt code 2; mixed or absent errors yield reject (1).
-    assert_true(|ccp|::compiler_refusal_halt_code(true, false, true) == |ccp|::COMPILER_HALT_INCOMPLETE);
-    assert_true(|ccp|::compiler_refusal_halt_code(true, false, false) == |ccp|::COMPILER_HALT_REJECT);
-    assert_true(|ccp|::compiler_refusal_halt_code(false, true, true) == |ccp|::COMPILER_HALT_REJECT);
+    assert_true(|policy|::compiler_refusal_halt_code(true, false, true) == |policy|::COMPILER_HALT_INCOMPLETE);
+    assert_true(|policy|::compiler_refusal_halt_code(true, false, false) == |policy|::COMPILER_HALT_REJECT);
+    assert_true(|policy|::compiler_refusal_halt_code(false, true, true) == |policy|::COMPILER_HALT_REJECT);
 
     // Unused declarations are reported only on complete compilation (0).
-    assert_true(|ccp|::should_report_unused_declarations(|ccp|::COMPILER_HALT_COMPLETE));
-    assert_true(!|ccp|::should_report_unused_declarations(|ccp|::COMPILER_HALT_REJECT));
-    assert_true(!|ccp|::should_report_unused_declarations(|ccp|::COMPILER_HALT_INCOMPLETE));
-    assert_true(!|ccp|::should_report_unused_declarations(|ccp|::COMPILER_HALT_INTERNAL_FAILURE));
+    assert_true(|policy|::should_report_unused_declarations(|policy|::COMPILER_HALT_COMPLETE));
+    assert_true(!|policy|::should_report_unused_declarations(|policy|::COMPILER_HALT_REJECT));
+    assert_true(!|policy|::should_report_unused_declarations(|policy|::COMPILER_HALT_INCOMPLETE));
+    assert_true(!|policy|::should_report_unused_declarations(|policy|::COMPILER_HALT_INTERNAL_FAILURE));
 
     // `packages audit --kind ...` exit codes match packages.rs:131-170.
-    assert_true(|ccp|::package_source_audit_exit_status(true, true, true, true) == 0i32);
-    assert_true(|ccp|::package_source_audit_exit_status(false, true, true, true) == |ccp|::USAGE_ERROR_EXIT);
-    assert_true(|ccp|::package_source_audit_exit_status(true, false, true, true) == |ccp|::USAGE_ERROR_EXIT);
-    assert_true(|ccp|::package_source_audit_exit_status(true, true, false, true) == 1i32);
-    assert_true(|ccp|::package_source_audit_exit_status(true, true, true, false) == 1i32);
+    assert_true(|policy|::package_source_audit_exit_status(true, true, true, true) == 0i32);
+    assert_true(|policy|::package_source_audit_exit_status(false, true, true, true) == |policy|::USAGE_ERROR_EXIT);
+    assert_true(|policy|::package_source_audit_exit_status(true, false, true, true) == |policy|::USAGE_ERROR_EXIT);
+    assert_true(|policy|::package_source_audit_exit_status(true, true, false, true) == 1i32);
+    assert_true(|policy|::package_source_audit_exit_status(true, true, true, false) == 1i32);
 
     // Report newline rule matches packages.rs:173-177.
-    assert_true(!|ccp|::package_command_report_needs_newline(""));
-    assert_true(!|ccp|::package_command_report_needs_newline("ok\n"));
-    assert_true(|ccp|::package_command_report_needs_newline("ok"));
+    assert_true(!|policy|::package_command_report_needs_newline(""));
+    assert_true(!|policy|::package_command_report_needs_newline("ok\n"));
+    assert_true(|policy|::package_command_report_needs_newline("ok"));
 
     // Hardened git source audit classification must fail closed on abnormal
     // exits, non-zero exit codes (even with stdout), empty output, or overflow.
-    assert_true(|ccp|::classify_git_source_audit_outcome(true, 0u32, 42u64, 128u64) == |ccp|::GIT_AUDIT_OK);
-    assert_true(|ccp|::classify_git_source_audit_outcome(true, 0u32, 128u64, 128u64) == |ccp|::GIT_AUDIT_OK);
-    assert_true(|ccp|::classify_git_source_audit_outcome(true, 0u32, 0u64, 128u64) == |ccp|::GIT_AUDIT_NO_REFS);
-    assert_true(|ccp|::classify_git_source_audit_outcome(true, 0u32, 129u64, 128u64) == |ccp|::GIT_AUDIT_NO_REFS);
-    assert_true(|ccp|::classify_git_source_audit_outcome(true, 128u32, 42u64, 128u64) == |ccp|::GIT_AUDIT_COMMAND_FAILED);
-    assert_true(|ccp|::classify_git_source_audit_outcome(false, 0u32, 42u64, 128u64) == |ccp|::GIT_AUDIT_ABNORMAL_EXIT);
+    assert_true(|policy|::classify_git_source_audit_outcome(true, 0u32, 42u64, 128u64) == |policy|::GIT_AUDIT_OK);
+    assert_true(|policy|::classify_git_source_audit_outcome(true, 0u32, 128u64, 128u64) == |policy|::GIT_AUDIT_OK);
+    assert_true(|policy|::classify_git_source_audit_outcome(true, 0u32, 0u64, 128u64) == |policy|::GIT_AUDIT_NO_REFS);
+    assert_true(|policy|::classify_git_source_audit_outcome(true, 0u32, 129u64, 128u64) == |policy|::GIT_AUDIT_NO_REFS);
+    assert_true(|policy|::classify_git_source_audit_outcome(true, 128u32, 42u64, 128u64) == |policy|::GIT_AUDIT_COMMAND_FAILED);
+    assert_true(|policy|::classify_git_source_audit_outcome(false, 0u32, 42u64, 128u64) == |policy|::GIT_AUDIT_ABNORMAL_EXIT);
 }

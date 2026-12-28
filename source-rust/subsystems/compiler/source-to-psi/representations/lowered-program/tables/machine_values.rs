@@ -252,15 +252,27 @@ mod tests {
 
     #[test]
     fn default_and_empty_sections_share_singleton_without_hashing() {
-        let mut a = MachineValues::default();
-        let b = MachineValues::default();
-        assert!(Arc::ptr_eq(&a.produced, &b.produced));
-        assert!(Arc::ptr_eq(&a.produced, &a.observation_tail));
-        assert!(Arc::ptr_eq(&a.observation_tail, &b.observation_tail));
+        let mut shared_values = MachineValues::default();
+        let default_values = MachineValues::default();
+        assert!(Arc::ptr_eq(
+            &shared_values.produced,
+            &default_values.produced
+        ));
+        assert!(Arc::ptr_eq(
+            &shared_values.produced,
+            &shared_values.observation_tail
+        ));
+        assert!(Arc::ptr_eq(
+            &shared_values.observation_tail,
+            &default_values.observation_tail
+        ));
         let mut sections = SharedRowSet::default();
-        a.share(&mut sections);
+        shared_values.share(&mut sections);
         assert!(sections.is_empty());
-        assert!(Arc::ptr_eq(&a.produced, &b.produced));
+        assert!(Arc::ptr_eq(
+            &shared_values.produced,
+            &default_values.produced
+        ));
     }
 
     #[test]

@@ -1,6 +1,6 @@
-use body_object_pools.omg as bop;
-use descriptors_and_imports.omg as di;
-use private_and_fixed_activations.omg as pfa;
+use body_object_pools.omg;
+use descriptors_and_imports.omg;
+use private_and_fixed_activations.omg;
 
 public trait BodyObjectPoolsTests {
     machine run()
@@ -16,11 +16,11 @@ public machine run_body_object_pools_test<const Test: BodyObjectPoolsTestFn>()
 }
 
 machine assert_true(
-    cond: bool8
+    condition: bool8
 )
     crashes? Trap
 {
-    transition cond {
+    transition condition {
         true -> {},
         false -> {
             crash Trap;
@@ -34,59 +34,99 @@ public machine test_pack_byte_literals_dedup_and_alignment()
 {
     // "DoorGate"
     let source: [u8; 8] = [0x44u8, 0x6fu8, 0x6fu8, 0x72u8, 0x47u8, 0x61u8, 0x74u8, 0x65u8];
-    let lits: [|bop|::LiteralSpan; 3] = [
-        |bop|::LiteralSpan { start: 0u64, len: 4u64, alignment: 1u64 },
-        |bop|::LiteralSpan { start: 4u64, len: 4u64, alignment: 1u64 },
-        |bop|::LiteralSpan { start: 0u64, len: 4u64, alignment: 1u64 }
+    let lits: [|body_object_pools|::LiteralSpan; 3] = [
+        |body_object_pools|::LiteralSpan { start: 0u64, len: 4u64, alignment: 1u64 },
+        |body_object_pools|::LiteralSpan { start: 4u64, len: 4u64, alignment: 1u64 },
+        |body_object_pools|::LiteralSpan { start: 0u64, len: 4u64, alignment: 1u64 }
     ];
     mutable pool: [u8; 32];
     mutable offsets: [u64; 4];
-    let outcome: |bop|::PackResult = |bop|::pack_byte_literals(@source[..], @lits[..], 20u64, @mutable pool[..], @mutable offsets[..]);
+    let outcome: |body_object_pools|::PackResult = |body_object_pools|::pack_byte_literals(
+        @source[..],
+        @lits[..],
+        20u64,
+        @mutable pool[..],
+        @mutable offsets[..]
+    );
     assert_true(outcome.ok && outcome.pool_len == 12u64);
     assert_true(offsets[0u64] == 0u64 && offsets[1u64] == 4u64 && offsets[2u64] == 0u64);
     assert_true(pool[0u64] == 0x44u8 && pool[4u64] == 0x47u8 && pool[8u64] == 0u8);
 
     // Empty literal still owns one aligned granule.
-    let empty_lit: [|bop|::LiteralSpan; 1] = [|bop|::LiteralSpan { start: 0u64, len: 0u64, alignment: 1u64 }];
-    let res_empty_32: |bop|::PackResult = |bop|::pack_byte_literals(@source[..], @empty_lit[..], 32u64, @mutable pool[..], @mutable offsets[..]);
+    let empty_lit: [|body_object_pools|::LiteralSpan; 1] = [|body_object_pools|::LiteralSpan { start: 0u64, len: 0u64, alignment: 1u64 }];
+    let res_empty_32: |body_object_pools|::PackResult = |body_object_pools|::pack_byte_literals(
+        @source[..],
+        @empty_lit[..],
+        32u64,
+        @mutable pool[..],
+        @mutable offsets[..]
+    );
     assert_true(res_empty_32.ok && res_empty_32.pool_len == 16u64 && offsets[0u64] == 0u64);
-    let res_empty_33: |bop|::PackResult = |bop|::pack_byte_literals(@source[..], @empty_lit[..], 33u64, @mutable pool[..], @mutable offsets[..]);
+    let res_empty_33: |body_object_pools|::PackResult = |body_object_pools|::pack_byte_literals(
+        @source[..],
+        @empty_lit[..],
+        33u64,
+        @mutable pool[..],
+        @mutable offsets[..]
+    );
     assert_true(res_empty_33.ok && res_empty_33.pool_len == 15u64);
 
     // 4-byte aligned literal after "Gate" at text_offset=21 -> offset 7 (21+7=28 % 4 == 0).
-    let aligned_lits: [|bop|::LiteralSpan; 2] = [
-        |bop|::LiteralSpan { start: 4u64, len: 4u64, alignment: 1u64 },
-        |bop|::LiteralSpan { start: 0u64, len: 4u64, alignment: 4u64 }
+    let aligned_lits: [|body_object_pools|::LiteralSpan; 2] = [
+        |body_object_pools|::LiteralSpan { start: 4u64, len: 4u64, alignment: 1u64 },
+        |body_object_pools|::LiteralSpan { start: 0u64, len: 4u64, alignment: 4u64 }
     ];
-    let res_align: |bop|::PackResult = |bop|::pack_byte_literals(@source[..], @aligned_lits[..], 21u64, @mutable pool[..], @mutable offsets[..]);
+    let res_align: |body_object_pools|::PackResult = |body_object_pools|::pack_byte_literals(
+        @source[..],
+        @aligned_lits[..],
+        21u64,
+        @mutable pool[..],
+        @mutable offsets[..]
+    );
     assert_true(res_align.ok && offsets[0u64] == 0u64 && offsets[1u64] == 7u64);
 
     // Alignment > 16 rejects.
-    let bad_align: [|bop|::LiteralSpan; 1] = [|bop|::LiteralSpan { start: 0u64, len: 4u64, alignment: 32u64 }];
-    assert_true(!|bop|::pack_byte_literals(@source[..], @bad_align[..], 0u64, @mutable pool[..], @mutable offsets[..]).ok);
+    let bad_align: [|body_object_pools|::LiteralSpan; 1] = [|body_object_pools|::LiteralSpan { start: 0u64, len: 4u64, alignment: 32u64 }];
+    assert_true(!|body_object_pools|::pack_byte_literals(@source[..], @bad_align[..], 0u64, @mutable pool[..], @mutable offsets[..]).ok);
 }
 
 public machine test_image_addresses_residence_and_layout_metadata()
     satisfies BodyObjectPoolsTests::run
     crashes? Trap
 {
-    let x86_rel: |bop|::AddressRelocPair = |bop|::emit_image_address_relocations(|bop|::FIELDS_X86_REL32, 12u64, 0u64, 5u64, 8i64);
-    assert_true(x86_rel.count == 1u64 && x86_rel.first.offset == 12u64 && x86_rel.first.kind == |bop|::RELOC_X86_REL32 && x86_rel.first.addend == 8i64);
+    let x86_rel: |body_object_pools|::AddressRelocPair = |body_object_pools|::emit_image_address_relocations(
+        |body_object_pools|::FIELDS_X86_REL32,
+        12u64,
+        0u64,
+        5u64,
+        8i64
+    );
+    assert_true(x86_rel.count == 1u64 && x86_rel.first.offset == 12u64 && x86_rel.first.kind == |body_object_pools|::RELOC_X86_REL32 && x86_rel.first.addend == 8i64);
 
-    let arm_rel: |bop|::AddressRelocPair = |bop|::emit_image_address_relocations(|bop|::FIELDS_AARCH64_PAGE_ADDR, 16u64, 20u64, 5u64, 0i64);
-    assert_true(arm_rel.count == 2u64 && arm_rel.first.offset == 16u64 && arm_rel.first.kind == |bop|::RELOC_AARCH64_PAGE21 && arm_rel.second.offset == 20u64
-        && arm_rel.second.kind == |bop|::RELOC_AARCH64_PAGEOFF12);
+    let arm_rel: |body_object_pools|::AddressRelocPair = |body_object_pools|::emit_image_address_relocations(
+        |body_object_pools|::FIELDS_AARCH64_PAGE_ADDR,
+        16u64,
+        20u64,
+        5u64,
+        0i64
+    );
+    assert_true(arm_rel.count == 2u64 && arm_rel.first.offset == 16u64 && arm_rel.first.kind == |body_object_pools|::RELOC_AARCH64_PAGE21 && arm_rel.second.offset == 20u64
+        && arm_rel.second.kind == |body_object_pools|::RELOC_AARCH64_PAGEOFF12);
 
-    assert_true(|bop|::validate_image_residence_profile(true, |bop|::PROFILE_UEFI_X64, |bop|::TARGET_WINDOWS_UEFI_X64));
-    assert_true(!|bop|::validate_image_residence_profile(true, |bop|::PROFILE_WINDOWS_X64, |bop|::TARGET_WINDOWS_UEFI_X64));
-    assert_true(!|bop|::validate_image_residence_profile(true, |bop|::PROFILE_UEFI_X64, |bop|::TARGET_LINUX_ARM64));
-    assert_true(|bop|::validate_image_residence_profile(false, |bop|::PROFILE_NONE, |bop|::TARGET_LINUX_ARM64));
+    assert_true(|body_object_pools|::validate_image_residence_profile(true, |body_object_pools|::PROFILE_UEFI_X64, |body_object_pools|::TARGET_WINDOWS_UEFI_X64));
+    assert_true(!|body_object_pools|::validate_image_residence_profile(
+        true,
+        |body_object_pools|::PROFILE_WINDOWS_X64,
+        |body_object_pools|::TARGET_WINDOWS_UEFI_X64
+    ));
+    assert_true(!|body_object_pools|::validate_image_residence_profile(true, |body_object_pools|::PROFILE_UEFI_X64, |body_object_pools|::TARGET_LINUX_ARM64));
+    assert_true(|body_object_pools|::validate_image_residence_profile(false, |body_object_pools|::PROFILE_NONE, |body_object_pools|::TARGET_LINUX_ARM64));
 
-    let region_lens: [u64; 2] = [32u64, 64u64];
-    mutable meta_buf: [u8; 64];
-    let written: u64 = |bop|::encode_native_code_layout_metadata(@region_lens[..], @mutable meta_buf[..], 0u64);
+    let region_lengths: [u64; 2] = [32u64, 64u64];
+    mutable metadata_buffer: [u8; 64];
+    let written: u64 = |body_object_pools|::encode_native_code_layout_metadata(@region_lengths[..], @mutable metadata_buffer[..], 0u64);
     assert_true(written == 56u64);
-    assert_true(meta_buf[16u64] == 2u8 && meta_buf[32u64] == 32u8 && meta_buf[48u64] == 64u8);
+    assert_true(metadata_buffer[16u64] == 2u8 && metadata_buffer[32u64] == 32u8 && metadata_buffer[48u64] == 64u8);
 }
 
 public machine test_code_descriptors_imports_and_o1_function_lookup()
@@ -94,74 +134,80 @@ public machine test_code_descriptors_imports_and_o1_function_lookup()
     crashes? Trap
 {
     // 1. O(1) dense probe + linear fallback for find_object_function.
-    let fns: [|di|::FunctionLocationRow; 3] = [
-        |di|::FunctionLocationRow {
+    let fns: [|descriptors_and_imports|::FunctionLocationRow; 3] = [
+        |descriptors_and_imports|::FunctionLocationRow {
             machine_id: 1u64,
             symbol_handle: 101u64,
             text_offset: 0u64,
             byte_count: 16u64
         },
-        |di|::FunctionLocationRow {
+        |descriptors_and_imports|::FunctionLocationRow {
             machine_id: 2u64,
             symbol_handle: 102u64,
             text_offset: 16u64,
             byte_count: 32u64
         },
-        |di|::FunctionLocationRow {
+        |descriptors_and_imports|::FunctionLocationRow {
             machine_id: 5u64,
             symbol_handle: 105u64,
             text_offset: 48u64,
             byte_count: 16u64
         }
     ];
-    let hit1: |di|::FunctionLookup = |di|::find_object_function(@fns[..], 1u64);
-    let hit5: |di|::FunctionLookup = |di|::find_object_function(@fns[..], 5u64);
-    let miss: |di|::FunctionLookup = |di|::find_object_function(@fns[..], 3u64);
+    let hit1: |descriptors_and_imports|::FunctionLookup = |descriptors_and_imports|::find_object_function(@fns[..], 1u64);
+    let hit5: |descriptors_and_imports|::FunctionLookup = |descriptors_and_imports|::find_object_function(@fns[..], 5u64);
+    let miss: |descriptors_and_imports|::FunctionLookup = |descriptors_and_imports|::find_object_function(@fns[..], 3u64);
     assert_true(hit1.found && hit1.symbol_handle == 101u64);
     assert_true(hit5.found && hit5.symbol_handle == 105u64 && hit5.text_offset == 48u64);
     assert_true(!miss.found);
 
     // 2. Sort + dedup descriptor IDs, place descriptor pool, emit table + address relocations.
-    mutable raw_desc: [u64; 3] = [20u64, 10u64, 20u64];
-    let uniq_len: u64 = |di|::sort_and_dedup_descriptor_ids(@mutable raw_desc[..], 3u64);
-    assert_true(uniq_len == 2u64 && raw_desc[0u64] == 10u64 && raw_desc[1u64] == 20u64);
+    mutable raw_descriptor: [u64; 3] = [20u64, 10u64, 20u64];
+    let uniq_length: u64 = |descriptors_and_imports|::sort_and_dedup_descriptor_ids(@mutable raw_descriptor[..], 3u64);
+    assert_true(uniq_length == 2u64 && raw_descriptor[0u64] == 10u64 && raw_descriptor[1u64] == 20u64);
 
     let sorted_ids: [u64; 2] = [10u64, 20u64];
     let entry_counts: [u64; 2] = [2u64, 1u64];
-    mutable placed_descs: [|di|::PlacedDescriptorRow; 2];
-    let p_res: |di|::DescriptorPlaceResult = |di|::place_code_descriptor_pool(@sorted_ids[..], @entry_counts[..], 500u64, false, @mutable placed_descs[..]);
-    assert_true(p_res.error == |di|::BO_OK && p_res.descriptor_count == 2u64 && p_res.data_len == 24u64);
-    assert_true(placed_descs[0u64].data_offset == 0u64 && placed_descs[0u64].byte_count == 16u64 && placed_descs[0u64].symbol_handle == 500u64);
-    assert_true(placed_descs[1u64].data_offset == 16u64 && placed_descs[1u64].byte_count == 8u64 && placed_descs[1u64].symbol_handle == 501u64);
+    mutable placed_descriptors: [|descriptors_and_imports|::PlacedDescriptorRow; 2];
+    let p_res: |descriptors_and_imports|::DescriptorPlaceResult = |descriptors_and_imports|::place_code_descriptor_pool(
+        @sorted_ids[..],
+        @entry_counts[..],
+        500u64,
+        false,
+        @mutable placed_descriptors[..]
+    );
+    assert_true(p_res.error == |descriptors_and_imports|::BO_OK && p_res.descriptor_count == 2u64 && p_res.data_len == 24u64);
+    assert_true(placed_descriptors[0u64].data_offset == 0u64 && placed_descriptors[0u64].byte_count == 16u64 && placed_descriptors[0u64].symbol_handle == 500u64);
+    assert_true(placed_descriptors[1u64].data_offset == 16u64 && placed_descriptors[1u64].byte_count == 8u64 && placed_descriptors[1u64].symbol_handle == 501u64);
 
     let slot_starts: [u64; 2] = [0u64, 2u64];
     let slot_counts: [u64; 2] = [2u64, 1u64];
-    let slot_targets: [|di|::DescriptorSlotTarget; 3] = [
-        |di|::DescriptorSlotTarget { present: true, machine_id: 1u64 },
-        |di|::DescriptorSlotTarget { present: false, machine_id: 0u64 },
-        |di|::DescriptorSlotTarget { present: true, machine_id: 5u64 }
+    let slot_targets: [|descriptors_and_imports|::DescriptorSlotTarget; 3] = [
+        |descriptors_and_imports|::DescriptorSlotTarget { present: true, machine_id: 1u64 },
+        |descriptors_and_imports|::DescriptorSlotTarget { present: false, machine_id: 0u64 },
+        |descriptors_and_imports|::DescriptorSlotTarget { present: true, machine_id: 5u64 }
     ];
-    let addrs: [|di|::DescriptorAddressRow; 1] = [|di|::DescriptorAddressRow { machine_id: 2u64, descriptor_id: 20u64, fields_kind: |bop|::FIELDS_AARCH64_PAGE_ADDR, offset0: 24u64, offset1: 28u64 }];
-    mutable relocs: [|bop|::AddressRelocRow; 6];
-    let r_res: |di|::DescriptorRelocResult = |di|::emit_code_descriptor_relocations(
-        @placed_descs[..],
+    let addrs: [|descriptors_and_imports|::DescriptorAddressRow; 1] = [|descriptors_and_imports|::DescriptorAddressRow { machine_id: 2u64, descriptor_id: 20u64, fields_kind: |body_object_pools|::FIELDS_AARCH64_PAGE_ADDR, offset0: 24u64, offset1: 28u64 }];
+    mutable relocations: [|body_object_pools|::AddressRelocRow; 6];
+    let r_res: |descriptors_and_imports|::DescriptorRelocResult = |descriptors_and_imports|::emit_code_descriptor_relocations(
+        @placed_descriptors[..],
         @slot_starts[..],
         @slot_counts[..],
         @slot_targets[..],
         @addrs[..],
         @fns[..],
-        @mutable relocs[..]
+        @mutable relocations[..]
     );
     // 2 table relocs (desc 10 slot 0 -> fn 1 at off 0; desc 20 slot 0 -> fn 5 at off 16) + 2 AArch64 page relocs = 4 total.
-    assert_true(r_res.error == |di|::BO_OK && r_res.reloc_count == 4u64);
-    assert_true(relocs[0u64].offset == 0u64 && relocs[0u64].symbol_handle == 101u64 && relocs[0u64].kind == |di|::RELOC_ABSOLUTE64);
-    assert_true(relocs[1u64].offset == 16u64 && relocs[1u64].symbol_handle == 105u64 && relocs[1u64].kind == |di|::RELOC_ABSOLUTE64);
-    assert_true(relocs[2u64].offset == 24u64 && relocs[2u64].symbol_handle == 501u64 && relocs[2u64].kind == |bop|::RELOC_AARCH64_PAGE21);
-    assert_true(relocs[3u64].offset == 28u64 && relocs[3u64].symbol_handle == 501u64 && relocs[3u64].kind == |bop|::RELOC_AARCH64_PAGEOFF12);
+    assert_true(r_res.error == |descriptors_and_imports|::BO_OK && r_res.reloc_count == 4u64);
+    assert_true(relocations[0u64].offset == 0u64 && relocations[0u64].symbol_handle == 101u64 && relocations[0u64].kind == |descriptors_and_imports|::RELOC_ABSOLUTE64);
+    assert_true(relocations[1u64].offset == 16u64 && relocations[1u64].symbol_handle == 105u64 && relocations[1u64].kind == |descriptors_and_imports|::RELOC_ABSOLUTE64);
+    assert_true(relocations[2u64].offset == 24u64 && relocations[2u64].symbol_handle == 501u64 && relocations[2u64].kind == |body_object_pools|::RELOC_AARCH64_PAGE21);
+    assert_true(relocations[3u64].offset == 28u64 && relocations[3u64].symbol_handle == 501u64 && relocations[3u64].kind == |body_object_pools|::RELOC_AARCH64_PAGEOFF12);
 
     // 3. Import call matching & roster count check.
-    let calls: [|di|::ImportCallRow; 3] = [
-        |di|::ImportCallRow {
+    let calls: [|descriptors_and_imports|::ImportCallRow; 3] = [
+        |descriptors_and_imports|::ImportCallRow {
             has_import_locator: false,
             machine_id: 1u64,
             owner_kind: 0u8,
@@ -169,7 +215,7 @@ public machine test_code_descriptors_imports_and_o1_function_lookup()
             text_offset: 4u64,
             locator_id: 0u64
         },
-        |di|::ImportCallRow {
+        |descriptors_and_imports|::ImportCallRow {
             has_import_locator: true,
             machine_id: 2u64,
             owner_kind: 0u8,
@@ -177,7 +223,7 @@ public machine test_code_descriptors_imports_and_o1_function_lookup()
             text_offset: 20u64,
             locator_id: 88u64
         },
-        |di|::ImportCallRow {
+        |descriptors_and_imports|::ImportCallRow {
             has_import_locator: true,
             machine_id: 5u64,
             owner_kind: 1u8,
@@ -186,23 +232,28 @@ public machine test_code_descriptors_imports_and_o1_function_lookup()
             locator_id: 99u64
         }
     ];
-    let fields: [|di|::ImportFieldRow; 2] = [
-        |di|::ImportFieldRow {
+    let fields: [|descriptors_and_imports|::ImportFieldRow; 2] = [
+        |descriptors_and_imports|::ImportFieldRow {
             caller: 5u64,
             owner_kind: 1u8,
             owner_id: 9u64,
             field_section_offset: 52u64
         },
-        |di|::ImportFieldRow {
+        |descriptors_and_imports|::ImportFieldRow {
             caller: 2u64,
             owner_kind: 0u8,
             owner_id: 7u64,
             field_section_offset: 20u64
         }
     ];
-    mutable placed_imports: [|di|::PlacedImportOut; 2];
-    let i_res: |di|::PlacedImportsResult = |di|::place_import_calls(@fns[..], @calls[..], @fields[..], @mutable placed_imports[..]);
-    assert_true(i_res.error == |di|::BO_OK && i_res.placed_count == 2u64);
+    mutable placed_imports: [|descriptors_and_imports|::PlacedImportOut; 2];
+    let i_res: |descriptors_and_imports|::PlacedImportsResult = |descriptors_and_imports|::place_import_calls(
+        @fns[..],
+        @calls[..],
+        @fields[..],
+        @mutable placed_imports[..]
+    );
+    assert_true(i_res.error == |descriptors_and_imports|::BO_OK && i_res.placed_count == 2u64);
     assert_true(placed_imports[0u64].caller_symbol == 105u64 && placed_imports[0u64].locator_id == 99u64);
     assert_true(placed_imports[1u64].caller_symbol == 102u64 && placed_imports[1u64].locator_id == 88u64);
 }
@@ -212,80 +263,107 @@ public machine test_private_addresses_and_fixed_activations()
     crashes? Trap
 {
     // 1. Private function identity deduplication + caller namespace check.
-    let id1: |pfa|::PrivateFunctionId = |pfa|::PrivateFunctionId {
+    let private_function_id_1: |private_and_fixed_activations|::PrivateFunctionId = |private_and_fixed_activations|::PrivateFunctionId {
         caller_vocab: 7u64,
         caller_fp: 42u64,
         placement_index: 0u64,
         valid: true
     };
-    let id2: |pfa|::PrivateFunctionId = |pfa|::PrivateFunctionId {
+    let private_function_id_2: |private_and_fixed_activations|::PrivateFunctionId = |private_and_fixed_activations|::PrivateFunctionId {
         caller_vocab: 7u64,
         caller_fp: 42u64,
         placement_index: 1u64,
         valid: true
     };
-    let cbs: [|pfa|::PrivateFunctionId; 2] = [id1, id1];
-    let addrs: [|pfa|::PrivateAddressRow; 2] = [
-        |pfa|::PrivateAddressRow {
+    let cbs: [|private_and_fixed_activations|::PrivateFunctionId; 2] = [private_function_id_1, private_function_id_1];
+    let addrs: [|private_and_fixed_activations|::PrivateAddressRow; 2] = [
+        |private_and_fixed_activations|::PrivateAddressRow {
             machine_id: 1u64,
             operation_id: 10u64,
-            fields_kind: |bop|::FIELDS_X86_REL32,
+            fields_kind: |body_object_pools|::FIELDS_X86_REL32,
             patch_offset: 20u64,
             page_offset_patch: 0u64,
-            target: id2,
+            target: private_function_id_2,
             is_private: true
         },
-        |pfa|::PrivateAddressRow {
+        |private_and_fixed_activations|::PrivateAddressRow {
             machine_id: 2u64,
             operation_id: 11u64,
-            fields_kind: |bop|::FIELDS_AARCH64_PAGE_ADDR,
+            fields_kind: |body_object_pools|::FIELDS_AARCH64_PAGE_ADDR,
             patch_offset: 32u64,
             page_offset_patch: 36u64,
-            target: id1,
+            target: private_function_id_1,
             is_private: true
         }
     ];
-    mutable unique_ids: [|pfa|::PrivateFunctionId; 4];
-    let u_res: |pfa|::UniquePrivateResult = |pfa|::collect_unique_private_identities(@cbs[..], @addrs[..], 7u64, 42u64, @mutable unique_ids[..]);
-    assert_true(u_res.error == |pfa|::FA_OK && u_res.count == 2u64);
+    mutable unique_ids: [|private_and_fixed_activations|::PrivateFunctionId; 4];
+    let u_res: |private_and_fixed_activations|::UniquePrivateResult = |private_and_fixed_activations|::collect_unique_private_identities(
+        @cbs[..],
+        @addrs[..],
+        7u64,
+        42u64,
+        @mutable unique_ids[..]
+    );
+    assert_true(u_res.error == |private_and_fixed_activations|::FA_OK && u_res.count == 2u64);
     assert_true(unique_ids[0u64].placement_index == 0u64 && unique_ids[1u64].placement_index == 1u64);
 
     // Caller namespace mismatch fails closed.
-    let bad_u: |pfa|::UniquePrivateResult = |pfa|::collect_unique_private_identities(@cbs[..], @addrs[..], 8u64, 42u64, @mutable unique_ids[..]);
-    assert_true(bad_u.error == |pfa|::FA_ERR_MISMATCH);
+    let bad_u: |private_and_fixed_activations|::UniquePrivateResult = |private_and_fixed_activations|::collect_unique_private_identities(
+        @cbs[..],
+        @addrs[..],
+        8u64,
+        42u64,
+        @mutable unique_ids[..]
+    );
+    assert_true(bad_u.error == |private_and_fixed_activations|::FA_ERR_MISMATCH);
 
     // 2. Private address relocation emission.
-    let decls: [|pfa|::DeclaredPrivateSymbol; 2] = [
-        |pfa|::DeclaredPrivateSymbol { id: id1, symbol_handle: 501u64, symbol_valid: true },
-        |pfa|::DeclaredPrivateSymbol { id: id2, symbol_handle: 502u64, symbol_valid: true }
+    let declarations: [|private_and_fixed_activations|::DeclaredPrivateSymbol; 2] = [
+        |private_and_fixed_activations|::DeclaredPrivateSymbol {
+            id: private_function_id_1,
+            symbol_handle: 501u64,
+            symbol_valid: true
+        },
+        |private_and_fixed_activations|::DeclaredPrivateSymbol {
+            id: private_function_id_2,
+            symbol_handle: 502u64,
+            symbol_valid: true
+        }
     ];
-    let fns: [|di|::FunctionLocationRow; 2] = [
-        |di|::FunctionLocationRow {
+    let fns: [|descriptors_and_imports|::FunctionLocationRow; 2] = [
+        |descriptors_and_imports|::FunctionLocationRow {
             machine_id: 1u64,
             symbol_handle: 101u64,
             text_offset: 0u64,
             byte_count: 16u64
         },
-        |di|::FunctionLocationRow {
+        |descriptors_and_imports|::FunctionLocationRow {
             machine_id: 2u64,
             symbol_handle: 102u64,
             text_offset: 16u64,
             byte_count: 16u64
         }
     ];
-    mutable relocs: [|bop|::AddressRelocRow; 4];
-    let r_res: |pfa|::PrivateRelocResult = |pfa|::emit_private_address_relocations(@addrs[..], @decls[..], @fns[..], 7u64, 42u64, @mutable relocs[..]);
-    assert_true(r_res.error == |pfa|::FA_OK && r_res.reloc_count == 3u64);
-    assert_true(relocs[0u64].offset == 20u64 && relocs[0u64].symbol_handle == 502u64);
-    assert_true(relocs[1u64].offset == 32u64 && relocs[1u64].symbol_handle == 501u64);
-    assert_true(relocs[2u64].offset == 36u64 && relocs[2u64].symbol_handle == 501u64);
+    mutable relocations: [|body_object_pools|::AddressRelocRow; 4];
+    let r_res: |private_and_fixed_activations|::PrivateRelocResult = |private_and_fixed_activations|::emit_private_address_relocations(
+        @addrs[..],
+        @declarations[..],
+        @fns[..],
+        7u64,
+        42u64,
+        @mutable relocations[..]
+    );
+    assert_true(r_res.error == |private_and_fixed_activations|::FA_OK && r_res.reloc_count == 3u64);
+    assert_true(relocations[0u64].offset == 20u64 && relocations[0u64].symbol_handle == 502u64);
+    assert_true(relocations[1u64].offset == 32u64 && relocations[1u64].symbol_handle == 501u64);
+    assert_true(relocations[2u64].offset == 36u64 && relocations[2u64].symbol_handle == 501u64);
 
     // 3. x86-64 forward and backward fixed-activation call patching + mismatch preservation.
     mutable x86_text: [u8; 13] = [
         0x90u8, 0xe8u8, 0u8, 0u8, 0u8, 0u8, 0xc3u8, 0xe8u8, 0u8, 0u8, 0u8, 0u8, 0xc3u8
     ];
-    assert_true(|pfa|::resolve_call(|pfa|::ARCH_X86_64, @mutable x86_text[..], 2u64, 7u64) == |pfa|::FA_OK);
-    assert_true(|pfa|::resolve_call(|pfa|::ARCH_X86_64, @mutable x86_text[..], 8u64, 0u64) == |pfa|::FA_OK);
+    assert_true(|private_and_fixed_activations|::resolve_call(|private_and_fixed_activations|::ARCH_X86_64, @mutable x86_text[..], 2u64, 7u64) == |private_and_fixed_activations|::FA_OK);
+    assert_true(|private_and_fixed_activations|::resolve_call(|private_and_fixed_activations|::ARCH_X86_64, @mutable x86_text[..], 8u64, 0u64) == |private_and_fixed_activations|::FA_OK);
     // +1 LE = [1, 0, 0, 0]; -12 LE = [0xf4, 0xff, 0xff, 0xff].
     assert_true(x86_text[2u64] == 1u8 && x86_text[3u64] == 0u8 && x86_text[4u64] == 0u8 && x86_text[5u64] == 0u8);
     assert_true(x86_text[8u64] == 0xf4u8 && x86_text[9u64] == 0xffu8 && x86_text[10u64] == 0xffu8 && x86_text[11u64] == 0xffu8);
@@ -293,27 +371,34 @@ public machine test_private_addresses_and_fixed_activations()
 
     // Prepopulated field rejected without mutation.
     mutable bad_x86: [u8; 5] = [0xe8u8, 1u8, 0u8, 0u8, 0u8];
-    assert_true(|pfa|::resolve_call(|pfa|::ARCH_X86_64, @mutable bad_x86[..], 1u64, 0u64) == |pfa|::FA_ERR_MISMATCH);
+    assert_true(|private_and_fixed_activations|::resolve_call(|private_and_fixed_activations|::ARCH_X86_64, @mutable bad_x86[..], 1u64, 0u64) == |private_and_fixed_activations|::FA_ERR_MISMATCH);
     assert_true(bad_x86[1u64] == 1u8);
 
     // 4. AArch64 bl forward/backward + b branch + call retargeting + full field patcher.
     mutable arm_text: [u8; 16] = [
         0x00u8, 0x00u8, 0x00u8, 0x94u8, 0xc0u8, 0x03u8, 0x5fu8, 0xd6u8, 0x00u8, 0x00u8, 0x00u8, 0x94u8, 0x00u8, 0x00u8, 0x00u8, 0x14u8
     ];
-    let fa_fields: [|pfa|::FixedActivationField; 1] = [|pfa|::FixedActivationField { caller_machine: 1u64, owner_id: 9u64, opcode_section_offset: 0u64, field_section_offset: 0u64, next_instruction_section_offset: 0u64, field_byte_width: 4u64, addend: 0i64 }];
-    let fa_calls: [|pfa|::FixedActivationCall; 1] = [|pfa|::FixedActivationCall { machine_id: 1u64, owner_id: 9u64, text_offset: 0u64, binding_id: 77u64, is_fixed_activation: true }];
-    let fa_routines: [|pfa|::FixedActivationRoutine; 1] = [|pfa|::FixedActivationRoutine { binding_id: 77u64, text_offset: 8u64 }];
-    assert_true(|pfa|::patch_fixed_activation_fields(|pfa|::ARCH_AARCH64, @mutable arm_text[..], 16u64, @fa_fields[..], @fa_calls[..], @fa_routines[..]) == |pfa|::FA_OK);
+    let fa_fields: [|private_and_fixed_activations|::FixedActivationField; 1] = [|private_and_fixed_activations|::FixedActivationField { caller_machine: 1u64, owner_id: 9u64, opcode_section_offset: 0u64, field_section_offset: 0u64, next_instruction_section_offset: 0u64, field_byte_width: 4u64, addend: 0i64 }];
+    let fa_calls: [|private_and_fixed_activations|::FixedActivationCall; 1] = [|private_and_fixed_activations|::FixedActivationCall { machine_id: 1u64, owner_id: 9u64, text_offset: 0u64, binding_id: 77u64, is_fixed_activation: true }];
+    let fa_routines: [|private_and_fixed_activations|::FixedActivationRoutine; 1] = [|private_and_fixed_activations|::FixedActivationRoutine { binding_id: 77u64, text_offset: 8u64 }];
+    assert_true(|private_and_fixed_activations|::patch_fixed_activation_fields(
+        |private_and_fixed_activations|::ARCH_AARCH64,
+        @mutable arm_text[..],
+        16u64,
+        @fa_fields[..],
+        @fa_calls[..],
+        @fa_routines[..]
+    ) == |private_and_fixed_activations|::FA_OK);
     // 0 -> 8 (+2 words): 0x9400_0002 -> LE [0x02, 0x00, 0x00, 0x94]
     assert_true(arm_text[0u64] == 0x02u8 && arm_text[1u64] == 0x00u8 && arm_text[2u64] == 0x00u8 && arm_text[3u64] == 0x94u8);
     // 8 -> 0 (-2 words): 0x97ff_fffe -> LE [0xfe, 0xff, 0xff, 0x97]
-    assert_true(|pfa|::resolve_call(|pfa|::ARCH_AARCH64, @mutable arm_text[..], 8u64, 0u64) == |pfa|::FA_OK);
+    assert_true(|private_and_fixed_activations|::resolve_call(|private_and_fixed_activations|::ARCH_AARCH64, @mutable arm_text[..], 8u64, 0u64) == |private_and_fixed_activations|::FA_OK);
     assert_true(arm_text[8u64] == 0xfeu8 && arm_text[9u64] == 0xffu8 && arm_text[10u64] == 0xffu8 && arm_text[11u64] == 0x97u8);
     // 12 -> 0 (-3 words) branch `b`: 0x17ff_fffd -> LE [0xfd, 0xff, 0xff, 0x17]
-    assert_true(|pfa|::resolve_branch(|pfa|::ARCH_AARCH64, @mutable arm_text[..], 12u64, 0u64) == |pfa|::FA_OK);
+    assert_true(|private_and_fixed_activations|::resolve_branch(|private_and_fixed_activations|::ARCH_AARCH64, @mutable arm_text[..], 12u64, 0u64) == |private_and_fixed_activations|::FA_OK);
     assert_true(arm_text[12u64] == 0xfdu8 && arm_text[13u64] == 0xffu8 && arm_text[14u64] == 0xffu8 && arm_text[15u64] == 0x17u8);
     // Retarget existing bl at 0 -> 12 (+3 words): 0x9400_0003
-    assert_true(|pfa|::retarget_call(|pfa|::ARCH_AARCH64, @mutable arm_text[..], 0u64, 12u64) == |pfa|::FA_OK);
+    assert_true(|private_and_fixed_activations|::retarget_call(|private_and_fixed_activations|::ARCH_AARCH64, @mutable arm_text[..], 0u64, 12u64) == |private_and_fixed_activations|::FA_OK);
     assert_true(arm_text[0u64] == 0x03u8 && arm_text[3u64] == 0x94u8);
 }
 
@@ -324,78 +409,84 @@ public machine test_body_object_pools_fail_closed_and_atomic_errors()
     // 1. Unsorted descriptor IDs rejected without mutating out_descriptors.
     let unsorted_ids: [u64; 2] = [20u64, 10u64];
     let counts: [u64; 2] = [1u64, 1u64];
-    mutable placed: [|di|::PlacedDescriptorRow; 2];
-    placed[0u64] = |di|::PlacedDescriptorRow {
+    mutable placed: [|descriptors_and_imports|::PlacedDescriptorRow; 2];
+    placed[0u64] = |descriptors_and_imports|::PlacedDescriptorRow {
         descriptor_id: 777u64,
         symbol_handle: 0u64,
         data_offset: 0u64,
         byte_count: 0u64
     };
-    let bad_order: |di|::DescriptorPlaceResult = |di|::place_code_descriptor_pool(@unsorted_ids[..], @counts[..], 500u64, false, @mutable placed[..]);
-    assert_true(bad_order.error == |di|::BO_ERR_INVALID_INPUT && bad_order.descriptor_count == 0u64 && placed[0u64].descriptor_id == 777u64);
+    let bad_order: |descriptors_and_imports|::DescriptorPlaceResult = |descriptors_and_imports|::place_code_descriptor_pool(
+        @unsorted_ids[..],
+        @counts[..],
+        500u64,
+        false,
+        @mutable placed[..]
+    );
+    assert_true(bad_order.error == |descriptors_and_imports|::BO_ERR_INVALID_INPUT && bad_order.descriptor_count == 0u64 && placed[0u64].descriptor_id == 777u64);
 
     // 2. Unknown fields_kind (pair.count == 0) in emit_code_descriptor_relocations fails closed without mutating out_relocs.
     let sorted_ids: [u64; 1] = [10u64];
     let one_count: [u64; 1] = [1u64];
-    mutable valid_placed: [|di|::PlacedDescriptorRow; 1];
-    assert_true(|di|::place_code_descriptor_pool(@sorted_ids[..], @one_count[..], 500u64, false, @mutable valid_placed[..]).error == |di|::BO_OK);
+    mutable valid_placed: [|descriptors_and_imports|::PlacedDescriptorRow; 1];
+    assert_true(|descriptors_and_imports|::place_code_descriptor_pool(@sorted_ids[..], @one_count[..], 500u64, false, @mutable valid_placed[..]).error == |descriptors_and_imports|::BO_OK);
     let slot_starts: [u64; 1] = [0u64];
     let slot_counts: [u64; 1] = [1u64];
-    let slot_targets: [|di|::DescriptorSlotTarget; 1] = [|di|::DescriptorSlotTarget { present: true, machine_id: 1u64 }];
-    let fns: [|di|::FunctionLocationRow; 1] = [|di|::FunctionLocationRow { machine_id: 1u64, symbol_handle: 101u64, text_offset: 0u64, byte_count: 16u64 }];
-    let bad_kind_addrs: [|di|::DescriptorAddressRow; 1] = [|di|::DescriptorAddressRow { machine_id: 1u64, descriptor_id: 10u64, fields_kind: 99u64, offset0: 4u64, offset1: 8u64 }];
-    mutable relocs: [|bop|::AddressRelocRow; 4];
-    relocs[0u64] = |bop|::AddressRelocRow {
+    let slot_targets: [|descriptors_and_imports|::DescriptorSlotTarget; 1] = [|descriptors_and_imports|::DescriptorSlotTarget { present: true, machine_id: 1u64 }];
+    let fns: [|descriptors_and_imports|::FunctionLocationRow; 1] = [|descriptors_and_imports|::FunctionLocationRow { machine_id: 1u64, symbol_handle: 101u64, text_offset: 0u64, byte_count: 16u64 }];
+    let bad_kind_addrs: [|descriptors_and_imports|::DescriptorAddressRow; 1] = [|descriptors_and_imports|::DescriptorAddressRow { machine_id: 1u64, descriptor_id: 10u64, fields_kind: 99u64, offset0: 4u64, offset1: 8u64 }];
+    mutable relocations: [|body_object_pools|::AddressRelocRow; 4];
+    relocations[0u64] = |body_object_pools|::AddressRelocRow {
         offset: 12345u64,
         byte_width: 4u64,
         symbol_handle: 0u64,
         addend: 0i64,
         kind: 0u64
     };
-    let bad_kind_res: |di|::DescriptorRelocResult = |di|::emit_code_descriptor_relocations(
+    let bad_kind_result: |descriptors_and_imports|::DescriptorRelocResult = |descriptors_and_imports|::emit_code_descriptor_relocations(
         @valid_placed[..],
         @slot_starts[..],
         @slot_counts[..],
         @slot_targets[..],
         @bad_kind_addrs[..],
         @fns[..],
-        @mutable relocs[..]
+        @mutable relocations[..]
     );
-    assert_true(bad_kind_res.error == |di|::BO_ERR_INVALID_INPUT && bad_kind_res.reloc_count == 0u64 && relocs[0u64].offset == 12345u64);
+    assert_true(bad_kind_result.error == |descriptors_and_imports|::BO_ERR_INVALID_INPUT && bad_kind_result.reloc_count == 0u64 && relocations[0u64].offset == 12345u64);
 
     // 3. Duplicate function machine_ids rejected in emit_code_descriptor_relocations and place_import_calls.
-    let dup_fns: [|di|::FunctionLocationRow; 2] = [
-        |di|::FunctionLocationRow {
+    let dup_functions: [|descriptors_and_imports|::FunctionLocationRow; 2] = [
+        |descriptors_and_imports|::FunctionLocationRow {
             machine_id: 1u64,
             symbol_handle: 101u64,
             text_offset: 0u64,
             byte_count: 16u64
         },
-        |di|::FunctionLocationRow {
+        |descriptors_and_imports|::FunctionLocationRow {
             machine_id: 1u64,
             symbol_handle: 102u64,
             text_offset: 16u64,
             byte_count: 16u64
         }
     ];
-    let good_addrs: [|di|::DescriptorAddressRow; 1] = [|di|::DescriptorAddressRow { machine_id: 1u64, descriptor_id: 10u64, fields_kind: |bop|::FIELDS_X86_REL32, offset0: 4u64, offset1: 0u64 }];
-    let dup_fn_res: |di|::DescriptorRelocResult = |di|::emit_code_descriptor_relocations(
+    let good_addrs: [|descriptors_and_imports|::DescriptorAddressRow; 1] = [|descriptors_and_imports|::DescriptorAddressRow { machine_id: 1u64, descriptor_id: 10u64, fields_kind: |body_object_pools|::FIELDS_X86_REL32, offset0: 4u64, offset1: 0u64 }];
+    let dup_function_result: |descriptors_and_imports|::DescriptorRelocResult = |descriptors_and_imports|::emit_code_descriptor_relocations(
         @valid_placed[..],
         @slot_starts[..],
         @slot_counts[..],
         @slot_targets[..],
         @good_addrs[..],
-        @dup_fns[..],
-        @mutable relocs[..]
+        @dup_functions[..],
+        @mutable relocations[..]
     );
-    assert_true(dup_fn_res.error == |di|::BO_ERR_INVALID_INPUT && relocs[0u64].offset == 12345u64);
+    assert_true(dup_function_result.error == |descriptors_and_imports|::BO_ERR_INVALID_INPUT && relocations[0u64].offset == 12345u64);
 
     // 4. Atomic patch_fixed_activation_fields leaves text untouched if a later field fails.
     mutable text: [u8; 16] = [
         0x00u8, 0x00u8, 0x00u8, 0x94u8, 0xc0u8, 0x03u8, 0x5fu8, 0xd6u8, 0x01u8, 0x00u8, 0x00u8, 0x94u8, 0xc0u8, 0x03u8, 0x5fu8, 0xd6u8
     ];
-    let fields: [|pfa|::FixedActivationField; 2] = [
-        |pfa|::FixedActivationField {
+    let fields: [|private_and_fixed_activations|::FixedActivationField; 2] = [
+        |private_and_fixed_activations|::FixedActivationField {
             caller_machine: 1u64,
             owner_id: 9u64,
             opcode_section_offset: 0u64,
@@ -404,7 +495,7 @@ public machine test_body_object_pools_fail_closed_and_atomic_errors()
             field_byte_width: 4u64,
             addend: 0i64
         },
-        |pfa|::FixedActivationField {
+        |private_and_fixed_activations|::FixedActivationField {
             caller_machine: 1u64,
             owner_id: 10u64,
             opcode_section_offset: 8u64,
@@ -414,15 +505,15 @@ public machine test_body_object_pools_fail_closed_and_atomic_errors()
             addend: 0i64
         }
     ];
-    let calls: [|pfa|::FixedActivationCall; 2] = [
-        |pfa|::FixedActivationCall {
+    let calls: [|private_and_fixed_activations|::FixedActivationCall; 2] = [
+        |private_and_fixed_activations|::FixedActivationCall {
             machine_id: 1u64,
             owner_id: 9u64,
             text_offset: 0u64,
             binding_id: 77u64,
             is_fixed_activation: true
         },
-        |pfa|::FixedActivationCall {
+        |private_and_fixed_activations|::FixedActivationCall {
             machine_id: 1u64,
             owner_id: 10u64,
             text_offset: 8u64,
@@ -430,8 +521,15 @@ public machine test_body_object_pools_fail_closed_and_atomic_errors()
             is_fixed_activation: true
         }
     ];
-    let routines: [|pfa|::FixedActivationRoutine; 1] = [|pfa|::FixedActivationRoutine { binding_id: 77u64, text_offset: 12u64 }];
-    assert_true(|pfa|::patch_fixed_activation_fields(|pfa|::ARCH_AARCH64, @mutable text[..], 16u64, @fields[..], @calls[..], @routines[..]) == |pfa|::FA_ERR_MISMATCH);
+    let routines: [|private_and_fixed_activations|::FixedActivationRoutine; 1] = [|private_and_fixed_activations|::FixedActivationRoutine { binding_id: 77u64, text_offset: 12u64 }];
+    assert_true(|private_and_fixed_activations|::patch_fixed_activation_fields(
+        |private_and_fixed_activations|::ARCH_AARCH64,
+        @mutable text[..],
+        16u64,
+        @fields[..],
+        @calls[..],
+        @routines[..]
+    ) == |private_and_fixed_activations|::FA_ERR_MISMATCH);
     assert_true(text[0u64] == 0x00u8 && text[1u64] == 0x00u8 && text[2u64] == 0x00u8 && text[3u64] == 0x94u8);
 }
 
@@ -440,26 +538,26 @@ public machine test_body_object_pools_entrypoints()
     crashes? Trap
 {
     // body_object_pools
-    assert_true(|bop|::validate_image_residence_profile(true, |bop|::PROFILE_UEFI_X64, |bop|::TARGET_WINDOWS_UEFI_X64));
-    assert_true(!|bop|::validate_image_residence_profile(true, |bop|::PROFILE_UEFI_X64, 0u64));
+    assert_true(|body_object_pools|::validate_image_residence_profile(true, |body_object_pools|::PROFILE_UEFI_X64, |body_object_pools|::TARGET_WINDOWS_UEFI_X64));
+    assert_true(!|body_object_pools|::validate_image_residence_profile(true, |body_object_pools|::PROFILE_UEFI_X64, 0u64));
     let lens: [u64; 1] = [64u64];
-    mutable meta_buf: [u8; 64];
-    assert_true(|bop|::encode_native_code_layout_metadata(@lens[..], @mutable meta_buf[..], 0u64) == 40u64);
-    mutable tiny_buf: [u8; 16];
-    assert_true(|bop|::encode_native_code_layout_metadata(@lens[..], @mutable tiny_buf[..], 0u64) == 0u64);
+    mutable metadata_buffer: [u8; 64];
+    assert_true(|body_object_pools|::encode_native_code_layout_metadata(@lens[..], @mutable metadata_buffer[..], 0u64) == 40u64);
+    mutable tiny_buffer: [u8; 16];
+    assert_true(|body_object_pools|::encode_native_code_layout_metadata(@lens[..], @mutable tiny_buffer[..], 0u64) == 0u64);
 
     // descriptors_and_imports
-    let fns: [|di|::FunctionLocationRow; 1] = [|di|::FunctionLocationRow { machine_id: 7u64, symbol_handle: 11u64, text_offset: 32u64, byte_count: 16u64 }];
-    let found: |di|::FunctionLookup = |di|::find_object_function(@fns[..], 7u64);
+    let fns: [|descriptors_and_imports|::FunctionLocationRow; 1] = [|descriptors_and_imports|::FunctionLocationRow { machine_id: 7u64, symbol_handle: 11u64, text_offset: 32u64, byte_count: 16u64 }];
+    let found: |descriptors_and_imports|::FunctionLookup = |descriptors_and_imports|::find_object_function(@fns[..], 7u64);
     assert_true(found.found && found.symbol_handle == 11u64 && found.text_offset == 32u64);
-    let missing: |di|::FunctionLookup = |di|::find_object_function(@fns[..], 99u64);
+    let missing: |descriptors_and_imports|::FunctionLookup = |descriptors_and_imports|::find_object_function(@fns[..], 99u64);
     assert_true(!missing.found);
     mutable ids: [u64; 4] = [30u64, 10u64, 30u64, 20u64];
-    let uniq: u64 = |di|::sort_and_dedup_descriptor_ids(@mutable ids[..], 4u64);
+    let uniq: u64 = |descriptors_and_imports|::sort_and_dedup_descriptor_ids(@mutable ids[..], 4u64);
     assert_true(uniq == 3u64 && ids[0u64] == 10u64 && ids[1u64] == 20u64 && ids[2u64] == 30u64);
 
     // private_and_fixed_activations
-    let good_field: |pfa|::FixedActivationField = |pfa|::FixedActivationField {
+    let good_field: |private_and_fixed_activations|::FixedActivationField = |private_and_fixed_activations|::FixedActivationField {
         caller_machine: 1u64,
         owner_id: 2u64,
         opcode_section_offset: 0u64,
@@ -468,10 +566,10 @@ public machine test_body_object_pools_entrypoints()
         field_byte_width: 4u64,
         addend: 0i64
     };
-    assert_true(|pfa|::validate_fixed_activation_field_layout(|pfa|::ARCH_AARCH64, good_field, 16u64));
-    mutable bad_field: |pfa|::FixedActivationField = good_field;
+    assert_true(|private_and_fixed_activations|::validate_fixed_activation_field_layout(|private_and_fixed_activations|::ARCH_AARCH64, good_field, 16u64));
+    mutable bad_field: |private_and_fixed_activations|::FixedActivationField = good_field;
     bad_field.field_byte_width = 2u64;
-    assert_true(!|pfa|::validate_fixed_activation_field_layout(|pfa|::ARCH_AARCH64, bad_field, 16u64));
+    assert_true(!|private_and_fixed_activations|::validate_fixed_activation_field_layout(|private_and_fixed_activations|::ARCH_AARCH64, bad_field, 16u64));
 }
 
 public machine test_sorted_and_unsorted_function_location_index_lookup()
@@ -479,42 +577,42 @@ public machine test_sorted_and_unsorted_function_location_index_lookup()
     crashes? Trap
 {
     let dense: [u64; 6] = [1u64, 2u64, 3u64, 4u64, 5u64, 6u64];
-    assert_true(|di|::function_machines_sorted(@dense[..]));
-    assert_true(|di|::find_object_function_index(@dense[..], 1u64, true) == 0u64);
-    assert_true(|di|::find_object_function_index(@dense[..], 4u64, true) == 3u64);
-    assert_true(|di|::find_object_function_index(@dense[..], 6u64, true) == 5u64);
-    assert_true(|di|::find_object_function_index(@dense[..], 9u64, true) == 6u64);
+    assert_true(|descriptors_and_imports|::function_machines_sorted(@dense[..]));
+    assert_true(|descriptors_and_imports|::find_object_function_index(@dense[..], 1u64, true) == 0u64);
+    assert_true(|descriptors_and_imports|::find_object_function_index(@dense[..], 4u64, true) == 3u64);
+    assert_true(|descriptors_and_imports|::find_object_function_index(@dense[..], 6u64, true) == 5u64);
+    assert_true(|descriptors_and_imports|::find_object_function_index(@dense[..], 9u64, true) == 6u64);
 
     // Sparse sorted with duplicate entry verifies lower-bound first-match semantics.
     let sparse_sorted: [u64; 7] = [10u64, 20u64, 30u64, 30u64, 50u64, 80u64, 130u64];
-    assert_true(|di|::function_machines_sorted(@sparse_sorted[..]));
-    assert_true(|di|::find_object_function_index(@sparse_sorted[..], 10u64, true) == 0u64);
-    assert_true(|di|::find_object_function_index(@sparse_sorted[..], 30u64, true) == 2u64);
-    assert_true(|di|::find_object_function_index(@sparse_sorted[..], 130u64, true) == 6u64);
-    assert_true(|di|::find_object_function_index(@sparse_sorted[..], 35u64, true) == 7u64);
-    assert_true(|di|::find_object_function_index(@sparse_sorted[..], 0u64, true) == 7u64);
+    assert_true(|descriptors_and_imports|::function_machines_sorted(@sparse_sorted[..]));
+    assert_true(|descriptors_and_imports|::find_object_function_index(@sparse_sorted[..], 10u64, true) == 0u64);
+    assert_true(|descriptors_and_imports|::find_object_function_index(@sparse_sorted[..], 30u64, true) == 2u64);
+    assert_true(|descriptors_and_imports|::find_object_function_index(@sparse_sorted[..], 130u64, true) == 6u64);
+    assert_true(|descriptors_and_imports|::find_object_function_index(@sparse_sorted[..], 35u64, true) == 7u64);
+    assert_true(|descriptors_and_imports|::find_object_function_index(@sparse_sorted[..], 0u64, true) == 7u64);
 
     // Unsorted with duplicate entry verifies linear fallback preserves first-match order.
     let unsorted: [u64; 5] = [50u64, 20u64, 40u64, 20u64, 10u64];
-    assert_true(!|di|::function_machines_sorted(@unsorted[..]));
-    assert_true(|di|::find_object_function_index(@unsorted[..], 20u64, false) == 1u64);
-    assert_true(|di|::find_object_function_index(@unsorted[..], 10u64, false) == 4u64);
-    assert_true(|di|::find_object_function_index(@unsorted[..], 99u64, false) == 5u64);
+    assert_true(!|descriptors_and_imports|::function_machines_sorted(@unsorted[..]));
+    assert_true(|descriptors_and_imports|::find_object_function_index(@unsorted[..], 20u64, false) == 1u64);
+    assert_true(|descriptors_and_imports|::find_object_function_index(@unsorted[..], 10u64, false) == 4u64);
+    assert_true(|descriptors_and_imports|::find_object_function_index(@unsorted[..], 99u64, false) == 5u64);
 }
 
 machine init_100_regions(
-    region_lens: @mutable [u64],
+    region_lengths: @mutable [u64],
     index: u64
 )
-    requires index <= region_lens.length
-    requires region_lens.length <= 100u64
-    terminates by region_lens.length - index
+    requires index <= region_lengths.length
+    requires region_lengths.length <= 100u64
+    terminates by region_lengths.length - index
 {
-    match index >= region_lens.length {
+    match index >= region_lengths.length {
         true -> {},
         false -> {
-            region_lens[index] = (index + 1u64) * 16u64;
-            init_100_regions(region_lens, index + 1u64)
+            region_lengths[index] = (index + 1u64) * 16u64;
+            init_100_regions(region_lengths, index + 1u64)
         }
     };
 }
@@ -529,11 +627,11 @@ machine read_u64_le_test(
 }
 
 machine init_120_src_and_lits(
-    src_bytes: @mutable [u8],
-    lits: @mutable [|bop|::LiteralSpan],
+    source_bytes: @mutable [u8],
+    lits: @mutable [|body_object_pools|::LiteralSpan],
     index: u64
 )
-    requires src_bytes.length == 120u64
+    requires source_bytes.length == 120u64
     requires lits.length == 120u64
     requires index <= 60u64
     terminates by 60u64 - index
@@ -542,11 +640,11 @@ machine init_120_src_and_lits(
         true -> {},
         false -> {
             let offset: u64 = index * 2u64;
-            src_bytes[offset] = (index + 1u64) as u8;
-            src_bytes[offset + 1u64] = (200u64 - index) as u8;
-            lits[index] = |bop|::LiteralSpan { start: offset, len: 2u64, alignment: 2u64 };
-            lits[60u64 + index] = |bop|::LiteralSpan { start: offset, len: 2u64, alignment: 1u64 };
-            init_120_src_and_lits(src_bytes, lits, index + 1u64)
+            source_bytes[offset] = (index + 1u64) as u8;
+            source_bytes[offset + 1u64] = (200u64 - index) as u8;
+            lits[index] = |body_object_pools|::LiteralSpan { start: offset, len: 2u64, alignment: 2u64 };
+            lits[60u64 + index] = |body_object_pools|::LiteralSpan { start: offset, len: 2u64, alignment: 1u64 };
+            init_120_src_and_lits(source_bytes, lits, index + 1u64)
         }
     };
 }
@@ -591,27 +689,27 @@ public machine test_unbounded_layout_metadata_and_indexed_byte_literal_packing()
     crashes? Trap
 {
     // 1. 100 regions (> 64 legacy cap) encode cleanly via entrypoints.
-    mutable region_lens: [u64; 100];
-    init_100_regions(@mutable region_lens[..], 0u64);
-    mutable meta_buf: [u8; 1624];
-    let written: u64 = |bop|::encode_native_code_layout_metadata(@region_lens[..], @mutable meta_buf[..], 0u64);
+    mutable region_lengths: [u64; 100];
+    init_100_regions(@mutable region_lengths[..], 0u64);
+    mutable metadata_buffer: [u8; 1624];
+    let written: u64 = |body_object_pools|::encode_native_code_layout_metadata(@region_lengths[..], @mutable metadata_buffer[..], 0u64);
     assert_true(written == 1624u64);
-    assert_true(read_u64_le_test(@meta_buf[..], 16u64) == 100u64);
-    assert_true(read_u64_le_test(@meta_buf[..], 32u64) == 16u64);
-    assert_true(read_u64_le_test(@meta_buf[..], 24u64 + (50u64 * 16u64) + 8u64) == 816u64);
-    assert_true(read_u64_le_test(@meta_buf[..], 24u64 + (99u64 * 16u64) + 8u64) == 1600u64);
+    assert_true(read_u64_le_test(@metadata_buffer[..], 16u64) == 100u64);
+    assert_true(read_u64_le_test(@metadata_buffer[..], 32u64) == 16u64);
+    assert_true(read_u64_le_test(@metadata_buffer[..], 24u64 + (50u64 * 16u64) + 8u64) == 816u64);
+    assert_true(read_u64_le_test(@metadata_buffer[..], 24u64 + (99u64 * 16u64) + 8u64) == 1600u64);
 
     // Negative twins: misaligned data_offset and undersized buffer fail closed.
-    assert_true(|bop|::encode_native_code_layout_metadata(@region_lens[..], @mutable meta_buf[..], 4u64) == 0u64);
-    mutable short_meta: [u8; 1623];
-    assert_true(|bop|::encode_native_code_layout_metadata(@region_lens[..], @mutable short_meta[..], 0u64) == 0u64);
+    assert_true(|body_object_pools|::encode_native_code_layout_metadata(@region_lengths[..], @mutable metadata_buffer[..], 4u64) == 0u64);
+    mutable short_metadata: [u8; 1623];
+    assert_true(|body_object_pools|::encode_native_code_layout_metadata(@region_lengths[..], @mutable short_metadata[..], 0u64) == 0u64);
 
     // 2. Indexed byte-literal packing: alignment upgrade matches Rust pack_octets (updates entry offset).
-    let upgrade_src: [u8; 4] = [0x47u8, 0x61u8, 0x74u8, 0x65u8];
-    let upgrade_lits: [|bop|::LiteralSpan; 3] = [
-        |bop|::LiteralSpan { start: 0u64, len: 4u64, alignment: 1u64 },
-        |bop|::LiteralSpan { start: 0u64, len: 4u64, alignment: 4u64 },
-        |bop|::LiteralSpan { start: 0u64, len: 4u64, alignment: 1u64 }
+    let upgrade_source: [u8; 4] = [0x47u8, 0x61u8, 0x74u8, 0x65u8];
+    let upgrade_lits: [|body_object_pools|::LiteralSpan; 3] = [
+        |body_object_pools|::LiteralSpan { start: 0u64, len: 4u64, alignment: 1u64 },
+        |body_object_pools|::LiteralSpan { start: 0u64, len: 4u64, alignment: 4u64 },
+        |body_object_pools|::LiteralSpan { start: 0u64, len: 4u64, alignment: 1u64 }
     ];
     mutable upgrade_pool: [u8; 32];
     mutable upgrade_offsets: [u64; 3];
@@ -619,8 +717,8 @@ public machine test_unbounded_layout_metadata_and_indexed_byte_literal_packing()
     mutable upgrade_entry_lits: [u32; 3];
     mutable upgrade_entry_offs: [u64; 3];
     poison_u32_slots(@mutable upgrade_buckets[..], 0u64);
-    let up_res: |bop|::PackResult = |bop|::pack_byte_literals_indexed(
-        @upgrade_src[..],
+    let up_result: |body_object_pools|::PackResult = |body_object_pools|::pack_byte_literals_indexed(
+        @upgrade_source[..],
         @upgrade_lits[..],
         21u64,
         @mutable upgrade_pool[..],
@@ -629,11 +727,11 @@ public machine test_unbounded_layout_metadata_and_indexed_byte_literal_packing()
         @mutable upgrade_entry_lits[..],
         @mutable upgrade_entry_offs[..]
     );
-    assert_true(up_res.ok && upgrade_offsets[0u64] == 0u64 && upgrade_offsets[1u64] == 7u64 && upgrade_offsets[2u64] == 7u64);
+    assert_true(up_result.ok && upgrade_offsets[0u64] == 0u64 && upgrade_offsets[1u64] == 7u64 && upgrade_offsets[2u64] == 7u64);
 
     // 3. 120 literals (60 distinct 2-byte payloads repeated twice) with dirty scratch slots.
     mutable src_120: [u8; 120];
-    mutable lits_120: [|bop|::LiteralSpan; 120];
+    mutable lits_120: [|body_object_pools|::LiteralSpan; 120];
     init_120_src_and_lits(@mutable src_120[..], @mutable lits_120[..], 0u64);
     mutable pool_120: [u8; 256];
     mutable offsets_120: [u64; 120];
@@ -641,7 +739,7 @@ public machine test_unbounded_layout_metadata_and_indexed_byte_literal_packing()
     mutable entry_lits_120: [u32; 120];
     mutable entry_offs_120: [u64; 120];
     poison_u32_slots(@mutable buckets_256[..], 0u64);
-    let pack_120: |bop|::PackResult = |bop|::pack_byte_literals_indexed(
+    let pack_120: |body_object_pools|::PackResult = |body_object_pools|::pack_byte_literals_indexed(
         @src_120[..],
         @lits_120[..],
         16u64,
@@ -656,7 +754,7 @@ public machine test_unbounded_layout_metadata_and_indexed_byte_literal_packing()
 
     // Negative twins: undersized bucket table exhausts probes, undersized entry table rejects.
     mutable tiny_buckets: [u32; 16];
-    let exhaust_res: |bop|::PackResult = |bop|::pack_byte_literals_indexed(
+    let exhaust_result: |body_object_pools|::PackResult = |body_object_pools|::pack_byte_literals_indexed(
         @src_120[..],
         @lits_120[..],
         16u64,
@@ -666,9 +764,9 @@ public machine test_unbounded_layout_metadata_and_indexed_byte_literal_packing()
         @mutable entry_lits_120[..],
         @mutable entry_offs_120[..]
     );
-    assert_true(!exhaust_res.ok);
+    assert_true(!exhaust_result.ok);
     mutable tiny_entry_lits: [u32; 10];
-    let short_entry_res: |bop|::PackResult = |bop|::pack_byte_literals_indexed(
+    let short_entry_result: |body_object_pools|::PackResult = |body_object_pools|::pack_byte_literals_indexed(
         @src_120[..],
         @lits_120[..],
         16u64,
@@ -678,5 +776,5 @@ public machine test_unbounded_layout_metadata_and_indexed_byte_literal_packing()
         @mutable tiny_entry_lits[..],
         @mutable entry_offs_120[..]
     );
-    assert_true(!short_entry_res.ok);
+    assert_true(!short_entry_result.ok);
 }

@@ -470,7 +470,7 @@ fn apply_selected_writes<'a, Field: Clone + 'a>(
 ///   `Err(selected_writes)` when bound to a fixed selection in the callee.
 pub fn substitute_write_frame_dependency<'a, Field: Ord + Clone + 'a, E>(
     callee: &WriteFrameDependency<Field>,
-    arg_targets: impl Fn(u32) -> &'a [WriteFrameTarget<Field>],
+    argument_targets: impl Fn(u32) -> &'a [WriteFrameTarget<Field>],
     mut binder_map: impl FnMut(u32) -> Result<Result<u32, Option<&'a [(u32, Vec<Field>)]>>, E>,
     max_depth: usize,
 ) -> Result<WriteFrameDependency<Field>, E> {
@@ -480,7 +480,7 @@ pub fn substitute_write_frame_dependency<'a, Field: Ord + Clone + 'a, E>(
     let mut concrete = Vec::new();
     let mut parameters = Vec::new();
     for (callee_formal, suffix) in &term.concrete {
-        for caller_target in arg_targets(*callee_formal) {
+        for caller_target in argument_targets(*callee_formal) {
             match caller_target {
                 WriteFrameTarget::Opaque => return Ok(None),
                 WriteFrameTarget::Whole { formal, fields } => {
@@ -511,7 +511,7 @@ pub fn substitute_write_frame_dependency<'a, Field: Ord + Clone + 'a, E>(
                 callee_formal,
                 target,
             } => {
-                let Some(composed) = composed_targets(target, &arg_targets, max_depth) else {
+                let Some(composed) = composed_targets(target, &argument_targets, max_depth) else {
                     return Ok(None);
                 };
                 match binder_map(*binder)? {

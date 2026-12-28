@@ -130,13 +130,13 @@ fn transfer(instruction_word: u32, load: bool) -> Option<(Option<u32>, u32, i64)
     if opcode & 0xffe0_0000 != 0xad00_0000 {
         return None;
     }
-    let vector_reg = (instruction_word >> 10) & 31;
-    if vector_reg == instruction_word & 31 {
+    let vector_register = (instruction_word >> 10) & 31;
+    if vector_register == instruction_word & 31 {
         return None;
     }
     let index = (instruction_word >> 15) & 63;
     let prefix = 0x3d80_0000 | (instruction_word & 0x0040_03ff) | (index << 10);
-    Some((Some(prefix), vector_reg, i64::from(index + 1) * 16))
+    Some((Some(prefix), vector_register, i64::from(index + 1) * 16))
 }
 
 fn stores(fragment: &mut FunctionFragment, edges: &SuccessorGraph, vectors: u32) -> bool {

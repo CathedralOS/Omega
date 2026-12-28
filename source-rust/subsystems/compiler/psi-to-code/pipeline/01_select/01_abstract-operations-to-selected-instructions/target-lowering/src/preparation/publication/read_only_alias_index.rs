@@ -73,14 +73,14 @@ impl<'a> ReadOnlyAliasIndex<'a> {
                               alias_edges: &mut Vec<(u32, u32)>,
                               binding: &abstract_operations::AbstractStructuralBinding,
                               op_index: u32| {
-            let arg_slot = intern_and_touch(
+            let argument_slot = intern_and_touch(
                 slot_by_id,
                 last_touched_op,
                 touch_pairs,
                 binding.argument.place,
                 op_index,
             );
-            let param_slot = intern_and_touch(
+            let parameter_slot = intern_and_touch(
                 slot_by_id,
                 last_touched_op,
                 touch_pairs,
@@ -92,7 +92,7 @@ impl<'a> ReadOnlyAliasIndex<'a> {
                 && param.access == StructuralAccess::SharedBorrow
                 && is_shared_borrow_type(plan, param.structural_type)
             {
-                alias_edges.push((arg_slot, param_slot));
+                alias_edges.push((argument_slot, parameter_slot));
             }
         };
 
@@ -218,7 +218,7 @@ impl<'a> ReadOnlyAliasIndex<'a> {
                 | Operation::ByteSequenceSubslice { result, source, .. }
                 | Operation::ElementViewSubslice { result, source, .. }
                 | Operation::ElementViewFixedArray { result, source, .. } => {
-                    let src_slot = intern_and_touch(
+                    let source_slot = intern_and_touch(
                         &mut slot_by_id,
                         &mut last_touched_op,
                         &mut touch_pairs,
@@ -235,7 +235,7 @@ impl<'a> ReadOnlyAliasIndex<'a> {
                     if source.access == StructuralAccess::SharedBorrow
                         && is_shared_borrow_type(plan, result.structural_type)
                     {
-                        alias_edges.push((src_slot, res_slot));
+                        alias_edges.push((source_slot, res_slot));
                     }
                 }
                 Operation::EstablishElementView {
@@ -244,7 +244,7 @@ impl<'a> ReadOnlyAliasIndex<'a> {
                     source,
                     ..
                 } => {
-                    let src_slot = intern_and_touch(
+                    let source_slot = intern_and_touch(
                         &mut slot_by_id,
                         &mut last_touched_op,
                         &mut touch_pairs,
@@ -268,7 +268,7 @@ impl<'a> ReadOnlyAliasIndex<'a> {
                     if source.access == StructuralAccess::SharedBorrow
                         && is_shared_borrow_type(plan, result.structural_type)
                     {
-                        alias_edges.push((src_slot, res_slot));
+                        alias_edges.push((source_slot, res_slot));
                     }
                 }
                 Operation::StructuralLeafCopy { result, .. } => {
@@ -711,7 +711,7 @@ impl<'a> ReadOnlyAliasIndex<'a> {
                     value,
                     ..
                 } => {
-                    let dst_slot = intern_and_touch(
+                    let destination_slot = intern_and_touch(
                         &mut slot_by_id,
                         &mut last_touched_op,
                         &mut touch_pairs,
@@ -733,7 +733,7 @@ impl<'a> ReadOnlyAliasIndex<'a> {
                         && value.path.is_empty()
                         && value.access == StructuralAccess::Owned
                     {
-                        alias_edges.push((val_slot, dst_slot));
+                        alias_edges.push((val_slot, destination_slot));
                     }
                 }
                 Operation::TransformContent {

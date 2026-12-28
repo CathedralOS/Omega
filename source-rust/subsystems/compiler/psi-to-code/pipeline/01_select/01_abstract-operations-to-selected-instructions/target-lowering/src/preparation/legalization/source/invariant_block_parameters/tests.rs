@@ -140,7 +140,7 @@ fn entry_param(
 
 fn structural_binding(
     parameter: PlaceId,
-    arg_place: PlaceId,
+    argument_place: PlaceId,
     access: StructuralAccess,
     path: Vec<StructuralPathSegment>,
 ) -> LegalizedStructuralBinding {
@@ -148,7 +148,7 @@ fn structural_binding(
         semantic: AbstractStructuralBinding {
             parameter,
             argument: StructuralArgument {
-                place: arg_place,
+                place: argument_place,
                 path,
                 access,
             },
@@ -201,11 +201,11 @@ fn return_unit(edge: EdgeId) -> Terminator {
     })
 }
 
-fn dummy_call_plan(param_shapes: Vec<ValueShape>) -> calling_conventions::CallPlan {
+fn dummy_call_plan(parameter_shapes: Vec<ValueShape>) -> calling_conventions::CallPlan {
     evaluate_call_plan(
         CallingPolicy::MicrosoftX64,
         &CallSignature {
-            parameters: param_shapes,
+            parameters: parameter_shapes,
             result: None,
         },
     )
@@ -213,12 +213,12 @@ fn dummy_call_plan(param_shapes: Vec<ValueShape>) -> calling_conventions::CallPl
 }
 
 fn make_store_instr(
-    op: OperationId,
+    operation: OperationId,
     destination: StructuralScalarStoreDestination,
     value: ValueId,
 ) -> LegalizedScalarInstruction {
     LegalizedScalarInstruction {
-        operation: op,
+        operation,
         result: None,
         kind: Kind::StructuralScalarFieldStore {
             destination,
@@ -240,7 +240,7 @@ fn make_store_instr(
 }
 
 fn make_structural_call(
-    op: OperationId,
+    operation: OperationId,
     place: PlaceId,
     structural_type: StructuralTypeId,
     access: StructuralAccess,
@@ -249,9 +249,9 @@ fn make_structural_call(
 ) -> LegalizedScalarInstruction {
     let shape = ValueShape::borrowed_reference(8, 8);
     let call_plan = dummy_call_plan(vec![shape]);
-    let dest = call_plan.parameters[0].clone();
+    let destination = call_plan.parameters[0].clone();
     LegalizedScalarInstruction {
-        operation: op,
+        operation,
         result: None,
         kind: Kind::Call(LegalizedScalarCall {
             suspension_crossing: None,
@@ -280,7 +280,7 @@ fn make_structural_call(
                     element_stride: None,
                     indices: Vec::new().into(),
                     source,
-                    destination: dest,
+                    destination,
                 },
                 indices: std::sync::Arc::from([]),
             }]
@@ -322,9 +322,9 @@ fn make_block_scalar_param(
     }
 }
 
-fn make_bool_const(op: OperationId, value: ValueId) -> LegalizedScalarInstruction {
+fn make_bool_const(operation: OperationId, value: ValueId) -> LegalizedScalarInstruction {
     LegalizedScalarInstruction {
-        operation: op,
+        operation,
         result: Some(LegalizedValueDefinition {
             value,
             scalar_type: ClosedScalarType::Boolean,
@@ -342,7 +342,7 @@ fn make_bool_const(op: OperationId, value: ValueId) -> LegalizedScalarInstructio
 
 #[test]
 fn eliminates_invariant_mutable_borrow_across_cycle_and_rewrites_uses() {
-    let rec_ty = id::<StructuralTypeId>(1);
+    let rec_type = id::<StructuralTypeId>(1);
     let ptr_shape = ValueShape::borrowed_reference(8, 8);
     let call_plan = dummy_call_plan(vec![ValueShape::integer(8, 8), ptr_shape]);
     let entry_scalar_place = call_plan.parameters[0].clone();
@@ -357,8 +357,8 @@ fn eliminates_invariant_mutable_borrow_across_cycle_and_rewrites_uses() {
     let (p_entry, p_b1, p_b2) = (id::<PlaceId>(1), id::<PlaceId>(2), id::<PlaceId>(3));
     let (v_val, v_cond) = (id::<ValueId>(1), id::<ValueId>(2));
 
-    let b1_decl = param_decl(p_b1, 0, rec_ty, StructuralAccess::MutableBorrow);
-    let b2_decl = param_decl(p_b2, 0, rec_ty, StructuralAccess::MutableBorrow);
+    let b1_decl = param_decl(p_b1, 0, rec_type, StructuralAccess::MutableBorrow);
+    let b2_decl = param_decl(p_b2, 0, rec_type, StructuralAccess::MutableBorrow);
 
     let mut function = LegalizedScalarFunction {
         machine: id(1),
@@ -369,13 +369,13 @@ fn eliminates_invariant_mutable_borrow_across_cycle_and_rewrites_uses() {
         structural: Some(LegalizedStructuralContract {
             result: None,
             structural_types: StructuralTypeCatalog::new(
-                vec![record_type_decl(rec_ty)],
+                vec![record_type_decl(rec_type)],
                 Vec::new(),
             ),
             parameters: std::sync::Arc::from([entry_param(
                 p_entry,
                 0,
-                rec_ty,
+                rec_type,
                 StructuralAccess::MutableBorrow,
                 entry_struct_place.clone(),
                 ptr_shape,
@@ -436,7 +436,7 @@ fn eliminates_invariant_mutable_borrow_across_cycle_and_rewrites_uses() {
                     make_structural_call(
                         id(12),
                         p_b1,
-                        rec_ty,
+                        rec_type,
                         StructuralAccess::MutableBorrow,
                         TargetStructuralArgumentSource::BlockParameter {
                             block: b1,
@@ -531,7 +531,7 @@ fn eliminates_invariant_mutable_borrow_across_cycle_and_rewrites_uses() {
 
 #[test]
 fn eliminates_invariant_shared_view_through_same_block_leaf_copy() {
-    let view_ty = id::<StructuralTypeId>(2);
+    let view_type = id::<StructuralTypeId>(2);
     let view_shape = ValueShape::borrowed_reference(16, 8);
     let call_plan = dummy_call_plan(vec![view_shape]);
     let entry_view_place = call_plan.parameters[0].clone();
@@ -551,7 +551,7 @@ fn eliminates_invariant_shared_view_through_same_block_leaf_copy() {
         kind: Kind::StructuralLeafCopy {
             result: StructuralOperationResult {
                 place: dst,
-                structural_type: view_ty,
+                structural_type: view_type,
                 multiplicity: StructuralMultiplicity::Unrestricted,
                 claims: Vec::new(),
                 qualifications: Vec::new(),
@@ -579,13 +579,13 @@ fn eliminates_invariant_shared_view_through_same_block_leaf_copy() {
         structural: Some(LegalizedStructuralContract {
             result: None,
             structural_types: StructuralTypeCatalog::new(
-                vec![byte_view_type_decl(view_ty)],
+                vec![byte_view_type_decl(view_type)],
                 Vec::new(),
             ),
             parameters: std::sync::Arc::from([entry_param(
                 p_entry,
                 0,
-                view_ty,
+                view_type,
                 StructuralAccess::SharedBorrow,
                 entry_view_place,
                 view_shape,
@@ -606,14 +606,14 @@ fn eliminates_invariant_shared_view_through_same_block_leaf_copy() {
                     id: p_tmp0,
                     kind: StructuralPlaceKind::OperationResult {
                         producer: id(20),
-                        structural_type: view_ty,
+                        structural_type: view_type,
                     },
                 },
                 StructuralPlaceDeclaration {
                     id: p_tmp1,
                     kind: StructuralPlaceKind::OperationResult {
                         producer: id(21),
-                        structural_type: view_ty,
+                        structural_type: view_type,
                     },
                 },
             ]),
@@ -649,7 +649,7 @@ fn eliminates_invariant_shared_view_through_same_block_leaf_copy() {
                 structural_parameters: vec![param_decl(
                     p_b1,
                     0,
-                    view_ty,
+                    view_type,
                     StructuralAccess::SharedBorrow,
                 )]
                 .into(),
@@ -722,7 +722,7 @@ fn eliminates_invariant_shared_view_through_same_block_leaf_copy() {
 
 #[test]
 fn eliminates_entry_owned_home_borrowed_into_loop() {
-    let rec_ty = id::<StructuralTypeId>(1);
+    let rec_type = id::<StructuralTypeId>(1);
     let call_plan = dummy_call_plan(Vec::new());
     let (b0, b1, b_exit) = (id::<BlockId>(1), id::<BlockId>(2), id::<BlockId>(3));
     let (p_home, p_loop) = (id::<PlaceId>(1), id::<PlaceId>(2));
@@ -738,7 +738,7 @@ fn eliminates_entry_owned_home_borrowed_into_loop() {
         structural: Some(LegalizedStructuralContract {
             result: None,
             structural_types: StructuralTypeCatalog::new(
-                vec![record_type_decl(rec_ty)],
+                vec![record_type_decl(rec_type)],
                 Vec::new(),
             ),
             parameters: std::sync::Arc::from([]),
@@ -747,7 +747,7 @@ fn eliminates_entry_owned_home_borrowed_into_loop() {
                     id: p_home,
                     kind: StructuralPlaceKind::OperationResult {
                         producer: home_op,
-                        structural_type: rec_ty,
+                        structural_type: rec_type,
                     },
                 },
                 StructuralPlaceDeclaration {
@@ -776,7 +776,7 @@ fn eliminates_entry_owned_home_borrowed_into_loop() {
                         kind: Kind::EstablishZeroedStructural {
                             result: StructuralOperationResult {
                                 place: p_home,
-                                structural_type: rec_ty,
+                                structural_type: rec_type,
                                 multiplicity: StructuralMultiplicity::Unrestricted,
                                 claims: Vec::new(),
                                 qualifications: Vec::new(),
@@ -809,7 +809,7 @@ fn eliminates_entry_owned_home_borrowed_into_loop() {
                 structural_parameters: vec![param_decl(
                     p_loop,
                     0,
-                    rec_ty,
+                    rec_type,
                     StructuralAccess::SharedBorrow,
                 )]
                 .into(),
@@ -837,7 +837,7 @@ fn eliminates_entry_owned_home_borrowed_into_loop() {
                     make_structural_call(
                         id(102),
                         p_loop,
-                        rec_ty,
+                        rec_type,
                         StructuralAccess::SharedBorrow,
                         TargetStructuralArgumentSource::BlockParameter {
                             block: b1,
@@ -905,7 +905,7 @@ fn eliminates_entry_owned_home_borrowed_into_loop() {
 
 #[test]
 fn eliminates_nested_inner_loop_parameter_over_varying_outer_parameter() {
-    let rec_ty = id::<StructuralTypeId>(1);
+    let rec_type = id::<StructuralTypeId>(1);
     let ptr_shape = ValueShape::borrowed_reference(8, 8);
     let call_plan = dummy_call_plan(vec![ptr_shape, ptr_shape]);
     let (pl_a, pl_b) = (
@@ -936,14 +936,14 @@ fn eliminates_nested_inner_loop_parameter_over_varying_outer_parameter() {
         structural: Some(LegalizedStructuralContract {
             result: None,
             structural_types: StructuralTypeCatalog::new(
-                vec![record_type_decl(rec_ty)],
+                vec![record_type_decl(rec_type)],
                 Vec::new(),
             ),
             parameters: std::sync::Arc::from([
                 entry_param(
                     p_a,
                     0,
-                    rec_ty,
+                    rec_type,
                     StructuralAccess::SharedBorrow,
                     pl_a,
                     ptr_shape,
@@ -951,7 +951,7 @@ fn eliminates_nested_inner_loop_parameter_over_varying_outer_parameter() {
                 entry_param(
                     p_b,
                     1,
-                    rec_ty,
+                    rec_type,
                     StructuralAccess::SharedBorrow,
                     pl_b,
                     ptr_shape,
@@ -1028,7 +1028,7 @@ fn eliminates_nested_inner_loop_parameter_over_varying_outer_parameter() {
                 structural_parameters: vec![param_decl(
                     p_outer,
                     0,
-                    rec_ty,
+                    rec_type,
                     StructuralAccess::SharedBorrow,
                 )]
                 .into(),
@@ -1051,14 +1051,14 @@ fn eliminates_nested_inner_loop_parameter_over_varying_outer_parameter() {
                 structural_parameters: vec![param_decl(
                     p_inner,
                     0,
-                    rec_ty,
+                    rec_type,
                     StructuralAccess::SharedBorrow,
                 )]
                 .into(),
                 instructions: vec![make_structural_call(
                     id(11),
                     p_inner,
-                    rec_ty,
+                    rec_type,
                     StructuralAccess::SharedBorrow,
                     TargetStructuralArgumentSource::BlockParameter {
                         block: b_inner,
@@ -1123,7 +1123,7 @@ fn eliminates_nested_inner_loop_parameter_over_varying_outer_parameter() {
 
 #[test]
 fn renumbers_surviving_structural_parameter_positions_everywhere() {
-    let rec_ty = id::<StructuralTypeId>(1);
+    let rec_type = id::<StructuralTypeId>(1);
     let ptr_shape = ValueShape::borrowed_reference(8, 8);
     let call_plan = dummy_call_plan(vec![
         ValueShape::integer(8, 8),
@@ -1148,7 +1148,7 @@ fn renumbers_surviving_structural_parameter_positions_everywhere() {
     );
     let (v_val, v_cond) = (id::<ValueId>(1), id::<ValueId>(2));
 
-    let var_decl_pos1 = param_decl(p_var_b, 1, rec_ty, StructuralAccess::MutableBorrow);
+    let var_decl_pos1 = param_decl(p_var_b, 1, rec_type, StructuralAccess::MutableBorrow);
 
     let mut function = LegalizedScalarFunction {
         machine: id(1),
@@ -1159,14 +1159,14 @@ fn renumbers_surviving_structural_parameter_positions_everywhere() {
         structural: Some(LegalizedStructuralContract {
             result: None,
             structural_types: StructuralTypeCatalog::new(
-                vec![record_type_decl(rec_ty)],
+                vec![record_type_decl(rec_type)],
                 Vec::new(),
             ),
             parameters: std::sync::Arc::from([
                 entry_param(
                     p_inv_e,
                     0,
-                    rec_ty,
+                    rec_type,
                     StructuralAccess::SharedBorrow,
                     pl_inv,
                     ptr_shape,
@@ -1174,7 +1174,7 @@ fn renumbers_surviving_structural_parameter_positions_everywhere() {
                 entry_param(
                     p_a_e,
                     1,
-                    rec_ty,
+                    rec_type,
                     StructuralAccess::MutableBorrow,
                     pl_a,
                     ptr_shape,
@@ -1182,7 +1182,7 @@ fn renumbers_surviving_structural_parameter_positions_everywhere() {
                 entry_param(
                     p_b_e,
                     2,
-                    rec_ty,
+                    rec_type,
                     StructuralAccess::MutableBorrow,
                     pl_b,
                     ptr_shape,
@@ -1277,7 +1277,7 @@ fn renumbers_surviving_structural_parameter_positions_everywhere() {
                 id: b1,
                 parameters: Vec::new(),
                 structural_parameters: vec![
-                    param_decl(p_inv_b, 0, rec_ty, StructuralAccess::SharedBorrow),
+                    param_decl(p_inv_b, 0, rec_type, StructuralAccess::SharedBorrow),
                     var_decl_pos1.clone(),
                 ]
                 .into(),
@@ -1465,7 +1465,7 @@ fn eliminates_invariant_scalar_block_parameter_and_renumbers_surviving() {
 
 #[test]
 fn negative_projected_owned_mismatched_and_unsupported_uses_are_retained() {
-    let rec_ty = id::<StructuralTypeId>(1);
+    let rec_type = id::<StructuralTypeId>(1);
     let ptr_shape = ValueShape::borrowed_reference(8, 8);
     let call_plan = dummy_call_plan(vec![ptr_shape, ptr_shape, ptr_shape]);
     let (pl0, pl1, pl2) = (
@@ -1493,14 +1493,14 @@ fn negative_projected_owned_mismatched_and_unsupported_uses_are_retained() {
         structural: Some(LegalizedStructuralContract {
             result: None,
             structural_types: StructuralTypeCatalog::new(
-                vec![record_type_decl(rec_ty)],
+                vec![record_type_decl(rec_type)],
                 Vec::new(),
             ),
             parameters: std::sync::Arc::from([
                 entry_param(
                     p_mut_e,
                     0,
-                    rec_ty,
+                    rec_type,
                     StructuralAccess::MutableBorrow,
                     pl0,
                     ptr_shape,
@@ -1508,7 +1508,7 @@ fn negative_projected_owned_mismatched_and_unsupported_uses_are_retained() {
                 entry_param(
                     p_shr_e,
                     1,
-                    rec_ty,
+                    rec_type,
                     StructuralAccess::SharedBorrow,
                     pl1,
                     ptr_shape,
@@ -1516,7 +1516,7 @@ fn negative_projected_owned_mismatched_and_unsupported_uses_are_retained() {
                 entry_param(
                     p_own_e,
                     2,
-                    rec_ty,
+                    rec_type,
                     StructuralAccess::Owned,
                     pl2,
                     ValueShape::integer(8, 8),
@@ -1611,10 +1611,10 @@ fn negative_projected_owned_mismatched_and_unsupported_uses_are_retained() {
                 id: b1,
                 parameters: Vec::new(),
                 structural_parameters: vec![
-                    param_decl(p_proj, 0, rec_ty, StructuralAccess::SharedBorrow),
-                    param_decl(p_mismatch, 1, rec_ty, StructuralAccess::SharedBorrow),
-                    param_decl(p_plain_owned, 2, rec_ty, StructuralAccess::Owned),
-                    param_decl(p_ret_used, 3, rec_ty, StructuralAccess::SharedBorrow),
+                    param_decl(p_proj, 0, rec_type, StructuralAccess::SharedBorrow),
+                    param_decl(p_mismatch, 1, rec_type, StructuralAccess::SharedBorrow),
+                    param_decl(p_plain_owned, 2, rec_type, StructuralAccess::Owned),
+                    param_decl(p_ret_used, 3, rec_type, StructuralAccess::SharedBorrow),
                 ]
                 .into(),
                 instructions: Vec::new(),
@@ -1636,7 +1636,7 @@ fn negative_projected_owned_mismatched_and_unsupported_uses_are_retained() {
 
 #[test]
 fn unreachable_block_only_blocks_candidates_it_references() {
-    let rec_ty = id::<StructuralTypeId>(1);
+    let rec_type = id::<StructuralTypeId>(1);
     let ptr_shape = ValueShape::borrowed_reference(8, 8);
     let call_plan = dummy_call_plan(vec![ptr_shape, ptr_shape]);
     let (pl0, pl1) = (
@@ -1661,14 +1661,14 @@ fn unreachable_block_only_blocks_candidates_it_references() {
         structural: Some(LegalizedStructuralContract {
             result: None,
             structural_types: StructuralTypeCatalog::new(
-                vec![record_type_decl(rec_ty)],
+                vec![record_type_decl(rec_type)],
                 Vec::new(),
             ),
             parameters: std::sync::Arc::from([
                 entry_param(
                     p_e1,
                     0,
-                    rec_ty,
+                    rec_type,
                     StructuralAccess::SharedBorrow,
                     pl0,
                     ptr_shape,
@@ -1676,7 +1676,7 @@ fn unreachable_block_only_blocks_candidates_it_references() {
                 entry_param(
                     p_e2,
                     1,
-                    rec_ty,
+                    rec_type,
                     StructuralAccess::SharedBorrow,
                     pl1,
                     ptr_shape,
@@ -1736,8 +1736,8 @@ fn unreachable_block_only_blocks_candidates_it_references() {
                 id: b1,
                 parameters: Vec::new(),
                 structural_parameters: vec![
-                    param_decl(p_ok, 0, rec_ty, StructuralAccess::SharedBorrow),
-                    param_decl(p_dead_ref, 1, rec_ty, StructuralAccess::SharedBorrow),
+                    param_decl(p_ok, 0, rec_type, StructuralAccess::SharedBorrow),
+                    param_decl(p_dead_ref, 1, rec_type, StructuralAccess::SharedBorrow),
                 ]
                 .into(),
                 instructions: Vec::new(),
@@ -1787,7 +1787,7 @@ fn unreachable_block_only_blocks_candidates_it_references() {
 
 #[test]
 fn negative_cross_block_leaf_copy_is_not_unwrapped() {
-    let view_ty = id::<StructuralTypeId>(2);
+    let view_type = id::<StructuralTypeId>(2);
     let view_shape = ValueShape::borrowed_reference(16, 8);
     let call_plan = dummy_call_plan(vec![view_shape]);
     let entry_view_place = call_plan.parameters[0].clone();
@@ -1804,13 +1804,13 @@ fn negative_cross_block_leaf_copy_is_not_unwrapped() {
         structural: Some(LegalizedStructuralContract {
             result: None,
             structural_types: StructuralTypeCatalog::new(
-                vec![byte_view_type_decl(view_ty)],
+                vec![byte_view_type_decl(view_type)],
                 Vec::new(),
             ),
             parameters: std::sync::Arc::from([entry_param(
                 p_entry,
                 0,
-                view_ty,
+                view_type,
                 StructuralAccess::SharedBorrow,
                 entry_view_place,
                 view_shape,
@@ -1824,7 +1824,7 @@ fn negative_cross_block_leaf_copy_is_not_unwrapped() {
                     id: p_tmp,
                     kind: StructuralPlaceKind::OperationResult {
                         producer: id(20),
-                        structural_type: view_ty,
+                        structural_type: view_type,
                     },
                 },
                 StructuralPlaceDeclaration {
@@ -1851,7 +1851,7 @@ fn negative_cross_block_leaf_copy_is_not_unwrapped() {
                     kind: Kind::StructuralLeafCopy {
                         result: StructuralOperationResult {
                             place: p_tmp,
-                            structural_type: view_ty,
+                            structural_type: view_type,
                             multiplicity: StructuralMultiplicity::Unrestricted,
                             claims: Vec::new(),
                             qualifications: Vec::new(),
@@ -1894,7 +1894,7 @@ fn negative_cross_block_leaf_copy_is_not_unwrapped() {
                 structural_parameters: vec![param_decl(
                     p_b2,
                     0,
-                    view_ty,
+                    view_type,
                     StructuralAccess::SharedBorrow,
                 )]
                 .into(),
@@ -1912,15 +1912,15 @@ fn negative_cross_block_leaf_copy_is_not_unwrapped() {
 
 #[test]
 fn rejects_scalar_candidate_used_as_runtime_index_in_unrewritten_paths() {
-    let idx_param = id::<ValueId>(10);
+    let index_parameter = id::<ValueId>(10);
     let idx_root = id::<ValueId>(1);
     let mut resolved = DenseIdMap::new();
-    resolved.insert(idx_param, idx_root);
+    resolved.insert(index_parameter, idx_root);
     let runtime_index_path = vec![StructuralPathSegment::RuntimeIndex {
-        index: idx_param,
+        index: index_parameter,
         obligation: id::<semantic_vocabulary::ObligationId>(1),
     }];
-    let indexed_arg = StructuralArgument {
+    let indexed_argument = StructuralArgument {
         place: id::<PlaceId>(1),
         path: runtime_index_path.clone(),
         access: StructuralAccess::SharedBorrow,
@@ -1932,11 +1932,11 @@ fn rejects_scalar_candidate_used_as_runtime_index_in_unrewritten_paths() {
             path: runtime_index_path.into(),
         },
         Kind::DecomposeStructuralValue {
-            subject: indexed_arg.clone(),
+            subject: indexed_argument.clone(),
         },
         Kind::ByteSequenceEqual {
             left: terminal_psi::control_flow::ByteSequenceOperand::Whole {
-                source: indexed_arg.clone(),
+                source: indexed_argument.clone(),
                 length: id::<ValueId>(2),
             },
             right: terminal_psi::control_flow::ByteSequenceOperand::Whole {
@@ -1949,7 +1949,7 @@ fn rejects_scalar_candidate_used_as_runtime_index_in_unrewritten_paths() {
             },
         },
         Kind::ReleaseActivationClaim {
-            source: indexed_arg,
+            source: indexed_argument,
             claim: id::<semantic_vocabulary::ClaimId>(1),
         },
     ];
@@ -1966,7 +1966,7 @@ fn rejects_scalar_candidate_used_as_runtime_index_in_unrewritten_paths() {
         let mut rejected = DenseIdSet::new();
         audit_unsupported_scalar_uses(&instr, &resolved, &mut rejected);
         assert!(
-            rejected.contains(&idx_param),
+            rejected.contains(&index_parameter),
             "scalar block parameter referenced via RuntimeIndex in unrewritten path must be rejected: {:?}",
             instr.kind
         );
@@ -1977,7 +1977,7 @@ fn rejects_scalar_candidate_used_as_runtime_index_in_unrewritten_paths() {
 fn rejects_structural_candidate_used_in_prefetch_read_register_access() {
     let p_root = id::<PlaceId>(1);
     let p_cand = id::<PlaceId>(2);
-    let ty = id::<StructuralTypeId>(1);
+    let structural_type_id = id::<StructuralTypeId>(1);
     let b1 = id::<BlockId>(1);
     let b2 = id::<BlockId>(2);
     let call_plan = evaluate_call_plan(
@@ -2030,18 +2030,23 @@ fn rejects_structural_candidate_used_in_prefetch_read_register_access() {
             },
         ],
     };
-    let mut cfg = CfgDominance::default();
-    cfg.rebuild(&function).unwrap();
-    let first_order = cfg.tin.to_vec();
-    cfg.rebuild(&function).unwrap();
-    assert_eq!(cfg.tin, first_order);
+    let mut control_flow_dominance = CfgDominance::default();
+    control_flow_dominance.rebuild(&function).unwrap();
+    let first_order = control_flow_dominance.tin.to_vec();
+    control_flow_dominance.rebuild(&function).unwrap();
+    assert_eq!(control_flow_dominance.tin, first_order);
     let mut candidates = DenseIdMap::new();
     candidates.insert(
         p_cand,
         (
             1,
             b2,
-            param_decl(p_cand, 0, ty, StructuralAccess::SharedBorrow),
+            param_decl(
+                p_cand,
+                0,
+                structural_type_id,
+                StructuralAccess::SharedBorrow,
+            ),
         ),
     );
     let mut resolved = DenseIdMap::new();
@@ -2050,10 +2055,15 @@ fn rejects_structural_candidate_used_in_prefetch_read_register_access() {
         StructuralRoot::BlockParameter {
             block_idx: 0,
             block: b1,
-            declaration: param_decl(p_root, 0, ty, StructuralAccess::SharedBorrow),
+            declaration: param_decl(
+                p_root,
+                0,
+                structural_type_id,
+                StructuralAccess::SharedBorrow,
+            ),
         },
     );
-    let instr = LegalizedScalarInstruction {
+    let instruction = LegalizedScalarInstruction {
         operation: id(1),
         result: None,
         kind: Kind::RegisterAccess {
@@ -2068,7 +2078,14 @@ fn rejects_structural_candidate_used_in_prefetch_read_register_access() {
         ownership: Vec::new().into(),
     };
     let mut rejected = DenseIdSet::new();
-    audit_instruction_places(&instr, 1, &cfg, &candidates, &resolved, &mut rejected);
+    audit_instruction_places(
+        &instruction,
+        1,
+        &control_flow_dominance,
+        &candidates,
+        &resolved,
+        &mut rejected,
+    );
     assert!(
         rejected.contains(&p_cand),
         "PrefetchRead RegisterAccess must fail-closed and reject candidate PlaceId"
@@ -2079,7 +2096,7 @@ fn rejects_structural_candidate_used_in_prefetch_read_register_access() {
 fn pass2_rewritten_store_destination_and_case_source_keep_renumbered_root_position() {
     let p_root = id::<PlaceId>(1);
     let p_inner = id::<PlaceId>(2);
-    let ty = id::<StructuralTypeId>(1);
+    let structural_type_id = id::<StructuralTypeId>(1);
     let b1 = id::<BlockId>(1);
 
     let mut resolved = DenseIdMap::new();
@@ -2089,7 +2106,12 @@ fn pass2_rewritten_store_destination_and_case_source_keep_renumbered_root_positi
         StructuralRoot::BlockParameter {
             block_idx: 1,
             block: b1,
-            declaration: param_decl(p_root, 1, ty, StructuralAccess::MutableBorrow),
+            declaration: param_decl(
+                p_root,
+                1,
+                structural_type_id,
+                StructuralAccess::MutableBorrow,
+            ),
         },
     );
     let mut renumbered_positions = DenseIdMap::new();
@@ -2098,7 +2120,7 @@ fn pass2_rewritten_store_destination_and_case_source_keep_renumbered_root_positi
     let mut store_dest = StructuralScalarStoreDestination::Parameter(param_decl(
         p_inner,
         0,
-        ty,
+        structural_type_id,
         StructuralAccess::MutableBorrow,
     ));
     rewrite_store_destination(&mut store_dest, &resolved, &renumbered_positions);
@@ -2118,7 +2140,12 @@ fn pass2_rewritten_store_destination_and_case_source_keep_renumbered_root_positi
 
     let mut case_source = LegalizedStructuralCaseSource::BlockParameter {
         block: id(2),
-        declaration: param_decl(p_inner, 0, ty, StructuralAccess::MutableBorrow),
+        declaration: param_decl(
+            p_inner,
+            0,
+            structural_type_id,
+            StructuralAccess::MutableBorrow,
+        ),
     };
     rewrite_case_source(&mut case_source, &resolved, &renumbered_positions);
     match case_source {
@@ -2186,7 +2213,7 @@ fn rejects_scalar_candidates_in_static_interrupt_calls_external_completion_and_c
     resolved.insert(v_ext, v_root);
 
     // 1. InstallStaticInterrupt calls: both Callable selector and Scalar arg must be rejected.
-    let install_instr = LegalizedScalarInstruction {
+    let install_instruction = LegalizedScalarInstruction {
         operation: id(1),
         result: None,
         kind: Kind::InstallStaticInterrupt {
@@ -2200,7 +2227,7 @@ fn rejects_scalar_candidates_in_static_interrupt_calls_external_completion_and_c
         ownership: Vec::new().into(),
     };
     let mut rejected = DenseIdSet::new();
-    audit_unsupported_scalar_uses(&install_instr, &resolved, &mut rejected);
+    audit_unsupported_scalar_uses(&install_instruction, &resolved, &mut rejected);
     assert!(rejected.contains(&v_sel));
     assert!(rejected.contains(&v_arg));
 
@@ -2260,8 +2287,8 @@ fn rejects_scalar_candidates_in_static_interrupt_calls_external_completion_and_c
             },
         ],
     };
-    let mut cfg = CfgDominance::default();
-    cfg.rebuild(&function).unwrap();
+    let mut control_flow_dominance = CfgDominance::default();
+    control_flow_dominance.rebuild(&function).unwrap();
     let mut value_defs = DenseIdMap::new();
     value_defs.insert(v_root, (1, u64_ty()));
 
@@ -2294,7 +2321,7 @@ fn rejects_scalar_candidates_in_static_interrupt_calls_external_completion_and_c
     audit_terminator_scalar_uses(
         &ext_term,
         1,
-        &cfg,
+        &control_flow_dominance,
         &value_defs,
         &resolved,
         &mut ext_rejected,
@@ -2323,7 +2350,7 @@ fn rejects_scalar_candidates_in_static_interrupt_calls_external_completion_and_c
     audit_terminator_scalar_uses(
         &cleanup_term,
         2,
-        &cfg,
+        &control_flow_dominance,
         &value_defs,
         &resolved,
         &mut cleanup_rejected,

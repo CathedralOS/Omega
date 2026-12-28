@@ -35,8 +35,8 @@ enum Op {
     Jmp(Label),
 }
 
-fn encode_bytes(predicate: ByteSequencePredicate, regs: [u8; 5]) -> Result<Vec<u8>, Error> {
-    let [base, count, cursor, byte, result] = regs;
+fn encode_bytes(predicate: ByteSequencePredicate, registers: [u8; 5]) -> Result<Vec<u8>, Error> {
+    let [base, count, cursor, byte, result] = registers;
     let cap = match predicate {
         ByteSequencePredicate::NonEmpty => 5,
         ByteSequencePredicate::ValidUtf8 => 160,
@@ -174,13 +174,13 @@ fn request(
     operands: &[RegisterViewId],
     displacement: u32,
 ) -> Result<[u8; 5], Error> {
-    let regs =
+    let registers =
         byte_loop_registers::<5>(physical, alternative, Family::ScanByteSequence, operands, 2)?;
     // Reject `rsp` (code 4) for cursor/byte because SIB index 4 encodes "no index".
-    if displacement != 0 || regs[2] == 4 || regs[3] == 4 {
+    if displacement != 0 || registers[2] == 4 || registers[3] == 4 {
         return Err(Error::EncodedFormMismatch);
     }
-    Ok(regs)
+    Ok(registers)
 }
 
 fn finish(
@@ -207,8 +207,8 @@ pub(in super::super) fn encode(
     operands: &[RegisterViewId],
     displacement: u32,
 ) -> Result<ValidatedX86_64SelectedFormEncoding, Error> {
-    let regs = request(physical, alternative, operands, displacement)?;
-    finish(physical, operands, &encode_bytes(predicate, regs)?)
+    let registers = request(physical, alternative, operands, displacement)?;
+    finish(physical, operands, &encode_bytes(predicate, registers)?)
 }
 
 pub(in super::super) fn validate(
@@ -219,7 +219,7 @@ pub(in super::super) fn validate(
     displacement: u32,
     bytes: &[u8],
 ) -> Result<ValidatedX86_64SelectedFormEncoding, Error> {
-    let regs = request(physical, alternative, operands, displacement)?;
-    check_canonical(&encode_bytes(predicate, regs)?, bytes)?;
+    let registers = request(physical, alternative, operands, displacement)?;
+    check_canonical(&encode_bytes(predicate, registers)?, bytes)?;
     finish(physical, operands, bytes)
 }

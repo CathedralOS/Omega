@@ -20,10 +20,10 @@ use {pm_dependency_declarations_edit}/identity.omg;
 use {compiler_source_to_psi}/source-syntax/source_syntax.omg as syntax;
 use {wire}/codec_bytes.omg as codec;
 use {wire}/record_views.omg as views;
-use {omega}/language/core/authority/filesystem_authority.omg as auth;
+use {omega}/language/core/authority/filesystem_authority.omg;
 use {omega}/language/core/authority/process_authority.omg as process;
-use {system}/virtual_memory/virtual_memory.omg as vm;
-use {system}/virtual_memory/dynamic_buffer.omg as db;
+use {system}/virtual_memory/virtual_memory.omg;
+use {system}/virtual_memory/dynamic_buffer.omg;
 
 public data Requester [copy] {
     case Unavailable;
@@ -70,15 +70,15 @@ public data Cursor [copy] {
 
 machine live(
     host: @|requests|::Host,
-    host_bufs: @|requests|::HostBuffers,
+    host_buffers: @|requests|::HostBuffers,
     slot: u64
 ) -> bool8 {
     let count: u64 = host.registrations.count;
-    let host_issued: @[|registrations|::Registration] = |requests|::issued_slice(host_bufs);
-    let host_deps: @[|requests|::Dependency] = |requests|::dependencies_slice(host_bufs);
+    let host_issued: @[|registrations|::Registration] = |requests|::issued_slice(host_buffers);
+    let host_dependencies: @[|requests|::Dependency] = |requests|::dependencies_slice(host_buffers);
     let outcome: bool8 = match {
         host.registrations.awaiting.found || count != host.registrations.product_count || slot >= count -> false,
-        count > host_issued.length || count > host_deps.length || slot >= host_issued.length -> false,
+        count > host_issued.length || count > host_dependencies.length || slot >= host_issued.length -> false,
         _ -> {
             let marker: |handles|::MintedMarker = host_issued[slot].marker;
             match marker.status == |handles|::HANDLE_OK {
@@ -113,17 +113,17 @@ machine invalidate(
 // spelling of the locator or a failure of the workspace reader.
 machine capture_path(
     host: @|requests|::Host,
-    host_bufs: @|requests|::HostBuffers,
+    host_buffers: @|requests|::HostBuffers,
     requester: Requester,
     root: @[u8],
-    base_dir: @[u8],
+    base_directory: @[u8],
     inventory: @|capture_inputs|::Inventory,
     cursor: @mutable Cursor,
     parsed: @mutable |syntax|::ParsedText,
     inputs: @mutable |sources|::Workspace,
     slabs: @mutable |hosted_pages|::PageStorage
 ) -> Result
-    reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
+    reaches |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
     blocks?
     terminates?
     crashes? Trap
@@ -134,15 +134,15 @@ machine capture_path(
     let outcome: Result = match {
         requester in Requester::Bundled -> Result::NeedsCatalogRelative,
         !external && !(requester in Requester::Workspace) -> Result::InvalidRequest,
-        external && base_dir.length != 0 -> Result::InvalidRequest,
+        external && base_directory.length != 0 -> Result::InvalidRequest,
         external && !|codec|::patch_bytes(@mutable cursor.base[..], 0, root) -> Result::Capacity,
-        !external && !|codec|::patch_bytes(@mutable cursor.base[..], 0, base_dir) -> Result::Capacity,
+        !external && !|codec|::patch_bytes(@mutable cursor.base[..], 0, base_directory) -> Result::Capacity,
         _ -> {
             let captured: |local|::Result = match external {
                 true ->
                     blocks? |local|::retain_external(
                         host,
-                        host_bufs,
+                        host_buffers,
                         marker.opaque_identity,
                         marker.structural_type,
                         root,
@@ -155,11 +155,11 @@ machine capture_path(
                 false ->
                     blocks? |local|::retain(
                         host,
-                        host_bufs,
+                        host_buffers,
                         marker.opaque_identity,
                         marker.structural_type,
                         root,
-                        base_dir,
+                        base_directory,
                         inventory,
                         @mutable cursor.path[..],
                         parsed,
@@ -176,7 +176,7 @@ machine capture_path(
                         _ -> {
                             cursor.base_length = match external {
                                 true -> root.length,
-                                false -> base_dir.length
+                                false -> base_directory.length
                             };
                             cursor.requester = requester;
                             cursor.member_start = member_start;
@@ -198,10 +198,10 @@ machine capture_path(
 
 machine capture_scoped_path(
     host: @|requests|::Host,
-    host_bufs: @|requests|::HostBuffers,
+    host_buffers: @|requests|::HostBuffers,
     requester: Requester,
     root: @[u8],
-    base_dir: @[u8],
+    base_directory: @[u8],
     scopes: @|scope|::Stack,
     scope_buffers: @|scope|::Buffers,
     inventory: @|capture_inputs|::Inventory,
@@ -210,17 +210,17 @@ machine capture_scoped_path(
     inputs: @mutable |sources|::Workspace,
     slabs: @mutable |hosted_pages|::PageStorage
 ) -> Result
-    reaches |process|::ProcessArguments + |process|::StandardError + |auth|::FilesystemMetadataQuery + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration + |vm|::OsPageMemory
+    reaches |process|::ProcessArguments + |process|::StandardError + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |virtual_memory|::OsPageMemory
     blocks?
     terminates?
     crashes? Trap
     crashes? Abort
 {
     let depth: u64 = scopes.depth;
-    let frames_slice: @[|scope|::Frame] = |db|::as_slice::<|scope|::Frame>(@scope_buffers.frames);
-    let scope_text: @[u8] = |db|::as_slice::<u8>(@scope_buffers.text);
+    let frames_slice: @[|scope|::Frame] = |dynamic_buffer|::as_slice::<|scope|::Frame>(@scope_buffers.frames);
+    let scope_text: @[u8] = |dynamic_buffer|::as_slice::<u8>(@scope_buffers.text);
     let outcome: Result = match {
-        depth == 0 -> blocks? capture_path(host, host_bufs, requester, root, base_dir, inventory, cursor, parsed, inputs, slabs),
+        depth == 0 -> blocks? capture_path(host, host_buffers, requester, root, base_directory, inventory, cursor, parsed, inputs, slabs),
         depth > frames_slice.length -> Result::InvalidRequest,
         _ -> {
             let top_frame: |scope|::Frame = frames_slice[depth - 1];
@@ -235,8 +235,8 @@ machine capture_scoped_path(
                         _ -> {
                             let parent: @[u8] = @scope_text[start..start + size];
                             match requester in Requester::ExternalLocal {
-                                true -> blocks? capture_path(host, host_bufs, requester, parent, base_dir, inventory, cursor, parsed, inputs, slabs),
-                                false -> blocks? capture_path(host, host_bufs, requester, root, parent, inventory, cursor, parsed, inputs, slabs)
+                                true -> blocks? capture_path(host, host_buffers, requester, parent, base_directory, inventory, cursor, parsed, inputs, slabs),
+                                false -> blocks? capture_path(host, host_buffers, requester, root, parent, inventory, cursor, parsed, inputs, slabs)
                             }
                         }
                     }
@@ -267,14 +267,14 @@ public machine capture(
     cursor: @mutable Cursor,
     library: @mutable |bundled|::Workspace,
     library_buffers: @mutable |bundled|::WorkspaceBuffers,
-    library_bytes: @mutable |db|::DynamicBuffer<u8>,
+    library_bytes: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
     parsed: @mutable |syntax|::ParsedText,
     inputs: @mutable |sources|::Workspace,
     slabs: @mutable |hosted_pages|::PageStorage,
     rows: @mutable |children|::Workspace,
-    spellings: @mutable |db|::DynamicBuffer<u8>
+    spellings: @mutable |dynamic_buffer|::DynamicBuffer<u8>
 ) -> Result
-    reaches |process|::ProcessArguments + |process|::StandardError + |auth|::FilesystemMetadataQuery + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration + |vm|::OsPageMemory
+    reaches |process|::ProcessArguments + |process|::StandardError + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |virtual_memory|::OsPageMemory
     blocks?
     terminates?
     crashes? Trap
@@ -282,14 +282,14 @@ public machine capture(
 {
     invalidate(inputs, library);
     cursor.key = |checked|::Key::Unavailable;
-    let host_deps: @[|requests|::Dependency] = |requests|::dependencies_slice(host_bufs);
+    let host_dependencies: @[|requests|::Dependency] = |requests|::dependencies_slice(host_bufs);
     let host_issued: @[|registrations|::Registration] = |requests|::issued_slice(host_bufs);
     let host_text: @[u8] = |requests|::text_slice(host_bufs);
     let acquired: Result = match {
-        !(cursor.selected in |requests|::Source::Unknown) || slot != rows.pending || !live(host, host_bufs, slot) || slot >= host_deps.length || slot >= host_issued.length ->
+        !(cursor.selected in |requests|::Source::Unknown) || slot != rows.pending || !live(host, host_bufs, slot) || slot >= host_dependencies.length || slot >= host_issued.length ->
             Result::InvalidRequest,
         _ -> {
-            let row: |requests|::Dependency = host_deps[slot];
+            let row: |requests|::Dependency = host_dependencies[slot];
             let marker: |handles|::MintedMarker = host_issued[slot].marker;
             let first: u64 = row.alias.offset;
             let end: u64 = row.locator.offset +| row.locator.length;
@@ -298,9 +298,9 @@ public machine capture(
                 first > row.locator.offset || row.locator.offset >= end || end > host.used || host.used > host_text.length || first >= end || end > host_text.length ->
                     Result::InvalidRequest,
                 row.locator.offset - first != row.alias.length || end - row.locator.offset != row.locator.length -> Result::InvalidRequest,
-                !|db|::extend_from_slice_in_place::<u8>(spellings, @host_text[first..end]) -> Result::Capacity,
+                !|dynamic_buffer|::extend_from_slice_in_place::<u8>(spellings, @host_text[first..end]) -> Result::Capacity,
                 _ -> {
-                    cursor.spelling_offset = |db|::len::<u8>(@($spellings)) -| (end - first);
+                    cursor.spelling_offset = |dynamic_buffer|::len::<u8>(@($spellings)) -| (end - first);
                     cursor.spelling_length = end - first;
                     cursor.slot = slot;
                     cursor.alias = row.alias;
@@ -335,7 +335,7 @@ public machine capture(
                                 library_buffers,
                                 library_bytes
                             );
-                            let sources_view: @[|bundled|::Source] = |db|::as_slice::<|bundled|::Source>(@library_buffers.batch_sources);
+                            let sources_view: @[|bundled|::Source] = |dynamic_buffer|::as_slice::<|bundled|::Source>(@library_buffers.batch_sources);
                             match {
                                 !(package in |bundled|::Result::Captured) -> Result::BundleRefused { reason: package },
                                 library.batch.count != 1 || sources_view.length == 0 || sources_view[0].slot != slot -> Result::InvalidRequest,
@@ -359,16 +359,27 @@ public machine capture(
     };
     let selected: Result = match acquired {
         Result::Path { .. } ->
-            check_capture(host_deps, inventory, cursor, acquired, scopes, scope_buffers, inputs, |hosted_pages|::slice_bytes(@slabs.product_pool), product),
+            check_capture(
+                host_dependencies,
+                inventory,
+                cursor,
+                acquired,
+                scopes,
+                scope_buffers,
+                inputs,
+                |hosted_pages|::slice_bytes(@slabs.product_pool),
+                product
+            ),
         // Collect and verify the current bundle on every edge. Nested registrations
         // share a target and empty Build inputs. Their service ceilings stay on the
         // issuing edge. Top-level slots still need fresh successor evidence.
         Result::Bundled { .. } -> {
             match {
-                slot >= host_deps.length -> Result::InvalidRequest,
-                scopes.depth == 0 || !|checked|::empty_backing(@host_deps[slot], inventory.arguments.cursor.count, inventory.arguments.cursor.used) -> acquired,
+                slot >= host_dependencies.length -> Result::InvalidRequest,
+                scopes.depth == 0 || !|checked|::empty_backing(@host_dependencies[slot], inventory.arguments.cursor.count, inventory.arguments.cursor.used) ->
+                    acquired,
                 _ -> {
-                    let sources_view: @[|bundled|::Source] = |db|::as_slice::<|bundled|::Source>(@library_buffers.batch_sources);
+                    let sources_view: @[|bundled|::Source] = |dynamic_buffer|::as_slice::<|bundled|::Source>(@library_buffers.batch_sources);
                     match sources_view.length == 0 {
                         true -> Result::InvalidRequest,
                         false -> {
@@ -438,7 +449,7 @@ public machine package_identity(
 // retains each edge's ceiling. Only completed packages can be remembered,
 // so reservations for a possible successor never enter this Build's inputs.
 machine check_capture(
-    host_deps: @[|requests|::Dependency],
+    host_dependencies: @[|requests|::Dependency],
     inventory: @|capture_inputs|::Inventory,
     cursor: @mutable Cursor,
     acquired: Result,
@@ -448,20 +459,20 @@ machine check_capture(
     inputs_pool: @[u8],
     product: @mutable [u8]
 ) -> Result
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let start: u64 = directory_start(cursor);
     let end: u64 = cursor.member_end;
     let slot: u64 = cursor.slot;
     let used: u64 = inputs.captured.used;
     let outcome: Result = match {
-        slot >= host_deps.length || start >= end || end > cursor.path.length || used > inputs_pool.length -> Result::InvalidRequest,
+        slot >= host_dependencies.length || start >= end || end > cursor.path.length || used > inputs_pool.length -> Result::InvalidRequest,
         |scope|::contains (scopes, scope_buffers, @cursor.path[start..end]) -> Result::Cycle,
         _ ->
             match |checked|::select_path(
                     @mutable scopes.completed,
                     @mutable scope_buffers.completed,
-                    @host_deps[slot],
+                    @host_dependencies[slot],
                     inventory.arguments.cursor.count,
                     inventory.arguments.cursor.used,
                     @cursor.path[start..end],
@@ -516,7 +527,7 @@ public machine descend(
     packages: @mutable |closure|::Closure,
     packages_bufs: @mutable |closure|::ClosureBuffers
 ) -> |scope|::Step
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let outcome: |scope|::Step = match cursor.selected {
         |requests|::Source::Path -> {
@@ -594,20 +605,20 @@ public machine descend(
 
 machine unchanged(
     host: @|requests|::Host,
-    host_bufs: @|requests|::HostBuffers,
+    host_buffers: @|requests|::HostBuffers,
     cursor: @Cursor,
     spellings: @[u8],
     slot: u64
 ) -> bool8 {
-    let host_issued: @[|registrations|::Registration] = |requests|::issued_slice(host_bufs);
-    let host_deps: @[|requests|::Dependency] = |requests|::dependencies_slice(host_bufs);
-    let host_text: @[u8] = |requests|::text_slice(host_bufs);
+    let host_issued: @[|registrations|::Registration] = |requests|::issued_slice(host_buffers);
+    let host_dependencies: @[|requests|::Dependency] = |requests|::dependencies_slice(host_buffers);
+    let host_text: @[u8] = |requests|::text_slice(host_buffers);
     let outcome: bool8 = match {
         cursor.owner != host.registrations.owner.activation_id || cursor.count != host.registrations.count -> false,
-        !live(host, host_bufs, slot) || slot >= host_issued.length || slot >= host_deps.length -> false,
+        !live(host, host_buffers, slot) || slot >= host_issued.length || slot >= host_dependencies.length -> false,
         _ -> {
             let marker: |handles|::MintedMarker = host_issued[slot].marker;
-            let row: |requests|::Dependency = host_deps[slot];
+            let row: |requests|::Dependency = host_dependencies[slot];
             let first: u64 = row.alias.offset;
             let end: u64 = row.locator.offset +| row.locator.length;
             marker.opaque_identity == cursor.marker.opaque_identity && marker.structural_type == cursor.marker.structural_type && first == cursor.alias.offset
@@ -638,18 +649,18 @@ public machine retain(
     spellings: @[u8],
     rows: @mutable |children|::Workspace
 ) -> |children|::Result
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let slot: u64 = cursor.slot;
-    let host_deps: @[|requests|::Dependency] = |requests|::dependencies_slice(host_bufs);
+    let host_dependencies: @[|requests|::Dependency] = |requests|::dependencies_slice(host_bufs);
     let result: |children|::Result = match cursor.selected {
         |requests|::Source::Path -> {
             let member_start: u64 = cursor.member_start;
             let member_end: u64 = cursor.member_end;
             let base: u64 = cursor.base_length;
             match {
-                !unchanged(host, host_bufs, cursor, spellings, slot) || slot >= host_deps.length -> |children|::Result::InvalidRegistration,
-                !(host_deps[slot].source in |requests|::Source::Path) || base > cursor.base.length || member_start >= member_end || member_end > cursor.path.length ->
+                !unchanged(host, host_bufs, cursor, spellings, slot) || slot >= host_dependencies.length -> |children|::Result::InvalidRegistration,
+                !(host_dependencies[slot].source in |requests|::Source::Path) || base > cursor.base.length || member_start >= member_end || member_end > cursor.path.length ->
                     |children|::Result::InvalidRegistration,
                 cursor.requester in Requester::ExternalLocal && member_start > 0 && member_start == |paths|::root_prefix_length(@cursor.path[..member_end]) ->
                     |children|::retain_external(
@@ -684,7 +695,7 @@ public machine retain(
             }
         },
         |requests|::Source::Bundled -> {
-            match unchanged(host, host_bufs, cursor, spellings, slot) && slot < host_deps.length && host_deps[slot].source in |requests|::Source::Bundled {
+            match unchanged(host, host_bufs, cursor, spellings, slot) && slot < host_dependencies.length && host_dependencies[slot].source in |requests|::Source::Bundled {
                 false -> |children|::Result::InvalidRegistration,
                 true -> |children|::retain_bundled(slot, cursor.marker, cursor.member, child, dependencies, text, rows)
             }

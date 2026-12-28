@@ -754,7 +754,7 @@ fn proposition_cow_inner<'a>(
         }
         Proposition::Conjunction(children) | Proposition::Disjunction(children) => {
             let mut owned: Option<Vec<Proposition>> = None;
-            for (i, child) in children.iter().enumerate() {
+            for (value_index, child) in children.iter().enumerate() {
                 let child_cow =
                     proposition_cow_inner(equalities, child, budget, depth + 1, active)?;
                 match (child_cow, &mut owned) {
@@ -763,7 +763,7 @@ fn proposition_cow_inner<'a>(
                     (Cow::Owned(owned_child), Some(vec)) => vec.push(owned_child),
                     (Cow::Owned(owned_child), None) => {
                         let mut vec = Vec::with_capacity(children.len());
-                        vec.extend(children[..i].iter().cloned());
+                        vec.extend(children[..value_index].iter().cloned());
                         vec.push(owned_child);
                         owned = Some(vec);
                     }
@@ -933,12 +933,12 @@ fn proposition_cow_inner<'a>(
         }
         Proposition::DeclarationIdentity(clause) => {
             let mut updated = None;
-            for (i, value) in clause.values.iter().enumerate() {
+            for (value_index, value) in clause.values.iter().enumerate() {
                 if let semantic_vocabulary::ClauseOperand::Scalar(term) = &value.operand {
                     let child_cow = scalar_cow(equalities, term, budget, depth + 1, active)?;
                     if let Cow::Owned(new_term) = child_cow {
                         let target = updated.get_or_insert_with(|| clause.clone());
-                        target.values[i].operand =
+                        target.values[value_index].operand =
                             semantic_vocabulary::ClauseOperand::Scalar(new_term);
                     }
                 }

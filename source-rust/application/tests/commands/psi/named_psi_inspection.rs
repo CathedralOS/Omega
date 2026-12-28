@@ -627,12 +627,12 @@ fn publish_fixture(
 }
 
 fn same_source_declaration(
-    a: &CanonicalTerminalArtifact,
-    b: &CanonicalTerminalArtifact,
+    first_artifact: &CanonicalTerminalArtifact,
+    second_artifact: &CanonicalTerminalArtifact,
     path: &str,
 ) -> bool {
-    let left = a.semantic_module();
-    let right = b.semantic_module();
+    let left = first_artifact.semantic_module();
+    let right = second_artifact.semantic_module();
     source_machine(left, path)
         .declaration
         .as_ref()
@@ -976,10 +976,10 @@ fn reopened_program_can_be_interpreted_and_compiled_after_the_source_is_gone() {
             .unwrap_err(),
         "source declaration custody belongs to another program or invocation"
     );
-    let command = |args: &[&str], limit: usize| {
+    let command = |arguments: &[&str], limit: usize| {
         omega(consumer.path())
             .env("OMEGA_LIBRARY_ROOT", consumer.path().join("absent-library"))
-            .args(args)
+            .args(arguments)
             .arg(&program)
             .arg("--max-psi-input-bytes")
             .arg(limit.to_string())
@@ -988,12 +988,12 @@ fn reopened_program_can_be_interpreted_and_compiled_after_the_source_is_gone() {
     };
     let length = bytes.len();
     let short = length - 1;
-    for args in [
+    for arguments in [
         vec!["psi", "inspect", "--artifact"],
         vec!["run", "--trusted-artifact", &manifest],
         vec!["--trusted-artifact", &manifest],
     ] {
-        let refused = command(&args, short);
+        let refused = command(&arguments, short);
         assert!(!refused.status.success());
         assert!(
             String::from_utf8_lossy(&refused.stderr)
@@ -1097,7 +1097,7 @@ machine semantic_entry(image: |firmware|::UefiRootRegion, storage: |firmware|::U
 crashes? Abort { crash Abort; }
 "#).unwrap();
         let issue = |prefix: &[&str], flag: &str, destination: &Path| {
-            let out = omega(producer.path())
+            let command_output = omega(producer.path())
                 .env("OMEGA_LIBRARY_ROOT", &library)
                 .args(prefix)
                 .args(["--target", "uefi_x86_64", flag])
@@ -1105,13 +1105,13 @@ crashes? Abort { crash Abort; }
                 .arg("build.omg")
                 .output()
                 .unwrap();
-            assert!(out.status.success(), "{out:?}");
-            out
+            assert!(command_output.status.success(), "{command_output:?}");
+            command_output
         };
         let direct = consumer.path().join("direct");
         issue(&["build"], "--build-dir", &direct);
-        let out = issue(&[], "--emit-psi", &program);
-        let stdout = String::from_utf8(out.stdout).unwrap();
+        let command_output = issue(&[], "--emit-psi", &program);
+        let stdout = String::from_utf8(command_output.stdout).unwrap();
         let manifest = stdout
             .lines()
             .find_map(|line| line.strip_prefix("Psi manifest "))
@@ -1136,9 +1136,12 @@ crashes? Abort { crash Abort; }
         .unwrap();
     assert!(replay.status.success(), "{replay:?}");
     let reopened = std::fs::read(consumer.path().join("reopened/omega-program.exe")).unwrap();
-    let pe = u32::from_le_bytes(reopened[0x3c..0x40].try_into().unwrap()) as usize;
-    assert_eq!(&reopened[pe..pe + 6], b"PE\0\0\x64\x86");
-    let subsystem = pe + 24 + 68;
+    let pe_header_offset = u32::from_le_bytes(reopened[0x3c..0x40].try_into().unwrap()) as usize;
+    assert_eq!(
+        &reopened[pe_header_offset..pe_header_offset + 6],
+        b"PE\0\0\x64\x86"
+    );
+    let subsystem = pe_header_offset + 24 + 68;
     assert_eq!(
         u16::from_le_bytes(reopened[subsystem..subsystem + 2].try_into().unwrap()),
         10
@@ -1160,10 +1163,10 @@ fn reopened_program_uses_the_host_pinned_package_lock() {
         for file in ["build.omg", "main.omg"] {
             std::fs::copy(fixture.join(file), producer.path().join(file)).unwrap();
         }
-        let invoke = |args: &[&str]| {
+        let invoke = |arguments: &[&str]| {
             omega(producer.path())
                 .env("OMEGA_LIBRARY_ROOT", root.join("source/library"))
-                .args(args)
+                .args(arguments)
                 .output()
                 .unwrap()
         };
@@ -1212,7 +1215,7 @@ fn reopened_program_uses_the_host_pinned_package_lock() {
             .contains("\nnative_bindings_v1 ")
     );
     let digest = wire::crypto::blake3::hash(&bytes).to_hex().to_string();
-    let receive = |args: &[&str], pin: Option<&str>| {
+    let receive = |arguments: &[&str], pin: Option<&str>| {
         let mut command = omega(consumer.path());
         command
             .env_remove("OMEGA_HOST_PACKAGE_LOCK")
@@ -1224,7 +1227,7 @@ fn reopened_program_uses_the_host_pinned_package_lock() {
                 .env("OMEGA_HOST_PACKAGE_LOCK_BLAKE3", pin);
         }
         command
-            .args(args)
+            .args(arguments)
             .args(["--trusted-artifact", &manifest])
             .arg(&program)
             .output()

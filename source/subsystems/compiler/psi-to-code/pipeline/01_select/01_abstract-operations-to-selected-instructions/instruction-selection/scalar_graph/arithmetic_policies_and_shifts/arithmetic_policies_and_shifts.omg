@@ -262,10 +262,10 @@ machine float_signed_bits(
 machine float_is_ordered(
     raw: u64,
     signed: u64,
-    pos_inf: u64,
+    position_inf: u64,
     neg_inf: u64
 ) -> bool8 {
-    signed_le_u64(signed, pos_inf) && raw <= neg_inf
+    signed_le_u64(signed, position_inf) && raw <= neg_inf
 }
 
 public machine ieee_float_compare(
@@ -275,11 +275,11 @@ public machine ieee_float_compare(
     right_bits: u64
 ) -> bool8 {
     let swap_lr: bool8 = relation == FLOAT_REL_GT || relation == FLOAT_REL_GE;
-    let lhs: u64 = match swap_lr {
+    let left_operand: u64 = match swap_lr {
         true -> right_bits,
         false -> left_bits
     };
-    let rhs: u64 = match swap_lr {
+    let right_operand: u64 = match swap_lr {
         true -> left_bits,
         false -> right_bits
     };
@@ -287,31 +287,36 @@ public machine ieee_float_compare(
         true -> SIGN_BIT_U64,
         false -> F32_SIGN_BIT
     };
-    let pos_inf: u64 = match is_f64 {
+    let position_inf: u64 = match is_f64 {
         true -> F64_INF_BITS,
         false -> F32_INF_BITS
     };
-    let neg_inf: u64 = sign | pos_inf;
-    let lhs_signed: u64 = float_signed_bits(lhs, is_f64);
-    let rhs_signed: u64 = float_signed_bits(rhs, is_f64);
-    let ordered: bool8 = float_is_ordered(lhs, lhs_signed, pos_inf, neg_inf) && float_is_ordered(rhs, rhs_signed, pos_inf, neg_inf);
-    let lhs_zero: bool8 = lhs == 0u64 || lhs == sign;
-    let rhs_zero: bool8 = rhs == 0u64 || rhs == sign;
-    let eq_val: bool8 = ordered && (lhs == rhs || (lhs_zero && rhs_zero));
+    let neg_inf: u64 = sign | position_inf;
+    let left_operand_signed: u64 = float_signed_bits(left_operand, is_f64);
+    let right_operand_signed: u64 = float_signed_bits(right_operand, is_f64);
+    let ordered: bool8 = float_is_ordered(left_operand, left_operand_signed, position_inf, neg_inf) && float_is_ordered(
+        right_operand,
+        right_operand_signed,
+        position_inf,
+        neg_inf
+    );
+    let left_operand_zero: bool8 = left_operand == 0u64 || left_operand == sign;
+    let right_operand_zero: bool8 = right_operand == 0u64 || right_operand == sign;
+    let eq_value: bool8 = ordered && (left_operand == right_operand || (left_operand_zero && right_operand_zero));
     let outcome: bool8 = match relation == FLOAT_REL_EQ {
-        true -> eq_val,
+        true -> eq_value,
         false ->
             match relation == FLOAT_REL_NE {
-                true -> !eq_val,
+                true -> !eq_value,
                 false -> {
-                    let lhs_neg: bool8 = signed_lt_u64(lhs_signed, 0u64);
-                    let rhs_neg: bool8 = signed_lt_u64(rhs_signed, 0u64);
-                    let both_neg: bool8 = lhs_neg && rhs_neg;
-                    let slt: bool8 = signed_lt_u64(lhs_signed, rhs_signed);
+                    let left_operand_neg: bool8 = signed_lt_u64(left_operand_signed, 0u64);
+                    let right_operand_neg: bool8 = signed_lt_u64(right_operand_signed, 0u64);
+                    let both_neg: bool8 = left_operand_neg && right_operand_neg;
+                    let slt: bool8 = signed_lt_u64(left_operand_signed, right_operand_signed);
                     let raw_less: bool8 = slt != both_neg;
-                    let less: bool8 = ordered && raw_less && !eq_val;
+                    let less: bool8 = ordered && raw_less && !eq_value;
                     match {
-                        relation == FLOAT_REL_LE || relation == FLOAT_REL_GE -> less || eq_val,
+                        relation == FLOAT_REL_LE || relation == FLOAT_REL_GE -> less || eq_value,
                         relation == FLOAT_REL_LT || relation == FLOAT_REL_GT -> less,
                         _ -> false
                     }

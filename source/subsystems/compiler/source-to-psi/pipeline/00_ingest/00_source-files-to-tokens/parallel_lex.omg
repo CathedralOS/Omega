@@ -34,10 +34,10 @@ use {hardware}/simd/u8x16.omg;
 use {system}/strip_pool/strip_pool_state.omg as strip_state;
 use {system}/thread/thread.omg;
 use {system}/virtual_memory/pages.omg;
-use {system}/virtual_memory/dynamic_buffer.omg as dyn;
+use {system}/virtual_memory/dynamic_buffer.omg;
 use {system}/virtual_memory/virtual_memory.omg as vmem;
 use {system}/worker_pool/worker_pool.omg;
-use {psi_tokens}/ingest.omg as ing;
+use {psi_tokens}/ingest.omg;
 use pipeline/00_ingest/00_source-files-to-tokens/cursor.omg as cur00;
 
 public const MAX_PARALLEL_WORKERS: u64 = 16u64;
@@ -125,9 +125,9 @@ public machine fnv1a_token(
 ) -> u64
     reaches none
 {
-    let h1: u64 = (handle ^ (kind as u64)) *% FNV1A_PRIME;
-    let h2: u64 = (h1 ^ (start as u64)) *% FNV1A_PRIME;
-    (h2 ^ (length as u64)) *% FNV1A_PRIME
+    let first_hash_state: u64 = (handle ^ (kind as u64)) *% FNV1A_PRIME;
+    let second_hash_state: u64 = (first_hash_state ^ (start as u64)) *% FNV1A_PRIME;
+    (second_hash_state ^ (length as u64)) *% FNV1A_PRIME
 }
 
 public machine fnv1a_soa_range(
@@ -173,8 +173,8 @@ public machine fnv1a_packed_range(
     requires from <= kinds.length, count <= kinds.length - from
     reaches none
 {
-    let start_off: u64 = from *% 8u64;
-    walk(kinds, packed_spans, from, from + count, start_off, seed)
+    let start_offset: u64 = from *% 8u64;
+    walk(kinds, packed_spans, from, from + count, start_offset, seed)
 
     machine walk(
         kinds: @[u8],
@@ -333,10 +333,10 @@ public machine execute_lex_slot(
                 let entry: u64 = |bytes|::load_u64_le(@slot.scr_buf[..], FILE_TABLE_BASE + field_value * 8u64);
                 let lstart: u64 = entry % 4294967296u64;
                 let flen: u64 = (entry >> 32u64) % 4294967296u64;
-                let res_off: u64 = FILE_RESULT_BASE + field_value * 24u64;
+                let result_offset: u64 = FILE_RESULT_BASE + field_value * 24u64;
                 match lstart <= SLOT_IN_CAP && flen <= SLOT_IN_CAP - lstart {
                     true -> {
-                        let cursor: |ing|::TokenCursor = |cur00|::cursor_drain_count(@slot.in_buf[..], lstart, lstart + flen);
+                        let cursor: |ingest|::TokenCursor = |cur00|::cursor_drain_count(@slot.in_buf[..], lstart, lstart + flen);
                         let count: u64 = cursor.tokens_yielded as u64;
                         let rel_err: u64 = match cursor.err && cursor.err_pos >= lstart {
                             true -> cursor.err_pos - lstart,
@@ -347,17 +347,17 @@ public machine execute_lex_slot(
                             _ -> 0u64
                         };
                         let scr: @mutable [u8] = @mutable slot.scr_buf[..];
-                        |bytes|::store_u64_le(scr, res_off, count);
-                        |bytes|::store_u64_le(scr, res_off + 8u64, rel_err);
-                        |bytes|::store_u64_le(scr, res_off + 16u64, flag);
+                        |bytes|::store_u64_le(scr, result_offset, count);
+                        |bytes|::store_u64_le(scr, result_offset + 8u64, rel_err);
+                        |bytes|::store_u64_le(scr, result_offset + 16u64, flag);
                         record_err(slot, flag, field_value, rel_err);
                         run_drain_files(slot, file_count, field_value + 1u64, total_toks +% count)
                     },
                     _ -> {
                         let scr: @mutable [u8] = @mutable slot.scr_buf[..];
-                        |bytes|::store_u64_le(scr, res_off, 0u64);
-                        |bytes|::store_u64_le(scr, res_off + 8u64, 0u64);
-                        |bytes|::store_u64_le(scr, res_off + 16u64, 1u64);
+                        |bytes|::store_u64_le(scr, result_offset, 0u64);
+                        |bytes|::store_u64_le(scr, result_offset + 8u64, 0u64);
+                        |bytes|::store_u64_le(scr, result_offset + 16u64, 1u64);
                         record_err(slot, 1u64, field_value, 0u64);
                         run_drain_files(slot, file_count, field_value + 1u64, total_toks)
                     }
@@ -383,19 +383,19 @@ public machine execute_lex_slot(
                 let entry: u64 = |bytes|::load_u64_le(@slot.scr_buf[..], FILE_TABLE_BASE + field_value * 8u64);
                 let lstart: u64 = entry % 4294967296u64;
                 let flen: u64 = (entry >> 32u64) % 4294967296u64;
-                let res_off: u64 = FILE_RESULT_BASE + field_value * 24u64;
-                let next_tok_off: u64 = match lstart <= SLOT_IN_CAP && flen <= SLOT_IN_CAP - lstart {
-                    true -> lex_one_soa(slot, compute_hash, field_value, tok_off, lstart, flen, res_off),
+                let result_offset: u64 = FILE_RESULT_BASE + field_value * 24u64;
+                let next_token_offset: u64 = match lstart <= SLOT_IN_CAP && flen <= SLOT_IN_CAP - lstart {
+                    true -> lex_one_soa(slot, compute_hash, field_value, tok_off, lstart, flen, result_offset),
                     _ -> {
                         let scr: @mutable [u8] = @mutable slot.scr_buf[..];
-                        |bytes|::store_u64_le(scr, res_off, 0u64);
-                        |bytes|::store_u64_le(scr, res_off + 8u64, 0u64);
-                        |bytes|::store_u64_le(scr, res_off + 16u64, 1u64);
+                        |bytes|::store_u64_le(scr, result_offset, 0u64);
+                        |bytes|::store_u64_le(scr, result_offset + 8u64, 0u64);
+                        |bytes|::store_u64_le(scr, result_offset + 16u64, 1u64);
                         record_err(slot, 1u64, field_value, 0u64);
                         tok_off
                     }
                 };
-                run_soa_files(slot, file_count, compute_hash, field_value + 1u64, next_tok_off)
+                run_soa_files(slot, file_count, compute_hash, field_value + 1u64, next_token_offset)
             },
             _ -> finish_slot(slot, tok_off)
         };
@@ -414,21 +414,21 @@ public machine execute_lex_slot(
         ensures result <= SLOT_SOA_TOK_CAP
         reaches none
     {
-        let span_byte_off: u64 = tok_off * 8u64;
+        let span_byte_offset: u64 = tok_off * 8u64;
         let range_value: |cur00|::CompactLexResult = |cur00|::lex_compact_soa_packed(
             @slot.in_buf[lstart..(lstart + flen)],
             0u64,
             flen,
             @mutable slot.scr_buf[tok_off..SLOT_SOA_TOK_CAP],
-            @mutable slot.out_buf[span_byte_off..SLOT_IN_CAP]
+            @mutable slot.out_buf[span_byte_offset..SLOT_IN_CAP]
         );
-        let safe_cnt: u64 = match range_value.count <= SLOT_SOA_TOK_CAP - tok_off {
+        let safe_count: u64 = match range_value.count <= SLOT_SOA_TOK_CAP - tok_off {
             true -> range_value.count,
             _ -> SLOT_SOA_TOK_CAP - tok_off
         };
         let scr_ro: @[u8] = @slot.scr_buf[..];
-        let fhash: u64 = match range_value.ok && compute_hash && tok_off <= scr_ro.length && safe_cnt <= scr_ro.length - tok_off {
-            true -> fnv1a_packed_range(scr_ro, @slot.out_buf[..], tok_off, safe_cnt, FNV1A_OFFSET_BASIS),
+        let fhash: u64 = match range_value.ok && compute_hash && tok_off <= scr_ro.length && safe_count <= scr_ro.length - tok_off {
+            true -> fnv1a_packed_range(scr_ro, @slot.out_buf[..], tok_off, safe_count, FNV1A_OFFSET_BASIS),
             _ ->
                 match range_value.ok {
                     true -> FNV1A_OFFSET_BASIS,
@@ -444,11 +444,11 @@ public machine execute_lex_slot(
                 }
         };
         let scr: @mutable [u8] = @mutable slot.scr_buf[..];
-        |bytes|::store_u64_le(scr, res_off, safe_cnt);
+        |bytes|::store_u64_le(scr, res_off, safe_count);
         |bytes|::store_u64_le(scr, res_off + 8u64, fhash);
         |bytes|::store_u64_le(scr, res_off + 16u64, flag);
         record_err(slot, flag, field_value, range_value.err_pos);
-        tok_off + safe_cnt
+        tok_off + safe_count
     }
 
     machine record_err(
@@ -527,13 +527,13 @@ machine clamp_workers(
     ensures result >= 1u64 && result <= MAX_PARALLEL_WORKERS
     reaches none
 {
-    let lo: u64 = match req == 0u64 {
+    let lower_bound: u64 = match req == 0u64 {
         true -> 1u64,
         _ -> req
     };
-    transition lo > MAX_PARALLEL_WORKERS {
+    transition lower_bound > MAX_PARALLEL_WORKERS {
         true -> MAX_PARALLEL_WORKERS,
-        _ -> lo
+        _ -> lower_bound
     }
 }
 
@@ -543,39 +543,39 @@ public machine create_pool(
     crashes? Trap
     crashes? Abort
 {
-    let first_value: |pages|::PageBuffer<|strip_state|::StripWorkerSlot> = alloc_slot();
-    let second_value: |pages|::PageBuffer<|strip_state|::StripWorkerSlot> = alloc_slot();
-    let r2: |pages|::PageBuffer<|strip_state|::StripWorkerSlot> = alloc_slot();
-    let r3: |pages|::PageBuffer<|strip_state|::StripWorkerSlot> = alloc_slot();
-    let r4: |pages|::PageBuffer<|strip_state|::StripWorkerSlot> = alloc_slot();
-    let r5: |pages|::PageBuffer<|strip_state|::StripWorkerSlot> = alloc_slot();
-    let r6: |pages|::PageBuffer<|strip_state|::StripWorkerSlot> = alloc_slot();
-    let r7: |pages|::PageBuffer<|strip_state|::StripWorkerSlot> = alloc_slot();
-    let r8: |pages|::PageBuffer<|strip_state|::StripWorkerSlot> = alloc_slot();
-    let r9: |pages|::PageBuffer<|strip_state|::StripWorkerSlot> = alloc_slot();
-    let r10: |pages|::PageBuffer<|strip_state|::StripWorkerSlot> = alloc_slot();
-    let r11: |pages|::PageBuffer<|strip_state|::StripWorkerSlot> = alloc_slot();
-    let r12: |pages|::PageBuffer<|strip_state|::StripWorkerSlot> = alloc_slot();
-    let r13: |pages|::PageBuffer<|strip_state|::StripWorkerSlot> = alloc_slot();
-    let r14: |pages|::PageBuffer<|strip_state|::StripWorkerSlot> = alloc_slot();
-    let r15: |pages|::PageBuffer<|strip_state|::StripWorkerSlot> = alloc_slot();
+    let worker_slot_0: |pages|::PageBuffer<|strip_state|::StripWorkerSlot> = alloc_slot();
+    let worker_slot_1: |pages|::PageBuffer<|strip_state|::StripWorkerSlot> = alloc_slot();
+    let worker_slot_2: |pages|::PageBuffer<|strip_state|::StripWorkerSlot> = alloc_slot();
+    let worker_slot_3: |pages|::PageBuffer<|strip_state|::StripWorkerSlot> = alloc_slot();
+    let worker_slot_4: |pages|::PageBuffer<|strip_state|::StripWorkerSlot> = alloc_slot();
+    let worker_slot_5: |pages|::PageBuffer<|strip_state|::StripWorkerSlot> = alloc_slot();
+    let worker_slot_6: |pages|::PageBuffer<|strip_state|::StripWorkerSlot> = alloc_slot();
+    let worker_slot_7: |pages|::PageBuffer<|strip_state|::StripWorkerSlot> = alloc_slot();
+    let worker_slot_8: |pages|::PageBuffer<|strip_state|::StripWorkerSlot> = alloc_slot();
+    let worker_slot_9: |pages|::PageBuffer<|strip_state|::StripWorkerSlot> = alloc_slot();
+    let worker_slot_10: |pages|::PageBuffer<|strip_state|::StripWorkerSlot> = alloc_slot();
+    let worker_slot_11: |pages|::PageBuffer<|strip_state|::StripWorkerSlot> = alloc_slot();
+    let worker_slot_12: |pages|::PageBuffer<|strip_state|::StripWorkerSlot> = alloc_slot();
+    let worker_slot_13: |pages|::PageBuffer<|strip_state|::StripWorkerSlot> = alloc_slot();
+    let worker_slot_14: |pages|::PageBuffer<|strip_state|::StripWorkerSlot> = alloc_slot();
+    let worker_slot_15: |pages|::PageBuffer<|strip_state|::StripWorkerSlot> = alloc_slot();
     ParallelLexPool {
-        s0: move first_value,
-        s1: move second_value,
-        s2: move r2,
-        s3: move r3,
-        s4: move r4,
-        s5: move r5,
-        s6: move r6,
-        s7: move r7,
-        s8: move r8,
-        s9: move r9,
-        s10: move r10,
-        s11: move r11,
-        s12: move r12,
-        s13: move r13,
-        s14: move r14,
-        s15: move r15
+        s0: move worker_slot_0,
+        s1: move worker_slot_1,
+        s2: move worker_slot_2,
+        s3: move worker_slot_3,
+        s4: move worker_slot_4,
+        s5: move worker_slot_5,
+        s6: move worker_slot_6,
+        s7: move worker_slot_7,
+        s8: move worker_slot_8,
+        s9: move worker_slot_9,
+        s10: move worker_slot_10,
+        s11: move worker_slot_11,
+        s12: move worker_slot_12,
+        s13: move worker_slot_13,
+        s14: move worker_slot_14,
+        s15: move worker_slot_15
     }
 
     machine alloc_slot(
@@ -802,58 +802,58 @@ public machine dispatch_staged_wave(
         true -> MAX_PARALLEL_WORKERS,
         _ -> active_workers
     };
-    let sl0: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s0);
-    let sl1: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s1);
-    let sl2: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s2);
-    let sl3: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s3);
-    let sl4: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s4);
-    let sl5: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s5);
-    let sl6: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s6);
-    let sl7: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s7);
-    let sl8: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s8);
-    let sl9: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s9);
-    let sl10: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s10);
-    let sl11: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s11);
-    let sl12: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s12);
-    let sl13: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s13);
-    let sl14: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s14);
-    let sl15: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s15);
+    let worker_slice_0: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s0);
+    let worker_slice_1: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s1);
+    let worker_slice_2: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s2);
+    let worker_slice_3: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s3);
+    let worker_slice_4: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s4);
+    let worker_slice_5: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s5);
+    let worker_slice_6: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s6);
+    let worker_slice_7: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s7);
+    let worker_slice_8: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s8);
+    let worker_slice_9: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s9);
+    let worker_slice_10: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s10);
+    let worker_slice_11: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s11);
+    let worker_slice_12: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s12);
+    let worker_slice_13: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s13);
+    let worker_slice_14: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s14);
+    let worker_slice_15: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s15);
 
-    let h1: u64 = maybe_spawn(sl1, 1u64, width);
-    let h2: u64 = maybe_spawn(sl2, 2u64, width);
-    let h3: u64 = maybe_spawn(sl3, 3u64, width);
-    let h4: u64 = maybe_spawn(sl4, 4u64, width);
-    let h5: u64 = maybe_spawn(sl5, 5u64, width);
-    let h6: u64 = maybe_spawn(sl6, 6u64, width);
-    let h7: u64 = maybe_spawn(sl7, 7u64, width);
-    let h8: u64 = maybe_spawn(sl8, 8u64, width);
-    let h9: u64 = maybe_spawn(sl9, 9u64, width);
-    let h10: u64 = maybe_spawn(sl10, 10u64, width);
-    let h11: u64 = maybe_spawn(sl11, 11u64, width);
-    let h12: u64 = maybe_spawn(sl12, 12u64, width);
-    let h13: u64 = maybe_spawn(sl13, 13u64, width);
-    let h14: u64 = maybe_spawn(sl14, 14u64, width);
-    let h15: u64 = maybe_spawn(sl15, 15u64, width);
+    let second_worker_handle: u64 = maybe_spawn(worker_slice_1, 1u64, width);
+    let third_worker_handle: u64 = maybe_spawn(worker_slice_2, 2u64, width);
+    let fourth_worker_handle: u64 = maybe_spawn(worker_slice_3, 3u64, width);
+    let fifth_worker_handle: u64 = maybe_spawn(worker_slice_4, 4u64, width);
+    let sixth_worker_handle: u64 = maybe_spawn(worker_slice_5, 5u64, width);
+    let seventh_worker_handle: u64 = maybe_spawn(worker_slice_6, 6u64, width);
+    let eighth_worker_handle: u64 = maybe_spawn(worker_slice_7, 7u64, width);
+    let ninth_worker_handle: u64 = maybe_spawn(worker_slice_8, 8u64, width);
+    let tenth_worker_handle: u64 = maybe_spawn(worker_slice_9, 9u64, width);
+    let eleventh_worker_handle: u64 = maybe_spawn(worker_slice_10, 10u64, width);
+    let twelfth_worker_handle: u64 = maybe_spawn(worker_slice_11, 11u64, width);
+    let thirteenth_worker_handle: u64 = maybe_spawn(worker_slice_12, 12u64, width);
+    let fourteenth_worker_handle: u64 = maybe_spawn(worker_slice_13, 13u64, width);
+    let fifteenth_worker_handle: u64 = maybe_spawn(worker_slice_14, 14u64, width);
+    let sixteenth_worker_handle: u64 = maybe_spawn(worker_slice_15, 15u64, width);
 
     // Run worker 0 inline on the calling thread.
-    run_inline_slot(sl0, 0u64, width);
+    run_inline_slot(worker_slice_0, 0u64, width);
 
     // Join all spawned worker threads before returning.
-    blocks? |thread|::ThreadHost::join_worker(h1);
-    blocks? |thread|::ThreadHost::join_worker(h2);
-    blocks? |thread|::ThreadHost::join_worker(h3);
-    blocks? |thread|::ThreadHost::join_worker(h4);
-    blocks? |thread|::ThreadHost::join_worker(h5);
-    blocks? |thread|::ThreadHost::join_worker(h6);
-    blocks? |thread|::ThreadHost::join_worker(h7);
-    blocks? |thread|::ThreadHost::join_worker(h8);
-    blocks? |thread|::ThreadHost::join_worker(h9);
-    blocks? |thread|::ThreadHost::join_worker(h10);
-    blocks? |thread|::ThreadHost::join_worker(h11);
-    blocks? |thread|::ThreadHost::join_worker(h12);
-    blocks? |thread|::ThreadHost::join_worker(h13);
-    blocks? |thread|::ThreadHost::join_worker(h14);
-    blocks? |thread|::ThreadHost::join_worker(h15);
+    blocks? |thread|::ThreadHost::join_worker(second_worker_handle);
+    blocks? |thread|::ThreadHost::join_worker(third_worker_handle);
+    blocks? |thread|::ThreadHost::join_worker(fourth_worker_handle);
+    blocks? |thread|::ThreadHost::join_worker(fifth_worker_handle);
+    blocks? |thread|::ThreadHost::join_worker(sixth_worker_handle);
+    blocks? |thread|::ThreadHost::join_worker(seventh_worker_handle);
+    blocks? |thread|::ThreadHost::join_worker(eighth_worker_handle);
+    blocks? |thread|::ThreadHost::join_worker(ninth_worker_handle);
+    blocks? |thread|::ThreadHost::join_worker(tenth_worker_handle);
+    blocks? |thread|::ThreadHost::join_worker(eleventh_worker_handle);
+    blocks? |thread|::ThreadHost::join_worker(twelfth_worker_handle);
+    blocks? |thread|::ThreadHost::join_worker(thirteenth_worker_handle);
+    blocks? |thread|::ThreadHost::join_worker(fourteenth_worker_handle);
+    blocks? |thread|::ThreadHost::join_worker(fifteenth_worker_handle);
+    blocks? |thread|::ThreadHost::join_worker(sixteenth_worker_handle);
 
     machine maybe_spawn(
         sl: @mutable [|strip_state|::StripWorkerSlot],
@@ -956,7 +956,7 @@ public machine lex_corpus_drain_parallel(
     crashes? Abort
 {
     let workers: u64 = clamp_workers(requested_workers);
-    let init: WaveState = WaveState {
+    let wave_state: WaveState = WaveState {
         cur_file: 0u64,
         summary: ParallelLexSummary {
             ok: true,
@@ -970,7 +970,7 @@ public machine lex_corpus_drain_parallel(
             overflow: false
         }
     };
-    let done: WaveState = blocks? run_waves(pool, corpus, file_starts, file_lens, file_count, workers, out_counts, init);
+    let done: WaveState = blocks? run_waves(pool, corpus, file_starts, file_lens, file_count, workers, out_counts, wave_state);
     done.summary
 
     machine run_waves(
@@ -1025,7 +1025,7 @@ public machine lex_corpus_drain_parallel(
         let end: u64 = start +| length;
         let outcome: WaveState = match {
             start <= end && end <= corpus.length && length == end - start && length > SLOT_IN_CAP -> {
-                let cursor: |ing|::TokenCursor = |cur00|::cursor_drain_count(@corpus[start..end], 0u64, length);
+                let cursor: |ingest|::TokenCursor = |cur00|::cursor_drain_count(@corpus[start..end], 0u64, length);
                 let count: u64 = cursor.tokens_yielded as u64;
                 out_counts[cur_file] = count;
                 mutable summary: ParallelLexSummary = accumulator;
@@ -1060,20 +1060,30 @@ public machine lex_corpus_drain_parallel(
 
                 blocks? dispatch_staged_wave(pool, workers);
 
-                mutable total_toks: u64 = accumulator.total_tokens;
-                mutable ok: bool8 = accumulator.ok;
+                mutable total_tokens: u64 = accumulator.total_tokens;
+                mutable accumulator_valid: bool8 = accumulator.ok;
                 mutable err_file: u64 = accumulator.err_file;
-                mutable err_pos: u64 = accumulator.err_pos;
-                gather_drain_all(pool, workers, @w_starts, file_count, out_counts, @mutable total_toks, @mutable ok, @mutable err_file, @mutable err_pos);
+                mutable error_position: u64 = accumulator.err_pos;
+                gather_drain_all(
+                    pool,
+                    workers,
+                    @w_starts,
+                    file_count,
+                    out_counts,
+                    @mutable total_tokens,
+                    @mutable accumulator_valid,
+                    @mutable err_file,
+                    @mutable error_position
+                );
                 let next_acc: ParallelLexSummary = ParallelLexSummary {
-                    ok: ok,
-                    total_tokens: total_toks,
+                    ok: accumulator_valid,
+                    total_tokens: total_tokens,
                     files_processed: accumulator.files_processed,
                     waves: accumulator.waves +% 1u64,
                     workers_used: accumulator.workers_used,
                     fnv1a_fingerprint: accumulator.fnv1a_fingerprint,
                     err_file: err_file,
-                    err_pos: err_pos,
+                    err_pos: error_position,
                     overflow: accumulator.overflow
                 };
                 WaveState { cur_file: next_f, summary: next_acc }
@@ -1114,11 +1124,11 @@ public machine lex_corpus_soa_parallel(
         true -> out_kinds.length,
         _ -> out_starts.length
     };
-    let tok_cap: u64 = match c1 < out_lens.length {
+    let token_capacity: u64 = match c1 < out_lens.length {
         true -> c1,
         _ -> out_lens.length
     };
-    let init: WaveState = WaveState {
+    let wave_state: WaveState = WaveState {
         cur_file: 0u64,
         summary: ParallelLexSummary {
             ok: true,
@@ -1145,11 +1155,11 @@ public machine lex_corpus_soa_parallel(
         out_kinds,
         out_starts,
         out_lens,
-        tok_cap,
-        init
+        token_capacity,
+        wave_state
     );
     let done: ParallelLexSummary = done_ws.summary;
-    let corpus_hash: u64 = match done.ok && compute_hash && done.total_tokens <= tok_cap {
+    let corpus_hash: u64 = match done.ok && compute_hash && done.total_tokens <= token_capacity {
         true -> fnv1a_soa_range(@out_kinds[..], @out_starts[..], @out_lens[..], 0u64, done.total_tokens, FNV1A_OFFSET_BASIS),
         _ -> FNV1A_OFFSET_BASIS
     };
@@ -1325,11 +1335,11 @@ public machine lex_corpus_soa_parallel(
         crashes? Trap
         crashes? Abort
     {
-        mutable total_toks: u64 = accumulator.total_tokens;
-        mutable ok: bool8 = accumulator.ok;
+        mutable total_tokens: u64 = accumulator.total_tokens;
+        mutable accumulator_valid: bool8 = accumulator.ok;
         mutable overflow: bool8 = accumulator.overflow;
         mutable err_file: u64 = accumulator.err_file;
-        mutable err_pos: u64 = accumulator.err_pos;
+        mutable error_position: u64 = accumulator.err_pos;
         run_oversized_soa_once(
             corpus,
             compute_hash,
@@ -1342,21 +1352,21 @@ public machine lex_corpus_soa_parallel(
             cur_file,
             fstart0,
             flen0,
-            @mutable total_toks,
-            @mutable ok,
+            @mutable total_tokens,
+            @mutable accumulator_valid,
             @mutable overflow,
             @mutable err_file,
-            @mutable err_pos
+            @mutable error_position
         );
         let next_acc: ParallelLexSummary = ParallelLexSummary {
-            ok: ok,
-            total_tokens: total_toks,
+            ok: accumulator_valid,
+            total_tokens: total_tokens,
             files_processed: accumulator.files_processed,
             waves: accumulator.waves +% 1u64,
             workers_used: accumulator.workers_used,
             fnv1a_fingerprint: accumulator.fnv1a_fingerprint,
             err_file: err_file,
-            err_pos: err_pos,
+            err_pos: error_position,
             overflow: overflow
         };
         WaveState { cur_file: cur_file + 1u64, summary: next_acc }
@@ -1525,11 +1535,11 @@ public machine lex_corpus_soa_parallel(
 
         blocks? dispatch_staged_wave(pool, workers);
 
-        mutable total_toks: u64 = accumulator.total_tokens;
-        mutable ok: bool8 = accumulator.ok;
+        mutable total_tokens: u64 = accumulator.total_tokens;
+        mutable accumulator_valid: bool8 = accumulator.ok;
         mutable overflow: bool8 = accumulator.overflow;
         mutable err_file: u64 = accumulator.err_file;
-        mutable err_pos: u64 = accumulator.err_pos;
+        mutable error_position: u64 = accumulator.err_pos;
         gather_soa_all(
             pool,
             workers,
@@ -1541,21 +1551,21 @@ public machine lex_corpus_soa_parallel(
             out_starts,
             out_lens,
             tok_cap,
-            @mutable total_toks,
-            @mutable ok,
+            @mutable total_tokens,
+            @mutable accumulator_valid,
             @mutable overflow,
             @mutable err_file,
-            @mutable err_pos
+            @mutable error_position
         );
         let next_acc: ParallelLexSummary = ParallelLexSummary {
-            ok: ok,
-            total_tokens: total_toks,
+            ok: accumulator_valid,
+            total_tokens: total_tokens,
             files_processed: accumulator.files_processed,
             waves: accumulator.waves +% 1u64,
             workers_used: accumulator.workers_used,
             fnv1a_fingerprint: accumulator.fnv1a_fingerprint,
             err_file: err_file,
-            err_pos: err_pos,
+            err_pos: error_position,
             overflow: overflow
         };
         WaveState { cur_file: next_f, summary: next_acc }
@@ -1671,39 +1681,39 @@ machine stage_one(
         ensures result >= next_file && result <= file_count
         reaches none
     {
-        let sl0: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s0);
-        let sl1: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s1);
-        let sl2: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s2);
-        let sl3: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s3);
-        let sl4: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s4);
-        let sl5: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s5);
-        let sl6: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s6);
-        let sl7: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s7);
-        let sl8: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s8);
-        let sl9: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s9);
-        let sl10: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s10);
-        let sl11: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s11);
-        let sl12: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s12);
-        let sl13: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s13);
-        let sl14: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s14);
-        let sl15: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s15);
+        let worker_slice_0: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s0);
+        let worker_slice_1: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s1);
+        let worker_slice_2: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s2);
+        let worker_slice_3: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s3);
+        let worker_slice_4: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s4);
+        let worker_slice_5: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s5);
+        let worker_slice_6: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s6);
+        let worker_slice_7: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s7);
+        let worker_slice_8: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s8);
+        let worker_slice_9: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s9);
+        let worker_slice_10: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s10);
+        let worker_slice_11: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s11);
+        let worker_slice_12: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s12);
+        let worker_slice_13: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s13);
+        let worker_slice_14: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s14);
+        let worker_slice_15: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s15);
         transition wid {
-            0u64 -> pack_sl(sl0, corpus, file_starts, file_lens, file_count, next_file, budget, max_slot_bytes, job_kind, compute_hash),
-            1u64 -> pack_sl(sl1, corpus, file_starts, file_lens, file_count, next_file, budget, max_slot_bytes, job_kind, compute_hash),
-            2u64 -> pack_sl(sl2, corpus, file_starts, file_lens, file_count, next_file, budget, max_slot_bytes, job_kind, compute_hash),
-            3u64 -> pack_sl(sl3, corpus, file_starts, file_lens, file_count, next_file, budget, max_slot_bytes, job_kind, compute_hash),
-            4u64 -> pack_sl(sl4, corpus, file_starts, file_lens, file_count, next_file, budget, max_slot_bytes, job_kind, compute_hash),
-            5u64 -> pack_sl(sl5, corpus, file_starts, file_lens, file_count, next_file, budget, max_slot_bytes, job_kind, compute_hash),
-            6u64 -> pack_sl(sl6, corpus, file_starts, file_lens, file_count, next_file, budget, max_slot_bytes, job_kind, compute_hash),
-            7u64 -> pack_sl(sl7, corpus, file_starts, file_lens, file_count, next_file, budget, max_slot_bytes, job_kind, compute_hash),
-            8u64 -> pack_sl(sl8, corpus, file_starts, file_lens, file_count, next_file, budget, max_slot_bytes, job_kind, compute_hash),
-            9u64 -> pack_sl(sl9, corpus, file_starts, file_lens, file_count, next_file, budget, max_slot_bytes, job_kind, compute_hash),
-            10u64 -> pack_sl(sl10, corpus, file_starts, file_lens, file_count, next_file, budget, max_slot_bytes, job_kind, compute_hash),
-            11u64 -> pack_sl(sl11, corpus, file_starts, file_lens, file_count, next_file, budget, max_slot_bytes, job_kind, compute_hash),
-            12u64 -> pack_sl(sl12, corpus, file_starts, file_lens, file_count, next_file, budget, max_slot_bytes, job_kind, compute_hash),
-            13u64 -> pack_sl(sl13, corpus, file_starts, file_lens, file_count, next_file, budget, max_slot_bytes, job_kind, compute_hash),
-            14u64 -> pack_sl(sl14, corpus, file_starts, file_lens, file_count, next_file, budget, max_slot_bytes, job_kind, compute_hash),
-            _ -> pack_sl(sl15, corpus, file_starts, file_lens, file_count, next_file, budget, max_slot_bytes, job_kind, compute_hash)
+            0u64 -> pack_sl(worker_slice_0, corpus, file_starts, file_lens, file_count, next_file, budget, max_slot_bytes, job_kind, compute_hash),
+            1u64 -> pack_sl(worker_slice_1, corpus, file_starts, file_lens, file_count, next_file, budget, max_slot_bytes, job_kind, compute_hash),
+            2u64 -> pack_sl(worker_slice_2, corpus, file_starts, file_lens, file_count, next_file, budget, max_slot_bytes, job_kind, compute_hash),
+            3u64 -> pack_sl(worker_slice_3, corpus, file_starts, file_lens, file_count, next_file, budget, max_slot_bytes, job_kind, compute_hash),
+            4u64 -> pack_sl(worker_slice_4, corpus, file_starts, file_lens, file_count, next_file, budget, max_slot_bytes, job_kind, compute_hash),
+            5u64 -> pack_sl(worker_slice_5, corpus, file_starts, file_lens, file_count, next_file, budget, max_slot_bytes, job_kind, compute_hash),
+            6u64 -> pack_sl(worker_slice_6, corpus, file_starts, file_lens, file_count, next_file, budget, max_slot_bytes, job_kind, compute_hash),
+            7u64 -> pack_sl(worker_slice_7, corpus, file_starts, file_lens, file_count, next_file, budget, max_slot_bytes, job_kind, compute_hash),
+            8u64 -> pack_sl(worker_slice_8, corpus, file_starts, file_lens, file_count, next_file, budget, max_slot_bytes, job_kind, compute_hash),
+            9u64 -> pack_sl(worker_slice_9, corpus, file_starts, file_lens, file_count, next_file, budget, max_slot_bytes, job_kind, compute_hash),
+            10u64 -> pack_sl(worker_slice_10, corpus, file_starts, file_lens, file_count, next_file, budget, max_slot_bytes, job_kind, compute_hash),
+            11u64 -> pack_sl(worker_slice_11, corpus, file_starts, file_lens, file_count, next_file, budget, max_slot_bytes, job_kind, compute_hash),
+            12u64 -> pack_sl(worker_slice_12, corpus, file_starts, file_lens, file_count, next_file, budget, max_slot_bytes, job_kind, compute_hash),
+            13u64 -> pack_sl(worker_slice_13, corpus, file_starts, file_lens, file_count, next_file, budget, max_slot_bytes, job_kind, compute_hash),
+            14u64 -> pack_sl(worker_slice_14, corpus, file_starts, file_lens, file_count, next_file, budget, max_slot_bytes, job_kind, compute_hash),
+            _ -> pack_sl(worker_slice_15, corpus, file_starts, file_lens, file_count, next_file, budget, max_slot_bytes, job_kind, compute_hash)
         }
     }
 
@@ -1768,8 +1778,8 @@ machine gather_drain_slot(
             true -> slot.params[0u64],
             _ -> MAX_FILES_PER_SLOT
         };
-        let prev_toks: u64 = $total_toks;
-        $total_toks = prev_toks +% slot.result_len;
+        let previous_tokens: u64 = $total_toks;
+        $total_toks = previous_tokens +% slot.result_len;
         record_slot_err(slot, base_file, ok, err_file, err_pos);
         copy_counts(slot, base_file, file_count, out_counts, nf, 0u64)
     }
@@ -1836,38 +1846,38 @@ machine gather_drain_all(
     requires file_count <= out_counts.length
     reaches none
 {
-    let sl0: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s0);
-    let sl1: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s1);
-    let sl2: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s2);
-    let sl3: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s3);
-    let sl4: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s4);
-    let sl5: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s5);
-    let sl6: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s6);
-    let sl7: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s7);
-    let sl8: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s8);
-    let sl9: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s9);
-    let sl10: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s10);
-    let sl11: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s11);
-    let sl12: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s12);
-    let sl13: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s13);
-    let sl14: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s14);
-    let sl15: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s15);
-    gather_drain_slot(sl0, 0u64, workers, w_starts[0u64], file_count, out_counts, total_toks, ok, err_file, err_pos);
-    gather_drain_slot(sl1, 1u64, workers, w_starts[1u64], file_count, out_counts, total_toks, ok, err_file, err_pos);
-    gather_drain_slot(sl2, 2u64, workers, w_starts[2u64], file_count, out_counts, total_toks, ok, err_file, err_pos);
-    gather_drain_slot(sl3, 3u64, workers, w_starts[3u64], file_count, out_counts, total_toks, ok, err_file, err_pos);
-    gather_drain_slot(sl4, 4u64, workers, w_starts[4u64], file_count, out_counts, total_toks, ok, err_file, err_pos);
-    gather_drain_slot(sl5, 5u64, workers, w_starts[5u64], file_count, out_counts, total_toks, ok, err_file, err_pos);
-    gather_drain_slot(sl6, 6u64, workers, w_starts[6u64], file_count, out_counts, total_toks, ok, err_file, err_pos);
-    gather_drain_slot(sl7, 7u64, workers, w_starts[7u64], file_count, out_counts, total_toks, ok, err_file, err_pos);
-    gather_drain_slot(sl8, 8u64, workers, w_starts[8u64], file_count, out_counts, total_toks, ok, err_file, err_pos);
-    gather_drain_slot(sl9, 9u64, workers, w_starts[9u64], file_count, out_counts, total_toks, ok, err_file, err_pos);
-    gather_drain_slot(sl10, 10u64, workers, w_starts[10u64], file_count, out_counts, total_toks, ok, err_file, err_pos);
-    gather_drain_slot(sl11, 11u64, workers, w_starts[11u64], file_count, out_counts, total_toks, ok, err_file, err_pos);
-    gather_drain_slot(sl12, 12u64, workers, w_starts[12u64], file_count, out_counts, total_toks, ok, err_file, err_pos);
-    gather_drain_slot(sl13, 13u64, workers, w_starts[13u64], file_count, out_counts, total_toks, ok, err_file, err_pos);
-    gather_drain_slot(sl14, 14u64, workers, w_starts[14u64], file_count, out_counts, total_toks, ok, err_file, err_pos);
-    gather_drain_slot(sl15, 15u64, workers, w_starts[15u64], file_count, out_counts, total_toks, ok, err_file, err_pos);
+    let worker_slice_0: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s0);
+    let worker_slice_1: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s1);
+    let worker_slice_2: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s2);
+    let worker_slice_3: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s3);
+    let worker_slice_4: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s4);
+    let worker_slice_5: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s5);
+    let worker_slice_6: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s6);
+    let worker_slice_7: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s7);
+    let worker_slice_8: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s8);
+    let worker_slice_9: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s9);
+    let worker_slice_10: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s10);
+    let worker_slice_11: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s11);
+    let worker_slice_12: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s12);
+    let worker_slice_13: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s13);
+    let worker_slice_14: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s14);
+    let worker_slice_15: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s15);
+    gather_drain_slot(worker_slice_0, 0u64, workers, w_starts[0u64], file_count, out_counts, total_toks, ok, err_file, err_pos);
+    gather_drain_slot(worker_slice_1, 1u64, workers, w_starts[1u64], file_count, out_counts, total_toks, ok, err_file, err_pos);
+    gather_drain_slot(worker_slice_2, 2u64, workers, w_starts[2u64], file_count, out_counts, total_toks, ok, err_file, err_pos);
+    gather_drain_slot(worker_slice_3, 3u64, workers, w_starts[3u64], file_count, out_counts, total_toks, ok, err_file, err_pos);
+    gather_drain_slot(worker_slice_4, 4u64, workers, w_starts[4u64], file_count, out_counts, total_toks, ok, err_file, err_pos);
+    gather_drain_slot(worker_slice_5, 5u64, workers, w_starts[5u64], file_count, out_counts, total_toks, ok, err_file, err_pos);
+    gather_drain_slot(worker_slice_6, 6u64, workers, w_starts[6u64], file_count, out_counts, total_toks, ok, err_file, err_pos);
+    gather_drain_slot(worker_slice_7, 7u64, workers, w_starts[7u64], file_count, out_counts, total_toks, ok, err_file, err_pos);
+    gather_drain_slot(worker_slice_8, 8u64, workers, w_starts[8u64], file_count, out_counts, total_toks, ok, err_file, err_pos);
+    gather_drain_slot(worker_slice_9, 9u64, workers, w_starts[9u64], file_count, out_counts, total_toks, ok, err_file, err_pos);
+    gather_drain_slot(worker_slice_10, 10u64, workers, w_starts[10u64], file_count, out_counts, total_toks, ok, err_file, err_pos);
+    gather_drain_slot(worker_slice_11, 11u64, workers, w_starts[11u64], file_count, out_counts, total_toks, ok, err_file, err_pos);
+    gather_drain_slot(worker_slice_12, 12u64, workers, w_starts[12u64], file_count, out_counts, total_toks, ok, err_file, err_pos);
+    gather_drain_slot(worker_slice_13, 13u64, workers, w_starts[13u64], file_count, out_counts, total_toks, ok, err_file, err_pos);
+    gather_drain_slot(worker_slice_14, 14u64, workers, w_starts[14u64], file_count, out_counts, total_toks, ok, err_file, err_pos);
+    gather_drain_slot(worker_slice_15, 15u64, workers, w_starts[15u64], file_count, out_counts, total_toks, ok, err_file, err_pos);
 }
 
 machine gather_soa_slot(
@@ -1942,9 +1952,9 @@ machine gather_soa_slot(
             _ -> SLOT_SOA_TOK_CAP
         };
         let dst_t: u64 = $total_toks;
-        let fits_dst: bool8 = dst_t <= out_kinds.length && ntok <= out_kinds.length - dst_t && dst_t <= out_starts.length && ntok <= out_starts.length - dst_t
+        let fits_destination: bool8 = dst_t <= out_kinds.length && ntok <= out_kinds.length - dst_t && dst_t <= out_starts.length && ntok <= out_starts.length - dst_t
             && dst_t <= out_lens.length && ntok <= out_lens.length - dst_t;
-        transition fits_dst {
+        transition fits_destination {
             true -> copy_and_unpack(slot, out_kinds, out_starts, out_lens, dst_t, ntok, total_toks),
             _ -> mark_overflow(base_file, ok, overflow, err_file, err_pos)
         }
@@ -2025,9 +2035,9 @@ machine gather_soa_slot(
     {
         match field_value < nf && base_file <= file_count && field_value < file_count - base_file {
             true -> {
-                let res_off: u64 = FILE_RESULT_BASE + field_value * 24u64;
-                out_counts[base_file + field_value] = |bytes|::load_u64_le(@slot.scr_buf[..], res_off);
-                out_hashes[base_file + field_value] = |bytes|::load_u64_le(@slot.scr_buf[..], res_off + 8u64);
+                let result_offset: u64 = FILE_RESULT_BASE + field_value * 24u64;
+                out_counts[base_file + field_value] = |bytes|::load_u64_le(@slot.scr_buf[..], result_offset);
+                out_hashes[base_file + field_value] = |bytes|::load_u64_le(@slot.scr_buf[..], result_offset + 8u64);
                 copy_meta(slot, base_file, file_count, out_counts, out_hashes, nf, field_value + 1u64)
             },
             _ -> noop()
@@ -2084,24 +2094,24 @@ machine gather_soa_all(
     requires file_count <= out_counts.length, file_count <= out_hashes.length, tok_cap <= out_kinds.length, tok_cap <= out_starts.length, tok_cap <= out_lens.length
     reaches none
 {
-    let sl0: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s0);
-    let sl1: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s1);
-    let sl2: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s2);
-    let sl3: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s3);
-    let sl4: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s4);
-    let sl5: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s5);
-    let sl6: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s6);
-    let sl7: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s7);
-    let sl8: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s8);
-    let sl9: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s9);
-    let sl10: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s10);
-    let sl11: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s11);
-    let sl12: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s12);
-    let sl13: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s13);
-    let sl14: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s14);
-    let sl15: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s15);
+    let worker_slice_0: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s0);
+    let worker_slice_1: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s1);
+    let worker_slice_2: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s2);
+    let worker_slice_3: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s3);
+    let worker_slice_4: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s4);
+    let worker_slice_5: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s5);
+    let worker_slice_6: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s6);
+    let worker_slice_7: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s7);
+    let worker_slice_8: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s8);
+    let worker_slice_9: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s9);
+    let worker_slice_10: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s10);
+    let worker_slice_11: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s11);
+    let worker_slice_12: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s12);
+    let worker_slice_13: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s13);
+    let worker_slice_14: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s14);
+    let worker_slice_15: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s15);
     gather_soa_slot(
-        sl0,
+        worker_slice_0,
         0u64,
         workers,
         w_starts[0u64],
@@ -2119,7 +2129,7 @@ machine gather_soa_all(
         err_pos
     );
     gather_soa_slot(
-        sl1,
+        worker_slice_1,
         1u64,
         workers,
         w_starts[1u64],
@@ -2137,7 +2147,7 @@ machine gather_soa_all(
         err_pos
     );
     gather_soa_slot(
-        sl2,
+        worker_slice_2,
         2u64,
         workers,
         w_starts[2u64],
@@ -2155,7 +2165,7 @@ machine gather_soa_all(
         err_pos
     );
     gather_soa_slot(
-        sl3,
+        worker_slice_3,
         3u64,
         workers,
         w_starts[3u64],
@@ -2173,7 +2183,7 @@ machine gather_soa_all(
         err_pos
     );
     gather_soa_slot(
-        sl4,
+        worker_slice_4,
         4u64,
         workers,
         w_starts[4u64],
@@ -2191,7 +2201,7 @@ machine gather_soa_all(
         err_pos
     );
     gather_soa_slot(
-        sl5,
+        worker_slice_5,
         5u64,
         workers,
         w_starts[5u64],
@@ -2209,7 +2219,7 @@ machine gather_soa_all(
         err_pos
     );
     gather_soa_slot(
-        sl6,
+        worker_slice_6,
         6u64,
         workers,
         w_starts[6u64],
@@ -2227,7 +2237,7 @@ machine gather_soa_all(
         err_pos
     );
     gather_soa_slot(
-        sl7,
+        worker_slice_7,
         7u64,
         workers,
         w_starts[7u64],
@@ -2245,7 +2255,7 @@ machine gather_soa_all(
         err_pos
     );
     gather_soa_slot(
-        sl8,
+        worker_slice_8,
         8u64,
         workers,
         w_starts[8u64],
@@ -2263,7 +2273,7 @@ machine gather_soa_all(
         err_pos
     );
     gather_soa_slot(
-        sl9,
+        worker_slice_9,
         9u64,
         workers,
         w_starts[9u64],
@@ -2281,7 +2291,7 @@ machine gather_soa_all(
         err_pos
     );
     gather_soa_slot(
-        sl10,
+        worker_slice_10,
         10u64,
         workers,
         w_starts[10u64],
@@ -2299,7 +2309,7 @@ machine gather_soa_all(
         err_pos
     );
     gather_soa_slot(
-        sl11,
+        worker_slice_11,
         11u64,
         workers,
         w_starts[11u64],
@@ -2317,7 +2327,7 @@ machine gather_soa_all(
         err_pos
     );
     gather_soa_slot(
-        sl12,
+        worker_slice_12,
         12u64,
         workers,
         w_starts[12u64],
@@ -2335,7 +2345,7 @@ machine gather_soa_all(
         err_pos
     );
     gather_soa_slot(
-        sl13,
+        worker_slice_13,
         13u64,
         workers,
         w_starts[13u64],
@@ -2353,7 +2363,7 @@ machine gather_soa_all(
         err_pos
     );
     gather_soa_slot(
-        sl14,
+        worker_slice_14,
         14u64,
         workers,
         w_starts[14u64],
@@ -2371,7 +2381,7 @@ machine gather_soa_all(
         err_pos
     );
     gather_soa_slot(
-        sl15,
+        worker_slice_15,
         15u64,
         workers,
         w_starts[15u64],
@@ -2413,7 +2423,7 @@ public machine lex_corpus_soa_packed_parallel(
     crashes? Abort
 {
     let workers: u64 = clamp_workers(requested_workers);
-    let init: WaveState = WaveState {
+    let wave_state: WaveState = WaveState {
         cur_file: 0u64,
         summary: ParallelLexSummary {
             ok: true,
@@ -2439,7 +2449,7 @@ public machine lex_corpus_soa_packed_parallel(
         out_hashes,
         out_kinds,
         out_packed_spans,
-        init
+        wave_state
     );
     done.summary
 
@@ -2592,11 +2602,11 @@ public machine lex_corpus_soa_packed_parallel(
 
                 blocks? dispatch_staged_wave(pool, workers);
 
-                mutable total_toks: u64 = accumulator.total_tokens;
-                mutable ok: bool8 = accumulator.ok;
+                mutable total_tokens: u64 = accumulator.total_tokens;
+                mutable accumulator_valid: bool8 = accumulator.ok;
                 mutable overflow: bool8 = accumulator.overflow;
                 mutable err_file: u64 = accumulator.err_file;
-                mutable err_pos: u64 = accumulator.err_pos;
+                mutable error_position: u64 = accumulator.err_pos;
                 gather_packed_all(
                     pool,
                     workers,
@@ -2606,21 +2616,21 @@ public machine lex_corpus_soa_packed_parallel(
                     out_hashes,
                     out_kinds,
                     out_packed_spans,
-                    @mutable total_toks,
-                    @mutable ok,
+                    @mutable total_tokens,
+                    @mutable accumulator_valid,
                     @mutable overflow,
                     @mutable err_file,
-                    @mutable err_pos
+                    @mutable error_position
                 );
                 let next_acc: ParallelLexSummary = ParallelLexSummary {
-                    ok: ok,
-                    total_tokens: total_toks,
+                    ok: accumulator_valid,
+                    total_tokens: total_tokens,
                     files_processed: accumulator.files_processed,
                     waves: accumulator.waves +% 1u64,
                     workers_used: accumulator.workers_used,
                     fnv1a_fingerprint: accumulator.fnv1a_fingerprint,
                     err_file: err_file,
-                    err_pos: err_pos,
+                    err_pos: error_position,
                     overflow: overflow
                 };
                 WaveState { cur_file: next_f, summary: next_acc }
@@ -2685,12 +2695,13 @@ machine gather_packed_slot(
         };
         let dst_t: u64 = $total_toks;
         let span_bytes: u64 = ntok * 8u64;
-        let dst_span_off: u64 = dst_t *% 8u64;
-        let fits: bool8 = dst_t <= out_kinds.length && ntok <= out_kinds.length - dst_t && dst_span_off <= out_packed_spans.length && span_bytes <= out_packed_spans.length - dst_span_off;
+        let destination_span_offset: u64 = dst_t *% 8u64;
+        let fits: bool8 = dst_t <= out_kinds.length && ntok <= out_kinds.length - dst_t && destination_span_offset <= out_packed_spans.length
+            && span_bytes <= out_packed_spans.length - destination_span_offset;
         match fits {
             true -> {
                 copy_bytes_simd(out_kinds, dst_t, @slot.scr_buf[..], 0u64, ntok);
-                copy_bytes_simd(out_packed_spans, dst_span_off, @slot.out_buf[..], 0u64, span_bytes);
+                copy_bytes_simd(out_packed_spans, destination_span_offset, @slot.out_buf[..], 0u64, span_bytes);
                 $total_toks = dst_t + ntok;
             },
             _ -> mark_ovf(base_file, ok, overflow, err_file, err_pos)
@@ -2712,9 +2723,9 @@ machine gather_packed_slot(
     {
         match field_value < nf && base_file <= file_count && field_value < file_count - base_file {
             true -> {
-                let res_off: u64 = FILE_RESULT_BASE + field_value * 24u64;
-                out_counts[base_file + field_value] = |bytes|::load_u64_le(@slot.scr_buf[..], res_off);
-                out_hashes[base_file + field_value] = |bytes|::load_u64_le(@slot.scr_buf[..], res_off + 8u64);
+                let result_offset: u64 = FILE_RESULT_BASE + field_value * 24u64;
+                out_counts[base_file + field_value] = |bytes|::load_u64_le(@slot.scr_buf[..], result_offset);
+                out_hashes[base_file + field_value] = |bytes|::load_u64_le(@slot.scr_buf[..], result_offset + 8u64);
                 copy_meta(slot, base_file, file_count, out_counts, out_hashes, nf, field_value + 1u64)
             },
             _ -> noop()
@@ -2788,24 +2799,24 @@ machine gather_packed_all(
     requires file_count <= out_counts.length, file_count <= out_hashes.length
     reaches none
 {
-    let sl0: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s0);
-    let sl1: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s1);
-    let sl2: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s2);
-    let sl3: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s3);
-    let sl4: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s4);
-    let sl5: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s5);
-    let sl6: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s6);
-    let sl7: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s7);
-    let sl8: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s8);
-    let sl9: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s9);
-    let sl10: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s10);
-    let sl11: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s11);
-    let sl12: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s12);
-    let sl13: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s13);
-    let sl14: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s14);
-    let sl15: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s15);
+    let worker_slice_0: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s0);
+    let worker_slice_1: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s1);
+    let worker_slice_2: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s2);
+    let worker_slice_3: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s3);
+    let worker_slice_4: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s4);
+    let worker_slice_5: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s5);
+    let worker_slice_6: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s6);
+    let worker_slice_7: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s7);
+    let worker_slice_8: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s8);
+    let worker_slice_9: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s9);
+    let worker_slice_10: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s10);
+    let worker_slice_11: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s11);
+    let worker_slice_12: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s12);
+    let worker_slice_13: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s13);
+    let worker_slice_14: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s14);
+    let worker_slice_15: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s15);
     gather_packed_slot(
-        sl0,
+        worker_slice_0,
         0u64,
         workers,
         w_starts[0u64],
@@ -2821,7 +2832,7 @@ machine gather_packed_all(
         err_pos
     );
     gather_packed_slot(
-        sl1,
+        worker_slice_1,
         1u64,
         workers,
         w_starts[1u64],
@@ -2837,7 +2848,7 @@ machine gather_packed_all(
         err_pos
     );
     gather_packed_slot(
-        sl2,
+        worker_slice_2,
         2u64,
         workers,
         w_starts[2u64],
@@ -2853,7 +2864,7 @@ machine gather_packed_all(
         err_pos
     );
     gather_packed_slot(
-        sl3,
+        worker_slice_3,
         3u64,
         workers,
         w_starts[3u64],
@@ -2869,7 +2880,7 @@ machine gather_packed_all(
         err_pos
     );
     gather_packed_slot(
-        sl4,
+        worker_slice_4,
         4u64,
         workers,
         w_starts[4u64],
@@ -2885,7 +2896,7 @@ machine gather_packed_all(
         err_pos
     );
     gather_packed_slot(
-        sl5,
+        worker_slice_5,
         5u64,
         workers,
         w_starts[5u64],
@@ -2901,7 +2912,7 @@ machine gather_packed_all(
         err_pos
     );
     gather_packed_slot(
-        sl6,
+        worker_slice_6,
         6u64,
         workers,
         w_starts[6u64],
@@ -2917,7 +2928,7 @@ machine gather_packed_all(
         err_pos
     );
     gather_packed_slot(
-        sl7,
+        worker_slice_7,
         7u64,
         workers,
         w_starts[7u64],
@@ -2933,7 +2944,7 @@ machine gather_packed_all(
         err_pos
     );
     gather_packed_slot(
-        sl8,
+        worker_slice_8,
         8u64,
         workers,
         w_starts[8u64],
@@ -2949,7 +2960,7 @@ machine gather_packed_all(
         err_pos
     );
     gather_packed_slot(
-        sl9,
+        worker_slice_9,
         9u64,
         workers,
         w_starts[9u64],
@@ -2965,7 +2976,7 @@ machine gather_packed_all(
         err_pos
     );
     gather_packed_slot(
-        sl10,
+        worker_slice_10,
         10u64,
         workers,
         w_starts[10u64],
@@ -2981,7 +2992,7 @@ machine gather_packed_all(
         err_pos
     );
     gather_packed_slot(
-        sl11,
+        worker_slice_11,
         11u64,
         workers,
         w_starts[11u64],
@@ -2997,7 +3008,7 @@ machine gather_packed_all(
         err_pos
     );
     gather_packed_slot(
-        sl12,
+        worker_slice_12,
         12u64,
         workers,
         w_starts[12u64],
@@ -3013,7 +3024,7 @@ machine gather_packed_all(
         err_pos
     );
     gather_packed_slot(
-        sl13,
+        worker_slice_13,
         13u64,
         workers,
         w_starts[13u64],
@@ -3029,7 +3040,7 @@ machine gather_packed_all(
         err_pos
     );
     gather_packed_slot(
-        sl14,
+        worker_slice_14,
         14u64,
         workers,
         w_starts[14u64],
@@ -3045,7 +3056,7 @@ machine gather_packed_all(
         err_pos
     );
     gather_packed_slot(
-        sl15,
+        worker_slice_15,
         15u64,
         workers,
         w_starts[15u64],
@@ -3121,38 +3132,38 @@ public machine sum_staged_wave_tokens(
 {
     let width: u64 = clamp_workers(requested_workers);
     mutable accumulator: u64 = 0u64;
-    let sl0: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s0);
-    let sl1: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s1);
-    let sl2: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s2);
-    let sl3: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s3);
-    let sl4: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s4);
-    let sl5: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s5);
-    let sl6: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s6);
-    let sl7: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s7);
-    let sl8: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s8);
-    let sl9: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s9);
-    let sl10: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s10);
-    let sl11: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s11);
-    let sl12: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s12);
-    let sl13: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s13);
-    let sl14: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s14);
-    let sl15: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s15);
-    add_slot(sl0, 0u64, width, @mutable accumulator);
-    add_slot(sl1, 1u64, width, @mutable accumulator);
-    add_slot(sl2, 2u64, width, @mutable accumulator);
-    add_slot(sl3, 3u64, width, @mutable accumulator);
-    add_slot(sl4, 4u64, width, @mutable accumulator);
-    add_slot(sl5, 5u64, width, @mutable accumulator);
-    add_slot(sl6, 6u64, width, @mutable accumulator);
-    add_slot(sl7, 7u64, width, @mutable accumulator);
-    add_slot(sl8, 8u64, width, @mutable accumulator);
-    add_slot(sl9, 9u64, width, @mutable accumulator);
-    add_slot(sl10, 10u64, width, @mutable accumulator);
-    add_slot(sl11, 11u64, width, @mutable accumulator);
-    add_slot(sl12, 12u64, width, @mutable accumulator);
-    add_slot(sl13, 13u64, width, @mutable accumulator);
-    add_slot(sl14, 14u64, width, @mutable accumulator);
-    add_slot(sl15, 15u64, width, @mutable accumulator);
+    let worker_slice_0: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s0);
+    let worker_slice_1: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s1);
+    let worker_slice_2: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s2);
+    let worker_slice_3: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s3);
+    let worker_slice_4: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s4);
+    let worker_slice_5: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s5);
+    let worker_slice_6: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s6);
+    let worker_slice_7: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s7);
+    let worker_slice_8: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s8);
+    let worker_slice_9: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s9);
+    let worker_slice_10: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s10);
+    let worker_slice_11: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s11);
+    let worker_slice_12: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s12);
+    let worker_slice_13: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s13);
+    let worker_slice_14: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s14);
+    let worker_slice_15: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s15);
+    add_slot(worker_slice_0, 0u64, width, @mutable accumulator);
+    add_slot(worker_slice_1, 1u64, width, @mutable accumulator);
+    add_slot(worker_slice_2, 2u64, width, @mutable accumulator);
+    add_slot(worker_slice_3, 3u64, width, @mutable accumulator);
+    add_slot(worker_slice_4, 4u64, width, @mutable accumulator);
+    add_slot(worker_slice_5, 5u64, width, @mutable accumulator);
+    add_slot(worker_slice_6, 6u64, width, @mutable accumulator);
+    add_slot(worker_slice_7, 7u64, width, @mutable accumulator);
+    add_slot(worker_slice_8, 8u64, width, @mutable accumulator);
+    add_slot(worker_slice_9, 9u64, width, @mutable accumulator);
+    add_slot(worker_slice_10, 10u64, width, @mutable accumulator);
+    add_slot(worker_slice_11, 11u64, width, @mutable accumulator);
+    add_slot(worker_slice_12, 12u64, width, @mutable accumulator);
+    add_slot(worker_slice_13, 13u64, width, @mutable accumulator);
+    add_slot(worker_slice_14, 14u64, width, @mutable accumulator);
+    add_slot(worker_slice_15, 15u64, width, @mutable accumulator);
     accumulator
 
     machine add_slot(
@@ -3165,8 +3176,8 @@ public machine sum_staged_wave_tokens(
     {
         match wid < width && sl.length > 0u64 {
             true -> {
-                let prev_acc: u64 = $accumulator;
-                $accumulator = prev_acc +% sl[0u64].result_len;
+                let previous_accumulator: u64 = $accumulator;
+                $accumulator = previous_accumulator +% sl[0u64].result_len;
             },
             _ -> noop()
         };
@@ -3191,15 +3202,15 @@ public machine lex_wide_packed(
         true -> source.length,
         false -> out_kinds.length
     };
-    let outcome: |cur00|::CompactLexResult = match |dyn|::allocate_zeroed::<u8>(capacity) {
-        |dyn|::CreateOutcome::Failed -> |cur00|::CompactLexResult { ok: false, overflow: true, count: 0u64, err_pos: 0u64 },
-        |dyn|::CreateOutcome::Ok { buffer } -> {
-            mutable scratch: |dyn|::DynamicBuffer<u8> = move buffer;
-            let kinds: @mutable [u8] = |dyn|::as_mut_slice::<u8>(@mutable scratch);
+    let outcome: |cur00|::CompactLexResult = match |dynamic_buffer|::allocate_zeroed::<u8>(capacity) {
+        |dynamic_buffer|::CreateOutcome::Failed -> |cur00|::CompactLexResult { ok: false, overflow: true, count: 0u64, err_pos: 0u64 },
+        |dynamic_buffer|::CreateOutcome::Ok { buffer } -> {
+            mutable scratch: |dynamic_buffer|::DynamicBuffer<u8> = move buffer;
+            let kinds: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable scratch);
             let tokens: |cur00|::CompactLexResult = |cur00|::lex_compact_soa_packed(source, 0u64, source.length, kinds, spans);
             // Copy the page-backed bytes without reinterpreting them as fixed SIMD arrays.
             let copied: bool8 = tokens.ok && |slice_ops|::copy_bytes_range(@kinds[..], out_kinds, 0u64, 0u64, tokens.count);
-            |dyn|::release::<u8>(move scratch);
+            |dynamic_buffer|::release::<u8>(move scratch);
             match tokens.ok && !copied {
                 true -> |cur00|::CompactLexResult { ok: false, overflow: true, count: 0u64, err_pos: 0u64 },
                 false -> tokens

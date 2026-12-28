@@ -228,8 +228,8 @@ impl TerminalExecution<'_> {
         let cleanup_actions = edge.cleanup_actions.slice(&pools.cleanups);
         let retire_places = edge.retire_places.slice(&pools.places);
         let rebind_places = edge.rebind_places.slice(&pools.edge_rebinds);
-        let arg_slots = edge.arg_slots.slice(&pools.slot_indices);
-        let param_slots = edge.param_slots.slice(&pools.param_slots);
+        let argument_slots = edge.arg_slots.slice(&pools.slot_indices);
+        let parameter_slots = edge.param_slots.slice(&pools.param_slots);
         if !self.linear_homes.is_empty() {
             return Ok(None);
         }
@@ -256,11 +256,11 @@ impl TerminalExecution<'_> {
             for rebind in rebind_places.iter() {
                 let param_is_retired_by_move =
                     rebind.kind.is_affine_owned() && rebind.arg_place == rebind.param_place;
-                let param_is_cleaned = cleanup_actions.iter().any(|action| {
+                let parameter_is_cleaned = cleanup_actions.iter().any(|action| {
                     matches!(action, FastCleanupAction::DiscardRoot(p) if *p == rebind.param_place)
                 });
                 if !param_is_retired_by_move
-                    && !param_is_cleaned
+                    && !parameter_is_cleaned
                     && !crate::engine::custody::frontier_place_range(
                         &self.live_affine_frontier,
                         rebind.param_place,
@@ -374,13 +374,13 @@ impl TerminalExecution<'_> {
                 self.scratch.borrowed.push(binding);
             }
         }
-        if !self.valid_scalar_sources(arg_slots, param_slots) {
+        if !self.valid_scalar_sources(argument_slots, parameter_slots) {
             return Ok(None);
         }
         let scalar_cells = if self.account.is_some() {
-            arg_slots
+            argument_slots
                 .iter()
-                .zip(param_slots.iter())
+                .zip(parameter_slots.iter())
                 .filter(|&(&arg_slot, &(param_slot, _))| {
                     (edge.has_self_rebind || arg_slot != param_slot)
                         && !self.values.is_dense_occupied(param_slot)
@@ -402,17 +402,17 @@ impl TerminalExecution<'_> {
         let mut budget = self.reserve_cell_budget(scalar_cells + rebind_cells)?;
         // Overlapping moves read the original register file simultaneously.
         if edge.has_self_rebind {
-            for &source in arg_slots.iter().rev() {
+            for &source in argument_slots.iter().rev() {
                 let value = self.values.get_dense(source).ok_or_else(malformed)?;
                 self.scratch.scalars.push(value.clone());
             }
-            for &(destination, _) in param_slots {
+            for &(destination, _) in parameter_slots {
                 let value = self.scratch.scalars.pop().ok_or_else(malformed)?;
                 self.values
                     .set_dense_funded(destination, value, &mut budget)?;
             }
         } else {
-            for (&source, &(destination, _)) in arg_slots.iter().zip(param_slots) {
+            for (&source, &(destination, _)) in argument_slots.iter().zip(parameter_slots) {
                 if source != destination {
                     let value = self.values.get_dense(source).ok_or_else(malformed)?.clone();
                     self.values

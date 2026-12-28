@@ -1168,9 +1168,9 @@ machine operands(
             }
         },
         operation.kind == |structural|::OP_IEEE_FLOAT_COMPARE -> {
-            let cmp: |cursor|::ReadU8Result = |cursor|::cursor_byte(bytes, cursor_position);
-            operation.constant = cmp.value as u64;
-            cmp.ok && cmp.value <= |structural|::FLOAT_CMP_GREATER_OR_EQUAL && read_scalar_inputs(bytes, cursor_position, operation, false)
+            let constant_read: |cursor|::ReadU8Result = |cursor|::cursor_byte(bytes, cursor_position);
+            operation.constant = constant_read.value as u64;
+            constant_read.ok && constant_read.value <= |structural|::FLOAT_CMP_GREATER_OR_EQUAL && read_scalar_inputs(bytes, cursor_position, operation, false)
         },
         operation.kind == |structural|::OP_TRAPPING_INTEGER -> {
             let primitive: |cursor|::ReadU8Result = |cursor|::cursor_byte(bytes, cursor_position);

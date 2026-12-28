@@ -154,7 +154,9 @@ mod tests {
         let dense = psi_with_contract_ids(&[1, 2, 3, 4]);
         for id in [1, 2, 3, 4] {
             assert_eq!(
-                dense.declaration_contract(contract_id(id)).map(|c| c.id),
+                dense
+                    .declaration_contract(contract_id(id))
+                    .map(|contract| contract.id),
                 Some(contract_id(id))
             );
         }
@@ -164,7 +166,9 @@ mod tests {
         let sparse = psi_with_contract_ids(&[10, 20, 35, 50]);
         for id in [10, 20, 35, 50] {
             assert_eq!(
-                sparse.declaration_contract(contract_id(id)).map(|c| c.id),
+                sparse
+                    .declaration_contract(contract_id(id))
+                    .map(|contract| contract.id),
                 Some(contract_id(id))
             );
         }

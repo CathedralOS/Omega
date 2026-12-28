@@ -5,7 +5,7 @@ IEEE binary32 / binary64 bit transport preserving NaN sign and payload,
 matching `source-rust/foundation/bignum/float_bits.rs`.
 */
 
-use bignum.omg as bn;
+use bignum.omg;
 
 public machine f32_is_nan_bits(
     bits: u32
@@ -89,8 +89,8 @@ public machine binary32_from_bits(
             sign | 9218868437227405312u64 | payload // 0x7ff0_0000_0000_0000
         },
         _ -> {
-            let ef: |bn|::ExactFloat = |bn|::ef_from_f32_bits(bits);
-            |bn|::ef_to_f64_bits(ef, |bn|::IEEE_RNE)
+            let ef: |bignum|::ExactFloat = |bignum|::ef_from_f32_bits(bits);
+            |bignum|::ef_to_f64_bits(ef, |bignum|::IEEE_RNE)
         }
     };
     outcome
@@ -104,16 +104,16 @@ public machine binary32_to_bits(
     let outcome: u32 = match f64_is_nan_bits(bits) {
         true -> {
             let sign: u32 = ((bits >> 63) as u32) << 31;
-            let first_param: u32 = (((bits & 4503599627370495u64) >> 29) as u32) & 8388607u32;
-            let payload: u32 = match first_param == 0u32 {
+            let first_parameter: u32 = (((bits & 4503599627370495u64) >> 29) as u32) & 8388607u32;
+            let payload: u32 = match first_parameter == 0u32 {
                 true -> 4194304u32,
-                _ -> first_param
+                _ -> first_parameter
             }; // 0x0040_0000
             sign | 2139095040u32 | payload // 0x7f80_0000
         },
         _ -> {
-            let ef: |bn|::ExactFloat = |bn|::ef_from_f64_bits(bits);
-            |bn|::ef_to_f32_bits(ef, |bn|::IEEE_RNE)
+            let ef: |bignum|::ExactFloat = |bignum|::ef_from_f64_bits(bits);
+            |bignum|::ef_to_f32_bits(ef, |bignum|::IEEE_RNE)
         }
     };
     outcome

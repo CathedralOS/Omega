@@ -109,19 +109,19 @@ machine main() crashes? Trap {
     assert_eq!(psi.stdout, native.stdout);
     drop(scratch);
 
-    let scratch_neg = project::stage(
+    let scratch_negative = project::stage(
         "c-layout-e2e-negative",
         &[
             ("main.omg", &c_layout_negative),
             ("build.omg", &c_layout_build),
         ],
     );
-    let neg = run_psi(scratch_neg.path(), &library);
+    let negative_case_output = run_psi(scratch_negative.path(), &library);
     assert!(
-        !neg.status.success(),
+        !negative_case_output.status.success(),
         "CLayout with mismatched policy must be refused"
     );
-    drop(scratch_neg);
+    drop(scratch_negative);
 
     let c_layout_non_pow2_align = r#"use {omega}/language/core/memory/c_layout.omg;
 use {omega}/language/core/memory/layout.omg;
@@ -229,19 +229,19 @@ machine main() crashes? Trap {
     assert_eq!(psi.stdout, native.stdout);
     drop(scratch);
 
-    let scratch_neg = project::stage(
+    let scratch_negative = project::stage(
         "const-domain-layout-e2e-negative",
         &[
             ("main.omg", &const_domain_negative),
             ("build.omg", &const_domain_build),
         ],
     );
-    let neg = run_psi(scratch_neg.path(), &library);
+    let negative_case_output = run_psi(scratch_negative.path(), &library);
     assert!(
-        !neg.status.success(),
+        !negative_case_output.status.success(),
         "const domain layout with 41u64 as +Delivered must be refused"
     );
-    drop(scratch_neg);
+    drop(scratch_negative);
 }
 
 #[test]

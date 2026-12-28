@@ -1,7 +1,7 @@
 use filesystem/platforms/windows/removal/completion.omg as removal_completion;
 use filesystem/platforms/windows/raw/metadata.omg as classifier;
-use filesystem/platforms/windows/raw/metadata_native.omg as metadata_io;
-use filesystem/platforms/windows/raw/native.omg as win_io;
+use filesystem/platforms/windows/raw/metadata_native.omg;
+use filesystem/platforms/windows/raw/native.omg as windows_native_io;
 use filesystem/platforms/windows/raw/private_handles.omg as private_handle;
 use {omega}/language/core/authority/filesystem_authority.omg as authority;
 use {omega}/language/core/numeric/numeric_conversion.omg as numeric;
@@ -20,20 +20,22 @@ machine windows_removal_attributes(
 ) -> WindowsRemovalAttributes
     requires (handle as - |private_handle|::WindowsPrivateNonalertFileOrAbsent) != 0
     reaches |authority|::FilesystemMetadataQuery
-    blocks? {
-    let file: i64 in |metadata_io|::WindowsDiskFileOrAbsent = blocks? |classifier|::windows_classify_metadata_disk_file(|numeric|::narrow_i64_to_u64_wrapping(handle as - |private_handle|::WindowsPrivateNonalertFileOrAbsent));
-    transition (file as - |metadata_io|::WindowsDiskFileOrAbsent) != 0 {
+    blocks?
+{
+    let file: i64 in |metadata_native|::WindowsDiskFileOrAbsent = blocks? |classifier|::windows_classify_metadata_disk_file(|numeric|::narrow_i64_to_u64_wrapping(handle as - |private_handle|::WindowsPrivateNonalertFileOrAbsent));
+    transition (file as - |metadata_native|::WindowsDiskFileOrAbsent) != 0 {
         true -> blocks? query(file),
         false -> failed()
     }
 
     machine query(
-        file: i64 in |metadata_io|::WindowsDiskFileOrAbsent
+        file: i64 in |metadata_native|::WindowsDiskFileOrAbsent
     ) -> WindowsRemovalAttributes
-        requires (file as - |metadata_io|::WindowsDiskFileOrAbsent) != 0
-        blocks? {
-        mutable information: |metadata_io|::WindowsNativeFileAttributeTagInfo;
-        let succeeded: i32 = blocks? |metadata_io|::WindowsFilesystemMetadataIo::attribute_tag(file, 9, @mutable information, 8);
+        requires (file as - |metadata_native|::WindowsDiskFileOrAbsent) != 0
+        blocks?
+    {
+        mutable information: |metadata_native|::WindowsNativeFileAttributeTagInfo;
+        let succeeded: i32 = blocks? |metadata_native|::WindowsFilesystemMetadataIo::attribute_tag(file, 9, @mutable information, 8);
         transition succeeded != 0 {
             true -> (WindowsRemovalAttributes::Value { attributes: information.attributes }),
             false -> failed()
@@ -43,7 +45,7 @@ machine windows_removal_attributes(
     machine failed(
     ) -> WindowsRemovalAttributes {
         WindowsRemovalAttributes::Error {
-            code: |removal_completion|::windows_removal_error(|win_io|::WindowsFilesystemIo::c_get_last_error())
+            code: |removal_completion|::windows_removal_error(|windows_native_io|::WindowsFilesystemIo::c_get_last_error())
         }
     }
 }

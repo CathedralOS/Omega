@@ -214,15 +214,15 @@ fn filter_shadowed_bindings<T: Copy>(
 
 #[inline(always)]
 fn name_bloom_bits(bytes: &[u8]) -> u64 {
-    let len = bytes.len();
+    let byte_count = bytes.len();
     let first = bytes.first().copied().unwrap_or(0) as u64;
     let last = bytes.last().copied().unwrap_or(0) as u64;
-    let mid = bytes.get(len >> 1).copied().unwrap_or(0) as u64;
+    let mid = bytes.get(byte_count >> 1).copied().unwrap_or(0) as u64;
     let hash1 = first.wrapping_mul(0x9e37_79b1)
-        ^ (len as u64).wrapping_mul(0x517c_c1b7)
+        ^ (byte_count as u64).wrapping_mul(0x517c_c1b7)
         ^ last.wrapping_mul(0x27d4_eb2f);
     let hash2 = mid.wrapping_mul(0x85eb_ca6b)
-        ^ (len as u64).wrapping_mul(0xc2b2_ae35)
+        ^ (byte_count as u64).wrapping_mul(0xc2b2_ae35)
         ^ first.rotate_left(7);
     (1u64 << (hash1 & 63)) | (1u64 << (hash2 & 63))
 }
@@ -292,14 +292,14 @@ impl BindingFilter {
         if (self.bloom & bits) != bits {
             return None;
         }
-        let len = bytes.len() as u32;
+        let byte_count = bytes.len() as u32;
         let first8 = name_first8(bytes);
         if self.inline_count != 0 && fields.len() == self.inline_count {
             for index in 0..fields.len() {
                 let key = self.keys[index];
-                if key.len == len
+                if key.len == byte_count
                     && key.first8 == first8
-                    && (len <= 8 || fields[index].name(trees) == member_name)
+                    && (byte_count <= 8 || fields[index].name(trees) == member_name)
                 {
                     return Some(fields[index]);
                 }

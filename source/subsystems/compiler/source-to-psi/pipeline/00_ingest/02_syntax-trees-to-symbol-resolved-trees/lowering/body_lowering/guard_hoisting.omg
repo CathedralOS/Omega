@@ -86,15 +86,15 @@ machine subject_contains_hoistable_loop(
     let outcome: bool8 = match remaining_budget == 0u32 || depth == 0u64 {
         true -> false,
         false -> {
-            let pop_idx: u64 = depth - 1u64;
+            let pop_index: u64 = depth - 1u64;
             let next_budget: u32 = remaining_budget - 1u32;
-            match pop_idx < worklist.length {
+            match pop_index < worklist.length {
                 false -> false,
                 true -> {
-                    let handle: u32 = worklist[pop_idx];
+                    let handle: u32 = worklist[pop_index];
                     let index: u64 = handle as u64;
                     match index < nodes.length {
-                        false -> subject_contains_hoistable_loop(nodes, worklist, pop_idx, next_budget),
+                        false -> subject_contains_hoistable_loop(nodes, worklist, pop_index, next_budget),
                         true -> {
                             let node: SubjectExprNode = nodes[index];
                             match node.kind == SUBJ_NODE_RUNTIME_INDEXED || node.kind == SUBJ_NODE_REF_STRUCT_MEMBER {
@@ -102,23 +102,23 @@ machine subject_contains_hoistable_loop(
                                 false ->
                                     match node.kind == SUBJ_NODE_BINARY {
                                         true -> {
-                                            worklist[pop_idx] = node.right;
-                                            let push_idx: u64 = pop_idx + 1u64;
-                                            match push_idx < worklist.length {
+                                            worklist[pop_index] = node.right;
+                                            let push_index: u64 = pop_index + 1u64;
+                                            match push_index < worklist.length {
                                                 true -> {
-                                                    worklist[push_idx] = node.left;
-                                                    subject_contains_hoistable_loop(nodes, worklist, push_idx + 1u64, next_budget)
+                                                    worklist[push_index] = node.left;
+                                                    subject_contains_hoistable_loop(nodes, worklist, push_index + 1u64, next_budget)
                                                 },
-                                                false -> subject_contains_hoistable_loop(nodes, worklist, pop_idx + 1u64, next_budget)
+                                                false -> subject_contains_hoistable_loop(nodes, worklist, pop_index + 1u64, next_budget)
                                             }
                                         },
                                         false ->
                                             match node.kind == SUBJ_NODE_UNARY || node.kind == SUBJ_NODE_CAST {
                                                 true -> {
-                                                    worklist[pop_idx] = node.left;
-                                                    subject_contains_hoistable_loop(nodes, worklist, pop_idx + 1u64, next_budget)
+                                                    worklist[pop_index] = node.left;
+                                                    subject_contains_hoistable_loop(nodes, worklist, pop_index + 1u64, next_budget)
                                                 },
-                                                false -> subject_contains_hoistable_loop(nodes, worklist, pop_idx, next_budget)
+                                                false -> subject_contains_hoistable_loop(nodes, worklist, pop_index, next_budget)
                                             }
                                     }
                             }

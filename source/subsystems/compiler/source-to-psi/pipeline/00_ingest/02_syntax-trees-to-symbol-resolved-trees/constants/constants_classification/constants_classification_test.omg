@@ -11,7 +11,8 @@ machine assert_equal_u32(
     actual: u32,
     expected: u32
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition actual == expected {
         true -> {},
         false -> {
@@ -24,7 +25,8 @@ machine assert_equal_bool(
     actual: bool8,
     expected: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition actual == expected {
         true -> {},
         false -> {
@@ -36,7 +38,8 @@ machine assert_equal_bool(
 // 1. Scalar carrier classification and carrier-first primitive literal declaration gating.
 public machine test_scalar_carrier_classification_and_primitive_literal_declaration()
     satisfies Stage02ConstantsClassificationTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     assert_equal_bool(|scalar_and_literal_classification|::is_structural_scalar_carrier(|scalar_and_literal_classification|::BUILTIN_ATOM_INTEGER), true);
     assert_equal_bool(|scalar_and_literal_classification|::is_structural_scalar_carrier(|scalar_and_literal_classification|::BUILTIN_ATOM_F64), false);
     assert_equal_bool(|scalar_and_literal_classification|::is_builtin_scalar_carrier(|scalar_and_literal_classification|::BUILTIN_ATOM_F64), true);
@@ -143,7 +146,8 @@ public machine test_scalar_carrier_classification_and_primitive_literal_declarat
 // 2. Single-pass payloadless case literal check rejects when a same-named const exists anywhere in root items.
 public machine test_single_pass_payloadless_case_literal_detection()
     satisfies Stage02ConstantsClassificationTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable variants: [|initializer_evaluation_and_dependencies|::DataVariantSummaryRow; 1];
     variants[0u64] = |initializer_evaluation_and_dependencies|::DataVariantSummaryRow {
         variant_name_hash: 200u64,
@@ -182,7 +186,8 @@ public machine test_single_pass_payloadless_case_literal_detection()
 // 3. Initializer evaluation classifier handles composite literals, pending target observations, and computed nodes.
 public machine test_const_initializer_evaluation_requirement_classifier()
     satisfies Stage02ConstantsClassificationTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable expressions: [|initializer_evaluation_and_dependencies|::InitializerExpressionRow; 4];
     expressions[0u64] = |initializer_evaluation_and_dependencies|::InitializerExpressionRow {
         expression_kind: |initializer_evaluation_and_dependencies|::INITIALIZER_EXPRESSION_COMPOSITE_LITERAL,
@@ -248,7 +253,8 @@ public machine test_const_initializer_evaluation_requirement_classifier()
 // 4. Call-target span collection visits DAG nodes once via dense bitmap and deduplicates span hashes.
 public machine test_call_target_span_collection_with_visited_bitmap()
     satisfies Stage02ConstantsClassificationTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Node 0: Call(span 500) -> children [1, 2]
     // Node 1: Call(span 600) -> child [3]
     // Node 2: Call(span 600) -> child [3] (duplicate span hash + shared DAG child 3!)
@@ -337,7 +343,8 @@ public machine test_call_target_span_collection_with_visited_bitmap()
 // 5. Literal and initializer stack walkers fail closed when work stack cannot hold composite children.
 public machine test_literal_and_initializer_walkers_fail_closed_on_stack_overflow()
     satisfies Stage02ConstantsClassificationTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable type_nodes: [|scalar_and_literal_classification|::ConstantTypeNode; 2];
     type_nodes[0u64] = |scalar_and_literal_classification|::ConstantTypeNode {
         node_kind: |scalar_and_literal_classification|::TYPE_NODE_FIXED_ARRAY_LITERAL,
@@ -351,18 +358,18 @@ public machine test_literal_and_initializer_walkers_fail_closed_on_stack_overflo
         element_type_node: |scalar_and_literal_classification|::CONSTANT_ABSENT,
         generic_base_symbol: |scalar_and_literal_classification|::CONSTANT_ABSENT
     };
-    mutable lit_exprs: [|scalar_and_literal_classification|::LiteralExpressionNode; 3];
-    lit_exprs[0u64] = |scalar_and_literal_classification|::LiteralExpressionNode {
+    mutable literal_expressions: [|scalar_and_literal_classification|::LiteralExpressionNode; 3];
+    literal_expressions[0u64] = |scalar_and_literal_classification|::LiteralExpressionNode {
         node_kind: |scalar_and_literal_classification|::LITERAL_EXPRESSION_ARRAY,
         child_start: 0u32,
         child_count: 2u32
     };
-    lit_exprs[1u64] = |scalar_and_literal_classification|::LiteralExpressionNode {
+    literal_expressions[1u64] = |scalar_and_literal_classification|::LiteralExpressionNode {
         node_kind: |scalar_and_literal_classification|::LITERAL_EXPRESSION_SCALAR,
         child_start: 0u32,
         child_count: 0u32
     };
-    lit_exprs[2u64] = |scalar_and_literal_classification|::LiteralExpressionNode {
+    literal_expressions[2u64] = |scalar_and_literal_classification|::LiteralExpressionNode {
         node_kind: |scalar_and_literal_classification|::LITERAL_EXPRESSION_NON_SCALAR,
         child_start: 0u32,
         child_count: 0u32
@@ -377,7 +384,7 @@ public machine test_literal_and_initializer_walkers_fail_closed_on_stack_overflo
         |scalar_and_literal_classification|::is_primitive_literal_declaration(
             @type_nodes[..],
             0u32,
-            @lit_exprs[..],
+            @literal_expressions[..],
             @child_indices[..],
             0u32,
             @mutable tiny_stack[..]
@@ -385,18 +392,18 @@ public machine test_literal_and_initializer_walkers_fail_closed_on_stack_overflo
         false
     );
 
-    mutable init_exprs: [|initializer_evaluation_and_dependencies|::InitializerExpressionRow; 3];
-    init_exprs[0u64] = |initializer_evaluation_and_dependencies|::InitializerExpressionRow {
+    mutable initializer_expressions: [|initializer_evaluation_and_dependencies|::InitializerExpressionRow; 3];
+    initializer_expressions[0u64] = |initializer_evaluation_and_dependencies|::InitializerExpressionRow {
         expression_kind: |initializer_evaluation_and_dependencies|::INITIALIZER_EXPRESSION_COMPOSITE_LITERAL,
         child_start: 0u32,
         child_count: 2u32
     };
-    init_exprs[1u64] = |initializer_evaluation_and_dependencies|::InitializerExpressionRow {
+    initializer_expressions[1u64] = |initializer_evaluation_and_dependencies|::InitializerExpressionRow {
         expression_kind: |initializer_evaluation_and_dependencies|::INITIALIZER_EXPRESSION_CLOSED_SCALAR,
         child_start: 0u32,
         child_count: 0u32
     };
-    init_exprs[2u64] = |initializer_evaluation_and_dependencies|::InitializerExpressionRow {
+    initializer_expressions[2u64] = |initializer_evaluation_and_dependencies|::InitializerExpressionRow {
         expression_kind: |initializer_evaluation_and_dependencies|::INITIALIZER_EXPRESSION_NEEDS_EVALUATION,
         child_start: 0u32,
         child_count: 0u32
@@ -407,7 +414,7 @@ public machine test_literal_and_initializer_walkers_fail_closed_on_stack_overflo
         |initializer_evaluation_and_dependencies|::requires_const_initializer_evaluation(
             false,
             0u32,
-            @init_exprs[..],
+            @initializer_expressions[..],
             @child_indices[..],
             @mutable tiny_stack[..]
         ),
@@ -417,7 +424,8 @@ public machine test_literal_and_initializer_walkers_fail_closed_on_stack_overflo
 
 public machine test_wired_all_constants_classification_entrypoints()
     satisfies Stage02ConstantsClassificationTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let empty_roots: [|initializer_evaluation_and_dependencies|::RootItemSummaryRow; 0] = [];
     let empty_vars: [|initializer_evaluation_and_dependencies|::DataVariantSummaryRow; 0] = [];
     assert_equal_bool(|entrypoints|::constants_classification_is_payloadless_case_literal(@empty_roots[..], @empty_vars[..], 1u64, 2u64), false);
@@ -428,7 +436,8 @@ public machine test_wired_all_constants_classification_entrypoints()
 // 6. Caller-supplied visited bitmap lifts the legacy 1024-node cap in literal and initializer walks.
 public machine test_literal_and_initializer_walkers_with_visited_above_1024_nodes()
     satisfies Stage02ConstantsClassificationTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable type_nodes: [|scalar_and_literal_classification|::ConstantTypeNode; 2];
     type_nodes[0u64] = |scalar_and_literal_classification|::ConstantTypeNode {
         node_kind: |scalar_and_literal_classification|::TYPE_NODE_FIXED_ARRAY_LITERAL,
@@ -442,13 +451,13 @@ public machine test_literal_and_initializer_walkers_with_visited_above_1024_node
         element_type_node: |scalar_and_literal_classification|::CONSTANT_ABSENT,
         generic_base_symbol: |scalar_and_literal_classification|::CONSTANT_ABSENT
     };
-    mutable lit_exprs: [|scalar_and_literal_classification|::LiteralExpressionNode; 1100];
-    lit_exprs[0u64] = |scalar_and_literal_classification|::LiteralExpressionNode {
+    mutable literal_expressions: [|scalar_and_literal_classification|::LiteralExpressionNode; 1100];
+    literal_expressions[0u64] = |scalar_and_literal_classification|::LiteralExpressionNode {
         node_kind: |scalar_and_literal_classification|::LITERAL_EXPRESSION_ARRAY,
         child_start: 0u32,
         child_count: 1u32
     };
-    lit_exprs[1099u64] = |scalar_and_literal_classification|::LiteralExpressionNode {
+    literal_expressions[1099u64] = |scalar_and_literal_classification|::LiteralExpressionNode {
         node_kind: |scalar_and_literal_classification|::LITERAL_EXPRESSION_SCALAR,
         child_start: 0u32,
         child_count: 0u32
@@ -463,7 +472,7 @@ public machine test_literal_and_initializer_walkers_with_visited_above_1024_node
         |scalar_and_literal_classification|::is_primitive_literal_declaration(
             @type_nodes[..],
             0u32,
-            @lit_exprs[..],
+            @literal_expressions[..],
             @child_indices[..],
             0u32,
             @mutable work_stack[..]
@@ -476,7 +485,7 @@ public machine test_literal_and_initializer_walkers_with_visited_above_1024_node
         |scalar_and_literal_classification|::is_primitive_literal_declaration_with_visited(
             @type_nodes[..],
             0u32,
-            @lit_exprs[..],
+            @literal_expressions[..],
             @child_indices[..],
             0u32,
             @mutable work_stack[..],
@@ -490,7 +499,7 @@ public machine test_literal_and_initializer_walkers_with_visited_above_1024_node
         |scalar_and_literal_classification|::is_primitive_literal_declaration_with_visited(
             @type_nodes[..],
             0u32,
-            @lit_exprs[..],
+            @literal_expressions[..],
             @child_indices[..],
             0u32,
             @mutable work_stack[..],
@@ -500,13 +509,13 @@ public machine test_literal_and_initializer_walkers_with_visited_above_1024_node
     );
 
     // Initializer evaluation walker: composite literal whose closed scalar child sits at index 1099.
-    mutable init_exprs: [|initializer_evaluation_and_dependencies|::InitializerExpressionRow; 1100];
-    init_exprs[0u64] = |initializer_evaluation_and_dependencies|::InitializerExpressionRow {
+    mutable initializer_expressions: [|initializer_evaluation_and_dependencies|::InitializerExpressionRow; 1100];
+    initializer_expressions[0u64] = |initializer_evaluation_and_dependencies|::InitializerExpressionRow {
         expression_kind: |initializer_evaluation_and_dependencies|::INITIALIZER_EXPRESSION_COMPOSITE_LITERAL,
         child_start: 0u32,
         child_count: 1u32
     };
-    init_exprs[1099u64] = |initializer_evaluation_and_dependencies|::InitializerExpressionRow {
+    initializer_expressions[1099u64] = |initializer_evaluation_and_dependencies|::InitializerExpressionRow {
         expression_kind: |initializer_evaluation_and_dependencies|::INITIALIZER_EXPRESSION_CLOSED_SCALAR,
         child_start: 0u32,
         child_count: 0u32
@@ -517,7 +526,7 @@ public machine test_literal_and_initializer_walkers_with_visited_above_1024_node
         |initializer_evaluation_and_dependencies|::requires_const_initializer_evaluation(
             false,
             0u32,
-            @init_exprs[..],
+            @initializer_expressions[..],
             @child_indices[..],
             @mutable work_stack[..]
         ),
@@ -529,7 +538,7 @@ public machine test_literal_and_initializer_walkers_with_visited_above_1024_node
         |initializer_evaluation_and_dependencies|::requires_const_initializer_evaluation_with_visited(
             false,
             0u32,
-            @init_exprs[..],
+            @initializer_expressions[..],
             @child_indices[..],
             @mutable work_stack[..],
             @mutable visited[..]
@@ -542,7 +551,7 @@ public machine test_literal_and_initializer_walkers_with_visited_above_1024_node
         |initializer_evaluation_and_dependencies|::requires_const_initializer_evaluation_with_visited(
             false,
             0u32,
-            @init_exprs[..],
+            @initializer_expressions[..],
             @child_indices[..],
             @mutable work_stack[..],
             @mutable visited[0u64..0u64]

@@ -319,19 +319,19 @@ machine find_exact_two_accesses(
 }
 
 machine find_unique_inst_position_step(
-    block_insts: @[BlockInstRow],
-    inst_id: u32,
+    block_instructions: @[BlockInstRow],
+    instruction_id: u32,
     index: u64,
     hit: UniqueSlotHit
 ) -> UniqueSlotHit
-    requires index <= block_insts.length && hit.count <= index
-    terminates by block_insts.length - index
+    requires index <= block_instructions.length && hit.count <= index
+    terminates by block_instructions.length - index
 {
-    let outcome: UniqueSlotHit = match index < block_insts.length {
+    let outcome: UniqueSlotHit = match index < block_instructions.length {
         true ->
-            match block_insts[index].instruction_id == inst_id {
-                true -> find_unique_inst_position_step(block_insts, inst_id, index + 1u64, UniqueSlotHit { count: hit.count + 1u64, idx: index }),
-                false -> find_unique_inst_position_step(block_insts, inst_id, index + 1u64, hit)
+            match block_instructions[index].instruction_id == instruction_id {
+                true -> find_unique_inst_position_step(block_instructions, instruction_id, index + 1u64, UniqueSlotHit { count: hit.count + 1u64, idx: index }),
+                false -> find_unique_inst_position_step(block_instructions, instruction_id, index + 1u64, hit)
             },
         false -> hit
     };
@@ -339,30 +339,30 @@ machine find_unique_inst_position_step(
 }
 
 machine find_unique_inst_position(
-    block_insts: @[BlockInstRow],
-    inst_id: u32
+    block_instructions: @[BlockInstRow],
+    instruction_id: u32
 ) -> u64 {
-    let hit: UniqueSlotHit = find_unique_inst_position_step(block_insts, inst_id, 0u64, UniqueSlotHit { count: 0u64, idx: 0u64 });
+    let hit: UniqueSlotHit = find_unique_inst_position_step(block_instructions, instruction_id, 0u64, UniqueSlotHit { count: 0u64, idx: 0u64 });
     transition hit.count == 1u64 {
         true -> hit.idx,
-        false -> block_insts.length
+        false -> block_instructions.length
     }
 }
 
 machine find_unique_vreg_index_step(
-    vregs: @[VregRow],
-    vreg_id: u32,
+    virtual_registers: @[VregRow],
+    virtual_register_id: u32,
     index: u64,
     hit: UniqueSlotHit
 ) -> UniqueSlotHit
-    requires index <= vregs.length && hit.count <= index
-    terminates by vregs.length - index
+    requires index <= virtual_registers.length && hit.count <= index
+    terminates by virtual_registers.length - index
 {
-    let outcome: UniqueSlotHit = match index < vregs.length {
+    let outcome: UniqueSlotHit = match index < virtual_registers.length {
         true ->
-            match vregs[index].vreg_id == vreg_id {
-                true -> find_unique_vreg_index_step(vregs, vreg_id, index + 1u64, UniqueSlotHit { count: hit.count + 1u64, idx: index }),
-                false -> find_unique_vreg_index_step(vregs, vreg_id, index + 1u64, hit)
+            match virtual_registers[index].vreg_id == virtual_register_id {
+                true -> find_unique_vreg_index_step(virtual_registers, virtual_register_id, index + 1u64, UniqueSlotHit { count: hit.count + 1u64, idx: index }),
+                false -> find_unique_vreg_index_step(virtual_registers, virtual_register_id, index + 1u64, hit)
             },
         false -> hit
     };
@@ -370,13 +370,13 @@ machine find_unique_vreg_index_step(
 }
 
 machine find_unique_vreg_index(
-    vregs: @[VregRow],
-    vreg_id: u32
+    virtual_registers: @[VregRow],
+    virtual_register_id: u32
 ) -> u64 {
-    let hit: UniqueSlotHit = find_unique_vreg_index_step(vregs, vreg_id, 0u64, UniqueSlotHit { count: 0u64, idx: 0u64 });
+    let hit: UniqueSlotHit = find_unique_vreg_index_step(virtual_registers, virtual_register_id, 0u64, UniqueSlotHit { count: 0u64, idx: 0u64 });
     transition hit.count == 1u64 {
         true -> hit.idx,
-        false -> vregs.length
+        false -> virtual_registers.length
     }
 }
 
@@ -389,37 +389,39 @@ machine establishment_err(
 machine validate_establishment_instruction_pair(
     spec: EstablishmentSpec,
     size: u8,
-    addr_acc: MemoryAccessRow,
+    address_acc: MemoryAccessRow,
     store_acc: MemoryAccessRow,
-    block_insts: @[BlockInstRow],
-    vregs: @[VregRow]
+    block_instructions: @[BlockInstRow],
+    virtual_registers: @[VregRow]
 ) -> EstablishmentResult {
-    let addr_pos: u64 = find_unique_inst_position(block_insts, addr_acc.instruction_id);
-    let store_pos: u64 = find_unique_inst_position(block_insts, store_acc.instruction_id);
-    let outcome: EstablishmentResult = match addr_pos < block_insts.length && store_pos < block_insts.length && addr_pos < store_pos {
+    let address_position: u64 = find_unique_inst_position(block_instructions, address_acc.instruction_id);
+    let store_position: u64 = find_unique_inst_position(block_instructions, store_acc.instruction_id);
+    let outcome: EstablishmentResult = match address_position < block_instructions.length && store_position < block_instructions.length && address_position < store_position {
         false -> establishment_err(PL_ERR_INSTRUCTION_PAIR_INVALID),
         true -> {
-            let addr_inst: BlockInstRow = block_insts[addr_pos];
-            let store_inst: BlockInstRow = block_insts[store_pos];
-            let pointer: u32 = addr_inst.op0_vreg;
-            let shape_ok: bool8 = addr_inst.kind == INST_KIND_FRAME_ADDRESS && addr_inst.slot_operation == spec.operation && addr_inst.slot_place == spec.place_id
-                && addr_inst.byte_offset == 0u32 && addr_inst.operand_count == 1u8 && store_inst.kind == INST_KIND_STORE && store_inst.byte_offset == 0u32
-                && store_inst.byte_size == size && store_inst.operand_count == 2u8 && store_inst.op0_vreg == pointer && addr_inst.has_last_op
-                && addr_inst.last_op == spec.operation && store_inst.has_last_op && store_inst.last_op == spec.operation && store_inst.contains_source_value;
+            let address_instruction: BlockInstRow = block_instructions[address_position];
+            let store_instruction: BlockInstRow = block_instructions[store_position];
+            let pointer: u32 = address_instruction.op0_vreg;
+            let shape_ok: bool8 = address_instruction.kind == INST_KIND_FRAME_ADDRESS && address_instruction.slot_operation == spec.operation
+                && address_instruction.slot_place == spec.place_id && address_instruction.byte_offset == 0u32 && address_instruction.operand_count == 1u8
+                && store_instruction.kind == INST_KIND_STORE && store_instruction.byte_offset == 0u32 && store_instruction.byte_size == size && store_instruction.operand_count == 2u8
+                && store_instruction.op0_vreg == pointer && address_instruction.has_last_op && address_instruction.last_op == spec.operation && store_instruction.has_last_op
+                && store_instruction.last_op == spec.operation && store_instruction.contains_source_value;
             match shape_ok {
                 false -> establishment_err(PL_ERR_INSTRUCTION_PAIR_INVALID),
                 true -> {
-                    let val_index: u64 = find_unique_vreg_index(vregs, store_inst.op1_vreg);
-                    let ptr_index: u64 = find_unique_vreg_index(vregs, pointer);
-                    match val_index < vregs.length && ptr_index < vregs.length {
+                    let value_index: u64 = find_unique_vreg_index(virtual_registers, store_instruction.op1_vreg);
+                    let pointer_index: u64 = find_unique_vreg_index(virtual_registers, pointer);
+                    match value_index < virtual_registers.length && pointer_index < virtual_registers.length {
                         false -> establishment_err(PL_ERR_INSTRUCTION_PAIR_INVALID),
                         true -> {
-                            let val_reg: VregRow = vregs[val_index];
-                            let ptr_reg: VregRow = vregs[ptr_index];
-                            let val_ok: bool8 = val_reg.scalar_tag == spec.scalar_tag && val_reg.origin_kind == VREG_ORIGIN_VALUE_PRODUCER && val_reg.source_value == spec.source_value;
-                            let ptr_ok: bool8 = ptr_reg.origin_kind == VREG_ORIGIN_ABI_TRANSPORT && ptr_reg.abi_instruction_id == addr_acc.instruction_id
-                                && ptr_reg.abi_place == spec.place_id && ptr_reg.abi_byte_offset == 0u32;
-                            match val_ok && ptr_ok {
+                            let value_register: VregRow = virtual_registers[value_index];
+                            let pointer_register: VregRow = virtual_registers[pointer_index];
+                            let value_ok: bool8 = value_register.scalar_tag == spec.scalar_tag && value_register.origin_kind == VREG_ORIGIN_VALUE_PRODUCER
+                                && value_register.source_value == spec.source_value;
+                            let pointer_ok: bool8 = pointer_register.origin_kind == VREG_ORIGIN_ABI_TRANSPORT && pointer_register.abi_instruction_id == address_acc.instruction_id
+                                && pointer_register.abi_place == spec.place_id && pointer_register.abi_byte_offset == 0u32;
+                            match value_ok && pointer_ok {
                                 true -> EstablishmentResult { error: PL_OK, operation: spec.operation, size_bytes: size },
                                 false -> establishment_err(PL_ERR_INSTRUCTION_PAIR_INVALID)
                             }
@@ -437,21 +439,21 @@ machine validate_establishment_access_pair(
     size: u8,
     size32: u32,
     accesses: @[MemoryAccessRow],
-    block_insts: @[BlockInstRow],
-    vregs: @[VregRow]
+    block_instructions: @[BlockInstRow],
+    virtual_registers: @[VregRow]
 ) -> EstablishmentResult {
     let acc_hit: AccessPairHit = find_exact_two_accesses(accesses, spec.operation, 0u64, AccessPairHit { count: 0u64, first_idx: 0u64, second_idx: 0u64 });
     let outcome: EstablishmentResult = match acc_hit.count == 2u64 && acc_hit.first_idx < accesses.length && acc_hit.second_idx < accesses.length {
         false -> establishment_err(PL_ERR_ACCESS_PAIR_INVALID),
         true -> {
-            let addr_acc: MemoryAccessRow = accesses[acc_hit.first_idx];
+            let address_acc: MemoryAccessRow = accesses[acc_hit.first_idx];
             let store_acc: MemoryAccessRow = accesses[acc_hit.second_idx];
-            let addr_ok: bool8 = addr_acc.place_id == spec.place_id && addr_acc.byte_offset == 0u32 && addr_acc.byte_count == size32 && addr_acc.role == ROLE_ADDRESS_LOCAL
-                && addr_acc.slot_operation == spec.operation && addr_acc.slot_place == spec.place_id;
+            let address_ok: bool8 = address_acc.place_id == spec.place_id && address_acc.byte_offset == 0u32 && address_acc.byte_count == size32
+                && address_acc.role == ROLE_ADDRESS_LOCAL && address_acc.slot_operation == spec.operation && address_acc.slot_place == spec.place_id;
             let store_ok: bool8 = store_acc.place_id == spec.place_id && store_acc.byte_offset == 0u32 && store_acc.byte_count == size32 && store_acc.role == ROLE_WRITE_PLACE;
-            match addr_ok && store_ok {
+            match address_ok && store_ok {
                 false -> establishment_err(PL_ERR_ACCESS_PAIR_INVALID),
-                true -> validate_establishment_instruction_pair(spec, size, addr_acc, store_acc, block_insts, vregs)
+                true -> validate_establishment_instruction_pair(spec, size, address_acc, store_acc, block_instructions, virtual_registers)
             }
         }
     };
@@ -614,8 +616,8 @@ public machine argument_matches_primitive_source(
     let outcome: bool8 = match !borrow_ok || arg_root_type != source_type {
         true -> false,
         false -> {
-            let src_hit: UniqueScalarHit = lookup_unique_primitive_scalar(types, source_type, 0u64, 0u64, false, 0u64);
-            match !src_hit.found_unique || !src_hit.is_primitive || src_hit.scalar_tag != source_scalar_tag {
+            let source_hit: UniqueScalarHit = lookup_unique_primitive_scalar(types, source_type, 0u64, 0u64, false, 0u64);
+            match !source_hit.found_unique || !source_hit.is_primitive || source_hit.scalar_tag != source_scalar_tag {
                 true -> false,
                 false ->
                     match !arg_path_empty && !arg_path_ends_referent {
@@ -627,8 +629,15 @@ public machine argument_matches_primitive_source(
                                     match !arg_path_ends_referent {
                                         true -> false,
                                         false -> {
-                                            let tgt_hit: UniqueScalarHit = lookup_unique_primitive_scalar(types, arg_structural_type, 0u64, 0u64, false, 0u64);
-                                            tgt_hit.found_unique && tgt_hit.is_primitive && view_admits_target
+                                            let target_hit: UniqueScalarHit = lookup_unique_primitive_scalar(
+                                                types,
+                                                arg_structural_type,
+                                                0u64,
+                                                0u64,
+                                                false,
+                                                0u64
+                                            );
+                                            target_hit.found_unique && target_hit.is_primitive && view_admits_target
                                         }
                                     }
                             }

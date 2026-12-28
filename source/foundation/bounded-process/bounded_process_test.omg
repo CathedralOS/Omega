@@ -1,14 +1,14 @@
 // Unit tests for `bounded_process` mirroring `source-rust/foundation/bounded-process`.
 
-use policy.omg as bp;
+use policy.omg;
 use bounded_process.omg as bpep;
-use host/container_and_windows_job.omg as cwj;
-use linux/spawn_wire.omg as lsw;
-use linux/trampoline.omg as lt;
+use host/container_and_windows_job.omg;
+use linux/spawn_wire.omg;
+use linux/trampoline.omg;
 use host/spawn.omg as hspawn;
-use {bounded_process_capture_and_syscalls}/capture_and_syscalls.omg as cas;
+use {bounded_process_capture_and_syscalls}/capture_and_syscalls.omg;
 use {omega}/language/core/process/program_launch.omg as launch_authority;
-use {system}/program_launch/program_launch.omg as sys_launch;
+use {system}/program_launch/program_launch.omg as system_program_launch;
 use {system}/time/time_host.omg as sys_time;
 
 public trait BoundedProcessTests {
@@ -66,51 +66,51 @@ public machine test_capture_budget_and_limits()
     satisfies BoundedProcessTests::run
     crashes? Trap
 {
-    mutable budget: |bp|::BoundedCaptureBudget = |bp|::budget_init(100u64);
+    mutable budget: |policy|::BoundedCaptureBudget = |policy|::budget_init(100u64);
     // Zero-byte charge succeeds without modifying `observed`.
-    let zero_start: |bp|::BoundedCaptureChargeResult = |bp|::budget_charge(@mutable budget, 0u64);
+    let zero_start: |policy|::BoundedCaptureChargeResult = |policy|::budget_charge(@mutable budget, 0u64);
     require_true(zero_start.ok && zero_start.attempted == 0u64 && budget.observed == 0u64);
 
-    let first_charge: |bp|::BoundedCaptureChargeResult = |bp|::budget_charge(@mutable budget, 40u64);
+    let first_charge: |policy|::BoundedCaptureChargeResult = |policy|::budget_charge(@mutable budget, 40u64);
     require_true(first_charge.ok && first_charge.attempted == 40u64 && budget.observed == 40u64);
 
-    let second_charge: |bp|::BoundedCaptureChargeResult = |bp|::budget_charge(@mutable budget, 60u64);
+    let second_charge: |policy|::BoundedCaptureChargeResult = |policy|::budget_charge(@mutable budget, 60u64);
     require_true(second_charge.ok && second_charge.attempted == 100u64 && budget.observed == 100u64);
 
     // Zero-byte charge still succeeds at exact ceiling.
-    let zero_at_ceil: |bp|::BoundedCaptureChargeResult = |bp|::budget_charge(@mutable budget, 0u64);
+    let zero_at_ceil: |policy|::BoundedCaptureChargeResult = |policy|::budget_charge(@mutable budget, 0u64);
     require_true(zero_at_ceil.ok && zero_at_ceil.attempted == 100u64 && budget.observed == 100u64);
 
     // Over ceiling fails closed without modifying `observed`.
-    let over_ceiling: |bp|::BoundedCaptureChargeResult = |bp|::budget_charge(@mutable budget, 1u64);
+    let over_ceiling: |policy|::BoundedCaptureChargeResult = |policy|::budget_charge(@mutable budget, 1u64);
     require_true(!over_ceiling.ok && over_ceiling.ceiling == 100u64 && over_ceiling.attempted == 101u64 && budget.observed == 100u64);
 
     // Overflow fails closed with attempted == u64::MAX.
-    let overflow_charge: |bp|::BoundedCaptureChargeResult = |bp|::budget_charge(@mutable budget, 18446744073709551615u64);
+    let overflow_charge: |policy|::BoundedCaptureChargeResult = |policy|::budget_charge(@mutable budget, 18446744073709551615u64);
     require_true(!overflow_charge.ok && overflow_charge.attempted == 18446744073709551615u64 && budget.observed == 100u64);
 
     // Parent stricter than requested ceiling -> child keeps parent's stricter ceiling.
-    let strict_parent: |bp|::RlimitPair = |bp|::RlimitPair {
+    let strict_parent: |policy|::RlimitPair = |policy|::RlimitPair {
         has_current: true,
         current: 50u64,
         has_maximum: true,
         maximum: 80u64
     };
-    let kept_parent_limit: |bp|::RlimitPair = |bp|::intersect_rlimit(strict_parent, 200u64);
+    let kept_parent_limit: |policy|::RlimitPair = |policy|::intersect_rlimit(strict_parent, 200u64);
     require_true(kept_parent_limit.has_current && kept_parent_limit.current == 50u64 && kept_parent_limit.has_maximum && kept_parent_limit.maximum == 80u64);
 
     // Requested ceiling tighter than parent soft/hard -> clamps both.
-    let clamped_limit: |bp|::RlimitPair = |bp|::intersect_rlimit(strict_parent, 30u64);
+    let clamped_limit: |policy|::RlimitPair = |policy|::intersect_rlimit(strict_parent, 30u64);
     require_true(clamped_limit.current == 30u64 && clamped_limit.maximum == 30u64);
 
     // Unlimited parent -> adopts requested ceiling for both.
-    let unlimited_parent: |bp|::RlimitPair = |bp|::RlimitPair {
+    let unlimited_parent: |policy|::RlimitPair = |policy|::RlimitPair {
         has_current: false,
         current: 0u64,
         has_maximum: false,
         maximum: 0u64
     };
-    let adopted_limit: |bp|::RlimitPair = |bp|::intersect_rlimit(unlimited_parent, 64u64);
+    let adopted_limit: |policy|::RlimitPair = |policy|::intersect_rlimit(unlimited_parent, 64u64);
     require_true(adopted_limit.current == 64u64 && adopted_limit.maximum == 64u64);
 }
 
@@ -118,7 +118,7 @@ public machine test_prepared_limits_and_command_ceilings()
     satisfies BoundedProcessTests::run
     crashes? Trap
 {
-    let valid_limits: |bp|::BoundedProcessLimits = |bp|::BoundedProcessLimits {
+    let valid_limits: |policy|::BoundedProcessLimits = |policy|::BoundedProcessLimits {
         cpu_seconds: 10u64,
         address_space_bytes: 67108864u64,
         file_size_bytes: 1048576u64,
@@ -127,9 +127,9 @@ public machine test_prepared_limits_and_command_ceilings()
         process_memory_bytes: 33554432u64,
         aggregate_memory_bytes: 67108864u64
     };
-    require_true(|bp|::validate_process_limits(valid_limits) == |bp|::PREP_OK);
+    require_true(|policy|::validate_process_limits(valid_limits) == |policy|::PREP_OK);
 
-    let low_open_files: |bp|::BoundedProcessLimits = |bp|::BoundedProcessLimits {
+    let low_open_files: |policy|::BoundedProcessLimits = |policy|::BoundedProcessLimits {
         cpu_seconds: 10u64,
         address_space_bytes: 67108864u64,
         file_size_bytes: 1048576u64,
@@ -138,9 +138,9 @@ public machine test_prepared_limits_and_command_ceilings()
         process_memory_bytes: 33554432u64,
         aggregate_memory_bytes: 67108864u64
     };
-    require_true(|bp|::validate_process_limits(low_open_files) == |bp|::PREP_ERR_INVALID_LIMITS);
+    require_true(|policy|::validate_process_limits(low_open_files) == |policy|::PREP_ERR_INVALID_LIMITS);
 
-    let inconsistent_memory: |bp|::BoundedProcessLimits = |bp|::BoundedProcessLimits {
+    let inconsistent_memory: |policy|::BoundedProcessLimits = |policy|::BoundedProcessLimits {
         cpu_seconds: 10u64,
         address_space_bytes: 67108864u64,
         file_size_bytes: 1048576u64,
@@ -149,17 +149,17 @@ public machine test_prepared_limits_and_command_ceilings()
         process_memory_bytes: 33554432u64,
         aggregate_memory_bytes: 33554431u64
     };
-    require_true(|bp|::validate_process_limits(inconsistent_memory) == |bp|::PREP_ERR_INVALID_LIMITS);
+    require_true(|policy|::validate_process_limits(inconsistent_memory) == |policy|::PREP_ERR_INVALID_LIMITS);
 
-    require_true(|bp|::validate_retained_descriptor(2i32, false) == |bp|::PREP_ERR_RETAINED_FD_STANDARD_STREAM);
-    require_true(|bp|::validate_retained_descriptor(3i32, true) == |bp|::PREP_ERR_RETAINED_FD_WITH_PRIVATE_ROOT);
-    require_true(|bp|::validate_retained_descriptor(3i32, false) == |bp|::PREP_OK);
+    require_true(|policy|::validate_retained_descriptor(2i32, false) == |policy|::PREP_ERR_RETAINED_FD_STANDARD_STREAM);
+    require_true(|policy|::validate_retained_descriptor(3i32, true) == |policy|::PREP_ERR_RETAINED_FD_WITH_PRIVATE_ROOT);
+    require_true(|policy|::validate_retained_descriptor(3i32, false) == |policy|::PREP_OK);
 
-    require_true(|bp|::validate_prepared_command_budget(false, 0u64, 0u64, 0u64) == |bp|::PREP_ERR_UNCONFIGURED_STREAMS);
-    require_true(|bp|::validate_prepared_command_budget(true, 4097u64, 0u64, 0u64) == |bp|::PREP_ERR_TOO_MANY_ARGUMENTS);
-    require_true(|bp|::validate_prepared_command_budget(true, 4096u64, 1025u64, 0u64) == |bp|::PREP_ERR_TOO_MANY_ENV_ENTRIES);
-    require_true(|bp|::validate_prepared_command_budget(true, 4096u64, 1024u64, 4194305u64) == |bp|::PREP_ERR_CONFIG_BYTES_EXCEEDED);
-    require_true(|bp|::validate_prepared_command_budget(true, 4096u64, 1024u64, 4194304u64) == |bp|::PREP_OK);
+    require_true(|policy|::validate_prepared_command_budget(false, 0u64, 0u64, 0u64) == |policy|::PREP_ERR_UNCONFIGURED_STREAMS);
+    require_true(|policy|::validate_prepared_command_budget(true, 4097u64, 0u64, 0u64) == |policy|::PREP_ERR_TOO_MANY_ARGUMENTS);
+    require_true(|policy|::validate_prepared_command_budget(true, 4096u64, 1025u64, 0u64) == |policy|::PREP_ERR_TOO_MANY_ENV_ENTRIES);
+    require_true(|policy|::validate_prepared_command_budget(true, 4096u64, 1024u64, 4194305u64) == |policy|::PREP_ERR_CONFIG_BYTES_EXCEEDED);
+    require_true(|policy|::validate_prepared_command_budget(true, 4096u64, 1024u64, 4194304u64) == |policy|::PREP_OK);
 }
 
 public machine test_exit_status_rusage_and_private_root()
@@ -167,163 +167,164 @@ public machine test_exit_status_rusage_and_private_root()
     crashes? Trap
 {
     // Exit code 0 (raw = 0).
-    let ok_status: |bp|::BoundedProcessExitStatus = |bp|::exit_status_from_unix_wait(0u32, false);
+    let ok_status: |policy|::BoundedProcessExitStatus = |policy|::exit_status_from_unix_wait(0u32, false);
     require_true(ok_status.success && ok_status.has_code && ok_status.code == 0i32 && !ok_status.has_unix_signal && !ok_status.abnormal_termination);
 
     // Exit code 0 with observed abnormal limit -> not success.
-    let abnormal_status: |bp|::BoundedProcessExitStatus = |bp|::exit_status_from_unix_wait(0u32, true);
+    let abnormal_status: |policy|::BoundedProcessExitStatus = |policy|::exit_status_from_unix_wait(0u32, true);
     require_true(!abnormal_status.success && abnormal_status.has_code && abnormal_status.code == 0i32 && abnormal_status.abnormal_termination);
 
     // Exit code 42 (raw = 42 << 8 = 10752).
-    let nonzero_status: |bp|::BoundedProcessExitStatus = |bp|::exit_status_from_unix_wait(10752u32, false);
+    let nonzero_status: |policy|::BoundedProcessExitStatus = |policy|::exit_status_from_unix_wait(10752u32, false);
     require_true(!nonzero_status.success && nonzero_status.has_code && nonzero_status.code == 42i32 && !nonzero_status.abnormal_termination);
 
     // Killed by SIGKILL (9).
-    let signaled_status: |bp|::BoundedProcessExitStatus = |bp|::exit_status_from_unix_wait(9u32, false);
+    let signaled_status: |policy|::BoundedProcessExitStatus = |policy|::exit_status_from_unix_wait(9u32, false);
     require_true(!signaled_status.success && !signaled_status.has_code && signaled_status.has_unix_signal && signaled_status.unix_signal == 9i32
         && signaled_status.abnormal_termination);
 
     // Stopped status (WIFSTOPPED: low 7 bits == 0x7f) is not WIFSIGNALED.
-    let stopped_status: |bp|::BoundedProcessExitStatus = |bp|::exit_status_from_unix_wait(4991u32, false);
+    let stopped_status: |policy|::BoundedProcessExitStatus = |policy|::exit_status_from_unix_wait(4991u32, false);
     require_true(!stopped_status.success && !stopped_status.has_code && !stopped_status.has_unix_signal && stopped_status.unix_signal == 0i32
         && !stopped_status.abnormal_termination);
 
     // rusage timeval -> ns (including overflow boundary).
-    let positive_timeval: |bp|::OptionU64 = |bp|::rusage_timeval_to_ns(2i64, 500i64);
+    let positive_timeval: |policy|::OptionU64 = |policy|::rusage_timeval_to_ns(2i64, 500i64);
     require_true(positive_timeval.some && positive_timeval.value == 2000500000u64);
-    let negative_timeval: |bp|::OptionU64 = |bp|::rusage_timeval_to_ns(-1i64, 0i64);
+    let negative_timeval: |policy|::OptionU64 = |policy|::rusage_timeval_to_ns(-1i64, 0i64);
     require_true(!negative_timeval.some);
-    let overflow_timeval: |bp|::OptionU64 = |bp|::rusage_timeval_to_ns(19000000000i64, 0i64);
+    let overflow_timeval: |policy|::OptionU64 = |policy|::rusage_timeval_to_ns(19000000000i64, 0i64);
     require_true(!overflow_timeval.some);
 
     // rusage maxrss: Linux (KiB * 1024) vs macOS (bytes * 1), plus overflow boundary.
-    let linux_maxrss: |bp|::OptionU64 = |bp|::rusage_maxrss_bytes(512i64, false);
+    let linux_maxrss: |policy|::OptionU64 = |policy|::rusage_maxrss_bytes(512i64, false);
     require_true(linux_maxrss.some && linux_maxrss.value == 524288u64);
-    let macos_maxrss: |bp|::OptionU64 = |bp|::rusage_maxrss_bytes(512i64, true);
+    let macos_maxrss: |policy|::OptionU64 = |policy|::rusage_maxrss_bytes(512i64, true);
     require_true(macos_maxrss.some && macos_maxrss.value == 512u64);
-    let negative_maxrss: |bp|::OptionU64 = |bp|::rusage_maxrss_bytes(-5i64, false);
+    let negative_maxrss: |policy|::OptionU64 = |policy|::rusage_maxrss_bytes(-5i64, false);
     require_true(!negative_maxrss.some);
-    let overflow_linux_maxrss: |bp|::OptionU64 = |bp|::rusage_maxrss_bytes(9223372036854775807i64, false);
+    let overflow_linux_maxrss: |policy|::OptionU64 = |policy|::rusage_maxrss_bytes(9223372036854775807i64, false);
     require_true(!overflow_linux_maxrss.some);
 
     // Single-pass private relative path validation.
-    require_true(|bp|::validate_private_relative_path("result"));
-    require_true(|bp|::validate_private_relative_path("a/b/c"));
-    require_true(|bp|::validate_private_relative_path("..."));
-    require_true(!|bp|::validate_private_relative_path(""));
-    require_true(!|bp|::validate_private_relative_path("/result"));
-    require_true(!|bp|::validate_private_relative_path("a/"));
-    require_true(!|bp|::validate_private_relative_path("a//b"));
-    require_true(!|bp|::validate_private_relative_path("."));
-    require_true(!|bp|::validate_private_relative_path("../result"));
+    require_true(|policy|::validate_private_relative_path("result"));
+    require_true(|policy|::validate_private_relative_path("a/b/c"));
+    require_true(|policy|::validate_private_relative_path("..."));
+    require_true(!|policy|::validate_private_relative_path(""));
+    require_true(!|policy|::validate_private_relative_path("/result"));
+    require_true(!|policy|::validate_private_relative_path("a/"));
+    require_true(!|policy|::validate_private_relative_path("a//b"));
+    require_true(!|policy|::validate_private_relative_path("."));
+    require_true(!|policy|::validate_private_relative_path("../result"));
 
     let nul_path: [u8; 3] = [97u8, 0u8, 98u8];
-    require_true(!|bp|::validate_private_relative_path(@nul_path[0u64..3u64]));
+    require_true(!|policy|::validate_private_relative_path(@nul_path[0u64..3u64]));
 
     // Segment length boundary: 255 ok, 256 rejected.
     mutable long_segment: [u8; 256];
     fill_a(@mutable long_segment[0u64..256u64], 0u64);
-    require_true(|bp|::validate_private_relative_path(@long_segment[0u64..255u64]));
-    require_true(!|bp|::validate_private_relative_path(@long_segment[0u64..256u64]));
+    require_true(|policy|::validate_private_relative_path(@long_segment[0u64..255u64]));
+    require_true(!|policy|::validate_private_relative_path(@long_segment[0u64..256u64]));
 
     // Private root contents: "a/in" (0..4), "a/out" (4..9), "a" (9..10), "a/b" (10..13)
     let pool: @[u8] = "a/ina/outaa/b";
-    let good_files: [|bp|::InitialFileSpec; 2] = [
-        |bp|::InitialFileSpec {
-            path: |bp|::PathSpan { start: 0u64, len: 4u64 },
+    let good_files: [|policy|::InitialFileSpec; 2] = [
+        |policy|::InitialFileSpec {
+            path: |policy|::PathSpan { start: 0u64, len: 4u64 },
             byte_len: 1024u64
         },
-        |bp|::InitialFileSpec {
-            path: |bp|::PathSpan { start: 4u64, len: 5u64 },
+        |policy|::InitialFileSpec {
+            path: |policy|::PathSpan { start: 4u64, len: 5u64 },
             byte_len: 2048u64
         }
     ];
-    let outputs: [|bp|::PathSpan; 1] = [|bp|::PathSpan { start: 4u64, len: 5u64 }];
+    let outputs: [|policy|::PathSpan; 1] = [|policy|::PathSpan { start: 4u64, len: 5u64 }];
 
-    let protected_summary: |bp|::PrivateRootSummary = |bp|::validate_private_root_contents(pool, @good_files[0u64..2u64], @outputs[0u64..1u64], true);
-    require_true(protected_summary.status == |bp|::ROOT_OK && protected_summary.total_bytes == 3072u64 && protected_summary.read_only_count == 1u64
+    let protected_summary: |policy|::PrivateRootSummary = |policy|::validate_private_root_contents(pool, @good_files[0u64..2u64], @outputs[0u64..1u64], true);
+    require_true(protected_summary.status == |policy|::ROOT_OK && protected_summary.total_bytes == 3072u64 && protected_summary.read_only_count == 1u64
         && protected_summary.writable_count == 1u64);
 
     // Sorted outputs with earlier/duplicate/trailing entries exercise the O(F+O) merge cursor.
-    let dup_outputs: [|bp|::PathSpan; 3] = [
-        |bp|::PathSpan { start: 9u64, len: 1u64 },
-        |bp|::PathSpan { start: 4u64, len: 5u64 },
-        |bp|::PathSpan { start: 4u64, len: 5u64 }
+    let dup_outputs: [|policy|::PathSpan; 3] = [
+        |policy|::PathSpan { start: 9u64, len: 1u64 },
+        |policy|::PathSpan { start: 4u64, len: 5u64 },
+        |policy|::PathSpan { start: 4u64, len: 5u64 }
     ];
-    let dup_summary: |bp|::PrivateRootSummary = |bp|::validate_private_root_contents(pool, @good_files[0u64..2u64], @dup_outputs[0u64..3u64], true);
-    require_true(dup_summary.status == |bp|::ROOT_OK && dup_summary.read_only_count == 1u64 && dup_summary.writable_count == 1u64);
+    let dup_summary: |policy|::PrivateRootSummary = |policy|::validate_private_root_contents(pool, @good_files[0u64..2u64], @dup_outputs[0u64..3u64], true);
+    require_true(dup_summary.status == |policy|::ROOT_OK && dup_summary.read_only_count == 1u64 && dup_summary.writable_count == 1u64);
 
-    let writable_summary: |bp|::PrivateRootSummary = |bp|::validate_private_root_contents(pool, @good_files[0u64..2u64], @outputs[0u64..1u64], false);
-    require_true(writable_summary.status == |bp|::ROOT_OK && writable_summary.read_only_count == 0u64 && writable_summary.writable_count == 2u64);
+    let writable_summary: |policy|::PrivateRootSummary = |policy|::validate_private_root_contents(pool, @good_files[0u64..2u64], @outputs[0u64..1u64], false);
+    require_true(writable_summary.status == |policy|::ROOT_OK && writable_summary.read_only_count == 0u64 && writable_summary.writable_count == 2u64);
 
     // Seed file "a" cannot also be a parent directory of "a/b".
-    let conflict_files: [|bp|::InitialFileSpec; 2] = [
-        |bp|::InitialFileSpec {
-            path: |bp|::PathSpan { start: 9u64, len: 1u64 },
+    let conflict_files: [|policy|::InitialFileSpec; 2] = [
+        |policy|::InitialFileSpec {
+            path: |policy|::PathSpan { start: 9u64, len: 1u64 },
             byte_len: 0u64
         },
-        |bp|::InitialFileSpec {
-            path: |bp|::PathSpan { start: 10u64, len: 3u64 },
+        |policy|::InitialFileSpec {
+            path: |policy|::PathSpan { start: 10u64, len: 3u64 },
             byte_len: 0u64
         }
     ];
-    let conflict_summary: |bp|::PrivateRootSummary = |bp|::validate_private_root_contents(pool, @conflict_files[0u64..2u64], @outputs[0u64..0u64], true);
-    require_true(conflict_summary.status == |bp|::ROOT_ERR_FILE_IS_PARENT);
+    let conflict_summary: |policy|::PrivateRootSummary = |policy|::validate_private_root_contents(pool, @conflict_files[0u64..2u64], @outputs[0u64..0u64], true);
+    require_true(conflict_summary.status == |policy|::ROOT_ERR_FILE_IS_PARENT);
 
     // Aggregate size exceeding 64 MiB fails closed.
-    let huge_files: [|bp|::InitialFileSpec; 2] = [
-        |bp|::InitialFileSpec {
-            path: |bp|::PathSpan { start: 0u64, len: 4u64 },
+    let huge_files: [|policy|::InitialFileSpec; 2] = [
+        |policy|::InitialFileSpec {
+            path: |policy|::PathSpan { start: 0u64, len: 4u64 },
             byte_len: 67108864u64
         },
-        |bp|::InitialFileSpec {
-            path: |bp|::PathSpan { start: 4u64, len: 5u64 },
+        |policy|::InitialFileSpec {
+            path: |policy|::PathSpan { start: 4u64, len: 5u64 },
             byte_len: 1u64
         }
     ];
-    let capacity_summary: |bp|::PrivateRootSummary = |bp|::validate_private_root_contents(pool, @huge_files[0u64..2u64], @outputs[0u64..0u64], true);
-    require_true(capacity_summary.status == |bp|::ROOT_ERR_CAPACITY);
+    let capacity_summary: |policy|::PrivateRootSummary = |policy|::validate_private_root_contents(pool, @huge_files[0u64..2u64], @outputs[0u64..0u64], true);
+    require_true(capacity_summary.status == |policy|::ROOT_ERR_CAPACITY);
 
     // Capture limits validation, cleanup reserve clamping, and strict vs truncating chunk steps.
-    let good_cap: |bp|::BoundedCaptureLimits = |bp|::BoundedCaptureLimits {
+    let good_capacity: |policy|::BoundedCaptureLimits = |policy|::BoundedCaptureLimits {
         stdout_bytes: 64u64,
         stderr_bytes: 32u64,
         timeout_ns: 4000u64,
         cleanup_timeout_ns: 2000u64,
         poll_interval_ns: 10u64
     };
-    require_true(|bp|::validate_capture_limits(good_cap) == |bp|::CAPTURE_OK);
-    require_true(|bp|::compute_cleanup_reserve_ns(good_cap) == 1000u64);
-    let short_cleanup: |bp|::BoundedCaptureLimits = |bp|::BoundedCaptureLimits {
+    require_true(|policy|::validate_capture_limits(good_capacity) == |policy|::CAPTURE_OK);
+    require_true(|policy|::compute_cleanup_reserve_ns(good_capacity) == 1000u64);
+    let short_cleanup: |policy|::BoundedCaptureLimits = |policy|::BoundedCaptureLimits {
         stdout_bytes: 64u64,
         stderr_bytes: 32u64,
         timeout_ns: 4000u64,
         cleanup_timeout_ns: 250u64,
         poll_interval_ns: 10u64
     };
-    require_true(|bp|::compute_cleanup_reserve_ns(short_cleanup) == 250u64);
-    let zero_poll: |bp|::BoundedCaptureLimits = |bp|::BoundedCaptureLimits {
+    require_true(|policy|::compute_cleanup_reserve_ns(short_cleanup) == 250u64);
+    let zero_poll: |policy|::BoundedCaptureLimits = |policy|::BoundedCaptureLimits {
         stdout_bytes: 64u64,
         stderr_bytes: 32u64,
         timeout_ns: 4000u64,
         cleanup_timeout_ns: 250u64,
         poll_interval_ns: 0u64
     };
-    require_true(|bp|::validate_capture_limits(zero_poll) == |bp|::CAPTURE_ERR_INVALID_LIMITS);
+    require_true(|policy|::validate_capture_limits(zero_poll) == |policy|::CAPTURE_ERR_INVALID_LIMITS);
 
     // Strict mode checks stream limit BEFORE charging aggregate budget.
-    mutable strict_budget: |bp|::BoundedCaptureBudget = |bp|::budget_init(20u64);
-    let strict_over: |bp|::CaptureChunkOutcome = |bp|::capture_stream_chunk_step(6u64, 10u64, 5u64, false, @mutable strict_budget);
-    require_true(strict_over.status == |bp|::CAPTURE_ERR_OVERFLOW && strict_budget.observed == 0u64);
-    let strict_ok: |bp|::CaptureChunkOutcome = |bp|::capture_stream_chunk_step(6u64, 10u64, 4u64, false, @mutable strict_budget);
-    require_true(strict_ok.status == |bp|::CAPTURE_OK && strict_ok.new_len == 10u64 && strict_ok.kept_bytes == 4u64 && !strict_ok.truncated && strict_budget.observed == 4u64);
+    mutable strict_budget: |policy|::BoundedCaptureBudget = |policy|::budget_init(20u64);
+    let strict_over: |policy|::CaptureChunkOutcome = |policy|::capture_stream_chunk_step(6u64, 10u64, 5u64, false, @mutable strict_budget);
+    require_true(strict_over.status == |policy|::CAPTURE_ERR_OVERFLOW && strict_budget.observed == 0u64);
+    let strict_ok: |policy|::CaptureChunkOutcome = |policy|::capture_stream_chunk_step(6u64, 10u64, 4u64, false, @mutable strict_budget);
+    require_true(strict_ok.status == |policy|::CAPTURE_OK && strict_ok.new_len == 10u64 && strict_ok.kept_bytes == 4u64 && !strict_ok.truncated
+        && strict_budget.observed == 4u64);
 
     // Truncating mode charges full chunk against drain budget and clamps kept bytes to stream limit.
-    mutable trunc_budget: |bp|::BoundedCaptureBudget = |bp|::budget_init(15u64);
-    let trunc_ok: |bp|::CaptureChunkOutcome = |bp|::capture_stream_chunk_step(6u64, 10u64, 12u64, true, @mutable trunc_budget);
-    require_true(trunc_ok.status == |bp|::CAPTURE_OK && trunc_ok.new_len == 10u64 && trunc_ok.kept_bytes == 4u64 && trunc_ok.truncated && trunc_budget.observed == 12u64);
-    let trunc_agg_over: |bp|::CaptureChunkOutcome = |bp|::capture_stream_chunk_step(10u64, 10u64, 4u64, true, @mutable trunc_budget);
-    require_true(trunc_agg_over.status == |bp|::CAPTURE_ERR_AGGREGATE_OVERFLOW && trunc_budget.observed == 12u64);
+    mutable trunc_budget: |policy|::BoundedCaptureBudget = |policy|::budget_init(15u64);
+    let trunc_ok: |policy|::CaptureChunkOutcome = |policy|::capture_stream_chunk_step(6u64, 10u64, 12u64, true, @mutable trunc_budget);
+    require_true(trunc_ok.status == |policy|::CAPTURE_OK && trunc_ok.new_len == 10u64 && trunc_ok.kept_bytes == 4u64 && trunc_ok.truncated && trunc_budget.observed == 12u64);
+    let trunc_agg_over: |policy|::CaptureChunkOutcome = |policy|::capture_stream_chunk_step(10u64, 10u64, 4u64, true, @mutable trunc_budget);
+    require_true(trunc_agg_over.status == |policy|::CAPTURE_ERR_AGGREGATE_OVERFLOW && trunc_budget.observed == 12u64);
 }
 
 public machine test_container_lifecycle_descriptors_and_windows_job_observer()
@@ -331,33 +332,33 @@ public machine test_container_lifecycle_descriptors_and_windows_job_observer()
     crashes? Trap
 {
     // 1. Unix killpg EPERM/ESRCH termination and finish lifecycle gates.
-    require_true(|cwj|::classify_unix_kill_group_result(true, 0i32, false) == |cwj|::TERMINATE_CLOSED);
-    require_true(|cwj|::classify_unix_kill_group_result(false, |cwj|::UNIX_ERRNO_ESRCH, false) == |cwj|::TERMINATE_CLOSED);
-    require_true(|cwj|::classify_unix_kill_group_result(false, |cwj|::UNIX_ERRNO_EPERM, false) == |cwj|::TERMINATE_NEEDS_REAP_AND_RETRY);
-    require_true(|cwj|::classify_unix_kill_group_result(false, |cwj|::UNIX_ERRNO_EPERM, true) == |cwj|::TERMINATE_ERROR);
+    require_true(|container_and_windows_job|::classify_unix_kill_group_result(true, 0i32, false) == |container_and_windows_job|::TERMINATE_CLOSED);
+    require_true(|container_and_windows_job|::classify_unix_kill_group_result(false, |container_and_windows_job|::UNIX_ERRNO_ESRCH, false) == |container_and_windows_job|::TERMINATE_CLOSED);
+    require_true(|container_and_windows_job|::classify_unix_kill_group_result(false, |container_and_windows_job|::UNIX_ERRNO_EPERM, false) == |container_and_windows_job|::TERMINATE_NEEDS_REAP_AND_RETRY);
+    require_true(|container_and_windows_job|::classify_unix_kill_group_result(false, |container_and_windows_job|::UNIX_ERRNO_EPERM, true) == |container_and_windows_job|::TERMINATE_ERROR);
 
-    mutable container: |cwj|::ContainerLifecycleState = |cwj|::container_init();
-    require_true(|cwj|::container_drop_needs_cleanup(@container));
-    require_true(|cwj|::container_try_finish(@mutable container) == |cwj|::FINISH_ERR_CONTAINER_NOT_CLOSED);
-    |cwj|::container_mark_closed(@mutable container);
-    require_true(|cwj|::container_try_finish(@mutable container) == |cwj|::FINISH_ERR_NOT_REAPED);
-    |cwj|::container_mark_reaped(@mutable container);
-    require_true(|cwj|::container_try_finish(@mutable container) == |cwj|::FINISH_OK);
-    require_true(!|cwj|::container_drop_needs_cleanup(@container));
+    mutable container: |container_and_windows_job|::ContainerLifecycleState = |container_and_windows_job|::container_init();
+    require_true(|container_and_windows_job|::container_drop_needs_cleanup(@container));
+    require_true(|container_and_windows_job|::container_try_finish(@mutable container) == |container_and_windows_job|::FINISH_ERR_CONTAINER_NOT_CLOSED);
+    |container_and_windows_job|::container_mark_closed(@mutable container);
+    require_true(|container_and_windows_job|::container_try_finish(@mutable container) == |container_and_windows_job|::FINISH_ERR_NOT_REAPED);
+    |container_and_windows_job|::container_mark_reaped(@mutable container);
+    require_true(|container_and_windows_job|::container_try_finish(@mutable container) == |container_and_windows_job|::FINISH_OK);
+    require_true(!|container_and_windows_job|::container_drop_needs_cleanup(@container));
 
     // 2. Unix `/dev/fd` private descriptor parser (`>= 3`).
-    require_true(!|cwj|::parse_private_descriptor_name("").valid);
-    require_true(!|cwj|::parse_private_descriptor_name("0").valid);
-    require_true(!|cwj|::parse_private_descriptor_name("2").valid);
-    let fd3: |cwj|::DescriptorParseResult = |cwj|::parse_private_descriptor_name("3");
-    let fd128: |cwj|::DescriptorParseResult = |cwj|::parse_private_descriptor_name("128");
+    require_true(!|container_and_windows_job|::parse_private_descriptor_name("").valid);
+    require_true(!|container_and_windows_job|::parse_private_descriptor_name("0").valid);
+    require_true(!|container_and_windows_job|::parse_private_descriptor_name("2").valid);
+    let fd3: |container_and_windows_job|::DescriptorParseResult = |container_and_windows_job|::parse_private_descriptor_name("3");
+    let fd128: |container_and_windows_job|::DescriptorParseResult = |container_and_windows_job|::parse_private_descriptor_name("128");
     require_true(fd3.valid && fd3.descriptor == 3i32);
     require_true(fd128.valid && fd128.descriptor == 128i32);
-    require_true(!|cwj|::parse_private_descriptor_name("4a").valid);
-    require_true(!|cwj|::parse_private_descriptor_name("999999999999").valid);
+    require_true(!|container_and_windows_job|::parse_private_descriptor_name("4a").valid);
+    require_true(!|container_and_windows_job|::parse_private_descriptor_name("999999999999").valid);
 
     // 3. Windows Job Object limit conversion & completion-port notification state.
-    let valid_limits: |bp|::BoundedProcessLimits = |bp|::BoundedProcessLimits {
+    let valid_limits: |policy|::BoundedProcessLimits = |policy|::BoundedProcessLimits {
         cpu_seconds: 15u64,
         address_space_bytes: 67108864u64,
         file_size_bytes: 1048576u64,
@@ -366,11 +367,11 @@ public machine test_container_lifecycle_descriptors_and_windows_job_observer()
         process_memory_bytes: 33554432u64,
         aggregate_memory_bytes: 67108864u64
     };
-    let job_limits: |cwj|::WindowsJobLimitsResult = |cwj|::build_windows_job_limits(valid_limits);
-    require_true(job_limits.status == |cwj|::JOB_LIMIT_OK && job_limits.active_processes == 4u32 && job_limits.aggregate_cpu_ticks == 150000000i64);
+    let job_limits: |container_and_windows_job|::WindowsJobLimitsResult = |container_and_windows_job|::build_windows_job_limits(valid_limits);
+    require_true(job_limits.status == |container_and_windows_job|::JOB_LIMIT_OK && job_limits.active_processes == 4u32 && job_limits.aggregate_cpu_ticks == 150000000i64);
 
-    let cpu_overflow: |bp|::BoundedProcessLimits = |bp|::BoundedProcessLimits {
-        cpu_seconds: |cwj|::MAX_WINDOWS_CPU_SECONDS + 1u64,
+    let cpu_overflow: |policy|::BoundedProcessLimits = |policy|::BoundedProcessLimits {
+        cpu_seconds: |container_and_windows_job|::MAX_WINDOWS_CPU_SECONDS + 1u64,
         address_space_bytes: 67108864u64,
         file_size_bytes: 1048576u64,
         open_files: 16u64,
@@ -378,48 +379,72 @@ public machine test_container_lifecycle_descriptors_and_windows_job_observer()
         process_memory_bytes: 33554432u64,
         aggregate_memory_bytes: 67108864u64
     };
-    require_true(|cwj|::build_windows_job_limits(cpu_overflow).status == |cwj|::JOB_LIMIT_ERR_CPU_OVERFLOW);
+    require_true(|container_and_windows_job|::build_windows_job_limits(cpu_overflow).status == |container_and_windows_job|::JOB_LIMIT_ERR_CPU_OVERFLOW);
 
-    mutable job_state: |cwj|::WindowsJobObserverState = |cwj|::windows_job_observer_init(777u64);
-    require_true(|cwj|::windows_job_process_notification(@mutable job_state, 999u64, |cwj|::JOB_MSG_ACTIVE_PROCESS_ZERO) == |cwj|::JOB_NOTIFY_ERR_KEY_MISMATCH);
-    require_true(|cwj|::windows_job_process_notification(@mutable job_state, 777u64, |cwj|::JOB_MSG_END_OF_JOB_TIME) == |cwj|::JOB_NOTIFY_OK);
-    require_true(|cwj|::windows_job_process_notification(@mutable job_state, 777u64, |cwj|::JOB_MSG_JOB_MEMORY_LIMIT) == |cwj|::JOB_NOTIFY_OK);
-    require_true(!|cwj|::windows_job_is_complete(@job_state));
+    mutable job_state: |container_and_windows_job|::WindowsJobObserverState = |container_and_windows_job|::windows_job_observer_init(777u64);
+    require_true(|container_and_windows_job|::windows_job_process_notification(
+        @mutable job_state,
+        999u64,
+        |container_and_windows_job|::JOB_MSG_ACTIVE_PROCESS_ZERO
+    ) == |container_and_windows_job|::JOB_NOTIFY_ERR_KEY_MISMATCH);
+    require_true(|container_and_windows_job|::windows_job_process_notification(@mutable job_state, 777u64, |container_and_windows_job|::JOB_MSG_END_OF_JOB_TIME) == |container_and_windows_job|::JOB_NOTIFY_OK);
+    require_true(|container_and_windows_job|::windows_job_process_notification(
+        @mutable job_state,
+        777u64,
+        |container_and_windows_job|::JOB_MSG_JOB_MEMORY_LIMIT
+    ) == |container_and_windows_job|::JOB_NOTIFY_OK);
+    require_true(!|container_and_windows_job|::windows_job_is_complete(@job_state));
     job_state.primary_exited = true;
-    require_true(!|cwj|::windows_job_is_complete(@job_state));
-    require_true(|cwj|::windows_job_process_notification(@mutable job_state, 777u64, |cwj|::JOB_MSG_ACTIVE_PROCESS_ZERO) == |cwj|::JOB_NOTIFY_OK);
-    require_true(|cwj|::windows_job_is_complete(@job_state) && job_state.limits_reached_mask == (|cwj|::LIMIT_MASK_AGGREGATE_CPU | |cwj|::LIMIT_MASK_AGGREGATE_MEMORY));
+    require_true(!|container_and_windows_job|::windows_job_is_complete(@job_state));
+    require_true(|container_and_windows_job|::windows_job_process_notification(
+        @mutable job_state,
+        777u64,
+        |container_and_windows_job|::JOB_MSG_ACTIVE_PROCESS_ZERO
+    ) == |container_and_windows_job|::JOB_NOTIFY_OK);
+    require_true(|container_and_windows_job|::windows_job_is_complete(@job_state) && job_state.limits_reached_mask == (|container_and_windows_job|::LIMIT_MASK_AGGREGATE_CPU | |container_and_windows_job|::LIMIT_MASK_AGGREGATE_MEMORY));
 
     // 4. Windows DEBUG_ONLY_THIS_PROCESS observer & ResumeThread classification.
-    mutable dbg: |cwj|::WindowsDebugObserverState = |cwj|::windows_debug_observer_init(500u32);
+    mutable dbg: |container_and_windows_job|::WindowsDebugObserverState = |container_and_windows_job|::windows_debug_observer_init(500u32);
     // Initial loader breakpoint handled once; second breakpoint forwarded unhandled.
-    let bp1: |cwj|::DebugEventStepResult = |cwj|::windows_debug_observer_step(
+    let bp1: |container_and_windows_job|::DebugEventStepResult = |container_and_windows_job|::windows_debug_observer_step(
         @mutable dbg,
-        |cwj|::DEBUG_EVENT_EXCEPTION,
+        |container_and_windows_job|::DEBUG_EVENT_EXCEPTION,
         500u32,
         true,
-        |cwj|::STATUS_BREAKPOINT
+        |container_and_windows_job|::STATUS_BREAKPOINT
     );
-    require_true(bp1.continue_disposition == |cwj|::DEBUG_CONTINUE_HANDLED && !bp1.should_stop && !dbg.abnormal_termination);
-    let bp2: |cwj|::DebugEventStepResult = |cwj|::windows_debug_observer_step(
+    require_true(bp1.continue_disposition == |container_and_windows_job|::DEBUG_CONTINUE_HANDLED && !bp1.should_stop && !dbg.abnormal_termination);
+    let bp2: |container_and_windows_job|::DebugEventStepResult = |container_and_windows_job|::windows_debug_observer_step(
         @mutable dbg,
-        |cwj|::DEBUG_EVENT_EXCEPTION,
+        |container_and_windows_job|::DEBUG_EVENT_EXCEPTION,
         500u32,
         true,
-        |cwj|::STATUS_BREAKPOINT
+        |container_and_windows_job|::STATUS_BREAKPOINT
     );
-    require_true(bp2.continue_disposition == |cwj|::DEBUG_CONTINUE_NOT_HANDLED && !dbg.abnormal_termination);
+    require_true(bp2.continue_disposition == |container_and_windows_job|::DEBUG_CONTINUE_NOT_HANDLED && !dbg.abnormal_termination);
     // Second-chance exception on child PID marks abnormal termination.
-    let crash_ev: |cwj|::DebugEventStepResult = |cwj|::windows_debug_observer_step(@mutable dbg, |cwj|::DEBUG_EVENT_EXCEPTION, 500u32, false, 3221225477u32);
-    require_true(crash_ev.continue_disposition == |cwj|::DEBUG_CONTINUE_NOT_HANDLED && dbg.abnormal_termination);
+    let crash_ev: |container_and_windows_job|::DebugEventStepResult = |container_and_windows_job|::windows_debug_observer_step(
+        @mutable dbg,
+        |container_and_windows_job|::DEBUG_EVENT_EXCEPTION,
+        500u32,
+        false,
+        3221225477u32
+    );
+    require_true(crash_ev.continue_disposition == |container_and_windows_job|::DEBUG_CONTINUE_NOT_HANDLED && dbg.abnormal_termination);
     // Exit on child PID stops event loop.
-    let exit_ev: |cwj|::DebugEventStepResult = |cwj|::windows_debug_observer_step(@mutable dbg, |cwj|::DEBUG_EVENT_EXIT_PROCESS, 500u32, false, 0u32);
+    let exit_ev: |container_and_windows_job|::DebugEventStepResult = |container_and_windows_job|::windows_debug_observer_step(
+        @mutable dbg,
+        |container_and_windows_job|::DEBUG_EVENT_EXIT_PROCESS,
+        500u32,
+        false,
+        0u32
+    );
     require_true(exit_ev.should_stop && dbg.exited);
 
-    require_true(|cwj|::classify_resume_thread_count(1u32) == |cwj|::RESUME_DONE);
-    require_true(|cwj|::classify_resume_thread_count(2u32) == |cwj|::RESUME_CONTINUE);
-    require_true(|cwj|::classify_resume_thread_count(0u32) == |cwj|::RESUME_ERR_NOT_SUSPENDED);
-    require_true(|cwj|::classify_resume_thread_count(4294967295u32) == |cwj|::RESUME_ERR_API_FAILED);
+    require_true(|container_and_windows_job|::classify_resume_thread_count(1u32) == |container_and_windows_job|::RESUME_DONE);
+    require_true(|container_and_windows_job|::classify_resume_thread_count(2u32) == |container_and_windows_job|::RESUME_CONTINUE);
+    require_true(|container_and_windows_job|::classify_resume_thread_count(0u32) == |container_and_windows_job|::RESUME_ERR_NOT_SUSPENDED);
+    require_true(|container_and_windows_job|::classify_resume_thread_count(4294967295u32) == |container_and_windows_job|::RESUME_ERR_API_FAILED);
 }
 
 public machine test_linux_spawn_trampoline_wire_and_relocation()
@@ -427,28 +452,28 @@ public machine test_linux_spawn_trampoline_wire_and_relocation()
     crashes? Trap
 {
     // 1. Launch flags and descriptor relocation fast path (`fd >= 4` skips dup2/close).
-    let flags: u32 = |lsw|::build_launch_flags(true, false, true);
-    require_true(flags == (|lsw|::FLAG_CREATE_PRIVATE_FILES | |lsw|::FLAG_HAS_PRIVATE_ROOT));
-    require_true(|lsw|::descriptor_needs_relocation(0i32));
-    require_true(|lsw|::descriptor_needs_relocation(3i32));
-    require_true(!|lsw|::descriptor_needs_relocation(4i32));
-    require_true(!|lsw|::descriptor_needs_relocation(17i32));
+    let flags: u32 = |spawn_wire|::build_launch_flags(true, false, true);
+    require_true(flags == (|spawn_wire|::FLAG_CREATE_PRIVATE_FILES | |spawn_wire|::FLAG_HAS_PRIVATE_ROOT));
+    require_true(|spawn_wire|::descriptor_needs_relocation(0i32));
+    require_true(|spawn_wire|::descriptor_needs_relocation(3i32));
+    require_true(!|spawn_wire|::descriptor_needs_relocation(4i32));
+    require_true(!|spawn_wire|::descriptor_needs_relocation(17i32));
 
     // 2. SCM_RIGHTS 64-fd batch planning (retained + image + optional sender).
-    let b0: |lsw|::ScmBatchPlan = |lsw|::plan_scm_rights_batches(0u64, false, false);
+    let b0: |spawn_wire|::ScmBatchPlan = |spawn_wire|::plan_scm_rights_batches(0u64, false, false);
     require_true(b0.total_descriptors == 0u64 && b0.batch_count == 0u64);
-    let b1: |lsw|::ScmBatchPlan = |lsw|::plan_scm_rights_batches(63u64, true, false);
+    let b1: |spawn_wire|::ScmBatchPlan = |spawn_wire|::plan_scm_rights_batches(63u64, true, false);
     require_true(b1.total_descriptors == 64u64 && b1.batch_count == 1u64);
-    let b2: |lsw|::ScmBatchPlan = |lsw|::plan_scm_rights_batches(63u64, true, true);
+    let b2: |spawn_wire|::ScmBatchPlan = |spawn_wire|::plan_scm_rights_batches(63u64, true, true);
     require_true(b2.total_descriptors == 65u64 && b2.batch_count == 2u64);
 
     // 3. Header + rlimit little-endian wire encoding ("OMBP" magic + 2 rlimits = 52 bytes).
-    let rlimits: [|lsw|::LinuxRlimitEntry; 2] = [
-        |lsw|::LinuxRlimitEntry { resource_id: 4i32, soft_limit: 0u64, hard_limit: 0u64 },
-        |lsw|::LinuxRlimitEntry { resource_id: 7i32, soft_limit: 64u64, hard_limit: 128u64 }
+    let rlimits: [|spawn_wire|::LinuxRlimitEntry; 2] = [
+        |spawn_wire|::LinuxRlimitEntry { resource_id: 4i32, soft_limit: 0u64, hard_limit: 0u64 },
+        |spawn_wire|::LinuxRlimitEntry { resource_id: 7i32, soft_limit: 64u64, hard_limit: 128u64 }
     ];
     mutable payload: [u8; 64];
-    let encoded: |lsw|::LaunchEncodeResult = |lsw|::encode_launch_header_and_rlimits(@mutable payload[..], flags, @rlimits[..]);
+    let encoded: |spawn_wire|::LaunchEncodeResult = |spawn_wire|::encode_launch_header_and_rlimits(@mutable payload[..], flags, @rlimits[..]);
     require_true(encoded.ok && encoded.bytes_written == 52u64);
     // "OMBP" in little-endian: 0x50, 0x42, 0x4D, 0x4F
     require_true(payload[0u64] == 80u8 && payload[1u64] == 66u8 && payload[2u64] == 77u8 && payload[3u64] == 79u8);
@@ -457,31 +482,31 @@ public machine test_linux_spawn_trampoline_wire_and_relocation()
     // Too-small buffer rejected cleanly without partial header/rlimit writes.
     mutable short_payload: [u8; 30];
     fill_a(@mutable short_payload[..], 0u64);
-    let short_res: |lsw|::LaunchEncodeResult = |lsw|::encode_launch_header_and_rlimits(@mutable short_payload[..], flags, @rlimits[..]);
+    let short_res: |spawn_wire|::LaunchEncodeResult = |spawn_wire|::encode_launch_header_and_rlimits(@mutable short_payload[..], flags, @rlimits[..]);
     require_true(!short_res.ok && short_res.bytes_written == 0u64 && short_payload[0u64] == 97u8 && short_payload[12u64] == 97u8);
 
     // 4. Spawn reply and 152-byte completion frame decoding.
     let reply_ok_bytes: [u8; 8] = [0u8, 0u8, 0u8, 0u8, 122u8, 1u8, 0u8, 0u8]; // pid = 378
-    let reply_ok: |lsw|::SpawnReplyResult = |lsw|::decode_spawn_reply(@reply_ok_bytes[..]);
-    require_true(reply_ok.status == |lsw|::REPLY_SPAWNED_OK && reply_ok.target_pid == 378i32);
+    let reply_ok: |spawn_wire|::SpawnReplyResult = |spawn_wire|::decode_spawn_reply(@reply_ok_bytes[..]);
+    require_true(reply_ok.status == |spawn_wire|::REPLY_SPAWNED_OK && reply_ok.target_pid == 378i32);
 
-    let reply_err_bytes: [u8; 8] = [1u8, 0u8, 0u8, 0u8, 2u8, 0u8, 0u8, 0u8]; // errno = ENOENT (2)
-    let reply_err: |lsw|::SpawnReplyResult = |lsw|::decode_spawn_reply(@reply_err_bytes[..]);
-    require_true(reply_err.status == |lsw|::REPLY_SPAWN_ERROR && reply_err.error_number == 2i32);
-    require_true(|lsw|::decode_spawn_reply(@reply_ok_bytes[0u64..7u64]).status == |lsw|::REPLY_TRUNCATED);
+    let reply_error_bytes: [u8; 8] = [1u8, 0u8, 0u8, 0u8, 2u8, 0u8, 0u8, 0u8]; // errno = ENOENT (2)
+    let reply_error: |spawn_wire|::SpawnReplyResult = |spawn_wire|::decode_spawn_reply(@reply_error_bytes[..]);
+    require_true(reply_error.status == |spawn_wire|::REPLY_SPAWN_ERROR && reply_error.error_number == 2i32);
+    require_true(|spawn_wire|::decode_spawn_reply(@reply_ok_bytes[0u64..7u64]).status == |spawn_wire|::REPLY_TRUNCATED);
 
     mutable completion: [u8; 152];
     completion[0u64] = 9u8; // SIGKILL wait status
-    let comp_ok: |lsw|::CompletionFrameResult = |lsw|::decode_completion_frame_header(@completion[..]);
+    let comp_ok: |spawn_wire|::CompletionFrameResult = |spawn_wire|::decode_completion_frame_header(@completion[..]);
     require_true(comp_ok.valid && comp_ok.raw_exit_status == 9i32 && comp_ok.rusage_offset == 8u64 && comp_ok.rusage_length == 144u64);
-    require_true(!|lsw|::decode_completion_frame_header(@completion[0u64..151u64]).valid);
+    require_true(!|spawn_wire|::decode_completion_frame_header(@completion[0u64..151u64]).valid);
 
     // 5. PATH candidate count planning.
-    let direct: |lsw|::ProgramCandidatePlan = |lsw|::plan_program_lookup_candidates("/bin/true", true, "/usr/bin:/bin");
+    let direct: |spawn_wire|::ProgramCandidatePlan = |spawn_wire|::plan_program_lookup_candidates("/bin/true", true, "/usr/bin:/bin");
     require_true(direct.is_direct_path && direct.candidate_count == 1u64);
-    let searched: |lsw|::ProgramCandidatePlan = |lsw|::plan_program_lookup_candidates("sh", true, "/usr/local/bin:/usr/bin:/bin");
+    let searched: |spawn_wire|::ProgramCandidatePlan = |spawn_wire|::plan_program_lookup_candidates("sh", true, "/usr/local/bin:/usr/bin:/bin");
     require_true(!searched.is_direct_path && searched.candidate_count == 3u64);
-    let no_path: |lsw|::ProgramCandidatePlan = |lsw|::plan_program_lookup_candidates("sh", false, "");
+    let no_path: |spawn_wire|::ProgramCandidatePlan = |spawn_wire|::plan_program_lookup_candidates("sh", false, "");
     require_true(!no_path.is_direct_path && no_path.candidate_count == 1u64);
 }
 
@@ -490,76 +515,81 @@ public machine test_linux_trampoline_child_decode_relocation_and_hardening()
     crashes? Trap
 {
     // 1. Round-trip parent encode -> child decode of "OMBP" header + rlimits.
-    let flags: u32 = |lsw|::build_launch_flags(true, true, true);
-    let rlimits: [|lsw|::LinuxRlimitEntry; 2] = [
-        |lsw|::LinuxRlimitEntry { resource_id: 4i32, soft_limit: 0u64, hard_limit: 0u64 },
-        |lsw|::LinuxRlimitEntry { resource_id: 7i32, soft_limit: 32u64, hard_limit: 64u64 }
+    let flags: u32 = |spawn_wire|::build_launch_flags(true, true, true);
+    let rlimits: [|spawn_wire|::LinuxRlimitEntry; 2] = [
+        |spawn_wire|::LinuxRlimitEntry { resource_id: 4i32, soft_limit: 0u64, hard_limit: 0u64 },
+        |spawn_wire|::LinuxRlimitEntry { resource_id: 7i32, soft_limit: 32u64, hard_limit: 64u64 }
     ];
     mutable payload: [u8; 64];
-    let encoded: |lsw|::LaunchEncodeResult = |lsw|::encode_launch_header_and_rlimits(@mutable payload[..], flags, @rlimits[..]);
+    let encoded: |spawn_wire|::LaunchEncodeResult = |spawn_wire|::encode_launch_header_and_rlimits(@mutable payload[..], flags, @rlimits[..]);
     require_true(encoded.ok && encoded.bytes_written == 52u64);
 
-    mutable decoded_rlimits: [|lsw|::LinuxRlimitEntry; 2];
-    let decoded: |lt|::DecodedLaunchHeader = |lt|::decode_launch_header_and_rlimits(@payload[0u64..52u64], @mutable decoded_rlimits[..]);
-    require_true(decoded.status == |lt|::DECODE_OK && decoded.create_private_files && decoded.has_current_dir && decoded.has_private_root);
+    mutable decoded_rlimits: [|spawn_wire|::LinuxRlimitEntry; 2];
+    let decoded: |trampoline|::DecodedLaunchHeader = |trampoline|::decode_launch_header_and_rlimits(@payload[0u64..52u64], @mutable decoded_rlimits[..]);
+    require_true(decoded.status == |trampoline|::DECODE_OK && decoded.create_private_files && decoded.has_current_dir && decoded.has_private_root);
     require_true(decoded.limit_count == 2u64 && decoded.bytes_consumed == 52u64);
     require_true(decoded_rlimits[0u64].resource_id == 4i32 && decoded_rlimits[1u64].resource_id == 7i32 && decoded_rlimits[1u64].hard_limit == 64u64);
 
     // Bad magic and truncated payload rejected.
     payload[0u64] = 0u8;
-    require_true(|lt|::decode_launch_header_and_rlimits(@payload[0u64..52u64], @mutable decoded_rlimits[..]).status == |lt|::DECODE_ERR_BAD_MAGIC);
-    require_true(|lt|::validate_seccomp_word_byte_count(24u64));
-    require_true(!|lt|::validate_seccomp_word_byte_count(20u64));
+    require_true(|trampoline|::decode_launch_header_and_rlimits(@payload[0u64..52u64], @mutable decoded_rlimits[..]).status == |trampoline|::DECODE_ERR_BAD_MAGIC);
+    require_true(|trampoline|::validate_seccomp_word_byte_count(24u64));
+    require_true(!|trampoline|::validate_seccomp_word_byte_count(20u64));
 
     // 2. 64-bit CmsgHdr SCM_RIGHTS ancillary buffer parsing (two descriptors: fd 9 and fd 12).
-    mutable cmsg_buf: [u8; 24];
-    cmsg_buf[0u64] = 24u8; // cmsg_len = 16 + 2 * 4 = 24
-    cmsg_buf[8u64] = 1u8; // SOL_SOCKET = 1
-    cmsg_buf[12u64] = 1u8; // SCM_RIGHTS = 1
-    cmsg_buf[16u64] = 9u8; // fd 9
-    cmsg_buf[20u64] = 12u8; // fd 12
-    mutable parsed_fds: [i32; 4];
-    let parsed: |lt|::ScmRightsParseResult = |lt|::parse_scm_rights_cmsg_buffer(1u64, 70u8, @cmsg_buf[..], @mutable parsed_fds[..]);
+    mutable cmsg_buffer: [u8; 24];
+    cmsg_buffer[0u64] = 24u8; // cmsg_len = 16 + 2 * 4 = 24
+    cmsg_buffer[8u64] = 1u8; // SOL_SOCKET = 1
+    cmsg_buffer[12u64] = 1u8; // SCM_RIGHTS = 1
+    cmsg_buffer[16u64] = 9u8; // fd 9
+    cmsg_buffer[20u64] = 12u8; // fd 12
+    mutable parsed_file_descriptors: [i32; 4];
+    let parsed: |trampoline|::ScmRightsParseResult = |trampoline|::parse_scm_rights_cmsg_buffer(
+        1u64,
+        70u8,
+        @cmsg_buffer[..],
+        @mutable parsed_file_descriptors[..]
+    );
     require_true(parsed.valid_marker && !parsed.overflowed_output && parsed.descriptors_parsed == 2u64);
-    require_true(parsed_fds[0u64] == 9i32 && parsed_fds[1u64] == 12i32);
-    require_true(!|lt|::parse_scm_rights_cmsg_buffer(1u64, 88u8, @cmsg_buf[..], @mutable parsed_fds[..]).valid_marker);
+    require_true(parsed_file_descriptors[0u64] == 9i32 && parsed_file_descriptors[1u64] == 12i32);
+    require_true(!|trampoline|::parse_scm_rights_cmsg_buffer(1u64, 88u8, @cmsg_buffer[..], @mutable parsed_file_descriptors[..]).valid_marker);
 
     // 3. Post-fork descriptor relocation planning: err_write=11 (> max_target=5) stays in place,
     // received=12 stays in place, received=4 and received=11 (== err_fd) must relocate above 12.
     let targets: [i32; 3] = [0i32, 4i32, 5i32];
     let received: [i32; 3] = [4i32, 11i32, 12i32];
-    let reloc: |lt|::ChildRelocationPlan = |lt|::plan_child_descriptor_relocation(@targets[..], @received[..], 11i32);
+    let reloc: |trampoline|::ChildRelocationPlan = |trampoline|::plan_child_descriptor_relocation(@targets[..], @received[..], 11i32);
     require_true(reloc.max_target_descriptor == 5i32 && !reloc.err_write_needs_relocation && reloc.relocation_floor == 12i32);
     require_true(reloc.in_place_retained_count == 1u64 && reloc.relocated_retained_count == 2u64);
 
     // 4. Child encode -> parent decode round-trip for spawn reply & 152-byte completion frame.
     mutable reply_frame: [u8; 8];
-    require_true(|lt|::encode_spawn_reply_frame(0i32, 4242i32, @mutable reply_frame[..]));
-    let decoded_reply: |lsw|::SpawnReplyResult = |lsw|::decode_spawn_reply(@reply_frame[..]);
-    require_true(decoded_reply.status == |lsw|::REPLY_SPAWNED_OK && decoded_reply.target_pid == 4242i32);
+    require_true(|trampoline|::encode_spawn_reply_frame(0i32, 4242i32, @mutable reply_frame[..]));
+    let decoded_reply: |spawn_wire|::SpawnReplyResult = |spawn_wire|::decode_spawn_reply(@reply_frame[..]);
+    require_true(decoded_reply.status == |spawn_wire|::REPLY_SPAWNED_OK && decoded_reply.target_pid == 4242i32);
 
     mutable raw_rusage: [u8; 144];
     raw_rusage[0u64] = 77u8;
     raw_rusage[143u64] = 99u8;
     mutable completion_frame: [u8; 152];
-    require_true(|lt|::encode_completion_frame(256i32, @raw_rusage, @mutable completion_frame[..]));
-    let decoded_comp: |lsw|::CompletionFrameResult = |lsw|::decode_completion_frame_header(@completion_frame[..]);
+    require_true(|trampoline|::encode_completion_frame(256i32, @raw_rusage, @mutable completion_frame[..]));
+    let decoded_comp: |spawn_wire|::CompletionFrameResult = |spawn_wire|::decode_completion_frame_header(@completion_frame[..]);
     require_true(decoded_comp.valid && decoded_comp.raw_exit_status == 256i32 && completion_frame[8u64] == 77u8 && completion_frame[151u64] == 99u8);
 
     // 5. Execve errno precedence, poll disconnect classification, and private-root hardening plan.
-    let errnos_eacces: [i32; 3] = [|lt|::ERRNO_ENOENT, 13i32, |lt|::ERRNO_ENOTDIR];
-    let errnos_notfound: [i32; 2] = [|lt|::ERRNO_ENOENT, |lt|::ERRNO_ENOTDIR];
-    require_true(|lt|::select_execve_failure_errno(@errnos_eacces[..]) == 13i32);
-    require_true(|lt|::select_execve_failure_errno(@errnos_notfound[..]) == |lt|::ERRNO_ENOENT);
+    let errnos_eacces: [i32; 3] = [|trampoline|::ERRNO_ENOENT, 13i32, |trampoline|::ERRNO_ENOTDIR];
+    let errnos_notfound: [i32; 2] = [|trampoline|::ERRNO_ENOENT, |trampoline|::ERRNO_ENOTDIR];
+    require_true(|trampoline|::select_execve_failure_errno(@errnos_eacces[..]) == 13i32);
+    require_true(|trampoline|::select_execve_failure_errno(@errnos_notfound[..]) == |trampoline|::ERRNO_ENOENT);
 
-    require_true(|lt|::classify_trampoline_poll_revents(|lt|::POLLIN_BIT) == |lt|::POLL_ACTION_CONTINUE);
-    require_true(|lt|::classify_trampoline_poll_revents(|lt|::POLLHUP_BIT) == |lt|::POLL_ACTION_TERMINATE_AND_REAP);
+    require_true(|trampoline|::classify_trampoline_poll_revents(|trampoline|::POLLIN_BIT) == |trampoline|::POLL_ACTION_CONTINUE);
+    require_true(|trampoline|::classify_trampoline_poll_revents(|trampoline|::POLLHUP_BIT) == |trampoline|::POLL_ACTION_TERMINATE_AND_REAP);
 
-    let probe_plan: |lt|::PrivateRootHardeningPlan = |lt|::plan_private_root_hardening(|lsw|::PURPOSE_PROGRAM_ADMISSION_PROBE);
+    let probe_plan: |trampoline|::PrivateRootHardeningPlan = |trampoline|::plan_private_root_hardening(|spawn_wire|::PURPOSE_PROGRAM_ADMISSION_PROBE);
     require_true(probe_plan.replace_stdio_with_tmpfiles && probe_plan.install_seccomp_filter && probe_plan.exit_immediately_after_seccomp);
     require_true(probe_plan.securebits_mask == 47u64 && probe_plan.dropped_capability_count == 64u64);
 
-    let test_plan: |lt|::PrivateRootHardeningPlan = |lt|::plan_private_root_hardening(|lsw|::PURPOSE_NATIVE_TEST);
+    let test_plan: |trampoline|::PrivateRootHardeningPlan = |trampoline|::plan_private_root_hardening(|spawn_wire|::PURPOSE_NATIVE_TEST);
     require_true(!test_plan.replace_stdio_with_tmpfiles && !test_plan.install_seccomp_filter && !test_plan.exit_immediately_after_seccomp);
 }
 
@@ -611,8 +641,8 @@ public DeterministicTestTimeHost satisfies |sys_time|::TimeHost {
 }
 
 machine valid_host_limits(
-) -> |bp|::BoundedProcessLimits {
-    |bp|::BoundedProcessLimits {
+) -> |policy|::BoundedProcessLimits {
+    |policy|::BoundedProcessLimits {
         cpu_seconds: 10u64,
         address_space_bytes: 67108864u64,
         file_size_bytes: 1048576u64,
@@ -647,24 +677,24 @@ public machine test_host_time_and_grant_table_admission()
     require_true(|hspawn|::host_elapsed_nanoseconds(qpc_start, qpc_end) == 1500000000u64);
 
     // 2. Grant registration, read/write path grants, and subset delegation.
-    mutable parent_table: |sys_launch|::LaunchTable;
-    let limits: |bp|::BoundedProcessLimits = valid_host_limits();
+    mutable parent_table: |system_program_launch|::LaunchTable;
+    let limits: |policy|::BoundedProcessLimits = valid_host_limits();
     require_true(|hspawn|::register_bounded_grant(@mutable parent_table, "/tools/probe", "/usr/bin/probe", limits, 5000u64) == |hspawn|::HOST_SPAWN_OK);
     require_true(|hspawn|::grant_bounded_read_path(@mutable parent_table, "/tools/probe", "/workspace/in"));
     require_true(|hspawn|::grant_bounded_write_path(@mutable parent_table, "/tools/probe", "/workspace/out"));
 
     // Negative: invalid limits or traversal logical path rejected.
-    mutable bad_limits: |bp|::BoundedProcessLimits = limits;
+    mutable bad_limits: |policy|::BoundedProcessLimits = limits;
     bad_limits.open_files = 2u64;
     require_true(|hspawn|::register_bounded_grant(@mutable parent_table, "/tools/bad", "/usr/bin/probe", bad_limits, 5000u64) == |hspawn|::HOST_SPAWN_ERR_INVALID_LIMITS);
     require_true(|hspawn|::register_bounded_grant(@mutable parent_table, "/tools/../escape", "/usr/bin/probe", limits, 5000u64) == |hspawn|::HOST_SPAWN_ERR_INVALID_PATH);
 
     // Subset delegation narrows timeout and remaps prefix cleanly; escalation rejected.
-    mutable child_table: |sys_launch|::LaunchTable;
+    mutable child_table: |system_program_launch|::LaunchTable;
     require_true(|hspawn|::delegate_bounded_subset(@parent_table, @mutable child_table, "/tools/probe", "/tools", "/sandbox", 2000u64));
     require_true(!|hspawn|::delegate_bounded_subset(@parent_table, @mutable child_table, "/tools/probe", "/tools", "/other", 6000u64));
 
-    let delegated_index: u64 = |sys_launch|::lookup_grant(@child_table, "/sandbox/probe");
+    let delegated_index: u64 = |system_program_launch|::lookup_grant(@child_table, "/sandbox/probe");
     require_true(delegated_index == 0u64);
 }
 
@@ -675,55 +705,58 @@ public machine test_host_launch_admission_and_outcome_classification()
     reaches |launch_authority|::ProgramLaunch + |sys_time|::TimeHost
     crashes? Trap
 {
-    mutable table: |sys_launch|::LaunchTable;
-    let limits: |bp|::BoundedProcessLimits = valid_host_limits();
+    mutable table: |system_program_launch|::LaunchTable;
+    let limits: |policy|::BoundedProcessLimits = valid_host_limits();
     require_true(|hspawn|::register_bounded_grant(@mutable table, "/tools/probe", "/usr/bin/probe", limits, 3000u64) == |hspawn|::HOST_SPAWN_OK);
 
     let policy: |hspawn|::HostLaunchPolicy = |hspawn|::default_host_launch_policy(limits, 64u64, 64u64, 128u64, 1000u64);
-    let args: [@[u8]; 2] = ["--flag", "value"];
+    let arguments: [@[u8]; 2] = ["--flag", "value"];
 
     // Positive admission with explicit timeout and default-timeout fallback (0 -> grant ceiling).
-    let admitted: |hspawn|::HostLaunchAdmission = |hspawn|::admit_bounded_launch(@table, "/tools/probe", @args[..], @policy);
+    let admitted: |hspawn|::HostLaunchAdmission = |hspawn|::admit_bounded_launch(@table, "/tools/probe", @arguments[..], @policy);
     require_true(admitted.status == |hspawn|::HOST_SPAWN_OK && admitted.grant_index == 0u64 && admitted.effective_timeout_ms == 1000u64);
     let default_timeout_policy: |hspawn|::HostLaunchPolicy = |hspawn|::default_host_launch_policy(limits, 64u64, 64u64, 128u64, 0u64);
-    let default_admitted: |hspawn|::HostLaunchAdmission = |hspawn|::admit_bounded_launch(@table, "/tools/probe", @args[..], @default_timeout_policy);
+    let default_admitted: |hspawn|::HostLaunchAdmission = |hspawn|::admit_bounded_launch(@table, "/tools/probe", @arguments[..], @default_timeout_policy);
     require_true(default_admitted.status == |hspawn|::HOST_SPAWN_OK && default_admitted.effective_timeout_ms == 3000u64);
 
     // Negative admission twins: ungranted logical path, timeout above grant ceiling, NUL argument, invalid limits.
-    let missing_admit: |hspawn|::HostLaunchAdmission = |hspawn|::admit_bounded_launch(@table, "/tools/missing", @args[..], @policy);
+    let missing_admit: |hspawn|::HostLaunchAdmission = |hspawn|::admit_bounded_launch(@table, "/tools/missing", @arguments[..], @policy);
     require_true(missing_admit.status == |hspawn|::HOST_SPAWN_ERR_GRANT_NOT_FOUND);
     let over_timeout_policy: |hspawn|::HostLaunchPolicy = |hspawn|::default_host_launch_policy(limits, 64u64, 64u64, 128u64, 9000u64);
-    let over_timeout_admit: |hspawn|::HostLaunchAdmission = |hspawn|::admit_bounded_launch(@table, "/tools/probe", @args[..], @over_timeout_policy);
+    let over_timeout_admit: |hspawn|::HostLaunchAdmission = |hspawn|::admit_bounded_launch(@table, "/tools/probe", @arguments[..], @over_timeout_policy);
     require_true(over_timeout_admit.status == |hspawn|::HOST_SPAWN_ERR_TIMEOUT_EXCEEDED);
-    let nul_arg: [u8; 3] = [97u8, 0u8, 98u8];
-    let bad_args: [@[u8]; 1] = [@nul_arg[..]];
-    let nul_admit: |hspawn|::HostLaunchAdmission = |hspawn|::admit_bounded_launch(@table, "/tools/probe", @bad_args[..], @policy);
+    let nul_argument: [u8; 3] = [97u8, 0u8, 98u8];
+    let bad_arguments: [@[u8]; 1] = [@nul_argument[..]];
+    let nul_admit: |hspawn|::HostLaunchAdmission = |hspawn|::admit_bounded_launch(@table, "/tools/probe", @bad_arguments[..], @policy);
     require_true(nul_admit.status == |hspawn|::HOST_SPAWN_ERR_INVALID_ARGUMENT);
 
     // Classify RunResult cases into BoundedProcessExitStatus + ContainerLifecycleState.
-    let ok_outcome: |hspawn|::HostSpawnOutcome = |hspawn|::classify_run_result(|sys_launch|::RunResult::Exited { status: 0u32 }, 5000u64);
+    let ok_outcome: |hspawn|::HostSpawnOutcome = |hspawn|::classify_run_result(|system_program_launch|::RunResult::Exited { status: 0u32 }, 5000u64);
     require_true(ok_outcome.status == |hspawn|::HOST_SPAWN_OK && ok_outcome.exit_status.success && ok_outcome.exit_status.code == 0i32);
     require_true(ok_outcome.container_state.container_closed && ok_outcome.container_state.reaped && ok_outcome.container_state.finished);
 
-    let nonzero_outcome: |hspawn|::HostSpawnOutcome = |hspawn|::classify_run_result(|sys_launch|::RunResult::Exited { status: 42u32 }, 5000u64);
+    let nonzero_outcome: |hspawn|::HostSpawnOutcome = |hspawn|::classify_run_result(|system_program_launch|::RunResult::Exited { status: 42u32 }, 5000u64);
     require_true(nonzero_outcome.status == |hspawn|::HOST_SPAWN_OK && !nonzero_outcome.exit_status.success && nonzero_outcome.exit_status.code == 42i32);
 
     // High-bit u32 exit status (e.g. Windows NTSTATUS 0xFFFFFFFF) converts cleanly to -1i32.
-    let high_bit_outcome: |hspawn|::HostSpawnOutcome = |hspawn|::classify_run_result(|sys_launch|::RunResult::Exited { status: 4294967295u32 }, 5000u64);
+    let high_bit_outcome: |hspawn|::HostSpawnOutcome = |hspawn|::classify_run_result(
+        |system_program_launch|::RunResult::Exited { status: 4294967295u32 },
+        5000u64
+    );
     require_true(high_bit_outcome.status == |hspawn|::HOST_SPAWN_OK && !high_bit_outcome.exit_status.success && high_bit_outcome.exit_status.code == -1i32);
 
-    let timeout_outcome: |hspawn|::HostSpawnOutcome = |hspawn|::classify_run_result(|sys_launch|::RunResult::TimedOut, 3000000000u64);
+    let timeout_outcome: |hspawn|::HostSpawnOutcome = |hspawn|::classify_run_result(|system_program_launch|::RunResult::TimedOut, 3000000000u64);
     require_true(timeout_outcome.status == |hspawn|::HOST_SPAWN_ERR_TIMED_OUT && timeout_outcome.exit_status.abnormal_termination);
 
-    let abnormal_outcome: |hspawn|::HostSpawnOutcome = |hspawn|::classify_run_result(|sys_launch|::RunResult::AbnormalExit, 900u64);
+    let abnormal_outcome: |hspawn|::HostSpawnOutcome = |hspawn|::classify_run_result(|system_program_launch|::RunResult::AbnormalExit, 900u64);
     require_true(abnormal_outcome.status == |hspawn|::HOST_SPAWN_ERR_ABNORMAL_EXIT && abnormal_outcome.exit_status.abnormal_termination);
 
-    let start_failed_outcome: |hspawn|::HostSpawnOutcome = |hspawn|::classify_run_result(|sys_launch|::RunResult::StartFailed, 0u64);
+    let start_failed_outcome: |hspawn|::HostSpawnOutcome = |hspawn|::classify_run_result(|system_program_launch|::RunResult::StartFailed, 0u64);
     require_true(start_failed_outcome.status == |hspawn|::HOST_SPAWN_ERR_START_FAILED && !start_failed_outcome.container_state.finished);
 
     // Classify CapturedRunResult against BoundedCaptureBudget ceilings and elapsed_ns fallback.
-    let sample_captured: |sys_launch|::CapturedRunResult = |sys_launch|::CapturedRunResult {
-        outcome: |sys_launch|::RunResult::Exited { status: 0u32 },
+    let sample_captured: |system_program_launch|::CapturedRunResult = |system_program_launch|::CapturedRunResult {
+        outcome: |system_program_launch|::RunResult::Exited { status: 0u32 },
         stdout_len: 12u64,
         stderr_len: 4u64,
         stdout_truncated: false,
@@ -743,8 +776,8 @@ public machine test_host_launch_admission_and_outcome_classification()
     require_true(captured_overflow.status == |hspawn|::HOST_SPAWN_ERR_CAPTURE_OVERFLOW);
 
     // Negative: capture truncation flags fail closed even when lengths are within ceilings.
-    let trunc_stdout: |sys_launch|::CapturedRunResult = |sys_launch|::CapturedRunResult {
-        outcome: |sys_launch|::RunResult::Exited { status: 0u32 },
+    let trunc_stdout: |system_program_launch|::CapturedRunResult = |system_program_launch|::CapturedRunResult {
+        outcome: |system_program_launch|::RunResult::Exited { status: 0u32 },
         stdout_len: 12u64,
         stderr_len: 4u64,
         stdout_truncated: true,
@@ -754,8 +787,8 @@ public machine test_host_launch_admission_and_outcome_classification()
         peak_rss_bytes: 2097152u64
     };
     require_true(|hspawn|::classify_captured_result(trunc_stdout, @policy, 77777u64).status == |hspawn|::HOST_SPAWN_ERR_CAPTURE_OVERFLOW);
-    let trunc_stderr: |sys_launch|::CapturedRunResult = |sys_launch|::CapturedRunResult {
-        outcome: |sys_launch|::RunResult::Exited { status: 0u32 },
+    let trunc_stderr: |system_program_launch|::CapturedRunResult = |system_program_launch|::CapturedRunResult {
+        outcome: |system_program_launch|::RunResult::Exited { status: 0u32 },
         stdout_len: 12u64,
         stderr_len: 4u64,
         stdout_truncated: false,
@@ -772,9 +805,9 @@ public machine test_wired_capture_and_syscalls_policy_twins()
     crashes? Trap
 {
     let allowed_syscalls: [u32; 2] = [1u32, 60u32];
-    let retained_fds: [u32; 1] = [5u32];
+    let retained_file_descriptors: [u32; 1] = [5u32];
 
-    let base_req: |bp|::BoundedChildPolicyRequest = |bp|::BoundedChildPolicyRequest {
+    let base_request: |policy|::BoundedChildPolicyRequest = |policy|::BoundedChildPolicyRequest {
         timeout_ns: 1000000000u64,
         cleanup_timeout_ns: 100000000u64,
         poll_interval_ns: 1000000u64,
@@ -786,16 +819,16 @@ public machine test_wired_capture_and_syscalls_policy_twins()
         stdout_ready: true,
         stderr_ready: true,
         channel_disconnected: false,
-        purpose: |cas|::PURPOSE_REVIEWED_PROGRAM,
-        expected_arch: |cas|::AUDIT_ARCH_X86_64,
-        actual_arch: |cas|::AUDIT_ARCH_X86_64,
+        purpose: |capture_and_syscalls|::PURPOSE_REVIEWED_PROGRAM,
+        expected_arch: |capture_and_syscalls|::AUDIT_ARCH_X86_64,
+        actual_arch: |capture_and_syscalls|::AUDIT_ARCH_X86_64,
         syscall_nr: 60u32,
         probe_fd: 7u32,
         expect_probe_fd_closed: true
     };
 
     // Positive: valid limits, bounded capture, allowed syscall, and closed ambient fd 7 admit cleanly.
-    mutable ok_state: |cas|::StreamCaptureState = |cas|::StreamCaptureState {
+    mutable ok_state: |capture_and_syscalls|::StreamCaptureState = |capture_and_syscalls|::StreamCaptureState {
         captured_bytes: 0u64,
         stream_limit: 512u64,
         aggregate_used: 0u64,
@@ -803,79 +836,94 @@ public machine test_wired_capture_and_syscalls_policy_twins()
         truncate: false,
         truncated: false
     };
-    let ok_verdict: |bp|::BoundedChildPolicyVerdict = |bp|::admit_bounded_child_capture_and_syscall_policy(
-        base_req,
+    let ok_verdict: |policy|::BoundedChildPolicyVerdict = |policy|::admit_bounded_child_capture_and_syscall_policy(
+        base_request,
         @mutable ok_state,
         @allowed_syscalls[..],
-        @retained_fds[..]
+        @retained_file_descriptors[..]
     );
-    require_true(ok_verdict.status == |bp|::CHILD_POLICY_OK && ok_verdict.execution_budget_ns == 900000000u64 && ok_verdict.capture_code == |cas|::CAPTURE_OK
-        && ok_verdict.kept_bytes == 128u64 && ok_verdict.poll_state == |cas|::POLL_COMPLETE && ok_verdict.requires_seccomp && ok_verdict.synthetic_argv0
-        && ok_verdict.seccomp_verdict == |cas|::SECCOMP_ALLOW && !ok_verdict.probe_fd_survives);
+    require_true(ok_verdict.status == |policy|::CHILD_POLICY_OK && ok_verdict.execution_budget_ns == 900000000u64 && ok_verdict.capture_code == |capture_and_syscalls|::CAPTURE_OK
+        && ok_verdict.kept_bytes == 128u64 && ok_verdict.poll_state == |capture_and_syscalls|::POLL_COMPLETE && ok_verdict.requires_seccomp && ok_verdict.synthetic_argv0
+        && ok_verdict.seccomp_verdict == |capture_and_syscalls|::SECCOMP_ALLOW && !ok_verdict.probe_fd_survives);
 
     // Positive (>16 syscalls & >16 retained FDs): unbounded slices admit directly without legacy fixed caps.
     let large_syscalls: [u32; 20] = [
         0u32, 1u32, 2u32, 3u32, 4u32, 5u32, 6u32, 7u32, 8u32, 9u32, 10u32, 11u32, 12u32, 13u32, 14u32, 15u32, 16u32, 17u32, 60u32, 231u32
     ];
-    let large_fds: [u32; 18] = [
+    let large_file_descriptors: [u32; 18] = [
         10u32, 11u32, 12u32, 13u32, 14u32, 15u32, 16u32, 17u32, 18u32, 19u32, 20u32, 21u32, 22u32, 23u32, 24u32, 25u32, 26u32, 27u32
     ];
-    mutable large_req: |bp|::BoundedChildPolicyRequest = base_req;
-    large_req.syscall_nr = 231u32;
-    large_req.probe_fd = 28u32;
-    mutable s_large_ok: |cas|::StreamCaptureState = ok_state;
-    let large_ok: |bp|::BoundedChildPolicyVerdict = |bp|::admit_bounded_child_capture_and_syscall_policy(
-        large_req,
+    mutable large_request: |policy|::BoundedChildPolicyRequest = base_request;
+    large_request.syscall_nr = 231u32;
+    large_request.probe_fd = 28u32;
+    mutable s_large_ok: |capture_and_syscalls|::StreamCaptureState = ok_state;
+    let large_ok: |policy|::BoundedChildPolicyVerdict = |policy|::admit_bounded_child_capture_and_syscall_policy(
+        large_request,
         @mutable s_large_ok,
         @large_syscalls[..],
-        @large_fds[..]
+        @large_file_descriptors[..]
     );
-    require_true(large_ok.status == |bp|::CHILD_POLICY_OK && large_ok.seccomp_verdict == |cas|::SECCOMP_ALLOW && !large_ok.probe_fd_survives);
-    mutable large_leak_req: |bp|::BoundedChildPolicyRequest = large_req;
-    large_leak_req.probe_fd = 27u32;
-    mutable s_large_leak: |cas|::StreamCaptureState = ok_state;
-    require_true(|bp|::admit_bounded_child_capture_and_syscall_policy(large_leak_req, @mutable s_large_leak, @large_syscalls[..], @large_fds[..]).status == |bp|::CHILD_POLICY_ERR_AMBIENT_FD_LEAK);
+    require_true(large_ok.status == |policy|::CHILD_POLICY_OK && large_ok.seccomp_verdict == |capture_and_syscalls|::SECCOMP_ALLOW && !large_ok.probe_fd_survives);
+    mutable large_leak_request: |policy|::BoundedChildPolicyRequest = large_request;
+    large_leak_request.probe_fd = 27u32;
+    mutable s_large_leak: |capture_and_syscalls|::StreamCaptureState = ok_state;
+    require_true(|policy|::admit_bounded_child_capture_and_syscall_policy(
+        large_leak_request,
+        @mutable s_large_leak,
+        @large_syscalls[..],
+        @large_file_descriptors[..]
+    ).status == |policy|::CHILD_POLICY_ERR_AMBIENT_FD_LEAK);
 
     // Negative 1: zero timeout fails closed (`CHILD_POLICY_ERR_INVALID_LIMITS`).
-    mutable bad_limits_req: |bp|::BoundedChildPolicyRequest = base_req;
-    bad_limits_req.timeout_ns = 0u64;
-    mutable s1: |cas|::StreamCaptureState = ok_state;
-    require_true(|bp|::admit_bounded_child_capture_and_syscall_policy(bad_limits_req, @mutable s1, @allowed_syscalls[..], @retained_fds[..]).status == |bp|::CHILD_POLICY_ERR_INVALID_LIMITS);
+    mutable bad_limits_request: |policy|::BoundedChildPolicyRequest = base_request;
+    bad_limits_request.timeout_ns = 0u64;
+    mutable s1: |capture_and_syscalls|::StreamCaptureState = ok_state;
+    require_true(|policy|::admit_bounded_child_capture_and_syscall_policy(
+        bad_limits_request,
+        @mutable s1,
+        @allowed_syscalls[..],
+        @retained_file_descriptors[..]
+    ).status == |policy|::CHILD_POLICY_ERR_INVALID_LIMITS);
 
     // Negative 2: chunk exceeding remaining stream limit fails closed (`CHILD_POLICY_ERR_CAPTURE_OVERFLOW`).
-    mutable bad_chunk_req: |bp|::BoundedChildPolicyRequest = base_req;
-    bad_chunk_req.chunk_len = 500u64;
-    mutable s2: |cas|::StreamCaptureState = ok_state;
-    require_true(|bp|::admit_bounded_child_capture_and_syscall_policy(bad_chunk_req, @mutable s2, @allowed_syscalls[..], @retained_fds[..]).status == |bp|::CHILD_POLICY_ERR_CAPTURE_OVERFLOW);
+    mutable bad_chunk_request: |policy|::BoundedChildPolicyRequest = base_request;
+    bad_chunk_request.chunk_len = 500u64;
+    mutable s2: |capture_and_syscalls|::StreamCaptureState = ok_state;
+    require_true(|policy|::admit_bounded_child_capture_and_syscall_policy(bad_chunk_request, @mutable s2, @allowed_syscalls[..], @retained_file_descriptors[..]).status == |policy|::CHILD_POLICY_ERR_CAPTURE_OVERFLOW);
 
     // Negative 3: disallowed syscall or architecture mismatch under reviewed purpose fails closed (`CHILD_POLICY_ERR_SECCOMP_DENIED`).
-    mutable bad_sys_req: |bp|::BoundedChildPolicyRequest = base_req;
-    bad_sys_req.syscall_nr = 59u32;
-    mutable s3: |cas|::StreamCaptureState = ok_state;
-    let denied_sys: |bp|::BoundedChildPolicyVerdict = |bp|::admit_bounded_child_capture_and_syscall_policy(
-        bad_sys_req,
+    mutable invalid_syscall_request: |policy|::BoundedChildPolicyRequest = base_request;
+    invalid_syscall_request.syscall_nr = 59u32;
+    mutable s3: |capture_and_syscalls|::StreamCaptureState = ok_state;
+    let denied_sys: |policy|::BoundedChildPolicyVerdict = |policy|::admit_bounded_child_capture_and_syscall_policy(
+        invalid_syscall_request,
         @mutable s3,
         @allowed_syscalls[..],
-        @retained_fds[..]
+        @retained_file_descriptors[..]
     );
-    require_true(denied_sys.status == |bp|::CHILD_POLICY_ERR_SECCOMP_DENIED && denied_sys.seccomp_verdict == |cas|::SECCOMP_ERRNO_ENOSYS);
+    require_true(denied_sys.status == |policy|::CHILD_POLICY_ERR_SECCOMP_DENIED && denied_sys.seccomp_verdict == |capture_and_syscalls|::SECCOMP_ERRNO_ENOSYS);
 
-    mutable bad_arch_req: |bp|::BoundedChildPolicyRequest = base_req;
-    bad_arch_req.actual_arch = |cas|::AUDIT_ARCH_AARCH64;
-    mutable s4: |cas|::StreamCaptureState = ok_state;
-    let denied_arch: |bp|::BoundedChildPolicyVerdict = |bp|::admit_bounded_child_capture_and_syscall_policy(
-        bad_arch_req,
+    mutable bad_arch_request: |policy|::BoundedChildPolicyRequest = base_request;
+    bad_arch_request.actual_arch = |capture_and_syscalls|::AUDIT_ARCH_AARCH64;
+    mutable s4: |capture_and_syscalls|::StreamCaptureState = ok_state;
+    let denied_arch: |policy|::BoundedChildPolicyVerdict = |policy|::admit_bounded_child_capture_and_syscall_policy(
+        bad_arch_request,
         @mutable s4,
         @allowed_syscalls[..],
-        @retained_fds[..]
+        @retained_file_descriptors[..]
     );
-    require_true(denied_arch.status == |bp|::CHILD_POLICY_ERR_SECCOMP_DENIED && denied_arch.seccomp_verdict == |cas|::SECCOMP_KILL_PROCESS);
+    require_true(denied_arch.status == |policy|::CHILD_POLICY_ERR_SECCOMP_DENIED && denied_arch.seccomp_verdict == |capture_and_syscalls|::SECCOMP_KILL_PROCESS);
 
     // Negative 4: retained fd surviving exec when closure was expected fails closed (`CHILD_POLICY_ERR_AMBIENT_FD_LEAK`).
-    mutable bad_fd_req: |bp|::BoundedChildPolicyRequest = base_req;
-    bad_fd_req.probe_fd = 5u32;
-    mutable s5: |cas|::StreamCaptureState = ok_state;
-    require_true(|bp|::admit_bounded_child_capture_and_syscall_policy(bad_fd_req, @mutable s5, @allowed_syscalls[..], @retained_fds[..]).status == |bp|::CHILD_POLICY_ERR_AMBIENT_FD_LEAK);
+    mutable bad_file_descriptor_request: |policy|::BoundedChildPolicyRequest = base_request;
+    bad_file_descriptor_request.probe_fd = 5u32;
+    mutable s5: |capture_and_syscalls|::StreamCaptureState = ok_state;
+    require_true(|policy|::admit_bounded_child_capture_and_syscall_policy(
+        bad_file_descriptor_request,
+        @mutable s5,
+        @allowed_syscalls[..],
+        @retained_file_descriptors[..]
+    ).status == |policy|::CHILD_POLICY_ERR_AMBIENT_FD_LEAK);
 }
 
 public machine test_bounded_process_entrypoints()
@@ -883,7 +931,7 @@ public machine test_bounded_process_entrypoints()
     crashes? Trap
 {
     // bounded_process
-    let valid_limits: |bp|::BoundedProcessLimits = |bp|::BoundedProcessLimits {
+    let valid_limits: |policy|::BoundedProcessLimits = |policy|::BoundedProcessLimits {
         cpu_seconds: 10u64,
         address_space_bytes: 67108864u64,
         file_size_bytes: 1048576u64,
@@ -892,20 +940,20 @@ public machine test_bounded_process_entrypoints()
         process_memory_bytes: 33554432u64,
         aggregate_memory_bytes: 67108864u64
     };
-    require_true(|bpep|::validate_process_limits(valid_limits) == |bp|::PREP_OK);
-    mutable bad_limits: |bp|::BoundedProcessLimits = valid_limits;
+    require_true(|bpep|::validate_process_limits(valid_limits) == |policy|::PREP_OK);
+    mutable bad_limits: |policy|::BoundedProcessLimits = valid_limits;
     bad_limits.cpu_seconds = 0u64;
-    require_true(|bpep|::validate_process_limits(bad_limits) == |bp|::PREP_ERR_INVALID_LIMITS);
-    require_true(|bpep|::validate_retained_descriptor(5i32, false) == |bp|::PREP_OK);
-    require_true(|bpep|::validate_retained_descriptor(5i32, true) == |bp|::PREP_ERR_RETAINED_FD_WITH_PRIVATE_ROOT);
-    require_true(|bpep|::validate_retained_descriptor(2i32, false) == |bp|::PREP_ERR_RETAINED_FD_STANDARD_STREAM);
+    require_true(|bpep|::validate_process_limits(bad_limits) == |policy|::PREP_ERR_INVALID_LIMITS);
+    require_true(|bpep|::validate_retained_descriptor(5i32, false) == |policy|::PREP_OK);
+    require_true(|bpep|::validate_retained_descriptor(5i32, true) == |policy|::PREP_ERR_RETAINED_FD_WITH_PRIVATE_ROOT);
+    require_true(|bpep|::validate_retained_descriptor(2i32, false) == |policy|::PREP_ERR_RETAINED_FD_STANDARD_STREAM);
 
     // container_and_windows_job
-    require_true(|bpep|::classify_unix_kill_group_result(true, 0i32, false) == |cwj|::TERMINATE_CLOSED);
-    require_true(|bpep|::classify_unix_kill_group_result(false, |cwj|::UNIX_ERRNO_EPERM, true) == |cwj|::TERMINATE_ERROR);
-    let parsed_ok: |cwj|::DescriptorParseResult = |bpep|::parse_private_descriptor_name("12");
+    require_true(|bpep|::classify_unix_kill_group_result(true, 0i32, false) == |container_and_windows_job|::TERMINATE_CLOSED);
+    require_true(|bpep|::classify_unix_kill_group_result(false, |container_and_windows_job|::UNIX_ERRNO_EPERM, true) == |container_and_windows_job|::TERMINATE_ERROR);
+    let parsed_ok: |container_and_windows_job|::DescriptorParseResult = |bpep|::parse_private_descriptor_name("12");
     require_true(parsed_ok.valid && parsed_ok.descriptor == 12i32);
-    let parsed_bad: |cwj|::DescriptorParseResult = |bpep|::parse_private_descriptor_name("abc");
+    let parsed_bad: |container_and_windows_job|::DescriptorParseResult = |bpep|::parse_private_descriptor_name("abc");
     require_true(!parsed_bad.valid);
 
     // host_spawn
@@ -916,16 +964,16 @@ public machine test_bounded_process_entrypoints()
 
     // linux_spawn_wire
     let flags: u32 = |bpep|::build_launch_flags(true, false, true);
-    require_true(flags == (|lsw|::FLAG_CREATE_PRIVATE_FILES | |lsw|::FLAG_HAS_PRIVATE_ROOT));
-    let scm: |lsw|::ScmBatchPlan = |bpep|::plan_scm_rights_batches(3u64, true, false);
+    require_true(flags == (|spawn_wire|::FLAG_CREATE_PRIVATE_FILES | |spawn_wire|::FLAG_HAS_PRIVATE_ROOT));
+    let scm: |spawn_wire|::ScmBatchPlan = |bpep|::plan_scm_rights_batches(3u64, true, false);
     require_true(scm.total_descriptors == 4u64 && scm.batch_count == 1u64);
-    let scm_zero: |lsw|::ScmBatchPlan = |bpep|::plan_scm_rights_batches(0u64, false, false);
+    let scm_zero: |spawn_wire|::ScmBatchPlan = |bpep|::plan_scm_rights_batches(0u64, false, false);
     require_true(scm_zero.total_descriptors == 0u64 && scm_zero.batch_count == 0u64);
 
     // linux_trampoline
     require_true(|bpep|::validate_seccomp_word_byte_count(16u64));
     require_true(!|bpep|::validate_seccomp_word_byte_count(7u64));
-    let hardening: |lt|::PrivateRootHardeningPlan = |bpep|::plan_private_root_hardening(|lsw|::PURPOSE_REVIEWED_PROGRAM);
+    let hardening: |trampoline|::PrivateRootHardeningPlan = |bpep|::plan_private_root_hardening(|spawn_wire|::PURPOSE_REVIEWED_PROGRAM);
     require_true(hardening.install_seccomp_filter);
 }
 
@@ -934,25 +982,25 @@ public machine test_bounded_process_hardening_atomicity_and_precision()
     crashes? Trap
 {
     // 1. Atomic `decode_launch_header_and_rlimits`: truncated 2nd rlimit leaves output slice untouched.
-    let flags: u32 = |lsw|::build_launch_flags(true, false, true);
-    let rlimits: [|lsw|::LinuxRlimitEntry; 2] = [
-        |lsw|::LinuxRlimitEntry { resource_id: 4i32, soft_limit: 10u64, hard_limit: 20u64 },
-        |lsw|::LinuxRlimitEntry { resource_id: 7i32, soft_limit: 32u64, hard_limit: 64u64 }
+    let flags: u32 = |spawn_wire|::build_launch_flags(true, false, true);
+    let rlimits: [|spawn_wire|::LinuxRlimitEntry; 2] = [
+        |spawn_wire|::LinuxRlimitEntry { resource_id: 4i32, soft_limit: 10u64, hard_limit: 20u64 },
+        |spawn_wire|::LinuxRlimitEntry { resource_id: 7i32, soft_limit: 32u64, hard_limit: 64u64 }
     ];
     mutable wire_payload: [u8; 52];
-    require_true(|lsw|::encode_launch_header_and_rlimits(@mutable wire_payload[..], flags, @rlimits[..]).ok);
-    mutable sentinel_rlimits: [|lsw|::LinuxRlimitEntry; 2] = [
-        |lsw|::LinuxRlimitEntry { resource_id: 99i32, soft_limit: 111u64, hard_limit: 222u64 },
-        |lsw|::LinuxRlimitEntry { resource_id: 88i32, soft_limit: 333u64, hard_limit: 444u64 }
+    require_true(|spawn_wire|::encode_launch_header_and_rlimits(@mutable wire_payload[..], flags, @rlimits[..]).ok);
+    mutable sentinel_rlimits: [|spawn_wire|::LinuxRlimitEntry; 2] = [
+        |spawn_wire|::LinuxRlimitEntry { resource_id: 99i32, soft_limit: 111u64, hard_limit: 222u64 },
+        |spawn_wire|::LinuxRlimitEntry { resource_id: 88i32, soft_limit: 333u64, hard_limit: 444u64 }
     ];
-    let trunc_dec: |lt|::DecodedLaunchHeader = |lt|::decode_launch_header_and_rlimits(@wire_payload[0u64..32u64], @mutable sentinel_rlimits[..]);
-    require_true(trunc_dec.status == |lt|::DECODE_ERR_TRUNCATED && trunc_dec.limit_count == 0u64);
+    let trunc_dec: |trampoline|::DecodedLaunchHeader = |trampoline|::decode_launch_header_and_rlimits(@wire_payload[0u64..32u64], @mutable sentinel_rlimits[..]);
+    require_true(trunc_dec.status == |trampoline|::DECODE_ERR_TRUNCATED && trunc_dec.limit_count == 0u64);
     require_true(sentinel_rlimits[0u64].resource_id == 99i32 && sentinel_rlimits[0u64].soft_limit == 111u64 && sentinel_rlimits[1u64].resource_id == 88i32);
 
     // 2. Atomic `admit_bounded_child_capture_and_syscall_policy`: seccomp denial & ambient FD leak must NOT mutate `capture_state`.
     let allowed_syscalls: [u32; 1] = [60u32];
-    let retained_fds: [u32; 1] = [5u32];
-    let base_req: |bp|::BoundedChildPolicyRequest = |bp|::BoundedChildPolicyRequest {
+    let retained_file_descriptors: [u32; 1] = [5u32];
+    let base_request: |policy|::BoundedChildPolicyRequest = |policy|::BoundedChildPolicyRequest {
         timeout_ns: 1000000000u64,
         cleanup_timeout_ns: 100000000u64,
         poll_interval_ns: 1000000u64,
@@ -964,14 +1012,14 @@ public machine test_bounded_process_hardening_atomicity_and_precision()
         stdout_ready: true,
         stderr_ready: true,
         channel_disconnected: false,
-        purpose: |cas|::PURPOSE_REVIEWED_PROGRAM,
-        expected_arch: |cas|::AUDIT_ARCH_X86_64,
-        actual_arch: |cas|::AUDIT_ARCH_X86_64,
+        purpose: |capture_and_syscalls|::PURPOSE_REVIEWED_PROGRAM,
+        expected_arch: |capture_and_syscalls|::AUDIT_ARCH_X86_64,
+        actual_arch: |capture_and_syscalls|::AUDIT_ARCH_X86_64,
         syscall_nr: 59u32,
         probe_fd: 7u32,
         expect_probe_fd_closed: true
     };
-    mutable cap_state: |cas|::StreamCaptureState = |cas|::StreamCaptureState {
+    mutable capacity_state: |capture_and_syscalls|::StreamCaptureState = |capture_and_syscalls|::StreamCaptureState {
         captured_bytes: 16u64,
         stream_limit: 512u64,
         aggregate_used: 32u64,
@@ -979,49 +1027,64 @@ public machine test_bounded_process_hardening_atomicity_and_precision()
         truncate: false,
         truncated: false
     };
-    require_true(|bp|::admit_bounded_child_capture_and_syscall_policy(base_req, @mutable cap_state, @allowed_syscalls[..], @retained_fds[..]).status == |bp|::CHILD_POLICY_ERR_SECCOMP_DENIED);
-    require_true(cap_state.captured_bytes == 16u64 && cap_state.aggregate_used == 32u64 && !cap_state.truncated);
+    require_true(|policy|::admit_bounded_child_capture_and_syscall_policy(
+        base_request,
+        @mutable capacity_state,
+        @allowed_syscalls[..],
+        @retained_file_descriptors[..]
+    ).status == |policy|::CHILD_POLICY_ERR_SECCOMP_DENIED);
+    require_true(capacity_state.captured_bytes == 16u64 && capacity_state.aggregate_used == 32u64 && !capacity_state.truncated);
 
-    mutable leak_req: |bp|::BoundedChildPolicyRequest = base_req;
-    leak_req.syscall_nr = 60u32;
-    leak_req.probe_fd = 5u32;
-    require_true(|bp|::admit_bounded_child_capture_and_syscall_policy(leak_req, @mutable cap_state, @allowed_syscalls[..], @retained_fds[..]).status == |bp|::CHILD_POLICY_ERR_AMBIENT_FD_LEAK);
-    require_true(cap_state.captured_bytes == 16u64 && cap_state.aggregate_used == 32u64 && !cap_state.truncated);
+    mutable leak_request: |policy|::BoundedChildPolicyRequest = base_request;
+    leak_request.syscall_nr = 60u32;
+    leak_request.probe_fd = 5u32;
+    require_true(|policy|::admit_bounded_child_capture_and_syscall_policy(
+        leak_request,
+        @mutable capacity_state,
+        @allowed_syscalls[..],
+        @retained_file_descriptors[..]
+    ).status == |policy|::CHILD_POLICY_ERR_AMBIENT_FD_LEAK);
+    require_true(capacity_state.captured_bytes == 16u64 && capacity_state.aggregate_used == 32u64 && !capacity_state.truncated);
 
-    mutable ok_req: |bp|::BoundedChildPolicyRequest = leak_req;
-    ok_req.probe_fd = 7u32;
-    require_true(|bp|::admit_bounded_child_capture_and_syscall_policy(ok_req, @mutable cap_state, @allowed_syscalls[..], @retained_fds[..]).status == |bp|::CHILD_POLICY_OK);
-    require_true(cap_state.captured_bytes == 144u64 && cap_state.aggregate_used == 160u64);
+    mutable ok_request: |policy|::BoundedChildPolicyRequest = leak_request;
+    ok_request.probe_fd = 7u32;
+    require_true(|policy|::admit_bounded_child_capture_and_syscall_policy(
+        ok_request,
+        @mutable capacity_state,
+        @allowed_syscalls[..],
+        @retained_file_descriptors[..]
+    ).status == |policy|::CHILD_POLICY_OK);
+    require_true(capacity_state.captured_bytes == 144u64 && capacity_state.aggregate_used == 160u64);
 
     // 3. `budget_charge` fails closed on corrupt pre-exceeded budget even for zero-byte charge.
-    mutable corrupt_budget: |bp|::BoundedCaptureBudget = |bp|::BoundedCaptureBudget { ceiling: 100u64, observed: 101u64 };
-    let zero_corrupt: |bp|::BoundedCaptureChargeResult = |bp|::budget_charge(@mutable corrupt_budget, 0u64);
+    mutable corrupt_budget: |policy|::BoundedCaptureBudget = |policy|::BoundedCaptureBudget { ceiling: 100u64, observed: 101u64 };
+    let zero_corrupt: |policy|::BoundedCaptureChargeResult = |policy|::budget_charge(@mutable corrupt_budget, 0u64);
     require_true(!zero_corrupt.ok && zero_corrupt.attempted == 101u64 && corrupt_budget.observed == 101u64);
 
     // 4. `validate_private_root_contents` zeroes counts on rejected root after earlier valid files.
     let pool: @[u8] = "a/ina/out";
-    let over_files: [|bp|::InitialFileSpec; 2] = [
-        |bp|::InitialFileSpec {
-            path: |bp|::PathSpan { start: 0u64, len: 4u64 },
+    let over_files: [|policy|::InitialFileSpec; 2] = [
+        |policy|::InitialFileSpec {
+            path: |policy|::PathSpan { start: 0u64, len: 4u64 },
             byte_len: 100u64
         },
-        |bp|::InitialFileSpec {
-            path: |bp|::PathSpan { start: 4u64, len: 5u64 },
-            byte_len: |bp|::PRIVATE_ROOT_MAX_BYTES
+        |policy|::InitialFileSpec {
+            path: |policy|::PathSpan { start: 4u64, len: 5u64 },
+            byte_len: |policy|::PRIVATE_ROOT_MAX_BYTES
         }
     ];
-    let empty_outputs: [|bp|::PathSpan; 0] = [];
-    let rejected_root: |bp|::PrivateRootSummary = |bp|::validate_private_root_contents(pool, @over_files[..], @empty_outputs[..], true);
-    require_true(rejected_root.status == |bp|::ROOT_ERR_CAPACITY && rejected_root.total_bytes == 0u64 && rejected_root.read_only_count == 0u64
+    let empty_outputs: [|policy|::PathSpan; 0] = [];
+    let rejected_root: |policy|::PrivateRootSummary = |policy|::validate_private_root_contents(pool, @over_files[..], @empty_outputs[..], true);
+    require_true(rejected_root.status == |policy|::ROOT_ERR_CAPACITY && rejected_root.total_bytes == 0u64 && rejected_root.read_only_count == 0u64
         && rejected_root.writable_count == 0u64);
 
     // 5. Exact overflow-free subsecond nanosecond scaling at ultra-high clock rates (> 18.4 GHz).
-    let hi_start: |hspawn|::HostClockSnapshot = |hspawn|::HostClockSnapshot { monotonic_ticks: 0u64, ticks_per_second: 19999999999u64 };
-    let hi_end: |hspawn|::HostClockSnapshot = |hspawn|::HostClockSnapshot {
+    let high_start: |hspawn|::HostClockSnapshot = |hspawn|::HostClockSnapshot { monotonic_ticks: 0u64, ticks_per_second: 19999999999u64 };
+    let high_end: |hspawn|::HostClockSnapshot = |hspawn|::HostClockSnapshot {
         monotonic_ticks: 19999999998u64,
         ticks_per_second: 19999999999u64
     };
-    require_true(|hspawn|::host_elapsed_nanoseconds(hi_start, hi_end) == 999999999u64);
+    require_true(|hspawn|::host_elapsed_nanoseconds(high_start, high_end) == 999999999u64);
 
     let hi20_start: |hspawn|::HostClockSnapshot = |hspawn|::HostClockSnapshot { monotonic_ticks: 0u64, ticks_per_second: 20000000000u64 };
     let hi20_end: |hspawn|::HostClockSnapshot = |hspawn|::HostClockSnapshot {
@@ -1030,133 +1093,138 @@ public machine test_bounded_process_hardening_atomicity_and_precision()
     };
     require_true(|hspawn|::host_elapsed_nanoseconds(hi20_start, hi20_end) == 1950000000u64);
 
-    let max_rate_start: |hspawn|::HostClockSnapshot = |hspawn|::HostClockSnapshot {
+    let maximum_rate_start: |hspawn|::HostClockSnapshot = |hspawn|::HostClockSnapshot {
         monotonic_ticks: 0u64,
         ticks_per_second: 18446744073709551615u64
     };
-    let max_rate_end: |hspawn|::HostClockSnapshot = |hspawn|::HostClockSnapshot {
+    let maximum_rate_end: |hspawn|::HostClockSnapshot = |hspawn|::HostClockSnapshot {
         monotonic_ticks: 18446744073709551614u64,
         ticks_per_second: 18446744073709551615u64
     };
-    require_true(|hspawn|::host_elapsed_nanoseconds(max_rate_start, max_rate_end) == 999999999u64);
+    require_true(|hspawn|::host_elapsed_nanoseconds(maximum_rate_start, maximum_rate_end) == 999999999u64);
 
     // 6. Exact SCM_RIGHTS batch overflow boundary.
-    let no_root_max: |lsw|::ScmBatchPlan = |lsw|::plan_scm_rights_batches(18446744073709551615u64, false, false);
-    require_true(no_root_max.total_descriptors == 18446744073709551615u64 && no_root_max.batch_count == 288230376151711744u64);
-    let root_ovf: |lsw|::ScmBatchPlan = |lsw|::plan_scm_rights_batches(18446744073709551615u64, true, false);
+    let no_root_maximum: |spawn_wire|::ScmBatchPlan = |spawn_wire|::plan_scm_rights_batches(18446744073709551615u64, false, false);
+    require_true(no_root_maximum.total_descriptors == 18446744073709551615u64 && no_root_maximum.batch_count == 288230376151711744u64);
+    let root_ovf: |spawn_wire|::ScmBatchPlan = |spawn_wire|::plan_scm_rights_batches(18446744073709551615u64, true, false);
     require_true(root_ovf.total_descriptors == 0u64 && root_ovf.batch_count == 0u64);
 
     // 7. `admit_bounded_launch` rejects corrupt `table.count > LAUNCH_MAX_GRANTS`.
-    mutable corrupt_table: |sys_launch|::LaunchTable;
-    let valid_limits: |bp|::BoundedProcessLimits = valid_host_limits();
+    mutable corrupt_table: |system_program_launch|::LaunchTable;
+    let valid_limits: |policy|::BoundedProcessLimits = valid_host_limits();
     require_true(|hspawn|::register_bounded_grant(@mutable corrupt_table, "/tools/probe", "/usr/bin/probe", valid_limits, 3000u64) == |hspawn|::HOST_SPAWN_OK);
-    corrupt_table.count = |sys_launch|::LAUNCH_MAX_GRANTS + 1u64;
+    corrupt_table.count = |system_program_launch|::LAUNCH_MAX_GRANTS + 1u64;
     let policy: |hspawn|::HostLaunchPolicy = |hspawn|::default_host_launch_policy(valid_limits, 64u64, 64u64, 128u64, 1000u64);
-    let args: [@[u8]; 1] = ["--ok"];
-    require_true(|hspawn|::admit_bounded_launch(@corrupt_table, "/tools/probe", @args[..], @policy).status == |hspawn|::HOST_SPAWN_ERR_GRANT_NOT_FOUND);
+    let arguments: [@[u8]; 1] = ["--ok"];
+    require_true(|hspawn|::admit_bounded_launch(@corrupt_table, "/tools/probe", @arguments[..], @policy).status == |hspawn|::HOST_SPAWN_ERR_GRANT_NOT_FOUND);
 
     // 8. Non-positive target PIDs (`0`, `-1`) in `decode_spawn_reply` fail closed (`REPLY_INVALID_PID`),
     //    and unknown launch flags fail closed in both encode and decode without mutating outputs.
     let reply_zero_pid: [u8; 8] = [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
     let reply_neg_pid: [u8; 8] = [0u8, 0u8, 0u8, 0u8, 255u8, 255u8, 255u8, 255u8];
-    let dec_zero: |lsw|::SpawnReplyResult = |lsw|::decode_spawn_reply(@reply_zero_pid[..]);
-    let dec_neg: |lsw|::SpawnReplyResult = |lsw|::decode_spawn_reply(@reply_neg_pid[..]);
-    require_true(dec_zero.status == |lsw|::REPLY_INVALID_PID && dec_zero.target_pid == 0i32);
-    require_true(dec_neg.status == |lsw|::REPLY_INVALID_PID && dec_neg.target_pid == 0i32);
+    let dec_zero: |spawn_wire|::SpawnReplyResult = |spawn_wire|::decode_spawn_reply(@reply_zero_pid[..]);
+    let dec_neg: |spawn_wire|::SpawnReplyResult = |spawn_wire|::decode_spawn_reply(@reply_neg_pid[..]);
+    require_true(dec_zero.status == |spawn_wire|::REPLY_INVALID_PID && dec_zero.target_pid == 0i32);
+    require_true(dec_neg.status == |spawn_wire|::REPLY_INVALID_PID && dec_neg.target_pid == 0i32);
 
-    mutable flag_buf: [u8; 32];
-    flag_buf[0u64] = 0xAAu8;
-    let empty_rlimits: [|lsw|::LinuxRlimitEntry; 0] = [];
-    let bad_flag_enc: |lsw|::LaunchEncodeResult = |lsw|::encode_launch_header_and_rlimits(@mutable flag_buf[..], 8u32, @empty_rlimits[..]);
-    require_true(!bad_flag_enc.ok && bad_flag_enc.bytes_written == 0u64 && flag_buf[0u64] == 0xAAu8);
+    mutable flag_buffer: [u8; 32];
+    flag_buffer[0u64] = 0xAAu8;
+    let empty_rlimits: [|spawn_wire|::LinuxRlimitEntry; 0] = [];
+    let bad_flag_enc: |spawn_wire|::LaunchEncodeResult = |spawn_wire|::encode_launch_header_and_rlimits(@mutable flag_buffer[..], 8u32, @empty_rlimits[..]);
+    require_true(!bad_flag_enc.ok && bad_flag_enc.bytes_written == 0u64 && flag_buffer[0u64] == 0xAAu8);
 
     wire_payload[4u64] = 8u8;
-    let bad_flag_dec: |lt|::DecodedLaunchHeader = |lt|::decode_launch_header_and_rlimits(@wire_payload[..], @mutable sentinel_rlimits[..]);
-    require_true(bad_flag_dec.status == |lt|::DECODE_ERR_BAD_FLAGS && bad_flag_dec.bytes_consumed == 0u64);
+    let bad_flag_dec: |trampoline|::DecodedLaunchHeader = |trampoline|::decode_launch_header_and_rlimits(@wire_payload[..], @mutable sentinel_rlimits[..]);
+    require_true(bad_flag_dec.status == |trampoline|::DECODE_ERR_BAD_FLAGS && bad_flag_dec.bytes_consumed == 0u64);
     require_true(sentinel_rlimits[0u64].resource_id == 99i32 && sentinel_rlimits[1u64].resource_id == 88i32);
 
     // 9. Corrupt zero-timeout grant fails closed even when `requested_timeout_ms == 0`.
-    mutable zero_timeout_table: |sys_launch|::LaunchTable;
+    mutable zero_timeout_table: |system_program_launch|::LaunchTable;
     require_true(|hspawn|::register_bounded_grant(@mutable zero_timeout_table, "/tools/probe", "/usr/bin/probe", valid_limits, 3000u64) == |hspawn|::HOST_SPAWN_OK);
     zero_timeout_table.grants[0u64].timeout_ms = 0u64;
-    let default_req_policy: |hspawn|::HostLaunchPolicy = |hspawn|::default_host_launch_policy(valid_limits, 64u64, 64u64, 128u64, 0u64);
-    let zero_timeout_admit: |hspawn|::HostLaunchAdmission = |hspawn|::admit_bounded_launch(@zero_timeout_table, "/tools/probe", @args[..], @default_req_policy);
+    let default_request_policy: |hspawn|::HostLaunchPolicy = |hspawn|::default_host_launch_policy(valid_limits, 64u64, 64u64, 128u64, 0u64);
+    let zero_timeout_admit: |hspawn|::HostLaunchAdmission = |hspawn|::admit_bounded_launch(
+        @zero_timeout_table,
+        "/tools/probe",
+        @arguments[..],
+        @default_request_policy
+    );
     require_true(zero_timeout_admit.status == |hspawn|::HOST_SPAWN_ERR_TIMEOUT_EXCEEDED && zero_timeout_admit.effective_timeout_ms == 0u64);
 
     // 10. `build_windows_job_limits` rejects invalid `BoundedProcessLimits`, and
     //     `windows_debug_observer_step` ignores breakpoints from unrelated PIDs.
-    mutable zero_cpu_limits: |bp|::BoundedProcessLimits = valid_limits;
+    mutable zero_cpu_limits: |policy|::BoundedProcessLimits = valid_limits;
     zero_cpu_limits.cpu_seconds = 0u64;
-    require_true(|cwj|::build_windows_job_limits(zero_cpu_limits).status == |cwj|::JOB_LIMIT_ERR_INVALID_LIMITS);
-    mutable bad_agg_limits: |bp|::BoundedProcessLimits = valid_limits;
+    require_true(|container_and_windows_job|::build_windows_job_limits(zero_cpu_limits).status == |container_and_windows_job|::JOB_LIMIT_ERR_INVALID_LIMITS);
+    mutable bad_agg_limits: |policy|::BoundedProcessLimits = valid_limits;
     bad_agg_limits.aggregate_memory_bytes = 33554431u64;
-    require_true(|cwj|::build_windows_job_limits(bad_agg_limits).status == |cwj|::JOB_LIMIT_ERR_INVALID_LIMITS);
+    require_true(|container_and_windows_job|::build_windows_job_limits(bad_agg_limits).status == |container_and_windows_job|::JOB_LIMIT_ERR_INVALID_LIMITS);
 
-    mutable dbg_pid: |cwj|::WindowsDebugObserverState = |cwj|::windows_debug_observer_init(500u32);
-    let foreign_bp: |cwj|::DebugEventStepResult = |cwj|::windows_debug_observer_step(
+    mutable dbg_pid: |container_and_windows_job|::WindowsDebugObserverState = |container_and_windows_job|::windows_debug_observer_init(500u32);
+    let foreign_bp: |container_and_windows_job|::DebugEventStepResult = |container_and_windows_job|::windows_debug_observer_step(
         @mutable dbg_pid,
-        |cwj|::DEBUG_EVENT_EXCEPTION,
+        |container_and_windows_job|::DEBUG_EVENT_EXCEPTION,
         999u32,
         true,
-        |cwj|::STATUS_BREAKPOINT
+        |container_and_windows_job|::STATUS_BREAKPOINT
     );
-    require_true(foreign_bp.continue_disposition == |cwj|::DEBUG_CONTINUE_NOT_HANDLED && !dbg_pid.seen_initial_breakpoint);
-    let child_bp: |cwj|::DebugEventStepResult = |cwj|::windows_debug_observer_step(
+    require_true(foreign_bp.continue_disposition == |container_and_windows_job|::DEBUG_CONTINUE_NOT_HANDLED && !dbg_pid.seen_initial_breakpoint);
+    let child_bp: |container_and_windows_job|::DebugEventStepResult = |container_and_windows_job|::windows_debug_observer_step(
         @mutable dbg_pid,
-        |cwj|::DEBUG_EVENT_EXCEPTION,
+        |container_and_windows_job|::DEBUG_EVENT_EXCEPTION,
         500u32,
         true,
-        |cwj|::STATUS_BREAKPOINT
+        |container_and_windows_job|::STATUS_BREAKPOINT
     );
-    require_true(child_bp.continue_disposition == |cwj|::DEBUG_CONTINUE_HANDLED && dbg_pid.seen_initial_breakpoint);
+    require_true(child_bp.continue_disposition == |container_and_windows_job|::DEBUG_CONTINUE_HANDLED && dbg_pid.seen_initial_breakpoint);
 
     // 11. `capture_stream_chunk_step` in truncating mode fails closed on pre-exceeded
     //     `current_len > stream_limit` without charging `budget`.
-    mutable trunc_guard_budget: |bp|::BoundedCaptureBudget = |bp|::budget_init(100u64);
-    let pre_exceeded: |bp|::CaptureChunkOutcome = |bp|::capture_stream_chunk_step(11u64, 10u64, 4u64, true, @mutable trunc_guard_budget);
-    require_true(pre_exceeded.status == |bp|::CAPTURE_ERR_OVERFLOW && pre_exceeded.kept_bytes == 0u64 && trunc_guard_budget.observed == 0u64);
+    mutable trunc_guard_budget: |policy|::BoundedCaptureBudget = |policy|::budget_init(100u64);
+    let pre_exceeded: |policy|::CaptureChunkOutcome = |policy|::capture_stream_chunk_step(11u64, 10u64, 4u64, true, @mutable trunc_guard_budget);
+    require_true(pre_exceeded.status == |policy|::CAPTURE_ERR_OVERFLOW && pre_exceeded.kept_bytes == 0u64 && trunc_guard_budget.observed == 0u64);
 
     // 12. `validate_private_root_contents` rejects declared output whose ancestor directory
     //     collides with an initial file when `protect_inputs` is true, and allows it when false.
     let output_conflict_pool: @[u8] = "outout/report.txta/ba/b/c";
-    let seed_out_file: [|bp|::InitialFileSpec; 1] = [|bp|::InitialFileSpec { path: |bp|::PathSpan { start: 0u64, len: 3u64 }, byte_len: 16u64 }];
-    let nested_output: [|bp|::PathSpan; 1] = [|bp|::PathSpan { start: 3u64, len: 14u64 }];
-    let protected_output_conflict: |bp|::PrivateRootSummary = |bp|::validate_private_root_contents(
+    let seed_output_file: [|policy|::InitialFileSpec; 1] = [|policy|::InitialFileSpec { path: |policy|::PathSpan { start: 0u64, len: 3u64 }, byte_len: 16u64 }];
+    let nested_output: [|policy|::PathSpan; 1] = [|policy|::PathSpan { start: 3u64, len: 14u64 }];
+    let protected_output_conflict: |policy|::PrivateRootSummary = |policy|::validate_private_root_contents(
         output_conflict_pool,
-        @seed_out_file[..],
+        @seed_output_file[..],
         @nested_output[..],
         true
     );
-    require_true(protected_output_conflict.status == |bp|::ROOT_ERR_FILE_IS_PARENT && protected_output_conflict.total_bytes == 0u64 && protected_output_conflict.read_only_count == 0u64
+    require_true(protected_output_conflict.status == |policy|::ROOT_ERR_FILE_IS_PARENT && protected_output_conflict.total_bytes == 0u64 && protected_output_conflict.read_only_count == 0u64
         && protected_output_conflict.writable_count == 0u64);
 
-    let unprotected_output_conflict: |bp|::PrivateRootSummary = |bp|::validate_private_root_contents(
+    let unprotected_output_conflict: |policy|::PrivateRootSummary = |policy|::validate_private_root_contents(
         output_conflict_pool,
-        @seed_out_file[..],
+        @seed_output_file[..],
         @nested_output[..],
         false
     );
-    require_true(unprotected_output_conflict.status == |bp|::ROOT_OK && unprotected_output_conflict.total_bytes == 16u64 && unprotected_output_conflict.read_only_count == 0u64
+    require_true(unprotected_output_conflict.status == |policy|::ROOT_OK && unprotected_output_conflict.total_bytes == 16u64 && unprotected_output_conflict.read_only_count == 0u64
         && unprotected_output_conflict.writable_count == 1u64);
 
-    let deep_seed_file: [|bp|::InitialFileSpec; 1] = [|bp|::InitialFileSpec { path: |bp|::PathSpan { start: 17u64, len: 3u64 }, byte_len: 8u64 }];
-    let deep_output: [|bp|::PathSpan; 1] = [|bp|::PathSpan { start: 20u64, len: 5u64 }];
-    require_true(|bp|::validate_private_root_contents(output_conflict_pool, @deep_seed_file[..], @deep_output[..], true).status == |bp|::ROOT_ERR_FILE_IS_PARENT);
+    let deep_seed_file: [|policy|::InitialFileSpec; 1] = [|policy|::InitialFileSpec { path: |policy|::PathSpan { start: 17u64, len: 3u64 }, byte_len: 8u64 }];
+    let deep_output: [|policy|::PathSpan; 1] = [|policy|::PathSpan { start: 20u64, len: 5u64 }];
+    require_true(|policy|::validate_private_root_contents(output_conflict_pool, @deep_seed_file[..], @deep_output[..], true).status == |policy|::ROOT_ERR_FILE_IS_PARENT);
 
     // 13. `host_elapsed_nanoseconds` preserves exact values at `whole_seconds == MAX_SECONDS_FOR_NS`
     //     and saturates only when `whole_ns + subsec_ns > u64::MAX` or `whole_seconds > MAX_SECONDS_FOR_NS`.
-    let max_sec_exact_start: |hspawn|::HostClockSnapshot = |hspawn|::HostClockSnapshot { monotonic_ticks: 0u64, ticks_per_second: 1u64 };
-    let max_sec_exact_end: |hspawn|::HostClockSnapshot = |hspawn|::HostClockSnapshot {
+    let maximum_sec_exact_start: |hspawn|::HostClockSnapshot = |hspawn|::HostClockSnapshot { monotonic_ticks: 0u64, ticks_per_second: 1u64 };
+    let maximum_sec_exact_end: |hspawn|::HostClockSnapshot = |hspawn|::HostClockSnapshot {
         monotonic_ticks: |hspawn|::MAX_SECONDS_FOR_NS,
         ticks_per_second: 1u64
     };
-    require_true(|hspawn|::host_elapsed_nanoseconds(max_sec_exact_start, max_sec_exact_end) == 18446744073000000000u64);
+    require_true(|hspawn|::host_elapsed_nanoseconds(maximum_sec_exact_start, maximum_sec_exact_end) == 18446744073000000000u64);
 
-    let max_sec_over_end: |hspawn|::HostClockSnapshot = |hspawn|::HostClockSnapshot {
+    let maximum_sec_over_end: |hspawn|::HostClockSnapshot = |hspawn|::HostClockSnapshot {
         monotonic_ticks: |hspawn|::MAX_SECONDS_FOR_NS + 1u64,
         ticks_per_second: 1u64
     };
-    require_true(|hspawn|::host_elapsed_nanoseconds(max_sec_exact_start, max_sec_over_end) == |hspawn|::MAX_U64_VALUE);
+    require_true(|hspawn|::host_elapsed_nanoseconds(maximum_sec_exact_start, maximum_sec_over_end) == |hspawn|::MAX_U64_VALUE);
 
     let tenth_rate_start: |hspawn|::HostClockSnapshot = |hspawn|::HostClockSnapshot { monotonic_ticks: 0u64, ticks_per_second: 10u64 };
     let tenth_rate_fit_end: |hspawn|::HostClockSnapshot = |hspawn|::HostClockSnapshot { monotonic_ticks: 184467440737u64, ticks_per_second: 10u64 };
@@ -1167,11 +1235,11 @@ public machine test_bounded_process_hardening_atomicity_and_precision()
 
     // 14. `launch_configuration_bytes` charges `logical_path.length` alongside argument bytes
     //     and still rejects NUL-containing arguments as `MAX_U64_VALUE`.
-    let empty_launch_args: [@[u8]; 0] = [];
-    require_true(|hspawn|::launch_configuration_bytes("/tools/probe", @empty_launch_args[..]) == 12u64);
-    let sample_launch_args: [@[u8]; 2] = ["--flag", "value"];
-    require_true(|hspawn|::launch_configuration_bytes("/tools/probe", @sample_launch_args[..]) == 23u64);
-    let nul_launch_arg: [u8; 3] = [97u8, 0u8, 98u8];
-    let bad_launch_args: [@[u8]; 1] = [@nul_launch_arg[..]];
-    require_true(|hspawn|::launch_configuration_bytes("/tools/probe", @bad_launch_args[..]) == |hspawn|::MAX_U64_VALUE);
+    let empty_launch_arguments: [@[u8]; 0] = [];
+    require_true(|hspawn|::launch_configuration_bytes("/tools/probe", @empty_launch_arguments[..]) == 12u64);
+    let sample_launch_arguments: [@[u8]; 2] = ["--flag", "value"];
+    require_true(|hspawn|::launch_configuration_bytes("/tools/probe", @sample_launch_arguments[..]) == 23u64);
+    let nul_launch_argument: [u8; 3] = [97u8, 0u8, 98u8];
+    let bad_launch_arguments: [@[u8]; 1] = [@nul_launch_argument[..]];
+    require_true(|hspawn|::launch_configuration_bytes("/tools/probe", @bad_launch_arguments[..]) == |hspawn|::MAX_U64_VALUE);
 }

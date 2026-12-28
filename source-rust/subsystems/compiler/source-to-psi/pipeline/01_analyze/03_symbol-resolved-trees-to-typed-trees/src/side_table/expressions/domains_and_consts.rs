@@ -291,17 +291,17 @@ impl<'input> SideTableTyper<'input> {
         {
             return false;
         }
-        let req_args = self
+        let req_arguments = self
             .typed
             .type_pool
             .arguments_slice(req_row.data_second, req_row.data_third);
-        let act_args = self
+        let act_arguments = self
             .typed
             .type_pool
             .arguments_slice(act_row.data_second, act_row.data_third);
-        req_args
+        req_arguments
             .iter()
-            .zip(act_args.iter())
+            .zip(act_arguments.iter())
             .all(
                 |(&req_raw, &act_raw)| match (TypeId::new(req_raw), TypeId::new(act_raw)) {
                     (Some(req_arg), Some(act_arg)) => {
@@ -312,9 +312,9 @@ impl<'input> SideTableTyper<'input> {
             )
     }
 
-    pub(super) fn byte_literal_destination(&self, ty: TypeId) -> bool {
-        self.is_shared_u8_slice(ty)
-            || self.typed.type_pool.row(ty).is_some_and(|row| {
+    pub(super) fn byte_literal_destination(&self, type_id: TypeId) -> bool {
+        self.is_shared_u8_slice(type_id)
+            || self.typed.type_pool.row(type_id).is_some_and(|row| {
                 row.kind == TypeKind::Array && TypeId::new(row.data_first) == Some(TypeId::U8)
             })
     }
@@ -402,7 +402,7 @@ impl<'input> SideTableTyper<'input> {
             return None;
         }
         let identity = self.conformance_identities.get(row.data_first)?;
-        let raw_args: &[u32] = if row.kind == TypeKind::GenericInstance {
+        let raw_arguments: &[u32] = if row.kind == TypeKind::GenericInstance {
             pool.arguments_slice(row.data_second, row.data_third)
         } else {
             &[]
@@ -416,12 +416,12 @@ impl<'input> SideTableTyper<'input> {
                     .type_param_symbols
                     .iter()
                     .position(|&sym| sym != 0 && sym == arg_row.data_first)
-                    && let Some(&raw) = raw_args.get(param_position)
+                    && let Some(&raw) = raw_arguments.get(param_position)
                     && let Some(ty) = TypeId::new(raw)
                 {
                     return ty;
                 }
-                if let Some(&raw) = raw_args.get(arg_row.data_second as usize)
+                if let Some(&raw) = raw_arguments.get(arg_row.data_second as usize)
                     && let Some(ty) = TypeId::new(raw)
                 {
                     return ty;
@@ -429,24 +429,28 @@ impl<'input> SideTableTyper<'input> {
             }
             arg
         };
-        let substituted_args: Vec<TypeId> = identity
+        let substituted_arguments: Vec<TypeId> = identity
             .argument_types
             .iter()
             .map(|&arg| resolve_arg(arg))
             .collect();
-        Some((identity.trait_symbol, substituted_args, &identity.members))
+        Some((
+            identity.trait_symbol,
+            substituted_arguments,
+            &identity.members,
+        ))
     }
 
     pub(super) fn parse_affine_const_expr(
         &self,
-        expr: ExpressionHandle,
+        expression: ExpressionHandle,
         depth: usize,
     ) -> Option<super::AffineLinearExpr> {
         use syntax_trees::expression::BinaryOperator;
-        if !expr.is_valid() || depth > 16 {
+        if !expression.is_valid() || depth > 16 {
             return None;
         }
-        match self.ast.expressions.expression(expr) {
+        match self.ast.expressions.expression(expression) {
             ExpressionNode::Integer(literal) => {
                 let value = literal.value_bignum()?;
                 Some(super::AffineLinearExpr::from_const(i128::from(
@@ -471,7 +475,9 @@ impl<'input> SideTableTyper<'input> {
                         active.param_index,
                     ));
                 }
-                if let Some(sym) = self.resolved.expression_symbol(self.dense_index, expr)
+                if let Some(sym) = self
+                    .resolved
+                    .expression_symbol(self.dense_index, expression)
                     && let Some(const_value) = self
                         .const_values_by_symbol
                         .get(sym.raw().saturating_sub(1) as usize)
@@ -542,23 +548,23 @@ impl<'input> SideTableTyper<'input> {
         }
     }
 
-    pub(super) fn const_type_to_affine(&self, ty: TypeId) -> Option<super::AffineLinearExpr> {
-        let row = self.typed.type_pool.row(ty)?;
+    pub(super) fn const_type_to_affine(&self, type_id: TypeId) -> Option<super::AffineLinearExpr> {
+        let row = self.typed.type_pool.row(type_id)?;
         match row.kind {
             TypeKind::ConstInteger => {
-                let const_value = self.typed.type_pool.const_u64_value(ty)?;
+                let const_value = self.typed.type_pool.const_u64_value(type_id)?;
                 Some(super::AffineLinearExpr::from_const(const_value as i128))
             }
             TypeKind::GenericParam => {
-                let param_sym = row.data_first;
-                let param_index = row.data_second;
+                let parameter_symbol = row.data_first;
+                let parameter_index = row.data_second;
                 // Only active enclosing `const` parameters are rigid variables; unbound callee
                 // generic parameters during inference remain unifiable.
                 let active = self.active_generic_params.iter().rev().find(|active| {
                     active.const_type.is_some()
-                        && active.param_index == param_index
-                        && (active.param_symbol.map(SymbolId::raw) == Some(param_sym)
-                            || active.owner_symbol == param_sym)
+                        && active.param_index == parameter_index
+                        && (active.param_symbol.map(SymbolId::raw) == Some(parameter_symbol)
+                            || active.owner_symbol == parameter_symbol)
                 })?;
                 Some(super::AffineLinearExpr::from_var(
                     active.owner_symbol,

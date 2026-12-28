@@ -103,9 +103,9 @@ public machine read_canonical_uleb128(
             false -> UlebReadResult { ok: false, value: 0u64, next_cursor: current },
             true -> {
                 let byte: u8 = bytes[current];
-                let next_cur: u64 = current + 1u64;
+                let next_current: u64 = current + 1u64;
                 match shift == 63u64 && (byte & 0x7eu8) != 0u8 {
-                    true -> UlebReadResult { ok: false, value: 0u64, next_cursor: next_cur },
+                    true -> UlebReadResult { ok: false, value: 0u64, next_cursor: next_current },
                     false -> {
                         let low: u64 = (byte & 0x7fu8) as u64;
                         let shifted: u64 = match shift {
@@ -124,13 +124,13 @@ public machine read_canonical_uleb128(
                         match (byte & 0x80u8) == 0u8 {
                             true ->
                                 match shift != 0u64 && byte == 0u8 {
-                                    true -> UlebReadResult { ok: false, value: 0u64, next_cursor: next_cur },
-                                    false -> UlebReadResult { ok: true, value: item_value, next_cursor: next_cur }
+                                    true -> UlebReadResult { ok: false, value: 0u64, next_cursor: next_current },
+                                    false -> UlebReadResult { ok: true, value: item_value, next_cursor: next_current }
                                 },
                             false ->
                                 match shift <= 56u64 {
-                                    true -> loop (bytes, next_cur, shift + 7u64, item_value),
-                                    false -> UlebReadResult { ok: false, value: 0u64, next_cursor: next_cur }
+                                    true -> loop (bytes, next_current, shift + 7u64, item_value),
+                                    false -> UlebReadResult { ok: false, value: 0u64, next_cursor: next_current }
                                 }
                         }
                     }
@@ -160,13 +160,13 @@ public machine encode_export_trie(
     ensures result.bytes_written <= out.length
     reaches none
 {
-    let off_cap: u64 = match offsets.length <= next_offsets.length {
+    let offset_capacity: u64 = match offsets.length <= next_offsets.length {
         true -> offsets.length,
         false -> next_offsets.length
     };
-    let available: u64 = match nodes.length <= off_cap {
+    let available: u64 = match nodes.length <= offset_capacity {
         true -> nodes.length,
-        false -> off_cap
+        false -> offset_capacity
     };
     // Even an empty node needs a terminal size and a child count.
     let node_cap: u64 = match available <= EXPORT_TRIE_MAX_TOTAL_BYTES / 2u64 {
@@ -248,29 +248,29 @@ public machine encode_export_trie(
         pool: @[u8],
         position: u64,
         remaining: u64,
-        cur_node: u64,
+        current_node: u64,
         nodes: @mutable [TrieNode],
         edges: @mutable [TrieEdge],
-        node_cap: u64,
-        edge_cap: u64,
+        node_capacity: u64,
+        edge_capacity: u64,
         node_count: u64,
         edge_count: u64
     ) -> InsertBytesResult
         requires position <= pool.length
-            && node_cap <= nodes.length
-            && edge_cap <= edges.length
-            && cur_node < node_cap
+            && node_capacity <= nodes.length
+            && edge_capacity <= edges.length
+            && current_node < node_capacity
             && node_count >= 1u64
-            && node_count <= node_cap
-            && edge_count <= edge_cap
-        ensures result.node < node_cap && result.node_count >= 1u64 && result.node_count <= node_cap && result.edge_count <= edge_cap
+            && node_count <= node_capacity
+            && edge_count <= edge_capacity
+        ensures result.node < node_capacity && result.node_count >= 1u64 && result.node_count <= node_capacity && result.edge_count <= edge_capacity
         reaches none
         terminates by remaining
     {
         let outcome: InsertBytesResult = match remaining > 0u64 && position < pool.length {
             false -> InsertBytesResult {
                     status: EXPORT_OK,
-                    node: cur_node,
+                    node: current_node,
                     node_count: node_count,
                     edge_count: edge_count
                 },
@@ -279,20 +279,33 @@ public machine encode_export_trie(
                 match right_byte == 0u8 {
                     true -> InsertBytesResult {
                             status: EXPORT_ERR_INVALID_NAME,
-                            node: cur_node,
+                            node: current_node,
                             node_count: node_count,
                             edge_count: edge_count
                         },
                     false -> {
-                        let existing: u64 = find_child_edge(@edges[..], nodes[cur_node].first_edge, right_byte, 0u64);
+                        let existing: u64 = find_child_edge(@edges[..], nodes[current_node].first_edge, right_byte, 0u64);
                         match existing < node_count {
-                            true -> insert_bytes(pool, position + 1u64, remaining - 1u64, existing, nodes, edges, node_cap, edge_cap, node_count, edge_count),
+                            true ->
+                                insert_bytes(
+                                    pool,
+                                    position + 1u64,
+                                    remaining - 1u64,
+                                    existing,
+                                    nodes,
+                                    edges,
+                                    node_capacity,
+                                    edge_capacity,
+                                    node_count,
+                                    edge_count
+                                ),
                             false -> {
-                                let prev_count: u64 = nodes[cur_node].edge_count;
-                                match node_count >= node_cap || edge_count >= edge_cap || prev_count >= EXPORT_TRIE_MAX_NODE_EDGES {
-                                    true -> InsertBytesResult {
+                                let previous_count: u64 = nodes[current_node].edge_count;
+                                match node_count >= node_capacity || edge_count >= edge_capacity || previous_count >= EXPORT_TRIE_MAX_NODE_EDGES {
+                                    true ->
+                                        InsertBytesResult {
                                             status: EXPORT_ERR_CAPACITY,
-                                            node: cur_node,
+                                            node: current_node,
                                             node_count: node_count,
                                             edge_count: edge_count
                                         },
@@ -306,10 +319,10 @@ public machine encode_export_trie(
                                             edge_count: 0u64,
                                             fixed_len: 2u8
                                         };
-                                        let prev_head: u64 = nodes[cur_node].first_edge;
-                                        edges[new_edge] = TrieEdge { byte: right_byte, child: new_node, next_edge: prev_head };
-                                        nodes[cur_node].first_edge = new_edge;
-                                        nodes[cur_node].edge_count = prev_count + 1u64;
+                                        let previous_head: u64 = nodes[current_node].first_edge;
+                                        edges[new_edge] = TrieEdge { byte: right_byte, child: new_node, next_edge: previous_head };
+                                        nodes[current_node].first_edge = new_edge;
+                                        nodes[current_node].edge_count = previous_count + 1u64;
                                         insert_bytes(
                                             pool,
                                             position + 1u64,
@@ -317,8 +330,8 @@ public machine encode_export_trie(
                                             new_node,
                                             nodes,
                                             edges,
-                                            node_cap,
-                                            edge_cap,
+                                            node_capacity,
+                                            edge_capacity,
                                             node_count + 1u64,
                                             edge_count + 1u64
                                         )
@@ -338,20 +351,20 @@ public machine encode_export_trie(
         exports: @[ExportEntry],
         nodes: @mutable [TrieNode],
         edges: @mutable [TrieEdge],
-        node_cap: u64,
-        edge_cap: u64,
+        node_capacity: u64,
+        edge_capacity: u64,
         index: u64,
         node_count: u64,
         edge_count: u64
     ) -> BuildState
         requires index <= exports.length
-            && node_cap >= 1u64
-            && node_cap <= nodes.length
-            && edge_cap <= edges.length
+            && node_capacity >= 1u64
+            && node_capacity <= nodes.length
+            && edge_capacity <= edges.length
             && node_count >= 1u64
-            && node_count <= node_cap
-            && edge_count <= edge_cap
-        ensures result.node_count >= 1u64 && result.node_count <= node_cap
+            && node_count <= node_capacity
+            && edge_count <= edge_capacity
+        ensures result.node_count >= 1u64 && result.node_count <= node_capacity
         reaches none
         terminates by exports.length - index
     {
@@ -369,8 +382,8 @@ public machine encode_export_trie(
                             0u64,
                             nodes,
                             edges,
-                            node_cap,
-                            edge_cap,
+                            node_capacity,
+                            edge_capacity,
                             node_count,
                             edge_count
                         );
@@ -386,18 +399,18 @@ public machine encode_export_trie(
                                             node_count: range_value.node_count
                                         },
                                     false -> {
-                                        let term_len: u64 = 1u64 + uleb128_encoded_len(entry.address);
-                                        let hdr_len: u64 = uleb128_encoded_len(term_len) + term_len + 1u64;
+                                        let term_length: u64 = 1u64 + uleb128_encoded_len(entry.address);
+                                        let header_length: u64 = uleb128_encoded_len(term_length) + term_length + 1u64;
                                         nodes[range_value.node].has_address = true;
                                         nodes[range_value.node].address = entry.address;
-                                        nodes[range_value.node].fixed_len = hdr_len as u8;
+                                        nodes[range_value.node].fixed_len = header_length as u8;
                                         insert_all(
                                             pool,
                                             exports,
                                             nodes,
                                             edges,
-                                            node_cap,
-                                            edge_cap,
+                                            node_capacity,
+                                            edge_capacity,
                                             index + 1u64,
                                             range_value.node_count,
                                             range_value.edge_count
@@ -449,31 +462,31 @@ public machine encode_export_trie(
         machine edge_bytes(
             edges: @[TrieEdge],
             offsets: @[u64],
-            node_cap: u64,
-            edge_cap: u64,
+            node_capacity: u64,
+            edge_capacity: u64,
             edge_idx: u64,
             visited: u64,
             accumulator: u64
         ) -> u64
-            requires node_cap <= offsets.length && edge_cap <= edges.length && visited <= 255u64 && accumulator <= 4096u64
+            requires node_capacity <= offsets.length && edge_capacity <= edges.length && visited <= 255u64 && accumulator <= 4096u64
             ensures result <= 4096u64
             reaches none
             terminates by 255u64 - visited
         {
-            let outcome: u64 = match visited < 255u64 && edge_idx < edge_cap {
+            let outcome: u64 = match visited < 255u64 && edge_idx < edge_capacity {
                 false -> accumulator,
                 true -> {
                     let edge: TrieEdge = edges[edge_idx];
-                    let off_len: u64 = match edge.child < node_cap {
+                    let offset_length: u64 = match edge.child < node_capacity {
                         true -> uleb128_encoded_len(offsets[edge.child]),
                         false -> 1u64
                     };
-                    let add: u64 = 2u64 + off_len;
+                    let add: u64 = 2u64 + offset_length;
                     let next_acc: u64 = match accumulator <= 4096u64 - add {
                         true -> accumulator + add,
                         false -> 4096u64
                     };
-                    edge_bytes(edges, offsets, node_cap, edge_cap, edge.next_edge, visited + 1u64, next_acc)
+                    edge_bytes(edges, offsets, node_capacity, edge_capacity, edge.next_edge, visited + 1u64, next_acc)
                 }
             };
             outcome
@@ -485,17 +498,17 @@ public machine encode_export_trie(
         edges: @[TrieEdge],
         offsets: @[u64],
         next_offsets: @mutable [u64],
-        node_cap: u64,
-        edge_cap: u64,
+        node_capacity: u64,
+        edge_capacity: u64,
         node_count: u64,
         index: u64,
         cursor: u64
     ) -> ConvergeResult
-        requires node_cap <= nodes.length
-            && node_cap <= offsets.length
-            && node_cap <= next_offsets.length
-            && edge_cap <= edges.length
-            && node_count <= node_cap
+        requires node_capacity <= nodes.length
+            && node_capacity <= offsets.length
+            && node_capacity <= next_offsets.length
+            && edge_capacity <= edges.length
+            && node_count <= node_capacity
             && index <= node_count
             && cursor <= EXPORT_TRIE_MAX_TOTAL_BYTES
         reaches none
@@ -505,9 +518,9 @@ public machine encode_export_trie(
             false -> ConvergeResult { ok: true, total_bytes: cursor },
             true -> {
                 next_offsets[index] = cursor;
-                let size: u64 = node_encoded_size(nodes, edges, offsets, node_cap, edge_cap, index);
+                let size: u64 = node_encoded_size(nodes, edges, offsets, node_capacity, edge_capacity, index);
                 match cursor <= EXPORT_TRIE_MAX_TOTAL_BYTES - size {
-                    true -> compute_next_offsets(nodes, edges, offsets, next_offsets, node_cap, edge_cap, node_count, index + 1u64, cursor + size),
+                    true -> compute_next_offsets(nodes, edges, offsets, next_offsets, node_capacity, edge_capacity, node_count, index + 1u64, cursor + size),
                     false -> ConvergeResult { ok: false, total_bytes: 0u64 }
                 }
             }
@@ -542,17 +555,17 @@ public machine encode_export_trie(
         edges: @[TrieEdge],
         offsets: @mutable [u64],
         next_offsets: @mutable [u64],
-        node_cap: u64,
-        edge_cap: u64,
+        node_capacity: u64,
+        edge_capacity: u64,
         node_count: u64,
         iter: u64,
         max_iters: u64
     ) -> ConvergeResult
-        requires node_cap <= nodes.length
-            && node_cap <= offsets.length
-            && node_cap <= next_offsets.length
-            && edge_cap <= edges.length
-            && node_count <= node_cap
+        requires node_capacity <= nodes.length
+            && node_capacity <= offsets.length
+            && node_capacity <= next_offsets.length
+            && edge_capacity <= edges.length
+            && node_count <= node_capacity
             && iter <= max_iters
         reaches none
         terminates by max_iters - iter
@@ -560,13 +573,13 @@ public machine encode_export_trie(
         let outcome: ConvergeResult = match iter < max_iters {
             false -> ConvergeResult { ok: false, total_bytes: 0u64 },
             true -> {
-                let step: ConvergeResult = compute_next_offsets(nodes, edges, @offsets[..], next_offsets, node_cap, edge_cap, node_count, 0u64, 0u64);
+                let step: ConvergeResult = compute_next_offsets(nodes, edges, @offsets[..], next_offsets, node_capacity, edge_capacity, node_count, 0u64, 0u64);
                 match !step.ok {
                     true -> ConvergeResult { ok: false, total_bytes: 0u64 },
                     false ->
                         match offsets_equal_and_copy(offsets, @next_offsets[..], node_count, 0u64, true) {
                             true -> ConvergeResult { ok: true, total_bytes: step.total_bytes },
-                            false -> converge(nodes, edges, offsets, next_offsets, node_cap, edge_cap, node_count, iter + 1u64, max_iters)
+                            false -> converge(nodes, edges, offsets, next_offsets, node_capacity, edge_capacity, node_count, iter + 1u64, max_iters)
                         }
                 }
             }
@@ -595,21 +608,21 @@ public machine encode_export_trie(
         machine gather_edges(
             edges: @[TrieEdge],
             sorted_edges: @mutable [TrieEdge],
-            edge_cap: u64,
+            edge_capacity: u64,
             cursor: u64,
             written: u64
         ) -> u64
-            requires edge_cap <= edges.length && sorted_edges.length >= 255u64 && written <= 255u64
+            requires edge_capacity <= edges.length && sorted_edges.length >= 255u64 && written <= 255u64
             ensures result <= 255u64
             reaches none
             terminates by 255u64 - written
         {
-            let outcome: u64 = match cursor < edge_cap && written < 255u64 {
+            let outcome: u64 = match cursor < edge_capacity && written < 255u64 {
                 false -> written,
                 true -> {
                     let edge: TrieEdge = edges[cursor];
                     sorted_edges[written] = edge;
-                    gather_edges(edges, sorted_edges, edge_cap, edge.next_edge, written + 1u64)
+                    gather_edges(edges, sorted_edges, edge_capacity, edge.next_edge, written + 1u64)
                 }
             };
             outcome
@@ -638,20 +651,20 @@ public machine encode_export_trie(
         machine sift_down_edges(
             array: @mutable [TrieEdge],
             root_index: u64,
-            heap_len: u64
+            heap_length: u64
         )
-            requires heap_len <= array.length && root_index < heap_len
+            requires heap_length <= array.length && root_index < heap_length
             reaches none
-            terminates by heap_len - root_index
+            terminates by heap_length - root_index
         {
-            let remaining_after_root: u64 = (heap_len - root_index) - 1u64;
+            let remaining_after_root: u64 = (heap_length - root_index) - 1u64;
             match root_index < remaining_after_root {
                 true -> {
                     let tail_count: u64 = remaining_after_root - root_index;
-                    let left_child: u64 = heap_len - tail_count;
+                    let left_child: u64 = heap_length - tail_count;
                     let largest_child: u64 = match tail_count > 1u64 {
                         true -> {
-                            let right_child: u64 = heap_len - (tail_count - 1u64);
+                            let right_child: u64 = heap_length - (tail_count - 1u64);
                             match array[right_child].byte > array[left_child].byte {
                                 true -> right_child,
                                 false -> left_child
@@ -659,12 +672,12 @@ public machine encode_export_trie(
                         },
                         false -> left_child
                     };
-                    match heap_len - largest_child < heap_len - root_index && array[largest_child].byte > array[root_index].byte {
+                    match heap_length - largest_child < heap_length - root_index && array[largest_child].byte > array[root_index].byte {
                         true -> {
                             let temporary: TrieEdge = array[root_index];
                             array[root_index] = array[largest_child];
                             array[largest_child] = temporary;
-                            sift_down_edges(array, largest_child, heap_len)
+                            sift_down_edges(array, largest_child, heap_length)
                         },
                         false -> {}
                     }
@@ -694,19 +707,19 @@ public machine encode_export_trie(
 
         machine drain_heap_edges(
             array: @mutable [TrieEdge],
-            heap_len: u64
+            heap_length: u64
         )
-            requires heap_len <= array.length
+            requires heap_length <= array.length
             reaches none
-            terminates by heap_len
+            terminates by heap_length
         {
-            match heap_len <= 1u64 {
+            match heap_length <= 1u64 {
                 true -> {},
                 false -> {
-                    let last: u64 = heap_len - 1u64;
-                    let max_elem: TrieEdge = array[0u64];
+                    let last: u64 = heap_length - 1u64;
+                    let max_element: TrieEdge = array[0u64];
                     array[0u64] = array[last];
-                    array[last] = max_elem;
+                    array[last] = max_element;
                     sift_down_edges(array, 0u64, last);
                     drain_heap_edges(array, last)
                 }
@@ -731,20 +744,20 @@ public machine encode_export_trie(
     }
 
     machine emit_uleb128_checked(
-        out: @mutable [u8],
+        output_bytes: @mutable [u8],
         position: u64,
         value: u64
     ) -> EmitPosResult
-        requires position <= out.length
-        ensures result.pos <= out.length
+        requires position <= output_bytes.length
+        ensures result.pos <= output_bytes.length
         reaches none
     {
         let need: u64 = uleb128_encoded_len(value);
-        let outcome: EmitPosResult = match need <= out.length - position {
+        let outcome: EmitPosResult = match need <= output_bytes.length - position {
             false -> EmitPosResult { ok: false, pos: 0u64 },
             true -> {
-                let next_pos: u64 = |mreb|::write_uleb128(out, position, value);
-                EmitPosResult { ok: next_pos == position + need, pos: next_pos }
+                let next_position: u64 = |mreb|::write_uleb128(output_bytes, position, value);
+                EmitPosResult { ok: next_position == position + need, pos: next_position }
             }
         };
         outcome
@@ -753,33 +766,33 @@ public machine encode_export_trie(
     machine emit_edges(
         offsets: @[u64],
         sorted_edges: @[TrieEdge],
-        node_cap: u64,
+        node_capacity: u64,
         count: u64,
         edge_index: u64,
-        out: @mutable [u8],
+        output_bytes: @mutable [u8],
         position: u64
     ) -> EmitPosResult
-        requires node_cap <= offsets.length && count <= sorted_edges.length && count <= 255u64 && edge_index <= count && position <= out.length
-        ensures result.pos <= out.length
+        requires node_capacity <= offsets.length && count <= sorted_edges.length && count <= 255u64 && edge_index <= count && position <= output_bytes.length
+        ensures result.pos <= output_bytes.length
         reaches none
         terminates by count - edge_index
     {
         let outcome: EmitPosResult = match edge_index < count {
             false -> EmitPosResult { ok: true, pos: position },
             true ->
-                match out.length >= 2u64 && position <= out.length - 2u64 {
+                match output_bytes.length >= 2u64 && position <= output_bytes.length - 2u64 {
                     false -> EmitPosResult { ok: false, pos: 0u64 },
                     true -> {
                         let edge: TrieEdge = sorted_edges[edge_index];
-                        match edge.child < node_cap {
+                        match edge.child < node_capacity {
                             false -> EmitPosResult { ok: false, pos: 0u64 },
                             true -> {
-                                out[position] = edge.byte;
-                                out[position + 1u64] = 0u8;
-                                let uleb: EmitPosResult = emit_uleb128_checked(out, position + 2u64, offsets[edge.child]);
+                                output_bytes[position] = edge.byte;
+                                output_bytes[position + 1u64] = 0u8;
+                                let uleb: EmitPosResult = emit_uleb128_checked(output_bytes, position + 2u64, offsets[edge.child]);
                                 match uleb.ok {
                                     false -> EmitPosResult { ok: false, pos: 0u64 },
-                                    true -> emit_edges(offsets, sorted_edges, node_cap, count, edge_index + 1u64, out, uleb.pos)
+                                    true -> emit_edges(offsets, sorted_edges, node_capacity, count, edge_index + 1u64, output_bytes, uleb.pos)
                                 }
                             }
                         }
@@ -794,21 +807,21 @@ public machine encode_export_trie(
         edges: @[TrieEdge],
         offsets: @[u64],
         sorted_edges: @mutable [TrieEdge],
-        node_cap: u64,
-        edge_cap: u64,
+        node_capacity: u64,
+        edge_capacity: u64,
         node_count: u64,
         node_index: u64,
-        out: @mutable [u8],
+        output_bytes: @mutable [u8],
         position: u64
     ) -> EmitPosResult
-        requires node_cap <= nodes.length
-            && node_cap <= offsets.length
-            && edge_cap <= edges.length
+        requires node_capacity <= nodes.length
+            && node_capacity <= offsets.length
+            && edge_capacity <= edges.length
             && sorted_edges.length >= 255u64
-            && node_count <= node_cap
+            && node_count <= node_capacity
             && node_index <= node_count
-            && position <= out.length
-        ensures result.pos <= out.length
+            && position <= output_bytes.length
+        ensures result.pos <= output_bytes.length
         reaches none
         terminates by node_count - node_index
     {
@@ -817,31 +830,51 @@ public machine encode_export_trie(
             true -> {
                 let node: TrieNode = nodes[node_index];
                 let after_term: EmitPosResult = match node.has_address {
-                    false -> emit_uleb128_checked(out, position, 0u64),
+                    false -> emit_uleb128_checked(output_bytes, position, 0u64),
                     true -> {
-                        let term_len: u64 = 1u64 + uleb128_encoded_len(node.address);
-                        let first_param: EmitPosResult = emit_uleb128_checked(out, position, term_len);
+                        let term_length: u64 = 1u64 + uleb128_encoded_len(node.address);
+                        let first_param: EmitPosResult = emit_uleb128_checked(output_bytes, position, term_length);
                         match first_param.ok {
                             false -> EmitPosResult { ok: false, pos: 0u64 },
                             true -> {
-                                let second_param: EmitPosResult = emit_uleb128_checked(out, first_param.pos, 0u64);
+                                let second_param: EmitPosResult = emit_uleb128_checked(output_bytes, first_param.pos, 0u64);
                                 match second_param.ok {
                                     false -> EmitPosResult { ok: false, pos: 0u64 },
-                                    true -> emit_uleb128_checked(out, second_param.pos, node.address)
+                                    true -> emit_uleb128_checked(output_bytes, second_param.pos, node.address)
                                 }
                             }
                         }
                     }
                 };
-                match after_term.ok && after_term.pos < out.length {
+                match after_term.ok && after_term.pos < output_bytes.length {
                     false -> EmitPosResult { ok: false, pos: 0u64 },
                     true -> {
-                        let sorted_count: u64 = collect_edges_sorted(edges, sorted_edges, edge_cap, node.first_edge, 0u64);
-                        out[after_term.pos] = sorted_count as u8;
-                        let after_edges: EmitPosResult = emit_edges(offsets, @sorted_edges[..], node_cap, sorted_count, 0u64, out, after_term.pos + 1u64);
+                        let sorted_count: u64 = collect_edges_sorted(edges, sorted_edges, edge_capacity, node.first_edge, 0u64);
+                        output_bytes[after_term.pos] = sorted_count as u8;
+                        let after_edges: EmitPosResult = emit_edges(
+                            offsets,
+                            @sorted_edges[..],
+                            node_capacity,
+                            sorted_count,
+                            0u64,
+                            output_bytes,
+                            after_term.pos + 1u64
+                        );
                         match after_edges.ok {
                             false -> EmitPosResult { ok: false, pos: 0u64 },
-                            true -> emit_all(nodes, edges, offsets, sorted_edges, node_cap, edge_cap, node_count, node_index + 1u64, out, after_edges.pos)
+                            true ->
+                                emit_all(
+                                    nodes,
+                                    edges,
+                                    offsets,
+                                    sorted_edges,
+                                    node_capacity,
+                                    edge_capacity,
+                                    node_count,
+                                    node_index + 1u64,
+                                    output_bytes,
+                                    after_edges.pos
+                                )
                         }
                     }
                 }
@@ -971,7 +1004,7 @@ public machine validate_export_trie_structure(
         bytes: @[u8],
         stack: @mutable [TrieVisit],
         first_bytes: @mutable [bool8],
-        prefix_len: u64,
+        prefix_length: u64,
         remaining: u64,
         current: u64,
         sp: u64
@@ -984,8 +1017,8 @@ public machine validate_export_trie_structure(
         let outcome: EdgeParseResult = match remaining > 0u64 {
             false -> EdgeParseResult { status: EXPORT_OK, next_cursor: current, next_sp: sp },
             true -> {
-                let nul_pos: u64 = find_nul_edge(bytes, current);
-                match current >= bytes.length || nul_pos >= bytes.length || nul_pos <= current {
+                let nul_position: u64 = find_nul_edge(bytes, current);
+                match current >= bytes.length || nul_position >= bytes.length || nul_position <= current {
                     true -> EdgeParseResult {
                             status: EXPORT_ERR_BAD_EDGE,
                             next_cursor: current,
@@ -1001,15 +1034,15 @@ public machine validate_export_trie_structure(
                                 },
                             false -> {
                                 first_bytes[first_b] = true;
-                                let edge_len: u64 = nul_pos - current;
-                                match prefix_len > bytes.length || edge_len > bytes.length - prefix_len {
+                                let edge_length: u64 = nul_position - current;
+                                match prefix_length > bytes.length || edge_length > bytes.length - prefix_length {
                                     true -> EdgeParseResult {
                                             status: EXPORT_ERR_BAD_EDGE,
                                             next_cursor: current,
                                             next_sp: sp
                                         },
                                     false -> {
-                                        let child_r: UlebReadResult = read_canonical_uleb128(bytes, nul_pos + 1u64);
+                                        let child_r: UlebReadResult = read_canonical_uleb128(bytes, nul_position + 1u64);
                                         match !child_r.ok {
                                             true -> EdgeParseResult {
                                                     status: EXPORT_ERR_BAD_ULEB,
@@ -1024,8 +1057,11 @@ public machine validate_export_trie_structure(
                                                             next_sp: sp
                                                         },
                                                     false -> {
-                                                        stack[sp] = TrieVisit { offset: child_r.value, prefix_len: prefix_len + edge_len };
-                                                        parse_edges(bytes, stack, first_bytes, prefix_len, remaining - 1u64, child_r.next_cursor, sp + 1u64)
+                                                        stack[sp] = TrieVisit {
+                                                            offset: child_r.value,
+                                                            prefix_len: prefix_length + edge_length
+                                                        };
+                                                        parse_edges(bytes, stack, first_bytes, prefix_length, remaining - 1u64, child_r.next_cursor, sp + 1u64)
                                                     }
                                                 }
                                         }
@@ -1068,7 +1104,7 @@ public machine validate_export_trie_structure(
             true -> {
                 let top: u64 = sp - 1u64;
                 let byte_offset: u64 = stack[top].offset;
-                let prefix_len: u64 = stack[top].prefix_len;
+                let prefix_length: u64 = stack[top].prefix_len;
                 match byte_offset >= bytes.length {
                     true -> WalkResult {
                             status: EXPORT_ERR_OUT_OF_BOUNDS,
@@ -1103,18 +1139,18 @@ public machine validate_export_trie_structure(
                                                 let term_ok: bool8 = match term_sz_r.value == 0u64 {
                                                     true -> true,
                                                     false ->
-                                                        match prefix_len == 0u64 {
+                                                        match prefix_length == 0u64 {
                                                             true -> false,
                                                             false -> {
                                                                 let flags_r: UlebReadResult = read_canonical_uleb128(@bytes[0..term_end], term_sz_r.next_cursor);
                                                                 match !flags_r.ok || flags_r.value != 0u64 {
                                                                     true -> false,
                                                                     false -> {
-                                                                        let addr_r: UlebReadResult = read_canonical_uleb128(
+                                                                        let address_r: UlebReadResult = read_canonical_uleb128(
                                                                             @bytes[0..term_end],
                                                                             flags_r.next_cursor
                                                                         );
-                                                                        addr_r.ok && addr_r.next_cursor == term_end
+                                                                        address_r.ok && address_r.next_cursor == term_end
                                                                     }
                                                                 }
                                                             }
@@ -1141,7 +1177,7 @@ public machine validate_export_trie_structure(
                                                                     bytes,
                                                                     stack,
                                                                     first_bytes,
-                                                                    prefix_len,
+                                                                    prefix_length,
                                                                     child_count,
                                                                     term_end + 1u64,
                                                                     top
@@ -1216,20 +1252,20 @@ public machine validate_export_trie_structure(
     machine sift_down_extents(
         array: @mutable [TrieExtent],
         root_index: u64,
-        heap_len: u64
+        heap_length: u64
     )
-        requires heap_len <= array.length && root_index < heap_len
+        requires heap_length <= array.length && root_index < heap_length
         reaches none
-        terminates by heap_len - root_index
+        terminates by heap_length - root_index
     {
-        let remaining_after_root: u64 = (heap_len - root_index) - 1u64;
+        let remaining_after_root: u64 = (heap_length - root_index) - 1u64;
         match root_index < remaining_after_root {
             true -> {
                 let tail_count: u64 = remaining_after_root - root_index;
-                let left_child: u64 = heap_len - tail_count;
+                let left_child: u64 = heap_length - tail_count;
                 let largest_child: u64 = match tail_count > 1u64 {
                     true -> {
-                        let right_child: u64 = heap_len - (tail_count - 1u64);
+                        let right_child: u64 = heap_length - (tail_count - 1u64);
                         match array[right_child].start > array[left_child].start {
                             true -> right_child,
                             false -> left_child
@@ -1237,12 +1273,12 @@ public machine validate_export_trie_structure(
                     },
                     false -> left_child
                 };
-                match heap_len - largest_child < heap_len - root_index && array[largest_child].start > array[root_index].start {
+                match heap_length - largest_child < heap_length - root_index && array[largest_child].start > array[root_index].start {
                     true -> {
                         let temporary: TrieExtent = array[root_index];
                         array[root_index] = array[largest_child];
                         array[largest_child] = temporary;
-                        sift_down_extents(array, largest_child, heap_len)
+                        sift_down_extents(array, largest_child, heap_length)
                     },
                     false -> {}
                 }
@@ -1272,19 +1308,19 @@ public machine validate_export_trie_structure(
 
     machine drain_heap_extents(
         array: @mutable [TrieExtent],
-        heap_len: u64
+        heap_length: u64
     )
-        requires heap_len <= array.length
+        requires heap_length <= array.length
         reaches none
-        terminates by heap_len
+        terminates by heap_length
     {
-        match heap_len <= 1u64 {
+        match heap_length <= 1u64 {
             true -> {},
             false -> {
-                let last: u64 = heap_len - 1u64;
-                let max_elem: TrieExtent = array[0u64];
+                let last: u64 = heap_length - 1u64;
+                let max_element: TrieExtent = array[0u64];
                 array[0u64] = array[last];
-                array[last] = max_elem;
+                array[last] = max_element;
                 sift_down_extents(array, 0u64, last);
                 drain_heap_extents(array, last)
             }

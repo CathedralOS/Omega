@@ -363,8 +363,9 @@ impl TerminalExecution<'_> {
                                         StructuralFieldType::Structural(child_type),
                                         TerminalStorageContents::Case(case_id),
                                     ) => {
-                                        let child_decl = types.declaration(child_type)?;
-                                        let StructuralTypeShape::Sum { cases } = &child_decl.shape
+                                        let child_declaration = types.declaration(child_type)?;
+                                        let StructuralTypeShape::Sum { cases } =
+                                            &child_declaration.shape
                                         else {
                                             return Err(invalid(
                                                 "case leaf override requires a sum field",
@@ -459,8 +460,8 @@ impl TerminalExecution<'_> {
                                 .push(StructuralPathSegment::FixedIndex(*element_index));
                             current_type = *element;
                             if is_last {
-                                let element_decl = types.declaration(element)?;
-                                match (&element_decl.shape, &entry.contents) {
+                                let element_declaration = types.declaration(element)?;
+                                match (&element_declaration.shape, &entry.contents) {
                                     (
                                         StructuralTypeShape::PrimitiveScalar(scalar),
                                         TerminalStorageContents::Scalar {
@@ -562,9 +563,9 @@ impl TerminalExecution<'_> {
                                         StructuralFieldType::Structural(child_type),
                                         TerminalStorageContents::Case(inner_case_id),
                                     ) => {
-                                        let child_decl = types.declaration(child_type)?;
+                                        let child_declaration = types.declaration(child_type)?;
                                         let StructuralTypeShape::Sum { cases: inner_cases } =
-                                            &child_decl.shape
+                                            &child_declaration.shape
                                         else {
                                             return Err(invalid(
                                                 "case leaf override requires a sum payload field",
@@ -1259,7 +1260,7 @@ mod tests {
 
     #[test]
     fn ordered_contents_leaves_skip_array_descriptors_and_sort_only_visible_paths() {
-        let ty = StructuralTypeId::new(1).unwrap();
+        let structural_type_id = StructuralTypeId::new(1).unwrap();
         let home = || StructuralRuntimePlace {
             opaque_identity: 1,
             path: Vec::new(),
@@ -1268,7 +1269,7 @@ mod tests {
             path: vec![Path::FixedIndex(index)],
             kind: StorageLeafKind::Opaque {
                 destination: home(),
-                declaration: ty,
+                declaration: structural_type_id,
             },
         };
         let mut leaves = [
@@ -1277,7 +1278,7 @@ mod tests {
                 path: vec![Path::FixedIndex(9)],
                 kind: StorageLeafKind::ByteArray {
                     destination: home(),
-                    structural_type: ty,
+                    structural_type: structural_type_id,
                     length: 1,
                     compact: false,
                 },
@@ -1286,7 +1287,7 @@ mod tests {
                 path: vec![Path::FixedIndex(0)],
                 kind: StorageLeafKind::EmptyScalarArray {
                     destination: home(),
-                    structural_type: ty,
+                    structural_type: structural_type_id,
                 },
             },
             opaque(2),
@@ -1324,7 +1325,7 @@ mod tests {
 
     #[test]
     fn byte_array_prefix_cursor_handles_gaps_siblings_and_declaration_order() {
-        let ty = StructuralTypeId::new(1).unwrap();
+        let structural_type_id = StructuralTypeId::new(1).unwrap();
         let home = || StructuralRuntimePlace {
             opaque_identity: 1,
             path: Vec::new(),
@@ -1333,7 +1334,7 @@ mod tests {
             path,
             kind: StorageLeafKind::ByteArray {
                 destination: home(),
-                structural_type: ty,
+                structural_type: structural_type_id,
                 length: 2,
                 compact: false,
             },
@@ -1344,7 +1345,7 @@ mod tests {
             path: vec![Path::FixedIndex(2)],
             kind: StorageLeafKind::EmptyScalarArray {
                 destination: home(),
-                structural_type: ty,
+                structural_type: structural_type_id,
             },
         };
         let deferred = [&last, &empty, &first];

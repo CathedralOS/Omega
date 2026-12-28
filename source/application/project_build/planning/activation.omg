@@ -1,6 +1,6 @@
 use {build_entry}/activation/decode_storage.omg as decode;
-use {system}/virtual_memory/dynamic_buffer.omg as db;
-use {system}/virtual_memory/virtual_memory.omg as os_vm;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
 use {compiler_facade}/publication/build_publication.omg;
 use {build_entry}/activation/group_catalog.omg;
 // Reuse the interpreter workspace only after consuming the returned plan.
@@ -44,7 +44,7 @@ public machine start(
     vm: @mutable |storage|::InterpreterState,
     session_buffers: @mutable |installed|::SessionBuffers
 ) -> |receiver|::Invocation
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     terminates?
 {
     // Build arguments belong to the root invocation alone. Neither the
@@ -86,8 +86,8 @@ public machine start(
                 @arguments.spans[..count],
                 @arguments.bytes[..used],
                 INVOCATION_WORK,
-                |db|::as_mut_slice::<|prefix|::IdentitySlot>(@mutable dec_scratch.identities),
-                |db|::as_mut_slice::<u8>(@mutable dec_scratch.declarations),
+                |dynamic_buffer|::as_mut_slice::<|prefix|::IdentitySlot>(@mutable dec_scratch.identities),
+                |dynamic_buffer|::as_mut_slice::<u8>(@mutable dec_scratch.declarations),
                 @mutable workspace.metadata,
                 @mutable workspace.tables,
                 vm,
@@ -104,7 +104,7 @@ public machine apply_named_product(
     manifest: @mutable |planner|::ParsedBuildManifest,
     manifest_buffers: @mutable |planner|::DynamicManifestBuffers
 ) -> bool8
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let outcome: bool8 = match result {
         |receiver|::Invocation::Completed { destination,.. } ->

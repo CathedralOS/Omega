@@ -261,10 +261,10 @@ public data RequirementDispatchSummary [copy] {
 public machine classify_requirement_application_fast_path(
     summary: RequirementDispatchSummary
 ) -> u8 {
-    let parameterless_sig: bool8 = summary.has_trait_signature && !summary.owner_has_parameters && !summary.requirement_has_parameters;
+    let parameterless_signature: bool8 = summary.has_trait_signature && !summary.owner_has_parameters && !summary.requirement_has_parameters;
     transition {
-        parameterless_sig && summary.single_arg_is_impl_param -> APPLY_REQ_REWRITE_IMPL_PARAM,
-        parameterless_sig && !summary.owner_is_boundary && summary.single_arg_is_conformance -> APPLY_REQ_REWRITE_CONFORMANCE,
+        parameterless_signature && summary.single_arg_is_impl_param -> APPLY_REQ_REWRITE_IMPL_PARAM,
+        parameterless_signature && !summary.owner_is_boundary && summary.single_arg_is_conformance -> APPLY_REQ_REWRITE_CONFORMANCE,
         summary.has_valid_requirement_ref -> APPLY_REQ_SCOPE_FROM_REFERENCE,
         summary.has_static_record_bound -> APPLY_REQ_SCOPE_FROM_RECORD,
         summary.has_trait_signature && summary.owner_has_parameters -> APPLY_REQ_SCOPE_FROM_NAMED_CONFORMANCE,

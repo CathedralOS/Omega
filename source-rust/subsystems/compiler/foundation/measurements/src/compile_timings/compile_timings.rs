@@ -23,14 +23,14 @@ impl StageMeta {
     }
 
     pub fn label(self) -> String {
-        let mut out =
+        let mut output_text =
             String::with_capacity(self.name.len() + self.input.len() + self.output.len() + 6);
-        out.push_str(self.name);
-        out.push_str(": ");
-        out.push_str(self.input);
-        out.push_str(" -> ");
-        out.push_str(self.output);
-        out
+        output_text.push_str(self.name);
+        output_text.push_str(": ");
+        output_text.push_str(self.input);
+        output_text.push_str(" -> ");
+        output_text.push_str(self.output);
+        output_text
     }
 
     // Match `"name: input -> output"` directly against `label` to avoid allocating a `String` on repeated phase lookups.

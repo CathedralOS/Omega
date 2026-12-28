@@ -1,11 +1,11 @@
 use {omega}/language/core/cryptography/blake3.omg;
 use {omega}/language/core/collections/slice.omg as slices;
-use {wire}/hashes/digest_encoder.omg as dde;
+use {wire}/hashes/digest_encoder.omg;
 use {wire}/record_views.omg as views;
-use local_capture_policy_and_identity.omg as lc;
+use local_capture_policy_and_identity.omg;
 use tree_identity.omg as tree;
-use tree_inventory.omg as inv;
-use capture_policy_and_identity.omg as ep;
+use tree_inventory.omg;
+use capture_policy_and_identity.omg;
 
 public trait LocalCapturePolicyAndIdentityTests {
     machine run()
@@ -33,7 +33,7 @@ machine assert_identity(
 {
     let digest: [u8; 32] = |tree|::finish(state);
     mutable hex: [u8; 64];
-    let result: |dde|::HexEncodeResult = |dde|::hex_encode(@digest[..], @mutable hex[..]);
+    let result: |digest_encoder|::HexEncodeResult = |digest_encoder|::hex_encode(@digest[..], @mutable hex[..]);
     assert_true(result.ok && result.out_len == 64u64);
     assert_true(|views|::view_bytes_equal(@hex[..], |views|::field_span_new(0u64, 64u64), expected));
 }
@@ -194,7 +194,7 @@ public machine test_package_digest_vectors()
     {
         let digest: [u8; 32] = |blake3|::hash_slice(bytes);
         mutable hex: [u8; 64];
-        let encoded: |dde|::HexEncodeResult = |dde|::hex_encode(@digest[..], @mutable hex[..]);
+        let encoded: |digest_encoder|::HexEncodeResult = |digest_encoder|::hex_encode(@digest[..], @mutable hex[..]);
         assert_true(encoded.ok && encoded.out_len == 64u64 && |slices|::bytes_equal(@hex[..], expected));
         mutable state: |blake3|::Hasher;
         |blake3|::reset(@mutable state);
@@ -242,13 +242,13 @@ public machine test_blake3_hash_batch_and_tree_staging()
     // Verify TreeIdentity 8 KiB group staging across 24 small `< 8 KiB` files
     // totaling > 22 KiB matches unbuffered DomainDigestEncoder byte-for-byte.
     mutable staged: |tree|::TreeIdentity;
-    mutable direct: |dde|::DomainDigestEncoder;
+    mutable direct: |digest_encoder|::DomainDigestEncoder;
     |tree|::begin(@mutable staged, 24u64);
-    |dde|::dde_init(@mutable direct, "omega-source-tree-v4\0");
-    |dde|::dde_u64(@mutable direct, 24u64);
+    |digest_encoder|::dde_init(@mutable direct, "omega-source-tree-v4\0");
+    |digest_encoder|::dde_u64(@mutable direct, 24u64);
     feed_small_files(@pool[..], @mutable staged, @mutable direct, 0u64);
     let staged_digest: [u8; 32] = |tree|::finish(@staged);
-    let direct_digest: [u8; 32] = |dde|::dde_finish(@direct);
+    let direct_digest: [u8; 32] = |digest_encoder|::dde_finish(@direct);
     assert_true(|slices|::bytes_equal(@staged_digest[..], @direct_digest[..]));
 
     machine verify_batch_prefix(
@@ -261,7 +261,7 @@ public machine test_blake3_hash_batch_and_tree_staging()
         crashes? Trap
     {
         mutable digests: [[u8; 32]; 17];
-        assert_true(|ep|::capture_policy_hash_file_batch(pool, @starts[..count], @lengths[..count], @mutable digests[..count]));
+        assert_true(|capture_policy_and_identity|::capture_policy_hash_file_batch(pool, @starts[..count], @lengths[..count], @mutable digests[..count]));
         check_each(pool, starts, lengths, @digests[..count], 0u64);
     }
 
@@ -281,13 +281,13 @@ public machine test_blake3_hash_batch_and_tree_staging()
             true -> {
                 let s: u64 = starts[index];
                 let l: u64 = lengths[index];
-                let end_pos: u64 = s +| l;
-                match s <= end_pos && end_pos <= pool.length && end_pos - s == l {
+                let end_position: u64 = s +| l;
+                match s <= end_position && end_position <= pool.length && end_position - s == l {
                     false -> {
                         crash Trap;
                     },
                     true -> {
-                        let expected: [u8; 32] = |blake3|::hash_slice(@pool[s..end_pos]);
+                        let expected: [u8; 32] = |blake3|::hash_slice(@pool[s..end_position]);
                         assert_true(|slices|::bytes_equal(@digests[index][..], @expected[..]));
                         check_each(pool, starts, lengths, digests, index + 1u64)
                     }
@@ -299,7 +299,7 @@ public machine test_blake3_hash_batch_and_tree_staging()
     machine feed_small_files(
         pool: @[u8],
         staged: @mutable |tree|::TreeIdentity,
-        direct: @mutable |dde|::DomainDigestEncoder,
+        direct: @mutable |digest_encoder|::DomainDigestEncoder,
         index: u64
     )
         requires index <= 24u64 && pool.length >= 20000u64
@@ -309,18 +309,18 @@ public machine test_blake3_hash_batch_and_tree_staging()
             false -> {},
             true -> {
                 let len: u64 = 300u64 + (index * 53u64);
-                let off: u64 = index * 19u64;
+                let offset: u64 = index * 19u64;
                 mutable name: [u8; 8] = "file_00x";
                 name[5] = 48u8 + ((index / 10u64) as u8);
                 name[6] = 48u8 + ((index % 10u64) as u8);
-                let body: @[u8] = @pool[off..off + len];
+                let body: @[u8] = @pool[offset..offset + len];
                 |tree|::add_file(staged, @name[..], (index & 1u64) != 0u64, body);
-                |dde|::dde_raw(direct, "entry");
-                |dde|::dde_bytes(direct, @name[..]);
-                |dde|::dde_raw(direct, "file");
-                |dde|::dde_bool(direct, (index & 1u64) != 0u64);
-                |dde|::dde_len(direct, len);
-                |dde|::dde_raw(direct, body);
+                |digest_encoder|::dde_raw(direct, "entry");
+                |digest_encoder|::dde_bytes(direct, @name[..]);
+                |digest_encoder|::dde_raw(direct, "file");
+                |digest_encoder|::dde_bool(direct, (index & 1u64) != 0u64);
+                |digest_encoder|::dde_len(direct, len);
+                |digest_encoder|::dde_raw(direct, body);
                 feed_small_files(pool, staged, direct, index + 1u64)
             }
         };
@@ -328,10 +328,10 @@ public machine test_blake3_hash_batch_and_tree_staging()
 }
 
 machine empty_frozen_entry(
-) -> |lc|::FrozenEntry {
-    |lc|::FrozenEntry {
+) -> |local_capture_policy_and_identity|::FrozenEntry {
+    |local_capture_policy_and_identity|::FrozenEntry {
         path_key: 0u64,
-        node_kind: |lc|::NODE_DIRECTORY,
+        node_kind: |local_capture_policy_and_identity|::NODE_DIRECTORY,
         executable: false,
         byte_len: 0u64
     }
@@ -341,24 +341,24 @@ public machine test_excluded_from_capture_and_root_control_file()
     satisfies LocalCapturePolicyAndIdentityTests::run
     crashes? Trap
 {
-    assert_true(|lc|::excluded_from_capture(|lc|::POLICY_LOCAL_PACKAGE, 0, ".git"));
-    assert_true(|lc|::excluded_from_capture(|lc|::POLICY_LOCAL_PACKAGE, 3, ".git"));
-    assert_true(!|lc|::excluded_from_capture(|lc|::POLICY_EXACT_MATERIALIZED, 0, ".git"));
-    assert_true(|lc|::excluded_from_capture(|lc|::POLICY_LOCAL_PACKAGE, 0, "build"));
-    assert_true(!|lc|::excluded_from_capture(|lc|::POLICY_LOCAL_PACKAGE, 4, "build"));
-    assert_true(!|lc|::excluded_from_capture(|lc|::POLICY_LOCAL_PACKAGE, 0, "target"));
-    assert_true(!|lc|::excluded_from_capture(|lc|::POLICY_LOCAL_PACKAGE, 0, "Build"));
-    assert_true(!|lc|::excluded_from_capture(|lc|::POLICY_LOCAL_PACKAGE, 0, ".github"));
-    assert_true(|lc|::is_root_control_file("OmEgA.LoCk"));
-    assert_true(|lc|::excluded_from_capture(|lc|::POLICY_LOCAL_PACKAGE, 0, "omega.lock"));
-    assert_true(!|lc|::excluded_from_capture(|lc|::POLICY_LOCAL_PACKAGE, 2, "OmEgA.LoCk"));
+    assert_true(|local_capture_policy_and_identity|::excluded_from_capture(|local_capture_policy_and_identity|::POLICY_LOCAL_PACKAGE, 0, ".git"));
+    assert_true(|local_capture_policy_and_identity|::excluded_from_capture(|local_capture_policy_and_identity|::POLICY_LOCAL_PACKAGE, 3, ".git"));
+    assert_true(!|local_capture_policy_and_identity|::excluded_from_capture(|local_capture_policy_and_identity|::POLICY_EXACT_MATERIALIZED, 0, ".git"));
+    assert_true(|local_capture_policy_and_identity|::excluded_from_capture(|local_capture_policy_and_identity|::POLICY_LOCAL_PACKAGE, 0, "build"));
+    assert_true(!|local_capture_policy_and_identity|::excluded_from_capture(|local_capture_policy_and_identity|::POLICY_LOCAL_PACKAGE, 4, "build"));
+    assert_true(!|local_capture_policy_and_identity|::excluded_from_capture(|local_capture_policy_and_identity|::POLICY_LOCAL_PACKAGE, 0, "target"));
+    assert_true(!|local_capture_policy_and_identity|::excluded_from_capture(|local_capture_policy_and_identity|::POLICY_LOCAL_PACKAGE, 0, "Build"));
+    assert_true(!|local_capture_policy_and_identity|::excluded_from_capture(|local_capture_policy_and_identity|::POLICY_LOCAL_PACKAGE, 0, ".github"));
+    assert_true(|local_capture_policy_and_identity|::is_root_control_file("OmEgA.LoCk"));
+    assert_true(|local_capture_policy_and_identity|::excluded_from_capture(|local_capture_policy_and_identity|::POLICY_LOCAL_PACKAGE, 0, "omega.lock"));
+    assert_true(!|local_capture_policy_and_identity|::excluded_from_capture(|local_capture_policy_and_identity|::POLICY_LOCAL_PACKAGE, 2, "OmEgA.LoCk"));
 }
 
 public machine test_canonical_relative_path_bytes_single_alloc()
     satisfies LocalCapturePolicyAndIdentityTests::run
     crashes? Trap
 {
-    mutable source: [u8; 64] = |lc|::zero64();
+    mutable source: [u8; 64] = |local_capture_policy_and_identity|::zero64();
     // "src\\sub//a.omg/" (15 bytes) -> "src/sub/a.omg" (13 bytes)
     source[0u64] = 115u8;
     source[1u64] = 114u8;
@@ -376,7 +376,7 @@ public machine test_canonical_relative_path_bytes_single_alloc()
     source[13u64] = 103u8;
     source[14u64] = 47u8;
 
-    let outcome: |lc|::CanonicalPathResult = |lc|::canonical_relative_path_bytes(@source, 15u64);
+    let outcome: |local_capture_policy_and_identity|::CanonicalPathResult = |local_capture_policy_and_identity|::canonical_relative_path_bytes(@source, 15u64);
     assert_true(outcome.ok);
     assert_true(outcome.len == 13u64);
     assert_true(outcome.component_heap_allocs == 0u64);
@@ -386,7 +386,7 @@ public machine test_canonical_relative_path_bytes_single_alloc()
     assert_true(outcome.bytes[12u64] == 103u8);
 
     // Overlong path (> 64 bytes) fails closed with ok == false instead of collapsing to empty path.
-    let too_long: |lc|::CanonicalPathResult = |lc|::canonical_relative_path_bytes(@source, 65u64);
+    let too_long: |local_capture_policy_and_identity|::CanonicalPathResult = |local_capture_policy_and_identity|::canonical_relative_path_bytes(@source, 65u64);
     assert_true(!too_long.ok && too_long.len == 0u64);
 }
 
@@ -394,34 +394,37 @@ public machine test_frozen_package_identity_and_fast_paths()
     satisfies LocalCapturePolicyAndIdentityTests::run
     crashes? Trap
 {
-    mutable entries: [|lc|::FrozenEntry; 4] = [
+    mutable entries: [|local_capture_policy_and_identity|::FrozenEntry; 4] = [
         empty_frozen_entry(),
         empty_frozen_entry(),
         empty_frozen_entry(),
         empty_frozen_entry()
     ];
-    entries[0u64] = |lc|::FrozenEntry {
+    entries[0u64] = |local_capture_policy_and_identity|::FrozenEntry {
         path_key: 10u64,
-        node_kind: |lc|::NODE_DIRECTORY,
+        node_kind: |local_capture_policy_and_identity|::NODE_DIRECTORY,
         executable: false,
         byte_len: 0u64
     };
-    entries[1u64] = |lc|::FrozenEntry {
+    entries[1u64] = |local_capture_policy_and_identity|::FrozenEntry {
         path_key: 20u64,
-        node_kind: |lc|::NODE_FILE,
+        node_kind: |local_capture_policy_and_identity|::NODE_FILE,
         executable: false,
         byte_len: 120u64
     };
-    entries[2u64] = |lc|::FrozenEntry {
+    entries[2u64] = |local_capture_policy_and_identity|::FrozenEntry {
         path_key: 30u64,
-        node_kind: |lc|::NODE_FILE,
+        node_kind: |local_capture_policy_and_identity|::NODE_FILE,
         executable: true,
         byte_len: 80u64
     };
 
     // Already sorted, zero symlinks -> skips sort and symlink canonicalization pass!
-    let ok: |lc|::FrozenPackageSummary = |lc|::summarize_frozen_entries_slice(@entries[0u64..3u64], 250u64);
-    assert_true(ok.err == |lc|::ID_OK);
+    let ok: |local_capture_policy_and_identity|::FrozenPackageSummary = |local_capture_policy_and_identity|::summarize_frozen_entries_slice(
+        @entries[0u64..3u64],
+        250u64
+    );
+    assert_true(ok.err == |local_capture_policy_and_identity|::ID_OK);
     assert_true(ok.file_count == 2u64);
     assert_true(ok.byte_count == 200u64);
     assert_true(ok.was_already_sorted);
@@ -429,18 +432,24 @@ public machine test_frozen_package_identity_and_fast_paths()
     assert_true(ok.cached_selection_identity);
 
     // Byte budget enforcement
-    let over: |lc|::FrozenPackageSummary = |lc|::summarize_frozen_entries_slice(@entries[0u64..3u64], 150u64);
-    assert_true(over.err == |lc|::ID_TOO_MANY_BYTES);
+    let over: |local_capture_policy_and_identity|::FrozenPackageSummary = |local_capture_policy_and_identity|::summarize_frozen_entries_slice(
+        @entries[0u64..3u64],
+        150u64
+    );
+    assert_true(over.err == |local_capture_policy_and_identity|::ID_TOO_MANY_BYTES);
 
     // Adding a symlink disables symlink-pass skip; unsorted order disables already-sorted skip
-    entries[3u64] = |lc|::FrozenEntry {
+    entries[3u64] = |local_capture_policy_and_identity|::FrozenEntry {
         path_key: 15u64,
-        node_kind: |lc|::NODE_SYMLINK,
+        node_kind: |local_capture_policy_and_identity|::NODE_SYMLINK,
         executable: false,
         byte_len: 0u64
     };
-    let with_link: |lc|::FrozenPackageSummary = |lc|::summarize_frozen_entries_slice(@entries[..], 250u64);
-    assert_true(with_link.err == |lc|::ID_OK);
+    let with_link: |local_capture_policy_and_identity|::FrozenPackageSummary = |local_capture_policy_and_identity|::summarize_frozen_entries_slice(
+        @entries[..],
+        250u64
+    );
+    assert_true(with_link.err == |local_capture_policy_and_identity|::ID_OK);
     assert_true(with_link.file_count == 3u64);
     assert_true(!with_link.was_already_sorted);
     assert_true(!with_link.skipped_symlink_pass);
@@ -448,44 +457,50 @@ public machine test_frozen_package_identity_and_fast_paths()
 
     // Unknown node_kind fails closed with ID_INVALID_NODE_KIND instead of forging a symlink.
     entries[3u64].node_kind = 99u64;
-    let bad_kind: |lc|::FrozenPackageSummary = |lc|::summarize_frozen_entries_slice(@entries[..], 250u64);
-    assert_true(bad_kind.err == |lc|::ID_INVALID_NODE_KIND);
+    let bad_kind: |local_capture_policy_and_identity|::FrozenPackageSummary = |local_capture_policy_and_identity|::summarize_frozen_entries_slice(
+        @entries[..],
+        250u64
+    );
+    assert_true(bad_kind.err == |local_capture_policy_and_identity|::ID_INVALID_NODE_KIND);
     entries[3u64].node_kind = 0u64;
-    let zero_kind: |lc|::FrozenPackageSummary = |lc|::summarize_frozen_entries_slice(@entries[..], 250u64);
-    assert_true(zero_kind.err == |lc|::ID_INVALID_NODE_KIND);
+    let zero_kind: |local_capture_policy_and_identity|::FrozenPackageSummary = |local_capture_policy_and_identity|::summarize_frozen_entries_slice(
+        @entries[..],
+        250u64
+    );
+    assert_true(zero_kind.err == |local_capture_policy_and_identity|::ID_INVALID_NODE_KIND);
 }
 
 public machine test_wired_capture_policy_and_identity_entrypoints()
     satisfies LocalCapturePolicyAndIdentityTests::run
     crashes? Trap
 {
-    assert_true(|ep|::capture_policy_is_root_control_file("omega.lock"));
-    assert_true(!|ep|::capture_policy_is_root_control_file("src/main.omg"));
+    assert_true(|capture_policy_and_identity|::capture_policy_is_root_control_file("omega.lock"));
+    assert_true(!|capture_policy_and_identity|::capture_policy_is_root_control_file("src/main.omg"));
 
     mutable st_a: |tree|::TreeIdentity;
-    |ep|::capture_policy_begin_tree_identity(@mutable st_a, 0u64);
-    let dig_a: [u8; 32] = |ep|::capture_policy_finish_tree_identity(@st_a);
+    |capture_policy_and_identity|::capture_policy_begin_tree_identity(@mutable st_a, 0u64);
+    let dig_a: [u8; 32] = |capture_policy_and_identity|::capture_policy_finish_tree_identity(@st_a);
     mutable st_b: |tree|::TreeIdentity;
-    |ep|::capture_policy_begin_tree_identity(@mutable st_b, 1u64);
-    let dig_b: [u8; 32] = |ep|::capture_policy_finish_tree_identity(@st_b);
+    |capture_policy_and_identity|::capture_policy_begin_tree_identity(@mutable st_b, 1u64);
+    let dig_b: [u8; 32] = |capture_policy_and_identity|::capture_policy_finish_tree_identity(@st_b);
     assert_true(dig_a[0u64] != dig_b[0u64] || dig_a[1u64] != dig_b[1u64]);
 
     let paths: @[u8] = "b.omga.omg";
-    mutable inv_entries: [|inv|::Entry; 2] = [
-        |inv|::Entry { start: 0u64, end: 5u64, directory: false },
-        |inv|::Entry { start: 5u64, end: 10u64, directory: false }
+    mutable inv_entries: [|tree_inventory|::Entry; 2] = [
+        |tree_inventory|::Entry { start: 0u64, end: 5u64, directory: false },
+        |tree_inventory|::Entry { start: 5u64, end: 10u64, directory: false }
     ];
-    assert_true(|ep|::capture_policy_sort_tree_inventory(@mutable inv_entries[..], paths));
+    assert_true(|capture_policy_and_identity|::capture_policy_sort_tree_inventory(@mutable inv_entries[..], paths));
     assert_true(inv_entries[0u64].start == 5u64 && inv_entries[1u64].start == 0u64);
-    mutable dup_entries: [|inv|::Entry; 2] = [
-        |inv|::Entry { start: 0u64, end: 5u64, directory: false },
-        |inv|::Entry { start: 0u64, end: 5u64, directory: false }
+    mutable dup_entries: [|tree_inventory|::Entry; 2] = [
+        |tree_inventory|::Entry { start: 0u64, end: 5u64, directory: false },
+        |tree_inventory|::Entry { start: 0u64, end: 5u64, directory: false }
     ];
-    assert_true(!|ep|::capture_policy_sort_tree_inventory(@mutable dup_entries[..], paths));
+    assert_true(!|capture_policy_and_identity|::capture_policy_sort_tree_inventory(@mutable dup_entries[..], paths));
 }
 
 machine fill_frozen_entries_loop(
-    entries: @mutable [|lc|::FrozenEntry],
+    entries: @mutable [|local_capture_policy_and_identity|::FrozenEntry],
     index: u64
 )
     requires entries.length <= 1024u64
@@ -497,14 +512,14 @@ machine fill_frozen_entries_loop(
         false -> {
             let is_dir: bool8 = index % 4u64 == 0u64;
             let kind: u64 = match is_dir {
-                true -> |lc|::NODE_DIRECTORY,
-                false -> |lc|::NODE_FILE
+                true -> |local_capture_policy_and_identity|::NODE_DIRECTORY,
+                false -> |local_capture_policy_and_identity|::NODE_FILE
             };
             let byte_len: u64 = match is_dir {
                 true -> 0u64,
                 false -> 50u64
             };
-            entries[index] = |lc|::FrozenEntry {
+            entries[index] = |local_capture_policy_and_identity|::FrozenEntry {
                 path_key: (index + 1u64) * 10u64,
                 node_kind: kind,
                 executable: index % 2u64 == 1u64,
@@ -523,45 +538,63 @@ public machine test_unbounded_slice_canonical_path_and_frozen_summary_48()
     let raw: [u8; 84] = "//packages\\subsystems//package-manager\\source-acquisition//local\\capture/policy.omg/";
     let expected: [u8; 79] = "packages/subsystems/package-manager/source-acquisition/local/capture/policy.omg";
     mutable out: [u8; 80];
-    let ok_res: |lc|::CanonicalPathSliceResult = |lc|::canonical_relative_path_into(@raw[..], @mutable out[..]);
-    assert_true(ok_res.ok);
-    assert_true(ok_res.len == 79u64);
-    assert_true(ok_res.component_heap_allocs == 0u64);
-    assert_true(|views|::view_bytes_equal(@out[..], |views|::field_span_new(0u64, ok_res.len), @expected[..]));
+    let success_canonical_path_slice_result: |local_capture_policy_and_identity|::CanonicalPathSliceResult = |local_capture_policy_and_identity|::canonical_relative_path_into(
+        @raw[..],
+        @mutable out[..]
+    );
+    assert_true(success_canonical_path_slice_result.ok);
+    assert_true(success_canonical_path_slice_result.len == 79u64);
+    assert_true(success_canonical_path_slice_result.component_heap_allocs == 0u64);
+    assert_true(|views|::view_bytes_equal(@out[..], |views|::field_span_new(0u64, success_canonical_path_slice_result.len), @expected[..]));
 
     // Undersized destination fails closed without mutating caller buffer sentinels.
     mutable sentinel_out: [u8; 78];
     fill_sentinel_loop(@mutable sentinel_out[..], 165u8, 0u64);
-    let small_res: |lc|::CanonicalPathSliceResult = |lc|::canonical_relative_path_into(@raw[..], @mutable sentinel_out[..]);
-    assert_true(!small_res.ok && small_res.len == 0u64);
+    let small_result: |local_capture_policy_and_identity|::CanonicalPathSliceResult = |local_capture_policy_and_identity|::canonical_relative_path_into(
+        @raw[..],
+        @mutable sentinel_out[..]
+    );
+    assert_true(!small_result.ok && small_result.len == 0u64);
     assert_true(all_sentinel_loop(@sentinel_out[..], 165u8, 0u64));
 
     // Exact-fit destination (79 bytes) succeeds.
     mutable exact_out: [u8; 79];
     fill_sentinel_loop(@mutable exact_out[..], 165u8, 0u64);
-    let exact_res: |lc|::CanonicalPathSliceResult = |lc|::canonical_relative_path_into(@raw[..], @mutable exact_out[..]);
-    assert_true(exact_res.ok && exact_res.len == 79u64);
-    assert_true(|views|::view_bytes_equal(@exact_out[..], |views|::field_span_new(0u64, exact_res.len), @expected[..]));
+    let exact_result: |local_capture_policy_and_identity|::CanonicalPathSliceResult = |local_capture_policy_and_identity|::canonical_relative_path_into(
+        @raw[..],
+        @mutable exact_out[..]
+    );
+    assert_true(exact_result.ok && exact_result.len == 79u64);
+    assert_true(|views|::view_bytes_equal(@exact_out[..], |views|::field_span_new(0u64, exact_result.len), @expected[..]));
 
     // 1-byte-short on a separator+byte boundary ("ab/c" = 4 bytes into 3-byte buffer) preserves sentinels.
     mutable sep_short: [u8; 3];
     fill_sentinel_loop(@mutable sep_short[..], 90u8, 0u64);
-    let sep_res: |lc|::CanonicalPathSliceResult = |lc|::canonical_relative_path_into("ab/c", @mutable sep_short[..]);
-    assert_true(!sep_res.ok && sep_res.len == 0u64);
+    let separator_result: |local_capture_policy_and_identity|::CanonicalPathSliceResult = |local_capture_policy_and_identity|::canonical_relative_path_into(
+        "ab/c",
+        @mutable sep_short[..]
+    );
+    assert_true(!separator_result.ok && separator_result.len == 0u64);
     assert_true(all_sentinel_loop(@sep_short[..], 90u8, 0u64));
 
     // 48 frozen entries (> legacy 4-entry cap): 12 dirs + 36 files * 50 bytes = 1800 bytes
-    mutable entries: [|lc|::FrozenEntry; 48];
+    mutable entries: [|local_capture_policy_and_identity|::FrozenEntry; 48];
     fill_frozen_entries_loop(@mutable entries[..], 0u64);
-    let summary: |lc|::FrozenPackageSummary = |lc|::summarize_frozen_entries_slice(@entries[..], 2000u64);
-    assert_true(summary.err == |lc|::ID_OK);
+    let summary: |local_capture_policy_and_identity|::FrozenPackageSummary = |local_capture_policy_and_identity|::summarize_frozen_entries_slice(
+        @entries[..],
+        2000u64
+    );
+    assert_true(summary.err == |local_capture_policy_and_identity|::ID_OK);
     assert_true(summary.file_count == 36u64);
     assert_true(summary.byte_count == 1800u64);
     assert_true(summary.was_already_sorted);
     assert_true(summary.skipped_symlink_pass);
 
-    let over_budget: |lc|::FrozenPackageSummary = |lc|::summarize_frozen_entries_slice(@entries[..], 1799u64);
-    assert_true(over_budget.err == |lc|::ID_TOO_MANY_BYTES);
+    let over_budget: |local_capture_policy_and_identity|::FrozenPackageSummary = |local_capture_policy_and_identity|::summarize_frozen_entries_slice(
+        @entries[..],
+        1799u64
+    );
+    assert_true(over_budget.err == |local_capture_policy_and_identity|::ID_TOO_MANY_BYTES);
     assert_true(over_budget.file_count == 0u64);
     assert_true(over_budget.byte_count == 0u64);
     assert_true(!over_budget.cached_selection_identity);
@@ -569,12 +602,12 @@ public machine test_unbounded_slice_canonical_path_and_frozen_summary_48()
 
     // Invalid entry span in tree_inventory::sort fails closed before mutating entries in place.
     let inv_paths: @[u8] = "za";
-    mutable mixed_entries: [|inv|::Entry; 3] = [
-        |inv|::Entry { start: 0u64, end: 1u64, directory: false },
-        |inv|::Entry { start: 0u64, end: 9u64, directory: false },
-        |inv|::Entry { start: 1u64, end: 2u64, directory: false }
+    mutable mixed_entries: [|tree_inventory|::Entry; 3] = [
+        |tree_inventory|::Entry { start: 0u64, end: 1u64, directory: false },
+        |tree_inventory|::Entry { start: 0u64, end: 9u64, directory: false },
+        |tree_inventory|::Entry { start: 1u64, end: 2u64, directory: false }
     ];
-    assert_true(!|inv|::sort(@mutable mixed_entries[..], inv_paths));
+    assert_true(!|tree_inventory|::sort(@mutable mixed_entries[..], inv_paths));
     assert_true(mixed_entries[0u64].start == 0u64 && mixed_entries[0u64].end == 1u64);
     assert_true(mixed_entries[1u64].start == 0u64 && mixed_entries[1u64].end == 9u64);
     assert_true(mixed_entries[2u64].start == 1u64 && mixed_entries[2u64].end == 2u64);
@@ -620,14 +653,14 @@ public machine test_in_root_symlink_target_validation()
     satisfies LocalCapturePolicyAndIdentityTests::run
     crashes? Trap
 {
-    assert_true(|lc|::validate_in_root_symlink_from_dir_slice(1u64, "../src/lib.omg", false) == |lc|::SYMLINK_OK);
-    assert_true(|lc|::validate_in_root_symlink_from_dir_slice(1u64, "../../escape.omg", false) == |lc|::SYMLINK_ERR_ESCAPE_ROOT);
-    assert_true(|lc|::validate_in_root_symlink_from_dir_slice(0u64, "/etc/passwd", false) == |lc|::SYMLINK_ERR_ESCAPE_ROOT);
-    assert_true(|lc|::validate_in_root_symlink_from_dir_slice(0u64, "C:\\Windows\\win.ini", true) == |lc|::SYMLINK_ERR_ESCAPE_ROOT);
-    assert_true(|lc|::validate_in_root_symlink_from_dir_slice(1u64, "../.git/config", false) == |lc|::SYMLINK_ERR_CONTROL_PATH);
-    assert_true(|lc|::validate_in_root_symlink_from_dir_slice(1u64, "../omega.lock", false) == |lc|::SYMLINK_ERR_CONTROL_PATH);
-    assert_true(|lc|::validate_in_root_symlink_from_dir_slice(1u64, "../OMEGA.LOCK", true) == |lc|::SYMLINK_ERR_CONTROL_PATH);
-    assert_true(|lc|::validate_in_root_symlink_from_dir_slice(1u64, "../build/out", false) == |lc|::SYMLINK_ERR_CONTROL_PATH);
-    assert_true(|lc|::validate_in_root_symlink_from_dir_slice(1u64, "build/helper.omg", false) == |lc|::SYMLINK_OK);
-    assert_true(|lc|::validate_in_root_symlink_from_dir_slice(0u64, "", false) == |lc|::SYMLINK_ERR_EMPTY_OR_NUL);
+    assert_true(|local_capture_policy_and_identity|::validate_in_root_symlink_from_dir_slice(1u64, "../src/lib.omg", false) == |local_capture_policy_and_identity|::SYMLINK_OK);
+    assert_true(|local_capture_policy_and_identity|::validate_in_root_symlink_from_dir_slice(1u64, "../../escape.omg", false) == |local_capture_policy_and_identity|::SYMLINK_ERR_ESCAPE_ROOT);
+    assert_true(|local_capture_policy_and_identity|::validate_in_root_symlink_from_dir_slice(0u64, "/etc/passwd", false) == |local_capture_policy_and_identity|::SYMLINK_ERR_ESCAPE_ROOT);
+    assert_true(|local_capture_policy_and_identity|::validate_in_root_symlink_from_dir_slice(0u64, "C:\\Windows\\win.ini", true) == |local_capture_policy_and_identity|::SYMLINK_ERR_ESCAPE_ROOT);
+    assert_true(|local_capture_policy_and_identity|::validate_in_root_symlink_from_dir_slice(1u64, "../.git/config", false) == |local_capture_policy_and_identity|::SYMLINK_ERR_CONTROL_PATH);
+    assert_true(|local_capture_policy_and_identity|::validate_in_root_symlink_from_dir_slice(1u64, "../omega.lock", false) == |local_capture_policy_and_identity|::SYMLINK_ERR_CONTROL_PATH);
+    assert_true(|local_capture_policy_and_identity|::validate_in_root_symlink_from_dir_slice(1u64, "../OMEGA.LOCK", true) == |local_capture_policy_and_identity|::SYMLINK_ERR_CONTROL_PATH);
+    assert_true(|local_capture_policy_and_identity|::validate_in_root_symlink_from_dir_slice(1u64, "../build/out", false) == |local_capture_policy_and_identity|::SYMLINK_ERR_CONTROL_PATH);
+    assert_true(|local_capture_policy_and_identity|::validate_in_root_symlink_from_dir_slice(1u64, "build/helper.omg", false) == |local_capture_policy_and_identity|::SYMLINK_OK);
+    assert_true(|local_capture_policy_and_identity|::validate_in_root_symlink_from_dir_slice(0u64, "", false) == |local_capture_policy_and_identity|::SYMLINK_ERR_EMPTY_OR_NUL);
 }

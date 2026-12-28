@@ -8,7 +8,7 @@
 // - `typed_syntax_side_table.omg`: typed syntax side-table indexed by resolved syntax handles.
 // - `type_system_indices_test.omg`: Psi + native verification suite.
 
-use slice_view_and_policy_indices.omg as idx;
+use slice_view_and_policy_indices.omg;
 use substitution.omg as sub;
 use typed_syntax_side_table.omg as side;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
@@ -16,69 +16,73 @@ use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 // slice_view_and_policy_indices.omg
 
 public machine invalid_type_handle(
-) -> |idx|::TypeHandle {
-    |idx|::invalid_type_handle()
+) -> |slice_view_and_policy_indices|::TypeHandle {
+    |slice_view_and_policy_indices|::invalid_type_handle()
 }
 
 public machine is_valid_type_handle(
-    handle: |idx|::TypeHandle
+    handle: |slice_view_and_policy_indices|::TypeHandle
 ) -> bool8 {
-    |idx|::is_valid_type_handle(handle)
+    |slice_view_and_policy_indices|::is_valid_type_handle(handle)
 }
 
 public machine type_handles_equal(
-    left_handle: |idx|::TypeHandle,
-    right_handle: |idx|::TypeHandle
+    left_handle: |slice_view_and_policy_indices|::TypeHandle,
+    right_handle: |slice_view_and_policy_indices|::TypeHandle
 ) -> bool8 {
-    |idx|::type_handles_equal(left_handle, right_handle)
+    |slice_view_and_policy_indices|::type_handles_equal(left_handle, right_handle)
 }
 
 public machine pack_alias_instance_key(
-    instance_handle: |idx|::TypeHandle
+    instance_handle: |slice_view_and_policy_indices|::TypeHandle
 ) -> u64 {
-    |idx|::pack_alias_instance_key(instance_handle)
+    |slice_view_and_policy_indices|::pack_alias_instance_key(instance_handle)
 }
 
 public machine record_slice_view(
-    slots: @mutable [|idx|::SliceViewSlot],
-    overflow_rows: @mutable [|idx|::SliceViewOverflowRow],
+    slots: @mutable [|slice_view_and_policy_indices|::SliceViewSlot],
+    overflow_rows: @mutable [|slice_view_and_policy_indices|::SliceViewOverflowRow],
     overflow_count: u64,
-    element_handle: |idx|::TypeHandle,
+    element_handle: |slice_view_and_policy_indices|::TypeHandle,
     access_slot: u32
 ) -> u64
     requires overflow_count <= overflow_rows.length
-    ensures result <= overflow_rows.length {
-    |idx|::record_slice_view(slots, overflow_rows, overflow_count, element_handle, access_slot)
+    ensures result <= overflow_rows.length
+{
+    |slice_view_and_policy_indices|::record_slice_view(slots, overflow_rows, overflow_count, element_handle, access_slot)
 }
 
 public machine lookup_slice_view_accesses(
-    slots: @[|idx|::SliceViewSlot],
-    overflow_rows: @[|idx|::SliceViewOverflowRow],
+    slots: @[|slice_view_and_policy_indices|::SliceViewSlot],
+    overflow_rows: @[|slice_view_and_policy_indices|::SliceViewOverflowRow],
     overflow_count: u64,
-    element_handle: |idx|::TypeHandle
-) -> |idx|::SliceViewAccessFlags
-    requires overflow_count <= overflow_rows.length {
-    |idx|::lookup_slice_view_accesses(slots, overflow_rows, overflow_count, element_handle)
+    element_handle: |slice_view_and_policy_indices|::TypeHandle
+) -> |slice_view_and_policy_indices|::SliceViewAccessFlags
+    requires overflow_count <= overflow_rows.length
+{
+    |slice_view_and_policy_indices|::lookup_slice_view_accesses(slots, overflow_rows, overflow_count, element_handle)
 }
 
 public machine note_named_row(
-    entries: @mutable [|idx|::NamedRowEntry],
+    entries: @mutable [|slice_view_and_policy_indices|::NamedRowEntry],
     entry_count: u64,
-    symbol_handle: |idx|::TypeHandle,
-    type_handle: |idx|::TypeHandle
+    symbol_handle: |slice_view_and_policy_indices|::TypeHandle,
+    type_handle: |slice_view_and_policy_indices|::TypeHandle
 ) -> u64
     requires entry_count <= entries.length
-    ensures result <= entries.length {
-    |idx|::note_named_row(entries, entry_count, symbol_handle, type_handle)
+    ensures result <= entries.length
+{
+    |slice_view_and_policy_indices|::note_named_row(entries, entry_count, symbol_handle, type_handle)
 }
 
 public machine find_named_type_reference(
-    entries: @[|idx|::NamedRowEntry],
+    entries: @[|slice_view_and_policy_indices|::NamedRowEntry],
     entry_count: u64,
-    symbol_handle: |idx|::TypeHandle
-) -> |idx|::TypeHandle
-    requires entry_count <= entries.length {
-    |idx|::find_named_type_reference(entries, entry_count, symbol_handle)
+    symbol_handle: |slice_view_and_policy_indices|::TypeHandle
+) -> |slice_view_and_policy_indices|::TypeHandle
+    requires entry_count <= entries.length
+{
+    |slice_view_and_policy_indices|::find_named_type_reference(entries, entry_count, symbol_handle)
 }
 
 // substitution.omg

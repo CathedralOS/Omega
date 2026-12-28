@@ -1,6 +1,6 @@
 // Both sides of an installation position in block order. Reverse edges
 // find predecessors of the install. Forward traversal stops at the install.
-use static_interrupts.omg as si;
+use static_interrupts.omg;
 
 public data CfgEdge [copy] {
     source_block: u64;
@@ -28,7 +28,7 @@ public machine compute_pre_install_reachability_csr(
             || reachable_before_install_out.length < block_count || forward_offsets_scratch.length <= block_count || reverse_offsets_scratch.length <= block_count
             || forward_cursors_scratch.length < block_count || reverse_cursors_scratch.length < block_count || forward_targets_scratch.length < edge_count
             || reverse_sources_scratch.length < edge_count || queue_scratch.length < block_count {
-        true -> |si|::SI_ERR_CAPACITY,
+        true -> |static_interrupts|::SI_ERR_CAPACITY,
         _ -> {
             zero_bool_slice(can_reach_install_out, block_count, 0u64);
             zero_bool_slice(reachable_before_install_out, block_count, 0u64);
@@ -81,12 +81,12 @@ public machine compute_pre_install_reachability_csr(
                                 },
                                 false -> {}
                             };
-                            |si|::SI_OK
+                            |static_interrupts|::SI_OK
                         },
-                        false -> |si|::SI_ERR_CAPACITY
+                        false -> |static_interrupts|::SI_ERR_CAPACITY
                     }
                 },
-                false -> |si|::SI_ERR_INVALID_CFG
+                false -> |static_interrupts|::SI_ERR_INVALID_CFG
             }
         }
     };
@@ -236,14 +236,14 @@ public machine compute_pre_install_reachability_csr(
                 let edge: CfgEdge = edges[edge_index];
                 match edge.source_block < block_count && edge.target_block < block_count {
                     true -> {
-                        let forward_pos: u64 = forward_cursors[edge.source_block];
-                        let reverse_pos: u64 = reverse_cursors[edge.target_block];
-                        match forward_pos < forward_targets.length && reverse_pos < reverse_sources.length {
+                        let forward_position: u64 = forward_cursors[edge.source_block];
+                        let reverse_position: u64 = reverse_cursors[edge.target_block];
+                        match forward_position < forward_targets.length && reverse_position < reverse_sources.length {
                             true -> {
-                                forward_targets[forward_pos] = edge.target_block;
-                                forward_cursors[edge.source_block] = forward_pos + 1u64;
-                                reverse_sources[reverse_pos] = edge.source_block;
-                                reverse_cursors[edge.target_block] = reverse_pos + 1u64;
+                                forward_targets[forward_position] = edge.target_block;
+                                forward_cursors[edge.source_block] = forward_position + 1u64;
+                                reverse_sources[reverse_position] = edge.source_block;
+                                reverse_cursors[edge.target_block] = reverse_position + 1u64;
                                 scatter_edges(edges, block_count, forward_cursors, forward_targets, reverse_cursors, reverse_sources, edge_index + 1u64)
                             },
                             false -> false

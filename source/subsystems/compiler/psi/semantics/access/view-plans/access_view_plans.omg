@@ -312,9 +312,10 @@ public machine validate_input_order(
     {
         let outcome: bool8 = match index < inputs.length {
             true -> {
-                let prev: AccessViewInputKey = inputs[index - 1u64];
+                let previous_access_view_input_key: AccessViewInputKey = inputs[index - 1u64];
                 let current: AccessViewInputKey = inputs[index];
-                let strictly_less: bool8 = (prev.machine < current.machine) || (prev.machine == current.machine && prev.runtime_position < current.runtime_position);
+                let strictly_less: bool8 = (previous_access_view_input_key.machine < current.machine) || (previous_access_view_input_key.machine == current.machine
+                    && previous_access_view_input_key.runtime_position < current.runtime_position);
                 match strictly_less {
                     true -> check(inputs, index + 1u64),
                     false -> false

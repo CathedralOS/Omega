@@ -20,7 +20,7 @@ use {source_admission}/custody.omg;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 use {syntax_trees_text}/names/identifiers.omg as ids;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
-use {system}/virtual_memory/virtual_memory.omg as vm;
+use {system}/virtual_memory/virtual_memory.omg;
 
 public machine collect_missing_root_providers(
     build: @|sources|::Workspace,
@@ -34,12 +34,12 @@ public machine collect_missing_root_providers(
     pages_pool: @[u8],
     extras: @mutable |sources|::ExtraMembers
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let policy: @|providers|::Targeted = @planning.providers;
     let count: u64 = policy.requests.count;
     let policy_rows: @[|providers|::Selection] = |providers|::rows_slice(policy_bufs);
-    let pkg_slice: @[|graph|::PackageKeyDigest] = |packages|::packages_slice(packages_bufs);
+    let package_slice: @[|graph|::PackageKeyDigest] = |packages|::packages_slice(packages_bufs);
     let length: u64 = build.source_length;
     let import_count: u64 = roots.import_count;
     let used: u64 = roots.used as u64;
@@ -47,7 +47,7 @@ public machine collect_missing_root_providers(
         count == 0 -> true,
         count > policy_rows.length || length == 0 || length > build_pool.length || import_count > roots.imports.length || used > roots.members.length -> false,
         build.files[0].source.start != 0 || build.files[0].source.len != length -> false,
-        pages.workspace.packages.count > pkg_slice.length -> false,
+        pages.workspace.packages.count > package_slice.length -> false,
         _ ->
             collect_missing_rows(
                 @build_pool[..length],
@@ -75,12 +75,12 @@ public machine collect_missing_root_providers(
         policy_names: @|retained_inputs|::CompanionNames,
         policy_rows: @[|providers|::Selection],
         pages: |sources|::ProductView,
-        packages_bufs: @|packages|::ClosureBuffers,
+        package_buffers: @|packages|::ClosureBuffers,
         pages_pool: @[u8],
         extras: @mutable |sources|::ExtraMembers,
         index: u64
     ) -> bool8
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
         requires index <= policy.requests.count
         terminates by policy.requests.count - index
     {
@@ -100,7 +100,7 @@ public machine collect_missing_root_providers(
                             policy_names,
                             policy_rows,
                             pages,
-                            packages_bufs,
+                            package_buffers,
                             pages_pool,
                             extras,
                             index + 1
@@ -139,7 +139,7 @@ public machine collect_missing_root_providers(
                                     policy_names,
                                     policy_rows,
                                     pages,
-                                    packages_bufs,
+                                    package_buffers,
                                     pages_pool,
                                     extras,
                                     index + 1
@@ -148,7 +148,7 @@ public machine collect_missing_root_providers(
                                 let limit: u64 = total_pages(pages);
                                 let page_index: u64 = find_operand_page(
                                     pages,
-                                    packages_bufs,
+                                    package_buffers,
                                     pages_pool,
                                     limit,
                                     selected_header,
@@ -162,7 +162,7 @@ public machine collect_missing_root_providers(
                                     false ->
                                         enqueue_missing_operand(
                                             pages,
-                                            packages_bufs,
+                                            package_buffers,
                                             selected_header,
                                             @selected_edges[..],
                                             @selected_paths[..],
@@ -183,7 +183,7 @@ public machine collect_missing_root_providers(
                                             policy_names,
                                             policy_rows,
                                             pages,
-                                            packages_bufs,
+                                            package_buffers,
                                             pages_pool,
                                             extras,
                                             index + 1
@@ -201,7 +201,7 @@ public machine collect_missing_root_providers(
 
 machine enqueue_missing_operand(
     pages: |sources|::ProductView,
-    packages_bufs: @|packages|::ClosureBuffers,
+    package_buffers: @|packages|::ClosureBuffers,
     selected_header: |authored|::EntryImportsHeader,
     selected_edges: @[|authored|::Occurrence],
     selected_paths: @[u8],
@@ -209,7 +209,7 @@ machine enqueue_missing_operand(
     selected_packages: @[|authored|::PendingPackage],
     extras: @mutable |sources|::ExtraMembers
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let outcome: bool8 = match {
         selected_header.package_count == 1 && selected_header.count == 0 -> {
@@ -220,9 +220,9 @@ machine enqueue_missing_operand(
                     let root: |custody|::TextSpan = pending.root;
                     let path: |custody|::TextSpan = pending.path;
                     let closure: @|packages|::Closure = @pages.workspace.packages;
-                    let pkg_slice: @[|graph|::PackageKeyDigest] = |packages|::packages_slice(packages_bufs);
-                    let edges_slice: @[|graph|::PackageDependencyEdge] = |packages|::edges_slice(packages_bufs);
-                    let aliases_slice: @[u8] = |packages|::aliases_slice(packages_bufs);
+                    let package_slice: @[|graph|::PackageKeyDigest] = |packages|::packages_slice(package_buffers);
+                    let edges_slice: @[|graph|::PackageDependencyEdge] = |packages|::edges_slice(package_buffers);
+                    let aliases_slice: @[u8] = |packages|::aliases_slice(package_buffers);
                     let root_end: u64 = root.start +| root.len;
                     match {
                         selected_header.used > selected_paths.length -> false,
@@ -231,7 +231,7 @@ machine enqueue_missing_operand(
                             false,
                         root.start > root_end || root_end > selected_paths.length -> false,
                         !(closure.status in |packages|::Status::Closed) || closure.requires_admission -> false,
-                        closure.length > edges_slice.length || closure.used > aliases_slice.length || closure.count > pkg_slice.length -> false,
+                        closure.length > edges_slice.length || closure.used > aliases_slice.length || closure.count > package_slice.length -> false,
                         _ -> {
                             let at: u64 = |graph|::product_edge(
                                 @edges_slice[..closure.length],
@@ -243,9 +243,9 @@ machine enqueue_missing_operand(
                                 true -> false,
                                 false -> {
                                     let target: |graph|::PackageKeyDigest = edges_slice[at].target;
-                                    let owner: u64 = 1 +| |graph|::binary_search_package(@pkg_slice[..closure.count], @target);
-                                    let stem_len: u64 = path.len -| 4;
-                                    let stem_end: u64 = path.start +| stem_len;
+                                    let owner: u64 = 1 +| |graph|::binary_search_package(@package_slice[..closure.count], @target);
+                                    let stem_length: u64 = path.len -| 4;
+                                    let stem_end: u64 = path.start +| stem_length;
                                     match owner > closure.count || stem_end < path.start || stem_end > selected_paths.length {
                                         true -> false,
                                         false -> {
@@ -332,7 +332,7 @@ public machine request_root_providers(
         policy_names: @|retained_inputs|::CompanionNames,
         policy_rows: @[|providers|::Selection],
         pages: |sources|::ProductView,
-        packages_bufs: @|packages|::ClosureBuffers,
+        package_buffers: @|packages|::ClosureBuffers,
         pages_pool: @[u8],
         additional_bindings: @[|resolution|::ResolvedPage],
         resolved: @mutable |symbols|::ResolvedSyntaxSideTable,
@@ -357,7 +357,7 @@ public machine request_root_providers(
                             row.request.provider,
                             policy_names,
                             pages,
-                            packages_bufs,
+                            package_buffers,
                             pages_pool,
                             total_pages(pages),
                             additional_bindings,
@@ -380,7 +380,7 @@ public machine request_root_providers(
                     policy_names,
                     policy_rows,
                     pages,
-                    packages_bufs,
+                    package_buffers,
                     pages_pool,
                     additional_bindings,
                     resolved,
@@ -436,7 +436,7 @@ public machine bind(
     typed: @|types|::TypedSyntaxSideTable,
     program: @mutable |ir|::LoweredProgram
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let policy: @|providers|::Targeted = @planning.providers;
     let count: u64 = policy.requests.count;
@@ -496,14 +496,14 @@ machine collect(
     policy_names: @|retained_inputs|::CompanionNames,
     policy_rows: @[|providers|::Selection],
     pages: |sources|::ProductView,
-    packages_bufs: @|packages|::ClosureBuffers,
+    package_buffers: @|packages|::ClosureBuffers,
     additional_bindings: @[|resolution|::ResolvedPage],
     product_pool: @[u8],
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     choices: @mutable |declarations|::Choices,
     index: u64
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     requires index <= policy.requests.count
     terminates by policy.requests.count - index
 {
@@ -524,7 +524,7 @@ machine collect(
                                 policy_names,
                                 policy_rows,
                                 pages,
-                                packages_bufs,
+                                package_buffers,
                                 additional_bindings,
                                 product_pool,
                                 resolved,
@@ -542,7 +542,7 @@ machine collect(
                         policy_names,
                         row,
                         pages,
-                        packages_bufs,
+                        package_buffers,
                         additional_bindings,
                         product_pool,
                         resolved
@@ -557,7 +557,7 @@ machine collect(
                                 policy_names,
                                 policy_rows,
                                 pages,
-                                packages_bufs,
+                                package_buffers,
                                 additional_bindings,
                                 product_pool,
                                 resolved,
@@ -599,13 +599,13 @@ machine lookup(
     policy_names: @|retained_inputs|::CompanionNames,
     row: |providers|::Selection,
     pages: |sources|::ProductView,
-    packages_bufs: @|packages|::ClosureBuffers,
+    package_buffers: @|packages|::ClosureBuffers,
     page_additional_bindings: @[|resolution|::ResolvedPage],
     product_pool: @[u8],
     resolved: @|symbols|::ResolvedSyntaxSideTable
 ) -> |declarations|::Resolution {
     let additional_bindings: @[|resolution|::ResolvedPage] = @page_additional_bindings[..];
-    lookup_in_bindings(build, build_pool, roots, policy, policy_names, row, pages, packages_bufs, @product_pool[..], additional_bindings, resolved)
+    lookup_in_bindings(build, build_pool, roots, policy, policy_names, row, pages, package_buffers, @product_pool[..], additional_bindings, resolved)
 }
 
 machine lookup_in_bindings(
@@ -616,7 +616,7 @@ machine lookup_in_bindings(
     policy_names: @|retained_inputs|::CompanionNames,
     row: |providers|::Selection,
     pages: |sources|::ProductView,
-    packages_bufs: @|packages|::ClosureBuffers,
+    package_buffers: @|packages|::ClosureBuffers,
     pages_pool: @[u8],
     additional_bindings: @[|resolution|::ResolvedPage],
     resolved: @|symbols|::ResolvedSyntaxSideTable
@@ -648,7 +648,7 @@ machine lookup_in_bindings(
                 request.subject,
                 policy_names,
                 pages,
-                packages_bufs,
+                package_buffers,
                 pages_pool,
                 total_count,
                 additional_bindings,
@@ -668,7 +668,7 @@ machine lookup_in_bindings(
                         request.provider,
                         policy_names,
                         pages,
-                        packages_bufs,
+                        package_buffers,
                         pages_pool,
                         total_count,
                         additional_bindings,
@@ -724,14 +724,29 @@ machine resolve_operand(
     operand: |types|::ProductOperand,
     names: @|retained_inputs|::CompanionNames,
     pages: |sources|::ProductView,
-    packages_bufs: @|packages|::ClosureBuffers,
+    package_buffers: @|packages|::ClosureBuffers,
     pages_pool: @[u8],
     limit: u64,
     additional_bindings: @[|resolution|::ResolvedPage],
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     kind: u8
 ) -> OperandSymbol {
-    resolve_operand_mode(source, build_id, items, members, operand, names, pages, packages_bufs, pages_pool, limit, additional_bindings, resolved, kind, false)
+    resolve_operand_mode(
+        source,
+        build_id,
+        items,
+        members,
+        operand,
+        names,
+        pages,
+        package_buffers,
+        pages_pool,
+        limit,
+        additional_bindings,
+        resolved,
+        kind,
+        false
+    )
 }
 
 machine resolve_operand_mode(
@@ -742,7 +757,7 @@ machine resolve_operand_mode(
     operand: |types|::ProductOperand,
     names: @|retained_inputs|::CompanionNames,
     pages: |sources|::ProductView,
-    packages_bufs: @|packages|::ClosureBuffers,
+    package_buffers: @|packages|::ClosureBuffers,
     pages_pool: @[u8],
     limit: u64,
     additional_bindings: @[|resolution|::ResolvedPage],
@@ -790,7 +805,7 @@ machine resolve_operand_mode(
                         false -> {
                             let page_index: u64 = find_operand_page(
                                 pages,
-                                packages_bufs,
+                                package_buffers,
                                 pages_pool,
                                 limit,
                                 selected_header,
@@ -820,7 +835,7 @@ machine resolve_operand_mode(
 
 machine find_operand_page(
     pages: |sources|::ProductView,
-    packages_bufs: @|packages|::ClosureBuffers,
+    package_buffers: @|packages|::ClosureBuffers,
     pages_pool: @[u8],
     limit: u64,
     selected_header: |authored|::EntryImportsHeader,
@@ -838,8 +853,8 @@ machine find_operand_page(
                     let root: |custody|::TextSpan = pending.root;
                     let path: |custody|::TextSpan = pending.path;
                     let closure: @|packages|::Closure = @pages.workspace.packages;
-                    let edges_slice: @[|graph|::PackageDependencyEdge] = |packages|::edges_slice(packages_bufs);
-                    let aliases_slice: @[u8] = |packages|::aliases_slice(packages_bufs);
+                    let edges_slice: @[|graph|::PackageDependencyEdge] = |packages|::edges_slice(package_buffers);
+                    let aliases_slice: @[u8] = |packages|::aliases_slice(package_buffers);
                     let root_end: u64 = root.start +| root.len;
                     let path_end: u64 = path.start +| path.len;
                     match {
@@ -991,8 +1006,8 @@ machine lookup_in_page(
                     0,
                 |symbols|::type_parameters_get(resolved, slot).count != 0 -> 0,
                 _ -> {
-                    let decl: u64 = |symbols|::symbol_decl_index_get(resolved, slot) as u64;
-                    match decl < page.root_syms.length && |resolution|::symbol_at(resolved, page.root_syms, decl) == symbol {
+                    let declaration: u64 = |symbols|::symbol_decl_index_get(resolved, slot) as u64;
+                    match declaration < page.root_syms.length && |resolution|::symbol_at(resolved, page.root_syms, declaration) == symbol {
                         true -> symbol,
                         false -> 0
                     }

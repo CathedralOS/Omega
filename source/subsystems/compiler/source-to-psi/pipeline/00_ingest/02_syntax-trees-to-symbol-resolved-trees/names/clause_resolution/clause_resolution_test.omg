@@ -4,7 +4,7 @@ use math/mathematical_binders_and_clauses.omg;
 use contracts/contract_and_case_guards.omg;
 use contracts/contract_value_symbols.omg;
 use math/proposition_and_math_scope.omg;
-use clause_resolution.omg as cre;
+use clause_resolution.omg;
 
 public trait Stage02ClauseResolutionTests {
     machine run()
@@ -157,7 +157,7 @@ public machine test_zero_fold_and_data_zero_gate_evaluation()
     );
 
     // Truncated expression or first-variant fact index slices must conservatively gate zero.
-    let truncated_expr_summary: |domain_zero_gates|::DeclarationFactSummary = |domain_zero_gates|::DeclarationFactSummary {
+    let truncated_expression_summary: |domain_zero_gates|::DeclarationFactSummary = |domain_zero_gates|::DeclarationFactSummary {
         has_membership_fact: false,
         all_memberships_admit_zero: true,
         expression_fact_start: 0u32,
@@ -167,7 +167,7 @@ public machine test_zero_fold_and_data_zero_gate_evaluation()
     };
     assert_equal_bool(
         |domain_zero_gates|::evaluate_data_zero_gate_with_scratch(
-            truncated_expr_summary,
+            truncated_expression_summary,
             @nodes[..],
             @fields[..],
             @fact_indices[0u64..1u64],
@@ -383,7 +383,7 @@ public machine test_guarded_case_selection_and_subject_identity()
     // 6: BinaryAnd(left=4, right=5)
     // 7: Membership(subject=3, case=60) — conflicting guard `x.field in CaseB`
     // 8: BinaryAnd(left=4, right=7)
-    let exprs: [|contract_and_case_guards|::ClauseExprNode; 9] = [
+    let expressions: [|contract_and_case_guards|::ClauseExprNode; 9] = [
         |contract_and_case_guards|::ClauseExprNode {
             kind: |contract_and_case_guards|::ClauseExprKind::Name,
             head_symbol: 10u32,
@@ -498,17 +498,17 @@ public machine test_guarded_case_selection_and_subject_identity()
         |contract_and_case_guards|::CaseSelectionRow { subject_expr: 0u64, variant_symbol: 0u32 }
     ];
 
-    assert_equal_bool(|contract_and_case_guards|::same_case_subject(@exprs[..], 1u64, 3u64), true);
-    assert_equal_bool(|contract_and_case_guards|::same_case_subject(@exprs[..], 0u64, 1u64), false);
+    assert_equal_bool(|contract_and_case_guards|::same_case_subject(@expressions[..], 1u64, 3u64), true);
+    assert_equal_bool(|contract_and_case_guards|::same_case_subject(@expressions[..], 0u64, 1u64), false);
 
-    let count_ok: u64 = |contract_and_case_guards|::collect_and_case_selections(@exprs[..], 6u64, @mutable stack[..], @mutable selections[..]);
+    let count_ok: u64 = |contract_and_case_guards|::collect_and_case_selections(@expressions[..], 6u64, @mutable stack[..], @mutable selections[..]);
     assert_equal_bool(count_ok == 2u64, true);
-    assert_equal_u32(|contract_and_case_guards|::select_guarded_case_variant(@exprs[..], @selections[..], count_ok, 3u64), 50u32);
+    assert_equal_u32(|contract_and_case_guards|::select_guarded_case_variant(@expressions[..], @selections[..], count_ok, 3u64), 50u32);
 
-    let count_conflict: u64 = |contract_and_case_guards|::collect_and_case_selections(@exprs[..], 8u64, @mutable stack[..], @mutable selections[..]);
+    let count_conflict: u64 = |contract_and_case_guards|::collect_and_case_selections(@expressions[..], 8u64, @mutable stack[..], @mutable selections[..]);
     assert_equal_bool(count_conflict == 2u64, true);
     assert_equal_u32(
-        |contract_and_case_guards|::select_guarded_case_variant(@exprs[..], @selections[..], count_conflict, 3u64),
+        |contract_and_case_guards|::select_guarded_case_variant(@expressions[..], @selections[..], count_conflict, 3u64),
         |contract_and_case_guards|::CLAUSE_SYMBOL_INVALID
     );
 }
@@ -541,26 +541,26 @@ public machine test_lexical_subject_and_contract_result_rules()
         true
     );
 
-    let miss: |contract_and_case_guards|::LexicalSubjectResult = |contract_and_case_guards|::resolve_lexical_subject(@locals[..], 300u64);
+    let lexical_subject_result: |contract_and_case_guards|::LexicalSubjectResult = |contract_and_case_guards|::resolve_lexical_subject(@locals[..], 300u64);
     assert_equal_bool(
-        match miss.outcome {
+        match lexical_subject_result.outcome {
             |contract_and_case_guards|::LexicalSubjectOutcome::NotLocal -> true,
             _ -> false
         },
         true
     );
 
-    let params_other: [u64; 2] = [10u64, 20u64];
-    let params_shadow: [u64; 2] = [10u64, 999u64];
+    let parameters_other: [u64; 2] = [10u64, 20u64];
+    let parameters_shadow: [u64; 2] = [10u64, 999u64];
     assert_equal_bool(
-        match |contract_and_case_guards|::classify_contract_result_name(true, @params_other[..], 999u64) {
+        match |contract_and_case_guards|::classify_contract_result_name(true, @parameters_other[..], 999u64) {
             |contract_and_case_guards|::ContractResultDecision::ReservedResult -> true,
             _ -> false
         },
         true
     );
     assert_equal_bool(
-        match |contract_and_case_guards|::classify_contract_result_name(true, @params_shadow[..], 999u64) {
+        match |contract_and_case_guards|::classify_contract_result_name(true, @parameters_shadow[..], 999u64) {
             |contract_and_case_guards|::ContractResultDecision::OrdinaryNameLookup -> true,
             _ -> false
         },
@@ -1222,9 +1222,15 @@ public machine test_in_place_data_zero_gate_short_circuit()
     assert_equal_bool(no_facts.zero_gated, false);
     assert_equal_bool(no_facts.evaluated_memberships, false);
 
-    let expr_gated: |domain_fact_expressions|::ZeroGatePlan = |domain_fact_expressions|::evaluate_data_zero_gate_short_circuit(true, true, false, true, true);
-    assert_equal_bool(expr_gated.zero_gated, true);
-    assert_equal_bool(expr_gated.evaluated_memberships, false);
+    let expression_gated: |domain_fact_expressions|::ZeroGatePlan = |domain_fact_expressions|::evaluate_data_zero_gate_short_circuit(
+        true,
+        true,
+        false,
+        true,
+        true
+    );
+    assert_equal_bool(expression_gated.zero_gated, true);
+    assert_equal_bool(expression_gated.evaluated_memberships, false);
 
     let membership_gated: |domain_fact_expressions|::ZeroGatePlan = |domain_fact_expressions|::evaluate_data_zero_gate_short_circuit(
         true,
@@ -1252,29 +1258,29 @@ public machine test_wired_all_clause_resolution_entrypoints()
     crashes? Trap
 {
     // 1. contract_and_case_guards.omg
-    let empty_exprs: [|contract_and_case_guards|::ClauseExprNode; 0] = [];
-    assert_equal_bool(|cre|::cr_same_case_subject(@empty_exprs[..], 0u64, 1u64), false);
+    let empty_expressions: [|contract_and_case_guards|::ClauseExprNode; 0] = [];
+    assert_equal_bool(|clause_resolution|::cr_same_case_subject(@empty_expressions[..], 0u64, 1u64), false);
 
     // 2. contract_value_symbols.omg
-    assert_equal_bool(|cre|::cr_should_skip_callable_value_symbols(0u64, 0u64, 0u64, false, 0u64), true);
-    assert_equal_bool(|cre|::cr_should_skip_callable_value_symbols(0u64, 0u64, 1u64, false, 0u64), false);
+    assert_equal_bool(|clause_resolution|::cr_should_skip_callable_value_symbols(0u64, 0u64, 0u64, false, 0u64), true);
+    assert_equal_bool(|clause_resolution|::cr_should_skip_callable_value_symbols(0u64, 0u64, 1u64, false, 0u64), false);
 
     // 3. domain_fact_expressions.omg
     let empty_locals: [|domain_fact_expressions|::ProofLocalEntry; 0] = [];
-    let t_global: u8 = |cre|::cr_classify_proof_free_call_target(@empty_locals[..], 7u64, true);
-    let t_none: u8 = |cre|::cr_classify_proof_free_call_target(@empty_locals[..], 7u64, false);
+    let t_global: u8 = |clause_resolution|::cr_classify_proof_free_call_target(@empty_locals[..], 7u64, true);
+    let t_none: u8 = |clause_resolution|::cr_classify_proof_free_call_target(@empty_locals[..], 7u64, false);
     assert_equal_bool(t_global != t_none, true);
 
     // 4. domain_zero_gates.omg
     let empty_z: [|domain_zero_gates|::ZeroFoldExpressionNode; 0] = [];
-    assert_equal_bool(|cre|::cr_fact_expression_is_constant_false(@empty_z[..], 0u32), false);
+    assert_equal_bool(|clause_resolution|::cr_fact_expression_is_constant_false(@empty_z[..], 0u32), false);
 
     // 5. mathematical_binders_and_clauses.omg
     let empty_roots: [u32; 0] = [];
     let empty_tnodes: [|mathematical_binders_and_clauses|::MathematicalTypeNode; 0] = [];
     mutable ws: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
     mutable out_h: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
-    assert_equal_u32(|cre|::cr_collect_local_arrow_binders(@empty_roots[..], @empty_tnodes[..], @mutable ws[..], @mutable out_h[..]), 0u32);
+    assert_equal_u32(|clause_resolution|::cr_collect_local_arrow_binders(@empty_roots[..], @empty_tnodes[..], @mutable ws[..], @mutable out_h[..]), 0u32);
 
     // 6. proposition_and_math_scope.omg
     let empty_b: [|proposition_and_math_scope|::BinderEntry; 0] = [];
@@ -1285,7 +1291,7 @@ public machine test_wired_all_clause_resolution_entrypoints()
     mutable pnodes: [|proposition_and_math_scope|::PropExprNode; 0] = [];
     mutable pwl: [|proposition_and_math_scope|::PropWorkItem; 0] = [];
     assert_equal_bool(
-        |cre|::cr_resolve_proposition_expression_tree(
+        |clause_resolution|::cr_resolve_proposition_expression_tree(
             0u32,
             false,
             @empty_b[..],
@@ -1313,7 +1319,7 @@ machine fill_40_deep_add_chain(
     match index == 42u64 {
         true -> {},
         false -> {
-            let prev_idx: u32 = match index == 2u64 {
+            let previous_index: u32 = match index == 2u64 {
                 true -> 0u32,
                 false -> (index - 1u64) as u32
             };
@@ -1323,7 +1329,7 @@ machine fill_40_deep_add_chain(
                 integer_value: 0i64,
                 boolean_value: false,
                 binary_operator: |domain_zero_gates|::BINARY_OPERATOR_ADD,
-                left_expression: prev_idx,
+                left_expression: previous_index,
                 right_expression: 1u32
             };
             fill_40_deep_add_chain(nodes, index + 1u64)
@@ -1363,7 +1369,7 @@ public machine test_zero_fold_and_zero_gate_with_scratch_above_32_depth()
     mutable value_stack: [|domain_zero_gates|::ZeroFoldValue; 128];
 
     // Positive twin 1: scratch-backed zero-fold evaluates the 40-deep sum to 40.
-    let folded_ok: |domain_zero_gates|::ZeroFoldValue = |cre|::cr_zero_fold_expression_with_scratch(
+    let folded_ok: |domain_zero_gates|::ZeroFoldValue = |clause_resolution|::cr_zero_fold_expression_with_scratch(
         @nodes[..],
         @fields[..],
         41u32,
@@ -1375,7 +1381,7 @@ public machine test_zero_fold_and_zero_gate_with_scratch_above_32_depth()
     assert_equal_bool(folded_ok.value == 40i64, true);
 
     // Negative twin 1: empty scratch buffer fails closed.
-    let folded_empty: |domain_zero_gates|::ZeroFoldValue = |cre|::cr_zero_fold_expression_with_scratch(
+    let folded_empty: |domain_zero_gates|::ZeroFoldValue = |clause_resolution|::cr_zero_fold_expression_with_scratch(
         @nodes[..],
         @fields[..],
         41u32,
@@ -1396,7 +1402,7 @@ public machine test_zero_fold_and_zero_gate_with_scratch_above_32_depth()
         first_variant_fact_count: 0u32
     };
     assert_equal_bool(
-        |cre|::cr_evaluate_data_zero_gate_with_scratch(
+        |clause_resolution|::cr_evaluate_data_zero_gate_with_scratch(
             summary,
             @nodes[..],
             @fields[..],
@@ -1410,7 +1416,7 @@ public machine test_zero_fold_and_zero_gate_with_scratch_above_32_depth()
 
     // Negative twin 2: empty scratch buffer on zero-gate fails closed (`true`).
     assert_equal_bool(
-        |cre|::cr_evaluate_data_zero_gate_with_scratch(
+        |clause_resolution|::cr_evaluate_data_zero_gate_with_scratch(
             summary,
             @nodes[..],
             @fields[..],

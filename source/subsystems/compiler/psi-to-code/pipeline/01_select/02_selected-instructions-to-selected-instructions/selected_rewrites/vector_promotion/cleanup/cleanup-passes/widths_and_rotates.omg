@@ -196,33 +196,34 @@ machine wr_derive_extend_bits(
     }
 
     machine wr_derive_extend_wide(
-        r: WrRow
+        instruction_row: WrRow
     ) -> WrBits {
-        transition r.kind == WR_KIND_ZEXT_U16 || r.kind == WR_KIND_LOAD16 {
+        transition instruction_row.kind == WR_KIND_ZEXT_U16 || instruction_row.kind == WR_KIND_LOAD16 {
             true -> wr_make_clean_bits(16u8),
-            false -> wr_derive_extend_word(r)
+            false -> wr_derive_extend_word(instruction_row)
         }
     }
 
     machine wr_derive_extend_word(
-        r: WrRow
+        instruction_row: WrRow
     ) -> WrBits {
-        transition r.kind == WR_KIND_ZEXT_U32 || r.kind == WR_KIND_LOAD32 || r.kind == WR_KIND_ROR_I32_IMM || r.kind == WR_KIND_SWAP_BYTES_U32 {
+        transition instruction_row.kind == WR_KIND_ZEXT_U32 || instruction_row.kind == WR_KIND_LOAD32 || instruction_row.kind == WR_KIND_ROR_I32_IMM
+                || instruction_row.kind == WR_KIND_SWAP_BYTES_U32 {
             true -> wr_make_clean_bits(32u8),
-            false -> wr_derive_sext_bits(r)
+            false -> wr_derive_sext_bits(instruction_row)
         }
     }
 
     machine wr_derive_sext_bits(
-        r: WrRow
+        instruction_row: WrRow
     ) -> WrBits {
-        let outcome: WrBits = match r.kind == WR_KIND_SEXT_I8 {
+        let outcome: WrBits = match instruction_row.kind == WR_KIND_SEXT_I8 {
             true -> wr_make_signed_bits(8u8),
             false ->
-                match r.kind == WR_KIND_SEXT_I16 {
+                match instruction_row.kind == WR_KIND_SEXT_I16 {
                     true -> wr_make_signed_bits(16u8),
                     false ->
-                        match r.kind == WR_KIND_SEXT_I32 {
+                        match instruction_row.kind == WR_KIND_SEXT_I32 {
                             true -> wr_make_signed_bits(32u8),
                             false -> wr_empty_bits()
                         }
@@ -251,36 +252,36 @@ machine wr_derive_and_bits(
     outcome
 
     machine wr_derive_and_mask_or_reg(
-        r: WrRow,
-        a: WrBits,
-        b: WrBits
+        instruction_row: WrRow,
+        left_bits: WrBits,
+        right_bits: WrBits
     ) -> WrBits {
-        let outcome: WrBits = match r.kind == WR_KIND_AND_I64_MASK && r.operand_count == 2u8 && r.width <= 64u8 {
+        let outcome: WrBits = match instruction_row.kind == WR_KIND_AND_I64_MASK && instruction_row.operand_count == 2u8 && instruction_row.width <= 64u8 {
             true -> {
-                let combined: u8 = match a.has_clean {
-                    true -> wr_min_u8(a.clean_bits, r.width),
-                    false -> r.width
+                let combined: u8 = match left_bits.has_clean {
+                    true -> wr_min_u8(left_bits.clean_bits, instruction_row.width),
+                    false -> instruction_row.width
                 };
                 wr_make_clean_bits(combined)
             },
-            false -> wr_derive_and_reg(r, a, b)
+            false -> wr_derive_and_reg(instruction_row, left_bits, right_bits)
         };
         outcome
     }
 
     machine wr_derive_and_reg(
-        r: WrRow,
-        a: WrBits,
-        b: WrBits
+        instruction_row: WrRow,
+        left_bits: WrBits,
+        right_bits: WrBits
     ) -> WrBits {
-        let outcome: WrBits = match r.kind == WR_KIND_AND_I64 && r.operand_count == 3u8 && (a.has_clean || b.has_clean) {
+        let outcome: WrBits = match instruction_row.kind == WR_KIND_AND_I64 && instruction_row.operand_count == 3u8 && (left_bits.has_clean || right_bits.has_clean) {
             true -> {
-                let combined: u8 = match a.has_clean && b.has_clean {
-                    true -> wr_min_u8(a.clean_bits, b.clean_bits),
+                let combined: u8 = match left_bits.has_clean && right_bits.has_clean {
+                    true -> wr_min_u8(left_bits.clean_bits, right_bits.clean_bits),
                     false ->
-                        match a.has_clean {
-                            true -> a.clean_bits,
-                            false -> b.clean_bits
+                        match left_bits.has_clean {
+                            true -> left_bits.clean_bits,
+                            false -> right_bits.clean_bits
                         }
                 };
                 wr_make_clean_bits(combined)
@@ -302,13 +303,14 @@ machine wr_derive_shift_bits(
     }
 
     machine wr_derive_shl_bits(
-        r: WrRow,
-        a: WrBits,
-        b: WrBits
+        instruction_row: WrRow,
+        left_bits: WrBits,
+        right_bits: WrBits
     ) -> WrBits {
-        let outcome: WrBits = match r.kind == WR_KIND_SHL_I64_IMM && r.operand_count == 2u8 && r.shift <= 63u8 && a.has_clean {
+        let outcome: WrBits = match instruction_row.kind == WR_KIND_SHL_I64_IMM && instruction_row.operand_count == 2u8 && instruction_row.shift <= 63u8
+                && left_bits.has_clean {
             true -> {
-                let sum: u16 = (a.clean_bits as u16) + (r.shift as u16);
+                let sum: u16 = (left_bits.clean_bits as u16) + (instruction_row.shift as u16);
                 match sum <= 64u16 {
                     true -> WrBits {
                             has_clean: true,
@@ -319,49 +321,49 @@ machine wr_derive_shift_bits(
                     false -> wr_empty_bits()
                 }
             },
-            false -> wr_derive_shr_u64_bits(r, a, b)
+            false -> wr_derive_shr_u64_bits(instruction_row, left_bits, right_bits)
         };
         outcome
     }
 
     machine wr_derive_shr_u64_bits(
-        r: WrRow,
-        a: WrBits,
-        b: WrBits
+        instruction_row: WrRow,
+        left_bits: WrBits,
+        right_bits: WrBits
     ) -> WrBits {
-        let outcome: WrBits = match r.kind == WR_KIND_SHR_U64_IMM && r.operand_count == 2u8 && r.shift <= 63u8 {
+        let outcome: WrBits = match instruction_row.kind == WR_KIND_SHR_U64_IMM && instruction_row.operand_count == 2u8 && instruction_row.shift <= 63u8 {
             true -> {
-                let base_clean: u8 = match a.has_clean {
-                    true -> a.clean_bits,
+                let base_clean: u8 = match left_bits.has_clean {
+                    true -> left_bits.clean_bits,
                     false -> 64u8
                 };
-                wr_make_clean_bits(base_clean -| r.shift)
+                wr_make_clean_bits(base_clean -| instruction_row.shift)
             },
-            false -> wr_derive_shr_i64_bits(r, a, b)
+            false -> wr_derive_shr_i64_bits(instruction_row, left_bits, right_bits)
         };
         outcome
     }
 
     machine wr_derive_shr_i64_bits(
-        r: WrRow,
-        a: WrBits,
-        b: WrBits
+        instruction_row: WrRow,
+        left_bits: WrBits,
+        right_bits: WrBits
     ) -> WrBits {
-        transition r.kind == WR_KIND_SHR_I64_IMM && r.operand_count == 2u8 && r.shift <= 63u8 {
-            true -> wr_shr_i64_result(r.shift, a),
-            false -> wr_derive_add_sub_bits(r, a, b)
+        transition instruction_row.kind == WR_KIND_SHR_I64_IMM && instruction_row.operand_count == 2u8 && instruction_row.shift <= 63u8 {
+            true -> wr_shr_i64_result(instruction_row.shift, left_bits),
+            false -> wr_derive_add_sub_bits(instruction_row, left_bits, right_bits)
         }
     }
 
     machine wr_shr_i64_result(
         shift: u8,
-        a: WrBits
+        left_bits: WrBits
     ) -> WrBits {
-        let outcome: WrBits = match a.has_clean && a.clean_bits <= 63u8 {
-            true -> wr_make_clean_bits(a.clean_bits -| shift),
+        let outcome: WrBits = match left_bits.has_clean && left_bits.clean_bits <= 63u8 {
+            true -> wr_make_clean_bits(left_bits.clean_bits -| shift),
             false ->
-                match a.has_signed {
-                    true -> wr_make_signed_bits(wr_max_u8(a.signed_bits -| shift, 1u8)),
+                match left_bits.has_signed {
+                    true -> wr_make_signed_bits(wr_max_u8(left_bits.signed_bits -| shift, 1u8)),
                     false -> wr_empty_bits()
                 }
         };
@@ -369,16 +371,16 @@ machine wr_derive_shift_bits(
     }
 
     machine wr_derive_add_sub_bits(
-        r: WrRow,
-        a: WrBits,
-        b: WrBits
+        instruction_row: WrRow,
+        left_bits: WrBits,
+        right_bits: WrBits
     ) -> WrBits {
-        let outcome: WrBits = match (r.kind == WR_KIND_ADD_I64 || r.kind == WR_KIND_SUB_I64) && r.operand_count == 3u8 {
+        let outcome: WrBits = match (instruction_row.kind == WR_KIND_ADD_I64 || instruction_row.kind == WR_KIND_SUB_I64) && instruction_row.operand_count == 3u8 {
             true -> {
-                let signed_sum: u8 = wr_max_u8(a.signed_bits, b.signed_bits) +| 1u8;
-                let has_signed: bool8 = a.has_signed && b.has_signed && signed_sum < 64u8;
-                let clean_sum: u8 = wr_max_u8(a.clean_bits, b.clean_bits) +| 1u8;
-                let has_clean: bool8 = r.kind == WR_KIND_ADD_I64 && a.has_clean && b.has_clean && clean_sum < 64u8;
+                let signed_sum: u8 = wr_max_u8(left_bits.signed_bits, right_bits.signed_bits) +| 1u8;
+                let has_signed: bool8 = left_bits.has_signed && right_bits.has_signed && signed_sum < 64u8;
+                let clean_sum: u8 = wr_max_u8(left_bits.clean_bits, right_bits.clean_bits) +| 1u8;
+                let has_clean: bool8 = instruction_row.kind == WR_KIND_ADD_I64 && left_bits.has_clean && right_bits.has_clean && clean_sum < 64u8;
                 WrBits {
                     has_clean: has_clean,
                     clean_bits: clean_sum,
@@ -409,22 +411,22 @@ public machine wr_derive_bits(
     outcome
 
     machine wr_derive_scalar_const(
-        r: WrRow,
-        a: WrBits,
-        b: WrBits
+        instruction_row: WrRow,
+        left_bits: WrBits,
+        right_bits: WrBits
     ) -> WrBits {
-        let outcome: WrBits = match r.kind == WR_KIND_MAT_BOOL && r.operand_count == 1u8 {
+        let outcome: WrBits = match instruction_row.kind == WR_KIND_MAT_BOOL && instruction_row.operand_count == 1u8 {
             true -> wr_make_clean_bits(1u8),
             false ->
-                match r.kind == WR_KIND_COUNT_BITS_U64 && r.operand_count == 2u8 {
+                match instruction_row.kind == WR_KIND_COUNT_BITS_U64 && instruction_row.operand_count == 2u8 {
                     true -> wr_make_clean_bits(7u8),
                     false ->
-                        match r.kind == WR_KIND_COUNT_BITS_U32 && r.operand_count == 2u8 {
+                        match instruction_row.kind == WR_KIND_COUNT_BITS_U32 && instruction_row.operand_count == 2u8 {
                             true -> wr_make_clean_bits(6u8),
                             false ->
-                                match r.kind == WR_KIND_COPY_I64 && r.operand_count == 2u8 {
-                                    true -> a,
-                                    false -> wr_derive_non_const(r, a, b)
+                                match instruction_row.kind == WR_KIND_COPY_I64 && instruction_row.operand_count == 2u8 {
+                                    true -> left_bits,
+                                    false -> wr_derive_non_const(instruction_row, left_bits, right_bits)
                                 }
                         }
                 }
@@ -433,47 +435,48 @@ public machine wr_derive_bits(
     }
 
     machine wr_derive_non_const(
-        r: WrRow,
-        a: WrBits,
-        b: WrBits
+        instruction_row: WrRow,
+        left_bits: WrBits,
+        right_bits: WrBits
     ) -> WrBits {
-        let ext: WrBits = wr_derive_extend_bits(r);
+        let ext: WrBits = wr_derive_extend_bits(instruction_row);
         transition ext.has_clean || ext.has_signed {
             true -> ext,
-            false -> wr_derive_select_or_logic(r, a, b)
+            false -> wr_derive_select_or_logic(instruction_row, left_bits, right_bits)
         }
     }
 
     machine wr_derive_select_or_logic(
-        r: WrRow,
-        a: WrBits,
-        b: WrBits
+        instruction_row: WrRow,
+        left_bits: WrBits,
+        right_bits: WrBits
     ) -> WrBits {
-        let outcome: WrBits = match r.kind == WR_KIND_SELECT_I64 && r.operand_count == 3u8 {
+        let outcome: WrBits = match instruction_row.kind == WR_KIND_SELECT_I64 && instruction_row.operand_count == 3u8 {
             true ->
                 WrBits {
-                    has_clean: a.has_clean && b.has_clean,
-                    clean_bits: wr_max_u8(a.clean_bits, b.clean_bits),
-                    has_signed: a.has_signed && b.has_signed,
-                    signed_bits: wr_max_u8(a.signed_bits, b.signed_bits)
+                    has_clean: left_bits.has_clean && right_bits.has_clean,
+                    clean_bits: wr_max_u8(left_bits.clean_bits, right_bits.clean_bits),
+                    has_signed: left_bits.has_signed && right_bits.has_signed,
+                    signed_bits: wr_max_u8(left_bits.signed_bits, right_bits.signed_bits)
                 },
-            false -> wr_derive_logic_or_shift(r, a, b)
+            false -> wr_derive_logic_or_shift(instruction_row, left_bits, right_bits)
         };
         outcome
     }
 
     machine wr_derive_logic_or_shift(
-        r: WrRow,
-        a: WrBits,
-        b: WrBits
+        instruction_row: WrRow,
+        left_bits: WrBits,
+        right_bits: WrBits
     ) -> WrBits {
-        let and_res: WrBits = wr_derive_and_bits(r, a, b);
+        let and_res: WrBits = wr_derive_and_bits(instruction_row, left_bits, right_bits);
         let outcome: WrBits = match and_res.has_clean || and_res.has_signed {
             true -> and_res,
             false ->
-                match (r.kind == WR_KIND_OR_I64 || r.kind == WR_KIND_XOR_I64) && r.operand_count == 3u8 && a.has_clean && b.has_clean {
-                    true -> wr_make_clean_bits(wr_max_u8(a.clean_bits, b.clean_bits)),
-                    false -> wr_derive_shift_bits(r, a, b)
+                match (instruction_row.kind == WR_KIND_OR_I64 || instruction_row.kind == WR_KIND_XOR_I64) && instruction_row.operand_count == 3u8
+                        && left_bits.has_clean && right_bits.has_clean {
+                    true -> wr_make_clean_bits(wr_max_u8(left_bits.clean_bits, right_bits.clean_bits)),
+                    false -> wr_derive_shift_bits(instruction_row, left_bits, right_bits)
                 }
         };
         outcome
@@ -482,18 +485,18 @@ public machine wr_derive_bits(
 
 machine wr_is_redundant_mask(
     row: WrRow,
-    src: WrBits
+    source: WrBits
 ) -> bool8 {
     let outcome: bool8 = match row.kind == WR_KIND_AND_I64_IMM {
         true -> {
             let is_low_mask: bool8 = row.imm_u64 == 18446744073709551615u64 || (row.imm_u64 > 0u64 && (row.imm_u64 & (row.imm_u64 +| 1u64)) == 0u64);
-            is_low_mask && src.has_clean && src.clean_bits <= wr_trailing_ones(row.imm_u64)
+            is_low_mask && source.has_clean && source.clean_bits <= wr_trailing_ones(row.imm_u64)
         },
         false ->
             match row.kind == WR_KIND_AND_I64_MASK && row.width >= 1u8 && row.width <= 64u8 {
-                true -> src.has_clean && src.clean_bits <= row.width,
+                true -> source.has_clean && source.clean_bits <= row.width,
                 false ->
-                    row.kind == WR_KIND_EXTRACT_BITS_U64 && row.shift == 0u8 && row.width >= 1u8 && row.width <= 64u8 && src.has_clean && src.clean_bits <= row.width
+                    row.kind == WR_KIND_EXTRACT_BITS_U64 && row.shift == 0u8 && row.width >= 1u8 && row.width <= 64u8 && source.has_clean && source.clean_bits <= row.width
             }
     };
     outcome
@@ -501,17 +504,17 @@ machine wr_is_redundant_mask(
 
 machine wr_is_redundant_zext(
     row: WrRow,
-    src: WrBits
+    source: WrBits
 ) -> bool8 {
     let outcome: bool8 = match row.kind == WR_KIND_ZEXT_U8 {
-        true -> src.has_clean && src.clean_bits <= 8u8,
+        true -> source.has_clean && source.clean_bits <= 8u8,
         false ->
             match row.kind == WR_KIND_ZEXT_U16 {
-                true -> src.has_clean && src.clean_bits <= 16u8,
+                true -> source.has_clean && source.clean_bits <= 16u8,
                 false ->
                     match row.kind == WR_KIND_ZEXT_U32 {
-                        true -> src.has_clean && src.clean_bits <= 32u8,
-                        false -> wr_is_redundant_mask(row, src)
+                        true -> source.has_clean && source.clean_bits <= 32u8,
+                        false -> wr_is_redundant_mask(row, source)
                     }
             }
     };
@@ -579,9 +582,9 @@ public machine wr_match_word_rotate(
             let shape_ok: bool8 = all_clean && combine.kind == WR_KIND_OR_I64 && narrow.kind == WR_KIND_ZEXT_U32 && right.kind == WR_KIND_SHR_U64_IMM
                 && left.kind == WR_KIND_SHL_I64_IMM && right.shift >= 1u8 && right.shift < 32u8 && left.shift == (32u8 - right.shift) && right.operand_count == 2u8
                 && left.operand_count == 2u8 && narrow.operand_count == 2u8 && combine.operand_count == 3u8;
-            let regs_ok: bool8 = right.op0_vreg == left.op0_vreg && narrow.op0_vreg == left.op1_vreg && ((combine.op0_vreg == right.op1_vreg && combine.op1_vreg == narrow.op1_vreg)
-                || (combine.op0_vreg == narrow.op1_vreg && combine.op1_vreg == right.op1_vreg));
-            match shape_ok && regs_ok {
+            let registers_ok: bool8 = right.op0_vreg == left.op0_vreg && narrow.op0_vreg == left.op1_vreg && ((combine.op0_vreg == right.op1_vreg
+                && combine.op1_vreg == narrow.op1_vreg) || (combine.op0_vreg == narrow.op1_vreg && combine.op1_vreg == right.op1_vreg));
+            match shape_ok && registers_ok {
                 true -> WrRotateMatch {
                         matched: true,
                         source_vreg: right.op0_vreg,
@@ -596,15 +599,15 @@ public machine wr_match_word_rotate(
 }
 
 machine wr_find_shift_def(
-    defs: @[WrShiftDef],
+    definitions: @[WrShiftDef],
     want_left: bool8,
-    dst_vreg: u32,
-    idx: u64
+    destination_virtual_register: u32,
+    index: u64
 ) -> WrShiftDef
-    requires idx <= defs.length
-    terminates by defs.length - idx
+    requires index <= definitions.length
+    terminates by definitions.length - index
 {
-    let outcome: WrShiftDef = match idx >= defs.length {
+    let outcome: WrShiftDef = match index >= definitions.length {
         true -> WrShiftDef {
                 active: false,
                 is_left: false,
@@ -614,10 +617,10 @@ machine wr_find_shift_def(
                 shift: 0u8
             },
         false -> {
-            let row: WrShiftDef = defs[idx];
-            match row.active && row.is_left == want_left && row.dst_vreg == dst_vreg {
+            let row: WrShiftDef = definitions[index];
+            match row.active && row.is_left == want_left && row.dst_vreg == destination_virtual_register {
                 true -> row,
-                false -> wr_find_shift_def(defs, want_left, dst_vreg, idx + 1u64)
+                false -> wr_find_shift_def(definitions, want_left, destination_virtual_register, index + 1u64)
             }
         }
     };

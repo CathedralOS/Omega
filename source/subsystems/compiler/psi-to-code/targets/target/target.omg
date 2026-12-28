@@ -5,106 +5,107 @@
 // - `features/`: `aarch64_features.omg`, `cpu_feature_policies.omg`, `float_realization.omg`, `simd_features.omg`, `x86_features.omg`
 // - `image/`: `component_locator.omg`, `elf_loader.omg`, `entry_contract.omg`, `foreign_locator.omg`, `image_request.omg`, `linux_filesystem.omg`
 
-use {wire}/hashes/digest_encoder.omg as dde;
+use {wire}/hashes/digest_encoder.omg;
 use alpha_abi.omg as alpha;
-use explicit_target_set.omg as ets;
-use features/aarch64_features.omg as af;
-use features/cpu_feature_policies.omg as cfp;
-use features/float_realization.omg as fr;
-use features/simd_features.omg as sf;
-use features/x86_features.omg as xf;
-use image/component_locator.omg as cl;
-use image/elf_loader.omg as el;
-use image/entry_contract.omg as ec;
-use image/foreign_locator.omg as fl;
-use image/image_request.omg as ir;
-use image/linux_filesystem.omg as lfs;
-use target_profile.omg as tp;
-use target_semantics.omg as ts;
+use explicit_target_set.omg;
+use features/aarch64_features.omg;
+use features/cpu_feature_policies.omg;
+use features/float_realization.omg;
+use features/simd_features.omg;
+use features/x86_features.omg;
+use image/component_locator.omg;
+use image/elf_loader.omg;
+use image/entry_contract.omg;
+use image/foreign_locator.omg;
+use image/image_request.omg;
+use image/linux_filesystem.omg;
+use target_profile.omg;
+use target_semantics.omg;
 
 public machine tgt_alpha_caller_saved(
     slot: u64
 ) -> u8
-    requires slot < |alpha|::CALLER_SAVED_COUNT {
+    requires slot < |alpha|::CALLER_SAVED_COUNT
+{
     |alpha|::caller_saved(slot)
 }
 
 public machine tgt_name_range(
     start: u64,
     length: u64
-) -> |ets|::NameRange {
-    |ets|::name_range(start, length)
+) -> |explicit_target_set|::NameRange {
+    |explicit_target_set|::name_range(start, length)
 }
 
 public machine tgt_aarch64_digest32_eq(
     left_slice: @[u8; 32],
     bytes: @[u8; 32]
 ) -> bool8 {
-    |af|::digest32_eq(left_slice, bytes)
+    |aarch64_features|::digest32_eq(left_slice, bytes)
 }
 
 public machine tgt_aarch64_set_from_slice(
     features: @[u8]
-) -> |af|::Aarch64FeatureSet {
-    |af|::aarch64_set_from_slice(features)
+) -> |aarch64_features|::Aarch64FeatureSet {
+    |aarch64_features|::aarch64_set_from_slice(features)
 }
 
 public machine tgt_cpu_feature_none(
-) -> |cfp|::CpuFeature {
-    |cfp|::cpu_feature_none()
+) -> |cpu_feature_policies|::CpuFeature {
+    |cpu_feature_policies|::cpu_feature_none()
 }
 
 public machine tgt_float_isa_report_name(
     isa: u8
 ) -> @[u8] {
-    |fr|::float_isa_report_name(isa)
+    |float_realization|::float_isa_report_name(isa)
 }
 
 public machine tgt_profile_baseline_features(
     profile: u8
-) -> |sf|::TargetBaselineFeatures {
-    |sf|::target_profile_baseline_features(profile)
+) -> |simd_features|::TargetBaselineFeatures {
+    |simd_features|::target_profile_baseline_features(profile)
 }
 
 public machine tgt_x86_feature_name(
     tag: u8
 ) -> @[u8] {
-    |xf|::x86_feature_name(tag)
+    |x86_features|::x86_feature_name(tag)
 }
 
 public machine tgt_x86_set_from_slice(
     features: @[u8]
-) -> |xf|::X86FeatureSet {
-    |xf|::x86_set_from_slice(features)
+) -> |x86_features|::X86FeatureSet {
+    |x86_features|::x86_set_from_slice(features)
 }
 
 public machine tgt_component_locator_new(
-    enc: @mutable |dde|::DomainDigestEncoder,
+    enc: @mutable |digest_encoder|::DomainDigestEncoder,
     target: u8,
     image_digest: [u8; 32],
     slot_commitment: [u8; 32]
-) -> |cl|::NormalizedComponentLocator {
-    |cl|::component_locator_new(enc, target, image_digest, slot_commitment)
+) -> |component_locator|::NormalizedComponentLocator {
+    |component_locator|::component_locator_new(enc, target, image_digest, slot_commitment)
 }
 
 public machine tgt_supports_elf_interpreter(
     target: u8
 ) -> bool8 {
-    |el|::target_supports_elf_interpreter(target)
+    |elf_loader|::target_supports_elf_interpreter(target)
 }
 
 public machine tgt_entry_pkg_manifest_identity(
     pkg: u8
 ) -> @[u8] {
-    |ec|::entry_pkg_manifest_identity(pkg)
+    |entry_contract|::entry_pkg_manifest_identity(pkg)
 }
 
 public machine tgt_evaluated_syscall_identity_digest(
-    enc: @mutable |dde|::DomainDigestEncoder,
+    enc: @mutable |digest_encoder|::DomainDigestEncoder,
     target: u8,
     number: u32
-) -> |fl|::Digest32Result {
-    |fl|::evaluated_syscall_identity_digest(enc, target, number)
+) -> |foreign_locator|::Digest32Result {
+    |foreign_locator|::evaluated_syscall_identity_digest(enc, target, number)
 }
 
 public machine tgt_settle_application_metadata(
@@ -112,13 +113,13 @@ public machine tgt_settle_application_metadata(
     requested_subsystem: u16,
     has_requested_code_sig: bool8,
     requested_code_sig: @[u8],
-    target: |tp|::NativeTarget,
+    target: |target_profile|::NativeTarget,
     intent: u8,
     subsystem: u16,
     has_authored_id: bool8,
     authored_id: @[u8]
-) -> |ir|::ImageMetadataSettlement {
-    |ir|::settle_application_metadata(
+) -> |image_request|::ImageMetadataSettlement {
+    |image_request|::settle_application_metadata(
         request_kind,
         requested_subsystem,
         has_requested_code_sig,
@@ -135,29 +136,29 @@ public machine tgt_linux_fs_op_from_syscall(
     profile: u8,
     number: i64
 ) -> u8 {
-    |lfs|::linux_fs_op_from_syscall(profile, number)
+    |linux_filesystem|::linux_fs_op_from_syscall(profile, number)
 }
 
 public machine tgt_bytes_eq(
     left_slice: @[u8],
     bytes: @[u8]
 ) -> bool8 {
-    |tp|::bytes_eq(left_slice, bytes)
+    |target_profile|::bytes_eq(left_slice, bytes)
 }
 
 public machine tgt_linux_riscv64(
-) -> |tp|::NativeTarget {
-    |tp|::target_linux_riscv64()
+) -> |target_profile|::NativeTarget {
+    |target_profile|::target_linux_riscv64()
 }
 
 public machine tgt_resolve_program_entry_slot(
     qualified_slot: @[u8]
-) -> |tp|::ResolvedEntrySlot {
-    |tp|::resolve_program_entry_slot(qualified_slot)
+) -> |target_profile|::ResolvedEntrySlot {
+    |target_profile|::resolve_program_entry_slot(qualified_slot)
 }
 
 public machine tgt_projection_name(
     projection_id: u8
 ) -> @[u8] {
-    |ts|::projection_name(projection_id)
+    |target_semantics|::projection_name(projection_id)
 }

@@ -2,28 +2,39 @@
 // comparison so both zeros have the same key and NaN remains unordered.
 use plain_data.omg as plain;
 use {psi_mathematical_term_arena}/declarations/inductive_rules.omg as rules;
-use integer_core_and_order.omg as ico;
-use {psi_mathematical_term_arena}/reduction/terms_and_whnf.omg as tw;
-use {psi_mathematical_term_arena}/reduction/remap_memo.omg as rm;
+use integer_core_and_order.omg;
+use {psi_mathematical_term_arena}/reduction/terms_and_whnf.omg as term_reduction;
+use {psi_mathematical_term_arena}/reduction/remap_memo.omg as remapping_cache;
 use {psi_mathematical_term_arena}/declarations/signature_shape.omg as shape;
 
 public machine emit(
-    terms: @mutable [|tw|::TermNode],
-    decls: @mutable [|tw|::Declaration],
-    state: @mutable |ico|::IntegerProofState,
-    binary: |ico|::BinaryOps,
-    memo: @mutable [|rm|::RemapSlot],
-    work: @mutable [|tw|::RemapFrame]
-) -> |ico|::IeeeOps {
-    mutable ops: |ico|::IeeeOps = |ico|::IeeeOps { .. };
-    let signed: u32 = |ico|::term_constant_zero(state, terms, binary.bin_int);
-    let fields: [|plain|::Field; 1] = [|plain|::Field::Payload { ty: signed }];
+    terms: @mutable [|term_reduction|::TermNode],
+    declarations: @mutable [|term_reduction|::Declaration],
+    state: @mutable |integer_core_and_order|::IntegerProofState,
+    binary: |integer_core_and_order|::BinaryOps,
+    memo: @mutable [|remapping_cache|::RemapSlot],
+    work: @mutable [|term_reduction|::RemapFrame]
+) -> |integer_core_and_order|::IeeeOps {
+    mutable ops: |integer_core_and_order|::IeeeOps = |integer_core_and_order|::IeeeOps { .. };
+    let binary_integer_type: u32 = |integer_core_and_order|::term_constant_zero(state, terms, binary.bin_int);
+    let fields: [|plain|::Field; 1] = [|plain|::Field::Payload { ty: binary_integer_type }];
     let meanings: [u64; 5] = [0, 0, 0, 0, 1];
     let keys: [u64; 4] = [0, 0, 0, 1];
     mutable ctors: [|rules|::Constructor; 5];
     mutable domains: [u32; 1];
     mutable recursive: [|rules|::RecursiveField; 0];
-    let base: u32 = |plain|::emit(state, terms, memo, work, decls, @meanings[..], @fields[..], @mutable ctors[..], @mutable domains[..], @mutable recursive[..]);
+    let base: u32 = |plain|::emit(
+        state,
+        terms,
+        memo,
+        work,
+        declarations,
+        @meanings[..],
+        @fields[..],
+        @mutable ctors[..],
+        @mutable domains[..],
+        @mutable recursive[..]
+    );
     ops.ieee_meaning = base;
     ops.ieee_nan = base +| 1;
     ops.ieee_neg_inf = base +| 2;
@@ -31,55 +42,66 @@ public machine emit(
     ops.ieee_neg_zero = base +| 4;
     ops.ieee_finite = base +| 5;
     ops.ieee_meaning_rec = base +| 6;
-    ops.ord_val = |plain|::emit(state, terms, memo, work, decls, @keys[..], @fields[..], @mutable ctors[..4], @mutable domains[..], @mutable recursive[..]);
+    ops.ord_val = |plain|::emit(
+        state,
+        terms,
+        memo,
+        work,
+        declarations,
+        @keys[..],
+        @fields[..],
+        @mutable ctors[..4],
+        @mutable domains[..],
+        @mutable recursive[..]
+    );
 
-    let meaning: u32 = |ico|::term_constant_zero(state, terms, base);
-    let key: u32 = |ico|::term_constant_zero(state, terms, ops.ord_val);
-    let projection: u32 = |ico|::term_arrow(state, terms, memo, work, meaning, key);
-    let record: u32 = |ico|::term_constant_level(state, terms, ops.ieee_meaning_rec, |ico|::TYPE_ZERO);
-    let motive: u32 = |ico|::term_lambda(state, terms, meaning, key);
-    let nan: u32 = |ico|::term_constant_zero(state, terms, ops.ord_val +| 1);
-    let ninf: u32 = |ico|::term_constant_zero(state, terms, ops.ord_val +| 2);
-    let pinf: u32 = |ico|::term_constant_zero(state, terms, ops.ord_val +| 3);
+    let meaning: u32 = |integer_core_and_order|::term_constant_zero(state, terms, base);
+    let key: u32 = |integer_core_and_order|::term_constant_zero(state, terms, ops.ord_val);
+    let projection: u32 = |integer_core_and_order|::term_arrow(state, terms, memo, work, meaning, key);
+    let record: u32 = |integer_core_and_order|::term_constant_level(state, terms, ops.ieee_meaning_rec, |integer_core_and_order|::TYPE_ZERO);
+    let motive: u32 = |integer_core_and_order|::term_lambda(state, terms, meaning, key);
+    let nan: u32 = |integer_core_and_order|::term_constant_zero(state, terms, ops.ord_val +| 1);
+    let ninf: u32 = |integer_core_and_order|::term_constant_zero(state, terms, ops.ord_val +| 2);
+    let pinf: u32 = |integer_core_and_order|::term_constant_zero(state, terms, ops.ord_val +| 3);
     let finite: u32 = ops.ord_val +| 4;
-    let zero: u32 = |ico|::term_constant_zero(state, terms, binary.bin_zero);
-    let nzero: u32 = |ico|::term_apply1(state, terms, finite, zero);
-    let value: u32 = |ico|::term_variable(state, terms, 0);
-    let inject: u32 = |ico|::term_apply1(state, terms, finite, value);
-    let fin: u32 = |ico|::term_lambda(state, terms, signed, inject);
+    let zero: u32 = |integer_core_and_order|::term_constant_zero(state, terms, binary.bin_zero);
+    let nzero: u32 = |integer_core_and_order|::term_apply1(state, terms, finite, zero);
+    let value: u32 = |integer_core_and_order|::term_variable(state, terms, 0);
+    let inject: u32 = |integer_core_and_order|::term_apply1(state, terms, finite, value);
+    let fin: u32 = |integer_core_and_order|::term_lambda(state, terms, binary_integer_type, inject);
     let args: [u32; 7] = [motive, nan, ninf, pinf, nzero, fin, value];
-    let body: u32 = |ico|::term_apply_many(state, terms, record, @args[..]);
-    let project: u32 = |ico|::term_lambda(state, terms, meaning, body);
-    ops.ieee_to_ord = |ico|::define(state, terms, decls, projection, project, 1, |shape|::Conclusion::Value);
+    let body: u32 = |integer_core_and_order|::term_apply_many(state, terms, record, @args[..]);
+    let project: u32 = |integer_core_and_order|::term_lambda(state, terms, meaning, body);
+    ops.ieee_to_ord = |integer_core_and_order|::define(state, terms, declarations, projection, project, 1, |shape|::Conclusion::Value);
 
-    let two: u32 = |ico|::term_two(state, terms);
-    let key_rel: u32 = |ico|::term_arrow2(state, terms, memo, work, key, key, two);
-    let value_rel: u32 = |ico|::term_arrow2(state, terms, memo, work, meaning, meaning, two);
-    let order_rec: u32 = |ico|::term_constant_level(state, terms, ops.ord_val +| 5, |ico|::TYPE_ZERO);
-    let to_two: u32 = |ico|::term_arrow(state, terms, memo, work, key, two);
-    let left: u32 = |ico|::term_lambda(state, terms, key, to_two);
-    let right: u32 = |ico|::term_lambda(state, terms, key, two);
-    let no: u32 = |ico|::term_two_zero(state, terms);
-    let yes: u32 = |ico|::term_two_one(state, terms);
+    let two: u32 = |integer_core_and_order|::term_two(state, terms);
+    let key_rel: u32 = |integer_core_and_order|::term_arrow2(state, terms, memo, work, key, key, two);
+    let value_rel: u32 = |integer_core_and_order|::term_arrow2(state, terms, memo, work, meaning, meaning, two);
+    let order_rec: u32 = |integer_core_and_order|::term_constant_level(state, terms, ops.ord_val +| 5, |integer_core_and_order|::TYPE_ZERO);
+    let to_two: u32 = |integer_core_and_order|::term_arrow(state, terms, memo, work, key, two);
+    let left: u32 = |integer_core_and_order|::term_lambda(state, terms, key, to_two);
+    let right: u32 = |integer_core_and_order|::term_lambda(state, terms, key, two);
+    let no: u32 = |integer_core_and_order|::term_two_zero(state, terms);
+    let yes: u32 = |integer_core_and_order|::term_two_one(state, terms);
     let cases: Cases = Cases {
         key: key,
-        signed: signed,
+        signed: binary_integer_type,
         rec: order_rec,
         left: left,
         right: right,
         no: no,
         v: value
     };
-    ops.ord_eq = compare(state, terms, decls, key_rel, cases, binary.bin_eq, yes, no);
-    ops.ord_lt = compare(state, terms, decls, key_rel, cases, binary.bin_lt, no, yes);
-    ops.ord_le = compare(state, terms, decls, key_rel, cases, binary.bin_le, yes, yes);
+    ops.ord_eq = compare(state, terms, declarations, key_rel, cases, binary.bin_eq, yes, no);
+    ops.ord_lt = compare(state, terms, declarations, key_rel, cases, binary.bin_lt, no, yes);
+    ops.ord_le = compare(state, terms, declarations, key_rel, cases, binary.bin_le, yes, yes);
 
-    let first_value: u32 = |ico|::term_variable(state, terms, 1);
-    let first: u32 = |ico|::term_apply1(state, terms, ops.ieee_to_ord, first_value);
-    let second: u32 = |ico|::term_apply1(state, terms, ops.ieee_to_ord, value);
-    ops.ieee_eq = lift(state, terms, decls, value_rel, meaning, ops.ord_eq, first, second);
-    ops.ieee_lt = lift(state, terms, decls, value_rel, meaning, ops.ord_lt, first, second);
-    ops.ieee_le = lift(state, terms, decls, value_rel, meaning, ops.ord_le, first, second);
+    let first_value: u32 = |integer_core_and_order|::term_variable(state, terms, 1);
+    let first: u32 = |integer_core_and_order|::term_apply1(state, terms, ops.ieee_to_ord, first_value);
+    let second: u32 = |integer_core_and_order|::term_apply1(state, terms, ops.ieee_to_ord, value);
+    ops.ieee_eq = lift(state, terms, declarations, value_rel, meaning, ops.ord_eq, first, second);
+    ops.ieee_lt = lift(state, terms, declarations, value_rel, meaning, ops.ord_lt, first, second);
+    ops.ieee_le = lift(state, terms, declarations, value_rel, meaning, ops.ord_le, first, second);
     ops
 }
 
@@ -96,54 +118,54 @@ data Cases [copy] {
 // Two extra truth values determine the entire table for non-finite inputs.
 // The diagonal applies to infinities only. NaN is always unordered.
 machine compare(
-    state: @mutable |ico|::IntegerProofState,
-    terms: @mutable [|tw|::TermNode],
-    decls: @mutable [|tw|::Declaration],
-    ty: u32,
+    state: @mutable |integer_core_and_order|::IntegerProofState,
+    terms: @mutable [|term_reduction|::TermNode],
+    declarations: @mutable [|term_reduction|::Declaration],
+    term_type: u32,
     count: Cases,
     relation: u32,
     equal: u32,
     less: u32
 ) -> u32 {
-    let nan: u32 = |ico|::term_lambda(state, terms, count.key, count.no);
+    let nan: u32 = |integer_core_and_order|::term_lambda(state, terms, count.key, count.no);
     let ninf: u32 = row(state, terms, count, equal, less, less);
     let pinf: u32 = row(state, terms, count, count.no, equal, count.no);
     // In the finite/finite branch the binders are x, a, y, b.
-    let first: u32 = |ico|::term_variable(state, terms, 2);
-    let cmp: u32 = |ico|::term_apply2(state, terms, relation, first, count.v);
+    let first: u32 = |integer_core_and_order|::term_variable(state, terms, 2);
+    let cmp: u32 = |integer_core_and_order|::term_apply2(state, terms, relation, first, count.v);
     let fin_body: u32 = row(state, terms, count, count.no, less, cmp);
-    let fin: u32 = |ico|::term_lambda(state, terms, count.signed, fin_body);
+    let fin: u32 = |integer_core_and_order|::term_lambda(state, terms, count.signed, fin_body);
     let args: [u32; 6] = [count.left, nan, ninf, pinf, fin, count.v];
-    let inner: u32 = |ico|::term_apply_many(state, terms, count.rec, @args[..]);
-    let body: u32 = |ico|::term_lambda(state, terms, count.key, inner);
-    |ico|::define(state, terms, decls, ty, body, 2, |shape|::Conclusion::Value)
+    let inner: u32 = |integer_core_and_order|::term_apply_many(state, terms, count.rec, @args[..]);
+    let body: u32 = |integer_core_and_order|::term_lambda(state, terms, count.key, inner);
+    |integer_core_and_order|::define(state, terms, declarations, term_type, body, 2, |shape|::Conclusion::Value)
 }
 
 machine row(
-    state: @mutable |ico|::IntegerProofState,
-    terms: @mutable [|tw|::TermNode],
+    state: @mutable |integer_core_and_order|::IntegerProofState,
+    terms: @mutable [|term_reduction|::TermNode],
     count: Cases,
     ninf: u32,
     pinf: u32,
     payload: u32
 ) -> u32 {
-    let fin: u32 = |ico|::term_lambda(state, terms, count.signed, payload);
+    let fin: u32 = |integer_core_and_order|::term_lambda(state, terms, count.signed, payload);
     let args: [u32; 6] = [count.right, count.no, ninf, pinf, fin, count.v];
-    let inner: u32 = |ico|::term_apply_many(state, terms, count.rec, @args[..]);
-    |ico|::term_lambda(state, terms, count.key, inner)
+    let inner: u32 = |integer_core_and_order|::term_apply_many(state, terms, count.rec, @args[..]);
+    |integer_core_and_order|::term_lambda(state, terms, count.key, inner)
 }
 
 machine lift(
-    state: @mutable |ico|::IntegerProofState,
-    terms: @mutable [|tw|::TermNode],
-    decls: @mutable [|tw|::Declaration],
-    ty: u32,
+    state: @mutable |integer_core_and_order|::IntegerProofState,
+    terms: @mutable [|term_reduction|::TermNode],
+    declarations: @mutable [|term_reduction|::Declaration],
+    term_type: u32,
     meaning: u32,
     relation: u32,
     left: u32,
     right: u32
 ) -> u32 {
-    let cmp: u32 = |ico|::term_apply2(state, terms, relation, left, right);
-    let body: u32 = |ico|::term_lambda2(state, terms, meaning, meaning, cmp);
-    |ico|::define(state, terms, decls, ty, body, 2, |shape|::Conclusion::Value)
+    let cmp: u32 = |integer_core_and_order|::term_apply2(state, terms, relation, left, right);
+    let body: u32 = |integer_core_and_order|::term_lambda2(state, terms, meaning, meaning, cmp);
+    |integer_core_and_order|::define(state, terms, declarations, term_type, body, 2, |shape|::Conclusion::Value)
 }

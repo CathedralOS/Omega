@@ -13,8 +13,8 @@ use {compiler_build_inputs_build_observations}/observations.omg;
 use {build_filesystem_authority}/filesystem_authority.omg as filesystem;
 use {backend_target}/target_profile.omg as targets;
 use {psi_artifact_codec}/publication/closed_module.omg as closed;
-use {system}/virtual_memory/dynamic_buffer.omg as db;
-use {system}/virtual_memory/virtual_memory.omg as vm;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
 use {wire}/hashes/digest_encoder.omg as digest;
 
 public data Workspace {
@@ -23,8 +23,8 @@ public data Workspace {
 }
 
 data ObservationBuffers [linear] {
-    entries: |db|::DynamicBuffer<|capture|::CapturedMetadataRow>;
-    inventory: |db|::DynamicBuffer<|capture|::CapturedMetadataRow>;
+    entries: |dynamic_buffer|::DynamicBuffer<|capture|::CapturedMetadataRow>;
+    inventory: |dynamic_buffer|::DynamicBuffer<|capture|::CapturedMetadataRow>;
 }
 
 data ObservationBuffersOutcome {
@@ -35,44 +35,44 @@ data ObservationBuffersOutcome {
 machine release_observation_buffers(
     buffers: ObservationBuffers
 )
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let { entries, inventory } = move buffers;
-    |db|::release::<|capture|::CapturedMetadataRow>(move inventory);
-    |db|::release::<|capture|::CapturedMetadataRow>(move entries);
+    |dynamic_buffer|::release::<|capture|::CapturedMetadataRow>(move inventory);
+    |dynamic_buffer|::release::<|capture|::CapturedMetadataRow>(move entries);
 }
 
 machine allocate_observation_buffers(
     member_count: u64
 ) -> ObservationBuffersOutcome
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let inventory_count: u64 = member_count +| 1u64;
     let outcome: ObservationBuffersOutcome = match inventory_count <= member_count {
         true -> ObservationBuffersOutcome::Failed,
         false ->
-            match |db|::allocate::<|capture|::CapturedMetadataRow>(member_count) {
-                |db|::CreateOutcome::Failed -> ObservationBuffersOutcome::Failed,
-                |db|::CreateOutcome::Ok { buffer as raw_entries } ->
-                    match |db|::resize_zeroed::<|capture|::CapturedMetadataRow>(move raw_entries, member_count) {
-                        |db|::GrowOutcome::Failed { buffer as unchanged } -> {
-                            |db|::release::<|capture|::CapturedMetadataRow>(move unchanged);
+            match |dynamic_buffer|::allocate::<|capture|::CapturedMetadataRow>(member_count) {
+                |dynamic_buffer|::CreateOutcome::Failed -> ObservationBuffersOutcome::Failed,
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as raw_entries } ->
+                    match |dynamic_buffer|::resize_zeroed::<|capture|::CapturedMetadataRow>(move raw_entries, member_count) {
+                        |dynamic_buffer|::GrowOutcome::Failed { buffer as unchanged } -> {
+                            |dynamic_buffer|::release::<|capture|::CapturedMetadataRow>(move unchanged);
                             ObservationBuffersOutcome::Failed
                         },
-                        |db|::GrowOutcome::Ok { buffer as entries } ->
-                            match |db|::allocate::<|capture|::CapturedMetadataRow>(inventory_count) {
-                                |db|::CreateOutcome::Failed -> {
-                                    |db|::release::<|capture|::CapturedMetadataRow>(move entries);
+                        |dynamic_buffer|::GrowOutcome::Ok { buffer as entries } ->
+                            match |dynamic_buffer|::allocate::<|capture|::CapturedMetadataRow>(inventory_count) {
+                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                    |dynamic_buffer|::release::<|capture|::CapturedMetadataRow>(move entries);
                                     ObservationBuffersOutcome::Failed
                                 },
-                                |db|::CreateOutcome::Ok { buffer as raw_inv } ->
-                                    match |db|::resize_zeroed::<|capture|::CapturedMetadataRow>(move raw_inv, inventory_count) {
-                                        |db|::GrowOutcome::Failed { buffer as unchanged_inv } -> {
-                                            |db|::release::<|capture|::CapturedMetadataRow>(move unchanged_inv);
-                                            |db|::release::<|capture|::CapturedMetadataRow>(move entries);
+                                |dynamic_buffer|::CreateOutcome::Ok { buffer as raw_inv } ->
+                                    match |dynamic_buffer|::resize_zeroed::<|capture|::CapturedMetadataRow>(move raw_inv, inventory_count) {
+                                        |dynamic_buffer|::GrowOutcome::Failed { buffer as unchanged_inv } -> {
+                                            |dynamic_buffer|::release::<|capture|::CapturedMetadataRow>(move unchanged_inv);
+                                            |dynamic_buffer|::release::<|capture|::CapturedMetadataRow>(move entries);
                                             ObservationBuffersOutcome::Failed
                                         },
-                                        |db|::GrowOutcome::Ok { buffer as inventory } ->
+                                        |dynamic_buffer|::GrowOutcome::Ok { buffer as inventory } ->
                                             ObservationBuffersOutcome::Ok {
                                                 buffers: ObservationBuffers { entries: move entries, inventory: move inventory }
                                             }
@@ -132,7 +132,7 @@ public machine compute(
     profile: u8,
     work: @mutable Workspace
 ) -> Result
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let outcome: Result = match {
         !|targets|::profile_is_valid(profile) -> Result::Unsupported,
@@ -146,8 +146,8 @@ public machine compute(
                 ObservationBuffersOutcome::Failed -> Result::Unsupported,
                 ObservationBuffersOutcome::Ok { buffers as owned } -> {
                     mutable buffers: ObservationBuffers = move owned;
-                    let entries_slice: @mutable [|capture|::CapturedMetadataRow] = |db|::as_mut_slice::<|capture|::CapturedMetadataRow>(@mutable buffers.entries);
-                    let inv_slice: @mutable [|capture|::CapturedMetadataRow] = |db|::as_mut_slice::<|capture|::CapturedMetadataRow>(@mutable buffers.inventory);
+                    let entries_slice: @mutable [|capture|::CapturedMetadataRow] = |dynamic_buffer|::as_mut_slice::<|capture|::CapturedMetadataRow>(@mutable buffers.entries);
+                    let inv_slice: @mutable [|capture|::CapturedMetadataRow] = |dynamic_buffer|::as_mut_slice::<|capture|::CapturedMetadataRow>(@mutable buffers.inventory);
                     let result: Result = match members.length <= entries_slice.length {
                         true -> compute_with_buffers(snapshot, members, row, profile, work, entries_slice, inv_slice),
                         false -> Result::Unsupported
@@ -218,8 +218,12 @@ machine has_parent(
         snapshot[end - 1] != 47 -> has_parent(snapshot, prior, last_parent, start, end - 1),
         _ -> {
             let name: |capture|::NameSpan = |capture|::NameSpan { offset: start, len: end - start - 1 };
-            let prev: u64 = $last_parent;
-            match prev < prior.length && prior[prev].kind == |capture|::ROW_KIND_DIRECTORY && |capture|::compare_spans(snapshot, prior[prev].name, name) == 0i8 {
+            let previous: u64 = $last_parent;
+            match previous < prior.length && prior[previous].kind == |capture|::ROW_KIND_DIRECTORY && |capture|::compare_spans(
+                    snapshot,
+                    prior[previous].name,
+                    name
+                ) == 0i8 {
                 true -> true,
                 false -> {
                     let parent: |capture|::LookupResult = |capture|::lookup_sorted_row(snapshot, prior, prior.length, name);
@@ -273,11 +277,11 @@ machine flush_file_digest_batch(
         let outcome: bool8 = match lane < count {
             false -> true,
             true -> {
-                let row_idx: u64 = batch_indices[lane];
-                match row_idx < entries.length {
+                let row_index: u64 = batch_indices[lane];
+                match row_index < entries.length {
                     false -> false,
                     true -> {
-                        entries[row_idx].content_digest = digests[lane];
+                        entries[row_index].content_digest = digests[lane];
                         store_digests(entries, batch_indices, digests, count, lane + 1u64)
                     }
                 }

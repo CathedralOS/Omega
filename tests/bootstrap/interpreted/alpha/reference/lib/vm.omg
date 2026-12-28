@@ -1,7 +1,7 @@
 // Independent, auditable reference implementation of the Alpha VM
 // (21-opcode small-step machine over a sparse 0..0x2000000000 address space).
 
-use {omega}/language/core/collections/byte_observation.omg as byte_obs;
+use {omega}/language/core/collections/byte_observation.omg;
 
 public const MEMSIZE: u64 = 0x2000000000u64;
 public const SP_INIT: u64 = 0x10000000u64;
@@ -421,7 +421,7 @@ machine read_mem_u64(
                                 true -> {
                                     let byte_idx: u64 = slot *% PAGE_SIZE +% offset;
                                     match page_data.length >= 8u64 && byte_idx <= page_data.length - 8u64 {
-                                        true -> WordRead::Ok { value: |byte_obs|::load_u64_le(page_data, byte_idx) },
+                                        true -> WordRead::Ok { value: |byte_observation|::load_u64_le(page_data, byte_idx) },
                                         false -> WordRead::Trap
                                     }
                                 }
@@ -496,7 +496,7 @@ machine write_mem_u64(
                                     let byte_idx: u64 = slot *% PAGE_SIZE +% offset;
                                     match page_data.length >= 8u64 && byte_idx <= page_data.length - 8u64 {
                                         true -> {
-                                            |byte_obs|::store_u64_le(page_data, byte_idx, value);
+                                            |byte_observation|::store_u64_le(page_data, byte_idx, value);
                                             WriteOutcome::Ok
                                         },
                                         false -> WriteOutcome::MemoryExhausted

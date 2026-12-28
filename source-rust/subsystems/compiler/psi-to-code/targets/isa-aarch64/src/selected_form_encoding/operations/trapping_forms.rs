@@ -20,7 +20,7 @@ const fn ext_code(carrier: C) -> u32 {
     }
 }
 
-pub(crate) fn append_words(words: &mut enc::WordBuf<16>, form: TrappingForm, regs: &[u8]) {
+pub(crate) fn append_words(words: &mut enc::WordBuf<16>, form: TrappingForm, registers: &[u8]) {
     let carrier = form.carrier;
     let skip_trap = |words: &mut enc::WordBuf<16>, cond: u8| {
         words.extend_slice(&[enc::b_cond(cond, 2), enc::BRK_0])
@@ -37,7 +37,7 @@ pub(crate) fn append_words(words: &mut enc::WordBuf<16>, form: TrappingForm, reg
         skip_trap(words, enc::EQ);
     };
     if let Op::Convert { source } = form.operation {
-        let (source_register, destination_register) = (regs[0], regs[1]);
+        let (source_register, destination_register) = (registers[0], registers[1]);
         if let Some(bit) = conversion_high_bit(source, carrier) {
             if bit == 63 {
                 // Single-bit sign check (`tbz xSrc, #63, +8; brk #0`).
@@ -57,7 +57,8 @@ pub(crate) fn append_words(words: &mut enc::WordBuf<16>, form: TrappingForm, reg
         words.push(enc::mov(destination_register, source_register));
         return;
     }
-    let (left, right, result_register, scratch) = (regs[0], regs[1], regs[2], regs[3]);
+    let (left, right, result_register, scratch) =
+        (registers[0], registers[1], registers[2], registers[3]);
     match form.operation {
         Op::Add | Op::Subtract if !carrier.is_narrow() => {
             let opcode = if form.operation == Op::Add {

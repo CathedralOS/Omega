@@ -235,9 +235,9 @@ public machine scalar_type_eq(
 }
 
 public machine is_u64_count(
-    ty: ScalarType
+    scalar_type: ScalarType
 ) -> bool8 {
-    scalar_type_eq(ty, u64_scalar())
+    scalar_type_eq(scalar_type, u64_scalar())
 }
 
 public machine access_is_readable_borrow(
@@ -781,43 +781,43 @@ machine has_case_slice_loop(
 }
 
 machine fail_walk(
-    st: WalkState
+    walk_state: WalkState
 ) -> WalkState {
     WalkState {
         ok: false,
         done_early: true,
-        target_kind: st.target_kind,
-        decl_id: st.decl_id,
-        byte_carrier: st.byte_carrier,
-        byte_access: st.byte_access,
-        byte_capacity: st.byte_capacity,
-        scalar: st.scalar,
-        has_case: st.has_case,
-        active_case_id: st.active_case_id,
-        indexed_count: st.indexed_count,
-        fixed_indexed_count: st.fixed_indexed_count,
-        last_fixed_extent: st.last_fixed_extent,
-        crossing_count: st.crossing_count,
-        last_crossing_access: st.last_crossing_access
+        target_kind: walk_state.target_kind,
+        decl_id: walk_state.decl_id,
+        byte_carrier: walk_state.byte_carrier,
+        byte_access: walk_state.byte_access,
+        byte_capacity: walk_state.byte_capacity,
+        scalar: walk_state.scalar,
+        has_case: walk_state.has_case,
+        active_case_id: walk_state.active_case_id,
+        indexed_count: walk_state.indexed_count,
+        fixed_indexed_count: walk_state.fixed_indexed_count,
+        last_fixed_extent: walk_state.last_fixed_extent,
+        crossing_count: walk_state.crossing_count,
+        last_crossing_access: walk_state.last_crossing_access
     }
 }
 
 machine step_alignment(
     types: @[TypeDecl],
-    st: WalkState,
+    walk_state: WalkState,
     is_last: bool8
 ) -> WalkState {
-    let outcome: WalkState = match (!is_last || st.has_case) {
+    let outcome: WalkState = match (!is_last || walk_state.has_case) {
         true -> {
-            fail_walk(st)
+            fail_walk(walk_state)
         },
         false -> {
-            match (st.target_kind == TARGET_DECL) {
+            match (walk_state.target_kind == TARGET_DECL) {
                 true -> {
-                    let index: u64 = find_unique_type_slice_loop(types, 0u64, st.decl_id, types.length, 0u64);
+                    let index: u64 = find_unique_type_slice_loop(types, 0u64, walk_state.decl_id, types.length, 0u64);
                     match (index >= types.length) {
                         true -> {
-                            fail_walk(st)
+                            fail_walk(walk_state)
                         },
                         false -> {
                             WalkState {
@@ -825,17 +825,17 @@ machine step_alignment(
                                 done_early: true,
                                 target_kind: TARGET_SCALAR,
                                 decl_id: 0u64,
-                                byte_carrier: st.byte_carrier,
-                                byte_access: st.byte_access,
-                                byte_capacity: st.byte_capacity,
+                                byte_carrier: walk_state.byte_carrier,
+                                byte_access: walk_state.byte_access,
+                                byte_capacity: walk_state.byte_capacity,
                                 scalar: u64_scalar(),
                                 has_case: false,
                                 active_case_id: 0u64,
-                                indexed_count: st.indexed_count,
-                                fixed_indexed_count: st.fixed_indexed_count,
-                                last_fixed_extent: st.last_fixed_extent,
-                                crossing_count: st.crossing_count,
-                                last_crossing_access: st.last_crossing_access
+                                indexed_count: walk_state.indexed_count,
+                                fixed_indexed_count: walk_state.fixed_indexed_count,
+                                last_fixed_extent: walk_state.last_fixed_extent,
+                                crossing_count: walk_state.crossing_count,
+                                last_crossing_access: walk_state.last_crossing_access
                             }
                         }
                     }
@@ -846,17 +846,17 @@ machine step_alignment(
                         done_early: true,
                         target_kind: TARGET_SCALAR,
                         decl_id: 0u64,
-                        byte_carrier: st.byte_carrier,
-                        byte_access: st.byte_access,
-                        byte_capacity: st.byte_capacity,
+                        byte_carrier: walk_state.byte_carrier,
+                        byte_access: walk_state.byte_access,
+                        byte_capacity: walk_state.byte_capacity,
                         scalar: u64_scalar(),
                         has_case: false,
                         active_case_id: 0u64,
-                        indexed_count: st.indexed_count,
-                        fixed_indexed_count: st.fixed_indexed_count,
-                        last_fixed_extent: st.last_fixed_extent,
-                        crossing_count: st.crossing_count,
-                        last_crossing_access: st.last_crossing_access
+                        indexed_count: walk_state.indexed_count,
+                        fixed_indexed_count: walk_state.fixed_indexed_count,
+                        last_fixed_extent: walk_state.last_fixed_extent,
+                        crossing_count: walk_state.crossing_count,
+                        last_crossing_access: walk_state.last_crossing_access
                     }
                 }
             }
@@ -879,13 +879,13 @@ machine readable_byte_carrier(
 }
 
 machine step_extent_bytes(
-    st: WalkState,
+    walk_state: WalkState,
     carrier: u8,
     access: u8
 ) -> WalkState {
     let outcome: WalkState = match (!readable_byte_carrier(carrier, access)) {
         true -> {
-            fail_walk(st)
+            fail_walk(walk_state)
         },
         false -> {
             WalkState {
@@ -893,17 +893,17 @@ machine step_extent_bytes(
                 done_early: false,
                 target_kind: TARGET_SCALAR,
                 decl_id: 0u64,
-                byte_carrier: st.byte_carrier,
-                byte_access: st.byte_access,
-                byte_capacity: st.byte_capacity,
+                byte_carrier: walk_state.byte_carrier,
+                byte_access: walk_state.byte_access,
+                byte_capacity: walk_state.byte_capacity,
                 scalar: u64_scalar(),
                 has_case: false,
                 active_case_id: 0u64,
-                indexed_count: st.indexed_count,
-                fixed_indexed_count: st.fixed_indexed_count,
-                last_fixed_extent: st.last_fixed_extent,
-                crossing_count: st.crossing_count,
-                last_crossing_access: st.last_crossing_access
+                indexed_count: walk_state.indexed_count,
+                fixed_indexed_count: walk_state.fixed_indexed_count,
+                last_fixed_extent: walk_state.last_fixed_extent,
+                crossing_count: walk_state.crossing_count,
+                last_crossing_access: walk_state.last_crossing_access
             }
         }
     };
@@ -912,31 +912,31 @@ machine step_extent_bytes(
 
 machine step_extent(
     types: @[TypeDecl],
-    st: WalkState,
+    walk_state: WalkState,
     is_last: bool8
 ) -> WalkState {
-    let outcome: WalkState = match (!is_last || st.has_case || st.target_kind == TARGET_SCALAR) {
+    let outcome: WalkState = match (!is_last || walk_state.has_case || walk_state.target_kind == TARGET_SCALAR) {
         true -> {
-            fail_walk(st)
+            fail_walk(walk_state)
         },
         false -> {
-            match (st.target_kind == TARGET_BYTES) {
+            match (walk_state.target_kind == TARGET_BYTES) {
                 true -> {
-                    step_extent_bytes(st, st.byte_carrier, st.byte_access)
+                    step_extent_bytes(walk_state, walk_state.byte_carrier, walk_state.byte_access)
                 },
                 false -> {
-                    let index: u64 = find_unique_type_slice_loop(types, 0u64, st.decl_id, types.length, 0u64);
+                    let index: u64 = find_unique_type_slice_loop(types, 0u64, walk_state.decl_id, types.length, 0u64);
                     match (index >= types.length) {
                         true -> {
-                            fail_walk(st)
+                            fail_walk(walk_state)
                         },
                         false -> {
-                            let decl: TypeDecl = types[index];
-                            match (decl.shape == SHAPE_ELEMENT_VIEW) {
+                            let type_declaration: TypeDecl = types[index];
+                            match (type_declaration.shape == SHAPE_ELEMENT_VIEW) {
                                 true -> {
-                                    match (!readable_view_access(decl.access)) {
+                                    match (!readable_view_access(type_declaration.access)) {
                                         true -> {
-                                            fail_walk(st)
+                                            fail_walk(walk_state)
                                         },
                                         false -> {
                                             WalkState {
@@ -944,28 +944,28 @@ machine step_extent(
                                                 done_early: false,
                                                 target_kind: TARGET_SCALAR,
                                                 decl_id: 0u64,
-                                                byte_carrier: st.byte_carrier,
-                                                byte_access: st.byte_access,
-                                                byte_capacity: st.byte_capacity,
+                                                byte_carrier: walk_state.byte_carrier,
+                                                byte_access: walk_state.byte_access,
+                                                byte_capacity: walk_state.byte_capacity,
                                                 scalar: u64_scalar(),
                                                 has_case: false,
                                                 active_case_id: 0u64,
-                                                indexed_count: st.indexed_count,
-                                                fixed_indexed_count: st.fixed_indexed_count,
-                                                last_fixed_extent: st.last_fixed_extent,
-                                                crossing_count: st.crossing_count,
-                                                last_crossing_access: st.last_crossing_access
+                                                indexed_count: walk_state.indexed_count,
+                                                fixed_indexed_count: walk_state.fixed_indexed_count,
+                                                last_fixed_extent: walk_state.last_fixed_extent,
+                                                crossing_count: walk_state.crossing_count,
+                                                last_crossing_access: walk_state.last_crossing_access
                                             }
                                         }
                                     }
                                 },
                                 false -> {
-                                    match (decl.shape == SHAPE_BYTE_SEQUENCE) {
+                                    match (type_declaration.shape == SHAPE_BYTE_SEQUENCE) {
                                         true -> {
-                                            step_extent_bytes(st, decl.byte_carrier, decl.access)
+                                            step_extent_bytes(walk_state, type_declaration.byte_carrier, type_declaration.access)
                                         },
                                         false -> {
-                                            fail_walk(st)
+                                            fail_walk(walk_state)
                                         }
                                     }
                                 }
@@ -981,42 +981,42 @@ machine step_extent(
 
 machine step_referent(
     types: @[TypeDecl],
-    st: WalkState
+    walk_state: WalkState
 ) -> WalkState {
-    let outcome: WalkState = match (st.has_case || st.target_kind != TARGET_DECL) {
+    let outcome: WalkState = match (walk_state.has_case || walk_state.target_kind != TARGET_DECL) {
         true -> {
-            fail_walk(st)
+            fail_walk(walk_state)
         },
         false -> {
-            let index: u64 = find_unique_type_slice_loop(types, 0u64, st.decl_id, types.length, 0u64);
+            let index: u64 = find_unique_type_slice_loop(types, 0u64, walk_state.decl_id, types.length, 0u64);
             match (index >= types.length) {
                 true -> {
-                    fail_walk(st)
+                    fail_walk(walk_state)
                 },
                 false -> {
-                    let decl: TypeDecl = types[index];
-                    match (decl.shape != SHAPE_REFERENCE || !access_is_readable_borrow(decl.access)) {
+                    let type_declaration: TypeDecl = types[index];
+                    match (type_declaration.shape != SHAPE_REFERENCE || !access_is_readable_borrow(type_declaration.access)) {
                         true -> {
-                            fail_walk(st)
+                            fail_walk(walk_state)
                         },
                         false -> {
-                            let cc: u64 = st.crossing_count;
+                            let cc: u64 = walk_state.crossing_count;
                             WalkState {
                                 ok: true,
                                 done_early: false,
                                 target_kind: TARGET_DECL,
-                                decl_id: decl.element_type_id,
-                                byte_carrier: st.byte_carrier,
-                                byte_access: st.byte_access,
-                                byte_capacity: st.byte_capacity,
-                                scalar: st.scalar,
+                                decl_id: type_declaration.element_type_id,
+                                byte_carrier: walk_state.byte_carrier,
+                                byte_access: walk_state.byte_access,
+                                byte_capacity: walk_state.byte_capacity,
+                                scalar: walk_state.scalar,
                                 has_case: false,
                                 active_case_id: 0u64,
-                                indexed_count: st.indexed_count,
-                                fixed_indexed_count: st.fixed_indexed_count,
-                                last_fixed_extent: st.last_fixed_extent,
+                                indexed_count: walk_state.indexed_count,
+                                fixed_indexed_count: walk_state.fixed_indexed_count,
+                                last_fixed_extent: walk_state.last_fixed_extent,
                                 crossing_count: sat_inc_u64(cc),
-                                last_crossing_access: decl.access
+                                last_crossing_access: type_declaration.access
                             }
                         }
                     }
@@ -1030,43 +1030,43 @@ machine step_referent(
 machine step_case(
     types: @[TypeDecl],
     fields: @[FieldDecl],
-    st: WalkState,
+    walk_state: WalkState,
     case_id: u64
 ) -> WalkState {
-    let outcome: WalkState = match (st.has_case || st.target_kind != TARGET_DECL || case_id == 0u64) {
+    let outcome: WalkState = match (walk_state.has_case || walk_state.target_kind != TARGET_DECL || case_id == 0u64) {
         true -> {
-            fail_walk(st)
+            fail_walk(walk_state)
         },
         false -> {
-            let index: u64 = find_unique_type_slice_loop(types, 0u64, st.decl_id, types.length, 0u64);
+            let index: u64 = find_unique_type_slice_loop(types, 0u64, walk_state.decl_id, types.length, 0u64);
             match (index >= types.length) {
                 true -> {
-                    fail_walk(st)
+                    fail_walk(walk_state)
                 },
                 false -> {
-                    let decl: TypeDecl = types[index];
-                    let is_sum: bool8 = decl.shape == SHAPE_SUM || decl.shape == SHAPE_MIXED || decl.shape == SHAPE_TARGET_SUM;
-                    match (!is_sum || !has_case_slice_loop(fields, 0u64, st.decl_id, case_id)) {
+                    let type_declaration: TypeDecl = types[index];
+                    let is_sum: bool8 = type_declaration.shape == SHAPE_SUM || type_declaration.shape == SHAPE_MIXED || type_declaration.shape == SHAPE_TARGET_SUM;
+                    match (!is_sum || !has_case_slice_loop(fields, 0u64, walk_state.decl_id, case_id)) {
                         true -> {
-                            fail_walk(st)
+                            fail_walk(walk_state)
                         },
                         false -> {
                             WalkState {
                                 ok: true,
                                 done_early: false,
                                 target_kind: TARGET_DECL,
-                                decl_id: st.decl_id,
-                                byte_carrier: st.byte_carrier,
-                                byte_access: st.byte_access,
-                                byte_capacity: st.byte_capacity,
-                                scalar: st.scalar,
+                                decl_id: walk_state.decl_id,
+                                byte_carrier: walk_state.byte_carrier,
+                                byte_access: walk_state.byte_access,
+                                byte_capacity: walk_state.byte_capacity,
+                                scalar: walk_state.scalar,
                                 has_case: true,
                                 active_case_id: case_id,
-                                indexed_count: st.indexed_count,
-                                fixed_indexed_count: st.fixed_indexed_count,
-                                last_fixed_extent: st.last_fixed_extent,
-                                crossing_count: st.crossing_count,
-                                last_crossing_access: st.last_crossing_access
+                                indexed_count: walk_state.indexed_count,
+                                fixed_indexed_count: walk_state.fixed_indexed_count,
+                                last_fixed_extent: walk_state.last_fixed_extent,
+                                crossing_count: walk_state.crossing_count,
+                                last_crossing_access: walk_state.last_crossing_access
                             }
                         }
                     }
@@ -1079,15 +1079,15 @@ machine step_case(
 
 machine resolve_field_row(
     fields: @[FieldDecl],
-    st: WalkState,
+    walk_state: WalkState,
     case_id: u64,
     field_id: u64,
     is_last: bool8
 ) -> WalkState {
-    let fidx: u64 = find_unique_field_slice_loop(fields, 0u64, st.decl_id, case_id, field_id, fields.length, 0u64);
+    let fidx: u64 = find_unique_field_slice_loop(fields, 0u64, walk_state.decl_id, case_id, field_id, fields.length, 0u64);
     let outcome: WalkState = match (fidx >= fields.length) {
         true -> {
-            fail_walk(st)
+            fail_walk(walk_state)
         },
         false -> {
             let field: FieldDecl = fields[fidx];
@@ -1095,7 +1095,7 @@ machine resolve_field_row(
                 true -> {
                     match (!is_last || field.kind != FIELD_ERASED || field.scalar.bits == 0u64) {
                         true -> {
-                            fail_walk(st)
+                            fail_walk(walk_state)
                         },
                         false -> {
                             WalkState {
@@ -1103,17 +1103,17 @@ machine resolve_field_row(
                                 done_early: false,
                                 target_kind: TARGET_SCALAR,
                                 decl_id: 0u64,
-                                byte_carrier: st.byte_carrier,
-                                byte_access: st.byte_access,
-                                byte_capacity: st.byte_capacity,
+                                byte_carrier: walk_state.byte_carrier,
+                                byte_access: walk_state.byte_access,
+                                byte_capacity: walk_state.byte_capacity,
                                 scalar: field.scalar,
                                 has_case: false,
                                 active_case_id: 0u64,
-                                indexed_count: st.indexed_count,
-                                fixed_indexed_count: st.fixed_indexed_count,
-                                last_fixed_extent: st.last_fixed_extent,
-                                crossing_count: st.crossing_count,
-                                last_crossing_access: st.last_crossing_access
+                                indexed_count: walk_state.indexed_count,
+                                fixed_indexed_count: walk_state.fixed_indexed_count,
+                                last_fixed_extent: walk_state.last_fixed_extent,
+                                crossing_count: walk_state.crossing_count,
+                                last_crossing_access: walk_state.last_crossing_access
                             }
                         }
                     }
@@ -1126,17 +1126,17 @@ machine resolve_field_row(
                                 done_early: false,
                                 target_kind: TARGET_DECL,
                                 decl_id: field.child_type_id,
-                                byte_carrier: st.byte_carrier,
-                                byte_access: st.byte_access,
-                                byte_capacity: st.byte_capacity,
-                                scalar: st.scalar,
+                                byte_carrier: walk_state.byte_carrier,
+                                byte_access: walk_state.byte_access,
+                                byte_capacity: walk_state.byte_capacity,
+                                scalar: walk_state.scalar,
                                 has_case: false,
                                 active_case_id: 0u64,
-                                indexed_count: st.indexed_count,
-                                fixed_indexed_count: st.fixed_indexed_count,
-                                last_fixed_extent: st.last_fixed_extent,
-                                crossing_count: st.crossing_count,
-                                last_crossing_access: st.last_crossing_access
+                                indexed_count: walk_state.indexed_count,
+                                fixed_indexed_count: walk_state.fixed_indexed_count,
+                                last_fixed_extent: walk_state.last_fixed_extent,
+                                crossing_count: walk_state.crossing_count,
+                                last_crossing_access: walk_state.last_crossing_access
                             }
                         },
                         false -> {
@@ -1150,14 +1150,14 @@ machine resolve_field_row(
                                         byte_carrier: field.byte_carrier,
                                         byte_access: field.byte_access,
                                         byte_capacity: field.byte_capacity,
-                                        scalar: st.scalar,
+                                        scalar: walk_state.scalar,
                                         has_case: false,
                                         active_case_id: 0u64,
-                                        indexed_count: st.indexed_count,
-                                        fixed_indexed_count: st.fixed_indexed_count,
-                                        last_fixed_extent: st.last_fixed_extent,
-                                        crossing_count: st.crossing_count,
-                                        last_crossing_access: st.last_crossing_access
+                                        indexed_count: walk_state.indexed_count,
+                                        fixed_indexed_count: walk_state.fixed_indexed_count,
+                                        last_fixed_extent: walk_state.last_fixed_extent,
+                                        crossing_count: walk_state.crossing_count,
+                                        last_crossing_access: walk_state.last_crossing_access
                                     }
                                 },
                                 false -> {
@@ -1168,21 +1168,21 @@ machine resolve_field_row(
                                                 done_early: false,
                                                 target_kind: TARGET_SCALAR,
                                                 decl_id: 0u64,
-                                                byte_carrier: st.byte_carrier,
-                                                byte_access: st.byte_access,
-                                                byte_capacity: st.byte_capacity,
+                                                byte_carrier: walk_state.byte_carrier,
+                                                byte_access: walk_state.byte_access,
+                                                byte_capacity: walk_state.byte_capacity,
                                                 scalar: field.scalar,
                                                 has_case: false,
                                                 active_case_id: 0u64,
-                                                indexed_count: st.indexed_count,
-                                                fixed_indexed_count: st.fixed_indexed_count,
-                                                last_fixed_extent: st.last_fixed_extent,
-                                                crossing_count: st.crossing_count,
-                                                last_crossing_access: st.last_crossing_access
+                                                indexed_count: walk_state.indexed_count,
+                                                fixed_indexed_count: walk_state.fixed_indexed_count,
+                                                last_fixed_extent: walk_state.last_fixed_extent,
+                                                crossing_count: walk_state.crossing_count,
+                                                last_crossing_access: walk_state.last_crossing_access
                                             }
                                         },
                                         false -> {
-                                            fail_walk(st)
+                                            fail_walk(walk_state)
                                         }
                                     }
                                 }
@@ -1199,34 +1199,34 @@ machine resolve_field_row(
 machine step_field(
     types: @[TypeDecl],
     fields: @[FieldDecl],
-    st: WalkState,
+    walk_state: WalkState,
     field_id: u64,
     is_last: bool8
 ) -> WalkState {
-    let outcome: WalkState = match (st.target_kind != TARGET_DECL) {
+    let outcome: WalkState = match (walk_state.target_kind != TARGET_DECL) {
         true -> {
-            fail_walk(st)
+            fail_walk(walk_state)
         },
         false -> {
-            match (st.has_case) {
+            match (walk_state.has_case) {
                 true -> {
-                    resolve_field_row(fields, st, st.active_case_id, field_id, is_last)
+                    resolve_field_row(fields, walk_state, walk_state.active_case_id, field_id, is_last)
                 },
                 false -> {
-                    let index: u64 = find_unique_type_slice_loop(types, 0u64, st.decl_id, types.length, 0u64);
+                    let index: u64 = find_unique_type_slice_loop(types, 0u64, walk_state.decl_id, types.length, 0u64);
                     match (index >= types.length) {
                         true -> {
-                            fail_walk(st)
+                            fail_walk(walk_state)
                         },
                         false -> {
-                            let decl: TypeDecl = types[index];
-                            let is_rec: bool8 = decl.shape == SHAPE_RECORD || decl.shape == SHAPE_MIXED || decl.shape == SHAPE_TARGET_SUM;
+                            let type_declaration: TypeDecl = types[index];
+                            let is_rec: bool8 = type_declaration.shape == SHAPE_RECORD || type_declaration.shape == SHAPE_MIXED || type_declaration.shape == SHAPE_TARGET_SUM;
                             match (!is_rec) {
                                 true -> {
-                                    fail_walk(st)
+                                    fail_walk(walk_state)
                                 },
                                 false -> {
-                                    resolve_field_row(fields, st, 0u64, field_id, is_last)
+                                    resolve_field_row(fields, walk_state, 0u64, field_id, is_last)
                                 }
                             }
                         }
@@ -1239,7 +1239,7 @@ machine step_field(
 }
 
 machine step_index_bytes(
-    st: WalkState,
+    walk_state: WalkState,
     carrier: u8,
     access: u8,
     capacity: u64,
@@ -1249,10 +1249,10 @@ machine step_index_bytes(
     let is_bounded: bool8 = carrier == CARRIER_BOUNDED_VIEW || carrier == CARRIER_BOUNDED_OWNED;
     let outcome: WalkState = match (!readable_byte_carrier(carrier, access) || (is_bounded && is_fixed && fixed_index >= capacity)) {
         true -> {
-            fail_walk(st)
+            fail_walk(walk_state)
         },
         false -> {
-            let ic: u64 = st.indexed_count;
+            let ic: u64 = walk_state.indexed_count;
             WalkState {
                 ok: true,
                 done_early: false,
@@ -1265,10 +1265,10 @@ machine step_index_bytes(
                 has_case: false,
                 active_case_id: 0u64,
                 indexed_count: sat_inc_u64(ic),
-                fixed_indexed_count: st.fixed_indexed_count,
-                last_fixed_extent: st.last_fixed_extent,
-                crossing_count: st.crossing_count,
-                last_crossing_access: st.last_crossing_access
+                fixed_indexed_count: walk_state.fixed_indexed_count,
+                last_fixed_extent: walk_state.last_fixed_extent,
+                crossing_count: walk_state.crossing_count,
+                last_crossing_access: walk_state.last_crossing_access
             }
         }
     };
@@ -1277,61 +1277,71 @@ machine step_index_bytes(
 
 machine step_index(
     types: @[TypeDecl],
-    st: WalkState,
+    walk_state: WalkState,
     proj: ReadProjection,
     is_fixed: bool8
 ) -> WalkState {
     let outcome: WalkState = match {
-        st.has_case || (!is_fixed && (proj.kind != PROJ_RUNTIME_INDEX || !proj.index_is_valid_integer || proj.index_is_address)) || st.target_kind == TARGET_SCALAR ->
-            fail_walk(st),
-        st.target_kind == TARGET_BYTES -> step_index_bytes(st, st.byte_carrier, st.byte_access, st.byte_capacity, is_fixed, proj.target_id),
+        walk_state.has_case || (!is_fixed && (proj.kind != PROJ_RUNTIME_INDEX || !proj.index_is_valid_integer || proj.index_is_address)) || walk_state.target_kind == TARGET_SCALAR ->
+            fail_walk(walk_state),
+        walk_state.target_kind == TARGET_BYTES ->
+            step_index_bytes(walk_state, walk_state.byte_carrier, walk_state.byte_access, walk_state.byte_capacity, is_fixed, proj.target_id),
         _ -> {
-            let index: u64 = find_unique_type_slice_loop(types, 0u64, st.decl_id, types.length, 0u64);
+            let index: u64 = find_unique_type_slice_loop(types, 0u64, walk_state.decl_id, types.length, 0u64);
             match index >= types.length {
-                true -> fail_walk(st),
+                true -> fail_walk(walk_state),
                 false -> {
-                    let decl: TypeDecl = types[index];
+                    let type_declaration: TypeDecl = types[index];
                     match {
-                        decl.shape == SHAPE_FIXED_ARRAY && decl.has_literal_length && is_fixed && proj.target_id >= decl.array_length -> fail_walk(st),
-                        decl.shape == SHAPE_FIXED_ARRAY ->
+                        type_declaration.shape == SHAPE_FIXED_ARRAY && type_declaration.has_literal_length && is_fixed && proj.target_id >= type_declaration.array_length ->
+                            fail_walk(walk_state),
+                        type_declaration.shape == SHAPE_FIXED_ARRAY ->
                             WalkState {
                                 ok: true,
                                 done_early: false,
                                 target_kind: TARGET_DECL,
-                                decl_id: decl.element_type_id,
-                                byte_carrier: st.byte_carrier,
-                                byte_access: st.byte_access,
-                                byte_capacity: st.byte_capacity,
-                                scalar: st.scalar,
+                                decl_id: type_declaration.element_type_id,
+                                byte_carrier: walk_state.byte_carrier,
+                                byte_access: walk_state.byte_access,
+                                byte_capacity: walk_state.byte_capacity,
+                                scalar: walk_state.scalar,
                                 has_case: false,
                                 active_case_id: 0u64,
-                                indexed_count: sat_inc_u64(st.indexed_count),
-                                fixed_indexed_count: sat_inc_u64(st.fixed_indexed_count),
-                                last_fixed_extent: decl.array_length,
-                                crossing_count: st.crossing_count,
-                                last_crossing_access: st.last_crossing_access
+                                indexed_count: sat_inc_u64(walk_state.indexed_count),
+                                fixed_indexed_count: sat_inc_u64(walk_state.fixed_indexed_count),
+                                last_fixed_extent: type_declaration.array_length,
+                                crossing_count: walk_state.crossing_count,
+                                last_crossing_access: walk_state.last_crossing_access
                             },
-                        decl.shape == SHAPE_ELEMENT_VIEW && !readable_view_access(decl.access) -> fail_walk(st),
-                        decl.shape == SHAPE_ELEMENT_VIEW ->
+                        type_declaration.shape == SHAPE_ELEMENT_VIEW && !readable_view_access(type_declaration.access) -> fail_walk(walk_state),
+                        type_declaration.shape == SHAPE_ELEMENT_VIEW ->
                             WalkState {
                                 ok: true,
                                 done_early: false,
                                 target_kind: TARGET_DECL,
-                                decl_id: decl.element_type_id,
-                                byte_carrier: st.byte_carrier,
-                                byte_access: st.byte_access,
-                                byte_capacity: st.byte_capacity,
-                                scalar: st.scalar,
+                                decl_id: type_declaration.element_type_id,
+                                byte_carrier: walk_state.byte_carrier,
+                                byte_access: walk_state.byte_access,
+                                byte_capacity: walk_state.byte_capacity,
+                                scalar: walk_state.scalar,
                                 has_case: false,
                                 active_case_id: 0u64,
-                                indexed_count: sat_inc_u64(st.indexed_count),
-                                fixed_indexed_count: st.fixed_indexed_count,
-                                last_fixed_extent: st.last_fixed_extent,
-                                crossing_count: st.crossing_count,
-                                last_crossing_access: st.last_crossing_access
+                                indexed_count: sat_inc_u64(walk_state.indexed_count),
+                                fixed_indexed_count: walk_state.fixed_indexed_count,
+                                last_fixed_extent: walk_state.last_fixed_extent,
+                                crossing_count: walk_state.crossing_count,
+                                last_crossing_access: walk_state.last_crossing_access
                             },
-                        decl.shape == SHAPE_BYTE_SEQUENCE -> step_index_bytes(st, decl.byte_carrier, decl.access, decl.byte_capacity, is_fixed, proj.target_id),
-                        _ -> fail_walk(st)
+                        type_declaration.shape == SHAPE_BYTE_SEQUENCE ->
+                            step_index_bytes(
+                                walk_state,
+                                type_declaration.byte_carrier,
+                                type_declaration.access,
+                                type_declaration.byte_capacity,
+                                is_fixed,
+                                proj.target_id
+                            ),
+                        _ -> fail_walk(walk_state)
                     }
                 }
             }
@@ -1367,18 +1377,18 @@ machine walk_read_path(
 machine dispatch_projection(
     types: @[TypeDecl],
     fields: @[FieldDecl],
-    st: WalkState,
+    walk_state: WalkState,
     proj: ReadProjection,
     is_last: bool8
 ) -> WalkState {
     transition {
-        proj.kind == PROJ_STATIC_REFERENT -> fail_walk(st),
-        proj.kind == PROJ_ALIGNMENT -> step_alignment(types, st, is_last),
-        proj.kind == PROJ_EXTENT -> step_extent(types, st, is_last),
-        proj.kind == PROJ_REFERENT -> step_referent(types, st),
-        proj.kind == PROJ_STATIC_CASE -> step_case(types, fields, st, proj.target_id),
-        proj.kind == PROJ_STATIC_FIELD -> step_field(types, fields, st, proj.target_id, is_last),
-        _ -> step_index(types, st, proj, proj.kind == PROJ_STATIC_FIXED_INDEX)
+        proj.kind == PROJ_STATIC_REFERENT -> fail_walk(walk_state),
+        proj.kind == PROJ_ALIGNMENT -> step_alignment(types, walk_state, is_last),
+        proj.kind == PROJ_EXTENT -> step_extent(types, walk_state, is_last),
+        proj.kind == PROJ_REFERENT -> step_referent(types, walk_state),
+        proj.kind == PROJ_STATIC_CASE -> step_case(types, fields, walk_state, proj.target_id),
+        proj.kind == PROJ_STATIC_FIELD -> step_field(types, fields, walk_state, proj.target_id, is_last),
+        _ -> step_index(types, walk_state, proj, proj.kind == PROJ_STATIC_FIXED_INDEX)
     }
 }
 
@@ -1467,10 +1477,10 @@ public machine scalar_read_endpoint(
                             no_endpoint()
                         },
                         false -> {
-                            let decl: TypeDecl = types[index];
-                            match (decl.shape == SHAPE_PRIMITIVE_SCALAR) {
+                            let type_declaration: TypeDecl = types[index];
+                            match (type_declaration.shape == SHAPE_PRIMITIVE_SCALAR) {
                                 true -> {
-                                    scalar_endpoint(final_st, decl.scalar, true, decl.type_id)
+                                    scalar_endpoint(final_st, type_declaration.scalar, true, type_declaration.type_id)
                                 },
                                 false -> {
                                     no_endpoint()

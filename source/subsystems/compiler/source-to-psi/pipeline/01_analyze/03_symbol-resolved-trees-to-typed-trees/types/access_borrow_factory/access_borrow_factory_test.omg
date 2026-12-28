@@ -1,4 +1,4 @@
-use access_borrow_factory.omg as abf;
+use access_borrow_factory.omg;
 
 public data Trap {}
 
@@ -10,7 +10,8 @@ public trait Stage03AccessBorrowFactoryTests {
 machine assert_true(
     condition: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     match condition {
         true -> {},
         false -> {
@@ -22,16 +23,16 @@ machine assert_true(
 machine make_symbol(
     arena_index: u32,
     generation: u32
-) -> |abf|::SymbolKey {
-    |abf|::SymbolKey { arena_index: arena_index, generation: generation }
+) -> |access_borrow_factory|::SymbolKey {
+    |access_borrow_factory|::SymbolKey { arena_index: arena_index, generation: generation }
 }
 
 machine make_valid_prototype(
     access: u8,
     binder_count: u64
-) -> |abf|::PrototypeDescriptor {
-    |abf|::PrototypeDescriptor {
-        symbol_kind: |abf|::SYMBOL_KIND_MACHINE,
+) -> |access_borrow_factory|::PrototypeDescriptor {
+    |access_borrow_factory|::PrototypeDescriptor {
+        symbol_kind: |access_borrow_factory|::SYMBOL_KIND_MACHINE,
         is_live_declaration: true,
         is_sealed_resident_view: true,
         is_unique_declaration: true,
@@ -42,7 +43,7 @@ machine make_valid_prototype(
         source_access: access,
         source_has_lifetime: false,
         parameter_is_const: false,
-        parameter_is_mutable: access == |abf|::ACCESS_MUTABLE,
+        parameter_is_mutable: access == |access_borrow_factory|::ACCESS_MUTABLE,
         parameter_is_erased: false,
         has_contracts: false,
         all_binders_are_type: true,
@@ -56,15 +57,16 @@ machine make_valid_prototype(
 
 public machine test_ordinary_factory_and_fast_path_skips()
     satisfies Stage03AccessBorrowFactoryTests::run
-    crashes? Trap {
-    let extent_symbol: |abf|::SymbolKey = make_symbol(10u32, 1u32);
-    let placement_formal: |abf|::SymbolKey = make_symbol(11u32, 1u32);
-    let schema_formal: |abf|::SymbolKey = make_symbol(12u32, 1u32);
-    let empty_constraints: [|abf|::ConstraintDescriptor; 1] = [|abf|::ConstraintDescriptor { kind: |abf|::CONSTRAINT_KIND_OTHER, argument_count: 0u64, placement_symbol: placement_formal, schema_symbol: schema_formal }];
-    let empty_domains: [|abf|::DomainDefinitionDescriptor; 1] = [|abf|::DomainDefinitionDescriptor { symbol: make_symbol(20u32, 1u32), target_symbol: extent_symbol, extent_role: |abf|::DOMAIN_ROLE_OTHER }];
+    crashes? Trap
+{
+    let extent_symbol: |access_borrow_factory|::SymbolKey = make_symbol(10u32, 1u32);
+    let placement_formal: |access_borrow_factory|::SymbolKey = make_symbol(11u32, 1u32);
+    let schema_formal: |access_borrow_factory|::SymbolKey = make_symbol(12u32, 1u32);
+    let empty_constraints: [|access_borrow_factory|::ConstraintDescriptor; 1] = [|access_borrow_factory|::ConstraintDescriptor { kind: |access_borrow_factory|::CONSTRAINT_KIND_OTHER, argument_count: 0u64, placement_symbol: placement_formal, schema_symbol: schema_formal }];
+    let empty_domains: [|access_borrow_factory|::DomainDefinitionDescriptor; 1] = [|access_borrow_factory|::DomainDefinitionDescriptor { symbol: make_symbol(20u32, 1u32), target_symbol: extent_symbol, extent_role: |access_borrow_factory|::DOMAIN_ROLE_OTHER }];
 
-    let shared_proto: |abf|::PrototypeDescriptor = make_valid_prototype(|abf|::ACCESS_SHARED, 2u64);
-    let shared_result: |abf|::AccessBorrowFactoryResult = |abf|::classify_access_borrow_factory(
+    let shared_proto: |access_borrow_factory|::PrototypeDescriptor = make_valid_prototype(|access_borrow_factory|::ACCESS_SHARED, 2u64);
+    let shared_result: |access_borrow_factory|::AccessBorrowFactoryResult = |access_borrow_factory|::classify_access_borrow_factory(
         shared_proto,
         false,
         extent_symbol,
@@ -73,11 +75,11 @@ public machine test_ordinary_factory_and_fast_path_skips()
         @empty_constraints[0u64..0u64],
         @empty_domains[0u64..0u64]
     );
-    assert_true(shared_result.outcome == |abf|::FACTORY_OUTCOME_ORDINARY);
-    assert_true(shared_result.access == |abf|::ACCESS_SHARED);
+    assert_true(shared_result.outcome == |access_borrow_factory|::FACTORY_OUTCOME_ORDINARY);
+    assert_true(shared_result.access == |access_borrow_factory|::ACCESS_SHARED);
 
-    let mutable_proto: |abf|::PrototypeDescriptor = make_valid_prototype(|abf|::ACCESS_MUTABLE, 2u64);
-    let mutable_result: |abf|::AccessBorrowFactoryResult = |abf|::classify_access_borrow_factory(
+    let mutable_proto: |access_borrow_factory|::PrototypeDescriptor = make_valid_prototype(|access_borrow_factory|::ACCESS_MUTABLE, 2u64);
+    let mutable_result: |access_borrow_factory|::AccessBorrowFactoryResult = |access_borrow_factory|::classify_access_borrow_factory(
         mutable_proto,
         false,
         extent_symbol,
@@ -86,12 +88,12 @@ public machine test_ordinary_factory_and_fast_path_skips()
         @empty_constraints[0u64..0u64],
         @empty_domains[0u64..0u64]
     );
-    assert_true(mutable_result.outcome == |abf|::FACTORY_OUTCOME_ORDINARY);
-    assert_true(mutable_result.access == |abf|::ACCESS_MUTABLE);
+    assert_true(mutable_result.outcome == |access_borrow_factory|::FACTORY_OUTCOME_ORDINARY);
+    assert_true(mutable_result.access == |access_borrow_factory|::ACCESS_MUTABLE);
 
-    mutable non_machine_proto: |abf|::PrototypeDescriptor = shared_proto;
-    non_machine_proto.symbol_kind = |abf|::SYMBOL_KIND_OTHER;
-    let non_machine_result: |abf|::AccessBorrowFactoryResult = |abf|::classify_access_borrow_factory(
+    mutable non_machine_proto: |access_borrow_factory|::PrototypeDescriptor = shared_proto;
+    non_machine_proto.symbol_kind = |access_borrow_factory|::SYMBOL_KIND_OTHER;
+    let non_machine_result: |access_borrow_factory|::AccessBorrowFactoryResult = |access_borrow_factory|::classify_access_borrow_factory(
         non_machine_proto,
         false,
         extent_symbol,
@@ -100,11 +102,11 @@ public machine test_ordinary_factory_and_fast_path_skips()
         @empty_constraints[0u64..0u64],
         @empty_domains[0u64..0u64]
     );
-    assert_true(non_machine_result.outcome == |abf|::FACTORY_OUTCOME_NOT_FACTORY);
+    assert_true(non_machine_result.outcome == |access_borrow_factory|::FACTORY_OUTCOME_NOT_FACTORY);
 
-    mutable mismatched_polarity_proto: |abf|::PrototypeDescriptor = shared_proto;
-    mismatched_polarity_proto.result_access = |abf|::ACCESS_MUTABLE;
-    let mismatched_result: |abf|::AccessBorrowFactoryResult = |abf|::classify_access_borrow_factory(
+    mutable mismatched_polarity_proto: |access_borrow_factory|::PrototypeDescriptor = shared_proto;
+    mismatched_polarity_proto.result_access = |access_borrow_factory|::ACCESS_MUTABLE;
+    let mismatched_result: |access_borrow_factory|::AccessBorrowFactoryResult = |access_borrow_factory|::classify_access_borrow_factory(
         mismatched_polarity_proto,
         false,
         extent_symbol,
@@ -113,53 +115,54 @@ public machine test_ordinary_factory_and_fast_path_skips()
         @empty_constraints[0u64..0u64],
         @empty_domains[0u64..0u64]
     );
-    assert_true(mismatched_result.outcome == |abf|::FACTORY_OUTCOME_INVALID);
+    assert_true(mismatched_result.outcome == |access_borrow_factory|::FACTORY_OUTCOME_INVALID);
 }
 
 public machine test_resident_backing_single_pass_domains_and_constraints()
     satisfies Stage03AccessBorrowFactoryTests::run
-    crashes? Trap {
-    let extent_symbol: |abf|::SymbolKey = make_symbol(30u32, 1u32);
-    let other_extent: |abf|::SymbolKey = make_symbol(31u32, 1u32);
-    let granted_symbol: |abf|::SymbolKey = make_symbol(40u32, 1u32);
-    let resident_symbol: |abf|::SymbolKey = make_symbol(41u32, 1u32);
-    let placement_formal: |abf|::SymbolKey = make_symbol(50u32, 1u32);
-    let schema_formal: |abf|::SymbolKey = make_symbol(51u32, 1u32);
+    crashes? Trap
+{
+    let extent_symbol: |access_borrow_factory|::SymbolKey = make_symbol(30u32, 1u32);
+    let other_extent: |access_borrow_factory|::SymbolKey = make_symbol(31u32, 1u32);
+    let granted_symbol: |access_borrow_factory|::SymbolKey = make_symbol(40u32, 1u32);
+    let resident_symbol: |access_borrow_factory|::SymbolKey = make_symbol(41u32, 1u32);
+    let placement_formal: |access_borrow_factory|::SymbolKey = make_symbol(50u32, 1u32);
+    let schema_formal: |access_borrow_factory|::SymbolKey = make_symbol(51u32, 1u32);
 
-    let domains: [|abf|::DomainDefinitionDescriptor; 3] = [
-        |abf|::DomainDefinitionDescriptor {
+    let domains: [|access_borrow_factory|::DomainDefinitionDescriptor; 3] = [
+        |access_borrow_factory|::DomainDefinitionDescriptor {
             symbol: make_symbol(39u32, 1u32),
             target_symbol: other_extent,
-            extent_role: |abf|::DOMAIN_ROLE_GRANTED
+            extent_role: |access_borrow_factory|::DOMAIN_ROLE_GRANTED
         },
-        |abf|::DomainDefinitionDescriptor {
+        |access_borrow_factory|::DomainDefinitionDescriptor {
             symbol: granted_symbol,
             target_symbol: extent_symbol,
-            extent_role: |abf|::DOMAIN_ROLE_GRANTED
+            extent_role: |access_borrow_factory|::DOMAIN_ROLE_GRANTED
         },
-        |abf|::DomainDefinitionDescriptor {
+        |access_borrow_factory|::DomainDefinitionDescriptor {
             symbol: resident_symbol,
             target_symbol: extent_symbol,
-            extent_role: |abf|::DOMAIN_ROLE_RESIDENT
+            extent_role: |access_borrow_factory|::DOMAIN_ROLE_RESIDENT
         }
     ];
-    let reversed_constraints: [|abf|::ConstraintDescriptor; 2] = [
-        |abf|::ConstraintDescriptor {
-            kind: |abf|::CONSTRAINT_KIND_DOMAIN_RESIDENT,
+    let reversed_constraints: [|access_borrow_factory|::ConstraintDescriptor; 2] = [
+        |access_borrow_factory|::ConstraintDescriptor {
+            kind: |access_borrow_factory|::CONSTRAINT_KIND_DOMAIN_RESIDENT,
             argument_count: 2u64,
             placement_symbol: placement_formal,
             schema_symbol: schema_formal
         },
-        |abf|::ConstraintDescriptor {
-            kind: |abf|::CONSTRAINT_KIND_NAMED_GRANTED,
+        |access_borrow_factory|::ConstraintDescriptor {
+            kind: |access_borrow_factory|::CONSTRAINT_KIND_NAMED_GRANTED,
             argument_count: 0u64,
             placement_symbol: make_symbol(0u32, 0u32),
             schema_symbol: make_symbol(0u32, 0u32)
         }
     ];
 
-    let resident_proto: |abf|::PrototypeDescriptor = make_valid_prototype(|abf|::ACCESS_MUTABLE, 3u64);
-    let ok_result: |abf|::AccessBorrowFactoryResult = |abf|::classify_access_borrow_factory(
+    let resident_proto: |access_borrow_factory|::PrototypeDescriptor = make_valid_prototype(|access_borrow_factory|::ACCESS_MUTABLE, 3u64);
+    let ok_result: |access_borrow_factory|::AccessBorrowFactoryResult = |access_borrow_factory|::classify_access_borrow_factory(
         resident_proto,
         true,
         extent_symbol,
@@ -168,30 +171,30 @@ public machine test_resident_backing_single_pass_domains_and_constraints()
         @reversed_constraints[..],
         @domains[..]
     );
-    assert_true(ok_result.outcome == |abf|::FACTORY_OUTCOME_RESIDENT);
-    assert_true(ok_result.access == |abf|::ACCESS_MUTABLE);
+    assert_true(ok_result.outcome == |access_borrow_factory|::FACTORY_OUTCOME_RESIDENT);
+    assert_true(ok_result.access == |access_borrow_factory|::ACCESS_MUTABLE);
     assert_true(ok_result.granted_symbol.arena_index == 40u32);
     assert_true(ok_result.resident_symbol.arena_index == 41u32);
 
     // Duplicate `Granted` domain for the same extent must fail uniqueness.
-    let duplicate_domains: [|abf|::DomainDefinitionDescriptor; 3] = [
-        |abf|::DomainDefinitionDescriptor {
+    let duplicate_domains: [|access_borrow_factory|::DomainDefinitionDescriptor; 3] = [
+        |access_borrow_factory|::DomainDefinitionDescriptor {
             symbol: granted_symbol,
             target_symbol: extent_symbol,
-            extent_role: |abf|::DOMAIN_ROLE_GRANTED
+            extent_role: |access_borrow_factory|::DOMAIN_ROLE_GRANTED
         },
-        |abf|::DomainDefinitionDescriptor {
+        |access_borrow_factory|::DomainDefinitionDescriptor {
             symbol: make_symbol(42u32, 1u32),
             target_symbol: extent_symbol,
-            extent_role: |abf|::DOMAIN_ROLE_GRANTED
+            extent_role: |access_borrow_factory|::DOMAIN_ROLE_GRANTED
         },
-        |abf|::DomainDefinitionDescriptor {
+        |access_borrow_factory|::DomainDefinitionDescriptor {
             symbol: resident_symbol,
             target_symbol: extent_symbol,
-            extent_role: |abf|::DOMAIN_ROLE_RESIDENT
+            extent_role: |access_borrow_factory|::DOMAIN_ROLE_RESIDENT
         }
     ];
-    let dup_result: |abf|::AccessBorrowFactoryResult = |abf|::classify_access_borrow_factory(
+    let dup_result: |access_borrow_factory|::AccessBorrowFactoryResult = |access_borrow_factory|::classify_access_borrow_factory(
         resident_proto,
         true,
         extent_symbol,
@@ -200,10 +203,10 @@ public machine test_resident_backing_single_pass_domains_and_constraints()
         @reversed_constraints[..],
         @duplicate_domains[..]
     );
-    assert_true(dup_result.outcome == |abf|::FACTORY_OUTCOME_INVALID);
+    assert_true(dup_result.outcome == |access_borrow_factory|::FACTORY_OUTCOME_INVALID);
 
     // Wrong constraint count must fail before accepting.
-    let short_result: |abf|::AccessBorrowFactoryResult = |abf|::classify_access_borrow_factory(
+    let short_result: |access_borrow_factory|::AccessBorrowFactoryResult = |access_borrow_factory|::classify_access_borrow_factory(
         resident_proto,
         true,
         extent_symbol,
@@ -212,49 +215,50 @@ public machine test_resident_backing_single_pass_domains_and_constraints()
         @reversed_constraints[0u64..1u64],
         @domains[..]
     );
-    assert_true(short_result.outcome == |abf|::FACTORY_OUTCOME_INVALID);
+    assert_true(short_result.outcome == |access_borrow_factory|::FACTORY_OUTCOME_INVALID);
 }
 
 public machine test_target_lookup_gates_short_circuit_non_intrinsic_symbols()
     satisfies Stage03AccessBorrowFactoryTests::run
-    crashes? Trap {
-    let non_intrinsic_operator: |abf|::TargetLookupGateInput = |abf|::TargetLookupGateInput {
-        symbol_kind: |abf|::SYMBOL_KIND_OPERATOR,
+    crashes? Trap
+{
+    let non_intrinsic_operator: |access_borrow_factory|::TargetLookupGateInput = |access_borrow_factory|::TargetLookupGateInput {
+        symbol_kind: |access_borrow_factory|::SYMBOL_KIND_OPERATOR,
         target_is_sealed_resident_view: false,
         direct_parent_contains_state: false,
         direct_parent_is_sealed_resident_view: false
     };
-    assert_true(|abf|::plan_access_borrow_target_lookup(non_intrinsic_operator) == |abf|::TARGET_LOOKUP_SKIP);
+    assert_true(|access_borrow_factory|::plan_access_borrow_target_lookup(non_intrinsic_operator) == |access_borrow_factory|::TARGET_LOOKUP_SKIP);
 
-    let sealed_operator: |abf|::TargetLookupGateInput = |abf|::TargetLookupGateInput {
-        symbol_kind: |abf|::SYMBOL_KIND_OPERATOR,
+    let sealed_operator: |access_borrow_factory|::TargetLookupGateInput = |access_borrow_factory|::TargetLookupGateInput {
+        symbol_kind: |access_borrow_factory|::SYMBOL_KIND_OPERATOR,
         target_is_sealed_resident_view: true,
         direct_parent_contains_state: false,
         direct_parent_is_sealed_resident_view: false
     };
-    assert_true(|abf|::plan_access_borrow_target_lookup(sealed_operator) == |abf|::TARGET_LOOKUP_DIRECT);
+    assert_true(|access_borrow_factory|::plan_access_borrow_target_lookup(sealed_operator) == |access_borrow_factory|::TARGET_LOOKUP_DIRECT);
 
-    let ordinary_state: |abf|::TargetLookupGateInput = |abf|::TargetLookupGateInput {
-        symbol_kind: |abf|::SYMBOL_KIND_STATE,
+    let ordinary_state: |access_borrow_factory|::TargetLookupGateInput = |access_borrow_factory|::TargetLookupGateInput {
+        symbol_kind: |access_borrow_factory|::SYMBOL_KIND_STATE,
         target_is_sealed_resident_view: false,
         direct_parent_contains_state: true,
         direct_parent_is_sealed_resident_view: false
     };
-    assert_true(|abf|::plan_access_borrow_target_lookup(ordinary_state) == |abf|::TARGET_LOOKUP_SKIP);
+    assert_true(|access_borrow_factory|::plan_access_borrow_target_lookup(ordinary_state) == |access_borrow_factory|::TARGET_LOOKUP_SKIP);
 
-    let sealed_state: |abf|::TargetLookupGateInput = |abf|::TargetLookupGateInput {
-        symbol_kind: |abf|::SYMBOL_KIND_STATE,
+    let sealed_state: |access_borrow_factory|::TargetLookupGateInput = |access_borrow_factory|::TargetLookupGateInput {
+        symbol_kind: |access_borrow_factory|::SYMBOL_KIND_STATE,
         target_is_sealed_resident_view: false,
         direct_parent_contains_state: true,
         direct_parent_is_sealed_resident_view: true
     };
-    assert_true(|abf|::plan_access_borrow_target_lookup(sealed_state) == |abf|::TARGET_LOOKUP_DIRECT);
+    assert_true(|access_borrow_factory|::plan_access_borrow_target_lookup(sealed_state) == |access_borrow_factory|::TARGET_LOOKUP_DIRECT);
 
-    let orphan_state: |abf|::TargetLookupGateInput = |abf|::TargetLookupGateInput {
-        symbol_kind: |abf|::SYMBOL_KIND_STATE,
+    let orphan_state: |access_borrow_factory|::TargetLookupGateInput = |access_borrow_factory|::TargetLookupGateInput {
+        symbol_kind: |access_borrow_factory|::SYMBOL_KIND_STATE,
         target_is_sealed_resident_view: false,
         direct_parent_contains_state: false,
         direct_parent_is_sealed_resident_view: false
     };
-    assert_true(|abf|::plan_access_borrow_target_lookup(orphan_state) == |abf|::TARGET_LOOKUP_SEALED_FALLBACK);
+    assert_true(|access_borrow_factory|::plan_access_borrow_target_lookup(orphan_state) == |access_borrow_factory|::TARGET_LOOKUP_SEALED_FALLBACK);
 }

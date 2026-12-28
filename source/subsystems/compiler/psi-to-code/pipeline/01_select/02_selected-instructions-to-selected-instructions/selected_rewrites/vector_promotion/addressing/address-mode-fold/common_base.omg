@@ -1,7 +1,7 @@
 // AArch64 common-base factoring over one selected-instruction block.
 // Mirrors fold_aarch64_common_base in the Rust address-mode fold.
 
-use address_mode_fold.omg as amf;
+use address_mode_fold.omg;
 
 public const OTHER: u8 = 0u8;
 public const INDEX_ADD: u8 = 1u8;
@@ -88,31 +88,31 @@ machine empty_candidate(
 }
 
 machine make_candidate(
-    inst: Instruction,
+    instruction: Instruction,
     facts: @[RegisterFacts],
     offsets: @[IndexOffset]
 ) -> Candidate {
-    let entry_index: u64 = inst.index as u64;
-    let scalar: bool8 = inst.width == 1u8 || inst.width == 2u8 || inst.width == 4u8 || inst.width == 8u8;
-    let outcome: Candidate = match inst.can_fold && inst.immediate_admitted && inst.operand_count == 3u8 && (inst.kind == LOAD_INDEXED || inst.kind == STORE_INDEXED)
-            && !inst.signed && inst.offset == 0i64 && scalar && (inst.scale == 1u8 || inst.scale == inst.width) && single_def(facts, inst.base)
-            && single_def(facts, inst.index) && entry_index < offsets.length {
+    let entry_index: u64 = instruction.index as u64;
+    let scalar: bool8 = instruction.width == 1u8 || instruction.width == 2u8 || instruction.width == 4u8 || instruction.width == 8u8;
+    let outcome: Candidate = match instruction.can_fold && instruction.immediate_admitted && instruction.operand_count == 3u8 && (instruction.kind == LOAD_INDEXED
+            || instruction.kind == STORE_INDEXED) && !instruction.signed && instruction.offset == 0i64 && scalar && (instruction.scale == 1u8
+            || instruction.scale == instruction.width) && single_def(facts, instruction.base) && single_def(facts, instruction.index) && entry_index < offsets.length {
         true -> {
             let entry: IndexOffset = offsets[entry_index];
             let original: IndexOffset = match entry.known {
                 true -> entry,
-                _ -> IndexOffset { known: false, index: inst.index, offset: 0u32 }
+                _ -> IndexOffset { known: false, index: instruction.index, offset: 0u32 }
             };
-            let bytes: u64 = (original.offset as u64) * (inst.scale as u64);
-            let width: u32 = inst.width as u32;
+            let bytes: u64 = (original.offset as u64) * (instruction.scale as u64);
+            let width: u32 = instruction.width as u32;
             match bytes <= 4294967295u64 && width > 0u32 {
                 true -> {
                     let offset: u32 = bytes as u32;
                     Candidate {
-                        valid: |amf|::offset_admitted(|amf|::ARCH_AARCH64, offset, width, |amf|::OffsetUse::Scaled),
-                        base: inst.base,
+                        valid: |address_mode_fold|::offset_admitted(|address_mode_fold|::ARCH_AARCH64, offset, width, |address_mode_fold|::OffsetUse::Scaled),
+                        base: instruction.base,
                         index: original.index,
-                        scale: inst.scale,
+                        scale: instruction.scale,
                         offset: offset,
                         shared: 0u32,
                         add_id: 0u32,
@@ -168,16 +168,23 @@ machine collect(
 {
     let outcome: u64 = match position < rows.length && position < candidates.length && byte_length < order.length {
         true -> {
-            let inst: Instruction = rows[position];
-            let destination: u64 = inst.index as u64;
-            match inst.can_fold && inst.kind == INDEX_ADD && inst.operand_count == 2u8 && inst.base != inst.index && inst.offset >= 0i64 && inst.offset <= 4294967295i64
-                    && single_def(facts, inst.base) && single_def(facts, inst.index) && destination < offsets.length {
+            let instruction: Instruction = rows[position];
+            let destination: u64 = instruction.index as u64;
+            match instruction.can_fold && instruction.kind == INDEX_ADD && instruction.operand_count == 2u8 && instruction.base != instruction.index
+                    && instruction.offset >= 0i64 && instruction.offset <= 4294967295i64 && single_def(facts, instruction.base) && single_def(
+                    facts,
+                    instruction.index
+                ) && destination < offsets.length {
                 true -> {
-                    offsets[destination] = IndexOffset { known: true, index: inst.base, offset: inst.offset as u32 };
+                    offsets[destination] = IndexOffset {
+                        known: true,
+                        index: instruction.base,
+                        offset: instruction.offset as u32
+                    };
                 },
                 false -> {}
             };
-            let candidate: Candidate = make_candidate(inst, facts, offsets);
+            let candidate: Candidate = make_candidate(instruction, facts, offsets);
             candidates[position] = candidate;
             let next: u64 = match candidate.valid {
                 true -> {
@@ -204,15 +211,15 @@ machine same_address(
 // insertions can be streamed in original program order after grouping.
 machine position_before(
     candidates: @[Candidate],
-    lhs: u64,
-    rhs: u64
+    left_operand: u64,
+    right_operand: u64
 ) -> bool8 {
-    let outcome: bool8 = match lhs < candidates.length && rhs < candidates.length {
+    let outcome: bool8 = match left_operand < candidates.length && right_operand < candidates.length {
         true -> {
-            let left: Candidate = candidates[lhs];
-            let right: Candidate = candidates[rhs];
+            let left: Candidate = candidates[left_operand];
+            let right: Candidate = candidates[right_operand];
             left.base < right.base || (left.base == right.base && left.index < right.index) || (left.base == right.base && left.index == right.index
-                && left.scale < right.scale) || (left.base == right.base && left.index == right.index && left.scale == right.scale && lhs < rhs)
+                && left.scale < right.scale) || (left.base == right.base && left.index == right.index && left.scale == right.scale && left_operand < right_operand)
         },
         _ -> false
     };

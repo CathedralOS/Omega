@@ -306,7 +306,7 @@ mod tests {
 
         let mut wide_bytes = 0x5400_004a_u32.to_le_bytes().to_vec();
         wide_bytes.extend_from_slice(&0x1400_0000_u32.to_le_bytes());
-        let a64 = EncodedControlAlternatives {
+        let aarch64_alternatives = EncodedControlAlternatives {
             baseline: alt(
                 Family::BranchIfZeroI64,
                 BranchDisplacementField::Aarch64Conditional19,
@@ -321,7 +321,7 @@ mod tests {
         };
         let a64_flipped = invert_control_alternatives(
             Architecture::Aarch64,
-            &a64,
+            &aarch64_alternatives,
             Predicate::BranchIfNonZeroI64V1,
         )
         .expect("valid aarch64 branch");

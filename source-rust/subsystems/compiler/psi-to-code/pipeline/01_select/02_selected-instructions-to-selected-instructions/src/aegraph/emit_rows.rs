@@ -1159,11 +1159,11 @@ fn is_untied(row: &RegisterInstructionConstraint, arity: usize) -> bool {
 
 pub(super) fn make_operands(
     row: &RegisterInstructionConstraint,
-    regs: &[VirtualRegisterId],
+    registers: &[VirtualRegisterId],
 ) -> Vec<SelectedOperand> {
     row.operands
         .iter()
-        .zip(regs.iter().copied())
+        .zip(registers.iter().copied())
         .map(|(spec, virtual_register)| SelectedOperand {
             operand: spec.operand,
             virtual_register,
@@ -1266,7 +1266,7 @@ pub(super) fn alloc_scratch_vreg(
     next_vreg_id: &mut u32,
     class: RegisterClassId,
     is_vec128: bool,
-    defining_inst: SelectedInstructionId,
+    defining_instruction: SelectedInstructionId,
     out: &mut Vec<VirtualRegister>,
 ) -> VirtualRegisterId {
     let id = VirtualRegisterId(*next_vreg_id);
@@ -1278,7 +1278,7 @@ pub(super) fn alloc_scratch_vreg(
         scalar_type,
         class,
         origin: VirtualRegisterOrigin::InstructionScratch {
-            instruction: defining_inst,
+            instruction: defining_instruction,
             operand: 0,
         },
         definition_site: None,

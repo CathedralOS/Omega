@@ -6,10 +6,10 @@
 // `control/branch_forms.rs`, `operations/memory.rs`, and
 // `calls/normalized_foreign_call/normalized_foreign_call.rs`.
 
-use {wire}/codec_bytes.omg as cb;
-use {psi_layouts_geometry}/scalar_fragments.omg as sf;
-use encoding/callback_field_encoding.omg as cfe;
-use encoding/immediate_offset.omg as io;
+use {wire}/codec_bytes.omg;
+use {psi_layouts_geometry}/scalar_fragments.omg;
+use encoding/callback_field_encoding.omg;
+use encoding/immediate_offset.omg;
 
 public const BRK_0: u32 = 3558866944u32; // 0xd420_0000
 public const DMB_ISH: u32 = 3573759935u32; // 0xd503_3fbf
@@ -79,23 +79,23 @@ public data ForeignCallResult [copy] {
 }
 
 machine push_word_le(
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     position: u64,
     word: u32
-) -> |io|::AppendBytesResult
-    requires position <= out.length
-    ensures result.next_len <= out.length
+) -> |immediate_offset|::AppendBytesResult
+    requires position <= output_bytes.length
+    ensures result.next_len <= output_bytes.length
 {
-    let outcome: |io|::AppendBytesResult = match out.length >= 4u64 && position <= out.length - 4u64 {
+    let outcome: |immediate_offset|::AppendBytesResult = match output_bytes.length >= 4u64 && position <= output_bytes.length - 4u64 {
         true -> {
-            let bytes: [u8; 4] = |cb|::u32_to_le_bytes(word);
-            out[position] = bytes[0u64];
-            out[position + 1u64] = bytes[1u64];
-            out[position + 2u64] = bytes[2u64];
-            out[position + 3u64] = bytes[3u64];
-            |io|::AppendBytesResult { ok: true, next_len: position + 4u64 }
+            let bytes: [u8; 4] = |codec_bytes|::u32_to_le_bytes(word);
+            output_bytes[position] = bytes[0u64];
+            output_bytes[position + 1u64] = bytes[1u64];
+            output_bytes[position + 2u64] = bytes[2u64];
+            output_bytes[position + 3u64] = bytes[3u64];
+            |immediate_offset|::AppendBytesResult { ok: true, next_len: position + 4u64 }
         },
-        false -> |io|::AppendBytesResult { ok: false, next_len: position }
+        false -> |immediate_offset|::AppendBytesResult { ok: false, next_len: position }
     };
     outcome
 }
@@ -235,12 +235,12 @@ machine encode_signed_imm14(
 }
 
 machine invert_cond(
-    cond: u8
+    condition_code: u8
 ) -> u8
-    requires cond < 16u8
+    requires condition_code < 16u8
     ensures result < 16u8
 {
-    transition cond {
+    transition condition_code {
         0u8 -> 1u8,
         1u8 -> 0u8,
         2u8 -> 3u8,
@@ -302,17 +302,17 @@ public machine encode_conditional_branch(
     cond: u8,
     form: u8,
     byte_disp: i64
-) -> |io|::AppendBytesResult
+) -> |immediate_offset|::AppendBytesResult
     requires position <= out.length && cond < 16u8
     ensures result.next_len <= out.length
 {
-    let outcome: |io|::AppendBytesResult = match (byte_disp % 4i64) == 0i64 {
+    let outcome: |immediate_offset|::AppendBytesResult = match (byte_disp % 4i64) == 0i64 {
         true ->
             match form == BRANCH_CANONICAL_WORD_V1 {
                 true ->
                     match byte_disp >= -1048576i64 && byte_disp < 1048576i64 {
                         true -> push_word_le(out, position, word_b_cond(cond, byte_disp / 4i64)),
-                        false -> |io|::AppendBytesResult { ok: false, next_len: position }
+                        false -> |immediate_offset|::AppendBytesResult { ok: false, next_len: position }
                     },
                 false ->
                     match form == BRANCH_WIDENED_PAIR_V1 {
@@ -321,19 +321,19 @@ public machine encode_conditional_branch(
                             match words >= -33554432i64 && words < 33554432i64 {
                                 true -> {
                                     let inv: u8 = invert_cond(cond);
-                                    let second_value: |io|::AppendBytesResult = push_word_le(out, position, word_b_cond(inv, 2i64));
-                                    match second_value.ok {
-                                        true -> push_word_le(out, second_value.next_len, word_b(words)),
-                                        false -> second_value
+                                    let after_word_little_endian: |immediate_offset|::AppendBytesResult = push_word_le(out, position, word_b_cond(inv, 2i64));
+                                    match after_word_little_endian.ok {
+                                        true -> push_word_le(out, after_word_little_endian.next_len, word_b(words)),
+                                        false -> after_word_little_endian
                                     }
                                 },
-                                false -> |io|::AppendBytesResult { ok: false, next_len: position }
+                                false -> |immediate_offset|::AppendBytesResult { ok: false, next_len: position }
                             }
                         },
-                        false -> |io|::AppendBytesResult { ok: false, next_len: position }
+                        false -> |immediate_offset|::AppendBytesResult { ok: false, next_len: position }
                     }
             },
-        false -> |io|::AppendBytesResult { ok: false, next_len: position }
+        false -> |immediate_offset|::AppendBytesResult { ok: false, next_len: position }
     };
     outcome
 }
@@ -345,11 +345,11 @@ public machine encode_branch_if_zero(
     register: u8,
     form: u8,
     byte_disp: i64
-) -> |io|::AppendBytesResult
+) -> |immediate_offset|::AppendBytesResult
     requires position <= out.length && register < 32u8
     ensures result.next_len <= out.length
 {
-    let outcome: |io|::AppendBytesResult = match (byte_disp % 4i64) == 0i64 {
+    let outcome: |immediate_offset|::AppendBytesResult = match (byte_disp % 4i64) == 0i64 {
         true ->
             match form == BRANCH_CANONICAL_WORD_V1 {
                 true ->
@@ -361,7 +361,7 @@ public machine encode_branch_if_zero(
                             };
                             push_word_le(out, position, width)
                         },
-                        false -> |io|::AppendBytesResult { ok: false, next_len: position }
+                        false -> |immediate_offset|::AppendBytesResult { ok: false, next_len: position }
                     },
                 false ->
                     match form == BRANCH_WIDENED_PAIR_V1 {
@@ -373,19 +373,19 @@ public machine encode_branch_if_zero(
                                         true -> word_cbnz(register, 2i64),
                                         false -> word_cbz(register, 2i64)
                                     };
-                                    let second_value: |io|::AppendBytesResult = push_word_le(out, position, skip);
-                                    match second_value.ok {
-                                        true -> push_word_le(out, second_value.next_len, word_b(words)),
-                                        false -> second_value
+                                    let after_word_little_endian: |immediate_offset|::AppendBytesResult = push_word_le(out, position, skip);
+                                    match after_word_little_endian.ok {
+                                        true -> push_word_le(out, after_word_little_endian.next_len, word_b(words)),
+                                        false -> after_word_little_endian
                                     }
                                 },
-                                false -> |io|::AppendBytesResult { ok: false, next_len: position }
+                                false -> |immediate_offset|::AppendBytesResult { ok: false, next_len: position }
                             }
                         },
-                        false -> |io|::AppendBytesResult { ok: false, next_len: position }
+                        false -> |immediate_offset|::AppendBytesResult { ok: false, next_len: position }
                     }
             },
-        false -> |io|::AppendBytesResult { ok: false, next_len: position }
+        false -> |immediate_offset|::AppendBytesResult { ok: false, next_len: position }
     };
     outcome
 }
@@ -396,59 +396,59 @@ public machine encode_fused_compare_i64_zero_branch_nonzero_to_cbnz(
     position: u64,
     register: u8,
     byte_disp: i64
-) -> |io|::AppendBytesResult
+) -> |immediate_offset|::AppendBytesResult
     requires position <= out.length
     ensures result.next_len <= out.length
 {
-    let outcome: |io|::AppendBytesResult = match register <= 30u8 && (byte_disp % 4i64) == 0i64 && byte_disp >= -1048576i64 && byte_disp < 1048576i64 {
+    let outcome: |immediate_offset|::AppendBytesResult = match register <= 30u8 && (byte_disp % 4i64) == 0i64 && byte_disp >= -1048576i64 && byte_disp < 1048576i64 {
         true -> push_word_le(out, position, word_cbnz(register, byte_disp / 4i64)),
-        false -> |io|::AppendBytesResult { ok: false, next_len: position }
+        false -> |immediate_offset|::AppendBytesResult { ok: false, next_len: position }
     };
     outcome
 }
 
 machine init_label_table(
-    label_pos: @mutable [u64],
+    label_position: @mutable [u64],
     sentinel: u64,
     index: u64
 )
-    requires label_pos.length == 256u64 && index <= 256u64
+    requires label_position.length == 256u64 && index <= 256u64
     terminates by 256u64 - index
 {
     match index < 256u64 {
         false -> {},
         true -> {
-            label_pos[index] = sentinel;
-            init_label_table(label_pos, sentinel, index + 1u64)
+            label_position[index] = sentinel;
+            init_label_table(label_position, sentinel, index + 1u64)
         }
     };
 }
 
 machine index_plan_labels(
     plan: @[PlanStep],
-    label_pos: @mutable [u64],
+    label_position: @mutable [u64],
     index: u64
 )
-    requires label_pos.length == 256u64 && index <= plan.length
+    requires label_position.length == 256u64 && index <= plan.length
     terminates by plan.length - index
 {
     match index < plan.length {
         false -> {},
         true -> {
-            let st: PlanStep = plan[index];
-            match st.has_label {
+            let current_step: PlanStep = plan[index];
+            match current_step.has_label {
                 true -> {
-                    let slot: u64 = st.label as u64;
-                    match label_pos[slot] == plan.length {
+                    let slot: u64 = current_step.label as u64;
+                    match label_position[slot] == plan.length {
                         true -> {
-                            label_pos[slot] = index;
+                            label_position[slot] = index;
                         },
                         false -> {}
                     };
                 },
                 false -> {}
             };
-            index_plan_labels(plan, label_pos, index + 1u64)
+            index_plan_labels(plan, label_position, index + 1u64)
         }
     };
 }
@@ -456,27 +456,27 @@ machine index_plan_labels(
 machine encode_branch_word(
     step: PlanStep,
     displacement: i64,
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     position: u64
-) -> |io|::AppendBytesResult
-    requires step.r0 < 32u8 && step.r1 < 32u8 && step.r2_or_cond < 32u8 && position <= out.length
-    ensures result.next_len <= out.length
+) -> |immediate_offset|::AppendBytesResult
+    requires step.r0 < 32u8 && step.r1 < 32u8 && step.r2_or_cond < 32u8 && position <= output_bytes.length
+    ensures result.next_len <= output_bytes.length
 {
-    let outcome: |io|::AppendBytesResult = match step.kind == STEP_CBZ && displacement >= -262144i64 && displacement < 262144i64 {
-        true -> push_word_le(out, position, word_cbz(step.r0, displacement)),
+    let outcome: |immediate_offset|::AppendBytesResult = match step.kind == STEP_CBZ && displacement >= -262144i64 && displacement < 262144i64 {
+        true -> push_word_le(output_bytes, position, word_cbz(step.r0, displacement)),
         false ->
             match step.kind == STEP_B_COND && step.r2_or_cond < 16u8 && displacement >= -262144i64 && displacement < 262144i64 {
-                true -> push_word_le(out, position, word_b_cond(step.r2_or_cond, displacement)),
+                true -> push_word_le(output_bytes, position, word_b_cond(step.r2_or_cond, displacement)),
                 false ->
                     match step.kind == STEP_B && displacement >= -33554432i64 && displacement < 33554432i64 {
-                        true -> push_word_le(out, position, word_b(displacement)),
+                        true -> push_word_le(output_bytes, position, word_b(displacement)),
                         false ->
                             match step.kind == STEP_TBNZ7 && displacement >= -8192i64 && displacement < 8192i64 {
                                 true -> {
                                     let imm14: u32 = encode_signed_imm14(displacement);
-                                    push_word_le(out, position, 926416896u32 | (imm14 << 5u32) | (step.r0 as u32))
+                                    push_word_le(output_bytes, position, 926416896u32 | (imm14 << 5u32) | (step.r0 as u32))
                                 },
-                                false -> |io|::AppendBytesResult { ok: false, next_len: position }
+                                false -> |immediate_offset|::AppendBytesResult { ok: false, next_len: position }
                             }
                     }
             }
@@ -487,23 +487,23 @@ machine encode_branch_word(
 machine encode_branch_plan_step(
     step: PlanStep,
     step_index: u64,
-    plan_len: u64,
-    label_pos: @[u64],
-    out: @mutable [u8],
+    plan_length: u64,
+    label_position: @[u64],
+    output_bytes: @mutable [u8],
     position: u64
-) -> |io|::AppendBytesResult
-    requires label_pos.length == 256u64 && step_index < plan_len && position <= out.length
+) -> |immediate_offset|::AppendBytesResult
+    requires label_position.length == 256u64 && step_index < plan_length && position <= output_bytes.length
     requires step.r0 < 32u8 && step.r1 < 32u8 && step.r2_or_cond < 32u8
-    ensures result.next_len <= out.length
+    ensures result.next_len <= output_bytes.length
 {
-    let outcome: |io|::AppendBytesResult = match step.imm_or_target <= 255u16 {
-        false -> |io|::AppendBytesResult { ok: false, next_len: position },
+    let outcome: |immediate_offset|::AppendBytesResult = match step.imm_or_target <= 255u16 {
+        false -> |immediate_offset|::AppendBytesResult { ok: false, next_len: position },
         true -> {
-            let target_step: u64 = label_pos[step.imm_or_target as u64];
-            match target_step < plan_len {
-                false -> |io|::AppendBytesResult { ok: false, next_len: position },
+            let target_step: u64 = label_position[step.imm_or_target as u64];
+            match target_step < plan_length {
+                false -> |immediate_offset|::AppendBytesResult { ok: false, next_len: position },
                 true -> {
-                    encode_branch_word(step, branch_word_delta(target_step, step_index), out, position)
+                    encode_branch_word(step, branch_word_delta(target_step, step_index), output_bytes, position)
                 }
             }
         }
@@ -514,28 +514,28 @@ machine encode_branch_plan_step(
 machine encode_cmp_or_branch_plan_step(
     step: PlanStep,
     step_index: u64,
-    plan_len: u64,
-    label_pos: @[u64],
-    out: @mutable [u8],
+    plan_length: u64,
+    label_position: @[u64],
+    output_bytes: @mutable [u8],
     position: u64
-) -> |io|::AppendBytesResult
-    requires label_pos.length == 256u64 && step_index < plan_len && position <= out.length
+) -> |immediate_offset|::AppendBytesResult
+    requires label_position.length == 256u64 && step_index < plan_length && position <= output_bytes.length
     requires step.r0 < 32u8 && step.r1 < 32u8 && step.r2_or_cond < 32u8
-    ensures result.next_len <= out.length
+    ensures result.next_len <= output_bytes.length
 {
-    let outcome: |io|::AppendBytesResult = match step.kind == STEP_ADD_IMM && step.imm_or_target <= 4095u16 {
-        true -> push_word_le(out, position, word_rri12(|io|::ADD_IMMEDIATE, step.r0, step.r1, step.imm_or_target)),
+    let outcome: |immediate_offset|::AppendBytesResult = match step.kind == STEP_ADD_IMM && step.imm_or_target <= 4095u16 {
+        true -> push_word_le(output_bytes, position, word_rri12(|immediate_offset|::ADD_IMMEDIATE, step.r0, step.r1, step.imm_or_target)),
         false ->
             match step.kind == STEP_CMP_REG {
-                true -> push_word_le(out, position, word_cmp_reg(step.r0, step.r1)),
+                true -> push_word_le(output_bytes, position, word_cmp_reg(step.r0, step.r1)),
                 false ->
                     match step.kind == STEP_CMP_IMM {
                         true ->
                             match step.imm_or_target <= 4095u16 {
-                                true -> push_word_le(out, position, word_cmp_imm(true, step.r0, step.imm_or_target)),
-                                false -> |io|::AppendBytesResult { ok: false, next_len: position }
+                                true -> push_word_le(output_bytes, position, word_cmp_imm(true, step.r0, step.imm_or_target)),
+                                false -> |immediate_offset|::AppendBytesResult { ok: false, next_len: position }
                             },
-                        false -> encode_branch_plan_step(step, step_index, plan_len, label_pos, out, position)
+                        false -> encode_branch_plan_step(step, step_index, plan_length, label_position, output_bytes, position)
                     }
             }
     };
@@ -545,26 +545,26 @@ machine encode_cmp_or_branch_plan_step(
 machine encode_plan_step(
     step: PlanStep,
     step_index: u64,
-    plan_len: u64,
-    label_pos: @[u64],
-    out: @mutable [u8],
+    plan_length: u64,
+    label_position: @[u64],
+    output_bytes: @mutable [u8],
     position: u64
-) -> |io|::AppendBytesResult
-    requires label_pos.length == 256u64 && step_index < plan_len && position <= out.length
-    ensures result.next_len <= out.length
+) -> |immediate_offset|::AppendBytesResult
+    requires label_position.length == 256u64 && step_index < plan_length && position <= output_bytes.length
+    ensures result.next_len <= output_bytes.length
 {
-    let outcome: |io|::AppendBytesResult = match step.r0 < 32u8 && step.r1 < 32u8 && step.r2_or_cond < 32u8 {
-        false -> |io|::AppendBytesResult { ok: false, next_len: position },
+    let outcome: |immediate_offset|::AppendBytesResult = match step.r0 < 32u8 && step.r1 < 32u8 && step.r2_or_cond < 32u8 {
+        false -> |immediate_offset|::AppendBytesResult { ok: false, next_len: position },
         true ->
             match step.kind == STEP_ZERO {
-                true -> push_word_le(out, position, word_movz(step.r0, 0u16, 0u8)),
+                true -> push_word_le(output_bytes, position, word_movz(step.r0, 0u16, 0u8)),
                 false ->
                     match step.kind == STEP_ONE {
-                        true -> push_word_le(out, position, word_movz(step.r0, 1u16, 0u8)),
+                        true -> push_word_le(output_bytes, position, word_movz(step.r0, 1u16, 0u8)),
                         false ->
                             match step.kind == STEP_LDRB_REG {
-                                true -> push_word_le(out, position, word_rrr(945842176u32, step.r0, step.r1, step.r2_or_cond)),
-                                false -> encode_cmp_or_branch_plan_step(step, step_index, plan_len, label_pos, out, position)
+                                true -> push_word_le(output_bytes, position, word_rrr(945842176u32, step.r0, step.r1, step.r2_or_cond)),
+                                false -> encode_cmp_or_branch_plan_step(step, step_index, plan_length, label_position, output_bytes, position)
                             }
                     }
             }
@@ -574,21 +574,28 @@ machine encode_plan_step(
 
 machine assemble_plan_loop(
     plan: @[PlanStep],
-    label_pos: @[u64],
+    label_position: @[u64],
     step_index: u64,
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     position: u64
-) -> |io|::AppendBytesResult
-    requires label_pos.length == 256u64 && step_index <= plan.length && position <= out.length
-    ensures result.next_len <= out.length
+) -> |immediate_offset|::AppendBytesResult
+    requires label_position.length == 256u64 && step_index <= plan.length && position <= output_bytes.length
+    ensures result.next_len <= output_bytes.length
     terminates by plan.length - step_index
 {
-    let outcome: |io|::AppendBytesResult = match step_index < plan.length {
-        false -> |io|::AppendBytesResult { ok: true, next_len: position },
+    let outcome: |immediate_offset|::AppendBytesResult = match step_index < plan.length {
+        false -> |immediate_offset|::AppendBytesResult { ok: true, next_len: position },
         true -> {
-            let step_result: |io|::AppendBytesResult = encode_plan_step(plan[step_index], step_index, plan.length, label_pos, out, position);
+            let step_result: |immediate_offset|::AppendBytesResult = encode_plan_step(
+                plan[step_index],
+                step_index,
+                plan.length,
+                label_position,
+                output_bytes,
+                position
+            );
             match step_result.ok {
-                true -> assemble_plan_loop(plan, label_pos, step_index + 1u64, out, step_result.next_len),
+                true -> assemble_plan_loop(plan, label_position, step_index + 1u64, output_bytes, step_result.next_len),
                 false -> step_result
             }
         }
@@ -599,18 +606,18 @@ machine assemble_plan_loop(
 public machine assemble_plan_words(
     plan: @[PlanStep],
     out: @mutable [u8]
-) -> |io|::AppendBytesResult
+) -> |immediate_offset|::AppendBytesResult
     ensures result.next_len <= out.length
 {
     // Each step emits one word.
-    let outcome: |io|::AppendBytesResult = match plan.length <= out.length / 4u64 {
+    let outcome: |immediate_offset|::AppendBytesResult = match plan.length <= out.length / 4u64 {
         true -> {
-            mutable label_pos: [u64; 256];
-            init_label_table(@mutable label_pos[..], plan.length, 0u64);
-            index_plan_labels(plan, @mutable label_pos[..], 0u64);
-            assemble_plan_loop(plan, @label_pos[..], 0u64, out, 0u64)
+            mutable label_position: [u64; 256];
+            init_label_table(@mutable label_position[..], plan.length, 0u64);
+            index_plan_labels(plan, @mutable label_position[..], 0u64);
+            assemble_plan_loop(plan, @label_position[..], 0u64, out, 0u64)
         },
-        false -> |io|::AppendBytesResult { ok: false, next_len: 0u64 }
+        false -> |immediate_offset|::AppendBytesResult { ok: false, next_len: 0u64 }
     };
     outcome
 }
@@ -626,16 +633,22 @@ public machine encode_frame_ldst_bytes(
     alignment_bytes: u16,
     byte_offset: u32,
     out: @mutable [u8]
-) -> |io|::AppendBytesResult
+) -> |immediate_offset|::AppendBytesResult
     requires (scale == 1u32 || scale == 2u32 || scale == 4u32 || scale == 8u32 || scale == 16u32) && rt < 32u8 && addr_reg < 32u8
     ensures result.next_len <= out.length
 {
-    let outcome: |io|::AppendBytesResult = match alignment_bytes != 1u16 {
+    let outcome: |immediate_offset|::AppendBytesResult = match alignment_bytes != 1u16 {
         true -> {
-            let second_value: |io|::AppendBytesResult = |io|::encode_aligned_frame_address(addr_reg, displacement, alignment_bytes, byte_offset, out);
-            match second_value.ok {
-                true -> push_word_le(out, second_value.next_len, word_ldst_imm(scaled_op, rt, addr_reg, 0u32)),
-                false -> second_value
+            let after_aligned_frame_address: |immediate_offset|::AppendBytesResult = |immediate_offset|::encode_aligned_frame_address(
+                addr_reg,
+                displacement,
+                alignment_bytes,
+                byte_offset,
+                out
+            );
+            match after_aligned_frame_address.ok {
+                true -> push_word_le(out, after_aligned_frame_address.next_len, word_ldst_imm(scaled_op, rt, addr_reg, 0u32)),
+                false -> after_aligned_frame_address
             }
         },
         false ->
@@ -648,7 +661,14 @@ public machine encode_frame_ldst_bytes(
                             match (displacement % scale) == 0u32 {
                                 true -> {
                                     let pages: u64 = (displacement >> 12u32) as u64;
-                                    let high_word: |io|::AppendBytesResult = |io|::append_page_step_bytes(out, 0u64, |io|::ADD_IMMEDIATE, addr_reg, 31u8, pages);
+                                    let high_word: |immediate_offset|::AppendBytesResult = |immediate_offset|::append_page_step_bytes(
+                                        out,
+                                        0u64,
+                                        |immediate_offset|::ADD_IMMEDIATE,
+                                        addr_reg,
+                                        31u8,
+                                        pages
+                                    );
                                     match high_word.ok {
                                         true -> {
                                             let low_scaled: u32 = (displacement % 4096u32) / scale;
@@ -658,7 +678,13 @@ public machine encode_frame_ldst_bytes(
                                     }
                                 },
                                 false -> {
-                                    let right_value: |io|::AppendBytesResult = |io|::append_address_bytes(out, 0u64, addr_reg, 31u8, displacement as u64);
+                                    let right_value: |immediate_offset|::AppendBytesResult = |immediate_offset|::append_address_bytes(
+                                        out,
+                                        0u64,
+                                        addr_reg,
+                                        31u8,
+                                        displacement as u64
+                                    );
                                     match right_value.ok {
                                         true -> push_word_le(out, right_value.next_len, word_ldst_imm(scaled_op, rt, addr_reg, 0u32)),
                                         false -> right_value
@@ -677,20 +703,20 @@ machine append_callback_field_placements_loop(
     output: @mutable [u8],
     position: u64,
     root_register: u8,
-    placements: @[|sf|::LayoutPlacementReport],
+    placements: @[|scalar_fragments|::LayoutPlacementReport],
     index: u64,
     end_index: u64
-) -> |io|::AppendBytesResult
+) -> |immediate_offset|::AppendBytesResult
     requires position <= output.length && index <= end_index && end_index <= placements.length
     ensures result.next_len <= output.length
     terminates by end_index - index
 {
-    let outcome: |io|::AppendBytesResult = match index < end_index {
+    let outcome: |immediate_offset|::AppendBytesResult = match index < end_index {
         true -> {
             // `x16` holds the materialized callback address, `x15` holds the
             // extracted bit fragment, and `x17` holds the read-modify-write
             // container word (caller-clobbered scratch outside `x0..=x7`).
-            let step: |io|::AppendBytesResult = |cfe|::append_aarch64_callback_field_fragment(
+            let step: |immediate_offset|::AppendBytesResult = |callback_field_encoding|::append_aarch64_callback_field_fragment(
                 output,
                 position,
                 16u8,
@@ -704,7 +730,7 @@ machine append_callback_field_placements_loop(
                 false -> step
             }
         },
-        false -> |io|::AppendBytesResult { ok: true, next_len: position }
+        false -> |immediate_offset|::AppendBytesResult { ok: true, next_len: position }
     };
     outcome
 }
@@ -713,8 +739,8 @@ machine append_callback_group_bytes(
     output: @mutable [u8],
     position: u64,
     destination: CallbackDest,
-    placements: @[|sf|::LayoutPlacementReport]
-) -> |io|::AppendBytesResult
+    placements: @[|scalar_fragments|::LayoutPlacementReport]
+) -> |immediate_offset|::AppendBytesResult
     requires position <= output.length
     ensures result.next_len <= output.length
 {
@@ -722,16 +748,16 @@ machine append_callback_group_bytes(
         true -> 16u8,
         false -> destination.register_index
     };
-    let outcome: |io|::AppendBytesResult = match materialization_register <= 30u8 {
-        false -> |io|::AppendBytesResult { ok: false, next_len: position },
+    let outcome: |immediate_offset|::AppendBytesResult = match materialization_register <= 30u8 {
+        false -> |immediate_offset|::AppendBytesResult { ok: false, next_len: position },
         true -> {
             let adrp_word: u32 = 2415919104u32 | (materialization_register as u32); // 0x9000_0000
-            let add_word: u32 = word_rri12(|io|::ADD_IMMEDIATE, materialization_register, materialization_register, 0u16);
-            let after_adrp: |io|::AppendBytesResult = push_word_le(output, position, adrp_word);
+            let add_word: u32 = word_rri12(|immediate_offset|::ADD_IMMEDIATE, materialization_register, materialization_register, 0u16);
+            let after_adrp: |immediate_offset|::AppendBytesResult = push_word_le(output, position, adrp_word);
             match after_adrp.ok {
                 false -> after_adrp,
                 true -> {
-                    let after_add: |io|::AppendBytesResult = push_word_le(output, after_adrp.next_len, add_word);
+                    let after_add: |immediate_offset|::AppendBytesResult = push_word_le(output, after_adrp.next_len, add_word);
                     match after_add.ok {
                         false -> after_add,
                         true ->
@@ -750,7 +776,7 @@ machine append_callback_group_bytes(
                                                 destination.placement_start,
                                                 destination.placement_start + destination.placement_count
                                             ),
-                                        false -> |io|::AppendBytesResult { ok: false, next_len: position }
+                                        false -> |immediate_offset|::AppendBytesResult { ok: false, next_len: position }
                                     }
                                 }
                             }
@@ -764,7 +790,7 @@ machine append_callback_group_bytes(
 
 machine encode_callbacks_loop(
     destinations: @[CallbackDest],
-    placements: @[|sf|::LayoutPlacementReport],
+    placements: @[|scalar_fragments|::LayoutPlacementReport],
     index: u64,
     position: u64,
     output: @mutable [u8],
@@ -776,7 +802,7 @@ machine encode_callbacks_loop(
 {
     let outcome: ForeignCallResult = match index < destinations.length {
         true -> {
-            let after_group: |io|::AppendBytesResult = append_callback_group_bytes(output, position, destinations[index], placements);
+            let after_group: |immediate_offset|::AppendBytesResult = append_callback_group_bytes(output, position, destinations[index], placements);
             let valid_fixup: bool8 = after_group.ok && position <= 65531u64 && after_group.next_len >= position && after_group.next_len <= 65535u64;
             match valid_fixup {
                 true -> {
@@ -799,7 +825,7 @@ machine encode_callbacks_loop(
             }
         },
         false -> {
-            let after_bl: |io|::AppendBytesResult = push_word_le(output, position, BL_ZERO);
+            let after_bl: |immediate_offset|::AppendBytesResult = push_word_le(output, position, BL_ZERO);
             ForeignCallResult {
                 ok: after_bl.ok,
                 next_len: after_bl.next_len,
@@ -814,7 +840,7 @@ machine encode_callbacks_loop(
 public machine encode_normalized_foreign_call_bytes_and_fixups(
     fixed_activation: bool8,
     destinations: @[CallbackDest],
-    placements: @[|sf|::LayoutPlacementReport],
+    placements: @[|scalar_fragments|::LayoutPlacementReport],
     output: @mutable [u8],
     fixups: @mutable [CallbackMatFixup]
 ) -> ForeignCallResult

@@ -347,30 +347,30 @@ fn propagate_guaranteed_feature(
 
 /// Emits a 2-byte (`0xc5`) or 3-byte (`0xc4`) VEX prefix into `out`.
 fn push_vex_prefix(
-    out: &mut Vec<u8>,
+    output_bytes: &mut Vec<u8>,
     map_select: u8,
     prefix_pp: u8,
     vector_256: bool,
     rex_w: bool,
-    reg_high_bit: u8,
+    register_high_bit: u8,
     index_high_bit: u8,
     rm_high_bit: u8,
     vvvv: u8,
 ) {
-    let inverted_r = (!reg_high_bit & 1) << 7;
+    let inverted_r = (!register_high_bit & 1) << 7;
     let inverted_vvvv = (!vvvv & 0x0f) << 3;
     let length_bit = u8::from(vector_256) << 2;
     let pp_bits = prefix_pp & 0x03;
     if map_select == 1 && !rex_w && index_high_bit == 0 && rm_high_bit == 0 {
-        out.push(0xc5);
-        out.push(inverted_r | inverted_vvvv | length_bit | pp_bits);
+        output_bytes.push(0xc5);
+        output_bytes.push(inverted_r | inverted_vvvv | length_bit | pp_bits);
     } else {
         let inverted_x = (!index_high_bit & 1) << 6;
         let inverted_b = (!rm_high_bit & 1) << 5;
         let w_bit = u8::from(rex_w) << 7;
-        out.push(0xc4);
-        out.push(inverted_r | inverted_x | inverted_b | (map_select & 0x1f));
-        out.push(w_bit | inverted_vvvv | length_bit | pp_bits);
+        output_bytes.push(0xc4);
+        output_bytes.push(inverted_r | inverted_x | inverted_b | (map_select & 0x1f));
+        output_bytes.push(w_bit | inverted_vvvv | length_bit | pp_bits);
     }
 }
 
@@ -400,14 +400,14 @@ fn parse_legacy_66_0f_rr(bytes: &[u8], cursor: usize) -> Option<(u8, u8, u8, u8,
     if (modrm >> 6) != 3 {
         return None;
     }
-    let reg = ((modrm >> 3) & 7) | (((rex >> 2) & 1) << 3);
+    let register = ((modrm >> 3) & 7) | (((rex >> 2) & 1) << 3);
     let rm = (modrm & 7) | ((rex & 1) << 3);
-    Some((opcode, rex, reg, rm, index))
+    Some((opcode, rex, register, rm, index))
 }
 
 // The destructive shift and its optional input copy are one selected form.
 // Match the whole record so neither a live copy nor trailing bytes can disappear.
-fn try_promote_copied_shift(bytes: &[u8], out: &mut Vec<u8>) -> bool {
+fn try_promote_copied_shift(bytes: &[u8], output_bytes: &mut Vec<u8>) -> bool {
     let Some((0x6f, copy_rex, destination, source, next)) = parse_legacy_66_0f_rr(bytes, 0) else {
         return false;
     };
@@ -422,8 +422,18 @@ fn try_promote_copied_shift(bytes: &[u8], out: &mut Vec<u8>) -> bool {
         (0x71 | 0x72, 2 | 4 | 6, [count]) | (0x73, 2 | 3 | 6 | 7, [count])
             if operand == destination =>
         {
-            push_vex_prefix(out, 1, 1, false, false, 0, 0, source >> 3, destination);
-            out.extend([opcode, 0xc0 | (register << 3) | (source & 7), *count]);
+            push_vex_prefix(
+                output_bytes,
+                1,
+                1,
+                false,
+                false,
+                0,
+                0,
+                source >> 3,
+                destination,
+            );
+            output_bytes.extend([opcode, 0xc0 | (register << 3) | (source & 7), *count]);
         }
         (0xd1..=0xd3 | 0xe1 | 0xe2 | 0xf1..=0xf3, _, []) if register == destination => {
             // If the count aliases the copy output it also reads the copied value.
@@ -433,7 +443,7 @@ fn try_promote_copied_shift(bytes: &[u8], out: &mut Vec<u8>) -> bool {
                 operand
             };
             push_vex_prefix(
-                out,
+                output_bytes,
                 1,
                 1,
                 false,
@@ -443,7 +453,7 @@ fn try_promote_copied_shift(bytes: &[u8], out: &mut Vec<u8>) -> bool {
                 count >> 3,
                 source,
             );
-            out.extend([opcode, 0xc0 | ((destination & 7) << 3) | (count & 7)]);
+            output_bytes.extend([opcode, 0xc0 | ((destination & 7) << 3) | (count & 7)]);
         }
         _ => return false,
     }
@@ -454,7 +464,11 @@ fn try_promote_copied_shift(bytes: &[u8], out: &mut Vec<u8>) -> bool {
 /// `movq xmm, gpr` + optional `punpcklbw` + optional `punpcklwd` +
 /// (`pshufd xmm, xmm, 0` | `punpcklqdq xmm, xmm`), and emits either AVX2
 /// `vmovd`/`vmovq` + `vpbroadcast{b,w,d,q}` or AVX1 VEX-128 equivalents.
-fn try_promote_legacy_broadcast_gpr(bytes: &[u8], allow_avx2: bool, out: &mut Vec<u8>) -> bool {
+fn try_promote_legacy_broadcast_gpr(
+    bytes: &[u8],
+    allow_avx2: bool,
+    output_bytes: &mut Vec<u8>,
+) -> bool {
     let Some((opcode0, rex0, destination_xmm, source_gpr, mut cursor)) =
         parse_legacy_66_0f_rr(bytes, 0)
     else {
@@ -521,17 +535,27 @@ fn try_promote_legacy_broadcast_gpr(bytes: &[u8], allow_avx2: bool, out: &mut Ve
         _ => return false,
     };
 
-    let dst_high = (destination_xmm >> 3) & 1;
-    let src_high = (source_gpr >> 3) & 1;
-    let dst_low = destination_xmm & 7;
-    let src_low = source_gpr & 7;
-    let self_modrm = 0xc0 | (dst_low << 3) | dst_low;
+    let destination_high = (destination_xmm >> 3) & 1;
+    let source_high = (source_gpr >> 3) & 1;
+    let destination_low = destination_xmm & 7;
+    let source_low = source_gpr & 7;
+    let self_modrm = 0xc0 | (destination_low << 3) | destination_low;
 
     if allow_avx2 {
         // `vmovd xmm, r32` for 1/2/4-byte lanes; `vmovq xmm, r64` for 8-byte lanes.
-        push_vex_prefix(out, 1, 1, false, lane_bytes == 8, dst_high, 0, src_high, 0);
-        out.push(0x6e);
-        out.push(0xc0 | (dst_low << 3) | src_low);
+        push_vex_prefix(
+            output_bytes,
+            1,
+            1,
+            false,
+            lane_bytes == 8,
+            destination_high,
+            0,
+            source_high,
+            0,
+        );
+        output_bytes.push(0x6e);
+        output_bytes.push(0xc0 | (destination_low << 3) | source_low);
 
         // `vpbroadcast{b,w,d,q} xmm, xmm` (VEX.128.66.0F38.W0 {78,79,58,59} /r).
         let broadcast_opcode = match lane_bytes {
@@ -540,65 +564,95 @@ fn try_promote_legacy_broadcast_gpr(bytes: &[u8], allow_avx2: bool, out: &mut Ve
             4 => 0x58,
             _ => 0x59,
         };
-        push_vex_prefix(out, 2, 1, false, false, dst_high, 0, dst_high, 0);
-        out.push(broadcast_opcode);
-        out.push(self_modrm);
+        push_vex_prefix(
+            output_bytes,
+            2,
+            1,
+            false,
+            false,
+            destination_high,
+            0,
+            destination_high,
+            0,
+        );
+        output_bytes.push(broadcast_opcode);
+        output_bytes.push(self_modrm);
     } else {
         // AVX1 VEX-128 equivalent: `vmovq` + optional `vpunpcklbw`/`vpunpcklwd` +
         // `vpshufd` / `vpunpcklqdq`.
-        push_vex_prefix(out, 1, 1, false, true, dst_high, 0, src_high, 0);
-        out.push(0x6e);
-        out.push(0xc0 | (dst_low << 3) | src_low);
+        push_vex_prefix(
+            output_bytes,
+            1,
+            1,
+            false,
+            true,
+            destination_high,
+            0,
+            source_high,
+            0,
+        );
+        output_bytes.push(0x6e);
+        output_bytes.push(0xc0 | (destination_low << 3) | source_low);
 
         if lane_bytes == 1 {
             push_vex_prefix(
-                out,
+                output_bytes,
                 1,
                 1,
                 false,
                 false,
-                dst_high,
+                destination_high,
                 0,
-                dst_high,
+                destination_high,
                 destination_xmm,
             );
-            out.push(0x60);
-            out.push(self_modrm);
+            output_bytes.push(0x60);
+            output_bytes.push(self_modrm);
         }
         if lane_bytes <= 2 {
             push_vex_prefix(
-                out,
+                output_bytes,
                 1,
                 1,
                 false,
                 false,
-                dst_high,
+                destination_high,
                 0,
-                dst_high,
+                destination_high,
                 destination_xmm,
             );
-            out.push(0x61);
-            out.push(self_modrm);
+            output_bytes.push(0x61);
+            output_bytes.push(self_modrm);
         }
         if lane_bytes == 8 {
             push_vex_prefix(
-                out,
+                output_bytes,
                 1,
                 1,
                 false,
                 false,
-                dst_high,
+                destination_high,
                 0,
-                dst_high,
+                destination_high,
                 destination_xmm,
             );
-            out.push(0x6c);
-            out.push(self_modrm);
+            output_bytes.push(0x6c);
+            output_bytes.push(self_modrm);
         } else {
-            push_vex_prefix(out, 1, 1, false, false, dst_high, 0, dst_high, 0);
-            out.push(0x70);
-            out.push(self_modrm);
-            out.push(0x00);
+            push_vex_prefix(
+                output_bytes,
+                1,
+                1,
+                false,
+                false,
+                destination_high,
+                0,
+                destination_high,
+                0,
+            );
+            output_bytes.push(0x70);
+            output_bytes.push(self_modrm);
+            output_bytes.push(0x00);
         }
     }
     true
@@ -641,7 +695,7 @@ fn modrm_operand_len(bytes: &[u8], modrm_index: usize) -> Option<usize> {
 
 /// Promotes a single legacy non-VEX SSE/SSE2/SSSE3/SSE4.1 instruction to its
 /// exact VEX-128 equivalent. Fails closed on any unrecognized form.
-fn try_promote_single_legacy_sse(bytes: &[u8], out: &mut Vec<u8>) -> bool {
+fn try_promote_single_legacy_sse(bytes: &[u8], output_bytes: &mut Vec<u8>) -> bool {
     let mut cursor = 0usize;
     let first = match bytes.first() {
         Some(&byte) => byte,
@@ -707,7 +761,7 @@ fn try_promote_single_legacy_sse(bytes: &[u8], out: &mut Vec<u8>) -> bool {
     };
     let modrm = bytes[modrm_index];
     let mode = modrm >> 6;
-    let reg_low = (modrm >> 3) & 7;
+    let register_low = (modrm >> 3) & 7;
     let rm_low = modrm & 7;
     // Do not change the encoding length of RIP-relative memory operands
     // (`mod == 0 && rm_low == 5`); shifting the next instruction's RIP would
@@ -715,11 +769,11 @@ fn try_promote_single_legacy_sse(bytes: &[u8], out: &mut Vec<u8>) -> bool {
     if mode == 0 && rm_low == 5 {
         return false;
     }
-    let reg_high = (rex >> 2) & 1;
+    let register_high = (rex >> 2) & 1;
     let index_high = (rex >> 1) & 1;
     let rm_high = rex & 1;
     let rex_w = (rex & 0x08) != 0;
-    let full_reg = reg_low | (reg_high << 3);
+    let full_register = register_low | (register_high << 3);
     let full_rm = rm_low | (rm_high << 3);
     let trailing_start = modrm_index + operand_len;
     let trailing_len = bytes.len().saturating_sub(trailing_start);
@@ -731,7 +785,7 @@ fn try_promote_single_legacy_sse(bytes: &[u8], out: &mut Vec<u8>) -> bool {
         // `movss` / `movsd` memory load/store (`f3/f2 0f 10/11`, mod != 3)
         (1, 2 | 3, 0x10 | 0x11) if !rex_w && mode != 3 => (0u8, false, 0usize),
         // `movss` / `movsd` reg-reg load (`f3/f2 0f 10`, mod == 3): preserve upper bits via vvvv=dst
-        (1, 2 | 3, 0x10) if !rex_w && mode == 3 => (full_reg, false, 0usize),
+        (1, 2 | 3, 0x10) if !rex_w && mode == 3 => (full_register, false, 0usize),
         // `movdqu` (`f3 0f 6f/7f`) and `movdqa` (`66 0f 6f/7f`)
         (1, 1 | 2, 0x6f | 0x7f) if !rex_w => (0u8, false, 0usize),
         // `movq xmm, xmm/m64` (`f3 0f 7e`) and `movq xmm/m64, xmm` (`66 0f d6`)
@@ -742,22 +796,29 @@ fn try_promote_single_legacy_sse(bytes: &[u8], out: &mut Vec<u8>) -> bool {
         (1, 1..=3, 0x70) if !rex_w => (0u8, false, 1usize),
         // Immediate shifts (`66 0f 71/72/73 /ext rm imm8`, mod == 3): dst is encoded in vvvv.
         // ModRM.reg holds the opcode extension, so REX.R (`reg_high`) must be 0.
-        (1, 1, 0x71) if !rex_w && reg_high == 0 && mode == 3 && matches!(reg_low, 2 | 4 | 6) => {
+        (1, 1, 0x71)
+            if !rex_w && register_high == 0 && mode == 3 && matches!(register_low, 2 | 4 | 6) =>
+        {
             (full_rm, false, 1usize)
         }
-        (1, 1, 0x72) if !rex_w && reg_high == 0 && mode == 3 && matches!(reg_low, 2 | 4 | 6) => {
+        (1, 1, 0x72)
+            if !rex_w && register_high == 0 && mode == 3 && matches!(register_low, 2 | 4 | 6) =>
+        {
             (full_rm, false, 1usize)
         }
         (1, 1, 0x73)
-            if !rex_w && reg_high == 0 && mode == 3 && matches!(reg_low, 2 | 3 | 6 | 7) =>
+            if !rex_w
+                && register_high == 0
+                && mode == 3
+                && matches!(register_low, 2 | 3 | 6 | 7) =>
         {
             (full_rm, false, 1usize)
         }
         // Register or memory count. The original destination is the data input.
-        (1, 1, 0xd1..=0xd3 | 0xe1 | 0xe2 | 0xf1..=0xf3) if !rex_w => (full_reg, false, 0usize),
+        (1, 1, 0xd1..=0xd3 | 0xe1 | 0xe2 | 0xf1..=0xf3) if !rex_w => (full_register, false, 0usize),
         // Destructive 2-operand packed float ops (`0f 54..5c`, pp=0)
         (1, 0, 0x54 | 0x55 | 0x56 | 0x57 | 0x58 | 0x59 | 0x5c) if !rex_w => {
-            (full_reg, false, 0usize)
+            (full_register, false, 0usize)
         }
         // Destructive 2-operand packed integer SSE2 ops (`66 0f ...`)
         (
@@ -765,12 +826,12 @@ fn try_promote_single_legacy_sse(bytes: &[u8], out: &mut Vec<u8>) -> bool {
             1,
             0x60 | 0x61 | 0x62 | 0x6c | 0x6d | 0xd4 | 0xd5 | 0xda | 0xdb | 0xde | 0xdf | 0xea
             | 0xeb | 0xee | 0xef | 0xf6 | 0xf8 | 0xf9 | 0xfa | 0xfb | 0xfc | 0xfd | 0xfe,
-        ) if !rex_w => (full_reg, false, 0usize),
+        ) if !rex_w => (full_register, false, 0usize),
         // Unary SSSE3/SSE4.1 `0f 38` ops (`pabsw`, `pabsd`, `pmovzxbw`, `pmovzxbd`, `pmovsxwd`)
         (2, 1, 0x1d | 0x1e | 0x23 | 0x30 | 0x31) if !rex_w => (0u8, false, 0usize),
         // Binary SSE4.1 `0f 38` ops (`pminsd`, `pminuw`, `pminud`, `pmaxsd`, `pmaxuw`, `pmaxud`, `pmulld`)
         (2, 1, 0x39 | 0x3a | 0x3b | 0x3d | 0x3e | 0x3f | 0x40) if !rex_w => {
-            (full_reg, false, 0usize)
+            (full_register, false, 0usize)
         }
         _ => return false,
     };
@@ -780,10 +841,18 @@ fn try_promote_single_legacy_sse(bytes: &[u8], out: &mut Vec<u8>) -> bool {
     }
 
     push_vex_prefix(
-        out, map_select, prefix_pp, false, vex_w, reg_high, index_high, rm_high, vvvv,
+        output_bytes,
+        map_select,
+        prefix_pp,
+        false,
+        vex_w,
+        register_high,
+        index_high,
+        rm_high,
+        vvvv,
     );
-    out.push(opcode);
-    out.extend_from_slice(&bytes[modrm_index..]);
+    output_bytes.push(opcode);
+    output_bytes.extend_from_slice(&bytes[modrm_index..]);
     true
 }
 
@@ -800,20 +869,20 @@ mod tests {
     fn make_fragment(blocks: Vec<Vec<Vec<u8>>>) -> FunctionFragment {
         let mut out_blocks = Vec::with_capacity(blocks.len());
         let mut flat_bytes = Vec::new();
-        let mut next_inst = 0u32;
-        for (block_index, insns) in blocks.into_iter().enumerate() {
+        let mut next_instruction = 0u32;
+        for (block_index, instructions) in blocks.into_iter().enumerate() {
             let block_start = flat_bytes.len() as u64;
-            let mut rows = Vec::with_capacity(insns.len());
-            for bytes in insns {
+            let mut rows = Vec::with_capacity(instructions.len());
+            for bytes in instructions {
                 let offset = flat_bytes.len() as u64;
                 flat_bytes.extend_from_slice(&bytes);
                 rows.push(make_row(
-                    next_inst,
+                    next_instruction,
                     offset,
                     bytes,
                     FunctionFragmentControlProvenance::None,
                 ));
-                next_inst += 1;
+                next_instruction += 1;
             }
             let block_byte_count = flat_bytes.len() as u64 - block_start;
             out_blocks.push(FunctionFragmentBlockSpan {
@@ -1159,9 +1228,12 @@ mod tests {
         }
 
         // Positive check: register-source `vbroadcastss ymm0, xmm1` (`mod == 3`) IS AVX2.
-        let reg_vbroadcastss = vec![0xc4, 0xe2, 0x7d, 0x18, 0xc1];
-        assert_eq!(classify_vex_vector_prefix(&reg_vbroadcastss), (true, true));
-        let mut fragment = make_fragment(vec![vec![reg_vbroadcastss, splat_i32]]);
+        let register_vbroadcastss = vec![0xc4, 0xe2, 0x7d, 0x18, 0xc1];
+        assert_eq!(
+            classify_vex_vector_prefix(&register_vbroadcastss),
+            (true, true)
+        );
+        let mut fragment = make_fragment(vec![vec![register_vbroadcastss, splat_i32]]);
         let successors = SuccessorGraph::from_edges(&[&[]]);
         assert!(promote_legacy_sse_to_vex(
             &mut fragment,

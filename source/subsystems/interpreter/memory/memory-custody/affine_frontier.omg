@@ -1,7 +1,7 @@
 // 1:1 Omega port of
 // source-rust/subsystems/interpreter/memory/custody/affine_frontier.rs.
 
-use {psi_semantics_structural_projections}/static_path.omg as sp;
+use {psi_semantics_structural_projections}/static_path.omg;
 public const MULT_UNRESTRICTED: u8 = 0u8;
 public const MULT_AFFINE: u8 = 1u8;
 public const MULT_LINEAR: u8 = 2u8;
@@ -12,7 +12,7 @@ public const ACCESS_MUTABLE_BORROW: u8 = 2u8;
 
 public data FrontierEntry [copy] {
     place: u64;
-    path: |sp|::PathSpan;
+    path: |static_path|::PathSpan;
     structural_type: u64;
 }
 
@@ -20,7 +20,7 @@ public data ClaimEntry [copy] {
     claim_id: u64;
     has_place: bool8;
     place: u64;
-    path: |sp|::PathSpan;
+    path: |static_path|::PathSpan;
     multiplicity: u8;
 }
 
@@ -30,8 +30,8 @@ public data ProjectedClaimsResult [copy] {
 }
 
 public machine empty_path(
-) -> |sp|::PathSpan {
-    |sp|::PathSpan { start: 0, len: 0 }
+) -> |static_path|::PathSpan {
+    |static_path|::PathSpan { start: 0, len: 0 }
 }
 
 public machine empty_frontier_entry(
@@ -52,37 +52,37 @@ public machine empty_claim_entry(
 
 public data PathStripResult [copy] {
     matched: bool8;
-    suffix: |sp|::PathSpan;
+    suffix: |static_path|::PathSpan;
 }
 
 public machine path_strip_prefix(
-    path_steps: @[|sp|::PathSegment],
-    full: |sp|::PathSpan,
-    prefix: |sp|::PathSpan
+    path_steps: @[|static_path|::PathSegment],
+    full: |static_path|::PathSpan,
+    prefix: |static_path|::PathSpan
 ) -> PathStripResult {
     let outcome: PathStripResult = match {
         prefix.len > full.len || full.start > 18446744073709551615 - prefix.len -> PathStripResult { matched: false, suffix: empty_path() },
-        !|sp|::structural_path_starts_with(path_steps, full, prefix) -> PathStripResult { matched: false, suffix: empty_path() },
+        !|static_path|::structural_path_starts_with(path_steps, full, prefix) -> PathStripResult { matched: false, suffix: empty_path() },
         _ -> PathStripResult {
                 matched: true,
-                suffix: |sp|::PathSpan { start: full.start + prefix.len, len: full.len - prefix.len }
+                suffix: |static_path|::PathSpan { start: full.start + prefix.len, len: full.len - prefix.len }
             }
     };
     outcome
 }
 
 public machine path_eq(
-    path_steps: @[|sp|::PathSegment],
-    left: |sp|::PathSpan,
-    right: |sp|::PathSpan
+    path_steps: @[|static_path|::PathSegment],
+    left: |static_path|::PathSpan,
+    right: |static_path|::PathSpan
 ) -> bool8 {
-    left.len == right.len && |sp|::structural_path_starts_with(path_steps, left, right)
+    left.len == right.len && |static_path|::structural_path_starts_with(path_steps, left, right)
 }
 
 // Appended rows only read the published prefix. The same operation copies
 // a parent for a new sibling or a relative suffix when moving a claim.
 public machine copy_steps(
-    steps: @mutable [|sp|::PathSegment],
+    steps: @mutable [|static_path|::PathSegment],
     source: u64,
     dest: u64,
     count: u64
@@ -93,7 +93,7 @@ public machine copy_steps(
         count == 0 -> true,
         source >= steps.length || dest >= steps.length -> false,
         _ -> {
-            let item: |sp|::PathSegment = steps[source];
+            let item: |static_path|::PathSegment = steps[source];
             steps[dest] = item;
             copy_steps(steps, source + 1, dest + 1, count - 1)
         }
@@ -234,13 +234,13 @@ public data FrontierFieldDecl [copy] {
 
 public data ActiveCaseBinding [copy] {
     place: u64;
-    path: |sp|::PathSpan;
+    path: |static_path|::PathSpan;
     case_id: u64;
 }
 
 public data ClaimPathEntry [copy] {
     place: u64;
-    path: |sp|::PathSpan;
+    path: |static_path|::PathSpan;
 }
 
 // StructuralPathSegment's declaration order differs from the projection tags.
@@ -248,21 +248,21 @@ machine segment_rank(
     kind: u8
 ) -> u8 {
     transition {
-        kind == |sp|::SP_SEG_ALL_ELEMENTS -> 0,
-        kind == |sp|::SP_SEG_CASE -> 1,
-        kind == |sp|::SP_SEG_FIELD -> 2,
-        kind == |sp|::SP_SEG_FIXED_INDEX -> 3,
-        kind == |sp|::SP_SEG_FIXED_RANGE -> 4,
-        kind == |sp|::SP_SEG_RUNTIME_INDEX -> 5,
-        kind == |sp|::SP_SEG_REP_VIEW -> 6,
+        kind == |static_path|::SP_SEG_ALL_ELEMENTS -> 0,
+        kind == |static_path|::SP_SEG_CASE -> 1,
+        kind == |static_path|::SP_SEG_FIELD -> 2,
+        kind == |static_path|::SP_SEG_FIXED_INDEX -> 3,
+        kind == |static_path|::SP_SEG_FIXED_RANGE -> 4,
+        kind == |static_path|::SP_SEG_RUNTIME_INDEX -> 5,
+        kind == |static_path|::SP_SEG_REP_VIEW -> 6,
         _ -> 7
     }
 }
 
 public machine compare_paths(
-    path_steps: @[|sp|::PathSegment],
-    first: |sp|::PathSpan,
-    second: |sp|::PathSpan
+    path_steps: @[|static_path|::PathSegment],
+    first: |static_path|::PathSpan,
+    second: |static_path|::PathSpan
 ) -> i8 {
     transition {
         first.start > path_steps.length || first.len > path_steps.length - first.start -> CMP_GT,
@@ -271,8 +271,8 @@ public machine compare_paths(
     }
 
     machine compare(
-        left: @[|sp|::PathSegment],
-        right: @[|sp|::PathSegment],
+        left: @[|static_path|::PathSegment],
+        right: @[|static_path|::PathSegment],
         index: u64
     ) -> i8
         requires index <= left.length && index <= right.length
@@ -283,8 +283,8 @@ public machine compare_paths(
             index == left.length -> CMP_LT,
             index == right.length -> CMP_GT,
             _ -> {
-                let first: |sp|::PathSegment = left[index];
-                let second: |sp|::PathSegment = right[index];
+                let first: |static_path|::PathSegment = left[index];
+                let second: |static_path|::PathSegment = right[index];
                 match {
                     segment_rank(first.kind) < segment_rank(second.kind) -> CMP_LT,
                     segment_rank(first.kind) > segment_rank(second.kind) -> CMP_GT,
@@ -301,7 +301,7 @@ public machine compare_paths(
 }
 
 public machine compare_frontier_entries(
-    path_steps: @[|sp|::PathSegment],
+    path_steps: @[|static_path|::PathSegment],
     left: FrontierEntry,
     right: FrontierEntry
 ) -> i8
@@ -333,7 +333,7 @@ public machine compare_frontier_entries(
 }
 
 machine frontier_lower_bound_entry_loop(
-    path_steps: @[|sp|::PathSegment],
+    path_steps: @[|static_path|::PathSegment],
     entries: @[FrontierEntry],
     low: u64,
     span: u64,
@@ -352,9 +352,9 @@ machine frontier_lower_bound_entry_loop(
             match half <= span_minus_one && half < entries.length - low {
                 false -> low,
                 true -> {
-                    let mid: u64 = low + half;
-                    match compare_frontier_entries(path_steps, entries[mid], target) == CMP_LT {
-                        true -> frontier_lower_bound_entry_loop(path_steps, entries, mid + 1u64, span_minus_one - half, target),
+                    let midpoint: u64 = low + half;
+                    match compare_frontier_entries(path_steps, entries[midpoint], target) == CMP_LT {
+                        true -> frontier_lower_bound_entry_loop(path_steps, entries, midpoint + 1u64, span_minus_one - half, target),
                         false -> frontier_lower_bound_entry_loop(path_steps, entries, low, half, target)
                     }
                 }
@@ -366,18 +366,18 @@ machine frontier_lower_bound_entry_loop(
 
 machine shift_frontier_right_loop(
     entries: @mutable [FrontierEntry],
-    from_pos: u64,
+    from_position: u64,
     cursor: u64
 )
     requires cursor < entries.length
     terminates by cursor
     reaches none
 {
-    match cursor > from_pos {
+    match cursor > from_position {
         false -> {},
         true -> {
             entries[cursor] = entries[cursor - 1u64];
-            shift_frontier_right_loop(entries, from_pos, cursor - 1u64)
+            shift_frontier_right_loop(entries, from_position, cursor - 1u64)
         }
     };
 }
@@ -401,9 +401,9 @@ machine upper_bound_place_loop(
             match half <= span_minus_one && half < entries.length - low {
                 false -> low,
                 true -> {
-                    let mid: u64 = low + half;
-                    match entries[mid].place == place {
-                        true -> upper_bound_place_loop(entries, mid + 1u64, span_minus_one - half, place),
+                    let midpoint: u64 = low + half;
+                    match entries[midpoint].place == place {
+                        true -> upper_bound_place_loop(entries, midpoint + 1u64, span_minus_one - half, place),
                         false -> upper_bound_place_loop(entries, low, half, place)
                     }
                 }
@@ -432,13 +432,13 @@ machine bsearch_sorted_place_loop(
             match half <= span_minus_one && half < roots.length - low {
                 false -> false,
                 true -> {
-                    let mid: u64 = low + half;
-                    let candidate: u64 = roots[mid];
+                    let midpoint: u64 = low + half;
+                    let candidate: u64 = roots[midpoint];
                     match candidate == target {
                         true -> true,
                         false ->
                             match candidate < target {
-                                true -> bsearch_sorted_place_loop(roots, mid + 1u64, span_minus_one - half, target),
+                                true -> bsearch_sorted_place_loop(roots, midpoint + 1u64, span_minus_one - half, target),
                                 false -> bsearch_sorted_place_loop(roots, low, half, target)
                             }
                     }
@@ -468,24 +468,24 @@ public machine contains_sorted_place(
                     match target == first {
                         true -> true,
                         false -> {
-                            let last_idx: u64 = count - 1u64;
-                            match last_idx == 0u64 {
+                            let last_index: u64 = count - 1u64;
+                            match last_index == 0u64 {
                                 true -> false,
                                 false -> {
-                                    let last: u64 = roots[last_idx];
+                                    let last: u64 = roots[last_index];
                                     match target > last {
                                         true -> false,
                                         false ->
                                             match target == last {
                                                 true -> true,
                                                 false ->
-                                                    match last_idx <= 1u64 {
+                                                    match last_index <= 1u64 {
                                                         true -> false,
                                                         false -> {
                                                             let offset: u64 = target -first;
                                                             match offset < count && roots[offset] == target {
                                                                 true -> true,
-                                                                false -> bsearch_sorted_place_loop(roots, 1u64, last_idx - 1u64, target)
+                                                                false -> bsearch_sorted_place_loop(roots, 1u64, last_index - 1u64, target)
                                                             }
                                                         }
                                                     }
@@ -502,49 +502,49 @@ public machine contains_sorted_place(
 }
 
 machine binds_root(
-    param: AffineParamSpec
+    parameter: AffineParamSpec
 ) -> bool8
     reaches none
 {
-    param.multiplicity == MULT_AFFINE && (param.access == ACCESS_OWNED || param.is_view_descriptor)
+    parameter.multiplicity == MULT_AFFINE && (parameter.access == ACCESS_OWNED || parameter.is_view_descriptor)
 }
 
 machine earlier_root(
-    params: @[AffineParamSpec],
+    parameters: @[AffineParamSpec],
     place: u64,
     index: u64
 ) -> bool8
-    requires index <= params.length
-    terminates by params.length - index
+    requires index <= parameters.length
+    terminates by parameters.length - index
     reaches none
 {
     let outcome: bool8 = match {
-        index >= params.length -> false,
-        params[index].place == place && binds_root(params[index]) -> true,
-        _ -> earlier_root(params, place, index + 1)
+        index >= parameters.length -> false,
+        parameters[index].place == place && binds_root(parameters[index]) -> true,
+        _ -> earlier_root(parameters, place, index + 1)
     };
     outcome
 }
 
 machine check_roots(
-    params: @[AffineParamSpec],
+    parameters: @[AffineParamSpec],
     index: u64,
     available: u64
 ) -> u8
-    requires index <= params.length
-    terminates by params.length - index
+    requires index <= parameters.length
+    terminates by parameters.length - index
     reaches none
 {
-    let outcome: u8 = match index < params.length {
+    let outcome: u8 = match index < parameters.length {
         false -> FRONTIER_OK,
         true -> {
-            let parameter: AffineParamSpec = params[index];
+            let parameter: AffineParamSpec = parameters[index];
             match {
-                !binds_root(parameter) -> check_roots(params, index + 1, available),
+                !binds_root(parameter) -> check_roots(parameters, index + 1, available),
                 !parameter.has_source_type -> FRONTIER_ERR_PLACE_MISSING,
-                parameter.source_type != parameter.structural_type || earlier_root(@params[..index], parameter.place, 0) -> FRONTIER_ERR_MALFORMED,
+                parameter.source_type != parameter.structural_type || earlier_root(@parameters[..index], parameter.place, 0) -> FRONTIER_ERR_MALFORMED,
                 available == 0 -> FRONTIER_ERR_CAPACITY,
-                _ -> check_roots(params, index + 1, available - 1)
+                _ -> check_roots(parameters, index + 1, available - 1)
             }
         }
     };
@@ -552,29 +552,29 @@ machine check_roots(
 }
 
 machine bind_roots(
-    path_steps: @[|sp|::PathSegment],
-    params: @[AffineParamSpec],
+    path_steps: @[|static_path|::PathSegment],
+    parameters: @[AffineParamSpec],
     entries: @mutable [FrontierEntry],
     index: u64,
     count: u64
 ) -> FrontierOpOutcome
-    requires index <= params.length && count <= entries.length
+    requires index <= parameters.length && count <= entries.length
     ensures result.count <= entries.length
-    terminates by params.length - index
+    terminates by parameters.length - index
     reaches none
 {
     let outcome: FrontierOpOutcome = match {
-        index >= params.length -> FrontierOpOutcome { status: FRONTIER_OK, consumed: false, count: count },
-        !binds_root(params[index]) -> bind_roots(path_steps, params, entries, index + 1, count),
+        index >= parameters.length -> FrontierOpOutcome { status: FRONTIER_OK, consumed: false, count: count },
+        !binds_root(parameters[index]) -> bind_roots(path_steps, parameters, entries, index + 1, count),
         _ -> {
             let entry: FrontierEntry = FrontierEntry {
-                place: params[index].place,
+                place: parameters[index].place,
                 path: empty_path(),
-                structural_type: params[index].structural_type
+                structural_type: parameters[index].structural_type
             };
             let added: FrontierInsertResult = frontier_insert(path_steps, entries, count, entry);
             match added.ok && added.inserted && added.count <= entries.length {
-                true -> bind_roots(path_steps, params, entries, index + 1, added.count),
+                true -> bind_roots(path_steps, parameters, entries, index + 1, added.count),
                 false -> FrontierOpOutcome { status: FRONTIER_ERR_MALFORMED, consumed: false, count: 0 }
             }
         }
@@ -583,7 +583,7 @@ machine bind_roots(
 }
 
 public machine bind_affine_frontier_types(
-    path_steps: @[|sp|::PathSegment],
+    path_steps: @[|static_path|::PathSegment],
     params: @[AffineParamSpec],
     entries: @mutable [FrontierEntry]
 ) -> FrontierOpOutcome
@@ -643,12 +643,12 @@ data TypeDeclLookup [copy] {
 }
 
 machine find_type_decl_loop(
-    type_decls: @[FrontierTypeDecl],
+    type_declarations: @[FrontierTypeDecl],
     type_count: u64,
     type_id: u64,
     index: u64
 ) -> TypeDeclLookup
-    requires type_count <= type_decls.length
+    requires type_count <= type_declarations.length
     requires index <= type_count
     terminates by type_count - index
     reaches none
@@ -656,9 +656,9 @@ machine find_type_decl_loop(
     let outcome: TypeDeclLookup = match index < type_count {
         false -> TypeDeclLookup { found: false, index: 0u64 },
         true ->
-            match type_decls[index].type_id == type_id {
+            match type_declarations[index].type_id == type_id {
                 true -> TypeDeclLookup { found: true, index: index },
-                false -> find_type_decl_loop(type_decls, type_count, type_id, index + 1u64)
+                false -> find_type_decl_loop(type_declarations, type_count, type_id, index + 1u64)
             }
     };
     outcome
@@ -676,7 +676,7 @@ public data ProjectionRoot [copy] {
     place: u64;
     structural_type: u64;
     replaced: bool8;
-    replacement_path: |sp|::PathSpan;
+    replacement_path: |static_path|::PathSpan;
     value: ClaimPathEntry;
 }
 
@@ -688,7 +688,7 @@ public machine stored_root(
 }
 
 machine active_case(
-    steps: @[|sp|::PathSegment],
+    steps: @[|static_path|::PathSegment],
     cases: @[ActiveCaseBinding],
     parent: FrontierEntry,
     root: ProjectionRoot
@@ -701,10 +701,10 @@ machine active_case(
     outcome
 
     machine find_binding(
-        steps: @[|sp|::PathSegment],
+        steps: @[|static_path|::PathSegment],
         cases: @[ActiveCaseBinding],
         base: ClaimPathEntry,
-        suffix: |sp|::PathSpan,
+        suffix: |static_path|::PathSpan,
         index: u64
     ) -> ActiveCaseLookup
         requires index <= cases.length
@@ -732,11 +732,11 @@ data ContainingEntryLookup [copy] {
 }
 
 machine any_claim_overlaps_path_loop(
-    path_steps: @[|sp|::PathSegment],
+    path_steps: @[|static_path|::PathSegment],
     claims: @[ClaimPathEntry],
     claim_count: u64,
     place: u64,
-    target_path: |sp|::PathSpan,
+    target_path: |static_path|::PathSpan,
     index: u64
 ) -> bool8
     requires claim_count <= claims.length
@@ -748,7 +748,7 @@ machine any_claim_overlaps_path_loop(
         false -> false,
         true -> {
             let count: ClaimPathEntry = claims[index];
-            match count.place == place && |sp|::structural_paths_may_overlap(path_steps, count.path, target_path) {
+            match count.place == place && |static_path|::structural_paths_may_overlap(path_steps, count.path, target_path) {
                 true -> true,
                 false -> any_claim_overlaps_path_loop(path_steps, claims, claim_count, place, target_path, index + 1u64)
             }
@@ -821,12 +821,12 @@ public machine remove_affine_root(
 }
 
 machine scan_projected_claims_loop(
-    path_steps: @[|sp|::PathSegment],
+    path_steps: @[|static_path|::PathSegment],
     claims: @[ClaimEntry],
     claim_count: u64,
     claim_index: u64,
-    arg_place: u64,
-    arg_path: |sp|::PathSpan,
+    argument_place: u64,
+    argument_path: |static_path|::PathSpan,
     matched_count: u64
 ) -> ProjectedClaimsResult
     requires claim_count <= claims.length
@@ -838,21 +838,38 @@ machine scan_projected_claims_loop(
         true -> ProjectedClaimsResult { ok: true, matched_count: matched_count },
         false -> {
             let claim: ClaimEntry = claims[claim_index];
-            match (!claim.has_place || claim.place != arg_place) {
-                true -> scan_projected_claims_loop(path_steps, claims, claim_count, claim_index + 1u64, arg_place, arg_path, matched_count),
+            match (!claim.has_place || claim.place != argument_place) {
+                true -> scan_projected_claims_loop(path_steps, claims, claim_count, claim_index + 1u64, argument_place, argument_path, matched_count),
                 false -> {
-                    match (|sp|::structural_path_starts_with(path_steps, claim.path, arg_path)) {
+                    match (|static_path|::structural_path_starts_with(path_steps, claim.path, argument_path)) {
                         true -> {
                             match (matched_count < claim_count) {
                                 false -> ProjectedClaimsResult { ok: false, matched_count: 0u64 },
                                 true ->
-                                    scan_projected_claims_loop(path_steps, claims, claim_count, claim_index + 1u64, arg_place, arg_path, matched_count + 1u64)
+                                    scan_projected_claims_loop(
+                                        path_steps,
+                                        claims,
+                                        claim_count,
+                                        claim_index + 1u64,
+                                        argument_place,
+                                        argument_path,
+                                        matched_count + 1u64
+                                    )
                             }
                         },
                         false -> {
-                            match (|sp|::structural_path_starts_with(path_steps, arg_path, claim.path)) {
+                            match (|static_path|::structural_path_starts_with(path_steps, argument_path, claim.path)) {
                                 true -> ProjectedClaimsResult { ok: false, matched_count: 0u64 },
-                                false -> scan_projected_claims_loop(path_steps, claims, claim_count, claim_index + 1u64, arg_place, arg_path, matched_count)
+                                false ->
+                                    scan_projected_claims_loop(
+                                        path_steps,
+                                        claims,
+                                        claim_count,
+                                        claim_index + 1u64,
+                                        argument_place,
+                                        argument_path,
+                                        matched_count
+                                    )
                             }
                         }
                     }
@@ -865,11 +882,11 @@ machine scan_projected_claims_loop(
 
 // Mirrors `projected_ownership_claims` over an arbitrary-length claim slice.
 public machine projected_ownership_claims(
-    path_steps: @[|sp|::PathSegment],
+    path_steps: @[|static_path|::PathSegment],
     claims: @[ClaimEntry],
     claim_count: u64,
     arg_place: u64,
-    arg_path: |sp|::PathSpan
+    arg_path: |static_path|::PathSpan
 ) -> ProjectedClaimsResult
     requires claim_count <= claims.length
     reaches none
@@ -878,13 +895,13 @@ public machine projected_ownership_claims(
 }
 
 machine remove_place_prefix_range_loop(
-    path_steps: @[|sp|::PathSegment],
+    path_steps: @[|static_path|::PathSegment],
     entries: @mutable [FrontierEntry],
     entry_count: u64,
     read: u64,
     written: u64,
     target_place: u64,
-    target_prefix: |sp|::PathSpan
+    target_prefix: |static_path|::PathSpan
 ) -> u64
     requires written <= read && read <= entry_count && entry_count <= entries.length
     ensures result <= entry_count
@@ -893,7 +910,7 @@ machine remove_place_prefix_range_loop(
 {
     let outcome: u64 = match {
         read >= entry_count -> written,
-        entries[read].place == target_place && |sp|::structural_path_starts_with(path_steps, entries[read].path, target_prefix) ->
+        entries[read].place == target_place && |static_path|::structural_path_starts_with(path_steps, entries[read].path, target_prefix) ->
             remove_place_prefix_range_loop(path_steps, entries, entry_count, read + 1, written, target_place, target_prefix),
         _ -> {
             entries[written] = entries[read];
@@ -905,11 +922,11 @@ machine remove_place_prefix_range_loop(
 
 // Mirrors `remove_frontier_entries_for_place_prefix` over an arbitrary-length frontier slice.
 public machine remove_frontier_entries_for_place_prefix(
-    path_steps: @[|sp|::PathSegment],
+    path_steps: @[|static_path|::PathSegment],
     entries: @mutable [FrontierEntry],
     entry_count: u64,
     target_place: u64,
-    target_prefix: |sp|::PathSpan
+    target_prefix: |static_path|::PathSpan
 ) -> FrontierRemoveRangeResult
     requires entry_count <= entries.length
     ensures result.count <= entry_count
@@ -940,7 +957,7 @@ public machine remove_frontier_entries_for_place_prefix(
 }
 
 public machine frontier_insert(
-    path_steps: @[|sp|::PathSegment],
+    path_steps: @[|static_path|::PathSegment],
     entries: @mutable [FrontierEntry],
     entry_count: u64,
     entry: FrontierEntry
@@ -949,7 +966,7 @@ public machine frontier_insert(
     ensures result.count <= entries.length
     reaches none
 {
-    let outcome: FrontierInsertResult = match !|sp|::valid_runtime_path(path_steps, entry.path, true) {
+    let outcome: FrontierInsertResult = match !|static_path|::valid_runtime_path(path_steps, entry.path, true) {
         true -> FrontierInsertResult { ok: false, inserted: false, count: entry_count },
         false -> {
             let position: u64 = frontier_lower_bound_entry_loop(path_steps, @entries[..], 0u64, entry_count, entry);
@@ -971,7 +988,7 @@ public machine frontier_insert(
 }
 
 public machine frontier_remove_entry(
-    path_steps: @[|sp|::PathSegment],
+    path_steps: @[|static_path|::PathSegment],
     entries: @mutable [FrontierEntry],
     entry_count: u64,
     entry: FrontierEntry
@@ -1039,7 +1056,7 @@ data Children [copy] {
 }
 
 machine children(
-    path_steps: @[|sp|::PathSegment],
+    path_steps: @[|static_path|::PathSegment],
     types: @[FrontierTypeDecl],
     fields: @[FrontierFieldDecl],
     cases: @[ActiveCaseBinding],
@@ -1061,19 +1078,19 @@ machine children(
     let outcome: Children = match {
         !lookup.found || lookup.index >= types.length -> invalid,
         _ -> {
-            let decl: FrontierTypeDecl = types[lookup.index];
+            let declaration: FrontierTypeDecl = types[lookup.index];
             match {
-                decl.shape_kind == SHAPE_FIXED_ARRAY && decl.has_literal_length ->
+                declaration.shape_kind == SHAPE_FIXED_ARRAY && declaration.has_literal_length ->
                     Children {
                         status: FRONTIER_OK,
                         parent: parent,
                         array: true,
-                        element_type: decl.array_element_type,
+                        element_type: declaration.array_element_type,
                         start: 0,
-                        count: decl.array_length,
+                        count: declaration.array_length,
                         active_case: 0
                     },
-                decl.shape_kind != SHAPE_RECORD && decl.shape_kind != SHAPE_SUM_OR_MIXED ->
+                declaration.shape_kind != SHAPE_RECORD && declaration.shape_kind != SHAPE_SUM_OR_MIXED ->
                     Children {
                         status: FRONTIER_ERR_NOT_REPRESENTABLE,
                         parent: parent,
@@ -1083,13 +1100,13 @@ machine children(
                         count: 0,
                         active_case: 0
                     },
-                decl.direct_field_start > fields.length || decl.direct_field_count > fields.length - decl.direct_field_start -> invalid,
+                declaration.direct_field_start > fields.length || declaration.direct_field_count > fields.length - declaration.direct_field_start -> invalid,
                 _ -> {
-                    let active: ActiveCaseLookup = match decl.shape_kind == SHAPE_RECORD {
+                    let active: ActiveCaseLookup = match declaration.shape_kind == SHAPE_RECORD {
                         true -> ActiveCaseLookup { found: true, case_id: 0 },
                         false -> active_case(path_steps, cases, parent, root)
                     };
-                    match !active.found || (decl.shape_kind == SHAPE_SUM_OR_MIXED && active.case_id == 0) {
+                    match !active.found || (declaration.shape_kind == SHAPE_SUM_OR_MIXED && active.case_id == 0) {
                         true -> invalid,
                         false ->
                             Children {
@@ -1097,8 +1114,8 @@ machine children(
                                 parent: parent,
                                 array: false,
                                 element_type: 0,
-                                start: decl.direct_field_start,
-                                count: decl.direct_field_count,
+                                start: declaration.direct_field_start,
+                                count: declaration.direct_field_count,
                                 active_case: active.case_id
                             }
                     }
@@ -1116,7 +1133,7 @@ data Child [copy] {
     present: bool8;
     structural_type: u64;
     case_id: u64;
-    selector: |sp|::PathSegment;
+    selector: |static_path|::PathSegment;
 }
 
 machine child_at(
@@ -1131,7 +1148,7 @@ machine child_at(
                 status: FRONTIER_OK,
                 present: true,
                 structural_type: group.element_type,
-                selector: |sp|::PathSegment { kind: |sp|::SP_SEG_FIXED_INDEX, a: index, .. },
+                selector: |static_path|::PathSegment { kind: |static_path|::SP_SEG_FIXED_INDEX, a: index, .. },
                 ..
             },
         group.start > fields.length || index >= fields.length - group.start -> Child { status: FRONTIER_ERR_MALFORMED, .. },
@@ -1147,7 +1164,7 @@ machine child_at(
                         present: kind.has_type,
                         structural_type: kind.structural_type,
                         case_id: field.owner_case_id,
-                        selector: |sp|::PathSegment { kind: |sp|::SP_SEG_FIELD, a: field.segment_id, .. }
+                        selector: |static_path|::PathSegment { kind: |static_path|::SP_SEG_FIELD, a: field.segment_id, .. }
                     }
                 }
             }
@@ -1187,8 +1204,8 @@ machine width(
 }
 
 machine selects_child(
-    path_steps: @[|sp|::PathSegment],
-    path: |sp|::PathSpan,
+    path_steps: @[|static_path|::PathSegment],
+    path: |static_path|::PathSpan,
     offset: u64,
     child: Child
 ) -> bool8 {
@@ -1196,14 +1213,14 @@ machine selects_child(
         path.start > path_steps.length || path.len > path_steps.length - path.start -> false,
         offset >= path.len -> false,
         _ -> {
-            let suffix: @[|sp|::PathSegment] = @path_steps[path.start + offset..path.start + path.len];
+            let suffix: @[|static_path|::PathSegment] = @path_steps[path.start + offset..path.start + path.len];
             let field: u64 = match child.case_id == 0 {
                 true -> 0,
                 false -> 1
             };
             match {
                 field >= suffix.length -> false,
-                field == 1 && (suffix[0].kind != |sp|::SP_SEG_CASE || suffix[0].a != child.case_id || suffix[0].b != 0) -> false,
+                field == 1 && (suffix[0].kind != |static_path|::SP_SEG_CASE || suffix[0].a != child.case_id || suffix[0].b != 0) -> false,
                 _ -> suffix[field].kind == child.selector.kind && suffix[field].a == child.selector.a && suffix[field].b == 0
             }
         }
@@ -1212,7 +1229,7 @@ machine selects_child(
 }
 
 machine resident_child(
-    path_steps: @[|sp|::PathSegment],
+    path_steps: @[|static_path|::PathSegment],
     entries: @[FrontierEntry],
     parent: FrontierEntry,
     child: Child,
@@ -1226,7 +1243,7 @@ machine resident_child(
         _ -> {
             let entry: FrontierEntry = entries[index];
             let matches: bool8 = entry.place == parent.place && entry.structural_type == child.structural_type && entry.path.len >= parent.path.len
-                && entry.path.len - parent.path.len == width(child) && |sp|::structural_path_starts_with(path_steps, entry.path, parent.path)
+                && entry.path.len - parent.path.len == width(child) && |static_path|::structural_path_starts_with(path_steps, entry.path, parent.path)
                 && selects_child(path_steps, entry.path, parent.path.len, child);
             match matches {
                 true -> true,
@@ -1247,11 +1264,11 @@ data SiblingSet [copy] {
 }
 
 machine scan_children(
-    path_steps: @[|sp|::PathSegment],
+    path_steps: @[|static_path|::PathSegment],
     group: Children,
     fields: @[FrontierFieldDecl],
     entries: @[FrontierEntry],
-    projection: |sp|::PathSpan,
+    projection: |static_path|::PathSpan,
     index: u64,
     state: SiblingSet
 ) -> SiblingSet
@@ -1275,7 +1292,7 @@ machine scan_children(
                     next.selected = FrontierEntry {
                         place: parent.place,
                         structural_type: child.structural_type,
-                        path: |sp|::PathSpan { start: projection.start, len: parent.path.len + size }
+                        path: |static_path|::PathSpan { start: projection.start, len: parent.path.len + size }
                     };
                     next.has_selected = true;
                     scan_children(path_steps, group, fields, entries, projection, index + 1, next)
@@ -1310,13 +1327,13 @@ public data FrontierProjection [copy] {
 // Walk from the owning ancestor to the selected leaf. A missing sibling
 // prevents coalescing that level and all its ancestors.
 machine plan_projection(
-    path_steps: @[|sp|::PathSegment],
+    path_steps: @[|static_path|::PathSegment],
     types: @[FrontierTypeDecl],
     fields: @[FrontierFieldDecl],
     cases: @[ActiveCaseBinding],
     root: ProjectionRoot,
     entries: @[FrontierEntry],
-    projection: |sp|::PathSpan,
+    projection: |static_path|::PathSpan,
     plan: FrontierProjection,
     restoring: bool8,
     capacity: u64,
@@ -1329,19 +1346,19 @@ machine plan_projection(
     mutable next: FrontierProjection = plan;
     let outcome: FrontierProjection = match {
         path_eq(path_steps, current.path, projection) -> plan,
-        remaining == 0 || projection.start > path_steps.length || projection.len > path_steps.length - projection.start || current.path.len >= projection.len || !|sp|::structural_path_starts_with(path_steps, projection, current.path) -> {
+        remaining == 0 || projection.start > path_steps.length || projection.len > path_steps.length - projection.start || current.path.len >= projection.len || !|static_path|::structural_path_starts_with(path_steps, projection, current.path) -> {
             next.status = FRONTIER_ERR_MISMATCH;
             next
         },
         _ -> {
             let group: Children = children(path_steps, types, fields, cases, root, current);
-            let segment: |sp|::PathSegment = path_steps[projection.start + current.path.len];
+            let segment: |static_path|::PathSegment = path_steps[projection.start + current.path.len];
             match {
                 group.status != FRONTIER_OK -> {
                     next.status = group.status;
                     next
                 },
-                group.array && (segment.kind != |sp|::SP_SEG_FIXED_INDEX || segment.a >= group.count) -> {
+                group.array && (segment.kind != |static_path|::SP_SEG_FIXED_INDEX || segment.a >= group.count) -> {
                     next.status = FRONTIER_ERR_NOT_REPRESENTABLE;
                     next
                 },
@@ -1358,7 +1375,7 @@ machine plan_projection(
                                 selected: FrontierEntry {
                                     place: current.place,
                                     structural_type: group.element_type,
-                                    path: |sp|::PathSpan { start: projection.start, len: current.path.len + 1 }
+                                    path: |static_path|::PathSpan { start: projection.start, len: current.path.len + 1 }
                                 },
                                 has_selected: true,
                                 siblings: group.count - 1,
@@ -1413,13 +1430,13 @@ machine plan_projection(
 }
 
 public machine store_projection(
-    path_steps: @[|sp|::PathSegment],
+    path_steps: @[|static_path|::PathSegment],
     types: @[FrontierTypeDecl],
     fields: @[FrontierFieldDecl],
     cases: @[ActiveCaseBinding],
     entries: @[FrontierEntry],
     root: FrontierEntry,
-    projection: |sp|::PathSpan
+    projection: |static_path|::PathSpan
 ) -> FrontierProjection
     reaches none
 {
@@ -1447,9 +1464,9 @@ public machine store_projection(
 }
 
 machine append_selector(
-    steps: @mutable [|sp|::PathSegment],
+    steps: @mutable [|static_path|::PathSegment],
     cursor: @mutable u64,
-    selector: |sp|::PathSegment
+    selector: |static_path|::PathSegment
 ) -> bool8 {
     let at: u64 = $cursor;
     let outcome: bool8 = match {
@@ -1467,13 +1484,13 @@ machine append_selector(
 // Only siblings need new path storage. The selected child is already
 // represented by a prefix of the supplied projection.
 machine publish_siblings(
-    path_steps: @mutable [|sp|::PathSegment],
+    path_steps: @mutable [|static_path|::PathSegment],
     path_end: @mutable u64,
     group: Children,
     fields: @[FrontierFieldDecl],
     entries: @mutable [FrontierEntry],
     count: u64,
-    projection: |sp|::PathSpan,
+    projection: |static_path|::PathSpan,
     index: u64,
     selected: FrontierEntry
 ) -> SplitStepOutcome
@@ -1490,7 +1507,7 @@ machine publish_siblings(
             },
         _ -> {
             let child: Child = child_at(group, fields, index);
-            let base: |sp|::PathSpan = group.parent.path;
+            let base: |static_path|::PathSpan = group.parent.path;
             let size: u64 = width(child);
             let start: u64 = $path_end;
             let failed: SplitStepOutcome = SplitStepOutcome {
@@ -1505,7 +1522,7 @@ machine publish_siblings(
                 selects_child(@path_steps[..], projection, base.len, child) -> {
                     let target: FrontierEntry = FrontierEntry {
                         place: group.parent.place,
-                        path: |sp|::PathSpan { start: projection.start, len: base.len + size },
+                        path: |static_path|::PathSpan { start: projection.start, len: base.len + size },
                         structural_type: child.structural_type
                     };
                     publish_siblings(path_steps, path_end, group, fields, entries, count, projection, index + 1, target)
@@ -1520,14 +1537,14 @@ machine publish_siblings(
                         _ -> {
                             mutable cursor: u64 = at;
                             match {
-                                child.case_id != 0 && !append_selector(path_steps, @mutable cursor, |sp|::PathSegment { kind: |sp|::SP_SEG_CASE, a: child.case_id,.. }) ->
+                                child.case_id != 0 && !append_selector(path_steps, @mutable cursor, |static_path|::PathSegment { kind: |static_path|::SP_SEG_CASE, a: child.case_id,.. }) ->
                                     failed,
                                 !append_selector(path_steps, @mutable cursor, child.selector) -> failed,
                                 _ -> {
                                     $path_end = cursor;
                                     let sibling: FrontierEntry = FrontierEntry {
                                         place: group.parent.place,
-                                        path: |sp|::PathSpan { start: start, len: base.len + size },
+                                        path: |static_path|::PathSpan { start: start, len: base.len + size },
                                         structural_type: child.structural_type
                                     };
                                     let added: FrontierInsertResult = frontier_insert(@path_steps[..], entries, count, sibling);
@@ -1547,7 +1564,7 @@ machine publish_siblings(
 }
 
 machine publish_projection(
-    path_steps: @mutable [|sp|::PathSegment],
+    path_steps: @mutable [|static_path|::PathSegment],
     path_end: @mutable u64,
     types: @[FrontierTypeDecl],
     fields: @[FrontierFieldDecl],
@@ -1556,7 +1573,7 @@ machine publish_projection(
     entries: @mutable [FrontierEntry],
     count: u64,
     current: FrontierEntry,
-    projection: |sp|::PathSpan,
+    projection: |static_path|::PathSpan,
     remaining: u64
 ) -> FrontierOpOutcome
     requires count <= entries.length
@@ -1584,7 +1601,7 @@ machine publish_projection(
 }
 
 machine split_projection(
-    path_steps: @mutable [|sp|::PathSegment],
+    path_steps: @mutable [|static_path|::PathSegment],
     path_end: @mutable u64,
     types: @[FrontierTypeDecl],
     fields: @[FrontierFieldDecl],
@@ -1593,7 +1610,7 @@ machine split_projection(
     entries: @mutable [FrontierEntry],
     count: u64,
     current: FrontierEntry,
-    projection: |sp|::PathSpan,
+    projection: |static_path|::PathSpan,
     remove_current: bool8
 ) -> FrontierOpOutcome
     requires count <= entries.length
@@ -1629,7 +1646,7 @@ machine split_projection(
         checked.status != FRONTIER_OK -> FrontierOpOutcome { status: checked.status, consumed: false, count: count },
         $path_end > path_steps.length || checked.steps_required > path_steps.length - $path_end ->
             FrontierOpOutcome { status: FRONTIER_ERR_CAPACITY, consumed: false, count: count },
-        !|sp|::valid_runtime_path(@path_steps[..$path_end], projection, true) ->
+        !|static_path|::valid_runtime_path(@path_steps[..$path_end], projection, true) ->
             FrontierOpOutcome { status: FRONTIER_ERR_MISMATCH, consumed: false, count: count },
         _ -> {
             let ready: bool8 = match remove_current {
@@ -1646,7 +1663,7 @@ machine split_projection(
 }
 
 public machine split_affine_frontier_at_projection(
-    path_steps: @mutable [|sp|::PathSegment],
+    path_steps: @mutable [|static_path|::PathSegment],
     path_end: @mutable u64,
     type_decls: @[FrontierTypeDecl],
     type_count: u64,
@@ -1657,7 +1674,7 @@ public machine split_affine_frontier_at_projection(
     entries: @mutable [FrontierEntry],
     entry_count: u64,
     current: FrontierEntry,
-    projected_path: |sp|::PathSpan
+    projected_path: |static_path|::PathSpan
 ) -> FrontierOpOutcome
     requires type_count <= type_decls.length
     requires field_count <= fields.length
@@ -1682,10 +1699,10 @@ public machine split_affine_frontier_at_projection(
 }
 
 machine find_containing_entry_loop(
-    path_steps: @[|sp|::PathSegment],
+    path_steps: @[|static_path|::PathSegment],
     entries: @[FrontierEntry],
     place: u64,
-    target_path: |sp|::PathSpan,
+    target_path: |static_path|::PathSpan,
     entry_index: u64,
     end_index: u64
 ) -> ContainingEntryLookup
@@ -1698,7 +1715,7 @@ machine find_containing_entry_loop(
         false -> ContainingEntryLookup { found: false, entry: empty_frontier_entry() },
         true -> {
             let entry: FrontierEntry = entries[entry_index];
-            match entry.place == place && |sp|::structural_path_starts_with(path_steps, target_path, entry.path) {
+            match entry.place == place && |static_path|::structural_path_starts_with(path_steps, target_path, entry.path) {
                 true -> ContainingEntryLookup { found: true, entry: entry },
                 false -> find_containing_entry_loop(path_steps, entries, place, target_path, entry_index + 1u64, end_index)
             }
@@ -1716,13 +1733,13 @@ machine collect_unique_places_loop(
     entries: @[FrontierEntry],
     entry_count: u64,
     entry_index: u64,
-    out_roots: @mutable [u64],
+    output_roots: @mutable [u64],
     written_count: u64
 ) -> CollectRootsResult
     requires entry_count <= entries.length
     requires entry_index <= entry_count
-    requires written_count <= out_roots.length
-    ensures result.count <= out_roots.length
+    requires written_count <= output_roots.length
+    ensures result.count <= output_roots.length
     terminates by entry_count - entry_index
     reaches none
 {
@@ -1730,15 +1747,15 @@ machine collect_unique_places_loop(
         false -> CollectRootsResult { ok: true, count: written_count },
         true -> {
             let place_id: u64 = entries[entry_index].place;
-            let duplicate: bool8 = written_count > 0u64 && out_roots[written_count - 1u64] == place_id;
+            let duplicate: bool8 = written_count > 0u64 && output_roots[written_count - 1u64] == place_id;
             match duplicate {
-                true -> collect_unique_places_loop(entries, entry_count, entry_index + 1u64, out_roots, written_count),
+                true -> collect_unique_places_loop(entries, entry_count, entry_index + 1u64, output_roots, written_count),
                 false ->
-                    match written_count >= out_roots.length {
+                    match written_count >= output_roots.length {
                         true -> CollectRootsResult { ok: false, count: written_count },
                         false -> {
-                            out_roots[written_count] = place_id;
-                            collect_unique_places_loop(entries, entry_count, entry_index + 1u64, out_roots, written_count + 1u64)
+                            output_roots[written_count] = place_id;
+                            collect_unique_places_loop(entries, entry_count, entry_index + 1u64, output_roots, written_count + 1u64)
                         }
                     }
             }
@@ -1748,9 +1765,9 @@ machine collect_unique_places_loop(
 }
 
 machine exclude_linear_regions_loop(
-    path_steps: @mutable [|sp|::PathSegment],
+    path_steps: @mutable [|static_path|::PathSegment],
     path_end: @mutable u64,
-    type_decls: @[FrontierTypeDecl],
+    type_declarations: @[FrontierTypeDecl],
     type_count: u64,
     fields: @[FrontierFieldDecl],
     field_count: u64,
@@ -1764,7 +1781,7 @@ machine exclude_linear_regions_loop(
     entries: @mutable [FrontierEntry],
     entry_count: u64
 ) -> FrontierOpOutcome
-    requires type_count <= type_decls.length
+    requires type_count <= type_declarations.length
     requires field_count <= fields.length
     requires case_count <= active_cases.length
     requires initial_root_count <= initial_roots.length
@@ -1784,7 +1801,7 @@ machine exclude_linear_regions_loop(
                     exclude_linear_regions_loop(
                         path_steps,
                         path_end,
-                        type_decls,
+                        type_declarations,
                         type_count,
                         fields,
                         field_count,
@@ -1825,7 +1842,7 @@ machine exclude_linear_regions_loop(
                                     let split: FrontierOpOutcome = split_projection(
                                         path_steps,
                                         path_end,
-                                        @type_decls[..type_count],
+                                        @type_declarations[..type_count],
                                         @fields[..field_count],
                                         @active_cases[..case_count],
                                         stored_root(hit.entry.place, hit.entry.structural_type),
@@ -1841,7 +1858,7 @@ machine exclude_linear_regions_loop(
                                             exclude_linear_regions_loop(
                                                 path_steps,
                                                 path_end,
-                                                type_decls,
+                                                type_declarations,
                                                 type_count,
                                                 fields,
                                                 field_count,
@@ -1869,7 +1886,7 @@ machine exclude_linear_regions_loop(
 
 // Mirrors `affine_frontier.rs::exclude_linear_regions` over unbounded frontier and root-scratch slices.
 public machine exclude_linear_regions(
-    path_steps: @mutable [|sp|::PathSegment],
+    path_steps: @mutable [|static_path|::PathSegment],
     path_end: @mutable u64,
     type_decls: @[FrontierTypeDecl],
     type_count: u64,
@@ -1927,7 +1944,7 @@ public machine exclude_linear_regions(
 
 // Mirrors `affine_frontier.rs::whole_value_frontier` writing into an unbounded caller-owned frontier slice.
 public machine whole_value_frontier(
-    path_steps: @mutable [|sp|::PathSegment],
+    path_steps: @mutable [|static_path|::PathSegment],
     path_end: @mutable u64,
     type_decls: @[FrontierTypeDecl],
     type_count: u64,
@@ -1985,7 +2002,7 @@ public machine whole_value_frontier(
 
 // Mirrors `affine_frontier.rs::consume_affine_projection_if_present` over an unbounded frontier slice.
 public machine consume_affine_projection_if_present(
-    path_steps: @mutable [|sp|::PathSegment],
+    path_steps: @mutable [|static_path|::PathSegment],
     path_end: @mutable u64,
     type_decls: @[FrontierTypeDecl],
     fields: @[FrontierFieldDecl],
@@ -1993,7 +2010,7 @@ public machine consume_affine_projection_if_present(
     entries: @mutable [FrontierEntry],
     entry_count: u64,
     root: ProjectionRoot,
-    arg_path: |sp|::PathSpan
+    arg_path: |static_path|::PathSpan
 ) -> FrontierOpOutcome
     requires entry_count <= entries.length
     ensures result.count <= entries.length
@@ -2025,7 +2042,7 @@ public machine consume_affine_projection_if_present(
 
 // Mirrors `affine_frontier.rs::consume_affine_projection` over an unbounded frontier slice.
 public machine consume_affine_projection(
-    path_steps: @mutable [|sp|::PathSegment],
+    path_steps: @mutable [|static_path|::PathSegment],
     path_end: @mutable u64,
     type_decls: @[FrontierTypeDecl],
     type_count: u64,
@@ -2037,7 +2054,7 @@ public machine consume_affine_projection(
     entry_count: u64,
     place: u64,
     root_structural_type: u64,
-    arg_path: |sp|::PathSpan
+    arg_path: |static_path|::PathSpan
 ) -> FrontierOpOutcome
     requires type_count <= type_decls.length
     requires field_count <= fields.length
@@ -2074,7 +2091,7 @@ public machine consume_affine_projection(
 
 // Mirrors `affine_frontier.rs::consume_affine_discard` over an unbounded frontier slice.
 public machine consume_affine_discard(
-    path_steps: @mutable [|sp|::PathSegment],
+    path_steps: @mutable [|static_path|::PathSegment],
     path_end: @mutable u64,
     type_decls: @[FrontierTypeDecl],
     type_count: u64,
@@ -2090,7 +2107,7 @@ public machine consume_affine_discard(
     root_structural_type: u64,
     resolved_path_type: u64,
     discard_structural_type: u64,
-    discard_path: |sp|::PathSpan
+    discard_path: |static_path|::PathSpan
 ) -> FrontierOpOutcome
     requires type_count <= type_decls.length
     requires field_count <= fields.length
@@ -2135,7 +2152,7 @@ public machine consume_affine_discard(
 
 // Mirrors `affine_frontier.rs::consume_projected_affine_complement` over an unbounded frontier slice.
 public machine consume_projected_affine_complement(
-    path_steps: @mutable [|sp|::PathSegment],
+    path_steps: @mutable [|static_path|::PathSegment],
     path_end: @mutable u64,
     type_decls: @[FrontierTypeDecl],
     type_count: u64,
@@ -2148,7 +2165,7 @@ public machine consume_projected_affine_complement(
     arg_access: u8,
     place: u64,
     root_structural_type: u64,
-    arg_path: |sp|::PathSpan
+    arg_path: |static_path|::PathSpan
 ) -> FrontierOpOutcome
     requires type_count <= type_decls.length
     requires field_count <= fields.length
@@ -2157,7 +2174,7 @@ public machine consume_projected_affine_complement(
     ensures result.count <= entries.length
     reaches none
 {
-    let outcome: FrontierOpOutcome = match arg_access != ACCESS_OWNED || arg_path.len == 0u64 || !|sp|::valid_runtime_path(path_steps, arg_path, true) {
+    let outcome: FrontierOpOutcome = match arg_access != ACCESS_OWNED || arg_path.len == 0u64 || !|static_path|::valid_runtime_path(path_steps, arg_path, true) {
         true -> FrontierOpOutcome {
                 status: FRONTIER_ERR_MALFORMED,
                 consumed: false,
@@ -2198,32 +2215,32 @@ public machine consume_projected_affine_complement(
 }
 
 machine filter_overlapping_entries_loop(
-    path_steps: @[|sp|::PathSegment],
+    path_steps: @[|static_path|::PathSegment],
     entries: @[FrontierEntry],
     place: u64,
-    subject_path: |sp|::PathSpan,
+    subject_path: |static_path|::PathSpan,
     entry_index: u64,
     end_index: u64,
-    out_entries: @mutable [FrontierEntry],
-    out_count: u64
+    output_entries: @mutable [FrontierEntry],
+    output_count: u64
 ) -> FrontierInsertResult
     requires end_index <= entries.length
     requires entry_index <= end_index
-    requires out_count <= out_entries.length
-    ensures result.count <= out_entries.length
+    requires output_count <= output_entries.length
+    ensures result.count <= output_entries.length
     terminates by end_index - entry_index
     reaches none
 {
     let outcome: FrontierInsertResult = match entry_index < end_index {
-        false -> FrontierInsertResult { ok: true, inserted: false, count: out_count },
+        false -> FrontierInsertResult { ok: true, inserted: false, count: output_count },
         true -> {
             let entry: FrontierEntry = entries[entry_index];
-            match entry.place == place && |sp|::structural_paths_may_overlap(path_steps, entry.path, subject_path) {
-                false -> filter_overlapping_entries_loop(path_steps, entries, place, subject_path, entry_index + 1u64, end_index, out_entries, out_count),
+            match entry.place == place && |static_path|::structural_paths_may_overlap(path_steps, entry.path, subject_path) {
+                false -> filter_overlapping_entries_loop(path_steps, entries, place, subject_path, entry_index + 1u64, end_index, output_entries, output_count),
                 true -> {
-                    let inserted: FrontierInsertResult = frontier_insert(path_steps, out_entries, out_count, entry);
+                    let inserted: FrontierInsertResult = frontier_insert(path_steps, output_entries, output_count, entry);
                     match !inserted.ok {
-                        true -> FrontierInsertResult { ok: false, inserted: false, count: out_count },
+                        true -> FrontierInsertResult { ok: false, inserted: false, count: output_count },
                         false ->
                             filter_overlapping_entries_loop(
                                 path_steps,
@@ -2232,7 +2249,7 @@ machine filter_overlapping_entries_loop(
                                 subject_path,
                                 entry_index + 1u64,
                                 end_index,
-                                out_entries,
+                                output_entries,
                                 inserted.count
                             )
                     }
@@ -2244,7 +2261,7 @@ machine filter_overlapping_entries_loop(
 }
 
 machine frontiers_equal_loop(
-    path_steps: @[|sp|::PathSegment],
+    path_steps: @[|static_path|::PathSegment],
     left_entries: @[FrontierEntry],
     right_entries: @[FrontierEntry],
     entry_count: u64,
@@ -2269,7 +2286,7 @@ machine frontiers_equal_loop(
 
 // Mirrors `affine_frontier.rs::validate_complete_affine_frontier` over unbounded frontier slices.
 public machine validate_complete_affine_frontier(
-    path_steps: @mutable [|sp|::PathSegment],
+    path_steps: @mutable [|static_path|::PathSegment],
     path_end: @mutable u64,
     type_decls: @[FrontierTypeDecl],
     type_count: u64,
@@ -2299,8 +2316,8 @@ public machine validate_complete_affine_frontier(
     let outcome: FrontierOpOutcome = match resolved_subject_type != expected_structural_type {
         true -> FrontierOpOutcome { status: FRONTIER_ERR_MISMATCH, consumed: false, count: 0u64 },
         false -> {
-            let decl_lookup: TypeDeclLookup = find_type_decl_loop(type_decls, type_count, expected_structural_type, 0u64);
-            match !decl_lookup.found || decl_lookup.index >= type_count {
+            let declaration_lookup: TypeDeclLookup = find_type_decl_loop(type_decls, type_count, expected_structural_type, 0u64);
+            match !declaration_lookup.found || declaration_lookup.index >= type_count {
                 true -> FrontierOpOutcome { status: FRONTIER_ERR_MALFORMED, consumed: false, count: 0u64 },
                 false -> {
                     let expected_outcome: FrontierOpOutcome = whole_value_frontier(
@@ -2314,7 +2331,7 @@ public machine validate_complete_affine_frontier(
                         case_count,
                         subject_place,
                         expected_structural_type,
-                        type_decls[decl_lookup.index].multiplicity,
+                        type_decls[declaration_lookup.index].multiplicity,
                         claims,
                         claim_count,
                         expected_scratch,

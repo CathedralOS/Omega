@@ -140,31 +140,34 @@ impl Comparison {
 
 #[test]
 fn compare_only_complete_unambiguous_pairs() {
-    let s = Comparison::default();
-    assert_eq!(s.probe_name(), Some("candidate"));
-    let a = Cost {
+    let comparison = Comparison::default();
+    assert_eq!(comparison.probe_name(), Some("candidate"));
+    let first_cost = Cost {
         instructions: 5,
         ..Cost::default()
     };
-    let b = Cost {
+    let second_cost = Cost {
         instructions: 6,
-        ..a
+        ..first_cost
     };
     for id in 1..=4 {
-        s.finalist(id);
-        s.record(id, b);
+        comparison.finalist(id);
+        comparison.record(id, second_cost);
     }
-    s.record(2, a);
-    assert!(s.baseline());
-    assert_eq!(s.probe_name(), Some("ordinary"));
-    assert!(s.prefer_ordinary(1));
-    assert!(!s.prefer_ordinary(2));
-    s.record(1, a);
-    s.record(4, b);
-    assert_eq!(s.finish(), [(1, b, a), (4, b, b)]);
-    assert_eq!(s.probe_name(), None);
-    assert!(s.prefer_ordinary(1) && s.prefer_ordinary(4));
-    assert!(!s.prefer_ordinary(3));
+    comparison.record(2, first_cost);
+    assert!(comparison.baseline());
+    assert_eq!(comparison.probe_name(), Some("ordinary"));
+    assert!(comparison.prefer_ordinary(1));
+    assert!(!comparison.prefer_ordinary(2));
+    comparison.record(1, first_cost);
+    comparison.record(4, second_cost);
+    assert_eq!(
+        comparison.finish(),
+        [(1, second_cost, first_cost), (4, second_cost, second_cost)]
+    );
+    assert_eq!(comparison.probe_name(), None);
+    assert!(comparison.prefer_ordinary(1) && comparison.prefer_ordinary(4));
+    assert!(!comparison.prefer_ordinary(3));
 }
 
 #[test]

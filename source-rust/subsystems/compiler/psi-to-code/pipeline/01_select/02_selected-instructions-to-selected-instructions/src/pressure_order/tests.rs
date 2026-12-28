@@ -284,15 +284,15 @@ fn example_chain(target: NativeTarget, order: &[u32]) -> SelectedFunction {
         emit(Kind::CopyI64, keys.copy_i64, &[number * 2, number * 2 + 1]);
     }
     let mut left = order[0] * 2 + 1;
-    let first_reduction_reg = count * 2;
+    let first_reduction_register = count * 2;
     for (offset, &input) in order[1..].iter().enumerate() {
-        let out_reg = first_reduction_reg + offset as u32;
+        let out_register = first_reduction_register + offset as u32;
         emit(
             Kind::BitwiseXorI64,
             keys.subtract_i64,
-            &[left, input * 2 + 1, out_reg],
+            &[left, input * 2 + 1, out_register],
         );
-        left = out_reg;
+        left = out_register;
     }
     let last = terminator_instruction_mut(&mut terminator);
     last.id = SelectedInstructionId(entry.instructions.len() as u32);
@@ -491,19 +491,19 @@ fn scalar_schedule_keeps_edge_transfer_argument_defs_as_barriers() {
     // `v0`'s last use, creating `UnsupportedEdgeTransfer` interference.
     let target_block = function.blocks[0].id;
     let source_block = function.blocks[0].source_block();
-    let param_reg = VirtualRegisterId(0);
+    let parameter_register = VirtualRegisterId(0);
     let last_row = function.blocks[0].instructions.last_mut().unwrap();
-    let arg_reg = last_row.vreg_defs().next().unwrap();
+    let argument_register = last_row.vreg_defs().next().unwrap();
     last_row.kind = Kind::MaterializeI64 {
         value: semantic_vocabulary::IntegerValue::Unsigned(0),
     };
     let def_op = *last_row.operands.last().unwrap();
     last_row.operands = selected_instructions::SelectedOperands::from_slice(&[def_op]);
-    let scalar_type = function.virtual_registers[arg_reg.0 as usize].scalar_type;
-    let jump_inst =
+    let scalar_type = function.virtual_registers[argument_register.0 as usize].scalar_type;
+    let jump_instruction =
         selected_instructions::terminator_instruction(&function.blocks[0].terminator).clone();
     function.blocks[0].terminator = selected_instructions::SelectedTerminator::Jump {
-        instruction: jump_inst,
+        instruction: jump_instruction,
         successor: selected_instructions::SelectedSuccessor {
             role: selected_instructions::SelectedSuccessorRole::Semantic,
             psi_edge: Some(semantic_vocabulary::EdgeId::new(236).unwrap()),
@@ -516,8 +516,8 @@ fn scalar_schedule_keeps_edge_transfer_argument_defs_as_barriers() {
                     scalar_type,
                 },
                 transport: selected_instructions::SelectedValueTransport::Registers {
-                    argument: arg_reg,
-                    parameter: param_reg,
+                    argument: argument_register,
+                    parameter: parameter_register,
                 },
             }],
             structural_bindings: Vec::new(),
@@ -536,12 +536,12 @@ fn scalar_schedule_keeps_edge_transfer_argument_defs_as_barriers() {
     let arg_def_pos = function.blocks[0]
         .instructions
         .iter()
-        .position(|row| row.vreg_defs().any(|v| v == arg_reg))
+        .position(|row| row.vreg_defs().any(|v| v == argument_register))
         .unwrap();
     let last_param_use_pos = function.blocks[0]
         .instructions
         .iter()
-        .rposition(|row| row.vreg_uses().any(|v| v == param_reg))
+        .rposition(|row| row.vreg_uses().any(|v| v == parameter_register))
         .unwrap();
     assert_eq!(
         function.blocks[0].instructions[arg_def_pos].kind,

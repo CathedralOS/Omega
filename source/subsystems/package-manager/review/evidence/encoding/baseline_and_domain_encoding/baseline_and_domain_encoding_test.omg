@@ -1,4 +1,4 @@
-use baseline_and_domain_encoding.omg as enc;
+use baseline_and_domain_encoding.omg;
 
 public trait BaselineAndDomainEncodingTests {
     machine run()
@@ -23,7 +23,7 @@ public machine test_restricted_build_request_and_terminal_authority()
     crashes? Trap
 {
     // Verify zero-allocation IPv4 stack formatter across 1-, 2-, and 3-digit octets.
-    let ip: |enc|::Ipv4StackBuf = |enc|::format_ipv4_stack([127u8, 0u8, 10u8, 254u8]);
+    let ip: |baseline_and_domain_encoding|::Ipv4StackBuf = |baseline_and_domain_encoding|::format_ipv4_stack([127u8, 0u8, 10u8, 254u8]);
     assert_true(ip.len == 12u64);
     assert_true(ip.bytes[0u64] == 49u8);
     assert_true(ip.bytes[1u64] == 50u8);
@@ -38,30 +38,30 @@ public machine test_restricted_build_request_and_terminal_authority()
     assert_true(ip.bytes[10u64] == 53u8);
     assert_true(ip.bytes[11u64] == 52u8);
 
-    let read_grants: [|enc|::RestrictedBuildGrant; 1] = [|enc|::RestrictedBuildGrant { root_kind: |enc|::GRANT_ROOT_OTHER, other_identity: 77u32, narrowed: true, captured: false }];
-    let write_grants: [|enc|::RestrictedBuildGrant; 0] = [];
+    let read_grants: [|baseline_and_domain_encoding|::RestrictedBuildGrant; 1] = [|baseline_and_domain_encoding|::RestrictedBuildGrant { root_kind: |baseline_and_domain_encoding|::GRANT_ROOT_OTHER, other_identity: 77u32, narrowed: true, captured: false }];
+    let write_grants: [|baseline_and_domain_encoding|::RestrictedBuildGrant; 0] = [];
     let zero_sha: [u8; 32];
     let peer_auth: [u8; 2] = [
-        |enc|::AUTH_HOST_NETWORK_STACK,
-        |enc|::AUTH_OFF_MACHINE_NETWORK_TRANSMIT
+        |baseline_and_domain_encoding|::AUTH_HOST_NETWORK_STACK,
+        |baseline_and_domain_encoding|::AUTH_OFF_MACHINE_NETWORK_TRANSMIT
     ];
     let empty_auth: [u8; 0] = [];
 
-    let header: |enc|::RestrictedBuildRequestHeader = |enc|::RestrictedBuildRequestHeader {
-        operation_tag: |enc|::OP_SEND_DATAGRAM,
+    let header: |baseline_and_domain_encoding|::RestrictedBuildRequestHeader = |baseline_and_domain_encoding|::RestrictedBuildRequestHeader {
+        operation_tag: |baseline_and_domain_encoding|::OP_SEND_DATAGRAM,
         program_timeout_ms: 0u64,
         program_image_sha256: zero_sha,
         peer_ipv4: [127u8, 0u8, 10u8, 254u8],
         max_datagram_bytes: 1200u32,
-        bounds: |enc|::RestrictedBuildBounds {
+        bounds: |baseline_and_domain_encoding|::RestrictedBuildBounds {
             has_fs_limits: true,
-            fs_limits: |enc|::FilesystemSponsorLimits {
+            fs_limits: |baseline_and_domain_encoding|::FilesystemSponsorLimits {
                 maximum_entries: 16u64,
                 maximum_total_logical_bytes: 4096u64,
                 maximum_object_extent: 1024u64
             },
             has_eval_limits: false,
-            eval_limits: |enc|::EvaluationSponsorLimits {
+            eval_limits: |baseline_and_domain_encoding|::EvaluationSponsorLimits {
                 work_budget: 0u64,
                 maximum_build_log_bytes: 0u64,
                 maximum_filesystem_operation_attempts: 0u64,
@@ -82,13 +82,20 @@ public machine test_restricted_build_request_and_terminal_authority()
 
     // Peer authority classes are always encoded unconditionally (2 extra class bytes vs empty authority).
     mutable out_with_auth: [u8; 256];
-    mutable st_with_auth: |enc|::WireSliceState = |enc|::wire_slice_new(256u64);
-    |enc|::encode_restricted_build_request_slice(@mutable st_with_auth, @mutable out_with_auth[..], header, @peer_auth[..], @read_grants[..], @write_grants[..]);
-    assert_true(st_with_auth.status == |enc|::ENC_OK);
+    mutable st_with_auth: |baseline_and_domain_encoding|::WireSliceState = |baseline_and_domain_encoding|::wire_slice_new(256u64);
+    |baseline_and_domain_encoding|::encode_restricted_build_request_slice(
+        @mutable st_with_auth,
+        @mutable out_with_auth[..],
+        header,
+        @peer_auth[..],
+        @read_grants[..],
+        @write_grants[..]
+    );
+    assert_true(st_with_auth.status == |baseline_and_domain_encoding|::ENC_OK);
 
     mutable out_empty_auth: [u8; 256];
-    mutable st_empty_auth: |enc|::WireSliceState = |enc|::wire_slice_new(256u64);
-    |enc|::encode_restricted_build_request_slice(
+    mutable st_empty_auth: |baseline_and_domain_encoding|::WireSliceState = |baseline_and_domain_encoding|::wire_slice_new(256u64);
+    |baseline_and_domain_encoding|::encode_restricted_build_request_slice(
         @mutable st_empty_auth,
         @mutable out_empty_auth[..],
         header,
@@ -96,33 +103,40 @@ public machine test_restricted_build_request_and_terminal_authority()
         @read_grants[..],
         @write_grants[..]
     );
-    assert_true(st_empty_auth.status == |enc|::ENC_OK);
+    assert_true(st_empty_auth.status == |baseline_and_domain_encoding|::ENC_OK);
     assert_true(st_empty_auth.len <= 256u64);
     match st_empty_auth.len <= 256u64 {
         true -> assert_true(st_with_auth.len == st_empty_auth.len + 2u64),
         false -> assert_true(false)
     };
-    assert_true(out_with_auth[0u64] == |enc|::OP_SEND_DATAGRAM);
+    assert_true(out_with_auth[0u64] == |baseline_and_domain_encoding|::OP_SEND_DATAGRAM);
     // Length prefix of "127.0.10.254" is 12 at offset 1.
     assert_true(out_with_auth[1u64] == 12u8);
     assert_true(out_with_auth[25u64] == 2u8);
-    assert_true(out_with_auth[33u64] == |enc|::AUTH_HOST_NETWORK_STACK);
-    assert_true(out_with_auth[34u64] == |enc|::AUTH_OFF_MACHINE_NETWORK_TRANSMIT);
+    assert_true(out_with_auth[33u64] == |baseline_and_domain_encoding|::AUTH_HOST_NETWORK_STACK);
+    assert_true(out_with_auth[34u64] == |baseline_and_domain_encoding|::AUTH_OFF_MACHINE_NETWORK_TRANSMIT);
     assert_true(out_empty_auth[25u64] == 0u8);
 
     // Reject non-canonical (unsorted/duplicate) physical authority classes both directly and inside a request.
     let bad_auth: [u8; 2] = [
-        |enc|::AUTH_OFF_MACHINE_NETWORK_TRANSMIT,
-        |enc|::AUTH_HOST_NETWORK_STACK
+        |baseline_and_domain_encoding|::AUTH_OFF_MACHINE_NETWORK_TRANSMIT,
+        |baseline_and_domain_encoding|::AUTH_HOST_NETWORK_STACK
     ];
     mutable bad_out: [u8; 256];
-    mutable bad_st: |enc|::WireSliceState = |enc|::wire_slice_new(256u64);
-    |enc|::encode_physical_classes_slice(@mutable bad_st, @mutable bad_out[..], @bad_auth[..]);
-    assert_true(bad_st.status == |enc|::ENC_INVALID);
+    mutable bad_st: |baseline_and_domain_encoding|::WireSliceState = |baseline_and_domain_encoding|::wire_slice_new(256u64);
+    |baseline_and_domain_encoding|::encode_physical_classes_slice(@mutable bad_st, @mutable bad_out[..], @bad_auth[..]);
+    assert_true(bad_st.status == |baseline_and_domain_encoding|::ENC_INVALID);
 
-    mutable unsorted_st: |enc|::WireSliceState = |enc|::wire_slice_new(256u64);
-    |enc|::encode_restricted_build_request_slice(@mutable unsorted_st, @mutable bad_out[..], header, @bad_auth[..], @read_grants[..], @write_grants[..]);
-    assert_true(unsorted_st.status == |enc|::ENC_INVALID);
+    mutable unsorted_st: |baseline_and_domain_encoding|::WireSliceState = |baseline_and_domain_encoding|::wire_slice_new(256u64);
+    |baseline_and_domain_encoding|::encode_restricted_build_request_slice(
+        @mutable unsorted_st,
+        @mutable bad_out[..],
+        header,
+        @bad_auth[..],
+        @read_grants[..],
+        @write_grants[..]
+    );
+    assert_true(unsorted_st.status == |baseline_and_domain_encoding|::ENC_INVALID);
 }
 
 public machine test_semantic_dependency_and_domain_issuance_streaming()
@@ -133,60 +147,60 @@ public machine test_semantic_dependency_and_domain_issuance_streaming()
     mutable digest: [u8; 32];
     digest[0u64] = 0xabu8;
     digest[31u64] = 0xcdu8;
-    let carried: |enc|::SemanticDependency = |enc|::SemanticDependency {
+    let carried: |baseline_and_domain_encoding|::SemanticDependency = |baseline_and_domain_encoding|::SemanticDependency {
         is_carried_type: true,
         consumer_is_callable: false,
         consumer_nominal_id: 0u64,
         dependency_nominal_id: 99u64,
         supplier_sources: digest,
         kind_tag: 0u8,
-        exposure_tag: |enc|::EXPOSURE_PUBLIC_INTERFACE
+        exposure_tag: |baseline_and_domain_encoding|::EXPOSURE_PUBLIC_INTERFACE
     };
     mutable out: [u8; 256];
-    mutable dep_st: |enc|::WireSliceState = |enc|::wire_slice_new(256u64);
-    |enc|::encode_semantic_dependency_slice(@mutable dep_st, @mutable out[..], carried);
-    assert_true(dep_st.status == |enc|::ENC_OK);
+    mutable dep_st: |baseline_and_domain_encoding|::WireSliceState = |baseline_and_domain_encoding|::wire_slice_new(256u64);
+    |baseline_and_domain_encoding|::encode_semantic_dependency_slice(@mutable dep_st, @mutable out[..], carried);
+    assert_true(dep_st.status == |baseline_and_domain_encoding|::ENC_OK);
     assert_true(dep_st.len == 42u64);
-    assert_true(out[0u64] == |enc|::SEMDEP_CARRIED_TYPE);
+    assert_true(out[0u64] == |baseline_and_domain_encoding|::SEMDEP_CARRIED_TYPE);
     assert_true(out[9u64] == 0xabu8);
     assert_true(out[40u64] == 0xcdu8);
-    assert_true(out[41u64] == |enc|::EXPOSURE_PUBLIC_INTERFACE);
+    assert_true(out[41u64] == |baseline_and_domain_encoding|::EXPOSURE_PUBLIC_INTERFACE);
 
     // Zero-allocation domain_issuance_row: 3 atoms, 2 restricted (indices 0 and 2), 1 unrestricted (index 1).
     let empty_routes: [u64; 0] = [];
     let atom_routes: [u64; 3] = [101u64, 201u64, 202u64];
-    let atoms: [|enc|::DomainRequirementAtomSlice; 3] = [
-        |enc|::DomainRequirementAtomSlice {
+    let atoms: [|baseline_and_domain_encoding|::DomainRequirementAtomSlice; 3] = [
+        |baseline_and_domain_encoding|::DomainRequirementAtomSlice {
             declaration_nominal_id: 10u64,
             has_issuance: true,
             route_start: 0u64,
             route_count: 1u64
         },
-        |enc|::DomainRequirementAtomSlice {
+        |baseline_and_domain_encoding|::DomainRequirementAtomSlice {
             declaration_nominal_id: 20u64,
             has_issuance: false,
             route_start: 1u64,
             route_count: 0u64
         },
-        |enc|::DomainRequirementAtomSlice {
+        |baseline_and_domain_encoding|::DomainRequirementAtomSlice {
             declaration_nominal_id: 30u64,
             has_issuance: true,
             route_start: 1u64,
             route_count: 2u64
         }
     ];
-    mutable dom_st: |enc|::WireSliceState = |enc|::wire_slice_new(256u64);
-    |enc|::encode_domain_issuance_row_slice(
+    mutable dom_st: |baseline_and_domain_encoding|::WireSliceState = |baseline_and_domain_encoding|::wire_slice_new(256u64);
+    |baseline_and_domain_encoding|::encode_domain_issuance_row_slice(
         @mutable dom_st,
         @mutable out[..],
         7u64,
         false,
         @empty_routes[..],
-        |enc|::DOMAIN_REQ_INHERITED,
+        |baseline_and_domain_encoding|::DOMAIN_REQ_INHERITED,
         @atoms[..],
         @atom_routes[..]
     );
-    assert_true(dom_st.status == |enc|::ENC_OK);
+    assert_true(dom_st.status == |baseline_and_domain_encoding|::ENC_OK);
     // 8 (domain) + 1 (no issuance) + 8 (restricted_count=2)
     // + atom0: 8 (decl=10) + 1 (some) + 8 (count=1) + 8 (route=101) = 25
     // + atom2: 8 (decl=30) + 1 (some) + 8 (count=2) + 16 (routes) = 33
@@ -197,33 +211,42 @@ public machine test_semantic_dependency_and_domain_issuance_streaming()
     assert_true(out[42u64] == 30u8);
 
     // Alias requirements with zero restricted atoms emit 0 restricted requirements.
-    mutable alias_st: |enc|::WireSliceState = |enc|::wire_slice_new(256u64);
-    |enc|::encode_domain_issuance_row_slice(
+    mutable alias_st: |baseline_and_domain_encoding|::WireSliceState = |baseline_and_domain_encoding|::wire_slice_new(256u64);
+    |baseline_and_domain_encoding|::encode_domain_issuance_row_slice(
         @mutable alias_st,
         @mutable out[..],
         7u64,
         false,
         @empty_routes[..],
-        |enc|::DOMAIN_REQ_ALIAS,
+        |baseline_and_domain_encoding|::DOMAIN_REQ_ALIAS,
         @atoms[0u64..0u64],
         @atom_routes[..]
     );
-    assert_true(alias_st.status == |enc|::ENC_OK);
+    assert_true(alias_st.status == |baseline_and_domain_encoding|::ENC_OK);
     assert_true(alias_st.len == 17u64);
     assert_true(out[9u64] == 0u8);
 
     // Retired/unknown domain requirement tag (0u8) fails closed.
-    mutable invalid_req_st: |enc|::WireSliceState = |enc|::wire_slice_new(256u64);
-    |enc|::encode_domain_issuance_row_slice(@mutable invalid_req_st, @mutable out[..], 7u64, false, @empty_routes[..], 0u8, @atoms[..], @atom_routes[..]);
-    assert_true(invalid_req_st.status == |enc|::ENC_INVALID);
+    mutable invalid_requirement_writer: |baseline_and_domain_encoding|::WireSliceState = |baseline_and_domain_encoding|::wire_slice_new(256u64);
+    |baseline_and_domain_encoding|::encode_domain_issuance_row_slice(
+        @mutable invalid_requirement_writer,
+        @mutable out[..],
+        7u64,
+        false,
+        @empty_routes[..],
+        0u8,
+        @atoms[..],
+        @atom_routes[..]
+    );
+    assert_true(invalid_requirement_writer.status == |baseline_and_domain_encoding|::ENC_INVALID);
 
     // Domain uses sequence encoding.
-    let uses: [|enc|::DomainUse; 1] = [|enc|::DomainUse { owner_nominal_id: 55u64, position_tag: |enc|::DOMAIN_USE_PREDICATE, at_boundary_or_service: true }];
-    mutable uses_st: |enc|::WireSliceState = |enc|::wire_slice_new(256u64);
-    |enc|::encode_domain_uses_slice(@mutable uses_st, @mutable out[..], @uses[..]);
-    assert_true(uses_st.status == |enc|::ENC_OK);
+    let uses: [|baseline_and_domain_encoding|::DomainUse; 1] = [|baseline_and_domain_encoding|::DomainUse { owner_nominal_id: 55u64, position_tag: |baseline_and_domain_encoding|::DOMAIN_USE_PREDICATE, at_boundary_or_service: true }];
+    mutable uses_st: |baseline_and_domain_encoding|::WireSliceState = |baseline_and_domain_encoding|::wire_slice_new(256u64);
+    |baseline_and_domain_encoding|::encode_domain_uses_slice(@mutable uses_st, @mutable out[..], @uses[..]);
+    assert_true(uses_st.status == |baseline_and_domain_encoding|::ENC_OK);
     assert_true(uses_st.len == 18u64);
-    assert_true(out[16u64] == |enc|::DOMAIN_USE_PREDICATE);
+    assert_true(out[16u64] == |baseline_and_domain_encoding|::DOMAIN_USE_PREDICATE);
     assert_true(out[17u64] == 1u8);
 }
 
@@ -233,39 +256,39 @@ public machine test_rollback_and_sticky_overflow_status()
 {
     mutable scratch: [u8; 256];
     // Overflow during wire_slice_push_u64_le restores st.len instead of leaving partial bytes.
-    mutable small_st: |enc|::WireSliceState = |enc|::wire_slice_new(5u64);
-    |enc|::wire_slice_push_u8(@mutable small_st, @mutable scratch[..], 0x11u8);
-    assert_true(small_st.len == 1u64 && small_st.status == |enc|::ENC_OK);
-    |enc|::wire_slice_push_u64_le(@mutable small_st, @mutable scratch[..], 0x0102030405060708u64);
-    assert_true(small_st.status == |enc|::ENC_OVERFLOW);
+    mutable small_st: |baseline_and_domain_encoding|::WireSliceState = |baseline_and_domain_encoding|::wire_slice_new(5u64);
+    |baseline_and_domain_encoding|::wire_slice_push_u8(@mutable small_st, @mutable scratch[..], 0x11u8);
+    assert_true(small_st.len == 1u64 && small_st.status == |baseline_and_domain_encoding|::ENC_OK);
+    |baseline_and_domain_encoding|::wire_slice_push_u64_le(@mutable small_st, @mutable scratch[..], 0x0102030405060708u64);
+    assert_true(small_st.status == |baseline_and_domain_encoding|::ENC_OVERFLOW);
     assert_true(small_st.len == 1u64);
 
     // Subsequent invalid call on an already-overflowed state must not overwrite ENC_OVERFLOW.
     let bad_classes: [u8; 1] = [99u8];
-    |enc|::encode_physical_classes_slice(@mutable small_st, @mutable scratch[..], @bad_classes[..]);
-    assert_true(small_st.status == |enc|::ENC_OVERFLOW);
+    |baseline_and_domain_encoding|::encode_physical_classes_slice(@mutable small_st, @mutable scratch[..], @bad_classes[..]);
+    assert_true(small_st.status == |baseline_and_domain_encoding|::ENC_OVERFLOW);
     assert_true(small_st.len == 1u64);
 
     // Overflow before reaching an invalid tag in encode_domain_uses_slice preserves ENC_OVERFLOW and rolls back st.len.
-    mutable tiny_uses_st: |enc|::WireSliceState = |enc|::wire_slice_new(10u64);
-    |enc|::wire_slice_push_u8(@mutable tiny_uses_st, @mutable scratch[..], 0x22u8);
-    let bad_uses: [|enc|::DomainUse; 1] = [|enc|::DomainUse { owner_nominal_id: 55u64, position_tag: 99u8, at_boundary_or_service: false }];
-    |enc|::encode_domain_uses_slice(@mutable tiny_uses_st, @mutable scratch[..], @bad_uses[..]);
-    assert_true(tiny_uses_st.status == |enc|::ENC_OVERFLOW);
+    mutable tiny_uses_st: |baseline_and_domain_encoding|::WireSliceState = |baseline_and_domain_encoding|::wire_slice_new(10u64);
+    |baseline_and_domain_encoding|::wire_slice_push_u8(@mutable tiny_uses_st, @mutable scratch[..], 0x22u8);
+    let bad_uses: [|baseline_and_domain_encoding|::DomainUse; 1] = [|baseline_and_domain_encoding|::DomainUse { owner_nominal_id: 55u64, position_tag: 99u8, at_boundary_or_service: false }];
+    |baseline_and_domain_encoding|::encode_domain_uses_slice(@mutable tiny_uses_st, @mutable scratch[..], @bad_uses[..]);
+    assert_true(tiny_uses_st.status == |baseline_and_domain_encoding|::ENC_OVERFLOW);
     assert_true(tiny_uses_st.len == 1u64);
 
     // Invalid tag with ample capacity sets ENC_INVALID and rolls back st.len.
-    mutable roomy_st: |enc|::WireSliceState = |enc|::wire_slice_new(256u64);
-    |enc|::wire_slice_push_u8(@mutable roomy_st, @mutable scratch[..], 0x33u8);
-    |enc|::encode_domain_uses_slice(@mutable roomy_st, @mutable scratch[..], @bad_uses[..]);
-    assert_true(roomy_st.status == |enc|::ENC_INVALID);
+    mutable roomy_st: |baseline_and_domain_encoding|::WireSliceState = |baseline_and_domain_encoding|::wire_slice_new(256u64);
+    |baseline_and_domain_encoding|::wire_slice_push_u8(@mutable roomy_st, @mutable scratch[..], 0x33u8);
+    |baseline_and_domain_encoding|::encode_domain_uses_slice(@mutable roomy_st, @mutable scratch[..], @bad_uses[..]);
+    assert_true(roomy_st.status == |baseline_and_domain_encoding|::ENC_INVALID);
     assert_true(roomy_st.len == 1u64);
 
     // Invalid exposure tag in encode_semantic_dependency_slice rolls back all bytes written for that dependency.
-    mutable dep_st: |enc|::WireSliceState = |enc|::wire_slice_new(256u64);
-    |enc|::wire_slice_push_u8(@mutable dep_st, @mutable scratch[..], 0x44u8);
+    mutable dep_st: |baseline_and_domain_encoding|::WireSliceState = |baseline_and_domain_encoding|::wire_slice_new(256u64);
+    |baseline_and_domain_encoding|::wire_slice_push_u8(@mutable dep_st, @mutable scratch[..], 0x44u8);
     let zero_sha: [u8; 32];
-    let bad_dep: |enc|::SemanticDependency = |enc|::SemanticDependency {
+    let bad_dep: |baseline_and_domain_encoding|::SemanticDependency = |baseline_and_domain_encoding|::SemanticDependency {
         is_carried_type: true,
         consumer_is_callable: false,
         consumer_nominal_id: 0u64,
@@ -274,13 +297,13 @@ public machine test_rollback_and_sticky_overflow_status()
         kind_tag: 0u8,
         exposure_tag: 99u8
     };
-    |enc|::encode_semantic_dependency_slice(@mutable dep_st, @mutable scratch[..], bad_dep);
-    assert_true(dep_st.status == |enc|::ENC_INVALID);
+    |baseline_and_domain_encoding|::encode_semantic_dependency_slice(@mutable dep_st, @mutable scratch[..], bad_dep);
+    assert_true(dep_st.status == |baseline_and_domain_encoding|::ENC_INVALID);
     assert_true(dep_st.len == 1u64);
 }
 
 machine fill_grants_12(
-    grants: @mutable [|enc|::RestrictedBuildGrant],
+    grants: @mutable [|baseline_and_domain_encoding|::RestrictedBuildGrant],
     index: u64
 )
     requires grants.length == 12u64 && index <= 12u64
@@ -289,8 +312,8 @@ machine fill_grants_12(
     match index < 12u64 {
         false -> {},
         true -> {
-            grants[index] = |enc|::RestrictedBuildGrant {
-                root_kind: |enc|::GRANT_ROOT_OTHER,
+            grants[index] = |baseline_and_domain_encoding|::RestrictedBuildGrant {
+                root_kind: |baseline_and_domain_encoding|::GRANT_ROOT_OTHER,
                 other_identity: (100u64 + index) as u32,
                 narrowed: (index % 2u64) == 0u64,
                 captured: (index % 3u64) == 0u64
@@ -301,7 +324,7 @@ machine fill_grants_12(
 }
 
 machine fill_domain_atoms_20_csr(
-    atoms: @mutable [|enc|::DomainRequirementAtomSlice],
+    atoms: @mutable [|baseline_and_domain_encoding|::DomainRequirementAtomSlice],
     routes: @mutable [u64],
     index: u64
 )
@@ -319,7 +342,7 @@ machine fill_domain_atoms_20_csr(
             routes[rbase + 3u64] = 1000u64 + rbase + 3u64;
             routes[rbase + 4u64] = 1000u64 + rbase + 4u64;
             routes[rbase + 5u64] = 1000u64 + rbase + 5u64;
-            atoms[index] = |enc|::DomainRequirementAtomSlice {
+            atoms[index] = |baseline_and_domain_encoding|::DomainRequirementAtomSlice {
                 declaration_nominal_id: 500u64 + index,
                 has_issuance: true,
                 route_start: rbase,
@@ -331,7 +354,7 @@ machine fill_domain_atoms_20_csr(
 }
 
 machine fill_domain_uses_120(
-    uses: @mutable [|enc|::DomainUse],
+    uses: @mutable [|baseline_and_domain_encoding|::DomainUse],
     index: u64
 )
     requires uses.length == 120u64 && index <= 120u64
@@ -340,7 +363,7 @@ machine fill_domain_uses_120(
     match index < 120u64 {
         false -> {},
         true -> {
-            uses[index] = |enc|::DomainUse {
+            uses[index] = |baseline_and_domain_encoding|::DomainUse {
                 owner_nominal_id: 2000u64 + index,
                 position_tag: (index % 4u64) as u8,
                 at_boundary_or_service: (index % 2u64) == 0u64
@@ -355,28 +378,28 @@ public machine test_unbounded_baseline_and_domain_slice_encoding()
     crashes? Trap
 {
     // 1. RestrictedBuildRequest with 12 read grants and 12 write grants (> fixed 4 cap).
-    mutable grants12: [|enc|::RestrictedBuildGrant; 12];
+    mutable grants12: [|baseline_and_domain_encoding|::RestrictedBuildGrant; 12];
     fill_grants_12(@mutable grants12[..], 0u64);
     let peer_auth: [u8; 2] = [
-        |enc|::AUTH_HOST_NETWORK_STACK,
-        |enc|::AUTH_OFF_MACHINE_NETWORK_TRANSMIT
+        |baseline_and_domain_encoding|::AUTH_HOST_NETWORK_STACK,
+        |baseline_and_domain_encoding|::AUTH_OFF_MACHINE_NETWORK_TRANSMIT
     ];
     let zero_sha: [u8; 32];
-    let header: |enc|::RestrictedBuildRequestHeader = |enc|::RestrictedBuildRequestHeader {
-        operation_tag: |enc|::OP_SEND_DATAGRAM,
+    let header: |baseline_and_domain_encoding|::RestrictedBuildRequestHeader = |baseline_and_domain_encoding|::RestrictedBuildRequestHeader {
+        operation_tag: |baseline_and_domain_encoding|::OP_SEND_DATAGRAM,
         program_timeout_ms: 0u64,
         program_image_sha256: zero_sha,
         peer_ipv4: [10u8, 0u8, 0u8, 1u8],
         max_datagram_bytes: 1400u32,
-        bounds: |enc|::RestrictedBuildBounds {
+        bounds: |baseline_and_domain_encoding|::RestrictedBuildBounds {
             has_fs_limits: false,
-            fs_limits: |enc|::FilesystemSponsorLimits {
+            fs_limits: |baseline_and_domain_encoding|::FilesystemSponsorLimits {
                 maximum_entries: 0u64,
                 maximum_total_logical_bytes: 0u64,
                 maximum_object_extent: 0u64
             },
             has_eval_limits: false,
-            eval_limits: |enc|::EvaluationSponsorLimits {
+            eval_limits: |baseline_and_domain_encoding|::EvaluationSponsorLimits {
                 work_budget: 0u64,
                 maximum_build_log_bytes: 0u64,
                 maximum_filesystem_operation_attempts: 0u64,
@@ -395,65 +418,72 @@ public machine test_unbounded_baseline_and_domain_slice_encoding()
         target_profile_tag: 2u8
     };
     mutable wire2048: [u8; 2048];
-    mutable st_req: |enc|::WireSliceState = |enc|::wire_slice_new(2048u64);
-    |enc|::encode_restricted_build_request_slice(@mutable st_req, @mutable wire2048[..], header, @peer_auth[..], @grants12[..], @grants12[..]);
+    mutable st_request: |baseline_and_domain_encoding|::WireSliceState = |baseline_and_domain_encoding|::wire_slice_new(2048u64);
+    |baseline_and_domain_encoding|::encode_restricted_build_request_slice(
+        @mutable st_request,
+        @mutable wire2048[..],
+        header,
+        @peer_auth[..],
+        @grants12[..],
+        @grants12[..]
+    );
     // 1 (op) + 8 (ip len=8) + 8 ("10.0.0.1") + 4 (max_dg) + 10 (auth: 8+2) + 8 + 12*7 + 8 + 12*7 + 11 (bounds) + 4 (profiles) = 230 bytes.
-    assert_true(st_req.status == |enc|::ENC_OK && st_req.len == 230u64);
+    assert_true(st_request.status == |baseline_and_domain_encoding|::ENC_OK && st_request.len == 230u64);
 
     // 2. Domain issuance row with 20 atoms (> fixed 8) and 6 routes per atom (> fixed 4) via flat CSR (> 1024 bytes).
-    mutable atoms20: [|enc|::DomainRequirementAtomSlice; 20];
+    mutable atoms20: [|baseline_and_domain_encoding|::DomainRequirementAtomSlice; 20];
     mutable routes120: [u64; 120];
     fill_domain_atoms_20_csr(@mutable atoms20[..], @mutable routes120[..], 0u64);
     let dom_routes6: [u64; 6] = [1u64, 2u64, 3u64, 4u64, 5u64, 6u64];
-    mutable st_dom: |enc|::WireSliceState = |enc|::wire_slice_new(2048u64);
-    |enc|::encode_domain_issuance_row_slice(
+    mutable st_dom: |baseline_and_domain_encoding|::WireSliceState = |baseline_and_domain_encoding|::wire_slice_new(2048u64);
+    |baseline_and_domain_encoding|::encode_domain_issuance_row_slice(
         @mutable st_dom,
         @mutable wire2048[..],
         42u64,
         true,
         @dom_routes6[..],
-        |enc|::DOMAIN_REQ_INHERITED,
+        |baseline_and_domain_encoding|::DOMAIN_REQ_INHERITED,
         @atoms20[..],
         @routes120[..]
     );
     // 8 (dom) + 1 (true) + 8 (6) + 48 (6*8) + 8 (20) + 20 * (8 + 1 + 8 + 48) = 73 + 1300 = 1373 bytes (> MAX_WIRE_BYTES = 1024).
-    assert_true(st_dom.status == |enc|::ENC_OK && st_dom.len == 1373u64);
+    assert_true(st_dom.status == |baseline_and_domain_encoding|::ENC_OK && st_dom.len == 1373u64);
 
     // Negative twin 1: out-of-bounds CSR route slice on atom 19 fails closed and rolls back st.len.
     atoms20[19u64].route_count = 7u64;
-    mutable st_bad_csr: |enc|::WireSliceState = |enc|::wire_slice_new(2048u64);
-    |enc|::wire_slice_push_u8(@mutable st_bad_csr, @mutable wire2048[..], 0x55u8);
-    |enc|::encode_domain_issuance_row_slice(
+    mutable st_bad_csr: |baseline_and_domain_encoding|::WireSliceState = |baseline_and_domain_encoding|::wire_slice_new(2048u64);
+    |baseline_and_domain_encoding|::wire_slice_push_u8(@mutable st_bad_csr, @mutable wire2048[..], 0x55u8);
+    |baseline_and_domain_encoding|::encode_domain_issuance_row_slice(
         @mutable st_bad_csr,
         @mutable wire2048[..],
         42u64,
         true,
         @dom_routes6[..],
-        |enc|::DOMAIN_REQ_INHERITED,
+        |baseline_and_domain_encoding|::DOMAIN_REQ_INHERITED,
         @atoms20[..],
         @routes120[..]
     );
-    assert_true(st_bad_csr.status == |enc|::ENC_INVALID && st_bad_csr.len == 1u64);
+    assert_true(st_bad_csr.status == |baseline_and_domain_encoding|::ENC_INVALID && st_bad_csr.len == 1u64);
 
     // 3. 120 domain uses (> fixed 8 cap, 8 + 120 * 10 = 1208 bytes > MAX_WIRE_BYTES = 1024).
-    mutable uses120: [|enc|::DomainUse; 120];
+    mutable uses120: [|baseline_and_domain_encoding|::DomainUse; 120];
     fill_domain_uses_120(@mutable uses120[..], 0u64);
-    mutable st_uses: |enc|::WireSliceState = |enc|::wire_slice_new(2048u64);
-    |enc|::encode_domain_uses_slice(@mutable st_uses, @mutable wire2048[..], @uses120[..]);
-    assert_true(st_uses.status == |enc|::ENC_OK && st_uses.len == 1208u64);
-    assert_true(wire2048[1206u64] == |enc|::DOMAIN_USE_PREDICATE && wire2048[1207u64] == 0u8);
+    mutable st_uses: |baseline_and_domain_encoding|::WireSliceState = |baseline_and_domain_encoding|::wire_slice_new(2048u64);
+    |baseline_and_domain_encoding|::encode_domain_uses_slice(@mutable st_uses, @mutable wire2048[..], @uses120[..]);
+    assert_true(st_uses.status == |baseline_and_domain_encoding|::ENC_OK && st_uses.len == 1208u64);
+    assert_true(wire2048[1206u64] == |baseline_and_domain_encoding|::DOMAIN_USE_PREDICATE && wire2048[1207u64] == 0u8);
 
     // Negative twin 2: undersized caller buffer (1207 < 1208) sets ENC_OVERFLOW and rolls back cleanly.
-    mutable st_ovf: |enc|::WireSliceState = |enc|::wire_slice_new(2048u64);
-    |enc|::encode_domain_uses_slice(@mutable st_ovf, @mutable wire2048[0u64..1207u64], @uses120[..]);
-    assert_true(st_ovf.status == |enc|::ENC_OVERFLOW && st_ovf.len == 0u64);
+    mutable st_ovf: |baseline_and_domain_encoding|::WireSliceState = |baseline_and_domain_encoding|::wire_slice_new(2048u64);
+    |baseline_and_domain_encoding|::encode_domain_uses_slice(@mutable st_ovf, @mutable wire2048[0u64..1207u64], @uses120[..]);
+    assert_true(st_ovf.status == |baseline_and_domain_encoding|::ENC_OVERFLOW && st_ovf.len == 0u64);
 
     // Negative twin 3: invalid position_tag on use index 119 fails closed with ENC_INVALID and rolls back.
     uses120[119u64].position_tag = 99u8;
-    mutable st_inv: |enc|::WireSliceState = |enc|::wire_slice_new(2048u64);
-    |enc|::wire_slice_push_u8(@mutable st_inv, @mutable wire2048[..], 0x77u8);
-    |enc|::encode_domain_uses_slice(@mutable st_inv, @mutable wire2048[..], @uses120[..]);
-    assert_true(st_inv.status == |enc|::ENC_INVALID && st_inv.len == 1u64);
+    mutable st_inv: |baseline_and_domain_encoding|::WireSliceState = |baseline_and_domain_encoding|::wire_slice_new(2048u64);
+    |baseline_and_domain_encoding|::wire_slice_push_u8(@mutable st_inv, @mutable wire2048[..], 0x77u8);
+    |baseline_and_domain_encoding|::encode_domain_uses_slice(@mutable st_inv, @mutable wire2048[..], @uses120[..]);
+    assert_true(st_inv.status == |baseline_and_domain_encoding|::ENC_INVALID && st_inv.len == 1u64);
 }
 
 public machine test_required_outputs_csr_encode_and_direct_flat_decode()
@@ -463,50 +493,71 @@ public machine test_required_outputs_csr_encode_and_direct_flat_decode()
     // 1. Build a 5-item PackagePolicyRequiredOutputs CSR pool including an empty entry.
     mutable pool_bytes: [u8; 128];
     mutable pool_ends: [u64; 8];
-    mutable pool_state: |enc|::RequiredOutputsState = |enc|::required_outputs_new();
+    mutable pool_state: |baseline_and_domain_encoding|::RequiredOutputsState = |baseline_and_domain_encoding|::required_outputs_new();
 
-    |enc|::required_outputs_push(@mutable pool_state, @mutable pool_bytes[..], @mutable pool_ends[..], "artifacts/release/app.bin");
-    |enc|::required_outputs_push(@mutable pool_state, @mutable pool_bytes[..], @mutable pool_ends[..], "");
-    |enc|::required_outputs_push(@mutable pool_state, @mutable pool_bytes[..], @mutable pool_ends[..], "logs/build.txt");
-    |enc|::required_outputs_push(@mutable pool_state, @mutable pool_bytes[..], @mutable pool_ends[..], "meta/manifest.json");
-    |enc|::required_outputs_push(@mutable pool_state, @mutable pool_bytes[..], @mutable pool_ends[..], "out/a");
+    |baseline_and_domain_encoding|::required_outputs_push(@mutable pool_state, @mutable pool_bytes[..], @mutable pool_ends[..], "artifacts/release/app.bin");
+    |baseline_and_domain_encoding|::required_outputs_push(@mutable pool_state, @mutable pool_bytes[..], @mutable pool_ends[..], "");
+    |baseline_and_domain_encoding|::required_outputs_push(@mutable pool_state, @mutable pool_bytes[..], @mutable pool_ends[..], "logs/build.txt");
+    |baseline_and_domain_encoding|::required_outputs_push(@mutable pool_state, @mutable pool_bytes[..], @mutable pool_ends[..], "meta/manifest.json");
+    |baseline_and_domain_encoding|::required_outputs_push(@mutable pool_state, @mutable pool_bytes[..], @mutable pool_ends[..], "out/a");
 
     // 25 + 0 + 14 + 18 + 5 = 62 bytes across 5 items.
-    assert_true(pool_state.status == |enc|::ENC_OK && pool_state.count == 5u64 && pool_state.byte_len == 62u64);
-    assert_true(|enc|::required_outputs_validate(@pool_bytes[0u64..62u64], @pool_ends[..], 5u64));
+    assert_true(pool_state.status == |baseline_and_domain_encoding|::ENC_OK && pool_state.count == 5u64 && pool_state.byte_len == 62u64);
+    assert_true(|baseline_and_domain_encoding|::required_outputs_validate(@pool_bytes[0u64..62u64], @pool_ends[..], 5u64));
 
-    let first_value: |enc|::RequiredOutputRange = |enc|::required_outputs_range(@pool_bytes[0u64..62u64], @pool_ends[..], 5u64, 0u64);
-    assert_true(first_value.valid && first_value.start == 0u64 && first_value.end == 25u64);
-    let second_value: |enc|::RequiredOutputRange = |enc|::required_outputs_range(@pool_bytes[0u64..62u64], @pool_ends[..], 5u64, 1u64);
-    assert_true(second_value.valid && second_value.start == 25u64 && second_value.end == 25u64);
-    let r4: |enc|::RequiredOutputRange = |enc|::required_outputs_range(@pool_bytes[0u64..62u64], @pool_ends[..], 5u64, 4u64);
-    assert_true(r4.valid && r4.start == 57u64 && r4.end == 62u64);
-    assert_true(!|enc|::required_outputs_range(@pool_bytes[0u64..62u64], @pool_ends[..], 5u64, 5u64).valid);
+    let required_outputs_range_result: |baseline_and_domain_encoding|::RequiredOutputRange = |baseline_and_domain_encoding|::required_outputs_range(
+        @pool_bytes[0u64..62u64],
+        @pool_ends[..],
+        5u64,
+        0u64
+    );
+    assert_true(required_outputs_range_result.valid && required_outputs_range_result.start == 0u64 && required_outputs_range_result.end == 25u64);
+    let required_outputs_range_result_2: |baseline_and_domain_encoding|::RequiredOutputRange = |baseline_and_domain_encoding|::required_outputs_range(
+        @pool_bytes[0u64..62u64],
+        @pool_ends[..],
+        5u64,
+        1u64
+    );
+    assert_true(required_outputs_range_result_2.valid && required_outputs_range_result_2.start == 25u64 && required_outputs_range_result_2.end == 25u64);
+    let required_output_range: |baseline_and_domain_encoding|::RequiredOutputRange = |baseline_and_domain_encoding|::required_outputs_range(
+        @pool_bytes[0u64..62u64],
+        @pool_ends[..],
+        5u64,
+        4u64
+    );
+    assert_true(required_output_range.valid && required_output_range.start == 57u64 && required_output_range.end == 62u64);
+    assert_true(!|baseline_and_domain_encoding|::required_outputs_range(@pool_bytes[0u64..62u64], @pool_ends[..], 5u64, 5u64).valid);
 
     // 2. Encode CSR standalone: 8 (count) + 5 * 8 (item lens) + 62 (payload) = 110 bytes.
     mutable wire: [u8; 256];
-    mutable st_enc: |enc|::WireSliceState = |enc|::wire_slice_new(256u64);
-    |enc|::encode_required_outputs_slice(@mutable st_enc, @mutable wire[..], @pool_bytes[0u64..62u64], @pool_ends[..], 5u64);
-    assert_true(st_enc.status == |enc|::ENC_OK && st_enc.len == 110u64);
+    mutable st_enc: |baseline_and_domain_encoding|::WireSliceState = |baseline_and_domain_encoding|::wire_slice_new(256u64);
+    |baseline_and_domain_encoding|::encode_required_outputs_slice(@mutable st_enc, @mutable wire[..], @pool_bytes[0u64..62u64], @pool_ends[..], 5u64);
+    assert_true(st_enc.status == |baseline_and_domain_encoding|::ENC_OK && st_enc.len == 110u64);
 
     // 3. Direct flat decode (`bytes_into` parity) recovers identical bytes and cumulative ends.
     mutable dec_bytes: [u8; 128];
     mutable dec_ends: [u64; 8];
-    let dec: |enc|::RequiredOutputsDecodeResult = |enc|::decode_required_outputs_slice(@wire[0u64..110u64], 0u64, @mutable dec_bytes[..], @mutable dec_ends[..]);
-    assert_true(dec.status == |enc|::ENC_OK && dec.count == 5u64 && dec.byte_len == 62u64 && dec.next_pos == 110u64);
+    let required_outputs_slice_decoding: |baseline_and_domain_encoding|::RequiredOutputsDecodeResult = |baseline_and_domain_encoding|::decode_required_outputs_slice(
+        @wire[0u64..110u64],
+        0u64,
+        @mutable dec_bytes[..],
+        @mutable dec_ends[..]
+    );
+    assert_true(required_outputs_slice_decoding.status == |baseline_and_domain_encoding|::ENC_OK && required_outputs_slice_decoding.count == 5u64
+        && required_outputs_slice_decoding.byte_len == 62u64 && required_outputs_slice_decoding.next_pos == 110u64);
     assert_true(dec_ends[0u64] == 25u64 && dec_ends[1u64] == 25u64 && dec_ends[2u64] == 39u64 && dec_ends[3u64] == 57u64 && dec_ends[4u64] == 62u64);
     assert_true(dec_bytes[0u64] == 97u8 && dec_bytes[24u64] == 110u8 && dec_bytes[57u64] == 111u8 && dec_bytes[61u64] == 97u8);
 
     // 4. Encode full bounds with CSR required_outputs: 1 (has_fs=false) + 1 (has_eval=false) + 110 (outputs) + 1 (artifact_only) = 113 bytes.
-    let bounds: |enc|::RestrictedBuildBounds = |enc|::RestrictedBuildBounds {
+    let bounds: |baseline_and_domain_encoding|::RestrictedBuildBounds = |baseline_and_domain_encoding|::RestrictedBuildBounds {
         has_fs_limits: false,
-        fs_limits: |enc|::FilesystemSponsorLimits {
+        fs_limits: |baseline_and_domain_encoding|::FilesystemSponsorLimits {
             maximum_entries: 0u64,
             maximum_total_logical_bytes: 0u64,
             maximum_object_extent: 0u64
         },
         has_eval_limits: false,
-        eval_limits: |enc|::EvaluationSponsorLimits {
+        eval_limits: |baseline_and_domain_encoding|::EvaluationSponsorLimits {
             work_budget: 0u64,
             maximum_build_log_bytes: 0u64,
             maximum_filesystem_operation_attempts: 0u64,
@@ -519,52 +570,59 @@ public machine test_required_outputs_csr_encode_and_direct_flat_decode()
         required_output_count: 5u64,
         artifact_only: true
     };
-    mutable st_bounds: |enc|::WireSliceState = |enc|::wire_slice_new(256u64);
-    |enc|::encode_bounds_with_required_outputs_slice(@mutable st_bounds, @mutable wire[..], bounds, @pool_bytes[0u64..62u64], @pool_ends[..], 5u64);
-    assert_true(st_bounds.status == |enc|::ENC_OK && st_bounds.len == 113u64);
+    mutable st_bounds: |baseline_and_domain_encoding|::WireSliceState = |baseline_and_domain_encoding|::wire_slice_new(256u64);
+    |baseline_and_domain_encoding|::encode_bounds_with_required_outputs_slice(
+        @mutable st_bounds,
+        @mutable wire[..],
+        bounds,
+        @pool_bytes[0u64..62u64],
+        @pool_ends[..],
+        5u64
+    );
+    assert_true(st_bounds.status == |baseline_and_domain_encoding|::ENC_OK && st_bounds.len == 113u64);
     assert_true(wire[0u64] == 0u8 && wire[1u64] == 0u8 && wire[112u64] == 1u8);
 
     // Negative twin 1: non-monotonic `ends` fails validation and rolls back encoder.
     mutable bad_ends: [u64; 3] = [25u64, 10u64, 30u64];
-    assert_true(!|enc|::required_outputs_validate(@pool_bytes[0u64..62u64], @bad_ends[..], 3u64));
-    mutable st_bad: |enc|::WireSliceState = |enc|::wire_slice_new(256u64);
-    |enc|::wire_slice_push_u8(@mutable st_bad, @mutable wire[..], 0x42u8);
-    |enc|::encode_required_outputs_slice(@mutable st_bad, @mutable wire[..], @pool_bytes[0u64..62u64], @bad_ends[..], 3u64);
-    assert_true(st_bad.status == |enc|::ENC_INVALID && st_bad.len == 1u64);
+    assert_true(!|baseline_and_domain_encoding|::required_outputs_validate(@pool_bytes[0u64..62u64], @bad_ends[..], 3u64));
+    mutable st_bad: |baseline_and_domain_encoding|::WireSliceState = |baseline_and_domain_encoding|::wire_slice_new(256u64);
+    |baseline_and_domain_encoding|::wire_slice_push_u8(@mutable st_bad, @mutable wire[..], 0x42u8);
+    |baseline_and_domain_encoding|::encode_required_outputs_slice(@mutable st_bad, @mutable wire[..], @pool_bytes[0u64..62u64], @bad_ends[..], 3u64);
+    assert_true(st_bad.status == |baseline_and_domain_encoding|::ENC_INVALID && st_bad.len == 1u64);
 
     // Negative twin 2: truncated wire stream fails closed with ENC_INVALID.
-    mutable st_ok2: |enc|::WireSliceState = |enc|::wire_slice_new(256u64);
-    |enc|::encode_required_outputs_slice(@mutable st_ok2, @mutable wire[..], @pool_bytes[0u64..62u64], @pool_ends[..], 5u64);
-    let dec_trunc: |enc|::RequiredOutputsDecodeResult = |enc|::decode_required_outputs_slice(
+    mutable st_ok2: |baseline_and_domain_encoding|::WireSliceState = |baseline_and_domain_encoding|::wire_slice_new(256u64);
+    |baseline_and_domain_encoding|::encode_required_outputs_slice(@mutable st_ok2, @mutable wire[..], @pool_bytes[0u64..62u64], @pool_ends[..], 5u64);
+    let dec_trunc: |baseline_and_domain_encoding|::RequiredOutputsDecodeResult = |baseline_and_domain_encoding|::decode_required_outputs_slice(
         @wire[0u64..109u64],
         0u64,
         @mutable dec_bytes[..],
         @mutable dec_ends[..]
     );
-    assert_true(dec_trunc.status == |enc|::ENC_INVALID);
+    assert_true(dec_trunc.status == |baseline_and_domain_encoding|::ENC_INVALID);
 
     // Negative twin 3: undersized decode buffers fail closed with ENC_OVERFLOW.
     mutable tiny_bytes: [u8; 40];
-    let dec_ovf_bytes: |enc|::RequiredOutputsDecodeResult = |enc|::decode_required_outputs_slice(
+    let dec_ovf_bytes: |baseline_and_domain_encoding|::RequiredOutputsDecodeResult = |baseline_and_domain_encoding|::decode_required_outputs_slice(
         @wire[0u64..110u64],
         0u64,
         @mutable tiny_bytes[..],
         @mutable dec_ends[..]
     );
-    assert_true(dec_ovf_bytes.status == |enc|::ENC_OVERFLOW);
+    assert_true(dec_ovf_bytes.status == |baseline_and_domain_encoding|::ENC_OVERFLOW);
 
     mutable tiny_ends: [u64; 4];
-    let dec_ovf_ends: |enc|::RequiredOutputsDecodeResult = |enc|::decode_required_outputs_slice(
+    let dec_ovf_ends: |baseline_and_domain_encoding|::RequiredOutputsDecodeResult = |baseline_and_domain_encoding|::decode_required_outputs_slice(
         @wire[0u64..110u64],
         0u64,
         @mutable dec_bytes[..],
         @mutable tiny_ends[..]
     );
-    assert_true(dec_ovf_ends.status == |enc|::ENC_OVERFLOW);
+    assert_true(dec_ovf_ends.status == |baseline_and_domain_encoding|::ENC_OVERFLOW);
 
     // Negative twin 4: push into undersized byte slice sets sticky ENC_OVERFLOW.
-    mutable ovf_state: |enc|::RequiredOutputsState = |enc|::required_outputs_new();
+    mutable ovf_state: |baseline_and_domain_encoding|::RequiredOutputsState = |baseline_and_domain_encoding|::required_outputs_new();
     mutable small_buf: [u8; 4];
-    |enc|::required_outputs_push(@mutable ovf_state, @mutable small_buf[..], @mutable tiny_ends[..], "toolong");
-    assert_true(ovf_state.status == |enc|::ENC_OVERFLOW && ovf_state.count == 0u64);
+    |baseline_and_domain_encoding|::required_outputs_push(@mutable ovf_state, @mutable small_buf[..], @mutable tiny_ends[..], "toolong");
+    assert_true(ovf_state.status == |baseline_and_domain_encoding|::ENC_OVERFLOW && ovf_state.count == 0u64);
 }

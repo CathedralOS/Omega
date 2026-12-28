@@ -31,20 +31,20 @@ machine linux_riscv64_entry_plan(
 
     machine physical(
         signature: |abi|::BoundarySignature,
-        argc: u64,
+        argument_count: u64,
         result: u64
     ) -> |abi|::BoundaryPlanResult {
         transition {
-            argc >= signature.shape_count || result >= signature.shape_count || argc >= 256 || result >= 256 -> reject(),
-            _ -> physical_shapes(signature.shapes[argc], signature.shapes[result])
+            argument_count >= signature.shape_count || result >= signature.shape_count || argument_count >= 256 || result >= 256 -> reject(),
+            _ -> physical_shapes(signature.shapes[argument_count], signature.shapes[result])
         }
     }
 
     machine physical_shapes(
-        argc: |abi|::ValueShape,
+        argument_count: |abi|::ValueShape,
         result: |abi|::ValueShape
     ) -> |abi|::BoundaryPlanResult {
-        let valid: bool8 = |shapes|::hosted_entry_integer_shape(@argc, 8) && |shapes|::hosted_entry_integer_shape(@result, 4);
+        let valid: bool8 = |shapes|::hosted_entry_integer_shape(@argument_count, 8) && |shapes|::hosted_entry_integer_shape(@result, 4);
         transition valid {
             true -> build_physical(),
             _ -> reject()
@@ -54,19 +54,19 @@ machine linux_riscv64_entry_plan(
     machine build_physical(
     ) -> |abi|::BoundaryPlanResult {
         mutable plan: |abi|::BoundaryEntryPlan;
-        mutable argc: |abi|::ValuePlacement;
-        argc.shape.class = |abi|::AbiValueClass::Integer;
-        argc.shape.byte_size = 8;
-        argc.shape.alignment = 8;
-        argc.location_count = 1;
-        argc.locations[0] = |abi|::ValueLocation::Stack {
+        mutable argument_count: |abi|::ValuePlacement;
+        argument_count.shape.class = |abi|::AbiValueClass::Integer;
+        argument_count.shape.byte_size = 8;
+        argument_count.shape.alignment = 8;
+        argument_count.location_count = 1;
+        argument_count.locations[0] = |abi|::ValueLocation::Stack {
             stack_byte_offset: 0,
             value_byte_offset: 0,
             byte_size: 8,
             alignment: 8
         };
         plan.call.parameter_count = 1;
-        plan.call.parameters[0] = argc;
+        plan.call.parameters[0] = argument_count;
         plan.call.has_result = true;
         plan.call.result = |shapes|::hosted_entry_named_word(4, |abi|::MachineRegister::RiscvX { index: 10 });
         plan.call.entry_control = |abi|::EntryControl::SupervisorCall {

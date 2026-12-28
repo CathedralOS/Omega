@@ -1,4 +1,4 @@
-use {native_abstract_operations}/abstract_operation_program.omg as ir;
+use {native_abstract_operations}/abstract_operation_program.omg;
 use {native_selected_instructions}/selected_instruction_program.omg as selected;
 use arithmetic_policies_and_shifts.omg as policies;
 
@@ -7,12 +7,12 @@ public machine normalization(
 ) -> u64 {
     |policies|::integer_carrier_normalization(
         |policies|::ScalarTypeDesc {
-            tag: match ty == |ir|::SCALAR_TYPE_BOOL {
+            tag: match ty == |abstract_operation_program|::SCALAR_TYPE_BOOL {
                 true -> |policies|::SCALAR_BOOL,
                 false -> |policies|::SCALAR_INT
             },
-            signed: |ir|::signed_integer(ty),
-            bits: |ir|::integer_bits(ty) as u64
+            signed: |abstract_operation_program|::signed_integer(ty),
+            bits: |abstract_operation_program|::integer_bits(ty) as u64
         }
     )
 }
@@ -46,8 +46,8 @@ public machine append_transfer(
     let outcome: bool8 = match at < si_instructions.length {
         false -> false,
         true -> {
-            let bits: u16 = |ir|::integer_bits(ty);
-            let signed: bool8 = |ir|::signed_integer(ty);
+            let bits: u16 = |abstract_operation_program|::integer_bits(ty);
+            let signed: bool8 = |abstract_operation_program|::signed_integer(ty);
             si_instructions[at] = |selected|::SelectedInstructionEntry {
                 opcode: |selected|::SEL_OP_COPY_I64,
                 register_class: register_class,
@@ -74,34 +74,34 @@ public machine append_transfer(
 
 machine extend(
     program: @mutable |selected|::SelectedInstructionProgram,
-    si_functions: @mutable [|selected|::SelectedFunctionEntry],
-    si_blocks: @mutable [|selected|::SelectedBlockEntry],
-    si_instructions: @mutable [|selected|::SelectedInstructionEntry],
-    si_terminators: @mutable [|selected|::SelectedTerminatorEntry],
+    selected_functions: @mutable [|selected|::SelectedFunctionEntry],
+    selected_blocks: @mutable [|selected|::SelectedBlockEntry],
+    selected_instructions: @mutable [|selected|::SelectedInstructionEntry],
+    selected_terminators: @mutable [|selected|::SelectedTerminatorEntry],
     si_trapping: @mutable [|selected|::TrappingInteger],
-    si_arg_vregs: @mutable [u64],
-    si_arg_param_bits: @mutable [u16],
+    selected_argument_virtual_registers: @mutable [u64],
+    selected_argument_parameter_bits: @mutable [u16],
     source: u64,
     result: u64,
     ty: u8
 ) -> bool8
-    requires si_functions.length == |selected|::MAX_SELECTED_FUNCTIONS
-    requires si_blocks.length == |selected|::MAX_SELECTED_BLOCKS
-    requires si_instructions.length == |selected|::MAX_SELECTED_INSTRUCTIONS
-    requires si_terminators.length == |selected|::MAX_SELECTED_BLOCKS
+    requires selected_functions.length == |selected|::MAX_SELECTED_FUNCTIONS
+    requires selected_blocks.length == |selected|::MAX_SELECTED_BLOCKS
+    requires selected_instructions.length == |selected|::MAX_SELECTED_INSTRUCTIONS
+    requires selected_terminators.length == |selected|::MAX_SELECTED_BLOCKS
     requires si_trapping.length == |selected|::MAX_SELECTED_TRAPPING
-    requires si_arg_vregs.length == |selected|::MAX_SELECTED_INSTRUCTIONS
-    requires si_arg_param_bits.length == |selected|::MAX_SELECTED_INSTRUCTIONS
+    requires selected_argument_virtual_registers.length == |selected|::MAX_SELECTED_INSTRUCTIONS
+    requires selected_argument_parameter_bits.length == |selected|::MAX_SELECTED_INSTRUCTIONS
 {
     source < |selected|::MAX_SELECTED_VREGS && result < |selected|::MAX_SELECTED_VREGS && append_transfer(
         program,
-        si_functions,
-        si_blocks,
-        si_instructions,
-        si_terminators,
+        selected_functions,
+        selected_blocks,
+        selected_instructions,
+        selected_terminators,
         si_trapping,
-        si_arg_vregs,
-        si_arg_param_bits,
+        selected_argument_virtual_registers,
+        selected_argument_parameter_bits,
         source,
         result,
         ty,
@@ -132,15 +132,15 @@ public machine normalize(
     requires si_arg_vregs.length == |selected|::MAX_SELECTED_INSTRUCTIONS
     requires si_arg_param_bits.length == |selected|::MAX_SELECTED_INSTRUCTIONS
 {
-    let bits: u16 = |ir|::integer_bits(ty);
-    let temp: u64 = $next;
+    let bits: u16 = |abstract_operation_program|::integer_bits(ty);
+    let temporary: u64 = $next;
     let outcome: u64 = match {
         bits == 0 || bits == 64 -> value,
-        temp >= |selected|::MAX_SELECTED_VREGS || !extend(program, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, value, temp, ty) ->
+        temporary >= |selected|::MAX_SELECTED_VREGS || !extend(program, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, value, temporary, ty) ->
             |selected|::MAX_SELECTED_VREGS,
         _ -> {
-            $next = temp + 1;
-            temp
+            $next = temporary + 1;
+            temporary
         }
     };
     outcome
@@ -168,7 +168,7 @@ public machine normalized_result(
     requires si_arg_vregs.length == |selected|::MAX_SELECTED_INSTRUCTIONS
     requires si_arg_param_bits.length == |selected|::MAX_SELECTED_INSTRUCTIONS
 {
-    let bits: u16 = |ir|::integer_bits(ty);
+    let bits: u16 = |abstract_operation_program|::integer_bits(ty);
     let outcome: bool8 = match {
         !narrow || bits == 0 || bits == 64 ->
             append(program, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, instruction),
@@ -220,7 +220,7 @@ public machine append(
         true -> {
             si_instructions[at] = $instruction;
             program.instruction_count = at + 1;
-            let op_bit: u8 = match instruction.opcode == |selected|::SEL_OP_CALL_DIRECT {
+            let operation_bit: u8 = match instruction.opcode == |selected|::SEL_OP_CALL_DIRECT {
                 true -> |selected|::SEL_BATCH_FLAG_DIRECT_CALL,
                 false ->
                     match instruction.opcode == |selected|::SEL_OP_STORE_MEM {
@@ -232,7 +232,7 @@ public machine append(
                 true -> |selected|::SEL_BATCH_FLAG_FLAGS,
                 false -> 0u8
             };
-            program.batch_op_flags = program.batch_op_flags | op_bit | flag_bit;
+            program.batch_op_flags = program.batch_op_flags | operation_bit | flag_bit;
             match program.vreg_count <= destination {
                 true -> {
                     program.vreg_count = destination + 1;

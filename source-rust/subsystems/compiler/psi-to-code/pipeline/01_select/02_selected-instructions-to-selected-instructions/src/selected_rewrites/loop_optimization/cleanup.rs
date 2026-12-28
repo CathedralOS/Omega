@@ -125,7 +125,7 @@ fn emit_widened_loop_returning_blocks(
         let iv_next_inst_id = SelectedInstructionId(next_instruction_id);
         let iv_next_vreg =
             push_virtual_register(function, iv_class, u64_scalar_type(), iv_next_inst_id, 1);
-        let iv_next_inst = build_instruction(
+        let iv_next_instruction = build_instruction(
             &mut next_instruction_id,
             SelectedInstructionKind::WrappingAddI64Immediate {
                 offset: step_offset,
@@ -135,7 +135,7 @@ fn emit_widened_loop_returning_blocks(
             environment,
             SelectedInstructionProvenance::default(),
         )?;
-        wide_body_instructions.push(iv_next_inst);
+        wide_body_instructions.push(iv_next_instruction);
         Some(iv_next_vreg)
     } else {
         None
@@ -195,7 +195,7 @@ fn emit_widened_loop_returning_blocks(
                 insert_id,
                 2,
             );
-            let insert_inst = build_instruction(
+            let insert_instruction = build_instruction(
                 &mut next_instruction_id,
                 SelectedInstructionKind::PackedInsertHigh128Of256Reg,
                 insert_key,
@@ -221,7 +221,7 @@ fn emit_widened_loop_returning_blocks(
             vreg_map.push((dst_op.virtual_register, paired_vreg));
             wide_body_instructions.push(load0);
             wide_body_instructions.push(load1);
-            wide_body_instructions.push(insert_inst);
+            wide_body_instructions.push(insert_instruction);
             continue;
         }
         if spec.role == WidenedOpRole::StridedStore {
@@ -309,7 +309,7 @@ fn emit_widened_loop_returning_blocks(
         }
 
         let constraint_row = environment.constraint(spec.constraint_key)?;
-        let inst_id = SelectedInstructionId(next_instruction_id);
+        let instruction_id = SelectedInstructionId(next_instruction_id);
         next_instruction_id += 1;
 
         let mut operands = Vec::with_capacity(original.operands.len());
@@ -319,13 +319,13 @@ fn emit_widened_loop_returning_blocks(
             .zip(constraint_row.operands.iter())
             .enumerate()
         {
-            let vreg = match orig_operand.access {
+            let virtual_register = match orig_operand.access {
                 RegisterOperandAccess::Def => {
                     let fresh_vreg = push_virtual_register(
                         function,
                         row_operand.class,
                         packed_vec256_scalar_type(),
-                        inst_id,
+                        instruction_id,
                         operand_position as u16,
                     );
                     vreg_map.push((orig_operand.virtual_register, fresh_vreg));
@@ -342,7 +342,7 @@ fn emit_widened_loop_returning_blocks(
             };
             operands.push(SelectedOperand {
                 operand: orig_operand.operand,
-                virtual_register: vreg,
+                virtual_register,
                 access: row_operand.access,
                 class: row_operand.class,
                 fixed_view: row_operand.fixed_view,
@@ -361,14 +361,14 @@ fn emit_widened_loop_returning_blocks(
             .cloned()
         {
             wide_memory_accesses.push(SelectedMemoryAccess {
-                instruction: inst_id,
+                instruction: instruction_id,
                 byte_count: existing_access.byte_count.saturating_mul(2),
                 ..existing_access
             });
         }
 
         wide_body_instructions.push(SelectedInstruction {
-            id: inst_id,
+            id: instruction_id,
             kind: spec.kind_256,
             constraint: spec.constraint_key,
             operands: operands.into(),
@@ -383,8 +383,8 @@ fn emit_widened_loop_returning_blocks(
     let Ok(wide_step_offset) = i32::try_from(wide_step) else {
         return None;
     };
-    let orig_step_inst = &original_body_instructions[candidate.step_instruction_index];
-    let wide_step_inst = build_instruction(
+    let original_step_instruction = &original_body_instructions[candidate.step_instruction_index];
+    let wide_step_instruction = build_instruction(
         &mut next_instruction_id,
         SelectedInstructionKind::WrappingAddI64Immediate {
             offset: wide_step_offset,
@@ -392,9 +392,9 @@ fn emit_widened_loop_returning_blocks(
         keys.add_i64_immediate,
         &[candidate.induction_variable, candidate.induction_variable],
         environment,
-        orig_step_inst.provenance.clone(),
+        original_step_instruction.provenance.clone(),
     )?;
-    wide_body_instructions.push(wide_step_inst);
+    wide_body_instructions.push(wide_step_instruction);
 
     let wide_body_jump = build_instruction(
         &mut next_instruction_id,
@@ -423,7 +423,7 @@ fn emit_widened_loop_returning_blocks(
             // Safe to run a 2-iteration wide body iff `index <= max_start`,
             // i.e. `index < max_start + 1` (or `!(index > max_start)`).
             let exclusive_cutoff = max_start.checked_add(1)?;
-            let compare_inst = build_instruction(
+            let compare_instruction = build_instruction(
                 &mut next_instruction_id,
                 SelectedInstructionKind::CompareI64Immediate {
                     immediate: IntegerValue::Unsigned(u128::from(exclusive_cutoff)),
@@ -433,7 +433,7 @@ fn emit_widened_loop_returning_blocks(
                 environment,
                 SelectedInstructionProvenance::default(),
             )?;
-            let branch_inst = build_instruction(
+            let branch_instruction = build_instruction(
                 &mut next_instruction_id,
                 SelectedInstructionKind::ConditionalBranchU64LessThan,
                 keys.conditional_branch,
@@ -444,9 +444,9 @@ fn emit_widened_loop_returning_blocks(
             new_blocks.push(SelectedBlock {
                 id: wide_guard_id,
                 origin: header_origin,
-                instructions: vec![compare_inst],
+                instructions: vec![compare_instruction],
                 terminator: SelectedTerminator::ConditionalBranchU64LessThan {
-                    instruction: branch_inst,
+                    instruction: branch_instruction,
                     when_less: edge_to(wide_body_id),
                     when_not_less: edge_to(candidate.header_block),
                 },
@@ -486,13 +486,13 @@ fn emit_widened_loop_returning_blocks(
             let sub_row = environment.constraint(keys.subtract_i64)?;
             let rem_class = sub_row.operands.get(2).map(|operand| operand.class)?;
             let rem_inst_id = SelectedInstructionId(next_instruction_id);
-            let remaining_reg =
+            let remaining_register =
                 push_virtual_register(function, rem_class, u64_scalar_type(), rem_inst_id, 2);
-            let sub_inst = build_instruction(
+            let subtraction_instruction = build_instruction(
                 &mut next_instruction_id,
                 SelectedInstructionKind::WrappingSubtractI64,
                 keys.subtract_i64,
-                &[limit_reg, candidate.induction_variable, remaining_reg],
+                &[limit_reg, candidate.induction_variable, remaining_register],
                 environment,
                 SelectedInstructionProvenance::default(),
             )?;
@@ -502,7 +502,7 @@ fn emit_widened_loop_returning_blocks(
                     immediate: IntegerValue::Unsigned(u128::from(wide_step)),
                 },
                 keys.compare_i64_immediate,
-                &[remaining_reg],
+                &[remaining_register],
                 environment,
                 SelectedInstructionProvenance::default(),
             )?;
@@ -517,7 +517,7 @@ fn emit_widened_loop_returning_blocks(
             new_blocks.push(SelectedBlock {
                 id: rem_block_id,
                 origin: header_origin,
-                instructions: vec![sub_inst, cmp_rem],
+                instructions: vec![subtraction_instruction, cmp_rem],
                 terminator: SelectedTerminator::ConditionalBranchU64LessThan {
                     instruction: branch_rem,
                     when_less: edge_to(candidate.header_block),

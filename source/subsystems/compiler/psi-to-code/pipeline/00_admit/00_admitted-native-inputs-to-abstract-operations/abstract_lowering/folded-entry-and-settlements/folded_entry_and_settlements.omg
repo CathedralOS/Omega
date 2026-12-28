@@ -8,8 +8,8 @@
 // - `folded_entry_and_settlements.omg`: settlement scoping and unified package entrypoints.
 
 use {omega}/language/core/math/nat.omg;
-use lowering/execution_planning.omg as ep;
-use lowering/folded_entry.omg as fe;
+use lowering/execution_planning.omg;
+use lowering/folded_entry.omg;
 
 public data SettlementRecord [copy] {
     requirement_identifier: u64;
@@ -72,8 +72,8 @@ machine count_retained_settlements(
         },
         false -> {
             let settlement: SettlementRecord = settlements[settlement_index];
-            let demanded: bool8 = |fe|::contains_identifier(demands, settlement.requirement_identifier, 0u64);
-            let boundary_executed: bool8 = !settlement.has_matched_boundary || |fe|::contains_identifier(
+            let demanded: bool8 = |folded_entry|::contains_identifier(demands, settlement.requirement_identifier, 0u64);
+            let boundary_executed: bool8 = !settlement.has_matched_boundary || |folded_entry|::contains_identifier(
                 executed_boundaries,
                 settlement.matched_boundary_identifier,
                 0u64
@@ -169,15 +169,15 @@ public machine scope_prepared_provider_admission(
 
 // 1. folded_entry.omg
 public machine fes_empty_body_binding(
-) -> |fe|::BodyBindingPair {
-    |fe|::empty_body_binding()
+) -> |folded_entry|::BodyBindingPair {
+    |folded_entry|::empty_body_binding()
 }
 
 public machine fes_body_binding_eq(
-    left: |fe|::BodyBindingPair,
-    right: |fe|::BodyBindingPair
+    left: |folded_entry|::BodyBindingPair,
+    right: |folded_entry|::BodyBindingPair
 ) -> bool8 {
-    |fe|::body_binding_eq(left, right)
+    |folded_entry|::body_binding_eq(left, right)
 }
 
 // 2. execution_planning.omg
@@ -187,7 +187,7 @@ public machine fes_validate_selected_execution_realization(
     has_realization_target: bool8,
     realization_target_hash: u64
 ) -> u64 {
-    |ep|::validate_selected_execution_realization(has_target_profile, target_profile_hash, has_realization_target, realization_target_hash)
+    |execution_planning|::validate_selected_execution_realization(has_target_profile, target_profile_hash, has_realization_target, realization_target_hash)
 }
 
 // 3. folded_entry_and_settlements.omg

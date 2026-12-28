@@ -9,7 +9,7 @@ use {build_entry}/host/dependencies/dependency_requests.omg as requests;
 use {compiler_source_to_psi}/source-syntax/source_syntax.omg as syntax;
 use {compiler_source_to_psi}/driver/source_batch/stages/parse_source_batch.omg as batch;
 use {omega_package_manager}/driver/staged_entry.omg as entries;
-use {omega_source}/source.omg as src;
+use {omega_source}/source.omg as source_tools;
 use {wire}/codec_bytes.omg as wire;
 use {wire}/record_views.omg as views;
 use arguments/build_inputs.omg as capture;
@@ -17,11 +17,11 @@ use project_build/inputs/build_inputs.omg as inventory;
 use project_build/inputs/build_sources.omg as sources;
 use project_build/planning/staged_entry.omg as staged;
 use read_file.omg as input;
-use {omega}/language/core/authority/filesystem_authority.omg as auth;
+use {omega}/language/core/authority/filesystem_authority.omg;
 use {omega}/language/core/collections/byte_observation.omg as bytes;
-use {system}/filesystem/filesystem.omg as fs;
+use {system}/filesystem/filesystem.omg;
 use {system}/filesystem/filesystem_host.omg as host_paths;
-use {system}/virtual_memory/virtual_memory.omg as vm;
+use {system}/virtual_memory/virtual_memory.omg;
 
 public data Result [copy] {
     case Refused(reason: |paths|::Resolution);
@@ -49,7 +49,7 @@ public machine retain(
     inputs: @mutable |sources|::Workspace,
     slabs: @mutable |hosted_pages|::PageStorage
 ) -> Result
-    reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
+    reaches |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
     blocks?
     terminates?
     crashes? Trap
@@ -125,7 +125,7 @@ public machine retain_external(
     inputs: @mutable |sources|::Workspace,
     slabs: @mutable |hosted_pages|::PageStorage
 ) -> Result
-    reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
+    reaches |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
     blocks?
     terminates?
     crashes? Trap
@@ -157,9 +157,9 @@ public machine retain_external(
                         !blocks? |inventory|::admits_import(child, @candidate[..entry.next_pos], cand_prefix) -> Result::Unavailable,
                         _ -> {
                             mutable collapsed: [u8; 4096];
-                            let collapsed_len: u64 = collapse_directory(@candidate[..length], cand_prefix, @mutable collapsed[..]);
-                            let end: u64 = match collapsed_len > 0 && collapsed_len <= collapsed.length {
-                                true -> blocks? resolve_directory(@collapsed[..collapsed_len], path),
+                            let collapsed_length: u64 = collapse_directory(@candidate[..length], cand_prefix, @mutable collapsed[..]);
+                            let end: u64 = match collapsed_length > 0 && collapsed_length <= collapsed.length {
+                                true -> blocks? resolve_directory(@collapsed[..collapsed_length], path),
                                 false -> 0
                             };
                             let root_prefix: u64 = match end <= path.length {
@@ -228,29 +228,34 @@ machine collapse_directory(
         component: u64,
         position: u64,
         walk: @mutable [u8],
-        walk_len: u64
+        walk_length: u64
     ) -> u64
-        requires start <= component && component <= position && position <= path.length && start <= walk_len && walk_len <= walk.length && walk.length == 4096
+        requires start <= component
+            && component <= position
+            && position <= path.length
+            && start <= walk_length
+            && walk_length <= walk.length
+            && walk.length == 4096
         terminates by path.length - position
     {
         let windows: bool8 = path.length > 0 && path[0] != 47u8;
         let outcome: u64 = match position < path.length && path[position] != 47u8 && !(windows && path[position] == 92u8) {
-            true -> step(path, start, component, position + 1, walk, walk_len),
+            true -> step(path, start, component, position + 1, walk, walk_length),
             false -> {
-                let seg_len: u64 = position - component;
-                let is_parent: bool8 = seg_len == 2 && position >= 2 && component <= position - 2 && path[component] == 46u8 && path[component + 1] == 46u8;
-                let is_dot: bool8 = seg_len == 1 && component < position && path[component] == 46u8;
-                let next_len: u64 = match {
-                    seg_len == 0 || is_dot -> walk_len,
-                    is_parent -> pop_component(@walk[..], start, walk_len, windows),
-                    _ -> append_component(path, component, seg_len, walk, start, walk_len, windows)
+                let segment_length: u64 = position - component;
+                let is_parent: bool8 = segment_length == 2 && position >= 2 && component <= position - 2 && path[component] == 46u8 && path[component + 1] == 46u8;
+                let is_dot: bool8 = segment_length == 1 && component < position && path[component] == 46u8;
+                let next_length: u64 = match {
+                    segment_length == 0 || is_dot -> walk_length,
+                    is_parent -> pop_component(@walk[..], start, walk_length, windows),
+                    _ -> append_component(path, component, segment_length, walk, start, walk_length, windows)
                 };
-                match next_len > walk.length || next_len < start {
+                match next_length > walk.length || next_length < start {
                     true -> 0,
                     false ->
                         match position < path.length {
-                            true -> step(path, start, position + 1, position + 1, walk, next_len),
-                            false -> next_len
+                            true -> step(path, start, position + 1, position + 1, walk, next_length),
+                            false -> next_length
                         }
                 }
             }
@@ -283,21 +288,21 @@ machine collapse_directory(
     machine append_component(
         source: @[u8],
         comp: u64,
-        seg_len: u64,
+        segment_length: u64,
         destination: @mutable [u8],
         start: u64,
         byte_length: u64,
         windows: bool8
     ) -> u64
         requires comp <= source.length
-            && seg_len <= source.length - comp
+            && segment_length <= source.length - comp
             && start <= byte_length
             && byte_length <= destination.length
             && destination.length == 4096
     {
         let outcome: u64 = match byte_length > start {
             true -> {
-                match byte_length < destination.length && seg_len <= destination.length - (byte_length + 1) {
+                match byte_length < destination.length && segment_length <= destination.length - (byte_length + 1) {
                     false -> 4097,
                     true -> {
                         destination[byte_length] = match windows {
@@ -305,17 +310,17 @@ machine collapse_directory(
                             false -> 47u8
                         };
                         let write_start: u64 = byte_length + 1;
-                        copy_seg(source, comp, destination, write_start, 0, seg_len);
-                        write_start + seg_len
+                        copy_seg(source, comp, destination, write_start, 0, segment_length);
+                        write_start + segment_length
                     }
                 }
             },
             false -> {
-                match seg_len <= destination.length - byte_length {
+                match segment_length <= destination.length - byte_length {
                     false -> 4097,
                     true -> {
-                        copy_seg(source, comp, destination, byte_length, 0, seg_len);
-                        byte_length + seg_len
+                        copy_seg(source, comp, destination, byte_length, 0, segment_length);
+                        byte_length + segment_length
                     }
                 }
             }
@@ -326,18 +331,22 @@ machine collapse_directory(
             source: @[u8],
             comp: u64,
             destination: @mutable [u8],
-            out: u64,
+            output: u64,
             offset: u64,
             count: u64
         )
-            requires offset <= count && comp <= source.length && count <= source.length - comp && out <= destination.length && count <= destination.length - out
+            requires offset <= count
+                && comp <= source.length
+                && count <= source.length - comp
+                && output <= destination.length
+                && count <= destination.length - output
             terminates by count - offset
         {
             match offset < count {
                 false -> {},
                 true -> {
-                    destination[out + offset] = source[comp + offset];
-                    copy_seg(source, comp, destination, out, offset + 1, count)
+                    destination[output + offset] = source[comp + offset];
+                    copy_seg(source, comp, destination, output, offset + 1, count)
                 }
             };
         }
@@ -348,7 +357,7 @@ machine resolve_directory(
     candidate: @[u8],
     path: @mutable [u8]
 ) -> u64
-    reaches |auth|::FilesystemMetadataQuery
+    reaches |filesystem_authority|::FilesystemMetadataQuery
     blocks?
 {
     let outcome: u64 = match |bytes|::no_nul(candidate) {
@@ -363,11 +372,11 @@ machine checked_directory(
     path: @mutable [u8]
 ) -> u64
     requires |bytes|::no_nul(candidate)
-    reaches |auth|::FilesystemMetadataQuery
+    reaches |filesystem_authority|::FilesystemMetadataQuery
     blocks?
 {
-    let outcome: u64 = match blocks? |fs|::Filesystem::canonicalize(candidate as + |host_paths|::Path, path) {
-        |fs|::UnitResult::Ok -> |staged|::terminated_length(path, 0),
+    let outcome: u64 = match blocks? |filesystem|::Filesystem::canonicalize(candidate as + |host_paths|::Path, path) {
+        |filesystem|::UnitResult::Ok -> |staged|::terminated_length(path, 0),
         _ -> 0
     };
     outcome
@@ -387,7 +396,7 @@ machine capture_entry(
     slabs: @mutable |hosted_pages|::PageStorage
 ) -> Result
     requires start <= end && end <= path.length
-    reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
+    reaches |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
     blocks?
     terminates?
     crashes? Trap
@@ -425,7 +434,7 @@ machine load(
     inputs: @mutable |sources|::Workspace,
     slabs: @mutable |hosted_pages|::PageStorage
 ) -> |batch|::BatchResult
-    reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
+    reaches |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
     blocks?
     terminates?
     crashes? Trap
@@ -440,9 +449,9 @@ machine load(
                 length == 0 || length > storage.length -> |batch|::BatchResult::InvalidSource,
                 _ -> {
                     let source: @[u8] = @storage[..length];
-                    match |src|::validate_source_encoding(source) {
-                        |src|::SourceEncoding::Invalid { .. } -> |batch|::BatchResult::InvalidSource,
-                        |src|::SourceEncoding::Valid -> {
+                    match |source_tools|::validate_source_encoding(source) {
+                        |source_tools|::SourceEncoding::Invalid { .. } -> |batch|::BatchResult::InvalidSource,
+                        |source_tools|::SourceEncoding::Valid -> {
                             let status: |syntax|::ParseResult = |syntax|::parse_text(source, parsed);
                             match status {
                                 |syntax|::ParseResult::Complete ->

@@ -3,20 +3,20 @@
 // AlphaBootstrap non-panicking refusal, provenance validation, and
 // `InstalledInterruptStackRequirement` checked arithmetic tests.
 
-use {backend_target}/target_profile.omg as tp;
-use {omega_record_storage}/limits.omg as lim;
-use {omega_record_storage}/reader.omg as rr;
-use {omega_record_storage}/writer.omg as rw;
+use {backend_target}/target_profile.omg;
+use {omega_record_storage}/limits.omg;
+use {omega_record_storage}/reader.omg;
+use {omega_record_storage}/writer.omg;
 use {psi_program_identity}/identity.omg as pid;
-use {wire}/codec_bytes.omg as cb;
+use {wire}/codec_bytes.omg;
 use environment.omg as env;
-use interrupt_stack.omg as ist;
-use review.omg as rev;
+use interrupt_stack.omg;
+use review.omg;
 use conditions.omg as entry;
 
 public data ConditionsTestBufs {
-    writer: |rw|::RecordWriter;
-    reader: |rr|::RecordReader;
+    writer: |writer|::RecordWriter;
+    reader: |reader|::RecordReader;
     rows: [|env|::InstallationEnvironmentAssumption; 4];
     raw_in: [u8; 512];
     raw_out: [u8; 512];
@@ -35,8 +35,8 @@ public data ConditionsTestFn = machine(bufs: @mutable ConditionsTestBufs) crashe
 public machine with_conditions_bufs<const Test: ConditionsTestFn>()
     crashes? Trap
 {
-    mutable bufs: ConditionsTestBufs;
-    Test(@mutable bufs);
+    mutable buffers: ConditionsTestBufs;
+    Test(@mutable buffers);
 }
 
 machine require_true(
@@ -68,7 +68,7 @@ machine bytes_eq_range(
     b_end: u64
 ) -> bool8 {
     transition a_start <= a_end && a_end <= left_slice.length && b_start <= b_end && b_end <= bytes.length {
-        true -> |tp|::bytes_eq(@left_slice[a_start..a_end], @bytes[b_start..b_end]),
+        true -> |target_profile|::bytes_eq(@left_slice[a_start..a_end], @bytes[b_start..b_end]),
         _ -> false
     }
 }
@@ -100,13 +100,13 @@ machine all_bytes_equal(
 }
 
 machine write_fill32(
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     position: u64,
     value: u8
 ) -> u64
-    requires position <= out.length && out.length - position >= 32u64
+    requires position <= output_bytes.length && output_bytes.length - position >= 32u64
 {
-    walk(@mutable out[position..(position + 32u64)], value, 0u64);
+    walk(@mutable output_bytes[position..(position + 32u64)], value, 0u64);
     position + 32u64
 
     machine walk(
@@ -135,55 +135,55 @@ machine write_fill32(
 machine build_review_bytes(
     condition: u8,
     profile_tag: u16,
-    out: @mutable [u8]
+    output_bytes: @mutable [u8]
 ) -> u64
-    requires out.length >= 256u64
+    requires output_bytes.length >= 256u64
 {
-    let first_value: |cb|::WriteResult = |cb|::write_bytes(out, 0u64, "OMGINST2");
-    let c1: [u8; 8] = |cb|::u64_to_le_bytes(1u64);
-    let second_value: |cb|::WriteResult = |cb|::write_bytes(out, first_value.next_pos, @c1[..]);
-    let cond_b: [u8; 1] = [condition];
-    let r2: |cb|::WriteResult = |cb|::write_bytes(out, second_value.next_pos, @cond_b[..]);
-    let vm: [u8; 2] = |cb|::u16_to_le_bytes(|pid|::VOCABULARY_MARKER_CURRENT);
-    let r3: |cb|::WriteResult = |cb|::write_bytes(out, r2.next_pos, @vm[..]);
-    let p4: u64 = match r3.next_pos <= out.length && out.length - r3.next_pos >= 32u64 {
-        true -> write_fill32(out, r3.next_pos, 3u8),
-        _ -> r3.next_pos
+    let field_write_0: |codec_bytes|::WriteResult = |codec_bytes|::write_bytes(output_bytes, 0u64, "OMGINST2");
+    let c1: [u8; 8] = |codec_bytes|::u64_to_le_bytes(1u64);
+    let field_write_1: |codec_bytes|::WriteResult = |codec_bytes|::write_bytes(output_bytes, field_write_0.next_pos, @c1[..]);
+    let condition_b: [u8; 1] = [condition];
+    let after_writing_condition_b: |codec_bytes|::WriteResult = |codec_bytes|::write_bytes(output_bytes, field_write_1.next_pos, @condition_b[..]);
+    let vm: [u8; 2] = |codec_bytes|::u16_to_le_bytes(|pid|::VOCABULARY_MARKER_CURRENT);
+    let after_writing_vm: |codec_bytes|::WriteResult = |codec_bytes|::write_bytes(output_bytes, after_writing_condition_b.next_pos, @vm[..]);
+    let p4: u64 = match after_writing_vm.next_pos <= output_bytes.length && output_bytes.length - after_writing_vm.next_pos >= 32u64 {
+        true -> write_fill32(output_bytes, after_writing_vm.next_pos, 3u8),
+        _ -> after_writing_vm.next_pos
     };
-    let pt: [u8; 2] = |cb|::u16_to_le_bytes(profile_tag);
-    let r5: |cb|::WriteResult = |cb|::write_bytes(out, p4, @pt[..]);
-    let e9: [u8; 8] = |cb|::u64_to_le_bytes(9u64);
-    let r6: |cb|::WriteResult = |cb|::write_bytes(out, r5.next_pos, @e9[..]);
-    let i17: [u8; 8] = |cb|::u64_to_le_bytes(17u64);
-    let r7: |cb|::WriteResult = |cb|::write_bytes(out, r6.next_pos, @i17[..]);
+    let pt: [u8; 2] = |codec_bytes|::u16_to_le_bytes(profile_tag);
+    let after_writing_pt: |codec_bytes|::WriteResult = |codec_bytes|::write_bytes(output_bytes, p4, @pt[..]);
+    let e9: [u8; 8] = |codec_bytes|::u64_to_le_bytes(9u64);
+    let field_write_6: |codec_bytes|::WriteResult = |codec_bytes|::write_bytes(output_bytes, after_writing_pt.next_pos, @e9[..]);
+    let i17: [u8; 8] = |codec_bytes|::u64_to_le_bytes(17u64);
+    let field_write_7: |codec_bytes|::WriteResult = |codec_bytes|::write_bytes(output_bytes, field_write_6.next_pos, @i17[..]);
     let third_value: [u8; 1] = [0u8];
-    let r8: |cb|::WriteResult = |cb|::write_bytes(out, r7.next_pos, @third_value[..]);
+    let r8: |codec_bytes|::WriteResult = |codec_bytes|::write_bytes(output_bytes, field_write_7.next_pos, @third_value[..]);
     let p9: u64 = match condition == 1u8 {
-        true -> |cb|::write_bytes(out, r8.next_pos, @third_value[..]).next_pos,
+        true -> |codec_bytes|::write_bytes(output_bytes, r8.next_pos, @third_value[..]).next_pos,
         _ -> r8.next_pos
     };
-    let p10: u64 = match p9 <= out.length && out.length - p9 >= 32u64 {
-        true -> write_fill32(out, p9, 8u8),
+    let p10: u64 = match p9 <= output_bytes.length && output_bytes.length - p9 >= 32u64 {
+        true -> write_fill32(output_bytes, p9, 8u8),
         _ -> p9
     };
-    let s1_len: [u8; 8] = |cb|::u64_to_le_bytes(17u64);
-    let r11: |cb|::WriteResult = |cb|::write_bytes(out, p10, @s1_len[..]);
-    let r12: |cb|::WriteResult = |cb|::write_bytes(out, r11.next_pos, "published machine");
-    let s2_len: [u8; 8] = |cb|::u64_to_le_bytes(13u64);
-    let r13: |cb|::WriteResult = |cb|::write_bytes(out, r12.next_pos, @s2_len[..]);
-    let r14: |cb|::WriteResult = |cb|::write_bytes(out, r13.next_pos, "caller review");
-    r14.next_pos
+    let s1_length: [u8; 8] = |codec_bytes|::u64_to_le_bytes(17u64);
+    let after_writing_s1_length: |codec_bytes|::WriteResult = |codec_bytes|::write_bytes(output_bytes, p10, @s1_length[..]);
+    let field_write_12: |codec_bytes|::WriteResult = |codec_bytes|::write_bytes(output_bytes, after_writing_s1_length.next_pos, "published machine");
+    let s2_length: [u8; 8] = |codec_bytes|::u64_to_le_bytes(13u64);
+    let after_writing_s2_length: |codec_bytes|::WriteResult = |codec_bytes|::write_bytes(output_bytes, field_write_12.next_pos, @s2_length[..]);
+    let field_write_14: |codec_bytes|::WriteResult = |codec_bytes|::write_bytes(output_bytes, after_writing_s2_length.next_pos, "caller review");
+    field_write_14.next_pos
 }
 
 machine decode_raw_in(
-    bufs: @mutable ConditionsTestBufs,
+    buffers: @mutable ConditionsTestBufs,
     length: u64,
-    host: |tp|::NativeTarget
-) -> |rev|::DecodeAssumptionsResult
+    host: |target_profile|::NativeTarget
+) -> |review|::DecodeAssumptionsResult
     crashes? Trap
 {
     transition length <= 512u64 {
-        true -> |rev|::decode_installation_assumptions(@bufs.raw_in[0u64..length], host, @mutable bufs.reader, @mutable bufs.rows[..]),
+        true -> |review|::decode_installation_assumptions(@buffers.raw_in[0u64..length], host, @mutable buffers.reader, @mutable buffers.rows[..]),
         _ -> {
             crash Trap;
         }
@@ -198,7 +198,7 @@ machine verify_case_roundtrip(
 )
     crashes? Trap
 {
-    let host: |tp|::NativeTarget = |tp|::target_linux_x64();
+    let host: |target_profile|::NativeTarget = |target_profile|::target_linux_x64();
     let length: u64 = build_review_bytes(condition, tag, @mutable bufs.raw_in[..]);
     transition length > 16u64 && length <= 512u64 {
         true -> run_checked(bufs, condition, expected_profile, host, length),
@@ -208,61 +208,66 @@ machine verify_case_roundtrip(
     }
 
     machine run_checked(
-        bufs: @mutable ConditionsTestBufs,
+        buffers: @mutable ConditionsTestBufs,
         condition: u8,
         expected_profile: u8,
-        host: |tp|::NativeTarget,
+        host: |target_profile|::NativeTarget,
         length: u64
     )
         requires length > 16u64 && length <= 512u64
         crashes? Trap
     {
-        let dec: |rev|::DecodeAssumptionsResult = |rev|::decode_installation_assumptions(
-            @bufs.raw_in[0u64..length],
+        let dec: |review|::DecodeAssumptionsResult = |review|::decode_installation_assumptions(
+            @buffers.raw_in[0u64..length],
             host,
-            @mutable bufs.reader,
-            @mutable bufs.rows[..]
+            @mutable buffers.reader,
+            @mutable buffers.rows[..]
         );
-        require_true(dec.code == |rev|::REVIEW_OK);
+        require_true(dec.code == |review|::REVIEW_OK);
         require_true(dec.row_count == 1u64);
-        require_true(bufs.rows[0].condition_tag == condition);
-        require_true(bufs.rows[0].profile == expected_profile);
-        require_true(bufs.rows[0].entry == 9u64);
-        require_true(bufs.rows[0].installation == 17u64);
-        require_true(all_bytes_equal(@bufs.rows[0].psi.program_fingerprint.bytes, 3u8));
-        require_true(all_bytes_equal(@bufs.rows[0].environment_description_sha256, 8u8));
+        require_true(buffers.rows[0].condition_tag == condition);
+        require_true(buffers.rows[0].profile == expected_profile);
+        require_true(buffers.rows[0].entry == 9u64);
+        require_true(buffers.rows[0].installation == 17u64);
+        require_true(all_bytes_equal(@buffers.rows[0].psi.program_fingerprint.bytes, 3u8));
+        require_true(all_bytes_equal(@buffers.rows[0].environment_description_sha256, 8u8));
         require_true(bytes_eq_range(
-            @bufs.raw_in[0u64..length],
-            bufs.rows[0].source_provenance.start,
-            bufs.rows[0].source_provenance.end,
+            @buffers.raw_in[0u64..length],
+            buffers.rows[0].source_provenance.start,
+            buffers.rows[0].source_provenance.end,
             "published machine",
             0u64,
             17u64
         ));
         require_true(bytes_eq_range(
-            @bufs.raw_in[0u64..length],
-            bufs.rows[0].caller_provenance.start,
-            bufs.rows[0].caller_provenance.end,
+            @buffers.raw_in[0u64..length],
+            buffers.rows[0].caller_provenance.start,
+            buffers.rows[0].caller_provenance.end,
             "caller review",
             0u64,
             13u64
         ));
-        let enc: |rev|::ReviewStatus = |rev|::encode_installation_assumptions(
-            @bufs.rows[..],
+        let enc: |review|::ReviewStatus = |review|::encode_installation_assumptions(
+            @buffers.rows[..],
             1u64,
-            @bufs.raw_in[0u64..length],
+            @buffers.raw_in[0u64..length],
             host,
-            @mutable bufs.writer,
-            @mutable bufs.raw_out[..]
+            @mutable buffers.writer,
+            @mutable buffers.raw_out[..]
         );
-        require_true(enc.code == |rev|::REVIEW_OK);
+        require_true(enc.code == |review|::REVIEW_OK);
         require_true(enc.bytes_written == length);
-        require_true(bytes_eq_range(@bufs.raw_out[..], 0u64, enc.bytes_written, @bufs.raw_in[..], 0u64, length));
-        |rw|::rw_init(@mutable bufs.writer, |lim|::record_limits_default());
-        let emb: |rev|::ReviewStatus = |rev|::write_assumption(@bufs.rows[0], @bufs.raw_in[0u64..length], @mutable bufs.writer, @mutable bufs.embed_out[..]);
-        require_true(emb.code == |rev|::REVIEW_OK);
+        require_true(bytes_eq_range(@buffers.raw_out[..], 0u64, enc.bytes_written, @buffers.raw_in[..], 0u64, length));
+        |writer|::rw_init(@mutable buffers.writer, |limits|::record_limits_default());
+        let emb: |review|::ReviewStatus = |review|::write_assumption(
+            @buffers.rows[0],
+            @buffers.raw_in[0u64..length],
+            @mutable buffers.writer,
+            @mutable buffers.embed_out[..]
+        );
+        require_true(emb.code == |review|::REVIEW_OK);
         require_true(emb.bytes_written == length - 16u64);
-        require_true(bytes_eq_range(@bufs.embed_out[..], 0u64, emb.bytes_written, @bufs.raw_in[..], 16u64, length));
+        require_true(bytes_eq_range(@buffers.embed_out[..], 0u64, emb.bytes_written, @buffers.raw_in[..], 16u64, length));
     }
 }
 
@@ -272,8 +277,8 @@ public machine test_review_rows_reencode_exactly_and_embed_without_header(
     satisfies InstallationConditionsTests::run
     crashes? Trap
 {
-    verify_case_roundtrip(bufs, 0u8, 5u16, |tp|::PROFILE_UEFI_X64);
-    verify_case_roundtrip(bufs, 1u8, 2u16, |tp|::PROFILE_LINUX_X64);
+    verify_case_roundtrip(bufs, 0u8, 5u16, |target_profile|::PROFILE_UEFI_X64);
+    verify_case_roundtrip(bufs, 1u8, 2u16, |target_profile|::PROFILE_LINUX_X64);
 }
 
 public machine test_reject_foreign_incomplete_and_invalid_review_records(
@@ -282,32 +287,32 @@ public machine test_reject_foreign_incomplete_and_invalid_review_records(
     satisfies InstallationConditionsTests::run
     crashes? Trap
 {
-    let host: |tp|::NativeTarget = |tp|::target_linux_x64();
+    let host: |target_profile|::NativeTarget = |target_profile|::target_linux_x64();
 
-    let old_len: u64 = build_review_bytes(0u8, 5u16, @mutable bufs.raw_in[..]);
+    let old_length: u64 = build_review_bytes(0u8, 5u16, @mutable bufs.raw_in[..]);
     bufs.raw_in[7] = 0x31u8;
-    let old: |rev|::DecodeAssumptionsResult = decode_raw_in(bufs, old_len, host);
-    require_true(old.code == |rev|::REVIEW_ERR_FOREIGN_SCHEMA);
+    let old: |review|::DecodeAssumptionsResult = decode_raw_in(bufs, old_length, host);
+    require_true(old.code == |review|::REVIEW_ERR_FOREIGN_SCHEMA);
 
-    let zero_len: u64 = build_review_bytes(0u8, 0u16, @mutable bufs.raw_in[..]);
-    let zero: |rev|::DecodeAssumptionsResult = decode_raw_in(bufs, zero_len, host);
-    require_true(zero.code == |rev|::REVIEW_ERR_UNKNOWN_PROFILE);
+    let zero_length: u64 = build_review_bytes(0u8, 0u16, @mutable bufs.raw_in[..]);
+    let zero: |review|::DecodeAssumptionsResult = decode_raw_in(bufs, zero_length, host);
+    require_true(zero.code == |review|::REVIEW_ERR_UNKNOWN_PROFILE);
 
     // Corrupt magic header byte.
     let len0: u64 = build_review_bytes(0u8, 5u16, @mutable bufs.raw_in[..]);
     bufs.raw_in[0] = 0u8;
-    let d0: |rev|::DecodeAssumptionsResult = decode_raw_in(bufs, len0, host);
-    require_true(d0.code == |rev|::REVIEW_ERR_FOREIGN_SCHEMA);
+    let raw_in_decode_result_0: |review|::DecodeAssumptionsResult = decode_raw_in(bufs, len0, host);
+    require_true(raw_in_decode_result_0.code == |review|::REVIEW_ERR_FOREIGN_SCHEMA);
 
     // Trailing byte and truncated input rejected.
     let len1: u64 = build_review_bytes(0u8, 5u16, @mutable bufs.raw_in[..]);
     match len1 > 16u64 && len1 < 511u64 {
         true -> {
             bufs.raw_in[len1] = 0u8;
-            let d1: |rev|::DecodeAssumptionsResult = decode_raw_in(bufs, len1 + 1u64, host);
-            require_true(d1.code == |rev|::REVIEW_ERR_RECORD);
-            let d2: |rev|::DecodeAssumptionsResult = decode_raw_in(bufs, len1 - 1u64, host);
-            require_true(d2.code == |rev|::REVIEW_ERR_RECORD);
+            let raw_in_decode_result_1: |review|::DecodeAssumptionsResult = decode_raw_in(bufs, len1 + 1u64, host);
+            require_true(raw_in_decode_result_1.code == |review|::REVIEW_ERR_RECORD);
+            let raw_in_decode_result_2: |review|::DecodeAssumptionsResult = decode_raw_in(bufs, len1 - 1u64, host);
+            require_true(raw_in_decode_result_2.code == |review|::REVIEW_ERR_RECORD);
         },
         _ -> {
             crash Trap;
@@ -316,32 +321,32 @@ public machine test_reject_foreign_incomplete_and_invalid_review_records(
 
     // Unknown condition tag 2 rejected.
     let len3: u64 = build_review_bytes(2u8, 1u16, @mutable bufs.raw_in[..]);
-    let d3: |rev|::DecodeAssumptionsResult = decode_raw_in(bufs, len3, host);
-    require_true(d3.code == |rev|::REVIEW_ERR_UNKNOWN_CONDITION);
+    let raw_in_decode_result_3: |review|::DecodeAssumptionsResult = decode_raw_in(bufs, len3, host);
+    require_true(raw_in_decode_result_3.code == |review|::REVIEW_ERR_UNKNOWN_CONDITION);
 
     // Non-x86-64 targets rejected for InterruptDelivery: LinuxArm64, AlphaBootstrap, WindowsArm64, Wasm32Wasi.
     let len4: u64 = build_review_bytes(1u8, 1u16, @mutable bufs.raw_in[..]);
-    let d4: |rev|::DecodeAssumptionsResult = decode_raw_in(bufs, len4, host);
-    require_true(d4.code == |rev|::REVIEW_ERR_INVALID_DESCRIPTION);
-    require_true(d4.detail == |env|::DESC_ERR_NON_X86_64_TARGET);
+    let raw_in_decode_result_4: |review|::DecodeAssumptionsResult = decode_raw_in(bufs, len4, host);
+    require_true(raw_in_decode_result_4.code == |review|::REVIEW_ERR_INVALID_DESCRIPTION);
+    require_true(raw_in_decode_result_4.detail == |env|::DESC_ERR_NON_X86_64_TARGET);
 
     let len5: u64 = build_review_bytes(1u8, 8u16, @mutable bufs.raw_in[..]);
-    let d5: |rev|::DecodeAssumptionsResult = decode_raw_in(bufs, len5, host);
-    require_true(d5.code == |rev|::REVIEW_ERR_INVALID_DESCRIPTION);
-    require_true(d5.detail == |env|::DESC_ERR_NON_X86_64_TARGET);
+    let raw_in_decode_result_5: |review|::DecodeAssumptionsResult = decode_raw_in(bufs, len5, host);
+    require_true(raw_in_decode_result_5.code == |review|::REVIEW_ERR_INVALID_DESCRIPTION);
+    require_true(raw_in_decode_result_5.detail == |env|::DESC_ERR_NON_X86_64_TARGET);
 
     let len6: u64 = build_review_bytes(1u8, 10u16, @mutable bufs.raw_in[..]);
-    let d6: |rev|::DecodeAssumptionsResult = decode_raw_in(bufs, len6, host);
-    require_true(d6.code == |rev|::REVIEW_ERR_INVALID_DESCRIPTION);
+    let raw_in_decode_result_6: |review|::DecodeAssumptionsResult = decode_raw_in(bufs, len6, host);
+    require_true(raw_in_decode_result_6.code == |review|::REVIEW_ERR_INVALID_DESCRIPTION);
 
     let len7: u64 = build_review_bytes(1u8, 11u16, @mutable bufs.raw_in[..]);
-    let d7: |rev|::DecodeAssumptionsResult = decode_raw_in(bufs, len7, host);
-    require_true(d7.code == |rev|::REVIEW_ERR_INVALID_DESCRIPTION);
+    let raw_in_decode_result_7: |review|::DecodeAssumptionsResult = decode_raw_in(bufs, len7, host);
+    require_true(raw_in_decode_result_7.code == |review|::REVIEW_ERR_INVALID_DESCRIPTION);
 
     // Out-of-bounds profile tag rejected.
-    let len8: u64 = build_review_bytes(0u8, |rev|::REVIEW_PROFILE_COUNT + 1u16, @mutable bufs.raw_in[..]);
-    let d8: |rev|::DecodeAssumptionsResult = decode_raw_in(bufs, len8, host);
-    require_true(d8.code == |rev|::REVIEW_ERR_UNKNOWN_PROFILE);
+    let len8: u64 = build_review_bytes(0u8, |review|::REVIEW_PROFILE_COUNT + 1u16, @mutable bufs.raw_in[..]);
+    let raw_in_decode_result_8: |review|::DecodeAssumptionsResult = decode_raw_in(bufs, len8, host);
+    require_true(raw_in_decode_result_8.code == |review|::REVIEW_ERR_UNKNOWN_PROFILE);
 
     // Failed read_assumption mid-record (bad interval byte) leaves out_row untouched.
     let len9: u64 = build_review_bytes(0u8, 5u16, @mutable bufs.raw_in[..]);
@@ -350,11 +355,11 @@ public machine test_reject_foreign_incomplete_and_invalid_review_records(
             // Offset 16 = start of row: 1(cond) + 2(vm) + 32(fp) + 2(profile) + 8(entry) + 8(inst) = 53 -> offset 69 is interval byte.
             bufs.raw_in[69] = 7u8;
             bufs.rows[0].entry = 4242u64;
-            let init_r: |lim|::RecordStatus = |rr|::rr_init(@mutable bufs.reader, len9, |lim|::record_limits_default());
-            require_true(init_r.code == |lim|::REC_OK);
-            let _hdr_t: |rr|::TakeResult = |rr|::rr_take(@mutable bufs.reader, @bufs.raw_in[0u64..len9], 16u64);
-            let bad_read: |rev|::ReviewStatus = |rev|::read_assumption(@mutable bufs.reader, @bufs.raw_in[0u64..len9], @mutable bufs.rows[0]);
-            require_true(bad_read.code == |rev|::REVIEW_ERR_UNKNOWN_INTERVAL);
+            let init_r: |limits|::RecordStatus = |reader|::rr_init(@mutable bufs.reader, len9, |limits|::record_limits_default());
+            require_true(init_r.code == |limits|::REC_OK);
+            let _hdr_t: |reader|::TakeResult = |reader|::rr_take(@mutable bufs.reader, @bufs.raw_in[0u64..len9], 16u64);
+            let bad_read: |review|::ReviewStatus = |review|::read_assumption(@mutable bufs.reader, @bufs.raw_in[0u64..len9], @mutable bufs.rows[0]);
+            require_true(bad_read.code == |review|::REVIEW_ERR_UNKNOWN_INTERVAL);
             require_true(bufs.rows[0].entry == 4242u64);
         },
         _ -> {
@@ -363,42 +368,42 @@ public machine test_reject_foreign_incomplete_and_invalid_review_records(
     };
 
     // Encode and write_assumption reject zero IDs, foreign vocabulary, and invalid intervals without writing bytes.
-    let good_len: u64 = build_review_bytes(0u8, 5u16, @mutable bufs.raw_in[..]);
-    match good_len > 16u64 && good_len <= 512u64 {
+    let good_length: u64 = build_review_bytes(0u8, 5u16, @mutable bufs.raw_in[..]);
+    match good_length > 16u64 && good_length <= 512u64 {
         true -> {
-            let dec_good: |rev|::DecodeAssumptionsResult = decode_raw_in(bufs, good_len, host);
-            require_true(dec_good.code == |rev|::REVIEW_OK);
+            let dec_good: |review|::DecodeAssumptionsResult = decode_raw_in(bufs, good_length, host);
+            require_true(dec_good.code == |review|::REVIEW_OK);
 
             bufs.rows[0].entry = 0u64;
-            |rw|::rw_init(@mutable bufs.writer, |lim|::record_limits_default());
-            let w_zero_entry: |rev|::ReviewStatus = |rev|::write_assumption(
+            |writer|::rw_init(@mutable bufs.writer, |limits|::record_limits_default());
+            let w_zero_entry: |review|::ReviewStatus = |review|::write_assumption(
                 @bufs.rows[0],
-                @bufs.raw_in[0u64..good_len],
+                @bufs.raw_in[0u64..good_length],
                 @mutable bufs.writer,
                 @mutable bufs.embed_out[..]
             );
-            require_true(w_zero_entry.code == |rev|::REVIEW_ERR_INVALID_MACHINE_ID && bufs.writer.pos == 0u64);
-            let enc_zero_entry: |rev|::ReviewStatus = |rev|::encode_installation_assumptions(
+            require_true(w_zero_entry.code == |review|::REVIEW_ERR_INVALID_MACHINE_ID && bufs.writer.pos == 0u64);
+            let enc_zero_entry: |review|::ReviewStatus = |review|::encode_installation_assumptions(
                 @bufs.rows[..],
                 1u64,
-                @bufs.raw_in[0u64..good_len],
+                @bufs.raw_in[0u64..good_length],
                 host,
                 @mutable bufs.writer,
                 @mutable bufs.raw_out[..]
             );
-            require_true(enc_zero_entry.code == |rev|::REVIEW_ERR_INVALID_DESCRIPTION && enc_zero_entry.detail == |env|::DESC_ERR_INVALID_IDS);
+            require_true(enc_zero_entry.code == |review|::REVIEW_ERR_INVALID_DESCRIPTION && enc_zero_entry.detail == |env|::DESC_ERR_INVALID_IDS);
 
             bufs.rows[0].entry = 9u64;
             bufs.rows[0].interval = 3u8;
-            let enc_bad_intv: |rev|::ReviewStatus = |rev|::encode_installation_assumptions(
+            let enc_bad_intv: |review|::ReviewStatus = |review|::encode_installation_assumptions(
                 @bufs.rows[..],
                 1u64,
-                @bufs.raw_in[0u64..good_len],
+                @bufs.raw_in[0u64..good_length],
                 host,
                 @mutable bufs.writer,
                 @mutable bufs.raw_out[..]
             );
-            require_true(enc_bad_intv.code == |rev|::REVIEW_ERR_INVALID_DESCRIPTION && enc_bad_intv.detail == |env|::DESC_ERR_INVALID_INTERVAL_OR_DELIVERY);
+            require_true(enc_bad_intv.code == |review|::REVIEW_ERR_INVALID_DESCRIPTION && enc_bad_intv.detail == |env|::DESC_ERR_INVALID_INTERVAL_OR_DELIVERY);
         },
         _ -> {
             crash Trap;
@@ -413,9 +418,9 @@ public machine test_review_profile_table_covers_every_target_profile(
     crashes? Trap
 {
     check_all_profiles(0u64);
-    verify_case_roundtrip(bufs, 0u8, 10u16, |tp|::PROFILE_WINDOWS_ARM64);
-    verify_case_roundtrip(bufs, 0u8, 11u16, |tp|::PROFILE_WASM32_WASI);
-    verify_case_roundtrip(bufs, 0u8, 15u16, |tp|::PROFILE_WASM64_FREESTANDING);
+    verify_case_roundtrip(bufs, 0u8, 10u16, |target_profile|::PROFILE_WINDOWS_ARM64);
+    verify_case_roundtrip(bufs, 0u8, 11u16, |target_profile|::PROFILE_WASM32_WASI);
+    verify_case_roundtrip(bufs, 0u8, 15u16, |target_profile|::PROFILE_WASM64_FREESTANDING);
 
     machine check_all_profiles(
         index: u64
@@ -426,10 +431,10 @@ public machine test_review_profile_table_covers_every_target_profile(
     {
         match index < 15u64 {
             true -> {
-                let position: u8 = |tp|::PROFILE_ALL_ORDER[index];
-                let tag: u16 = |rev|::profile_to_review_tag(position);
-                require_true(tag == (|tp|::profile_identity_tag(position) as u16));
-                require_true(|rev|::review_tag_to_profile(tag) == position);
+                let position: u8 = |target_profile|::PROFILE_ALL_ORDER[index];
+                let tag: u16 = |review|::profile_to_review_tag(position);
+                require_true(tag == (|target_profile|::profile_identity_tag(position) as u16));
+                require_true(|review|::review_tag_to_profile(tag) == position);
                 check_all_profiles(index + 1u64)
             },
             _ -> done()
@@ -468,28 +473,28 @@ public machine test_description_and_interrupt_stack_validation(
     require_true(|entry|::installation_conditions_validate_provenance_slice(@ctrl_text[..]) == |env|::DESC_ERR_PROVENANCE_CONTROL_CHAR);
 
     // Interrupt stack arithmetic + overflow refusal.
-    mutable req: |ist|::InstalledInterruptStackRequirement;
-    req.body_bytes = 512u64;
-    req.bridge_bytes = 128u32;
-    req.call_stack_bias = 64u32;
-    req.has_arrival = false;
-    let own1: |tp|::OptU64 = |ist|::requirement_own_bytes(@req);
+    mutable requirement: |interrupt_stack|::InstalledInterruptStackRequirement;
+    requirement.body_bytes = 512u64;
+    requirement.bridge_bytes = 128u32;
+    requirement.call_stack_bias = 64u32;
+    requirement.has_arrival = false;
+    let own1: |target_profile|::OptU64 = |interrupt_stack|::requirement_own_bytes(@requirement);
     require_true(own1.some && own1.value == 704u64);
-    let req1: |tp|::OptU64 = |ist|::requirement_required_bytes(@req);
+    let req1: |target_profile|::OptU64 = |interrupt_stack|::requirement_required_bytes(@requirement);
     require_true(req1.some && req1.value == 704u64);
 
-    req.has_arrival = true;
-    req.arrival.domain_bytes = 2048u64;
-    let req2: |tp|::OptU64 = |ist|::requirement_required_bytes(@req);
+    requirement.has_arrival = true;
+    requirement.arrival.domain_bytes = 2048u64;
+    let req2: |target_profile|::OptU64 = |interrupt_stack|::requirement_required_bytes(@requirement);
     require_true(req2.some && req2.value == 2048u64);
 
-    req.arrival.domain_bytes = 100u64;
-    let req3: |tp|::OptU64 = |ist|::requirement_required_bytes(@req);
+    requirement.arrival.domain_bytes = 100u64;
+    let req3: |target_profile|::OptU64 = |interrupt_stack|::requirement_required_bytes(@requirement);
     require_true(req3.some && req3.value == 704u64);
 
-    req.body_bytes = 18446744073709551615u64;
-    req.bridge_bytes = 1u32;
-    let ov: |tp|::OptU64 = |ist|::requirement_required_bytes(@req);
+    requirement.body_bytes = 18446744073709551615u64;
+    requirement.bridge_bytes = 1u32;
+    let ov: |target_profile|::OptU64 = |interrupt_stack|::requirement_required_bytes(@requirement);
     require_true(!ov.some);
 }
 
@@ -503,13 +508,13 @@ public machine test_wired_all_installation_conditions_entrypoints(
     row.condition_tag = |env|::CONDITION_BOOTSTRAP;
     require_true(|entry|::installation_conditions_is_bootstrap(@row));
 
-    mutable req: |ist|::InstalledInterruptStackRequirement;
-    req.body_bytes = 64u64;
-    req.bridge_bytes = 16u32;
-    req.call_stack_bias = 8u32;
-    let own: |tp|::OptU64 = |entry|::installation_conditions_requirement_own_bytes(@req);
+    mutable requirement: |interrupt_stack|::InstalledInterruptStackRequirement;
+    requirement.body_bytes = 64u64;
+    requirement.bridge_bytes = 16u32;
+    requirement.call_stack_bias = 8u32;
+    let own: |target_profile|::OptU64 = |entry|::installation_conditions_requirement_own_bytes(@requirement);
     require_true(own.some && own.value == 88u64);
 
-    let tag: u16 = |entry|::installation_conditions_profile_to_review_tag(|tp|::PROFILE_LINUX_X64);
-    require_true(tag != |rev|::INVALID_PROFILE_TAG);
+    let tag: u16 = |entry|::installation_conditions_profile_to_review_tag(|target_profile|::PROFILE_LINUX_X64);
+    require_true(tag != |review|::INVALID_PROFILE_TAG);
 }

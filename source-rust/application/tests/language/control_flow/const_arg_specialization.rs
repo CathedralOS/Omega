@@ -113,23 +113,23 @@ machine build(plan: @mutable BuildPlan) {
 
 #[test]
 fn constant_argument_specialization_preserves_psi_native_parity_and_passes_every_validator() {
-    let dir = std::env::temp_dir().join(format!(
+    let directory = std::env::temp_dir().join(format!(
         "omega-const-arg-specialization-{}",
         std::process::id()
     ));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    std::fs::write(dir.join("main.omg"), MAIN_SOURCE).unwrap();
-    std::fs::write(dir.join("build.omg"), DEFAULT_BUILD_SOURCE).unwrap();
+    let _ = std::fs::remove_dir_all(&directory);
+    std::fs::create_dir_all(&directory).unwrap();
+    std::fs::write(directory.join("main.omg"), MAIN_SOURCE).unwrap();
+    std::fs::write(directory.join("build.omg"), DEFAULT_BUILD_SOURCE).unwrap();
 
     // 1. Default Psi == Native equivalence check.
-    program::assert_fixture_silent_return(&dir);
+    program::assert_fixture_silent_return(&directory);
 
     // 2. SelectedAcyclicCallInlining Psi == Native equivalence check.
-    program::assert_selected_fixture_silent_return(&dir, &["SelectedAcyclicCallInlining"]);
+    program::assert_selected_fixture_silent_return(&directory, &["SelectedAcyclicCallInlining"]);
 
     // 3. Build with SelectedAcyclicCallInlining + --every-validator.
-    std::fs::write(dir.join("build.omg"), OPT_BUILD_SOURCE).unwrap();
+    std::fs::write(directory.join("build.omg"), OPT_BUILD_SOURCE).unwrap();
     let output = Command::new(env!("CARGO_BIN_EXE_omega"))
         .args([
             "build",
@@ -140,7 +140,7 @@ fn constant_argument_specialization_preserves_psi_native_parity_and_passes_every
             "main.omg",
             "build.omg",
         ])
-        .current_dir(&dir)
+        .current_dir(&directory)
         .stdin(Stdio::null())
         .output()
         .unwrap();
@@ -151,5 +151,5 @@ fn constant_argument_specialization_preserves_psi_native_parity_and_passes_every
         String::from_utf8_lossy(&output.stderr)
     );
 
-    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_dir_all(&directory);
 }

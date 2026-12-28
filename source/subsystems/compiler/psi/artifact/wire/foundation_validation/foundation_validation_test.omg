@@ -1,5 +1,5 @@
-use codecs/sections/contracts/service_reach_catalog.omg as svc;
-use foundation_validation/foundation_validation.omg as fv;
+use codecs/sections/contracts/service_reach_catalog.omg;
+use foundation_validation/foundation_validation.omg;
 
 public trait FoundationValidationTests {
     machine run()
@@ -29,68 +29,69 @@ public machine test_identities_demands_and_registrars()
     let unsorted_ok: [u64; 3] = [9u64, 1u64, 5u64];
     let unsorted_dup: [u64; 3] = [9u64, 1u64, 9u64];
     let absent_id: [u64; 2] = [1u64, 0u64];
-    require_true(|fv|::require_unique_nonempty_identities(@sorted_ids[..], @mutable u64_scratch[..]) == |fv|::ERR_OK);
-    require_true(|fv|::require_unique_nonempty_identities(@unsorted_ok[..], @mutable u64_scratch[..]) == |fv|::ERR_OK);
-    require_true(|fv|::require_unique_nonempty_identities(@unsorted_dup[..], @mutable u64_scratch[..]) == |fv|::ERR_IDENTITY_DUPLICATE);
-    require_true(|fv|::require_unique_nonempty_identities(@absent_id[..], @mutable u64_scratch[..]) == |fv|::ERR_IDENTITY_ABSENT);
+    require_true(|foundation_validation|::require_unique_nonempty_identities(@sorted_ids[..], @mutable u64_scratch[..]) == |foundation_validation|::ERR_OK);
+    require_true(|foundation_validation|::require_unique_nonempty_identities(@unsorted_ok[..], @mutable u64_scratch[..]) == |foundation_validation|::ERR_OK);
+    require_true(|foundation_validation|::require_unique_nonempty_identities(@unsorted_dup[..], @mutable u64_scratch[..]) == |foundation_validation|::ERR_IDENTITY_DUPLICATE);
+    require_true(|foundation_validation|::require_unique_nonempty_identities(@absent_id[..], @mutable u64_scratch[..]) == |foundation_validation|::ERR_IDENTITY_ABSENT);
 
     mutable ids: [u64; 3] = [9, 1, 5];
-    require_true(|fv|::order_unique_identities(@mutable ids[..]) == |fv|::ERR_OK && ids[0] == 1 && ids[1] == 5 && ids[2] == 9);
+    require_true(|foundation_validation|::order_unique_identities(@mutable ids[..]) == |foundation_validation|::ERR_OK && ids[0] == 1 && ids[1] == 5
+        && ids[2] == 9);
     ids[2] = 1;
-    require_true(|fv|::order_unique_identities(@mutable ids[..]) == |fv|::ERR_IDENTITY_DUPLICATE);
+    require_true(|foundation_validation|::order_unique_identities(@mutable ids[..]) == |foundation_validation|::ERR_IDENTITY_DUPLICATE);
     ids[2] = 0;
-    require_true(|fv|::order_unique_identities(@mutable ids[..]) == |fv|::ERR_IDENTITY_ABSENT);
+    require_true(|foundation_validation|::order_unique_identities(@mutable ids[..]) == |foundation_validation|::ERR_IDENTITY_ABSENT);
 
     // Boundary application operations
     mutable flags: [bool8; 4];
     let demands: [u64; 3] = [10u64, 20u64, 30u64];
-    let ops_ok: [|fv|::OpEntry; 6] = [
-        |fv|::OpEntry { machine_id: 1u64, op_id: 5u64, is_boundary_call: false },
-        |fv|::OpEntry { machine_id: 1u64, op_id: 10u64, is_boundary_call: true },
-        |fv|::OpEntry { machine_id: 1u64, op_id: 15u64, is_boundary_call: false },
-        |fv|::OpEntry { machine_id: 2u64, op_id: 20u64, is_boundary_call: true },
-        |fv|::OpEntry { machine_id: 2u64, op_id: 30u64, is_boundary_call: true },
-        |fv|::OpEntry { machine_id: 3u64, op_id: 40u64, is_boundary_call: true }
+    let ops_ok: [|foundation_validation|::OpEntry; 6] = [
+        |foundation_validation|::OpEntry { machine_id: 1u64, op_id: 5u64, is_boundary_call: false },
+        |foundation_validation|::OpEntry { machine_id: 1u64, op_id: 10u64, is_boundary_call: true },
+        |foundation_validation|::OpEntry { machine_id: 1u64, op_id: 15u64, is_boundary_call: false },
+        |foundation_validation|::OpEntry { machine_id: 2u64, op_id: 20u64, is_boundary_call: true },
+        |foundation_validation|::OpEntry { machine_id: 2u64, op_id: 30u64, is_boundary_call: true },
+        |foundation_validation|::OpEntry { machine_id: 3u64, op_id: 40u64, is_boundary_call: true }
     ];
-    let ops_rep: [|fv|::OpEntry; 2] = [
-        |fv|::OpEntry { machine_id: 1u64, op_id: 10u64, is_boundary_call: true },
-        |fv|::OpEntry { machine_id: 2u64, op_id: 10u64, is_boundary_call: true }
+    let ops_rep: [|foundation_validation|::OpEntry; 2] = [
+        |foundation_validation|::OpEntry { machine_id: 1u64, op_id: 10u64, is_boundary_call: true },
+        |foundation_validation|::OpEntry { machine_id: 2u64, op_id: 10u64, is_boundary_call: true }
     ];
-    let ops_miss: [|fv|::OpEntry; 1] = [|fv|::OpEntry { machine_id: 1u64, op_id: 10u64, is_boundary_call: true }];
-    require_true(|fv|::validate_boundary_application_operations(@demands[..], @ops_ok[..], @mutable flags[..]) == |fv|::ERR_OK);
-    require_true(|fv|::validate_boundary_application_operations(@demands[..], @ops_rep[..], @mutable flags[..]) == |fv|::ERR_BOUNDARY_OP_REPEATED);
-    require_true(|fv|::validate_boundary_application_operations(@demands[..], @ops_miss[..], @mutable flags[..]) == |fv|::ERR_BOUNDARY_OP_ABSENT);
+    let ops_miss: [|foundation_validation|::OpEntry; 1] = [|foundation_validation|::OpEntry { machine_id: 1u64, op_id: 10u64, is_boundary_call: true }];
+    require_true(|foundation_validation|::validate_boundary_application_operations(@demands[..], @ops_ok[..], @mutable flags[..]) == |foundation_validation|::ERR_OK);
+    require_true(|foundation_validation|::validate_boundary_application_operations(@demands[..], @ops_rep[..], @mutable flags[..]) == |foundation_validation|::ERR_BOUNDARY_OP_REPEATED);
+    require_true(|foundation_validation|::validate_boundary_application_operations(@demands[..], @ops_miss[..], @mutable flags[..]) == |foundation_validation|::ERR_BOUNDARY_OP_ABSENT);
 
     // Callback registrars (early exit when remaining == 0)
-    let regs_ok: [|fv|::RegistrarPair; 2] = [
-        |fv|::RegistrarPair { machine_id: 1u64, op_id: 10u64 },
-        |fv|::RegistrarPair { machine_id: 2u64, op_id: 20u64 }
+    let regs_ok: [|foundation_validation|::RegistrarPair; 2] = [
+        |foundation_validation|::RegistrarPair { machine_id: 1u64, op_id: 10u64 },
+        |foundation_validation|::RegistrarPair { machine_id: 2u64, op_id: 20u64 }
     ];
-    let regs_non_boundary: [|fv|::RegistrarPair; 1] = [|fv|::RegistrarPair { machine_id: 1u64, op_id: 15u64 }];
-    require_true(|fv|::validate_callback_registrars(@regs_ok[..], @ops_ok[..], @mutable flags[..]) == |fv|::ERR_OK);
-    require_true(|fv|::validate_callback_registrars(@regs_non_boundary[..], @ops_ok[..], @mutable flags[..]) == |fv|::ERR_CALLBACK_NOT_BOUNDARY_CALL);
+    let regs_non_boundary: [|foundation_validation|::RegistrarPair; 1] = [|foundation_validation|::RegistrarPair { machine_id: 1u64, op_id: 15u64 }];
+    require_true(|foundation_validation|::validate_callback_registrars(@regs_ok[..], @ops_ok[..], @mutable flags[..]) == |foundation_validation|::ERR_OK);
+    require_true(|foundation_validation|::validate_callback_registrars(@regs_non_boundary[..], @ops_ok[..], @mutable flags[..]) == |foundation_validation|::ERR_CALLBACK_NOT_BOUNDARY_CALL);
 }
 
 public machine test_service_graph_obligations_and_entry()
     satisfies FoundationValidationTests::run
     crashes? Trap
 {
-    mutable visits: [|fv|::ServiceVisit; 2];
+    mutable visits: [|foundation_validation|::ServiceVisit; 2];
     // Transitive DAG: 3 -> [1, 2], 2 -> [1], 1 -> []
-    let services_ok: [|svc|::ServiceDeclarationRow; 3] = [
-        |svc|::ServiceDeclarationRow {
+    let services_ok: [|service_reach_catalog|::ServiceDeclarationRow; 3] = [
+        |service_reach_catalog|::ServiceDeclarationRow {
             service_id: 1u64,
             parents_start: 0u64,
             parents_count: 0u64,
             ..
         },
-        |svc|::ServiceDeclarationRow {
+        |service_reach_catalog|::ServiceDeclarationRow {
             service_id: 2u64,
             parents_start: 0u64,
             parents_count: 1u64,
             ..
         },
-        |svc|::ServiceDeclarationRow {
+        |service_reach_catalog|::ServiceDeclarationRow {
             service_id: 3u64,
             parents_start: 1u64,
             parents_count: 2u64,
@@ -98,23 +99,23 @@ public machine test_service_graph_obligations_and_entry()
         }
     ];
     let pool_ok: [u64; 3] = [1u64, 1u64, 2u64];
-    require_true(|fv|::validate_service_parent_graph(@services_ok[..], @pool_ok[..], @mutable visits[..0]) == |fv|::ERR_OK);
+    require_true(|foundation_validation|::validate_service_parent_graph(@services_ok[..], @pool_ok[..], @mutable visits[..0]) == |foundation_validation|::ERR_OK);
 
     // Missing transitive closure: 3 -> [2], 2 -> [1], 1 -> []
-    let services_unclosed: [|svc|::ServiceDeclarationRow; 3] = [
-        |svc|::ServiceDeclarationRow {
+    let services_unclosed: [|service_reach_catalog|::ServiceDeclarationRow; 3] = [
+        |service_reach_catalog|::ServiceDeclarationRow {
             service_id: 1u64,
             parents_start: 0u64,
             parents_count: 0u64,
             ..
         },
-        |svc|::ServiceDeclarationRow {
+        |service_reach_catalog|::ServiceDeclarationRow {
             service_id: 2u64,
             parents_start: 0u64,
             parents_count: 1u64,
             ..
         },
-        |svc|::ServiceDeclarationRow {
+        |service_reach_catalog|::ServiceDeclarationRow {
             service_id: 3u64,
             parents_start: 1u64,
             parents_count: 1u64,
@@ -122,17 +123,17 @@ public machine test_service_graph_obligations_and_entry()
         }
     ];
     let pool_unclosed: [u64; 2] = [1u64, 2u64];
-    require_true(|fv|::validate_service_parent_graph(@services_unclosed[..], @pool_unclosed[..], @mutable visits[..0]) == |fv|::ERR_SERVICE_CLOSURE_INCOMPLETE);
+    require_true(|foundation_validation|::validate_service_parent_graph(@services_unclosed[..], @pool_unclosed[..], @mutable visits[..0]) == |foundation_validation|::ERR_SERVICE_CLOSURE_INCOMPLETE);
 
     // Cycle: 1 -> [2], 2 -> [1]
-    let services_cycle: [|svc|::ServiceDeclarationRow; 2] = [
-        |svc|::ServiceDeclarationRow {
+    let services_cycle: [|service_reach_catalog|::ServiceDeclarationRow; 2] = [
+        |service_reach_catalog|::ServiceDeclarationRow {
             service_id: 1u64,
             parents_start: 0u64,
             parents_count: 1u64,
             ..
         },
-        |svc|::ServiceDeclarationRow {
+        |service_reach_catalog|::ServiceDeclarationRow {
             service_id: 2u64,
             parents_start: 1u64,
             parents_count: 1u64,
@@ -140,42 +141,42 @@ public machine test_service_graph_obligations_and_entry()
         }
     ];
     let pool_cycle: [u64; 2] = [2u64, 1u64];
-    require_true(|fv|::validate_service_parent_graph(@services_cycle[..], @pool_cycle[..], @mutable visits[..]) == |fv|::ERR_SERVICE_CYCLE);
+    require_true(|foundation_validation|::validate_service_parent_graph(@services_cycle[..], @pool_cycle[..], @mutable visits[..]) == |foundation_validation|::ERR_SERVICE_CYCLE);
 
     // Provider instance obligations & portable entry
-    let row_checked: |fv|::ProviderObligationRow = |fv|::ProviderObligationRow {
+    let row_checked: |foundation_validation|::ProviderObligationRow = |foundation_validation|::ProviderObligationRow {
         template_nonempty: true,
         has_selecting_declaration: true,
         selecting_owner_nonempty: true,
         source_candidate_absent: false,
         source_candidate_nonempty: true
     };
-    let inst_ok: [|fv|::ProviderInstanceSpec; 1] = [|fv|::ProviderInstanceSpec { requirement_nonempty: true, candidate_absent: false, candidate_nonempty: true, receiving_app_absent: true, receiving_app_nonempty: false, decl_app_absent: true, decl_app_nonempty: false, region_count: 0u64, all_regions_nonempty: true }];
-    let inst_bad_recv: [|fv|::ProviderInstanceSpec; 1] = [|fv|::ProviderInstanceSpec { requirement_nonempty: true, candidate_absent: false, candidate_nonempty: true, receiving_app_absent: true, receiving_app_nonempty: false, decl_app_absent: false, decl_app_nonempty: true, region_count: 0u64, all_regions_nonempty: true }];
-    require_true(|fv|::validate_provider_instance_obligation(row_checked, @inst_ok[..]) == |fv|::ERR_OK);
-    require_true(|fv|::validate_provider_instance_obligation(row_checked, @inst_bad_recv[..]) == |fv|::ERR_PROVIDER_OBLIGATION_RECEIVING);
-    require_true(|fv|::validate_portable_entry(false, false, true) == |fv|::ERR_OK);
-    require_true(|fv|::validate_portable_entry(false, false, false) == |fv|::ERR_PORTABLE_ENTRY_INVALID);
-    require_true(|fv|::validate_portable_entry(true, true, false) == |fv|::ERR_OK);
+    let inst_ok: [|foundation_validation|::ProviderInstanceSpec; 1] = [|foundation_validation|::ProviderInstanceSpec { requirement_nonempty: true, candidate_absent: false, candidate_nonempty: true, receiving_app_absent: true, receiving_app_nonempty: false, decl_app_absent: true, decl_app_nonempty: false, region_count: 0u64, all_regions_nonempty: true }];
+    let inst_bad_recv: [|foundation_validation|::ProviderInstanceSpec; 1] = [|foundation_validation|::ProviderInstanceSpec { requirement_nonempty: true, candidate_absent: false, candidate_nonempty: true, receiving_app_absent: true, receiving_app_nonempty: false, decl_app_absent: false, decl_app_nonempty: true, region_count: 0u64, all_regions_nonempty: true }];
+    require_true(|foundation_validation|::validate_provider_instance_obligation(row_checked, @inst_ok[..]) == |foundation_validation|::ERR_OK);
+    require_true(|foundation_validation|::validate_provider_instance_obligation(row_checked, @inst_bad_recv[..]) == |foundation_validation|::ERR_PROVIDER_OBLIGATION_RECEIVING);
+    require_true(|foundation_validation|::validate_portable_entry(false, false, true) == |foundation_validation|::ERR_OK);
+    require_true(|foundation_validation|::validate_portable_entry(false, false, false) == |foundation_validation|::ERR_PORTABLE_ENTRY_INVALID);
+    require_true(|foundation_validation|::validate_portable_entry(true, true, false) == |foundation_validation|::ERR_OK);
 }
 
 public machine test_deep_service_graph_refusal()
     satisfies FoundationValidationTests::run
     crashes? Trap
 {
-    mutable visits: [|fv|::ServiceVisit; 65];
-    mutable services: [|svc|::ServiceDeclarationRow; 65];
+    mutable visits: [|foundation_validation|::ServiceVisit; 65];
+    mutable services: [|service_reach_catalog|::ServiceDeclarationRow; 65];
     mutable parents: [u64; 65];
     fill(@mutable services[..], @mutable parents[..], 0);
-    services[64] = |svc|::ServiceDeclarationRow { service_id: 65, parents_start: 64, parents_count: 0, .. };
-    require_true(|fv|::validate_service_parent_graph(@services[..], @parents[..], @mutable visits[..]) == |fv|::ERR_SERVICE_CLOSURE_INCOMPLETE);
-    require_true(|fv|::validate_service_parent_graph(@services[..], @parents[..], @mutable visits[..64]) == |fv|::ERR_CAPACITY);
+    services[64] = |service_reach_catalog|::ServiceDeclarationRow { service_id: 65, parents_start: 64, parents_count: 0, .. };
+    require_true(|foundation_validation|::validate_service_parent_graph(@services[..], @parents[..], @mutable visits[..]) == |foundation_validation|::ERR_SERVICE_CLOSURE_INCOMPLETE);
+    require_true(|foundation_validation|::validate_service_parent_graph(@services[..], @parents[..], @mutable visits[..64]) == |foundation_validation|::ERR_CAPACITY);
     services[64].parents_count = 1;
     parents[64] = 1;
-    require_true(|fv|::validate_service_parent_graph(@services[..], @parents[..], @mutable visits[..]) == |fv|::ERR_SERVICE_CYCLE);
+    require_true(|foundation_validation|::validate_service_parent_graph(@services[..], @parents[..], @mutable visits[..]) == |foundation_validation|::ERR_SERVICE_CYCLE);
 
     machine fill(
-        services: @mutable [|svc|::ServiceDeclarationRow],
+        services: @mutable [|service_reach_catalog|::ServiceDeclarationRow],
         parents: @mutable [u64],
         slot: u64
     )
@@ -185,7 +186,7 @@ public machine test_deep_service_graph_refusal()
         match slot == 64 {
             true -> {},
             false -> {
-                services[slot] = |svc|::ServiceDeclarationRow {
+                services[slot] = |service_reach_catalog|::ServiceDeclarationRow {
                     service_id: slot + 1,
                     parents_start: slot,
                     parents_count: 1,
@@ -204,25 +205,25 @@ public machine test_sparse_service_graph_targets_and_shared_parents()
     satisfies FoundationValidationTests::run
     crashes? Trap
 {
-    mutable visits: [|fv|::ServiceVisit; 5];
-    mutable services: [|svc|::ServiceDeclarationRow; 5] = [
-        |svc|::ServiceDeclarationRow { service_id: 2, parents_start: 0, parents_count: 3, .. },
-        |svc|::ServiceDeclarationRow { service_id: 5, parents_start: 3, parents_count: 1, .. },
-        |svc|::ServiceDeclarationRow { service_id: 7, parents_start: 4, parents_count: 1, .. },
-        |svc|::ServiceDeclarationRow { service_id: 11, parents_start: 6, parents_count: 0, .. },
-        |svc|::ServiceDeclarationRow { service_id: 13, parents_start: 6, parents_count: 0, .. }
+    mutable visits: [|foundation_validation|::ServiceVisit; 5];
+    mutable services: [|service_reach_catalog|::ServiceDeclarationRow; 5] = [
+        |service_reach_catalog|::ServiceDeclarationRow { service_id: 2, parents_start: 0, parents_count: 3, .. },
+        |service_reach_catalog|::ServiceDeclarationRow { service_id: 5, parents_start: 3, parents_count: 1, .. },
+        |service_reach_catalog|::ServiceDeclarationRow { service_id: 7, parents_start: 4, parents_count: 1, .. },
+        |service_reach_catalog|::ServiceDeclarationRow { service_id: 11, parents_start: 6, parents_count: 0, .. },
+        |service_reach_catalog|::ServiceDeclarationRow { service_id: 13, parents_start: 6, parents_count: 0, .. }
     ];
     mutable parents: [u64; 8] = [5, 7, 11, 11, 11, 13, 7, 13];
-    require_true(|fv|::validate_service_parent_graph(@services[..], @parents[..], @mutable visits[..]) == |fv|::ERR_OK);
+    require_true(|foundation_validation|::validate_service_parent_graph(@services[..], @parents[..], @mutable visits[..]) == |foundation_validation|::ERR_OK);
     services[2].parents_count = 2;
     services[4].parents_count = 1;
-    require_true(|fv|::validate_service_parent_graph(@services[..], @parents[..], @mutable visits[..]) == |fv|::ERR_SERVICE_CYCLE);
+    require_true(|foundation_validation|::validate_service_parent_graph(@services[..], @parents[..], @mutable visits[..]) == |foundation_validation|::ERR_SERVICE_CYCLE);
     services[4].parents_count = 2;
-    require_true(|fv|::validate_service_parent_graph(@services[..], @parents[..], @mutable visits[..]) == |fv|::ERR_SERVICE_PARENT);
+    require_true(|foundation_validation|::validate_service_parent_graph(@services[..], @parents[..], @mutable visits[..]) == |foundation_validation|::ERR_SERVICE_PARENT);
     parents[7] = 17;
-    require_true(|fv|::validate_service_parent_graph(@services[..], @parents[..], @mutable visits[..]) == |fv|::ERR_SERVICE_PARENT);
-    require_true(|fv|::validate_service_parent_graph(@services[..], @parents[..7], @mutable visits[..]) == |fv|::ERR_SERVICE_PARENT);
+    require_true(|foundation_validation|::validate_service_parent_graph(@services[..], @parents[..], @mutable visits[..]) == |foundation_validation|::ERR_SERVICE_PARENT);
+    require_true(|foundation_validation|::validate_service_parent_graph(@services[..], @parents[..7], @mutable visits[..]) == |foundation_validation|::ERR_SERVICE_PARENT);
     services[4].parents_count = 0;
     services[2].parents_count = 1;
-    require_true(|fv|::validate_service_parent_graph(@services[..], @parents[..], @mutable visits[..]) == |fv|::ERR_OK);
+    require_true(|foundation_validation|::validate_service_parent_graph(@services[..], @parents[..], @mutable visits[..]) == |foundation_validation|::ERR_OK);
 }

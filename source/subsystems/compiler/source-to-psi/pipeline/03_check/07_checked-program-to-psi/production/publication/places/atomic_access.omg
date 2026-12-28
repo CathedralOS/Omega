@@ -1,4 +1,4 @@
-use {system}/virtual_memory/dynamic_buffer.omg as dyn;
+use {system}/virtual_memory/dynamic_buffer.omg;
 use publish_canonical_psiart.omg as publisher;
 use production/publication/translation_arenas.omg as arenas_mod;
 use production/publication/structure/block_state.omg;
@@ -7,7 +7,7 @@ use production/storage_types.omg as storage;
 use production/values/field_projection.omg as projection;
 use {psi_artifact_codec}/publication/canonical_publish.omg;
 use {psi_wire_block_wire}/block_wire.omg;
-use {psi_artifact_codec}/publication/machines/encoding/extended_operation_encoding.omg as ext_enc;
+use {psi_artifact_codec}/publication/machines/encoding/extended_operation_encoding.omg;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar_body;
 use {lowered_program_names}/lowered_types.omg as typed_table;
 use {lowered_program_names}/lowered_program_ir.omg as lowered_ir;
@@ -22,13 +22,13 @@ machine read_wire_ordering_arg(
     let outcome: u8 = match arg_index >= (program.arg_count as u64) || arg_index >= program.args.length {
         true -> 0u8,
         false -> {
-            let arg_id: u64 = |lowered_ir|::args_at(program, arg_index) as u64;
-            match arg_id == 0u64 || arg_id > slot || arg_id > program.insts.length {
+            let argument_id: u64 = |lowered_ir|::args_at(program, arg_index) as u64;
+            match argument_id == 0u64 || argument_id > slot || argument_id > program.insts.length {
                 true -> 0u8,
                 false -> {
-                    let ord_inst: |lowered_ir|::LoweredInst = |lowered_ir|::insts_at(program, arg_id - 1u64);
-                    match ord_inst.op == |lowered_ir|::OP_CONST_UINT && ord_inst.type_id == |typed_table|::TYPE_U8 && ord_inst.imm_u64 <= 4u64 {
-                        true -> (ord_inst.imm_u64 as u8) + 1u8,
+                    let ordering_instruction: |lowered_ir|::LoweredInst = |lowered_ir|::insts_at(program, argument_id - 1u64);
+                    match ordering_instruction.op == |lowered_ir|::OP_CONST_UINT && ordering_instruction.type_id == |typed_table|::TYPE_U8 && ordering_instruction.imm_u64 <= 4u64 {
+                        true -> (ordering_instruction.imm_u64 as u8) + 1u8,
                         false -> 0u8
                     }
                 }
@@ -41,13 +41,13 @@ machine read_wire_ordering_arg(
 machine wire_ordering_valid_for_load(
     ordering: u8
 ) -> bool8 {
-    ordering == |ext_enc|::ATOMIC_ORD_NO_ORDERING || ordering == |ext_enc|::ATOMIC_ORD_RECEIVE || ordering == |ext_enc|::ATOMIC_ORD_GLOBAL_ORDER
+    ordering == |extended_operation_encoding|::ATOMIC_ORD_NO_ORDERING || ordering == |extended_operation_encoding|::ATOMIC_ORD_RECEIVE || ordering == |extended_operation_encoding|::ATOMIC_ORD_GLOBAL_ORDER
 }
 
 machine wire_ordering_valid_for_store(
     ordering: u8
 ) -> bool8 {
-    ordering == |ext_enc|::ATOMIC_ORD_NO_ORDERING || ordering == |ext_enc|::ATOMIC_ORD_PUBLISH || ordering == |ext_enc|::ATOMIC_ORD_GLOBAL_ORDER
+    ordering == |extended_operation_encoding|::ATOMIC_ORD_NO_ORDERING || ordering == |extended_operation_encoding|::ATOMIC_ORD_PUBLISH || ordering == |extended_operation_encoding|::ATOMIC_ORD_GLOBAL_ORDER
 }
 
 machine wire_ordering_valid_cas_failure(
@@ -55,12 +55,14 @@ machine wire_ordering_valid_cas_failure(
     failure: u8
 ) -> bool8 {
     transition {
-        success == |ext_enc|::ATOMIC_ORD_NO_ORDERING -> failure == |ext_enc|::ATOMIC_ORD_NO_ORDERING,
-        success == |ext_enc|::ATOMIC_ORD_RECEIVE -> failure == |ext_enc|::ATOMIC_ORD_NO_ORDERING || failure == |ext_enc|::ATOMIC_ORD_RECEIVE,
-        success == |ext_enc|::ATOMIC_ORD_PUBLISH -> failure == |ext_enc|::ATOMIC_ORD_NO_ORDERING,
-        success == |ext_enc|::ATOMIC_ORD_RECEIVE_PUBLISH -> failure == |ext_enc|::ATOMIC_ORD_NO_ORDERING || failure == |ext_enc|::ATOMIC_ORD_RECEIVE,
-        success == |ext_enc|::ATOMIC_ORD_GLOBAL_ORDER ->
-            failure == |ext_enc|::ATOMIC_ORD_NO_ORDERING || failure == |ext_enc|::ATOMIC_ORD_RECEIVE || failure == |ext_enc|::ATOMIC_ORD_GLOBAL_ORDER,
+        success == |extended_operation_encoding|::ATOMIC_ORD_NO_ORDERING -> failure == |extended_operation_encoding|::ATOMIC_ORD_NO_ORDERING,
+        success == |extended_operation_encoding|::ATOMIC_ORD_RECEIVE ->
+            failure == |extended_operation_encoding|::ATOMIC_ORD_NO_ORDERING || failure == |extended_operation_encoding|::ATOMIC_ORD_RECEIVE,
+        success == |extended_operation_encoding|::ATOMIC_ORD_PUBLISH -> failure == |extended_operation_encoding|::ATOMIC_ORD_NO_ORDERING,
+        success == |extended_operation_encoding|::ATOMIC_ORD_RECEIVE_PUBLISH ->
+            failure == |extended_operation_encoding|::ATOMIC_ORD_NO_ORDERING || failure == |extended_operation_encoding|::ATOMIC_ORD_RECEIVE,
+        success == |extended_operation_encoding|::ATOMIC_ORD_GLOBAL_ORDER ->
+            failure == |extended_operation_encoding|::ATOMIC_ORD_NO_ORDERING || failure == |extended_operation_encoding|::ATOMIC_ORD_RECEIVE || failure == |extended_operation_encoding|::ATOMIC_ORD_GLOBAL_ORDER,
         _ -> false
     }
 }
@@ -79,11 +81,11 @@ machine rmw_op_for_lowered(
     atomic_op: u32
 ) -> u8 {
     transition {
-        atomic_op == |lowered_ir|::ATOMIC_OP_FETCH_ADD -> |ext_enc|::ATOMIC_RMW_FETCH_ADD,
-        atomic_op == |lowered_ir|::ATOMIC_OP_FETCH_SUB -> |ext_enc|::ATOMIC_RMW_FETCH_SUB,
-        atomic_op == |lowered_ir|::ATOMIC_OP_FETCH_AND -> |ext_enc|::ATOMIC_RMW_FETCH_AND,
-        atomic_op == |lowered_ir|::ATOMIC_OP_FETCH_OR -> |ext_enc|::ATOMIC_RMW_FETCH_OR,
-        atomic_op == |lowered_ir|::ATOMIC_OP_FETCH_XOR -> |ext_enc|::ATOMIC_RMW_FETCH_XOR,
+        atomic_op == |lowered_ir|::ATOMIC_OP_FETCH_ADD -> |extended_operation_encoding|::ATOMIC_RMW_FETCH_ADD,
+        atomic_op == |lowered_ir|::ATOMIC_OP_FETCH_SUB -> |extended_operation_encoding|::ATOMIC_RMW_FETCH_SUB,
+        atomic_op == |lowered_ir|::ATOMIC_OP_FETCH_AND -> |extended_operation_encoding|::ATOMIC_RMW_FETCH_AND,
+        atomic_op == |lowered_ir|::ATOMIC_OP_FETCH_OR -> |extended_operation_encoding|::ATOMIC_RMW_FETCH_OR,
+        atomic_op == |lowered_ir|::ATOMIC_OP_FETCH_XOR -> |extended_operation_encoding|::ATOMIC_RMW_FETCH_XOR,
         _ -> NO_RMW_OP
     }
 }
@@ -103,10 +105,10 @@ machine emit_atomic_struct_row(
     workspace: @mutable |publisher|::CanonicalPsiPublishWorkspace,
     arenas: @mutable |arenas_mod|::Stage07TranslationArenas
 ) -> |block_state|::MachineBlockState {
-    let op_slot: u64 = workspace.input.op_count;
+    let operation_slot: u64 = workspace.input.op_count;
     let struct_slot: u64 = workspace.input.struct_op_count;
     let outcome: |block_state|::MachineBlockState = match {
-        op_slot >= workspace.input.ops.length || struct_slot >= workspace.input.struct_ops.length ->
+        operation_slot >= workspace.input.ops.length || struct_slot >= workspace.input.struct_ops.length ->
             |block_state|::block_state_error(|publisher|::CANONICAL_PUB_CAPACITY),
         !is_unit && !|storage|::value_scalar(result_scalar) -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_UNSUPPORTED_TYPE),
         _ -> {
@@ -115,7 +117,7 @@ machine emit_atomic_struct_row(
                 false -> |block_wire|::TAG_OP_RESULT_SCALAR
             };
             workspace.input.struct_ops[struct_slot] = |canonical_publish|::PublishedStructOp {
-                op_tag: |ext_enc|::OP_ATOMIC_ACCESS,
+                op_tag: |extended_operation_encoding|::OP_ATOMIC_ACCESS,
                 result_kind: result_kind,
                 sub_tag: event_tag,
                 id_a: place.id,
@@ -127,21 +129,21 @@ machine emit_atomic_struct_row(
                 ..
             };
             workspace.input.struct_op_count = struct_slot + 1u64;
-            let result_val: |scalar_body|::ScalarValue = match is_unit {
+            let result_value: |scalar_body|::ScalarValue = match is_unit {
                 true -> |scalar_body|::ScalarValue { id: 0u64, scalar_type: |scalar_body|::unit_result_type() },
                 false -> |scalar_body|::ScalarValue { id: state.next_value_id, scalar_type: result_scalar }
             };
-            workspace.input.ops[op_slot] = |scalar_body|::ScalarOperation {
+            workspace.input.ops[operation_slot] = |scalar_body|::ScalarOperation {
                 id: state.next_op_id,
-                result: result_val,
+                result: result_value,
                 kind: |canonical_publish|::OP_STRUCTURAL_DISPATCH,
                 constant: struct_slot,
                 ..
             };
-            workspace.input.op_count = op_slot + 1u64;
-            match event_tag != |ext_enc|::ATOMIC_EVENT_LOAD && place.id > 0u64 && place.id <= arenas.block.changed_homes.length {
+            workspace.input.op_count = operation_slot + 1u64;
+            match event_tag != |extended_operation_encoding|::ATOMIC_EVENT_LOAD && place.id > 0u64 && place.id <= arenas.block.changed_homes.length {
                 true -> {
-                    let changes: @mutable [bool8] = |dyn|::as_mut_slice::<bool8>(@mutable arenas.block.changed_homes);
+                    let changes: @mutable [bool8] = |dynamic_buffer|::as_mut_slice::<bool8>(@mutable arenas.block.changed_homes);
                     changes[place.id - 1u64] = true;
                 },
                 false -> {}
@@ -180,19 +182,19 @@ machine emit_atomic_load(
             && args_start <= program.args.length && 2u64 <= program.args.length - args_start {
         false -> invalid,
         true -> {
-            let ord: u8 = read_wire_ordering_arg(program, inst_slot, args_start + 1u64);
+            let ordering_code: u8 = read_wire_ordering_arg(program, inst_slot, args_start + 1u64);
             let result_scalar: |scalar_body|::ScalarType = |storage|::scalar_type_for_type_id(typed, instruction.type_id as u32);
-            match ord != 0u8 && wire_ordering_valid_for_load(ord) && instruction.type_id != |typed_table|::TYPE_UNIT {
+            match ordering_code != 0u8 && wire_ordering_valid_for_load(ordering_code) && instruction.type_id != |typed_table|::TYPE_UNIT {
                 false -> invalid,
                 true ->
                     emit_atomic_struct_row(
                         inst_slot,
                         place,
-                        |ext_enc|::ATOMIC_EVENT_LOAD,
+                        |extended_operation_encoding|::ATOMIC_EVENT_LOAD,
                         0u8,
                         0u64,
                         0u64,
-                        ord,
+                        ordering_code,
                         0u8,
                         false,
                         result_scalar,
@@ -223,27 +225,27 @@ machine emit_atomic_store_swap_or_rmw(
             && args_start <= program.args.length && 3u64 <= program.args.length - args_start {
         false -> invalid,
         true -> {
-            let raw_val_id: u32 = |lowered_ir|::args_at(program, args_start + 1u64);
-            let value_id: u64 = |value_bindings|::lookup_remapped_value(|arenas_mod|::val_remap_slice(arenas), raw_val_id);
-            let value_type: |scalar_body|::ScalarType = |value_bindings|::lookup_remapped_type(|arenas_mod|::val_types_slice(arenas), raw_val_id);
-            let ord: u8 = read_wire_ordering_arg(program, inst_slot, args_start + 2u64);
-            let atomic_op: u32 = instruction.arg_a;
-            let rmw_op: u8 = rmw_op_for_lowered(atomic_op);
-            let is_store: bool8 = atomic_op == |lowered_ir|::ATOMIC_OP_STORE;
+            let raw_value_id: u32 = |lowered_ir|::args_at(program, args_start + 1u64);
+            let value_id: u64 = |value_bindings|::lookup_remapped_value(|arenas_mod|::val_remap_slice(arenas), raw_value_id);
+            let value_type: |scalar_body|::ScalarType = |value_bindings|::lookup_remapped_type(|arenas_mod|::val_types_slice(arenas), raw_value_id);
+            let ordering_code: u8 = read_wire_ordering_arg(program, inst_slot, args_start + 2u64);
+            let atomic_operation: u32 = instruction.arg_a;
+            let rmw_operation: u8 = rmw_op_for_lowered(atomic_operation);
+            let is_store: bool8 = atomic_operation == |lowered_ir|::ATOMIC_OP_STORE;
             let result_scalar: |scalar_body|::ScalarType = |storage|::scalar_type_for_type_id(typed, instruction.type_id as u32);
             match {
-                value_id == 0u64 || ord == 0u8 || !|storage|::value_scalar(value_type) -> invalid,
-                is_store && (instruction.type_id != |typed_table|::TYPE_UNIT || !wire_ordering_valid_for_store(ord)) -> invalid,
+                value_id == 0u64 || ordering_code == 0u8 || !|storage|::value_scalar(value_type) -> invalid,
+                is_store && (instruction.type_id != |typed_table|::TYPE_UNIT || !wire_ordering_valid_for_store(ordering_code)) -> invalid,
                 !is_store && !|scalar_body|::same_type(value_type, result_scalar) -> invalid,
-                atomic_op == |lowered_ir|::ATOMIC_OP_SWAP ->
+                atomic_operation == |lowered_ir|::ATOMIC_OP_SWAP ->
                     emit_atomic_struct_row(
                         inst_slot,
                         place,
-                        |ext_enc|::ATOMIC_EVENT_SWAP,
+                        |extended_operation_encoding|::ATOMIC_EVENT_SWAP,
                         0u8,
                         value_id,
                         0u64,
-                        ord,
+                        ordering_code,
                         0u8,
                         false,
                         result_scalar,
@@ -255,11 +257,11 @@ machine emit_atomic_store_swap_or_rmw(
                     emit_atomic_struct_row(
                         inst_slot,
                         place,
-                        |ext_enc|::ATOMIC_EVENT_STORE,
+                        |extended_operation_encoding|::ATOMIC_EVENT_STORE,
                         0u8,
                         value_id,
                         0u64,
-                        ord,
+                        ordering_code,
                         0u8,
                         true,
                         |scalar_body|::unit_result_type(),
@@ -267,15 +269,15 @@ machine emit_atomic_store_swap_or_rmw(
                         workspace,
                         arenas
                     ),
-                rmw_op != 0u8 ->
+                rmw_operation != 0u8 ->
                     emit_atomic_struct_row(
                         inst_slot,
                         place,
-                        |ext_enc|::ATOMIC_EVENT_RMW,
-                        rmw_op,
+                        |extended_operation_encoding|::ATOMIC_EVENT_RMW,
+                        rmw_operation,
                         value_id,
                         0u64,
-                        ord,
+                        ordering_code,
                         0u8,
                         false,
                         result_scalar,
@@ -311,21 +313,21 @@ machine emit_atomic_compare_exchange(
             let raw_replacement: u32 = |lowered_ir|::args_at(program, args_start + 2u64);
             let expected_id: u64 = |value_bindings|::lookup_remapped_value(|arenas_mod|::val_remap_slice(arenas), raw_expected);
             let replacement_id: u64 = |value_bindings|::lookup_remapped_value(|arenas_mod|::val_remap_slice(arenas), raw_replacement);
-            let expected_ty: |scalar_body|::ScalarType = |value_bindings|::lookup_remapped_type(|arenas_mod|::val_types_slice(arenas), raw_expected);
-            let replacement_ty: |scalar_body|::ScalarType = |value_bindings|::lookup_remapped_type(|arenas_mod|::val_types_slice(arenas), raw_replacement);
+            let expected_type: |scalar_body|::ScalarType = |value_bindings|::lookup_remapped_type(|arenas_mod|::val_types_slice(arenas), raw_expected);
+            let replacement_type: |scalar_body|::ScalarType = |value_bindings|::lookup_remapped_type(|arenas_mod|::val_types_slice(arenas), raw_replacement);
             let success_ord: u8 = read_wire_ordering_arg(program, inst_slot, args_start + 3u64);
             let failure_ord: u8 = read_wire_ordering_arg(program, inst_slot, args_start + 4u64);
             let result_scalar: |scalar_body|::ScalarType = |storage|::scalar_type_for_type_id(typed, instruction.type_id as u32);
             match expected_id != 0u64 && replacement_id != 0u64 && success_ord != 0u8 && failure_ord != 0u8 && wire_ordering_valid_cas_failure(
                     success_ord,
                     failure_ord
-                ) && |scalar_body|::same_type(expected_ty, replacement_ty) && |scalar_body|::same_type(expected_ty, result_scalar) {
+                ) && |scalar_body|::same_type(expected_type, replacement_type) && |scalar_body|::same_type(expected_type, result_scalar) {
                 false -> invalid,
                 true ->
                     emit_atomic_struct_row(
                         inst_slot,
                         place,
-                        |ext_enc|::ATOMIC_EVENT_COMPARE_EXCHANGE,
+                        |extended_operation_encoding|::ATOMIC_EVENT_COMPARE_EXCHANGE,
                         0u8,
                         expected_id,
                         replacement_id,
@@ -352,39 +354,50 @@ public machine emit_atomic_op(
     workspace: @mutable |publisher|::CanonicalPsiPublishWorkspace,
     arenas: @mutable |arenas_mod|::Stage07TranslationArenas
 ) -> |block_state|::MachineBlockState {
-    let args_start: u64 = instruction.arg_b as u64;
-    let arg_count: u64 = instruction.imm_u64;
-    let atomic_op: u32 = instruction.arg_a;
+    let arguments_start: u64 = instruction.arg_b as u64;
+    let argument_count: u64 = instruction.imm_u64;
+    let atomic_operation: u32 = instruction.arg_a;
     let invalid: |block_state|::MachineBlockState = |block_state|::block_state_error(|publisher|::CANONICAL_PUB_INVALID_OPERAND);
     let unsupported: |block_state|::MachineBlockState = |block_state|::block_state_error(|publisher|::CANONICAL_PUB_UNSUPPORTED_OP);
     let outcome: |block_state|::MachineBlockState = match {
-        atomic_op == |lowered_ir|::ATOMIC_OP_COMPARE_EXCHANGE_ONCE -> unsupported,
+        atomic_operation == |lowered_ir|::ATOMIC_OP_COMPARE_EXCHANGE_ONCE -> unsupported,
         |lowered_ir|::atomic_domain_at(program, inst_slot) != 0u32 -> unsupported,
-        args_start >(program.arg_count as u64) || arg_count >(program.arg_count as u64) - args_start || arg_count < 2u64 || args_start >= program.args.length ->
+        arguments_start >(program.arg_count as u64) || argument_count >(program.arg_count as u64) - arguments_start || argument_count < 2u64 || arguments_start >= program.args.length ->
             invalid,
         _ -> {
-            let recv_id: u64 = |lowered_ir|::args_at(program, args_start) as u64;
-            match recv_id == 0u64 || recv_id > inst_slot || recv_id > arenas.value_places.length {
+            let receiver_id: u64 = |lowered_ir|::args_at(program, arguments_start) as u64;
+            match receiver_id == 0u64 || receiver_id > inst_slot || receiver_id > arenas.value_places.length {
                 true -> invalid,
                 false -> {
-                    let place: |projection|::Place = |arenas_mod|::value_places_at(arenas, recv_id - 1u64);
+                    let place: |projection|::Place = |arenas_mod|::value_places_at(arenas, receiver_id - 1u64);
                     match place.id == 0u64 {
                         true -> invalid,
                         false ->
                             match {
-                                atomic_op == |lowered_ir|::ATOMIC_OP_LOAD ->
-                                    emit_atomic_load(typed, program, instruction, inst_slot, place, args_start, arg_count, state, workspace, arenas),
-                                atomic_op == |lowered_ir|::ATOMIC_OP_COMPARE_EXCHANGE ->
-                                    emit_atomic_compare_exchange(typed, program, instruction, inst_slot, place, args_start, arg_count, state, workspace, arenas),
-                                atomic_op == |lowered_ir|::ATOMIC_OP_STORE || atomic_op == |lowered_ir|::ATOMIC_OP_SWAP || rmw_op_for_lowered(atomic_op) != 0u8 ->
+                                atomic_operation == |lowered_ir|::ATOMIC_OP_LOAD ->
+                                    emit_atomic_load(typed, program, instruction, inst_slot, place, arguments_start, argument_count, state, workspace, arenas),
+                                atomic_operation == |lowered_ir|::ATOMIC_OP_COMPARE_EXCHANGE ->
+                                    emit_atomic_compare_exchange(
+                                        typed,
+                                        program,
+                                        instruction,
+                                        inst_slot,
+                                        place,
+                                        arguments_start,
+                                        argument_count,
+                                        state,
+                                        workspace,
+                                        arenas
+                                    ),
+                                atomic_operation == |lowered_ir|::ATOMIC_OP_STORE || atomic_operation == |lowered_ir|::ATOMIC_OP_SWAP || rmw_op_for_lowered(atomic_operation) != 0u8 ->
                                     emit_atomic_store_swap_or_rmw(
                                         typed,
                                         program,
                                         instruction,
                                         inst_slot,
                                         place,
-                                        args_start,
-                                        arg_count,
+                                        arguments_start,
+                                        argument_count,
                                         state,
                                         workspace,
                                         arenas

@@ -135,13 +135,13 @@ machine read_u64_le(
 }
 
 machine publish(
-    bufs: @mutable SavedPsiTestBuffers
+    buffers: @mutable SavedPsiTestBuffers
 ) -> |canonical_publish|::CanonicalPublishResult {
-    |canonical_publish|::publish_canonical_psiart_v4(@bufs.publish_input, @mutable bufs.publish_scratch, @mutable bufs.artifact_bytes[..])
+    |canonical_publish|::publish_canonical_psiart_v4(@buffers.publish_input, @mutable buffers.publish_scratch, @mutable buffers.artifact_bytes[..])
 }
 
 machine compile_image(
-    bufs: @mutable SavedPsiTestBuffers,
+    buffers: @mutable SavedPsiTestBuffers,
     size: u64,
     limits: |closed_module|::PsiLoadLimits,
     profile: u8
@@ -153,22 +153,22 @@ machine compile_image(
     let outcome: |pipeline|::CanonicalNativeResult = match |target_profile_mod|::profile_is_wasm(profile) {
         true ->
             |bridge|::compile_saved_psi_wasm(
-                @bufs.artifact_bytes[..size],
+                @buffers.artifact_bytes[..size],
                 request,
-                @mutable bufs.compile_workspace,
-                @mutable bufs.wasm_workspace,
-                @mutable bufs.image_output[..],
-                @mutable bufs.identities[..],
-                @mutable bufs.inspection
+                @mutable buffers.compile_workspace,
+                @mutable buffers.wasm_workspace,
+                @mutable buffers.image_output[..],
+                @mutable buffers.identities[..],
+                @mutable buffers.inspection
             ),
         false ->
             |bridge|::compile_saved_psi(
-                @bufs.artifact_bytes[..size],
+                @buffers.artifact_bytes[..size],
                 request,
-                @mutable bufs.compile_workspace,
-                @mutable bufs.image_output[..],
-                @mutable bufs.identities[..],
-                @mutable bufs.inspection
+                @mutable buffers.compile_workspace,
+                @mutable buffers.image_output[..],
+                @mutable buffers.identities[..],
+                @mutable buffers.inspection
             )
     };
     outcome
@@ -499,9 +499,14 @@ public machine test_saved_psi_to_native_fail_closed_negative_twins(
         ..
     };
     buffers.publish_input.machine_count = 1u64;
-    let param_pub: |canonical_publish|::CanonicalPublishResult = publish(buffers);
-    require_true(param_pub.ok && param_pub.written > 0u64 && param_pub.written <= 16384u64);
-    let parameterized_entry: |pipeline|::CanonicalNativeResult = compile_image(buffers, param_pub.written, load_limits, |target_profile_mod|::PROFILE_LINUX_X64);
+    let parameter_pub: |canonical_publish|::CanonicalPublishResult = publish(buffers);
+    require_true(parameter_pub.ok && parameter_pub.written > 0u64 && parameter_pub.written <= 16384u64);
+    let parameterized_entry: |pipeline|::CanonicalNativeResult = compile_image(
+        buffers,
+        parameter_pub.written,
+        load_limits,
+        |target_profile_mod|::PROFILE_LINUX_X64
+    );
     require_true(!parameterized_entry.admitted && parameterized_entry.failed_stage == |bridge|::BRIDGE_STAGE_DECODE && parameterized_entry.status_code == |bridge|::BRIDGE_ERR_UNSUPPORTED_SHAPE
         && parameterized_entry.image_byte_length == 0u64);
 }
@@ -1052,8 +1057,8 @@ public machine test_saved_psi_six_targets_and_register_recycling(
         let win64_diamond: |pipeline|::CanonicalNativeResult = compile_image(bufs, diamond_pub.written, limits, |target_profile_mod|::PROFILE_WINDOWS_X64);
         require_true(win64_diamond.admitted && win64_diamond.abstract_operation_count == 5u64 && win64_diamond.text_byte_length == 14 && win64_diamond.text_byte_length <= 4096u64
             && win64_diamond.text_file_offset < 120000u64);
-        let win64_last_off: u64 = win64_diamond.text_file_offset + win64_diamond.text_byte_length - 1u64;
-        require_true(bufs.image_output[win64_last_off] == 195u8);
+        let win64_last_offset: u64 = win64_diamond.text_file_offset + win64_diamond.text_byte_length - 1u64;
+        require_true(bufs.image_output[win64_last_offset] == 195u8);
 
         let arm64_diamond: |pipeline|::CanonicalNativeResult = compile_image(bufs, diamond_pub.written, limits, |target_profile_mod|::PROFILE_LINUX_ARM64);
         // Constant branch selection goes straight to the join with 42.
@@ -1169,14 +1174,14 @@ public machine test_saved_psi_six_targets_and_register_recycling(
         let x64_par: |pipeline|::CanonicalNativeResult = compile_image(bufs, par_pub.written, limits, |target_profile_mod|::PROFILE_LINUX_X64);
         require_true(x64_par.admitted && x64_par.abstract_operation_count == 4u64 && x64_par.text_byte_length > 20u64 && x64_par.text_byte_length <= 4096u64
             && x64_par.text_file_offset < 120000u64);
-        let x64_ud2_off: u64 = x64_par.text_file_offset + x64_par.text_byte_length - 2u64;
-        require_true(bufs.image_output[x64_ud2_off] == 15u8 && bufs.image_output[x64_ud2_off + 1u64] == 11u8);
+        let x64_ud2_offset: u64 = x64_par.text_file_offset + x64_par.text_byte_length - 2u64;
+        require_true(bufs.image_output[x64_ud2_offset] == 15u8 && bufs.image_output[x64_ud2_offset + 1u64] == 11u8);
 
         let arm64_par: |pipeline|::CanonicalNativeResult = compile_image(bufs, par_pub.written, limits, |target_profile_mod|::PROFILE_LINUX_ARM64);
         require_true(arm64_par.admitted && arm64_par.abstract_operation_count == 4u64 && arm64_par.text_byte_length > 20u64 && arm64_par.text_byte_length <= 4096u64
             && (arm64_par.text_byte_length & 3u64) == 0u64 && arm64_par.text_file_offset < 120000u64);
-        let arm64_brk_off: u64 = arm64_par.text_file_offset + arm64_par.text_byte_length - 4u64;
-        require_true(read_u32_le(@bufs.image_output[..], arm64_brk_off) == 3558866944u32);
+        let arm64_brk_offset: u64 = arm64_par.text_file_offset + arm64_par.text_byte_length - 4u64;
+        require_true(read_u32_le(@bufs.image_output[..], arm64_brk_offset) == 3558866944u32);
 
         // The declared entry is the second block. It jumps back to the first.
         bufs.publish_input.blocks.rows[0u64] = |scalar_body|::ScalarBlock {
@@ -1214,25 +1219,30 @@ public machine test_saved_psi_six_targets_and_register_recycling(
         bufs.publish_input.machines[0u64].result = |scalar_body|::ScalarValue { id: 1u64, scalar_type: wtype };
         let later_entry_pub: |canonical_publish|::CanonicalPublishResult = publish(bufs);
         require_true(later_entry_pub.ok && later_entry_pub.written > 0u64 && later_entry_pub.written <= 16384u64);
-        let later_entry_res: |pipeline|::CanonicalNativeResult = compile_image(bufs, later_entry_pub.written, limits, |target_profile_mod|::PROFILE_LINUX_X64);
-        require_true(later_entry_res.admitted && later_entry_res.abstract_operation_count == 1 && later_entry_res.text_byte_length == 16);
+        let later_entry_result: |pipeline|::CanonicalNativeResult = compile_image(
+            bufs,
+            later_entry_pub.written,
+            limits,
+            |target_profile_mod|::PROFILE_LINUX_X64
+        );
+        require_true(later_entry_result.admitted && later_entry_result.abstract_operation_count == 1 && later_entry_result.text_byte_length == 16);
         require_true(bufs.image_output[65536] == 184 && read_u32_le(@bufs.image_output[..], 65537) == 20);
     }
 
     machine count_valid_arm64_bl_instructions(
         image: @[u8],
-        text_off: u64,
-        text_len: u64,
+        text_offset: u64,
+        text_length: u64,
         position: u64,
         found: u64
     ) -> u64
-        requires image.length >= 131072u64 && text_off < 120000u64 && text_len <= 4096u64 && position <= text_len && found <= position
-        terminates by text_len - position
+        requires image.length >= 131072u64 && text_offset < 120000u64 && text_length <= 4096u64 && position <= text_length && found <= position
+        terminates by text_length - position
     {
-        let outcome: u64 = match text_len - position < 4u64 {
+        let outcome: u64 = match text_length - position < 4u64 {
             true -> found,
             false -> {
-                let word: u32 = read_u32_le(image, text_off + position);
+                let word: u32 = read_u32_le(image, text_offset + position);
                 let next_found: u64 = match (word & 4227858432u32) == 2483027968u32 {
                     false -> found,
                     true -> {
@@ -1240,8 +1250,8 @@ public machine test_saved_psi_six_targets_and_register_recycling(
                         match imm26 > 0u64 && imm26 <= 1024u64 {
                             false -> found,
                             true -> {
-                                let target_off: u64 = position + (imm26 * 4u64);
-                                match target_off < text_len {
+                                let target_offset: u64 = position + (imm26 * 4u64);
+                                match target_offset < text_length {
                                     true -> found + 1u64,
                                     false -> found
                                 }
@@ -1249,7 +1259,7 @@ public machine test_saved_psi_six_targets_and_register_recycling(
                         }
                     }
                 };
-                count_valid_arm64_bl_instructions(image, text_off, text_len, position + 4u64, next_found)
+                count_valid_arm64_bl_instructions(image, text_offset, text_length, position + 4u64, next_found)
             }
         };
         outcome
@@ -1599,45 +1609,45 @@ public machine test_saved_psi_six_targets_and_register_recycling(
     }
 
     machine fill_chain_ops(
-        ops: @mutable [|scalar_body|::ScalarOperation],
+        operations: @mutable [|scalar_body|::ScalarOperation],
         wtype: |scalar_body|::ScalarType,
         index: u64,
         total: u64
     )
-        requires total <= ops.length && index >= 2u64 && index <= total
+        requires total <= operations.length && index >= 2u64 && index <= total
         terminates by total - index
     {
         match index >= total {
             true -> {},
             false -> {
-                let cur_id: u64 = index + 1u64;
-                ops[index] = |scalar_body|::ScalarOperation {
-                    id: cur_id,
-                    result: |scalar_body|::ScalarValue { id: cur_id, scalar_type: wtype },
+                let current_id: u64 = index + 1u64;
+                operations[index] = |scalar_body|::ScalarOperation {
+                    id: current_id,
+                    result: |scalar_body|::ScalarValue { id: current_id, scalar_type: wtype },
                     kind: |scalar_body|::WRAPPING_INTEGER_ADD,
                     constant: 0u64,
                     left: index,
                     right: 2u64,
                     ..
                 };
-                fill_chain_ops(ops, wtype, index + 1u64, total)
+                fill_chain_ops(operations, wtype, index + 1u64, total)
             }
         };
     }
 
     machine fill_live_constants(
-        ops: @mutable [|scalar_body|::ScalarOperation],
+        operations: @mutable [|scalar_body|::ScalarOperation],
         wtype: |scalar_body|::ScalarType,
         index: u64,
         count: u64
     )
-        requires count <= ops.length && index <= count
+        requires count <= operations.length && index <= count
         terminates by count - index
     {
         match index >= count {
             true -> {},
             false -> {
-                ops[index] = |scalar_body|::ScalarOperation {
+                operations[index] = |scalar_body|::ScalarOperation {
                     id: index + 1u64,
                     result: |scalar_body|::ScalarValue { id: index + 1u64, scalar_type: wtype },
                     kind: |scalar_body|::INTEGER_CONSTANT,
@@ -1646,18 +1656,18 @@ public machine test_saved_psi_six_targets_and_register_recycling(
                     right: 0u64,
                     ..
                 };
-                fill_live_constants(ops, wtype, index + 1u64, count)
+                fill_live_constants(operations, wtype, index + 1u64, count)
             }
         };
     }
 
     machine fill_wide_adds(
-        ops: @mutable [|scalar_body|::ScalarOperation],
+        operations: @mutable [|scalar_body|::ScalarOperation],
         wtype: |scalar_body|::ScalarType,
         step: u64,
         count: u64
     )
-        requires ops.length >= 15u64 && count <= 7u64 && step <= count
+        requires operations.length >= 15u64 && count <= 7u64 && step <= count
         terminates by count - step
     {
         match step >= count {
@@ -1669,7 +1679,7 @@ public machine test_saved_psi_six_targets_and_register_recycling(
                     false -> slot
                 };
                 let right_id: u64 = step + 2u64;
-                ops[slot] = |scalar_body|::ScalarOperation {
+                operations[slot] = |scalar_body|::ScalarOperation {
                     id: slot + 1u64,
                     result: |scalar_body|::ScalarValue { id: slot + 1u64, scalar_type: wtype },
                     kind: |scalar_body|::WRAPPING_INTEGER_ADD,
@@ -1678,7 +1688,7 @@ public machine test_saved_psi_six_targets_and_register_recycling(
                     right: right_id,
                     ..
                 };
-                fill_wide_adds(ops, wtype, step + 1u64, count)
+                fill_wide_adds(operations, wtype, step + 1u64, count)
             }
         };
     }
@@ -1817,11 +1827,11 @@ public machine test_saved_psi_saturating_integer_arithmetic(
     crashes? Trap
 {
     let limits: |closed_module|::PsiLoadLimits = |closed_module|::default_load_limits();
-    let u64_ty: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(64u16);
-    let i64_ty: |scalar_body|::ScalarType = |scalar_body|::signed_type(64u16);
-    let u8_ty: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(8u16);
-    let i8_ty: |scalar_body|::ScalarType = |scalar_body|::signed_type(8u16);
-    let u24_ty: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(24u16);
+    let u64_type: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(64u16);
+    let i64_type: |scalar_body|::ScalarType = |scalar_body|::signed_type(64u16);
+    let u8_type: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(8u16);
+    let i8_type: |scalar_body|::ScalarType = |scalar_body|::signed_type(8u16);
+    let u24_type: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(24u16);
     let all_targets: [u8; 6] = [
         |target_profile_mod|::PROFILE_LINUX_X64,
         |target_profile_mod|::PROFILE_WINDOWS_X64,
@@ -1835,13 +1845,13 @@ public machine test_saved_psi_saturating_integer_arithmetic(
     |canonical_publish|::reset_publish_input(@mutable bufs.publish_input);
     bufs.publish_input.entry = |semantic_prefix|::CallableEntry::Machine { id: 1u64 };
     let u64_name: u64 = |canonical_publish|::push_name_bytes(@mutable bufs.publish_input, "root::sat_u64");
-    bufs.publish_input.ops[0u64] = literal(1, u64_ty, 18446744073709551605u64);
-    bufs.publish_input.ops[1u64] = literal(2, u64_ty, 20u64);
-    bufs.publish_input.ops[2u64] = literal(3, u64_ty, 5u64);
-    bufs.publish_input.ops[3u64] = operation(4, u64_ty, |scalar_body|::SATURATING_INTEGER_ADD, 1, 2);
-    bufs.publish_input.ops[4u64] = operation(5, u64_ty, |scalar_body|::SATURATING_INTEGER_SUBTRACT, 3, 2);
-    bufs.publish_input.ops[5u64] = operation(6, u64_ty, |scalar_body|::SATURATING_INTEGER_MULTIPLY, 4, 2);
-    bufs.publish_input.ops[6u64] = operation(7, u64_ty, |scalar_body|::SATURATING_INTEGER_SUBTRACT, 6, 5);
+    bufs.publish_input.ops[0u64] = literal(1, u64_type, 18446744073709551605u64);
+    bufs.publish_input.ops[1u64] = literal(2, u64_type, 20u64);
+    bufs.publish_input.ops[2u64] = literal(3, u64_type, 5u64);
+    bufs.publish_input.ops[3u64] = operation(4, u64_type, |scalar_body|::SATURATING_INTEGER_ADD, 1, 2);
+    bufs.publish_input.ops[4u64] = operation(5, u64_type, |scalar_body|::SATURATING_INTEGER_SUBTRACT, 3, 2);
+    bufs.publish_input.ops[5u64] = operation(6, u64_type, |scalar_body|::SATURATING_INTEGER_MULTIPLY, 4, 2);
+    bufs.publish_input.ops[6u64] = operation(7, u64_type, |scalar_body|::SATURATING_INTEGER_SUBTRACT, 6, 5);
     bufs.publish_input.op_count = 7u64;
     bufs.publish_input.blocks.rows[0u64] = |scalar_body|::ScalarBlock {
         id: 1u64,
@@ -1869,7 +1879,7 @@ public machine test_saved_psi_saturating_integer_arithmetic(
         first_block: 0u64,
         block_count: 1u64,
         entry_block: 1u64,
-        result: |scalar_body|::ScalarValue { id: 7u64, scalar_type: u64_ty },
+        result: |scalar_body|::ScalarValue { id: 7u64, scalar_type: u64_type },
         ..
     };
     bufs.publish_input.machine_count = 1u64;
@@ -1895,14 +1905,14 @@ public machine test_saved_psi_saturating_integer_arithmetic(
     |canonical_publish|::reset_publish_input(@mutable bufs.publish_input);
     bufs.publish_input.entry = |semantic_prefix|::CallableEntry::Machine { id: 1u64 };
     let i64_name: u64 = |canonical_publish|::push_name_bytes(@mutable bufs.publish_input, "root::sat_i64");
-    bufs.publish_input.ops[0u64] = literal(1, i64_ty, 9223372036854775807u64);
-    bufs.publish_input.ops[1u64] = literal(2, i64_ty, 10u64);
-    bufs.publish_input.ops[2u64] = literal(3, i64_ty, 9223372036854775808u64);
-    bufs.publish_input.ops[3u64] = literal(4, i64_ty, 18446744073709551615u64);
-    bufs.publish_input.ops[4u64] = operation(5, i64_ty, |scalar_body|::SATURATING_INTEGER_ADD, 1, 2);
-    bufs.publish_input.ops[5u64] = operation(6, i64_ty, |scalar_body|::SATURATING_INTEGER_SUBTRACT, 3, 2);
-    bufs.publish_input.ops[6u64] = operation(7, i64_ty, |scalar_body|::SATURATING_INTEGER_MULTIPLY, 6, 4);
-    bufs.publish_input.ops[7u64] = operation(8, i64_ty, |scalar_body|::SATURATING_INTEGER_SUBTRACT, 5, 7);
+    bufs.publish_input.ops[0u64] = literal(1, i64_type, 9223372036854775807u64);
+    bufs.publish_input.ops[1u64] = literal(2, i64_type, 10u64);
+    bufs.publish_input.ops[2u64] = literal(3, i64_type, 9223372036854775808u64);
+    bufs.publish_input.ops[3u64] = literal(4, i64_type, 18446744073709551615u64);
+    bufs.publish_input.ops[4u64] = operation(5, i64_type, |scalar_body|::SATURATING_INTEGER_ADD, 1, 2);
+    bufs.publish_input.ops[5u64] = operation(6, i64_type, |scalar_body|::SATURATING_INTEGER_SUBTRACT, 3, 2);
+    bufs.publish_input.ops[6u64] = operation(7, i64_type, |scalar_body|::SATURATING_INTEGER_MULTIPLY, 6, 4);
+    bufs.publish_input.ops[7u64] = operation(8, i64_type, |scalar_body|::SATURATING_INTEGER_SUBTRACT, 5, 7);
     bufs.publish_input.op_count = 8u64;
     bufs.publish_input.blocks.rows[0u64] = |scalar_body|::ScalarBlock {
         id: 1u64,
@@ -1930,7 +1940,7 @@ public machine test_saved_psi_saturating_integer_arithmetic(
         first_block: 0u64,
         block_count: 1u64,
         entry_block: 1u64,
-        result: |scalar_body|::ScalarValue { id: 8u64, scalar_type: i64_ty },
+        result: |scalar_body|::ScalarValue { id: 8u64, scalar_type: i64_type },
         ..
     };
     bufs.publish_input.machine_count = 1u64;
@@ -1948,13 +1958,13 @@ public machine test_saved_psi_saturating_integer_arithmetic(
     |canonical_publish|::reset_publish_input(@mutable bufs.publish_input);
     bufs.publish_input.entry = |semantic_prefix|::CallableEntry::Machine { id: 1u64 };
     let u8_name: u64 = |canonical_publish|::push_name_bytes(@mutable bufs.publish_input, "root::sat_u8");
-    bufs.publish_input.ops[0u64] = literal(1, u8_ty, 200u64);
-    bufs.publish_input.ops[1u64] = literal(2, u8_ty, 100u64);
-    bufs.publish_input.ops[2u64] = operation(3, u8_ty, |scalar_body|::SATURATING_INTEGER_ADD, 1, 2);
-    bufs.publish_input.ops[3u64] = operation(4, u8_ty, |scalar_body|::SATURATING_INTEGER_SUBTRACT, 2, 1);
-    bufs.publish_input.ops[4u64] = operation(5, u8_ty, |scalar_body|::SATURATING_INTEGER_MULTIPLY, 3, 2);
-    bufs.publish_input.ops[5u64] = operation(6, u8_ty, |scalar_body|::SATURATING_INTEGER_SUBTRACT, 5, 4);
-    bufs.publish_input.ops[6u64] = operation(7, u64_ty, |scalar_body|::INTEGER_WIDEN, 6, 0);
+    bufs.publish_input.ops[0u64] = literal(1, u8_type, 200u64);
+    bufs.publish_input.ops[1u64] = literal(2, u8_type, 100u64);
+    bufs.publish_input.ops[2u64] = operation(3, u8_type, |scalar_body|::SATURATING_INTEGER_ADD, 1, 2);
+    bufs.publish_input.ops[3u64] = operation(4, u8_type, |scalar_body|::SATURATING_INTEGER_SUBTRACT, 2, 1);
+    bufs.publish_input.ops[4u64] = operation(5, u8_type, |scalar_body|::SATURATING_INTEGER_MULTIPLY, 3, 2);
+    bufs.publish_input.ops[5u64] = operation(6, u8_type, |scalar_body|::SATURATING_INTEGER_SUBTRACT, 5, 4);
+    bufs.publish_input.ops[6u64] = operation(7, u64_type, |scalar_body|::INTEGER_WIDEN, 6, 0);
     bufs.publish_input.op_count = 7u64;
     bufs.publish_input.blocks.rows[0u64] = |scalar_body|::ScalarBlock {
         id: 1u64,
@@ -1982,7 +1992,7 @@ public machine test_saved_psi_saturating_integer_arithmetic(
         first_block: 0u64,
         block_count: 1u64,
         entry_block: 1u64,
-        result: |scalar_body|::ScalarValue { id: 7u64, scalar_type: u64_ty },
+        result: |scalar_body|::ScalarValue { id: 7u64, scalar_type: u64_type },
         ..
     };
     bufs.publish_input.machine_count = 1u64;
@@ -1996,13 +2006,13 @@ public machine test_saved_psi_saturating_integer_arithmetic(
     |canonical_publish|::reset_publish_input(@mutable bufs.publish_input);
     bufs.publish_input.entry = |semantic_prefix|::CallableEntry::Machine { id: 1u64 };
     let i8_name: u64 = |canonical_publish|::push_name_bytes(@mutable bufs.publish_input, "root::sat_i8");
-    bufs.publish_input.ops[0u64] = literal(1, i8_ty, 100u64);
-    bufs.publish_input.ops[1u64] = literal(2, i8_ty, 50u64);
-    bufs.publish_input.ops[2u64] = literal(3, i8_ty, 18446744073709551516u64);
-    bufs.publish_input.ops[3u64] = operation(4, i8_ty, |scalar_body|::SATURATING_INTEGER_ADD, 1, 2);
-    bufs.publish_input.ops[4u64] = operation(5, i8_ty, |scalar_body|::SATURATING_INTEGER_SUBTRACT, 3, 2);
-    bufs.publish_input.ops[5u64] = operation(6, i8_ty, |scalar_body|::SATURATING_INTEGER_MULTIPLY, 4, 5);
-    bufs.publish_input.ops[6u64] = operation(7, i64_ty, |scalar_body|::INTEGER_WIDEN, 6, 0);
+    bufs.publish_input.ops[0u64] = literal(1, i8_type, 100u64);
+    bufs.publish_input.ops[1u64] = literal(2, i8_type, 50u64);
+    bufs.publish_input.ops[2u64] = literal(3, i8_type, 18446744073709551516u64);
+    bufs.publish_input.ops[3u64] = operation(4, i8_type, |scalar_body|::SATURATING_INTEGER_ADD, 1, 2);
+    bufs.publish_input.ops[4u64] = operation(5, i8_type, |scalar_body|::SATURATING_INTEGER_SUBTRACT, 3, 2);
+    bufs.publish_input.ops[5u64] = operation(6, i8_type, |scalar_body|::SATURATING_INTEGER_MULTIPLY, 4, 5);
+    bufs.publish_input.ops[6u64] = operation(7, i64_type, |scalar_body|::INTEGER_WIDEN, 6, 0);
     bufs.publish_input.op_count = 7u64;
     bufs.publish_input.blocks.rows[0u64] = |scalar_body|::ScalarBlock {
         id: 1u64,
@@ -2030,7 +2040,7 @@ public machine test_saved_psi_saturating_integer_arithmetic(
         first_block: 0u64,
         block_count: 1u64,
         entry_block: 1u64,
-        result: |scalar_body|::ScalarValue { id: 7u64, scalar_type: i64_ty },
+        result: |scalar_body|::ScalarValue { id: 7u64, scalar_type: i64_type },
         ..
     };
     bufs.publish_input.machine_count = 1u64;
@@ -2047,10 +2057,10 @@ public machine test_saved_psi_saturating_integer_arithmetic(
     |canonical_publish|::reset_publish_input(@mutable bufs.publish_input);
     bufs.publish_input.entry = |semantic_prefix|::CallableEntry::Machine { id: 1u64 };
     let u24_name: u64 = |canonical_publish|::push_name_bytes(@mutable bufs.publish_input, "root::sat_u24");
-    bufs.publish_input.ops[0u64] = literal(1, u24_ty, 16777210u64);
-    bufs.publish_input.ops[1u64] = literal(2, u24_ty, 20u64);
-    bufs.publish_input.ops[2u64] = operation(3, u24_ty, |scalar_body|::SATURATING_INTEGER_ADD, 1, 2);
-    bufs.publish_input.ops[3u64] = operation(4, u64_ty, |scalar_body|::INTEGER_WIDEN, 3, 0);
+    bufs.publish_input.ops[0u64] = literal(1, u24_type, 16777210u64);
+    bufs.publish_input.ops[1u64] = literal(2, u24_type, 20u64);
+    bufs.publish_input.ops[2u64] = operation(3, u24_type, |scalar_body|::SATURATING_INTEGER_ADD, 1, 2);
+    bufs.publish_input.ops[3u64] = operation(4, u64_type, |scalar_body|::INTEGER_WIDEN, 3, 0);
     bufs.publish_input.op_count = 4u64;
     bufs.publish_input.blocks.rows[0u64] = |scalar_body|::ScalarBlock {
         id: 1u64,
@@ -2078,7 +2088,7 @@ public machine test_saved_psi_saturating_integer_arithmetic(
         first_block: 0u64,
         block_count: 1u64,
         entry_block: 1u64,
-        result: |scalar_body|::ScalarValue { id: 4u64, scalar_type: u64_ty },
+        result: |scalar_body|::ScalarValue { id: 4u64, scalar_type: u64_type },
         ..
     };
     bufs.publish_input.machine_count = 1u64;
@@ -2131,15 +2141,15 @@ machine text_contains(
 }
 
 machine verify_narrow_integer_semantics(
-    bufs: @mutable SavedPsiTestBuffers
+    buffers: @mutable SavedPsiTestBuffers
 )
     crashes? Trap
 {
     let limits: |closed_module|::PsiLoadLimits = |closed_module|::default_load_limits();
-    let u8_ty: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(8u16);
-    let i16_ty: |scalar_body|::ScalarType = |scalar_body|::signed_type(16u16);
-    let u24_ty: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(24u16);
-    let bool_ty: |scalar_body|::ScalarType = |scalar_body|::boolean_type();
+    let u8_type: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(8u16);
+    let i16_type: |scalar_body|::ScalarType = |scalar_body|::signed_type(16u16);
+    let u24_type: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(24u16);
+    let bool_type: |scalar_body|::ScalarType = |scalar_body|::boolean_type();
     let all_targets: [u8; 6] = [
         |target_profile_mod|::PROFILE_LINUX_X64,
         |target_profile_mod|::PROFILE_WINDOWS_X64,
@@ -2150,19 +2160,19 @@ machine verify_narrow_integer_semantics(
     ];
 
     // 1. Unsigned u8 wrapping add, bitwise NOT, masked left/right shift, and comparison across all 6 targets.
-    |canonical_publish|::reset_publish_input(@mutable bufs.publish_input);
-    bufs.publish_input.entry = |semantic_prefix|::CallableEntry::Machine { id: 1u64 };
-    let u8_name: u64 = |canonical_publish|::push_name_bytes(@mutable bufs.publish_input, "root::nrw_u8");
-    bufs.publish_input.ops[0u64] = literal(1, u8_ty, 200u64);
-    bufs.publish_input.ops[1u64] = literal(2, u8_ty, 100u64);
-    bufs.publish_input.ops[2u64] = literal(3, u8_ty, 9u64);
-    bufs.publish_input.ops[3u64] = operation(4, u8_ty, |scalar_body|::WRAPPING_INTEGER_ADD, 1, 2);
-    bufs.publish_input.ops[4u64] = operation(5, u8_ty, |scalar_body|::INTEGER_BITWISE_NOT, 4, 0);
-    bufs.publish_input.ops[5u64] = operation(6, u8_ty, |scalar_body|::WRAPPING_INTEGER_SHIFT_LEFT, 5, 3);
-    bufs.publish_input.ops[6u64] = operation(7, u8_ty, |scalar_body|::WRAPPING_INTEGER_SHIFT_RIGHT, 6, 3);
-    bufs.publish_input.ops[7u64] = operation(8, bool_ty, |scalar_body|::INTEGER_LESS_THAN, 7, 1);
-    bufs.publish_input.op_count = 8u64;
-    bufs.publish_input.blocks.rows[0u64] = |scalar_body|::ScalarBlock {
+    |canonical_publish|::reset_publish_input(@mutable buffers.publish_input);
+    buffers.publish_input.entry = |semantic_prefix|::CallableEntry::Machine { id: 1u64 };
+    let u8_name: u64 = |canonical_publish|::push_name_bytes(@mutable buffers.publish_input, "root::nrw_u8");
+    buffers.publish_input.ops[0u64] = literal(1, u8_type, 200u64);
+    buffers.publish_input.ops[1u64] = literal(2, u8_type, 100u64);
+    buffers.publish_input.ops[2u64] = literal(3, u8_type, 9u64);
+    buffers.publish_input.ops[3u64] = operation(4, u8_type, |scalar_body|::WRAPPING_INTEGER_ADD, 1, 2);
+    buffers.publish_input.ops[4u64] = operation(5, u8_type, |scalar_body|::INTEGER_BITWISE_NOT, 4, 0);
+    buffers.publish_input.ops[5u64] = operation(6, u8_type, |scalar_body|::WRAPPING_INTEGER_SHIFT_LEFT, 5, 3);
+    buffers.publish_input.ops[6u64] = operation(7, u8_type, |scalar_body|::WRAPPING_INTEGER_SHIFT_RIGHT, 6, 3);
+    buffers.publish_input.ops[7u64] = operation(8, bool_type, |scalar_body|::INTEGER_LESS_THAN, 7, 1);
+    buffers.publish_input.op_count = 8u64;
+    buffers.publish_input.blocks.rows[0u64] = |scalar_body|::ScalarBlock {
         id: 1u64,
         first_param: 0u64,
         param_count: 0u64,
@@ -2171,8 +2181,8 @@ machine verify_narrow_integer_semantics(
         exit: |scalar_body|::ScalarExit::Return { edge: 1u64, value: 8u64 },
         ..
     };
-    bufs.publish_input.blocks.count = 1u64;
-    bufs.publish_input.machines[0u64] = |canonical_publish|::PublishedMachineSpec {
+    buffers.publish_input.blocks.count = 1u64;
+    buffers.publish_input.machines[0u64] = |canonical_publish|::PublishedMachineSpec {
         package_key: sample_package_key(81u8),
         promises: |canonical_publish|::ScalarPromises {
             termination: true,
@@ -2188,37 +2198,37 @@ machine verify_narrow_integer_semantics(
         first_block: 0u64,
         block_count: 1u64,
         entry_block: 1u64,
-        result: |scalar_body|::ScalarValue { id: 8u64, scalar_type: bool_ty },
+        result: |scalar_body|::ScalarValue { id: 8u64, scalar_type: bool_type },
         ..
     };
-    bufs.publish_input.machine_count = 1u64;
-    let u8_pub: |canonical_publish|::CanonicalPublishResult = publish(bufs);
+    buffers.publish_input.machine_count = 1u64;
+    let u8_pub: |canonical_publish|::CanonicalPublishResult = publish(buffers);
     require_true(u8_pub.ok && u8_pub.written > 0u64 && u8_pub.written <= 16384u64);
-    verify_profiles(bufs, @all_targets[..], u8_pub.written, limits, 8u64, 0u64);
+    verify_profiles(buffers, @all_targets[..], u8_pub.written, limits, 8u64, 0u64);
 
     // Constant folding reduces `83u8 < 200u8` all the way to `true` (1) on both architectures.
-    let u8_x64: |pipeline|::CanonicalNativeResult = compile_image(bufs, u8_pub.written, limits, |target_profile_mod|::PROFILE_LINUX_X64);
+    let u8_x64: |pipeline|::CanonicalNativeResult = compile_image(buffers, u8_pub.written, limits, |target_profile_mod|::PROFILE_LINUX_X64);
     require_true(u8_x64.admitted && u8_x64.text_file_offset == 65536 && u8_x64.text_byte_length <= 4096u64);
     let folded_true_x64: [u8; 5] = [0xb8, 0x01, 0x00, 0x00, 0x00];
-    require_true(text_contains(@bufs.image_output[65536..65536 + u8_x64.text_byte_length], @folded_true_x64[..], false, 0));
+    require_true(text_contains(@buffers.image_output[65536..65536 + u8_x64.text_byte_length], @folded_true_x64[..], false, 0));
 
-    let u8_arm64: |pipeline|::CanonicalNativeResult = compile_image(bufs, u8_pub.written, limits, |target_profile_mod|::PROFILE_LINUX_ARM64);
+    let u8_arm64: |pipeline|::CanonicalNativeResult = compile_image(buffers, u8_pub.written, limits, |target_profile_mod|::PROFILE_LINUX_ARM64);
     require_true(u8_arm64.admitted && u8_arm64.text_file_offset == 65536 && u8_arm64.text_byte_length <= 4096u64);
     let folded_true_arm64: [u8; 4] = [0x20, 0x00, 0x80, 0xd2];
-    require_true(text_contains(@bufs.image_output[65536..65536 + u8_arm64.text_byte_length], @folded_true_arm64[..], true, 0));
+    require_true(text_contains(@buffers.image_output[65536..65536 + u8_arm64.text_byte_length], @folded_true_arm64[..], true, 0));
 
     // 2. Signed i16 wrapping add, arithmetic right shift (masked mod 16), and signed comparison.
-    |canonical_publish|::reset_publish_input(@mutable bufs.publish_input);
-    bufs.publish_input.entry = |semantic_prefix|::CallableEntry::Machine { id: 1u64 };
-    let i16_name: u64 = |canonical_publish|::push_name_bytes(@mutable bufs.publish_input, "root::nrw_i16");
-    bufs.publish_input.ops[0u64] = literal(1, i16_ty, 30000u64);
-    bufs.publish_input.ops[1u64] = literal(2, i16_ty, 10000u64);
-    bufs.publish_input.ops[2u64] = literal(3, i16_ty, 17u64);
-    bufs.publish_input.ops[3u64] = operation(4, i16_ty, |scalar_body|::WRAPPING_INTEGER_ADD, 1, 2);
-    bufs.publish_input.ops[4u64] = operation(5, i16_ty, |scalar_body|::WRAPPING_INTEGER_SHIFT_RIGHT, 4, 3);
-    bufs.publish_input.ops[5u64] = operation(6, bool_ty, |scalar_body|::INTEGER_LESS_OR_EQUAL, 5, 2);
-    bufs.publish_input.op_count = 6u64;
-    bufs.publish_input.blocks.rows[0u64] = |scalar_body|::ScalarBlock {
+    |canonical_publish|::reset_publish_input(@mutable buffers.publish_input);
+    buffers.publish_input.entry = |semantic_prefix|::CallableEntry::Machine { id: 1u64 };
+    let i16_name: u64 = |canonical_publish|::push_name_bytes(@mutable buffers.publish_input, "root::nrw_i16");
+    buffers.publish_input.ops[0u64] = literal(1, i16_type, 30000u64);
+    buffers.publish_input.ops[1u64] = literal(2, i16_type, 10000u64);
+    buffers.publish_input.ops[2u64] = literal(3, i16_type, 17u64);
+    buffers.publish_input.ops[3u64] = operation(4, i16_type, |scalar_body|::WRAPPING_INTEGER_ADD, 1, 2);
+    buffers.publish_input.ops[4u64] = operation(5, i16_type, |scalar_body|::WRAPPING_INTEGER_SHIFT_RIGHT, 4, 3);
+    buffers.publish_input.ops[5u64] = operation(6, bool_type, |scalar_body|::INTEGER_LESS_OR_EQUAL, 5, 2);
+    buffers.publish_input.op_count = 6u64;
+    buffers.publish_input.blocks.rows[0u64] = |scalar_body|::ScalarBlock {
         id: 1u64,
         first_param: 0u64,
         param_count: 0u64,
@@ -2227,8 +2237,8 @@ machine verify_narrow_integer_semantics(
         exit: |scalar_body|::ScalarExit::Return { edge: 1u64, value: 6u64 },
         ..
     };
-    bufs.publish_input.blocks.count = 1u64;
-    bufs.publish_input.machines[0u64] = |canonical_publish|::PublishedMachineSpec {
+    buffers.publish_input.blocks.count = 1u64;
+    buffers.publish_input.machines[0u64] = |canonical_publish|::PublishedMachineSpec {
         package_key: sample_package_key(82u8),
         promises: |canonical_publish|::ScalarPromises {
             termination: true,
@@ -2244,28 +2254,28 @@ machine verify_narrow_integer_semantics(
         first_block: 0u64,
         block_count: 1u64,
         entry_block: 1u64,
-        result: |scalar_body|::ScalarValue { id: 6u64, scalar_type: bool_ty },
+        result: |scalar_body|::ScalarValue { id: 6u64, scalar_type: bool_type },
         ..
     };
-    bufs.publish_input.machine_count = 1u64;
-    let i16_pub: |canonical_publish|::CanonicalPublishResult = publish(bufs);
+    buffers.publish_input.machine_count = 1u64;
+    let i16_pub: |canonical_publish|::CanonicalPublishResult = publish(buffers);
     require_true(i16_pub.ok && i16_pub.written > 0u64 && i16_pub.written <= 16384u64);
-    let i16_x64: |pipeline|::CanonicalNativeResult = compile_image(bufs, i16_pub.written, limits, |target_profile_mod|::PROFILE_LINUX_X64);
+    let i16_x64: |pipeline|::CanonicalNativeResult = compile_image(buffers, i16_pub.written, limits, |target_profile_mod|::PROFILE_LINUX_X64);
     require_true(i16_x64.admitted && i16_x64.text_file_offset == 65536 && i16_x64.abstract_operation_count == 6u64 && i16_x64.text_byte_length <= 4096u64);
-    require_true(text_contains(@bufs.image_output[65536..65536 + i16_x64.text_byte_length], @folded_true_x64[..], false, 0));
-    let i16_arm64: |pipeline|::CanonicalNativeResult = compile_image(bufs, i16_pub.written, limits, |target_profile_mod|::PROFILE_LINUX_ARM64);
+    require_true(text_contains(@buffers.image_output[65536..65536 + i16_x64.text_byte_length], @folded_true_x64[..], false, 0));
+    let i16_arm64: |pipeline|::CanonicalNativeResult = compile_image(buffers, i16_pub.written, limits, |target_profile_mod|::PROFILE_LINUX_ARM64);
     require_true(i16_arm64.admitted && i16_arm64.text_file_offset == 65536 && i16_arm64.abstract_operation_count == 6u64 && i16_arm64.text_byte_length <= 4096u64);
-    require_true(text_contains(@bufs.image_output[65536..65536 + i16_arm64.text_byte_length], @folded_true_arm64[..], true, 0));
+    require_true(text_contains(@buffers.image_output[65536..65536 + i16_arm64.text_byte_length], @folded_true_arm64[..], true, 0));
 
     // 3. The right shift count also wraps modulo the declared width.
-    |canonical_publish|::reset_publish_input(@mutable bufs.publish_input);
-    bufs.publish_input.entry = |semantic_prefix|::CallableEntry::Machine { id: 1u64 };
-    let u24_name: u64 = |canonical_publish|::push_name_bytes(@mutable bufs.publish_input, "root::nrw_u24");
-    bufs.publish_input.ops[0u64] = literal(1, u24_ty, 64u64);
-    bufs.publish_input.ops[1u64] = literal(2, u24_ty, 26u64);
-    bufs.publish_input.ops[2u64] = operation(3, u24_ty, |scalar_body|::WRAPPING_INTEGER_SHIFT_RIGHT, 1, 2);
-    bufs.publish_input.op_count = 3u64;
-    bufs.publish_input.blocks.rows[0u64] = |scalar_body|::ScalarBlock {
+    |canonical_publish|::reset_publish_input(@mutable buffers.publish_input);
+    buffers.publish_input.entry = |semantic_prefix|::CallableEntry::Machine { id: 1u64 };
+    let u24_name: u64 = |canonical_publish|::push_name_bytes(@mutable buffers.publish_input, "root::nrw_u24");
+    buffers.publish_input.ops[0u64] = literal(1, u24_type, 64u64);
+    buffers.publish_input.ops[1u64] = literal(2, u24_type, 26u64);
+    buffers.publish_input.ops[2u64] = operation(3, u24_type, |scalar_body|::WRAPPING_INTEGER_SHIFT_RIGHT, 1, 2);
+    buffers.publish_input.op_count = 3u64;
+    buffers.publish_input.blocks.rows[0u64] = |scalar_body|::ScalarBlock {
         id: 1u64,
         first_param: 0u64,
         param_count: 0u64,
@@ -2274,8 +2284,8 @@ machine verify_narrow_integer_semantics(
         exit: |scalar_body|::ScalarExit::Return { edge: 1u64, value: 3u64 },
         ..
     };
-    bufs.publish_input.blocks.count = 1u64;
-    bufs.publish_input.machines[0u64] = |canonical_publish|::PublishedMachineSpec {
+    buffers.publish_input.blocks.count = 1u64;
+    buffers.publish_input.machines[0u64] = |canonical_publish|::PublishedMachineSpec {
         package_key: sample_package_key(83u8),
         promises: |canonical_publish|::ScalarPromises {
             termination: true,
@@ -2291,33 +2301,33 @@ machine verify_narrow_integer_semantics(
         first_block: 0u64,
         block_count: 1u64,
         entry_block: 1u64,
-        result: |scalar_body|::ScalarValue { id: 3u64, scalar_type: u24_ty },
+        result: |scalar_body|::ScalarValue { id: 3u64, scalar_type: u24_type },
         ..
     };
-    bufs.publish_input.machine_count = 1u64;
-    let u24_pub: |canonical_publish|::CanonicalPublishResult = publish(bufs);
+    buffers.publish_input.machine_count = 1u64;
+    let u24_pub: |canonical_publish|::CanonicalPublishResult = publish(buffers);
     require_true(u24_pub.ok && u24_pub.written > 0u64 && u24_pub.written <= 16384u64);
-    verify_profiles(bufs, @all_targets[..], u24_pub.written, limits, 3, 0);
+    verify_profiles(buffers, @all_targets[..], u24_pub.written, limits, 3, 0);
 }
 
 machine verify_profiles(
-    bufs: @mutable SavedPsiTestBuffers,
+    buffers: @mutable SavedPsiTestBuffers,
     targets: @[u8],
-    artifact_len: u64,
+    artifact_length: u64,
     limits: |closed_module|::PsiLoadLimits,
-    expected_ops: u64,
+    expected_operations: u64,
     index: u64
 )
-    requires artifact_len <= 16384u64 && index <= targets.length
+    requires artifact_length <= 16384u64 && index <= targets.length
     terminates by targets.length - index
     crashes? Trap
 {
     match index >= targets.length {
         true -> {},
         false -> {
-            let outcome: |pipeline|::CanonicalNativeResult = compile_image(bufs, artifact_len, limits, targets[index]);
-            require_true(outcome.admitted && outcome.abstract_operation_count == expected_ops && outcome.image_byte_length > 0u64);
-            verify_profiles(bufs, targets, artifact_len, limits, expected_ops, index + 1u64)
+            let outcome: |pipeline|::CanonicalNativeResult = compile_image(buffers, artifact_length, limits, targets[index]);
+            require_true(outcome.admitted && outcome.abstract_operation_count == expected_operations && outcome.image_byte_length > 0u64);
+            verify_profiles(buffers, targets, artifact_length, limits, expected_operations, index + 1u64)
         }
     };
 }

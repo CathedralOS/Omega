@@ -391,11 +391,11 @@ mod tests {
 
         // Build an 80-register, 40-block dense function (> 64 registers, > 32 blocks).
         let mut dense = base.clone();
-        let mut vregs = Vec::with_capacity(80);
+        let mut virtual_registers = Vec::with_capacity(80);
         for index in 0..80u32 {
             let mut reg = template_vreg.clone();
             reg.id = VirtualRegisterId(index);
-            vregs.push(reg);
+            virtual_registers.push(reg);
         }
         let mut blocks = Vec::with_capacity(40);
         for index in 0..40u32 {
@@ -403,10 +403,10 @@ mod tests {
             blk.id = SelectedBlockId(index);
             blocks.push(blk);
         }
-        Arc::make_mut(&mut dense.contracts).virtual_registers = vregs;
+        Arc::make_mut(&mut dense.contracts).virtual_registers = virtual_registers;
         dense.blocks = SelectedBlocks::from(blocks);
 
-        let reg_ranges: Vec<_> = (0..80u32)
+        let register_ranges: Vec<_> = (0..80u32)
             .map(|r| {
                 (
                     VirtualRegisterId(r),
@@ -428,7 +428,7 @@ mod tests {
         }
         block_offsets.push(block_entries.len() as u32);
         let dense_ranges = SelectedValueRanges {
-            register_ranges: Arc::from(reg_ranges),
+            register_ranges: Arc::from(register_ranges),
             block_offsets: Arc::from(block_offsets),
             block_entries: Arc::from(block_entries),
         };

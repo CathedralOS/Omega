@@ -162,16 +162,16 @@ public machine check_metadata_row_ceiling(
 public machine compute_line_column(
     pool: @[u8],
     text_offset: u64,
-    text_len: u64,
+    text_length: u64,
     byte_offset: u64
 ) -> LineColumn {
     let outcome: LineColumn = match text_offset <= pool.length {
         false -> LineColumn { line: 1u32, column: 1u32 },
         true -> {
-            match text_len <= pool.length - text_offset {
+            match text_length <= pool.length - text_offset {
                 false -> LineColumn { line: 1u32, column: 1u32 },
                 true -> {
-                    let text: @[u8] = @pool[text_offset..text_offset + text_len];
+                    let text: @[u8] = @pool[text_offset..text_offset + text_length];
                     match byte_offset < text.length {
                         true -> line_col_loop(text, byte_offset, 0u64, 1u32, 1u32),
                         false -> line_col_loop(text, text.length, 0u64, 1u32, 1u32)
@@ -223,15 +223,15 @@ machine line_col_loop(
 public machine attribute_diagnostics(
     pool: @[u8],
     diagnostics: @mutable [DiagnosticRecord],
-    diag_count: u64,
+    diagnostic_count: u64,
     files: @[AdmittedSourceFile],
     file_count: u64,
     has_package_inputs: bool8
 )
-    requires diag_count <= diagnostics.length
+    requires diagnostic_count <= diagnostics.length
     requires file_count <= files.length
 {
-    attribute_loop(pool, diagnostics, diag_count, 0u64, files, file_count, has_package_inputs)
+    attribute_loop(pool, diagnostics, diagnostic_count, 0u64, files, file_count, has_package_inputs)
 }
 
 machine find_source_file(
@@ -260,32 +260,32 @@ machine find_source_file(
 machine attribute_loop(
     pool: @[u8],
     diagnostics: @mutable [DiagnosticRecord],
-    diag_count: u64,
+    diagnostic_count: u64,
     index: u64,
     files: @[AdmittedSourceFile],
     file_count: u64,
     has_package_inputs: bool8
 )
-    requires diag_count <= diagnostics.length
+    requires diagnostic_count <= diagnostics.length
     requires file_count <= files.length
-    requires index <= diag_count
-    terminates by diag_count - index
+    requires index <= diagnostic_count
+    terminates by diagnostic_count - index
 {
-    match index == diag_count {
+    match index == diagnostic_count {
         true -> {},
         false -> {
             let depth: DiagnosticRecord = diagnostics[index];
             match depth.has_resolved_location || !depth.has_source_span || depth.is_default_span {
-                true -> attribute_loop(pool, diagnostics, diag_count, index + 1u64, files, file_count, has_package_inputs),
+                true -> attribute_loop(pool, diagnostics, diagnostic_count, index + 1u64, files, file_count, has_package_inputs),
                 false -> {
                     let f_idx: u64 = find_source_file(files, file_count, 0u64, depth.source_id);
                     match f_idx < file_count && f_idx < files.length {
-                        false -> attribute_loop(pool, diagnostics, diag_count, index + 1u64, files, file_count, has_package_inputs),
+                        false -> attribute_loop(pool, diagnostics, diagnostic_count, index + 1u64, files, file_count, has_package_inputs),
                         true -> {
                             let field_value: AdmittedSourceFile = files[f_idx];
                             let position: LineColumn = compute_line_column(pool, field_value.text_offset, field_value.text_len, depth.span_start);
-                            let attach_pkg: bool8 = has_package_inputs && field_value.has_package;
-                            let pkg_id: u64 = match attach_pkg {
+                            let attach_package: bool8 = has_package_inputs && field_value.has_package;
+                            let pkg_id: u64 = match attach_package {
                                 true -> field_value.package_id,
                                 _ -> 0u64
                             };
@@ -296,12 +296,12 @@ machine attribute_loop(
                                 source_id: depth.source_id,
                                 span_start: depth.span_start,
                                 resolved_package_id: pkg_id,
-                                resolved_has_package: attach_pkg,
+                                resolved_has_package: attach_package,
                                 resolved_file_id: field_value.file_id,
                                 resolved_line: position.line,
                                 resolved_column: position.column
                             };
-                            attribute_loop(pool, diagnostics, diag_count, index + 1u64, files, file_count, has_package_inputs)
+                            attribute_loop(pool, diagnostics, diagnostic_count, index + 1u64, files, file_count, has_package_inputs)
                         }
                     }
                 }
@@ -314,12 +314,12 @@ machine attribute_loop(
 // sums total bytes, and fails closed without mutating `out_loaded` on error or overflow.
 public machine load_frontier_batch(
     requests: @[FrontierRequest],
-    req_count: u64,
+    request_count: u64,
     out_loaded: @mutable [LoadedFrontierEntry]
 ) -> LoadFrontierOutcome
-    requires req_count <= requests.length
+    requires request_count <= requests.length
 {
-    let outcome: LoadFrontierOutcome = match req_count > out_loaded.length {
+    let outcome: LoadFrontierOutcome = match request_count > out_loaded.length {
         true -> LoadFrontierOutcome {
                 status: LOAD_ERR_CAPACITY,
                 loaded_count: 0u64,
@@ -327,11 +327,11 @@ public machine load_frontier_batch(
                 failed_index: 0u64
             },
         false -> {
-            let checked: LoadFrontierOutcome = validate_frontier_loop(requests, req_count, 0u64, 0u64);
+            let checked: LoadFrontierOutcome = validate_frontier_loop(requests, request_count, 0u64, 0u64);
             match checked.status == LOAD_OK {
                 false -> checked,
                 true -> {
-                    write_frontier_loop(requests, req_count, 0u64, out_loaded);
+                    write_frontier_loop(requests, request_count, 0u64, out_loaded);
                     checked
                 }
             }
@@ -342,20 +342,20 @@ public machine load_frontier_batch(
 
 machine validate_frontier_loop(
     requests: @[FrontierRequest],
-    req_count: u64,
+    request_count: u64,
     index: u64,
     total_bytes: u64
 ) -> LoadFrontierOutcome
-    requires req_count <= requests.length
-    requires index <= req_count
-    terminates by req_count - index
+    requires request_count <= requests.length
+    requires index <= request_count
+    terminates by request_count - index
 {
-    let outcome: LoadFrontierOutcome = match index == req_count {
+    let outcome: LoadFrontierOutcome = match index == request_count {
         true -> LoadFrontierOutcome {
                 status: LOAD_OK,
-                loaded_count: req_count,
+                loaded_count: request_count,
                 total_bytes: total_bytes,
-                failed_index: req_count
+                failed_index: request_count
             },
         false -> {
             let range_value: FrontierRequest = requests[index];
@@ -368,15 +368,15 @@ machine validate_frontier_loop(
                         failed_index: index
                     },
                 false -> {
-                    let max_rem: u64 = 18446744073709551615u64 - total_bytes;
-                    match range_value.byte_len > max_rem {
+                    let maximum_remaining: u64 = 18446744073709551615u64 - total_bytes;
+                    match range_value.byte_len > maximum_remaining {
                         true -> LoadFrontierOutcome {
                                 status: LOAD_ERR_CAPACITY,
                                 loaded_count: 0u64,
                                 total_bytes: 0u64,
                                 failed_index: index
                             },
-                        false -> validate_frontier_loop(requests, req_count, index + 1u64, total_bytes + range_value.byte_len)
+                        false -> validate_frontier_loop(requests, request_count, index + 1u64, total_bytes + range_value.byte_len)
                     }
                 }
             }
@@ -387,16 +387,16 @@ machine validate_frontier_loop(
 
 machine write_frontier_loop(
     requests: @[FrontierRequest],
-    req_count: u64,
+    request_count: u64,
     index: u64,
     out_loaded: @mutable [LoadedFrontierEntry]
 )
-    requires req_count <= requests.length
-    requires req_count <= out_loaded.length
-    requires index <= req_count
-    terminates by req_count - index
+    requires request_count <= requests.length
+    requires request_count <= out_loaded.length
+    requires index <= request_count
+    terminates by request_count - index
 {
-    match index == req_count {
+    match index == request_count {
         true -> {},
         false -> {
             let range_value: FrontierRequest = requests[index];
@@ -405,7 +405,7 @@ machine write_frontier_loop(
                 scope: range_value.scope,
                 byte_len: range_value.byte_len
             };
-            write_frontier_loop(requests, req_count, index + 1u64, out_loaded)
+            write_frontier_loop(requests, request_count, index + 1u64, out_loaded)
         }
     };
 }

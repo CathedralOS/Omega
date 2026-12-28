@@ -9,7 +9,8 @@ public machine move_actor<const Rooms: u64>(
     direction: i32,
     key: bool8
 ) -> |actor_state|::Actor<Rooms>
-    requires Rooms >= 1 && actor.room < Rooms && direction >= -1 && direction < 4 {
+    requires Rooms >= 1 && actor.room < Rooms && direction >= -1 && direction < 4
+{
     transition direction >= 0 && actor.active && actor.vitality.current > 0 {
         true -> moving(actor, dungeon, direction, key),
         _ -> (actor)
@@ -21,10 +22,11 @@ public machine move_actor<const Rooms: u64>(
         direction: i32,
         key: bool8
     ) -> |actor_state|::Actor<Rooms>
-        requires Rooms >= 1 && actor.room < Rooms && direction >= 0 && direction < 4 {
-        let first_value: i32 = |coordinates|::step_x(actor.position, direction, actor.speed);
-        let second_value: i32 = |coordinates|::step_y(actor.position, direction, actor.speed);
-        resolve_step::<Rooms>(actor, dungeon, direction, key, first_value, second_value)
+        requires Rooms >= 1 && actor.room < Rooms && direction >= 0 && direction < 4
+    {
+        let destination_x: i32 = |coordinates|::step_x(actor.position, direction, actor.speed);
+        let destination_y: i32 = |coordinates|::step_y(actor.position, direction, actor.speed);
+        resolve_step::<Rooms>(actor, dungeon, direction, key, destination_x, destination_y)
     }
 }
 
@@ -33,22 +35,23 @@ machine resolve_step<const Rooms: u64>(
     dungeon: @|rooms|::Dungeon<Rooms>,
     direction: i32,
     key: bool8,
-    first_value: i32,
-    second_value: i32
+    destination_x: i32,
+    destination_y: i32
 ) -> |actor_state|::Actor<Rooms>
     requires Rooms >= 1
         && actor.room < Rooms
         && direction >= 0
         && direction < 4
-        && first_value >= |coordinates|::STEP_MIN
-        && first_value < |coordinates|::STEP_X_LIMIT
-        && second_value >= |coordinates|::STEP_MIN
-        && second_value < |coordinates|::STEP_Y_LIMIT {
-    let crossing: bool8 = (direction == 0 && second_value <= |configuration|::COLLIDER_RADIUS) || (direction == 1 && first_value >= |configuration|::ROOM_WIDTH - |configuration|::COLLIDER_RADIUS - 1)
-        || (direction == 2 && second_value >= |configuration|::ROOM_HEIGHT - |configuration|::COLLIDER_RADIUS - 1) || (direction == 3 && first_value <= |configuration|::COLLIDER_RADIUS);
+        && destination_x >= |coordinates|::STEP_MIN
+        && destination_x < |coordinates|::STEP_X_LIMIT
+        && destination_y >= |coordinates|::STEP_MIN
+        && destination_y < |coordinates|::STEP_Y_LIMIT
+{
+    let crossing: bool8 = (direction == 0 && destination_y <= |configuration|::COLLIDER_RADIUS) || (direction == 1 && destination_x >= |configuration|::ROOM_WIDTH - |configuration|::COLLIDER_RADIUS - 1)
+        || (direction == 2 && destination_y >= |configuration|::ROOM_HEIGHT - |configuration|::COLLIDER_RADIUS - 1) || (direction == 3 && destination_x <= |configuration|::COLLIDER_RADIUS);
     transition crossing {
         true -> door(actor, dungeon, direction, key),
-        _ -> inside(actor, dungeon, direction, key, first_value, second_value)
+        _ -> inside(actor, dungeon, direction, key, destination_x, destination_y)
     }
 
     machine door(
@@ -57,7 +60,8 @@ machine resolve_step<const Rooms: u64>(
         direction: i32,
         key: bool8
     ) -> |actor_state|::Actor<Rooms>
-        requires Rooms >= 1 && actor.room < Rooms && direction >= 0 && direction < 4 {
+        requires Rooms >= 1 && actor.room < Rooms && direction >= 0 && direction < 4
+    {
         let room: u64 = actor.room;
         let exit: |rooms|::Exit<Rooms> = |rooms|::exit_for::<Rooms>(@dungeon.rooms[room], direction);
         let tile: i32 = |rooms|::tile_at::<Rooms>(
@@ -77,12 +81,13 @@ machine resolve_step<const Rooms: u64>(
         dungeon: @|rooms|::Dungeon<Rooms>,
         direction: i32,
         key: bool8,
-        first_value: i32,
-        second_value: i32
+        destination_x: i32,
+        destination_y: i32
     ) -> |actor_state|::Actor<Rooms>
-        requires Rooms >= 1 && actor.room < Rooms && direction >= 0 && direction < 4 {
-        transition first_value >= 0 && first_value < |configuration|::ROOM_WIDTH && second_value >= 0 && second_value < |configuration|::ROOM_HEIGHT {
-            true -> terrain(actor, dungeon, direction, key, first_value, second_value),
+        requires Rooms >= 1 && actor.room < Rooms && direction >= 0 && direction < 4
+    {
+        transition destination_x >= 0 && destination_x < |configuration|::ROOM_WIDTH && destination_y >= 0 && destination_y < |configuration|::ROOM_HEIGHT {
+            true -> terrain(actor, dungeon, direction, key, destination_x, destination_y),
             _ -> (face::<Rooms>(actor, direction))
         }
     }
@@ -92,20 +97,21 @@ machine resolve_step<const Rooms: u64>(
         dungeon: @|rooms|::Dungeon<Rooms>,
         direction: i32,
         key: bool8,
-        first_value: i32,
-        second_value: i32
+        destination_x: i32,
+        destination_y: i32
     ) -> |actor_state|::Actor<Rooms>
         requires Rooms >= 1
             && actor.room < Rooms
             && direction >= 0
             && direction < 4
-            && first_value >= 0
-            && first_value < |configuration|::ROOM_WIDTH
-            && second_value >= 0
-            && second_value < |configuration|::ROOM_HEIGHT {
+            && destination_x >= 0
+            && destination_x < |configuration|::ROOM_WIDTH
+            && destination_y >= 0
+            && destination_y < |configuration|::ROOM_HEIGHT
+    {
         transition actor.traversal {
-            |actor_state|::Traversal::Ground -> collision(actor, dungeon, direction, key, first_value, second_value),
-            |actor_state|::Traversal::Air -> (locate::<Rooms>(actor, direction, |actor_state|::Position { x: first_value, y: second_value }))
+            |actor_state|::Traversal::Ground -> collision(actor, dungeon, direction, key, destination_x, destination_y),
+            |actor_state|::Traversal::Air -> (locate::<Rooms>(actor, direction, |actor_state|::Position { x: destination_x, y: destination_y }))
         }
     }
 
@@ -114,44 +120,45 @@ machine resolve_step<const Rooms: u64>(
         dungeon: @|rooms|::Dungeon<Rooms>,
         direction: i32,
         key: bool8,
-        first_value: i32,
-        second_value: i32
+        destination_x: i32,
+        destination_y: i32
     ) -> |actor_state|::Actor<Rooms>
         requires Rooms >= 1
             && actor.room < Rooms
             && direction >= 0
             && direction < 4
-            && first_value >= 0
-            && first_value < |configuration|::ROOM_WIDTH
-            && second_value >= 0
-            && second_value < |configuration|::ROOM_HEIGHT {
+            && destination_x >= 0
+            && destination_x < |configuration|::ROOM_WIDTH
+            && destination_y >= 0
+            && destination_y < |configuration|::ROOM_HEIGHT
+    {
         let room: u64 = actor.room;
         let left: i32 = |rooms|::tile_at::<Rooms>(
             @dungeon.rooms[room],
-            (first_value - |configuration|::COLLIDER_RADIUS) / |configuration|::TILE_SIZE,
-            (second_value - |configuration|::COLLIDER_RADIUS) / |configuration|::TILE_SIZE,
+            (destination_x - |configuration|::COLLIDER_RADIUS) / |configuration|::TILE_SIZE,
+            (destination_y - |configuration|::COLLIDER_RADIUS) / |configuration|::TILE_SIZE,
             key
         );
         let right: i32 = |rooms|::tile_at::<Rooms>(
             @dungeon.rooms[room],
-            (first_value + |configuration|::COLLIDER_RADIUS) / |configuration|::TILE_SIZE,
-            (second_value - |configuration|::COLLIDER_RADIUS) / |configuration|::TILE_SIZE,
+            (destination_x + |configuration|::COLLIDER_RADIUS) / |configuration|::TILE_SIZE,
+            (destination_y - |configuration|::COLLIDER_RADIUS) / |configuration|::TILE_SIZE,
             key
         );
         let lower_left: i32 = |rooms|::tile_at::<Rooms>(
             @dungeon.rooms[room],
-            (first_value - |configuration|::COLLIDER_RADIUS) / |configuration|::TILE_SIZE,
-            (second_value + |configuration|::COLLIDER_RADIUS) / |configuration|::TILE_SIZE,
+            (destination_x - |configuration|::COLLIDER_RADIUS) / |configuration|::TILE_SIZE,
+            (destination_y + |configuration|::COLLIDER_RADIUS) / |configuration|::TILE_SIZE,
             key
         );
         let lower_right: i32 = |rooms|::tile_at::<Rooms>(
             @dungeon.rooms[room],
-            (first_value + |configuration|::COLLIDER_RADIUS) / |configuration|::TILE_SIZE,
-            (second_value + |configuration|::COLLIDER_RADIUS) / |configuration|::TILE_SIZE,
+            (destination_x + |configuration|::COLLIDER_RADIUS) / |configuration|::TILE_SIZE,
+            (destination_y + |configuration|::COLLIDER_RADIUS) / |configuration|::TILE_SIZE,
             key
         );
         transition (left == 0 || left == 3) && (right == 0 || right == 3) && (lower_left == 0 || lower_left == 3) && (lower_right == 0 || lower_right == 3) {
-            true -> (locate::<Rooms>(actor, direction, |actor_state|::Position { x: first_value, y: second_value })),
+            true -> (locate::<Rooms>(actor, direction, |actor_state|::Position { x: destination_x, y: destination_y })),
             _ -> (face::<Rooms>(actor, direction))
         }
     }
@@ -161,7 +168,8 @@ machine face<const Rooms: u64>(
     actor: |actor_state|::Actor<Rooms>,
     direction: i32
 ) -> |actor_state|::Actor<Rooms>
-    requires Rooms >= 1 && direction >= 0 && direction < 4 {
+    requires Rooms >= 1 && direction >= 0 && direction < 4
+{
     mutable updated_actor: |actor_state|::Actor<Rooms> = actor;
     updated_actor.facing = direction;
     updated_actor
@@ -172,7 +180,8 @@ machine locate<const Rooms: u64>(
     direction: i32,
     position: |actor_state|::Position
 ) -> |actor_state|::Actor<Rooms>
-    requires Rooms >= 1 && direction >= 0 && direction < 4 {
+    requires Rooms >= 1 && direction >= 0 && direction < 4
+{
     mutable updated_actor: |actor_state|::Actor<Rooms> = actor;
     updated_actor.facing = direction;
     updated_actor.position = position;
@@ -184,7 +193,8 @@ machine arrive<const Rooms: u64>(
     direction: i32,
     exit: |rooms|::Exit<Rooms>
 ) -> |actor_state|::Actor<Rooms>
-    requires Rooms >= 1 && direction >= 0 && direction < 4 {
+    requires Rooms >= 1 && direction >= 0 && direction < 4
+{
     let destination: u64 = exit.destination;
     transition direction {
         0 ->
@@ -217,7 +227,8 @@ machine arrive<const Rooms: u64>(
         destination: u64,
         position: |actor_state|::Position
     ) -> |actor_state|::Actor<Rooms>
-        requires Rooms >= 1 && direction >= 0 && direction < 4 && destination < Rooms {
+        requires Rooms >= 1 && direction >= 0 && direction < 4 && destination < Rooms
+    {
         mutable updated_actor: |actor_state|::Actor<Rooms> = actor;
         updated_actor.room = destination;
         updated_actor.facing = direction;

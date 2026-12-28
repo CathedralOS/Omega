@@ -16,7 +16,7 @@ impl<'a> SideTableContext<'a> {
         &mut self,
         machine_id: MachineId,
         type_id: TypeId,
-        spec_type_args: &[u32],
+        spec_type_arguments: &[u32],
     ) -> Checked<Option<ValueType>> {
         let Some(row) = self.typed.type_pool.row(type_id) else {
             return Err(
@@ -68,13 +68,14 @@ impl<'a> SideTableContext<'a> {
                 let carrier_type_id = TypeId::new(row.data_first).ok_or_else(|| {
                     Unserved::Type("missing carrier for ConstInteger").at_machine(machine_id)
                 })?;
-                self.lower_type(machine_id, carrier_type_id, spec_type_args)
+                self.lower_type(machine_id, carrier_type_id, spec_type_arguments)
             }
             TypeKind::PolicyInteger => {
                 let carrier_type_id = TypeId::new(row.data_first).ok_or_else(|| {
                     Unserved::Type("missing carrier for PolicyInteger").at_machine(machine_id)
                 })?;
-                let base_value = self.lower_type(machine_id, carrier_type_id, spec_type_args)?;
+                let base_value =
+                    self.lower_type(machine_id, carrier_type_id, spec_type_arguments)?;
                 let policy = self.policy_for_symbol(row.data_second);
                 if let (Some(base), Some(policy)) = (base_value, policy) {
                     Ok(base.qualified(Qualification::of_policy(policy)))
@@ -83,20 +84,28 @@ impl<'a> SideTableContext<'a> {
                 }
             }
             TypeKind::GenericParam => {
-                self.lower_generic_param_type(machine_id, row, spec_type_args)
+                self.lower_generic_param_type(machine_id, row, spec_type_arguments)
             }
             TypeKind::Data => self.lower_data_type(machine_id, type_id, row),
             TypeKind::GenericInstance => {
-                self.lower_generic_instance_type(machine_id, type_id, row, spec_type_args)
+                self.lower_generic_instance_type(machine_id, type_id, row, spec_type_arguments)
             }
             TypeKind::Str => self.lower_str_type(type_id),
-            TypeKind::Array => {
-                self.lower_fixed_array(machine_id, type_id, row.data_first, None, spec_type_args)
-            }
-            TypeKind::Slice => {
-                self.lower_slice_type(machine_id, type_id, row.data_first, None, spec_type_args)
-            }
-            TypeKind::Tuple => self.lower_tuple_type(machine_id, type_id, row, spec_type_args),
+            TypeKind::Array => self.lower_fixed_array(
+                machine_id,
+                type_id,
+                row.data_first,
+                None,
+                spec_type_arguments,
+            ),
+            TypeKind::Slice => self.lower_slice_type(
+                machine_id,
+                type_id,
+                row.data_first,
+                None,
+                spec_type_arguments,
+            ),
+            TypeKind::Tuple => self.lower_tuple_type(machine_id, type_id, row, spec_type_arguments),
             TypeKind::Reference => {
                 let inner_type_id = TypeId::new(row.data_first).ok_or_else(|| {
                     Unserved::Type("reference type missing referent").at_machine(machine_id)
@@ -115,13 +124,13 @@ impl<'a> SideTableContext<'a> {
                         type_id,
                         inner_row.data_first,
                         Some(access),
-                        spec_type_args,
+                        spec_type_arguments,
                     );
                 }
-                let lowered = self.lower_type(machine_id, inner_type_id, spec_type_args)?;
+                let lowered = self.lower_type(machine_id, inner_type_id, spec_type_arguments)?;
                 self.reference_storage(machine_id, inner_type_id, None, lowered)
             }
-            TypeKind::Machine => self.lower_machine_type(machine_id, type_id, spec_type_args),
+            TypeKind::Machine => self.lower_machine_type(machine_id, type_id, spec_type_arguments),
             _ => {
                 Err(Unserved::Type("unlowered TypePool kind on side-table path")
                     .at_machine(machine_id))
@@ -134,10 +143,11 @@ impl<'a> SideTableContext<'a> {
         &mut self,
         machine_id: MachineId,
         row: typed_trees::side_table::TypeRow,
-        spec_type_args: &[u32],
+        spec_type_arguments: &[u32],
     ) -> Checked<Option<ValueType>> {
-        let spec_index = self.generic_param_spec_index(Some(machine_id), row, spec_type_args.len());
-        if let Some(&raw_arg) = spec_type_args.get(spec_index) {
+        let spec_index =
+            self.generic_param_spec_index(Some(machine_id), row, spec_type_arguments.len());
+        if let Some(&raw_arg) = spec_type_arguments.get(spec_index) {
             if let Some(prepared_source::side_table::StaticSyntaxArgument::FixedWidthInt {
                 signed,
                 bits,
@@ -273,11 +283,12 @@ impl<'a> SideTableContext<'a> {
                 } else {
                     alias.authored_expansion
                 };
-                let target_ty = self.type_reference_type(target_ref).ok_or_else(|| {
+                let target_type = self.type_reference_type(target_ref).ok_or_else(|| {
                     Unserved::Type("type alias expansion missing TypeId").at_machine(machine_id)
                 })?;
                 self.expanding_aliases.push(row.data_first);
-                let result = self.lower_type_for_reference(machine_id, target_ref, target_ty, &[]);
+                let result =
+                    self.lower_type_for_reference(machine_id, target_ref, target_type, &[]);
                 self.expanding_aliases.pop();
                 result
             }
@@ -309,9 +320,9 @@ impl<'a> SideTableContext<'a> {
         machine_id: MachineId,
         type_id: TypeId,
         row: typed_trees::side_table::TypeRow,
-        spec_type_args: &[u32],
+        spec_type_arguments: &[u32],
     ) -> Checked<Option<ValueType>> {
-        if spec_type_args.is_empty()
+        if spec_type_arguments.is_empty()
             && self.active_const_overrides.is_empty()
             && self.active_some_witnesses.is_empty()
             && let Some(existing_id) = self.record_for_type(type_id)
@@ -319,35 +330,35 @@ impl<'a> SideTableContext<'a> {
             return Ok(Some(ValueType::record(existing_id)));
         }
         let owner_symbol = row.data_first;
-        let raw_instance_args: Vec<u32> = self
+        let raw_instance_arguments: Vec<u32> = self
             .typed
             .type_pool
             .arguments_slice(row.data_second, row.data_third)
             .to_vec();
-        let mut instance_args = Vec::with_capacity(raw_instance_args.len());
+        let mut instance_arguments = Vec::with_capacity(raw_instance_arguments.len());
         let (_, mut substituted_any) =
-            self.canonicalize_generic_args(&raw_instance_args, spec_type_args);
-        for raw_arg in raw_instance_args {
-            if let Some(arg_type) = TypeId::new(raw_arg)
+            self.canonicalize_generic_args(&raw_instance_arguments, spec_type_arguments);
+        for raw_argument in raw_instance_arguments {
+            if let Some(arg_type) = TypeId::new(raw_argument)
                 && let Some(arg_row) = self.typed.type_pool.row(arg_type)
                 && arg_row.kind == TypeKind::GenericParam
                 && let Some(spec_index) = self
                     .matched_generic_param_spec_index(
                         Some(machine_id),
                         arg_row,
-                        spec_type_args.len(),
+                        spec_type_arguments.len(),
                     )
                     .or_else(|| {
                         self.active_type_parameters
                             .is_none()
                             .then_some(arg_row.data_second as usize)
                     })
-                && let Some(&concrete_raw) = spec_type_args.get(spec_index)
+                && let Some(&concrete_raw) = spec_type_arguments.get(spec_index)
             {
-                instance_args.push(concrete_raw);
+                instance_arguments.push(concrete_raw);
                 substituted_any = true;
             } else {
-                instance_args.push(raw_arg);
+                instance_arguments.push(raw_argument);
             }
         }
         if !substituted_any && let Some(existing_id) = self.record_for_type(type_id) {
@@ -357,8 +368,8 @@ impl<'a> SideTableContext<'a> {
             machine_id,
             type_id,
             row,
-            &instance_args,
-            spec_type_args,
+            &instance_arguments,
+            spec_type_arguments,
             substituted_any,
         )? {
             return Ok(special);
@@ -371,23 +382,23 @@ impl<'a> SideTableContext<'a> {
         };
         match self.syntax.items.item(item_handle) {
             Item::Data(definition) => {
-                let type_params = self
+                let type_parameters = self
                     .syntax
                     .items
                     .type_parameters(definition.type_parameters);
-                let has_some_params = type_params.iter().any(|param| {
+                let has_some_parameters = type_parameters.iter().any(|param| {
                     matches!(param.kind, syntax_trees::item::TypeParameterKind::SomeType)
                 });
-                if has_some_params {
-                    let public_args: Vec<u32> = type_params
+                if has_some_parameters {
+                    let public_arguments: Vec<u32> = type_parameters
                         .iter()
                         .enumerate()
                         .filter(|(_, param)| {
                             !matches!(param.kind, syntax_trees::item::TypeParameterKind::SomeType)
                         })
-                        .filter_map(|(param_index, _)| instance_args.get(param_index).copied())
+                        .filter_map(|(param_index, _)| instance_arguments.get(param_index).copied())
                         .collect();
-                    if public_args.is_empty() {
+                    if public_arguments.is_empty() {
                         if let Some(record_id) = self.record_for_symbol(owner_symbol) {
                             return Ok(Some(ValueType::record(record_id)));
                         }
@@ -406,8 +417,8 @@ impl<'a> SideTableContext<'a> {
                         machine_id,
                         owner_symbol,
                         definition,
-                        &public_args,
-                        spec_type_args,
+                        &public_arguments,
+                        spec_type_arguments,
                         None,
                     )?;
                     return Ok(Some(ValueType::record(record_id)));
@@ -417,8 +428,8 @@ impl<'a> SideTableContext<'a> {
                     machine_id,
                     owner_symbol,
                     definition,
-                    &instance_args,
-                    spec_type_args,
+                    &instance_arguments,
+                    spec_type_arguments,
                     cache_key,
                 )?;
                 Ok(Some(ValueType::record(record_id)))
@@ -427,7 +438,7 @@ impl<'a> SideTableContext<'a> {
                 machine_id,
                 owner_symbol,
                 alias,
-                &instance_args,
+                &instance_arguments,
             ),
             Item::Trait(trait_def) if !trait_def.is_boundary => {
                 let cache_key = (!substituted_any).then_some(type_id);
@@ -435,7 +446,7 @@ impl<'a> SideTableContext<'a> {
                     machine_id,
                     owner_symbol,
                     trait_def,
-                    &instance_args,
+                    &instance_arguments,
                     cache_key,
                 )?;
                 Ok(Some(ValueType::record(record_id)))
@@ -453,17 +464,17 @@ impl<'a> SideTableContext<'a> {
         machine_id: MachineId,
         type_id: TypeId,
         row: typed_trees::side_table::TypeRow,
-        instance_args: &[u32],
-        spec_type_args: &[u32],
+        instance_arguments: &[u32],
+        spec_type_arguments: &[u32],
         substituted_any: bool,
     ) -> Checked<Option<Option<ValueType>>> {
         let owner_symbol = row.data_first;
-        if self.is_builtin_atomic_generic_symbol(owner_symbol) && instance_args.len() == 1 {
-            let inner_type_id = TypeId::new(instance_args[0]).ok_or_else(|| {
+        if self.is_builtin_atomic_generic_symbol(owner_symbol) && instance_arguments.len() == 1 {
+            let inner_type_id = TypeId::new(instance_arguments[0]).ok_or_else(|| {
                 Unserved::Type("Atomic<T> missing inner TypeId").at_machine(machine_id)
             })?;
             let lowered_inner = self
-                .lower_type(machine_id, inner_type_id, spec_type_args)?
+                .lower_type(machine_id, inner_type_id, spec_type_arguments)?
                 .ok_or_else(|| {
                     Unserved::Type("Atomic<T> cannot wrap unit type").at_machine(machine_id)
                 })?;
@@ -482,7 +493,7 @@ impl<'a> SideTableContext<'a> {
         if self.resolved.intrinsic(owner_symbol)
             == Some(symbol_resolved_trees::side_table::IntrinsicDeclaration::Boolean)
         {
-            let width = match instance_args {
+            let width = match instance_arguments {
                 &[arg] => self.resolve_raw_const_arg_u64(arg),
                 _ => None,
             };
@@ -495,39 +506,40 @@ impl<'a> SideTableContext<'a> {
                 });
         }
         if let Some(sign) = self.integer_family_sign(owner_symbol)
-            && instance_args.len() == 1
+            && instance_arguments.len() == 1
         {
-            let width_bits = prepared_source::side_table::decode_spec_const_value(instance_args[0])
-                .and_then(|const_id| match self.prepared.const_value(const_id)? {
-                    PreparedConstValue::Uint(bits) => Some(bits),
-                    PreparedConstValue::Int(bits) if bits >= 0 => Some(bits as u64),
-                    _ => None,
-                })
-                .or_else(|| {
-                    TypeId::new(instance_args[0])
-                        .and_then(|arg_ty| self.resolve_const_type_arg_u64(arg_ty))
-                })
-                .or_else(|| {
-                    spec_type_args.iter().find_map(|&raw_arg| {
-                        if let Some(const_id) =
-                            prepared_source::side_table::decode_spec_const_value(raw_arg)
-                        {
-                            return match self.prepared.const_value(const_id)? {
-                                PreparedConstValue::Uint(bits) => Some(bits),
-                                PreparedConstValue::Int(bits) if bits >= 0 => Some(bits as u64),
-                                _ => None,
-                            };
-                        }
-                        let arg_ty = TypeId::new(raw_arg)?;
-                        self.resolve_const_type_arg_u64(arg_ty)
+            let width_bits =
+                prepared_source::side_table::decode_spec_const_value(instance_arguments[0])
+                    .and_then(|const_id| match self.prepared.const_value(const_id)? {
+                        PreparedConstValue::Uint(bits) => Some(bits),
+                        PreparedConstValue::Int(bits) if bits >= 0 => Some(bits as u64),
+                        _ => None,
                     })
-                })
-                .or_else(|| self.active_const_overrides.first().map(|&(_, value)| value))
-                .and_then(|bits| u16::try_from(bits).ok())
-                .ok_or_else(|| {
-                    Unserved::Type("fixed-width integer type missing concrete width")
-                        .at_machine(machine_id)
-                })?;
+                    .or_else(|| {
+                        TypeId::new(instance_arguments[0])
+                            .and_then(|arg_ty| self.resolve_const_type_arg_u64(arg_ty))
+                    })
+                    .or_else(|| {
+                        spec_type_arguments.iter().find_map(|&raw_arg| {
+                            if let Some(const_id) =
+                                prepared_source::side_table::decode_spec_const_value(raw_arg)
+                            {
+                                return match self.prepared.const_value(const_id)? {
+                                    PreparedConstValue::Uint(bits) => Some(bits),
+                                    PreparedConstValue::Int(bits) if bits >= 0 => Some(bits as u64),
+                                    _ => None,
+                                };
+                            }
+                            let arg_ty = TypeId::new(raw_arg)?;
+                            self.resolve_const_type_arg_u64(arg_ty)
+                        })
+                    })
+                    .or_else(|| self.active_const_overrides.first().map(|&(_, value)| value))
+                    .and_then(|bits| u16::try_from(bits).ok())
+                    .ok_or_else(|| {
+                        Unserved::Type("fixed-width integer type missing concrete width")
+                            .at_machine(machine_id)
+                    })?;
             let Ok(int_ty) = IntegerType::new(sign, width_bits) else {
                 let message = if row.data_second > u32::from(u16::MAX) {
                     "fixed-width integer width exceeds the compiler resource limit"
@@ -558,7 +570,7 @@ impl<'a> SideTableContext<'a> {
         machine_id: MachineId,
         owner_symbol: u32,
         alias: &syntax_trees::item::TypeAliasDefinition,
-        instance_args: &[u32],
+        instance_arguments: &[u32],
     ) -> Checked<Option<ValueType>> {
         if self.expanding_aliases.contains(&owner_symbol) {
             return Err(Unserved::Type(
@@ -571,11 +583,11 @@ impl<'a> SideTableContext<'a> {
         } else {
             alias.authored_expansion
         };
-        let target_ty = self.type_reference_type(target_ref).ok_or_else(|| {
+        let target_type = self.type_reference_type(target_ref).ok_or_else(|| {
             Unserved::Type("generic type alias expansion missing TypeId").at_machine(machine_id)
         })?;
-        let mut alias_const_params = Vec::new();
-        for (param_index, param) in self
+        let mut alias_const_parameters = Vec::new();
+        for (parameter_index, param) in self
             .syntax
             .items
             .type_parameters(alias.type_parameters)
@@ -586,20 +598,20 @@ impl<'a> SideTableContext<'a> {
                 param.kind,
                 syntax_trees::item::TypeParameterKind::Const { .. }
                     | syntax_trees::item::TypeParameterKind::Value { .. }
-            ) && let Some(&raw_arg) = instance_args.get(param_index)
+            ) && let Some(&raw_arg) = instance_arguments.get(parameter_index)
                 && let Some(value) = self.resolve_raw_const_arg_u64(raw_arg)
                 && let Some(parameter) = self.resolved.parameter_symbol(param.name.source_span())
             {
-                alias_const_params.push((parameter, value));
+                alias_const_parameters.push((parameter, value));
             }
         }
-        let saved_alias_const_params =
-            std::mem::replace(&mut self.active_alias_const_params, alias_const_params);
+        let saved_alias_const_parameters =
+            std::mem::replace(&mut self.active_alias_const_params, alias_const_parameters);
         self.expanding_aliases.push(owner_symbol);
         let result =
-            self.lower_type_for_reference(machine_id, target_ref, target_ty, instance_args);
+            self.lower_type_for_reference(machine_id, target_ref, target_type, instance_arguments);
         self.expanding_aliases.pop();
-        self.active_alias_const_params = saved_alias_const_params;
+        self.active_alias_const_params = saved_alias_const_parameters;
         result
     }
 
@@ -631,9 +643,9 @@ impl<'a> SideTableContext<'a> {
         machine_id: MachineId,
         type_id: TypeId,
         row: typed_trees::side_table::TypeRow,
-        spec_type_args: &[u32],
+        spec_type_arguments: &[u32],
     ) -> Checked<Option<ValueType>> {
-        if spec_type_args.is_empty()
+        if spec_type_arguments.is_empty()
             && let Some(existing_id) = self.record_for_type(type_id)
         {
             return Ok(Some(ValueType::record(existing_id)));
@@ -653,7 +665,7 @@ impl<'a> SideTableContext<'a> {
                 Unserved::Type("tuple element missing TypeId").at_machine(machine_id)
             })?;
             let value_type = self
-                .lower_type(machine_id, element_type_id, spec_type_args)?
+                .lower_type(machine_id, element_type_id, spec_type_arguments)?
                 .ok_or_else(|| {
                     Unserved::Type("unit element in tuple type").at_machine(machine_id)
                 })?;
@@ -667,7 +679,7 @@ impl<'a> SideTableContext<'a> {
                 byte_predicates: ByteSequencePredicateSet::EMPTY,
             });
         }
-        if !spec_type_args.is_empty() {
+        if !spec_type_arguments.is_empty() {
             for &existing_id in &self.tuple_records {
                 let Some(rec) = self.records.get(existing_id) else {
                     continue;
@@ -687,7 +699,7 @@ impl<'a> SideTableContext<'a> {
                 }
             }
         }
-        let identity = if spec_type_args.is_empty() {
+        let identity = if spec_type_arguments.is_empty() {
             format!("tuple#{}", type_id.raw())
         } else {
             format!("tuple#{}#{}", type_id.raw(), self.records.len() + 1)
@@ -702,7 +714,7 @@ impl<'a> SideTableContext<'a> {
             field_names,
             ..Default::default()
         });
-        if spec_type_args.is_empty() {
+        if spec_type_arguments.is_empty() {
             self.bind_type_record(type_id, record_id);
         }
         Ok(Some(ValueType::record(record_id)))
@@ -713,7 +725,7 @@ impl<'a> SideTableContext<'a> {
         &mut self,
         machine_id: MachineId,
         type_id: TypeId,
-        spec_type_args: &[u32],
+        spec_type_arguments: &[u32],
     ) -> Checked<Option<ValueType>> {
         if let Some(contract_id) = self.callable_contract_for_type(type_id) {
             return Ok(Some(ValueType::plain(ScalarType::Callable(contract_id))));
@@ -763,7 +775,7 @@ impl<'a> SideTableContext<'a> {
             self.bind_type_record(type_id, record_id);
             return Ok(Some(ValueType::record(record_id)));
         }
-        let contract_id = self.lower_callable_row(machine_id, type_id, spec_type_args)?;
+        let contract_id = self.lower_callable_row(machine_id, type_id, spec_type_arguments)?;
         self.bind_type_callable_contract(type_id, contract_id);
         Ok(Some(ValueType::plain(ScalarType::Callable(contract_id))))
     }

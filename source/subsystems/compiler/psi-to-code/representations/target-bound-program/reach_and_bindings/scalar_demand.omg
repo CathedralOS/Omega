@@ -130,31 +130,31 @@ machine paths_equal_loop(
 machine matches_checked_borrow_arg_loop(
     proj: ProjectionUse,
     segments: @[u8],
-    args: @[StructuralArgumentRow],
+    arguments: @[StructuralArgumentRow],
     index: u64
 ) -> bool8
     requires proj.path_start <= 4096u64 && proj.path_len <= 4096u64
     requires proj.path_start + proj.path_len <= segments.length
-    requires index <= args.length
-    terminates by args.length - index
+    requires index <= arguments.length
+    terminates by arguments.length - index
 {
-    let outcome: bool8 = match index < args.length {
+    let outcome: bool8 = match index < arguments.length {
         false -> false,
         true -> {
-            let arg: StructuralArgumentRow = args[index];
-            let candidate_ok: bool8 = arg.place_id == proj.root_place && arg.path_len == proj.path_len && is_borrowed_access(arg.access) && arg.is_checked_borrow
-                && arg.path_start <= 4096u64;
+            let argument: StructuralArgumentRow = arguments[index];
+            let candidate_ok: bool8 = argument.place_id == proj.root_place && argument.path_len == proj.path_len && is_borrowed_access(argument.access)
+                && argument.is_checked_borrow && argument.path_start <= 4096u64;
             match candidate_ok {
                 true ->
-                    match arg.path_start + arg.path_len <= segments.length {
+                    match argument.path_start + argument.path_len <= segments.length {
                         true ->
-                            match paths_equal_loop(segments, arg.path_start, proj.path_start, proj.path_len, 0u64) {
+                            match paths_equal_loop(segments, argument.path_start, proj.path_start, proj.path_len, 0u64) {
                                 true -> true,
-                                false -> matches_checked_borrow_arg_loop(proj, segments, args, index + 1u64)
+                                false -> matches_checked_borrow_arg_loop(proj, segments, arguments, index + 1u64)
                             },
-                        false -> matches_checked_borrow_arg_loop(proj, segments, args, index + 1u64)
+                        false -> matches_checked_borrow_arg_loop(proj, segments, arguments, index + 1u64)
                     },
-                false -> matches_checked_borrow_arg_loop(proj, segments, args, index + 1u64)
+                false -> matches_checked_borrow_arg_loop(proj, segments, arguments, index + 1u64)
             }
         }
     };
@@ -169,16 +169,16 @@ public machine call_argument_storage(
     let outcome: ProjectionUse = match proj.has_field || proj.path_len == 0u64 || proj.path_start > 4096u64 || proj.path_len > 4096u64 {
         true -> proj,
         false -> {
-            let end_pos: u64 = proj.path_start + proj.path_len;
-            match end_pos > 0u64 && end_pos <= segments.length {
+            let end_position: u64 = proj.path_start + proj.path_len;
+            match end_position > 0u64 && end_position <= segments.length {
                 false -> proj,
                 true -> {
-                    let last_idx: u64 = end_pos - 1u64;
-                    match last_idx < segments.length {
+                    let last_index: u64 = end_position - 1u64;
+                    match last_index < segments.length {
                         false -> proj,
                         true -> {
-                            let last_seg: u8 = segments[last_idx];
-                            match last_seg == SEG_REFERENT {
+                            let last_segment: u8 = segments[last_index];
+                            match last_segment == SEG_REFERENT {
                                 false -> proj,
                                 true ->
                                     match matches_checked_borrow_arg_loop(proj, segments, args, 0u64) {
@@ -241,17 +241,17 @@ machine contains_sorted_u32_loop(
     let outcome: bool8 = match remaining > 0u64 && lo < hi {
         false -> false,
         true -> {
-            let mid: u64 = lo + ((hi - lo) / 2u64);
-            match mid >= lo && mid < hi {
+            let midpoint: u64 = lo + ((hi - lo) / 2u64);
+            match midpoint >= lo && midpoint < hi {
                 false -> false,
                 true -> {
-                    let current: u32 = items[mid];
+                    let current: u32 = items[midpoint];
                     match current == target {
                         true -> true,
                         false ->
                             match current < target {
-                                true -> contains_sorted_u32_loop(items, target, mid + 1u64, hi, remaining - 1u64),
-                                false -> contains_sorted_u32_loop(items, target, lo, mid, remaining - 1u64)
+                                true -> contains_sorted_u32_loop(items, target, midpoint + 1u64, hi, remaining - 1u64),
+                                false -> contains_sorted_u32_loop(items, target, lo, midpoint, remaining - 1u64)
                             }
                     }
                 }
@@ -294,30 +294,30 @@ machine find_insert_pos_u32_bsearch(
     buffer: @[u32],
     count: u64,
     value: u32,
-    lo: u64,
+    lower_bound: u64,
     span: u64
 ) -> u64
-    requires count <= buffer.length && lo <= count && span <= count - lo
+    requires count <= buffer.length && lower_bound <= count && span <= count - lower_bound
     ensures result <= count
     terminates by span
 {
     let outcome: u64 = match span == 0u64 {
-        true -> lo,
+        true -> lower_bound,
         false -> {
             let half: u64 = span / 2u64;
-            match half < span && half < count - lo {
-                false -> lo,
+            match half < span && half < count - lower_bound {
+                false -> lower_bound,
                 true -> {
-                    let mid: u64 = lo + half;
-                    match buffer[mid] < value {
+                    let midpoint: u64 = lower_bound + half;
+                    match buffer[midpoint] < value {
                         true -> {
                             let remaining: u64 = span - half;
                             match remaining >= 1u64 {
-                                true -> find_insert_pos_u32_bsearch(buffer, count, value, mid + 1u64, remaining - 1u64),
-                                false -> lo
+                                true -> find_insert_pos_u32_bsearch(buffer, count, value, midpoint + 1u64, remaining - 1u64),
+                                false -> lower_bound
                             }
                         },
-                        false -> find_insert_pos_u32_bsearch(buffer, count, value, lo, half)
+                        false -> find_insert_pos_u32_bsearch(buffer, count, value, lower_bound, half)
                     }
                 }
             }
@@ -375,17 +375,17 @@ machine contains_sorted_u64_loop(
     let outcome: bool8 = match remaining > 0u64 && lo < hi {
         false -> false,
         true -> {
-            let mid: u64 = lo + ((hi - lo) / 2u64);
-            match mid < items.length {
+            let midpoint: u64 = lo + ((hi - lo) / 2u64);
+            match midpoint < items.length {
                 false -> false,
                 true -> {
-                    let current: u64 = items[mid];
+                    let current: u64 = items[midpoint];
                     match current == target {
                         true -> true,
                         false ->
                             match current < target {
-                                true -> contains_sorted_u64_loop(items, byte_length, target, mid + 1u64, hi, remaining - 1u64),
-                                false -> contains_sorted_u64_loop(items, byte_length, target, lo, mid, remaining - 1u64)
+                                true -> contains_sorted_u64_loop(items, byte_length, target, midpoint + 1u64, hi, remaining - 1u64),
+                                false -> contains_sorted_u64_loop(items, byte_length, target, lo, midpoint, remaining - 1u64)
                             }
                     }
                 }
@@ -475,21 +475,21 @@ machine u32_compact_sorted(
     buffer: @mutable [u32],
     byte_length: u64,
     read_index: u64,
-    write_len: u64
+    write_length: u64
 ) -> u64
-    requires byte_length <= buffer.length && write_len >= 1u64 && write_len <= read_index && read_index <= byte_length
+    requires byte_length <= buffer.length && write_length >= 1u64 && write_length <= read_index && read_index <= byte_length
     ensures result <= byte_length
     terminates by byte_length - read_index
 {
     let outcome: u64 = match read_index < byte_length {
-        false -> write_len,
+        false -> write_length,
         true -> {
-            let current_val: u32 = buffer[read_index];
-            match buffer[write_len - 1u64] == current_val {
-                true -> u32_compact_sorted(buffer, byte_length, read_index + 1u64, write_len),
+            let current_value: u32 = buffer[read_index];
+            match buffer[write_length - 1u64] == current_value {
+                true -> u32_compact_sorted(buffer, byte_length, read_index + 1u64, write_length),
                 false -> {
-                    buffer[write_len] = current_val;
-                    u32_compact_sorted(buffer, byte_length, read_index + 1u64, write_len + 1u64)
+                    buffer[write_length] = current_value;
+                    u32_compact_sorted(buffer, byte_length, read_index + 1u64, write_length + 1u64)
                 }
             }
         }
@@ -626,21 +626,21 @@ machine u64_compact_sorted(
     buffer: @mutable [u64],
     byte_length: u64,
     read_index: u64,
-    write_len: u64
+    write_length: u64
 ) -> u64
-    requires byte_length <= buffer.length && write_len >= 1u64 && write_len <= read_index && read_index <= byte_length
+    requires byte_length <= buffer.length && write_length >= 1u64 && write_length <= read_index && read_index <= byte_length
     ensures result <= byte_length
     terminates by byte_length - read_index
 {
     let outcome: u64 = match read_index < byte_length {
-        false -> write_len,
+        false -> write_length,
         true -> {
-            let current_val: u64 = buffer[read_index];
-            match buffer[write_len - 1u64] == current_val {
-                true -> u64_compact_sorted(buffer, byte_length, read_index + 1u64, write_len),
+            let current_value: u64 = buffer[read_index];
+            match buffer[write_length - 1u64] == current_value {
+                true -> u64_compact_sorted(buffer, byte_length, read_index + 1u64, write_length),
                 false -> {
-                    buffer[write_len] = current_val;
-                    u64_compact_sorted(buffer, byte_length, read_index + 1u64, write_len + 1u64)
+                    buffer[write_length] = current_value;
+                    u64_compact_sorted(buffer, byte_length, read_index + 1u64, write_length + 1u64)
                 }
             }
         }
@@ -701,11 +701,11 @@ machine collect_borrowed_slices_loop(
     machine_id: u32,
     formals: @[StructuralParameterRow],
     index: u64,
-    out_places: @mutable [u32],
+    output_places: @mutable [u32],
     count: u64
 ) -> DemandCountOutcome
-    requires index <= formals.length && count <= out_places.length
-    ensures result.count <= out_places.length
+    requires index <= formals.length && count <= output_places.length
+    ensures result.count <= output_places.length
     terminates by formals.length - index
 {
     let outcome: DemandCountOutcome = match index < formals.length {
@@ -714,12 +714,12 @@ machine collect_borrowed_slices_loop(
             let field_value: StructuralParameterRow = formals[index];
             let is_borrowed_slice: bool8 = field_value.machine_id == machine_id && is_borrowed_access(field_value.access) && field_value.shape_kind == SHAPE_BORROWED_SLICE;
             match is_borrowed_slice {
-                false -> collect_borrowed_slices_loop(machine_id, formals, index + 1u64, out_places, count),
+                false -> collect_borrowed_slices_loop(machine_id, formals, index + 1u64, output_places, count),
                 true -> {
-                    let ins: DemandCountOutcome = append_u32_compacting(out_places, count, field_value.place_id);
+                    let ins: DemandCountOutcome = append_u32_compacting(output_places, count, field_value.place_id);
                     match ins.status == DEMAND_OK {
                         false -> ins,
-                        true -> collect_borrowed_slices_loop(machine_id, formals, index + 1u64, out_places, ins.count)
+                        true -> collect_borrowed_slices_loop(machine_id, formals, index + 1u64, output_places, ins.count)
                     }
                 }
             }
@@ -766,30 +766,30 @@ machine find_insert_pos_u64_bsearch(
     buffer: @[u64],
     count: u64,
     value: u64,
-    lo: u64,
+    lower_bound: u64,
     span: u64
 ) -> u64
-    requires count <= buffer.length && lo <= count && span <= count - lo
+    requires count <= buffer.length && lower_bound <= count && span <= count - lower_bound
     ensures result <= count
     terminates by span
 {
     let outcome: u64 = match span == 0u64 {
-        true -> lo,
+        true -> lower_bound,
         false -> {
             let half: u64 = span / 2u64;
-            match half < span && half < count - lo {
-                false -> lo,
+            match half < span && half < count - lower_bound {
+                false -> lower_bound,
                 true -> {
-                    let mid: u64 = lo + half;
-                    match buffer[mid] < value {
+                    let midpoint: u64 = lower_bound + half;
+                    match buffer[midpoint] < value {
                         true -> {
                             let remaining: u64 = span - half;
                             match remaining >= 1u64 {
-                                true -> find_insert_pos_u64_bsearch(buffer, count, value, mid + 1u64, remaining - 1u64),
-                                false -> lo
+                                true -> find_insert_pos_u64_bsearch(buffer, count, value, midpoint + 1u64, remaining - 1u64),
+                                false -> lower_bound
                             }
                         },
-                        false -> find_insert_pos_u64_bsearch(buffer, count, value, lo, half)
+                        false -> find_insert_pos_u64_bsearch(buffer, count, value, lower_bound, half)
                     }
                 }
             }
@@ -847,20 +847,20 @@ machine scope_contains_machine(
 machine collect_extents_loop(
     extent_apps: @[u64],
     index: u64,
-    out_apps: @mutable [u64],
+    output_apps: @mutable [u64],
     count: u64
 ) -> DemandCountOutcome
-    requires index <= extent_apps.length && count <= out_apps.length
-    ensures result.count <= out_apps.length
+    requires index <= extent_apps.length && count <= output_apps.length
+    ensures result.count <= output_apps.length
     terminates by extent_apps.length - index
 {
     let outcome: DemandCountOutcome = match index < extent_apps.length {
         false -> DemandCountOutcome { status: DEMAND_OK, count: count },
         true -> {
-            let ins: DemandCountOutcome = append_u64_compacting(out_apps, count, extent_apps[index]);
+            let ins: DemandCountOutcome = append_u64_compacting(output_apps, count, extent_apps[index]);
             match ins.status == DEMAND_OK {
                 false -> ins,
-                true -> collect_extents_loop(extent_apps, index + 1u64, out_apps, ins.count)
+                true -> collect_extents_loop(extent_apps, index + 1u64, output_apps, ins.count)
             }
         }
     };
@@ -872,11 +872,11 @@ machine collect_reads_loop(
     has_scope: bool8,
     reads: @[ScalarReadRow],
     index: u64,
-    out_apps: @mutable [u64],
+    output_apps: @mutable [u64],
     count: u64
 ) -> DemandCountOutcome
-    requires index <= reads.length && count <= out_apps.length
-    ensures result.count <= out_apps.length
+    requires index <= reads.length && count <= output_apps.length
+    ensures result.count <= output_apps.length
     terminates by reads.length - index
 {
     let outcome: DemandCountOutcome = match index < reads.length {
@@ -884,12 +884,12 @@ machine collect_reads_loop(
         true -> {
             let row: ScalarReadRow = reads[index];
             match scope_contains_machine(emitted_machines, has_scope, row.machine_id) {
-                false -> collect_reads_loop(emitted_machines, has_scope, reads, index + 1u64, out_apps, count),
+                false -> collect_reads_loop(emitted_machines, has_scope, reads, index + 1u64, output_apps, count),
                 true -> {
-                    let ins: DemandCountOutcome = append_u64_compacting(out_apps, count, row.application_id);
+                    let ins: DemandCountOutcome = append_u64_compacting(output_apps, count, row.application_id);
                     match ins.status == DEMAND_OK {
                         false -> ins,
-                        true -> collect_reads_loop(emitted_machines, has_scope, reads, index + 1u64, out_apps, ins.count)
+                        true -> collect_reads_loop(emitted_machines, has_scope, reads, index + 1u64, output_apps, ins.count)
                     }
                 }
             }
@@ -903,11 +903,11 @@ machine collect_catalog_loop(
     has_scope: bool8,
     catalog_rows: @[CatalogConditionRow],
     index: u64,
-    out_apps: @mutable [u64],
+    output_apps: @mutable [u64],
     count: u64
 ) -> DemandCountOutcome
-    requires index <= catalog_rows.length && count <= out_apps.length
-    ensures result.count <= out_apps.length
+    requires index <= catalog_rows.length && count <= output_apps.length
+    ensures result.count <= output_apps.length
     terminates by catalog_rows.length - index
 {
     let outcome: DemandCountOutcome = match index < catalog_rows.length {
@@ -915,12 +915,12 @@ machine collect_catalog_loop(
         true -> {
             let row: CatalogConditionRow = catalog_rows[index];
             match row.has_condition && scope_contains_machine(emitted_machines, has_scope, row.entry_machine_id) {
-                false -> collect_catalog_loop(emitted_machines, has_scope, catalog_rows, index + 1u64, out_apps, count),
+                false -> collect_catalog_loop(emitted_machines, has_scope, catalog_rows, index + 1u64, output_apps, count),
                 true -> {
-                    let ins: DemandCountOutcome = append_u64_compacting(out_apps, count, row.application_id);
+                    let ins: DemandCountOutcome = append_u64_compacting(output_apps, count, row.application_id);
                     match ins.status == DEMAND_OK {
                         false -> ins,
-                        true -> collect_catalog_loop(emitted_machines, has_scope, catalog_rows, index + 1u64, out_apps, ins.count)
+                        true -> collect_catalog_loop(emitted_machines, has_scope, catalog_rows, index + 1u64, output_apps, ins.count)
                     }
                 }
             }

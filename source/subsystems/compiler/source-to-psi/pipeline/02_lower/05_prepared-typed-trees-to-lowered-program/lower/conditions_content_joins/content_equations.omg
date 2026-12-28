@@ -97,15 +97,15 @@ machine resolve_side(
                                 true -> 1u64,
                                 false -> {
                                     // Canonical commutative hash for distinct pair.
-                                    let lo: u64 = match key_a < key_b {
+                                    let lower_bound: u64 = match key_a < key_b {
                                         true -> key_a,
                                         false -> key_b
                                     };
-                                    let hi: u64 = match key_a < key_b {
+                                    let upper_bound: u64 = match key_a < key_b {
                                         true -> key_b,
                                         false -> key_a
                                     };
-                                    $out_sig = 1000000000u64 + (lo * 1000000u64) + hi;
+                                    $out_sig = 1000000000u64 + (lower_bound * 1000000u64) + upper_bound;
                                     0u64
                                 }
                             }
@@ -208,18 +208,41 @@ machine qualify_equations_loop(
     let outcome: u64 = match (index < eq_count) && (index < equations.length) {
         false -> 0u64,
         true -> {
-            let eq: ContentEquationSpec = equations[index];
-            mutable left_sig: u64 = 0u64;
-            mutable right_sig: u64 = 0u64;
-            let l_err: u64 = resolve_side(rows, row_count, eq.algebra_id, eq.left_is_separate, eq.left_a, eq.left_b, @mutable left_sig);
+            let content_equation_specification: ContentEquationSpec = equations[index];
+            mutable left_signature: u64 = 0u64;
+            mutable right_signature: u64 = 0u64;
+            let l_err: u64 = resolve_side(
+                rows,
+                row_count,
+                content_equation_specification.algebra_id,
+                content_equation_specification.left_is_separate,
+                content_equation_specification.left_a,
+                content_equation_specification.left_b,
+                @mutable left_signature
+            );
             match l_err != 0u64 {
                 true -> l_err,
                 false -> {
-                    let r_err: u64 = resolve_side(rows, row_count, eq.algebra_id, eq.right_is_separate, eq.right_a, eq.right_b, @mutable right_sig);
+                    let r_err: u64 = resolve_side(
+                        rows,
+                        row_count,
+                        content_equation_specification.algebra_id,
+                        content_equation_specification.right_is_separate,
+                        content_equation_specification.right_a,
+                        content_equation_specification.right_b,
+                        @mutable right_signature
+                    );
                     match r_err != 0u64 {
                         true -> r_err,
                         false ->
-                            match has_duplicate_guarantee(@ensures [..], $ensures_count, eq.algebra_id, left_sig, right_sig, 0u64) {
+                            match has_duplicate_guarantee(
+                                    @ensures [..],
+                                    $ensures_count,
+                                    content_equation_specification.algebra_id,
+                                    left_signature,
+                                    right_signature,
+                                    0u64
+                                ) {
                                 true -> 1u64,
                                 false -> {
                                     mutable ob: u64 = 0u64;
@@ -258,9 +281,9 @@ machine qualify_equations_loop(
                                                     ensures [cursor_position] = QualifiedEnsureClause {
                                                         obligation_id: ob,
                                                         is_content_conservation: true,
-                                                        algebra_id: eq.algebra_id,
-                                                        left_sig: left_sig,
-                                                        right_sig: right_sig
+                                                        algebra_id: content_equation_specification.algebra_id,
+                                                        left_sig: left_signature,
+                                                        right_sig: right_signature
                                                     };
                                                     $ensures_count = cursor_position + 1u64;
                                                     qualify_equations_loop(
@@ -446,22 +469,22 @@ public machine is_machine_covered_sorted(
         let outcome: bool8 = match low >= high {
             true -> false,
             false -> {
-                let mid: u64 = low + (high - low) / 2u64;
-                let current: u64 = covered[mid];
+                let midpoint: u64 = low + (high - low) / 2u64;
+                let current: u64 = covered[midpoint];
                 match current == machine_id {
                     true -> true,
                     false ->
                         match current < machine_id {
                             true -> {
-                                let next_low: u64 = mid + 1u64;
+                                let next_low: u64 = midpoint + 1u64;
                                 match high - next_low < high - low {
                                     true -> probe(covered, next_low, high, machine_id),
                                     false -> false
                                 }
                             },
                             false ->
-                                match mid - low < high - low {
-                                    true -> probe(covered, low, mid, machine_id),
+                                match midpoint - low < high - low {
+                                    true -> probe(covered, low, midpoint, machine_id),
                                     false -> false
                                 }
                         }
@@ -792,19 +815,19 @@ public machine establish_value_index_invariant(
             _ -> {
                 out_predicate_fields[clause_slot] = term.field_id;
                 $clause_count = clause_slot + 1u64;
-                let need_param: bool8 = !term.is_const && term.term_value_id != 0u64 && !contains_value_id(
+                let need_parameter: bool8 = !term.is_const && term.term_value_id != 0u64 && !contains_value_id(
                     @out_scalar_params[..],
                     $scalar_count,
                     term.term_value_id,
                     0u64
                 );
-                let param_slot: u64 = $scalar_count;
+                let parameter_slot: u64 = $scalar_count;
                 match {
-                    !need_param -> VALUE_INDEX_OK,
-                    param_slot >= out_scalar_params.length -> VALUE_INDEX_ERR_CAPACITY,
+                    !need_parameter -> VALUE_INDEX_OK,
+                    parameter_slot >= out_scalar_params.length -> VALUE_INDEX_ERR_CAPACITY,
                     _ -> {
-                        out_scalar_params[param_slot] = term.term_value_id;
-                        $scalar_count = param_slot + 1u64;
+                        out_scalar_params[parameter_slot] = term.term_value_id;
+                        $scalar_count = parameter_slot + 1u64;
                         VALUE_INDEX_OK
                     }
                 }
@@ -861,9 +884,9 @@ public machine generic_carrier_base_matches(
     let subject_nominal: bool8 = subject_inner.carrier_kind == CARRIER_KIND_DATA || subject_inner.carrier_kind == CARRIER_KIND_GENERIC_INSTANCE;
     let target_nominal: bool8 = domain_target.carrier_kind == CARRIER_KIND_DATA || domain_target.carrier_kind == CARRIER_KIND_GENERIC_INSTANCE;
     let owners_match: bool8 = subject_nominal && target_nominal && subject_inner.owner_symbol != 0u64 && subject_inner.owner_symbol == domain_target.owner_symbol;
-    let zero_arg_bridge: bool8 = owners_match && ((subject_inner.carrier_kind == domain_target.carrier_kind) || ((subject_inner.carrier_kind != CARRIER_KIND_GENERIC_INSTANCE
+    let zero_argument_bridge: bool8 = owners_match && ((subject_inner.carrier_kind == domain_target.carrier_kind) || ((subject_inner.carrier_kind != CARRIER_KIND_GENERIC_INSTANCE
         || subject_inner.generic_arg_count == 0u64) && (domain_target.carrier_kind != CARRIER_KIND_GENERIC_INSTANCE || domain_target.generic_arg_count == 0u64)));
-    names_match || zero_arg_bridge
+    names_match || zero_argument_bridge
 }
 
 // Mirrors Rust `contracts/content.rs::resolve_algebra_parameter` lines 259-308:

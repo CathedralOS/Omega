@@ -42,10 +42,10 @@ machine rehome_slice_loop(
     step_index: u64,
     step_count: u64,
     in_case: bool8,
-    out_mapped_ids: @mutable [u64]
+    output_mapped_ids: @mutable [u64]
 ) -> RehomeSliceOutcome
     requires step_count <= steps.length
-    requires step_count <= out_mapped_ids.length
+    requires step_count <= output_mapped_ids.length
     requires step_index <= step_count
     terminates by step_count - step_index
 {
@@ -69,8 +69,8 @@ machine rehome_slice_loop(
                                     match (in_case) {
                                         true -> RehomeSliceOutcome { status: REHOME_MALFORMED, out_len: 0u64 },
                                         false -> {
-                                            out_mapped_ids[step_index] = step.mapped_id;
-                                            rehome_slice_loop(steps, step_index + 1u64, step_count, true, out_mapped_ids)
+                                            output_mapped_ids[step_index] = step.mapped_id;
+                                            rehome_slice_loop(steps, step_index + 1u64, step_count, true, output_mapped_ids)
                                         }
                                     }
                                 },
@@ -80,16 +80,16 @@ machine rehome_slice_loop(
                                             match (step.is_erased) {
                                                 true -> RehomeSliceOutcome { status: REHOME_MALFORMED, out_len: 0u64 },
                                                 false -> {
-                                                    out_mapped_ids[step_index] = step.mapped_id;
-                                                    rehome_slice_loop(steps, step_index + 1u64, step_count, false, out_mapped_ids)
+                                                    output_mapped_ids[step_index] = step.mapped_id;
+                                                    rehome_slice_loop(steps, step_index + 1u64, step_count, false, output_mapped_ids)
                                                 }
                                             }
                                         },
                                         false -> {
                                             match (step.kind == SEG_FIXED_INDEX && !in_case && step.source_array_len == step.dest_array_len && step.element_index < step.source_array_len) {
                                                 true -> {
-                                                    out_mapped_ids[step_index] = step.element_index;
-                                                    rehome_slice_loop(steps, step_index + 1u64, step_count, false, out_mapped_ids)
+                                                    output_mapped_ids[step_index] = step.element_index;
+                                                    rehome_slice_loop(steps, step_index + 1u64, step_count, false, output_mapped_ids)
                                                 },
                                                 false -> RehomeSliceOutcome { status: REHOME_MALFORMED, out_len: 0u64 }
                                             }

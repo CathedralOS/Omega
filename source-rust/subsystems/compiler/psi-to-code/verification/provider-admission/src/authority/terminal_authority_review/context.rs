@@ -578,11 +578,18 @@ mod tests {
                 identity: TerminalIdentityIndex(3),
             },
         ];
-        let direct = BoundaryIndex::build(&sorted_rows, |b| b.id, |b| b.identity)
-            .expect("strictly sorted boundaries succeed");
+        let direct = BoundaryIndex::build(
+            &sorted_rows,
+            |boundary_row| boundary_row.id,
+            |boundary_row| boundary_row.identity,
+        )
+        .expect("strictly sorted boundaries succeed");
         assert!(matches!(direct, BoundaryIndex::Direct(_)));
-        assert_eq!(direct.get(bid(20), |b| b.id), Some(&sorted_rows[1]));
-        assert_eq!(direct.get(bid(25), |b| b.id), None);
+        assert_eq!(
+            direct.get(bid(20), |boundary_row| boundary_row.id),
+            Some(&sorted_rows[1])
+        );
+        assert_eq!(direct.get(bid(25), |boundary_row| boundary_row.id), None);
 
         let unsorted_rows = [
             TestBoundary {
@@ -598,17 +605,31 @@ mod tests {
                 identity: TerminalIdentityIndex(20),
             },
         ];
-        let sorted = BoundaryIndex::build(&unsorted_rows, |b| b.id, |b| b.identity)
-            .expect("unsorted unique boundaries succeed");
+        let sorted = BoundaryIndex::build(
+            &unsorted_rows,
+            |boundary_row| boundary_row.id,
+            |boundary_row| boundary_row.identity,
+        )
+        .expect("unsorted unique boundaries succeed");
         assert!(matches!(sorted, BoundaryIndex::Sorted(_)));
-        assert_eq!(sorted.get(bid(10), |b| b.id), Some(&unsorted_rows[1]));
-        assert_eq!(sorted.get(bid(99), |b| b.id), None);
+        assert_eq!(
+            sorted.get(bid(10), |boundary_row| boundary_row.id),
+            Some(&unsorted_rows[1])
+        );
+        assert_eq!(sorted.get(bid(99), |boundary_row| boundary_row.id), None);
 
         let absent_identity = [TestBoundary {
             id: bid(10),
             identity: TerminalIdentityIndex::ABSENT,
         }];
-        assert!(BoundaryIndex::build(&absent_identity, |b| b.id, |b| b.identity).is_err());
+        assert!(
+            BoundaryIndex::build(
+                &absent_identity,
+                |boundary_row| boundary_row.id,
+                |boundary_row| boundary_row.identity
+            )
+            .is_err()
+        );
 
         let duplicate_identity = [
             TestBoundary {
@@ -620,7 +641,14 @@ mod tests {
                 identity: TerminalIdentityIndex(5),
             },
         ];
-        assert!(BoundaryIndex::build(&duplicate_identity, |b| b.id, |b| b.identity).is_err());
+        assert!(
+            BoundaryIndex::build(
+                &duplicate_identity,
+                |boundary_row| boundary_row.id,
+                |boundary_row| boundary_row.identity
+            )
+            .is_err()
+        );
 
         let duplicate_id = [
             TestBoundary {
@@ -632,6 +660,13 @@ mod tests {
                 identity: TerminalIdentityIndex(6),
             },
         ];
-        assert!(BoundaryIndex::build(&duplicate_id, |b| b.id, |b| b.identity).is_err());
+        assert!(
+            BoundaryIndex::build(
+                &duplicate_id,
+                |boundary_row| boundary_row.id,
+                |boundary_row| boundary_row.identity
+            )
+            .is_err()
+        );
     }
 }

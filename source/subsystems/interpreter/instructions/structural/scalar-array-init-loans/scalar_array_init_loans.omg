@@ -6,9 +6,9 @@
 // - `ieee_binary16.omg`: IEEE 754 binary16 encoding/decoding helpers.
 // - `scalar_array_snapshots.omg`: scalar-array snapshots and packed routes.
 
-use array_initialization.omg as ai;
-use array_loans.omg as al;
-use ieee_binary16.omg as f16;
+use array_initialization.omg;
+use array_loans.omg;
+use ieee_binary16.omg;
 use scalar_array_snapshots.omg as snapshots;
 
 public machine borrowed_array_memberships_match(
@@ -18,31 +18,31 @@ public machine borrowed_array_memberships_match(
     value_whole: u64,
     value_proj: u64
 ) -> bool8 {
-    |al|::borrowed_array_memberships_match(param_access, param_whole, param_proj, value_whole, value_proj)
+    |array_loans|::borrowed_array_memberships_match(param_access, param_whole, param_proj, value_whole, value_proj)
 }
 
 public machine prepare_scalar_array_loan_check(
-    input: |al|::LoanCheckInput
+    input: |array_loans|::LoanCheckInput
 ) -> u64 {
-    |al|::prepare_scalar_array_loan_check(input)
+    |array_loans|::prepare_scalar_array_loan_check(input)
 }
 
 public machine half_to_single_bits(
     half_bits: u16
 ) -> u32 {
-    |f16|::half_to_single_bits(half_bits)
+    |ieee_binary16|::half_to_single_bits(half_bits)
 }
 
 public machine single_to_half_bits(
     single_bits: u32
 ) -> u16 {
-    |f16|::single_to_half_bits(single_bits)
+    |ieee_binary16|::single_to_half_bits(single_bits)
 }
 
 public machine binary32_is_nan(
     single_bits: u32
 ) -> bool8 {
-    |f16|::binary32_is_nan(single_bits)
+    |ieee_binary16|::binary32_is_nan(single_bits)
 }
 
 public machine classify_scalar_array_snapshot_route(
@@ -85,18 +85,19 @@ public machine publish_packed_output_admitted(
 }
 
 public machine prepare_retirement_vacancy_csr(
-    rows: @[|ai|::InitRowHeader],
+    rows: @[|array_initialization|::InitRowHeader],
     row_count: u64,
     row_segments: @[u64],
     root_identity: u64,
     root_segments: @[u64]
-) -> |ai|::VacancyResult
-    requires row_count <= rows.length {
-    |ai|::prepare_retirement_vacancy_csr(rows, row_count, row_segments, root_identity, root_segments)
+) -> |array_initialization|::VacancyResult
+    requires row_count <= rows.length
+{
+    |array_initialization|::prepare_retirement_vacancy_csr(rows, row_count, row_segments, root_identity, root_segments)
 }
 
 public machine resolve_zero_byte_array_csr(
-    rows: @[|ai|::InitRowHeader],
+    rows: @[|array_initialization|::InitRowHeader],
     row_count: u64,
     row_segments: @[u64],
     home_identity: u64,
@@ -104,13 +105,23 @@ public machine resolve_zero_byte_array_csr(
     element_structural_type: u64,
     is_byte_array: bool8,
     declared_byte_length: u64
-) -> |ai|::ZeroByteArrayResult
-    requires row_count <= rows.length {
-    |ai|::resolve_zero_byte_array_csr(rows, row_count, row_segments, home_identity, home_segments, element_structural_type, is_byte_array, declared_byte_length)
+) -> |array_initialization|::ZeroByteArrayResult
+    requires row_count <= rows.length
+{
+    |array_initialization|::resolve_zero_byte_array_csr(
+        rows,
+        row_count,
+        row_segments,
+        home_identity,
+        home_segments,
+        element_structural_type,
+        is_byte_array,
+        declared_byte_length
+    )
 }
 
 public machine zero_primitive_allowed_csr(
-    rows: @[|ai|::InitRowHeader],
+    rows: @[|array_initialization|::InitRowHeader],
     row_count: u64,
     row_segments: @[u64],
     home_identity: u64,
@@ -119,8 +130,9 @@ public machine zero_primitive_allowed_csr(
     parent_is_byte_array: bool8,
     parent_byte_length: u64
 ) -> bool8
-    requires row_count <= rows.length {
-    |ai|::zero_primitive_allowed_csr(
+    requires row_count <= rows.length
+{
+    |array_initialization|::zero_primitive_allowed_csr(
         rows,
         row_count,
         row_segments,
@@ -137,30 +149,33 @@ public machine fixed_array_indices_cover_extent_with_scratch(
     entry_count: u64,
     array_length: u64,
     seen: @mutable [bool8]
-) -> |ai|::FixedArrayIndexCoverage
-    requires entry_count <= observed_indices.length {
-    |ai|::fixed_array_indices_cover_extent_with_scratch(observed_indices, entry_count, array_length, seen)
+) -> |array_initialization|::FixedArrayIndexCoverage
+    requires entry_count <= observed_indices.length
+{
+    |array_initialization|::fixed_array_indices_cover_extent_with_scratch(observed_indices, entry_count, array_length, seen)
 }
 
 public machine find_containing_row_csr(
-    rows: @[|ai|::InitRowHeader],
+    rows: @[|array_initialization|::InitRowHeader],
     row_count: u64,
     row_segments: @[u64],
     home_identity: u64,
     home_segments: @[u64],
     strict: bool8
-) -> |ai|::ContainingMatch
-    requires row_count <= rows.length {
-    |ai|::find_containing_row_csr(rows, row_count, row_segments, home_identity, home_segments, strict)
+) -> |array_initialization|::ContainingMatch
+    requires row_count <= rows.length
+{
+    |array_initialization|::find_containing_row_csr(rows, row_count, row_segments, home_identity, home_segments, strict)
 }
 
 public machine is_zeroed_element_csr(
-    rows: @[|ai|::InitRowHeader],
+    rows: @[|array_initialization|::InitRowHeader],
     row_count: u64,
     row_segments: @[u64],
     home_identity: u64,
     home_segments: @[u64]
 ) -> bool8
-    requires row_count <= rows.length {
-    |ai|::is_zeroed_element_csr(rows, row_count, row_segments, home_identity, home_segments)
+    requires row_count <= rows.length
+{
+    |array_initialization|::is_zeroed_element_csr(rows, row_count, row_segments, home_identity, home_segments)
 }

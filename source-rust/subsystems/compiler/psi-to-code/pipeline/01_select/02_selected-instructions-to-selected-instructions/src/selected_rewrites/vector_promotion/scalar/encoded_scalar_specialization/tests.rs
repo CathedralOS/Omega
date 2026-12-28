@@ -44,46 +44,46 @@ fn build_relay_chain_scenario(
 ) {
     // Indices: 0 = leaf, 1..=relay_count = relays (reverse order so FIFO drains mid between
     // relays), relay_count + 1 = mid, relay_count + 2 = external entry.
-    let leaf_idx = 0usize;
-    let mid_idx = relay_count + 1;
-    let entry_idx = relay_count + 2;
-    let n = entry_idx + 1;
+    let leaf_index = 0usize;
+    let mid_index = relay_count + 1;
+    let entry_index = relay_count + 2;
+    let n = entry_index + 1;
 
     let v0 = RegisterViewId(0);
     let v_tag = RegisterViewId(100);
-    let arg_vreg = VirtualRegisterId(1);
+    let argument_vreg = VirtualRegisterId(1);
     let tag_vreg = VirtualRegisterId(2);
 
     let mut analyses: Vec<FuncAnalysis> = (0..n).map(|_| empty_func_analysis()).collect();
     let mut externally_callable = vec![false; n];
-    externally_callable[entry_idx] = true;
+    externally_callable[entry_index] = true;
     let local_safe = super::FunctionSetBuckets::new(n);
 
     // entry calls mid(v0 = Const(4)) and r_0(v_tag = Const(relay_codec)).
-    analyses[entry_idx]
+    analyses[entry_index]
         .vreg_qword
-        .insert(arg_vreg, QwordSource::Const(4));
-    analyses[entry_idx]
+        .insert(argument_vreg, QwordSource::Const(4));
+    analyses[entry_index]
         .vreg_qword
         .insert(tag_vreg, QwordSource::Const(relay_codec));
-    analyses[entry_idx].direct_calls.push(DirectCallInfo {
-        callee_idx: mid_idx,
-        reg_args: vec![(v0, arg_vreg)],
+    analyses[entry_index].direct_calls.push(DirectCallInfo {
+        callee_idx: mid_index,
+        reg_args: vec![(v0, argument_vreg)],
         invocation_sites: Vec::new(),
     });
-    analyses[entry_idx].direct_calls.push(DirectCallInfo {
+    analyses[entry_index].direct_calls.push(DirectCallInfo {
         callee_idx: relay_count,
-        reg_args: vec![(v0, arg_vreg), (v_tag, tag_vreg)],
+        reg_args: vec![(v0, argument_vreg), (v_tag, tag_vreg)],
         invocation_sites: Vec::new(),
     });
 
     // mid forwards v0 to leaf.
-    analyses[mid_idx]
+    analyses[mid_index]
         .vreg_qword
-        .insert(arg_vreg, QwordSource::EntryDirect(v0));
-    analyses[mid_idx].direct_calls.push(DirectCallInfo {
-        callee_idx: leaf_idx,
-        reg_args: vec![(v0, arg_vreg)],
+        .insert(argument_vreg, QwordSource::EntryDirect(v0));
+    analyses[mid_index].direct_calls.push(DirectCallInfo {
+        callee_idx: leaf_index,
+        reg_args: vec![(v0, argument_vreg)],
         invocation_sites: Vec::new(),
     });
 
@@ -94,25 +94,25 @@ fn build_relay_chain_scenario(
         let idx = relay_count - k;
         analyses[idx]
             .vreg_qword
-            .insert(arg_vreg, QwordSource::EntryDirect(v0));
+            .insert(argument_vreg, QwordSource::EntryDirect(v0));
         analyses[idx]
             .vreg_qword
             .insert(tag_vreg, QwordSource::EntryDirect(v_tag));
         if k + 1 < relay_count {
             let fresh_view = RegisterViewId((k + 1) as u16);
             analyses[idx].direct_calls.push(DirectCallInfo {
-                callee_idx: mid_idx,
-                reg_args: vec![(v0, arg_vreg), (fresh_view, tag_vreg)],
+                callee_idx: mid_index,
+                reg_args: vec![(v0, argument_vreg), (fresh_view, tag_vreg)],
                 invocation_sites: Vec::new(),
             });
             analyses[idx].direct_calls.push(DirectCallInfo {
                 callee_idx: idx - 1,
-                reg_args: vec![(v0, arg_vreg), (v_tag, tag_vreg)],
+                reg_args: vec![(v0, argument_vreg), (v_tag, tag_vreg)],
                 invocation_sites: Vec::new(),
             });
         } else {
             analyses[idx].direct_calls.push(DirectCallInfo {
-                callee_idx: mid_idx,
+                callee_idx: mid_index,
                 reg_args: vec![(v0, tag_vreg)],
                 invocation_sites: Vec::new(),
             });
@@ -124,7 +124,7 @@ fn build_relay_chain_scenario(
 
 #[test]
 fn interprocedural_worklist_propagates_within_pop_cap_and_fails_closed_on_cap_overflow() {
-    let leaf_idx = 0usize;
+    let leaf_index = 0usize;
     let v0 = RegisterViewId(0);
 
     // Positive twin: 6 relays keep mid within MAX_INTERPROCEDURAL_WORKLIST_POPS, so uniform
@@ -146,7 +146,7 @@ fn interprocedural_worklist_propagates_within_pop_cap_and_fails_closed_on_cap_ov
             &safe_ok,
             &no_mutated,
             &lattices_ok,
-            leaf_idx,
+            leaf_index,
             QwordSource::EntryDirect(v0),
             4,
         ),
@@ -166,7 +166,7 @@ fn interprocedural_worklist_propagates_within_pop_cap_and_fails_closed_on_cap_ov
     );
     assert!(lattices_cap.failed_closed);
     assert_eq!(
-        lattices_cap.param_direct.get(leaf_idx, v0),
+        lattices_cap.param_direct.get(leaf_index, v0),
         ConstLattice::Top
     );
     assert_eq!(
@@ -176,7 +176,7 @@ fn interprocedural_worklist_propagates_within_pop_cap_and_fails_closed_on_cap_ov
             &safe_cap,
             &no_mutated,
             &lattices_cap,
-            leaf_idx,
+            leaf_index,
             QwordSource::EntryDirect(v0),
             4,
         ),
@@ -189,7 +189,7 @@ fn interprocedural_worklist_propagates_within_pop_cap_and_fails_closed_on_cap_ov
             &safe_cap,
             &no_mutated,
             &lattices_cap,
-            leaf_idx,
+            leaf_index,
             QwordSource::Const(4),
             4,
         ),
@@ -420,7 +420,7 @@ fn analyze_function_tracks_outgoing_stack_ptr_escape_nonzero_offset_and_incoming
     let gpr_class = env.constraint(keys.materialize_i64).unwrap().operands[0].class;
     let u64_ty = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
     let make_vreg = |id: u32| {
-        plain_vreg(
+        plain_virtual_register(
             VirtualRegisterId(id),
             gpr_class,
             u64_ty,
@@ -431,7 +431,7 @@ fn analyze_function_tracks_outgoing_stack_ptr_escape_nonzero_offset_and_incoming
                      kind: SelectedInstructionKind,
                      operands: Vec<SelectedOperand>,
                      prov: SelectedInstructionProvenance| {
-        inst_prov(
+        instruction_with_provenance(
             SelectedInstructionId(id),
             kind,
             keys.materialize_i64,
@@ -440,7 +440,7 @@ fn analyze_function_tracks_outgoing_stack_ptr_escape_nonzero_offset_and_incoming
         )
     };
     let def_op = |v: u32| {
-        plain_op(
+        plain_register_operand(
             0,
             VirtualRegisterId(v),
             RegisterOperandAccess::Def,
@@ -579,7 +579,7 @@ fn analyze_function_tracks_outgoing_stack_ptr_escape_nonzero_offset_and_incoming
     ];
 
     let entry_id = SelectedBlockId(0);
-    let term = ret_term(
+    let term = return_terminator(
         make_inst(
             10,
             SelectedInstructionKind::ReturnUnit,
@@ -588,7 +588,7 @@ fn analyze_function_tracks_outgoing_stack_ptr_escape_nonzero_offset_and_incoming
         ),
         1,
     );
-    let func = SelectedFunction {
+    let function = SelectedFunction {
         contracts: std::sync::Arc::new(empty_contracts(
             MachineId::new(1).unwrap(),
             (0..5).map(make_vreg).collect(),
@@ -602,11 +602,11 @@ fn analyze_function_tracks_outgoing_stack_ptr_escape_nonzero_offset_and_incoming
         }]),
     };
 
-    let mut machine_to_idx: FlatMap<MachineId, usize> = FlatMap::new();
-    machine_to_idx.insert(MachineId::new(1).unwrap(), 0);
-    machine_to_idx.insert(callee_machine, 1);
+    let mut machine_to_index: FlatMap<MachineId, usize> = FlatMap::new();
+    machine_to_index.insert(MachineId::new(1).unwrap(), 0);
+    machine_to_index.insert(callee_machine, 1);
 
-    let analysis = super::analyze_function(&func, &machine_to_idx);
+    let analysis = super::analyze_function(&function, &machine_to_index);
     assert!(analysis.local_escaped_mutably.contains(&slot_ext_stack));
     assert!(!analysis.local_escaped_mutably.contains(&slot_int_stack));
     assert_eq!(
@@ -724,14 +724,14 @@ fn edge_terminator_and_address_binding_escape_local_pointers() {
     let frame_key = keys.frame_address.unwrap();
     let gpr_class = env.constraint(frame_key).unwrap().operands[0].class;
 
-    let slot_edge_arg = test_local_slot(20);
+    let slot_edge_argument = test_local_slot(20);
     let slot_addr_base = test_local_slot(21);
     let slot_addr_dest = test_local_slot(22);
-    let slot_ret_ptr = test_local_slot(23);
+    let slot_return_pointer = test_local_slot(23);
     let slot_clean = test_local_slot(24);
 
     let def_op = |vreg: u32| {
-        plain_op(
+        plain_register_operand(
             0,
             VirtualRegisterId(vreg),
             RegisterOperandAccess::Def,
@@ -739,7 +739,7 @@ fn edge_terminator_and_address_binding_escape_local_pointers() {
         )
     };
     let use_op = |vreg: u32| {
-        plain_op(
+        plain_register_operand(
             0,
             VirtualRegisterId(vreg),
             RegisterOperandAccess::Use,
@@ -747,17 +747,17 @@ fn edge_terminator_and_address_binding_escape_local_pointers() {
         )
     };
     let mk_inst = |id: u32, kind: SelectedInstructionKind, operands: Vec<SelectedOperand>| {
-        plain_inst(SelectedInstructionId(id), kind, frame_key, operands.into())
+        plain_instruction(SelectedInstructionId(id), kind, frame_key, operands.into())
     };
 
-    let b0 = blk(
+    let b0 = block_from_raw_ids(
         0,
         1,
         vec![
             mk_inst(
                 0,
                 SelectedInstructionKind::FrameAddress {
-                    slot: FrameStorageSlotId::Local(slot_edge_arg),
+                    slot: FrameStorageSlotId::Local(slot_edge_argument),
                     byte_offset: 0,
                 },
                 vec![def_op(0)],
@@ -765,7 +765,7 @@ fn edge_terminator_and_address_binding_escape_local_pointers() {
             mk_inst(
                 1,
                 SelectedInstructionKind::FrameAddress {
-                    slot: FrameStorageSlotId::Local(slot_ret_ptr),
+                    slot: FrameStorageSlotId::Local(slot_return_pointer),
                     byte_offset: 0,
                 },
                 vec![def_op(1)],
@@ -815,29 +815,29 @@ fn edge_terminator_and_address_binding_escape_local_pointers() {
                     },
                     source_indices: vec![],
                 }],
-                ..succ(1, 2, 1)
+                ..successor_from_raw_ids(1, 2, 1)
             },
         },
     );
-    let b1 = blk(
+    let b1 = block_from_raw_ids(
         1,
         2,
         vec![],
-        ret_term(
+        return_terminator(
             mk_inst(4, SelectedInstructionKind::ReturnScalar, vec![use_op(1)]),
             2,
         ),
     );
 
-    let func = SelectedFunction {
+    let function = SelectedFunction {
         contracts: std::sync::Arc::new(empty_contracts(MachineId::new(1).unwrap(), vec![])),
         entry_block: SelectedBlockId(0),
         blocks: vec![b0, b1].into(),
     };
 
-    let analysis = super::analyze_function(&func, &FlatMap::new());
+    let analysis = super::analyze_function(&function, &FlatMap::new());
     assert!(
-        analysis.local_escaped_mutably.contains(&slot_edge_arg),
+        analysis.local_escaped_mutably.contains(&slot_edge_argument),
         "pointer passed through successor Argument binding must escape"
     );
     assert!(
@@ -849,7 +849,9 @@ fn edge_terminator_and_address_binding_escape_local_pointers() {
         "destination written by Address structural binding must escape"
     );
     assert!(
-        analysis.local_escaped_mutably.contains(&slot_ret_ptr),
+        analysis
+            .local_escaped_mutably
+            .contains(&slot_return_pointer),
         "pointer returned by ReturnScalar terminator must escape"
     );
     assert!(
@@ -888,7 +890,7 @@ fn analyze_function_counts_activation_owner_terminator_and_edge_parameter_defs()
     );
 
     let def_op = |vreg: u32| {
-        plain_op(
+        plain_register_operand(
             0,
             VirtualRegisterId(vreg),
             RegisterOperandAccess::Def,
@@ -899,17 +901,17 @@ fn analyze_function_counts_activation_owner_terminator_and_edge_parameter_defs()
                    key: RegisterConstraintKey,
                    kind: SelectedInstructionKind,
                    operands: Vec<SelectedOperand>| {
-        plain_inst(SelectedInstructionId(id), kind, key, operands.into())
+        plain_instruction(SelectedInstructionId(id), kind, key, operands.into())
     };
     let mk_vreg = |id: u32, origin: VirtualRegisterOrigin| {
-        plain_vreg(VirtualRegisterId(id), gpr_class, u64_ty, origin)
+        plain_virtual_register(VirtualRegisterId(id), gpr_class, u64_ty, origin)
     };
     // v0: true single-def constant (positive twin)
     // v1: ActivationOwner also written by MaterializeI64 (negative twin)
     // v2: written by MaterializeI64 and also by terminator Def (negative twin)
     // v3: written by MaterializeI64 and also by successor edge Parameter (negative twin)
     // v4: written by MaterializeI64 and also by structural CaseParameter (negative twin)
-    let b0 = blk(
+    let b0 = block_from_raw_ids(
         0,
         1,
         vec![
@@ -996,15 +998,15 @@ fn analyze_function_counts_activation_owner_terminator_and_edge_parameter_defs()
                     }],
                     cleanup_actions: vec![],
                 }),
-                ..succ(1, 2, 1)
+                ..successor_from_raw_ids(1, 2, 1)
             },
         },
     );
-    let b1 = blk(
+    let b1 = block_from_raw_ids(
         1,
         2,
         vec![],
-        ret_term(
+        return_terminator(
             mk_inst(
                 6,
                 keys.return_unit,
@@ -1015,7 +1017,7 @@ fn analyze_function_counts_activation_owner_terminator_and_edge_parameter_defs()
         ),
     );
 
-    let func = SelectedFunction {
+    let function = SelectedFunction {
         contracts: std::sync::Arc::new(empty_contracts(
             MachineId::new(1).unwrap(),
             vec![
@@ -1030,7 +1032,7 @@ fn analyze_function_counts_activation_owner_terminator_and_edge_parameter_defs()
         blocks: vec![b0, b1].into(),
     };
 
-    let analysis = super::analyze_function(&func, &FlatMap::new());
+    let analysis = super::analyze_function(&function, &FlatMap::new());
     assert_eq!(
         analysis.const_gpr.get(&VirtualRegisterId(0)).copied(),
         Some(10),
@@ -1086,7 +1088,7 @@ fn analyze_function_handles_store_encoded_scalar_multi_hop_copies_non_ssa_copy_a
         entry_fixed_view,
     };
     let make_inst = |id: u32, kind: SelectedInstructionKind, operands: Vec<SelectedOperand>| {
-        plain_inst(
+        plain_instruction(
             SelectedInstructionId(id),
             kind,
             keys.materialize_i64,
@@ -1094,7 +1096,7 @@ fn analyze_function_handles_store_encoded_scalar_multi_hop_copies_non_ssa_copy_a
         )
     };
     let def_op = |idx: u16, v: u32| {
-        plain_op(
+        plain_register_operand(
             idx,
             VirtualRegisterId(v),
             RegisterOperandAccess::Def,
@@ -1102,7 +1104,7 @@ fn analyze_function_handles_store_encoded_scalar_multi_hop_copies_non_ssa_copy_a
         )
     };
     let use_op = |idx: u16, v: u32| {
-        plain_op(
+        plain_register_operand(
             idx,
             VirtualRegisterId(v),
             RegisterOperandAccess::Use,
@@ -1270,24 +1272,28 @@ fn analyze_function_handles_store_encoded_scalar_multi_hop_copies_non_ssa_copy_a
         ),
     ];
 
-    let mut vregs: Vec<VirtualRegister> = (0..14).map(|id| make_vreg(id, None)).collect();
-    vregs[0].entry_fixed_view = Some(entry_view);
+    let mut virtual_registers: Vec<VirtualRegister> =
+        (0..14).map(|id| make_vreg(id, None)).collect();
+    virtual_registers[0].entry_fixed_view = Some(entry_view);
 
-    let func = SelectedFunction {
-        contracts: std::sync::Arc::new(empty_contracts(MachineId::new(1).unwrap(), vregs)),
+    let function = SelectedFunction {
+        contracts: std::sync::Arc::new(empty_contracts(
+            MachineId::new(1).unwrap(),
+            virtual_registers,
+        )),
         entry_block: SelectedBlockId(0),
-        blocks: selected_instructions::SelectedBlocks::from(vec![blk(
+        blocks: selected_instructions::SelectedBlocks::from(vec![block_from_raw_ids(
             0,
             1,
             instructions,
-            ret_term(
+            return_terminator(
                 make_inst(16, SelectedInstructionKind::ReturnUnit, Vec::new()),
                 1,
             ),
         )]),
     };
 
-    let analysis = super::analyze_function(&func, &FlatMap::new());
+    let analysis = super::analyze_function(&function, &FlatMap::new());
     assert!(
         analysis
             .local_escaped_mutably
@@ -1335,13 +1341,13 @@ fn analyze_function_records_call_aggregate_and_tail_call_as_untracked_callees() 
     let callee_agg = MachineId::new(2).unwrap();
     let callee_tail = MachineId::new(3).unwrap();
     let make_inst = |id: u32, kind: SelectedInstructionKind| {
-        inst0(SelectedInstructionId(id), kind, keys.return_unit)
+        instruction_without_operands(SelectedInstructionId(id), kind, keys.return_unit)
     };
 
-    let func = SelectedFunction {
+    let function = SelectedFunction {
         contracts: std::sync::Arc::new(empty_contracts(MachineId::new(1).unwrap(), Vec::new())),
         entry_block: SelectedBlockId(0),
-        blocks: selected_instructions::SelectedBlocks::from(vec![blk(
+        blocks: selected_instructions::SelectedBlocks::from(vec![block_from_raw_ids(
             0,
             1,
             vec![make_inst(
@@ -1362,12 +1368,12 @@ fn analyze_function_records_call_aggregate_and_tail_call_as_untracked_callees() 
         )]),
     };
 
-    let mut machine_to_idx: FlatMap<MachineId, usize> = FlatMap::new();
-    machine_to_idx.insert(MachineId::new(1).unwrap(), 0);
-    machine_to_idx.insert(callee_agg, 1);
-    machine_to_idx.insert(callee_tail, 2);
+    let mut machine_to_index: FlatMap<MachineId, usize> = FlatMap::new();
+    machine_to_index.insert(MachineId::new(1).unwrap(), 0);
+    machine_to_index.insert(callee_agg, 1);
+    machine_to_index.insert(callee_tail, 2);
 
-    let analysis = super::analyze_function(&func, &machine_to_idx);
+    let analysis = super::analyze_function(&function, &machine_to_index);
     assert!(
         analysis.untracked_direct_callees.contains(&1),
         "CallAggregate target must be recorded as an untracked direct callee"
@@ -1478,7 +1484,7 @@ fn derived_pointer_through_pure_alu_escapes_local_slot_while_address_offset_does
         let dyn_off = VirtualRegisterId(0);
         let p_slot = VirtualRegisterId(1);
         let p_derived = VirtualRegisterId(2);
-        let mut insts = vec![row_inst(
+        let mut instructions = vec![instruction_from_constraint_row(
             SelectedInstructionId(0),
             SelectedInstructionKind::FrameAddress {
                 slot: FrameStorageSlotId::Local(slot),
@@ -1489,7 +1495,7 @@ fn derived_pointer_through_pure_alu_escapes_local_slot_while_address_offset_does
             fa_row,
         )];
         if derive_ptr {
-            insts.push(row_inst(
+            instructions.push(instruction_from_constraint_row(
                 SelectedInstructionId(1),
                 SelectedInstructionKind::WrappingAddI64,
                 add_key,
@@ -1497,7 +1503,7 @@ fn derived_pointer_through_pure_alu_escapes_local_slot_while_address_offset_does
                 add_row,
             ));
         } else {
-            insts.push(row_inst(
+            instructions.push(instruction_from_constraint_row(
                 SelectedInstructionId(1),
                 SelectedInstructionKind::AddressOffset { byte_offset: 8 },
                 off_key,
@@ -1505,7 +1511,7 @@ fn derived_pointer_through_pure_alu_escapes_local_slot_while_address_offset_does
                 off_row,
             ));
         }
-        let func = SelectedFunction {
+        let function = SelectedFunction {
             contracts: std::sync::Arc::new(SelectedFunctionContracts {
                 local_storage_slots: vec![SelectedLocalStorageSlot {
                     id: slot,
@@ -1516,22 +1522,22 @@ fn derived_pointer_through_pure_alu_escapes_local_slot_while_address_offset_does
                 ..empty_contracts(
                     MachineId::new(1).unwrap(),
                     vec![
-                        plain_vreg(dyn_off, gpr, i64_ty, entry_origin(0, 1)),
-                        plain_vreg(p_slot, gpr, i64_ty, scratch_origin(0, 0)),
-                        plain_vreg(p_derived, gpr, i64_ty, scratch_origin(1, 2)),
+                        plain_virtual_register(dyn_off, gpr, i64_ty, entry_origin(0, 1)),
+                        plain_virtual_register(p_slot, gpr, i64_ty, scratch_origin(0, 0)),
+                        plain_virtual_register(p_derived, gpr, i64_ty, scratch_origin(1, 2)),
                     ],
                 )
             }),
             entry_block: SelectedBlockId(0),
-            blocks: selected_instructions::SelectedBlocks::from(vec![blk(
+            blocks: selected_instructions::SelectedBlocks::from(vec![block_from_raw_ids(
                 0,
                 1,
-                insts,
-                ret_unit(2, ret_key, 1),
+                instructions,
+                return_unit_terminator(2, ret_key, 1),
             )]),
         };
-        let machine_to_idx: FlatMap<MachineId, usize> = FlatMap::new();
-        super::analyze_function(&func, &machine_to_idx)
+        let machine_to_index: FlatMap<MachineId, usize> = FlatMap::new();
+        super::analyze_function(&function, &machine_to_index)
     };
 
     assert!(
@@ -1567,8 +1573,9 @@ fn unaligned_outgoing_store64_poisons_both_offset_0_and_offset_8() {
     let ret_key = keys.return_unit;
     let gpr = fa_row.operands[0].class;
     let i64_ty = ScalarType::Integer(IntegerType::new(IntegerSign::Signed, 64).unwrap());
-    let use_op =
-        |v: VirtualRegisterId| plain_op(0, v, register_model::RegisterOperandAccess::Use, gpr);
+    let use_op = |v: VirtualRegisterId| {
+        plain_register_operand(0, v, register_model::RegisterOperandAccess::Use, gpr)
+    };
     let slot = test_local_slot(9);
     let site = InvocationSite::Operation(OperationId::new(5).unwrap());
     let out_slot = OutgoingArgumentSlotId {
@@ -1580,9 +1587,9 @@ fn unaligned_outgoing_store64_poisons_both_offset_0_and_offset_8() {
     let build = |with_unaligned_overlap: bool| {
         let dyn_v = VirtualRegisterId(0);
         let p_slot = VirtualRegisterId(1);
-        let c4 = VirtualRegisterId(2);
-        let mut insts = vec![
-            row_inst(
+        let virtual_register_4 = VirtualRegisterId(2);
+        let mut instructions = vec![
+            instruction_from_constraint_row(
                 SelectedInstructionId(0),
                 SelectedInstructionKind::FrameAddress {
                     slot: FrameStorageSlotId::Local(slot),
@@ -1592,16 +1599,16 @@ fn unaligned_outgoing_store64_poisons_both_offset_0_and_offset_8() {
                 (super::make_operands(fa_row, &[p_slot])).into(),
                 fa_row,
             ),
-            row_inst(
+            instruction_from_constraint_row(
                 SelectedInstructionId(1),
                 SelectedInstructionKind::MaterializeI64 {
                     value: IntegerValue::Unsigned(4),
                 },
                 mat_key,
-                (super::make_operands(mat_row, &[c4])).into(),
+                (super::make_operands(mat_row, &[virtual_register_4])).into(),
                 mat_row,
             ),
-            plain_inst(
+            plain_instruction(
                 SelectedInstructionId(2),
                 SelectedInstructionKind::Store64 {
                     slot: FrameStorageSlotId::Outgoing(out_slot),
@@ -1610,18 +1617,18 @@ fn unaligned_outgoing_store64_poisons_both_offset_0_and_offset_8() {
                 st64_key,
                 (vec![use_op(p_slot)]).into(),
             ),
-            plain_inst(
+            plain_instruction(
                 SelectedInstructionId(3),
                 SelectedInstructionKind::Store64 {
                     slot: FrameStorageSlotId::Outgoing(out_slot),
                     byte_offset: 8,
                 },
                 st64_key,
-                (vec![use_op(c4)]).into(),
+                (vec![use_op(virtual_register_4)]).into(),
             ),
         ];
         if with_unaligned_overlap {
-            insts.push(plain_inst(
+            instructions.push(plain_instruction(
                 SelectedInstructionId(4),
                 SelectedInstructionKind::Store64 {
                     slot: FrameStorageSlotId::Outgoing(out_slot),
@@ -1631,7 +1638,7 @@ fn unaligned_outgoing_store64_poisons_both_offset_0_and_offset_8() {
                 (vec![use_op(dyn_v)]).into(),
             ));
         }
-        let func = SelectedFunction {
+        let function = SelectedFunction {
             contracts: std::sync::Arc::new(SelectedFunctionContracts {
                 local_storage_slots: vec![SelectedLocalStorageSlot {
                     id: slot,
@@ -1642,22 +1649,27 @@ fn unaligned_outgoing_store64_poisons_both_offset_0_and_offset_8() {
                 ..empty_contracts(
                     MachineId::new(1).unwrap(),
                     vec![
-                        plain_vreg(dyn_v, gpr, i64_ty, entry_origin(0, 1)),
-                        plain_vreg(p_slot, gpr, i64_ty, scratch_origin(0, 0)),
-                        plain_vreg(c4, gpr, i64_ty, scratch_origin(1, 0)),
+                        plain_virtual_register(dyn_v, gpr, i64_ty, entry_origin(0, 1)),
+                        plain_virtual_register(p_slot, gpr, i64_ty, scratch_origin(0, 0)),
+                        plain_virtual_register(
+                            virtual_register_4,
+                            gpr,
+                            i64_ty,
+                            scratch_origin(1, 0),
+                        ),
                     ],
                 )
             }),
             entry_block: SelectedBlockId(0),
-            blocks: selected_instructions::SelectedBlocks::from(vec![blk(
+            blocks: selected_instructions::SelectedBlocks::from(vec![block_from_raw_ids(
                 0,
                 1,
-                insts,
-                ret_unit(5, ret_key, 1),
+                instructions,
+                return_unit_terminator(5, ret_key, 1),
             )]),
         };
-        let machine_to_idx: FlatMap<MachineId, usize> = FlatMap::new();
-        super::analyze_function(&func, &machine_to_idx)
+        let machine_to_index: FlatMap<MachineId, usize> = FlatMap::new();
+        super::analyze_function(&function, &machine_to_index)
     };
 
     let poisoned = build(true);
@@ -1728,8 +1740,8 @@ fn missing_caller_outgoing_slot_widens_incoming_direct8_and_deref8_to_top() {
             analyses.push(caller2);
             externally_callable.push(true);
         }
-        let n = analyses.len();
-        let mut local_safe = super::FunctionSetBuckets::new(n);
+        let analysis_count = analyses.len();
+        let mut local_safe = super::FunctionSetBuckets::new(analysis_count);
         local_safe.insert(1, slot);
         let no_mutated: super::FunctionSetBuckets<ParamPtrNode> = super::FunctionSetBuckets::new(0);
         let lattices = propagate_interprocedural_const_lattices(
@@ -1790,13 +1802,13 @@ fn non_ssa_entry_fixed_view_marks_view_mutated_at_offset_8() {
     let build = |redefine_entry_reg: bool| {
         let mut insts = Vec::new();
         if redefine_entry_reg {
-            insts.push(plain_inst(
+            insts.push(plain_instruction(
                 SelectedInstructionId(0),
                 SelectedInstructionKind::MaterializeI64 {
                     value: IntegerValue::Unsigned(0),
                 },
                 RegisterConstraintKey::instruction(0),
-                (vec![plain_op(
+                (vec![plain_register_operand(
                     0,
                     VirtualRegisterId(0),
                     RegisterOperandAccess::Def,
@@ -1805,7 +1817,7 @@ fn non_ssa_entry_fixed_view_marks_view_mutated_at_offset_8() {
                 .into(),
             ));
         }
-        let func = SelectedFunction {
+        let function = SelectedFunction {
             contracts: Arc::new(empty_contracts(
                 MachineId::new(1).unwrap(),
                 vec![VirtualRegister {
@@ -1818,12 +1830,12 @@ fn non_ssa_entry_fixed_view_marks_view_mutated_at_offset_8() {
                 }],
             )),
             entry_block: SelectedBlockId(0),
-            blocks: selected_instructions::SelectedBlocks::from(vec![blk(
+            blocks: selected_instructions::SelectedBlocks::from(vec![block_from_raw_ids(
                 0,
                 1,
                 insts,
-                ret_term(
-                    inst0(
+                return_terminator(
+                    instruction_without_operands(
                         SelectedInstructionId(1),
                         SelectedInstructionKind::ReturnUnit,
                         RegisterConstraintKey::instruction(1),
@@ -1832,8 +1844,8 @@ fn non_ssa_entry_fixed_view_marks_view_mutated_at_offset_8() {
                 ),
             )]),
         };
-        let machine_to_idx: FlatMap<MachineId, usize> = FlatMap::new();
-        super::analyze_function(&func, &machine_to_idx)
+        let machine_to_index: FlatMap<MachineId, usize> = FlatMap::new();
+        super::analyze_function(&function, &machine_to_index)
     };
 
     assert!(
@@ -1897,8 +1909,8 @@ fn missing_caller_register_arg_widens_entry_direct_and_deref8_to_top() {
             analyses.push(caller2);
             externally_callable.push(true);
         }
-        let n = analyses.len();
-        let mut local_safe = super::FunctionSetBuckets::new(n);
+        let analysis_count = analyses.len();
+        let mut local_safe = super::FunctionSetBuckets::new(analysis_count);
         local_safe.insert(1, slot);
         let no_mutated: super::FunctionSetBuckets<ParamPtrNode> = super::FunctionSetBuckets::new(0);
         let lattices = propagate_interprocedural_const_lattices(

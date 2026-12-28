@@ -6,23 +6,24 @@
 // - `source_review_render.omg`         — source review document rendering
 // - `transaction_review_and_state.omg` — review and diff budgeting state
 
-use change_decisions_render.omg as cdr;
+use change_decisions_render.omg;
 use publication_journal.omg as pjournal;
-use source_review_render.omg as srr;
-use transaction_review_and_state.omg as trs;
+use source_review_render.omg;
+use transaction_review_and_state.omg;
 
 public machine format_review_document_name(
     target_name: @[u8],
     output: @mutable [u8]
-) -> |cdr|::FormatPathOutcome
-    ensures result.written <= output.length {
-    |cdr|::format_review_document_name(target_name, output)
+) -> |change_decisions_render|::FormatPathOutcome
+    ensures result.written <= output.length
+{
+    |change_decisions_render|::format_review_document_name(target_name, output)
 }
 
 public machine discard_review_report_bytes(
     had_pending_proposal: bool8
 ) -> @[u8] {
-    |cdr|::discard_review_report_bytes(had_pending_proposal)
+    |change_decisions_render|::discard_review_report_bytes(had_pending_proposal)
 }
 
 public machine recover_publication_journal(
@@ -60,39 +61,40 @@ public machine encode_publication_journal(
 }
 
 public machine assemble_source_review(
-    rows: @[|srr|::SourceReviewPackageRow],
+    rows: @[|source_review_render|::SourceReviewPackageRow],
     text_pool: @[u8],
     has_accepted_lock: bool8,
     output_path: @[u8],
     document_byte_limit: u64,
     document_out: @mutable [u8],
     report_out: @mutable [u8]
-) -> |srr|::SourceReviewAssemblyOutcome
+) -> |source_review_render|::SourceReviewAssemblyOutcome
     ensures result.document_written <= document_out.length
-    ensures result.report_written <= report_out.length {
-    |srr|::assemble_source_review(rows, text_pool, has_accepted_lock, output_path, document_byte_limit, document_out, report_out)
+    ensures result.report_written <= report_out.length
+{
+    |source_review_render|::assemble_source_review(rows, text_pool, has_accepted_lock, output_path, document_byte_limit, document_out, report_out)
 }
 
 public machine prepare_change_decisions_in_slice(
-    rows: @[|trs|::TargetReviewRow],
+    rows: @[|transaction_review_and_state|::TargetReviewRow],
     count: u64,
     resume: bool8,
     byte_limit: u64
-) -> |trs|::DecisionsOutcome {
-    |trs|::prepare_change_decisions_in_slice(rows, count, resume, byte_limit)
+) -> |transaction_review_and_state|::DecisionsOutcome {
+    |transaction_review_and_state|::prepare_change_decisions_in_slice(rows, count, resume, byte_limit)
 }
 
 public machine budget_source_diff_document_in_slice(
     header_bytes: u64,
-    rows: @[|trs|::SourceDiffPatchRow],
+    rows: @[|transaction_review_and_state|::SourceDiffPatchRow],
     count: u64,
     byte_limit: u64
-) -> |trs|::SourceDiffBudgetOutcome {
-    |trs|::budget_source_diff_document_in_slice(header_bytes, rows, count, byte_limit)
+) -> |transaction_review_and_state|::SourceDiffBudgetOutcome {
+    |transaction_review_and_state|::budget_source_diff_document_in_slice(header_bytes, rows, count, byte_limit)
 }
 
 public machine plan_old_source_recovery(
-    input: |trs|::OldSourceRecoveryInput
-) -> |trs|::OldSourceRecoveryResult {
-    |trs|::plan_old_source_recovery(input)
+    input: |transaction_review_and_state|::OldSourceRecoveryInput
+) -> |transaction_review_and_state|::OldSourceRecoveryResult {
+    |transaction_review_and_state|::plan_old_source_recovery(input)
 }

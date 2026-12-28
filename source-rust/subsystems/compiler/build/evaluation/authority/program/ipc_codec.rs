@@ -25,9 +25,9 @@ fn invalid_ipc(message: &'static str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, message)
 }
 
-fn push_bytes(out: &mut Vec<u8>, bytes: &[u8]) {
-    codec_bytes::push_count_u32(out, bytes.len());
-    out.extend_from_slice(bytes);
+fn push_bytes(output_bytes: &mut Vec<u8>, bytes: &[u8]) {
+    codec_bytes::push_count_u32(output_bytes, bytes.len());
+    output_bytes.extend_from_slice(bytes);
 }
 
 fn read_slice<'a>(cursor: &mut Cursor<'a>) -> io::Result<&'a [u8]> {
@@ -116,14 +116,14 @@ pub(super) fn decode_request(bytes: &[u8]) -> io::Result<SupervisorRequest> {
     {
         return Err(invalid_ipc("unsupported IPC request version"));
     }
-    let arg_count = cursor
+    let argument_count = cursor
         .counted(4)
         .map_err(|_| invalid_ipc("truncated IPC argument count"))?;
     let mut arguments = Vec::new();
     arguments
-        .try_reserve_exact(arg_count)
+        .try_reserve_exact(argument_count)
         .map_err(|_| invalid_ipc("IPC argument count exceeds capacity"))?;
-    for _ in 0..arg_count {
+    for _ in 0..argument_count {
         let raw = read_slice(&mut cursor)?;
         let text =
             std::str::from_utf8(raw).map_err(|_| invalid_ipc("invalid UTF-8 in IPC argument"))?;

@@ -31,7 +31,7 @@ machine scan_sorted_and_unique(
     rows: @[RosterRow],
     byte_length: u64,
     index: u64,
-    prev_id: u32,
+    previous_id: u32,
     sorted: bool8,
     unique_ids: bool8
 ) -> u8
@@ -41,10 +41,10 @@ machine scan_sorted_and_unique(
     // Returns bitmask: bit 0 = sorted, bit 1 = unique_ids.
     let outcome: u8 = match index < byte_length {
         true -> {
-            let cur_id: u32 = rows[index].instruction_id;
-            let next_sorted: bool8 = sorted && cur_id >= prev_id;
-            let next_unique: bool8 = unique_ids && cur_id > prev_id;
-            scan_sorted_and_unique(rows, byte_length, index + 1u64, cur_id, next_sorted, next_unique)
+            let current_id: u32 = rows[index].instruction_id;
+            let next_sorted: bool8 = sorted && current_id >= previous_id;
+            let next_unique: bool8 = unique_ids && current_id > previous_id;
+            scan_sorted_and_unique(rows, byte_length, index + 1u64, current_id, next_sorted, next_unique)
         },
         false -> {
             let s_bit: u8 = match sorted {
@@ -87,20 +87,20 @@ public data RosterBuildResult [copy] {
 
 machine roster_order_lt(
     copy_scratch: @[RosterRow],
-    left_orig: u64,
-    right_orig: u64
+    left_original: u64,
+    right_original: u64
 ) -> bool8 {
-    let outcome: bool8 = match left_orig < copy_scratch.length && right_orig < copy_scratch.length {
+    let outcome: bool8 = match left_original < copy_scratch.length && right_original < copy_scratch.length {
         false -> false,
         true -> {
-            let left_id: u32 = copy_scratch[left_orig].instruction_id;
-            let right_id: u32 = copy_scratch[right_orig].instruction_id;
+            let left_id: u32 = copy_scratch[left_original].instruction_id;
+            let right_id: u32 = copy_scratch[right_original].instruction_id;
             match left_id < right_id {
                 true -> true,
                 false ->
                     match left_id > right_id {
                         true -> false,
-                        false -> left_orig < right_orig
+                        false -> left_original < right_original
                     }
             }
         }
@@ -131,21 +131,21 @@ machine init_roster_scratch_loop(
 machine sift_down_roster_order(
     order_scratch: @mutable [u64],
     copy_scratch: @[RosterRow],
-    heap_len: u64,
+    heap_length: u64,
     root_index: u64
 )
-    requires heap_len <= order_scratch.length && root_index < heap_len
-    terminates by heap_len - root_index
+    requires heap_length <= order_scratch.length && root_index < heap_length
+    terminates by heap_length - root_index
 {
-    let remaining_after_root: u64 = (heap_len - root_index) - 1u64;
+    let remaining_after_root: u64 = (heap_length - root_index) - 1u64;
     match root_index < remaining_after_root {
         false -> {},
         true -> {
             let tail_count: u64 = remaining_after_root - root_index;
-            let left_child: u64 = heap_len - tail_count;
+            let left_child: u64 = heap_length - tail_count;
             let best_child: u64 = match tail_count > 1u64 {
                 true -> {
-                    let right_child: u64 = heap_len - (tail_count - 1u64);
+                    let right_child: u64 = heap_length - (tail_count - 1u64);
                     match roster_order_lt(copy_scratch, order_scratch[left_child], order_scratch[right_child]) {
                         true -> right_child,
                         false -> left_child
@@ -153,12 +153,12 @@ machine sift_down_roster_order(
                 },
                 false -> left_child
             };
-            match heap_len - best_child < heap_len - root_index && roster_order_lt(copy_scratch, order_scratch[root_index], order_scratch[best_child]) {
+            match heap_length - best_child < heap_length - root_index && roster_order_lt(copy_scratch, order_scratch[root_index], order_scratch[best_child]) {
                 true -> {
                     let saved: u64 = order_scratch[root_index];
                     order_scratch[root_index] = order_scratch[best_child];
                     order_scratch[best_child] = saved;
-                    sift_down_roster_order(order_scratch, copy_scratch, heap_len, best_child)
+                    sift_down_roster_order(order_scratch, copy_scratch, heap_length, best_child)
                 },
                 false -> {}
             }
@@ -169,18 +169,18 @@ machine sift_down_roster_order(
 machine build_roster_order_heap(
     order_scratch: @mutable [u64],
     copy_scratch: @[RosterRow],
-    heap_len: u64,
+    heap_length: u64,
     next_root: u64
 )
-    requires heap_len <= order_scratch.length && next_root <= heap_len
+    requires heap_length <= order_scratch.length && next_root <= heap_length
     terminates by next_root
 {
     match next_root == 0u64 {
         true -> {},
         false -> {
             let root: u64 = next_root - 1u64;
-            sift_down_roster_order(order_scratch, copy_scratch, heap_len, root);
-            build_roster_order_heap(order_scratch, copy_scratch, heap_len, root)
+            sift_down_roster_order(order_scratch, copy_scratch, heap_length, root);
+            build_roster_order_heap(order_scratch, copy_scratch, heap_length, root)
         }
     };
 }
@@ -188,15 +188,15 @@ machine build_roster_order_heap(
 machine extract_roster_order_heap(
     order_scratch: @mutable [u64],
     copy_scratch: @[RosterRow],
-    heap_len: u64
+    heap_length: u64
 )
-    requires heap_len <= order_scratch.length
-    terminates by heap_len
+    requires heap_length <= order_scratch.length
+    terminates by heap_length
 {
-    match heap_len <= 1u64 {
+    match heap_length <= 1u64 {
         true -> {},
         false -> {
-            let last: u64 = heap_len - 1u64;
+            let last: u64 = heap_length - 1u64;
             let top: u64 = order_scratch[0u64];
             order_scratch[0u64] = order_scratch[last];
             order_scratch[last] = top;
@@ -242,17 +242,17 @@ public machine build_instruction_roster_with_scratch(
 ) -> RosterBuildResult
     requires byte_length <= rows.length
 {
-    let empty_meta: RosterMeta = RosterMeta {
+    let empty_metadata: RosterMeta = RosterMeta {
         len: 0u64,
         has_dense_base: false,
         dense_base: 0u32,
         unique_ids: true
     };
     let outcome: RosterBuildResult = match order_scratch.length < byte_length || copy_scratch.length < byte_length {
-        true -> RosterBuildResult { ok: false, meta: empty_meta },
+        true -> RosterBuildResult { ok: false, meta: empty_metadata },
         false ->
             match byte_length == 0u64 {
-                true -> RosterBuildResult { ok: true, meta: empty_meta },
+                true -> RosterBuildResult { ok: true, meta: empty_metadata },
                 false -> {
                     let first_id: u32 = rows[0u64].instruction_id;
                     let flags: u8 = scan_sorted_and_unique(@rows[..], byte_length, 1u64, first_id, true, true);
@@ -267,7 +267,7 @@ public machine build_instruction_roster_with_scratch(
                         }
                     };
                     match sort_ok {
-                        false -> RosterBuildResult { ok: false, meta: empty_meta },
+                        false -> RosterBuildResult { ok: false, meta: empty_metadata },
                         true -> {
                             let unique_ids: bool8 = match was_sorted {
                                 true -> (flags & 2u8) != 0u8,
@@ -311,12 +311,12 @@ machine partition_point_rows(
             let half: u64 = span / 2u64;
             match half < span && half <= byte_length - lo {
                 true -> {
-                    let mid: u64 = lo + half;
-                    match rows[mid].instruction_id < target_id {
+                    let midpoint: u64 = lo + half;
+                    match rows[midpoint].instruction_id < target_id {
                         true -> {
                             let remaining: u64 = span - half;
                             match remaining >= 1u64 {
-                                true -> partition_point_rows(rows, byte_length, target_id, mid + 1u64, remaining - 1u64),
+                                true -> partition_point_rows(rows, byte_length, target_id, midpoint + 1u64, remaining - 1u64),
                                 false -> lo
                             }
                         },
@@ -380,13 +380,13 @@ public machine roster_rows_range(
     let outcome: RosterRange = match meta.len > rows.length {
         true -> RosterRange { start: 0u64, end: 0u64 },
         false -> {
-            let eff_len: u64 = meta.len;
+            let eff_length: u64 = meta.len;
             match meta.has_dense_base {
                 true ->
                     match id >= meta.dense_base {
                         true -> {
                             let offset: u64 = (id - meta.dense_base) as u64;
-                            match offset < eff_len && offset < rows.length {
+                            match offset < eff_length && offset < rows.length {
                                 true ->
                                     match rows[offset].instruction_id == id {
                                         true -> RosterRange { start: offset, end: offset + 1u64 },
@@ -398,20 +398,20 @@ public machine roster_rows_range(
                         false -> RosterRange { start: 0u64, end: 0u64 }
                     },
                 false -> {
-                    let sorted_ok: bool8 = match eff_len <= 1u64 {
+                    let sorted_ok: bool8 = match eff_length <= 1u64 {
                         true -> true,
-                        false -> rows_sorted_nondecreasing(rows, eff_len, 1u64)
+                        false -> rows_sorted_nondecreasing(rows, eff_length, 1u64)
                     };
                     match sorted_ok {
                         false -> RosterRange { start: 0u64, end: 0u64 },
                         true -> {
-                            let start: u64 = partition_point_rows(rows, eff_len, id, 0u64, eff_len);
-                            match start < eff_len {
+                            let start: u64 = partition_point_rows(rows, eff_length, id, 0u64, eff_length);
+                            match start < eff_length {
                                 true ->
                                     match rows[start].instruction_id == id {
                                         true -> RosterRange {
                                                 start: start,
-                                                end: count_equal_ids(rows, eff_len, id, start + 1u64)
+                                                end: count_equal_ids(rows, eff_length, id, start + 1u64)
                                             },
                                         false -> RosterRange { start: start, end: start }
                                     },

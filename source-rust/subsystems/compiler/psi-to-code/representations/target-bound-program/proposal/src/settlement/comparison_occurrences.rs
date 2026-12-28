@@ -143,12 +143,12 @@ impl TerminalIeeeFloatComparisonOccurrenceProposal {
             {
                 return Err("Terminal IEEE comparison changed operation or result type");
             }
-            let machine_ptr = machine as *const terminal_psi::TerminalMachine;
+            let machine_pointer = machine as *const terminal_psi::TerminalMachine;
             if current_scalars
                 .as_ref()
-                .is_none_or(|(pointer, _)| *pointer != machine_ptr)
+                .is_none_or(|(pointer, _)| *pointer != machine_pointer)
             {
-                current_scalars = Some((machine_ptr, sorted_scalar_declarations(machine)));
+                current_scalars = Some((machine_pointer, sorted_scalar_declarations(machine)));
             }
             let scalars = &current_scalars.as_ref().expect("populated").1;
             for operand in [left, right] {
@@ -256,10 +256,10 @@ impl TerminalIntegerComparisonOccurrenceProposal {
                 return Err("Terminal integer comparison does not name one exact operation");
             };
             let (machine, operation, indexed) = if matching_machines.next().is_none() {
-                let machine_ptr = first_machine as *const terminal_psi::TerminalMachine;
+                let machine_pointer = first_machine as *const terminal_psi::TerminalMachine;
                 if current_machine
                     .as_ref()
-                    .is_none_or(|entry| entry.machine_ptr != machine_ptr)
+                    .is_none_or(|entry| entry.machine_ptr != machine_pointer)
                 {
                     current_machine = Some(IndexedComparisonMachine::new(first_machine));
                 }

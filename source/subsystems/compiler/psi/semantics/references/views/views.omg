@@ -39,7 +39,7 @@ public machine reference_views_descriptor_declared_access(
 
 public machine reference_views_descriptor_geometry_matches(
     source: |reference_views|::ViewShapeSpec,
-    dest: |reference_views|::ViewShapeSpec
+    destination: |reference_views|::ViewShapeSpec
 ) -> bool8 {
-    |reference_views|::descriptor_geometry_matches(source, dest)
+    |reference_views|::descriptor_geometry_matches(source, destination)
 }

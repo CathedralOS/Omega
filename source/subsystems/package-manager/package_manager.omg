@@ -12,7 +12,7 @@
 // - `transaction/`                 — transaction planning, proposal, grants, and review state
 
 use package_manager_envelope.omg as env;
-use driver/driver.omg as drv;
+use driver/driver.omg;
 use driver/planning/cache_policy.omg as cpol;
 use driver/planning/command_plan.omg as cplan;
 use driver/planning/source_policy.omg as spol;
@@ -24,11 +24,11 @@ use driver/transactions/publication_lifecycle.omg as plife;
 use driver/transactions/publication_recovery.omg as precov;
 use driver/transactions/transaction_driver.omg as txdrv;
 use {package_manager_lockfile_primitives}/lockfile.omg as lock_core;
-use {pm_lockfile_compilation_text}/compilation_text.omg as ct_pm;
-use {pm_lockfile_compilation_text}/compilation_wire.omg as cw_pm;
-use {pm_lockfile_decisions}/historical_decisions.omg as hd_pm;
-use {pm_lockfile_decisions}/text_codec.omg as dtc_pm;
-use {pm_lockfile_text_and_framing}/acceptance_wire.omg as aw_pm;
+use {pm_lockfile_compilation_text}/compilation_text.omg;
+use {pm_lockfile_compilation_text}/compilation_wire.omg;
+use {pm_lockfile_decisions}/historical_decisions.omg;
+use {pm_lockfile_decisions}/text_codec.omg;
+use {pm_lockfile_text_and_framing}/acceptance_wire.omg;
 use {package_manager_lockfile_primitives}/wire/lockfile_wire.omg as lock_wire;
 use {package_manager_subject_text_framing}/source_closure_wire.omg as scw_wire;
 use {package_manager_review_compare}/graph/assembly.omg as compare_assembly;
@@ -53,15 +53,15 @@ public machine pm_validate_envelope(
 }
 
 public machine pm_is_lockfile_valid(
-    status: |drv|::LockfileStatus
+    status: |driver|::LockfileStatus
 ) -> bool8 {
-    |drv|::is_lockfile_valid(status)
+    |driver|::is_lockfile_valid(status)
 }
 
 public machine pm_is_locked_project_inspection_mode(
     state_directory_exists: bool8
 ) -> bool8 {
-    |drv|::is_locked_project_inspection_mode(state_directory_exists)
+    |driver|::is_locked_project_inspection_mode(state_directory_exists)
 }
 
 public machine pm_manual_reason_message(
@@ -112,8 +112,8 @@ public machine pm_staged_entry(
 }
 
 public machine pm_default_lockfile_limits(
-) -> |drv|::LockfileLimits {
-    |drv|::default_lockfile_limits()
+) -> |driver|::LockfileLimits {
+    |driver|::default_lockfile_limits()
 }
 
 public machine pm_encode_omega_lock_v4(
@@ -124,7 +124,8 @@ public machine pm_encode_omega_lock_v4(
     limits: |lock_wire|::LockWireLimits,
     output: @mutable [u8]
 ) -> |lock_wire|::LockWireEncodeResult
-    ensures result.written <= output.length {
+    ensures result.written <= output.length
+{
     |lock_core|::lockfile_encode_omega_lock_v4(targets, target_count, occurrences, payload_pool, limits, output)
 }
 
@@ -135,7 +136,8 @@ public machine pm_recover_omega_lock_v4(
     occurrences_out: @mutable [|lock_wire|::LockOccurrenceWireRecord]
 ) -> |lock_wire|::LockWireRecoveryResult
     ensures result.target_count <= targets_out.length
-    ensures result.occurrence_count <= occurrences_out.length {
+    ensures result.occurrence_count <= occurrences_out.length
+{
     |lock_core|::lockfile_recover_omega_lock_v4(text, limits, targets_out, occurrences_out)
 }
 
@@ -227,7 +229,7 @@ public machine pm_validate_git_revision_and_pin_policy_slice(
     request_is_full_hex_commit: bool8,
     request_hex_commit_id: u64
 ) -> |spol|::GitRevisionAndPinSummary {
-    |drv|::validate_git_revision_and_pin_policy_slice(
+    |driver|::validate_git_revision_and_pin_policy_slice(
         revision_text,
         maximum_revision_length,
         accepted_packages,
@@ -258,7 +260,7 @@ public machine pm_validate_capture_and_workspace_member_paths_slice(
     entries_scratch: @mutable [|acq_selection|::CaptureEntry],
     segments_scratch: @mutable [|workspace_acceptance|::PathSegment]
 ) -> |spol|::CapturePathsValidationSummary {
-    |drv|::validate_capture_and_workspace_member_paths_slice(
+    |driver|::validate_capture_and_workspace_member_paths_slice(
         path_pool,
         capture_spans,
         has_requester_member,
@@ -294,7 +296,7 @@ public machine pm_verify_locked_source_and_acceptance_slice(
     build_origin_navigation: u64,
     build_origin_resolution: u64
 ) -> |spol|::LockedSourceAdmissionSummary {
-    |drv|::verify_locked_source_and_acceptance_slice(
+    |driver|::verify_locked_source_and_acceptance_slice(
         context_matches,
         root_matches,
         dependencies_match,
@@ -370,10 +372,11 @@ public machine pm_resolve_transaction_targets_with_scratch(
     has_host_target: bool8,
     host_target_id: u64,
     accepted_ids_scratch: @mutable [u64],
-    sorted_req_scratch: @mutable [u64],
+    sorted_request_scratch: @mutable [u64],
     out_targets: @mutable [u64]
 ) -> |txdrv|::TargetListOutcome
-    ensures result.count <= out_targets.length {
+    ensures result.count <= out_targets.length
+{
     |txdrv|::resolve_transaction_targets_with_scratch(
         requested_ids,
         has_lock,
@@ -381,7 +384,7 @@ public machine pm_resolve_transaction_targets_with_scratch(
         has_host_target,
         host_target_id,
         accepted_ids_scratch,
-        sorted_req_scratch,
+        sorted_request_scratch,
         out_targets
     )
 }
@@ -396,7 +399,8 @@ public machine pm_encode_published_lock_v4_with_scratch(
     occs_scratch: @mutable [|lock_wire|::LockOccurrenceWireRecord],
     output: @mutable [u8]
 ) -> |txdrv|::LockEncodeOutcome
-    ensures result.written <= output.length {
+    ensures result.written <= output.length
+{
     |txdrv|::encode_published_lock_v4_with_scratch(
         target_ids,
         proposed_build,
@@ -430,7 +434,8 @@ public machine pm_plan_and_encode_publication_from_outcomes_with_slices(
     receipts_scratch: @mutable [|tx_life|::CompletionReviewReceipt],
     journal_out: @mutable [u8]
 ) -> |txdrv|::JournalPrepareOutcome
-    ensures result.journal_written <= journal_out.length {
+    ensures result.journal_written <= journal_out.length
+{
     |txdrv|::plan_and_encode_publication_from_outcomes_with_slices(
         command_kind,
         target_ids,
@@ -472,7 +477,8 @@ public machine pm_plan_and_encode_publication_journal_with_slices(
     receipts_scratch: @mutable [|tx_life|::CompletionReviewReceipt],
     journal_out: @mutable [u8]
 ) -> |txdrv|::JournalPrepareOutcome
-    ensures result.journal_written <= journal_out.length {
+    ensures result.journal_written <= journal_out.length
+{
     |txdrv|::plan_and_encode_publication_journal_with_slices(
         command_kind,
         target_ids,
@@ -579,14 +585,14 @@ public machine pm_recover_and_verify_lock_v4_with_scratch(
     pool_out: @mutable [u8],
     maximum_acceptance_rows: u64,
     maximum_acceptance_owned: u64,
-    comp_budget: @mutable |ct_pm|::CompBudget,
-    dec_limits: |hd_pm|::PolicyLimits,
+    comp_budget: @mutable |compilation_text|::CompBudget,
+    dec_limits: |historical_decisions|::PolicyLimits,
     dec_maximum_owned: u64,
-    acc_rows_out: @mutable [|aw_pm|::CanonicalAcceptanceRow],
-    comp_bindings_out: @mutable [|cw_pm|::CanonicalBindingRecord],
-    comp_perms_out: @mutable [|cw_pm|::CanonicalPermissionRecord],
+    output_acceptance_rows: @mutable [|acceptance_wire|::CanonicalAcceptanceRow],
+    comp_bindings_out: @mutable [|compilation_wire|::CanonicalBindingRecord],
+    comp_perms_out: @mutable [|compilation_wire|::CanonicalPermissionRecord],
     comp_native_out: @mutable [u8],
-    dec_rows_out: @mutable [|dtc_pm|::CanonicalDecisionRecord]
+    dec_rows_out: @mutable [|text_codec|::CanonicalDecisionRecord]
 ) -> |txdrv|::VerifiedLockOutcome {
     |txdrv|::recover_and_verify_lock_v4_with_scratch(
         lock_text,
@@ -606,7 +612,7 @@ public machine pm_recover_and_verify_lock_v4_with_scratch(
         comp_budget,
         dec_limits,
         dec_maximum_owned,
-        acc_rows_out,
+        output_acceptance_rows,
         comp_bindings_out,
         comp_perms_out,
         comp_native_out,
@@ -630,17 +636,18 @@ public machine pm_publish_verified_lock_v4_with_scratch(
     pool_out: @mutable [u8],
     maximum_acceptance_rows: u64,
     maximum_acceptance_owned: u64,
-    comp_budget: @mutable |ct_pm|::CompBudget,
-    dec_limits: |hd_pm|::PolicyLimits,
+    comp_budget: @mutable |compilation_text|::CompBudget,
+    dec_limits: |historical_decisions|::PolicyLimits,
     dec_maximum_owned: u64,
-    acc_rows_out: @mutable [|aw_pm|::CanonicalAcceptanceRow],
-    comp_bindings_out: @mutable [|cw_pm|::CanonicalBindingRecord],
-    comp_perms_out: @mutable [|cw_pm|::CanonicalPermissionRecord],
+    output_acceptance_rows: @mutable [|acceptance_wire|::CanonicalAcceptanceRow],
+    comp_bindings_out: @mutable [|compilation_wire|::CanonicalBindingRecord],
+    comp_perms_out: @mutable [|compilation_wire|::CanonicalPermissionRecord],
     comp_native_out: @mutable [u8],
-    dec_rows_out: @mutable [|dtc_pm|::CanonicalDecisionRecord],
+    dec_rows_out: @mutable [|text_codec|::CanonicalDecisionRecord],
     output: @mutable [u8]
 ) -> |txdrv|::VerifiedLockOutcome
-    ensures result.written <= output.length {
+    ensures result.written <= output.length
+{
     |txdrv|::publish_verified_lock_v4_with_scratch(
         inputs,
         payload_pool,
@@ -660,7 +667,7 @@ public machine pm_publish_verified_lock_v4_with_scratch(
         comp_budget,
         dec_limits,
         dec_maximum_owned,
-        acc_rows_out,
+        output_acceptance_rows,
         comp_bindings_out,
         comp_perms_out,
         comp_native_out,

@@ -132,13 +132,13 @@ public machine candidate_spill_bytes(
         let outcome: CandidateSpillBytesResult = match index < row_count {
             false -> CandidateSpillBytesResult { valid: true, total_bytes: total },
             true -> {
-                let inst: TrafficInstructionRow = rows[index];
-                match inst.kind == INST_FRAME_ADDRESS && inst.is_spill_slot {
+                let instruction: TrafficInstructionRow = rows[index];
+                match instruction.kind == INST_FRAME_ADDRESS && instruction.is_spill_slot {
                     true ->
-                        match inst.byte_offset != 0u32 || index + 1u64 >= row_count {
+                        match instruction.byte_offset != 0u32 || index + 1u64 >= row_count {
                             true -> CandidateSpillBytesResult { valid: false, total_bytes: 0u64 },
                             false -> {
-                                let xfer: IndirectTransferOutcome = indirect_transfer(inst, rows[index + 1u64]);
+                                let xfer: IndirectTransferOutcome = indirect_transfer(instruction, rows[index + 1u64]);
                                 match !xfer.matched || xfer.bytes > 18446744073709551615u64 - total {
                                     true -> CandidateSpillBytesResult { valid: false, total_bytes: 0u64 },
                                     false -> walk_rows(rows, row_count, index + 1u64, total + xfer.bytes)
@@ -146,12 +146,12 @@ public machine candidate_spill_bytes(
                             }
                         },
                     false ->
-                        match is_direct_frame_access(inst.kind) && inst.is_spill_slot {
+                        match is_direct_frame_access(instruction.kind) && instruction.is_spill_slot {
                             false -> walk_rows(rows, row_count, index + 1u64, total),
                             true ->
-                                match inst.direct_access_bytes > 18446744073709551615u64 - total {
+                                match instruction.direct_access_bytes > 18446744073709551615u64 - total {
                                     true -> CandidateSpillBytesResult { valid: false, total_bytes: 0u64 },
-                                    false -> walk_rows(rows, row_count, index + 1u64, total + inst.direct_access_bytes)
+                                    false -> walk_rows(rows, row_count, index + 1u64, total + instruction.direct_access_bytes)
                                 }
                         }
                 }

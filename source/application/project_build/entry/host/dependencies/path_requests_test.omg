@@ -1,5 +1,5 @@
-use {system}/virtual_memory/virtual_memory.omg as os_vm;
-use {system}/virtual_memory/dynamic_buffer.omg as db;
+use {system}/virtual_memory/virtual_memory.omg;
+use {system}/virtual_memory/dynamic_buffer.omg;
 use host/dependencies/path_requests.omg as paths;
 use host/dependencies/dependency_requests.omg as requests;
 use {build_host_requests}/registrations.omg;
@@ -9,7 +9,7 @@ use {wire}/codec_bytes.omg as bytes;
 
 public trait PathRequestTests {
     machine run()
-        reaches |os_vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
         crashes? Trap;
 }
 
@@ -29,7 +29,7 @@ machine check(
 
 machine allocate_bufs(
 ) -> |requests|::HostBuffers
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     let outcome: |requests|::HostBuffers = match |requests|::allocate_host_buffers() {
@@ -43,29 +43,29 @@ machine allocate_bufs(
 
 machine issue(
     host: @mutable |requests|::Host,
-    host_bufs: @mutable |requests|::HostBuffers,
+    host_buffers: @mutable |requests|::HostBuffers,
     alias: @[u8],
     locator: @[u8]
 ) -> u64
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     let slot: u64 = host.registrations.count;
     let first: u64 = host.used;
     let need_text: u64 = first +| alias.length +| locator.length;
-    check(|db|::ensure_len_zeroed_in_place::<u8>(@mutable host_bufs.text, need_text));
-    check(|db|::ensure_len_zeroed_in_place::<|registrations|::Registration>(@mutable host_bufs.issued, slot +| 1u64));
-    check(|db|::ensure_len_zeroed_in_place::<|requests|::Dependency>(@mutable host_bufs.dependencies, slot +| 1u64));
-    let text_mut: @mutable [u8] = |requests|::text_mut_slice(host_bufs);
-    let name: |bytes|::WriteResult = |bytes|::write_bytes(text_mut, first, alias);
-    let path: |bytes|::WriteResult = |bytes|::write_bytes(text_mut, name.next_pos, locator);
+    check(|dynamic_buffer|::ensure_len_zeroed_in_place::<u8>(@mutable host_buffers.text, need_text));
+    check(|dynamic_buffer|::ensure_len_zeroed_in_place::<|registrations|::Registration>(@mutable host_buffers.issued, slot +| 1u64));
+    check(|dynamic_buffer|::ensure_len_zeroed_in_place::<|requests|::Dependency>(@mutable host_buffers.dependencies, slot +| 1u64));
+    let mutable_text: @mutable [u8] = |requests|::text_mut_slice(host_buffers);
+    let name: |bytes|::WriteResult = |bytes|::write_bytes(mutable_text, first, alias);
+    let path: |bytes|::WriteResult = |bytes|::write_bytes(mutable_text, name.next_pos, locator);
     check(name.ok && path.ok);
-    let issued_mut: @mutable [|registrations|::Registration] = |requests|::issued_mut_slice(host_bufs);
-    let marker: |handles|::MintedMarker = |registrations|::issue(@mutable host.registrations, issued_mut, |registrations|::Purpose::Product, 8);
+    let mutable_issued: @mutable [|registrations|::Registration] = |requests|::issued_mut_slice(host_buffers);
+    let marker: |handles|::MintedMarker = |registrations|::issue(@mutable host.registrations, mutable_issued, |registrations|::Purpose::Product, 8);
     check(marker.opaque_identity != 0);
-    let deps_mut: @mutable [|requests|::Dependency] = |requests|::dependencies_mut_slice(host_bufs);
-    check(slot < deps_mut.length);
-    deps_mut[slot] = |requests|::Dependency {
+    let mutable_dependencies: @mutable [|requests|::Dependency] = |requests|::dependencies_mut_slice(host_buffers);
+    check(slot < mutable_dependencies.length);
+    mutable_dependencies[slot] = |requests|::Dependency {
         source: |requests|::Source::Path,
         alias: |views|::FieldSpan { offset: first, length: alias.length },
         locator: |views|::FieldSpan { offset: name.next_pos, length: locator.length },
@@ -77,23 +77,23 @@ machine issue(
 
 public machine test_sibling_and_child_under_held_root()
     satisfies PathRequestTests::run
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     mutable host: |requests|::Host;
-    mutable host_bufs: |requests|::HostBuffers = allocate_bufs();
+    mutable host_buffers: |requests|::HostBuffers = allocate_bufs();
     host.registrations.owner.activation_id = 7;
     let sibling: u64 = issue(
         @mutable host,
-        @mutable host_bufs,
+        @mutable host_buffers,
         "symbols",
         "../subsystems/compiler/source-to-psi/representations/symbol-resolved-trees/symbol-table"
     );
-    let child: u64 = issue(@mutable host, @mutable host_bufs, "", "./commands/../inspection");
+    let child: u64 = issue(@mutable host, @mutable host_buffers, "", "./commands/../inspection");
     mutable output: [u8; 192];
-    match |paths|::resolve(@host, @host_bufs, sibling, 8, "source/application", @mutable output[..]) {
+    match |paths|::resolve(@host, @host_buffers, sibling, 8, "source/application", @mutable output[..]) {
         |paths|::Resolution::Selected { slot, alias, length } -> {
-            check(slot == 0 && |views|::view_bytes_equal(|requests|::text_slice(@host_bufs), alias, "symbols"));
+            check(slot == 0 && |views|::view_bytes_equal(|requests|::text_slice(@host_buffers), alias, "symbols"));
             check(|views|::view_bytes_equal(
                 @output[..],
                 |views|::FieldSpan { offset: 0, length: length },
@@ -104,7 +104,7 @@ public machine test_sibling_and_child_under_held_root()
             crash Trap;
         }
     };
-    match |paths|::resolve(@host, @host_bufs, child, 8, "", @mutable output[..]) {
+    match |paths|::resolve(@host, @host_buffers, child, 8, "", @mutable output[..]) {
         |paths|::Resolution::Selected { slot, alias, length } -> {
             check(slot == 1 && alias.length == 0);
             check(|views|::view_bytes_equal(@output[..], |views|::FieldSpan { offset: 0, length: length }, "inspection"));
@@ -113,101 +113,101 @@ public machine test_sibling_and_child_under_held_root()
             crash Trap;
         }
     };
-    check(|paths|::resolve(@host, @host_bufs, sibling, 8, "source/application", @mutable output[..4]) in |paths|::Resolution::Capacity);
-    let issued_view: @[|registrations|::Registration] = |requests|::issued_slice(@host_bufs);
+    check(|paths|::resolve(@host, @host_buffers, sibling, 8, "source/application", @mutable output[..4]) in |paths|::Resolution::Capacity);
+    let issued_view: @[|registrations|::Registration] = |requests|::issued_slice(@host_buffers);
     check(issued_view.length >= 2u64 && !issued_view[0].prepared && !issued_view[1].prepared);
-    |requests|::release_host_buffers(move host_bufs);
+    |requests|::release_host_buffers(move host_buffers);
 }
 
 public machine test_reject_wrong_owner_and_malformed_retained_rows()
     satisfies PathRequestTests::run
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     mutable host: |requests|::Host;
-    mutable host_bufs: |requests|::HostBuffers = allocate_bufs();
+    mutable host_buffers: |requests|::HostBuffers = allocate_bufs();
     host.registrations.owner.activation_id = 9;
-    let identity: u64 = issue(@mutable host, @mutable host_bufs, "tools", "../lib");
-    _ = issue(@mutable host, @mutable host_bufs, "", "child");
+    let identity: u64 = issue(@mutable host, @mutable host_buffers, "tools", "../lib");
+    _ = issue(@mutable host, @mutable host_buffers, "", "child");
     mutable output: [u8; 64];
-    check(|paths|::resolve(@host, @host_bufs, identity, 7, "project", @mutable output[..]) in |paths|::Resolution::InvalidRequest);
+    check(|paths|::resolve(@host, @host_buffers, identity, 7, "project", @mutable output[..]) in |paths|::Resolution::InvalidRequest);
     host.registrations.owner.activation_id = 10;
-    check(|paths|::resolve(@host, @host_bufs, identity, 8, "project", @mutable output[..]) in |paths|::Resolution::InvalidRequest);
+    check(|paths|::resolve(@host, @host_buffers, identity, 8, "project", @mutable output[..]) in |paths|::Resolution::InvalidRequest);
     host.registrations.owner.activation_id = 9;
-    set_prepared(@mutable host_bufs, 0, true);
-    check(|paths|::resolve(@host, @host_bufs, identity, 8, "project", @mutable output[..]) in |paths|::Resolution::InvalidRequest);
-    set_prepared(@mutable host_bufs, 0, false);
-    set_dep_source(@mutable host_bufs, 0, |requests|::Source::Git);
-    check(|paths|::resolve(@host, @host_bufs, identity, 8, "project", @mutable output[..]) in |paths|::Resolution::OtherSource);
-    set_dep_source(@mutable host_bufs, 0, |requests|::Source::Bundled);
-    check(|paths|::resolve(@host, @host_bufs, identity, 8, "project", @mutable output[..]) in |paths|::Resolution::OtherSource);
-    set_dep_source(@mutable host_bufs, 0, |requests|::Source::Path);
-    set_dep_rev_len(@mutable host_bufs, 0, 1);
-    check(|paths|::resolve(@host, @host_bufs, identity, 8, "project", @mutable output[..]) in |paths|::Resolution::InvalidRequest);
-    set_dep_rev_len(@mutable host_bufs, 0, 0);
-    set_dep_loc_len(@mutable host_bufs, 0, 7);
-    check(|paths|::resolve(@host, @host_bufs, identity, 8, "project", @mutable output[..]) in |paths|::Resolution::InvalidRequest);
-    set_dep_loc_len(@mutable host_bufs, 0, 6);
-    set_text_byte(@mutable host_bufs, 0, 47);
-    check(|paths|::resolve(@host, @host_bufs, identity, 8, "project", @mutable output[..]) in |paths|::Resolution::InvalidRequest);
-    |requests|::release_host_buffers(move host_bufs);
+    set_prepared(@mutable host_buffers, 0, true);
+    check(|paths|::resolve(@host, @host_buffers, identity, 8, "project", @mutable output[..]) in |paths|::Resolution::InvalidRequest);
+    set_prepared(@mutable host_buffers, 0, false);
+    set_dep_source(@mutable host_buffers, 0, |requests|::Source::Git);
+    check(|paths|::resolve(@host, @host_buffers, identity, 8, "project", @mutable output[..]) in |paths|::Resolution::OtherSource);
+    set_dep_source(@mutable host_buffers, 0, |requests|::Source::Bundled);
+    check(|paths|::resolve(@host, @host_buffers, identity, 8, "project", @mutable output[..]) in |paths|::Resolution::OtherSource);
+    set_dep_source(@mutable host_buffers, 0, |requests|::Source::Path);
+    set_dep_rev_len(@mutable host_buffers, 0, 1);
+    check(|paths|::resolve(@host, @host_buffers, identity, 8, "project", @mutable output[..]) in |paths|::Resolution::InvalidRequest);
+    set_dep_rev_len(@mutable host_buffers, 0, 0);
+    set_dep_loc_len(@mutable host_buffers, 0, 7);
+    check(|paths|::resolve(@host, @host_buffers, identity, 8, "project", @mutable output[..]) in |paths|::Resolution::InvalidRequest);
+    set_dep_loc_len(@mutable host_buffers, 0, 6);
+    set_text_byte(@mutable host_buffers, 0, 47);
+    check(|paths|::resolve(@host, @host_buffers, identity, 8, "project", @mutable output[..]) in |paths|::Resolution::InvalidRequest);
+    |requests|::release_host_buffers(move host_buffers);
 
     machine set_prepared(
-        bufs: @mutable |requests|::HostBuffers,
+        buffers: @mutable |requests|::HostBuffers,
         index: u64,
         flag: bool8
     )
         crashes? Trap
     {
-        let rows: @mutable [|registrations|::Registration] = |requests|::issued_mut_slice(bufs);
+        let rows: @mutable [|registrations|::Registration] = |requests|::issued_mut_slice(buffers);
         check(index < rows.length);
         rows[index].prepared = flag;
     }
 
     machine set_dep_source(
-        bufs: @mutable |requests|::HostBuffers,
+        buffers: @mutable |requests|::HostBuffers,
         index: u64,
-        src: |requests|::Source
+        source: |requests|::Source
     )
         crashes? Trap
     {
-        let rows: @mutable [|requests|::Dependency] = |requests|::dependencies_mut_slice(bufs);
+        let rows: @mutable [|requests|::Dependency] = |requests|::dependencies_mut_slice(buffers);
         check(index < rows.length);
-        rows[index].source = src;
+        rows[index].source = source;
     }
 
     machine set_dep_rev_len(
-        bufs: @mutable |requests|::HostBuffers,
+        buffers: @mutable |requests|::HostBuffers,
         index: u64,
         len: u64
     )
         crashes? Trap
     {
-        let rows: @mutable [|requests|::Dependency] = |requests|::dependencies_mut_slice(bufs);
+        let rows: @mutable [|requests|::Dependency] = |requests|::dependencies_mut_slice(buffers);
         check(index < rows.length);
         rows[index].revision.length = len;
     }
 
     machine set_dep_loc_len(
-        bufs: @mutable |requests|::HostBuffers,
+        buffers: @mutable |requests|::HostBuffers,
         index: u64,
         len: u64
     )
         crashes? Trap
     {
-        let rows: @mutable [|requests|::Dependency] = |requests|::dependencies_mut_slice(bufs);
+        let rows: @mutable [|requests|::Dependency] = |requests|::dependencies_mut_slice(buffers);
         check(index < rows.length);
         rows[index].locator.length = len;
     }
 
     machine set_text_byte(
-        bufs: @mutable |requests|::HostBuffers,
+        buffers: @mutable |requests|::HostBuffers,
         index: u64,
         value: u8
     )
         crashes? Trap
     {
-        let slice: @mutable [u8] = |requests|::text_mut_slice(bufs);
+        let slice: @mutable [u8] = |requests|::text_mut_slice(buffers);
         check(index < slice.length);
         slice[index] = value;
     }
@@ -215,57 +215,57 @@ public machine test_reject_wrong_owner_and_malformed_retained_rows()
 
 public machine test_parent_traversal_is_bounded_by_held_root()
     satisfies PathRequestTests::run
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     mutable host: |requests|::Host;
-    mutable host_bufs: |requests|::HostBuffers = allocate_bufs();
+    mutable host_buffers: |requests|::HostBuffers = allocate_bufs();
     host.registrations.owner.activation_id = 11;
-    let sibling: u64 = issue(@mutable host, @mutable host_bufs, "", "../sibling");
-    let outside: u64 = issue(@mutable host, @mutable host_bufs, "", "../../sibling");
-    let root: u64 = issue(@mutable host, @mutable host_bufs, "", "..");
-    let same: u64 = issue(@mutable host, @mutable host_bufs, "", "dir/..");
-    let absolute: u64 = issue(@mutable host, @mutable host_bufs, "", "/outside");
-    let windows: u64 = issue(@mutable host, @mutable host_bufs, "", "C:/outside");
-    let empty: u64 = issue(@mutable host, @mutable host_bufs, "", "bad//part");
-    let trailing: u64 = issue(@mutable host, @mutable host_bufs, "", "sibling/");
+    let sibling: u64 = issue(@mutable host, @mutable host_buffers, "", "../sibling");
+    let outside: u64 = issue(@mutable host, @mutable host_buffers, "", "../../sibling");
+    let root: u64 = issue(@mutable host, @mutable host_buffers, "", "..");
+    let same: u64 = issue(@mutable host, @mutable host_buffers, "", "dir/..");
+    let absolute: u64 = issue(@mutable host, @mutable host_buffers, "", "/outside");
+    let windows: u64 = issue(@mutable host, @mutable host_buffers, "", "C:/outside");
+    let empty: u64 = issue(@mutable host, @mutable host_buffers, "", "bad//part");
+    let trailing: u64 = issue(@mutable host, @mutable host_buffers, "", "sibling/");
     mutable output: [u8; 64];
-    check(|paths|::resolve(@host, @host_bufs, sibling, 8, "pkg", @mutable output[..]) in |paths|::Resolution::Selected);
-    check(|paths|::resolve(@host, @host_bufs, sibling, 8, "", @mutable output[..]) in |paths|::Resolution::EscapesRoot);
-    check(|paths|::resolve(@host, @host_bufs, outside, 8, "pkg", @mutable output[..]) in |paths|::Resolution::EscapesRoot);
-    check(|paths|::resolve(@host, @host_bufs, root, 8, "pkg", @mutable output[..]) in |paths|::Resolution::InvalidPath);
-    check(|paths|::resolve(@host, @host_bufs, same, 8, "pkg", @mutable output[..]) in |paths|::Resolution::SelfDependency);
-    check(|paths|::resolve(@host, @host_bufs, absolute, 8, "pkg", @mutable output[..]) in |paths|::Resolution::InvalidPath);
-    check(|paths|::resolve(@host, @host_bufs, windows, 8, "pkg", @mutable output[..]) in |paths|::Resolution::InvalidPath);
-    check(|paths|::resolve(@host, @host_bufs, empty, 8, "pkg", @mutable output[..]) in |paths|::Resolution::InvalidPath);
-    check(|paths|::resolve(@host, @host_bufs, trailing, 8, "pkg", @mutable output[..]) in |paths|::Resolution::InvalidPath);
-    check(|paths|::resolve(@host, @host_bufs, sibling, 8, "bad/../base", @mutable output[..]) in |paths|::Resolution::InvalidBase);
-    check(|paths|::resolve(@host, @host_bufs, sibling, 8, "C:/bad", @mutable output[..]) in |paths|::Resolution::InvalidBase);
-    |requests|::release_host_buffers(move host_bufs);
+    check(|paths|::resolve(@host, @host_buffers, sibling, 8, "pkg", @mutable output[..]) in |paths|::Resolution::Selected);
+    check(|paths|::resolve(@host, @host_buffers, sibling, 8, "", @mutable output[..]) in |paths|::Resolution::EscapesRoot);
+    check(|paths|::resolve(@host, @host_buffers, outside, 8, "pkg", @mutable output[..]) in |paths|::Resolution::EscapesRoot);
+    check(|paths|::resolve(@host, @host_buffers, root, 8, "pkg", @mutable output[..]) in |paths|::Resolution::InvalidPath);
+    check(|paths|::resolve(@host, @host_buffers, same, 8, "pkg", @mutable output[..]) in |paths|::Resolution::SelfDependency);
+    check(|paths|::resolve(@host, @host_buffers, absolute, 8, "pkg", @mutable output[..]) in |paths|::Resolution::InvalidPath);
+    check(|paths|::resolve(@host, @host_buffers, windows, 8, "pkg", @mutable output[..]) in |paths|::Resolution::InvalidPath);
+    check(|paths|::resolve(@host, @host_buffers, empty, 8, "pkg", @mutable output[..]) in |paths|::Resolution::InvalidPath);
+    check(|paths|::resolve(@host, @host_buffers, trailing, 8, "pkg", @mutable output[..]) in |paths|::Resolution::InvalidPath);
+    check(|paths|::resolve(@host, @host_buffers, sibling, 8, "bad/../base", @mutable output[..]) in |paths|::Resolution::InvalidBase);
+    check(|paths|::resolve(@host, @host_buffers, sibling, 8, "C:/bad", @mutable output[..]) in |paths|::Resolution::InvalidBase);
+    |requests|::release_host_buffers(move host_buffers);
 }
 
 public machine test_external_local_selects_the_issued_linux_locator()
     satisfies PathRequestTests::run
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     mutable host: |requests|::Host;
-    mutable host_bufs: |requests|::HostBuffers = allocate_bufs();
+    mutable host_buffers: |requests|::HostBuffers = allocate_bufs();
     host.registrations.owner.activation_id = 7;
-    let relative: u64 = issue(@mutable host, @mutable host_bufs, "compiler", "../subsystems/compiler");
-    let absolute: u64 = issue(@mutable host, @mutable host_bufs, "", "/tmp/other package");
-    let invalid: u64 = issue(@mutable host, @mutable host_bufs, "", "bad\npath");
+    let relative: u64 = issue(@mutable host, @mutable host_buffers, "compiler", "../subsystems/compiler");
+    let absolute: u64 = issue(@mutable host, @mutable host_buffers, "", "/tmp/other package");
+    let invalid: u64 = issue(@mutable host, @mutable host_buffers, "", "bad\npath");
     mutable output: [u8; 80];
-    match |paths|::external_candidate(@host, @host_bufs, relative, 8, "/src/application", @mutable output[..]) {
+    match |paths|::external_candidate(@host, @host_buffers, relative, 8, "/src/application", @mutable output[..]) {
         |paths|::Resolution::Selected { slot, alias, length } -> {
-            check(slot == 0 && |views|::view_bytes_equal(|requests|::text_slice(@host_bufs), alias, "compiler"));
+            check(slot == 0 && |views|::view_bytes_equal(|requests|::text_slice(@host_buffers), alias, "compiler"));
             check(|views|::view_bytes_equal(@output[..], |views|::FieldSpan { offset: 0, length: length }, "/src/application/../subsystems/compiler"));
         },
         _ -> {
             crash Trap;
         }
     };
-    match |paths|::external_candidate(@host, @host_bufs, absolute, 8, "/src/application", @mutable output[..]) {
+    match |paths|::external_candidate(@host, @host_buffers, absolute, 8, "/src/application", @mutable output[..]) {
         |paths|::Resolution::Selected { slot, alias, length } -> {
             check(slot == 1 && alias.length == 0);
             check(|views|::view_bytes_equal(@output[..], |views|::FieldSpan { offset: 0, length: length }, "/tmp/other package"));
@@ -274,34 +274,34 @@ public machine test_external_local_selects_the_issued_linux_locator()
             crash Trap;
         }
     };
-    check(|paths|::resolve(@host, @host_bufs, absolute, 8, "application", @mutable output[..]) in |paths|::Resolution::InvalidPath);
-    check(|paths|::resolve(@host, @host_bufs, relative, 8, "", @mutable output[..]) in |paths|::Resolution::EscapesRoot);
-    check(|paths|::external_candidate(@host, @host_bufs, relative, 8, "src", @mutable output[..]) in |paths|::Resolution::InvalidBase);
-    check(|paths|::external_candidate(@host, @host_bufs, relative, 8, "/src", @mutable output[..4]) in |paths|::Resolution::Capacity);
-    check(|paths|::external_candidate(@host, @host_bufs, invalid, 8, "/src", @mutable output[..]) in |paths|::Resolution::InvalidPath);
-    check(|paths|::external_candidate(@host, @host_bufs, absolute, 9, "/src", @mutable output[..]) in |paths|::Resolution::InvalidRequest);
-    let deps_mut_u1: @mutable [|requests|::Dependency] = |requests|::dependencies_mut_slice(@mutable host_bufs);
-    check(deps_mut_u1.length > 0u64);
-    deps_mut_u1[0].locator.length = 4;
+    check(|paths|::resolve(@host, @host_buffers, absolute, 8, "application", @mutable output[..]) in |paths|::Resolution::InvalidPath);
+    check(|paths|::resolve(@host, @host_buffers, relative, 8, "", @mutable output[..]) in |paths|::Resolution::EscapesRoot);
+    check(|paths|::external_candidate(@host, @host_buffers, relative, 8, "src", @mutable output[..]) in |paths|::Resolution::InvalidBase);
+    check(|paths|::external_candidate(@host, @host_buffers, relative, 8, "/src", @mutable output[..4]) in |paths|::Resolution::Capacity);
+    check(|paths|::external_candidate(@host, @host_buffers, invalid, 8, "/src", @mutable output[..]) in |paths|::Resolution::InvalidPath);
+    check(|paths|::external_candidate(@host, @host_buffers, absolute, 9, "/src", @mutable output[..]) in |paths|::Resolution::InvalidRequest);
+    let dependencies_mut_u1: @mutable [|requests|::Dependency] = |requests|::dependencies_mut_slice(@mutable host_buffers);
+    check(dependencies_mut_u1.length > 0u64);
+    dependencies_mut_u1[0].locator.length = 4;
 
-    check(|paths|::external_candidate(@host, @host_bufs, relative, 8, "/src", @mutable output[..]) in |paths|::Resolution::InvalidRequest);
-    |requests|::release_host_buffers(move host_bufs);
+    check(|paths|::external_candidate(@host, @host_buffers, relative, 8, "/src", @mutable output[..]) in |paths|::Resolution::InvalidRequest);
+    |requests|::release_host_buffers(move host_buffers);
 }
 
 public machine test_external_local_selects_windows_drive_and_extended_locators()
     satisfies PathRequestTests::run
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     mutable host: |requests|::Host;
-    mutable host_bufs: |requests|::HostBuffers = allocate_bufs();
+    mutable host_buffers: |requests|::HostBuffers = allocate_bufs();
     host.registrations.owner.activation_id = 7;
-    let relative: u64 = issue(@mutable host, @mutable host_bufs, "compiler", "../subsystems/compiler");
-    let absolute: u64 = issue(@mutable host, @mutable host_bufs, "", "D:\\other\\pkg");
+    let relative: u64 = issue(@mutable host, @mutable host_buffers, "compiler", "../subsystems/compiler");
+    let absolute: u64 = issue(@mutable host, @mutable host_buffers, "", "D:\\other\\pkg");
     mutable output: [u8; 96];
-    match |paths|::external_candidate(@host, @host_bufs, relative, 8, "\\\\?\\C:\\Omega\\source\\application", @mutable output[..]) {
+    match |paths|::external_candidate(@host, @host_buffers, relative, 8, "\\\\?\\C:\\Omega\\source\\application", @mutable output[..]) {
         |paths|::Resolution::Selected { slot, alias, length } -> {
-            check(slot == 0 && |views|::view_bytes_equal(|requests|::text_slice(@host_bufs), alias, "compiler"));
+            check(slot == 0 && |views|::view_bytes_equal(|requests|::text_slice(@host_buffers), alias, "compiler"));
             check(|views|::view_bytes_equal(
                 @output[..],
                 |views|::FieldSpan { offset: 0, length: length },
@@ -312,7 +312,7 @@ public machine test_external_local_selects_windows_drive_and_extended_locators()
             crash Trap;
         }
     };
-    match |paths|::external_candidate(@host, @host_bufs, absolute, 8, "C:\\Omega\\source\\application", @mutable output[..]) {
+    match |paths|::external_candidate(@host, @host_buffers, absolute, 8, "C:\\Omega\\source\\application", @mutable output[..]) {
         |paths|::Resolution::Selected { slot, alias, length } -> {
             check(slot == 1 && alias.length == 0);
             check(|views|::view_bytes_equal(@output[..], |views|::FieldSpan { offset: 0, length: length }, "D:\\other\\pkg"));
@@ -328,5 +328,5 @@ public machine test_external_local_selects_windows_drive_and_extended_locators()
     check(|paths|::canonical_host_root("\\\\?\\C:\\Omega\\source\\application"));
     check(!|paths|::canonical_host_root("\\\\?\\C:\\Omega\\..\\source"));
     check(!|paths|::canonical_host_root("\\\\?\\C:\\Omega/source"));
-    |requests|::release_host_buffers(move host_bufs);
+    |requests|::release_host_buffers(move host_buffers);
 }

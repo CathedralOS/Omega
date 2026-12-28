@@ -19,8 +19,9 @@ pub(super) fn has_inline_views(
             .location
             .path
             .strip_suffix(&[DescriptorPathSegment::UnknownContents])?;
-        let ty = descriptor_location_type(types, result.structural_type, path)?;
-        if contents.kind != UnknownContentsKind::Value || !owners.iter().any(|home| home.ty() == ty)
+        let value_type = descriptor_location_type(types, result.structural_type, path)?;
+        if contents.kind != UnknownContentsKind::Value
+            || !owners.iter().any(|home| home.ty() == value_type)
         {
             return None;
         }

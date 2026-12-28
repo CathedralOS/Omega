@@ -246,24 +246,24 @@ mod tests {
 
     #[test]
     fn encoded_layout_function_block_lookup_handles_dense_sparse_and_missing() {
-        let func = EncodedLayoutFunction {
+        let function = EncodedLayoutFunction {
             machine: MachineId::new(1).unwrap(),
             entry_block: SelectedBlockId(0),
             blocks: vec![empty_block(0), empty_block(1), empty_block(7)],
         };
         assert_eq!(
-            func.block(SelectedBlockId(0)).unwrap().id,
+            function.block(SelectedBlockId(0)).unwrap().id,
             SelectedBlockId(0)
         );
         assert_eq!(
-            func.block(SelectedBlockId(1)).unwrap().id,
+            function.block(SelectedBlockId(1)).unwrap().id,
             SelectedBlockId(1)
         );
         assert_eq!(
-            func.block(SelectedBlockId(7)).unwrap().id,
+            function.block(SelectedBlockId(7)).unwrap().id,
             SelectedBlockId(7)
         );
-        assert!(func.block(SelectedBlockId(99)).is_none());
+        assert!(function.block(SelectedBlockId(99)).is_none());
 
         let reordered = EncodedLayoutFunction {
             machine: MachineId::new(1).unwrap(),

@@ -35,8 +35,8 @@ use {compiler_source_to_psi}/driver/source_batch/entry/entry_candidates.omg as f
 use {compiler_driver_entry_targets_and_contracts}/source_targets.omg as driver;
 use {wire}/hashes/blake3.omg;
 use {wire}/codec_bytes.omg as bytes;
-use {system}/virtual_memory/virtual_memory.omg as vm;
-use {system}/virtual_memory/dynamic_buffer.omg as dyn;
+use {system}/virtual_memory/virtual_memory.omg;
+use {system}/virtual_memory/dynamic_buffer.omg;
 use {system}/virtual_memory/pages.omg as vm_pages;
 use {compiler_source_to_psi}/driver/source_batch/stages/resolve_source_batch.omg as resolved_pages;
 use {compiler_source_to_psi}/driver/source_batch/stages/type_source_batch.omg as typed_pages;
@@ -60,15 +60,16 @@ public trait EntryCandidateTests {
         storage: @mutable Storage,
         surface: @mutable |projection|::LocalSurface
     )
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
         crashes? Trap;
 }
 
-public data TestFn = machine(seeds: @mutable SeedStorage, storage: @mutable Storage, surface: @mutable |projection|::LocalSurface) reaches |vm|::OsPageMemory crashes? Trap;
+public data TestFn = machine(seeds: @mutable SeedStorage, storage: @mutable Storage, surface: @mutable |projection|::LocalSurface) reaches |virtual_memory|::OsPageMemory crashes? Trap;
 
 public machine with_workspace<const Test: TestFn>()
-    reaches |vm|::OsPageMemory
-    crashes? Trap {
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
     match |frontend|::workspace_create() {
         |frontend|::WorkspaceCreateOutcome::Failed -> {
             crash Trap;
@@ -163,7 +164,8 @@ machine require_true(
     condition: bool8
 )
     ensures condition
-    crashes? Trap {
+    crashes? Trap
+{
     transition condition {
         true -> {},
         false -> {
@@ -178,8 +180,9 @@ public machine physical_slot_and_storage_parent(
     surface: @mutable |projection|::LocalSurface
 )
     satisfies EntryCandidateTests::run
-    reaches |vm|::OsPageMemory
-    crashes? Trap {
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
     let primary: |targets|::EntrySlotInfo = |targets|::profile_program_entry_slot(|targets|::PROFILE_LINUX_X64);
     require_true(|installed|::project_installed_entry(
         primary,
@@ -430,8 +433,9 @@ public machine cli_slot_and_selected_roots(
     surface: @mutable |projection|::LocalSurface
 )
     satisfies EntryCandidateTests::run
-    reaches |vm|::OsPageMemory
-    crashes? Trap {
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
     let primary: |targets|::EntrySlotInfo = |targets|::profile_program_entry_slot(|targets|::PROFILE_LINUX_X64);
     let alternate: |targets|::EntrySlotInfo = |targets|::profile_alternate_entry_slot(|targets|::PROFILE_LINUX_X64);
     let first: u64 = selected(seeds, storage, primary, 7);
@@ -493,8 +497,9 @@ machine selected(
     slot: |targets|::EntrySlotInfo,
     generation: u32
 ) -> u64
-    reaches |vm|::OsPageMemory
-    crashes? Trap {
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
     let outcome: u64 = match |installed|::select_installed_entry(slot, @seeds.sources, @seeds.bytes[..], generation, @mutable storage.workspace) {
         |frontend|::Selection::Selected { source_id, symbol, root_index, physical_source_digest } -> {
             // Rust --emit-psi physical source commitment for linux_x86_64.
@@ -519,8 +524,9 @@ public machine require_owned_contract(
     surface: @mutable |projection|::LocalSurface
 )
     satisfies EntryCandidateTests::run
-    reaches |vm|::OsPageMemory
-    crashes? Trap {
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
     let primary: |targets|::EntrySlotInfo = |targets|::profile_program_entry_slot(|targets|::PROFILE_LINUX_X64);
     seeds.sources.files[1].source_id = seeds.sources.files[0].source_id;
     require_true(|installed|::select_installed_entry(primary, @seeds.sources, @seeds.bytes[..], 1, @mutable storage.workspace) in |frontend|::Selection::InvalidSource);
@@ -548,8 +554,9 @@ public machine typed_parent_requirements(
     surface: @mutable |projection|::LocalSurface
 )
     satisfies EntryCandidateTests::run
-    reaches |vm|::OsPageMemory
-    crashes? Trap {
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
     mutable selected: |selection|::EntryContractSelection;
     mutable suppliers: [u8; |selection|::CONTRACT_COUNT];
     let primary: |targets|::EntrySlotInfo = |targets|::profile_program_entry_slot(|targets|::PROFILE_LINUX_ARM64);
@@ -765,7 +772,8 @@ machine check_truncated_and_unclosed_surface(
     methods: @mutable |methods|::Entries,
     output: @mutable [u8]
 )
-    crashes? Trap {
+    crashes? Trap
+{
     let width: u64 = application.length;
     match width <= application.bytes.length && output.length >= 4332u64 {
         true -> {
@@ -796,8 +804,9 @@ machine set_surface_requirement(
     index: u64,
     value: |projection|::Requirement
 )
-    crashes? Trap {
-    let reqs: @mutable [|projection|::Requirement] = |dyn|::as_mut_slice::<|projection|::Requirement>(@mutable surface.requirements);
+    crashes? Trap
+{
+    let reqs: @mutable [|projection|::Requirement] = |dynamic_buffer|::as_mut_slice::<|projection|::Requirement>(@mutable surface.requirements);
     match index < reqs.length {
         true -> {
             reqs[index] = value;
@@ -814,8 +823,9 @@ machine refused(
     surface: @mutable |projection|::LocalSurface,
     cli: |targets|::EntrySlotInfo
 )
-    reaches |vm|::OsPageMemory
-    crashes? Trap {
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
     require_true(|installed|::project_installed_entry(
         cli,
         @seeds.sources,
@@ -854,7 +864,8 @@ machine parameter(
     signature: u32,
     result: u32
 ) -> u32
-    crashes? Trap {
+    crashes? Trap
+{
     require_true(|typed|::type_kind(pool, signature) == |typed|::TY_KIND_MACHINE);
     require_true(|typed|::type_data_b(pool, signature) == 1 && |typed|::type_data_c(pool, signature) == result);
     let index: u64 = |typed|::type_data_a(pool, signature) as u64;
@@ -871,7 +882,8 @@ machine shared_slice_element(
     pool: @|typed|::TypePool,
     reference: u32
 ) -> u32
-    crashes? Trap {
+    crashes? Trap
+{
     require_true(|typed|::type_kind(pool, reference) == |typed|::TY_KIND_REFERENCE && |typed|::type_data_b(pool, reference) == |typed|::REF_ACCESS_SHARED);
     let slice: u32 = |typed|::type_data_a(pool, reference);
     require_true(|typed|::type_kind(pool, slice) == |typed|::TY_KIND_SLICE);
@@ -882,7 +894,8 @@ machine check_policy(
     policy: |calling|::Policy,
     generation: u32
 )
-    crashes? Trap {
+    crashes? Trap
+{
     match policy {
         |calling|::Policy::Named { ordinal, import_index, conformance_index, plan_index,.. } -> {
             // The plan belongs to the named implementation. The next root
@@ -900,7 +913,8 @@ machine check_binding(
     binding: |vocabulary|::Binding,
     expected: u32
 ) -> |projection|::ImportedParent
-    crashes? Trap {
+    crashes? Trap
+{
     let outcome: |projection|::ImportedParent = match binding {
         |vocabulary|::Binding::Bound { source_id, generation, calling_index, policy_index, binder_index, plan_index, parent, provider } -> {
             require_true(source_id == 82 && generation == expected && parent.ordinal == 2);
@@ -922,7 +936,8 @@ machine replace_pattern(
     replacement: @[u8]
 ) -> bool8
     requires end <= source.length
-    terminates by source.length - end {
+    terminates by source.length - end
+{
     let outcome: bool8 = match {
         needle.length == 0 || needle.length != replacement.length || end < needle.length -> false,
         _ ->
@@ -944,14 +959,15 @@ machine replace_pattern(
 machine check_storage(
     page: @|storage_parent|::Page
 )
-    crashes? Trap {
+    crashes? Trap
+{
     require_true(page.import_index == 1 && page.parent.ordinal == 0);
     require_true(page.surface.scope_count == 1 && page.surface.requirement_count == 1);
     require_true(page.surface.types.metrics.domain_checks == 0);
     let reqs: @[|projection|::Requirement] = |projection|::requirements_slice(@page.surface);
     require_true(reqs.length >= 1u64);
     let index: u64 = reqs[0u64].signature_index;
-    let sigs: @[|declarations|::Machine] = |dyn|::as_slice::<|declarations|::Machine>(@page.parsed.roots.signatures.items);
+    let sigs: @[|declarations|::Machine] = |dynamic_buffer|::as_slice::<|declarations|::Machine>(@page.parsed.roots.signatures.items);
     match index < sigs.length && index < page.parsed.roots.signatures.used as u64 {
         true -> {
             require_true(sigs[index].span.source_id == page.source_id as u64);
@@ -976,7 +992,8 @@ machine check_names(
     declaration: @[u8],
     application: @[u8]
 )
-    crashes? Trap {
+    crashes? Trap
+{
     require_true(names.source_id == source_id && names.generation == generation);
     require_true(same(@names.exact, exact));
     require_true(same(@names.declaration, declaration));
@@ -998,7 +1015,8 @@ machine same(
 machine arm_policy(
     value: @|receiver|::Receiver
 )
-    crashes? Trap {
+    crashes? Trap
+{
     digest_matches(@value.argument, 1360, "b65bd5fbebf498af9612ae8430f82a2f1ab4a62b5cb094d84a6fa3b80ef49a3f");
     digest_matches(@value.application, 1459, "f1a3a6dca1d3625e9e5921f1528b0ae7171c1bc0183d6f10cf4729bf8d57a096")
 }
@@ -1006,7 +1024,8 @@ machine arm_policy(
 machine x64_policy(
     value: @|receiver|::Receiver
 )
-    crashes? Trap {
+    crashes? Trap
+{
     digest_matches(@value.argument, 1364, "1a0dad7ea73e0d5c7dba168894d336c818eea52080fcf816f587f00bbe18f480");
     digest_matches(@value.application, 1463, "98641a95d385c580fc6b80953b37dd0dd61bc164d9870accda6530aaa0892873")
 }
@@ -1016,7 +1035,8 @@ machine digest_matches(
     length: u64,
     expected: @[u8]
 )
-    crashes? Trap {
+    crashes? Trap
+{
     let payload: @[u8] = |receiver|::text(value);
     require_true(payload.length == length);
     let hash: |blake3|::Hash = |blake3|::hash(payload);
@@ -1032,7 +1052,8 @@ machine method(
     requirement: @[u8],
     declaration: @[u8]
 )
-    crashes? Trap {
+    crashes? Trap
+{
     require_true(|targets|::bytes_eq(|receiver|::text(@value.owner), owner));
     require_true(|targets|::bytes_eq(|receiver|::text(@value.name), "enter"));
     let hash: |blake3|::Hash = |blake3|::hash(|receiver|::text(@value.requirement));
@@ -1050,7 +1071,8 @@ machine check_surface(
     size: u64,
     expected: @[u8]
 )
-    crashes? Trap {
+    crashes? Trap
+{
     let payload: @[u8] = |service|::surface_slice(value);
     match size == value.length && size <= payload.length {
         true -> {
@@ -1067,7 +1089,8 @@ machine check_surface(
 machine verify_x64(
     storage: @Storage
 )
-    crashes? Trap {
+    crashes? Trap
+{
     require_true(same(
         @storage.names.policy_machine,
         "nominal(toolchain-source-owner(32:ce102e78761beec42b0dd90186d28051b05d09c30b0ca827303e13dbe085e626),path(entry/platforms/linux/x86_64/entry.omg::plan))"
@@ -1082,7 +1105,8 @@ machine verify_x64(
 machine verify_arm(
     storage: @Storage
 )
-    crashes? Trap {
+    crashes? Trap
+{
     require_true(same(
         @storage.names.policy_machine,
         "nominal(toolchain-source-owner(32:c23fc8aee0afdda2cc2d0562c45ec0c63bcbad4e32d56d512f9e2c3771f16917),path(entry/platforms/linux/arm64/entry.omg::plan))"
@@ -1099,7 +1123,8 @@ machine verify_arm(
 machine check_realization(
     storage: @Storage
 )
-    crashes? Trap {
+    crashes? Trap
+{
     let row: |realized|::Realization = storage.names.realization;
     let symbol: u64 = row.
 
@@ -1113,7 +1138,7 @@ machine check_realization(
     let sym_kinds: @[u8] = |symbols|::symbol_kind_slice(table);
     let sym_decls: @[u32] = |symbols|::symbol_decl_index_slice(table);
     let root_slice: @[|parser|::Root] = |parser|::root_items_slice(roots);
-    let conf_slice: @[|declarations|::ConformanceMember] = |dyn|::as_slice::<|declarations|::ConformanceMember>(@roots.conformances.items);
+    let conf_slice: @[|declarations|::ConformanceMember] = |dynamic_buffer|::as_slice::<|declarations|::ConformanceMember>(@roots.conformances.items);
     match symbol > 0 && symbol <= table.symbol_count as u64 && symbol <= sym_kinds.length && symbol <= sym_decls.length && root < roots.count
             && root < root_slice.length && conf_slice.length > 0u64 {
         false -> {
@@ -1132,7 +1157,8 @@ machine check_conformance_member(
     original: @|declarations|::ConformanceMember,
     generation: u32
 )
-    crashes? Trap {
+    crashes? Trap
+{
     let source_row: |declarations|::Machine = match original {
         |declarations|::ConformanceMember::Machine { declaration,.. } -> declaration,
         _ -> {
@@ -1179,7 +1205,8 @@ machine retained_call(
     index: u64
 ) -> bool8
     requires index <= page.parsed.roots.tables.expressions.count
-    terminates by page.parsed.roots.tables.expressions.count - index {
+    terminates by page.parsed.roots.tables.expressions.count - index
+{
     let nodes: @[|exprs|::ExpressionNode] = |exprs|::expr_nodes_slice(@page.parsed.roots.tables.expressions);
     let binding_slice: @[|resolved_pages|::ResolvedPage] = |vm_pages|::as_slice::<|resolved_pages|::ResolvedPage>(@page.binding);
     let outcome: bool8 = match {
@@ -1219,7 +1246,8 @@ machine check_plan(
     typed: @|typed|::TypedSyntaxSideTable,
     helper: @[u8]
 )
-    crashes? Trap {
+    crashes? Trap
+{
     let table: @|symbols|::ResolvedSyntaxSideTable = @storage.workspace.symbols;
     let scope: u32 = storage.names.plan.scope;
     let target: u32 = storage.names.plan.helper;
@@ -1476,14 +1504,15 @@ machine check_plan(
 
 public trait PolicyForwardingTests {
     machine run()
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
         crashes? Trap;
 }
 
 public machine installed_byte_domain_observes_the_whole_subject()
     satisfies PolicyForwardingTests::run
-    reaches |vm|::OsPageMemory
-    crashes? Trap {
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;
@@ -1517,8 +1546,9 @@ public machine installed_byte_domain_observes_the_whole_subject()
         source: @[u8],
         expected: u8
     )
-        reaches |vm|::OsPageMemory
-        crashes? Trap {
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+    {
         require_true(|syntax|::parse_page(source, 37, 7, page) in |syntax|::ParseResult::Complete);
         let count: u64 = page.roots.count;
         let items: @[|parser|::Root] = |parser|::root_items_slice(@page.roots);
@@ -1539,8 +1569,9 @@ public machine installed_byte_domain_observes_the_whole_subject()
 
 public machine returned_call_and_parameter()
     satisfies PolicyForwardingTests::run
-    reaches |vm|::OsPageMemory
-    crashes? Trap {
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
     match |batch|::policy_program_create() {
         |batch|::PolicyProgramCreateOutcome::Failed -> {
             crash Trap;
@@ -1645,31 +1676,39 @@ machine has_register_limit(
     index: u64
 ) -> bool8
     requires index <= program.field_bound_count
-    terminates by program.field_bound_count - index {
+    terminates by program.field_bound_count - index
+{
     let bounds: @[|lowered|::FieldBound] = |lowered|::field_bounds_slice(program);
     transition index < bounds.length && index < program.field_bound_count {
         false -> false,
         true -> has_register_limit_advance(program, registers, index, bounds)
     }
 
-    machine has_register_limit_advance(program: @|lowered|::LoweredProgram, registers: u32, index: u64, bounds: @[|lowered|::FieldBound]) -> bool8
-    requires index <= program.field_bound_count
-    terminates by program.field_bound_count - index
-        requires index < bounds.length && index < program.field_bound_count {
-            let bound: |lowered|::FieldBound = |lowered|::field_bounds_at(program, index);
-            transition bound.owner == registers {
-                true -> registers != 0 && bound.depth == 1 && bound.offsets[0] == 1 && bound.upper && !bound.strict && bound.endpoint == 64,
-                false -> has_register_limit(program, registers, index + 1)
-            }
+    machine has_register_limit_advance(
+        program: @|lowered|::LoweredProgram,
+        registers: u32,
+        index: u64,
+        bounds: @[|lowered|::FieldBound]
+    ) -> bool8
+        requires index <= program.field_bound_count
+        terminates by program.field_bound_count - index
+        requires index < bounds.length && index < program.field_bound_count
+    {
+        let bound: |lowered|::FieldBound = |lowered|::field_bounds_at(program, index);
+        transition bound.owner == registers {
+            true -> registers != 0 && bound.depth == 1 && bound.offsets[0] == 1 && bound.upper && !bound.strict && bound.endpoint == 64,
+            false -> has_register_limit(program, registers, index + 1)
         }
+    }
 }
 
 machine checked_helper(
     storage: @mutable Storage,
     types: @|typed|::TypedSyntaxSideTable
 )
-    reaches |vm|::OsPageMemory
-    crashes? Trap {
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
     let owner: |realized|::Realization = storage.names.realization;
     let helper: u32 = storage.names.plan.helper;
     let source: u64 = storage.names.source_id;
@@ -1724,8 +1763,9 @@ public machine test_selected_sources_share_installed_pages(
     surface: @mutable |projection|::LocalSurface
 )
     satisfies EntryCandidateTests::run
-    reaches |vm|::OsPageMemory
-    crashes? Trap {
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
     mutable entries: |selection|::EntryContractSelection;
     mutable imports: |authored|::EntryImports;
     let linux: |targets|::EntrySlotInfo = |targets|::profile_program_entry_slot(|targets|::PROFILE_LINUX_X64);
@@ -1745,14 +1785,15 @@ public machine test_selected_sources_share_installed_pages(
 
 public trait PhysicalArrivalStorageTests {
     machine run()
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
         crashes? Trap;
 }
 
 public machine test_physical_arrival_storage_classification_twins()
     satisfies PhysicalArrivalStorageTests::run
-    reaches |vm|::OsPageMemory
-    crashes? Trap {
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
     // Scalar predicate & carrier helpers.
     require_true(|methods|::is_supported_physical_scalar(|typed|::TYPE_ADDRESS));
     require_true(|methods|::is_supported_physical_scalar(|typed|::TYPE_I32));

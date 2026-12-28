@@ -2302,7 +2302,7 @@ impl ResolvedSyntaxProgram {
                 member_ordinal,
                 declaration,
             } => {
-                let decl_name = match self.ast.root_item(declaration) {
+                let declaration_name = match self.ast.root_item(declaration) {
                     Item::Data(data) => &data.name,
                     Item::TypeAlias(alias) => &alias.name,
                     Item::Trait(definition) => &definition.name,
@@ -2345,7 +2345,7 @@ impl ResolvedSyntaxProgram {
                 };
                 return Some(format!(
                     "public conformance member {owner_label}exposes private declaration `{}` in its interface",
-                    decl_name.as_str(&self.ast)
+                    declaration_name.as_str(&self.ast)
                 ));
             }
             TypeLookup::ConformanceTrait(handle) => {

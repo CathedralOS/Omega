@@ -2,7 +2,7 @@
 // Compute images with the arithmetic prover's full precision before checking
 // the destination carrier, including products that exceed signed i128.
 use proofs/bounds/arithmetic/branch_bounds.omg;
-use {lowered_program_names}/lowered_program_ir.omg as ir;
+use {lowered_program_names}/lowered_program_ir.omg as lowered_program;
 use {checked_program}/checked_program_verdict.omg as checks;
 use {stage06_proof_arithmetic}/bounds_and_images.omg as proof;
 use {stage06_proof_counterexample}/known_bits.omg as bits;
@@ -108,34 +108,34 @@ machine exact_wide_nonnegative(
     second: |checks|::Interval,
     order: |branch_bounds|::Order
 ) -> |checks|::Interval {
-    let max_i128: i128 = 170141183460469231731687303715884105727i128;
+    let maximum_i128: i128 = 170141183460469231731687303715884105727i128;
     let outcome: |checks|::Interval = match first.known && second.known && first.minimum >= 0i128 && second.minimum >= 0i128 && first.minimum <= first.maximum
             && second.minimum <= second.maximum {
         false -> |checks|::Interval { .. },
         true ->
             match {
-                operation == |ir|::OP_ADD && first.maximum <= max_i128 -% second.maximum ->
+                operation == |lowered_program|::OP_ADD && first.maximum <= maximum_i128 -% second.maximum ->
                     |checks|::Interval {
                         known: true,
                         minimum: first.minimum +% second.minimum,
                         maximum: first.maximum +% second.maximum
                     },
-                operation == |ir|::OP_SUB && (first.minimum >= second.maximum || !order.less) -> {
-                    let lo: i128 = match {
+                operation == |lowered_program|::OP_SUB && (first.minimum >= second.maximum || !order.less) -> {
+                    let lower_bound: i128 = match {
                         first.minimum >= second.maximum -> first.minimum -% second.maximum,
                         order.equal -> 0i128,
                         _ -> 1i128
                     };
-                    let hi: i128 = match first.maximum >= second.minimum {
+                    let upper_bound: i128 = match first.maximum >= second.minimum {
                         true -> first.maximum -% second.minimum,
                         false -> 0i128
                     };
-                    match lo <= hi {
-                        true -> |checks|::Interval { known: true, minimum: lo, maximum: hi },
+                    match lower_bound <= upper_bound {
+                        true -> |checks|::Interval { known: true, minimum: lower_bound, maximum: upper_bound },
                         false -> |checks|::Interval { .. }
                     }
                 },
-                operation == |ir|::OP_MUL && (first.maximum == 0i128 || second.maximum <= max_i128 / first.maximum) ->
+                operation == |lowered_program|::OP_MUL && (first.maximum == 0i128 || second.maximum <= maximum_i128 / first.maximum) ->
                     |checks|::Interval {
                         known: true,
                         minimum: first.minimum *% second.minimum,
@@ -168,9 +168,9 @@ public machine exact(
                 false -> |checks|::Interval { .. },
                 true -> {
                     let image: |proof|::ExactInterval = match {
-                        operation == |ir|::OP_SUB -> difference(left, right, order),
-                        operation == |ir|::OP_ADD -> |proof|::image_exact_add(left, right),
-                        operation == |ir|::OP_MUL -> |proof|::image_exact_mul(left, right),
+                        operation == |lowered_program|::OP_SUB -> difference(left, right, order),
+                        operation == |lowered_program|::OP_ADD -> |proof|::image_exact_add(left, right),
+                        operation == |lowered_program|::OP_MUL -> |proof|::image_exact_mul(left, right),
                         _ -> |proof|::interval_empty()
                     };
                     match |proof|::carrier_admits_interval(carrier, image) && image.lower.high_word == 0 && image.upper.high_word == 0 {
@@ -207,18 +207,18 @@ public machine policy_arithmetic(
     proof|::carrier_admits_interval(carrier, left) && |proof|::carrier_admits_interval(carrier, right) {
         false -> |checks|::Interval { .. }, true -> {
             let image: |proof|::ExactInterval = match {
-                policy == 1u64 && operation == |ir|::OP_ADD -> |proof|::image_wrapping_add(left, right, carrier),
-                policy == 1u64 && operation == |ir|::OP_SUB -> {
+                policy == 1u64 && operation == |lowered_program|::OP_ADD -> |proof|::image_wrapping_add(left, right, carrier),
+                policy == 1u64 && operation == |lowered_program|::OP_SUB -> {
                     let correlated: |proof|::ExactInterval = difference(left, right, order);
                     match |proof|::carrier_admits_interval(carrier, correlated) {
                         true -> correlated,
                         false -> |proof|::image_wrapping_sub(left, right, carrier)
                     }
                 },
-                policy == 1u64 && operation == |ir|::OP_MUL -> |proof|::image_wrapping_mul(left, right, carrier),
-                policy == 2u64 && operation == |ir|::OP_ADD -> |proof|::image_saturating_add(left, right, carrier),
-                policy == 2u64 && operation == |ir|::OP_SUB -> |proof|::image_saturating_sub(left, right, carrier),
-                policy == 2u64 && operation == |ir|::OP_MUL -> |proof|::image_saturating_mul(left, right, carrier),
+                policy == 1u64 && operation == |lowered_program|::OP_MUL -> |proof|::image_wrapping_mul(left, right, carrier),
+                policy == 2u64 && operation == |lowered_program|::OP_ADD -> |proof|::image_saturating_add(left, right, carrier),
+                policy == 2u64 && operation == |lowered_program|::OP_SUB -> |proof|::image_saturating_sub(left, right, carrier),
+                policy == 2u64 && operation == |lowered_program|::OP_MUL -> |proof|::image_saturating_mul(left, right, carrier),
                 _ -> |proof|::interval_empty()
             };
             match image.valid && image.lower.high_word == 0 && image.upper.high_word == 0 {
@@ -252,11 +252,11 @@ public machine shift_image(
     proof|::carrier_admits_interval(carrier, left) && right.valid {
         false -> |checks|::Interval { .. }, true -> {
             let image: |proof|::ExactInterval = match {
-                operation == |ir|::OP_SHL -> |proof|::image_shift_left(left, right, carrier),
-                operation == |ir|::OP_SHR -> |proof|::image_shift_right(left, right, carrier),
+                operation == |lowered_program|::OP_SHL -> |proof|::image_shift_left(left, right, carrier),
+                operation == |lowered_program|::OP_SHR -> |proof|::image_shift_right(left, right, carrier),
                 _ -> |proof|::interval_empty()
             };
-            let fits: bool8 = match operation == |ir|::OP_SHL {
+            let fits: bool8 = match operation == |lowered_program|::OP_SHL {
                 true -> |proof|::carrier_admits_interval(carrier, image),
                 false -> image.valid
             };
@@ -292,9 +292,9 @@ public machine policy_shift_image(
     proof|::carrier_admits_interval(carrier, left) && right.valid {
         false -> |checks|::Interval { .. }, true -> {
             let image: |proof|::ExactInterval = match {
-                operation == |ir|::OP_SHL && policy == 1u64 -> |proof|::image_wrapping_shift_left(left, right, carrier),
-                operation == |ir|::OP_SHL && policy == 2u64 -> |proof|::image_saturating_shift_left(left, right, carrier),
-                operation == |ir|::OP_SHR -> |proof|::image_shift_right(left, right, carrier),
+                operation == |lowered_program|::OP_SHL && policy == 1u64 -> |proof|::image_wrapping_shift_left(left, right, carrier),
+                operation == |lowered_program|::OP_SHL && policy == 2u64 -> |proof|::image_saturating_shift_left(left, right, carrier),
+                operation == |lowered_program|::OP_SHR -> |proof|::image_shift_right(left, right, carrier),
                 _ -> |proof|::interval_empty()
             };
             match image.valid && image.lower.high_word == 0 && image.upper.high_word == 0 {
@@ -331,9 +331,9 @@ public machine trapping_normal_arithmetic(
     proof|::carrier_admits_interval(carrier, left) && |proof|::carrier_admits_interval(carrier, right) {
         false -> |checks|::Interval { .. }, true -> {
             let exact_image: |proof|::ExactInterval = match {
-                operation == |ir|::OP_SUB -> difference(left, right, order),
-                operation == |ir|::OP_ADD -> |proof|::image_exact_add(left, right),
-                operation == |ir|::OP_MUL -> |proof|::image_exact_mul(left, right),
+                operation == |lowered_program|::OP_SUB -> difference(left, right, order),
+                operation == |lowered_program|::OP_ADD -> |proof|::image_exact_add(left, right),
+                operation == |lowered_program|::OP_MUL -> |proof|::image_exact_mul(left, right),
                 _ -> |proof|::interval_empty()
             };
             let clipped: |proof|::ExactInterval = |proof|::interval_intersect(exact_image, |proof|::carrier_interval(carrier));
@@ -365,7 +365,7 @@ machine magnitude_image(
             let lower: i128 = dividend.minimum / divisor.maximum;
             let upper: i128 = dividend.maximum / divisor.minimum;
             match {
-                operation == |ir|::OP_DIV -> |checks|::Interval { known: true, minimum: lower, maximum: upper },
+                operation == |lowered_program|::OP_DIV -> |checks|::Interval { known: true, minimum: lower, maximum: upper },
                 lower == upper -> |checks|::Interval {
                         known: true,
                         minimum: dividend.minimum % divisor.maximum,
@@ -428,7 +428,7 @@ public machine division(
             |checks|::Interval { .. },
         // A dominating disequality may exclude zero from the interior.
         divisor.minimum <= 0 && divisor.maximum >= 0 -> carrier,
-        carrier.minimum < 0 && dividend.minimum == carrier.minimum && divisor.maximum == -1 && operation == |ir|::OP_DIV -> {
+        carrier.minimum < 0 && dividend.minimum == carrier.minimum && divisor.maximum == -1 && operation == |lowered_program|::OP_DIV -> {
             match dividend.maximum == carrier.minimum && divisor.minimum == -1 && (policy == 1 || policy == 2) {
                 true -> {
                     let result: i128 = match policy == 1 {
@@ -446,7 +446,7 @@ public machine division(
                 true -> reflected(divisor),
                 false -> divisor
             };
-            let reverse: bool8 = negative && operation == |ir|::OP_DIV;
+            let reverse: bool8 = negative && operation == |lowered_program|::OP_DIV;
             match {
                 dividend.minimum >= 0 -> magnitude_part(operation, dividend, magnitude, reverse),
                 dividend.maximum <= 0 -> magnitude_part(operation, reflected(dividend), magnitude, !reverse),

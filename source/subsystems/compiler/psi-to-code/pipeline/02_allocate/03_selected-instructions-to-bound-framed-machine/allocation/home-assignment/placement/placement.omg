@@ -4,7 +4,7 @@
 // - `placement/preference.omg`: copy-affinity matching, preservation scoring, and x86-64 two-address preferences.
 // - `placement/placement.omg`: unbounded CSR graph validation, stranding lookahead, and MRV coloring loop.
 
-use constraints/prepared_affinities.omg as pa;
+use constraints/prepared_affinities.omg;
 use placement/preference.omg as pref;
 use placement/tree.omg;
 
@@ -44,20 +44,20 @@ machine csr_contains_neighbor_loop(
 machine csr_offsets_valid_loop(
     offsets: @[u32],
     domain_count: u64,
-    neighbor_len: u64,
+    neighbor_length: u64,
     index: u64
 ) -> bool8
     requires domain_count < offsets.length && index <= domain_count
     terminates by domain_count - index
 {
     let outcome: bool8 = match index < domain_count {
-        false -> (offsets[domain_count] as u64) <= neighbor_len,
+        false -> (offsets[domain_count] as u64) <= neighbor_length,
         true -> {
             let state: u64 = offsets[index] as u64;
             let entry: u64 = offsets[index + 1u64] as u64;
-            match state <= entry && entry <= neighbor_len && (entry - state) <= 65535u64 {
+            match state <= entry && entry <= neighbor_length && (entry - state) <= 65535u64 {
                 false -> false,
-                true -> csr_offsets_valid_loop(offsets, domain_count, neighbor_len, index + 1u64)
+                true -> csr_offsets_valid_loop(offsets, domain_count, neighbor_length, index + 1u64)
             }
         }
     };
@@ -295,7 +295,7 @@ machine compute_entry_stolen_mask_csr_loop(
             let next_stolen: u64 = match nb < active.length && nb < viable_masks.length && active[nb] {
                 false -> stolen_acc,
                 true -> {
-                    let ev: u16 = |pa|::unique_entry_view(entry_masks, nb);
+                    let ev: u16 = |prepared_affinities|::unique_entry_view(entry_masks, nb);
                     match ev < 64u16 {
                         false -> stolen_acc,
                         true -> {
@@ -353,7 +353,7 @@ machine choose_domain_home_csr(
     let outcome: u16 = match has_partner_match {
         true -> |pref|::pick_best_view(pool, partner_view, views, callee_saved_mask, used_preserved_mask),
         false -> {
-            let dom_entry: u16 = |pa|::unique_entry_view(entry_masks, dom);
+            let dom_entry: u16 = |prepared_affinities|::unique_entry_view(entry_masks, dom);
             match dom_entry < 64u16 && (pool & (1u64 <<% (dom_entry as u64))) != 0u64 {
                 true -> dom_entry,
                 false -> {
@@ -648,21 +648,26 @@ machine domains_conflict_csr(
 machine append_two_address_edge_csr(
     conflict_offsets: @[u32],
     conflict_neighbors: @[u32],
-    src_domain: u32,
-    dst_domain: u32,
+    source_domain: u32,
+    destination_domain: u32,
     weight: u32,
-    edges_out: @mutable [|pref|::TwoAddressPreferenceEdge],
+    edges_output: @mutable [|pref|::TwoAddressPreferenceEdge],
     written: u64
 ) -> u64
-    requires written <= edges_out.length
-    ensures result <= edges_out.length
+    requires written <= edges_output.length
+    ensures result <= edges_output.length
 {
-    let outcome: u64 = match src_domain == dst_domain || domains_conflict_csr(conflict_offsets, conflict_neighbors, src_domain, dst_domain) || written >= edges_out.length {
+    let outcome: u64 = match source_domain == destination_domain || domains_conflict_csr(
+            conflict_offsets,
+            conflict_neighbors,
+            source_domain,
+            destination_domain
+        ) || written >= edges_output.length {
         true -> written,
         false -> {
-            edges_out[written] = |pref|::TwoAddressPreferenceEdge {
-                source_domain: src_domain,
-                destination_domain: dst_domain,
+            edges_output[written] = |pref|::TwoAddressPreferenceEdge {
+                source_domain: source_domain,
+                destination_domain: destination_domain,
                 weight: weight
             };
             written + 1u64
@@ -672,94 +677,94 @@ machine append_two_address_edge_csr(
 }
 
 machine collect_two_address_csr_loop(
-    insts: @[|pref|::TwoAddressInst],
+    instructions: @[|pref|::TwoAddressInst],
     conflict_offsets: @[u32],
     conflict_neighbors: @[u32],
-    inst_index: u64,
-    edges_out: @mutable [|pref|::TwoAddressPreferenceEdge],
+    instruction_index: u64,
+    edges_output: @mutable [|pref|::TwoAddressPreferenceEdge],
     written: u64
 ) -> u64
-    requires inst_index <= insts.length
-    requires written <= edges_out.length
-    ensures result <= edges_out.length
-    terminates by insts.length - inst_index
+    requires instruction_index <= instructions.length
+    requires written <= edges_output.length
+    ensures result <= edges_output.length
+    terminates by instructions.length - instruction_index
 {
-    let outcome: u64 = match inst_index < insts.length {
+    let outcome: u64 = match instruction_index < instructions.length {
         false -> written,
         true -> {
-            let inst: |pref|::TwoAddressInst = insts[inst_index];
-            let next_written: u64 = match inst.kind {
+            let instruction: |pref|::TwoAddressInst = instructions[instruction_index];
+            let next_written: u64 = match instruction.kind {
                 1u8 -> {
                     let after_false: u64 = append_two_address_edge_csr(
                         conflict_offsets,
                         conflict_neighbors,
-                        inst.second_source_domain,
-                        inst.destination_domain,
+                        instruction.second_source_domain,
+                        instruction.destination_domain,
                         2u32,
-                        edges_out,
+                        edges_output,
                         written
                     );
-                    match inst.first_source_domain != inst.second_source_domain {
+                    match instruction.first_source_domain != instruction.second_source_domain {
                         true ->
                             append_two_address_edge_csr(
                                 conflict_offsets,
                                 conflict_neighbors,
-                                inst.first_source_domain,
-                                inst.destination_domain,
+                                instruction.first_source_domain,
+                                instruction.destination_domain,
                                 2u32,
-                                edges_out,
+                                edges_output,
                                 after_false
                             ),
                         false -> after_false
                     }
                 },
                 2u8 -> {
-                    let after_lhs: u64 = append_two_address_edge_csr(
+                    let after_left_operand: u64 = append_two_address_edge_csr(
                         conflict_offsets,
                         conflict_neighbors,
-                        inst.first_source_domain,
-                        inst.destination_domain,
+                        instruction.first_source_domain,
+                        instruction.destination_domain,
                         1u32,
-                        edges_out,
+                        edges_output,
                         written
                     );
-                    match inst.second_source_domain != inst.first_source_domain {
+                    match instruction.second_source_domain != instruction.first_source_domain {
                         true ->
                             append_two_address_edge_csr(
                                 conflict_offsets,
                                 conflict_neighbors,
-                                inst.second_source_domain,
-                                inst.destination_domain,
+                                instruction.second_source_domain,
+                                instruction.destination_domain,
                                 1u32,
-                                edges_out,
-                                after_lhs
+                                edges_output,
+                                after_left_operand
                             ),
-                        false -> after_lhs
+                        false -> after_left_operand
                     }
                 },
                 3u8 ->
                     append_two_address_edge_csr(
                         conflict_offsets,
                         conflict_neighbors,
-                        inst.first_source_domain,
-                        inst.destination_domain,
+                        instruction.first_source_domain,
+                        instruction.destination_domain,
                         1u32,
-                        edges_out,
+                        edges_output,
                         written
                     ),
                 4u8 ->
                     append_two_address_edge_csr(
                         conflict_offsets,
                         conflict_neighbors,
-                        inst.first_source_domain,
-                        inst.destination_domain,
+                        instruction.first_source_domain,
+                        instruction.destination_domain,
                         1u32,
-                        edges_out,
+                        edges_output,
                         written
                     ),
                 _ -> written
             };
-            collect_two_address_csr_loop(insts, conflict_offsets, conflict_neighbors, inst_index + 1u64, edges_out, next_written)
+            collect_two_address_csr_loop(instructions, conflict_offsets, conflict_neighbors, instruction_index + 1u64, edges_output, next_written)
         }
     };
     outcome

@@ -213,12 +213,12 @@ fn runtime_order(
 }
 
 fn reference(
-    ops: &mut Vec<Operation>,
+    operations: &mut Vec<Operation>,
     operation: X86Reference,
     destination: EntrySymbol,
     addend: i64,
 ) {
-    ops.push(Operation::X86Reference {
+    operations.push(Operation::X86Reference {
         operation,
         destination,
         addend,
@@ -232,7 +232,7 @@ fn returns_to_loader(target: NativeTarget) -> bool {
 
 fn plan_loader(
     target: NativeTarget,
-    ops: &mut Vec<Operation>,
+    operations: &mut Vec<Operation>,
     imports: &mut Vec<target::NormalizedForeignLocator>,
 ) -> Result<(), &'static str> {
     // A foreign call can leave Windows worker threads running. Returning from
@@ -255,7 +255,7 @@ fn plan_loader(
         };
         let destination = EntrySymbol::Import(imports.len());
         imports.push(exit.locator().clone());
-        ops.extend([
+        operations.extend([
             frame,
             Operation::Call(EntrySymbol::Body),
             status,
@@ -266,14 +266,14 @@ fn plan_loader(
     if target.architecture == Architecture::Aarch64 {
         let returning = returns_to_loader(target);
         if returning {
-            ops.push(Operation::A64Fixed(A64Template::SaveLoaderFrame));
+            operations.push(Operation::A64Fixed(A64Template::SaveLoaderFrame));
         }
-        ops.push(Operation::Call(EntrySymbol::Body));
+        operations.push(Operation::Call(EntrySymbol::Body));
         if returning {
-            ops.push(Operation::A64Fixed(A64Template::RestoreLoaderFrame));
-            ops.push(Operation::A64Fixed(A64Template::ReturnZero));
+            operations.push(Operation::A64Fixed(A64Template::RestoreLoaderFrame));
+            operations.push(Operation::A64Fixed(A64Template::ReturnZero));
         } else {
-            ops.push(Operation::A64Fixed(A64Template::LinuxExitZero));
+            operations.push(Operation::A64Fixed(A64Template::LinuxExitZero));
         }
     } else {
         let bytes = if target == NativeTarget::macos_x64() {
@@ -282,19 +282,19 @@ fn plan_loader(
             0
         };
         if bytes != 0 {
-            ops.push(Operation::X86Stack {
+            operations.push(Operation::X86Stack {
                 bytes,
                 release: false,
             });
         }
-        ops.push(Operation::Call(EntrySymbol::Body));
+        operations.push(Operation::Call(EntrySymbol::Body));
         if bytes != 0 {
-            ops.push(Operation::X86Stack {
+            operations.push(Operation::X86Stack {
                 bytes,
                 release: true,
             });
         }
-        ops.push(Operation::X86Fixed(
+        operations.push(Operation::X86Fixed(
             if target == NativeTarget::linux_x64() {
                 X86Template::LinuxUnitExitZero
             } else {
@@ -308,7 +308,7 @@ fn plan_loader(
 fn plan_aarch64(
     target: NativeTarget,
     storage: &[ReceiverStorage],
-    ops: &mut Vec<Operation>,
+    operations: &mut Vec<Operation>,
 ) -> Result<(), &'static str> {
     let darwin = target == NativeTarget::macos_arm64();
     if !darwin && target != NativeTarget::linux_arm64() && !storage.is_empty() {
@@ -316,18 +316,18 @@ fn plan_aarch64(
         // program must write through an imported function instead.
         return Err("hosted receiver output has no physical program for this AArch64 target");
     }
-    ops.push(Operation::A64Address {
+    operations.push(Operation::A64Address {
         register: 9,
         destination: EntrySymbol::Scratch,
     });
-    ops.push(Operation::A64Fixed(A64Template::SaveStackLink));
-    ops.push(Operation::A64Address {
+    operations.push(Operation::A64Fixed(A64Template::SaveStackLink));
+    operations.push(Operation::A64Address {
         register: 10,
         destination: EntrySymbol::StackTop,
     });
-    ops.push(Operation::A64Fixed(A64Template::SwitchStack));
+    operations.push(Operation::A64Fixed(A64Template::SwitchStack));
     for (index, row) in storage.iter().enumerate() {
-        ops.push(Operation::A64Initialize {
+        operations.push(Operation::A64Initialize {
             destination: EntrySymbol::PrivateRam(index),
             contents: row.contents.clone(),
         });
@@ -338,14 +338,14 @@ fn plan_aarch64(
         .copied()
         .enumerate()
     {
-        ops.push(Operation::A64Address {
+        operations.push(Operation::A64Address {
             register: register as u8,
             destination: EntrySymbol::PrivateRam(index),
         });
     }
-    ops.push(Operation::Call(EntrySymbol::Body));
+    operations.push(Operation::Call(EntrySymbol::Body));
     for (index, row) in storage.iter().enumerate() {
-        ops.push(Operation::A64Initialize {
+        operations.push(Operation::A64Initialize {
             destination: EntrySymbol::ObservationHeader(index),
             contents: row.observation_header.clone(),
         });
@@ -357,31 +357,31 @@ fn plan_aarch64(
             (EntrySymbol::PrivateRam(index), row.contents.len()),
         ] {
             let value = u32::try_from(length).map_err(|_| "hosted observation exceeds u32")?;
-            ops.push(Operation::A64Fixed(A64Template::LoadFd));
-            ops.push(Operation::A64Address {
+            operations.push(Operation::A64Fixed(A64Template::LoadFd));
+            operations.push(Operation::A64Address {
                 register: 1,
                 destination,
             });
-            ops.push(Operation::A64Count { register: 2, value });
-            ops.push(Operation::A64Fixed(if darwin {
+            operations.push(Operation::A64Count { register: 2, value });
+            operations.push(Operation::A64Fixed(if darwin {
                 A64Template::DarwinWrite
             } else {
                 A64Template::LinuxWrite
             }));
-            ops.push(Operation::A64Count { register: 9, value });
-            ops.push(Operation::A64Fixed(A64Template::CheckWrite));
-            ops.push(Operation::A64Fixed(if darwin {
+            operations.push(Operation::A64Count { register: 9, value });
+            operations.push(Operation::A64Fixed(A64Template::CheckWrite));
+            operations.push(Operation::A64Fixed(if darwin {
                 A64Template::DarwinFailure
             } else {
                 A64Template::LinuxFailure
             }));
         }
     }
-    ops.push(Operation::A64Address {
+    operations.push(Operation::A64Address {
         register: 9,
         destination: EntrySymbol::Scratch,
     });
-    ops.push(Operation::A64Fixed(if returns_to_loader(target) {
+    operations.push(Operation::A64Fixed(if returns_to_loader(target) {
         A64Template::DarwinComplete
     } else {
         A64Template::LinuxComplete
@@ -389,16 +389,19 @@ fn plan_aarch64(
     Ok(())
 }
 
-fn plan_linux(storage: &[ReceiverStorage], ops: &mut Vec<Operation>) -> Result<(), &'static str> {
-    reference(ops, X86Reference::StoreRsp, EntrySymbol::Scratch, 0);
+fn plan_linux(
+    storage: &[ReceiverStorage],
+    operations: &mut Vec<Operation>,
+) -> Result<(), &'static str> {
+    reference(operations, X86Reference::StoreRsp, EntrySymbol::Scratch, 0);
     reference(
-        ops,
+        operations,
         X86Reference::Address(R::X86Rsp),
         EntrySymbol::StackTop,
         0,
     );
     for (index, row) in storage.iter().enumerate() {
-        ops.push(Operation::X86Initialize {
+        operations.push(Operation::X86Initialize {
             destination: EntrySymbol::PrivateRam(index),
             contents: row.contents.clone(),
         });
@@ -410,7 +413,7 @@ fn plan_linux(storage: &[ReceiverStorage], ops: &mut Vec<Operation>) -> Result<(
         .enumerate()
     {
         reference(
-            ops,
+            operations,
             X86Reference::Address(
                 [
                     R::X86Rdi,
@@ -425,9 +428,9 @@ fn plan_linux(storage: &[ReceiverStorage], ops: &mut Vec<Operation>) -> Result<(
             0,
         );
     }
-    ops.push(Operation::Call(EntrySymbol::Body));
+    operations.push(Operation::Call(EntrySymbol::Body));
     for (index, row) in storage.iter().enumerate() {
-        ops.push(Operation::X86Initialize {
+        operations.push(Operation::X86Initialize {
             destination: EntrySymbol::ObservationHeader(index),
             contents: row.observation_header.clone(),
         });
@@ -439,63 +442,63 @@ fn plan_linux(storage: &[ReceiverStorage], ops: &mut Vec<Operation>) -> Result<(
             (EntrySymbol::PrivateRam(index), row.contents.len()),
         ] {
             let bytes = u32::try_from(length).map_err(|_| "hosted observation exceeds u32")?;
-            ops.push(Operation::X86Fixed(X86Template::LinuxWriteStart));
-            reference(ops, X86Reference::Address(R::X86Rsi), destination, 0);
-            ops.push(Operation::X86WriteLength {
+            operations.push(Operation::X86Fixed(X86Template::LinuxWriteStart));
+            reference(operations, X86Reference::Address(R::X86Rsi), destination, 0);
+            operations.push(Operation::X86WriteLength {
                 bytes,
                 windows: false,
             });
-            ops.push(Operation::X86CompareLength {
+            operations.push(Operation::X86CompareLength {
                 bytes,
                 windows: false,
             });
-            ops.push(Operation::X86Fixed(X86Template::LinuxWriteCheck));
+            operations.push(Operation::X86Fixed(X86Template::LinuxWriteCheck));
         }
     }
-    ops.push(Operation::X86Fixed(X86Template::LinuxExitZero));
+    operations.push(Operation::X86Fixed(X86Template::LinuxExitZero));
     Ok(())
 }
 
 fn plan_windows_aarch64(
     storage: &[ReceiverStorage],
-    ops: &mut Vec<Operation>,
+    operations: &mut Vec<Operation>,
     imports: &mut Vec<target::NormalizedForeignLocator>,
 ) -> Result<(), &'static str> {
     imports.extend(machine_code::hosted_entry::windows_receiver_import_locators(
         NativeTarget::windows_arm64(),
     )?);
-    ops.push(Operation::A64Fixed(A64Template::SaveLoaderFrame));
-    ops.push(Operation::A64Address {
+    operations.push(Operation::A64Fixed(A64Template::SaveLoaderFrame));
+    operations.push(Operation::A64Address {
         register: 9,
         destination: EntrySymbol::Scratch,
     });
-    ops.push(Operation::A64Fixed(A64Template::WindowsSaveLoaderStack));
-    ops.push(Operation::A64Fixed(
+    operations.push(Operation::A64Fixed(A64Template::WindowsSaveLoaderStack));
+    operations.push(Operation::A64Fixed(
         A64Template::WindowsEnvironmentArguments,
     ));
-    ops.push(Operation::Call(EntrySymbol::Import(0)));
-    ops.push(Operation::A64Fixed(A64Template::WindowsCheckBool));
-    ops.push(Operation::Failure(FailureCondition::Zero));
-    ops.push(Operation::A64Fixed(
+    operations.push(Operation::Call(EntrySymbol::Import(0)));
+    operations.push(Operation::A64Fixed(A64Template::WindowsCheckBool));
+    operations.push(Operation::Failure(FailureCondition::Zero));
+    operations.push(Operation::A64Fixed(
         A64Template::WindowsCheckEnvironmentExtent,
     ));
-    ops.push(Operation::Failure(FailureCondition::AboveOrEqual));
-    ops.push(Operation::A64Fixed(A64Template::WindowsOpenFileArguments));
-    ops.push(Operation::Call(EntrySymbol::Import(1)));
-    ops.push(Operation::A64Fixed(A64Template::WindowsCheckFileHandle));
-    ops.push(Operation::Failure(FailureCondition::Zero));
-    ops.push(Operation::A64Address {
+    operations.push(Operation::Failure(FailureCondition::AboveOrEqual));
+    operations.push(Operation::A64Fixed(A64Template::WindowsOpenFileArguments));
+    operations.push(Operation::Call(EntrySymbol::Import(1)));
+    operations.push(Operation::A64Fixed(A64Template::WindowsCheckFileHandle));
+    operations.push(Operation::Failure(FailureCondition::Zero));
+    operations.push(Operation::A64Address {
         register: 9,
         destination: EntrySymbol::Scratch,
     });
-    ops.push(Operation::A64Fixed(A64Template::WindowsStoreHandle));
-    ops.push(Operation::A64Address {
+    operations.push(Operation::A64Fixed(A64Template::WindowsStoreHandle));
+    operations.push(Operation::A64Address {
         register: 10,
         destination: EntrySymbol::StackTop,
     });
-    ops.push(Operation::A64Fixed(A64Template::SwitchStack));
+    operations.push(Operation::A64Fixed(A64Template::SwitchStack));
     for (index, row) in storage.iter().enumerate() {
-        ops.push(Operation::A64Initialize {
+        operations.push(Operation::A64Initialize {
             destination: EntrySymbol::PrivateRam(index),
             contents: row.contents.clone(),
         });
@@ -506,21 +509,21 @@ fn plan_windows_aarch64(
         .copied()
         .enumerate()
     {
-        ops.push(Operation::A64Address {
+        operations.push(Operation::A64Address {
             register: register as u8,
             destination: EntrySymbol::PrivateRam(index),
         });
     }
-    ops.push(Operation::Call(EntrySymbol::Body));
-    ops.push(Operation::A64Address {
+    operations.push(Operation::Call(EntrySymbol::Body));
+    operations.push(Operation::A64Address {
         register: 9,
         destination: EntrySymbol::Scratch,
     });
-    ops.push(Operation::A64Fixed(
+    operations.push(Operation::A64Fixed(
         A64Template::WindowsRestoreObserverStack,
     ));
     for (index, row) in storage.iter().enumerate() {
-        ops.push(Operation::A64Initialize {
+        operations.push(Operation::A64Initialize {
             destination: EntrySymbol::ObservationHeader(index),
             contents: row.observation_header.clone(),
         });
@@ -532,67 +535,67 @@ fn plan_windows_aarch64(
             (EntrySymbol::PrivateRam(index), row.contents.len()),
         ] {
             let value = u32::try_from(length).map_err(|_| "hosted observation exceeds u32")?;
-            ops.push(Operation::A64Address {
+            operations.push(Operation::A64Address {
                 register: 9,
                 destination: EntrySymbol::Scratch,
             });
-            ops.push(Operation::A64Fixed(A64Template::WindowsLoadHandle));
-            ops.push(Operation::A64Address {
+            operations.push(Operation::A64Fixed(A64Template::WindowsLoadHandle));
+            operations.push(Operation::A64Address {
                 register: 1,
                 destination,
             });
-            ops.push(Operation::A64Count { register: 2, value });
-            ops.push(Operation::A64Fixed(A64Template::WindowsWriteArguments));
-            ops.push(Operation::Call(EntrySymbol::Import(2)));
-            ops.push(Operation::A64Fixed(A64Template::WindowsCheckBool));
-            ops.push(Operation::Failure(FailureCondition::Zero));
-            ops.push(Operation::A64Count {
+            operations.push(Operation::A64Count { register: 2, value });
+            operations.push(Operation::A64Fixed(A64Template::WindowsWriteArguments));
+            operations.push(Operation::Call(EntrySymbol::Import(2)));
+            operations.push(Operation::A64Fixed(A64Template::WindowsCheckBool));
+            operations.push(Operation::Failure(FailureCondition::Zero));
+            operations.push(Operation::A64Count {
                 register: 10,
                 value,
             });
-            ops.push(Operation::A64Fixed(A64Template::WindowsCheckWritten));
-            ops.push(Operation::Failure(FailureCondition::NotEqual));
+            operations.push(Operation::A64Fixed(A64Template::WindowsCheckWritten));
+            operations.push(Operation::Failure(FailureCondition::NotEqual));
         }
     }
     for index in [3, 4] {
-        ops.push(Operation::A64Address {
+        operations.push(Operation::A64Address {
             register: 9,
             destination: EntrySymbol::Scratch,
         });
-        ops.push(Operation::A64Fixed(A64Template::WindowsLoadHandle));
-        ops.push(Operation::Call(EntrySymbol::Import(index)));
-        ops.push(Operation::A64Fixed(A64Template::WindowsCheckBool));
-        ops.push(Operation::Failure(FailureCondition::Zero));
+        operations.push(Operation::A64Fixed(A64Template::WindowsLoadHandle));
+        operations.push(Operation::Call(EntrySymbol::Import(index)));
+        operations.push(Operation::A64Fixed(A64Template::WindowsCheckBool));
+        operations.push(Operation::Failure(FailureCondition::Zero));
     }
-    ops.push(Operation::A64Fixed(A64Template::WindowsObserverSuccess));
-    ops.push(Operation::FailureLabel);
-    ops.push(Operation::A64Fixed(A64Template::WindowsObserverFailure));
-    ops.push(Operation::A64Address {
+    operations.push(Operation::A64Fixed(A64Template::WindowsObserverSuccess));
+    operations.push(Operation::FailureLabel);
+    operations.push(Operation::A64Fixed(A64Template::WindowsObserverFailure));
+    operations.push(Operation::A64Address {
         register: 9,
         destination: EntrySymbol::Scratch,
     });
-    ops.push(Operation::A64Fixed(A64Template::WindowsRestoreAndReturn));
+    operations.push(Operation::A64Fixed(A64Template::WindowsRestoreAndReturn));
     Ok(())
 }
 
 fn plan_windows(
     storage: &[ReceiverStorage],
-    ops: &mut Vec<Operation>,
+    operations: &mut Vec<Operation>,
     imports: &mut Vec<target::NormalizedForeignLocator>,
 ) -> Result<(), &'static str> {
     imports.extend(
         machine_code::hosted_entry::windows_receiver_import_locators(NativeTarget::windows_x64())?,
     );
-    reference(ops, X86Reference::StoreRsp, EntrySymbol::Scratch, 0);
-    ops.push(Operation::X86Fixed(X86Template::AlignStack));
-    ops.push(Operation::X86Fixed(X86Template::ObserverFrame));
-    ops.push(Operation::X86Fixed(X86Template::EnvironmentArgument));
-    ops.push(Operation::Call(EntrySymbol::Import(0)));
-    ops.push(Operation::X86Fixed(X86Template::TestEax));
-    ops.push(Operation::Failure(FailureCondition::Zero));
-    ops.push(Operation::X86Fixed(X86Template::CheckEnvironmentExtent));
-    ops.push(Operation::Failure(FailureCondition::AboveOrEqual));
-    ops.push(Operation::X86Fixed(X86Template::OpenFileArguments));
+    reference(operations, X86Reference::StoreRsp, EntrySymbol::Scratch, 0);
+    operations.push(Operation::X86Fixed(X86Template::AlignStack));
+    operations.push(Operation::X86Fixed(X86Template::ObserverFrame));
+    operations.push(Operation::X86Fixed(X86Template::EnvironmentArgument));
+    operations.push(Operation::Call(EntrySymbol::Import(0)));
+    operations.push(Operation::X86Fixed(X86Template::TestEax));
+    operations.push(Operation::Failure(FailureCondition::Zero));
+    operations.push(Operation::X86Fixed(X86Template::CheckEnvironmentExtent));
+    operations.push(Operation::Failure(FailureCondition::AboveOrEqual));
+    operations.push(Operation::X86Fixed(X86Template::OpenFileArguments));
     for (offset, value) in [
         (
             32,
@@ -601,24 +604,24 @@ fn plan_windows(
         (40, 0),
         (48, 0),
     ] {
-        ops.push(Operation::X86StackConstant { offset, value });
+        operations.push(Operation::X86StackConstant { offset, value });
     }
-    ops.push(Operation::Call(EntrySymbol::Import(1)));
-    ops.push(Operation::X86Fixed(X86Template::CheckFileHandle));
-    ops.push(Operation::Failure(FailureCondition::Zero));
-    reference(ops, X86Reference::StoreRax, EntrySymbol::Scratch, 8);
+    operations.push(Operation::Call(EntrySymbol::Import(1)));
+    operations.push(Operation::X86Fixed(X86Template::CheckFileHandle));
+    operations.push(Operation::Failure(FailureCondition::Zero));
+    reference(operations, X86Reference::StoreRax, EntrySymbol::Scratch, 8);
     reference(
-        ops,
+        operations,
         X86Reference::Address(R::X86Rsp),
         EntrySymbol::StackTop,
         0,
     );
-    ops.push(Operation::X86Stack {
+    operations.push(Operation::X86Stack {
         bytes: 64,
         release: false,
     });
     for (index, row) in storage.iter().enumerate() {
-        ops.push(Operation::X86Initialize {
+        operations.push(Operation::X86Initialize {
             destination: EntrySymbol::PrivateRam(index),
             contents: row.contents.clone(),
         });
@@ -630,20 +633,20 @@ fn plan_windows(
         .enumerate()
     {
         reference(
-            ops,
+            operations,
             X86Reference::Address([R::X86Rcx, R::X86Rdx, R::X86R8, R::X86R9, R::X86Rax][ordinal]),
             EntrySymbol::PrivateRam(index),
             0,
         );
         if ordinal == 4 {
-            ops.push(Operation::X86Fixed(X86Template::FifthPointer));
+            operations.push(Operation::X86Fixed(X86Template::FifthPointer));
         }
     }
-    ops.push(Operation::Call(EntrySymbol::Body));
-    reference(ops, X86Reference::LoadRsp, EntrySymbol::Scratch, 0);
-    ops.push(Operation::X86Fixed(X86Template::ObserverStack));
+    operations.push(Operation::Call(EntrySymbol::Body));
+    reference(operations, X86Reference::LoadRsp, EntrySymbol::Scratch, 0);
+    operations.push(Operation::X86Fixed(X86Template::ObserverStack));
     for (index, row) in storage.iter().enumerate() {
-        ops.push(Operation::X86Initialize {
+        operations.push(Operation::X86Initialize {
             destination: EntrySymbol::ObservationHeader(index),
             contents: row.observation_header.clone(),
         });
@@ -654,35 +657,35 @@ fn plan_windows(
             ),
             (EntrySymbol::PrivateRam(index), row.contents.len()),
         ] {
-            reference(ops, X86Reference::LoadRcx, EntrySymbol::Scratch, 8);
-            reference(ops, X86Reference::Address(R::X86Rdx), destination, 0);
+            reference(operations, X86Reference::LoadRcx, EntrySymbol::Scratch, 8);
+            reference(operations, X86Reference::Address(R::X86Rdx), destination, 0);
             let bytes = u32::try_from(length).map_err(|_| "hosted observation exceeds u32")?;
-            ops.push(Operation::X86WriteLength {
+            operations.push(Operation::X86WriteLength {
                 bytes,
                 windows: true,
             });
-            ops.push(Operation::X86Fixed(X86Template::WriteArguments));
-            ops.push(Operation::Call(EntrySymbol::Import(2)));
-            ops.push(Operation::X86Fixed(X86Template::TestEax));
-            ops.push(Operation::Failure(FailureCondition::Zero));
-            ops.push(Operation::X86CompareLength {
+            operations.push(Operation::X86Fixed(X86Template::WriteArguments));
+            operations.push(Operation::Call(EntrySymbol::Import(2)));
+            operations.push(Operation::X86Fixed(X86Template::TestEax));
+            operations.push(Operation::Failure(FailureCondition::Zero));
+            operations.push(Operation::X86CompareLength {
                 bytes,
                 windows: true,
             });
-            ops.push(Operation::Failure(FailureCondition::NotEqual));
+            operations.push(Operation::Failure(FailureCondition::NotEqual));
         }
     }
     for index in [3, 4] {
-        reference(ops, X86Reference::LoadRcx, EntrySymbol::Scratch, 8);
-        ops.push(Operation::Call(EntrySymbol::Import(index)));
-        ops.push(Operation::X86Fixed(X86Template::TestEax));
-        ops.push(Operation::Failure(FailureCondition::Zero));
+        reference(operations, X86Reference::LoadRcx, EntrySymbol::Scratch, 8);
+        operations.push(Operation::Call(EntrySymbol::Import(index)));
+        operations.push(Operation::X86Fixed(X86Template::TestEax));
+        operations.push(Operation::Failure(FailureCondition::Zero));
     }
-    ops.push(Operation::X86Fixed(X86Template::ObserverSuccess));
-    ops.push(Operation::FailureLabel);
-    ops.push(Operation::X86Fixed(X86Template::ObserverFailure));
-    reference(ops, X86Reference::LoadRsp, EntrySymbol::Scratch, 0);
-    ops.push(Operation::X86Fixed(X86Template::Return));
+    operations.push(Operation::X86Fixed(X86Template::ObserverSuccess));
+    operations.push(Operation::FailureLabel);
+    operations.push(Operation::X86Fixed(X86Template::ObserverFailure));
+    reference(operations, X86Reference::LoadRsp, EntrySymbol::Scratch, 0);
+    operations.push(Operation::X86Fixed(X86Template::Return));
     Ok(())
 }
 

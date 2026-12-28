@@ -291,7 +291,7 @@ mod tests {
 
     #[test]
     fn remapping_preserves_pair_width_and_changes_the_observed_slot() {
-        let mut inst = Kind::PackedStore128FramePair {
+        let mut instruction = Kind::PackedStore128FramePair {
             slot: FrameStorageSlotId::Local(LocalStorageSlotId::Spill {
                 register: VirtualRegisterId(3),
             }),
@@ -300,21 +300,22 @@ mod tests {
         let new_slot = FrameStorageSlotId::Local(LocalStorageSlotId::Spill {
             register: VirtualRegisterId(4),
         });
-        inst.try_visit_slots_mut(
-            |slot, offset, access| {
-                assert_eq!(access, FrameSlotAccessKind::Store { byte_width: 32 });
-                *slot = new_slot;
-                *offset = 48;
-                Ok::<_, ()>(())
-            },
-            |_, _| Err(()),
-        )
-        .unwrap();
-        let (slot, offset, access) = inst.frame_slot_mut().unwrap();
+        instruction
+            .try_visit_slots_mut(
+                |slot, offset, access| {
+                    assert_eq!(access, FrameSlotAccessKind::Store { byte_width: 32 });
+                    *slot = new_slot;
+                    *offset = 48;
+                    Ok::<_, ()>(())
+                },
+                |_, _| Err(()),
+            )
+            .unwrap();
+        let (slot, offset, access) = instruction.frame_slot_mut().unwrap();
         assert_eq!((*slot, *offset), (new_slot, 48));
         *offset = 64;
         assert_eq!(
-            inst.frame_slot_access(),
+            instruction.frame_slot_access(),
             Some(FrameSlotAccess {
                 slot: new_slot,
                 byte_offset: 64,

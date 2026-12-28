@@ -235,8 +235,10 @@ impl BoundedProcessChild {
         #[cfg(target_os = "linux")]
         let child = {
             let _ = observe_abnormal_exit;
-            let spec = prepared.into_linux_launch_spec()?;
-            LinuxContainer::Trampoline(linux_spawn::LinuxTrampolineChild::spawn(spec)?)
+            let launch_specification = prepared.into_linux_launch_spec()?;
+            LinuxContainer::Trampoline(linux_spawn::LinuxTrampolineChild::spawn(
+                launch_specification,
+            )?)
         };
         #[cfg(all(unix, not(target_os = "linux")))]
         let child = {

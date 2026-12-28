@@ -89,14 +89,14 @@ impl HostCalibrationReport {
     /// Formats a side-by-side comparison of empirical host measurements against
     /// the host deployment table.
     pub(crate) fn format_comparison(&self) -> String {
-        let mut out = String::new();
+        let mut output_text = String::new();
         let _ = writeln!(
-            out,
+            output_text,
             "Host arch: {:?} | Est. clock (1-cyc add): {:.2} GHz | Stack spill round-trip: {:.2} cyc",
             self.host_arch, self.estimated_ghz, self.spill_roundtrip_cycles
         );
         let _ = writeln!(
-            out,
+            output_text,
             "{:<16} {:>9} {:>9} {:>9} {:>9} {:>10} {:>10}",
             "Op", "Min ns", "Avg ns", "Lat cyc", "Tput cyc", "Calibrated", "Baseline"
         );
@@ -114,7 +114,7 @@ impl HostCalibrationReport {
         ];
         for (measurement, base) in pairs {
             let _ = writeln!(
-                out,
+                output_text,
                 "{:<16} {:>9.3} {:>9.3} {:>9.2} {:>9.2} {:>4}/{:<4}q4 {:>4}/{:<4}q4",
                 measurement.name,
                 measurement.min_ns_per_op,
@@ -127,40 +127,43 @@ impl HostCalibrationReport {
                 base.cycles_per_issue_quarter_cycles,
             );
         }
-        out
+        output_text
     }
 
     /// Emits a ready-to-paste Rust `IsaCostTable` `const` definition calibrated
     /// from the measured host CPU.
     pub(crate) fn format_rust_const(&self, const_name: &str) -> String {
         let table = &self.calibrated_table;
-        let mut out = String::new();
+        let mut output_text = String::new();
         let _ = writeln!(
-            out,
+            output_text,
             "// Auto-calibrated on {:?} (~{:.2} GHz, spill round-trip {:.2} cyc):",
             self.host_arch, self.estimated_ghz, self.spill_roundtrip_cycles
         );
         let target = target::NativeTarget::host();
-        let _ = writeln!(out, "pub(crate) const {const_name}: Self = {{");
-        let _ = writeln!(out, "    let mut table = Self::for_target(NativeTarget {{");
+        let _ = writeln!(output_text, "pub(crate) const {const_name}: Self = {{");
         let _ = writeln!(
-            out,
+            output_text,
+            "    let mut table = Self::for_target(NativeTarget {{"
+        );
+        let _ = writeln!(
+            output_text,
             "        architecture: Architecture::{:?},",
             target.architecture
         );
         let _ = writeln!(
-            out,
+            output_text,
             "        object_format: target::ObjectFormat::{:?},",
             target.object_format
         );
         let _ = writeln!(
-            out,
+            output_text,
             "        pointer_size: {}, pointer_alignment: {},",
             target.pointer_size, target.pointer_alignment
         );
-        let _ = writeln!(out, "    }});");
+        let _ = writeln!(output_text, "    }});");
         let _ = writeln!(
-            out,
+            output_text,
             "    table.simd.registers = {:?};",
             table.simd.registers
         );
@@ -178,13 +181,13 @@ impl HostCalibrationReport {
             ("simd.fp_fma", table.simd.fp_fma),
         ] {
             let _ = writeln!(
-                out,
+                output_text,
                 "    table.{field} = OpCost::new({}, {});",
                 cost.latency, cost.cycles_per_issue_quarter_cycles
             );
         }
-        let _ = writeln!(out, "    table\n}};");
-        out
+        let _ = writeln!(output_text, "    table\n}};");
+        output_text
     }
 }
 
@@ -907,8 +910,8 @@ mod tests {
         let rust_const = report.format_rust_const("CALIBRATED_HOST");
         assert!(rust_const.contains("pub(crate) const CALIBRATED_HOST: Self = {"));
         assert!(rust_const.contains("simd.mla_i16 = OpCost::new("));
-        let cmp = report.format_comparison();
-        assert!(cmp.contains("simd_int_mla"));
+        let comparison = report.format_comparison();
+        assert!(comparison.contains("simd_int_mla"));
     }
 
     /// Run in release mode to measure real host CPU latencies and emit a

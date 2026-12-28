@@ -537,14 +537,14 @@ mod tests {
         let walks = ModuleWalks::from_reusable(&module, &[], None, &[]);
         let candidates = IdTable::default();
         let sources = IdTable::default();
-        let err =
+        let error =
             match plan_machine_reference_ends(&walks, &module.machines[0], &candidates, &sources) {
                 Ok(_) => panic!("missing machine candidates must be refused"),
-                Err(err) => err,
+                Err(error) => error,
             };
-        assert_eq!(err.reason, RefusalReason::ForeignIdentity);
+        assert_eq!(error.reason, RefusalReason::ForeignIdentity);
         assert_eq!(
-            err.detail.as_ref(),
+            error.detail.as_ref(),
             "reference disposition lost its machine"
         );
     }
@@ -586,7 +586,7 @@ mod tests {
         use terminal_check_tables::MachineTables;
         use terminal_check_tables::obligations::{ObligationKind, ObligationRow};
 
-        let b1 = BlockId::new(1).unwrap();
+        let block_1 = BlockId::new(1).unwrap();
         let op1 = OperationId::new(1).unwrap();
         let op2 = OperationId::new(2).unwrap();
         let op3 = OperationId::new(3).unwrap();
@@ -598,7 +598,7 @@ mod tests {
                 operation: op1,
                 clause: 0,
             },
-            created_at: ProgramPoint::BlockEntry(b1),
+            created_at: ProgramPoint::BlockEntry(block_1),
         });
         let ob_after = tables.obligations.push(ObligationRow {
             kind: ObligationKind::DataDomain {
@@ -622,7 +622,7 @@ mod tests {
                 ProgramPoint::AfterOperation(op4),
             ),
             (
-                ProgramPoint::BlockEntry(b1),
+                ProgramPoint::BlockEntry(block_1),
                 ProgramPoint::AfterOperation(op3),
             ),
         ];

@@ -2,8 +2,8 @@
 // and work-meter budget selection.
 // Mirrors `source-rust/subsystems/compiler/build/build-time/scalars/scalars.rs` 1:1.
 
-use demand.omg as dm;
-use receipts.omg as rc;
+use demand.omg;
+use receipts.omg;
 
 // Scalar scope evaluation status codes.
 public const SCALAR_OK: u8 = 0u8;
@@ -120,7 +120,7 @@ public machine classify_retained_entry_result(
 
 // Mirrors `scalars.rs::evaluate_scope` per-job action decision (skip cached vs layout vs entry).
 public machine job_execution_action(
-    job: |dm|::Job
+    job: |demand|::Job
 ) -> u8 {
     let outcome: u8 = match job.already_observed && !job.additional_results {
         true -> JOB_ACTION_SKIP,
@@ -135,7 +135,7 @@ public machine job_execution_action(
 
 // Mirrors `scalars.rs::evaluate_scope` topological scheduling and execution-action counting.
 public machine plan_scope_execution(
-    jobs: @[|dm|::Job],
+    jobs: @[|demand|::Job],
     dependency_identifiers: @[u64],
     job_handles: @mutable [u32],
     visit_state: @mutable [u8],
@@ -147,12 +147,12 @@ public machine plan_scope_execution(
     let outcome: ScalarScheduleResult = match actions_output.length < jobs.length {
         true -> ScalarScheduleResult {
                 status: SCALAR_ERR_ORDER_FAILED,
-                order_status: |dm|::ORDER_SCRATCH_TOO_SMALL,
+                order_status: |demand|::ORDER_SCRATCH_TOO_SMALL,
                 cycle_application_id: 0u64,
                 ..
             },
         false -> {
-            let order: |dm|::ExecutionOrderResult = |dm|::execution_order(
+            let order: |demand|::ExecutionOrderResult = |demand|::execution_order(
                 jobs,
                 dependency_identifiers,
                 job_handles,
@@ -176,7 +176,7 @@ public machine plan_scope_execution(
     outcome
 
     machine tally(
-        jobs: @[|dm|::Job],
+        jobs: @[|demand|::Job],
         order: @[u64],
         actions: @mutable [u8],
         order_index: u64,
@@ -198,7 +198,7 @@ public machine plan_scope_execution(
                 match job_index >= jobs.length {
                     true -> ScalarScheduleResult {
                             status: SCALAR_ERR_ORDER_FAILED,
-                            order_status: |dm|::ORDER_INVALID_SLICE,
+                            order_status: |demand|::ORDER_INVALID_SLICE,
                             cycle_application_id: 0u64,
                             ..
                         },
@@ -217,7 +217,7 @@ public machine plan_scope_execution(
                 ScalarScheduleResult {
                     ok: true,
                     status: SCALAR_OK,
-                    order_status: |dm|::ORDER_OK,
+                    order_status: |demand|::ORDER_OK,
                     cycle_application_id: 0u64,
                     total_jobs: order.length,
                     executed_entries: entries,
@@ -274,5 +274,5 @@ public machine validate_accounted_entry_receipt(
     attribution_units: @[u64],
     is_evaluate_entry: bool8
 ) -> u8 {
-    |rc|::validate_scalar_charge(schedule_matches, total_units, attribution_units, is_evaluate_entry)
+    |receipts|::validate_scalar_charge(schedule_matches, total_units, attribution_units, is_evaluate_entry)
 }

@@ -20,8 +20,8 @@ fn strict_n(arena: &mut TermArena, n: u32) -> TermHandle {
 
 fn cong_unary(
     arena: &mut TermArena,
-    arg_ty: TermHandle,
-    res_ty: TermHandle,
+    argument_type: TermHandle,
+    result_type: TermHandle,
     f_fn: TermHandle,
     from: TermHandle,
     to: TermHandle,
@@ -30,17 +30,17 @@ fn cong_unary(
     let x0 = var(arena, 0);
     let x1 = var(arena, 1);
     let from_1 = shift(arena, from, 0, 1);
-    let arg_ty_1 = shift(arena, arg_ty, 0, 1);
+    let arg_ty_1 = shift(arena, argument_type, 0, 1);
     let eq_ty = id_ty(arena, arg_ty_1, from_1, x0);
     let f_from = apps(arena, f_fn, &[from]);
     let f_from_2 = shift(arena, f_from, 0, 2);
     let f_fn_2 = shift(arena, f_fn, 0, 2);
-    let res_ty_2 = shift(arena, res_ty, 0, 2);
+    let shifted_result_type = shift(arena, result_type, 0, 2);
     let f_x = apps(arena, f_fn_2, &[x1]);
-    let body = id_ty(arena, res_ty_2, f_from_2, f_x);
+    let body = id_ty(arena, shifted_result_type, f_from_2, f_x);
     let inner = lam(arena, eq_ty, body);
-    let motive = lam(arena, arg_ty, inner);
-    let base = refl(arena, res_ty, f_from);
+    let motive = lam(arena, argument_type, inner);
+    let base = refl(arena, result_type, f_from);
     arena.insert(Term::IdElim {
         motive,
         base,
@@ -61,11 +61,12 @@ fn negative_strict_positivity_and_soundness_rejections() {
         let t0 = type_n(&mut arena, 0);
         let bad = c0(&mut arena, 0);
         let empty = arena.insert(Term::Empty);
-        let neg = pi(&mut arena, bad, empty);
-        let mk_ty = pi(&mut arena, neg, bad);
-        let decls = declare_inductive_family(&mut arena, 0, 0, 0, t0, &[mk_ty]);
-        let err = check_signature(&mut arena, &decls, &mut Budget::new(BENCH_BUDGET)).unwrap_err();
-        assert_eq!(err, CoreError::NonStrictlyPositiveOccurrence);
+        let dependent_type = pi(&mut arena, bad, empty);
+        let mk_ty = pi(&mut arena, dependent_type, bad);
+        let declarations = declare_inductive_family(&mut arena, 0, 0, 0, t0, &[mk_ty]);
+        let error =
+            check_signature(&mut arena, &declarations, &mut Budget::new(BENCH_BUDGET)).unwrap_err();
+        assert_eq!(error, CoreError::NonStrictlyPositiveOccurrence);
     }
 
     // (b) Non-strictly-positive: data Bad : Type 0 { Mk : ((Bad -> Two) -> Bad) -> Bad }
@@ -77,9 +78,10 @@ fn negative_strict_positivity_and_soundness_rejections() {
         let bad_to_two = pi(&mut arena, bad, two);
         let nsp = pi(&mut arena, bad_to_two, bad);
         let mk_ty = pi(&mut arena, nsp, bad);
-        let decls = declare_inductive_family(&mut arena, 0, 0, 0, t0, &[mk_ty]);
-        let err = check_signature(&mut arena, &decls, &mut Budget::new(BENCH_BUDGET)).unwrap_err();
-        assert_eq!(err, CoreError::NonStrictlyPositiveOccurrence);
+        let declarations = declare_inductive_family(&mut arena, 0, 0, 0, t0, &[mk_ty]);
+        let error =
+            check_signature(&mut arena, &declarations, &mut Budget::new(BENCH_BUDGET)).unwrap_err();
+        assert_eq!(error, CoreError::NonStrictlyPositiveOccurrence);
     }
 
     // (c) Universe cheat: data Bad : Type 0 { Mk : Type 0 -> Bad }
@@ -88,9 +90,10 @@ fn negative_strict_positivity_and_soundness_rejections() {
         let t0 = type_n(&mut arena, 0);
         let bad = c0(&mut arena, 0);
         let mk_ty = pi(&mut arena, t0, bad);
-        let decls = declare_inductive_family(&mut arena, 0, 0, 0, t0, &[mk_ty]);
-        let err = check_signature(&mut arena, &decls, &mut Budget::new(BENCH_BUDGET)).unwrap_err();
-        assert_eq!(err, CoreError::InductiveUniverseViolation);
+        let declarations = declare_inductive_family(&mut arena, 0, 0, 0, t0, &[mk_ty]);
+        let error =
+            check_signature(&mut arena, &declarations, &mut Budget::new(BENCH_BUDGET)).unwrap_err();
+        assert_eq!(error, CoreError::InductiveUniverseViolation);
     }
 
     // (d) Bad return head: data Bad : Type 0 { Mk : Two }
@@ -98,23 +101,25 @@ fn negative_strict_positivity_and_soundness_rejections() {
         let mut arena = TermArena::new();
         let t0 = type_n(&mut arena, 0);
         let two = arena.insert(Term::Two);
-        let decls = declare_inductive_family(&mut arena, 0, 0, 0, t0, &[two]);
-        let err = check_signature(&mut arena, &decls, &mut Budget::new(BENCH_BUDGET)).unwrap_err();
-        assert_eq!(err, CoreError::InvalidConstructorReturnType);
+        let declarations = declare_inductive_family(&mut arena, 0, 0, 0, t0, &[two]);
+        let error =
+            check_signature(&mut arena, &declarations, &mut Budget::new(BENCH_BUDGET)).unwrap_err();
+        assert_eq!(error, CoreError::InvalidConstructorReturnType);
     }
 
     // (e) Mismatched uniform parameter: data Bad (A : Type 0) : Type 0 { Mk : Bad Two }
     {
         let mut arena = TermArena::new();
         let t0 = type_n(&mut arena, 0);
-        let ind_ty = pi(&mut arena, t0, t0);
+        let ind_type = pi(&mut arena, t0, t0);
         let bad = c0(&mut arena, 0);
         let two = arena.insert(Term::Two);
         let bad_two = apps(&mut arena, bad, &[two]);
         let mk_ty = pi(&mut arena, t0, bad_two);
-        let decls = declare_inductive_family(&mut arena, 0, 0, 1, ind_ty, &[mk_ty]);
-        let err = check_signature(&mut arena, &decls, &mut Budget::new(BENCH_BUDGET)).unwrap_err();
-        assert_eq!(err, CoreError::InductiveParameterMismatch);
+        let declarations = declare_inductive_family(&mut arena, 0, 0, 1, ind_type, &[mk_ty]);
+        let error =
+            check_signature(&mut arena, &declarations, &mut Budget::new(BENCH_BUDGET)).unwrap_err();
+        assert_eq!(error, CoreError::InductiveParameterMismatch);
     }
 
     // (f) Mismatched uniform parameter in recursive field:
@@ -122,7 +127,7 @@ fn negative_strict_positivity_and_soundness_rejections() {
     {
         let mut arena = TermArena::new();
         let t0 = type_n(&mut arena, 0);
-        let ind_ty = pi(&mut arena, t0, t0);
+        let ind_type = pi(&mut arena, t0, t0);
         let bad = c0(&mut arena, 0);
         let two = arena.insert(Term::Two);
         let bad_two = apps(&mut arena, bad, &[two]);
@@ -130,9 +135,10 @@ fn negative_strict_positivity_and_soundness_rejections() {
         let bad_a = apps(&mut arena, bad, &[v1]);
         let inner = pi(&mut arena, bad_two, bad_a);
         let mk_ty = pi(&mut arena, t0, inner);
-        let decls = declare_inductive_family(&mut arena, 0, 0, 1, ind_ty, &[mk_ty]);
-        let err = check_signature(&mut arena, &decls, &mut Budget::new(BENCH_BUDGET)).unwrap_err();
-        assert_eq!(err, CoreError::InductiveParameterMismatch);
+        let declarations = declare_inductive_family(&mut arena, 0, 0, 1, ind_type, &[mk_ty]);
+        let error =
+            check_signature(&mut arena, &declarations, &mut Budget::new(BENCH_BUDGET)).unwrap_err();
+        assert_eq!(error, CoreError::InductiveParameterMismatch);
     }
 
     // (g) Inductive landing in Strict 0 is rejected.
@@ -140,9 +146,10 @@ fn negative_strict_positivity_and_soundness_rejections() {
         let mut arena = TermArena::new();
         let s0 = strict_n(&mut arena, 0);
         let bad = c0(&mut arena, 0);
-        let decls = declare_inductive_family(&mut arena, 0, 0, 0, s0, &[bad]);
-        let err = check_signature(&mut arena, &decls, &mut Budget::new(BENCH_BUDGET)).unwrap_err();
-        assert_eq!(err, CoreError::InductiveSortNotRelevant);
+        let declarations = declare_inductive_family(&mut arena, 0, 0, 0, s0, &[bad]);
+        let error =
+            check_signature(&mut arena, &declarations, &mut Budget::new(BENCH_BUDGET)).unwrap_err();
+        assert_eq!(error, CoreError::InductiveSortNotRelevant);
     }
 
     // (h) Strict motive rejection:
@@ -152,10 +159,11 @@ fn negative_strict_positivity_and_soundness_rejections() {
         let mut arena = TermArena::new();
         let t0 = type_n(&mut arena, 0);
         let nat = c0(&mut arena, 0);
-        let succ_ty = pi(&mut arena, nat, nat);
-        let mut decls = declare_inductive_family(&mut arena, 0, 0, 0, t0, &[nat, succ_ty]);
-        let sig = check_signature(&mut arena, &decls, &mut Budget::new(BENCH_BUDGET)).unwrap();
-        let ctx = Context::empty().with_signature(sig);
+        let succ_type = pi(&mut arena, nat, nat);
+        let mut declarations = declare_inductive_family(&mut arena, 0, 0, 0, t0, &[nat, succ_type]);
+        let signature =
+            check_signature(&mut arena, &declarations, &mut Budget::new(BENCH_BUDGET)).unwrap();
+        let context = Context::empty().with_signature(signature);
 
         let rec = c_levels(&mut arena, 3, vec![Level::Constant(0)]);
         let empty = arena.insert(Term::Empty);
@@ -164,7 +172,7 @@ fn negative_strict_positivity_and_soundness_rejections() {
         assert!(
             mathematical_kernel::infer_type(
                 &mut arena,
-                &ctx,
+                &context,
                 bad_app,
                 &mut Budget::new(BENCH_BUDGET),
             )
@@ -173,10 +181,11 @@ fn negative_strict_positivity_and_soundness_rejections() {
 
         let s0 = strict_n(&mut arena, 0);
         let nat_to_s0 = pi(&mut arena, nat, s0);
-        let forged_ty = pi(&mut arena, nat_to_s0, s0);
-        decls[3] = Declaration::recursor(1, 0, forged_ty);
-        let err = check_signature(&mut arena, &decls, &mut Budget::new(BENCH_BUDGET)).unwrap_err();
-        assert_eq!(err, CoreError::InvalidRecursorType);
+        let forged_type = pi(&mut arena, nat_to_s0, s0);
+        declarations[3] = Declaration::recursor(1, 0, forged_type);
+        let error =
+            check_signature(&mut arena, &declarations, &mut Budget::new(BENCH_BUDGET)).unwrap_err();
+        assert_eq!(error, CoreError::InvalidRecursorType);
     }
 
     // (i) Positive generality check: parameterized List<A> AND higher-order branching Tree
@@ -185,35 +194,37 @@ fn negative_strict_positivity_and_soundness_rejections() {
         let mut arena = TermArena::new();
         let t0 = type_n(&mut arena, 0);
         let list = c0(&mut arena, 0);
-        let list_ty = pi(&mut arena, t0, t0);
+        let list_type = pi(&mut arena, t0, t0);
         let v0 = var(&mut arena, 0);
         let list_v0 = apps(&mut arena, list, &[v0]);
-        let nil_ty = pi(&mut arena, t0, list_v0);
+        let nil_type = pi(&mut arena, t0, list_v0);
         let v1 = var(&mut arena, 1);
         let v2 = var(&mut arena, 2);
         let list_v1 = apps(&mut arena, list, &[v1]);
         let list_v2 = apps(&mut arena, list, &[v2]);
-        let cons_ty = pi_many(&mut arena, &[t0, v0, list_v1], list_v2);
-        let mut decls = declare_inductive_family(&mut arena, 0, 0, 1, list_ty, &[nil_ty, cons_ty]);
+        let cons_type = pi_many(&mut arena, &[t0, v0, list_v1], list_v2);
+        let mut declarations =
+            declare_inductive_family(&mut arena, 0, 0, 1, list_type, &[nil_type, cons_type]);
 
-        let tree_base = decls.len() as u32;
+        let tree_base = declarations.len() as u32;
         let tree = c0(&mut arena, tree_base);
         let two = arena.insert(Term::Two);
         let two_to_tree = pi(&mut arena, two, tree);
-        let node_ty = pi(&mut arena, two_to_tree, tree);
-        decls.extend(declare_inductive_family(
+        let node_type = pi(&mut arena, two_to_tree, tree);
+        declarations.extend(declare_inductive_family(
             &mut arena,
             tree_base,
             0,
             0,
             t0,
-            &[tree, node_ty],
+            &[tree, node_type],
         ));
 
-        let sig = check_signature(&mut arena, &decls, &mut Budget::new(BENCH_BUDGET)).unwrap();
-        assert!(judgment_assumption_closure(&arena, &sig, &[list, tree]).is_empty());
+        let signature =
+            check_signature(&mut arena, &declarations, &mut Budget::new(BENCH_BUDGET)).unwrap();
+        assert!(judgment_assumption_closure(&arena, &signature, &[list, tree]).is_empty());
 
-        let ctx = Context::empty().with_signature(sig);
+        let context = Context::empty().with_signature(signature);
         let leaf = c0(&mut arena, tree_base + 1);
         let node = c0(&mut arena, tree_base + 2);
         let tree_rec = c_levels(&mut arena, tree_base + 3, vec![Level::Constant(0)]);
@@ -232,7 +243,7 @@ fn negative_strict_positivity_and_soundness_rejections() {
             &[motive, one, minor_node, sample_tree],
         );
         let mut budget = Budget::new(BENCH_BUDGET);
-        assert!(convertible(&mut arena, &ctx, reduced, one, two, &mut budget).unwrap());
+        assert!(convertible(&mut arena, &context, reduced, one, two, &mut budget).unwrap());
     }
 }
 
@@ -276,25 +287,25 @@ fn plain_copy_def(arena: &mut TermArena, base: u32, arities: &[u32]) -> Declarat
         }
         minors.push(body);
     }
-    let mut rec_args = Vec::with_capacity(arities.len() + 2);
-    rec_args.push(motive);
-    rec_args.extend(minors);
+    let mut rec_arguments = Vec::with_capacity(arities.len() + 2);
+    rec_arguments.push(motive);
+    rec_arguments.extend(minors);
     let x0 = var(arena, 0);
-    rec_args.push(x0);
-    let rec_app = apps(arena, rec, &rec_args);
+    rec_arguments.push(x0);
+    let rec_app = apps(arena, rec, &rec_arguments);
     let body = lam(arena, data, rec_app);
-    let ty = pi(arena, data, data);
-    Declaration::definition(0, ty, body)
+    let type_term = pi(arena, data, data);
+    Declaration::definition(0, type_term, body)
 }
 
 fn plain_copy_id_proof(
     arena: &mut TermArena,
     base: u32,
     arities: &[u32],
-    copy_decl: u32,
+    copy_declaration: u32,
 ) -> (TermHandle, TermHandle) {
     let data = c0(arena, base);
-    let copy = c0(arena, copy_decl);
+    let copy = c0(arena, copy_declaration);
     let rec = c_levels(
         arena,
         base + 1 + arities.len() as u32,
@@ -310,46 +321,46 @@ fn plain_copy_id_proof(
     let mut minors = Vec::with_capacity(arities.len());
     for (c, &r) in arities.iter().enumerate() {
         let ctor = c0(arena, base + 1 + c as u32);
-        let cur_args: Vec<TermHandle> = (0..r)
+        let copied_arguments: Vec<TermHandle> = (0..r)
             .map(|j| {
                 let fj = var(arena, 2 * r - 1 - j);
                 apps(arena, copy, &[fj])
             })
             .collect();
-        let start_val = apps(arena, ctor, &cur_args);
+        let start_val = apps(arena, ctor, &copied_arguments);
         let mut proof = refl(arena, data, start_val);
 
         for j in 0..r {
             let fj = var(arena, 2 * r - 1 - j);
             let ih_j = var(arena, r - 1 - j);
             let copy_fj = apps(arena, copy, &[fj]);
-            let copy_fj_1 = shift(arena, copy_fj, 0, 1);
+            let shifted_term_1 = shift(arena, copy_fj, 0, 1);
             let v0 = var(arena, 0);
-            let y_eq_ty = id_ty(arena, data, copy_fj_1, v0);
+            let y_eq_type = id_ty(arena, data, shifted_term_1, v0);
 
-            let mut rhs_args = Vec::with_capacity(r as usize);
+            let mut right_arguments = Vec::with_capacity(r as usize);
             for k in 0..r {
                 if k == j {
-                    rhs_args.push(var(arena, 1));
+                    right_arguments.push(var(arena, 1));
                 } else {
                     let fk = var(arena, 2 * r - 1 - k + 2);
                     if k < j {
-                        rhs_args.push(fk);
+                        right_arguments.push(fk);
                     } else {
-                        rhs_args.push(apps(arena, copy, &[fk]));
+                        right_arguments.push(apps(arena, copy, &[fk]));
                     }
                 }
             }
-            let start_shifted_args: Vec<TermHandle> = (0..r)
+            let start_shifted_arguments: Vec<TermHandle> = (0..r)
                 .map(|k| {
                     let fk = var(arena, 2 * r - 1 - k + 2);
                     apps(arena, copy, &[fk])
                 })
                 .collect();
-            let start_shifted = apps(arena, ctor, &start_shifted_args);
-            let rhs = apps(arena, ctor, &rhs_args);
-            let goal_id = id_ty(arena, data, start_shifted, rhs);
-            let elim_motive = lam_many(arena, &[data, y_eq_ty], goal_id);
+            let start_shifted = apps(arena, ctor, &start_shifted_arguments);
+            let right_term = apps(arena, ctor, &right_arguments);
+            let goal_id = id_ty(arena, data, start_shifted, right_term);
+            let elim_motive = lam_many(arena, &[data, y_eq_type], goal_id);
             proof = arena.insert(Term::IdElim {
                 motive: elim_motive,
                 base: proof,
@@ -361,8 +372,8 @@ fn plain_copy_id_proof(
         for j in (0..r).rev() {
             let fj = var(arena, r - 1 - j + j);
             let copy_fj = apps(arena, copy, &[fj]);
-            let ih_ty = id_ty(arena, data, copy_fj, fj);
-            proof = lam(arena, ih_ty, proof);
+            let induction_hypothesis_type = id_ty(arena, data, copy_fj, fj);
+            proof = lam(arena, induction_hypothesis_type, proof);
         }
         for _ in 0..r {
             proof = lam(arena, data, proof);
@@ -370,11 +381,11 @@ fn plain_copy_id_proof(
         minors.push(proof);
     }
 
-    let mut rec_args = Vec::with_capacity(arities.len() + 2);
-    rec_args.push(motive);
-    rec_args.extend(minors);
-    rec_args.push(x0);
-    let rec_app = apps(arena, rec, &rec_args);
+    let mut rec_arguments = Vec::with_capacity(arities.len() + 2);
+    rec_arguments.push(motive);
+    rec_arguments.extend(minors);
+    rec_arguments.push(x0);
+    let rec_app = apps(arena, rec, &rec_arguments);
     let proof = lam(arena, data, rec_app);
     (statement, proof)
 }
@@ -394,12 +405,12 @@ fn benchmark_suite_1_plain_recursive_data() {
     ];
     for &(label, arities) in shapes {
         let mut arena = TermArena::new();
-        let decls = plain_data_family(&mut arena, 0, arities);
+        let declarations = plain_data_family(&mut arena, 0, arities);
         let mut budget = Budget::new(BENCH_BUDGET);
-        let sig = check_signature(&mut arena, &decls, &mut budget).unwrap();
+        let signature = check_signature(&mut arena, &declarations, &mut budget).unwrap();
         let steps = BENCH_BUDGET - budget.remaining();
         let root = c0(&mut arena, 0);
-        assert!(judgment_assumption_closure(&arena, &sig, &[root]).is_empty());
+        assert!(judgment_assumption_closure(&arena, &signature, &[root]).is_empty());
         eprintln!(
             "  decl {:<34}: {:>6} steps | {:>5} terms | fits 65,536: {}",
             label,
@@ -412,39 +423,39 @@ fn benchmark_suite_1_plain_recursive_data() {
     // Nat: plus single reduction, right identity, associativity
     {
         let mut arena = TermArena::new();
-        let mut decls = plain_data_family(&mut arena, 0, &[0, 1]);
+        let mut declarations = plain_data_family(&mut arena, 0, &[0, 1]);
         let nat = c0(&mut arena, 0);
         let zero = c0(&mut arena, 1);
-        let succ = c0(&mut arena, 2);
+        let constant_term = c0(&mut arena, 2);
         let rec = c_levels(&mut arena, 3, vec![Level::Constant(0)]);
 
-        let plus_ty = pi_many(&mut arena, &[nat, nat], nat);
+        let plus_type = pi_many(&mut arena, &[nat, nat], nat);
         let motive = lam(&mut arena, nat, nat);
         let v0 = var(&mut arena, 0);
         let v1 = var(&mut arena, 1);
-        let succ_v0 = apps(&mut arena, succ, &[v0]);
+        let succ_v0 = apps(&mut arena, constant_term, &[v0]);
         let step = lam_many(&mut arena, &[nat, nat], succ_v0);
         let plus_rec = apps(&mut arena, rec, &[motive, v0, step, v1]);
         let plus_body = lam_many(&mut arena, &[nat, nat], plus_rec);
-        decls.push(Declaration::definition(0, plus_ty, plus_body));
+        declarations.push(Declaration::definition(0, plus_type, plus_body));
         let plus = c0(&mut arena, 4);
 
         let mut b_sig = Budget::new(BENCH_BUDGET);
-        let sig = check_signature(&mut arena, &decls, &mut b_sig).unwrap();
+        let signature = check_signature(&mut arena, &declarations, &mut b_sig).unwrap();
 
         // Single reduction: convertible(plus(Succ(m), b), Succ(plus(m, b)))
-        let ctx = Context::empty()
-            .with_signature(sig.clone())
+        let context = Context::empty()
+            .with_signature(signature.clone())
             .extend(nat)
             .extend(nat);
         let m = var(&mut arena, 1);
         let b = var(&mut arena, 0);
-        let succ_m = apps(&mut arena, succ, &[m]);
-        let lhs = apps(&mut arena, plus, &[succ_m, b]);
+        let succ_m = apps(&mut arena, constant_term, &[m]);
+        let left_term = apps(&mut arena, plus, &[succ_m, b]);
         let plus_mb = apps(&mut arena, plus, &[m, b]);
-        let rhs = apps(&mut arena, succ, &[plus_mb]);
+        let right_term = apps(&mut arena, constant_term, &[plus_mb]);
         let mut b_red = Budget::new(BENCH_BUDGET);
-        assert!(convertible(&mut arena, &ctx, lhs, rhs, nat, &mut b_red).unwrap());
+        assert!(convertible(&mut arena, &context, left_term, right_term, nat, &mut b_red).unwrap());
         let red_steps = BENCH_BUDGET - b_red.remaining();
         eprintln!(
             "  Nat single reduction              : {:>6} steps | fits 65,536: {}",
@@ -453,7 +464,7 @@ fn benchmark_suite_1_plain_recursive_data() {
         );
 
         // Nat right identity: Π(a : Nat). Id Nat (plus a Zero) a
-        let ctx0 = Context::empty().with_signature(sig.clone());
+        let ctx0 = Context::empty().with_signature(signature.clone());
         let a0 = var(&mut arena, 0);
         let plus_a0 = apps(&mut arena, plus, &[a0, zero]);
         let rid_body = id_ty(&mut arena, nat, plus_a0, a0);
@@ -463,7 +474,7 @@ fn benchmark_suite_1_plain_recursive_data() {
         let m1 = var(&mut arena, 1);
         let ih0 = var(&mut arena, 0);
         let plus_m1_0 = apps(&mut arena, plus, &[m1, zero]);
-        let rid_step_body = cong_unary(&mut arena, nat, nat, succ, plus_m1_0, m1, ih0);
+        let rid_step_body = cong_unary(&mut arena, nat, nat, constant_term, plus_m1_0, m1, ih0);
         let rid_step = lam_many(&mut arena, &[nat, rid_body], rid_step_body);
         let rid_rec = apps(&mut arena, rec, &[rid_motive, rid_base, rid_step, a0]);
         let rid_proof = lam(&mut arena, nat, rid_rec);
@@ -479,10 +490,10 @@ fn benchmark_suite_1_plain_recursive_data() {
         // Nat associativity
         let assoc_eq = |arena: &mut TermArena, a: TermHandle, b: TermHandle, c: TermHandle| {
             let ab = apps(arena, plus, &[a, b]);
-            let lhs = apps(arena, plus, &[ab, c]);
+            let left_term = apps(arena, plus, &[ab, c]);
             let bc = apps(arena, plus, &[b, c]);
-            let rhs = apps(arena, plus, &[a, bc]);
-            id_ty(arena, nat, lhs, rhs)
+            let right_term = apps(arena, plus, &[a, bc]);
+            id_ty(arena, nat, left_term, right_term)
         };
         let assoc_for_a = {
             let va = var(&mut arena, 2);
@@ -502,15 +513,15 @@ fn benchmark_suite_1_plain_recursive_data() {
         };
         let assoc_step = {
             let m = var(&mut arena, 3);
-            let ih = var(&mut arena, 2);
+            let induction_hypothesis = var(&mut arena, 2);
             let b = var(&mut arena, 1);
             let c = var(&mut arena, 0);
             let mb = apps(&mut arena, plus, &[m, b]);
             let from = apps(&mut arena, plus, &[mb, c]);
             let bc = apps(&mut arena, plus, &[b, c]);
             let to = apps(&mut arena, plus, &[m, bc]);
-            let ih_bc = apps(&mut arena, ih, &[b, c]);
-            let body = cong_unary(&mut arena, nat, nat, succ, from, to, ih_bc);
+            let ih_bc = apps(&mut arena, induction_hypothesis, &[b, c]);
+            let body = cong_unary(&mut arena, nat, nat, constant_term, from, to, ih_bc);
             let body = lam_many(&mut arena, &[nat, nat], body);
             lam_many(&mut arena, &[nat, assoc_for_a], body)
         };
@@ -537,15 +548,15 @@ fn benchmark_suite_1_plain_recursive_data() {
         ),
     ] {
         let mut arena = TermArena::new();
-        let mut decls = plain_data_family(&mut arena, 0, arities);
-        let copy_decl = decls.len() as u32;
-        decls.push(plain_copy_def(&mut arena, 0, arities));
+        let mut declarations = plain_data_family(&mut arena, 0, arities);
+        let copy_declaration = declarations.len() as u32;
+        declarations.push(plain_copy_def(&mut arena, 0, arities));
         let mut b_sig = Budget::new(BENCH_BUDGET);
-        let sig = check_signature(&mut arena, &decls, &mut b_sig).unwrap();
-        let ctx = Context::empty().with_signature(sig);
-        let (stmt, proof) = plain_copy_id_proof(&mut arena, 0, arities, copy_decl);
+        let signature = check_signature(&mut arena, &declarations, &mut b_sig).unwrap();
+        let context = Context::empty().with_signature(signature);
+        let (statement, proof) = plain_copy_id_proof(&mut arena, 0, arities, copy_declaration);
         let mut b_thm = Budget::new(BENCH_BUDGET);
-        check_type(&mut arena, &ctx, proof, stmt, &mut b_thm).unwrap();
+        check_type(&mut arena, &context, proof, statement, &mut b_thm).unwrap();
         let steps = BENCH_BUDGET - b_thm.remaining();
         eprintln!(
             "  {:<34}: {:>6} steps | fits 65,536: {}",
@@ -616,15 +627,15 @@ fn payloaded_copy_def(
         }
         minors.push(body);
     }
-    let mut rec_args = Vec::with_capacity(cases.len() + 2);
-    rec_args.push(motive);
-    rec_args.extend(minors);
+    let mut rec_arguments = Vec::with_capacity(cases.len() + 2);
+    rec_arguments.push(motive);
+    rec_arguments.extend(minors);
     let x0 = var(arena, 0);
-    rec_args.push(x0);
-    let rec_app = apps(arena, rec, &rec_args);
+    rec_arguments.push(x0);
+    let rec_app = apps(arena, rec, &rec_arguments);
     let body = lam(arena, ast, rec_app);
-    let ty = pi(arena, ast, ast);
-    Declaration::definition(0, ty, body)
+    let type_term = pi(arena, ast, ast);
+    Declaration::definition(0, type_term, body)
 }
 
 fn payloaded_copy_id_proof(
@@ -632,10 +643,10 @@ fn payloaded_copy_id_proof(
     base: u32,
     scalar: TermHandle,
     cases: &[(u32, u32)],
-    copy_decl: u32,
+    copy_declaration: u32,
 ) -> (TermHandle, TermHandle) {
     let ast = c0(arena, base);
-    let copy = c0(arena, copy_decl);
+    let copy = c0(arena, copy_declaration);
     let rec = c_levels(
         arena,
         base + 1 + cases.len() as u32,
@@ -677,13 +688,13 @@ fn payloaded_copy_id_proof(
             let rj = var(arena, 2 * r - 1 - j);
             let ih_j = var(arena, r - 1 - j);
             let copy_rj = apps(arena, copy, &[rj]);
-            let copy_rj_1 = shift(arena, copy_rj, 0, 1);
+            let shifted_term_1 = shift(arena, copy_rj, 0, 1);
             let v0 = var(arena, 0);
-            let y_eq_ty = id_ty(arena, ast, copy_rj_1, v0);
+            let y_eq_type = id_ty(arena, ast, shifted_term_1, v0);
             let start_s = build_ctor(arena, 2, 0, None);
-            let rhs = build_ctor(arena, 2, j, Some(j));
-            let goal_id = id_ty(arena, ast, start_s, rhs);
-            let elim_motive = lam_many(arena, &[ast, y_eq_ty], goal_id);
+            let right_term = build_ctor(arena, 2, j, Some(j));
+            let goal_id = id_ty(arena, ast, start_s, right_term);
+            let elim_motive = lam_many(arena, &[ast, y_eq_type], goal_id);
             proof = arena.insert(Term::IdElim {
                 motive: elim_motive,
                 base: proof,
@@ -694,8 +705,8 @@ fn payloaded_copy_id_proof(
         for j in (0..r).rev() {
             let rj = var(arena, r - 1 - j + j);
             let copy_rj = apps(arena, copy, &[rj]);
-            let ih_ty = id_ty(arena, ast, copy_rj, rj);
-            proof = lam(arena, ih_ty, proof);
+            let induction_hypothesis_type = id_ty(arena, ast, copy_rj, rj);
+            proof = lam(arena, induction_hypothesis_type, proof);
         }
         for _ in 0..r {
             proof = lam(arena, ast, proof);
@@ -706,11 +717,11 @@ fn payloaded_copy_id_proof(
         minors.push(proof);
     }
 
-    let mut rec_args = Vec::with_capacity(cases.len() + 2);
-    rec_args.push(motive);
-    rec_args.extend(minors);
-    rec_args.push(x0);
-    let rec_app = apps(arena, rec, &rec_args);
+    let mut rec_arguments = Vec::with_capacity(cases.len() + 2);
+    rec_arguments.push(motive);
+    rec_arguments.extend(minors);
+    rec_arguments.push(x0);
+    let rec_app = apps(arena, rec, &rec_arguments);
     let proof = lam(arena, ast, rec_app);
     (statement, proof)
 }
@@ -729,8 +740,8 @@ fn payloaded_in_bounds_def(
         base + 1 + cases.len() as u32,
         vec![Level::Constant(1)],
     );
-    let pred_ty = pi(arena, scalar, t0);
-    let motive = lam(arena, ast, pred_ty);
+    let pred_type = pi(arena, scalar, t0);
+    let motive = lam(arena, ast, pred_type);
 
     let mut minors = Vec::with_capacity(cases.len());
     for &(p, r) in cases {
@@ -755,7 +766,7 @@ fn payloaded_in_bounds_def(
         };
         body = lam(arena, scalar, body);
         for _ in 0..r {
-            body = lam(arena, pred_ty, body);
+            body = lam(arena, pred_type, body);
         }
         for _ in 0..r {
             body = lam(arena, ast, body);
@@ -766,15 +777,15 @@ fn payloaded_in_bounds_def(
         minors.push(body);
     }
 
-    let mut rec_args = Vec::with_capacity(cases.len() + 2);
-    rec_args.push(motive);
-    rec_args.extend(minors);
+    let mut rec_arguments = Vec::with_capacity(cases.len() + 2);
+    rec_arguments.push(motive);
+    rec_arguments.extend(minors);
     let x0 = var(arena, 0);
-    rec_args.push(x0);
-    let rec_app = apps(arena, rec_t1, &rec_args);
+    rec_arguments.push(x0);
+    let rec_app = apps(arena, rec_t1, &rec_arguments);
     let body = lam(arena, ast, rec_app);
-    let ty = pi(arena, ast, pred_ty);
-    Declaration::definition(0, ty, body)
+    let type_term = pi(arena, ast, pred_type);
+    Declaration::definition(0, type_term, body)
 }
 
 fn payloaded_bounds_mono_proof(
@@ -783,11 +794,11 @@ fn payloaded_bounds_mono_proof(
     scalar: TermHandle,
     le: TermHandle,
     le_trans: TermHandle,
-    in_bounds_decl: u32,
+    in_bounds_declaration: u32,
     cases: &[(u32, u32)],
 ) -> (TermHandle, TermHandle) {
     let ast = c0(arena, base);
-    let in_bounds = c0(arena, in_bounds_decl);
+    let in_bounds = c0(arena, in_bounds_declaration);
     let rec_t0 = c_levels(
         arena,
         base + 1 + cases.len() as u32,
@@ -800,10 +811,19 @@ fn payloaded_bounds_mono_proof(
         let v2 = var(arena, 2);
         let ve3 = var(arena, e_var + 3);
         let ve4 = var(arena, e_var + 4);
-        let le_12 = apps(arena, le, &[v1, v0]);
-        let ib_1 = apps(arena, in_bounds, &[ve3, v2]);
-        let ib_2 = apps(arena, in_bounds, &[ve4, v2]);
-        pi_many(arena, &[scalar, scalar, le_12, ib_1], ib_2)
+        let multi_argument_application_12 = apps(arena, le, &[v1, v0]);
+        let multi_argument_application_1 = apps(arena, in_bounds, &[ve3, v2]);
+        let multi_argument_application_2 = apps(arena, in_bounds, &[ve4, v2]);
+        pi_many(
+            arena,
+            &[
+                scalar,
+                scalar,
+                multi_argument_application_12,
+                multi_argument_application_1,
+            ],
+            multi_argument_application_2,
+        )
     };
     let motive_body = mono_for(arena, 0);
     let motive = lam(arena, ast, motive_body);
@@ -851,15 +871,15 @@ fn payloaded_bounds_mono_proof(
             acc
         };
 
-        let mut ctor_args = Vec::with_capacity(total);
+        let mut ctor_arguments = Vec::with_capacity(total);
         for i in 0..p {
-            ctor_args.push(var(arena, 3 + 2 * r + (p - 1 - i)));
+            ctor_arguments.push(var(arena, 3 + 2 * r + (p - 1 - i)));
         }
         for q in 0..r {
-            ctor_args.push(var(arena, 3 + r + (r - 1 - q)));
+            ctor_arguments.push(var(arena, 3 + r + (r - 1 - q)));
         }
         let ctor = c0(arena, base + 1 + c_idx as u32);
-        let ctor_val = apps(arena, ctor, &ctor_args);
+        let ctor_val = apps(arena, ctor, &ctor_arguments);
         let v2 = var(arena, 2);
         let v1 = var(arena, 1);
         let v0 = var(arena, 0);
@@ -869,8 +889,8 @@ fn payloaded_bounds_mono_proof(
 
         for q in (0..r).rev() {
             let rq_var = (r - 1 - q) + q;
-            let ih_ty = mono_for(arena, rq_var);
-            body = lam(arena, ih_ty, body);
+            let induction_hypothesis_type = mono_for(arena, rq_var);
+            body = lam(arena, induction_hypothesis_type, body);
         }
         for _ in 0..r {
             body = lam(arena, ast, body);
@@ -881,12 +901,12 @@ fn payloaded_bounds_mono_proof(
         minors.push(body);
     }
 
-    let mut rec_args = Vec::with_capacity(cases.len() + 2);
-    rec_args.push(motive);
-    rec_args.extend(minors);
+    let mut rec_arguments = Vec::with_capacity(cases.len() + 2);
+    rec_arguments.push(motive);
+    rec_arguments.extend(minors);
     let x0 = var(arena, 0);
-    rec_args.push(x0);
-    let rec_app = apps(arena, rec_t0, &rec_args);
+    rec_arguments.push(x0);
+    let rec_app = apps(arena, rec_t0, &rec_arguments);
     let proof = lam(arena, ast, rec_app);
     (statement, proof)
 }
@@ -926,50 +946,54 @@ fn benchmark_suite_2_payloaded_asts_and_bounds_mono() {
         ("12-case Ast12", ast12, true, true),
     ] {
         let mut arena = TermArena::new();
-        let mut decls = scalar_theory(&mut arena);
-        let base = decls.len() as u32;
+        let mut declarations = scalar_theory(&mut arena);
+        let base = declarations.len() as u32;
         let scalar = c0(&mut arena, 0);
         let le = c0(&mut arena, 1);
         let le_trans = c0(&mut arena, 2);
 
-        decls.extend(payloaded_ast_family(&mut arena, base, scalar, cases));
+        declarations.extend(payloaded_ast_family(&mut arena, base, scalar, cases));
         let mut b_decl = Budget::new(BENCH_BUDGET);
-        let _sig_decl = check_signature(&mut arena, &decls, &mut b_decl).unwrap();
-        let decl_steps = BENCH_BUDGET - b_decl.remaining();
+        let _sig_decl = check_signature(&mut arena, &declarations, &mut b_decl).unwrap();
+        let declaration_steps = BENCH_BUDGET - b_decl.remaining();
         eprintln!(
             "  {:<14} decl               : {:>6} steps | {:>5} terms | fits 65,536: {}",
             label,
-            decl_steps,
+            declaration_steps,
             arena.len(),
-            decl_steps <= DEFAULT_CONVERSION_STEPS
+            declaration_steps <= DEFAULT_CONVERSION_STEPS
         );
 
         if run_single_red || run_theorems {
-            let copy_decl = decls.len() as u32;
+            let copy_declaration = declarations.len() as u32;
             let copy_def = payloaded_copy_def(&mut arena, base, scalar, cases);
-            decls.push(copy_def);
-            let ib_decl = decls.len() as u32;
+            declarations.push(copy_def);
+            let ib_decl = declarations.len() as u32;
             let ib_def = payloaded_in_bounds_def(&mut arena, base, scalar, le, cases);
-            decls.push(ib_def);
+            declarations.push(ib_def);
             let mut b_sig = Budget::new(BENCH_BUDGET);
-            let sig = check_signature(&mut arena, &decls, &mut b_sig).unwrap();
-            let ctx = Context::empty().with_signature(sig);
+            let signature = check_signature(&mut arena, &declarations, &mut b_sig).unwrap();
+            let context = Context::empty().with_signature(signature);
             let ast = c0(&mut arena, base);
-            let copy = c0(&mut arena, copy_decl);
+            let copy = c0(&mut arena, copy_declaration);
 
             if run_single_red {
-                let ctx_red = ctx.extend(scalar).extend(ast).extend(ast);
+                let ctx_red = context.extend(scalar).extend(ast).extend(ast);
                 let p_v = var(&mut arena, 2);
                 let l_v = var(&mut arena, 1);
                 let r_v = var(&mut arena, 0);
-                let c7 = c0(&mut arena, base + 1 + 7);
-                let c7_app = apps(&mut arena, c7, &[p_v, l_v, r_v]);
-                let lhs = apps(&mut arena, copy, &[c7_app]);
+                let constant_term_7 = c0(&mut arena, base + 1 + 7);
+                let multi_argument_application_7 =
+                    apps(&mut arena, constant_term_7, &[p_v, l_v, r_v]);
+                let left_term = apps(&mut arena, copy, &[multi_argument_application_7]);
                 let copy_l = apps(&mut arena, copy, &[l_v]);
                 let copy_r = apps(&mut arena, copy, &[r_v]);
-                let rhs = apps(&mut arena, c7, &[p_v, copy_l, copy_r]);
+                let right_term = apps(&mut arena, constant_term_7, &[p_v, copy_l, copy_r]);
                 let mut b_red = Budget::new(BENCH_BUDGET);
-                assert!(convertible(&mut arena, &ctx_red, lhs, rhs, ast, &mut b_red).unwrap());
+                assert!(
+                    convertible(&mut arena, &ctx_red, left_term, right_term, ast, &mut b_red)
+                        .unwrap()
+                );
                 let red_steps = BENCH_BUDGET - b_red.remaining();
                 eprintln!(
                     "  {:<14} single red C7      : {:>6} steps | fits 65,536: {}",
@@ -981,9 +1005,9 @@ fn benchmark_suite_2_payloaded_asts_and_bounds_mono() {
 
             if run_theorems {
                 let (copy_stmt, copy_proof) =
-                    payloaded_copy_id_proof(&mut arena, base, scalar, cases, copy_decl);
+                    payloaded_copy_id_proof(&mut arena, base, scalar, cases, copy_declaration);
                 let mut b_copy = Budget::new(BENCH_BUDGET);
-                check_type(&mut arena, &ctx, copy_proof, copy_stmt, &mut b_copy).unwrap();
+                check_type(&mut arena, &context, copy_proof, copy_stmt, &mut b_copy).unwrap();
                 let copy_steps = BENCH_BUDGET - b_copy.remaining();
                 eprintln!(
                     "  {:<14} copy(e)=e          : {:>6} steps | fits 65,536: {}",
@@ -996,7 +1020,7 @@ fn benchmark_suite_2_payloaded_asts_and_bounds_mono() {
                     &mut arena, base, scalar, le, le_trans, ib_decl, cases,
                 );
                 let mut b_mono = Budget::new(BENCH_BUDGET);
-                check_type(&mut arena, &ctx, mono_proof, mono_stmt, &mut b_mono).unwrap();
+                check_type(&mut arena, &context, mono_proof, mono_stmt, &mut b_mono).unwrap();
                 let mono_steps = BENCH_BUDGET - b_mono.remaining();
                 eprintln!(
                     "  {:<14} bounds_mono        : {:>6} steps | fits 65,536: {}",
@@ -1029,44 +1053,48 @@ fn benchmark_suite_3_native_indexed_vector() {
     let bound_nil = c0(&mut arena, 7);
     let bound_cons = c0(&mut arena, 8);
 
-    let add_ty = pi_many(&mut arena, &[scalar, scalar], scalar);
+    let add_type = pi_many(&mut arena, &[scalar, scalar], scalar);
     let le_ty = pi_many(&mut arena, &[scalar, scalar], t0);
-    let bound_ty = pi_many(&mut arena, &[scalar, scalar], t0);
-    let bound_nil_ty = apps(&mut arena, bound, &[zero, zero]);
-    let bound_cons_ty = {
+    let bound_type = pi_many(&mut arena, &[scalar, scalar], t0);
+    let bound_nil_type = apps(&mut arena, bound, &[zero, zero]);
+    let bound_cons_type = {
         let v0 = var(&mut arena, 0);
         let v2 = var(&mut arena, 2);
         let v3 = var(&mut arena, 3);
         let v4 = var(&mut arena, 4);
         let h_le = apps(&mut arena, le, &[v0, ten]);
-        let ih = apps(&mut arena, bound, &[v3, v2]);
+        let induction_hypothesis = apps(&mut arena, bound, &[v3, v2]);
         let next_len = apps(&mut arena, add, &[v4, one]);
         let next_tot = apps(&mut arena, add, &[v3, v2]);
         let res = apps(&mut arena, bound, &[next_len, next_tot]);
-        pi_many(&mut arena, &[scalar, scalar, scalar, h_le, ih], res)
+        pi_many(
+            &mut arena,
+            &[scalar, scalar, scalar, h_le, induction_hypothesis],
+            res,
+        )
     };
 
-    let mut decls = vec![
+    let mut declarations = vec![
         Declaration::assumption(0, t0),
         Declaration::assumption(0, scalar),
         Declaration::assumption(0, scalar),
         Declaration::assumption(0, scalar),
-        Declaration::assumption(0, add_ty),
+        Declaration::assumption(0, add_type),
         Declaration::assumption(0, le_ty),
-        Declaration::assumption(0, bound_ty),
-        Declaration::assumption(0, bound_nil_ty),
-        Declaration::assumption(0, bound_cons_ty),
+        Declaration::assumption(0, bound_type),
+        Declaration::assumption(0, bound_nil_type),
+        Declaration::assumption(0, bound_cons_type),
     ];
 
-    let base = decls.len() as u32;
+    let base = declarations.len() as u32;
     let vector = c0(&mut arena, base);
     let nil = c0(&mut arena, base + 1);
     let cons = c0(&mut arena, base + 2);
     let vec_rec = c_levels(&mut arena, base + 3, vec![Level::Constant(0)]);
 
-    let vec_ty = pi_many(&mut arena, &[scalar, scalar], t0);
-    let nil_ty = apps(&mut arena, vector, &[zero, zero]);
-    let cons_ty = {
+    let vec_type = pi_many(&mut arena, &[scalar, scalar], t0);
+    let nil_type = apps(&mut arena, vector, &[zero, zero]);
+    let cons_type = {
         let v0 = var(&mut arena, 0);
         let v2 = var(&mut arena, 2);
         let v3 = var(&mut arena, 3);
@@ -1078,30 +1106,30 @@ fn benchmark_suite_3_native_indexed_vector() {
         let res = apps(&mut arena, vector, &[next_len, next_tot]);
         pi_many(&mut arena, &[scalar, scalar, scalar, h_le, tail], res)
     };
-    decls.extend(declare_inductive_family(
+    declarations.extend(declare_inductive_family(
         &mut arena,
         base,
         0,
         0,
-        vec_ty,
-        &[nil_ty, cons_ty],
+        vec_type,
+        &[nil_type, cons_type],
     ));
 
     let mut b_decl = Budget::new(BENCH_BUDGET);
-    let sig = check_signature(&mut arena, &decls, &mut b_decl).unwrap();
-    let decl_steps = BENCH_BUDGET - b_decl.remaining();
+    let signature = check_signature(&mut arena, &declarations, &mut b_decl).unwrap();
+    let declaration_steps = BENCH_BUDGET - b_decl.remaining();
     eprintln!(
         "  Vector<Length,Total> decl         : {:>6} steps | {:>5} terms | fits 65,536: {}",
-        decl_steps,
+        declaration_steps,
         arena.len(),
-        decl_steps <= DEFAULT_CONVERSION_STEPS
+        declaration_steps <= DEFAULT_CONVERSION_STEPS
     );
 
-    let ctx = Context::empty().with_signature(sig);
+    let context = Context::empty().with_signature(signature);
 
     let v0 = var(&mut arena, 0);
     let le_head_ten = apps(&mut arena, le, &[v0, ten]);
-    let ctx_cons = ctx.extend(scalar).extend(le_head_ten);
+    let ctx_cons = context.extend(scalar).extend(le_head_ten);
     let head = var(&mut arena, 1);
     let h_le = var(&mut arena, 0);
     let cons_term = apps(&mut arena, cons, &[zero, zero, head, h_le, nil]);
@@ -1146,13 +1174,20 @@ fn benchmark_suite_3_native_indexed_vector() {
         let v3 = var(&mut arena, 3);
         let v4 = var(&mut arena, 4);
         let v5 = var(&mut arena, 5);
-        let h_le_ty = apps(&mut arena, le, &[v0, ten]);
-        let tail_ty = apps(&mut arena, vector, &[v3, v2]);
-        let ih_ty = apps(&mut arena, bound, &[v4, v3]);
+        let h_le_type = apps(&mut arena, le, &[v0, ten]);
+        let tail_type = apps(&mut arena, vector, &[v3, v2]);
+        let induction_hypothesis_type = apps(&mut arena, bound, &[v4, v3]);
         let body = apps(&mut arena, bound_cons, &[v5, v4, v3, v2, v0]);
         lam_many(
             &mut arena,
-            &[scalar, scalar, scalar, h_le_ty, tail_ty, ih_ty],
+            &[
+                scalar,
+                scalar,
+                scalar,
+                h_le_type,
+                tail_type,
+                induction_hypothesis_type,
+            ],
             body,
         )
     };
@@ -1165,7 +1200,7 @@ fn benchmark_suite_3_native_indexed_vector() {
     let thm_proof = lam_many(&mut arena, &[scalar, scalar, vec_lt], rec_app);
 
     let mut b_thm = Budget::new(BENCH_BUDGET);
-    check_type(&mut arena, &ctx, thm_proof, thm_stmt, &mut b_thm).unwrap();
+    check_type(&mut arena, &context, thm_proof, thm_stmt, &mut b_thm).unwrap();
     let thm_steps = BENCH_BUDGET - b_thm.remaining();
     eprintln!(
         "  vector_bound theorem              : {:>6} steps | fits 65,536: {}",
@@ -1178,13 +1213,14 @@ fn benchmark_suite_3_native_indexed_vector() {
         let v0 = var(&mut arena, 0);
         let v2 = var(&mut arena, 2);
         let v3 = var(&mut arena, 3);
-        let h_le_ty = apps(&mut arena, le, &[v0, ten]);
-        let tail_ty = apps(&mut arena, vector, &[v3, v2]);
-        ctx.extend(scalar)
+        let h_le_type = apps(&mut arena, le, &[v0, ten]);
+        let tail_type = apps(&mut arena, vector, &[v3, v2]);
+        context
             .extend(scalar)
             .extend(scalar)
-            .extend(h_le_ty)
-            .extend(tail_ty)
+            .extend(scalar)
+            .extend(h_le_type)
+            .extend(tail_type)
     };
     let r_len = var(&mut arena, 4);
     let r_tot = var(&mut arena, 3);
@@ -1194,16 +1230,26 @@ fn benchmark_suite_3_native_indexed_vector() {
     let next_len = apps(&mut arena, add, &[r_len, one]);
     let next_tot = apps(&mut arena, add, &[r_tot, r_head]);
     let c_val = apps(&mut arena, cons, &[r_len, r_tot, r_head, r_h, r_tail]);
-    let lhs = apps(&mut arena, thm_proof, &[next_len, next_tot, c_val]);
+    let left_term = apps(&mut arena, thm_proof, &[next_len, next_tot, c_val]);
     let rec_tail = apps(&mut arena, thm_proof, &[r_len, r_tot, r_tail]);
-    let rhs = apps(
+    let right_term = apps(
         &mut arena,
         bound_cons,
         &[r_len, r_tot, r_head, r_h, rec_tail],
     );
-    let expected_ty = apps(&mut arena, bound, &[next_len, next_tot]);
+    let expected_type = apps(&mut arena, bound, &[next_len, next_tot]);
     let mut b_red = Budget::new(BENCH_BUDGET);
-    assert!(convertible(&mut arena, &ctx_red, lhs, rhs, expected_ty, &mut b_red).unwrap());
+    assert!(
+        convertible(
+            &mut arena,
+            &ctx_red,
+            left_term,
+            right_term,
+            expected_type,
+            &mut b_red
+        )
+        .unwrap()
+    );
     let red_steps = BENCH_BUDGET - b_red.remaining();
     eprintln!(
         "  Vector single reduction on Cons   : {:>6} steps | fits 65,536: {}",

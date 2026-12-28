@@ -3,7 +3,7 @@
 use production.omg;
 use solver/recolor.omg;
 use {omega_page_slab}/page_slab.omg;
-use {system}/virtual_memory/virtual_memory.omg as vm;
+use {system}/virtual_memory/virtual_memory.omg;
 
 public data PlacementLoA [linear]
     requires self.u64s.base == self.base, self.u64s.byte_length > 0u64, self.u16s.byte_length > 0u64, embed(self.u16s.base) == embed(self.u64s.base) + embed(self.u64s.byte_length), embed(self.u64s.byte_length) + embed(self.u16s.byte_length) == embed(self.byte_length), embed(self.byte_length) <= 18446744073709551615, embed(self.base) % 16 == 0, embed(self.byte_length) % 16 == 0
@@ -36,7 +36,7 @@ public data PlacementBuffers [linear]
     requires self.root.byte_length > 0u64, embed(self.root.byte_length) + embed(self.tail_slack.length) <= 18446744073709551615, self.tail_slack.length == 0u64
         || embed(self.tail_slack.base) == embed(self.root.base) + embed(self.root.byte_length)
 {
-    ticket: |vm|::OsPageTicket;
+    ticket: |virtual_memory|::OsPageTicket;
     tail_slack: |page_slab|::Extent;
     root: PlacementRoot;
 }
@@ -47,15 +47,15 @@ public data PlacementBuffersOutcome {
 }
 
 machine retire_placement_loa(
-    a: PlacementLoA
+    placement_integer_storage: PlacementLoA
 ) -> |page_slab|::Extent
-    ensures result.base == a.base, result.length == a.byte_length
+    ensures result.base == placement_integer_storage.base, result.length == placement_integer_storage.byte_length
     reaches none
 {
-    let PlacementLoA { base as _, byte_length as _, u64s, u16s } = move a;
-    let e0: |page_slab|::Extent = |page_slab|::retire_chunk_split3::<u64>(move u64s);
-    let e1: |page_slab|::Extent = |page_slab|::retire_chunk_split3::<u16>(move u16s);
-    |page_slab|::merge_extents(move e0, move e1)
+    let PlacementLoA { base as _, byte_length as _, u64s, u16s } = move placement_integer_storage;
+    let retired_chunk_extent_0: |page_slab|::Extent = |page_slab|::retire_chunk_split3::<u64>(move u64s);
+    let retired_chunk_extent_1: |page_slab|::Extent = |page_slab|::retire_chunk_split3::<u16>(move u16s);
+    |page_slab|::merge_extents(move retired_chunk_extent_0, move retired_chunk_extent_1)
 }
 
 machine retire_placement_lo(
@@ -66,8 +66,8 @@ machine retire_placement_lo(
 {
     let PlacementLo { base as _, byte_length as _, a, b } = move lo;
     let e0: |page_slab|::Extent = retire_placement_loa(move a);
-    let e1: |page_slab|::Extent = |page_slab|::retire_chunk2::<u8, u8>(move b);
-    |page_slab|::merge_extents(move e0, move e1)
+    let retired_chunk_extent_1: |page_slab|::Extent = |page_slab|::retire_chunk2::<u8, u8>(move b);
+    |page_slab|::merge_extents(move e0, move retired_chunk_extent_1)
 }
 
 machine retire_placement_root(
@@ -78,14 +78,14 @@ machine retire_placement_root(
 {
     let PlacementRoot { base as _, byte_length as _, lo, hi } = move root;
     let e0: |page_slab|::Extent = retire_placement_lo(move lo);
-    let e1: |page_slab|::Extent = |page_slab|::retire_chunk4::<|recolor|::RecolorDomain, u32, |recolor|::WeightedAffinity, u8>(move hi);
-    |page_slab|::merge_extents(move e0, move e1)
+    let retired_recolor_domain_extent: |page_slab|::Extent = |page_slab|::retire_chunk4::<|recolor|::RecolorDomain, u32, |recolor|::WeightedAffinity, u8>(move hi);
+    |page_slab|::merge_extents(move e0, move retired_recolor_domain_extent)
 }
 
 public machine release_placement_buffers(
     bufs: PlacementBuffers
 )
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let PlacementBuffers { ticket, tail_slack, root } = move bufs;
     let prefix: |page_slab|::Extent = retire_placement_root(move root);
@@ -95,7 +95,7 @@ public machine release_placement_buffers(
 
 public machine alloc_placement_buffers(
 ) -> PlacementBuffersOutcome
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let dom: u64 = |production|::DOMAIN_LIMIT;
     let u64_tot: u64 = 192u64 + 2048u64 + dom;

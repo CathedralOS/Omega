@@ -1,6 +1,6 @@
 // Both term and declaration roots use zero-based arena handles. A checked
 // prefix is closed, so only rows beyond its two lengths need a visit bit.
-use reduction/terms_and_whnf.omg as tw;
+use reduction/terms_and_whnf.omg as term_reduction;
 
 public data Prefix [copy] {
     terms: u64;
@@ -18,9 +18,9 @@ public data Result [copy] {
 }
 
 public machine count(
-    nodes: @[|tw|::TermNode],
+    nodes: @[|term_reduction|::TermNode],
     byte_length: u32,
-    declarations: @[|tw|::Declaration],
+    declarations: @[|term_reduction|::Declaration],
     prefix: Prefix,
     roots: @[Root],
     seen_terms: @mutable [u64],
@@ -30,8 +30,9 @@ public machine count(
 ) -> Result {
     let size: u64 = byte_length as u64;
     let outcome: Result = match {
-        size > nodes.length || prefix.terms > size || prefix.declarations > declarations.length -> Result { status: |tw|::KERNEL_ERR_INVALID_HANDLE, .. },
-        roots.length > pending.length -> Result { status: |tw|::KERNEL_ERR_STACK_OVERFLOW, .. },
+        size > nodes.length || prefix.terms > size || prefix.declarations > declarations.length ->
+            Result { status: |term_reduction|::KERNEL_ERR_INVALID_HANDLE, .. },
+        roots.length > pending.length -> Result { status: |term_reduction|::KERNEL_ERR_STACK_OVERFLOW, .. },
         _ -> {
             clear(seen_terms, size - prefix.terms, 0);
             clear(seen_declarations, declarations.length - prefix.declarations, 0);
@@ -93,8 +94,8 @@ public machine count(
     }
 
     machine walk(
-        nodes: @[|tw|::TermNode],
-        declarations: @[|tw|::Declaration],
+        nodes: @[|term_reduction|::TermNode],
+        declarations: @[|term_reduction|::Declaration],
         prefix: Prefix,
         seen_terms: @mutable [u64],
         seen_declarations: @mutable [u64],
@@ -107,8 +108,8 @@ public machine count(
         terminates by steps
     {
         let outcome: Result = match {
-            top == 0 -> Result { status: |tw|::KERNEL_OK, count: total },
-            steps == 0 -> Result { status: |tw|::KERNEL_ERR_STEP_CEILING, .. },
+            top == 0 -> Result { status: |term_reduction|::KERNEL_OK, count: total },
+            steps == 0 -> Result { status: |term_reduction|::KERNEL_ERR_STEP_CEILING, .. },
             _ -> {
                 let position: u64 = top - 1;
                 let root: Root = pending[position];
@@ -118,24 +119,25 @@ public machine count(
                     Root::Term { handle } -> {
                         let slot: u64 = handle as u64;
                         match {
-                            slot >= nodes.length -> |tw|::KERNEL_ERR_INVALID_HANDLE,
-                            slot < prefix.terms -> |tw|::KERNEL_OK,
-                            (slot - prefix.terms) / 64 >= seen_terms.length -> |tw|::KERNEL_ERR_STACK_OVERFLOW,
-                            !mark(seen_terms, slot - prefix.terms) -> |tw|::KERNEL_OK,
+                            slot >= nodes.length -> |term_reduction|::KERNEL_ERR_INVALID_HANDLE,
+                            slot < prefix.terms -> |term_reduction|::KERNEL_OK,
+                            (slot - prefix.terms) / 64 >= seen_terms.length -> |term_reduction|::KERNEL_ERR_STACK_OVERFLOW,
+                            !mark(seen_terms, slot - prefix.terms) -> |term_reduction|::KERNEL_OK,
                             _ -> {
-                                let node: |tw|::TermNode = nodes[slot];
-                                let arity: u64 = |tw|::term_child_count(node.tag);
+                                let node: |term_reduction|::TermNode = nodes[slot];
+                                let arity: u64 = |term_reduction|::term_child_count(node.tag);
                                 match {
-                                    node.tag == |tw|::TERM_DUMMY || node.tag > |tw|::TERM_CONSTANT -> |tw|::KERNEL_ERR_INVALID_HANDLE,
-                                    node.tag == |tw|::TERM_CONSTANT -> {
+                                    node.tag == |term_reduction|::TERM_DUMMY || node.tag > |term_reduction|::TERM_CONSTANT ->
+                                        |term_reduction|::KERNEL_ERR_INVALID_HANDLE,
+                                    node.tag == |term_reduction|::TERM_CONSTANT -> {
                                         pending[position] = Root::Declaration { index: node.payload };
                                         next = top;
-                                        |tw|::KERNEL_OK
+                                        |term_reduction|::KERNEL_OK
                                     },
-                                    arity > pending.length - position -> |tw|::KERNEL_ERR_STACK_OVERFLOW,
+                                    arity > pending.length - position -> |term_reduction|::KERNEL_ERR_STACK_OVERFLOW,
                                     _ -> {
                                         next = append_children(node, pending, position, arity);
-                                        |tw|::KERNEL_OK
+                                        |term_reduction|::KERNEL_OK
                                     }
                                 }
                             }
@@ -144,35 +146,35 @@ public machine count(
                     Root::Declaration { index } -> {
                         let slot: u64 = index as u64;
                         match {
-                            slot >= declarations.length -> |tw|::KERNEL_ERR_UNKNOWN_DECL,
-                            slot < prefix.declarations -> |tw|::KERNEL_OK,
-                            (slot - prefix.declarations) / 64 >= seen_declarations.length -> |tw|::KERNEL_ERR_STACK_OVERFLOW,
-                            !mark(seen_declarations, slot - prefix.declarations) -> |tw|::KERNEL_OK,
+                            slot >= declarations.length -> |term_reduction|::KERNEL_ERR_UNKNOWN_DECL,
+                            slot < prefix.declarations -> |term_reduction|::KERNEL_OK,
+                            (slot - prefix.declarations) / 64 >= seen_declarations.length -> |term_reduction|::KERNEL_ERR_STACK_OVERFLOW,
+                            !mark(seen_declarations, slot - prefix.declarations) -> |term_reduction|::KERNEL_OK,
                             _ -> {
-                                let declaration: |tw|::Declaration = declarations[slot];
+                                let declaration: |term_reduction|::Declaration = declarations[slot];
                                 pending[position] = Root::Term { handle: declaration.ty };
                                 next = top;
                                 match {
                                     declaration.has_body && top < pending.length -> {
                                         pending[top] = Root::Term { handle: declaration.body };
                                         next = top + 1;
-                                        |tw|::KERNEL_OK
+                                        |term_reduction|::KERNEL_OK
                                     },
-                                    declaration.has_body -> |tw|::KERNEL_ERR_STACK_OVERFLOW,
-                                    |tw|::declaration_is_assumption(declaration) && total < 18446744073709551615u64 -> {
+                                    declaration.has_body -> |term_reduction|::KERNEL_ERR_STACK_OVERFLOW,
+                                    |term_reduction|::declaration_is_assumption(declaration) && total < 18446744073709551615u64 -> {
                                         found = total + 1;
-                                        |tw|::KERNEL_OK
+                                        |term_reduction|::KERNEL_OK
                                     },
-                                    !|tw|::declaration_is_assumption(declaration) -> |tw|::KERNEL_OK,
-                                    _ -> |tw|::KERNEL_ERR_OVERFLOW
+                                    !|term_reduction|::declaration_is_assumption(declaration) -> |term_reduction|::KERNEL_OK,
+                                    _ -> |term_reduction|::KERNEL_ERR_OVERFLOW
                                 }
                             }
                         }
                     }
                 };
                 match {
-                    status != |tw|::KERNEL_OK -> Result { status: status, .. },
-                    next > pending.length -> Result { status: |tw|::KERNEL_ERR_STACK_OVERFLOW, .. },
+                    status != |term_reduction|::KERNEL_OK -> Result { status: status, .. },
+                    next > pending.length -> Result { status: |term_reduction|::KERNEL_ERR_STACK_OVERFLOW, .. },
                     _ -> walk(nodes, declarations, prefix, seen_terms, seen_declarations, pending, next, found, steps - 1)
                 }
             }
@@ -181,7 +183,7 @@ public machine count(
     }
 
     machine append_children(
-        node: |tw|::TermNode,
+        node: |term_reduction|::TermNode,
         pending: @mutable [Root],
         position: u64,
         remaining: u64
@@ -193,7 +195,7 @@ public machine count(
         let outcome: u64 = match remaining > 0 && position < pending.length {
             false -> position,
             true -> {
-                pending[position] = Root::Term { handle: |tw|::term_child_at(node, remaining - 1) };
+                pending[position] = Root::Term { handle: |term_reduction|::term_child_at(node, remaining - 1) };
                 append_children(node, pending, position + 1, remaining - 1)
             }
         };

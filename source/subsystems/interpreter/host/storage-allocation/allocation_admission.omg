@@ -1,5 +1,5 @@
 // 1:1 Omega port of
-use {omega}/language/core/collections/byte_observation.omg as byte_obs;
+use {omega}/language/core/collections/byte_observation.omg;
 // `source-rust/subsystems/interpreter/host/src/execution/host_imports/storage/allocation/admission.rs`.
 // Selects and validates `calloc`, `free`, and `memset` foreign call bindings
 // for both bare scalar pointers and single-scalar owned record envelopes.
@@ -113,12 +113,12 @@ machine bytes_equal(
             false -> {
                 match {
                     first_slice.length - byte_index >= 8u64 ->
-                        match |byte_obs|::load_u64_le(first_slice, byte_index) == |byte_obs|::load_u64_le(second_slice, byte_index) {
+                        match |byte_observation|::load_u64_le(first_slice, byte_index) == |byte_observation|::load_u64_le(second_slice, byte_index) {
                             true -> compare_loop(first_slice, second_slice, byte_index + 8u64),
                             false -> false
                         },
                     first_slice.length - byte_index >= 4u64 ->
-                        match |byte_obs|::load_u32_le(first_slice, byte_index) == |byte_obs|::load_u32_le(second_slice, byte_index) {
+                        match |byte_observation|::load_u32_le(first_slice, byte_index) == |byte_observation|::load_u32_le(second_slice, byte_index) {
                             true -> compare_loop(first_slice, second_slice, byte_index + 4u64),
                             false -> false
                         },
@@ -141,16 +141,16 @@ public machine select_allocation_operation(
     let outcome: u8 = match !platform_library_matches {
         true -> ALLOC_OP_NONE,
         false -> {
-            let sym_calloc: [u8; 6] = "calloc";
-            let sym_free: [u8; 4] = "free";
-            let sym_memset: [u8; 6] = "memset";
-            match bytes_equal(symbol, @sym_calloc[..]) {
+            let symbol_calloc: [u8; 6] = "calloc";
+            let symbol_free: [u8; 4] = "free";
+            let symbol_memset: [u8; 6] = "memset";
+            match bytes_equal(symbol, @symbol_calloc[..]) {
                 true -> ALLOC_OP_ALLOCATE,
                 false ->
-                    match bytes_equal(symbol, @sym_free[..]) {
+                    match bytes_equal(symbol, @symbol_free[..]) {
                         true -> ALLOC_OP_RELEASE,
                         false ->
-                            match bytes_equal(symbol, @sym_memset[..]) {
+                            match bytes_equal(symbol, @symbol_memset[..]) {
                                 true -> ALLOC_OP_INITIALIZE,
                                 false -> ALLOC_OP_NONE
                             }
@@ -209,9 +209,9 @@ machine finalize_allocation_admission(
 machine validate_allocate(
     input: AllocationValidationInput
 ) -> AllocationValidationResult {
-    let params_ok: bool8 = input.scalar_param_count == 2u64 && input.scalar_param_0 == ALLOC_CARRIER_U64 && input.scalar_param_1 == ALLOC_CARRIER_U64
+    let parameters_ok: bool8 = input.scalar_param_count == 2u64 && input.scalar_param_0 == ALLOC_CARRIER_U64 && input.scalar_param_1 == ALLOC_CARRIER_U64
         && input.structural_param_count == 0u64 && input.param_order_count == 2u64 && input.param_order_0 == ALLOC_PARAM_SCALAR && input.param_order_1 == ALLOC_PARAM_SCALAR;
-    let outcome: AllocationValidationResult = match !params_ok {
+    let outcome: AllocationValidationResult = match !parameters_ok {
         true -> AllocationValidationResult {
                 status: ALLOC_ADMIT_ERR_SIGNATURE,
                 address_location: ADDR_LOC_BARE_SCALAR,
@@ -384,7 +384,7 @@ machine validate_initialize(
                                                 record_type_id: 0u64
                                             },
                                         false -> {
-                                            let addr_word_status: u8 = validate_allocation_word_envelope(
+                                            let address_word_status: u8 = validate_allocation_word_envelope(
                                                 input.address_word_valid_envelope,
                                                 input.address_word_byte_size,
                                                 input.address_word_alignment,
@@ -396,10 +396,10 @@ machine validate_initialize(
                                                 && !input.size_word_contains_record;
                                             let result_ok: bool8 = input.result_shape_exists && input.result_shape_class == VALUE_CLASS_REFERENCE
                                                 && input.result_shape_byte_size == 8u64 && input.result_shape_alignment == 8u64;
-                                            match addr_word_status != ALLOC_ADMIT_OK {
+                                            match address_word_status != ALLOC_ADMIT_OK {
                                                 true ->
                                                     AllocationValidationResult {
-                                                        status: addr_word_status,
+                                                        status: address_word_status,
                                                         address_location: ADDR_LOC_BARE_SCALAR,
                                                         record_type_id: 0u64
                                                     },

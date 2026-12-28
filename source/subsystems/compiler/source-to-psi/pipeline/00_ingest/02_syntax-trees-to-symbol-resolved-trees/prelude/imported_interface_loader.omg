@@ -11,8 +11,8 @@
 // on zero cryptographic commitments, empty/out-of-bounds declaration names,
 // invalid declaration kinds, or non-canonical `decl_id` ordering.
 
-use {symbol_table}/imported_interfaces.omg as imp;
-use {symbol_table}/resolved_syntax_side_table.omg as rside;
+use {symbol_table}/imported_interfaces.omg;
+use {symbol_table}/resolved_syntax_side_table.omg;
 
 public data ImportedInterfaceLoadResult [copy] {
     ok: bool8;
@@ -23,37 +23,37 @@ public data ImportedInterfaceLoadResult [copy] {
 }
 
 machine find_machine_by_decl_id(
-    machines: @[|imp|::ImportedMachineSummary],
+    machines: @[|imported_interfaces|::ImportedMachineSummary],
     range_start: u64,
     range_end: u64,
     target_decl_id: u64
-) -> |imp|::ImportedLookupResult
+) -> |imported_interfaces|::ImportedLookupResult
     reaches none
     requires range_start <= range_end && range_end <= machines.length
 {
     search_loop(machines, target_decl_id, range_start, range_end)
 
     machine search_loop(
-        machines: @[|imp|::ImportedMachineSummary],
+        machines: @[|imported_interfaces|::ImportedMachineSummary],
         target_decl_id: u64,
         lower_bound: u64,
         upper_bound: u64
-    ) -> |imp|::ImportedLookupResult
+    ) -> |imported_interfaces|::ImportedLookupResult
         reaches none
         requires lower_bound <= upper_bound && upper_bound <= machines.length
         terminates by upper_bound - lower_bound
     {
-        let outcome: |imp|::ImportedLookupResult = match lower_bound < upper_bound {
-            false -> |imp|::ImportedLookupResult { found: false, index: 0u64 },
+        let outcome: |imported_interfaces|::ImportedLookupResult = match lower_bound < upper_bound {
+            false -> |imported_interfaces|::ImportedLookupResult { found: false, index: 0u64 },
             true -> {
                 let midpoint: u64 = lower_bound + (upper_bound - lower_bound) / 2u64;
                 match midpoint >= lower_bound && midpoint < upper_bound && midpoint - lower_bound < upper_bound - lower_bound && upper_bound - (midpoint + 1u64) < upper_bound - lower_bound {
-                    false -> |imp|::ImportedLookupResult { found: false, index: 0u64 },
+                    false -> |imported_interfaces|::ImportedLookupResult { found: false, index: 0u64 },
                     true -> {
-                        let entry_decl_id: u64 = machines[midpoint].decl_id;
+                        let entry_declaration_id: u64 = machines[midpoint].decl_id;
                         match {
-                            entry_decl_id == target_decl_id -> |imp|::ImportedLookupResult { found: true, index: midpoint },
-                            entry_decl_id < target_decl_id -> search_loop(machines, target_decl_id, midpoint + 1u64, upper_bound),
+                            entry_declaration_id == target_decl_id -> |imported_interfaces|::ImportedLookupResult { found: true, index: midpoint },
+                            entry_declaration_id < target_decl_id -> search_loop(machines, target_decl_id, midpoint + 1u64, upper_bound),
                             _ -> search_loop(machines, target_decl_id, lower_bound, midpoint)
                         }
                     }
@@ -65,7 +65,7 @@ machine find_machine_by_decl_id(
 }
 
 machine machines_canonical(
-    machines: @[|imp|::ImportedMachineSummary],
+    machines: @[|imported_interfaces|::ImportedMachineSummary],
     cursor: u64,
     range_end: u64,
     previous_decl_id: u64
@@ -77,8 +77,8 @@ machine machines_canonical(
     let outcome: bool8 = match cursor < range_end {
         false -> true,
         true -> {
-            let entry: |imp|::ImportedMachineSummary = machines[cursor];
-            let valid: bool8 = entry.decl_id != 0u64 && entry.decl_id > previous_decl_id && !|imp|::bytes32_is_zero(entry.content_sha256);
+            let entry: |imported_interfaces|::ImportedMachineSummary = machines[cursor];
+            let valid: bool8 = entry.decl_id != 0u64 && entry.decl_id > previous_decl_id && !|imported_interfaces|::bytes32_is_zero(entry.content_sha256);
             match valid {
                 false -> false,
                 true -> machines_canonical(machines, cursor + 1u64, range_end, entry.decl_id)
@@ -89,7 +89,7 @@ machine machines_canonical(
 }
 
 machine declarations_canonical(
-    declarations: @[|imp|::ImportedPublicDeclaration],
+    declarations: @[|imported_interfaces|::ImportedPublicDeclaration],
     name_bytes: @[u8],
     cursor: u64,
     range_end: u64,
@@ -102,12 +102,13 @@ machine declarations_canonical(
     let outcome: bool8 = match cursor < range_end {
         false -> true,
         true -> {
-            let decl: |imp|::ImportedPublicDeclaration = declarations[cursor];
-            let name_bounds_ok: bool8 = decl.name_len > 0u64 && decl.name_start <= name_bytes.length && decl.name_len <= name_bytes.length - decl.name_start;
-            let valid: bool8 = decl.decl_id != 0u64 && decl.decl_id > previous_decl_id && |imp|::imported_decl_kind_valid(decl.kind) && name_bounds_ok;
+            let declaration: |imported_interfaces|::ImportedPublicDeclaration = declarations[cursor];
+            let name_bounds_ok: bool8 = declaration.name_len > 0u64 && declaration.name_start <= name_bytes.length && declaration.name_len <= name_bytes.length - declaration.name_start;
+            let valid: bool8 = declaration.decl_id != 0u64 && declaration.decl_id > previous_decl_id && |imported_interfaces|::imported_decl_kind_valid(declaration.kind)
+                && name_bounds_ok;
             match valid {
                 false -> false,
-                true -> declarations_canonical(declarations, name_bytes, cursor + 1u64, range_end, decl.decl_id)
+                true -> declarations_canonical(declarations, name_bytes, cursor + 1u64, range_end, declaration.decl_id)
             }
         }
     };
@@ -140,27 +141,27 @@ machine clear_bound_flags(
 // across `interfaces`. `out_bindings` and `out_machines` receive the emitted
 // symbol-sorted bindings and machine summaries.
 public machine resolve_imported_interfaces_into_side_table(
-    resolved: @mutable |rside|::ResolvedSyntaxSideTable,
-    interfaces: @[|imp|::ImportedInterfaceHeader],
-    declarations: @[|imp|::ImportedPublicDeclaration],
+    resolved: @mutable |resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    interfaces: @[|imported_interfaces|::ImportedInterfaceHeader],
+    declarations: @[|imported_interfaces|::ImportedPublicDeclaration],
     name_bytes: @[u8],
-    machines: @[|imp|::ImportedMachineSummary],
+    machines: @[|imported_interfaces|::ImportedMachineSummary],
     bound_machine_flags: @mutable [bool8],
-    out_bindings: @mutable [|imp|::ImportedSymbolBinding],
-    out_machines: @mutable [|imp|::ResolvedImportedMachine]
+    out_bindings: @mutable [|imported_interfaces|::ImportedSymbolBinding],
+    out_machines: @mutable [|imported_interfaces|::ResolvedImportedMachine]
 ) -> ImportedInterfaceLoadResult {
     process_interfaces(resolved, interfaces, declarations, name_bytes, machines, bound_machine_flags, out_bindings, out_machines, 0u64, 0u64, 0u64, 0u64)
 
     machine fail_invalid(
-        resolved: @mutable |rside|::ResolvedSyntaxSideTable,
+        resolved: @mutable |resolved_syntax_side_table|::ResolvedSyntaxSideTable,
         loaded: u64,
         bindings_written: u64,
         machines_written: u64
     ) -> ImportedInterfaceLoadResult {
-        |rside|::record_refusal(resolved, |rside|::REFUSAL_INVALID_IMPORTED_INTERFACE, 0u64, 0u64, 0u32, 0u32);
+        |resolved_syntax_side_table|::record_refusal(resolved, |resolved_syntax_side_table|::REFUSAL_INVALID_IMPORTED_INTERFACE, 0u64, 0u64, 0u32, 0u32);
         ImportedInterfaceLoadResult {
             ok: false,
-            refusal_kind: |rside|::REFUSAL_INVALID_IMPORTED_INTERFACE,
+            refusal_kind: |resolved_syntax_side_table|::REFUSAL_INVALID_IMPORTED_INTERFACE,
             interfaces_loaded: loaded,
             bindings_written: bindings_written,
             machines_written: machines_written
@@ -168,18 +169,18 @@ public machine resolve_imported_interfaces_into_side_table(
     }
 
     machine fail_capacity(
-        resolved: @mutable |rside|::ResolvedSyntaxSideTable,
+        resolved: @mutable |resolved_syntax_side_table|::ResolvedSyntaxSideTable,
         loaded: u64,
         bindings_written: u64,
         machines_written: u64,
-        table: |rside|::CapacityTable,
+        table: |resolved_syntax_side_table|::CapacityTable,
         live: u64,
         requested: u64
     ) -> ImportedInterfaceLoadResult {
-        |rside|::record_capacity(resolved, table, live, requested, 0, 0, 0, 0);
+        |resolved_syntax_side_table|::record_capacity(resolved, table, live, requested, 0, 0, 0, 0);
         ImportedInterfaceLoadResult {
             ok: false,
-            refusal_kind: |rside|::REFUSAL_CAPACITY,
+            refusal_kind: |resolved_syntax_side_table|::REFUSAL_CAPACITY,
             interfaces_loaded: loaded,
             bindings_written: bindings_written,
             machines_written: machines_written
@@ -187,16 +188,16 @@ public machine resolve_imported_interfaces_into_side_table(
     }
 
     machine bind_declarations(
-        resolved: @mutable |rside|::ResolvedSyntaxSideTable,
+        resolved: @mutable |resolved_syntax_side_table|::ResolvedSyntaxSideTable,
         interface_index: u32,
-        declarations: @[|imp|::ImportedPublicDeclaration],
+        declarations: @[|imported_interfaces|::ImportedPublicDeclaration],
         name_bytes: @[u8],
-        machines: @[|imp|::ImportedMachineSummary],
+        machines: @[|imported_interfaces|::ImportedMachineSummary],
         machine_start: u64,
         machine_end: u64,
         bound_machine_flags: @mutable [bool8],
-        out_bindings: @mutable [|imp|::ImportedSymbolBinding],
-        out_machines: @mutable [|imp|::ResolvedImportedMachine],
+        out_bindings: @mutable [|imported_interfaces|::ImportedSymbolBinding],
+        out_machines: @mutable [|imported_interfaces|::ResolvedImportedMachine],
         decl_cursor: u64,
         decl_end: u64,
         bindings_written: u64,
@@ -215,14 +216,14 @@ public machine resolve_imported_interfaces_into_side_table(
             false ->
                 ImportedInterfaceLoadResult {
                     ok: true,
-                    refusal_kind: |rside|::REFUSAL_NONE,
+                    refusal_kind: |resolved_syntax_side_table|::REFUSAL_NONE,
                     interfaces_loaded: 0u64,
                     bindings_written: bindings_written,
                     machines_written: machines_written
                 },
             true -> {
-                let decl: |imp|::ImportedPublicDeclaration = declarations[decl_cursor];
-                let name_bounds_ok: bool8 = decl.name_len > 0u64 && decl.name_start <= name_bytes.length && decl.name_len <= name_bytes.length - decl.name_start;
+                let declaration: |imported_interfaces|::ImportedPublicDeclaration = declarations[decl_cursor];
+                let name_bounds_ok: bool8 = declaration.name_len > 0u64 && declaration.name_start <= name_bytes.length && declaration.name_len <= name_bytes.length - declaration.name_start;
                 match {
                     !name_bounds_ok -> fail_invalid(resolved, 0u64, bindings_written, machines_written),
                     bindings_written >= out_bindings.length ->
@@ -231,40 +232,49 @@ public machine resolve_imported_interfaces_into_side_table(
                             0u64,
                             bindings_written,
                             machines_written,
-                            |rside|::CapacityTable::ImportedBindings,
+                            |resolved_syntax_side_table|::CapacityTable::ImportedBindings,
                             bindings_written,
                             bindings_written +| 1
                         ),
                     _ -> {
-                        let name_slice: @[u8] = @name_bytes[decl.name_start..(decl.name_start + decl.name_len)];
-                        let name_id: u32 = |rside|::intern_name(@mutable resolved.names, name_slice);
+                        let name_slice: @[u8] = @name_bytes[declaration.name_start..(declaration.name_start + declaration.name_len)];
+                        let name_id: u32 = |resolved_syntax_side_table|::intern_name(@mutable resolved.names, name_slice);
                         match name_id == 0 {
-                            true -> |rside|::record_name_capacity(resolved, 0, 0, 0, 0),
+                            true -> |resolved_syntax_side_table|::record_name_capacity(resolved, 0, 0, 0, 0),
                             false -> {}
                         };
-                        let symbol_kind: u8 = |imp|::imported_decl_kind_to_symbol_kind(decl.kind);
-                        let symbol: u32 = |rside|::insert_symbol_raw(resolved, symbol_kind, |rside|::ROOT_SYMBOL, name_id, true, 0u32, 0u64, 0u64);
-                        match symbol == |rside|::SYMBOL_NONE || name_id == 0u32 {
+                        let symbol_kind: u8 = |imported_interfaces|::imported_decl_kind_to_symbol_kind(declaration.kind);
+                        let symbol: u32 = |resolved_syntax_side_table|::insert_symbol_raw(
+                            resolved,
+                            symbol_kind,
+                            |resolved_syntax_side_table|::ROOT_SYMBOL,
+                            name_id,
+                            true,
+                            0u32,
+                            0u64,
+                            0u64
+                        );
+                        match symbol == |resolved_syntax_side_table|::SYMBOL_NONE || name_id == 0u32 {
                             true ->
                                 fail_capacity(
                                     resolved,
                                     0u64,
                                     bindings_written,
                                     machines_written,
-                                    |rside|::CapacityTable::Symbols,
+                                    |resolved_syntax_side_table|::CapacityTable::Symbols,
                                     resolved.symbol_count as u64,
                                     (resolved.symbol_count as u64) + 1
                                 ),
                             false -> {
-                                out_bindings[bindings_written] = |imp|::ImportedSymbolBinding {
+                                out_bindings[bindings_written] = |imported_interfaces|::ImportedSymbolBinding {
                                     symbol: symbol,
                                     interface_index: interface_index,
-                                    decl_id: decl.decl_id,
-                                    kind: decl.kind,
-                                    abi_hash: decl.abi_hash
+                                    decl_id: declaration.decl_id,
+                                    kind: declaration.kind,
+                                    abi_hash: declaration.abi_hash
                                 };
                                 let next_bindings: u64 = bindings_written + 1u64;
-                                match decl.kind == |imp|::IMPORTED_DECL_KIND_MACHINE {
+                                match declaration.kind == |imported_interfaces|::IMPORTED_DECL_KIND_MACHINE {
                                     false ->
                                         bind_declarations(
                                             resolved,
@@ -283,11 +293,11 @@ public machine resolve_imported_interfaces_into_side_table(
                                             machines_written
                                         ),
                                     true -> {
-                                        let found_machine: |imp|::ImportedLookupResult = find_machine_by_decl_id(
+                                        let found_machine: |imported_interfaces|::ImportedLookupResult = find_machine_by_decl_id(
                                             machines,
                                             machine_start,
                                             machine_end,
-                                            decl.decl_id
+                                            declaration.decl_id
                                         );
                                         match found_machine.found && found_machine.index >= machine_start && found_machine.index < machine_end {
                                             false ->
@@ -316,13 +326,13 @@ public machine resolve_imported_interfaces_into_side_table(
                                                             0u64,
                                                             next_bindings,
                                                             machines_written,
-                                                            |rside|::CapacityTable::ImportedMachines,
+                                                            |resolved_syntax_side_table|::CapacityTable::ImportedMachines,
                                                             machines_written,
                                                             machines_written +| 1
                                                         ),
                                                     true -> {
                                                         bound_machine_flags[local_slot] = true;
-                                                        out_machines[machines_written] = |imp|::ResolvedImportedMachine {
+                                                        out_machines[machines_written] = |imported_interfaces|::ResolvedImportedMachine {
                                                             symbol: symbol,
                                                             interface_index: interface_index,
                                                             summary: machines[found_machine.index]
@@ -359,13 +369,13 @@ public machine resolve_imported_interfaces_into_side_table(
     }
 
     machine bind_remaining_machines(
-        resolved: @mutable |rside|::ResolvedSyntaxSideTable,
+        resolved: @mutable |resolved_syntax_side_table|::ResolvedSyntaxSideTable,
         interface_index: u32,
-        machines: @[|imp|::ImportedMachineSummary],
+        machines: @[|imported_interfaces|::ImportedMachineSummary],
         machine_start: u64,
         machine_end: u64,
         bound_machine_flags: @[bool8],
-        out_machines: @mutable [|imp|::ResolvedImportedMachine],
+        out_machines: @mutable [|imported_interfaces|::ResolvedImportedMachine],
         machine_cursor: u64,
         bindings_written: u64,
         machines_written: u64
@@ -381,7 +391,7 @@ public machine resolve_imported_interfaces_into_side_table(
             false ->
                 ImportedInterfaceLoadResult {
                     ok: true,
-                    refusal_kind: |rside|::REFUSAL_NONE,
+                    refusal_kind: |resolved_syntax_side_table|::REFUSAL_NONE,
                     interfaces_loaded: 0u64,
                     bindings_written: bindings_written,
                     machines_written: machines_written
@@ -414,34 +424,34 @@ public machine resolve_imported_interfaces_into_side_table(
                                     0u64,
                                     bindings_written,
                                     machines_written,
-                                    |rside|::CapacityTable::ImportedMachines,
+                                    |resolved_syntax_side_table|::CapacityTable::ImportedMachines,
                                     machines_written,
                                     machines_written +| 1
                                 ),
                             true -> {
-                                let symbol: u32 = |rside|::insert_symbol_raw(
+                                let symbol: u32 = |resolved_syntax_side_table|::insert_symbol_raw(
                                     resolved,
-                                    |rside|::KIND_MACHINE,
-                                    |rside|::ROOT_SYMBOL,
+                                    |resolved_syntax_side_table|::KIND_MACHINE,
+                                    |resolved_syntax_side_table|::ROOT_SYMBOL,
                                     0u32,
                                     true,
                                     0u32,
                                     0u64,
                                     0u64
                                 );
-                                match symbol == |rside|::SYMBOL_NONE {
+                                match symbol == |resolved_syntax_side_table|::SYMBOL_NONE {
                                     true ->
                                         fail_capacity(
                                             resolved,
                                             0u64,
                                             bindings_written,
                                             machines_written,
-                                            |rside|::CapacityTable::Symbols,
+                                            |resolved_syntax_side_table|::CapacityTable::Symbols,
                                             resolved.symbol_count as u64,
                                             (resolved.symbol_count as u64) + 1
                                         ),
                                     false -> {
-                                        out_machines[machines_written] = |imp|::ResolvedImportedMachine {
+                                        out_machines[machines_written] = |imported_interfaces|::ResolvedImportedMachine {
                                             symbol: symbol,
                                             interface_index: interface_index,
                                             summary: machines[machine_cursor]
@@ -470,14 +480,14 @@ public machine resolve_imported_interfaces_into_side_table(
     }
 
     machine process_interfaces(
-        resolved: @mutable |rside|::ResolvedSyntaxSideTable,
-        interfaces: @[|imp|::ImportedInterfaceHeader],
-        declarations: @[|imp|::ImportedPublicDeclaration],
+        resolved: @mutable |resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        interfaces: @[|imported_interfaces|::ImportedInterfaceHeader],
+        declarations: @[|imported_interfaces|::ImportedPublicDeclaration],
         name_bytes: @[u8],
-        machines: @[|imp|::ImportedMachineSummary],
+        machines: @[|imported_interfaces|::ImportedMachineSummary],
         bound_machine_flags: @mutable [bool8],
-        out_bindings: @mutable [|imp|::ImportedSymbolBinding],
-        out_machines: @mutable [|imp|::ResolvedImportedMachine],
+        out_bindings: @mutable [|imported_interfaces|::ImportedSymbolBinding],
+        out_machines: @mutable [|imported_interfaces|::ResolvedImportedMachine],
         interface_cursor: u64,
         loaded_count: u64,
         bindings_written: u64,
@@ -492,20 +502,21 @@ public machine resolve_imported_interfaces_into_side_table(
         let outcome: ImportedInterfaceLoadResult = match interface_cursor < interfaces.length {
             false ->
                 ImportedInterfaceLoadResult {
-                    ok: |rside|::is_ok(resolved),
+                    ok: |resolved_syntax_side_table|::is_ok(resolved),
                     refusal_kind: resolved.refusal.kind,
                     interfaces_loaded: loaded_count,
                     bindings_written: bindings_written,
                     machines_written: machines_written
                 },
             true -> {
-                let header: |imp|::ImportedInterfaceHeader = interfaces[interface_cursor];
+                let header: |imported_interfaces|::ImportedInterfaceHeader = interfaces[interface_cursor];
                 let index_fits_u32: bool8 = interface_cursor <= 4294967295u64;
-                let commitments_ok: bool8 = !|imp|::bytes32_is_zero(header.program_fingerprint) && !|imp|::bytes32_is_zero(header.abi_hash) && !|imp|::bytes32_is_zero(header.content_sha256);
-                let decl_span_ok: bool8 = header.decl_start <= declarations.length && header.decl_count <= declarations.length - header.decl_start;
+                let commitments_ok: bool8 = !|imported_interfaces|::bytes32_is_zero(header.program_fingerprint) && !|imported_interfaces|::bytes32_is_zero(header.abi_hash)
+                    && !|imported_interfaces|::bytes32_is_zero(header.content_sha256);
+                let declaration_span_valid: bool8 = header.decl_start <= declarations.length && header.decl_count <= declarations.length - header.decl_start;
                 let machine_span_ok: bool8 = header.machine_start <= machines.length && header.machine_count <= machines.length - header.machine_start;
                 match {
-                    !index_fits_u32 || !commitments_ok || !decl_span_ok || !machine_span_ok ->
+                    !index_fits_u32 || !commitments_ok || !declaration_span_valid || !machine_span_ok ->
                         fail_invalid(resolved, loaded_count, bindings_written, machines_written),
                     header.machine_count > bound_machine_flags.length ->
                         fail_capacity(
@@ -513,21 +524,21 @@ public machine resolve_imported_interfaces_into_side_table(
                             loaded_count,
                             bindings_written,
                             machines_written,
-                            |rside|::CapacityTable::BoundMachineFlags,
+                            |resolved_syntax_side_table|::CapacityTable::BoundMachineFlags,
                             bound_machine_flags.length,
                             header.machine_count
                         ),
                     _ -> {
-                        let decl_end: u64 = header.decl_start + header.decl_count;
+                        let declaration_end: u64 = header.decl_start + header.decl_count;
                         let machine_end: u64 = header.machine_start + header.machine_count;
                         let m_ok: bool8 = machines_canonical(machines, header.machine_start, machine_end, 0u64);
-                        let d_ok: bool8 = declarations_canonical(declarations, name_bytes, header.decl_start, decl_end, 0u64);
+                        let d_ok: bool8 = declarations_canonical(declarations, name_bytes, header.decl_start, declaration_end, 0u64);
                         match !m_ok || !d_ok {
                             true -> fail_invalid(resolved, loaded_count, bindings_written, machines_written),
                             false -> {
                                 clear_bound_flags(bound_machine_flags, 0u64, header.machine_count);
                                 let iface_u32: u32 = interface_cursor as u32;
-                                let after_decls: ImportedInterfaceLoadResult = bind_declarations(
+                                let after_declarations: ImportedInterfaceLoadResult = bind_declarations(
                                     resolved,
                                     iface_u32,
                                     declarations,
@@ -539,18 +550,18 @@ public machine resolve_imported_interfaces_into_side_table(
                                     out_bindings,
                                     out_machines,
                                     header.decl_start,
-                                    decl_end,
+                                    declaration_end,
                                     bindings_written,
                                     machines_written
                                 );
-                                match !after_decls.ok || after_decls.bindings_written > out_bindings.length || after_decls.machines_written > out_machines.length {
+                                match !after_declarations.ok || after_declarations.bindings_written > out_bindings.length || after_declarations.machines_written > out_machines.length {
                                     true ->
                                         ImportedInterfaceLoadResult {
                                             ok: false,
-                                            refusal_kind: after_decls.refusal_kind,
+                                            refusal_kind: after_declarations.refusal_kind,
                                             interfaces_loaded: loaded_count,
-                                            bindings_written: after_decls.bindings_written,
-                                            machines_written: after_decls.machines_written
+                                            bindings_written: after_declarations.bindings_written,
+                                            machines_written: after_declarations.machines_written
                                         },
                                     false -> {
                                         let after_machines: ImportedInterfaceLoadResult = bind_remaining_machines(
@@ -562,8 +573,8 @@ public machine resolve_imported_interfaces_into_side_table(
                                             @bound_machine_flags[..],
                                             out_machines,
                                             header.machine_start,
-                                            after_decls.bindings_written,
-                                            after_decls.machines_written
+                                            after_declarations.bindings_written,
+                                            after_declarations.machines_written
                                         );
                                         match !after_machines.ok || after_machines.bindings_written > out_bindings.length || after_machines.machines_written > out_machines.length {
                                             true ->

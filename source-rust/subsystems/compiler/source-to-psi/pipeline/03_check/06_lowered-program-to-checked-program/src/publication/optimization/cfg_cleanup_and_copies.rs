@@ -586,15 +586,15 @@ pub(super) fn is_int_one(value: IntegerValue) -> bool {
 }
 
 pub(super) fn all_ones_value(scalar_type: ScalarType) -> Option<IntegerValue> {
-    let ty = scalar_type.as_integer()?;
-    if !ty.is_computational() || ty.bits().is_none() {
+    let value_type = scalar_type.as_integer()?;
+    if !value_type.is_computational() || value_type.bits().is_none() {
         return None;
     }
-    let value = match ty.sign() {
+    let value = match value_type.sign() {
         IntegerSign::Signed => IntegerValue::Signed(-1),
-        IntegerSign::Unsigned => ty.maximum_value()?,
+        IntegerSign::Unsigned => value_type.maximum_value()?,
     };
-    ty.admits(value).then_some(value)
+    value_type.admits(value).then_some(value)
 }
 
 pub(super) fn is_int_all_ones(scalar_type: ScalarType, value: IntegerValue) -> bool {

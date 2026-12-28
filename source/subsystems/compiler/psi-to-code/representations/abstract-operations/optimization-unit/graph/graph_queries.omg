@@ -139,14 +139,14 @@ public machine function_index(
                 match half_span < remaining_span && half_span < functions.length - low_index {
                     false -> OptIndex { found: false, index: 0u64 },
                     true -> {
-                        let mid: u64 = low_index + half_span;
-                        let mid_id: u64 = functions[mid].machine_id;
+                        let midpoint: u64 = low_index + half_span;
+                        let mid_id: u64 = functions[midpoint].machine_id;
                         match mid_id == machine_id {
-                            true -> OptIndex { found: true, index: mid },
+                            true -> OptIndex { found: true, index: midpoint },
                             _ -> {
                                 match mid_id < machine_id {
                                     true -> {
-                                        let next_low: u64 = mid + 1u64;
+                                        let next_low: u64 = midpoint + 1u64;
                                         let next_span: u64 = remaining_span - half_span - 1u64;
                                         match next_low <= functions.length && next_span <= functions.length - next_low && next_span < remaining_span {
                                             true -> bsearch(functions, machine_id, next_low, next_span),
@@ -248,14 +248,14 @@ public machine block_index(
                 match half_span < remaining_span && half_span < blocks.length - low_index {
                     false -> OptIndex { found: false, index: 0u64 },
                     true -> {
-                        let mid: u64 = low_index + half_span;
-                        let mid_id: u64 = blocks[mid].block_id;
+                        let midpoint: u64 = low_index + half_span;
+                        let mid_id: u64 = blocks[midpoint].block_id;
                         match mid_id == block_id {
-                            true -> OptIndex { found: true, index: mid },
+                            true -> OptIndex { found: true, index: midpoint },
                             _ -> {
                                 match mid_id < block_id {
                                     true -> {
-                                        let next_low: u64 = mid + 1u64;
+                                        let next_low: u64 = midpoint + 1u64;
                                         let next_span: u64 = remaining_span - half_span - 1u64;
                                         match next_low <= blocks.length && next_span <= blocks.length - next_low && next_span < remaining_span {
                                             true -> bsearch(blocks, block_id, next_low, next_span),
@@ -394,7 +394,7 @@ public machine find_root_producer(
 
     machine scan(
         place_id: u64,
-        producer_op: u64,
+        producer_operation: u64,
         nodes: @[ProducerNodeRow],
         index: u64
     ) -> RootProducer
@@ -404,36 +404,36 @@ public machine find_root_producer(
         let outcome: RootProducer = match index < nodes.length {
             true -> {
                 let count: ProducerNodeRow = nodes[index];
-                match count.psi_operation == producer_op && count.result_place == place_id {
+                match count.psi_operation == producer_operation && count.result_place == place_id {
                     true -> {
                         match count.op_kind == NODE_OP_ESTABLISH_RECORD {
                             true -> RootProducer {
                                     kind: ROOT_PROD_RECORD,
-                                    operation: producer_op,
+                                    operation: producer_operation,
                                     variant_case: 0u64
                                 },
                             _ -> {
                                 match count.op_kind == NODE_OP_ESTABLISH_CASE {
                                     true -> RootProducer {
                                             kind: ROOT_PROD_VARIANT,
-                                            operation: producer_op,
+                                            operation: producer_operation,
                                             variant_case: count.result_case
                                         },
                                     _ -> {
                                         match count.op_kind == NODE_OP_ESTABLISH_ZEROED {
                                             true -> RootProducer {
                                                     kind: ROOT_PROD_ZEROED,
-                                                    operation: producer_op,
+                                                    operation: producer_operation,
                                                     variant_case: 0u64
                                                 },
-                                            _ -> scan(place_id, producer_op, nodes, index + 1u64)
+                                            _ -> scan(place_id, producer_operation, nodes, index + 1u64)
                                         }
                                     }
                                 }
                             }
                         }
                     },
-                    _ -> scan(place_id, producer_op, nodes, index + 1u64)
+                    _ -> scan(place_id, producer_operation, nodes, index + 1u64)
                 }
             },
             _ -> RootProducer { kind: ROOT_PROD_NONE, operation: 0u64, variant_case: 0u64 }
@@ -474,18 +474,18 @@ public machine declared_structural_type(
     outcome
 
     machine find_param_type(
-        params: @[StructuralParamDecl],
+        parameters: @[StructuralParamDecl],
         place_id: u64,
         index: u64
     ) -> OptU64
-        requires index <= params.length
-        terminates by params.length - index
+        requires index <= parameters.length
+        terminates by parameters.length - index
     {
-        let outcome: OptU64 = match index < params.length {
+        let outcome: OptU64 = match index < parameters.length {
             true -> {
-                match params[index].place_id == place_id {
-                    true -> OptU64 { some: true, value: params[index].structural_type },
-                    _ -> find_param_type(params, place_id, index + 1u64)
+                match parameters[index].place_id == place_id {
+                    true -> OptU64 { some: true, value: parameters[index].structural_type },
+                    _ -> find_param_type(parameters, place_id, index + 1u64)
                 }
             },
             _ -> OptU64 { some: false, value: 0u64 }

@@ -544,9 +544,9 @@ machine hash_package_digest(
 ) -> u64
     reaches none
 {
-    let w0: u64 = (digest.bytes[0u64] as u64) | ((digest.bytes[1u64] as u64) << 8u64) | ((digest.bytes[2u64] as u64) << 16u64) | ((digest.bytes[3u64] as u64) << 24u64) | ((digest.bytes[4u64] as u64) << 32u64) | ((digest.bytes[5u64] as u64) << 40u64) | ((digest.bytes[6u64] as u64) << 48u64) | ((digest.bytes[7u64] as u64) << 56u64);
-    let w1: u64 = (digest.bytes[8u64] as u64) | ((digest.bytes[9u64] as u64) << 8u64) | ((digest.bytes[10u64] as u64) << 16u64) | ((digest.bytes[11u64] as u64) << 24u64) | ((digest.bytes[12u64] as u64) << 32u64) | ((digest.bytes[13u64] as u64) << 40u64) | ((digest.bytes[14u64] as u64) << 48u64) | ((digest.bytes[15u64] as u64) << 56u64);
-    let combined: u64 = w0 ^ w1;
+    let packed_word_0: u64 = (digest.bytes[0u64] as u64) | ((digest.bytes[1u64] as u64) << 8u64) | ((digest.bytes[2u64] as u64) << 16u64) | ((digest.bytes[3u64] as u64) << 24u64) | ((digest.bytes[4u64] as u64) << 32u64) | ((digest.bytes[5u64] as u64) << 40u64) | ((digest.bytes[6u64] as u64) << 48u64) | ((digest.bytes[7u64] as u64) << 56u64);
+    let packed_word_1: u64 = (digest.bytes[8u64] as u64) | ((digest.bytes[9u64] as u64) << 8u64) | ((digest.bytes[10u64] as u64) << 16u64) | ((digest.bytes[11u64] as u64) << 24u64) | ((digest.bytes[12u64] as u64) << 32u64) | ((digest.bytes[13u64] as u64) << 40u64) | ((digest.bytes[14u64] as u64) << 48u64) | ((digest.bytes[15u64] as u64) << 56u64);
+    let combined: u64 = packed_word_0 ^ packed_word_1;
     let low_half: u64 = combined & 4294967295u64;
     let high_half: u64 = (combined >> 32u64) & 4294967295u64;
     let mixed: u64 = (low_half * 2654435761u64) ^ (high_half * 2246822519u64);
@@ -595,11 +595,11 @@ machine insert_digest_indexed(
                                 match |handoffs|::compare_digest_bytes(@packages[existing].package_digest, @packages[package_index].package_digest) == 0i8 {
                                     true -> 1u8,
                                     false -> {
-                                        let next_pos: u64 = match position + 1u64 == digest_slots.length {
+                                        let next_position: u64 = match position + 1u64 == digest_slots.length {
                                             true -> 0u64,
                                             false -> position + 1u64
                                         };
-                                        probe_insert(packages, digest_slots, package_index, next_pos, probes_left - 1u64)
+                                        probe_insert(packages, digest_slots, package_index, next_position, probes_left - 1u64)
                                     }
                                 }
                         }
@@ -654,11 +654,11 @@ machine lookup_digest_indexed(
                                 match |handoffs|::compare_digest_bytes(@packages[existing].package_digest, target) == 0i8 {
                                     true -> existing,
                                     false -> {
-                                        let next_pos: u64 = match position + 1u64 == digest_slots.length {
+                                        let next_position: u64 = match position + 1u64 == digest_slots.length {
                                             true -> 0u64,
                                             false -> position + 1u64
                                         };
-                                        probe_lookup(packages, digest_slots, target, next_pos, probes_left - 1u64)
+                                        probe_lookup(packages, digest_slots, target, next_position, probes_left - 1u64)
                                     }
                                 }
                         }
@@ -1307,8 +1307,8 @@ public machine validate_package_construction(
                                     failing_index: edge_index
                                 },
                             false -> {
-                                let req_index: u64 = lookup_digest_indexed(packages, digest_slots, @edge.requester);
-                                match req_index == packages.length {
+                                let requester_index: u64 = lookup_digest_indexed(packages, digest_slots, @edge.requester);
+                                match requester_index == packages.length {
                                     true -> ConstructionValidationResult {
                                             status: CONSTRUCT_ERR_MISSING_REQUESTER,
                                             failing_index: edge_index
@@ -1334,7 +1334,7 @@ public machine validate_package_construction(
                                                         },
                                                     false -> {
                                                         // Already ordered aliases append in constant time.
-                                                        let last: u64 = nodes[req_index].last;
+                                                        let last: u64 = nodes[requester_index].last;
                                                         let append: bool8 = match last < edge_index {
                                                             true -> compare_alias(dependencies[last], string_pool, edge.purpose, alias_bytes) < 0i8,
                                                             false -> true
@@ -1345,13 +1345,13 @@ public machine validate_package_construction(
                                                         };
                                                         let current: u64 = match append {
                                                             true -> dependencies.length,
-                                                            false -> nodes[req_index].cursor
+                                                            false -> nodes[requester_index].cursor
                                                         };
                                                         let unique: bool8 = link_dependency(
                                                             dependencies,
                                                             string_pool,
                                                             alias_bytes,
-                                                            @mutable nodes[req_index],
+                                                            @mutable nodes[requester_index],
                                                             links,
                                                             edge_index,
                                                             tgt_index,

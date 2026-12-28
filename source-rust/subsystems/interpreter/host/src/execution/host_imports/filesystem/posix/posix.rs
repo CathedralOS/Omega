@@ -190,13 +190,13 @@ impl ConfinedPosixLibcImport {
                 return Ok(None);
             }
         }
-        let expected_sig = contract.result.map(|result| (contract.parameters, result));
+        let expected_signature = contract.result.map(|result| (contract.parameters, result));
         use Formal::{ByteView, IntegerReference};
         let signature = TerminalImportSignature::from(declaration);
         let mut captured = Vec::new();
         let mut errno_referent = None;
 
-        match expected_sig {
+        match expected_signature {
             None => {
                 // `PosixErrno::slot() -> @i32`
                 let referent = match &declaration.result {
@@ -247,8 +247,8 @@ impl ConfinedPosixLibcImport {
                         | Formal::UnsignedWindow { .. }
                         | Formal::IntegerRecord { .. }
                         | Formal::SignedRecordArray { .. } => {
-                            let param = &signature.structural_parameters[index];
-                            Some(layouts.iter().find(|layout| layout.structural_type == param.structural_type).ok_or_else(|| {
+                            let parameter = &signature.structural_parameters[index];
+                            Some(layouts.iter().find(|layout| layout.structural_type == parameter.structural_type).ok_or_else(|| {
                                 TerminalRuntimeError::missing(
                                     "runtime-filesystem",
                                     "confined POSIX filesystem buffer lost its produced layout",

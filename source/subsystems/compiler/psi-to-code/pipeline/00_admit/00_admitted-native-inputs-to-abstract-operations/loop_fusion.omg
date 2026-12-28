@@ -76,13 +76,13 @@ public machine flat_map_get(
                 let half: u64 = span / 2u64;
                 match half <= span_m1 && half < rows.length - lo {
                     true -> {
-                        let mid: u64 = lo + half;
-                        let kind: u64 = rows[mid].key;
+                        let midpoint: u64 = lo + half;
+                        let kind: u64 = rows[midpoint].key;
                         match kind == key {
-                            true -> OptU64 { some: true, value: rows[mid].value },
+                            true -> OptU64 { some: true, value: rows[midpoint].value },
                             false -> {
                                 match kind < key {
-                                    true -> bsearch(rows, key, mid + 1u64, span_m1 - half),
+                                    true -> bsearch(rows, key, midpoint + 1u64, span_m1 - half),
                                     false -> bsearch(rows, key, lo, half)
                                 }
                             }
@@ -261,10 +261,10 @@ public machine flat_map_insert(
                 match half_span < remaining_span && half_span < upper_bound - low_index {
                     false -> low_index,
                     true -> {
-                        let mid: u64 = low_index + half_span;
-                        match buffer[mid].key < target {
+                        let midpoint: u64 = low_index + half_span;
+                        match buffer[midpoint].key < target {
                             true -> {
-                                let next_low: u64 = mid + 1u64;
+                                let next_low: u64 = midpoint + 1u64;
                                 let next_span: u64 = remaining_span - half_span - 1u64;
                                 match next_low <= upper_bound && next_span <= upper_bound - next_low && next_span < remaining_span {
                                     true -> lower_bound(buffer, target, next_low, upper_bound, next_span),
@@ -379,10 +379,10 @@ public machine flat_set_insert(
                 match half_span < remaining_span && half_span < upper_bound - low_index {
                     false -> low_index,
                     true -> {
-                        let mid: u64 = low_index + half_span;
-                        match buffer[mid] < target {
+                        let midpoint: u64 = low_index + half_span;
+                        match buffer[midpoint] < target {
                             true -> {
-                                let next_low: u64 = mid + 1u64;
+                                let next_low: u64 = midpoint + 1u64;
                                 let next_span: u64 = remaining_span - half_span - 1u64;
                                 match next_low <= upper_bound && next_span <= upper_bound - next_low && next_span < remaining_span {
                                     true -> lower_bound(buffer, target, next_low, upper_bound, next_span),
@@ -596,7 +596,7 @@ public machine resolve_binding_chain(
     chase(start_id, l2_body_map, l2_entry_map, bridge_map, l1_body_map, l1_entry_map, MAX_CHAIN_HOPS)
 
     machine chase(
-        cur_id: u64,
+        current_id: u64,
         l2_body: @[FlatMapRow],
         l2_entry: @[FlatMapRow],
         bridge: @[FlatMapRow],
@@ -607,28 +607,28 @@ public machine resolve_binding_chain(
         terminates by remaining
     {
         let outcome: u64 = match remaining > 0u64 {
-            false -> cur_id,
+            false -> current_id,
             true -> {
-                let step0: OptU64 = flat_map_get(l2_body, cur_id);
+                let step0: OptU64 = flat_map_get(l2_body, current_id);
                 match step0.some {
                     true -> chase(step0.value, l2_body, l2_entry, bridge, l1_body, l1_entry, remaining - 1u64),
                     false -> {
-                        let step1: OptU64 = flat_map_get(l2_entry, cur_id);
+                        let step1: OptU64 = flat_map_get(l2_entry, current_id);
                         match step1.some {
                             true -> chase(step1.value, l2_body, l2_entry, bridge, l1_body, l1_entry, remaining - 1u64),
                             false -> {
-                                let step2: OptU64 = flat_map_get(bridge, cur_id);
+                                let step2: OptU64 = flat_map_get(bridge, current_id);
                                 match step2.some {
                                     true -> chase(step2.value, l2_body, l2_entry, bridge, l1_body, l1_entry, remaining - 1u64),
                                     false -> {
-                                        let step3: OptU64 = flat_map_get(l1_body, cur_id);
+                                        let step3: OptU64 = flat_map_get(l1_body, current_id);
                                         match step3.some {
                                             true -> chase(step3.value, l2_body, l2_entry, bridge, l1_body, l1_entry, remaining - 1u64),
                                             false -> {
-                                                let step4: OptU64 = flat_map_get(l1_entry, cur_id);
+                                                let step4: OptU64 = flat_map_get(l1_entry, current_id);
                                                 match step4.some {
                                                     true -> chase(step4.value, l2_body, l2_entry, bridge, l1_body, l1_entry, remaining - 1u64),
-                                                    false -> cur_id
+                                                    false -> current_id
                                                 }
                                             }
                                         }
@@ -756,35 +756,35 @@ public machine check_bridge_hoist_operands_ok(
 
     machine scan(
         values: @[u64],
-        val_index: u64,
+        value_index: u64,
         iv_h: u64,
         iv_b: u64,
         iv_n: u64,
-        cond_val: u64,
-        h1_blk: u64,
-        b1_blk: u64,
+        condition_value: u64,
+        h1_block: u64,
+        b1_block: u64,
         smap: @[FlatMapRow],
-        defs: @[FlatMapRow]
+        definitions: @[FlatMapRow]
     ) -> bool8
-        requires val_index <= values.length
-        terminates by values.length - val_index
+        requires value_index <= values.length
+        terminates by values.length - value_index
     {
-        let outcome: bool8 = match val_index < values.length {
+        let outcome: bool8 = match value_index < values.length {
             false -> true,
             true -> {
-                let entry_value: u64 = values[val_index];
-                let forbidden_l1: bool8 = entry_value == iv_h || entry_value == iv_b || entry_value == iv_n || entry_value == cond_val;
+                let entry_value: u64 = values[value_index];
+                let forbidden_l1: bool8 = entry_value == iv_h || entry_value == iv_b || entry_value == iv_n || entry_value == condition_value;
                 match forbidden_l1 {
                     true -> false,
                     false -> {
                         let mapped: OptU64 = flat_map_get(smap, entry_value);
                         match mapped.some {
-                            true -> scan(values, val_index + 1u64, iv_h, iv_b, iv_n, cond_val, h1_blk, b1_blk, smap, defs),
+                            true -> scan(values, value_index + 1u64, iv_h, iv_b, iv_n, condition_value, h1_block, b1_block, smap, definitions),
                             false -> {
-                                let def_blk: OptU64 = flat_map_get(defs, entry_value);
-                                match def_blk.some && (def_blk.value == h1_blk || def_blk.value == b1_blk) {
+                                let definition_block: OptU64 = flat_map_get(definitions, entry_value);
+                                match definition_block.some && (definition_block.value == h1_block || definition_block.value == b1_block) {
                                     true -> false,
-                                    false -> scan(values, val_index + 1u64, iv_h, iv_b, iv_n, cond_val, h1_blk, b1_blk, smap, defs)
+                                    false -> scan(values, value_index + 1u64, iv_h, iv_b, iv_n, condition_value, h1_block, b1_block, smap, definitions)
                                 }
                             }
                         }
@@ -1050,11 +1050,11 @@ public machine check_cross_loop_dependence_flat_map(
             true -> {
                 let access: LoopMemoryAccess = accesses[access_index];
                 let existing: OptU64 = flat_map_get(@flags_map[0u64..entry_count], access.root_place);
-                let prev_bits: u64 = match existing.some {
+                let previous_bits: u64 = match existing.some {
                     true -> existing.value,
                     false -> 0u64
                 };
-                let next_bits: u64 = prev_bits | access_flag_bits(access);
+                let next_bits: u64 = previous_bits | access_flag_bits(access);
                 let inserted: FlatMapInsertResult = flat_map_insert(flags_map, entry_count, access.root_place, next_bits);
                 match inserted.ok {
                     false -> 18446744073709551615u64,
@@ -1255,31 +1255,31 @@ public machine flat_set_contains(
     machine bsearch(
         items: @[u64],
         lo: u64,
-        hi: u64,
+        upper_bound: u64,
         key: u64
     ) -> bool8
-        requires lo <= hi && hi <= items.length
-        terminates by hi - lo
+        requires lo <= upper_bound && upper_bound <= items.length
+        terminates by upper_bound - lo
     {
-        let outcome: bool8 = match lo < hi {
+        let outcome: bool8 = match lo < upper_bound {
             false -> false,
             true -> {
-                let mid: u64 = lo + (hi - lo) / 2u64;
-                let current: u64 = items[mid];
+                let midpoint: u64 = lo + (upper_bound - lo) / 2u64;
+                let current: u64 = items[midpoint];
                 match current == key {
                     true -> true,
                     false ->
                         match current < key {
                             true -> {
-                                let next_lo: u64 = mid + 1u64;
-                                match next_lo <= hi && hi - next_lo < hi - lo {
-                                    true -> bsearch(items, next_lo, hi, key),
+                                let next_lo: u64 = midpoint + 1u64;
+                                match next_lo <= upper_bound && upper_bound - next_lo < upper_bound - lo {
+                                    true -> bsearch(items, next_lo, upper_bound, key),
                                     false -> false
                                 }
                             },
                             false ->
-                                match mid - lo < hi - lo {
-                                    true -> bsearch(items, lo, mid, key),
+                                match midpoint - lo < upper_bound - lo {
+                                    true -> bsearch(items, lo, midpoint, key),
                                     false -> false
                                 }
                         }
@@ -1355,25 +1355,25 @@ public machine check_tail_chain_fusion_legality(
     }
 
     machine check_struct_args(
-        args: @[TailCallStructArgRow],
+        arguments: @[TailCallStructArgRow],
         index: u64,
         used_set: @mutable [u64],
         used_count: u64
     ) -> bool8
-        requires index <= args.length && used_count <= used_set.length
-        terminates by args.length - index
+        requires index <= arguments.length && used_count <= used_set.length
+        terminates by arguments.length - index
     {
-        let outcome: bool8 = match index < args.length {
+        let outcome: bool8 = match index < arguments.length {
             false -> true,
             true -> {
-                let row: TailCallStructArgRow = args[index];
+                let row: TailCallStructArgRow = arguments[index];
                 match !row.path_is_empty || !row.maps_to_f1_struct_param {
                     true -> false,
                     false -> {
                         let ins: FlatSetInsertResult = flat_set_insert(used_set, used_count, row.f1_struct_idx);
                         match !ins.ok || !ins.inserted {
                             true -> false,
-                            false -> check_struct_args(args, index + 1u64, used_set, ins.new_count)
+                            false -> check_struct_args(arguments, index + 1u64, used_set, ins.new_count)
                         }
                     }
                 }
@@ -1399,13 +1399,13 @@ public machine mark_dead_pure_b2_ops(
     }
 
     machine walk_rev(
-        ops: @[Body2PureOpRow],
+        operations: @[Body2PureOpRow],
         skip_flags: @mutable [bool8],
         live_scratch: @mutable [u64],
         live_count: u64,
         remaining: u64
     ) -> bool8
-        requires ops.length == skip_flags.length && remaining <= ops.length && live_count <= live_scratch.length
+        requires operations.length == skip_flags.length && remaining <= operations.length && live_count <= live_scratch.length
         terminates by remaining
     {
         let outcome: bool8 = match remaining > 0u64 {
@@ -1413,14 +1413,14 @@ public machine mark_dead_pure_b2_ops(
             true -> {
                 let index: u64 = remaining - 1u64;
                 match skip_flags[index] {
-                    true -> walk_rev(ops, skip_flags, live_scratch, live_count, index),
+                    true -> walk_rev(operations, skip_flags, live_scratch, live_count, index),
                     false -> {
-                        let operation: Body2PureOpRow = ops[index];
+                        let operation: Body2PureOpRow = operations[index];
                         let dead_pure: bool8 = operation.is_pure && operation.has_def && !flat_set_contains(@live_scratch[..], live_count, operation.def_val);
                         match dead_pure {
                             true -> {
                                 skip_flags[index] = true;
-                                walk_rev(ops, skip_flags, live_scratch, live_count, index)
+                                walk_rev(operations, skip_flags, live_scratch, live_count, index)
                             },
                             false -> {
                                 let step0: FlatSetInsertResult = match operation.has_use0 {
@@ -1436,7 +1436,7 @@ public machine mark_dead_pure_b2_ops(
                                         };
                                         match step1.ok {
                                             false -> false,
-                                            true -> walk_rev(ops, skip_flags, live_scratch, step1.new_count, index)
+                                            true -> walk_rev(operations, skip_flags, live_scratch, step1.new_count, index)
                                         }
                                     }
                                 }

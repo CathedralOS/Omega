@@ -300,17 +300,17 @@ pub fn step_shape(
         return Err("step changed a case's fields");
     }
     let (mut value, mut retained) = (None, None);
-    for field_decl in &returned.fields {
-        if field_decl.storage.is_some() {
+    for field_declaration in &returned.fields {
+        if field_declaration.storage.is_some() {
             continue;
         }
-        let Ok(field_name) = text(field_decl.declaration_identity) else {
+        let Ok(field_name) = text(field_declaration.declaration_identity) else {
             continue;
         };
         if field_name == returned_value_name && value.is_none() {
-            value = Some(field_decl);
+            value = Some(field_declaration);
         } else if field_name == returned_retained_name && retained.is_none() {
-            retained = Some(field_decl);
+            retained = Some(field_declaration);
         }
     }
     let (Some(value), Some(retained)) = (value, retained) else {
@@ -319,8 +319,9 @@ pub fn step_shape(
     let field = |fields: &[StructuralFieldDeclaration], name: &str| {
         fields
             .iter()
-            .position(|field_decl| {
-                text(field_decl.declaration_identity) == Ok(name) && field_decl.storage.is_none()
+            .position(|field_declaration| {
+                text(field_declaration.declaration_identity) == Ok(name)
+                    && field_declaration.storage.is_none()
             })
             .ok_or("step is missing a declared runtime field")
     };
@@ -342,12 +343,14 @@ pub fn step_shape(
     let original = module
         .structural_type(prepared.result)
         .and_then(|ty| {
-            ty.shape.fields_with_case().find(|(case, field_decl)| {
-                case.is_some_and(|variant| variant.id == prepared.rejected)
-                    && field_decl.id == prepared.retained
-            })
+            ty.shape
+                .fields_with_case()
+                .find(|(case, field_declaration)| {
+                    case.is_some_and(|variant| variant.id == prepared.rejected)
+                        && field_declaration.id == prepared.retained
+                })
         })
-        .map(|(_, field_decl)| field_decl)
+        .map(|(_, field_declaration)| field_declaration)
         .ok_or("preparation's retained field is absent")?;
     if retained.relevance.is_erased()
         || owner.relevance.is_erased()

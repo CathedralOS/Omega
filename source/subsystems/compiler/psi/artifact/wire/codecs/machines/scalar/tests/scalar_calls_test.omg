@@ -7,7 +7,7 @@ use codecs/sections/calling/callable_and_contract_catalog.omg as contracts;
 use codecs/machines/scalar/rows/scalar_field_layout.omg as field_layout;
 use {psi_declaration_encoding}/declarations/places.omg;
 use codecs/machines/records/closed_callbacks.omg as callbacks;
-use {psi_callable_encoding}/machine_declarations.omg as decl;
+use {psi_callable_encoding}/machine_declarations.omg;
 use codecs/sections/contracts/prelude_and_proof_scope_catalog.omg as prelude;
 use codecs/sections/structure/structural_catalog.omg as catalog;
 use codecs/layout/record_write_frames.omg as frames;
@@ -112,13 +112,13 @@ public machine test_repeated_reads_require_a_stable_path_and_matching_projection
     satisfies ScalarCallsTests::run
     crashes? Trap
 {
-    let ty: |body|::ScalarType = |body|::unsigned_type(64);
+    let scalar_type_2: |body|::ScalarType = |body|::unsigned_type(64);
     mutable operations: [|body|::ScalarOperation; 3];
     operations[0] = |body|::ScalarOperation {
         kind: |structural|::OP_SCALAR_STRUCTURAL_FIELD,
         left: 2,
         constant: 3,
-        result: |body|::ScalarValue { id: 1, scalar_type: ty },
+        result: |body|::ScalarValue { id: 1, scalar_type: scalar_type_2 },
         ..
     };
     operations[2] = operations[0];
@@ -159,7 +159,7 @@ public machine test_repeated_reads_require_a_stable_path_and_matching_projection
         extent: 24,
         field: 4,
         obligation: 1,
-        carrier: ty,
+        carrier: scalar_type_2,
         ..
     };
     indices[1] = indices[0];
@@ -565,8 +565,8 @@ public machine test_forwarded_reference_origins_use_checked_argument_order()
     satisfies ScalarCallsTests::run
     crashes? Trap
 {
-    let params: |inputs|::Span = |inputs|::Span { count: 2, .. };
-    let args: |inputs|::Span = |inputs|::Span { first: 2, count: 2, .. };
+    let parameters: |inputs|::Span = |inputs|::Span { count: 2, .. };
+    let arguments: |inputs|::Span = |inputs|::Span { first: 2, count: 2, .. };
     mutable table: |inputs|::Table;
     mutable table_rows: [|inputs|::Input; 128];
     table.count = 4;
@@ -579,24 +579,24 @@ public machine test_forwarded_reference_origins_use_checked_argument_order()
     caller.declared = |sets|::single(2);
     caller.sources = |sets|::single(5);
     |fixtures|::require_true(!|inputs|::complete(@caller));
-    |fixtures|::require_true(|inputs|::forward_origins(@mutable caller, @table, @table_rows[..], params, result, args, callee));
+    |fixtures|::require_true(|inputs|::forward_origins(@mutable caller, @table, @table_rows[..], parameters, result, arguments, callee));
     |fixtures|::require_true(|inputs|::complete(@caller));
     caller.declared = |sets|::single(1);
     |fixtures|::require_true(!|inputs|::complete(@caller));
     // Another exit returns the first parameter directly. Both origins
     // must be present even if the call contributed only the second.
     caller.sources = |sets|::set(|sets|::single(1), 5, true);
-    |fixtures|::require_true(|inputs|::forward_origins(@mutable caller, @table, @table_rows[..], params, result, args, callee));
+    |fixtures|::require_true(|inputs|::forward_origins(@mutable caller, @table, @table_rows[..], parameters, result, arguments, callee));
     |fixtures|::require_true(!|inputs|::complete(@caller));
     caller.declared = |sets|::set(caller.declared, 2, true);
     |fixtures|::require_true(|inputs|::complete(@caller));
     // Neither a local home nor a missing argument can escape.
     caller.sources = |sets|::single(5);
     table_rows[2].place = 4;
-    |fixtures|::require_true(!|inputs|::forward_origins(@mutable caller, @table, @table_rows[..], params, result, args, callee));
+    |fixtures|::require_true(!|inputs|::forward_origins(@mutable caller, @table, @table_rows[..], parameters, result, arguments, callee));
     caller.sources = |sets|::single(5);
     callee.declared = |sets|::single(3);
-    |fixtures|::require_true(!|inputs|::forward_origins(@mutable caller, @table, @table_rows[..], params, result, args, callee));
+    |fixtures|::require_true(!|inputs|::forward_origins(@mutable caller, @table, @table_rows[..], parameters, result, arguments, callee));
 }
 
 public machine test_write_only_loans_allow_replacement_without_read_access()
@@ -1018,7 +1018,7 @@ public machine test_call_uses_only_the_guard_proved_on_this_path()
         ..
     };
     ops[4].result.scalar_type = |body|::unit_result_type();
-    mutable args: [u64; 3] = [5, 4, 1];
+    mutable arguments: [u64; 3] = [5, 4, 1];
     |fixtures|::require_true(|body|::call_at(
         @requirements[..],
         @caller,
@@ -1032,7 +1032,7 @@ public machine test_call_uses_only_the_guard_proved_on_this_path()
         @params[..],
         @ops[..],
         @params[..],
-        @args[..],
+        @arguments[..],
         4,
         false
     ));
@@ -1052,12 +1052,12 @@ public machine test_call_uses_only_the_guard_proved_on_this_path()
         @params[..],
         @ops[..],
         @params[..],
-        @args[..],
+        @arguments[..],
         4,
         false
     ));
     ops[0].constant = 40;
-    args[1] = 5;
+    arguments[1] = 5;
     |fixtures|::require_true(!|body|::call_at(
         @requirements[..],
         @caller,
@@ -1071,11 +1071,11 @@ public machine test_call_uses_only_the_guard_proved_on_this_path()
         @params[..],
         @ops[..],
         @params[..],
-        @args[..],
+        @arguments[..],
         4,
         false
     ));
-    args[1] = 4;
+    arguments[1] = 4;
     rows_rows[1].exit = |body|::ScalarExit::Conditional { condition: 6, when_true: no, when_false: yes };
     |fixtures|::require_true(!|body|::call_at(
         @requirements[..],
@@ -1090,7 +1090,7 @@ public machine test_call_uses_only_the_guard_proved_on_this_path()
         @params[..],
         @ops[..],
         @params[..],
-        @args[..],
+        @arguments[..],
         4,
         false
     ));
@@ -1109,7 +1109,7 @@ public machine test_call_uses_only_the_guard_proved_on_this_path()
         @params[..],
         @ops[..],
         @params[..],
-        @args[..],
+        @arguments[..],
         4,
         false
     ));
@@ -1187,7 +1187,7 @@ public machine test_call_uses_only_the_guard_proved_on_this_path()
         @params[..],
         @ops[..],
         @params[..],
-        @args[..],
+        @arguments[..],
         4,
         false
     ));
@@ -1205,7 +1205,7 @@ public machine test_call_uses_only_the_guard_proved_on_this_path()
         @params[..],
         @ops[..],
         @params[..],
-        @args[..],
+        @arguments[..],
         4,
         false
     ));
@@ -1224,7 +1224,7 @@ public machine test_call_uses_only_the_guard_proved_on_this_path()
         @params[..],
         @ops[..],
         @params[..],
-        @args[..],
+        @arguments[..],
         4,
         false
     ));
@@ -1370,7 +1370,7 @@ public machine test_calls_preserve_scalar_qualifications_in_both_directions()
     ops[0].kind = |body|::SCALAR_CALL;
     ops[0].argument_count = 1;
     ops[0].result = |body|::ScalarValue { id: 4, scalar_type: word };
-    let args: [u64; 1] = [1];
+    let arguments: [u64; 1] = [1];
     |fixtures|::require_true(|body|::call_at(
         "",
         @caller,
@@ -1384,7 +1384,7 @@ public machine test_calls_preserve_scalar_qualifications_in_both_directions()
         @actual[..],
         @ops[..],
         @formal[..],
-        @args[..],
+        @arguments[..],
         0,
         false
     ));
@@ -1402,7 +1402,7 @@ public machine test_calls_preserve_scalar_qualifications_in_both_directions()
         @actual[..],
         @ops[..],
         @formal[..],
-        @args[..],
+        @arguments[..],
         0,
         false
     ));
@@ -1421,7 +1421,7 @@ public machine test_calls_preserve_scalar_qualifications_in_both_directions()
         @actual[..],
         @ops[..],
         @formal[..],
-        @args[..],
+        @arguments[..],
         0,
         false
     ));
@@ -1494,7 +1494,7 @@ public machine test_closed_machine_application_checks_both_sides_of_the_call()
         callee: u64
     ) -> |callbacks|::Selection {
         mutable types: [u32; 1];
-        let header: |decl|::DecodeMachineDeclResult = |decl|::decode_machine_declaration(input, 0, @mutable types[..]);
+        let header: |machine_declarations|::DecodeMachineDeclResult = |machine_declarations|::decode_machine_declaration(input, 0, @mutable types[..]);
         mutable cursor_position: |cursor|::Cursor = |cursor|::Cursor { offset: header.next_offset, .. };
         mutable ops: [|body|::ScalarOperation; 1];
         ops[0] = |body|::ScalarOperation {
@@ -1512,7 +1512,7 @@ public machine test_closed_machine_application_checks_both_sides_of_the_call()
         mutable selection_rows: [|callbacks|::Selection; 8];
         mutable effects: |callbacks|::Effects;
         let outcome: |callbacks|::Selection = match {
-            header.status != |decl|::CALLABLE_OK || header.next_offset != 112 -> |callbacks|::Selection { .. },
+            header.status != |machine_declarations|::CALLABLE_OK || header.next_offset != 112 -> |callbacks|::Selection { .. },
             !|callbacks|::read(input, @mutable cursor_position, @header.declaration, @mutable ops[..], @body, @records, @records_rows[..], @mutable selections, @mutable selection_rows[..], @mutable effects) ->
                 |callbacks|::Selection { .. },
             cursor_position.offset != input.length || !effects.terminates || effects.crashes != 0 -> |callbacks|::Selection { .. },
@@ -1575,7 +1575,7 @@ public machine test_closed_callbacks_project_the_selected_formal_through_each_ca
         access: u8
     ) -> |callbacks|::Selection {
         mutable types: [u32; 1];
-        let header: |decl|::DecodeMachineDeclResult = |decl|::decode_machine_declaration(input, 1, @mutable types[..]);
+        let header: |machine_declarations|::DecodeMachineDeclResult = |machine_declarations|::decode_machine_declaration(input, 1, @mutable types[..]);
         mutable cursor_position: |cursor|::Cursor = |cursor|::Cursor { offset: header.next_offset, .. };
         mutable records: |inputs|::Table;
         mutable records_rows: [|inputs|::Input; 128];
@@ -1604,7 +1604,7 @@ public machine test_closed_callbacks_project_the_selected_formal_through_each_ca
         mutable selection_rows: [|callbacks|::Selection; 8];
         mutable effects: |callbacks|::Effects;
         let outcome: |callbacks|::Selection = match {
-            header.status != |decl|::CALLABLE_OK || cursor_position.offset != 113 -> |callbacks|::Selection { .. },
+            header.status != |machine_declarations|::CALLABLE_OK || cursor_position.offset != 113 -> |callbacks|::Selection { .. },
             !|callbacks|::read(input, @mutable cursor_position, @header.declaration, @mutable ops[..], @body, @records, @records_rows[..], @mutable selections, @mutable selection_rows[..], @mutable effects) ->
                 |callbacks|::Selection { .. },
             cursor_position.offset != input.length || !effects.terminates || effects.crashes != 0 || effects.writes != 1 -> |callbacks|::Selection { .. },
@@ -1994,7 +1994,7 @@ public machine test_guarded_fields_keep_their_incoming_storage_versions()
 {
     let word: |body|::ScalarType = |body|::unsigned_type(64);
     let parameters: [|body|::ScalarValue; 0] = [];
-    let args: [u64; 0] = [];
+    let arguments: [u64; 0] = [];
     let indices: [|body|::RuntimeIndex; 0] = [];
     let results: [|inputs|::RecordResult; 0] = [];
     mutable table: |body|::ScalarBlocks;
@@ -2078,7 +2078,7 @@ public machine test_guarded_fields_keep_their_incoming_storage_versions()
         @parameters[..],
         @caller,
         @ops[..],
-        @args[..],
+        @arguments[..],
         @parameters[..],
         1,
         goal
@@ -2093,7 +2093,7 @@ public machine test_guarded_fields_keep_their_incoming_storage_versions()
         @parameters[..],
         @caller,
         @ops[..],
-        @args[..],
+        @arguments[..],
         @parameters[..],
         1,
         goal
@@ -2109,7 +2109,7 @@ public machine test_guarded_fields_keep_their_incoming_storage_versions()
         @parameters[..],
         @caller,
         @ops[..],
-        @args[..],
+        @arguments[..],
         @parameters[..],
         1,
         goal
@@ -2123,11 +2123,11 @@ public machine test_guarded_comparison_proves_only_matching_relation_and_type()
     let word: |body|::ScalarType = |body|::unsigned_type(64);
     let signed_word: |body|::ScalarType = |body|::signed_type(64);
     let flag: |body|::ScalarType = |body|::boolean_type();
-    let params: [|body|::ScalarValue; 2] = [
+    let parameters: [|body|::ScalarValue; 2] = [
         |body|::ScalarValue { id: 1, scalar_type: word },
         |body|::ScalarValue { id: 2, scalar_type: word }
     ];
-    let args: [u64; 0] = [];
+    let arguments: [u64; 0] = [];
     mutable rows: |body|::ScalarBlocks;
     mutable rows_rows: [|body|::ScalarBlock; 128];
     mutable rows_params: [|body|::ScalarValue; 128];
@@ -2213,8 +2213,8 @@ public machine test_guarded_comparison_proves_only_matching_relation_and_type()
         @rows_params[..],
         @caller,
         @ops[..],
-        @args[..],
-        @params[..],
+        @arguments[..],
+        @parameters[..],
         1,
         lt_goal
     ));
@@ -2224,12 +2224,22 @@ public machine test_guarded_comparison_proves_only_matching_relation_and_type()
         @rows_params[..],
         @caller,
         @ops[..],
-        @args[..],
-        @params[..],
+        @arguments[..],
+        @parameters[..],
         1,
         le_goal
     ));
-    |fixtures|::require_true(|call_linking|::satisfies_range(@rows, @rows_rows[..], @rows_params[..], @caller, 1, @args[..], @params[..], @ops[..], lt_goal));
+    |fixtures|::require_true(|call_linking|::satisfies_range(
+        @rows,
+        @rows_rows[..],
+        @rows_params[..],
+        @caller,
+        1,
+        @arguments[..],
+        @parameters[..],
+        @ops[..],
+        lt_goal
+    ));
 
     // Negative twins on true branch: wrong direction and wrong signedness are refused.
     |fixtures|::require_true(!|range_evidence|::guarded_comparison(
@@ -2238,8 +2248,8 @@ public machine test_guarded_comparison_proves_only_matching_relation_and_type()
         @rows_params[..],
         @caller,
         @ops[..],
-        @args[..],
-        @params[..],
+        @arguments[..],
+        @parameters[..],
         1,
         rev_le_goal
     ));
@@ -2249,8 +2259,8 @@ public machine test_guarded_comparison_proves_only_matching_relation_and_type()
         @rows_params[..],
         @caller,
         @ops[..],
-        @args[..],
-        @params[..],
+        @arguments[..],
+        @parameters[..],
         1,
         signed_goal
     ));
@@ -2262,8 +2272,8 @@ public machine test_guarded_comparison_proves_only_matching_relation_and_type()
         @rows_params[..],
         @caller,
         @ops[..],
-        @args[..],
-        @params[..],
+        @arguments[..],
+        @parameters[..],
         2,
         rev_le_goal
     ));
@@ -2273,8 +2283,8 @@ public machine test_guarded_comparison_proves_only_matching_relation_and_type()
         @rows_params[..],
         @caller,
         @ops[..],
-        @args[..],
-        @params[..],
+        @arguments[..],
+        @parameters[..],
         2,
         lt_goal
     ));
@@ -2284,8 +2294,8 @@ public machine test_guarded_comparison_proves_only_matching_relation_and_type()
         @rows_params[..],
         @caller,
         @ops[..],
-        @args[..],
-        @params[..],
+        @arguments[..],
+        @parameters[..],
         2,
         rev_lt_goal
     ));
@@ -2296,11 +2306,11 @@ public machine test_midpoint_comparison_proves_unsigned_midpoint_bounds_and_refu
     crashes? Trap
 {
     let word: |body|::ScalarType = |body|::unsigned_type(64);
-    let params: [|body|::ScalarValue; 2] = [
+    let parameters: [|body|::ScalarValue; 2] = [
         |body|::ScalarValue { id: 1, scalar_type: word },
         |body|::ScalarValue { id: 2, scalar_type: word }
     ];
-    let args: [u64; 0] = [];
+    let arguments: [u64; 0] = [];
     mutable rows: |body|::ScalarBlocks;
     mutable rows_rows: [|body|::ScalarBlock; 128];
     mutable rows_params: [|body|::ScalarValue; 128];
@@ -2403,8 +2413,8 @@ public machine test_midpoint_comparison_proves_unsigned_midpoint_bounds_and_refu
         @rows_params[..],
         @caller,
         @ops[..],
-        @args[..],
-        @params[..],
+        @arguments[..],
+        @parameters[..],
         0,
         lower_le_mid
     ));
@@ -2414,8 +2424,8 @@ public machine test_midpoint_comparison_proves_unsigned_midpoint_bounds_and_refu
         @rows_params[..],
         @caller,
         @ops[..],
-        @args[..],
-        @params[..],
+        @arguments[..],
+        @parameters[..],
         0,
         mid_plus_one_le_upper
     ));
@@ -2434,8 +2444,8 @@ public machine test_midpoint_comparison_proves_unsigned_midpoint_bounds_and_refu
         @rows_params[..],
         @caller,
         @ops[..],
-        @args[..],
-        @params[..],
+        @arguments[..],
+        @parameters[..],
         0,
         lower_le_mid
     ));
@@ -2445,8 +2455,8 @@ public machine test_midpoint_comparison_proves_unsigned_midpoint_bounds_and_refu
         @rows_params[..],
         @caller,
         @ops[..],
-        @args[..],
-        @params[..],
+        @arguments[..],
+        @parameters[..],
         0,
         mid_lt_upper
     ));
@@ -2456,8 +2466,8 @@ public machine test_midpoint_comparison_proves_unsigned_midpoint_bounds_and_refu
         @rows_params[..],
         @caller,
         @ops[..],
-        @args[..],
-        @params[..],
+        @arguments[..],
+        @parameters[..],
         0,
         mid_plus_one_le_upper
     ));
@@ -2468,8 +2478,8 @@ public machine test_midpoint_comparison_proves_unsigned_midpoint_bounds_and_refu
         @rows_params[..],
         @caller,
         @ops[..],
-        @args[..],
-        @params[..],
+        @arguments[..],
+        @parameters[..],
         0,
         lower_lt_mid
     ));
@@ -2859,11 +2869,11 @@ public machine test_cyclic_safe_locals_shared_views_and_call_sum_transfer_twins(
         count: 2,
         ..
     };
-    let arg: |operands|::StructuralArgument = |operands|::StructuralArgument { place: 1, access: |tags|::ACCESS_OWNED, .. };
-    |fixtures|::require_true(|homes|::transfer(@mutable sum_locals, 2, @arg));
+    let structural_argument: |operands|::StructuralArgument = |operands|::StructuralArgument { place: 1, access: |tags|::ACCESS_OWNED, .. };
+    |fixtures|::require_true(|homes|::transfer(@mutable sum_locals, 2, @structural_argument));
     // Negative twin: mismatched storage fails closed.
     sum_locals.roots = |sets|::set(|sets|::single(1), 2, true);
     sum_locals.slots[0].live = true;
     sum_locals.slots[1].storage = 99;
-    |fixtures|::require_true(!|homes|::transfer(@mutable sum_locals, 2, @arg));
+    |fixtures|::require_true(!|homes|::transfer(@mutable sum_locals, 2, @structural_argument));
 }

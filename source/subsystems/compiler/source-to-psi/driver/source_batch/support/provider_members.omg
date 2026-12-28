@@ -1,9 +1,9 @@
-use {lowered_program_names}/lowered_program_ir.omg as ir;
+use {lowered_program_names}/lowered_program_ir.omg as lowered_program;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
-use {syntax_trees_text}/storage/relocation.omg as rel;
+use {syntax_trees_text}/storage/relocation.omg;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
-use {system}/virtual_memory/dynamic_buffer.omg as dyn;
-use {system}/virtual_memory/virtual_memory.omg as vm;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
 
 public const MEMBER_BIND_OK: u8 = 0u8;
 public const MEMBER_BIND_ERR_OWNER: u8 = 1u8;
@@ -16,7 +16,7 @@ public const MEMBER_BIND_ERR_RECORD: u8 = 6u8;
 public machine bind_status(
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     typed: @|types|::TypedSyntaxSideTable,
-    program: @mutable |ir|::LoweredProgram,
+    program: @mutable |lowered_program|::LoweredProgram,
     subject: u32,
     provider: u32
 ) -> u8 {
@@ -26,7 +26,7 @@ public machine bind_status(
 public machine bind_applied_status(
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     typed: @|types|::TypedSyntaxSideTable,
-    program: @mutable |ir|::LoweredProgram,
+    program: @mutable |lowered_program|::LoweredProgram,
     subject: u32,
     receiver: u32,
     provider: u32
@@ -64,7 +64,7 @@ public machine bind_applied_status(
 public machine bind(
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     typed: @|types|::TypedSyntaxSideTable,
-    program: @mutable |ir|::LoweredProgram,
+    program: @mutable |lowered_program|::LoweredProgram,
     subject: u32,
     provider: u32
 ) -> bool8 {
@@ -76,7 +76,7 @@ public machine bind(
 machine requirements(
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     typed: @|types|::TypedSyntaxSideTable,
-    program: @mutable |ir|::LoweredProgram,
+    program: @mutable |lowered_program|::LoweredProgram,
     subject: u32,
     receiver: u32,
     provider: u32,
@@ -127,7 +127,7 @@ machine requirements(
 machine bind_member(
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     typed: @|types|::TypedSyntaxSideTable,
-    program: @mutable |ir|::LoweredProgram,
+    program: @mutable |lowered_program|::LoweredProgram,
     member: u32,
     receiver: u32,
     provider: u32
@@ -140,7 +140,7 @@ machine bind_member(
         machine_id == 0 -> MEMBER_BIND_ERR_IMPLEMENTATION,
         count > program.boundary_provider_selections.length -> MEMBER_BIND_ERR_RECORD,
         _ -> {
-            let bps: @[|ir|::BoundaryProviderSelection] = |ir|::boundary_provider_selections_slice(program);
+            let bps: @[|lowered_program|::BoundaryProviderSelection] = |lowered_program|::boundary_provider_selections_slice(program);
             let previous: u32 = selected(@bps[..count], member, receiver, 0);
             match previous == 0 {
                 false ->
@@ -149,8 +149,8 @@ machine bind_member(
                         false -> MEMBER_BIND_ERR_RECORD
                     },
                 true -> {
-                    |ir|::record_applied_boundary_provider_selection(program, member, receiver, machine_id);
-                    match |ir|::is_ok(program) && program.boundary_provider_selection_count > count {
+                    |lowered_program|::record_applied_boundary_provider_selection(program, member, receiver, machine_id);
+                    match |lowered_program|::is_ok(program) && program.boundary_provider_selection_count > count {
                         true -> MEMBER_BIND_OK,
                         false -> MEMBER_BIND_ERR_RECORD
                     }
@@ -164,7 +164,7 @@ machine bind_member(
 machine implementation(
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     typed: @|types|::TypedSyntaxSideTable,
-    program: @|ir|::LoweredProgram,
+    program: @|lowered_program|::LoweredProgram,
     member: u32,
     receiver: u32,
     provider: u32,
@@ -179,11 +179,11 @@ machine implementation(
         index == (program.machine_count as u64) -> found,
         index >= program.machines.length || index >= program.machine_meta.length || index >= 4294967295u64 -> 0,
         _ -> {
-            let symbol: u32 = |ir|::machines_at(program, index).sym_id;
+            let symbol: u32 = |lowered_program|::machines_at(program, index).sym_id;
             let slot: u64 = (symbol as u64) -| 1;
             match {
                 symbol == 0 || symbol > resolved.symbol_count || slot >= resolved.symbol_parent.length -> 0,
-                |ir|::machine_requirement_at(program, index) != member || |symbols|::symbol_parent_get(resolved, slot) != provider ->
+                |lowered_program|::machine_requirement_at(program, index) != member || |symbols|::symbol_parent_get(resolved, slot) != provider ->
                     implementation(resolved, typed, program, member, receiver, provider, signature, index + 1, found),
                 found != 0 || slot >= typed.sym_types.length || !matches_applied_type(resolved, @typed.pool, receiver, signature, |types|::sym_types_get(typed, slot), 128u64) ->
                     0,
@@ -201,28 +201,28 @@ machine substitute_receiver_param(
     param_symbol: u32
 ) -> u32 {
     let owner: u64 = |types|::type_data_a(pool, receiver) as u64;
-    let param: u64 = param_symbol as u64;
+    let parameter: u64 = param_symbol as u64;
     let outcome: u32 = match {
-        owner == 0u64 || owner > |symbols|::MAX_SYMBOLS || param == 0u64 || param > |symbols|::MAX_SYMBOLS -> |types|::TYPE_NONE,
-        (|symbols|::symbol_parent_get(resolved, param - 1u64) as u64) != owner -> |types|::TYPE_NONE,
-        |symbols|::parameter_role_get(resolved, param - 1u64) == |symbols|::PARAMETER_WITNESS -> |types|::TYPE_NONE,
+        owner == 0u64 || owner > |symbols|::MAX_SYMBOLS || parameter == 0u64 || parameter > |symbols|::MAX_SYMBOLS -> |types|::TYPE_NONE,
+        (|symbols|::symbol_parent_get(resolved, parameter - 1u64) as u64) != owner -> |types|::TYPE_NONE,
+        |symbols|::parameter_role_get(resolved, parameter - 1u64) == |symbols|::PARAMETER_WITNESS -> |types|::TYPE_NONE,
         _ -> {
-            let parameters: |rel|::PageHandleSpan = |symbols|::type_parameters_get(resolved, owner - 1u64);
+            let parameters: |relocation|::PageHandleSpan = |symbols|::type_parameters_get(resolved, owner - 1u64);
             let first: u64 = parameters.start.arena_index as u64;
-            let decl_slot: u64 = |symbols|::symbol_decl_index_get(resolved, param - 1u64) as u64;
+            let declaration_slot: u64 = |symbols|::symbol_decl_index_get(resolved, parameter - 1u64) as u64;
             let base: u64 = |types|::type_data_b(pool, receiver) as u64;
             let count: u64 = |types|::type_data_c(pool, receiver) as u64;
-            match first > 0u64 && decl_slot >= first - 1u64 && decl_slot - (first - 1u64) < (parameters.count as u64) {
+            match first > 0u64 && declaration_slot >= first - 1u64 && declaration_slot - (first - 1u64) < (parameters.count as u64) {
                 false -> |types|::TYPE_NONE,
                 true -> {
-                    let offset: u64 = decl_slot - (first - 1u64);
+                    let offset: u64 = declaration_slot - (first - 1u64);
                     let position: u64 = match count < (parameters.count as u64) {
                         true -> |symbols|::public_parameter_count(resolved, owner as u32, parameters, offset as u32) as u64,
                         false -> offset
                     };
-                    let arg_index: u64 = base +| position;
-                    match position < count && arg_index < (pool.args_count as u64) && arg_index < pool.args.length {
-                        true -> |types|::pool_args_get(pool, arg_index),
+                    let argument_index: u64 = base +| position;
+                    match position < count && argument_index < (pool.args_count as u64) && argument_index < pool.args.length {
+                        true -> |types|::pool_args_get(pool, argument_index),
                         false -> |types|::TYPE_NONE
                     }
                 }
@@ -316,20 +316,20 @@ machine matches_applied_type(
         cap: u64,
         attempts_left: u64
     ) -> bool8
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
         terminates by attempts_left
     {
-        let outcome: bool8 = match |dyn|::allocate_zeroed::<u32>(cap) {
-            |dyn|::CreateOutcome::Failed -> false,
-            |dyn|::CreateOutcome::Ok { buffer as d_raw } ->
-                match |dyn|::allocate_zeroed::<u32>(cap) {
-                    |dyn|::CreateOutcome::Failed -> {
-                        |dyn|::release::<u32>(move d_raw);
+        let outcome: bool8 = match |dynamic_buffer|::allocate_zeroed::<u32>(cap) {
+            |dynamic_buffer|::CreateOutcome::Failed -> false,
+            |dynamic_buffer|::CreateOutcome::Ok { buffer as d_raw } ->
+                match |dynamic_buffer|::allocate_zeroed::<u32>(cap) {
+                    |dynamic_buffer|::CreateOutcome::Failed -> {
+                        |dynamic_buffer|::release::<u32>(move d_raw);
                         false
                     },
-                    |dyn|::CreateOutcome::Ok { buffer as a_raw } -> {
-                        mutable d_buf: |dyn|::DynamicBuffer<u32> = move d_raw;
-                        mutable a_buf: |dyn|::DynamicBuffer<u32> = move a_raw;
+                    |dynamic_buffer|::CreateOutcome::Ok { buffer as a_raw } -> {
+                        mutable d_buf: |dynamic_buffer|::DynamicBuffer<u32> = move d_raw;
+                        mutable a_buf: |dynamic_buffer|::DynamicBuffer<u32> = move a_raw;
                         let attempt: TypeMatchAttempt = try_drain_slices(
                             resolved,
                             pool,
@@ -337,11 +337,11 @@ machine matches_applied_type(
                             declared,
                             actual,
                             steps,
-                            |dyn|::as_mut_slice::<u32>(@mutable d_buf),
-                            |dyn|::as_mut_slice::<u32>(@mutable a_buf)
+                            |dynamic_buffer|::as_mut_slice::<u32>(@mutable d_buf),
+                            |dynamic_buffer|::as_mut_slice::<u32>(@mutable a_buf)
                         );
-                        |dyn|::release::<u32>(move a_buf);
-                        |dyn|::release::<u32>(move d_buf);
+                        |dynamic_buffer|::release::<u32>(move a_buf);
+                        |dynamic_buffer|::release::<u32>(move d_buf);
                         match attempt {
                             TypeMatchAttempt::Matched -> true,
                             TypeMatchAttempt::Mismatched -> false,
@@ -482,7 +482,7 @@ machine matches_applied_type(
                                                 match arity == (|types|::type_data_b(pool, a_ty) as u64) {
                                                     false -> TypeMatchAttempt::Mismatched,
                                                     true -> {
-                                                        let with_ret: u64 = push_type_pair(
+                                                        let with_return: u64 = push_type_pair(
                                                             d_stack,
                                                             a_stack,
                                                             popped,
@@ -493,7 +493,7 @@ machine matches_applied_type(
                                                             pool,
                                                             d_stack,
                                                             a_stack,
-                                                            with_ret,
+                                                            with_return,
                                                             |types|::type_data_a(pool, d_ty) as u64,
                                                             |types|::type_data_a(pool, a_ty) as u64,
                                                             arity
@@ -517,7 +517,7 @@ machine matches_applied_type(
 }
 
 machine selected(
-    rows: @[|ir|::BoundaryProviderSelection],
+    rows: @[|lowered_program|::BoundaryProviderSelection],
     member: u32,
     receiver: u32,
     index: u64

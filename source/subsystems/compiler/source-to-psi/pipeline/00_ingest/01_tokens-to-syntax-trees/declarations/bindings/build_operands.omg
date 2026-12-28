@@ -1,10 +1,10 @@
 // token_input/file_qualifiers.rs::mark_build_call. Argument delimiters
 // include nested applications and types but exclude the runtime arguments.
 use {syntax_trees_text}/expressions/values.omg;
-use {syntax_trees_text}/names/identifiers.omg as ids;
+use {syntax_trees_text}/names/identifiers.omg;
 use {psi_tokens}/keywords.omg;
-use {syntax_trees_text}/storage/relocation.omg as rel;
-use {compiler_foundation}/language-core/build_ops.omg as ops;
+use {syntax_trees_text}/storage/relocation.omg;
+use {compiler_foundation}/language-core/build_ops.omg as build_operations;
 use {stage01_file_qualifiers}/file_qualifiers.omg as uses;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/declarations/bindings/root_operands.omg as roots;
 
@@ -17,12 +17,12 @@ public machine mark(
     // value argument targeting field/parameter/case_of. Visit only the dense
     // candidate list recorded while inserting `Call` nodes; fall back to a
     // full scan only if the candidate list overflowed.
-    let cand_count: u64 = table.mark_call_count as u64;
-    match (cand_count == 0u64) {
+    let candidate_count: u64 = table.mark_call_count as u64;
+    match (candidate_count == 0u64) {
         true -> {},
         false -> {
-            match (cand_count <= |values|::MARK_CALL_CAPACITY && table.count <= table.nodes.length) {
-                true -> visit_candidates(source, table, rows, cand_count),
+            match (candidate_count <= |values|::MARK_CALL_CAPACITY && table.count <= table.nodes.length) {
+                true -> visit_candidates(source, table, rows, candidate_count),
                 false -> {
                     match ((table.static_count > 0 || table.has_description_call) && table.count <= table.nodes.length) {
                         true -> visit(source, table, rows, table.count),
@@ -138,18 +138,18 @@ machine mark_call(
     call: |values|::TableCallExpression,
     rows: @mutable [|uses|::Occurrence]
 ) {
-    let span: |rel|::SyntaxSpan = call.target.source_span.span;
-    let at: u64 = call.receiver.arena_index as u64;
+    let span: |relocation|::SyntaxSpan = call.target.source_span.span;
+    let receiver_index: u64 = call.receiver.arena_index as u64;
     let first: u64 = call.machine_arguments.start.arena_index as u64;
     let count: u64 = call.machine_arguments.count as u64;
     match {
-        count == 0 && at == 0 && call.target_is_static && call.arguments.count == 1 -> mark_description(source, table, call, rows),
+        count == 0 && receiver_index == 0 && call.target_is_static && call.arguments.count == 1 -> mark_description(source, table, call, rows),
         count == 0 || first == 0 || first - 1 + count >(table.static_count as u64) || first - 1 + count > table.static_argument_ends.length -> {},
-        at == 0 || at > table.count || at > table.nodes.length || span.start >= span.end || span.end > source.length -> {},
+        receiver_index == 0 || receiver_index > table.count || receiver_index > table.nodes.length || span.start >= span.end || span.end > source.length -> {},
         _ -> {
-            let operation: |ops|::BuildOperationResult = |ops|::build_op_from_call_target(@source[(span.start as u64)..(span.end as u64)]);
-            let tests: bool8 = |ops|::build_op_uses_tests_facet(operation.op);
-            let receiver: bool8 = match |values|::expr_nodes_get(table, at - 1) {
+            let operation: |build_operations|::BuildOperationResult = |build_operations|::build_op_from_call_target(@source[(span.start as u64)..(span.end as u64)]);
+            let tests: bool8 = |build_operations|::build_op_uses_tests_facet(operation.op);
+            let receiver: bool8 = match |values|::expr_nodes_get(table, receiver_index - 1) {
                 |values|::ExpressionNode::Member { slot } ->
                     tests && call.arguments.count == 0 && (slot as u64) < table.member_expressions.length && |roots|::named(
                         source,
@@ -184,10 +184,10 @@ machine mark_call(
         match index < ends.length {
             true -> {
                 let end: u64 = ends[index] as u64;
-                let role: |ops|::ProductOperandRoleResult = |ops|::build_op_product_operand_role(operation, index);
+                let role: |build_operations|::ProductOperandRoleResult = |build_operations|::build_op_product_operand_role(operation, index);
                 match role.found && end > start {
                     true -> {
-                        let usage: |uses|::QualifierUse = match operation == |ops|::BUILD_OP_SERVICE_DESCRIPTION {
+                        let usage: |uses|::QualifierUse = match operation == |build_operations|::BUILD_OP_SERVICE_DESCRIPTION {
                             true -> |uses|::QualifierUse::Service,
                             false -> |uses|::QualifierUse::Product
                         };
@@ -212,7 +212,7 @@ machine mark_description(
     rows: @mutable [|uses|::Occurrence]
 ) {
     let slot: u64 = call.arguments.start.arena_index as u64;
-    let api: |rel|::SyntaxSpan = |uses|::alias_at(rows, call.target.source_span.span.start as u64);
+    let api: |relocation|::SyntaxSpan = |uses|::alias_at(rows, call.target.source_span.span.start as u64);
     match {
         api.start >= api.end || api.end > source.length -> {},
         slot == 0 || slot >(table.handle_count as u64) || slot > table.expression_handles.length -> {},
@@ -226,7 +226,7 @@ machine mark_description(
                 _ -> {
                     match |values|::expr_nodes_get(table, offset) {
                         |values|::ExpressionNode::Name { .. } -> {
-                            let span: |rel|::SyntaxSpan = |values|::expr_spans_get(table, offset).span;
+                            let span: |relocation|::SyntaxSpan = |values|::expr_spans_get(table, offset).span;
                             |uses|::mark_range(rows, span.start as u64, span.end as u64, |uses|::QualifierUse::Description { api: api });
                         },
                         |values|::ExpressionNode::ZeroValue -> {},
@@ -262,18 +262,18 @@ machine mark_description(
 // comments between its tokens move the normalized spelling into path_text.
 machine description_member(
     source: @[u8],
-    text: @|ids|::IdentifierTextArena,
-    target: |ids|::Identifier,
+    text: @|identifiers|::IdentifierTextArena,
+    target: |identifiers|::Identifier,
     alias_length: u64
 ) -> bool8 {
-    let span: |rel|::SyntaxSpan = target.source_span.span;
+    let span: |relocation|::SyntaxSpan = target.source_span.span;
     let start: u64 = target.owned_start as u64;
-    let owned_len: u64 = target.owned_len as u64;
+    let owned_length: u64 = target.owned_len as u64;
     let outcome: bool8 = match {
-        target.kind == |ids|::IDENT_KIND_SOURCE_BACKED && span.start < span.end && span.end <= source.length ->
+        target.kind == |identifiers|::IDENT_KIND_SOURCE_BACKED && span.start < span.end && span.end <= source.length ->
             matches(@source[(span.start as u64)..(span.end as u64)], alias_length),
-        target.kind == |ids|::IDENT_KIND_OWNED && start <= text.owned_len && text.owned_len <= text.owned_bytes.length && owned_len <= text.owned_len - start -> {
-            let end: u64 = start + owned_len;
+        target.kind == |identifiers|::IDENT_KIND_OWNED && start <= text.owned_len && text.owned_len <= text.owned_bytes.length && owned_length <= text.owned_len - start -> {
+            let end: u64 = start + owned_length;
             match start <= end && end <= text.owned_bytes.length {
                 true -> matches(@text.owned_bytes[start..end], alias_length),
                 false -> false

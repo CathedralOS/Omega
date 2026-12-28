@@ -887,15 +887,15 @@ pub(crate) fn packed_register_path_supported(
 // register (shared borrow, empty projection path, and matching byte width).
 pub(crate) fn packed_consumer_admits_vector(
     source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
-    inst: &LegalizedScalarInstruction,
+    instruction: &LegalizedScalarInstruction,
     target: semantic_vocabulary::PlaceId,
     target_bytes: u32,
     keys: &selected_instructions::SelectedConstraintKeys,
     target_env: target::NativeTarget,
     x86_features: target::X86FeatureSet,
 ) -> bool {
-    if !packed_register_path_supported(target_env, x86_features, &inst.kind)
-        || is_f32x8_op(&inst.kind)
+    if !packed_register_path_supported(target_env, x86_features, &instruction.kind)
+        || is_f32x8_op(&instruction.kind)
     {
         return false;
     }
@@ -916,7 +916,7 @@ pub(crate) fn packed_consumer_admits_vector(
         clippy::wildcard_enum_match_arm,
         reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"
     )]
-    match &inst.kind {
+    match &instruction.kind {
         LegalizedScalarInstructionKind::PackedIntegerBinary {
             result,
             operation,

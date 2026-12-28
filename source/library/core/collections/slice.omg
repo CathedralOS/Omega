@@ -1,5 +1,5 @@
-use collections/byte_observation.omg as byte_obs;
-use numeric/integer.omg as int_ops;
+use collections/byte_observation.omg;
+use numeric/integer.omg as integer_operations;
 
 const SWAR_LO_BITS: u64 = 0x0101010101010101u64;
 const SWAR_LO7_BITS: u64 = 0x7f7f7f7f7f7f7f7fu64;
@@ -173,21 +173,21 @@ public machine copy_bytes_range(
                 };
             },
             len <= 7u64 -> {
-                let tail_off: u64 = len - 4u64;
-                |byte_obs|::store_u32_le(target, 0u64, |byte_obs|::load_u32_le(source, 0u64));
-                |byte_obs|::store_u32_le(target, tail_off, |byte_obs|::load_u32_le(source, tail_off));
+                let tail_offset: u64 = len - 4u64;
+                |byte_observation|::store_u32_le(target, 0u64, |byte_observation|::load_u32_le(source, 0u64));
+                |byte_observation|::store_u32_le(target, tail_offset, |byte_observation|::load_u32_le(source, tail_offset));
             },
             len <= 16u64 -> {
-                let tail_off: u64 = len - 8u64;
-                |byte_obs|::store_u64_le(target, 0u64, |byte_obs|::load_u64_le(source, 0u64));
-                |byte_obs|::store_u64_le(target, tail_off, |byte_obs|::load_u64_le(source, tail_off));
+                let tail_offset: u64 = len - 8u64;
+                |byte_observation|::store_u64_le(target, 0u64, |byte_observation|::load_u64_le(source, 0u64));
+                |byte_observation|::store_u64_le(target, tail_offset, |byte_observation|::load_u64_le(source, tail_offset));
             },
             len <= 32u64 -> {
-                let tail_off: u64 = len - 16u64;
-                |byte_obs|::store_u64_le(target, 0u64, |byte_obs|::load_u64_le(source, 0u64));
-                |byte_obs|::store_u64_le(target, 8u64, |byte_obs|::load_u64_le(source, 8u64));
-                |byte_obs|::store_u64_le(target, tail_off, |byte_obs|::load_u64_le(source, tail_off));
-                |byte_obs|::store_u64_le(target, tail_off + 8u64, |byte_obs|::load_u64_le(source, tail_off + 8u64));
+                let tail_offset: u64 = len - 16u64;
+                |byte_observation|::store_u64_le(target, 0u64, |byte_observation|::load_u64_le(source, 0u64));
+                |byte_observation|::store_u64_le(target, 8u64, |byte_observation|::load_u64_le(source, 8u64));
+                |byte_observation|::store_u64_le(target, tail_offset, |byte_observation|::load_u64_le(source, tail_offset));
+                |byte_observation|::store_u64_le(target, tail_offset + 8u64, |byte_observation|::load_u64_le(source, tail_offset + 8u64));
             },
             _ -> copy_large(source, target, 0u64)
         };
@@ -220,38 +220,38 @@ public machine copy_bytes_range(
             terminates by source.length - index
             requires source.length >= 128u64 && index <= source.length - 128u64
         {
-            let word_0: u64 = |byte_obs|::load_u64_le(source, index);
-            let word_1: u64 = |byte_obs|::load_u64_le(source, index + 8u64);
-            let word_2: u64 = |byte_obs|::load_u64_le(source, index + 16u64);
-            let word_3: u64 = |byte_obs|::load_u64_le(source, index + 24u64);
-            |byte_obs|::store_u64_le(target, index, word_0);
-            |byte_obs|::store_u64_le(target, index + 8u64, word_1);
-            |byte_obs|::store_u64_le(target, index + 16u64, word_2);
-            |byte_obs|::store_u64_le(target, index + 24u64, word_3);
-            let word_4: u64 = |byte_obs|::load_u64_le(source, index + 32u64);
-            let word_5: u64 = |byte_obs|::load_u64_le(source, index + 40u64);
-            let word_6: u64 = |byte_obs|::load_u64_le(source, index + 48u64);
-            let word_7: u64 = |byte_obs|::load_u64_le(source, index + 56u64);
-            |byte_obs|::store_u64_le(target, index + 32u64, word_4);
-            |byte_obs|::store_u64_le(target, index + 40u64, word_5);
-            |byte_obs|::store_u64_le(target, index + 48u64, word_6);
-            |byte_obs|::store_u64_le(target, index + 56u64, word_7);
-            let word_8: u64 = |byte_obs|::load_u64_le(source, index + 64u64);
-            let word_9: u64 = |byte_obs|::load_u64_le(source, index + 72u64);
-            let word_10: u64 = |byte_obs|::load_u64_le(source, index + 80u64);
-            let word_11: u64 = |byte_obs|::load_u64_le(source, index + 88u64);
-            |byte_obs|::store_u64_le(target, index + 64u64, word_8);
-            |byte_obs|::store_u64_le(target, index + 72u64, word_9);
-            |byte_obs|::store_u64_le(target, index + 80u64, word_10);
-            |byte_obs|::store_u64_le(target, index + 88u64, word_11);
-            let word_12: u64 = |byte_obs|::load_u64_le(source, index + 96u64);
-            let word_13: u64 = |byte_obs|::load_u64_le(source, index + 104u64);
-            let word_14: u64 = |byte_obs|::load_u64_le(source, index + 112u64);
-            let word_15: u64 = |byte_obs|::load_u64_le(source, index + 120u64);
-            |byte_obs|::store_u64_le(target, index + 96u64, word_12);
-            |byte_obs|::store_u64_le(target, index + 104u64, word_13);
-            |byte_obs|::store_u64_le(target, index + 112u64, word_14);
-            |byte_obs|::store_u64_le(target, index + 120u64, word_15);
+            let word_0: u64 = |byte_observation|::load_u64_le(source, index);
+            let word_1: u64 = |byte_observation|::load_u64_le(source, index + 8u64);
+            let word_2: u64 = |byte_observation|::load_u64_le(source, index + 16u64);
+            let word_3: u64 = |byte_observation|::load_u64_le(source, index + 24u64);
+            |byte_observation|::store_u64_le(target, index, word_0);
+            |byte_observation|::store_u64_le(target, index + 8u64, word_1);
+            |byte_observation|::store_u64_le(target, index + 16u64, word_2);
+            |byte_observation|::store_u64_le(target, index + 24u64, word_3);
+            let word_4: u64 = |byte_observation|::load_u64_le(source, index + 32u64);
+            let word_5: u64 = |byte_observation|::load_u64_le(source, index + 40u64);
+            let word_6: u64 = |byte_observation|::load_u64_le(source, index + 48u64);
+            let word_7: u64 = |byte_observation|::load_u64_le(source, index + 56u64);
+            |byte_observation|::store_u64_le(target, index + 32u64, word_4);
+            |byte_observation|::store_u64_le(target, index + 40u64, word_5);
+            |byte_observation|::store_u64_le(target, index + 48u64, word_6);
+            |byte_observation|::store_u64_le(target, index + 56u64, word_7);
+            let word_8: u64 = |byte_observation|::load_u64_le(source, index + 64u64);
+            let word_9: u64 = |byte_observation|::load_u64_le(source, index + 72u64);
+            let word_10: u64 = |byte_observation|::load_u64_le(source, index + 80u64);
+            let word_11: u64 = |byte_observation|::load_u64_le(source, index + 88u64);
+            |byte_observation|::store_u64_le(target, index + 64u64, word_8);
+            |byte_observation|::store_u64_le(target, index + 72u64, word_9);
+            |byte_observation|::store_u64_le(target, index + 80u64, word_10);
+            |byte_observation|::store_u64_le(target, index + 88u64, word_11);
+            let word_12: u64 = |byte_observation|::load_u64_le(source, index + 96u64);
+            let word_13: u64 = |byte_observation|::load_u64_le(source, index + 104u64);
+            let word_14: u64 = |byte_observation|::load_u64_le(source, index + 112u64);
+            let word_15: u64 = |byte_observation|::load_u64_le(source, index + 120u64);
+            |byte_observation|::store_u64_le(target, index + 96u64, word_12);
+            |byte_observation|::store_u64_le(target, index + 104u64, word_13);
+            |byte_observation|::store_u64_le(target, index + 112u64, word_14);
+            |byte_observation|::store_u64_le(target, index + 120u64, word_15);
             copy_large(source, target, index + 128u64)
         }
 
@@ -265,22 +265,22 @@ public machine copy_bytes_range(
             terminates by source.length - index
             requires source.length >= 64u64 && index <= source.length - 64u64
         {
-            let word_0: u64 = |byte_obs|::load_u64_le(source, index);
-            let word_1: u64 = |byte_obs|::load_u64_le(source, index + 8u64);
-            let word_2: u64 = |byte_obs|::load_u64_le(source, index + 16u64);
-            let word_3: u64 = |byte_obs|::load_u64_le(source, index + 24u64);
-            |byte_obs|::store_u64_le(target, index, word_0);
-            |byte_obs|::store_u64_le(target, index + 8u64, word_1);
-            |byte_obs|::store_u64_le(target, index + 16u64, word_2);
-            |byte_obs|::store_u64_le(target, index + 24u64, word_3);
-            let word_4: u64 = |byte_obs|::load_u64_le(source, index + 32u64);
-            let word_5: u64 = |byte_obs|::load_u64_le(source, index + 40u64);
-            let word_6: u64 = |byte_obs|::load_u64_le(source, index + 48u64);
-            let word_7: u64 = |byte_obs|::load_u64_le(source, index + 56u64);
-            |byte_obs|::store_u64_le(target, index + 32u64, word_4);
-            |byte_obs|::store_u64_le(target, index + 40u64, word_5);
-            |byte_obs|::store_u64_le(target, index + 48u64, word_6);
-            |byte_obs|::store_u64_le(target, index + 56u64, word_7);
+            let word_0: u64 = |byte_observation|::load_u64_le(source, index);
+            let word_1: u64 = |byte_observation|::load_u64_le(source, index + 8u64);
+            let word_2: u64 = |byte_observation|::load_u64_le(source, index + 16u64);
+            let word_3: u64 = |byte_observation|::load_u64_le(source, index + 24u64);
+            |byte_observation|::store_u64_le(target, index, word_0);
+            |byte_observation|::store_u64_le(target, index + 8u64, word_1);
+            |byte_observation|::store_u64_le(target, index + 16u64, word_2);
+            |byte_observation|::store_u64_le(target, index + 24u64, word_3);
+            let word_4: u64 = |byte_observation|::load_u64_le(source, index + 32u64);
+            let word_5: u64 = |byte_observation|::load_u64_le(source, index + 40u64);
+            let word_6: u64 = |byte_observation|::load_u64_le(source, index + 48u64);
+            let word_7: u64 = |byte_observation|::load_u64_le(source, index + 56u64);
+            |byte_observation|::store_u64_le(target, index + 32u64, word_4);
+            |byte_observation|::store_u64_le(target, index + 40u64, word_5);
+            |byte_observation|::store_u64_le(target, index + 48u64, word_6);
+            |byte_observation|::store_u64_le(target, index + 56u64, word_7);
             copy_large(source, target, index + 64u64)
         }
 
@@ -294,10 +294,10 @@ public machine copy_bytes_range(
             terminates by source.length - index
             requires index <= source.length - 32u64
         {
-            |byte_obs|::store_u64_le(target, index, |byte_obs|::load_u64_le(source, index));
-            |byte_obs|::store_u64_le(target, index + 8u64, |byte_obs|::load_u64_le(source, index + 8u64));
-            |byte_obs|::store_u64_le(target, index + 16u64, |byte_obs|::load_u64_le(source, index + 16u64));
-            |byte_obs|::store_u64_le(target, index + 24u64, |byte_obs|::load_u64_le(source, index + 24u64));
+            |byte_observation|::store_u64_le(target, index, |byte_observation|::load_u64_le(source, index));
+            |byte_observation|::store_u64_le(target, index + 8u64, |byte_observation|::load_u64_le(source, index + 8u64));
+            |byte_observation|::store_u64_le(target, index + 16u64, |byte_observation|::load_u64_le(source, index + 16u64));
+            |byte_observation|::store_u64_le(target, index + 24u64, |byte_observation|::load_u64_le(source, index + 24u64));
             copy_large(source, target, index + 32u64)
         }
 
@@ -311,11 +311,11 @@ public machine copy_bytes_range(
             terminates by source.length - index
             requires index < source.length
         {
-            let tail_off: u64 = source.length - 32u64;
-            |byte_obs|::store_u64_le(target, tail_off, |byte_obs|::load_u64_le(source, tail_off));
-            |byte_obs|::store_u64_le(target, tail_off + 8u64, |byte_obs|::load_u64_le(source, tail_off + 8u64));
-            |byte_obs|::store_u64_le(target, tail_off + 16u64, |byte_obs|::load_u64_le(source, tail_off + 16u64));
-            |byte_obs|::store_u64_le(target, tail_off + 24u64, |byte_obs|::load_u64_le(source, tail_off + 24u64));
+            let tail_offset: u64 = source.length - 32u64;
+            |byte_observation|::store_u64_le(target, tail_offset, |byte_observation|::load_u64_le(source, tail_offset));
+            |byte_observation|::store_u64_le(target, tail_offset + 8u64, |byte_observation|::load_u64_le(source, tail_offset + 8u64));
+            |byte_observation|::store_u64_le(target, tail_offset + 16u64, |byte_observation|::load_u64_le(source, tail_offset + 16u64));
+            |byte_observation|::store_u64_le(target, tail_offset + 24u64, |byte_observation|::load_u64_le(source, tail_offset + 24u64));
         }
     }
 }
@@ -347,23 +347,23 @@ public machine bytes_equal(
             len == 2u64 -> left[0u64] == right[0u64] && left[1u64] == right[1u64],
             len == 3u64 -> left[0u64] == right[0u64] && left[1u64] == right[1u64] && left[2u64] == right[2u64],
             len <= 7u64 -> {
-                let tail_off: u64 = len - 4u64;
-                let diff0: u32 = |byte_obs|::load_u32_le(left, 0u64) ^ |byte_obs|::load_u32_le(right, 0u64);
-                let diff1: u32 = |byte_obs|::load_u32_le(left, tail_off) ^ |byte_obs|::load_u32_le(right, tail_off);
+                let tail_offset: u64 = len - 4u64;
+                let diff0: u32 = |byte_observation|::load_u32_le(left, 0u64) ^ |byte_observation|::load_u32_le(right, 0u64);
+                let diff1: u32 = |byte_observation|::load_u32_le(left, tail_offset) ^ |byte_observation|::load_u32_le(right, tail_offset);
                 (diff0 | diff1) == 0u32
             },
             len <= 16u64 -> {
-                let tail_off: u64 = len - 8u64;
-                let diff0: u64 = |byte_obs|::load_u64_le(left, 0u64) ^ |byte_obs|::load_u64_le(right, 0u64);
-                let diff1: u64 = |byte_obs|::load_u64_le(left, tail_off) ^ |byte_obs|::load_u64_le(right, tail_off);
+                let tail_offset: u64 = len - 8u64;
+                let diff0: u64 = |byte_observation|::load_u64_le(left, 0u64) ^ |byte_observation|::load_u64_le(right, 0u64);
+                let diff1: u64 = |byte_observation|::load_u64_le(left, tail_offset) ^ |byte_observation|::load_u64_le(right, tail_offset);
                 (diff0 | diff1) == 0u64
             },
             len <= 32u64 -> {
-                let tail_off: u64 = len - 16u64;
-                let d0: u64 = |byte_obs|::load_u64_le(left, 0u64) ^ |byte_obs|::load_u64_le(right, 0u64);
-                let d1: u64 = |byte_obs|::load_u64_le(left, 8u64) ^ |byte_obs|::load_u64_le(right, 8u64);
-                let d2: u64 = |byte_obs|::load_u64_le(left, tail_off) ^ |byte_obs|::load_u64_le(right, tail_off);
-                let d3: u64 = |byte_obs|::load_u64_le(left, tail_off + 8u64) ^ |byte_obs|::load_u64_le(right, tail_off + 8u64);
+                let tail_offset: u64 = len - 16u64;
+                let d0: u64 = |byte_observation|::load_u64_le(left, 0u64) ^ |byte_observation|::load_u64_le(right, 0u64);
+                let d1: u64 = |byte_observation|::load_u64_le(left, 8u64) ^ |byte_observation|::load_u64_le(right, 8u64);
+                let d2: u64 = |byte_observation|::load_u64_le(left, tail_offset) ^ |byte_observation|::load_u64_le(right, tail_offset);
+                let d3: u64 = |byte_observation|::load_u64_le(left, tail_offset + 8u64) ^ |byte_observation|::load_u64_le(right, tail_offset + 8u64);
                 ((d0 | d1) | (d2 | d3)) == 0u64
             },
             _ -> equal_large(left, right, 0u64)
@@ -379,10 +379,10 @@ public machine bytes_equal(
         requires left.length == right.length && left.length >= 32u64 && offset <= left.length - 32u64
         reaches none
     {
-        let d0: u64 = |byte_obs|::load_u64_le(left, offset) ^ |byte_obs|::load_u64_le(right, offset);
-        let d1: u64 = |byte_obs|::load_u64_le(left, offset + 8u64) ^ |byte_obs|::load_u64_le(right, offset + 8u64);
-        let d2: u64 = |byte_obs|::load_u64_le(left, offset + 16u64) ^ |byte_obs|::load_u64_le(right, offset + 16u64);
-        let d3: u64 = |byte_obs|::load_u64_le(left, offset + 24u64) ^ |byte_obs|::load_u64_le(right, offset + 24u64);
+        let d0: u64 = |byte_observation|::load_u64_le(left, offset) ^ |byte_observation|::load_u64_le(right, offset);
+        let d1: u64 = |byte_observation|::load_u64_le(left, offset + 8u64) ^ |byte_observation|::load_u64_le(right, offset + 8u64);
+        let d2: u64 = |byte_observation|::load_u64_le(left, offset + 16u64) ^ |byte_observation|::load_u64_le(right, offset + 16u64);
+        let d3: u64 = |byte_observation|::load_u64_le(left, offset + 24u64) ^ |byte_observation|::load_u64_le(right, offset + 24u64);
         ((d0 | d1) | (d2 | d3)) == 0u64
     }
 
@@ -447,11 +447,11 @@ public machine bytes_compare(
 ) -> i8
     reaches none
 {
-    let shared_len: u64 = match left.length <= right.length {
+    let shared_length: u64 = match left.length <= right.length {
         true -> left.length,
         false -> right.length
     };
-    compare_prefix(@left[0..shared_len], @right[0..shared_len], 0u64, left.length, right.length)
+    compare_prefix(@left[0..shared_length], @right[0..shared_length], 0u64, left.length, right.length)
 
     machine compare_tail_bytes(
         left: @[u8],
@@ -536,7 +536,7 @@ public machine bytes_compare(
     ) -> i8
         reaches none
     {
-        let shift: u64 = (|int_ops|::trailing_zeros_u64(left_word ^ right_word) as u64) & 56u64;
+        let shift: u64 = (|integer_operations|::trailing_zeros_u64(left_word ^ right_word) as u64) & 56u64;
         let left_byte: u64 = (left_word >> shift) & 255u64;
         let right_byte: u64 = (right_word >> shift) & 255u64;
         transition left_byte < right_byte {
@@ -575,14 +575,14 @@ public machine bytes_compare(
             terminates by left.length - offset
             requires left.length >= 32u64 && offset <= left.length - 32u64
         {
-            let l0: u64 = |byte_obs|::load_u64_le(left, offset);
-            let r0: u64 = |byte_obs|::load_u64_le(right, offset);
-            let l1: u64 = |byte_obs|::load_u64_le(left, offset + 8u64);
-            let r1: u64 = |byte_obs|::load_u64_le(right, offset + 8u64);
-            let l2: u64 = |byte_obs|::load_u64_le(left, offset + 16u64);
-            let r2: u64 = |byte_obs|::load_u64_le(right, offset + 16u64);
-            let l3: u64 = |byte_obs|::load_u64_le(left, offset + 24u64);
-            let r3: u64 = |byte_obs|::load_u64_le(right, offset + 24u64);
+            let l0: u64 = |byte_observation|::load_u64_le(left, offset);
+            let r0: u64 = |byte_observation|::load_u64_le(right, offset);
+            let l1: u64 = |byte_observation|::load_u64_le(left, offset + 8u64);
+            let r1: u64 = |byte_observation|::load_u64_le(right, offset + 8u64);
+            let l2: u64 = |byte_observation|::load_u64_le(left, offset + 16u64);
+            let r2: u64 = |byte_observation|::load_u64_le(right, offset + 16u64);
+            let l3: u64 = |byte_observation|::load_u64_le(left, offset + 24u64);
+            let r3: u64 = |byte_observation|::load_u64_le(right, offset + 24u64);
             transition (((l0 ^ r0) | (l1 ^ r1)) | ((l2 ^ r2) | (l3 ^ r3))) == 0u64 {
                 true -> compare_prefix(left, right, offset + 32u64, left_total, right_total),
                 false -> compare_prefix_step_2(left, right, offset, left_total, right_total, l0, r0, l1, r1, l2, r2, l3, r3)
@@ -629,8 +629,8 @@ public machine bytes_compare(
             terminates by left.length - offset
             requires left.length - offset >= 8u64
         {
-            let left_word: u64 = |byte_obs|::load_u64_le(left, offset);
-            let right_word: u64 = |byte_obs|::load_u64_le(right, offset);
+            let left_word: u64 = |byte_observation|::load_u64_le(left, offset);
+            let right_word: u64 = |byte_observation|::load_u64_le(right, offset);
             transition left_word == right_word {
                 true -> compare_prefix(left, right, offset + 8u64, left_total, right_total),
                 false -> resolve_u64_diff(left_word, right_word)
@@ -649,8 +649,8 @@ public machine bytes_compare(
             terminates by left.length - offset
             requires left.length - offset >= 4u64
         {
-            let left_word: u64 = |byte_obs|::load_u32_le(left, offset) as u64;
-            let right_word: u64 = |byte_obs|::load_u32_le(right, offset) as u64;
+            let left_word: u64 = |byte_observation|::load_u32_le(left, offset) as u64;
+            let right_word: u64 = |byte_observation|::load_u32_le(right, offset) as u64;
             transition left_word == right_word {
                 true -> compare_tail_bytes(left, right, offset + 4u64, left_total, right_total),
                 false -> resolve_u64_diff(left_word, right_word)
@@ -714,19 +714,19 @@ public machine fill_bytes(
             match {
                 len <= 7u64 -> {
                     let word32: u32 = (word64 & 0xffffffffu64) as u32;
-                    |byte_obs|::store_u32_le(output, 0u64, word32);
-                    |byte_obs|::store_u32_le(output, len - 4u64, word32);
+                    |byte_observation|::store_u32_le(output, 0u64, word32);
+                    |byte_observation|::store_u32_le(output, len - 4u64, word32);
                 },
                 len <= 16u64 -> {
-                    |byte_obs|::store_u64_le(output, 0u64, word64);
-                    |byte_obs|::store_u64_le(output, len - 8u64, word64);
+                    |byte_observation|::store_u64_le(output, 0u64, word64);
+                    |byte_observation|::store_u64_le(output, len - 8u64, word64);
                 },
                 len <= 32u64 -> {
-                    let tail_off: u64 = len - 16u64;
-                    |byte_obs|::store_u64_le(output, 0u64, word64);
-                    |byte_obs|::store_u64_le(output, 8u64, word64);
-                    |byte_obs|::store_u64_le(output, tail_off, word64);
-                    |byte_obs|::store_u64_le(output, tail_off + 8u64, word64);
+                    let tail_offset: u64 = len - 16u64;
+                    |byte_observation|::store_u64_le(output, 0u64, word64);
+                    |byte_observation|::store_u64_le(output, 8u64, word64);
+                    |byte_observation|::store_u64_le(output, tail_offset, word64);
+                    |byte_observation|::store_u64_le(output, tail_offset + 8u64, word64);
                 },
                 _ -> fill_large(output, word64, 0u64)
             }
@@ -759,14 +759,14 @@ public machine fill_bytes(
             terminates by target.length - offset
             requires target.length >= 64u64 && offset <= target.length - 64u64
         {
-            |byte_obs|::store_u64_le(target, offset, word64);
-            |byte_obs|::store_u64_le(target, offset + 8u64, word64);
-            |byte_obs|::store_u64_le(target, offset + 16u64, word64);
-            |byte_obs|::store_u64_le(target, offset + 24u64, word64);
-            |byte_obs|::store_u64_le(target, offset + 32u64, word64);
-            |byte_obs|::store_u64_le(target, offset + 40u64, word64);
-            |byte_obs|::store_u64_le(target, offset + 48u64, word64);
-            |byte_obs|::store_u64_le(target, offset + 56u64, word64);
+            |byte_observation|::store_u64_le(target, offset, word64);
+            |byte_observation|::store_u64_le(target, offset + 8u64, word64);
+            |byte_observation|::store_u64_le(target, offset + 16u64, word64);
+            |byte_observation|::store_u64_le(target, offset + 24u64, word64);
+            |byte_observation|::store_u64_le(target, offset + 32u64, word64);
+            |byte_observation|::store_u64_le(target, offset + 40u64, word64);
+            |byte_observation|::store_u64_le(target, offset + 48u64, word64);
+            |byte_observation|::store_u64_le(target, offset + 56u64, word64);
             fill_large(target, word64, offset + 64u64)
         }
 
@@ -780,10 +780,10 @@ public machine fill_bytes(
             terminates by target.length - offset
             requires offset <= target.length - 32u64
         {
-            |byte_obs|::store_u64_le(target, offset, word64);
-            |byte_obs|::store_u64_le(target, offset + 8u64, word64);
-            |byte_obs|::store_u64_le(target, offset + 16u64, word64);
-            |byte_obs|::store_u64_le(target, offset + 24u64, word64);
+            |byte_observation|::store_u64_le(target, offset, word64);
+            |byte_observation|::store_u64_le(target, offset + 8u64, word64);
+            |byte_observation|::store_u64_le(target, offset + 16u64, word64);
+            |byte_observation|::store_u64_le(target, offset + 24u64, word64);
             fill_large(target, word64, offset + 32u64)
         }
 
@@ -797,11 +797,11 @@ public machine fill_bytes(
             terminates by target.length - offset
             requires offset < target.length
         {
-            let tail_off: u64 = target.length - 32u64;
-            |byte_obs|::store_u64_le(target, tail_off, word64);
-            |byte_obs|::store_u64_le(target, tail_off + 8u64, word64);
-            |byte_obs|::store_u64_le(target, tail_off + 16u64, word64);
-            |byte_obs|::store_u64_le(target, tail_off + 24u64, word64);
+            let tail_offset: u64 = target.length - 32u64;
+            |byte_observation|::store_u64_le(target, tail_offset, word64);
+            |byte_observation|::store_u64_le(target, tail_offset + 8u64, word64);
+            |byte_observation|::store_u64_le(target, tail_offset + 16u64, word64);
+            |byte_observation|::store_u64_le(target, tail_offset + 24u64, word64);
         }
     }
 }
@@ -837,17 +837,17 @@ public machine find_byte(
     }
 
     machine first_lane_pos(
-        haystack_len: u64,
+        haystack_length: u64,
         base_offset: u64,
         matched: u64
     ) -> u64
-        requires base_offset <= haystack_len
-        ensures result <= haystack_len
+        requires base_offset <= haystack_length
+        ensures result <= haystack_length
         reaches none
     {
-        let lane: u64 = (|int_ops|::trailing_zeros_u64(matched) as u64) >> 3u64;
+        let lane: u64 = (|integer_operations|::trailing_zeros_u64(matched) as u64) >> 3u64;
         let position: u64 = base_offset +| lane;
-        transition lane < 8u64 && position >= base_offset && position < haystack_len {
+        transition lane < 8u64 && position >= base_offset && position < haystack_length {
             true -> position,
             false -> base_offset
         }
@@ -883,10 +883,10 @@ public machine find_byte(
             terminates by haystack.length - offset
             requires haystack.length >= 32u64 && offset <= haystack.length - 32u64
         {
-            let m0: u64 = match_mask(|byte_obs|::load_u64_le(haystack, offset), splat);
-            let m1: u64 = match_mask(|byte_obs|::load_u64_le(haystack, offset + 8u64), splat);
-            let m2: u64 = match_mask(|byte_obs|::load_u64_le(haystack, offset + 16u64), splat);
-            let m3: u64 = match_mask(|byte_obs|::load_u64_le(haystack, offset + 24u64), splat);
+            let m0: u64 = match_mask(|byte_observation|::load_u64_le(haystack, offset), splat);
+            let m1: u64 = match_mask(|byte_observation|::load_u64_le(haystack, offset + 8u64), splat);
+            let m2: u64 = match_mask(|byte_observation|::load_u64_le(haystack, offset + 16u64), splat);
+            let m3: u64 = match_mask(|byte_observation|::load_u64_le(haystack, offset + 24u64), splat);
             transition ((m0 | m1) | (m2 | m3)) == 0u64 {
                 true -> scan_step(haystack, needle, splat, offset + 32u64),
                 false -> scan_step_step_2(haystack, needle, splat, offset, m0, m1, m2, m3)
@@ -929,7 +929,7 @@ public machine find_byte(
             terminates by haystack.length - offset
             requires haystack.length - offset >= 8u64
         {
-            let matched: u64 = match_mask(|byte_obs|::load_u64_le(haystack, offset), splat);
+            let matched: u64 = match_mask(|byte_observation|::load_u64_le(haystack, offset), splat);
             transition matched != 0u64 {
                 true -> first_lane_pos(haystack.length, offset, matched),
                 false -> scan_step(haystack, needle, splat, offset + 8u64)

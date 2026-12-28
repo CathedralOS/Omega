@@ -136,8 +136,8 @@ machine scan_matching_params_loop(
     match param_offset < params_length {
         false -> {},
         true -> {
-            let param: |demanded|::ParameterRecord = params[params_start + param_offset];
-            match |reflection|::symbol_key_equal(param.symbol, target_symbol) {
+            let parameter: |demanded|::ParameterRecord = params[params_start + param_offset];
+            match |reflection|::symbol_key_equal(parameter.symbol, target_symbol) {
                 true -> {
                     |demanded|::scan_type_domains(
                         symbol_metas,
@@ -149,7 +149,7 @@ machine scan_matching_params_loop(
                         alias_app_symbols,
                         constraint_domains,
                         type_arg_pool,
-                        param.type_reference,
+                        parameter.type_reference,
                         false,
                         true,
                         candidates,
@@ -858,8 +858,8 @@ machine scan_expr_type_domains(
                                     };
                                 },
                                 false -> {
-                                    let sig_index: u64 = |declaration_lookup|::find_trait_signature_loop(trait_sigs, node.symbol, 0u64);
-                                    match sig_index < trait_sigs.length {
+                                    let signature_index: u64 = |declaration_lookup|::find_trait_signature_loop(trait_sigs, node.symbol, 0u64);
+                                    match signature_index < trait_sigs.length {
                                         true -> {
                                             |demanded|::scan_type_domains(
                                                 symbol_metas,
@@ -871,7 +871,7 @@ machine scan_expr_type_domains(
                                                 alias_app_symbols,
                                                 constraint_domains,
                                                 type_arg_pool,
-                                                trait_sigs[sig_index].return_type,
+                                                trait_sigs[signature_index].return_type,
                                                 false,
                                                 true,
                                                 candidates,

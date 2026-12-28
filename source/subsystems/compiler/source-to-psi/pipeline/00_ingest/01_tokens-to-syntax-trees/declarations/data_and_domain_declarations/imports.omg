@@ -4,7 +4,7 @@ use {psi_tokens}/compact.omg as tokens;
 use {psi_tokens}/keywords.omg;
 use {psi_tokens}/punctuation.omg;
 use {source_parser_token_input}/token_input.omg as input;
-use {syntax_trees_text}/names/identifiers.omg as ids;
+use {syntax_trees_text}/names/identifiers.omg;
 use {syntax_trees_text}/storage/relocation.omg as page;
 
 use {compiler_foundation}/language-core/machine/inline_assembly.omg;
@@ -193,9 +193,9 @@ public machine check_file_aliases(
 // Components live in the caller's identifier page. Only a complete item
 // publishes a handle range, so a refusal leaves the old page length valid.
 public data UseItem [copy] {
-    root: |ids|::Identifier;
+    root: |identifiers|::Identifier;
     components: |page|::PageHandleSpan;
-    alias: |ids|::Identifier;
+    alias: |identifiers|::Identifier;
     qualifiers: |page|::PageHandleSpan;
     span: |page|::SyntaxSourceSpan;
 }
@@ -245,10 +245,10 @@ machine name(
     generation: u32,
     first: |input|::ParserCursor,
     rest: |input|::ParserCursor
-) -> |ids|::Identifier
+) -> |identifiers|::Identifier
     crashes? Trap
 {
-    |ids|::ident_source_backed(generation, syntax_span(|input|::cursor_source_span_until(stream, first, rest)))
+    |identifiers|::ident_source_backed(generation, syntax_span(|input|::cursor_source_span_until(stream, first, rest)))
 }
 
 // Join tokens only while their bytes touch. The parser cursor skips
@@ -293,7 +293,7 @@ machine finish_import(
     first: |input|::ParserCursor,
     at: |input|::ParserCursor,
     item: UseItem,
-    alias: |ids|::Identifier
+    alias: |identifiers|::Identifier
 ) -> ImportResult
     crashes? Trap
 {
@@ -321,7 +321,7 @@ machine parse_extension(
     at: |input|::ParserCursor,
     item: UseItem,
     stem_start: |input|::ParserCursor,
-    stem: |ids|::Identifier
+    stem: |identifiers|::Identifier
 ) -> ImportResult
     crashes? Trap
 {
@@ -336,7 +336,7 @@ machine parse_extension(
                         false -> refuse(stream, alias, ImportStatus::ExpectedAlias),
                         true -> {
                             let after: |input|::ParserCursor = |input|::cursor_advance(stream, alias);
-                            let alias_name: |ids|::Identifier = name(stream, item.components.start.generation, alias, after);
+                            let alias_name: |identifiers|::Identifier = name(stream, item.components.start.generation, alias, after);
                             finish_import(stream, first, after, item, alias_name)
                         }
                     }
@@ -355,10 +355,10 @@ machine parse_components(
     stream: @|tokens|::CompactTokenStream,
     first: |input|::ParserCursor,
     at: |input|::ParserCursor,
-    root: |ids|::Identifier,
+    root: |identifiers|::Identifier,
     generation: u32,
     first_member: u32,
-    members: @mutable [|ids|::Identifier],
+    members: @mutable [|identifiers|::Identifier],
     used: u32
 ) -> ImportResult
     requires at.pos <= at.end
@@ -372,7 +372,7 @@ machine parse_components(
         rest.pos <= at.pos -> refuse(stream, at, ImportStatus::ExpectedComponent),
         index >= members.length || used == 4294967295u32 -> refuse(stream, at, ImportStatus::PageFull),
         _ -> {
-            let member: |ids|::Identifier = name(stream, generation, at, rest);
+            let member: |identifiers|::Identifier = name(stream, generation, at, rest);
             members[index] = member;
             let separator: u8 = |input|::cursor_code(stream, rest);
             let next: |input|::ParserCursor = |input|::cursor_advance(stream, rest);
@@ -398,7 +398,7 @@ public machine parse_use_item(
     source: @[u8],
     stream: @|tokens|::CompactTokenStream,
     first: |input|::ParserCursor,
-    members: @mutable [|ids|::Identifier],
+    members: @mutable [|identifiers|::Identifier],
     used: u32,
     generation: u32
 ) -> ImportResult
@@ -410,7 +410,7 @@ public machine parse_use_item(
         used == 4294967295u32 -> refuse(stream, first, ImportStatus::PageFull),
         _ -> {
             match |input|::cursor_code(stream, first) == |input|::PUNCT_LEFT_BRACE {
-                false -> parse_components(source, stream, first, first, |ids|::ident_missing(), generation, used, members, used),
+                false -> parse_components(source, stream, first, first, |identifiers|::ident_missing(), generation, used, members, used),
                 true -> {
                     let root: |input|::ParserCursor = |input|::cursor_advance(stream, first);
                     let close: |input|::ParserCursor = |input|::cursor_advance(stream, root);
@@ -422,7 +422,7 @@ public machine parse_use_item(
                         |input|::cursor_code(stream, slash) != |tokens|::PUNCT_BASE + |punctuation|::PUNCT_SLASH ->
                             refuse(stream, slash, ImportStatus::ExpectedRootSlash),
                         rest.pos <= rest.end -> {
-                            let root_name: |ids|::Identifier = name(stream, generation, root, close);
+                            let root_name: |identifiers|::Identifier = name(stream, generation, root, close);
                             parse_components(source, stream, first, rest, root_name, generation, used, members, used)
                         },
                         _ -> refuse(stream, rest, ImportStatus::InvalidInput)
@@ -445,18 +445,18 @@ public data FileImportCheck [copy] {
 }
 
 machine belongs_to_file(
-    id: |ids|::Identifier,
+    id: |identifiers|::Identifier,
     source_id: u64,
     generation: u32,
     length: u64
 ) -> bool8 {
-    id.kind == |ids|::IDENT_KIND_SOURCE_BACKED && id.source_gen == generation && id.source_span.source_id == source_id && id.source_span.span.start < id.source_span.span.end
+    id.kind == |identifiers|::IDENT_KIND_SOURCE_BACKED && id.source_gen == generation && id.source_span.source_id == source_id && id.source_span.span.start < id.source_span.span.end
         && id.source_span.span.end <= length
 }
 
 machine spells(
     source: @[u8],
-    id: |ids|::Identifier,
+    id: |identifiers|::Identifier,
     word: @[u8]
 ) -> bool8 {
     let start: u64 = id.source_span.span.start as u64;
@@ -467,18 +467,18 @@ machine spells(
 machine check_path(
     source: @[u8],
     item: UseItem,
-    members: @[|ids|::Identifier],
+    members: @[|identifiers|::Identifier],
     generation: u32
 ) -> FileImportCheck {
     let first: u64 = item.components.start.arena_index as u64;
     let count: u64 = item.components.count as u64;
-    let explicit: bool8 = item.root.kind != |ids|::IDENT_KIND_MISSING;
+    let explicit: bool8 = item.root.kind != |identifiers|::IDENT_KIND_MISSING;
     let outcome: FileImportCheck = match {
         first == 0 || item.components.start.generation != generation || count == 0 -> FileImportCheck::InvalidPage,
         first - 1 > members.length || count > members.length - (first - 1) -> FileImportCheck::InvalidPage,
         explicit && !belongs_to_file(item.root, item.span.source_id as u64, generation, source.length) -> FileImportCheck::InvalidPage,
         _ -> {
-            let path: @[|ids|::Identifier] = @members[first - 1..first - 1 + count];
+            let path: @[|identifiers|::Identifier] = @members[first - 1..first - 1 + count];
             let root_matches: bool8 = !explicit || spells(source, item.root, |inline_assembly|::asm_packed_integer_contracts_root());
             check_members(source, item, path, generation, 0, explicit, root_matches)
         }
@@ -488,7 +488,7 @@ machine check_path(
     machine check_members(
         source: @[u8],
         item: UseItem,
-        path: @[|ids|::Identifier],
+        path: @[|identifiers|::Identifier],
         generation: u32,
         index: u64,
         explicit: bool8,
@@ -528,7 +528,7 @@ public machine check_parsed_imports(
     source_id: u64,
     generation: u32,
     items: @[UseItem],
-    members: @[|ids|::Identifier]
+    members: @[|identifiers|::Identifier]
 ) -> FileImportCheck {
     let paths: FileImportCheck = check_paths(source, source_id, generation, items, members, 0);
     let outcome: FileImportCheck = match paths in FileImportCheck::Valid {
@@ -549,7 +549,7 @@ machine check_paths(
     source_id: u64,
     generation: u32,
     items: @[UseItem],
-    members: @[|ids|::Identifier],
+    members: @[|identifiers|::Identifier],
     index: u64
 ) -> FileImportCheck
     requires index <= items.length

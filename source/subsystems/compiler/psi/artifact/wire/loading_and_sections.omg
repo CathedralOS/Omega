@@ -5,8 +5,8 @@
 // sections/{artifact_manifest.rs, optimization_execution.rs, debug_map.rs},
 // codecs/package_wire.rs}` 1:1.
 
-use {wire}/codec_bytes.omg as cb;
-use {wire}/hashes/digest_encoder.omg as de;
+use {wire}/codec_bytes.omg;
+use {wire}/hashes/digest_encoder.omg;
 use {psi_optimization_selections}/optimization_selections.omg as optsel;
 use {omega}/language/core/collections/byte_observation.omg as byte_obs;
 
@@ -184,15 +184,15 @@ public data TerminalArtifactManifest [copy] {
 }
 
 public machine artifact_hash_section(
-    enc: @mutable |de|::DomainDigestEncoder,
+    domain_digest_encoder: @mutable |digest_encoder|::DomainDigestEncoder,
     domain: @[u8],
     bytes: @[u8]
 ) -> [u8; 32] {
-    |de|::dde_content(enc, domain, bytes)
+    |digest_encoder|::dde_content(domain_digest_encoder, domain, bytes)
 }
 
 public machine artifact_identity_digest(
-    enc: @mutable |de|::DomainDigestEncoder,
+    domain_digest_encoder: @mutable |digest_encoder|::DomainDigestEncoder,
     semantic: TerminalPsiIdentity,
     optimization: [u8; 32],
     has_installation: bool8,
@@ -201,8 +201,8 @@ public machine artifact_identity_digest(
     debug: [u8; 32]
 ) -> [u8; 32] {
     mutable payload: [u8; 134];
-    let marker: [u8; 2] = |cb|::u16_to_le_bytes(MANIFEST_FORMAT_MARKER);
-    let vocab: [u8; 2] = |cb|::u16_to_le_bytes(semantic.vocabulary_marker);
+    let marker: [u8; 2] = |codec_bytes|::u16_to_le_bytes(MANIFEST_FORMAT_MARKER);
+    let vocab: [u8; 2] = |codec_bytes|::u16_to_le_bytes(semantic.vocabulary_marker);
     payload[0] = marker[0];
     payload[1] = marker[1];
     payload[2] = vocab[0];
@@ -220,7 +220,7 @@ public machine artifact_identity_digest(
             69u64
         }
     };
-    let final_len: u64 = match has_debug {
+    let final_length: u64 = match has_debug {
         true -> {
             payload[position] = 1u8;
             let dbg_start: u64 = position + 1u64;
@@ -234,11 +234,11 @@ public machine artifact_identity_digest(
         }
     };
     let domain: [u8; 31] = "psi-terminal-artifact-manifest\0";
-    |de|::dde_content(enc, @domain[..], @payload[0u64..final_len])
+    |digest_encoder|::dde_content(domain_digest_encoder, @domain[..], @payload[0u64..final_length])
 }
 
 public machine artifact_manifest_build(
-    enc: @mutable |de|::DomainDigestEncoder,
+    domain_digest_encoder: @mutable |digest_encoder|::DomainDigestEncoder,
     semantic: TerminalPsiIdentity,
     optimization: [u8; 32],
     has_installation: bool8,
@@ -249,14 +249,14 @@ public machine artifact_manifest_build(
     let inst_domain: [u8; 34] = "psi-terminal-installation-section\0";
     let dbg_domain: [u8; 27] = "psi-terminal-debug-section\0";
     let inst_fp: [u8; 32] = match has_installation {
-        true -> artifact_hash_section(enc, @inst_domain[..], installation_bytes),
+        true -> artifact_hash_section(domain_digest_encoder, @inst_domain[..], installation_bytes),
         false -> bytes32_zero()
     };
     let dbg_fp: [u8; 32] = match has_debug {
-        true -> artifact_hash_section(enc, @dbg_domain[..], debug_bytes),
+        true -> artifact_hash_section(domain_digest_encoder, @dbg_domain[..], debug_bytes),
         false -> bytes32_zero()
     };
-    let id: [u8; 32] = artifact_identity_digest(enc, semantic, optimization, has_installation, inst_fp, has_debug, dbg_fp);
+    let id: [u8; 32] = artifact_identity_digest(domain_digest_encoder, semantic, optimization, has_installation, inst_fp, has_debug, dbg_fp);
     TerminalArtifactManifest {
         semantic: semantic,
         optimization: optimization,
@@ -271,16 +271,16 @@ public machine artifact_manifest_build(
 }
 
 public machine artifact_manifest_with_publication(
-    enc: @mutable |de|::DomainDigestEncoder,
+    domain_digest_encoder: @mutable |digest_encoder|::DomainDigestEncoder,
     manifest: TerminalArtifactManifest,
     publication_bytes: @[u8]
 ) -> TerminalArtifactManifest {
     let pub_domain: [u8; 24] = "psi-publication-section\0";
-    let pub_fp: [u8; 32] = artifact_hash_section(enc, @pub_domain[..], publication_bytes);
+    let pub_fp: [u8; 32] = artifact_hash_section(domain_digest_encoder, @pub_domain[..], publication_bytes);
     let base: [u8; 32] = match manifest.has_publication {
         true ->
             artifact_identity_digest(
-                enc,
+                domain_digest_encoder,
                 manifest.semantic,
                 manifest.optimization,
                 manifest.has_installation,
@@ -294,7 +294,7 @@ public machine artifact_manifest_with_publication(
     copy_bytes32_into(@mutable subject[0u64..32u64], @base[..]);
     copy_bytes32_into(@mutable subject[32u64..64u64], @pub_fp[..]);
     let published_domain: [u8; 23] = "psi-published-artifact\0";
-    let final_id: [u8; 32] = |de|::dde_content(enc, @published_domain[..], @subject[..]);
+    let final_id: [u8; 32] = |digest_encoder|::dde_content(domain_digest_encoder, @published_domain[..], @subject[..]);
     TerminalArtifactManifest {
         semantic: manifest.semantic,
         optimization: manifest.optimization,
@@ -333,7 +333,7 @@ public machine artifact_manifest_empty(
 }
 
 public machine artifact_manifest_for_semantic(
-    enc: @mutable |de|::DomainDigestEncoder,
+    domain_digest_encoder: @mutable |digest_encoder|::DomainDigestEncoder,
     semantic: TerminalPsiIdentity,
     optimization: PsiOptimizationExecutionRecord,
     has_installation: bool8,
@@ -349,14 +349,22 @@ public machine artifact_manifest_for_semantic(
         false ->
             ArtifactManifestResult {
                 status: MANIFEST_OK,
-                manifest: artifact_manifest_build(enc, semantic, optimization.identity, has_installation, installation_bytes, has_debug, debug_bytes)
+                manifest: artifact_manifest_build(
+                    domain_digest_encoder,
+                    semantic,
+                    optimization.identity,
+                    has_installation,
+                    installation_bytes,
+                    has_debug,
+                    debug_bytes
+                )
             }
     };
     outcome
 }
 
 public machine artifact_manifest_validate_with_publication(
-    enc: @mutable |de|::DomainDigestEncoder,
+    domain_digest_encoder: @mutable |digest_encoder|::DomainDigestEncoder,
     semantic: TerminalPsiIdentity,
     optimization: PsiOptimizationExecutionRecord,
     has_installation: bool8,
@@ -367,12 +375,20 @@ public machine artifact_manifest_validate_with_publication(
     publication_bytes: @[u8],
     manifest: @TerminalArtifactManifest
 ) -> u8 {
-    let base: ArtifactManifestResult = artifact_manifest_for_semantic(enc, semantic, optimization, has_installation, installation_bytes, has_debug, debug_bytes);
+    let base: ArtifactManifestResult = artifact_manifest_for_semantic(
+        domain_digest_encoder,
+        semantic,
+        optimization,
+        has_installation,
+        installation_bytes,
+        has_debug,
+        debug_bytes
+    );
     let outcome: u8 = match base.status != MANIFEST_OK {
         true -> base.status,
         false -> {
             let expected: TerminalArtifactManifest = match has_publication {
-                true -> artifact_manifest_with_publication(enc, base.manifest, publication_bytes),
+                true -> artifact_manifest_with_publication(domain_digest_encoder, base.manifest, publication_bytes),
                 false -> base.manifest
             };
             match artifact_manifest_eq(@expected, manifest) {
@@ -453,7 +469,7 @@ public machine opt_exec_record_empty(
 }
 
 public machine opt_exec_record_new(
-    enc: @mutable |de|::DomainDigestEncoder,
+    domain_digest_encoder: @mutable |digest_encoder|::DomainDigestEncoder,
     selections: |optsel|::PsiOptimizationSelections,
     input_semantic: TerminalPsiIdentity,
     output_semantic: TerminalPsiIdentity
@@ -484,15 +500,15 @@ public machine opt_exec_record_new(
                 record: opt_exec_record_empty()
             },
         _ -> {
-            let sel_id: [u8; 32] = |optsel|::psi_opt_sel_identity(enc, selections);
+            let sel_id: [u8; 32] = |optsel|::psi_opt_sel_identity(domain_digest_encoder, selections);
             let domain: [u8; 42] = "psi.preterminal-optimization-execution.v1\0";
-            |de|::dde_init(enc, @domain[..]);
-            |de|::dde_raw(enc, @sel_id[..]);
-            |de|::dde_u16(enc, input_semantic.vocabulary_marker);
-            |de|::dde_raw(enc, @input_semantic.program_fingerprint[..]);
-            |de|::dde_u16(enc, output_semantic.vocabulary_marker);
-            |de|::dde_raw(enc, @output_semantic.program_fingerprint[..]);
-            let id: [u8; 32] = |de|::dde_finish(enc);
+            |digest_encoder|::dde_init(domain_digest_encoder, @domain[..]);
+            |digest_encoder|::dde_raw(domain_digest_encoder, @sel_id[..]);
+            |digest_encoder|::dde_u16(domain_digest_encoder, input_semantic.vocabulary_marker);
+            |digest_encoder|::dde_raw(domain_digest_encoder, @input_semantic.program_fingerprint[..]);
+            |digest_encoder|::dde_u16(domain_digest_encoder, output_semantic.vocabulary_marker);
+            |digest_encoder|::dde_raw(domain_digest_encoder, @output_semantic.program_fingerprint[..]);
+            let id: [u8; 32] = |digest_encoder|::dde_finish(domain_digest_encoder);
             OptExecRecordResult {
                 status: OPT_EXEC_OK,
                 detail_u16: 0u16,
@@ -527,7 +543,7 @@ public machine opt_exec_record_encode(
     mutable out_bytes: [u8; 111];
     zero_111(@mutable out_bytes[..], 0u64);
     let sel_wire: |optsel|::PsiOptEncodeResult = |optsel|::psi_opt_sel_encode(record.selections);
-    let sel_len: u64 = match sel_wire.len <= |optsel|::PSI_OPT_MAX_ENCODED_LEN {
+    let selection_byte_length: u64 = match sel_wire.len <= |optsel|::PSI_OPT_MAX_ENCODED_LEN {
         true -> sel_wire.len,
         false -> |optsel|::PSI_OPT_MAX_ENCODED_LEN
     };
@@ -540,28 +556,28 @@ public machine opt_exec_record_encode(
     out_bytes[5] = 88u8;
     out_bytes[6] = 69u8;
     out_bytes[7] = 0u8;
-    let marker: [u8; 2] = |cb|::u16_to_le_bytes(OPT_EXEC_FORMAT_MARKER);
+    let marker: [u8; 2] = |codec_bytes|::u16_to_le_bytes(OPT_EXEC_FORMAT_MARKER);
     out_bytes[8] = marker[0];
     out_bytes[9] = marker[1];
-    let len_le: [u8; 8] = |cb|::u64_to_le_bytes(sel_len);
-    out_bytes[10] = len_le[0];
-    out_bytes[11] = len_le[1];
-    out_bytes[12] = len_le[2];
-    out_bytes[13] = len_le[3];
-    out_bytes[14] = len_le[4];
-    out_bytes[15] = len_le[5];
-    out_bytes[16] = len_le[6];
-    out_bytes[17] = len_le[7];
-    copy_sel(@mutable out_bytes[..], @sel_wire.bytes[..], 0u64, sel_len);
-    let in_off: u64 = OPT_EXEC_HEADER_LEN + sel_len;
-    let in_vocab: [u8; 2] = |cb|::u16_to_le_bytes(record.input_semantic.vocabulary_marker);
+    let length_le: [u8; 8] = |codec_bytes|::u64_to_le_bytes(selection_byte_length);
+    out_bytes[10] = length_le[0];
+    out_bytes[11] = length_le[1];
+    out_bytes[12] = length_le[2];
+    out_bytes[13] = length_le[3];
+    out_bytes[14] = length_le[4];
+    out_bytes[15] = length_le[5];
+    out_bytes[16] = length_le[6];
+    out_bytes[17] = length_le[7];
+    copy_sel(@mutable out_bytes[..], @sel_wire.bytes[..], 0u64, selection_byte_length);
+    let in_off: u64 = OPT_EXEC_HEADER_LEN + selection_byte_length;
+    let in_vocab: [u8; 2] = |codec_bytes|::u16_to_le_bytes(record.input_semantic.vocabulary_marker);
     out_bytes[in_off] = in_vocab[0];
     out_bytes[in_off + 1u64] = in_vocab[1];
     let in_fp_start: u64 = in_off + 2u64;
     let in_fp_end: u64 = in_off + 34u64;
     copy_bytes32_into(@mutable out_bytes[in_fp_start..in_fp_end], @record.input_semantic.program_fingerprint[..]);
     let out_off: u64 = in_fp_end;
-    let out_vocab: [u8; 2] = |cb|::u16_to_le_bytes(record.output_semantic.vocabulary_marker);
+    let out_vocab: [u8; 2] = |codec_bytes|::u16_to_le_bytes(record.output_semantic.vocabulary_marker);
     out_bytes[out_off] = out_vocab[0];
     out_bytes[out_off + 1u64] = out_vocab[1];
     let out_fp_start: u64 = out_off + 2u64;
@@ -627,7 +643,7 @@ public machine opt_exec_record_encode(
 }
 
 public machine opt_exec_record_decode(
-    enc: @mutable |de|::DomainDigestEncoder,
+    enc: @mutable |digest_encoder|::DomainDigestEncoder,
     bytes: @[u8]
 ) -> OptExecRecordResult {
     let outcome: OptExecRecordResult = match bytes.length < OPT_EXEC_HEADER_LEN {
@@ -651,7 +667,7 @@ public machine opt_exec_record_decode(
                         record: opt_exec_record_empty()
                     },
                 false -> {
-                    let marker: u16 = |cb|::u16_from_le_bytes(bytes[8], bytes[9]);
+                    let marker: u16 = |codec_bytes|::u16_from_le_bytes(bytes[8], bytes[9]);
                     match marker != OPT_EXEC_FORMAT_MARKER {
                         true ->
                             OptExecRecordResult {
@@ -662,9 +678,18 @@ public machine opt_exec_record_decode(
                                 record: opt_exec_record_empty()
                             },
                         false -> {
-                            let sel_len: u64 = |cb|::u64_from_le_bytes(bytes[10], bytes[11], bytes[12], bytes[13], bytes[14], bytes[15], bytes[16], bytes[17]);
-                            let rem_after_hdr: u64 = bytes.length - OPT_EXEC_HEADER_LEN;
-                            match sel_len > rem_after_hdr {
+                            let selection_byte_length: u64 = |codec_bytes|::u64_from_le_bytes(
+                                bytes[10],
+                                bytes[11],
+                                bytes[12],
+                                bytes[13],
+                                bytes[14],
+                                bytes[15],
+                                bytes[16],
+                                bytes[17]
+                            );
+                            let remaining_after_header: u64 = bytes.length - OPT_EXEC_HEADER_LEN;
+                            match selection_byte_length > remaining_after_header {
                                 true ->
                                     OptExecRecordResult {
                                         status: OPT_EXEC_ERR_UNEXPECTED_END,
@@ -674,7 +699,7 @@ public machine opt_exec_record_decode(
                                         record: opt_exec_record_empty()
                                     },
                                 false -> {
-                                    let sel_end: u64 = OPT_EXEC_HEADER_LEN + sel_len;
+                                    let sel_end: u64 = OPT_EXEC_HEADER_LEN + selection_byte_length;
                                     let sel_dec: |optsel|::PsiOptDecodeResult = |optsel|::psi_opt_sel_decode(@bytes[OPT_EXEC_HEADER_LEN..sel_end]);
                                     match sel_dec.status != |optsel|::PSI_OPT_DEC_OK {
                                         true ->
@@ -698,7 +723,7 @@ public machine opt_exec_record_decode(
     outcome
 
     machine decode_identities(
-        enc: @mutable |de|::DomainDigestEncoder,
+        enc: @mutable |digest_encoder|::DomainDigestEncoder,
         tail: @[u8],
         selections: |optsel|::PsiOptimizationSelections
     ) -> OptExecRecordResult {
@@ -712,7 +737,7 @@ public machine opt_exec_record_decode(
                     record: opt_exec_record_empty()
                 },
             false -> {
-                let in_vocab: u16 = |cb|::u16_from_le_bytes(tail[0], tail[1]);
+                let in_vocab: u16 = |codec_bytes|::u16_from_le_bytes(tail[0], tail[1]);
                 match in_vocab != CURRENT_VOCABULARY_MARKER {
                     true ->
                         OptExecRecordResult {
@@ -724,7 +749,7 @@ public machine opt_exec_record_decode(
                         },
                     false -> {
                         let in_fp: [u8; 32] = read_bytes32_from(@tail[2u64..34u64]);
-                        let out_vocab: u16 = |cb|::u16_from_le_bytes(tail[34], tail[35]);
+                        let out_vocab: u16 = |codec_bytes|::u16_from_le_bytes(tail[34], tail[35]);
                         match out_vocab != CURRENT_VOCABULARY_MARKER {
                             true ->
                                 OptExecRecordResult {
@@ -812,11 +837,11 @@ public machine debug_subject_tag_valid(
 }
 
 public machine debug_source_digest(
-    enc: @mutable |de|::DomainDigestEncoder,
+    domain_digest_encoder: @mutable |digest_encoder|::DomainDigestEncoder,
     source: @[u8]
 ) -> [u8; 32] {
     let domain: [u8; 26] = "psi-terminal-debug-source\0";
-    |de|::dde_content(enc, @domain[..], source)
+    |digest_encoder|::dde_content(domain_digest_encoder, @domain[..], source)
 }
 
 public machine debug_files_strictly_increasing(
@@ -865,15 +890,15 @@ public machine debug_find_file_binary(
                     match target_id == first_id {
                         true -> DebugFileLookupResult { found: true, index: 0u64 },
                         false -> {
-                            let last_idx: u64 = files.length - 1u64;
-                            let last_id: u32 = files[last_idx].id;
+                            let last_index: u64 = files.length - 1u64;
+                            let last_id: u32 = files[last_index].id;
                             match target_id > last_id {
                                 true -> DebugFileLookupResult { found: false, index: 0u64 },
                                 false ->
                                     match target_id == last_id {
-                                        true -> DebugFileLookupResult { found: true, index: last_idx },
+                                        true -> DebugFileLookupResult { found: true, index: last_index },
                                         false ->
-                                            match last_idx <= 1u64 {
+                                            match last_index <= 1u64 {
                                                 true -> DebugFileLookupResult { found: false, index: 0u64 },
                                                 false -> {
                                                     let probe: u64 = (target_id - 1u32) as u64;
@@ -881,9 +906,9 @@ public machine debug_find_file_binary(
                                                         true ->
                                                             match files[probe].id == target_id {
                                                                 true -> DebugFileLookupResult { found: true, index: probe },
-                                                                false -> bsearch(files, target_id, 1u64, last_idx - 1u64)
+                                                                false -> bsearch(files, target_id, 1u64, last_index - 1u64)
                                                             },
-                                                        false -> bsearch(files, target_id, 1u64, last_idx - 1u64)
+                                                        false -> bsearch(files, target_id, 1u64, last_index - 1u64)
                                                     }
                                                 }
                                             }
@@ -948,8 +973,8 @@ public machine debug_validate_span(
     let outcome: u8 = match !lookup.found || lookup.index >= files.length {
         true -> DEBUG_SPAN_ERR_UNKNOWN_FILE,
         false -> {
-            let file_len: u64 = files[lookup.index].byte_len;
-            match span.start > span.end || span.end > file_len {
+            let file_length: u64 = files[lookup.index].byte_len;
+            match span.start > span.end || span.end > file_length {
                 true -> DEBUG_SPAN_ERR_INVALID_RANGE,
                 false -> DEBUG_SPAN_OK
             }

@@ -1,7 +1,7 @@
-use {machine_code_core}/encoding/encoding_records.omg as mc;
+use {machine_code_core}/encoding/encoding_records.omg;
 use {physical_recipes}/hosted_entry.omg as hosted;
-use {backend_target}/target_profile.omg as tp;
-use hosted_program.omg as hp;
+use {backend_target}/target_profile.omg;
+use hosted_program.omg;
 
 public data HostedProgramTestFn = machine() crashes? Trap;
 
@@ -17,11 +17,11 @@ public machine run_hosted_program_test<const Test: HostedProgramTestFn>()
 }
 
 machine assert_true(
-    cond: bool8
+    condition: bool8
 )
     crashes? Trap
 {
-    transition cond {
+    transition condition {
         true -> {},
         false -> {
             crash Trap;
@@ -60,7 +60,7 @@ public machine test_hosted_loader_entry_targets()
 {
     // 1. macOS ARM64 loader entry calling backward to entry=0x40 from start=0x100.
     // Branch instruction sits at start + 8 = 0x108; target = 0x40 -> delta = -0xc8 (-50 words).
-    let bl_mac: |hp|::U32Result = |hp|::encode_aarch64_bl26_fixup(0x40u64, 0x100u64, 8u64);
+    let bl_mac: |hosted_program|::U32Result = |hosted_program|::encode_aarch64_bl26_fixup(0x40u64, 0x100u64, 8u64);
     assert_true(bl_mac.ok);
     mutable mac_arm: [u8; 24];
     put_u32_le(@mutable mac_arm[..], 0u64, 0xa9bf7bfdu32);
@@ -69,10 +69,10 @@ public machine test_hosted_loader_entry_targets()
     put_u32_le(@mutable mac_arm[..], 12u64, 0xa8c17bfdu32);
     put_u32_le(@mutable mac_arm[..], 16u64, 0x52800000u32);
     put_u32_le(@mutable mac_arm[..], 20u64, 0xd65f03c0u32);
-    assert_true(|hp|::matches_hosted_loader_entry(|tp|::PROFILE_MACOS_ARM64, 0x100u64, 0x40u64, @mac_arm[..]));
-    assert_true(!|hp|::matches_hosted_loader_entry(|tp|::PROFILE_WINDOWS_ARM64, 0x100u64, 0x40u64, @mac_arm[..]));
-    assert_true(!|hp|::matches_hosted_loader_entry(|tp|::PROFILE_MACOS_ARM64, 0x102u64, 0x40u64, @mac_arm[..]));
-    assert_true(!|hp|::matches_hosted_loader_entry(|tp|::PROFILE_MACOS_ARM64, 0x100u64, 0x44u64, @mac_arm[..]));
+    assert_true(|hosted_program|::matches_hosted_loader_entry(|target_profile|::PROFILE_MACOS_ARM64, 0x100u64, 0x40u64, @mac_arm[..]));
+    assert_true(!|hosted_program|::matches_hosted_loader_entry(|target_profile|::PROFILE_WINDOWS_ARM64, 0x100u64, 0x40u64, @mac_arm[..]));
+    assert_true(!|hosted_program|::matches_hosted_loader_entry(|target_profile|::PROFILE_MACOS_ARM64, 0x102u64, 0x40u64, @mac_arm[..]));
+    assert_true(!|hosted_program|::matches_hosted_loader_entry(|target_profile|::PROFILE_MACOS_ARM64, 0x100u64, 0x44u64, @mac_arm[..]));
 
     // 1b. Windows ARM64 loader entry (20 bytes: stp; mov; bl; mov w0,#0; bl ExitProcess).
     mutable win_arm: [u8; 20];
@@ -81,11 +81,11 @@ public machine test_hosted_loader_entry_targets()
     put_u32_le(@mutable win_arm[..], 8u64, bl_mac.value);
     put_u32_le(@mutable win_arm[..], 12u64, 0x52800000u32);
     put_u32_le(@mutable win_arm[..], 16u64, 0x94000000u32);
-    assert_true(|hp|::matches_hosted_loader_entry(|tp|::PROFILE_WINDOWS_ARM64, 0x100u64, 0x40u64, @win_arm[..]));
-    assert_true(!|hp|::matches_hosted_loader_entry(|tp|::PROFILE_MACOS_ARM64, 0x100u64, 0x40u64, @win_arm[..]));
+    assert_true(|hosted_program|::matches_hosted_loader_entry(|target_profile|::PROFILE_WINDOWS_ARM64, 0x100u64, 0x40u64, @win_arm[..]));
+    assert_true(!|hosted_program|::matches_hosted_loader_entry(|target_profile|::PROFILE_MACOS_ARM64, 0x100u64, 0x40u64, @win_arm[..]));
 
     // 2. Linux ARM64 loader entry calling forward to entry=0x200 from start=0x100.
-    let bl_lin: |hp|::U32Result = |hp|::encode_aarch64_bl26_fixup(0x200u64, 0x100u64, 0u64);
+    let bl_lin: |hosted_program|::U32Result = |hosted_program|::encode_aarch64_bl26_fixup(0x200u64, 0x100u64, 0u64);
     assert_true(bl_lin.ok);
     mutable lin_arm: [u8; 20];
     put_u32_le(@mutable lin_arm[..], 0u64, bl_lin.value);
@@ -93,11 +93,11 @@ public machine test_hosted_loader_entry_targets()
     put_u32_le(@mutable lin_arm[..], 8u64, 0xd2800bc8u32);
     put_u32_le(@mutable lin_arm[..], 12u64, 0xd4000001u32);
     put_u32_le(@mutable lin_arm[..], 16u64, 0xd4200000u32);
-    assert_true(|hp|::matches_hosted_loader_entry(|tp|::PROFILE_LINUX_ARM64, 0x100u64, 0x200u64, @lin_arm[..]));
+    assert_true(|hosted_program|::matches_hosted_loader_entry(|target_profile|::PROFILE_LINUX_ARM64, 0x100u64, 0x200u64, @lin_arm[..]));
 
     // 3. Windows x64 loader entry calling backward to entry=0x20 from start=0x80.
     // Prefix is 4 bytes, opcode 0xe8 at +4, disp32 at +5, suffix is xor ecx,ecx; call ExitProcess.
-    let call_win: |hp|::U32Result = |hp|::encode_x86_rel32_fixup(0x20u64, 0x80u64, 5u64);
+    let call_win: |hosted_program|::U32Result = |hosted_program|::encode_x86_rel32_fixup(0x20u64, 0x80u64, 5u64);
     assert_true(call_win.ok);
     mutable win_x64: [u8; 16];
     win_x64[0] = 0x48u8;
@@ -113,11 +113,11 @@ public machine test_hosted_loader_entry_targets()
     win_x64[13] = 0u8;
     win_x64[14] = 0u8;
     win_x64[15] = 0u8;
-    assert_true(|hp|::matches_hosted_loader_entry(|tp|::PROFILE_WINDOWS_X64, 0x80u64, 0x20u64, @win_x64[..]));
-    assert_true(!|hp|::matches_hosted_loader_entry(|tp|::PROFILE_MACOS_X64, 0x80u64, 0x20u64, @win_x64[..]));
+    assert_true(|hosted_program|::matches_hosted_loader_entry(|target_profile|::PROFILE_WINDOWS_X64, 0x80u64, 0x20u64, @win_x64[..]));
+    assert_true(!|hosted_program|::matches_hosted_loader_entry(|target_profile|::PROFILE_MACOS_X64, 0x80u64, 0x20u64, @win_x64[..]));
 
     // 4. Linux x64 loader entry with 11-byte LINUX_X64_EXIT_ZERO suffix (xor edi,edi; mov eax,231; syscall; ud2).
-    let call_lin: |hp|::U32Result = |hp|::encode_x86_rel32_fixup(0x140u64, 0x80u64, 1u64);
+    let call_lin: |hosted_program|::U32Result = |hosted_program|::encode_x86_rel32_fixup(0x140u64, 0x80u64, 1u64);
     assert_true(call_lin.ok);
     mutable lin_x64: [u8; 16];
     lin_x64[0] = 0xe8u8;
@@ -130,7 +130,7 @@ public machine test_hosted_loader_entry_targets()
     lin_x64[13] = 5u8;
     lin_x64[14] = 0x0fu8;
     lin_x64[15] = 0x0bu8;
-    assert_true(|hp|::matches_hosted_loader_entry(|tp|::PROFILE_LINUX_X64, 0x80u64, 0x140u64, @lin_x64[..]));
+    assert_true(|hosted_program|::matches_hosted_loader_entry(|target_profile|::PROFILE_LINUX_X64, 0x80u64, 0x140u64, @lin_x64[..]));
 }
 
 public machine test_mode_surface_and_fixup_bounds()
@@ -139,61 +139,67 @@ public machine test_mode_surface_and_fixup_bounds()
 {
     let loader: |hosted|::HostedEntryMode = |hosted|::entry_mode(|hosted|::HostedStackBacking::Loader { reserve: 8388608 });
     let receiver: |hosted|::HostedEntryMode = |hosted|::HostedEntryMode::Receiver;
-    let body: |mc|::EntryFixup = |mc|::EntryFixup {
+    let body: |encoding_records|::EntryFixup = |encoding_records|::EntryFixup {
         offset: 1,
         destination: |hosted|::EntrySymbol::Body,
         addend: 0,
-        kind: |mc|::EntryFixupKind::X86Relative32
+        kind: |encoding_records|::EntryFixupKind::X86Relative32
     };
-    let branch: |mc|::EntryFixup = |mc|::EntryFixup {
+    let branch: |encoding_records|::EntryFixup = |encoding_records|::EntryFixup {
         offset: 0,
         destination: |hosted|::EntrySymbol::Body,
         addend: 0,
-        kind: |mc|::EntryFixupKind::Aarch64Branch26
+        kind: |encoding_records|::EntryFixupKind::Aarch64Branch26
     };
-    let stack: |mc|::EntryFixup = |mc|::EntryFixup {
+    let stack: |encoding_records|::EntryFixup = |encoding_records|::EntryFixup {
         offset: 0,
         destination: |hosted|::EntrySymbol::StackTop,
         addend: 0,
-        kind: |mc|::EntryFixupKind::Aarch64Branch26
+        kind: |encoding_records|::EntryFixupKind::Aarch64Branch26
     };
-    let page: |mc|::EntryFixup = |mc|::EntryFixup {
+    let page: |encoding_records|::EntryFixup = |encoding_records|::EntryFixup {
         offset: 0,
         destination: |hosted|::EntrySymbol::Body,
         addend: 0,
-        kind: |mc|::EntryFixupKind::Aarch64Page21
+        kind: |encoding_records|::EntryFixupKind::Aarch64Page21
     };
-    assert_true(!|hp|::is_internal_body_fixup(page, receiver, |tp|::PROFILE_WINDOWS_ARM64));
-    assert_true(!|hp|::is_internal_body_fixup(branch, loader, |tp|::PROFILE_WINDOWS_X64));
-    assert_true(!|hp|::is_internal_body_fixup(body, loader, |tp|::PROFILE_WINDOWS_ARM64));
-    assert_true(|hp|::is_internal_body_fixup(body, loader, |tp|::PROFILE_WINDOWS_X64));
-    assert_true(!|hp|::is_internal_body_fixup(body, receiver, |tp|::PROFILE_WINDOWS_X64));
-    assert_true(|hp|::is_internal_body_fixup(branch, receiver, |tp|::PROFILE_WINDOWS_ARM64));
-    assert_true(!|hp|::is_internal_body_fixup(stack, loader, |tp|::PROFILE_LINUX_ARM64));
+    assert_true(!|hosted_program|::is_internal_body_fixup(page, receiver, |target_profile|::PROFILE_WINDOWS_ARM64));
+    assert_true(!|hosted_program|::is_internal_body_fixup(branch, loader, |target_profile|::PROFILE_WINDOWS_X64));
+    assert_true(!|hosted_program|::is_internal_body_fixup(body, loader, |target_profile|::PROFILE_WINDOWS_ARM64));
+    assert_true(|hosted_program|::is_internal_body_fixup(body, loader, |target_profile|::PROFILE_WINDOWS_X64));
+    assert_true(!|hosted_program|::is_internal_body_fixup(body, receiver, |target_profile|::PROFILE_WINDOWS_X64));
+    assert_true(|hosted_program|::is_internal_body_fixup(branch, receiver, |target_profile|::PROFILE_WINDOWS_ARM64));
+    assert_true(!|hosted_program|::is_internal_body_fixup(stack, loader, |target_profile|::PROFILE_LINUX_ARM64));
 
-    let s1: |hp|::U64Result = |hp|::select_entry_surface(|hosted|::HostedEntryMode::OwnedStack, |tp|::PROFILE_MACOS_ARM64);
-    assert_true(s1.ok && s1.value == |hp|::SURFACE_DARWIN_RECEIVER);
-    let s2: |hp|::U64Result = |hp|::select_entry_surface(loader, |tp|::PROFILE_WINDOWS_X64);
-    assert_true(s2.ok && s2.value == |hp|::SURFACE_WINDOWS_UNIT);
-    let s3: |hp|::U64Result = |hp|::select_entry_surface(|hosted|::HostedEntryMode::LinuxArguments { mapping_bytes: 0 }, |tp|::PROFILE_LINUX_X64);
-    assert_true(s3.ok && s3.value == |hp|::SURFACE_LINUX_ARGUMENTS);
-    let s4: |hp|::U64Result = |hp|::select_entry_surface(receiver, |tp|::PROFILE_NONE);
-    assert_true(!s4.ok);
+    let entry_surface_result_1: |hosted_program|::U64Result = |hosted_program|::select_entry_surface(
+        |hosted|::HostedEntryMode::OwnedStack,
+        |target_profile|::PROFILE_MACOS_ARM64
+    );
+    assert_true(entry_surface_result_1.ok && entry_surface_result_1.value == |hosted_program|::SURFACE_DARWIN_RECEIVER);
+    let entry_surface_result_2: |hosted_program|::U64Result = |hosted_program|::select_entry_surface(loader, |target_profile|::PROFILE_WINDOWS_X64);
+    assert_true(entry_surface_result_2.ok && entry_surface_result_2.value == |hosted_program|::SURFACE_WINDOWS_UNIT);
+    let entry_surface_result_3: |hosted_program|::U64Result = |hosted_program|::select_entry_surface(
+        |hosted|::HostedEntryMode::LinuxArguments { mapping_bytes: 0 },
+        |target_profile|::PROFILE_LINUX_X64
+    );
+    assert_true(entry_surface_result_3.ok && entry_surface_result_3.value == |hosted_program|::SURFACE_LINUX_ARGUMENTS);
+    let entry_surface_result_4: |hosted_program|::U64Result = |hosted_program|::select_entry_surface(receiver, |target_profile|::PROFILE_NONE);
+    assert_true(!entry_surface_result_4.ok);
 
     let mapped: |hosted|::HostedEntryMode = |hosted|::entry_mode(|hosted|::HostedStackBacking::Linux { mapping_bytes: 8519680 });
     let bad: |hosted|::HostedEntryMode = |hosted|::HostedEntryMode::LoaderStack { mapping_bytes: 65537 };
-    assert_true(!|hp|::is_internal_body_fixup(body, loader, |tp|::PROFILE_UEFI_X64));
-    assert_true(!|hp|::is_internal_body_fixup(body, bad, |tp|::PROFILE_LINUX_X64));
-    assert_true(!|hp|::select_entry_surface(mapped, |tp|::PROFILE_MACOS_ARM64).ok);
-    assert_true(|hp|::select_entry_surface(mapped, |tp|::PROFILE_LINUX_ARM64).ok);
-    assert_true(!|hp|::select_entry_surface(|hosted|::HostedEntryMode::LinuxArguments { mapping_bytes: 0 }, |tp|::PROFILE_WINDOWS_X64).ok);
+    assert_true(!|hosted_program|::is_internal_body_fixup(body, loader, |target_profile|::PROFILE_UEFI_X64));
+    assert_true(!|hosted_program|::is_internal_body_fixup(body, bad, |target_profile|::PROFILE_LINUX_X64));
+    assert_true(!|hosted_program|::select_entry_surface(mapped, |target_profile|::PROFILE_MACOS_ARM64).ok);
+    assert_true(|hosted_program|::select_entry_surface(mapped, |target_profile|::PROFILE_LINUX_ARM64).ok);
+    assert_true(!|hosted_program|::select_entry_surface(|hosted|::HostedEntryMode::LinuxArguments { mapping_bytes: 0 }, |target_profile|::PROFILE_WINDOWS_X64).ok);
 
     // Out-of-range and unaligned AArch64 BL26 fixups reject.
-    let bad_align: |hp|::U32Result = |hp|::encode_aarch64_bl26_fixup(0x42u64, 0x100u64, 0u64);
+    let bad_align: |hosted_program|::U32Result = |hosted_program|::encode_aarch64_bl26_fixup(0x42u64, 0x100u64, 0u64);
     assert_true(!bad_align.ok);
-    let too_far_bl: |hp|::U32Result = |hp|::encode_aarch64_bl26_fixup(0x10000000u64, 0u64, 0u64);
+    let too_far_bl: |hosted_program|::U32Result = |hosted_program|::encode_aarch64_bl26_fixup(0x10000000u64, 0u64, 0u64);
     assert_true(!too_far_bl.ok);
     // Out-of-range x86 rel32 fixup rejects.
-    let too_far_x86: |hp|::U32Result = |hp|::encode_x86_rel32_fixup(0x100000000u64, 0u64, 0u64);
+    let too_far_x86: |hosted_program|::U32Result = |hosted_program|::encode_x86_rel32_fixup(0x100000000u64, 0u64, 0u64);
     assert_true(!too_far_x86.ok);
 }

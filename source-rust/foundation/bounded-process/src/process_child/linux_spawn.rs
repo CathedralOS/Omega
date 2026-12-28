@@ -51,9 +51,9 @@ pub(crate) struct LinuxLaunchSpec {
 impl LinuxLaunchSpec {
     pub(crate) fn build(
         program: &std::ffi::OsStr,
-        args: Vec<OsString>,
-        env_entries: Vec<(OsString, Option<OsString>)>,
-        env_cleared: bool,
+        arguments: Vec<OsString>,
+        environment_entries: Vec<(OsString, Option<OsString>)>,
+        environment_cleared: bool,
         current_dir: Option<&std::path::Path>,
         stdin: LinuxStreamDisposition,
         stdout: LinuxStreamDisposition,
@@ -63,19 +63,19 @@ impl LinuxLaunchSpec {
         retained_descriptors: Vec<(RawFd, OwnedFd)>,
         private_root: Option<(LinuxPrivateRoot, OsString)>,
     ) -> io::Result<Self> {
-        let env_vars = if env_cleared {
-            build_sorted_env(std::iter::empty(), env_entries)
+        let environment_variables = if environment_cleared {
+            build_sorted_environment(std::iter::empty(), environment_entries)
         } else {
-            build_sorted_env(std::env::vars_os(), env_entries)
+            build_sorted_environment(std::env::vars_os(), environment_entries)
         };
-        let path_value = lookup_sorted_by(&env_vars, |(existing_name, _)| {
+        let path_value = lookup_sorted_by(&environment_variables, |(existing_name, _)| {
             existing_name.as_os_str().cmp(std::ffi::OsStr::new("PATH"))
         })
-        .map(|entry_index| env_vars[entry_index].1.clone())
+        .map(|entry_index| environment_variables[entry_index].1.clone())
         .or_else(|| std::env::var_os("PATH"));
 
-        let mut envp = Vec::with_capacity(env_vars.len());
-        for (name, value) in env_vars {
+        let mut envp = Vec::with_capacity(environment_variables.len());
+        for (name, value) in environment_variables {
             let name_bytes = name.as_bytes();
             if name_bytes.is_empty() || name_bytes.contains(&b'=') {
                 return Err(io::Error::new(
@@ -96,10 +96,10 @@ impl LinuxLaunchSpec {
             None => (None, program.to_owned()),
         };
 
-        let mut argv = Vec::with_capacity(1 + args.len());
+        let mut argv = Vec::with_capacity(1 + arguments.len());
         argv.push(CString::new(argv0.as_bytes())?);
-        for arg in args {
-            argv.push(CString::new(arg.as_bytes())?);
+        for argument in arguments {
+            argv.push(CString::new(argument.as_bytes())?);
         }
 
         let program_candidates = if private_root.is_some() {
@@ -132,32 +132,36 @@ fn resolve_program_candidates(
     program: &std::ffi::OsStr,
     path_value: Option<&std::ffi::OsStr>,
 ) -> io::Result<Vec<CString>> {
-    let prog_bytes = program.as_bytes();
-    if prog_bytes.contains(&b'/') {
-        return Ok(vec![CString::new(prog_bytes)?]);
+    let program_bytes = program.as_bytes();
+    if program_bytes.contains(&b'/') {
+        return Ok(vec![CString::new(program_bytes)?]);
     }
-    if prog_bytes.is_empty() {
-        return Ok(vec![CString::new(prog_bytes)?]);
+    if program_bytes.is_empty() {
+        return Ok(vec![CString::new(program_bytes)?]);
     }
     let mut candidates = Vec::new();
     if let Some(path) = path_value {
-        for dir in path.as_bytes().split(|&byte| byte == b':') {
-            let base: &[u8] = if dir.is_empty() { b"." } else { dir };
+        for directory in path.as_bytes().split(|&byte| byte == b':') {
+            let base: &[u8] = if directory.is_empty() {
+                b"."
+            } else {
+                directory
+            };
             let needs_slash = !base.ends_with(b"/");
             let mut full =
-                Vec::with_capacity(base.len() + usize::from(needs_slash) + prog_bytes.len());
+                Vec::with_capacity(base.len() + usize::from(needs_slash) + program_bytes.len());
             full.extend_from_slice(base);
             if needs_slash {
                 full.push(b'/');
             }
-            full.extend_from_slice(prog_bytes);
-            if let Ok(cstr) = CString::new(full) {
-                candidates.push(cstr);
+            full.extend_from_slice(program_bytes);
+            if let Ok(path_c_string) = CString::new(full) {
+                candidates.push(path_c_string);
             }
         }
     }
     if candidates.is_empty() {
-        candidates.push(CString::new(prog_bytes)?);
+        candidates.push(CString::new(program_bytes)?);
     }
     Ok(candidates)
 }
@@ -205,7 +209,7 @@ fn trampoline_memfd() -> io::Result<RawFd> {
         Ok(owned)
     });
     match result {
-        Ok(fd) => Ok(fd.as_raw_fd()),
+        Ok(file_descriptor) => Ok(file_descriptor.as_raw_fd()),
         Err(errno) => Err(io::Error::from_raw_os_error(*errno)),
     }
 }
@@ -214,21 +218,31 @@ struct FileActionsGuard(libc::posix_spawn_file_actions_t);
 
 impl FileActionsGuard {
     fn new() -> io::Result<Self> {
-        let mut fa = MaybeUninit::<libc::posix_spawn_file_actions_t>::uninit();
-        // SAFETY: `fa` points to writable aligned storage.
-        let rc = unsafe { libc::posix_spawn_file_actions_init(fa.as_mut_ptr()) };
-        if rc != 0 {
-            return Err(io::Error::from_raw_os_error(rc));
+        let mut file_actions = MaybeUninit::<libc::posix_spawn_file_actions_t>::uninit();
+        // SAFETY: `file_actions` points to writable aligned storage.
+        let return_code = unsafe { libc::posix_spawn_file_actions_init(file_actions.as_mut_ptr()) };
+        if return_code != 0 {
+            return Err(io::Error::from_raw_os_error(return_code));
         }
-        // SAFETY: `posix_spawn_file_actions_init` succeeded and initialized `fa`.
-        Ok(Self(unsafe { fa.assume_init() }))
+        // SAFETY: `posix_spawn_file_actions_init` succeeded and initialized `file_actions`.
+        Ok(Self(unsafe { file_actions.assume_init() }))
     }
 
-    fn add_dup2(&mut self, fd: RawFd, newfd: RawFd) -> io::Result<()> {
+    fn add_dup2(
+        &mut self,
+        file_descriptor: RawFd,
+        destination_descriptor: RawFd,
+    ) -> io::Result<()> {
         // SAFETY: `self.0` was initialized by `posix_spawn_file_actions_init`.
-        let rc = unsafe { libc::posix_spawn_file_actions_adddup2(&raw mut self.0, fd, newfd) };
-        if rc != 0 {
-            Err(io::Error::from_raw_os_error(rc))
+        let return_code = unsafe {
+            libc::posix_spawn_file_actions_adddup2(
+                &raw mut self.0,
+                file_descriptor,
+                destination_descriptor,
+            )
+        };
+        if return_code != 0 {
+            Err(io::Error::from_raw_os_error(return_code))
         } else {
             Ok(())
         }
@@ -248,25 +262,25 @@ struct SpawnAttrGuard(libc::posix_spawnattr_t);
 
 impl SpawnAttrGuard {
     fn new() -> io::Result<Self> {
-        let mut attr = MaybeUninit::<libc::posix_spawnattr_t>::uninit();
-        // SAFETY: `attr` points to writable aligned storage.
-        let rc = unsafe { libc::posix_spawnattr_init(attr.as_mut_ptr()) };
-        if rc != 0 {
-            return Err(io::Error::from_raw_os_error(rc));
+        let mut spawn_attributes = MaybeUninit::<libc::posix_spawnattr_t>::uninit();
+        // SAFETY: `spawn_attributes` points to writable aligned storage.
+        let return_code = unsafe { libc::posix_spawnattr_init(spawn_attributes.as_mut_ptr()) };
+        if return_code != 0 {
+            return Err(io::Error::from_raw_os_error(return_code));
         }
-        // SAFETY: `posix_spawnattr_init` succeeded and initialized `attr`.
-        let mut guard = Self(unsafe { attr.assume_init() });
+        // SAFETY: `posix_spawnattr_init` succeeded and initialized `spawn_attributes`.
+        let mut guard = Self(unsafe { spawn_attributes.assume_init() });
         // SAFETY: `guard.0` is initialized.
-        let rc = unsafe {
+        let return_code = unsafe {
             libc::posix_spawnattr_setflags(&raw mut guard.0, libc::POSIX_SPAWN_SETPGROUP as i16)
         };
-        if rc != 0 {
-            return Err(io::Error::from_raw_os_error(rc));
+        if return_code != 0 {
+            return Err(io::Error::from_raw_os_error(return_code));
         }
         // SAFETY: `guard.0` is initialized.
-        let rc = unsafe { libc::posix_spawnattr_setpgroup(&raw mut guard.0, 0) };
-        if rc != 0 {
-            return Err(io::Error::from_raw_os_error(rc));
+        let return_code = unsafe { libc::posix_spawnattr_setpgroup(&raw mut guard.0, 0) };
+        if return_code != 0 {
+            return Err(io::Error::from_raw_os_error(return_code));
         }
         Ok(guard)
     }
@@ -302,56 +316,61 @@ fn relocate_descriptor_above_reserved(descriptor: OwnedFd) -> io::Result<OwnedFd
 }
 
 fn cloexec_pipe() -> io::Result<(OwnedFd, OwnedFd)> {
-    let mut fds = [-1 as libc::c_int; 2];
-    // SAFETY: `fds` is a valid 2-element array.
-    if unsafe { libc::pipe2(fds.as_mut_ptr(), libc::O_CLOEXEC) } < 0 {
+    let mut file_descriptors = [-1 as libc::c_int; 2];
+    // SAFETY: `file_descriptors` is a valid 2-element array.
+    if unsafe { libc::pipe2(file_descriptors.as_mut_ptr(), libc::O_CLOEXEC) } < 0 {
         return Err(io::Error::last_os_error());
     }
     // SAFETY: `pipe2` returned two newly created owned descriptors.
-    unsafe { Ok((OwnedFd::from_raw_fd(fds[0]), OwnedFd::from_raw_fd(fds[1]))) }
+    unsafe {
+        Ok((
+            OwnedFd::from_raw_fd(file_descriptors[0]),
+            OwnedFd::from_raw_fd(file_descriptors[1]),
+        ))
+    }
 }
 
 impl LinuxTrampolineChild {
-    pub(crate) fn spawn(spec: LinuxLaunchSpec) -> io::Result<Self> {
-        let mfd = trampoline_memfd()?;
-        let memfd_path = CString::new(format!("/proc/self/fd/{mfd}"))?;
+    pub(crate) fn spawn(launch_specification: LinuxLaunchSpec) -> io::Result<Self> {
+        let trampoline_descriptor = trampoline_memfd()?;
+        let memfd_path = CString::new(format!("/proc/self/fd/{trampoline_descriptor}"))?;
 
-        let (child_stdin, parent_stdin) = match spec.stdin {
+        let (child_stdin, parent_stdin) = match launch_specification.stdin {
             LinuxStreamDisposition::Null => {
-                let fd = open(
+                let file_descriptor = open(
                     c"/dev/null",
                     OFlags::RDONLY | OFlags::CLOEXEC,
                     Mode::empty(),
                 )?;
-                (fd, None)
+                (file_descriptor, None)
             }
             LinuxStreamDisposition::Piped => {
                 let (read_end, write_end) = cloexec_pipe()?;
                 (read_end, Some(ChildStdin::from(write_end)))
             }
         };
-        let (child_stdout, parent_stdout) = match spec.stdout {
+        let (child_stdout, parent_stdout) = match launch_specification.stdout {
             LinuxStreamDisposition::Null => {
-                let fd = open(
+                let file_descriptor = open(
                     c"/dev/null",
                     OFlags::WRONLY | OFlags::CLOEXEC,
                     Mode::empty(),
                 )?;
-                (fd, None)
+                (file_descriptor, None)
             }
             LinuxStreamDisposition::Piped => {
                 let (read_end, write_end) = cloexec_pipe()?;
                 (write_end, Some(ChildStdout::from(read_end)))
             }
         };
-        let (child_stderr, parent_stderr) = match spec.stderr {
+        let (child_stderr, parent_stderr) = match launch_specification.stderr {
             LinuxStreamDisposition::Null => {
-                let fd = open(
+                let file_descriptor = open(
                     c"/dev/null",
                     OFlags::WRONLY | OFlags::CLOEXEC,
                     Mode::empty(),
                 )?;
-                (fd, None)
+                (file_descriptor, None)
             }
             LinuxStreamDisposition::Piped => {
                 let (read_end, write_end) = cloexec_pipe()?;
@@ -359,88 +378,90 @@ impl LinuxTrampolineChild {
             }
         };
 
-        let (mut ctrl_parent, ctrl_child) = UnixStream::pair()?;
+        let (mut parent_control_socket, child_control_socket) = UnixStream::pair()?;
 
         // Relocate any child descriptor below `4` so `adddup2(src, 0..=3)`
         // never overwrites an unconsumed source descriptor and clears CLOEXEC on 0..=3.
         let child_stdin = relocate_descriptor_above_reserved(child_stdin)?;
         let child_stdout = relocate_descriptor_above_reserved(child_stdout)?;
         let child_stderr = relocate_descriptor_above_reserved(child_stderr)?;
-        let ctrl_child = relocate_descriptor_above_reserved(ctrl_child.into())?;
+        let child_control_socket = relocate_descriptor_above_reserved(child_control_socket.into())?;
 
-        let mut fa = FileActionsGuard::new()?;
-        fa.add_dup2(child_stdin.as_raw_fd(), 0)?;
-        fa.add_dup2(child_stdout.as_raw_fd(), 1)?;
-        fa.add_dup2(child_stderr.as_raw_fd(), 2)?;
-        fa.add_dup2(ctrl_child.as_raw_fd(), 3)?;
-        let attr = SpawnAttrGuard::new()?;
+        let mut file_actions = FileActionsGuard::new()?;
+        file_actions.add_dup2(child_stdin.as_raw_fd(), 0)?;
+        file_actions.add_dup2(child_stdout.as_raw_fd(), 1)?;
+        file_actions.add_dup2(child_stderr.as_raw_fd(), 2)?;
+        file_actions.add_dup2(child_control_socket.as_raw_fd(), 3)?;
+        let spawn_attributes = SpawnAttrGuard::new()?;
 
-        let argv_ptrs: [*mut libc::c_char; 2] = [
+        let argument_pointers: [*mut libc::c_char; 2] = [
             c"bounded-process-trampoline".as_ptr().cast_mut(),
             std::ptr::null_mut(),
         ];
-        let envp_ptrs: [*mut libc::c_char; 1] = [std::ptr::null_mut()];
-        let mut helper_pid: libc::pid_t = 0;
+        let environment_pointers: [*mut libc::c_char; 1] = [std::ptr::null_mut()];
+        let mut helper_process_id: libc::pid_t = 0;
 
-        // SAFETY: `memfd_path`, `fa.0`, `attr.0`, `argv_ptrs`, and `envp_ptrs`
+        // SAFETY: `memfd_path`, `file_actions.0`, `spawn_attributes.0`, `argument_pointers`, and `environment_pointers`
         // are valid NUL-terminated/initialized arguments for `posix_spawn`.
-        let rc = unsafe {
+        let return_code = unsafe {
             libc::posix_spawn(
-                &raw mut helper_pid,
+                &raw mut helper_process_id,
                 memfd_path.as_ptr(),
-                &raw const fa.0,
-                &raw const attr.0,
-                argv_ptrs.as_ptr(),
-                envp_ptrs.as_ptr(),
+                &raw const file_actions.0,
+                &raw const spawn_attributes.0,
+                argument_pointers.as_ptr(),
+                environment_pointers.as_ptr(),
             )
         };
-        if rc != 0 {
-            return Err(io::Error::from_raw_os_error(rc));
+        if return_code != 0 {
+            return Err(io::Error::from_raw_os_error(return_code));
         }
 
         drop(child_stdin);
         drop(child_stdout);
         drop(child_stderr);
-        drop(ctrl_child);
+        drop(child_control_socket);
 
-        if let Err(error) = send_launch_spec(&mut ctrl_parent, &spec) {
-            drop(ctrl_parent);
-            reap_pid(helper_pid);
+        if let Err(error) =
+            send_launch_specification(&mut parent_control_socket, &launch_specification)
+        {
+            drop(parent_control_socket);
+            reap_pid(helper_process_id);
             return Err(error);
         }
 
         let mut spawn_reply = [0u8; 8];
-        if let Err(error) = ctrl_parent.read_exact(&mut spawn_reply) {
-            drop(ctrl_parent);
-            reap_pid(helper_pid);
+        if let Err(error) = parent_control_socket.read_exact(&mut spawn_reply) {
+            drop(parent_control_socket);
+            reap_pid(helper_process_id);
             return Err(error);
         }
         let reply_kind = i32::from_le_bytes(spawn_reply[0..4].try_into().unwrap());
-        let pid_or_errno = i32::from_le_bytes(spawn_reply[4..8].try_into().unwrap());
+        let process_id_or_errno = i32::from_le_bytes(spawn_reply[4..8].try_into().unwrap());
         if reply_kind != 0 {
-            drop(ctrl_parent);
-            reap_pid(helper_pid);
-            return Err(io::Error::from_raw_os_error(pid_or_errno));
+            drop(parent_control_socket);
+            reap_pid(helper_process_id);
+            return Err(io::Error::from_raw_os_error(process_id_or_errno));
         }
-        if pid_or_errno <= 0 {
-            drop(ctrl_parent);
-            reap_pid(helper_pid);
+        if process_id_or_errno <= 0 {
+            drop(parent_control_socket);
+            reap_pid(helper_process_id);
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
                 "Linux spawn trampoline reported invalid target process id",
             ));
         }
 
-        if let Err(error) = ctrl_parent.set_nonblocking(true) {
-            drop(ctrl_parent);
-            reap_pid(helper_pid);
+        if let Err(error) = parent_control_socket.set_nonblocking(true) {
+            drop(parent_control_socket);
+            reap_pid(helper_process_id);
             return Err(error);
         }
 
         Ok(Self {
-            helper_pid,
-            target_pid: pid_or_errno,
-            ctrl: Some(ctrl_parent),
+            helper_pid: helper_process_id,
+            target_pid: process_id_or_errno,
+            ctrl: Some(parent_control_socket),
             stdin: parent_stdin,
             stdout: parent_stdout,
             stderr: parent_stderr,
@@ -553,11 +574,11 @@ impl Drop for LinuxTrampolineChild {
     }
 }
 
-fn reap_pid(pid: libc::pid_t) {
+fn reap_pid(process_id: libc::pid_t) {
     let mut status = 0;
     loop {
-        // SAFETY: `pid` is our direct child process and `status` is writable.
-        let waited = unsafe { libc::waitpid(pid, &raw mut status, 0) };
+        // SAFETY: `process_id` is our direct child process and `status` is writable.
+        let waited = unsafe { libc::waitpid(process_id, &raw mut status, 0) };
         if waited < 0 && io::Error::last_os_error().kind() == io::ErrorKind::Interrupted {
             continue;
         }
@@ -599,45 +620,57 @@ fn write_cstrings(payload: &mut Vec<u8>, strings: &[CString]) -> io::Result<()> 
     Ok(())
 }
 
-fn send_launch_spec(control_stream: &mut UnixStream, spec: &LinuxLaunchSpec) -> io::Result<()> {
+fn send_launch_specification(
+    control_stream: &mut UnixStream,
+    launch_specification: &LinuxLaunchSpec,
+) -> io::Result<()> {
     let mut launch_payload = Vec::with_capacity(4096);
     write_u32(&mut launch_payload, MAGIC);
 
     let mut flags = 0u32;
-    if spec.create_private_files {
+    if launch_specification.create_private_files {
         flags |= FLAG_CREATE_PRIVATE_FILES;
     }
-    if spec.current_dir.is_some() {
+    if launch_specification.current_dir.is_some() {
         flags |= FLAG_HAS_CURRENT_DIR;
     }
-    if spec.private_root.is_some() {
+    if launch_specification.private_root.is_some() {
         flags |= FLAG_HAS_PRIVATE_ROOT;
     }
     write_u32(&mut launch_payload, flags);
 
-    write_u32(&mut launch_payload, spec.limits.len() as u32);
-    for &(resource, soft_limit, hard_limit) in &spec.limits {
+    write_u32(
+        &mut launch_payload,
+        launch_specification.limits.len() as u32,
+    );
+    for &(resource, soft_limit, hard_limit) in &launch_specification.limits {
         write_i32(&mut launch_payload, resource);
         write_u64(&mut launch_payload, soft_limit);
         write_u64(&mut launch_payload, hard_limit);
     }
 
-    write_cstrings(&mut launch_payload, &spec.program_candidates)?;
-    write_cstrings(&mut launch_payload, &spec.argv)?;
-    write_cstrings(&mut launch_payload, &spec.envp)?;
-    if let Some(dir) = &spec.current_dir {
-        write_bytes(&mut launch_payload, dir.as_bytes())?;
+    write_cstrings(
+        &mut launch_payload,
+        &launch_specification.program_candidates,
+    )?;
+    write_cstrings(&mut launch_payload, &launch_specification.argv)?;
+    write_cstrings(&mut launch_payload, &launch_specification.envp)?;
+    if let Some(directory) = &launch_specification.current_dir {
+        write_bytes(&mut launch_payload, directory.as_bytes())?;
     }
 
-    write_u32(&mut launch_payload, spec.retained_descriptors.len() as u32);
+    write_u32(
+        &mut launch_payload,
+        launch_specification.retained_descriptors.len() as u32,
+    );
     let mut descriptors_to_send: Vec<BorrowedFd<'_>> =
-        Vec::with_capacity(spec.retained_descriptors.len() + 2);
-    for (target_fd, owned_fd) in &spec.retained_descriptors {
-        write_i32(&mut launch_payload, *target_fd);
-        descriptors_to_send.push(owned_fd.as_fd());
+        Vec::with_capacity(launch_specification.retained_descriptors.len() + 2);
+    for (target_descriptor, owned_descriptor) in &launch_specification.retained_descriptors {
+        write_i32(&mut launch_payload, *target_descriptor);
+        descriptors_to_send.push(owned_descriptor.as_fd());
     }
 
-    if let Some(root) = &spec.private_root {
+    if let Some(root) = &launch_specification.private_root {
         let purpose = match root.purpose {
             PrivateFilesystemPurpose::NativeTest => 0_u8,
             PrivateFilesystemPurpose::ReviewedProgram => 1_u8,
@@ -709,14 +742,14 @@ fn send_launch_spec(control_stream: &mut UnixStream, spec: &LinuxLaunchSpec) -> 
     Ok(())
 }
 
-fn build_sorted_env(
+fn build_sorted_environment(
     inherited: impl IntoIterator<Item = (OsString, OsString)>,
-    env_entries: Vec<(OsString, Option<OsString>)>,
+    environment_entries: Vec<(OsString, Option<OsString>)>,
 ) -> Vec<(OsString, OsString)> {
-    let mut env_vars: Vec<(OsString, OsString)> = inherited.into_iter().collect();
-    if env_vars.len() > 1 {
+    let mut environment_variables: Vec<(OsString, OsString)> = inherited.into_iter().collect();
+    if environment_variables.len() > 1 {
         let mut is_strictly_sorted = true;
-        for pair in env_vars.windows(2) {
+        for pair in environment_variables.windows(2) {
             if pair[0].0 >= pair[1].0 {
                 is_strictly_sorted = false;
                 break;
@@ -725,48 +758,58 @@ fn build_sorted_env(
         if !is_strictly_sorted {
             // Stable sort preserves arrival order among duplicate keys so the
             // last occurrence wins, matching `BTreeMap::insert`.
-            env_vars.sort_by(|left, right| left.0.cmp(&right.0));
+            environment_variables.sort_by(|left, right| left.0.cmp(&right.0));
             let mut write_index = 0usize;
-            for read_index in 0..env_vars.len() {
-                if write_index > 0 && env_vars[write_index - 1].0 == env_vars[read_index].0 {
-                    env_vars[write_index - 1] = std::mem::take(&mut env_vars[read_index]);
+            for read_index in 0..environment_variables.len() {
+                if write_index > 0
+                    && environment_variables[write_index - 1].0
+                        == environment_variables[read_index].0
+                {
+                    environment_variables[write_index - 1] =
+                        std::mem::take(&mut environment_variables[read_index]);
                 } else {
                     if write_index != read_index {
-                        env_vars.swap(write_index, read_index);
+                        environment_variables.swap(write_index, read_index);
                     }
                     write_index += 1;
                 }
             }
-            env_vars.truncate(write_index);
+            environment_variables.truncate(write_index);
         }
     }
-    for (name, value) in env_entries {
+    for (name, value) in environment_entries {
         match value {
             Some(override_value) => {
-                if env_vars
+                if environment_variables
                     .last()
                     .is_none_or(|(last_name, _)| last_name.as_os_str() < name.as_os_str())
                 {
-                    env_vars.push((name, override_value));
+                    environment_variables.push((name, override_value));
                 } else {
-                    match search_sorted_by(&env_vars, |(existing_name, _)| {
+                    match search_sorted_by(&environment_variables, |(existing_name, _)| {
                         existing_name.as_os_str().cmp(name.as_os_str())
                     }) {
-                        Ok(existing_index) => env_vars[existing_index].1 = override_value,
-                        Err(insert_index) => env_vars.insert(insert_index, (name, override_value)),
+                        Ok(existing_index) => {
+                            environment_variables[existing_index].1 = override_value
+                        }
+                        Err(insert_index) => {
+                            environment_variables.insert(insert_index, (name, override_value))
+                        }
                     }
                 }
             }
             None => {
-                if let Some(existing_index) = lookup_sorted_by(&env_vars, |(existing_name, _)| {
-                    existing_name.as_os_str().cmp(name.as_os_str())
-                }) {
-                    env_vars.remove(existing_index);
+                if let Some(existing_index) =
+                    lookup_sorted_by(&environment_variables, |(existing_name, _)| {
+                        existing_name.as_os_str().cmp(name.as_os_str())
+                    })
+                {
+                    environment_variables.remove(existing_index);
                 }
             }
         }
     }
-    env_vars
+    environment_variables
 }
 
 fn lookup_sorted_by<T>(
@@ -830,7 +873,7 @@ fn search_sorted_by<T>(
 
 #[cfg(test)]
 mod tests {
-    use super::build_sorted_env;
+    use super::build_sorted_environment;
     use std::ffi::OsString;
 
     fn pair(name: &str, value: &str) -> (OsString, OsString) {
@@ -847,7 +890,7 @@ mod tests {
 
     #[test]
     fn build_sorted_env_keeps_last_duplicate_and_applies_overrides_and_removals() {
-        let env_vars = build_sorted_env(
+        let environment_variables = build_sorted_environment(
             vec![
                 pair("PATH", "/usr/bin"),
                 pair("ALPHA", "first"),
@@ -864,7 +907,7 @@ mod tests {
             ],
         );
         assert_eq!(
-            env_vars,
+            environment_variables,
             vec![
                 pair("ALPHA", "restored"),
                 pair("BETA", "two"),
@@ -877,11 +920,11 @@ mod tests {
 
     #[test]
     fn build_sorted_env_handles_cleared_environment() {
-        let env_vars = build_sorted_env(
+        let environment_variables = build_sorted_environment(
             std::iter::empty(),
             vec![set("B", "2"), set("A", "1"), unset("B"), set("C", "3")],
         );
-        assert_eq!(env_vars, vec![pair("A", "1"), pair("C", "3")]);
+        assert_eq!(environment_variables, vec![pair("A", "1"), pair("C", "3")]);
     }
 
     #[test]

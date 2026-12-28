@@ -22,7 +22,7 @@ impl<'input> SideTableTyper<'input> {
             }
         }
         let mut target_owner_symbol: Option<u32> = None;
-        let mut lowered_trait_args: Vec<TypeId> = Vec::new();
+        let mut lowered_trait_arguments: Vec<TypeId> = Vec::new();
         for &arg in self
             .ast
             .type_references
@@ -31,7 +31,7 @@ impl<'input> SideTableTyper<'input> {
             if let Some(arg_ty) =
                 self.lower_type_reference(arg, conformance.trait_name.source_span())
             {
-                lowered_trait_args.push(arg_ty);
+                lowered_trait_arguments.push(arg_ty);
                 if target_owner_symbol.is_none() {
                     let carrier = self.typed.type_pool.peel_references(arg_ty);
                     if let Some(row) = self.typed.type_pool.row(carrier)
@@ -60,7 +60,7 @@ impl<'input> SideTableTyper<'input> {
         if self.conformance_keys.iter().any(|existing| {
             existing.trait_symbol == trait_symbol
                 && existing.alias_symbol == alias_symbol
-                && existing.argument_types.as_ref() == lowered_trait_args.as_slice()
+                && existing.argument_types.as_ref() == lowered_trait_arguments.as_slice()
         }) {
             self.record_refusal(
                 TypeRefusalKind::ContractMismatch,
@@ -75,13 +75,13 @@ impl<'input> SideTableTyper<'input> {
                     .type_references
                     .type_reference_handles(conformance.trait_arguments),
             );
-            let shared_trait_args: std::sync::Arc<[TypeId]> =
-                std::sync::Arc::from(lowered_trait_args.as_slice());
+            let shared_trait_arguments: std::sync::Arc<[TypeId]> =
+                std::sync::Arc::from(lowered_trait_arguments.as_slice());
             self.conformance_keys.push(ConformanceKeyEntry {
                 lifetimes,
                 trait_symbol,
                 alias_symbol,
-                argument_types: std::sync::Arc::clone(&shared_trait_args),
+                argument_types: std::sync::Arc::clone(&shared_trait_arguments),
             });
             if let Some(alias_sym) = alias_symbol {
                 let mut member_ids = Vec::new();
@@ -145,7 +145,7 @@ impl<'input> SideTableTyper<'input> {
                     ConformanceValueIdentity {
                         trait_symbol,
                         type_param_symbols,
-                        argument_types: shared_trait_args,
+                        argument_types: shared_trait_arguments,
                         members: member_ids.into(),
                     },
                 );
@@ -156,7 +156,7 @@ impl<'input> SideTableTyper<'input> {
             .type_references
             .type_reference_handles(conformance.trait_arguments);
         let trait_bindings = if let Some(schema) = &trait_schema {
-            if lowered_trait_args.len() as u32 != schema.type_param_count {
+            if lowered_trait_arguments.len() as u32 != schema.type_param_count {
                 self.record_refusal(
                     TypeRefusalKind::ContractMismatch,
                     conformance.trait_name.source_span(),
@@ -228,8 +228,9 @@ impl<'input> SideTableTyper<'input> {
                     None,
                 );
             }
-            let raw_args: Vec<u32> = lowered_trait_args.iter().map(|ty| ty.raw()).collect();
-            generic_bindings_for_owner(&self.generic_params, schema.symbol_id, &raw_args)
+            let raw_arguments: Vec<u32> =
+                lowered_trait_arguments.iter().map(|ty| ty.raw()).collect();
+            generic_bindings_for_owner(&self.generic_params, schema.symbol_id, &raw_arguments)
         } else {
             Vec::new()
         };
@@ -248,7 +249,7 @@ impl<'input> SideTableTyper<'input> {
                 | ConformanceMember::Synthesized(machine) => {
                     let member = self.resolved.conformance_member_symbol(conf_sym, ordinal);
                     let member_owner = member.map_or(conf_sym, SymbolId::raw);
-                    let sig_ty = self.lower_machine_signature(machine, member_owner);
+                    let signature_type = self.lower_machine_signature(machine, member_owner);
                     if let Some(member) = member {
                         if let Some(method) = self.lookup_trait_method_by_symbol(
                             trait_symbol,
@@ -256,7 +257,7 @@ impl<'input> SideTableTyper<'input> {
                         ) {
                             self.typed.bind_projected_method(member.raw(), method.id);
                         }
-                        self.bind_symbol_type(member, sig_ty);
+                        self.bind_symbol_type(member, signature_type);
                     }
                     let method_name = std::sync::Arc::<str>::from(machine.name.as_str(self.ast));
 
@@ -265,7 +266,7 @@ impl<'input> SideTableTyper<'input> {
                             conformance_symbol: conf_sym,
                             inherited: None,
                             name: method_name.clone(),
-                            signature: sig_ty,
+                            signature: signature_type,
                             effects: MethodEffects {
                                 blocks: machine.block_modality,
                                 suspends: machine.suspend_modality,
@@ -300,12 +301,12 @@ impl<'input> SideTableTyper<'input> {
                             Some(alias) => format!("{alias}::{method_name}"),
                             None => method_name.as_ref().to_owned(),
                         };
-                        if !self.signatures_compatible(substituted_expected, sig_ty) {
+                        if !self.signatures_compatible(substituted_expected, signature_type) {
                             self.record_diagnostic(
                                 TypeRefusalKind::ContractMismatch,
                                 machine.name.source_span(),
                                 Some(substituted_expected),
-                                Some(sig_ty),
+                                Some(signature_type),
                                 "conformance member signature differs from its requirement"
                                     .to_owned(),
                             );
@@ -317,7 +318,7 @@ impl<'input> SideTableTyper<'input> {
                             &implementation_label,
                             &method_name,
                             substituted_expected,
-                            sig_ty,
+                            signature_type,
                         );
                         if let Some(clause) = self.conformance_member_requires_violation(
                             expected_method.signature_handle,
@@ -327,7 +328,7 @@ impl<'input> SideTableTyper<'input> {
                                 TypeRefusalKind::ContractMismatch,
                                 machine.name.source_span(),
                                 Some(substituted_expected),
-                                Some(sig_ty),
+                                Some(signature_type),
                                 format!(
                                     "cannot prove that requirement `{method_name}` implies `{clause}` required by implementation `{implementation_label}`"
                                 ),
@@ -342,19 +343,19 @@ impl<'input> SideTableTyper<'input> {
                                 TypeRefusalKind::ContractMismatch,
                                 machine.name.source_span(),
                                 Some(substituted_expected),
-                                Some(sig_ty),
+                                Some(signature_type),
                             );
                         }
                     }
 
-                    let owner =
-                        target_owner_symbol.or_else(|| self.first_parameter_data_owner(sig_ty));
+                    let owner = target_owner_symbol
+                        .or_else(|| self.first_parameter_data_owner(signature_type));
                     if let Some(owner_symbol) = owner {
                         self.attached_methods.push(AttachedMethodEntry {
                             owner_symbol,
                             method_name,
                             method_symbol: None,
-                            signature_type: sig_ty,
+                            signature_type,
                             generic_owner_symbol: Some(conf_sym),
                         });
                     }
@@ -393,10 +394,15 @@ impl<'input> SideTableTyper<'input> {
                             let target_info =
                                 self.resolved.selected_machine(member).and_then(|target| {
                                     let machine = self.root_machine_by_symbol(target)?;
-                                    let sig_ty = self.symbol_type(target).unwrap_or_else(|| {
-                                        self.lower_machine_signature(machine, target.raw())
-                                    });
-                                    Some((target.raw(), machine.type_parameters.len(), sig_ty))
+                                    let signature_type =
+                                        self.symbol_type(target).unwrap_or_else(|| {
+                                            self.lower_machine_signature(machine, target.raw())
+                                        });
+                                    Some((
+                                        target.raw(),
+                                        machine.type_parameters.len(),
+                                        signature_type,
+                                    ))
                                 });
                             let matched: Vec<_> =
                                 if let Some((target_raw, target_tp_len, target_sig_ty)) =
@@ -406,18 +412,19 @@ impl<'input> SideTableTyper<'input> {
                                         .iter()
                                         .copied()
                                         .filter(|&(_, cand_sig, cand_handle, cand_gen_owner)| {
-                                            let sig_def =
+                                            let signature_def =
                                                 self.ast.items.state_signature(cand_handle);
-                                            if sig_def.type_parameters.len() != target_tp_len {
+                                            if signature_def.type_parameters.len() != target_tp_len
+                                            {
                                                 return false;
                                             }
-                                            let expected_sig = substitute_type(
+                                            let expected_signature = substitute_type(
                                                 &mut self.typed.type_pool,
                                                 cand_sig,
                                                 &trait_bindings,
                                             );
                                             self.types_match_modulo_method_generics(
-                                                expected_sig,
+                                                expected_signature,
                                                 target_sig_ty,
                                                 cand_gen_owner,
                                                 target_raw,
@@ -469,7 +476,7 @@ impl<'input> SideTableTyper<'input> {
                                 self.pending_selection_checks.push((
                                     source_conf,
                                     required_trait_sym,
-                                    std::sync::Arc::from(lowered_trait_args.as_slice()),
+                                    std::sync::Arc::from(lowered_trait_arguments.as_slice()),
                                     requirement.source_span(),
                                 ));
                             } else if let Some(machine) = self.root_machine_by_symbol(target) {
@@ -535,7 +542,7 @@ impl<'input> SideTableTyper<'input> {
                             );
                             let application = self.typed.type_pool.intern_generic_instance(
                                 schema.symbol_id,
-                                &lowered_trait_args
+                                &lowered_trait_arguments
                                     .iter()
                                     .map(|ty| ty.raw())
                                     .collect::<Vec<_>>(),
@@ -577,29 +584,38 @@ impl<'input> SideTableTyper<'input> {
             next_member_index += schema.methods.len();
             if alias_symbol.is_some() {
                 let mut parent_queue: Vec<(u32, Vec<TypeId>)> =
-                    vec![(schema.symbol_id, lowered_trait_args.clone())];
+                    vec![(schema.symbol_id, lowered_trait_arguments.clone())];
                 let mut visited_traits: Vec<u32> = vec![schema.symbol_id];
                 let mut cursor = 0usize;
-                while let Some((cur_trait_sym, cur_args)) = parent_queue.get(cursor).cloned() {
+                while let Some((current_trait_symbol, current_trait_arguments)) =
+                    parent_queue.get(cursor).cloned()
+                {
                     cursor += 1;
-                    let Some(cur_schema) = self.find_trait_schema(cur_trait_sym).cloned() else {
+                    let Some(current_trait_schema) =
+                        self.find_trait_schema(current_trait_symbol).cloned()
+                    else {
                         continue;
                     };
-                    let Item::Trait(cur_def) = self.ast.items.item(cur_schema.declaration) else {
+                    let Item::Trait(current_trait_definition) =
+                        self.ast.items.item(current_trait_schema.declaration)
+                    else {
                         continue;
                     };
-                    let cur_raw_args: Vec<u32> =
-                        cur_args.iter().map(|type_arg| type_arg.raw()).collect();
-                    let cur_bindings = generic_bindings_for_owner(
+                    let current_trait_argument_ids: Vec<u32> = current_trait_arguments
+                        .iter()
+                        .map(|type_arg| type_arg.raw())
+                        .collect();
+                    let current_trait_bindings = generic_bindings_for_owner(
                         &self.generic_params,
-                        cur_trait_sym,
-                        &cur_raw_args,
+                        current_trait_symbol,
+                        &current_trait_argument_ids,
                     );
-                    let saved_cur_g = self.push_existing_owner_generic_params(cur_trait_sym);
+                    let previous_generic_parameter_count =
+                        self.push_existing_owner_generic_params(current_trait_symbol);
                     let parent_refs: Vec<TypeReferenceHandle> = self
                         .ast
                         .type_references
-                        .type_reference_handles(cur_def.parents)
+                        .type_reference_handles(current_trait_definition.parents)
                         .to_vec();
                     for parent_ref in parent_refs {
                         let Some(parent_sym) =
@@ -611,7 +627,7 @@ impl<'input> SideTableTyper<'input> {
                             continue;
                         }
                         visited_traits.push(parent_sym.raw());
-                        let parent_args: Vec<TypeId> =
+                        let parent_arguments: Vec<TypeId> =
                             match self.ast.type_references.type_reference(parent_ref) {
                                 TypeReferenceNode::Generic { arguments, .. } => self
                                     .ast
@@ -626,7 +642,7 @@ impl<'input> SideTableTyper<'input> {
                                         Some(substitute_type(
                                             &mut self.typed.type_pool,
                                             lowered,
-                                            &cur_bindings,
+                                            &current_trait_bindings,
                                         ))
                                     })
                                     .collect(),
@@ -645,8 +661,10 @@ impl<'input> SideTableTyper<'input> {
                         if let Some(parent_schema) =
                             self.find_trait_schema(parent_sym.raw()).cloned()
                         {
-                            let parent_raw: Vec<u32> =
-                                parent_args.iter().map(|type_arg| type_arg.raw()).collect();
+                            let parent_raw: Vec<u32> = parent_arguments
+                                .iter()
+                                .map(|type_arg| type_arg.raw())
+                                .collect();
                             let parent_bindings = generic_bindings_for_owner(
                                 &self.generic_params,
                                 parent_sym.raw(),
@@ -716,9 +734,10 @@ impl<'input> SideTableTyper<'input> {
                             }
                             next_member_index += parent_schema.methods.len();
                         }
-                        parent_queue.push((parent_sym.raw(), parent_args));
+                        parent_queue.push((parent_sym.raw(), parent_arguments));
                     }
-                    self.active_generic_params.truncate(saved_cur_g);
+                    self.active_generic_params
+                        .truncate(previous_generic_parameter_count);
                 }
             }
         }

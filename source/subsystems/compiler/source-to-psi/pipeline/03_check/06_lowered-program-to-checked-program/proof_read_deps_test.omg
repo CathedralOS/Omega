@@ -1,30 +1,30 @@
-use proof_read_deps.omg as prd;
+use proof_read_deps.omg;
 use check_lowered.omg as checker;
 use fixture_types.omg;
-use {lowered_program_names}/lowered_program_ir.omg as ir;
+use {lowered_program_names}/lowered_program_ir.omg as lowered_program;
 use {lowered_program_names}/lowered_types.omg as types;
 use {checked_program}/checked_program_verdict.omg as checks;
-use {omega_arena}/csr_table.omg as csr;
+use {omega_arena}/csr_table.omg;
 use {omega_arena}/epoch_marks.omg as marks;
-use {system}/virtual_memory/virtual_memory.omg as vm;
+use {system}/virtual_memory/virtual_memory.omg;
 
 machine s06_test_make_program(
-) -> |ir|::LoweredProgram
-    reaches |vm|::OsPageMemory
+) -> |lowered_program|::LoweredProgram
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    let outcome: |ir|::LoweredProgram = match |ir|::lowered_program_create() {
-        |ir|::LoweredProgramCreateOutcome::Failed -> {
+    let outcome: |lowered_program|::LoweredProgram = match |lowered_program|::lowered_program_create() {
+        |lowered_program|::LoweredProgramCreateOutcome::Failed -> {
             crash Trap;
         },
-        |ir|::LoweredProgramCreateOutcome::Ok { program } -> move program
+        |lowered_program|::LoweredProgramCreateOutcome::Ok { program } -> move program
     };
     outcome
 }
 
 machine s06_test_make_verdict(
 ) -> |checks|::CheckedProgramVerdict
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     let outcome: |checks|::CheckedProgramVerdict = match |checks|::verdict_create() {
@@ -38,7 +38,7 @@ machine s06_test_make_verdict(
 
 public trait ProofReadDepsTests {
     machine run()
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
         crashes? Trap;
 }
 
@@ -47,7 +47,7 @@ machine require_true(
 )
     crashes? Trap
     ensures condition
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     transition condition {
         true -> {},
@@ -60,32 +60,32 @@ machine require_true(
 public machine test_proof_read_deps_body_vs_abi_invalidation_and_refusals()
     satisfies ProofReadDepsTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     // Machines: A = 0, B = 1, C = 2, D = 3 (unrelated).
     // Call/read chain: A reads B, B reads C (with duplicate reads deduped in O(1)).
     mutable seen_marks: [u32; 8] = zero_value::<[u32; 8]>();
-    mutable edges: [|prd|::ProofReadEdge; 8] = zero_value::<[|prd|::ProofReadEdge; 8]>();
-    mutable recorder: |prd|::ProofReadRecorder = |prd|::proof_read_init(4u32, @mutable seen_marks[..]);
+    mutable edges: [|proof_read_deps|::ProofReadEdge; 8] = zero_value::<[|proof_read_deps|::ProofReadEdge; 8]>();
+    mutable recorder: |proof_read_deps|::ProofReadRecorder = |proof_read_deps|::proof_read_init(4u32, @mutable seen_marks[..]);
 
-    require_true(|prd|::proof_read_begin_machine(@mutable recorder, @mutable seen_marks[..], 0u32) == |prd|::READ_DEP_OK);
-    require_true(|prd|::proof_read_record(@mutable recorder, @mutable seen_marks[..], @mutable edges[..], 1u32) == |prd|::READ_DEP_OK);
-    require_true(|prd|::proof_read_record(@mutable recorder, @mutable seen_marks[..], @mutable edges[..], 1u32) == |prd|::READ_DEP_OK);
-    require_true(|prd|::proof_read_begin_machine(@mutable recorder, @mutable seen_marks[..], 1u32) == |prd|::READ_DEP_OK);
-    require_true(|prd|::proof_read_record(@mutable recorder, @mutable seen_marks[..], @mutable edges[..], 2u32) == |prd|::READ_DEP_OK);
-    require_true(|prd|::proof_read_record(@mutable recorder, @mutable seen_marks[..], @mutable edges[..], 2u32) == |prd|::READ_DEP_OK);
-    require_true(|prd|::proof_read_begin_machine(@mutable recorder, @mutable seen_marks[..], 2u32) == |prd|::READ_DEP_OK);
-    require_true(|prd|::proof_read_begin_machine(@mutable recorder, @mutable seen_marks[..], 3u32) == |prd|::READ_DEP_OK);
+    require_true(|proof_read_deps|::proof_read_begin_machine(@mutable recorder, @mutable seen_marks[..], 0u32) == |proof_read_deps|::READ_DEP_OK);
+    require_true(|proof_read_deps|::proof_read_record(@mutable recorder, @mutable seen_marks[..], @mutable edges[..], 1u32) == |proof_read_deps|::READ_DEP_OK);
+    require_true(|proof_read_deps|::proof_read_record(@mutable recorder, @mutable seen_marks[..], @mutable edges[..], 1u32) == |proof_read_deps|::READ_DEP_OK);
+    require_true(|proof_read_deps|::proof_read_begin_machine(@mutable recorder, @mutable seen_marks[..], 1u32) == |proof_read_deps|::READ_DEP_OK);
+    require_true(|proof_read_deps|::proof_read_record(@mutable recorder, @mutable seen_marks[..], @mutable edges[..], 2u32) == |proof_read_deps|::READ_DEP_OK);
+    require_true(|proof_read_deps|::proof_read_record(@mutable recorder, @mutable seen_marks[..], @mutable edges[..], 2u32) == |proof_read_deps|::READ_DEP_OK);
+    require_true(|proof_read_deps|::proof_read_begin_machine(@mutable recorder, @mutable seen_marks[..], 2u32) == |proof_read_deps|::READ_DEP_OK);
+    require_true(|proof_read_deps|::proof_read_begin_machine(@mutable recorder, @mutable seen_marks[..], 3u32) == |proof_read_deps|::READ_DEP_OK);
     require_true(recorder.edge_count == 2u32);
 
     // Out-of-range callee fails closed.
-    require_true(|prd|::proof_read_record(@mutable recorder, @mutable seen_marks[..], @mutable edges[..], 4u32) == |prd|::READ_DEP_ERR_BAD_MACHINE);
+    require_true(|proof_read_deps|::proof_read_record(@mutable recorder, @mutable seen_marks[..], @mutable edges[..], 4u32) == |proof_read_deps|::READ_DEP_ERR_BAD_MACHINE);
 
     // Finalize reverse-caller CSR: 0 -> [], 1 -> [0], 2 -> [1], 3 -> [].
     mutable rev_offsets: [u32; 5] = zero_value::<[u32; 5]>();
     mutable rev_cursors: [u32; 4] = zero_value::<[u32; 4]>();
     mutable rev_items: [u32; 4] = zero_value::<[u32; 4]>();
-    let fin: |prd|::ProofReadFinalizeResult = |prd|::proof_read_finalize_reverse_csr(
+    let proof_read_finalize_result: |proof_read_deps|::ProofReadFinalizeResult = |proof_read_deps|::proof_read_finalize_reverse_csr(
         4u32,
         @edges[..],
         recorder.edge_count,
@@ -93,110 +93,120 @@ public machine test_proof_read_deps_body_vs_abi_invalidation_and_refusals()
         @mutable rev_cursors[..],
         @mutable rev_items[..]
     );
-    require_true(fin.status == |prd|::READ_DEP_OK && fin.rev_csr.row_count == 4u32 && fin.rev_csr.item_count == 2u32);
-    let r2: |csr|::CsrRowRange = |csr|::csr_row_range(@fin.rev_csr, @rev_offsets[..], rev_items.length, 2u32);
-    require_true(r2.valid && r2.start == 1u64 && r2.end == 2u64 && rev_items[1u64] == 1u32);
-    let second_value: |csr|::CsrRowRange = |csr|::csr_row_range(@fin.rev_csr, @rev_offsets[..], rev_items.length, 1u32);
-    require_true(second_value.valid && second_value.start == 0u64 && second_value.end == 1u64 && rev_items[0u64] == 0u32);
+    require_true(proof_read_finalize_result.status == |proof_read_deps|::READ_DEP_OK && proof_read_finalize_result.rev_csr.row_count == 4u32 && proof_read_finalize_result.rev_csr.item_count == 2u32);
+    let first_csr_row_range: |csr_table|::CsrRowRange = |csr_table|::csr_row_range(
+        @proof_read_finalize_result.rev_csr,
+        @rev_offsets[..],
+        rev_items.length,
+        2u32
+    );
+    require_true(first_csr_row_range.valid && first_csr_row_range.start == 1u64 && first_csr_row_range.end == 2u64 && rev_items[1u64] == 1u32);
+    let second_csr_row_range: |csr_table|::CsrRowRange = |csr_table|::csr_row_range(
+        @proof_read_finalize_result.rev_csr,
+        @rev_offsets[..],
+        rev_items.length,
+        1u32
+    );
+    require_true(second_csr_row_range.valid && second_csr_row_range.start == 0u64 && second_csr_row_range.end == 1u64 && rev_items[0u64] == 0u32);
 
-    let d_a: |prd|::ProofMachineDigest = |prd|::ProofMachineDigest {
+    let d_a: |proof_read_deps|::ProofMachineDigest = |proof_read_deps|::ProofMachineDigest {
         abi_hash_lo: 10u64,
         abi_hash_hi: 1u64,
         body_hash_lo: 100u64,
         body_hash_hi: 1u64
     };
-    let d_b: |prd|::ProofMachineDigest = |prd|::ProofMachineDigest {
+    let d_b: |proof_read_deps|::ProofMachineDigest = |proof_read_deps|::ProofMachineDigest {
         abi_hash_lo: 20u64,
         abi_hash_hi: 2u64,
         body_hash_lo: 200u64,
         body_hash_hi: 2u64
     };
-    let d_c: |prd|::ProofMachineDigest = |prd|::ProofMachineDigest {
+    let d_c: |proof_read_deps|::ProofMachineDigest = |proof_read_deps|::ProofMachineDigest {
         abi_hash_lo: 30u64,
         abi_hash_hi: 3u64,
         body_hash_lo: 300u64,
         body_hash_hi: 3u64
     };
-    let d_d: |prd|::ProofMachineDigest = |prd|::ProofMachineDigest {
+    let d_d: |proof_read_deps|::ProofMachineDigest = |proof_read_deps|::ProofMachineDigest {
         abi_hash_lo: 40u64,
         abi_hash_hi: 4u64,
         body_hash_lo: 400u64,
         body_hash_hi: 4u64
     };
-    let d_c_body: |prd|::ProofMachineDigest = |prd|::ProofMachineDigest {
+    let d_c_body: |proof_read_deps|::ProofMachineDigest = |proof_read_deps|::ProofMachineDigest {
         abi_hash_lo: 30u64,
         abi_hash_hi: 3u64,
         body_hash_lo: 301u64,
         body_hash_hi: 3u64
     };
-    let d_c_abi: |prd|::ProofMachineDigest = |prd|::ProofMachineDigest {
+    let d_c_abi: |proof_read_deps|::ProofMachineDigest = |proof_read_deps|::ProofMachineDigest {
         abi_hash_lo: 31u64,
         abi_hash_hi: 3u64,
         body_hash_lo: 301u64,
         body_hash_hi: 3u64
     };
 
-    let prior: [|prd|::ProofMachineDigest; 4] = [d_a, d_b, d_c, d_d];
-    let cur_body: [|prd|::ProofMachineDigest; 4] = [d_a, d_b, d_c_body, d_d];
-    let cur_abi: [|prd|::ProofMachineDigest; 4] = [d_a, d_b, d_c_abi, d_d];
+    let prior: [|proof_read_deps|::ProofMachineDigest; 4] = [d_a, d_b, d_c, d_d];
+    let cur_body: [|proof_read_deps|::ProofMachineDigest; 4] = [d_a, d_b, d_c_body, d_d];
+    let cur_abi: [|proof_read_deps|::ProofMachineDigest; 4] = [d_a, d_b, d_c_abi, d_d];
 
     mutable dirty_marks: [u32; 8] = zero_value::<[u32; 8]>();
     mutable dirty_hdr: |marks|::EpochMarksHeader = |marks|::epoch_marks_init(@mutable dirty_marks[..], 4u64);
     mutable work_stack: [u32; 8] = zero_value::<[u32; 8]>();
 
     // 1. Positive twin: unchanged inputs reuse all 4 machines.
-    let same: |prd|::ProofRecheckSummary = |prd|::proof_read_compute_recheck_set(
+    let same: |proof_read_deps|::ProofRecheckSummary = |proof_read_deps|::proof_read_compute_recheck_set(
         4u32,
         @prior[..],
         @prior[..],
-        @fin.rev_csr,
+        @proof_read_finalize_result.rev_csr,
         @rev_offsets[..],
         @rev_items[..],
         @mutable dirty_hdr,
         @mutable dirty_marks[..],
         @mutable work_stack[..]
     );
-    require_true(same.status == |prd|::READ_DEP_OK && same.unchanged_count == 4u32 && same.recheck_count == 0u32);
+    require_true(same.status == |proof_read_deps|::READ_DEP_OK && same.unchanged_count == 4u32 && same.recheck_count == 0u32);
 
     // 2. Body-only edit on C: rechecks ONLY C (A, B, D untouched).
-    let body_res: |prd|::ProofRecheckSummary = |prd|::proof_read_compute_recheck_set(
+    let body_result: |proof_read_deps|::ProofRecheckSummary = |proof_read_deps|::proof_read_compute_recheck_set(
         4u32,
         @prior[..],
         @cur_body[..],
-        @fin.rev_csr,
+        @proof_read_finalize_result.rev_csr,
         @rev_offsets[..],
         @rev_items[..],
         @mutable dirty_hdr,
         @mutable dirty_marks[..],
         @mutable work_stack[..]
     );
-    require_true(body_res.status == |prd|::READ_DEP_OK && body_res.recheck_count == 1u32 && body_res.unchanged_count == 3u32);
-    require_true(!|prd|::proof_read_needs_recheck(@dirty_hdr, @dirty_marks[..], 0u32));
-    require_true(!|prd|::proof_read_needs_recheck(@dirty_hdr, @dirty_marks[..], 1u32));
-    require_true(|prd|::proof_read_needs_recheck(@dirty_hdr, @dirty_marks[..], 2u32));
-    require_true(!|prd|::proof_read_needs_recheck(@dirty_hdr, @dirty_marks[..], 3u32));
+    require_true(body_result.status == |proof_read_deps|::READ_DEP_OK && body_result.recheck_count == 1u32 && body_result.unchanged_count == 3u32);
+    require_true(!|proof_read_deps|::proof_read_needs_recheck(@dirty_hdr, @dirty_marks[..], 0u32));
+    require_true(!|proof_read_deps|::proof_read_needs_recheck(@dirty_hdr, @dirty_marks[..], 1u32));
+    require_true(|proof_read_deps|::proof_read_needs_recheck(@dirty_hdr, @dirty_marks[..], 2u32));
+    require_true(!|proof_read_deps|::proof_read_needs_recheck(@dirty_hdr, @dirty_marks[..], 3u32));
 
     // 3. ABI edit on C: invalidates C, B, and A via reverse-caller CSR while leaving D untouched.
-    let abi_res: |prd|::ProofRecheckSummary = |prd|::proof_read_compute_recheck_set(
+    let abi_result: |proof_read_deps|::ProofRecheckSummary = |proof_read_deps|::proof_read_compute_recheck_set(
         4u32,
         @prior[..],
         @cur_abi[..],
-        @fin.rev_csr,
+        @proof_read_finalize_result.rev_csr,
         @rev_offsets[..],
         @rev_items[..],
         @mutable dirty_hdr,
         @mutable dirty_marks[..],
         @mutable work_stack[..]
     );
-    require_true(abi_res.status == |prd|::READ_DEP_OK && abi_res.recheck_count == 3u32 && abi_res.unchanged_count == 1u32);
-    require_true(|prd|::proof_read_needs_recheck(@dirty_hdr, @dirty_marks[..], 0u32));
-    require_true(|prd|::proof_read_needs_recheck(@dirty_hdr, @dirty_marks[..], 1u32));
-    require_true(|prd|::proof_read_needs_recheck(@dirty_hdr, @dirty_marks[..], 2u32));
-    require_true(!|prd|::proof_read_needs_recheck(@dirty_hdr, @dirty_marks[..], 3u32));
+    require_true(abi_result.status == |proof_read_deps|::READ_DEP_OK && abi_result.recheck_count == 3u32 && abi_result.unchanged_count == 1u32);
+    require_true(|proof_read_deps|::proof_read_needs_recheck(@dirty_hdr, @dirty_marks[..], 0u32));
+    require_true(|proof_read_deps|::proof_read_needs_recheck(@dirty_hdr, @dirty_marks[..], 1u32));
+    require_true(|proof_read_deps|::proof_read_needs_recheck(@dirty_hdr, @dirty_marks[..], 2u32));
+    require_true(!|proof_read_deps|::proof_read_needs_recheck(@dirty_hdr, @dirty_marks[..], 3u32));
 
     // 4. Negative twin: malformed CSR fails closed by marking all 4 machines dirty.
-    let bad_csr: |csr|::CsrHeader = |csr|::CsrHeader { row_count: 2u32, item_count: 2u32 };
-    let bad_res: |prd|::ProofRecheckSummary = |prd|::proof_read_compute_recheck_set(
+    let bad_csr: |csr_table|::CsrHeader = |csr_table|::CsrHeader { row_count: 2u32, item_count: 2u32 };
+    let invalid_result: |proof_read_deps|::ProofRecheckSummary = |proof_read_deps|::proof_read_compute_recheck_set(
         4u32,
         @prior[..],
         @prior[..],
@@ -207,25 +217,25 @@ public machine test_proof_read_deps_body_vs_abi_invalidation_and_refusals()
         @mutable dirty_marks[..],
         @mutable work_stack[..]
     );
-    require_true(bad_res.status == |prd|::READ_DEP_ERR_CSR_INVALID && bad_res.recheck_count == 4u32 && bad_res.unchanged_count == 0u32);
+    require_true(invalid_result.status == |proof_read_deps|::READ_DEP_ERR_CSR_INVALID && invalid_result.recheck_count == 4u32 && invalid_result.unchanged_count == 0u32);
 }
 
 public machine test_live_stage06_captures_real_proof_read_deps_csr()
     satisfies ProofReadDepsTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     // 3 real machines: 0 = callee(u64), 1 = caller() calling callee twice, 2 = unrelated().
-    mutable program: |ir|::LoweredProgram = s06_test_make_program();
+    mutable program: |lowered_program|::LoweredProgram = s06_test_make_program();
     |fixture_types|::seed(@mutable program.types);
-    |ir|::init_lowered_program(@mutable program);
-    require_true(|ir|::append_local(@mutable program, 1u32, |types|::TYPE_U64, true, false) == 1u32);
-    let callee_entry: u32 = |ir|::append_block(@mutable program);
-    |ir|::set_block_terminator(@mutable program, callee_entry, |ir|::TERM_RETURN, 0u32, 0u32, 0u32, 0u32);
-    _ = |ir|::set_machines_at(
+    |lowered_program|::init_lowered_program(@mutable program);
+    require_true(|lowered_program|::append_local(@mutable program, 1u32, |types|::TYPE_U64, true, false) == 1u32);
+    let callee_entry: u32 = |lowered_program|::append_block(@mutable program);
+    |lowered_program|::set_block_terminator(@mutable program, callee_entry, |lowered_program|::TERM_RETURN, 0u32, 0u32, 0u32, 0u32);
+    _ = |lowered_program|::set_machines_at(
         @mutable program,
         0u64,
-        |ir|::LoweredMachine {
+        |lowered_program|::LoweredMachine {
             sym_id: 1u32,
             spec_id: 1u32,
             param_count: 1u32,
@@ -238,18 +248,34 @@ public machine test_live_stage06_captures_real_proof_read_deps_csr()
         }
     );
 
-    let caller_entry: u32 = |ir|::append_block(@mutable program);
-    let arg_one: u32 = |ir|::append_inst(@mutable program, caller_entry, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, 1u64);
-    let arg_two: u32 = |ir|::append_inst(@mutable program, caller_entry, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, 2u64);
-    require_true(|ir|::append_arg(@mutable program, arg_one));
-    require_true(|ir|::append_arg(@mutable program, arg_two));
-    _ = |ir|::append_inst(@mutable program, caller_entry, |ir|::OP_CALL, |types|::TYPE_UNIT, 1u32, 0u32, 1u64);
-    _ = |ir|::append_inst(@mutable program, caller_entry, |ir|::OP_CALL, |types|::TYPE_UNIT, 1u32, 1u32, 1u64);
-    |ir|::set_block_terminator(@mutable program, caller_entry, |ir|::TERM_RETURN, 0u32, 0u32, 0u32, 0u32);
-    _ = |ir|::set_machines_at(
+    let caller_entry: u32 = |lowered_program|::append_block(@mutable program);
+    let one_constant: u32 = |lowered_program|::append_inst(
+        @mutable program,
+        caller_entry,
+        |lowered_program|::OP_CONST_UINT,
+        |types|::TYPE_U64,
+        0u32,
+        0u32,
+        1u64
+    );
+    let two_constant: u32 = |lowered_program|::append_inst(
+        @mutable program,
+        caller_entry,
+        |lowered_program|::OP_CONST_UINT,
+        |types|::TYPE_U64,
+        0u32,
+        0u32,
+        2u64
+    );
+    require_true(|lowered_program|::append_arg(@mutable program, one_constant));
+    require_true(|lowered_program|::append_arg(@mutable program, two_constant));
+    _ = |lowered_program|::append_inst(@mutable program, caller_entry, |lowered_program|::OP_CALL, |types|::TYPE_UNIT, 1u32, 0u32, 1u64);
+    _ = |lowered_program|::append_inst(@mutable program, caller_entry, |lowered_program|::OP_CALL, |types|::TYPE_UNIT, 1u32, 1u32, 1u64);
+    |lowered_program|::set_block_terminator(@mutable program, caller_entry, |lowered_program|::TERM_RETURN, 0u32, 0u32, 0u32, 0u32);
+    _ = |lowered_program|::set_machines_at(
         @mutable program,
         1u64,
-        |ir|::LoweredMachine {
+        |lowered_program|::LoweredMachine {
             sym_id: 2u32,
             spec_id: 2u32,
             param_start: 1u32,
@@ -262,12 +288,12 @@ public machine test_live_stage06_captures_real_proof_read_deps_csr()
         }
     );
 
-    let unrelated_entry: u32 = |ir|::append_block(@mutable program);
-    |ir|::set_block_terminator(@mutable program, unrelated_entry, |ir|::TERM_RETURN, 0u32, 0u32, 0u32, 0u32);
-    _ = |ir|::set_machines_at(
+    let unrelated_entry: u32 = |lowered_program|::append_block(@mutable program);
+    |lowered_program|::set_block_terminator(@mutable program, unrelated_entry, |lowered_program|::TERM_RETURN, 0u32, 0u32, 0u32, 0u32);
+    _ = |lowered_program|::set_machines_at(
         @mutable program,
         2u64,
-        |ir|::LoweredMachine {
+        |lowered_program|::LoweredMachine {
             sym_id: 3u32,
             spec_id: 3u32,
             param_start: 1u32,
@@ -285,7 +311,7 @@ public machine test_live_stage06_captures_real_proof_read_deps_csr()
     mutable rev_offsets: [u32; 4] = zero_value::<[u32; 4]>();
     mutable rev_cursors: [u32; 3] = zero_value::<[u32; 3]>();
     mutable rev_items: [u32; 4] = zero_value::<[u32; 4]>();
-    let fin: |prd|::ProofReadFinalizeResult = |checker|::check_lowered_program_with_deps(
+    let proof_read_finalize_result: |proof_read_deps|::ProofReadFinalizeResult = |checker|::check_lowered_program_with_deps(
         @program,
         @mutable verdict,
         @mutable rev_offsets[..],
@@ -293,13 +319,13 @@ public machine test_live_stage06_captures_real_proof_read_deps_csr()
         @mutable rev_items[..]
     );
     require_true(verdict.admitted);
-    require_true(fin.status == |prd|::READ_DEP_OK && fin.rev_csr.row_count == 3u32 && fin.rev_csr.item_count == 1u32);
-    let r_callee: |csr|::CsrRowRange = |csr|::csr_row_range(@fin.rev_csr, @rev_offsets[..], rev_items.length, 0u32);
-    let r_caller: |csr|::CsrRowRange = |csr|::csr_row_range(@fin.rev_csr, @rev_offsets[..], rev_items.length, 1u32);
-    let r_unrelated: |csr|::CsrRowRange = |csr|::csr_row_range(@fin.rev_csr, @rev_offsets[..], rev_items.length, 2u32);
+    require_true(proof_read_finalize_result.status == |proof_read_deps|::READ_DEP_OK && proof_read_finalize_result.rev_csr.row_count == 3u32 && proof_read_finalize_result.rev_csr.item_count == 1u32);
+    let r_callee: |csr_table|::CsrRowRange = |csr_table|::csr_row_range(@proof_read_finalize_result.rev_csr, @rev_offsets[..], rev_items.length, 0u32);
+    let r_caller: |csr_table|::CsrRowRange = |csr_table|::csr_row_range(@proof_read_finalize_result.rev_csr, @rev_offsets[..], rev_items.length, 1u32);
+    let r_unrelated: |csr_table|::CsrRowRange = |csr_table|::csr_row_range(@proof_read_finalize_result.rev_csr, @rev_offsets[..], rev_items.length, 2u32);
     require_true(r_callee.valid && r_callee.start == 0u64 && r_callee.end == 1u64 && rev_items[0u64] == 1u32);
     require_true(r_caller.valid && r_caller.start == r_caller.end);
     require_true(r_unrelated.valid && r_unrelated.start == r_unrelated.end);
     |checks|::verdict_release(move verdict);
-    |ir|::lowered_program_release(move program);
+    |lowered_program|::lowered_program_release(move program);
 }

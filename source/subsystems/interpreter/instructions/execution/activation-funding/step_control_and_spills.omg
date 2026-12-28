@@ -268,22 +268,31 @@ public machine encode_spill_scalar_u64(
     bit_width: u64,
     raw_bits: u64
 ) -> EncodedSpill {
-    let b0: u8 = (raw_bits & 0xffu64) as u8;
-    let b1: u8 = ((raw_bits >> 8u64) & 0xffu64) as u8;
-    let b2: u8 = ((raw_bits >> 16u64) & 0xffu64) as u8;
-    let b3: u8 = ((raw_bits >> 24u64) & 0xffu64) as u8;
-    let b4: u8 = ((raw_bits >> 32u64) & 0xffu64) as u8;
-    let b5: u8 = ((raw_bits >> 40u64) & 0xffu64) as u8;
-    let b6: u8 = ((raw_bits >> 48u64) & 0xffu64) as u8;
-    let b7: u8 = ((raw_bits >> 56u64) & 0xffu64) as u8;
-    let all_bytes: [u8; 8] = [b0, b1, b2, b3, b4, b5, b6, b7];
+    let spill_byte_0: u8 = (raw_bits & 0xffu64) as u8;
+    let spill_byte_1: u8 = ((raw_bits >> 8u64) & 0xffu64) as u8;
+    let spill_byte_2: u8 = ((raw_bits >> 16u64) & 0xffu64) as u8;
+    let spill_byte_3: u8 = ((raw_bits >> 24u64) & 0xffu64) as u8;
+    let spill_byte_4: u8 = ((raw_bits >> 32u64) & 0xffu64) as u8;
+    let spill_byte_5: u8 = ((raw_bits >> 40u64) & 0xffu64) as u8;
+    let spill_byte_6: u8 = ((raw_bits >> 48u64) & 0xffu64) as u8;
+    let spill_byte_7: u8 = ((raw_bits >> 56u64) & 0xffu64) as u8;
+    let all_bytes: [u8; 8] = [
+        spill_byte_0,
+        spill_byte_1,
+        spill_byte_2,
+        spill_byte_3,
+        spill_byte_4,
+        spill_byte_5,
+        spill_byte_6,
+        spill_byte_7
+    ];
     let outcome: EncodedSpill = match scalar_kind == SPILL_SCALAR_BOOLEAN {
         true ->
             match raw_bits <= 1u64 {
                 true -> EncodedSpill {
                         should_spill: true,
                         byte_width: 1u64,
-                        bytes: [b0, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8]
+                        bytes: [spill_byte_0, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8]
                     },
                 false -> EncodedSpill {
                         should_spill: false,
@@ -295,10 +304,20 @@ public machine encode_spill_scalar_u64(
             match scalar_kind == SPILL_SCALAR_BINARY32 {
                 true ->
                     match raw_bits <= 0xffff_ffffu64 {
-                        true -> EncodedSpill {
+                        true ->
+                            EncodedSpill {
                                 should_spill: true,
                                 byte_width: 4u64,
-                                bytes: [b0, b1, b2, b3, 0u8, 0u8, 0u8, 0u8]
+                                bytes: [
+                                    spill_byte_0,
+                                    spill_byte_1,
+                                    spill_byte_2,
+                                    spill_byte_3,
+                                    0u8,
+                                    0u8,
+                                    0u8,
+                                    0u8
+                                ]
                             },
                         false -> EncodedSpill {
                                 should_spill: false,

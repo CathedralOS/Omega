@@ -1,8 +1,8 @@
 // Exhaustive hardware execution/scheduling class for selected instructions.
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/representations/selected-instructions/src/operations/instructions/scheduling_class.rs` 1:1.
 
-use instructions/instruction_introspection.omg as ii;
-use instructions/vector_metadata.omg as vm;
+use instructions/instruction_introspection.omg;
+use instructions/vector_metadata.omg;
 
 // InstructionSchedulingClass ordinals (dense 0..=49, COUNT = 50).
 public const SCHED_ZERO_IDIOM: u8 = 0u8;
@@ -261,56 +261,62 @@ public machine classify_packed_pure_op(
 machine is_barrier_sik(
     tag: u16
 ) -> bool8 {
-    (tag >= |ii|::SIK_INVOKE_NO_NORMAL && tag <= |ii|::SIK_PORT_WRITE) || tag == |ii|::SIK_ACCESSOR_SCALAR_ACCESS || tag == |ii|::SIK_COPY_BYTES
-        || tag == |ii|::SIK_VECTOR_COPY_BYTES || tag == |ii|::SIK_STREAMING_COPY || tag == |ii|::SIK_ZERO_BYTES || tag == |ii|::SIK_VECTOR_ZERO_BYTES
-        || tag == |ii|::SIK_SCAN_OR_COMPARE_MEM_READ || tag == |ii|::SIK_FLOAT_RESULT_POLICY || tag == |ii|::SIK_VZEROUPPER
+    (tag >= |instruction_introspection|::SIK_INVOKE_NO_NORMAL && tag <= |instruction_introspection|::SIK_PORT_WRITE) || tag == |instruction_introspection|::SIK_ACCESSOR_SCALAR_ACCESS
+        || tag == |instruction_introspection|::SIK_COPY_BYTES || tag == |instruction_introspection|::SIK_VECTOR_COPY_BYTES || tag == |instruction_introspection|::SIK_STREAMING_COPY
+        || tag == |instruction_introspection|::SIK_ZERO_BYTES || tag == |instruction_introspection|::SIK_VECTOR_ZERO_BYTES || tag == |instruction_introspection|::SIK_SCAN_OR_COMPARE_MEM_READ
+        || tag == |instruction_introspection|::SIK_FLOAT_RESULT_POLICY || tag == |instruction_introspection|::SIK_VZEROUPPER
 }
 
 machine is_branch_sik(
     tag: u16
 ) -> bool8 {
-    tag == |ii|::SIK_RETURN_SCALAR || tag == |ii|::SIK_RETURN_AGGREGATE || tag == |ii|::SIK_RETURN_UNIT || tag == |ii|::SIK_JUMP || tag == |ii|::SIK_CONDITIONAL_BRANCH
-        || tag == |ii|::SIK_BRANCH_IF_ZERO_OR_NONZERO_I64
+    tag == |instruction_introspection|::SIK_RETURN_SCALAR || tag == |instruction_introspection|::SIK_RETURN_AGGREGATE || tag == |instruction_introspection|::SIK_RETURN_UNIT
+        || tag == |instruction_introspection|::SIK_JUMP || tag == |instruction_introspection|::SIK_CONDITIONAL_BRANCH || tag == |instruction_introspection|::SIK_BRANCH_IF_ZERO_OR_NONZERO_I64
 }
 
 machine is_scalar_load_sik(
     tag: u16
 ) -> bool8 {
-    (tag >= |ii|::SIK_LOAD8 && tag <= |ii|::SIK_LOAD64_PAIR) || (tag >= |ii|::SIK_LOAD8_FRAME && tag <= |ii|::SIK_LOAD64_FRAME) || tag == |ii|::SIK_LOAD_FLOAT64_FRAME
-        || tag == |ii|::SIK_LOAD_ENCODED_SCALAR || tag == |ii|::SIK_LOAD_PACKED || tag == |ii|::SIK_LOAD_INDEXED || tag == |ii|::SIK_ADD_MEM_I64
-        || (tag >= |ii|::SIK_LOAD8_INDEXED && tag <= |ii|::SIK_COMPARE_MEM_I64_IMMEDIATE)
+    (tag >= |instruction_introspection|::SIK_LOAD8 && tag <= |instruction_introspection|::SIK_LOAD64_PAIR) || (tag >= |instruction_introspection|::SIK_LOAD8_FRAME
+        && tag <= |instruction_introspection|::SIK_LOAD64_FRAME) || tag == |instruction_introspection|::SIK_LOAD_FLOAT64_FRAME || tag == |instruction_introspection|::SIK_LOAD_ENCODED_SCALAR
+        || tag == |instruction_introspection|::SIK_LOAD_PACKED || tag == |instruction_introspection|::SIK_LOAD_INDEXED || tag == |instruction_introspection|::SIK_ADD_MEM_I64
+        || (tag >= |instruction_introspection|::SIK_LOAD8_INDEXED && tag <= |instruction_introspection|::SIK_COMPARE_MEM_I64_IMMEDIATE)
 }
 
 machine is_scalar_store_sik(
     tag: u16
 ) -> bool8 {
-    tag == |ii|::SIK_STORE || tag == |ii|::SIK_STORE64_PAIR || (tag >= |ii|::SIK_STORE8_FRAME && tag <= |ii|::SIK_STORE64) || tag == |ii|::SIK_STORE_FLOAT64_FRAME
-        || tag == |ii|::SIK_STORE_ENCODED_SCALAR || tag == |ii|::SIK_STORE_PACKED || tag == |ii|::SIK_STORE_INDEXED
+    tag == |instruction_introspection|::SIK_STORE || tag == |instruction_introspection|::SIK_STORE64_PAIR || (tag >= |instruction_introspection|::SIK_STORE8_FRAME
+        && tag <= |instruction_introspection|::SIK_STORE64) || tag == |instruction_introspection|::SIK_STORE_FLOAT64_FRAME || tag == |instruction_introspection|::SIK_STORE_ENCODED_SCALAR
+        || tag == |instruction_introspection|::SIK_STORE_PACKED || tag == |instruction_introspection|::SIK_STORE_INDEXED
 }
 
 machine is_vec_load_sik(
     tag: u16
 ) -> bool8 {
-    (tag >= |ii|::SIK_PACKED_LOAD_512 && tag <= |ii|::SIK_PACKED_LOAD_32_ZERO_EXTEND) || tag == |ii|::SIK_PACKED_LOAD_128_FRAME || tag == |ii|::SIK_PACKED_LOAD_128_FRAME_PAIR
-        || tag == |ii|::SIK_PACKED_LOAD_NON_PTR || tag == |ii|::SIK_PACKED_LOAD_256_FRAME || tag == |ii|::SIK_PACKED_LOAD_512_FRAME
+    (tag >= |instruction_introspection|::SIK_PACKED_LOAD_512 && tag <= |instruction_introspection|::SIK_PACKED_LOAD_32_ZERO_EXTEND) || tag == |instruction_introspection|::SIK_PACKED_LOAD_128_FRAME
+        || tag == |instruction_introspection|::SIK_PACKED_LOAD_128_FRAME_PAIR || tag == |instruction_introspection|::SIK_PACKED_LOAD_NON_PTR || tag == |instruction_introspection|::SIK_PACKED_LOAD_256_FRAME
+        || tag == |instruction_introspection|::SIK_PACKED_LOAD_512_FRAME
 }
 
 machine is_vec_store_sik(
     tag: u16
 ) -> bool8 {
-    (tag >= |ii|::SIK_PACKED_STORE_512 && tag <= |ii|::SIK_PACKED_STORE_32) || tag == |ii|::SIK_PACKED_STORE_128_FRAME || tag == |ii|::SIK_PACKED_STORE_128_FRAME_PAIR
-        || (tag >= |ii|::SIK_PACKED_MEM_WRITE_OP && tag <= |ii|::SIK_PACKED_INTERLEAVE_REGS_TO_MEM) || tag == |ii|::SIK_PACKED_STORE_256_FRAME
-        || tag == |ii|::SIK_PACKED_STORE_512_FRAME
+    (tag >= |instruction_introspection|::SIK_PACKED_STORE_512 && tag <= |instruction_introspection|::SIK_PACKED_STORE_32) || tag == |instruction_introspection|::SIK_PACKED_STORE_128_FRAME
+        || tag == |instruction_introspection|::SIK_PACKED_STORE_128_FRAME_PAIR || (tag >= |instruction_introspection|::SIK_PACKED_MEM_WRITE_OP
+        && tag <= |instruction_introspection|::SIK_PACKED_INTERLEAVE_REGS_TO_MEM) || tag == |instruction_introspection|::SIK_PACKED_STORE_256_FRAME
+        || tag == |instruction_introspection|::SIK_PACKED_STORE_512_FRAME
 }
 
 machine classify_scalar_flags_and_bits(
     tag: u16
 ) -> u8 {
     transition {
-        tag == |ii|::SIK_COMPARE_I64 || tag == |ii|::SIK_COMPARE_I64_ZERO || tag == |ii|::SIK_COMPARE_I64_IMMEDIATE || tag == |ii|::SIK_PURE_SCALAR_FLAG_ALU || tag == |ii|::SIK_EXTEND_SWAP_OR_BITWISE_NOT ->
+        tag == |instruction_introspection|::SIK_COMPARE_I64 || tag == |instruction_introspection|::SIK_COMPARE_I64_ZERO || tag == |instruction_introspection|::SIK_COMPARE_I64_IMMEDIATE || tag == |instruction_introspection|::SIK_PURE_SCALAR_FLAG_ALU || tag == |instruction_introspection|::SIK_EXTEND_SWAP_OR_BITWISE_NOT ->
             SCHED_SCALAR_ALU,
-        tag == |ii|::SIK_SATURATING_SELECT_OR_MATERIALIZE_BOOL -> SCHED_SCALAR_SELECT,
-        tag == |ii|::SIK_BITWISE_OR_SHIFT_WRAP || tag == |ii|::SIK_EXACT_SHIFT_OR_MULTIPLY_NO_DCE -> SCHED_SCALAR_SHIFT,
+        tag == |instruction_introspection|::SIK_SATURATING_SELECT_OR_MATERIALIZE_BOOL -> SCHED_SCALAR_SELECT,
+        tag == |instruction_introspection|::SIK_BITWISE_OR_SHIFT_WRAP || tag == |instruction_introspection|::SIK_EXACT_SHIFT_OR_MULTIPLY_NO_DCE ->
+            SCHED_SCALAR_SHIFT,
         _ -> SCHED_CLASS_INVALID
     }
 }
@@ -319,13 +325,14 @@ machine classify_scalar_alu_or_move(
     tag: u16
 ) -> u8 {
     transition {
-        tag == |ii|::SIK_COPY_I64 || tag == |ii|::SIK_MATERIALIZE_I64 || tag == |ii|::SIK_IMAGE_ADDRESS || tag == |ii|::SIK_BYTE_VIEW_ADDRESS ->
+        tag == |instruction_introspection|::SIK_COPY_I64 || tag == |instruction_introspection|::SIK_MATERIALIZE_I64 || tag == |instruction_introspection|::SIK_IMAGE_ADDRESS || tag == |instruction_introspection|::SIK_BYTE_VIEW_ADDRESS ->
             SCHED_SCALAR_MOVE,
-        tag == |ii|::SIK_ADDRESS_OFFSET || tag == |ii|::SIK_FRAME_ADDRESS || tag == |ii|::SIK_ADD_SHIFTED_LEFT_I64 -> SCHED_SCALAR_LEA,
-        tag == |ii|::SIK_COMPARE_OR_TEST_SHIFTED -> SCHED_SCALAR_SHIFTED_ALU,
-        tag == |ii|::SIK_MULTIPLY_ADD_I64 -> SCHED_SCALAR_MADD,
-        tag == |ii|::SIK_MULTIPLY_HIGH_I64_U64 -> SCHED_SCALAR_MUL,
-        tag == |ii|::SIK_DIV_REM_OR_TRAPPING_INT -> SCHED_SCALAR_DIV,
+        tag == |instruction_introspection|::SIK_ADDRESS_OFFSET || tag == |instruction_introspection|::SIK_FRAME_ADDRESS || tag == |instruction_introspection|::SIK_ADD_SHIFTED_LEFT_I64 ->
+            SCHED_SCALAR_LEA,
+        tag == |instruction_introspection|::SIK_COMPARE_OR_TEST_SHIFTED -> SCHED_SCALAR_SHIFTED_ALU,
+        tag == |instruction_introspection|::SIK_MULTIPLY_ADD_I64 -> SCHED_SCALAR_MADD,
+        tag == |instruction_introspection|::SIK_MULTIPLY_HIGH_I64_U64 -> SCHED_SCALAR_MUL,
+        tag == |instruction_introspection|::SIK_DIV_REM_OR_TRAPPING_INT -> SCHED_SCALAR_DIV,
         _ -> classify_scalar_flags_and_bits(tag)
     }
 }
@@ -335,9 +342,11 @@ machine classify_float_or_scalar_sik(
     sub_kind: u8
 ) -> u8 {
     transition {
-        tag == |ii|::SIK_SCALAR_FLOAT_REG || tag == |ii|::SIK_NEAREST_IEEE_FLOAT_ARITHMETIC -> classify_ieee_float_operation(sub_kind),
-        tag == |ii|::SIK_SCALAR_FLOAT_COMPARE_FLAGS -> SCHED_SCALAR_FP_ALU,
-        tag == |ii|::SIK_COPY_FLOAT64 || tag == |ii|::SIK_MATERIALIZE_SCALAR_FLOAT_IMMEDIATE || tag == |ii|::SIK_FLOAT_BITS_CONVERSION -> SCHED_SCALAR_FP_MOVE,
+        tag == |instruction_introspection|::SIK_SCALAR_FLOAT_REG || tag == |instruction_introspection|::SIK_NEAREST_IEEE_FLOAT_ARITHMETIC ->
+            classify_ieee_float_operation(sub_kind),
+        tag == |instruction_introspection|::SIK_SCALAR_FLOAT_COMPARE_FLAGS -> SCHED_SCALAR_FP_ALU,
+        tag == |instruction_introspection|::SIK_COPY_FLOAT64 || tag == |instruction_introspection|::SIK_MATERIALIZE_SCALAR_FLOAT_IMMEDIATE || tag == |instruction_introspection|::SIK_FLOAT_BITS_CONVERSION ->
+            SCHED_SCALAR_FP_MOVE,
         _ -> classify_scalar_alu_or_move(tag)
     }
 }
@@ -347,9 +356,9 @@ machine classify_compute_sik(
     sub_kind: u8
 ) -> u8 {
     transition {
-        tag == |ii|::SIK_PACKED_MATERIALIZE_ZERO || tag == |ii|::SIK_PACKED_MATERIALIZE_ZERO_256 -> SCHED_VEC_ZERO,
-        tag == |ii|::SIK_PACKED_GPR_TRANSFER_PURE -> SCHED_VEC_GPR_TRANSFER,
-        tag == |ii|::SIK_PACKED_PURE_REG -> classify_packed_pure_op(sub_kind),
+        tag == |instruction_introspection|::SIK_PACKED_MATERIALIZE_ZERO || tag == |instruction_introspection|::SIK_PACKED_MATERIALIZE_ZERO_256 -> SCHED_VEC_ZERO,
+        tag == |instruction_introspection|::SIK_PACKED_GPR_TRANSFER_PURE -> SCHED_VEC_GPR_TRANSFER,
+        tag == |instruction_introspection|::SIK_PACKED_PURE_REG -> classify_packed_pure_op(sub_kind),
         _ -> classify_float_or_scalar_sik(tag, sub_kind)
     }
 }
@@ -373,7 +382,7 @@ public machine instruction_scheduling_class(
     sub_kind: u8
 ) -> u8 {
     let outcome: u8 = match {
-        !|ii|::known_instruction_tag(tag) -> SCHED_CLASS_INVALID,
+        !|instruction_introspection|::known_instruction_tag(tag) -> SCHED_CLASS_INVALID,
         is_barrier_sik(tag) -> SCHED_CALL_OR_BARRIER,
         is_branch_sik(tag) -> SCHED_BRANCH,
         _ -> classify_non_barrier_sik(tag, sub_kind)
@@ -384,25 +393,27 @@ public machine instruction_scheduling_class(
 machine is_vector_load_op(
     tag: u16
 ) -> bool8 {
-    tag == |vm|::VOP_LOAD_64_EXT || tag == |vm|::VOP_VEC128_LOAD_BASE || tag == |vm|::VOP_VEC128_LOAD_VL || tag == |vm|::VOP_VEC128_FRAME_LOAD_VL
-        || tag == |vm|::VOP_VEC128_FRAME_LOAD_PAIR || tag == |vm|::VOP_VEC256_LOAD_BASE || tag == |vm|::VOP_VEC256_LOAD_VL || tag == |vm|::VOP_VEC256_FRAME_LOAD_VL
-        || tag == |vm|::VOP_VEC512_LOAD || tag == |vm|::VOP_VEC512_FRAME_LOAD
+    tag == |vector_metadata|::VOP_LOAD_64_EXT || tag == |vector_metadata|::VOP_VEC128_LOAD_BASE || tag == |vector_metadata|::VOP_VEC128_LOAD_VL
+        || tag == |vector_metadata|::VOP_VEC128_FRAME_LOAD_VL || tag == |vector_metadata|::VOP_VEC128_FRAME_LOAD_PAIR || tag == |vector_metadata|::VOP_VEC256_LOAD_BASE
+        || tag == |vector_metadata|::VOP_VEC256_LOAD_VL || tag == |vector_metadata|::VOP_VEC256_FRAME_LOAD_VL || tag == |vector_metadata|::VOP_VEC512_LOAD
+        || tag == |vector_metadata|::VOP_VEC512_FRAME_LOAD
 }
 
 machine is_vector_store_op(
     tag: u16
 ) -> bool8 {
-    tag == |vm|::VOP_STORE_64 || tag == |vm|::VOP_INTERLEAVE4_U8X8_MEM || tag == |vm|::VOP_VEC128_STORE_BASE || tag == |vm|::VOP_VEC128_STORE_VL
-        || tag == |vm|::VOP_VEC128_FRAME_STORE_VL || tag == |vm|::VOP_VEC128_FRAME_STORE_PAIR || tag == |vm|::VOP_VEC256_STORE_BASE || tag == |vm|::VOP_VEC256_STORE_VL
-        || tag == |vm|::VOP_VEC256_FRAME_STORE_VL || tag == |vm|::VOP_VEC512_STORE || tag == |vm|::VOP_VEC512_FRAME_STORE
+    tag == |vector_metadata|::VOP_STORE_64 || tag == |vector_metadata|::VOP_INTERLEAVE4_U8X8_MEM || tag == |vector_metadata|::VOP_VEC128_STORE_BASE
+        || tag == |vector_metadata|::VOP_VEC128_STORE_VL || tag == |vector_metadata|::VOP_VEC128_FRAME_STORE_VL || tag == |vector_metadata|::VOP_VEC128_FRAME_STORE_PAIR
+        || tag == |vector_metadata|::VOP_VEC256_STORE_BASE || tag == |vector_metadata|::VOP_VEC256_STORE_VL || tag == |vector_metadata|::VOP_VEC256_FRAME_STORE_VL
+        || tag == |vector_metadata|::VOP_VEC512_STORE || tag == |vector_metadata|::VOP_VEC512_FRAME_STORE
 }
 
 machine classify_vector_mem_or_widen(
     tag: u16
 ) -> u8 {
     let outcome: u8 = match {
-        tag == |vm|::VOP_VEC512_WIDEN_U8X32_TO_I16X32 -> SCHED_VEC_WIDEN,
-        tag == |vm|::VOP_INTERLEAVE4_U8X8 -> SCHED_VEC_SHUFFLE_IN_LANE,
+        tag == |vector_metadata|::VOP_VEC512_WIDEN_U8X32_TO_I16X32 -> SCHED_VEC_WIDEN,
+        tag == |vector_metadata|::VOP_INTERLEAVE4_U8X8 -> SCHED_VEC_SHUFFLE_IN_LANE,
         is_vector_load_op(tag) -> SCHED_VEC_LOAD,
         is_vector_store_op(tag) -> SCHED_VEC_STORE,
         _ -> SCHED_CLASS_INVALID
@@ -415,25 +426,26 @@ machine classify_vector_op_rest(
     sub_kind: u8
 ) -> u8 {
     transition {
-        tag == |vm|::VOP_VEC512_INTEGER_BINARY -> classify_integer_binary_512(sub_kind),
-        tag == |vm|::VOP_VEC512_INTEGER_UNARY -> classify_integer_unary_512(sub_kind),
-        tag == |vm|::VOP_VEC512_INSERT_HIGH_256 -> SCHED_VEC_LANE_INSERT_REG,
-        tag == |vm|::VOP_VEC512_EXTRACT_256 -> SCHED_VEC_LANE_EXTRACT_REG,
-        tag == |vm|::VOP_BROADCAST_GPR -> SCHED_VEC_GPR_TRANSFER,
-        tag == |vm|::VOP_SDOT_I8X32_REG || tag == |vm|::VOP_AVX_VNNI_DOT_U8I8X32_REG -> SCHED_VEC_MLA_I16,
+        tag == |vector_metadata|::VOP_VEC512_INTEGER_BINARY -> classify_integer_binary_512(sub_kind),
+        tag == |vector_metadata|::VOP_VEC512_INTEGER_UNARY -> classify_integer_unary_512(sub_kind),
+        tag == |vector_metadata|::VOP_VEC512_INSERT_HIGH_256 -> SCHED_VEC_LANE_INSERT_REG,
+        tag == |vector_metadata|::VOP_VEC512_EXTRACT_256 -> SCHED_VEC_LANE_EXTRACT_REG,
+        tag == |vector_metadata|::VOP_BROADCAST_GPR -> SCHED_VEC_GPR_TRANSFER,
+        tag == |vector_metadata|::VOP_SDOT_I8X32_REG || tag == |vector_metadata|::VOP_AVX_VNNI_DOT_U8I8X32_REG -> SCHED_VEC_MLA_I16,
         _ -> classify_vector_mem_or_widen(tag)
     }
 }
 
 public machine vector_op_scheduling_class(
-    op: |vm|::VectorOpDesc,
+    op: |vector_metadata|::VectorOpDesc,
     sub_kind: u8
 ) -> u8 {
     let tag: u16 = op.op_tag;
     transition {
-        tag == |vm|::VOP_VPTERNLOGD_128 || tag == |vm|::VOP_VPTERNLOGD_256 || tag == |vm|::VOP_VPTERNLOGD_512 -> SCHED_VEC_TERNLOG,
-        tag == |vm|::VOP_VEC128_COPY_REG || tag == |vm|::VOP_VEC256_COPY_REG -> SCHED_VEC_COPY,
-        tag == |vm|::VOP_VEC128_MAT_ZERO || tag == |vm|::VOP_VEC256_MAT_ZERO -> SCHED_VEC_ZERO,
+        tag == |vector_metadata|::VOP_VPTERNLOGD_128 || tag == |vector_metadata|::VOP_VPTERNLOGD_256 || tag == |vector_metadata|::VOP_VPTERNLOGD_512 ->
+            SCHED_VEC_TERNLOG,
+        tag == |vector_metadata|::VOP_VEC128_COPY_REG || tag == |vector_metadata|::VOP_VEC256_COPY_REG -> SCHED_VEC_COPY,
+        tag == |vector_metadata|::VOP_VEC128_MAT_ZERO || tag == |vector_metadata|::VOP_VEC256_MAT_ZERO -> SCHED_VEC_ZERO,
         _ -> classify_vector_op_rest(tag, sub_kind)
     }
 }

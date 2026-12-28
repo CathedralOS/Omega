@@ -13,8 +13,8 @@ use pipeline/00_ingest/00_source-files-to-tokens/compact_prefixes.omg as prefixe
 use pipeline/00_ingest/00_source-files-to-tokens/scalar_lexer.omg as scalar;
 use pipeline/00_ingest/00_source-files-to-tokens/simd_scan/tables_and_masks.omg as scan_tm;
 use pipeline/00_ingest/00_source-files-to-tokens/simd_scan/delimiters_and_bitmask.omg as scan_db;
-use {system}/virtual_memory/dynamic_buffer.omg as dyn;
-use {system}/virtual_memory/virtual_memory.omg as vm;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
 
 public const OK: u8 = |scalar|::OK;
 public const OUTSIDE_LEXICAL_PROFILE: u8 = |scalar|::OUTSIDE_LEXICAL_PROFILE;
@@ -28,7 +28,7 @@ public machine lex_unit_scalar(
     source: @[u8],
     tokens: @mutable |tokens_ir|::CompactTokenStream
 ) -> LexResult
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     |scalar|::lex_unit_scalar(source, tokens)
 }
@@ -37,7 +37,7 @@ public machine lex_unit_reusing(
     source: @[u8],
     tokens: @mutable |tokens_ir|::CompactTokenStream
 ) -> LexResult
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let outcome: LexResult = match {
         !(|x86|::cpu_supports(|x86|::Feature::Ssse3) || |arm|::cpu_supports(|arm|::Feature::Neon)) -> {
@@ -96,7 +96,7 @@ public machine lex_unit_reusing(
     ) -> LexResult
         requires position <= source.length, source.length <= 4294967295u64, index <= source.length, |x86|::cpu_supports(|x86|::Feature::Ssse3)
             || |arm|::cpu_supports(|arm|::Feature::Neon)
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
         terminates by source.length - index
     {
         let outcome: LexResult = match {
@@ -108,36 +108,37 @@ public machine lex_unit_reusing(
                             span_end: position
                         },
                     true -> {
-                        let kinds_mut: @mutable [u8] = |dyn|::as_mut_slice::<u8>(@mutable tokens.kinds);
-                        let starts_mut: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable tokens.starts);
-                        match index <= kinds_mut.length && starts_mut.length > kinds_mut.length {
+                        let mutable_kinds: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable tokens.kinds);
+                        let mutable_starts: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable tokens.starts);
+                        match index <= mutable_kinds.length && mutable_starts.length > mutable_kinds.length {
                             false -> LexResult {
                                     status: STREAM_FULL,
                                     span_start: position,
                                     span_end: position
                                 },
                             true -> {
-                                let packed: u64 = fill_tokens_fast(source, position, kinds_mut, starts_mut, index, ends, run_tables, pair_kind);
-                                let stop_pos: u64 = packed & 4294967295u64;
+                                let packed: u64 = fill_tokens_fast(source, position, mutable_kinds, mutable_starts, index, ends, run_tables, pair_kind);
+                                let stop_position: u64 = packed & 4294967295u64;
                                 let new_index: u64 = (packed >> 32u64) & 16777215u64;
                                 let status: u64 = (packed >> 56u64) & 3u64;
                                 match {
-                                    status == 2u64 && stop_pos + 2u64 <= source.length && new_index >= index && new_index < source.length && new_index < kinds_mut.length -> {
-                                        let line_stop: u64 = |scan_db|::find_nl_simd(source, stop_pos + 2u64, source.length);
-                                        kinds_mut[new_index] = |tokens_ir|::KIND_COMMENT_LINE;
-                                        starts_mut[new_index] = stop_pos as u32;
-                                        let next_idx: u64 = new_index + 1u64;
-                                        match next_idx > index && next_idx <= source.length {
-                                            true -> fill_tokens(source, line_stop, tokens, next_idx, 0u64, run_tables, pair_kind),
+                                    status == 2u64 && stop_position + 2u64 <= source.length && new_index >= index && new_index < source.length && new_index < mutable_kinds.length -> {
+                                        let line_stop: u64 = |scan_db|::find_nl_simd(source, stop_position + 2u64, source.length);
+                                        mutable_kinds[new_index] = |tokens_ir|::KIND_COMMENT_LINE;
+                                        mutable_starts[new_index] = stop_position as u32;
+                                        let next_index: u64 = new_index + 1u64;
+                                        match next_index > index && next_index <= source.length {
+                                            true -> fill_tokens(source, line_stop, tokens, next_index, 0u64, run_tables, pair_kind),
                                             false -> slow(source, position, tokens, index, 0u64, run_tables, pair_kind)
                                         }
                                     },
-                                    stop_pos < source.length && new_index > index && new_index <= source.length ->
-                                        slow(source, stop_pos, tokens, new_index, 0u64, run_tables, pair_kind),
-                                    stop_pos < source.length && new_index == index -> slow(source, stop_pos, tokens, index, 0u64, run_tables, pair_kind),
-                                    stop_pos == source.length && new_index <= source.length -> {
+                                    stop_position < source.length && new_index > index && new_index <= source.length ->
+                                        slow(source, stop_position, tokens, new_index, 0u64, run_tables, pair_kind),
+                                    stop_position < source.length && new_index == index ->
+                                        slow(source, stop_position, tokens, index, 0u64, run_tables, pair_kind),
+                                    stop_position == source.length && new_index <= source.length -> {
                                         tokens.token_len = new_index;
-                                        LexResult { status: OK, span_start: 0u64, span_end: stop_pos }
+                                        LexResult { status: OK, span_start: 0u64, span_end: stop_position }
                                     },
                                     _ -> slow(source, position, tokens, index, 0u64, run_tables, pair_kind)
                                 }
@@ -168,7 +169,7 @@ public machine lex_unit_reusing(
     ) -> LexResult
         requires position < source.length, source.length <= 4294967295u64, index <= source.length, |x86|::cpu_supports(|x86|::Feature::Ssse3)
             || |arm|::cpu_supports(|arm|::Feature::Neon)
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
         terminates by source.length - index
     {
         let first: u8 = source[position];
@@ -281,7 +282,7 @@ public machine lex_unit_reusing(
         requires position <= source.length, source.length <= 4294967295u64, index <= source.length, |x86|::cpu_supports(|x86|::Feature::Avx2)
             && |x86|::cpu_supports(|x86|::Feature::Sse4_2)
             && |x86|::cpu_supports(|x86|::Feature::Bmi1)
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
         terminates by source.length - index
     {
         let outcome: LexResult = match {
@@ -293,36 +294,36 @@ public machine lex_unit_reusing(
                             span_end: position
                         },
                     true -> {
-                        let kinds_mut: @mutable [u8] = |dyn|::as_mut_slice::<u8>(@mutable tokens.kinds);
-                        let starts_mut: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable tokens.starts);
-                        match index <= kinds_mut.length && starts_mut.length > kinds_mut.length {
+                        let mutable_kinds: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable tokens.kinds);
+                        let mutable_starts: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable tokens.starts);
+                        match index <= mutable_kinds.length && mutable_starts.length > mutable_kinds.length {
                             false -> LexResult {
                                     status: STREAM_FULL,
                                     span_start: position,
                                     span_end: position
                                 },
                             true -> {
-                                let packed: u64 = fill_tokens_fast_avx2(source, position, kinds_mut, starts_mut, index, ends, pair_kind);
-                                let stop_pos: u64 = packed & 4294967295u64;
+                                let packed: u64 = fill_tokens_fast_avx2(source, position, mutable_kinds, mutable_starts, index, ends, pair_kind);
+                                let stop_position: u64 = packed & 4294967295u64;
                                 let new_index: u64 = (packed >> 32u64) & 16777215u64;
                                 let status: u64 = (packed >> 56u64) & 3u64;
                                 match {
-                                    status == 2u64 && stop_pos + 2u64 <= source.length && new_index >= index && new_index < source.length && new_index < kinds_mut.length -> {
-                                        let line_stop: u64 = |scan_db|::find_nl_avx2(source, stop_pos + 2u64, source.length);
-                                        kinds_mut[new_index] = |tokens_ir|::KIND_COMMENT_LINE;
-                                        starts_mut[new_index] = stop_pos as u32;
-                                        let next_idx: u64 = new_index + 1u64;
-                                        match next_idx > index && next_idx <= source.length {
-                                            true -> fill_tokens_avx2(source, line_stop, tokens, next_idx, 0u64, pair_kind),
+                                    status == 2u64 && stop_position + 2u64 <= source.length && new_index >= index && new_index < source.length && new_index < mutable_kinds.length -> {
+                                        let line_stop: u64 = |scan_db|::find_nl_avx2(source, stop_position + 2u64, source.length);
+                                        mutable_kinds[new_index] = |tokens_ir|::KIND_COMMENT_LINE;
+                                        mutable_starts[new_index] = stop_position as u32;
+                                        let next_index: u64 = new_index + 1u64;
+                                        match next_index > index && next_index <= source.length {
+                                            true -> fill_tokens_avx2(source, line_stop, tokens, next_index, 0u64, pair_kind),
                                             false -> slow_avx2(source, position, tokens, index, 0u64, pair_kind)
                                         }
                                     },
-                                    stop_pos < source.length && new_index > index && new_index <= source.length ->
-                                        slow_avx2(source, stop_pos, tokens, new_index, 0u64, pair_kind),
-                                    stop_pos < source.length && new_index == index -> slow_avx2(source, stop_pos, tokens, index, 0u64, pair_kind),
-                                    stop_pos == source.length && new_index <= source.length -> {
+                                    stop_position < source.length && new_index > index && new_index <= source.length ->
+                                        slow_avx2(source, stop_position, tokens, new_index, 0u64, pair_kind),
+                                    stop_position < source.length && new_index == index -> slow_avx2(source, stop_position, tokens, index, 0u64, pair_kind),
+                                    stop_position == source.length && new_index <= source.length -> {
                                         tokens.token_len = new_index;
-                                        LexResult { status: OK, span_start: 0u64, span_end: stop_pos }
+                                        LexResult { status: OK, span_start: 0u64, span_end: stop_position }
                                     },
                                     _ -> slow_avx2(source, position, tokens, index, 0u64, pair_kind)
                                 }
@@ -353,7 +354,7 @@ public machine lex_unit_reusing(
         requires position < source.length, source.length <= 4294967295u64, index <= source.length, |x86|::cpu_supports(|x86|::Feature::Avx2)
             && |x86|::cpu_supports(|x86|::Feature::Sse4_2)
             && |x86|::cpu_supports(|x86|::Feature::Bmi1)
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
         terminates by source.length - index
     {
         let first: u8 = source[position];
@@ -725,22 +726,22 @@ machine fill_tokens_fast(
                     false -> |tokens_ir|::PUNCT_BASE + |punctuation|::PUNCT_DOT_DOT
                 };
                 starts[index] = position as u32;
-                let second_arg: u64 = ends & (ends -% 1u64);
-                let a2: u64 = match second_arg != 0u64 {
-                    true -> second_arg & (second_arg -% 1u64),
+                let remaining_ends: u64 = ends & (ends -% 1u64);
+                let a2: u64 = match remaining_ends != 0u64 {
+                    true -> remaining_ends & (remaining_ends -% 1u64),
                     false -> 0u64
                 };
                 let after_bits: u64 = match is_eq && a2 != 0u64 {
                     true -> a2 & (a2 -% 1u64),
                     false -> a2
                 };
-                let after_pos: u64 = match is_eq {
+                let after_position: u64 = match is_eq {
                     true -> position + 3u64,
                     false -> position + 2u64
                 };
-                match after_bits != 0u64 && after_pos <= source.length - 8u64 {
-                    true -> window(source, origin, after_pos, kinds, starts, index + 1u64, after_bits, run_tables, pair_kind),
-                    false -> fill_tokens_fast(source, after_pos, kinds, starts, index + 1u64, 0u64, run_tables, pair_kind)
+                match after_bits != 0u64 && after_position <= source.length - 8u64 {
+                    true -> window(source, origin, after_position, kinds, starts, index + 1u64, after_bits, run_tables, pair_kind),
+                    false -> fill_tokens_fast(source, after_position, kinds, starts, index + 1u64, 0u64, run_tables, pair_kind)
                 }
             },
             pair_le == 0x3c3cu64 -> {
@@ -757,22 +758,22 @@ machine fill_tokens_fast(
                     false -> |tokens_ir|::PUNCT_BASE + |punctuation|::PUNCT_LESS_LESS
                 };
                 starts[index] = position as u32;
-                let right_arg: u64 = ends & (ends -% 1u64);
-                let a2: u64 = match right_arg != 0u64 {
-                    true -> right_arg & (right_arg -% 1u64),
+                let right_argument: u64 = ends & (ends -% 1u64);
+                let a2: u64 = match right_argument != 0u64 {
+                    true -> right_argument & (right_argument -% 1u64),
                     false -> 0u64
                 };
                 let after_bits: u64 = match is_tri && a2 != 0u64 {
                     true -> a2 & (a2 -% 1u64),
                     false -> a2
                 };
-                let after_pos: u64 = match is_tri {
+                let after_position: u64 = match is_tri {
                     true -> position + 3u64,
                     false -> position + 2u64
                 };
-                match after_bits != 0u64 && after_pos <= source.length - 8u64 {
-                    true -> window(source, origin, after_pos, kinds, starts, index + 1u64, after_bits, run_tables, pair_kind),
-                    false -> fill_tokens_fast(source, after_pos, kinds, starts, index + 1u64, 0u64, run_tables, pair_kind)
+                match after_bits != 0u64 && after_position <= source.length - 8u64 {
+                    true -> window(source, origin, after_position, kinds, starts, index + 1u64, after_bits, run_tables, pair_kind),
+                    false -> fill_tokens_fast(source, after_position, kinds, starts, index + 1u64, 0u64, run_tables, pair_kind)
                 }
             },
             _ -> {
@@ -786,10 +787,10 @@ machine fill_tokens_fast(
                             true -> after_first & (after_first -% 1u64),
                             false -> 0u64
                         };
-                        let after_pos: u64 = position + 2u64;
-                        match after_second != 0u64 && after_pos <= source.length - 8u64 {
-                            true -> window(source, origin, after_pos, kinds, starts, index + 1u64, after_second, run_tables, pair_kind),
-                            false -> fill_tokens_fast(source, after_pos, kinds, starts, index + 1u64, 0u64, run_tables, pair_kind)
+                        let after_position: u64 = position + 2u64;
+                        match after_second != 0u64 && after_position <= source.length - 8u64 {
+                            true -> window(source, origin, after_position, kinds, starts, index + 1u64, after_second, run_tables, pair_kind),
+                            false -> fill_tokens_fast(source, after_position, kinds, starts, index + 1u64, 0u64, run_tables, pair_kind)
                         }
                     },
                     false -> {
@@ -1061,22 +1062,22 @@ machine fill_tokens_fast_avx2(
                     false -> |tokens_ir|::PUNCT_BASE + |punctuation|::PUNCT_DOT_DOT
                 };
                 starts[index] = position as u32;
-                let second_arg: u64 = ends & (ends -% 1u64);
-                let a2: u64 = match second_arg != 0u64 {
-                    true -> second_arg & (second_arg -% 1u64),
+                let remaining_ends: u64 = ends & (ends -% 1u64);
+                let a2: u64 = match remaining_ends != 0u64 {
+                    true -> remaining_ends & (remaining_ends -% 1u64),
                     false -> 0u64
                 };
                 let after_bits: u64 = match is_eq && a2 != 0u64 {
                     true -> a2 & (a2 -% 1u64),
                     false -> a2
                 };
-                let after_pos: u64 = match is_eq {
+                let after_position: u64 = match is_eq {
                     true -> position + 3u64,
                     false -> position + 2u64
                 };
-                match after_bits != 0u64 && after_pos <= source.length - 8u64 {
-                    true -> window(source, origin, after_pos, kinds, starts, index + 1u64, after_bits, pair_kind),
-                    false -> fill_tokens_fast_avx2(source, after_pos, kinds, starts, index + 1u64, 0u64, pair_kind)
+                match after_bits != 0u64 && after_position <= source.length - 8u64 {
+                    true -> window(source, origin, after_position, kinds, starts, index + 1u64, after_bits, pair_kind),
+                    false -> fill_tokens_fast_avx2(source, after_position, kinds, starts, index + 1u64, 0u64, pair_kind)
                 }
             },
             pair_le == 0x3c3cu64 -> {
@@ -1093,22 +1094,22 @@ machine fill_tokens_fast_avx2(
                     false -> |tokens_ir|::PUNCT_BASE + |punctuation|::PUNCT_LESS_LESS
                 };
                 starts[index] = position as u32;
-                let right_arg: u64 = ends & (ends -% 1u64);
-                let a2: u64 = match right_arg != 0u64 {
-                    true -> right_arg & (right_arg -% 1u64),
+                let right_argument: u64 = ends & (ends -% 1u64);
+                let a2: u64 = match right_argument != 0u64 {
+                    true -> right_argument & (right_argument -% 1u64),
                     false -> 0u64
                 };
                 let after_bits: u64 = match is_tri && a2 != 0u64 {
                     true -> a2 & (a2 -% 1u64),
                     false -> a2
                 };
-                let after_pos: u64 = match is_tri {
+                let after_position: u64 = match is_tri {
                     true -> position + 3u64,
                     false -> position + 2u64
                 };
-                match after_bits != 0u64 && after_pos <= source.length - 8u64 {
-                    true -> window(source, origin, after_pos, kinds, starts, index + 1u64, after_bits, pair_kind),
-                    false -> fill_tokens_fast_avx2(source, after_pos, kinds, starts, index + 1u64, 0u64, pair_kind)
+                match after_bits != 0u64 && after_position <= source.length - 8u64 {
+                    true -> window(source, origin, after_position, kinds, starts, index + 1u64, after_bits, pair_kind),
+                    false -> fill_tokens_fast_avx2(source, after_position, kinds, starts, index + 1u64, 0u64, pair_kind)
                 }
             },
             _ -> {
@@ -1122,10 +1123,10 @@ machine fill_tokens_fast_avx2(
                             true -> after_first & (after_first -% 1u64),
                             false -> 0u64
                         };
-                        let after_pos: u64 = position + 2u64;
-                        match after_second != 0u64 && after_pos <= source.length - 8u64 {
-                            true -> window(source, origin, after_pos, kinds, starts, index + 1u64, after_second, pair_kind),
-                            false -> fill_tokens_fast_avx2(source, after_pos, kinds, starts, index + 1u64, 0u64, pair_kind)
+                        let after_position: u64 = position + 2u64;
+                        match after_second != 0u64 && after_position <= source.length - 8u64 {
+                            true -> window(source, origin, after_position, kinds, starts, index + 1u64, after_second, pair_kind),
+                            false -> fill_tokens_fast_avx2(source, after_position, kinds, starts, index + 1u64, 0u64, pair_kind)
                         }
                     },
                     false -> {
@@ -1387,7 +1388,7 @@ machine scan_token_avx2(
     requires start < source.length, source.length <= 4294967295u64, |x86|::cpu_supports(|x86|::Feature::Avx2)
         && |x86|::cpu_supports(|x86|::Feature::Sse4_2)
         && |x86|::cpu_supports(|x86|::Feature::Bmi1)
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let first: u8 = source[start];
     let position: u64 = start + 1u64;
@@ -1421,7 +1422,7 @@ machine scan_token(
     tokens: @mutable |tokens_ir|::CompactTokenStream
 ) -> LexResult
     requires start < source.length, source.length <= 4294967295u64
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let first: u8 = source[start];
     let position: u64 = start + 1u64;
@@ -1440,11 +1441,11 @@ machine scan_token(
                 ) {
                 false -> LexResult { status: STREAM_FULL, span_start: start, span_end: position },
                 true -> {
-                    let dec_mut: @mutable [u8] = |dyn|::as_mut_slice::<u8>(@mutable tokens.decoded_bytes);
-                    match base <= dec_mut.length {
+                    let mutable_decoded_bytes: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable tokens.decoded_bytes);
+                    match base <= mutable_decoded_bytes.length {
                         false -> LexResult { status: STREAM_FULL, span_start: start, span_end: position },
                         true -> {
-                            let fast_end: u64 = |scan_db|::copy_quoted_plain_neon(source, start, @mutable dec_mut[base..]);
+                            let fast_end: u64 = |scan_db|::copy_quoted_plain_neon(source, start, @mutable mutable_decoded_bytes[base..]);
                             match fast_end != 0u64 {
                                 true ->
                                     match |tokens_ir|::stream_finish_string_literal(tokens, start as u32, fast_end - start - 2u64) {

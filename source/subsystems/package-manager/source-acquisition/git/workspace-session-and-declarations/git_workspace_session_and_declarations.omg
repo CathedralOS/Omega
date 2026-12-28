@@ -76,10 +76,10 @@ machine min_u64(
 // Mirrors `declarations.rs::validate_workspace_declaration_limits`.
 public machine validate_workspace_declaration_limits(
     source_limits: LocalSourceLimits,
-    decl_limits: GitWorkspaceDeclarationLimits
+    declaration_limits: GitWorkspaceDeclarationLimits
 ) -> u64 {
-    let invalid: bool8 = source_limits.max_entries == 0u64 || source_limits.max_bytes == 0u64 || decl_limits.maximum_members == 0u64 || decl_limits.maximum_declaration_bytes == 0u64
-        || decl_limits.maximum_total_declaration_bytes < decl_limits.maximum_declaration_bytes;
+    let invalid: bool8 = source_limits.max_entries == 0u64 || source_limits.max_bytes == 0u64 || declaration_limits.maximum_members == 0u64 || declaration_limits.maximum_declaration_bytes == 0u64
+        || declaration_limits.maximum_total_declaration_bytes < declaration_limits.maximum_declaration_bytes;
     transition (invalid) {
         true -> ERR_BOUNDARY_INVALID,
         false -> STATUS_OK
@@ -186,7 +186,7 @@ machine validate_members_slice_loop(
     has_previous: bool8,
     previous_member_id: u64,
     is_strictly_sorted: bool8,
-    max_decl_bytes: u64,
+    maximum_declaration_bytes: u64,
     remaining_bytes: u64
 ) -> u64
     requires member_index <= members.length
@@ -204,7 +204,7 @@ machine validate_members_slice_loop(
                     match (entry.kind != ENTRY_KIND_FILE) {
                         true -> ERR_NOT_REGULAR_FILE,
                         false -> {
-                            match (entry.size > max_decl_bytes || entry.size > remaining_bytes) {
+                            match (entry.size > maximum_declaration_bytes || entry.size > remaining_bytes) {
                                 true -> ERR_TOO_MANY_BYTES,
                                 false ->
                                     validate_members_slice_loop(
@@ -213,7 +213,7 @@ machine validate_members_slice_loop(
                                         true,
                                         entry.member_id,
                                         next_sorted,
-                                        max_decl_bytes,
+                                        maximum_declaration_bytes,
                                         remaining_bytes - entry.size
                                     )
                             }
@@ -238,7 +238,7 @@ machine scan_member_non_dup_loop(
     has_previous: bool8,
     previous_member_id: u64,
     is_strictly_sorted: bool8,
-    max_decl_bytes: u64,
+    maximum_declaration_bytes: u64,
     remaining_bytes: u64
 ) -> PrefixScanOutcome
     requires member_index <= members.length
@@ -261,7 +261,7 @@ machine scan_member_non_dup_loop(
                         is_strictly_sorted: next_sorted
                     },
                 false -> {
-                    match (entry.size > max_decl_bytes || entry.size > remaining_bytes) {
+                    match (entry.size > maximum_declaration_bytes || entry.size > remaining_bytes) {
                         true -> PrefixScanOutcome {
                                 non_dup_status: ERR_TOO_MANY_BYTES,
                                 prefix_end: member_index + 1u64,
@@ -274,7 +274,7 @@ machine scan_member_non_dup_loop(
                                 true,
                                 entry.member_id,
                                 next_sorted,
-                                max_decl_bytes,
+                                maximum_declaration_bytes,
                                 remaining_bytes - entry.size
                             )
                     }
@@ -315,11 +315,11 @@ machine sift_down_u64_loop(
     let tail_count: u64 = end - root;
     match tail_count > root + 1u64 {
         true -> {
-            let rem_after_left: u64 = tail_count - (root + 1u64);
-            let left: u64 = end - rem_after_left;
-            let best: u64 = match rem_after_left > 1u64 {
+            let remaining_after_left: u64 = tail_count - (root + 1u64);
+            let left: u64 = end - remaining_after_left;
+            let best: u64 = match remaining_after_left > 1u64 {
                 true -> {
-                    let right: u64 = end - (rem_after_left - 1u64);
+                    let right: u64 = end - (remaining_after_left - 1u64);
                     match values[left] < values[right] {
                         true -> right,
                         false -> left
@@ -421,11 +421,11 @@ machine has_adjacent_duplicate_u64_loop(
 // sorted prefix before falling back to prefix scan).
 public machine validate_member_declarations_slice(
     source_limits: LocalSourceLimits,
-    decl_limits: GitWorkspaceDeclarationLimits,
+    declaration_limits: GitWorkspaceDeclarationLimits,
     root_bytes: u64,
     members: @[DeclarationEntry]
 ) -> MemberBudgetOutcome {
-    let limit_status: u64 = validate_workspace_declaration_limits(source_limits, decl_limits);
+    let limit_status: u64 = validate_workspace_declaration_limits(source_limits, declaration_limits);
     let outcome: MemberBudgetOutcome = match (limit_status != STATUS_OK) {
         true ->
             MemberBudgetOutcome {
@@ -436,9 +436,9 @@ public machine validate_member_declarations_slice(
                 accepted_count: 0u64
             },
         false -> {
-            let max_members: u64 = min_u64(decl_limits.maximum_members, source_limits.max_entries);
-            let max_decl_bytes: u64 = min_u64(decl_limits.maximum_declaration_bytes, source_limits.max_bytes);
-            let max_total_bytes: u64 = min_u64(decl_limits.maximum_total_declaration_bytes, source_limits.max_bytes);
+            let max_members: u64 = min_u64(declaration_limits.maximum_members, source_limits.max_entries);
+            let max_decl_bytes: u64 = min_u64(declaration_limits.maximum_declaration_bytes, source_limits.max_bytes);
+            let max_total_bytes: u64 = min_u64(declaration_limits.maximum_total_declaration_bytes, source_limits.max_bytes);
             match (members.length > max_members) {
                 true ->
                     MemberBudgetOutcome {
@@ -492,12 +492,12 @@ public machine validate_member_declarations_slice(
 // via caller-provided `scratch_ids` heapsort, preserving exact first-failure precedence.
 public machine validate_member_declarations_with_scratch(
     source_limits: LocalSourceLimits,
-    decl_limits: GitWorkspaceDeclarationLimits,
+    declaration_limits: GitWorkspaceDeclarationLimits,
     root_bytes: u64,
     members: @[DeclarationEntry],
     scratch_ids: @mutable [u64]
 ) -> MemberBudgetOutcome {
-    let limit_status: u64 = validate_workspace_declaration_limits(source_limits, decl_limits);
+    let limit_status: u64 = validate_workspace_declaration_limits(source_limits, declaration_limits);
     let outcome: MemberBudgetOutcome = match (limit_status != STATUS_OK) {
         true ->
             MemberBudgetOutcome {
@@ -508,9 +508,9 @@ public machine validate_member_declarations_with_scratch(
                 accepted_count: 0u64
             },
         false -> {
-            let max_members: u64 = min_u64(decl_limits.maximum_members, source_limits.max_entries);
-            let max_decl_bytes: u64 = min_u64(decl_limits.maximum_declaration_bytes, source_limits.max_bytes);
-            let max_total_bytes: u64 = min_u64(decl_limits.maximum_total_declaration_bytes, source_limits.max_bytes);
+            let max_members: u64 = min_u64(declaration_limits.maximum_members, source_limits.max_entries);
+            let max_decl_bytes: u64 = min_u64(declaration_limits.maximum_declaration_bytes, source_limits.max_bytes);
+            let max_total_bytes: u64 = min_u64(declaration_limits.maximum_total_declaration_bytes, source_limits.max_bytes);
             match (members.length > max_members || scratch_ids.length < members.length) {
                 true ->
                     MemberBudgetOutcome {

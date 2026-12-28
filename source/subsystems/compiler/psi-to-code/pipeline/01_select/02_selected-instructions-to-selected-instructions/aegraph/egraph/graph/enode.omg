@@ -380,11 +380,11 @@ machine fnv_mix(
 }
 
 machine fnv_mix_if(
-    cond: bool8,
+    condition: bool8,
     handle: u64,
     value: u64
 ) -> u64 {
-    transition cond {
+    transition condition {
         true -> fnv_mix(handle, value),
         false -> handle
     }

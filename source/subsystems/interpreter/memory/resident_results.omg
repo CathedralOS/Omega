@@ -1,19 +1,19 @@
 // A scoped host reply lends a fresh zeroed record until its root release.
 // The activation retains the backing cells after the carrier is retired.
-use {system}/virtual_memory/dynamic_buffer.omg as dyn;
-use {system}/virtual_memory/virtual_memory.omg as vmem;
-use {psi_artifact_codec}/inspection/module_inspection.omg as mi;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+use {psi_artifact_codec}/inspection/module_inspection.omg;
 use {psi_artifact_codec}/inspection/operation_reader.omg as operations;
-use {psi_artifact_wire}/codecs/structural/structural_operation_encode.omg as ops;
+use {psi_artifact_wire}/codecs/structural/structural_operation_encode.omg;
 use {psi_artifact_wire}/codecs/sections/structure/module_catalog.omg as catalog;
 use {psi_artifact_wire}/codecs/sections/structure/structural_catalog.omg as records;
 use {psi_declaration_encoding}/error.omg as codec;
 use {psi_declaration_encoding}/tags.omg;
 use {psi_declaration_encoding}/wire.omg;
 use {psi_wire_structural_type_wire}/structural_type_wire.omg as types;
-use engine.omg as eng;
-use engine/indexing.omg as idx;
-use memory/storage.omg as st;
+use engine.omg;
+use engine/indexing.omg;
+use memory/storage.omg;
 use record_requests.omg as requests;
 
 machine plain(
@@ -27,12 +27,12 @@ machine target(
     rows: @[|records|::StructuralRow],
     reference: u64
 ) -> u64 {
-    let found: |st|::IndexLookupResult = |idx|::find_structural_row_loop(rows, reference, 0);
+    let found: |storage|::IndexLookupResult = |indexing|::find_structural_row_loop(rows, reference, 0);
     let outcome: u64 = match {
         reference == 0 || !found.found || found.index >= rows.length -> 0,
         _ -> {
             let loan: |records|::StructuralRow = rows[found.index];
-            let referent: |st|::IndexLookupResult = |idx|::find_structural_row_loop(rows, loan.target_type, 0);
+            let referent: |storage|::IndexLookupResult = |indexing|::find_structural_row_loop(rows, loan.target_type, 0);
             match {
                 !plain(loan) || loan.header.shape.shape_tag != |types|::TAG_REFERENCE || loan.header.multiplicity != |tags|::MULTIPLICITY_AFFINE -> 0,
                 loan.target_access != |tags|::ACCESS_MUTABLE_BORROW || loan.target_type == 0 || !referent.found || referent.index >= rows.length -> 0,
@@ -78,7 +78,7 @@ machine release_distance(
                 let next: u64 = reader.offset;
                 match {
                     site.error != |codec|::CODEC_OK || site.crossing || next <= offset || (site.place != 0 && site.place == place) -> 0,
-                    site.tag != |ops|::OP_RELEASE_REFERENCE -> scan(semantic, next, remaining - 1, place, prior +| 1),
+                    site.tag != |structural_operation_encode|::OP_RELEASE_REFERENCE -> scan(semantic, next, remaining - 1, place, prior +| 1),
                     site.scalar.identity != 0 || site.place != 0 -> 0,
                     _ -> {
                         reader.offset = site.payload_start;
@@ -100,80 +100,89 @@ machine release_distance(
 // authenticates the artifact, ordered sites, frame cursor and work meter.
 machine supply(
     semantic: @[u8],
-    summary: @|mi|::ModuleSummary,
+    summary: @|module_inspection|::ModuleSummary,
     tables: @|catalog|::ModuleCatalogTables,
-    catalog_bufs: @|st|::CatalogBuffers,
-    vm: @mutable |st|::InterpreterState,
+    catalog_buffers: @|storage|::CatalogBuffers,
+    interpreter: @mutable |storage|::InterpreterState,
     serial: u64,
     reference: u64
-) -> |eng|::OpOutcome
-    reaches |vmem|::OsPageMemory
+) -> |engine|::OpOutcome
+    reaches |virtual_memory|::OsPageMemory
 {
     let count: u64 = summary.counts.structural_type_count;
-    let depth: u64 = vm.frame_depth;
-    let call: |requests|::Pending = vm.waiting.call;
-    let refused: |eng|::OpOutcome = |eng|::yield_op(|eng|::RunEvent::SynchronizationRefused);
-    let frames_ro: @[|st|::CallFrame] = |dyn|::as_slice::<|st|::CallFrame>(@vm.frames);
-    let st_rows: @[|records|::StructuralRow] = |st|::catalog_structural_types(catalog_bufs);
-    let outcome: |eng|::OpOutcome = match {
-        call.available || serial == 0 || serial != vm.waiting.serial || serial != call.serial || reference != call.result_type -> refused,
-        depth == 0 || depth > frames_ro.length || depth != vm.waiting.depth || count > st_rows.length -> refused,
+    let depth: u64 = interpreter.frame_depth;
+    let call: |requests|::Pending = interpreter.waiting.call;
+    let refused: |engine|::OpOutcome = |engine|::yield_op(|engine|::RunEvent::SynchronizationRefused);
+    let frames_read_only: @[|storage|::CallFrame] = |dynamic_buffer|::as_slice::<|storage|::CallFrame>(@interpreter.frames);
+    let st_rows: @[|records|::StructuralRow] = |storage|::catalog_structural_types(catalog_buffers);
+    let outcome: |engine|::OpOutcome = match {
+        call.available || serial == 0 || serial != interpreter.waiting.serial || serial != call.serial || reference != call.result_type -> refused,
+        depth == 0 || depth > frames_read_only.length || depth != interpreter.waiting.depth || count > st_rows.length -> refused,
         _ -> {
-            let frame: |st|::CallFrame = frames_ro[depth - 1u64];
+            let frame: |storage|::CallFrame = frames_read_only[depth - 1u64];
             let rows: @[|records|::StructuralRow] = @st_rows[..count];
-            let ty: u64 = target (rows, reference);
-            let prior: u64 = vm.place_top;
+            let type_id: u64 = target (rows, reference);
+            let prior: u64 = interpreter.place_top;
             let distance: u64 = release_distance(semantic, frame.op_offset, frame.ops_remaining, call.result_place);
             match {
-                ty == 0 || frame.machine_id != call.site.machine_id || frame.op_offset != vm.waiting.offset || vm.work.usage.total_units != vm.waiting.used ->
+                type_id == 0 || frame.machine_id != call.site.machine_id || frame.op_offset != interpreter.waiting.offset || interpreter.work.usage.total_units != interpreter.waiting.used ->
                     refused,
                 distance == 0 -> refused,
-                frame.place_base > prior || frame.place_count != prior - frame.place_base || |st|::frame_get_place(vm, call.result_place).found -> refused,
-                |st|::scoped_result_root(vm) == 0 -> |eng|::yield_op(|eng|::RunEvent::Unavailable),
+                frame.place_base > prior || frame.place_count != prior - frame.place_base || |storage|::frame_get_place(interpreter, call.result_place).found ->
+                    refused,
+                |storage|::scoped_result_root(interpreter) == 0 -> |engine|::yield_op(|engine|::RunEvent::Unavailable),
                 _ -> {
-                    let cells: u64 = vm.cell_count;
-                    let cases: u64 = vm.case_count;
-                    let bytes: u64 = vm.byte_field_count;
-                    let root: u64 = vm.next_root_id;
-                    let home: |st|::PlaceBinding = |st|::PlaceBinding {
-                        kind: |st|::PLACE_HOME,
+                    let cells: u64 = interpreter.cell_count;
+                    let cases: u64 = interpreter.case_count;
+                    let bytes: u64 = interpreter.byte_field_count;
+                    let root: u64 = interpreter.next_root_id;
+                    let home: |storage|::PlaceBinding = |storage|::PlaceBinding {
+                        kind: |storage|::PLACE_HOME,
                         access: |tags|::ACCESS_MUTABLE_BORROW,
-                        type_id: ty,
-                        root_id: |st|::fresh_root_id(vm),
-                        layout: |st|::plain_layout(),
+                        type_id: type_id,
+                        root_id: |storage|::fresh_root_id(interpreter),
+                        layout: |storage|::plain_layout(),
                         ..
                     };
-                    mutable loan: |st|::PlaceBinding = home;
+                    mutable loan: |storage|::PlaceBinding = home;
                     loan.type_id = reference;
-                    let ready: bool8 = |idx|::establish_zero_cases(rows, vm, home, true) && |st|::frame_set_place(vm, call.result_place, loan);
+                    let ready: bool8 = |indexing|::establish_zero_cases(rows, interpreter, home, true) && |storage|::frame_set_place(
+                        interpreter,
+                        call.result_place,
+                        loan
+                    );
                     // A discarded result can retire atomically with this reply.
                     // Otherwise resume at the next ordinary metered operation.
-                    let result: |eng|::OpOutcome = match {
-                        !ready -> |eng|::yield_op(|eng|::RunEvent::Unavailable),
-                        distance == 1 -> |eng|::exec_one_op(semantic, summary, tables, catalog_bufs, vm),
-                        _ -> |eng|::cont_op()
+                    let result: |engine|::OpOutcome = match {
+                        !ready -> |engine|::yield_op(|engine|::RunEvent::Unavailable),
+                        distance == 1 -> |engine|::exec_one_op(semantic, summary, tables, catalog_buffers, interpreter),
+                        _ -> |engine|::cont_op()
                     };
                     match result.kind != 0 {
                         true -> {
-                            let frames_mut: @mutable [|st|::CallFrame] = |dyn|::as_mut_slice::<|st|::CallFrame>(@mutable vm.frames);
-                            match depth - 1u64 < frames_mut.length {
+                            let mutable_frames: @mutable [|storage|::CallFrame] = |dynamic_buffer|::as_mut_slice::<|storage|::CallFrame>(@mutable interpreter.frames);
+                            match depth - 1u64 < mutable_frames.length {
                                 true -> {
-                                    frames_mut[depth - 1u64].place_count = frame.place_count;
+                                    mutable_frames[depth - 1u64].place_count = frame.place_count;
                                 },
                                 false -> {}
                             };
-                            vm.place_top = prior;
-                            _ = |st|::opt_set_at::<|st|::PlaceSlot>(@mutable vm.places, prior, |st|::PlaceSlot { id: 0u64, binding: |st|::empty_place() });
-                            vm.next_root_id = root;
-                            vm.cell_count = cells;
-                            vm.case_count = cases;
-                            vm.byte_field_count = bytes;
-                            |dyn|::truncate::<|st|::LeafCell>(@mutable vm.cells, cells);
-                            |st|::opt_truncate::<|st|::CaseCell>(@mutable vm.cases, cases);
-                            |dyn|::truncate::<|st|::ByteFieldCell>(@mutable vm.byte_fields, bytes);
-                            vm.cell_index_dirty = true;
-                            vm.case_index_dirty = true;
-                            vm.byte_field_index_dirty = true;
+                            interpreter.place_top = prior;
+                            _ = |storage|::opt_set_at::<|storage|::PlaceSlot>(
+                                @mutable interpreter.places,
+                                prior,
+                                |storage|::PlaceSlot { id: 0u64, binding: |storage|::empty_place() }
+                            );
+                            interpreter.next_root_id = root;
+                            interpreter.cell_count = cells;
+                            interpreter.case_count = cases;
+                            interpreter.byte_field_count = bytes;
+                            |dynamic_buffer|::truncate::<|storage|::LeafCell>(@mutable interpreter.cells, cells);
+                            |storage|::opt_truncate::<|storage|::CaseCell>(@mutable interpreter.cases, cases);
+                            |dynamic_buffer|::truncate::<|storage|::ByteFieldCell>(@mutable interpreter.byte_fields, bytes);
+                            interpreter.cell_index_dirty = true;
+                            interpreter.case_index_dirty = true;
+                            interpreter.byte_field_index_dirty = true;
                         },
                         false -> {}
                     };

@@ -55,10 +55,12 @@ fn bundled_classification_matches_row_paths() {
         BundledFile::from_core_relative_path(Path::new("user/custom.omg")),
         None
     );
-    for op in crate::build_operations::BuildOperation::ALL {
+    for operation in crate::build_operations::BuildOperation::ALL {
         assert_eq!(
-            crate::build_operations::BuildOperation::from_call_target(op.authored_spelling()),
-            Some(op)
+            crate::build_operations::BuildOperation::from_call_target(
+                operation.authored_spelling()
+            ),
+            Some(operation)
         );
     }
     assert_eq!(

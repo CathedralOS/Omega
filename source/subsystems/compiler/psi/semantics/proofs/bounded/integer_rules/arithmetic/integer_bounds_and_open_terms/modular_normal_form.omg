@@ -71,21 +71,21 @@ machine combine_i64(
 }
 
 machine push_term(
-    out: @mutable [MonomialTerm],
-    out_len: u64,
+    output: @mutable [MonomialTerm],
+    output_length: u64,
     var_id: u32,
     coeff: i64,
     modulus: i64
 ) -> MergeResult {
     let reduced: i64 = normalize_coeff_mod(coeff, modulus);
     let outcome: MergeResult = match reduced == 0i64 {
-        true -> MergeResult { ok: true, len: out_len },
+        true -> MergeResult { ok: true, len: output_length },
         false ->
-            match out_len >= out.length {
-                true -> MergeResult { ok: false, len: out_len },
+            match output_length >= output.length {
+                true -> MergeResult { ok: false, len: output_length },
                 false -> {
-                    out[out_len] = MonomialTerm { var_id: var_id, coeff: reduced };
-                    MergeResult { ok: true, len: out_len + 1u64 }
+                    output[output_length] = MonomialTerm { var_id: var_id, coeff: reduced };
+                    MergeResult { ok: true, len: output_length + 1u64 }
                 }
             }
     };
@@ -93,93 +93,129 @@ machine push_term(
 }
 
 machine merge_step(
-    lhs: @[MonomialTerm],
-    lhs_bound: u64,
-    rem_l: u64,
-    rhs: @[MonomialTerm],
-    rhs_bound: u64,
-    rem_r: u64,
-    negate_rhs: bool8,
+    left_hand_side: @[MonomialTerm],
+    left_hand_side_bound: u64,
+    remaining_l: u64,
+    right_hand_side: @[MonomialTerm],
+    right_hand_side_bound: u64,
+    remaining_r: u64,
+    negate_right_hand_side: bool8,
     modulus: i64,
-    out: @mutable [MonomialTerm],
-    out_len: u64
+    output: @mutable [MonomialTerm],
+    output_length: u64
 ) -> MergeResult
-    requires lhs_bound <= lhs.length
-        && rhs_bound <= rhs.length
-        && rem_l <= lhs_bound
-        && rem_r <= rhs_bound
-        && lhs_bound <= 4294967295u64
-        && rhs_bound <= 4294967295u64
-    terminates by rem_l + rem_r
+    requires left_hand_side_bound <= left_hand_side.length
+        && right_hand_side_bound <= right_hand_side.length
+        && remaining_l <= left_hand_side_bound
+        && remaining_r <= right_hand_side_bound
+        && left_hand_side_bound <= 4294967295u64
+        && right_hand_side_bound <= 4294967295u64
+    terminates by remaining_l + remaining_r
 {
-    let has_l: bool8 = rem_l > 0u64;
-    let has_r: bool8 = rem_r > 0u64;
+    let has_l: bool8 = remaining_l > 0u64;
+    let has_r: bool8 = remaining_r > 0u64;
     let outcome: MergeResult = match !has_l && !has_r {
-        true -> MergeResult { ok: true, len: out_len },
+        true -> MergeResult { ok: true, len: output_length },
         false ->
             match has_l && !has_r {
                 true -> {
-                    let tl: MonomialTerm = lhs[lhs_bound - rem_l];
-                    let pushed: MergeResult = push_term(out, out_len, tl.var_id, tl.coeff, modulus);
+                    let tl: MonomialTerm = left_hand_side[left_hand_side_bound - remaining_l];
+                    let pushed: MergeResult = push_term(output, output_length, tl.var_id, tl.coeff, modulus);
                     match !pushed.ok {
                         true -> pushed,
-                        false -> merge_step(lhs, lhs_bound, rem_l - 1u64, rhs, rhs_bound, rem_r, negate_rhs, modulus, out, pushed.len)
+                        false ->
+                            merge_step(
+                                left_hand_side,
+                                left_hand_side_bound,
+                                remaining_l - 1u64,
+                                right_hand_side,
+                                right_hand_side_bound,
+                                remaining_r,
+                                negate_right_hand_side,
+                                modulus,
+                                output,
+                                pushed.len
+                            )
                     }
                 },
                 false ->
                     match !has_l && has_r {
                         true -> {
-                            let tr: MonomialTerm = rhs[rhs_bound - rem_r];
-                            let rc: CheckedI64 = match negate_rhs {
+                            let tr: MonomialTerm = right_hand_side[right_hand_side_bound - remaining_r];
+                            let rc: CheckedI64 = match negate_right_hand_side {
                                 true -> negate_i64(tr.coeff),
                                 false -> CheckedI64 { ok: true, value: tr.coeff }
                             };
                             match !rc.ok {
-                                true -> MergeResult { ok: false, len: out_len },
+                                true -> MergeResult { ok: false, len: output_length },
                                 false -> {
-                                    let pushed: MergeResult = push_term(out, out_len, tr.var_id, rc.value, modulus);
+                                    let pushed: MergeResult = push_term(output, output_length, tr.var_id, rc.value, modulus);
                                     match !pushed.ok {
                                         true -> pushed,
-                                        false -> merge_step(lhs, lhs_bound, rem_l, rhs, rhs_bound, rem_r - 1u64, negate_rhs, modulus, out, pushed.len)
+                                        false ->
+                                            merge_step(
+                                                left_hand_side,
+                                                left_hand_side_bound,
+                                                remaining_l,
+                                                right_hand_side,
+                                                right_hand_side_bound,
+                                                remaining_r - 1u64,
+                                                negate_right_hand_side,
+                                                modulus,
+                                                output,
+                                                pushed.len
+                                            )
                                     }
                                 }
                             }
                         },
                         false -> {
-                            let tl: MonomialTerm = lhs[lhs_bound - rem_l];
-                            let tr: MonomialTerm = rhs[rhs_bound - rem_r];
+                            let tl: MonomialTerm = left_hand_side[left_hand_side_bound - remaining_l];
+                            let tr: MonomialTerm = right_hand_side[right_hand_side_bound - remaining_r];
                             match tl.var_id < tr.var_id {
                                 true -> {
-                                    let pushed: MergeResult = push_term(out, out_len, tl.var_id, tl.coeff, modulus);
+                                    let pushed: MergeResult = push_term(output, output_length, tl.var_id, tl.coeff, modulus);
                                     match !pushed.ok {
                                         true -> pushed,
-                                        false -> merge_step(lhs, lhs_bound, rem_l - 1u64, rhs, rhs_bound, rem_r, negate_rhs, modulus, out, pushed.len)
+                                        false ->
+                                            merge_step(
+                                                left_hand_side,
+                                                left_hand_side_bound,
+                                                remaining_l - 1u64,
+                                                right_hand_side,
+                                                right_hand_side_bound,
+                                                remaining_r,
+                                                negate_right_hand_side,
+                                                modulus,
+                                                output,
+                                                pushed.len
+                                            )
                                     }
                                 },
                                 false ->
                                     match tr.var_id < tl.var_id {
                                         true -> {
-                                            let rc: CheckedI64 = match negate_rhs {
+                                            let rc: CheckedI64 = match negate_right_hand_side {
                                                 true -> negate_i64(tr.coeff),
                                                 false -> CheckedI64 { ok: true, value: tr.coeff }
                                             };
                                             match !rc.ok {
-                                                true -> MergeResult { ok: false, len: out_len },
+                                                true -> MergeResult { ok: false, len: output_length },
                                                 false -> {
-                                                    let pushed: MergeResult = push_term(out, out_len, tr.var_id, rc.value, modulus);
+                                                    let pushed: MergeResult = push_term(output, output_length, tr.var_id, rc.value, modulus);
                                                     match !pushed.ok {
                                                         true -> pushed,
                                                         false ->
                                                             merge_step(
-                                                                lhs,
-                                                                lhs_bound,
-                                                                rem_l,
-                                                                rhs,
-                                                                rhs_bound,
-                                                                rem_r - 1u64,
-                                                                negate_rhs,
+                                                                left_hand_side,
+                                                                left_hand_side_bound,
+                                                                remaining_l,
+                                                                right_hand_side,
+                                                                right_hand_side_bound,
+                                                                remaining_r - 1u64,
+                                                                negate_right_hand_side,
                                                                 modulus,
-                                                                out,
+                                                                output,
                                                                 pushed.len
                                                             )
                                                     }
@@ -187,24 +223,24 @@ machine merge_step(
                                             }
                                         },
                                         false -> {
-                                            let combined: CheckedI64 = combine_i64(tl.coeff, tr.coeff, negate_rhs);
+                                            let combined: CheckedI64 = combine_i64(tl.coeff, tr.coeff, negate_right_hand_side);
                                             match !combined.ok {
-                                                true -> MergeResult { ok: false, len: out_len },
+                                                true -> MergeResult { ok: false, len: output_length },
                                                 false -> {
-                                                    let pushed: MergeResult = push_term(out, out_len, tl.var_id, combined.value, modulus);
+                                                    let pushed: MergeResult = push_term(output, output_length, tl.var_id, combined.value, modulus);
                                                     match !pushed.ok {
                                                         true -> pushed,
                                                         false ->
                                                             merge_step(
-                                                                lhs,
-                                                                lhs_bound,
-                                                                rem_l - 1u64,
-                                                                rhs,
-                                                                rhs_bound,
-                                                                rem_r - 1u64,
-                                                                negate_rhs,
+                                                                left_hand_side,
+                                                                left_hand_side_bound,
+                                                                remaining_l - 1u64,
+                                                                right_hand_side,
+                                                                right_hand_side_bound,
+                                                                remaining_r - 1u64,
+                                                                negate_right_hand_side,
                                                                 modulus,
-                                                                out,
+                                                                output,
                                                                 pushed.len
                                                             )
                                                     }
@@ -221,37 +257,58 @@ machine merge_step(
 }
 
 public machine merge_normal_forms(
-    lhs: @[MonomialTerm],
-    lhs_len: u64,
-    rhs: @[MonomialTerm],
-    rhs_len: u64,
-    negate_rhs: bool8,
+    left_hand_side: @[MonomialTerm],
+    left_hand_side_length: u64,
+    right_hand_side: @[MonomialTerm],
+    right_hand_side_length: u64,
+    negate_right_hand_side: bool8,
     modulus: i64,
-    out: @mutable [MonomialTerm]
+    output: @mutable [MonomialTerm]
 ) -> MergeResult {
-    transition lhs_len > lhs.length || rhs_len > rhs.length || lhs_len > 4294967295u64 || rhs_len > 4294967295u64 {
+    transition left_hand_side_length > left_hand_side.length || right_hand_side_length > right_hand_side.length || left_hand_side_length > 4294967295u64
+            || right_hand_side_length > 4294967295u64 {
         true -> MergeResult { ok: false, len: 0u64 },
-        false -> merge_step(lhs, lhs_len, lhs_len, rhs, rhs_len, rhs_len, negate_rhs, modulus, out, 0u64)
+        false ->
+            merge_step(
+                left_hand_side,
+                left_hand_side_length,
+                left_hand_side_length,
+                right_hand_side,
+                right_hand_side_length,
+                right_hand_side_length,
+                negate_right_hand_side,
+                modulus,
+                output,
+                0u64
+            )
     }
 }
 
 public machine forms_equal_modulo(
-    lhs: @[MonomialTerm],
-    lhs_len: u64,
-    rhs: @[MonomialTerm],
-    rhs_len: u64,
+    left_hand_side: @[MonomialTerm],
+    left_hand_side_length: u64,
+    right_hand_side: @[MonomialTerm],
+    right_hand_side_length: u64,
     modulus: i64,
     allow_negated: bool8,
     scratch: @mutable [MonomialTerm]
 ) -> bool8 {
-    let diff: MergeResult = merge_normal_forms(lhs, lhs_len, rhs, rhs_len, true, modulus, scratch);
+    let diff: MergeResult = merge_normal_forms(left_hand_side, left_hand_side_length, right_hand_side, right_hand_side_length, true, modulus, scratch);
     let outcome: bool8 = match diff.ok && diff.len == 0u64 {
         true -> true,
         false ->
             match !allow_negated {
                 true -> false,
                 false -> {
-                    let sum: MergeResult = merge_normal_forms(lhs, lhs_len, rhs, rhs_len, false, modulus, scratch);
+                    let sum: MergeResult = merge_normal_forms(
+                        left_hand_side,
+                        left_hand_side_length,
+                        right_hand_side,
+                        right_hand_side_length,
+                        false,
+                        modulus,
+                        scratch
+                    );
                     sum.ok && sum.len == 0u64
                 }
             }

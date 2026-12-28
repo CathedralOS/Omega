@@ -1081,8 +1081,8 @@ impl<'a> Storage<'a> {
                 continue;
             }
             visited.push(ty);
-            let decl = self.declaration(ty, touch.at)?;
-            match &decl.shape {
+            let declaration = self.declaration(ty, touch.at)?;
+            match &declaration.shape {
                 StructuralTypeShape::Opaque
                 | StructuralTypeShape::BorrowingOpaque { .. }
                 | StructuralTypeShape::AtomicCell(_)
@@ -1097,7 +1097,8 @@ impl<'a> Storage<'a> {
                 StructuralTypeShape::Record { .. }
                 | terminal_psi::sum_or_mixed_shape_pattern!() => {
                     pending.extend(
-                        decl.shape
+                        declaration
+                            .shape
                             .fields()
                             .filter_map(|field| field.field_type.as_structural()),
                     );
@@ -1420,21 +1421,21 @@ mod tests {
 
     #[test]
     fn recast_use_buckets_sorts_dedups_and_compacts_sparse_recasts() {
-        let b1 = BlockId::new(1).expect("nonzero block id");
-        let b2 = BlockId::new(2).expect("nonzero block id");
+        let block_1 = BlockId::new(1).expect("nonzero block id");
+        let block_2 = BlockId::new(2).expect("nonzero block id");
         let pairs = [
-            (2u32, (b2, 5usize)),
-            (0, (b2, 1)),
-            (2, (b1, 3)),
-            (0, (b1, 4)),
-            (2, (b2, 5)),
-            (0, (b1, 4)),
+            (2u32, (block_2, 5usize)),
+            (0, (block_2, 1)),
+            (2, (block_1, 3)),
+            (0, (block_1, 4)),
+            (2, (block_2, 5)),
+            (0, (block_1, 4)),
         ];
         let buckets = RecastUseBuckets::build(4, &pairs);
 
-        assert_eq!(buckets.uses_for(0), &[(b1, 4), (b2, 1)]);
+        assert_eq!(buckets.uses_for(0), &[(block_1, 4), (block_2, 1)]);
         assert_eq!(buckets.uses_for(1), &[]);
-        assert_eq!(buckets.uses_for(2), &[(b1, 3), (b2, 5)]);
+        assert_eq!(buckets.uses_for(2), &[(block_1, 3), (block_2, 5)]);
         assert_eq!(buckets.uses_for(3), &[]);
         assert_eq!(buckets.uses_for(4), &[]);
 

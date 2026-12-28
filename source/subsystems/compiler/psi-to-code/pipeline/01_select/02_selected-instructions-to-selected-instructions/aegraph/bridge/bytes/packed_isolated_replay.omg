@@ -132,31 +132,32 @@ public data MixedGraphClass [copy] {
 // =========================================================================
 
 machine op_is_packed_family(
-    op_kind: u8
+    operation_kind: u8
 ) -> bool8 {
-    op_kind == MIX_OP_PACKED_ZERO || op_kind == MIX_OP_PACKED_COPY || op_kind == MIX_OP_PACKED_OTHER
+    operation_kind == MIX_OP_PACKED_ZERO || operation_kind == MIX_OP_PACKED_COPY || operation_kind == MIX_OP_PACKED_OTHER
 }
 
 machine op_is_vector_form(
-    op_kind: u8
+    operation_kind: u8
 ) -> bool8 {
-    op_kind == MIX_OP_VECTOR_INPUT || op_kind == MIX_OP_PACKED_ZERO
+    operation_kind == MIX_OP_VECTOR_INPUT || operation_kind == MIX_OP_PACKED_ZERO
 }
 
 machine op_is_scalar_clobber(
-    op_kind: u8
+    operation_kind: u8
 ) -> bool8 {
-    op_kind == MIX_OP_MUL || op_kind == MIX_OP_EXACT_SUB || op_kind == MIX_OP_MUL_IMM || op_kind == MIX_OP_AND_MASK || op_kind == MIX_OP_SHR_U_IMM
-        || op_kind == MIX_OP_SHL_IMM
+    operation_kind == MIX_OP_MUL || operation_kind == MIX_OP_EXACT_SUB || operation_kind == MIX_OP_MUL_IMM || operation_kind == MIX_OP_AND_MASK
+        || operation_kind == MIX_OP_SHR_U_IMM || operation_kind == MIX_OP_SHL_IMM
 }
 
 machine scalar_row_arity(
-    op_kind: u8
+    operation_kind: u8
 ) -> u8 {
-    let unary: bool8 = op_kind == MIX_OP_COPY_I64 || op_kind == MIX_OP_ZERO_EXTEND_U32 || op_kind == MIX_OP_EXACT_ADD_IMM || op_kind == MIX_OP_EXACT_SUB_IMM
-        || op_kind == MIX_OP_MUL_IMM || op_kind == MIX_OP_AND_MASK || op_kind == MIX_OP_SHR_U_IMM || op_kind == MIX_OP_SHL_IMM;
-    let binary: bool8 = op_kind == MIX_OP_MUL || op_kind == MIX_OP_EXACT_ADD || op_kind == MIX_OP_EXACT_SUB || op_kind == MIX_OP_ADD_SHIFTED_LEFT;
-    let outcome: u8 = match op_kind == MIX_OP_MATERIALIZE_I64 {
+    let unary: bool8 = operation_kind == MIX_OP_COPY_I64 || operation_kind == MIX_OP_ZERO_EXTEND_U32 || operation_kind == MIX_OP_EXACT_ADD_IMM
+        || operation_kind == MIX_OP_EXACT_SUB_IMM || operation_kind == MIX_OP_MUL_IMM || operation_kind == MIX_OP_AND_MASK || operation_kind == MIX_OP_SHR_U_IMM
+        || operation_kind == MIX_OP_SHL_IMM;
+    let binary: bool8 = operation_kind == MIX_OP_MUL || operation_kind == MIX_OP_EXACT_ADD || operation_kind == MIX_OP_EXACT_SUB || operation_kind == MIX_OP_ADD_SHIFTED_LEFT;
+    let outcome: u8 = match operation_kind == MIX_OP_MATERIALIZE_I64 {
         true -> 0u8,
         false ->
             match unary {
@@ -165,7 +166,7 @@ machine scalar_row_arity(
                     match binary {
                         true -> 2u8,
                         false ->
-                            match op_kind == MIX_OP_MADD {
+                            match operation_kind == MIX_OP_MADD {
                                 true -> 3u8,
                                 false -> 255u8
                             }
@@ -229,16 +230,16 @@ machine arm_addsub_imm_fits(
 }
 
 machine mixed_imm_cost(
-    op_kind: u8,
-    imm_bits: u64,
-    imm_is_signed: bool8,
+    operation_kind: u8,
+    immediate_bits: u64,
+    immediate_is_signed: bool8,
     is_arm: bool8
 ) -> MixedCostResult {
-    let mag: u64 = match imm_is_signed {
-        true -> i64_bits_abs(imm_bits),
-        false -> imm_bits
+    let mag: u64 = match immediate_is_signed {
+        true -> i64_bits_abs(immediate_bits),
+        false -> immediate_bits
     };
-    let is_neg: bool8 = i64_bits_is_neg(imm_bits);
+    let is_negative: bool8 = i64_bits_is_neg(immediate_bits);
     let max_shift: u64 = match is_arm {
         true -> 63u64,
         false -> 3u64
@@ -248,23 +249,28 @@ machine mixed_imm_cost(
         false -> 31u64
     };
     let outcome: MixedCostResult = match {
-        op_kind == MIX_OP_MATERIALIZE_I64 && is_arm && imm_bits <= 65535u64 -> mixed_cost_ok(4u32, 1u32),
-        op_kind == MIX_OP_MATERIALIZE_I64 && !is_arm && imm_bits <= 4294967295u64 -> mixed_cost_ok(5u32, 1u32),
-        op_kind == MIX_OP_SUB_IMM && is_arm && arm_addsub_imm_fits(mag) -> mixed_cost_ok(4u32, 1u32),
-        op_kind == MIX_OP_EXACT_SUB_IMM && is_arm && !is_neg && arm_addsub_imm_fits(mag) -> mixed_cost_ok(4u32, 1u32),
-        op_kind == MIX_OP_ADD_IMM && is_arm && arm_addsub_imm_fits(mag) -> mixed_cost_ok(4u32, 1u32),
-        op_kind == MIX_OP_EXACT_ADD_IMM && is_arm && !is_neg && arm_addsub_imm_fits(imm_bits) -> mixed_cost_ok(4u32, 1u32),
-        (op_kind == MIX_OP_ADD_IMM || op_kind == MIX_OP_EXACT_ADD_IMM) && !is_arm && !is_neg && imm_bits <= 127u64 -> mixed_cost_ok(4u32, 1u32),
-        (op_kind == MIX_OP_ADD_IMM || op_kind == MIX_OP_EXACT_ADD_IMM) && !is_arm && !is_neg && imm_bits <= 2147483647u64 -> mixed_cost_ok(7u32, 1u32),
-        op_kind == MIX_OP_ADD_SHIFTED_LEFT && !is_neg && imm_bits >= 1u64 && imm_bits <= max_shift -> mixed_cost_ok(4u32, 1u32),
-        op_kind == MIX_OP_MUL_IMM && !is_arm && i64_bits_fits_i32(imm_bits) && i64_bits_fits_i8(imm_bits) -> mixed_cost_ok(4u32, 3u32),
-        op_kind == MIX_OP_MUL_IMM && !is_arm && i64_bits_fits_i32(imm_bits) -> mixed_cost_ok(7u32, 3u32),
-        op_kind == MIX_OP_AND_MASK && !is_neg && imm_bits >= 1u64 && imm_bits <= max_mask && is_arm -> mixed_cost_ok(4u32, 1u32),
-        op_kind == MIX_OP_AND_MASK && !is_neg && imm_bits >= 1u64 && imm_bits <= max_mask && imm_bits <= 7u64 -> mixed_cost_ok(5u32, 1u32),
-        op_kind == MIX_OP_AND_MASK && !is_neg && imm_bits >= 1u64 && imm_bits <= max_mask -> mixed_cost_ok(8u32, 1u32),
-        (op_kind == MIX_OP_SHL_IMM || op_kind == MIX_OP_SHR_U_IMM) && !is_neg && imm_bits >= 1u64 && imm_bits < 64u64 && is_arm -> mixed_cost_ok(4u32, 1u32),
-        (op_kind == MIX_OP_SHL_IMM || op_kind == MIX_OP_SHR_U_IMM) && !is_neg && imm_bits == 1u64 -> mixed_cost_ok(6u32, 1u32),
-        (op_kind == MIX_OP_SHL_IMM || op_kind == MIX_OP_SHR_U_IMM) && !is_neg && imm_bits >= 1u64 && imm_bits < 64u64 -> mixed_cost_ok(7u32, 1u32),
+        operation_kind == MIX_OP_MATERIALIZE_I64 && is_arm && immediate_bits <= 65535u64 -> mixed_cost_ok(4u32, 1u32),
+        operation_kind == MIX_OP_MATERIALIZE_I64 && !is_arm && immediate_bits <= 4294967295u64 -> mixed_cost_ok(5u32, 1u32),
+        operation_kind == MIX_OP_SUB_IMM && is_arm && arm_addsub_imm_fits(mag) -> mixed_cost_ok(4u32, 1u32),
+        operation_kind == MIX_OP_EXACT_SUB_IMM && is_arm && !is_negative && arm_addsub_imm_fits(mag) -> mixed_cost_ok(4u32, 1u32),
+        operation_kind == MIX_OP_ADD_IMM && is_arm && arm_addsub_imm_fits(mag) -> mixed_cost_ok(4u32, 1u32),
+        operation_kind == MIX_OP_EXACT_ADD_IMM && is_arm && !is_negative && arm_addsub_imm_fits(immediate_bits) -> mixed_cost_ok(4u32, 1u32),
+        (operation_kind == MIX_OP_ADD_IMM || operation_kind == MIX_OP_EXACT_ADD_IMM) && !is_arm && !is_negative && immediate_bits <= 127u64 ->
+            mixed_cost_ok(4u32, 1u32),
+        (operation_kind == MIX_OP_ADD_IMM || operation_kind == MIX_OP_EXACT_ADD_IMM) && !is_arm && !is_negative && immediate_bits <= 2147483647u64 ->
+            mixed_cost_ok(7u32, 1u32),
+        operation_kind == MIX_OP_ADD_SHIFTED_LEFT && !is_negative && immediate_bits >= 1u64 && immediate_bits <= max_shift -> mixed_cost_ok(4u32, 1u32),
+        operation_kind == MIX_OP_MUL_IMM && !is_arm && i64_bits_fits_i32(immediate_bits) && i64_bits_fits_i8(immediate_bits) -> mixed_cost_ok(4u32, 3u32),
+        operation_kind == MIX_OP_MUL_IMM && !is_arm && i64_bits_fits_i32(immediate_bits) -> mixed_cost_ok(7u32, 3u32),
+        operation_kind == MIX_OP_AND_MASK && !is_negative && immediate_bits >= 1u64 && immediate_bits <= max_mask && is_arm -> mixed_cost_ok(4u32, 1u32),
+        operation_kind == MIX_OP_AND_MASK && !is_negative && immediate_bits >= 1u64 && immediate_bits <= max_mask && immediate_bits <= 7u64 ->
+            mixed_cost_ok(5u32, 1u32),
+        operation_kind == MIX_OP_AND_MASK && !is_negative && immediate_bits >= 1u64 && immediate_bits <= max_mask -> mixed_cost_ok(8u32, 1u32),
+        (operation_kind == MIX_OP_SHL_IMM || operation_kind == MIX_OP_SHR_U_IMM) && !is_negative && immediate_bits >= 1u64 && immediate_bits < 64u64 && is_arm ->
+            mixed_cost_ok(4u32, 1u32),
+        (operation_kind == MIX_OP_SHL_IMM || operation_kind == MIX_OP_SHR_U_IMM) && !is_negative && immediate_bits == 1u64 -> mixed_cost_ok(6u32, 1u32),
+        (operation_kind == MIX_OP_SHL_IMM || operation_kind == MIX_OP_SHR_U_IMM) && !is_negative && immediate_bits >= 1u64 && immediate_bits < 64u64 ->
+            mixed_cost_ok(7u32, 1u32),
         _ -> mixed_cost_unsupported()
     };
     outcome
@@ -345,11 +351,11 @@ machine row_banks_match(
     row: MixedInstRow,
     expected_bank: u16
 ) -> bool8 {
-    let dst_ok: bool8 = row.destination_bank == expected_bank;
+    let destination_ok: bool8 = row.destination_bank == expected_bank;
     let r0_ok: bool8 = row.read_count < 1u8 || row.read0_bank == expected_bank;
     let r1_ok: bool8 = row.read_count < 2u8 || row.read1_bank == expected_bank;
     let r2_ok: bool8 = row.read_count < 3u8 || row.read2_bank == expected_bank;
-    dst_ok && r0_ok && r1_ok && r2_ok
+    destination_ok && r0_ok && r1_ok && r2_ok
 }
 
 machine validate_mixed_rows_loop(
@@ -755,17 +761,17 @@ machine next_packed_copy_index(
 
 machine verify_packed_copy_identities_loop(
     incoming: @[MixedInstRow],
-    in_pos: u64,
+    in_position: u64,
     emitted: @[MixedInstRow],
-    em_pos: u64,
+    em_position: u64,
     steps_left: u64
 ) -> u8
-    requires in_pos <= incoming.length
-    requires em_pos <= emitted.length
+    requires in_position <= incoming.length
+    requires em_position <= emitted.length
     terminates by steps_left
 {
-    let next_in: u64 = next_packed_copy_index(incoming, in_pos);
-    let next_em: u64 = next_packed_copy_index(emitted, em_pos);
+    let next_in: u64 = next_packed_copy_index(incoming, in_position);
+    let next_em: u64 = next_packed_copy_index(emitted, em_position);
     let in_done: bool8 = next_in >= incoming.length;
     let em_done: bool8 = next_em >= emitted.length;
     let outcome: u8 = match in_done && em_done {
@@ -825,30 +831,30 @@ machine slice_contains_u32_loop(
 
 machine row_reads_any_in_set(
     row: MixedInstRow,
-    set_buf: @[u32],
-    set_len: u64
+    set_buffer: @[u32],
+    set_length: u64
 ) -> bool8 {
-    let hit0: bool8 = row.read_count >= 1u8 && slice_contains_u32_loop(set_buf, set_len, row.read0, 0u64);
-    let hit1: bool8 = row.read_count >= 2u8 && slice_contains_u32_loop(set_buf, set_len, row.read1, 0u64);
-    let hit2: bool8 = row.read_count >= 3u8 && slice_contains_u32_loop(set_buf, set_len, row.read2, 0u64);
+    let hit0: bool8 = row.read_count >= 1u8 && slice_contains_u32_loop(set_buffer, set_length, row.read0, 0u64);
+    let hit1: bool8 = row.read_count >= 2u8 && slice_contains_u32_loop(set_buffer, set_length, row.read1, 0u64);
+    let hit2: bool8 = row.read_count >= 3u8 && slice_contains_u32_loop(set_buffer, set_length, row.read2, 0u64);
     hit0 || hit1 || hit2
 }
 
 machine form_child_in_set(
     form: MixedGraphForm,
-    set_buf: @[u32],
-    set_len: u64
+    set_buffer: @[u32],
+    set_length: u64
 ) -> bool8 {
-    let hit0: bool8 = form.child_count >= 1u8 && slice_contains_u32_loop(set_buf, set_len, form.child0, 0u64);
-    let hit1: bool8 = form.child_count >= 2u8 && slice_contains_u32_loop(set_buf, set_len, form.child1, 0u64);
-    let hit2: bool8 = form.child_count >= 3u8 && slice_contains_u32_loop(set_buf, set_len, form.child2, 0u64);
+    let hit0: bool8 = form.child_count >= 1u8 && slice_contains_u32_loop(set_buffer, set_length, form.child0, 0u64);
+    let hit1: bool8 = form.child_count >= 2u8 && slice_contains_u32_loop(set_buffer, set_length, form.child1, 0u64);
+    let hit2: bool8 = form.child_count >= 3u8 && slice_contains_u32_loop(set_buffer, set_length, form.child2, 0u64);
     hit0 || hit1 || hit2
 }
 
 machine any_form_references_set_loop(
     forms: @[MixedGraphForm],
-    set_buf: @[u32],
-    set_len: u64,
+    set_buffer: @[u32],
+    set_length: u64,
     cursor: u64
 ) -> bool8
     requires cursor <= forms.length
@@ -857,9 +863,9 @@ machine any_form_references_set_loop(
     let outcome: bool8 = match cursor >= forms.length {
         true -> false,
         false ->
-            match form_child_in_set(forms[cursor], set_buf, set_len) {
+            match form_child_in_set(forms[cursor], set_buffer, set_length) {
                 true -> true,
-                false -> any_form_references_set_loop(forms, set_buf, set_len, cursor + 1u64)
+                false -> any_form_references_set_loop(forms, set_buffer, set_length, cursor + 1u64)
             }
     };
     outcome
@@ -972,14 +978,14 @@ machine check_copy_rows_disjoint_loop(
                 true -> MIX_STATUS_UNSUPPORTED,
                 false -> {
                     let writes_source: bool8 = slice_contains_u32_loop(sources, source_count, row.destination, 0u64);
-                    let reads_dest: bool8 = row_reads_any_in_set(row, destinations, destination_count);
+                    let reads_destination: bool8 = row_reads_any_in_set(row, destinations, destination_count);
                     let non_copy_touch: bool8 = row.op_kind != MIX_OP_PACKED_COPY && (slice_contains_u32_loop(
                         destinations,
                         destination_count,
                         row.destination,
                         0u64
                     ) || row_reads_any_in_set(row, sources, source_count));
-                    match writes_source || reads_dest || non_copy_touch {
+                    match writes_source || reads_destination || non_copy_touch {
                         true -> MIX_STATUS_OPERANDS_CONFLICT,
                         false -> check_copy_rows_disjoint_loop(rows, cursor + 1u64, sources, source_count, destinations, destination_count)
                     }
@@ -1043,9 +1049,9 @@ machine collect_copy_vector_classes_loop(
                         leaf.op_kind != MIX_OP_VECTOR_INPUT || leaf.child_count != 0u8 || picks[cursor] != 0u32 -> MIX_STATUS_BAD_PACKED_INPUT_ACTION,
                         $vector_class_count >= vector_classes.length || cursor > 4294967295u64 -> MIX_STATUS_CAPACITY_EXCEEDED,
                         _ -> {
-                            let vc_idx: u64 = $vector_class_count;
-                            vector_classes[vc_idx] = cursor as u32;
-                            $vector_class_count = vc_idx + 1u64;
+                            let vc_index: u64 = $vector_class_count;
+                            vector_classes[vc_index] = cursor as u32;
+                            $vector_class_count = vc_index + 1u64;
                             collect_copy_vector_classes_loop(classes, forms, picks, cursor + 1u64, vector_classes, vector_class_count)
                         }
                     }
@@ -1058,7 +1064,7 @@ machine collect_copy_vector_classes_loop(
 
 machine check_copy_roots_loop(
     roots: @[u32],
-    demand_regs: @[u32],
+    demand_registers: @[u32],
     count: u64,
     cursor: u64,
     destinations: @[u32],
@@ -1072,18 +1078,27 @@ machine check_copy_roots_loop(
     let outcome: u8 = match cursor >= count {
         true -> MIX_STATUS_OK,
         false ->
-            match cursor >= roots.length || cursor >= demand_regs.length {
+            match cursor >= roots.length || cursor >= demand_registers.length {
                 true -> MIX_STATUS_PACKED_ROOT_MISMATCH,
                 false -> {
                     let root: u32 = roots[cursor];
-                    let out_reg: u32 = demand_regs[cursor];
-                    let is_dest: bool8 = slice_contains_u32_loop(destinations, destination_count, out_reg, 0u64);
+                    let output_register: u32 = demand_registers[cursor];
+                    let is_destination: bool8 = slice_contains_u32_loop(destinations, destination_count, output_register, 0u64);
                     let is_vc: bool8 = slice_contains_u32_loop(vector_classes, vector_class_count, root, 0u64);
                     let bad_mult: bool8 = is_vc && count_u32_occurrences_loop(roots, root, 0u64, 0u64) != 1u64;
-                    match is_dest != is_vc || bad_mult {
+                    match is_destination != is_vc || bad_mult {
                         true -> MIX_STATUS_PACKED_ROOT_MISMATCH,
                         false ->
-                            check_copy_roots_loop(roots, demand_regs, count, cursor + 1u64, destinations, destination_count, vector_classes, vector_class_count)
+                            check_copy_roots_loop(
+                                roots,
+                                demand_registers,
+                                count,
+                                cursor + 1u64,
+                                destinations,
+                                destination_count,
+                                vector_classes,
+                                vector_class_count
+                            )
                     }
                 }
             }
@@ -1094,7 +1109,7 @@ machine check_copy_roots_loop(
 machine verify_packed_copies(
     original: @[MixedInstRow],
     retained: @[MixedInstRow],
-    demand_regs: @[u32],
+    demand_registers: @[u32],
     classes: @[MixedGraphClass],
     forms: @[MixedGraphForm],
     picks: @[u32],
@@ -1135,7 +1150,7 @@ machine verify_packed_copies(
                                         false ->
                                             check_copy_roots_loop(
                                                 roots,
-                                                demand_regs,
+                                                demand_registers,
                                                 roots.length,
                                                 0u64,
                                                 @destinations[..],
@@ -1247,9 +1262,9 @@ machine extract_u32_zero(
         false -> {},
         true -> {
             let last_index: u64 = heap_size - 1u64;
-            let max_val: u32 = values[0u64];
+            let max_value: u32 = values[0u64];
             values[0u64] = values[last_index];
-            values[last_index] = max_val;
+            values[last_index] = max_value;
             sift_down_u32_zero(values, 0u64, last_index);
             extract_u32_zero(values, last_index)
         }
@@ -1278,18 +1293,18 @@ public machine sort_packed_zero_outputs(
 machine collect_sorted_zero_outputs_loop(
     rows: @[MixedInstRow],
     cursor: u64,
-    dst_buf: @mutable [u32],
-    dst_count: @mutable u64
+    destination_buffer: @mutable [u32],
+    destination_count: @mutable u64
 ) -> u8
     requires cursor <= rows.length
     terminates by rows.length - cursor
 {
     let outcome: u8 = match cursor >= rows.length {
         true -> {
-            let final_count: u64 = $dst_count;
-            match final_count <= dst_buf.length {
+            let final_count: u64 = $destination_count;
+            match final_count <= destination_buffer.length {
                 true -> {
-                    sort_packed_zero_outputs(dst_buf, final_count);
+                    sort_packed_zero_outputs(destination_buffer, final_count);
                     MIX_STATUS_OK
                 },
                 false -> MIX_STATUS_CAPACITY_EXCEEDED
@@ -1298,15 +1313,15 @@ machine collect_sorted_zero_outputs_loop(
         false -> {
             let row: MixedInstRow = rows[cursor];
             match row.op_kind != MIX_OP_PACKED_ZERO {
-                true -> collect_sorted_zero_outputs_loop(rows, cursor + 1u64, dst_buf, dst_count),
+                true -> collect_sorted_zero_outputs_loop(rows, cursor + 1u64, destination_buffer, destination_count),
                 false ->
-                    match $dst_count >= dst_buf.length {
+                    match $destination_count >= destination_buffer.length {
                         true -> MIX_STATUS_CAPACITY_EXCEEDED,
                         false -> {
-                            let position: u64 = $dst_count;
-                            dst_buf[position] = row.destination;
-                            $dst_count = position + 1u64;
-                            collect_sorted_zero_outputs_loop(rows, cursor + 1u64, dst_buf, dst_count)
+                            let position: u64 = $destination_count;
+                            destination_buffer[position] = row.destination;
+                            $destination_count = position + 1u64;
+                            collect_sorted_zero_outputs_loop(rows, cursor + 1u64, destination_buffer, destination_count)
                         }
                     }
             }
@@ -1337,8 +1352,8 @@ machine sorted_u32_slices_equal_loop(
 
 machine any_row_reads_set_loop(
     rows: @[MixedInstRow],
-    set_buf: @[u32],
-    set_len: u64,
+    set_buffer: @[u32],
+    set_length: u64,
     cursor: u64
 ) -> bool8
     requires cursor <= rows.length
@@ -1347,9 +1362,9 @@ machine any_row_reads_set_loop(
     let outcome: bool8 = match cursor >= rows.length {
         true -> false,
         false ->
-            match row_reads_any_in_set(rows[cursor], set_buf, set_len) {
+            match row_reads_any_in_set(rows[cursor], set_buffer, set_length) {
                 true -> true,
-                false -> any_row_reads_set_loop(rows, set_buf, set_len, cursor + 1u64)
+                false -> any_row_reads_set_loop(rows, set_buffer, set_length, cursor + 1u64)
             }
     };
     outcome
@@ -1406,12 +1421,12 @@ machine find_sole_zero_vector_class_loop(
 
 machine check_zero_roots_loop(
     roots: @[u32],
-    demand_regs: @[u32],
+    demand_registers: @[u32],
     count: u64,
     cursor: u64,
     vec_class: u32,
-    zeros_buf: @[u32],
-    zeros_len: u64
+    zeros_buffer: @[u32],
+    zeros_length: u64
 ) -> bool8
     requires cursor <= count
     terminates by count - cursor
@@ -1419,14 +1434,14 @@ machine check_zero_roots_loop(
     let outcome: bool8 = match cursor >= count {
         true -> true,
         false ->
-            match cursor >= roots.length || cursor >= demand_regs.length {
+            match cursor >= roots.length || cursor >= demand_registers.length {
                 true -> false,
                 false -> {
                     let root_is_vec: bool8 = roots[cursor] == vec_class;
-                    let reg_is_zero: bool8 = slice_contains_u32_loop(zeros_buf, zeros_len, demand_regs[cursor], 0u64);
-                    match root_is_vec != reg_is_zero {
+                    let register_is_zero: bool8 = slice_contains_u32_loop(zeros_buffer, zeros_length, demand_registers[cursor], 0u64);
+                    match root_is_vec != register_is_zero {
                         true -> false,
-                        false -> check_zero_roots_loop(roots, demand_regs, count, cursor + 1u64, vec_class, zeros_buf, zeros_len)
+                        false -> check_zero_roots_loop(roots, demand_registers, count, cursor + 1u64, vec_class, zeros_buffer, zeros_length)
                     }
                 }
             }
@@ -1497,7 +1512,7 @@ machine has_single_definition_loop(
 machine check_output_demands_loop(
     original: @[MixedInstRow],
     retained: @[MixedInstRow],
-    demand_regs: @[u32],
+    demand_registers: @[u32],
     roots: @[u32],
     class_count: u64,
     position: u64,
@@ -1507,7 +1522,7 @@ machine check_output_demands_loop(
     terminates by original.length - position
 {
     let outcome: bool8 = match position >= original.length {
-        true -> output == demand_regs.length && output == roots.length,
+        true -> output == demand_registers.length && output == roots.length,
         false -> {
             let row: MixedInstRow = original[position];
             let internal: u64 = internal_reads_loop(original, row.destination, 0u64, 0u64);
@@ -1516,19 +1531,20 @@ machine check_output_demands_loop(
                 true -> false,
                 false ->
                     match uses == internal {
-                        true -> check_output_demands_loop(original, retained, demand_regs, roots, class_count, position + 1u64, output),
+                        true -> check_output_demands_loop(original, retained, demand_registers, roots, class_count, position + 1u64, output),
                         false ->
-                            match output < demand_regs.length && output < roots.length {
+                            match output < demand_registers.length && output < roots.length {
                                 false -> false,
                                 true ->
-                                    match demand_regs[output] != row.destination || (roots[output] as u64) >= class_count || !has_single_definition_loop(
+                                    match demand_registers[output] != row.destination || (roots[output] as u64) >= class_count || !has_single_definition_loop(
                                             retained,
                                             row.destination,
                                             0u64,
                                             false
                                         ) {
                                         true -> false,
-                                        false -> check_output_demands_loop(original, retained, demand_regs, roots, class_count, position + 1u64, output + 1u64)
+                                        false ->
+                                            check_output_demands_loop(original, retained, demand_registers, roots, class_count, position + 1u64, output + 1u64)
                                     }
                             }
                     }
@@ -1868,20 +1884,20 @@ machine exact_occurrences_match(
 machine verify_packed_zero_isolation(
     original: @[MixedInstRow],
     retained: @[MixedInstRow],
-    demand_regs: @[u32],
+    demand_registers: @[u32],
     classes: @[MixedGraphClass],
     forms: @[MixedGraphForm],
     roots: @[u32],
     vector_classes: @mutable [u32],
     vector_class_count: @mutable u64,
-    orig_zeros: @mutable [u32],
-    orig_zero_count: @mutable u64,
+    original_zeros: @mutable [u32],
+    original_zero_count: @mutable u64,
     ret_zeros: @mutable [u32],
     ret_zero_count: @mutable u64
 ) -> u8 {
-    $orig_zero_count = 0u64;
+    $original_zero_count = 0u64;
     $ret_zero_count = 0u64;
-    let s_o: u8 = collect_sorted_zero_outputs_loop(original, 0u64, orig_zeros, orig_zero_count);
+    let s_o: u8 = collect_sorted_zero_outputs_loop(original, 0u64, original_zeros, original_zero_count);
     let s_r: u8 = match s_o != MIX_STATUS_OK {
         true -> s_o,
         false -> collect_sorted_zero_outputs_loop(retained, 0u64, ret_zeros, ret_zero_count)
@@ -1889,11 +1905,16 @@ machine verify_packed_zero_isolation(
     let outcome: u8 = match s_r != MIX_STATUS_OK {
         true -> s_r,
         false -> {
-            let same_zeros: bool8 = $orig_zero_count == $ret_zero_count && sorted_u32_slices_equal_loop(@orig_zeros[..], @ret_zeros[..], $orig_zero_count, 0u64);
-            let read_zero: bool8 = any_row_reads_set_loop(original, @orig_zeros[..], $orig_zero_count, 0u64) || any_row_reads_set_loop(
+            let same_zeros: bool8 = $original_zero_count == $ret_zero_count && sorted_u32_slices_equal_loop(
+                @original_zeros[..],
+                @ret_zeros[..],
+                $original_zero_count,
+                0u64
+            );
+            let read_zero: bool8 = any_row_reads_set_loop(original, @original_zeros[..], $original_zero_count, 0u64) || any_row_reads_set_loop(
                 retained,
-                @orig_zeros[..],
-                $orig_zero_count,
+                @original_zeros[..],
+                $original_zero_count,
                 0u64
             );
             match !same_zeros || read_zero {
@@ -1909,7 +1930,15 @@ machine verify_packed_zero_isolation(
                             vector_classes[0u64] = found_class;
                             $vector_class_count = 1u64;
                             let child_alias: bool8 = any_form_references_set_loop(forms, @vector_classes[..], 1u64, 0u64);
-                            let roots_ok: bool8 = check_zero_roots_loop(roots, demand_regs, roots.length, 0u64, found_class, @orig_zeros[..], $orig_zero_count);
+                            let roots_ok: bool8 = check_zero_roots_loop(
+                                roots,
+                                demand_registers,
+                                roots.length,
+                                0u64,
+                                found_class,
+                                @original_zeros[..],
+                                $original_zero_count
+                            );
                             let has_root: bool8 = count_u32_occurrences_loop(roots, found_class, 0u64, 0u64) > 0u64;
                             match child_alias || !roots_ok || !has_root {
                                 true -> MIX_STATUS_SCALAR_VECTOR_ALIAS,
@@ -1927,7 +1956,7 @@ machine verify_packed_zero_isolation(
 machine verify_packed_isolated_counts(
     original: @[MixedInstRow],
     retained: @[MixedInstRow],
-    demand_regs: @[u32],
+    demand_registers: @[u32],
     classes: @[MixedGraphClass],
     forms: @[MixedGraphForm],
     picks: @[u32],
@@ -1939,8 +1968,8 @@ machine verify_packed_isolated_counts(
     destination_count: @mutable u64,
     vector_classes: @mutable [u32],
     vector_class_count: @mutable u64,
-    orig_zeros: @mutable [u32],
-    orig_zero_count: @mutable u64,
+    original_zeros: @mutable [u32],
+    original_zero_count: @mutable u64,
     ret_zeros: @mutable [u32],
     ret_zero_count: @mutable u64
 ) -> u8 {
@@ -1955,7 +1984,7 @@ machine verify_packed_isolated_counts(
     let status: u8 = match rows != MIX_STATUS_OK {
         true -> rows,
         false ->
-            match check_output_demands_loop(original, retained, demand_regs, roots, classes.length, 0u64, 0u64) {
+            match check_output_demands_loop(original, retained, demand_registers, roots, classes.length, 0u64, 0u64) {
                 true -> verify_mixed_alternatives(classes, forms, picks, is_arm),
                 false -> MIX_STATUS_PACKED_ROOT_MISMATCH
             }
@@ -1968,7 +1997,7 @@ machine verify_packed_isolated_counts(
                     verify_packed_copies(
                         original,
                         retained,
-                        demand_regs,
+                        demand_registers,
                         classes,
                         forms,
                         picks,
@@ -1984,14 +2013,14 @@ machine verify_packed_isolated_counts(
                     verify_packed_zero_isolation(
                         original,
                         retained,
-                        demand_regs,
+                        demand_registers,
                         classes,
                         forms,
                         roots,
                         vector_classes,
                         vector_class_count,
-                        orig_zeros,
-                        orig_zero_count,
+                        original_zeros,
+                        original_zero_count,
                         ret_zeros,
                         ret_zero_count
                     )
@@ -2000,9 +2029,9 @@ machine verify_packed_isolated_counts(
     let outcome: u8 = match isolation != MIX_STATUS_OK {
         true -> isolation,
         false ->
-            match bind_stream(original, demand_regs, roots, classes, forms, 0u64) && bind_stream(retained, demand_regs, roots, classes, forms, 0u64) {
+            match bind_stream(original, demand_registers, roots, classes, forms, 0u64) && bind_stream(retained, demand_registers, roots, classes, forms, 0u64) {
                 true ->
-                    match check_retained_choices(retained, demand_regs, classes, forms, picks, 0u64) && check_selected_classes(
+                    match check_retained_choices(retained, demand_registers, classes, forms, picks, 0u64) && check_selected_classes(
                             retained,
                             classes,
                             forms,
@@ -2040,7 +2069,7 @@ public machine verify_packed_isolated_slice(
     mutable source_count: u64 = 0u64;
     mutable destination_count: u64 = 0u64;
     mutable vector_class_count: u64 = 0u64;
-    mutable orig_zero_count: u64 = 0u64;
+    mutable original_zero_count: u64 = 0u64;
     mutable ret_zero_count: u64 = 0u64;
     verify_packed_isolated_counts(
         original,
@@ -2058,7 +2087,7 @@ public machine verify_packed_isolated_slice(
         vector_classes,
         @mutable vector_class_count,
         orig_zeros,
-        @mutable orig_zero_count,
+        @mutable original_zero_count,
         ret_zeros,
         @mutable ret_zero_count
     )

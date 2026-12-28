@@ -528,8 +528,8 @@ public machine push_call(
             let start: u64 = match count > 0 {
                 false -> 0u64,
                 true -> {
-                    let prev: CallEntry = calls[count - 1];
-                    (prev.arg_start as u64) + (prev.arg_len as u64)
+                    let previous: CallEntry = calls[count - 1];
+                    (previous.arg_start as u64) + (previous.arg_len as u64)
                 }
             };
             match start <= arguments.length {
@@ -677,13 +677,14 @@ public machine render_authored(
         requires state.len <= out_bytes.length
         ensures result.len <= out_bytes.length
     {
-        let outcome: RenderClauseOutcome = match state.len < out_bytes.length {
+        let outcome: RenderClauseOutcome = match
+        state.len < out_bytes.length {
             true -> {
                 out_bytes[state.len] = byte;
                 RenderClauseOutcome { ok: state.ok, len: state.len + 1u64 }
-            },
-            _ -> RenderClauseOutcome { ok: false, len: state.len }
-        };
+            }, _ -> RenderClauseOutcome { ok: false, len: state.len }
+        }
+        ;
         outcome
     }
 

@@ -10,10 +10,10 @@
 // Mirrors `source-rust/subsystems/compiler/build/evaluation/authority/filesystem/filesystem_authority.rs`
 // and `observation_codec.rs` 1:1.
 
-use {wire}/codec_bytes.omg as cb;
-use grants.omg as gr;
-use metadata.omg as md;
-use staging.omg as st;
+use {wire}/codec_bytes.omg;
+use grants.omg;
+use metadata.omg;
+use staging.omg;
 
 public const FILESYSTEM_OPERATION_ATTEMPT_SCHEMA_VERSION: u32 = 20;
 
@@ -515,17 +515,17 @@ public machine operation_from_canonical_name(
 
 // Mirrors `observation_codec::push_framed`.
 public machine push_framed(
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     position: u64,
     bytes: @[u8]
-) -> |cb|::WriteResult {
-    let outcome: |cb|::WriteResult = match position <= out.length && 8 <= out.length - position && bytes.length <= out.length - position - 8 {
-        false -> |cb|::WriteResult { ok: false, next_pos: position },
+) -> |codec_bytes|::WriteResult {
+    let outcome: |codec_bytes|::WriteResult = match position <= output_bytes.length && 8 <= output_bytes.length - position && bytes.length <= output_bytes.length - position - 8 {
+        false -> |codec_bytes|::WriteResult { ok: false, next_pos: position },
         true -> {
-            let w1: |cb|::WriteResult = |cb|::write_u64(out, position, bytes.length);
-            match w1.ok {
-                true -> |cb|::write_bytes(out, w1.next_pos, bytes),
-                false -> w1
+            let bytes_length_write_result: |codec_bytes|::WriteResult = |codec_bytes|::write_u64(output_bytes, position, bytes.length);
+            match bytes_length_write_result.ok {
+                true -> |codec_bytes|::write_bytes(output_bytes, bytes_length_write_result.next_pos, bytes),
+                false -> bytes_length_write_result
             }
         }
     };
@@ -541,17 +541,17 @@ public machine fs_auth_operation_from_canonical_name(
 public machine fs_auth_grant_root_identity_is_valid(
     value: u32
 ) -> bool8 {
-    |gr|::grant_root_identity_is_valid(value)
+    |grants|::grant_root_identity_is_valid(value)
 }
 
 public machine fs_auth_metadata_path_is_canonical(
     relative: @[u8],
     allow_empty: bool8
 ) -> bool8 {
-    |md|::canonical_filesystem_metadata_path_is_canonical(relative, allow_empty)
+    |metadata|::canonical_filesystem_metadata_path_is_canonical(relative, allow_empty)
 }
 
 public machine fs_auth_default_sponsor_limits(
-) -> |st|::FilesystemSponsorLimits {
-    |st|::default_sponsor_limits()
+) -> |staging|::FilesystemSponsorLimits {
+    |staging|::default_sponsor_limits()
 }

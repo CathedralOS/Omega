@@ -151,8 +151,8 @@ impl PressureScratch {
         };
         for &b in active_blocks.iter() {
             let block = &function.blocks[b];
-            for inst in &block.instructions {
-                for op in &inst.operands {
+            for instruction in &block.instructions {
+                for op in &instruction.operands {
                     intern_local(op.virtual_register);
                 }
             }
@@ -189,9 +189,10 @@ impl PressureScratch {
                 }
             }
         } else {
-            for r in &function.virtual_registers {
-                if let Some(&ord) = local_vreg_ord.get(r.id.0)
-                    && let VirtualRegisterOrigin::BlockParameter { block, .. } = r.origin
+            for virtual_register in &function.virtual_registers {
+                if let Some(&ord) = local_vreg_ord.get(virtual_register.id.0)
+                    && let VirtualRegisterOrigin::BlockParameter { block, .. } =
+                        virtual_register.origin
                     && let Some(b_idx) =
                         lookup_block_pos(&function.blocks, blocks_sorted, block_index_by_id, block)
                     && block_to_local[b_idx] != usize::MAX
@@ -213,8 +214,8 @@ impl PressureScratch {
             let def_row = &mut def_sets[range.clone()];
             let use_row = &mut use_sets[range.clone()];
             let edge_row = &mut edge_out_uses[range];
-            for inst in &block.instructions {
-                for op in &inst.operands {
+            for instruction in &block.instructions {
+                for op in &instruction.operands {
                     if !matches!(op.access, RegisterOperandAccess::Def)
                         && let Some(&ord) = local_vreg_ord.get(op.virtual_register.0)
                         && !bit_test(def_row, ord)
@@ -222,7 +223,7 @@ impl PressureScratch {
                         bit_set(use_row, ord);
                     }
                 }
-                for op in &inst.operands {
+                for op in &instruction.operands {
                     if matches!(
                         op.access,
                         RegisterOperandAccess::Def | RegisterOperandAccess::UseDef
@@ -290,8 +291,8 @@ impl PressureScratch {
                 }
             }
             peak = peak.max(bit_count(live));
-            for inst in block.instructions.iter().rev() {
-                for op in &inst.operands {
+            for instruction in block.instructions.iter().rev() {
+                for op in &instruction.operands {
                     if matches!(op.access, RegisterOperandAccess::Def)
                         && let Some(&ord) = local_vreg_ord.get(op.virtual_register.0)
                     {
@@ -299,14 +300,14 @@ impl PressureScratch {
                     }
                 }
                 peak = peak.max(bit_count(live));
-                for op in &inst.operands {
+                for op in &instruction.operands {
                     if matches!(op.access, RegisterOperandAccess::Def)
                         && let Some(&ord) = local_vreg_ord.get(op.virtual_register.0)
                     {
                         bit_clear(live, ord);
                     }
                 }
-                for op in &inst.operands {
+                for op in &instruction.operands {
                     if !matches!(op.access, RegisterOperandAccess::Def)
                         && let Some(&ord) = local_vreg_ord.get(op.virtual_register.0)
                     {
@@ -378,37 +379,44 @@ pub(super) struct DominatorScratch {
 
 pub(super) fn compute_dominators_if_cyclic(
     num_blocks: usize,
-    entry_idx: usize,
-    preds: &FlatBlockGraph<'_>,
-    succs: &FlatBlockGraph<'_>,
+    entry_index: usize,
+    predecessors: &FlatBlockGraph<'_>,
+    successors: &FlatBlockGraph<'_>,
 ) -> Option<Dominators> {
     let mut scratch = DominatorScratch::default();
     let mut rpo = Vec::new();
     let mut rpo_pos = Vec::new();
     if !has_backedge_rpo(
         num_blocks,
-        entry_idx,
-        succs,
+        entry_index,
+        successors,
         &mut rpo,
         &mut rpo_pos,
         &mut scratch,
     ) {
         return None;
     }
-    compute_dominators_from_rpo(num_blocks, entry_idx, preds, &rpo, &rpo_pos, &mut scratch)
+    compute_dominators_from_rpo(
+        num_blocks,
+        entry_index,
+        predecessors,
+        &rpo,
+        &rpo_pos,
+        &mut scratch,
+    )
 }
 
 /// Computes DFS reverse postorder into `rpo` and `rpo_pos`, returning `true` iff
 /// the reachable CFG contains a backedge `u -> v` with `rpo_pos[v] <= rpo_pos[u]`.
 pub(super) fn has_backedge_rpo(
     num_blocks: usize,
-    entry_idx: usize,
-    succs: &FlatBlockGraph<'_>,
+    entry_index: usize,
+    successors: &FlatBlockGraph<'_>,
     rpo: &mut Vec<usize>,
     rpo_pos: &mut Vec<usize>,
     scratch: &mut DominatorScratch,
 ) -> bool {
-    if num_blocks == 0 || entry_idx >= num_blocks {
+    if num_blocks == 0 || entry_index >= num_blocks {
         rpo.clear();
         rpo_pos.clear();
         return false;
@@ -417,7 +425,7 @@ pub(super) fn has_backedge_rpo(
     rpo.clear();
     let stack = scratch.stack.reset();
     stack.reserve(num_blocks.min(64));
-    stack.push((entry_idx, false));
+    stack.push((entry_index, false));
     while let Some((u, expanded)) = stack.pop() {
         if expanded {
             rpo.push(u);
@@ -428,7 +436,7 @@ pub(super) fn has_backedge_rpo(
         }
         visited[u] = true;
         stack.push((u, true));
-        for &v in succs.neighbors(u) {
+        for &v in successors.neighbors(u) {
             if !visited[v] {
                 stack.push((v, false));
             }
@@ -443,7 +451,7 @@ pub(super) fn has_backedge_rpo(
     }
     rpo.iter().any(|&u| {
         let u_pos = rpo_pos[u];
-        succs
+        successors
             .neighbors(u)
             .iter()
             .any(|&v| visited[v] && rpo_pos[v] <= u_pos)
@@ -452,8 +460,8 @@ pub(super) fn has_backedge_rpo(
 
 pub(super) fn compute_dominators_from_rpo(
     num_blocks: usize,
-    entry_idx: usize,
-    preds: &FlatBlockGraph<'_>,
+    entry_index: usize,
+    predecessors: &FlatBlockGraph<'_>,
     rpo: &[usize],
     rpo_pos: &[usize],
     scratch: &mut DominatorScratch,
@@ -461,13 +469,13 @@ pub(super) fn compute_dominators_from_rpo(
     if rpo.len() <= 1 {
         let mut intervals = StampMap::with_capacity(num_blocks);
         intervals.prepare_len(num_blocks);
-        intervals.insert(entry_idx as u32, (1, 1));
+        intervals.insert(entry_index as u32, (1, 1));
         return Some(Dominators { intervals });
     }
 
     // Cooper-Harvey-Kennedy iterative immediate dominators in O(B) space.
     let idom = scratch.idom.filled(num_blocks, usize::MAX);
-    idom[entry_idx] = entry_idx;
+    idom[entry_index] = entry_index;
     let intersect = |mut a: usize, mut b: usize, idom: &[usize]| -> usize {
         while a != b {
             while rpo_pos[a] > rpo_pos[b] {
@@ -484,7 +492,7 @@ pub(super) fn compute_dominators_from_rpo(
         changed = false;
         for &b in rpo.iter().skip(1) {
             let mut new_idom = usize::MAX;
-            for &p in preds.neighbors(b) {
+            for &p in predecessors.neighbors(b) {
                 if idom[p] != usize::MAX {
                     new_idom = if new_idom == usize::MAX {
                         p
@@ -503,7 +511,7 @@ pub(super) fn compute_dominators_from_rpo(
     // Flat CSR dominator-tree children + iterative Euler tour for O(1) dominance queries.
     let child_counts = scratch.child_counts.filled(num_blocks, 0u32);
     for (block_index, &dom) in idom.iter().enumerate() {
-        if block_index != entry_idx && dom != usize::MAX {
+        if block_index != entry_index && dom != usize::MAX {
             child_counts[dom] += 1;
         }
     }
@@ -516,7 +524,7 @@ pub(super) fn compute_dominators_from_rpo(
         .child_targets
         .filled(child_offsets[num_blocks] as usize, 0usize);
     for (block_index, &dom) in idom.iter().enumerate() {
-        if block_index != entry_idx && dom != usize::MAX {
+        if block_index != entry_index && dom != usize::MAX {
             let write_pos = child_counts[dom] as usize;
             child_targets[write_pos] = block_index;
             child_counts[dom] += 1;
@@ -529,7 +537,7 @@ pub(super) fn compute_dominators_from_rpo(
     let mut timer = 0u32;
     let euler_stack = scratch.euler_stack.reset();
     euler_stack.reserve(num_blocks.min(64));
-    euler_stack.push((entry_idx, 0));
+    euler_stack.push((entry_index, 0));
     while let Some((node, next_child)) = euler_stack.pop() {
         if next_child == 0 {
             timer += 1;

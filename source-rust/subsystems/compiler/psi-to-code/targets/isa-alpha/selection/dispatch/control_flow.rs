@@ -284,7 +284,7 @@ impl Selector<'_> {
                     if next_staging + 2 > 256 {
                         return Err("Alpha staging register bank exhausted".into());
                     }
-                    let staging_addr = Fixed(next_staging as u8);
+                    let staging_address = Fixed(next_staging as u8);
                     let staging_codec = Fixed((next_staging + 1) as u8);
                     next_staging += 2;
                     if argument.path.is_empty()
@@ -293,7 +293,7 @@ impl Selector<'_> {
                     {
                         self.local_address(argument.place)?;
                         self.code.extend([
-                            Instruction::Load(staging_addr, SCRATCH),
+                            Instruction::Load(staging_address, SCRATCH),
                             Instruction::Add(SCRATCH, STRIDE),
                             Instruction::Load(staging_codec, SCRATCH),
                         ]);
@@ -303,7 +303,7 @@ impl Selector<'_> {
                         &binding.indices,
                     )? {
                         self.code.extend([
-                            Instruction::Load(staging_addr, SCRATCH),
+                            Instruction::Load(staging_address, SCRATCH),
                             Instruction::Add(SCRATCH, STRIDE),
                             Instruction::Load(staging_codec, SCRATCH),
                         ]);
@@ -323,11 +323,11 @@ impl Selector<'_> {
                         };
                         let codec = scalar_codec_for_closed(closed)?;
                         self.code.extend([
-                            Instruction::Mov(staging_addr, SCRATCH),
+                            Instruction::Mov(staging_address, SCRATCH),
                             Instruction::Imm(staging_codec, codec),
                         ]);
                     }
-                    borrowed_scalar_writes.push((parameter, staging_addr, staging_codec));
+                    borrowed_scalar_writes.push((parameter, staging_address, staging_codec));
                 }
                 BlockParamKind::Owned { byte_size } => {
                     owned_bindings.push((binding, byte_size));
@@ -397,10 +397,10 @@ impl Selector<'_> {
             self.raw_local_slot_address(parameter)?;
             self.code.push(Instruction::Store(SCRATCH, staging));
         }
-        for (parameter, staging_addr, staging_codec) in borrowed_scalar_writes {
+        for (parameter, staging_address, staging_codec) in borrowed_scalar_writes {
             self.local_address(parameter)?;
             self.code.extend([
-                Instruction::Store(SCRATCH, staging_addr),
+                Instruction::Store(SCRATCH, staging_address),
                 Instruction::Add(SCRATCH, STRIDE),
                 Instruction::Store(SCRATCH, staging_codec),
             ]);
@@ -549,7 +549,7 @@ impl Selector<'_> {
 
         let mut writes = Vec::with_capacity(ALPHA_ARGUMENT_REGISTERS.len());
         let mut reg_staging_index = 0u8;
-        let mut has_structural_args = false;
+        let mut has_structural_arguments = false;
         let mut descriptor_cursor = 0usize;
         let mut copy_cursor = 0usize;
         let stage_outgoing = |selector: &mut Self,
@@ -590,7 +590,7 @@ impl Selector<'_> {
             match operand {
                 Argument::Scalar { source, placement } => {
                     if self.is_wide_value(source.value) {
-                        has_structural_args = true;
+                        has_structural_arguments = true;
                         let OwnedArgPassing::IndirectCopy {
                             home,
                             byte_size: 16,
@@ -603,15 +603,15 @@ impl Selector<'_> {
                         if copy_cursor + 2 > self.call_copy_words {
                             return Err("Alpha owned call copy scratch bank exhausted".into());
                         }
-                        let dst_word = self.call_copy_base + copy_cursor;
+                        let destination_word = self.call_copy_base + copy_cursor;
                         copy_cursor += 2;
-                        let src_word = self.wide_value_slot(source.value)?;
+                        let source_word = self.wide_value_slot(source.value)?;
                         self.code.extend([
-                            Instruction::LocalAddress(src_word),
+                            Instruction::LocalAddress(source_word),
                             Instruction::Load(TEMP2, SCRATCH),
                             Instruction::Add(SCRATCH, STRIDE),
                             Instruction::Load(TEMP3, SCRATCH),
-                            Instruction::LocalAddress(dst_word),
+                            Instruction::LocalAddress(destination_word),
                             Instruction::Store(SCRATCH, TEMP2),
                             Instruction::Mov(TEMP1, SCRATCH),
                             Instruction::Add(TEMP1, STRIDE),
@@ -634,7 +634,7 @@ impl Selector<'_> {
                     target,
                     indices,
                 } => {
-                    has_structural_args = true;
+                    has_structural_arguments = true;
                     if target.opened_referent.is_some() {
                         return Err(format!(
                             "Alpha does not support opened-referent structural argument {:?}",
@@ -871,7 +871,7 @@ impl Selector<'_> {
         // arguments, indirect dispatch, wide scalar sret, or structural results.
         let tail = direct_callee.is_some()
             && outgoing_stack_bytes == 0
-            && !has_structural_args
+            && !has_structural_arguments
             && wide_scalar_result.is_none()
             && call.structural_result.is_none()
             && match next {

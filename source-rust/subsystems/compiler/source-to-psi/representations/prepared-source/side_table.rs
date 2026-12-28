@@ -234,9 +234,9 @@ pub const fn encode_spec_const_value(value_id: ConstValueId) -> u32 {
 
 /// Decodes a [`ConstValueId`] previously encoded with [`encode_spec_const_value`].
 #[inline]
-pub fn decode_spec_const_value(raw_arg: u32) -> Option<ConstValueId> {
-    ((raw_arg & 0xc000_0000) == SPEC_ARG_CONST_VALUE_TAG)
-        .then(|| ConstValueId::new(raw_arg & 0x3fff_ffff))
+pub fn decode_spec_const_value(raw_argument: u32) -> Option<ConstValueId> {
+    ((raw_argument & 0xc000_0000) == SPEC_ARG_CONST_VALUE_TAG)
+        .then(|| ConstValueId::new(raw_argument & 0x3fff_ffff))
         .flatten()
 }
 
@@ -693,8 +693,8 @@ pub struct PreparedMetrics {
 
 /// Computes a deterministic 64-bit FNV-1a key hash over `(declaration_symbol_id, type_args)`.
 #[inline]
-pub fn hash_specialization_key(declaration_symbol_id: u32, type_args: &[u32]) -> u64 {
-    hash_specialization_key_with_refs(declaration_symbol_id, type_args, &[])
+pub fn hash_specialization_key(declaration_symbol_id: u32, type_arguments: &[u32]) -> u64 {
+    hash_specialization_key_with_refs(declaration_symbol_id, type_arguments, &[])
 }
 
 /// Computes a deterministic 64-bit FNV-1a key hash over
@@ -702,7 +702,7 @@ pub fn hash_specialization_key(declaration_symbol_id: u32, type_args: &[u32]) ->
 #[inline]
 pub fn hash_specialization_key_with_refs(
     declaration_symbol_id: u32,
-    type_args: &[u32],
+    type_arguments: &[u32],
     type_arg_refs: &[u64],
 ) -> u64 {
     const FNV_OFFSET_BASIS: u64 = 0xcbf2_9ce4_8422_2325;
@@ -711,9 +711,9 @@ pub fn hash_specialization_key_with_refs(
     let mut hash = FNV_OFFSET_BASIS;
     hash ^= u64::from(declaration_symbol_id);
     hash = hash.wrapping_mul(FNV_PRIME);
-    hash ^= type_args.len() as u64;
+    hash ^= type_arguments.len() as u64;
     hash = hash.wrapping_mul(FNV_PRIME);
-    for &type_arg in type_args {
+    for &type_arg in type_arguments {
         hash ^= u64::from(type_arg);
         hash = hash.wrapping_mul(FNV_PRIME);
     }
@@ -1091,16 +1091,17 @@ impl PreparedSideTable {
         receipt: EvaluatedConstant,
     ) -> ConstValueId {
         let constant = PreparedConstant { payload, receipt };
-        let len = self.evaluated_constants.len();
-        if self.evaluated_constants_index.indexed_len != len
-            || self.evaluated_constants_index.const_ids.len() != len
+        let evaluated_constant_count = self.evaluated_constants.len();
+        if self.evaluated_constants_index.indexed_len != evaluated_constant_count
+            || self.evaluated_constants_index.const_ids.len() != evaluated_constant_count
             || self.evaluated_constants_index.buckets.is_empty()
-            || (len + 1).saturating_mul(2) > self.evaluated_constants_index.buckets.len()
+            || (evaluated_constant_count + 1).saturating_mul(2)
+                > self.evaluated_constants_index.buckets.len()
         {
             self.evaluated_constants_index.rebuild(
                 &self.evaluated_constants,
                 &self.const_values,
-                len + 1,
+                evaluated_constant_count + 1,
             );
         }
         let mask = self.evaluated_constants_index.buckets.len() - 1;
@@ -1324,7 +1325,7 @@ impl PreparedSideTable {
         key_hash: u64,
         declaration_symbol_id: u32,
         type_arg_count: u32,
-        type_args: &[u32],
+        type_arguments: &[u32],
         type_arg_refs: &[u64],
     ) -> bool {
         let Some(entry) = self.specs.get(slot_index) else {
@@ -1338,7 +1339,7 @@ impl PreparedSideTable {
             && self
                 .spec_type_args
                 .get(entry.type_args.as_usize_range())
-                .is_some_and(|stored| stored == type_args)
+                .is_some_and(|stored| stored == type_arguments)
             && self
                 .spec_type_arg_refs
                 .get(entry.type_arg_refs.as_usize_range())
@@ -1351,13 +1352,13 @@ impl PreparedSideTable {
     pub fn find_specialization(
         &self,
         declaration_symbol_id: u32,
-        type_args: &[u32],
+        type_arguments: &[u32],
     ) -> Option<SpecId> {
         if declaration_symbol_id == NONE_SENTINEL || self.specs.is_empty() {
             return None;
         }
-        let key_hash = hash_specialization_key(declaration_symbol_id, type_args);
-        let type_arg_count = u32::try_from(type_args.len()).ok()?;
+        let key_hash = hash_specialization_key(declaration_symbol_id, type_arguments);
+        let type_arg_count = u32::try_from(type_arguments.len()).ok()?;
         if self.spec_lookup_index.indexed_specs == self.specs.len()
             && !self.spec_lookup_index.buckets.is_empty()
         {
@@ -1375,7 +1376,7 @@ impl PreparedSideTable {
                     key_hash,
                     declaration_symbol_id,
                     type_arg_count,
-                    type_args,
+                    type_arguments,
                     &[],
                 ) {
                     return SpecId::new(raw);
@@ -1390,7 +1391,7 @@ impl PreparedSideTable {
                 key_hash,
                 declaration_symbol_id,
                 type_arg_count,
-                type_args,
+                type_arguments,
                 &[],
             ) {
                 return Some(SpecId::from_zero_based(slot_index));
@@ -1418,7 +1419,7 @@ impl PreparedSideTable {
         declaration_symbol_id: u32,
         declaration_index: u32,
         is_nested: bool,
-        type_args: &[u32],
+        type_arguments: &[u32],
         body_expression_base: u32,
         body_expression_count: u32,
     ) -> Option<SpecId> {
@@ -1426,7 +1427,7 @@ impl PreparedSideTable {
             declaration_symbol_id,
             declaration_index,
             is_nested,
-            type_args,
+            type_arguments,
             &[],
             body_expression_base,
             body_expression_count,
@@ -1438,7 +1439,7 @@ impl PreparedSideTable {
         declaration_symbol_id: u32,
         declaration_index: u32,
         is_nested: bool,
-        type_args: &[u32],
+        type_arguments: &[u32],
         type_arg_refs: &[u64],
         body_expression_base: u32,
         body_expression_count: u32,
@@ -1448,7 +1449,7 @@ impl PreparedSideTable {
             declaration_symbol_id,
             declaration_index,
             is_nested,
-            type_args,
+            type_arguments,
             type_arg_refs,
             body_expression_base,
             body_expression_count,
@@ -2219,9 +2220,9 @@ mod spec_lookup_index_tests {
         // Insert out-of-order across multiple power-of-two rehashes for all three const tables.
         for step in (0..120u32).rev() {
             let sym = step * 5 + 1;
-            let expr = step * 7 + 3;
+            let expression = step * 7 + 3;
             assert!(table.record_symbol_const(sym, ids[step as usize]));
-            table.record_expression_const(expr, ids[step as usize]);
+            table.record_expression_const(expression, ids[step as usize]);
             let state = if step % 2 == 0 {
                 ConstEvalState::Evaluated
             } else {
@@ -2243,14 +2244,17 @@ mod spec_lookup_index_tests {
 
         for step in 0..120u32 {
             let sym = step * 5 + 1;
-            let expr = step * 7 + 3;
+            let expression = step * 7 + 3;
             if step == 42 {
                 assert_eq!(table.symbol_const_id(sym), Some(replacement_id));
-                assert_eq!(table.expression_const_id(expr), Some(replacement_id));
+                assert_eq!(table.expression_const_id(expression), Some(replacement_id));
                 assert_eq!(table.const_eval_state(sym), ConstEvalState::InProgress);
             } else {
                 assert_eq!(table.symbol_const_id(sym), Some(ids[step as usize]));
-                assert_eq!(table.expression_const_id(expr), Some(ids[step as usize]));
+                assert_eq!(
+                    table.expression_const_id(expression),
+                    Some(ids[step as usize])
+                );
                 let expected_state = if step % 2 == 0 {
                     ConstEvalState::Evaluated
                 } else {
@@ -2368,12 +2372,12 @@ mod spec_lookup_index_tests {
     fn specialization_index_deduplicates_across_rehashes_and_external_mutation() {
         let mut table = PreparedSideTable::new();
         let mut mono_ids = Vec::new();
-        for sym in 1..=120u32 {
+        for symbol in 1..=120u32 {
             let id = table
-                .register_monomorphic_specialization(sym, sym, false, 0, 0)
+                .register_monomorphic_specialization(symbol, symbol, false, 0, 0)
                 .expect("monomorphic specialization should register");
             assert_eq!(
-                table.register_monomorphic_specialization(sym, sym, false, 0, 0),
+                table.register_monomorphic_specialization(symbol, symbol, false, 0, 0),
                 Some(id)
             );
             mono_ids.push(id);
@@ -2386,19 +2390,22 @@ mod spec_lookup_index_tests {
         }
 
         let mut generic_ids = Vec::new();
-        for arg in 1..=80u32 {
+        for argument in 1..=80u32 {
             let id = table
-                .register_specialization(500, 10, false, &[arg, arg + 1], 0, 2)
+                .register_specialization(500, 10, false, &[argument, argument + 1], 0, 2)
                 .expect("generic specialization should register");
             assert_eq!(
-                table.register_specialization(500, 10, false, &[arg, arg + 1], 0, 2),
+                table.register_specialization(500, 10, false, &[argument, argument + 1], 0, 2),
                 Some(id)
             );
             generic_ids.push(id);
         }
         for (index, &id) in generic_ids.iter().enumerate() {
-            let arg = (index as u32) + 1;
-            assert_eq!(table.find_specialization(500, &[arg, arg + 1]), Some(id));
+            let argument = (index as u32) + 1;
+            assert_eq!(
+                table.find_specialization(500, &[argument, argument + 1]),
+                Some(id)
+            );
         }
         assert_eq!(table.find_specialization(500, &[999, 1000]), None);
 

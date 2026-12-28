@@ -3,7 +3,7 @@
 // Mirrors `source-rust/subsystems/compiler/psi/semantics/src/execution/
 // suspension_frontier/loans.rs::SurvivingBirthIndex` 1:1.
 
-use suspension_loans.omg as sl;
+use suspension_loans.omg;
 
 public data BirthRange [copy] {
     start: u64;
@@ -16,8 +16,8 @@ public data DerivationEdge [copy] {
 }
 
 machine entry_less(
-    left: |sl|::SurvivingEntry,
-    right: |sl|::SurvivingEntry
+    left: |suspension_loans|::SurvivingEntry,
+    right: |suspension_loans|::SurvivingEntry
 ) -> bool8 {
     let outcome: bool8 = match left.pos != right.pos {
         true -> left.pos < right.pos,
@@ -31,14 +31,14 @@ machine entry_less(
 }
 
 machine entry_eq(
-    left: |sl|::SurvivingEntry,
-    right: |sl|::SurvivingEntry
+    left: |suspension_loans|::SurvivingEntry,
+    right: |suspension_loans|::SurvivingEntry
 ) -> bool8 {
     left.pos == right.pos && left.loc == right.loc && left.birth_idx == right.birth_idx
 }
 
 machine key_less(
-    entry: |sl|::SurvivingEntry,
+    entry: |suspension_loans|::SurvivingEntry,
     position: u64,
     loc: u64
 ) -> bool8 {
@@ -50,21 +50,21 @@ machine key_less(
 
 // In-place O(N log N) heapsort + dedup mirroring `SurvivingBirthIndex::finalize`.
 machine sift_down_entries(
-    entries: @mutable [|sl|::SurvivingEntry],
-    heap_len: u64,
+    entries: @mutable [|suspension_loans|::SurvivingEntry],
+    heap_length: u64,
     root_index: u64
 )
-    requires heap_len <= entries.length && root_index < heap_len
-    terminates by heap_len - root_index
+    requires heap_length <= entries.length && root_index < heap_length
+    terminates by heap_length - root_index
 {
-    let tail_count: u64 = heap_len - root_index;
+    let tail_count: u64 = heap_length - root_index;
     match tail_count > root_index + 1u64 {
         true -> {
-            let rem_after_left: u64 = tail_count - (root_index + 1u64);
-            let left_child: u64 = heap_len - rem_after_left;
-            let largest_child: u64 = match rem_after_left > 1u64 {
+            let remaining_after_left: u64 = tail_count - (root_index + 1u64);
+            let left_child: u64 = heap_length - remaining_after_left;
+            let largest_child: u64 = match remaining_after_left > 1u64 {
                 true -> {
-                    let right_child: u64 = heap_len - (rem_after_left - 1u64);
+                    let right_child: u64 = heap_length - (remaining_after_left - 1u64);
                     match entry_less(entries[left_child], entries[right_child]) {
                         true -> right_child,
                         false -> left_child
@@ -72,12 +72,15 @@ machine sift_down_entries(
                 },
                 false -> left_child
             };
-            match largest_child > root_index && heap_len - largest_child < heap_len - root_index && entry_less(entries[root_index], entries[largest_child]) {
+            match largest_child > root_index && heap_length - largest_child < heap_length - root_index && entry_less(
+                    entries[root_index],
+                    entries[largest_child]
+                ) {
                 true -> {
-                    let temporary: |sl|::SurvivingEntry = entries[root_index];
+                    let temporary: |suspension_loans|::SurvivingEntry = entries[root_index];
                     entries[root_index] = entries[largest_child];
                     entries[largest_child] = temporary;
-                    sift_down_entries(entries, heap_len, largest_child)
+                    sift_down_entries(entries, heap_length, largest_child)
                 },
                 false -> {}
             }
@@ -87,7 +90,7 @@ machine sift_down_entries(
 }
 
 machine build_entries_heap(
-    entries: @mutable [|sl|::SurvivingEntry],
+    entries: @mutable [|suspension_loans|::SurvivingEntry],
     byte_length: u64,
     remaining: u64
 )
@@ -105,16 +108,16 @@ machine build_entries_heap(
 }
 
 machine extract_entries_heap(
-    entries: @mutable [|sl|::SurvivingEntry],
-    heap_len: u64
+    entries: @mutable [|suspension_loans|::SurvivingEntry],
+    heap_length: u64
 )
-    requires heap_len <= entries.length
-    terminates by heap_len
+    requires heap_length <= entries.length
+    terminates by heap_length
 {
-    match heap_len > 1u64 {
+    match heap_length > 1u64 {
         true -> {
-            let last_index: u64 = heap_len - 1u64;
-            let top_entry: |sl|::SurvivingEntry = entries[0u64];
+            let last_index: u64 = heap_length - 1u64;
+            let top_entry: |suspension_loans|::SurvivingEntry = entries[0u64];
             entries[0u64] = entries[last_index];
             entries[last_index] = top_entry;
             sift_down_entries(entries, last_index, 0u64);
@@ -125,7 +128,7 @@ machine extract_entries_heap(
 }
 
 machine sort_entries_heapsort(
-    entries: @mutable [|sl|::SurvivingEntry],
+    entries: @mutable [|suspension_loans|::SurvivingEntry],
     byte_length: u64
 )
     requires byte_length <= entries.length
@@ -140,28 +143,28 @@ machine sort_entries_heapsort(
 }
 
 machine dedup_entries_loop(
-    entries: @mutable [|sl|::SurvivingEntry],
+    entries: @mutable [|suspension_loans|::SurvivingEntry],
     byte_length: u64,
-    read_idx: u64,
-    write_idx: u64
+    read_index: u64,
+    write_index: u64
 ) -> u64
-    requires byte_length <= entries.length && read_idx <= byte_length && write_idx <= byte_length
+    requires byte_length <= entries.length && read_index <= byte_length && write_index <= byte_length
     ensures result <= byte_length
-    terminates by byte_length - read_idx
+    terminates by byte_length - read_index
 {
-    let outcome: u64 = match read_idx >= byte_length || write_idx >= byte_length {
-        true -> write_idx,
+    let outcome: u64 = match read_index >= byte_length || write_index >= byte_length {
+        true -> write_index,
         false -> {
-            let current: |sl|::SurvivingEntry = entries[read_idx];
-            let is_dup: bool8 = match write_idx > 0u64 {
-                true -> entry_eq(entries[write_idx - 1u64], current),
+            let current: |suspension_loans|::SurvivingEntry = entries[read_index];
+            let is_dup: bool8 = match write_index > 0u64 {
+                true -> entry_eq(entries[write_index - 1u64], current),
                 false -> false
             };
             match is_dup {
-                true -> dedup_entries_loop(entries, byte_length, read_idx + 1u64, write_idx),
+                true -> dedup_entries_loop(entries, byte_length, read_index + 1u64, write_index),
                 false -> {
-                    entries[write_idx] = current;
-                    dedup_entries_loop(entries, byte_length, read_idx + 1u64, write_idx + 1u64)
+                    entries[write_index] = current;
+                    dedup_entries_loop(entries, byte_length, read_index + 1u64, write_index + 1u64)
                 }
             }
         }
@@ -170,7 +173,7 @@ machine dedup_entries_loop(
 }
 
 public machine finalize_surviving_entries(
-    entries: @mutable [|sl|::SurvivingEntry],
+    entries: @mutable [|suspension_loans|::SurvivingEntry],
     byte_length: u64
 ) -> u64
     requires byte_length <= entries.length
@@ -188,7 +191,7 @@ public machine finalize_surviving_entries(
 
 // O(log N) lower bound (`partition_point(|e| (e.pos, e.loc) < (pos, loc))`).
 machine partition_point_loop(
-    entries: @[|sl|::SurvivingEntry],
+    entries: @[|suspension_loans|::SurvivingEntry],
     position: u64,
     loc: u64,
     lo: u64,
@@ -218,7 +221,7 @@ machine partition_point_loop(
 }
 
 machine scan_range_end(
-    entries: @[|sl|::SurvivingEntry],
+    entries: @[|suspension_loans|::SurvivingEntry],
     position: u64,
     loc: u64,
     index: u64
@@ -239,7 +242,7 @@ machine scan_range_end(
 
 // Mirrors `SurvivingBirthIndex::births_at` range lookup 1:1.
 public machine surviving_range_for(
-    entries: @[|sl|::SurvivingEntry],
+    entries: @[|suspension_loans|::SurvivingEntry],
     position: u64,
     loc: u64
 ) -> BirthRange {
@@ -255,7 +258,7 @@ public machine surviving_range_for(
 }
 
 public machine has_surviving_birth_at(
-    entries: @[|sl|::SurvivingEntry],
+    entries: @[|suspension_loans|::SurvivingEntry],
     position: u64,
     loc: u64
 ) -> bool8 {
@@ -265,7 +268,7 @@ public machine has_surviving_birth_at(
 
 // Mirrors `loans.rs` Phase-4 `transported_from_existing` derivation check 1:1.
 machine transported_loop(
-    entries: @[|sl|::SurvivingEntry],
+    entries: @[|suspension_loans|::SurvivingEntry],
     at_pos: u64,
     slot_loc: u64,
     derivations: @[DerivationEdge],
@@ -288,7 +291,7 @@ machine transported_loop(
 }
 
 public machine is_transported_from_existing(
-    entries: @[|sl|::SurvivingEntry],
+    entries: @[|suspension_loans|::SurvivingEntry],
     at_pos: u64,
     slot_loc: u64,
     derivations: @[DerivationEdge]

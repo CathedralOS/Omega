@@ -153,12 +153,12 @@ fn earliest_duplicate_coordinate<'a>(
     if names_strictly_ascending && identities_strictly_ascending {
         return None;
     }
-    let len = entries.len();
+    let entry_count = entries.len();
     let mut earliest: Option<usize> = None;
     let mut names: Vec<(&'a str, usize)> = if names_strictly_ascending {
         Vec::new()
     } else {
-        Vec::with_capacity(len)
+        Vec::with_capacity(entry_count)
     };
     let mut identities: Vec<(u64, usize)> =
         if identities_strictly_ascending || present_identities <= 1 {

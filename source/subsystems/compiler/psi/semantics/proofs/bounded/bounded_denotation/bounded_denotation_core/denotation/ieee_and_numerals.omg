@@ -152,24 +152,24 @@ public machine classify_f64_parts(
 }
 
 machine adopt_step(
-    decls: @[NumeralDecl],
-    vals: @mutable [AdoptedNumeral],
+    declarations: @[NumeralDecl],
+    values: @mutable [AdoptedNumeral],
     index: u64
 )
-    requires index <= decls.length && decls.length <= vals.length
-    terminates by decls.length - index
+    requires index <= declarations.length && declarations.length <= values.length
+    terminates by declarations.length - index
 {
-    match index == decls.length {
+    match index == declarations.length {
         true -> {},
         false -> {
-            let declaration: NumeralDecl = decls[index];
+            let declaration: NumeralDecl = declarations[index];
             let entry: AdoptedNumeral = match declaration.ctor {
                 NumeralCtor::Zero -> AdoptedNumeral { valid: true, value: 0i64 },
                 NumeralCtor::Double ->
                     match declaration.prev_slot >= index {
                         true -> AdoptedNumeral { valid: false, value: 0i64 },
                         false -> {
-                            let prev: AdoptedNumeral = vals[declaration.prev_slot];
+                            let prev: AdoptedNumeral = values[declaration.prev_slot];
                             match prev.valid && prev.value > 0i64 && prev.value <= 1000000000i64 {
                                 true -> AdoptedNumeral { valid: true, value: prev.value + prev.value },
                                 false -> AdoptedNumeral { valid: false, value: 0i64 }
@@ -180,7 +180,7 @@ machine adopt_step(
                     match declaration.prev_slot >= index {
                         true -> AdoptedNumeral { valid: false, value: 0i64 },
                         false -> {
-                            let prev: AdoptedNumeral = vals[declaration.prev_slot];
+                            let prev: AdoptedNumeral = values[declaration.prev_slot];
                             match prev.valid && prev.value >= 0i64 && prev.value <= 1000000000i64 {
                                 true -> AdoptedNumeral { valid: true, value: prev.value + prev.value + 1i64 },
                                 false -> AdoptedNumeral { valid: false, value: 0i64 }
@@ -191,7 +191,7 @@ machine adopt_step(
                     match declaration.prev_slot >= index {
                         true -> AdoptedNumeral { valid: false, value: 0i64 },
                         false -> {
-                            let prev: AdoptedNumeral = vals[declaration.prev_slot];
+                            let prev: AdoptedNumeral = values[declaration.prev_slot];
                             match prev.valid && prev.value > 0i64 && prev.value <= 1000000000i64 {
                                 true -> AdoptedNumeral { valid: true, value: -prev.value },
                                 false -> AdoptedNumeral { valid: false, value: 0i64 }
@@ -199,20 +199,20 @@ machine adopt_step(
                         }
                     }
             };
-            vals[index] = entry;
-            adopt_step(decls, vals, index + 1u64)
+            values[index] = entry;
+            adopt_step(declarations, values, index + 1u64)
         }
     };
 }
 
 public machine adopt_numerals(
-    decls: @[NumeralDecl],
-    vals: @mutable [AdoptedNumeral]
+    declarations: @[NumeralDecl],
+    values: @mutable [AdoptedNumeral]
 ) -> bool8 {
-    let outcome: bool8 = match decls.length > vals.length {
+    let outcome: bool8 = match declarations.length > values.length {
         true -> false,
         false -> {
-            adopt_step(decls, vals, 0u64);
+            adopt_step(declarations, values, 0u64);
             true
         }
     };

@@ -2,7 +2,7 @@
 // installed native entry execution limits.
 // Mirrors `source-rust/subsystems/compiler/build/planning/{observations.rs, native_entry.rs}` 1:1.
 
-use {backend_target}/target_profile.omg as tp;
+use {backend_target}/target_profile.omg;
 
 // ProcessExitObservation kinds.
 public const EXIT_OBS_EXITED: u8 = 0u8;
@@ -179,7 +179,7 @@ public machine matches_crash_presentation_for_target(
     let outcome: u8 = match cause != CRASH_TRAP {
         true -> MATCH_UNVERIFIED,
         _ -> {
-            let effective_profile: u8 = match |tp|::profile_is_wasm(target_profile) {
+            let effective_profile: u8 = match |target_profile|::profile_is_wasm(target_profile) {
                 true -> target_profile,
                 _ -> host_profile
             };

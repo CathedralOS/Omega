@@ -395,7 +395,7 @@ impl<'a> AtCall<'_, 'a> {
         &mut self,
         actual: &Lineage,
         path: &[semantic_vocabulary::ScalarReadProjection],
-        ty: ScalarType,
+        value_type: ScalarType,
     ) -> Result<Option<ScalarTerm>, crate::Unbound> {
         let reached = self.reaching_whole_root(actual.root)?;
         let contents = if reached == Reached::Input(actual.root) {
@@ -405,7 +405,7 @@ impl<'a> AtCall<'_, 'a> {
         };
         if let Some(read) = self
             .storage
-            .entry_read(self.tables, actual, path, ty, contents)
+            .entry_read(self.tables, actual, path, value_type, contents)
         {
             return Ok(Some(read));
         }
@@ -432,7 +432,7 @@ impl<'a> AtCall<'_, 'a> {
         };
         Ok(self
             .storage
-            .entry_read(self.tables, &source, path, ty, contents))
+            .entry_read(self.tables, &source, path, value_type, contents))
     }
 
     pub(in crate::storage::places) fn held_at<'p>(
@@ -681,7 +681,7 @@ impl crate::Bindings for AtCall<'_, '_> {
         &mut self,
         root: PlaceId,
         path: &[semantic_vocabulary::ScalarReadProjection],
-        ty: ScalarType,
+        value_type: ScalarType,
     ) -> Result<ScalarTerm, crate::Unbound> {
         let formal =
             terminal_psi::StructuralParameterDeclaration::find_by_place(self.callee_formals, root)
@@ -695,7 +695,7 @@ impl crate::Bindings for AtCall<'_, '_> {
         if let Some((semantic_vocabulary::ScalarReadProjection::Alignment, location)) =
             path.split_last()
         {
-            return self.bind_call_alignment(&actual, formal, location, ty);
+            return self.bind_call_alignment(&actual, formal, location, value_type);
         }
         let actual_type = self.storage.projection_type(&actual, self.concerns);
         // A const-generic record that a nested machine re-lowers is another
@@ -772,15 +772,15 @@ impl crate::Bindings for AtCall<'_, '_> {
             path,
             at,
         )
-        .and_then(|leaf| self.held_at(&leaf).observation(&leaf, ty));
+        .and_then(|leaf| self.held_at(&leaf).observation(&leaf, value_type));
         match observed {
             Err(error @ crate::Unbound::Unproved(_)) => {
-                if let Some(read) = self.entry_input_read(&actual, path, ty)? {
+                if let Some(read) = self.entry_input_read(&actual, path, value_type)? {
                     return Ok(read);
                 }
                 if actual.segments.is_empty()
                     && let [semantic_vocabulary::ScalarReadProjection::Index(term)] = path
-                    && let ScalarType::Integer(integer) = ty
+                    && let ScalarType::Integer(integer) = value_type
                     && !integer.is_address()
                     && integer.sign() == semantic_vocabulary::IntegerSign::Unsigned
                     && integer.bits() == Some(8)
@@ -824,10 +824,10 @@ impl crate::Bindings for AtCall<'_, '_> {
         &mut self,
         root: PlaceId,
         path: &[semantic_vocabulary::ScalarReadProjection],
-        ty: ScalarType,
+        value_type: ScalarType,
     ) -> Result<Vec<ScalarTerm>, crate::Unbound> {
         const MAX_FIXED_ARRAY_ALTERNATIVES: u64 = 64;
-        match self.structural_read(root, path, ty) {
+        match self.structural_read(root, path, value_type) {
             Ok(value) => Ok(vec![value]),
             Err(error @ crate::Unbound::Unproved(_)) => {
                 let Some(formal) = terminal_psi::StructuralParameterDeclaration::find_by_place(
@@ -893,7 +893,10 @@ impl crate::Bindings for AtCall<'_, '_> {
                         root: leaf.root,
                         segments,
                     };
-                    match self.held_at(&cell).observation_alternatives(&cell, ty) {
+                    match self
+                        .held_at(&cell)
+                        .observation_alternatives(&cell, value_type)
+                    {
                         Ok(values) => alternatives.extend(values),
                         Err(crate::Unbound::Unproved(_)) => return Err(error),
                         Err(other) => return Err(other),

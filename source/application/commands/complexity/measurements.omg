@@ -4,12 +4,12 @@
 use read_file.omg as pages;
 use {cli_inspection}/metrics/measurements.omg as measure;
 use {cli_inspection}/summary.omg;
-use {omega}/language/core/authority/filesystem_authority.omg as auth;
+use {omega}/language/core/authority/filesystem_authority.omg;
 use {omega}/language/core/authority/process_authority.omg as process;
 use {system}/arguments/arguments.omg as argv;
-use {system}/console/stderr.omg as err;
-use {system}/filesystem/filesystem.omg as fs;
-use {system}/virtual_memory/virtual_memory.omg as vm;
+use {system}/console/stderr.omg;
+use {system}/filesystem/filesystem.omg;
+use {system}/virtual_memory/virtual_memory.omg;
 use {wire}/hashes/blake3.omg;
 
 public data BinaryInputs [copy] {
@@ -29,8 +29,8 @@ machine refuse(
     ensures result.written == 0u64
     reaches |process|::StandardError
 {
-    |err|::ErrorConsole::write("cannot compare measurements: ");
-    |err|::ErrorConsole::write_line(reason);
+    |stderr|::ErrorConsole::write("cannot compare measurements: ");
+    |stderr|::ErrorConsole::write_line(reason);
     Outcome { ok: false, written: 0u64, review: false }
 }
 
@@ -53,10 +53,10 @@ machine binary_error(
     ensures result.written == 0u64
     reaches |process|::StandardError
 {
-    |err|::ErrorConsole::write("cannot compare measurements: ");
-    |err|::ErrorConsole::write(side);
-    |err|::ErrorConsole::write(" ");
-    |err|::ErrorConsole::write_line(
+    |stderr|::ErrorConsole::write("cannot compare measurements: ");
+    |stderr|::ErrorConsole::write(side);
+    |stderr|::ErrorConsole::write(" ");
+    |stderr|::ErrorConsole::write_line(
         match reason {
             BinaryError::Read -> "native binary read failed",
             BinaryError::TooLarge -> "native binary exceeds 512 MiB",
@@ -80,19 +80,19 @@ data BinaryResult [copy] {
 // Metadata rejects oversized regular files early. Probe one byte beyond
 // the limit on the same descriptor in case a file grows during the read.
 machine hash_chunks(
-    file: |fs|::File,
+    file: |filesystem|::File,
     chunk: @mutable [u8],
     remaining: u64,
     hasher: @mutable |blake3|::Hasher
 ) -> BinaryResult
     requires remaining <= |measure|::MAX_BINARY_BYTES
-    reaches |auth|::FilesystemContentRead
+    reaches |filesystem_authority|::FilesystemContentRead
     blocks?
     terminates?
 {
     let outcome: BinaryResult = match blocks? |pages|::read_chunk(file, chunk, remaining + 1u64) {
-        |fs|::IoResult::Error { kind as _ } -> BinaryResult::Failed { reason: BinaryError::Read },
-        |fs|::IoResult::Ok { count } -> {
+        |filesystem|::IoResult::Error { kind as _ } -> BinaryResult::Failed { reason: BinaryError::Read },
+        |filesystem|::IoResult::Ok { count } -> {
             match {
                 count > remaining -> BinaryResult::Failed { reason: BinaryError::TooLarge },
                 count > chunk.length -> BinaryResult::Failed { reason: BinaryError::InvalidLength },
@@ -111,18 +111,18 @@ machine hash_chunks(
 }
 
 machine hash_open_binary(
-    file: |fs|::File,
+    file: |filesystem|::File,
     chunk: @mutable [u8]
 ) -> BinaryResult
-    reaches |auth|::FilesystemContentRead + |auth|::FilesystemMetadataQuery
+    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemMetadataQuery
     blocks?
     terminates?
 {
-    let outcome: BinaryResult = match blocks? |fs|::Filesystem::metadata(file) {
-        |fs|::MetadataResult::Error { kind as _ } -> BinaryResult::Failed { reason: BinaryError::Metadata },
-        |fs|::MetadataResult::Ok { meta } -> {
+    let outcome: BinaryResult = match blocks? |filesystem|::Filesystem::metadata(file) {
+        |filesystem|::MetadataResult::Error { kind as _ } -> BinaryResult::Failed { reason: BinaryError::Metadata },
+        |filesystem|::MetadataResult::Ok { meta } -> {
             match {
-                !|fs|::metadata_is_file(@meta) -> BinaryResult::Failed { reason: BinaryError::NotRegular },
+                !|filesystem|::metadata_is_file(@meta) -> BinaryResult::Failed { reason: BinaryError::NotRegular },
                 meta.length > 0 && meta.length as u64 > |measure|::MAX_BINARY_BYTES -> BinaryResult::Failed { reason: BinaryError::TooLarge },
                 chunk.length == 0u64 -> BinaryResult::Failed { reason: BinaryError::NoStorage },
                 _ -> {
@@ -146,7 +146,7 @@ public data CompilerIdentity [copy] {
 public machine compiler_identity(
     chunk: @mutable [u8]
 ) -> CompilerIdentity
-    reaches |process|::ProcessArguments + |auth|::FilesystemContentRead + |auth|::FilesystemMetadataQuery + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation
+    reaches |process|::ProcessArguments + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
     blocks?
     terminates?
 {
@@ -166,15 +166,15 @@ machine hash_path(
     path: @[u8],
     chunk: @mutable [u8]
 ) -> BinaryResult
-    reaches |auth|::FilesystemContentRead + |auth|::FilesystemMetadataQuery + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation
+    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
     blocks?
     terminates?
 {
     let outcome: BinaryResult = match blocks? |pages|::open(path) {
-        |fs|::OpenResult::Error { kind as _ } -> BinaryResult::Failed { reason: BinaryError::Open },
-        |fs|::OpenResult::Ok { file } -> {
+        |filesystem|::OpenResult::Error { kind as _ } -> BinaryResult::Failed { reason: BinaryError::Open },
+        |filesystem|::OpenResult::Ok { file } -> {
             let result: BinaryResult = blocks? hash_open_binary(file, chunk);
-            _ = blocks? |fs|::Filesystem::close(file);
+            _ = blocks? |filesystem|::Filesystem::close(file);
             result
         }
     };
@@ -185,7 +185,7 @@ machine hash_argument(
     argument_index: u64,
     chunk: @mutable [u8]
 ) -> BinaryResult
-    reaches |process|::ProcessArguments + |auth|::FilesystemContentRead + |auth|::FilesystemMetadataQuery + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation
+    reaches |process|::ProcessArguments + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
     blocks?
     terminates?
 {
@@ -211,7 +211,7 @@ machine compare(
     seen_cases: @mutable [|summary|::TextSpan]
 ) -> Outcome
     ensures result.written <= output.length
-    reaches |process|::ProcessArguments + |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemMetadataQuery + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation
+    reaches |process|::ProcessArguments + |process|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
     blocks?
     terminates?
 {
@@ -378,8 +378,8 @@ machine refuse_invalid_row(
         false -> {
             mutable digits: [u8; 20];
             let length: u64 = format_u64_decimal(@mutable digits[..], error_line);
-            |err|::ErrorConsole::write("cannot compare measurements: invalid measurement on line ");
-            |err|::ErrorConsole::write_line(@digits[..length]);
+            |stderr|::ErrorConsole::write("cannot compare measurements: invalid measurement on line ");
+            |stderr|::ErrorConsole::write_line(@digits[..length]);
             Outcome { ok: false, written: 0u64, review: false }
         }
     };
@@ -409,7 +409,7 @@ public machine read(
     seen_cases: @mutable [|summary|::TextSpan]
 ) -> Outcome
     ensures result.written <= output.length
-    reaches |process|::ProcessArguments + |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemMetadataQuery + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
+    reaches |process|::ProcessArguments + |process|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
     blocks?
     terminates?
     crashes? Trap

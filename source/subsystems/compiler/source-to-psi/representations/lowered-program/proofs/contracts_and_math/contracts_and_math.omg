@@ -419,8 +419,8 @@ public machine classify_operand_law(
     ) -> bool8
         reaches none
     {
-        let ap: AppliedPair = match_applied(ns, index);
-        ap.ok && ap.op == operation && is_var(ns, ap.first, f1) && is_var(ns, ap.second, f2)
+        let first_applied_pair: AppliedPair = match_applied(ns, index);
+        first_applied_pair.ok && first_applied_pair.op == operation && is_var(ns, first_applied_pair.first, f1) && is_var(ns, first_applied_pair.second, f2)
     }
 
     machine check_dist(
@@ -434,43 +434,43 @@ public machine classify_operand_law(
     {
         let position: AppliedPair = match_applied(ns, product);
         let state: AppliedPair = match_applied(ns, sum);
-        let outcome: OperandLawResult = match position.ok && state.ok && position.op != state.op {
-            false -> none_res,
-            true ->
-                match is_var(ns, position.first, 2u64) && over_formals(ns, position.second, state.op, 1u64, 0u64) && over_formals(
-                        ns,
-                        state.first,
-                        position.op,
-                        2u64,
-                        1u64
-                    ) && over_formals(ns, state.second, position.op, 2u64, 0u64) {
-                    true -> OperandLawResult {
-                            kind: LAW_DISTRIBUTES,
-                            operation: position.op,
-                            over: state.op,
-                            from_left: true,
-                            product_first: product_first
-                        },
-                    false ->
-                        match over_formals(ns, position.first, state.op, 2u64, 1u64) && is_var(ns, position.second, 0u64) && over_formals(
-                                ns,
-                                state.first,
-                                position.op,
-                                2u64,
-                                0u64
-                            ) && over_formals(ns, state.second, position.op, 1u64, 0u64) {
-                            true ->
-                                OperandLawResult {
-                                    kind: LAW_DISTRIBUTES,
-                                    operation: position.op,
-                                    over: state.op,
-                                    from_left: false,
-                                    product_first: product_first
-                                },
-                            false -> none_res
-                        }
-                }
-        };
+        let outcome: OperandLawResult = match position.ok &&
+        state.ok && position.op != state.op {
+            false -> none_res, true -> match is_var(ns, position.first, 2u64) && over_formals(ns, position.second, state.op, 1u64, 0u64) && over_formals(
+                    ns,
+                    state.first,
+                    position.op,
+                    2u64,
+                    1u64
+                ) && over_formals(ns, state.second, position.op, 2u64, 0u64) {
+                true -> OperandLawResult {
+                        kind: LAW_DISTRIBUTES,
+                        operation: position.op,
+                        over: state.op,
+                        from_left: true,
+                        product_first: product_first
+                    },
+                false ->
+                    match over_formals(ns, position.first, state.op, 2u64, 1u64) && is_var(ns, position.second, 0u64) && over_formals(
+                            ns,
+                            state.first,
+                            position.op,
+                            2u64,
+                            0u64
+                        ) && over_formals(ns, state.second, position.op, 1u64, 0u64) {
+                        true ->
+                            OperandLawResult {
+                                kind: LAW_DISTRIBUTES,
+                                operation: position.op,
+                                over: state.op,
+                                from_left: false,
+                                product_first: product_first
+                            },
+                        false -> none_res
+                    }
+            }
+        }
+        ;
         outcome
     }
 
@@ -488,10 +488,10 @@ public machine classify_operand_law(
         let outcome: OperandLawResult = match count >= 2u64 && count <= 3u64 && body < ns.length && ns[body].kind == TERM_ID {
             false -> none_res,
             true -> {
-                let ty: u64 = ns[body].a;
+                let type_id: u64 = ns[body].a;
                 let left: u64 = ns[body].b;
                 let right: u64 = ns[body].c;
-                let domains_ok: bool8 = d0 == ty && d1 == ty && (count == 2u64 || d2 == ty);
+                let domains_ok: bool8 = d0 == type_id && d1 == type_id && (count == 2u64 || d2 == type_id);
                 match domains_ok {
                     false -> none_res,
                     true ->
@@ -522,24 +522,36 @@ public machine classify_operand_law(
                                                 match lp.ok {
                                                     false -> none_res,
                                                     true -> {
-                                                        let op_entry: u32 = lp.op;
-                                                        let l_left: bool8 = is_var(ns, lp.second, 0u64) && over_formals(ns, lp.first, op_entry, 2u64, 1u64);
-                                                        let l_right: bool8 = is_var(ns, lp.first, 2u64) && over_formals(ns, lp.second, op_entry, 1u64, 0u64);
-                                                        let rp: AppliedPair = match_applied(ns, right);
-                                                        match rp.ok && rp.op == op_entry {
+                                                        let operation_entry: u32 = lp.op;
+                                                        let l_left: bool8 = is_var(ns, lp.second, 0u64) && over_formals(
+                                                            ns,
+                                                            lp.first,
+                                                            operation_entry,
+                                                            2u64,
+                                                            1u64
+                                                        );
+                                                        let l_right: bool8 = is_var(ns, lp.first, 2u64) && over_formals(
+                                                            ns,
+                                                            lp.second,
+                                                            operation_entry,
+                                                            1u64,
+                                                            0u64
+                                                        );
+                                                        let fourth_applied_pair: AppliedPair = match_applied(ns, right);
+                                                        match fourth_applied_pair.ok && fourth_applied_pair.op == operation_entry {
                                                             false -> none_res,
                                                             true -> {
-                                                                let r_right: bool8 = is_var(ns, rp.first, 2u64) && over_formals(
+                                                                let r_right: bool8 = is_var(ns, fourth_applied_pair.first, 2u64) && over_formals(
                                                                     ns,
-                                                                    rp.second,
-                                                                    op_entry,
+                                                                    fourth_applied_pair.second,
+                                                                    operation_entry,
                                                                     1u64,
                                                                     0u64
                                                                 );
-                                                                let r_left: bool8 = is_var(ns, rp.second, 0u64) && over_formals(
+                                                                let r_left: bool8 = is_var(ns, fourth_applied_pair.second, 0u64) && over_formals(
                                                                     ns,
-                                                                    rp.first,
-                                                                    op_entry,
+                                                                    fourth_applied_pair.first,
+                                                                    operation_entry,
                                                                     2u64,
                                                                     1u64
                                                                 );
@@ -547,7 +559,7 @@ public machine classify_operand_law(
                                                                     true ->
                                                                         OperandLawResult {
                                                                             kind: LAW_ASSOCIATES_LEFT_FIRST,
-                                                                            operation: op_entry,
+                                                                            operation: operation_entry,
                                                                             over: 0u32,
                                                                             from_left: false,
                                                                             product_first: false
@@ -557,7 +569,7 @@ public machine classify_operand_law(
                                                                             true ->
                                                                                 OperandLawResult {
                                                                                     kind: LAW_ASSOCIATES_RIGHT_FIRST,
-                                                                                    operation: op_entry,
+                                                                                    operation: operation_entry,
                                                                                     over: 0u32,
                                                                                     from_left: false,
                                                                                     product_first: false

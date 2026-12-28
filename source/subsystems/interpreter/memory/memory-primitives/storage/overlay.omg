@@ -166,15 +166,15 @@ machine overlay_scalar_read_loop(
             match position >= (backing.bit_extent as u64) || position >= MAX_OVERLAY_BITS {
                 true -> OverlayReadOutcome { status: OVERLAY_BIT_OUT_OF_RANGE, raw_bits: 0u64 },
                 false -> {
-                    let pos_bit: u64 = 1u64 << position;
-                    match (seen_mask & pos_bit) != 0u64 {
+                    let position_bit: u64 = 1u64 << position;
+                    match (seen_mask & position_bit) != 0u64 {
                         true -> OverlayReadOutcome { status: OVERLAY_BIT_OUT_OF_RANGE, raw_bits: 0u64 },
                         false -> {
                             let next_bits: u64 = match backing.bits[position] {
                                 true -> accumulated_bits | (1u64 << bit_index),
                                 false -> accumulated_bits
                             };
-                            overlay_scalar_read_loop(backing, field, bit_index + 1u64, next_bits, seen_mask | pos_bit)
+                            overlay_scalar_read_loop(backing, field, bit_index + 1u64, next_bits, seen_mask | position_bit)
                         }
                     }
                 }
@@ -214,10 +214,10 @@ machine validate_field_bit_positions_loop(
             match position >= (backing_extent as u64) || position >= MAX_OVERLAY_BITS {
                 true -> false,
                 false -> {
-                    let pos_bit: u64 = 1u64 << position;
-                    match (seen_mask & pos_bit) != 0u64 {
+                    let position_bit: u64 = 1u64 << position;
+                    match (seen_mask & position_bit) != 0u64 {
                         true -> false,
-                        false -> validate_field_bit_positions_loop(backing_extent, field, bit_index + 1u64, seen_mask | pos_bit)
+                        false -> validate_field_bit_positions_loop(backing_extent, field, bit_index + 1u64, seen_mask | position_bit)
                     }
                 }
             }
@@ -347,8 +347,8 @@ machine field_extent_loop(
             match position >= 64u8 {
                 true -> 255u8,
                 false -> {
-                    let pos_bit: u64 = 1u64 << (position as u64);
-                    match (seen_mask & pos_bit) != 0u64 {
+                    let position_bit: u64 = 1u64 << (position as u64);
+                    match (seen_mask & position_bit) != 0u64 {
                         true -> 255u8,
                         false -> {
                             let candidate_extent: u8 = position + 1u8;
@@ -356,7 +356,7 @@ machine field_extent_loop(
                                 true -> candidate_extent,
                                 false -> current_extent
                             };
-                            field_extent_loop(field, bit_index + 1u64, next_extent, seen_mask | pos_bit)
+                            field_extent_loop(field, bit_index + 1u64, next_extent, seen_mask | position_bit)
                         }
                     }
                 }
@@ -1314,14 +1314,14 @@ machine validate_collected_groups_slice_loop(
     key_count: u64,
     key_index: u64,
     needed_new_backings: u64,
-    max_new_backings: u64
+    maximum_new_backings: u64
 ) -> u8
     requires backing_count <= backings.length
     requires cell_count <= cells.length
     requires group_def_count <= group_defs.length
     requires key_count <= keys.length
     requires key_index <= key_count
-    requires needed_new_backings <= max_new_backings
+    requires needed_new_backings <= maximum_new_backings
     terminates by key_count - key_index
 {
     let outcome: u8 = match key_index == key_count {
@@ -1343,7 +1343,7 @@ machine validate_collected_groups_slice_loop(
                         key_count,
                         key_index + 1u64,
                         needed_new_backings,
-                        max_new_backings
+                        maximum_new_backings
                     ),
                 false -> {
                     let group_def: OverlayGroupDefinition = group_defs[def_slot];
@@ -1432,13 +1432,13 @@ machine validate_collected_groups_slice_loop(
                                                                                         key_count,
                                                                                         key_index + 1u64,
                                                                                         needed_new_backings,
-                                                                                        max_new_backings
+                                                                                        maximum_new_backings
                                                                                     )
                                                                             }
                                                                     }
                                                                 },
                                                                 false ->
-                                                                    match needed_new_backings == max_new_backings {
+                                                                    match needed_new_backings == maximum_new_backings {
                                                                         true -> OVERLAY_CAPACITY_EXCEEDED,
                                                                         false ->
                                                                             validate_collected_groups_slice_loop(
@@ -1453,7 +1453,7 @@ machine validate_collected_groups_slice_loop(
                                                                                 key_count,
                                                                                 key_index + 1u64,
                                                                                 needed_new_backings + 1u64,
-                                                                                max_new_backings
+                                                                                maximum_new_backings
                                                                             )
                                                                     }
                                                             }
@@ -1536,7 +1536,7 @@ public machine bind_overlay_subtree_slices(
                 false -> {
                     let free_backing_slots: u64 = backings.length - backing_count;
                     let available_backing_ids: u64 = 18446744073709551615u64 - next_backing_id;
-                    let max_new_backings: u64 = match free_backing_slots <= available_backing_ids {
+                    let maximum_new_backings: u64 = match free_backing_slots <= available_backing_ids {
                         true -> free_backing_slots,
                         false -> available_backing_ids
                     };
@@ -1552,7 +1552,7 @@ public machine bind_overlay_subtree_slices(
                         collected.key_count,
                         0u64,
                         0u64,
-                        max_new_backings
+                        maximum_new_backings
                     );
                     match preflight_status != OVERLAY_OK {
                         true -> OverlaySubtreeBindOutcome {

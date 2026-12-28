@@ -2,7 +2,7 @@
 // shared by SIMD loop costing, AEGraph DP extraction, and post-allocation scheduling.
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/representations/selected-instructions/analyses/src/simd_cost/port_model.rs` 1:1.
 
-use simd_cost.omg as sc;
+use simd_cost.omg;
 
 // Hardware execution pipes modeled per microarchitecture (architectural constant).
 public const PORT_COUNT: u64 = 12u64;
@@ -191,10 +191,10 @@ public machine schedule_entry_new(
 
 public machine schedule_entry_op_cost(
     entry: ScheduleEntry
-) -> |sc|::OpCost
+) -> |simd_cost|::OpCost
     reaches none
 {
-    |sc|::OpCost {
+    |simd_cost|::OpCost {
         latency: entry.latency_cycles as u32,
         recip_throughput_q4: entry.cycles_per_issue_quarter_cycles
     }

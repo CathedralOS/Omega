@@ -203,10 +203,16 @@ fn packed_arrival_without_descriptor_arguments_uses_the_invocation_account() {
         .unwrap();
     assert_eq!(sponsor.live_storage_cells(), before);
 
-    let ty = StructuralTypeId::new(1).unwrap();
-    let home = StructuralRuntimePlace::from(&TerminalStructuralValue::minted(42, ty, Vec::new()));
+    let structural_type_id = StructuralTypeId::new(1).unwrap();
+    let home = StructuralRuntimePlace::from(&TerminalStructuralValue::minted(
+        42,
+        structural_type_id,
+        Vec::new(),
+    ));
     let bytes = ByteSequenceStorage::copy(b"owned", execution.account.as_ref()).unwrap();
-    staged.stage_byte_array(home.clone(), ty, bytes).unwrap();
+    staged
+        .stage_byte_array(home.clone(), structural_type_id, bytes)
+        .unwrap();
     staged.publish(&mut execution).unwrap();
     assert!(execution.structural_byte_storage.contains_key(&home));
     assert!(sponsor.live_storage_cells() > before);
@@ -691,7 +697,7 @@ fn reentering_loop_header_retires_non_dominating_borrow_of_scalar_array() {
         .fixture_module_mut();
     let array_place = PlaceId::new(2).unwrap();
     let borrow_place = PlaceId::new(3).unwrap();
-    let array_ty = StructuralTypeId::new(1).unwrap();
+    let array_type = StructuralTypeId::new(1).unwrap();
     let header_block = BlockId::new(2).unwrap();
     let body_block = BlockId::new(3).unwrap();
     let machine = &mut module.machines[0];
@@ -718,7 +724,7 @@ fn reentering_loop_header_retires_non_dominating_borrow_of_scalar_array() {
             kind: OperationKind::EstablishScalarArray { elements: vec![] },
             result: OperationResult::Structural(std::sync::Arc::new(StructuralOperationResult {
                 place: array_place,
-                structural_type: array_ty,
+                structural_type: array_type,
                 multiplicity: StructuralMultiplicity::Unrestricted,
                 qualifications: vec![],
                 projected_qualifications: vec![],
@@ -756,7 +762,7 @@ fn reentering_loop_header_retires_non_dominating_borrow_of_scalar_array() {
         structural_parameters: vec![StructuralParameterDeclaration {
             place: borrow_place,
             position: 0,
-            structural_type: array_ty,
+            structural_type: array_type,
             multiplicity: StructuralMultiplicity::Unrestricted,
             access: StructuralAccess::SharedBorrow,
             qualifications: vec![],
@@ -774,7 +780,7 @@ fn reentering_loop_header_retires_non_dominating_borrow_of_scalar_array() {
             .unwrap();
     let payload = || {
         TerminalScalarArrayValue::collect(
-            array_ty,
+            array_type,
             Vec::new(),
             1,
             [Ok(TerminalScalarValue::Boolean(true))],
@@ -782,7 +788,7 @@ fn reentering_loop_header_retires_non_dominating_borrow_of_scalar_array() {
         )
         .unwrap()
     };
-    let borrow_value = TerminalStructuralValue::minted(77, array_ty, Vec::new());
+    let borrow_value = TerminalStructuralValue::minted(77, array_type, Vec::new());
     execution
         .scalar_array_values
         .publish(array_place, payload())
@@ -802,7 +808,7 @@ fn reentering_loop_header_retires_non_dominating_borrow_of_scalar_array() {
                             0,
                             execution.current_machine,
                             array_place,
-                            array_ty,
+                            array_type,
                         ),
                         index: 0,
                     },

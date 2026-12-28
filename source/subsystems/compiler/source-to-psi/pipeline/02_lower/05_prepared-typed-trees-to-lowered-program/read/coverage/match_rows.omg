@@ -3,12 +3,12 @@
 use {syntax_trees_text}/expressions/values.omg as exprs;
 use {syntax_trees_text}/statements/control_flow.omg as flow;
 use {syntax_trees_text}/syntax_trees.omg as trees;
-use {syntax_trees_text}/storage/relocation.omg as rel;
+use {syntax_trees_text}/storage/relocation.omg;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
-use {lowered_program_names}/lowered_program_ir.omg as ir;
-use {system}/virtual_memory/dynamic_buffer.omg as dyn;
-use {system}/virtual_memory/virtual_memory.omg as vm;
+use {lowered_program_names}/lowered_program_ir.omg as lowered_program;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
 use read/coverage/finite_coverage.omg as coverage;
 use read/coverage/field_conditions.omg as fields;
 use read/coverage/coverage_subjects.omg as guards;
@@ -16,27 +16,27 @@ use read/coverage/coverage_subjects.omg as guards;
 // Match expressions join their values. Terminal transitions return
 // directly. Their syntax pages store different kinds of subject handles.
 public data Dispatch [copy] {
-    subjects: |rel|::PageHandleSpan;
-    arms: |rel|::PageHandleSpan;
+    subjects: |relocation|::PageHandleSpan;
+    arms: |relocation|::PageHandleSpan;
     terminal: bool8;
 }
 
 // One ordered row of selectors over the original captures. Predicates
 // cover both the comparison on a field and the written arm guard.
 public data Selector [copy] {
-    case Predicate(condition: |rel|::PageHandle);
-    case Fields(condition: |rel|::PageHandle, subject: |rel|::PageHandle, axis: u32);
-    case Compare(subject: |rel|::PageHandle, expected: |rel|::PageHandle);
-    case Boolean(subject: |rel|::PageHandle, tag: u8, axis: u32);
-    case Variant(subject: |rel|::PageHandle, head: |rel|::PageHandle, symbol: u32, axis: u32);
-    case Domain(subject: |rel|::PageHandle, head: |rel|::PageHandle, symbol: u32);
+    case Predicate(condition: |relocation|::PageHandle);
+    case Fields(condition: |relocation|::PageHandle, subject: |relocation|::PageHandle, axis: u32);
+    case Compare(subject: |relocation|::PageHandle, expected: |relocation|::PageHandle);
+    case Boolean(subject: |relocation|::PageHandle, tag: u8, axis: u32);
+    case Variant(subject: |relocation|::PageHandle, head: |relocation|::PageHandle, symbol: u32, axis: u32);
+    case Domain(subject: |relocation|::PageHandle, head: |relocation|::PageHandle, symbol: u32);
 }
 
 public const SMALL_ROW_SELECTORS: u64 = 64u64;
 
 public data RowState [copy] {
     count: u64;
-    value: |rel|::PageHandle;
+    value: |relocation|::PageHandle;
     refusal: u8;
     finite: bool8;
     guard: |guards|::Test;
@@ -48,9 +48,9 @@ public data SmallRow {
 }
 
 public data Row [linear] {
-    selectors: |dyn|::DynamicBuffer<Selector>;
+    selectors: |dynamic_buffer|::DynamicBuffer<Selector>;
     count: u64;
-    value: |rel|::PageHandle;
+    value: |relocation|::PageHandle;
     refusal: u8;
     finite: bool8;
     guard: |guards|::Test;
@@ -64,16 +64,16 @@ public data RowCreateOutcome {
 public machine row_create(
     capacity: u64
 ) -> RowCreateOutcome
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: RowCreateOutcome = match |dyn|::allocate_zeroed::<Selector>(capacity) {
-        |dyn|::CreateOutcome::Failed -> RowCreateOutcome::Failed,
-        |dyn|::CreateOutcome::Ok { buffer as selectors } ->
+    let outcome: RowCreateOutcome = match |dynamic_buffer|::allocate_zeroed::<Selector>(capacity) {
+        |dynamic_buffer|::CreateOutcome::Failed -> RowCreateOutcome::Failed,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as selectors } ->
             RowCreateOutcome::Ok {
                 row: Row {
                     selectors: move selectors,
                     count: 0u64,
-                    value: zero_value::<|rel|::PageHandle>(),
+                    value: zero_value::<|relocation|::PageHandle>(),
                     refusal: 0u8,
                     finite: false,
                     guard: zero_value::<|guards|::Test>()
@@ -86,7 +86,7 @@ public machine row_create(
 public machine row_release(
     row: Row
 )
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let {
         selectors,
@@ -96,7 +96,7 @@ public machine row_release(
         finite as _,
         guard as _
     } = move row;
-    |dyn|::release::<Selector>(move selectors);
+    |dynamic_buffer|::release::<Selector>(move selectors);
 }
 
 public machine row_selectors_slice(
@@ -106,12 +106,12 @@ public machine row_selectors_slice(
     ensures result.length == row.
     selectors.length
 {
-    |dyn|::as_slice::<Selector>(@row.selectors)
+    |dynamic_buffer|::as_slice::<Selector>(@row.selectors)
 }
 
 machine valid(
     table: @|exprs|::ExpressionTable,
-    expression: |rel|::PageHandle,
+    expression: |relocation|::PageHandle,
     generation: u32
 ) -> bool8 {
     let index: u64 = expression.arena_index as u64;
@@ -120,16 +120,16 @@ machine valid(
 
 machine boolean_pattern(
     table: @|exprs|::ExpressionTable,
-    pattern_expr: |rel|::PageHandle
+    pattern_expr: |relocation|::PageHandle
 ) -> u8 {
     let outcome: u8 = match pattern_expr.arena_index == 0u32 {
         true -> 0u8,
         false -> {
-            let expr_slot: u64 = (pattern_expr.arena_index - 1u32) as u64;
-            match expr_slot < table.nodes.length {
+            let expression_slot: u64 = (pattern_expr.arena_index - 1u32) as u64;
+            match expression_slot < table.nodes.length {
                 false -> 0u8,
                 true -> {
-                    let pattern_node: |exprs|::ExpressionNode = |exprs|::expr_nodes_get(table, expr_slot);
+                    let pattern_node: |exprs|::ExpressionNode = |exprs|::expr_nodes_get(table, expression_slot);
                     match pattern_node {
                         |exprs|::ExpressionNode::Boolean { value } ->
                             match value {
@@ -169,7 +169,7 @@ machine boolean_pattern(
 // A missing comparison must never turn an equality into a binding.
 machine valid_fields(
     table: @|exprs|::ExpressionTable,
-    fields: |rel|::PageHandleSpan,
+    fields: |relocation|::PageHandleSpan,
     generation: u32,
     remaining: u32,
     tested: bool8
@@ -179,14 +179,14 @@ machine valid_fields(
     let outcome: bool8 = match remaining > 0 {
         false -> true,
         true -> {
-            let at: u64 = match fields.start.arena_index > 0 {
+            let fields_index: u64 = match fields.start.arena_index > 0 {
                 true -> ((fields.start.arena_index - 1) as u64) + ((remaining - 1) as u64),
                 false -> table.match_fields.length
             };
-            match fields.start.generation == generation && at < table.match_field_count as u64 && at < table.match_fields.length {
+            match fields.start.generation == generation && fields_index < table.match_field_count as u64 && fields_index < table.match_fields.length {
                 false -> false,
                 true -> {
-                    let entry: |exprs|::TableMatchField = |exprs|::expr_match_fields_get(table, at);
+                    let entry: |exprs|::TableMatchField = |exprs|::expr_match_fields_get(table, fields_index);
                     match tested || !(entry.action in |exprs|::MatchFieldAction::Equal) {
                         true -> valid_fields(table, fields, generation, remaining - 1, tested),
                         false -> false
@@ -200,11 +200,11 @@ machine valid_fields(
 
 public machine head_symbol(
     resolved: @|symbols|::ResolvedSyntaxSideTable,
-    head: |rel|::PageHandle
+    head: |relocation|::PageHandle
 ) -> u32 {
-    let id: u64 = head.arena_index as u64;
-    transition id > 0 && id <= resolved.expr_syms.length {
-        true -> |symbols|::expr_syms_get(resolved, id - 1),
+    let head_index: u64 = head.arena_index as u64;
+    transition head_index > 0 && head_index <= resolved.expr_syms.length {
+        true -> |symbols|::expr_syms_get(resolved, head_index - 1),
         false -> 0
     }
 }
@@ -213,19 +213,19 @@ public machine subject_at(
     tables: @|trees|::SyntaxTreeTables,
     dispatch: Dispatch,
     offset: u32
-) -> |rel|::PageHandle {
-    let subjects: |rel|::PageHandleSpan = dispatch.subjects;
+) -> |relocation|::PageHandle {
+    let subjects: |relocation|::PageHandleSpan = dispatch.subjects;
     let first: u32 = subjects.start.arena_index;
     let generation: u32 = subjects.start.generation;
-    let at: u64 = slot(subjects.start, offset);
-    let subject: |rel|::PageHandle = |trees|::subject_at(tables, dispatch.terminal, at);
-    let outcome: |rel|::PageHandle = match {
-        first == 0 || offset >= subjects.count || offset > 4294967295u32 - first -> |rel|::PageHandle { .. },
-        !valid(@tables.expressions, subject, generation) -> |rel|::PageHandle { .. },
+    let entry_index: u64 = slot(subjects.start, offset);
+    let subject: |relocation|::PageHandle = |trees|::subject_at(tables, dispatch.terminal, entry_index);
+    let outcome: |relocation|::PageHandle = match {
+        first == 0 || offset >= subjects.count || offset > 4294967295u32 - first -> |relocation|::PageHandle { .. },
+        !valid(@tables.expressions, subject, generation) -> |relocation|::PageHandle { .. },
         dispatch.terminal -> subject,
-        at < tables.expressions.subjects.length && (|exprs|::expr_subjects_get(@tables.expressions, at).purpose in |exprs|::SubjectCapturePurpose::Match) ->
+        entry_index < tables.expressions.subjects.length && (|exprs|::expr_subjects_get(@tables.expressions, entry_index).purpose in |exprs|::SubjectCapturePurpose::Match) ->
             subject,
-        _ -> |rel|::PageHandle { .. }
+        _ -> |relocation|::PageHandle { .. }
     };
     outcome
 }
@@ -235,14 +235,14 @@ public machine subject_at(
 machine captures_subject(
     tables: @|trees|::SyntaxTreeTables,
     pattern: u64,
-    subject: |rel|::PageHandle
+    subject: |relocation|::PageHandle
 ) -> bool8 {
     let outcome: bool8 = match pattern < tables.statements.dispatches.patterns.length {
         false -> false,
         true -> {
-            let capture: |rel|::PageHandle = |flow|::disp_patterns_get(@tables.statements.dispatches, pattern).capture;
+            let capture: |relocation|::PageHandle = |flow|::disp_patterns_get(@tables.statements.dispatches, pattern).capture;
             let index: u64 = capture.arena_index as u64;
-            let saved: |rel|::PageHandle = |exprs|::captured_subject(@tables.expressions, capture, subject.generation);
+            let saved: |relocation|::PageHandle = |exprs|::captured_subject(@tables.expressions, capture, subject.generation);
             index > 0 && index <= tables.expressions.subjects.length && (|exprs|::expr_subjects_get(@tables.expressions, index - 1).purpose in |exprs|::SubjectCapturePurpose::Transition)
                 && saved.arena_index == subject.arena_index
         }
@@ -255,15 +255,15 @@ machine append_in(
     state: @mutable RowState,
     selector: Selector
 ) {
-    let at: u64 = state.count;
+    let entry_position: u64 = state.count;
     match {
         state.refusal != 0 -> {},
-        at >= selectors.length -> {
-            state.refusal = |ir|::LOWER_REFUSAL_CAPACITY;
+        entry_position >= selectors.length -> {
+            state.refusal = |lowered_program|::LOWER_REFUSAL_CAPACITY;
         },
         _ -> {
-            selectors[at] = selector;
-            state.count = at + 1;
+            selectors[entry_position] = selector;
+            state.count = entry_position + 1;
             match selector {
                 Selector::Predicate { .. } -> {
                     state.finite = state.guard.expected != 0;
@@ -286,26 +286,26 @@ machine select_head_in(
     table: @|exprs|::ExpressionTable,
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     typed: @|types|::TypedSyntaxSideTable,
-    subject: |rel|::PageHandle,
+    subject: |relocation|::PageHandle,
     axis: u32,
-    head: |rel|::PageHandle,
+    head: |relocation|::PageHandle,
     destructure: bool8,
     selectors: @mutable [Selector],
     state: @mutable RowState
 ) {
     let symbol: u32 = head_symbol(resolved, head);
-    let at: u64 = subject.arena_index as u64;
+    let subject_index: u64 = subject.arena_index as u64;
     let tag: u8 = boolean_pattern(table, head);
     match {
         destructure && head.arena_index == 0 -> {},
-        !valid(table, head, subject.generation) || at == 0 || at > typed.expr_types.length -> {
-            state.refusal = |ir|::LOWER_REFUSAL_INVALID_HANDLE;
+        !valid(table, head, subject.generation) || subject_index == 0 || subject_index > typed.expr_types.length -> {
+            state.refusal = |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE;
         },
         |types|::is_variant(typed, symbol) -> {
-            match |types|::case_matches_subject(typed, symbol, |types|::expr_types_get(typed, at - 1)) {
+            match |types|::case_matches_subject(typed, symbol, |types|::expr_types_get(typed, subject_index - 1)) {
                 true -> append_in(selectors, state, Selector::Variant { subject: subject, head: head, symbol: symbol, axis: axis }),
                 false -> {
-                    state.refusal = |ir|::LOWER_REFUSAL_INVALID_HANDLE;
+                    state.refusal = |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE;
                 }
             };
         },
@@ -313,7 +313,7 @@ machine select_head_in(
             match symbol > 0 && symbol as u64 <= resolved.symbol_kind.length && |symbols|::symbol_kind_get(resolved, (symbol - 1) as u64) == |symbols|::KIND_DATA {
                 true -> {},
                 false -> {
-                    state.refusal = |ir|::LOWER_REFUSAL_UNSUPPORTED_EXPR;
+                    state.refusal = |lowered_program|::LOWER_REFUSAL_UNSUPPORTED_EXPR;
                 }
             };
         },
@@ -325,7 +325,7 @@ machine select_head_in(
 }
 
 machine slot(
-    start: |rel|::PageHandle,
+    start: |relocation|::PageHandle,
     offset: u32
 ) -> u64 {
     transition start.arena_index > 0 {
@@ -339,7 +339,7 @@ machine components_in(
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     typed: @|types|::TypedSyntaxSideTable,
     dispatch: Dispatch,
-    patterns: |rel|::PageHandleSpan,
+    patterns: |relocation|::PageHandleSpan,
     offset: u32,
     selectors: @mutable [Selector],
     state: @mutable RowState
@@ -348,15 +348,15 @@ machine components_in(
     terminates by patterns.count - offset
 {
     let generation: u32 = dispatch.subjects.start.generation;
-    let id: u64 = slot(patterns.start, offset);
-    let entry: |trees|::PatternEntry = |trees|::pattern_at(tables, dispatch.terminal, id);
+    let entry_slot: u64 = slot(patterns.start, offset);
+    let entry: |trees|::PatternEntry = |trees|::pattern_at(tables, dispatch.terminal, entry_slot);
     match {
         offset >= patterns.count || state.refusal != 0 -> {},
         patterns.start.arena_index == 0 || !entry.found -> {
-            state.refusal = |ir|::LOWER_REFUSAL_INVALID_HANDLE;
+            state.refusal = |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE;
         },
         _ -> {
-            let subject: |rel|::PageHandle = subject_at(tables, dispatch, offset);
+            let subject: |relocation|::PageHandle = subject_at(tables, dispatch, offset);
             match entry.pattern {
                 |exprs|::MatchPattern::Wildcard -> {},
                 |exprs|::MatchPattern::Value { value } -> select_head_in(@tables.expressions, resolved, typed, subject, offset, value, false, selectors, state),
@@ -365,16 +365,16 @@ machine components_in(
                     let guarded: bool8 = pattern.guard.arena_index != 0;
                     match {
                         pattern.proof_selectors.count != 0 -> {
-                            state.refusal = |ir|::LOWER_REFUSAL_UNSUPPORTED_EXPR;
+                            state.refusal = |lowered_program|::LOWER_REFUSAL_UNSUPPORTED_EXPR;
                         },
-                        subject.arena_index == 0 || (dispatch.terminal && !captures_subject(tables, id, subject)) -> {
-                            state.refusal = |ir|::LOWER_REFUSAL_INVALID_HANDLE;
+                        subject.arena_index == 0 || (dispatch.terminal && !captures_subject(tables, entry_slot, subject)) -> {
+                            state.refusal = |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE;
                         },
                         (tested && !valid(@tables.expressions, pattern.condition, generation)) || (guarded && !valid(@tables.expressions, pattern.guard, generation)) -> {
-                            state.refusal = |ir|::LOWER_REFUSAL_INVALID_HANDLE;
+                            state.refusal = |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE;
                         },
                         !valid_fields(@tables.expressions, pattern.fields, generation, pattern.fields.count, tested) -> {
-                            state.refusal = |ir|::LOWER_REFUSAL_INVALID_HANDLE;
+                            state.refusal = |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE;
                         },
                         _ -> {
                             select_head_in(@tables.expressions, resolved, typed, subject, offset, pattern.head, true, selectors, state);
@@ -400,24 +400,25 @@ machine components_in(
 machine established_in(
     table: @|exprs|::ExpressionTable,
     resolved: @|symbols|::ResolvedSyntaxSideTable,
-    condition: |rel|::PageHandle,
+    condition: |relocation|::PageHandle,
     selectors: @[Selector],
     remaining: u64
 ) -> bool8
     terminates by remaining
 {
     let symbol: u32 = head_symbol(resolved, condition);
-    let id: u64 = condition.arena_index as u64;
+    let condition_index: u64 = condition.arena_index as u64;
     let outcome: bool8 = match {
         remaining == 0 || remaining > selectors.length || symbol == 0 || symbol as u64 > resolved.symbol_kind.length -> false,
-        |symbols|::symbol_kind_get(resolved, (symbol - 1) as u64) != |symbols|::KIND_PARAMETER || id == 0 || id > table.nodes.length -> false,
-        !(|exprs|::expr_nodes_get(table, id - 1) in |exprs|::ExpressionNode::Name) -> false,
+        |symbols|::symbol_kind_get(resolved, (symbol - 1) as u64) != |symbols|::KIND_PARAMETER || condition_index == 0 || condition_index > table.nodes.length ->
+            false,
+        !(|exprs|::expr_nodes_get(table, condition_index - 1) in |exprs|::ExpressionNode::Name) -> false,
         _ -> {
             let selector: Selector = selectors[remaining - 1];
             let known: bool8 = match selector {
                 Selector::Boolean { subject, tag,.. } -> {
-                    let at: u64 = subject.arena_index as u64;
-                    tag == 2 && at > 0 && at <= table.nodes.length && (|exprs|::expr_nodes_get(table, at - 1) in |exprs|::ExpressionNode::Name)
+                    let subject_index: u64 = subject.arena_index as u64;
+                    tag == 2 && subject_index > 0 && subject_index <= table.nodes.length && (|exprs|::expr_nodes_get(table, subject_index - 1) in |exprs|::ExpressionNode::Name)
                         && head_symbol(resolved, subject) == symbol
                 },
                 _ -> false
@@ -434,9 +435,9 @@ machine established_in(
 // Select the arm from its owning page without copying expressions or
 // building another syntax table. A terminal target has no value handle.
 data Arm [copy] {
-    patterns: |rel|::PageHandleSpan;
-    guard: |rel|::PageHandle;
-    value: |rel|::PageHandle;
+    patterns: |relocation|::PageHandleSpan;
+    guard: |relocation|::PageHandle;
+    value: |relocation|::PageHandle;
     unit: bool8;
     valid: bool8;
 }
@@ -446,16 +447,16 @@ machine arm_at(
     dispatch: Dispatch,
     offset: u32
 ) -> Arm {
-    let at: u64 = slot(dispatch.arms.start, offset);
+    let entry_index: u64 = slot(dispatch.arms.start, offset);
     let generation: u32 = dispatch.arms.start.generation;
     let invalid: Arm = Arm { .. };
     let outcome: Arm = match {
         offset >= dispatch.arms.count -> invalid,
         !dispatch.terminal -> {
-            match at < tables.expressions.arm_count as u64 && at < tables.expressions.arms.length {
+            match entry_index < tables.expressions.arm_count as u64 && entry_index < tables.expressions.arms.length {
                 false -> invalid,
                 true -> {
-                    let arm: |exprs|::TableMatchArm = |exprs|::expr_arms_get(@tables.expressions, at);
+                    let arm: |exprs|::TableMatchArm = |exprs|::expr_arms_get(@tables.expressions, entry_index);
                     Arm {
                         patterns: arm.patterns,
                         guard: arm.guard,
@@ -466,18 +467,19 @@ machine arm_at(
                 }
             }
         },
-        at < tables.statements.dispatches.used.arms as u64 && at < tables.statements.dispatches.arms.length -> {
-            let arm: |flow|::DispatchArm = |flow|::disp_arms_get(@tables.statements.dispatches, at);
-            let id: u64 = arm.target.arena_index as u64;
-            let guard: |rel|::PageHandle = match arm.guard {
-                |flow|::TransitionGuardNode::Always -> |rel|::PageHandle { .. },
+        entry_index < tables.statements.dispatches.used.arms as u64 && entry_index < tables.statements.dispatches.arms.length -> {
+            let arm: |flow|::DispatchArm = |flow|::disp_arms_get(@tables.statements.dispatches, entry_index);
+            let target_index: u64 = arm.target.arena_index as u64;
+            let guard: |relocation|::PageHandle = match arm.guard {
+                |flow|::TransitionGuardNode::Always -> |relocation|::PageHandle { .. },
                 |flow|::TransitionGuardNode::When { condition } -> condition
             };
             match {
                 (arm.guard in |flow|::TransitionGuardNode::When) && guard.arena_index == 0 -> invalid,
-                arm.target.generation != generation || id == 0 || id > tables.statements.target_count as u64 || id > tables.statements.targets.length -> invalid,
+                arm.target.generation != generation || target_index == 0 || target_index > tables.statements.target_count as u64 || target_index > tables.statements.targets.length ->
+                    invalid,
                 _ -> {
-                    let target: |flow|::TransitionTargetNode = |flow|::stmt_targets_get(@tables.statements, id - 1);
+                    let target: |flow|::TransitionTargetNode = |flow|::stmt_targets_get(@tables.statements, target_index - 1);
                     Arm {
                         patterns: arm.patterns,
                         guard: guard,
@@ -499,11 +501,11 @@ public machine patternless_guard(
     tables: @|trees|::SyntaxTreeTables,
     dispatch: Dispatch,
     offset: u32
-) -> |rel|::PageHandle {
+) -> |relocation|::PageHandle {
     let arm: Arm = arm_at(tables, dispatch, offset);
     transition arm.valid && arm.patterns.count == 0 {
         true -> arm.guard,
-        false -> |rel|::PageHandle { .. }
+        false -> |relocation|::PageHandle { .. }
     }
 }
 
@@ -512,7 +514,7 @@ public machine patternless_guard(
 machine true_guard(
     tables: @|trees|::SyntaxTreeTables,
     dispatch: Dispatch,
-    condition: |rel|::PageHandle
+    condition: |relocation|::PageHandle
 ) -> bool8 {
     valid(@tables.expressions, condition, dispatch.arms.start.generation) && boolean_pattern(@tables.expressions, condition) == 2
 }
@@ -535,13 +537,13 @@ machine read_into(
     state.value = arm.value;
     match {
         !arm.valid || (!arm.unit && !valid(@tables.expressions, arm.value, generation)) || (arm.guard.arena_index != 0 && !valid(@tables.expressions, arm.guard, generation)) -> {
-            state.refusal = |ir|::LOWER_REFUSAL_INVALID_HANDLE;
+            state.refusal = |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE;
         },
         !dispatch.terminal && dispatch.subjects.count == 0 && arm.patterns.count != 0 -> {
-            state.refusal = |ir|::LOWER_REFUSAL_INVALID_TRANSITION;
+            state.refusal = |lowered_program|::LOWER_REFUSAL_INVALID_TRANSITION;
         },
         arm.patterns.count != 0 && (arm.patterns.count != dispatch.subjects.count || arm.patterns.start.generation != generation) -> {
-            state.refusal = |ir|::LOWER_REFUSAL_INVALID_HANDLE;
+            state.refusal = |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE;
         },
         _ -> {
             components_in(tables, resolved, typed, dispatch, arm.patterns, 0, selectors, state);
@@ -587,8 +589,8 @@ public machine read(
     row: @mutable Row
 ) {
     mutable state: RowState;
-    let selectors_mut: @mutable [Selector] = |dyn|::as_mut_slice::<Selector>(@mutable row.selectors);
-    read_into(tables, resolved, typed, dispatch, offset, selectors_mut, @mutable state);
+    let mutable_selectors: @mutable [Selector] = |dynamic_buffer|::as_mut_slice::<Selector>(@mutable row.selectors);
+    read_into(tables, resolved, typed, dispatch, offset, mutable_selectors, @mutable state);
     row.count = state.count;
     row.value = state.value;
     row.refusal = state.refusal;
@@ -650,7 +652,7 @@ public machine boolean_decision(
     dispatch: Dispatch,
     row: @Row
 ) -> bool8 {
-    boolean_decision_in(tables, dispatch, |dyn|::as_slice::<Selector>(@row.selectors), row.count)
+    boolean_decision_in(tables, dispatch, |dynamic_buffer|::as_slice::<Selector>(@row.selectors), row.count)
 }
 
 public machine negative_first_in(
@@ -663,7 +665,7 @@ public machine negative_first_in(
 public machine negative_first(
     row: @Row
 ) -> bool8 {
-    first_boolean_in(|dyn|::as_slice::<Selector>(@row.selectors), row.count) == 1
+    first_boolean_in(|dynamic_buffer|::as_slice::<Selector>(@row.selectors), row.count) == 1
 }
 
 // A destructure contributes a head, a condition and a guard. The arm
@@ -682,7 +684,7 @@ public machine check_coverage(
     typed: @|types|::TypedSyntaxSideTable,
     dispatch: Dispatch
 ) -> u8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     check_coverage_with_budget(tables, resolved, typed, dispatch, 18446744073709551615u64)
 }
@@ -694,7 +696,7 @@ public machine check_coverage_with_budget(
     dispatch: Dispatch,
     budget: u64
 ) -> u8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let status: u8 = check_coverage_small(tables, resolved, typed, dispatch, budget);
     transition status == |coverage|::RESULT_MATRIX_FULL {
@@ -744,7 +746,7 @@ machine check_coverage_large(
     budget: u64,
     enter: u8
 ) -> u8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     terminates by enter as u64
 {
     let outcome: u8 = match enter > 1u8 {
@@ -753,31 +755,31 @@ machine check_coverage_large(
             let subj_hint: u64 = (dispatch.subjects.count as u64) +| 64u64;
             let arm_hint: u64 = (dispatch.arms.count as u64) +| 256u64;
             match |coverage|::matrix_create(subj_hint, arm_hint) {
-                |coverage|::MatrixCreateOutcome::Failed -> |ir|::LOWER_REFUSAL_CAPACITY,
+                |coverage|::MatrixCreateOutcome::Failed -> |lowered_program|::LOWER_REFUSAL_CAPACITY,
                 |coverage|::MatrixCreateOutcome::Ok { matrix as created_matrix } -> {
                     mutable matrix: |coverage|::Matrix = move created_matrix;
                     match row_create(selector_capacity(dispatch.subjects.count)) {
                         RowCreateOutcome::Failed -> {
                             |coverage|::matrix_release(move matrix);
-                            |ir|::LOWER_REFUSAL_CAPACITY
+                            |lowered_program|::LOWER_REFUSAL_CAPACITY
                         },
                         RowCreateOutcome::Ok { row as created_row } -> {
                             mutable row: Row = move created_row;
                             mutable state: RowState;
-                            let res: u8 = collect_large(
+                            let result_code: u8 = collect_large(
                                 tables,
                                 resolved,
                                 typed,
                                 dispatch,
                                 dispatch.arms.count,
-                                |dyn|::as_mut_slice::<Selector>(@mutable row.selectors),
+                                |dynamic_buffer|::as_mut_slice::<Selector>(@mutable row.selectors),
                                 @mutable state,
                                 @mutable matrix,
                                 budget
                             );
                             row_release(move row);
                             |coverage|::matrix_release(move matrix);
-                            res
+                            result_code
                         }
                     }
                 }
@@ -832,18 +834,18 @@ machine collect_small(
             let literal: u8 = closed_subject_in(tables, dispatch, remaining - 1, @row.selectors[..], row.state.count);
             let first_stable: u64 = matrix.meta.first_stable;
             let refusal: u8 = match {
-                row.state.refusal == |ir|::LOWER_REFUSAL_CAPACITY -> |coverage|::RESULT_MATRIX_FULL,
+                row.state.refusal == |lowered_program|::LOWER_REFUSAL_CAPACITY -> |coverage|::RESULT_MATRIX_FULL,
                 row.state.refusal != 0 -> row.state.refusal,
                 first_stable >= |coverage|::SMALL_SUBJECTS -> |coverage|::RESULT_MATRIX_FULL,
-                literal != 0 -> |ir|::LOWER_REFUSAL_NONE,
+                literal != 0 -> |lowered_program|::LOWER_REFUSAL_NONE,
                 row.state.guard.expected != 0 -> bind_guard_small(@tables.expressions, resolved, typed, row.state.guard, matrix, first_stable),
                 row.state.finite && row.state.count > 0 -> bind_small(tables, resolved, typed, dispatch, @row.selectors[..], row.state.count, matrix),
-                _ -> |ir|::LOWER_REFUSAL_NONE
+                _ -> |lowered_program|::LOWER_REFUSAL_NONE
             };
             match {
                 refusal != 0 -> refusal,
-                literal != 0 && literal == first_boolean_in(@row.selectors[..], row.state.count) -> |ir|::LOWER_REFUSAL_NONE,
-                literal == 0 && row.state.count == 0 -> |ir|::LOWER_REFUSAL_NONE,
+                literal != 0 && literal == first_boolean_in(@row.selectors[..], row.state.count) -> |lowered_program|::LOWER_REFUSAL_NONE,
+                literal == 0 && row.state.count == 0 -> |lowered_program|::LOWER_REFUSAL_NONE,
                 _ -> collect_small(tables, resolved, typed, dispatch, remaining - 1, row, matrix, budget)
             }
         }
@@ -878,16 +880,16 @@ machine collect_large(
             let first_stable: u64 = matrix.first_stable;
             let refusal: u8 = match {
                 state.refusal != 0 -> state.refusal,
-                first_stable > matrix.axes -> |ir|::LOWER_REFUSAL_CAPACITY,
-                literal != 0 -> |ir|::LOWER_REFUSAL_NONE,
+                first_stable > matrix.axes -> |lowered_program|::LOWER_REFUSAL_CAPACITY,
+                literal != 0 -> |lowered_program|::LOWER_REFUSAL_NONE,
                 state.guard.expected != 0 -> bind_guard_large(@tables.expressions, resolved, typed, state.guard, matrix, first_stable),
                 state.finite && state.count > 0 -> bind_large(tables, resolved, typed, dispatch, @selectors[..], state.count, matrix),
-                _ -> |ir|::LOWER_REFUSAL_NONE
+                _ -> |lowered_program|::LOWER_REFUSAL_NONE
             };
             match {
                 refusal != 0 -> refusal,
-                literal != 0 && literal == first_boolean_in(@selectors[..], state.count) -> |ir|::LOWER_REFUSAL_NONE,
-                literal == 0 && state.count == 0 -> |ir|::LOWER_REFUSAL_NONE,
+                literal != 0 && literal == first_boolean_in(@selectors[..], state.count) -> |lowered_program|::LOWER_REFUSAL_NONE,
+                literal == 0 && state.count == 0 -> |lowered_program|::LOWER_REFUSAL_NONE,
                 _ -> collect_large(tables, resolved, typed, dispatch, remaining - 1, selectors, state, matrix, budget)
             }
         }
@@ -936,7 +938,7 @@ machine bind_guard_large(
 {
     let outcome: u8 = match axis < matrix.axes {
         true -> {
-            let guard_slice: @[|guards|::Test] = |dyn|::as_slice::<|guards|::Test>(@matrix.guards);
+            let guard_slice: @[|guards|::Test] = |dynamic_buffer|::as_slice::<|guards|::Test>(@matrix.guards);
             match axis <= 4294967294u64 && axis < guard_slice.length && |guards|::same(table, resolved, typed, test, guard_slice[axis]) {
                 true -> {
                     let refusal: u8 = |coverage|::constrain(matrix, axis as u32, 0, test.expected);
@@ -951,11 +953,11 @@ machine bind_guard_large(
         },
         false -> {
             match axis >= 4294967295u64 || !|coverage|::matrix_ensure_subjects(matrix, axis + 1u64) {
-                true -> |ir|::LOWER_REFUSAL_CAPACITY,
+                true -> |lowered_program|::LOWER_REFUSAL_CAPACITY,
                 false -> {
-                    let guard_slice: @mutable [|guards|::Test] = |dyn|::as_mut_slice::<|guards|::Test>(@mutable matrix.guards);
+                    let guard_slice: @mutable [|guards|::Test] = |dynamic_buffer|::as_mut_slice::<|guards|::Test>(@mutable matrix.guards);
                     match axis < guard_slice.length {
-                        false -> |ir|::LOWER_REFUSAL_CAPACITY,
+                        false -> |lowered_program|::LOWER_REFUSAL_CAPACITY,
                         true -> {
                             guard_slice[axis] = test;
                             let refusal: u8 = |coverage|::constrain(matrix, axis as u32, 0, test.expected);
@@ -987,9 +989,9 @@ machine bind_small(
     let outcome: u8 = match {
         remaining == 0 -> {
             |coverage|::end_row_small(matrix);
-            |ir|::LOWER_REFUSAL_NONE
+            |lowered_program|::LOWER_REFUSAL_NONE
         },
-        remaining > selectors.length -> |ir|::LOWER_REFUSAL_INVALID_HANDLE,
+        remaining > selectors.length -> |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE,
         _ -> {
             let selector: Selector = selectors[remaining - 1];
             let refusal: u8 = match selector {
@@ -997,13 +999,16 @@ machine bind_small(
                     bind_fields_small(tables, resolved, typed, dispatch, matrix, subject, axis, condition, condition.arena_index),
                 Selector::Boolean { axis, tag,.. } -> |coverage|::constrain_small(matrix, axis, 0, tag as u32),
                 Selector::Variant { axis, symbol,.. } -> {
-                    let id: u64 = symbol as u64;
-                    match id > 0 && id <= typed.variant_owner.length && symbol <= resolved.symbol_count && |types|::variant_owner_get(typed, id - 1) <= resolved.symbol_count {
-                        true -> |coverage|::constrain_small(matrix, axis, |types|::variant_owner_get(typed, id - 1), symbol),
-                        false -> |ir|::LOWER_REFUSAL_INVALID_HANDLE
+                    let symbol_id: u64 = symbol as u64;
+                    match symbol_id > 0 && symbol_id <= typed.variant_owner.length && symbol <= resolved.symbol_count && |types|::variant_owner_get(
+                            typed,
+                            symbol_id - 1
+                        ) <= resolved.symbol_count {
+                        true -> |coverage|::constrain_small(matrix, axis, |types|::variant_owner_get(typed, symbol_id - 1), symbol),
+                        false -> |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE
                     }
                 },
-                _ -> |ir|::LOWER_REFUSAL_INVALID_TRANSITION
+                _ -> |lowered_program|::LOWER_REFUSAL_INVALID_TRANSITION
             };
             match refusal == 0 {
                 true -> bind_small(tables, resolved, typed, dispatch, selectors, remaining - 1, matrix),
@@ -1028,9 +1033,9 @@ machine bind_large(
     let outcome: u8 = match {
         remaining == 0 -> {
             |coverage|::end_row(matrix);
-            |ir|::LOWER_REFUSAL_NONE
+            |lowered_program|::LOWER_REFUSAL_NONE
         },
-        remaining > selectors.length -> |ir|::LOWER_REFUSAL_INVALID_HANDLE,
+        remaining > selectors.length -> |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE,
         _ -> {
             let selector: Selector = selectors[remaining - 1];
             let refusal: u8 = match selector {
@@ -1038,13 +1043,16 @@ machine bind_large(
                     bind_fields_large(tables, resolved, typed, dispatch, matrix, subject, axis, condition, condition.arena_index),
                 Selector::Boolean { axis, tag,.. } -> |coverage|::constrain(matrix, axis, 0, tag as u32),
                 Selector::Variant { axis, symbol,.. } -> {
-                    let id: u64 = symbol as u64;
-                    match id > 0 && id <= typed.variant_owner.length && symbol <= resolved.symbol_count && |types|::variant_owner_get(typed, id - 1) <= resolved.symbol_count {
-                        true -> |coverage|::constrain(matrix, axis, |types|::variant_owner_get(typed, id - 1), symbol),
-                        false -> |ir|::LOWER_REFUSAL_INVALID_HANDLE
+                    let symbol_id: u64 = symbol as u64;
+                    match symbol_id > 0 && symbol_id <= typed.variant_owner.length && symbol <= resolved.symbol_count && |types|::variant_owner_get(
+                            typed,
+                            symbol_id - 1
+                        ) <= resolved.symbol_count {
+                        true -> |coverage|::constrain(matrix, axis, |types|::variant_owner_get(typed, symbol_id - 1), symbol),
+                        false -> |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE
                     }
                 },
-                _ -> |ir|::LOWER_REFUSAL_INVALID_TRANSITION
+                _ -> |lowered_program|::LOWER_REFUSAL_INVALID_TRANSITION
             };
             match refusal == 0 {
                 true -> bind_large(tables, resolved, typed, dispatch, selectors, remaining - 1, matrix),
@@ -1061,9 +1069,9 @@ machine bind_fields_small(
     typed: @|types|::TypedSyntaxSideTable,
     dispatch: Dispatch,
     matrix: @mutable |coverage|::SmallMatrix,
-    subject: |rel|::PageHandle,
+    subject: |relocation|::PageHandle,
     component: u32,
-    condition: |rel|::PageHandle,
+    condition: |relocation|::PageHandle,
     remaining: u32
 ) -> u8
     terminates by remaining
@@ -1071,8 +1079,8 @@ machine bind_fields_small(
     let test: |fields|::Test = |fields|::read(tables, resolved, typed, subject, condition, dispatch.arms.count);
     let axis: u64 = |coverage|::field_axis(@matrix.terms[..], matrix.meta.count, component, test.field, dispatch.subjects.count as u64);
     let outcome: u8 = match {
-        remaining == 0 || test.field == 0 || test.expected == 0 -> |ir|::LOWER_REFUSAL_INVALID_TRANSITION,
-        axis >= 4294967295 -> |ir|::LOWER_REFUSAL_CAPACITY,
+        remaining == 0 || test.field == 0 || test.expected == 0 -> |lowered_program|::LOWER_REFUSAL_INVALID_TRANSITION,
+        axis >= 4294967295 -> |lowered_program|::LOWER_REFUSAL_CAPACITY,
         _ -> {
             let term: |coverage|::Constraint = |coverage|::Constraint {
                 subject: axis as u32,
@@ -1097,25 +1105,25 @@ machine bind_fields_large(
     typed: @|types|::TypedSyntaxSideTable,
     dispatch: Dispatch,
     matrix: @mutable |coverage|::Matrix,
-    subject: |rel|::PageHandle,
+    subject: |relocation|::PageHandle,
     component: u32,
-    condition: |rel|::PageHandle,
+    condition: |relocation|::PageHandle,
     remaining: u32
 ) -> u8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     terminates by remaining
 {
     let test: |fields|::Test = |fields|::read(tables, resolved, typed, subject, condition, dispatch.arms.count);
     let axis: u64 = |coverage|::field_axis(
-        |dyn|::as_slice::<|coverage|::Constraint>(@matrix.terms),
+        |dynamic_buffer|::as_slice::<|coverage|::Constraint>(@matrix.terms),
         matrix.count,
         component,
         test.field,
         dispatch.subjects.count as u64
     );
     let outcome: u8 = match {
-        remaining == 0 || test.field == 0 || test.expected == 0 -> |ir|::LOWER_REFUSAL_INVALID_TRANSITION,
-        axis >= 4294967295 -> |ir|::LOWER_REFUSAL_CAPACITY,
+        remaining == 0 || test.field == 0 || test.expected == 0 -> |lowered_program|::LOWER_REFUSAL_INVALID_TRANSITION,
+        axis >= 4294967295 -> |lowered_program|::LOWER_REFUSAL_CAPACITY,
         _ -> {
             let term: |coverage|::Constraint = |coverage|::Constraint {
                 subject: axis as u32,

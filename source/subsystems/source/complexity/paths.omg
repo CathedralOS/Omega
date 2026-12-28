@@ -347,7 +347,7 @@ machine block_is_simple_header(
 }
 
 machine collect_header_lengths(
-    structural_params: @[StructuralParam],
+    structural_parameters: @[StructuralParam],
     param_index: u64,
     end_index: u64,
     current_lengths: @[|lengths_and_summaries|::SlotLengthEntry],
@@ -355,7 +355,7 @@ machine collect_header_lengths(
     header_lengths: @mutable [|lengths_and_summaries|::SlotLengthEntry; 8],
     written_count: u64
 ) -> u64
-    requires end_index <= structural_params.length
+    requires end_index <= structural_parameters.length
     requires param_index <= end_index
     requires current_length_count <= current_lengths.length
     requires written_count <= 8u64
@@ -365,7 +365,7 @@ machine collect_header_lengths(
     let outcome: u64 = match param_index == end_index || written_count >= 8u64 {
         true -> written_count,
         false -> {
-            let slot_id: u64 = structural_params[param_index].slot_id;
+            let slot_id: u64 = structural_parameters[param_index].slot_id;
             let lookup: |lengths_and_summaries|::LengthLookup = |lengths_and_summaries|::lengths_get(current_lengths, current_length_count, slot_id);
             let next_written: u64 = match lookup.found {
                 true -> {
@@ -374,28 +374,28 @@ machine collect_header_lengths(
                 },
                 false -> written_count
             };
-            collect_header_lengths(structural_params, param_index + 1u64, end_index, current_lengths, current_length_count, header_lengths, next_written)
+            collect_header_lengths(structural_parameters, param_index + 1u64, end_index, current_lengths, current_length_count, header_lengths, next_written)
         }
     };
     outcome
 }
 
 machine mark_header_parameters(
-    header_params: @[|inputs_and_estimate|::HeaderParam],
+    header_parameters: @[|inputs_and_estimate|::HeaderParam],
     param_index: u64,
     end_index: u64,
     machine_id: u64,
     facts: @mutable [|inputs_and_estimate|::NumberFact; 32],
     state: @mutable WalkerState
 )
-    requires end_index <= header_params.length
+    requires end_index <= header_parameters.length
     requires param_index <= end_index
     terminates by end_index - param_index
 {
     match param_index == end_index || state.failed {
         true -> {},
         false -> {
-            let parameter: |inputs_and_estimate|::HeaderParam = header_params[param_index];
+            let parameter: |inputs_and_estimate|::HeaderParam = header_parameters[param_index];
             match parameter.is_unsigned {
                 true -> {
                     let existing: |inputs_and_estimate|::NumberFact = |inputs_and_estimate|::facts_get(@facts[..], parameter.value_id);
@@ -419,7 +419,7 @@ machine mark_header_parameters(
                 },
                 false -> {}
             };
-            mark_header_parameters(header_params, param_index + 1u64, end_index, machine_id, facts, state)
+            mark_header_parameters(header_parameters, param_index + 1u64, end_index, machine_id, facts, state)
         }
     };
 }
@@ -447,29 +447,29 @@ machine copy_block_ops_window(
 }
 
 machine copy_header_params_window(
-    header_params: @[|inputs_and_estimate|::HeaderParam],
+    header_parameters: @[|inputs_and_estimate|::HeaderParam],
     start_index: u64,
     offset: u64,
     count: u64,
     destination: @mutable [|inputs_and_estimate|::HeaderParam; 16]
 )
     requires count <= 16u64
-    requires start_index <= header_params.length
-    requires count <= header_params.length - start_index
+    requires start_index <= header_parameters.length
+    requires count <= header_parameters.length - start_index
     requires offset <= count
     terminates by count - offset
 {
     match offset == count {
         true -> {},
         false -> {
-            destination[offset] = header_params[start_index + offset];
-            copy_header_params_window(header_params, start_index, offset + 1u64, count, destination)
+            destination[offset] = header_parameters[start_index + offset];
+            copy_header_params_window(header_parameters, start_index, offset + 1u64, count, destination)
         }
     };
 }
 
 machine collect_call_summary_args(
-    scalar_args: @[u64],
+    scalar_arguments: @[u64],
     start_index: u64,
     offset: u64,
     count: u64,
@@ -477,15 +477,15 @@ machine collect_call_summary_args(
     destination: @mutable [|lengths_and_summaries|::SummaryArg; 8]
 )
     requires count <= 8u64
-    requires start_index <= scalar_args.length
-    requires count <= scalar_args.length - start_index
+    requires start_index <= scalar_arguments.length
+    requires count <= scalar_arguments.length - start_index
     requires offset <= count
     terminates by count - offset
 {
     match offset == count {
         true -> {},
         false -> {
-            let fact: |inputs_and_estimate|::NumberFact = |inputs_and_estimate|::facts_get(facts, scalar_args[start_index + offset]);
+            let fact: |inputs_and_estimate|::NumberFact = |inputs_and_estimate|::facts_get(facts, scalar_arguments[start_index + offset]);
             destination[offset] = |lengths_and_summaries|::SummaryArg {
                 present: fact.present,
                 bound: fact.bound,
@@ -495,13 +495,13 @@ machine collect_call_summary_args(
                 has_successor: fact.has_successor,
                 successor_serial: fact.successor_serial
             };
-            collect_call_summary_args(scalar_args, start_index, offset + 1u64, count, facts, destination)
+            collect_call_summary_args(scalar_arguments, start_index, offset + 1u64, count, facts, destination)
         }
     };
 }
 
 machine collect_call_summary_lengths(
-    view_args: @[StructuralViewArg],
+    view_arguments: @[StructuralViewArg],
     start_index: u64,
     offset: u64,
     count: u64,
@@ -510,8 +510,8 @@ machine collect_call_summary_lengths(
     destination: @mutable [|lengths_and_summaries|::SummaryLength; 8]
 )
     requires count <= 8u64
-    requires start_index <= view_args.length
-    requires count <= view_args.length - start_index
+    requires start_index <= view_arguments.length
+    requires count <= view_arguments.length - start_index
     requires length_count <= lengths.length
     requires offset <= count
     terminates by count - offset
@@ -519,16 +519,16 @@ machine collect_call_summary_lengths(
     match offset == count {
         true -> {},
         false -> {
-            let view_arg: StructuralViewArg = view_args[start_index + offset];
+            let view_argument: StructuralViewArg = view_arguments[start_index + offset];
             let lookup: |lengths_and_summaries|::LengthLookup = |lengths_and_summaries|::lengths_argument(
                 lengths,
                 length_count,
-                view_arg.slot_id,
-                view_arg.path_empty,
-                view_arg.access
+                view_argument.slot_id,
+                view_argument.path_empty,
+                view_argument.access
             );
             destination[offset] = |lengths_and_summaries|::SummaryLength { present: lookup.found, length: lookup.length };
-            collect_call_summary_lengths(view_args, start_index, offset + 1u64, count, lengths, length_count, destination)
+            collect_call_summary_lengths(view_arguments, start_index, offset + 1u64, count, lengths, length_count, destination)
         }
     };
 }
@@ -574,27 +574,27 @@ machine copy_summary_lengths_into(
 }
 
 machine bind_invocation_scalar_params(
-    header_params: @[|inputs_and_estimate|::HeaderParam],
-    params_start: u64,
+    header_parameters: @[|inputs_and_estimate|::HeaderParam],
+    parameters_start: u64,
     offset: u64,
-    param_count: u64,
-    summary_args: @[|lengths_and_summaries|::SummaryArg],
-    arg_count: u64,
+    parameter_count: u64,
+    summary_arguments: @[|lengths_and_summaries|::SummaryArg],
+    argument_count: u64,
     callee_facts: @mutable [|inputs_and_estimate|::NumberFact; 32],
     state: @mutable WalkerState
 )
-    requires params_start <= header_params.length
-    requires param_count <= header_params.length - params_start
-    requires arg_count <= summary_args.length
-    requires offset <= param_count
-    terminates by param_count - offset
+    requires parameters_start <= header_parameters.length
+    requires parameter_count <= header_parameters.length - parameters_start
+    requires argument_count <= summary_arguments.length
+    requires offset <= parameter_count
+    terminates by parameter_count - offset
 {
-    match offset == param_count || state.failed {
+    match offset == parameter_count || state.failed {
         true -> {},
         false -> {
-            let fact: |inputs_and_estimate|::NumberFact = match offset < arg_count {
+            let fact: |inputs_and_estimate|::NumberFact = match offset < argument_count {
                 true -> {
-                    let arg: |lengths_and_summaries|::SummaryArg = summary_args[offset];
+                    let arg: |lengths_and_summaries|::SummaryArg = summary_arguments[offset];
                     match arg.present {
                         true ->
                             |inputs_and_estimate|::NumberFact {
@@ -614,42 +614,52 @@ machine bind_invocation_scalar_params(
             };
             let stored: |inputs_and_estimate|::FactSetOutcome = |inputs_and_estimate|::facts_set(
                 @mutable callee_facts[..],
-                header_params[params_start + offset].value_id,
+                header_parameters[parameters_start + offset].value_id,
                 fact,
                 state.fuel
             );
             state.fuel = stored.fuel;
             match stored.status != |work_algebra|::STATUS_OK {
                 true -> walker_fail(state, stored.status),
-                false -> bind_invocation_scalar_params(header_params, params_start, offset + 1u64, param_count, summary_args, arg_count, callee_facts, state)
+                false ->
+                    bind_invocation_scalar_params(
+                        header_parameters,
+                        parameters_start,
+                        offset + 1u64,
+                        parameter_count,
+                        summary_arguments,
+                        argument_count,
+                        callee_facts,
+                        state
+                    )
             }
         }
     };
 }
 
 machine bind_invocation_view_lengths(
-    structural_params: @[StructuralParam],
-    params_start: u64,
+    structural_parameters: @[StructuralParam],
+    parameters_start: u64,
     offset: u64,
-    param_count: u64,
+    parameter_count: u64,
     summary_lengths: @[|lengths_and_summaries|::SummaryLength],
-    length_arg_count: u64,
+    length_argument_count: u64,
     callee_lengths: @mutable [|lengths_and_summaries|::SlotLengthEntry; 8],
     current_count: u64,
     state: @mutable WalkerState
 ) -> u64
-    requires params_start <= structural_params.length
-    requires param_count <= structural_params.length - params_start
-    requires length_arg_count <= summary_lengths.length
-    requires offset <= param_count
+    requires parameters_start <= structural_parameters.length
+    requires parameter_count <= structural_parameters.length - parameters_start
+    requires length_argument_count <= summary_lengths.length
+    requires offset <= parameter_count
     requires current_count <= 8u64
     ensures result <= 8u64
-    terminates by param_count - offset
+    terminates by parameter_count - offset
 {
-    let outcome: u64 = match offset == param_count || state.failed {
-        true -> current_count,
-        false -> {
-            let has_length: bool8 = offset < length_arg_count && summary_lengths[offset].present;
+    let outcome: u64 = match offset == parameter_count ||
+    state.failed {
+        true -> current_count, false -> {
+            let has_length: bool8 = offset < length_argument_count && summary_lengths[offset].present;
             let length_value: u64 = match has_length {
                 true -> summary_lengths[offset].length,
                 false -> 0u64
@@ -657,7 +667,7 @@ machine bind_invocation_view_lengths(
             let updated: |lengths_and_summaries|::LengthsMutOutcome = |lengths_and_summaries|::lengths_set(
                 @mutable callee_lengths[..],
                 current_count,
-                structural_params[params_start + offset].slot_id,
+                structural_parameters[parameters_start + offset].slot_id,
                 has_length,
                 length_value,
                 state.fuel
@@ -670,48 +680,49 @@ machine bind_invocation_view_lengths(
                 },
                 false ->
                     bind_invocation_view_lengths(
-                        structural_params,
-                        params_start,
+                        structural_parameters,
+                        parameters_start,
                         offset + 1u64,
-                        param_count,
+                        parameter_count,
                         summary_lengths,
-                        length_arg_count,
+                        length_argument_count,
                         callee_lengths,
                         updated.count,
                         state
                     )
             }
         }
-    };
+    }
+    ;
     outcome
 }
 
 machine bind_successor_scalar_params(
-    header_params: @[|inputs_and_estimate|::HeaderParam],
-    params_start: u64,
+    header_parameters: @[|inputs_and_estimate|::HeaderParam],
+    parameters_start: u64,
     offset: u64,
-    param_count: u64,
-    edge_scalar_args: @[u64],
-    args_start: u64,
-    args_count: u64,
+    parameter_count: u64,
+    edge_scalar_arguments: @[u64],
+    arguments_start: u64,
+    arguments_count: u64,
     source_facts: @[|inputs_and_estimate|::NumberFact],
     refine_step_one: bool8,
     traversal: |inputs_and_estimate|::TraversalSpec,
     next_facts: @mutable [|inputs_and_estimate|::NumberFact; 32],
     state: @mutable WalkerState
 )
-    requires params_start <= header_params.length
-    requires param_count <= header_params.length - params_start
-    requires args_start <= edge_scalar_args.length
-    requires args_count <= edge_scalar_args.length - args_start
-    requires offset <= param_count
-    terminates by param_count - offset
+    requires parameters_start <= header_parameters.length
+    requires parameter_count <= header_parameters.length - parameters_start
+    requires arguments_start <= edge_scalar_arguments.length
+    requires arguments_count <= edge_scalar_arguments.length - arguments_start
+    requires offset <= parameter_count
+    terminates by parameter_count - offset
 {
-    match offset == param_count || state.failed {
+    match offset == parameter_count || state.failed {
         true -> {},
         false -> {
-            let raw_fact: |inputs_and_estimate|::NumberFact = match offset < args_count {
-                true -> |inputs_and_estimate|::facts_get(source_facts, edge_scalar_args[args_start + offset]),
+            let raw_fact: |inputs_and_estimate|::NumberFact = match offset < arguments_count {
+                true -> |inputs_and_estimate|::facts_get(source_facts, edge_scalar_arguments[arguments_start + offset]),
                 false -> |inputs_and_estimate|::fact_absent()
             };
             let refined_fact: |inputs_and_estimate|::NumberFact = match raw_fact.present && refine_step_one && raw_fact.has_transfer && raw_fact.transfer_origin == traversal.counter
@@ -732,7 +743,7 @@ machine bind_successor_scalar_params(
             };
             let stored: |inputs_and_estimate|::FactSetOutcome = |inputs_and_estimate|::facts_set(
                 @mutable next_facts[..],
-                header_params[params_start + offset].value_id,
+                header_parameters[parameters_start + offset].value_id,
                 refined_fact,
                 state.fuel
             );
@@ -741,13 +752,13 @@ machine bind_successor_scalar_params(
                 true -> walker_fail(state, stored.status),
                 false ->
                     bind_successor_scalar_params(
-                        header_params,
-                        params_start,
+                        header_parameters,
+                        parameters_start,
                         offset + 1u64,
-                        param_count,
-                        edge_scalar_args,
-                        args_start,
-                        args_count,
+                        parameter_count,
+                        edge_scalar_arguments,
+                        arguments_start,
+                        arguments_count,
                         source_facts,
                         refine_step_one,
                         traversal,
@@ -760,11 +771,11 @@ machine bind_successor_scalar_params(
 }
 
 machine bind_successor_view_lengths(
-    structural_params: @[StructuralParam],
-    params_start: u64,
+    structural_parameters: @[StructuralParam],
+    parameters_start: u64,
     offset: u64,
-    param_count: u64,
-    view_args: @[StructuralViewArg],
+    parameter_count: u64,
+    view_arguments: @[StructuralViewArg],
     views_start: u64,
     views_count: u64,
     source_lengths: @[|lengths_and_summaries|::SlotLengthEntry],
@@ -773,22 +784,22 @@ machine bind_successor_view_lengths(
     current_count: u64,
     state: @mutable WalkerState
 ) -> u64
-    requires params_start <= structural_params.length
-    requires param_count <= structural_params.length - params_start
-    requires views_start <= view_args.length
-    requires views_count <= view_args.length - views_start
+    requires parameters_start <= structural_parameters.length
+    requires parameter_count <= structural_parameters.length - parameters_start
+    requires views_start <= view_arguments.length
+    requires views_count <= view_arguments.length - views_start
     requires source_length_count <= source_lengths.length
-    requires offset <= param_count
+    requires offset <= parameter_count
     requires current_count <= 8u64
     ensures result <= 8u64
-    terminates by param_count - offset
+    terminates by parameter_count - offset
 {
-    let outcome: u64 = match offset == param_count || state.failed {
-        true -> current_count,
-        false -> {
+    let outcome: u64 = match offset == parameter_count ||
+    state.failed {
+        true -> current_count, false -> {
             let lookup: |lengths_and_summaries|::LengthLookup = match offset < views_count {
                 true -> {
-                    let view_arg: StructuralViewArg = view_args[views_start + offset];
+                    let view_arg: StructuralViewArg = view_arguments[views_start + offset];
                     |lengths_and_summaries|::lengths_argument(source_lengths, source_length_count, view_arg.slot_id, view_arg.path_empty, view_arg.access)
                 },
                 false -> |lengths_and_summaries|::LengthLookup { .. }
@@ -796,7 +807,7 @@ machine bind_successor_view_lengths(
             let updated: |lengths_and_summaries|::LengthsMutOutcome = |lengths_and_summaries|::lengths_set(
                 @mutable next_lengths[..],
                 current_count,
-                structural_params[params_start + offset].slot_id,
+                structural_parameters[parameters_start + offset].slot_id,
                 lookup.found,
                 lookup.length,
                 state.fuel
@@ -809,11 +820,11 @@ machine bind_successor_view_lengths(
                 },
                 false ->
                     bind_successor_view_lengths(
-                        structural_params,
-                        params_start,
+                        structural_parameters,
+                        parameters_start,
                         offset + 1u64,
-                        param_count,
-                        view_args,
+                        parameter_count,
+                        view_arguments,
                         views_start,
                         views_count,
                         source_lengths,
@@ -824,7 +835,8 @@ machine bind_successor_view_lengths(
                     )
             }
         }
-    };
+    }
+    ;
     outcome
 }
 
@@ -867,7 +879,7 @@ machine charge_machine_structure_fuel(
         false -> {
             let current_block: PathBlock = blocks[block_index];
             let paid_ops: |work_algebra|::FuelOutcome = |work_algebra|::fuel_pay(fuel, current_block.ops_count);
-            let paid_params: |work_algebra|::FuelOutcome = match paid_ops.status == |work_algebra|::STATUS_OK {
+            let paid_parameters: |work_algebra|::FuelOutcome = match paid_ops.status == |work_algebra|::STATUS_OK {
                 true -> |work_algebra|::fuel_pay(paid_ops.fuel, current_block.params_count),
                 false -> paid_ops
             };
@@ -875,9 +887,9 @@ machine charge_machine_structure_fuel(
                 true -> 1u64,
                 false -> current_block.edges_count
             };
-            let paid_edges: |work_algebra|::FuelOutcome = match paid_params.status == |work_algebra|::STATUS_OK {
-                true -> |work_algebra|::fuel_pay(paid_params.fuel, edge_cost),
-                false -> paid_params
+            let paid_edges: |work_algebra|::FuelOutcome = match paid_parameters.status == |work_algebra|::STATUS_OK {
+                true -> |work_algebra|::fuel_pay(paid_parameters.fuel, edge_cost),
+                false -> paid_parameters
             };
             match paid_edges.status != |work_algebra|::STATUS_OK {
                 true -> paid_edges,
@@ -895,13 +907,13 @@ machine prepare_invocation(
     machines: @[PathMachine],
     machine_count: u64,
     blocks: @[PathBlock],
-    header_params: @[|inputs_and_estimate|::HeaderParam],
-    structural_params: @[StructuralParam],
+    header_parameters: @[|inputs_and_estimate|::HeaderParam],
+    structural_parameters: @[StructuralParam],
     target_machine_id: u64,
-    summary_args: @[|lengths_and_summaries|::SummaryArg],
-    arg_count: u64,
+    summary_arguments: @[|lengths_and_summaries|::SummaryArg],
+    argument_count: u64,
     summary_lengths: @[|lengths_and_summaries|::SummaryLength],
-    length_arg_count: u64,
+    length_argument_count: u64,
     next_depth: u64,
     depth_limit: u64,
     active_loops: @[LoopEntry],
@@ -911,10 +923,10 @@ machine prepare_invocation(
     state: @mutable WalkerState
 )
     requires machine_count <= machines.length
-    requires arg_count <= summary_args.length
-    requires arg_count <= 8u64
-    requires length_arg_count <= summary_lengths.length
-    requires length_arg_count <= 8u64
+    requires argument_count <= summary_arguments.length
+    requires argument_count <= 8u64
+    requires length_argument_count <= summary_lengths.length
+    requires length_argument_count <= 8u64
     requires state.active_loop_count <= active_loops.length
     requires state.call_depth <= call_frames.length
     requires state.walk_depth <= walk_frames.length
@@ -937,10 +949,10 @@ machine prepare_invocation(
             let cached: |lengths_and_summaries|::SummaryLookup = |lengths_and_summaries|::summary_get(
                 summary_table,
                 context,
-                summary_args,
-                arg_count,
+                summary_arguments,
+                argument_count,
                 summary_lengths,
-                length_arg_count
+                length_argument_count
             );
             match cached.hit {
                 true -> {
@@ -963,14 +975,14 @@ machine prepare_invocation(
                         machines,
                         machine_count,
                         blocks,
-                        header_params,
-                        structural_params,
+                        header_parameters,
+                        structural_parameters,
                         target_machine_id,
                         context,
-                        summary_args,
-                        arg_count,
+                        summary_arguments,
+                        argument_count,
                         summary_lengths,
-                        length_arg_count,
+                        length_argument_count,
                         next_depth,
                         call_frames,
                         walk_frames,
@@ -1166,8 +1178,8 @@ machine step_enter_block(
     call_frame_in: CallFrameState,
     current_machine: PathMachine,
     current_block: PathBlock,
-    header_params: @[|inputs_and_estimate|::HeaderParam],
-    structural_params: @[StructuralParam],
+    header_parameters: @[|inputs_and_estimate|::HeaderParam],
+    structural_parameters: @[StructuralParam],
     operations: @[PathOperation],
     cycle_blocks: @[u64],
     summary_table: @mutable [|lengths_and_summaries|::SummaryRecord],
@@ -1194,12 +1206,12 @@ machine step_enter_block(
             match {
                 !call_frame.traversal.found -> walker_fail(state, |work_algebra|::STATUS_UNSUPPORTED),
                 !frame.repeat -> walker_fail(state, |work_algebra|::STATUS_UNSUPPORTED),
-                current_block.params_start > header_params.length -> walker_fail(state, |work_algebra|::STATUS_UNSUPPORTED),
-                current_block.params_count > header_params.length - current_block.params_start -> walker_fail(state, |work_algebra|::STATUS_UNSUPPORTED),
+                current_block.params_start > header_parameters.length -> walker_fail(state, |work_algebra|::STATUS_UNSUPPORTED),
+                current_block.params_count > header_parameters.length - current_block.params_start -> walker_fail(state, |work_algebra|::STATUS_UNSUPPORTED),
                 current_block.params_count > 16u64 -> walker_fail(state, |work_algebra|::STATUS_UNSUPPORTED),
                 _ -> {
                     mutable param_window: [|inputs_and_estimate|::HeaderParam; 16];
-                    copy_header_params_window(header_params, current_block.params_start, 0u64, current_block.params_count, @mutable param_window);
+                    copy_header_params_window(header_parameters, current_block.params_start, 0u64, current_block.params_count, @mutable param_window);
                     let transfer_status: u8 = |inputs_and_estimate|::check_traversal_transfer(
                         call_frame.traversal,
                         @param_window[..],
@@ -1236,10 +1248,10 @@ machine step_enter_block(
                 current_machine.cycle_count > cycle_blocks.length - current_machine.cycle_start -> walker_fail(state, |work_algebra|::STATUS_UNSUPPORTED),
                 current_block.ops_start > operations.length -> walker_fail(state, |work_algebra|::STATUS_UNSUPPORTED),
                 current_block.ops_count > operations.length - current_block.ops_start -> walker_fail(state, |work_algebra|::STATUS_UNSUPPORTED),
-                current_block.params_start > header_params.length -> walker_fail(state, |work_algebra|::STATUS_UNSUPPORTED),
-                current_block.params_count > header_params.length - current_block.params_start -> walker_fail(state, |work_algebra|::STATUS_UNSUPPORTED),
-                current_block.structural_params_start > structural_params.length -> walker_fail(state, |work_algebra|::STATUS_UNSUPPORTED),
-                current_block.structural_params_count > structural_params.length - current_block.structural_params_start ->
+                current_block.params_start > header_parameters.length -> walker_fail(state, |work_algebra|::STATUS_UNSUPPORTED),
+                current_block.params_count > header_parameters.length - current_block.params_start -> walker_fail(state, |work_algebra|::STATUS_UNSUPPORTED),
+                current_block.structural_params_start > structural_parameters.length -> walker_fail(state, |work_algebra|::STATUS_UNSUPPORTED),
+                current_block.structural_params_count > structural_parameters.length - current_block.structural_params_start ->
                     walker_fail(state, |work_algebra|::STATUS_UNSUPPORTED),
                 _ -> {
                     let cycle_end: u64 = current_machine.cycle_start + current_machine.cycle_count;
@@ -1259,7 +1271,7 @@ machine step_enter_block(
                                     call_frame.header_block_id = frame.block_id;
                                     let struct_end: u64 = current_block.structural_params_start + current_block.structural_params_count;
                                     call_frame.header_length_count = collect_header_lengths(
-                                        structural_params,
+                                        structural_parameters,
                                         current_block.structural_params_start,
                                         struct_end,
                                         @frame.lengths[..],
@@ -1269,7 +1281,7 @@ machine step_enter_block(
                                     );
                                     let params_end: u64 = current_block.params_start + current_block.params_count;
                                     mark_header_parameters(
-                                        header_params,
+                                        header_parameters,
                                         current_block.params_start,
                                         params_end,
                                         current_machine.machine_id,
@@ -1303,8 +1315,8 @@ machine step_enter_block(
 machine step_invoke_module_call(
     frame_in: WalkFrame,
     callee_machine_id: u64,
-    args_start: u64,
-    args_count: u64,
+    arguments_start: u64,
+    arguments_count: u64,
     views_start: u64,
     views_count: u64,
     next_phase: u8,
@@ -1312,10 +1324,10 @@ machine step_invoke_module_call(
     machines: @[PathMachine],
     machine_count: u64,
     blocks: @[PathBlock],
-    header_params: @[|inputs_and_estimate|::HeaderParam],
-    structural_params: @[StructuralParam],
-    scalar_args: @[u64],
-    view_args: @[StructuralViewArg],
+    header_parameters: @[|inputs_and_estimate|::HeaderParam],
+    structural_parameters: @[StructuralParam],
+    scalar_arguments: @[u64],
+    view_arguments: @[StructuralViewArg],
     summary_table: @[|lengths_and_summaries|::SummaryRecord],
     depth_limit: u64,
     call_frames: @mutable [CallFrameState],
@@ -1333,18 +1345,18 @@ machine step_invoke_module_call(
 {
     mutable frame: WalkFrame = frame_in;
     let saved_fuel: |work_algebra|::FuelState = state.fuel;
-    let paid_args: |work_algebra|::FuelOutcome = |work_algebra|::fuel_pay(saved_fuel, 1u64 +% args_count);
+    let paid_args: |work_algebra|::FuelOutcome = |work_algebra|::fuel_pay(saved_fuel, 1u64 +% arguments_count);
     let paid_all: |work_algebra|::FuelOutcome = match paid_args.status == |work_algebra|::STATUS_OK {
         true -> |work_algebra|::fuel_pay(paid_args.fuel, views_count),
         false -> paid_args
     };
     match {
         paid_all.status != |work_algebra|::STATUS_OK -> walker_fail(state, paid_all.status),
-        args_start > scalar_args.length || args_count > scalar_args.length - args_start || args_count > MAX_CALL_ARGS -> {
+        arguments_start > scalar_arguments.length || arguments_count > scalar_arguments.length - arguments_start || arguments_count > MAX_CALL_ARGS -> {
             state.fuel = paid_all.fuel;
             walker_fail(state, |work_algebra|::STATUS_UNSUPPORTED);
         },
-        views_start > view_args.length || views_count > view_args.length - views_start || views_count > MAX_CALL_ARGS -> {
+        views_start > view_arguments.length || views_count > view_arguments.length - views_start || views_count > MAX_CALL_ARGS -> {
             state.fuel = paid_all.fuel;
             walker_fail(state, |work_algebra|::STATUS_UNSUPPORTED);
         },
@@ -1352,8 +1364,8 @@ machine step_invoke_module_call(
             state.fuel = paid_all.fuel;
             mutable actual_args: [|lengths_and_summaries|::SummaryArg; 8];
             mutable actual_views: [|lengths_and_summaries|::SummaryLength; 8];
-            collect_call_summary_args(scalar_args, args_start, 0u64, args_count, @frame.facts[..], @mutable actual_args);
-            collect_call_summary_lengths(view_args, views_start, 0u64, views_count, @frame.lengths[..], frame.length_count, @mutable actual_views);
+            collect_call_summary_args(scalar_arguments, arguments_start, 0u64, arguments_count, @frame.facts[..], @mutable actual_args);
+            collect_call_summary_lengths(view_arguments, views_start, 0u64, views_count, @frame.lengths[..], frame.length_count, @mutable actual_views);
             match mark_cleanup_note {
                 true -> {
                     frame.pending_cleanup_note = true;
@@ -1366,11 +1378,11 @@ machine step_invoke_module_call(
                 machines,
                 machine_count,
                 blocks,
-                header_params,
-                structural_params,
+                header_parameters,
+                structural_parameters,
                 callee_machine_id,
                 @actual_args[..],
-                args_count,
+                arguments_count,
                 @actual_views[..],
                 views_count,
                 frame.depth +% 1u64,
@@ -1463,11 +1475,11 @@ machine step_run_operations(
     machines: @[PathMachine],
     machine_count: u64,
     blocks: @[PathBlock],
-    header_params: @[|inputs_and_estimate|::HeaderParam],
-    structural_params: @[StructuralParam],
+    header_parameters: @[|inputs_and_estimate|::HeaderParam],
+    structural_parameters: @[StructuralParam],
     operations: @[PathOperation],
-    scalar_args: @[u64],
-    view_args: @[StructuralViewArg],
+    scalar_arguments: @[u64],
+    view_arguments: @[StructuralViewArg],
     summary_table: @[|lengths_and_summaries|::SummaryRecord],
     depth_limit: u64,
     call_frames: @mutable [CallFrameState],
@@ -1498,8 +1510,9 @@ machine step_run_operations(
                 false -> {
                     state.serial = state.serial +% 1u64;
                     match {
-                        current_block.params_start > header_params.length -> walker_fail(state, |work_algebra|::STATUS_UNSUPPORTED),
-                        current_block.params_count > header_params.length - current_block.params_start -> walker_fail(state, |work_algebra|::STATUS_UNSUPPORTED),
+                        current_block.params_start > header_parameters.length -> walker_fail(state, |work_algebra|::STATUS_UNSUPPORTED),
+                        current_block.params_count > header_parameters.length - current_block.params_start ->
+                            walker_fail(state, |work_algebra|::STATUS_UNSUPPORTED),
                         current_block.params_count > 16u64 -> walker_fail(state, |work_algebra|::STATUS_UNSUPPORTED),
                         current_block.ops_start > operations.length -> walker_fail(state, |work_algebra|::STATUS_UNSUPPORTED),
                         current_block.ops_count > operations.length - current_block.ops_start -> walker_fail(state, |work_algebra|::STATUS_UNSUPPORTED),
@@ -1507,7 +1520,7 @@ machine step_run_operations(
                         _ -> {
                             mutable param_window: [|inputs_and_estimate|::HeaderParam; 16];
                             mutable op_window: [|inputs_and_estimate|::BlockOp; 16];
-                            copy_header_params_window(header_params, current_block.params_start, 0u64, current_block.params_count, @mutable param_window);
+                            copy_header_params_window(header_parameters, current_block.params_start, 0u64, current_block.params_count, @mutable param_window);
                             copy_block_ops_window(operations, current_block.ops_start, 0u64, current_block.ops_count, @mutable op_window);
                             let traversal: |inputs_and_estimate|::TraversalSpec = |inputs_and_estimate|::recognize_traversal(
                                 @param_window[..],
@@ -1594,10 +1607,10 @@ machine step_run_operations(
                                 machines,
                                 machine_count,
                                 blocks,
-                                header_params,
-                                structural_params,
-                                scalar_args,
-                                view_args,
+                                header_parameters,
+                                structural_parameters,
+                                scalar_arguments,
+                                view_arguments,
                                 summary_table,
                                 depth_limit,
                                 call_frames,
@@ -1621,11 +1634,11 @@ machine step_push_successor_walk(
     current_machine: PathMachine,
     current_block: PathBlock,
     blocks: @[PathBlock],
-    header_params: @[|inputs_and_estimate|::HeaderParam],
-    structural_params: @[StructuralParam],
+    header_parameters: @[|inputs_and_estimate|::HeaderParam],
+    structural_parameters: @[StructuralParam],
     edges: @[PathEdge],
-    scalar_args: @[u64],
-    view_args: @[StructuralViewArg],
+    scalar_arguments: @[u64],
+    view_arguments: @[StructuralViewArg],
     call_index: u64,
     walk_frames: @mutable [WalkFrame],
     top_index: u64,
@@ -1649,12 +1662,12 @@ machine step_push_successor_walk(
                     walker_fail(state, |work_algebra|::STATUS_UNSUPPORTED),
                 _ -> {
                     let blocks_end: u64 = current_machine.blocks_start + current_machine.blocks_count;
-                    let found_dest: FindOutcome = find_block_index(blocks, current_machine.blocks_start, blocks_end, edge.target_block_id);
+                    let found_destination: FindOutcome = find_block_index(blocks, current_machine.blocks_start, blocks_end, edge.target_block_id);
                     match {
-                        !found_dest.found -> walker_fail(state, |work_algebra|::STATUS_UNSUPPORTED),
-                        found_dest.index >= blocks.length -> walker_fail(state, |work_algebra|::STATUS_UNSUPPORTED),
+                        !found_destination.found -> walker_fail(state, |work_algebra|::STATUS_UNSUPPORTED),
+                        found_destination.index >= blocks.length -> walker_fail(state, |work_algebra|::STATUS_UNSUPPORTED),
                         _ -> {
-                            let dest_block: PathBlock = blocks[found_dest.index];
+                            let dest_block: PathBlock = blocks[found_destination.index];
                             let saved_fuel: |work_algebra|::FuelState = state.fuel;
                             let paid_views: |work_algebra|::FuelOutcome = |work_algebra|::fuel_pay(saved_fuel, edge.view_args_count);
                             let paid_bind: |work_algebra|::FuelOutcome = match paid_views.status == |work_algebra|::STATUS_OK {
@@ -1663,7 +1676,7 @@ machine step_push_successor_walk(
                             };
                             match {
                                 paid_bind.status != |work_algebra|::STATUS_OK -> walker_fail(state, paid_bind.status),
-                                dest_block.params_start <= header_params.length && dest_block.params_count <= header_params.length - dest_block.params_start && dest_block.structural_params_start <= structural_params.length && dest_block.structural_params_count <= structural_params.length - dest_block.structural_params_start && edge.scalar_args_start <= scalar_args.length && edge.scalar_args_count <= scalar_args.length - edge.scalar_args_start && edge.view_args_start <= view_args.length && edge.view_args_count <= view_args.length - edge.view_args_start -> {
+                                dest_block.params_start <= header_parameters.length && dest_block.params_count <= header_parameters.length - dest_block.params_start && dest_block.structural_params_start <= structural_parameters.length && dest_block.structural_params_count <= structural_parameters.length - dest_block.structural_params_start && edge.scalar_args_start <= scalar_arguments.length && edge.scalar_args_count <= scalar_arguments.length - edge.scalar_args_start && edge.view_args_start <= view_arguments.length && edge.view_args_count <= view_arguments.length - edge.view_args_start -> {
                                     state.fuel = paid_bind.fuel;
                                     mutable next_facts: [|inputs_and_estimate|::NumberFact; 32] = frame.facts;
                                     mutable next_lengths: [|lengths_and_summaries|::SlotLengthEntry; 8] = frame.lengths;
@@ -1694,11 +1707,11 @@ machine step_push_successor_walk(
                                         false -> {}
                                     };
                                     let next_length_count: u64 = bind_successor_view_lengths(
-                                        structural_params,
+                                        structural_parameters,
                                         dest_block.structural_params_start,
                                         0u64,
                                         dest_block.structural_params_count,
-                                        view_args,
+                                        view_arguments,
                                         edge.view_args_start,
                                         edge.view_args_count,
                                         @frame.lengths[..],
@@ -1708,11 +1721,11 @@ machine step_push_successor_walk(
                                         state
                                     );
                                     bind_successor_scalar_params(
-                                        header_params,
+                                        header_parameters,
                                         dest_block.params_start,
                                         0u64,
                                         dest_block.params_count,
-                                        scalar_args,
+                                        scalar_arguments,
                                         edge.scalar_args_start,
                                         edge.scalar_args_count,
                                         @frame.facts[..],
@@ -1728,7 +1741,7 @@ machine step_push_successor_walk(
                                             walk_frames[top_index] = frame;
                                             mutable child_frame: WalkFrame = empty_walk_frame();
                                             child_frame.call_frame_index = call_index;
-                                            child_frame.block_index = found_dest.index;
+                                            child_frame.block_index = found_destination.index;
                                             child_frame.block_id = edge.target_block_id;
                                             child_frame.depth = frame.depth +% 1u64;
                                             child_frame.repeat = frame.edge_continuing;
@@ -1992,12 +2005,12 @@ machine dispatch_walker_step(
     machines: @[PathMachine],
     machine_count: u64,
     blocks: @[PathBlock],
-    header_params: @[|inputs_and_estimate|::HeaderParam],
-    structural_params: @[StructuralParam],
+    header_parameters: @[|inputs_and_estimate|::HeaderParam],
+    structural_parameters: @[StructuralParam],
     operations: @[PathOperation],
     edges: @[PathEdge],
-    scalar_args: @[u64],
-    view_args: @[StructuralViewArg],
+    scalar_arguments: @[u64],
+    view_arguments: @[StructuralViewArg],
     cleanup_actions: @[CleanupAction],
     cycle_blocks: @[u64],
     summary_table: @mutable [|lengths_and_summaries|::SummaryRecord],
@@ -2029,8 +2042,8 @@ machine dispatch_walker_step(
                 call_frame,
                 current_machine,
                 current_block,
-                header_params,
-                structural_params,
+                header_parameters,
+                structural_parameters,
                 operations,
                 cycle_blocks,
                 summary_table,
@@ -2050,11 +2063,11 @@ machine dispatch_walker_step(
                 machines,
                 machine_count,
                 blocks,
-                header_params,
-                structural_params,
+                header_parameters,
+                structural_parameters,
                 operations,
-                scalar_args,
-                view_args,
+                scalar_arguments,
+                view_arguments,
                 @summary_table[..],
                 depth_limit,
                 call_frames,
@@ -2122,10 +2135,10 @@ machine dispatch_walker_step(
                                 machines,
                                 machine_count,
                                 blocks,
-                                header_params,
-                                structural_params,
-                                scalar_args,
-                                view_args,
+                                header_parameters,
+                                structural_parameters,
+                                scalar_arguments,
+                                view_arguments,
                                 @summary_table[..],
                                 depth_limit,
                                 call_frames,
@@ -2155,11 +2168,11 @@ machine dispatch_walker_step(
                 machines,
                 machine_count,
                 blocks,
-                header_params,
-                structural_params,
+                header_parameters,
+                structural_parameters,
                 edges,
-                scalar_args,
-                view_args,
+                scalar_arguments,
+                view_arguments,
                 cleanup_actions,
                 @summary_table[..],
                 depth_limit,
@@ -2256,12 +2269,12 @@ machine run_walker_steps(
     machines: @[PathMachine],
     machine_count: u64,
     blocks: @[PathBlock],
-    header_params: @[|inputs_and_estimate|::HeaderParam],
-    structural_params: @[StructuralParam],
+    header_parameters: @[|inputs_and_estimate|::HeaderParam],
+    structural_parameters: @[StructuralParam],
     operations: @[PathOperation],
     edges: @[PathEdge],
-    scalar_args: @[u64],
-    view_args: @[StructuralViewArg],
+    scalar_arguments: @[u64],
+    view_arguments: @[StructuralViewArg],
     cleanup_actions: @[CleanupAction],
     cycle_blocks: @[u64],
     summary_table: @mutable [|lengths_and_summaries|::SummaryRecord],
@@ -2306,12 +2319,12 @@ machine run_walker_steps(
                                 machines,
                                 machine_count,
                                 blocks,
-                                header_params,
-                                structural_params,
+                                header_parameters,
+                                structural_parameters,
                                 operations,
                                 edges,
-                                scalar_args,
-                                view_args,
+                                scalar_arguments,
+                                view_arguments,
                                 cleanup_actions,
                                 cycle_blocks,
                                 summary_table,
@@ -2332,12 +2345,12 @@ machine run_walker_steps(
                                         machines,
                                         machine_count,
                                         blocks,
-                                        header_params,
-                                        structural_params,
+                                        header_parameters,
+                                        structural_parameters,
                                         operations,
                                         edges,
-                                        scalar_args,
-                                        view_args,
+                                        scalar_arguments,
+                                        view_arguments,
                                         cleanup_actions,
                                         cycle_blocks,
                                         summary_table,
@@ -2363,17 +2376,17 @@ public machine analyze_machine_paths_slice(
     machines: @[PathMachine],
     machine_count: u64,
     blocks: @[PathBlock],
-    header_params: @[|inputs_and_estimate|::HeaderParam],
-    structural_params: @[StructuralParam],
+    header_parameters: @[|inputs_and_estimate|::HeaderParam],
+    structural_parameters: @[StructuralParam],
     operations: @[PathOperation],
     edges: @[PathEdge],
-    scalar_args: @[u64],
-    view_args: @[StructuralViewArg],
+    scalar_arguments: @[u64],
+    view_arguments: @[StructuralViewArg],
     cleanup_actions: @[CleanupAction],
     cycle_blocks: @[u64],
     entry_machine_id: u64,
-    initial_args: @[|lengths_and_summaries|::SummaryArg],
-    initial_arg_count: u64,
+    initial_arguments: @[|lengths_and_summaries|::SummaryArg],
+    initial_argument_count: u64,
     initial_lengths: @[|lengths_and_summaries|::SummaryLength],
     initial_length_count: u64,
     summary_table: @mutable [|lengths_and_summaries|::SummaryRecord],
@@ -2384,8 +2397,8 @@ public machine analyze_machine_paths_slice(
     active_loops: @mutable [LoopEntry]
 ) -> WalkOutcome
     requires machine_count <= machines.length
-    requires initial_arg_count <= initial_args.length
-    requires initial_arg_count <= 8u64
+    requires initial_argument_count <= initial_arguments.length
+    requires initial_argument_count <= 8u64
     requires initial_length_count <= initial_lengths.length
     requires initial_length_count <= 8u64
 {
@@ -2399,11 +2412,11 @@ public machine analyze_machine_paths_slice(
         machines,
         machine_count,
         blocks,
-        header_params,
-        structural_params,
+        header_parameters,
+        structural_parameters,
         entry_machine_id,
-        initial_args,
-        initial_arg_count,
+        initial_arguments,
+        initial_argument_count,
         initial_lengths,
         initial_length_count,
         0u64,
@@ -2424,12 +2437,12 @@ public machine analyze_machine_paths_slice(
                 machines,
                 machine_count,
                 blocks,
-                header_params,
-                structural_params,
+                header_parameters,
+                structural_parameters,
                 operations,
                 edges,
-                scalar_args,
-                view_args,
+                scalar_arguments,
+                view_arguments,
                 cleanup_actions,
                 cycle_blocks,
                 summary_table,

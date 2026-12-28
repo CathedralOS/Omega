@@ -7,27 +7,29 @@
 // - `linux/` — Linux spawn wire protocol and seccomp/private-root trampoline (`spawn_wire`, `trampoline`)
 // - `capture_and_syscalls/` — bounded stream capture and syscall policy subpackage
 
-use policy.omg as bp;
-use host/container_and_windows_job.omg as cwj;
+use policy.omg;
+use host/container_and_windows_job.omg;
 use host/spawn.omg as hspawn;
-use linux/spawn_wire.omg as lsw;
-use linux/trampoline.omg as lt;
+use linux/spawn_wire.omg;
+use linux/trampoline.omg;
 
-public const PREP_OK: u8 = |bp|::PREP_OK;
+public const PREP_OK: u8 = |policy|::PREP_OK;
 
 public machine validate_process_limits(
-    limits: |bp|::BoundedProcessLimits
+    limits: |policy|::BoundedProcessLimits
 ) -> u8
-    reaches none {
-    |bp|::validate_process_limits(limits)
+    reaches none
+{
+    |policy|::validate_process_limits(limits)
 }
 
 public machine validate_retained_descriptor(
     raw_descriptor: i32,
     has_private_root: bool8
 ) -> u8
-    reaches none {
-    |bp|::validate_retained_descriptor(raw_descriptor, has_private_root)
+    reaches none
+{
+    |policy|::validate_retained_descriptor(raw_descriptor, has_private_root)
 }
 
 public machine classify_unix_kill_group_result(
@@ -35,20 +37,21 @@ public machine classify_unix_kill_group_result(
     raw_errno: i32,
     already_retried: bool8
 ) -> u8 {
-    |cwj|::classify_unix_kill_group_result(succeeded, raw_errno, already_retried)
+    |container_and_windows_job|::classify_unix_kill_group_result(succeeded, raw_errno, already_retried)
 }
 
 public machine parse_private_descriptor_name(
     name_bytes: @[u8]
-) -> |cwj|::DescriptorParseResult {
-    |cwj|::parse_private_descriptor_name(name_bytes)
+) -> |container_and_windows_job|::DescriptorParseResult {
+    |container_and_windows_job|::parse_private_descriptor_name(name_bytes)
 }
 
 public machine host_elapsed_nanoseconds(
     start_snapshot: |hspawn|::HostClockSnapshot,
     end_snapshot: |hspawn|::HostClockSnapshot
 ) -> u64
-    reaches none {
+    reaches none
+{
     |hspawn|::host_elapsed_nanoseconds(start_snapshot, end_snapshot)
 }
 
@@ -57,25 +60,25 @@ public machine build_launch_flags(
     has_current_dir: bool8,
     has_private_root: bool8
 ) -> u32 {
-    |lsw|::build_launch_flags(create_private_files, has_current_dir, has_private_root)
+    |spawn_wire|::build_launch_flags(create_private_files, has_current_dir, has_private_root)
 }
 
 public machine plan_scm_rights_batches(
     retained_descriptor_count: u64,
     has_private_root: bool8,
     has_root_sender: bool8
-) -> |lsw|::ScmBatchPlan {
-    |lsw|::plan_scm_rights_batches(retained_descriptor_count, has_private_root, has_root_sender)
+) -> |spawn_wire|::ScmBatchPlan {
+    |spawn_wire|::plan_scm_rights_batches(retained_descriptor_count, has_private_root, has_root_sender)
 }
 
 public machine validate_seccomp_word_byte_count(
     byte_count: u64
 ) -> bool8 {
-    |lt|::validate_seccomp_word_byte_count(byte_count)
+    |trampoline|::validate_seccomp_word_byte_count(byte_count)
 }
 
 public machine plan_private_root_hardening(
     purpose: u8
-) -> |lt|::PrivateRootHardeningPlan {
-    |lt|::plan_private_root_hardening(purpose)
+) -> |trampoline|::PrivateRootHardeningPlan {
+    |trampoline|::plan_private_root_hardening(purpose)
 }

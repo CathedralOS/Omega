@@ -79,15 +79,15 @@ public machine find_quotient_representation(
 public machine adaptation_matches_representation(
     adaptation: TerminalQuotientAdaptation,
     reps: @[TerminalQuotientRepresentation],
-    reps_len: u64
+    reps_length: u64
 ) -> bool8
-    requires reps_len <= reps.length
+    requires reps_length <= reps.length
 {
-    let rep_idx: u64 = adaptation.representation as u64;
-    let outcome: bool8 = match rep_idx < reps_len {
+    let rep_index: u64 = adaptation.representation as u64;
+    let outcome: bool8 = match rep_index < reps_length {
         false -> false,
         true -> {
-            let rep: TerminalQuotientRepresentation = reps[rep_idx];
+            let rep: TerminalQuotientRepresentation = reps[rep_index];
             (adaptation.source_type == rep.quotient && adaptation.result_type == rep.carrier) || (adaptation.source_type == rep.carrier && adaptation.result_type == rep.quotient)
         }
     };

@@ -2,7 +2,7 @@ use {omega}/language/core/collections/slice.omg as slice_ops;
 // 1:1 port of `source-rust/subsystems/compiler/foundation/language-core/src/catalogs/core_vocabulary/core_vocabulary.rs`.
 // Bundled core declarations that checking recognizes by identity (services, tokens, domains, primitives).
 
-use language-core/bundled_files.omg as bf;
+use language-core/bundled_files.omg;
 
 // --- CoreVocabulary primary tags --------------------------------------------
 
@@ -218,11 +218,11 @@ public machine core_vocabulary_is_natural_fuel_lemma(
 }
 
 public machine reflection_is_declaration_query(
-    decl: u8
+    declaration: u8
 ) -> bool8
     reaches none
 {
-    decl <= REFL_PARAMETER && decl != REFL_FIELD_COLLECTION
+    declaration <= REFL_PARAMETER && declaration != REFL_FIELD_COLLECTION
 }
 
 public machine unsafe_atom_name(
@@ -397,16 +397,16 @@ public machine core_source_bundled(
     reaches none
 {
     transition bundled_file {
-        |bf|::BF_CORE_ACTIVATION -> CoreSourceResult { found: true, source: CS_ACTIVATION },
-        |bf|::BF_CORE_ATOMIC -> CoreSourceResult { found: true, source: CS_ATOMIC },
-        |bf|::BF_CORE_MEASURE -> CoreSourceResult { found: true, source: CS_MEASURE },
-        |bf|::BF_CORE_RELATION -> CoreSourceResult { found: true, source: CS_RELATION },
-        |bf|::BF_CORE_FLOAT_OPERATIONS -> CoreSourceResult { found: true, source: CS_FLOAT_OPERATIONS },
-        |bf|::BF_CORE_FLOAT_FORMAT -> CoreSourceResult { found: true, source: CS_FLOAT_FORMAT },
-        |bf|::BF_CORE_FLOAT_MEANING -> CoreSourceResult { found: true, source: CS_FLOAT_MEANING },
-        |bf|::BF_CORE_FOUNDATION -> CoreSourceResult { found: true, source: CS_FOUNDATION },
-        |bf|::BF_CORE_LAYOUT -> CoreSourceResult { found: true, source: CS_LAYOUT },
-        |bf|::BF_CORE_CODE_LAYOUT -> CoreSourceResult { found: true, source: CS_CODE_LAYOUT },
+        |bundled_files|::BF_CORE_ACTIVATION -> CoreSourceResult { found: true, source: CS_ACTIVATION },
+        |bundled_files|::BF_CORE_ATOMIC -> CoreSourceResult { found: true, source: CS_ATOMIC },
+        |bundled_files|::BF_CORE_MEASURE -> CoreSourceResult { found: true, source: CS_MEASURE },
+        |bundled_files|::BF_CORE_RELATION -> CoreSourceResult { found: true, source: CS_RELATION },
+        |bundled_files|::BF_CORE_FLOAT_OPERATIONS -> CoreSourceResult { found: true, source: CS_FLOAT_OPERATIONS },
+        |bundled_files|::BF_CORE_FLOAT_FORMAT -> CoreSourceResult { found: true, source: CS_FLOAT_FORMAT },
+        |bundled_files|::BF_CORE_FLOAT_MEANING -> CoreSourceResult { found: true, source: CS_FLOAT_MEANING },
+        |bundled_files|::BF_CORE_FOUNDATION -> CoreSourceResult { found: true, source: CS_FOUNDATION },
+        |bundled_files|::BF_CORE_LAYOUT -> CoreSourceResult { found: true, source: CS_LAYOUT },
+        |bundled_files|::BF_CORE_CODE_LAYOUT -> CoreSourceResult { found: true, source: CS_CODE_LAYOUT },
         _ -> CoreSourceResult { found: false, source: 0u8 }
     }
 }
@@ -436,7 +436,7 @@ public machine core_vocabulary_classify_bundled(
     reaches none
 {
     let outcome: CoreVocabularyResult = match bundled_file {
-        |bf|::BF_CORE_ASSEMBLY -> {
+        |bundled_files|::BF_CORE_ASSEMBLY -> {
             match {
                 bytes_eq(declaration, "InterruptControl") -> found_cv(CV_INTERRUPT_CONTROL_SERVICE, 0u8),
                 bytes_eq(declaration, "RootMemoryAccess") -> found_cv(CV_ROOT_MEMORY_ACCESS_SERVICE, 0u8),
@@ -445,7 +445,7 @@ public machine core_vocabulary_classify_bundled(
                 _ -> none_cv()
             }
         },
-        |bf|::BF_CORE_ASSEMBLY_MODEL -> {
+        |bundled_files|::BF_CORE_ASSEMBLY_MODEL -> {
             match {
                 bytes_eq(declaration, "port_written") -> found_cv(CV_ASSEMBLY_EFFECT, ASM_EFF_PORT_WRITTEN),
                 bytes_eq(declaration, "model_specific_written") -> found_cv(CV_ASSEMBLY_EFFECT, ASM_EFF_MODEL_SPECIFIC_WRITTEN),
@@ -453,14 +453,14 @@ public machine core_vocabulary_classify_bundled(
                 _ -> none_cv()
             }
         },
-        |bf|::BF_CORE_CODE_SEGMENT -> {
+        |bundled_files|::BF_CORE_CODE_SEGMENT -> {
             match {
                 bytes_eq(declaration, "reload_code_segment") -> found_cv(CV_SEGMENT_SELECTOR, SEG_SEL_RELOAD_CODE),
                 bytes_eq(declaration, "read_code_selector") -> found_cv(CV_SEGMENT_SELECTOR, SEG_SEL_READ_CODE),
                 _ -> none_cv()
             }
         },
-        |bf|::BF_CORE_MEASURE -> {
+        |bundled_files|::BF_CORE_MEASURE -> {
             match {
                 bytes_eq(declaration, "Measure") -> found_cv(CV_MEASURE, 0u8),
                 bytes_eq(declaration, "IntervalSet") -> found_cv(CV_INTERVAL_SET, 0u8),
@@ -468,7 +468,7 @@ public machine core_vocabulary_classify_bundled(
                 _ -> none_cv()
             }
         },
-        |bf|::BF_CORE_DATA_SEGMENT -> {
+        |bundled_files|::BF_CORE_DATA_SEGMENT -> {
             match {
                 bytes_eq(declaration, "reload_data_segments") -> found_cv(CV_SEGMENT_SELECTOR, SEG_SEL_RELOAD_DATA),
                 bytes_eq(declaration, "read_data_selector") -> found_cv(CV_SEGMENT_SELECTOR, SEG_SEL_READ_DATA),
@@ -479,7 +479,7 @@ public machine core_vocabulary_classify_bundled(
                 _ -> none_cv()
             }
         },
-        |bf|::BF_CORE_EXTERNAL_BINDING -> {
+        |bundled_files|::BF_CORE_EXTERNAL_BINDING -> {
             match {
                 bytes_eq(declaration, "FunctionFieldBinding") -> found_cv(CV_EXTERNAL_BINDING, EXT_BIND_FUNCTION_FIELD),
                 bytes_eq(declaration, "ForeignBinding") -> found_cv(CV_EXTERNAL_BINDING, EXT_BIND_FOREIGN),
@@ -488,7 +488,7 @@ public machine core_vocabulary_classify_bundled(
                 _ -> none_cv()
             }
         },
-        |bf|::BF_CORE_FILESYSTEM_AUTHORITY -> {
+        |bundled_files|::BF_CORE_FILESYSTEM_AUTHORITY -> {
             match {
                 bytes_eq(declaration, "FilesystemContentRead") -> found_cv(CV_FILESYSTEM_SERVICE, FS_SVC_CONTENT_READ),
                 bytes_eq(declaration, "FilesystemContentWrite") -> found_cv(CV_FILESYSTEM_SERVICE, FS_SVC_CONTENT_WRITE),
@@ -499,7 +499,7 @@ public machine core_vocabulary_classify_bundled(
                 _ -> none_cv()
             }
         },
-        |bf|::BF_CORE_FLOAT_FORMAT -> {
+        |bundled_files|::BF_CORE_FLOAT_FORMAT -> {
             match {
                 bytes_eq(declaration, "FloatFormat") -> found_cv(CV_FLOAT_FORMAT, 0u8),
                 bytes_eq(declaration, "FloatFormat::BINARY32") -> found_cv(CV_FLOAT_BINARY32, 0u8),
@@ -507,19 +507,19 @@ public machine core_vocabulary_classify_bundled(
                 _ -> none_cv()
             }
         },
-        |bf|::BF_CORE_FLOAT_MEANING -> {
+        |bundled_files|::BF_CORE_FLOAT_MEANING -> {
             match {
                 bytes_eq(declaration, "FloatMeaning") -> found_cv(CV_FLOAT_MEANING, 0u8),
                 _ -> none_cv()
             }
         },
-        |bf|::BF_CORE_FLOAT_OPERATIONS -> {
+        |bundled_files|::BF_CORE_FLOAT_OPERATIONS -> {
             match {
                 bytes_eq(declaration, "FloatClass") -> found_cv(CV_FLOAT_CLASS, 0u8),
                 _ -> none_cv()
             }
         },
-        |bf|::BF_CORE_INTEGER -> {
+        |bundled_files|::BF_CORE_INTEGER -> {
             match {
                 bytes_eq(declaration, "carrier") -> found_cv(CV_INTEGER_CARRIER, INT_CARRIER_QUERY),
                 bytes_eq(declaration, "Carrier") -> found_cv(CV_INTEGER_CARRIER, INT_CARRIER_CARRIER),
@@ -534,7 +534,7 @@ public machine core_vocabulary_classify_bundled(
                 _ -> none_cv()
             }
         },
-        |bf|::BF_CORE_INTERRUPT -> {
+        |bundled_files|::BF_CORE_INTERRUPT -> {
             match {
                 bytes_eq(declaration, "InterruptEntry") -> found_cv(CV_INTERRUPT_ENTRY_SERVICE, 0u8),
                 bytes_eq(declaration, "InterruptAcknowledgement") -> found_cv(CV_INTERRUPT_ACK, 0u8),
@@ -544,7 +544,7 @@ public machine core_vocabulary_classify_bundled(
                 _ -> none_cv()
             }
         },
-        |bf|::BF_CORE_LAYOUT -> {
+        |bundled_files|::BF_CORE_LAYOUT -> {
             match {
                 bytes_eq(declaration, "PrivateCallbackSlot") -> found_cv(CV_PRIVATE_CALLBACK_SLOT, 0u8),
                 bytes_eq(declaration, "AccessCustody") -> found_cv(CV_ACCESS_CUSTODY, 0u8),
@@ -555,7 +555,7 @@ public machine core_vocabulary_classify_bundled(
                 _ -> none_cv()
             }
         },
-        |bf|::BF_CORE_NAT -> {
+        |bundled_files|::BF_CORE_NAT -> {
             match {
                 bytes_eq(declaration, "Nat") -> found_cv(CV_PROOF_NATURAL, 0u8),
                 bytes_eq(declaration, "succ_of_sub_between") -> found_cv(CV_NATURAL_FUEL_BOUND, 0u8),
@@ -568,13 +568,13 @@ public machine core_vocabulary_classify_bundled(
                 _ -> none_cv()
             }
         },
-        |bf|::BF_CORE_NATIVE_EXECUTION_AUTHORITY -> {
+        |bundled_files|::BF_CORE_NATIVE_EXECUTION_AUTHORITY -> {
             match {
                 bytes_eq(declaration, "NativeImageLoad") -> found_cv(CV_NATIVE_IMAGE_LOAD_SERVICE, 0u8),
                 _ -> none_cv()
             }
         },
-        |bf|::BF_CORE_NETWORK_AUTHORITY -> {
+        |bundled_files|::BF_CORE_NETWORK_AUTHORITY -> {
             match {
                 bytes_eq(declaration, "Network") -> found_cv(CV_NETWORK_SERVICE, NET_SVC_NETWORK),
                 bytes_eq(declaration, "NetworkResolveName") -> found_cv(CV_NETWORK_SERVICE, NET_SVC_RESOLVE_NAME),
@@ -585,13 +585,13 @@ public machine core_vocabulary_classify_bundled(
                 _ -> none_cv()
             }
         },
-        |bf|::BF_CORE_NEVER -> {
+        |bundled_files|::BF_CORE_NEVER -> {
             match {
                 bytes_eq(declaration, "Never") -> found_cv(CV_NEVER, 0u8),
                 _ -> none_cv()
             }
         },
-        |bf|::BF_CORE_NUMERIC_POLICY -> {
+        |bundled_files|::BF_CORE_NUMERIC_POLICY -> {
             match {
                 bytes_eq(declaration, "Wrapping") -> found_cv(CV_WRAPPING_POLICY, 0u8),
                 bytes_eq(declaration, "Saturating") -> found_cv(CV_SATURATING_POLICY, 0u8),
@@ -599,7 +599,7 @@ public machine core_vocabulary_classify_bundled(
                 _ -> none_cv()
             }
         },
-        |bf|::BF_CORE_PROCESS_AUTHORITY -> {
+        |bundled_files|::BF_CORE_PROCESS_AUTHORITY -> {
             match {
                 bytes_eq(declaration, "StandardInput") -> found_cv(CV_STANDARD_INPUT_SERVICE, 0u8),
                 bytes_eq(declaration, "StandardOutput") -> found_cv(CV_STANDARD_OUTPUT_SERVICE, 0u8),
@@ -608,13 +608,13 @@ public machine core_vocabulary_classify_bundled(
                 _ -> none_cv()
             }
         },
-        |bf|::BF_CORE_PROCESS_EXIT -> {
+        |bundled_files|::BF_CORE_PROCESS_EXIT -> {
             match {
                 bytes_eq(declaration, "ProcessExit") -> found_cv(CV_PROCESS_EXIT_SERVICE, 0u8),
                 _ -> none_cv()
             }
         },
-        |bf|::BF_CORE_REFLECT -> {
+        |bundled_files|::BF_CORE_REFLECT -> {
             match {
                 bytes_eq(declaration, "schema") -> found_cv(CV_REFLECTION, REFL_SCHEMA),
                 bytes_eq(declaration, "fields") -> found_cv(CV_REFLECTION, REFL_FIELDS),
@@ -636,26 +636,26 @@ public machine core_vocabulary_classify_bundled(
                 _ -> none_cv()
             }
         },
-        |bf|::BF_CORE_REPRESENTATION -> {
+        |bundled_files|::BF_CORE_REPRESENTATION -> {
             match {
                 bytes_eq(declaration, "OpaqueRepresentation") -> found_cv(CV_OPAQUE_REPRESENTATION, 0u8),
                 _ -> none_cv()
             }
         },
-        |bf|::BF_CORE_STATIC_INTERRUPT -> {
+        |bundled_files|::BF_CORE_STATIC_INTERRUPT -> {
             match {
                 bytes_eq(declaration, "StaticInterruptCompletionPermit") -> found_cv(CV_STATIC_INTERRUPT_COMPLETION_PERMIT, 0u8),
                 _ -> none_cv()
             }
         },
-        |bf|::BF_CORE_TASK_REGISTER -> {
+        |bundled_files|::BF_CORE_TASK_REGISTER -> {
             match {
                 bytes_eq(declaration, "activate_task_register") -> found_cv(CV_TASK_REGISTER, TASK_REG_ACTIVATE),
                 bytes_eq(declaration, "read_task_register") -> found_cv(CV_TASK_REGISTER, TASK_REG_READ),
                 _ -> none_cv()
             }
         },
-        |bf|::BF_CORE_UNSAFE -> {
+        |bundled_files|::BF_CORE_UNSAFE -> {
             match {
                 bytes_eq(declaration, "Unsafe") -> found_cv(CV_UNSAFE_SERVICE, 0u8),
                 bytes_eq(declaration, "RawMemoryRead") -> found_cv(CV_UNSAFE_ATOM, UNSAFE_RAW_MEMORY_READ),
@@ -665,7 +665,7 @@ public machine core_vocabulary_classify_bundled(
                 _ -> none_cv()
             }
         },
-        |bf|::BF_CORE_WAIT_WAKE -> {
+        |bundled_files|::BF_CORE_WAIT_WAKE -> {
             match {
                 bytes_eq(declaration, "WaitWake") -> found_cv(CV_WAIT_WAKE_SERVICE, 0u8),
                 _ -> none_cv()
@@ -683,109 +683,190 @@ public machine core_vocabulary_bundled_file(
     reaches none
 {
     let outcome: BundledDeclarationCoord = match vocab.tag {
-        0u8 -> BundledDeclarationCoord { found: true, bundled_file: |bf|::BF_CORE_MEASURE },
-        1u8 -> BundledDeclarationCoord { found: true, bundled_file: |bf|::BF_CORE_MEASURE },
-        2u8 -> BundledDeclarationCoord { found: true, bundled_file: |bf|::BF_CORE_MEASURE },
-        3u8 -> BundledDeclarationCoord { found: true, bundled_file: |bf|::BF_CORE_NAT },
-        4u8 -> BundledDeclarationCoord { found: true, bundled_file: |bf|::BF_CORE_NAT },
-        5u8 -> BundledDeclarationCoord { found: true, bundled_file: |bf|::BF_CORE_NAT },
-        6u8 -> BundledDeclarationCoord { found: true, bundled_file: |bf|::BF_CORE_NAT },
-        7u8 -> BundledDeclarationCoord { found: true, bundled_file: |bf|::BF_CORE_NAT },
-        8u8 -> BundledDeclarationCoord { found: true, bundled_file: |bf|::BF_CORE_NAT },
-        9u8 -> BundledDeclarationCoord { found: true, bundled_file: |bf|::BF_CORE_NAT },
-        10u8 -> BundledDeclarationCoord { found: true, bundled_file: |bf|::BF_CORE_NAT },
-        11u8 -> BundledDeclarationCoord { found: true, bundled_file: |bf|::BF_CORE_NEVER },
-        12u8 -> BundledDeclarationCoord { found: true, bundled_file: |bf|::BF_CORE_NUMERIC_POLICY },
-        13u8 -> BundledDeclarationCoord { found: true, bundled_file: |bf|::BF_CORE_NUMERIC_POLICY },
-        14u8 -> BundledDeclarationCoord { found: true, bundled_file: |bf|::BF_CORE_NUMERIC_POLICY },
-        15u8 -> BundledDeclarationCoord { found: true, bundled_file: |bf|::BF_CORE_FLOAT_MEANING },
-        16u8 -> BundledDeclarationCoord { found: true, bundled_file: |bf|::BF_CORE_FLOAT_FORMAT },
-        17u8 -> BundledDeclarationCoord { found: true, bundled_file: |bf|::BF_CORE_FLOAT_OPERATIONS },
-        18u8 -> BundledDeclarationCoord { found: true, bundled_file: |bf|::BF_CORE_FLOAT_FORMAT },
-        19u8 -> BundledDeclarationCoord { found: true, bundled_file: |bf|::BF_CORE_FLOAT_FORMAT },
-        20u8 -> BundledDeclarationCoord { found: true, bundled_file: |bf|::BF_CORE_REPRESENTATION },
-        21u8 -> BundledDeclarationCoord { found: true, bundled_file: |bf|::BF_CORE_LAYOUT },
-        22u8 -> BundledDeclarationCoord { found: true, bundled_file: |bf|::BF_CORE_LAYOUT },
-        23u8 -> BundledDeclarationCoord { found: true, bundled_file: |bf|::BF_CORE_LAYOUT },
-        24u8 -> BundledDeclarationCoord { found: true, bundled_file: |bf|::BF_CORE_ASSEMBLY },
-        25u8 -> BundledDeclarationCoord { found: true, bundled_file: |bf|::BF_CORE_ASSEMBLY },
-        26u8 -> BundledDeclarationCoord { found: true, bundled_file: |bf|::BF_CORE_ASSEMBLY },
-        27u8 -> BundledDeclarationCoord { found: true, bundled_file: |bf|::BF_CORE_INTERRUPT },
-        28u8 -> BundledDeclarationCoord { found: true, bundled_file: |bf|::BF_CORE_ASSEMBLY },
-        29u8 -> BundledDeclarationCoord { found: true, bundled_file: |bf|::BF_CORE_PROCESS_AUTHORITY },
-        30u8 -> BundledDeclarationCoord { found: true, bundled_file: |bf|::BF_CORE_PROCESS_AUTHORITY },
-        31u8 -> BundledDeclarationCoord { found: true, bundled_file: |bf|::BF_CORE_PROCESS_AUTHORITY },
-        32u8 -> BundledDeclarationCoord { found: true, bundled_file: |bf|::BF_CORE_PROCESS_AUTHORITY },
-        33u8 -> BundledDeclarationCoord { found: true, bundled_file: |bf|::BF_CORE_PROCESS_EXIT },
-        34u8 -> BundledDeclarationCoord { found: true, bundled_file: |bf|::BF_CORE_WAIT_WAKE },
+        0u8 -> BundledDeclarationCoord { found: true, bundled_file: |bundled_files|::BF_CORE_MEASURE },
+        1u8 -> BundledDeclarationCoord { found: true, bundled_file: |bundled_files|::BF_CORE_MEASURE },
+        2u8 -> BundledDeclarationCoord { found: true, bundled_file: |bundled_files|::BF_CORE_MEASURE },
+        3u8 -> BundledDeclarationCoord { found: true, bundled_file: |bundled_files|::BF_CORE_NAT },
+        4u8 -> BundledDeclarationCoord { found: true, bundled_file: |bundled_files|::BF_CORE_NAT },
+        5u8 -> BundledDeclarationCoord { found: true, bundled_file: |bundled_files|::BF_CORE_NAT },
+        6u8 -> BundledDeclarationCoord { found: true, bundled_file: |bundled_files|::BF_CORE_NAT },
+        7u8 -> BundledDeclarationCoord { found: true, bundled_file: |bundled_files|::BF_CORE_NAT },
+        8u8 -> BundledDeclarationCoord { found: true, bundled_file: |bundled_files|::BF_CORE_NAT },
+        9u8 -> BundledDeclarationCoord { found: true, bundled_file: |bundled_files|::BF_CORE_NAT },
+        10u8 -> BundledDeclarationCoord { found: true, bundled_file: |bundled_files|::BF_CORE_NAT },
+        11u8 -> BundledDeclarationCoord { found: true, bundled_file: |bundled_files|::BF_CORE_NEVER },
+        12u8 -> BundledDeclarationCoord {
+                found: true,
+                bundled_file: |bundled_files|::BF_CORE_NUMERIC_POLICY
+            },
+        13u8 -> BundledDeclarationCoord {
+                found: true,
+                bundled_file: |bundled_files|::BF_CORE_NUMERIC_POLICY
+            },
+        14u8 -> BundledDeclarationCoord {
+                found: true,
+                bundled_file: |bundled_files|::BF_CORE_NUMERIC_POLICY
+            },
+        15u8 -> BundledDeclarationCoord {
+                found: true,
+                bundled_file: |bundled_files|::BF_CORE_FLOAT_MEANING
+            },
+        16u8 -> BundledDeclarationCoord {
+                found: true,
+                bundled_file: |bundled_files|::BF_CORE_FLOAT_FORMAT
+            },
+        17u8 -> BundledDeclarationCoord {
+                found: true,
+                bundled_file: |bundled_files|::BF_CORE_FLOAT_OPERATIONS
+            },
+        18u8 -> BundledDeclarationCoord {
+                found: true,
+                bundled_file: |bundled_files|::BF_CORE_FLOAT_FORMAT
+            },
+        19u8 -> BundledDeclarationCoord {
+                found: true,
+                bundled_file: |bundled_files|::BF_CORE_FLOAT_FORMAT
+            },
+        20u8 -> BundledDeclarationCoord {
+                found: true,
+                bundled_file: |bundled_files|::BF_CORE_REPRESENTATION
+            },
+        21u8 -> BundledDeclarationCoord { found: true, bundled_file: |bundled_files|::BF_CORE_LAYOUT },
+        22u8 -> BundledDeclarationCoord { found: true, bundled_file: |bundled_files|::BF_CORE_LAYOUT },
+        23u8 -> BundledDeclarationCoord { found: true, bundled_file: |bundled_files|::BF_CORE_LAYOUT },
+        24u8 -> BundledDeclarationCoord { found: true, bundled_file: |bundled_files|::BF_CORE_ASSEMBLY },
+        25u8 -> BundledDeclarationCoord { found: true, bundled_file: |bundled_files|::BF_CORE_ASSEMBLY },
+        26u8 -> BundledDeclarationCoord { found: true, bundled_file: |bundled_files|::BF_CORE_ASSEMBLY },
+        27u8 -> BundledDeclarationCoord {
+                found: true,
+                bundled_file: |bundled_files|::BF_CORE_INTERRUPT
+            },
+        28u8 -> BundledDeclarationCoord { found: true, bundled_file: |bundled_files|::BF_CORE_ASSEMBLY },
+        29u8 -> BundledDeclarationCoord {
+                found: true,
+                bundled_file: |bundled_files|::BF_CORE_PROCESS_AUTHORITY
+            },
+        30u8 -> BundledDeclarationCoord {
+                found: true,
+                bundled_file: |bundled_files|::BF_CORE_PROCESS_AUTHORITY
+            },
+        31u8 -> BundledDeclarationCoord {
+                found: true,
+                bundled_file: |bundled_files|::BF_CORE_PROCESS_AUTHORITY
+            },
+        32u8 -> BundledDeclarationCoord {
+                found: true,
+                bundled_file: |bundled_files|::BF_CORE_PROCESS_AUTHORITY
+            },
+        33u8 -> BundledDeclarationCoord {
+                found: true,
+                bundled_file: |bundled_files|::BF_CORE_PROCESS_EXIT
+            },
+        34u8 -> BundledDeclarationCoord {
+                found: true,
+                bundled_file: |bundled_files|::BF_CORE_WAIT_WAKE
+            },
         35u8 ->
             match vocab.sub <= NET_SVC_RECEIVE {
-                true -> BundledDeclarationCoord { found: true, bundled_file: |bf|::BF_CORE_NETWORK_AUTHORITY },
+                true -> BundledDeclarationCoord {
+                        found: true,
+                        bundled_file: |bundled_files|::BF_CORE_NETWORK_AUTHORITY
+                    },
                 false -> BundledDeclarationCoord { found: false, bundled_file: 0u8 }
             },
-        36u8 -> BundledDeclarationCoord { found: true, bundled_file: |bf|::BF_CORE_UNSAFE },
+        36u8 -> BundledDeclarationCoord { found: true, bundled_file: |bundled_files|::BF_CORE_UNSAFE },
         37u8 ->
             match vocab.sub <= UNSAFE_FOREIGN_CODE_EXECUTION {
-                true -> BundledDeclarationCoord { found: true, bundled_file: |bf|::BF_CORE_UNSAFE },
+                true -> BundledDeclarationCoord { found: true, bundled_file: |bundled_files|::BF_CORE_UNSAFE },
                 false -> BundledDeclarationCoord { found: false, bundled_file: 0u8 }
             },
         38u8 -> BundledDeclarationCoord {
                 found: true,
-                bundled_file: |bf|::BF_CORE_NATIVE_EXECUTION_AUTHORITY
+                bundled_file: |bundled_files|::BF_CORE_NATIVE_EXECUTION_AUTHORITY
             },
         39u8 ->
             match vocab.sub <= FS_SVC_NAMESPACE_MUTATION {
                 true -> BundledDeclarationCoord {
                         found: true,
-                        bundled_file: |bf|::BF_CORE_FILESYSTEM_AUTHORITY
+                        bundled_file: |bundled_files|::BF_CORE_FILESYSTEM_AUTHORITY
                     },
                 false -> BundledDeclarationCoord { found: false, bundled_file: 0u8 }
             },
         40u8 ->
             match vocab.sub <= SEG_SEL_READ_CODE {
-                true -> BundledDeclarationCoord { found: true, bundled_file: |bf|::BF_CORE_CODE_SEGMENT },
+                true -> BundledDeclarationCoord {
+                        found: true,
+                        bundled_file: |bundled_files|::BF_CORE_CODE_SEGMENT
+                    },
                 false ->
                     match vocab.sub <= SEG_SEL_READ_GS {
-                        true -> BundledDeclarationCoord { found: true, bundled_file: |bf|::BF_CORE_DATA_SEGMENT },
+                        true -> BundledDeclarationCoord {
+                                found: true,
+                                bundled_file: |bundled_files|::BF_CORE_DATA_SEGMENT
+                            },
                         false -> BundledDeclarationCoord { found: false, bundled_file: 0u8 }
                     }
             },
         41u8 ->
             match vocab.sub <= TASK_REG_READ {
-                true -> BundledDeclarationCoord { found: true, bundled_file: |bf|::BF_CORE_TASK_REGISTER },
+                true -> BundledDeclarationCoord {
+                        found: true,
+                        bundled_file: |bundled_files|::BF_CORE_TASK_REGISTER
+                    },
                 false -> BundledDeclarationCoord { found: false, bundled_file: 0u8 }
             },
-        42u8 -> BundledDeclarationCoord { found: true, bundled_file: |bf|::BF_CORE_INTERRUPT },
-        43u8 -> BundledDeclarationCoord { found: true, bundled_file: |bf|::BF_CORE_INTERRUPT },
-        44u8 -> BundledDeclarationCoord { found: true, bundled_file: |bf|::BF_CORE_INTERRUPT },
-        45u8 -> BundledDeclarationCoord { found: true, bundled_file: |bf|::BF_CORE_INTERRUPT },
-        46u8 -> BundledDeclarationCoord { found: true, bundled_file: |bf|::BF_CORE_STATIC_INTERRUPT },
+        42u8 -> BundledDeclarationCoord {
+                found: true,
+                bundled_file: |bundled_files|::BF_CORE_INTERRUPT
+            },
+        43u8 -> BundledDeclarationCoord {
+                found: true,
+                bundled_file: |bundled_files|::BF_CORE_INTERRUPT
+            },
+        44u8 -> BundledDeclarationCoord {
+                found: true,
+                bundled_file: |bundled_files|::BF_CORE_INTERRUPT
+            },
+        45u8 -> BundledDeclarationCoord {
+                found: true,
+                bundled_file: |bundled_files|::BF_CORE_INTERRUPT
+            },
+        46u8 -> BundledDeclarationCoord {
+                found: true,
+                bundled_file: |bundled_files|::BF_CORE_STATIC_INTERRUPT
+            },
         47u8 ->
             match vocab.sub <= REFL_VISIT_ACTIVE_FIELDS_MUT {
-                true -> BundledDeclarationCoord { found: true, bundled_file: |bf|::BF_CORE_REFLECT },
+                true -> BundledDeclarationCoord { found: true, bundled_file: |bundled_files|::BF_CORE_REFLECT },
                 false -> BundledDeclarationCoord { found: false, bundled_file: 0u8 }
             },
-        48u8 -> BundledDeclarationCoord { found: true, bundled_file: |bf|::BF_CORE_LAYOUT },
-        49u8 -> BundledDeclarationCoord { found: true, bundled_file: |bf|::BF_CORE_LAYOUT },
-        50u8 -> BundledDeclarationCoord { found: true, bundled_file: |bf|::BF_CORE_LAYOUT },
+        48u8 -> BundledDeclarationCoord { found: true, bundled_file: |bundled_files|::BF_CORE_LAYOUT },
+        49u8 -> BundledDeclarationCoord { found: true, bundled_file: |bundled_files|::BF_CORE_LAYOUT },
+        50u8 -> BundledDeclarationCoord { found: true, bundled_file: |bundled_files|::BF_CORE_LAYOUT },
         56u8 ->
             match vocab.sub <= ASM_EFF_ATOMIC_RELEASE_WRITTEN {
-                true -> BundledDeclarationCoord { found: true, bundled_file: |bf|::BF_CORE_ASSEMBLY_MODEL },
+                true -> BundledDeclarationCoord {
+                        found: true,
+                        bundled_file: |bundled_files|::BF_CORE_ASSEMBLY_MODEL
+                    },
                 false -> BundledDeclarationCoord { found: false, bundled_file: 0u8 }
             },
         57u8 ->
             match vocab.sub <= EXT_BIND_FOREIGN_EXPORT {
-                true -> BundledDeclarationCoord { found: true, bundled_file: |bf|::BF_CORE_EXTERNAL_BINDING },
+                true -> BundledDeclarationCoord {
+                        found: true,
+                        bundled_file: |bundled_files|::BF_CORE_EXTERNAL_BINDING
+                    },
                 false -> BundledDeclarationCoord { found: false, bundled_file: 0u8 }
             },
         58u8 ->
             match vocab.sub <= INT_CARRIER_BOUNDS {
-                true -> BundledDeclarationCoord { found: true, bundled_file: |bf|::BF_CORE_INTEGER },
+                true -> BundledDeclarationCoord { found: true, bundled_file: |bundled_files|::BF_CORE_INTEGER },
                 false -> BundledDeclarationCoord { found: false, bundled_file: 0u8 }
             },
         59u8 ->
             match vocab.sub <= INT_MATH_REMAINDER {
-                true -> BundledDeclarationCoord { found: true, bundled_file: |bf|::BF_CORE_INTEGER },
+                true -> BundledDeclarationCoord { found: true, bundled_file: |bundled_files|::BF_CORE_INTEGER },
                 false -> BundledDeclarationCoord { found: false, bundled_file: 0u8 }
             },
         _ -> BundledDeclarationCoord { found: false, bundled_file: 0u8 }

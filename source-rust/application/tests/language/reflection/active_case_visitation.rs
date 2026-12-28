@@ -16,7 +16,7 @@ fn fixture(tier: &str, name: &str) -> PathBuf {
         .join(name)
 }
 
-fn invoke(fixture: &Path, source: &str, args: &[&str]) -> (ExitStatus, String) {
+fn invoke(fixture: &Path, source: &str, arguments: &[&str]) -> (ExitStatus, String) {
     let scratch = project::stage("active-case-visitation", &[("main.omg", source)]);
     std::fs::copy(fixture.join("build.omg"), scratch.path().join("build.omg")).unwrap();
     let inputs = [
@@ -26,7 +26,7 @@ fn invoke(fixture: &Path, source: &str, args: &[&str]) -> (ExitStatus, String) {
         "main.omg",
         "build.omg",
     ];
-    let output = project::observe(scratch.path(), &[args, &inputs].concat());
+    let output = project::observe(scratch.path(), &[arguments, &inputs].concat());
     (
         output.status,
         String::from_utf8_lossy(&output.stderr).into_owned(),
@@ -97,8 +97,12 @@ fn an_empty_sum_still_requires_the_published_callback_interfaces() {
         ("requires Kind == u64", "requires calls == 0u64"),
     ] {
         assert!(source.contains(declaration));
-        let bad = source.replace(declaration, invalid);
-        let (status, diagnostics) = invoke(&fixture, &bad, &["--check", "--target", "macos_arm64"]);
+        let invalid_source = source.replace(declaration, invalid);
+        let (status, diagnostics) = invoke(
+            &fixture,
+            &invalid_source,
+            &["--check", "--target", "macos_arm64"],
+        );
         assert!(!status.success());
         assert!(
             diagnostics.contains(

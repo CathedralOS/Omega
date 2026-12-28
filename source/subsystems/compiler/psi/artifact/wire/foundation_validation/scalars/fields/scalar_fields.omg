@@ -84,13 +84,13 @@ public machine find_field_qual_row(
                     match field_id == first {
                         true -> 0u64,
                         false -> {
-                            let last_idx: u64 = sorted_rows.length - 1u64;
-                            let last: u64 = sorted_rows[last_idx].field_id;
+                            let last_index: u64 = sorted_rows.length - 1u64;
+                            let last: u64 = sorted_rows[last_index].field_id;
                             match field_id > last {
                                 true -> sorted_rows.length,
                                 false ->
                                     match field_id == last {
-                                        true -> last_idx,
+                                        true -> last_index,
                                         false -> bsearch(sorted_rows, field_id, 0u64, sorted_rows.length)
                                     }
                             }
@@ -137,7 +137,7 @@ public machine find_field_qual_row(
 
 public machine validate_write(
     sorted_field_rows: @[FieldQualRow],
-    req_doms_pool: @[u64],
+    required_domains: @[u64],
     field_id: u64,
     has_ssa_source: bool8,
     actual_qual_set_present: bool8,
@@ -160,13 +160,13 @@ public machine validate_write(
                                     match !actual_qual_set_present {
                                         true -> ERR_ABSENT_QUAL_SET,
                                         false ->
-                                            match row.dom_start > req_doms_pool.length {
+                                            match row.dom_start > required_domains.length {
                                                 true -> ERR_INVALID_SPAN,
                                                 false ->
-                                                    match row.dom_count > req_doms_pool.length - row.dom_start {
+                                                    match row.dom_count > required_domains.length - row.dom_start {
                                                         true -> ERR_INVALID_SPAN,
                                                         false ->
-                                                            match all_contained(req_doms_pool, row.dom_start, row.dom_count, actual_doms, 0u64) {
+                                                            match all_contained(required_domains, row.dom_start, row.dom_count, actual_doms, 0u64) {
                                                                 true -> ERR_OK,
                                                                 false -> ERR_WRITE_LACKS_DOMAIN
                                                             }
@@ -418,20 +418,20 @@ public machine contains_membership_into(
                                     true -> MembershipCheck { code: ERR_CAPACITY, found: false },
                                     false -> {
                                         visited[n_idx] = true;
-                                        let next_rem_v: u64 = rem_v - 1u64;
+                                        let next_remaining_v: u64 = rem_v - 1u64;
                                         let node: TypeGraphNode = nodes[n_idx];
                                         match node.shape_kind == TYPE_SHAPE_FIXED_ARRAY {
                                             true ->
                                                 match node.array_is_zero_len {
-                                                    true -> walk(nodes, edges, sorted_field_rows, pending, next_p, visited, next_rem_v),
+                                                    true -> walk(nodes, edges, sorted_field_rows, pending, next_p, visited, next_remaining_v),
                                                     false -> {
                                                         pending[next_p] = node.elem_type_id;
-                                                        walk(nodes, edges, sorted_field_rows, pending, next_p + 1u64, visited, next_rem_v)
+                                                        walk(nodes, edges, sorted_field_rows, pending, next_p + 1u64, visited, next_remaining_v)
                                                     }
                                                 },
                                             false ->
                                                 match node.shape_kind == TYPE_SHAPE_OTHER {
-                                                    true -> walk(nodes, edges, sorted_field_rows, pending, next_p, visited, next_rem_v),
+                                                    true -> walk(nodes, edges, sorted_field_rows, pending, next_p, visited, next_remaining_v),
                                                     false ->
                                                         match node.shape_kind != TYPE_SHAPE_COMPOSITE {
                                                             true -> MembershipCheck { code: ERR_INVALID_TAG, found: false },
@@ -451,7 +451,7 @@ public machine contains_membership_into(
                                                                         match er.code != ERR_OK || er.found {
                                                                             true -> MembershipCheck { code: er.code, found: er.found },
                                                                             false ->
-                                                                                match er.next_p_len <= pending.length && MEMBERSHIP_MEASURE_STRIDE * next_rem_v + er.next_p_len < MEMBERSHIP_MEASURE_STRIDE * rem_v + p_len {
+                                                                                match er.next_p_len <= pending.length && MEMBERSHIP_MEASURE_STRIDE * next_remaining_v + er.next_p_len < MEMBERSHIP_MEASURE_STRIDE * rem_v + p_len {
                                                                                     false -> MembershipCheck { code: ERR_CAPACITY, found: false },
                                                                                     true ->
                                                                                         walk(
@@ -461,7 +461,7 @@ public machine contains_membership_into(
                                                                                             pending,
                                                                                             er.next_p_len,
                                                                                             visited,
-                                                                                            next_rem_v
+                                                                                            next_remaining_v
                                                                                         )
                                                                                 }
                                                                         }
@@ -506,11 +506,18 @@ public machine validate_storage_interpretation_into(
                             match read_only {
                                 true -> ERR_OK,
                                 false -> {
-                                    let src_check: MembershipCheck = contains_membership_into(nodes, edges, sorted_field_rows, source_type_id, pending, visited);
-                                    match src_check.code != ERR_OK {
-                                        true -> src_check.code,
+                                    let source_check: MembershipCheck = contains_membership_into(
+                                        nodes,
+                                        edges,
+                                        sorted_field_rows,
+                                        source_type_id,
+                                        pending,
+                                        visited
+                                    );
+                                    match source_check.code != ERR_OK {
+                                        true -> source_check.code,
                                         false ->
-                                            match src_check.found {
+                                            match source_check.found {
                                                 true -> ERR_INTERP_NO_CORRESPONDENCE,
                                                 false -> ERR_OK
                                             }

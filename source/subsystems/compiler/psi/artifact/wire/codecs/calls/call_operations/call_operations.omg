@@ -297,9 +297,9 @@ machine classify_low_tag(
 machine classify_sysreg_tag(
     tag: u16
 ) -> CatalogInfo {
-    let hi: u16 = tag >> 8u16;
-    let lo: u8 = (tag & 0x00ffu16) as u8;
-    let outcome: CatalogInfo = match lo <= SYSREG_CR4 {
+    let high_byte: u16 = tag >> 8u16;
+    let low_byte: u8 = (tag & 0x00ffu16) as u8;
+    let outcome: CatalogInfo = match low_byte <= SYSREG_CR4 {
         false -> CatalogInfo {
                 known: false,
                 requires_service: false,
@@ -307,15 +307,15 @@ machine classify_sysreg_tag(
                 operand_shape: SHAPE_NONE
             },
         true ->
-            match hi == 0u16 {
+            match high_byte == 0u16 {
                 true -> CatalogInfo {
                         known: true,
-                        requires_service: lo != SYSREG_RFLAGS,
+                        requires_service: low_byte != SYSREG_RFLAGS,
                         descriptor_table: false,
                         operand_shape: SHAPE_NONE
                     },
                 false ->
-                    match hi == 1u16 && sysreg_is_writable(lo) {
+                    match high_byte == 1u16 && sysreg_is_writable(low_byte) {
                         true -> CatalogInfo {
                                 known: true,
                                 requires_service: true,
@@ -551,13 +551,13 @@ machine encode_operands(
     let outcome: WireCursor = match shape == SHAPE_NONE {
         true -> WireCursor { code: OK, offset: offset },
         false -> {
-            let c0: WireCursor = write_u64_le(buffer, offset, row.operand0);
-            match c0.code != OK {
-                true -> c0,
+            let after_operand0: WireCursor = write_u64_le(buffer, offset, row.operand0);
+            match after_operand0.code != OK {
+                true -> after_operand0,
                 false ->
                     match shape == SHAPE_TWO_VALUES || shape == SHAPE_MSR_ENTRY_TARGET {
-                        false -> c0,
-                        true -> write_u64_le(buffer, c0.offset, row.operand1)
+                        false -> after_operand0,
+                        true -> write_u64_le(buffer, after_operand0.offset, row.operand1)
                     }
             }
         }
@@ -658,26 +658,26 @@ machine decode_operands(
                 row: make_row(has_service, service_id, catalog_tag, shape, 0u64, 0u64)
             },
         false -> {
-            let first_value: ReadU64 = read_id(buffer, offset);
-            match first_value.code != OK {
-                true -> DecodedRegisterAccess { code: first_value.code, offset: offset, row: empty_row() },
+            let id_read: ReadU64 = read_id(buffer, offset);
+            match id_read.code != OK {
+                true -> DecodedRegisterAccess { code: id_read.code, offset: offset, row: empty_row() },
                 false ->
                     match shape == SHAPE_TWO_VALUES || shape == SHAPE_MSR_ENTRY_TARGET {
                         false ->
                             DecodedRegisterAccess {
                                 code: OK,
-                                offset: first_value.offset,
-                                row: make_row(has_service, service_id, catalog_tag, shape, first_value.value, 0u64)
+                                offset: id_read.offset,
+                                row: make_row(has_service, service_id, catalog_tag, shape, id_read.value, 0u64)
                             },
                         true -> {
-                            let second_value: ReadU64 = read_id(buffer, first_value.offset);
-                            match second_value.code != OK {
-                                true -> DecodedRegisterAccess { code: second_value.code, offset: offset, row: empty_row() },
+                            let id_read_2: ReadU64 = read_id(buffer, id_read.offset);
+                            match id_read_2.code != OK {
+                                true -> DecodedRegisterAccess { code: id_read_2.code, offset: offset, row: empty_row() },
                                 false ->
                                     DecodedRegisterAccess {
                                         code: OK,
-                                        offset: second_value.offset,
-                                        row: make_row(has_service, service_id, catalog_tag, shape, first_value.value, second_value.value)
+                                        offset: id_read_2.offset,
+                                        row: make_row(has_service, service_id, catalog_tag, shape, id_read.value, id_read_2.value)
                                     }
                             }
                         }

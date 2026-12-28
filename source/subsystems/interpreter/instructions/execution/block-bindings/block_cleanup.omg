@@ -131,7 +131,7 @@ machine match_entry_claims_step(
     arrived: @[ClaimEntry],
     specs: @[EntryClaimSpec],
     remaining: u64,
-    param_place: u64,
+    parameter_place: u64,
     index: u64
 ) -> bool8
     requires index <= arrived.length && specs.length <= 64u64
@@ -139,14 +139,14 @@ machine match_entry_claims_step(
 {
     let outcome: bool8 = match {
         index == arrived.length -> remaining == 0u64,
-        arrived[index].place != param_place -> match_entry_claims_step(arrived, specs, remaining, param_place, index + 1u64),
+        arrived[index].place != parameter_place -> match_entry_claims_step(arrived, specs, remaining, parameter_place, index + 1u64),
         remaining == 0u64 -> false,
         _ -> {
             let slot: u64 = find_matching_spec(specs, remaining, arrived[index].path_tag, 0u64);
             match {
                 slot >= specs.length -> false,
                 specs[slot].expected_multiplicity != arrived[index].multiplicity -> false,
-                _ -> match_entry_claims_step(arrived, specs, remaining ^ (1u64 << slot), param_place, index + 1u64)
+                _ -> match_entry_claims_step(arrived, specs, remaining ^ (1u64 << slot), parameter_place, index + 1u64)
             }
         }
     };
@@ -201,7 +201,7 @@ machine match_entry_claims_scratch_step(
     specs: @[EntryClaimSpec],
     active_scratch: @mutable [bool8],
     remaining_count: u64,
-    param_place: u64,
+    parameter_place: u64,
     index: u64
 ) -> bool8
     requires specs.length <= active_scratch.length
@@ -210,7 +210,8 @@ machine match_entry_claims_scratch_step(
 {
     let outcome: bool8 = match {
         index == arrived.length -> remaining_count == 0u64,
-        arrived[index].place != param_place -> match_entry_claims_scratch_step(arrived, specs, active_scratch, remaining_count, param_place, index + 1u64),
+        arrived[index].place != parameter_place ->
+            match_entry_claims_scratch_step(arrived, specs, active_scratch, remaining_count, parameter_place, index + 1u64),
         remaining_count == 0u64 -> false,
         _ -> {
             let slot: u64 = find_matching_spec_scratch(specs, @active_scratch[..], arrived[index].path_tag, 0u64);
@@ -219,7 +220,7 @@ machine match_entry_claims_scratch_step(
                 specs[slot].expected_multiplicity != arrived[index].multiplicity -> false,
                 _ -> {
                     active_scratch[slot] = false;
-                    match_entry_claims_scratch_step(arrived, specs, active_scratch, remaining_count - 1u64, param_place, index + 1u64)
+                    match_entry_claims_scratch_step(arrived, specs, active_scratch, remaining_count - 1u64, parameter_place, index + 1u64)
                 }
             }
         }

@@ -1,9 +1,9 @@
 use {system}/virtual_memory/pages.omg as vm_pages;
-use {system}/virtual_memory/virtual_memory.omg as vm;
+use {system}/virtual_memory/virtual_memory.omg;
 use {psi_artifact_codec}/inspection/scalar_inspection.omg;
 use {psi_artifact_wire}/codecs/machines/scalar/calls/scalar_requirements.omg as conditions;
 use {psi_artifact_wire}/codecs/scalars/scalar_module_declarations.omg as scope;
-use {psi_artifact_wire}/verification/operation_evidence.omg as op_ev;
+use {psi_artifact_wire}/verification/operation_evidence.omg;
 use {psi_artifact_codec}/inspection/retained_layouts.omg as retained;
 use {psi_artifact_wire}/codecs/layout/place_set.omg as sets;
 use {psi_artifact_wire}/codecs/structural/structural_operation_encode.omg as structural;
@@ -44,10 +44,10 @@ public data RecordFieldTestBufs {
     test_rr_rows: [|inputs|::RecordResult; 64];
 }
 
-public data RecordFieldTestFn = machine(bufs: @mutable RecordFieldTestBufs) reaches |vm|::OsPageMemory crashes? Trap;
+public data RecordFieldTestFn = machine(bufs: @mutable RecordFieldTestBufs) reaches |virtual_memory|::OsPageMemory crashes? Trap;
 
 public machine with_record_field_bufs<const Test: RecordFieldTestFn>()
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     match |vm_pages|::allocate_zeroed::<RecordFieldTestBufs>(1u64) {
@@ -55,15 +55,15 @@ public machine with_record_field_bufs<const Test: RecordFieldTestFn>()
             crash Trap;
         },
         |vm_pages|::ZeroedAllocation::Ready { storage as raw_bufs } -> {
-            mutable bufs_page: |vm_pages|::PageBuffer<RecordFieldTestBufs> = move raw_bufs;
-            let bufs_slice: @mutable [RecordFieldTestBufs] = |vm_pages|::as_mut_slice::<RecordFieldTestBufs>(@mutable bufs_page);
-            match bufs_slice.length >= 1u64 {
+            mutable buffers_page: |vm_pages|::PageBuffer<RecordFieldTestBufs> = move raw_bufs;
+            let buffers_slice: @mutable [RecordFieldTestBufs] = |vm_pages|::as_mut_slice::<RecordFieldTestBufs>(@mutable buffers_page);
+            match buffers_slice.length >= 1u64 {
                 true -> {
-                    Test(@mutable bufs_slice[0u64]);
-                    |vm_pages|::release_plain::<RecordFieldTestBufs>(move bufs_page);
+                    Test(@mutable buffers_slice[0u64]);
+                    |vm_pages|::release_plain::<RecordFieldTestBufs>(move buffers_page);
                 },
                 false -> {
-                    |vm_pages|::release_plain::<RecordFieldTestBufs>(move bufs_page);
+                    |vm_pages|::release_plain::<RecordFieldTestBufs>(move buffers_page);
                     crash Trap;
                 }
             }
@@ -75,7 +75,7 @@ public trait RecordFieldTests {
     machine run(
         bufs: @mutable RecordFieldTestBufs
     )
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
         crashes? Trap;
 }
 
@@ -96,20 +96,20 @@ machine require_ok(
 // The place, field declaration and scalar value occupy distinct namespaces.
 // The record uses field ID 7 for its first and only field.
 machine prepare_record(
-    bufs: @mutable RecordFieldTestBufs,
+    buffers: @mutable RecordFieldTestBufs,
     explicit: bool8
 )
     crashes? Trap
 {
-    |canonical_publish|::reset_publish_input(@mutable bufs.publish_input);
-    let name: u64 = |canonical_publish|::push_name_bytes(@mutable bufs.publish_input, "root::main");
-    let owner: u64 = |canonical_publish|::push_name_bytes(@mutable bufs.publish_input, "root::Row");
-    let field: u64 = |canonical_publish|::push_name_bytes(@mutable bufs.publish_input, "value");
+    |canonical_publish|::reset_publish_input(@mutable buffers.publish_input);
+    let name: u64 = |canonical_publish|::push_name_bytes(@mutable buffers.publish_input, "root::main");
+    let owner: u64 = |canonical_publish|::push_name_bytes(@mutable buffers.publish_input, "root::Row");
+    let field: u64 = |canonical_publish|::push_name_bytes(@mutable buffers.publish_input, "value");
     let word: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(64);
     let one: |scalar_body|::ScalarValue = |scalar_body|::ScalarValue { id: 1, scalar_type: word };
     let two: |scalar_body|::ScalarValue = |scalar_body|::ScalarValue { id: 2, scalar_type: word };
-    bufs.publish_input.entry = |semantic_prefix|::CallableEntry::Machine { id: 1 };
-    bufs.publish_input.structural_types[0] = |canonical_publish|::PublishedStructuralTypeSpec {
+    buffers.publish_input.entry = |semantic_prefix|::CallableEntry::Machine { id: 1 };
+    buffers.publish_input.structural_types[0] = |canonical_publish|::PublishedStructuralTypeSpec {
         id: 1,
         name_start: owner,
         name_len: 9,
@@ -120,8 +120,8 @@ machine prepare_record(
         field_count: 1,
         ..
     };
-    bufs.publish_input.structural_type_count = 1;
-    bufs.publish_input.structural_fields[0] = |canonical_publish|::PublishedStructuralField {
+    buffers.publish_input.structural_type_count = 1;
+    buffers.publish_input.structural_fields[0] = |canonical_publish|::PublishedStructuralField {
         id: 7,
         name_start: field,
         name_len: 5,
@@ -132,8 +132,8 @@ machine prepare_record(
         }),
         ..
     };
-    bufs.publish_input.structural_field_count = 1;
-    bufs.publish_input.ops[0] = |scalar_body|::ScalarOperation {
+    buffers.publish_input.structural_field_count = 1;
+    buffers.publish_input.ops[0] = |scalar_body|::ScalarOperation {
         id: 1,
         result: one,
         kind: |scalar_body|::INTEGER_CONSTANT,
@@ -142,23 +142,23 @@ machine prepare_record(
     };
     let load: u64 = match explicit {
         true -> {
-            bufs.publish_input.op_count = 1;
-            bufs.publish_input.record_field_inits[0] = |canonical_publish|::PublishedRecordFieldInit {
+            buffers.publish_input.op_count = 1;
+            buffers.publish_input.record_field_inits[0] = |canonical_publish|::PublishedRecordFieldInit {
                 field_id: 7,
                 value_tag: |structural|::RECORD_FIELD_SCALAR,
                 scalar_value: 1,
                 ..
             };
-            bufs.publish_input.record_field_init_count = 1;
-            require_ok(|canonical_publish|::push_constructor(@mutable bufs.publish_input, 2, 1, 0, 0, 1) == 1);
+            buffers.publish_input.record_field_init_count = 1;
+            require_ok(|canonical_publish|::push_constructor(@mutable buffers.publish_input, 2, 1, 0, 0, 1) == 1);
             2
         },
         false -> {
-            bufs.publish_input.ops[1] = bufs.publish_input.ops[0];
-            bufs.publish_input.ops[1].id = 2;
-            require_ok(|canonical_publish|::push_zeroed_storage(@mutable bufs.publish_input, 1, 1) == 1);
+            buffers.publish_input.ops[1] = buffers.publish_input.ops[0];
+            buffers.publish_input.ops[1].id = 2;
+            require_ok(|canonical_publish|::push_zeroed_storage(@mutable buffers.publish_input, 1, 1) == 1);
             let none: |scalar_body|::ScalarValue = |scalar_body|::ScalarValue { id: 0, scalar_type: |scalar_body|::unit_result_type() };
-            bufs.publish_input.struct_ops[1] = |canonical_publish|::PublishedStructOp {
+            buffers.publish_input.struct_ops[1] = |canonical_publish|::PublishedStructOp {
                 op_tag: |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE,
                 result_kind: |block_wire|::TAG_OP_RESULT_UNIT,
                 id_a: 1,
@@ -166,7 +166,7 @@ machine prepare_record(
                 id_c: 1,
                 ..
             };
-            bufs.publish_input.ops[2] = |scalar_body|::ScalarOperation {
+            buffers.publish_input.ops[2] = |scalar_body|::ScalarOperation {
                 id: 3,
                 result: none,
                 kind: |canonical_publish|::OP_STRUCTURAL_DISPATCH,
@@ -177,32 +177,32 @@ machine prepare_record(
         }
     };
     let structural: u64 = load - 1;
-    bufs.publish_input.struct_ops[structural] = |canonical_publish|::PublishedStructOp {
+    buffers.publish_input.struct_ops[structural] = |canonical_publish|::PublishedStructOp {
         op_tag: |structural|::OP_SCALAR_STRUCTURAL_FIELD,
         result_kind: |block_wire|::TAG_OP_RESULT_SCALAR,
         id_a: 1,
         id_b: 7,
         ..
     };
-    bufs.publish_input.ops[load] = |scalar_body|::ScalarOperation {
+    buffers.publish_input.ops[load] = |scalar_body|::ScalarOperation {
         id: load + 1,
         result: two,
         kind: |canonical_publish|::OP_STRUCTURAL_DISPATCH,
         constant: structural,
         ..
     };
-    bufs.publish_input.op_count = load + 1;
-    bufs.publish_input.struct_op_count = load;
-    bufs.publish_input.blocks.rows[0] = |scalar_body|::ScalarBlock {
+    buffers.publish_input.op_count = load + 1;
+    buffers.publish_input.struct_op_count = load;
+    buffers.publish_input.blocks.rows[0] = |scalar_body|::ScalarBlock {
         id: 1,
         op_count: load + 1,
         exit: |scalar_body|::ScalarExit::Return { edge: 1, value: 2 },
         ..
     };
-    bufs.publish_input.blocks.count = 1;
+    buffers.publish_input.blocks.count = 1;
     mutable key: [u8; 32];
     key[0] = 1;
-    bufs.publish_input.machines[0] = |canonical_publish|::PublishedMachineSpec {
+    buffers.publish_input.machines[0] = |canonical_publish|::PublishedMachineSpec {
         package_key: key,
         id: 1,
         name_start: name,
@@ -214,14 +214,14 @@ machine prepare_record(
         promises: |canonical_publish|::ScalarPromises { termination: true, .. },
         ..
     };
-    bufs.publish_input.machine_count = 1;
+    buffers.publish_input.machine_count = 1;
 }
 
 public machine test_record_jump_and_destination_agree_on_scalar_arity(
     bufs: @mutable RecordFieldTestBufs
 )
     satisfies RecordFieldTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     prepare_record(bufs, true);
@@ -271,7 +271,7 @@ public machine test_array_result_forwards_the_returned_registers_in_element_orde
     bufs: @mutable RecordFieldTestBufs
 )
     satisfies RecordFieldTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     mutable locals: |places|::LocalFields;
@@ -339,7 +339,7 @@ public machine test_whole_array_copy_snapshots_an_incoming_pointer_into_a_new_ho
     bufs: @mutable RecordFieldTestBufs
 )
     satisfies RecordFieldTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     mutable locals: |places|::LocalFields;
@@ -378,11 +378,11 @@ public machine test_whole_array_copy_snapshots_an_incoming_pointer_into_a_new_ho
         result: |scalar_body|::ScalarValue { id: 0, scalar_type: |scalar_body|::unit_result_type() },
         ..
     };
-    mutable args: [u64; 0];
+    mutable arguments: [u64; 0];
     let step: |places|::FieldStep = |places|::lower(
         @bufs.test_scalar_blocks.records,
         @bufs.test_record_rows[..],
-        @args[..],
+        @arguments[..],
         @mutable locals,
         @mutable bufs.lf_zext[..],
         @mutable bufs.lf_fields[..],
@@ -410,7 +410,7 @@ public machine test_reference_result_returns_the_pointer_and_reads_the_declared_
     bufs: @mutable RecordFieldTestBufs
 )
     satisfies RecordFieldTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     mutable locals: |places|::LocalFields;
@@ -475,7 +475,7 @@ public machine test_mutable_reference_passes_one_address_and_invalidates_incomin
     bufs: @mutable RecordFieldTestBufs
 )
     satisfies RecordFieldTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     mutable locals: |places|::LocalFields;
@@ -612,7 +612,7 @@ public machine test_mutable_record_preserves_packed_storage_and_signed_width(
     bufs: @mutable RecordFieldTestBufs
 )
     satisfies RecordFieldTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     bufs.test_scalar_blocks.records.count = 0;
@@ -706,7 +706,7 @@ public machine test_record_edges_assign_the_same_parameter_registers_from_differ
     bufs: @mutable RecordFieldTestBufs
 )
     satisfies RecordFieldTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     mutable locals: |places|::LocalFields;
@@ -818,7 +818,7 @@ public machine test_array_edge_transfers_the_backing_and_checks_the_extent(
     bufs: @mutable RecordFieldTestBufs
 )
     satisfies RecordFieldTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     mutable locals: |places|::LocalFields;
@@ -896,7 +896,7 @@ public machine test_explicit_record_validates_field_and_reaching_scalar(
     bufs: @mutable RecordFieldTestBufs
 )
     satisfies RecordFieldTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     prepare_record(bufs, true);
@@ -927,7 +927,7 @@ public machine test_owned_member_projects_only_within_the_selected_record(
     bufs: @mutable RecordFieldTestBufs
 )
     satisfies RecordFieldTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     prepare_record(bufs, true);
@@ -1009,7 +1009,7 @@ public machine test_record_copy_keeps_the_value_before_a_later_store(
     bufs: @mutable RecordFieldTestBufs
 )
     satisfies RecordFieldTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     prepare_record(bufs, true);
@@ -1062,7 +1062,7 @@ public machine test_copy_of_a_full_width_record_preserves_written_and_zero_field
     bufs: @mutable RecordFieldTestBufs
 )
     satisfies RecordFieldTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     prepare_record(bufs, false);
@@ -1127,7 +1127,7 @@ public machine test_observe_field_alignment_uses_the_checked_place(
     bufs: @mutable RecordFieldTestBufs
 )
     satisfies RecordFieldTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     prepare_record(bufs, true);
@@ -1175,7 +1175,7 @@ public machine test_address_queries_share_the_original_storage(
     bufs: @mutable RecordFieldTestBufs
 )
     satisfies RecordFieldTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     prepare_record(bufs, true);
@@ -1204,38 +1204,38 @@ public machine test_address_queries_share_the_original_storage(
     require_ok(!admit(bufs));
 
     machine compare_addresses(
-        bufs: @mutable RecordFieldTestBufs,
+        buffers: @mutable RecordFieldTestBufs,
         first: u64,
         segments: u32
     )
         requires first <= 3
         crashes? Trap
     {
-        bufs.publish_input.struct_args[0] = |canonical_publish|::PublishedStructArg {
+        buffers.publish_input.struct_args[0] = |canonical_publish|::PublishedStructArg {
             place_id: 1,
             access: |selectors|::ACCESS_SHARED_BORROW,
             seg_count: segments,
             ..
         };
-        bufs.publish_input.struct_args[1] = bufs.publish_input.struct_args[0];
-        bufs.publish_input.struct_args[1].seg_count = 0;
-        bufs.publish_input.struct_arg_count = 2;
-        bufs.publish_input.struct_ops[1] = |canonical_publish|::PublishedStructOp {
+        buffers.publish_input.struct_args[1] = buffers.publish_input.struct_args[0];
+        buffers.publish_input.struct_args[1].seg_count = 0;
+        buffers.publish_input.struct_arg_count = 2;
+        buffers.publish_input.struct_ops[1] = |canonical_publish|::PublishedStructOp {
             op_tag: |structural|::OP_STORAGE_ADDRESS,
             result_kind: |block_wire|::TAG_OP_RESULT_SCALAR,
             count_a: 1,
             ..
         };
-        bufs.publish_input.struct_ops[2] = bufs.publish_input.struct_ops[1];
-        bufs.publish_input.struct_ops[2].first_a = 1;
-        bufs.publish_input.struct_op_count = 3;
-        bufs.publish_input.ops[first].result.scalar_type = |scalar_body|::address_type();
-        bufs.publish_input.ops[first + 1] = bufs.publish_input.ops[first];
-        bufs.publish_input.ops[first + 1].id = first + 2;
-        bufs.publish_input.ops[first + 1].constant = 2;
-        bufs.publish_input.ops[first + 1].result.id = first + 1;
+        buffers.publish_input.struct_ops[2] = buffers.publish_input.struct_ops[1];
+        buffers.publish_input.struct_ops[2].first_a = 1;
+        buffers.publish_input.struct_op_count = 3;
+        buffers.publish_input.ops[first].result.scalar_type = |scalar_body|::address_type();
+        buffers.publish_input.ops[first + 1] = buffers.publish_input.ops[first];
+        buffers.publish_input.ops[first + 1].id = first + 2;
+        buffers.publish_input.ops[first + 1].constant = 2;
+        buffers.publish_input.ops[first + 1].result.id = first + 1;
         let equal: |scalar_body|::ScalarValue = |scalar_body|::ScalarValue { id: first + 2, scalar_type: |scalar_body|::boolean_type() };
-        bufs.publish_input.ops[first + 2] = |scalar_body|::ScalarOperation {
+        buffers.publish_input.ops[first + 2] = |scalar_body|::ScalarOperation {
             id: first + 3,
             kind: |scalar_body|::INTEGER_EQUAL,
             result: equal,
@@ -1243,11 +1243,11 @@ public machine test_address_queries_share_the_original_storage(
             right: first + 1,
             ..
         };
-        bufs.publish_input.op_count = first + 3;
-        bufs.publish_input.blocks.rows[0].op_count = first + 3;
-        bufs.publish_input.blocks.rows[0].exit = |scalar_body|::ScalarExit::Return { edge: 1, value: equal.id };
-        bufs.publish_input.machines[0].result = equal;
-        require_ok(admit_published(bufs, true));
+        buffers.publish_input.op_count = first + 3;
+        buffers.publish_input.blocks.rows[0].op_count = first + 3;
+        buffers.publish_input.blocks.rows[0].exit = |scalar_body|::ScalarExit::Return { edge: 1, value: equal.id };
+        buffers.publish_input.machines[0].result = equal;
+        require_ok(admit_published(buffers, true));
     }
 }
 
@@ -1255,7 +1255,7 @@ public machine test_narrow_record_fields_extend_the_stored_bits(
     bufs: @mutable RecordFieldTestBufs
 )
     satisfies RecordFieldTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     prepare_record(bufs, true);
@@ -1309,7 +1309,7 @@ public machine test_zeroed_local_field_requires_its_declared_place(
     bufs: @mutable RecordFieldTestBufs
 )
     satisfies RecordFieldTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     let word: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(64);
@@ -1359,16 +1359,16 @@ public machine test_zeroed_local_field_requires_its_declared_place(
 }
 
 machine move_read_to_successor(
-    bufs: @mutable RecordFieldTestBufs,
+    buffers: @mutable RecordFieldTestBufs,
     result: u64
 ) {
-    bufs.publish_input.machines[0].block_count = 2;
-    bufs.publish_input.blocks.count = 2;
-    bufs.publish_input.blocks.rows[0].op_count = 3;
-    bufs.publish_input.blocks.rows[0].exit = |scalar_body|::ScalarExit::Jump {
+    buffers.publish_input.machines[0].block_count = 2;
+    buffers.publish_input.blocks.count = 2;
+    buffers.publish_input.blocks.rows[0].op_count = 3;
+    buffers.publish_input.blocks.rows[0].exit = |scalar_body|::ScalarExit::Jump {
         successor: |scalar_body|::ScalarSuccessor { edge: 1, target: 2, .. }
     };
-    bufs.publish_input.blocks.rows[1] = |scalar_body|::ScalarBlock {
+    buffers.publish_input.blocks.rows[1] = |scalar_body|::ScalarBlock {
         id: 2,
         first_op: 3,
         op_count: 1,
@@ -1381,7 +1381,7 @@ public machine test_entry_store_reaches_a_later_record_read(
     bufs: @mutable RecordFieldTestBufs
 )
     satisfies RecordFieldTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     prepare_record(bufs, false);
@@ -1396,7 +1396,7 @@ public machine test_successor_store_reaches_a_record_read(
     bufs: @mutable RecordFieldTestBufs
 )
     satisfies RecordFieldTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     prepare_record(bufs, false);
@@ -1424,7 +1424,7 @@ public machine test_conditional_store_cannot_forward_across_a_bypass(
     bufs: @mutable RecordFieldTestBufs
 )
     satisfies RecordFieldTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     prepare_record(bufs, false);
@@ -1485,35 +1485,35 @@ public machine test_conditional_store_cannot_forward_across_a_bypass(
 }
 
 machine prepare_record_array(
-    bufs: @mutable RecordFieldTestBufs
+    buffers: @mutable RecordFieldTestBufs
 )
     crashes? Trap
 {
-    prepare_record(bufs, true);
-    bufs.publish_input.ops[6] = bufs.publish_input.ops[2];
-    bufs.publish_input.ops[6].id = 7;
-    bufs.publish_input.ops[6].result.id = 3;
-    bufs.publish_input.ops[6].constant = 4;
-    bufs.publish_input.struct_ops[4] = bufs.publish_input.struct_ops[1];
-    bufs.publish_input.struct_ops[4].id_a = 3;
-    bufs.publish_input.struct_ops[4].count_a = 1;
-    bufs.publish_input.path_segs[0] = |canonical_publish|::PublishedPathSeg { tag: |selectors|::SEG_FIXED_INDEX, u64_a: 1, .. };
-    bufs.publish_input.path_seg_count = 1;
-    bufs.publish_input.op_count = 2;
-    bufs.publish_input.struct_op_count = 1;
-    require_ok(|canonical_publish|::push_zeroed_storage(@mutable bufs.publish_input, 3, 1) == 2);
-    let array: u64 = |canonical_publish|::nominal_sequence_type(@mutable bufs.publish_input, 1, |canonical_publish|::NominalSequence::Array { length: 2 });
+    prepare_record(buffers, true);
+    buffers.publish_input.ops[6] = buffers.publish_input.ops[2];
+    buffers.publish_input.ops[6].id = 7;
+    buffers.publish_input.ops[6].result.id = 3;
+    buffers.publish_input.ops[6].constant = 4;
+    buffers.publish_input.struct_ops[4] = buffers.publish_input.struct_ops[1];
+    buffers.publish_input.struct_ops[4].id_a = 3;
+    buffers.publish_input.struct_ops[4].count_a = 1;
+    buffers.publish_input.path_segs[0] = |canonical_publish|::PublishedPathSeg { tag: |selectors|::SEG_FIXED_INDEX, u64_a: 1, .. };
+    buffers.publish_input.path_seg_count = 1;
+    buffers.publish_input.op_count = 2;
+    buffers.publish_input.struct_op_count = 1;
+    require_ok(|canonical_publish|::push_zeroed_storage(@mutable buffers.publish_input, 3, 1) == 2);
+    let array: u64 = |canonical_publish|::nominal_sequence_type(@mutable buffers.publish_input, 1, |canonical_publish|::NominalSequence::Array { length: 2 });
     require_ok(array == 2);
-    bufs.publish_input.struct_ids[0] = 2;
-    bufs.publish_input.struct_ids[1] = 1;
-    bufs.publish_input.struct_id_count = 2;
-    require_ok(|canonical_publish|::push_fixed_array(@mutable bufs.publish_input, 4, array, 0, 2) == 3);
+    buffers.publish_input.struct_ids[0] = 2;
+    buffers.publish_input.struct_ids[1] = 1;
+    buffers.publish_input.struct_id_count = 2;
+    require_ok(|canonical_publish|::push_fixed_array(@mutable buffers.publish_input, 4, array, 0, 2) == 3);
 
-    bufs.publish_input.ops[4] = bufs.publish_input.ops[0];
-    bufs.publish_input.ops[4].id = 5;
-    bufs.publish_input.ops[4].result.id = 2;
-    bufs.publish_input.ops[4].constant = 42;
-    bufs.publish_input.struct_ops[3] = |canonical_publish|::PublishedStructOp {
+    buffers.publish_input.ops[4] = buffers.publish_input.ops[0];
+    buffers.publish_input.ops[4].id = 5;
+    buffers.publish_input.ops[4].result.id = 2;
+    buffers.publish_input.ops[4].constant = 42;
+    buffers.publish_input.struct_ops[3] = |canonical_publish|::PublishedStructOp {
         op_tag: |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE,
         result_kind: |block_wire|::TAG_OP_RESULT_UNIT,
         id_a: 1,
@@ -1521,22 +1521,22 @@ machine prepare_record_array(
         id_c: 2,
         ..
     };
-    bufs.publish_input.ops[5] = bufs.publish_input.ops[2];
-    bufs.publish_input.ops[5].id = 6;
-    bufs.publish_input.ops[5].constant = 3;
-    bufs.publish_input.struct_op_count = 5;
-    bufs.publish_input.op_count = 7;
-    bufs.publish_input.blocks.rows[0].op_count = 7;
-    bufs.publish_input.blocks.rows[0].exit = |scalar_body|::ScalarExit::Return { edge: 1, value: 3 };
-    bufs.publish_input.machines[0].result.id = 3;
-    bufs.publish_input.machines[0].structural_place_count = 3;
+    buffers.publish_input.ops[5] = buffers.publish_input.ops[2];
+    buffers.publish_input.ops[5].id = 6;
+    buffers.publish_input.ops[5].constant = 3;
+    buffers.publish_input.struct_op_count = 5;
+    buffers.publish_input.op_count = 7;
+    buffers.publish_input.blocks.rows[0].op_count = 7;
+    buffers.publish_input.blocks.rows[0].exit = |scalar_body|::ScalarExit::Return { edge: 1, value: 3 };
+    buffers.publish_input.machines[0].result.id = 3;
+    buffers.publish_input.machines[0].structural_place_count = 3;
 }
 
 public machine test_array_snapshots_record_elements_before_a_later_store(
     bufs: @mutable RecordFieldTestBufs
 )
     satisfies RecordFieldTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     prepare_record_array(bufs);
@@ -1560,7 +1560,7 @@ public machine test_alignment_of_a_field_in_the_second_record(
     bufs: @mutable RecordFieldTestBufs
 )
     satisfies RecordFieldTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     prepare_record_array(bufs);
@@ -1598,7 +1598,7 @@ public machine test_array_projection_uses_the_declared_field_identity(
     bufs: @mutable RecordFieldTestBufs
 )
     satisfies RecordFieldTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     prepare_record_array(bufs);
@@ -1639,7 +1639,7 @@ public machine test_zeroed_array_projection_uses_literal_extent(
     bufs: @mutable RecordFieldTestBufs
 )
     satisfies RecordFieldTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     let word: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(64);
@@ -1661,7 +1661,7 @@ public machine test_array_alignment_uses_the_element_layout_without_a_load(
     bufs: @mutable RecordFieldTestBufs
 )
     satisfies RecordFieldTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     prepare_array(bufs, |scalar_body|::unsigned_type(32));
@@ -1689,7 +1689,7 @@ public machine test_empty_array_has_no_readable_index(
     bufs: @mutable RecordFieldTestBufs
 )
     satisfies RecordFieldTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     prepare_array_storage(bufs, |scalar_body|::unsigned_type(64), true);
@@ -1726,7 +1726,7 @@ public machine test_sum_membership_compares_the_incoming_discriminant(
     bufs: @mutable RecordFieldTestBufs
 )
     satisfies RecordFieldTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     mutable locals: |places|::LocalFields;
@@ -1839,7 +1839,7 @@ public machine test_array_argument_forwards_one_home_and_loads_a_fixed_element(
     bufs: @mutable RecordFieldTestBufs
 )
     satisfies RecordFieldTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     mutable locals: |places|::LocalFields;
@@ -1942,7 +1942,7 @@ public machine test_shared_view_forwards_backing_address_and_count_until_release
     bufs: @mutable RecordFieldTestBufs
 )
     satisfies RecordFieldTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     mutable locals: |places|::LocalFields;
@@ -2097,7 +2097,7 @@ public machine test_measured_read_uses_the_shared_pointer_and_loads_one_byte(
     bufs: @mutable RecordFieldTestBufs
 )
     satisfies RecordFieldTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     mutable locals: |places|::LocalFields;
@@ -2129,7 +2129,7 @@ public machine test_measured_read_uses_the_shared_pointer_and_loads_one_byte(
         @bufs.test_record_rows[..],
         @blocks[..]
     ));
-    mutable args: [u64; 0];
+    mutable arguments: [u64; 0];
     mutable read_rt_1: |scalar_body|::RuntimeIndex = |scalar_body|::RuntimeIndex {
         value: 3,
         carrier: |scalar_body|::unsigned_type(64),
@@ -2146,7 +2146,7 @@ public machine test_measured_read_uses_the_shared_pointer_and_loads_one_byte(
     require_ok(!|places|::lower(
         @bufs.test_scalar_blocks.records,
         @bufs.test_record_rows[..],
-        @args[..],
+        @arguments[..],
         @mutable locals,
         @mutable bufs.lf_zext[..],
         @mutable bufs.lf_fields[..],
@@ -2164,7 +2164,7 @@ public machine test_measured_read_uses_the_shared_pointer_and_loads_one_byte(
     let step: |places|::FieldStep = |places|::lower(
         @bufs.test_scalar_blocks.records,
         @bufs.test_record_rows[..],
-        @args[..],
+        @arguments[..],
         @mutable locals,
         @mutable bufs.lf_zext[..],
         @mutable bufs.lf_fields[..],
@@ -2194,7 +2194,7 @@ public machine test_runtime_array_read_binds_the_declared_index_and_extent(
     bufs: @mutable RecordFieldTestBufs
 )
     satisfies RecordFieldTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     let word: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(32);
@@ -2221,7 +2221,7 @@ public machine test_wide_array_keeps_its_address_and_all_stores(
     bufs: @mutable RecordFieldTestBufs
 )
     satisfies RecordFieldTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     let count: u64 = 1024;
@@ -2249,7 +2249,7 @@ public machine test_wide_array_keeps_its_address_and_all_stores(
     require_ok(bufs.ad_ops[end - 1].right_value_id == 1);
 
     machine initialize(
-        bufs: @mutable RecordFieldTestBufs,
+        buffers: @mutable RecordFieldTestBufs,
         arguments: @[u64],
         start: u64,
         copy: bool8
@@ -2264,33 +2264,33 @@ public machine test_wide_array_keeps_its_address_and_all_stores(
             ..
         };
         mutable locals: |places|::LocalFields;
-        bufs.lf_homes[0] = |places|::RecordHome { .. };
-        bufs.lf_homes[1] = |places|::RecordHome { .. };
-        bufs.lf_arrays[0] = |places|::ArrayHome { .. };
-        bufs.lf_arrays[1] = |places|::ArrayHome { .. };
+        buffers.lf_homes[0] = |places|::RecordHome { .. };
+        buffers.lf_homes[1] = |places|::RecordHome { .. };
+        buffers.lf_arrays[0] = |places|::ArrayHome { .. };
+        buffers.lf_arrays[1] = |places|::ArrayHome { .. };
         locals.next_register = count +| 1;
         locals.layout.frame_required[0] = !copy;
         locals.layout.array_elements[0] = |scalar_body|::unsigned_type(64);
         let constructed: |places|::FieldStep = |places|::lower(
-            @bufs.test_scalar_blocks.records,
-            @bufs.test_record_rows[..],
+            @buffers.test_scalar_blocks.records,
+            @buffers.test_record_rows[..],
             arguments,
             @mutable locals,
-            @mutable bufs.lf_zext[..],
-            @mutable bufs.lf_fields[..],
-            @mutable bufs.lf_homes[..],
-            @mutable bufs.lf_arrays[..],
+            @mutable buffers.lf_zext[..],
+            @mutable buffers.lf_fields[..],
+            @mutable buffers.lf_homes[..],
+            @mutable buffers.lf_arrays[..],
             operation,
             |scalar_body|::RuntimeIndex { .. },
             |abstract_ir|::SCALAR_TYPE_UNIT,
             true,
             start,
-            @bufs.bridge_workspace.input_program,
-            @mutable bufs.ad_ops[..]
+            @buffers.bridge_workspace.input_program,
+            @mutable buffers.ad_ops[..]
         );
         let outcome: |places|::FieldStep = match {
             !copy || !constructed.ok -> constructed,
-            constructed.next_dest != start || bufs.lf_homes[0].address != 0 -> |places|::FieldStep { .. },
+            constructed.next_dest != start || buffers.lf_homes[0].address != 0 -> |places|::FieldStep { .. },
             _ -> {
                 locals.layout.frame_required[1] = true;
                 locals.layout.array_elements[1] = locals.layout.array_elements[0];
@@ -2303,21 +2303,21 @@ public machine test_wide_array_keeps_its_address_and_all_stores(
                     ..
                 };
                 |places|::lower(
-                    @bufs.test_scalar_blocks.records,
-                    @bufs.test_record_rows[..],
+                    @buffers.test_scalar_blocks.records,
+                    @buffers.test_record_rows[..],
                     arguments,
                     @mutable locals,
-                    @mutable bufs.lf_zext[..],
-                    @mutable bufs.lf_fields[..],
-                    @mutable bufs.lf_homes[..],
-                    @mutable bufs.lf_arrays[..],
+                    @mutable buffers.lf_zext[..],
+                    @mutable buffers.lf_fields[..],
+                    @mutable buffers.lf_homes[..],
+                    @mutable buffers.lf_arrays[..],
                     transfer,
                     |scalar_body|::RuntimeIndex { .. },
                     |abstract_ir|::SCALAR_TYPE_UNIT,
                     true,
                     start,
-                    @bufs.bridge_workspace.input_program,
-                    @mutable bufs.ad_ops[..]
+                    @buffers.bridge_workspace.input_program,
+                    @mutable buffers.ad_ops[..]
                 )
             }
         };
@@ -2345,7 +2345,7 @@ public machine test_explicit_array_projects_the_ordered_scalar_values(
     bufs: @mutable RecordFieldTestBufs
 )
     satisfies RecordFieldTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     prepare_array_storage(bufs, |scalar_body|::unsigned_type(64), true);
@@ -2371,14 +2371,14 @@ public machine test_explicit_array_projects_the_ordered_scalar_values(
 }
 
 machine prepare_record_with_array(
-    bufs: @mutable RecordFieldTestBufs
+    buffers: @mutable RecordFieldTestBufs
 )
     crashes? Trap
 {
-    prepare_array_storage(bufs, |scalar_body|::unsigned_type(64), true);
-    let owner: u64 = |canonical_publish|::push_name_bytes(@mutable bufs.publish_input, "root::Row");
-    let name: u64 = |canonical_publish|::push_name_bytes(@mutable bufs.publish_input, "tag");
-    bufs.publish_input.structural_types[2] = |canonical_publish|::PublishedStructuralTypeSpec {
+    prepare_array_storage(buffers, |scalar_body|::unsigned_type(64), true);
+    let owner: u64 = |canonical_publish|::push_name_bytes(@mutable buffers.publish_input, "root::Row");
+    let name: u64 = |canonical_publish|::push_name_bytes(@mutable buffers.publish_input, "tag");
+    buffers.publish_input.structural_types[2] = |canonical_publish|::PublishedStructuralTypeSpec {
         id: 3,
         name_start: owner,
         name_len: 9,
@@ -2389,8 +2389,8 @@ machine prepare_record_with_array(
         field_count: 1,
         ..
     };
-    bufs.publish_input.structural_type_count = 3;
-    bufs.publish_input.structural_fields[0] = |canonical_publish|::PublishedStructuralField {
+    buffers.publish_input.structural_type_count = 3;
+    buffers.publish_input.structural_fields[0] = |canonical_publish|::PublishedStructuralField {
         id: 1,
         name_start: name,
         name_len: 3,
@@ -2398,42 +2398,42 @@ machine prepare_record_with_array(
         field_type: |canonical_publish|::field_type_structural(2),
         ..
     };
-    bufs.publish_input.structural_field_count = 1;
-    bufs.publish_input.struct_args[0] = |canonical_publish|::PublishedStructArg { place_id: 1, access: 1, .. };
-    bufs.publish_input.struct_arg_count = 1;
-    bufs.publish_input.record_field_inits[0] = |canonical_publish|::PublishedRecordFieldInit {
+    buffers.publish_input.structural_field_count = 1;
+    buffers.publish_input.struct_args[0] = |canonical_publish|::PublishedStructArg { place_id: 1, access: 1, .. };
+    buffers.publish_input.struct_arg_count = 1;
+    buffers.publish_input.record_field_inits[0] = |canonical_publish|::PublishedRecordFieldInit {
         field_id: 1,
         value_tag: |structural|::RECORD_FIELD_STRUCTURAL,
         ..
     };
-    bufs.publish_input.record_field_init_count = 1;
-    bufs.publish_input.op_count = 3;
-    bufs.publish_input.struct_op_count = 1;
-    require_ok(|canonical_publish|::push_constructor(@mutable bufs.publish_input, 4, 3, 0, 0, 1) == 2);
-    bufs.publish_input.path_segs[1] = bufs.publish_input.path_segs[0];
-    bufs.publish_input.path_segs[0] = |canonical_publish|::PublishedPathSeg { tag: |selectors|::SEG_FIELD, u64_a: 1, .. };
-    bufs.publish_input.path_seg_count = 2;
+    buffers.publish_input.record_field_init_count = 1;
+    buffers.publish_input.op_count = 3;
+    buffers.publish_input.struct_op_count = 1;
+    require_ok(|canonical_publish|::push_constructor(@mutable buffers.publish_input, 4, 3, 0, 0, 1) == 2);
+    buffers.publish_input.path_segs[1] = buffers.publish_input.path_segs[0];
+    buffers.publish_input.path_segs[0] = |canonical_publish|::PublishedPathSeg { tag: |selectors|::SEG_FIELD, u64_a: 1, .. };
+    buffers.publish_input.path_seg_count = 2;
 }
 
 machine prepare_array_field_copy(
-    bufs: @mutable RecordFieldTestBufs,
+    buffers: @mutable RecordFieldTestBufs,
     result_type: u64
 )
     crashes? Trap
 {
-    prepare_record_with_array(bufs);
-    let result_value: |scalar_body|::ScalarValue = bufs.publish_input.machines[0].result;
-    require_ok(|canonical_publish|::push_field_copy(@mutable bufs.publish_input, 5, result_type, 2, 0, 1, 1) == 3);
-    require_ok(|canonical_publish|::push_indexed_scalar_read(@mutable bufs.publish_input, 6, 3, 1, result_value) == true);
-    bufs.publish_input.blocks.rows[0].op_count = 6;
-    bufs.publish_input.machines[0].structural_place_count = 3;
+    prepare_record_with_array(buffers);
+    let result_value: |scalar_body|::ScalarValue = buffers.publish_input.machines[0].result;
+    require_ok(|canonical_publish|::push_field_copy(@mutable buffers.publish_input, 5, result_type, 2, 0, 1, 1) == 3);
+    require_ok(|canonical_publish|::push_indexed_scalar_read(@mutable buffers.publish_input, 6, 3, 1, result_value) == true);
+    buffers.publish_input.blocks.rows[0].op_count = 6;
+    buffers.publish_input.machines[0].structural_place_count = 3;
 }
 
 public machine test_copy_of_an_array_field_preserves_its_element_order(
     bufs: @mutable RecordFieldTestBufs
 )
     satisfies RecordFieldTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     prepare_array_field_copy(bufs, 2);
@@ -2456,7 +2456,7 @@ public machine test_array_field_projects_the_original_element_value(
     bufs: @mutable RecordFieldTestBufs
 )
     satisfies RecordFieldTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     prepare_record_with_array(bufs);
@@ -2489,7 +2489,7 @@ public machine test_branch_array_dominates_its_reads(
     bufs: @mutable RecordFieldTestBufs
 )
     satisfies RecordFieldTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     prepare_array(bufs, |scalar_body|::unsigned_type(64));
@@ -2537,14 +2537,14 @@ public machine test_branch_array_dominates_its_reads(
     check_paths(bufs);
 
     machine check_paths(
-        bufs: @mutable RecordFieldTestBufs
+        buffers: @mutable RecordFieldTestBufs
     )
         crashes? Trap
     {
-        bufs.publish_input.blocks.rows[0].exit = branch(2);
-        require_ok(admit_published(bufs, true));
-        bufs.publish_input.blocks.rows[0].exit = branch(3);
-        require_ok(!admit_published(bufs, true));
+        buffers.publish_input.blocks.rows[0].exit = branch(2);
+        require_ok(admit_published(buffers, true));
+        buffers.publish_input.blocks.rows[0].exit = branch(3);
+        require_ok(!admit_published(buffers, true));
     }
 
     machine branch(
@@ -2559,82 +2559,82 @@ public machine test_branch_array_dominates_its_reads(
 }
 
 machine prepare_array(
-    bufs: @mutable RecordFieldTestBufs,
+    buffers: @mutable RecordFieldTestBufs,
     word: |scalar_body|::ScalarType
 )
     crashes? Trap
 {
-    prepare_array_storage(bufs, word, false);
+    prepare_array_storage(buffers, word, false);
 }
 
 machine prepare_array_storage(
-    bufs: @mutable RecordFieldTestBufs,
+    buffers: @mutable RecordFieldTestBufs,
     word: |scalar_body|::ScalarType,
     explicit: bool8
 )
     crashes? Trap
 {
-    |canonical_publish|::reset_publish_input(@mutable bufs.publish_input);
-    publish_array_read(bufs, word, explicit);
+    |canonical_publish|::reset_publish_input(@mutable buffers.publish_input);
+    publish_array_read(buffers, word, explicit);
 }
 
 machine publish_array_read(
-    bufs: @mutable RecordFieldTestBufs,
+    buffers: @mutable RecordFieldTestBufs,
     word: |scalar_body|::ScalarType,
     explicit: bool8
 )
     crashes? Trap
 {
-    let name: u64 = |canonical_publish|::push_name_bytes(@mutable bufs.publish_input, "root::main");
+    let name: u64 = |canonical_publish|::push_name_bytes(@mutable buffers.publish_input, "root::main");
     let extent: u64 = match explicit {
         true -> 2,
         false -> 257
     };
-    let array: u64 = |canonical_publish|::scalar_storage_type(@mutable bufs.publish_input, word, true, extent);
+    let array: u64 = |canonical_publish|::scalar_storage_type(@mutable buffers.publish_input, word, true, extent);
     require_ok(array != 0);
     match explicit {
         true -> {
-            bufs.publish_input.ops[0] = |scalar_body|::ScalarOperation {
+            buffers.publish_input.ops[0] = |scalar_body|::ScalarOperation {
                 id: 1,
                 result: |scalar_body|::ScalarValue { id: 1, scalar_type: word },
                 kind: |scalar_body|::INTEGER_CONSTANT,
                 constant: 7,
                 ..
             };
-            bufs.publish_input.ops[1] = bufs.publish_input.ops[0];
-            bufs.publish_input.ops[1].id = 2;
-            bufs.publish_input.ops[1].result.id = 2;
-            bufs.publish_input.ops[1].constant = 13;
-            bufs.publish_input.op_count = 2;
+            buffers.publish_input.ops[1] = buffers.publish_input.ops[0];
+            buffers.publish_input.ops[1].id = 2;
+            buffers.publish_input.ops[1].result.id = 2;
+            buffers.publish_input.ops[1].constant = 13;
+            buffers.publish_input.op_count = 2;
             // Reverse the producer order to distinguish value IDs from indices.
-            bufs.publish_input.struct_ids[0] = 2;
-            bufs.publish_input.struct_ids[1] = 1;
-            bufs.publish_input.struct_id_count = 2;
-            require_ok(|canonical_publish|::push_fixed_array(@mutable bufs.publish_input, 3, array, 0, 2) == 1);
+            buffers.publish_input.struct_ids[0] = 2;
+            buffers.publish_input.struct_ids[1] = 1;
+            buffers.publish_input.struct_id_count = 2;
+            require_ok(|canonical_publish|::push_fixed_array(@mutable buffers.publish_input, 3, array, 0, 2) == 1);
         },
         false -> {
-            require_ok(|canonical_publish|::push_zeroed_storage(@mutable bufs.publish_input, 1, array) == 1);
+            require_ok(|canonical_publish|::push_zeroed_storage(@mutable buffers.publish_input, 1, array) == 1);
         }
     };
-    let value: |scalar_body|::ScalarValue = |scalar_body|::ScalarValue { id: bufs.publish_input.op_count, scalar_type: word };
+    let value: |scalar_body|::ScalarValue = |scalar_body|::ScalarValue { id: buffers.publish_input.op_count, scalar_type: word };
     require_ok(value.id <= 3 && extent > 0);
     let read: u64 = value.id + 1;
     // Stage 07 appends the projection before publishing a read of its segment range.
-    bufs.publish_input.path_segs[0] = |canonical_publish|::PublishedPathSeg { tag: |selectors|::SEG_FIXED_INDEX, u64_a: extent - 1, .. };
-    bufs.publish_input.path_seg_count = 1;
-    require_ok(!|canonical_publish|::push_indexed_scalar_read(@mutable bufs.publish_input, read, 1, 1, value));
-    require_ok(|canonical_publish|::push_indexed_scalar_read(@mutable bufs.publish_input, read, 1, 0, value) == true);
-    bufs.publish_input.entry = |semantic_prefix|::CallableEntry::Machine { id: 1 };
-    bufs.publish_input.blocks.rows[0] = |scalar_body|::ScalarBlock {
+    buffers.publish_input.path_segs[0] = |canonical_publish|::PublishedPathSeg { tag: |selectors|::SEG_FIXED_INDEX, u64_a: extent - 1, .. };
+    buffers.publish_input.path_seg_count = 1;
+    require_ok(!|canonical_publish|::push_indexed_scalar_read(@mutable buffers.publish_input, read, 1, 1, value));
+    require_ok(|canonical_publish|::push_indexed_scalar_read(@mutable buffers.publish_input, read, 1, 0, value) == true);
+    buffers.publish_input.entry = |semantic_prefix|::CallableEntry::Machine { id: 1 };
+    buffers.publish_input.blocks.rows[0] = |scalar_body|::ScalarBlock {
         id: 1,
         op_count: read,
         exit: |scalar_body|::ScalarExit::Return { edge: 1, value: value.id },
         ..
     };
-    bufs.publish_input.blocks.count = 1;
+    buffers.publish_input.blocks.count = 1;
     mutable key: [u8; 32];
     key[0] = 1;
-    bufs.publish_input.machines[0] = |canonical_publish|::PublishedMachineSpec {
+    buffers.publish_input.machines[0] = |canonical_publish|::PublishedMachineSpec {
         package_key: key,
         id: 1,
         name_start: name,
@@ -2646,14 +2646,14 @@ machine publish_array_read(
         promises: |canonical_publish|::ScalarPromises { termination: true, .. },
         ..
     };
-    bufs.publish_input.machine_count = 1;
+    buffers.publish_input.machine_count = 1;
 }
 
 public machine test_zeroed_array_requires_cleanup_on_element_and_array(
     bufs: @mutable RecordFieldTestBufs
 )
     satisfies RecordFieldTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     prepare_array(bufs, |scalar_body|::unsigned_type(64));
@@ -2677,7 +2677,7 @@ public machine test_projected_read_uses_the_program_operation_limit(
     bufs: @mutable RecordFieldTestBufs
 )
     satisfies RecordFieldTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     // Reuse the decoded establishment and read after earlier machines
@@ -2691,15 +2691,15 @@ public machine test_projected_read_uses_the_program_operation_limit(
     );
     require_ok(rewire.ok && rewire.written > 0 && rewire.written <= bufs.psiart_bytes.length);
     mutable machines: [|scalar_inspection|::MachineSummary; 4];
-    mutable params: [|scalar_body|::ScalarValue; 0] = [];
-    mutable ops: [|scalar_body|::ScalarOperation; 2];
-    mutable empty_args: [u64; 0] = [];
+    mutable parameters: [|scalar_body|::ScalarValue; 0] = [];
+    mutable operations: [|scalar_body|::ScalarOperation; 2];
+    mutable empty_arguments: [u64; 0] = [];
     mutable block_rows: [|scalar_body|::ScalarBlock; 32];
-    mutable block_params: [|scalar_body|::ScalarValue; 32];
+    mutable block_parameters: [|scalar_body|::ScalarValue; 32];
     mutable block_literals: [u8; 64];
     mutable proof_rows: [[u64; 4]; 16];
-    mutable decl_scratch: [u8; 4096];
-    mutable goals: [|op_ev|::GoalLink; 64];
+    mutable declaration_scratch: [u8; 4096];
+    mutable goals: [|operation_evidence|::GoalLink; 64];
     mutable types: [u32; 64];
     mutable graph_rows: [|scope|::GraphMachine; 16];
     mutable rl_places: [|retained|::Place; 64];
@@ -2713,11 +2713,11 @@ public machine test_projected_read_uses_the_program_operation_limit(
                 |closed_module|::default_load_limits(),
                 "linux_x86_64",
                 @mutable machines[..],
-                @mutable params[..],
-                @mutable ops[..],
-                @mutable empty_args[..],
+                @mutable parameters[..],
+                @mutable operations[..],
+                @mutable empty_arguments[..],
                 @mutable block_rows[..],
-                @mutable block_params[..],
+                @mutable block_parameters[..],
                 @mutable block_literals[..],
                 @mutable bufs.test_record_rows[..],
                 @mutable proof_rows[..],
@@ -2726,7 +2726,7 @@ public machine test_projected_read_uses_the_program_operation_limit(
                 true,
                 @mutable bufs.ids[..],
                 @mutable bufs.inspection,
-                @mutable decl_scratch[..],
+                @mutable declaration_scratch[..],
                 @mutable goals[..],
                 @mutable types[..],
                 @mutable graph_rows[..],
@@ -2746,13 +2746,13 @@ public machine test_projected_read_uses_the_program_operation_limit(
     let established: |places|::FieldStep = |places|::lower(
         @bufs.test_scalar_blocks.records,
         @bufs.test_record_rows[..],
-        @empty_args[..],
+        @empty_arguments[..],
         @mutable locals,
         @mutable bufs.lf_zext[..],
         @mutable bufs.lf_fields[..],
         @mutable bufs.lf_homes[..],
         @mutable bufs.lf_arrays[..],
-        ops[0],
+        operations[0],
         |scalar_body|::RuntimeIndex { .. },
         |abstract_ir|::SCALAR_TYPE_UNIT,
         true,
@@ -2761,17 +2761,17 @@ public machine test_projected_read_uses_the_program_operation_limit(
         @mutable bufs.ad_ops[..]
     );
     require_ok(established.ok && established.next_dest == start);
-    ops[1].result.id = |abstract_ir|::MAX_ABSTRACT_VREGS - 1;
+    operations[1].result.id = |abstract_ir|::MAX_ABSTRACT_VREGS - 1;
     let last: |places|::FieldStep = |places|::lower(
         @bufs.test_scalar_blocks.records,
         @bufs.test_record_rows[..],
-        @empty_args[..],
+        @empty_arguments[..],
         @mutable locals,
         @mutable bufs.lf_zext[..],
         @mutable bufs.lf_fields[..],
         @mutable bufs.lf_homes[..],
         @mutable bufs.lf_arrays[..],
-        ops[1],
+        operations[1],
         |scalar_body|::RuntimeIndex { .. },
         |abstract_ir|::SCALAR_TYPE_U64,
         true,
@@ -2784,13 +2784,13 @@ public machine test_projected_read_uses_the_program_operation_limit(
     let over: |places|::FieldStep = |places|::lower(
         @bufs.test_scalar_blocks.records,
         @bufs.test_record_rows[..],
-        @empty_args[..],
+        @empty_arguments[..],
         @mutable locals,
         @mutable bufs.lf_zext[..],
         @mutable bufs.lf_fields[..],
         @mutable bufs.lf_homes[..],
         @mutable bufs.lf_arrays[..],
-        ops[1],
+        operations[1],
         |scalar_body|::RuntimeIndex { .. },
         |abstract_ir|::SCALAR_TYPE_U64,
         true,
@@ -2799,17 +2799,17 @@ public machine test_projected_read_uses_the_program_operation_limit(
         @mutable bufs.ad_ops[..]
     );
     require_ok(!over.ok && over.next_dest == capacity);
-    ops[1].result.id = |abstract_ir|::MAX_ABSTRACT_VREGS;
+    operations[1].result.id = |abstract_ir|::MAX_ABSTRACT_VREGS;
     let invalid: |places|::FieldStep = |places|::lower(
         @bufs.test_scalar_blocks.records,
         @bufs.test_record_rows[..],
-        @empty_args[..],
+        @empty_arguments[..],
         @mutable locals,
         @mutable bufs.lf_zext[..],
         @mutable bufs.lf_fields[..],
         @mutable bufs.lf_homes[..],
         @mutable bufs.lf_arrays[..],
-        ops[1],
+        operations[1],
         |scalar_body|::RuntimeIndex { .. },
         |abstract_ir|::SCALAR_TYPE_U64,
         true,
@@ -2824,7 +2824,7 @@ public machine test_array_uses_its_own_scalar_declaration(
     bufs: @mutable RecordFieldTestBufs
 )
     satisfies RecordFieldTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     |canonical_publish|::reset_publish_input(@mutable bufs.publish_input);
@@ -2846,7 +2846,7 @@ public machine test_zeroed_array_projection_preserves_element_type(
     bufs: @mutable RecordFieldTestBufs
 )
     satisfies RecordFieldTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     prepare_array(bufs, |scalar_body|::signed_type(8));
@@ -2862,40 +2862,40 @@ public machine test_zeroed_array_projection_preserves_element_type(
 }
 
 machine admit(
-    bufs: @mutable RecordFieldTestBufs
+    buffers: @mutable RecordFieldTestBufs
 ) -> bool8
     crashes? Trap
 {
-    admit_published(bufs, false)
+    admit_published(buffers, false)
 }
 
 machine admit_published(
-    bufs: @mutable RecordFieldTestBufs,
+    buffers: @mutable RecordFieldTestBufs,
     require_publication: bool8
 ) -> bool8
     crashes? Trap
 {
     let wire: |canonical_publish|::CanonicalPublishResult = |canonical_publish|::publish_canonical_psiart_v4(
-        @bufs.publish_input,
-        @mutable bufs.publish_scratch,
-        @mutable bufs.psiart_bytes[..]
+        @buffers.publish_input,
+        @mutable buffers.publish_scratch,
+        @mutable buffers.psiart_bytes[..]
     );
-    let published: bool8 = wire.ok && wire.written > 0 && wire.written <= bufs.psiart_bytes.length;
+    let published: bool8 = wire.ok && wire.written > 0 && wire.written <= buffers.psiart_bytes.length;
     require_ok(!require_publication || published);
     let outcome: bool8 = match published {
         false -> false,
         true -> {
             let compiled: |driver|::CanonicalNativeResult = |psiart_bridge|::compile_saved_psi_with_ad(
-                @bufs.psiart_bytes[..wire.written],
+                @buffers.psiart_bytes[..wire.written],
                 |psiart_bridge|::saved_psi_request(|target_profile_mod|::PROFILE_LINUX_X64),
-                @mutable bufs.bridge_workspace,
-                @mutable bufs.image_output[..],
-                @mutable bufs.ids[..],
-                @mutable bufs.inspection,
-                @mutable bufs.ad_bindings[..],
-                @mutable bufs.ad_arg_vals[..],
-                @mutable bufs.ad_blks[..],
-                @mutable bufs.ad_ops[..]
+                @mutable buffers.bridge_workspace,
+                @mutable buffers.image_output[..],
+                @mutable buffers.ids[..],
+                @mutable buffers.inspection,
+                @mutable buffers.ad_bindings[..],
+                @mutable buffers.ad_arg_vals[..],
+                @mutable buffers.ad_blks[..],
+                @mutable buffers.ad_ops[..]
             );
             compiled.admitted && compiled.image_byte_length > 0
         }
@@ -2904,19 +2904,19 @@ machine admit_published(
 }
 
 machine prepare_case(
-    bufs: @mutable RecordFieldTestBufs
+    buffers: @mutable RecordFieldTestBufs
 )
     crashes? Trap
 {
-    |canonical_publish|::reset_publish_input(@mutable bufs.publish_input);
-    let name: u64 = |canonical_publish|::push_name_bytes(@mutable bufs.publish_input, "root::main");
-    let owner: u64 = |canonical_publish|::push_name_bytes(@mutable bufs.publish_input, "root::Item");
-    let field: u64 = |canonical_publish|::push_name_bytes(@mutable bufs.publish_input, "n");
-    let empty_name: u64 = |canonical_publish|::push_name_bytes(@mutable bufs.publish_input, "Empty");
-    let count_name: u64 = |canonical_publish|::push_name_bytes(@mutable bufs.publish_input, "Count");
+    |canonical_publish|::reset_publish_input(@mutable buffers.publish_input);
+    let name: u64 = |canonical_publish|::push_name_bytes(@mutable buffers.publish_input, "root::main");
+    let owner: u64 = |canonical_publish|::push_name_bytes(@mutable buffers.publish_input, "root::Item");
+    let field: u64 = |canonical_publish|::push_name_bytes(@mutable buffers.publish_input, "n");
+    let empty_name: u64 = |canonical_publish|::push_name_bytes(@mutable buffers.publish_input, "Empty");
+    let count_name: u64 = |canonical_publish|::push_name_bytes(@mutable buffers.publish_input, "Count");
     let word: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(64);
-    bufs.publish_input.entry = |semantic_prefix|::CallableEntry::Machine { id: 1 };
-    bufs.publish_input.structural_types[0] = |canonical_publish|::PublishedStructuralTypeSpec {
+    buffers.publish_input.entry = |semantic_prefix|::CallableEntry::Machine { id: 1 };
+    buffers.publish_input.structural_types[0] = |canonical_publish|::PublishedStructuralTypeSpec {
         id: 1,
         name_start: owner,
         name_len: 10,
@@ -2927,8 +2927,8 @@ machine prepare_case(
         case_count: 2,
         ..
     };
-    bufs.publish_input.structural_type_count = 1;
-    bufs.publish_input.structural_fields[0] = |canonical_publish|::PublishedStructuralField {
+    buffers.publish_input.structural_type_count = 1;
+    buffers.publish_input.structural_fields[0] = |canonical_publish|::PublishedStructuralField {
         id: 7,
         name_start: field,
         name_len: 1,
@@ -2939,42 +2939,42 @@ machine prepare_case(
         }),
         ..
     };
-    bufs.publish_input.structural_field_count = 1;
-    bufs.publish_input.structural_cases[0] = |canonical_publish|::PublishedStructuralCase { id: 3, name_start: empty_name, name_len: 5, .. };
-    bufs.publish_input.structural_cases[1] = |canonical_publish|::PublishedStructuralCase {
+    buffers.publish_input.structural_field_count = 1;
+    buffers.publish_input.structural_cases[0] = |canonical_publish|::PublishedStructuralCase { id: 3, name_start: empty_name, name_len: 5, .. };
+    buffers.publish_input.structural_cases[1] = |canonical_publish|::PublishedStructuralCase {
         id: 5,
         name_start: count_name,
         name_len: 5,
         field_count: 1,
         ..
     };
-    bufs.publish_input.structural_case_count = 2;
-    bufs.publish_input.ops[0] = |scalar_body|::ScalarOperation {
+    buffers.publish_input.structural_case_count = 2;
+    buffers.publish_input.ops[0] = |scalar_body|::ScalarOperation {
         id: 1,
         result: |scalar_body|::ScalarValue { id: 1, scalar_type: word },
         kind: |scalar_body|::INTEGER_CONSTANT,
         constant: 42,
         ..
     };
-    bufs.publish_input.op_count = 1;
-    bufs.publish_input.record_field_inits[0] = |canonical_publish|::PublishedRecordFieldInit {
+    buffers.publish_input.op_count = 1;
+    buffers.publish_input.record_field_inits[0] = |canonical_publish|::PublishedRecordFieldInit {
         field_id: 7,
         value_tag: |structural|::RECORD_FIELD_SCALAR,
         scalar_value: 1,
         ..
     };
-    bufs.publish_input.record_field_init_count = 1;
-    require_ok(|canonical_publish|::push_constructor(@mutable bufs.publish_input, 2, 1, 5, 0, 1) == 1);
-    bufs.publish_input.blocks.rows[0] = |scalar_body|::ScalarBlock {
+    buffers.publish_input.record_field_init_count = 1;
+    require_ok(|canonical_publish|::push_constructor(@mutable buffers.publish_input, 2, 1, 5, 0, 1) == 1);
+    buffers.publish_input.blocks.rows[0] = |scalar_body|::ScalarBlock {
         id: 1,
         op_count: 2,
         exit: |scalar_body|::ScalarExit::ReturnUnit { edge: 1 },
         ..
     };
-    bufs.publish_input.blocks.count = 1;
+    buffers.publish_input.blocks.count = 1;
     mutable key: [u8; 32];
     key[0] = 1;
-    bufs.publish_input.machines[0] = |canonical_publish|::PublishedMachineSpec {
+    buffers.publish_input.machines[0] = |canonical_publish|::PublishedMachineSpec {
         package_key: key,
         id: 1,
         name_start: name,
@@ -2986,17 +2986,17 @@ machine prepare_case(
         promises: |canonical_publish|::ScalarPromises { termination: true, .. },
         ..
     };
-    bufs.publish_input.machine_count = 1;
-    bufs.publish_input.block_exts[0] = |canonical_publish|::PublishedBlockExt {
+    buffers.publish_input.machine_count = 1;
+    buffers.publish_input.block_exts[0] = |canonical_publish|::PublishedBlockExt {
         block_slot: 0,
         has_cleanup_override: true,
         cleanup_count: 1,
         ..
     };
-    bufs.publish_input.block_ext_count = 1;
-    bufs.publish_input.machines[0].block_ext_count = 1;
-    bufs.publish_input.cleanup_actions[0] = |canonical_publish|::PublishedCleanupAction { tag: 1, place_id: 1, .. };
-    bufs.publish_input.cleanup_action_count = 1;
+    buffers.publish_input.block_ext_count = 1;
+    buffers.publish_input.machines[0].block_ext_count = 1;
+    buffers.publish_input.cleanup_actions[0] = |canonical_publish|::PublishedCleanupAction { tag: 1, place_id: 1, .. };
+    buffers.publish_input.cleanup_action_count = 1;
 }
 
 // The case identity and its own field roster determine the payload.
@@ -3005,7 +3005,7 @@ public machine test_case_uses_only_the_selected_payload(
     bufs: @mutable RecordFieldTestBufs
 )
     satisfies RecordFieldTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     prepare_case(bufs);
@@ -3043,38 +3043,38 @@ public machine test_case_uses_only_the_selected_payload(
 // The second operation result becomes a vacant home for the first.
 // The jump out of its block must discharge that destination exactly once.
 machine finish_owned_move(
-    bufs: @mutable RecordFieldTestBufs
+    buffers: @mutable RecordFieldTestBufs
 ) {
-    bufs.publish_input.struct_ops[1] = |canonical_publish|::PublishedStructOp {
+    buffers.publish_input.struct_ops[1] = |canonical_publish|::PublishedStructOp {
         op_tag: |structural|::OP_ESTABLISH_STRUCTURAL_LOCAL,
         result_kind: |block_wire|::TAG_OP_RESULT_STRUCTURAL,
         result_idx: 1,
         ..
     };
     // StoreStructuralField(Vacant), no projections, Owned access.
-    bufs.publish_input.struct_args[0] = |canonical_publish|::PublishedStructArg { place_id: 1, access: 1, .. };
-    bufs.publish_input.struct_arg_count = 1;
-    bufs.publish_input.struct_ops[2] = |canonical_publish|::PublishedStructOp {
+    buffers.publish_input.struct_args[0] = |canonical_publish|::PublishedStructArg { place_id: 1, access: 1, .. };
+    buffers.publish_input.struct_arg_count = 1;
+    buffers.publish_input.struct_ops[2] = |canonical_publish|::PublishedStructOp {
         op_tag: 78,
         result_kind: |block_wire|::TAG_OP_RESULT_UNIT,
         id_a: 2,
         count_b: 1,
         ..
     };
-    bufs.publish_input.struct_op_count = 3;
+    buffers.publish_input.struct_op_count = 3;
     let unit: |scalar_body|::ScalarValue = |scalar_body|::ScalarValue { id: 0, scalar_type: |scalar_body|::unit_result_type() };
-    bufs.publish_input.ops[3] = |scalar_body|::ScalarOperation {
+    buffers.publish_input.ops[3] = |scalar_body|::ScalarOperation {
         id: 4,
         result: unit,
         kind: |canonical_publish|::OP_STRUCTURAL_DISPATCH,
         constant: 2,
         ..
     };
-    bufs.publish_input.op_count = 4;
-    bufs.publish_input.blocks.rows[0].exit = |scalar_body|::ScalarExit::Jump {
+    buffers.publish_input.op_count = 4;
+    buffers.publish_input.blocks.rows[0].exit = |scalar_body|::ScalarExit::Jump {
         successor: |scalar_body|::ScalarSuccessor { edge: 1, target: 2, .. }
     };
-    bufs.publish_input.blocks.rows[1] = |scalar_body|::ScalarBlock {
+    buffers.publish_input.blocks.rows[1] = |scalar_body|::ScalarBlock {
         id: 2,
         first_op: 2,
         op_count: 2,
@@ -3083,48 +3083,48 @@ machine finish_owned_move(
         },
         ..
     };
-    bufs.publish_input.blocks.rows[2] = |scalar_body|::ScalarBlock {
+    buffers.publish_input.blocks.rows[2] = |scalar_body|::ScalarBlock {
         id: 3,
         first_op: 4,
         exit: |scalar_body|::ScalarExit::ReturnUnit { edge: 3 },
         ..
     };
-    bufs.publish_input.blocks.count = 3;
-    bufs.publish_input.block_exts[0] = |canonical_publish|::PublishedBlockExt {
+    buffers.publish_input.blocks.count = 3;
+    buffers.publish_input.block_exts[0] = |canonical_publish|::PublishedBlockExt {
         block_slot: 1,
         has_cleanup_override: true,
         cleanup_count: 1,
         ..
     };
-    bufs.publish_input.block_ext_count = 1;
-    bufs.publish_input.cleanup_actions[0] = |canonical_publish|::PublishedCleanupAction { tag: 1, place_id: 2, .. };
-    bufs.publish_input.cleanup_action_count = 1;
-    bufs.publish_input.machines[0].block_ext_count = 1;
-    bufs.publish_input.machines[0].structural_place_count = 2;
-    bufs.publish_input.machines[0].block_count = 3;
+    buffers.publish_input.block_ext_count = 1;
+    buffers.publish_input.cleanup_actions[0] = |canonical_publish|::PublishedCleanupAction { tag: 1, place_id: 2, .. };
+    buffers.publish_input.cleanup_action_count = 1;
+    buffers.publish_input.machines[0].block_ext_count = 1;
+    buffers.publish_input.machines[0].structural_place_count = 2;
+    buffers.publish_input.machines[0].block_count = 3;
 }
 
 machine prepare_owned_record_move(
-    bufs: @mutable RecordFieldTestBufs
+    buffers: @mutable RecordFieldTestBufs
 )
     crashes? Trap
 {
-    prepare_record(bufs, true);
-    bufs.publish_input.structural_types[0].multiplicity = 2;
-    bufs.publish_input.struct_op_results[0].multiplicity = 2;
-    bufs.publish_input.blocks.rows[0].op_count = 2;
-    bufs.publish_input.machines[0].result = |scalar_body|::ScalarValue { id: 0, scalar_type: |scalar_body|::unit_result_type() };
-    bufs.publish_input.op_count = 2;
-    bufs.publish_input.struct_op_count = 1;
-    require_ok(|canonical_publish|::push_constructor(@mutable bufs.publish_input, 3, 1, 0, 0, 1) == 2);
-    finish_owned_move(bufs);
+    prepare_record(buffers, true);
+    buffers.publish_input.structural_types[0].multiplicity = 2;
+    buffers.publish_input.struct_op_results[0].multiplicity = 2;
+    buffers.publish_input.blocks.rows[0].op_count = 2;
+    buffers.publish_input.machines[0].result = |scalar_body|::ScalarValue { id: 0, scalar_type: |scalar_body|::unit_result_type() };
+    buffers.publish_input.op_count = 2;
+    buffers.publish_input.struct_op_count = 1;
+    require_ok(|canonical_publish|::push_constructor(@mutable buffers.publish_input, 3, 1, 0, 0, 1) == 2);
+    finish_owned_move(buffers);
 }
 
 public machine test_owned_record_read_follows_the_live_root_across_a_move(
     bufs: @mutable RecordFieldTestBufs
 )
     satisfies RecordFieldTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     prepare_owned_record_move(bufs);
@@ -3166,7 +3166,7 @@ public machine test_owned_record_move_requires_the_destination_cleanup(
     bufs: @mutable RecordFieldTestBufs
 )
     satisfies RecordFieldTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     prepare_owned_record_move(bufs);
@@ -3187,7 +3187,7 @@ public machine test_owned_sum_move_requires_the_destination_cleanup(
     bufs: @mutable RecordFieldTestBufs
 )
     satisfies RecordFieldTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     prepare_case(bufs);
@@ -3224,7 +3224,7 @@ public machine test_local_sum_membership_requires_the_live_subject(
     bufs: @mutable RecordFieldTestBufs
 )
     satisfies RecordFieldTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     prepare_case(bufs);
@@ -3259,7 +3259,7 @@ public machine test_copied_view_forwards_both_registers_and_releases_once(
     bufs: @mutable RecordFieldTestBufs
 )
     satisfies RecordFieldTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     mutable locals: |places|::LocalFields;
@@ -3401,37 +3401,37 @@ public machine test_copied_view_forwards_both_registers_and_releases_once(
         records: @|inputs|::Table,
         record_rows: @[|inputs|::Input],
         input_program: @|abstract_ir|::AdmittedNativeInputProgram,
-        ad_ops: @mutable [|abstract_ir|::AdmittedOpInput],
+        admitted_operations: @mutable [|abstract_ir|::AdmittedOpInput],
         locals: @mutable |places|::LocalFields,
         zext: @mutable [u8],
-        fields_buf: @mutable [|places|::FieldBytes],
-        homes_buf: @mutable [|places|::RecordHome],
-        arrays_buf: @mutable [|places|::ArrayHome],
+        fields_buffer: @mutable [|places|::FieldBytes],
+        homes_buffer: @mutable [|places|::RecordHome],
+        arrays_buffer: @mutable [|places|::ArrayHome],
         operation: |scalar_body|::ScalarOperation
     ) -> bool8
         requires zext.length == |places|::LOCAL_ZERO_EXT_CAPACITY
-            && fields_buf.length == |places|::MAX_RECORD_FIELDS
-            && homes_buf.length == |places|::LOCAL_HOMES_CAPACITY
-            && arrays_buf.length == |places|::LOCAL_HOMES_CAPACITY
-            && ad_ops.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
+            && fields_buffer.length == |places|::MAX_RECORD_FIELDS
+            && homes_buffer.length == |places|::LOCAL_HOMES_CAPACITY
+            && arrays_buffer.length == |places|::LOCAL_HOMES_CAPACITY
+            && admitted_operations.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
     {
-        mutable args: [u64; 0];
+        mutable arguments: [u64; 0];
         |places|::lower(
             records,
             record_rows,
-            @args[..],
+            @arguments[..],
             locals,
             zext,
-            fields_buf,
-            homes_buf,
-            arrays_buf,
+            fields_buffer,
+            homes_buffer,
+            arrays_buffer,
             operation,
             |scalar_body|::RuntimeIndex { .. },
             0,
             true,
             0,
             input_program,
-            ad_ops
+            admitted_operations
         ).ok
     }
 }
@@ -3440,7 +3440,7 @@ public machine test_projected_loan_offsets_the_existing_record_address(
     bufs: @mutable RecordFieldTestBufs
 )
     satisfies RecordFieldTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     mutable locals: |places|::LocalFields;
@@ -3598,7 +3598,7 @@ public machine test_stored_field_loan_reuses_the_bound_pointer_until_release(
     bufs: @mutable RecordFieldTestBufs
 )
     satisfies RecordFieldTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     mutable locals: |places|::LocalFields;
@@ -3744,7 +3744,7 @@ public machine test_stored_write_only_record_passes_one_pointer_for_all_fields(
     bufs: @mutable RecordFieldTestBufs
 )
     satisfies RecordFieldTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     mutable locals: |places|::LocalFields;
@@ -3846,7 +3846,7 @@ public machine test_replacing_a_live_record_with_implicit_zeros_overwrites_previ
     bufs: @mutable RecordFieldTestBufs
 )
     satisfies RecordFieldTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     mutable locals: |places|::LocalFields;
@@ -3866,7 +3866,7 @@ public machine test_replacing_a_live_record_with_implicit_zeros_overwrites_previ
         1,
         2
     ));
-    mutable args: [u64; 1];
+    mutable arguments: [u64; 1];
     mutable operation: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
         id: 3,
         kind: |structural|::OP_ESTABLISH_ZEROED_STRUCTURAL,
@@ -3879,7 +3879,7 @@ public machine test_replacing_a_live_record_with_implicit_zeros_overwrites_previ
     let zero: |places|::FieldStep = |places|::lower(
         @bufs.test_scalar_blocks.records,
         @bufs.test_record_rows[..],
-        @args[..0],
+        @arguments[..0],
         @mutable locals,
         @mutable bufs.lf_zext[..],
         @mutable bufs.lf_fields[..],
@@ -3901,7 +3901,7 @@ public machine test_replacing_a_live_record_with_implicit_zeros_overwrites_previ
     let replaced: |places|::FieldStep = |places|::lower(
         @bufs.test_scalar_blocks.records,
         @bufs.test_record_rows[..],
-        @args[..0],
+        @arguments[..0],
         @mutable locals,
         @mutable bufs.lf_zext[..],
         @mutable bufs.lf_fields[..],
@@ -3926,7 +3926,7 @@ public machine test_scalar_rows_follow_source_order_and_preserve_zero_elements(
     bufs: @mutable RecordFieldTestBufs
 )
     satisfies RecordFieldTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     mutable locals: |places|::LocalFields;
@@ -3943,7 +3943,7 @@ public machine test_scalar_rows_follow_source_order_and_preserve_zero_elements(
     locals.layout.element_sources[0] = 2;
     locals.layout.element_sources[1] = 1;
     locals.next_register = 4;
-    let args: [u64; 2] = [2, 1];
+    let arguments: [u64; 2] = [2, 1];
     let operation: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
         id: 3,
         kind: |structural|::OP_ESTABLISH_STRUCTURAL_ARRAY,
@@ -3956,7 +3956,7 @@ public machine test_scalar_rows_follow_source_order_and_preserve_zero_elements(
     let step: |places|::FieldStep = |places|::lower(
         @bufs.test_scalar_blocks.records,
         @bufs.test_record_rows[..],
-        @args[..],
+        @arguments[..],
         @mutable locals,
         @mutable bufs.lf_zext[..],
         @mutable bufs.lf_fields[..],
@@ -4000,7 +4000,7 @@ public machine test_indexed_field_load_uses_member_offset_after_index_scaling(
     bufs: @mutable RecordFieldTestBufs
 )
     satisfies RecordFieldTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     mutable locals: |places|::LocalFields;
@@ -4019,7 +4019,7 @@ public machine test_indexed_field_load_uses_member_offset_after_index_scaling(
         1,
         3
     ));
-    mutable args: [u64; 1];
+    mutable arguments: [u64; 1];
     mutable op_rt_1: |scalar_body|::RuntimeIndex = |scalar_body|::RuntimeIndex {
         value: 4,
         obligation: 1,
@@ -4038,7 +4038,7 @@ public machine test_indexed_field_load_uses_member_offset_after_index_scaling(
     let step: |places|::FieldStep = |places|::lower(
         @bufs.test_scalar_blocks.records,
         @bufs.test_record_rows[..],
-        @args[..0],
+        @arguments[..0],
         @mutable locals,
         @mutable bufs.lf_zext[..],
         @mutable bufs.lf_fields[..],
@@ -4061,7 +4061,7 @@ public machine test_indexed_field_load_uses_member_offset_after_index_scaling(
     require_ok(!|places|::lower(
         @bufs.test_scalar_blocks.records,
         @bufs.test_record_rows[..],
-        @args[..0],
+        @arguments[..0],
         @mutable locals,
         @mutable bufs.lf_zext[..],
         @mutable bufs.lf_fields[..],
@@ -4081,14 +4081,14 @@ public machine test_conditional_borrow_uses_storage_from_the_initializer(
     bufs: @mutable RecordFieldTestBufs
 )
     satisfies RecordFieldTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     mutable locals: |places|::LocalFields;
     locals.layout.fields[0] = |scalar_body|::unsigned_type(64);
     locals.layout.frame_required[0] = true;
     locals.next_register = 4;
-    let args: [u64; 1] = [1];
+    let arguments: [u64; 1] = [1];
     let operation: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
         id: 2,
         kind: |structural|::OP_ESTABLISH_RECORD,
@@ -4103,7 +4103,7 @@ public machine test_conditional_borrow_uses_storage_from_the_initializer(
     let init: |places|::FieldStep = |places|::lower(
         @bufs.test_scalar_blocks.records,
         @bufs.test_record_rows[..],
-        @args[..],
+        @arguments[..],
         @mutable locals,
         @mutable bufs.lf_zext[..],
         @mutable bufs.lf_fields[..],
@@ -4162,7 +4162,7 @@ public machine test_subslice_maps_all_bounds_after_descriptor_registers(
     bufs: @mutable RecordFieldTestBufs
 )
     satisfies RecordFieldTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     mutable locals: |places|::LocalFields;
@@ -4194,12 +4194,12 @@ public machine test_subslice_maps_all_bounds_after_descriptor_registers(
         @mutable locals.layout.parameters.span,
         descriptor
     ) == true);
-    mutable params: [|scalar_body|::ScalarValue; 3] = [
+    mutable parameters: [|scalar_body|::ScalarValue; 3] = [
         |scalar_body|::ScalarValue { id: 91, scalar_type: word },
         |scalar_body|::ScalarValue { id: 1, scalar_type: word },
         |scalar_body|::ScalarValue { id: 32, scalar_type: word }
     ];
-    mutable ops: [|scalar_body|::ScalarOperation; 1];
+    mutable operations: [|scalar_body|::ScalarOperation; 1];
     bufs.test_scalar_blocks.runtime_indices.count = 1;
     bufs.test_rt_rows[0] = |scalar_body|::RuntimeIndex {
         value: 91,
@@ -4209,7 +4209,7 @@ public machine test_subslice_maps_all_bounds_after_descriptor_registers(
         obligation: 17,
         ..
     };
-    ops[0] = |scalar_body|::ScalarOperation {
+    operations[0] = |scalar_body|::ScalarOperation {
         id: 5,
         kind: |structural|::OP_BYTE_SEQUENCE_SUBSLICE,
         result: |scalar_body|::ScalarValue { scalar_type: |scalar_body|::unit_result_type(), .. },
@@ -4218,7 +4218,7 @@ public machine test_subslice_maps_all_bounds_after_descriptor_registers(
         runtime_index_slot: 1u16,
         ..
     };
-    mutable args: [u64; 0];
+    mutable arguments: [u64; 0];
     locals.next_register = |dense|::compact(
         @mutable bufs.test_scalar_blocks,
         @mutable bufs.publish_input.blocks.rows[..],
@@ -4231,16 +4231,16 @@ public machine test_subslice_maps_all_bounds_after_descriptor_registers(
         locals.layout.parameters.span,
         0,
         0,
-        @mutable params[..],
-        @mutable ops[..],
-        @mutable args[..]
+        @mutable parameters[..],
+        @mutable operations[..],
+        @mutable arguments[..]
     );
     require_ok(locals.next_register == 6 && |scalar_body|::get_runtime_index(
         @bufs.test_scalar_blocks.runtime_indices,
         @bufs.test_rt_rows[..],
-        ops[0].runtime_index_slot
-    ).value == 3 && |scalar_body|::get_runtime_index(@bufs.test_scalar_blocks.runtime_indices, @bufs.test_rt_rows[..], ops[0].runtime_index_slot).end == 4
-        && |scalar_body|::get_runtime_index(@bufs.test_scalar_blocks.runtime_indices, @bufs.test_rt_rows[..], ops[0].runtime_index_slot).measurement == 5);
+        operations[0].runtime_index_slot
+    ).value == 3 && |scalar_body|::get_runtime_index(@bufs.test_scalar_blocks.runtime_indices, @bufs.test_rt_rows[..], operations[0].runtime_index_slot).end == 4
+        && |scalar_body|::get_runtime_index(@bufs.test_scalar_blocks.runtime_indices, @bufs.test_rt_rows[..], operations[0].runtime_index_slot).measurement == 5);
     mutable blocks: [|inputs|::BlockInputs; 0];
     require_ok(|places|::bind_parameters(
         @mutable locals,
@@ -4255,14 +4255,14 @@ public machine test_subslice_maps_all_bounds_after_descriptor_registers(
     let step: |places|::FieldStep = |places|::lower(
         @bufs.test_scalar_blocks.records,
         @bufs.test_record_rows[..],
-        @args[..],
+        @arguments[..],
         @mutable locals,
         @mutable bufs.lf_zext[..],
         @mutable bufs.lf_fields[..],
         @mutable bufs.lf_homes[..],
         @mutable bufs.lf_arrays[..],
-        ops[0],
-        |scalar_body|::get_runtime_index(@bufs.test_scalar_blocks.runtime_indices, @bufs.test_rt_rows[..], ops[0].runtime_index_slot),
+        operations[0],
+        |scalar_body|::get_runtime_index(@bufs.test_scalar_blocks.runtime_indices, @bufs.test_rt_rows[..], operations[0].runtime_index_slot),
         0,
         true,
         0,
@@ -4280,7 +4280,7 @@ public machine test_array_element_loan_uses_the_materialized_home(
     bufs: @mutable RecordFieldTestBufs
 )
     satisfies RecordFieldTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     mutable locals: |places|::LocalFields;
@@ -4371,7 +4371,7 @@ public machine test_reference_edges_bind_the_selected_pointer(
     bufs: @mutable RecordFieldTestBufs
 )
     satisfies RecordFieldTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     mutable locals: |places|::LocalFields;
@@ -4500,7 +4500,7 @@ public machine test_mutable_sum_reads_tag_from_the_borrowed_home(
     bufs: @mutable RecordFieldTestBufs
 )
     satisfies RecordFieldTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     mutable locals: |places|::LocalFields;
@@ -4562,7 +4562,7 @@ public machine test_projected_array_store_lowers_fixed_and_dynamic_writes(
     bufs: @mutable RecordFieldTestBufs
 )
     satisfies RecordFieldTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     mutable locals: |places|::LocalFields;
@@ -4575,7 +4575,7 @@ public machine test_projected_array_store_lowers_fixed_and_dynamic_writes(
     locals.layout.frame_required[1] = true;
     locals.next_register = 10;
     bufs.test_scalar_blocks.records.count = 0;
-    let init_args: [u64; 3] = [1, 2, 3];
+    let init_arguments: [u64; 3] = [1, 2, 3];
 
     // Establish materialized [u8; 3] array at place 1.
     let establish_bytes: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
@@ -4591,7 +4591,7 @@ public machine test_projected_array_store_lowers_fixed_and_dynamic_writes(
     let step_init: |places|::FieldStep = |places|::lower(
         @bufs.test_scalar_blocks.records,
         @bufs.test_record_rows[..],
-        @init_args[..],
+        @init_arguments[..],
         @mutable locals,
         @mutable bufs.lf_zext[..],
         @mutable bufs.lf_fields[..],
@@ -4621,7 +4621,7 @@ public machine test_projected_array_store_lowers_fixed_and_dynamic_writes(
     let step_fixed: |places|::FieldStep = |places|::lower(
         @bufs.test_scalar_blocks.records,
         @bufs.test_record_rows[..],
-        @init_args[..],
+        @init_arguments[..],
         @mutable locals,
         @mutable bufs.lf_zext[..],
         @mutable bufs.lf_fields[..],
@@ -4659,7 +4659,7 @@ public machine test_projected_array_store_lowers_fixed_and_dynamic_writes(
     let step_dynamic: |places|::FieldStep = |places|::lower(
         @bufs.test_scalar_blocks.records,
         @bufs.test_record_rows[..],
-        @init_args[..],
+        @init_arguments[..],
         @mutable locals,
         @mutable bufs.lf_zext[..],
         @mutable bufs.lf_fields[..],
@@ -4674,10 +4674,10 @@ public machine test_projected_array_store_lowers_fixed_and_dynamic_writes(
         @mutable bufs.ad_ops[..]
     );
     require_ok(step_dynamic.ok && step_dynamic.next_dest == 7);
-    let add_ptr: |abstract_ir|::AdmittedOpInput = bufs.ad_ops[5];
+    let add_pointer: |abstract_ir|::AdmittedOpInput = bufs.ad_ops[5];
     let store_dyn: |abstract_ir|::AdmittedOpInput = bufs.ad_ops[6];
-    require_ok(add_ptr.operation_kind == |abstract_ir|::ADMIT_OP_ADD && add_ptr.left_value_id == base_bytes && add_ptr.right_value_id == 8);
-    require_ok(store_dyn.operation_kind == |abstract_ir|::ADMIT_OP_STORE_FIELD && store_dyn.left_value_id == add_ptr.result_value_id && store_dyn.right_value_id == 9
+    require_ok(add_pointer.operation_kind == |abstract_ir|::ADMIT_OP_ADD && add_pointer.left_value_id == base_bytes && add_pointer.right_value_id == 8);
+    require_ok(store_dyn.operation_kind == |abstract_ir|::ADMIT_OP_STORE_FIELD && store_dyn.left_value_id == add_pointer.result_value_id && store_dyn.right_value_id == 9
         && store_dyn.storage_byte_offset == 0 && store_dyn.storage_access_bytes == 1);
 
     // Establish materialized [u32; 2] array at place 2 and check scaled dynamic store (stride 4).
@@ -4692,7 +4692,7 @@ public machine test_projected_array_store_lowers_fixed_and_dynamic_writes(
     let step_words: |places|::FieldStep = |places|::lower(
         @bufs.test_scalar_blocks.records,
         @bufs.test_record_rows[..],
-        @init_args[..0],
+        @init_arguments[..0],
         @mutable locals,
         @mutable bufs.lf_zext[..],
         @mutable bufs.lf_fields[..],
@@ -4725,7 +4725,7 @@ public machine test_projected_array_store_lowers_fixed_and_dynamic_writes(
     let step_word_store: |places|::FieldStep = |places|::lower(
         @bufs.test_scalar_blocks.records,
         @bufs.test_record_rows[..],
-        @init_args[..0],
+        @init_arguments[..0],
         @mutable locals,
         @mutable bufs.lf_zext[..],
         @mutable bufs.lf_fields[..],
@@ -4748,7 +4748,7 @@ public machine test_projected_array_store_lowers_fixed_and_dynamic_writes(
     require_ok(!|places|::lower(
         @bufs.test_scalar_blocks.records,
         @bufs.test_record_rows[..],
-        @init_args[..],
+        @init_arguments[..],
         @mutable locals,
         @mutable bufs.lf_zext[..],
         @mutable bufs.lf_fields[..],
@@ -4766,7 +4766,7 @@ public machine test_projected_array_store_lowers_fixed_and_dynamic_writes(
     require_ok(!|places|::lower(
         @bufs.test_scalar_blocks.records,
         @bufs.test_record_rows[..],
-        @init_args[..],
+        @init_arguments[..],
         @mutable locals,
         @mutable bufs.lf_zext[..],
         @mutable bufs.lf_fields[..],
@@ -4785,7 +4785,7 @@ public machine test_projected_array_store_lowers_fixed_and_dynamic_writes(
     require_ok(!|places|::lower(
         @bufs.test_scalar_blocks.records,
         @bufs.test_record_rows[..],
-        @init_args[..],
+        @init_arguments[..],
         @mutable locals,
         @mutable bufs.lf_zext[..],
         @mutable bufs.lf_fields[..],
@@ -4804,7 +4804,7 @@ public machine test_projected_array_store_lowers_fixed_and_dynamic_writes(
     require_ok(!|places|::lower(
         @bufs.test_scalar_blocks.records,
         @bufs.test_record_rows[..],
-        @init_args[..],
+        @init_arguments[..],
         @mutable locals,
         @mutable bufs.lf_zext[..],
         @mutable bufs.lf_fields[..],
@@ -4824,12 +4824,12 @@ public machine test_scalar_element_view_borrow_read_and_subslice_stride(
     bufs: @mutable RecordFieldTestBufs
 )
     satisfies RecordFieldTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     let unit_type: |scalar_body|::ScalarType = |scalar_body|::unit_result_type();
     let i32_type: |scalar_body|::ScalarType = |scalar_body|::signed_type(32);
-    let addr_type: |scalar_body|::ScalarType = |scalar_body|::address_type();
+    let address_type: |scalar_body|::ScalarType = |scalar_body|::address_type();
     let u64_type: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(64);
     bufs.test_scalar_blocks.records.count = 0;
     bufs.bridge_workspace.input_program = |abstract_ir|::AdmittedNativeInputProgram { .. };
@@ -4840,13 +4840,13 @@ public machine test_scalar_element_view_borrow_read_and_subslice_stride(
     locals.layout.first[1] = 0;
     locals.layout.first[2] = 2;
     locals.layout.field_count = 4;
-    locals.layout.fields[0] = addr_type;
+    locals.layout.fields[0] = address_type;
     locals.layout.fields[1] = u64_type;
-    locals.layout.fields[2] = addr_type;
+    locals.layout.fields[2] = address_type;
     locals.layout.fields[3] = u64_type;
     locals.layout.byte_views = |sets|::set(|sets|::set(|sets|::PlaceSet { .. }, 2, true), 3, true);
     locals.next_register = 20;
-    let init_args: [u64; 3] = [1, 2, 3];
+    let init_arguments: [u64; 3] = [1, 2, 3];
 
     let establish_array: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
         id: 1,
@@ -4861,7 +4861,7 @@ public machine test_scalar_element_view_borrow_read_and_subslice_stride(
     let step_array: |places|::FieldStep = |places|::lower(
         @bufs.test_scalar_blocks.records,
         @bufs.test_record_rows[..],
-        @init_args[..],
+        @init_arguments[..],
         @mutable locals,
         @mutable bufs.lf_zext[..],
         @mutable bufs.lf_fields[..],
@@ -4878,7 +4878,7 @@ public machine test_scalar_element_view_borrow_read_and_subslice_stride(
     require_ok(step_array.ok && step_array.next_dest == 4 && bufs.lf_homes[0].address != 0);
 
     // Borrow @[i32] from [i32; 3] into place 2.
-    let borrow_op: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
+    let borrow_operation: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
         id: 2,
         kind: |structural|::OP_ESTABLISH_ELEMENT_VIEW,
         result: |scalar_body|::ScalarValue { scalar_type: unit_type, .. },
@@ -4890,13 +4890,13 @@ public machine test_scalar_element_view_borrow_read_and_subslice_stride(
     let step_borrow: |places|::FieldStep = |places|::lower(
         @bufs.test_scalar_blocks.records,
         @bufs.test_record_rows[..],
-        @init_args[..],
+        @init_arguments[..],
         @mutable locals,
         @mutable bufs.lf_zext[..],
         @mutable bufs.lf_fields[..],
         @mutable bufs.lf_homes[..],
         @mutable bufs.lf_arrays[..],
-        borrow_op,
+        borrow_operation,
         |scalar_body|::RuntimeIndex { .. },
         |abstract_ir|::SCALAR_TYPE_UNIT,
         true,
@@ -4915,7 +4915,7 @@ public machine test_scalar_element_view_borrow_read_and_subslice_stride(
         carrier: u64_type,
         ..
     };
-    mutable subslice_op: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
+    mutable subslice_operation: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
         id: 3,
         kind: |structural|::OP_BYTE_SEQUENCE_SUBSLICE,
         result: |scalar_body|::ScalarValue { scalar_type: unit_type, .. },
@@ -4927,13 +4927,13 @@ public machine test_scalar_element_view_borrow_read_and_subslice_stride(
     let step_subslice: |places|::FieldStep = |places|::lower(
         @bufs.test_scalar_blocks.records,
         @bufs.test_record_rows[..],
-        @init_args[..],
+        @init_arguments[..],
         @mutable locals,
         @mutable bufs.lf_zext[..],
         @mutable bufs.lf_fields[..],
         @mutable bufs.lf_homes[..],
         @mutable bufs.lf_arrays[..],
-        subslice_op,
+        subslice_operation,
         subslice_op_rt_1,
         |abstract_ir|::SCALAR_TYPE_UNIT,
         true,
@@ -4955,7 +4955,7 @@ public machine test_scalar_element_view_borrow_read_and_subslice_stride(
         carrier: u64_type,
         ..
     };
-    let read_op: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
+    let read_operation: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
         id: 4,
         kind: |structural|::OP_BYTE_SEQUENCE_READ,
         result: |scalar_body|::ScalarValue { id: 10, scalar_type: i32_type },
@@ -4965,13 +4965,13 @@ public machine test_scalar_element_view_borrow_read_and_subslice_stride(
     let step_read: |places|::FieldStep = |places|::lower(
         @bufs.test_scalar_blocks.records,
         @bufs.test_record_rows[..],
-        @init_args[..],
+        @init_arguments[..],
         @mutable locals,
         @mutable bufs.lf_zext[..],
         @mutable bufs.lf_fields[..],
         @mutable bufs.lf_homes[..],
         @mutable bufs.lf_arrays[..],
-        read_op,
+        read_operation,
         read_op_rt_2,
         |abstract_ir|::SCALAR_TYPE_I32,
         false,
@@ -4988,17 +4988,17 @@ public machine test_scalar_element_view_borrow_read_and_subslice_stride(
     require_ok(extension.operation_kind == |abstract_ir|::ADMIT_OP_SEXT && extension.immediate_magnitude == 32 && extension.left_value_id == bufs.ad_ops[12].result_value_id
         && extension.result_value_id == 10);
     // A second definition cannot replace the established view.
-    subslice_op.constant = 3;
+    subslice_operation.constant = 3;
     require_ok(!|places|::lower(
         @bufs.test_scalar_blocks.records,
         @bufs.test_record_rows[..],
-        @init_args[..],
+        @init_arguments[..],
         @mutable locals,
         @mutable bufs.lf_zext[..],
         @mutable bufs.lf_fields[..],
         @mutable bufs.lf_homes[..],
         @mutable bufs.lf_arrays[..],
-        subslice_op,
+        subslice_operation,
         subslice_op_rt_1,
         |abstract_ir|::SCALAR_TYPE_UNIT,
         true,
@@ -5012,12 +5012,12 @@ public machine test_mutable_element_view_borrow_and_stride_store(
     bufs: @mutable RecordFieldTestBufs
 )
     satisfies RecordFieldTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     let unit_type: |scalar_body|::ScalarType = |scalar_body|::unit_result_type();
     let i32_type: |scalar_body|::ScalarType = |scalar_body|::signed_type(32);
-    let addr_type: |scalar_body|::ScalarType = |scalar_body|::address_type();
+    let address_type: |scalar_body|::ScalarType = |scalar_body|::address_type();
     let u64_type: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(64);
     bufs.test_scalar_blocks.records.count = 0;
     bufs.bridge_workspace.input_program = |abstract_ir|::AdmittedNativeInputProgram { .. };
@@ -5026,11 +5026,11 @@ public machine test_mutable_element_view_borrow_and_stride_store(
     locals.layout.frame_required[0] = true;
     locals.layout.first[1] = 0;
     locals.layout.field_count = 2;
-    locals.layout.fields[0] = addr_type;
+    locals.layout.fields[0] = address_type;
     locals.layout.fields[1] = u64_type;
     locals.layout.byte_views = |sets|::set(|sets|::PlaceSet { .. }, 2, true);
     locals.next_register = 20;
-    let init_args: [u64; 3] = [1, 2, 3];
+    let init_arguments: [u64; 3] = [1, 2, 3];
 
     let establish_array: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
         id: 1,
@@ -5045,7 +5045,7 @@ public machine test_mutable_element_view_borrow_and_stride_store(
     require_ok(|places|::lower(
         @bufs.test_scalar_blocks.records,
         @bufs.test_record_rows[..],
-        @init_args[..],
+        @init_arguments[..],
         @mutable locals,
         @mutable bufs.lf_zext[..],
         @mutable bufs.lf_fields[..],
@@ -5072,7 +5072,7 @@ public machine test_mutable_element_view_borrow_and_stride_store(
     let step_borrow: |places|::FieldStep = |places|::lower(
         @bufs.test_scalar_blocks.records,
         @bufs.test_record_rows[..],
-        @init_args[..],
+        @init_arguments[..],
         @mutable locals,
         @mutable bufs.lf_zext[..],
         @mutable bufs.lf_fields[..],
@@ -5108,7 +5108,7 @@ public machine test_mutable_element_view_borrow_and_stride_store(
     let step_write: |places|::FieldStep = |places|::lower(
         @bufs.test_scalar_blocks.records,
         @bufs.test_record_rows[..],
-        @init_args[..],
+        @init_arguments[..],
         @mutable locals,
         @mutable bufs.lf_zext[..],
         @mutable bufs.lf_fields[..],
@@ -5132,7 +5132,7 @@ public machine test_mutable_element_view_borrow_and_stride_store(
     require_ok(!|places|::lower(
         @bufs.test_scalar_blocks.records,
         @bufs.test_record_rows[..],
-        @init_args[..],
+        @init_arguments[..],
         @mutable locals,
         @mutable bufs.lf_zext[..],
         @mutable bufs.lf_fields[..],
@@ -5151,7 +5151,7 @@ public machine test_mutable_element_view_borrow_and_stride_store(
     require_ok(!|places|::lower(
         @bufs.test_scalar_blocks.records,
         @bufs.test_record_rows[..],
-        @init_args[..],
+        @init_arguments[..],
         @mutable locals,
         @mutable bufs.lf_zext[..],
         @mutable bufs.lf_fields[..],
@@ -5171,7 +5171,7 @@ public machine test_indexed_field_store_uses_member_offset_after_index_scaling(
     bufs: @mutable RecordFieldTestBufs
 )
     satisfies RecordFieldTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     mutable locals: |places|::LocalFields;
@@ -5191,7 +5191,7 @@ public machine test_indexed_field_store_uses_member_offset_after_index_scaling(
         1,
         3
     ));
-    mutable args: [u64; 1];
+    mutable arguments: [u64; 1];
     mutable op_rt_1: |scalar_body|::RuntimeIndex = |scalar_body|::RuntimeIndex {
         value: 4,
         obligation: 1,
@@ -5211,7 +5211,7 @@ public machine test_indexed_field_store_uses_member_offset_after_index_scaling(
     let step: |places|::FieldStep = |places|::lower(
         @bufs.test_scalar_blocks.records,
         @bufs.test_record_rows[..],
-        @args[..0],
+        @arguments[..0],
         @mutable locals,
         @mutable bufs.lf_zext[..],
         @mutable bufs.lf_fields[..],
@@ -5236,7 +5236,7 @@ public machine test_indexed_field_store_uses_member_offset_after_index_scaling(
     require_ok(!|places|::lower(
         @bufs.test_scalar_blocks.records,
         @bufs.test_record_rows[..],
-        @args[..0],
+        @arguments[..0],
         @mutable locals,
         @mutable bufs.lf_zext[..],
         @mutable bufs.lf_fields[..],
@@ -5256,7 +5256,7 @@ public machine test_embedded_record_array_view_borrow_offsets_member_address(
     bufs: @mutable RecordFieldTestBufs
 )
     satisfies RecordFieldTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     mutable locals: |places|::LocalFields;
@@ -5288,9 +5288,9 @@ public machine test_embedded_record_array_view_borrow_offsets_member_address(
         5
     ));
 
-    mutable args: [u64; 1];
+    mutable arguments: [u64; 1];
     mutable borrow_op_rt_1: |scalar_body|::RuntimeIndex = |scalar_body|::RuntimeIndex { field: 2, .. };
-    mutable borrow_op: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
+    mutable borrow_operation: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
         id: 20,
         kind: |structural|::OP_ESTABLISH_MUTABLE_ELEMENT_VIEW,
         left: 2,
@@ -5302,13 +5302,13 @@ public machine test_embedded_record_array_view_borrow_offsets_member_address(
     let step: |places|::FieldStep = |places|::lower(
         @bufs.test_scalar_blocks.records,
         @bufs.test_record_rows[..],
-        @args[..0],
+        @arguments[..0],
         @mutable locals,
         @mutable bufs.lf_zext[..],
         @mutable bufs.lf_fields[..],
         @mutable bufs.lf_homes[..],
         @mutable bufs.lf_arrays[..],
-        borrow_op,
+        borrow_operation,
         borrow_op_rt_1,
         |abstract_ir|::SCALAR_TYPE_UNIT,
         true,
@@ -5318,25 +5318,25 @@ public machine test_embedded_record_array_view_borrow_offsets_member_address(
     );
     // record_address emits 1 frame_addr + 5 stores = 6 ops; borrow_bytes emits offset const(8) + add + count const(4) = 3 ops -> next_dest == 9.
     require_ok(step.ok && step.next_dest == 9);
-    let offset_op: |abstract_ir|::AdmittedOpInput = bufs.ad_ops[6];
-    let add_op: |abstract_ir|::AdmittedOpInput = bufs.ad_ops[7];
-    let count_op: |abstract_ir|::AdmittedOpInput = bufs.ad_ops[8];
-    require_ok(offset_op.operation_kind == |abstract_ir|::ADMIT_OP_CONST_INT && offset_op.immediate_magnitude == 8);
-    require_ok(add_op.operation_kind == |abstract_ir|::ADMIT_OP_ADD);
-    require_ok(count_op.operation_kind == |abstract_ir|::ADMIT_OP_CONST_INT && count_op.immediate_magnitude == 4);
+    let offset_operation: |abstract_ir|::AdmittedOpInput = bufs.ad_ops[6];
+    let add_operation: |abstract_ir|::AdmittedOpInput = bufs.ad_ops[7];
+    let count_operation: |abstract_ir|::AdmittedOpInput = bufs.ad_ops[8];
+    require_ok(offset_operation.operation_kind == |abstract_ir|::ADMIT_OP_CONST_INT && offset_operation.immediate_magnitude == 8);
+    require_ok(add_operation.operation_kind == |abstract_ir|::ADMIT_OP_ADD);
+    require_ok(count_operation.operation_kind == |abstract_ir|::ADMIT_OP_CONST_INT && count_operation.immediate_magnitude == 4);
 
     // Negative twin: extent exceeding remaining record fields (5 > 5 - 1) fails closed.
-    borrow_op.constant = 5;
+    borrow_operation.constant = 5;
     require_ok(!|places|::lower(
         @bufs.test_scalar_blocks.records,
         @bufs.test_record_rows[..],
-        @args[..0],
+        @arguments[..0],
         @mutable locals,
         @mutable bufs.lf_zext[..],
         @mutable bufs.lf_fields[..],
         @mutable bufs.lf_homes[..],
         @mutable bufs.lf_arrays[..],
-        borrow_op,
+        borrow_operation,
         borrow_op_rt_1,
         |abstract_ir|::SCALAR_TYPE_UNIT,
         true,
@@ -5350,7 +5350,7 @@ public machine test_record_init_from_zeroed_scalar_array_field(
     bufs: @mutable RecordFieldTestBufs
 )
     satisfies RecordFieldTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     let u64_type: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(64);
@@ -5368,7 +5368,7 @@ public machine test_record_init_from_zeroed_scalar_array_field(
     locals.layout.fields[4] = u8_type;
     locals.next_register = 10;
 
-    mutable args: [u64; 1] = [3u64];
+    mutable arguments: [u64; 1] = [3u64];
     let zero_arr: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
         id: 1,
         kind: |structural|::OP_ESTABLISH_ZEROED_STRUCTURAL,
@@ -5378,10 +5378,10 @@ public machine test_record_init_from_zeroed_scalar_array_field(
         result: |scalar_body|::ScalarValue { scalar_type: unit_type, .. },
         ..
     };
-    let s1: |places|::FieldStep = |places|::lower(
+    let lowered_field_1: |places|::FieldStep = |places|::lower(
         @bufs.test_scalar_blocks.records,
         @bufs.test_record_rows[..],
-        @args[..],
+        @arguments[..],
         @mutable locals,
         @mutable bufs.lf_zext[..],
         @mutable bufs.lf_fields[..],
@@ -5395,7 +5395,7 @@ public machine test_record_init_from_zeroed_scalar_array_field(
         @bufs.bridge_workspace.input_program,
         @mutable bufs.ad_ops[..]
     );
-    require_ok(s1.ok && s1.next_dest == 0 && bufs.lf_arrays[0].live && bufs.lf_arrays[0].extent == 4);
+    require_ok(lowered_field_1.ok && lowered_field_1.next_dest == 0 && bufs.lf_arrays[0].live && bufs.lf_arrays[0].extent == 4);
 
     bufs.test_scalar_blocks.records.count = 0;
     mutable span: |inputs|::Span;
@@ -5425,10 +5425,10 @@ public machine test_record_init_from_zeroed_scalar_array_field(
         result: |scalar_body|::ScalarValue { scalar_type: unit_type, .. },
         ..
     };
-    let s2: |places|::FieldStep = |places|::lower(
+    let lowered_field_2: |places|::FieldStep = |places|::lower(
         @bufs.test_scalar_blocks.records,
         @bufs.test_record_rows[..],
-        @args[..],
+        @arguments[..],
         @mutable locals,
         @mutable bufs.lf_zext[..],
         @mutable bufs.lf_fields[..],
@@ -5438,15 +5438,15 @@ public machine test_record_init_from_zeroed_scalar_array_field(
         |scalar_body|::RuntimeIndex { .. },
         |abstract_ir|::SCALAR_TYPE_UNIT,
         true,
-        s1.next_dest,
+        lowered_field_1.next_dest,
         @bufs.bridge_workspace.input_program,
         @mutable bufs.ad_ops[..]
     );
     // Lazy zeroing emits zero extra instructions for the 4 zeroed byte fields.
-    require_ok(s2.ok && s2.next_dest == 0);
+    require_ok(lowered_field_2.ok && lowered_field_2.next_dest == 0);
 
     // Reading len (field 0) forwards vreg 3; reading bytes[2] (field 3) emits zero constant.
-    let read_len: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
+    let read_length: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
         id: 3,
         kind: |structural|::OP_SCALAR_STRUCTURAL_FIELD,
         left: 2,
@@ -5454,24 +5454,24 @@ public machine test_record_init_from_zeroed_scalar_array_field(
         result: |scalar_body|::ScalarValue { id: 4, scalar_type: u64_type },
         ..
     };
-    let s3: |places|::FieldStep = |places|::lower(
+    let lowered_field_3: |places|::FieldStep = |places|::lower(
         @bufs.test_scalar_blocks.records,
         @bufs.test_record_rows[..],
-        @args[..],
+        @arguments[..],
         @mutable locals,
         @mutable bufs.lf_zext[..],
         @mutable bufs.lf_fields[..],
         @mutable bufs.lf_homes[..],
         @mutable bufs.lf_arrays[..],
-        read_len,
+        read_length,
         |scalar_body|::RuntimeIndex { .. },
         |abstract_ir|::SCALAR_TYPE_U64,
         true,
-        s2.next_dest,
+        lowered_field_2.next_dest,
         @bufs.bridge_workspace.input_program,
         @mutable bufs.ad_ops[..]
     );
-    require_ok(s3.ok && s3.next_dest == 1);
+    require_ok(lowered_field_3.ok && lowered_field_3.next_dest == 1);
     require_ok(bufs.ad_ops[0].operation_kind == |abstract_ir|::ADMIT_OP_COPY_VALUE);
     require_ok(bufs.ad_ops[0].left_value_id == 3);
 
@@ -5483,10 +5483,10 @@ public machine test_record_init_from_zeroed_scalar_array_field(
         result: |scalar_body|::ScalarValue { id: 5, scalar_type: u8_type },
         ..
     };
-    let s4: |places|::FieldStep = |places|::lower(
+    let lowered_field_4: |places|::FieldStep = |places|::lower(
         @bufs.test_scalar_blocks.records,
         @bufs.test_record_rows[..],
-        @args[..],
+        @arguments[..],
         @mutable locals,
         @mutable bufs.lf_zext[..],
         @mutable bufs.lf_fields[..],
@@ -5496,11 +5496,11 @@ public machine test_record_init_from_zeroed_scalar_array_field(
         |scalar_body|::RuntimeIndex { .. },
         |abstract_ir|::SCALAR_TYPE_U64,
         true,
-        s3.next_dest,
+        lowered_field_3.next_dest,
         @bufs.bridge_workspace.input_program,
         @mutable bufs.ad_ops[..]
     );
-    require_ok(s4.ok && s4.next_dest == 2);
+    require_ok(lowered_field_4.ok && lowered_field_4.next_dest == 2);
     require_ok(bufs.ad_ops[1].operation_kind == |abstract_ir|::ADMIT_OP_CONST_INT);
     require_ok(bufs.ad_ops[1].immediate_magnitude == 0);
 
@@ -5522,7 +5522,7 @@ public machine test_record_init_from_zeroed_scalar_array_field(
     require_ok(!|places|::lower(
         @bufs.test_scalar_blocks.records,
         @bufs.test_record_rows[..],
-        @args[..],
+        @arguments[..],
         @mutable locals,
         @mutable bufs.lf_zext[..],
         @mutable bufs.lf_fields[..],
@@ -5532,7 +5532,7 @@ public machine test_record_init_from_zeroed_scalar_array_field(
         |scalar_body|::RuntimeIndex { .. },
         |abstract_ir|::SCALAR_TYPE_UNIT,
         true,
-        s4.next_dest,
+        lowered_field_4.next_dest,
         @bufs.bridge_workspace.input_program,
         @mutable bufs.ad_ops[..]
     ).ok);
@@ -5542,7 +5542,7 @@ public machine test_zeroed_record_array_element_replace_and_read(
     bufs: @mutable RecordFieldTestBufs
 )
     satisfies RecordFieldTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     let u32_type: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(32);
@@ -5563,7 +5563,7 @@ public machine test_zeroed_record_array_element_replace_and_read(
     locals.layout.fields[7] = u32_type;
     locals.next_register = 20;
 
-    let args: [u64; 2] = [1, 2];
+    let arguments: [u64; 2] = [1, 2];
 
     // 1. Establish zeroed [Item; 3] with full count = 6.
     let zero_arr: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
@@ -5575,10 +5575,10 @@ public machine test_zeroed_record_array_element_replace_and_read(
         result: |scalar_body|::ScalarValue { scalar_type: unit_type, .. },
         ..
     };
-    let s1: |places|::FieldStep = |places|::lower(
+    let lowered_field_1: |places|::FieldStep = |places|::lower(
         @bufs.test_scalar_blocks.records,
         @bufs.test_record_rows[..],
-        @args[..],
+        @arguments[..],
         @mutable locals,
         @mutable bufs.lf_zext[..],
         @mutable bufs.lf_fields[..],
@@ -5592,7 +5592,7 @@ public machine test_zeroed_record_array_element_replace_and_read(
         @bufs.bridge_workspace.input_program,
         @mutable bufs.ad_ops[..]
     );
-    require_ok(s1.ok && bufs.lf_homes[0].count == 6);
+    require_ok(lowered_field_1.ok && bufs.lf_homes[0].count == 6);
 
     // 2. Establish Item { key: vreg 1, val: vreg 2 } at place 2.
     let init_item: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
@@ -5606,10 +5606,10 @@ public machine test_zeroed_record_array_element_replace_and_read(
         result: |scalar_body|::ScalarValue { scalar_type: unit_type, .. },
         ..
     };
-    let s2: |places|::FieldStep = |places|::lower(
+    let lowered_field_2: |places|::FieldStep = |places|::lower(
         @bufs.test_scalar_blocks.records,
         @bufs.test_record_rows[..],
-        @args[..],
+        @arguments[..],
         @mutable locals,
         @mutable bufs.lf_zext[..],
         @mutable bufs.lf_fields[..],
@@ -5619,14 +5619,14 @@ public machine test_zeroed_record_array_element_replace_and_read(
         |scalar_body|::RuntimeIndex { .. },
         |abstract_ir|::SCALAR_TYPE_UNIT,
         true,
-        s1.next_dest,
+        lowered_field_1.next_dest,
         @bufs.bridge_workspace.input_program,
         @mutable bufs.ad_ops[..]
     );
-    require_ok(s2.ok && bufs.lf_homes[1].count == 2);
+    require_ok(lowered_field_2.ok && bufs.lf_homes[1].count == 2);
 
     // 3. Replace element 2 (flat offset 4, width 2) of place 1 with place 2.
-    let replace_elem: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
+    let replace_element: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
         id: 3,
         kind: |block_wire|::OP_STORE_STRUCTURAL_FIELD_REPLACE,
         left: 1,
@@ -5636,24 +5636,24 @@ public machine test_zeroed_record_array_element_replace_and_read(
         result: |scalar_body|::ScalarValue { scalar_type: unit_type, .. },
         ..
     };
-    let s3: |places|::FieldStep = |places|::lower(
+    let lowered_field_3: |places|::FieldStep = |places|::lower(
         @bufs.test_scalar_blocks.records,
         @bufs.test_record_rows[..],
-        @args[..],
+        @arguments[..],
         @mutable locals,
         @mutable bufs.lf_zext[..],
         @mutable bufs.lf_fields[..],
         @mutable bufs.lf_homes[..],
         @mutable bufs.lf_arrays[..],
-        replace_elem,
+        replace_element,
         |scalar_body|::RuntimeIndex { .. },
         |abstract_ir|::SCALAR_TYPE_UNIT,
         true,
-        s2.next_dest,
+        lowered_field_2.next_dest,
         @bufs.bridge_workspace.input_program,
         @mutable bufs.ad_ops[..]
     );
-    require_ok(s3.ok);
+    require_ok(lowered_field_3.ok);
 
     // 4. Read items[2].val (flat field 5) -> copies vreg 2; items[0].key (flat field 0) -> zero constant.
     let read_replaced: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
@@ -5664,10 +5664,10 @@ public machine test_zeroed_record_array_element_replace_and_read(
         result: |scalar_body|::ScalarValue { id: 10, scalar_type: u32_type },
         ..
     };
-    let s4: |places|::FieldStep = |places|::lower(
+    let lowered_field_4: |places|::FieldStep = |places|::lower(
         @bufs.test_scalar_blocks.records,
         @bufs.test_record_rows[..],
-        @args[..],
+        @arguments[..],
         @mutable locals,
         @mutable bufs.lf_zext[..],
         @mutable bufs.lf_fields[..],
@@ -5677,11 +5677,11 @@ public machine test_zeroed_record_array_element_replace_and_read(
         |scalar_body|::RuntimeIndex { .. },
         |abstract_ir|::SCALAR_TYPE_U32,
         true,
-        s3.next_dest,
+        lowered_field_3.next_dest,
         @bufs.bridge_workspace.input_program,
         @mutable bufs.ad_ops[..]
     );
-    require_ok(s4.ok && s4.next_dest == 1);
+    require_ok(lowered_field_4.ok && lowered_field_4.next_dest == 1);
     require_ok(bufs.ad_ops[0].operation_kind == |abstract_ir|::ADMIT_OP_ZEXT);
     require_ok(bufs.ad_ops[0].left_value_id == 2 && bufs.ad_ops[0].immediate_magnitude == 32);
 
@@ -5693,10 +5693,10 @@ public machine test_zeroed_record_array_element_replace_and_read(
         result: |scalar_body|::ScalarValue { id: 11, scalar_type: u32_type },
         ..
     };
-    let s5: |places|::FieldStep = |places|::lower(
+    let lowered_field_5: |places|::FieldStep = |places|::lower(
         @bufs.test_scalar_blocks.records,
         @bufs.test_record_rows[..],
-        @args[..],
+        @arguments[..],
         @mutable locals,
         @mutable bufs.lf_zext[..],
         @mutable bufs.lf_fields[..],
@@ -5706,11 +5706,11 @@ public machine test_zeroed_record_array_element_replace_and_read(
         |scalar_body|::RuntimeIndex { .. },
         |abstract_ir|::SCALAR_TYPE_U32,
         true,
-        s4.next_dest,
+        lowered_field_4.next_dest,
         @bufs.bridge_workspace.input_program,
         @mutable bufs.ad_ops[..]
     );
-    require_ok(s5.ok && s5.next_dest == 2);
+    require_ok(lowered_field_5.ok && lowered_field_5.next_dest == 2);
     require_ok(bufs.ad_ops[1].operation_kind == |abstract_ir|::ADMIT_OP_CONST_INT);
     require_ok(bufs.ad_ops[1].immediate_magnitude == 0);
 
@@ -5728,7 +5728,7 @@ public machine test_zeroed_record_array_element_replace_and_read(
     require_ok(!|places|::lower(
         @bufs.test_scalar_blocks.records,
         @bufs.test_record_rows[..],
-        @args[..],
+        @arguments[..],
         @mutable locals,
         @mutable bufs.lf_zext[..],
         @mutable bufs.lf_fields[..],
@@ -5738,7 +5738,7 @@ public machine test_zeroed_record_array_element_replace_and_read(
         |scalar_body|::RuntimeIndex { .. },
         |abstract_ir|::SCALAR_TYPE_UNIT,
         true,
-        s5.next_dest,
+        lowered_field_5.next_dest,
         @bufs.bridge_workspace.input_program,
         @mutable bufs.ad_ops[..]
     ).ok);
@@ -5748,13 +5748,13 @@ public machine test_record_array_aligned_stride_and_record_view_ops(
     bufs: @mutable RecordFieldTestBufs
 )
     satisfies RecordFieldTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     let u8_type: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(8);
     let u32_type: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(32);
     let u64_type: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(64);
-    let addr_type: |scalar_body|::ScalarType = |scalar_body|::address_type();
+    let address_type: |scalar_body|::ScalarType = |scalar_body|::address_type();
     let unit_type: |scalar_body|::ScalarType = |scalar_body|::unit_result_type();
 
     mutable locals: |places|::LocalFields;
@@ -5771,15 +5771,15 @@ public machine test_record_array_aligned_stride_and_record_view_ops(
     locals.layout.fields[3] = u8_type;
     locals.layout.fields[4] = u32_type;
     locals.layout.fields[5] = u8_type;
-    locals.layout.fields[6] = addr_type;
+    locals.layout.fields[6] = address_type;
     locals.layout.fields[7] = u64_type;
-    locals.layout.fields[8] = addr_type;
+    locals.layout.fields[8] = address_type;
     locals.layout.fields[9] = u64_type;
     locals.layout.frame_required[0] = true;
     locals.layout.byte_views = |sets|::set(|sets|::single(2), 3, true);
     locals.next_register = 20;
 
-    mutable args: [u64; 1];
+    mutable arguments: [u64; 1];
 
     // 1. Establish zeroed [Mix; 2] with fields_per_element = 3 in constant_high.
     let zero_arr: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
@@ -5792,10 +5792,10 @@ public machine test_record_array_aligned_stride_and_record_view_ops(
         result: |scalar_body|::ScalarValue { scalar_type: unit_type, .. },
         ..
     };
-    let s1: |places|::FieldStep = |places|::lower(
+    let lowered_field_1: |places|::FieldStep = |places|::lower(
         @bufs.test_scalar_blocks.records,
         @bufs.test_record_rows[..],
-        @args[..0],
+        @arguments[..0],
         @mutable locals,
         @mutable bufs.lf_zext[..],
         @mutable bufs.lf_fields[..],
@@ -5810,7 +5810,7 @@ public machine test_record_array_aligned_stride_and_record_view_ops(
         @mutable bufs.ad_ops[..]
     );
     // record_address emits 1 frame_address + 6 * (const(0) + store_field) = 13 ops.
-    require_ok(s1.ok && s1.next_dest == 13 && bufs.lf_homes[0].count == 6 && bufs.lf_homes[0].alignment == 4);
+    require_ok(lowered_field_1.ok && lowered_field_1.next_dest == 13 && bufs.lf_homes[0].count == 6 && bufs.lf_homes[0].alignment == 4);
     // Element 0: offsets 0, 4, 8; Element 1: offsets 12, 16, 20.
     require_ok(bufs.lf_fields[0].byte_offset == 0 && bufs.lf_fields[1].byte_offset == 4 && bufs.lf_fields[2].byte_offset == 8);
     require_ok(bufs.lf_fields[3].byte_offset == 12 && bufs.lf_fields[4].byte_offset == 16 && bufs.lf_fields[5].byte_offset == 20);
@@ -5820,7 +5820,7 @@ public machine test_record_array_aligned_stride_and_record_view_ops(
 
     // 2. Borrow Place 2 (@mutable [Mix]) from Place 1 ([Mix; 2], extent=2, runtime_index.field=1).
     mutable borrow_op_rt_1: |scalar_body|::RuntimeIndex = |scalar_body|::RuntimeIndex { field: 1, .. };
-    let borrow_op: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
+    let borrow_operation: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
         id: 2,
         kind: |structural|::OP_ESTABLISH_MUTABLE_ELEMENT_VIEW,
         left: 2,
@@ -5829,16 +5829,16 @@ public machine test_record_array_aligned_stride_and_record_view_ops(
         result: |scalar_body|::ScalarValue { scalar_type: unit_type, .. },
         ..
     };
-    let s2: |places|::FieldStep = |places|::lower(
+    let lowered_field_2: |places|::FieldStep = |places|::lower(
         @bufs.test_scalar_blocks.records,
         @bufs.test_record_rows[..],
-        @args[..0],
+        @arguments[..0],
         @mutable locals,
         @mutable bufs.lf_zext[..],
         @mutable bufs.lf_fields[..],
         @mutable bufs.lf_homes[..],
         @mutable bufs.lf_arrays[..],
-        borrow_op,
+        borrow_operation,
         borrow_op_rt_1,
         |abstract_ir|::SCALAR_TYPE_UNIT,
         true,
@@ -5846,7 +5846,7 @@ public machine test_record_array_aligned_stride_and_record_view_ops(
         @bufs.bridge_workspace.input_program,
         @mutable bufs.ad_ops[..]
     );
-    require_ok(s2.ok && s2.next_dest == 14);
+    require_ok(lowered_field_2.ok && lowered_field_2.next_dest == 14);
     require_ok(bufs.ad_ops[13].operation_kind == |abstract_ir|::ADMIT_OP_CONST_INT);
     require_ok(bufs.ad_ops[13].immediate_magnitude == 2);
 
@@ -5858,7 +5858,7 @@ public machine test_record_array_aligned_stride_and_record_view_ops(
         carrier: u64_type,
         ..
     };
-    let read_op: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
+    let read_operation: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
         id: 3,
         kind: |structural|::OP_BYTE_SEQUENCE_READ,
         left: 2,
@@ -5867,16 +5867,16 @@ public machine test_record_array_aligned_stride_and_record_view_ops(
         result: |scalar_body|::ScalarValue { id: 10, scalar_type: u32_type },
         ..
     };
-    let s3: |places|::FieldStep = |places|::lower(
+    let lowered_field_3: |places|::FieldStep = |places|::lower(
         @bufs.test_scalar_blocks.records,
         @bufs.test_record_rows[..],
-        @args[..0],
+        @arguments[..0],
         @mutable locals,
         @mutable bufs.lf_zext[..],
         @mutable bufs.lf_fields[..],
         @mutable bufs.lf_homes[..],
         @mutable bufs.lf_arrays[..],
-        read_op,
+        read_operation,
         read_op_rt_2,
         |abstract_ir|::SCALAR_TYPE_U32,
         true,
@@ -5885,11 +5885,11 @@ public machine test_record_array_aligned_stride_and_record_view_ops(
         @mutable bufs.ad_ops[..]
     );
     // Emits const(12) + mul + add + load_field(offset=4, bytes=4) + zext(32) = 5 ops.
-    require_ok(s3.ok && s3.next_dest == 19);
-    let read_stride_op: |abstract_ir|::AdmittedOpInput = bufs.ad_ops[14];
-    let read_load_op: |abstract_ir|::AdmittedOpInput = bufs.ad_ops[17];
-    require_ok(read_stride_op.operation_kind == |abstract_ir|::ADMIT_OP_CONST_INT && read_stride_op.immediate_magnitude == 12);
-    require_ok(read_load_op.operation_kind == |abstract_ir|::ADMIT_OP_LOAD_FIELD && read_load_op.storage_byte_offset == 4 && read_load_op.storage_access_bytes == 4);
+    require_ok(lowered_field_3.ok && lowered_field_3.next_dest == 19);
+    let read_stride_operation: |abstract_ir|::AdmittedOpInput = bufs.ad_ops[14];
+    let read_load_operation: |abstract_ir|::AdmittedOpInput = bufs.ad_ops[17];
+    require_ok(read_stride_operation.operation_kind == |abstract_ir|::ADMIT_OP_CONST_INT && read_stride_operation.immediate_magnitude == 12);
+    require_ok(read_load_operation.operation_kind == |abstract_ir|::ADMIT_OP_LOAD_FIELD && read_load_operation.storage_byte_offset == 4 && read_load_operation.storage_access_bytes == 4);
 
     // 4. Projected write of Mix.c (u8, stride=12, byte_offset=8, field=3, extent=1) to Place 2.
     mutable write_op_rt_3: |scalar_body|::RuntimeIndex = |scalar_body|::RuntimeIndex {
@@ -5901,7 +5901,7 @@ public machine test_record_array_aligned_stride_and_record_view_ops(
         carrier: u64_type,
         ..
     };
-    let write_op: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
+    let write_operation: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
         id: 4,
         kind: |structural|::OP_ELEMENT_VIEW_WRITE,
         left: 2,
@@ -5911,16 +5911,16 @@ public machine test_record_array_aligned_stride_and_record_view_ops(
         result: |scalar_body|::ScalarValue { scalar_type: unit_type, .. },
         ..
     };
-    let s4: |places|::FieldStep = |places|::lower(
+    let lowered_field_4: |places|::FieldStep = |places|::lower(
         @bufs.test_scalar_blocks.records,
         @bufs.test_record_rows[..],
-        @args[..0],
+        @arguments[..0],
         @mutable locals,
         @mutable bufs.lf_zext[..],
         @mutable bufs.lf_fields[..],
         @mutable bufs.lf_homes[..],
         @mutable bufs.lf_arrays[..],
-        write_op,
+        write_operation,
         write_op_rt_3,
         |abstract_ir|::SCALAR_TYPE_UNIT,
         true,
@@ -5929,18 +5929,18 @@ public machine test_record_array_aligned_stride_and_record_view_ops(
         @mutable bufs.ad_ops[..]
     );
     // Emits const(12) + mul + add + store_field(offset=8, bytes=1) = 4 ops.
-    require_ok(s4.ok && s4.next_dest == 23);
-    let write_store_op: |abstract_ir|::AdmittedOpInput = bufs.ad_ops[22];
-    require_ok(write_store_op.operation_kind == |abstract_ir|::ADMIT_OP_STORE_FIELD && write_store_op.storage_byte_offset == 8 && write_store_op.storage_access_bytes == 1);
+    require_ok(lowered_field_4.ok && lowered_field_4.next_dest == 23);
+    let write_store_operation: |abstract_ir|::AdmittedOpInput = bufs.ad_ops[22];
+    require_ok(write_store_operation.operation_kind == |abstract_ir|::ADMIT_OP_STORE_FIELD && write_store_operation.storage_byte_offset == 8 && write_store_operation.storage_access_bytes == 1);
 
     // Negative twin: projected OP_ELEMENT_VIEW_WRITE with nonzero fixed-array extent fails closed.
     mutable bad_extent_write_rt_4: |scalar_body|::RuntimeIndex = write_op_rt_3;
-    mutable bad_extent_write: |scalar_body|::ScalarOperation = write_op;
+    mutable bad_extent_write: |scalar_body|::ScalarOperation = write_operation;
     bad_extent_write_rt_4.extent = 1;
     let s4_bad: |places|::FieldStep = |places|::lower(
         @bufs.test_scalar_blocks.records,
         @bufs.test_record_rows[..],
-        @args[..0],
+        @arguments[..0],
         @mutable locals,
         @mutable bufs.lf_zext[..],
         @mutable bufs.lf_fields[..],
@@ -5965,7 +5965,7 @@ public machine test_record_array_aligned_stride_and_record_view_ops(
         carrier: u64_type,
         ..
     };
-    let sub_op: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
+    let sub_operation: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
         id: 5,
         kind: |structural|::OP_BYTE_SEQUENCE_SUBSLICE,
         left: 3,
@@ -5974,16 +5974,16 @@ public machine test_record_array_aligned_stride_and_record_view_ops(
         result: |scalar_body|::ScalarValue { scalar_type: unit_type, .. },
         ..
     };
-    let s5: |places|::FieldStep = |places|::lower(
+    let lowered_field_5: |places|::FieldStep = |places|::lower(
         @bufs.test_scalar_blocks.records,
         @bufs.test_record_rows[..],
-        @args[..0],
+        @arguments[..0],
         @mutable locals,
         @mutable bufs.lf_zext[..],
         @mutable bufs.lf_fields[..],
         @mutable bufs.lf_homes[..],
         @mutable bufs.lf_arrays[..],
-        sub_op,
+        sub_operation,
         sub_op_rt_5,
         |abstract_ir|::SCALAR_TYPE_UNIT,
         true,
@@ -5991,17 +5991,17 @@ public machine test_record_array_aligned_stride_and_record_view_ops(
         @bufs.bridge_workspace.input_program,
         @mutable bufs.ad_ops[..]
     );
-    require_ok(s5.ok && s5.next_dest == 27);
+    require_ok(lowered_field_5.ok && lowered_field_5.next_dest == 27);
     require_ok(bufs.ad_ops[23].immediate_magnitude == 12);
 
     // Negative twin 1: projected read field offset + size exceeds element stride (9 + 4 > 12).
     mutable bad_read_rt_6: |scalar_body|::RuntimeIndex = read_op_rt_2;
-    mutable bad_read: |scalar_body|::ScalarOperation = read_op;
+    mutable bad_read: |scalar_body|::ScalarOperation = read_operation;
     bad_read.constant_high = 9;
     require_ok(!|places|::lower(
         @bufs.test_scalar_blocks.records,
         @bufs.test_record_rows[..],
-        @args[..0],
+        @arguments[..0],
         @mutable locals,
         @mutable bufs.lf_zext[..],
         @mutable bufs.lf_fields[..],
@@ -6011,19 +6011,19 @@ public machine test_record_array_aligned_stride_and_record_view_ops(
         bad_read_rt_6,
         |abstract_ir|::SCALAR_TYPE_U32,
         true,
-        s5.next_dest,
+        lowered_field_5.next_dest,
         @bufs.bridge_workspace.input_program,
         @mutable bufs.ad_ops[..]
     ).ok);
 
     // Negative twin 2: projected write field offset + extent exceeds element stride (12 + 1 > 12).
     mutable bad_write_rt_7: |scalar_body|::RuntimeIndex = write_op_rt_3;
-    mutable bad_write: |scalar_body|::ScalarOperation = write_op;
+    mutable bad_write: |scalar_body|::ScalarOperation = write_operation;
     bad_write.constant_high = 12;
     require_ok(!|places|::lower(
         @bufs.test_scalar_blocks.records,
         @bufs.test_record_rows[..],
-        @args[..0],
+        @arguments[..0],
         @mutable locals,
         @mutable bufs.lf_zext[..],
         @mutable bufs.lf_fields[..],
@@ -6033,19 +6033,19 @@ public machine test_record_array_aligned_stride_and_record_view_ops(
         bad_write_rt_7,
         |abstract_ir|::SCALAR_TYPE_UNIT,
         true,
-        s5.next_dest,
+        lowered_field_5.next_dest,
         @bufs.bridge_workspace.input_program,
         @mutable bufs.ad_ops[..]
     ).ok);
 
     // Negative twin 3: subslice stride above 512 fails closed.
     mutable bad_sub_rt_8: |scalar_body|::RuntimeIndex = sub_op_rt_5;
-    mutable bad_sub: |scalar_body|::ScalarOperation = sub_op;
+    mutable bad_sub: |scalar_body|::ScalarOperation = sub_operation;
     bad_sub.constant = 513;
     require_ok(!|places|::lower(
         @bufs.test_scalar_blocks.records,
         @bufs.test_record_rows[..],
-        @args[..0],
+        @arguments[..0],
         @mutable locals,
         @mutable bufs.lf_zext[..],
         @mutable bufs.lf_fields[..],
@@ -6055,7 +6055,7 @@ public machine test_record_array_aligned_stride_and_record_view_ops(
         bad_sub_rt_8,
         |abstract_ir|::SCALAR_TYPE_UNIT,
         true,
-        s5.next_dest,
+        lowered_field_5.next_dest,
         @bufs.bridge_workspace.input_program,
         @mutable bufs.ad_ops[..]
     ).ok);
@@ -6065,13 +6065,13 @@ public machine test_record_view_whole_element_copy_lowering(
     bufs: @mutable RecordFieldTestBufs
 )
     satisfies RecordFieldTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     let u8_type: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(8);
     let u32_type: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(32);
     let u64_type: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(64);
-    let addr_type: |scalar_body|::ScalarType = |scalar_body|::address_type();
+    let address_type: |scalar_body|::ScalarType = |scalar_body|::address_type();
     let unit_type: |scalar_body|::ScalarType = |scalar_body|::unit_result_type();
 
     // Place 1: [Mix; 2] backing array (fields 0..6)
@@ -6088,7 +6088,7 @@ public machine test_record_view_whole_element_copy_lowering(
     locals.layout.fields[3] = u8_type;
     locals.layout.fields[4] = u32_type;
     locals.layout.fields[5] = u8_type;
-    locals.layout.fields[6] = addr_type;
+    locals.layout.fields[6] = address_type;
     locals.layout.fields[7] = u64_type;
     locals.layout.fields[8] = u8_type;
     locals.layout.fields[9] = u32_type;
@@ -6097,7 +6097,7 @@ public machine test_record_view_whole_element_copy_lowering(
     locals.layout.byte_views = |sets|::single(2);
     locals.next_register = 20;
 
-    mutable args: [u64; 1];
+    mutable arguments: [u64; 1];
 
     let zero_arr: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
         id: 1,
@@ -6109,10 +6109,10 @@ public machine test_record_view_whole_element_copy_lowering(
         result: |scalar_body|::ScalarValue { scalar_type: unit_type, .. },
         ..
     };
-    let s1: |places|::FieldStep = |places|::lower(
+    let lowered_field_1: |places|::FieldStep = |places|::lower(
         @bufs.test_scalar_blocks.records,
         @bufs.test_record_rows[..],
-        @args[..0],
+        @arguments[..0],
         @mutable locals,
         @mutable bufs.lf_zext[..],
         @mutable bufs.lf_fields[..],
@@ -6126,10 +6126,10 @@ public machine test_record_view_whole_element_copy_lowering(
         @bufs.bridge_workspace.input_program,
         @mutable bufs.ad_ops[..]
     );
-    require_ok(s1.ok && s1.next_dest == 13);
+    require_ok(lowered_field_1.ok && lowered_field_1.next_dest == 13);
 
     mutable borrow_op_rt_1: |scalar_body|::RuntimeIndex = |scalar_body|::RuntimeIndex { field: 1, .. };
-    let borrow_op: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
+    let borrow_operation: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
         id: 2,
         kind: |structural|::OP_ESTABLISH_ELEMENT_VIEW,
         left: 2,
@@ -6138,16 +6138,16 @@ public machine test_record_view_whole_element_copy_lowering(
         result: |scalar_body|::ScalarValue { scalar_type: unit_type, .. },
         ..
     };
-    let s2: |places|::FieldStep = |places|::lower(
+    let lowered_field_2: |places|::FieldStep = |places|::lower(
         @bufs.test_scalar_blocks.records,
         @bufs.test_record_rows[..],
-        @args[..0],
+        @arguments[..0],
         @mutable locals,
         @mutable bufs.lf_zext[..],
         @mutable bufs.lf_fields[..],
         @mutable bufs.lf_homes[..],
         @mutable bufs.lf_arrays[..],
-        borrow_op,
+        borrow_operation,
         borrow_op_rt_1,
         |abstract_ir|::SCALAR_TYPE_UNIT,
         true,
@@ -6155,7 +6155,7 @@ public machine test_record_view_whole_element_copy_lowering(
         @bufs.bridge_workspace.input_program,
         @mutable bufs.ad_ops[..]
     );
-    require_ok(s2.ok && s2.next_dest == 14);
+    require_ok(lowered_field_2.ok && lowered_field_2.next_dest == 14);
 
     // Negative twin 1: stride too small for field c (offset 8 + size 1 > 8) fails closed.
     mutable bad_stride_op_rt_2: |scalar_body|::RuntimeIndex = |scalar_body|::RuntimeIndex {
@@ -6165,7 +6165,7 @@ public machine test_record_view_whole_element_copy_lowering(
         carrier: u64_type,
         ..
     };
-    let bad_stride_op: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
+    let bad_stride_operation: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
         id: 3,
         kind: |structural|::OP_STRUCTURAL_LEAF_COPY,
         left: 3,
@@ -6178,13 +6178,13 @@ public machine test_record_view_whole_element_copy_lowering(
     require_ok(!|places|::lower(
         @bufs.test_scalar_blocks.records,
         @bufs.test_record_rows[..],
-        @args[..0],
+        @arguments[..0],
         @mutable locals,
         @mutable bufs.lf_zext[..],
         @mutable bufs.lf_fields[..],
         @mutable bufs.lf_homes[..],
         @mutable bufs.lf_arrays[..],
-        bad_stride_op,
+        bad_stride_operation,
         bad_stride_op_rt_2,
         |abstract_ir|::SCALAR_TYPE_UNIT,
         false,
@@ -6195,19 +6195,19 @@ public machine test_record_view_whole_element_copy_lowering(
 
     // Negative twin 2: missing measurement (0) fails closed.
     mutable bad_meas_op_rt_3: |scalar_body|::RuntimeIndex = bad_stride_op_rt_2;
-    mutable bad_meas_op: |scalar_body|::ScalarOperation = bad_stride_op;
-    bad_meas_op.constant = 12;
+    mutable bad_meas_operation: |scalar_body|::ScalarOperation = bad_stride_operation;
+    bad_meas_operation.constant = 12;
     bad_meas_op_rt_3.measurement = 0;
     require_ok(!|places|::lower(
         @bufs.test_scalar_blocks.records,
         @bufs.test_record_rows[..],
-        @args[..0],
+        @arguments[..0],
         @mutable locals,
         @mutable bufs.lf_zext[..],
         @mutable bufs.lf_fields[..],
         @mutable bufs.lf_homes[..],
         @mutable bufs.lf_arrays[..],
-        bad_meas_op,
+        bad_meas_operation,
         bad_meas_op_rt_3,
         |abstract_ir|::SCALAR_TYPE_UNIT,
         false,
@@ -6218,19 +6218,19 @@ public machine test_record_view_whole_element_copy_lowering(
 
     // Negative twin 3: non-view source (place 1) with runtime_index fails closed.
     mutable bad_src_op_rt_4: |scalar_body|::RuntimeIndex = bad_stride_op_rt_2;
-    mutable bad_src_op: |scalar_body|::ScalarOperation = bad_stride_op;
-    bad_src_op.constant = 12;
-    bad_src_op.right = 1;
+    mutable bad_source_operation: |scalar_body|::ScalarOperation = bad_stride_operation;
+    bad_source_operation.constant = 12;
+    bad_source_operation.right = 1;
     require_ok(!|places|::lower(
         @bufs.test_scalar_blocks.records,
         @bufs.test_record_rows[..],
-        @args[..0],
+        @arguments[..0],
         @mutable locals,
         @mutable bufs.lf_zext[..],
         @mutable bufs.lf_fields[..],
         @mutable bufs.lf_homes[..],
         @mutable bufs.lf_arrays[..],
-        bad_src_op,
+        bad_source_operation,
         bad_src_op_rt_4,
         |abstract_ir|::SCALAR_TYPE_UNIT,
         false,
@@ -6249,7 +6249,7 @@ public machine test_record_view_whole_element_copy_lowering(
         carrier: u64_type,
         ..
     };
-    let copy_op: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
+    let copy_operation: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
         id: 3,
         kind: |structural|::OP_STRUCTURAL_LEAF_COPY,
         left: 3,
@@ -6259,16 +6259,16 @@ public machine test_record_view_whole_element_copy_lowering(
         result: |scalar_body|::ScalarValue { scalar_type: unit_type, .. },
         ..
     };
-    let s3: |places|::FieldStep = |places|::lower(
+    let lowered_field_3: |places|::FieldStep = |places|::lower(
         @bufs.test_scalar_blocks.records,
         @bufs.test_record_rows[..],
-        @args[..0],
+        @arguments[..0],
         @mutable locals,
         @mutable bufs.lf_zext[..],
         @mutable bufs.lf_fields[..],
         @mutable bufs.lf_homes[..],
         @mutable bufs.lf_arrays[..],
-        copy_op,
+        copy_operation,
         copy_op_rt_5,
         |abstract_ir|::SCALAR_TYPE_UNIT,
         false,
@@ -6277,15 +6277,15 @@ public machine test_record_view_whole_element_copy_lowering(
         @mutable bufs.ad_ops[..]
     );
     // Emits const(12) + mul + add (3 ops) + 3 * (load_field + zext) (6 ops) = 9 ops.
-    require_ok(s3.ok && s3.next_dest == 23);
-    let op_stride: |abstract_ir|::AdmittedOpInput = bufs.ad_ops[14];
-    let op_load_a: |abstract_ir|::AdmittedOpInput = bufs.ad_ops[17];
-    let op_load_b: |abstract_ir|::AdmittedOpInput = bufs.ad_ops[19];
-    let op_load_c: |abstract_ir|::AdmittedOpInput = bufs.ad_ops[21];
-    require_ok(op_stride.operation_kind == |abstract_ir|::ADMIT_OP_CONST_INT && op_stride.immediate_magnitude == 12);
-    require_ok(op_load_a.operation_kind == |abstract_ir|::ADMIT_OP_LOAD_FIELD && op_load_a.storage_byte_offset == 0 && op_load_a.storage_access_bytes == 1);
-    require_ok(op_load_b.operation_kind == |abstract_ir|::ADMIT_OP_LOAD_FIELD && op_load_b.storage_byte_offset == 4 && op_load_b.storage_access_bytes == 4);
-    require_ok(op_load_c.operation_kind == |abstract_ir|::ADMIT_OP_LOAD_FIELD && op_load_c.storage_byte_offset == 8 && op_load_c.storage_access_bytes == 1);
+    require_ok(lowered_field_3.ok && lowered_field_3.next_dest == 23);
+    let operation_stride: |abstract_ir|::AdmittedOpInput = bufs.ad_ops[14];
+    let operation_load_a: |abstract_ir|::AdmittedOpInput = bufs.ad_ops[17];
+    let operation_load_b: |abstract_ir|::AdmittedOpInput = bufs.ad_ops[19];
+    let operation_load_c: |abstract_ir|::AdmittedOpInput = bufs.ad_ops[21];
+    require_ok(operation_stride.operation_kind == |abstract_ir|::ADMIT_OP_CONST_INT && operation_stride.immediate_magnitude == 12);
+    require_ok(operation_load_a.operation_kind == |abstract_ir|::ADMIT_OP_LOAD_FIELD && operation_load_a.storage_byte_offset == 0 && operation_load_a.storage_access_bytes == 1);
+    require_ok(operation_load_b.operation_kind == |abstract_ir|::ADMIT_OP_LOAD_FIELD && operation_load_b.storage_byte_offset == 4 && operation_load_b.storage_access_bytes == 4);
+    require_ok(operation_load_c.operation_kind == |abstract_ir|::ADMIT_OP_LOAD_FIELD && operation_load_c.storage_byte_offset == 8 && operation_load_c.storage_access_bytes == 1);
 
     // Reading field 1 (b: u32) from copied local Place 3 forwards the loaded register.
     let read_b: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
@@ -6296,10 +6296,10 @@ public machine test_record_view_whole_element_copy_lowering(
         result: |scalar_body|::ScalarValue { id: 99, scalar_type: u32_type },
         ..
     };
-    let s4: |places|::FieldStep = |places|::lower(
+    let lowered_field_4: |places|::FieldStep = |places|::lower(
         @bufs.test_scalar_blocks.records,
         @bufs.test_record_rows[..],
-        @args[..0],
+        @arguments[..0],
         @mutable locals,
         @mutable bufs.lf_zext[..],
         @mutable bufs.lf_fields[..],
@@ -6313,14 +6313,14 @@ public machine test_record_view_whole_element_copy_lowering(
         @bufs.bridge_workspace.input_program,
         @mutable bufs.ad_ops[..]
     );
-    require_ok(s4.ok && s4.next_dest == 24);
+    require_ok(lowered_field_4.ok && lowered_field_4.next_dest == 24);
 }
 
 public machine test_alpha_byte_views_retain_the_published_literal_pool(
     bufs: @mutable RecordFieldTestBufs
 )
     satisfies RecordFieldTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     |canonical_publish|::reset_publish_input(@mutable bufs.publish_input);
@@ -6390,11 +6390,11 @@ public machine test_byte_sequence_literal_lowering(
     bufs: @mutable RecordFieldTestBufs
 )
     satisfies RecordFieldTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     mutable locals: |places|::LocalFields;
-    let addr_type: |scalar_body|::ScalarType = |scalar_body|::address_type();
+    let address_type: |scalar_body|::ScalarType = |scalar_body|::address_type();
     let u64_type: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(64u16);
     let unit_type: |scalar_body|::ScalarType = |scalar_body|::unit_result_type();
 
@@ -6403,11 +6403,11 @@ public machine test_byte_sequence_literal_lowering(
     locals.layout.first[0] = 0u16;
     locals.layout.first[1] = 2u16;
     locals.layout.first[2] = 4u16;
-    locals.layout.fields[0] = addr_type;
+    locals.layout.fields[0] = address_type;
     locals.layout.fields[1] = u64_type;
-    locals.layout.fields[2] = addr_type;
+    locals.layout.fields[2] = address_type;
     locals.layout.fields[3] = u64_type;
-    locals.layout.fields[4] = addr_type;
+    locals.layout.fields[4] = address_type;
     locals.layout.fields[5] = u64_type;
     locals.layout.field_count = 6u64;
     locals.layout.byte_views = |sets|::set(|sets|::set(|sets|::PlaceSet { .. }, 1u64, true), 2u64, true);
@@ -6419,7 +6419,7 @@ public machine test_byte_sequence_literal_lowering(
     ];
 
     // Negative twin 1: out-of-bounds literal slice fails closed.
-    let oob_op: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
+    let oob_operation: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
         id: 1u64,
         kind: |structural|::OP_ESTABLISH_BYTE_SEQUENCE_LITERAL,
         left: 1u64,
@@ -6435,14 +6435,14 @@ public machine test_byte_sequence_literal_lowering(
         @mutable bufs.lf_fields[..],
         @mutable bufs.lf_homes[..],
         @mutable bufs.lf_arrays[..],
-        oob_op,
+        oob_operation,
         0u64,
         @bufs.bridge_workspace.input_program,
         @mutable bufs.ad_ops[..]
     ).ok);
 
     // Negative twin 2: non-byte-view destination place (place 3) fails closed.
-    let non_view_op: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
+    let non_view_operation: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
         id: 2u64,
         kind: |structural|::OP_ESTABLISH_BYTE_SEQUENCE_LITERAL,
         left: 3u64,
@@ -6458,14 +6458,14 @@ public machine test_byte_sequence_literal_lowering(
         @mutable bufs.lf_fields[..],
         @mutable bufs.lf_homes[..],
         @mutable bufs.lf_arrays[..],
-        non_view_op,
+        non_view_operation,
         0u64,
         @bufs.bridge_workspace.input_program,
         @mutable bufs.ad_ops[..]
     ).ok);
 
     // Positive 1: 13-byte literal emits FRAME_ADDRESS(13) + 3*(CONST_INT, STORE_FIELD) + CONST_INT(13) = 8 ops.
-    let lit_op: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
+    let literal_operation: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
         id: 3u64,
         kind: |structural|::OP_ESTABLISH_BYTE_SEQUENCE_LITERAL,
         left: 1u64,
@@ -6474,35 +6474,35 @@ public machine test_byte_sequence_literal_lowering(
         result: |scalar_body|::ScalarValue { scalar_type: unit_type, .. },
         ..
     };
-    let s1: |places|::FieldStep = |places|::lower_byte_literal(
+    let lowered_field_1: |places|::FieldStep = |places|::lower_byte_literal(
         @pool[..],
         @mutable locals,
         @mutable bufs.lf_zext[..],
         @mutable bufs.lf_fields[..],
         @mutable bufs.lf_homes[..],
         @mutable bufs.lf_arrays[..],
-        lit_op,
+        literal_operation,
         0u64,
         @bufs.bridge_workspace.input_program,
         @mutable bufs.ad_ops[..]
     );
-    require_ok(s1.ok && s1.next_dest == 8u64);
-    let op_frame: |abstract_ir|::AdmittedOpInput = bufs.ad_ops[0];
-    let op_c0: |abstract_ir|::AdmittedOpInput = bufs.ad_ops[1];
-    let op_st0: |abstract_ir|::AdmittedOpInput = bufs.ad_ops[2];
-    let op_c1: |abstract_ir|::AdmittedOpInput = bufs.ad_ops[3];
-    let op_st1: |abstract_ir|::AdmittedOpInput = bufs.ad_ops[4];
-    let op_c2: |abstract_ir|::AdmittedOpInput = bufs.ad_ops[5];
-    let op_st2: |abstract_ir|::AdmittedOpInput = bufs.ad_ops[6];
-    let op_len: |abstract_ir|::AdmittedOpInput = bufs.ad_ops[7];
-    require_ok(op_frame.operation_kind == |abstract_ir|::ADMIT_OP_FRAME_ADDRESS && op_frame.local_storage_bytes == 13u32);
-    require_ok(op_c0.operation_kind == |abstract_ir|::ADMIT_OP_CONST_INT && op_c0.immediate_magnitude == 0x77202c6f6c6c6548u64);
-    require_ok(op_st0.operation_kind == |abstract_ir|::ADMIT_OP_STORE_FIELD && op_st0.storage_byte_offset == 0u32 && op_st0.storage_access_bytes == 8u8);
-    require_ok(op_c1.operation_kind == |abstract_ir|::ADMIT_OP_CONST_INT && op_c1.immediate_magnitude == 0x646c726fu64);
-    require_ok(op_st1.operation_kind == |abstract_ir|::ADMIT_OP_STORE_FIELD && op_st1.storage_byte_offset == 8u32 && op_st1.storage_access_bytes == 4u8);
-    require_ok(op_c2.operation_kind == |abstract_ir|::ADMIT_OP_CONST_INT && op_c2.immediate_magnitude == 33u64);
-    require_ok(op_st2.operation_kind == |abstract_ir|::ADMIT_OP_STORE_FIELD && op_st2.storage_byte_offset == 12u32 && op_st2.storage_access_bytes == 1u8);
-    require_ok(op_len.operation_kind == |abstract_ir|::ADMIT_OP_CONST_INT && op_len.immediate_magnitude == 13u64);
+    require_ok(lowered_field_1.ok && lowered_field_1.next_dest == 8u64);
+    let operation_frame: |abstract_ir|::AdmittedOpInput = bufs.ad_ops[0];
+    let operation_c0: |abstract_ir|::AdmittedOpInput = bufs.ad_ops[1];
+    let operation_st0: |abstract_ir|::AdmittedOpInput = bufs.ad_ops[2];
+    let operation_c1: |abstract_ir|::AdmittedOpInput = bufs.ad_ops[3];
+    let operation_st1: |abstract_ir|::AdmittedOpInput = bufs.ad_ops[4];
+    let operation_c2: |abstract_ir|::AdmittedOpInput = bufs.ad_ops[5];
+    let operation_st2: |abstract_ir|::AdmittedOpInput = bufs.ad_ops[6];
+    let operation_length: |abstract_ir|::AdmittedOpInput = bufs.ad_ops[7];
+    require_ok(operation_frame.operation_kind == |abstract_ir|::ADMIT_OP_FRAME_ADDRESS && operation_frame.local_storage_bytes == 13u32);
+    require_ok(operation_c0.operation_kind == |abstract_ir|::ADMIT_OP_CONST_INT && operation_c0.immediate_magnitude == 0x77202c6f6c6c6548u64);
+    require_ok(operation_st0.operation_kind == |abstract_ir|::ADMIT_OP_STORE_FIELD && operation_st0.storage_byte_offset == 0u32 && operation_st0.storage_access_bytes == 8u8);
+    require_ok(operation_c1.operation_kind == |abstract_ir|::ADMIT_OP_CONST_INT && operation_c1.immediate_magnitude == 0x646c726fu64);
+    require_ok(operation_st1.operation_kind == |abstract_ir|::ADMIT_OP_STORE_FIELD && operation_st1.storage_byte_offset == 8u32 && operation_st1.storage_access_bytes == 4u8);
+    require_ok(operation_c2.operation_kind == |abstract_ir|::ADMIT_OP_CONST_INT && operation_c2.immediate_magnitude == 33u64);
+    require_ok(operation_st2.operation_kind == |abstract_ir|::ADMIT_OP_STORE_FIELD && operation_st2.storage_byte_offset == 12u32 && operation_st2.storage_access_bytes == 1u8);
+    require_ok(operation_length.operation_kind == |abstract_ir|::ADMIT_OP_CONST_INT && operation_length.immediate_magnitude == 13u64);
 
     // Negative twin 3: double-establishing place 1 fails closed.
     require_ok(!|places|::lower_byte_literal(
@@ -6512,14 +6512,14 @@ public machine test_byte_sequence_literal_lowering(
         @mutable bufs.lf_fields[..],
         @mutable bufs.lf_homes[..],
         @mutable bufs.lf_arrays[..],
-        lit_op,
+        literal_operation,
         8u64,
         @bufs.bridge_workspace.input_program,
         @mutable bufs.ad_ops[..]
     ).ok);
 
     // Positive 2: empty byte literal (0 bytes) allocates 1-byte frame slot + CONST_INT(0) = 2 ops.
-    let empty_op: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
+    let empty_operation: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
         id: 4u64,
         kind: |structural|::OP_ESTABLISH_BYTE_SEQUENCE_LITERAL,
         left: 2u64,
@@ -6528,25 +6528,25 @@ public machine test_byte_sequence_literal_lowering(
         result: |scalar_body|::ScalarValue { scalar_type: unit_type, .. },
         ..
     };
-    let s2: |places|::FieldStep = |places|::lower_byte_literal(
+    let lowered_field_2: |places|::FieldStep = |places|::lower_byte_literal(
         @pool[..],
         @mutable locals,
         @mutable bufs.lf_zext[..],
         @mutable bufs.lf_fields[..],
         @mutable bufs.lf_homes[..],
         @mutable bufs.lf_arrays[..],
-        empty_op,
+        empty_operation,
         8u64,
         @bufs.bridge_workspace.input_program,
         @mutable bufs.ad_ops[..]
     );
-    require_ok(s2.ok && s2.next_dest == 10u64);
+    require_ok(lowered_field_2.ok && lowered_field_2.next_dest == 10u64);
     require_ok(bufs.ad_ops[8].operation_kind == |abstract_ir|::ADMIT_OP_FRAME_ADDRESS && bufs.ad_ops[8].local_storage_bytes == 1u32);
     require_ok(bufs.ad_ops[9].operation_kind == |abstract_ir|::ADMIT_OP_CONST_INT && bufs.ad_ops[9].immediate_magnitude == 0u64);
 
     // Reading length field (position 1) of place 1 forwards the length register.
-    mutable args: [u64; 1];
-    let read_len: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
+    mutable arguments: [u64; 1];
+    let read_length: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
         id: 5u64,
         kind: |structural|::OP_SCALAR_STRUCTURAL_FIELD,
         left: 1u64,
@@ -6554,16 +6554,16 @@ public machine test_byte_sequence_literal_lowering(
         result: |scalar_body|::ScalarValue { id: 99u64, scalar_type: u64_type },
         ..
     };
-    let s3: |places|::FieldStep = |places|::lower(
+    let lowered_field_3: |places|::FieldStep = |places|::lower(
         @bufs.test_scalar_blocks.records,
         @bufs.test_record_rows[..],
-        @args[..0],
+        @arguments[..0],
         @mutable locals,
         @mutable bufs.lf_zext[..],
         @mutable bufs.lf_fields[..],
         @mutable bufs.lf_homes[..],
         @mutable bufs.lf_arrays[..],
-        read_len,
+        read_length,
         |scalar_body|::RuntimeIndex { .. },
         |abstract_ir|::SCALAR_TYPE_U64,
         false,
@@ -6571,20 +6571,20 @@ public machine test_byte_sequence_literal_lowering(
         @bufs.bridge_workspace.input_program,
         @mutable bufs.ad_ops[..]
     );
-    require_ok(s3.ok && s3.next_dest == 11u64);
+    require_ok(lowered_field_3.ok && lowered_field_3.next_dest == 11u64);
 }
 
 public machine test_runtime_indexed_record_element_replace_lowering(
     bufs: @mutable RecordFieldTestBufs
 )
     satisfies RecordFieldTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     let u8_type: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(8);
     let u32_type: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(32);
     let u64_type: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(64);
-    let addr_type: |scalar_body|::ScalarType = |scalar_body|::address_type();
+    let address_type: |scalar_body|::ScalarType = |scalar_body|::address_type();
     let unit_type: |scalar_body|::ScalarType = |scalar_body|::unit_result_type();
 
     // Place 1: [Mix; 2] backing array (fields 0..6)
@@ -6601,7 +6601,7 @@ public machine test_runtime_indexed_record_element_replace_lowering(
     locals.layout.fields[3] = u8_type;
     locals.layout.fields[4] = u32_type;
     locals.layout.fields[5] = u8_type;
-    locals.layout.fields[6] = addr_type;
+    locals.layout.fields[6] = address_type;
     locals.layout.fields[7] = u64_type;
     locals.layout.fields[8] = u8_type;
     locals.layout.fields[9] = u32_type;
@@ -6610,10 +6610,10 @@ public machine test_runtime_indexed_record_element_replace_lowering(
     locals.layout.byte_views = |sets|::single(2);
     locals.next_register = 20;
 
-    mutable args: [u64; 3];
-    args[0] = 11u64;
-    args[1] = 12u64;
-    args[2] = 13u64;
+    mutable arguments: [u64; 3];
+    arguments[0] = 11u64;
+    arguments[1] = 12u64;
+    arguments[2] = 13u64;
 
     // 1. Establish zeroed [Mix; 2] (place 1) with materialized frame address.
     let zero_arr: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
@@ -6626,10 +6626,10 @@ public machine test_runtime_indexed_record_element_replace_lowering(
         result: |scalar_body|::ScalarValue { scalar_type: unit_type, .. },
         ..
     };
-    let s1: |places|::FieldStep = |places|::lower(
+    let lowered_field_1: |places|::FieldStep = |places|::lower(
         @bufs.test_scalar_blocks.records,
         @bufs.test_record_rows[..],
-        @args[..0],
+        @arguments[..0],
         @mutable locals,
         @mutable bufs.lf_zext[..],
         @mutable bufs.lf_fields[..],
@@ -6643,11 +6643,11 @@ public machine test_runtime_indexed_record_element_replace_lowering(
         @bufs.bridge_workspace.input_program,
         @mutable bufs.ad_ops[..]
     );
-    require_ok(s1.ok && s1.next_dest == 13);
+    require_ok(lowered_field_1.ok && lowered_field_1.next_dest == 13);
 
     // 2. Establish @mutable [Mix] view (place 2) over place 1.
     mutable borrow_op_rt_1: |scalar_body|::RuntimeIndex = |scalar_body|::RuntimeIndex { field: 1, .. };
-    let borrow_op: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
+    let borrow_operation: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
         id: 2,
         kind: |structural|::OP_ESTABLISH_MUTABLE_ELEMENT_VIEW,
         left: 2,
@@ -6656,16 +6656,16 @@ public machine test_runtime_indexed_record_element_replace_lowering(
         result: |scalar_body|::ScalarValue { scalar_type: unit_type, .. },
         ..
     };
-    let s2: |places|::FieldStep = |places|::lower(
+    let lowered_field_2: |places|::FieldStep = |places|::lower(
         @bufs.test_scalar_blocks.records,
         @bufs.test_record_rows[..],
-        @args[..0],
+        @arguments[..0],
         @mutable locals,
         @mutable bufs.lf_zext[..],
         @mutable bufs.lf_fields[..],
         @mutable bufs.lf_homes[..],
         @mutable bufs.lf_arrays[..],
-        borrow_op,
+        borrow_operation,
         borrow_op_rt_1,
         |abstract_ir|::SCALAR_TYPE_UNIT,
         true,
@@ -6673,10 +6673,10 @@ public machine test_runtime_indexed_record_element_replace_lowering(
         @bufs.bridge_workspace.input_program,
         @mutable bufs.ad_ops[..]
     );
-    require_ok(s2.ok && s2.next_dest == 14);
+    require_ok(lowered_field_2.ok && lowered_field_2.next_dest == 14);
 
     // 3. Establish local Mix source record (place 3) with args [11, 12, 13].
-    let rec_op: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
+    let rec_operation: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
         id: 3,
         kind: |structural|::OP_ESTABLISH_RECORD,
         left: 3,
@@ -6687,16 +6687,16 @@ public machine test_runtime_indexed_record_element_replace_lowering(
         result: |scalar_body|::ScalarValue { scalar_type: unit_type, .. },
         ..
     };
-    let s3: |places|::FieldStep = |places|::lower(
+    let lowered_field_3: |places|::FieldStep = |places|::lower(
         @bufs.test_scalar_blocks.records,
         @bufs.test_record_rows[..],
-        @args[..],
+        @arguments[..],
         @mutable locals,
         @mutable bufs.lf_zext[..],
         @mutable bufs.lf_fields[..],
         @mutable bufs.lf_homes[..],
         @mutable bufs.lf_arrays[..],
-        rec_op,
+        rec_operation,
         |scalar_body|::RuntimeIndex { .. },
         |abstract_ir|::SCALAR_TYPE_UNIT,
         true,
@@ -6704,7 +6704,7 @@ public machine test_runtime_indexed_record_element_replace_lowering(
         @bufs.bridge_workspace.input_program,
         @mutable bufs.ad_ops[..]
     );
-    require_ok(s3.ok && s3.next_dest == 14);
+    require_ok(lowered_field_3.ok && lowered_field_3.next_dest == 14);
 
     // Negative twin 1: nonzero extent on mutable record view write fails closed.
     mutable bad_view_extent_rt_2: |scalar_body|::RuntimeIndex = |scalar_body|::RuntimeIndex {
@@ -6728,7 +6728,7 @@ public machine test_runtime_indexed_record_element_replace_lowering(
     require_ok(!|places|::lower(
         @bufs.test_scalar_blocks.records,
         @bufs.test_record_rows[..],
-        @args[..0],
+        @arguments[..0],
         @mutable locals,
         @mutable bufs.lf_zext[..],
         @mutable bufs.lf_fields[..],
@@ -6751,7 +6751,7 @@ public machine test_runtime_indexed_record_element_replace_lowering(
     require_ok(!|places|::lower(
         @bufs.test_scalar_blocks.records,
         @bufs.test_record_rows[..],
-        @args[..0],
+        @arguments[..0],
         @mutable locals,
         @mutable bufs.lf_zext[..],
         @mutable bufs.lf_fields[..],
@@ -6768,18 +6768,18 @@ public machine test_runtime_indexed_record_element_replace_lowering(
 
     // Positive 1: @mutable [Mix] runtime-indexed whole-record write emits CONST(12), MUL, ADD, and 3 STORE_FIELD ops (0/1B, 4/4B, 8/1B).
     mutable view_replace_op_rt_4: |scalar_body|::RuntimeIndex = bad_view_extent_rt_2;
-    mutable view_replace_op: |scalar_body|::ScalarOperation = bad_view_extent;
+    mutable view_replace_operation: |scalar_body|::ScalarOperation = bad_view_extent;
     view_replace_op_rt_4.extent = 0;
-    let s4: |places|::FieldStep = |places|::lower(
+    let lowered_field_4: |places|::FieldStep = |places|::lower(
         @bufs.test_scalar_blocks.records,
         @bufs.test_record_rows[..],
-        @args[..0],
+        @arguments[..0],
         @mutable locals,
         @mutable bufs.lf_zext[..],
         @mutable bufs.lf_fields[..],
         @mutable bufs.lf_homes[..],
         @mutable bufs.lf_arrays[..],
-        view_replace_op,
+        view_replace_operation,
         view_replace_op_rt_4,
         |abstract_ir|::SCALAR_TYPE_UNIT,
         false,
@@ -6787,7 +6787,7 @@ public machine test_runtime_indexed_record_element_replace_lowering(
         @bufs.bridge_workspace.input_program,
         @mutable bufs.ad_ops[..]
     );
-    require_ok(s4.ok && s4.next_dest == 20);
+    require_ok(lowered_field_4.ok && lowered_field_4.next_dest == 20);
     require_ok(bufs.ad_ops[14].operation_kind == |abstract_ir|::ADMIT_OP_CONST_INT && bufs.ad_ops[14].immediate_magnitude == 12);
     require_ok(bufs.ad_ops[15].operation_kind == |abstract_ir|::ADMIT_OP_MUL);
     require_ok(bufs.ad_ops[16].operation_kind == |abstract_ir|::ADMIT_OP_ADD);
@@ -6813,7 +6813,7 @@ public machine test_runtime_indexed_record_element_replace_lowering(
     require_ok(!|places|::lower(
         @bufs.test_scalar_blocks.records,
         @bufs.test_record_rows[..],
-        @args[..0],
+        @arguments[..0],
         @mutable locals,
         @mutable bufs.lf_zext[..],
         @mutable bufs.lf_fields[..],
@@ -6830,18 +6830,18 @@ public machine test_runtime_indexed_record_element_replace_lowering(
 
     // Positive 2: [Mix; 2] fixed record array runtime-indexed write emits CONST(12), MUL, ADD, and 3 STORE_FIELD ops.
     mutable arr_replace_op_rt_6: |scalar_body|::RuntimeIndex = bad_arr_extent_rt_5;
-    mutable arr_replace_op: |scalar_body|::ScalarOperation = bad_arr_extent;
+    mutable arr_replace_operation: |scalar_body|::ScalarOperation = bad_arr_extent;
     arr_replace_op_rt_6.extent = 2;
-    let s5: |places|::FieldStep = |places|::lower(
+    let lowered_field_5: |places|::FieldStep = |places|::lower(
         @bufs.test_scalar_blocks.records,
         @bufs.test_record_rows[..],
-        @args[..0],
+        @arguments[..0],
         @mutable locals,
         @mutable bufs.lf_zext[..],
         @mutable bufs.lf_fields[..],
         @mutable bufs.lf_homes[..],
         @mutable bufs.lf_arrays[..],
-        arr_replace_op,
+        arr_replace_operation,
         arr_replace_op_rt_6,
         |abstract_ir|::SCALAR_TYPE_UNIT,
         false,
@@ -6849,7 +6849,7 @@ public machine test_runtime_indexed_record_element_replace_lowering(
         @bufs.bridge_workspace.input_program,
         @mutable bufs.ad_ops[..]
     );
-    require_ok(s5.ok && s5.next_dest == 26);
+    require_ok(lowered_field_5.ok && lowered_field_5.next_dest == 26);
     require_ok(bufs.ad_ops[20].operation_kind == |abstract_ir|::ADMIT_OP_CONST_INT && bufs.ad_ops[20].immediate_magnitude == 12);
     require_ok(bufs.ad_ops[21].operation_kind == |abstract_ir|::ADMIT_OP_MUL);
     require_ok(bufs.ad_ops[22].operation_kind == |abstract_ir|::ADMIT_OP_ADD);

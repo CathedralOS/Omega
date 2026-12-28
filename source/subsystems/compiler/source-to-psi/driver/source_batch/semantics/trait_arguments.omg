@@ -4,21 +4,21 @@
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
 use {syntax_trees_text}/names/machine_declarations.omg as machines;
-use {syntax_trees_text}/names/identifiers.omg as ids;
-use {syntax_trees_text}/storage/relocation.omg as rel;
+use {syntax_trees_text}/names/identifiers.omg;
+use {syntax_trees_text}/storage/relocation.omg;
 use {syntax_trees_text}/types/types.omg as refs;
-use {syntax_trees_text}/declarations.omg as decl;
+use {syntax_trees_text}/declarations.omg;
 use {syntax_trees_text}/expressions/values.omg as expressions;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
 
 machine symbol(
     table: @|symbols|::ResolvedSyntaxSideTable,
-    handle: |rel|::PageHandle
+    handle: |relocation|::PageHandle
 ) -> u32 {
-    let id: u64 = handle.arena_index as u64;
-    transition id > 0 && id <= table.type_syms.length {
-        true -> |symbols|::type_syms_get(table, id - 1),
+    let handle_index: u64 = handle.arena_index as u64;
+    transition handle_index > 0 && handle_index <= table.type_syms.length {
+        true -> |symbols|::type_syms_get(table, handle_index - 1),
         false -> 0
     }
 }
@@ -30,14 +30,14 @@ machine local_root(
     selected: u32,
     kind: u8
 ) -> u64 {
-    let id: u64 = selected as u64;
+    let selected_id: u64 = selected as u64;
     let outcome: u64 = match {
-        id == 0 || id > table.symbol_count as u64 || id > |symbols|::MAX_SYMBOLS -> root_count,
-        |symbols|::symbol_parent_get(table, id - 1) != table.active_module || |symbols|::symbol_kind_get(table, id - 1) != kind -> root_count,
+        selected_id == 0 || selected_id > table.symbol_count as u64 || selected_id > |symbols|::MAX_SYMBOLS -> root_count,
+        |symbols|::symbol_parent_get(table, selected_id - 1) != table.active_module || |symbols|::symbol_kind_get(table, selected_id - 1) != kind -> root_count,
         _ -> {
             // A shared namespace can include multiple syntax pages. Only a
             // single-file check omits the binding from root index to symbol.
-            let index: u64 = |symbols|::symbol_decl_index_get(table, id - 1) as u64;
+            let index: u64 = |symbols|::symbol_decl_index_get(table, selected_id - 1) as u64;
             match root_syms.length == 0 || (index < root_syms.length && root_syms[index] == selected) {
                 true -> index,
                 false -> root_count
@@ -49,7 +49,7 @@ machine local_root(
 
 machine mismatch(
     typed: @mutable |types|::TypedSyntaxSideTable,
-    site: |ids|::Identifier
+    site: |identifiers|::Identifier
 ) {
     |types|::record_refusal(typed, |types|::TYPE_REFUSAL_CONTRACT_MISMATCH, site.source_span.span.start as u64, site.source_span.span.end as u64, 0, 0)
 }
@@ -62,13 +62,13 @@ public machine check(
     application: |machines|::ConformanceItem,
     typed: @mutable |types|::TypedSyntaxSideTable
 ) {
-    let handle: |rel|::PageHandle = application.trait_reference;
-    let id: u64 = handle.arena_index as u64;
+    let handle: |relocation|::PageHandle = application.trait_reference;
+    let handle_index: u64 = handle.arena_index as u64;
     let owner: u64 = local_root(table, root_syms, roots.count, symbol(table, handle), |symbols|::KIND_TRAIT);
     match {
-        owner >= roots.count || owner >= roots.items.length || id == 0 || id > roots.tables.type_references.nodes.length -> {},
+        owner >= roots.count || owner >= roots.items.length || handle_index == 0 || handle_index > roots.tables.type_references.nodes.length -> {},
         _ -> {
-            let node: |refs|::TypeReferenceNode = |refs|::tref_nodes_get(@roots.tables.type_references, id - 1);
+            let node: |refs|::TypeReferenceNode = |refs|::tref_nodes_get(@roots.tables.type_references, handle_index - 1);
             match node {
                 |refs|::TypeReferenceNode::Generic { arguments,.. } -> {
                     let trait_root: |parser|::Root = |parser|::root_items_get(roots, owner);
@@ -97,7 +97,7 @@ public machine check(
 // One-based handles reserve zero for a missing slot. Widen the two
 // page coordinates before adding so a malformed span cannot wrap.
 machine handle_at(
-    span: |rel|::PageHandleSpan,
+    span: |relocation|::PageHandleSpan,
     index: u32
 ) -> u64 {
     transition span.start.arena_index > 0 && index < span.count {
@@ -111,8 +111,8 @@ machine arguments_match(
     roots: @|parser|::ParsedRootItems,
     table: @|symbols|::ResolvedSyntaxSideTable,
     root_syms: @[u32],
-    formals: |rel|::PageHandleSpan,
-    arguments: |rel|::PageHandleSpan,
+    formals: |relocation|::PageHandleSpan,
+    arguments: |relocation|::PageHandleSpan,
     remaining: u32,
     typed: @mutable |types|::TypedSyntaxSideTable
 )
@@ -127,16 +127,16 @@ machine arguments_match(
             |types|::record_refusal(typed, |types|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0),
         _ -> {
             let actual: u32 = symbol(table, |refs|::tref_arguments_get(@roots.tables.type_references, left -| 1));
-            let id: u64 = actual as u64;
-            match id > 0 && id <= table.symbol_kind.length && |symbols|::symbol_kind_get(table, id - 1) == |symbols|::KIND_CONFORMANCE {
+            let actual_id: u64 = actual as u64;
+            match actual_id > 0 && actual_id <= table.symbol_kind.length && |symbols|::symbol_kind_get(table, actual_id - 1) == |symbols|::KIND_CONFORMANCE {
                 true -> {
-                    let formal: |decl|::TypeParameter = |decl|::gen_types_get(@roots.tables.generics, position -| 1);
+                    let formal: |declarations|::TypeParameter = |declarations|::gen_types_get(@roots.tables.generics, position -| 1);
                     let implementation: u64 = local_root(table, root_syms, roots.count, actual, |symbols|::KIND_CONFORMANCE);
                     match {
                         implementation >= roots.count || implementation >= roots.items.length -> mismatch(typed, formal.name),
                         _ ->
                             match formal.kind {
-                                |decl|::TypeParameterKind::Const { type_reference } ->
+                                |declarations|::TypeParameterKind::Const { type_reference } ->
                                     select_provider(
                                         source,
                                         roots,
@@ -163,7 +163,7 @@ machine select_provider(
     roots: @|parser|::ParsedRootItems,
     table: @|symbols|::ResolvedSyntaxSideTable,
     root_syms: @[u32],
-    name: |ids|::Identifier,
+    name: |identifiers|::Identifier,
     schema: u32,
     selected: |parser|::Root,
     typed: @mutable |types|::TypedSyntaxSideTable
@@ -186,7 +186,7 @@ machine check_bound(
     roots: @|parser|::ParsedRootItems,
     table: @|symbols|::ResolvedSyntaxSideTable,
     root_syms: @[u32],
-    name: |ids|::Identifier,
+    name: |identifiers|::Identifier,
     schema: u32,
     selected: |parser|::Root,
     bound: |machines|::TraitDefinition,
@@ -245,7 +245,7 @@ machine check_provider(
 machine name_id(
     source: @[u8],
     table: @|symbols|::ResolvedSyntaxSideTable,
-    name: |ids|::Identifier
+    name: |identifiers|::Identifier
 ) -> u32 {
     let start: u64 = name.source_span.span.start as u64;
     let end: u64 = name.source_span.span.end as u64;
@@ -259,7 +259,7 @@ machine name_id(
 // that cannot yet be represented by a boundary application.
 public machine supported_clauses(
     page: @|machines|::ClausePage,
-    span: |rel|::PageHandleSpan,
+    span: |relocation|::PageHandleSpan,
     generation: u32
 ) -> bool8 {
     let first: u64 = span.start.arena_index as u64;
@@ -354,9 +354,9 @@ machine result_bound(
         fact == 0 || fact > roots.clauses.fact_count || fact > roots.clauses.facts.length -> missing,
         _ -> {
             let predicate: |machines|::ProofFact = |machines|::clause_facts_get(@roots.clauses, fact - 1);
-            let handle: |rel|::PageHandle = match predicate {
+            let handle: |relocation|::PageHandle = match predicate {
                 |machines|::ProofFact::Expression { value } -> value,
-                _ -> |rel|::PageHandle { .. }
+                _ -> |relocation|::PageHandle { .. }
             };
             let index: u64 = handle.arena_index as u64;
             match {
@@ -427,8 +427,8 @@ machine literal_bound(
 machine same_bounds(
     roots: @|parser|::ParsedRootItems,
     table: @|symbols|::ResolvedSyntaxSideTable,
-    required: |rel|::PageHandleSpan,
-    actual: |rel|::PageHandleSpan,
+    required: |relocation|::PageHandleSpan,
+    actual: |relocation|::PageHandleSpan,
     remaining: u32
 ) -> bool8
     terminates by remaining
@@ -459,28 +459,28 @@ machine requirements(
     roots: @|parser|::ParsedRootItems,
     table: @|symbols|::ResolvedSyntaxSideTable,
     base_symbol: u32,
-    signatures: |rel|::PageHandleSpan,
-    refinements: |rel|::PageHandleSpan,
-    members: |rel|::PageHandleSpan,
+    signatures: |relocation|::PageHandleSpan,
+    refinements: |relocation|::PageHandleSpan,
+    members: |relocation|::PageHandleSpan,
     remaining: u32,
     typed: @mutable |types|::TypedSyntaxSideTable
 )
     terminates by remaining
 {
     let index: u32 = signatures.count -| remaining;
-    let id: u64 = handle_at(signatures, index);
+    let handle_id: u64 = handle_at(signatures, index);
     match {
         remaining == 0 || !|types|::is_ok(typed) -> {},
-        id == 0 || id > roots.signatures.items.length || id >(roots.signatures.used as u64) ->
+        handle_id == 0 || handle_id > roots.signatures.items.length || handle_id >(roots.signatures.used as u64) ->
             |types|::record_refusal(typed, |types|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0),
         _ -> {
-            let base: |machines|::Machine = |machines|::mach_items_get(@roots.signatures, id - 1);
-            let at: u64 = base.path.start.arena_index as u64;
+            let base: |machines|::Machine = |machines|::mach_items_get(@roots.signatures, handle_id - 1);
+            let path_index: u64 = base.path.start.arena_index as u64;
             match {
-                at == 0 || at > roots.members.length -> |types|::record_refusal(typed, |types|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0),
+                path_index == 0 || path_index > roots.members.length -> |types|::record_refusal(typed, |types|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0),
                 _ -> {
-                    let name: |ids|::Identifier = |parser|::root_members_get(roots, at - 1);
-                    let operation: u32 = |symbols|::find_child_by_decl_and_kind(table, base_symbol, (id - 1) as u32, |symbols|::KIND_STATE);
+                    let name: |identifiers|::Identifier = |parser|::root_members_get(roots, path_index - 1);
+                    let operation: u32 = |symbols|::find_child_by_decl_and_kind(table, base_symbol, (handle_id - 1) as u32, |symbols|::KIND_STATE);
                     let key: u32 = match operation > 0 && (operation as u64) <= table.symbol_name.length {
                         true -> |symbols|::symbol_name_get(table, (operation - 1) as u64),
                         false -> 0
@@ -530,7 +530,7 @@ machine member(
     source: @[u8],
     page: @|machines|::ConformancePage,
     table: @|symbols|::ResolvedSyntaxSideTable,
-    members: |rel|::PageHandleSpan,
+    members: |relocation|::PageHandleSpan,
     key: u32,
     remaining: u32,
     found: u64
@@ -538,19 +538,19 @@ machine member(
     terminates by remaining
 {
     let index: u32 = members.count -| remaining;
-    let id: u64 = handle_at(members, index);
+    let handle_id: u64 = handle_at(members, index);
     let outcome: u64 = match {
         remaining == 0 -> found,
-        key == 0 || id == 0 || id > page.items.length || id >(page.used as u64) -> 0,
+        key == 0 || handle_id == 0 || handle_id > page.items.length || handle_id >(page.used as u64) -> 0,
         _ -> {
-            let item: |machines|::ConformanceMember = |machines|::conf_items_get(page, id - 1);
+            let item: |machines|::ConformanceMember = |machines|::conf_items_get(page, handle_id - 1);
             let matches: bool8 = match item {
                 |machines|::ConformanceMember::Machine { entry,.. } -> name_id(source, table, entry) == key,
                 _ -> false
             };
             match {
                 matches && found != 0 -> 0,
-                matches -> member(source, page, table, members, key, remaining - 1, id),
+                matches -> member(source, page, table, members, key, remaining - 1, handle_id),
                 _ -> member(source, page, table, members, key, remaining - 1, found)
             }
         }
@@ -561,7 +561,7 @@ machine member(
 data Operation [copy] {
     owner: u32;
     symbol: u32;
-    name: |ids|::Identifier;
+    name: |identifiers|::Identifier;
     key: u32;
 }
 
@@ -575,7 +575,7 @@ machine ceilings(
     source: @[u8],
     roots: @|parser|::ParsedRootItems,
     table: @|symbols|::ResolvedSyntaxSideTable,
-    refinements: |rel|::PageHandleSpan,
+    refinements: |relocation|::PageHandleSpan,
     operation: Operation,
     actual: Effects,
     remaining: u32,
@@ -584,12 +584,13 @@ machine ceilings(
     terminates by remaining
 {
     let index: u32 = refinements.count -| remaining;
-    let at: u64 = handle_at(refinements, index);
+    let entry_position: u64 = handle_at(refinements, index);
     match {
         remaining == 0 || !|types|::is_ok(typed) -> {},
-        at == 0 || at > roots.signatures.items.length || at >(roots.signatures.used as u64) -> mismatch(typed, operation.name),
+        entry_position == 0 || entry_position > roots.signatures.items.length || entry_position >(roots.signatures.used as u64) ->
+            mismatch(typed, operation.name),
         _ -> {
-            let clause: |machines|::Machine = |machines|::mach_items_get(@roots.signatures, at - 1);
+            let clause: |machines|::Machine = |machines|::mach_items_get(@roots.signatures, entry_position - 1);
             let path: u64 = clause.path.start.arena_index as u64;
             let key: u32 = match clause.path.count == 1 && path > 0 && path <= roots.members.length {
                 true -> name_id(source, table, |parser|::root_members_get(roots, path - 1)),
@@ -616,7 +617,7 @@ machine ceilings(
 
 machine check_axes(
     page: @|machines|::ClausePage,
-    clauses: |rel|::PageHandleSpan,
+    clauses: |relocation|::PageHandleSpan,
     operation: Operation,
     actual: Effects,
     limit: Effects,
@@ -626,12 +627,12 @@ machine check_axes(
     terminates by remaining
 {
     let index: u32 = clauses.count -| remaining;
-    let id: u64 = handle_at(clauses, index);
+    let handle_id: u64 = handle_at(clauses, index);
     match {
         remaining == 0 || !|types|::is_ok(typed) -> {},
-        id == 0 || id > page.items.length || id >(page.used as u64) -> mismatch(typed, operation.name),
+        handle_id == 0 || handle_id > page.items.length || handle_id >(page.used as u64) -> mismatch(typed, operation.name),
         _ -> {
-            let kind: |machines|::ClauseKind = |machines|::clause_items_get(page, id - 1).kind;
+            let kind: |machines|::ClauseKind = |machines|::clause_items_get(page, handle_id - 1).kind;
             let violation: u8 = match {
                 kind in |machines|::ClauseKind::Blocks && !|semantics|::modality_satisfies(actual.blocks, limit.blocks) ->
                     |types|::TYPE_REFUSAL_REFINED_BLOCKING,

@@ -423,7 +423,7 @@ fn silent_subject_evidence_and_scope_widening_are_rejected() {
     let rule_id = ledger.intern_rule_name("bad_rewrite");
 
     // 0: Preserved with changed subject in transform history + swapped evidence + scope widening.
-    let steps_0 = ledger.push_transform_steps(&[FactTransformStep {
+    let changed_subject_steps = ledger.push_transform_steps(&[FactTransformStep {
         boundary,
         translation_basis: TranslationBasis::ExactOperationPreservation,
         rule_identifier: rule_id,
@@ -437,7 +437,7 @@ fn silent_subject_evidence_and_scope_widening_are_rejected() {
         FactSubjectIdentity::SsaValue(11),
         FactValidityScope::MachineEntry,
         SupportingEvidenceKind::SealedObligation(sample_digest(2)),
-        steps_0,
+        changed_subject_steps,
         BoundaryDisposition::Preserved,
     );
 
@@ -457,7 +457,7 @@ fn silent_subject_evidence_and_scope_widening_are_rejected() {
 
     // 2: ManyToOneCarrierMerge that drops leaf SsaValue(30).
     let dropped_set = ledger.push_multi_subject_set(&[FactSubjectIdentity::SsaValue(31)]);
-    let steps_2 = ledger.push_transform_steps(&[FactTransformStep {
+    let dropped_subject_steps = ledger.push_transform_steps(&[FactTransformStep {
         boundary,
         translation_basis: TranslationBasis::ManyToOneCarrierMerge,
         rule_identifier: rule_id,
@@ -471,7 +471,7 @@ fn silent_subject_evidence_and_scope_widening_are_rejected() {
         FactSubjectIdentity::SsaValue(30),
         FactValidityScope::BlockDominated(1),
         SupportingEvidenceKind::SealedObligation(sample_digest(4)),
-        steps_2,
+        dropped_subject_steps,
         BoundaryDisposition::Translated {
             new_subject: FactSubjectIdentity::MultiSubject(dropped_set),
             proof_rule: TranslationBasis::ManyToOneCarrierMerge,

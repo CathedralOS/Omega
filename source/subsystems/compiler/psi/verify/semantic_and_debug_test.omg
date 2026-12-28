@@ -186,7 +186,7 @@ public machine test_psidbg_verification_roundtrip_and_refusals()
     mutable debug_buf: [u8; 512];
     let encoded: |debug_map|::DebugMapEncodeResult = |debug_map|::encode_debug_map(semantic, @files[..], @path_pool[..], @sites[..], @mutable debug_buf[..]);
     require_true(encoded.status == |debug_map|::DEBUG_MAP_OK && encoded.written_bytes > |debug_map|::DEBUG_MAP_HEADER_BYTES && encoded.written_bytes <= 512u64);
-    let debug_len: u64 = encoded.written_bytes;
+    let debug_length: u64 = encoded.written_bytes;
 
     mutable files_out: [|debug_map|::DebugSourceFileRecord; 4];
     mutable path_out: [u8; 256];
@@ -197,14 +197,14 @@ public machine test_psidbg_verification_roundtrip_and_refusals()
     let valid_bound: |refusals|::AspectVerifyOutcome = |debug_map_verify|::verify_psidbg_section(
         semantic,
         true,
-        @debug_buf[0u64..debug_len],
+        @debug_buf[0u64..debug_length],
         @known_machines[..],
         @mutable files_out[..],
         @mutable path_out[..],
         @mutable sites_out[..]
     );
     require_true(outcome_is_admitted(valid_bound));
-    require_true(outcome_is_admitted(|debug_map_verify|::verify_psidbg_structural_slice(@debug_buf[0u64..debug_len])));
+    require_true(outcome_is_admitted(|debug_map_verify|::verify_psidbg_structural_slice(@debug_buf[0u64..debug_length])));
 
     // Wrap valid PSIDBG in a PSIART v4 envelope with publication section present.
     let empty_bytes: [u8; 0] = [];
@@ -215,7 +215,7 @@ public machine test_psidbg_verification_roundtrip_and_refusals()
         @empty_bytes[..],
         @empty_bytes[..],
         true,
-        @debug_buf[0u64..debug_len],
+        @debug_buf[0u64..debug_length],
         true,
         @pub_bytes[..],
         @mutable env_buf[..]
@@ -265,7 +265,7 @@ public machine test_psidbg_verification_roundtrip_and_refusals()
     let sem_err: |refusals|::AspectVerifyOutcome = |debug_map_verify|::verify_psidbg_section(
         wrong_semantic,
         true,
-        @debug_buf[0u64..debug_len],
+        @debug_buf[0u64..debug_length],
         @known_machines[..],
         @mutable files_out[..],
         @mutable path_out[..],
@@ -278,7 +278,7 @@ public machine test_psidbg_verification_roundtrip_and_refusals()
     let unknown_mach: |refusals|::AspectVerifyOutcome = |debug_map_verify|::verify_psidbg_section(
         semantic,
         true,
-        @debug_buf[0u64..debug_len],
+        @debug_buf[0u64..debug_length],
         @other_machines[..],
         @mutable files_out[..],
         @mutable path_out[..],
@@ -288,14 +288,14 @@ public machine test_psidbg_verification_roundtrip_and_refusals()
 
     // Negative twins on tampered bytes (magic, format, vocab, trailing byte, truncation).
     mutable tampered: [u8; 512];
-    copy_prefix(@mutable tampered[..], @debug_buf[0u64..debug_len], 0u64);
+    copy_prefix(@mutable tampered[..], @debug_buf[0u64..debug_length], 0u64);
     tampered[0u64] = 88u8;
-    require_true(outcome_debug_status(|debug_map_verify|::verify_psidbg_structural_slice(@tampered[0u64..debug_len])) == |debug_map|::DEBUG_MAP_ERR_INVALID_MAGIC);
+    require_true(outcome_debug_status(|debug_map_verify|::verify_psidbg_structural_slice(@tampered[0u64..debug_length])) == |debug_map|::DEBUG_MAP_ERR_INVALID_MAGIC);
     let env_bad_dbg: |artifact_envelope|::EnvelopeEncodeResult = |artifact_envelope|::envelope_encode(
         @empty_bytes[..],
         @empty_bytes[..],
         true,
-        @tampered[0u64..debug_len],
+        @tampered[0u64..debug_length],
         true,
         @pub_bytes[..],
         @mutable env_buf[..]
@@ -303,19 +303,19 @@ public machine test_psidbg_verification_roundtrip_and_refusals()
     require_true(env_bad_dbg.status == |artifact_envelope|::ENV_OK && env_bad_dbg.written <= 1024u64);
     require_true(verify_debug_envelope_via_psiart(@env_buf[0u64..env_bad_dbg.written]) == |refusals|::REFUSAL_DEBUG_MAP_INVALID);
 
-    copy_prefix(@mutable tampered[..], @debug_buf[0u64..debug_len], 0u64);
+    copy_prefix(@mutable tampered[..], @debug_buf[0u64..debug_length], 0u64);
     tampered[8u64] = 9u8;
-    require_true(outcome_debug_status(|debug_map_verify|::verify_psidbg_structural_slice(@tampered[0u64..debug_len])) == |debug_map|::DEBUG_MAP_ERR_UNSUPPORTED_FORMAT);
+    require_true(outcome_debug_status(|debug_map_verify|::verify_psidbg_structural_slice(@tampered[0u64..debug_length])) == |debug_map|::DEBUG_MAP_ERR_UNSUPPORTED_FORMAT);
 
-    copy_prefix(@mutable tampered[..], @debug_buf[0u64..debug_len], 0u64);
+    copy_prefix(@mutable tampered[..], @debug_buf[0u64..debug_length], 0u64);
     tampered[10u64] = 0u8;
     tampered[11u64] = 0u8;
-    require_true(outcome_debug_status(|debug_map_verify|::verify_psidbg_structural_slice(@tampered[0u64..debug_len])) == |debug_map|::DEBUG_MAP_ERR_UNSUPPORTED_VOCABULARY);
+    require_true(outcome_debug_status(|debug_map_verify|::verify_psidbg_structural_slice(@tampered[0u64..debug_length])) == |debug_map|::DEBUG_MAP_ERR_UNSUPPORTED_VOCABULARY);
 
-    copy_prefix(@mutable tampered[..], @debug_buf[0u64..debug_len], 0u64);
-    require_true(debug_len < 512u64);
-    tampered[debug_len] = 7u8;
-    require_true(outcome_debug_status(|debug_map_verify|::verify_psidbg_structural_slice(@tampered[0u64..debug_len + 1u64])) == |debug_map|::DEBUG_MAP_ERR_TRAILING_BYTES);
+    copy_prefix(@mutable tampered[..], @debug_buf[0u64..debug_length], 0u64);
+    require_true(debug_length < 512u64);
+    tampered[debug_length] = 7u8;
+    require_true(outcome_debug_status(|debug_map_verify|::verify_psidbg_structural_slice(@tampered[0u64..debug_length + 1u64])) == |debug_map|::DEBUG_MAP_ERR_TRAILING_BYTES);
 
     require_true(outcome_debug_status(|debug_map_verify|::verify_psidbg_structural_slice(@debug_buf[0u64..12u64])) == |debug_map|::DEBUG_MAP_ERR_TRUNCATED);
 }
@@ -430,7 +430,7 @@ public machine test_ownership_and_callables_aspects()
     let empty_u64: [u64; 0] = [];
     let empty_tel: [|caller_matching|::TelescopeParamRow; 0] = [];
     mutable domains: [|caller_matching|::DomainDeclRow; 1] = [|caller_matching|::DomainDeclRow { id: 1u64, req_start: 0u64, req_len: 0u64, has_routes: true, caller_authorized: true }];
-    let req_seeds: [u64; 1] = [1u64];
+    let required_seeds: [u64; 1] = [1u64];
     mutable req_closure: [u64; 4];
     mutable deliv_closure: [u64; 4];
     require_true(outcome_is_admitted(|semantic_aspects|::verify_caller_and_layout_aspect(
@@ -439,7 +439,7 @@ public machine test_ownership_and_callables_aspects()
         @empty_tel[..],
         @domains[..],
         @empty_u64[..],
-        @req_seeds[..],
+        @required_seeds[..],
         @empty_u64[..],
         @mutable req_closure[..],
         @mutable deliv_closure[..]
@@ -452,7 +452,7 @@ public machine test_ownership_and_callables_aspects()
         @empty_tel[..],
         @domains[..],
         @empty_u64[..],
-        @req_seeds[..],
+        @required_seeds[..],
         @empty_u64[..],
         @mutable req_closure[..],
         @mutable deliv_closure[..]
@@ -557,20 +557,20 @@ public machine test_linear_flow_bounded_and_math_aspects()
     bad_cited.cited_rule_kind = |bound_rules|::RULE_INT_MATH_REMAINDER_ZERO;
     require_true(outcome_refusal_code(|semantic_aspects|::verify_bounded_integer_bound_rules_aspect(@bad_cited)) == |refusals|::REFUSAL_BOUNDED_PROOF_RULE);
 
-    mutable bad_rem: |semantic_aspects|::BoundedRuleCheckInput = rule_ok;
-    bad_rem.is_multiple_remainder = false;
-    require_true(outcome_refusal_code(|semantic_aspects|::verify_bounded_integer_bound_rules_aspect(@bad_rem)) == |refusals|::REFUSAL_BOUNDED_PROOF_RULE);
+    mutable invalid_remainder_rule: |semantic_aspects|::BoundedRuleCheckInput = rule_ok;
+    invalid_remainder_rule.is_multiple_remainder = false;
+    require_true(outcome_refusal_code(|semantic_aspects|::verify_bounded_integer_bound_rules_aspect(@invalid_remainder_rule)) == |refusals|::REFUSAL_BOUNDED_PROOF_RULE);
 
     // 3. psi_mathematical_integer_arithmetic: valid prefix vs out-of-bounds term_count.
     let empty_terms: [|math_terms|::TermNode; 0] = [];
-    let empty_decls: [|math_terms|::Declaration; 0] = [];
+    let empty_declarations: [|math_terms|::Declaration; 0] = [];
     mutable arena: |math_int|::IntegerProofState = |math_int|::IntegerProofState {
         shift_steps: 0u64,
         term_count: 0u64,
         declaration_count: 0u64,
         status: |math_int|::ARITH_STATUS_OK
     };
-    require_true(outcome_is_admitted(|semantic_aspects|::verify_mathematical_integer_prefix_aspect(@mutable arena, @empty_terms[..], @empty_decls[..])));
+    require_true(outcome_is_admitted(|semantic_aspects|::verify_mathematical_integer_prefix_aspect(@mutable arena, @empty_terms[..], @empty_declarations[..])));
     arena.term_count = 1u64;
-    require_true(outcome_refusal_code(|semantic_aspects|::verify_mathematical_integer_prefix_aspect(@mutable arena, @empty_terms[..], @empty_decls[..])) == |refusals|::REFUSAL_MATHEMATICAL_PROOF);
+    require_true(outcome_refusal_code(|semantic_aspects|::verify_mathematical_integer_prefix_aspect(@mutable arena, @empty_terms[..], @empty_declarations[..])) == |refusals|::REFUSAL_MATHEMATICAL_PROOF);
 }

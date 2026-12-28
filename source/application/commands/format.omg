@@ -11,23 +11,23 @@ use parsed_file.omg as parsed;
 use read_file.omg as input;
 use {compiler_source_to_psi}/source-syntax/source_syntax.omg as syntax;
 use {cli_options}/subcommands.omg as tokens;
-use {omega}/language/core/authority/filesystem_authority.omg as auth;
+use {omega}/language/core/authority/filesystem_authority.omg;
 use {omega}/language/core/authority/process_authority.omg as process;
 use {omega}/language/core/collections/byte_observation.omg as bytes;
-use {omega}/language/core/collections/slice.omg as slice_ops;
+use {omega}/language/core/collections/slice.omg as slice_operations;
 use {omega}/language/core/process/process_exit.omg;
 use {omega_source}/format/format.omg as fmt;
-use {omega_source}/format/printer/printer.omg as pr;
-use {omega_source}/format/rules.omg as rl;
-use {omega_source}/format/printer/scan.omg as sc;
-use {omega_source}/format/stream.omg as st;
+use {omega_source}/format/printer/printer.omg;
+use {omega_source}/format/rules.omg;
+use {omega_source}/format/printer/scan.omg;
+use {omega_source}/format/stream.omg;
 use {system}/arguments/arguments.omg as argv;
-use {system}/filesystem/filesystem.omg as fs;
+use {system}/filesystem/filesystem.omg;
 use {system}/filesystem/filesystem_host.omg as paths;
-use {system}/console/stderr.omg as err;
-use {system}/virtual_memory/dynamic_buffer.omg as db;
+use {system}/console/stderr.omg;
+use {system}/virtual_memory/dynamic_buffer.omg;
 use {system}/virtual_memory/pages.omg as vm_pages;
-use {system}/virtual_memory/virtual_memory.omg as vm;
+use {system}/virtual_memory/virtual_memory.omg;
 
 const OUT_BUF_BYTES: u64 = 4194304u64;
 const FORMAT_TOKENS_CAP: u64 = 131072u64;
@@ -43,10 +43,10 @@ public data FormatScratch {
 }
 
 data FormatLexBuffers [linear] {
-    tokens: |db|::DynamicBuffer<|st|::CodeToken>;
-    comments: |db|::DynamicBuffer<|st|::Comment>;
-    delim_match: |db|::DynamicBuffer<u32>;
-    generic_close: |db|::DynamicBuffer<u32>;
+    tokens: |dynamic_buffer|::DynamicBuffer<|stream|::CodeToken>;
+    comments: |dynamic_buffer|::DynamicBuffer<|stream|::Comment>;
+    delim_match: |dynamic_buffer|::DynamicBuffer<u32>;
+    generic_close: |dynamic_buffer|::DynamicBuffer<u32>;
 }
 
 data FormatLexBuffersOutcome {
@@ -55,11 +55,11 @@ data FormatLexBuffersOutcome {
 }
 
 data FormatPrintBuffers [linear] {
-    delim_stack: |db|::DynamicBuffer<u32>;
-    scratch: |db|::DynamicBuffer<|sc|::ListItem>;
-    frames: |db|::DynamicBuffer<|pr|::PrintFrame>;
-    verify_tokens: |db|::DynamicBuffer<|st|::CodeToken>;
-    verify_comments: |db|::DynamicBuffer<|st|::Comment>;
+    delim_stack: |dynamic_buffer|::DynamicBuffer<u32>;
+    scratch: |dynamic_buffer|::DynamicBuffer<|scan|::ListItem>;
+    frames: |dynamic_buffer|::DynamicBuffer<|printer|::PrintFrame>;
+    verify_tokens: |dynamic_buffer|::DynamicBuffer<|stream|::CodeToken>;
+    verify_comments: |dynamic_buffer|::DynamicBuffer<|stream|::Comment>;
 }
 
 data FormatPrintBuffersOutcome {
@@ -68,10 +68,10 @@ data FormatPrintBuffersOutcome {
 }
 
 data FormatDirBuffers [linear] {
-    out: |db|::DynamicBuffer<u8>;
-    dir_starts: |db|::DynamicBuffer<u64>;
-    dir_lens: |db|::DynamicBuffer<u64>;
-    dir_bytes: |db|::DynamicBuffer<u8>;
+    out: |dynamic_buffer|::DynamicBuffer<u8>;
+    dir_starts: |dynamic_buffer|::DynamicBuffer<u64>;
+    dir_lens: |dynamic_buffer|::DynamicBuffer<u64>;
+    dir_bytes: |dynamic_buffer|::DynamicBuffer<u8>;
 }
 
 data FormatDirBuffersOutcome {
@@ -94,53 +94,53 @@ data FormatBuffersOutcome {
 
 machine allocate_zeroed_buffer<T [copy]>(
     initial_length: u64
-) -> |db|::CreateOutcome<T>
-    reaches |vm|::OsPageMemory
+) -> |dynamic_buffer|::CreateOutcome<T>
+    reaches |virtual_memory|::OsPageMemory
 {
-    |db|::allocate_zeroed::<T>(initial_length)
+    |dynamic_buffer|::allocate_zeroed::<T>(initial_length)
 }
 
 machine release_format_lex_buffers(
     buffers: FormatLexBuffers
 )
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let { tokens, comments, delim_match, generic_close } = move buffers;
-    |db|::release::<u32>(move generic_close);
-    |db|::release::<u32>(move delim_match);
-    |db|::release::<|st|::Comment>(move comments);
-    |db|::release::<|st|::CodeToken>(move tokens);
+    |dynamic_buffer|::release::<u32>(move generic_close);
+    |dynamic_buffer|::release::<u32>(move delim_match);
+    |dynamic_buffer|::release::<|stream|::Comment>(move comments);
+    |dynamic_buffer|::release::<|stream|::CodeToken>(move tokens);
 }
 
 machine release_format_print_buffers(
     buffers: FormatPrintBuffers
 )
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let { delim_stack, scratch, frames, verify_tokens, verify_comments } = move buffers;
-    |db|::release::<|st|::Comment>(move verify_comments);
-    |db|::release::<|st|::CodeToken>(move verify_tokens);
-    |db|::release::<|pr|::PrintFrame>(move frames);
-    |db|::release::<|sc|::ListItem>(move scratch);
-    |db|::release::<u32>(move delim_stack);
+    |dynamic_buffer|::release::<|stream|::Comment>(move verify_comments);
+    |dynamic_buffer|::release::<|stream|::CodeToken>(move verify_tokens);
+    |dynamic_buffer|::release::<|printer|::PrintFrame>(move frames);
+    |dynamic_buffer|::release::<|scan|::ListItem>(move scratch);
+    |dynamic_buffer|::release::<u32>(move delim_stack);
 }
 
 machine release_format_dir_buffers(
     buffers: FormatDirBuffers
 )
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let { out, dir_starts, dir_lens, dir_bytes } = move buffers;
-    |db|::release::<u8>(move dir_bytes);
-    |db|::release::<u64>(move dir_lens);
-    |db|::release::<u64>(move dir_starts);
-    |db|::release::<u8>(move out);
+    |dynamic_buffer|::release::<u8>(move dir_bytes);
+    |dynamic_buffer|::release::<u64>(move dir_lens);
+    |dynamic_buffer|::release::<u64>(move dir_starts);
+    |dynamic_buffer|::release::<u8>(move out);
 }
 
 machine release_format_buffers(
     buffers: FormatBuffers
 )
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let { lex, print, dir, dir_count as _, dir_bytes_used as _ } = move buffers;
     release_format_dir_buffers(move dir);
@@ -150,17 +150,17 @@ machine release_format_buffers(
 
 machine allocate_format_lex_buffers(
 ) -> FormatLexBuffersOutcome
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: FormatLexBuffersOutcome = match allocate_zeroed_buffer::<|st|::CodeToken>(FORMAT_TOKENS_CAP) {
-        |db|::CreateOutcome::Failed -> FormatLexBuffersOutcome::Failed,
-        |db|::CreateOutcome::Ok { buffer as tokens } -> {
-            match allocate_zeroed_buffer::<|st|::Comment>(FORMAT_COMMENTS_CAP) {
-                |db|::CreateOutcome::Failed -> {
-                    |db|::release::<|st|::CodeToken>(move tokens);
+    let outcome: FormatLexBuffersOutcome = match allocate_zeroed_buffer::<|stream|::CodeToken>(FORMAT_TOKENS_CAP) {
+        |dynamic_buffer|::CreateOutcome::Failed -> FormatLexBuffersOutcome::Failed,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as tokens } -> {
+            match allocate_zeroed_buffer::<|stream|::Comment>(FORMAT_COMMENTS_CAP) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<|stream|::CodeToken>(move tokens);
                     FormatLexBuffersOutcome::Failed
                 },
-                |db|::CreateOutcome::Ok { buffer as comments } -> {
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as comments } -> {
                     allocate_format_lex_buffers_tail(move tokens, move comments)
                 }
             }
@@ -170,26 +170,26 @@ machine allocate_format_lex_buffers(
 }
 
 machine allocate_format_lex_buffers_tail(
-    tokens: |db|::DynamicBuffer<|st|::CodeToken>,
-    comments: |db|::DynamicBuffer<|st|::Comment>
+    tokens: |dynamic_buffer|::DynamicBuffer<|stream|::CodeToken>,
+    comments: |dynamic_buffer|::DynamicBuffer<|stream|::Comment>
 ) -> FormatLexBuffersOutcome
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let outcome: FormatLexBuffersOutcome = match allocate_zeroed_buffer::<u32>(FORMAT_TOKENS_CAP) {
-        |db|::CreateOutcome::Failed -> {
-            |db|::release::<|st|::Comment>(move comments);
-            |db|::release::<|st|::CodeToken>(move tokens);
+        |dynamic_buffer|::CreateOutcome::Failed -> {
+            |dynamic_buffer|::release::<|stream|::Comment>(move comments);
+            |dynamic_buffer|::release::<|stream|::CodeToken>(move tokens);
             FormatLexBuffersOutcome::Failed
         },
-        |db|::CreateOutcome::Ok { buffer as delim_match } -> {
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as delim_match } -> {
             match allocate_zeroed_buffer::<u32>(FORMAT_TOKENS_CAP) {
-                |db|::CreateOutcome::Failed -> {
-                    |db|::release::<u32>(move delim_match);
-                    |db|::release::<|st|::Comment>(move comments);
-                    |db|::release::<|st|::CodeToken>(move tokens);
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<u32>(move delim_match);
+                    |dynamic_buffer|::release::<|stream|::Comment>(move comments);
+                    |dynamic_buffer|::release::<|stream|::CodeToken>(move tokens);
                     FormatLexBuffersOutcome::Failed
                 },
-                |db|::CreateOutcome::Ok { buffer as generic_close } ->
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as generic_close } ->
                     FormatLexBuffersOutcome::Ok {
                         buffers: FormatLexBuffers {
                             tokens: move tokens,
@@ -206,17 +206,17 @@ machine allocate_format_lex_buffers_tail(
 
 machine allocate_format_print_buffers(
 ) -> FormatPrintBuffersOutcome
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let outcome: FormatPrintBuffersOutcome = match allocate_zeroed_buffer::<u32>(FORMAT_DELIM_STACK_CAP) {
-        |db|::CreateOutcome::Failed -> FormatPrintBuffersOutcome::Failed,
-        |db|::CreateOutcome::Ok { buffer as delim_stack } -> {
-            match allocate_zeroed_buffer::<|sc|::ListItem>(FORMAT_SCRATCH_CAP) {
-                |db|::CreateOutcome::Failed -> {
-                    |db|::release::<u32>(move delim_stack);
+        |dynamic_buffer|::CreateOutcome::Failed -> FormatPrintBuffersOutcome::Failed,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as delim_stack } -> {
+            match allocate_zeroed_buffer::<|scan|::ListItem>(FORMAT_SCRATCH_CAP) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<u32>(move delim_stack);
                     FormatPrintBuffersOutcome::Failed
                 },
-                |db|::CreateOutcome::Ok { buffer as scratch } -> {
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as scratch } -> {
                     allocate_format_print_buffers_mid(move delim_stack, move scratch)
                 }
             }
@@ -226,18 +226,18 @@ machine allocate_format_print_buffers(
 }
 
 machine allocate_format_print_buffers_mid(
-    delim_stack: |db|::DynamicBuffer<u32>,
-    scratch: |db|::DynamicBuffer<|sc|::ListItem>
+    delim_stack: |dynamic_buffer|::DynamicBuffer<u32>,
+    scratch: |dynamic_buffer|::DynamicBuffer<|scan|::ListItem>
 ) -> FormatPrintBuffersOutcome
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: FormatPrintBuffersOutcome = match allocate_zeroed_buffer::<|pr|::PrintFrame>(FORMAT_FRAMES_CAP) {
-        |db|::CreateOutcome::Failed -> {
-            |db|::release::<|sc|::ListItem>(move scratch);
-            |db|::release::<u32>(move delim_stack);
+    let outcome: FormatPrintBuffersOutcome = match allocate_zeroed_buffer::<|printer|::PrintFrame>(FORMAT_FRAMES_CAP) {
+        |dynamic_buffer|::CreateOutcome::Failed -> {
+            |dynamic_buffer|::release::<|scan|::ListItem>(move scratch);
+            |dynamic_buffer|::release::<u32>(move delim_stack);
             FormatPrintBuffersOutcome::Failed
         },
-        |db|::CreateOutcome::Ok { buffer as frames } -> {
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as frames } -> {
             allocate_format_print_buffers_tail(move delim_stack, move scratch, move frames)
         }
     };
@@ -245,29 +245,29 @@ machine allocate_format_print_buffers_mid(
 }
 
 machine allocate_format_print_buffers_tail(
-    delim_stack: |db|::DynamicBuffer<u32>,
-    scratch: |db|::DynamicBuffer<|sc|::ListItem>,
-    frames: |db|::DynamicBuffer<|pr|::PrintFrame>
+    delim_stack: |dynamic_buffer|::DynamicBuffer<u32>,
+    scratch: |dynamic_buffer|::DynamicBuffer<|scan|::ListItem>,
+    frames: |dynamic_buffer|::DynamicBuffer<|printer|::PrintFrame>
 ) -> FormatPrintBuffersOutcome
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: FormatPrintBuffersOutcome = match allocate_zeroed_buffer::<|st|::CodeToken>(FORMAT_TOKENS_CAP) {
-        |db|::CreateOutcome::Failed -> {
-            |db|::release::<|pr|::PrintFrame>(move frames);
-            |db|::release::<|sc|::ListItem>(move scratch);
-            |db|::release::<u32>(move delim_stack);
+    let outcome: FormatPrintBuffersOutcome = match allocate_zeroed_buffer::<|stream|::CodeToken>(FORMAT_TOKENS_CAP) {
+        |dynamic_buffer|::CreateOutcome::Failed -> {
+            |dynamic_buffer|::release::<|printer|::PrintFrame>(move frames);
+            |dynamic_buffer|::release::<|scan|::ListItem>(move scratch);
+            |dynamic_buffer|::release::<u32>(move delim_stack);
             FormatPrintBuffersOutcome::Failed
         },
-        |db|::CreateOutcome::Ok { buffer as verify_tokens } -> {
-            match allocate_zeroed_buffer::<|st|::Comment>(FORMAT_COMMENTS_CAP) {
-                |db|::CreateOutcome::Failed -> {
-                    |db|::release::<|st|::CodeToken>(move verify_tokens);
-                    |db|::release::<|pr|::PrintFrame>(move frames);
-                    |db|::release::<|sc|::ListItem>(move scratch);
-                    |db|::release::<u32>(move delim_stack);
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as verify_tokens } -> {
+            match allocate_zeroed_buffer::<|stream|::Comment>(FORMAT_COMMENTS_CAP) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<|stream|::CodeToken>(move verify_tokens);
+                    |dynamic_buffer|::release::<|printer|::PrintFrame>(move frames);
+                    |dynamic_buffer|::release::<|scan|::ListItem>(move scratch);
+                    |dynamic_buffer|::release::<u32>(move delim_stack);
                     FormatPrintBuffersOutcome::Failed
                 },
-                |db|::CreateOutcome::Ok { buffer as verify_comments } ->
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as verify_comments } ->
                     FormatPrintBuffersOutcome::Ok {
                         buffers: FormatPrintBuffers {
                             delim_stack: move delim_stack,
@@ -285,17 +285,17 @@ machine allocate_format_print_buffers_tail(
 
 machine allocate_format_dir_buffers(
 ) -> FormatDirBuffersOutcome
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let outcome: FormatDirBuffersOutcome = match allocate_zeroed_buffer::<u8>(OUT_BUF_BYTES) {
-        |db|::CreateOutcome::Failed -> FormatDirBuffersOutcome::Failed,
-        |db|::CreateOutcome::Ok { buffer as out } -> {
+        |dynamic_buffer|::CreateOutcome::Failed -> FormatDirBuffersOutcome::Failed,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as out } -> {
             match allocate_zeroed_buffer::<u64>(MAX_PENDING_DIRS) {
-                |db|::CreateOutcome::Failed -> {
-                    |db|::release::<u8>(move out);
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<u8>(move out);
                     FormatDirBuffersOutcome::Failed
                 },
-                |db|::CreateOutcome::Ok { buffer as dir_starts } -> {
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as dir_starts } -> {
                     allocate_format_dir_buffers_tail(move out, move dir_starts)
                 }
             }
@@ -305,30 +305,30 @@ machine allocate_format_dir_buffers(
 }
 
 machine allocate_format_dir_buffers_tail(
-    out: |db|::DynamicBuffer<u8>,
-    dir_starts: |db|::DynamicBuffer<u64>
+    output_buffer: |dynamic_buffer|::DynamicBuffer<u8>,
+    directory_starts: |dynamic_buffer|::DynamicBuffer<u64>
 ) -> FormatDirBuffersOutcome
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let outcome: FormatDirBuffersOutcome = match allocate_zeroed_buffer::<u64>(MAX_PENDING_DIRS) {
-        |db|::CreateOutcome::Failed -> {
-            |db|::release::<u64>(move dir_starts);
-            |db|::release::<u8>(move out);
+        |dynamic_buffer|::CreateOutcome::Failed -> {
+            |dynamic_buffer|::release::<u64>(move directory_starts);
+            |dynamic_buffer|::release::<u8>(move output_buffer);
             FormatDirBuffersOutcome::Failed
         },
-        |db|::CreateOutcome::Ok { buffer as dir_lens } -> {
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as dir_lens } -> {
             match allocate_zeroed_buffer::<u8>(MAX_PENDING_DIR_BYTES) {
-                |db|::CreateOutcome::Failed -> {
-                    |db|::release::<u64>(move dir_lens);
-                    |db|::release::<u64>(move dir_starts);
-                    |db|::release::<u8>(move out);
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<u64>(move dir_lens);
+                    |dynamic_buffer|::release::<u64>(move directory_starts);
+                    |dynamic_buffer|::release::<u8>(move output_buffer);
                     FormatDirBuffersOutcome::Failed
                 },
-                |db|::CreateOutcome::Ok { buffer as dir_bytes } ->
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as dir_bytes } ->
                     FormatDirBuffersOutcome::Ok {
                         buffers: FormatDirBuffers {
-                            out: move out,
-                            dir_starts: move dir_starts,
+                            out: move output_buffer,
+                            dir_starts: move directory_starts,
                             dir_lens: move dir_lens,
                             dir_bytes: move dir_bytes
                         }
@@ -341,7 +341,7 @@ machine allocate_format_dir_buffers_tail(
 
 machine allocate_format_buffers(
 ) -> FormatBuffersOutcome
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let outcome: FormatBuffersOutcome = match allocate_format_lex_buffers() {
         FormatLexBuffersOutcome::Failed -> FormatBuffersOutcome::Failed,
@@ -383,13 +383,13 @@ data PathFormatStatus [copy] {
 
 machine report_fs_error(
     path: @[u8],
-    kind: |fs|::ErrorKind
+    kind: |filesystem|::ErrorKind
 )
     reaches |process|::StandardError
 {
-    |err|::ErrorConsole::write(path);
-    |err|::ErrorConsole::write(": ");
-    |err|::ErrorConsole::write_line(|errors|::message(kind, "filesystem error"));
+    |stderr|::ErrorConsole::write(path);
+    |stderr|::ErrorConsole::write(": ");
+    |stderr|::ErrorConsole::write_line(|errors|::message(kind, "filesystem error"));
 }
 
 machine has_omg_extension(
@@ -410,39 +410,39 @@ machine is_skipped_dir_name(
 
 machine copy_bytes_at(
     destination: @mutable [u8],
-    dst_off: u64,
+    destination_offset: u64,
     source: @[u8],
     position: u64
 )
-    requires dst_off <= destination.length
-    requires source.length <= destination.length - dst_off
+    requires destination_offset <= destination.length
+    requires source.length <= destination.length - destination_offset
     requires position <= source.length
 {
-    _ = |slice_ops|::copy_bytes_range(source, destination, position, dst_off + position, source.length - position);
+    _ = |slice_operations|::copy_bytes_range(source, destination, position, destination_offset + position, source.length - position);
 }
 
 machine join_child_path(
-    dir: @[u8],
+    directory: @[u8],
     name: @[u8],
-    out: @mutable [u8]
+    output_buffer: @mutable [u8]
 ) -> u64 {
-    let need_sep: bool8 = dir.length > 0u64 && dir[dir.length - 1u64] != 47u8;
-    let outcome: u64 = match dir.length <= 4096u64 && name.length <= 4096u64 {
+    let need_sep: bool8 = directory.length > 0u64 && directory[directory.length - 1u64] != 47u8;
+    let outcome: u64 = match directory.length <= 4096u64 && name.length <= 4096u64 {
         false -> 0u64,
         true -> {
             match need_sep {
                 true -> {
-                    match dir.length < out.length {
+                    match directory.length < output_buffer.length {
                         false -> 0u64,
                         true -> {
-                            let base: u64 = dir.length + 1u64;
-                            match base <= out.length && name.length <= out.length - base {
+                            let base: u64 = directory.length + 1u64;
+                            match base <= output_buffer.length && name.length <= output_buffer.length - base {
                                 false -> 0u64,
                                 true -> {
                                     let total: u64 = base + name.length;
-                                    copy_bytes_at(out, 0u64, dir, 0u64);
-                                    out[dir.length] = 47u8;
-                                    copy_bytes_at(out, base, name, 0u64);
+                                    copy_bytes_at(output_buffer, 0u64, directory, 0u64);
+                                    output_buffer[directory.length] = 47u8;
+                                    copy_bytes_at(output_buffer, base, name, 0u64);
                                     total
                                 }
                             }
@@ -450,12 +450,12 @@ machine join_child_path(
                     }
                 },
                 false -> {
-                    match dir.length <= out.length && name.length <= out.length - dir.length {
+                    match directory.length <= output_buffer.length && name.length <= output_buffer.length - directory.length {
                         false -> 0u64,
                         true -> {
-                            let total: u64 = dir.length + name.length;
-                            copy_bytes_at(out, 0u64, dir, 0u64);
-                            copy_bytes_at(out, dir.length, name, 0u64);
+                            let total: u64 = directory.length + name.length;
+                            copy_bytes_at(output_buffer, 0u64, directory, 0u64);
+                            copy_bytes_at(output_buffer, directory.length, name, 0u64);
                             total
                         }
                     }
@@ -474,17 +474,17 @@ machine enqueue_dir(
 {
     let count: u64 = buffers.dir_count;
     let used: u64 = buffers.dir_bytes_used;
-    let starts: @mutable [u64] = |db|::as_mut_slice::<u64>(@mutable buffers.dir.dir_starts);
-    let lens: @mutable [u64] = |db|::as_mut_slice::<u64>(@mutable buffers.dir.dir_lens);
-    let dir_bytes: @mutable [u8] = |db|::as_mut_slice::<u8>(@mutable buffers.dir.dir_bytes);
-    let outcome: bool8 = match count < starts.length && count < lens.length && used <= dir_bytes.length && path.length <= dir_bytes.length - used {
+    let starts: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(@mutable buffers.dir.dir_starts);
+    let lens: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(@mutable buffers.dir.dir_lens);
+    let directory_bytes: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable buffers.dir.dir_bytes);
+    let outcome: bool8 = match count < starts.length && count < lens.length && used <= directory_bytes.length && path.length <= directory_bytes.length - used {
         false -> {
-            |err|::ErrorConsole::write(path);
-            |err|::ErrorConsole::write_line(": directory traversal exceeds hosted queue capacity");
+            |stderr|::ErrorConsole::write(path);
+            |stderr|::ErrorConsole::write_line(": directory traversal exceeds hosted queue capacity");
             false
         },
         true -> {
-            copy_bytes_at(dir_bytes, used, path, 0u64);
+            copy_bytes_at(directory_bytes, used, path, 0u64);
             starts[count] = used;
             lens[count] = path.length;
             buffers.dir_count = count + 1u64;
@@ -499,20 +499,20 @@ machine write_formatted_file(
     path: @[u8],
     data: @[u8]
 ) -> bool8
-    reaches |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation
+    reaches |process|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
     blocks?
     terminates?
     requires |bytes|::no_nul(path)
 {
     let outcome: bool8 = match blocks? |identity|::metadata(path) {
-        |fs|::MetadataResult::Error { kind } -> {
+        |filesystem|::MetadataResult::Error { kind } -> {
             report_fs_error(path, kind);
             false
         },
-        |fs|::MetadataResult::Ok { meta } ->
-            match |fs|::metadata_is_file(@meta) {
+        |filesystem|::MetadataResult::Ok { meta } ->
+            match |filesystem|::metadata_is_file(@meta) {
                 false -> {
-                    report_fs_error(path, |fs|::ErrorKind::InvalidInput);
+                    report_fs_error(path, |filesystem|::ErrorKind::InvalidInput);
                     false
                 },
                 true -> {
@@ -522,15 +522,15 @@ machine write_formatted_file(
                     let length: u64 = blocks? |stage|::prepare(@path[..start], meta.permissions, data, @mutable sibling[..]);
                     match length > 0 && length <= sibling.length {
                         false -> {
-                            |err|::ErrorConsole::write(path);
-                            |err|::ErrorConsole::write_line(": cannot stage formatted source");
+                            |stderr|::ErrorConsole::write(path);
+                            |stderr|::ErrorConsole::write_line(": cannot stage formatted source");
                             false
                         },
                         true -> {
-                            let published: |fs|::UnitResult = blocks? |stage|::publish(@sibling[..length], path);
+                            let published: |filesystem|::UnitResult = blocks? |stage|::publish(@sibling[..length], path);
                             match published {
-                                |fs|::UnitResult::Ok -> true,
-                                |fs|::UnitResult::Error { kind } -> {
+                                |filesystem|::UnitResult::Ok -> true,
+                                |filesystem|::UnitResult::Error { kind } -> {
                                     report_fs_error(path, kind);
                                     false
                                 }
@@ -554,7 +554,7 @@ machine format_error(
 )
     reaches |process|::StandardError
 {
-    |err|::ErrorConsole::write(path);
+    |stderr|::ErrorConsole::write(path);
     let message: @[u8] = match code {
         |fmt|::FMT_ERR_UTF8 -> ": source is not valid UTF-8",
         |fmt|::FMT_ERR_TOKEN_CAP -> ": source exceeds hosted formatter token capacity",
@@ -563,28 +563,28 @@ machine format_error(
         |fmt|::FMT_ERR_VERIFY -> ": formatter verification failed",
         _ -> ": could not format source"
     };
-    |err|::ErrorConsole::write_line(message);
+    |stderr|::ErrorConsole::write_line(message);
 }
 
 machine call_format_text_slices_with_dir(
     source: @[u8],
-    tokens: @mutable [|st|::CodeToken],
-    comments: @mutable [|st|::Comment],
+    tokens: @mutable [|stream|::CodeToken],
+    comments: @mutable [|stream|::Comment],
     delim_match: @mutable [u32],
     generic_close: @mutable [u32],
     delim_stack: @mutable [u32],
-    scratch: @mutable [|sc|::ListItem],
-    frames: @mutable [|pr|::PrintFrame],
-    verify_tokens: @mutable [|st|::CodeToken],
-    verify_comments: @mutable [|st|::Comment],
-    out_slice: @mutable [u8]
+    scratch: @mutable [|scan|::ListItem],
+    frames: @mutable [|printer|::PrintFrame],
+    verify_tokens: @mutable [|stream|::CodeToken],
+    verify_comments: @mutable [|stream|::Comment],
+    output_slice: @mutable [u8]
 ) -> |fmt|::FormatResult
     terminates?
     crashes? Trap
 {
     |fmt|::format_text_slices(
         source,
-        |rl|::default_rules(),
+        |rules|::default_rules(),
         tokens,
         comments,
         delim_match,
@@ -594,18 +594,18 @@ machine call_format_text_slices_with_dir(
         frames,
         verify_tokens,
         verify_comments,
-        out_slice
+        output_slice
     )
 }
 
 machine call_format_text_slices_with_print(
     source: @[u8],
-    tokens: @mutable [|st|::CodeToken],
-    comments: @mutable [|st|::Comment],
+    tokens: @mutable [|stream|::CodeToken],
+    comments: @mutable [|stream|::Comment],
     delim_match: @mutable [u32],
     generic_close: @mutable [u32],
     print: @mutable FormatPrintBuffers,
-    out_slice: @mutable [u8]
+    output_slice: @mutable [u8]
 ) -> |fmt|::FormatResult
     terminates?
     crashes? Trap
@@ -616,12 +616,12 @@ machine call_format_text_slices_with_print(
         comments,
         delim_match,
         generic_close,
-        |db|::as_mut_slice::<u32>(@mutable print.delim_stack),
-        |db|::as_mut_slice::<|sc|::ListItem>(@mutable print.scratch),
-        |db|::as_mut_slice::<|pr|::PrintFrame>(@mutable print.frames),
-        |db|::as_mut_slice::<|st|::CodeToken>(@mutable print.verify_tokens),
-        |db|::as_mut_slice::<|st|::Comment>(@mutable print.verify_comments),
-        out_slice
+        |dynamic_buffer|::as_mut_slice::<u32>(@mutable print.delim_stack),
+        |dynamic_buffer|::as_mut_slice::<|scan|::ListItem>(@mutable print.scratch),
+        |dynamic_buffer|::as_mut_slice::<|printer|::PrintFrame>(@mutable print.frames),
+        |dynamic_buffer|::as_mut_slice::<|stream|::CodeToken>(@mutable print.verify_tokens),
+        |dynamic_buffer|::as_mut_slice::<|stream|::Comment>(@mutable print.verify_comments),
+        output_slice
     )
 }
 
@@ -629,19 +629,19 @@ machine call_format_text_slices(
     source: @[u8],
     lex: @mutable FormatLexBuffers,
     print: @mutable FormatPrintBuffers,
-    out_slice: @mutable [u8]
+    output_slice: @mutable [u8]
 ) -> |fmt|::FormatResult
     terminates?
     crashes? Trap
 {
     call_format_text_slices_with_print(
         source,
-        |db|::as_mut_slice::<|st|::CodeToken>(@mutable lex.tokens),
-        |db|::as_mut_slice::<|st|::Comment>(@mutable lex.comments),
-        |db|::as_mut_slice::<u32>(@mutable lex.delim_match),
-        |db|::as_mut_slice::<u32>(@mutable lex.generic_close),
+        |dynamic_buffer|::as_mut_slice::<|stream|::CodeToken>(@mutable lex.tokens),
+        |dynamic_buffer|::as_mut_slice::<|stream|::Comment>(@mutable lex.comments),
+        |dynamic_buffer|::as_mut_slice::<u32>(@mutable lex.delim_match),
+        |dynamic_buffer|::as_mut_slice::<u32>(@mutable lex.generic_close),
         print,
-        out_slice
+        output_slice
     )
 }
 
@@ -652,7 +652,7 @@ machine format_text(
     scratch: @mutable FormatScratch,
     buffers: @mutable FormatBuffers
 ) -> Formatted
-    reaches |process|::StandardError + |vm|::OsPageMemory
+    reaches |process|::StandardError + |virtual_memory|::OsPageMemory
     terminates?
     crashes? Trap
 {
@@ -661,7 +661,7 @@ machine format_text(
         true -> {
             match |syntax|::parsed_text_create() {
                 |syntax|::ParsedTextCreateOutcome::Failed -> {
-                    |err|::ErrorConsole::write_line("omega: cannot allocate parser workspace");
+                    |stderr|::ErrorConsole::write_line("omega: cannot allocate parser workspace");
                     Formatted::Failed
                 },
                 |syntax|::ParsedTextCreateOutcome::Ok { parsed as owned_parsed } -> {
@@ -683,15 +683,15 @@ machine format_text_in_parsed(
     buffers: @mutable FormatBuffers,
     parsed_text: @mutable |syntax|::ParsedText
 ) -> Formatted
-    reaches |process|::StandardError + |vm|::OsPageMemory
+    reaches |process|::StandardError + |virtual_memory|::OsPageMemory
     terminates?
     crashes? Trap
 {
     let outcome: Formatted = match |parsed|::parse_in_workspace(query, path, source, parsed_text) {
         false -> Formatted::Failed,
         true -> {
-            let out_slice: @mutable [u8] = |db|::as_mut_slice::<u8>(@mutable buffers.dir.out);
-            let result: |fmt|::FormatResult = call_format_text_slices(source, @mutable buffers.lex, @mutable buffers.print, out_slice);
+            let output_slice: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable buffers.dir.out);
+            let result: |fmt|::FormatResult = call_format_text_slices(source, @mutable buffers.lex, @mutable buffers.print, output_slice);
 
             match {
                 !result.ok && result.err_code == |fmt|::FMT_ERR_LEX -> {
@@ -710,11 +710,11 @@ machine format_text_in_parsed(
                     format_error(path, result.err_code);
                     Formatted::Failed
                 },
-                result.out_len > out_slice.length -> {
-                    |err|::ErrorConsole::write_line("omega: invalid formatted output length");
+                result.out_len > output_slice.length -> {
+                    |stderr|::ErrorConsole::write_line("omega: invalid formatted output length");
                     Formatted::Failed
                 },
-                result.changed && !|parsed|::parse_in_workspace(query, path, @out_slice[..result.out_len], parsed_text) -> Formatted::Failed,
+                result.changed && !|parsed|::parse_in_workspace(query, path, @output_slice[..result.out_len], parsed_text) -> Formatted::Failed,
                 _ -> Formatted::Ready { length: result.out_len, changed: result.changed }
             }
         }
@@ -730,7 +730,7 @@ machine format_source_bytes(
     buffers: @mutable FormatBuffers,
     any_changed: bool8
 ) -> PathFormatStatus
-    reaches |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
+    reaches |process|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
     blocks?
     terminates?
     crashes? Trap
@@ -738,21 +738,21 @@ machine format_source_bytes(
     let outcome: PathFormatStatus = match format_text(|parsed|::Query::Syntax, path, source, scratch, buffers) {
         Formatted::Failed -> PathFormatStatus::Error,
         Formatted::Ready { length, changed } -> {
-            let out_slice: @[u8] = |db|::as_slice::<u8>(@buffers.dir.out);
+            let output_slice: @[u8] = |dynamic_buffer|::as_slice::<u8>(@buffers.dir.out);
             match {
                 !changed -> PathFormatStatus::Ok { any_changed: any_changed },
                 check -> {
-                    |err|::ErrorConsole::write("needs formatting: ");
-                    |err|::ErrorConsole::write_line(path);
+                    |stderr|::ErrorConsole::write("needs formatting: ");
+                    |stderr|::ErrorConsole::write_line(path);
                     PathFormatStatus::Ok { any_changed: true }
                 },
-                length > out_slice.length || !|bytes|::no_nul(path) -> {
-                    |err|::ErrorConsole::write(path);
-                    |err|::ErrorConsole::write_line(": invalid formatted output or path");
+                length > output_slice.length || !|bytes|::no_nul(path) -> {
+                    |stderr|::ErrorConsole::write(path);
+                    |stderr|::ErrorConsole::write_line(": invalid formatted output or path");
                     PathFormatStatus::Error
                 },
                 _ ->
-                    match blocks? write_formatted_file(path, @out_slice[..length]) {
+                    match blocks? write_formatted_file(path, @output_slice[..length]) {
                         true -> PathFormatStatus::Ok { any_changed: true },
                         false -> PathFormatStatus::Error
                     }
@@ -768,27 +768,27 @@ machine format_stdin_bytes(
     scratch: @mutable FormatScratch,
     buffers: @mutable FormatBuffers
 ) -> bool8
-    reaches |process|::StandardOutput + |process|::StandardError + |vm|::OsPageMemory
+    reaches |process|::StandardOutput + |process|::StandardError + |virtual_memory|::OsPageMemory
     terminates?
     crashes? Trap
 {
     let outcome: bool8 = match format_text(|parsed|::Query::StandardInput, "<stdin>", source, scratch, buffers) {
         Formatted::Failed -> false,
         Formatted::Ready { length, changed } -> {
-            let out_slice: @[u8] = |db|::as_slice::<u8>(@buffers.dir.out);
+            let output_slice: @[u8] = |dynamic_buffer|::as_slice::<u8>(@buffers.dir.out);
             match {
                 check && changed -> {
-                    |err|::ErrorConsole::write_line("needs formatting: <stdin>");
+                    |stderr|::ErrorConsole::write_line("needs formatting: <stdin>");
                     (false)
                 },
                 check -> true,
-                length > out_slice.length -> false,
+                length > output_slice.length -> false,
                 _ ->
-                    match |console|::Console::write_stdout_bytes(@out_slice[..length]) {
-                        |fs|::IoResult::Ok { count } -> count == length,
-                        |fs|::IoResult::Error { kind } -> {
-                            |err|::ErrorConsole::write("failed to write stdout: ");
-                            |err|::ErrorConsole::write_line(|errors|::message(kind, "write failed"));
+                    match |console|::Console::write_stdout_bytes(@output_slice[..length]) {
+                        |filesystem|::IoResult::Ok { count } -> count == length,
+                        |filesystem|::IoResult::Error { kind } -> {
+                            |stderr|::ErrorConsole::write("failed to write stdout: ");
+                            |stderr|::ErrorConsole::write_line(|errors|::message(kind, "write failed"));
                             (false)
                         }
                     }
@@ -803,7 +803,7 @@ machine format_stdin(
     scratch: @mutable FormatScratch,
     buffers: @mutable FormatBuffers
 ) -> bool8
-    reaches |process|::StandardInput + |process|::StandardOutput + |process|::StandardError + |vm|::OsPageMemory
+    reaches |process|::StandardInput + |process|::StandardOutput + |process|::StandardError + |virtual_memory|::OsPageMemory
     blocks?
     terminates?
     crashes? Trap
@@ -816,7 +816,7 @@ machine format_stdin(
             (false)
         },
         |input|::Result::OutOfMemory -> {
-            |err|::ErrorConsole::write_line("omega: cannot allocate source storage");
+            |stderr|::ErrorConsole::write_line("omega: cannot allocate source storage");
             (false)
         },
         |input|::Result::Loaded { buffer, length } -> {
@@ -839,7 +839,7 @@ machine format_single_file(
     buffers: @mutable FormatBuffers,
     any_changed: bool8
 ) -> PathFormatStatus
-    reaches |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
+    reaches |process|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
     blocks?
     terminates?
     crashes? Trap
@@ -852,7 +852,7 @@ machine format_single_file(
             PathFormatStatus::Error
         },
         |input|::Result::OutOfMemory -> {
-            |err|::ErrorConsole::write_line("omega: cannot allocate source storage");
+            |stderr|::ErrorConsole::write_line("omega: cannot allocate source storage");
             PathFormatStatus::Error
         },
         |input|::Result::Loaded { buffer, length } -> {
@@ -860,7 +860,7 @@ machine format_single_file(
             let status: PathFormatStatus = match length <= storage.length {
                 true -> blocks? format_source_bytes(path, @storage[0u64..length], check, scratch, buffers, any_changed),
                 false -> {
-                    |err|::ErrorConsole::write_line("omega: invalid source length");
+                    |stderr|::ErrorConsole::write_line("omega: invalid source length");
                     PathFormatStatus::Error
                 }
             };
@@ -879,30 +879,30 @@ machine format_child_by_metadata_valid(
     buffers: @mutable FormatBuffers,
     any_changed: bool8
 ) -> PathFormatStatus
-    reaches |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
+    reaches |process|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
     blocks?
     terminates?
     crashes? Trap
     crashes? Abort
     requires |bytes|::no_nul(path)
 {
-    let outcome: PathFormatStatus = match blocks? |fs|::Filesystem::symlink_metadata(path as + |paths|::Path) {
-        |fs|::MetadataResult::Error { kind } -> {
+    let outcome: PathFormatStatus = match blocks? |filesystem|::Filesystem::symlink_metadata(path as + |paths|::Path) {
+        |filesystem|::MetadataResult::Error { kind } -> {
             report_fs_error(path, kind);
             PathFormatStatus::Error
         },
-        |fs|::MetadataResult::Ok { meta } ->
-            match |fs|::metadata_is_symlink(@meta) {
+        |filesystem|::MetadataResult::Ok { meta } ->
+            match |filesystem|::metadata_is_symlink(@meta) {
                 true -> PathFormatStatus::Ok { any_changed: any_changed },
                 false ->
-                    match |fs|::metadata_is_dir(@meta) {
+                    match |filesystem|::metadata_is_dir(@meta) {
                         true ->
                             match enqueue_dir(path, buffers) {
                                 true -> PathFormatStatus::Ok { any_changed: any_changed },
                                 false -> PathFormatStatus::Error
                             },
                         false ->
-                            match |fs|::metadata_is_file(@meta) && has_omg_extension(name) {
+                            match |filesystem|::metadata_is_file(@meta) && has_omg_extension(name) {
                                 true -> blocks? format_single_file(path, check, scratch, buffers, any_changed),
                                 false -> PathFormatStatus::Ok { any_changed: any_changed }
                             }
@@ -920,7 +920,7 @@ machine format_child_by_metadata(
     buffers: @mutable FormatBuffers,
     any_changed: bool8
 ) -> PathFormatStatus
-    reaches |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
+    reaches |process|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
     blocks?
     terminates?
     crashes? Trap
@@ -928,7 +928,7 @@ machine format_child_by_metadata(
 {
     let outcome: PathFormatStatus = match |bytes|::no_nul(path) {
         false -> {
-            |err|::ErrorConsole::write_line("omega: path contains a NUL byte");
+            |stderr|::ErrorConsole::write_line("omega: path contains a NUL byte");
             PathFormatStatus::Error
         },
         true -> blocks? format_child_by_metadata_valid(path, name, check, scratch, buffers, any_changed)
@@ -937,43 +937,43 @@ machine format_child_by_metadata(
 }
 
 machine format_directory_entries(
-    dir: @mutable |fs|::ReadDir,
-    dir_path: @[u8],
+    directory: @mutable |filesystem|::ReadDir,
+    directory_path: @[u8],
     check: bool8,
     scratch: @mutable FormatScratch,
     buffers: @mutable FormatBuffers,
     any_changed: bool8
 ) -> PathFormatStatus
-    reaches |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration + |vm|::OsPageMemory
+    reaches |process|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |virtual_memory|::OsPageMemory
     blocks?
     terminates?
     crashes? Trap
     crashes? Abort
 {
-    let outcome: PathFormatStatus = match blocks? |fs|::Filesystem::read_dir_next(dir) {
-        |fs|::DirEntryResult::End -> PathFormatStatus::Ok { any_changed: any_changed },
-        |fs|::DirEntryResult::Error { kind } -> {
-            report_fs_error(dir_path, kind);
+    let outcome: PathFormatStatus = match blocks? |filesystem|::Filesystem::read_dir_next(directory) {
+        |filesystem|::DirEntryResult::End -> PathFormatStatus::Ok { any_changed: any_changed },
+        |filesystem|::DirEntryResult::Error { kind } -> {
+            report_fs_error(directory_path, kind);
             PathFormatStatus::Error
         },
-        |fs|::DirEntryResult::Ok { entry } -> {
+        |filesystem|::DirEntryResult::Ok { entry } -> {
             match entry.name_len <= entry.name.length {
                 false -> PathFormatStatus::Error,
                 true -> {
                     let name: @[u8] = @entry.name[0u64..entry.name_len];
                     match is_skipped_dir_name(name) {
-                        true -> blocks? format_directory_entries(dir, dir_path, check, scratch, buffers, any_changed),
+                        true -> blocks? format_directory_entries(directory, directory_path, check, scratch, buffers, any_changed),
                         false -> {
-                            mutable child_buf: [u8; 4096];
-                            let child_len: u64 = join_child_path(dir_path, name, @mutable child_buf[..]);
-                            match child_len > 0u64 && child_len <= child_buf.length {
+                            mutable child_buffer: [u8; 4096];
+                            let child_length: u64 = join_child_path(directory_path, name, @mutable child_buffer[..]);
+                            match child_length > 0u64 && child_length <= child_buffer.length {
                                 false -> {
-                                    |err|::ErrorConsole::write(dir_path);
-                                    |err|::ErrorConsole::write_line(": path exceeds hosted path buffer");
+                                    |stderr|::ErrorConsole::write(directory_path);
+                                    |stderr|::ErrorConsole::write_line(": path exceeds hosted path buffer");
                                     PathFormatStatus::Error
                                 },
                                 true -> {
-                                    let child: @[u8] = @child_buf[0u64..child_len];
+                                    let child: @[u8] = @child_buffer[0u64..child_length];
                                     let step_status: PathFormatStatus = match entry.is_dir {
                                         true ->
                                             match enqueue_dir(child, buffers) {
@@ -993,7 +993,7 @@ machine format_directory_entries(
                                     match step_status {
                                         PathFormatStatus::Error -> PathFormatStatus::Error,
                                         PathFormatStatus::Ok { any_changed as next_changed } ->
-                                            blocks? format_directory_entries(dir, dir_path, check, scratch, buffers, next_changed)
+                                            blocks? format_directory_entries(directory, directory_path, check, scratch, buffers, next_changed)
                                     }
                                 }
                             }
@@ -1013,22 +1013,22 @@ machine open_and_scan_directory(
     buffers: @mutable FormatBuffers,
     any_changed: bool8
 ) -> PathFormatStatus
-    reaches |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration + |vm|::OsPageMemory
+    reaches |process|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |virtual_memory|::OsPageMemory
     blocks?
     terminates?
     crashes? Trap
     crashes? Abort
     requires |bytes|::no_nul(path)
 {
-    let outcome: PathFormatStatus = match blocks? |fs|::Filesystem::open_dir(path as + |paths|::Path) {
-        |fs|::OpenDirResult::Error { kind } -> {
+    let outcome: PathFormatStatus = match blocks? |filesystem|::Filesystem::open_dir(path as + |paths|::Path) {
+        |filesystem|::OpenDirResult::Error { kind } -> {
             report_fs_error(path, kind);
             PathFormatStatus::Error
         },
-        |fs|::OpenDirResult::Ok { directory } -> {
-            mutable dir: |fs|::ReadDir = move directory;
+        |filesystem|::OpenDirResult::Ok { directory } -> {
+            mutable dir: |filesystem|::ReadDir = move directory;
             let status: PathFormatStatus = blocks? format_directory_entries(@mutable dir, path, check, scratch, buffers, any_changed);
-            _ = blocks? |fs|::Filesystem::close_dir(move dir);
+            _ = blocks? |filesystem|::Filesystem::close_dir(move dir);
             status
         }
     };
@@ -1042,7 +1042,7 @@ machine scan_directory_checked(
     buffers: @mutable FormatBuffers,
     any_changed: bool8
 ) -> PathFormatStatus
-    reaches |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration + |vm|::OsPageMemory
+    reaches |process|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |virtual_memory|::OsPageMemory
     blocks?
     terminates?
     crashes? Trap
@@ -1050,7 +1050,7 @@ machine scan_directory_checked(
 {
     let outcome: PathFormatStatus = match |bytes|::no_nul(path) {
         false -> {
-            |err|::ErrorConsole::write_line("omega: path contains a NUL byte");
+            |stderr|::ErrorConsole::write_line("omega: path contains a NUL byte");
             PathFormatStatus::Error
         },
         true -> blocks? open_and_scan_directory(path, check, scratch, buffers, any_changed)
@@ -1065,30 +1065,30 @@ machine drain_pending_dirs(
     buffers: @mutable FormatBuffers,
     any_changed: bool8
 ) -> PathFormatStatus
-    reaches |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration + |vm|::OsPageMemory
+    reaches |process|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |virtual_memory|::OsPageMemory
     blocks?
     terminates?
     crashes? Trap
     crashes? Abort
 {
     let count: u64 = buffers.dir_count;
-    let starts: @[u64] = |db|::as_slice::<u64>(@buffers.dir.dir_starts);
-    let lens: @[u64] = |db|::as_slice::<u64>(@buffers.dir.dir_lens);
-    let dir_bytes: @[u8] = |db|::as_slice::<u8>(@buffers.dir.dir_bytes);
+    let starts: @[u64] = |dynamic_buffer|::as_slice::<u64>(@buffers.dir.dir_starts);
+    let lens: @[u64] = |dynamic_buffer|::as_slice::<u64>(@buffers.dir.dir_lens);
+    let directory_bytes: @[u8] = |dynamic_buffer|::as_slice::<u8>(@buffers.dir.dir_bytes);
     let outcome: PathFormatStatus = match head < count && head < starts.length && head < lens.length {
         false -> PathFormatStatus::Ok { any_changed: any_changed },
         true -> {
             let start: u64 = starts[head];
             let byte_length: u64 = lens[head];
-            mutable dir_buf: [u8; 4096];
-            match start <= dir_bytes.length && byte_length <= dir_bytes.length - start && byte_length <= dir_buf.length {
+            mutable directory_buffer: [u8; 4096];
+            match start <= directory_bytes.length && byte_length <= directory_bytes.length - start && byte_length <= directory_buffer.length {
                 false -> {
-                    |err|::ErrorConsole::write_line("omega: queued directory path exceeds buffer");
+                    |stderr|::ErrorConsole::write_line("omega: queued directory path exceeds buffer");
                     PathFormatStatus::Error
                 },
                 true -> {
-                    copy_bytes_at(@mutable dir_buf[..], 0u64, @dir_bytes[start..start + byte_length], 0u64);
-                    match blocks? scan_directory_checked(@dir_buf[0u64..byte_length], check, scratch, buffers, any_changed) {
+                    copy_bytes_at(@mutable directory_buffer[..], 0u64, @directory_bytes[start..start + byte_length], 0u64);
+                    match blocks? scan_directory_checked(@directory_buffer[0u64..byte_length], check, scratch, buffers, any_changed) {
                         PathFormatStatus::Error -> PathFormatStatus::Error,
                         PathFormatStatus::Ok { any_changed as next_changed } -> blocks? drain_pending_dirs(head + 1u64, check, scratch, buffers, next_changed)
                     }
@@ -1106,23 +1106,23 @@ machine format_requested_path_valid(
     buffers: @mutable FormatBuffers,
     any_changed: bool8
 ) -> PathFormatStatus
-    reaches |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration + |vm|::OsPageMemory
+    reaches |process|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |virtual_memory|::OsPageMemory
     blocks?
     terminates?
     crashes? Trap
     crashes? Abort
     requires |bytes|::no_nul(path)
 {
-    let outcome: PathFormatStatus = match blocks? |fs|::Filesystem::metadata_path(path as + |paths|::Path) {
-        |fs|::MetadataResult::Error { kind } -> {
+    let outcome: PathFormatStatus = match blocks? |filesystem|::Filesystem::metadata_path(path as + |paths|::Path) {
+        |filesystem|::MetadataResult::Error { kind } -> {
             report_fs_error(path, kind);
             PathFormatStatus::Error
         },
-        |fs|::MetadataResult::Ok { meta } ->
-            match |fs|::metadata_is_file(@meta) {
+        |filesystem|::MetadataResult::Ok { meta } ->
+            match |filesystem|::metadata_is_file(@meta) {
                 true -> blocks? format_single_file(path, check, scratch, buffers, any_changed),
                 false ->
-                    match |fs|::metadata_is_dir(@meta) {
+                    match |filesystem|::metadata_is_dir(@meta) {
                         true -> {
                             buffers.dir_count = 0u64;
                             buffers.dir_bytes_used = 0u64;
@@ -1132,8 +1132,8 @@ machine format_requested_path_valid(
                             }
                         },
                         false -> {
-                            |err|::ErrorConsole::write(path);
-                            |err|::ErrorConsole::write_line(": not a regular file or directory");
+                            |stderr|::ErrorConsole::write(path);
+                            |stderr|::ErrorConsole::write_line(": not a regular file or directory");
                             PathFormatStatus::Error
                         }
                     }
@@ -1149,7 +1149,7 @@ machine format_requested_path(
     buffers: @mutable FormatBuffers,
     any_changed: bool8
 ) -> PathFormatStatus
-    reaches |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration + |vm|::OsPageMemory
+    reaches |process|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |virtual_memory|::OsPageMemory
     blocks?
     terminates?
     crashes? Trap
@@ -1157,7 +1157,7 @@ machine format_requested_path(
 {
     let outcome: PathFormatStatus = match |bytes|::no_nul(path) {
         false -> {
-            |err|::ErrorConsole::write_line("omega: path contains a NUL byte");
+            |stderr|::ErrorConsole::write_line("omega: path contains a NUL byte");
             PathFormatStatus::Error
         },
         true -> blocks? format_requested_path_valid(path, check, scratch, buffers, any_changed)
@@ -1173,24 +1173,24 @@ machine walk_format_args(
     buffers: @mutable FormatBuffers,
     any_changed: bool8
 ) -> PathFormatStatus
-    reaches |process|::ProcessArguments + |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration + |vm|::OsPageMemory
+    reaches |process|::ProcessArguments + |process|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |virtual_memory|::OsPageMemory
     blocks?
     terminates?
     crashes? Trap
     crashes? Abort
 {
-    mutable arg_buf: [u8; 4096];
-    let next: |argv|::ArgumentRead = |argv|::ProcessArgumentReader::read_argument(index, @mutable arg_buf[..]);
+    mutable argument_buffer: [u8; 4096];
+    let next: |argv|::ArgumentRead = |argv|::ProcessArgumentReader::read_argument(index, @mutable argument_buffer[..]);
     let outcome: PathFormatStatus = match next {
         |argv|::ArgumentRead::End -> PathFormatStatus::Ok { any_changed: any_changed },
         |argv|::ArgumentRead::Ok { length } -> {
-            match index < 18446744073709551615u64 && length <= arg_buf.length {
+            match index < 18446744073709551615u64 && length <= argument_buffer.length {
                 false -> {
-                    |err|::ErrorConsole::write_line("omega: could not read a complete command-line argument");
+                    |stderr|::ErrorConsole::write_line("omega: could not read a complete command-line argument");
                     PathFormatStatus::Error
                 },
                 true -> {
-                    let token: @[u8] = @arg_buf[0u64..length];
+                    let token: @[u8] = @argument_buffer[0u64..length];
                     match {
                         !literal && |tokens|::bytes_equal(token, "--verbose") ->
                             blocks? walk_format_args(index + 1u64, false, check, scratch, buffers, any_changed),
@@ -1209,7 +1209,7 @@ machine walk_format_args(
             }
         },
         _ -> {
-            |err|::ErrorConsole::write_line("omega: could not read a complete command-line argument");
+            |stderr|::ErrorConsole::write_line("omega: could not read a complete command-line argument");
             PathFormatStatus::Error
         }
     };
@@ -1222,7 +1222,7 @@ machine run_format_request(
     scratch: @mutable FormatScratch,
     buffers: @mutable FormatBuffers
 ) -> bool8
-    reaches |process|::ProcessArguments + |process|::StandardInput + |process|::StandardOutput + |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration + |vm|::OsPageMemory
+    reaches |process|::ProcessArguments + |process|::StandardInput + |process|::StandardOutput + |process|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |virtual_memory|::OsPageMemory
     blocks?
     terminates?
     crashes? Trap
@@ -1244,7 +1244,7 @@ machine format_with_allocated_buffers(
     check: bool8,
     scratch: @mutable FormatScratch
 ) -> bool8
-    reaches |process|::ProcessArguments + |process|::StandardInput + |process|::StandardOutput + |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration + |vm|::OsPageMemory
+    reaches |process|::ProcessArguments + |process|::StandardInput + |process|::StandardOutput + |process|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |virtual_memory|::OsPageMemory
     blocks?
     terminates?
     crashes? Trap
@@ -1252,7 +1252,7 @@ machine format_with_allocated_buffers(
 {
     let outcome: bool8 = match allocate_format_buffers() {
         FormatBuffersOutcome::Failed -> {
-            |err|::ErrorConsole::write_line("omega: virtual memory allocation failed");
+            |stderr|::ErrorConsole::write_line("omega: virtual memory allocation failed");
             false
         },
         FormatBuffersOutcome::Ok { buffers as owned_buffers } -> {
@@ -1270,7 +1270,7 @@ machine format_in_scratch_slots(
     check: bool8,
     slots: @mutable [FormatScratch]
 ) -> bool8
-    reaches |process|::ProcessArguments + |process|::StandardInput + |process|::StandardOutput + |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration + |vm|::OsPageMemory
+    reaches |process|::ProcessArguments + |process|::StandardInput + |process|::StandardOutput + |process|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |virtual_memory|::OsPageMemory
     blocks?
     terminates?
     crashes? Trap
@@ -1278,7 +1278,7 @@ machine format_in_scratch_slots(
 {
     let outcome: bool8 = match slots.length > 0u64 {
         false -> {
-            |err|::ErrorConsole::write_line("omega: formatter workspace initialization failed");
+            |stderr|::ErrorConsole::write_line("omega: formatter workspace initialization failed");
             false
         },
         true -> blocks? format_with_allocated_buffers(request, check, @mutable slots[0])
@@ -1290,7 +1290,7 @@ public machine run_format(
     request: |options|::Input,
     check: bool8
 )
-    reaches |process|::ProcessArguments + |process|::StandardInput + |process|::StandardOutput + |process|::StandardError + |process_exit|::ProcessExit + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration + |vm|::OsPageMemory
+    reaches |process|::ProcessArguments + |process|::StandardInput + |process|::StandardOutput + |process|::StandardError + |process_exit|::ProcessExit + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |virtual_memory|::OsPageMemory
     blocks?
     terminates?
     crashes? Trap
@@ -1309,7 +1309,7 @@ public machine run_format(
             };
         },
         |vm_pages|::ZeroedAllocation::Failed -> {
-            |err|::ErrorConsole::write_line("omega: virtual memory allocation failed");
+            |stderr|::ErrorConsole::write_line("omega: virtual memory allocation failed");
             |process_exit|::ProcessExit::exit_process(1);
         }
     };

@@ -5,12 +5,15 @@ use super::*;
 #[test]
 fn a_context_lookup_selects_and_shifts_the_stored_domain() {
     let mut arena = TermArena::new();
-    let ty = arena.insert(Term::Sort(Sort::Type(Level::Constant(0))));
+    let type_term = arena.insert(Term::Sort(Sort::Type(Level::Constant(0))));
     let previous = arena.insert(Term::Variable(0));
-    let context = Context::empty().extend(ty).extend(previous).extend(ty);
+    let context = Context::empty()
+        .extend(type_term)
+        .extend(previous)
+        .extend(type_term);
     let selected = context.lookup(&mut arena, 1).unwrap();
     assert_eq!(arena.get(selected), Term::Variable(2));
-    assert_eq!(context.lookup(&mut arena, 2), Some(ty));
+    assert_eq!(context.lookup(&mut arena, 2), Some(type_term));
     assert_eq!(context.lookup(&mut arena, 3), None);
 }
 

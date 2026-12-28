@@ -189,8 +189,8 @@ machine fm_validate_values_slice_loop(
                 true -> FM_ERR_FORMAT_MISMATCH,
                 false -> {
                     // Zero-allocation duplicate check against prefix `0..slot_index`.
-                    let dup: u64 = fm_find_value_slice(values, @current, 0u64, slot_index);
-                    match dup < slot_index {
+                    let duplicate: u64 = fm_find_value_slice(values, @current, 0u64, slot_index);
+                    match duplicate < slot_index {
                         true -> FM_ERR_DUPLICATE_VALUE,
                         false -> {
                             match current.kind == FM_VAL_APPLICATION {
@@ -198,9 +198,9 @@ machine fm_validate_values_slice_loop(
                                     let op_n: u64 = current.operand_count as u64;
                                     match op_n <= FM_MAX_OPERANDS {
                                         true -> {
-                                            let st: u8 = fm_validate_operands_slice(values, @current, slot_index, 0u64, op_n);
-                                            match st != FM_OK {
-                                                true -> st,
+                                            let fm_validate_operands_slice_status: u8 = fm_validate_operands_slice(values, @current, slot_index, 0u64, op_n);
+                                            match fm_validate_operands_slice_status != FM_OK {
+                                                true -> fm_validate_operands_slice_status,
                                                 false -> fm_validate_values_slice_loop(values, slot_index + 1u64)
                                             }
                                         },
@@ -303,18 +303,18 @@ machine fm_mark_reachable_slice(
     values: @[FloatMeaningValue],
     reached: @mutable [bool8],
     pending: @mutable [u32],
-    rem_pops: u64,
+    remaining_pops: u64,
     sp: u64
 ) -> u8
     requires values.length <= reached.length
-    requires rem_pops <= values.length
+    requires remaining_pops <= values.length
     requires sp <= pending.length
     reaches none
-    terminates by rem_pops
+    terminates by remaining_pops
 {
     let outcome: u8 = match sp > 0u64 {
         true -> {
-            match rem_pops == 0u64 {
+            match remaining_pops == 0u64 {
                 true -> FM_ERR_OVERFLOW,
                 false -> {
                     let top: u64 = sp - 1u64;
@@ -328,10 +328,10 @@ machine fm_mark_reachable_slice(
                                     let pushed: FmPushResult = fm_push_meaning_operands_slice(@value, reached, pending, values.length, 0u64, op_n, top);
                                     match pushed.status != FM_OK {
                                         true -> pushed.status,
-                                        false -> fm_mark_reachable_slice(values, reached, pending, rem_pops - 1u64, pushed.sp)
+                                        false -> fm_mark_reachable_slice(values, reached, pending, remaining_pops - 1u64, pushed.sp)
                                     }
                                 },
-                                false -> fm_mark_reachable_slice(values, reached, pending, rem_pops - 1u64, top)
+                                false -> fm_mark_reachable_slice(values, reached, pending, remaining_pops - 1u64, top)
                             }
                         },
                         false -> FM_ERR_BAD_SLOT_ORDER
@@ -377,9 +377,9 @@ public machine fm_validate_slice(
     let count: u64 = values.length;
     let outcome: u8 = match count <= reached.length && count <= 4294967295u64 {
         true -> {
-            let val_st: u8 = fm_validate_values_slice_loop(values, 0u64);
-            match val_st != FM_OK {
-                true -> val_st,
+            let value_st: u8 = fm_validate_values_slice_loop(values, 0u64);
+            match value_st != FM_OK {
+                true -> value_st,
                 false -> {
                     let li: u64 = left as u64;
                     let ri: u64 = right as u64;
@@ -464,8 +464,8 @@ machine fm_remap_source(
 }
 
 machine fm_remap_operands_slice(
-    src_val: @FloatMeaningValue,
-    dst_val: @mutable FloatMeaningValue,
+    source_value: @FloatMeaningValue,
+    destination_value: @mutable FloatMeaningValue,
     slots: @[u32],
     remap_from: u32,
     remap_to: u32,
@@ -478,7 +478,7 @@ machine fm_remap_operands_slice(
 {
     match operand_index < count {
         true -> {
-            let operation: FloatMeaningOperand = src_val.operands[operand_index];
+            let operation: FloatMeaningOperand = source_value.operands[operand_index];
             match operation.kind == FM_OP_MEANING {
                 true -> {
                     let old_slot: u64 = operation.value as u64;
@@ -486,21 +486,21 @@ machine fm_remap_operands_slice(
                         true -> slots[old_slot],
                         false -> operation.value
                     };
-                    dst_val.operands[operand_index] = FloatMeaningOperand { kind: FM_OP_MEANING, value: mapped_slot };
-                    fm_remap_operands_slice(src_val, dst_val, slots, remap_from, remap_to, operand_index + 1u64, count)
+                    destination_value.operands[operand_index] = FloatMeaningOperand { kind: FM_OP_MEANING, value: mapped_slot };
+                    fm_remap_operands_slice(source_value, destination_value, slots, remap_from, remap_to, operand_index + 1u64, count)
                 },
                 false -> {
                     match operation.kind == FM_OP_INTEGER {
                         true -> {
-                            dst_val.operands[operand_index] = FloatMeaningOperand {
+                            destination_value.operands[operand_index] = FloatMeaningOperand {
                                 kind: FM_OP_INTEGER,
                                 value: fm_remap_source(operation.value, remap_from, remap_to)
                             };
-                            fm_remap_operands_slice(src_val, dst_val, slots, remap_from, remap_to, operand_index + 1u64, count)
+                            fm_remap_operands_slice(source_value, destination_value, slots, remap_from, remap_to, operand_index + 1u64, count)
                         },
                         false -> {
-                            dst_val.operands[operand_index] = operation;
-                            fm_remap_operands_slice(src_val, dst_val, slots, remap_from, remap_to, operand_index + 1u64, count)
+                            destination_value.operands[operand_index] = operation;
+                            fm_remap_operands_slice(source_value, destination_value, slots, remap_from, remap_to, operand_index + 1u64, count)
                         }
                     }
                 }
@@ -511,24 +511,24 @@ machine fm_remap_operands_slice(
 }
 
 machine fm_intern_slice_loop(
-    src_values: @[FloatMeaningValue],
-    dst_values: @mutable [FloatMeaningValue],
+    source_values: @[FloatMeaningValue],
+    destination_values: @mutable [FloatMeaningValue],
     slots: @mutable [u32],
     remap_from: u32,
     remap_to: u32,
     slot_index: u64,
     dlen: u64
 ) -> FloatMeaningInternLoopResult
-    requires slot_index <= src_values.length
-    requires src_values.length <= slots.length
-    requires dlen <= dst_values.length
-    ensures result.dst_len <= dst_values.length
+    requires slot_index <= source_values.length
+    requires source_values.length <= slots.length
+    requires dlen <= destination_values.length
+    ensures result.dst_len <= destination_values.length
     reaches none
-    terminates by src_values.length - slot_index
+    terminates by source_values.length - slot_index
 {
-    let outcome: FloatMeaningInternLoopResult = match slot_index < src_values.length {
+    let outcome: FloatMeaningInternLoopResult = match slot_index < source_values.length {
         true -> {
-            let sv: FloatMeaningValue = src_values[slot_index];
+            let sv: FloatMeaningValue = source_values[slot_index];
             mutable mapped: FloatMeaningValue = sv;
             let map_st: u8 = match sv.kind == FM_VAL_PROJECTION {
                 true -> {
@@ -554,18 +554,18 @@ machine fm_intern_slice_loop(
                 true -> FloatMeaningInternLoopResult { status: map_st, dst_len: dlen },
                 false -> {
                     // Zero-BTreeMap in-place deduplication against already-interned `dst_values[0..dlen]`.
-                    let hit: u64 = fm_find_value_slice(@dst_values[..], @mapped, 0u64, dlen);
+                    let hit: u64 = fm_find_value_slice(@destination_values[..], @mapped, 0u64, dlen);
                     match hit < dlen && hit <= 4294967295u64 {
                         true -> {
                             slots[slot_index] = hit as u32;
-                            fm_intern_slice_loop(src_values, dst_values, slots, remap_from, remap_to, slot_index + 1u64, dlen)
+                            fm_intern_slice_loop(source_values, destination_values, slots, remap_from, remap_to, slot_index + 1u64, dlen)
                         },
                         false -> {
-                            match dlen < dst_values.length && dlen <= 4294967295u64 {
+                            match dlen < destination_values.length && dlen <= 4294967295u64 {
                                 true -> {
-                                    dst_values[dlen] = mapped;
+                                    destination_values[dlen] = mapped;
                                     slots[slot_index] = dlen as u32;
-                                    fm_intern_slice_loop(src_values, dst_values, slots, remap_from, remap_to, slot_index + 1u64, dlen + 1u64)
+                                    fm_intern_slice_loop(source_values, destination_values, slots, remap_from, remap_to, slot_index + 1u64, dlen + 1u64)
                                 },
                                 false -> FloatMeaningInternLoopResult { status: FM_ERR_OVERFLOW, dst_len: dlen }
                             }
@@ -582,10 +582,10 @@ machine fm_intern_slice_loop(
 // Re-intern `src_values` into `dst_values` after substituting `remap_from -> remap_to`,
 // deduplicating aliased slots and canonicalizing `left <= right` over caller-owned slices.
 public machine fm_intern_substituted_slice(
-    src_values: @[FloatMeaningValue],
+    source_values: @[FloatMeaningValue],
     src_left: u32,
     src_right: u32,
-    dst_values: @mutable [FloatMeaningValue],
+    destination_values: @mutable [FloatMeaningValue],
     reached: @mutable [bool8],
     pending: @mutable [u32],
     slots: @mutable [u32],
@@ -594,19 +594,27 @@ public machine fm_intern_substituted_slice(
 ) -> FloatMeaningInternResult
     reaches none
 {
-    let count: u64 = src_values.length;
-    let src_st: u8 = fm_validate_slice(src_values, src_left, src_right, reached, pending);
-    let outcome: FloatMeaningInternResult = match src_st != FM_OK {
-        true -> FloatMeaningInternResult { status: src_st, len: 0u64, left: 0u32, right: 0u32 },
+    let count: u64 = source_values.length;
+    let source_st: u8 = fm_validate_slice(source_values, src_left, src_right, reached, pending);
+    let outcome: FloatMeaningInternResult = match source_st != FM_OK {
+        true -> FloatMeaningInternResult { status: source_st, len: 0u64, left: 0u32, right: 0u32 },
         false -> {
             match count <= slots.length {
                 false -> FloatMeaningInternResult { status: FM_ERR_OVERFLOW, len: 0u64, left: 0u32, right: 0u32 },
                 true -> {
-                    let loop_res: FloatMeaningInternLoopResult = fm_intern_slice_loop(src_values, dst_values, slots, remap_from, remap_to, 0u64, 0u64);
-                    match loop_res.status != FM_OK {
+                    let loop_result: FloatMeaningInternLoopResult = fm_intern_slice_loop(
+                        source_values,
+                        destination_values,
+                        slots,
+                        remap_from,
+                        remap_to,
+                        0u64,
+                        0u64
+                    );
+                    match loop_result.status != FM_OK {
                         true -> FloatMeaningInternResult {
-                                status: loop_res.status,
-                                len: loop_res.dst_len,
+                                status: loop_result.status,
+                                len: loop_result.dst_len,
                                 left: 0u32,
                                 right: 0u32
                             },
@@ -625,17 +633,17 @@ public machine fm_intern_substituted_slice(
                                         true -> new_r,
                                         false -> new_l
                                     };
-                                    let val_st: u8 = fm_validate_slice(@dst_values[0u64..loop_res.dst_len], canon_l, canon_r, reached, pending);
+                                    let value_st: u8 = fm_validate_slice(@destination_values[0u64..loop_result.dst_len], canon_l, canon_r, reached, pending);
                                     FloatMeaningInternResult {
-                                        status: val_st,
-                                        len: loop_res.dst_len,
+                                        status: value_st,
+                                        len: loop_result.dst_len,
                                         left: canon_l,
                                         right: canon_r
                                     }
                                 },
                                 false -> FloatMeaningInternResult {
                                         status: FM_ERR_INVALID_ROOT,
-                                        len: loop_res.dst_len,
+                                        len: loop_result.dst_len,
                                         left: 0u32,
                                         right: 0u32
                                     }

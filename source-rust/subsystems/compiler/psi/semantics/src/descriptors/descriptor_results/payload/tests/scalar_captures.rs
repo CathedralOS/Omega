@@ -163,13 +163,18 @@ fn sequence_capture_module() -> TerminalModule {
     module
 }
 
-fn sequence_result(id: u64, place: u64, ty: StructuralTypeId, kind: OperationKind) -> Operation {
+fn sequence_result(
+    id: u64,
+    place: u64,
+    type_id: StructuralTypeId,
+    kind: OperationKind,
+) -> Operation {
     Operation::unsuspended(
         OperationId::new(id).unwrap(),
         OperationResult::Structural(std::sync::Arc::new(
             terminal_psi::StructuralOperationResult {
                 place: PlaceId::new(place).unwrap(),
-                structural_type: ty,
+                structural_type: type_id,
                 multiplicity: StructuralMultiplicity::Unrestricted,
                 qualifications: Vec::new(),
                 projected_qualifications: Vec::new(),
@@ -229,14 +234,14 @@ fn reference_flow_module(record: bool) -> TerminalModule {
         ),
     ];
     let mut body = machine(1);
-    let ty = if record { pair } else { reference };
+    let value_type = if record { pair } else { reference };
     let source = PlaceId::new(1).unwrap();
     body.parameter_order = vec![terminal_psi::BoundaryParameterKind::Structural];
     body.structural_parameters
         .push(StructuralParameterDeclaration {
             place: source,
             position: 0,
-            structural_type: ty,
+            structural_type: value_type,
             multiplicity: if record {
                 StructuralMultiplicity::Affine
             } else {
@@ -258,7 +263,7 @@ fn reference_flow_module(record: bool) -> TerminalModule {
                 id: PlaceId::new(place).unwrap(),
                 kind: StructuralPlaceKind::OperationResult {
                     producer: OperationId::new(operation).unwrap(),
-                    structural_type: ty,
+                    structural_type: value_type,
                 },
             });
     }
@@ -683,11 +688,11 @@ fn projected_release_retires_only_its_reference_leaf() {
     let body = &mut module.machines[0];
     let source = PlaceId::new(1).unwrap();
     let carrier = PlaceId::new(2).unwrap();
-    let ty = StructuralTypeId::new(3).unwrap();
+    let structural_type_id = StructuralTypeId::new(3).unwrap();
     let mut moved = sequence_result(
         1,
         2,
-        ty,
+        structural_type_id,
         OperationKind::MoveStructuralValue {
             source: terminal_psi::StructuralArgument::whole(source, StructuralAccess::Owned),
         },
@@ -740,12 +745,12 @@ fn moving_a_carrier_retires_its_old_name_while_copying_keeps_the_source() {
     let source = PlaceId::new(1).unwrap();
     let moved = PlaceId::new(2).unwrap();
     let copied = PlaceId::new(3).unwrap();
-    let ty = StructuralTypeId::new(2).unwrap();
+    let structural_type_id = StructuralTypeId::new(2).unwrap();
     body.blocks[0].operations = vec![
         sequence_result(
             1,
             2,
-            ty,
+            structural_type_id,
             OperationKind::MoveStructuralValue {
                 source: terminal_psi::StructuralArgument::whole(source, StructuralAccess::Owned),
             },
@@ -753,7 +758,7 @@ fn moving_a_carrier_retires_its_old_name_while_copying_keeps_the_source() {
         sequence_result(
             2,
             3,
-            ty,
+            structural_type_id,
             OperationKind::StructuralLeafCopy {
                 source: moved,
                 path: Vec::new(),
@@ -1155,7 +1160,7 @@ fn stored_sequence_reference_capture_keeps_the_referent_live() {
 
     let mut redirected = module.clone();
     let body = &mut redirected.machines[0];
-    for (number, ty) in [(4, reference), (5, bytes)] {
+    for (number, value_type) in [(4, reference), (5, bytes)] {
         let position = u32::try_from(body.structural_parameters.len()).unwrap();
         let place = PlaceId::new(number).unwrap();
         body.parameter_order
@@ -1164,7 +1169,7 @@ fn stored_sequence_reference_capture_keeps_the_referent_live() {
             .push(StructuralParameterDeclaration {
                 place,
                 position,
-                structural_type: ty,
+                structural_type: value_type,
                 multiplicity: StructuralMultiplicity::Unrestricted,
                 access: StructuralAccess::Owned,
                 qualifications: Vec::new(),
@@ -2756,7 +2761,7 @@ fn scalar_process_exit_external_completion_keeps_access_frame_resolved() {
         semantic_vocabulary::IntegerType::new(semantic_vocabulary::IntegerSign::Signed, 32)
             .unwrap(),
     );
-    let addr_type =
+    let address_type =
         ScalarType::Integer(semantic_vocabulary::IntegerType::supported_address_representation());
     let build_module = |scalar_type: ScalarType, with_structural_arg: bool| {
         let mut module = TerminalModule::declarations();
@@ -2884,25 +2889,25 @@ fn scalar_process_exit_external_completion_keeps_access_frame_resolved() {
     );
 
     // Negative twin 1: an address-sized integer parameter stays conservative.
-    let (address_arg, done_id) = build_module(addr_type, false);
-    let graph = terminal_borrowed_storage_graph(&address_arg);
+    let (address_argument, done_id) = build_module(address_type, false);
+    let graph = terminal_borrowed_storage_graph(&address_argument);
     let body = graph.iter().find(|row| row.id == done_id).unwrap();
     assert!(matches!(body.calls.get(&cut), Some(None)));
     assert!(body.unresolved_contents_writes.contains(&cut));
     let mut analysis = DescriptorAnalysis::with_borrowed_storage_slots(
-        &address_arg.types.structural_types,
+        &address_argument.types.structural_types,
         &graph,
     );
     assert_eq!(analysis.storage_access_frame(done_id).unwrap(), None);
 
     // Negative twin 2: a structural argument stays conservative.
-    let (structural_arg, done_id) = build_module(i32_type, true);
-    let graph = terminal_borrowed_storage_graph(&structural_arg);
+    let (structural_argument, done_id) = build_module(i32_type, true);
+    let graph = terminal_borrowed_storage_graph(&structural_argument);
     let body = graph.iter().find(|row| row.id == done_id).unwrap();
     assert!(matches!(body.calls.get(&cut), Some(None)));
     assert!(body.unresolved_contents_writes.contains(&cut));
     let mut analysis = DescriptorAnalysis::with_borrowed_storage_slots(
-        &structural_arg.types.structural_types,
+        &structural_argument.types.structural_types,
         &graph,
     );
     assert_eq!(analysis.storage_access_frame(done_id).unwrap(), None);

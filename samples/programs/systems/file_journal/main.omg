@@ -1,6 +1,6 @@
 use {omega}/language/core/authority/filesystem_authority.omg as authority;
 use {omega}/language/core/process/process_exit.omg as process;
-use {system}/filesystem/filesystem.omg as fs;
+use {system}/filesystem/filesystem.omg;
 use {system}/filesystem/filesystem_host.omg as paths;
 use {omega}/language/core/numeric/numeric_policy.omg;
 
@@ -11,10 +11,10 @@ use {omega}/language/core/numeric/numeric_policy.omg;
 // Expected exit: 7.
 
 data Main {
-    result: |fs|::UnitResult;
-    opened: |fs|::OpenResult;
-    transferred: |fs|::IoResult;
-    metadata: |fs|::MetadataResult;
+    result: |filesystem|::UnitResult;
+    opened: |filesystem|::OpenResult;
+    transferred: |filesystem|::IoResult;
+    metadata: |filesystem|::MetadataResult;
     passed: i32 in |numeric_policy|::Wrapping;
     buffer: [u8; 64];
 }
@@ -23,38 +23,41 @@ machine main(
     main: @mutable Main
 )
     blocks?
-    reaches |process|::ProcessExit + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemMetadataQuery + |authority|::FilesystemNamespaceMutation {
+    reaches |process|::ProcessExit + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemMetadataQuery + |authority|::FilesystemNamespaceMutation
+{
     // The sample owns these paths. Remove its prior interrupted run first.
-    main.result = blocks? |fs|::Filesystem::remove("omega_journal_dir/note.txt" as + |paths|::Path);
-    main.result = blocks? |fs|::Filesystem::remove("omega_journal_dir/renamed.txt" as + |paths|::Path);
-    main.result = blocks? |fs|::Filesystem::remove_dir("omega_journal_dir" as + |paths|::Path);
-    main.result = blocks? |fs|::Filesystem::create_dir("omega_journal_dir" as + |paths|::Path);
+    main.result = blocks? |filesystem|::Filesystem::remove("omega_journal_dir/note.txt" as + |paths|::Path);
+    main.result = blocks? |filesystem|::Filesystem::remove("omega_journal_dir/renamed.txt" as + |paths|::Path);
+    main.result = blocks? |filesystem|::Filesystem::remove_dir("omega_journal_dir" as + |paths|::Path);
+    main.result = blocks? |filesystem|::Filesystem::create_dir("omega_journal_dir" as + |paths|::Path);
     transition main.result {
-        |fs|::UnitResult::Ok -> blocks? made_directory(main),
+        |filesystem|::UnitResult::Ok -> blocks? made_directory(main),
         _ -> done(main)
     }
 
     machine made_directory(
         main: @mutable Main
     )
-        blocks? {
+        blocks?
+    {
         main.passed = main.passed + 1;
-        main.opened = blocks? |fs|::Filesystem::create("omega_journal_dir/note.txt" as + |paths|::Path);
+        main.opened = blocks? |filesystem|::Filesystem::create("omega_journal_dir/note.txt" as + |paths|::Path);
         transition main.opened {
-            |fs|::OpenResult::Ok { file } -> blocks? write(main, file),
+            |filesystem|::OpenResult::Ok { file } -> blocks? write(main, file),
             _ -> done(main)
         }
     }
 
     machine write(
         main: @mutable Main,
-        file: |fs|::File
+        file: |filesystem|::File
     )
-        blocks? {
-        main.transferred = blocks? |fs|::Filesystem::write(file, "omega fs journal\n");
-        main.result = blocks? |fs|::Filesystem::close(file);
+        blocks?
+    {
+        main.transferred = blocks? |filesystem|::Filesystem::write(file, "omega fs journal\n");
+        main.result = blocks? |filesystem|::Filesystem::close(file);
         transition main.result {
-            |fs|::UnitResult::Ok -> blocks? written(main),
+            |filesystem|::UnitResult::Ok -> blocks? written(main),
             _ -> done(main)
         }
     }
@@ -62,9 +65,10 @@ machine main(
     machine written(
         main: @mutable Main
     )
-        blocks? {
+        blocks?
+    {
         transition main.transferred {
-            |fs|::IoResult::Ok { count } -> blocks? count_written(main, count),
+            |filesystem|::IoResult::Ok { count } -> blocks? count_written(main, count),
             _ -> done(main)
         }
     }
@@ -73,7 +77,8 @@ machine main(
         main: @mutable Main,
         count: u64
     )
-        blocks? {
+        blocks?
+    {
         transition count == 17 {
             true -> blocks? inspect(main),
             false -> done(main)
@@ -83,20 +88,22 @@ machine main(
     machine inspect(
         main: @mutable Main
     )
-        blocks? {
+        blocks?
+    {
         main.passed = main.passed + 1;
-        main.metadata = blocks? |fs|::Filesystem::metadata_path("omega_journal_dir/note.txt" as + |paths|::Path);
+        main.metadata = blocks? |filesystem|::Filesystem::metadata_path("omega_journal_dir/note.txt" as + |paths|::Path);
         transition main.metadata {
-            |fs|::MetadataResult::Ok { meta } -> blocks? inspected(main, meta),
+            |filesystem|::MetadataResult::Ok { meta } -> blocks? inspected(main, meta),
             _ -> done(main)
         }
     }
 
     machine inspected(
         main: @mutable Main,
-        metadata: |fs|::Metadata
+        metadata: |filesystem|::Metadata
     )
-        blocks? {
+        blocks?
+    {
         transition metadata.length == 17 {
             true -> blocks? open_for_read(main),
             false -> done(main)
@@ -106,24 +113,26 @@ machine main(
     machine open_for_read(
         main: @mutable Main
     )
-        blocks? {
+        blocks?
+    {
         main.passed = main.passed + 1;
-        main.opened = blocks? |fs|::Filesystem::open("omega_journal_dir/note.txt" as + |paths|::Path);
+        main.opened = blocks? |filesystem|::Filesystem::open("omega_journal_dir/note.txt" as + |paths|::Path);
         transition main.opened {
-            |fs|::OpenResult::Ok { file } -> blocks? read(main, file),
+            |filesystem|::OpenResult::Ok { file } -> blocks? read(main, file),
             _ -> done(main)
         }
     }
 
     machine read(
         main: @mutable Main,
-        file: |fs|::File
+        file: |filesystem|::File
     )
-        blocks? {
-        main.transferred = blocks? |fs|::Filesystem::read(file, @mutable main.buffer[..], 17);
-        main.result = blocks? |fs|::Filesystem::close(file);
+        blocks?
+    {
+        main.transferred = blocks? |filesystem|::Filesystem::read(file, @mutable main.buffer[..], 17);
+        main.result = blocks? |filesystem|::Filesystem::close(file);
         transition main.result {
-            |fs|::UnitResult::Ok -> blocks? read_complete(main),
+            |filesystem|::UnitResult::Ok -> blocks? read_complete(main),
             _ -> done(main)
         }
     }
@@ -131,9 +140,10 @@ machine main(
     machine read_complete(
         main: @mutable Main
     )
-        blocks? {
+        blocks?
+    {
         transition main.transferred {
-            |fs|::IoResult::Ok { count } -> blocks? count_read(main, count),
+            |filesystem|::IoResult::Ok { count } -> blocks? count_read(main, count),
             _ -> done(main)
         }
     }
@@ -142,7 +152,8 @@ machine main(
         main: @mutable Main,
         count: u64
     )
-        blocks? {
+        blocks?
+    {
         transition count == 17 {
             true -> blocks? bytes_read(main),
             false -> done(main)
@@ -152,7 +163,8 @@ machine main(
     machine bytes_read(
         main: @mutable Main
     )
-        blocks? {
+        blocks?
+    {
         transition main.buffer[0] == 111 && main.buffer[1] == 109 && main.buffer[2] == 101 && main.buffer[3] == 103 && main.buffer[4] == 97 && main.buffer[5] == 32
                 && main.buffer[6] == 102 && main.buffer[7] == 115 && main.buffer[8] == 32 && main.buffer[9] == 106 && main.buffer[10] == 111 && main.buffer[11] == 117
                 && main.buffer[12] == 114 && main.buffer[13] == 110 && main.buffer[14] == 97 && main.buffer[15] == 108 && main.buffer[16] == 10 {
@@ -164,11 +176,15 @@ machine main(
     machine rename(
         main: @mutable Main
     )
-        blocks? {
+        blocks?
+    {
         main.passed = main.passed + 1;
-        main.result = blocks? |fs|::Filesystem::rename("omega_journal_dir/note.txt" as + |paths|::Path, "omega_journal_dir/renamed.txt" as + |paths|::Path);
+        main.result = blocks? |filesystem|::Filesystem::rename(
+            "omega_journal_dir/note.txt" as + |paths|::Path,
+            "omega_journal_dir/renamed.txt" as + |paths|::Path
+        );
         transition main.result {
-            |fs|::UnitResult::Ok -> blocks? renamed(main),
+            |filesystem|::UnitResult::Ok -> blocks? renamed(main),
             _ -> done(main)
         }
     }
@@ -176,11 +192,12 @@ machine main(
     machine renamed(
         main: @mutable Main
     )
-        blocks? {
+        blocks?
+    {
         main.passed = main.passed + 1;
-        main.result = blocks? |fs|::Filesystem::remove("omega_journal_dir/renamed.txt" as + |paths|::Path);
+        main.result = blocks? |filesystem|::Filesystem::remove("omega_journal_dir/renamed.txt" as + |paths|::Path);
         transition main.result {
-            |fs|::UnitResult::Ok -> blocks? removed_file(main),
+            |filesystem|::UnitResult::Ok -> blocks? removed_file(main),
             _ -> done(main)
         }
     }
@@ -188,11 +205,12 @@ machine main(
     machine removed_file(
         main: @mutable Main
     )
-        blocks? {
+        blocks?
+    {
         main.passed = main.passed + 1;
-        main.result = blocks? |fs|::Filesystem::remove_dir("omega_journal_dir" as + |paths|::Path);
+        main.result = blocks? |filesystem|::Filesystem::remove_dir("omega_journal_dir" as + |paths|::Path);
         transition main.result {
-            |fs|::UnitResult::Ok -> removed_directory(main),
+            |filesystem|::UnitResult::Ok -> removed_directory(main),
             _ -> done(main)
         }
     }
@@ -216,7 +234,8 @@ machine main(
 // The entry owns ordinary local state; selection supplies no context.
 machine entry_start()
     blocks?
-    reaches |process|::ProcessExit + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemMetadataQuery + |authority|::FilesystemNamespaceMutation {
+    reaches |process|::ProcessExit + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemMetadataQuery + |authority|::FilesystemNamespaceMutation
+{
     mutable entry_storage: Main;
     blocks? main(@mutable entry_storage);
 }

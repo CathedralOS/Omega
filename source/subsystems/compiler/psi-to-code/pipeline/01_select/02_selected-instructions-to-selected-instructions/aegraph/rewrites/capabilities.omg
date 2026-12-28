@@ -514,54 +514,54 @@ public machine trailing_zeros_u64(
     let outcome: u8 = match first_value == 0u64 {
         true -> 64u8,
         false -> {
-            let z32: bool8 = (first_value & 0xffffffffu64) == 0u64;
-            let m1: u64 = match z32 {
+            let low_32_bits_zero: bool8 = (first_value & 0xffffffffu64) == 0u64;
+            let bits_after_32_bit_check: u64 = match low_32_bits_zero {
                 true -> first_value >> 32u64,
                 false -> first_value
             };
-            let b1: u8 = match z32 {
+            let count_after_32_bit_check: u8 = match low_32_bits_zero {
                 true -> 32u8,
                 false -> 0u8
             };
-            let z16: bool8 = (m1 & 0xffffu64) == 0u64;
-            let m2: u64 = match z16 {
-                true -> m1 >> 16u64,
-                false -> m1
+            let low_16_bits_zero: bool8 = (bits_after_32_bit_check & 0xffffu64) == 0u64;
+            let bits_after_16_bit_check: u64 = match low_16_bits_zero {
+                true -> bits_after_32_bit_check >> 16u64,
+                false -> bits_after_32_bit_check
             };
-            let b2: u8 = match z16 {
-                true -> b1 + 16u8,
-                false -> b1
+            let count_after_16_bit_check: u8 = match low_16_bits_zero {
+                true -> count_after_32_bit_check + 16u8,
+                false -> count_after_32_bit_check
             };
-            let z8: bool8 = (m2 & 0xffu64) == 0u64;
-            let m3: u64 = match z8 {
-                true -> m2 >> 8u64,
-                false -> m2
+            let low_8_bits_zero: bool8 = (bits_after_16_bit_check & 0xffu64) == 0u64;
+            let bits_after_8_bit_check: u64 = match low_8_bits_zero {
+                true -> bits_after_16_bit_check >> 8u64,
+                false -> bits_after_16_bit_check
             };
-            let b3: u8 = match z8 {
-                true -> b2 + 8u8,
-                false -> b2
+            let count_after_8_bit_check: u8 = match low_8_bits_zero {
+                true -> count_after_16_bit_check + 8u8,
+                false -> count_after_16_bit_check
             };
-            let z4: bool8 = (m3 & 0xfu64) == 0u64;
-            let m4: u64 = match z4 {
-                true -> m3 >> 4u64,
-                false -> m3
+            let low_4_bits_zero: bool8 = (bits_after_8_bit_check & 0xfu64) == 0u64;
+            let bits_after_4_bit_check: u64 = match low_4_bits_zero {
+                true -> bits_after_8_bit_check >> 4u64,
+                false -> bits_after_8_bit_check
             };
-            let b4: u8 = match z4 {
-                true -> b3 + 4u8,
-                false -> b3
+            let count_after_4_bit_check: u8 = match low_4_bits_zero {
+                true -> count_after_8_bit_check + 4u8,
+                false -> count_after_8_bit_check
             };
-            let z2: bool8 = (m4 & 0x3u64) == 0u64;
-            let m5: u64 = match z2 {
-                true -> m4 >> 2u64,
-                false -> m4
+            let low_2_bits_zero: bool8 = (bits_after_4_bit_check & 0x3u64) == 0u64;
+            let bits_after_2_bit_check: u64 = match low_2_bits_zero {
+                true -> bits_after_4_bit_check >> 2u64,
+                false -> bits_after_4_bit_check
             };
-            let b5: u8 = match z2 {
-                true -> b4 + 2u8,
-                false -> b4
+            let count_after_2_bit_check: u8 = match low_2_bits_zero {
+                true -> count_after_4_bit_check + 2u8,
+                false -> count_after_4_bit_check
             };
-            match (m5 & 0x1u64) == 0u64 {
-                true -> b5 + 1u8,
-                false -> b5
+            match (bits_after_2_bit_check & 0x1u64) == 0u64 {
+                true -> count_after_2_bit_check + 1u8,
+                false -> count_after_2_bit_check
             }
         }
     };
@@ -583,9 +583,9 @@ public machine shr_s_u64(
     shift: u8
 ) -> u64 {
     let state: u8 = shift & 63u8;
-    let outcome: u64 = match state == 0u8 {
-        true -> value,
-        false -> {
+    let outcome: u64 = match
+    state == 0u8 {
+        true -> value, false -> {
             let logical: u64 = shr_u64(value, state);
             match (value & 9223372036854775808u64) == 0u64 {
                 true -> logical,
@@ -596,7 +596,8 @@ public machine shr_s_u64(
                 }
             }
         }
-    };
+    }
+    ;
     outcome
 }
 
@@ -673,8 +674,8 @@ public machine range_unsigned_bit_width(
     let outcome: u8 = match !range_value.has || range_value.min_v > mv || range_value.min_v < 0i64 || mv < 0i64 {
         true -> 255u8,
         false -> {
-            let hi: u64 = mv as u64;
-            ubw_loop(hi, 0u8)
+            let upper_bound: u64 = mv as u64;
+            ubw_loop(upper_bound, 0u8)
         }
     };
     outcome

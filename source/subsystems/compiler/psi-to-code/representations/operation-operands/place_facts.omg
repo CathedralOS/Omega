@@ -3,7 +3,7 @@
 // LegalizedOperations, and Stage 01 instruction selection.
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/representations/operation-operands/src/place_facts.rs` 1:1.
 
-use {compiler_foundation}/semantic-records/scalars/scalars.omg as sc;
+use {compiler_foundation}/semantic-records/scalars/scalars.omg;
 
 // PlaceRegisterClass discriminant tags.
 public const PLACE_REG_CLASS_SCALAR: u8 = 0u8;
@@ -14,11 +14,11 @@ public const PLACE_REG_CLASS_AGGREGATE: u8 = 4u8;
 
 public data PlaceRegisterClass [copy] {
     kind: u8;
-    scalar: |sc|::ScalarTypeDesc;
+    scalar: |scalars|::ScalarTypeDesc;
 }
 
 public machine place_reg_class_scalar(
-    scalar: |sc|::ScalarTypeDesc
+    scalar: |scalars|::ScalarTypeDesc
 ) -> PlaceRegisterClass {
     PlaceRegisterClass { kind: PLACE_REG_CLASS_SCALAR, scalar: scalar }
 }
@@ -52,7 +52,7 @@ public machine place_reg_class_is_vector(
 public machine place_reg_class_is_float(
     reg_class: PlaceRegisterClass
 ) -> bool8 {
-    reg_class.kind == PLACE_REG_CLASS_SCALAR && reg_class.scalar.kind == |sc|::SCALAR_TYPE_IEEE_FLOAT
+    reg_class.kind == PLACE_REG_CLASS_SCALAR && reg_class.scalar.kind == |scalars|::SCALAR_TYPE_IEEE_FLOAT
 }
 
 public data PlaceFact [copy] {
@@ -140,10 +140,10 @@ public machine sort_inlined_operations(
                 items[0u64] = key;
             },
             false -> {
-                let prev: InlinedOperationOrigin = items[slot - 1u64];
-                match prev.operation > key.operation {
+                let previous: InlinedOperationOrigin = items[slot - 1u64];
+                match previous.operation > key.operation {
                     true -> {
-                        items[slot] = prev;
+                        items[slot] = previous;
                         shift_down(items, slot - 1u64, key)
                     },
                     false -> {
@@ -194,10 +194,10 @@ public machine sort_inlined_edges(
                 items[0u64] = key;
             },
             false -> {
-                let prev: InlinedEdgeOrigin = items[slot - 1u64];
-                match prev.edge > key.edge {
+                let previous: InlinedEdgeOrigin = items[slot - 1u64];
+                match previous.edge > key.edge {
                     true -> {
-                        items[slot] = prev;
+                        items[slot] = previous;
                         shift_down(items, slot - 1u64, key)
                     },
                     false -> {
@@ -248,10 +248,10 @@ public machine sort_inlined_blocks(
                 items[0u64] = key;
             },
             false -> {
-                let prev: InlinedBlockOrigin = items[slot - 1u64];
-                match prev.block > key.block {
+                let previous: InlinedBlockOrigin = items[slot - 1u64];
+                match previous.block > key.block {
                     true -> {
-                        items[slot] = prev;
+                        items[slot] = previous;
                         shift_down(items, slot - 1u64, key)
                     },
                     false -> {
@@ -309,10 +309,10 @@ public machine sort_inlined_obligations(
                 items[0u64] = key;
             },
             false -> {
-                let prev: InlinedObligationOrigin = items[slot - 1u64];
-                match obligation_row_greater(prev, key) {
+                let previous: InlinedObligationOrigin = items[slot - 1u64];
+                match obligation_row_greater(previous, key) {
                     true -> {
-                        items[slot] = prev;
+                        items[slot] = previous;
                         shift_down(items, slot - 1u64, key)
                     },
                     false -> {
@@ -347,8 +347,8 @@ public machine resolve_inlined_operation(
         let outcome: ResolvedIdOrigin = match low >= high {
             true -> ResolvedIdOrigin { machine_id: fallback_machine, item_id: target },
             false -> {
-                let mid: u64 = low + ((high - low) / 2u64);
-                let row: InlinedOperationOrigin = items[mid];
+                let midpoint: u64 = low + ((high - low) / 2u64);
+                let row: InlinedOperationOrigin = items[midpoint];
                 match row.operation == target {
                     true -> ResolvedIdOrigin {
                             machine_id: row.origin_machine,
@@ -356,8 +356,8 @@ public machine resolve_inlined_operation(
                         },
                     false ->
                         match row.operation < target {
-                            true -> search(items, mid + 1u64, high, fallback_machine, target),
-                            false -> search(items, low, mid, fallback_machine, target)
+                            true -> search(items, midpoint + 1u64, high, fallback_machine, target),
+                            false -> search(items, low, midpoint, fallback_machine, target)
                         }
                 }
             }
@@ -389,14 +389,14 @@ public machine resolve_inlined_edge(
         let outcome: ResolvedIdOrigin = match low >= high {
             true -> ResolvedIdOrigin { machine_id: fallback_machine, item_id: target },
             false -> {
-                let mid: u64 = low + ((high - low) / 2u64);
-                let row: InlinedEdgeOrigin = items[mid];
+                let midpoint: u64 = low + ((high - low) / 2u64);
+                let row: InlinedEdgeOrigin = items[midpoint];
                 match row.edge == target {
                     true -> ResolvedIdOrigin { machine_id: row.origin_machine, item_id: row.origin_edge },
                     false ->
                         match row.edge < target {
-                            true -> search(items, mid + 1u64, high, fallback_machine, target),
-                            false -> search(items, low, mid, fallback_machine, target)
+                            true -> search(items, midpoint + 1u64, high, fallback_machine, target),
+                            false -> search(items, low, midpoint, fallback_machine, target)
                         }
                 }
             }
@@ -429,14 +429,14 @@ public machine resolve_inlined_block(
         let outcome: ResolvedIdOrigin = match low >= high {
             true -> ResolvedIdOrigin { machine_id: fallback_machine, item_id: target },
             false -> {
-                let mid: u64 = low + ((high - low) / 2u64);
-                let row: InlinedBlockOrigin = items[mid];
+                let midpoint: u64 = low + ((high - low) / 2u64);
+                let row: InlinedBlockOrigin = items[midpoint];
                 match row.block == target {
                     true -> ResolvedIdOrigin { machine_id: row.origin_machine, item_id: row.origin_block },
                     false ->
                         match row.block < target {
-                            true -> search(items, mid + 1u64, high, fallback_machine, target),
-                            false -> search(items, low, mid, fallback_machine, target)
+                            true -> search(items, midpoint + 1u64, high, fallback_machine, target),
+                            false -> search(items, low, midpoint, fallback_machine, target)
                         }
                 }
             }
@@ -465,7 +465,7 @@ public machine resolve_inlined_obligation(
         ops: @[InlinedOperationOrigin],
         op_count: u64,
         fallback_machine: u64,
-        target_op: u64,
+        target_operation: u64,
         target_ob: u64
     ) -> ResolvedObligationOrigin
         requires high <= items.length && low <= high && op_count <= ops.length
@@ -473,17 +473,17 @@ public machine resolve_inlined_obligation(
     {
         let outcome: ResolvedObligationOrigin = match low >= high {
             true -> {
-                let resolved_op: ResolvedIdOrigin = resolve_inlined_operation(ops, op_count, fallback_machine, target_op);
+                let resolved_operation: ResolvedIdOrigin = resolve_inlined_operation(ops, op_count, fallback_machine, target_operation);
                 ResolvedObligationOrigin {
-                    machine_id: resolved_op.machine_id,
-                    operation_id: resolved_op.item_id,
+                    machine_id: resolved_operation.machine_id,
+                    operation_id: resolved_operation.item_id,
                     obligation_id: target_ob
                 }
             },
             false -> {
-                let mid: u64 = low + ((high - low) / 2u64);
-                let row: InlinedObligationOrigin = items[mid];
-                match row.operation == target_op && row.obligation == target_ob {
+                let midpoint: u64 = low + ((high - low) / 2u64);
+                let row: InlinedObligationOrigin = items[midpoint];
+                match row.operation == target_operation && row.obligation == target_ob {
                     true ->
                         ResolvedObligationOrigin {
                             machine_id: row.origin_machine,
@@ -491,9 +491,9 @@ public machine resolve_inlined_obligation(
                             obligation_id: row.origin_obligation
                         },
                     false ->
-                        match row.operation < target_op || (row.operation == target_op && row.obligation < target_ob) {
-                            true -> search(items, mid + 1u64, high, ops, op_count, fallback_machine, target_op, target_ob),
-                            false -> search(items, low, mid, ops, op_count, fallback_machine, target_op, target_ob)
+                        match row.operation < target_operation || (row.operation == target_operation && row.obligation < target_ob) {
+                            true -> search(items, midpoint + 1u64, high, ops, op_count, fallback_machine, target_operation, target_ob),
+                            false -> search(items, low, midpoint, ops, op_count, fallback_machine, target_operation, target_ob)
                         }
                 }
             }
@@ -521,7 +521,7 @@ public machine resolve_inlined_obligation_unsorted(
         ops: @[InlinedOperationOrigin],
         op_count: u64,
         fallback_machine: u64,
-        target_op: u64,
+        target_operation: u64,
         target_ob: u64,
         index: u64
     ) -> ResolvedObligationOrigin
@@ -529,17 +529,17 @@ public machine resolve_inlined_obligation_unsorted(
         terminates by item_count - index
     {
         let outcome: ResolvedObligationOrigin = match index >= item_count {
-            true -> scan_operations(ops, op_count, fallback_machine, target_op, target_ob, 0u64),
+            true -> scan_operations(ops, op_count, fallback_machine, target_operation, target_ob, 0u64),
             false -> {
                 let row: InlinedObligationOrigin = items[index];
-                match row.operation == target_op && row.obligation == target_ob {
+                match row.operation == target_operation && row.obligation == target_ob {
                     true ->
                         ResolvedObligationOrigin {
                             machine_id: row.origin_machine,
                             operation_id: row.origin_operation,
                             obligation_id: row.origin_obligation
                         },
-                    false -> scan_obligations(items, item_count, ops, op_count, fallback_machine, target_op, target_ob, index + 1u64)
+                    false -> scan_obligations(items, item_count, ops, op_count, fallback_machine, target_operation, target_ob, index + 1u64)
                 }
             }
         };
@@ -550,7 +550,7 @@ public machine resolve_inlined_obligation_unsorted(
         ops: @[InlinedOperationOrigin],
         op_count: u64,
         fallback_machine: u64,
-        target_op: u64,
+        target_operation: u64,
         target_ob: u64,
         index: u64
     ) -> ResolvedObligationOrigin
@@ -560,18 +560,18 @@ public machine resolve_inlined_obligation_unsorted(
         let outcome: ResolvedObligationOrigin = match index >= op_count {
             true -> ResolvedObligationOrigin {
                     machine_id: fallback_machine,
-                    operation_id: target_op,
+                    operation_id: target_operation,
                     obligation_id: target_ob
                 },
             false -> {
                 let row: InlinedOperationOrigin = ops[index];
-                match row.operation == target_op {
+                match row.operation == target_operation {
                     true -> ResolvedObligationOrigin {
                             machine_id: row.origin_machine,
                             operation_id: row.origin_operation,
                             obligation_id: target_ob
                         },
-                    false -> scan_operations(ops, op_count, fallback_machine, target_op, target_ob, index + 1u64)
+                    false -> scan_operations(ops, op_count, fallback_machine, target_operation, target_ob, index + 1u64)
                 }
             }
         };

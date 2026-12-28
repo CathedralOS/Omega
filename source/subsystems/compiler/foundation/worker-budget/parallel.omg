@@ -3,7 +3,7 @@
 // Mirrors `source-rust/subsystems/compiler/foundation/worker-budget/parallel.rs`
 // in the self-host Omega subset with zero heap allocations.
 
-use worker-budget/worker_budget.omg as wb;
+use worker-budget/worker_budget.omg;
 
 public const NO_MATCH_INDEX: u64 = 18446744073709551615u64;
 
@@ -32,30 +32,30 @@ public data TryCollectTracker [copy] {
 }
 
 public machine par_chunk_count(
-    slice_len: u64,
+    slice_length: u64,
     chunk_size: u64
 ) -> u64 {
-    |wb|::div_ceil_u64(slice_len, chunk_size)
+    |worker_budget|::div_ceil_u64(slice_length, chunk_size)
 }
 
 public machine par_chunk_bounds(
-    slice_len: u64,
+    slice_length: u64,
     chunk_size: u64,
-    chunk_idx: u64
+    chunk_index: u64
 ) -> ChunkBounds {
-    let outcome: ChunkBounds = match chunk_size == 0u64 || slice_len == 0u64 {
+    let outcome: ChunkBounds = match chunk_size == 0u64 || slice_length == 0u64 {
         true -> ChunkBounds { valid: false, lo: 0u64, hi: 0u64 },
         false -> {
-            let count: u64 = par_chunk_count(slice_len, chunk_size);
-            match chunk_idx < count && chunk_idx <= 4294967295u64 && chunk_size <= 4294967295u64 {
+            let count: u64 = par_chunk_count(slice_length, chunk_size);
+            match chunk_index < count && chunk_index <= 4294967295u64 && chunk_size <= 4294967295u64 {
                 true -> {
-                    let lo: u64 = chunk_idx * chunk_size;
-                    match lo < slice_len {
+                    let lo: u64 = chunk_index * chunk_size;
+                    match lo < slice_length {
                         true -> {
-                            let remaining: u64 = slice_len - lo;
+                            let remaining: u64 = slice_length - lo;
                             let hi: u64 = match chunk_size < remaining {
                                 true -> lo + chunk_size,
-                                false -> slice_len
+                                false -> slice_length
                             };
                             ChunkBounds { valid: true, lo: lo, hi: hi }
                         },
@@ -71,11 +71,11 @@ public machine par_chunk_bounds(
 
 public machine with_min_len_plan(
     length: u64,
-    min_len: u64
+    minimum_length: u64
 ) -> WithChunkPlan {
-    let step: u64 = match min_len == 0u64 {
+    let step: u64 = match minimum_length == 0u64 {
         true -> 1u64,
-        false -> min_len
+        false -> minimum_length
     };
     WithChunkPlan { len: length, step: step }
 }

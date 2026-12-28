@@ -414,19 +414,19 @@ public machine find_field_descriptor_by_key(
                                 false -> fields.length
                             },
                         false -> {
-                            let last_pos: u64 = fields.length - 1u64;
-                            let last_slot: u32 = fields[last_pos].key.slot;
+                            let last_position: u64 = fields.length - 1u64;
+                            let last_slot: u32 = fields[last_position].key.slot;
                             match key.slot > last_slot {
                                 true -> fields.length,
                                 false ->
                                     match key.slot == last_slot {
                                         true ->
-                                            match access_field_key_equals(fields[last_pos].key, key) {
-                                                true -> last_pos,
+                                            match access_field_key_equals(fields[last_position].key, key) {
+                                                true -> last_position,
                                                 false -> fields.length
                                             },
                                         false ->
-                                            match last_pos <= 1u64 {
+                                            match last_position <= 1u64 {
                                                 true -> fields.length,
                                                 false -> {
                                                     let probe: u64 = key.slot as u64;
@@ -434,9 +434,9 @@ public machine find_field_descriptor_by_key(
                                                         true ->
                                                             match access_field_key_equals(fields[probe].key, key) {
                                                                 true -> probe,
-                                                                false -> bsearch_descriptor(fields, key, 1u64, last_pos - 1u64)
+                                                                false -> bsearch_descriptor(fields, key, 1u64, last_position - 1u64)
                                                             },
-                                                        false -> bsearch_descriptor(fields, key, 1u64, last_pos - 1u64)
+                                                        false -> bsearch_descriptor(fields, key, 1u64, last_position - 1u64)
                                                     }
                                                 }
                                             }

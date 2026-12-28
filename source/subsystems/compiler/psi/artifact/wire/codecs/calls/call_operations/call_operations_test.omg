@@ -1,4 +1,4 @@
-use call_operations.omg as co;
+use call_operations.omg;
 
 public trait CallOperationsTests {
     machine run()
@@ -27,56 +27,96 @@ public machine test_privileged_and_unprivileged_roundtrip()
     // 1. Privileged MSR entry write (opcode 121 + 8B service + 2B tag 0x0302 + 8B index + 8B target = 27 bytes).
     let svc_id: u64 = 4294967303u64;
     let target_id: u64 = 8589934691u64;
-    let msr_entry: |co|::RegisterAccessRow = |co|::make_row(true, svc_id, |co|::TAG_MSR_ENTRY_WRITE, |co|::SHAPE_MSR_ENTRY_TARGET, 41u64, target_id);
-    let enc0: |co|::WireCursor = |co|::encode_register_access(@mutable buffer[..], 0u64, msr_entry);
-    assert_true(enc0.code == |co|::OK);
-    assert_true(enc0.offset == 27u64);
-    assert_true(buffer[0] == |co|::OP_REGISTER_ACCESS_SERVICE);
+    let msr_entry: |call_operations|::RegisterAccessRow = |call_operations|::make_row(
+        true,
+        svc_id,
+        |call_operations|::TAG_MSR_ENTRY_WRITE,
+        |call_operations|::SHAPE_MSR_ENTRY_TARGET,
+        41u64,
+        target_id
+    );
+    let after_msr_entry: |call_operations|::WireCursor = |call_operations|::encode_register_access(@mutable buffer[..], 0u64, msr_entry);
+    assert_true(after_msr_entry.code == |call_operations|::OK);
+    assert_true(after_msr_entry.offset == 27u64);
+    assert_true(buffer[0] == |call_operations|::OP_REGISTER_ACCESS_SERVICE);
 
-    let dec0: |co|::DecodedRegisterAccess = |co|::decode_register_access_with_opcode(@buffer[..], 0u64);
-    assert_true(dec0.code == |co|::OK);
-    assert_true(dec0.offset == 27u64);
-    assert_true(dec0.row.has_service);
-    assert_true(dec0.row.service_id == svc_id);
-    assert_true(dec0.row.catalog_tag == |co|::TAG_MSR_ENTRY_WRITE);
-    assert_true(dec0.row.operand_shape == |co|::SHAPE_MSR_ENTRY_TARGET);
-    assert_true(dec0.row.operand0 == 41u64);
-    assert_true(dec0.row.operand1 == target_id);
+    let register_access_with_opcode_decoding: |call_operations|::DecodedRegisterAccess = |call_operations|::decode_register_access_with_opcode(
+        @buffer[..],
+        0u64
+    );
+    assert_true(register_access_with_opcode_decoding.code == |call_operations|::OK);
+    assert_true(register_access_with_opcode_decoding.offset == 27u64);
+    assert_true(register_access_with_opcode_decoding.row.has_service);
+    assert_true(register_access_with_opcode_decoding.row.service_id == svc_id);
+    assert_true(register_access_with_opcode_decoding.row.catalog_tag == |call_operations|::TAG_MSR_ENTRY_WRITE);
+    assert_true(register_access_with_opcode_decoding.row.operand_shape == |call_operations|::SHAPE_MSR_ENTRY_TARGET);
+    assert_true(register_access_with_opcode_decoding.row.operand0 == 41u64);
+    assert_true(register_access_with_opcode_decoding.row.operand1 == target_id);
 
     // 2. Unprivileged PrefetchRead streaming (opcode 126 + 2B tag 0x0508 + 8B source = 11 bytes).
-    let prefetch: |co|::RegisterAccessRow = |co|::make_row(false, 0u64, |co|::TAG_PREFETCH_READ_STREAMING, |co|::SHAPE_PREFETCH_SOURCE, 12u64, 0u64);
-    let enc1: |co|::WireCursor = |co|::encode_register_access(@mutable buffer[..], 27u64, prefetch);
-    assert_true(enc1.code == |co|::OK);
-    assert_true(enc1.offset == 38u64);
-    assert_true(buffer[27] == |co|::OP_REGISTER_ACCESS_UNPRIVILEGED);
+    let prefetch: |call_operations|::RegisterAccessRow = |call_operations|::make_row(
+        false,
+        0u64,
+        |call_operations|::TAG_PREFETCH_READ_STREAMING,
+        |call_operations|::SHAPE_PREFETCH_SOURCE,
+        12u64,
+        0u64
+    );
+    let after_prefetch: |call_operations|::WireCursor = |call_operations|::encode_register_access(@mutable buffer[..], 27u64, prefetch);
+    assert_true(after_prefetch.code == |call_operations|::OK);
+    assert_true(after_prefetch.offset == 38u64);
+    assert_true(buffer[27] == |call_operations|::OP_REGISTER_ACCESS_UNPRIVILEGED);
 
-    let dec1: |co|::DecodedRegisterAccess = |co|::decode_register_access_with_opcode(@buffer[..], 27u64);
-    assert_true(dec1.code == |co|::OK);
-    assert_true(dec1.offset == 38u64);
-    assert_true(!dec1.row.has_service);
-    assert_true(dec1.row.catalog_tag == |co|::TAG_PREFETCH_READ_STREAMING);
-    assert_true(dec1.row.operand_shape == |co|::SHAPE_PREFETCH_SOURCE);
-    assert_true(dec1.row.operand0 == 12u64);
+    let register_access_with_opcode_decoding_2: |call_operations|::DecodedRegisterAccess = |call_operations|::decode_register_access_with_opcode(
+        @buffer[..],
+        27u64
+    );
+    assert_true(register_access_with_opcode_decoding_2.code == |call_operations|::OK);
+    assert_true(register_access_with_opcode_decoding_2.offset == 38u64);
+    assert_true(!register_access_with_opcode_decoding_2.row.has_service);
+    assert_true(register_access_with_opcode_decoding_2.row.catalog_tag == |call_operations|::TAG_PREFETCH_READ_STREAMING);
+    assert_true(register_access_with_opcode_decoding_2.row.operand_shape == |call_operations|::SHAPE_PREFETCH_SOURCE);
+    assert_true(register_access_with_opcode_decoding_2.row.operand0 == 12u64);
 
     // 3. Unprivileged RFLAGS read (3B) vs privileged software interrupt (1 + 8 + 2 = 11B).
-    let rflags: |co|::RegisterAccessRow = |co|::make_row(false, 0u64, |co|::system_read_tag(|co|::SYSREG_RFLAGS), |co|::SHAPE_NONE, 0u64, 0u64);
-    let enc2: |co|::WireCursor = |co|::encode_register_access(@mutable buffer[..], 38u64, rflags);
-    assert_true(enc2.code == |co|::OK && enc2.offset == 41u64);
+    let rflags: |call_operations|::RegisterAccessRow = |call_operations|::make_row(
+        false,
+        0u64,
+        |call_operations|::system_read_tag(|call_operations|::SYSREG_RFLAGS),
+        |call_operations|::SHAPE_NONE,
+        0u64,
+        0u64
+    );
+    let after_rflags: |call_operations|::WireCursor = |call_operations|::encode_register_access(@mutable buffer[..], 38u64, rflags);
+    assert_true(after_rflags.code == |call_operations|::OK && after_rflags.offset == 41u64);
 
-    let swi: |co|::RegisterAccessRow = |co|::make_row(true, 3u64, |co|::software_interrupt_tag(0x80u8), |co|::SHAPE_NONE, 0u64, 0u64);
-    let enc3: |co|::WireCursor = |co|::encode_register_access(@mutable buffer[..], enc2.offset, swi);
-    assert_true(enc3.code == |co|::OK && enc3.offset == 52u64);
+    let swi: |call_operations|::RegisterAccessRow = |call_operations|::make_row(
+        true,
+        3u64,
+        |call_operations|::software_interrupt_tag(0x80u8),
+        |call_operations|::SHAPE_NONE,
+        0u64,
+        0u64
+    );
+    let after_swi: |call_operations|::WireCursor = |call_operations|::encode_register_access(@mutable buffer[..], after_rflags.offset, swi);
+    assert_true(after_swi.code == |call_operations|::OK && after_swi.offset == 52u64);
 
-    let dec2: |co|::DecodedRegisterAccess = |co|::decode_register_access_with_opcode(@buffer[..], 38u64);
-    assert_true(dec2.code == |co|::OK);
-    assert_true(!dec2.row.has_service);
-    assert_true(dec2.row.catalog_tag == 9u16);
+    let register_access_with_opcode_decoding_3: |call_operations|::DecodedRegisterAccess = |call_operations|::decode_register_access_with_opcode(
+        @buffer[..],
+        38u64
+    );
+    assert_true(register_access_with_opcode_decoding_3.code == |call_operations|::OK);
+    assert_true(!register_access_with_opcode_decoding_3.row.has_service);
+    assert_true(register_access_with_opcode_decoding_3.row.catalog_tag == 9u16);
 
-    let dec3: |co|::DecodedRegisterAccess = |co|::decode_register_access_with_opcode(@buffer[..], dec2.offset);
-    assert_true(dec3.code == |co|::OK && dec3.offset == 52u64);
-    assert_true(dec3.row.has_service);
-    assert_true(dec3.row.service_id == 3u64);
-    assert_true(dec3.row.catalog_tag == 0x0780u16);
+    let register_access_with_opcode_decoding_4: |call_operations|::DecodedRegisterAccess = |call_operations|::decode_register_access_with_opcode(
+        @buffer[..],
+        register_access_with_opcode_decoding_3.offset
+    );
+    assert_true(register_access_with_opcode_decoding_4.code == |call_operations|::OK && register_access_with_opcode_decoding_4.offset == 52u64);
+    assert_true(register_access_with_opcode_decoding_4.row.has_service);
+    assert_true(register_access_with_opcode_decoding_4.row.service_id == 3u64);
+    assert_true(register_access_with_opcode_decoding_4.row.catalog_tag == 0x0780u16);
 }
 
 public machine test_authority_and_descriptor_table_refusals()
@@ -87,18 +127,32 @@ public machine test_authority_and_descriptor_table_refusals()
 
     // 1. Service authority mismatch on encode (RDTSC with service) fails fast without mutating buf.
     buffer[0] = 0xaau8;
-    let bad_rdtsc: |co|::RegisterAccessRow = |co|::make_row(true, 5u64, |co|::TAG_RDTSC, |co|::SHAPE_NONE, 0u64, 0u64);
-    let enc_bad: |co|::WireCursor = |co|::encode_register_access(@mutable buffer[..], 0u64, bad_rdtsc);
-    assert_true(enc_bad.code == |co|::ERR_SERVICE_AUTHORITY_MISMATCH);
+    let bad_rdtsc: |call_operations|::RegisterAccessRow = |call_operations|::make_row(
+        true,
+        5u64,
+        |call_operations|::TAG_RDTSC,
+        |call_operations|::SHAPE_NONE,
+        0u64,
+        0u64
+    );
+    let enc_bad: |call_operations|::WireCursor = |call_operations|::encode_register_access(@mutable buffer[..], 0u64, bad_rdtsc);
+    assert_true(enc_bad.code == |call_operations|::ERR_SERVICE_AUTHORITY_MISMATCH);
     assert_true(buffer[0] == 0xaau8);
 
     // 2. Non-writable system register write (CR2 write = 0x010b) rejected as unknown catalog tag.
-    let bad_cr2: |co|::RegisterAccessRow = |co|::make_row(true, 5u64, |co|::system_write_tag(|co|::SYSREG_CR2), |co|::SHAPE_ONE_VALUE, 9u64, 0u64);
-    let enc_cr2: |co|::WireCursor = |co|::encode_register_access(@mutable buffer[..], 0u64, bad_cr2);
-    assert_true(enc_cr2.code == |co|::ERR_UNKNOWN_CATALOG_TAG);
+    let bad_cr2: |call_operations|::RegisterAccessRow = |call_operations|::make_row(
+        true,
+        5u64,
+        |call_operations|::system_write_tag(|call_operations|::SYSREG_CR2),
+        |call_operations|::SHAPE_ONE_VALUE,
+        9u64,
+        0u64
+    );
+    let enc_cr2: |call_operations|::WireCursor = |call_operations|::encode_register_access(@mutable buffer[..], 0u64, bad_cr2);
+    assert_true(enc_cr2.code == |call_operations|::ERR_UNKNOWN_CATALOG_TAG);
 
     // 3. Descriptor-table operation on wire (opcode 121 + 8B service=2 + 2B GDT load 0x0601) refused on decode.
-    buffer[0] = |co|::OP_REGISTER_ACCESS_SERVICE;
+    buffer[0] = |call_operations|::OP_REGISTER_ACCESS_SERVICE;
     buffer[1] = 2u8;
     buffer[2] = 0u8;
     buffer[3] = 0u8;
@@ -109,20 +163,20 @@ public machine test_authority_and_descriptor_table_refusals()
     buffer[8] = 0u8;
     buffer[9] = 0x01u8;
     buffer[10] = 0x06u8;
-    let dec_gdt: |co|::DecodedRegisterAccess = |co|::decode_register_access_with_opcode(@buffer[..], 0u64);
-    assert_true(dec_gdt.code == |co|::ERR_DESCRIPTOR_TABLE_REQUIRES_STRUCTURAL);
+    let dec_gdt: |call_operations|::DecodedRegisterAccess = |call_operations|::decode_register_access_with_opcode(@buffer[..], 0u64);
+    assert_true(dec_gdt.code == |call_operations|::ERR_DESCRIPTOR_TABLE_REQUIRES_STRUCTURAL);
 
     // 4. Unprivileged FxState (0x0640) also refused as descriptor-table on opcode 126.
-    buffer[0] = |co|::OP_REGISTER_ACCESS_UNPRIVILEGED;
+    buffer[0] = |call_operations|::OP_REGISTER_ACCESS_UNPRIVILEGED;
     buffer[1] = 0x40u8;
     buffer[2] = 0x06u8;
-    let dec_fx: |co|::DecodedRegisterAccess = |co|::decode_register_access_with_opcode(@buffer[..], 0u64);
-    assert_true(dec_fx.code == |co|::ERR_DESCRIPTOR_TABLE_REQUIRES_STRUCTURAL);
+    let dec_fx: |call_operations|::DecodedRegisterAccess = |call_operations|::decode_register_access_with_opcode(@buffer[..], 0u64);
+    assert_true(dec_fx.code == |call_operations|::ERR_DESCRIPTOR_TABLE_REQUIRES_STRUCTURAL);
 
     // 5. Authority mismatch on decode: opcode 126 with privileged ProcessorHalt (0x0400).
-    buffer[0] = |co|::OP_REGISTER_ACCESS_UNPRIVILEGED;
+    buffer[0] = |call_operations|::OP_REGISTER_ACCESS_UNPRIVILEGED;
     buffer[1] = 0x00u8;
     buffer[2] = 0x04u8;
-    let dec_auth: |co|::DecodedRegisterAccess = |co|::decode_register_access_with_opcode(@buffer[..], 0u64);
-    assert_true(dec_auth.code == |co|::ERR_SERVICE_AUTHORITY_MISMATCH);
+    let dec_auth: |call_operations|::DecodedRegisterAccess = |call_operations|::decode_register_access_with_opcode(@buffer[..], 0u64);
+    assert_true(dec_auth.code == |call_operations|::ERR_SERVICE_AUTHORITY_MISMATCH);
 }

@@ -26,7 +26,7 @@ pub(super) fn result_origin(instruction: u32, source_value: u64) -> VirtualRegis
     }
 }
 
-pub(super) fn plain_vreg(
+pub(super) fn plain_virtual_register(
     id: VirtualRegisterId,
     class: register_model::RegisterClassId,
     scalar_type: ScalarType,
@@ -42,14 +42,14 @@ pub(super) fn plain_vreg(
     }
 }
 
-pub(super) fn scratch_vreg(
+pub(super) fn scratch_virtual_register(
     id: VirtualRegisterId,
     class: register_model::RegisterClassId,
     scalar_type: ScalarType,
     instruction: SelectedInstructionId,
     operand: u16,
 ) -> VirtualRegister {
-    plain_vreg(
+    plain_virtual_register(
         id,
         class,
         scalar_type,
@@ -60,14 +60,14 @@ pub(super) fn scratch_vreg(
     )
 }
 
-pub(super) fn entry_vreg(
+pub(super) fn entry_virtual_register(
     id: VirtualRegisterId,
     class: register_model::RegisterClassId,
     scalar_type: ScalarType,
     source_value: semantic_vocabulary::ValueId,
     parameter_index: usize,
 ) -> VirtualRegister {
-    plain_vreg(
+    plain_virtual_register(
         id,
         class,
         scalar_type,
@@ -78,14 +78,14 @@ pub(super) fn entry_vreg(
     )
 }
 
-pub(super) fn param_vreg(
+pub(super) fn structural_parameter_register(
     id: VirtualRegisterId,
     class: register_model::RegisterClassId,
     scalar_type: ScalarType,
     place: semantic_vocabulary::PlaceId,
     parameter_index: usize,
 ) -> VirtualRegister {
-    plain_vreg(
+    plain_virtual_register(
         id,
         class,
         scalar_type,
@@ -96,7 +96,7 @@ pub(super) fn param_vreg(
     )
 }
 
-pub(super) fn legal_param(
+pub(super) fn legalized_structural_parameter(
     place: semantic_vocabulary::PlaceId,
     position: u32,
     structural_type: semantic_vocabulary::StructuralTypeId,
@@ -133,7 +133,7 @@ pub(super) fn legal_param(
     }
 }
 
-pub(super) fn plain_op(
+pub(super) fn plain_register_operand(
     operand: u16,
     virtual_register: VirtualRegisterId,
     access: RegisterOperandAccess,
@@ -161,20 +161,20 @@ pub(super) fn plain_register_operands(
         .enumerate()
         .map(|(index, &register)| {
             let operand = &row.operands[index];
-            plain_op(operand.operand, register, operand.access, operand.class)
+            plain_register_operand(operand.operand, register, operand.access, operand.class)
         })
         .collect()
 }
 
-pub(super) fn inst0(
+pub(super) fn instruction_without_operands(
     id: SelectedInstructionId,
     kind: SelectedInstructionKind,
     constraint: register_model::RegisterConstraintKey,
 ) -> SelectedInstruction {
-    plain_inst(id, kind, constraint, Default::default())
+    plain_instruction(id, kind, constraint, Default::default())
 }
 
-pub(super) fn plain_inst(
+pub(super) fn plain_instruction(
     id: SelectedInstructionId,
     kind: SelectedInstructionKind,
     constraint: register_model::RegisterConstraintKey,
@@ -192,7 +192,7 @@ pub(super) fn plain_inst(
     }
 }
 
-pub(super) fn inst_prov(
+pub(super) fn instruction_with_provenance(
     id: SelectedInstructionId,
     kind: SelectedInstructionKind,
     constraint: register_model::RegisterConstraintKey,
@@ -201,18 +201,18 @@ pub(super) fn inst_prov(
 ) -> SelectedInstruction {
     SelectedInstruction {
         provenance,
-        ..plain_inst(id, kind, constraint, operands)
+        ..plain_instruction(id, kind, constraint, operands)
     }
 }
 
-pub(super) fn row_inst(
+pub(super) fn instruction_from_constraint_row(
     id: SelectedInstructionId,
     kind: SelectedInstructionKind,
     constraint: register_model::RegisterConstraintKey,
     operands: selected_instructions::SelectedOperands,
     row: &register_model::RegisterInstructionConstraint,
 ) -> SelectedInstruction {
-    imp_inst(
+    instruction_with_implicit_effects(
         id,
         kind,
         constraint,
@@ -223,7 +223,7 @@ pub(super) fn row_inst(
     )
 }
 
-pub(super) fn imp_inst(
+pub(super) fn instruction_with_implicit_effects(
     id: SelectedInstructionId,
     kind: SelectedInstructionKind,
     constraint: register_model::RegisterConstraintKey,
@@ -236,11 +236,11 @@ pub(super) fn imp_inst(
         implicit_uses,
         implicit_defs,
         clobbers,
-        ..plain_inst(id, kind, constraint, operands)
+        ..plain_instruction(id, kind, constraint, operands)
     }
 }
 
-pub(super) fn sem_succ(
+pub(super) fn semantic_successor(
     block: SelectedBlockId,
     source_target: semantic_vocabulary::BlockId,
     psi_edge: Option<semantic_vocabulary::EdgeId>,
@@ -257,37 +257,37 @@ pub(super) fn sem_succ(
     }
 }
 
-pub(super) fn succ(
+pub(super) fn successor_from_raw_ids(
     block: u32,
     source_target: u64,
     psi_edge: u64,
 ) -> selected_instructions::SelectedSuccessor {
-    sem_succ(
+    semantic_successor(
         SelectedBlockId(block),
         BlockId::new(source_target).unwrap(),
         Some(EdgeId::new(psi_edge).unwrap()),
     )
 }
 
-pub(super) fn succ_e(
+pub(super) fn successor_with_edge_id(
     block: u32,
     source_target: u64,
     psi_edge: EdgeId,
 ) -> selected_instructions::SelectedSuccessor {
-    sem_succ(
+    semantic_successor(
         SelectedBlockId(block),
         BlockId::new(source_target).unwrap(),
         Some(psi_edge),
     )
 }
 
-pub(super) fn ret_unit(
+pub(super) fn return_unit_terminator(
     id: u32,
     key: register_model::RegisterConstraintKey,
     edge: u64,
 ) -> SelectedTerminator {
     SelectedTerminator::Return {
-        instruction: inst0(
+        instruction: instruction_without_operands(
             SelectedInstructionId(id),
             SelectedInstructionKind::ReturnUnit,
             key,
@@ -296,7 +296,7 @@ pub(super) fn ret_unit(
     }
 }
 
-pub(super) fn ret_term(instruction: SelectedInstruction, edge: u64) -> SelectedTerminator {
+pub(super) fn return_terminator(instruction: SelectedInstruction, edge: u64) -> SelectedTerminator {
     SelectedTerminator::Return {
         instruction,
         psi_return_edge: EdgeId::new(edge).unwrap(),
@@ -311,16 +311,16 @@ pub(super) fn jump_to(
     psi_edge: u64,
 ) -> SelectedTerminator {
     SelectedTerminator::Jump {
-        instruction: inst0(
+        instruction: instruction_without_operands(
             SelectedInstructionId(id),
             SelectedInstructionKind::Jump,
             key,
         ),
-        successor: succ(block, source_target, psi_edge),
+        successor: successor_from_raw_ids(block, source_target, psi_edge),
     }
 }
 
-pub(super) fn blk(
+pub(super) fn block_from_raw_ids(
     id: u32,
     origin: u64,
     instructions: Vec<SelectedInstruction>,
@@ -334,7 +334,7 @@ pub(super) fn blk(
     }
 }
 
-pub(super) fn mk_block(
+pub(super) fn selected_block(
     id: SelectedBlockId,
     origin: SelectedBlockOrigin,
     instructions: Vec<SelectedInstruction>,

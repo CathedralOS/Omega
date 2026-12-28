@@ -3,9 +3,9 @@
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/representations/selected-instructions/analyses/src/loop_optimization/diagnostic.rs`
 // using flat caller-owned slices and byte buffers without dynamic heap Strings.
 
-use loop_optimization/cost.omg as lc;
-use loop_optimization/dependence.omg as ld;
-use loop_optimization/probe_diagnostics.omg as lpd;
+use loop_optimization/cost.omg;
+use loop_optimization/dependence.omg;
+use loop_optimization/probe_diagnostics.omg;
 
 public data LoopIterationKind [copy] {
     case Runtime;
@@ -22,7 +22,7 @@ public data FeatureRequirementStatus [copy] {
 public data LoopIndependenceSummary [copy] {
     case ExclusiveDestinationDistinctSources;
     case ReadOnlyReduction;
-    case Refused(reason: |ld|::DependenceRefusalReason);
+    case Refused(reason: |dependence|::DependenceRefusalReason);
 }
 
 public data LoopMemoryTopology [copy] {
@@ -67,17 +67,17 @@ public data LoopOptimizationDecision [copy] {
 }
 
 public machine candidate_diagnostic_row_from_evaluation(
-    evaluation: |lc|::LoopCandidateEvaluation
+    evaluation: |cost|::LoopCandidateEvaluation
 ) -> CandidateDiagnosticRow
     reaches none
 {
     CandidateDiagnosticRow {
-        vector_bits: |lc|::loop_shape_vector_bits(evaluation.shape),
+        vector_bits: |cost|::loop_shape_vector_bits(evaluation.shape),
         interleave: evaluation.shape.interleave,
         gpr_pressure: evaluation.gpr_pressure,
         vector_pressure: evaluation.vector_pressure,
         spill_count: evaluation.spill_count,
-        cycles_per_iteration_hundredths: |lc|::cycles_per_iteration_hundredths(evaluation)
+        cycles_per_iteration_hundredths: |cost|::cycles_per_iteration_hundredths(evaluation)
     }
 }
 
@@ -87,11 +87,11 @@ public machine build_loop_optimization_decision(
     feature: FeatureRequirementStatus,
     independence: LoopIndependenceSummary,
     topology: LoopMemoryTopology,
-    evaluations: @[|lc|::LoopCandidateEvaluation],
+    evaluations: @[|cost|::LoopCandidateEvaluation],
     evaluation_count: u64,
     out_rows: @mutable [CandidateDiagnosticRow],
     has_selected: bool8,
-    selected_eval: |lc|::LoopCandidateEvaluation,
+    selected_eval: |cost|::LoopCandidateEvaluation,
     refusal_code: u8
 ) -> LoopOptimizationDecision
     requires evaluation_count <= evaluations.length && evaluation_count <= out_rows.length
@@ -102,7 +102,7 @@ public machine build_loop_optimization_decision(
     let selected: SelectedCandidateSummary = match has_selected {
         true ->
             SelectedCandidateSummary::Selected {
-                vector_bits: |lc|::loop_shape_vector_bits(selected_eval.shape),
+                vector_bits: |cost|::loop_shape_vector_bits(selected_eval.shape),
                 interleave: selected_eval.shape.interleave
             },
         false -> SelectedCandidateSummary::None { reason_code: refusal_code }
@@ -118,27 +118,27 @@ public machine build_loop_optimization_decision(
     }
 
     machine fill_rows(
-        evaluations: @[|lc|::LoopCandidateEvaluation],
+        evaluations: @[|cost|::LoopCandidateEvaluation],
         evaluation_count: u64,
-        out_rows: @mutable [CandidateDiagnosticRow],
+        output_rows: @mutable [CandidateDiagnosticRow],
         index: u64
     )
-        requires evaluation_count <= evaluations.length && evaluation_count <= out_rows.length && index <= evaluation_count
+        requires evaluation_count <= evaluations.length && evaluation_count <= output_rows.length && index <= evaluation_count
         reaches none
         terminates by evaluation_count - index
     {
         match index < evaluation_count {
             false -> {},
             true -> {
-                out_rows[index] = candidate_diagnostic_row_from_evaluation(evaluations[index]);
-                fill_rows(evaluations, evaluation_count, out_rows, index + 1u64)
+                output_rows[index] = candidate_diagnostic_row_from_evaluation(evaluations[index]);
+                fill_rows(evaluations, evaluation_count, output_rows, index + 1u64)
             }
         };
     }
 }
 
 public machine probe_diagnostic_matches_header(
-    diagnostic: |lpd|::LoopFeatureProbeDiagnostic,
+    diagnostic: |probe_diagnostics|::LoopFeatureProbeDiagnostic,
     loop_header_block: u32
 ) -> bool8
     reaches none
@@ -199,20 +199,20 @@ public machine decision_write_summary_tag(
     outcome
 
     machine write_byte(
-        buf: @mutable [u8],
+        buffer: @mutable [u8],
         cap: u64,
-        pos: u64,
+        position: u64,
         byte_value: u8
     ) -> u64
-        requires cap <= buf.length && pos <= cap
+        requires cap <= buffer.length && position <= cap
         ensures result <= cap
         reaches none
     {
-        let outcome: u64 = match pos < cap {
-            false -> pos,
+        let outcome: u64 = match position < cap {
+            false -> position,
             true -> {
-                buf[pos] = byte_value;
-                pos + 1u64
+                buffer[position] = byte_value;
+                position + 1u64
             }
         };
         outcome
@@ -244,39 +244,39 @@ public machine decision_write_summary_tag(
     }
 
     machine write_reversed_digits(
-        buf: @mutable [u8],
+        buffer: @mutable [u8],
         cap: u64,
-        pos: u64,
+        position: u64,
         digits: @[u8],
         remaining: u64
     ) -> u64
-        requires cap <= buf.length && pos <= cap && remaining <= digits.length
+        requires cap <= buffer.length && position <= cap && remaining <= digits.length
         ensures result <= cap
         reaches none
         terminates by remaining
     {
         let outcome: u64 = match remaining == 0u64 {
-            true -> pos,
+            true -> position,
             false -> {
-                let next_pos: u64 = write_byte(buf, cap, pos, digits[remaining - 1u64]);
-                write_reversed_digits(buf, cap, next_pos, digits, remaining - 1u64)
+                let next_position: u64 = write_byte(buffer, cap, position, digits[remaining - 1u64]);
+                write_reversed_digits(buffer, cap, next_position, digits, remaining - 1u64)
             }
         };
         outcome
     }
 
     machine write_u64_decimal(
-        buf: @mutable [u8],
+        buffer: @mutable [u8],
         cap: u64,
-        pos: u64,
+        position: u64,
         value: u64
     ) -> u64
-        requires cap <= buf.length && pos <= cap
+        requires cap <= buffer.length && position <= cap
         ensures result <= cap
         reaches none
     {
         mutable digits: [u8; 20];
         let count: u64 = collect_u64_digits(@mutable digits[..], 0u64, value);
-        write_reversed_digits(buf, cap, pos, @digits[..], count)
+        write_reversed_digits(buffer, cap, position, @digits[..], count)
     }
 }

@@ -31,7 +31,7 @@ pub(super) fn foundation_identity(
 fn natural(
     context: &SideTableContext<'_>,
     subject: &str,
-    value_params: &[&str],
+    value_parameters: &[&str],
     value: ExpressionHandle,
     depth: u32,
 ) -> Result<Scalar, &'static str> {
@@ -40,7 +40,7 @@ fn natural(
     }
     let syntax = context.syntax;
     let expressions = &syntax.expressions;
-    let nested = |expression| natural(context, subject, value_params, expression, depth + 1);
+    let nested = |expression| natural(context, subject, value_parameters, expression, depth + 1);
     match expressions.expression(value) {
         ExpressionNode::Name { .. }
             if intrinsic_expression(context, value) == Some(IntrinsicDeclaration::NaturalZero) =>
@@ -93,7 +93,7 @@ fn natural(
                         return Err("content projection embed requires a subject field");
                     }
                     let member_name = field.member.as_str(syntax);
-                    if value_params.contains(&member_name) {
+                    if value_parameters.contains(&member_name) {
                         Ok(Scalar::RuntimeScalarEmbedding(vec![
                             format!("value_index::{member_name}").into(),
                         ]))
@@ -106,7 +106,7 @@ fn natural(
                         return Err("content projection embed requires a subject field");
                     };
                     let spelling = param_name.as_str(syntax);
-                    if value_params.contains(&spelling) {
+                    if value_parameters.contains(&spelling) {
                         Ok(Scalar::RuntimeScalarEmbedding(vec![
                             format!("value_index::{spelling}").into(),
                         ]))
@@ -211,7 +211,7 @@ fn generic_carrier_base_matches(
 
 fn format_canonical_generic_arg(
     context: &SideTableContext<'_>,
-    arg: &super::super::context::CanonicalGenericArg,
+    argument: &super::super::context::CanonicalGenericArg,
 ) -> Option<String> {
     let symbol_name = |symbol: u32| {
         let name = context
@@ -225,10 +225,10 @@ fn format_canonical_generic_arg(
             .unwrap_or_else(|| format!("type#{symbol}"));
         format!("{name}#{symbol}")
     };
-    match arg {
+    match argument {
         super::super::context::CanonicalGenericArg::Raw(raw) => {
-            let ty = typed_trees::TypeId::new(*raw)?;
-            let row = context.typed.type_pool.row(ty)?;
+            let value_type = typed_trees::TypeId::new(*raw)?;
+            let row = context.typed.type_pool.row(value_type)?;
             matches!(row.kind, TypeKind::Data | TypeKind::GenericInstance)
                 .then(|| symbol_name(row.data_first))
         }
@@ -253,18 +253,18 @@ fn format_canonical_generic_arg(
 fn concrete_algebra_parameter(
     context: &SideTableContext<'_>,
     concrete_carrier: Option<StructuralTypeId>,
-    param_index: usize,
+    parameter_index: usize,
 ) -> Option<String> {
     let record_id = concrete_carrier?;
-    let (_, args) = context.data_instances.find_by_record(record_id)?;
-    let arg = args.get(param_index)?;
-    format_canonical_generic_arg(context, arg)
+    let (_, arguments) = context.data_instances.find_by_record(record_id)?;
+    let argument = arguments.get(parameter_index)?;
+    format_canonical_generic_arg(context, argument)
 }
 
 fn resolve_algebra_parameter(
     context: &SideTableContext<'_>,
     type_ref: syntax_trees::types::TypeReferenceHandle,
-    machine_type_params: &[syntax_trees::item::TypeParameter],
+    machine_type_parameters: &[syntax_trees::item::TypeParameter],
     concrete_carrier: Option<StructuralTypeId>,
 ) -> Option<String> {
     let syntax = context.syntax;
@@ -280,16 +280,16 @@ fn resolve_algebra_parameter(
                 } else {
                     base_name.as_str(syntax).to_owned()
                 };
-            let arg_handles = syntax.type_references.type_reference_handles(*arguments);
-            if arg_handles.is_empty() {
+            let argument_handles = syntax.type_references.type_reference_handles(*arguments);
+            if argument_handles.is_empty() {
                 return Some(head);
             }
-            let mut rendered = Vec::with_capacity(arg_handles.len());
-            for argument in arg_handles {
+            let mut rendered = Vec::with_capacity(argument_handles.len());
+            for argument in argument_handles {
                 rendered.push(resolve_algebra_parameter(
                     context,
                     *argument,
-                    machine_type_params,
+                    machine_type_parameters,
                     concrete_carrier,
                 )?);
             }
@@ -297,7 +297,7 @@ fn resolve_algebra_parameter(
         }
         _ => {
             let raw_name = carrier_name_for_type_reference(context, type_ref)?;
-            if let Some(param_pos) = machine_type_params
+            if let Some(param_pos) = machine_type_parameters
                 .iter()
                 .position(|param| param.name.as_str(syntax) == raw_name)
             {
@@ -344,8 +344,8 @@ fn read_projection(
     {
         return Err("content projection signature must match its declaring carrier");
     }
-    let machine_type_params = items.type_parameters(machine.type_parameters);
-    let value_params: Vec<&str> = machine_type_params
+    let machine_type_parameters = items.type_parameters(machine.type_parameters);
+    let value_parameters: Vec<&str> = machine_type_parameters
         .iter()
         .filter(|param| {
             matches!(
@@ -375,9 +375,9 @@ fn read_projection(
         && let Some(target_item) = context.item_for_symbol(target_sym.raw())
         && let syntax_trees::item::Item::Data(data_def) = items.item(target_item)
     {
-        if !machine_type_params.is_empty() {
+        if !machine_type_parameters.is_empty() {
             let expected_params = items.type_parameters(data_def.type_parameters);
-            if machine_type_params.len() != expected_params.len() {
+            if machine_type_parameters.len() != expected_params.len() {
                 return Err("content projection signature must match its declaring carrier");
             }
         }
@@ -425,7 +425,7 @@ fn read_projection(
         return Err("core Measure requires IntervalSet<Space> or Quantity<Unit>");
     };
     let algebra_parameter =
-        resolve_algebra_parameter(context, *unit, machine_type_params, concrete_carrier)
+        resolve_algebra_parameter(context, *unit, machine_type_parameters, concrete_carrier)
             .ok_or("core Measure requires IntervalSet<Space> or Quantity<Unit>")?;
     let [statement] = items.statements(state.statements) else {
         return Err("unresolved content projection body");
@@ -454,7 +454,7 @@ fn read_projection(
         natural(
             context,
             parameter.name.as_str(syntax),
-            &value_params,
+            &value_parameters,
             entry.value,
             0,
         )

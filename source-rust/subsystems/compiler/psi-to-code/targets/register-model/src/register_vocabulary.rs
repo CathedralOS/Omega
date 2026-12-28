@@ -141,18 +141,18 @@ mod tests {
             allocatable: true,
         };
 
-        let r0 = make_view(0, &[0], &[0]);
-        let r1 = make_view(1, &[1], &[1]);
-        let r0_alias = make_view(2, &[0], &[0]);
-        assert!(r0.footprints_overlap(&r0_alias));
-        assert!(!r0.footprints_overlap(&r1));
+        let first_view = make_view(0, &[0], &[0]);
+        let second_view = make_view(1, &[1], &[1]);
+        let first_view_alias = make_view(2, &[0], &[0]);
+        assert!(first_view.footprints_overlap(&first_view_alias));
+        assert!(!first_view.footprints_overlap(&second_view));
 
         // Distinct write_units (e.g. ZeroExtendsParent): read units are disjoint from r1,
         // but write_units touch unit 1.
         let low32 = make_view(3, &[2], &[2, 1]);
-        assert!(low32.footprints_overlap(&r1));
-        assert!(r1.footprints_overlap(&low32));
-        assert!(!low32.footprints_overlap(&r0));
+        assert!(low32.footprints_overlap(&second_view));
+        assert!(second_view.footprints_overlap(&low32));
+        assert!(!low32.footprints_overlap(&first_view));
 
         // Multi-unit identical read/write views.
         let wide_a = make_view(4, &[4, 5], &[4, 5]);

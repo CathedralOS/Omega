@@ -493,8 +493,8 @@ public machine service_slice_normalize_into(
                 false -> {
                     heapsort_u32_build(out, raw.length, raw.length / 2u64);
                     heapsort_u32_extract(out, raw.length);
-                    let uniq_len: u64 = dedup_sorted_u32(out, raw.length);
-                    ServiceSliceNormResult { ok: true, count: uniq_len }
+                    let unique_length: u64 = dedup_sorted_u32(out, raw.length);
+                    ServiceSliceNormResult { ok: true, count: unique_length }
                 }
             }
         }

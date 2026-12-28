@@ -126,8 +126,8 @@ machine validate_layout_regions_loop(
             },
         true -> {
             let region: NativeCodeRegion = regions[region_index];
-            let max_allowed_length: u64 = 18446744073709551615u64 - region.base_address;
-            match region.base_address == 0u64 || region.byte_length == 0u64 || region.byte_length > max_allowed_length {
+            let maximum_allowed_length: u64 = 18446744073709551615u64 - region.base_address;
+            match region.base_address == 0u64 || region.byte_length == 0u64 || region.byte_length > maximum_allowed_length {
                 true -> LAYOUT_STATUS_INVALID_REGION_BOUNDS,
                 false -> {
                     let region_end: u64 = region.base_address + region.byte_length;

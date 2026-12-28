@@ -160,7 +160,7 @@ machine lookup_generated_math_loop(
                 true -> {
                     // Consume any deferred formula once (`formula.take()`).
                     let took: bool8 = entry.has_deferred_formula;
-                    let expr: u32 = match took {
+                    let expression: u32 = match took {
                         true -> entry.formula_expr,
                         false -> 0u32
                     };
@@ -177,7 +177,7 @@ machine lookup_generated_math_loop(
                         found: true,
                         instance_symbol: entry.instance_symbol,
                         took_formula: took,
-                        formula_expr: expr
+                        formula_expr: expression
                     }
                 }
             }

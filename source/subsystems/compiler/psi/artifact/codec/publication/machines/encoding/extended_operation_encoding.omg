@@ -85,10 +85,10 @@ machine map_call_ops_error(
 
 machine has_capacity(
     offset: u64,
-    buffer_len: u64,
+    buffer_length: u64,
     needed: u64
 ) -> bool8 {
-    offset <= buffer_len && needed <= buffer_len - offset
+    offset <= buffer_length && needed <= buffer_length - offset
 }
 
 machine operand_path_wire_size(
@@ -147,8 +147,8 @@ machine atomic_event_wire_size(
 machine unpack_atomic_event(
     sop: |canon|::PublishedStructOp
 ) -> |atomic_wire|::AtomicEventRecord {
-    let ord_a: u8 = (sop.first_b & 255u32) as u8;
-    let ord_b: u8 = ((sop.first_b / 256u32) & 255u32) as u8;
+    let first_ordering: u8 = (sop.first_b & 255u32) as u8;
+    let second_ordering: u8 = ((sop.first_b / 256u32) & 255u32) as u8;
     let rmw_op: u8 = ((sop.first_b / 65536u32) & 255u32) as u8;
     let attempt: u8 = (sop.count_b & 255u32) as u8;
     let observation: u8 = ((sop.count_b / 256u32) & 255u32) as u8;
@@ -163,8 +163,8 @@ machine unpack_atomic_event(
         },
         value_a: sop.id_b,
         value_b: sop.id_c,
-        ordering_a: ord_a,
-        ordering_b: ord_b
+        ordering_a: first_ordering,
+        ordering_b: second_ordering
     }
 }
 
@@ -226,7 +226,7 @@ machine validate_atomic_struct_op(
 
 machine encode_atomic_struct_op(
     input: @|canon|::CanonicalPublishInput,
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     writer: @mutable |decl_wire|::WireWriter,
     sop: |canon|::PublishedStructOp
 ) -> u8
@@ -246,26 +246,26 @@ machine encode_atomic_struct_op(
     let outcome: u8 = match {
         valid_status != |decl_err|::CODEC_OK -> valid_status,
         path_size == 0u64 || event_size == 0u64 -> |decl_err|::CODEC_ERR_MALFORMED_STRUCTURAL,
-        !has_capacity(writer.offset, out.length, total_size) -> |decl_err|::CODEC_ERR_UNEXPECTED_END,
+        !has_capacity(writer.offset, output_bytes.length, total_size) -> |decl_err|::CODEC_ERR_UNEXPECTED_END,
         _ -> {
             mutable cursor: |decl_wire|::WireWriter = |decl_wire|::WireWriter { offset: writer.offset, role: writer.role };
-            let st0: u8 = |decl_wire|::write_u8(@mutable cursor, out, sop.op_tag);
-            let st1: u8 = match st0 == |decl_err|::CODEC_OK && restricted {
-                true -> |decl_wire|::write_id(@mutable cursor, out, sop.id_d),
-                false -> st0
+            let operation_tag_write_status: u8 = |decl_wire|::write_u8(@mutable cursor, output_bytes, sop.op_tag);
+            let id_d_write_status: u8 = match operation_tag_write_status == |decl_err|::CODEC_OK && restricted {
+                true -> |decl_wire|::write_id(@mutable cursor, output_bytes, sop.id_d),
+                false -> operation_tag_write_status
             };
-            let st2: u8 = match st1 == |decl_err|::CODEC_OK {
-                true -> |decl_wire|::write_id(@mutable cursor, out, sop.id_a),
-                false -> st1
+            let id_a_write_status: u8 = match id_d_write_status == |decl_err|::CODEC_OK {
+                true -> |decl_wire|::write_id(@mutable cursor, output_bytes, sop.id_a),
+                false -> id_d_write_status
             };
-            let st3: u8 = match st2 == |decl_err|::CODEC_OK {
-                true -> |places|::encode_structural_path(@mutable cursor, out, @op_path),
-                false -> st2
+            let operation_path_write_status: u8 = match id_a_write_status == |decl_err|::CODEC_OK {
+                true -> |places|::encode_structural_path(@mutable cursor, output_bytes, @op_path),
+                false -> id_a_write_status
             };
-            match st3 != |decl_err|::CODEC_OK {
-                true -> st3,
+            match operation_path_write_status != |decl_err|::CODEC_OK {
+                true -> operation_path_write_status,
                 false -> {
-                    let ev_cursor: |atomic_wire|::WireCursor = |atomic_wire|::encode_atomic_event(out, cursor.offset, event);
+                    let ev_cursor: |atomic_wire|::WireCursor = |atomic_wire|::encode_atomic_event(output_bytes, cursor.offset, event);
                     let ev_status: u8 = map_atomic_error(ev_cursor.code);
                     match ev_status == |decl_err|::CODEC_OK {
                         true -> {
@@ -332,7 +332,7 @@ machine validate_register_struct_op(
 }
 
 machine encode_register_struct_op(
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     writer: @mutable |decl_wire|::WireWriter,
     sop: |canon|::PublishedStructOp
 ) -> u8 {
@@ -346,13 +346,13 @@ machine encode_register_struct_op(
     let total_size: u64 = head_size +| (register_operand_count(info.operand_shape) *| 8u64);
     let outcome: u8 = match {
         valid_status != |decl_err|::CODEC_OK -> valid_status,
-        !has_capacity(writer.offset, out.length, total_size) -> |decl_err|::CODEC_ERR_UNEXPECTED_END,
+        !has_capacity(writer.offset, output_bytes.length, total_size) -> |decl_err|::CODEC_ERR_UNEXPECTED_END,
         _ -> {
-            let res: |call_ops|::WireCursor = |call_ops|::encode_register_access(out, writer.offset, row);
-            let mapped: u8 = map_call_ops_error(res.code);
+            let after_row: |call_ops|::WireCursor = |call_ops|::encode_register_access(output_bytes, writer.offset, row);
+            let mapped: u8 = map_call_ops_error(after_row.code);
             match mapped == |decl_err|::CODEC_OK {
                 true -> {
-                    writer.offset = res.offset;
+                    writer.offset = after_row.offset;
                     |decl_err|::CODEC_OK
                 },
                 false -> mapped
@@ -364,7 +364,7 @@ machine encode_register_struct_op(
 
 machine write_fixed_ids_slice(
     cursor: @mutable |decl_wire|::WireWriter,
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     ids: @[u64],
     offset: u64
 ) -> u8
@@ -374,10 +374,10 @@ machine write_fixed_ids_slice(
     let outcome: u8 = match offset == ids.length {
         true -> |decl_err|::CODEC_OK,
         false -> {
-            let st: u8 = |decl_wire|::write_id(cursor, out, ids[offset]);
-            match st == |decl_err|::CODEC_OK {
-                true -> write_fixed_ids_slice(cursor, out, ids, offset + 1u64),
-                false -> st
+            let ids_write_status: u8 = |decl_wire|::write_id(cursor, output_bytes, ids[offset]);
+            match ids_write_status == |decl_err|::CODEC_OK {
+                true -> write_fixed_ids_slice(cursor, output_bytes, ids, offset + 1u64),
+                false -> ids_write_status
             }
         }
     };
@@ -416,7 +416,7 @@ machine byte_seq_field_trailing_count(
 
 machine encode_byte_seq_field_op(
     input: @|canon|::CanonicalPublishInput,
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     writer: @mutable |decl_wire|::WireWriter,
     sop: |canon|::PublishedStructOp
 ) -> u8
@@ -455,44 +455,44 @@ machine encode_byte_seq_field_op(
             let total_size: u64 = 9u64 +| path_size +| (trailing_count *| 8u64);
             match {
                 path_size == 0u64 -> |decl_err|::CODEC_ERR_MALFORMED_STRUCTURAL,
-                !has_capacity(writer.offset, out.length, total_size) -> |decl_err|::CODEC_ERR_UNEXPECTED_END,
+                !has_capacity(writer.offset, output_bytes.length, total_size) -> |decl_err|::CODEC_ERR_UNEXPECTED_END,
                 _ -> {
                     mutable cursor: |decl_wire|::WireWriter = |decl_wire|::WireWriter { offset: writer.offset, role: writer.role };
-                    let s0: u8 = |decl_wire|::write_u8(@mutable cursor, out, op_tag);
-                    let s1: u8 = match s0 == |decl_err|::CODEC_OK {
-                        true -> |decl_wire|::write_id(@mutable cursor, out, sop.id_a),
-                        false -> s0
+                    let operation_tag_write_status: u8 = |decl_wire|::write_u8(@mutable cursor, output_bytes, op_tag);
+                    let id_a_write_status: u8 = match operation_tag_write_status == |decl_err|::CODEC_OK {
+                        true -> |decl_wire|::write_id(@mutable cursor, output_bytes, sop.id_a),
+                        false -> operation_tag_write_status
                     };
-                    let s2: u8 = match s1 == |decl_err|::CODEC_OK {
-                        true -> |places|::encode_structural_path(@mutable cursor, out, @op_path),
-                        false -> s1
+                    let operation_path_write_status: u8 = match id_a_write_status == |decl_err|::CODEC_OK {
+                        true -> |places|::encode_structural_path(@mutable cursor, output_bytes, @op_path),
+                        false -> id_a_write_status
                     };
-                    let s3: u8 = match s2 == |decl_err|::CODEC_OK {
+                    let id_b_write_status: u8 = match operation_path_write_status == |decl_err|::CODEC_OK {
                         true ->
                             match is_pred_store {
-                                true -> |decl_wire|::write_u64(@mutable cursor, out, sop.id_b),
-                                false -> |decl_wire|::write_id(@mutable cursor, out, sop.id_b)
+                                true -> |decl_wire|::write_u64(@mutable cursor, output_bytes, sop.id_b),
+                                false -> |decl_wire|::write_id(@mutable cursor, output_bytes, sop.id_b)
                             },
-                        false -> s2
+                        false -> operation_path_write_status
                     };
-                    let s4: u8 = match s3 == |decl_err|::CODEC_OK && trailing_count >= 2u64 {
-                        true -> |decl_wire|::write_id(@mutable cursor, out, sop.id_c),
-                        false -> s3
+                    let id_c_write_status: u8 = match id_b_write_status == |decl_err|::CODEC_OK && trailing_count >= 2u64 {
+                        true -> |decl_wire|::write_id(@mutable cursor, output_bytes, sop.id_c),
+                        false -> id_b_write_status
                     };
-                    let s5: u8 = match s4 == |decl_err|::CODEC_OK && trailing_count >= 3u64 {
-                        true -> |decl_wire|::write_id(@mutable cursor, out, sop.id_d),
-                        false -> s4
+                    let id_d_write_status: u8 = match id_c_write_status == |decl_err|::CODEC_OK && trailing_count >= 3u64 {
+                        true -> |decl_wire|::write_id(@mutable cursor, output_bytes, sop.id_d),
+                        false -> id_c_write_status
                     };
-                    let s6: u8 = match s5 == |decl_err|::CODEC_OK && cb > 0u64 {
-                        true -> write_fixed_ids_slice(@mutable cursor, out, @input.struct_ids[fb..fb + cb], 0u64),
-                        false -> s5
+                    let fixed_ids_slice_write_status: u8 = match id_d_write_status == |decl_err|::CODEC_OK && cb > 0u64 {
+                        true -> write_fixed_ids_slice(@mutable cursor, output_bytes, @input.struct_ids[fb..fb + cb], 0u64),
+                        false -> id_d_write_status
                     };
-                    match s6 == |decl_err|::CODEC_OK {
+                    match fixed_ids_slice_write_status == |decl_err|::CODEC_OK {
                         true -> {
                             writer.offset = cursor.offset;
                             |decl_err|::CODEC_OK
                         },
-                        false -> s6
+                        false -> fixed_ids_slice_write_status
                     }
                 }
             }
@@ -502,7 +502,7 @@ machine encode_byte_seq_field_op(
 }
 
 machine encode_simple_extended_op(
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     writer: @mutable |decl_wire|::WireWriter,
     sop: |canon|::PublishedStructOp
 ) -> u8 {
@@ -515,17 +515,17 @@ machine encode_simple_extended_op(
                     || sop.id_d != 0u64 || sop.id_a > MAX_U8_AS_U64 || !|cpu_tags|::is_valid(sop.sub_tag, sop.id_a as u8) {
                 true -> |decl_err|::CODEC_ERR_INVALID_TAG,
                 false -> {
-                    match pos <= out.length && 3u64 <= out.length - pos {
+                    match pos <= output_bytes.length && 3u64 <= output_bytes.length - pos {
                         false -> |decl_err|::CODEC_ERR_UNEXPECTED_END,
                         true -> {
                             mutable cursor: |decl_wire|::WireWriter = |decl_wire|::WireWriter { offset: pos, role: writer.role };
-                            let s0: u8 = |decl_wire|::write_u8(@mutable cursor, out, op_tag);
+                            let s0: u8 = |decl_wire|::write_u8(@mutable cursor, output_bytes, op_tag);
                             let s1: u8 = match s0 == |decl_err|::CODEC_OK {
-                                true -> |decl_wire|::write_u8(@mutable cursor, out, sop.sub_tag),
+                                true -> |decl_wire|::write_u8(@mutable cursor, output_bytes, sop.sub_tag),
                                 false -> s0
                             };
                             let s2: u8 = match s1 == |decl_err|::CODEC_OK {
-                                true -> |decl_wire|::write_u8(@mutable cursor, out, sop.id_a as u8),
+                                true -> |decl_wire|::write_u8(@mutable cursor, output_bytes, sop.id_a as u8),
                                 false -> s1
                             };
                             match s2 == |decl_err|::CODEC_OK {
@@ -547,13 +547,13 @@ machine encode_simple_extended_op(
                     || sop.id_c != 0u64 || sop.id_d != 0u64 || !fence_ok {
                 true -> |decl_err|::CODEC_ERR_INVALID_TAG,
                 false -> {
-                    match pos <= out.length && 2u64 <= out.length - pos {
+                    match pos <= output_bytes.length && 2u64 <= output_bytes.length - pos {
                         false -> |decl_err|::CODEC_ERR_UNEXPECTED_END,
                         true -> {
                             mutable cursor: |decl_wire|::WireWriter = |decl_wire|::WireWriter { offset: pos, role: writer.role };
-                            let s0: u8 = |decl_wire|::write_u8(@mutable cursor, out, op_tag);
+                            let s0: u8 = |decl_wire|::write_u8(@mutable cursor, output_bytes, op_tag);
                             let s1: u8 = match s0 == |decl_err|::CODEC_OK {
-                                true -> |decl_wire|::write_u8(@mutable cursor, out, sop.sub_tag),
+                                true -> |decl_wire|::write_u8(@mutable cursor, output_bytes, sop.sub_tag),
                                 false -> s0
                             };
                             match s1 == |decl_err|::CODEC_OK {
@@ -573,29 +573,29 @@ machine encode_simple_extended_op(
                     || sop.id_c != 0u64 || sop.id_d != 0u64 {
                 true -> |decl_err|::CODEC_ERR_MALFORMED_STRUCTURAL,
                 false ->
-                    match has_capacity(writer.offset, out.length, 12u64) {
+                    match has_capacity(writer.offset, output_bytes.length, 12u64) {
                         false -> |decl_err|::CODEC_ERR_UNEXPECTED_END,
                         true -> {
                             mutable cursor: |decl_wire|::WireWriter = |decl_wire|::WireWriter { offset: writer.offset, role: writer.role };
-                            let s0: u8 = |decl_wire|::write_u8(@mutable cursor, out, op_tag);
+                            let s0: u8 = |decl_wire|::write_u8(@mutable cursor, output_bytes, op_tag);
                             let s1: u8 = match s0 == |decl_err|::CODEC_OK {
-                                true -> |decl_wire|::write_id(@mutable cursor, out, sop.id_a),
+                                true -> |decl_wire|::write_id(@mutable cursor, output_bytes, sop.id_a),
                                 false -> s0
                             };
                             let s2: u8 = match s1 == |decl_err|::CODEC_OK {
-                                true -> |decl_wire|::write_u16(@mutable cursor, out, sop.id_b as u16),
+                                true -> |decl_wire|::write_u16(@mutable cursor, output_bytes, sop.id_b as u16),
                                 false -> s1
                             };
-                            let s3: u8 = match s2 == |decl_err|::CODEC_OK {
-                                true -> |decl_wire|::write_u8(@mutable cursor, out, sop.sub_tag),
+                            let sub_tag_write_status: u8 = match s2 == |decl_err|::CODEC_OK {
+                                true -> |decl_wire|::write_u8(@mutable cursor, output_bytes, sop.sub_tag),
                                 false -> s2
                             };
-                            match s3 == |decl_err|::CODEC_OK {
+                            match sub_tag_write_status == |decl_err|::CODEC_OK {
                                 true -> {
                                     writer.offset = cursor.offset;
                                     |decl_err|::CODEC_OK
                                 },
-                                false -> s3
+                                false -> sub_tag_write_status
                             }
                         }
                     }
@@ -606,14 +606,14 @@ machine encode_simple_extended_op(
                     || sop.id_b == 0u64 || sop.id_c == 0u64 || sop.id_d != 0u64 {
                 true -> |decl_err|::CODEC_ERR_MALFORMED_STRUCTURAL,
                 false ->
-                    match has_capacity(writer.offset, out.length, 25u64) {
+                    match has_capacity(writer.offset, output_bytes.length, 25u64) {
                         false -> |decl_err|::CODEC_ERR_UNEXPECTED_END,
                         true -> {
                             mutable cursor: |decl_wire|::WireWriter = |decl_wire|::WireWriter { offset: writer.offset, role: writer.role };
                             let ids: [u64; 3] = [sop.id_a, sop.id_b, sop.id_c];
-                            let s0: u8 = |decl_wire|::write_u8(@mutable cursor, out, op_tag);
+                            let s0: u8 = |decl_wire|::write_u8(@mutable cursor, output_bytes, op_tag);
                             let s1: u8 = match s0 == |decl_err|::CODEC_OK {
-                                true -> write_fixed_ids_slice(@mutable cursor, out, @ids[..], 0u64),
+                                true -> write_fixed_ids_slice(@mutable cursor, output_bytes, @ids[..], 0u64),
                                 false -> s0
                             };
                             match s1 == |decl_err|::CODEC_OK {
@@ -637,17 +637,17 @@ machine encode_simple_extended_op(
                     || (has_landing && sop.id_b == 0u64) || (!has_landing && sop.id_b != 0u64) || sop.id_c != 0u64 || sop.id_d != 0u64 {
                 true -> |decl_err|::CODEC_ERR_MALFORMED_STRUCTURAL,
                 false ->
-                    match has_capacity(writer.offset, out.length, needed) {
+                    match has_capacity(writer.offset, output_bytes.length, needed) {
                         false -> |decl_err|::CODEC_ERR_UNEXPECTED_END,
                         true -> {
                             mutable cursor: |decl_wire|::WireWriter = |decl_wire|::WireWriter { offset: writer.offset, role: writer.role };
-                            let s0: u8 = |decl_wire|::write_u8(@mutable cursor, out, op_tag);
+                            let s0: u8 = |decl_wire|::write_u8(@mutable cursor, output_bytes, op_tag);
                             let s1: u8 = match s0 == |decl_err|::CODEC_OK {
-                                true -> |decl_wire|::write_id(@mutable cursor, out, sop.id_a),
+                                true -> |decl_wire|::write_id(@mutable cursor, output_bytes, sop.id_a),
                                 false -> s0
                             };
                             let s2: u8 = match s1 == |decl_err|::CODEC_OK && has_landing {
-                                true -> |decl_wire|::write_id(@mutable cursor, out, sop.id_b),
+                                true -> |decl_wire|::write_id(@mutable cursor, output_bytes, sop.id_b),
                                 false -> s1
                             };
                             match s2 == |decl_err|::CODEC_OK {
@@ -666,14 +666,14 @@ machine encode_simple_extended_op(
                     || sop.id_b == 0u64 || sop.id_c == 0u64 || sop.id_d == 0u64 {
                 true -> |decl_err|::CODEC_ERR_MALFORMED_STRUCTURAL,
                 false ->
-                    match has_capacity(writer.offset, out.length, 33u64) {
+                    match has_capacity(writer.offset, output_bytes.length, 33u64) {
                         false -> |decl_err|::CODEC_ERR_UNEXPECTED_END,
                         true -> {
                             mutable cursor: |decl_wire|::WireWriter = |decl_wire|::WireWriter { offset: writer.offset, role: writer.role };
                             let ids: [u64; 4] = [sop.id_a, sop.id_b, sop.id_c, sop.id_d];
-                            let s0: u8 = |decl_wire|::write_u8(@mutable cursor, out, op_tag);
+                            let s0: u8 = |decl_wire|::write_u8(@mutable cursor, output_bytes, op_tag);
                             let s1: u8 = match s0 == |decl_err|::CODEC_OK {
-                                true -> write_fixed_ids_slice(@mutable cursor, out, @ids[..], 0u64),
+                                true -> write_fixed_ids_slice(@mutable cursor, output_bytes, @ids[..], 0u64),
                                 false -> s0
                             };
                             match s1 == |decl_err|::CODEC_OK {
@@ -765,7 +765,7 @@ public machine validate_extended_struct_op(
 
 public machine encode_struct_op_extended(
     input: @|canon|::CanonicalPublishInput,
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     writer: @mutable |decl_wire|::WireWriter,
     sop: |canon|::PublishedStructOp
 ) -> u8
@@ -773,15 +773,17 @@ public machine encode_struct_op_extended(
 {
     let op_tag: u8 = sop.op_tag;
     let outcome: u8 = match {
-        op_tag == |atomic_wire|::OP_ATOMIC_ACCESS || op_tag == |atomic_wire|::OP_ATOMIC_ACCESS_RESTRICTED -> encode_atomic_struct_op(input, out, writer, sop),
-        op_tag == |call_ops|::OP_REGISTER_ACCESS_SERVICE || op_tag == |call_ops|::OP_REGISTER_ACCESS_UNPRIVILEGED -> encode_register_struct_op(out, writer, sop),
+        op_tag == |atomic_wire|::OP_ATOMIC_ACCESS || op_tag == |atomic_wire|::OP_ATOMIC_ACCESS_RESTRICTED ->
+            encode_atomic_struct_op(input, output_bytes, writer, sop),
+        op_tag == |call_ops|::OP_REGISTER_ACCESS_SERVICE || op_tag == |call_ops|::OP_REGISTER_ACCESS_UNPRIVILEGED ->
+            encode_register_struct_op(output_bytes, writer, sop),
         |packed_desc|::is_packed_or_descriptor_op_tag(op_tag) ->
             match input.struct_arg_count <= |canon|::CANONICAL_MAX_STRUCT_ARGS {
-                true -> |packed_desc|::encode_packed_or_descriptor_struct_op(input, out, writer, sop),
+                true -> |packed_desc|::encode_packed_or_descriptor_struct_op(input, output_bytes, writer, sop),
                 false -> |decl_err|::CODEC_ERR_MALFORMED_STRUCTURAL
             },
-        byte_seq_field_trailing_count(op_tag) != 0u64 -> encode_byte_seq_field_op(input, out, writer, sop),
-        _ -> encode_simple_extended_op(out, writer, sop)
+        byte_seq_field_trailing_count(op_tag) != 0u64 -> encode_byte_seq_field_op(input, output_bytes, writer, sop),
+        _ -> encode_simple_extended_op(output_bytes, writer, sop)
     };
     outcome
 }

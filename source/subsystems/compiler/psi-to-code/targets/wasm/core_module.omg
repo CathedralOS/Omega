@@ -2,7 +2,7 @@
 // every function, including the selected entry wrapper or ABI allocator.
 use emit.omg;
 use lowering/atomics_and_memory64.omg as atomics;
-use binary/leb128.omg as leb;
+use binary/leb128.omg;
 use binary/memory_arena_and_validator.omg as arena;
 use binary/module_codec.omg;
 
@@ -66,7 +66,7 @@ machine plan_exports(
     ) -> bool8 {
         let outcome: bool8 = match {
             slot >= module.exports.length -> false,
-            |emit|::copy_bytes_bounded(name_pool, start, name, name.length).status != |leb|::CODEC_OK -> false,
+            |emit|::copy_bytes_bounded(name_pool, start, name, name.length).status != |leb128|::CODEC_OK -> false,
             _ -> {
                 module.exports[slot] = |module_codec|::WasmExportDesc {
                     name_start: start,
@@ -85,47 +85,62 @@ machine encode(
     function_count: u64,
     export_count: u64,
     state: @mutable |emit|::WasmWorkspace,
-    func_types: @[|module_codec|::WasmFuncTypeSpan],
-    val_type_pool: @[u8],
+    function_types: @[|module_codec|::WasmFuncTypeSpan],
+    value_type_pool: @[u8],
     functions: @[|module_codec|::WasmFunctionMeta],
     locals_pool: @[u8],
-    ops_pool: @[|atomics|::WasmOp],
+    operations_pool: @[|atomics|::WasmOp],
     name_pool: @[u8],
     section_scratch: @mutable [u8],
     body_scratch: @mutable [u8],
-    out_bytes: @mutable [u8]
-) -> |leb|::EncodeResult {
-    mutable cursor: |leb|::EncodeResult = |module_codec|::encode_wasm_header(out_bytes, 0);
-    match cursor.status == |leb|::CODEC_OK {
+    output_bytes: @mutable [u8]
+) -> |leb128|::EncodeResult {
+    mutable cursor: |leb128|::EncodeResult = |module_codec|::encode_wasm_header(output_bytes, 0);
+    match cursor.status == |leb128|::CODEC_OK {
         true -> {
-            cursor = |module_codec|::encode_type_section(out_bytes, cursor.next_cursor, section_scratch, func_types, function_count, val_type_pool);
+            cursor = |module_codec|::encode_type_section(output_bytes, cursor.next_cursor, section_scratch, function_types, function_count, value_type_pool);
         },
         false -> {}
     };
-    match cursor.status == |leb|::CODEC_OK {
+    match cursor.status == |leb128|::CODEC_OK {
         true -> {
-            cursor = |module_codec|::encode_function_section(out_bytes, cursor.next_cursor, section_scratch, functions, function_count);
+            cursor = |module_codec|::encode_function_section(output_bytes, cursor.next_cursor, section_scratch, functions, function_count);
         },
         false -> {}
     };
-    match cursor.status == |leb|::CODEC_OK {
+    match cursor.status == |leb128|::CODEC_OK {
         true -> {
-            cursor = match state.memory {
-                |emit|::LinearMemory::Absent -> cursor,
-                |emit|::LinearMemory::Private { layout } -> |arena|::encode_private_memory(layout, out_bytes, cursor.next_cursor, section_scratch)
-            };
+            cursor = match
+            state.memory {
+                |emit|::LinearMemory::Absent -> cursor, |emit|::LinearMemory::Private { layout } -> |arena|::encode_private_memory(
+                    layout,
+                    output_bytes,
+                    cursor.next_cursor,
+                    section_scratch
+                )
+            }
+            ;
         },
         false -> {}
     };
-    match cursor.status == |leb|::CODEC_OK {
+    match cursor.status == |leb128|::CODEC_OK {
         true -> {
-            cursor = |module_codec|::encode_export_section(out_bytes, cursor.next_cursor, section_scratch, @state.exports[..], export_count, name_pool);
+            cursor = |module_codec|::encode_export_section(output_bytes, cursor.next_cursor, section_scratch, @state.exports[..], export_count, name_pool);
         },
         false -> {}
     };
-    transition cursor.status == |leb|::CODEC_OK {
+    transition cursor.status == |leb128|::CODEC_OK {
         true ->
-            |module_codec|::encode_code_section(out_bytes, cursor.next_cursor, section_scratch, body_scratch, functions, function_count, locals_pool, ops_pool),
+            |module_codec|::encode_code_section(
+                output_bytes,
+                cursor.next_cursor,
+                section_scratch,
+                body_scratch,
+                functions,
+                function_count,
+                locals_pool,
+                operations_pool
+            ),
         false -> cursor
     }
 }

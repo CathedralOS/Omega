@@ -71,16 +71,16 @@ machine req_slice_contains_binary(
     let outcome: bool8 = match half < span && half < reqs.length - lo {
         false -> false,
         true -> {
-            let mid: u64 = lo + half;
+            let midpoint: u64 = lo + half;
             let remaining: u64 = span - half;
-            match mid < reqs.length && remaining >= 1u64 {
+            match midpoint < reqs.length && remaining >= 1u64 {
                 false -> false,
                 true -> {
-                    let current: u64 = reqs[mid];
+                    let current: u64 = reqs[midpoint];
                     match current == needle {
                         true -> true,
                         false -> {
-                            let right_lo: u64 = mid + 1u64;
+                            let right_lo: u64 = midpoint + 1u64;
                             let right_span: u64 = remaining - 1u64;
                             match right_lo <= reqs.length && right_span <= reqs.length - right_lo {
                                 false -> false,
@@ -102,34 +102,34 @@ machine req_slice_contains_binary(
 machine find_plan_by_report_binary(
     plans: @[SelectedPlanSummary],
     report_id: u64,
-    lo: u64,
+    lower_bound: u64,
     span: u64
 ) -> u64
-    requires lo <= plans.length && span <= plans.length - lo
+    requires lower_bound <= plans.length && span <= plans.length - lower_bound
     ensures result <= plans.length
     terminates by span
 {
     let half: u64 = span >> 1u64;
-    let outcome: u64 = match half < span && half < plans.length - lo {
+    let outcome: u64 = match half < span && half < plans.length - lower_bound {
         false -> plans.length,
         true -> {
-            let mid: u64 = lo + half;
+            let midpoint: u64 = lower_bound + half;
             let remaining: u64 = span - half;
-            match mid < plans.length && remaining >= 1u64 {
+            match midpoint < plans.length && remaining >= 1u64 {
                 false -> plans.length,
                 true -> {
-                    let current: u64 = plans[mid].report_identity;
+                    let current: u64 = plans[midpoint].report_identity;
                     match current == report_id {
-                        true -> mid,
+                        true -> midpoint,
                         false -> {
-                            let right_lo: u64 = mid + 1u64;
+                            let right_lo: u64 = midpoint + 1u64;
                             let right_span: u64 = remaining - 1u64;
                             match right_lo <= plans.length && right_span <= plans.length - right_lo {
                                 false -> plans.length,
                                 true ->
                                     match current < report_id {
                                         true -> find_plan_by_report_binary(plans, report_id, right_lo, right_span),
-                                        false -> find_plan_by_report_binary(plans, report_id, lo, half)
+                                        false -> find_plan_by_report_binary(plans, report_id, lower_bound, half)
                                     }
                             }
                         }
@@ -250,8 +250,8 @@ machine validate_executions_canonical_loop(
             let order_ok: bool8 = match index == 0u64 {
                 true -> true,
                 false -> {
-                    let prev: ProviderExecutionKey = executions[index - 1u64];
-                    exec_key_lt(prev, current) && prev.requirement_id != current.requirement_id
+                    let previous: ProviderExecutionKey = executions[index - 1u64];
+                    exec_key_lt(previous, current) && previous.requirement_id != current.requirement_id
                 }
             };
             match order_ok {
@@ -322,7 +322,7 @@ public machine validate_provider_execution_roster(
 machine d29_ref_occurs_before_loop(
     refs: @[D29ReferenceRow],
     limit: u64,
-    op_id: u64,
+    operation_id: u64,
     index: u64
 ) -> bool8
     requires limit <= refs.length && index <= limit
@@ -331,9 +331,9 @@ machine d29_ref_occurs_before_loop(
     let outcome: bool8 = match index >= limit {
         true -> false,
         false ->
-            match refs[index].operation_id == op_id {
+            match refs[index].operation_id == operation_id {
                 true -> true,
-                false -> d29_ref_occurs_before_loop(refs, limit, op_id, index + 1u64)
+                false -> d29_ref_occurs_before_loop(refs, limit, operation_id, index + 1u64)
             }
     };
     outcome
@@ -387,7 +387,7 @@ machine validate_d29_refs_loop(
 
 machine is_d29_op_binary(
     refs: @[D29ReferenceRow],
-    op_id: u64,
+    operation_id: u64,
     lo: u64,
     span: u64
 ) -> bool8
@@ -398,23 +398,23 @@ machine is_d29_op_binary(
     let outcome: bool8 = match half < span && half < refs.length - lo {
         false -> false,
         true -> {
-            let mid: u64 = lo + half;
+            let midpoint: u64 = lo + half;
             let remaining: u64 = span - half;
-            match mid < refs.length && remaining >= 1u64 {
+            match midpoint < refs.length && remaining >= 1u64 {
                 false -> false,
                 true -> {
-                    let current: u64 = refs[mid].operation_id;
-                    match current == op_id {
+                    let current: u64 = refs[midpoint].operation_id;
+                    match current == operation_id {
                         true -> true,
                         false -> {
-                            let right_lo: u64 = mid + 1u64;
+                            let right_lo: u64 = midpoint + 1u64;
                             let right_span: u64 = remaining - 1u64;
                             match right_lo <= refs.length && right_span <= refs.length - right_lo {
                                 false -> false,
                                 true ->
-                                    match current < op_id {
-                                        true -> is_d29_op_binary(refs, op_id, right_lo, right_span),
-                                        false -> is_d29_op_binary(refs, op_id, lo, half)
+                                    match current < operation_id {
+                                        true -> is_d29_op_binary(refs, operation_id, right_lo, right_span),
+                                        false -> is_d29_op_binary(refs, operation_id, lo, half)
                                     }
                             }
                         }
@@ -428,7 +428,7 @@ machine is_d29_op_binary(
 
 machine is_d29_op_loop(
     refs: @[D29ReferenceRow],
-    op_id: u64,
+    operation_id: u64,
     index: u64
 ) -> bool8
     requires index <= refs.length
@@ -437,35 +437,35 @@ machine is_d29_op_loop(
     let outcome: bool8 = match index >= refs.length {
         true -> false,
         false ->
-            match refs[index].operation_id == op_id {
+            match refs[index].operation_id == operation_id {
                 true -> true,
-                false -> is_d29_op_loop(refs, op_id, index + 1u64)
+                false -> is_d29_op_loop(refs, operation_id, index + 1u64)
             }
     };
     outcome
 }
 
 machine ops_strictly_sorted_loop(
-    ops: @[EmittedOperationRow],
+    operations: @[EmittedOperationRow],
     index: u64,
-    has_prev: bool8,
-    prev_machine: u64,
-    prev_op: u64
+    has_previous: bool8,
+    previous_machine: u64,
+    previous_operation: u64
 ) -> bool8
-    requires index <= ops.length
-    terminates by ops.length - index
+    requires index <= operations.length
+    terminates by operations.length - index
 {
-    let outcome: bool8 = match index >= ops.length {
+    let outcome: bool8 = match index >= operations.length {
         true -> true,
         false -> {
-            let current: EmittedOperationRow = ops[index];
+            let current: EmittedOperationRow = operations[index];
             match current.has_operation {
-                false -> ops_strictly_sorted_loop(ops, index + 1u64, has_prev, prev_machine, prev_op),
+                false -> ops_strictly_sorted_loop(operations, index + 1u64, has_previous, previous_machine, previous_operation),
                 true -> {
-                    let ordered: bool8 = !has_prev || prev_machine < current.machine_id || (prev_machine == current.machine_id && prev_op < current.operation_id);
+                    let ordered: bool8 = !has_previous || previous_machine < current.machine_id || (previous_machine == current.machine_id && previous_operation < current.operation_id);
                     match ordered {
                         false -> false,
-                        true -> ops_strictly_sorted_loop(ops, index + 1u64, true, current.machine_id, current.operation_id)
+                        true -> ops_strictly_sorted_loop(operations, index + 1u64, true, current.machine_id, current.operation_id)
                     }
                 }
             }
@@ -475,24 +475,24 @@ machine ops_strictly_sorted_loop(
 }
 
 machine op_dup_in_prefix_loop(
-    ops: @[EmittedOperationRow],
+    operations: @[EmittedOperationRow],
     limit: u64,
     machine_id: u64,
-    op_id: u64,
+    operation_id: u64,
     check_module_wide: bool8,
     index: u64
 ) -> bool8
-    requires limit <= ops.length && index <= limit
+    requires limit <= operations.length && index <= limit
     terminates by limit - index
 {
     let outcome: bool8 = match index >= limit {
         true -> false,
         false -> {
-            let prev: EmittedOperationRow = ops[index];
-            let dup: bool8 = prev.has_operation && prev.operation_id == op_id && (check_module_wide || prev.machine_id == machine_id);
+            let previous: EmittedOperationRow = operations[index];
+            let dup: bool8 = previous.has_operation && previous.operation_id == operation_id && (check_module_wide || previous.machine_id == machine_id);
             match dup {
                 true -> true,
-                false -> op_dup_in_prefix_loop(ops, limit, machine_id, op_id, check_module_wide, index + 1u64)
+                false -> op_dup_in_prefix_loop(operations, limit, machine_id, operation_id, check_module_wide, index + 1u64)
             }
         }
     };
@@ -501,35 +501,35 @@ machine op_dup_in_prefix_loop(
 
 machine scan_scope_ops_loop(
     refs: @[D29ReferenceRow],
-    refs_sorted: bool8,
-    ops_sorted: bool8,
-    ops: @[EmittedOperationRow],
+    references_sorted: bool8,
+    operations_sorted: bool8,
+    operations: @[EmittedOperationRow],
     index: u64,
     surviving: u64
 ) -> ScopeValidationResult
-    requires index <= ops.length && surviving <= index
-    terminates by ops.length - index
+    requires index <= operations.length && surviving <= index
+    terminates by operations.length - index
 {
-    let outcome: ScopeValidationResult = match index >= ops.length {
+    let outcome: ScopeValidationResult = match index >= operations.length {
         true -> ScopeValidationResult { ok: true, surviving_d29_count: surviving },
         false -> {
-            let current: EmittedOperationRow = ops[index];
+            let current: EmittedOperationRow = operations[index];
             match current.has_operation {
-                false -> scan_scope_ops_loop(refs, refs_sorted, ops_sorted, ops, index + 1u64, surviving),
+                false -> scan_scope_ops_loop(refs, references_sorted, operations_sorted, operations, index + 1u64, surviving),
                 true -> {
                     let is_d29: bool8 = match refs.length == 0u64 {
                         true -> false,
                         false ->
-                            match refs_sorted {
+                            match references_sorted {
                                 true -> is_d29_op_binary(refs, current.operation_id, 0u64, refs.length),
                                 false -> is_d29_op_loop(refs, current.operation_id, 0u64)
                             }
                     };
-                    let dup_machine: bool8 = match ops_sorted {
+                    let dup_machine: bool8 = match operations_sorted {
                         true -> false,
-                        false -> op_dup_in_prefix_loop(ops, index, current.machine_id, current.operation_id, false, 0u64)
+                        false -> op_dup_in_prefix_loop(operations, index, current.machine_id, current.operation_id, false, 0u64)
                     };
-                    let dup_d29: bool8 = is_d29 && op_dup_in_prefix_loop(ops, index, current.machine_id, current.operation_id, true, 0u64);
+                    let dup_d29: bool8 = is_d29 && op_dup_in_prefix_loop(operations, index, current.machine_id, current.operation_id, true, 0u64);
                     match dup_machine || dup_d29 {
                         true -> ScopeValidationResult { ok: false, surviving_d29_count: 0u64 },
                         false -> {
@@ -537,7 +537,7 @@ machine scan_scope_ops_loop(
                                 true -> surviving + 1u64,
                                 false -> surviving
                             };
-                            scan_scope_ops_loop(refs, refs_sorted, ops_sorted, ops, index + 1u64, next_surv)
+                            scan_scope_ops_loop(refs, references_sorted, operations_sorted, operations, index + 1u64, next_surv)
                         }
                     }
                 }
@@ -556,13 +556,13 @@ public machine validate_optimized_scope_survivors(
     let outcome: ScopeValidationResult = match plan_terminal == expected_terminal {
         false -> ScopeValidationResult { ok: false, surviving_d29_count: 0u64 },
         true -> {
-            let refs_sorted: bool8 = d29_refs_valid_strictly_sorted_loop(expected_terminal, d29_refs, 0u64);
-            let refs_ok: bool8 = refs_sorted || validate_d29_refs_loop(expected_terminal, d29_refs, 0u64);
-            match refs_ok {
+            let references_sorted: bool8 = d29_refs_valid_strictly_sorted_loop(expected_terminal, d29_refs, 0u64);
+            let references_ok: bool8 = references_sorted || validate_d29_refs_loop(expected_terminal, d29_refs, 0u64);
+            match references_ok {
                 false -> ScopeValidationResult { ok: false, surviving_d29_count: 0u64 },
                 true -> {
-                    let ops_sorted: bool8 = ops_strictly_sorted_loop(emitted_ops, 0u64, false, 0u64, 0u64);
-                    scan_scope_ops_loop(d29_refs, refs_sorted, ops_sorted, emitted_ops, 0u64, 0u64)
+                    let operations_sorted: bool8 = ops_strictly_sorted_loop(emitted_ops, 0u64, false, 0u64, 0u64);
+                    scan_scope_ops_loop(d29_refs, references_sorted, operations_sorted, emitted_ops, 0u64, 0u64)
                 }
             }
         }

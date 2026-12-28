@@ -81,20 +81,20 @@ machine OmegaParser::push_chain_match_test(@mutable self, frame_index: i32, test
         transition true { true -> emit_test(prev, 0) }
     }
     machine emit_test(prev: i32, is_first: i32) {
-        let t: i32 = self.statement_count;
-        self.statements[t].kind = OmegaStatementKind::MatchTest;
-        self.statements[t].item_index = test_condition;
-        self.statement_count = t + 1;
-        self.match_ends[t] = prev;
-        self.match_frames[frame_index].block_test = t;
+        let test_statement_index: i32 = self.statement_count;
+        self.statements[test_statement_index].kind = OmegaStatementKind::MatchTest;
+        self.statements[test_statement_index].item_index = test_condition;
+        self.statement_count = test_statement_index + 1;
+        self.match_ends[test_statement_index] = prev;
+        self.match_frames[frame_index].block_test = test_statement_index;
         transition is_first {
-            1 -> record_first(t)
-            _ -> t
+            1 -> record_first(test_statement_index)
+            _ -> test_statement_index
         }
     }
-    machine record_first(t: i32) {
-        self.match_frames[frame_index].block_first_test = t;
-        return t;
+    machine record_first(test_statement_index: i32) {
+        self.match_frames[frame_index].block_first_test = test_statement_index;
+        return test_statement_index;
     }
 }
 

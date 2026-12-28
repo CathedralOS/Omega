@@ -118,7 +118,7 @@ impl crate::Bindings for AtEntry<'_, '_> {
         &mut self,
         root: PlaceId,
         path: &[semantic_vocabulary::ScalarReadProjection],
-        ty: ScalarType,
+        value_type: ScalarType,
     ) -> Result<ScalarTerm, crate::Unbound> {
         let input = self.input_place(root, &[])?;
         if let Some((semantic_vocabulary::ScalarReadProjection::Alignment, location)) =
@@ -126,7 +126,7 @@ impl crate::Bindings for AtEntry<'_, '_> {
         {
             return self
                 .storage
-                .bind_alignment(self.tables, &input, location, ty);
+                .bind_alignment(self.tables, &input, location, value_type);
         }
         let actual = match indexed_place(
             self.storage,
@@ -140,7 +140,13 @@ impl crate::Bindings for AtEntry<'_, '_> {
             Err(error @ crate::Unbound::Unproved(_)) => {
                 return self
                     .storage
-                    .entry_read(self.tables, &input, path, ty, EntryContents::Unwritten)
+                    .entry_read(
+                        self.tables,
+                        &input,
+                        path,
+                        value_type,
+                        EntryContents::Unwritten,
+                    )
                     .ok_or(error);
             }
             Err(error) => return Err(error),
@@ -151,17 +157,20 @@ impl crate::Bindings for AtEntry<'_, '_> {
             .map_err(crate::Unbound::Refused)?
             .is_some();
         if captured && !self.over_shared_inputs {
-            return self.observation(actual, ty);
+            return self.observation(actual, value_type);
         }
         // A cell no operation captures still names the input's entry
         // contents, with its selectors stated over this machine's values,
         // the form a call gives the same cell (`AtCall::structural_read`).
-        match self
-            .storage
-            .entry_read(self.tables, &input, path, ty, EntryContents::Unwritten)
-        {
+        match self.storage.entry_read(
+            self.tables,
+            &input,
+            path,
+            value_type,
+            EntryContents::Unwritten,
+        ) {
             Some(read) => Ok(read),
-            None if captured => self.observation(actual, ty),
+            None if captured => self.observation(actual, value_type),
             None => Err(crate::Unbound::Unproved(
                 "no operation captures this indexed input at entry",
             )),

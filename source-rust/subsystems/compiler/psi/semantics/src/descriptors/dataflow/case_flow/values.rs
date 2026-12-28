@@ -1235,10 +1235,12 @@ mod tests {
     fn copy_normalize_inline_and_spilled_groups_relabel_densely() {
         // Exercise both inline (<= 32 groups) and spilled (> 32 groups) paths in Copies::normalize.
         let mut copies = Copies::default();
-        for g in 0u64..40u64 {
-            let a = g * 2 + 1;
-            let b = g * 2 + 2;
-            copies.insert_class(locations(&[a, b]), 100).unwrap();
+        for group_index in 0u64..40u64 {
+            let first_member = group_index * 2 + 1;
+            let second_member = group_index * 2 + 2;
+            copies
+                .insert_class(locations(&[first_member, second_member]), 100)
+                .unwrap();
         }
         assert_eq!(copies.groups, 40);
         // Drop one member from every even-indexed group (making 20 singletons) and keep 20 pairs.

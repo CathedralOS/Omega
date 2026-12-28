@@ -576,16 +576,16 @@ public machine reconstruct_function_seed_with_scratch(
                                     match chained.status != SEED_OK {
                                         true -> seed_error(chained.status, machine_id),
                                         false -> {
-                                            let step_params: AppendOutcome = append_u64_slice(declared_places_out, structural_parameter_places, 0u64, 0u64);
-                                            match step_params.status != SEED_OK {
-                                                true -> seed_error(step_params.status, machine_id),
+                                            let step_parameters: AppendOutcome = append_u64_slice(declared_places_out, structural_parameter_places, 0u64, 0u64);
+                                            match step_parameters.status != SEED_OK {
+                                                true -> seed_error(step_parameters.status, machine_id),
                                                 false -> {
                                                     let step_claims: AppendOutcome = append_entry_claim_inputs(
                                                         declared_places_out,
                                                         entry_claims_out,
                                                         entry_claims,
                                                         0u64,
-                                                        step_params.next_count
+                                                        step_parameters.next_count
                                                     );
                                                     match step_claims.status != SEED_OK {
                                                         true -> seed_error(step_claims.status, machine_id),
@@ -608,28 +608,28 @@ public machine reconstruct_function_seed_with_scratch(
                                                             match step_result.status != SEED_OK {
                                                                 true -> seed_error(step_result.status, machine_id),
                                                                 false -> {
-                                                                    let step_block_params: AppendOutcome = append_u64_slice(
+                                                                    let step_block_parameters: AppendOutcome = append_u64_slice(
                                                                         declared_places_out,
                                                                         block_structural_parameter_places,
                                                                         0u64,
                                                                         step_result.next_count
                                                                     );
-                                                                    match step_block_params.status != SEED_OK {
-                                                                        true -> seed_error(step_block_params.status, machine_id),
+                                                                    match step_block_parameters.status != SEED_OK {
+                                                                        true -> seed_error(step_block_parameters.status, machine_id),
                                                                         false -> {
-                                                                            let step_ops: OperationScanOutcome = append_operation_places_and_facts(
+                                                                            let step_operations: OperationScanOutcome = append_operation_places_and_facts(
                                                                                 declared_places_out,
                                                                                 operations,
                                                                                 0u64,
-                                                                                step_block_params.next_count,
+                                                                                step_block_parameters.next_count,
                                                                                 0u64
                                                                             );
-                                                                            match step_ops.status != SEED_OK {
-                                                                                true -> seed_error(step_ops.status, machine_id),
+                                                                            match step_operations.status != SEED_OK {
+                                                                                true -> seed_error(step_operations.status, machine_id),
                                                                                 false -> {
                                                                                     let unique_places: u64 = sort_and_dedup_u64_prefix(
                                                                                         declared_places_out,
-                                                                                        step_ops.place_count
+                                                                                        step_operations.place_count
                                                                                     );
                                                                                     let unique_claims: u64 = sort_and_dedup_u64_prefix(
                                                                                         entry_claims_out,
@@ -642,7 +642,7 @@ public machine reconstruct_function_seed_with_scratch(
                                                                                         declared_place_count: unique_places,
                                                                                         entry_claim_count: unique_claims,
                                                                                         node_count: chained.next_node_count,
-                                                                                        fact_count: step_ops.fact_count
+                                                                                        fact_count: step_operations.fact_count
                                                                                     }
                                                                                 }
                                                                             }

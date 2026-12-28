@@ -21,19 +21,19 @@ public const EXPECT_BYTES: u8 = 2u8;
 // -----------------------------------------------------------------------------
 
 machine segment_valid(
-    seg: @[u8]
+    segment: @[u8]
 ) -> bool8 {
-    let outcome: bool8 = match (seg.length == 0u64) {
+    let outcome: bool8 = match (segment.length == 0u64) {
         true -> false,
         false -> {
-            match (seg.length == 1u64) {
+            match (segment.length == 1u64) {
                 true -> {
-                    seg[0u64] != 46u8
+                    segment[0u64] != 46u8
                 },
                 false -> {
-                    match (seg.length == 2u64) {
+                    match (segment.length == 2u64) {
                         true -> {
-                            seg[0u64] != 46u8 || seg[1u64] != 46u8
+                            segment[0u64] != 46u8 || segment[1u64] != 46u8
                         },
                         false -> true
                     }
@@ -171,14 +171,14 @@ machine bytes_eq_loop(
 
 machine copy_bytes_loop(
     destination: @mutable [u8],
-    dst_offset: u64,
+    destination_offset: u64,
     source: @[u8],
     byte_index: u64
 )
-    requires byte_index <= source.length && dst_offset <= destination.length && source.length <= destination.length - dst_offset
+    requires byte_index <= source.length && destination_offset <= destination.length && source.length <= destination.length - destination_offset
     terminates by source.length - byte_index
 {
-    copy_words(@mutable destination[dst_offset..dst_offset + source.length], source, byte_index)
+    copy_words(@mutable destination[destination_offset..destination_offset + source.length], source, byte_index)
 
     machine copy_words(
         out: @mutable [u8],
@@ -319,10 +319,10 @@ machine find_best_remap_loop(
 machine write_prefixed_path(
     prefix: @[u8],
     suffix: @[u8],
-    out: @mutable [u8]
+    output_bytes: @mutable [u8]
 ) -> RemapResult
-    requires out.length <= 1048576u64
-    ensures result.out_len <= out.length
+    requires output_bytes.length <= 1048576u64
+    ensures result.out_len <= output_bytes.length
 {
     let outcome: RemapResult = match (validate_logical_directory_path(prefix) && suffix.length >= 1u64 && scan_tail_segments(suffix, 0u64, 0u64)) {
         false -> RemapResult { ok: false, out_len: 0u64 },
@@ -330,14 +330,14 @@ machine write_prefixed_path(
             let is_root_to: bool8 = prefix.length == 1u64 && prefix[0u64] == 47u8;
             match (is_root_to) {
                 true -> {
-                    match (1u64 <= out.length) {
+                    match (1u64 <= output_bytes.length) {
                         false -> RemapResult { ok: false, out_len: 0u64 },
                         true -> {
-                            match (suffix.length <= out.length - 1u64) {
+                            match (suffix.length <= output_bytes.length - 1u64) {
                                 false -> RemapResult { ok: false, out_len: 0u64 },
                                 true -> {
-                                    out[0u64] = 47u8;
-                                    copy_bytes_loop(out, 1u64, suffix, 0u64);
+                                    output_bytes[0u64] = 47u8;
+                                    copy_bytes_loop(output_bytes, 1u64, suffix, 0u64);
                                     let total: u64 = 1u64 + suffix.length;
                                     RemapResult { ok: true, out_len: total }
                                 }
@@ -346,16 +346,16 @@ machine write_prefixed_path(
                     }
                 },
                 false -> {
-                    match (prefix.length < out.length) {
+                    match (prefix.length < output_bytes.length) {
                         false -> RemapResult { ok: false, out_len: 0u64 },
                         true -> {
                             let slash_end: u64 = prefix.length + 1u64;
-                            match (suffix.length <= out.length - slash_end) {
+                            match (suffix.length <= output_bytes.length - slash_end) {
                                 false -> RemapResult { ok: false, out_len: 0u64 },
                                 true -> {
-                                    copy_bytes_loop(out, 0u64, prefix, 0u64);
-                                    out[prefix.length] = 47u8;
-                                    copy_bytes_loop(out, slash_end, suffix, 0u64);
+                                    copy_bytes_loop(output_bytes, 0u64, prefix, 0u64);
+                                    output_bytes[prefix.length] = 47u8;
+                                    copy_bytes_loop(output_bytes, slash_end, suffix, 0u64);
                                     let total: u64 = slash_end + suffix.length;
                                     RemapResult { ok: true, out_len: total }
                                 }
@@ -373,10 +373,10 @@ public machine remap_logical_program_path(
     path: @[u8],
     rules: @[RemapRule],
     rule_pool: @[u8],
-    out: @mutable [u8]
+    output_bytes: @mutable [u8]
 ) -> RemapResult
-    requires path.length <= 1048576u64 && out.length <= 1048576u64
-    ensures result.out_len <= out.length
+    requires path.length <= 1048576u64 && output_bytes.length <= 1048576u64
+    ensures result.out_len <= output_bytes.length
 {
     let outcome: RemapResult = match (validate_logical_program_path(path)) {
         false -> RemapResult { ok: false, out_len: 0u64 },
@@ -395,10 +395,10 @@ public machine remap_logical_program_path(
                 false -> {
                     match (!best.matched) {
                         true -> {
-                            match (path.length <= out.length) {
+                            match (path.length <= output_bytes.length) {
                                 false -> RemapResult { ok: false, out_len: 0u64 },
                                 true -> {
-                                    copy_bytes_loop(out, 0u64, path, 0u64);
+                                    copy_bytes_loop(output_bytes, 0u64, path, 0u64);
                                     RemapResult { ok: true, out_len: path.length }
                                 }
                             }
@@ -406,7 +406,12 @@ public machine remap_logical_program_path(
                         false -> {
                             match (best.best_to_start <= best.best_to_end && best.best_to_end <= rule_pool.length && best.best_suffix_start <= path.length) {
                                 false -> RemapResult { ok: false, out_len: 0u64 },
-                                true -> write_prefixed_path(@rule_pool[best.best_to_start..best.best_to_end], @path[best.best_suffix_start..path.length], out)
+                                true ->
+                                    write_prefixed_path(
+                                        @rule_pool[best.best_to_start..best.best_to_end],
+                                        @path[best.best_suffix_start..path.length],
+                                        output_bytes
+                                    )
                             }
                         }
                     }
@@ -537,31 +542,31 @@ machine lookup_grant(
             match (first.path_start <= first.path_end && first.path_end <= pool.length) {
                 false -> TableLookup { found: false, index: 0u64 },
                 true -> {
-                    let first_ord: i32 = cmp_bytes(@pool[first.path_start..first.path_end], path, 0u64);
-                    match (first_ord == 0i32) {
+                    let first_comparison: i32 = cmp_bytes(@pool[first.path_start..first.path_end], path, 0u64);
+                    match (first_comparison == 0i32) {
                         true -> TableLookup { found: true, index: 0u64 },
                         false -> {
-                            match (first_ord > 0i32) {
+                            match (first_comparison > 0i32) {
                                 true -> TableLookup { found: false, index: 0u64 },
                                 false -> {
-                                    let last_idx: u64 = count - 1u64;
-                                    match (last_idx == 0u64) {
+                                    let last_index: u64 = count - 1u64;
+                                    match (last_index == 0u64) {
                                         true -> TableLookup { found: false, index: 1u64 },
                                         false -> {
-                                            let last: LaunchGrantRow = rows[last_idx];
+                                            let last: LaunchGrantRow = rows[last_index];
                                             match (last.path_start <= last.path_end && last.path_end <= pool.length) {
-                                                false -> TableLookup { found: false, index: last_idx },
+                                                false -> TableLookup { found: false, index: last_index },
                                                 true -> {
-                                                    let last_ord: i32 = cmp_bytes(@pool[last.path_start..last.path_end], path, 0u64);
-                                                    match (last_ord == 0i32) {
-                                                        true -> TableLookup { found: true, index: last_idx },
+                                                    let last_comparison: i32 = cmp_bytes(@pool[last.path_start..last.path_end], path, 0u64);
+                                                    match (last_comparison == 0i32) {
+                                                        true -> TableLookup { found: true, index: last_index },
                                                         false -> {
-                                                            match (last_ord < 0i32) {
+                                                            match (last_comparison < 0i32) {
                                                                 true -> TableLookup { found: false, index: count },
                                                                 false -> {
-                                                                    match (last_idx == 1u64) {
+                                                                    match (last_index == 1u64) {
                                                                         true -> TableLookup { found: false, index: 1u64 },
-                                                                        false -> bsearch_grants(rows, pool, 1u64, last_idx, path)
+                                                                        false -> bsearch_grants(rows, pool, 1u64, last_index, path)
                                                                     }
                                                                 }
                                                             }
@@ -584,18 +589,18 @@ machine lookup_grant(
 
 machine shift_grants_right(
     rows: @mutable [LaunchGrantRow],
-    dst_index: u64,
+    destination_index: u64,
     stop_index: u64
 )
-    requires stop_index <= dst_index && dst_index < rows.length
-    terminates by dst_index - stop_index
+    requires stop_index <= destination_index && destination_index < rows.length
+    terminates by destination_index - stop_index
 {
-    match (dst_index == stop_index) {
+    match (destination_index == stop_index) {
         true -> {},
         false -> {
-            let prev: u64 = dst_index - 1u64;
-            rows[dst_index] = rows[prev];
-            shift_grants_right(rows, prev, stop_index)
+            let previous_index: u64 = destination_index - 1u64;
+            rows[destination_index] = rows[previous_index];
+            shift_grants_right(rows, previous_index, stop_index)
         }
     };
 }
@@ -620,11 +625,15 @@ machine grants_table_valid(
                     match (index == 0u64) {
                         true -> grants_table_valid(rows, count, pool, pool_limit, index + 1u64),
                         false -> {
-                            let prev: LaunchGrantRow = rows[index - 1u64];
-                            match (prev.path_start <= prev.path_end && prev.path_end <= pool_limit) {
+                            let previous_launch_grant_row: LaunchGrantRow = rows[index - 1u64];
+                            match (previous_launch_grant_row.path_start <= previous_launch_grant_row.path_end && previous_launch_grant_row.path_end <= pool_limit) {
                                 false -> false,
                                 true -> {
-                                    let ord: i32 = cmp_bytes(@pool[prev.path_start..prev.path_end], @pool[current.path_start..current.path_end], 0u64);
+                                    let ord: i32 = cmp_bytes(
+                                        @pool[previous_launch_grant_row.path_start..previous_launch_grant_row.path_end],
+                                        @pool[current.path_start..current.path_end],
+                                        0u64
+                                    );
                                     match (ord < 0i32) {
                                         false -> false,
                                         true -> grants_table_valid(rows, count, pool, pool_limit, index + 1u64)

@@ -127,8 +127,8 @@ mod tests {
 
     #[test]
     fn shared_prefix_checkpoint_reuses_prefix_and_rejects_popped_sibling_premise() {
-        let m1 = MachineId::new(1).unwrap();
-        let module = TerminalModule::for_entry(m1);
+        let machine_1 = MachineId::new(1).unwrap();
+        let module = TerminalModule::for_entry(machine_1);
         let a = u64_var(1);
         let b = u64_var(2);
         let a_ge_2 = ge(a.clone(), u64_lit(2));
@@ -137,7 +137,7 @@ mod tests {
 
         // Positive: growing prefix [a >= 2] -> [a >= 2, a - 1 >= 1] -> [a >= 2, a - 1 >= 1, b >= 1]
         let positive = ClauseApplications {
-            diagnostic: m1,
+            diagnostic: machine_1,
             inputs: vec![u64_decl(1), u64_decl(2)],
             places: Vec::new(),
             result: TerminalMachineResult::Unit,
@@ -167,7 +167,7 @@ mod tests {
 
         // Negative twin: sibling call drops `b >= 1` from its premises and must not reuse it.
         let sibling_missing_premise = ClauseApplications {
-            diagnostic: m1,
+            diagnostic: machine_1,
             inputs: vec![u64_decl(1), u64_decl(2)],
             places: Vec::new(),
             result: TerminalMachineResult::Unit,
@@ -194,13 +194,13 @@ mod tests {
 
     #[test]
     fn shared_prefix_checkpoint_respects_completion_phase() {
-        let m1 = MachineId::new(1).unwrap();
-        let module = TerminalModule::for_entry(m1);
+        let machine_1 = MachineId::new(1).unwrap();
+        let module = TerminalModule::for_entry(machine_1);
         let result = u64_var(2);
         let result_ge_1 = ge(result.clone(), u64_lit(1));
 
         let mismatched_phase = ClauseApplications {
-            diagnostic: m1,
+            diagnostic: machine_1,
             inputs: vec![u64_decl(1)],
             places: Vec::new(),
             result: TerminalMachineResult::Scalar(u64_decl(2)),

@@ -14,7 +14,7 @@ In-memory bundled package review store logic matching
 Zero `terminates?`: every loop carries an explicit proved termination measure.
 */
 
-use {wire}/hashes/sha256.omg as sha;
+use {wire}/hashes/sha256.omg;
 
 public const PURPOSE_PRODUCT: u8 = 1u8;
 public const PURPOSE_BUILD: u8 = 2u8;
@@ -210,37 +210,37 @@ machine digest32_eq(
 // ---------------------------------------------------------------------------
 
 machine domain_sha256_init(
-    handle: @mutable |sha|::Sha256,
+    handle: @mutable |sha256|::Sha256,
     domain: @[u8]
 ) {
-    |sha|::sha256_init(handle);
+    |sha256|::sha256_init(handle);
     mutable len_buf: [u8; 8];
     put_u64_le(@mutable len_buf[..], 0u64, domain.length);
-    |sha|::sha256_update(handle, @len_buf[..]);
-    |sha|::sha256_update(handle, domain);
+    |sha256|::sha256_update(handle, @len_buf[..]);
+    |sha256|::sha256_update(handle, domain);
 }
 
 machine domain_sha256_update_bytes(
-    handle: @mutable |sha|::Sha256,
+    handle: @mutable |sha256|::Sha256,
     bytes: @[u8]
 ) {
     mutable len_buf: [u8; 8];
     put_u64_le(@mutable len_buf[..], 0u64, bytes.length);
-    |sha|::sha256_update(handle, @len_buf[..]);
-    |sha|::sha256_update(handle, bytes);
+    |sha256|::sha256_update(handle, @len_buf[..]);
+    |sha256|::sha256_update(handle, bytes);
 }
 
 machine domain_sha256_update_u64(
-    handle: @mutable |sha|::Sha256,
+    handle: @mutable |sha256|::Sha256,
     value: u64
 ) {
     mutable buffer: [u8; 8];
     put_u64_le(@mutable buffer[..], 0u64, value);
-    |sha|::sha256_update(handle, @buffer[..]);
+    |sha256|::sha256_update(handle, @buffer[..]);
 }
 
 machine domain_sha256_update_bool(
-    handle: @mutable |sha|::Sha256,
+    handle: @mutable |sha256|::Sha256,
     value: bool8
 ) {
     mutable buffer: [u8; 1];
@@ -248,27 +248,27 @@ machine domain_sha256_update_bool(
         true -> 1u8,
         false -> 0u8
     };
-    |sha|::sha256_update(handle, @buffer[..]);
+    |sha256|::sha256_update(handle, @buffer[..]);
 }
 
 // Mirrors `bundled_review_store.rs::compilation_inputs_digest`.
 public machine review_inputs_digest(
-    handle: @mutable |sha|::Sha256,
+    handle: @mutable |sha256|::Sha256,
     encoded_inputs: @[u8]
 ) -> [u8; 32] {
     domain_sha256_init(handle, "omega-bundled-review-compilation-inputs-v1");
     domain_sha256_update_bytes(handle, encoded_inputs);
-    |sha|::sha256_finalize(handle)
+    |sha256|::sha256_finalize(handle)
 }
 
 // Mirrors `bundled_review_store.rs::evaluated_build_product_digest`.
 public machine review_evaluated_digest(
-    handle: @mutable |sha|::Sha256,
+    handle: @mutable |sha256|::Sha256,
     encoded_evaluated: @[u8]
 ) -> [u8; 32] {
     domain_sha256_init(handle, "omega-bundled-review-evaluated-build-v1");
     domain_sha256_update_bytes(handle, encoded_evaluated);
-    |sha|::sha256_finalize(handle)
+    |sha256|::sha256_finalize(handle)
 }
 
 // ---------------------------------------------------------------------------
@@ -287,7 +287,7 @@ public machine is_eligible_bundled_review_evaluated(
 
 // Mirrors `bundled_review_store.rs::compute_review_store_key`.
 public machine compute_review_store_key(
-    handle: @mutable |sha|::Sha256,
+    handle: @mutable |sha256|::Sha256,
     inputs: @ReviewKeyInputs,
     toolchain_root: @[u8],
     package_name: @[u8],
@@ -326,7 +326,7 @@ public machine compute_review_store_key(
             };
             domain_sha256_update_bytes(handle, @inputs.inputs_digest[..]);
             domain_sha256_update_bytes(handle, @inputs.evaluated_digest[..]);
-            let key: [u8; 32] = |sha|::sha256_finalize(handle);
+            let key: [u8; 32] = |sha256|::sha256_finalize(handle);
             ReviewKeyResult { eligible: true, key: key }
         }
     };
@@ -437,8 +437,8 @@ public machine retained_review_lookup_slice(
                 policy_commitment: zero
             },
         false -> {
-            let last_idx: u64 = count - 1u64;
-            let last_cmp: i8 = digest32_cmp(@slots[last_idx].key, key);
+            let last_index: u64 = count - 1u64;
+            let last_cmp: i8 = digest32_cmp(@slots[last_index].key, key);
             match last_cmp < 0i8 {
                 true -> RetainedLookupResult {
                         found: false,
@@ -450,17 +450,17 @@ public machine retained_review_lookup_slice(
                 false ->
                     match last_cmp == 0i8 {
                         true -> {
-                            let slot: RetainedReviewSlot = slots[last_idx];
+                            let slot: RetainedReviewSlot = slots[last_index];
                             RetainedLookupResult {
                                 found: true,
-                                slot_index: last_idx,
+                                slot_index: last_index,
                                 record_handle: slot.record_handle,
                                 policy_bytes: slot.policy_bytes,
                                 policy_commitment: slot.policy_commitment
                             }
                         },
                         false ->
-                            match last_idx == 0u64 {
+                            match last_index == 0u64 {
                                 true ->
                                     RetainedLookupResult {
                                         found: false,
@@ -483,17 +483,17 @@ public machine retained_review_lookup_slice(
                                         false ->
                                             match first_cmp == 0i8 {
                                                 true -> {
-                                                    let s0: RetainedReviewSlot = slots[0u64];
+                                                    let retained_review_slot: RetainedReviewSlot = slots[0u64];
                                                     RetainedLookupResult {
                                                         found: true,
                                                         slot_index: 0u64,
-                                                        record_handle: s0.record_handle,
-                                                        policy_bytes: s0.policy_bytes,
-                                                        policy_commitment: s0.policy_commitment
+                                                        record_handle: retained_review_slot.record_handle,
+                                                        policy_bytes: retained_review_slot.policy_bytes,
+                                                        policy_commitment: retained_review_slot.policy_commitment
                                                     }
                                                 },
                                                 false ->
-                                                    match last_idx == 1u64 {
+                                                    match last_index == 1u64 {
                                                         true ->
                                                             RetainedLookupResult {
                                                                 found: false,
@@ -502,7 +502,7 @@ public machine retained_review_lookup_slice(
                                                                 policy_bytes: 0u64,
                                                                 policy_commitment: zero
                                                             },
-                                                        false -> bsearch(slots, key, 1u64, last_idx - 1u64)
+                                                        false -> bsearch(slots, key, 1u64, last_index - 1u64)
                                                     }
                                             }
                                     }
@@ -855,8 +855,8 @@ public machine retained_review_merge_sorted_slice(
             false ->
                 match dirty {
                     true -> {
-                        let final_len: u64 = retained_review_compact_in_place(destination, byte_length);
-                        RetainedInsertResult { status: REVIEW_STORE_OK, count: final_len }
+                        let final_length: u64 = retained_review_compact_in_place(destination, byte_length);
+                        RetainedInsertResult { status: REVIEW_STORE_OK, count: final_length }
                     },
                     false -> RetainedInsertResult { status: REVIEW_STORE_OK, count: byte_length }
                 },

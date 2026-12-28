@@ -312,15 +312,15 @@ public machine rejoin_executed_build_entry(
                 matched_index: 0u64
             },
         false -> {
-            let scan_res: EntryRejoinResult = scan_candidates(entry, candidates, 0u64, false, 0u64, 0u64);
-            match scan_res.status != REJOIN_OK {
-                true -> scan_res,
+            let scan_result: EntryRejoinResult = scan_candidates(entry, candidates, 0u64, false, 0u64, 0u64);
+            match scan_result.status != REJOIN_OK {
+                true -> scan_result,
                 false -> {
-                    let matched: ExecutedEntryCandidate = candidates[scan_res.matched_index];
+                    let matched: ExecutedEntryCandidate = candidates[scan_result.matched_index];
                     let toolchain_default: bool8 = entry.source.origin == SOURCE_ORIGIN_TOOLCHAIN && entry.source.is_default_build_path && !entry.source.has_package_identity
                         && entry.source.dependency_scope == DEP_SCOPE_BUILD;
                     match toolchain_default {
-                        true -> scan_res,
+                        true -> scan_result,
                         false -> {
                             let same_owner: bool8 = matched.source.has_package_identity == entry.source.has_package_identity && (!entry.source.has_package_identity
                                 || matched.source.package_identity_hash == entry.source.package_identity_hash);
@@ -328,7 +328,7 @@ public machine rejoin_executed_build_entry(
                             let admitted: bool8 = matched.source_is_selected && matched.source.origin != SOURCE_ORIGIN_TOOLCHAIN && matched.source.dependency_scope == DEP_SCOPE_BUILD
                                 && requested;
                             match admitted {
-                                true -> scan_res,
+                                true -> scan_result,
                                 false -> EntryRejoinResult {
                                         status: REJOIN_ERR_OUTSIDE_ADMITTED_BUILD_SOURCES,
                                         matched_id: 0u64,

@@ -73,17 +73,17 @@ machine proven_fact(
     slot: u64,
     value: |syntax|::PageHandle
 ) -> bool8 {
-    let id: u64 = value.arena_index as u64;
+    let value_index: u64 = value.arena_index as u64;
     let outcome: bool8 = match {
-        value.generation != roots.tables.text.sources[0].generation || id == 0 || id > roots.tables.expressions.count || id > roots.tables.expressions.nodes.length ->
+        value.generation != roots.tables.text.sources[0].generation || value_index == 0 || value_index > roots.tables.expressions.count || value_index > roots.tables.expressions.nodes.length ->
             false,
         _ ->
-            match |values|::expr_nodes_get(@roots.tables.expressions, id - 1) {
+            match |values|::expr_nodes_get(@roots.tables.expressions, value_index - 1) {
                 |values|::ExpressionNode::Boolean { value as literal } -> literal,
                 _ ->
                     slot < fact_values.length && fact_values[slot].arena_index == value.arena_index && fact_values[slot].generation == value.generation
-                        && id <= expr_types.length && |types|::is_boolean_type(pool, expr_types[id - 1]) && id <= expr_const.length && expr_const[id - 1].kind == |preparation|::CONST_BOOL
-                        && expr_const[id - 1].bool_val
+                        && value_index <= expr_types.length && |types|::is_boolean_type(pool, expr_types[value_index - 1]) && value_index <= expr_const.length
+                        && expr_const[value_index - 1].kind == |preparation|::CONST_BOOL && expr_const[value_index - 1].bool_val
             }
     };
     outcome

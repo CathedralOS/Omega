@@ -353,8 +353,8 @@ machine admit_prepared(
     let outcome: ClosedTransitionResult = match module_entry.has_load_account {
         true -> {
             mutable acct: LoadAccount = module_entry.load_account;
-            let st: u8 = load_account_charge(@mutable acct, prep_units);
-            match st == LOAD_OK && module_entry.prep_ok {
+            let load_account_charge_status: u8 = load_account_charge(@mutable acct, prep_units);
+            match load_account_charge_status == LOAD_OK && module_entry.prep_ok {
                 true ->
                     ClosedTransitionResult {
                         status: CLOSED_OK,
@@ -688,7 +688,7 @@ machine direct_provider_candidates_valid(
 public machine direct_suspension_graph_admits_waits(
     globals: DirectGraphGlobals,
     machines: @[DirectGraphMachineRow],
-    ops: @[DirectGraphOpRow],
+    operations: @[DirectGraphOpRow],
     plans: @[SuspensionPlanRow],
     sites: @[SuspensionPlanRow],
     waits: @[BuildCallSite],
@@ -700,7 +700,7 @@ public machine direct_suspension_graph_admits_waits(
     direct_suspension_graph_admits_waits_with_tables(
         globals,
         machines,
-        ops,
+        operations,
         plans,
         sites,
         waits,
@@ -815,11 +815,11 @@ public machine direct_suspension_graph_admits_waits_with_tables(
                                             false -> walk_ops(machines, machine_row, ops, plans, sites, waits, covered, op_pos + 1u64, op_end, wait_idx)
                                         },
                                     false -> {
-                                        let callee_idx: u64 = bsearch_direct_machine(machines, operation.direct_or_boundary_id, 0u64, machines.length);
-                                        match callee_idx >= machines.length {
+                                        let callee_index: u64 = bsearch_direct_machine(machines, operation.direct_or_boundary_id, 0u64, machines.length);
+                                        match callee_index >= machines.length {
                                             true -> fail,
                                             false -> {
-                                                let callee_suspends: bool8 = machines[callee_idx].published_may_suspend;
+                                                let callee_suspends: bool8 = machines[callee_index].published_may_suspend;
                                                 match callee_suspends != operation.has_suspension_crossing {
                                                     true -> fail,
                                                     false ->
@@ -932,7 +932,7 @@ public machine direct_suspension_graph_admits_waits_with_tables(
                 match !bad_flags && machine_entry.op_start <= ops.length && machine_entry.op_len <= ops.length - machine_entry.op_start {
                     false -> DirectWalkState { ok: false, next_wait_idx: wait_idx },
                     true -> {
-                        let st: DirectWalkState = walk_ops(
+                        let direct_walk_state: DirectWalkState = walk_ops(
                             machines,
                             machine_entry,
                             ops,
@@ -944,9 +944,9 @@ public machine direct_suspension_graph_admits_waits_with_tables(
                             machine_entry.op_start + machine_entry.op_len,
                             wait_idx
                         );
-                        match !st.ok {
-                            true -> st,
-                            false -> walk_machines(machines, ops, plans, sites, waits, covered, m_idx + 1u64, st.next_wait_idx)
+                        match !direct_walk_state.ok {
+                            true -> direct_walk_state,
+                            false -> walk_machines(machines, ops, plans, sites, waits, covered, m_idx + 1u64, direct_walk_state.next_wait_idx)
                         }
                     }
                 }

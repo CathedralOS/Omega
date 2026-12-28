@@ -1,8 +1,8 @@
 // Private callback slot identity validation and boundary callback capacity constants.
 // Mirrors `source-rust/subsystems/compiler/psi/identities/applications/src/callback_declarations.rs` 1:1.
 
-use {wire}/hashes/digest_encoder.omg as dde;
-use conformance_identity.omg as ci;
+use {wire}/hashes/digest_encoder.omg;
+use conformance_identity.omg;
 use {omega}/language/core/collections/byte_observation.omg as byte_obs;
 
 public const BOUNDARY_NATIVE_PARAMETER_CAPACITY: u64 = 32u64;
@@ -31,22 +31,25 @@ machine commitment_eq(
 }
 
 public machine private_callback_slot_validate(
-    enc: @mutable |dde|::DomainDigestEncoder,
-    declaration_len: u64,
-    trait_len: u64,
-    semantic_len: u64,
-    layout_len: u64,
-    requirement_len: u64,
+    domain_digest_encoder: @mutable |digest_encoder|::DomainDigestEncoder,
+    declaration_length: u64,
+    trait_length: u64,
+    semantic_length: u64,
+    layout_length: u64,
+    requirement_length: u64,
     report_fingerprint: u64,
     commitment: [u8; 32],
     application_encoding: @[u8]
 ) -> bool8 {
-    let complete: bool8 = declaration_len > 0u64 && trait_len > 0u64 && semantic_len > 0u64 && layout_len > 0u64 && requirement_len > 0u64 && !commitment_is_zero(commitment)
-        && application_encoding.length > 0u64;
+    let complete: bool8 = declaration_length > 0u64 && trait_length > 0u64 && semantic_length > 0u64 && layout_length > 0u64 && requirement_length > 0u64
+        && !commitment_is_zero(commitment) && application_encoding.length > 0u64;
     let outcome: bool8 = match complete {
         false -> false,
         true -> {
-            let computed: |ci|::SourceIdentityCommitments = |ci|::source_identity_commitments(enc, application_encoding);
+            let computed: |conformance_identity|::SourceIdentityCommitments = |conformance_identity|::source_identity_commitments(
+                domain_digest_encoder,
+                application_encoding
+            );
             computed.report_fingerprint == report_fingerprint && commitment_eq(computed.commitment, commitment)
         }
     };

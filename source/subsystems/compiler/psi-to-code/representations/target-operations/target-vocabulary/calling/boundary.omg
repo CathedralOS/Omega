@@ -4,10 +4,10 @@ use {native_machine_forms}/entry.omg as entry_contract;
 // foreign/system-call realizations.
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/representations/target-operations/target-vocabulary/src/calling/boundary/{boundary.rs, execution.rs, realizations.rs}` 1:1.
 
-use {wire}/hashes/digest_encoder.omg as de;
-use {backend_target}/target_profile.omg as tp;
-use {backend_target}/image/component_locator.omg as cl;
-use {function_identity}/function_identity.omg as fi;
+use {wire}/hashes/digest_encoder.omg;
+use {backend_target}/target_profile.omg;
+use {backend_target}/image/component_locator.omg;
+use {function_identity}/function_identity.omg;
 use {native_machine_forms}/arithmetic.omg as arith;
 use operations.omg as ops;
 use calling/calling.omg as callv;
@@ -764,11 +764,11 @@ public machine ieee_float_op_signature_matches(
     let outcome: bool8 = match ieee_float_op_ordinal(operation) >= IEEE_FLOAT_ARITH_OP_COUNT || format > FLOAT_FMT_BINARY64 {
         true -> false,
         false -> {
-            let expected_op: ScalarTypeDesc = ieee_float_op_operand_type(operation, format);
+            let expected_operand_type: ScalarTypeDesc = ieee_float_op_operand_type(operation, format);
             let expected_res: ScalarTypeDesc = ieee_float_op_result_type(operation, format);
             match parameters.length != ieee_float_op_operand_count(operation) || !scalar_type_eq(result, expected_res) {
                 true -> false,
-                false -> all_match(parameters, expected_op, 0u64)
+                false -> all_match(parameters, expected_operand_type, 0u64)
             }
         }
     };
@@ -850,7 +850,7 @@ public machine conventional_atomic_once_layout(
                 true -> field_align,
                 false -> 4u16
             };
-            let payload_off: u32 = match field_bytes > 4u32 {
+            let payload_offset: u32 = match field_bytes > 4u32 {
                 true -> field_bytes,
                 false -> 4u32
             };
@@ -865,7 +865,7 @@ public machine conventional_atomic_once_layout(
                 tag_byte_offset: 0u32,
                 tag_byte_size: 4u32,
                 tag_alignment: 4u16,
-                payload_byte_offset: payload_off,
+                payload_byte_offset: payload_offset,
                 payload_byte_size: field_bytes,
                 payload_alignment: field_align
             }
@@ -876,41 +876,41 @@ public machine conventional_atomic_once_layout(
 
 // Mirrors `HostedExitProcessI32Realization::supports_target`.
 public machine hosted_exit_process_supports_target(
-    target: |tp|::NativeTarget
+    target: |target_profile|::NativeTarget
 ) -> bool8 {
-    |tp|::hosted_intrinsic_bundle_from_native_target(target) != |tp|::BUNDLE_NONE
+    |target_profile|::hosted_intrinsic_bundle_from_native_target(target) != |target_profile|::BUNDLE_NONE
 }
 
 // Mirrors `HostedWriteByteI32Realization::supports_target`.
 public machine hosted_write_byte_supports_target(
-    target: |tp|::NativeTarget
+    target: |target_profile|::NativeTarget
 ) -> bool8 {
-    |tp|::hosted_intrinsic_bundle_from_native_target(target) != |tp|::BUNDLE_NONE
+    |target_profile|::hosted_intrinsic_bundle_from_native_target(target) != |target_profile|::BUNDLE_NONE
 }
 
 // Mirrors `NearestIeeeFloatArithmeticRealization::supports_target`.
 public machine nearest_ieee_float_supports_target(
     realization: NearestIeeeFloatRealization,
-    target: |tp|::NativeTarget
+    target: |target_profile|::NativeTarget
 ) -> bool8 {
     let outcome: bool8 = match ieee_float_op_ordinal(realization.op) >= IEEE_FLOAT_ARITH_OP_COUNT || realization.format > FLOAT_FMT_BINARY64 {
         true -> false,
         false -> {
-            let op_kind: u8 = realization.op.kind;
+            let operation_kind: u8 = realization.op.kind;
             match !realization.has_x86_scalar_fma {
                 true -> {
-                    match target.architecture == |tp|::ARCH_AARCH64 || target.architecture == |tp|::ARCH_ALPHA || target.architecture == |tp|::ARCH_RISCV64 {
+                    match target.architecture == |target_profile|::ARCH_AARCH64 || target.architecture == |target_profile|::ARCH_ALPHA || target.architecture == |target_profile|::ARCH_RISCV64 {
                         true -> true,
                         false -> {
-                            match target.architecture == |tp|::ARCH_X86_64 {
+                            match target.architecture == |target_profile|::ARCH_X86_64 {
                                 true -> {
-                                    op_kind != FOP_FUSED_MULTIPLY_ADD && op_kind != FOP_DIRECTED_FUSED_MULTIPLY_ADD
+                                    operation_kind != FOP_FUSED_MULTIPLY_ADD && operation_kind != FOP_DIRECTED_FUSED_MULTIPLY_ADD
                                 },
                                 false -> {
-                                    match target.architecture == |tp|::ARCH_WASM32 || target.architecture == |tp|::ARCH_WASM64 {
+                                    match target.architecture == |target_profile|::ARCH_WASM32 || target.architecture == |target_profile|::ARCH_WASM64 {
                                         true -> {
-                                            op_kind != FOP_FUSED_MULTIPLY_ADD && op_kind != FOP_DIRECTED_FUSED_MULTIPLY_ADD && op_kind != FOP_DIRECTED_BINARY
-                                                && op_kind != FOP_DIRECTED_SQUARE_ROOT
+                                            operation_kind != FOP_FUSED_MULTIPLY_ADD && operation_kind != FOP_DIRECTED_FUSED_MULTIPLY_ADD && operation_kind != FOP_DIRECTED_BINARY
+                                                && operation_kind != FOP_DIRECTED_SQUARE_ROOT
                                         },
                                         false -> false
                                     }
@@ -920,10 +920,10 @@ public machine nearest_ieee_float_supports_target(
                     }
                 },
                 false -> {
-                    match target.architecture == |tp|::ARCH_X86_64 && op_kind == FOP_FUSED_MULTIPLY_ADD {
+                    match target.architecture == |target_profile|::ARCH_X86_64 && operation_kind == FOP_FUSED_MULTIPLY_ADD {
                         true -> {
-                            |tp|::profile_has_native_realization(realization.x86_fma_profile) && |tp|::native_target_eq(
-                                |tp|::profile_native_target(realization.x86_fma_profile, target),
+                            |target_profile|::profile_has_native_realization(realization.x86_fma_profile) && |target_profile|::native_target_eq(
+                                |target_profile|::profile_native_target(realization.x86_fma_profile, target),
                                 target
                             )
                         },
@@ -959,12 +959,12 @@ public machine compiler_import_process_exit(
 
 // Mirrors `CompilerImport::process_exit_for_target` (`#16042`).
 public machine compiler_import_process_exit_for_target(
-    target: |tp|::NativeTarget
+    target: |target_profile|::NativeTarget
 ) -> u8 {
-    let outcome: u8 = match |tp|::native_target_eq(|tp|::profile_native_target(|tp|::PROFILE_WINDOWS_X64, target), target) {
+    let outcome: u8 = match |target_profile|::native_target_eq(|target_profile|::profile_native_target(|target_profile|::PROFILE_WINDOWS_X64, target), target) {
         true -> COMPILER_IMPORT_WINDOWS_PROCESS_EXIT,
         false ->
-            match |tp|::native_target_eq(|tp|::profile_native_target(|tp|::PROFILE_WINDOWS_ARM64, target), target) {
+            match |target_profile|::native_target_eq(|target_profile|::profile_native_target(|target_profile|::PROFILE_WINDOWS_ARM64, target), target) {
                 true -> COMPILER_IMPORT_WINDOWS_ARM64_PROCESS_EXIT,
                 false -> COMPILER_IMPORT_NONE
             }
@@ -976,9 +976,9 @@ public machine compiler_import_target(
     imp: u8
 ) -> u8 {
     transition imp {
-        0u8 -> |tp|::PROFILE_WINDOWS_X64,
-        1u8 -> |tp|::PROFILE_WINDOWS_ARM64,
-        _ -> |tp|::PROFILE_NONE
+        0u8 -> |target_profile|::PROFILE_WINDOWS_X64,
+        1u8 -> |target_profile|::PROFILE_WINDOWS_ARM64,
+        _ -> |target_profile|::PROFILE_NONE
     }
 }
 
@@ -996,8 +996,8 @@ public machine native_binding_stack_for_requirement(
                 bytes: bytes
             },
         false -> {
-            let slot: |tp|::EntrySlotInfo = |tp|::profile_program_entry_slot(profile);
-            match slot.exists && slot.schema == |tp|::ENTRY_SCHEMA_HOSTED_APP {
+            let slot: |target_profile|::EntrySlotInfo = |target_profile|::profile_program_entry_slot(profile);
+            match slot.exists && slot.schema == |target_profile|::ENTRY_SCHEMA_HOSTED_APP {
                 true -> NativeBindingStack {
                         valid: true,
                         kind: STACK_HOSTED,
@@ -1027,8 +1027,8 @@ public machine native_binding_stack_permits(
         false -> {
             match stack.kind == STACK_HOSTED {
                 true -> {
-                    let slot: |tp|::EntrySlotInfo = |tp|::profile_program_entry_slot(profile);
-                    slot.exists && slot.schema == |tp|::ENTRY_SCHEMA_HOSTED_APP
+                    let slot: |target_profile|::EntrySlotInfo = |target_profile|::profile_program_entry_slot(profile);
+                    slot.exists && slot.schema == |target_profile|::ENTRY_SCHEMA_HOSTED_APP
                 },
                 false -> {
                     match stack.kind == STACK_BOUNDED {
@@ -1044,23 +1044,23 @@ public machine native_binding_stack_permits(
 
 // Mirrors `NativeBindingStack::commitment` (exact BLAKE3 domain `omega.native-binding-caller-stack.v1\0`).
 public machine native_binding_stack_commitment(
-    enc: @mutable |de|::DomainDigestEncoder,
+    enc: @mutable |digest_encoder|::DomainDigestEncoder,
     stack: NativeBindingStack
 ) -> [u8; 32] {
-    |de|::dde_init(enc, "omega.native-binding-caller-stack.v1");
-    |de|::dde_byte(enc, 0u8);
+    |digest_encoder|::dde_init(enc, "omega.native-binding-caller-stack.v1");
+    |digest_encoder|::dde_byte(enc, 0u8);
     let outcome: [u8; 32] = match stack.kind == STACK_HOSTED {
         true -> {
-            |de|::dde_byte(enc, 0u8);
-            |de|::dde_finish(enc)
+            |digest_encoder|::dde_byte(enc, 0u8);
+            |digest_encoder|::dde_finish(enc)
         },
         false -> {
-            |de|::dde_byte(enc, 1u8);
-            |de|::dde_raw(enc, @stack.execution.receipt[..]);
-            |de|::dde_raw(enc, @stack.execution.contract[..]);
-            |de|::dde_raw(enc, @stack.execution.calling[..]);
-            |de|::dde_u64(enc, stack.bytes);
-            |de|::dde_finish(enc)
+            |digest_encoder|::dde_byte(enc, 1u8);
+            |digest_encoder|::dde_raw(enc, @stack.execution.receipt[..]);
+            |digest_encoder|::dde_raw(enc, @stack.execution.contract[..]);
+            |digest_encoder|::dde_raw(enc, @stack.execution.calling[..]);
+            |digest_encoder|::dde_u64(enc, stack.bytes);
+            |digest_encoder|::dde_finish(enc)
         }
     };
     outcome
@@ -1068,7 +1068,7 @@ public machine native_binding_stack_commitment(
 
 // Mirrors `TableBindingSource::commitment` (exact BLAKE3 domain `omega.table-call-source.v1\0`).
 public machine table_binding_source_commitment(
-    enc: @mutable |de|::DomainDigestEncoder,
+    enc: @mutable |digest_encoder|::DomainDigestEncoder,
     source_kind: u8,
     provider_contribution_commitment: @[u8; 32],
     stack: NativeBindingStack,
@@ -1077,21 +1077,21 @@ public machine table_binding_source_commitment(
 ) -> [u8; 32] {
     let outcome: [u8; 32] = match source_kind == TABLE_SRC_PROVIDER {
         true -> {
-            |de|::dde_init(enc, "omega.table-call-source.v1");
-            |de|::dde_byte(enc, 0u8);
-            |de|::dde_byte(enc, 0u8);
-            |de|::dde_raw(enc, @provider_contribution_commitment[..]);
-            |de|::dde_finish(enc)
+            |digest_encoder|::dde_init(enc, "omega.table-call-source.v1");
+            |digest_encoder|::dde_byte(enc, 0u8);
+            |digest_encoder|::dde_byte(enc, 0u8);
+            |digest_encoder|::dde_raw(enc, @provider_contribution_commitment[..]);
+            |digest_encoder|::dde_finish(enc)
         },
         false -> {
             let stack_commit: [u8; 32] = native_binding_stack_commitment(enc, stack);
-            |de|::dde_init(enc, "omega.table-call-source.v1");
-            |de|::dde_byte(enc, 0u8);
-            |de|::dde_byte(enc, 1u8);
-            |de|::dde_raw(enc, @stack_commit[..]);
-            |de|::dde_raw(enc, @receipt[..]);
-            |de|::dde_bytes(enc, requirement_identity);
-            |de|::dde_finish(enc)
+            |digest_encoder|::dde_init(enc, "omega.table-call-source.v1");
+            |digest_encoder|::dde_byte(enc, 0u8);
+            |digest_encoder|::dde_byte(enc, 1u8);
+            |digest_encoder|::dde_raw(enc, @stack_commit[..]);
+            |digest_encoder|::dde_raw(enc, @receipt[..]);
+            |digest_encoder|::dde_bytes(enc, requirement_identity);
+            |digest_encoder|::dde_finish(enc)
         }
     };
     outcome
@@ -1201,22 +1201,22 @@ public machine foreign_call_operands_semantic_positions(
 
     machine validate_private(
         offset: ForeignCallOperandsSummary,
-        total_len: u64,
-        priv_idx: @[u64],
+        total_length: u64,
+        priv_index: @[u64],
         index: u64,
-        has_prev: bool8,
-        prev: u64
+        has_previous: bool8,
+        previous: u64
     ) -> bool8
-        requires index <= priv_idx.length
-        terminates by priv_idx.length - index
+        requires index <= priv_index.length
+        terminates by priv_index.length - index
     {
-        let outcome: bool8 = match index < priv_idx.length {
+        let outcome: bool8 = match index < priv_index.length {
             true -> {
-                let entry_index: u64 = priv_idx[index];
+                let entry_index: u64 = priv_index[index];
                 let ord: OptU64 = foreign_call_operands_native_ordinal(offset, entry_index);
-                match (has_prev && prev >= entry_index) || entry_index >= total_len || !ord.some {
+                match (has_previous && previous >= entry_index) || entry_index >= total_length || !ord.some {
                     true -> false,
-                    false -> validate_private(offset, total_len, priv_idx, index + 1u64, true, entry_index)
+                    false -> validate_private(offset, total_length, priv_index, index + 1u64, true, entry_index)
                 }
             },
             false -> true
@@ -1249,24 +1249,24 @@ public machine foreign_call_operands_semantic_positions(
     }
 
     machine fill_positions(
-        total_len: u64,
-        priv_idx: @[u64],
+        total_length: u64,
+        priv_index: @[u64],
         destination: @mutable [u64],
         pi: u64,
         cursor: u64,
         written: u64
     ) -> SemanticPositionsResult
-        requires pi <= priv_idx.length
-        terminates by priv_idx.length - pi
+        requires pi <= priv_index.length
+        terminates by priv_index.length - pi
     {
-        let outcome: SemanticPositionsResult = match pi < priv_idx.length {
+        let outcome: SemanticPositionsResult = match pi < priv_index.length {
             true -> {
-                let skip: u64 = priv_idx[pi];
-                match cursor <= skip && skip < total_len {
+                let skip: u64 = priv_index[pi];
+                match cursor <= skip && skip < total_length {
                     true -> {
                         let range_value: SemanticPositionsResult = fill_range(destination, cursor, skip, written);
                         match range_value.valid {
-                            true -> fill_positions(total_len, priv_idx, destination, pi + 1u64, skip + 1u64, range_value.count),
+                            true -> fill_positions(total_length, priv_index, destination, pi + 1u64, skip + 1u64, range_value.count),
                             false -> SemanticPositionsResult { valid: false, count: range_value.count }
                         }
                     },
@@ -1274,8 +1274,8 @@ public machine foreign_call_operands_semantic_positions(
                 }
             },
             false -> {
-                match cursor <= total_len {
-                    true -> fill_range(destination, cursor, total_len, written),
+                match cursor <= total_length {
+                    true -> fill_range(destination, cursor, total_length, written),
                     false -> SemanticPositionsResult { valid: true, count: written }
                 }
             }
@@ -1307,15 +1307,20 @@ public machine normalized_foreign_external_execution(
 
 // Mirrors `NormalizedForeignCallBinding::has_valid_entry_mechanism` for Component slot verification.
 public machine component_slot_matches_provider(
-    enc: @mutable |de|::DomainDigestEncoder,
-    provider: |fi|::TerminalPsiIdentity,
+    enc: @mutable |digest_encoder|::DomainDigestEncoder,
+    provider: |function_identity|::TerminalPsiIdentity,
     application_commitment: @[u8; 32],
     locator_slot_commitment: @[u8; 32]
 ) -> bool8 {
     let outcome: bool8 = match digest32_is_zero(application_commitment) {
         true -> false,
         false -> {
-            let expected: [u8; 32] = |cl|::component_export_slot(enc, provider.vocabulary_marker, @provider.program_fingerprint, application_commitment);
+            let expected: [u8; 32] = |component_locator|::component_export_slot(
+                enc,
+                provider.vocabulary_marker,
+                @provider.program_fingerprint,
+                application_commitment
+            );
             |entry_contract|::digest32_eq(locator_slot_commitment, @expected)
         }
     };

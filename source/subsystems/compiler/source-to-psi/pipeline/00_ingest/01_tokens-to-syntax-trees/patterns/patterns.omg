@@ -8,21 +8,21 @@
 // - `destructuring_and_local_data/`, `pattern_bindings/`, `pattern_rows/`, `patterns_and_membership/`: pattern subpackages.
 // - `patterns_test.omg`: Psi + native verification suite.
 
-use {psi_tokens}/compact.omg as cm;
+use {psi_tokens}/compact.omg;
 use {syntax_trees_text}/expressions/values.omg;
 use {syntax_trees_text}/storage/relocation.omg;
-use {stage01_destructuring_and_local_data}/destructuring_and_local_data.omg as pat_dld;
+use {stage01_destructuring_and_local_data}/destructuring_and_local_data.omg;
 use {stage01_pattern_bindings}/pattern_bindings.omg as pat_bind;
-use {stage01_patterns_and_membership}/binding_rewrite.omg as pat_mem;
+use {stage01_patterns_and_membership}/binding_rewrite.omg;
 use fields.omg as pat_fields;
-use positional.omg as pat_pos;
+use positional.omg;
 use properties.omg as pat_prop;
 
 public machine pat_opens_proof_output_binding(
     kinds: @[u8],
     opening: u64
 ) -> bool8 {
-    |pat_dld|::opens_proof_output_binding(kinds, opening)
+    |destructuring_and_local_data|::opens_proof_output_binding(kinds, opening)
 }
 
 public machine pat_lookup_single_copied_capture_index(
@@ -33,11 +33,11 @@ public machine pat_lookup_single_copied_capture_index(
     query_gen: u32
 ) -> u32 {
     let captures: [|pat_bind|::CaptureCopyEntry; 1] = [|pat_bind|::CaptureCopyEntry { source_capture: |relocation|::PageHandle { arena_index: source_idx, generation: source_gen }, copied_capture: |relocation|::PageHandle { arena_index: copied_idx, generation: 1u32 } }];
-    let hit: |relocation|::PageHandle = |pat_bind|::lookup_copied_capture(
+    let page_handle: |relocation|::PageHandle = |pat_bind|::lookup_copied_capture(
         @captures[..],
         |relocation|::PageHandle { arena_index: query_idx, generation: query_gen }
     );
-    hit.arena_index
+    page_handle.arena_index
 }
 
 public machine pat_classify_rewrite_expression_action(
@@ -49,7 +49,7 @@ public machine pat_classify_rewrite_expression_action(
     name_matches_binding: bool8,
     binding_is_field_component: bool8
 ) -> u8 {
-    |pat_mem|::classify_rewrite_expression_action(
+    |binding_rewrite|::classify_rewrite_expression_action(
         visible_field_count,
         active_capture_count,
         node_kind,
@@ -62,7 +62,7 @@ public machine pat_classify_rewrite_expression_action(
 
 public machine pat_field_location(
     source_id: u32,
-    written: |cm|::TokenSpan
+    written: |compact|::TokenSpan
 ) -> |relocation|::SyntaxSourceSpan {
     |pat_fields|::location(source_id, written)
 }
@@ -70,28 +70,30 @@ public machine pat_field_location(
 public machine pat_starts_positional_arm(
     kinds: @[u8]
 ) -> bool8 {
-    |pat_pos|::starts_positional_arm(kinds)
+    |positional|::starts_positional_arm(kinds)
 }
 
 public machine pat_parse_positional_pattern(
-    stream: @|cm|::CompactTokenStream,
+    stream: @|compact|::CompactTokenStream,
     source: @[u8],
     start: u64,
     end: u64,
     source_id: u32,
     generation: u32,
     rows: @mutable [|values|::TableMatchField]
-) -> |pat_pos|::PositionalPatternResult
-    requires stream.finished && start <= end && end <= stream.token_len && stream.token_len <= |cm|::COMPACT_MAX_TOKENS {
-    |pat_pos|::parse_positional_pattern(stream, source, start, end, source_id, generation, rows)
+) -> |positional|::PositionalPatternResult
+    requires stream.finished && start <= end && end <= stream.token_len && stream.token_len <= |compact|::COMPACT_MAX_TOKENS
+{
+    |positional|::parse_positional_pattern(stream, source, start, end, source_id, generation, rows)
 }
 
 public machine pat_parse_property_brackets(
-    stream: @|cm|::CompactTokenStream,
+    stream: @|compact|::CompactTokenStream,
     source: @[u8],
     start: u64,
     end: u64
 ) -> |pat_prop|::DataPropertiesResult
-    requires stream.finished && start <= end && end <= stream.token_len && stream.token_len <= |cm|::COMPACT_MAX_TOKENS {
+    requires stream.finished && start <= end && end <= stream.token_len && stream.token_len <= |compact|::COMPACT_MAX_TOKENS
+{
     |pat_prop|::parse_property_brackets(stream, source, start, end)
 }

@@ -5,10 +5,10 @@
 // - `declarations.rs`
 // - `callables.rs`
 
-use authority-review/authority_review.omg as ar;
-use declaration-review/declaration_review.omg as dr;
+use authority-review/authority_review.omg;
+use declaration-review/declaration_review.omg;
 use {system}/virtual_memory/dynamic_buffer.omg;
-use {system}/virtual_memory/virtual_memory.omg as vm;
+use {system}/virtual_memory/virtual_memory.omg;
 
 // Symbol kind tags relevant to `require_declaration_dependencies`.
 public const SYM_KIND_NOMINAL: u8 = 0u8;
@@ -221,19 +221,19 @@ public machine evaluate_dependency_custody(
     requested_exposure: u8,
     symbol_is_valid: bool8,
     symbol_kind: u8,
-    is_fixed_core_decl: bool8,
+    is_fixed_core_declaration: bool8,
     dep_has_package_owner: bool8,
     dep_owner_package: [u8; 32],
     reviewed_package: [u8; 32],
     dep_is_public: bool8,
     dep_in_product_scope: bool8
 ) -> DependencyCustodyVerdict {
-    let outcome: DependencyCustodyVerdict = match symbol_kind > SYM_KIND_CONFORMANCE_PARAMETER || requested_exposure > |dr|::EXPOSURE_PUBLIC_INTERFACE {
+    let outcome: DependencyCustodyVerdict = match symbol_kind > SYM_KIND_CONFORMANCE_PARAMETER || requested_exposure > |declaration_review|::EXPOSURE_PUBLIC_INTERFACE {
         true ->
             DependencyCustodyVerdict {
                 status: DC_ERR_INVALID_INPUT,
                 action: DEP_ACTION_SKIP_NON_NOMINAL,
-                effective_exposure: |dr|::EXPOSURE_PRIVATE_IMPLEMENTATION
+                effective_exposure: |declaration_review|::EXPOSURE_PRIVATE_IMPLEMENTATION
             },
         false ->
             match !owner_in_product && !owner_in_build {
@@ -243,8 +243,8 @@ public machine evaluate_dependency_custody(
                         effective_exposure: requested_exposure
                     },
                 false -> {
-                    let eff_exp: u8 = match requested_exposure == |dr|::EXPOSURE_PUBLIC_INTERFACE && !owner_exposes_contract {
-                        true -> |dr|::EXPOSURE_PRIVATE_IMPLEMENTATION,
+                    let eff_exp: u8 = match requested_exposure == |declaration_review|::EXPOSURE_PUBLIC_INTERFACE && !owner_exposes_contract {
+                        true -> |declaration_review|::EXPOSURE_PRIVATE_IMPLEMENTATION,
                         false -> requested_exposure
                     };
                     match !symbol_is_valid {
@@ -255,7 +255,7 @@ public machine evaluate_dependency_custody(
                             },
                         false -> {
                             let skip_kind: bool8 = symbol_kind == SYM_KIND_BUILTIN_TYPE || symbol_kind == SYM_KIND_PARAMETER || symbol_kind == SYM_KIND_TYPE_PARAMETER
-                                || symbol_kind == SYM_KIND_CONFORMANCE_PARAMETER || is_fixed_core_decl;
+                                || symbol_kind == SYM_KIND_CONFORMANCE_PARAMETER || is_fixed_core_declaration;
                             match skip_kind {
                                 true -> DependencyCustodyVerdict {
                                         status: DC_OK,
@@ -263,7 +263,7 @@ public machine evaluate_dependency_custody(
                                         effective_exposure: eff_exp
                                     },
                                 false ->
-                                    match dep_has_package_owner && eff_exp == |dr|::EXPOSURE_PUBLIC_INTERFACE && !dep_is_public {
+                                    match dep_has_package_owner && eff_exp == |declaration_review|::EXPOSURE_PUBLIC_INTERFACE && !dep_is_public {
                                         true ->
                                             DependencyCustodyVerdict {
                                                 status: DC_ERR_NON_PUBLIC_DEPENDENCY,
@@ -271,7 +271,7 @@ public machine evaluate_dependency_custody(
                                                 effective_exposure: eff_exp
                                             },
                                         false ->
-                                            match dep_has_package_owner && !|ar|::bytes_eq(@dep_owner_package[..], @reviewed_package[..]) {
+                                            match dep_has_package_owner && !|authority_review|::bytes_eq(@dep_owner_package[..], @reviewed_package[..]) {
                                                 true ->
                                                     match !owner_in_product || !dep_in_product_scope {
                                                         true ->
@@ -357,7 +357,7 @@ public machine validate_unauthored_callable_header_contracts(
     has_source_checked_requires: bool8,
     has_header_ensures: bool8,
     has_outcome_specific_ensures: bool8,
-    any_param_domain_constrained: bool8,
+    any_parameter_domain_constrained: bool8,
     return_domain_constrained: bool8,
     result_is_bool_scalar: bool8,
     ensures_clause_count: u64,
@@ -378,7 +378,7 @@ public machine validate_unauthored_callable_header_contracts(
                         synthesized_boolean_literal: false
                     },
                 false -> {
-                    let signature_requires: bool8 = role != CALL_ROLE_BUILD && any_param_domain_constrained;
+                    let signature_requires: bool8 = role != CALL_ROLE_BUILD && any_parameter_domain_constrained;
                     match (has_header_requires || has_source_checked_requires) && !signature_requires {
                         true ->
                             UnauthoredContractVerdict {
@@ -443,19 +443,19 @@ public data MathParamInput [copy] {
 }
 
 machine math_param_seen_before(
-    params: @[MathParamInput],
+    parameters: @[MathParamInput],
     symbol_id: u32,
     index: u64,
     limit: u64
 ) -> bool8
-    requires index <= limit && limit <= params.length
+    requires index <= limit && limit <= parameters.length
     terminates by limit - index
 {
     let outcome: bool8 = match index < limit {
         true ->
-            match params[index].symbol_id == symbol_id {
+            match parameters[index].symbol_id == symbol_id {
                 true -> true,
-                false -> math_param_seen_before(params, symbol_id, index + 1u64, limit)
+                false -> math_param_seen_before(parameters, symbol_id, index + 1u64, limit)
             },
         false -> false
     };
@@ -467,8 +467,8 @@ public machine validate_public_math_definition(
     definition_symbol: u32,
     is_definition_body: bool8,
     binder_count: u64,
-    expected_param_count: u64,
-    params: @[MathParamInput],
+    expected_parameter_count: u64,
+    parameters: @[MathParamInput],
     result_is_ordinary_type: bool8
 ) -> u8 {
     let outcome: u8 = match !is_definition_body {
@@ -477,10 +477,10 @@ public machine validate_public_math_definition(
             match binder_count != 0u64 {
                 true -> DC_ERR_MATH_HAS_BINDERS,
                 false ->
-                    match params.length != expected_param_count {
+                    match parameters.length != expected_parameter_count {
                         true -> DC_ERR_MATH_STALE_PARAMS,
                         false -> {
-                            let pst: u8 = check_params(definition_symbol, params, 0u64);
+                            let pst: u8 = check_params(definition_symbol, parameters, 0u64);
                             match pst != DC_OK {
                                 true -> pst,
                                 false ->
@@ -506,13 +506,13 @@ public machine validate_public_math_definition(
         let outcome: u8 = match index < ps.length {
             true -> {
                 let parameter: MathParamInput = ps[index];
-                let bad_param: bool8 = !parameter.is_relevant || !parameter.symbol_valid || parameter.parent_symbol != def_sym || math_param_seen_before(
+                let bad_parameter: bool8 = !parameter.is_relevant || !parameter.symbol_valid || parameter.parent_symbol != def_sym || math_param_seen_before(
                     ps,
                     parameter.symbol_id,
                     0u64,
                     index
                 );
-                match bad_param {
+                match bad_parameter {
                     true -> DC_ERR_MATH_INVALID_PARAM,
                     false ->
                         match !parameter.is_ordinary_type {
@@ -535,7 +535,7 @@ public machine validate_public_data_and_cleanup(
     cleanup_app_valid: bool8,
     cleanup_lexical_owner_matches: bool8,
     cleanup_reg_matches_binding: bool8,
-    cleanup_has_extra_args: bool8,
+    cleanup_has_extra_arguments: bool8,
     cleanup_machine_has_no_generics_or_bounds: bool8,
     cleanup_lifetimes_empty_or_ordered: bool8
 ) -> u8 {
@@ -545,7 +545,7 @@ public machine validate_public_data_and_cleanup(
             match !has_cleanup {
                 true -> DC_OK,
                 false -> {
-                    let ok_cleanup: bool8 = cleanup_app_valid && cleanup_lexical_owner_matches && cleanup_reg_matches_binding && !cleanup_has_extra_args
+                    let ok_cleanup: bool8 = cleanup_app_valid && cleanup_lexical_owner_matches && cleanup_reg_matches_binding && !cleanup_has_extra_arguments
                         && cleanup_machine_has_no_generics_or_bounds && cleanup_lifetimes_empty_or_ordered;
                     match ok_cleanup {
                         true -> DC_OK,
@@ -641,18 +641,18 @@ public machine classify_callable_role(
 public machine validate_callable_header_contract(
     has_body: bool8,
     satisfies_count: u32,
-    header_param_count: u64,
-    source_param_count: u64,
+    header_parameter_count: u64,
+    source_parameter_count: u64,
     rigid_value_parameters: u64,
-    all_hidden_params_scalar: bool8,
+    all_hidden_parameters_scalar: bool8,
     role: u8,
     has_contract_clauses: bool8
 ) -> u8 {
     let outcome: u8 = match !has_body && satisfies_count != 0u32 {
         true -> DC_ERR_BODYLESS_CONFORMANCE,
         false -> {
-            let hidden_ok: bool8 = header_param_count >= source_param_count && (header_param_count - source_param_count) == rigid_value_parameters
-                && all_hidden_params_scalar;
+            let hidden_ok: bool8 = header_parameter_count >= source_parameter_count && (header_parameter_count - source_parameter_count) == rigid_value_parameters
+                && all_hidden_parameters_scalar;
             match !hidden_ok {
                 true -> DC_ERR_HIDDEN_PARAMS,
                 false ->
@@ -673,11 +673,11 @@ public machine validate_mathematical_claim_header(
     blocks: bool8,
     has_suspends_or_blocks_spans: bool8,
     has_crash_route: bool8,
-    lifetime_param_count: u32,
-    type_param_count: u32
+    lifetime_parameter_count: u32,
+    type_parameter_count: u32
 ) -> u8 {
-    let invalid: bool8 = !reaches_none_exact || suspends || blocks || has_suspends_or_blocks_spans || has_crash_route || lifetime_param_count != 0u32
-        || type_param_count != 0u32;
+    let invalid: bool8 = !reaches_none_exact || suspends || blocks || has_suspends_or_blocks_spans || has_crash_route || lifetime_parameter_count != 0u32
+        || type_parameter_count != 0u32;
     transition invalid {
         true -> DC_ERR_CLAIM_EFFECT_OR_BINDER,
         false -> DC_OK
@@ -821,33 +821,33 @@ machine heapsort_crash_keys(
 machine dedup_crash_keys(
     rows: @mutable [CrashRouteSummary],
     count: u64,
-    read_idx: u64,
-    write_len: u64
+    read_index: u64,
+    write_length: u64
 ) -> u64
-    requires count <= rows.length && read_idx <= count && write_len <= read_idx
-    terminates by count - read_idx
+    requires count <= rows.length && read_index <= count && write_length <= read_index
+    terminates by count - read_index
 {
-    let outcome: u64 = match read_idx < count {
+    let outcome: u64 = match read_index < count {
         true -> {
-            let current: CrashRouteSummary = rows[read_idx];
-            match write_len == 0u64 {
+            let current: CrashRouteSummary = rows[read_index];
+            match write_length == 0u64 {
                 true -> {
                     rows[0u64] = current;
-                    dedup_crash_keys(rows, count, read_idx + 1u64, 1u64)
+                    dedup_crash_keys(rows, count, read_index + 1u64, 1u64)
                 },
                 false -> {
-                    let prev_idx: u64 = write_len - 1u64;
-                    match crash_key_eq(rows[prev_idx], current) {
-                        true -> dedup_crash_keys(rows, count, read_idx + 1u64, write_len),
+                    let previous_index: u64 = write_length - 1u64;
+                    match crash_key_eq(rows[previous_index], current) {
+                        true -> dedup_crash_keys(rows, count, read_index + 1u64, write_length),
                         false -> {
-                            rows[write_len] = current;
-                            dedup_crash_keys(rows, count, read_idx + 1u64, write_len + 1u64)
+                            rows[write_length] = current;
+                            dedup_crash_keys(rows, count, read_index + 1u64, write_length + 1u64)
                         }
                     }
                 }
             }
         },
-        false -> write_len
+        false -> write_length
     };
     outcome
 }
@@ -1099,9 +1099,9 @@ machine shift_u32_right(
 {
     match cursor > insert_at {
         true -> {
-            let prev: u64 = cursor - 1u64;
-            values[cursor] = values[prev];
-            shift_u32_right(values, insert_at, prev)
+            let previous_index: u64 = cursor - 1u64;
+            values[cursor] = values[previous_index];
+            shift_u32_right(values, insert_at, previous_index)
         },
         false -> {}
     };
@@ -1109,23 +1109,23 @@ machine shift_u32_right(
 
 machine copy_u32_slice(
     source: @[u32],
-    src_start: u64,
+    source_start: u64,
     destination: @mutable [u32],
-    dst_start: u64,
+    destination_start: u64,
     count: u64,
     copied: u64
 )
-    requires src_start <= source.length
-    requires count <= source.length - src_start
-    requires dst_start <= destination.length
-    requires count <= destination.length - dst_start
+    requires source_start <= source.length
+    requires count <= source.length - source_start
+    requires destination_start <= destination.length
+    requires count <= destination.length - destination_start
     requires copied <= count
     terminates by count - copied
 {
     match copied < count {
         true -> {
-            destination[dst_start + copied] = source[src_start + copied];
-            copy_u32_slice(source, src_start, destination, dst_start, count, copied + 1u64)
+            destination[destination_start + copied] = source[source_start + copied];
+            copy_u32_slice(source, source_start, destination, destination_start, count, copied + 1u64)
         },
         false -> {}
     };
@@ -1157,45 +1157,45 @@ machine expand_service_reach_dfs(
     services: @[ServiceParentNode],
     parent_pool: @[u32],
     pending: @mutable [u32],
-    stack_len: u64,
+    stack_length: u64,
     out_reach: @mutable [u32],
-    out_len: u64
+    output_length: u64
 ) -> ServiceReachOutcome
     requires pending.length <= DC_MAX_REACH_EXTENT
-    requires stack_len <= pending.length
+    requires stack_length <= pending.length
     requires out_reach.length <= DC_MAX_REACH_EXTENT
-    requires out_len <= out_reach.length
+    requires output_length <= out_reach.length
     ensures result.reach_count <= out_reach.length
-    terminates by 0u64 + (out_reach.length - out_len) * (pending.length + 1u64) + stack_len
+    terminates by 0u64 + (out_reach.length - output_length) * (pending.length + 1u64) + stack_length
 {
-    let outcome: ServiceReachOutcome = match stack_len == 0u64 {
-        true -> ServiceReachOutcome { status: DC_OK, reach_count: out_len },
+    let outcome: ServiceReachOutcome = match stack_length == 0u64 {
+        true -> ServiceReachOutcome { status: DC_OK, reach_count: output_length },
         false -> {
-            let popped_stack_len: u64 = stack_len - 1u64;
-            let service_id: u32 = pending[popped_stack_len];
-            let lookup: U32SlotLookup = lookup_u32_with_tail_fast_path(@out_reach[..], out_len, service_id);
+            let popped_stack_length: u64 = stack_length - 1u64;
+            let service_id: u32 = pending[popped_stack_length];
+            let lookup: U32SlotLookup = lookup_u32_with_tail_fast_path(@out_reach[..], output_length, service_id);
             match lookup.found {
-                true -> expand_service_reach_dfs(services, parent_pool, pending, popped_stack_len, out_reach, out_len),
+                true -> expand_service_reach_dfs(services, parent_pool, pending, popped_stack_length, out_reach, output_length),
                 false -> {
                     let node_index: u64 = find_service_parent_node(services, service_id, 0u64);
                     match node_index == services.length {
                         true -> ServiceReachOutcome { status: DC_ERR_MISSING_SERVICE_DECL, reach_count: 0u64 },
                         false -> {
                             let node: ServiceParentNode = services[node_index];
-                            match out_len < out_reach.length && node.parents_start <= parent_pool.length && node.parents_len <= parent_pool.length - node.parents_start
-                                    && node.parents_len <= pending.length - popped_stack_len {
+                            match output_length < out_reach.length && node.parents_start <= parent_pool.length && node.parents_len <= parent_pool.length - node.parents_start
+                                    && node.parents_len <= pending.length - popped_stack_length {
                                 false -> ServiceReachOutcome { status: DC_ERR_CAPACITY, reach_count: 0u64 },
                                 true -> {
-                                    shift_u32_right(out_reach, lookup.slot, out_len);
+                                    shift_u32_right(out_reach, lookup.slot, output_length);
                                     out_reach[lookup.slot] = service_id;
-                                    copy_u32_slice(parent_pool, node.parents_start, pending, popped_stack_len, node.parents_len, 0u64);
-                                    let next_out_len: u64 = out_len + 1u64;
-                                    let next_stack_len: u64 = popped_stack_len + node.parents_len;
+                                    copy_u32_slice(parent_pool, node.parents_start, pending, popped_stack_length, node.parents_len, 0u64);
+                                    let next_output_length: u64 = output_length + 1u64;
+                                    let next_stack_length: u64 = popped_stack_length + node.parents_len;
                                     let stride: u64 = pending.length + 1u64;
-                                    let cur_measure: u64 = 0u64 + (out_reach.length - out_len) * stride + stack_len;
-                                    let next_measure: u64 = 0u64 + (out_reach.length - next_out_len) * stride + next_stack_len;
-                                    match next_measure < cur_measure {
-                                        true -> expand_service_reach_dfs(services, parent_pool, pending, next_stack_len, out_reach, next_out_len),
+                                    let current_measure: u64 = 0u64 + (out_reach.length - output_length) * stride + stack_length;
+                                    let next_measure: u64 = 0u64 + (out_reach.length - next_output_length) * stride + next_stack_length;
+                                    match next_measure < current_measure {
+                                        true -> expand_service_reach_dfs(services, parent_pool, pending, next_stack_length, out_reach, next_output_length),
                                         false -> ServiceReachOutcome { status: DC_ERR_CAPACITY, reach_count: 0u64 }
                                     }
                                 }
@@ -1255,7 +1255,7 @@ public machine expand_instruction_service_reach(
     pending_scratch: @mutable [u32],
     out_reach: @mutable [u32]
 ) -> ServiceReachOutcome
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let selected_outcome: ServiceReachOutcome = match pending_scratch.length <= DC_MAX_REACH_EXTENT && out_reach.length <= DC_MAX_REACH_EXTENT
             && direct_services.length <= pending_scratch.length {
@@ -1270,8 +1270,8 @@ public machine expand_instruction_service_reach(
                     match |dynamic_buffer|::allocate_zeroed::<u32>(out_reach.length) {
                         |dynamic_buffer|::CreateOutcome::Failed -> ServiceReachOutcome { status: DC_ERR_CAPACITY, reach_count: 0u64 },
                         |dynamic_buffer|::CreateOutcome::Ok { buffer as owned_staged } -> {
-                            mutable staged_buf: |dynamic_buffer|::DynamicBuffer<u32> = move owned_staged;
-                            let staged_slice: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable staged_buf);
+                            mutable staged_buffer: |dynamic_buffer|::DynamicBuffer<u32> = move owned_staged;
+                            let staged_slice: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable staged_buffer);
                             let outcome: ServiceReachOutcome = expand_service_reach_with_staged(
                                 services,
                                 parent_pool,
@@ -1280,7 +1280,7 @@ public machine expand_instruction_service_reach(
                                 staged_slice,
                                 out_reach
                             );
-                            |dynamic_buffer|::release::<u32>(move staged_buf);
+                            |dynamic_buffer|::release::<u32>(move staged_buffer);
                             outcome
                         }
                     }
@@ -1741,15 +1741,15 @@ public machine expand_instruction_service_reach_indexed(
                     true -> {
                         let node: ServiceParentNode = services[node_idx];
                         let p_start: u64 = node.parents_start;
-                        let p_len: u64 = node.parents_len;
-                        match p_start <= parent_pool.length && p_len <= parent_pool.length - p_start {
+                        let parent_count: u64 = node.parents_len;
+                        match p_start <= parent_pool.length && parent_count <= parent_pool.length - p_start {
                             false -> ServiceBfsEnqueueResult { status: DC_ERR_CAPACITY, tail: tail, reach_count: 0u64 },
                             true -> {
                                 let enq: ServiceBfsEnqueueResult = enqueue_slice(
                                     services,
                                     svc_count,
                                     slots,
-                                    @parent_pool[p_start..p_start + p_len],
+                                    @parent_pool[p_start..p_start + parent_count],
                                     0u64,
                                     visited,
                                     pending,
@@ -1837,9 +1837,9 @@ public machine same_product_source(
     product_file: ScopeSourceIdentity
 ) -> bool8 {
     build_file.dependency_scope == REVIEW_SCOPE_BUILD && product_file.dependency_scope == REVIEW_SCOPE_PRODUCT && build_file.has_package_identity
-        && product_file.has_package_identity && |ar|::bytes_eq(@build_file.package_identity[..], @product_file.package_identity[..]) && build_file.path_hash == product_file.path_hash
-        && build_file.package_root_hash == product_file.package_root_hash && build_file.origin == product_file.origin && build_file.resolution_stratum == product_file.resolution_stratum
-        && build_file.source_content_hash == product_file.source_content_hash
+        && product_file.has_package_identity && |authority_review|::bytes_eq(@build_file.package_identity[..], @product_file.package_identity[..])
+        && build_file.path_hash == product_file.path_hash && build_file.package_root_hash == product_file.package_root_hash && build_file.origin == product_file.origin
+        && build_file.resolution_stratum == product_file.resolution_stratum && build_file.source_content_hash == product_file.source_content_hash
 }
 
 machine scope_has_duplicate_identity_inner(
@@ -2036,17 +2036,17 @@ machine heapsort_policy_rows(
 machine copy_product_rows(
     product_rows: @[ScopedPolicyRow],
     row_index: u64,
-    out: @mutable [ScopedPolicyRow]
+    output: @mutable [ScopedPolicyRow]
 )
-    requires product_rows.length <= out.length
+    requires product_rows.length <= output.length
     requires row_index <= product_rows.length
     terminates by product_rows.length - row_index
 {
     match row_index < product_rows.length {
         false -> {},
         true -> {
-            out[row_index] = product_rows[row_index];
-            copy_product_rows(product_rows, row_index + 1u64, out)
+            output[row_index] = product_rows[row_index];
+            copy_product_rows(product_rows, row_index + 1u64, output)
         }
     };
 }
@@ -2103,26 +2103,26 @@ machine append_extra_build_rows(
     build_rows: @[ScopedPolicyRow],
     row_index: u64,
     written: u64,
-    out: @mutable [ScopedPolicyRow]
+    output: @mutable [ScopedPolicyRow]
 ) -> u64
-    requires product_count <= out.length
+    requires product_count <= output.length
     requires row_index <= build_rows.length
-    requires written <= out.length
-    ensures result <= out.length
+    requires written <= output.length
+    ensures result <= output.length
     terminates by build_rows.length - row_index
 {
     let outcome: u64 = match row_index < build_rows.length {
         false -> written,
         true -> {
             let candidate: ScopedPolicyRow = build_rows[row_index];
-            match sorted_policy_prefix_contains(@out[..], product_count, candidate.identity_key) {
-                true -> append_extra_build_rows(product_count, build_rows, row_index + 1u64, written, out),
+            match sorted_policy_prefix_contains(@output[..], product_count, candidate.identity_key) {
+                true -> append_extra_build_rows(product_count, build_rows, row_index + 1u64, written, output),
                 false ->
-                    match written < out.length {
+                    match written < output.length {
                         false -> written,
                         true -> {
-                            out[written] = candidate;
-                            append_extra_build_rows(product_count, build_rows, row_index + 1u64, written + 1u64, out)
+                            output[written] = candidate;
+                            append_extra_build_rows(product_count, build_rows, row_index + 1u64, written + 1u64, output)
                         }
                     }
             }
@@ -2138,7 +2138,7 @@ machine append_extra_build_rows(
 public machine merge_declaration_scopes(
     product_rows: @[ScopedPolicyRow],
     build_rows: @[ScopedPolicyRow],
-    out: @mutable [ScopedPolicyRow]
+    output: @mutable [ScopedPolicyRow]
 ) -> MergeScopesOutcome {
     let outcome: MergeScopesOutcome = match scope_has_duplicate_identity(product_rows, 0u64) || scope_has_duplicate_identity(build_rows, 0u64) {
         true -> MergeScopesOutcome { status: MERGE_SCOPES_ERR_DUPLICATE_IN_SCOPE, count: 0u64 },
@@ -2147,13 +2147,13 @@ public machine merge_declaration_scopes(
             match cross.conflict {
                 true -> MergeScopesOutcome { status: MERGE_SCOPES_ERR_CONFLICT_ACROSS_SCOPES, count: 0u64 },
                 false -> {
-                    match product_rows.length <= out.length && cross.extra_build_count <= out.length - product_rows.length {
+                    match product_rows.length <= output.length && cross.extra_build_count <= output.length - product_rows.length {
                         false -> MergeScopesOutcome { status: MERGE_SCOPES_ERR_CAPACITY, count: 0u64 },
                         true -> {
-                            copy_product_rows(product_rows, 0u64, out);
-                            heapsort_policy_rows(out, product_rows.length);
-                            let total: u64 = append_extra_build_rows(product_rows.length, build_rows, 0u64, product_rows.length, out);
-                            heapsort_policy_rows(out, total);
+                            copy_product_rows(product_rows, 0u64, output);
+                            heapsort_policy_rows(output, product_rows.length);
+                            let total: u64 = append_extra_build_rows(product_rows.length, build_rows, 0u64, product_rows.length, output);
+                            heapsort_policy_rows(output, total);
                             MergeScopesOutcome { status: MERGE_SCOPES_OK, count: total }
                         }
                     }
@@ -2232,9 +2232,9 @@ machine build_policy_index(
     let outcome: u8 = match index == rows.length {
         true -> 0u8,
         false -> {
-            let st: u8 = insert_policy_index_entry(rows, slots, index);
-            match st != 0u8 {
-                true -> st,
+            let insert_policy_index_entry_status: u8 = insert_policy_index_entry(rows, slots, index);
+            match insert_policy_index_entry_status != 0u8 {
+                true -> insert_policy_index_entry_status,
                 false -> build_policy_index(rows, slots, index + 1u64)
             }
         }
@@ -2328,10 +2328,10 @@ machine append_extra_build_rows_indexed(
     build_rows: @[ScopedPolicyRow],
     row_index: u64,
     written: u64,
-    out: @mutable [ScopedPolicyRow]
+    output: @mutable [ScopedPolicyRow]
 ) -> u64
-    requires row_index <= build_rows.length && written <= out.length
-    ensures result <= out.length
+    requires row_index <= build_rows.length && written <= output.length
+    ensures result <= output.length
     terminates by build_rows.length - row_index
 {
     let outcome: u64 = match row_index < build_rows.length {
@@ -2339,13 +2339,13 @@ machine append_extra_build_rows_indexed(
         true -> {
             let candidate: ScopedPolicyRow = build_rows[row_index];
             match lookup_policy_indexed(product_rows, product_slots, candidate.identity_key) < product_rows.length {
-                true -> append_extra_build_rows_indexed(product_rows, product_slots, build_rows, row_index + 1u64, written, out),
+                true -> append_extra_build_rows_indexed(product_rows, product_slots, build_rows, row_index + 1u64, written, output),
                 false ->
-                    match written < out.length {
+                    match written < output.length {
                         false -> written,
                         true -> {
-                            out[written] = candidate;
-                            append_extra_build_rows_indexed(product_rows, product_slots, build_rows, row_index + 1u64, written + 1u64, out)
+                            output[written] = candidate;
+                            append_extra_build_rows_indexed(product_rows, product_slots, build_rows, row_index + 1u64, written + 1u64, output)
                         }
                     }
             }
@@ -2363,7 +2363,7 @@ public machine merge_declaration_scopes_indexed(
     build_rows: @[ScopedPolicyRow],
     product_slots: @mutable [u64],
     build_slots: @mutable [u64],
-    out: @mutable [ScopedPolicyRow]
+    output: @mutable [ScopedPolicyRow]
 ) -> MergeScopesOutcome {
     let outcome: MergeScopesOutcome = match product_rows.length <= product_slots.length && build_rows.length <= build_slots.length {
         false -> MergeScopesOutcome { status: MERGE_SCOPES_ERR_CAPACITY, count: 0u64 },
@@ -2390,19 +2390,19 @@ public machine merge_declaration_scopes_indexed(
                             match cross.conflict {
                                 true -> MergeScopesOutcome { status: MERGE_SCOPES_ERR_CONFLICT_ACROSS_SCOPES, count: 0u64 },
                                 false -> {
-                                    match product_rows.length <= out.length && cross.extra_build_count <= out.length - product_rows.length {
+                                    match product_rows.length <= output.length && cross.extra_build_count <= output.length - product_rows.length {
                                         false -> MergeScopesOutcome { status: MERGE_SCOPES_ERR_CAPACITY, count: 0u64 },
                                         true -> {
-                                            copy_product_rows(product_rows, 0u64, out);
+                                            copy_product_rows(product_rows, 0u64, output);
                                             let total: u64 = append_extra_build_rows_indexed(
                                                 product_rows,
                                                 @product_slots[..],
                                                 build_rows,
                                                 0u64,
                                                 product_rows.length,
-                                                out
+                                                output
                                             );
-                                            heapsort_policy_rows(out, total);
+                                            heapsort_policy_rows(output, total);
                                             MergeScopesOutcome { status: MERGE_SCOPES_OK, count: total }
                                         }
                                     }

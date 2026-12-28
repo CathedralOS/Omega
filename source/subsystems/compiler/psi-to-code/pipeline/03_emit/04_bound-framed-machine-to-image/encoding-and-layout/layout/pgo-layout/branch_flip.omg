@@ -369,19 +369,19 @@ public machine sort_control_overrides(
     machine sift_down_overrides(
         entries: @mutable [ControlOverrideEntry],
         root_index: u64,
-        heap_len: u64
+        heap_length: u64
     )
-        requires heap_len <= entries.length && root_index < heap_len
-        terminates by heap_len - root_index
+        requires heap_length <= entries.length && root_index < heap_length
+        terminates by heap_length - root_index
     {
-        let remaining_after_root: u64 = (heap_len - root_index) - 1u64;
+        let remaining_after_root: u64 = (heap_length - root_index) - 1u64;
         match root_index < remaining_after_root {
             true -> {
                 let tail_count: u64 = remaining_after_root - root_index;
-                let left_child: u64 = heap_len - tail_count;
+                let left_child: u64 = heap_length - tail_count;
                 let largest_child: u64 = match tail_count > 1u64 {
                     true -> {
-                        let right_child: u64 = heap_len - (tail_count - 1u64);
+                        let right_child: u64 = heap_length - (tail_count - 1u64);
                         match entries[right_child].instruction_id > entries[left_child].instruction_id {
                             true -> right_child,
                             false -> left_child
@@ -389,12 +389,12 @@ public machine sort_control_overrides(
                     },
                     false -> left_child
                 };
-                match heap_len - largest_child < heap_len - root_index && entries[largest_child].instruction_id > entries[root_index].instruction_id {
+                match heap_length - largest_child < heap_length - root_index && entries[largest_child].instruction_id > entries[root_index].instruction_id {
                     true -> {
                         let temporary: ControlOverrideEntry = entries[root_index];
                         entries[root_index] = entries[largest_child];
                         entries[largest_child] = temporary;
-                        sift_down_overrides(entries, largest_child, heap_len)
+                        sift_down_overrides(entries, largest_child, heap_length)
                     },
                     false -> {}
                 }
@@ -569,8 +569,8 @@ public machine extend_backedge_overrides(
     let outcome: OptOverrideCount = match backedge_count == 0u64 {
         true -> OptOverrideCount { ok: true, count: override_count },
         false -> {
-            let remaining_cap: u64 = overrides.length - override_count;
-            match backedge_count > remaining_cap {
+            let remaining_capacity: u64 = overrides.length - override_count;
+            match backedge_count > remaining_capacity {
                 true -> OptOverrideCount { ok: false, count: override_count },
                 false -> {
                     let total_count: u64 = override_count + backedge_count;
@@ -588,18 +588,18 @@ public machine extend_backedge_overrides(
 
     machine append_backedges(
         destination: @mutable [ControlOverrideEntry],
-        dst_offset: u64,
+        destination_offset: u64,
         source: @[ControlOverrideEntry],
         count: u64,
         index: u64
     )
-        requires dst_offset <= destination.length && count <= destination.length - dst_offset && count <= source.length && index <= count
+        requires destination_offset <= destination.length && count <= destination.length - destination_offset && count <= source.length && index <= count
         terminates by count - index
     {
         match index < count {
             true -> {
-                destination[dst_offset + index] = source[index];
-                append_backedges(destination, dst_offset, source, count, index + 1u64)
+                destination[destination_offset + index] = source[index];
+                append_backedges(destination, destination_offset, source, count, index + 1u64)
             },
             false -> {}
         };
@@ -617,9 +617,9 @@ public machine extend_backedge_overrides(
             true -> {
                 match index > 0u64 {
                     true -> {
-                        let prev: ControlOverrideEntry = entries[index - 1u64];
+                        let previous: ControlOverrideEntry = entries[index - 1u64];
                         let current: ControlOverrideEntry = entries[index];
-                        match prev.instruction_id < current.instruction_id {
+                        match previous.instruction_id < current.instruction_id {
                             true -> has_strictly_increasing_override_ids(entries, count, index + 1u64),
                             false -> false
                         }
@@ -730,17 +730,17 @@ public machine record_fallthrough_guard_sorted(
 
     machine shift_guards_right(
         buffer: @mutable [u32],
-        stop_pos: u64,
+        stop_position: u64,
         cursor: u64
     )
-        requires stop_pos <= cursor && cursor < buffer.length
-        terminates by cursor - stop_pos
+        requires stop_position <= cursor && cursor < buffer.length
+        terminates by cursor - stop_position
     {
-        match cursor > stop_pos {
+        match cursor > stop_position {
             true -> {
-                let prev: u64 = cursor - 1u64;
-                buffer[cursor] = buffer[prev];
-                shift_guards_right(buffer, stop_pos, prev)
+                let previous: u64 = cursor - 1u64;
+                buffer[cursor] = buffer[previous];
+                shift_guards_right(buffer, stop_position, previous)
             },
             false -> {}
         };

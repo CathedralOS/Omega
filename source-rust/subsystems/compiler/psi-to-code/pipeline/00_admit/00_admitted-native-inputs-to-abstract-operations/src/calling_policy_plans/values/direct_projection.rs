@@ -437,7 +437,7 @@ pub(in super::super) fn encode_sparse_signature(
         structural_field_type(fields_field, "BoundarySignature.fields")?,
         "BoundarySignature.fields",
     )?;
-    let (param_elem_type, params_len) = fixed_array_parts(
+    let (parameter_element_type, params_len) = fixed_array_parts(
         program,
         structural_field_type(parameters_field, "BoundarySignature.parameters")?,
         "BoundarySignature.parameters",
@@ -715,10 +715,10 @@ pub(in super::super) fn encode_sparse_signature(
             &mut values,
             "BoundarySignature.parameter_count",
         )?;
-        let param_decl = program
-            .structural_type(param_elem_type)
+        let parameter_declaration = program
+            .structural_type(parameter_element_type)
             .ok_or("BoundarySignature.parameters element type missing")?;
-        let StructuralTypeShape::PrimitiveScalar(param_scalar) = param_decl.shape else {
+        let StructuralTypeShape::PrimitiveScalar(param_scalar) = parameter_declaration.shape else {
             return Ok(None);
         };
         path.push(Path::Field(parameters_field.id));
@@ -1032,10 +1032,11 @@ pub(in super::super) fn encode_sparse_signature(
                     if slot_len != CALLBACK_FIELD_PATH_CAPACITY {
                         return Ok(None);
                     }
-                    let slot_decl = program
+                    let slot_declaration = program
                         .structural_type(slot_elem_type)
                         .ok_or("NativePlace::Field.field_path element type missing")?;
-                    let StructuralTypeShape::PrimitiveScalar(slot_scalar) = slot_decl.shape else {
+                    let StructuralTypeShape::PrimitiveScalar(slot_scalar) = slot_declaration.shape
+                    else {
                         return Ok(None);
                     };
                     path.push(Path::Field(demand_dest_field.id));
@@ -1414,8 +1415,11 @@ impl<'a, 'instance, 'artifact> DirectReader<'a, 'instance, 'artifact> {
         )
     }
 
-    fn decode_register(&mut self, reg_type: StructuralTypeId) -> Result<MachineRegister, String> {
-        let (variant, case) = self.read_sum_case(reg_type, "MachineRegister")?;
+    fn decode_register(
+        &mut self,
+        register_type: StructuralTypeId,
+    ) -> Result<MachineRegister, String> {
+        let (variant, case) = self.read_sum_case(register_type, "MachineRegister")?;
         let indexed = |name: &str| self.read_u8(&case.fields, "index", true, name);
         match variant {
             "X86Rax" => Ok(MachineRegister::X86Rax),
@@ -1455,7 +1459,7 @@ impl<'a, 'instance, 'artifact> DirectReader<'a, 'instance, 'artifact> {
     fn decode_register_set(&mut self, set_type: StructuralTypeId) -> Result<RegisterSet, String> {
         let fields = record_fields(self.program, set_type, "RegisterSet")?;
         let count = self.read_uint(fields, "register_count", false, "register_count")?;
-        let regs = self.read_counted_array(
+        let registers = self.read_counted_array(
             fields,
             "registers",
             count,
@@ -1464,7 +1468,7 @@ impl<'a, 'instance, 'artifact> DirectReader<'a, 'instance, 'artifact> {
             "RegisterSet.registers",
             |reader, elem_type| reader.decode_register(elem_type),
         )?;
-        Ok(RegisterSet::new(regs))
+        Ok(RegisterSet::new(registers))
     }
 
     fn decode_eightbyte_class(
@@ -1691,16 +1695,16 @@ impl<'a, 'instance, 'artifact> DirectReader<'a, 'instance, 'artifact> {
                     Some(case.id),
                     "NativePlace::Field.field_path",
                     |reader, elem_type| {
-                        let decl: &StructuralTypeDeclaration = reader
+                        let declaration: &StructuralTypeDeclaration = reader
                             .program
                             .structural_type(elem_type)
                             .ok_or("NativePlace::Field.field_path element missing")?;
-                        let StructuralTypeShape::PrimitiveScalar(scalar) = decl.shape else {
+                        let StructuralTypeShape::PrimitiveScalar(scalar) = declaration.shape else {
                             return Err("NativePlace::Field.field_path slot is not scalar".into());
                         };
                         let observed = reader
                             .walker
-                            .observe_primitive_scalar(decl, scalar)
+                            .observe_primitive_scalar(declaration, scalar)
                             .ok_or("NativePlace::Field.field_path direct scalar unavailable")?
                             .map_err(|error| {
                                 format!("NativePlace::Field.field_path slot: {error:?}")
@@ -1784,11 +1788,12 @@ impl<'a, 'instance, 'artifact> DirectReader<'a, 'instance, 'artifact> {
         target: target::NativeTarget,
     ) -> Result<CallPlan, String> {
         let fields = record_fields(self.program, call_type, "CallPlan")?;
-        let param_count = self.read_uint(fields, "parameter_count", false, "parameter_count")?;
+        let parameter_count =
+            self.read_uint(fields, "parameter_count", false, "parameter_count")?;
         let parameters = self.read_counted_array(
             fields,
             "parameters",
-            param_count,
+            parameter_count,
             PARAMETER_CAPACITY,
             None,
             "CallPlan.parameters",
@@ -2037,17 +2042,18 @@ pub(in super::super) fn decode_direct_accepted_plan(
                 None,
                 "BoundaryEntryPlan.table_arguments",
                 |reader, table_type| {
-                    let (role, arg_case) = reader.read_sum_case(table_type, "TableArguments")?;
+                    let (role, argument_case) =
+                        reader.read_sum_case(table_type, "TableArguments")?;
                     match role {
                         "PassAll" => Ok(None),
                         "DispatchOnly" => {
-                            let param = reader.read_uint(
-                                &arg_case.fields,
+                            let parameter = reader.read_uint(
+                                &argument_case.fields,
                                 "parameter",
                                 true,
                                 "dispatch parameter",
                             )?;
-                            Ok(Some(NativeParameterId::new(param).ok_or(
+                            Ok(Some(NativeParameterId::new(parameter).ok_or(
                                 "DispatchOnly requires a nonzero native parameter identity",
                             )?))
                         }

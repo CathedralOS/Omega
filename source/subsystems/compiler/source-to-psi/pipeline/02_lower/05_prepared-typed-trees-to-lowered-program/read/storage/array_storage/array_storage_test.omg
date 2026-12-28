@@ -1,6 +1,6 @@
-use argument_types.omg as at;
-use array_storage.omg as ep;
-use extents.omg as ex;
+use argument_types.omg;
+use array_storage.omg;
+use extents.omg;
 
 public trait Stage05ArrayStorageTests {
     machine run()
@@ -33,21 +33,25 @@ public machine test_array_storage_matching_and_phantom_records()
     // 4: Wrapper { arr: rec2 } (decl 50)
     // 5: Phantom { x: scalar } (decl 60)
     // 6: Phantom { x: scalar } (decl 60) -> identical fields, must NOT match as array extent
-    let zero_ext: |at|::ArrayExtentDesc = |at|::ArrayExtentDesc { kind: |at|::EXTENT_LITERAL, owner: 0u64, value_or_len: 0u64 };
-    let caller_ext: |at|::ArrayExtentDesc = |at|::ArrayExtentDesc {
-        kind: |at|::EXTENT_PARAMETER,
+    let zero_ext: |argument_types|::ArrayExtentDesc = |argument_types|::ArrayExtentDesc {
+        kind: |argument_types|::EXTENT_LITERAL,
+        owner: 0u64,
+        value_or_len: 0u64
+    };
+    let caller_ext: |argument_types|::ArrayExtentDesc = |argument_types|::ArrayExtentDesc {
+        kind: |argument_types|::EXTENT_PARAMETER,
         owner: 1u64,
         value_or_len: 1u64
     };
-    let callee_ext: |at|::ArrayExtentDesc = |at|::ArrayExtentDesc {
-        kind: |at|::EXTENT_PARAMETER,
+    let callee_ext: |argument_types|::ArrayExtentDesc = |argument_types|::ArrayExtentDesc {
+        kind: |argument_types|::EXTENT_PARAMETER,
         owner: 2u64,
         value_or_len: 1u64
     };
 
-    let records: [|at|::StorageRecordDesc; 7] = [
-        |at|::StorageRecordDesc {
-            shape: |at|::SHAPE_OTHER,
+    let records: [|argument_types|::StorageRecordDesc; 7] = [
+        |argument_types|::StorageRecordDesc {
+            shape: |argument_types|::SHAPE_OTHER,
             declaration_valid: false,
             declaration_sym: 0u64,
             multiplicity: 0u64,
@@ -61,8 +65,8 @@ public machine test_array_storage_matching_and_phantom_records()
             fields_start: 0u64,
             fields_len: 0u64
         },
-        |at|::StorageRecordDesc {
-            shape: |at|::SHAPE_FIXED_ARRAY,
+        |argument_types|::StorageRecordDesc {
+            shape: |argument_types|::SHAPE_FIXED_ARRAY,
             declaration_valid: false,
             declaration_sym: 0u64,
             multiplicity: 0u64,
@@ -76,8 +80,8 @@ public machine test_array_storage_matching_and_phantom_records()
             fields_start: 0u64,
             fields_len: 0u64
         },
-        |at|::StorageRecordDesc {
-            shape: |at|::SHAPE_FIXED_ARRAY,
+        |argument_types|::StorageRecordDesc {
+            shape: |argument_types|::SHAPE_FIXED_ARRAY,
             declaration_valid: false,
             declaration_sym: 0u64,
             multiplicity: 0u64,
@@ -91,8 +95,8 @@ public machine test_array_storage_matching_and_phantom_records()
             fields_start: 0u64,
             fields_len: 0u64
         },
-        |at|::StorageRecordDesc {
-            shape: |at|::SHAPE_RECORD,
+        |argument_types|::StorageRecordDesc {
+            shape: |argument_types|::SHAPE_RECORD,
             declaration_valid: true,
             declaration_sym: 50u64,
             multiplicity: 0u64,
@@ -106,8 +110,8 @@ public machine test_array_storage_matching_and_phantom_records()
             fields_start: 0u64,
             fields_len: 1u64
         },
-        |at|::StorageRecordDesc {
-            shape: |at|::SHAPE_RECORD,
+        |argument_types|::StorageRecordDesc {
+            shape: |argument_types|::SHAPE_RECORD,
             declaration_valid: true,
             declaration_sym: 50u64,
             multiplicity: 0u64,
@@ -121,8 +125,8 @@ public machine test_array_storage_matching_and_phantom_records()
             fields_start: 1u64,
             fields_len: 1u64
         },
-        |at|::StorageRecordDesc {
-            shape: |at|::SHAPE_RECORD,
+        |argument_types|::StorageRecordDesc {
+            shape: |argument_types|::SHAPE_RECORD,
             declaration_valid: true,
             declaration_sym: 60u64,
             multiplicity: 0u64,
@@ -136,8 +140,8 @@ public machine test_array_storage_matching_and_phantom_records()
             fields_start: 2u64,
             fields_len: 1u64
         },
-        |at|::StorageRecordDesc {
-            shape: |at|::SHAPE_RECORD,
+        |argument_types|::StorageRecordDesc {
+            shape: |argument_types|::SHAPE_RECORD,
             declaration_valid: true,
             declaration_sym: 60u64,
             multiplicity: 0u64,
@@ -152,8 +156,8 @@ public machine test_array_storage_matching_and_phantom_records()
             fields_len: 1u64
         }
     ];
-    let fields: [|at|::RecordFieldDesc; 4] = [
-        |at|::RecordFieldDesc {
+    let fields: [|argument_types|::RecordFieldDesc; 4] = [
+        |argument_types|::RecordFieldDesc {
             identity_hash: 1u64,
             byte_predicates_hash: 0u64,
             is_record: true,
@@ -161,7 +165,7 @@ public machine test_array_storage_matching_and_phantom_records()
             qual_id: 0u64,
             regions_id: 0u64
         },
-        |at|::RecordFieldDesc {
+        |argument_types|::RecordFieldDesc {
             identity_hash: 1u64,
             byte_predicates_hash: 0u64,
             is_record: true,
@@ -169,7 +173,7 @@ public machine test_array_storage_matching_and_phantom_records()
             qual_id: 0u64,
             regions_id: 0u64
         },
-        |at|::RecordFieldDesc {
+        |argument_types|::RecordFieldDesc {
             identity_hash: 2u64,
             byte_predicates_hash: 0u64,
             is_record: false,
@@ -177,7 +181,7 @@ public machine test_array_storage_matching_and_phantom_records()
             qual_id: 0u64,
             regions_id: 0u64
         },
-        |at|::RecordFieldDesc {
+        |argument_types|::RecordFieldDesc {
             identity_hash: 2u64,
             byte_predicates_hash: 0u64,
             is_record: false,
@@ -186,41 +190,41 @@ public machine test_array_storage_matching_and_phantom_records()
             regions_id: 0u64
         }
     ];
-    let req_vals: [|at|::FormalValueSlot; 1] = [|at|::FormalValueSlot { has_value: true, value_id: 1u64 }];
-    let sup_vals: [|at|::FormalValueSlot; 1] = [|at|::FormalValueSlot { has_value: true, value_id: 1u64 }];
+    let requirement_values: [|argument_types|::FormalValueSlot; 1] = [|argument_types|::FormalValueSlot { has_value: true, value_id: 1u64 }];
+    let sup_vals: [|argument_types|::FormalValueSlot; 1] = [|argument_types|::FormalValueSlot { has_value: true, value_id: 1u64 }];
 
     // Direct array match and container record match succeed; phantom-indexed record fails.
-    assert_true(|at|::array_argument_storage_matches(@records[..], @fields[..], 1u64, 2u64, 1u64, 2u64, @req_vals[..], @sup_vals[..]));
-    assert_true(|at|::array_argument_storage_matches(@records[..], @fields[..], 3u64, 4u64, 1u64, 2u64, @req_vals[..], @sup_vals[..]));
-    assert_true(!|at|::array_argument_storage_matches(@records[..], @fields[..], 5u64, 6u64, 1u64, 2u64, @req_vals[..], @sup_vals[..]));
+    assert_true(|argument_types|::array_argument_storage_matches(@records[..], @fields[..], 1u64, 2u64, 1u64, 2u64, @requirement_values[..], @sup_vals[..]));
+    assert_true(|argument_types|::array_argument_storage_matches(@records[..], @fields[..], 3u64, 4u64, 1u64, 2u64, @requirement_values[..], @sup_vals[..]));
+    assert_true(!|argument_types|::array_argument_storage_matches(@records[..], @fields[..], 5u64, 6u64, 1u64, 2u64, @requirement_values[..], @sup_vals[..]));
 
     // Forwarded lengths fast-path skips formal_values when all records already match, and updates differing ones.
-    let req_same: [|at|::ParamTypeSlot; 1] = [|at|::ParamTypeSlot { is_record: true, record_id: 1u64 }];
-    mutable sup_same: [|at|::ParamTypeSlot; 1] = [|at|::ParamTypeSlot { is_record: true, record_id: 1u64 }];
-    let r_skip: |at|::ForwardResult = |at|::apply_forwarded_array_lengths(
+    let requirement_same: [|argument_types|::ParamTypeSlot; 1] = [|argument_types|::ParamTypeSlot { is_record: true, record_id: 1u64 }];
+    mutable sup_same: [|argument_types|::ParamTypeSlot; 1] = [|argument_types|::ParamTypeSlot { is_record: true, record_id: 1u64 }];
+    let r_skip: |argument_types|::ForwardResult = |argument_types|::apply_forwarded_array_lengths(
         true,
         @records[..],
         @fields[..],
         1u64,
         2u64,
-        @req_vals[..],
+        @requirement_values[..],
         @sup_vals[..],
-        @req_same[..],
+        @requirement_same[..],
         @mutable sup_same[..]
     );
     assert_true(!r_skip.computed_formal_values && r_skip.updated_count == 0u64);
 
-    let req_diff: [|at|::ParamTypeSlot; 1] = [|at|::ParamTypeSlot { is_record: true, record_id: 3u64 }];
-    mutable sup_diff: [|at|::ParamTypeSlot; 1] = [|at|::ParamTypeSlot { is_record: true, record_id: 4u64 }];
-    let r_upd: |at|::ForwardResult = |at|::apply_forwarded_array_lengths(
+    let requirement_difference: [|argument_types|::ParamTypeSlot; 1] = [|argument_types|::ParamTypeSlot { is_record: true, record_id: 3u64 }];
+    mutable sup_diff: [|argument_types|::ParamTypeSlot; 1] = [|argument_types|::ParamTypeSlot { is_record: true, record_id: 4u64 }];
+    let r_upd: |argument_types|::ForwardResult = |argument_types|::apply_forwarded_array_lengths(
         true,
         @records[..],
         @fields[..],
         1u64,
         2u64,
-        @req_vals[..],
+        @requirement_values[..],
         @sup_vals[..],
-        @req_diff[..],
+        @requirement_difference[..],
         @mutable sup_diff[..]
     );
     assert_true(r_upd.computed_formal_values && r_upd.updated_count == 1u64 && sup_diff[0u64].record_id == 3u64);
@@ -230,17 +234,17 @@ public machine test_extent_carrier_and_template_validation()
     satisfies Stage05ArrayStorageTests::run
     crashes? Trap
 {
-    assert_true(|ex|::extent_carrier_valid(false, true, true, 64u64));
-    assert_true(|ex|::extent_carrier_valid(false, true, true, 32u64));
-    assert_true(!|ex|::extent_carrier_valid(true, true, true, 64u64));
-    assert_true(!|ex|::extent_carrier_valid(false, false, true, 64u64));
-    assert_true(!|ex|::extent_carrier_valid(false, true, true, 128u64));
-    assert_true(!|ex|::extent_carrier_valid(false, true, false, 0u64));
+    assert_true(|extents|::extent_carrier_valid(false, true, true, 64u64));
+    assert_true(|extents|::extent_carrier_valid(false, true, true, 32u64));
+    assert_true(!|extents|::extent_carrier_valid(true, true, true, 64u64));
+    assert_true(!|extents|::extent_carrier_valid(false, false, true, 64u64));
+    assert_true(!|extents|::extent_carrier_valid(false, true, true, 128u64));
+    assert_true(!|extents|::extent_carrier_valid(false, true, false, 0u64));
 
-    assert_true(|ex|::validate_template_extent(true, true, false, false, true, true, 64u64) == |ex|::EXT_OK);
-    assert_true(|ex|::validate_template_extent(false, true, false, false, true, true, 64u64) == |ex|::EXT_FOREIGN);
-    assert_true(|ex|::validate_template_extent(true, true, true, false, true, true, 64u64) == |ex|::EXT_REJECT);
-    assert_true(|ex|::validate_template_extent(true, false, false, false, true, true, 64u64) == |ex|::EXT_REJECT);
+    assert_true(|extents|::validate_template_extent(true, true, false, false, true, true, 64u64) == |extents|::EXT_OK);
+    assert_true(|extents|::validate_template_extent(false, true, false, false, true, true, 64u64) == |extents|::EXT_FOREIGN);
+    assert_true(|extents|::validate_template_extent(true, true, true, false, true, true, 64u64) == |extents|::EXT_REJECT);
+    assert_true(|extents|::validate_template_extent(true, false, false, false, true, true, 64u64) == |extents|::EXT_REJECT);
 }
 
 public machine test_open_extent_and_width_identity_collection()
@@ -253,37 +257,37 @@ public machine test_open_extent_and_width_identity_collection()
     // 2: open array [node 1; Count + 1] (id 202)
     // 3: &Constrained(node 2) (unary wrap)
     // 4: DataApp { fields: [3, 2] } -> should deduplicate 202 and collect 101
-    let nodes: [|ex|::ExtentTypeNode; 5] = [
-        |ex|::ExtentTypeNode {
-            kind: |ex|::TNODE_OTHER,
+    let nodes: [|extents|::ExtentTypeNode; 5] = [
+        |extents|::ExtentTypeNode {
+            kind: |extents|::TNODE_OTHER,
             child: 0u64,
             identity_hash: 0u64,
             fields_start: 0u64,
             fields_len: 0u64
         },
-        |ex|::ExtentTypeNode {
-            kind: |ex|::TNODE_OPEN_WIDTH,
+        |extents|::ExtentTypeNode {
+            kind: |extents|::TNODE_OPEN_WIDTH,
             child: 0u64,
             identity_hash: 101u64,
             fields_start: 0u64,
             fields_len: 0u64
         },
-        |ex|::ExtentTypeNode {
-            kind: |ex|::TNODE_OPEN_ARRAY,
+        |extents|::ExtentTypeNode {
+            kind: |extents|::TNODE_OPEN_ARRAY,
             child: 1u64,
             identity_hash: 202u64,
             fields_start: 0u64,
             fields_len: 0u64
         },
-        |ex|::ExtentTypeNode {
-            kind: |ex|::TNODE_UNARY_WRAP,
+        |extents|::ExtentTypeNode {
+            kind: |extents|::TNODE_UNARY_WRAP,
             child: 2u64,
             identity_hash: 0u64,
             fields_start: 0u64,
             fields_len: 0u64
         },
-        |ex|::ExtentTypeNode {
-            kind: |ex|::TNODE_DATA_APP,
+        |extents|::ExtentTypeNode {
+            kind: |extents|::TNODE_DATA_APP,
             child: 0u64,
             identity_hash: 0u64,
             fields_start: 0u64,
@@ -296,37 +300,37 @@ public machine test_open_extent_and_width_identity_collection()
     mutable apps: [u64; 8];
     mutable out_ids: [u64; 8];
 
-    let ext_cnt: u64 = |ex|::collect_open_identities(
+    let ext_count: u64 = |extents|::collect_open_identities(
         @nodes[..],
         @field_refs[..],
         @roots[..],
-        |ex|::TNODE_OPEN_ARRAY,
+        |extents|::TNODE_OPEN_ARRAY,
         @mutable work[..],
         @mutable apps[..],
         @mutable out_ids[..]
     );
-    assert_true(ext_cnt == 1u64 && out_ids[0u64] == 202u64);
+    assert_true(ext_count == 1u64 && out_ids[0u64] == 202u64);
 
-    let wid_cnt: u64 = |ex|::collect_open_identities(
+    let wid_count: u64 = |extents|::collect_open_identities(
         @nodes[..],
         @field_refs[..],
         @roots[..],
-        |ex|::TNODE_OPEN_WIDTH,
+        |extents|::TNODE_OPEN_WIDTH,
         @mutable work[..],
         @mutable apps[..],
         @mutable out_ids[..]
     );
-    assert_true(wid_cnt == 1u64 && out_ids[0u64] == 101u64);
+    assert_true(wid_count == 1u64 && out_ids[0u64] == 101u64);
 }
 
 public machine test_resolve_array_extent_cases()
     satisfies Stage05ArrayStorageTests::run
     crashes? Trap
 {
-    let open_table: [|ex|::OpenExtentEntry; 1] = [|ex|::OpenExtentEntry { identity_hash: 777u64, owner: 3u64, value_id: 5u64 }];
+    let open_table: [|extents|::OpenExtentEntry; 1] = [|extents|::OpenExtentEntry { identity_hash: 777u64, owner: 3u64, value_id: 5u64 }];
 
     // Declared literal -> Literal(16).
-    let lit_in: |ex|::ExtentResolveInput = |ex|::ExtentResolveInput {
+    let literal_in: |extents|::ExtentResolveInput = |extents|::ExtentResolveInput {
         is_const_param_not_const: false,
         is_named_const: false,
         has_declared_literal: true,
@@ -342,11 +346,11 @@ public machine test_resolve_array_extent_cases()
         closed_expr_val: 0u64,
         ref_identity_hash: 0u64
     };
-    let r_lit: |ex|::ExtentResolveResult = |ex|::resolve_array_extent(lit_in, @open_table[..]);
-    assert_true(r_lit.status == |ex|::EXT_OK && r_lit.kind == |ex|::RESOLVED_LITERAL && r_lit.value_or_len == 16u64);
+    let r_lit: |extents|::ExtentResolveResult = |extents|::resolve_array_extent(literal_in, @open_table[..]);
+    assert_true(r_lit.status == |extents|::EXT_OK && r_lit.kind == |extents|::RESOLVED_LITERAL && r_lit.value_or_len == 16u64);
 
     // Recipe with non-unique context -> ForeignIdentity.
-    let bad_recipe: |ex|::ExtentResolveInput = |ex|::ExtentResolveInput {
+    let bad_recipe: |extents|::ExtentResolveInput = |extents|::ExtentResolveInput {
         is_const_param_not_const: false,
         is_named_const: false,
         has_declared_literal: false,
@@ -362,10 +366,10 @@ public machine test_resolve_array_extent_cases()
         closed_expr_val: 0u64,
         ref_identity_hash: 0u64
     };
-    assert_true(|ex|::resolve_array_extent(bad_recipe, @open_table[..]).status == |ex|::EXT_FOREIGN);
+    assert_true(|extents|::resolve_array_extent(bad_recipe, @open_table[..]).status == |extents|::EXT_FOREIGN);
 
     // Open extent fallback resolves owner=3, value=5; unknown identity refuses as ForeignIdentity.
-    let open_in: |ex|::ExtentResolveInput = |ex|::ExtentResolveInput {
+    let open_in: |extents|::ExtentResolveInput = |extents|::ExtentResolveInput {
         is_const_param_not_const: false,
         is_named_const: false,
         has_declared_literal: false,
@@ -381,10 +385,10 @@ public machine test_resolve_array_extent_cases()
         closed_expr_val: 0u64,
         ref_identity_hash: 777u64
     };
-    let r_open: |ex|::ExtentResolveResult = |ex|::resolve_array_extent(open_in, @open_table[..]);
-    assert_true(r_open.status == |ex|::EXT_OK && r_open.kind == |ex|::RESOLVED_PARAMETER && r_open.owner == 3u64 && r_open.value_or_len == 5u64);
+    let r_open: |extents|::ExtentResolveResult = |extents|::resolve_array_extent(open_in, @open_table[..]);
+    assert_true(r_open.status == |extents|::EXT_OK && r_open.kind == |extents|::RESOLVED_PARAMETER && r_open.owner == 3u64 && r_open.value_or_len == 5u64);
 
-    let miss_in: |ex|::ExtentResolveInput = |ex|::ExtentResolveInput {
+    let miss_in: |extents|::ExtentResolveInput = |extents|::ExtentResolveInput {
         is_const_param_not_const: false,
         is_named_const: false,
         has_declared_literal: false,
@@ -400,7 +404,7 @@ public machine test_resolve_array_extent_cases()
         closed_expr_val: 0u64,
         ref_identity_hash: 999u64
     };
-    assert_true(|ex|::resolve_array_extent(miss_in, @open_table[..]).status == |ex|::EXT_FOREIGN);
+    assert_true(|extents|::resolve_array_extent(miss_in, @open_table[..]).status == |extents|::EXT_FOREIGN);
 }
 
 public machine test_wired_all_array_storage_entrypoints()
@@ -408,23 +412,23 @@ public machine test_wired_all_array_storage_entrypoints()
     crashes? Trap
 {
     // argument_types.omg through facade
-    let ext_a: |at|::ArrayExtentDesc = |at|::ArrayExtentDesc { kind: 0u64, owner: 0u64, value_or_len: 16u64 };
-    let ext_b: |at|::ArrayExtentDesc = |at|::ArrayExtentDesc { kind: 0u64, owner: 0u64, value_or_len: 16u64 };
-    let ext_c: |at|::ArrayExtentDesc = |at|::ArrayExtentDesc { kind: 0u64, owner: 0u64, value_or_len: 32u64 };
-    assert_true(|ep|::extent_equal(ext_a, ext_b));
-    assert_true(!|ep|::extent_equal(ext_a, ext_c));
+    let ext_a: |argument_types|::ArrayExtentDesc = |argument_types|::ArrayExtentDesc { kind: 0u64, owner: 0u64, value_or_len: 16u64 };
+    let ext_b: |argument_types|::ArrayExtentDesc = |argument_types|::ArrayExtentDesc { kind: 0u64, owner: 0u64, value_or_len: 16u64 };
+    let ext_c: |argument_types|::ArrayExtentDesc = |argument_types|::ArrayExtentDesc { kind: 0u64, owner: 0u64, value_or_len: 32u64 };
+    assert_true(|array_storage|::extent_equal(ext_a, ext_b));
+    assert_true(!|array_storage|::extent_equal(ext_a, ext_c));
 
     // extents.omg through facade
-    assert_true(|ep|::extent_carrier_valid(false, true, true, 64u64));
-    assert_true(!|ep|::extent_carrier_valid(true, true, true, 64u64));
+    assert_true(|array_storage|::extent_carrier_valid(false, true, true, 64u64));
+    assert_true(!|array_storage|::extent_carrier_valid(true, true, true, 64u64));
 }
 
 data LargeArrayStorageScratch {
-    nodes: [|ex|::ExtentTypeNode; 400];
+    nodes: [|extents|::ExtentTypeNode; 400];
     work: [u64; 16];
     apps: [u64; 16];
     out_ids: [u64; 8];
-    records: [|at|::StorageRecordDesc; 102];
+    records: [|argument_types|::StorageRecordDesc; 102];
 }
 
 public machine test_lifted_256_step_extents_and_32_dim_arrays()
@@ -434,8 +438,8 @@ public machine test_lifted_256_step_extents_and_32_dim_arrays()
     mutable scratch: LargeArrayStorageScratch;
     // 1. 400-node unary-wrap chain ending at TNODE_OPEN_ARRAY (identity 9999), exceeding old 256-step cap.
     init_extent_chain(@mutable scratch.nodes[..], 0u64);
-    scratch.nodes[399u64] = |ex|::ExtentTypeNode {
-        kind: |ex|::TNODE_OPEN_ARRAY,
+    scratch.nodes[399u64] = |extents|::ExtentTypeNode {
+        kind: |extents|::TNODE_OPEN_ARRAY,
         identity_hash: 9999u64,
         child: 400u64,
         fields_start: 0u64,
@@ -443,11 +447,11 @@ public machine test_lifted_256_step_extents_and_32_dim_arrays()
     };
     let empty_fields: [u64; 0] = [];
     let roots: [u64; 1] = [0u64];
-    let found_count: u64 = |ep|::collect_open_identities(
+    let found_count: u64 = |array_storage|::collect_open_identities(
         @scratch.nodes[..],
         @empty_fields[..],
         @roots[..],
-        |ex|::TNODE_OPEN_ARRAY,
+        |extents|::TNODE_OPEN_ARRAY,
         @mutable scratch.work[..],
         @mutable scratch.apps[..],
         @mutable scratch.out_ids[..]
@@ -455,11 +459,11 @@ public machine test_lifted_256_step_extents_and_32_dim_arrays()
     assert_true(found_count == 1u64 && scratch.out_ids[0u64] == 9999u64);
 
     // Negative twin: explicit budget below chain depth (100 < 400) stops cleanly before reaching leaf.
-    let low_budget_count: u64 = |ep|::collect_open_identities_with_budget(
+    let low_budget_count: u64 = |array_storage|::collect_open_identities_with_budget(
         @scratch.nodes[..],
         @empty_fields[..],
         @roots[..],
-        |ex|::TNODE_OPEN_ARRAY,
+        |extents|::TNODE_OPEN_ARRAY,
         @mutable scratch.work[..],
         @mutable scratch.apps[..],
         @mutable scratch.out_ids[..],
@@ -468,18 +472,18 @@ public machine test_lifted_256_step_extents_and_32_dim_arrays()
     assert_true(low_budget_count == 0u64);
 
     // Negative twin: cyclic unary-wrap chain terminates cleanly without matching.
-    scratch.nodes[399u64] = |ex|::ExtentTypeNode {
-        kind: |ex|::TNODE_UNARY_WRAP,
+    scratch.nodes[399u64] = |extents|::ExtentTypeNode {
+        kind: |extents|::TNODE_UNARY_WRAP,
         identity_hash: 0u64,
         child: 0u64,
         fields_start: 0u64,
         fields_len: 0u64
     };
-    let cycle_count: u64 = |ep|::collect_open_identities(
+    let cycle_count: u64 = |array_storage|::collect_open_identities(
         @scratch.nodes[..],
         @empty_fields[..],
         @roots[..],
-        |ex|::TNODE_OPEN_ARRAY,
+        |extents|::TNODE_OPEN_ARRAY,
         @mutable scratch.work[..],
         @mutable scratch.apps[..],
         @mutable scratch.out_ids[..]
@@ -490,8 +494,8 @@ public machine test_lifted_256_step_extents_and_32_dim_arrays()
     // actual chain 0..49 -> leaf 100; expected chain 50..99 -> leaf 100.
     init_array_chain(@mutable scratch.records[..], 0u64, 50u64, 100u64);
     init_array_chain(@mutable scratch.records[..], 50u64, 100u64, 100u64);
-    scratch.records[100u64] = |at|::StorageRecordDesc {
-        shape: |at|::SHAPE_OTHER,
+    scratch.records[100u64] = |argument_types|::StorageRecordDesc {
+        shape: |argument_types|::SHAPE_OTHER,
         declaration_valid: false,
         declaration_sym: 0u64,
         multiplicity: 1u64,
@@ -501,20 +505,38 @@ public machine test_lifted_256_step_extents_and_32_dim_arrays()
         erased_hash: 0u64,
         element_id: 0u64,
         element_qual: 0u64,
-        extent: |at|::ArrayExtentDesc { kind: 0u64, owner: 0u64, value_or_len: 0u64 },
+        extent: |argument_types|::ArrayExtentDesc { kind: 0u64, owner: 0u64, value_or_len: 0u64 },
         fields_start: 0u64,
         fields_len: 0u64
     };
-    let empty_rfields: [|at|::RecordFieldDesc; 0] = [];
-    let empty_slots: [|at|::FormalValueSlot; 0] = [];
-    assert_true(|ep|::array_argument_storage_matches(@scratch.records[..], @empty_rfields[..], 0u64, 50u64, 0u64, 0u64, @empty_slots[..], @empty_slots[..]));
+    let empty_rfields: [|argument_types|::RecordFieldDesc; 0] = [];
+    let empty_slots: [|argument_types|::FormalValueSlot; 0] = [];
+    assert_true(|array_storage|::array_argument_storage_matches(
+        @scratch.records[..],
+        @empty_rfields[..],
+        0u64,
+        50u64,
+        0u64,
+        0u64,
+        @empty_slots[..],
+        @empty_slots[..]
+    ));
 
     // Negative twin: mismatch at the 50th dimension (index 99) fails closed.
-    scratch.records[99u64].extent = |at|::ArrayExtentDesc { kind: 0u64, owner: 0u64, value_or_len: 9u64 };
-    assert_true(!|ep|::array_argument_storage_matches(@scratch.records[..], @empty_rfields[..], 0u64, 50u64, 0u64, 0u64, @empty_slots[..], @empty_slots[..]));
+    scratch.records[99u64].extent = |argument_types|::ArrayExtentDesc { kind: 0u64, owner: 0u64, value_or_len: 9u64 };
+    assert_true(!|array_storage|::array_argument_storage_matches(
+        @scratch.records[..],
+        @empty_rfields[..],
+        0u64,
+        50u64,
+        0u64,
+        0u64,
+        @empty_slots[..],
+        @empty_slots[..]
+    ));
 
     machine init_extent_chain(
-        nodes: @mutable [|ex|::ExtentTypeNode],
+        nodes: @mutable [|extents|::ExtentTypeNode],
         index: u64
     )
         requires nodes.length == 400u64
@@ -524,8 +546,8 @@ public machine test_lifted_256_step_extents_and_32_dim_arrays()
         match index < 399u64 {
             false -> {},
             true -> {
-                nodes[index] = |ex|::ExtentTypeNode {
-                    kind: |ex|::TNODE_UNARY_WRAP,
+                nodes[index] = |extents|::ExtentTypeNode {
+                    kind: |extents|::TNODE_UNARY_WRAP,
                     identity_hash: 0u64,
                     child: index + 1u64,
                     fields_start: 0u64,
@@ -537,7 +559,7 @@ public machine test_lifted_256_step_extents_and_32_dim_arrays()
     }
 
     machine init_array_chain(
-        records: @mutable [|at|::StorageRecordDesc],
+        records: @mutable [|argument_types|::StorageRecordDesc],
         index: u64,
         end: u64,
         leaf_id: u64
@@ -549,12 +571,12 @@ public machine test_lifted_256_step_extents_and_32_dim_arrays()
         match index < end {
             false -> {},
             true -> {
-                let next_elem: u64 = match index + 1u64 == end {
+                let next_element: u64 = match index + 1u64 == end {
                     true -> leaf_id,
                     false -> index + 1u64
                 };
-                records[index] = |at|::StorageRecordDesc {
-                    shape: |at|::SHAPE_FIXED_ARRAY,
+                records[index] = |argument_types|::StorageRecordDesc {
+                    shape: |argument_types|::SHAPE_FIXED_ARRAY,
                     declaration_valid: false,
                     declaration_sym: 0u64,
                     multiplicity: 1u64,
@@ -562,9 +584,9 @@ public machine test_lifted_256_step_extents_and_32_dim_arrays()
                     authored_layout: 0u64,
                     has_erased_lifetimes: false,
                     erased_hash: 0u64,
-                    element_id: next_elem,
+                    element_id: next_element,
                     element_qual: 0u64,
-                    extent: |at|::ArrayExtentDesc { kind: 0u64, owner: 0u64, value_or_len: 4u64 },
+                    extent: |argument_types|::ArrayExtentDesc { kind: 0u64, owner: 0u64, value_or_len: 4u64 },
                     fields_start: 0u64,
                     fields_len: 0u64
                 };

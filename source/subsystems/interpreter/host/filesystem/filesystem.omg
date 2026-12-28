@@ -7,8 +7,8 @@
 //                       and shared POSIX admission (`imports.omg`)
 // - `windows/`       -- Windows host contracts (`windows_contracts.omg`) and handle mapping (`windows_mapped.omg`)
 
-use model.omg as fs_core;
-use posix/darwin_mapped.omg as fs_darwin;
+use model.omg as filesystem_model;
+use posix/darwin_mapped.omg;
 use posix/linux.omg as fs_linux;
 use windows/windows_contracts.omg as win_contracts;
 use windows/windows_mapped.omg as win_mapped;
@@ -16,22 +16,22 @@ use windows/windows_mapped.omg as win_mapped;
 public machine fs_new_context_policy(
     delegation_kind: u8,
     host_directory_opened: bool8
-) -> |fs_core|::FilesystemContextPolicy {
-    |fs_core|::new_filesystem_context_policy(delegation_kind, host_directory_opened)
+) -> |filesystem_model|::FilesystemContextPolicy {
+    |filesystem_model|::new_filesystem_context_policy(delegation_kind, host_directory_opened)
 }
 
 public machine fs_is_context_confined(
-    policy: |fs_core|::FilesystemContextPolicy
+    policy: |filesystem_model|::FilesystemContextPolicy
 ) -> bool8 {
-    |fs_core|::is_context_confined(policy)
+    |filesystem_model|::is_context_confined(policy)
 }
 
 public machine fs_finish_darwin_mapped_result(
     succeeded: bool8,
     value: i64,
     error_errno: i32
-) -> |fs_darwin|::DarwinMappedOutcome {
-    |fs_darwin|::finish_darwin_mapped_result(succeeded, value, error_errno)
+) -> |darwin_mapped|::DarwinMappedOutcome {
+    |darwin_mapped|::finish_darwin_mapped_result(succeeded, value, error_errno)
 }
 
 public machine fs_resolve_linux_syscall(
@@ -53,6 +53,7 @@ public machine fs_translate_windows_guest_handle(
     active_length: u64,
     guest_handle: i64
 ) -> |win_mapped|::WindowsHandleTranslateResult
-    requires active_length <= slots.length {
+    requires active_length <= slots.length
+{
     |win_mapped|::translate_windows_guest_handle(slots, active_length, guest_handle)
 }

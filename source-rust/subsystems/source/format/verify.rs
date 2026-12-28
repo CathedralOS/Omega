@@ -24,7 +24,7 @@ pub(crate) fn verify_tokens_and_comments_preserved(
     let mut code_index = 0usize;
     let mut formatted_code_ordinal = 0usize;
 
-    for (formatted_idx, formatted_token) in formatted_stream.iter().enumerate() {
+    for (formatted_index, formatted_token) in formatted_stream.iter().enumerate() {
         match formatted_token.kind {
             TokenKind::Whitespace => {}
             TokenKind::Comment(comment_kind) => {
@@ -37,7 +37,7 @@ pub(crate) fn verify_tokens_and_comments_preserved(
                     let formatted_comment_total = comment_index
                         + 1
                         + formatted_stream
-                            .iter_range(formatted_idx + 1..formatted_stream.len())
+                            .iter_range(formatted_index + 1..formatted_stream.len())
                             .filter(|token| matches!(token.kind, TokenKind::Comment(_)))
                             .count();
                     return Err(format!(
@@ -59,7 +59,7 @@ pub(crate) fn verify_tokens_and_comments_preserved(
                         let formatted_code_total = formatted_code_ordinal
                             + 1
                             + formatted_stream
-                                .iter_range(formatted_idx + 1..formatted_stream.len())
+                                .iter_range(formatted_index + 1..formatted_stream.len())
                                 .filter(|token| is_code_token_kind(token.kind))
                                 .count();
                         return Err(format!(

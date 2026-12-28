@@ -74,14 +74,14 @@ impl Storage<'_> {
                     .ok_or_else(|| invalid("array extent has no scalar application"))?,
             },
         };
-        let ty = term
+        let value_type = term
             .scalar_type()
             .as_integer()
             .ok_or_else(|| invalid("array extent requires an integer"))?;
-        if ty == count {
+        if value_type == count {
             return Ok(term);
         }
-        ScalarTerm::integer_widen(ty, count, term)
+        ScalarTerm::integer_widen(value_type, count, term)
             .map_err(|_| invalid("array extent cannot widen exactly to u64"))
     }
 }

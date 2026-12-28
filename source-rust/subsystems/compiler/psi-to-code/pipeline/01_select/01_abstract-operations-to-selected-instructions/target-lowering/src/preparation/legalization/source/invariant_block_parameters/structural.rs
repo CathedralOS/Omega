@@ -54,9 +54,9 @@ impl StructuralRoot {
         }
     }
 
-    pub(super) fn effective_def_block(&self, entry_idx: usize) -> usize {
+    pub(super) fn effective_def_block(&self, entry_index: usize) -> usize {
         match self {
-            Self::EntryParameter { .. } => entry_idx,
+            Self::EntryParameter { .. } => entry_index,
             Self::BlockParameter { .. }
             | Self::OwnedHome { .. }
             | Self::EstablishedByteView { .. } => self.def_block_idx(),
@@ -77,31 +77,31 @@ impl StructuralRoot {
         matches!(self, Self::OwnedHome { .. })
     }
 
-    fn compatible_with(&self, param: &StructuralParameterDeclaration) -> bool {
+    fn compatible_with(&self, parameter: &StructuralParameterDeclaration) -> bool {
         match self {
             Self::EntryParameter { declaration, .. } | Self::BlockParameter { declaration, .. } => {
-                same_borrowed_contract(declaration, param)
+                same_borrowed_contract(declaration, parameter)
             }
             Self::OwnedHome { result, .. } => {
-                result.structural_type == param.structural_type
+                result.structural_type == parameter.structural_type
                     && matches!(
-                        param.access,
+                        parameter.access,
                         StructuralAccess::SharedBorrow | StructuralAccess::MutableBorrow
                     )
-                    && param.multiplicity == StructuralMultiplicity::Unrestricted
-                    && param.qualifications.is_empty()
-                    && param.projected_qualifications.is_empty()
-                    && param.additional_input_qualifications.is_empty()
+                    && parameter.multiplicity == StructuralMultiplicity::Unrestricted
+                    && parameter.qualifications.is_empty()
+                    && parameter.projected_qualifications.is_empty()
+                    && parameter.additional_input_qualifications.is_empty()
             }
             Self::EstablishedByteView {
                 structural_type, ..
             } => {
-                *structural_type == param.structural_type
-                    && param.access == StructuralAccess::SharedBorrow
-                    && param.multiplicity == StructuralMultiplicity::Unrestricted
-                    && param.qualifications.is_empty()
-                    && param.projected_qualifications.is_empty()
-                    && param.additional_input_qualifications.is_empty()
+                *structural_type == parameter.structural_type
+                    && parameter.access == StructuralAccess::SharedBorrow
+                    && parameter.multiplicity == StructuralMultiplicity::Unrestricted
+                    && parameter.qualifications.is_empty()
+                    && parameter.projected_qualifications.is_empty()
+                    && parameter.additional_input_qualifications.is_empty()
             }
         }
     }
@@ -182,19 +182,19 @@ impl StructuralRoot {
 }
 
 fn is_immutable_borrowed_or_view_parameter(
-    param: &StructuralParameterDeclaration,
+    parameter: &StructuralParameterDeclaration,
     contract: &LegalizedStructuralContract,
 ) -> bool {
-    if param.multiplicity != StructuralMultiplicity::Unrestricted {
+    if parameter.multiplicity != StructuralMultiplicity::Unrestricted {
         return false;
     }
-    if param.access != StructuralAccess::Owned {
+    if parameter.access != StructuralAccess::Owned {
         return true;
     }
     // Borrowed byte/element view descriptors (`@[u8]`, `@mutable [T]`) carry
     // `access == Owned` on the 16-byte descriptor value while their referent
     // is borrowed; the descriptor header (pointer, length) is immutable.
-    terminal_semantics::descriptor_parameter_access(param, contract.structural_types.iter())
+    terminal_semantics::descriptor_parameter_access(parameter, contract.structural_types.iter())
         .is_some()
 }
 
@@ -216,13 +216,13 @@ fn collect_structural_roots(
     dominance: &CfgDominance,
 ) -> DenseIdMap<PlaceId, StructuralRoot> {
     let mut roots = DenseIdMap::new();
-    for param in contract.parameters.iter() {
-        if is_immutable_borrowed_or_view_parameter(&param.semantic, contract) {
+    for parameter in contract.parameters.iter() {
+        if is_immutable_borrowed_or_view_parameter(&parameter.semantic, contract) {
             roots.insert(
-                param.semantic.place,
+                parameter.semantic.place,
                 StructuralRoot::EntryParameter {
-                    declaration: param.semantic.clone(),
-                    placement: param.target.placement.clone(),
+                    declaration: parameter.semantic.clone(),
+                    placement: parameter.target.placement.clone(),
                 },
             );
         }
@@ -232,12 +232,12 @@ fn collect_structural_roots(
     // backedges (e.g., `let tbl: [u8; 128] = "..."` or `mutable st: S = ...`).
     if !dominance.entry_has_predecessors {
         let entry_block = &function.blocks[dominance.entry_idx];
-        for instr in &entry_block.instructions {
+        for instruction in &entry_block.instructions {
             #[allow(
                 clippy::wildcard_enum_match_arm,
                 reason = "only structural-establishing LegalizedScalarInstructionKind variants introduce entry-block owned-home or byte-view roots"
             )]
-            match &instr.kind {
+            match &instruction.kind {
                 Kind::EstablishRecord { result, .. }
                 | Kind::EstablishScalarArray { result, .. }
                 | Kind::EstablishStructuralArray { result, .. }
@@ -254,7 +254,7 @@ fn collect_structural_roots(
                             result.place,
                             StructuralRoot::OwnedHome {
                                 block_idx: dominance.entry_idx,
-                                operation: instr.operation,
+                                operation: instruction.operation,
                                 result: result.clone(),
                             },
                         );
@@ -269,7 +269,7 @@ fn collect_structural_roots(
                         destination.id,
                         StructuralRoot::EstablishedByteView {
                             block_idx: dominance.entry_idx,
-                            operation: instr.operation,
+                            operation: instruction.operation,
                             place: destination.id,
                             structural_type: structural_type.id,
                         },
@@ -284,14 +284,14 @@ fn collect_structural_roots(
         if block_idx == dominance.entry_idx || !dominance.reachable[block_idx] {
             continue;
         }
-        for param in block.structural_parameters.iter() {
-            if is_immutable_borrowed_or_view_parameter(param, contract) {
+        for parameter in block.structural_parameters.iter() {
+            if is_immutable_borrowed_or_view_parameter(parameter, contract) {
                 roots.insert(
-                    param.place,
+                    parameter.place,
                     StructuralRoot::BlockParameter {
                         block_idx,
                         block: block.id,
-                        declaration: param.clone(),
+                        declaration: parameter.clone(),
                     },
                 );
             }
@@ -306,12 +306,12 @@ fn collect_transparent_shared_view_copies(
     dominance: &CfgDominance,
 ) -> DenseIdMap<PlaceId, (usize, PlaceId, StructuralTypeId)> {
     let mut copies = DenseIdMap::new();
-    for (block_idx, block) in function.blocks.iter().enumerate() {
-        if !dominance.reachable[block_idx] {
+    for (block_index, block) in function.blocks.iter().enumerate() {
+        if !dominance.reachable[block_index] {
             continue;
         }
-        for instr in &block.instructions {
-            if instr.result.is_some() {
+        for instruction in &block.instructions {
+            if instruction.result.is_some() {
                 continue;
             }
             let Kind::StructuralLeafCopy {
@@ -321,7 +321,7 @@ fn collect_transparent_shared_view_copies(
                 byte_offset,
                 indices,
                 ..
-            } = &instr.kind
+            } = &instruction.kind
             else {
                 continue;
             };
@@ -345,7 +345,7 @@ fn collect_transparent_shared_view_copies(
                 result.multiplicity,
             ) == Some(StructuralAccess::SharedBorrow);
             if is_shared_view {
-                copies.insert(result.place, (block_idx, *source, result.structural_type));
+                copies.insert(result.place, (block_index, *source, result.structural_type));
             }
         }
     }
@@ -354,13 +354,13 @@ fn collect_transparent_shared_view_copies(
 
 fn unwrap_same_block_view_copy(
     mut place: PlaceId,
-    pred_idx: usize,
+    pred_index: usize,
     expected_type: StructuralTypeId,
     copies: &DenseIdMap<PlaceId, (usize, PlaceId, StructuralTypeId)>,
 ) -> PlaceId {
     let mut steps = 0usize;
     while let Some(&(def_block_idx, source, ty)) = copies.get(&place) {
-        if def_block_idx != pred_idx || ty != expected_type || steps > copies.len() {
+        if def_block_idx != pred_index || ty != expected_type || steps > copies.len() {
             break;
         }
         place = source;
@@ -380,13 +380,13 @@ pub(super) fn eliminate_structural(
     // Collect non-entry reachable borrowed/view structural block parameters.
     let mut candidates: DenseIdMap<PlaceId, (usize, BlockId, StructuralParameterDeclaration)> =
         DenseIdMap::new();
-    for (block_idx, block) in function.blocks.iter().enumerate() {
-        if block_idx == dominance.entry_idx || !dominance.reachable[block_idx] {
+    for (block_index, block) in function.blocks.iter().enumerate() {
+        if block_index == dominance.entry_idx || !dominance.reachable[block_index] {
             continue;
         }
-        for param in block.structural_parameters.iter() {
-            if is_immutable_borrowed_or_view_parameter(param, contract) {
-                candidates.insert(param.place, (block_idx, block.id, param.clone()));
+        for parameter in block.structural_parameters.iter() {
+            if is_immutable_borrowed_or_view_parameter(parameter, contract) {
+                candidates.insert(parameter.place, (block_index, block.id, parameter.clone()));
             }
         }
     }
@@ -406,8 +406,8 @@ pub(super) fn eliminate_structural(
         .map(|place| (place, Some(Vec::new())))
         .collect();
 
-    for (pred_idx, block) in function.blocks.iter().enumerate() {
-        if !dominance.reachable[pred_idx] {
+    for (pred_index, block) in function.blocks.iter().enumerate() {
+        if !dominance.reachable[pred_index] {
             continue;
         }
         let mut visit_edge = |target: BlockId, bindings: &[LegalizedStructuralBinding]| {
@@ -417,8 +417,8 @@ pub(super) fn eliminate_structural(
             if target_idx == dominance.entry_idx || !dominance.reachable[target_idx] {
                 return;
             }
-            for param in function.blocks[target_idx].structural_parameters.iter() {
-                let Some(entry) = incoming.get_mut(&param.place) else {
+            for parameter in function.blocks[target_idx].structural_parameters.iter() {
+                let Some(entry) = incoming.get_mut(&parameter.place) else {
                     continue;
                 };
                 let Some(list) = entry.as_mut() else {
@@ -427,13 +427,13 @@ pub(super) fn eliminate_structural(
                 let mut found: Option<PlaceId> = None;
                 let mut valid = true;
                 for binding in bindings {
-                    if binding.semantic.parameter != param.place {
+                    if binding.semantic.parameter != parameter.place {
                         continue;
                     }
                     if found.is_some()
                         || !binding.indices.is_empty()
                         || !binding.semantic.argument.path.is_empty()
-                        || binding.semantic.argument.access != param.access
+                        || binding.semantic.argument.access != parameter.access
                     {
                         valid = false;
                         break;
@@ -443,8 +443,8 @@ pub(super) fn eliminate_structural(
                     } else {
                         unwrap_same_block_view_copy(
                             binding.semantic.argument.place,
-                            pred_idx,
-                            param.structural_type,
+                            pred_index,
+                            parameter.structural_type,
                             &transparent_view_copies,
                         )
                     };
@@ -541,7 +541,7 @@ pub(super) fn eliminate_structural(
     }
     let pass2_keys: Vec<PlaceId> = pass2.keys().collect();
     solve_flat_lattice_worklist(&pass2_keys, &incoming, &mut pass2, |place, pass2| {
-        let Some(&(block_idx, _, ref decl)) = candidates.get(&place) else {
+        let Some(&(block_index, _, ref decl)) = candidates.get(&place) else {
             return Lattice::Bottom;
         };
         let Some(Some(sources)) = incoming.get(&place) else {
@@ -555,7 +555,7 @@ pub(super) fn eliminate_structural(
             let contrib = if let Some(&(src_block_idx, _, ref src_decl)) = candidates.get(&source) {
                 if !same_borrowed_contract(src_decl, decl) {
                     Lattice::Bottom
-                } else if dominance.strictly_dominates(src_block_idx, block_idx)
+                } else if dominance.strictly_dominates(src_block_idx, block_index)
                     && state.get(&source).copied() == Some(Lattice::Bottom)
                 {
                     Lattice::Candidate(source)
@@ -587,7 +587,7 @@ pub(super) fn eliminate_structural(
 
     let roots = collect_structural_roots(function, contract, dominance);
     let mut resolved: DenseIdMap<PlaceId, StructuralRoot> = DenseIdMap::new();
-    for (place, &(block_idx, _, ref decl)) in &candidates {
+    for (place, &(block_index, _, ref decl)) in &candidates {
         let root_place = match state.get(&place).copied().unwrap_or(Lattice::Bottom) {
             Lattice::Candidate(root) => Some(root),
             Lattice::Bottom => match pass2.get(&place).copied() {
@@ -609,7 +609,7 @@ pub(super) fn eliminate_structural(
             continue;
         }
         let def_block = root.effective_def_block(dominance.entry_idx);
-        if !dominance.strictly_dominates(def_block, block_idx) {
+        if !dominance.strictly_dominates(def_block, block_index) {
             continue;
         }
         resolved.insert(place, root.clone());
@@ -638,11 +638,11 @@ pub(super) fn eliminate_structural(
     // Unreachable blocks stay in `function.blocks`, so dropping a parameter they
     // still reference would leave a dangling `PlaceId` in surviving IR.
     let mut rejected = DenseIdSet::new();
-    for (use_block_idx, block) in function.blocks.iter().enumerate() {
+    for (use_block_index, block) in function.blocks.iter().enumerate() {
         for instr in &block.instructions {
             audit_instruction_places(
                 instr,
-                use_block_idx,
+                use_block_index,
                 dominance,
                 &candidates,
                 &resolved,
@@ -651,7 +651,7 @@ pub(super) fn eliminate_structural(
         }
         audit_terminator_places(
             &block.terminator,
-            use_block_idx,
+            use_block_index,
             dominance,
             &candidates,
             &resolved,
@@ -670,8 +670,8 @@ pub(super) fn eliminate_structural(
     // position updates so embedded copies of surviving `StructuralParameterDeclaration`s
     // stay consistent with `structural_places` and `block.structural_parameters`.
     let mut renumbered_positions: DenseIdMap<PlaceId, u32> = DenseIdMap::new();
-    for (block_idx, block) in function.blocks.iter_mut().enumerate() {
-        if block_idx == dominance.entry_idx || block.structural_parameters.is_empty() {
+    for (block_index, block) in function.blocks.iter_mut().enumerate() {
+        if block_index == dominance.entry_idx || block.structural_parameters.is_empty() {
             continue;
         }
         if !block
@@ -682,12 +682,12 @@ pub(super) fn eliminate_structural(
             continue;
         }
         let mut kept = Vec::with_capacity(block.structural_parameters.len());
-        for param in block.structural_parameters.iter() {
-            if resolved.contains_key(&param.place) {
+        for parameter in block.structural_parameters.iter() {
+            if resolved.contains_key(&parameter.place) {
                 continue;
             }
             let new_pos = kept.len() as u32;
-            let mut updated = param.clone();
+            let mut updated = parameter.clone();
             if updated.position != new_pos {
                 updated.position = new_pos;
                 renumbered_positions.insert(updated.place, new_pos);

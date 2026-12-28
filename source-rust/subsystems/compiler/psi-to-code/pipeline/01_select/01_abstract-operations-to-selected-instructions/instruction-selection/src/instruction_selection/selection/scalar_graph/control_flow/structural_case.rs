@@ -511,14 +511,14 @@ mod tests {
         let operation = OperationId::new(7).unwrap();
         let aliased = PlaceId::new(11).unwrap();
         let unaliased = PlaceId::new(12).unwrap();
-        let pointer_reg = VirtualRegisterId(3);
-        let pointers = [(aliased, pointer_reg)];
+        let pointer_register = VirtualRegisterId(3);
+        let pointers = [(aliased, pointer_register)];
 
         assert_eq!(
             operation_result_dispatch_source(operation, aliased, 16, &pointers),
             SelectedCaseDispatchSource::Borrowed {
                 place: aliased,
-                pointer: pointer_reg,
+                pointer: pointer_register,
                 byte_size: 16,
             }
         );

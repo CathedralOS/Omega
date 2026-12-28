@@ -4,10 +4,10 @@ use {construct_host}/git_ops.omg;
 use {construct_host}/probe_driver.omg;
 use {construct_lib}/hosted_graph.omg;
 use {construct_lib}/wire_v2.omg;
-use {omega}/language/core/authority/filesystem_authority.omg as filesystem_auth;
-use {omega}/language/core/authority/process_authority.omg as process_auth;
+use {omega}/language/core/authority/filesystem_authority.omg;
+use {omega}/language/core/authority/process_authority.omg;
 use {system}/virtual_memory/pages.omg;
-use {omega}/language/core/process/program_launch.omg as launch_auth;
+use {omega}/language/core/process/program_launch.omg;
 use {system}/time/time_host.omg;
 use {system}/virtual_memory/virtual_memory.omg;
 
@@ -27,7 +27,8 @@ public machine close_packet_build_outcome(
 )
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let {
         ok as _,
         package_count as _,
@@ -56,7 +57,8 @@ public machine close_probe_outcome(
 )
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let {
         ok as _,
         reached_alpha as _,
@@ -82,7 +84,8 @@ public machine close_report_outcome(
 )
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let { ok as _, exit_code as _, report_text } = move outcome;
     |byte_buffer|::buffer_close(move report_text);
 }
@@ -118,7 +121,8 @@ machine empty_buffer(
 ) -> |byte_buffer|::ByteBuffer
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let outcome: |byte_buffer|::ByteBuffer = match |byte_buffer|::buffer_open(64u64) {
         |byte_buffer|::BufferOpenOutcome::Ok { buffer } -> move buffer,
         |byte_buffer|::BufferOpenOutcome::Failed -> {
@@ -135,7 +139,8 @@ machine push_span_pair(
 ) -> |byte_buffer|::BufferGrowOutcome
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let outcome: |byte_buffer|::BufferGrowOutcome = match |byte_buffer|::buffer_push_u64_le(move table, start) {
         |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept },
         |byte_buffer|::BufferGrowOutcome::Ok { buffer as after_start } -> |byte_buffer|::buffer_push_u64_le(move after_start, end)
@@ -149,9 +154,10 @@ public machine build_closure_packet(
 ) -> PacketBuildOutcome
     blocks?
     terminates?
-    reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardInput + |process_auth|::StandardOutput + |process_auth|::StandardError + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+    reaches |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |process_authority|::StandardInput + |process_authority|::StandardOutput + |process_authority|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |program_launch|::ProgramLaunch + |time_host|::TimeHost
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let outcome: PacketBuildOutcome = match blocks? |verify|::load_historical_construct_graph(repo_root, "") {
         |hosted_graph|::HostedGraphBuildOutcome::Failed -> failed_packet(),
         |hosted_graph|::HostedGraphBuildOutcome::Ok { graph } -> {
@@ -181,10 +187,12 @@ public machine build_closure_packet(
     };
     outcome
 
-    machine failed_packet() -> PacketBuildOutcome
+    machine failed_packet(
+    ) -> PacketBuildOutcome
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         PacketBuildOutcome {
             ok: false,
             package_count: 0u64,
@@ -205,7 +213,8 @@ machine inspect_packet(
     terminates?
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let view: |verify|::PacketView = read_view(@packet);
     let origins: Locations = packet_locations(graph, @packet, @view);
     let Locations { ok, records, paths } = move origins;
@@ -222,7 +231,8 @@ machine inspect_packet(
         packet: @|byte_buffer|::ByteBuffer
     ) -> |verify|::PacketView
         reaches none
-        crashes? Trap {
+        crashes? Trap
+    {
         let backing: @[u8] = |pages|::as_slice::<u8>(@packet.run);
         transition packet.length <= backing.length {
             true -> |verify|::parse_packet_view(@backing[..packet.length]),
@@ -238,7 +248,8 @@ machine inspect_packet(
         terminates?
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let backing: @[u8] = |pages|::as_slice::<u8>(@packet.run);
         let outcome: Locations = match view.valid && packet.length <= backing.length {
             true -> collect(graph, @backing[..packet.length], view, 0u64, empty_buffer(), empty_buffer()),
@@ -259,7 +270,8 @@ machine inspect_packet(
         terminates by view.unit_count - index
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let row: u64 = view.unit_offset +| (index *| |wire_v2|::UNIT_ROW_BYTES);
         transition {
             index == view.unit_count -> Locations { ok: true, records: move records, paths: move paths },
@@ -267,68 +279,125 @@ machine inspect_packet(
             _ -> collect_advance(graph, wire, view, index, move records, move paths, row)
         }
 
-        machine collect_advance(graph: @|hosted_graph|::HostedGraph, wire: @[u8], view: @|verify|::PacketView, index: u64, records: |byte_buffer|::ByteBuffer, paths: |byte_buffer|::ByteBuffer, row: u64) -> Locations
-        requires index <= view.unit_count
-        terminates by view.unit_count - index
-        reaches |virtual_memory|::OsPageMemory
-        crashes? Trap
-        crashes? Abort
-            requires index != view.unit_count {
-                let owner: u64 = |byte_buffer|::read_u32_le(wire, row) as u64;
-                let start: u64 = |byte_buffer|::read_u32_le(wire, row + 4u64) as u64;
-                let end: u64 = |byte_buffer|::read_u32_le(wire, row + 8u64) as u64;
-                let first: u64 = view.arena_offset +| (|byte_buffer|::read_u32_le(wire, row + 12u64) as u64);
-                let last: u64 = view.arena_offset +| (|byte_buffer|::read_u32_le(wire, row + 16u64) as u64);
-                let path_start: u64 = paths.length;
-                transition first <= last && last <= wire.length {
-                    false -> Locations { ok: false, records: move records, paths: move paths },
-                    true -> collect_step_2(graph, wire, view, index, move records, move paths, path_start, last, first, end, start, owner)
+        machine collect_advance(
+            graph: @|hosted_graph|::HostedGraph,
+            wire: @[u8],
+            view: @|verify|::PacketView,
+            index: u64,
+            records: |byte_buffer|::ByteBuffer,
+            paths: |byte_buffer|::ByteBuffer,
+            row: u64
+        ) -> Locations
+            requires index <= view.unit_count
+            terminates by view.unit_count - index
+            reaches |virtual_memory|::OsPageMemory
+            crashes? Trap
+            crashes? Abort
+            requires index != view.unit_count
+        {
+            let owner: u64 = |byte_buffer|::read_u32_le(wire, row) as u64;
+            let start: u64 = |byte_buffer|::read_u32_le(wire, row + 4u64) as u64;
+            let end: u64 = |byte_buffer|::read_u32_le(wire, row + 8u64) as u64;
+            let first: u64 = view.arena_offset +| (|byte_buffer|::read_u32_le(wire, row + 12u64) as u64);
+            let last: u64 = view.arena_offset +| (|byte_buffer|::read_u32_le(wire, row + 16u64) as u64);
+            let path_start: u64 = paths.length;
+            transition first <= last && last <= wire.length {
+                false -> Locations { ok: false, records: move records, paths: move paths },
+                true -> collect_step_2(graph, wire, view, index, move records, move paths, path_start, last, first, end, start, owner)
+            }
+
+            machine collect_step_2(
+                graph: @|hosted_graph|::HostedGraph,
+                wire: @[u8],
+                view: @|verify|::PacketView,
+                index: u64,
+                records: |byte_buffer|::ByteBuffer,
+                paths: |byte_buffer|::ByteBuffer,
+                path_start: u64,
+                last: u64,
+                first: u64,
+                end: u64,
+                start: u64,
+                owner: u64
+            ) -> Locations
+                requires index <= view.unit_count
+                terminates by view.unit_count - index
+                reaches |virtual_memory|::OsPageMemory
+                crashes? Trap
+                crashes? Abort
+                requires index != view.unit_count
+                requires first <= last && last <= wire.length
+            {
+                let selected_branch: |byte_buffer|::BufferGrowOutcome = |probe_driver|::append_unit_origin(
+                    graph,
+                    wire,
+                    view,
+                    owner,
+                    @wire[first..last],
+                    |byte_buffer|::BufferGrowOutcome::Ok { buffer: move paths }
+                );
+                transition selected_branch {
+                    |byte_buffer|::BufferGrowOutcome::Failed { buffer } -> Locations { ok: false, records: move records, paths: move buffer },
+                    |byte_buffer|::BufferGrowOutcome::Ok { buffer as added } ->
+                        collect_step_3(graph, wire, view, index, move records, path_start, last, first, end, start, move added)
                 }
 
-                machine collect_step_2(graph: @|hosted_graph|::HostedGraph, wire: @[u8], view: @|verify|::PacketView, index: u64, records: |byte_buffer|::ByteBuffer, paths: |byte_buffer|::ByteBuffer, path_start: u64, last: u64, first: u64, end: u64, start: u64, owner: u64) -> Locations
-        requires index <= view.unit_count
-        terminates by view.unit_count - index
-        reaches |virtual_memory|::OsPageMemory
-        crashes? Trap
-        crashes? Abort
-            requires index != view.unit_count
-                    requires first <= last && last <= wire.length {
-                        let selected_branch: |byte_buffer|::BufferGrowOutcome = |probe_driver|::append_unit_origin(graph, wire, view, owner, @wire[first..last], |byte_buffer|::BufferGrowOutcome::Ok { buffer: move paths });
-                        transition selected_branch {
-                            |byte_buffer|::BufferGrowOutcome::Failed { buffer } -> Locations { ok: false, records: move records, paths: move buffer },
-                            |byte_buffer|::BufferGrowOutcome::Ok { buffer as added } -> collect_step_3(graph, wire, view, index, move records, path_start, last, first, end, start, move added)
-                        }
-
-                        machine collect_step_3(graph: @|hosted_graph|::HostedGraph, wire: @[u8], view: @|verify|::PacketView, index: u64, records: |byte_buffer|::ByteBuffer, path_start: u64, last: u64, first: u64, end: u64, start: u64, added: |byte_buffer|::ByteBuffer) -> Locations
-        requires index <= view.unit_count
-        terminates by view.unit_count - index
-        reaches |virtual_memory|::OsPageMemory
-        crashes? Trap
-        crashes? Abort
-            requires index != view.unit_count
-                    requires first <= last && last <= wire.length {
-                                let selected_branch: |byte_buffer|::BufferGrowOutcome = push_span_pair(move records, start, end);
-                                transition selected_branch {
-                                    |byte_buffer|::BufferGrowOutcome::Failed { buffer } -> Locations { ok: false, records: move buffer, paths: move added },
-                                    |byte_buffer|::BufferGrowOutcome::Ok { buffer as source } ->
-                                        collect_step_4(graph, wire, view, index, path_start, last, first, move added, move source)
-                                }
-
-                                machine collect_step_4(graph: @|hosted_graph|::HostedGraph, wire: @[u8], view: @|verify|::PacketView, index: u64, path_start: u64, last: u64, first: u64, added: |byte_buffer|::ByteBuffer, source: |byte_buffer|::ByteBuffer) -> Locations
-        requires index <= view.unit_count
-        terminates by view.unit_count - index
-        reaches |virtual_memory|::OsPageMemory
-        crashes? Trap
-        crashes? Abort
-            requires index != view.unit_count
-                    requires first <= last && last <= wire.length { let selected_branch: |byte_buffer|::BufferGrowOutcome = push_span_pair(move source, path_start, added.length);
+                machine collect_step_3(
+                    graph: @|hosted_graph|::HostedGraph,
+                    wire: @[u8],
+                    view: @|verify|::PacketView,
+                    index: u64,
+                    records: |byte_buffer|::ByteBuffer,
+                    path_start: u64,
+                    last: u64,
+                    first: u64,
+                    end: u64,
+                    start: u64,
+                    added: |byte_buffer|::ByteBuffer
+                ) -> Locations
+                    requires index <= view.unit_count
+                    terminates by view.unit_count - index
+                    reaches |virtual_memory|::OsPageMemory
+                    crashes? Trap
+                    crashes? Abort
+                    requires index != view.unit_count
+                    requires first <= last && last <= wire.length
+                {
+                    let selected_branch: |byte_buffer|::BufferGrowOutcome = push_span_pair(move records, start, end);
                     transition selected_branch {
-                                            |byte_buffer|::BufferGrowOutcome::Failed { buffer } -> Locations { ok: false, records: move buffer, paths: move added },
-                                            |byte_buffer|::BufferGrowOutcome::Ok { buffer } -> collect(graph, wire, view, index + 1u64, move buffer, move added)
-                                        } }
-                            }
+                        |byte_buffer|::BufferGrowOutcome::Failed { buffer } -> Locations { ok: false, records: move buffer, paths: move added },
+                        |byte_buffer|::BufferGrowOutcome::Ok { buffer as source } ->
+                            collect_step_4(graph, wire, view, index, path_start, last, first, move added, move source)
                     }
+
+                    machine collect_step_4(
+                        graph: @|hosted_graph|::HostedGraph,
+                        wire: @[u8],
+                        view: @|verify|::PacketView,
+                        index: u64,
+                        path_start: u64,
+                        last: u64,
+                        first: u64,
+                        added: |byte_buffer|::ByteBuffer,
+                        source: |byte_buffer|::ByteBuffer
+                    ) -> Locations
+                        requires index <= view.unit_count
+                        terminates by view.unit_count - index
+                        reaches |virtual_memory|::OsPageMemory
+                        crashes? Trap
+                        crashes? Abort
+                        requires index != view.unit_count
+                        requires first <= last && last <= wire.length
+                    {
+                        let selected_branch: |byte_buffer|::BufferGrowOutcome = push_span_pair(move source, path_start, added.length);
+                        transition selected_branch {
+                            |byte_buffer|::BufferGrowOutcome::Failed { buffer } -> Locations { ok: false, records: move buffer, paths: move added },
+                            |byte_buffer|::BufferGrowOutcome::Ok { buffer } -> collect(graph, wire, view, index + 1u64, move buffer, move added)
+                        }
+                    }
+                }
             }
+        }
     }
 }
 
@@ -341,7 +410,8 @@ data Locations [linear] {
 public machine packet_location_count(
     records: @|byte_buffer|::ByteBuffer
 ) -> u64
-    reaches none {
+    reaches none
+{
     records.length / 32u64
 }
 
@@ -350,7 +420,8 @@ public machine packet_location_at(
     index: u64
 ) -> UnitLocation
     reaches none
-    crashes? Trap {
+    crashes? Trap
+{
     let record_slice: @[u8] = |pages|::as_slice::<u8>(@records.run);
     let outcome: UnitLocation = match index <= 0x07FFFFFFFFFFFFFFu64 && records.length <= record_slice.length && records.length >= 32u64 {
         false -> UnitLocation {
@@ -390,7 +461,8 @@ public machine analyze_compiler_reply(
 ) -> ProbeOutcome
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let outcome: ProbeOutcome = match status_code != 0i32 {
         true ->
             match |byte_buffer|::buffer_push_slice(empty_buffer(), "FAIL(host=") {
@@ -519,7 +591,8 @@ public machine analyze_compiler_reply(
     ) -> ProbeOutcome
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let outcome: ProbeOutcome = match move status_grow {
             |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> {
                 |byte_buffer|::buffer_close(move kept);
@@ -568,7 +641,8 @@ public machine analyze_compiler_reply(
     ) -> |byte_buffer|::BufferGrowOutcome
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let outcome: |byte_buffer|::BufferGrowOutcome = match |byte_buffer|::buffer_push_slice(empty_buffer(), "FAIL(") {
             |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept },
             |byte_buffer|::BufferGrowOutcome::Ok { buffer as after_pre } ->
@@ -585,7 +659,8 @@ public machine analyze_compiler_reply(
     ) -> |byte_buffer|::BufferGrowOutcome
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let outcome: |byte_buffer|::BufferGrowOutcome = match output.length == 0u64 {
             true -> |byte_buffer|::buffer_push_slice(empty_buffer(), "ERROR(empty)"),
             false -> {
@@ -615,34 +690,41 @@ public machine analyze_compiler_reply(
         terminates by bytes.length - index
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         transition index == bytes.length {
             true -> |byte_buffer|::BufferGrowOutcome::Ok { buffer: move output },
             false -> append_hex_bytes_advance(move output, bytes, index)
         }
 
-        machine append_hex_bytes_advance(output: |byte_buffer|::ByteBuffer, bytes: @[u8], index: u64) -> |byte_buffer|::BufferGrowOutcome
-        requires index <= bytes.length
-        terminates by bytes.length - index
-        reaches |virtual_memory|::OsPageMemory
-        crashes? Trap
-        crashes? Abort
-            requires index != bytes.length {
-                let value: u8 = bytes[index];
-                let digits: [u8; 2] = [hex_char((value >> 4u8) & 15u8), hex_char(value & 15u8)];
-                let selected_branch: |byte_buffer|::BufferGrowOutcome = |byte_buffer|::buffer_push_slice(move output, @digits[..]);
-                transition selected_branch {
-                    |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept },
-                    |byte_buffer|::BufferGrowOutcome::Ok { buffer as next_out } -> append_hex_bytes(move next_out, bytes, index + 1u64)
-                }
+        machine append_hex_bytes_advance(
+            output: |byte_buffer|::ByteBuffer,
+            bytes: @[u8],
+            index: u64
+        ) -> |byte_buffer|::BufferGrowOutcome
+            requires index <= bytes.length
+            terminates by bytes.length - index
+            reaches |virtual_memory|::OsPageMemory
+            crashes? Trap
+            crashes? Abort
+            requires index != bytes.length
+        {
+            let value: u8 = bytes[index];
+            let digits: [u8; 2] = [hex_char((value >> 4u8) & 15u8), hex_char(value & 15u8)];
+            let selected_branch: |byte_buffer|::BufferGrowOutcome = |byte_buffer|::buffer_push_slice(move output, @digits[..]);
+            transition selected_branch {
+                |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept },
+                |byte_buffer|::BufferGrowOutcome::Ok { buffer as next_out } -> append_hex_bytes(move next_out, bytes, index + 1u64)
             }
+        }
     }
 
     machine hex_char(
         nibble: u8
     ) -> u8
         requires nibble < 16u8
-        reaches none {
+        reaches none
+    {
         transition nibble < 10u8 {
             true -> 48u8 + nibble,
             false -> 87u8 + nibble
@@ -658,7 +740,8 @@ public machine classify_alpha_observation(
 ) -> ProbeOutcome
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let {
         ok,
         reached_alpha,
@@ -718,7 +801,8 @@ public machine classify_alpha_observation(
     ) -> |byte_buffer|::BufferGrowOutcome
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let outcome: |byte_buffer|::BufferGrowOutcome = match timed_out {
             true -> |byte_buffer|::buffer_push_slice(empty_buffer(), "TIMEOUT"),
             false ->
@@ -768,7 +852,8 @@ public machine format_histogram_report(
 ) -> ReportOutcome
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let case_count: u64 = offset_flags.length;
     let outcome: ReportOutcome = match case_count <= 0x0FFFFFFFFFFFFFFFu64 && case_name_spans.length == case_count * 16u64 && package_counts.length == case_count * 8u64
             && wire_lengths.length == case_count * 8u64 && unit_counts.length == case_count * 8u64 && compiler_status_spans.length == case_count * 16u64
@@ -880,7 +965,8 @@ public machine format_histogram_report(
         terminates by case_count - case_index
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         transition case_index == case_count {
             true ->
                 HistogramScanOutcome {
@@ -890,35 +976,164 @@ public machine format_histogram_report(
                     compiled_count: compiled_count,
                     histogram: move histogram
                 },
-            false -> emit_report_rows_advance(case_names_arena, case_name_spans, package_counts, wire_lengths, location_records, location_paths, unit_counts, compiler_statuses_arena, compiler_status_spans, alpha_statuses_arena, alpha_status_spans, offset_flags, offset_values, case_count, case_index, passed_count, compiled_count, move report, move histogram)
+            false ->
+                emit_report_rows_advance(
+                    case_names_arena,
+                    case_name_spans,
+                    package_counts,
+                    wire_lengths,
+                    location_records,
+                    location_paths,
+                    unit_counts,
+                    compiler_statuses_arena,
+                    compiler_status_spans,
+                    alpha_statuses_arena,
+                    alpha_status_spans,
+                    offset_flags,
+                    offset_values,
+                    case_count,
+                    case_index,
+                    passed_count,
+                    compiled_count,
+                    move report,
+                    move histogram
+                )
         }
 
-        machine emit_report_rows_advance(case_names_arena: @[u8], case_name_spans: @[u8], package_counts: @[u8], wire_lengths: @[u8], location_records: @[u8], location_paths: @[u8], unit_counts: @[u8], compiler_statuses_arena: @[u8], compiler_status_spans: @[u8], alpha_statuses_arena: @[u8], alpha_status_spans: @[u8], offset_flags: @[u8], offset_values: @[u8], case_count: u64, case_index: u64, passed_count: u64, compiled_count: u64, report: |byte_buffer|::ByteBuffer, histogram: |byte_buffer|::ByteBuffer) -> HistogramScanOutcome
-        requires case_count <= 0x0FFFFFFFFFFFFFFFu64
-            && case_name_spans.length == case_count * 16u64
-            && package_counts.length == case_count * 8u64
-            && wire_lengths.length == case_count * 8u64
-            && unit_counts.length == case_count * 8u64
-            && compiler_status_spans.length == case_count * 16u64
-            && alpha_status_spans.length == case_count * 16u64
-            && offset_flags.length == case_count
-            && offset_values.length == case_count * 8u64
-            && case_index <= case_count
-            && passed_count <= case_index
-            && compiled_count <= case_index
-        terminates by case_count - case_index
-        reaches |virtual_memory|::OsPageMemory
-        crashes? Trap
-        crashes? Abort
-            requires case_index != case_count {
-                let span_offset: u64 = case_index * 16u64;
-                let word_offset: u64 = case_index * 8u64;
-                let offsets_valid: bool8 = case_name_spans.length >= 16u64 && span_offset <= case_name_spans.length - 16u64 && compiler_status_spans.length >= 16u64
-                    && span_offset <= compiler_status_spans.length - 16u64 && alpha_status_spans.length >= 16u64 && span_offset <= alpha_status_spans.length - 16u64
-                    && package_counts.length >= 8u64 && word_offset <= package_counts.length - 8u64 && unit_counts.length >= 8u64 && word_offset <= unit_counts.length - 8u64
-                    && wire_lengths.length >= 8u64 && word_offset <= wire_lengths.length - 8u64 && offset_values.length >= 8u64 && word_offset <= offset_values.length - 8u64
-                    && case_index < offset_flags.length;
-                transition offsets_valid {
+        machine emit_report_rows_advance(
+            case_names_arena: @[u8],
+            case_name_spans: @[u8],
+            package_counts: @[u8],
+            wire_lengths: @[u8],
+            location_records: @[u8],
+            location_paths: @[u8],
+            unit_counts: @[u8],
+            compiler_statuses_arena: @[u8],
+            compiler_status_spans: @[u8],
+            alpha_statuses_arena: @[u8],
+            alpha_status_spans: @[u8],
+            offset_flags: @[u8],
+            offset_values: @[u8],
+            case_count: u64,
+            case_index: u64,
+            passed_count: u64,
+            compiled_count: u64,
+            report: |byte_buffer|::ByteBuffer,
+            histogram: |byte_buffer|::ByteBuffer
+        ) -> HistogramScanOutcome
+            requires case_count <= 0x0FFFFFFFFFFFFFFFu64
+                && case_name_spans.length == case_count * 16u64
+                && package_counts.length == case_count * 8u64
+                && wire_lengths.length == case_count * 8u64
+                && unit_counts.length == case_count * 8u64
+                && compiler_status_spans.length == case_count * 16u64
+                && alpha_status_spans.length == case_count * 16u64
+                && offset_flags.length == case_count
+                && offset_values.length == case_count * 8u64
+                && case_index <= case_count
+                && passed_count <= case_index
+                && compiled_count <= case_index
+            terminates by case_count - case_index
+            reaches |virtual_memory|::OsPageMemory
+            crashes? Trap
+            crashes? Abort
+            requires case_index != case_count
+        {
+            let span_offset: u64 = case_index * 16u64;
+            let word_offset: u64 = case_index * 8u64;
+            let offsets_valid: bool8 = case_name_spans.length >= 16u64 && span_offset <= case_name_spans.length - 16u64 && compiler_status_spans.length >= 16u64
+                && span_offset <= compiler_status_spans.length - 16u64 && alpha_status_spans.length >= 16u64 && span_offset <= alpha_status_spans.length - 16u64
+                && package_counts.length >= 8u64 && word_offset <= package_counts.length - 8u64 && unit_counts.length >= 8u64 && word_offset <= unit_counts.length - 8u64
+                && wire_lengths.length >= 8u64 && word_offset <= wire_lengths.length - 8u64 && offset_values.length >= 8u64 && word_offset <= offset_values.length - 8u64
+                && case_index < offset_flags.length;
+            transition offsets_valid {
+                false ->
+                    HistogramScanOutcome {
+                        ok: false,
+                        report: move report,
+                        passed_count: passed_count,
+                        compiled_count: compiled_count,
+                        histogram: move histogram
+                    },
+                true ->
+                    emit_report_rows_step_2(
+                        case_names_arena,
+                        case_name_spans,
+                        package_counts,
+                        wire_lengths,
+                        location_records,
+                        location_paths,
+                        unit_counts,
+                        compiler_statuses_arena,
+                        compiler_status_spans,
+                        alpha_statuses_arena,
+                        alpha_status_spans,
+                        offset_flags,
+                        offset_values,
+                        case_count,
+                        case_index,
+                        passed_count,
+                        compiled_count,
+                        move report,
+                        move histogram,
+                        offsets_valid,
+                        word_offset,
+                        span_offset
+                    )
+            }
+
+            machine emit_report_rows_step_2(
+                case_names_arena: @[u8],
+                case_name_spans: @[u8],
+                package_counts: @[u8],
+                wire_lengths: @[u8],
+                location_records: @[u8],
+                location_paths: @[u8],
+                unit_counts: @[u8],
+                compiler_statuses_arena: @[u8],
+                compiler_status_spans: @[u8],
+                alpha_statuses_arena: @[u8],
+                alpha_status_spans: @[u8],
+                offset_flags: @[u8],
+                offset_values: @[u8],
+                case_count: u64,
+                case_index: u64,
+                passed_count: u64,
+                compiled_count: u64,
+                report: |byte_buffer|::ByteBuffer,
+                histogram: |byte_buffer|::ByteBuffer,
+                offsets_valid: bool8,
+                word_offset: u64,
+                span_offset: u64
+            ) -> HistogramScanOutcome
+                requires case_count <= 0x0FFFFFFFFFFFFFFFu64
+                    && case_name_spans.length == case_count * 16u64
+                    && package_counts.length == case_count * 8u64
+                    && wire_lengths.length == case_count * 8u64
+                    && unit_counts.length == case_count * 8u64
+                    && compiler_status_spans.length == case_count * 16u64
+                    && alpha_status_spans.length == case_count * 16u64
+                    && offset_flags.length == case_count
+                    && offset_values.length == case_count * 8u64
+                    && case_index <= case_count
+                    && passed_count <= case_index
+                    && compiled_count <= case_index
+                terminates by case_count - case_index
+                reaches |virtual_memory|::OsPageMemory
+                crashes? Trap
+                crashes? Abort
+                requires case_index != case_count
+                requires offsets_valid
+            {
+                let name_start: u64 = |byte_buffer|::read_u64_le(case_name_spans, span_offset);
+                let name_end: u64 = |byte_buffer|::read_u64_le(case_name_spans, span_offset + 8u64);
+                let comp_start: u64 = |byte_buffer|::read_u64_le(compiler_status_spans, span_offset);
+                let comp_end: u64 = |byte_buffer|::read_u64_le(compiler_status_spans, span_offset + 8u64);
+                let alpha_start: u64 = |byte_buffer|::read_u64_le(alpha_status_spans, span_offset);
+                let alpha_end: u64 = |byte_buffer|::read_u64_le(alpha_status_spans, span_offset + 8u64);
+                let spans_ok: bool8 = name_start <= name_end && name_end <= case_names_arena.length && comp_start <= comp_end && comp_end <= compiler_statuses_arena.length
+                    && alpha_start <= alpha_end && alpha_end <= alpha_statuses_arena.length;
+                transition spans_ok {
                     false ->
                         HistogramScanOutcome {
                             ok: false,
@@ -927,171 +1142,260 @@ public machine format_histogram_report(
                             compiled_count: compiled_count,
                             histogram: move histogram
                         },
-                    true -> emit_report_rows_step_2(case_names_arena, case_name_spans, package_counts, wire_lengths, location_records, location_paths, unit_counts, compiler_statuses_arena, compiler_status_spans, alpha_statuses_arena, alpha_status_spans, offset_flags, offset_values, case_count, case_index, passed_count, compiled_count, move report, move histogram, offsets_valid, word_offset, span_offset)
+                    true ->
+                        emit_report_rows_step_3(
+                            case_names_arena,
+                            case_name_spans,
+                            package_counts,
+                            wire_lengths,
+                            location_records,
+                            location_paths,
+                            unit_counts,
+                            compiler_statuses_arena,
+                            compiler_status_spans,
+                            alpha_statuses_arena,
+                            alpha_status_spans,
+                            offset_flags,
+                            offset_values,
+                            case_count,
+                            case_index,
+                            passed_count,
+                            compiled_count,
+                            move report,
+                            move histogram,
+                            offsets_valid,
+                            word_offset,
+                            spans_ok,
+                            alpha_end,
+                            alpha_start,
+                            comp_end,
+                            comp_start,
+                            name_end,
+                            name_start
+                        )
                 }
 
-                machine emit_report_rows_step_2(case_names_arena: @[u8], case_name_spans: @[u8], package_counts: @[u8], wire_lengths: @[u8], location_records: @[u8], location_paths: @[u8], unit_counts: @[u8], compiler_statuses_arena: @[u8], compiler_status_spans: @[u8], alpha_statuses_arena: @[u8], alpha_status_spans: @[u8], offset_flags: @[u8], offset_values: @[u8], case_count: u64, case_index: u64, passed_count: u64, compiled_count: u64, report: |byte_buffer|::ByteBuffer, histogram: |byte_buffer|::ByteBuffer, offsets_valid: bool8, word_offset: u64, span_offset: u64) -> HistogramScanOutcome
-        requires case_count <= 0x0FFFFFFFFFFFFFFFu64
-            && case_name_spans.length == case_count * 16u64
-            && package_counts.length == case_count * 8u64
-            && wire_lengths.length == case_count * 8u64
-            && unit_counts.length == case_count * 8u64
-            && compiler_status_spans.length == case_count * 16u64
-            && alpha_status_spans.length == case_count * 16u64
-            && offset_flags.length == case_count
-            && offset_values.length == case_count * 8u64
-            && case_index <= case_count
-            && passed_count <= case_index
-            && compiled_count <= case_index
-        terminates by case_count - case_index
-        reaches |virtual_memory|::OsPageMemory
-        crashes? Trap
-        crashes? Abort
-            requires case_index != case_count
-                    requires offsets_valid {
-                        let name_start: u64 = |byte_buffer|::read_u64_le(case_name_spans, span_offset);
-                        let name_end: u64 = |byte_buffer|::read_u64_le(case_name_spans, span_offset + 8u64);
-                        let comp_start: u64 = |byte_buffer|::read_u64_le(compiler_status_spans, span_offset);
-                        let comp_end: u64 = |byte_buffer|::read_u64_le(compiler_status_spans, span_offset + 8u64);
-                        let alpha_start: u64 = |byte_buffer|::read_u64_le(alpha_status_spans, span_offset);
-                        let alpha_end: u64 = |byte_buffer|::read_u64_le(alpha_status_spans, span_offset + 8u64);
-                        let spans_ok: bool8 = name_start <= name_end && name_end <= case_names_arena.length && comp_start <= comp_end && comp_end <= compiler_statuses_arena.length
-                            && alpha_start <= alpha_end && alpha_end <= alpha_statuses_arena.length;
-                        transition spans_ok {
-                            false ->
+                machine emit_report_rows_step_3(
+                    case_names_arena: @[u8],
+                    case_name_spans: @[u8],
+                    package_counts: @[u8],
+                    wire_lengths: @[u8],
+                    location_records: @[u8],
+                    location_paths: @[u8],
+                    unit_counts: @[u8],
+                    compiler_statuses_arena: @[u8],
+                    compiler_status_spans: @[u8],
+                    alpha_statuses_arena: @[u8],
+                    alpha_status_spans: @[u8],
+                    offset_flags: @[u8],
+                    offset_values: @[u8],
+                    case_count: u64,
+                    case_index: u64,
+                    passed_count: u64,
+                    compiled_count: u64,
+                    report: |byte_buffer|::ByteBuffer,
+                    histogram: |byte_buffer|::ByteBuffer,
+                    offsets_valid: bool8,
+                    word_offset: u64,
+                    spans_ok: bool8,
+                    alpha_end: u64,
+                    alpha_start: u64,
+                    comp_end: u64,
+                    comp_start: u64,
+                    name_end: u64,
+                    name_start: u64
+                ) -> HistogramScanOutcome
+                    requires case_count <= 0x0FFFFFFFFFFFFFFFu64
+                        && case_name_spans.length == case_count * 16u64
+                        && package_counts.length == case_count * 8u64
+                        && wire_lengths.length == case_count * 8u64
+                        && unit_counts.length == case_count * 8u64
+                        && compiler_status_spans.length == case_count * 16u64
+                        && alpha_status_spans.length == case_count * 16u64
+                        && offset_flags.length == case_count
+                        && offset_values.length == case_count * 8u64
+                        && case_index <= case_count
+                        && passed_count <= case_index
+                        && compiled_count <= case_index
+                    terminates by case_count - case_index
+                    reaches |virtual_memory|::OsPageMemory
+                    crashes? Trap
+                    crashes? Abort
+                    requires case_index != case_count
+                    requires offsets_valid
+                    requires spans_ok
+                {
+                    let case_name: @[u8] = @case_names_arena[name_start..name_end];
+                    let comp_str: @[u8] = @compiler_statuses_arena[comp_start..comp_end];
+                    let alpha_str: @[u8] = @alpha_statuses_arena[alpha_start..alpha_end];
+                    let pkg_count: u64 = |byte_buffer|::read_u64_le(package_counts, word_offset);
+                    let unit_count: u64 = |byte_buffer|::read_u64_le(unit_counts, word_offset);
+                    let wire_bytes_count: u64 = |byte_buffer|::read_u64_le(wire_lengths, word_offset);
+                    let has_off: bool8 = offset_flags[case_index] != 0u8;
+                    let off_val: u64 = |byte_buffer|::read_u64_le(offset_values, word_offset);
+                    let next_compiled: u64 = compiled_count + match |byte_buffer|::bytes_equal(comp_str, "PASS") {
+                        true -> 1u64,
+                        false -> 0u64
+                    };
+                    let next_passed: u64 = passed_count + match |byte_buffer|::bytes_equal(alpha_str, "PASS(42)") {
+                        true -> 1u64,
+                        false -> 0u64
+                    };
+                    let hist_outcome: BufferBoolOutcome = match has_off {
+                        true -> increment_histogram(move histogram, off_val),
+                        false -> BufferBoolOutcome { ok: true, buffer: move histogram }
+                    };
+                    let BufferBoolOutcome { ok as hist_ok, buffer as next_histogram } = move hist_outcome;
+                    transition hist_ok {
+                        false ->
+                            HistogramScanOutcome {
+                                ok: false,
+                                report: move report,
+                                passed_count: next_passed,
+                                compiled_count: next_compiled,
+                                histogram: move next_histogram
+                            },
+                        true ->
+                            emit_report_rows_step_4(
+                                case_names_arena,
+                                case_name_spans,
+                                package_counts,
+                                wire_lengths,
+                                location_records,
+                                location_paths,
+                                unit_counts,
+                                compiler_statuses_arena,
+                                compiler_status_spans,
+                                alpha_statuses_arena,
+                                alpha_status_spans,
+                                offset_flags,
+                                offset_values,
+                                case_count,
+                                case_index,
+                                passed_count,
+                                compiled_count,
+                                move report,
+                                offsets_valid,
+                                spans_ok,
+                                move next_histogram,
+                                hist_ok,
+                                next_passed,
+                                next_compiled,
+                                off_val,
+                                has_off,
+                                wire_bytes_count,
+                                unit_count,
+                                pkg_count,
+                                alpha_str,
+                                comp_str,
+                                case_name
+                            )
+                    }
+
+                    machine emit_report_rows_step_4(
+                        case_names_arena: @[u8],
+                        case_name_spans: @[u8],
+                        package_counts: @[u8],
+                        wire_lengths: @[u8],
+                        location_records: @[u8],
+                        location_paths: @[u8],
+                        unit_counts: @[u8],
+                        compiler_statuses_arena: @[u8],
+                        compiler_status_spans: @[u8],
+                        alpha_statuses_arena: @[u8],
+                        alpha_status_spans: @[u8],
+                        offset_flags: @[u8],
+                        offset_values: @[u8],
+                        case_count: u64,
+                        case_index: u64,
+                        passed_count: u64,
+                        compiled_count: u64,
+                        report: |byte_buffer|::ByteBuffer,
+                        offsets_valid: bool8,
+                        spans_ok: bool8,
+                        next_histogram: |byte_buffer|::ByteBuffer,
+                        hist_ok: bool8,
+                        next_passed: u64,
+                        next_compiled: u64,
+                        off_val: u64,
+                        has_off: bool8,
+                        wire_bytes_count: u64,
+                        unit_count: u64,
+                        pkg_count: u64,
+                        alpha_str: @[u8],
+                        comp_str: @[u8],
+                        case_name: @[u8]
+                    ) -> HistogramScanOutcome
+                        requires case_count <= 0x0FFFFFFFFFFFFFFFu64
+                            && case_name_spans.length == case_count * 16u64
+                            && package_counts.length == case_count * 8u64
+                            && wire_lengths.length == case_count * 8u64
+                            && unit_counts.length == case_count * 8u64
+                            && compiler_status_spans.length == case_count * 16u64
+                            && alpha_status_spans.length == case_count * 16u64
+                            && offset_flags.length == case_count
+                            && offset_values.length == case_count * 8u64
+                            && case_index <= case_count
+                            && passed_count <= case_index
+                            && compiled_count <= case_index
+                        terminates by case_count - case_index
+                        reaches |virtual_memory|::OsPageMemory
+                        crashes? Trap
+                        crashes? Abort
+                        requires case_index != case_count
+                        requires offsets_valid
+                        requires spans_ok
+                        requires hist_ok
+                    {
+                        let row_grow: |byte_buffer|::BufferGrowOutcome = append_formatted_row(
+                            move report,
+                            case_name,
+                            pkg_count,
+                            unit_count,
+                            wire_bytes_count,
+                            comp_str,
+                            alpha_str,
+                            has_off,
+                            off_val,
+                            location_records,
+                            location_paths
+                        );
+                        transition move row_grow {
+                            |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } ->
                                 HistogramScanOutcome {
                                     ok: false,
-                                    report: move report,
-                                    passed_count: passed_count,
-                                    compiled_count: compiled_count,
-                                    histogram: move histogram
+                                    report: move kept,
+                                    passed_count: next_passed,
+                                    compiled_count: next_compiled,
+                                    histogram: move next_histogram
                                 },
-                            true -> emit_report_rows_step_3(case_names_arena, case_name_spans, package_counts, wire_lengths, location_records, location_paths, unit_counts, compiler_statuses_arena, compiler_status_spans, alpha_statuses_arena, alpha_status_spans, offset_flags, offset_values, case_count, case_index, passed_count, compiled_count, move report, move histogram, offsets_valid, word_offset, spans_ok, alpha_end, alpha_start, comp_end, comp_start, name_end, name_start)
+                            |byte_buffer|::BufferGrowOutcome::Ok { buffer as next_report } ->
+                                emit_report_rows(
+                                    case_names_arena,
+                                    case_name_spans,
+                                    package_counts,
+                                    wire_lengths,
+                                    location_records,
+                                    location_paths,
+                                    unit_counts,
+                                    compiler_statuses_arena,
+                                    compiler_status_spans,
+                                    alpha_statuses_arena,
+                                    alpha_status_spans,
+                                    offset_flags,
+                                    offset_values,
+                                    case_count,
+                                    case_index + 1u64,
+                                    next_passed,
+                                    next_compiled,
+                                    move next_report,
+                                    move next_histogram
+                                )
                         }
-
-                        machine emit_report_rows_step_3(case_names_arena: @[u8], case_name_spans: @[u8], package_counts: @[u8], wire_lengths: @[u8], location_records: @[u8], location_paths: @[u8], unit_counts: @[u8], compiler_statuses_arena: @[u8], compiler_status_spans: @[u8], alpha_statuses_arena: @[u8], alpha_status_spans: @[u8], offset_flags: @[u8], offset_values: @[u8], case_count: u64, case_index: u64, passed_count: u64, compiled_count: u64, report: |byte_buffer|::ByteBuffer, histogram: |byte_buffer|::ByteBuffer, offsets_valid: bool8, word_offset: u64, spans_ok: bool8, alpha_end: u64, alpha_start: u64, comp_end: u64, comp_start: u64, name_end: u64, name_start: u64) -> HistogramScanOutcome
-        requires case_count <= 0x0FFFFFFFFFFFFFFFu64
-            && case_name_spans.length == case_count * 16u64
-            && package_counts.length == case_count * 8u64
-            && wire_lengths.length == case_count * 8u64
-            && unit_counts.length == case_count * 8u64
-            && compiler_status_spans.length == case_count * 16u64
-            && alpha_status_spans.length == case_count * 16u64
-            && offset_flags.length == case_count
-            && offset_values.length == case_count * 8u64
-            && case_index <= case_count
-            && passed_count <= case_index
-            && compiled_count <= case_index
-        terminates by case_count - case_index
-        reaches |virtual_memory|::OsPageMemory
-        crashes? Trap
-        crashes? Abort
-            requires case_index != case_count
-                    requires offsets_valid
-                            requires spans_ok {
-                                let case_name: @[u8] = @case_names_arena[name_start..name_end];
-                                let comp_str: @[u8] = @compiler_statuses_arena[comp_start..comp_end];
-                                let alpha_str: @[u8] = @alpha_statuses_arena[alpha_start..alpha_end];
-                                let pkg_count: u64 = |byte_buffer|::read_u64_le(package_counts, word_offset);
-                                let unit_count: u64 = |byte_buffer|::read_u64_le(unit_counts, word_offset);
-                                let wire_bytes_count: u64 = |byte_buffer|::read_u64_le(wire_lengths, word_offset);
-                                let has_off: bool8 = offset_flags[case_index] != 0u8;
-                                let off_val: u64 = |byte_buffer|::read_u64_le(offset_values, word_offset);
-                                let next_compiled: u64 = compiled_count + match |byte_buffer|::bytes_equal(comp_str, "PASS") {
-                                    true -> 1u64,
-                                    false -> 0u64
-                                };
-                                let next_passed: u64 = passed_count + match |byte_buffer|::bytes_equal(alpha_str, "PASS(42)") {
-                                    true -> 1u64,
-                                    false -> 0u64
-                                };
-                                let hist_outcome: BufferBoolOutcome = match has_off {
-                                    true -> increment_histogram(move histogram, off_val),
-                                    false -> BufferBoolOutcome { ok: true, buffer: move histogram }
-                                };
-                                let BufferBoolOutcome { ok as hist_ok, buffer as next_histogram } = move hist_outcome;
-                                transition hist_ok {
-                                    false ->
-                                        HistogramScanOutcome {
-                                            ok: false,
-                                            report: move report,
-                                            passed_count: next_passed,
-                                            compiled_count: next_compiled,
-                                            histogram: move next_histogram
-                                        },
-                                    true -> emit_report_rows_step_4(case_names_arena, case_name_spans, package_counts, wire_lengths, location_records, location_paths, unit_counts, compiler_statuses_arena, compiler_status_spans, alpha_statuses_arena, alpha_status_spans, offset_flags, offset_values, case_count, case_index, passed_count, compiled_count, move report, offsets_valid, spans_ok, move next_histogram, hist_ok, next_passed, next_compiled, off_val, has_off, wire_bytes_count, unit_count, pkg_count, alpha_str, comp_str, case_name)
-                                }
-
-                                machine emit_report_rows_step_4(case_names_arena: @[u8], case_name_spans: @[u8], package_counts: @[u8], wire_lengths: @[u8], location_records: @[u8], location_paths: @[u8], unit_counts: @[u8], compiler_statuses_arena: @[u8], compiler_status_spans: @[u8], alpha_statuses_arena: @[u8], alpha_status_spans: @[u8], offset_flags: @[u8], offset_values: @[u8], case_count: u64, case_index: u64, passed_count: u64, compiled_count: u64, report: |byte_buffer|::ByteBuffer, offsets_valid: bool8, spans_ok: bool8, next_histogram: |byte_buffer|::ByteBuffer, hist_ok: bool8, next_passed: u64, next_compiled: u64, off_val: u64, has_off: bool8, wire_bytes_count: u64, unit_count: u64, pkg_count: u64, alpha_str: @[u8], comp_str: @[u8], case_name: @[u8]) -> HistogramScanOutcome
-        requires case_count <= 0x0FFFFFFFFFFFFFFFu64
-            && case_name_spans.length == case_count * 16u64
-            && package_counts.length == case_count * 8u64
-            && wire_lengths.length == case_count * 8u64
-            && unit_counts.length == case_count * 8u64
-            && compiler_status_spans.length == case_count * 16u64
-            && alpha_status_spans.length == case_count * 16u64
-            && offset_flags.length == case_count
-            && offset_values.length == case_count * 8u64
-            && case_index <= case_count
-            && passed_count <= case_index
-            && compiled_count <= case_index
-        terminates by case_count - case_index
-        reaches |virtual_memory|::OsPageMemory
-        crashes? Trap
-        crashes? Abort
-            requires case_index != case_count
-                    requires offsets_valid
-                            requires spans_ok
-                                    requires hist_ok {
-                                        let row_grow: |byte_buffer|::BufferGrowOutcome = append_formatted_row(
-                                            move report,
-                                            case_name,
-                                            pkg_count,
-                                            unit_count,
-                                            wire_bytes_count,
-                                            comp_str,
-                                            alpha_str,
-                                            has_off,
-                                            off_val,
-                                            location_records,
-                                            location_paths
-                                        );
-                                        transition move row_grow {
-                                            |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } ->
-                                                HistogramScanOutcome {
-                                                    ok: false,
-                                                    report: move kept,
-                                                    passed_count: next_passed,
-                                                    compiled_count: next_compiled,
-                                                    histogram: move next_histogram
-                                                },
-                                            |byte_buffer|::BufferGrowOutcome::Ok { buffer as next_report } ->
-                                                emit_report_rows(
-                                                    case_names_arena,
-                                                    case_name_spans,
-                                                    package_counts,
-                                                    wire_lengths,
-                                                    location_records,
-                                                    location_paths,
-                                                    unit_counts,
-                                                    compiler_statuses_arena,
-                                                    compiler_status_spans,
-                                                    alpha_statuses_arena,
-                                                    alpha_status_spans,
-                                                    offset_flags,
-                                                    offset_values,
-                                                    case_count,
-                                                    case_index + 1u64,
-                                                    next_passed,
-                                                    next_compiled,
-                                                    move next_report,
-                                                    move next_histogram
-                                                )
-                                        }
-                                    }
-                            }
                     }
+                }
             }
+        }
     }
 
     machine append_formatted_row(
@@ -1109,7 +1413,8 @@ public machine format_histogram_report(
     ) -> |byte_buffer|::BufferGrowOutcome
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let outcome: |byte_buffer|::BufferGrowOutcome = match append_left_padded(move report, name, 24u64) {
             |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept },
             |byte_buffer|::BufferGrowOutcome::Ok { buffer as after_name } ->
@@ -1135,7 +1440,8 @@ public machine format_histogram_report(
         ) -> |byte_buffer|::BufferGrowOutcome
             reaches |virtual_memory|::OsPageMemory
             crashes? Trap
-            crashes? Abort {
+            crashes? Abort
+        {
             let outcome: |byte_buffer|::BufferGrowOutcome = match |byte_buffer|::buffer_push_byte(move report, 32u8) {
                 |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept },
                 |byte_buffer|::BufferGrowOutcome::Ok { buffer as spaced } -> append_u64_right_padded(move spaced, value, width)
@@ -1150,7 +1456,8 @@ public machine format_histogram_report(
         ) -> |byte_buffer|::BufferGrowOutcome
             reaches |virtual_memory|::OsPageMemory
             crashes? Trap
-            crashes? Abort {
+            crashes? Abort
+        {
             let outcome: |byte_buffer|::BufferGrowOutcome = match |byte_buffer|::buffer_push_byte(move report, 32u8) {
                 |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept },
                 |byte_buffer|::BufferGrowOutcome::Ok { buffer as spaced } -> append_left_padded(move spaced, text, width)
@@ -1172,7 +1479,8 @@ public machine format_histogram_report(
         ) -> |byte_buffer|::BufferGrowOutcome
             reaches |virtual_memory|::OsPageMemory
             crashes? Trap
-            crashes? Abort {
+            crashes? Abort
+        {
             let outcome: |byte_buffer|::BufferGrowOutcome = match append_space_and_u64(move report, pkg_count, 4u64) {
                 |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept },
                 |byte_buffer|::BufferGrowOutcome::Ok { buffer as after_pkgs } ->
@@ -1197,7 +1505,8 @@ public machine format_histogram_report(
         ) -> |byte_buffer|::BufferGrowOutcome
             reaches |virtual_memory|::OsPageMemory
             crashes? Trap
-            crashes? Abort {
+            crashes? Abort
+        {
             let outcome: |byte_buffer|::BufferGrowOutcome = match append_space_and_u64(move report, wire_bytes_count, 9u64) {
                 |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept },
                 |byte_buffer|::BufferGrowOutcome::Ok { buffer as after_wire } ->
@@ -1220,7 +1529,8 @@ public machine format_histogram_report(
         ) -> |byte_buffer|::BufferGrowOutcome
             reaches |virtual_memory|::OsPageMemory
             crashes? Trap
-            crashes? Abort {
+            crashes? Abort
+        {
             let outcome: |byte_buffer|::BufferGrowOutcome = match append_space_and_left(move report, alpha_str, 15u64) {
                 |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept },
                 |byte_buffer|::BufferGrowOutcome::Ok { buffer as after_alpha } ->
@@ -1242,7 +1552,8 @@ public machine format_histogram_report(
         ) -> |byte_buffer|::BufferGrowOutcome
             reaches |virtual_memory|::OsPageMemory
             crashes? Trap
-            crashes? Abort {
+            crashes? Abort
+        {
             let outcome: |byte_buffer|::BufferGrowOutcome = match has_off {
                 true ->
                     match append_u64_right_padded(move report, off_val, 6u64) {
@@ -1269,7 +1580,8 @@ public machine format_histogram_report(
         ) -> |byte_buffer|::BufferGrowOutcome
             reaches |virtual_memory|::OsPageMemory
             crashes? Trap
-            crashes? Abort {
+            crashes? Abort
+        {
             let outcome: |byte_buffer|::BufferGrowOutcome = match |byte_buffer|::buffer_push_slice(move report, "  ") {
                 |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept },
                 |byte_buffer|::BufferGrowOutcome::Ok { buffer as after_gap } ->
@@ -1294,112 +1606,214 @@ public machine format_histogram_report(
         terminates by location_records.length - record_offset
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         transition location_records.length >= 32u64 && record_offset <= location_records.length - 32u64 {
-            false ->
-                append_matching_sources_finish(move report, location_records, record_offset, emitted_any),
+            false -> append_matching_sources_finish(move report, location_records, record_offset, emitted_any),
             true -> append_matching_sources_advance(move report, offset, location_records, location_paths, record_offset, emitted_any)
         }
 
-        machine append_matching_sources_finish(report: |byte_buffer|::ByteBuffer, location_records: @[u8], record_offset: u64, emitted_any: bool8) -> |byte_buffer|::BufferGrowOutcome
-        requires record_offset <= location_records.length
-        terminates by location_records.length - record_offset
-        reaches |virtual_memory|::OsPageMemory
-        crashes? Trap
-        crashes? Abort
-            requires !(location_records.length >= 32u64 && record_offset <= location_records.length - 32u64) { transition emitted_any {
-                    true -> |byte_buffer|::buffer_push_byte(move report, 10u8),
-                    false -> |byte_buffer|::buffer_push_slice(move report, "-\n")
-                } }
+        machine append_matching_sources_finish(
+            report: |byte_buffer|::ByteBuffer,
+            location_records: @[u8],
+            record_offset: u64,
+            emitted_any: bool8
+        ) -> |byte_buffer|::BufferGrowOutcome
+            requires record_offset <= location_records.length
+            terminates by location_records.length - record_offset
+            reaches |virtual_memory|::OsPageMemory
+            crashes? Trap
+            crashes? Abort
+            requires !(location_records.length >= 32u64 && record_offset <= location_records.length - 32u64)
+        {
+            transition emitted_any {
+                true -> |byte_buffer|::buffer_push_byte(move report, 10u8),
+                false -> |byte_buffer|::buffer_push_slice(move report, "-\n")
+            }
+        }
 
-        machine append_matching_sources_advance(report: |byte_buffer|::ByteBuffer, offset: u64, location_records: @[u8], location_paths: @[u8], record_offset: u64, emitted_any: bool8) -> |byte_buffer|::BufferGrowOutcome
-        requires record_offset <= location_records.length
-        terminates by location_records.length - record_offset
-        reaches |virtual_memory|::OsPageMemory
-        crashes? Trap
-        crashes? Abort
-            requires location_records.length >= 32u64 && record_offset <= location_records.length - 32u64 {
-                let start: u64 = |byte_buffer|::read_u64_le(location_records, record_offset);
-                let end: u64 = |byte_buffer|::read_u64_le(location_records, record_offset + 8u64);
-                let path_start: u64 = |byte_buffer|::read_u64_le(location_records, record_offset + 16u64);
-                let path_end: u64 = |byte_buffer|::read_u64_le(location_records, record_offset + 24u64);
-                transition start <= offset && offset <= end && path_start <= path_end && path_end <= location_paths.length {
-                    false -> append_matching_sources(move report, offset, location_records, location_paths, record_offset + 32u64, emitted_any),
-                    true -> append_matching_sources_step_2(move report, offset, location_records, location_paths, record_offset, emitted_any, path_end, path_start, end, start)
+        machine append_matching_sources_advance(
+            report: |byte_buffer|::ByteBuffer,
+            offset: u64,
+            location_records: @[u8],
+            location_paths: @[u8],
+            record_offset: u64,
+            emitted_any: bool8
+        ) -> |byte_buffer|::BufferGrowOutcome
+            requires record_offset <= location_records.length
+            terminates by location_records.length - record_offset
+            reaches |virtual_memory|::OsPageMemory
+            crashes? Trap
+            crashes? Abort
+            requires location_records.length >= 32u64 && record_offset <= location_records.length - 32u64
+        {
+            let start: u64 = |byte_buffer|::read_u64_le(location_records, record_offset);
+            let end: u64 = |byte_buffer|::read_u64_le(location_records, record_offset + 8u64);
+            let path_start: u64 = |byte_buffer|::read_u64_le(location_records, record_offset + 16u64);
+            let path_end: u64 = |byte_buffer|::read_u64_le(location_records, record_offset + 24u64);
+            transition start <= offset && offset <= end && path_start <= path_end && path_end <= location_paths.length {
+                false -> append_matching_sources(move report, offset, location_records, location_paths, record_offset + 32u64, emitted_any),
+                true ->
+                    append_matching_sources_step_2(
+                        move report,
+                        offset,
+                        location_records,
+                        location_paths,
+                        record_offset,
+                        emitted_any,
+                        path_end,
+                        path_start,
+                        end,
+                        start
+                    )
+            }
+
+            machine append_matching_sources_step_2(
+                report: |byte_buffer|::ByteBuffer,
+                offset: u64,
+                location_records: @[u8],
+                location_paths: @[u8],
+                record_offset: u64,
+                emitted_any: bool8,
+                path_end: u64,
+                path_start: u64,
+                end: u64,
+                start: u64
+            ) -> |byte_buffer|::BufferGrowOutcome
+                requires record_offset <= location_records.length
+                terminates by location_records.length - record_offset
+                reaches |virtual_memory|::OsPageMemory
+                crashes? Trap
+                crashes? Abort
+                requires location_records.length >= 32u64 && record_offset <= location_records.length - 32u64
+                requires start <= offset && offset <= end && path_start <= path_end && path_end <= location_paths.length
+            {
+                let sep: @[u8] = match emitted_any {
+                    true -> ", ",
+                    false -> ""
+                };
+                let selected_branch: |byte_buffer|::BufferGrowOutcome = |byte_buffer|::buffer_push_slice(move report, sep);
+                transition selected_branch {
+                    |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept },
+                    |byte_buffer|::BufferGrowOutcome::Ok { buffer as after_sep } ->
+                        append_matching_sources_step_3(
+                            offset,
+                            location_records,
+                            location_paths,
+                            record_offset,
+                            path_end,
+                            path_start,
+                            end,
+                            start,
+                            move after_sep
+                        )
                 }
 
-                machine append_matching_sources_step_2(report: |byte_buffer|::ByteBuffer, offset: u64, location_records: @[u8], location_paths: @[u8], record_offset: u64, emitted_any: bool8, path_end: u64, path_start: u64, end: u64, start: u64) -> |byte_buffer|::BufferGrowOutcome
-        requires record_offset <= location_records.length
-        terminates by location_records.length - record_offset
-        reaches |virtual_memory|::OsPageMemory
-        crashes? Trap
-        crashes? Abort
-            requires location_records.length >= 32u64 && record_offset <= location_records.length - 32u64
-                    requires start <= offset && offset <= end && path_start <= path_end && path_end <= location_paths.length {
-                        let sep: @[u8] = match emitted_any {
-                            true -> ", ",
-                            false -> ""
-                        };
-                        let selected_branch: |byte_buffer|::BufferGrowOutcome = |byte_buffer|::buffer_push_slice(move report, sep);
+                machine append_matching_sources_step_3(
+                    offset: u64,
+                    location_records: @[u8],
+                    location_paths: @[u8],
+                    record_offset: u64,
+                    path_end: u64,
+                    path_start: u64,
+                    end: u64,
+                    start: u64,
+                    after_sep: |byte_buffer|::ByteBuffer
+                ) -> |byte_buffer|::BufferGrowOutcome
+                    requires record_offset <= location_records.length
+                    terminates by location_records.length - record_offset
+                    reaches |virtual_memory|::OsPageMemory
+                    crashes? Trap
+                    crashes? Abort
+                    requires location_records.length >= 32u64 && record_offset <= location_records.length - 32u64
+                    requires start <= offset && offset <= end && path_start <= path_end && path_end <= location_paths.length
+                {
+                    let selected_branch: |byte_buffer|::BufferGrowOutcome = |byte_buffer|::buffer_push_slice(
+                        move after_sep,
+                        @location_paths[path_start..path_end]
+                    );
+                    transition selected_branch {
+                        |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept },
+                        |byte_buffer|::BufferGrowOutcome::Ok { buffer as after_path } ->
+                            append_matching_sources_step_4(
+                                offset,
+                                location_records,
+                                location_paths,
+                                record_offset,
+                                path_end,
+                                path_start,
+                                end,
+                                start,
+                                move after_path
+                            )
+                    }
+
+                    machine append_matching_sources_step_4(
+                        offset: u64,
+                        location_records: @[u8],
+                        location_paths: @[u8],
+                        record_offset: u64,
+                        path_end: u64,
+                        path_start: u64,
+                        end: u64,
+                        start: u64,
+                        after_path: |byte_buffer|::ByteBuffer
+                    ) -> |byte_buffer|::BufferGrowOutcome
+                        requires record_offset <= location_records.length
+                        terminates by location_records.length - record_offset
+                        reaches |virtual_memory|::OsPageMemory
+                        crashes? Trap
+                        crashes? Abort
+                        requires location_records.length >= 32u64 && record_offset <= location_records.length - 32u64
+                        requires start <= offset && offset <= end && path_start <= path_end && path_end <= location_paths.length
+                    {
+                        let selected_branch: |byte_buffer|::BufferGrowOutcome = |byte_buffer|::buffer_push_byte(move after_path, 58u8);
                         transition selected_branch {
                             |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept },
-                            |byte_buffer|::BufferGrowOutcome::Ok { buffer as after_sep } ->
-                                append_matching_sources_step_3(offset, location_records, location_paths, record_offset, path_end, path_start, end, start, move after_sep)
+                            |byte_buffer|::BufferGrowOutcome::Ok { buffer as after_colon } ->
+                                append_matching_sources_step_5(
+                                    offset,
+                                    location_records,
+                                    location_paths,
+                                    record_offset,
+                                    path_end,
+                                    path_start,
+                                    end,
+                                    start,
+                                    move after_colon
+                                )
                         }
 
-                        machine append_matching_sources_step_3(offset: u64, location_records: @[u8], location_paths: @[u8], record_offset: u64, path_end: u64, path_start: u64, end: u64, start: u64, after_sep: |byte_buffer|::ByteBuffer) -> |byte_buffer|::BufferGrowOutcome
-        requires record_offset <= location_records.length
-        terminates by location_records.length - record_offset
-        reaches |virtual_memory|::OsPageMemory
-        crashes? Trap
-        crashes? Abort
-            requires location_records.length >= 32u64 && record_offset <= location_records.length - 32u64
-                    requires start <= offset && offset <= end && path_start <= path_end && path_end <= location_paths.length { let selected_branch: |byte_buffer|::BufferGrowOutcome = |byte_buffer|::buffer_push_slice(move after_sep, @location_paths[path_start..path_end]);
-                    transition selected_branch {
-                                    |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } ->
-                                        |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept },
-                                    |byte_buffer|::BufferGrowOutcome::Ok { buffer as after_path } ->
-                                        append_matching_sources_step_4(offset, location_records, location_paths, record_offset, path_end, path_start, end, start, move after_path)
-                                }
-
-                    machine append_matching_sources_step_4(offset: u64, location_records: @[u8], location_paths: @[u8], record_offset: u64, path_end: u64, path_start: u64, end: u64, start: u64, after_path: |byte_buffer|::ByteBuffer) -> |byte_buffer|::BufferGrowOutcome
-        requires record_offset <= location_records.length
-        terminates by location_records.length - record_offset
-        reaches |virtual_memory|::OsPageMemory
-        crashes? Trap
-        crashes? Abort
-            requires location_records.length >= 32u64 && record_offset <= location_records.length - 32u64
-                    requires start <= offset && offset <= end && path_start <= path_end && path_end <= location_paths.length { let selected_branch: |byte_buffer|::BufferGrowOutcome = |byte_buffer|::buffer_push_byte(move after_path, 58u8);
-                    transition selected_branch {
-                                            |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } ->
-                                                |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept },
-                                            |byte_buffer|::BufferGrowOutcome::Ok { buffer as after_colon } ->
-                                                append_matching_sources_step_5(offset, location_records, location_paths, record_offset, path_end, path_start, end, start, move after_colon)
-                                        }
-
-                    machine append_matching_sources_step_5(offset: u64, location_records: @[u8], location_paths: @[u8], record_offset: u64, path_end: u64, path_start: u64, end: u64, start: u64, after_colon: |byte_buffer|::ByteBuffer) -> |byte_buffer|::BufferGrowOutcome
-        requires record_offset <= location_records.length
-        terminates by location_records.length - record_offset
-        reaches |virtual_memory|::OsPageMemory
-        crashes? Trap
-        crashes? Abort
-            requires location_records.length >= 32u64 && record_offset <= location_records.length - 32u64
-                    requires start <= offset && offset <= end && path_start <= path_end && path_end <= location_paths.length { let selected_branch: |byte_buffer|::BufferGrowOutcome = |byte_buffer|::buffer_push_u64_decimal(move after_colon, offset - start);
-                    transition selected_branch {
-                                                    |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } ->
-                                                        |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept },
-                                                    |byte_buffer|::BufferGrowOutcome::Ok { buffer as next_report } ->
-                                                        append_matching_sources(
-                                                            move next_report,
-                                                            offset,
-                                                            location_records,
-                                                            location_paths,
-                                                            record_offset + 32u64,
-                                                            true
-                                                        )
-                                                } } } }
+                        machine append_matching_sources_step_5(
+                            offset: u64,
+                            location_records: @[u8],
+                            location_paths: @[u8],
+                            record_offset: u64,
+                            path_end: u64,
+                            path_start: u64,
+                            end: u64,
+                            start: u64,
+                            after_colon: |byte_buffer|::ByteBuffer
+                        ) -> |byte_buffer|::BufferGrowOutcome
+                            requires record_offset <= location_records.length
+                            terminates by location_records.length - record_offset
+                            reaches |virtual_memory|::OsPageMemory
+                            crashes? Trap
+                            crashes? Abort
+                            requires location_records.length >= 32u64 && record_offset <= location_records.length - 32u64
+                            requires start <= offset && offset <= end && path_start <= path_end && path_end <= location_paths.length
+                        {
+                            let selected_branch: |byte_buffer|::BufferGrowOutcome = |byte_buffer|::buffer_push_u64_decimal(move after_colon, offset - start);
+                            transition selected_branch {
+                                |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept },
+                                |byte_buffer|::BufferGrowOutcome::Ok { buffer as next_report } ->
+                                    append_matching_sources(move next_report, offset, location_records, location_paths, record_offset + 32u64, true)
+                            }
+                        }
                     }
+                }
             }
+        }
     }
 
     machine append_left_padded(
@@ -1409,7 +1823,8 @@ public machine format_histogram_report(
     ) -> |byte_buffer|::BufferGrowOutcome
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let outcome: |byte_buffer|::BufferGrowOutcome = match |byte_buffer|::buffer_push_slice(move output, text) {
             |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept },
             |byte_buffer|::BufferGrowOutcome::Ok { buffer as after_text } -> {
@@ -1430,7 +1845,8 @@ public machine format_histogram_report(
     ) -> |byte_buffer|::BufferGrowOutcome
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let outcome: |byte_buffer|::BufferGrowOutcome = match |byte_buffer|::buffer_push_u64_decimal(empty_buffer(), value) {
             |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> {
                 |byte_buffer|::buffer_close(move kept);
@@ -1475,7 +1891,8 @@ public machine format_histogram_report(
     ) -> BufferBoolOutcome
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let histogram_length: u64 = histogram.length;
         let outcome: BufferBoolOutcome = match histogram_length > 0u64 && histogram.run.count > 0u64 && (histogram_length % 16u64) == 0u64 {
             false ->
@@ -1502,7 +1919,8 @@ public machine format_histogram_report(
             histogram_length: u64,
             offset_key: u64
         ) -> bool8
-            reaches none {
+            reaches none
+        {
             let mutable_histogram_slice: @mutable [u8] = |pages|::as_mut_slice::<u8>(@mutable histogram.run);
             histogram_length <= mutable_histogram_slice.length && update_existing(mutable_histogram_slice, histogram_length, offset_key, 0u64)
         }
@@ -1515,34 +1933,48 @@ public machine format_histogram_report(
         ) -> bool8
             requires rows_length <= rows.length && row_offset <= rows_length
             terminates by rows_length - row_offset
-            reaches none {
+            reaches none
+        {
             transition rows_length >= 16u64 && row_offset <= rows_length - 16u64 {
                 false -> false,
                 true -> update_existing_advance(rows, rows_length, target_key, row_offset)
             }
 
-            machine update_existing_advance(rows: @mutable [u8], rows_length: u64, target_key: u64, row_offset: u64) -> bool8
-            requires rows_length <= rows.length && row_offset <= rows_length
-            terminates by rows_length - row_offset
-            reaches none
-                requires rows_length >= 16u64 && row_offset <= rows_length - 16u64 {
-                    let row_key: u64 = read_u64_le_mut(rows, row_offset);
-                    transition row_key == target_key {
-                        true -> update_existing_step_2(rows, rows_length, target_key, row_offset, row_key),
-                        false -> update_existing(rows, rows_length, target_key, row_offset + 16u64)
-                    }
-
-                    machine update_existing_step_2(rows: @mutable [u8], rows_length: u64, target_key: u64, row_offset: u64, row_key: u64) -> bool8
-            requires rows_length <= rows.length && row_offset <= rows_length
-            terminates by rows_length - row_offset
-            reaches none
+            machine update_existing_advance(
+                rows: @mutable [u8],
+                rows_length: u64,
+                target_key: u64,
+                row_offset: u64
+            ) -> bool8
+                requires rows_length <= rows.length && row_offset <= rows_length
+                terminates by rows_length - row_offset
+                reaches none
                 requires rows_length >= 16u64 && row_offset <= rows_length - 16u64
-                        requires row_key == target_key {
-                            let updated: u64 = read_u64_le_mut(rows, row_offset + 8u64) +| 1u64;
-                            write_u64_le_mut(rows, row_offset + 8u64, updated);
-                            true
-                        }
+            {
+                let row_key: u64 = read_u64_le_mut(rows, row_offset);
+                transition row_key == target_key {
+                    true -> update_existing_step_2(rows, rows_length, target_key, row_offset, row_key),
+                    false -> update_existing(rows, rows_length, target_key, row_offset + 16u64)
                 }
+
+                machine update_existing_step_2(
+                    rows: @mutable [u8],
+                    rows_length: u64,
+                    target_key: u64,
+                    row_offset: u64,
+                    row_key: u64
+                ) -> bool8
+                    requires rows_length <= rows.length && row_offset <= rows_length
+                    terminates by rows_length - row_offset
+                    reaches none
+                    requires rows_length >= 16u64 && row_offset <= rows_length - 16u64
+                    requires row_key == target_key
+                {
+                    let updated: u64 = read_u64_le_mut(rows, row_offset + 8u64) +| 1u64;
+                    write_u64_le_mut(rows, row_offset + 8u64, updated);
+                    true
+                }
+            }
         }
 
         machine read_u64_le_mut(
@@ -1550,7 +1982,8 @@ public machine format_histogram_report(
             offset: u64
         ) -> u64
             requires bytes.length >= 8u64 && offset <= bytes.length - 8u64
-            reaches none {
+            reaches none
+        {
             (bytes[offset] as u64) | ((bytes[offset + 1u64] as u64) << 8u64) | ((bytes[offset + 2u64] as u64) << 16u64) | ((bytes[offset + 3u64] as u64) << 24u64) | ((bytes[offset + 4u64] as u64) << 32u64) | ((bytes[offset + 5u64] as u64) << 40u64) | ((bytes[offset + 6u64] as u64) << 48u64) | ((bytes[offset + 7u64] as u64) << 56u64)
         }
 
@@ -1560,7 +1993,8 @@ public machine format_histogram_report(
             value: u64
         )
             requires bytes.length >= 8u64 && offset <= bytes.length - 8u64
-            reaches none {
+            reaches none
+        {
             bytes[offset] = (value & 255u64) as u8;
             bytes[offset + 1u64] = ((value >> 8u64) & 255u64) as u8;
             bytes[offset + 2u64] = ((value >> 16u64) & 255u64) as u8;
@@ -1581,7 +2015,8 @@ public machine format_histogram_report(
     ) -> |byte_buffer|::BufferGrowOutcome
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let outcome: |byte_buffer|::BufferGrowOutcome = match append_summary_header(move report, passed_count, compiled_count, case_count) {
             |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> {
                 |byte_buffer|::buffer_close(move histogram);
@@ -1603,7 +2038,8 @@ public machine format_histogram_report(
         ) -> |byte_buffer|::BufferGrowOutcome
             reaches |virtual_memory|::OsPageMemory
             crashes? Trap
-            crashes? Abort {
+            crashes? Abort
+        {
             let outcome: |byte_buffer|::BufferGrowOutcome = match |byte_buffer|::buffer_push_slice(move report, "Compiled ") {
                 |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept },
                 |byte_buffer|::BufferGrowOutcome::Ok { buffer as out_one } ->
@@ -1632,7 +2068,8 @@ public machine format_histogram_report(
         ) -> |byte_buffer|::BufferGrowOutcome
             reaches |virtual_memory|::OsPageMemory
             crashes? Trap
-            crashes? Abort {
+            crashes? Abort
+        {
             let outcome: |byte_buffer|::BufferGrowOutcome = match |byte_buffer|::buffer_push_slice(move report, "  Alpha passed ") {
                 |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept },
                 |byte_buffer|::BufferGrowOutcome::Ok { buffer as out_five } ->
@@ -1661,7 +2098,8 @@ public machine format_histogram_report(
     ) -> |byte_buffer|::BufferGrowOutcome
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let hist_slice: @[u8] = |pages|::as_slice::<u8>(@histogram.run);
         let outcome: |byte_buffer|::BufferGrowOutcome = match histogram.length == 0u64 {
             true -> |byte_buffer|::buffer_push_slice(move out_header, "No offsets reported\n"),
@@ -1688,88 +2126,136 @@ public machine format_histogram_report(
         terminates by row_count - emitted
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         transition emitted == row_count {
             true -> |byte_buffer|::BufferGrowOutcome::Ok { buffer: move report },
             false -> emit_sorted_histogram_advance(move report, rows, row_count, has_previous, previous_key, emitted)
         }
 
-        machine emit_sorted_histogram_advance(report: |byte_buffer|::ByteBuffer, rows: @[u8], row_count: u64, has_previous: bool8, previous_key: u64, emitted: u64) -> |byte_buffer|::BufferGrowOutcome
-        requires row_count <= 0x0FFFFFFFFFFFFFFFu64 && rows.length == row_count * 16u64 && emitted <= row_count
-        terminates by row_count - emitted
-        reaches |virtual_memory|::OsPageMemory
-        crashes? Trap
-        crashes? Abort
-            requires emitted != row_count {
-                let next_row: BestOffsetOutcome = find_next_smallest_row(rows, has_previous, previous_key, false, 0u64, 0u64, 0u64);
-                let found_next: bool8 = next_row.has_best;
-                let next_key: u64 = next_row.best_key;
-                let next_count: u64 = next_row.best_count;
-                transition found_next {
-                    false -> |byte_buffer|::BufferGrowOutcome::Ok { buffer: move report },
-                    true ->
-                        emit_sorted_histogram_step_2(move report, rows, row_count, emitted, next_count, next_key, found_next)
+        machine emit_sorted_histogram_advance(
+            report: |byte_buffer|::ByteBuffer,
+            rows: @[u8],
+            row_count: u64,
+            has_previous: bool8,
+            previous_key: u64,
+            emitted: u64
+        ) -> |byte_buffer|::BufferGrowOutcome
+            requires row_count <= 0x0FFFFFFFFFFFFFFFu64 && rows.length == row_count * 16u64 && emitted <= row_count
+            terminates by row_count - emitted
+            reaches |virtual_memory|::OsPageMemory
+            crashes? Trap
+            crashes? Abort
+            requires emitted != row_count
+        {
+            let next_row: BestOffsetOutcome = find_next_smallest_row(rows, has_previous, previous_key, false, 0u64, 0u64, 0u64);
+            let found_next: bool8 = next_row.has_best;
+            let next_key: u64 = next_row.best_key;
+            let next_count: u64 = next_row.best_count;
+            transition found_next {
+                false -> |byte_buffer|::BufferGrowOutcome::Ok { buffer: move report },
+                true -> emit_sorted_histogram_step_2(move report, rows, row_count, emitted, next_count, next_key, found_next)
+            }
+
+            machine emit_sorted_histogram_step_2(
+                report: |byte_buffer|::ByteBuffer,
+                rows: @[u8],
+                row_count: u64,
+                emitted: u64,
+                next_count: u64,
+                next_key: u64,
+                found_next: bool8
+            ) -> |byte_buffer|::BufferGrowOutcome
+                requires row_count <= 0x0FFFFFFFFFFFFFFFu64 && rows.length == row_count * 16u64 && emitted <= row_count
+                terminates by row_count - emitted
+                reaches |virtual_memory|::OsPageMemory
+                crashes? Trap
+                crashes? Abort
+                requires emitted != row_count
+                requires found_next
+            {
+                let selected_branch: |byte_buffer|::BufferGrowOutcome = append_u64_right_padded(move report, next_key, 14u64);
+                transition selected_branch {
+                    |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept },
+                    |byte_buffer|::BufferGrowOutcome::Ok { buffer as after_key } ->
+                        emit_sorted_histogram_step_3(rows, row_count, emitted, next_count, next_key, found_next, move after_key)
                 }
 
-                machine emit_sorted_histogram_step_2(report: |byte_buffer|::ByteBuffer, rows: @[u8], row_count: u64, emitted: u64, next_count: u64, next_key: u64, found_next: bool8) -> |byte_buffer|::BufferGrowOutcome
-        requires row_count <= 0x0FFFFFFFFFFFFFFFu64 && rows.length == row_count * 16u64 && emitted <= row_count
-        terminates by row_count - emitted
-        reaches |virtual_memory|::OsPageMemory
-        crashes? Trap
-        crashes? Abort
-            requires emitted != row_count
-                    requires found_next { let selected_branch: |byte_buffer|::BufferGrowOutcome = append_u64_right_padded(move report, next_key, 14u64);
+                machine emit_sorted_histogram_step_3(
+                    rows: @[u8],
+                    row_count: u64,
+                    emitted: u64,
+                    next_count: u64,
+                    next_key: u64,
+                    found_next: bool8,
+                    after_key: |byte_buffer|::ByteBuffer
+                ) -> |byte_buffer|::BufferGrowOutcome
+                    requires row_count <= 0x0FFFFFFFFFFFFFFFu64 && rows.length == row_count * 16u64 && emitted <= row_count
+                    terminates by row_count - emitted
+                    reaches |virtual_memory|::OsPageMemory
+                    crashes? Trap
+                    crashes? Abort
+                    requires emitted != row_count
+                    requires found_next
+                {
+                    let selected_branch: |byte_buffer|::BufferGrowOutcome = |byte_buffer|::buffer_push_slice(move after_key, "  ");
                     transition selected_branch {
+                        |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept },
+                        |byte_buffer|::BufferGrowOutcome::Ok { buffer as after_gap } ->
+                            emit_sorted_histogram_step_4(rows, row_count, emitted, next_count, next_key, found_next, move after_gap)
+                    }
+
+                    machine emit_sorted_histogram_step_4(
+                        rows: @[u8],
+                        row_count: u64,
+                        emitted: u64,
+                        next_count: u64,
+                        next_key: u64,
+                        found_next: bool8,
+                        after_gap: |byte_buffer|::ByteBuffer
+                    ) -> |byte_buffer|::BufferGrowOutcome
+                        requires row_count <= 0x0FFFFFFFFFFFFFFFu64 && rows.length == row_count * 16u64 && emitted <= row_count
+                        terminates by row_count - emitted
+                        reaches |virtual_memory|::OsPageMemory
+                        crashes? Trap
+                        crashes? Abort
+                        requires emitted != row_count
+                        requires found_next
+                    {
+                        let selected_branch: |byte_buffer|::BufferGrowOutcome = append_u64_right_padded(move after_gap, next_count, 5u64);
+                        transition selected_branch {
                             |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept },
-                            |byte_buffer|::BufferGrowOutcome::Ok { buffer as after_key } ->
-                                emit_sorted_histogram_step_3(rows, row_count, emitted, next_count, next_key, found_next, move after_key)
+                            |byte_buffer|::BufferGrowOutcome::Ok { buffer as after_cnt } ->
+                                emit_sorted_histogram_step_5(rows, row_count, emitted, next_key, found_next, move after_cnt)
                         }
 
-                    machine emit_sorted_histogram_step_3(rows: @[u8], row_count: u64, emitted: u64, next_count: u64, next_key: u64, found_next: bool8, after_key: |byte_buffer|::ByteBuffer) -> |byte_buffer|::BufferGrowOutcome
-        requires row_count <= 0x0FFFFFFFFFFFFFFFu64 && rows.length == row_count * 16u64 && emitted <= row_count
-        terminates by row_count - emitted
-        reaches |virtual_memory|::OsPageMemory
-        crashes? Trap
-        crashes? Abort
-            requires emitted != row_count
-                    requires found_next { let selected_branch: |byte_buffer|::BufferGrowOutcome = |byte_buffer|::buffer_push_slice(move after_key, "  ");
-                    transition selected_branch {
-                                    |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } ->
-                                        |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept },
-                                    |byte_buffer|::BufferGrowOutcome::Ok { buffer as after_gap } ->
-                                        emit_sorted_histogram_step_4(rows, row_count, emitted, next_count, next_key, found_next, move after_gap)
-                                }
-
-                    machine emit_sorted_histogram_step_4(rows: @[u8], row_count: u64, emitted: u64, next_count: u64, next_key: u64, found_next: bool8, after_gap: |byte_buffer|::ByteBuffer) -> |byte_buffer|::BufferGrowOutcome
-        requires row_count <= 0x0FFFFFFFFFFFFFFFu64 && rows.length == row_count * 16u64 && emitted <= row_count
-        terminates by row_count - emitted
-        reaches |virtual_memory|::OsPageMemory
-        crashes? Trap
-        crashes? Abort
-            requires emitted != row_count
-                    requires found_next { let selected_branch: |byte_buffer|::BufferGrowOutcome = append_u64_right_padded(move after_gap, next_count, 5u64);
-                    transition selected_branch {
-                                            |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } ->
-                                                |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept },
-                                            |byte_buffer|::BufferGrowOutcome::Ok { buffer as after_cnt } ->
-                                                emit_sorted_histogram_step_5(rows, row_count, emitted, next_key, found_next, move after_cnt)
-                                        }
-
-                    machine emit_sorted_histogram_step_5(rows: @[u8], row_count: u64, emitted: u64, next_key: u64, found_next: bool8, after_cnt: |byte_buffer|::ByteBuffer) -> |byte_buffer|::BufferGrowOutcome
-        requires row_count <= 0x0FFFFFFFFFFFFFFFu64 && rows.length == row_count * 16u64 && emitted <= row_count
-        terminates by row_count - emitted
-        reaches |virtual_memory|::OsPageMemory
-        crashes? Trap
-        crashes? Abort
-            requires emitted != row_count
-                    requires found_next { let selected_branch: |byte_buffer|::BufferGrowOutcome = |byte_buffer|::buffer_push_byte(move after_cnt, 10u8);
-                    transition selected_branch {
-                                                    |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } ->
-                                                        |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept },
-                                                    |byte_buffer|::BufferGrowOutcome::Ok { buffer as next_report } ->
-                                                        emit_sorted_histogram(move next_report, rows, row_count, true, next_key, emitted + 1u64)
-                                                } } } } }
+                        machine emit_sorted_histogram_step_5(
+                            rows: @[u8],
+                            row_count: u64,
+                            emitted: u64,
+                            next_key: u64,
+                            found_next: bool8,
+                            after_cnt: |byte_buffer|::ByteBuffer
+                        ) -> |byte_buffer|::BufferGrowOutcome
+                            requires row_count <= 0x0FFFFFFFFFFFFFFFu64 && rows.length == row_count * 16u64 && emitted <= row_count
+                            terminates by row_count - emitted
+                            reaches |virtual_memory|::OsPageMemory
+                            crashes? Trap
+                            crashes? Abort
+                            requires emitted != row_count
+                            requires found_next
+                        {
+                            let selected_branch: |byte_buffer|::BufferGrowOutcome = |byte_buffer|::buffer_push_byte(move after_cnt, 10u8);
+                            transition selected_branch {
+                                |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept },
+                                |byte_buffer|::BufferGrowOutcome::Ok { buffer as next_report } ->
+                                    emit_sorted_histogram(move next_report, rows, row_count, true, next_key, emitted + 1u64)
+                            }
+                        }
+                    }
+                }
             }
+        }
     }
 
     machine find_next_smallest_row(
@@ -1783,7 +2269,8 @@ public machine format_histogram_report(
     ) -> BestOffsetOutcome
         requires row_offset <= rows.length
         terminates by rows.length - row_offset
-        reaches none {
+        reaches none
+    {
         transition rows.length >= 16u64 && row_offset <= rows.length - 16u64 {
             false -> BestOffsetOutcome {
                     has_best: has_best,
@@ -1793,19 +2280,28 @@ public machine format_histogram_report(
             true -> find_next_smallest_row_advance(rows, has_previous, previous_key, has_best, best_key, best_count, row_offset)
         }
 
-        machine find_next_smallest_row_advance(rows: @[u8], has_previous: bool8, previous_key: u64, has_best: bool8, best_key: u64, best_count: u64, row_offset: u64) -> BestOffsetOutcome
-        requires row_offset <= rows.length
-        terminates by rows.length - row_offset
-        reaches none
-            requires rows.length >= 16u64 && row_offset <= rows.length - 16u64 {
-                let row_key: u64 = |byte_buffer|::read_u64_le(rows, row_offset);
-                let row_count: u64 = |byte_buffer|::read_u64_le(rows, row_offset + 8u64);
-                let eligible: bool8 = !has_previous || row_key > previous_key;
-                let better: bool8 = eligible && (!has_best || row_key < best_key);
-                transition better {
-                    true -> find_next_smallest_row(rows, has_previous, previous_key, true, row_key, row_count, row_offset + 16u64),
-                    false -> find_next_smallest_row(rows, has_previous, previous_key, has_best, best_key, best_count, row_offset + 16u64)
-                }
+        machine find_next_smallest_row_advance(
+            rows: @[u8],
+            has_previous: bool8,
+            previous_key: u64,
+            has_best: bool8,
+            best_key: u64,
+            best_count: u64,
+            row_offset: u64
+        ) -> BestOffsetOutcome
+            requires row_offset <= rows.length
+            terminates by rows.length - row_offset
+            reaches none
+            requires rows.length >= 16u64 && row_offset <= rows.length - 16u64
+        {
+            let row_key: u64 = |byte_buffer|::read_u64_le(rows, row_offset);
+            let row_count: u64 = |byte_buffer|::read_u64_le(rows, row_offset + 8u64);
+            let eligible: bool8 = !has_previous || row_key > previous_key;
+            let better: bool8 = eligible && (!has_best || row_key < best_key);
+            transition better {
+                true -> find_next_smallest_row(rows, has_previous, previous_key, true, row_key, row_count, row_offset + 16u64),
+                false -> find_next_smallest_row(rows, has_previous, previous_key, has_best, best_key, best_count, row_offset + 16u64)
             }
+        }
     }
 }

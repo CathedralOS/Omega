@@ -61,16 +61,16 @@ public data TreeCustodyOutcome [copy] {
 }
 
 machine classify_oid_algorithm(
-    oid_len: u64,
+    oid_length: u64,
     all_hex: bool8
 ) -> u64 {
     let outcome: u64 = match (!all_hex) {
         true -> ALGO_NONE,
         false -> {
-            match (oid_len == 40u64) {
+            match (oid_length == 40u64) {
                 true -> ALGO_SHA1,
                 false -> {
-                    match (oid_len == 64u64) {
+                    match (oid_length == 64u64) {
                         true -> ALGO_SHA256,
                         false -> ALGO_NONE
                     }

@@ -20,7 +20,8 @@ machine nat_gap(
 machine nat_gap_reflexive(
     a: |nat|::Nat
 )
-    ensures |proof|::Identity::<|nat|::Nat>(nat_gap(a, a), |nat|::Nat::Zero) {
+    ensures |proof|::Identity::<|nat|::Nat>(nat_gap(a, a), |nat|::Nat::Zero)
+{
     _ = |nat|::sub_self(a);
     _ = |nat|::add_zero_left(|nat|::Nat::Zero);
 }
@@ -29,14 +30,16 @@ machine nat_gap_symmetric(
     a: |nat|::Nat,
     b: |nat|::Nat
 )
-    ensures |proof|::Identity::<|nat|::Nat>(nat_gap(a, b), nat_gap(b, a)) {
+    ensures |proof|::Identity::<|nat|::Nat>(nat_gap(a, b), nat_gap(b, a))
+{
     |nat|::add_comm(|nat|::saturating_sub(a, b), |nat|::saturating_sub(b, a));
 }
 
 machine nat_gap_zero_left(
     b: |nat|::Nat
 )
-    ensures |proof|::Identity::<|nat|::Nat>(nat_gap(|nat|::Nat::Zero, b), b) {
+    ensures |proof|::Identity::<|nat|::Nat>(nat_gap(|nat|::Nat::Zero, b), b)
+{
     _ = |nat|::sub_zero_left(b);
     _ = |nat|::sub_zero_right(b);
     _ = |nat|::add_zero_left(b);
@@ -45,7 +48,8 @@ machine nat_gap_zero_left(
 machine nat_gap_zero_right(
     a: |nat|::Nat
 )
-    ensures |proof|::Identity::<|nat|::Nat>(nat_gap(a, |nat|::Nat::Zero), a) {
+    ensures |proof|::Identity::<|nat|::Nat>(nat_gap(a, |nat|::Nat::Zero), a)
+{
     _ = |nat|::sub_zero_right(a);
     _ = |nat|::sub_zero_left(a);
     |nat|::add_zero_right(a);
@@ -55,7 +59,8 @@ machine nat_gap_succ(
     a: |nat|::Nat,
     b: |nat|::Nat
 )
-    ensures |proof|::Identity::<|nat|::Nat>(nat_gap(|nat|::Nat::Succ { prev: a }, |nat|::Nat::Succ { prev: b }), nat_gap(a, b)) {
+    ensures |proof|::Identity::<|nat|::Nat>(nat_gap(|nat|::Nat::Succ { prev: a }, |nat|::Nat::Succ { prev: b }), nat_gap(a, b))
+{
     _ = |nat|::succ_sub_succ(a, b);
     _ = |nat|::succ_sub_succ(b, a);
 }
@@ -67,7 +72,8 @@ machine add_le_add_right(
 ) -> |nat|::Nat
     terminates by c
     requires |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(a, b), |nat|::Nat::Zero)
-    ensures |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|nat|::add(a, c), |nat|::add(b, c)), |nat|::Nat::Zero) {
+    ensures |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|nat|::add(a, c), |nat|::add(b, c)), |nat|::Nat::Zero)
+{
     transition c {
         |nat|::Nat::Zero -> alar_zero(a, b),
         |nat|::Nat::Succ { prev } -> alar_succ(a, b, prev)
@@ -87,13 +93,13 @@ machine add_le_add_right(
     machine alar_succ(
         a: |nat|::Nat,
         b: |nat|::Nat,
-        prev: |nat|::Nat
+        previous: |nat|::Nat
     ) -> |nat|::Nat {
-        _ = |nat|::add_succ_law(a, prev);
-        _ = |nat|::add_succ_law(b, prev);
-        _ = |nat|::succ_sub_succ(|nat|::add(a, prev), |nat|::add(b, prev));
+        _ = |nat|::add_succ_law(a, previous);
+        _ = |nat|::add_succ_law(b, previous);
+        _ = |nat|::succ_sub_succ(|nat|::add(a, previous), |nat|::add(b, previous));
         transition {
-            _ -> (add_le_add_right(a, b, prev))
+            _ -> (add_le_add_right(a, b, previous))
         }
     }
 }
@@ -105,7 +111,8 @@ machine le_trans(
 ) -> |nat|::Nat
     terminates by a
     requires |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(a, b), |nat|::Nat::Zero), |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(b, c), |nat|::Nat::Zero)
-    ensures |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(a, c), |nat|::Nat::Zero) {
+    ensures |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(a, c), |nat|::Nat::Zero)
+{
     transition a {
         |nat|::Nat::Zero -> le_trans_zero(c),
         |nat|::Nat::Succ { prev as pa } -> le_trans_a_succ(pa, b, c)
@@ -170,7 +177,8 @@ machine add_le_add(
     d: |nat|::Nat
 )
     requires |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(a, b), |nat|::Nat::Zero), |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(c, d), |nat|::Nat::Zero)
-    ensures |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|nat|::add(a, c), |nat|::add(b, d)), |nat|::Nat::Zero) {
+    ensures |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|nat|::add(a, c), |nat|::add(b, d)), |nat|::Nat::Zero)
+{
     _ = add_le_add_right(a, b, c);
     |nat|::add_comm(c, b);
     |nat|::add_comm(d, b);
@@ -188,7 +196,8 @@ machine mul_le_mul_right(
 ) -> |nat|::Nat
     terminates by factor
     requires |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(a, b), |nat|::Nat::Zero)
-    ensures |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|nat|::mul(a, factor), |nat|::mul(b, factor)), |nat|::Nat::Zero) {
+    ensures |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|nat|::mul(a, factor), |nat|::mul(b, factor)), |nat|::Nat::Zero)
+{
     transition factor {
         |nat|::Nat::Zero -> mlmr_zero(a, b),
         |nat|::Nat::Succ { prev } -> mlmr_step(a, b, prev)
@@ -209,13 +218,13 @@ machine mul_le_mul_right(
     machine mlmr_step(
         a: |nat|::Nat,
         b: |nat|::Nat,
-        prev: |nat|::Nat
+        previous: |nat|::Nat
     ) -> |nat|::Nat {
-        _ = |nat|::mul_succ_right(a, prev);
-        _ = |nat|::mul_succ_right(b, prev);
-        add_le_add(a, b, |nat|::mul(a, prev), |nat|::mul(b, prev));
+        _ = |nat|::mul_succ_right(a, previous);
+        _ = |nat|::mul_succ_right(b, previous);
+        add_le_add(a, b, |nat|::mul(a, previous), |nat|::mul(b, previous));
         transition {
-            _ -> (mul_le_mul_right(a, b, prev))
+            _ -> (mul_le_mul_right(a, b, previous))
         }
     }
 }
@@ -230,7 +239,8 @@ machine mul_le_cancel_right(
 ) -> |nat|::Nat
     terminates by a
     requires |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|nat|::Nat::Succ { prev: |nat|::Nat::Zero }, factor), |nat|::Nat::Zero), |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|nat|::mul(a, factor), |nat|::mul(b, factor)), |nat|::Nat::Zero)
-    ensures |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(a, b), |nat|::Nat::Zero) {
+    ensures |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(a, b), |nat|::Nat::Zero)
+{
     transition a {
         |nat|::Nat::Zero -> mlcr_a_zero(b, factor),
         |nat|::Nat::Succ { prev as pa } -> mlcr_a_succ(pa, b, factor)
@@ -293,7 +303,8 @@ machine le_add_gap(
     b: |nat|::Nat
 ) -> |nat|::Nat
     terminates by a
-    ensures |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(b, |nat|::add(a, nat_gap(a, b))), |nat|::Nat::Zero) {
+    ensures |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(b, |nat|::add(a, nat_gap(a, b))), |nat|::Nat::Zero)
+{
     transition a {
         |nat|::Nat::Zero -> lag_zero(b),
         |nat|::Nat::Succ { prev as pa } -> lag_a_succ(pa, b)
@@ -345,7 +356,8 @@ machine nat_gap_le_add(
     a: |nat|::Nat,
     b: |nat|::Nat
 )
-    ensures |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(nat_gap(a, b), |nat|::add(a, b)), |nat|::Nat::Zero) {
+    ensures |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(nat_gap(a, b), |nat|::add(a, b)), |nat|::Nat::Zero)
+{
     _ = |nat|::sub_le(a, b);
     _ = |nat|::sub_le(b, a);
     add_le_add(|nat|::saturating_sub(a, b), a, |nat|::saturating_sub(b, a), b);
@@ -357,7 +369,8 @@ machine nat_gap_triangle(
     c: |nat|::Nat
 ) -> |nat|::Nat
     terminates by a
-    ensures |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(nat_gap(a, c), |nat|::add(nat_gap(a, b), nat_gap(b, c))), |nat|::Nat::Zero) {
+    ensures |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(nat_gap(a, c), |nat|::add(nat_gap(a, b), nat_gap(b, c))), |nat|::Nat::Zero)
+{
     transition a {
         |nat|::Nat::Zero -> ngt_a_zero(b, c),
         |nat|::Nat::Succ { prev as pa } -> ngt_a_succ(pa, b, c)
@@ -445,7 +458,8 @@ machine sub_add_cancel_left(
     b: |nat|::Nat
 ) -> |nat|::Nat
     terminates by prefix
-    ensures |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|nat|::add(prefix, a), |nat|::add(prefix, b)), |nat|::saturating_sub(a, b)) {
+    ensures |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|nat|::add(prefix, a), |nat|::add(prefix, b)), |nat|::saturating_sub(a, b))
+{
     transition prefix {
         |nat|::Nat::Zero -> sacl_zero(a, b),
         |nat|::Nat::Succ { prev } -> sacl_step(prev, a, b)
@@ -461,13 +475,13 @@ machine sub_add_cancel_left(
     }
 
     machine sacl_step(
-        prev: |nat|::Nat,
+        previous: |nat|::Nat,
         a: |nat|::Nat,
         b: |nat|::Nat
     ) -> |nat|::Nat {
-        _ = |nat|::succ_sub_succ(|nat|::add(prev, a), |nat|::add(prev, b));
+        _ = |nat|::succ_sub_succ(|nat|::add(previous, a), |nat|::add(previous, b));
         transition {
-            _ -> (sub_add_cancel_left(prev, a, b))
+            _ -> (sub_add_cancel_left(previous, a, b))
         }
     }
 }
@@ -479,7 +493,8 @@ machine nat_gap_add_common(
     a: |nat|::Nat,
     b: |nat|::Nat
 )
-    ensures |proof|::Identity::<|nat|::Nat>(nat_gap(|nat|::add(prefix, a), |nat|::add(prefix, b)), nat_gap(a, b)) {
+    ensures |proof|::Identity::<|nat|::Nat>(nat_gap(|nat|::add(prefix, a), |nat|::add(prefix, b)), nat_gap(a, b))
+{
     _ = sub_add_cancel_left(prefix, a, b);
     _ = sub_add_cancel_left(prefix, b, a);
 }
@@ -491,7 +506,8 @@ machine nat_gap_mul_right(
     factor: |nat|::Nat
 ) -> |nat|::Nat
     terminates by a
-    ensures |proof|::Identity::<|nat|::Nat>(nat_gap(|nat|::mul(a, factor), |nat|::mul(b, factor)), |nat|::mul(nat_gap(a, b), factor)) {
+    ensures |proof|::Identity::<|nat|::Nat>(nat_gap(|nat|::mul(a, factor), |nat|::mul(b, factor)), |nat|::mul(nat_gap(a, b), factor))
+{
     transition a {
         |nat|::Nat::Zero -> ngmr_a_zero(b, factor),
         |nat|::Nat::Succ { prev as pa } -> ngmr_a_succ(pa, b, factor)
@@ -553,7 +569,8 @@ machine mul_swap_trailing(
     b: |nat|::Nat,
     c: |nat|::Nat
 )
-    ensures |proof|::Identity::<|nat|::Nat>(|nat|::mul(|nat|::mul(a, b), c), |nat|::mul(|nat|::mul(a, c), b)) {
+    ensures |proof|::Identity::<|nat|::Nat>(|nat|::mul(|nat|::mul(a, b), c), |nat|::mul(|nat|::mul(a, c), b))
+{
 }
 
 // Maximum of two naturals, defined as `a + saturating_sub(b, a)` in a single
@@ -578,7 +595,8 @@ machine le_add_right_self(
     b: |nat|::Nat
 ) -> |nat|::Nat
     terminates by b
-    ensures |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(a, (|nat|::add(a, b))), |nat|::Nat::Zero) {
+    ensures |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(a, (|nat|::add(a, b))), |nat|::Nat::Zero)
+{
     transition b {
         |nat|::Nat::Zero -> lars_zero(a),
         |nat|::Nat::Succ { prev as pb } -> lars_step(a, pb)
@@ -611,7 +629,8 @@ machine le_max_left(
     a: |nat|::Nat,
     b: |nat|::Nat
 ) -> |nat|::Nat
-    ensures |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(a, (nat_max(a, b))), |nat|::Nat::Zero) {
+    ensures |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(a, (nat_max(a, b))), |nat|::Nat::Zero)
+{
     _ = le_add_right_self(a, (|nat|::saturating_sub(b, a)));
     transition {
         _ -> |nat|::Nat::Zero
@@ -627,7 +646,8 @@ machine le_max_right(
     b: |nat|::Nat
 ) -> |nat|::Nat
     terminates by a
-    ensures |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(b, (nat_max(a, b))), |nat|::Nat::Zero) {
+    ensures |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(b, (nat_max(a, b))), |nat|::Nat::Zero)
+{
     transition a {
         |nat|::Nat::Zero -> lmr_zero(b),
         |nat|::Nat::Succ { prev as pa } -> lmr_succ(pa, b)
@@ -689,7 +709,8 @@ machine nat_max_le(
 ) -> |nat|::Nat
     terminates by a
     requires |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(a, c), |nat|::Nat::Zero), |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(b, c), |nat|::Nat::Zero)
-    ensures |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub((nat_max(a, b)), c), |nat|::Nat::Zero) {
+    ensures |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub((nat_max(a, b)), c), |nat|::Nat::Zero)
+{
     transition a {
         |nat|::Nat::Zero -> ml_zero(b, c),
         |nat|::Nat::Succ { prev as pa } -> ml_succ(pa, b, c)
@@ -769,7 +790,8 @@ machine nat_max_le(
 machine nat_max_self(
     a: |nat|::Nat
 ) -> |nat|::Nat
-    ensures |proof|::Identity::<|nat|::Nat>(nat_max(a, a), a) {
+    ensures |proof|::Identity::<|nat|::Nat>(nat_max(a, a), a)
+{
     _ = |nat|::sub_self(a);
     |nat|::add_zero_right(a);
     transition {
@@ -785,7 +807,8 @@ machine nat_gap_add_add(
     c: |nat|::Nat,
     d: |nat|::Nat
 )
-    ensures |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(nat_gap(|nat|::add(a, c), |nat|::add(b, d)), |nat|::add(nat_gap(a, b), nat_gap(c, d))), |nat|::Nat::Zero) {
+    ensures |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(nat_gap(|nat|::add(a, c), |nat|::add(b, d)), |nat|::add(nat_gap(a, b), nat_gap(c, d))), |nat|::Nat::Zero)
+{
     _ = nat_gap_triangle(|nat|::add(a, c), |nat|::add(b, c), |nat|::add(b, d));
     |nat|::add_comm(a, c);
     |nat|::add_comm(b, c);
@@ -802,7 +825,8 @@ machine nat_gap_cross_mul(
     g: |nat|::Nat
 ) -> |nat|::Nat
     terminates by x
-    ensures |proof|::Identity::<|nat|::Nat>(nat_gap(|nat|::add(|nat|::mul(x, f), |nat|::mul(y, g)), |nat|::add(|nat|::mul(x, g), |nat|::mul(y, f))), |nat|::mul(nat_gap(x, y), nat_gap(f, g))) {
+    ensures |proof|::Identity::<|nat|::Nat>(nat_gap(|nat|::add(|nat|::mul(x, f), |nat|::mul(y, g)), |nat|::add(|nat|::mul(x, g), |nat|::mul(y, f))), |nat|::mul(nat_gap(x, y), nat_gap(f, g)))
+{
     transition x {
         |nat|::Nat::Zero -> ngcm_x_zero(y, f, g),
         |nat|::Nat::Succ { prev as px } -> ngcm_x_succ(px, y, f, g)
@@ -877,7 +901,8 @@ machine nat_gap_cross_mul_regroup(
     f: |nat|::Nat,
     g: |nat|::Nat
 )
-    ensures |proof|::Identity::<|nat|::Nat>(|nat|::add(|nat|::mul(|nat|::Nat::Succ { prev: px }, f), |nat|::mul(|nat|::Nat::Succ { prev: py }, g)), |nat|::add(|nat|::add(f, g), |nat|::add(|nat|::mul(px, f), |nat|::mul(py, g)))), |proof|::Identity::<|nat|::Nat>(|nat|::add(|nat|::mul(|nat|::Nat::Succ { prev: px }, g), |nat|::mul(|nat|::Nat::Succ { prev: py }, f)), |nat|::add(|nat|::add(f, g), |nat|::add(|nat|::mul(px, g), |nat|::mul(py, f)))) {
+    ensures |proof|::Identity::<|nat|::Nat>(|nat|::add(|nat|::mul(|nat|::Nat::Succ { prev: px }, f), |nat|::mul(|nat|::Nat::Succ { prev: py }, g)), |nat|::add(|nat|::add(f, g), |nat|::add(|nat|::mul(px, f), |nat|::mul(py, g)))), |proof|::Identity::<|nat|::Nat>(|nat|::add(|nat|::mul(|nat|::Nat::Succ { prev: px }, g), |nat|::mul(|nat|::Nat::Succ { prev: py }, f)), |nat|::add(|nat|::add(f, g), |nat|::add(|nat|::mul(px, g), |nat|::mul(py, f))))
+{
 }
 
 // Equal differences have equal gaps: a - b = c - d, written a + d = c + b,
@@ -889,7 +914,8 @@ machine nat_gap_of_equal_difference(
     d: |nat|::Nat
 )
     requires |proof|::Identity::<|nat|::Nat>(|nat|::add(a, d), |nat|::add(c, b))
-    ensures |proof|::Identity::<|nat|::Nat>(nat_gap(a, b), nat_gap(c, d)) {
+    ensures |proof|::Identity::<|nat|::Nat>(nat_gap(a, b), nat_gap(c, d))
+{
     nat_gap_add_common(d, a, b);
     nat_gap_add_common(b, c, d);
     |nat|::add_comm(d, a);
@@ -904,7 +930,8 @@ machine nat_gap_sub_part(
     c: |nat|::Nat,
     d: |nat|::Nat
 )
-    ensures |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(nat_gap(a, b), |nat|::add(nat_gap(|nat|::add(a, c), |nat|::add(b, d)), nat_gap(d, c))), |nat|::Nat::Zero) {
+    ensures |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(nat_gap(a, b), |nat|::add(nat_gap(|nat|::add(a, c), |nat|::add(b, d)), nat_gap(d, c))), |nat|::Nat::Zero)
+{
     nat_gap_add_add(|nat|::add(a, c), |nat|::add(b, d), d, c);
     nat_gap_sub_part_regroup(a, b, c, d);
     nat_gap_add_common(|nat|::add(c, d), a, b);
@@ -916,7 +943,8 @@ machine nat_gap_sub_part_regroup(
     c: |nat|::Nat,
     d: |nat|::Nat
 )
-    ensures |proof|::Identity::<|nat|::Nat>(|nat|::add(|nat|::add(a, c), d), |nat|::add(|nat|::add(c, d), a)), |proof|::Identity::<|nat|::Nat>(|nat|::add(|nat|::add(b, d), c), |nat|::add(|nat|::add(c, d), b)) {
+    ensures |proof|::Identity::<|nat|::Nat>(|nat|::add(|nat|::add(a, c), d), |nat|::add(|nat|::add(c, d), a)), |proof|::Identity::<|nat|::Nat>(|nat|::add(|nat|::add(b, d), c), |nat|::add(|nat|::add(c, d), b))
+{
 }
 
 // Products of bounds bound products.
@@ -927,7 +955,8 @@ machine mul_le_mul(
     d: |nat|::Nat
 )
     requires |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(a, b), |nat|::Nat::Zero), |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(c, d), |nat|::Nat::Zero)
-    ensures |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|nat|::mul(a, c), |nat|::mul(b, d)), |nat|::Nat::Zero) {
+    ensures |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|nat|::mul(a, c), |nat|::mul(b, d)), |nat|::Nat::Zero)
+{
     _ = mul_le_mul_right(a, b, c);
     _ = mul_le_mul_right(c, d, b);
     |nat|::mul_comm(c, b);
@@ -941,7 +970,8 @@ machine one_le_mul(
     b: |nat|::Nat
 )
     requires |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|nat|::Nat::Succ { prev: |nat|::Nat::Zero }, a), |nat|::Nat::Zero), |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|nat|::Nat::Succ { prev: |nat|::Nat::Zero }, b), |nat|::Nat::Zero)
-    ensures |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|nat|::Nat::Succ { prev: |nat|::Nat::Zero }, |nat|::mul(a, b)), |nat|::Nat::Zero) {
+    ensures |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|nat|::Nat::Succ { prev: |nat|::Nat::Zero }, |nat|::mul(a, b)), |nat|::Nat::Zero)
+{
     mul_le_mul(|nat|::Nat::Succ { prev: |nat|::Nat::Zero }, a, |nat|::Nat::Succ { prev: |nat|::Nat::Zero }, b);
     _ = |nat|::mul_one_left(|nat|::Nat::Succ { prev: |nat|::Nat::Zero });
 }

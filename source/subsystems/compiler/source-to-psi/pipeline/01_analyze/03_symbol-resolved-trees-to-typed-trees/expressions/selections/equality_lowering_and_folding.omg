@@ -217,17 +217,17 @@ machine fold_variants_loop(
                     // Direct left-associative fold for this variant:
                     // `left_tag && right_tag && payload_0 && ... && payload_{k-1}`
                     // uses `1 + k` AND nodes, saturating cleanly at `u32::MAX`.
-                    let u32_max: u64 = 4294967295u64;
+                    let u32_maximum: u64 = 4294967295u64;
                     let variant_ands: u64 = 1u64 + (value.non_erased_payload_count as u64);
-                    let next_and: u64 = match variant_ands <= u32_max - and_nodes {
+                    let next_and: u64 = match variant_ands <= u32_maximum - and_nodes {
                         true -> and_nodes + variant_ands,
-                        false -> u32_max
+                        false -> u32_maximum
                     };
-                    let next_live: u64 = match live_variants < u32_max {
+                    let next_live: u64 = match live_variants < u32_maximum {
                         true -> live_variants + 1u64,
-                        false -> u32_max
+                        false -> u32_maximum
                     };
-                    let next_or: u64 = match live_variants > 0u64 && or_nodes < u32_max {
+                    let next_or: u64 = match live_variants > 0u64 && or_nodes < u32_maximum {
                         true -> or_nodes + 1u64,
                         false -> or_nodes
                     };

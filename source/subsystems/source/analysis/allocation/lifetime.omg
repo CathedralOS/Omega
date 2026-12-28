@@ -104,24 +104,24 @@ machine find_case_target(
 }
 
 machine scan_activation_arm(
-    ops: @[LifetimeOp],
+    operations: @[LifetimeOp],
     cursor: u64,
     end_index: u64
 ) -> u8
-    requires end_index <= ops.length
+    requires end_index <= operations.length
     requires cursor <= end_index
     terminates by end_index - cursor
 {
     let outcome: u8 = match cursor == end_index {
         true -> |model|::LIFETIME_ACTIVATION,
         false -> {
-            let kind: u8 = ops[cursor].kind;
+            let kind: u8 = operations[cursor].kind;
             match kind == LIFE_OP_RELEASE_CLAIM {
                 true -> |model|::LIFETIME_ITERATION,
                 false -> {
                     match kind == LIFE_OP_ESTABLISH_CLAIM || kind == LIFE_OP_SPLIT_CLAIM || kind == LIFE_OP_MERGE_CLAIM {
                         true -> |model|::LIFETIME_ACTIVATION,
-                        false -> scan_activation_arm(ops, cursor + 1u64, end_index)
+                        false -> scan_activation_arm(operations, cursor + 1u64, end_index)
                     }
                 }
             }
@@ -132,17 +132,17 @@ machine scan_activation_arm(
 
 machine block_ends_with_operation(
     block: LifetimeBlock,
-    ops: @[LifetimeOp],
+    operations: @[LifetimeOp],
     operation_id: u64
 ) -> bool8 {
     let outcome: bool8 = match {
         block.ops_count == 0u64 -> false,
-        block.ops_start > ops.length -> false,
-        block.ops_count > ops.length - block.ops_start -> false,
+        block.ops_start > operations.length -> false,
+        block.ops_count > operations.length - block.ops_start -> false,
         _ -> {
             let last_op_index: u64 = (block.ops_start + block.ops_count) - 1u64;
-            match last_op_index < ops.length {
-                true -> ops[last_op_index].operation_id == operation_id,
+            match last_op_index < operations.length {
+                true -> operations[last_op_index].operation_id == operation_id,
                 false -> false
             }
         }
@@ -154,7 +154,7 @@ machine block_ends_with_operation(
 public machine classify_activation_lifetime(
     blocks: @[LifetimeBlock],
     block_count: u64,
-    ops: @[LifetimeOp],
+    operations: @[LifetimeOp],
     edges: @[LifetimeEdge],
     sorted_cycle_blocks: @[u64],
     cycle_count: u64,
@@ -175,7 +175,7 @@ public machine classify_activation_lifetime(
                 !header_ok -> |model|::LIFETIME_ACTIVATION,
                 block.edges_start > edges.length -> |model|::LIFETIME_ACTIVATION,
                 block.edges_count > edges.length - block.edges_start -> |model|::LIFETIME_ACTIVATION,
-                !block_ends_with_operation(block, ops, operation.operation_id) -> |model|::LIFETIME_ACTIVATION,
+                !block_ends_with_operation(block, operations, operation.operation_id) -> |model|::LIFETIME_ACTIVATION,
                 _ -> {
                     let success: BlockIndexLookup = find_case_target(edges, block.edges_start, block.edges_start + block.edges_count, established_case_id);
                     let in_cycle: bool8 = success.found && |induction|::binary_search_u64(sorted_cycle_blocks, 0u64, cycle_count, success.index);
@@ -188,9 +188,9 @@ public machine classify_activation_lifetime(
                                 false -> {
                                     let arm_block: LifetimeBlock = blocks[arm_lookup.index];
                                     match {
-                                        arm_block.ops_start > ops.length -> |model|::LIFETIME_ACTIVATION,
-                                        arm_block.ops_count > ops.length - arm_block.ops_start -> |model|::LIFETIME_ACTIVATION,
-                                        _ -> scan_activation_arm(ops, arm_block.ops_start, arm_block.ops_start + arm_block.ops_count)
+                                        arm_block.ops_start > operations.length -> |model|::LIFETIME_ACTIVATION,
+                                        arm_block.ops_count > operations.length - arm_block.ops_start -> |model|::LIFETIME_ACTIVATION,
+                                        _ -> scan_activation_arm(operations, arm_block.ops_start, arm_block.ops_start + arm_block.ops_count)
                                     }
                                 }
                             }
@@ -204,22 +204,22 @@ public machine classify_activation_lifetime(
 }
 
 machine args_own_place(
-    args: @[LifetimeEdgeArg],
+    arguments: @[LifetimeEdgeArg],
     cursor: u64,
     end_index: u64,
     place_id: u64
 ) -> bool8
-    requires end_index <= args.length
+    requires end_index <= arguments.length
     requires cursor <= end_index
     terminates by end_index - cursor
 {
     let outcome: bool8 = match cursor == end_index {
         true -> false,
         false -> {
-            let arg: LifetimeEdgeArg = args[cursor];
-            match arg.place_id == place_id && arg.path_empty && arg.is_owned {
+            let lifetime_edge_argument: LifetimeEdgeArg = arguments[cursor];
+            match lifetime_edge_argument.place_id == place_id && lifetime_edge_argument.path_empty && lifetime_edge_argument.is_owned {
                 true -> true,
-                false -> args_own_place(args, cursor + 1u64, end_index, place_id)
+                false -> args_own_place(arguments, cursor + 1u64, end_index, place_id)
             }
         }
     };
@@ -229,16 +229,16 @@ machine args_own_place(
 machine exit_edge_carries_place(
     blocks: @[LifetimeBlock],
     block_count: u64,
-    ops: @[LifetimeOp],
-    edge_args: @[LifetimeEdgeArg],
+    operations: @[LifetimeOp],
+    edge_arguments: @[LifetimeEdgeArg],
     edge: LifetimeEdge,
     place_id: u64
 ) -> bool8
     requires block_count <=
     blocks.length
 {
-    let direct_carried: bool8 = edge.args_start <= edge_args.length && edge.args_count <= edge_args.length - edge.args_start && args_own_place(
-        edge_args,
+    let direct_carried: bool8 = edge.args_start <= edge_arguments.length && edge.args_count <= edge_arguments.length - edge.args_start && args_own_place(
+        edge_arguments,
         edge.args_start,
         edge.args_start + edge.args_count,
         place_id
@@ -252,10 +252,10 @@ machine exit_edge_carries_place(
                 true -> false,
                 false -> {
                     let exit_block: LifetimeBlock = blocks[exit_lookup.index];
-                    match exit_block.ops_count == 0u64 || exit_block.ops_start >= ops.length {
+                    match exit_block.ops_count == 0u64 || exit_block.ops_start >= operations.length {
                         true -> false,
                         false -> {
-                            let first_op: LifetimeOp = ops[exit_block.ops_start];
+                            let first_op: LifetimeOp = operations[exit_block.ops_start];
                             first_op.kind == LIFE_OP_MOVE_STRUCTURAL && first_op.source_place_id == place_id && first_op.source_path_empty && first_op.source_is_owned
                         }
                     }
@@ -269,9 +269,9 @@ machine exit_edge_carries_place(
 machine check_exit_edges_carry_place(
     blocks: @[LifetimeBlock],
     block_count: u64,
-    ops: @[LifetimeOp],
+    operations: @[LifetimeOp],
     edges: @[LifetimeEdge],
-    edge_args: @[LifetimeEdgeArg],
+    edge_arguments: @[LifetimeEdgeArg],
     sorted_cycle_blocks: @[u64],
     cycle_count: u64,
     cursor: u64,
@@ -290,16 +290,16 @@ machine check_exit_edges_carry_place(
         false -> {
             let edge: LifetimeEdge = edges[cursor];
             let stays_in_cycle: bool8 = |induction|::binary_search_u64(sorted_cycle_blocks, 0u64, cycle_count, edge.target_block_id);
-            let carried: bool8 = !stays_in_cycle && exit_edge_carries_place(blocks, block_count, ops, edge_args, edge, place_id);
+            let carried: bool8 = !stays_in_cycle && exit_edge_carries_place(blocks, block_count, operations, edge_arguments, edge, place_id);
             match carried {
                 true -> true,
                 false ->
                     check_exit_edges_carry_place(
                         blocks,
                         block_count,
-                        ops,
+                        operations,
                         edges,
-                        edge_args,
+                        edge_arguments,
                         sorted_cycle_blocks,
                         cycle_count,
                         cursor + 1u64,
@@ -326,7 +326,7 @@ machine library_chain_stop(
 machine step_library_chain_jump(
     blocks: @[LifetimeBlock],
     block_count: u64,
-    ops: @[LifetimeOp],
+    operations: @[LifetimeOp],
     edges: @[LifetimeEdge],
     sorted_cycle_blocks: @[u64],
     cycle_count: u64,
@@ -362,11 +362,11 @@ machine step_library_chain_jump(
                                         next_place_id: place_id
                                     },
                                 next_block.ops_count != 2u64 -> library_chain_stop(),
-                                ops.length < 2u64 -> library_chain_stop(),
-                                next_block.ops_start > ops.length - 2u64 -> library_chain_stop(),
+                                operations.length < 2u64 -> library_chain_stop(),
+                                next_block.ops_start > operations.length - 2u64 -> library_chain_stop(),
                                 _ -> {
-                                    let local_op: LifetimeOp = ops[next_block.ops_start];
-                                    let store_op: LifetimeOp = ops[next_block.ops_start + 1u64];
+                                    let local_op: LifetimeOp = operations[next_block.ops_start];
+                                    let store_op: LifetimeOp = operations[next_block.ops_start + 1u64];
                                     let rebinds: bool8 = local_op.kind == LIFE_OP_ESTABLISH_LOCAL && local_op.has_result_place && store_op.kind == LIFE_OP_STORE_VACANT_WHOLE
                                         && local_op.result_place_id == store_op.destination_place_id && store_op.source_place_id == place_id && store_op.source_path_empty
                                         && store_op.source_is_owned;
@@ -393,9 +393,9 @@ machine step_library_chain_jump(
 machine walk_library_chain(
     blocks: @[LifetimeBlock],
     block_count: u64,
-    ops: @[LifetimeOp],
+    operations: @[LifetimeOp],
     edges: @[LifetimeEdge],
-    edge_args: @[LifetimeEdgeArg],
+    edge_arguments: @[LifetimeEdgeArg],
     sorted_cycle_blocks: @[u64],
     cycle_count: u64,
     block_index: u64,
@@ -414,18 +414,27 @@ machine walk_library_chain(
             match {
                 block.edges_start > edges.length -> |model|::LIFETIME_UNKNOWN,
                 block.edges_count > edges.length - block.edges_start -> |model|::LIFETIME_UNKNOWN,
-                check_exit_edges_carry_place(blocks, block_count, ops, edges, edge_args, sorted_cycle_blocks, cycle_count, block.edges_start, block.edges_start + block.edges_count, place_id) ->
+                check_exit_edges_carry_place(blocks, block_count, operations, edges, edge_arguments, sorted_cycle_blocks, cycle_count, block.edges_start, block.edges_start + block.edges_count, place_id) ->
                     |model|::LIFETIME_CARRIED,
                 _ -> {
-                    let step: LibraryChainStep = step_library_chain_jump(blocks, block_count, ops, edges, sorted_cycle_blocks, cycle_count, block, place_id);
+                    let step: LibraryChainStep = step_library_chain_jump(
+                        blocks,
+                        block_count,
+                        operations,
+                        edges,
+                        sorted_cycle_blocks,
+                        cycle_count,
+                        block,
+                        place_id
+                    );
                     match step.advance {
                         true ->
                             walk_library_chain(
                                 blocks,
                                 block_count,
-                                ops,
+                                operations,
                                 edges,
-                                edge_args,
+                                edge_arguments,
                                 sorted_cycle_blocks,
                                 cycle_count,
                                 step.next_block_index,
@@ -445,9 +454,9 @@ machine walk_library_chain(
 public machine classify_library_lifetime(
     blocks: @[LifetimeBlock],
     block_count: u64,
-    ops: @[LifetimeOp],
+    operations: @[LifetimeOp],
     edges: @[LifetimeEdge],
-    edge_args: @[LifetimeEdgeArg],
+    edge_arguments: @[LifetimeEdgeArg],
     sorted_cycle_blocks: @[u64],
     cycle_count: u64,
     block_index: u64,
@@ -461,15 +470,15 @@ public machine classify_library_lifetime(
         true -> |model|::LIFETIME_UNKNOWN,
         false -> {
             let block: LifetimeBlock = blocks[block_index];
-            match !block_ends_with_operation(block, ops, operation.operation_id) {
+            match !block_ends_with_operation(block, operations, operation.operation_id) {
                 true -> |model|::LIFETIME_UNKNOWN,
                 false ->
                     walk_library_chain(
                         blocks,
                         block_count,
-                        ops,
+                        operations,
                         edges,
-                        edge_args,
+                        edge_arguments,
                         sorted_cycle_blocks,
                         cycle_count,
                         block_index,

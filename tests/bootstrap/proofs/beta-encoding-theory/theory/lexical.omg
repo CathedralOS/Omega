@@ -2,7 +2,7 @@
 
 use encoding.omg;
 use literal_rows.omg;
-use {proofs_support}/wire.omg as wire_mod;
+use {proofs_support}/wire.omg;
 
 public const LEXICAL_CASE_COUNT: u64 = 17;
 
@@ -62,9 +62,9 @@ public machine build_lexical_case(
     index: u64,
     definitions: @[u8],
     request_buffer: @mutable [u8],
-    request_state: @mutable |wire_mod|::ByteBufferState,
+    request_state: @mutable |wire|::ByteBufferState,
     expected_buffer: @mutable [u8],
-    expected_state: @mutable |wire_mod|::ByteBufferState
+    expected_state: @mutable |wire|::ByteBufferState
 ) {
     mutable rows: |literal_rows|::LiteralRows = |literal_rows|::LiteralRows { .. };
     |literal_rows|::reset_literal_rows(@mutable rows);
@@ -102,23 +102,23 @@ public machine build_lexical_case(
         }
     };
     let symbol_offset: u64 = 12 + 4492 + 4 + 28 + 20;
-    let envelope_start: u64 = |wire_mod|::begin_envelope(request_buffer, request_state);
+    let envelope_start: u64 = |wire|::begin_envelope(request_buffer, request_state);
     let theory_start: u64 = request_state.length;
     match index == 15 {
-        false -> |wire_mod|::push_bytes(request_buffer, request_state, definitions),
+        false -> |wire|::push_bytes(request_buffer, request_state, definitions),
         true -> {
-            match definitions.length >= symbol_offset + 4 && |wire_mod|::read_u32_le(definitions, symbol_offset) == |encoding|::FALSE_CTOR {
+            match definitions.length >= symbol_offset + 4 && |wire|::read_u32_le(definitions, symbol_offset) == |encoding|::FALSE_CTOR {
                 false -> {
                     request_state.overflow = true;
                 },
                 true -> {
-                    |wire_mod|::push_bytes(request_buffer, request_state, definitions);
+                    |wire|::push_bytes(request_buffer, request_state, definitions);
                     match theory_start <= 33554432 {
                         false -> {
                             request_state.overflow = true;
                         },
                         true -> {
-                            let patched: bool8 = |wire_mod|::patch_u32_le(request_buffer, theory_start + symbol_offset, |encoding|::TRUE_CTOR);
+                            let patched: bool8 = |wire|::patch_u32_le(request_buffer, theory_start + symbol_offset, |encoding|::TRUE_CTOR);
                             match patched {
                                 true -> {},
                                 false -> {
@@ -161,7 +161,7 @@ public machine build_lexical_case(
     };
 
     let proof_start: u64 = 24 + definitions_bytes + prop_bytes + 12;
-    |wire_mod|::finish_envelope(request_buffer, request_state, envelope_start, theory_bytes, prop_bytes, cert_bytes);
+    |wire|::finish_envelope(request_buffer, request_state, envelope_start, theory_bytes, prop_bytes, cert_bytes);
 
     match !rows.overflow && !request_state.overflow && definitions_ok && proof_start <= 33554432 && index < LEXICAL_CASE_COUNT {
         false -> {
@@ -176,19 +176,24 @@ public machine build_lexical_case(
         byte_value: u64
     )
         requires byte_value <= 256
-        terminates by 256 - byte_value {
+        terminates by 256 - byte_value
+    {
         transition byte_value < 256 {
             false -> {},
             true -> add_byte_terms_advance(rows, byte_value)
         }
 
-        machine add_byte_terms_advance(rows: @mutable |literal_rows|::LiteralRows, byte_value: u64)
-        requires byte_value <= 256
-        terminates by 256 - byte_value
-            requires byte_value < 256 {
-                _ = |literal_rows|::intern_term0(rows, 1u32, (byte_value as u32) + 1u32);
-                add_byte_terms(rows, byte_value + 1)
-            }
+        machine add_byte_terms_advance(
+            rows: @mutable |literal_rows|::LiteralRows,
+            byte_value: u64
+        )
+            requires byte_value <= 256
+            terminates by 256 - byte_value
+            requires byte_value < 256
+        {
+            _ = |literal_rows|::intern_term0(rows, 1u32, (byte_value as u32) + 1u32);
+            add_byte_terms(rows, byte_value + 1)
+        }
     }
 
     machine add_hex_terms(
@@ -197,20 +202,26 @@ public machine build_lexical_case(
         hex_refs: @mutable [u32; 16]
     )
         requires nibble <= 16
-        terminates by 16 - nibble {
+        terminates by 16 - nibble
+    {
         transition nibble < 16 {
             false -> {},
             true -> add_hex_terms_advance(rows, nibble, hex_refs)
         }
 
-        machine add_hex_terms_advance(rows: @mutable |literal_rows|::LiteralRows, nibble: u64, hex_refs: @mutable [u32; 16])
-        requires nibble <= 16
-        terminates by 16 - nibble
-            requires nibble < 16 {
-                let nib_term: u32 = |literal_rows|::intern_term0(rows, 1u32, 259u32 + (nibble as u32));
-                hex_refs[nibble] = |literal_rows|::intern_term1(rows, 1u32, |encoding|::HEX_CTOR, nib_term);
-                add_hex_terms(rows, nibble + 1, hex_refs)
-            }
+        machine add_hex_terms_advance(
+            rows: @mutable |literal_rows|::LiteralRows,
+            nibble: u64,
+            hex_refs: @mutable [u32; 16]
+        )
+            requires nibble <= 16
+            terminates by 16 - nibble
+            requires nibble < 16
+        {
+            let nib_term: u32 = |literal_rows|::intern_term0(rows, 1u32, 259u32 + (nibble as u32));
+            hex_refs[nibble] = |literal_rows|::intern_term1(rows, 1u32, |encoding|::HEX_CTOR, nib_term);
+            add_hex_terms(rows, nibble + 1, hex_refs)
+        }
     }
 
     machine build_truth_table(
@@ -235,19 +246,30 @@ public machine build_lexical_case(
             root_rights: @mutable [u32; 1024]
         )
             requires fn_id >= 1 && fn_id <= 5
-            terminates by 5 - fn_id {
+            terminates by 5 - fn_id
+        {
             transition fn_id < 5 {
                 false -> {},
                 true -> fn_loop_advance(rows, fn_id, false_ref, true_ref, no_hex_ref, hex_refs, root_lefts, root_rights)
             }
 
-            machine fn_loop_advance(rows: @mutable |literal_rows|::LiteralRows, fn_id: u64, false_ref: u32, true_ref: u32, no_hex_ref: u32, hex_refs: @[u32; 16], root_lefts: @mutable [u32; 1024], root_rights: @mutable [u32; 1024])
-            requires fn_id >= 1 && fn_id <= 5
-            terminates by 5 - fn_id
-                requires fn_id < 5 {
-                    byte_loop(rows, fn_id, 0, false_ref, true_ref, no_hex_ref, hex_refs, root_lefts, root_rights);
-                    fn_loop(rows, fn_id + 1, false_ref, true_ref, no_hex_ref, hex_refs, root_lefts, root_rights)
-                }
+            machine fn_loop_advance(
+                rows: @mutable |literal_rows|::LiteralRows,
+                fn_id: u64,
+                false_ref: u32,
+                true_ref: u32,
+                no_hex_ref: u32,
+                hex_refs: @[u32; 16],
+                root_lefts: @mutable [u32; 1024],
+                root_rights: @mutable [u32; 1024]
+            )
+                requires fn_id >= 1 && fn_id <= 5
+                terminates by 5 - fn_id
+                requires fn_id < 5
+            {
+                byte_loop(rows, fn_id, 0, false_ref, true_ref, no_hex_ref, hex_refs, root_lefts, root_rights);
+                fn_loop(rows, fn_id + 1, false_ref, true_ref, no_hex_ref, hex_refs, root_lefts, root_rights)
+            }
         }
 
         machine byte_loop(
@@ -262,37 +284,49 @@ public machine build_lexical_case(
             root_rights: @mutable [u32; 1024]
         )
             requires fn_id >= 1 && fn_id <= 4 && byte_value <= 256
-            terminates by 256 - byte_value {
+            terminates by 256 - byte_value
+        {
             transition byte_value < 256 {
                 false -> {},
                 true -> byte_loop_advance(rows, fn_id, byte_value, false_ref, true_ref, no_hex_ref, hex_refs, root_lefts, root_rights)
             }
 
-            machine byte_loop_advance(rows: @mutable |literal_rows|::LiteralRows, fn_id: u64, byte_value: u64, false_ref: u32, true_ref: u32, no_hex_ref: u32, hex_refs: @[u32; 16], root_lefts: @mutable [u32; 1024], root_rights: @mutable [u32; 1024])
-            requires fn_id >= 1 && fn_id <= 4 && byte_value <= 256
-            terminates by 256 - byte_value
-                requires byte_value < 256 {
-                    let left: u32 = |literal_rows|::intern_term1(rows, 2u32, fn_id as u32, (byte_value as u32) + 1u32);
-                    let right: u32 = match fn_id <= 3 {
-                        true ->
-                            match is_table_admitted(fn_id, byte_value) {
-                                true -> true_ref,
-                                false -> false_ref
-                            },
-                        false -> {
-                            let nibbles: u64 = hex_nibble_or_none(byte_value);
-                            match nibbles < 16 {
-                                true -> hex_refs[nibbles],
-                                false -> no_hex_ref
-                            }
+            machine byte_loop_advance(
+                rows: @mutable |literal_rows|::LiteralRows,
+                fn_id: u64,
+                byte_value: u64,
+                false_ref: u32,
+                true_ref: u32,
+                no_hex_ref: u32,
+                hex_refs: @[u32; 16],
+                root_lefts: @mutable [u32; 1024],
+                root_rights: @mutable [u32; 1024]
+            )
+                requires fn_id >= 1 && fn_id <= 4 && byte_value <= 256
+                terminates by 256 - byte_value
+                requires byte_value < 256
+            {
+                let left: u32 = |literal_rows|::intern_term1(rows, 2u32, fn_id as u32, (byte_value as u32) + 1u32);
+                let right: u32 = match fn_id <= 3 {
+                    true ->
+                        match is_table_admitted(fn_id, byte_value) {
+                            true -> true_ref,
+                            false -> false_ref
+                        },
+                    false -> {
+                        let nibbles: u64 = hex_nibble_or_none(byte_value);
+                        match nibbles < 16 {
+                            true -> hex_refs[nibbles],
+                            false -> no_hex_ref
                         }
-                    };
-                    let row_idx: u64 = ((fn_id - 1) * 256) + byte_value;
-                    _ = |literal_rows|::append_proof1(rows, 5u32, left, right, (byte_value as u32) + 1u32);
-                    root_lefts[row_idx] = left;
-                    root_rights[row_idx] = right;
-                    byte_loop(rows, fn_id, byte_value + 1, false_ref, true_ref, no_hex_ref, hex_refs, root_lefts, root_rights)
-                }
+                    }
+                };
+                let row_idx: u64 = ((fn_id - 1) * 256) + byte_value;
+                _ = |literal_rows|::append_proof1(rows, 5u32, left, right, (byte_value as u32) + 1u32);
+                root_lefts[row_idx] = left;
+                root_rights[row_idx] = right;
+                byte_loop(rows, fn_id, byte_value + 1, false_ref, true_ref, no_hex_ref, hex_refs, root_lefts, root_rights)
+            }
         }
     }
 
@@ -335,7 +369,8 @@ public machine build_lexical_case(
         root_lefts: @[u32],
         root_rights: @[u32]
     )
-        requires root_lefts.length == 1024 && root_rights.length == 1024 {
+        requires root_lefts.length == 1024 && root_rights.length == 1024
+    {
         transition index {
             1 -> patch_proof_row(rows, 9, root_lefts[9], false_ref, 10u32),
             2 -> patch_proof_row(rows, 127, root_lefts[127], true_ref, 128u32),
@@ -359,27 +394,28 @@ public machine build_lexical_case(
         index: u64,
         proof_start: u64,
         expected_buffer: @mutable [u8],
-        expected_state: @mutable |wire_mod|::ByteBufferState
+        expected_state: @mutable |wire|::ByteBufferState
     )
-        requires proof_start <= 33554432 {
+        requires proof_start <= 33554432
+    {
         match index {
-            0 -> |wire_mod|::push_checked_expectation(expected_buffer, expected_state, 1024u64, 137781u64),
-            1 -> |wire_mod|::push_failure_expectation(expected_buffer, expected_state, 0x01u8, 12u64, proof_start + (9 * 20) + 12, 0u64, 0u64),
-            2 -> |wire_mod|::push_failure_expectation(expected_buffer, expected_state, 0x01u8, 12u64, proof_start + (127 * 20) + 12, 0u64, 0u64),
-            3 -> |wire_mod|::push_failure_expectation(expected_buffer, expected_state, 0x01u8, 12u64, proof_start + (300 * 20) + 12, 0u64, 0u64),
-            4 -> |wire_mod|::push_failure_expectation(expected_buffer, expected_state, 0x01u8, 12u64, proof_start + (315 * 20) + 12, 0u64, 0u64),
-            5 -> |wire_mod|::push_failure_expectation(expected_buffer, expected_state, 0x01u8, 12u64, proof_start + (525 * 20) + 12, 0u64, 0u64),
-            6 -> |wire_mod|::push_failure_expectation(expected_buffer, expected_state, 0x01u8, 12u64, proof_start + (521 * 20) + 12, 0u64, 0u64),
-            7 -> |wire_mod|::push_failure_expectation(expected_buffer, expected_state, 0x01u8, 12u64, proof_start + (870 * 20) + 12, 0u64, 0u64),
-            8 -> |wire_mod|::push_failure_expectation(expected_buffer, expected_state, 0x01u8, 12u64, proof_start + (833 * 20) + 12, 0u64, 0u64),
-            9 -> |wire_mod|::push_failure_expectation(expected_buffer, expected_state, 0x01u8, 12u64, proof_start + (870 * 20) + 12, 0u64, 0u64),
-            10 -> |wire_mod|::push_failure_expectation(expected_buffer, expected_state, 0x01u8, 12u64, proof_start + (1023 * 20) + 12, 0u64, 0u64),
-            11 -> |wire_mod|::push_failure_expectation(expected_buffer, expected_state, 0x01u8, 10u64, proof_start + (0 * 20) + 16, 0u64, 0u64),
-            12 -> |wire_mod|::push_failure_expectation(expected_buffer, expected_state, 0x01u8, 10u64, proof_start + (255 * 20) + 16, 0u64, 0u64),
-            13 -> |wire_mod|::push_failure_expectation(expected_buffer, expected_state, 0x01u8, 10u64, proof_start + (300 * 20) + 16, 0u64, 0u64),
-            14 -> |wire_mod|::push_failure_expectation(expected_buffer, expected_state, 0x01u8, 10u64, proof_start + (1023 * 20) + 16, 0u64, 0u64),
-            15 -> |wire_mod|::push_failure_expectation(expected_buffer, expected_state, 0x01u8, 12u64, proof_start + 12, 0u64, 0u64),
-            16 -> |wire_mod|::push_failure_expectation(expected_buffer, expected_state, 0x01u8, 12u64, proof_start + (1023 * 20) + 8, 0u64, 0u64),
+            0 -> |wire|::push_checked_expectation(expected_buffer, expected_state, 1024u64, 137781u64),
+            1 -> |wire|::push_failure_expectation(expected_buffer, expected_state, 0x01u8, 12u64, proof_start + (9 * 20) + 12, 0u64, 0u64),
+            2 -> |wire|::push_failure_expectation(expected_buffer, expected_state, 0x01u8, 12u64, proof_start + (127 * 20) + 12, 0u64, 0u64),
+            3 -> |wire|::push_failure_expectation(expected_buffer, expected_state, 0x01u8, 12u64, proof_start + (300 * 20) + 12, 0u64, 0u64),
+            4 -> |wire|::push_failure_expectation(expected_buffer, expected_state, 0x01u8, 12u64, proof_start + (315 * 20) + 12, 0u64, 0u64),
+            5 -> |wire|::push_failure_expectation(expected_buffer, expected_state, 0x01u8, 12u64, proof_start + (525 * 20) + 12, 0u64, 0u64),
+            6 -> |wire|::push_failure_expectation(expected_buffer, expected_state, 0x01u8, 12u64, proof_start + (521 * 20) + 12, 0u64, 0u64),
+            7 -> |wire|::push_failure_expectation(expected_buffer, expected_state, 0x01u8, 12u64, proof_start + (870 * 20) + 12, 0u64, 0u64),
+            8 -> |wire|::push_failure_expectation(expected_buffer, expected_state, 0x01u8, 12u64, proof_start + (833 * 20) + 12, 0u64, 0u64),
+            9 -> |wire|::push_failure_expectation(expected_buffer, expected_state, 0x01u8, 12u64, proof_start + (870 * 20) + 12, 0u64, 0u64),
+            10 -> |wire|::push_failure_expectation(expected_buffer, expected_state, 0x01u8, 12u64, proof_start + (1023 * 20) + 12, 0u64, 0u64),
+            11 -> |wire|::push_failure_expectation(expected_buffer, expected_state, 0x01u8, 10u64, proof_start + (0 * 20) + 16, 0u64, 0u64),
+            12 -> |wire|::push_failure_expectation(expected_buffer, expected_state, 0x01u8, 10u64, proof_start + (255 * 20) + 16, 0u64, 0u64),
+            13 -> |wire|::push_failure_expectation(expected_buffer, expected_state, 0x01u8, 10u64, proof_start + (300 * 20) + 16, 0u64, 0u64),
+            14 -> |wire|::push_failure_expectation(expected_buffer, expected_state, 0x01u8, 10u64, proof_start + (1023 * 20) + 16, 0u64, 0u64),
+            15 -> |wire|::push_failure_expectation(expected_buffer, expected_state, 0x01u8, 12u64, proof_start + 12, 0u64, 0u64),
+            16 -> |wire|::push_failure_expectation(expected_buffer, expected_state, 0x01u8, 12u64, proof_start + (1023 * 20) + 8, 0u64, 0u64),
             _ -> {
                 expected_state.overflow = true;
             }

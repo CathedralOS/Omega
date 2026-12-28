@@ -7,11 +7,11 @@
 //    guessing private layout field bindings.
 // 3. Evaluate the default application against the projected signature and callback contract.
 
-use {backend_calling_conventions}/plans/plan_identity.omg as pi;
-use {backend_calling_conventions}/plans/callback_materializations.omg as cm;
-use signatures/boundary_signatures.omg as bs;
-use signatures/build_time_decoding.omg as btd;
-use signatures/policy_signature.omg as ps;
+use {backend_calling_conventions}/plans/plan_identity.omg;
+use {backend_calling_conventions}/plans/callback_materializations.omg;
+use signatures/boundary_signatures.omg;
+use signatures/build_time_decoding.omg;
+use signatures/policy_signature.omg;
 
 public const PC_OK: u8 = 0u8;
 public const PC_ERR_CAP_NATIVE_PARAMS: u8 = 1u8;
@@ -30,13 +30,13 @@ public const PC_ERR_OPAQUE_MOVEMENT: u8 = 13u8;
 public const PC_ERR_EMPTY_OWNER: u8 = 14u8;
 
 public data DefaultNativeParamSpec [copy] {
-    spec: |ps|::NativeParamSpecRow;
+    spec: |policy_signature|::NativeParamSpecRow;
     callback_binder_id: u64;
 }
 
 public data DefaultShapeClassification [copy] {
     status: u8;
-    abi: |ps|::PlanAbiShapeRow;
+    abi: |policy_signature|::PlanAbiShapeRow;
 }
 
 public data SynthesizedCallbackMatsOutcome [copy] {
@@ -54,13 +54,13 @@ public data DefaultCallingApplicationOutcome [copy] {
     has_dispatch_only: bool8;
     dispatch_only_formal: u32;
     has_result: bool8;
-    result_abi: |ps|::PlanAbiShapeRow;
+    result_abi: |policy_signature|::PlanAbiShapeRow;
     opaque_use_count: u64;
 }
 
 public machine zero_abi_shape(
-) -> |ps|::PlanAbiShapeRow {
-    |ps|::PlanAbiShapeRow { abi_class: 0u8, byte_size: 0u32, alignment: 0u16 }
+) -> |policy_signature|::PlanAbiShapeRow {
+    |policy_signature|::PlanAbiShapeRow { abi_class: 0u8, byte_size: 0u32, alignment: 0u16 }
 }
 
 machine pc_error_outcome(
@@ -83,41 +83,41 @@ machine pc_error_outcome(
 }
 
 public machine classify_default_boundary_shape(
-    shapes: @[|bs|::BoundaryShapeNode],
+    shapes: @[|boundary_signatures|::BoundaryShapeNode],
     root: u16
 ) -> DefaultShapeClassification {
     let root_index: u64 = root as u64;
     let outcome: DefaultShapeClassification = match root_index < shapes.length {
         false -> DefaultShapeClassification { status: PC_ERR_INVALID_PARAM_SHAPE, abi: zero_abi_shape() },
         true -> {
-            let node: |bs|::BoundaryShapeNode = shapes[root_index];
+            let node: |boundary_signatures|::BoundaryShapeNode = shapes[root_index];
             match node.alignment == 0u16 {
                 true -> DefaultShapeClassification { status: PC_ERR_INVALID_PARAM_SHAPE, abi: zero_abi_shape() },
                 false ->
                     match {
-                        node.class_tag == |bs|::SHAPE_CLASS_INTEGER || node.class_tag == |bs|::SHAPE_CLASS_REFERENCE ->
+                        node.class_tag == |boundary_signatures|::SHAPE_CLASS_INTEGER || node.class_tag == |boundary_signatures|::SHAPE_CLASS_REFERENCE ->
                             DefaultShapeClassification {
                                 status: PC_OK,
-                                abi: |ps|::PlanAbiShapeRow {
-                                    abi_class: |btd|::VALUE_CLASS_INTEGER,
+                                abi: |policy_signature|::PlanAbiShapeRow {
+                                    abi_class: |build_time_decoding|::VALUE_CLASS_INTEGER,
                                     byte_size: node.byte_size,
                                     alignment: node.alignment
                                 }
                             },
-                        node.class_tag == |bs|::SHAPE_CLASS_FLOAT ->
+                        node.class_tag == |boundary_signatures|::SHAPE_CLASS_FLOAT ->
                             DefaultShapeClassification {
                                 status: PC_OK,
-                                abi: |ps|::PlanAbiShapeRow {
-                                    abi_class: |btd|::VALUE_CLASS_FLOAT,
+                                abi: |policy_signature|::PlanAbiShapeRow {
+                                    abi_class: |build_time_decoding|::VALUE_CLASS_FLOAT,
                                     byte_size: node.byte_size,
                                     alignment: node.alignment
                                 }
                             },
-                        node.class_tag == |bs|::SHAPE_CLASS_FIXED_ARRAY || node.class_tag == |bs|::SHAPE_CLASS_RECORD ->
+                        node.class_tag == |boundary_signatures|::SHAPE_CLASS_FIXED_ARRAY || node.class_tag == |boundary_signatures|::SHAPE_CLASS_RECORD ->
                             DefaultShapeClassification {
                                 status: PC_OK,
-                                abi: |ps|::PlanAbiShapeRow {
-                                    abi_class: |btd|::VALUE_CLASS_INTEGER_AGGREGATE,
+                                abi: |policy_signature|::PlanAbiShapeRow {
+                                    abi_class: |build_time_decoding|::VALUE_CLASS_INTEGER_AGGREGATE,
                                     byte_size: node.byte_size,
                                     alignment: node.alignment
                                 }
@@ -131,31 +131,31 @@ public machine classify_default_boundary_shape(
 }
 
 machine is_omitted_by_dispatch(
-    geom: |bs|::NativeParamGeometryRow,
+    geom: |boundary_signatures|::NativeParamGeometryRow,
     has_dispatch_only: bool8,
     dispatch_only_formal: u32
 ) -> bool8 {
-    has_dispatch_only && geom.origin_kind == |bs|::NATIVE_ORIGIN_SEMANTIC_FORMAL && geom.formal_ordinal == dispatch_only_formal
+    has_dispatch_only && geom.origin_kind == |boundary_signatures|::NATIVE_ORIGIN_SEMANTIC_FORMAL && geom.formal_ordinal == dispatch_only_formal
 }
 
 machine copy_default_param_rows(
-    params: @[DefaultNativeParamSpec],
-    param_index: u64,
-    out_specs: @mutable [|ps|::NativeParamSpecRow],
-    out_geoms: @mutable [|bs|::NativeParamGeometryRow]
+    parameters: @[DefaultNativeParamSpec],
+    parameter_index: u64,
+    output_specs: @mutable [|policy_signature|::NativeParamSpecRow],
+    output_geoms: @mutable [|boundary_signatures|::NativeParamGeometryRow]
 )
-    requires params.length <= out_specs.length
-    requires params.length <= out_geoms.length
-    requires param_index <= params.length
-    terminates by params.length - param_index
+    requires parameters.length <= output_specs.length
+    requires parameters.length <= output_geoms.length
+    requires parameter_index <= parameters.length
+    terminates by parameters.length - parameter_index
 {
-    match param_index < params.length {
+    match parameter_index < parameters.length {
         false -> {},
         true -> {
-            let row: DefaultNativeParamSpec = params[param_index];
-            out_specs[param_index] = row.spec;
-            out_geoms[param_index] = row.spec.geom;
-            copy_default_param_rows(params, param_index + 1u64, out_specs, out_geoms)
+            let row: DefaultNativeParamSpec = parameters[parameter_index];
+            output_specs[parameter_index] = row.spec;
+            output_geoms[parameter_index] = row.spec.geom;
+            copy_default_param_rows(parameters, parameter_index + 1u64, output_specs, output_geoms)
         }
     };
 }
@@ -166,20 +166,20 @@ data DispatchIdentityLookup [copy] {
 }
 
 machine find_dispatch_formal_identity(
-    params: @[DefaultNativeParamSpec],
-    param_index: u64,
+    parameters: @[DefaultNativeParamSpec],
+    parameter_index: u64,
     dispatch_only_formal: u32
 ) -> DispatchIdentityLookup
-    requires param_index <= params.length
-    terminates by params.length - param_index
+    requires parameter_index <= parameters.length
+    terminates by parameters.length - parameter_index
 {
-    let outcome: DispatchIdentityLookup = match param_index < params.length {
+    let outcome: DispatchIdentityLookup = match parameter_index < parameters.length {
         false -> DispatchIdentityLookup { found: false, identity: 0u64 },
         true -> {
-            let geom: |bs|::NativeParamGeometryRow = params[param_index].spec.geom;
-            match geom.origin_kind == |bs|::NATIVE_ORIGIN_SEMANTIC_FORMAL && geom.formal_ordinal == dispatch_only_formal {
+            let geom: |boundary_signatures|::NativeParamGeometryRow = parameters[parameter_index].spec.geom;
+            match geom.origin_kind == |boundary_signatures|::NATIVE_ORIGIN_SEMANTIC_FORMAL && geom.formal_ordinal == dispatch_only_formal {
                 true -> DispatchIdentityLookup { found: true, identity: geom.identity },
-                false -> find_dispatch_formal_identity(params, param_index + 1u64, dispatch_only_formal)
+                false -> find_dispatch_formal_identity(parameters, parameter_index + 1u64, dispatch_only_formal)
             }
         }
     };
@@ -192,61 +192,62 @@ data ClassifiedParamCount [copy] {
 }
 
 machine classify_projected_params_loop(
-    params: @[DefaultNativeParamSpec],
-    param_index: u64,
-    shapes: @[|bs|::BoundaryShapeNode],
+    parameters: @[DefaultNativeParamSpec],
+    parameter_index: u64,
+    shapes: @[|boundary_signatures|::BoundaryShapeNode],
     has_dispatch_only: bool8,
     dispatch_only_formal: u32,
-    out_abis: @mutable [|ps|::PlanAbiShapeRow],
+    output_abis: @mutable [|policy_signature|::PlanAbiShapeRow],
     written: u64
 ) -> ClassifiedParamCount
-    requires param_index <= params.length
-    requires written <= param_index
-    requires params.length <= out_abis.length
-    terminates by params.length - param_index
+    requires parameter_index <= parameters.length
+    requires written <= parameter_index
+    requires parameters.length <= output_abis.length
+    terminates by parameters.length - parameter_index
 {
-    let outcome: ClassifiedParamCount = match param_index < params.length {
+    let outcome: ClassifiedParamCount = match parameter_index < parameters.length {
         false -> ClassifiedParamCount { status: PC_OK, count: written },
         true -> {
-            let spec: |ps|::NativeParamSpecRow = params[param_index].spec;
+            let spec: |policy_signature|::NativeParamSpecRow = parameters[parameter_index].spec;
             match is_omitted_by_dispatch(spec.geom, has_dispatch_only, dispatch_only_formal) {
-                true -> classify_projected_params_loop(params, param_index + 1u64, shapes, has_dispatch_only, dispatch_only_formal, out_abis, written),
+                true ->
+                    classify_projected_params_loop(parameters, parameter_index + 1u64, shapes, has_dispatch_only, dispatch_only_formal, output_abis, written),
                 false ->
                     match {
-                        spec.geom.shape_kind == |bs|::NATIVE_SHAPE_SEMANTIC -> {
+                        spec.geom.shape_kind == |boundary_signatures|::NATIVE_SHAPE_SEMANTIC -> {
                             let classified: DefaultShapeClassification = classify_default_boundary_shape(shapes, spec.geom.semantic_root);
                             match classified.status != PC_OK {
                                 true -> ClassifiedParamCount { status: PC_ERR_INVALID_PARAM_SHAPE, count: 0u64 },
                                 false -> {
-                                    out_abis[written] = classified.abi;
+                                    output_abis[written] = classified.abi;
                                     classify_projected_params_loop(
-                                        params,
-                                        param_index + 1u64,
+                                        parameters,
+                                        parameter_index + 1u64,
                                         shapes,
                                         has_dispatch_only,
                                         dispatch_only_formal,
-                                        out_abis,
+                                        output_abis,
                                         written + 1u64
                                     )
                                 }
                             }
                         },
-                        spec.geom.shape_kind == |bs|::NATIVE_SHAPE_TARGET_FN_PTR ->
+                        spec.geom.shape_kind == |boundary_signatures|::NATIVE_SHAPE_TARGET_FN_PTR ->
                             match spec.fp_byte_size == 0u16 || spec.fp_alignment == 0u16 {
                                 true -> ClassifiedParamCount { status: PC_ERR_INVALID_FN_PTR_SHAPE, count: 0u64 },
                                 false -> {
-                                    out_abis[written] = |ps|::PlanAbiShapeRow {
-                                        abi_class: |btd|::VALUE_CLASS_INTEGER,
+                                    output_abis[written] = |policy_signature|::PlanAbiShapeRow {
+                                        abi_class: |build_time_decoding|::VALUE_CLASS_INTEGER,
                                         byte_size: spec.fp_byte_size as u32,
                                         alignment: spec.fp_alignment
                                     };
                                     classify_projected_params_loop(
-                                        params,
-                                        param_index + 1u64,
+                                        parameters,
+                                        parameter_index + 1u64,
                                         shapes,
                                         has_dispatch_only,
                                         dispatch_only_formal,
-                                        out_abis,
+                                        output_abis,
                                         written + 1u64
                                     )
                                 }
@@ -260,7 +261,7 @@ machine classify_projected_params_loop(
 }
 
 machine mat_has_binder(
-    mats: @[|pi|::CallbackMatRef],
+    mats: @[|plan_identity|::CallbackMatRef],
     mat_index: u64,
     binder_id: u64
 ) -> bool8
@@ -279,7 +280,7 @@ machine mat_has_binder(
 }
 
 machine mat_has_param_dest(
-    mats: @[|pi|::CallbackMatRef],
+    mats: @[|plan_identity|::CallbackMatRef],
     mat_index: u64,
     parameter_id: u64
 ) -> bool8
@@ -289,8 +290,8 @@ machine mat_has_param_dest(
     let outcome: bool8 = match mat_index < mats.length {
         false -> false,
         true -> {
-            let row: |pi|::CallbackMatRef = mats[mat_index];
-            match row.place_kind == |pi|::NATIVE_PLACE_PARAM && row.parameter == parameter_id {
+            let row: |plan_identity|::CallbackMatRef = mats[mat_index];
+            match row.place_kind == |plan_identity|::NATIVE_PLACE_PARAM && row.parameter == parameter_id {
                 true -> true,
                 false -> mat_has_param_dest(mats, mat_index + 1u64, parameter_id)
             }
@@ -300,40 +301,47 @@ machine mat_has_param_dest(
 }
 
 machine synthesize_callback_mats_loop(
-    params: @[DefaultNativeParamSpec],
-    param_index: u64,
+    parameters: @[DefaultNativeParamSpec],
+    parameter_index: u64,
     has_dispatch_only: bool8,
     dispatch_only_formal: u32,
-    out_mats: @mutable [|pi|::CallbackMatRef],
+    output_mats: @mutable [|plan_identity|::CallbackMatRef],
     written: u64
 ) -> SynthesizedCallbackMatsOutcome
-    requires param_index <= params.length
-    requires written <= out_mats.length
-    terminates by params.length - param_index
+    requires parameter_index <= parameters.length
+    requires written <= output_mats.length
+    terminates by parameters.length - parameter_index
 {
-    let outcome: SynthesizedCallbackMatsOutcome = match param_index < params.length {
+    let outcome: SynthesizedCallbackMatsOutcome = match parameter_index < parameters.length {
         false -> SynthesizedCallbackMatsOutcome { status: PC_OK, count: written },
         true -> {
-            let row: DefaultNativeParamSpec = params[param_index];
-            let geom: |bs|::NativeParamGeometryRow = row.spec.geom;
-            match is_omitted_by_dispatch(geom, has_dispatch_only, dispatch_only_formal) || geom.origin_kind != |bs|::NATIVE_ORIGIN_PRIVATE_CALLBACK {
-                true -> synthesize_callback_mats_loop(params, param_index + 1u64, has_dispatch_only, dispatch_only_formal, out_mats, written),
+            let row: DefaultNativeParamSpec = parameters[parameter_index];
+            let geom: |boundary_signatures|::NativeParamGeometryRow = row.spec.geom;
+            match is_omitted_by_dispatch(geom, has_dispatch_only, dispatch_only_formal) || geom.origin_kind != |boundary_signatures|::NATIVE_ORIGIN_PRIVATE_CALLBACK {
+                true -> synthesize_callback_mats_loop(parameters, parameter_index + 1u64, has_dispatch_only, dispatch_only_formal, output_mats, written),
                 false ->
                     match {
                         row.callback_binder_id == 0u64 -> SynthesizedCallbackMatsOutcome { status: PC_ERR_ZERO_CALLBACK_BINDER, count: 0u64 },
-                        mat_has_binder(@out_mats[..written], 0u64, row.callback_binder_id) ->
+                        mat_has_binder(@output_mats[..written], 0u64, row.callback_binder_id) ->
                             SynthesizedCallbackMatsOutcome { status: PC_ERR_DUPLICATE_CALLBACK_BINDER, count: 0u64 },
-                        mat_has_param_dest(@out_mats[..written], 0u64, geom.identity) ->
+                        mat_has_param_dest(@output_mats[..written], 0u64, geom.identity) ->
                             SynthesizedCallbackMatsOutcome { status: PC_ERR_DUPLICATE_CALLBACK_DEST, count: 0u64 },
-                        written >= out_mats.length -> SynthesizedCallbackMatsOutcome { status: PC_ERR_CAP_CALLBACK_MATS, count: 0u64 },
+                        written >= output_mats.length -> SynthesizedCallbackMatsOutcome { status: PC_ERR_CAP_CALLBACK_MATS, count: 0u64 },
                         _ -> {
-                            out_mats[written] = |pi|::CallbackMatRef {
+                            output_mats[written] = |plan_identity|::CallbackMatRef {
                                 binder: row.callback_binder_id,
-                                place_kind: |pi|::NATIVE_PLACE_PARAM,
+                                place_kind: |plan_identity|::NATIVE_PLACE_PARAM,
                                 parameter: geom.identity,
                                 ..
                             };
-                            synthesize_callback_mats_loop(params, param_index + 1u64, has_dispatch_only, dispatch_only_formal, out_mats, written + 1u64)
+                            synthesize_callback_mats_loop(
+                                parameters,
+                                parameter_index + 1u64,
+                                has_dispatch_only,
+                                dispatch_only_formal,
+                                output_mats,
+                                written + 1u64
+                            )
                         }
                     }
             }
@@ -346,34 +354,34 @@ public machine synthesize_direct_callback_materializations(
     params: @[DefaultNativeParamSpec],
     has_dispatch_only: bool8,
     dispatch_only_formal: u32,
-    out_mats: @mutable [|pi|::CallbackMatRef]
+    out_mats: @mutable [|plan_identity|::CallbackMatRef]
 ) -> SynthesizedCallbackMatsOutcome {
     synthesize_callback_mats_loop(params, 0u64, has_dispatch_only, dispatch_only_formal, out_mats, 0u64)
 }
 
 public machine evaluate_default_calling_application_into(
-    shapes: @[|bs|::BoundaryShapeNode],
-    fields: @[|bs|::BoundaryFieldEdge],
+    shapes: @[|boundary_signatures|::BoundaryShapeNode],
+    fields: @[|boundary_signatures|::BoundaryFieldEdge],
     semantic_parameters: @[u16],
     has_result: bool8,
     result_root: u16,
     native_params: @[DefaultNativeParamSpec],
-    callback_binders: @[|cm|::CallbackBinderRequirement],
-    callback_demands: @[|cm|::NativeCallbackDemand],
+    callback_binders: @[|callback_materializations|::CallbackBinderRequirement],
+    callback_demands: @[|callback_materializations|::NativeCallbackDemand],
     callback_slots: @[u64],
     opaque_shape_roots: @[u16],
     has_dispatch_only: bool8,
     dispatch_only_formal: u32,
     has_owner: bool8,
     owner_len: u64,
-    spec_scratch: @mutable [|ps|::NativeParamSpecRow],
-    geom_scratch: @mutable [|bs|::NativeParamGeometryRow],
-    abi_scratch: @mutable [|ps|::PlanAbiShapeRow],
-    mat_scratch: @mutable [|pi|::CallbackMatRef],
-    dfs_stack: @mutable [|bs|::ShapeDfsFrame],
-    current_path: @mutable [|bs|::OpaquePathElement],
-    scratch_path: @mutable [|bs|::OpaquePathElement],
-    out_path: @mutable [|bs|::OpaquePathElement],
+    spec_scratch: @mutable [|policy_signature|::NativeParamSpecRow],
+    geom_scratch: @mutable [|boundary_signatures|::NativeParamGeometryRow],
+    abi_scratch: @mutable [|policy_signature|::PlanAbiShapeRow],
+    mat_scratch: @mutable [|plan_identity|::CallbackMatRef],
+    dfs_stack: @mutable [|boundary_signatures|::ShapeDfsFrame],
+    current_path: @mutable [|boundary_signatures|::OpaquePathElement],
+    scratch_path: @mutable [|boundary_signatures|::OpaquePathElement],
+    out_path: @mutable [|boundary_signatures|::OpaquePathElement],
     node_state: @mutable [u8],
     seen_formals_scratch: @mutable [bool8]
 ) -> DefaultCallingApplicationOutcome {
@@ -382,24 +390,24 @@ public machine evaluate_default_calling_application_into(
         true -> pc_error_outcome(PC_ERR_CAP_NATIVE_PARAMS, 0u32),
         false -> {
             copy_default_param_rows(native_params, 0u64, spec_scratch, geom_scratch);
-            let proj: |bs|::NativeCallProjectionOutcome = |bs|::build_native_call_projection_into(
+            let proj: |boundary_signatures|::NativeCallProjectionOutcome = |boundary_signatures|::build_native_call_projection_into(
                 @geom_scratch[..native_params.length],
                 semantic_parameters.length,
                 has_dispatch_only,
                 dispatch_only_formal,
                 seen_formals_scratch
             );
-            match proj.status != |bs|::OPAQUE_MOVE_OK {
+            match proj.status != |boundary_signatures|::OPAQUE_MOVE_OK {
                 true -> pc_error_outcome(PC_ERR_INVALID_PROJECTION, proj.status),
                 false -> {
-                    let disp_lookup: DispatchIdentityLookup = match has_dispatch_only {
+                    let displacement_lookup: DispatchIdentityLookup = match has_dispatch_only {
                         false -> DispatchIdentityLookup { found: true, identity: 0u64 },
                         true -> find_dispatch_formal_identity(native_params, 0u64, dispatch_only_formal)
                     };
-                    match has_dispatch_only && !disp_lookup.found {
+                    match has_dispatch_only && !displacement_lookup.found {
                         true -> pc_error_outcome(PC_ERR_MISSING_DISPATCH_FORMAL, 0u32),
                         false -> {
-                            let param_cls: ClassifiedParamCount = classify_projected_params_loop(
+                            let parameter_cls: ClassifiedParamCount = classify_projected_params_loop(
                                 native_params,
                                 0u64,
                                 shapes,
@@ -408,8 +416,8 @@ public machine evaluate_default_calling_application_into(
                                 abi_scratch,
                                 0u64
                             );
-                            match param_cls.status != PC_OK {
-                                true -> pc_error_outcome(param_cls.status, 0u32),
+                            match parameter_cls.status != PC_OK {
+                                true -> pc_error_outcome(parameter_cls.status, 0u32),
                                 false -> {
                                     let res_cls: DefaultShapeClassification = match has_result {
                                         false -> DefaultShapeClassification { status: PC_OK, abi: zero_abi_shape() },
@@ -418,20 +426,20 @@ public machine evaluate_default_calling_application_into(
                                     match res_cls.status != PC_OK {
                                         true -> pc_error_outcome(PC_ERR_INVALID_RESULT_SHAPE, 0u32),
                                         false -> {
-                                            let mats_out: SynthesizedCallbackMatsOutcome = synthesize_direct_callback_materializations(
+                                            let mats_output: SynthesizedCallbackMatsOutcome = synthesize_direct_callback_materializations(
                                                 native_params,
                                                 has_dispatch_only,
                                                 dispatch_only_formal,
                                                 mat_scratch
                                             );
-                                            match mats_out.status != PC_OK {
-                                                true -> pc_error_outcome(mats_out.status, 0u32),
+                                            match mats_output.status != PC_OK {
+                                                true -> pc_error_outcome(mats_output.status, 0u32),
                                                 false ->
-                                                    match param_cls.count > abi_scratch.length || mats_out.count > mat_scratch.length {
+                                                    match parameter_cls.count > abi_scratch.length || mats_output.count > mat_scratch.length {
                                                         true -> pc_error_outcome(PC_ERR_CAP_NATIVE_PARAMS, 0u32),
                                                         false -> {
-                                                            let policy_out: |ps|::PolicyValidationOutcome = |ps|::validate_calling_policy_result_into(
-                                                                |btd|::PLAN_RESULT_ACCEPTED,
+                                                            let policy_output: |policy_signature|::PolicyValidationOutcome = |policy_signature|::validate_calling_policy_result_into(
+                                                                |build_time_decoding|::PLAN_RESULT_ACCEPTED,
                                                                 false,
                                                                 true,
                                                                 semantic_parameters.length,
@@ -440,21 +448,21 @@ public machine evaluate_default_calling_application_into(
                                                                 shapes,
                                                                 @spec_scratch[..native_params.length],
                                                                 has_dispatch_only,
-                                                                disp_lookup.identity,
-                                                                @abi_scratch[..param_cls.count],
+                                                                displacement_lookup.identity,
+                                                                @abi_scratch[..parameter_cls.count],
                                                                 has_result,
                                                                 res_cls.abi,
                                                                 callback_binders,
                                                                 callback_demands,
-                                                                @mat_scratch[..mats_out.count],
+                                                                @mat_scratch[..mats_output.count],
                                                                 callback_slots,
                                                                 geom_scratch,
                                                                 seen_formals_scratch
                                                             );
-                                                            match policy_out.status != |ps|::PS_OK {
-                                                                true -> pc_error_outcome(PC_ERR_POLICY_VALIDATION, policy_out.status as u32),
+                                                            match policy_output.status != |policy_signature|::PS_OK {
+                                                                true -> pc_error_outcome(PC_ERR_POLICY_VALIDATION, policy_output.status as u32),
                                                                 false -> {
-                                                                    let opaque_status: u32 = |bs|::validate_opaque_movements_into(
+                                                                    let opaque_status: u32 = |boundary_signatures|::validate_opaque_movements_into(
                                                                         shapes,
                                                                         fields,
                                                                         semantic_parameters,
@@ -462,8 +470,8 @@ public machine evaluate_default_calling_application_into(
                                                                         result_root,
                                                                         @geom_scratch[..native_params.length],
                                                                         opaque_shape_roots,
-                                                                        |bs|::ValidatedCallPlacements {
-                                                                            parameter_count: param_cls.count,
+                                                                        |boundary_signatures|::ValidatedCallPlacements {
+                                                                            parameter_count: parameter_cls.count,
                                                                             has_result: has_result
                                                                         },
                                                                         has_dispatch_only,
@@ -475,7 +483,7 @@ public machine evaluate_default_calling_application_into(
                                                                         node_state,
                                                                         seen_formals_scratch
                                                                     );
-                                                                    match opaque_status != |bs|::OPAQUE_MOVE_OK {
+                                                                    match opaque_status != |boundary_signatures|::OPAQUE_MOVE_OK {
                                                                         true -> pc_error_outcome(PC_ERR_OPAQUE_MOVEMENT, opaque_status),
                                                                         false ->
                                                                             match has_owner && owner_len == 0u64 {
@@ -487,8 +495,8 @@ public machine evaluate_default_calling_application_into(
                                                                                         has_owner: has_owner,
                                                                                         callback_context_closed: callback_binders.length > 0u64
                                                                                             || callback_demands.length > 0u64,
-                                                                                        passed_parameter_count: param_cls.count,
-                                                                                        synthesized_callback_mat_count: mats_out.count,
+                                                                                        passed_parameter_count: parameter_cls.count,
+                                                                                        synthesized_callback_mat_count: mats_output.count,
                                                                                         has_dispatch_only: has_dispatch_only,
                                                                                         dispatch_only_formal: dispatch_only_formal,
                                                                                         has_result: has_result,

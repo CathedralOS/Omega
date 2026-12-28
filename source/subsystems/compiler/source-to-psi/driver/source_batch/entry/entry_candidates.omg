@@ -3,15 +3,15 @@
 // symbol is local to this page, prior to applied trait or ABI projection.
 use source-syntax/scalar_syntax.omg as syntax;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
-use {symbol_table}/resolved_syntax_side_table.omg as rside;
+use {symbol_table}/resolved_syntax_side_table.omg;
 use {syntax_trees_to_symbol_resolved_trees}/resolve_syntax.omg as resolve;
 use {syntax_trees_to_symbol_resolved_trees}/lookup/spelled_integers.omg;
-use {syntax_trees_text}/names/identifiers.omg as ids;
+use {syntax_trees_text}/names/identifiers.omg;
 use {psi_tokens}/keywords.omg;
 use {compiler_driver_entry_targets_and_contracts}/source_targets.omg as targets;
 use {compiler_driver_entry_targets_and_contracts}/entry_contracts.omg as contracts;
-use {system}/virtual_memory/virtual_memory.omg as vm;
-use {system}/virtual_memory/dynamic_buffer.omg as dyn;
+use {system}/virtual_memory/virtual_memory.omg;
+use {system}/virtual_memory/dynamic_buffer.omg;
 
 use driver/source_batch/stages/type_source_batch.omg as pages;
 
@@ -20,7 +20,7 @@ public data Workspace [linear] {
     file_index: u64;
     page: |syntax|::ParsedText;
     symbols: |resolve|::ResolvedSyntaxSideTable;
-    candidates: |dyn|::DynamicBuffer<|contracts|::BoundaryTraitCandidate>;
+    candidates: |dynamic_buffer|::DynamicBuffer<|contracts|::BoundaryTraitCandidate>;
     record_types: |pages|::TypedBatch;
     provider_types: |pages|::TypedBatch;
 }
@@ -34,19 +34,19 @@ machine allocate_candidates_for(
     page: |syntax|::ParsedText,
     symbols: |resolve|::ResolvedSyntaxSideTable
 ) -> WorkspaceCreateOutcome
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: WorkspaceCreateOutcome = match |dyn|::allocate::<|contracts|::BoundaryTraitCandidate>(0u64) {
-        |dyn|::CreateOutcome::Failed -> {
-            |rside|::resolved_syntax_side_table_release(move symbols);
+    let outcome: WorkspaceCreateOutcome = match |dynamic_buffer|::allocate::<|contracts|::BoundaryTraitCandidate>(0u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> {
+            |resolved_syntax_side_table|::resolved_syntax_side_table_release(move symbols);
             |syntax|::parsed_text_release(move page);
             WorkspaceCreateOutcome::Failed
         },
-        |dyn|::CreateOutcome::Ok { buffer as candidates } ->
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as candidates } ->
             match |pages|::create_batch() {
                 |pages|::BatchAllocation::Failed -> {
-                    |dyn|::release::<|contracts|::BoundaryTraitCandidate>(move candidates);
-                    |rside|::resolved_syntax_side_table_release(move symbols);
+                    |dynamic_buffer|::release::<|contracts|::BoundaryTraitCandidate>(move candidates);
+                    |resolved_syntax_side_table|::resolved_syntax_side_table_release(move symbols);
                     |syntax|::parsed_text_release(move page);
                     WorkspaceCreateOutcome::Failed
                 },
@@ -55,8 +55,8 @@ machine allocate_candidates_for(
                     match |pages|::create_batch() {
                         |pages|::BatchAllocation::Failed -> {
                             |pages|::release_batch(move record_types);
-                            |dyn|::release::<|contracts|::BoundaryTraitCandidate>(move candidates);
-                            |rside|::resolved_syntax_side_table_release(move symbols);
+                            |dynamic_buffer|::release::<|contracts|::BoundaryTraitCandidate>(move candidates);
+                            |resolved_syntax_side_table|::resolved_syntax_side_table_release(move symbols);
                             |syntax|::parsed_text_release(move page);
                             WorkspaceCreateOutcome::Failed
                         },
@@ -81,17 +81,18 @@ machine allocate_candidates_for(
 
 public machine workspace_create(
 ) -> WorkspaceCreateOutcome
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let outcome: WorkspaceCreateOutcome = match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> WorkspaceCreateOutcome::Failed,
         |syntax|::ParsedTextCreateOutcome::Ok { parsed as page } -> {
-            match |rside|::resolved_syntax_side_table_create() {
-                |rside|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
+            match |resolved_syntax_side_table|::resolved_syntax_side_table_create() {
+                |resolved_syntax_side_table|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
                     |syntax|::parsed_text_release(move page);
                     WorkspaceCreateOutcome::Failed
                 },
-                |rside|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as symbols } -> allocate_candidates_for(move page, move symbols)
+                |resolved_syntax_side_table|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as symbols } ->
+                    allocate_candidates_for(move page, move symbols)
             }
         }
     };
@@ -101,7 +102,7 @@ public machine workspace_create(
 public machine workspace_release(
     workspace: Workspace
 )
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let {
         file_index as _,
@@ -113,8 +114,8 @@ public machine workspace_release(
     } = move workspace;
     |pages|::release_batch(move provider_types);
     |pages|::release_batch(move record_types);
-    |dyn|::release::<|contracts|::BoundaryTraitCandidate>(move candidates);
-    |rside|::resolved_syntax_side_table_release(move symbols);
+    |dynamic_buffer|::release::<|contracts|::BoundaryTraitCandidate>(move candidates);
+    |resolved_syntax_side_table|::resolved_syntax_side_table_release(move symbols);
     |syntax|::parsed_text_release(move page);
 }
 
@@ -133,7 +134,7 @@ public machine select_owned_entry(
     generation: u32,
     workspace: @mutable Workspace
 ) -> Selection
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     let file_index: u64 = owned_file(profile.entry_contract, files, input, 0, files.length);
@@ -248,13 +249,13 @@ machine select_declaration(
     workspace: @mutable Workspace
 ) -> Selection
     requires source_id <= 4294967295
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     |resolve|::init_side_table(@mutable workspace.symbols);
-    |rside|::begin_page(
+    |resolved_syntax_side_table|::begin_page(
         @mutable workspace.symbols,
         workspace.page.roots.tables.expressions.count,
-        |rside|::syntax_extent(
+        |resolved_syntax_side_table|::syntax_extent(
             workspace.page.roots.tables.expressions.static_count as u64,
             workspace.page.roots.tables.type_references.count,
             workspace.page.roots.tables.statements.count as u64,
@@ -262,7 +263,7 @@ machine select_declaration(
         )
     );
     |spelled_integers|::install(source, @workspace.page.roots.tables, @mutable workspace.symbols);
-    let outcome: Selection = match !|dyn|::ensure_len_zeroed_in_place::<|contracts|::BoundaryTraitCandidate>(
+    let outcome: Selection = match !|dynamic_buffer|::ensure_len_zeroed_in_place::<|contracts|::BoundaryTraitCandidate>(
             @mutable workspace.candidates,
             workspace.page.roots.count
         ) {
@@ -273,15 +274,15 @@ machine select_declaration(
                 source_id,
                 @workspace.page.roots,
                 @mutable workspace.symbols,
-                |dyn|::as_mut_slice::<|contracts|::BoundaryTraitCandidate>(@mutable workspace.candidates),
+                |dynamic_buffer|::as_mut_slice::<|contracts|::BoundaryTraitCandidate>(@mutable workspace.candidates),
                 0,
                 0
             );
             let expected: u64 = |resolve|::lookup_name_id(@workspace.symbols.names, leaf) as u64;
-            let cand_view: @[|contracts|::BoundaryTraitCandidate] = |dyn|::as_slice::<|contracts|::BoundaryTraitCandidate>(@workspace.candidates);
+            let candidate_view: @[|contracts|::BoundaryTraitCandidate] = |dynamic_buffer|::as_slice::<|contracts|::BoundaryTraitCandidate>(@workspace.candidates);
             match {
                 count == 0 -> Selection::InvalidDeclaration,
-                count > cand_view.length -> Selection::InvalidDeclaration,
+                count > candidate_view.length -> Selection::InvalidDeclaration,
                 expected == 0 -> Selection::InvalidDeclaration,
                 !|resolve|::is_ok(@workspace.symbols) -> Selection::InvalidDeclaration,
                 _ -> {
@@ -291,15 +292,16 @@ machine select_declaration(
                         expected,
                         input,
                         files,
-                        @cand_view[..count]
+                        @candidate_view[..count]
                     );
-                    let id: u64 = result.schema_symbol_id;
-                    match result.status == |contracts|::SCHEMA_SELECT_OK && id > 0 && id <= workspace.symbols.symbol_count as u64 && id <= workspace.symbols.symbol_decl_index.length {
+                    let schema_symbol_id: u64 = result.schema_symbol_id;
+                    match result.status == |contracts|::SCHEMA_SELECT_OK && schema_symbol_id > 0 && schema_symbol_id <= workspace.symbols.symbol_count as u64
+                            && schema_symbol_id <= workspace.symbols.symbol_decl_index.length {
                         true ->
                             Selection::Selected {
                                 source_id: source_id as u32,
-                                symbol: id as u32,
-                                root_index: |rside|::symbol_decl_index_get(@workspace.symbols, id - 1) as u64,
+                                symbol: schema_symbol_id as u32,
+                                root_index: |resolved_syntax_side_table|::symbol_decl_index_get(@workspace.symbols, schema_symbol_id - 1) as u64,
                                 physical_source_digest: profile.entry_contract.source_digest
                             },
                         false -> Selection::InvalidDeclaration
@@ -340,14 +342,14 @@ machine index_traits(
                         symbols
                     ) as u64;
                     match symbol > 0 && symbol <= symbols.symbol_name.length && symbol <= symbols.symbol_parent.length && count < output.length
-                            && declaration.name.kind == |ids|::IDENT_KIND_SOURCE_BACKED && declaration.name.source_span.source_id == source_id {
+                            && declaration.name.kind == |identifiers|::IDENT_KIND_SOURCE_BACKED && declaration.name.source_span.source_id == source_id {
                         true -> {
                             output[count] = |contracts|::BoundaryTraitCandidate {
                                 symbol_id: symbol,
                                 is_boundary: declaration.is_boundary,
                                 source_id: declaration.name.source_span.source_id as u64,
-                                has_top_level_parent: |rside|::symbol_parent_get(symbols, symbol - 1) == |resolve|::ROOT_SYMBOL,
-                                declaration_path_id: |rside|::symbol_name_get(symbols, symbol - 1) as u64
+                                has_top_level_parent: |resolved_syntax_side_table|::symbol_parent_get(symbols, symbol - 1) == |resolve|::ROOT_SYMBOL,
+                                declaration_path_id: |resolved_syntax_side_table|::symbol_name_get(symbols, symbol - 1) as u64
                             };
                             index_traits(source, source_id, roots, symbols, output, index + 1, count + 1)
                         },

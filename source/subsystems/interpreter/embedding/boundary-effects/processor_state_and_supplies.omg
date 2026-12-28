@@ -946,9 +946,9 @@ public machine processor_state_header_x86_64(
     ensures result.port_input_count == 0u64
     reaches none
 {
-    mutable hdr: ProcessorStateHeader = zero_value::<ProcessorStateHeader>();
-    hdr.target = TARGET_X86_64;
-    hdr
+    mutable header: ProcessorStateHeader = zero_value::<ProcessorStateHeader>();
+    header.target = TARGET_X86_64;
+    header
 }
 
 public machine processor_state_header_aarch64(
@@ -958,9 +958,9 @@ public machine processor_state_header_aarch64(
     ensures result.port_input_count == 0u64
     reaches none
 {
-    mutable hdr: ProcessorStateHeader = zero_value::<ProcessorStateHeader>();
-    hdr.target = TARGET_AARCH64;
-    hdr
+    mutable header: ProcessorStateHeader = zero_value::<ProcessorStateHeader>();
+    header.target = TARGET_AARCH64;
+    header
 }
 
 public machine processor_state_header_with_system_register_slice(

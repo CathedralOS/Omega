@@ -197,7 +197,7 @@ public machine read_collection(
 public machine read_byte_equal(
     bytes: @[u8],
     pos: @mutable |cursor|::Cursor,
-    op: @mutable |scalar|::ScalarOperation,
+    scalar_operation: @mutable |scalar|::ScalarOperation,
     locals: @|local_records|::Locals,
     runtime_indices: @mutable |scalar|::RuntimeIndexPool,
     rt_rows: @mutable [|scalar|::RuntimeIndex]
@@ -226,7 +226,7 @@ public machine read_byte_equal(
     let outcome: bool8 = match {
         !left_ok || !right_ok || left_place == 0 || left_place > locals.count || left_place > locals.slots.length || right_place == 0 || right_place > locals.count || right_place > locals.slots.length ->
             false,
-        !|scalar|::is_boolean(op.result.scalar_type) -> false,
+        !|scalar|::is_boolean(scalar_operation.result.scalar_type) -> false,
         left_length.status != |err|::CODEC_OK || left_length.value == 0u64 || right_length.status != |err|::CODEC_OK || right_length.value == 0u64 -> false,
         _ -> {
             let left_home: |local_records|::Place = locals.slots[left_place - 1];
@@ -239,12 +239,12 @@ public machine read_byte_equal(
                 true -> false,
                 false -> {
                     pos.offset = reader.offset;
-                    op.left = left_place;
-                    op.right = right_place;
+                    scalar_operation.left = left_place;
+                    scalar_operation.right = right_place;
                     |scalar|::alloc_runtime_index(
                         runtime_indices,
                         rt_rows,
-                        @mutable op.runtime_index_slot,
+                        @mutable scalar_operation.runtime_index_slot,
                         |scalar|::RuntimeIndex { measurement: left_length.value, end: right_length.value, .. }
                     )
                 }
@@ -318,10 +318,10 @@ public machine write_element_view(
     let byte_write: bool8 = operation.kind == |structural|::OP_BYTE_SEQUENCE_WRITE;
     mutable reader: |wire|::WireReader = |wire|::WireReader { offset: cursor_position.offset };
     mutable destination: |operands|::StructuralArgument;
-    let dest_status: u8 = |local_records|::read_argument(locals, @mutable reader, bytes, @mutable destination);
+    let destination_status: u8 = |local_records|::read_argument(locals, @mutable reader, bytes, @mutable destination);
     mutable element_path: |places|::StructuralPathList;
     let path_status: u8 = match {
-        dest_status != |err|::CODEC_OK -> dest_status,
+        destination_status != |err|::CODEC_OK -> destination_status,
         byte_write -> |err|::CODEC_OK,
         _ -> |places|::decode_structural_path(@mutable reader, bytes, @mutable element_path)
     };

@@ -107,8 +107,8 @@ machine has_duplicate_prior_label(
         false -> false,
         true -> {
             let prior: AsmBlockSummary = blocks[prior_idx];
-            let dup: bool8 = prior.label_id == label_id && prior.parent_index == parent_index;
-            match dup {
+            let duplicate: bool8 = prior.label_id == label_id && prior.parent_index == parent_index;
+            match duplicate {
                 true -> true,
                 false -> has_duplicate_prior_label(blocks, prior_idx + 1u64, limit, label_id, parent_index)
             }
@@ -259,8 +259,8 @@ machine asm_insert_label_probe(
                     true
                 },
                 false -> {
-                    let prior_idx: u64 = entry - 1u64;
-                    match prior_idx < blocks.length && blocks[prior_idx].label_id == label_id {
+                    let prior_index: u64 = entry - 1u64;
+                    match prior_index < blocks.length && blocks[prior_index].label_id == label_id {
                         true -> true,
                         false -> asm_insert_label_probe(blocks, label_slots, block_idx, label_id, asm_next_slot(slot_idx, label_slots.length), probes + 1u64)
                     }
@@ -314,8 +314,8 @@ machine asm_contains_label_probe(
             match entry == 0u64 {
                 true -> false,
                 false -> {
-                    let prior_idx: u64 = entry - 1u64;
-                    match prior_idx < blocks.length && blocks[prior_idx].label_id == target_label {
+                    let prior_index: u64 = entry - 1u64;
+                    match prior_index < blocks.length && blocks[prior_index].label_id == target_label {
                         true -> true,
                         false -> asm_contains_label_probe(blocks, label_slots, target_label, asm_next_slot(slot_idx, label_slots.length), probes + 1u64)
                     }
@@ -351,8 +351,8 @@ machine asm_insert_unique_pair_probe(
                     ASM_PAIR_INSERTED
                 },
                 false -> {
-                    let prior_idx: u64 = entry - 1u64;
-                    match prior_idx < blocks.length && blocks[prior_idx].label_id == label_id && blocks[prior_idx].parent_index == parent_index {
+                    let prior_index: u64 = entry - 1u64;
+                    match prior_index < blocks.length && blocks[prior_index].label_id == label_id && blocks[prior_index].parent_index == parent_index {
                         true -> ASM_PAIR_DUPLICATE,
                         false ->
                             asm_insert_unique_pair_probe(

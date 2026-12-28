@@ -226,18 +226,21 @@ fn encode(
     Ok(Some((bits.to_le_bytes(), width)))
 }
 
-fn decode(ty: ScalarType, encoded: &[u8]) -> Result<TerminalScalarValue, TerminalInterpretError> {
+fn decode(
+    value_type: ScalarType,
+    encoded: &[u8],
+) -> Result<TerminalScalarValue, TerminalInterpretError> {
     let mut bytes = [0; 16];
     let head = bytes.get_mut(..encoded.len()).ok_or(malformed())?;
     head.copy_from_slice(encoded);
     // Sign-extend sub-128-bit signed integers from the MSB of their last encoded byte.
-    if matches!(ty, ScalarType::Integer(ty) if ty.sign() == IntegerSign::Signed)
+    if matches!(value_type, ScalarType::Integer(value_type) if value_type.sign() == IntegerSign::Signed)
         && encoded.last().is_some_and(|byte| byte & 0x80 != 0)
     {
         bytes[encoded.len()..].fill(0xff);
     }
     let bits = u128::from_le_bytes(bytes);
-    Ok(match ty {
+    Ok(match value_type {
         ScalarType::BooleanBits(width) if bits <= 1 => {
             TerminalScalarValue::BooleanBits(bits != 0, width)
         }

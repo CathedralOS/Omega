@@ -3,7 +3,7 @@
 // Mirrors `source-rust/subsystems/compiler/psi/artifact/authorization/selection_questions/selection_questions.rs`
 // 1:1 in the self-host Omega subset with zero heap allocations.
 
-use {compiler_foundation}/declaration-scope/declaration_scope.omg as ds;
+use {compiler_foundation}/declaration-scope/declaration_scope.omg;
 use {compiler_foundation}/numerics/slice_ordering.omg;
 use {compiler_foundation}/source-provenance/source_provenance.omg as prov;
 use authorization.omg as auth;
@@ -79,7 +79,7 @@ public data SelectionDeclaration [copy] {
     has_callable_identity: bool8;
     callable_identity: TextSpan;
     purpose: u8;
-    custody: |ds|::DeclarationCustody;
+    custody: |declaration_scope|::DeclarationCustody;
 }
 
 public data SelectionQuestion [copy] {
@@ -173,13 +173,13 @@ public data SchemaDeclarationRow [copy] {
     calling_policy: bool8;
     entry: bool8;
     has_owner: bool8;
-    owner: |ds|::DeclarationCustody;
+    owner: |declaration_scope|::DeclarationCustody;
     conflicting: bool8;
 }
 
 public data SchemaCustodyResult [copy] {
     status: u8;
-    custody: |ds|::DeclarationCustody;
+    custody: |declaration_scope|::DeclarationCustody;
 }
 
 public machine text_span_empty(
@@ -189,14 +189,14 @@ public machine text_span_empty(
 
 public machine push_bytes_slice(
     pool: @mutable [u8],
-    pool_len: @mutable u64,
+    pool_length: @mutable u64,
     bytes: @[u8]
 ) -> TextSpan {
-    let pool_start: u64 = $pool_len;
+    let pool_start: u64 = $pool_length;
     let outcome: TextSpan = match pool_start <= pool.length && bytes.length <= pool.length - pool_start && pool_start <= 4294967295u64 && bytes.length <= 4294967295u64 {
         true -> {
             copy_b(pool, pool_start, bytes, 0u64);
-            $pool_len = pool_start + bytes.length;
+            $pool_length = pool_start + bytes.length;
             TextSpan { start: pool_start as u32, len: bytes.length as u32 }
         },
         false -> text_span_empty()
@@ -229,12 +229,12 @@ machine pool_eq(
     right_span: TextSpan
 ) -> bool8 {
     let left_start: u64 = left_span.start as u64;
-    let left_len: u64 = left_span.len as u64;
+    let left_length: u64 = left_span.len as u64;
     let right_start: u64 = right_span.start as u64;
-    let right_len: u64 = right_span.len as u64;
-    transition left_len == right_len && left_start <= pool_a.length && left_len <= pool_a.length - left_start && right_start <= pool_b.length
-            && left_len <= pool_b.length - right_start {
-        true -> scan(pool_a, left_start, pool_b, right_start, left_len, 0u64),
+    let right_length: u64 = right_span.len as u64;
+    transition left_length == right_length && left_start <= pool_a.length && left_length <= pool_a.length - left_start && right_start <= pool_b.length
+            && left_length <= pool_b.length - right_start {
+        true -> scan(pool_a, left_start, pool_b, right_start, left_length, 0u64),
         false -> false
     }
 
@@ -269,13 +269,13 @@ machine pool_eq(
 }
 
 machine custody_eq(
-    left: |ds|::DeclarationCustody,
-    right: |ds|::DeclarationCustody
+    left: |declaration_scope|::DeclarationCustody,
+    right: |declaration_scope|::DeclarationCustody
 ) -> bool8 {
     let outcome: bool8 = match left.kind != right.kind {
         true -> false,
         false ->
-            match left.kind == |ds|::CUSTODY_PACKAGE {
+            match left.kind == |declaration_scope|::CUSTODY_PACKAGE {
                 true -> |prov|::package_key_eq(left.package, right.package),
                 false -> true
             }
@@ -315,7 +315,7 @@ machine is_zero32(
 // `out_rows` or `row_texts_scratch` cannot hold all distinct rows.
 public machine product_schema_custody_build_slice(
     schema_reqs: @[SchemaRequestInfo],
-    schema_req_count: u64,
+    schema_request_count: u64,
     module_pool: @[u8],
     decls: @[SelectionDeclaration],
     decl_count: u64,
@@ -325,8 +325,8 @@ public machine product_schema_custody_build_slice(
     out_count: @mutable u64
 ) -> u8 {
     $out_count = 0u64;
-    transition schema_req_count <= schema_reqs.length && decl_count <= decls.length && out_rows.length <= row_texts_scratch.length {
-        true -> build_rows(schema_reqs, module_pool, decls, packet_pool, schema_req_count, decl_count, 0u64, row_texts_scratch, out_rows, out_count),
+    transition schema_request_count <= schema_reqs.length && decl_count <= decls.length && out_rows.length <= row_texts_scratch.length {
+        true -> build_rows(schema_reqs, module_pool, decls, packet_pool, schema_request_count, decl_count, 0u64, row_texts_scratch, out_rows, out_count),
         false -> SQ_ERR_CAPACITY
     }
 
@@ -405,10 +405,10 @@ public machine product_schema_custody_build_slice(
     {
         match cursor > insert_at {
             true -> {
-                let prev: u64 = cursor - 1u64;
-                out_rows[cursor] = out_rows[prev];
-                row_texts[cursor] = row_texts[prev];
-                shift_rows_right(row_texts, out_rows, insert_at, prev)
+                let previous_index: u64 = cursor - 1u64;
+                out_rows[cursor] = out_rows[previous_index];
+                row_texts[cursor] = row_texts[previous_index];
+                shift_rows_right(row_texts, out_rows, insert_at, previous_index)
             },
             false -> {}
         };
@@ -434,15 +434,15 @@ public machine product_schema_custody_build_slice(
     {
         let outcome: u8 = match request_index < request_count {
             true -> {
-                let req: SchemaRequestInfo = schema_reqs[request_index];
+                let schema_request_info: SchemaRequestInfo = schema_reqs[request_index];
                 let current_count: u64 = $out_count;
                 match current_count <= out_rows.length {
                     true -> {
-                        let existing_idx: u64 = find_existing_name(module_pool, @row_texts[..], current_count, req.identity_text, 0u64);
-                        match existing_idx < current_count {
+                        let existing_index: u64 = find_existing_name(module_pool, @row_texts[..], current_count, schema_request_info.identity_text, 0u64);
+                        match existing_index < current_count {
                             true -> {
-                                out_rows[existing_idx].calling_policy = out_rows[existing_idx].calling_policy || req.is_calling_policy;
-                                out_rows[existing_idx].entry = out_rows[existing_idx].entry || req.is_entry;
+                                out_rows[existing_index].calling_policy = out_rows[existing_index].calling_policy || schema_request_info.is_calling_policy;
+                                out_rows[existing_index].entry = out_rows[existing_index].entry || schema_request_info.is_entry;
                                 build_rows(
                                     schema_reqs,
                                     module_pool,
@@ -460,26 +460,26 @@ public machine product_schema_custody_build_slice(
                                 match current_count < out_rows.length {
                                     true -> {
                                         mutable row: SchemaDeclarationRow = SchemaDeclarationRow {
-                                            identity: req.identity_index,
-                                            calling_policy: req.is_calling_policy,
-                                            entry: req.is_entry,
+                                            identity: schema_request_info.identity_index,
+                                            calling_policy: schema_request_info.is_calling_policy,
+                                            entry: schema_request_info.is_entry,
                                             has_owner: false,
-                                            owner: |ds|::custody_kind(|ds|::CUSTODY_MISSING),
+                                            owner: |declaration_scope|::custody_kind(|declaration_scope|::CUSTODY_MISSING),
                                             conflicting: false
                                         };
-                                        match_decls(module_pool, decls, packet_pool, req.identity_text, declaration_count, 0u64, @mutable row);
+                                        match_decls(module_pool, decls, packet_pool, schema_request_info.identity_text, declaration_count, 0u64, @mutable row);
                                         let tail_append: bool8 = current_count == 0u64 || out_rows[current_count - 1u64].identity < row.identity;
                                         match tail_append {
                                             true -> {
                                                 out_rows[current_count] = row;
-                                                row_texts[current_count] = req.identity_text;
+                                                row_texts[current_count] = schema_request_info.identity_text;
                                                 $out_count = current_count + 1u64;
                                             },
                                             false -> {
                                                 let insert_at: u64 = find_identity_insert_pos(@out_rows[..], current_count, row.identity);
                                                 shift_rows_right(row_texts, out_rows, insert_at, current_count);
                                                 out_rows[insert_at] = row;
-                                                row_texts[insert_at] = req.identity_text;
+                                                row_texts[insert_at] = schema_request_info.identity_text;
                                                 $out_count = current_count + 1u64;
                                             }
                                         };
@@ -522,12 +522,12 @@ public machine product_schema_custody_build_slice(
     {
         match declaration_index < declaration_count {
             true -> {
-                let decl_row: SelectionDeclaration = decls[declaration_index];
-                match decl_row.purpose == PURPOSE_PRODUCT && pool_eq(module_pool, req_text, packet_pool, decl_row.identity) {
+                let declaration_row: SelectionDeclaration = decls[declaration_index];
+                match declaration_row.purpose == PURPOSE_PRODUCT && pool_eq(module_pool, req_text, packet_pool, declaration_row.identity) {
                     true ->
                         match row.has_owner {
                             true -> {
-                                match !custody_eq(row.owner, decl_row.custody) {
+                                match !custody_eq(row.owner, declaration_row.custody) {
                                     true -> {
                                         row.conflicting = true;
                                     },
@@ -536,7 +536,7 @@ public machine product_schema_custody_build_slice(
                             },
                             false -> {
                                 row.has_owner = true;
-                                row.owner = decl_row.custody;
+                                row.owner = declaration_row.custody;
                             }
                         },
                     false -> {}
@@ -559,43 +559,45 @@ public machine product_schema_custody_lookup_slice(
     let outcome: SchemaCustodyResult = match !|auth|::artifact_identity_eq(stored_artifact, artifact) {
         true -> SchemaCustodyResult {
                 status: SQ_ERR_ARTIFACT_MISMATCH,
-                custody: |ds|::custody_kind(|ds|::CUSTODY_MISSING)
+                custody: |declaration_scope|::custody_kind(|declaration_scope|::CUSTODY_MISSING)
             },
         false ->
             match row_count == 0u64 || row_count > rows.length {
                 true -> SchemaCustodyResult {
                         status: SQ_ERR_CUSTODY_REFUSED,
-                        custody: |ds|::custody_kind(|ds|::CUSTODY_MISSING)
+                        custody: |declaration_scope|::custody_kind(|declaration_scope|::CUSTODY_MISSING)
                     },
                 false -> {
                     let first_row: SchemaDeclarationRow = rows[0u64];
                     match schema_identity < first_row.identity {
-                        true -> SchemaCustodyResult {
+                        true ->
+                            SchemaCustodyResult {
                                 status: SQ_ERR_CUSTODY_REFUSED,
-                                custody: |ds|::custody_kind(|ds|::CUSTODY_MISSING)
+                                custody: |declaration_scope|::custody_kind(|declaration_scope|::CUSTODY_MISSING)
                             },
                         false ->
                             match schema_identity == first_row.identity {
                                 true -> evaluate_row(first_row, want_entry),
                                 false -> {
-                                    let last_idx: u64 = row_count - 1u64;
-                                    let last_row: SchemaDeclarationRow = rows[last_idx];
+                                    let last_index: u64 = row_count - 1u64;
+                                    let last_row: SchemaDeclarationRow = rows[last_index];
                                     match schema_identity > last_row.identity {
-                                        true -> SchemaCustodyResult {
+                                        true ->
+                                            SchemaCustodyResult {
                                                 status: SQ_ERR_CUSTODY_REFUSED,
-                                                custody: |ds|::custody_kind(|ds|::CUSTODY_MISSING)
+                                                custody: |declaration_scope|::custody_kind(|declaration_scope|::CUSTODY_MISSING)
                                             },
                                         false ->
                                             match schema_identity == last_row.identity {
                                                 true -> evaluate_row(last_row, want_entry),
                                                 false ->
-                                                    match last_idx <= 1u64 {
+                                                    match last_index <= 1u64 {
                                                         true ->
                                                             SchemaCustodyResult {
                                                                 status: SQ_ERR_CUSTODY_REFUSED,
-                                                                custody: |ds|::custody_kind(|ds|::CUSTODY_MISSING)
+                                                                custody: |declaration_scope|::custody_kind(|declaration_scope|::CUSTODY_MISSING)
                                                             },
-                                                        false -> bsearch(rows, row_count, schema_identity, want_entry, 1u64, last_idx - 1u64)
+                                                        false -> bsearch(rows, row_count, schema_identity, want_entry, 1u64, last_index - 1u64)
                                                     }
                                             }
                                     }
@@ -618,20 +620,22 @@ public machine product_schema_custody_lookup_slice(
         let outcome: SchemaCustodyResult = match ok_kind {
             false -> SchemaCustodyResult {
                     status: SQ_ERR_CUSTODY_REFUSED,
-                    custody: |ds|::custody_kind(|ds|::CUSTODY_MISSING)
+                    custody: |declaration_scope|::custody_kind(|declaration_scope|::CUSTODY_MISSING)
                 },
             true ->
                 match row.conflicting {
-                    true -> SchemaCustodyResult {
+                    true ->
+                        SchemaCustodyResult {
                             status: SQ_ERR_CONFLICTING_CUSTODY,
-                            custody: |ds|::custody_kind(|ds|::CUSTODY_MISSING)
+                            custody: |declaration_scope|::custody_kind(|declaration_scope|::CUSTODY_MISSING)
                         },
                     false ->
                         match row.has_owner {
                             true -> SchemaCustodyResult { status: SQ_OK, custody: row.owner },
-                            false -> SchemaCustodyResult {
+                            false ->
+                                SchemaCustodyResult {
                                     status: SQ_ERR_CUSTODY_REFUSED,
-                                    custody: |ds|::custody_kind(|ds|::CUSTODY_MISSING)
+                                    custody: |declaration_scope|::custody_kind(|declaration_scope|::CUSTODY_MISSING)
                                 }
                         }
                 }
@@ -655,14 +659,15 @@ public machine product_schema_custody_lookup_slice(
         let outcome: SchemaCustodyResult = match span == 0u64 {
             true -> SchemaCustodyResult {
                     status: SQ_ERR_CUSTODY_REFUSED,
-                    custody: |ds|::custody_kind(|ds|::CUSTODY_MISSING)
+                    custody: |declaration_scope|::custody_kind(|declaration_scope|::CUSTODY_MISSING)
                 },
             false -> {
                 let half: u64 = span / 2u64;
                 match half < span && half < row_count - lo {
-                    false -> SchemaCustodyResult {
+                    false ->
+                        SchemaCustodyResult {
                             status: SQ_ERR_CUSTODY_REFUSED,
-                            custody: |ds|::custody_kind(|ds|::CUSTODY_MISSING)
+                            custody: |declaration_scope|::custody_kind(|declaration_scope|::CUSTODY_MISSING)
                         },
                     true -> {
                         let mid: u64 = lo + half;
@@ -673,12 +678,13 @@ public machine product_schema_custody_lookup_slice(
                                 match row.identity < schema_identity {
                                     true -> {
                                         let next_lo: u64 = mid + 1u64;
-                                        let rem_plus_one: u64 = span - half;
-                                        match rem_plus_one >= 1u64 && next_lo <= row_count && rem_plus_one - 1u64 <= row_count - next_lo {
-                                            true -> bsearch(rows, row_count, schema_identity, want_entry, next_lo, rem_plus_one - 1u64),
-                                            false -> SchemaCustodyResult {
+                                        let remaining_plus_one: u64 = span - half;
+                                        match remaining_plus_one >= 1u64 && next_lo <= row_count && remaining_plus_one - 1u64 <= row_count - next_lo {
+                                            true -> bsearch(rows, row_count, schema_identity, want_entry, next_lo, remaining_plus_one - 1u64),
+                                            false ->
+                                                SchemaCustodyResult {
                                                     status: SQ_ERR_CUSTODY_REFUSED,
-                                                    custody: |ds|::custody_kind(|ds|::CUSTODY_MISSING)
+                                                    custody: |declaration_scope|::custody_kind(|declaration_scope|::CUSTODY_MISSING)
                                                 }
                                         }
                                     },
@@ -694,20 +700,20 @@ public machine product_schema_custody_lookup_slice(
 }
 
 machine find_decl_idx_slice(
-    decls: @[SelectionDeclaration],
+    declarations: @[SelectionDeclaration],
     declaration_count: u64,
     id: u64,
     declaration_index: u64
 ) -> u64
-    requires declaration_index <= declaration_count && declaration_count <= decls.length
+    requires declaration_index <= declaration_count && declaration_count <= declarations.length
     ensures result <= declaration_count
     terminates by declaration_count - declaration_index
 {
     let outcome: u64 = match declaration_index < declaration_count {
         true ->
-            match decls[declaration_index].id == id {
+            match declarations[declaration_index].id == id {
                 true -> declaration_index,
-                false -> find_decl_idx_slice(decls, declaration_count, id, declaration_index + 1u64)
+                false -> find_decl_idx_slice(declarations, declaration_count, id, declaration_index + 1u64)
             },
         false -> declaration_count
     };
@@ -1216,8 +1222,8 @@ public machine validate_selection_questions_slice(
             true ->
                 match origin_machine[origin_index] == machine && origin_decl[origin_index] == decl {
                     true -> {
-                        let prev_head: u64 = origin_head[origin_index];
-                        match seen >= 1u64 || prev_head == new_head || (prev_head != entry && new_head != entry) {
+                        let previous_head: u64 = origin_head[origin_index];
+                        match seen >= 1u64 || previous_head == new_head || (previous_head != entry && new_head != entry) {
                             true -> true,
                             false ->
                                 count_origin_dups_step(
@@ -2166,18 +2172,18 @@ public machine admit_selection_questions_with_consent_slice(
     edge_count: u64,
     module_pool: @[u8],
     decls: @[SelectionDeclaration],
-    decl_count: u64,
+    declaration_count: u64,
     questions: @[SelectionQuestion],
     question_count: u64,
     joins: @[SelectionJoin],
     join_count: u64,
     packet_pool: @[u8],
     has_build_scope: bool8,
-    build_scope_header: @|ds|::PackageDeclarationScopeHeader,
+    build_scope_header: @|declaration_scope|::PackageDeclarationScopeHeader,
     build_scope_packages: @[|prov|::PackageKeyIdentity],
     build_scope_allow_words: @[u64],
     has_product_scope: bool8,
-    product_scope_header: @|ds|::PackageDeclarationScopeHeader,
+    product_scope_header: @|declaration_scope|::PackageDeclarationScopeHeader,
     product_scope_packages: @[|prov|::PackageKeyIdentity],
     product_scope_allow_words: @[u64],
     has_consent: bool8,
@@ -2190,10 +2196,10 @@ public machine admit_selection_questions_with_consent_slice(
     covered_descs: @mutable [bool8],
     joined_questions: @mutable [u64],
     origin_machine: @mutable [u64],
-    origin_decl: @mutable [u64],
+    origin_declaration: @mutable [u64],
     origin_head: @mutable [u64],
     borigin_boundary: @mutable [u64],
-    borigin_decl: @mutable [u64],
+    borigin_declaration: @mutable [u64],
     folded_machine: @mutable [u64],
     folded_edge: @mutable [u64]
 ) -> u8 {
@@ -2210,7 +2216,7 @@ public machine admit_selection_questions_with_consent_slice(
         edge_count,
         module_pool,
         decls,
-        decl_count,
+        declaration_count,
         questions,
         question_count,
         joins,
@@ -2221,22 +2227,22 @@ public machine admit_selection_questions_with_consent_slice(
         covered_descs,
         joined_questions,
         origin_machine,
-        origin_decl,
+        origin_declaration,
         origin_head,
         borigin_boundary,
-        borigin_decl,
+        borigin_declaration,
         folded_machine,
         folded_edge
     );
     let outcome: u8 = match vst != SQ_OK {
         true -> vst,
         false ->
-            match decl_count <= decls.length && question_count <= questions.length {
+            match declaration_count <= decls.length && question_count <= questions.length {
                 true ->
                     check_all(
                         has_invocation_scope,
                         decls,
-                        decl_count,
+                        declaration_count,
                         questions,
                         question_count,
                         has_build_scope,
@@ -2286,11 +2292,11 @@ public machine admit_selection_questions_with_consent_slice(
         questions: @[SelectionQuestion],
         question_count: u64,
         has_build_scope: bool8,
-        build_scope_header: @|ds|::PackageDeclarationScopeHeader,
+        build_scope_header: @|declaration_scope|::PackageDeclarationScopeHeader,
         build_scope_packages: @[|prov|::PackageKeyIdentity],
         build_scope_allow_words: @[u64],
         has_product_scope: bool8,
-        product_scope_header: @|ds|::PackageDeclarationScopeHeader,
+        product_scope_header: @|declaration_scope|::PackageDeclarationScopeHeader,
         product_scope_packages: @[|prov|::PackageKeyIdentity],
         product_scope_allow_words: @[u64],
         has_consent: bool8,
@@ -2310,7 +2316,7 @@ public machine admit_selection_questions_with_consent_slice(
                 match ri >= dc {
                     true -> SQ_ERR_ABSENT_DECL,
                     false -> {
-                        let req: SelectionDeclaration = decls[ri];
+                        let selection_declaration: SelectionDeclaration = decls[ri];
                         let build_q: bool8 = quotient.purpose == PURPOSE_BUILD && quotient.role != ROLE_PRODUCT_DESIGNATION;
                         let deferred_in: bool8 = quotient.purpose == PURPOSE_PRODUCT && quotient.role == ROLE_PRODUCT_DESIGNATION && quotient.ref_kind == REF_PRODUCT_INPUT;
                         let consent_allows_q: bool8 = has_consent && allowed_question_count <= allowed_questions.length && table_has(
@@ -2319,44 +2325,44 @@ public machine admit_selection_questions_with_consent_slice(
                             quotient.id,
                             0u64
                         );
-                        let req_consented: bool8 = req.custody.kind == |ds|::CUSTODY_UNOWNED_USER && req.purpose == PURPOSE_BUILD && has_invocation_scope
-                            && (build_q || deferred_in) && consent_allows_q;
-                        let self_ok: bool8 = req_consented || |ds|::require_declaration_selection_slices(
-                            req.custody,
-                            req.custody,
+                        let request_consented: bool8 = selection_declaration.custody.kind == |declaration_scope|::CUSTODY_UNOWNED_USER && selection_declaration.purpose == PURPOSE_BUILD
+                            && has_invocation_scope && (build_q || deferred_in) && consent_allows_q;
+                        let self_ok: bool8 = request_consented || |declaration_scope|::require_declaration_selection_slices(
+                            selection_declaration.custody,
+                            selection_declaration.custody,
                             false,
                             build_scope_header,
                             build_scope_packages,
                             build_scope_allow_words
-                        ) == |ds|::SEL_OK;
+                        ) == |declaration_scope|::SEL_OK;
                         match !self_ok {
                             true -> SQ_ERR_CUSTODY_REFUSED,
                             false ->
                                 match quotient.ref_kind == REF_INTRINSIC {
                                     true -> {
-                                        let tc: |ds|::DeclarationCustody = |ds|::custody_kind(|ds|::CUSTODY_TOOLCHAIN);
-                                        let ok_in: bool8 = match req_consented {
+                                        let tc: |declaration_scope|::DeclarationCustody = |declaration_scope|::custody_kind(|declaration_scope|::CUSTODY_TOOLCHAIN);
+                                        let ok_in: bool8 = match request_consented {
                                             true -> true,
                                             false ->
                                                 match quotient.purpose == PURPOSE_BUILD {
                                                     true ->
-                                                        |ds|::require_declaration_selection_slices(
-                                                            req.custody,
+                                                        |declaration_scope|::require_declaration_selection_slices(
+                                                            selection_declaration.custody,
                                                             tc,
                                                             has_build_scope,
                                                             build_scope_header,
                                                             build_scope_packages,
                                                             build_scope_allow_words
-                                                        ) == |ds|::SEL_OK,
+                                                        ) == |declaration_scope|::SEL_OK,
                                                     false ->
-                                                        |ds|::require_declaration_selection_slices(
-                                                            req.custody,
+                                                        |declaration_scope|::require_declaration_selection_slices(
+                                                            selection_declaration.custody,
                                                             tc,
                                                             has_product_scope,
                                                             product_scope_header,
                                                             product_scope_packages,
                                                             product_scope_allow_words
-                                                        ) == |ds|::SEL_OK
+                                                        ) == |declaration_scope|::SEL_OK
                                                 }
                                         };
                                         match !ok_in {
@@ -2393,18 +2399,21 @@ public machine admit_selection_questions_with_consent_slice(
                                                     true -> SQ_ERR_ABSENT_DECL,
                                                     false -> {
                                                         let own: SelectionDeclaration = decls[oi];
-                                                        let same_pkg: bool8 = req.custody.kind == |ds|::CUSTODY_PACKAGE && own.custody.kind == |ds|::CUSTODY_PACKAGE
-                                                            && |prov|::package_key_eq(req.custody.package, own.custody.package);
-                                                        let req_purpose: u8 = match same_pkg {
+                                                        let same_package: bool8 = selection_declaration.custody.kind == |declaration_scope|::CUSTODY_PACKAGE
+                                                            && own.custody.kind == |declaration_scope|::CUSTODY_PACKAGE && |prov|::package_key_eq(
+                                                            selection_declaration.custody.package,
+                                                            own.custody.package
+                                                        );
+                                                        let request_purpose: u8 = match same_package {
                                                             true -> quotient.purpose,
                                                             false -> PURPOSE_PRODUCT
                                                         };
-                                                        match own.custody.kind == |ds|::CUSTODY_PACKAGE && own.purpose != req_purpose {
+                                                        match own.custody.kind == |declaration_scope|::CUSTODY_PACKAGE && own.purpose != request_purpose {
                                                             true -> SQ_ERR_WRONG_SOURCE_CONTEXT,
                                                             false -> {
                                                                 let consent_allows_lib: bool8 = has_consent && allowed_supplied_count <= allowed_supplied.length
                                                                     && table_has(allowed_supplied, allowed_supplied_count, quotient.id, 0u64);
-                                                                let sel_consented: bool8 = req_consented && build_q && match own.custody.kind {
+                                                                let sel_consented: bool8 = request_consented && build_q && match own.custody.kind {
                                                                     2u8 -> own.purpose == PURPOSE_BUILD,
                                                                     1u8 -> true,
                                                                     0u8 -> consent_allows_lib == true,
@@ -2415,23 +2424,23 @@ public machine admit_selection_questions_with_consent_slice(
                                                                     false ->
                                                                         match quotient.purpose == PURPOSE_BUILD {
                                                                             true ->
-                                                                                |ds|::require_declaration_selection_slices(
-                                                                                    req.custody,
+                                                                                |declaration_scope|::require_declaration_selection_slices(
+                                                                                    selection_declaration.custody,
                                                                                     own.custody,
                                                                                     has_build_scope,
                                                                                     build_scope_header,
                                                                                     build_scope_packages,
                                                                                     build_scope_allow_words
-                                                                                ) == |ds|::SEL_OK,
+                                                                                ) == |declaration_scope|::SEL_OK,
                                                                             false ->
-                                                                                |ds|::require_declaration_selection_slices(
-                                                                                    req.custody,
+                                                                                |declaration_scope|::require_declaration_selection_slices(
+                                                                                    selection_declaration.custody,
                                                                                     own.custody,
                                                                                     has_product_scope,
                                                                                     product_scope_header,
                                                                                     product_scope_packages,
                                                                                     product_scope_allow_words
-                                                                                ) == |ds|::SEL_OK
+                                                                                ) == |declaration_scope|::SEL_OK
                                                                         }
                                                                 };
                                                                 match !ok_edge {
@@ -2519,21 +2528,21 @@ public machine lookup_boundary_origin_dense(
                     match boundary_id == first_id {
                         true -> 0u64,
                         false -> {
-                            let last_idx: u64 = rows.length - 1u64;
-                            let last_id: u64 = rows[last_idx].boundary_id;
+                            let last_index: u64 = rows.length - 1u64;
+                            let last_id: u64 = rows[last_index].boundary_id;
                             match boundary_id > last_id {
                                 true -> rows.length,
                                 false ->
                                     match boundary_id == last_id {
-                                        true -> last_idx,
+                                        true -> last_index,
                                         false ->
-                                            match last_idx <= 1u64 {
+                                            match last_index <= 1u64 {
                                                 true -> rows.length,
                                                 false -> {
-                                                    let dense_idx: u64 = boundary_id - 1u64;
-                                                    match dense_idx < rows.length && rows[dense_idx].boundary_id == boundary_id {
-                                                        true -> dense_idx,
-                                                        false -> bsearch_borigin(rows, boundary_id, 1u64, last_idx - 1u64)
+                                                    let dense_index: u64 = boundary_id - 1u64;
+                                                    match dense_index < rows.length && rows[dense_index].boundary_id == boundary_id {
+                                                        true -> dense_index,
+                                                        false -> bsearch_borigin(rows, boundary_id, 1u64, last_index - 1u64)
                                                     }
                                                 }
                                             }

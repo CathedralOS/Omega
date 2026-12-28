@@ -7,40 +7,43 @@
 //   builder (`scalar_graph_builder.omg`).
 // - `selection_constraints_and_inputs.omg`: unified package entrypoints.
 
-use constraints/constraints_model.omg as sci;
-use constraints/scalar_graph_builder.omg as sgb;
-use ranges/caller_ranges.omg as cr;
-use ranges/caller_ranges_forwarding.omg as fwd;
+use constraints/constraints_model.omg;
+use constraints/scalar_graph_builder.omg;
+use ranges/caller_ranges.omg;
+use ranges/caller_ranges_forwarding.omg;
 
 // 1. selection_constraints_and_inputs.omg
 public machine sci_build_validation_receipt(
     optimization_unit: u64,
     work_schedule: u64
-) -> |sci|::ValidationReceipt {
-    |sci|::build_validation_receipt(optimization_unit, work_schedule)
+) -> |constraints_model|::ValidationReceipt {
+    |constraints_model|::build_validation_receipt(optimization_unit, work_schedule)
 }
 
 // 2. caller_ranges.omg
 public machine sci_s128_from_u64(
     value: u64
-) -> |cr|::Signed128
-    reaches none {
-    |cr|::s128_from_u64(value)
+) -> |caller_ranges|::Signed128
+    reaches none
+{
+    |caller_ranges|::s128_from_u64(value)
 }
 
 public machine sci_s128_eq(
-    left: |cr|::Signed128,
-    right: |cr|::Signed128
+    left: |caller_ranges|::Signed128,
+    right: |caller_ranges|::Signed128
 ) -> bool8
-    reaches none {
-    |cr|::s128_eq(left, right)
+    reaches none
+{
+    |caller_ranges|::s128_eq(left, right)
 }
 
 // 3. caller_ranges_forwarding.omg
 public machine sci_forwarding_state_empty(
-) -> |fwd|::ForwardingState
-    reaches none {
-    |fwd|::forwarding_state_empty()
+) -> |caller_ranges_forwarding|::ForwardingState
+    reaches none
+{
+    |caller_ranges_forwarding|::forwarding_state_empty()
 }
 
 public machine sci_make_function_param(
@@ -48,19 +51,20 @@ public machine sci_make_function_param(
     slot: u64,
     value_id: u64,
     scalar_type: u64
-) -> |fwd|::ForwardingParameter
-    reaches none {
-    |fwd|::make_function_param(machine_id, slot, value_id, scalar_type)
+) -> |caller_ranges_forwarding|::ForwardingParameter
+    reaches none
+{
+    |caller_ranges_forwarding|::make_function_param(machine_id, slot, value_id, scalar_type)
 }
 
 // 4. scalar_graph_builder.omg
 public machine sci_validate_structural_block_param_ids(
     ids: @[u64]
 ) -> bool8 {
-    |sgb|::validate_structural_block_param_ids(ids)
+    |scalar_graph_builder|::validate_structural_block_param_ids(ids)
 }
 
 public machine sci_empty_provenance(
-) -> |sgb|::SgProvenance {
-    |sgb|::empty_provenance()
+) -> |scalar_graph_builder|::SgProvenance {
+    |scalar_graph_builder|::empty_provenance()
 }

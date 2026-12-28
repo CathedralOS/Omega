@@ -146,7 +146,7 @@ machine increment_count_if(
 machine summarize_entries_slice_loop(
     entries: @[CapturedEntry],
     index: u64,
-    prev_key: u64,
+    previous_key: u64,
     sorted: bool8,
     files: u64,
     bytes: u64
@@ -169,7 +169,7 @@ machine summarize_entries_slice_loop(
             match (!kind_ok) {
                 true -> invalid_capture_summary(),
                 false -> {
-                    let step_sorted: bool8 = index == 0u64 || prev_key <= entry.sort_key;
+                    let step_sorted: bool8 = index == 0u64 || previous_key <= entry.sort_key;
                     let is_file: bool8 = entry.kind == ENTRY_FILE;
                     let is_symlink: bool8 = entry.kind == ENTRY_SYMLINK;
                     let next_files: u64 = increment_count_if(files, is_file || is_symlink);

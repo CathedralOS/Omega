@@ -919,7 +919,7 @@ impl Flow {
         module: &TerminalModule,
         types: crate::descriptor_lifetimes::locations::IndexedOrSlice<'_>,
         record: &Record,
-        expr: &ContentProjectionScalar,
+        expression: &ContentProjectionScalar,
         depth: usize,
     ) -> Checked<Term> {
         use ContentProjectionScalar as Expr;
@@ -930,16 +930,16 @@ impl Flow {
             flow.coordinate(module, types, record, subexpression, depth + 1)
                 .map(Box::new)
         };
-        checked(match expr {
+        checked(match expression {
             Expr::RuntimeScalarEmbedding(names) => {
-                let (_, ty) = crate::domain_preservation::content_scalar_path(
+                let (_, value_type) = crate::domain_preservation::content_scalar_path(
                     types,
                     &module.identities,
                     record.ty,
                     names,
                 )
                 .ok_or("content owner projection has an unknown scalar field")?;
-                let ScalarType::Integer(integer) = ty else {
+                let ScalarType::Integer(integer) = value_type else {
                     return Err("content owner projection is not integer-valued");
                 };
                 if integer.sign() != IntegerSign::Unsigned {
@@ -1092,27 +1092,27 @@ pub(super) fn check(
     algebra: &ContentAlgebra,
 ) -> Result<super::Casts, super::Failure> {
     let mut initial = Flow::default();
-    for param in &machine.parameters {
-        if matches!(param.scalar_type, ScalarType::Integer(_)) {
+    for parameter in &machine.parameters {
+        if matches!(parameter.scalar_type, ScalarType::Integer(_)) {
             let term = embed(ScalarTerm::Value {
-                id: param.id,
-                scalar_type: param.scalar_type,
+                id: parameter.id,
+                scalar_type: parameter.scalar_type,
             })?;
             if matches!(
-                param.scalar_type,
+                parameter.scalar_type,
                 ScalarType::Integer(integer) if integer.sign() == IntegerSign::Unsigned
             ) {
                 initial.bounds.nonnegative(term.clone());
             }
-            initial.values.insert(param.id, term)?;
+            initial.values.insert(parameter.id, term)?;
         }
     }
-    for param in &machine.structural_parameters {
+    for parameter in &machine.structural_parameters {
         initial.storage.insert(
-            param.place,
+            parameter.place,
             Record {
-                ty: param.structural_type,
-                fields: Fields::Stored(param.place, Vec::new()),
+                ty: parameter.structural_type,
+                fields: Fields::Stored(parameter.place, Vec::new()),
             },
         )?;
     }
@@ -1282,11 +1282,11 @@ pub(super) fn check(
                         _ => unreachable!(),
                     };
                     for (edge, target, scalars, records) in arrivals.into_iter().flatten() {
-                        let dest = machine
+                        let destination = machine
                             .block(&target)
                             .ok_or("partition arrival has no destination")?;
-                        if scalars.len() != dest.parameters.len()
-                            || records.len() != dest.structural_parameters.len()
+                        if scalars.len() != destination.parameters.len()
+                            || records.len() != destination.structural_parameters.len()
                         {
                             return Err("partition arrival changes parameter arity".into());
                         }
@@ -1326,7 +1326,7 @@ pub(super) fn check(
                         if let Some((test, truth)) = branch_condition {
                             test.assume(truth, &mut next.bounds);
                         }
-                        for (formal, actual) in dest.parameters.iter().zip(scalars) {
+                        for (formal, actual) in destination.parameters.iter().zip(scalars) {
                             // An unknown scalar stays unknown at its destination;
                             // arithmetic that needs it is refused where it is used.
                             if let Some(value) = flow.booleans.get(actual) {
@@ -1342,7 +1342,9 @@ pub(super) fn check(
                                 next.values.insert(formal.id, value.clone())?;
                             }
                         }
-                        for (formal, actual) in dest.structural_parameters.iter().zip(records) {
+                        for (formal, actual) in
+                            destination.structural_parameters.iter().zip(records)
+                        {
                             let record = flow.argument(module, actual)?;
                             if let Fields::Built(origin, _) = &record.fields {
                                 next.arrivals.insert((edge, formal.place), *origin);

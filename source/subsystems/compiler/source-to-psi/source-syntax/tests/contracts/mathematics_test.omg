@@ -1,7 +1,7 @@
 use source-syntax/source_syntax.omg as syntax;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
 use {syntax_trees_text}/mathematics.omg as math;
-use {syntax_trees_text}/names/identifiers.omg as ids;
+use {syntax_trees_text}/names/identifiers.omg;
 use {syntax_trees_text}/expressions/values.omg as exprs;
 
 public trait MathematicalTests {
@@ -49,7 +49,7 @@ public machine test_math_declarations_share_the_file_pages()
                     check(declaration.result.arena_index == 8u32);
                     match |math|::math_types_get(@file.roots.tables.mathematics, 7) {
                         |math|::TypeNode::Arrow { binder, domain, codomain } -> {
-                            check(binder.kind != |ids|::IDENT_KIND_MISSING);
+                            check(binder.kind != |identifiers|::IDENT_KIND_MISSING);
                             check(domain.arena_index == 2u32 && codomain.arena_index == 7u32);
                         },
                         _ -> check(false)

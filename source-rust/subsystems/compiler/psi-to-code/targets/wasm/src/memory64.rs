@@ -7,16 +7,20 @@ use crate::wasm::memory::arena::GLOBAL_HEAP_CURSOR;
 /// Converts a top-of-stack `i64` byte offset or length into the target's address
 /// type (`i64` on `wasm64`, `i32` on `wasm32`), trapping via `unreachable` on
 /// `wasm32` if the unsigned `u64` value exceeds `u32::MAX`.
-pub fn emit_checked_u64_to_addr(is_memory64: bool, scratch_i64: u32, out: &mut Vec<Instruction>) {
+pub fn emit_checked_u64_to_addr(
+    is_memory64: bool,
+    scratch_i64: u32,
+    output_instructions: &mut Vec<Instruction>,
+) {
     if is_memory64 {
         return;
     }
-    emit_checked_u64_to_i32(scratch_i64, out);
+    emit_checked_u64_to_i32(scratch_i64, output_instructions);
 }
 
 /// Traps via `unreachable` if the top-of-stack `u64` exceeds `u32::MAX`, then wraps to `i32`.
-pub fn emit_checked_u64_to_i32(scratch_i64: u32, out: &mut Vec<Instruction>) {
-    out.extend([
+pub fn emit_checked_u64_to_i32(scratch_i64: u32, output_instructions: &mut Vec<Instruction>) {
+    output_instructions.extend([
         Instruction::LocalTee(scratch_i64),
         Instruction::I64Const(0xFFFF_FFFFu32 as i64),
         Instruction::I64GtU,
@@ -37,24 +41,24 @@ pub fn emit_wasm_memory_grow(
     is_memory64: bool,
     delta_local: u32,
     old_pages_i64: u32,
-    new_end_addr: u32,
-    out: &mut Vec<Instruction>,
+    new_end_address: u32,
+    output_instructions: &mut Vec<Instruction>,
 ) {
     // if delta == 0: return memory.size 0 as i64
-    out.extend([
+    output_instructions.extend([
         Instruction::LocalGet(delta_local),
         Instruction::I64Eqz,
         Instruction::If(BlockType::Val(ValType::I64)),
         Instruction::MemorySize(0),
     ]);
     if !is_memory64 {
-        out.push(Instruction::I64ExtendI32U);
+        output_instructions.push(Instruction::I64ExtendI32U);
     }
-    out.push(Instruction::Else);
+    output_instructions.push(Instruction::Else);
 
     if !is_memory64 {
         // wasm32 max is 65536 pages (4 GiB); deltas > 65535 cannot succeed.
-        out.extend([
+        output_instructions.extend([
             Instruction::LocalGet(delta_local),
             Instruction::I64Const(65535),
             Instruction::I64GtU,
@@ -75,7 +79,7 @@ pub fn emit_wasm_memory_grow(
             Instruction::LocalGet(delta_local),
             Instruction::I64Add,
             Instruction::I32WrapI64,
-            Instruction::LocalTee(new_end_addr),
+            Instruction::LocalTee(new_end_address),
             // A full 65536-page wasm32 memory reaches byte end 2^32, which wraps
             // to 0 on `i32.shl 16`; clamp to `u32::MAX` (`-1` as `i32`) so
             // `$__heap_cursor` never moves backward.
@@ -84,15 +88,15 @@ pub fn emit_wasm_memory_grow(
             Instruction::If(BlockType::Val(ValType::I32)),
             Instruction::I32Const(-1),
             Instruction::Else,
-            Instruction::LocalGet(new_end_addr),
+            Instruction::LocalGet(new_end_address),
             Instruction::I32Const(16),
             Instruction::I32Shl,
             Instruction::End,
-            Instruction::LocalTee(new_end_addr),
+            Instruction::LocalTee(new_end_address),
             Instruction::GlobalGet(GLOBAL_HEAP_CURSOR),
             Instruction::I32GtU,
             Instruction::If(BlockType::Empty),
-            Instruction::LocalGet(new_end_addr),
+            Instruction::LocalGet(new_end_address),
             Instruction::GlobalSet(GLOBAL_HEAP_CURSOR),
             Instruction::End,
             Instruction::End,
@@ -100,7 +104,7 @@ pub fn emit_wasm_memory_grow(
             Instruction::End,
         ]);
     } else {
-        out.extend([
+        output_instructions.extend([
             Instruction::LocalGet(delta_local),
             Instruction::MemoryGrow(0),
             Instruction::LocalTee(old_pages_i64),
@@ -110,7 +114,7 @@ pub fn emit_wasm_memory_grow(
             Instruction::LocalGet(old_pages_i64),
             Instruction::LocalGet(delta_local),
             Instruction::I64Add,
-            Instruction::LocalTee(new_end_addr),
+            Instruction::LocalTee(new_end_address),
             // A full 2^48-page wasm64 memory reaches byte end 2^64, which wraps
             // to 0 on `i64.shl 16`; clamp to `u64::MAX` (`-1` as `i64`) so
             // `$__heap_cursor` never moves backward.
@@ -119,15 +123,15 @@ pub fn emit_wasm_memory_grow(
             Instruction::If(BlockType::Val(ValType::I64)),
             Instruction::I64Const(-1),
             Instruction::Else,
-            Instruction::LocalGet(new_end_addr),
+            Instruction::LocalGet(new_end_address),
             Instruction::I64Const(16),
             Instruction::I64Shl,
             Instruction::End,
-            Instruction::LocalTee(new_end_addr),
+            Instruction::LocalTee(new_end_address),
             Instruction::GlobalGet(GLOBAL_HEAP_CURSOR),
             Instruction::I64GtU,
             Instruction::If(BlockType::Empty),
-            Instruction::LocalGet(new_end_addr),
+            Instruction::LocalGet(new_end_address),
             Instruction::GlobalSet(GLOBAL_HEAP_CURSOR),
             Instruction::End,
             Instruction::End,
@@ -135,7 +139,7 @@ pub fn emit_wasm_memory_grow(
         ]);
     }
 
-    out.push(Instruction::End);
+    output_instructions.push(Instruction::End);
 }
 
 #[cfg(test)]
@@ -147,7 +151,7 @@ mod tests {
     use crate::wasm::validate::{ValidationContract, validate_wasm_binary};
 
     fn build_memory_grow_module(is_memory64: bool) -> (Vec<u8>, Vec<Instruction>) {
-        let addr_type = if is_memory64 {
+        let address_type = if is_memory64 {
             ValType::I64
         } else {
             ValType::I32
@@ -162,7 +166,7 @@ mod tests {
         let mut body = Vec::new();
         emit_wasm_memory_grow(is_memory64, 0, 1, 2, &mut body);
         let mut module = WasmModule::default();
-        let func_type_index = module.intern_type(FuncType {
+        let function_type_index = module.intern_type(FuncType {
             params: vec![ValType::I64],
             results: vec![ValType::I64],
         });
@@ -176,22 +180,22 @@ mod tests {
         });
         module.globals.push(Global {
             ty: GlobalType {
-                val_type: addr_type,
+                val_type: address_type,
                 mutable: true,
             },
             init: make_zero_const(),
         });
         module.globals.push(Global {
             ty: GlobalType {
-                val_type: addr_type,
+                val_type: address_type,
                 mutable: true,
             },
             init: make_zero_const(),
         });
         module.functions.push(DefinedFunction {
-            type_idx: func_type_index,
+            type_idx: function_type_index,
             name: None,
-            locals: vec![ValType::I64, addr_type],
+            locals: vec![ValType::I64, address_type],
             body: body.clone(),
         });
         (module.encode(), body)

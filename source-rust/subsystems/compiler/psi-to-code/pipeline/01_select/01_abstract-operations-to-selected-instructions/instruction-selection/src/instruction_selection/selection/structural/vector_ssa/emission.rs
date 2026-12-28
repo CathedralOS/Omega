@@ -17,9 +17,9 @@ use target::Architecture;
 pub(crate) fn vector_scalar_type(chunk_bytes: u32) -> Result<ScalarType, SelectedInstructionError> {
     let bits = u16::try_from(chunk_bytes.saturating_mul(8))
         .map_err(|_| SelectedInstructionError::custody())?;
-    let int_ty = IntegerType::new(IntegerSign::Unsigned, bits)
+    let integer_type = IntegerType::new(IntegerSign::Unsigned, bits)
         .map_err(|_| SelectedInstructionError::custody())?;
-    Ok(ScalarType::Integer(int_ty))
+    Ok(ScalarType::Integer(integer_type))
 }
 
 pub(crate) fn alloc_vector_register(
@@ -94,8 +94,8 @@ pub(crate) fn emit_load_into_packed_vectors(
         ),
         _ => return Err(invalid()),
     };
-    for chunk_idx in 0..spec.chunk_count() {
-        let cursor = (chunk_idx as u32) * spec.chunk_bytes;
+    for chunk_index in 0..spec.chunk_count() {
+        let cursor = (chunk_index as u32) * spec.chunk_bytes;
         let offset = from
             .byte_offset
             .checked_add(cursor)
@@ -139,19 +139,19 @@ pub(crate) fn emit_store_from_packed_vectors(
     builder: &mut Builder<'_>,
     origin: SelectedMemoryAccessOrigin,
     prov: SelectedInstructionProvenance,
-    src_place: PlaceId,
+    source_place: PlaceId,
     to: &CopyEnd<'_>,
     byte_size: u32,
 ) -> Result<bool, SelectedInstructionError> {
     let mut chunks = [PackedVectorChunk {
-        place: src_place,
+        place: source_place,
         byte_offset: 0,
         byte_width: 0,
         register: VirtualRegisterId(0),
     }; MAX_VECTOR_CHUNKS];
     let mut chunk_len = 0usize;
     for &chunk in &builder.transport.packed_vectors {
-        if chunk.place == src_place {
+        if chunk.place == source_place {
             if chunk_len >= MAX_VECTOR_CHUNKS {
                 return Err(invalid());
             }
@@ -270,8 +270,8 @@ pub(crate) fn emit_splat_into_packed_vectors(
     };
     let value = alloc_vector_register(builder, bcast_key, 1, width_bits)?;
     builder.emit(kind, bcast_key, &[gpr_vreg, value], provenance(row))?;
-    for chunk_idx in 0..spec.chunk_count() {
-        let cursor = (chunk_idx as u32) * spec.chunk_bytes;
+    for chunk_index in 0..spec.chunk_count() {
+        let cursor = (chunk_index as u32) * spec.chunk_bytes;
         builder
             .transport
             .push_packed_vector(dest_place, cursor, spec.chunk_bytes, value);
@@ -418,21 +418,21 @@ pub(crate) fn emit_gpr64_pair_into_packed_vectors(
     };
     let zext_key = builder.constraints.packed_from_gpr64_zero_extend;
     let mut gpr_pairs = [(VirtualRegisterId(0), VirtualRegisterId(0)); MAX_VECTOR_CHUNKS];
-    for (chunk_idx, pair) in gpr_pairs.iter_mut().take(chunk_count).enumerate() {
+    for (chunk_index, pair) in gpr_pairs.iter_mut().take(chunk_count).enumerate() {
         let Some((_, lo_vreg, _, _)) =
-            builder.resolve_or_materialize_gpr(elements[chunk_idx * 2])?
+            builder.resolve_or_materialize_gpr(elements[chunk_index * 2])?
         else {
             return Ok(false);
         };
         let Some((_, hi_vreg, _, _)) =
-            builder.resolve_or_materialize_gpr(elements[chunk_idx * 2 + 1])?
+            builder.resolve_or_materialize_gpr(elements[chunk_index * 2 + 1])?
         else {
             return Ok(false);
         };
         *pair = (lo_vreg, hi_vreg);
     }
-    for (chunk_idx, &(lo_vreg, hi_vreg)) in gpr_pairs.iter().take(chunk_count).enumerate() {
-        let prov = if chunk_idx == 0 {
+    for (chunk_index, &(lo_vreg, hi_vreg)) in gpr_pairs.iter().take(chunk_count).enumerate() {
+        let prov = if chunk_index == 0 {
             provenance(row)
         } else {
             SelectedInstructionProvenance::default()
@@ -480,7 +480,7 @@ pub(crate) fn emit_gpr64_pair_into_packed_vectors(
             )?;
             dst
         };
-        let cursor = (chunk_idx as u32) * 16;
+        let cursor = (chunk_index as u32) * 16;
         builder
             .transport
             .push_packed_vector(dest_place, cursor, 16, value);
@@ -517,8 +517,8 @@ pub(crate) fn emit_zero_into_packed_vectors(
     };
     let value = alloc_vector_register(builder, zero_key, 0, width_bits)?;
     builder.emit(kind, zero_key, &[value], provenance(row))?;
-    for chunk_idx in 0..spec.chunk_count() {
-        let cursor = (chunk_idx as u32) * spec.chunk_bytes;
+    for chunk_index in 0..spec.chunk_count() {
+        let cursor = (chunk_index as u32) * spec.chunk_bytes;
         builder
             .transport
             .push_packed_vector(dest_place, cursor, spec.chunk_bytes, value);
@@ -530,7 +530,7 @@ pub(crate) fn load_chunks_from_memory(
     builder: &mut Builder<'_>,
     origin: SelectedMemoryAccessOrigin,
     prov: SelectedInstructionProvenance,
-    src_place: PlaceId,
+    source_place: PlaceId,
     pointer: VirtualRegisterId,
     base_offset: u32,
     spec: VectorSsaSpec,
@@ -550,9 +550,9 @@ pub(crate) fn load_chunks_from_memory(
         ),
         _ => return Err(invalid()),
     };
-    let mut regs = [VirtualRegisterId(0); MAX_VECTOR_CHUNKS];
-    for (chunk_idx, slot) in regs.iter_mut().take(spec.chunk_count()).enumerate() {
-        let cursor = (chunk_idx as u32) * spec.chunk_bytes;
+    let mut registers = [VirtualRegisterId(0); MAX_VECTOR_CHUNKS];
+    for (chunk_index, slot) in registers.iter_mut().take(spec.chunk_count()).enumerate() {
+        let cursor = (chunk_index as u32) * spec.chunk_bytes;
         let offset = base_offset
             .checked_add(cursor)
             .ok_or_else(SelectedInstructionError::custody)?;
@@ -562,7 +562,7 @@ pub(crate) fn load_chunks_from_memory(
         } else {
             displaced_memory_pointer(
                 builder,
-                src_place,
+                source_place,
                 pointer,
                 offset,
                 spec.chunk_bytes,
@@ -573,7 +573,7 @@ pub(crate) fn load_chunks_from_memory(
         super::super::memory_at_origin(
             builder,
             origin,
-            src_place,
+            source_place,
             offset,
             spec.chunk_bytes,
             SelectedMemoryAccessRole::ReadPlace,
@@ -593,7 +593,7 @@ pub(crate) fn load_chunks_from_memory(
         builder.emit(load_kind, load_key, &[input, value], prov.clone())?;
         *slot = value;
     }
-    Ok(regs)
+    Ok(registers)
 }
 
 pub(super) fn avx2_packed_input_chunk_bytes(

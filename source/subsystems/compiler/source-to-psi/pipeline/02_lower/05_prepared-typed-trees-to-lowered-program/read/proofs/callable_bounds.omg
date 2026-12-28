@@ -15,7 +15,7 @@ use {syntax_trees_text}/syntax_trees.omg as trees;
 use {syntax_trees_text}/types/types.omg as references;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
-use {lowered_program_names}/lowered_program_ir.omg as ir;
+use {lowered_program_names}/lowered_program_ir.omg as lowered_program;
 
 public machine retain(
     source: @|spelling_pool|::StringPool,
@@ -26,7 +26,7 @@ public machine retain(
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     typed: @|types|::TypedSyntaxSideTable,
     definition: |declarations|::TypeAliasDefinition,
-    program: @mutable |ir|::LoweredProgram
+    program: @mutable |lowered_program|::LoweredProgram
 ) {
     let generation: u32 = tables.text.sources[0].generation;
     let reference: u64 = definition.expansion.arena_index as u64;
@@ -40,12 +40,12 @@ public machine retain(
                     let scope_slot: u64 = scope -| 1;
                     let index: u64 = signature.arena_index as u64;
                     let signature_slot: u64 = index -| 1;
-                    match scope > 0 && scope_slot < |ir|::MAX_RECORD_SYMBOLS && scope_slot < typed.callable_contracts.length && scope_slot < typed.sym_types.length
+                    match scope > 0 && scope_slot < |lowered_program|::MAX_RECORD_SYMBOLS && scope_slot < typed.callable_contracts.length && scope_slot < typed.sym_types.length
                             && |types|::callable_contracts_get(typed, scope_slot).signature as u64 == scope && signature.generation == generation
                             && index > 0 && index <= (signatures.used as u64) && signature_slot < signatures.items.length {
                         true -> {
-                            |ir|::expose_record_symbol_count(program, scope);
-                            |ir|::set_callable_bound(
+                            |lowered_program|::expose_record_symbol_count(program, scope);
+                            |lowered_program|::set_callable_bound(
                                 program,
                                 scope_slot,
                                 contract(
@@ -85,20 +85,20 @@ machine contract(
     typed: @|types|::TypedSyntaxSideTable,
     signature: u32,
     declaration: |machines|::Machine
-) -> |ir|::CallableBound {
+) -> |lowered_program|::CallableBound {
     let first: u64 = declaration.clauses.start.arena_index as u64;
     let parameter: u64 = declaration.parameters.start.arena_index as u64;
     let argument: u64 = |types|::type_data_a(@typed.pool, signature) as u64;
     let generation: u32 = tables.text.sources[0].generation;
-    let outcome: |ir|::CallableBound = match {
+    let outcome: |lowered_program|::CallableBound = match {
         !declaration.service_reach_is_explicit || declaration.service_reaches.count != 0 || declaration.service_reach_is_installation_bound || !declaration.terminates_guarantee || declaration.ranking_subjects.count != 0 || declaration.invokes.count != 0 || declaration.suspend_modality != |semantics|::MODALITY_NEVER || declaration.block_modality != |semantics|::MODALITY_NEVER ->
-            |ir|::CallableBound::Absent,
+            |lowered_program|::CallableBound::Absent,
         declaration.clauses.count != 2 || declaration.clauses.start.generation != generation || first == 0 || first >= (clauses.used as u64) || first >= clauses.items.length ->
-            |ir|::CallableBound::Absent,
+            |lowered_program|::CallableBound::Absent,
         declaration.parameters.count != 1 || declaration.parameters.start.generation != generation || parameter == 0 || parameter >(parameters.used as u64) || parameter > parameters.items.length ->
-            |ir|::CallableBound::Absent,
+            |lowered_program|::CallableBound::Absent,
         |types|::type_kind(@typed.pool, signature) != |types|::TY_KIND_MACHINE || |types|::type_data_b(@typed.pool, signature) != 1 || argument >= typed.pool.args.length || argument >= (typed.pool.args_count as u64) ->
-            |ir|::CallableBound::Absent,
+            |lowered_program|::CallableBound::Absent,
         _ -> {
             let formal: |machines|::StateParameterNode = |machines|::param_items_get(parameters, parameter - 1);
             let clause: |machines|::OperationalClause = match |machines|::clause_items_get(clauses, first - 1).kind in |machines|::ClauseKind::ReachesNone {
@@ -112,24 +112,24 @@ machine contract(
                 false -> |types|::pool_args_get(@typed.pool, argument)
             };
             match {
-                formal.is_const || formal.is_erased || formal.is_mutable || matches(source, formal.name, "result") -> |ir|::CallableBound::Absent,
+                formal.is_const || formal.is_erased || formal.is_mutable || matches(source, formal.name, "result") -> |lowered_program|::CallableBound::Absent,
                 !(|machines|::clause_items_get(clauses, first - 1).kind in |machines|::ClauseKind::ReachesNone) && !(|machines|::clause_items_get(clauses, first).kind in |machines|::ClauseKind::ReachesNone) ->
-                    |ir|::CallableBound::Absent,
-                !output && !(clause.kind in |machines|::ClauseKind::Requires) -> |ir|::CallableBound::Absent,
+                    |lowered_program|::CallableBound::Absent,
+                !output && !(clause.kind in |machines|::ClauseKind::Requires) -> |lowered_program|::CallableBound::Absent,
                 clause.facts.count != 1 || clause.facts.start.generation != generation || fact == 0 || fact >(clauses.fact_count as u64) || fact > clauses.facts.length ->
-                    |ir|::CallableBound::Absent,
+                    |lowered_program|::CallableBound::Absent,
                 |types|::type_kind(@typed.pool, carrier) != |types|::TY_KIND_INT || |types|::type_data_a(@typed.pool, carrier) != 0 ->
-                    |ir|::CallableBound::Absent,
+                    |lowered_program|::CallableBound::Absent,
                 _ ->
                     match |machines|::clause_facts_get(clauses, fact - 1) {
                         |machines|::ProofFact::Expression { value } -> {
                             let index: u64 = value.arena_index as u64;
                             match value.generation == generation && index > 0 && index <= tables.expressions.count && index <= tables.expressions.nodes.length {
                                 true -> bound(source, tables, formal.name, index, output, |types|::type_data_b(@typed.pool, carrier) as u64),
-                                false -> |ir|::CallableBound::Absent
+                                false -> |lowered_program|::CallableBound::Absent
                             }
                         },
-                        _ -> |ir|::CallableBound::Absent
+                        _ -> |lowered_program|::CallableBound::Absent
                     }
             }
         }
@@ -157,12 +157,12 @@ public machine bound(
     index: u64,
     output: bool8,
     width: u64
-) -> |ir|::CallableBound
+) -> |lowered_program|::CallableBound
     requires index > 0 && index <= tables.expressions.nodes.length
 {
     let generation: u32 = tables.text.sources[0].generation;
     let slot: u64 = index - 1;
-    let outcome: |ir|::CallableBound = match |expressions|::expr_nodes_get(@tables.expressions, slot) {
+    let outcome: |lowered_program|::CallableBound = match |expressions|::expr_nodes_get(@tables.expressions, slot) {
         |expressions|::ExpressionNode::Binary { expression } -> {
             let subject: u64 = |expressions|::expression_slot(@tables.expressions, expression.left, generation);
             let endpoint: u64 = |expressions|::expression_slot(@tables.expressions, expression.right, generation);
@@ -171,11 +171,11 @@ public machine bound(
             let end: u64 = formal.source_span.span.end as u64;
             match {
                 width == 0 || width > 64 || expression.negation || (!strict && !(expression.operator in |expressions|::BinaryOperator::LessOrEqual)) ->
-                    |ir|::CallableBound::Absent,
+                    |lowered_program|::CallableBound::Absent,
                 index > tables.expressions.count || subject >= slot || endpoint >= slot || subject >= tables.expressions.nodes.length || endpoint >= tables.expressions.nodes.length ->
-                    |ir|::CallableBound::Absent,
+                    |lowered_program|::CallableBound::Absent,
                 formal.source_gen != generation || formal.kind != |names|::IDENT_KIND_SOURCE_BACKED || start >= end || end > source.length ->
-                    |ir|::CallableBound::Absent,
+                    |lowered_program|::CallableBound::Absent,
                 _ -> {
                     let subject_node: |expressions|::ExpressionNode = |expressions|::expr_nodes_get(@tables.expressions, subject);
                     let endpoint_node: |expressions|::ExpressionNode = |expressions|::expr_nodes_get(@tables.expressions, endpoint);
@@ -194,32 +194,32 @@ public machine bound(
                                     let value: |literals|::IntegerLiteral = |expressions|::integer_at(@tables.expressions, int_slot).value;
                                     let landing: |literals|::LandedIntegerType = value.landing.landed_type;
                                     match {
-                                        !valid -> |ir|::CallableBound::Absent,
+                                        !valid -> |lowered_program|::CallableBound::Absent,
                                         value.negative || value.is_large || value.magnitude > |bits|::bit_width_mask_u64(width) || (strict && value.magnitude == 0) ->
-                                            |ir|::CallableBound::Absent,
+                                            |lowered_program|::CallableBound::Absent,
                                         value.has_landing && (landing.kind != |literals|::LANDED_FIXED || landing.carrier.sign != |integers|::SIGN_UNSIGNED || landing.carrier.width != width) ->
-                                            |ir|::CallableBound::Absent,
+                                            |lowered_program|::CallableBound::Absent,
                                         _ -> {
                                             let maximum: u64 = match strict {
                                                 true -> value.magnitude -| 1,
                                                 false -> value.magnitude
                                             };
                                             match output {
-                                                true -> |ir|::CallableBound::Output { maximum: maximum },
-                                                false -> |ir|::CallableBound::Input { maximum: maximum }
+                                                true -> |lowered_program|::CallableBound::Output { maximum: maximum },
+                                                false -> |lowered_program|::CallableBound::Input { maximum: maximum }
                                             }
                                         }
                                     }
                                 },
-                                _ -> |ir|::CallableBound::Absent
+                                _ -> |lowered_program|::CallableBound::Absent
                             }
                         },
-                        _ -> |ir|::CallableBound::Absent
+                        _ -> |lowered_program|::CallableBound::Absent
                     }
                 }
             }
         },
-        _ -> |ir|::CallableBound::Absent
+        _ -> |lowered_program|::CallableBound::Absent
     };
     outcome
 }

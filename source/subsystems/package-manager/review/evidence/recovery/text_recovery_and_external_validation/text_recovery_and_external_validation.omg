@@ -4,8 +4,8 @@
 // - `external_lifetime_partition.omg` — external lifetime partition validation
 // - `text_framing_scanner.omg`        — framed text recovery scanner
 
-use external_lifetime_partition.omg as elp;
-use text_framing_scanner.omg as tfs;
+use external_lifetime_partition.omg;
+use text_framing_scanner.omg;
 
 public machine text_recovery_validate_external_lifetime_partition(
     lifetime_parameter_count: u64,
@@ -13,11 +13,16 @@ public machine text_recovery_validate_external_lifetime_partition(
     requirement_lifetime_partition: @[u32],
     seen_scratch: @mutable [u32]
 ) -> u8 {
-    |elp|::validate_external_lifetime_partition(lifetime_parameter_count, trait_lifetime_arguments, requirement_lifetime_partition, seen_scratch)
+    |external_lifetime_partition|::validate_external_lifetime_partition(
+        lifetime_parameter_count,
+        trait_lifetime_arguments,
+        requirement_lifetime_partition,
+        seen_scratch
+    )
 }
 
 public machine text_recovery_hex_nibble(
     byte: u8
 ) -> u8 {
-    |tfs|::hex_nibble(byte)
+    |text_framing_scanner|::hex_nibble(byte)
 }

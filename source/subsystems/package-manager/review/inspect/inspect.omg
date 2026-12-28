@@ -9,62 +9,65 @@
 //   `rendering`, `source_report`
 // - Sub-package: `review-document-and-report/` (`pm_review_document_and_report`)
 
-use {pm_review_document_and_report}/review_document_and_report.omg as rdr;
+use {pm_review_document_and_report}/review_document_and_report.omg;
 use inspect_packages.omg as ipkg;
-use policy/policy_authority_render.omg as par;
-use policy/policy_baseline_render.omg as pbr;
-use policy/policy_rendering.omg as pol;
-use policy/policy_sections_render.omg as psr;
-use policy/restricted_build_grants.omg as rbg;
+use policy/policy_authority_render.omg;
+use policy/policy_baseline_render.omg;
+use policy/policy_rendering.omg;
+use policy/policy_sections_render.omg;
+use policy/restricted_build_grants.omg;
 use reports/package_change.omg as pchk;
 use reports/package_report.omg as prep;
-use reports/package_report_render.omg as prr;
-use reports/rendering.omg as ren;
+use reports/package_report_render.omg;
+use reports/rendering.omg;
 use reports/source_report.omg as srep;
 use source_request.omg as sreq;
 
 public machine validate_inspection_report_inputs(
-    input: |rdr|::ReportCheckInput
+    input: |review_document_and_report|::ReportCheckInput
 ) -> u8 {
-    |rdr|::validate_report_inputs(input)
+    |review_document_and_report|::validate_report_inputs(input)
 }
 
 public machine inspection_package_needs_disambiguation(
-    pkgs: @[|rdr|::PackageSummary],
+    pkgs: @[|review_document_and_report|::PackageSummary],
     byte_length: u64,
     name_id: u64,
     owner_identity: u64
 ) -> bool8
-    requires byte_length <= pkgs.length {
-    |rdr|::package_name_needs_disambiguation(pkgs, byte_length, name_id, owner_identity)
+    requires byte_length <= pkgs.length
+{
+    |review_document_and_report|::package_name_needs_disambiguation(pkgs, byte_length, name_id, owner_identity)
 }
 
 public machine inspection_reviews_sorted_by_key(
     review_keys: @[u64],
     review_count: u64
 ) -> bool8
-    requires review_count <= review_keys.length {
-    |rdr|::reviews_sorted_by_key(review_keys, review_count)
+    requires review_count <= review_keys.length
+{
+    |review_document_and_report|::reviews_sorted_by_key(review_keys, review_count)
 }
 
 public machine inspect_render_package_report(
-    input: |prr|::PackageInspectionReportInput,
-    packages: @[|prr|::GraphPackageNode],
-    edges: @[|prr|::GraphEdgeRow],
-    path_steps: @[|prr|::InspectionPathStep],
-    accepted_occurrences: @[|prr|::AcceptedOccurrenceRow],
-    historical_rows: @[|prr|::AcceptedHistoricalRow],
-    fresh_reviews: @[|prr|::FreshReviewOccurrenceRow],
-    stages: @[|prr|::PreparationStageRow],
-    reach_entries: @[|prr|::PreparationReachEntry],
-    settled_paths: @[|ren|::TextSpan],
+    input: |package_report_render|::PackageInspectionReportInput,
+    packages: @[|package_report_render|::GraphPackageNode],
+    edges: @[|package_report_render|::GraphEdgeRow],
+    path_steps: @[|package_report_render|::InspectionPathStep],
+    accepted_occurrences: @[|package_report_render|::AcceptedOccurrenceRow],
+    historical_rows: @[|package_report_render|::AcceptedHistoricalRow],
+    fresh_reviews: @[|package_report_render|::FreshReviewOccurrenceRow],
+    stages: @[|package_report_render|::PreparationStageRow],
+    reach_entries: @[|package_report_render|::PreparationReachEntry],
+    settled_paths: @[|rendering|::TextSpan],
     sealed_entries: @[|prep|::SealedOutputEntry],
     pool: @[u8],
     maximum_bytes: u64,
-    out_buf: @mutable [u8]
-) -> |prr|::PackageInspectionReportResult
-    reaches none {
-    |prr|::render_package_inspection_report(
+    output_buffer: @mutable [u8]
+) -> |package_report_render|::PackageInspectionReportResult
+    reaches none
+{
+    |package_report_render|::render_package_inspection_report(
         input,
         packages,
         edges,
@@ -78,54 +81,57 @@ public machine inspect_render_package_report(
         sealed_entries,
         pool,
         maximum_bytes,
-        out_buf
+        output_buffer
     )
 }
 
 public machine inspect_render_critical_authority(
-    out: @mutable |prep|::BoundedOutput,
+    output: @mutable |prep|::BoundedOutput,
     buffer: @mutable [u8],
-    dangers: @[|par|::DangerousCapabilityEntry],
-    exposed_by_owners: @[|par|::NominalIdentityRef],
-    slacks: @[|par|::SlackUseEntry],
+    dangers: @[|policy_authority_render|::DangerousCapabilityEntry],
+    exposed_by_owners: @[|policy_authority_render|::NominalIdentityRef],
+    slacks: @[|policy_authority_render|::SlackUseEntry],
     display_entries: @[|prep|::PackageDisplayEntry],
     pool: @[u8]
 )
-    reaches none {
-    |par|::render_critical_authority(out, buffer, dangers, exposed_by_owners, slacks, display_entries, pool)
+    reaches none
+{
+    |policy_authority_render|::render_critical_authority(output, buffer, dangers, exposed_by_owners, slacks, display_entries, pool)
 }
 
 public machine inspect_render_native_execution(
-    out: @mutable |prep|::BoundedOutput,
+    output: @mutable |prep|::BoundedOutput,
     buffer: @mutable [u8],
-    operations: @[|par|::NativeExecutionOperationRow],
-    providers: @[|par|::SelectedProviderBindingRow],
-    native_bindings: @[|par|::NativeBindingRow],
-    call_paths: @[|par|::CallPathSlice],
-    call_steps: @[|par|::NominalIdentityRef],
+    operations: @[|policy_authority_render|::NativeExecutionOperationRow],
+    providers: @[|policy_authority_render|::SelectedProviderBindingRow],
+    native_bindings: @[|policy_authority_render|::NativeBindingRow],
+    call_paths: @[|policy_authority_render|::CallPathSlice],
+    call_steps: @[|policy_authority_render|::NominalIdentityRef],
     display_entries: @[|prep|::PackageDisplayEntry],
     pool: @[u8]
 )
-    reaches none {
-    |par|::render_native_execution(out, buffer, operations, providers, native_bindings, call_paths, call_steps, display_entries, pool)
+    reaches none
+{
+    |policy_authority_render|::render_native_execution(output, buffer, operations, providers, native_bindings, call_paths, call_steps, display_entries, pool)
 }
 
 public machine inspect_render_unsafe_authority(
-    out: @mutable |prep|::BoundedOutput,
+    output: @mutable |prep|::BoundedOutput,
     buffer: @mutable [u8],
-    enabled_atoms: @[|ren|::TextSpan],
-    dependency_edges: @[|par|::UnsafeDependencyEdgeRow],
-    atom_spans: @[|ren|::TextSpan],
-    findings: @[|par|::UnsafeFindingRow],
-    origins: @[|par|::UnsafeOriginRow],
-    admission_paths: @[|par|::UnsafeAdmissionPathRow],
-    call_steps: @[|par|::NominalIdentityRef],
+    enabled_atoms: @[|rendering|::TextSpan],
+    dependency_edges: @[|policy_authority_render|::UnsafeDependencyEdgeRow],
+    atom_spans: @[|rendering|::TextSpan],
+    findings: @[|policy_authority_render|::UnsafeFindingRow],
+    origins: @[|policy_authority_render|::UnsafeOriginRow],
+    admission_paths: @[|policy_authority_render|::UnsafeAdmissionPathRow],
+    call_steps: @[|policy_authority_render|::NominalIdentityRef],
     display_entries: @[|prep|::PackageDisplayEntry],
     pool: @[u8]
 )
-    reaches none {
-    |par|::render_unsafe_authority(
-        out,
+    reaches none
+{
+    |policy_authority_render|::render_unsafe_authority(
+        output,
         buffer,
         enabled_atoms,
         dependency_edges,
@@ -140,23 +146,24 @@ public machine inspect_render_unsafe_authority(
 }
 
 public machine inspect_render_domain(
-    out: @mutable |prep|::BoundedOutput,
+    output: @mutable |prep|::BoundedOutput,
     buffer: @mutable [u8],
-    domain: @|psr|::DomainShapeRow,
-    all_routes: @[|psr|::DomainEstablishmentRouteRow],
-    all_plans: @[|psr|::DomainAccessPlanRow],
-    all_rules: @[|psr|::DomainAccessCallerRuleRow],
-    all_callers: @[|psr|::DomainAccessCallerEntry],
-    all_observations: @[|psr|::DomainObservationRow],
-    all_atoms: @[|psr|::DomainRequirementAtomRow],
-    all_atom_args: @[|ren|::TextSpan],
-    all_uses: @[|psr|::DomainUseSiteIdentityRow],
+    domain: @|policy_sections_render|::DomainShapeRow,
+    all_routes: @[|policy_sections_render|::DomainEstablishmentRouteRow],
+    all_plans: @[|policy_sections_render|::DomainAccessPlanRow],
+    all_rules: @[|policy_sections_render|::DomainAccessCallerRuleRow],
+    all_callers: @[|policy_sections_render|::DomainAccessCallerEntry],
+    all_observations: @[|policy_sections_render|::DomainObservationRow],
+    all_atoms: @[|policy_sections_render|::DomainRequirementAtomRow],
+    all_atom_arguments: @[|rendering|::TextSpan],
+    all_uses: @[|policy_sections_render|::DomainUseSiteIdentityRow],
     display_entries: @[|prep|::PackageDisplayEntry],
     pool: @[u8]
 )
-    reaches none {
-    |psr|::render_domain(
-        out,
+    reaches none
+{
+    |policy_sections_render|::render_domain(
+        output,
         buffer,
         domain,
         all_routes,
@@ -165,7 +172,7 @@ public machine inspect_render_domain(
         all_callers,
         all_observations,
         all_atoms,
-        all_atom_args,
+        all_atom_arguments,
         all_uses,
         display_entries,
         pool
@@ -173,50 +180,64 @@ public machine inspect_render_domain(
 }
 
 public machine inspect_render_service_method(
-    out: @mutable |prep|::BoundedOutput,
+    output: @mutable |prep|::BoundedOutput,
     buffer: @mutable [u8],
-    method: @|psr|::ServiceMethodRow,
-    all_services: @[|par|::ServiceIdentityRef],
-    all_invocations: @[|psr|::SynchronousInvocationRef],
+    method: @|policy_sections_render|::ServiceMethodRow,
+    all_services: @[|policy_authority_render|::ServiceIdentityRef],
+    all_invocations: @[|policy_sections_render|::SynchronousInvocationRef],
     display_entries: @[|prep|::PackageDisplayEntry],
     pool: @[u8]
 )
-    reaches none {
-    |psr|::render_service_method(out, buffer, method, all_services, all_invocations, display_entries, pool)
+    reaches none
+{
+    |policy_sections_render|::render_service_method(output, buffer, method, all_services, all_invocations, display_entries, pool)
 }
 
 public machine inspect_render_callable(
-    out: @mutable |prep|::BoundedOutput,
+    output: @mutable |prep|::BoundedOutput,
     buffer: @mutable [u8],
-    callable: @|psr|::PolicyCallableRow,
-    all_services: @[|par|::ServiceIdentityRef],
-    all_invocations: @[|psr|::SynchronousInvocationRef],
-    all_flows: @[|psr|::CapabilityFlowRow],
-    all_installations: @[|psr|::UnresolvedInstallationRow],
-    all_contracts: @[|ren|::TextSpan],
+    callable: @|policy_sections_render|::PolicyCallableRow,
+    all_services: @[|policy_authority_render|::ServiceIdentityRef],
+    all_invocations: @[|policy_sections_render|::SynchronousInvocationRef],
+    all_flows: @[|policy_sections_render|::CapabilityFlowRow],
+    all_installations: @[|policy_sections_render|::UnresolvedInstallationRow],
+    all_contracts: @[|rendering|::TextSpan],
     display_entries: @[|prep|::PackageDisplayEntry],
     pool: @[u8]
 )
-    reaches none {
-    |psr|::render_callable(out, buffer, callable, all_services, all_invocations, all_flows, all_installations, all_contracts, display_entries, pool)
+    reaches none
+{
+    |policy_sections_render|::render_callable(
+        output,
+        buffer,
+        callable,
+        all_services,
+        all_invocations,
+        all_flows,
+        all_installations,
+        all_contracts,
+        display_entries,
+        pool
+    )
 }
 
 public machine inspect_render_selected_providers(
-    out: @mutable |prep|::BoundedOutput,
+    output: @mutable |prep|::BoundedOutput,
     buffer: @mutable [u8],
-    plans: @[|psr|::ProviderPlanRow],
-    all_bindings: @[|psr|::ProviderPlanBindingRow],
-    all_methods: @[|psr|::ServiceMethodRow],
-    all_services: @[|par|::ServiceIdentityRef],
-    all_invocations: @[|psr|::SynchronousInvocationRef],
-    families: @[|psr|::ProviderFamilyRow],
-    all_coordinates: @[|psr|::ProviderFamilyCoordinateRow],
+    plans: @[|policy_sections_render|::ProviderPlanRow],
+    all_bindings: @[|policy_sections_render|::ProviderPlanBindingRow],
+    all_methods: @[|policy_sections_render|::ServiceMethodRow],
+    all_services: @[|policy_authority_render|::ServiceIdentityRef],
+    all_invocations: @[|policy_sections_render|::SynchronousInvocationRef],
+    families: @[|policy_sections_render|::ProviderFamilyRow],
+    all_coordinates: @[|policy_sections_render|::ProviderFamilyCoordinateRow],
     display_entries: @[|prep|::PackageDisplayEntry],
     pool: @[u8]
 )
-    reaches none {
-    |psr|::render_selected_providers(
-        out,
+    reaches none
+{
+    |policy_sections_render|::render_selected_providers(
+        output,
         buffer,
         plans,
         all_bindings,
@@ -231,90 +252,94 @@ public machine inspect_render_selected_providers(
 }
 
 public machine inspect_render_representation(
-    out: @mutable |prep|::BoundedOutput,
+    output: @mutable |prep|::BoundedOutput,
     buffer: @mutable [u8],
-    declarations: @[|par|::NominalIdentityRef],
-    candidates: @[|psr|::OpaqueCandidateRow],
-    selections: @[|psr|::OpaqueSelectionRow],
-    demands: @[|psr|::OpaqueDemandRow],
+    declarations: @[|policy_authority_render|::NominalIdentityRef],
+    candidates: @[|policy_sections_render|::OpaqueCandidateRow],
+    selections: @[|policy_sections_render|::OpaqueSelectionRow],
+    demands: @[|policy_sections_render|::OpaqueDemandRow],
     display_entries: @[|prep|::PackageDisplayEntry],
     pool: @[u8]
 )
-    reaches none {
-    |psr|::render_representation(out, buffer, declarations, candidates, selections, demands, display_entries, pool)
+    reaches none
+{
+    |policy_sections_render|::render_representation(output, buffer, declarations, candidates, selections, demands, display_entries, pool)
 }
 
 public machine inspect_render_contracts(
-    out: @mutable |prep|::BoundedOutput,
+    output: @mutable |prep|::BoundedOutput,
     buffer: @mutable [u8],
-    contract_debugs: @[|ren|::TextSpan],
+    contract_debugs: @[|rendering|::TextSpan],
     pool: @[u8]
 )
-    reaches none {
-    |psr|::render_contracts(out, buffer, contract_debugs, pool)
+    reaches none
+{
+    |policy_sections_render|::render_contracts(output, buffer, contract_debugs, pool)
 }
 
 public machine inspect_contains_sorted_digest32(
     digests: @[[u8; 32]],
     target: @[u8; 32]
 ) -> bool8
-    reaches none {
-    |pbr|::contains_sorted_digest32(digests, target)
+    reaches none
+{
+    |policy_baseline_render|::contains_sorted_digest32(digests, target)
 }
 
 public machine inspect_render_policy_baseline(
-    out: @mutable |prep|::BoundedOutput,
+    output: @mutable |prep|::BoundedOutput,
     buffer: @mutable [u8],
-    header: @|pbr|::PolicyBaselineHeader,
-    type_aliases: @[|pbr|::PublicTypeAliasRow],
-    math_defs: @[|pbr|::MathematicalDefinitionRow],
-    domains: @[|psr|::DomainShapeRow],
-    domain_digests: @[|pbr|::DomainRestrictedDigestRef],
+    header: @|policy_baseline_render|::PolicyBaselineHeader,
+    type_aliases: @[|policy_baseline_render|::PublicTypeAliasRow],
+    math_defs: @[|policy_baseline_render|::MathematicalDefinitionRow],
+    domains: @[|policy_sections_render|::DomainShapeRow],
+    domain_digests: @[|policy_baseline_render|::DomainRestrictedDigestRef],
     accepted_restricted_domains: @[[u8; 32]],
-    domain_routes: @[|psr|::DomainEstablishmentRouteRow],
-    domain_plans: @[|psr|::DomainAccessPlanRow],
-    domain_rules: @[|psr|::DomainAccessCallerRuleRow],
-    domain_callers: @[|psr|::DomainAccessCallerEntry],
-    domain_observations: @[|psr|::DomainObservationRow],
-    domain_atoms: @[|psr|::DomainRequirementAtomRow],
-    domain_atom_args: @[|ren|::TextSpan],
-    domain_uses: @[|psr|::DomainUseSiteIdentityRow],
-    constants: @[|par|::NominalIdentityRef],
-    callables: @[|psr|::PolicyCallableRow],
-    traits: @[|pbr|::PublicTraitRow],
-    trait_requirements: @[|pbr|::TraitRequirementRow],
-    operators: @[|pbr|::PublicOperatorRow],
-    dangers: @[|par|::DangerousCapabilityEntry],
-    exposed_by_owners: @[|par|::NominalIdentityRef],
-    slacks: @[|par|::SlackUseEntry],
-    external_supplies: @[|pbr|::ExternalSupplyRow],
-    native_bindings: @[|pbr|::PolicyNativeBindingRow],
-    native_angle_items: @[|ren|::TextSpan],
-    provider_plans: @[|psr|::ProviderPlanRow],
-    provider_bindings: @[|psr|::ProviderPlanBindingRow],
-    provider_families: @[|psr|::ProviderFamilyRow],
-    provider_coordinates: @[|psr|::ProviderFamilyCoordinateRow],
-    terminal_services: @[|pbr|::TerminalPermissionServiceRow],
-    terminal_permissions: @[|pbr|::TerminalPermissionEntryRow],
-    all_methods: @[|psr|::ServiceMethodRow],
-    all_services: @[|par|::ServiceIdentityRef],
-    all_invocations: @[|psr|::SynchronousInvocationRef],
-    all_flows: @[|psr|::CapabilityFlowRow],
-    all_installations: @[|psr|::UnresolvedInstallationRow],
-    all_contracts: @[|ren|::TextSpan],
-    opaque_declarations: @[|par|::NominalIdentityRef],
-    opaque_candidates: @[|psr|::OpaqueCandidateRow],
-    opaque_selections: @[|psr|::OpaqueSelectionRow],
-    opaque_demands: @[|psr|::OpaqueDemandRow],
-    carried_types: @[|pbr|::CarriedTypeDependencyRow],
-    boundary_demands: @[|pbr|::BoundaryDemandRow],
-    boundary_realizations: @[|pbr|::BoundaryRealizationRow],
+    domain_routes: @[|policy_sections_render|::DomainEstablishmentRouteRow],
+    domain_plans: @[|policy_sections_render|::DomainAccessPlanRow],
+    domain_rules: @[|policy_sections_render|::DomainAccessCallerRuleRow],
+    domain_callers: @[|policy_sections_render|::DomainAccessCallerEntry],
+    domain_observations: @[|policy_sections_render|::DomainObservationRow],
+    domain_atoms: @[|policy_sections_render|::DomainRequirementAtomRow],
+    domain_atom_arguments: @[|rendering|::TextSpan],
+    domain_uses: @[|policy_sections_render|::DomainUseSiteIdentityRow],
+    constants: @[|policy_authority_render|::NominalIdentityRef],
+    callables: @[|policy_sections_render|::PolicyCallableRow],
+    traits: @[|policy_baseline_render|::PublicTraitRow],
+    trait_requirements: @[|policy_baseline_render|::TraitRequirementRow],
+    operators: @[|policy_baseline_render|::PublicOperatorRow],
+    dangers: @[|policy_authority_render|::DangerousCapabilityEntry],
+    exposed_by_owners: @[|policy_authority_render|::NominalIdentityRef],
+    slacks: @[|policy_authority_render|::SlackUseEntry],
+    external_supplies: @[|policy_baseline_render|::ExternalSupplyRow],
+    native_bindings: @[|policy_baseline_render|::PolicyNativeBindingRow],
+    native_angle_items: @[|rendering|::TextSpan],
+    provider_plans: @[|policy_sections_render|::ProviderPlanRow],
+    provider_bindings: @[|policy_sections_render|::ProviderPlanBindingRow],
+    provider_families: @[|policy_sections_render|::ProviderFamilyRow],
+    provider_coordinates: @[|policy_sections_render|::ProviderFamilyCoordinateRow],
+    terminal_services: @[|policy_baseline_render|::TerminalPermissionServiceRow],
+    terminal_permissions: @[|policy_baseline_render|::TerminalPermissionEntryRow],
+    all_methods: @[|policy_sections_render|::ServiceMethodRow],
+    all_services: @[|policy_authority_render|::ServiceIdentityRef],
+    all_invocations: @[|policy_sections_render|::SynchronousInvocationRef],
+    all_flows: @[|policy_sections_render|::CapabilityFlowRow],
+    all_installations: @[|policy_sections_render|::UnresolvedInstallationRow],
+    all_contracts: @[|rendering|::TextSpan],
+    opaque_declarations: @[|policy_authority_render|::NominalIdentityRef],
+    opaque_candidates: @[|policy_sections_render|::OpaqueCandidateRow],
+    opaque_selections: @[|policy_sections_render|::OpaqueSelectionRow],
+    opaque_demands: @[|policy_sections_render|::OpaqueDemandRow],
+    carried_types: @[|policy_baseline_render|::CarriedTypeDependencyRow],
+    boundary_demands: @[|policy_baseline_render|::BoundaryDemandRow],
+    boundary_realizations: @[|policy_baseline_render|::BoundaryRealizationRow],
     display_entries: @[|prep|::PackageDisplayEntry],
     pool: @[u8]
 )
-    reaches none {
-    |pbr|::render_policy_baseline(
-        out,
+    reaches none
+{
+    |policy_baseline_render|::render_policy_baseline(
+        output,
         buffer,
         header,
         type_aliases,
@@ -328,7 +353,7 @@ public machine inspect_render_policy_baseline(
         domain_callers,
         domain_observations,
         domain_atoms,
-        domain_atom_args,
+        domain_atom_arguments,
         domain_uses,
         constants,
         callables,
@@ -375,7 +400,8 @@ public machine inspect_select_targets_into(
     out_targets: @mutable [|ipkg|::TargetIdentityEntry]
 ) -> |ipkg|::SelectTargetsResult
     ensures result.count <= out_targets.length
-    reaches none {
+    reaches none
+{
     |ipkg|::select_inspection_targets_into(requested, has_accepted_lock, accepted_targets, has_host_target, host_target, pool, out_targets)
 }
 
@@ -390,8 +416,8 @@ public machine inspect_begin_prepared_with_targets(
     has_accepted_lock: bool8,
     accepted_targets: @[|ipkg|::TargetIdentityEntry],
     has_accepted_root_source: bool8,
-    accepted_root_req: @|ipkg|::RootSourceRequestSummary,
-    project_root: |ren|::TextSpan,
+    accepted_root_request: @|ipkg|::RootSourceRequestSummary,
+    project_root: |rendering|::TextSpan,
     expected_context: @[u8; 32],
     has_host_target: bool8,
     host_target: |ipkg|::TargetIdentityEntry,
@@ -400,7 +426,8 @@ public machine inspect_begin_prepared_with_targets(
     targets_out: @mutable [|ipkg|::TargetIdentityEntry],
     header: @mutable |ipkg|::PreparedInspectionHeader
 ) -> |ipkg|::BeginInspectionResult
-    reaches none {
+    reaches none
+{
     |ipkg|::begin_prepared_inspection_with_targets(
         inspection_identity_token,
         details,
@@ -412,7 +439,7 @@ public machine inspect_begin_prepared_with_targets(
         has_accepted_lock,
         accepted_targets,
         has_accepted_root_source,
-        accepted_root_req,
+        accepted_root_request,
         project_root,
         expected_context,
         has_host_target,
@@ -428,21 +455,22 @@ public machine inspect_review_target_with_targets(
     header: @mutable |ipkg|::PreparedInspectionHeader,
     targets: @[|ipkg|::TargetIdentityEntry],
     review_in: @|ipkg|::TargetSourcesReviewInput,
-    report_input: |prr|::PackageInspectionReportInput,
-    packages: @[|prr|::GraphPackageNode],
-    edges: @[|prr|::GraphEdgeRow],
-    path_steps: @[|prr|::InspectionPathStep],
-    accepted_occurrences: @[|prr|::AcceptedOccurrenceRow],
-    historical_rows: @[|prr|::AcceptedHistoricalRow],
-    fresh_reviews: @[|prr|::FreshReviewOccurrenceRow],
-    stages: @[|prr|::PreparationStageRow],
-    reach_entries: @[|prr|::PreparationReachEntry],
-    settled_paths: @[|ren|::TextSpan],
+    report_input: |package_report_render|::PackageInspectionReportInput,
+    packages: @[|package_report_render|::GraphPackageNode],
+    edges: @[|package_report_render|::GraphEdgeRow],
+    path_steps: @[|package_report_render|::InspectionPathStep],
+    accepted_occurrences: @[|package_report_render|::AcceptedOccurrenceRow],
+    historical_rows: @[|package_report_render|::AcceptedHistoricalRow],
+    fresh_reviews: @[|package_report_render|::FreshReviewOccurrenceRow],
+    stages: @[|package_report_render|::PreparationStageRow],
+    reach_entries: @[|package_report_render|::PreparationReachEntry],
+    settled_paths: @[|rendering|::TextSpan],
     sealed_entries: @[|prep|::SealedOutputEntry],
     pool: @[u8],
-    report_buf: @mutable [u8]
+    report_buffer: @mutable [u8]
 ) -> |ipkg|::ReviewTargetResult
-    reaches none {
+    reaches none
+{
     |ipkg|::review_inspection_target_with_targets(
         header,
         targets,
@@ -459,7 +487,7 @@ public machine inspect_review_target_with_targets(
         settled_paths,
         sealed_entries,
         pool,
-        report_buf
+        report_buffer
     )
 }
 
@@ -469,18 +497,20 @@ public machine inspect_finish_header(
     has_after_lock: bool8,
     after_lock_digest: @[u8; 32]
 ) -> |ipkg|::PackageInspectionOutcome
-    reaches none {
+    reaches none
+{
     |ipkg|::finish_package_inspection_header(header, after_build_digest, has_after_lock, after_lock_digest)
 }
 
 public machine inspect_validate_resolved_sources_root(
     pool: @[u8],
-    resolved_root_req: @|ipkg|::RootSourceRequestSummary,
-    project_root: |ren|::TextSpan,
+    resolved_root_request: @|ipkg|::RootSourceRequestSummary,
+    project_root: |rendering|::TextSpan,
     expected_context: @[u8; 32]
 ) -> u8
-    reaches none {
-    |ipkg|::validate_resolved_sources_root(pool, resolved_root_req, project_root, expected_context)
+    reaches none
+{
+    |ipkg|::validate_resolved_sources_root(pool, resolved_root_request, project_root, expected_context)
 }
 
 // 1. package_change.omg
@@ -497,32 +527,32 @@ public machine inspect_render_reach_line(
     buffer: @mutable [u8],
     label: @[u8],
     present: bool8,
-    services: @[|ren|::TextSpan],
+    services: @[|rendering|::TextSpan],
     absent: @[u8],
     pool: @[u8]
 ) -> u8 {
-    |pol|::render_reach_line(bo, buffer, label, present, services, absent, pool)
+    |policy_rendering|::render_reach_line(bo, buffer, label, present, services, absent, pool)
 }
 
 // 3. restricted_build_grants.omg
 public machine inspect_admits_across_deployments(
     phase_admits: bool8,
-    deployments: @[|rbg|::DeploymentGrantSlice],
-    accepted_rows: @[|ren|::TextSpan],
+    deployments: @[|restricted_build_grants|::DeploymentGrantSlice],
+    accepted_rows: @[|rendering|::TextSpan],
     pool: @[u8],
     requested_meaning: @[u8]
 ) -> bool8 {
-    |rbg|::admits_across_deployments(phase_admits, deployments, accepted_rows, pool, requested_meaning)
+    |restricted_build_grants|::admits_across_deployments(phase_admits, deployments, accepted_rows, pool, requested_meaning)
 }
 
 // 4. source_report.omg
 public machine inspect_render_source_inspection(
-    writer: @mutable |ren|::TextWriter,
-    out: @mutable [u8],
+    writer: @mutable |rendering|::TextWriter,
+    output_bytes: @mutable [u8],
     summary: @|srep|::SourceInspectionSummary,
     pool: @[u8]
 ) -> u8 {
-    |srep|::render_source_inspection(writer, out, summary, pool)
+    |srep|::render_source_inspection(writer, output_bytes, summary, pool)
 }
 
 // 5. source_request.omg

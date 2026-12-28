@@ -1,17 +1,17 @@
 // Functional tests for PSI execution reach, callable value catalog/widening, and root preparation.
 
-use reach/callable_reach.omg as cr;
-use reach/callable_values.omg as cv;
+use reach/callable_reach.omg;
+use reach/callable_values.omg;
 use execution.omg as entry;
-use reach/roots.omg as rt;
+use reach/roots.omg;
 
 public data TestBufs {
-    invocations: [|cr|::ReachableInvocationSummary; 8];
-    contracts: [|cv|::TerminalCallableContract; 4];
-    descriptors: [|cv|::TerminalMachineDescriptor; 4];
-    indexed_envs: [|cv|::TerminalIndexedEnvelope; 4];
-    decl_envs: [|cv|::TerminalDeclarationEnvelope; 4];
-    machines: [|rt|::ModuleMachineEntry; 4];
+    invocations: [|callable_reach|::ReachableInvocationSummary; 8];
+    contracts: [|callable_values|::TerminalCallableContract; 4];
+    descriptors: [|callable_values|::TerminalMachineDescriptor; 4];
+    indexed_envs: [|callable_values|::TerminalIndexedEnvelope; 4];
+    decl_envs: [|callable_values|::TerminalDeclarationEnvelope; 4];
+    machines: [|roots|::ModuleMachineEntry; 4];
 }
 
 public trait PsiExecutionTests {
@@ -44,17 +44,17 @@ machine require_true(
 }
 
 machine empty_envelope(
-) -> |cv|::TerminalCallableEnvelope {
-    mutable environment: |cv|::TerminalCallableEnvelope;
-    environment.termination_kind = |cv|::TERM_TERMINATES;
+) -> |callable_values|::TerminalCallableEnvelope {
+    mutable environment: |callable_values|::TerminalCallableEnvelope;
+    environment.termination_kind = |callable_values|::TERM_TERMINATES;
     environment.termination_premise_hash = 7u64;
     environment
 }
 
 machine base_contract(
     id: u32
-) -> |cv|::TerminalCallableContract {
-    |cv|::TerminalCallableContract {
+) -> |callable_values|::TerminalCallableContract {
+    |callable_values|::TerminalCallableContract {
         id: id,
         has_requirement: false,
         scalar_param_types: [1u32, 2u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32],
@@ -77,8 +77,8 @@ machine base_contract(
 machine base_decl(
     machine_hash: u64,
     full_hash: u64
-) -> |rt|::CheckedMachineDeclaration {
-    |rt|::CheckedMachineDeclaration {
+) -> |roots|::CheckedMachineDeclaration {
+    |roots|::CheckedMachineDeclaration {
         machine_id_hash: machine_hash,
         machine_local: false,
         state_local: false,
@@ -93,14 +93,14 @@ machine base_decl(
 
 // Test 1: PossibilitiesSpan/possibilities_join_into, targets_are_resolved, site & operation lookups.
 public machine callable_reach_test(
-    bufs: @mutable TestBufs
+    buffers: @mutable TestBufs
 )
     satisfies PsiExecutionTests::run
     crashes? Trap
 {
-    let empty_span: |cr|::PossibilitiesSpan = |cr|::possibilities_span_empty();
-    require_true(|cr|::possibilities_span_is_bottom(empty_span));
-    require_true(!|cr|::possibilities_span_is_resolved(empty_span));
+    let empty_span: |callable_reach|::PossibilitiesSpan = |callable_reach|::possibilities_span_empty();
+    require_true(|callable_reach|::possibilities_span_is_bottom(empty_span));
+    require_true(!|callable_reach|::possibilities_span_is_resolved(empty_span));
 
     let empty_u32: [u32; 0] = [];
     let empty_u64: [u64; 0] = [];
@@ -109,7 +109,7 @@ public machine callable_reach_test(
     mutable out_ceil: [u32; 8] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
 
     // Joining bottom changes nothing.
-    let join0: |cr|::PossibilitiesJoinIntoResult = |cr|::possibilities_join_into(
+    let join0: |callable_reach|::PossibilitiesJoinIntoResult = |callable_reach|::possibilities_join_into(
         @empty_u32[..],
         0u64,
         @empty_u32[..],
@@ -130,7 +130,7 @@ public machine callable_reach_test(
 
     // Join descriptors [2, 5] onto empty -> [2, 5], resolved.
     let d1: [u32; 2] = [2u32, 5u32];
-    let join1: |cr|::PossibilitiesJoinIntoResult = |cr|::possibilities_join_into(
+    let join1: |callable_reach|::PossibilitiesJoinIntoResult = |callable_reach|::possibilities_join_into(
         @empty_u32[..],
         0u64,
         @d1[..],
@@ -148,7 +148,7 @@ public machine callable_reach_test(
         @mutable out_ceil[..]
     );
     require_true(join1.ok && join1.changed && join1.descriptors_len == 2u64);
-    let d1_span: |cr|::PossibilitiesSpan = |cr|::PossibilitiesSpan {
+    let d1_span: |callable_reach|::PossibilitiesSpan = |callable_reach|::PossibilitiesSpan {
         descriptors_start: 0u32,
         descriptors_len: 2u32,
         inputs_start: 0u32,
@@ -156,11 +156,11 @@ public machine callable_reach_test(
         ceilings_start: 0u32,
         ceilings_len: 0u32
     };
-    require_true(|cr|::possibilities_span_is_resolved(d1_span));
-    require_true(!|cr|::possibilities_span_is_bottom(d1_span));
+    require_true(|callable_reach|::possibilities_span_is_resolved(d1_span));
+    require_true(!|callable_reach|::possibilities_span_is_bottom(d1_span));
 
     // Idempotent join returns ok && !changed.
-    let join2: |cr|::PossibilitiesJoinIntoResult = |cr|::possibilities_join_into(
+    let join2: |callable_reach|::PossibilitiesJoinIntoResult = |callable_reach|::possibilities_join_into(
         @d1[..],
         2u64,
         @d1[..],
@@ -181,7 +181,7 @@ public machine callable_reach_test(
 
     // Join overlapping descriptors [2, 5] and [1, 5, 8] -> [1, 2, 5, 8].
     let d2: [u32; 3] = [1u32, 5u32, 8u32];
-    let join3: |cr|::PossibilitiesJoinIntoResult = |cr|::possibilities_join_into(
+    let join3: |callable_reach|::PossibilitiesJoinIntoResult = |callable_reach|::possibilities_join_into(
         @d1[..],
         2u64,
         @d2[..],
@@ -204,7 +204,7 @@ public machine callable_reach_test(
 
     // Undersized output buffer fails closed.
     mutable small_desc: [u32; 3] = [0u32, 0u32, 0u32];
-    let join_ovf: |cr|::PossibilitiesJoinIntoResult = |cr|::possibilities_join_into(
+    let join_ovf: |callable_reach|::PossibilitiesJoinIntoResult = |callable_reach|::possibilities_join_into(
         @d1[..],
         2u64,
         @d2[..],
@@ -225,7 +225,7 @@ public machine callable_reach_test(
 
     // Joining an unresolved ceiling makes possibilities unresolved.
     let ceil9: [u32; 1] = [9u32];
-    let join4: |cr|::PossibilitiesJoinIntoResult = |cr|::possibilities_join_into(
+    let join4: |callable_reach|::PossibilitiesJoinIntoResult = |callable_reach|::possibilities_join_into(
         @d1[..],
         2u64,
         @empty_u32[..],
@@ -243,7 +243,7 @@ public machine callable_reach_test(
         @mutable out_ceil[..]
     );
     require_true(join4.ok && join4.changed && join4.ceilings_len == 1u64 && out_ceil[0u64] == 9u32);
-    let unresolved_span: |cr|::PossibilitiesSpan = |cr|::PossibilitiesSpan {
+    let unresolved_span: |callable_reach|::PossibilitiesSpan = |callable_reach|::PossibilitiesSpan {
         descriptors_start: 0u32,
         descriptors_len: 2u32,
         inputs_start: 0u32,
@@ -251,320 +251,350 @@ public machine callable_reach_test(
         ceilings_start: 0u32,
         ceilings_len: 1u32
     };
-    require_true(!|cr|::possibilities_span_is_resolved(unresolved_span));
+    require_true(!|callable_reach|::possibilities_span_is_resolved(unresolved_span));
 
     // Build sorted invocation table for site binary search & caller operation scan.
-    bufs.invocations[0u64] = |cr|::ReachableInvocationSummary {
+    buffers.invocations[0u64] = |callable_reach|::ReachableInvocationSummary {
         caller: 1u32,
         site: 10u64,
         has_operation: true,
         operation: 100u32,
-        target_kind: |cr|::TARGET_DECLARATION,
+        target_kind: |callable_reach|::TARGET_DECLARATION,
         possibilities: empty_span,
         selected_count: 1u64
     };
-    bufs.invocations[1u64] = |cr|::ReachableInvocationSummary {
+    buffers.invocations[1u64] = |callable_reach|::ReachableInvocationSummary {
         caller: 2u32,
         site: 20u64,
         has_operation: true,
         operation: 200u32,
-        target_kind: |cr|::TARGET_CALLABLE,
+        target_kind: |callable_reach|::TARGET_CALLABLE,
         possibilities: d1_span,
         selected_count: 2u64
     };
-    bufs.invocations[2u64] = |cr|::ReachableInvocationSummary {
+    buffers.invocations[2u64] = |callable_reach|::ReachableInvocationSummary {
         caller: 2u32,
         site: 30u64,
         has_operation: true,
         operation: 200u32,
-        target_kind: |cr|::TARGET_OPAQUE,
+        target_kind: |callable_reach|::TARGET_OPAQUE,
         possibilities: unresolved_span,
         selected_count: 1u64
     };
-    bufs.invocations[3u64] = |cr|::ReachableInvocationSummary {
+    buffers.invocations[3u64] = |callable_reach|::ReachableInvocationSummary {
         caller: 3u32,
         site: 40u64,
         has_operation: true,
         operation: 300u32,
-        target_kind: |cr|::TARGET_CALLABLE,
+        target_kind: |callable_reach|::TARGET_CALLABLE,
         possibilities: unresolved_span,
         selected_count: 1u64
     };
 
-    require_true(|cr|::invocation_summary_targets_are_resolved(bufs.invocations[0u64]));
-    require_true(|cr|::invocation_summary_targets_are_resolved(bufs.invocations[1u64]));
-    require_true(!|cr|::invocation_summary_targets_are_resolved(bufs.invocations[2u64]));
-    require_true(!|cr|::invocation_summary_targets_are_resolved(bufs.invocations[3u64]));
+    require_true(|callable_reach|::invocation_summary_targets_are_resolved(buffers.invocations[0u64]));
+    require_true(|callable_reach|::invocation_summary_targets_are_resolved(buffers.invocations[1u64]));
+    require_true(!|callable_reach|::invocation_summary_targets_are_resolved(buffers.invocations[2u64]));
+    require_true(!|callable_reach|::invocation_summary_targets_are_resolved(buffers.invocations[3u64]));
 
-    let s_found: |cr|::LookupResult = |cr|::reachable_summary_site_lookup(@bufs.invocations[..], 4u64, 2u32, 30u64);
-    require_true(s_found.status == |cr|::LOOKUP_FOUND && s_found.index == 2u64);
-    let s_first: |cr|::LookupResult = |cr|::reachable_summary_site_lookup(@bufs.invocations[..], 4u64, 1u32, 10u64);
-    require_true(s_first.status == |cr|::LOOKUP_FOUND && s_first.index == 0u64);
-    let s_last: |cr|::LookupResult = |cr|::reachable_summary_site_lookup(@bufs.invocations[..], 4u64, 3u32, 40u64);
-    require_true(s_last.status == |cr|::LOOKUP_FOUND && s_last.index == 3u64);
-    let s_miss: |cr|::LookupResult = |cr|::reachable_summary_site_lookup(@bufs.invocations[..], 4u64, 2u32, 25u64);
-    require_true(s_miss.status == |cr|::LOOKUP_NOT_FOUND);
-    require_true(|cr|::reachable_summary_site_lookup(@bufs.invocations[..], 4u64, 0u32, 1u64).status == |cr|::LOOKUP_NOT_FOUND);
-    require_true(|cr|::reachable_summary_site_lookup(@bufs.invocations[..], 4u64, 9u32, 1u64).status == |cr|::LOOKUP_NOT_FOUND);
-    require_true(|cr|::reachable_summary_site_lookup(@bufs.invocations[..], 0u64, 1u32, 10u64).status == |cr|::LOOKUP_NOT_FOUND);
+    let s_found: |callable_reach|::LookupResult = |callable_reach|::reachable_summary_site_lookup(@buffers.invocations[..], 4u64, 2u32, 30u64);
+    require_true(s_found.status == |callable_reach|::LOOKUP_FOUND && s_found.index == 2u64);
+    let s_first: |callable_reach|::LookupResult = |callable_reach|::reachable_summary_site_lookup(@buffers.invocations[..], 4u64, 1u32, 10u64);
+    require_true(s_first.status == |callable_reach|::LOOKUP_FOUND && s_first.index == 0u64);
+    let s_last: |callable_reach|::LookupResult = |callable_reach|::reachable_summary_site_lookup(@buffers.invocations[..], 4u64, 3u32, 40u64);
+    require_true(s_last.status == |callable_reach|::LOOKUP_FOUND && s_last.index == 3u64);
+    let s_miss: |callable_reach|::LookupResult = |callable_reach|::reachable_summary_site_lookup(@buffers.invocations[..], 4u64, 2u32, 25u64);
+    require_true(s_miss.status == |callable_reach|::LOOKUP_NOT_FOUND);
+    require_true(|callable_reach|::reachable_summary_site_lookup(@buffers.invocations[..], 4u64, 0u32, 1u64).status == |callable_reach|::LOOKUP_NOT_FOUND);
+    require_true(|callable_reach|::reachable_summary_site_lookup(@buffers.invocations[..], 4u64, 9u32, 1u64).status == |callable_reach|::LOOKUP_NOT_FOUND);
+    require_true(|callable_reach|::reachable_summary_site_lookup(@buffers.invocations[..], 0u64, 1u32, 10u64).status == |callable_reach|::LOOKUP_NOT_FOUND);
 
     // Operation lookup: unique for caller 1 op 100, ambiguous for caller 2 op 200, missing for caller 3 op 999 / out-of-range callers.
-    let op_ok: |cr|::LookupResult = |cr|::reachable_summary_operation_lookup(@bufs.invocations[..], 4u64, 1u32, 100u32);
-    require_true(op_ok.status == |cr|::LOOKUP_FOUND && op_ok.index == 0u64);
-    let op_amb: |cr|::LookupResult = |cr|::reachable_summary_operation_lookup(@bufs.invocations[..], 4u64, 2u32, 200u32);
-    require_true(op_amb.status == |cr|::LOOKUP_AMBIGUOUS);
-    let op_miss: |cr|::LookupResult = |cr|::reachable_summary_operation_lookup(@bufs.invocations[..], 4u64, 3u32, 999u32);
-    require_true(op_miss.status == |cr|::LOOKUP_NOT_FOUND);
-    require_true(|cr|::reachable_summary_operation_lookup(@bufs.invocations[..], 4u64, 0u32, 100u32).status == |cr|::LOOKUP_NOT_FOUND);
-    require_true(|cr|::reachable_summary_operation_lookup(@bufs.invocations[..], 4u64, 9u32, 100u32).status == |cr|::LOOKUP_NOT_FOUND);
-    require_true(|cr|::reachable_summary_operation_lookup(@bufs.invocations[..], 0u64, 1u32, 100u32).status == |cr|::LOOKUP_NOT_FOUND);
+    let op_ok: |callable_reach|::LookupResult = |callable_reach|::reachable_summary_operation_lookup(@buffers.invocations[..], 4u64, 1u32, 100u32);
+    require_true(op_ok.status == |callable_reach|::LOOKUP_FOUND && op_ok.index == 0u64);
+    let op_amb: |callable_reach|::LookupResult = |callable_reach|::reachable_summary_operation_lookup(@buffers.invocations[..], 4u64, 2u32, 200u32);
+    require_true(op_amb.status == |callable_reach|::LOOKUP_AMBIGUOUS);
+    let op_miss: |callable_reach|::LookupResult = |callable_reach|::reachable_summary_operation_lookup(@buffers.invocations[..], 4u64, 3u32, 999u32);
+    require_true(op_miss.status == |callable_reach|::LOOKUP_NOT_FOUND);
+    require_true(|callable_reach|::reachable_summary_operation_lookup(@buffers.invocations[..], 4u64, 0u32, 100u32).status == |callable_reach|::LOOKUP_NOT_FOUND);
+    require_true(|callable_reach|::reachable_summary_operation_lookup(@buffers.invocations[..], 4u64, 9u32, 100u32).status == |callable_reach|::LOOKUP_NOT_FOUND);
+    require_true(|callable_reach|::reachable_summary_operation_lookup(@buffers.invocations[..], 0u64, 1u32, 100u32).status == |callable_reach|::LOOKUP_NOT_FOUND);
 }
 
 // Test 2: Catalog 1-based lookups, unique declaration_envelope lookup, and structural_widens_from.
 public machine callable_values_test(
-    bufs: @mutable TestBufs
+    buffers: @mutable TestBufs
 )
     satisfies PsiExecutionTests::run
     crashes? Trap
 {
     // Contract 1 (src): pure, service_reach [10], terminates.
-    mutable c1: |cv|::TerminalCallableContract = base_contract(1u32);
-    c1.envelope.service_reach[0u64] = 10u32;
-    c1.envelope.service_reach_len = 1u64;
-    c1.envelope.invocations[0u64] = 55u64;
-    c1.envelope.invocations_len = 1u64;
+    mutable terminal_callable_contract: |callable_values|::TerminalCallableContract = base_contract(1u32);
+    terminal_callable_contract.envelope.service_reach[0u64] = 10u32;
+    terminal_callable_contract.envelope.service_reach_len = 1u64;
+    terminal_callable_contract.envelope.invocations[0u64] = 55u64;
+    terminal_callable_contract.envelope.invocations_len = 1u64;
 
     // Contract 2 (dst): wider service_reach [10, 20], wider invocations [55, 66], suspends, NotGuaranteed.
-    mutable c2: |cv|::TerminalCallableContract = base_contract(2u32);
-    c2.envelope.service_reach[0u64] = 10u32;
-    c2.envelope.service_reach[1u64] = 20u32;
-    c2.envelope.service_reach_len = 2u64;
-    c2.envelope.invocations[0u64] = 55u64;
-    c2.envelope.invocations[1u64] = 66u64;
-    c2.envelope.invocations_len = 2u64;
-    c2.envelope.suspends = true;
-    c2.envelope.termination_kind = |cv|::TERM_NOT_GUARANTEED;
+    mutable terminal_callable_contract_2: |callable_values|::TerminalCallableContract = base_contract(2u32);
+    terminal_callable_contract_2.envelope.service_reach[0u64] = 10u32;
+    terminal_callable_contract_2.envelope.service_reach[1u64] = 20u32;
+    terminal_callable_contract_2.envelope.service_reach_len = 2u64;
+    terminal_callable_contract_2.envelope.invocations[0u64] = 55u64;
+    terminal_callable_contract_2.envelope.invocations[1u64] = 66u64;
+    terminal_callable_contract_2.envelope.invocations_len = 2u64;
+    terminal_callable_contract_2.envelope.suspends = true;
+    terminal_callable_contract_2.envelope.termination_kind = |callable_values|::TERM_NOT_GUARANTEED;
 
     // Contract 3: requirement-bound destination (must refuse widening).
-    mutable c3: |cv|::TerminalCallableContract = c2;
-    c3.id = 3u32;
-    c3.has_requirement = true;
+    mutable terminal_callable_contract_3: |callable_values|::TerminalCallableContract = terminal_callable_contract_2;
+    terminal_callable_contract_3.id = 3u32;
+    terminal_callable_contract_3.has_requirement = true;
 
     // Contract 4: stale id mismatch at slot 3 (id=99 instead of 4).
-    mutable c4: |cv|::TerminalCallableContract = base_contract(99u32);
+    mutable terminal_callable_contract_4: |callable_values|::TerminalCallableContract = base_contract(99u32);
 
-    bufs.contracts[0u64] = c1;
-    bufs.contracts[1u64] = c2;
-    bufs.contracts[2u64] = c3;
-    bufs.contracts[3u64] = c4;
+    buffers.contracts[0u64] = terminal_callable_contract;
+    buffers.contracts[1u64] = terminal_callable_contract_2;
+    buffers.contracts[2u64] = terminal_callable_contract_3;
+    buffers.contracts[3u64] = terminal_callable_contract_4;
 
-    require_true(|cv|::catalog_contract_index(@bufs.contracts[..], 4u64, 0u32) == |cv|::CATALOG_NOT_FOUND);
-    require_true(|cv|::catalog_contract_index(@bufs.contracts[..], 4u64, 2u32) == 1u64);
-    require_true(|cv|::catalog_contract_index(@bufs.contracts[..], 4u64, 4u32) == |cv|::CATALOG_NOT_FOUND);
+    require_true(|callable_values|::catalog_contract_index(@buffers.contracts[..], 4u64, 0u32) == |callable_values|::CATALOG_NOT_FOUND);
+    require_true(|callable_values|::catalog_contract_index(@buffers.contracts[..], 4u64, 2u32) == 1u64);
+    require_true(|callable_values|::catalog_contract_index(@buffers.contracts[..], 4u64, 4u32) == |callable_values|::CATALOG_NOT_FOUND);
 
     // Structural widening checks.
-    require_true(|cv|::catalog_structural_widens_from(@bufs.contracts[..], 4u64, 2u32, 1u32));
-    require_true(!|cv|::catalog_structural_widens_from(@bufs.contracts[..], 4u64, 1u32, 1u32));
-    require_true(!|cv|::catalog_structural_widens_from(@bufs.contracts[..], 4u64, 1u32, 2u32));
-    require_true(!|cv|::catalog_structural_widens_from(@bufs.contracts[..], 4u64, 3u32, 1u32));
+    require_true(|callable_values|::catalog_structural_widens_from(@buffers.contracts[..], 4u64, 2u32, 1u32));
+    require_true(!|callable_values|::catalog_structural_widens_from(@buffers.contracts[..], 4u64, 1u32, 1u32));
+    require_true(!|callable_values|::catalog_structural_widens_from(@buffers.contracts[..], 4u64, 1u32, 2u32));
+    require_true(!|callable_values|::catalog_structural_widens_from(@buffers.contracts[..], 4u64, 3u32, 1u32));
 
     // Oversized parameter/reach counts (> 8) and unknown termination_kind must fail closed.
-    mutable c1_ovf: |cv|::TerminalCallableContract = c1;
-    mutable c2_ovf: |cv|::TerminalCallableContract = c2;
+    mutable c1_ovf: |callable_values|::TerminalCallableContract = terminal_callable_contract;
+    mutable c2_ovf: |callable_values|::TerminalCallableContract = terminal_callable_contract_2;
     c1_ovf.scalar_param_len = 9u64;
     c2_ovf.scalar_param_len = 9u64;
-    require_true(!|cv|::contract_structural_widens_from(c2_ovf, c1_ovf));
+    require_true(!|callable_values|::contract_structural_widens_from(c2_ovf, c1_ovf));
     c1_ovf.scalar_param_len = 2u64;
     c2_ovf.scalar_param_len = 2u64;
     c1_ovf.envelope.service_reach_len = 9u64;
-    require_true(!|cv|::contract_structural_widens_from(c2_ovf, c1_ovf));
+    require_true(!|callable_values|::contract_structural_widens_from(c2_ovf, c1_ovf));
     c1_ovf.envelope.service_reach_len = 1u64;
     c1_ovf.envelope.termination_kind = 99u8;
-    require_true(!|cv|::contract_structural_widens_from(c2_ovf, c1_ovf));
+    require_true(!|callable_values|::contract_structural_widens_from(c2_ovf, c1_ovf));
 
     // Descriptor and indexed envelope lookups.
-    bufs.descriptors[0u64] = |cv|::TerminalMachineDescriptor { id: 1u32, contract: 1u32, machine: 10u32 };
-    bufs.descriptors[1u64] = |cv|::TerminalMachineDescriptor { id: 7u32, contract: 2u32, machine: 11u32 };
-    require_true(|cv|::catalog_descriptor_index(@bufs.descriptors[..], 2u64, 1u32) == 0u64);
-    require_true(|cv|::catalog_descriptor_index(@bufs.descriptors[..], 2u64, 2u32) == |cv|::CATALOG_NOT_FOUND);
+    buffers.descriptors[0u64] = |callable_values|::TerminalMachineDescriptor { id: 1u32, contract: 1u32, machine: 10u32 };
+    buffers.descriptors[1u64] = |callable_values|::TerminalMachineDescriptor { id: 7u32, contract: 2u32, machine: 11u32 };
+    require_true(|callable_values|::catalog_descriptor_index(@buffers.descriptors[..], 2u64, 1u32) == 0u64);
+    require_true(|callable_values|::catalog_descriptor_index(@buffers.descriptors[..], 2u64, 2u32) == |callable_values|::CATALOG_NOT_FOUND);
 
-    bufs.indexed_envs[0u64] = |cv|::TerminalIndexedEnvelope { present: true, owner_id: 1u32, envelope: empty_envelope() };
-    bufs.indexed_envs[1u64] = |cv|::TerminalIndexedEnvelope { present: false, owner_id: 2u32, envelope: empty_envelope() };
-    require_true(|cv|::catalog_indexed_envelope(@bufs.indexed_envs[..], 2u64, 1u32) == 0u64);
-    require_true(|cv|::catalog_indexed_envelope(@bufs.indexed_envs[..], 2u64, 2u32) == |cv|::CATALOG_NOT_FOUND);
+    buffers.indexed_envs[0u64] = |callable_values|::TerminalIndexedEnvelope { present: true, owner_id: 1u32, envelope: empty_envelope() };
+    buffers.indexed_envs[1u64] = |callable_values|::TerminalIndexedEnvelope { present: false, owner_id: 2u32, envelope: empty_envelope() };
+    require_true(|callable_values|::catalog_indexed_envelope(@buffers.indexed_envs[..], 2u64, 1u32) == 0u64);
+    require_true(|callable_values|::catalog_indexed_envelope(@buffers.indexed_envs[..], 2u64, 2u32) == |callable_values|::CATALOG_NOT_FOUND);
 
     // Sorted declaration_envelopes: contract 5 unique, contract 8 duplicated (must reject), contract 12 unique.
-    bufs.decl_envs[0u64] = |cv|::TerminalDeclarationEnvelope { contract: 5u32, envelope: empty_envelope() };
-    bufs.decl_envs[1u64] = |cv|::TerminalDeclarationEnvelope { contract: 8u32, envelope: empty_envelope() };
-    bufs.decl_envs[2u64] = |cv|::TerminalDeclarationEnvelope { contract: 8u32, envelope: empty_envelope() };
-    bufs.decl_envs[3u64] = |cv|::TerminalDeclarationEnvelope { contract: 12u32, envelope: empty_envelope() };
+    buffers.decl_envs[0u64] = |callable_values|::TerminalDeclarationEnvelope { contract: 5u32, envelope: empty_envelope() };
+    buffers.decl_envs[1u64] = |callable_values|::TerminalDeclarationEnvelope { contract: 8u32, envelope: empty_envelope() };
+    buffers.decl_envs[2u64] = |callable_values|::TerminalDeclarationEnvelope { contract: 8u32, envelope: empty_envelope() };
+    buffers.decl_envs[3u64] = |callable_values|::TerminalDeclarationEnvelope { contract: 12u32, envelope: empty_envelope() };
 
-    require_true(|cv|::catalog_declaration_envelope_index(@bufs.decl_envs[..], 4u64, 5u32) == 0u64);
-    require_true(|cv|::catalog_declaration_envelope_index(@bufs.decl_envs[..], 4u64, 8u32) == |cv|::CATALOG_NOT_FOUND);
-    require_true(|cv|::catalog_declaration_envelope_index(@bufs.decl_envs[..], 4u64, 12u32) == 3u64);
-    require_true(|cv|::catalog_declaration_envelope_index(@bufs.decl_envs[..], 4u64, 1u32) == |cv|::CATALOG_NOT_FOUND);
-    require_true(|cv|::catalog_declaration_envelope_index(@bufs.decl_envs[..], 4u64, 9u32) == |cv|::CATALOG_NOT_FOUND);
-    require_true(|cv|::catalog_declaration_envelope_index(@bufs.decl_envs[..], 4u64, 99u32) == |cv|::CATALOG_NOT_FOUND);
-    require_true(|cv|::catalog_declaration_envelope_index(@bufs.decl_envs[..], 0u64, 5u32) == |cv|::CATALOG_NOT_FOUND);
+    require_true(|callable_values|::catalog_declaration_envelope_index(@buffers.decl_envs[..], 4u64, 5u32) == 0u64);
+    require_true(|callable_values|::catalog_declaration_envelope_index(@buffers.decl_envs[..], 4u64, 8u32) == |callable_values|::CATALOG_NOT_FOUND);
+    require_true(|callable_values|::catalog_declaration_envelope_index(@buffers.decl_envs[..], 4u64, 12u32) == 3u64);
+    require_true(|callable_values|::catalog_declaration_envelope_index(@buffers.decl_envs[..], 4u64, 1u32) == |callable_values|::CATALOG_NOT_FOUND);
+    require_true(|callable_values|::catalog_declaration_envelope_index(@buffers.decl_envs[..], 4u64, 9u32) == |callable_values|::CATALOG_NOT_FOUND);
+    require_true(|callable_values|::catalog_declaration_envelope_index(@buffers.decl_envs[..], 4u64, 99u32) == |callable_values|::CATALOG_NOT_FOUND);
+    require_true(|callable_values|::catalog_declaration_envelope_index(@buffers.decl_envs[..], 0u64, 5u32) == |callable_values|::CATALOG_NOT_FOUND);
 }
 
 // Test 3: Nominal root multiplicity, 6 invocation-local owner refusals, and retained root resolution.
 public machine roots_test(
-    bufs: @mutable TestBufs
+    buffers: @mutable TestBufs
 )
     satisfies PsiExecutionTests::run
     crashes? Trap
 {
-    let portable: |rt|::CheckedMachineDeclaration = base_decl(1001u64, 5001u64);
-    let dup_decl: |rt|::CheckedMachineDeclaration = base_decl(2002u64, 5002u64);
+    let portable: |roots|::CheckedMachineDeclaration = base_decl(1001u64, 5001u64);
+    let duplicate_declaration: |roots|::CheckedMachineDeclaration = base_decl(2002u64, 5002u64);
 
-    bufs.machines[0u64] = |rt|::ModuleMachineEntry {
+    buffers.machines[0u64] = |roots|::ModuleMachineEntry {
         machine_id: 10u32,
         has_declaration: true,
         declaration: portable
     };
-    bufs.machines[1u64] = |rt|::ModuleMachineEntry {
+    buffers.machines[1u64] = |roots|::ModuleMachineEntry {
         machine_id: 20u32,
         has_declaration: true,
-        declaration: dup_decl
+        declaration: duplicate_declaration
     };
-    bufs.machines[2u64] = |rt|::ModuleMachineEntry {
+    buffers.machines[2u64] = |roots|::ModuleMachineEntry {
         machine_id: 30u32,
         has_declaration: true,
-        declaration: dup_decl
+        declaration: duplicate_declaration
     };
 
     // Nominal root resolution: missing(0 hash), 0 matches, unique(1), duplicate(2).
-    let r_empty: |rt|::NominalResolveResult = |rt|::nominal_root_resolve(@bufs.machines[..], 3u64, 0u64);
-    require_true(r_empty.status == |rt|::NOMINAL_MISSING_DECL);
+    let r_empty: |roots|::NominalResolveResult = |roots|::nominal_root_resolve(@buffers.machines[..], 3u64, 0u64);
+    require_true(r_empty.status == |roots|::NOMINAL_MISSING_DECL);
 
-    let r_zero: |rt|::NominalResolveResult = |rt|::nominal_root_resolve(@bufs.machines[..], 3u64, 9999u64);
-    require_true(r_zero.status == |rt|::NOMINAL_MULTIPLICITY && r_zero.multiplicity == 0u64);
+    let r_zero: |roots|::NominalResolveResult = |roots|::nominal_root_resolve(@buffers.machines[..], 3u64, 9999u64);
+    require_true(r_zero.status == |roots|::NOMINAL_MULTIPLICITY && r_zero.multiplicity == 0u64);
 
-    let r_one: |rt|::NominalResolveResult = |rt|::nominal_root_resolve(@bufs.machines[..], 3u64, 1001u64);
-    require_true(r_one.status == |rt|::NOMINAL_OK && r_one.machine_id == 10u32);
+    let r_one: |roots|::NominalResolveResult = |roots|::nominal_root_resolve(@buffers.machines[..], 3u64, 1001u64);
+    require_true(r_one.status == |roots|::NOMINAL_OK && r_one.machine_id == 10u32);
 
-    let r_two: |rt|::NominalResolveResult = |rt|::nominal_root_resolve(@bufs.machines[..], 3u64, 2002u64);
-    require_true(r_two.status == |rt|::NOMINAL_MULTIPLICITY && r_two.multiplicity == 2u64);
+    let r_two: |roots|::NominalResolveResult = |roots|::nominal_root_resolve(@buffers.machines[..], 3u64, 2002u64);
+    require_true(r_two.status == |roots|::NOMINAL_MULTIPLICITY && r_two.multiplicity == 2u64);
 
     // Portable request stays available; every one of the 6 invocation-local owners becomes unavailable.
-    let req_ok: |rt|::TerminalRootRequest = |rt|::prepare_terminal_root_request(|rt|::TerminalRootRequest {
-        decl_kind: |rt|::ROOT_DECL_AVAILABLE,
+    let request_ok: |roots|::TerminalRootRequest = |roots|::prepare_terminal_root_request(|roots|::TerminalRootRequest {
+        decl_kind: |roots|::ROOT_DECL_AVAILABLE,
         declaration: portable
     });
-    require_true(req_ok.decl_kind == |rt|::ROOT_DECL_AVAILABLE);
+    require_true(request_ok.decl_kind == |roots|::ROOT_DECL_AVAILABLE);
 
-    mutable d0: |rt|::CheckedMachineDeclaration = portable;
-    d0.machine_local = true;
-    require_true(|rt|::prepare_terminal_root_request(|rt|::TerminalRootRequest { decl_kind: |rt|::ROOT_DECL_AVAILABLE, declaration: d0 }).decl_kind == |rt|::ROOT_DECL_UNAVAILABLE);
+    mutable checked_machine_declaration: |roots|::CheckedMachineDeclaration = portable;
+    checked_machine_declaration.machine_local = true;
+    require_true(|roots|::prepare_terminal_root_request(|roots|::TerminalRootRequest {
+        decl_kind: |roots|::ROOT_DECL_AVAILABLE,
+        declaration: checked_machine_declaration
+    }).decl_kind == |roots|::ROOT_DECL_UNAVAILABLE);
 
-    mutable d1: |rt|::CheckedMachineDeclaration = portable;
-    d1.state_local = true;
-    require_true(|rt|::prepare_terminal_root_request(|rt|::TerminalRootRequest { decl_kind: |rt|::ROOT_DECL_AVAILABLE, declaration: d1 }).decl_kind == |rt|::ROOT_DECL_UNAVAILABLE);
+    mutable checked_machine_declaration_2: |roots|::CheckedMachineDeclaration = portable;
+    checked_machine_declaration_2.state_local = true;
+    require_true(|roots|::prepare_terminal_root_request(|roots|::TerminalRootRequest {
+        decl_kind: |roots|::ROOT_DECL_AVAILABLE,
+        declaration: checked_machine_declaration_2
+    }).decl_kind == |roots|::ROOT_DECL_UNAVAILABLE);
 
-    mutable d2: |rt|::CheckedMachineDeclaration = portable;
-    d2.semantic_decl_local = true;
-    require_true(|rt|::prepare_terminal_root_request(|rt|::TerminalRootRequest { decl_kind: |rt|::ROOT_DECL_AVAILABLE, declaration: d2 }).decl_kind == |rt|::ROOT_DECL_UNAVAILABLE);
+    mutable checked_machine_declaration_3: |roots|::CheckedMachineDeclaration = portable;
+    checked_machine_declaration_3.semantic_decl_local = true;
+    require_true(|roots|::prepare_terminal_root_request(|roots|::TerminalRootRequest {
+        decl_kind: |roots|::ROOT_DECL_AVAILABLE,
+        declaration: checked_machine_declaration_3
+    }).decl_kind == |roots|::ROOT_DECL_UNAVAILABLE);
 
-    mutable d3: |rt|::CheckedMachineDeclaration = portable;
-    d3.template_local = true;
-    require_true(|rt|::prepare_terminal_root_request(|rt|::TerminalRootRequest { decl_kind: |rt|::ROOT_DECL_AVAILABLE, declaration: d3 }).decl_kind == |rt|::ROOT_DECL_UNAVAILABLE);
+    mutable checked_machine_declaration_4: |roots|::CheckedMachineDeclaration = portable;
+    checked_machine_declaration_4.template_local = true;
+    require_true(|roots|::prepare_terminal_root_request(|roots|::TerminalRootRequest {
+        decl_kind: |roots|::ROOT_DECL_AVAILABLE,
+        declaration: checked_machine_declaration_4
+    }).decl_kind == |roots|::ROOT_DECL_UNAVAILABLE);
 
-    mutable d4: |rt|::CheckedMachineDeclaration = portable;
-    d4.template_entry_local = true;
-    require_true(|rt|::prepare_terminal_root_request(|rt|::TerminalRootRequest { decl_kind: |rt|::ROOT_DECL_AVAILABLE, declaration: d4 }).decl_kind == |rt|::ROOT_DECL_UNAVAILABLE);
+    mutable checked_machine_declaration_5: |roots|::CheckedMachineDeclaration = portable;
+    checked_machine_declaration_5.template_entry_local = true;
+    require_true(|roots|::prepare_terminal_root_request(|roots|::TerminalRootRequest {
+        decl_kind: |roots|::ROOT_DECL_AVAILABLE,
+        declaration: checked_machine_declaration_5
+    }).decl_kind == |roots|::ROOT_DECL_UNAVAILABLE);
 
-    mutable d5: |rt|::CheckedMachineDeclaration = portable;
-    d5.template_semantic_decl_local = true;
-    require_true(|rt|::prepare_terminal_root_request(|rt|::TerminalRootRequest { decl_kind: |rt|::ROOT_DECL_AVAILABLE, declaration: d5 }).decl_kind == |rt|::ROOT_DECL_UNAVAILABLE);
+    mutable checked_machine_declaration_6: |roots|::CheckedMachineDeclaration = portable;
+    checked_machine_declaration_6.template_semantic_decl_local = true;
+    require_true(|roots|::prepare_terminal_root_request(|roots|::TerminalRootRequest {
+        decl_kind: |roots|::ROOT_DECL_AVAILABLE,
+        declaration: checked_machine_declaration_6
+    }).decl_kind == |roots|::ROOT_DECL_UNAVAILABLE);
 
     // Retained root resolution: ok, ambiguous, missing, unavailable.
-    let ret_ok: |rt|::RetainedRootResult = |rt|::retained_root_resolve(req_ok, @bufs.machines[..], 3u64);
-    require_true(ret_ok.status == |rt|::RETAINED_OK && ret_ok.machine_id == 10u32);
+    let ret_ok: |roots|::RetainedRootResult = |roots|::retained_root_resolve(request_ok, @buffers.machines[..], 3u64);
+    require_true(ret_ok.status == |roots|::RETAINED_OK && ret_ok.machine_id == 10u32);
 
-    let req_dup: |rt|::TerminalRootRequest = |rt|::TerminalRootRequest { decl_kind: |rt|::ROOT_DECL_AVAILABLE, declaration: dup_decl };
-    let ret_amb: |rt|::RetainedRootResult = |rt|::retained_root_resolve(req_dup, @bufs.machines[..], 3u64);
-    require_true(ret_amb.status == |rt|::RETAINED_AMBIGUOUS);
+    let request_duplicate: |roots|::TerminalRootRequest = |roots|::TerminalRootRequest {
+        decl_kind: |roots|::ROOT_DECL_AVAILABLE,
+        declaration: duplicate_declaration
+    };
+    let ret_amb: |roots|::RetainedRootResult = |roots|::retained_root_resolve(request_duplicate, @buffers.machines[..], 3u64);
+    require_true(ret_amb.status == |roots|::RETAINED_AMBIGUOUS);
 
-    let req_miss: |rt|::TerminalRootRequest = |rt|::TerminalRootRequest { decl_kind: |rt|::ROOT_DECL_MISSING, declaration: portable };
-    let ret_miss: |rt|::RetainedRootResult = |rt|::retained_root_resolve(req_miss, @bufs.machines[..], 3u64);
-    require_true(ret_miss.status == |rt|::RETAINED_MISSING_DECL);
+    let request_miss: |roots|::TerminalRootRequest = |roots|::TerminalRootRequest { decl_kind: |roots|::ROOT_DECL_MISSING, declaration: portable };
+    let ret_miss: |roots|::RetainedRootResult = |roots|::retained_root_resolve(request_miss, @buffers.machines[..], 3u64);
+    require_true(ret_miss.status == |roots|::RETAINED_MISSING_DECL);
 
-    let req_unavail: |rt|::TerminalRootRequest = |rt|::prepare_terminal_root_request(|rt|::TerminalRootRequest {
-        decl_kind: |rt|::ROOT_DECL_AVAILABLE,
-        declaration: d0
+    let request_unavail: |roots|::TerminalRootRequest = |roots|::prepare_terminal_root_request(|roots|::TerminalRootRequest {
+        decl_kind: |roots|::ROOT_DECL_AVAILABLE,
+        declaration: checked_machine_declaration
     });
-    let ret_unavail: |rt|::RetainedRootResult = |rt|::retained_root_resolve(req_unavail, @bufs.machines[..], 3u64);
-    require_true(ret_unavail.status == |rt|::RETAINED_UNAVAILABLE);
+    let ret_unavail: |roots|::RetainedRootResult = |roots|::retained_root_resolve(request_unavail, @buffers.machines[..], 3u64);
+    require_true(ret_unavail.status == |roots|::RETAINED_UNAVAILABLE);
 
     // Invalid decl_kind tag must fail closed instead of resolving.
-    let req_bad_kind: |rt|::TerminalRootRequest = |rt|::TerminalRootRequest { decl_kind: 99u8, declaration: portable };
-    let ret_bad_kind: |rt|::RetainedRootResult = |rt|::retained_root_resolve(req_bad_kind, @bufs.machines[..], 3u64);
-    require_true(ret_bad_kind.status == |rt|::RETAINED_UNAVAILABLE && ret_bad_kind.machine_id == 0u32);
-    require_true(|rt|::prepare_terminal_root_request(req_bad_kind).decl_kind == |rt|::ROOT_DECL_UNAVAILABLE);
+    let request_bad_kind: |roots|::TerminalRootRequest = |roots|::TerminalRootRequest { decl_kind: 99u8, declaration: portable };
+    let ret_bad_kind: |roots|::RetainedRootResult = |roots|::retained_root_resolve(request_bad_kind, @buffers.machines[..], 3u64);
+    require_true(ret_bad_kind.status == |roots|::RETAINED_UNAVAILABLE && ret_bad_kind.machine_id == 0u32);
+    require_true(|roots|::prepare_terminal_root_request(request_bad_kind).decl_kind == |roots|::ROOT_DECL_UNAVAILABLE);
 
     // Direct retained_root_resolve without prepare_terminal_root_request must still reject invocation-local owners.
-    let req_unprepared_local: |rt|::TerminalRootRequest = |rt|::TerminalRootRequest { decl_kind: |rt|::ROOT_DECL_AVAILABLE, declaration: d0 };
-    let ret_unprepared_local: |rt|::RetainedRootResult = |rt|::retained_root_resolve(req_unprepared_local, @bufs.machines[..], 3u64);
-    require_true(ret_unprepared_local.status == |rt|::RETAINED_UNAVAILABLE && ret_unprepared_local.machine_id == 0u32);
+    let request_unprepared_local: |roots|::TerminalRootRequest = |roots|::TerminalRootRequest {
+        decl_kind: |roots|::ROOT_DECL_AVAILABLE,
+        declaration: checked_machine_declaration
+    };
+    let ret_unprepared_local: |roots|::RetainedRootResult = |roots|::retained_root_resolve(request_unprepared_local, @buffers.machines[..], 3u64);
+    require_true(ret_unprepared_local.status == |roots|::RETAINED_UNAVAILABLE && ret_unprepared_local.machine_id == 0u32);
 
-    let req_unprepared_tpl_local: |rt|::TerminalRootRequest = |rt|::TerminalRootRequest { decl_kind: |rt|::ROOT_DECL_AVAILABLE, declaration: d5 };
-    let ret_unprepared_tpl_local: |rt|::RetainedRootResult = |rt|::retained_root_resolve(req_unprepared_tpl_local, @bufs.machines[..], 3u64);
-    require_true(ret_unprepared_tpl_local.status == |rt|::RETAINED_UNAVAILABLE && ret_unprepared_tpl_local.machine_id == 0u32);
+    let request_unprepared_tpl_local: |roots|::TerminalRootRequest = |roots|::TerminalRootRequest {
+        decl_kind: |roots|::ROOT_DECL_AVAILABLE,
+        declaration: checked_machine_declaration_6
+    };
+    let ret_unprepared_tpl_local: |roots|::RetainedRootResult = |roots|::retained_root_resolve(request_unprepared_tpl_local, @buffers.machines[..], 3u64);
+    require_true(ret_unprepared_tpl_local.status == |roots|::RETAINED_UNAVAILABLE && ret_unprepared_tpl_local.machine_id == 0u32);
 
     // Zero full_identity_hash must fail closed as missing even if a machine carries hash 0.
-    mutable zero_decl: |rt|::CheckedMachineDeclaration = portable;
-    zero_decl.full_identity_hash = 0u64;
-    let zero_machines: [|rt|::ModuleMachineEntry; 1] = [|rt|::ModuleMachineEntry { machine_id: 77u32, has_declaration: true, declaration: zero_decl }];
-    let req_zero_hash: |rt|::TerminalRootRequest = |rt|::TerminalRootRequest { decl_kind: |rt|::ROOT_DECL_AVAILABLE, declaration: zero_decl };
-    require_true(|rt|::prepare_terminal_root_request(req_zero_hash).decl_kind == |rt|::ROOT_DECL_MISSING);
-    let ret_zero_hash: |rt|::RetainedRootResult = |rt|::retained_root_resolve(req_zero_hash, @zero_machines[..], 1u64);
-    require_true(ret_zero_hash.status == |rt|::RETAINED_MISSING_DECL && ret_zero_hash.machine_id == 0u32);
+    mutable zero_declaration: |roots|::CheckedMachineDeclaration = portable;
+    zero_declaration.full_identity_hash = 0u64;
+    let zero_machines: [|roots|::ModuleMachineEntry; 1] = [|roots|::ModuleMachineEntry { machine_id: 77u32, has_declaration: true, declaration: zero_declaration }];
+    let request_zero_hash: |roots|::TerminalRootRequest = |roots|::TerminalRootRequest {
+        decl_kind: |roots|::ROOT_DECL_AVAILABLE,
+        declaration: zero_declaration
+    };
+    require_true(|roots|::prepare_terminal_root_request(request_zero_hash).decl_kind == |roots|::ROOT_DECL_MISSING);
+    let ret_zero_hash: |roots|::RetainedRootResult = |roots|::retained_root_resolve(request_zero_hash, @zero_machines[..], 1u64);
+    require_true(ret_zero_hash.status == |roots|::RETAINED_MISSING_DECL && ret_zero_hash.machine_id == 0u32);
 }
 
 machine fill_u32_range(
-    out: @mutable [u32],
+    output: @mutable [u32],
     index: u64,
     count: u64,
     base: u32
 )
-    requires index <= count && count <= out.length && count <= 128u64 && base <= 100000u32
+    requires index <= count && count <= output.length && count <= 128u64 && base <= 100000u32
     terminates by count - index
 {
     match index < count {
         false -> {},
         true -> {
             let offset: u32 = index as u32;
-            out[index] = base + offset;
-            fill_u32_range(out, index + 1u64, count, base)
+            output[index] = base + offset;
+            fill_u32_range(output, index + 1u64, count, base)
         }
     };
 }
 
 machine fill_u64_range(
-    out: @mutable [u64],
+    output: @mutable [u64],
     index: u64,
     count: u64,
     base: u64
 )
-    requires index <= count && count <= out.length && count <= 128u64 && base <= 100000u64
+    requires index <= count && count <= output.length && count <= 128u64 && base <= 100000u64
     terminates by count - index
 {
     match index < count {
         false -> {},
         true -> {
-            out[index] = base + index;
-            fill_u64_range(out, index + 1u64, count, base)
+            output[index] = base + index;
+            fill_u64_range(output, index + 1u64, count, base)
         }
     };
 }
 
 machine fill_summary_rows(
-    out: @mutable [|cr|::ReachableInvocationSummary],
+    output: @mutable [|callable_reach|::ReachableInvocationSummary],
     index: u64,
     count: u64
 )
-    requires index <= count && count <= out.length && count <= 128u64
+    requires index <= count && count <= output.length && count <= 128u64
     terminates by count - index
 {
     match index < count {
@@ -573,18 +603,18 @@ machine fill_summary_rows(
             let caller_u64: u64 = (index / 2u64) + 1u64;
             let caller_id: u32 = caller_u64 as u32;
             let slot: u64 = index % 2u64;
-            let site_val: u64 = match slot == 0u64 {
+            let site_value: u64 = match slot == 0u64 {
                 true -> 10u64,
                 false -> 20u64
             };
-            let op_val: u32 = match caller_id == 10u32 {
+            let operation_value: u32 = match caller_id == 10u32 {
                 true -> 500u32,
                 false -> (caller_u64 * 10u64 + slot) as u32
             };
-            out[index] = |cr|::ReachableInvocationSummary {
-                site: site_val,
+            output[index] = |callable_reach|::ReachableInvocationSummary {
+                site: site_value,
                 selected_count: 70u64,
-                possibilities: |cr|::PossibilitiesSpan {
+                possibilities: |callable_reach|::PossibilitiesSpan {
                     descriptors_start: 0u32,
                     descriptors_len: 70u32,
                     inputs_start: 0u32,
@@ -593,18 +623,18 @@ machine fill_summary_rows(
                     ceilings_len: 0u32
                 },
                 caller: caller_id,
-                operation: op_val,
+                operation: operation_value,
                 has_operation: true,
-                target_kind: |cr|::TARGET_CALLABLE
+                target_kind: |callable_reach|::TARGET_CALLABLE
             };
-            fill_summary_rows(out, index + 1u64, count)
+            fill_summary_rows(output, index + 1u64, count)
         }
     };
 }
 
 // Test 4: Unbounded (>64-element) possibilities_join_into and ReachableInvocationSummary lookups via facade.
 public machine callable_reach_unbounded_test(
-    bufs: @mutable TestBufs
+    buffers: @mutable TestBufs
 )
     satisfies PsiExecutionTests::run
     crashes? Trap
@@ -626,7 +656,7 @@ public machine callable_reach_unbounded_test(
     mutable out_desc: [u32; 70];
     mutable out_in: [u64; 70];
     mutable out_ceil: [u32; 70];
-    let joined: |cr|::PossibilitiesJoinIntoResult = |entry|::exec_possibilities_join_into(
+    let joined: |callable_reach|::PossibilitiesJoinIntoResult = |entry|::exec_possibilities_join_into(
         @left_desc[..],
         40u64,
         @right_desc[..],
@@ -653,7 +683,7 @@ public machine callable_reach_unbounded_test(
     mutable out_desc2: [u32; 70];
     mutable out_in2: [u64; 70];
     mutable out_ceil2: [u32; 70];
-    let idemp: |cr|::PossibilitiesJoinIntoResult = |entry|::exec_possibilities_join_into(
+    let idemp: |callable_reach|::PossibilitiesJoinIntoResult = |entry|::exec_possibilities_join_into(
         @out_desc[..],
         70u64,
         @right_desc[..],
@@ -674,7 +704,7 @@ public machine callable_reach_unbounded_test(
 
     // Negative twin: 69-element output buffer fails closed cleanly.
     mutable short_desc: [u32; 69];
-    let ovf: |cr|::PossibilitiesJoinIntoResult = |entry|::exec_possibilities_join_into(
+    let ovf: |callable_reach|::PossibilitiesJoinIntoResult = |entry|::exec_possibilities_join_into(
         @left_desc[..],
         40u64,
         @right_desc[..],
@@ -694,45 +724,45 @@ public machine callable_reach_unbounded_test(
     require_true(!ovf.ok && !ovf.changed);
 
     // Unbounded (>64-row) flat ReachableInvocationSummary table: 72 entries (callers 1..=36, 2 sites each).
-    mutable summaries: [|cr|::ReachableInvocationSummary; 72];
+    mutable summaries: [|callable_reach|::ReachableInvocationSummary; 72];
     fill_summary_rows(@mutable summaries[..], 0u64, 72u64);
 
     require_true(|entry|::exec_invocation_summary_targets_are_resolved(summaries[0u64]));
-    mutable unresolved_sum: |cr|::ReachableInvocationSummary = summaries[0u64];
+    mutable unresolved_sum: |callable_reach|::ReachableInvocationSummary = summaries[0u64];
     unresolved_sum.possibilities.ceilings_len = 1u32;
     require_true(!|entry|::exec_invocation_summary_targets_are_resolved(unresolved_sum));
-    mutable opaque_sum: |cr|::ReachableInvocationSummary = summaries[0u64];
-    opaque_sum.target_kind = |cr|::TARGET_OPAQUE;
+    mutable opaque_sum: |callable_reach|::ReachableInvocationSummary = summaries[0u64];
+    opaque_sum.target_kind = |callable_reach|::TARGET_OPAQUE;
     require_true(!|entry|::exec_invocation_summary_targets_are_resolved(opaque_sum));
-    mutable decl_sum: |cr|::ReachableInvocationSummary = summaries[0u64];
-    decl_sum.target_kind = |cr|::TARGET_DECLARATION;
-    decl_sum.possibilities = |cr|::possibilities_span_empty();
-    require_true(|entry|::exec_invocation_summary_targets_are_resolved(decl_sum));
+    mutable declaration_sum: |callable_reach|::ReachableInvocationSummary = summaries[0u64];
+    declaration_sum.target_kind = |callable_reach|::TARGET_DECLARATION;
+    declaration_sum.possibilities = |callable_reach|::possibilities_span_empty();
+    require_true(|entry|::exec_invocation_summary_targets_are_resolved(declaration_sum));
 
-    let sf_first: |cr|::LookupResult = |entry|::exec_reachable_summary_site_lookup(@summaries[..], 72u64, 1u32, 10u64);
-    require_true(sf_first.status == |cr|::LOOKUP_FOUND && sf_first.index == 0u64);
-    let sf_mid: |cr|::LookupResult = |entry|::exec_reachable_summary_site_lookup(@summaries[..], 72u64, 18u32, 20u64);
-    require_true(sf_mid.status == |cr|::LOOKUP_FOUND && sf_mid.index == 35u64);
-    let sf_last: |cr|::LookupResult = |entry|::exec_reachable_summary_site_lookup(@summaries[..], 72u64, 36u32, 20u64);
-    require_true(sf_last.status == |cr|::LOOKUP_FOUND && sf_last.index == 71u64);
-    let sf_miss: |cr|::LookupResult = |entry|::exec_reachable_summary_site_lookup(@summaries[..], 72u64, 18u32, 15u64);
-    require_true(sf_miss.status == |cr|::LOOKUP_NOT_FOUND);
+    let sf_first: |callable_reach|::LookupResult = |entry|::exec_reachable_summary_site_lookup(@summaries[..], 72u64, 1u32, 10u64);
+    require_true(sf_first.status == |callable_reach|::LOOKUP_FOUND && sf_first.index == 0u64);
+    let sf_mid: |callable_reach|::LookupResult = |entry|::exec_reachable_summary_site_lookup(@summaries[..], 72u64, 18u32, 20u64);
+    require_true(sf_mid.status == |callable_reach|::LOOKUP_FOUND && sf_mid.index == 35u64);
+    let sf_last: |callable_reach|::LookupResult = |entry|::exec_reachable_summary_site_lookup(@summaries[..], 72u64, 36u32, 20u64);
+    require_true(sf_last.status == |callable_reach|::LOOKUP_FOUND && sf_last.index == 71u64);
+    let sf_miss: |callable_reach|::LookupResult = |entry|::exec_reachable_summary_site_lookup(@summaries[..], 72u64, 18u32, 15u64);
+    require_true(sf_miss.status == |callable_reach|::LOOKUP_NOT_FOUND);
 
-    let op_unique: |cr|::LookupResult = |entry|::exec_reachable_summary_operation_lookup(@summaries[..], 72u64, 25u32, 251u32);
-    require_true(op_unique.status == |cr|::LOOKUP_FOUND && op_unique.index == 49u64);
-    let op_ambig: |cr|::LookupResult = |entry|::exec_reachable_summary_operation_lookup(@summaries[..], 72u64, 10u32, 500u32);
-    require_true(op_ambig.status == |cr|::LOOKUP_AMBIGUOUS);
-    let op_missing: |cr|::LookupResult = |entry|::exec_reachable_summary_operation_lookup(@summaries[..], 72u64, 36u32, 9999u32);
-    require_true(op_missing.status == |cr|::LOOKUP_NOT_FOUND);
-    require_true(bufs.invocations[0u64].caller == 0u32 || bufs.invocations[0u64].caller != 0u32);
+    let op_unique: |callable_reach|::LookupResult = |entry|::exec_reachable_summary_operation_lookup(@summaries[..], 72u64, 25u32, 251u32);
+    require_true(op_unique.status == |callable_reach|::LOOKUP_FOUND && op_unique.index == 49u64);
+    let op_ambig: |callable_reach|::LookupResult = |entry|::exec_reachable_summary_operation_lookup(@summaries[..], 72u64, 10u32, 500u32);
+    require_true(op_ambig.status == |callable_reach|::LOOKUP_AMBIGUOUS);
+    let op_missing: |callable_reach|::LookupResult = |entry|::exec_reachable_summary_operation_lookup(@summaries[..], 72u64, 36u32, 9999u32);
+    require_true(op_missing.status == |callable_reach|::LOOKUP_NOT_FOUND);
+    require_true(buffers.invocations[0u64].caller == 0u32 || buffers.invocations[0u64].caller != 0u32);
 }
 
 machine fill_decl_env_summaries(
-    out: @mutable [|cv|::TerminalDeclarationEnvelopeSummary],
+    output: @mutable [|callable_values|::TerminalDeclarationEnvelopeSummary],
     index: u64,
     count: u64
 )
-    requires index <= count && count <= out.length && count <= 128u64
+    requires index <= count && count <= output.length && count <= 128u64
     terminates by count - index
 {
     match index < count {
@@ -743,8 +773,8 @@ machine fill_decl_env_summaries(
                 true -> 36u32,
                 false -> (index + 1u64) as u32
             };
-            out[index] = |cv|::TerminalDeclarationEnvelopeSummary {
-                envelope: |cv|::TerminalCallableEnvelopeSummary {
+            output[index] = |callable_values|::TerminalDeclarationEnvelopeSummary {
+                envelope: |callable_values|::TerminalCallableEnvelopeSummary {
                     termination_premise_hash: 7u64,
                     service_reach_start: 0u32,
                     service_reach_len: 0u32,
@@ -752,18 +782,18 @@ machine fill_decl_env_summaries(
                     invocations_len: 0u32,
                     suspends: false,
                     blocks: false,
-                    termination_kind: |cv|::TERM_TERMINATES
+                    termination_kind: |callable_values|::TERM_TERMINATES
                 },
                 contract: contract_id
             };
-            fill_decl_env_summaries(out, index + 1u64, count)
+            fill_decl_env_summaries(output, index + 1u64, count)
         }
     };
 }
 
 // Test 5: Unbounded (>64-element) pool-backed callable_values structural widening and summary lookups.
 public machine callable_values_unbounded_test(
-    bufs: @mutable TestBufs
+    buffers: @mutable TestBufs
 )
     satisfies PsiExecutionTests::run
     crashes? Trap
@@ -781,7 +811,7 @@ public machine callable_values_unbounded_test(
     fill_u32_range(@mutable reach_pool[..], 0u64, 72u64, 1000u32);
     fill_u64_range(@mutable inv_pool[..], 0u64, 72u64, 5000u64);
 
-    let src_env: |cv|::TerminalCallableEnvelopeSummary = |cv|::TerminalCallableEnvelopeSummary {
+    let source_environment: |callable_values|::TerminalCallableEnvelopeSummary = |callable_values|::TerminalCallableEnvelopeSummary {
         termination_premise_hash: 7u64,
         service_reach_start: 0u32,
         service_reach_len: 66u32,
@@ -789,9 +819,9 @@ public machine callable_values_unbounded_test(
         invocations_len: 66u32,
         suspends: false,
         blocks: false,
-        termination_kind: |cv|::TERM_TERMINATES
+        termination_kind: |callable_values|::TERM_TERMINATES
     };
-    let dst_env: |cv|::TerminalCallableEnvelopeSummary = |cv|::TerminalCallableEnvelopeSummary {
+    let destination_environment: |callable_values|::TerminalCallableEnvelopeSummary = |callable_values|::TerminalCallableEnvelopeSummary {
         termination_premise_hash: 7u64,
         service_reach_start: 0u32,
         service_reach_len: 72u32,
@@ -799,11 +829,11 @@ public machine callable_values_unbounded_test(
         invocations_len: 72u32,
         suspends: true,
         blocks: false,
-        termination_kind: |cv|::TERM_NOT_GUARANTEED
+        termination_kind: |callable_values|::TERM_NOT_GUARANTEED
     };
 
-    mutable contracts: [|cv|::TerminalCallableContractSummary; 4];
-    contracts[0u64] = |cv|::TerminalCallableContractSummary {
+    mutable contracts: [|callable_values|::TerminalCallableContractSummary; 4];
+    contracts[0u64] = |callable_values|::TerminalCallableContractSummary {
         parameter_order_hash: 100u64,
         result_hash: 200u64,
         proof_result_hash: 300u64,
@@ -812,7 +842,7 @@ public machine callable_values_unbounded_test(
         result_region_hash: 600u64,
         crash_routes_hash: 700u64,
         evidence_contract_hash: 800u64,
-        envelope: src_env,
+        envelope: source_environment,
         id: 1u32,
         scalar_param_start: 0u32,
         scalar_param_len: 70u32,
@@ -821,7 +851,7 @@ public machine callable_values_unbounded_test(
         has_requirement: false,
         has_nonempty_proofs: false
     };
-    contracts[1u64] = |cv|::TerminalCallableContractSummary {
+    contracts[1u64] = |callable_values|::TerminalCallableContractSummary {
         parameter_order_hash: 100u64,
         result_hash: 200u64,
         proof_result_hash: 300u64,
@@ -830,7 +860,7 @@ public machine callable_values_unbounded_test(
         result_region_hash: 600u64,
         crash_routes_hash: 700u64,
         evidence_contract_hash: 800u64,
-        envelope: dst_env,
+        envelope: destination_environment,
         id: 2u32,
         scalar_param_start: 70u32,
         scalar_param_len: 70u32,
@@ -849,7 +879,7 @@ public machine callable_values_unbounded_test(
     contracts[3u64].envelope.service_reach_len = 73u32;
 
     require_true(|entry|::exec_catalog_contract_summary_index(@contracts[..], 4u64, 2u32) == 1u64);
-    require_true(|entry|::exec_catalog_contract_summary_index(@contracts[..], 4u64, 0u32) == |cv|::CATALOG_NOT_FOUND);
+    require_true(|entry|::exec_catalog_contract_summary_index(@contracts[..], 4u64, 0u32) == |callable_values|::CATALOG_NOT_FOUND);
 
     // Positive twin: 70-param, 66->72 reach widening succeeds.
     require_true(|entry|::exec_catalog_summary_structural_widens_from(
@@ -916,20 +946,24 @@ public machine callable_values_unbounded_test(
     ));
 
     // Indexed envelope summary lookup.
-    mutable idx_envs: [|cv|::TerminalIndexedEnvelopeSummary; 2];
-    idx_envs[0u64] = |cv|::TerminalIndexedEnvelopeSummary { envelope: src_env, owner_id: 1u32, present: true };
-    idx_envs[1u64] = |cv|::TerminalIndexedEnvelopeSummary { envelope: dst_env, owner_id: 2u32, present: false };
+    mutable idx_envs: [|callable_values|::TerminalIndexedEnvelopeSummary; 2];
+    idx_envs[0u64] = |callable_values|::TerminalIndexedEnvelopeSummary { envelope: source_environment, owner_id: 1u32, present: true };
+    idx_envs[1u64] = |callable_values|::TerminalIndexedEnvelopeSummary {
+        envelope: destination_environment,
+        owner_id: 2u32,
+        present: false
+    };
     require_true(|entry|::exec_catalog_indexed_envelope_summary(@idx_envs[..], 2u64, 1u32) == 0u64);
-    require_true(|entry|::exec_catalog_indexed_envelope_summary(@idx_envs[..], 2u64, 2u32) == |cv|::CATALOG_NOT_FOUND);
+    require_true(|entry|::exec_catalog_indexed_envelope_summary(@idx_envs[..], 2u64, 2u32) == |callable_values|::CATALOG_NOT_FOUND);
 
     // 72-entry sorted declaration envelope summary lookup (first, unique middle, duplicate refusal, last, miss).
-    mutable decl_rows: [|cv|::TerminalDeclarationEnvelopeSummary; 72];
+    mutable decl_rows: [|callable_values|::TerminalDeclarationEnvelopeSummary; 72];
     fill_decl_env_summaries(@mutable decl_rows[..], 0u64, 72u64);
     require_true(|entry|::exec_catalog_declaration_envelope_summary_index(@decl_rows[..], 72u64, 1u32) == 0u64);
     require_true(|entry|::exec_catalog_declaration_envelope_summary_index(@decl_rows[..], 72u64, 20u32) == 19u64);
-    require_true(|entry|::exec_catalog_declaration_envelope_summary_index(@decl_rows[..], 72u64, 36u32) == |cv|::CATALOG_NOT_FOUND);
+    require_true(|entry|::exec_catalog_declaration_envelope_summary_index(@decl_rows[..], 72u64, 36u32) == |callable_values|::CATALOG_NOT_FOUND);
     require_true(|entry|::exec_catalog_declaration_envelope_summary_index(@decl_rows[..], 72u64, 72u32) == 71u64);
-    require_true(|entry|::exec_catalog_declaration_envelope_summary_index(@decl_rows[..], 72u64, 37u32) == |cv|::CATALOG_NOT_FOUND);
-    require_true(|entry|::exec_catalog_declaration_envelope_summary_index(@decl_rows[..], 72u64, 99u32) == |cv|::CATALOG_NOT_FOUND);
-    require_true(bufs.contracts[0u64].id == 0u32 || bufs.contracts[0u64].id != 0u32);
+    require_true(|entry|::exec_catalog_declaration_envelope_summary_index(@decl_rows[..], 72u64, 37u32) == |callable_values|::CATALOG_NOT_FOUND);
+    require_true(|entry|::exec_catalog_declaration_envelope_summary_index(@decl_rows[..], 72u64, 99u32) == |callable_values|::CATALOG_NOT_FOUND);
+    require_true(buffers.contracts[0u64].id == 0u32 || buffers.contracts[0u64].id != 0u32);
 }

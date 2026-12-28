@@ -1,11 +1,11 @@
 // Unit & parity tests for `atomic.omg`, `instruction_forms.omg`, and `values.omg`.
 
-use atomic.omg as at;
-use calls/call_helpers.omg as ch;
-use calls/call_slots.omg as cs;
-use instructions/ieee_float_arithmetic.omg as fp;
+use atomic.omg;
+use calls/call_helpers.omg;
+use calls/call_slots.omg;
+use instructions/ieee_float_arithmetic.omg;
 use {native_machine_forms}/instruction_forms.omg as forms;
-use instructions/instruction_introspection.omg as ii;
+use instructions/instruction_introspection.omg;
 use values.omg as vals;
 use operations.omg as ops_ep;
 
@@ -25,8 +25,8 @@ public data OperationsTestFn = machine(bufs: @mutable OperationsTestBufs) crashe
 public machine with_operations_bufs<const Test: OperationsTestFn>()
     crashes? Trap
 {
-    mutable bufs: OperationsTestBufs;
-    Test(@mutable bufs);
+    mutable buffers: OperationsTestBufs;
+    Test(@mutable buffers);
 }
 
 machine require_true(
@@ -52,33 +52,33 @@ machine require_true(
 machine verify_all_atomic_forms(
     ord: u8
 )
-    requires ord <= |at|::ATOMIC_FORM_COUNT
+    requires ord <= |atomic|::ATOMIC_FORM_COUNT
     crashes? Trap
-    terminates by |at|::ATOMIC_FORM_COUNT - ord
+    terminates by |atomic|::ATOMIC_FORM_COUNT - ord
 {
-    match ord < |at|::ATOMIC_FORM_COUNT {
+    match ord < |atomic|::ATOMIC_FORM_COUNT {
         true -> {
-            let opt: |at|::OptionalAtomicForm = |at|::atomic_form_from_ordinal(ord);
+            let opt: |atomic|::OptionalAtomicForm = |atomic|::atomic_form_from_ordinal(ord);
             require_true(opt.present);
-            let field_value: |at|::AtomicForm = opt.form;
-            require_true(|at|::atomic_form_ordinal(field_value) == ord);
-            let pay: |at|::OptionalU8 = |at|::atomic_form_machine_payload(field_value);
+            let field_value: |atomic|::AtomicForm = opt.form;
+            require_true(|atomic|::atomic_form_ordinal(field_value) == ord);
+            let pay: |atomic|::OptionalU8 = |atomic|::atomic_form_machine_payload(field_value);
             match pay.present {
                 true -> {
-                    let rt: |at|::OptionalAtomicForm = |at|::atomic_form_from_once_payload(pay.value);
+                    let rt: |atomic|::OptionalAtomicForm = |atomic|::atomic_form_from_once_payload(pay.value);
                     require_true(rt.present && rt.form.operation == field_value.operation && rt.form.width == field_value.width);
-                    require_true(|at|::atomic_form_machine_tag(field_value) == |at|::ATOMIC_ONCE_FAMILY_TAG);
-                    let outc: |at|::OptionalU16 = |at|::atomic_form_outcome_operand(field_value);
+                    require_true(|atomic|::atomic_form_machine_tag(field_value) == |atomic|::ATOMIC_ONCE_FAMILY_TAG);
+                    let outc: |atomic|::OptionalU16 = |atomic|::atomic_form_outcome_operand(field_value);
                     require_true(outc.present && outc.value == 4u16);
                 },
                 _ -> {
-                    let tag: u8 = |at|::atomic_form_machine_tag(field_value);
-                    let rt: |at|::OptionalAtomicForm = |at|::atomic_form_from_machine_tag(tag);
+                    let tag: u8 = |atomic|::atomic_form_machine_tag(field_value);
+                    let rt: |atomic|::OptionalAtomicForm = |atomic|::atomic_form_from_machine_tag(tag);
                     require_true(rt.present && rt.form.operation == field_value.operation && rt.form.width == field_value.width);
-                    require_true(!|at|::atomic_form_outcome_operand(field_value).present);
+                    require_true(!|atomic|::atomic_form_outcome_operand(field_value).present);
                 }
             };
-            let expected_ops: u16 = match |at|::atomic_form_is_wide_cmpxchg(field_value) {
+            let expected_operand_count: u16 = match |atomic|::atomic_form_is_wide_cmpxchg(field_value) {
                 true -> 7u16,
                 _ ->
                     match field_value.operation {
@@ -89,8 +89,8 @@ machine verify_all_atomic_forms(
                         _ -> 3u16
                     }
             };
-            require_true(|at|::atomic_form_operand_count(field_value) == expected_ops);
-            require_true(|at|::atomic_form_observed_operand(field_value).present == (field_value.operation != |at|::ATOMIC_OP_STORE));
+            require_true(|atomic|::atomic_form_operand_count(field_value) == expected_operand_count);
+            require_true(|atomic|::atomic_form_observed_operand(field_value).present == (field_value.operation != |atomic|::ATOMIC_OP_STORE));
             verify_all_atomic_forms(ord + 1u8)
         },
         _ -> {}
@@ -104,60 +104,60 @@ public machine test_atomic_forms_and_width_bytes(
     crashes? Trap
 {
     bufs.dummy = 1u8;
-    require_true(|at|::atomic_width_bytes(|at|::ATOMIC_WIDTH_BITS8) == 1u8);
-    require_true(|at|::atomic_width_bytes(|at|::ATOMIC_WIDTH_BITS16) == 2u8);
-    require_true(|at|::atomic_width_bytes(|at|::ATOMIC_WIDTH_BITS32) == 4u8);
-    require_true(|at|::atomic_width_bytes(|at|::ATOMIC_WIDTH_BITS64) == 8u8);
-    require_true(|at|::atomic_width_bytes(|at|::ATOMIC_WIDTH_BITS128) == 16u8);
-    require_true(|at|::atomic_width_bytes(5u8) == 0u8);
-    require_true(|at|::atomic_width_from_bits(32u16).present);
-    let w128: |at|::OptionalU8 = |at|::atomic_width_from_bits(128u16);
-    require_true(w128.present && w128.value == |at|::ATOMIC_WIDTH_BITS128);
-    require_true(!|at|::atomic_width_from_bits(13u16).present);
+    require_true(|atomic|::atomic_width_bytes(|atomic|::ATOMIC_WIDTH_BITS8) == 1u8);
+    require_true(|atomic|::atomic_width_bytes(|atomic|::ATOMIC_WIDTH_BITS16) == 2u8);
+    require_true(|atomic|::atomic_width_bytes(|atomic|::ATOMIC_WIDTH_BITS32) == 4u8);
+    require_true(|atomic|::atomic_width_bytes(|atomic|::ATOMIC_WIDTH_BITS64) == 8u8);
+    require_true(|atomic|::atomic_width_bytes(|atomic|::ATOMIC_WIDTH_BITS128) == 16u8);
+    require_true(|atomic|::atomic_width_bytes(5u8) == 0u8);
+    require_true(|atomic|::atomic_width_from_bits(32u16).present);
+    let w128: |atomic|::OptionalU8 = |atomic|::atomic_width_from_bits(128u16);
+    require_true(w128.present && w128.value == |atomic|::ATOMIC_WIDTH_BITS128);
+    require_true(!|atomic|::atomic_width_from_bits(13u16).present);
     verify_all_atomic_forms(0u8);
 
     // Pin 128-bit WIDE_COMPARE_EXCHANGE (ordinal 40, tag 246, 5 inputs, 7 operands, outputs 5..7)
-    let wide: |at|::AtomicForm = |at|::AtomicForm {
-        operation: |at|::ATOMIC_OP_COMPARE_EXCHANGE,
-        width: |at|::ATOMIC_WIDTH_BITS128
+    let wide: |atomic|::AtomicForm = |atomic|::AtomicForm {
+        operation: |atomic|::ATOMIC_OP_COMPARE_EXCHANGE,
+        width: |atomic|::ATOMIC_WIDTH_BITS128
     };
-    require_true(|at|::atomic_form_ordinal(wide) == 40u8);
-    require_true(|at|::atomic_form_machine_tag(wide) == |at|::ATOMIC_WIDE_COMPARE_EXCHANGE_TAG);
-    require_true(|at|::atomic_form_input_count(wide) == 5u16);
-    require_true(|at|::atomic_form_operand_count(wide) == 7u16);
-    let wide_obs: |at|::OptionalU16 = |at|::atomic_form_observed_operand(wide);
+    require_true(|atomic|::atomic_form_ordinal(wide) == 40u8);
+    require_true(|atomic|::atomic_form_machine_tag(wide) == |atomic|::ATOMIC_WIDE_COMPARE_EXCHANGE_TAG);
+    require_true(|atomic|::atomic_form_input_count(wide) == 5u16);
+    require_true(|atomic|::atomic_form_operand_count(wide) == 7u16);
+    let wide_obs: |atomic|::OptionalU16 = |atomic|::atomic_form_observed_operand(wide);
     require_true(wide_obs.present && wide_obs.value == 5u16);
-    let wide_outs: |at|::OperandRange = |at|::atomic_form_output_operands(wide);
+    let wide_outs: |atomic|::OperandRange = |atomic|::atomic_form_output_operands(wide);
     require_true(wide_outs.start == 5u16 && wide_outs.end == 7u16);
 
     // Non-CompareExchange Bits128 and unknown ops/widths must fail closed
-    let bad_wide: |at|::AtomicForm = |at|::AtomicForm {
-        operation: |at|::ATOMIC_OP_LOAD,
-        width: |at|::ATOMIC_WIDTH_BITS128
+    let bad_wide: |atomic|::AtomicForm = |atomic|::AtomicForm {
+        operation: |atomic|::ATOMIC_OP_LOAD,
+        width: |atomic|::ATOMIC_WIDTH_BITS128
     };
-    require_true(!|at|::atomic_form_is_valid(bad_wide));
-    require_true(|at|::atomic_form_ordinal(bad_wide) == 255u8);
-    require_true(|at|::atomic_form_machine_tag(bad_wide) == 255u8);
-    require_true(|at|::atomic_form_operand_count(bad_wide) == 0u16);
-    require_true(!|at|::atomic_form_observed_operand(bad_wide).present);
+    require_true(!|atomic|::atomic_form_is_valid(bad_wide));
+    require_true(|atomic|::atomic_form_ordinal(bad_wide) == 255u8);
+    require_true(|atomic|::atomic_form_machine_tag(bad_wide) == 255u8);
+    require_true(|atomic|::atomic_form_operand_count(bad_wide) == 0u16);
+    require_true(!|atomic|::atomic_form_observed_operand(bad_wide).present);
 
-    let bad_once: |at|::AtomicForm = |at|::AtomicForm {
-        operation: |at|::ATOMIC_OP_COMPARE_EXCHANGE_ONCE,
-        width: |at|::ATOMIC_WIDTH_BITS128
+    let bad_once: |atomic|::AtomicForm = |atomic|::AtomicForm {
+        operation: |atomic|::ATOMIC_OP_COMPARE_EXCHANGE_ONCE,
+        width: |atomic|::ATOMIC_WIDTH_BITS128
     };
-    require_true(|at|::atomic_form_machine_tag(bad_once) == 255u8);
-    require_true(!|at|::atomic_form_outcome_operand(bad_once).present);
+    require_true(|atomic|::atomic_form_machine_tag(bad_once) == 255u8);
+    require_true(!|atomic|::atomic_form_outcome_operand(bad_once).present);
 
-    require_true(|at|::atomic_op_input_count(99u8) == 0u16);
-    require_true(!|at|::atomic_op_observes_resident(99u8));
-    require_true(!|at|::atomic_op_modifies_resident(99u8));
+    require_true(|atomic|::atomic_op_input_count(99u8) == 0u16);
+    require_true(!|atomic|::atomic_op_observes_resident(99u8));
+    require_true(!|atomic|::atomic_op_modifies_resident(99u8));
 
-    require_true(!|at|::atomic_form_from_ordinal(|at|::ATOMIC_FORM_COUNT).present);
-    require_true(!|at|::atomic_form_from_machine_tag(193u8).present);
-    require_true(!|at|::atomic_form_from_machine_tag(230u8).present);
-    require_true(|at|::atomic_op_retries_until_commit(|at|::ATOMIC_OP_FETCH_AND, |at|::ARCH_X86_64));
-    require_true(!|at|::atomic_op_retries_until_commit(|at|::ATOMIC_OP_FETCH_ADD, |at|::ARCH_X86_64));
-    require_true(|at|::atomic_op_retries_until_commit(|at|::ATOMIC_OP_FETCH_ADD, |at|::ARCH_AARCH64));
+    require_true(!|atomic|::atomic_form_from_ordinal(|atomic|::ATOMIC_FORM_COUNT).present);
+    require_true(!|atomic|::atomic_form_from_machine_tag(193u8).present);
+    require_true(!|atomic|::atomic_form_from_machine_tag(230u8).present);
+    require_true(|atomic|::atomic_op_retries_until_commit(|atomic|::ATOMIC_OP_FETCH_AND, |atomic|::ARCH_X86_64));
+    require_true(!|atomic|::atomic_op_retries_until_commit(|atomic|::ATOMIC_OP_FETCH_ADD, |atomic|::ARCH_X86_64));
+    require_true(|atomic|::atomic_op_retries_until_commit(|atomic|::ATOMIC_OP_FETCH_ADD, |atomic|::ARCH_AARCH64));
 }
 
 public machine test_instruction_forms_and_origin_encoding(
@@ -243,11 +243,11 @@ public machine test_wired_all_selected_operations_entrypoints(
     require_true(!|ops_ep|::ops_aarch64_logical_immediate_encoding(0u64).present);
 
     // 2. atomic
-    require_true(|ops_ep|::ops_atomic_width_bytes(|at|::ATOMIC_WIDTH_BITS64) == 8u8);
-    require_true(|ops_ep|::ops_atomic_width_bytes(|at|::ATOMIC_WIDTH_BITS8) == 1u8);
+    require_true(|ops_ep|::ops_atomic_width_bytes(|atomic|::ATOMIC_WIDTH_BITS64) == 8u8);
+    require_true(|ops_ep|::ops_atomic_width_bytes(|atomic|::ATOMIC_WIDTH_BITS8) == 1u8);
 
     // 3. call_slots
-    let slot_none: |cs|::LocalStorageSlotId = |cs|::LocalStorageSlotId {
+    let slot_none: |call_slots|::LocalStorageSlotId = |call_slots|::LocalStorageSlotId {
         tag: 255u8,
         primary_u64: 0u64,
         secondary_u64: 0u64,
@@ -256,7 +256,10 @@ public machine test_wired_all_selected_operations_entrypoints(
     require_true(!|ops_ep|::ops_local_slot_operation(slot_none).present);
 
     // 4. ieee_float_arithmetic
-    let bad_form: |fp|::IeeeFloatArithmeticForm = |fp|::IeeeFloatArithmeticForm { operation_ordinal: 255u8, format: 255u8 };
+    let bad_form: |ieee_float_arithmetic|::IeeeFloatArithmeticForm = |ieee_float_arithmetic|::IeeeFloatArithmeticForm {
+        operation_ordinal: 255u8,
+        format: 255u8
+    };
     require_true(!|ops_ep|::ops_ieee_float_form_is_valid(bad_form));
 
     // 5. instruction_forms
@@ -274,61 +277,62 @@ public machine test_wired_all_selected_operations_entrypoints(
     require_true(hit.present && hit.value == 42u32);
 
     // 7. call_helpers
-    require_true(|ops_ep|::ops_inline_path_is_empty(|ch|::inline_path_empty()));
-    require_true(!|ops_ep|::ops_inline_path_is_empty(|ch|::InlineCallPath { has_root: true, root: 0u32 }));
+    require_true(|ops_ep|::ops_inline_path_is_empty(|call_helpers|::inline_path_empty()));
+    require_true(!|ops_ep|::ops_inline_path_is_empty(|call_helpers|::InlineCallPath { has_root: true, root: 0u32 }));
 
     // 8. instruction_introspection
-    let jmp: |ii|::SelectedInstructionKindDesc = |ii|::SelectedInstructionKindDesc {
-        tag: |ii|::SIK_JUMP,
-        slot: |ii|::FrameStorageSlotId {
-            kind: |ii|::FRAME_SLOT_NONE,
+    let jmp: |instruction_introspection|::SelectedInstructionKindDesc = |instruction_introspection|::SelectedInstructionKindDesc {
+        tag: |instruction_introspection|::SIK_JUMP,
+        slot: |instruction_introspection|::FrameStorageSlotId {
+            kind: |instruction_introspection|::FRAME_SLOT_NONE,
             local_kind: 0u8,
             slot_index: 0u32,
             abi_stack_byte_offset: 0
         },
         byte_offset: 0u32,
         byte_size: 0u8,
-        image_ref_kind: |ii|::IMAGE_REF_OTHER,
+        image_ref_kind: |instruction_introspection|::IMAGE_REF_OTHER,
         ..
     };
-    let cpy: |ii|::SelectedInstructionKindDesc = |ii|::SelectedInstructionKindDesc {
-        tag: |ii|::SIK_COPY_I64,
-        slot: |ii|::FrameStorageSlotId {
-            kind: |ii|::FRAME_SLOT_NONE,
+    let cpy: |instruction_introspection|::SelectedInstructionKindDesc = |instruction_introspection|::SelectedInstructionKindDesc {
+        tag: |instruction_introspection|::SIK_COPY_I64,
+        slot: |instruction_introspection|::FrameStorageSlotId {
+            kind: |instruction_introspection|::FRAME_SLOT_NONE,
             local_kind: 0u8,
             slot_index: 0u32,
             abi_stack_byte_offset: 0
         },
         byte_offset: 0u32,
         byte_size: 0u8,
-        image_ref_kind: |ii|::IMAGE_REF_OTHER,
+        image_ref_kind: |instruction_introspection|::IMAGE_REF_OTHER,
         ..
     };
     require_true(|ops_ep|::ops_is_control_flow_terminator(jmp));
     require_true(!|ops_ep|::ops_is_control_flow_terminator(cpy));
 
     // #23059 parity: AccessorScalarAccess (MMIO) is a full hardware barrier, not an ordinary write.
-    let mmio_desc: |ii|::SelectedInstructionKindDesc = |ii|::SelectedInstructionKindDesc {
-        tag: |ii|::SIK_ACCESSOR_SCALAR_ACCESS,
-        slot: |ii|::FrameStorageSlotId {
-            kind: |ii|::FRAME_SLOT_NONE,
+    let mmio_descriptor: |instruction_introspection|::SelectedInstructionKindDesc = |instruction_introspection|::SelectedInstructionKindDesc {
+        tag: |instruction_introspection|::SIK_ACCESSOR_SCALAR_ACCESS,
+        slot: |instruction_introspection|::FrameStorageSlotId {
+            kind: |instruction_introspection|::FRAME_SLOT_NONE,
             local_kind: 0u8,
             slot_index: 0u32,
             abi_stack_byte_offset: 0
         },
         byte_offset: 0u32,
         byte_size: 4u8,
-        image_ref_kind: |ii|::IMAGE_REF_OTHER,
+        image_ref_kind: |instruction_introspection|::IMAGE_REF_OTHER,
         ..
     };
-    let mmio_eff: |ii|::InstructionEffect = |ii|::instruction_effect(mmio_desc);
-    require_true(mmio_eff.memory == |ii|::MEM_EFFECT_CALL_OR_BARRIER && mmio_eff.may_trap && mmio_eff.call_or_barrier && !mmio_eff.licm_hoistable
+    let mmio_eff: |instruction_introspection|::InstructionEffect = |instruction_introspection|::instruction_effect(mmio_descriptor);
+    require_true(mmio_eff.memory == |instruction_introspection|::MEM_EFFECT_CALL_OR_BARRIER && mmio_eff.may_trap && mmio_eff.call_or_barrier && !mmio_eff.licm_hoistable
         && !mmio_eff.if_convert_pure && !mmio_eff.pure_scalar_dce);
-    require_true(|ii|::is_external_effect_barrier_tag(|ii|::SIK_ACCESSOR_SCALAR_ACCESS));
-    require_true(|ii|::is_external_effect_barrier_tag(|ii|::SIK_PORT_WRITE));
-    require_true(|ii|::is_external_effect_barrier_tag(|ii|::SIK_REGISTER_ACCESS));
-    require_true(|ii|::is_external_effect_barrier_tag(|ii|::SIK_ATOMIC_FENCE));
-    require_true(|ii|::is_external_effect_barrier_tag(|ii|::SIK_ATOMIC_ACCESS));
-    require_true(|ii|::is_external_effect_barrier_tag(0u16) && |ii|::is_external_effect_barrier_tag(999u16));
-    require_true(!|ii|::is_external_effect_barrier_tag(|ii|::SIK_LOAD64) && !|ii|::is_external_effect_barrier_tag(|ii|::SIK_STORE) && !|ii|::is_external_effect_barrier_tag(|ii|::SIK_COPY_I64));
+    require_true(|instruction_introspection|::is_external_effect_barrier_tag(|instruction_introspection|::SIK_ACCESSOR_SCALAR_ACCESS));
+    require_true(|instruction_introspection|::is_external_effect_barrier_tag(|instruction_introspection|::SIK_PORT_WRITE));
+    require_true(|instruction_introspection|::is_external_effect_barrier_tag(|instruction_introspection|::SIK_REGISTER_ACCESS));
+    require_true(|instruction_introspection|::is_external_effect_barrier_tag(|instruction_introspection|::SIK_ATOMIC_FENCE));
+    require_true(|instruction_introspection|::is_external_effect_barrier_tag(|instruction_introspection|::SIK_ATOMIC_ACCESS));
+    require_true(|instruction_introspection|::is_external_effect_barrier_tag(0u16) && |instruction_introspection|::is_external_effect_barrier_tag(999u16));
+    require_true(!|instruction_introspection|::is_external_effect_barrier_tag(|instruction_introspection|::SIK_LOAD64) && !|instruction_introspection|::is_external_effect_barrier_tag(|instruction_introspection|::SIK_STORE)
+        && !|instruction_introspection|::is_external_effect_barrier_tag(|instruction_introspection|::SIK_COPY_I64));
 }

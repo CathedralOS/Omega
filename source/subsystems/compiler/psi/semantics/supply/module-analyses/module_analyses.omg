@@ -153,22 +153,22 @@ machine push_if(
 
 machine push_edge_callees(
     edge: InvocationEdge,
-    out: @mutable [u64],
+    output: @mutable [u64],
     written: u64
 ) -> u64
-    requires written <= out.length
-    ensures result <= out.length
+    requires written <= output.length
+    ensures result <= output.length
 {
     let outcome: u64 = match edge.has_activation_step {
-        true -> push_u64(out, written, edge.activation_worker),
+        true -> push_u64(output, written, edge.activation_worker),
         false -> {
             match edge.target_kind {
-                0u8 -> push_u64(out, written, edge.primary_callee),
-                1u8 -> push_u64(out, written, edge.primary_callee),
-                3u8 -> push_u64(out, written, edge.primary_callee),
+                0u8 -> push_u64(output, written, edge.primary_callee),
+                1u8 -> push_u64(output, written, edge.primary_callee),
+                3u8 -> push_u64(output, written, edge.primary_callee),
                 2u8 -> {
-                    let w1: u64 = push_if(edge.has_effects_machine, out, written, edge.effects_machine);
-                    push_if(edge.has_realization, out, w1, edge.realization)
+                    let push_if_result: u64 = push_if(edge.has_effects_machine, output, written, edge.effects_machine);
+                    push_if(edge.has_realization, output, push_if_result, edge.realization)
                 },
                 _ -> written
             }
@@ -181,19 +181,19 @@ machine collect_callees_loop(
     edges: @[InvocationEdge],
     edge_count: u64,
     index: u64,
-    out: @mutable [u64],
+    output: @mutable [u64],
     written: u64
 ) -> u64
     requires edge_count <= edges.length
     requires index <= edge_count
-    requires written <= out.length
-    ensures result <= out.length
+    requires written <= output.length
+    ensures result <= output.length
     terminates by edge_count - index
 {
     let outcome: u64 = match index < edge_count {
         true -> {
-            let next_written: u64 = push_edge_callees(edges[index], out, written);
-            collect_callees_loop(edges, edge_count, index + 1u64, out, next_written)
+            let next_written: u64 = push_edge_callees(edges[index], output, written);
+            collect_callees_loop(edges, edge_count, index + 1u64, output, next_written)
         },
         false -> written
     };
@@ -205,24 +205,24 @@ machine collect_callees_loop(
 public machine collect_sorted_callees(
     edges: @[InvocationEdge],
     edge_count: u64,
-    out: @mutable [u64]
+    output: @mutable [u64]
 ) -> u64
     requires edge_count <= edges.length
-    ensures result <= out.length
+    ensures result <= output.length
 {
-    let raw: u64 = collect_callees_loop(edges, edge_count, 0u64, out, 0u64);
-    sort_dedup_u64(out, raw)
+    let raw: u64 = collect_callees_loop(edges, edge_count, 0u64, output, 0u64);
+    sort_dedup_u64(output, raw)
 }
 
 // Checks whether a detached `ReusableModuleAnalyses` can be rebound without
 // rebuilding from scratch (`from_reusable`).
 public machine reusable_analyses_compatible(
-    module_machines_len: u64,
-    carried_machines_len: u64,
-    module_types_len: u64,
-    carried_types_len: u64
+    module_machines_length: u64,
+    carried_machines_length: u64,
+    module_types_length: u64,
+    carried_types_length: u64
 ) -> bool8 {
-    module_machines_len == carried_machines_len && module_types_len == carried_types_len
+    module_machines_length == carried_machines_length && module_types_length == carried_types_length
 }
 
 machine clear_mutated_slots_loop(
@@ -279,25 +279,25 @@ public machine invalidate_family_slots(
 public machine entry_state_cell_eligible(
     family: RowFamilyHeader,
     requested_kind: u8,
-    requested_types_len: u64,
+    requested_types_length: u64,
     machine_slot: u64,
     members: @[u64],
     member_count: u64,
     states: @[DescriptorRow],
-    same_machine_ptr: bool8
+    same_machine_pointer: bool8
 ) -> bool8
     requires member_count <= members.length
 {
     let outcome: bool8 = match family.slot_kind <= SLOT_ACCESS_ORIGINS && requested_kind <= SLOT_ACCESS_ORIGINS && slot_kind_index(family.slot_kind) == slot_kind_index(requested_kind) {
         true -> {
-            match family.types_len == requested_types_len {
+            match family.types_len == requested_types_length {
                 true -> {
                     match contains_sorted_u64(members, member_count, machine_slot) {
                         true -> {
                             match machine_slot < states.length {
                                 true -> {
                                     match states[machine_slot] in DescriptorRow::Ready {
-                                        true -> same_machine_ptr,
+                                        true -> same_machine_pointer,
                                         false -> false
                                     }
                                 },
@@ -338,20 +338,20 @@ machine push_slice_loop(
     start: u64,
     end: u64,
     destination: @mutable [u64],
-    dst_len: u64
+    destination_length: u64
 ) -> u64
     requires start <= end
     requires end <= source.length
-    requires dst_len <= destination.length
+    requires destination_length <= destination.length
     ensures result <= destination.length
     terminates by end - start
 {
     let outcome: u64 = match start < end {
         true -> {
-            let next_len: u64 = push_u64(destination, dst_len, source[start]);
-            push_slice_loop(source, start + 1u64, end, destination, next_len)
+            let next_length: u64 = push_u64(destination, destination_length, source[start]);
+            push_slice_loop(source, start + 1u64, end, destination, next_length)
         },
-        false -> dst_len
+        false -> destination_length
     };
     outcome
 }

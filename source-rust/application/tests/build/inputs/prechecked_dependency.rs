@@ -191,9 +191,11 @@ fn build(root: &Path, output: &Path, product: &PlannedProduct, supplied: &dyn Co
         panic!("expected native application")
     };
     let published = native.publish(root, output).unwrap();
-    let exe = published.checked_native_executable_path().unwrap();
-    published.validate_component_process_inputs(exe).unwrap();
-    let run = Command::new(exe)
+    let executable_path = published.checked_native_executable_path().unwrap();
+    published
+        .validate_component_process_inputs(executable_path)
+        .unwrap();
+    let run = Command::new(executable_path)
         .current_dir(output)
         .env_remove("LD_LIBRARY_PATH")
         .output()
@@ -234,17 +236,17 @@ fn explicit_leaf_publication_serves_an_edited_receiver() {
 }
 
 fn exercise() {
-    let repo = Path::new(env!("CARGO_MANIFEST_DIR"))
+    let repository = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../..")
         .canonicalize()
         .unwrap();
-    package_compilation::toolchain_library::configure(&repo.join("source/library")).unwrap();
-    let fixture = repo.join("tests/fixtures/synchronization/run/independent_scalar_results");
+    package_compilation::toolchain_library::configure(&repository.join("source/library")).unwrap();
+    let fixture = repository.join("tests/fixtures/synchronization/run/independent_scalar_results");
     let source = |name| fs::read_to_string(fixture.join(name)).unwrap();
     let supplier = source("supplier/main.omg");
     let receiver = source("application/build.omg")
         .replace("_ = |dependency|::add(build, dependency);", "let registered: DependencyRegistration = Build::dependency(build, dependency);\n    Build::validate(build, @registered);");
-    let app = |value| {
+    let application_source = |value| {
         format!(
             r#"use {{signals}}/main.omg as signals;
 machine main() reaches |signals|::Samples crashes? Trap {{
@@ -255,23 +257,23 @@ machine main() reaches |signals|::Samples crashes? Trap {{
 }}"#
         )
     };
-    let dir = project::stage(
+    let directory = project::stage(
         "explicit-supplier",
         &[
             ("supplier/build.omg", &source("supplier/build.omg")),
             ("supplier/main.omg", &supplier),
             ("application/build.omg", &receiver),
-            ("application/main.omg", &app(3)),
+            ("application/main.omg", &application_source(3)),
         ],
     );
-    let root = dir.path().join("application/build.omg");
-    let first = dir.path().join("first");
+    let root = directory.path().join("application/build.omg");
+    let first = directory.path().join("first");
     let start = Instant::now();
     let planned = open(&root, &first);
     let produce = Instant::now();
     let original = SupplierInputs::receive(&planned);
     let publication = planned.publish(original.request.package, TARGET).unwrap();
-    let artifact_path = dir.path().join("declared-supplier.psi");
+    let artifact_path = directory.path().join("declared-supplier.psi");
     let bytes = publication.authorization.artifact().to_bytes();
     let expected_bytes = wire::crypto::blake3::hash(&bytes).into();
     fs::write(&artifact_path, &bytes).unwrap();
@@ -288,8 +290,8 @@ machine main() reaches |signals|::Samples crashes? Trap {{
         start.elapsed().as_micros()
     );
     drop(planned);
-    fs::write(root.with_file_name("main.omg"), app(8)).unwrap();
-    let second = dir.path().join("second");
+    fs::write(root.with_file_name("main.omg"), application_source(8)).unwrap();
+    let second = directory.path().join("second");
     let start = Instant::now();
     let edited = open(&root, &second);
     let current = SupplierInputs::receive(&edited);
@@ -324,7 +326,7 @@ machine main() reaches |signals|::Samples crashes? Trap {{
         "edited_build_and_run_us={} supplier_publications_reused=1",
         (planned_receiver_time + native_start.elapsed()).as_micros()
     );
-    let control_output = dir.path().join("edited-embedded-source");
+    let control_output = directory.path().join("edited-embedded-source");
     let start = Instant::now();
     let control_product = open(&root, &control_output);
     build(&root, &control_output, &control_product, &*control_product);
@@ -334,7 +336,7 @@ machine main() reaches |signals|::Samples crashes? Trap {{
     );
     assert_eq!(images(&second), images(&control_output));
     drop(control_product);
-    let control = dir.path().join("edited-cli-control");
+    let control = directory.path().join("edited-cli-control");
     let start = Instant::now();
     let compiled = Command::new(env!("CARGO_BIN_EXE_omega"))
         .args([
@@ -368,21 +370,21 @@ machine main() reaches |signals|::Samples crashes? Trap {{
         "explicit input changed native output"
     );
     fs::write(
-        dir.path().join("supplier/main.omg"),
+        directory.path().join("supplier/main.omg"),
         supplier.replace("0u32 }", "2u32 }"),
     )
     .unwrap();
-    let different = open(&root, &dir.path().join("changed"));
+    let different = open(&root, &directory.path().join("changed"));
     assert!(
         !original.agrees(&SupplierInputs::receive(&different)),
         "different immutable source resolution"
     );
 
-    fs::write(dir.path().join("supplier/main.omg"), &supplier).unwrap();
+    fs::write(directory.path().join("supplier/main.omg"), &supplier).unwrap();
     // A different exact local revision can contain identical imported Omega declarations.
-    let revision_note = dir.path().join("supplier/REVISION.txt");
+    let revision_note = directory.path().join("supplier/REVISION.txt");
     fs::write(&revision_note, "new package revision").unwrap();
-    let revised = open(&root, &dir.path().join("other-revision"));
+    let revised = open(&root, &directory.path().join("other-revision"));
     let revised = SupplierInputs::receive(&revised);
     assert_ne!(
         original.validated.inputs.identity_digest(),
@@ -393,7 +395,7 @@ machine main() reaches |signals|::Samples crashes? Trap {{
     let other_provider = receiver.replace("::SourceSamples>", "::ForwardSample>");
     assert_ne!(other_provider, receiver);
     fs::write(&root, other_provider).unwrap();
-    let selected = open(&root, &dir.path().join("other-provider"));
+    let selected = open(&root, &directory.path().join("other-provider"));
     assert!(
         !original.agrees(&SupplierInputs::receive(&selected)),
         "changed selected provider"
@@ -404,7 +406,7 @@ machine main() reaches |signals|::Samples crashes? Trap {{
         .replace("let registered: DependencyRegistration = Build::dependency(build, dependency);",
         "let allowed: [BoundaryServiceReference; 1] = [Build::service::<|auth|::FilesystemContentRead>(build)];\n    let registered: DependencyRegistration = |dependency|::add(build, dependency, @allowed[..]);");
     fs::write(&root, granted).unwrap();
-    let changed_grant = open(&root, &dir.path().join("other-grant"));
+    let changed_grant = open(&root, &directory.path().join("other-grant"));
     let changed_grant = SupplierInputs::receive(&changed_grant);
     assert_ne!(original.request.request, changed_grant.request.request);
     assert!(!original.agrees(&changed_grant), "changed dependency grant");
@@ -412,12 +414,12 @@ machine main() reaches |signals|::Samples crashes? Trap {{
     fs::write(&root, receiver).unwrap();
     fs::write(
         root.with_file_name("main.omg"),
-        app(8).replace("{signals}/main.omg", "{signals}/absent.omg"),
+        application_source(8).replace("{signals}/main.omg", "{signals}/absent.omg"),
     )
     .unwrap();
     let refused = Command::new(env!("CARGO_BIN_EXE_omega"))
         .args(["build", "--target", "linux_x86_64", "--build-dir"])
-        .arg(dir.path().join("missing-import"))
+        .arg(directory.path().join("missing-import"))
         .arg(&root)
         .output()
         .unwrap();
@@ -428,10 +430,10 @@ machine main() reaches |signals|::Samples crashes? Trap {{
     );
     // Exercise the public locked route separately. The explicit artifact supplies
     // no review decision when the project has an out-of-date package acceptance.
-    fs::write(root.with_file_name("main.omg"), app(8)).unwrap();
-    let project_dir = root.parent().unwrap();
+    fs::write(root.with_file_name("main.omg"), application_source(8)).unwrap();
+    let project_directory = root.parent().unwrap();
     let update = project::omega(
-        project_dir,
+        project_directory,
         &[
             "packages",
             "update",
@@ -441,12 +443,12 @@ machine main() reaches |signals|::Samples crashes? Trap {{
         ],
     );
     assert!(
-        update.status.success() && project_dir.join("omega.lock").is_file(),
+        update.status.success() && project_directory.join("omega.lock").is_file(),
         "{update:?}"
     );
     let check = || {
         project::omega(
-            project_dir,
+            project_directory,
             &[
                 "--check",
                 "--offline",
@@ -458,9 +460,9 @@ machine main() reaches |signals|::Samples crashes? Trap {{
     };
     let accepted = check();
     assert!(accepted.status.success(), "{accepted:?}");
-    let lock = fs::read(project_dir.join("omega.lock")).unwrap();
+    let lock = fs::read(project_directory.join("omega.lock")).unwrap();
     fs::write(
-        dir.path().join("supplier/REVISION.txt"),
+        directory.path().join("supplier/REVISION.txt"),
         "changed after acceptance",
     )
     .unwrap();
@@ -470,5 +472,8 @@ machine main() reaches |signals|::Samples crashes? Trap {{
         !stale.status.success() && why.contains("signals") && why.contains("omega packages update"),
         "{stale:?}"
     );
-    assert_eq!(fs::read(project_dir.join("omega.lock")).unwrap(), lock);
+    assert_eq!(
+        fs::read(project_directory.join("omega.lock")).unwrap(),
+        lock
+    );
 }

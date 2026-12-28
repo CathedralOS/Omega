@@ -845,7 +845,7 @@ pub(super) fn checked_park_anchor(
                 | language_core::sealed_intrinsics::ActivationOperation::ParkMutable
         )
     );
-    let expected_args = if is_plain_park {
+    let expected_arguments = if is_plain_park {
         1
     } else if is_lease_park {
         2
@@ -853,8 +853,8 @@ pub(super) fn checked_park_anchor(
         return None;
     };
     if *selected != boundary.id
-        || structural_arguments.len() != expected_args
-        || boundary.structural_parameters.len() != expected_args
+        || structural_arguments.len() != expected_arguments
+        || boundary.structural_parameters.len() != expected_arguments
         || actual.access != StructuralAccess::Owned
         // Elaboration records consumption of the request's one root claim.
         // The ownership checker verifies its identity. It is not a write to
@@ -874,12 +874,12 @@ pub(super) fn checked_park_anchor(
             reply: lease.reply,
         }
     };
-    let ty = crate::runtime_structural_path_tip(
+    let value_type = crate::runtime_structural_path_tip(
         module.types.structural_types.iter(),
         machine.structural_place_type(actual.place)?,
         &actual.path,
     )?;
-    (ty.id == formal.structural_type).then_some(shape)
+    (value_type.id == formal.structural_type).then_some(shape)
 }
 
 pub fn boundary_completion_preserves_descriptor_storage<'types>(

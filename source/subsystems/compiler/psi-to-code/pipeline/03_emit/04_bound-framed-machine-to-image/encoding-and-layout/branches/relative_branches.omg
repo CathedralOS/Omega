@@ -1,9 +1,9 @@
 // Relative branch displacement validation for placed x86-64 and AArch64 branches.
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/encoding-and-layout/src/branches/relative_branches.rs` 1:1.
 
-use {backend_target}/target_profile.omg as tp;
+use {backend_target}/target_profile.omg;
 use layout/text_placement.omg as tplace;
-use branches/x86_branch_relaxation.omg as br;
+use branches/x86_branch_relaxation.omg;
 
 public data AlignmentPaddingResult [copy] {
     status: u8;
@@ -18,7 +18,7 @@ public machine is_valid_fallthrough(
     end_offset: u64,
     fallthrough_offset: u64
 ) -> bool8 {
-    fallthrough_offset == end_offset || (arch == |tp|::ARCH_X86_64 && fallthrough_offset > end_offset && (fallthrough_offset - end_offset) < 16u64
+    fallthrough_offset == end_offset || (arch == |target_profile|::ARCH_X86_64 && fallthrough_offset > end_offset && (fallthrough_offset - end_offset) < 16u64
         && (fallthrough_offset & 15u64) == 0u64)
 }
 
@@ -42,20 +42,23 @@ public machine validate_jump_displacement(
             match inst_len == 0u64 || decoded_target != target_offset {
                 true -> false,
                 _ -> {
-                    match arch == |tp|::ARCH_X86_64 {
+                    match arch == |target_profile|::ARCH_X86_64 {
                         true -> {
                             match inst_len > 18446744073709551615u64 - inst_offset {
                                 true -> false,
                                 _ -> {
-                                    let depth: |br|::DeltaResult = |br|::checked_delta(target_offset, inst_offset + inst_len);
+                                    let depth: |x86_branch_relaxation|::DeltaResult = |x86_branch_relaxation|::checked_delta(
+                                        target_offset,
+                                        inst_offset + inst_len
+                                    );
                                     depth.ok && depth.value == recorded_disp
                                 }
                             }
                         },
                         _ -> {
-                            match arch == |tp|::ARCH_AARCH64 {
+                            match arch == |target_profile|::ARCH_AARCH64 {
                                 true -> {
-                                    let delta: |br|::DeltaResult = |br|::checked_delta(target_offset, inst_offset);
+                                    let delta: |x86_branch_relaxation|::DeltaResult = |x86_branch_relaxation|::checked_delta(target_offset, inst_offset);
                                     delta.ok && delta.value == recorded_disp
                                 },
                                 _ -> false
@@ -89,15 +92,15 @@ public machine validate_conditional_branch(
                     match !is_valid_fallthrough(arch, end, fallthrough_offset) {
                         true -> false,
                         _ -> {
-                            match arch == |tp|::ARCH_X86_64 {
+                            match arch == |target_profile|::ARCH_X86_64 {
                                 true -> {
-                                    let depth: |br|::DeltaResult = |br|::checked_delta(taken_offset, end);
+                                    let depth: |x86_branch_relaxation|::DeltaResult = |x86_branch_relaxation|::checked_delta(taken_offset, end);
                                     depth.ok && depth.value == recorded_disp
                                 },
                                 _ -> {
-                                    match arch == |tp|::ARCH_AARCH64 {
+                                    match arch == |target_profile|::ARCH_AARCH64 {
                                         true -> {
-                                            let delta: |br|::DeltaResult = |br|::checked_delta(taken_offset, inst_offset);
+                                            let delta: |x86_branch_relaxation|::DeltaResult = |x86_branch_relaxation|::checked_delta(taken_offset, inst_offset);
                                             delta.ok && delta.value == recorded_disp
                                         },
                                         _ -> false
@@ -139,17 +142,17 @@ public machine append_function_alignment_padding(
                         end_offset: padding_start
                     },
                 false -> {
-                    let padding_len: u64 = padded.byte_count - body_byte_count;
-                    match padding_len > out_bytes.length - padding_start {
+                    let padding_length: u64 = padded.byte_count - body_byte_count;
+                    match padding_length > out_bytes.length - padding_start {
                         true -> AlignmentPaddingResult {
                                 status: |tplace|::TP_ERR_CAPACITY,
                                 placed_length: padded.byte_count,
                                 end_offset: padding_start
                             },
                         false -> {
-                            let end_offset: u64 = match padding_len == 0u64 {
+                            let end_offset: u64 = match padding_length == 0u64 {
                                 true -> padding_start,
-                                false -> |tplace|::append_x86_64_nop_padding(out_bytes, padding_start, padding_len)
+                                false -> |tplace|::append_x86_64_nop_padding(out_bytes, padding_start, padding_length)
                             };
                             AlignmentPaddingResult {
                                 status: |tplace|::TP_OK,

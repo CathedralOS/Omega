@@ -127,20 +127,21 @@ machine build(plan: @mutable BuildPlan) {
 
 #[test]
 fn non_leaf_wrappers_with_cold_calls_and_stack_args_inline_and_pass_every_validator() {
-    let dir = std::env::temp_dir().join(format!("omega-non-leaf-inlining-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    std::fs::write(dir.join("main.omg"), MAIN_SOURCE).unwrap();
-    std::fs::write(dir.join("build.omg"), DEFAULT_BUILD_SOURCE).unwrap();
+    let directory =
+        std::env::temp_dir().join(format!("omega-non-leaf-inlining-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&directory);
+    std::fs::create_dir_all(&directory).unwrap();
+    std::fs::write(directory.join("main.omg"), MAIN_SOURCE).unwrap();
+    std::fs::write(directory.join("build.omg"), DEFAULT_BUILD_SOURCE).unwrap();
 
     // 1. Default PSI == Native equivalence check.
-    program::assert_fixture_silent_return(&dir);
+    program::assert_fixture_silent_return(&directory);
 
     // 2. SelectedAcyclicCallInlining PSI == Native equivalence check.
-    program::assert_selected_fixture_silent_return(&dir, &["SelectedAcyclicCallInlining"]);
+    program::assert_selected_fixture_silent_return(&directory, &["SelectedAcyclicCallInlining"]);
 
     // 3. Build with SelectedAcyclicCallInlining + --every-validator and verify all validators pass.
-    std::fs::write(dir.join("build.omg"), BUILD_SOURCE).unwrap();
+    std::fs::write(directory.join("build.omg"), BUILD_SOURCE).unwrap();
     let output = Command::new(env!("CARGO_BIN_EXE_omega"))
         .args([
             "build",
@@ -151,7 +152,7 @@ fn non_leaf_wrappers_with_cold_calls_and_stack_args_inline_and_pass_every_valida
             "main.omg",
             "build.omg",
         ])
-        .current_dir(&dir)
+        .current_dir(&directory)
         .stdin(Stdio::null())
         .output()
         .expect("omega builds with --every-validator");
@@ -160,7 +161,7 @@ fn non_leaf_wrappers_with_cold_calls_and_stack_args_inline_and_pass_every_valida
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr),
     );
-    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_dir_all(&directory);
     assert!(
         output.status.success(),
         "omega --every-validator failed:\n{console}"
@@ -253,23 +254,23 @@ public machine start() terminates? crashes? Trap {
 
 #[test]
 fn non_leaf_structural_wrapper_inlines_and_passes_every_validator() {
-    let dir = std::env::temp_dir().join(format!(
+    let directory = std::env::temp_dir().join(format!(
         "omega-non-leaf-structural-inlining-{}",
         std::process::id()
     ));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    std::fs::write(dir.join("main.omg"), STRUCTURAL_MAIN_SOURCE).unwrap();
-    std::fs::write(dir.join("build.omg"), DEFAULT_BUILD_SOURCE).unwrap();
+    let _ = std::fs::remove_dir_all(&directory);
+    std::fs::create_dir_all(&directory).unwrap();
+    std::fs::write(directory.join("main.omg"), STRUCTURAL_MAIN_SOURCE).unwrap();
+    std::fs::write(directory.join("build.omg"), DEFAULT_BUILD_SOURCE).unwrap();
 
     // 1. Default PSI == Native equivalence check.
-    program::assert_fixture_silent_return(&dir);
+    program::assert_fixture_silent_return(&directory);
 
     // 2. SelectedAcyclicCallInlining PSI == Native equivalence check.
-    program::assert_selected_fixture_silent_return(&dir, &["SelectedAcyclicCallInlining"]);
+    program::assert_selected_fixture_silent_return(&directory, &["SelectedAcyclicCallInlining"]);
 
     // 3. Build with SelectedAcyclicCallInlining + --every-validator and verify all validators pass.
-    std::fs::write(dir.join("build.omg"), BUILD_SOURCE).unwrap();
+    std::fs::write(directory.join("build.omg"), BUILD_SOURCE).unwrap();
     let output = Command::new(env!("CARGO_BIN_EXE_omega"))
         .args([
             "build",
@@ -280,7 +281,7 @@ fn non_leaf_structural_wrapper_inlines_and_passes_every_validator() {
             "main.omg",
             "build.omg",
         ])
-        .current_dir(&dir)
+        .current_dir(&directory)
         .stdin(Stdio::null())
         .output()
         .expect("omega builds with --every-validator");
@@ -289,7 +290,7 @@ fn non_leaf_structural_wrapper_inlines_and_passes_every_validator() {
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr),
     );
-    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_dir_all(&directory);
     assert!(
         output.status.success(),
         "omega --every-validator failed:\n{console}"

@@ -885,13 +885,13 @@ fn code_layout_selected_machine_agrees_native_and_retained_psi() {
     );
 
     let negative = fixture("samples/spec/layouts/selected_native_code_layout/invalid_local");
-    let (neg_output, neg_report) = check(&negative, "build.omg");
+    let (negative_output, negative_report) = check(&negative, "build.omg");
     assert!(
-        !neg_output.status.success()
-            && neg_report.contains(
+        !negative_output.status.success()
+            && negative_report.contains(
                 "late native code-layout metadata is unavailable to same-product semantic constant, type, layout, or optimization evaluation"
             ),
-        "compile-time constant code_layout must refuse with spec reason: {neg_report}"
+        "compile-time constant code_layout must refuse with spec reason: {negative_report}"
     );
 }
 
@@ -1044,8 +1044,8 @@ fn untagged_integer_views_observe_each_others_writes() {
     );
     assert!(emitted.status.success(), "{emitted:?}");
     let run = project::omega(program.path(), &["run", "--target", target, "reading.psi"]);
-    let (ok, stderr) = project::status(&run);
-    assert!(ok && stderr.is_empty(), "{run:?}");
+    let (command_succeeded, stderr) = project::status(&run);
+    assert!(command_succeeded && stderr.is_empty(), "{run:?}");
 
     let bytes = std::fs::read(file).unwrap();
     let artifact = terminal_codec::CanonicalTerminalArtifact::from_bytes(&bytes).unwrap();

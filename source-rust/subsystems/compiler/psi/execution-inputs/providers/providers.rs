@@ -543,7 +543,7 @@ mod termination_tests {
         let mut identities = TerminalIdentityTableBuilder::default();
         let req_id = identities.intern("pkg::Work::run");
         let prov_id = identities.intern("pkg::Impl::run");
-        let prov_decl = identities.intern("pkg::Impl");
+        let prov_declaration = identities.intern("pkg::Impl");
         let owner_id = identities.intern("pkg::Work");
         module.identities = identities.build();
 
@@ -614,7 +614,7 @@ mod termination_tests {
                 receiving_application: Default::default(),
                 receiving_region_arguments: Vec::new(),
                 provider_identity: prov_id,
-                provider_declaration: NominalDeclarationIdentity::new(prov_decl),
+                provider_declaration: NominalDeclarationIdentity::new(prov_declaration),
                 candidate_identity: prov_id,
                 source_candidate_identity: prov_id,
                 source_candidate_package_identity: None,

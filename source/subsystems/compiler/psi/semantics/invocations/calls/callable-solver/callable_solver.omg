@@ -196,13 +196,13 @@ machine path_starts_with_loop(
     segs: @[PathSeg],
     full_start: u64,
     prefix_start: u64,
-    prefix_len: u64,
+    prefix_length: u64,
     offset: u64
 ) -> bool8
-    requires offset <= prefix_len
-    terminates by prefix_len - offset
+    requires offset <= prefix_length
+    terminates by prefix_length - offset
 {
-    let outcome: bool8 = match offset < prefix_len {
+    let outcome: bool8 = match offset < prefix_length {
         false -> true,
         true ->
             match full_start <= segs.length && offset < segs.length - full_start && prefix_start <= segs.length && offset < segs.length - prefix_start {
@@ -212,7 +212,7 @@ machine path_starts_with_loop(
                     let pi: u64 = prefix_start + offset;
                     match segs[fi].kind == segs[pi].kind && segs[fi].id == segs[pi].id {
                         false -> false,
-                        true -> path_starts_with_loop(segs, full_start, prefix_start, prefix_len, offset + 1u64)
+                        true -> path_starts_with_loop(segs, full_start, prefix_start, prefix_length, offset + 1u64)
                     }
                 }
             }
@@ -224,34 +224,34 @@ machine has_strict_storage_prefix_loop(
     defs: @[QueryDef],
     segs: @[PathSeg],
     slots: @[QuerySlot],
-    queries_len: u64,
+    queries_length: u64,
     target: QueryKey,
     index: u64
 ) -> bool8
-    requires index <= queries_len
-    terminates by queries_len - index
+    requires index <= queries_length
+    terminates by queries_length - index
 {
-    let outcome: bool8 = match index < queries_len && index < slots.length {
+    let outcome: bool8 = match index < queries_length && index < slots.length {
         false -> false,
         true -> {
             let d_idx: u64 = slots[index].def_idx;
             match d_idx < defs.length {
-                false -> has_strict_storage_prefix_loop(defs, segs, slots, queries_len, target, index + 1u64),
+                false -> has_strict_storage_prefix_loop(defs, segs, slots, queries_length, target, index + 1u64),
                 true -> {
-                    let prev: QueryKey = defs[d_idx].key;
-                    let is_strict_prefix: bool8 = prev.kind == QUERY_STORAGE && prev.
+                    let previous_query_key: QueryKey = defs[d_idx].key;
+                    let is_strict_prefix: bool8 = previous_query_key.kind == QUERY_STORAGE && previous_query_key.
 
-                    machine == target.machine && prev.node_id == target.node_id && prev.contract == target.contract && prev.root == target.root && prev.path_len < target.path_len && path_starts_with_loop(
+                    machine == target.machine && previous_query_key.node_id == target.node_id && previous_query_key.contract == target.contract && previous_query_key.root == target.root && previous_query_key.path_len < target.path_len && path_starts_with_loop(
                         segs,
                         target.path_start,
-                        prev.path_start,
-                        prev.path_len,
+                        previous_query_key.path_start,
+                        previous_query_key.path_len,
                         0u64
                     );
 
                     match is_strict_prefix {
                         true -> true,
-                        false -> has_strict_storage_prefix_loop(defs, segs, slots, queries_len, target, index + 1u64)
+                        false -> has_strict_storage_prefix_loop(defs, segs, slots, queries_length, target, index + 1u64)
                     }
                 }
             }
@@ -262,9 +262,9 @@ machine has_strict_storage_prefix_loop(
 
 // SplitMix64 finalizer matching Rust `QueryHasher::finish`.
 public machine mix_def_idx(
-    def_idx: u64
+    def_index: u64
 ) -> u64 {
-    let z0: u64 = def_idx ^ (def_idx >> 30u64);
+    let z0: u64 = def_index ^ (def_index >> 30u64);
     let z1: u64 = z0 *% 13787848793156543929u64;
     let z2: u64 = z1 ^ (z1 >> 27u64);
     let z3: u64 = z2 *% 10723151780598845931u64;
@@ -300,7 +300,7 @@ public machine ordinal_table_clear(
 machine ordinal_table_probe_loop(
     slots: @[QuerySlot],
     lookup: @[u64],
-    target_def_idx: u64,
+    target_definition_index: u64,
     start: u64,
     step: u64
 ) -> LookupPos
@@ -320,9 +320,9 @@ machine ordinal_table_probe_loop(
             match ord == EMPTY_ORDINAL {
                 true -> LookupPos { found: false, pos: bucket },
                 false ->
-                    match ord < slots.length && slots[ord].def_idx == target_def_idx {
+                    match ord < slots.length && slots[ord].def_idx == target_definition_index {
                         true -> LookupPos { found: true, pos: ord },
-                        false -> ordinal_table_probe_loop(slots, lookup, target_def_idx, start, step + 1u64)
+                        false -> ordinal_table_probe_loop(slots, lookup, target_definition_index, start, step + 1u64)
                     }
             }
         }
@@ -333,14 +333,14 @@ machine ordinal_table_probe_loop(
 public machine ordinal_table_probe_with_hash(
     slots: @[QuerySlot],
     lookup: @[u64],
-    target_def_idx: u64,
+    target_def_index: u64,
     hash: u64
 ) -> LookupPos {
     let outcome: LookupPos = match lookup.length == 0u64 {
         true -> LookupPos { found: false, pos: 0u64 },
         false -> {
             let start: u64 = hash % lookup.length;
-            ordinal_table_probe_loop(slots, lookup, target_def_idx, start, 0u64)
+            ordinal_table_probe_loop(slots, lookup, target_def_index, start, 0u64)
         }
     };
     outcome
@@ -349,9 +349,9 @@ public machine ordinal_table_probe_with_hash(
 public machine ordinal_table_probe(
     slots: @[QuerySlot],
     lookup: @[u64],
-    target_def_idx: u64
+    target_def_index: u64
 ) -> LookupPos {
-    ordinal_table_probe_with_hash(slots, lookup, target_def_idx, mix_def_idx(target_def_idx))
+    ordinal_table_probe_with_hash(slots, lookup, target_def_index, mix_def_idx(target_def_index))
 }
 
 machine read_query(
@@ -360,16 +360,16 @@ machine read_query(
     slots: @mutable [QuerySlot],
     lookup: @mutable [u64],
     queries_len: u64,
-    target_def_idx: u64
+    target_definition_index: u64
 ) -> ReadResult {
-    let outcome: ReadResult = match target_def_idx < defs.length {
+    let outcome: ReadResult = match target_definition_index < defs.length {
         false -> ReadResult {
                 status: SOLVE_CAPACITY_OR_INVALID,
                 value: empty_possibilities(),
                 queries_len: queries_len
             },
         true -> {
-            let hit: LookupPos = ordinal_table_probe(slots, lookup, target_def_idx);
+            let hit: LookupPos = ordinal_table_probe(slots, lookup, target_definition_index);
             match hit.found && hit.pos < slots.length {
                 true -> ReadResult {
                         status: SOLVE_OK,
@@ -377,7 +377,7 @@ machine read_query(
                         queries_len: queries_len
                     },
                 false -> {
-                    let target_key: QueryKey = defs[target_def_idx].key;
+                    let target_key: QueryKey = defs[target_definition_index].key;
                     let widen: bool8 = target_key.kind == QUERY_STORAGE && has_strict_storage_prefix_loop(defs, segs, slots, queries_len, target_key, 0u64);
                     match widen {
                         true -> ReadResult {
@@ -393,7 +393,10 @@ machine read_query(
                                         queries_len: queries_len
                                     },
                                 true -> {
-                                    slots[queries_len] = QuerySlot { def_idx: target_def_idx, value: empty_possibilities() };
+                                    slots[queries_len] = QuerySlot {
+                                        def_idx: target_definition_index,
+                                        value: empty_possibilities()
+                                    };
                                     lookup[hit.pos] = queries_len;
                                     ReadResult {
                                         status: SOLVE_OK,
@@ -417,8 +420,8 @@ machine eval_sources_loop(
     use_reached_inputs: bool8,
     reached_inputs: @[Possibilities],
     query_contract: u64,
-    src_start: u64,
-    src_len: u64,
+    source_start: u64,
+    source_length: u64,
     offset: u64,
     accumulator: Possibilities,
     slots: @mutable [QuerySlot],
@@ -426,10 +429,10 @@ machine eval_sources_loop(
     queries_len: u64,
     requested_mask: u64
 ) -> EvalResult
-    requires offset <= src_len
-    terminates by src_len - offset
+    requires offset <= source_length
+    terminates by source_length - offset
 {
-    let outcome: EvalResult = match offset < src_len {
+    let outcome: EvalResult = match offset < source_length {
         false -> EvalResult {
                 status: SOLVE_OK,
                 value: accumulator,
@@ -437,7 +440,7 @@ machine eval_sources_loop(
                 requested_mask: requested_mask
             },
         true ->
-            match src_start <= sources.length && offset < sources.length - src_start {
+            match source_start <= sources.length && offset < sources.length - source_start {
                 false -> EvalResult {
                         status: SOLVE_CAPACITY_OR_INVALID,
                         value: accumulator,
@@ -445,7 +448,7 @@ machine eval_sources_loop(
                         requested_mask: requested_mask
                     },
                 true -> {
-                    let si: u64 = src_start + offset;
+                    let si: u64 = source_start + offset;
                     let source: SourceRow = sources[si];
                     match source.kind == SRC_VALUE {
                         true -> {
@@ -465,8 +468,8 @@ machine eval_sources_loop(
                                         use_reached_inputs,
                                         reached_inputs,
                                         query_contract,
-                                        src_start,
-                                        src_len,
+                                        source_start,
+                                        source_length,
                                         offset + 1u64,
                                         possibilities_join(accumulator, rd.value),
                                         slots,
@@ -509,8 +512,8 @@ machine eval_sources_loop(
                                                         use_reached_inputs,
                                                         reached_inputs,
                                                         query_contract,
-                                                        src_start,
-                                                        src_len,
+                                                        source_start,
+                                                        source_length,
                                                         offset + 1u64,
                                                         possibilities_join(accumulator, added),
                                                         slots,
@@ -544,7 +547,7 @@ machine eval_sources_loop(
                                                                         requested_mask: requested_mask
                                                                     },
                                                                 true -> {
-                                                                    let next_req: u64 = requested_mask | bit_for(source.input_bit);
+                                                                    let next_request: u64 = requested_mask | bit_for(source.input_bit);
                                                                     let supplied: Possibilities = reached_inputs[source.input_bit];
                                                                     eval_sources_loop(
                                                                         defs,
@@ -553,14 +556,14 @@ machine eval_sources_loop(
                                                                         use_reached_inputs,
                                                                         reached_inputs,
                                                                         query_contract,
-                                                                        src_start,
-                                                                        src_len,
+                                                                        source_start,
+                                                                        source_length,
                                                                         offset + 1u64,
                                                                         possibilities_join(accumulator, supplied),
                                                                         slots,
                                                                         lookup,
                                                                         queries_len,
-                                                                        next_req
+                                                                        next_request
                                                                     )
                                                                 }
                                                             },
@@ -577,8 +580,8 @@ machine eval_sources_loop(
                                                                 use_reached_inputs,
                                                                 reached_inputs,
                                                                 query_contract,
-                                                                src_start,
-                                                                src_len,
+                                                                source_start,
+                                                                source_length,
                                                                 offset + 1u64,
                                                                 possibilities_join(accumulator, added),
                                                                 slots,
@@ -606,8 +609,8 @@ machine eval_sources_loop(
                                                         use_reached_inputs,
                                                         reached_inputs,
                                                         query_contract,
-                                                        src_start,
-                                                        src_len,
+                                                        source_start,
+                                                        source_length,
                                                         offset + 1u64,
                                                         possibilities_join(accumulator, ceiling_possibilities(query_contract)),
                                                         slots,
@@ -684,10 +687,10 @@ machine eval_pass_loop(
                                 requested_mask: ev.requested_mask
                             },
                         true -> {
-                            let old_val: Possibilities = slots[index].value;
-                            let joined: Possibilities = possibilities_join(old_val, ev.value);
+                            let old_value: Possibilities = slots[index].value;
+                            let joined: Possibilities = possibilities_join(old_value, ev.value);
                             slots[index] = QuerySlot { def_idx: def_idx, value: joined };
-                            let step_changed: bool8 = changed || !possibilities_eq(old_val, joined);
+                            let step_changed: bool8 = changed || !possibilities_eq(old_value, joined);
                             eval_pass_loop(
                                 defs,
                                 sources,
@@ -714,14 +717,14 @@ machine eval_pass_loop(
 machine escalate_bottoms_loop(
     defs: @[QueryDef],
     slots: @mutable [QuerySlot],
-    queries_len: u64,
+    queries_length: u64,
     index: u64,
     any_bottom: bool8
 ) -> bool8
-    requires index <= queries_len
-    terminates by queries_len - index
+    requires index <= queries_length
+    terminates by queries_length - index
 {
-    let outcome: bool8 = match index < queries_len && index < slots.length {
+    let outcome: bool8 = match index < queries_length && index < slots.length {
         false -> any_bottom,
         true -> {
             let slot: QuerySlot = slots[index];
@@ -729,9 +732,9 @@ machine escalate_bottoms_loop(
                 true -> {
                     let count: u64 = defs[slot.def_idx].key.contract;
                     slots[index] = QuerySlot { def_idx: slot.def_idx, value: ceiling_possibilities(count) };
-                    escalate_bottoms_loop(defs, slots, queries_len, index + 1u64, true)
+                    escalate_bottoms_loop(defs, slots, queries_length, index + 1u64, true)
                 },
-                false -> escalate_bottoms_loop(defs, slots, queries_len, index + 1u64, any_bottom)
+                false -> escalate_bottoms_loop(defs, slots, queries_length, index + 1u64, any_bottom)
             }
         }
     };
@@ -755,30 +758,30 @@ public machine popcount_mask_u64(
 
 machine solver_slots_rank_loop(
     slots: @[QuerySlot],
-    queries_len: u64,
+    queries_length: u64,
     index: u64,
     accumulator: u64
 ) -> u64
-    requires queries_len <= slots.length
-    requires queries_len <= 256u64
-    requires index <= queries_len
+    requires queries_length <= slots.length
+    requires queries_length <= 256u64
+    requires index <= queries_length
     requires accumulator <= 49408u64
     ensures result <= 49408u64
-    terminates by queries_len - index
+    terminates by queries_length - index
 {
-    let outcome: u64 = match index < queries_len {
+    let outcome: u64 = match index < queries_length {
         false -> accumulator,
         true -> {
             let entry_value: Possibilities = slots[index].value;
             let depth: u64 = popcount_mask_u64(entry_value.descriptors_mask);
             let entry_index: u64 = popcount_mask_u64(entry_value.inputs_mask);
             let count: u64 = popcount_mask_u64(entry_value.ceilings_mask);
-            let next_acc: u64 = accumulator +% 1u64 +% depth +% entry_index +% count;
-            let clamped: u64 = match next_acc <= 49408u64 {
-                true -> next_acc,
+            let next_accumulator: u64 = accumulator +% 1u64 +% depth +% entry_index +% count;
+            let clamped: u64 = match next_accumulator <= 49408u64 {
+                true -> next_accumulator,
                 false -> 49408u64
             };
-            solver_slots_rank_loop(slots, queries_len, index + 1u64, clamped)
+            solver_slots_rank_loop(slots, queries_length, index + 1u64, clamped)
         }
     };
     outcome
@@ -786,14 +789,14 @@ machine solver_slots_rank_loop(
 
 machine solver_lattice_rank(
     slots: @[QuerySlot],
-    queries_len: u64,
+    queries_length: u64,
     requested_mask: u64
 ) -> u64
-    requires queries_len <= slots.length
-    requires queries_len <= 256u64
+    requires queries_length <= slots.length
+    requires queries_length <= 256u64
     ensures result <= 49472u64
 {
-    let s_rank: u64 = solver_slots_rank_loop(slots, queries_len, 0u64, 0u64);
+    let s_rank: u64 = solver_slots_rank_loop(slots, queries_length, 0u64, 0u64);
     let r_bits: u64 = popcount_mask_u64(requested_mask);
     s_rank + r_bits
 }
@@ -806,12 +809,12 @@ machine solve_fixed_point(
     reached_inputs: @[Possibilities],
     slots: @mutable [QuerySlot],
     lookup: @mutable [u64],
-    queries_len: u64,
+    queries_length: u64,
     requested_mask: u64,
-    prev_rank: u64
+    previous_rank: u64
 ) -> SolveResult
-    requires prev_rank <= 49472u64
-    terminates by 49472u64 - prev_rank
+    requires previous_rank <= 49472u64
+    terminates by 49472u64 - previous_rank
 {
     let pass: PassResult = eval_pass_loop(
         defs,
@@ -821,9 +824,9 @@ machine solve_fixed_point(
         reached_inputs,
         slots,
         lookup,
-        queries_len,
+        queries_length,
         0u64,
-        queries_len,
+        queries_length,
         false,
         requested_mask
     );
@@ -834,7 +837,7 @@ machine solve_fixed_point(
                 requested_inputs_mask: pass.requested_mask
             },
         true ->
-            match pass.changed || pass.queries_len != queries_len {
+            match pass.changed || pass.queries_len != queries_length {
                 true ->
                     match pass.queries_len <= slots.length && pass.queries_len <= 256u64 {
                         false -> SolveResult {
@@ -844,7 +847,7 @@ machine solve_fixed_point(
                             },
                         true -> {
                             let next_rank: u64 = solver_lattice_rank(@slots[..], pass.queries_len, pass.requested_mask);
-                            match next_rank > prev_rank && 49472u64 - next_rank < 49472u64 - prev_rank {
+                            match next_rank > previous_rank && 49472u64 - next_rank < 49472u64 - previous_rank {
                                 true ->
                                     solve_fixed_point(
                                         defs,
@@ -896,7 +899,7 @@ machine solve_fixed_point(
                                             },
                                         true -> {
                                             let next_rank: u64 = solver_lattice_rank(@slots[..], pass.queries_len, pass.requested_mask);
-                                            match next_rank > prev_rank && 49472u64 - next_rank < 49472u64 - prev_rank {
+                                            match next_rank > previous_rank && 49472u64 - next_rank < 49472u64 - previous_rank {
                                                 true ->
                                                     solve_fixed_point(
                                                         defs,
@@ -945,13 +948,13 @@ public machine resolve_callable_value(
     defs: @[QueryDef],
     sources: @[SourceRow],
     segs: @[PathSeg],
-    root_def_idx: u64,
+    root_def_index: u64,
     slots: @mutable [QuerySlot],
     lookup: @mutable [u64]
 ) -> SolveResult {
     let empty_inputs: [Possibilities; 1] = [empty_possibilities()];
     ordinal_table_clear(lookup);
-    let init: ReadResult = read_query(defs, segs, slots, lookup, 0u64, root_def_idx);
+    let init: ReadResult = read_query(defs, segs, slots, lookup, 0u64, root_def_index);
     let outcome: SolveResult = match init.status == SOLVE_OK && init.queries_len <= slots.length && init.queries_len <= 256u64 {
         false ->
             SolveResult {
@@ -975,12 +978,12 @@ public machine resolve_reached_value(
     sources: @[SourceRow],
     segs: @[PathSeg],
     reached_inputs: @[Possibilities],
-    root_def_idx: u64,
+    root_def_index: u64,
     slots: @mutable [QuerySlot],
     lookup: @mutable [u64]
 ) -> SolveResult {
     ordinal_table_clear(lookup);
-    let init: ReadResult = read_query(defs, segs, slots, lookup, 0u64, root_def_idx);
+    let init: ReadResult = read_query(defs, segs, slots, lookup, 0u64, root_def_index);
     let outcome: SolveResult = match init.status == SOLVE_OK && init.queries_len <= slots.length && init.queries_len <= 256u64 {
         false ->
             SolveResult {
@@ -1004,13 +1007,13 @@ machine find_contract_type_unique(
     target: u64,
     index: u64,
     found_any: bool8,
-    found_idx: u64
+    found_index: u64
 ) -> LookupPos
     requires index <= types.length
     terminates by types.length - index
 {
     let outcome: LookupPos = match index < types.length {
-        false -> LookupPos { found: found_any, pos: found_idx },
+        false -> LookupPos { found: found_any, pos: found_index },
         true ->
             match types[index].id == target {
                 true ->
@@ -1018,7 +1021,7 @@ machine find_contract_type_unique(
                         true -> LookupPos { found: false, pos: 0u64 },
                         false -> find_contract_type_unique(types, target, index + 1u64, true, index)
                     },
-                false -> find_contract_type_unique(types, target, index + 1u64, found_any, found_idx)
+                false -> find_contract_type_unique(types, target, index + 1u64, found_any, found_index)
             }
     };
     outcome
@@ -1031,13 +1034,13 @@ machine find_field_unique(
     target_id: u64,
     offset: u64,
     found_any: bool8,
-    found_idx: u64
+    found_index: u64
 ) -> LookupPos
     requires offset <= byte_length
     terminates by byte_length - offset
 {
     let outcome: LookupPos = match offset < byte_length {
-        false -> LookupPos { found: found_any, pos: found_idx },
+        false -> LookupPos { found: found_any, pos: found_index },
         true ->
             match start <= fields.length && offset < fields.length - start {
                 false -> LookupPos { found: false, pos: 0u64 },
@@ -1049,7 +1052,7 @@ machine find_field_unique(
                                 true -> LookupPos { found: false, pos: 0u64 },
                                 false -> find_field_unique(fields, start, byte_length, target_id, offset + 1u64, true, fi)
                             },
-                        false -> find_field_unique(fields, start, byte_length, target_id, offset + 1u64, found_any, found_idx)
+                        false -> find_field_unique(fields, start, byte_length, target_id, offset + 1u64, found_any, found_index)
                     }
                 }
             }
@@ -1064,13 +1067,13 @@ machine find_case_unique(
     target_id: u64,
     offset: u64,
     found_any: bool8,
-    found_idx: u64
+    found_index: u64
 ) -> LookupPos
     requires offset <= byte_length
     terminates by byte_length - offset
 {
     let outcome: LookupPos = match offset < byte_length {
-        false -> LookupPos { found: found_any, pos: found_idx },
+        false -> LookupPos { found: found_any, pos: found_index },
         true ->
             match start <= cases.length && offset < cases.length - start {
                 false -> LookupPos { found: false, pos: 0u64 },
@@ -1082,7 +1085,7 @@ machine find_case_unique(
                                 true -> LookupPos { found: false, pos: 0u64 },
                                 false -> find_case_unique(cases, start, byte_length, target_id, offset + 1u64, true, ci)
                             },
-                        false -> find_case_unique(cases, start, byte_length, target_id, offset + 1u64, found_any, found_idx)
+                        false -> find_case_unique(cases, start, byte_length, target_id, offset + 1u64, found_any, found_index)
                     }
                 }
             }
@@ -1096,21 +1099,21 @@ machine walk_storage_contract_loop(
     cases: @[ContractCaseRow],
     path: @[PathSeg],
     path_start: u64,
-    path_len: u64,
+    path_length: u64,
     offset: u64,
     has_current: bool8,
     current_type: u64,
     has_case: bool8,
     case_start: u64,
-    case_len: u64,
+    case_length: u64,
     has_leaf: bool8,
     leaf_is_callable: bool8,
     leaf_contract: u64
 ) -> ContractLookup
-    requires offset <= path_len
-    terminates by path_len - offset
+    requires offset <= path_length
+    terminates by path_length - offset
 {
-    let outcome: ContractLookup = match offset < path_len {
+    let outcome: ContractLookup = match offset < path_length {
         false ->
             match has_case {
                 true -> ContractLookup { found: false, contract: 0u64 },
@@ -1143,9 +1146,9 @@ machine walk_storage_contract_loop(
                         false -> ContractLookup { found: false, contract: 0u64 },
                         true -> {
                             let pi: u64 = path_start + offset;
-                            let seg: PathSeg = path[pi];
+                            let path_segment: PathSeg = path[pi];
                             let owner: ContractTypeRow = types[t_hit.pos];
-                            match seg.kind == SEG_FIELD {
+                            match path_segment.kind == SEG_FIELD {
                                 true -> {
                                     let ok_fields: bool8 = has_case || owner.shape_kind == SHAPE_RECORD;
                                     let f_start: u64 = match has_case {
@@ -1153,13 +1156,13 @@ machine walk_storage_contract_loop(
                                         false -> owner.items_start
                                     };
                                     let f_len: u64 = match has_case {
-                                        true -> case_len,
+                                        true -> case_length,
                                         false -> owner.items_len
                                     };
                                     match ok_fields {
                                         false -> ContractLookup { found: false, contract: 0u64 },
                                         true -> {
-                                            let f_hit: LookupPos = find_field_unique(fields, f_start, f_len, seg.id, 0u64, false, 0u64);
+                                            let f_hit: LookupPos = find_field_unique(fields, f_start, f_len, path_segment.id, 0u64, false, 0u64);
                                             match f_hit.found && f_hit.pos < fields.length {
                                                 false -> ContractLookup { found: false, contract: 0u64 },
                                                 true -> {
@@ -1172,7 +1175,7 @@ machine walk_storage_contract_loop(
                                                                 cases,
                                                                 path,
                                                                 path_start,
-                                                                path_len,
+                                                                path_length,
                                                                 offset + 1u64,
                                                                 true,
                                                                 field.payload_id,
@@ -1192,7 +1195,7 @@ machine walk_storage_contract_loop(
                                                                         cases,
                                                                         path,
                                                                         path_start,
-                                                                        path_len,
+                                                                        path_length,
                                                                         offset + 1u64,
                                                                         false,
                                                                         0u64,
@@ -1210,7 +1213,7 @@ machine walk_storage_contract_loop(
                                                                         cases,
                                                                         path,
                                                                         path_start,
-                                                                        path_len,
+                                                                        path_length,
                                                                         offset + 1u64,
                                                                         false,
                                                                         0u64,
@@ -1232,13 +1235,13 @@ machine walk_storage_contract_loop(
                                     match has_case {
                                         true -> ContractLookup { found: false, contract: 0u64 },
                                         false ->
-                                            match seg.kind == SEG_CASE && owner.shape_kind == SHAPE_SUM {
+                                            match path_segment.kind == SEG_CASE && owner.shape_kind == SHAPE_SUM {
                                                 true -> {
                                                     let c_hit: LookupPos = find_case_unique(
                                                         cases,
                                                         owner.items_start,
                                                         owner.items_len,
-                                                        seg.id,
+                                                        path_segment.id,
                                                         0u64,
                                                         false,
                                                         0u64
@@ -1252,7 +1255,7 @@ machine walk_storage_contract_loop(
                                                                 cases,
                                                                 path,
                                                                 path_start,
-                                                                path_len,
+                                                                path_length,
                                                                 offset + 1u64,
                                                                 true,
                                                                 current_type,
@@ -1266,8 +1269,8 @@ machine walk_storage_contract_loop(
                                                     }
                                                 },
                                                 false ->
-                                                    match seg.kind == SEG_FIXED_INDEX && owner.shape_kind == SHAPE_FIXED_ARRAY && owner.has_literal_len
-                                                            && seg.id < owner.array_len {
+                                                    match path_segment.kind == SEG_FIXED_INDEX && owner.shape_kind == SHAPE_FIXED_ARRAY && owner.has_literal_len
+                                                            && path_segment.id < owner.array_len {
                                                         true ->
                                                             walk_storage_contract_loop(
                                                                 types,
@@ -1275,7 +1278,7 @@ machine walk_storage_contract_loop(
                                                                 cases,
                                                                 path,
                                                                 path_start,
-                                                                path_len,
+                                                                path_length,
                                                                 offset + 1u64,
                                                                 true,
                                                                 owner.elem_or_ref_type,
@@ -1287,7 +1290,8 @@ machine walk_storage_contract_loop(
                                                                 0u64
                                                             ),
                                                         false ->
-                                                            match seg.kind == SEG_ANY_ELEMENT && (owner.shape_kind == SHAPE_FIXED_ARRAY || owner.shape_kind == SHAPE_ELEMENT_VIEW) {
+                                                            match path_segment.kind == SEG_ANY_ELEMENT && (owner.shape_kind == SHAPE_FIXED_ARRAY
+                                                                    || owner.shape_kind == SHAPE_ELEMENT_VIEW) {
                                                                 true ->
                                                                     walk_storage_contract_loop(
                                                                         types,
@@ -1295,7 +1299,7 @@ machine walk_storage_contract_loop(
                                                                         cases,
                                                                         path,
                                                                         path_start,
-                                                                        path_len,
+                                                                        path_length,
                                                                         offset + 1u64,
                                                                         true,
                                                                         owner.elem_or_ref_type,
@@ -1307,7 +1311,7 @@ machine walk_storage_contract_loop(
                                                                         0u64
                                                                     ),
                                                                 false ->
-                                                                    match seg.kind == SEG_REFERENT && owner.shape_kind == SHAPE_REFERENCE {
+                                                                    match path_segment.kind == SEG_REFERENT && owner.shape_kind == SHAPE_REFERENCE {
                                                                         true ->
                                                                             walk_storage_contract_loop(
                                                                                 types,
@@ -1315,7 +1319,7 @@ machine walk_storage_contract_loop(
                                                                                 cases,
                                                                                 path,
                                                                                 path_start,
-                                                                                path_len,
+                                                                                path_length,
                                                                                 offset + 1u64,
                                                                                 true,
                                                                                 owner.elem_or_ref_type,
@@ -1348,9 +1352,9 @@ public machine callable_storage_contract(
     root_type: u64,
     path: @[PathSeg],
     path_start: u64,
-    path_len: u64
+    path_length: u64
 ) -> ContractLookup {
-    walk_storage_contract_loop(types, fields, cases, path, path_start, path_len, 0u64, true, root_type, false, 0u64, 0u64, false, false, 0u64)
+    walk_storage_contract_loop(types, fields, cases, path, path_start, path_length, 0u64, true, root_type, false, 0u64, 0u64, false, false, 0u64)
 }
 
 machine seed_query_dependents_worklist_step(
@@ -1702,11 +1706,11 @@ machine find_dependent_in_chain(
             match budget == 0u64 {
                 true -> 2u8,
                 false -> {
-                    let node_idx: u64 = cursor as u64;
-                    match node_idx < node_count {
+                    let node_index: u64 = cursor as u64;
+                    match node_index < node_count {
                         false -> 2u8,
                         true -> {
-                            let node: DependentNode = dep_nodes[node_idx];
+                            let node: DependentNode = dep_nodes[node_index];
                             match node.caller_index == caller_u32 {
                                 true -> 1u8,
                                 false -> find_dependent_in_chain(node.next_node, caller_u32, dep_nodes, node_count, budget - 1u64)
@@ -1806,14 +1810,14 @@ machine propagate_intrusive_dependents_step(
                         remaining_worklist: worklist_length
                     },
                 false -> {
-                    let node_idx: u64 = cursor as u64;
-                    match node_idx < node_count {
+                    let node_index: u64 = cursor as u64;
+                    match node_index < node_count {
                         false -> IntrusiveWorklistResult {
                                 status: SOLVE_CAPACITY_OR_INVALID,
                                 remaining_worklist: worklist_length
                             },
                         true -> {
-                            let node: DependentNode = dep_nodes[node_idx];
+                            let node: DependentNode = dep_nodes[node_index];
                             let caller_index: u64 = node.caller_index as u64;
                             match caller_index < query_count {
                                 false -> IntrusiveWorklistResult {

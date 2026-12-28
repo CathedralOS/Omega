@@ -35,7 +35,8 @@ machine main(
     terminates?
     blocks?
     reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput
-    crashes? Trap {
+    crashes? Trap
+{
     |console|::Console::write_line("prime_sieve: sieve of Eratosthenes printing the primes below 50");
     main.line = "                                                ";
     main.pos = 0 as + |numeric_policy|::Wrapping;
@@ -49,7 +50,8 @@ machine main(
     )
         terminates?
         blocks?
-        crashes? Trap {
+        crashes? Trap
+    {
         let index: i32 = main.i as - |numeric_policy|::Wrapping;
         transition index >= 2 && index < 50 {
             true -> blocks? read_marked(main, index),
@@ -64,7 +66,8 @@ machine main(
         requires index >= 2 && index < 50
         terminates?
         blocks?
-        crashes? Trap {
+        crashes? Trap
+    {
         main.mi = main.marked[index];
         transition main.mi == 0 {
             true -> blocks? mark_init(main),
@@ -78,7 +81,8 @@ machine main(
     )
         terminates?
         blocks?
-        crashes? Trap {
+        crashes? Trap
+    {
         main.j = main.i * main.i;
         transition {
             _ -> blocks? mark_loop(main)
@@ -90,7 +94,8 @@ machine main(
     )
         terminates?
         blocks?
-        crashes? Trap {
+        crashes? Trap
+    {
         let index: i32 = main.j as - |numeric_policy|::Wrapping;
         transition index >= 0 && index < 50 {
             true -> blocks? mark_set(main, index),
@@ -105,7 +110,8 @@ machine main(
         requires index >= 0 && index < 50
         terminates?
         blocks?
-        crashes? Trap {
+        crashes? Trap
+    {
         main.marked[index] = 1i32 as + |numeric_policy|::Wrapping;
         main.j = main.j + main.i;
         transition {
@@ -119,7 +125,8 @@ machine main(
     )
         terminates?
         blocks?
-        crashes? Trap {
+        crashes? Trap
+    {
         main.tens = main.i / 10;
         main.ones = main.i % 10;
         main.oc = |numeric_conversion|::narrow_i32_to_u8_trapping((main.ones + 48) as - |numeric_policy|::Wrapping);
@@ -134,7 +141,8 @@ machine main(
     )
         terminates?
         blocks?
-        crashes? Trap {
+        crashes? Trap
+    {
         main.tc = |numeric_conversion|::narrow_i32_to_u8_trapping((main.tens + 48) as - |numeric_policy|::Wrapping);
         transition {
             _ -> blocks? append_write(main)
@@ -146,7 +154,8 @@ machine main(
     )
         terminates?
         blocks?
-        crashes? Trap {
+        crashes? Trap
+    {
         main.tc = 32;
         transition {
             _ -> blocks? append_write(main)
@@ -158,27 +167,29 @@ machine main(
     )
         terminates?
         blocks?
-        crashes? Trap {
+        crashes? Trap
+    {
         main.p1 = main.pos + 1;
-        let first_param: i32 = main.pos as - |numeric_policy|::Wrapping;
-        let second_param: i32 = main.p1 as - |numeric_policy|::Wrapping;
-        transition first_param >= 0 && first_param < 48 && second_param >= 0 && second_param < 48 {
-            true -> blocks? append_store(main, first_param, second_param),
+        let tens_offset: i32 = main.pos as - |numeric_policy|::Wrapping;
+        let ones_offset: i32 = main.p1 as - |numeric_policy|::Wrapping;
+        transition tens_offset >= 0 && tens_offset < 48 && ones_offset >= 0 && ones_offset < 48 {
+            true -> blocks? append_store(main, tens_offset, ones_offset),
             _ -> blocks? next_i(main)
         }
     }
 
     machine append_store(
         main: @mutable Main,
-        first_param: i32,
-        second_param: i32
+        tens_offset: i32,
+        ones_offset: i32
     )
-        requires first_param >= 0 && first_param < 48 && second_param >= 0 && second_param < 48
+        requires tens_offset >= 0 && tens_offset < 48 && ones_offset >= 0 && ones_offset < 48
         terminates?
         blocks?
-        crashes? Trap {
-        main.line[first_param] = main.tc;
-        main.line[second_param] = main.oc;
+        crashes? Trap
+    {
+        main.line[tens_offset] = main.tc;
+        main.line[ones_offset] = main.oc;
         main.pos = main.pos + 3;
         transition {
             _ -> blocks? next_i(main)
@@ -190,7 +201,8 @@ machine main(
     )
         terminates?
         blocks?
-        crashes? Trap {
+        crashes? Trap
+    {
         main.i = main.i + 1;
         transition {
             _ -> blocks? outer(main)
@@ -201,7 +213,8 @@ machine main(
         main: @mutable Main
     )
         terminates?
-        blocks? {
+        blocks?
+    {
         |console|::Console::write_line(@main.line[..]);
         transition {
             _ -> blocks? finish(main)
@@ -212,7 +225,8 @@ machine main(
         main: @mutable Main
     )
         terminates?
-        blocks? {
+        blocks?
+    {
         |console|::Console::write_line("PASS: primes below 50 printed (exit 0)");
         |console|::Console::write_line("[press Enter to close]");
         _ = blocks? |console|::Console::read_line(@mutable main.pause[..]);
@@ -225,7 +239,8 @@ machine entry_start()
     terminates?
     blocks?
     reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput
-    crashes? Trap {
+    crashes? Trap
+{
     mutable entry_storage: Main;
     blocks? main(@mutable entry_storage);
 }

@@ -1,16 +1,16 @@
 // Unit tests for the `PSIDBG\0\0` debug map wire codec (`debug_map.omg`).
 
 use {omega}/language/core/cryptography/blake3.omg;
-use {wire}/hashes/digest_encoder.omg as de;
+use {wire}/hashes/digest_encoder.omg;
 use loading_and_sections.omg as loading;
-use debug_map.omg as dbg;
+use debug_map.omg;
 
 public data DebugMapTestBufs {
-    enc: |de|::DomainDigestEncoder;
+    enc: |digest_encoder|::DomainDigestEncoder;
     wire_buf: [u8; 512];
     path_out: [u8; 256];
-    files_out: [|dbg|::DebugSourceFileRecord; 4];
-    sites_out: [|dbg|::DebugSiteRecord; 8];
+    files_out: [|debug_map|::DebugSourceFileRecord; 4];
+    sites_out: [|debug_map|::DebugSiteRecord; 8];
 }
 
 public trait DebugMapTests {
@@ -64,19 +64,19 @@ public machine test_debug_map_wire_roundtrip_and_refusals()
     crashes? Trap
 {
     mutable storage: DebugMapTestBufs;
-    let bufs: @mutable DebugMapTestBufs = @mutable storage;
-    bufs.enc = |de|::DomainDigestEncoder { hasher: |blake3|::init() };
+    let buffers: @mutable DebugMapTestBufs = @mutable storage;
+    buffers.enc = |digest_encoder|::DomainDigestEncoder { hasher: |blake3|::init() };
     let semantic: |loading|::TerminalPsiIdentity = |loading|::TerminalPsiIdentity {
         vocabulary_marker: |loading|::CURRENT_VOCABULARY_MARKER,
         program_fingerprint: sample_fp(31u8)
     };
     let path_pool: [u8; 16] = "app.omgstd/a.omg";
-    let src_a: [u8; 5] = "alpha";
-    let src_b: [u8; 4] = "beta";
-    let digest_a: [u8; 32] = |loading|::debug_source_digest(@mutable bufs.enc, @src_a[..]);
-    let digest_b: [u8; 32] = |loading|::debug_source_digest(@mutable bufs.enc, @src_b[..]);
-    let files: [|dbg|::DebugSourceFileRecord; 2] = [
-        |dbg|::DebugSourceFileRecord {
+    let source_a: [u8; 5] = "alpha";
+    let source_b: [u8; 4] = "beta";
+    let digest_a: [u8; 32] = |loading|::debug_source_digest(@mutable buffers.enc, @source_a[..]);
+    let digest_b: [u8; 32] = |loading|::debug_source_digest(@mutable buffers.enc, @source_b[..]);
+    let files: [|debug_map|::DebugSourceFileRecord; 2] = [
+        |debug_map|::DebugSourceFileRecord {
             id: 2u32,
             origin: |loading|::DEBUG_ORIGIN_USER,
             byte_len: 100u64,
@@ -84,7 +84,7 @@ public machine test_debug_map_wire_roundtrip_and_refusals()
             path_start: 0u64,
             path_len: 7u64
         },
-        |dbg|::DebugSourceFileRecord {
+        |debug_map|::DebugSourceFileRecord {
             id: 5u32,
             origin: |loading|::DEBUG_ORIGIN_TOOLCHAIN,
             byte_len: 50u64,
@@ -93,25 +93,25 @@ public machine test_debug_map_wire_roundtrip_and_refusals()
             path_len: 9u64
         }
     ];
-    let sites: [|dbg|::DebugSiteRecord; 3] = [
-        |dbg|::DebugSiteRecord {
-            subject: |dbg|::DebugSubjectRecord {
+    let sites: [|debug_map|::DebugSiteRecord; 3] = [
+        |debug_map|::DebugSiteRecord {
+            subject: |debug_map|::DebugSubjectRecord {
                 tag: |loading|::DEBUG_SUBJECT_MACHINE,
                 primary_id: 10u64,
                 claim_id: 0u64
             },
             span: |loading|::DebugSourceSpan { file: 2u32, start: 0u64, end: 42u64 }
         },
-        |dbg|::DebugSiteRecord {
-            subject: |dbg|::DebugSubjectRecord {
+        |debug_map|::DebugSiteRecord {
+            subject: |debug_map|::DebugSubjectRecord {
                 tag: |loading|::DEBUG_SUBJECT_OPERATION,
                 primary_id: 77u64,
                 claim_id: 0u64
             },
             span: |loading|::DebugSourceSpan { file: 5u32, start: 10u64, end: 50u64 }
         },
-        |dbg|::DebugSiteRecord {
-            subject: |dbg|::DebugSubjectRecord {
+        |debug_map|::DebugSiteRecord {
+            subject: |debug_map|::DebugSubjectRecord {
                 tag: |loading|::DEBUG_SUBJECT_CLAIM,
                 primary_id: 10u64,
                 claim_id: 3u64
@@ -120,50 +120,57 @@ public machine test_debug_map_wire_roundtrip_and_refusals()
         }
     ];
 
-    let encoded: |dbg|::DebugMapEncodeResult = |dbg|::encode_debug_map(semantic, @files[..], @path_pool[..], @sites[..], @mutable bufs.wire_buf[..]);
-    require_true(encoded.status == |dbg|::DEBUG_MAP_OK && encoded.written_bytes > |dbg|::DEBUG_MAP_HEADER_BYTES && encoded.written_bytes <= 512u64);
+    let encoded: |debug_map|::DebugMapEncodeResult = |debug_map|::encode_debug_map(
+        semantic,
+        @files[..],
+        @path_pool[..],
+        @sites[..],
+        @mutable buffers.wire_buf[..]
+    );
+    require_true(encoded.status == |debug_map|::DEBUG_MAP_OK && encoded.written_bytes > |debug_map|::DEBUG_MAP_HEADER_BYTES && encoded.written_bytes <= 512u64);
 
-    let decoded: |dbg|::DebugMapDecodeResult = |dbg|::decode_debug_map(
+    let decoded: |debug_map|::DebugMapDecodeResult = |debug_map|::decode_debug_map(
         semantic,
         true,
-        @bufs.wire_buf[0u64..encoded.written_bytes],
-        @mutable bufs.files_out[..],
-        @mutable bufs.path_out[..],
-        @mutable bufs.sites_out[..]
+        @buffers.wire_buf[0u64..encoded.written_bytes],
+        @mutable buffers.files_out[..],
+        @mutable buffers.path_out[..],
+        @mutable buffers.sites_out[..]
     );
-    require_true(decoded.status == |dbg|::DEBUG_MAP_OK && decoded.files_written == 2u64 && decoded.sites_written == 3u64 && decoded.path_bytes_written == 16u64);
-    require_true(bufs.files_out[0u64].id == 2u32 && bufs.files_out[1u64].id == 5u32 && bufs.files_out[1u64].origin == |loading|::DEBUG_ORIGIN_TOOLCHAIN);
-    require_true(bufs.sites_out[2u64].subject.tag == |loading|::DEBUG_SUBJECT_CLAIM && bufs.sites_out[2u64].subject.primary_id == 10u64 && bufs.sites_out[2u64].subject.claim_id == 3u64);
+    require_true(decoded.status == |debug_map|::DEBUG_MAP_OK && decoded.files_written == 2u64 && decoded.sites_written == 3u64 && decoded.path_bytes_written == 16u64);
+    require_true(buffers.files_out[0u64].id == 2u32 && buffers.files_out[1u64].id == 5u32 && buffers.files_out[1u64].origin == |loading|::DEBUG_ORIGIN_TOOLCHAIN);
+    require_true(buffers.sites_out[2u64].subject.tag == |loading|::DEBUG_SUBJECT_CLAIM && buffers.sites_out[2u64].subject.primary_id == 10u64
+        && buffers.sites_out[2u64].subject.claim_id == 3u64);
 
     // Semantic mismatch refusal.
     let other_semantic: |loading|::TerminalPsiIdentity = |loading|::TerminalPsiIdentity {
         vocabulary_marker: |loading|::CURRENT_VOCABULARY_MARKER,
         program_fingerprint: sample_fp(32u8)
     };
-    let sem_err: |dbg|::DebugMapDecodeResult = |dbg|::decode_debug_map(
+    let sem_err: |debug_map|::DebugMapDecodeResult = |debug_map|::decode_debug_map(
         other_semantic,
         true,
-        @bufs.wire_buf[0u64..encoded.written_bytes],
-        @mutable bufs.files_out[..],
-        @mutable bufs.path_out[..],
-        @mutable bufs.sites_out[..]
+        @buffers.wire_buf[0u64..encoded.written_bytes],
+        @mutable buffers.files_out[..],
+        @mutable buffers.path_out[..],
+        @mutable buffers.sites_out[..]
     );
-    require_true(sem_err.status == |dbg|::DEBUG_MAP_ERR_SEMANTIC_MISMATCH);
+    require_true(sem_err.status == |debug_map|::DEBUG_MAP_ERR_SEMANTIC_MISMATCH);
 
     // Trailing byte refusal.
     require_true(encoded.written_bytes < 512u64);
-    let trail_len: u64 = encoded.written_bytes + 1u64;
-    match trail_len <= 512u64 {
+    let trail_length: u64 = encoded.written_bytes + 1u64;
+    match trail_length <= 512u64 {
         true -> {
-            let trail_err: |dbg|::DebugMapDecodeResult = |dbg|::decode_debug_map(
+            let trail_err: |debug_map|::DebugMapDecodeResult = |debug_map|::decode_debug_map(
                 semantic,
                 true,
-                @bufs.wire_buf[0u64..trail_len],
-                @mutable bufs.files_out[..],
-                @mutable bufs.path_out[..],
-                @mutable bufs.sites_out[..]
+                @buffers.wire_buf[0u64..trail_length],
+                @mutable buffers.files_out[..],
+                @mutable buffers.path_out[..],
+                @mutable buffers.sites_out[..]
             );
-            require_true(trail_err.status == |dbg|::DEBUG_MAP_ERR_TRAILING_BYTES && trail_err.trailing_bytes == 1u64);
+            require_true(trail_err.status == |debug_map|::DEBUG_MAP_ERR_TRAILING_BYTES && trail_err.trailing_bytes == 1u64);
         },
         _ -> {
             crash Trap;
@@ -171,47 +178,59 @@ public machine test_debug_map_wire_roundtrip_and_refusals()
     };
 
     // Truncated input refusal.
-    let trunc_err: |dbg|::DebugMapDecodeResult = |dbg|::decode_debug_map(
+    let trunc_err: |debug_map|::DebugMapDecodeResult = |debug_map|::decode_debug_map(
         semantic,
         true,
-        @bufs.wire_buf[0u64..(encoded.written_bytes - 1u64)],
-        @mutable bufs.files_out[..],
-        @mutable bufs.path_out[..],
-        @mutable bufs.sites_out[..]
+        @buffers.wire_buf[0u64..(encoded.written_bytes - 1u64)],
+        @mutable buffers.files_out[..],
+        @mutable buffers.path_out[..],
+        @mutable buffers.sites_out[..]
     );
-    require_true(trunc_err.status == |dbg|::DEBUG_MAP_ERR_TRUNCATED);
+    require_true(trunc_err.status == |debug_map|::DEBUG_MAP_ERR_TRUNCATED);
 
     // Bad format marker refusal.
-    bufs.wire_buf[8u64] = 2u8;
-    let fmt_err: |dbg|::DebugMapDecodeResult = |dbg|::decode_debug_map(
+    buffers.wire_buf[8u64] = 2u8;
+    let fmt_err: |debug_map|::DebugMapDecodeResult = |debug_map|::decode_debug_map(
         semantic,
         true,
-        @bufs.wire_buf[0u64..encoded.written_bytes],
-        @mutable bufs.files_out[..],
-        @mutable bufs.path_out[..],
-        @mutable bufs.sites_out[..]
+        @buffers.wire_buf[0u64..encoded.written_bytes],
+        @mutable buffers.files_out[..],
+        @mutable buffers.path_out[..],
+        @mutable buffers.sites_out[..]
     );
-    require_true(fmt_err.status == |dbg|::DEBUG_MAP_ERR_UNSUPPORTED_FORMAT && fmt_err.detail_u16 == 2u16);
-    bufs.wire_buf[8u64] = 1u8;
+    require_true(fmt_err.status == |debug_map|::DEBUG_MAP_ERR_UNSUPPORTED_FORMAT && fmt_err.detail_u16 == 2u16);
+    buffers.wire_buf[8u64] = 1u8;
 
     // Bad magic refusal.
-    bufs.wire_buf[0u64] = 0u8;
-    let magic_err: |dbg|::DebugMapDecodeResult = |dbg|::decode_debug_map(
+    buffers.wire_buf[0u64] = 0u8;
+    let magic_err: |debug_map|::DebugMapDecodeResult = |debug_map|::decode_debug_map(
         semantic,
         true,
-        @bufs.wire_buf[0u64..encoded.written_bytes],
-        @mutable bufs.files_out[..],
-        @mutable bufs.path_out[..],
-        @mutable bufs.sites_out[..]
+        @buffers.wire_buf[0u64..encoded.written_bytes],
+        @mutable buffers.files_out[..],
+        @mutable buffers.path_out[..],
+        @mutable buffers.sites_out[..]
     );
-    require_true(magic_err.status == |dbg|::DEBUG_MAP_ERR_INVALID_MAGIC);
+    require_true(magic_err.status == |debug_map|::DEBUG_MAP_ERR_INVALID_MAGIC);
 
     // Encoder refuses unsorted sites and invalid spans.
-    let bad_sites: [|dbg|::DebugSiteRecord; 2] = [sites[1u64], sites[0u64]];
-    let order_err: |dbg|::DebugMapEncodeResult = |dbg|::encode_debug_map(semantic, @files[..], @path_pool[..], @bad_sites[..], @mutable bufs.wire_buf[..]);
-    require_true(order_err.status == |dbg|::DEBUG_MAP_ERR_NON_CANONICAL_SITES);
+    let bad_sites: [|debug_map|::DebugSiteRecord; 2] = [sites[1u64], sites[0u64]];
+    let order_err: |debug_map|::DebugMapEncodeResult = |debug_map|::encode_debug_map(
+        semantic,
+        @files[..],
+        @path_pool[..],
+        @bad_sites[..],
+        @mutable buffers.wire_buf[..]
+    );
+    require_true(order_err.status == |debug_map|::DEBUG_MAP_ERR_NON_CANONICAL_SITES);
 
-    let oob_sites: [|dbg|::DebugSiteRecord; 1] = [|dbg|::DebugSiteRecord { subject: sites[0u64].subject, span: |loading|::DebugSourceSpan { file: 2u32, start: 0u64, end: 101u64 } }];
-    let span_err: |dbg|::DebugMapEncodeResult = |dbg|::encode_debug_map(semantic, @files[..], @path_pool[..], @oob_sites[..], @mutable bufs.wire_buf[..]);
-    require_true(span_err.status == |dbg|::DEBUG_MAP_ERR_INVALID_SPAN);
+    let oob_sites: [|debug_map|::DebugSiteRecord; 1] = [|debug_map|::DebugSiteRecord { subject: sites[0u64].subject, span: |loading|::DebugSourceSpan { file: 2u32, start: 0u64, end: 101u64 } }];
+    let span_err: |debug_map|::DebugMapEncodeResult = |debug_map|::encode_debug_map(
+        semantic,
+        @files[..],
+        @path_pool[..],
+        @oob_sites[..],
+        @mutable buffers.wire_buf[..]
+    );
+    require_true(span_err.status == |debug_map|::DEBUG_MAP_ERR_INVALID_SPAN);
 }

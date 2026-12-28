@@ -60,9 +60,9 @@ machine check_structural_types_ordered(
             match index == 0u64 {
                 true -> check_structural_types_ordered(1u64, count, types),
                 false -> {
-                    let prev: StructuralTypeRow = types[index - 1u64];
+                    let previous: StructuralTypeRow = types[index - 1u64];
                     let current: StructuralTypeRow = types[index];
-                    match prev.type_id >= current.type_id {
+                    match previous.type_id >= current.type_id {
                         true -> false,
                         false -> check_structural_types_ordered(index + 1u64, count, types)
                     }
@@ -89,14 +89,14 @@ machine find_structural_type(
             match half_span < remaining_span && half_span < types.length - low_index {
                 false -> FindRow { found: false, index: 0u64 },
                 true -> {
-                    let mid: u64 = low_index + half_span;
-                    let row: StructuralTypeRow = types[mid];
+                    let midpoint: u64 = low_index + half_span;
+                    let row: StructuralTypeRow = types[midpoint];
                     match row.type_id == target_id {
-                        true -> FindRow { found: true, index: mid },
+                        true -> FindRow { found: true, index: midpoint },
                         false ->
                             match row.type_id < target_id {
                                 true -> {
-                                    let next_low: u64 = mid + 1u64;
+                                    let next_low: u64 = midpoint + 1u64;
                                     let next_span: u64 = remaining_span - half_span - 1u64;
                                     match next_low <= types.length && next_span <= types.length - next_low && next_span < remaining_span {
                                         true -> find_structural_type(next_low, next_span, target_id, types),
@@ -200,9 +200,9 @@ machine validate_sources_loop(
         true -> GENERIC_OK,
         false -> {
             let source: GenericStorageSource = sources[entry_index];
-            let ord_u64: u64 = source.ordinal as u64;
-            let binder_matches: bool8 = match source.parameter_valid && ord_u64 < binder_count {
-                true -> generic_binders[ord_u64] == source.parameter_id,
+            let ordering_u64: u64 = source.ordinal as u64;
+            let binder_matches: bool8 = match source.parameter_valid && ordering_u64 < binder_count {
+                true -> generic_binders[ordering_u64] == source.parameter_id,
                 false -> false
             };
             match !binder_matches {

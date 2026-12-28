@@ -168,13 +168,15 @@ machine record_incoming(
     requires position <= incoming.length
     terminates by incoming.length - position
 {
-    let outcome: WalkState = match state.failed || position == incoming.length {
-        true -> state,
-        false -> {
+    let outcome: WalkState = match
+    state.failed || position == incoming.length {
+        true ->
+        state, false -> {
             let next: WalkState = record_operand(incoming[position], result_value, queue, slots, edges, state);
             record_incoming(incoming, position + 1u64, result_value, queue, slots, edges, next)
         }
-    };
+    }
+    ;
     outcome
 }
 
@@ -461,33 +463,33 @@ public machine classify_returned_storage(
     segments: @[SegmentRow],
     root: u64,
     path_start: u64,
-    path_len: u64
+    path_length: u64
 ) -> ClassifyStorageResult {
     // Each home has a single parent. Visiting more rows than the table
     // contains would repeat a home, so a cycle cannot yield a formal.
     let empty: Projection = Projection { exact_tail: true, .. };
-    classify_storage_loop(homes, segments, root, path_start, path_len, empty, homes.length)
+    classify_storage_loop(homes, segments, root, path_start, path_length, empty, homes.length)
 }
 
 machine common_prefix_len_loop(
     segs: @[SegmentRow],
     a_start: u64,
     b_start: u64,
-    min_len: u64,
+    minimum_length: u64,
     offset: u64
 ) -> u64
-    requires offset <= min_len
-    ensures result <= min_len
-    terminates by min_len - offset
+    requires offset <= minimum_length
+    ensures result <= minimum_length
+    terminates by minimum_length - offset
 {
-    let outcome: u64 = match offset == min_len {
-        true -> min_len,
+    let outcome: u64 = match offset == minimum_length {
+        true -> minimum_length,
         false -> {
             let ai: u64 = a_start +% offset;
             let bi: u64 = b_start +% offset;
             match ai < segs.length && bi < segs.length && segs[ai].kind == segs[bi].kind && segs[ai].value == segs[bi].value {
                 false -> offset,
-                true -> common_prefix_len_loop(segs, a_start, b_start, min_len, offset + 1u64)
+                true -> common_prefix_len_loop(segs, a_start, b_start, minimum_length, offset + 1u64)
             }
         }
     };
@@ -497,15 +499,15 @@ machine common_prefix_len_loop(
 public machine common_storage_prefix_len(
     segs: @[SegmentRow],
     a_start: u64,
-    a_len: u64,
+    left_length: u64,
     b_start: u64,
-    b_len: u64
+    right_length: u64
 ) -> u64 {
-    let min_len: u64 = match a_len <= b_len {
-        true -> a_len,
-        false -> b_len
+    let minimum_length: u64 = match left_length <= right_length {
+        true -> left_length,
+        false -> right_length
     };
-    common_prefix_len_loop(segs, a_start, b_start, min_len, 0u64)
+    common_prefix_len_loop(segs, a_start, b_start, minimum_length, 0u64)
 }
 
 // =========================================================================

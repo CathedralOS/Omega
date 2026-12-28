@@ -28,9 +28,9 @@ machine require_true(
 
 machine make_alu_row(
     kind: u8,
-    output_reg: u32,
-    input0_reg: u32,
-    input1_reg: u32,
+    output_register: u32,
+    input0_register: u32,
+    input1_register: u32,
     operand_count: u8
 ) -> |dag|::DagInstruction {
     |dag|::DagInstruction {
@@ -38,11 +38,11 @@ machine make_alu_row(
         width_bits: 0u16,
         evex_vl_supported: false,
         operand_count: operand_count,
-        output_reg: output_reg,
+        output_reg: output_register,
         output_is_def: true,
-        input0_reg: input0_reg,
+        input0_reg: input0_register,
         input0_is_use: operand_count >= 1u8,
-        input1_reg: input1_reg,
+        input1_reg: input1_register,
         input1_is_use: operand_count >= 2u8,
         has_fixed_or_tied_or_clobber: false,
         has_implicit_uses: false,
@@ -157,7 +157,7 @@ public machine test_dag_movability_and_plan_reduces_peak()
     rows[3u64] = make_alu_row(|dag|::DAG_KIND_REDUCTION, 3u32, 0u32, 1u32, 2u8);
     rows[4u64] = make_alu_row(|dag|::DAG_KIND_REDUCTION, 4u32, 3u32, 2u32, 2u8);
 
-    mutable live_out: [u64; 1] = [16u64]; // r4 live out
+    mutable live_output: [u64; 1] = [16u64]; // r4 live out
     mutable bank: [u64; 1] = [18446744073709551615u64];
     mutable live_scratch: [u64; 1];
     mutable producer: [u64; 8];
@@ -182,7 +182,7 @@ public machine test_dag_movability_and_plan_reduces_peak()
         5u64,
         @dummy_order[..],
         false,
-        @live_out[..],
+        @live_output[..],
         @bank[..],
         @mutable live_scratch[..],
         1u64
@@ -193,7 +193,7 @@ public machine test_dag_movability_and_plan_reduces_peak()
         @rows[..],
         0u64,
         5u64,
-        @live_out[..],
+        @live_output[..],
         @bank[..],
         1u64,
         old_cost,
@@ -223,7 +223,7 @@ public machine test_dag_movability_and_plan_reduces_peak()
         @rows[..],
         0u64,
         2u64,
-        @live_out[..],
+        @live_output[..],
         @bank[..],
         1u64,
         old_cost,
@@ -267,7 +267,7 @@ public machine test_dag_block_exits_excludes_successor_params()
         param_start: 1u64,
         param_count: 1u64
     };
-    mutable edge_regs: [u32; 2] = [0u32, 1u32];
+    mutable edge_registers: [u32; 2] = [0u32, 1u32];
     mutable blocks: [|dag|::DagBlockInfo; 2];
     blocks[0u64] = |dag|::DagBlockInfo {
         inst_start: 0u64,
@@ -295,7 +295,7 @@ public machine test_dag_block_exits_excludes_successor_params()
     mutable exit_uses_slab: [u64; 2];
     mutable incoming_slab: [u64; 2];
     mutable outgoing_slab: [u64; 2];
-    mutable edge_params_slab: [u64; 1];
+    mutable edge_parameters_slab: [u64; 1];
     mutable scratch_live: [u64; 1];
     mutable scratch_entry: [u64; 1];
     mutable scratch_zero: [u64; 1];
@@ -304,7 +304,7 @@ public machine test_dag_block_exits_excludes_successor_params()
     let ok: bool8 = |dag|::dag_compute_block_exits(
         @blocks[..],
         @edges[..],
-        @edge_regs[..],
+        @edge_registers[..],
         @rows[..],
         1u64,
         @mutable used_slab[..],
@@ -312,7 +312,7 @@ public machine test_dag_block_exits_excludes_successor_params()
         @mutable exit_uses_slab[..],
         @mutable incoming_slab[..],
         @mutable outgoing_slab[..],
-        @mutable edge_params_slab[..],
+        @mutable edge_parameters_slab[..],
         @mutable scratch_live[..],
         @mutable scratch_entry[..],
         @mutable scratch_zero[..],
@@ -329,7 +329,7 @@ public machine test_dag_block_exits_excludes_successor_params()
     let exhausted: bool8 = |dag|::dag_compute_block_exits(
         @blocks[..],
         @edges[..],
-        @edge_regs[..],
+        @edge_registers[..],
         @rows[..],
         1u64,
         @mutable used_slab[..],
@@ -337,7 +337,7 @@ public machine test_dag_block_exits_excludes_successor_params()
         @mutable exit_uses_slab[..],
         @mutable incoming_slab[..],
         @mutable outgoing_slab[..],
-        @mutable edge_params_slab[..],
+        @mutable edge_parameters_slab[..],
         @mutable scratch_live[..],
         @mutable scratch_entry[..],
         @mutable scratch_zero[..],
@@ -359,14 +359,14 @@ public machine test_edge_transfer_arg_defs_are_window_barriers()
         param_start: 0u64,
         param_count: 0u64
     };
-    mutable edge_regs: [u32; 2];
-    edge_regs[0u64] = 5u32;
-    edge_regs[1u64] = 6u32;
+    mutable edge_registers: [u32; 2];
+    edge_registers[0u64] = 5u32;
+    edge_registers[1u64] = 6u32;
     mutable edge_roles: [u8; 2];
     edge_roles[0u64] = |dag|::DAG_EDGE_ROLE_ARGUMENT;
     edge_roles[1u64] = |dag|::DAG_EDGE_ROLE_STRUCTURAL;
     mutable barrier_bits: [u64; 1];
-    let ok: bool8 = |dag|::dag_collect_edge_transfer_args(@edges[..], @edge_regs[..], @edge_roles[..], 1u64, @mutable barrier_bits[..]);
+    let ok: bool8 = |dag|::dag_collect_edge_transfer_args(@edges[..], @edge_registers[..], @edge_roles[..], 1u64, @mutable barrier_bits[..]);
     require_true(ok);
     require_true(barrier_bits[0u64] == (1u64 << 5u64));
 
@@ -405,6 +405,6 @@ public machine test_edge_transfer_arg_defs_are_window_barriers()
 
     // Unknown edge role tag fails closed.
     edge_roles[0u64] = 99u8;
-    let bad_role: bool8 = |dag|::dag_collect_edge_transfer_args(@edges[..], @edge_regs[..], @edge_roles[..], 1u64, @mutable barrier_bits[..]);
+    let bad_role: bool8 = |dag|::dag_collect_edge_transfer_args(@edges[..], @edge_registers[..], @edge_roles[..], 1u64, @mutable barrier_bits[..]);
     require_true(!bad_role);
 }

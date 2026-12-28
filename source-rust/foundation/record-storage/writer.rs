@@ -122,8 +122,8 @@ impl SharedValues {
     }
 
     fn grow_table(slots: &mut Vec<(SharedValueKey, u64)>) {
-        let new_len = slots.len().saturating_mul(2).max(INITIAL_TABLE_SLOTS);
-        let mut grown = vec![(empty_shared_key(), 0); new_len];
+        let new_length = slots.len().saturating_mul(2).max(INITIAL_TABLE_SLOTS);
+        let mut grown = vec![(empty_shared_key(), 0); new_length];
         for &(existing_key, existing_identity) in slots.iter() {
             if existing_identity != 0 {
                 Self::insert_into_slots(&mut grown, existing_key, existing_identity);
@@ -387,8 +387,8 @@ impl RecordWriter {
 
     #[inline]
     pub fn extend(&mut self, bytes: &[u8]) -> Result<(), RecordError> {
-        let out = self.reserve_bytes(bytes.len())?;
-        out.extend_from_slice(bytes);
+        let reserved_bytes = self.reserve_bytes(bytes.len())?;
+        reserved_bytes.extend_from_slice(bytes);
         Ok(())
     }
 

@@ -64,7 +64,7 @@ pub(super) fn padded_function_byte_count(
     }
 }
 
-pub(crate) fn write_x86_64_nop_padding(out: &mut [u8]) {
+pub(crate) fn write_x86_64_nop_padding(output_bytes: &mut [u8]) {
     const NOPS: [&[u8]; 9] = [
         &[0x90],
         &[0x66, 0x90],
@@ -77,9 +77,9 @@ pub(crate) fn write_x86_64_nop_padding(out: &mut [u8]) {
         &[0x66, 0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00],
     ];
     let mut offset = 0usize;
-    while offset < out.len() {
-        let step = (out.len() - offset).min(9);
-        out[offset..offset + step].copy_from_slice(NOPS[step - 1]);
+    while offset < output_bytes.len() {
+        let step = (output_bytes.len() - offset).min(9);
+        output_bytes[offset..offset + step].copy_from_slice(NOPS[step - 1]);
         offset += step;
     }
 }

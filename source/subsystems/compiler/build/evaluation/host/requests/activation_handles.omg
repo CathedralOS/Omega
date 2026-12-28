@@ -169,9 +169,9 @@ public machine select_input_binding(
     ordinal: u64,
     structural_type: u64,
     issued: @mutable [IssuedInputBinding],
-    issued_len: @mutable u64
+    issued_length: @mutable u64
 ) -> MintedMarker {
-    let cur_len: u64 = $issued_len;
+    let current_length: u64 = $issued_length;
     let outcome: MintedMarker = match handles.activation_id == 0u64 {
         true -> MintedMarker {
                 status: HANDLE_ERR_INVALID_ACTIVATION,
@@ -193,14 +193,14 @@ public machine select_input_binding(
                                 structural_type: 0u64
                             },
                         false ->
-                            match cur_len > issued.length {
+                            match current_length > issued.length {
                                 true -> MintedMarker {
                                         status: HANDLE_ERR_CAPACITY,
                                         opaque_identity: 0u64,
                                         structural_type: 0u64
                                     },
                                 false -> {
-                                    let existing: DecodedSlot = find_issued_ordinal_loop(@issued[..], cur_len, ordinal, 0u64);
+                                    let existing: DecodedSlot = find_issued_ordinal_loop(@issued[..], current_length, ordinal, 0u64);
                                     match existing.found {
                                         true ->
                                             match existing.slot < issued.length {
@@ -229,22 +229,22 @@ public machine select_input_binding(
                                                     }
                                             },
                                         false ->
-                                            match cur_len < issued.length {
+                                            match current_length < issued.length {
                                                 true -> {
                                                     let minted: MintedMarker = mint_activation_handle(
                                                         handles,
                                                         HANDLE_KIND_INPUT_BINDING,
-                                                        cur_len,
+                                                        current_length,
                                                         structural_type
                                                     );
                                                     match minted.status == HANDLE_OK {
                                                         true -> {
-                                                            issued[cur_len] = IssuedInputBinding {
+                                                            issued[current_length] = IssuedInputBinding {
                                                                 opaque_identity: minted.opaque_identity,
                                                                 structural_type: minted.structural_type,
                                                                 ordinal: ordinal
                                                             };
-                                                            $issued_len = cur_len + 1u64;
+                                                            $issued_length = current_length + 1u64;
                                                             minted
                                                         },
                                                         false -> minted
@@ -268,14 +268,14 @@ public machine select_input_binding(
 public machine require_input_binding(
     handles: ActivationHandles,
     issued: @[IssuedInputBinding],
-    issued_len: u64,
+    issued_length: u64,
     opaque_identity: u64,
     structural_type: u64
 ) -> InputBindingResult {
     let decoded: DecodedSlot = decode_activation_slot(handles, HANDLE_KIND_INPUT_BINDING, opaque_identity);
     let refused: InputBindingResult = InputBindingResult { status: HANDLE_ERR_FOREIGN_MARKER, ordinal: 0 };
     let outcome: InputBindingResult = match {
-        !decoded.found || structural_type == 0 || issued_len > issued.length || decoded.slot >= issued_len -> refused,
+        !decoded.found || structural_type == 0 || issued_length > issued.length || decoded.slot >= issued_length -> refused,
         _ -> {
             let row: IssuedInputBinding = issued[decoded.slot];
             match row.opaque_identity == opaque_identity && row.structural_type == structural_type {
@@ -311,25 +311,25 @@ public machine append_build_log(
     chunk: @[u8],
     newline: bool8
 ) -> u8 {
-    let cur_len: u64 = state.byte_len;
-    let c_len: u64 = chunk.length;
-    let buf_len: u64 = buffer.length;
-    let outcome: u8 = match c_len > MAX_LOG_CHUNK {
+    let current_length: u64 = state.byte_len;
+    let chunk_length: u64 = chunk.length;
+    let buffer_length: u64 = buffer.length;
+    let outcome: u8 = match chunk_length > MAX_LOG_CHUNK {
         true -> LOG_ERR_OVERFLOW,
         false ->
-            match cur_len > buf_len {
+            match current_length > buffer_length {
                 true -> LOG_ERR_CAPACITY,
                 false -> {
-                    let remaining: u64 = buf_len - cur_len;
-                    match c_len > remaining {
+                    let remaining: u64 = buffer_length - current_length;
+                    match chunk_length > remaining {
                         true -> LOG_ERR_CAPACITY,
                         false -> {
-                            let after_chunk: u64 = cur_len + c_len;
+                            let after_chunk: u64 = current_length + chunk_length;
                             match newline {
                                 true ->
-                                    match after_chunk < buf_len {
+                                    match after_chunk < buffer_length {
                                         true -> {
-                                            copy_chunk_loop(@mutable buffer[cur_len..after_chunk], chunk, 0u64);
+                                            copy_chunk_loop(@mutable buffer[current_length..after_chunk], chunk, 0u64);
                                             buffer[after_chunk] = 10u8;
                                             state.byte_len = after_chunk + 1u64;
                                             LOG_OK
@@ -337,9 +337,9 @@ public machine append_build_log(
                                         false -> LOG_ERR_CAPACITY
                                     },
                                 false -> {
-                                    match c_len > 0u64 {
+                                    match chunk_length > 0u64 {
                                         true -> {
-                                            copy_chunk_loop(@mutable buffer[cur_len..after_chunk], chunk, 0u64);
+                                            copy_chunk_loop(@mutable buffer[current_length..after_chunk], chunk, 0u64);
                                             state.byte_len = after_chunk;
                                             LOG_OK
                                         },
@@ -361,22 +361,22 @@ public machine write_build_stream(
     chunk: @[u8],
     limit: u64
 ) -> u8 {
-    let c_len: u64 = chunk.length;
-    let cur_stream: u64 = state.stream_bytes;
-    let outcome: u8 = match c_len > MAX_LOG_CHUNK {
+    let chunk_length: u64 = chunk.length;
+    let current_stream: u64 = state.stream_bytes;
+    let outcome: u8 = match chunk_length > MAX_LOG_CHUNK {
         true -> LOG_ERR_OVERFLOW,
         false ->
-            match cur_stream > limit {
+            match current_stream > limit {
                 true -> LOG_ERR_LIMIT,
                 false -> {
-                    let remaining: u64 = limit - cur_stream;
-                    match c_len > remaining {
+                    let remaining: u64 = limit - current_stream;
+                    match chunk_length > remaining {
                         true -> LOG_ERR_LIMIT,
                         false -> {
                             let status: u8 = append_build_log(state, buffer, chunk, false);
                             match status == LOG_OK {
                                 true -> {
-                                    state.stream_bytes = cur_stream + c_len;
+                                    state.stream_bytes = current_stream + chunk_length;
                                     LOG_OK
                                 },
                                 false -> status

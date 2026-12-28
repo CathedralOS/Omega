@@ -1,8 +1,8 @@
 // Fixed-constraint live-range split requirement analysis (cuts, transition checks, and segment partitioning).
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/representations/selected-instructions/analyses/src/precolored/fixed_precolored_split_requirements/` 1:1.
 
-use fixed_precolored_intervals.omg as fpi;
-use {precolored_split_requirements}/split_requirements.omg as sr;
+use fixed_precolored_intervals.omg;
+use {precolored_split_requirements}/split_requirements.omg;
 
 public const SPLIT_OK: u8 = 0u8;
 public const SPLIT_ERR_UNAUTHENTICATED_BREAK: u8 = 1u8;
@@ -64,28 +64,28 @@ public machine binary_search_u16_slice(
 
 machine binary_search_u16_slice_loop(
     buffer: @[u16],
-    lo: u64,
+    lower_bound: u64,
     span: u64,
     needle: u16
 ) -> bool8
-    requires lo <= buffer.length && span <= buffer.length - lo
+    requires lower_bound <= buffer.length && span <= buffer.length - lower_bound
     terminates by span
 {
     let outcome: bool8 = match (span > 0u64) {
         true -> {
             let span_m1: u64 = span - 1u64;
             let half: u64 = span / 2u64;
-            match (half <= span_m1 && half < buffer.length - lo) {
+            match (half <= span_m1 && half < buffer.length - lower_bound) {
                 false -> false,
                 true -> {
-                    let mid: u64 = lo + half;
-                    let value: u16 = buffer[mid];
+                    let midpoint: u64 = lower_bound + half;
+                    let value: u16 = buffer[midpoint];
                     match (value == needle) {
                         true -> true,
                         false -> {
                             match (value < needle) {
-                                true -> binary_search_u16_slice_loop(buffer, mid + 1u64, span_m1 - half, needle),
-                                false -> binary_search_u16_slice_loop(buffer, lo, half, needle)
+                                true -> binary_search_u16_slice_loop(buffer, midpoint + 1u64, span_m1 - half, needle),
+                                false -> binary_search_u16_slice_loop(buffer, lower_bound, half, needle)
                             }
                         }
                     }
@@ -98,18 +98,18 @@ machine binary_search_u16_slice_loop(
 }
 
 machine find_cut_interval_loop(
-    fixed: @[|fpi|::FixedPrecoloredInterval],
-    fixed_len: u64,
+    fixed: @[|fixed_precolored_intervals|::FixedPrecoloredInterval],
+    fixed_length: u64,
     index: u64,
     block: u32,
     start: u32,
     found_count: u64,
-    found_idx: u64
+    found_index: u64
 ) -> CutBoundaryResult
-    requires index <= fixed_len && found_count <= index
-    terminates by fixed_len - index
+    requires index <= fixed_length && found_count <= index
+    terminates by fixed_length - index
 {
-    let outcome: CutBoundaryResult = match (index >= fixed_len || index >= fixed.length) {
+    let outcome: CutBoundaryResult = match (index >= fixed_length || index >= fixed.length) {
         true -> {
             match (found_count == 0u64) {
                 true -> CutBoundaryResult {
@@ -124,16 +124,16 @@ machine find_cut_interval_loop(
                                 interval_idx: 0u64,
                                 dest_view: 0u16
                             },
-                        false -> CutBoundaryResult { status: SPLIT_OK, interval_idx: found_idx, dest_view: 0u16 }
+                        false -> CutBoundaryResult { status: SPLIT_OK, interval_idx: found_index, dest_view: 0u16 }
                     }
                 }
             }
         },
         false -> {
-            let row: |fpi|::FixedPrecoloredInterval = fixed[index];
+            let row: |fixed_precolored_intervals|::FixedPrecoloredInterval = fixed[index];
             match (row.block == block && row.start == start) {
-                true -> find_cut_interval_loop(fixed, fixed_len, index + 1u64, block, start, found_count + 1u64, index),
-                false -> find_cut_interval_loop(fixed, fixed_len, index + 1u64, block, start, found_count, found_idx)
+                true -> find_cut_interval_loop(fixed, fixed_length, index + 1u64, block, start, found_count + 1u64, index),
+                false -> find_cut_interval_loop(fixed, fixed_length, index + 1u64, block, start, found_count, found_index)
             }
         }
     };
@@ -141,9 +141,9 @@ machine find_cut_interval_loop(
 }
 
 public machine check_cut_boundary(
-    fixed: @[|fpi|::FixedPrecoloredInterval],
+    fixed: @[|fixed_precolored_intervals|::FixedPrecoloredInterval],
     fixed_len: u64,
-    span: |fpi|::LegalitySpanRow,
+    span: |fixed_precolored_intervals|::LegalitySpanRow,
     cand_pool: @[u16]
 ) -> CutBoundaryResult {
     let outcome: CutBoundaryResult = match (fixed_len > fixed.length) {
@@ -157,15 +157,15 @@ public machine check_cut_boundary(
             match (found.status != SPLIT_OK || found.interval_idx >= fixed.length) {
                 true -> found,
                 false -> {
-                    let row: |fpi|::FixedPrecoloredInterval = fixed[found.interval_idx];
-                    match (row.site_tag != |fpi|::SITE_OPERAND) {
+                    let row: |fixed_precolored_intervals|::FixedPrecoloredInterval = fixed[found.interval_idx];
+                    match (row.site_tag != |fixed_precolored_intervals|::SITE_OPERAND) {
                         true -> CutBoundaryResult {
                                 status: SPLIT_ERR_UNAUTHENTICATED_BREAK,
                                 interval_idx: 0u64,
                                 dest_view: 0u16
                             },
                         false -> {
-                            match (row.access != |fpi|::ACCESS_USE) {
+                            match (row.access != |fixed_precolored_intervals|::ACCESS_USE) {
                                 true ->
                                     CutBoundaryResult {
                                         status: SPLIT_ERR_UNSUPPORTED_TRANSITION_ACCESS,
@@ -201,10 +201,10 @@ machine count_matching_transitions_loop(
     t_len: u64,
     index: u64,
     source_views: @[u16],
-    src_start: u64,
-    src_len: u64,
-    target: |fpi|::FixedPrecoloredInterval,
-    dest_view: u16,
+    source_start: u64,
+    source_length: u64,
+    target: |fixed_precolored_intervals|::FixedPrecoloredInterval,
+    destination_view: u16,
     matches: u64
 ) -> u64
     requires index <= t_len && matches <= index
@@ -215,10 +215,32 @@ machine count_matching_transitions_loop(
         false -> {
             let tag: EntryTransitionRow = transitions[index];
             let site_eq: bool8 = tag.to_site_tag == target.site_tag && tag.to_position == target.position && tag.to_point == target.start && tag.to_instruction == target.instruction
-                && tag.to_operand == target.operand && tag.to_access == target.access && tag.to_view == dest_view;
-            match (site_eq && binary_search_u16_slice(source_views, src_start, src_len, tag.from_view)) {
-                true -> count_matching_transitions_loop(transitions, t_len, index + 1u64, source_views, src_start, src_len, target, dest_view, matches + 1u64),
-                false -> count_matching_transitions_loop(transitions, t_len, index + 1u64, source_views, src_start, src_len, target, dest_view, matches)
+                && tag.to_operand == target.operand && tag.to_access == target.access && tag.to_view == destination_view;
+            match (site_eq && binary_search_u16_slice(source_views, source_start, source_length, tag.from_view)) {
+                true ->
+                    count_matching_transitions_loop(
+                        transitions,
+                        t_len,
+                        index + 1u64,
+                        source_views,
+                        source_start,
+                        source_length,
+                        target,
+                        destination_view,
+                        matches + 1u64
+                    ),
+                false ->
+                    count_matching_transitions_loop(
+                        transitions,
+                        t_len,
+                        index + 1u64,
+                        source_views,
+                        source_start,
+                        source_length,
+                        target,
+                        destination_view,
+                        matches
+                    )
             }
         }
     };
@@ -231,7 +253,7 @@ public machine require_unique_transition(
     source_views: @[u16],
     src_start: u64,
     src_len: u64,
-    target: |fpi|::FixedPrecoloredInterval,
+    target: |fixed_precolored_intervals|::FixedPrecoloredInterval,
     dest_view: u16
 ) -> bool8 {
     let outcome: bool8 = match (t_len > transitions.length || src_start > source_views.length || src_len > source_views.length - src_start) {
@@ -282,26 +304,26 @@ public machine has_nonempty_intersection(
 
 machine retain_intersection_loop(
     shared: @mutable [u16],
-    shared_len: u64,
-    read_idx: u64,
-    write_idx: u64,
+    shared_length: u64,
+    read_index: u64,
+    write_index: u64,
     right: @[u16],
     r_start: u64,
     r_len: u64
 ) -> u64
-    requires read_idx <= shared_len && write_idx <= read_idx && shared_len <= shared.length
-    terminates by shared_len - read_idx
+    requires read_index <= shared_length && write_index <= read_index && shared_length <= shared.length
+    terminates by shared_length - read_index
 {
-    let outcome: u64 = match (read_idx >= shared_len) {
-        true -> write_idx,
+    let outcome: u64 = match (read_index >= shared_length) {
+        true -> write_index,
         false -> {
-            let value: u16 = shared[read_idx];
+            let value: u16 = shared[read_index];
             match (binary_search_u16_slice(right, r_start, r_len, value)) {
                 true -> {
-                    shared[write_idx] = value;
-                    retain_intersection_loop(shared, shared_len, read_idx + 1u64, write_idx + 1u64, right, r_start, r_len)
+                    shared[write_index] = value;
+                    retain_intersection_loop(shared, shared_length, read_index + 1u64, write_index + 1u64, right, r_start, r_len)
                 },
-                false -> retain_intersection_loop(shared, shared_len, read_idx + 1u64, write_idx, right, r_start, r_len)
+                false -> retain_intersection_loop(shared, shared_length, read_index + 1u64, write_index, right, r_start, r_len)
             }
         }
     };
@@ -324,21 +346,21 @@ machine bounded_add_u64(
 
 machine copy_u16_slice_loop(
     source: @[u16],
-    src_start: u64,
+    source_start: u64,
     byte_length: u64,
     offset: u64,
     destination: @mutable [u16],
-    dst_start: u64
+    destination_start: u64
 ) -> u64
     requires offset <= byte_length
     terminates by byte_length - offset
 {
-    let outcome: u64 = match (offset >= byte_length || src_start > source.length || offset >= source.length - src_start || dst_start > destination.length
-            || offset >= destination.length - dst_start) {
+    let outcome: u64 = match (offset >= byte_length || source_start > source.length || offset >= source.length - source_start || destination_start > destination.length
+            || offset >= destination.length - destination_start) {
         true -> offset,
         false -> {
-            destination[dst_start + offset] = source[src_start + offset];
-            copy_u16_slice_loop(source, src_start, byte_length, offset + 1u64, destination, dst_start)
+            destination[destination_start + offset] = source[source_start + offset];
+            copy_u16_slice_loop(source, source_start, byte_length, offset + 1u64, destination, destination_start)
         }
     };
     outcome
@@ -348,11 +370,11 @@ public machine partition_fragment_spans(
     block: u32,
     source_start: u32,
     source_end: u32,
-    spans: @[|fpi|::LegalitySpanRow],
+    spans: @[|fixed_precolored_intervals|::LegalitySpanRow],
     span_start: u64,
     span_len: u64,
     cand_pool: @[u16],
-    fixed: @[|fpi|::FixedPrecoloredInterval],
+    fixed: @[|fixed_precolored_intervals|::FixedPrecoloredInterval],
     fixed_len: u64,
     shared_scratch: @mutable [u16],
     out_segments: @mutable [SourceSegment],
@@ -374,7 +396,7 @@ public machine partition_fragment_spans(
                         error_point: source_start
                     },
                 false -> {
-                    let first: |fpi|::LegalitySpanRow = spans[span_start];
+                    let first: |fixed_precolored_intervals|::LegalitySpanRow = spans[span_start];
                     match (first.block != block || first.start != source_start || first.start >= first.end || first.end > source_end || first.cands_len == 0u64
                             || first.cands_start > cand_pool.length || first.cands_len > cand_pool.length - first.cands_start) {
                         true -> PartitionResult {
@@ -392,7 +414,7 @@ public machine partition_fragment_spans(
                                         error_point: source_start
                                     },
                                 false -> {
-                                    let shared_len: u64 = copy_u16_slice_loop(cand_pool, first.cands_start, first.cands_len, 0u64, shared_scratch, 0u64);
+                                    let shared_length: u64 = copy_u16_slice_loop(cand_pool, first.cands_start, first.cands_len, 0u64, shared_scratch, 0u64);
                                     partition_spans_loop(
                                         block,
                                         source_start,
@@ -406,7 +428,7 @@ public machine partition_fragment_spans(
                                         fixed,
                                         fixed_len,
                                         shared_scratch,
-                                        shared_len,
+                                        shared_length,
                                         source_start,
                                         OPEN_SOURCE_RANGE_START_V1,
                                         0u16,
@@ -431,62 +453,63 @@ machine partition_spans_loop(
     block: u32,
     source_start: u32,
     source_end: u32,
-    spans: @[|fpi|::LegalitySpanRow],
+    spans: @[|fixed_precolored_intervals|::LegalitySpanRow],
     span_start: u64,
-    span_len: u64,
+    span_length: u64,
     offset: u64,
-    prev_end: u32,
-    cand_pool: @[u16],
-    fixed: @[|fpi|::FixedPrecoloredInterval],
-    fixed_len: u64,
+    previous_end: u32,
+    candidate_pool: @[u16],
+    fixed: @[|fixed_precolored_intervals|::FixedPrecoloredInterval],
+    fixed_length: u64,
     shared_scratch: @mutable [u16],
-    shared_len: u64,
-    seg_start: u32,
+    shared_length: u64,
+    segment_start: u32,
     opening: u8,
-    dest_view: u16,
+    destination_view: u16,
     next_id: u32,
-    out_segments: @mutable [SourceSegment],
-    seg_count: u64,
-    out_pool: @mutable [u16],
-    pool_len: u64
+    output_segments: @mutable [SourceSegment],
+    segment_count: u64,
+    output_pool: @mutable [u16],
+    pool_length: u64
 ) -> PartitionResult
-    requires offset <= span_len
-    terminates by span_len - offset
+    requires offset <= span_length
+    terminates by span_length - offset
 {
-    let outcome: PartitionResult = match (offset >= span_len || span_start > spans.length || offset >= spans.length - span_start) {
+    let outcome: PartitionResult = match (offset >= span_length || span_start > spans.length || offset >= spans.length - span_start) {
         true -> {
-            match (prev_end != source_end || seg_start >= source_end || shared_len == 0u64) {
-                true -> PartitionResult {
+            match (previous_end != source_end || segment_start >= source_end || shared_length == 0u64) {
+                true ->
+                    PartitionResult {
                         status: SPLIT_ERR_NON_CANONICAL_DOMAIN,
-                        segment_count: seg_count,
-                        pool_len: pool_len,
-                        error_point: prev_end
+                        segment_count: segment_count,
+                        pool_len: pool_length,
+                        error_point: previous_end
                     },
                 false -> {
-                    match (seg_count >= out_segments.length || pool_len > out_pool.length || shared_len > out_pool.length - pool_len) {
+                    match (segment_count >= output_segments.length || pool_length > output_pool.length || shared_length > output_pool.length - pool_length) {
                         true -> PartitionResult {
                                 status: SPLIT_ERR_CAPACITY,
-                                segment_count: seg_count,
-                                pool_len: pool_len,
-                                error_point: seg_start
+                                segment_count: segment_count,
+                                pool_len: pool_length,
+                                error_point: segment_start
                             },
                         false -> {
-                            let copied: u64 = copy_u16_slice_loop(shared_scratch, 0u64, shared_len, 0u64, out_pool, pool_len);
-                            let next_pool_len: u64 = bounded_add_u64(pool_len, copied, out_pool.length);
-                            out_segments[seg_count] = SourceSegment {
+                            let copied: u64 = copy_u16_slice_loop(shared_scratch, 0u64, shared_length, 0u64, output_pool, pool_length);
+                            let next_pool_length: u64 = bounded_add_u64(pool_length, copied, output_pool.length);
+                            output_segments[segment_count] = SourceSegment {
                                 id: next_id,
                                 block: block,
-                                start: seg_start,
+                                start: segment_start,
                                 end: source_end,
                                 opening: opening,
-                                dest_view: dest_view,
-                                cands_start: pool_len,
+                                dest_view: destination_view,
+                                cands_start: pool_length,
                                 cands_len: copied
                             };
                             PartitionResult {
                                 status: SPLIT_OK,
-                                segment_count: seg_count + 1u64,
-                                pool_len: next_pool_len,
+                                segment_count: segment_count + 1u64,
+                                pool_len: next_pool_length,
                                 error_point: 0u32
                             }
                         }
@@ -495,26 +518,26 @@ machine partition_spans_loop(
             }
         },
         false -> {
-            let pt: |fpi|::LegalitySpanRow = spans[span_start + offset];
-            match (pt.block != block || pt.start != prev_end || pt.start >= pt.end || pt.end > source_end || pt.cands_len == 0u64 || pt.cands_start > cand_pool.length
-                    || pt.cands_len > cand_pool.length - pt.cands_start) {
+            let pt: |fixed_precolored_intervals|::LegalitySpanRow = spans[span_start + offset];
+            match (pt.block != block || pt.start != previous_end || pt.start >= pt.end || pt.end > source_end || pt.cands_len == 0u64 || pt.cands_start > candidate_pool.length
+                    || pt.cands_len > candidate_pool.length - pt.cands_start) {
                 true -> PartitionResult {
                         status: SPLIT_ERR_NON_CANONICAL_DOMAIN,
-                        segment_count: seg_count,
-                        pool_len: pool_len,
+                        segment_count: segment_count,
+                        pool_len: pool_length,
                         error_point: pt.start
                     },
                 false -> {
-                    match (has_nonempty_intersection(shared_scratch, 0u64, shared_len, 0u64, cand_pool, pt.cands_start, pt.cands_len)) {
+                    match (has_nonempty_intersection(shared_scratch, 0u64, shared_length, 0u64, candidate_pool, pt.cands_start, pt.cands_len)) {
                         true -> {
-                            match (shared_len <= shared_scratch.length) {
+                            match (shared_length <= shared_scratch.length) {
                                 true -> {
                                     let next_shared: u64 = retain_intersection_loop(
                                         shared_scratch,
-                                        shared_len,
+                                        shared_length,
                                         0u64,
                                         0u64,
-                                        cand_pool,
+                                        candidate_pool,
                                         pt.cands_start,
                                         pt.cands_len
                                     );
@@ -524,92 +547,93 @@ machine partition_spans_loop(
                                         source_end,
                                         spans,
                                         span_start,
-                                        span_len,
+                                        span_length,
                                         offset + 1u64,
                                         pt.end,
-                                        cand_pool,
+                                        candidate_pool,
                                         fixed,
-                                        fixed_len,
+                                        fixed_length,
                                         shared_scratch,
                                         next_shared,
-                                        seg_start,
+                                        segment_start,
                                         opening,
-                                        dest_view,
+                                        destination_view,
                                         next_id,
-                                        out_segments,
-                                        seg_count,
-                                        out_pool,
-                                        pool_len
+                                        output_segments,
+                                        segment_count,
+                                        output_pool,
+                                        pool_length
                                     )
                                 },
-                                false -> PartitionResult {
+                                false ->
+                                    PartitionResult {
                                         status: SPLIT_ERR_CAPACITY,
-                                        segment_count: seg_count,
-                                        pool_len: pool_len,
+                                        segment_count: segment_count,
+                                        pool_len: pool_length,
                                         error_point: pt.start
                                     }
                             }
                         },
                         false -> {
-                            let cut: CutBoundaryResult = check_cut_boundary(fixed, fixed_len, pt, cand_pool);
+                            let cut: CutBoundaryResult = check_cut_boundary(fixed, fixed_length, pt, candidate_pool);
                             match {
                                 cut.status != SPLIT_OK ->
                                     PartitionResult {
                                         status: cut.status,
-                                        segment_count: seg_count,
-                                        pool_len: pool_len,
+                                        segment_count: segment_count,
+                                        pool_len: pool_length,
                                         error_point: pt.start
                                     },
-                                seg_start >= pt.start || shared_len == 0u64 ->
+                                segment_start >= pt.start || shared_length == 0u64 ->
                                     PartitionResult {
                                         status: SPLIT_ERR_NON_CANONICAL_DOMAIN,
-                                        segment_count: seg_count,
-                                        pool_len: pool_len,
-                                        error_point: seg_start
+                                        segment_count: segment_count,
+                                        pool_len: pool_length,
+                                        error_point: segment_start
                                     },
-                                seg_count >= out_segments.length || pool_len > out_pool.length || shared_len > out_pool.length - pool_len || pt.cands_len > shared_scratch.length || next_id == 4294967295u32 ->
+                                segment_count >= output_segments.length || pool_length > output_pool.length || shared_length > output_pool.length - pool_length || pt.cands_len > shared_scratch.length || next_id == 4294967295u32 ->
                                     PartitionResult {
                                         status: SPLIT_ERR_CAPACITY,
-                                        segment_count: seg_count,
-                                        pool_len: pool_len,
-                                        error_point: seg_start
+                                        segment_count: segment_count,
+                                        pool_len: pool_length,
+                                        error_point: segment_start
                                     },
                                 _ -> {
-                                    let copied: u64 = copy_u16_slice_loop(shared_scratch, 0u64, shared_len, 0u64, out_pool, pool_len);
-                                    let next_pool_len: u64 = bounded_add_u64(pool_len, copied, out_pool.length);
-                                    out_segments[seg_count] = SourceSegment {
+                                    let copied: u64 = copy_u16_slice_loop(shared_scratch, 0u64, shared_length, 0u64, output_pool, pool_length);
+                                    let next_pool_length: u64 = bounded_add_u64(pool_length, copied, output_pool.length);
+                                    output_segments[segment_count] = SourceSegment {
                                         id: next_id,
                                         block: block,
-                                        start: seg_start,
+                                        start: segment_start,
                                         end: pt.start,
                                         opening: opening,
-                                        dest_view: dest_view,
-                                        cands_start: pool_len,
+                                        dest_view: destination_view,
+                                        cands_start: pool_length,
                                         cands_len: copied
                                     };
-                                    let reset_shared: u64 = copy_u16_slice_loop(cand_pool, pt.cands_start, pt.cands_len, 0u64, shared_scratch, 0u64);
+                                    let reset_shared: u64 = copy_u16_slice_loop(candidate_pool, pt.cands_start, pt.cands_len, 0u64, shared_scratch, 0u64);
                                     partition_spans_loop(
                                         block,
                                         source_start,
                                         source_end,
                                         spans,
                                         span_start,
-                                        span_len,
+                                        span_length,
                                         offset + 1u64,
                                         pt.end,
-                                        cand_pool,
+                                        candidate_pool,
                                         fixed,
-                                        fixed_len,
+                                        fixed_length,
                                         shared_scratch,
                                         reset_shared,
                                         pt.start,
                                         OPEN_INCOMPATIBLE_FIXED_USE_BOUNDARY_V1,
                                         cut.dest_view,
                                         next_id + 1u32,
-                                        out_segments,
-                                        seg_count + 1u64,
-                                        out_pool,
-                                        next_pool_len
+                                        output_segments,
+                                        segment_count + 1u64,
+                                        output_pool,
+                                        next_pool_length
                                     )
                                 }
                             }
@@ -631,15 +655,15 @@ public machine validate_precolored_single_block_topology(
     candidates_mask: u64,
     frag_count: u64
 ) -> u8 {
-    let frags: [|sr|::FragmentSpec; 1] = [|sr|::FragmentSpec { block_id: block_id, start_point: frag_start, end_point: frag_end }];
-    let conns: [|sr|::EdgeConnectorSpec; 1] = [|sr|::EdgeConnectorSpec { source_block: 0u32, target_block: 0u32 }];
-    let spans: [|sr|::LegalitySpanSpec; 1] = [|sr|::LegalitySpanSpec { block_id: block_id, start_point: span_start, end_point: span_end, candidates_mask: candidates_mask }];
-    mutable slices: [|sr|::FragmentSpanSlice; 1];
-    |sr|::validate_tree_topology(@frags[..], frag_count, @conns[..], 0u64, @spans[..], 1u64, @mutable slices[..])
+    let fragments: [|split_requirements|::FragmentSpec; 1] = [|split_requirements|::FragmentSpec { block_id: block_id, start_point: frag_start, end_point: frag_end }];
+    let conns: [|split_requirements|::EdgeConnectorSpec; 1] = [|split_requirements|::EdgeConnectorSpec { source_block: 0u32, target_block: 0u32 }];
+    let spans: [|split_requirements|::LegalitySpanSpec; 1] = [|split_requirements|::LegalitySpanSpec { block_id: block_id, start_point: span_start, end_point: span_end, candidates_mask: candidates_mask }];
+    mutable slices: [|split_requirements|::FragmentSpanSlice; 1];
+    |split_requirements|::validate_tree_topology(@fragments[..], frag_count, @conns[..], 0u64, @spans[..], 1u64, @mutable slices[..])
 }
 
 public machine precolored_split_view_bit(
     view_id: u16
 ) -> u64 {
-    |sr|::view_bit(view_id)
+    |split_requirements|::view_bit(view_id)
 }

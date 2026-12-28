@@ -622,8 +622,8 @@ mod tests {
         assert!(!set.contains(&2));
 
         set.reset_from((0..32u32).rev());
-        for i in 0..32u32 {
-            assert!(set.contains(&i));
+        for member_index in 0..32u32 {
+            assert!(set.contains(&member_index));
         }
         assert!(!set.contains(&32));
     }

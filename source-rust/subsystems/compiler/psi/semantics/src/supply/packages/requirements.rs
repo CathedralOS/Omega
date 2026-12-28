@@ -433,10 +433,10 @@ impl ClauseBindings for PlaceFields<'_> {
         version: ContentPlaceVersion,
         root: PlaceId,
         path: &[Segment],
-        ty: ScalarType,
+        value_type: ScalarType,
     ) -> Result<ScalarTerm, Self::Error> {
         let (path, _) = self.resolve_path(root, path)?;
-        Ok(match ty {
+        Ok(match value_type {
             ScalarType::BooleanBits(_) => ScalarTerm::BooleanField {
                 version,
                 root,
@@ -585,10 +585,10 @@ impl ClauseBindings for MemberFields<'_> {
         version: ContentPlaceVersion,
         root: PlaceId,
         path: &[Segment],
-        ty: ScalarType,
+        value_type: ScalarType,
     ) -> Result<ScalarTerm, Self::Error> {
         let path = self.path(root, path)?;
-        Ok(match ty {
+        Ok(match value_type {
             ScalarType::BooleanBits(_) => ScalarTerm::BooleanField {
                 version,
                 root,

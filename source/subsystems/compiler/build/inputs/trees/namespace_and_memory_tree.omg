@@ -121,10 +121,10 @@ machine find_last_slash(
     let outcome: u64 = match cursor == 0u64 {
         true -> bytes.length,
         false -> {
-            let prev: u64 = cursor - 1u64;
-            match bytes[prev] == 47u8 {
-                true -> prev,
-                false -> find_last_slash(bytes, prev)
+            let previous_index: u64 = cursor - 1u64;
+            match bytes[previous_index] == 47u8 {
+                true -> previous_index,
+                false -> find_last_slash(bytes, previous_index)
             }
         }
     };
@@ -191,9 +191,9 @@ machine shift_namespace_right(
 {
     match cursor > insert_at {
         true -> {
-            let prev: u64 = cursor - 1u64;
-            rows[cursor] = rows[prev];
-            shift_namespace_right(rows, insert_at, prev)
+            let previous_index: u64 = cursor - 1u64;
+            rows[cursor] = rows[previous_index];
+            shift_namespace_right(rows, insert_at, previous_index)
         },
         false -> {}
     };
@@ -217,11 +217,11 @@ machine namespace_rows_valid_and_sorted(
                     match index == 0u64 {
                         true -> namespace_rows_valid_and_sorted(pool, rows, 1u64),
                         false -> {
-                            let prev: PathSpan = rows[index - 1u64].path;
-                            match prev.start <= pool.length && prev.len <= pool.length - prev.start {
+                            let previous_path_span: PathSpan = rows[index - 1u64].path;
+                            match previous_path_span.start <= pool.length && previous_path_span.len <= pool.length - previous_path_span.start {
                                 false -> false,
                                 true ->
-                                    match compare_spans_at(pool, prev, current.path, 0u64) < 0i8 {
+                                    match compare_spans_at(pool, previous_path_span, current.path, 0u64) < 0i8 {
                                         false -> false,
                                         true -> namespace_rows_valid_and_sorted(pool, rows, index + 1u64)
                                     }
@@ -298,20 +298,20 @@ machine probe_digest_slot(
     byte_length: u64,
     slots: @[u32],
     key: ContentDigestKey,
-    slot_idx: u64,
+    slot_index: u64,
     steps_left: u64
 ) -> SearchResult
     requires byte_length <= rows.length
     requires slots.length > 0u64
-    requires slot_idx < slots.length
+    requires slot_index < slots.length
     terminates by steps_left
 {
     let outcome: SearchResult = match steps_left == 0u64 {
         true -> SearchResult { found: false, index: slots.length },
         false -> {
-            let slot: u32 = slots[slot_idx];
+            let slot: u32 = slots[slot_index];
             match slot == EMPTY_SLOT {
-                true -> SearchResult { found: false, index: slot_idx },
+                true -> SearchResult { found: false, index: slot_index },
                 false -> {
                     let r_idx: u64 = slot as u64;
                     match r_idx < byte_length && r_idx < rows.length {
@@ -320,8 +320,8 @@ machine probe_digest_slot(
                             match current.prefix_lo == key.prefix_lo && current.prefix_hi == key.prefix_hi && current.length == key.length {
                                 true -> SearchResult { found: true, index: r_idx },
                                 false -> {
-                                    let next_slot: u64 = match slot_idx + 1u64 < slots.length {
-                                        true -> slot_idx + 1u64,
+                                    let next_slot: u64 = match slot_index + 1u64 < slots.length {
+                                        true -> slot_index + 1u64,
                                         false -> 0u64
                                     };
                                     probe_digest_slot(rows, byte_length, slots, key, next_slot, steps_left - 1u64)
@@ -346,13 +346,13 @@ public machine insert_distinct_content(
     requires byte_length <= rows.length
     requires slots.length > 0u64
 {
-    let slots_len: u64 = slots.length;
-    let start_slot: u64 = key.prefix_lo % slots_len;
-    let probe: SearchResult = probe_digest_slot(@rows[..], byte_length, @slots[..], key, start_slot, slots_len);
+    let slots_length: u64 = slots.length;
+    let start_slot: u64 = key.prefix_lo % slots_length;
+    let probe: SearchResult = probe_digest_slot(@rows[..], byte_length, @slots[..], key, start_slot, slots_length);
     let outcome: DigestInsertResult = match probe.found {
         true -> DigestInsertResult { status: DIGEST_ALREADY_PRESENT, new_len: byte_length },
         false ->
-            match byte_length < rows.length && probe.index < slots_len && byte_length < 4294967295u64 {
+            match byte_length < rows.length && probe.index < slots_length && byte_length < 4294967295u64 {
                 true -> {
                     rows[byte_length] = key;
                     slots[probe.index] = byte_length as u32;
@@ -479,31 +479,31 @@ machine lookup_dir(
             match first.start <= pool.length && first.len <= pool.length - first.start {
                 false -> SearchResult { found: false, index: 0u64 },
                 true -> {
-                    let first_ord: i8 = compare_spans_at(pool, first, target, 0u64);
-                    match first_ord == 0i8 {
+                    let first_comparison: i8 = compare_spans_at(pool, first, target, 0u64);
+                    match first_comparison == 0i8 {
                         true -> SearchResult { found: true, index: 0u64 },
                         false ->
-                            match first_ord > 0i8 {
+                            match first_comparison > 0i8 {
                                 true -> SearchResult { found: false, index: 0u64 },
                                 false -> {
-                                    let last_idx: u64 = count - 1u64;
-                                    match last_idx == 0u64 {
+                                    let last_index: u64 = count - 1u64;
+                                    match last_index == 0u64 {
                                         true -> SearchResult { found: false, index: 1u64 },
                                         false -> {
-                                            let last: PathSpan = dirs[last_idx];
+                                            let last: PathSpan = dirs[last_index];
                                             match last.start <= pool.length && last.len <= pool.length - last.start {
                                                 false -> SearchResult { found: false, index: 0u64 },
                                                 true -> {
-                                                    let last_ord: i8 = compare_spans_at(pool, last, target, 0u64);
-                                                    match last_ord == 0i8 {
-                                                        true -> SearchResult { found: true, index: last_idx },
+                                                    let last_comparison: i8 = compare_spans_at(pool, last, target, 0u64);
+                                                    match last_comparison == 0i8 {
+                                                        true -> SearchResult { found: true, index: last_index },
                                                         false ->
-                                                            match last_ord < 0i8 {
+                                                            match last_comparison < 0i8 {
                                                                 true -> SearchResult { found: false, index: count },
                                                                 false ->
-                                                                    match last_idx == 1u64 {
+                                                                    match last_index == 1u64 {
                                                                         true -> SearchResult { found: false, index: 1u64 },
-                                                                        false -> search_dirs(pool, dirs, target, 1u64, last_idx - 1u64)
+                                                                        false -> search_dirs(pool, dirs, target, 1u64, last_index - 1u64)
                                                                     }
                                                             }
                                                     }
@@ -537,31 +537,31 @@ machine lookup_file(
             match first.start <= pool.length && first.len <= pool.length - first.start {
                 false -> SearchResult { found: false, index: 0u64 },
                 true -> {
-                    let first_ord: i8 = compare_spans_at(pool, first, target, 0u64);
-                    match first_ord == 0i8 {
+                    let first_comparison: i8 = compare_spans_at(pool, first, target, 0u64);
+                    match first_comparison == 0i8 {
                         true -> SearchResult { found: true, index: 0u64 },
                         false ->
-                            match first_ord > 0i8 {
+                            match first_comparison > 0i8 {
                                 true -> SearchResult { found: false, index: 0u64 },
                                 false -> {
-                                    let last_idx: u64 = count - 1u64;
-                                    match last_idx == 0u64 {
+                                    let last_index: u64 = count - 1u64;
+                                    match last_index == 0u64 {
                                         true -> SearchResult { found: false, index: 1u64 },
                                         false -> {
-                                            let last: PathSpan = files[last_idx].path;
+                                            let last: PathSpan = files[last_index].path;
                                             match last.start <= pool.length && last.len <= pool.length - last.start {
                                                 false -> SearchResult { found: false, index: 0u64 },
                                                 true -> {
-                                                    let last_ord: i8 = compare_spans_at(pool, last, target, 0u64);
-                                                    match last_ord == 0i8 {
-                                                        true -> SearchResult { found: true, index: last_idx },
+                                                    let last_comparison: i8 = compare_spans_at(pool, last, target, 0u64);
+                                                    match last_comparison == 0i8 {
+                                                        true -> SearchResult { found: true, index: last_index },
                                                         false ->
-                                                            match last_ord < 0i8 {
+                                                            match last_comparison < 0i8 {
                                                                 true -> SearchResult { found: false, index: count },
                                                                 false ->
-                                                                    match last_idx == 1u64 {
+                                                                    match last_index == 1u64 {
                                                                         true -> SearchResult { found: false, index: 1u64 },
-                                                                        false -> search_files(pool, files, target, 1u64, last_idx - 1u64)
+                                                                        false -> search_files(pool, files, target, 1u64, last_index - 1u64)
                                                                     }
                                                             }
                                                     }
@@ -624,9 +624,9 @@ machine shift_dirs_right(
 {
     match cursor > insert_at {
         true -> {
-            let prev: u64 = cursor - 1u64;
-            dirs[cursor] = dirs[prev];
-            shift_dirs_right(dirs, insert_at, prev)
+            let previous_index: u64 = cursor - 1u64;
+            dirs[cursor] = dirs[previous_index];
+            shift_dirs_right(dirs, insert_at, previous_index)
         },
         false -> {}
     };
@@ -643,9 +643,9 @@ machine shift_files_right(
 {
     match cursor > insert_at {
         true -> {
-            let prev: u64 = cursor - 1u64;
-            files[cursor] = files[prev];
-            shift_files_right(files, insert_at, prev)
+            let previous_index: u64 = cursor - 1u64;
+            files[cursor] = files[previous_index];
+            shift_files_right(files, insert_at, previous_index)
         },
         false -> {}
     };
@@ -659,52 +659,58 @@ data DirInsertOutcome [copy] {
 machine insert_dir_sorted(
     pool: @[u8],
     dirs: @mutable [PathSpan],
-    dirs_len: u64,
+    directories_length: u64,
     dir_path: PathSpan
 ) -> DirInsertOutcome
-    requires dirs_len <= dirs.length
+    requires directories_length <= dirs.length
     requires dir_path.start <= pool.length
     requires dir_path.len <= pool.length - dir_path.start
     ensures result.new_len <= dirs.length
 {
-    let outcome: DirInsertOutcome = match dirs_len > 0u64 {
+    let outcome: DirInsertOutcome = match directories_length > 0u64 {
         true -> {
-            let last_entry: PathSpan = dirs[dirs_len - 1u64];
+            let last_entry: PathSpan = dirs[directories_length - 1u64];
             match last_entry.start <= pool.length && last_entry.len <= pool.length - last_entry.start {
                 true -> {
                     let ord: i8 = compare_spans_at(pool, last_entry, dir_path, 0u64);
                     match ord < 0i8 {
                         true ->
-                            match dirs_len < dirs.length {
+                            match directories_length < dirs.length {
                                 true -> {
-                                    dirs[dirs_len] = dir_path;
-                                    DirInsertOutcome { inserted_or_present: true, new_len: dirs_len + 1u64 }
+                                    dirs[directories_length] = dir_path;
+                                    DirInsertOutcome {
+                                        inserted_or_present: true,
+                                        new_len: directories_length + 1u64
+                                    }
                                 },
-                                false -> DirInsertOutcome { inserted_or_present: false, new_len: dirs_len }
+                                false -> DirInsertOutcome { inserted_or_present: false, new_len: directories_length }
                             },
                         false ->
                             match ord == 0i8 {
-                                true -> DirInsertOutcome { inserted_or_present: true, new_len: dirs_len },
+                                true -> DirInsertOutcome { inserted_or_present: true, new_len: directories_length },
                                 false -> {
-                                    let last_idx: u64 = dirs_len - 1u64;
-                                    let found: SearchResult = lookup_dir(pool, @dirs[0u64..last_idx], dir_path);
+                                    let last_index: u64 = directories_length - 1u64;
+                                    let found: SearchResult = lookup_dir(pool, @dirs[0u64..last_index], dir_path);
                                     match found.found {
-                                        true -> DirInsertOutcome { inserted_or_present: true, new_len: dirs_len },
+                                        true -> DirInsertOutcome { inserted_or_present: true, new_len: directories_length },
                                         false ->
-                                            match dirs_len < dirs.length && found.index <= dirs_len {
+                                            match directories_length < dirs.length && found.index <= directories_length {
                                                 true -> {
-                                                    shift_dirs_right(dirs, found.index, dirs_len);
+                                                    shift_dirs_right(dirs, found.index, directories_length);
                                                     dirs[found.index] = dir_path;
-                                                    DirInsertOutcome { inserted_or_present: true, new_len: dirs_len + 1u64 }
+                                                    DirInsertOutcome {
+                                                        inserted_or_present: true,
+                                                        new_len: directories_length + 1u64
+                                                    }
                                                 },
-                                                false -> DirInsertOutcome { inserted_or_present: false, new_len: dirs_len }
+                                                false -> DirInsertOutcome { inserted_or_present: false, new_len: directories_length }
                                             }
                                     }
                                 }
                             }
                     }
                 },
-                false -> DirInsertOutcome { inserted_or_present: false, new_len: dirs_len }
+                false -> DirInsertOutcome { inserted_or_present: false, new_len: directories_length }
             }
         },
         false ->
@@ -737,11 +743,11 @@ machine dirs_valid_and_sorted(
                     match index == 0u64 {
                         true -> dirs_valid_and_sorted(pool, dirs, 1u64),
                         false -> {
-                            let prev: PathSpan = dirs[index - 1u64];
-                            match prev.start <= pool.length && prev.len <= pool.length - prev.start {
+                            let previous_path_span: PathSpan = dirs[index - 1u64];
+                            match previous_path_span.start <= pool.length && previous_path_span.len <= pool.length - previous_path_span.start {
                                 false -> false,
                                 true ->
-                                    match compare_spans_at(pool, prev, current, 0u64) < 0i8 {
+                                    match compare_spans_at(pool, previous_path_span, current, 0u64) < 0i8 {
                                         false -> false,
                                         true -> dirs_valid_and_sorted(pool, dirs, index + 1u64)
                                     }
@@ -772,11 +778,11 @@ machine files_valid_and_sorted(
                     match index == 0u64 {
                         true -> files_valid_and_sorted(pool, files, 1u64),
                         false -> {
-                            let prev: PathSpan = files[index - 1u64].path;
-                            match prev.start <= pool.length && prev.len <= pool.length - prev.start {
+                            let previous_path_span: PathSpan = files[index - 1u64].path;
+                            match previous_path_span.start <= pool.length && previous_path_span.len <= pool.length - previous_path_span.start {
                                 false -> false,
                                 true ->
-                                    match compare_spans_at(pool, prev, current, 0u64) < 0i8 {
+                                    match compare_spans_at(pool, previous_path_span, current, 0u64) < 0i8 {
                                         false -> false,
                                         true -> files_valid_and_sorted(pool, files, index + 1u64)
                                     }
@@ -815,11 +821,11 @@ machine count_missing_parent_dirs(
                         false -> count_missing_parent_dirs(pool, dirs, path, offset + 1u64, accumulator),
                         true -> {
                             let found: SearchResult = lookup_dir(pool, dirs, prefix);
-                            let next_acc: u64 = match found.found {
+                            let next_accumulator: u64 = match found.found {
                                 true -> accumulator,
                                 false -> accumulator + 1u64
                             };
-                            count_missing_parent_dirs(pool, dirs, path, offset + 1u64, next_acc)
+                            count_missing_parent_dirs(pool, dirs, path, offset + 1u64, next_accumulator)
                         }
                     }
                 }
@@ -831,11 +837,11 @@ machine count_missing_parent_dirs(
 machine insert_parent_dirs(
     pool: @[u8],
     dirs: @mutable [PathSpan],
-    dirs_len: u64,
+    directories_length: u64,
     path: PathSpan,
     offset: u64
 ) -> DirInsertOutcome
-    requires dirs_len <= dirs.length
+    requires directories_length <= dirs.length
     requires path.start <= pool.length
     requires path.len <= pool.length - path.start
     requires offset <= path.len
@@ -849,18 +855,18 @@ machine insert_parent_dirs(
                     let prefix: PathSpan = PathSpan { start: path.start, len: offset };
                     match prefix.start <= pool.length && prefix.len <= pool.length - prefix.start {
                         true -> {
-                            let outcome: DirInsertOutcome = insert_dir_sorted(pool, dirs, dirs_len, prefix);
+                            let outcome: DirInsertOutcome = insert_dir_sorted(pool, dirs, directories_length, prefix);
                             match outcome.inserted_or_present {
                                 false -> DirInsertOutcome { inserted_or_present: false, new_len: outcome.new_len },
                                 true -> insert_parent_dirs(pool, dirs, outcome.new_len, path, offset + 1u64)
                             }
                         },
-                        false -> DirInsertOutcome { inserted_or_present: false, new_len: dirs_len }
+                        false -> DirInsertOutcome { inserted_or_present: false, new_len: directories_length }
                     }
                 },
-                false -> insert_parent_dirs(pool, dirs, dirs_len, path, offset + 1u64)
+                false -> insert_parent_dirs(pool, dirs, directories_length, path, offset + 1u64)
             },
-        false -> DirInsertOutcome { inserted_or_present: true, new_len: dirs_len }
+        false -> DirInsertOutcome { inserted_or_present: true, new_len: directories_length }
     };
     selected_outcome
 }
@@ -868,83 +874,88 @@ machine insert_parent_dirs(
 public machine memfs_write_file(
     pool: @[u8],
     files: @mutable [MemFileEntry],
-    files_len: u64,
+    files_length: u64,
     dirs: @mutable [PathSpan],
-    dirs_len: u64,
+    dirs_length: u64,
     path: PathSpan,
     content_id: u32
 ) -> MemFsResult
-    requires files_len <= files.length
-    requires dirs_len <= dirs.length
+    requires files_length <= files.length
+    requires dirs_length <= dirs.length
     requires path.start <= pool.length
     requires path.len <= pool.length - path.start
 {
-    let outcome: MemFsResult = match !dirs_valid_and_sorted(pool, @dirs[0u64..dirs_len], 0u64) || !files_valid_and_sorted(pool, @files[0u64..files_len], 0u64) {
+    let outcome: MemFsResult = match !dirs_valid_and_sorted(pool, @dirs[0u64..dirs_length], 0u64) || !files_valid_and_sorted(
+            pool,
+            @files[0u64..files_length],
+            0u64
+        ) {
         true -> MemFsResult {
                 status: MEMFS_ERR_INVALID_INPUT,
-                new_files: files_len,
-                new_dirs: dirs_len,
+                new_files: files_length,
+                new_dirs: dirs_length,
                 content_id: 0u32
             },
         false -> {
-            let is_dir: SearchResult = lookup_dir(pool, @dirs[0u64..dirs_len], path);
+            let is_dir: SearchResult = lookup_dir(pool, @dirs[0u64..dirs_length], path);
             match is_dir.found {
                 true -> MemFsResult {
                         status: MEMFS_ERR_IS_A_DIR,
-                        new_files: files_len,
-                        new_dirs: dirs_len,
+                        new_files: files_length,
+                        new_dirs: dirs_length,
                         content_id: 0u32
                     },
                 false ->
-                    match has_file_ancestor(pool, @files[0u64..files_len], path, 0u64) {
+                    match has_file_ancestor(pool, @files[0u64..files_length], path, 0u64) {
                         true -> MemFsResult {
                                 status: MEMFS_ERR_FILE_ANCESTOR,
-                                new_files: files_len,
-                                new_dirs: dirs_len,
+                                new_files: files_length,
+                                new_dirs: dirs_length,
                                 content_id: 0u32
                             },
                         false -> {
                             // Pre-check both parent-dir and file-table capacity before mutating either buffer.
-                            let needed_dirs: u64 = count_missing_parent_dirs(pool, @dirs[0u64..dirs_len], path, 0u64, 0u64);
-                            let existing_file: SearchResult = lookup_file(pool, @files[0u64..files_len], path);
-                            let dirs_fit: bool8 = needed_dirs <= dirs.length - dirs_len;
-                            let files_fit: bool8 = existing_file.found || files_len < files.length;
+                            let needed_dirs: u64 = count_missing_parent_dirs(pool, @dirs[0u64..dirs_length], path, 0u64, 0u64);
+                            let existing_file: SearchResult = lookup_file(pool, @files[0u64..files_length], path);
+                            let dirs_fit: bool8 = needed_dirs <= dirs.length - dirs_length;
+                            let files_fit: bool8 = existing_file.found || files_length < files.length;
                             match dirs_fit && files_fit {
                                 false -> MemFsResult {
                                         status: MEMFS_ERR_CAPACITY,
-                                        new_files: files_len,
-                                        new_dirs: dirs_len,
+                                        new_files: files_length,
+                                        new_dirs: dirs_length,
                                         content_id: 0u32
                                     },
                                 true -> {
-                                    let dir_res: DirInsertOutcome = insert_parent_dirs(pool, dirs, dirs_len, path, 0u64);
-                                    match dir_res.inserted_or_present {
-                                        false -> MemFsResult {
+                                    let directory_result: DirInsertOutcome = insert_parent_dirs(pool, dirs, dirs_length, path, 0u64);
+                                    match directory_result.inserted_or_present {
+                                        false ->
+                                            MemFsResult {
                                                 status: MEMFS_ERR_CAPACITY,
-                                                new_files: files_len,
-                                                new_dirs: dir_res.new_len,
+                                                new_files: files_length,
+                                                new_dirs: directory_result.new_len,
                                                 content_id: 0u32
                                             },
                                         true -> {
-                                            let next_dirs: u64 = dir_res.new_len;
-                                            match existing_file.found && existing_file.index < files_len {
+                                            let next_dirs: u64 = directory_result.new_len;
+                                            match existing_file.found && existing_file.index < files_length {
                                                 true -> {
                                                     files[existing_file.index] = MemFileEntry { path: path, content_id: content_id };
                                                     MemFsResult {
                                                         status: MEMFS_OK,
-                                                        new_files: files_len,
+                                                        new_files: files_length,
                                                         new_dirs: next_dirs,
                                                         content_id: content_id
                                                     }
                                                 },
                                                 false ->
-                                                    match files_len < files.length && existing_file.index <= files_len {
+                                                    match files_length < files.length && existing_file.index <= files_length {
                                                         true -> {
-                                                            shift_files_right(files, existing_file.index, files_len);
+                                                            shift_files_right(files, existing_file.index, files_length);
                                                             files[existing_file.index] = MemFileEntry { path: path, content_id: content_id };
                                                             MemFsResult {
                                                                 status: MEMFS_OK,
-                                                                new_files: files_len + 1u64,
+                                                                new_files: files_length + 1u64,
                                                                 new_dirs: next_dirs,
                                                                 content_id: content_id
                                                             }
@@ -952,7 +963,7 @@ public machine memfs_write_file(
                                                         false ->
                                                             MemFsResult {
                                                                 status: MEMFS_ERR_CAPACITY,
-                                                                new_files: files_len,
+                                                                new_files: files_length,
                                                                 new_dirs: next_dirs,
                                                                 content_id: 0u32
                                                             }
@@ -975,57 +986,57 @@ public machine memfs_write_file(
 public machine memfs_create_dir(
     pool: @[u8],
     files: @[MemFileEntry],
-    files_len: u64,
+    files_length: u64,
     dirs: @mutable [PathSpan],
-    dirs_len: u64,
+    dirs_length: u64,
     path: PathSpan
 ) -> MemFsResult
-    requires files_len <= files.length
-    requires dirs_len <= dirs.length
+    requires files_length <= files.length
+    requires dirs_length <= dirs.length
     requires path.start <= pool.length
     requires path.len <= pool.length - path.start
 {
-    let selected_outcome: MemFsResult = match !dirs_valid_and_sorted(pool, @dirs[0u64..dirs_len], 0u64) || !files_valid_and_sorted(
+    let selected_outcome: MemFsResult = match !dirs_valid_and_sorted(pool, @dirs[0u64..dirs_length], 0u64) || !files_valid_and_sorted(
             pool,
-            @files[0u64..files_len],
+            @files[0u64..files_length],
             0u64
         ) {
         true -> MemFsResult {
                 status: MEMFS_ERR_INVALID_INPUT,
-                new_files: files_len,
-                new_dirs: dirs_len,
+                new_files: files_length,
+                new_dirs: dirs_length,
                 content_id: 0u32
             },
         false -> {
-            let existing_file: SearchResult = lookup_file(pool, @files[0u64..files_len], path);
+            let existing_file: SearchResult = lookup_file(pool, @files[0u64..files_length], path);
             match existing_file.found {
                 true -> MemFsResult {
                         status: MEMFS_ERR_ALREADY_EXISTS,
-                        new_files: files_len,
-                        new_dirs: dirs_len,
+                        new_files: files_length,
+                        new_dirs: dirs_length,
                         content_id: 0u32
                     },
                 false ->
-                    match has_file_ancestor(pool, @files[0u64..files_len], path, 0u64) {
+                    match has_file_ancestor(pool, @files[0u64..files_length], path, 0u64) {
                         true -> MemFsResult {
                                 status: MEMFS_ERR_FILE_ANCESTOR,
-                                new_files: files_len,
-                                new_dirs: dirs_len,
+                                new_files: files_length,
+                                new_dirs: dirs_length,
                                 content_id: 0u32
                             },
                         false -> {
-                            let outcome: DirInsertOutcome = insert_dir_sorted(pool, dirs, dirs_len, path);
+                            let outcome: DirInsertOutcome = insert_dir_sorted(pool, dirs, dirs_length, path);
                             match outcome.inserted_or_present {
                                 true -> MemFsResult {
                                         status: MEMFS_OK,
-                                        new_files: files_len,
+                                        new_files: files_length,
                                         new_dirs: outcome.new_len,
                                         content_id: 0u32
                                     },
                                 false -> MemFsResult {
                                         status: MEMFS_ERR_CAPACITY,
-                                        new_files: files_len,
-                                        new_dirs: dirs_len,
+                                        new_files: files_length,
+                                        new_dirs: dirs_length,
                                         content_id: 0u32
                                     }
                             }
@@ -1040,45 +1051,49 @@ public machine memfs_create_dir(
 public machine memfs_read_file(
     pool: @[u8],
     files: @[MemFileEntry],
-    files_len: u64,
+    files_length: u64,
     dirs: @[PathSpan],
-    dirs_len: u64,
+    dirs_length: u64,
     path: PathSpan
 ) -> MemFsResult
-    requires files_len <= files.length
-    requires dirs_len <= dirs.length
+    requires files_length <= files.length
+    requires dirs_length <= dirs.length
     requires path.start <= pool.length
     requires path.len <= pool.length - path.start
 {
-    let outcome: MemFsResult = match !dirs_valid_and_sorted(pool, @dirs[0u64..dirs_len], 0u64) || !files_valid_and_sorted(pool, @files[0u64..files_len], 0u64) {
+    let outcome: MemFsResult = match !dirs_valid_and_sorted(pool, @dirs[0u64..dirs_length], 0u64) || !files_valid_and_sorted(
+            pool,
+            @files[0u64..files_length],
+            0u64
+        ) {
         true -> MemFsResult {
                 status: MEMFS_ERR_INVALID_INPUT,
-                new_files: files_len,
-                new_dirs: dirs_len,
+                new_files: files_length,
+                new_dirs: dirs_length,
                 content_id: 0u32
             },
         false -> {
-            let is_dir: SearchResult = lookup_dir(pool, @dirs[0u64..dirs_len], path);
+            let is_dir: SearchResult = lookup_dir(pool, @dirs[0u64..dirs_length], path);
             match is_dir.found {
                 true -> MemFsResult {
                         status: MEMFS_ERR_IS_A_DIR,
-                        new_files: files_len,
-                        new_dirs: dirs_len,
+                        new_files: files_length,
+                        new_dirs: dirs_length,
                         content_id: 0u32
                     },
                 false -> {
-                    let found: SearchResult = lookup_file(pool, @files[0u64..files_len], path);
-                    match found.found && found.index < files_len {
+                    let found: SearchResult = lookup_file(pool, @files[0u64..files_length], path);
+                    match found.found && found.index < files_length {
                         true -> MemFsResult {
                                 status: MEMFS_OK,
-                                new_files: files_len,
-                                new_dirs: dirs_len,
+                                new_files: files_length,
+                                new_dirs: dirs_length,
                                 content_id: files[found.index].content_id
                             },
                         false -> MemFsResult {
                                 status: MEMFS_ERR_NOT_FOUND,
-                                new_files: files_len,
-                                new_dirs: dirs_len,
+                                new_files: files_length,
+                                new_dirs: dirs_length,
                                 content_id: 0u32
                             }
                     }

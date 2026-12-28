@@ -17,29 +17,32 @@ pub(crate) fn candidates(
     let Some(body) = plan.functions.get(function) else {
         return Vec::new();
     };
-    let mut total_insts = 0usize;
-    let mut max_inst_id = 0usize;
+    let mut instruction_count = 0usize;
+    let mut maximum_instruction_id = 0usize;
     for block in &body.blocks {
-        total_insts += block.instructions.len();
-        for inst in &block.instructions {
-            max_inst_id = max_inst_id.max(inst.id.0 as usize);
+        instruction_count += block.instructions.len();
+        for instruction in &block.instructions {
+            maximum_instruction_id = maximum_instruction_id.max(instruction.id.0 as usize);
         }
     }
-    let dense_limit = total_insts.saturating_mul(4).saturating_add(256);
-    let inst_locs = if max_inst_id <= dense_limit {
-        let mut locs = vec![(u32::MAX, u32::MAX); max_inst_id + 1];
-        for (block_idx, block) in body.blocks.iter().enumerate() {
-            for (inst_idx, inst) in block.instructions.iter().enumerate() {
-                locs[inst.id.0 as usize] = (block_idx as u32, inst_idx as u32);
+    let dense_limit = instruction_count.saturating_mul(4).saturating_add(256);
+    let instruction_locations = if maximum_instruction_id <= dense_limit {
+        let mut locations_by_instruction = vec![(u32::MAX, u32::MAX); maximum_instruction_id + 1];
+        for (block_index, block) in body.blocks.iter().enumerate() {
+            for (instruction_index, instruction) in block.instructions.iter().enumerate() {
+                locations_by_instruction[instruction.id.0 as usize] =
+                    (block_index as u32, instruction_index as u32);
             }
         }
-        Some(locs)
+        Some(locations_by_instruction)
     } else {
         None
     };
     body.virtual_registers
         .iter()
-        .filter(|register| is_recovery_candidate_indexed(body, register, inst_locs.as_deref()))
+        .filter(|register| {
+            is_recovery_candidate_indexed(body, register, instruction_locations.as_deref())
+        })
         .map(|register| (function, register.id))
         .collect()
 }
@@ -60,7 +63,7 @@ pub(super) fn is_recovery_candidate(
 fn is_recovery_candidate_indexed(
     body: &selected_instructions::SelectedFunction,
     register: &selected_instructions::VirtualRegister,
-    inst_locs: Option<&[(u32, u32)]>,
+    instruction_locations: Option<&[(u32, u32)]>,
 ) -> bool {
     if crate::allocation::rewrites::runtime_spill::is_foreign_call_return_transport(body, register)
     {
@@ -72,8 +75,9 @@ fn is_recovery_candidate_indexed(
         | VirtualRegisterOrigin::StructuralObservation { .. }
         | VirtualRegisterOrigin::AbiTransport { .. } => true,
         VirtualRegisterOrigin::InstructionScratch { instruction, .. } => {
-            let def_inst = if let Some(locs) = inst_locs {
-                locs.get(instruction.0 as usize)
+            let def_instruction = if let Some(locations_by_instruction) = instruction_locations {
+                locations_by_instruction
+                    .get(instruction.0 as usize)
                     .filter(|&&(block_index, _)| block_index != u32::MAX)
                     .and_then(|&(block_index, instruction_index)| {
                         body.blocks[block_index as usize]
@@ -93,9 +97,9 @@ fn is_recovery_candidate_indexed(
             }) || (matches!(
                 register.scalar_type,
                 semantic_vocabulary::ScalarType::IeeeFloat(_)
-            ) && def_inst.is_some_and(|inst| {
+            ) && def_instruction.is_some_and(|inst| {
                 crate::allocation::rewrites::runtime_spill::is_scalar_float_scratch_def(body, inst)
-            })) || def_inst.is_some_and(|inst| {
+            })) || def_instruction.is_some_and(|inst| {
                 matches!(
                     inst.kind,
                     selected_instructions::SelectedInstructionKind::FrameAddress { .. }
@@ -276,8 +280,8 @@ impl LoopUseIndex {
         if self.topology.depths.is_empty() {
             return 0;
         }
-        let reg_idx = register.0 as usize;
-        let Some(slot) = self.buffers.slots.get(reg_idx) else {
+        let register_index = register.0 as usize;
+        let Some(slot) = self.buffers.slots.get(register_index) else {
             return 0;
         };
         let cached = slot.cached.get();
@@ -285,9 +289,9 @@ impl LoopUseIndex {
             return cached;
         }
         let mut total = slot.transfer_loop_uses;
-        let range_idx = slot.reg_to_range;
-        if range_idx != u32::MAX
-            && let Some(range) = ranges.virtual_registers.get(range_idx as usize)
+        let range_index = slot.reg_to_range;
+        if range_index != u32::MAX
+            && let Some(range) = ranges.virtual_registers.get(range_index as usize)
             && !range.occurrences.is_empty()
         {
             if self.domains_sorted {
@@ -851,15 +855,15 @@ fn find_cyclic_sccs_csr_parts(
     call_stack.clear();
     scc_scratch.clear();
     cyclic_nodes.clear();
-    let mut next_idx = 0u32;
+    let mut next_index = 0u32;
 
     for start in 0..block_count {
         if tarjan_nodes[start].index != u32::MAX {
             continue;
         }
-        tarjan_nodes[start].index = next_idx;
-        tarjan_nodes[start].lowlink = next_idx;
-        next_idx += 1;
+        tarjan_nodes[start].index = next_index;
+        tarjan_nodes[start].lowlink = next_index;
+        next_index += 1;
         tarjan_stack.push(start);
         tarjan_nodes[start].on_stack = true;
         call_stack.push((start, succ_offsets[start]));
@@ -870,9 +874,9 @@ fn find_cyclic_sccs_csr_parts(
                 let neighbor = succ_targets[*edge_pos];
                 *edge_pos += 1;
                 if tarjan_nodes[neighbor].index == u32::MAX {
-                    tarjan_nodes[neighbor].index = next_idx;
-                    tarjan_nodes[neighbor].lowlink = next_idx;
-                    next_idx += 1;
+                    tarjan_nodes[neighbor].index = next_index;
+                    tarjan_nodes[neighbor].lowlink = next_index;
+                    next_index += 1;
                     tarjan_stack.push(neighbor);
                     tarjan_nodes[neighbor].on_stack = true;
                     call_stack.push((neighbor, succ_offsets[neighbor]));
@@ -1039,7 +1043,7 @@ fn natural_and_scc_loop_depths_csr(
 pub(super) fn natural_and_scc_loop_depths(
     block_count: usize,
     adj: &[Vec<usize>],
-    preds: &[Vec<usize>],
+    predecessors: &[Vec<usize>],
     dominance: Option<&crate::allocation::BlockDominance>,
     record_exit: impl FnMut(usize, usize),
 ) -> Vec<u32> {
@@ -1052,7 +1056,7 @@ pub(super) fn natural_and_scc_loop_depths(
     succ_offsets.push(succ_targets.len());
     let mut pred_offsets = Vec::with_capacity(block_count + 1);
     let mut pred_targets = Vec::new();
-    for sources in preds {
+    for sources in predecessors {
         pred_offsets.push(pred_targets.len());
         pred_targets.extend_from_slice(sources);
     }
@@ -1445,7 +1449,7 @@ impl BatchFunctionIndex {
                 .slots
                 .resize_with(max_reg_id + 1, LoopUseSlot::empty);
         }
-        for (range_idx, range) in ranges.virtual_registers.iter().enumerate() {
+        for (range_index, range) in ranges.virtual_registers.iter().enumerate() {
             let reg_idx = range.virtual_register.0 as usize;
             let points: u64 = ranges
                 .fragments(range)
@@ -1466,7 +1470,7 @@ impl BatchFunctionIndex {
                 && range.edge_connectors.is_empty()
                 && !build_scratch[reg_idx].in_edge_transfer;
             if !loop_use.slots.is_empty() {
-                loop_use.slots[reg_idx].reg_to_range = range_idx as u32;
+                loop_use.slots[reg_idx].reg_to_range = range_index as u32;
             }
         }
         let loop_use_index = LoopUseIndex {

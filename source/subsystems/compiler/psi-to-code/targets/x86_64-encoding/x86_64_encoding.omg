@@ -9,41 +9,41 @@
 // Sub-rooms:
 //   - `packed_integer/`    : SSE, VEX encode/decode, and EVEX prefix encoders
 
-use crypto.omg as cr;
-use packed_integer/evex.omg as ev;
-use packed_integer.omg as pi;
-use packed_types.omg as pt;
-use port_write.omg as pw;
+use crypto.omg;
+use packed_integer/evex.omg;
+use packed_integer.omg;
+use packed_types.omg;
+use port_write.omg;
 use packed_integer/sse.omg;
-use packed_integer/vex_decode.omg as vd;
-use packed_integer/vex_encode.omg as ve;
+use packed_integer/vex_decode.omg;
+use packed_integer/vex_encode.omg;
 
 // 1. crypto.omg
 public machine x86_decode_crypto_instruction(
     bytes: @[u8]
-) -> |cr|::DecodedCryptoInsn {
-    |cr|::decode_crypto_instruction(bytes)
+) -> |crypto|::DecodedCryptoInsn {
+    |crypto|::decode_crypto_instruction(bytes)
 }
 
 // 2. evex.omg
 public machine x86_is_evex_opcode(
     opcode_id: u16
 ) -> bool8 {
-    |ev|::is_evex_opcode(opcode_id)
+    |evex|::is_evex_opcode(opcode_id)
 }
 
 // 3. packed_integer.omg
 public machine x86_encode_packed_instruction(
-    insn: |pt|::PackedInstruction
-) -> |pt|::EncodedInsn {
-    |pi|::encode_instruction(insn)
+    insn: |packed_types|::PackedInstruction
+) -> |packed_types|::EncodedInsn {
+    |packed_integer|::encode_instruction(insn)
 }
 
 // 4. packed_types.omg
 public machine x86_insn_none(
     operation: u16
-) -> |pt|::PackedInstruction {
-    |pt|::insn_none(operation)
+) -> |packed_types|::PackedInstruction {
+    |packed_types|::insn_none(operation)
 }
 
 // 5. port_write.omg
@@ -51,26 +51,26 @@ public machine x86_encode_immediate_port_write(
     port: u16,
     value: u8
 ) -> [u8; 27] {
-    |pw|::encode_immediate_port_write(port, value)
+    |port_write|::encode_immediate_port_write(port, value)
 }
 
 // 6. sse.omg
 public machine x86_encode_sse_or_special(
-    insn: |pt|::PackedInstruction
-) -> |pt|::EncodedInsn {
+    insn: |packed_types|::PackedInstruction
+) -> |packed_types|::EncodedInsn {
     |sse|::encode_sse_or_special(insn)
 }
 
 // 7. vex_decode.omg
 public machine x86_decode_vex(
     bytes: @[u8]
-) -> |pt|::DecodedInsn {
-    |vd|::decode_vex(bytes)
+) -> |packed_types|::DecodedInsn {
+    |vex_decode|::decode_vex(bytes)
 }
 
 // 8. vex_encode.omg
 public machine x86_vex_spec_of(
-    insn: |pt|::PackedInstruction
-) -> |pt|::VexSpec {
-    |ve|::vex_spec_of(insn)
+    insn: |packed_types|::PackedInstruction
+) -> |packed_types|::VexSpec {
+    |vex_encode|::vex_spec_of(insn)
 }

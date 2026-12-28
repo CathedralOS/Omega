@@ -243,7 +243,7 @@ mod tests {
             declaration: 2,
             levels: vec![Level::Constant(1)],
         });
-        let motive_ty = arena.insert(Term::Pi {
+        let motive_type = arena.insert(Term::Pi {
             domain: unit,
             codomain: type_u0,
         });
@@ -263,14 +263,14 @@ mod tests {
             domain: p_tt,
             codomain: major_pi,
         });
-        let rec_ty = arena.insert(Term::Pi {
-            domain: motive_ty,
+        let rec_type = arena.insert(Term::Pi {
+            domain: motive_type,
             codomain: inner_pi,
         });
         let signature = vec![
             Declaration::inductive(0, 0, 1, type0),
             Declaration::constructor(0, 0, 0, unit),
-            Declaration::recursor(1, 0, rec_ty),
+            Declaration::recursor(1, 0, rec_type),
         ];
 
         // Expected type reduces to `Two -> Two` ONLY via inductive iota reduction (`Unit.rec _ (Two -> Two) tt`).
@@ -346,7 +346,7 @@ mod tests {
             formals: &caller,
             actuals: &[],
         };
-        let args = [MathematicalArgument::Formal { position: 0 }];
+        let arguments = [MathematicalArgument::Formal { position: 0 }];
 
         // Positive case: checked signature preserves recursor metadata so iota reduction peels the Pi.
         super::prepare(
@@ -355,7 +355,7 @@ mod tests {
             &module,
             &caller,
             &proof_bytes,
-            &args,
+            &arguments,
             &two_key,
             &slot,
             &slot,
@@ -364,12 +364,12 @@ mod tests {
         .expect("iota-reducible Pi expected type should peel under checked signature");
 
         // Negative case: an ill-typed signature declaration (`TwoZero : Type 1`) is rejected before reduction.
-        let mut bad_sig = signature;
-        bad_sig.push(Declaration::definition(0, type1, zero));
+        let mut bad_signature = signature;
+        bad_signature.push(Declaration::definition(0, type1, zero));
         let bad_bytes = encode_mathematical_proof_evidence(
             &arena,
             &MathematicalProofEvidence {
-                signature: bad_sig,
+                signature: bad_signature,
                 level_arity: 0,
                 context: Vec::new(),
                 term: id_two,
@@ -383,7 +383,7 @@ mod tests {
             &module,
             &caller,
             &bad_bytes,
-            &args,
+            &arguments,
             &two_key,
             &slot,
             &slot,

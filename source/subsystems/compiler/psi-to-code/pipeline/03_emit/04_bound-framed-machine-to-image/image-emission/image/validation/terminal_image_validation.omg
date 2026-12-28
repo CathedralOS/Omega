@@ -13,8 +13,8 @@
 // - Per-namespace code descriptor, native code layout, byte-literal, and
 //   callback relocation targets (`|fit|::validate_*_targets`).
 
-use image/validation/final_image_validation.omg as fiv;
-use image/validation/final_image_targets.omg as fit;
+use image/validation/final_image_validation.omg;
+use image/validation/final_image_targets.omg;
 
 // ---------------------------------------------------------------------------
 // Orchestrator status codes
@@ -176,7 +176,7 @@ machine count_import_symbols_loop(
     let outcome: u64 = match index < symbol_kinds.length {
         false -> accumulator,
         true -> {
-            let next_acc: u64 = match symbol_kinds[index] == |fit|::SYMBOL_IMPORT {
+            let next_acc: u64 = match symbol_kinds[index] == |final_image_targets|::SYMBOL_IMPORT {
                 true -> accumulator + 1u64,
                 false -> accumulator
             };
@@ -271,7 +271,7 @@ machine sum_private_expected_regions_loop(
 }
 
 machine validate_root_function_regions_loop(
-    root_functions: @[|fit|::ObjectFunctionRow],
+    root_functions: @[|final_image_targets|::ObjectFunctionRow],
     regions: @[PlacedExecutableRegionRow],
     index: u64
 ) -> u8
@@ -281,7 +281,7 @@ machine validate_root_function_regions_loop(
     let outcome: u8 = match index < root_functions.length {
         false -> TIV_OK,
         true -> {
-            let function: |fit|::ObjectFunctionRow = root_functions[index];
+            let function: |final_image_targets|::ObjectFunctionRow = root_functions[index];
             let matching: u64 = count_matching_compiler_region_loop(regions, function.symbol_handle, function.text_offset, function.byte_count, 0u64, 0u64);
             match matching != 1u64 {
                 true -> TIV_ERR_ROOT_FUNCTION_REGION,
@@ -425,10 +425,10 @@ data TargetCheckStatus [copy] {
 
 machine check_ns_code_descriptors(
     ns: NamespaceTargetsSlice,
-    cd_addrs: @[|fit|::CodeDescriptorAddressRow],
-    cd_descs: @[|fit|::CodeDescriptorRow],
-    cd_cells: @[|fit|::CodeDescriptorCellRow],
-    all_fns: @[|fit|::ObjectFunctionRow],
+    cd_addrs: @[|final_image_targets|::CodeDescriptorAddressRow],
+    cd_descriptors: @[|final_image_targets|::CodeDescriptorRow],
+    cd_cells: @[|final_image_targets|::CodeDescriptorCellRow],
+    all_functions: @[|final_image_targets|::ObjectFunctionRow],
     text_address: u64,
     data_address: u64,
     final_text: @[u8],
@@ -437,18 +437,18 @@ machine check_ns_code_descriptors(
     let outcome: TargetCheckStatus = match !ns.has_code_descriptor_pool {
         true -> TargetCheckStatus { status: TIV_OK, sub_status: 0u8 },
         false ->
-            match ns.cd_addr_start <= cd_addrs.length && ns.cd_addr_count <= cd_addrs.length - ns.cd_addr_start && ns.cd_desc_start <= cd_descs.length
-                    && ns.cd_desc_count <= cd_descs.length - ns.cd_desc_start && ns.fn_start <= all_fns.length && ns.fn_count <= all_fns.length - ns.fn_start {
+            match ns.cd_addr_start <= cd_addrs.length && ns.cd_addr_count <= cd_addrs.length - ns.cd_addr_start && ns.cd_desc_start <= cd_descriptors.length
+                    && ns.cd_desc_count <= cd_descriptors.length - ns.cd_desc_start && ns.fn_start <= all_functions.length && ns.fn_count <= all_functions.length - ns.fn_start {
                 false -> TargetCheckStatus {
                         status: TIV_ERR_CODE_DESCRIPTOR_TARGETS,
-                        sub_status: |fit|::FIT_ERR_TRUNCATED
+                        sub_status: |final_image_targets|::FIT_ERR_TRUNCATED
                     },
                 true -> {
-                    let st: u8 = |fit|::validate_code_descriptor_targets(
+                    let status: u8 = |final_image_targets|::validate_code_descriptor_targets(
                         cd_addrs[ns.cd_addr_start..(ns.cd_addr_start + ns.cd_addr_count)],
-                        cd_descs[ns.cd_desc_start..(ns.cd_desc_start + ns.cd_desc_count)],
+                        cd_descriptors[ns.cd_desc_start..(ns.cd_desc_start + ns.cd_desc_count)],
                         cd_cells,
-                        all_fns[ns.fn_start..(ns.fn_start + ns.fn_count)],
+                        all_functions[ns.fn_start..(ns.fn_start + ns.fn_count)],
                         ns.ns_text_offset,
                         ns.ns_data_offset,
                         text_address,
@@ -456,8 +456,8 @@ machine check_ns_code_descriptors(
                         final_text,
                         final_data
                     );
-                    match st != |fit|::FIT_OK {
-                        true -> TargetCheckStatus { status: TIV_ERR_CODE_DESCRIPTOR_TARGETS, sub_status: st },
+                    match status != |final_image_targets|::FIT_OK {
+                        true -> TargetCheckStatus { status: TIV_ERR_CODE_DESCRIPTOR_TARGETS, sub_status: status },
                         false -> TargetCheckStatus { status: TIV_OK, sub_status: 0u8 }
                     }
                 }
@@ -468,10 +468,10 @@ machine check_ns_code_descriptors(
 
 machine check_ns_native_layouts(
     ns: NamespaceTargetsSlice,
-    nl_layouts: @[|fit|::NativeCodeLayoutRow],
-    nl_reg_offsets: @[u64],
-    nl_reg_lengths: @[u64],
-    nl_addrs: @[|fit|::NativeCodeLayoutAddressRow],
+    nl_layouts: @[|final_image_targets|::NativeCodeLayoutRow],
+    nl_register_offsets: @[u64],
+    nl_register_lengths: @[u64],
+    nl_addrs: @[|final_image_targets|::NativeCodeLayoutAddressRow],
     text_address: u64,
     data_address: u64,
     final_text: @[u8],
@@ -484,13 +484,13 @@ machine check_ns_native_layouts(
                     && ns.nl_addr_count <= nl_addrs.length - ns.nl_addr_start {
                 false -> TargetCheckStatus {
                         status: TIV_ERR_NATIVE_LAYOUT_TARGETS,
-                        sub_status: |fit|::FIT_ERR_TRUNCATED
+                        sub_status: |final_image_targets|::FIT_ERR_TRUNCATED
                     },
                 true -> {
-                    let st: u8 = |fit|::validate_native_code_layout_targets(
+                    let status: u8 = |final_image_targets|::validate_native_code_layout_targets(
                         nl_layouts[ns.nl_layout_start..(ns.nl_layout_start + ns.nl_layout_count)],
-                        nl_reg_offsets,
-                        nl_reg_lengths,
+                        nl_register_offsets,
+                        nl_register_lengths,
                         nl_addrs[ns.nl_addr_start..(ns.nl_addr_start + ns.nl_addr_count)],
                         ns.ns_text_offset,
                         ns.ns_data_offset,
@@ -499,8 +499,8 @@ machine check_ns_native_layouts(
                         final_text,
                         final_data
                     );
-                    match st != |fit|::FIT_OK {
-                        true -> TargetCheckStatus { status: TIV_ERR_NATIVE_LAYOUT_TARGETS, sub_status: st },
+                    match status != |final_image_targets|::FIT_OK {
+                        true -> TargetCheckStatus { status: TIV_ERR_NATIVE_LAYOUT_TARGETS, sub_status: status },
                         false -> TargetCheckStatus { status: TIV_OK, sub_status: 0u8 }
                     }
                 }
@@ -513,7 +513,7 @@ machine check_ns_byte_literals(
     ns: NamespaceTargetsSlice,
     object_text: @[u8],
     final_text: @[u8],
-    bl_addrs: @[|fit|::ByteLiteralAddressRow],
+    bl_addrs: @[|final_image_targets|::ByteLiteralAddressRow],
     exec_text_address: u64
 ) -> TargetCheckStatus {
     let outcome: TargetCheckStatus = match !ns.has_byte_literal_pool {
@@ -522,10 +522,10 @@ machine check_ns_byte_literals(
             match ns.bl_addr_start <= bl_addrs.length && ns.bl_addr_count <= bl_addrs.length - ns.bl_addr_start {
                 false -> TargetCheckStatus {
                         status: TIV_ERR_BYTE_LITERAL_TARGETS,
-                        sub_status: |fit|::FIT_ERR_TRUNCATED
+                        sub_status: |final_image_targets|::FIT_ERR_TRUNCATED
                     },
                 true -> {
-                    let st: u8 = |fit|::validate_byte_literal_address_targets(
+                    let status: u8 = |final_image_targets|::validate_byte_literal_address_targets(
                         object_text,
                         final_text,
                         ns.bl_pool_text_offset,
@@ -534,8 +534,8 @@ machine check_ns_byte_literals(
                         ns.ns_text_offset,
                         exec_text_address
                     );
-                    match st != |fit|::FIT_OK {
-                        true -> TargetCheckStatus { status: TIV_ERR_BYTE_LITERAL_TARGETS, sub_status: st },
+                    match status != |final_image_targets|::FIT_OK {
+                        true -> TargetCheckStatus { status: TIV_ERR_BYTE_LITERAL_TARGETS, sub_status: status },
                         false -> TargetCheckStatus { status: TIV_OK, sub_status: 0u8 }
                     }
                 }
@@ -546,34 +546,34 @@ machine check_ns_byte_literals(
 
 machine check_ns_callbacks(
     ns: NamespaceTargetsSlice,
-    cb_calls: @[|fit|::CallbackForeignCallRow],
-    cb_addrs: @[|fit|::CallbackAddressRow],
-    all_fns: @[|fit|::ObjectFunctionRow],
-    relocations: @[|fit|::ObjectRelocationRow],
+    cb_calls: @[|final_image_targets|::CallbackForeignCallRow],
+    cb_addrs: @[|final_image_targets|::CallbackAddressRow],
+    all_functions: @[|final_image_targets|::ObjectFunctionRow],
+    relocations: @[|final_image_targets|::ObjectRelocationRow],
     exec_text_address: u64,
     final_text: @[u8]
 ) -> TargetCheckStatus {
     let outcome: TargetCheckStatus = match ns.cb_call_count == 0u64 {
         true -> TargetCheckStatus { status: TIV_OK, sub_status: 0u8 },
         false ->
-            match ns.cb_call_start <= cb_calls.length && ns.cb_call_count <= cb_calls.length - ns.cb_call_start && ns.fn_start <= all_fns.length
-                    && ns.fn_count <= all_fns.length - ns.fn_start {
+            match ns.cb_call_start <= cb_calls.length && ns.cb_call_count <= cb_calls.length - ns.cb_call_start && ns.fn_start <= all_functions.length
+                    && ns.fn_count <= all_functions.length - ns.fn_start {
                 false -> TargetCheckStatus {
                         status: TIV_ERR_CALLBACK_TARGETS,
-                        sub_status: |fit|::FIT_ERR_TRUNCATED
+                        sub_status: |final_image_targets|::FIT_ERR_TRUNCATED
                     },
                 true -> {
-                    let st: u8 = |fit|::validate_callback_relocation_targets(
+                    let status: u8 = |final_image_targets|::validate_callback_relocation_targets(
                         cb_calls[ns.cb_call_start..(ns.cb_call_start + ns.cb_call_count)],
                         cb_addrs,
-                        all_fns[ns.fn_start..(ns.fn_start + ns.fn_count)],
+                        all_functions[ns.fn_start..(ns.fn_start + ns.fn_count)],
                         relocations,
                         ns.ns_text_offset,
                         exec_text_address,
                         final_text
                     );
-                    match st != |fit|::FIT_OK {
-                        true -> TargetCheckStatus { status: TIV_ERR_CALLBACK_TARGETS, sub_status: st },
+                    match status != |final_image_targets|::FIT_OK {
+                        true -> TargetCheckStatus { status: TIV_ERR_CALLBACK_TARGETS, sub_status: status },
                         false -> TargetCheckStatus { status: TIV_OK, sub_status: 0u8 }
                     }
                 }
@@ -584,18 +584,18 @@ machine check_ns_callbacks(
 
 machine validate_namespaces_loop(
     namespaces: @[NamespaceTargetsSlice],
-    cd_addrs: @[|fit|::CodeDescriptorAddressRow],
-    cd_descs: @[|fit|::CodeDescriptorRow],
-    cd_cells: @[|fit|::CodeDescriptorCellRow],
-    nl_layouts: @[|fit|::NativeCodeLayoutRow],
-    nl_reg_offsets: @[u64],
-    nl_reg_lengths: @[u64],
-    nl_addrs: @[|fit|::NativeCodeLayoutAddressRow],
-    bl_addrs: @[|fit|::ByteLiteralAddressRow],
-    cb_calls: @[|fit|::CallbackForeignCallRow],
-    cb_addrs: @[|fit|::CallbackAddressRow],
-    all_fns: @[|fit|::ObjectFunctionRow],
-    relocations: @[|fit|::ObjectRelocationRow],
+    cd_addrs: @[|final_image_targets|::CodeDescriptorAddressRow],
+    cd_descriptors: @[|final_image_targets|::CodeDescriptorRow],
+    cd_cells: @[|final_image_targets|::CodeDescriptorCellRow],
+    nl_layouts: @[|final_image_targets|::NativeCodeLayoutRow],
+    nl_register_offsets: @[u64],
+    nl_register_lengths: @[u64],
+    nl_addrs: @[|final_image_targets|::NativeCodeLayoutAddressRow],
+    bl_addrs: @[|final_image_targets|::ByteLiteralAddressRow],
+    cb_calls: @[|final_image_targets|::CallbackForeignCallRow],
+    cb_addrs: @[|final_image_targets|::CallbackAddressRow],
+    all_functions: @[|final_image_targets|::ObjectFunctionRow],
+    relocations: @[|final_image_targets|::ObjectRelocationRow],
     object_text: @[u8],
     final_text: @[u8],
     final_data: @[u8],
@@ -611,15 +611,25 @@ machine validate_namespaces_loop(
         false -> TargetCheckStatus { status: TIV_OK, sub_status: 0u8 },
         true -> {
             let ns: NamespaceTargetsSlice = namespaces[index];
-            let s1: TargetCheckStatus = check_ns_code_descriptors(ns, cd_addrs, cd_descs, cd_cells, all_fns, text_address, data_address, final_text, final_data);
+            let s1: TargetCheckStatus = check_ns_code_descriptors(
+                ns,
+                cd_addrs,
+                cd_descriptors,
+                cd_cells,
+                all_functions,
+                text_address,
+                data_address,
+                final_text,
+                final_data
+            );
             match s1.status != TIV_OK {
                 true -> s1,
                 false -> {
                     let s2: TargetCheckStatus = check_ns_native_layouts(
                         ns,
                         nl_layouts,
-                        nl_reg_offsets,
-                        nl_reg_lengths,
+                        nl_register_offsets,
+                        nl_register_lengths,
                         nl_addrs,
                         text_address,
                         data_address,
@@ -633,23 +643,31 @@ machine validate_namespaces_loop(
                             match s3.status != TIV_OK {
                                 true -> s3,
                                 false -> {
-                                    let s4: TargetCheckStatus = check_ns_callbacks(ns, cb_calls, cb_addrs, all_fns, relocations, exec_text_address, final_text);
+                                    let s4: TargetCheckStatus = check_ns_callbacks(
+                                        ns,
+                                        cb_calls,
+                                        cb_addrs,
+                                        all_functions,
+                                        relocations,
+                                        exec_text_address,
+                                        final_text
+                                    );
                                     match s4.status != TIV_OK {
                                         true -> s4,
                                         false ->
                                             validate_namespaces_loop(
                                                 namespaces,
                                                 cd_addrs,
-                                                cd_descs,
+                                                cd_descriptors,
                                                 cd_cells,
                                                 nl_layouts,
-                                                nl_reg_offsets,
-                                                nl_reg_lengths,
+                                                nl_register_offsets,
+                                                nl_register_lengths,
                                                 nl_addrs,
                                                 bl_addrs,
                                                 cb_calls,
                                                 cb_addrs,
-                                                all_fns,
+                                                all_functions,
                                                 relocations,
                                                 object_text,
                                                 final_text,
@@ -680,21 +698,21 @@ machine tiv_result(
     sub_status: u8,
     expected_imports: u64,
     expected_compiler_regions: u64,
-    padded_data_len: u64
+    padded_data_length: u64
 ) -> TerminalImageValidationResult {
     TerminalImageValidationResult {
         status: status,
         sub_status: sub_status,
         expected_imports: expected_imports,
         expected_compiler_regions: expected_compiler_regions,
-        padded_data_len: padded_data_len
+        padded_data_len: padded_data_length
     }
 }
 
 machine validate_macho_flags(
     input: @TerminalImageValidationInput
 ) -> u8 {
-    let outcome: u8 = match input.object_format == |fit|::FORMAT_MACHO {
+    let outcome: u8 = match input.object_format == |final_image_targets|::FORMAT_MACHO {
         false -> TIV_OK,
         true ->
             match !input.macho_loader_mapping_ok {
@@ -718,23 +736,23 @@ machine validate_terminal_image_after_regions(
     expected_imports: u64,
     exp_regions: u64,
     symbol_kinds: @[u8],
-    relocations: @[|fit|::ObjectRelocationRow],
+    relocations: @[|final_image_targets|::ObjectRelocationRow],
     placed_regions: @[PlacedExecutableRegionRow],
-    root_functions: @[|fit|::ObjectFunctionRow],
+    root_functions: @[|final_image_targets|::ObjectFunctionRow],
     private_functions: @[PrivateFunctionValidationRow],
     private_helpers: @[PrivateHelperRow],
     namespaces: @[NamespaceTargetsSlice],
-    cd_addrs: @[|fit|::CodeDescriptorAddressRow],
-    cd_descs: @[|fit|::CodeDescriptorRow],
-    cd_cells: @[|fit|::CodeDescriptorCellRow],
-    nl_layouts: @[|fit|::NativeCodeLayoutRow],
-    nl_reg_offsets: @[u64],
-    nl_reg_lengths: @[u64],
-    nl_addrs: @[|fit|::NativeCodeLayoutAddressRow],
-    bl_addrs: @[|fit|::ByteLiteralAddressRow],
-    cb_calls: @[|fit|::CallbackForeignCallRow],
-    cb_addrs: @[|fit|::CallbackAddressRow],
-    all_fns: @[|fit|::ObjectFunctionRow],
+    cd_addrs: @[|final_image_targets|::CodeDescriptorAddressRow],
+    cd_descriptors: @[|final_image_targets|::CodeDescriptorRow],
+    cd_cells: @[|final_image_targets|::CodeDescriptorCellRow],
+    nl_layouts: @[|final_image_targets|::NativeCodeLayoutRow],
+    nl_register_offsets: @[u64],
+    nl_register_lengths: @[u64],
+    nl_addrs: @[|final_image_targets|::NativeCodeLayoutAddressRow],
+    bl_addrs: @[|final_image_targets|::ByteLiteralAddressRow],
+    cb_calls: @[|final_image_targets|::CallbackForeignCallRow],
+    cb_addrs: @[|final_image_targets|::CallbackAddressRow],
+    all_functions: @[|final_image_targets|::ObjectFunctionRow],
     object_text: @[u8],
     final_text: @[u8],
     final_data: @[u8],
@@ -752,7 +770,7 @@ machine validate_terminal_image_after_regions(
                 _ if !input.final_text_reloc_envelope_ok -> tiv_result(TIV_ERR_TEXT_RELOC_ENVELOPE, 0u8, expected_imports, exp_regions, 0u64),
                 _ if input.output_data_bytes != final_data.length -> tiv_result(TIV_ERR_DATA_BYTE_COUNT, 0u8, expected_imports, exp_regions, 0u64),
                 _ -> {
-                    let macho_pad: |fit|::MachoImportPaddedResult = |fit|::macho_referenced_import_data_len(
+                    let macho_pad: |final_image_targets|::MachoImportPaddedResult = |final_image_targets|::macho_referenced_import_data_len(
                         input.object_format,
                         input.base_data_bytes_len,
                         symbol_kinds,
@@ -760,7 +778,7 @@ machine validate_terminal_image_after_regions(
                         import_seen_scratch
                     );
                     match 0u8 {
-                        _ if macho_pad.status != |fit|::FIT_OK ->
+                        _ if macho_pad.status != |final_image_targets|::FIT_OK ->
                             tiv_result(TIV_ERR_MACHO_IMPORT_DATA_LEN, macho_pad.status, expected_imports, exp_regions, 0u64),
                         _ if !input.final_data_reloc_envelope_ok ->
                             tiv_result(TIV_ERR_DATA_RELOC_ENVELOPE, 0u8, expected_imports, exp_regions, macho_pad.padded_data_len),
@@ -770,16 +788,16 @@ machine validate_terminal_image_after_regions(
                             let ns_res: TargetCheckStatus = validate_namespaces_loop(
                                 namespaces,
                                 cd_addrs,
-                                cd_descs,
+                                cd_descriptors,
                                 cd_cells,
                                 nl_layouts,
-                                nl_reg_offsets,
-                                nl_reg_lengths,
+                                nl_register_offsets,
+                                nl_register_lengths,
                                 nl_addrs,
                                 bl_addrs,
                                 cb_calls,
                                 cb_addrs,
-                                all_fns,
+                                all_functions,
                                 relocations,
                                 object_text,
                                 final_text,
@@ -802,23 +820,23 @@ machine validate_terminal_image_after_regions(
 public machine validate_terminal_image(
     input: @TerminalImageValidationInput,
     symbol_kinds: @[u8],
-    relocations: @[|fit|::ObjectRelocationRow],
+    relocations: @[|final_image_targets|::ObjectRelocationRow],
     placed_regions: @[PlacedExecutableRegionRow],
-    root_functions: @[|fit|::ObjectFunctionRow],
+    root_functions: @[|final_image_targets|::ObjectFunctionRow],
     private_functions: @[PrivateFunctionValidationRow],
     private_helpers: @[PrivateHelperRow],
     namespaces: @[NamespaceTargetsSlice],
-    cd_addrs: @[|fit|::CodeDescriptorAddressRow],
-    cd_descs: @[|fit|::CodeDescriptorRow],
-    cd_cells: @[|fit|::CodeDescriptorCellRow],
-    nl_layouts: @[|fit|::NativeCodeLayoutRow],
+    cd_addrs: @[|final_image_targets|::CodeDescriptorAddressRow],
+    cd_descs: @[|final_image_targets|::CodeDescriptorRow],
+    cd_cells: @[|final_image_targets|::CodeDescriptorCellRow],
+    nl_layouts: @[|final_image_targets|::NativeCodeLayoutRow],
     nl_reg_offsets: @[u64],
     nl_reg_lengths: @[u64],
-    nl_addrs: @[|fit|::NativeCodeLayoutAddressRow],
-    bl_addrs: @[|fit|::ByteLiteralAddressRow],
-    cb_calls: @[|fit|::CallbackForeignCallRow],
-    cb_addrs: @[|fit|::CallbackAddressRow],
-    all_fns: @[|fit|::ObjectFunctionRow],
+    nl_addrs: @[|final_image_targets|::NativeCodeLayoutAddressRow],
+    bl_addrs: @[|final_image_targets|::ByteLiteralAddressRow],
+    cb_calls: @[|final_image_targets|::CallbackForeignCallRow],
+    cb_addrs: @[|final_image_targets|::CallbackAddressRow],
+    all_fns: @[|final_image_targets|::ObjectFunctionRow],
     object_text: @[u8],
     final_text: @[u8],
     final_data: @[u8],
@@ -828,11 +846,11 @@ public machine validate_terminal_image(
         true -> tiv_result(TIV_ERR_NOT_ORDINARY_ROOT, 0u8, 0u64, 0u64, 0u64),
         false -> {
             let expected_imports: u64 = count_import_symbols_loop(symbol_kinds, 0u64, 0u64);
-            let macho_err: u8 = validate_macho_flags(input);
-            match macho_err != TIV_OK {
-                true -> tiv_result(macho_err, 0u8, expected_imports, 0u64, 0u64),
+            let macho_error: u8 = validate_macho_flags(input);
+            match macho_error != TIV_OK {
+                true -> tiv_result(macho_error, 0u8, expected_imports, 0u64, 0u64),
                 false -> {
-                    let layout_st: u8 = |fiv|::validate_layout_and_counts(
+                    let layout_st: u8 = |final_image_validation|::validate_layout_and_counts(
                         expected_imports,
                         relocations.length,
                         input.final_image_imports,
@@ -849,7 +867,7 @@ public machine validate_terminal_image(
                         input.data_gap_count
                     );
                     match 0u8 {
-                        _ if layout_st != |fiv|::FIV_OK -> tiv_result(TIV_ERR_LAYOUT_OR_COUNTS, layout_st, expected_imports, 0u64, 0u64),
+                        _ if layout_st != |final_image_validation|::FIV_OK -> tiv_result(TIV_ERR_LAYOUT_OR_COUNTS, layout_st, expected_imports, 0u64, 0u64),
                         _ if !input.exec_inventory_ok -> tiv_result(TIV_ERR_EXEC_INVENTORY, 0u8, expected_imports, 0u64, 0u64),
                         _ if !input.data_inventory_ok -> tiv_result(TIV_ERR_DATA_INVENTORY, 0u8, expected_imports, 0u64, 0u64),
                         _ if !input.entry_effects_ok -> tiv_result(TIV_ERR_ENTRY_EFFECTS, 0u8, expected_imports, 0u64, 0u64),

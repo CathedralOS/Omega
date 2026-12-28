@@ -2,7 +2,7 @@
 
 use simd/simd_v128.omg as simd;
 use simd/simd_stream.omg;
-use simd/helpers.omg;
+use simd/sequence_emitters.omg;
 
 // ---------------------------------------------------------------------------
 // 1. PackedIntegerUnaryOperation emitter (1:1 with `simd.rs` lines 325-892)
@@ -114,7 +114,7 @@ machine shift_right_bytes_mask_lane(
 }
 
 machine emit_int_unary_byte_shift(
-    out_bytes: @mutable [u8],
+    output_bytes: @mutable [u8],
     start_cursor: u64,
     local_capacity: u64,
     scratch: |simd_stream|::SimdScratchState,
@@ -123,9 +123,9 @@ machine emit_int_unary_byte_shift(
     source_pointer: u32,
     destination_pointer: u32
 ) -> |simd_stream|::SimdEmitResult
-    requires start_cursor <= out_bytes.length
+    requires start_cursor <= output_bytes.length
     requires scratch.allocated_local_count <= local_capacity
-    ensures result.next_cursor <= out_bytes.length
+    ensures result.next_cursor <= output_bytes.length
     ensures result.allocated_local_count <= local_capacity
 {
     let clamped_shift: u8 = |simd_stream|::clamp_u8(shift_count, 16u8);
@@ -169,18 +169,18 @@ machine emit_int_unary_byte_shift(
                 shift_right_bytes_mask_lane(15u8, clamped_shift)
             ]
     };
-    mutable stream: |simd_stream|::SimdByteStream = |simd_stream|::stream_start(start_cursor, out_bytes.length);
-    stream = |simd_stream|::emit_local_get(out_bytes, stream, destination_pointer);
-    stream = |simd_stream|::emit_local_get(out_bytes, stream, source_pointer);
-    stream = |simd_stream|::emit_v128_load(out_bytes, stream, 0u64);
-    stream = |simd_stream|::emit_v128_const_splat_byte(out_bytes, stream, 0u8);
-    stream = |simd_stream|::emit_i8x16_shuffle(out_bytes, stream, mask);
-    stream = |simd_stream|::emit_v128_store(out_bytes, stream, 0u64);
-    |simd_stream|::finish_emit(stream, scratch.next_local_index, scratch.allocated_local_count, out_bytes.length, local_capacity)
+    mutable stream: |simd_stream|::SimdByteStream = |simd_stream|::stream_start(start_cursor, output_bytes.length);
+    stream = |simd_stream|::emit_local_get(output_bytes, stream, destination_pointer);
+    stream = |simd_stream|::emit_local_get(output_bytes, stream, source_pointer);
+    stream = |simd_stream|::emit_v128_load(output_bytes, stream, 0u64);
+    stream = |simd_stream|::emit_v128_const_splat_byte(output_bytes, stream, 0u8);
+    stream = |simd_stream|::emit_i8x16_shuffle(output_bytes, stream, mask);
+    stream = |simd_stream|::emit_v128_store(output_bytes, stream, 0u64);
+    |simd_stream|::finish_emit(stream, scratch.next_local_index, scratch.allocated_local_count, output_bytes.length, local_capacity)
 }
 
 machine emit_int_unary_narrow_sat(
-    out_bytes: @mutable [u8],
+    output_bytes: @mutable [u8],
     start_cursor: u64,
     allocated_local_types: @mutable [u8],
     scratch: |simd_stream|::SimdScratchState,
@@ -189,9 +189,9 @@ machine emit_int_unary_narrow_sat(
     source_pointer: u32,
     destination_pointer: u32
 ) -> |simd_stream|::SimdEmitResult
-    requires start_cursor <= out_bytes.length
+    requires start_cursor <= output_bytes.length
     requires scratch.allocated_local_count <= allocated_local_types.length
-    ensures result.next_cursor <= out_bytes.length
+    ensures result.next_cursor <= output_bytes.length
     ensures result.allocated_local_count <= allocated_local_types.length
 {
     let vector_alloc: |simd_stream|::ScratchAllocOutcome = |simd_stream|::allocate_scratch_local(
@@ -202,24 +202,30 @@ machine emit_int_unary_narrow_sat(
     );
     let outcome: |simd_stream|::SimdEmitResult = match vector_alloc.ok {
         false ->
-            |simd_stream|::fail_emit(|simd_stream|::SIMD_STATUS_LOCAL_CAPACITY_EXCEEDED, start_cursor, scratch, out_bytes.length, allocated_local_types.length),
+            |simd_stream|::fail_emit(
+                |simd_stream|::SIMD_STATUS_LOCAL_CAPACITY_EXCEEDED,
+                start_cursor,
+                scratch,
+                output_bytes.length,
+                allocated_local_types.length
+            ),
         _ -> {
-            mutable stream: |simd_stream|::SimdByteStream = |simd_stream|::stream_start(start_cursor, out_bytes.length);
-            stream = |simd_stream|::emit_local_get(out_bytes, stream, destination_pointer);
-            stream = |simd_stream|::emit_local_get(out_bytes, stream, source_pointer);
-            stream = |simd_stream|::emit_v128_load(out_bytes, stream, 0u64);
-            stream = |simd_stream|::emit_local_tee(out_bytes, stream, vector_alloc.local_index);
-            stream = |simd_stream|::emit_local_get(out_bytes, stream, vector_alloc.local_index);
-            stream = |simd_stream|::emit_simd_op(out_bytes, stream, narrow_subopcode);
+            mutable stream: |simd_stream|::SimdByteStream = |simd_stream|::stream_start(start_cursor, output_bytes.length);
+            stream = |simd_stream|::emit_local_get(output_bytes, stream, destination_pointer);
+            stream = |simd_stream|::emit_local_get(output_bytes, stream, source_pointer);
+            stream = |simd_stream|::emit_v128_load(output_bytes, stream, 0u64);
+            stream = |simd_stream|::emit_local_tee(output_bytes, stream, vector_alloc.local_index);
+            stream = |simd_stream|::emit_local_get(output_bytes, stream, vector_alloc.local_index);
+            stream = |simd_stream|::emit_simd_op(output_bytes, stream, narrow_subopcode);
             stream = match store_32_bits {
-                true -> |simd_stream|::emit_v128_store32_lane(out_bytes, stream, 0u64, 0u8),
-                _ -> |simd_stream|::emit_v128_store64_lane(out_bytes, stream, 0u64, 0u8)
+                true -> |simd_stream|::emit_v128_store32_lane(output_bytes, stream, 0u64, 0u8),
+                _ -> |simd_stream|::emit_v128_store64_lane(output_bytes, stream, 0u64, 0u8)
             };
             |simd_stream|::finish_emit(
                 stream,
                 vector_alloc.next_local_index,
                 vector_alloc.allocated_local_count,
-                out_bytes.length,
+                output_bytes.length,
                 allocated_local_types.length
             )
         }
@@ -228,7 +234,7 @@ machine emit_int_unary_narrow_sat(
 }
 
 machine emit_int_unary_rounding_shr_narrow(
-    out_bytes: @mutable [u8],
+    output_bytes: @mutable [u8],
     start_cursor: u64,
     allocated_local_types: @mutable [u8],
     scratch: |simd_stream|::SimdScratchState,
@@ -237,13 +243,13 @@ machine emit_int_unary_rounding_shr_narrow(
     source_pointer: u32,
     destination_pointer: u32
 ) -> |simd_stream|::SimdEmitResult
-    requires start_cursor <= out_bytes.length
+    requires start_cursor <= output_bytes.length
     requires scratch.allocated_local_count <= allocated_local_types.length
-    ensures result.next_cursor <= out_bytes.length
+    ensures result.next_cursor <= output_bytes.length
     ensures result.allocated_local_count <= allocated_local_types.length
 {
     let outcome: |simd_stream|::SimdEmitResult = match shift_count > 16u8 {
-        true -> |simd_stream|::fail_emit(|simd_stream|::SIMD_STATUS_INVALID_IMMEDIATE, start_cursor, scratch, out_bytes.length, allocated_local_types.length),
+        true -> |simd_stream|::fail_emit(|simd_stream|::SIMD_STATUS_INVALID_IMMEDIATE, start_cursor, scratch, output_bytes.length, allocated_local_types.length),
         _ -> {
             let shifted_alloc: |simd_stream|::ScratchAllocOutcome = |simd_stream|::allocate_scratch_local(
                 allocated_local_types,
@@ -257,71 +263,71 @@ machine emit_int_unary_rounding_shr_narrow(
                         |simd_stream|::SIMD_STATUS_LOCAL_CAPACITY_EXCEEDED,
                         start_cursor,
                         scratch,
-                        out_bytes.length,
+                        output_bytes.length,
                         allocated_local_types.length
                     ),
                 _ -> {
                     let shifted_local: u32 = shifted_alloc.local_index;
-                    mutable stream: |simd_stream|::SimdByteStream = |simd_stream|::stream_start(start_cursor, out_bytes.length);
+                    mutable stream: |simd_stream|::SimdByteStream = |simd_stream|::stream_start(start_cursor, output_bytes.length);
                     stream = match shift_count == 0u8 {
                         true ->
                             match is_signed_input {
                                 true -> {
                                     mutable zero_signed: |simd_stream|::SimdByteStream = stream;
-                                    zero_signed = |simd_stream|::emit_local_get(out_bytes, zero_signed, source_pointer);
-                                    zero_signed = |simd_stream|::emit_v128_load(out_bytes, zero_signed, 0u64);
-                                    |simd_stream|::emit_local_set(out_bytes, zero_signed, shifted_local)
+                                    zero_signed = |simd_stream|::emit_local_get(output_bytes, zero_signed, source_pointer);
+                                    zero_signed = |simd_stream|::emit_v128_load(output_bytes, zero_signed, 0u64);
+                                    |simd_stream|::emit_local_set(output_bytes, zero_signed, shifted_local)
                                 },
                                 _ -> {
                                     mutable zero_unsigned: |simd_stream|::SimdByteStream = stream;
-                                    zero_unsigned = |simd_stream|::emit_local_get(out_bytes, zero_unsigned, source_pointer);
-                                    zero_unsigned = |simd_stream|::emit_v128_load(out_bytes, zero_unsigned, 0u64);
-                                    zero_unsigned = |simd_stream|::emit_i32_const(out_bytes, zero_unsigned, 255u32);
-                                    zero_unsigned = |simd_stream|::emit_simd_op(out_bytes, zero_unsigned, |simd|::SUBOP_I16X8_SPLAT);
-                                    zero_unsigned = |simd_stream|::emit_simd_op(out_bytes, zero_unsigned, |simd_stream|::SUBOP_I16X8_MIN_U);
-                                    |simd_stream|::emit_local_set(out_bytes, zero_unsigned, shifted_local)
+                                    zero_unsigned = |simd_stream|::emit_local_get(output_bytes, zero_unsigned, source_pointer);
+                                    zero_unsigned = |simd_stream|::emit_v128_load(output_bytes, zero_unsigned, 0u64);
+                                    zero_unsigned = |simd_stream|::emit_i32_const(output_bytes, zero_unsigned, 255u32);
+                                    zero_unsigned = |simd_stream|::emit_simd_op(output_bytes, zero_unsigned, |simd|::SUBOP_I16X8_SPLAT);
+                                    zero_unsigned = |simd_stream|::emit_simd_op(output_bytes, zero_unsigned, |simd_stream|::SUBOP_I16X8_MIN_U);
+                                    |simd_stream|::emit_local_set(output_bytes, zero_unsigned, shifted_local)
                                 }
                             },
                         _ -> {
-                            let bias: u32 = |helpers|::rounding_bias_for_shift_u16(shift_count);
+                            let bias: u32 = |sequence_emitters|::rounding_bias_for_shift_u16(shift_count);
                             match is_signed_input {
                                 true -> {
                                     mutable nonzero_signed: |simd_stream|::SimdByteStream = stream;
-                                    nonzero_signed = |simd_stream|::emit_local_get(out_bytes, nonzero_signed, source_pointer);
-                                    nonzero_signed = |simd_stream|::emit_v128_load(out_bytes, nonzero_signed, 0u64);
-                                    nonzero_signed = |simd_stream|::emit_v128_const_splat_byte(out_bytes, nonzero_signed, 0u8);
-                                    nonzero_signed = |simd_stream|::emit_simd_op(out_bytes, nonzero_signed, |simd_stream|::SUBOP_I16X8_MAX_S);
-                                    nonzero_signed = |simd_stream|::emit_i32_const(out_bytes, nonzero_signed, bias);
-                                    nonzero_signed = |simd_stream|::emit_simd_op(out_bytes, nonzero_signed, |simd|::SUBOP_I16X8_SPLAT);
-                                    nonzero_signed = |simd_stream|::emit_simd_op(out_bytes, nonzero_signed, |simd|::SUBOP_I16X8_ADD);
-                                    nonzero_signed = |simd_stream|::emit_i32_const(out_bytes, nonzero_signed, shift_count as u32);
-                                    nonzero_signed = |simd_stream|::emit_simd_op(out_bytes, nonzero_signed, |simd_stream|::SUBOP_I16X8_SHR_U);
-                                    |simd_stream|::emit_local_set(out_bytes, nonzero_signed, shifted_local)
+                                    nonzero_signed = |simd_stream|::emit_local_get(output_bytes, nonzero_signed, source_pointer);
+                                    nonzero_signed = |simd_stream|::emit_v128_load(output_bytes, nonzero_signed, 0u64);
+                                    nonzero_signed = |simd_stream|::emit_v128_const_splat_byte(output_bytes, nonzero_signed, 0u8);
+                                    nonzero_signed = |simd_stream|::emit_simd_op(output_bytes, nonzero_signed, |simd_stream|::SUBOP_I16X8_MAX_S);
+                                    nonzero_signed = |simd_stream|::emit_i32_const(output_bytes, nonzero_signed, bias);
+                                    nonzero_signed = |simd_stream|::emit_simd_op(output_bytes, nonzero_signed, |simd|::SUBOP_I16X8_SPLAT);
+                                    nonzero_signed = |simd_stream|::emit_simd_op(output_bytes, nonzero_signed, |simd|::SUBOP_I16X8_ADD);
+                                    nonzero_signed = |simd_stream|::emit_i32_const(output_bytes, nonzero_signed, shift_count as u32);
+                                    nonzero_signed = |simd_stream|::emit_simd_op(output_bytes, nonzero_signed, |simd_stream|::SUBOP_I16X8_SHR_U);
+                                    |simd_stream|::emit_local_set(output_bytes, nonzero_signed, shifted_local)
                                 },
                                 _ -> {
                                     mutable nonzero_unsigned: |simd_stream|::SimdByteStream = stream;
-                                    nonzero_unsigned = |simd_stream|::emit_local_get(out_bytes, nonzero_unsigned, source_pointer);
-                                    nonzero_unsigned = |simd_stream|::emit_v128_load(out_bytes, nonzero_unsigned, 0u64);
-                                    nonzero_unsigned = |simd_stream|::emit_i32_const(out_bytes, nonzero_unsigned, bias);
-                                    nonzero_unsigned = |simd_stream|::emit_simd_op(out_bytes, nonzero_unsigned, |simd|::SUBOP_I16X8_SPLAT);
-                                    nonzero_unsigned = |simd_stream|::emit_simd_op(out_bytes, nonzero_unsigned, |simd_stream|::SUBOP_I16X8_ADD_SAT_U);
-                                    nonzero_unsigned = |simd_stream|::emit_i32_const(out_bytes, nonzero_unsigned, shift_count as u32);
-                                    nonzero_unsigned = |simd_stream|::emit_simd_op(out_bytes, nonzero_unsigned, |simd_stream|::SUBOP_I16X8_SHR_U);
-                                    |simd_stream|::emit_local_set(out_bytes, nonzero_unsigned, shifted_local)
+                                    nonzero_unsigned = |simd_stream|::emit_local_get(output_bytes, nonzero_unsigned, source_pointer);
+                                    nonzero_unsigned = |simd_stream|::emit_v128_load(output_bytes, nonzero_unsigned, 0u64);
+                                    nonzero_unsigned = |simd_stream|::emit_i32_const(output_bytes, nonzero_unsigned, bias);
+                                    nonzero_unsigned = |simd_stream|::emit_simd_op(output_bytes, nonzero_unsigned, |simd|::SUBOP_I16X8_SPLAT);
+                                    nonzero_unsigned = |simd_stream|::emit_simd_op(output_bytes, nonzero_unsigned, |simd_stream|::SUBOP_I16X8_ADD_SAT_U);
+                                    nonzero_unsigned = |simd_stream|::emit_i32_const(output_bytes, nonzero_unsigned, shift_count as u32);
+                                    nonzero_unsigned = |simd_stream|::emit_simd_op(output_bytes, nonzero_unsigned, |simd_stream|::SUBOP_I16X8_SHR_U);
+                                    |simd_stream|::emit_local_set(output_bytes, nonzero_unsigned, shifted_local)
                                 }
                             }
                         }
                     };
-                    stream = |simd_stream|::emit_local_get(out_bytes, stream, destination_pointer);
-                    stream = |simd_stream|::emit_local_get(out_bytes, stream, shifted_local);
-                    stream = |simd_stream|::emit_local_get(out_bytes, stream, shifted_local);
-                    stream = |simd_stream|::emit_simd_op(out_bytes, stream, |simd_stream|::SUBOP_I8X16_NARROW_I16X8_U);
-                    stream = |simd_stream|::emit_v128_store64_lane(out_bytes, stream, 0u64, 0u8);
+                    stream = |simd_stream|::emit_local_get(output_bytes, stream, destination_pointer);
+                    stream = |simd_stream|::emit_local_get(output_bytes, stream, shifted_local);
+                    stream = |simd_stream|::emit_local_get(output_bytes, stream, shifted_local);
+                    stream = |simd_stream|::emit_simd_op(output_bytes, stream, |simd_stream|::SUBOP_I8X16_NARROW_I16X8_U);
+                    stream = |simd_stream|::emit_v128_store64_lane(output_bytes, stream, 0u64, 0u8);
                     |simd_stream|::finish_emit(
                         stream,
                         shifted_alloc.next_local_index,
                         shifted_alloc.allocated_local_count,
-                        out_bytes.length,
+                        output_bytes.length,
                         allocated_local_types.length
                     )
                 }
@@ -332,7 +338,7 @@ machine emit_int_unary_rounding_shr_narrow(
 }
 
 machine emit_int_unary_special(
-    out_bytes: @mutable [u8],
+    output_bytes: @mutable [u8],
     start_cursor: u64,
     allocated_local_types: @mutable [u8],
     scratch: |simd_stream|::SimdScratchState,
@@ -340,51 +346,51 @@ machine emit_int_unary_special(
     source_pointer: u32,
     destination_pointer: u32
 ) -> |simd_stream|::SimdEmitResult
-    requires start_cursor <= out_bytes.length
+    requires start_cursor <= output_bytes.length
     requires scratch.allocated_local_count <= allocated_local_types.length
-    ensures result.next_cursor <= out_bytes.length
+    ensures result.next_cursor <= output_bytes.length
     ensures result.allocated_local_count <= allocated_local_types.length
 {
     let kind: u16 = operation.kind;
     let outcome: |simd_stream|::SimdEmitResult = match {
         kind == |simd_stream|::OP_INT_UNARY_WIDEN_U8X8_TO_I16X8 -> {
-            mutable stream: |simd_stream|::SimdByteStream = |simd_stream|::stream_start(start_cursor, out_bytes.length);
-            stream = |simd_stream|::emit_local_get(out_bytes, stream, destination_pointer);
-            stream = |simd_stream|::emit_local_get(out_bytes, stream, source_pointer);
-            stream = |simd_stream|::emit_v128_load64_zero(out_bytes, stream, 0u64);
-            stream = |simd_stream|::emit_simd_op(out_bytes, stream, |simd_stream|::SUBOP_I16X8_EXTEND_LOW_I8X16_U);
-            stream = |simd_stream|::emit_v128_store(out_bytes, stream, 0u64);
-            |simd_stream|::finish_emit(stream, scratch.next_local_index, scratch.allocated_local_count, out_bytes.length, allocated_local_types.length)
+            mutable stream: |simd_stream|::SimdByteStream = |simd_stream|::stream_start(start_cursor, output_bytes.length);
+            stream = |simd_stream|::emit_local_get(output_bytes, stream, destination_pointer);
+            stream = |simd_stream|::emit_local_get(output_bytes, stream, source_pointer);
+            stream = |simd_stream|::emit_v128_load64_zero(output_bytes, stream, 0u64);
+            stream = |simd_stream|::emit_simd_op(output_bytes, stream, |simd_stream|::SUBOP_I16X8_EXTEND_LOW_I8X16_U);
+            stream = |simd_stream|::emit_v128_store(output_bytes, stream, 0u64);
+            |simd_stream|::finish_emit(stream, scratch.next_local_index, scratch.allocated_local_count, output_bytes.length, allocated_local_types.length)
         },
         kind == |simd_stream|::OP_INT_UNARY_WIDEN_U8X4_TO_I16X8 -> {
-            mutable stream: |simd_stream|::SimdByteStream = |simd_stream|::stream_start(start_cursor, out_bytes.length);
-            stream = |simd_stream|::emit_local_get(out_bytes, stream, destination_pointer);
-            stream = |simd_stream|::emit_local_get(out_bytes, stream, source_pointer);
-            stream = |simd_stream|::emit_v128_load32_zero(out_bytes, stream, 0u64);
-            stream = |simd_stream|::emit_simd_op(out_bytes, stream, |simd_stream|::SUBOP_I16X8_EXTEND_LOW_I8X16_U);
-            stream = |simd_stream|::emit_v128_store(out_bytes, stream, 0u64);
-            |simd_stream|::finish_emit(stream, scratch.next_local_index, scratch.allocated_local_count, out_bytes.length, allocated_local_types.length)
+            mutable stream: |simd_stream|::SimdByteStream = |simd_stream|::stream_start(start_cursor, output_bytes.length);
+            stream = |simd_stream|::emit_local_get(output_bytes, stream, destination_pointer);
+            stream = |simd_stream|::emit_local_get(output_bytes, stream, source_pointer);
+            stream = |simd_stream|::emit_v128_load32_zero(output_bytes, stream, 0u64);
+            stream = |simd_stream|::emit_simd_op(output_bytes, stream, |simd_stream|::SUBOP_I16X8_EXTEND_LOW_I8X16_U);
+            stream = |simd_stream|::emit_v128_store(output_bytes, stream, 0u64);
+            |simd_stream|::finish_emit(stream, scratch.next_local_index, scratch.allocated_local_count, output_bytes.length, allocated_local_types.length)
         },
         kind == |simd_stream|::OP_INT_UNARY_LOAD_I16X4_ZERO_EXTEND -> {
-            mutable stream: |simd_stream|::SimdByteStream = |simd_stream|::stream_start(start_cursor, out_bytes.length);
-            stream = |simd_stream|::emit_local_get(out_bytes, stream, destination_pointer);
-            stream = |simd_stream|::emit_local_get(out_bytes, stream, source_pointer);
-            stream = |simd_stream|::emit_v128_load64_zero(out_bytes, stream, 0u64);
-            stream = |simd_stream|::emit_v128_store(out_bytes, stream, 0u64);
-            |simd_stream|::finish_emit(stream, scratch.next_local_index, scratch.allocated_local_count, out_bytes.length, allocated_local_types.length)
+            mutable stream: |simd_stream|::SimdByteStream = |simd_stream|::stream_start(start_cursor, output_bytes.length);
+            stream = |simd_stream|::emit_local_get(output_bytes, stream, destination_pointer);
+            stream = |simd_stream|::emit_local_get(output_bytes, stream, source_pointer);
+            stream = |simd_stream|::emit_v128_load64_zero(output_bytes, stream, 0u64);
+            stream = |simd_stream|::emit_v128_store(output_bytes, stream, 0u64);
+            |simd_stream|::finish_emit(stream, scratch.next_local_index, scratch.allocated_local_count, output_bytes.length, allocated_local_types.length)
         },
         kind == |simd_stream|::OP_INT_UNARY_WIDEN_I16X4_TO_I32X4 -> {
-            mutable stream: |simd_stream|::SimdByteStream = |simd_stream|::stream_start(start_cursor, out_bytes.length);
-            stream = |simd_stream|::emit_local_get(out_bytes, stream, destination_pointer);
-            stream = |simd_stream|::emit_local_get(out_bytes, stream, source_pointer);
-            stream = |simd_stream|::emit_v128_load64_zero(out_bytes, stream, 0u64);
-            stream = |simd_stream|::emit_simd_op(out_bytes, stream, |simd_stream|::SUBOP_I32X4_EXTEND_LOW_I16X8_S);
-            stream = |simd_stream|::emit_v128_store(out_bytes, stream, 0u64);
-            |simd_stream|::finish_emit(stream, scratch.next_local_index, scratch.allocated_local_count, out_bytes.length, allocated_local_types.length)
+            mutable stream: |simd_stream|::SimdByteStream = |simd_stream|::stream_start(start_cursor, output_bytes.length);
+            stream = |simd_stream|::emit_local_get(output_bytes, stream, destination_pointer);
+            stream = |simd_stream|::emit_local_get(output_bytes, stream, source_pointer);
+            stream = |simd_stream|::emit_v128_load64_zero(output_bytes, stream, 0u64);
+            stream = |simd_stream|::emit_simd_op(output_bytes, stream, |simd_stream|::SUBOP_I32X4_EXTEND_LOW_I16X8_S);
+            stream = |simd_stream|::emit_v128_store(output_bytes, stream, 0u64);
+            |simd_stream|::finish_emit(stream, scratch.next_local_index, scratch.allocated_local_count, output_bytes.length, allocated_local_types.length)
         },
         kind == |simd_stream|::OP_INT_UNARY_NARROW_I16X8_TO_U8X8_SATURATING ->
             emit_int_unary_narrow_sat(
-                out_bytes,
+                output_bytes,
                 start_cursor,
                 allocated_local_types,
                 scratch,
@@ -395,7 +401,7 @@ machine emit_int_unary_special(
             ),
         kind == |simd_stream|::OP_INT_UNARY_NARROW_I16X8_TO_U8X4_SATURATING ->
             emit_int_unary_narrow_sat(
-                out_bytes,
+                output_bytes,
                 start_cursor,
                 allocated_local_types,
                 scratch,
@@ -406,7 +412,7 @@ machine emit_int_unary_special(
             ),
         kind == |simd_stream|::OP_INT_UNARY_NARROW_I32X4_TO_I16X4_SATURATING ->
             emit_int_unary_narrow_sat(
-                out_bytes,
+                output_bytes,
                 start_cursor,
                 allocated_local_types,
                 scratch,
@@ -428,30 +434,30 @@ machine emit_int_unary_special(
                         |simd_stream|::SIMD_STATUS_LOCAL_CAPACITY_EXCEEDED,
                         start_cursor,
                         scratch,
-                        out_bytes.length,
+                        output_bytes.length,
                         allocated_local_types.length
                     ),
                 _ -> {
-                    mutable stream: |simd_stream|::SimdByteStream = |simd_stream|::stream_start(start_cursor, out_bytes.length);
-                    stream = |simd_stream|::emit_local_get(out_bytes, stream, destination_pointer);
-                    stream = |simd_stream|::emit_local_get(out_bytes, stream, source_pointer);
-                    stream = |simd_stream|::emit_v128_load32_zero(out_bytes, stream, 0u64);
-                    stream = |simd_stream|::emit_simd_op(out_bytes, stream, |simd_stream|::SUBOP_I16X8_EXTEND_LOW_I8X16_U);
-                    stream = |simd_stream|::emit_local_tee(out_bytes, stream, vector_alloc.local_index);
-                    stream = |simd_stream|::emit_local_get(out_bytes, stream, vector_alloc.local_index);
+                    mutable stream: |simd_stream|::SimdByteStream = |simd_stream|::stream_start(start_cursor, output_bytes.length);
+                    stream = |simd_stream|::emit_local_get(output_bytes, stream, destination_pointer);
+                    stream = |simd_stream|::emit_local_get(output_bytes, stream, source_pointer);
+                    stream = |simd_stream|::emit_v128_load32_zero(output_bytes, stream, 0u64);
+                    stream = |simd_stream|::emit_simd_op(output_bytes, stream, |simd_stream|::SUBOP_I16X8_EXTEND_LOW_I8X16_U);
+                    stream = |simd_stream|::emit_local_tee(output_bytes, stream, vector_alloc.local_index);
+                    stream = |simd_stream|::emit_local_get(output_bytes, stream, vector_alloc.local_index);
                     stream = |simd_stream|::emit_i8x16_shuffle(
-                        out_bytes,
+                        output_bytes,
                         stream,
                         [
                             0u8, 1u8, 0u8, 1u8, 2u8, 3u8, 2u8, 3u8, 4u8, 5u8, 4u8, 5u8, 6u8, 7u8, 6u8, 7u8
                         ]
                     );
-                    stream = |simd_stream|::emit_v128_store(out_bytes, stream, 0u64);
+                    stream = |simd_stream|::emit_v128_store(output_bytes, stream, 0u64);
                     |simd_stream|::finish_emit(
                         stream,
                         vector_alloc.next_local_index,
                         vector_alloc.allocated_local_count,
-                        out_bytes.length,
+                        output_bytes.length,
                         allocated_local_types.length
                     )
                 }
@@ -465,15 +471,15 @@ machine emit_int_unary_special(
                         |simd_stream|::SIMD_STATUS_INVALID_IMMEDIATE,
                         start_cursor,
                         scratch,
-                        out_bytes.length,
+                        output_bytes.length,
                         allocated_local_types.length
                     ),
                 _ ->
                     match shift_count_u32 == 0u32 {
                         true -> {
-                            let stream: |simd_stream|::SimdByteStream = |helpers|::emit_v128_copy_stream(
-                                out_bytes,
-                                |simd_stream|::stream_start(start_cursor, out_bytes.length),
+                            let stream: |simd_stream|::SimdByteStream = |sequence_emitters|::emit_v128_copy_stream(
+                                output_bytes,
+                                |simd_stream|::stream_start(start_cursor, output_bytes.length),
                                 source_pointer,
                                 0u64,
                                 destination_pointer,
@@ -483,7 +489,7 @@ machine emit_int_unary_special(
                                 stream,
                                 scratch.next_local_index,
                                 scratch.allocated_local_count,
-                                out_bytes.length,
+                                output_bytes.length,
                                 allocated_local_types.length
                             )
                         },
@@ -500,30 +506,30 @@ machine emit_int_unary_special(
                                         |simd_stream|::SIMD_STATUS_LOCAL_CAPACITY_EXCEEDED,
                                         start_cursor,
                                         scratch,
-                                        out_bytes.length,
+                                        output_bytes.length,
                                         allocated_local_types.length
                                     ),
                                 _ -> {
                                     let complementary_shift: u32 = 32u32 - shift_count_u32;
-                                    mutable stream: |simd_stream|::SimdByteStream = |simd_stream|::stream_start(start_cursor, out_bytes.length);
-                                    stream = |simd_stream|::emit_local_get(out_bytes, stream, destination_pointer);
-                                    stream = |simd_stream|::emit_local_get(out_bytes, stream, source_pointer);
-                                    stream = |simd_stream|::emit_v128_load(out_bytes, stream, 0u64);
-                                    stream = |simd_stream|::emit_local_tee(out_bytes, stream, vector_alloc.local_index);
-                                    stream = |simd_stream|::emit_i32_const(out_bytes, stream, shift_count_u32);
-                                    stream = |simd_stream|::emit_simd_op(out_bytes, stream, |simd_stream|::SUBOP_I32X4_SHR_S);
-                                    stream = |simd_stream|::emit_local_get(out_bytes, stream, vector_alloc.local_index);
-                                    stream = |simd_stream|::emit_i32_const(out_bytes, stream, complementary_shift);
-                                    stream = |simd_stream|::emit_simd_op(out_bytes, stream, |simd_stream|::SUBOP_I32X4_SHL);
-                                    stream = |simd_stream|::emit_i32_const(out_bytes, stream, 31u32);
-                                    stream = |simd_stream|::emit_simd_op(out_bytes, stream, |simd_stream|::SUBOP_I32X4_SHR_U);
-                                    stream = |simd_stream|::emit_simd_op(out_bytes, stream, |simd|::SUBOP_I32X4_ADD);
-                                    stream = |simd_stream|::emit_v128_store(out_bytes, stream, 0u64);
+                                    mutable stream: |simd_stream|::SimdByteStream = |simd_stream|::stream_start(start_cursor, output_bytes.length);
+                                    stream = |simd_stream|::emit_local_get(output_bytes, stream, destination_pointer);
+                                    stream = |simd_stream|::emit_local_get(output_bytes, stream, source_pointer);
+                                    stream = |simd_stream|::emit_v128_load(output_bytes, stream, 0u64);
+                                    stream = |simd_stream|::emit_local_tee(output_bytes, stream, vector_alloc.local_index);
+                                    stream = |simd_stream|::emit_i32_const(output_bytes, stream, shift_count_u32);
+                                    stream = |simd_stream|::emit_simd_op(output_bytes, stream, |simd_stream|::SUBOP_I32X4_SHR_S);
+                                    stream = |simd_stream|::emit_local_get(output_bytes, stream, vector_alloc.local_index);
+                                    stream = |simd_stream|::emit_i32_const(output_bytes, stream, complementary_shift);
+                                    stream = |simd_stream|::emit_simd_op(output_bytes, stream, |simd_stream|::SUBOP_I32X4_SHL);
+                                    stream = |simd_stream|::emit_i32_const(output_bytes, stream, 31u32);
+                                    stream = |simd_stream|::emit_simd_op(output_bytes, stream, |simd_stream|::SUBOP_I32X4_SHR_U);
+                                    stream = |simd_stream|::emit_simd_op(output_bytes, stream, |simd|::SUBOP_I32X4_ADD);
+                                    stream = |simd_stream|::emit_v128_store(output_bytes, stream, 0u64);
                                     |simd_stream|::finish_emit(
                                         stream,
                                         vector_alloc.next_local_index,
                                         vector_alloc.allocated_local_count,
-                                        out_bytes.length,
+                                        output_bytes.length,
                                         allocated_local_types.length
                                     )
                                 }
@@ -534,7 +540,7 @@ machine emit_int_unary_special(
         },
         kind == |simd_stream|::OP_INT_UNARY_ROUNDING_SHIFT_RIGHT_NARROW_U16X8_TO_U8X8_UNSIGNED_SATURATING ->
             emit_int_unary_rounding_shr_narrow(
-                out_bytes,
+                output_bytes,
                 start_cursor,
                 allocated_local_types,
                 scratch,
@@ -545,7 +551,7 @@ machine emit_int_unary_special(
             ),
         kind == |simd_stream|::OP_INT_UNARY_ROUNDING_SHIFT_RIGHT_NARROW_I16X8_TO_U8X8_UNSIGNED_SATURATING ->
             emit_int_unary_rounding_shr_narrow(
-                out_bytes,
+                output_bytes,
                 start_cursor,
                 allocated_local_types,
                 scratch,
@@ -555,90 +561,90 @@ machine emit_int_unary_special(
                 destination_pointer
             ),
         kind == |simd_stream|::OP_INT_UNARY_WIDEN_LOW_IN_LANES_U8X32_TO_I16X16 -> {
-            mutable stream: |simd_stream|::SimdByteStream = |simd_stream|::stream_start(start_cursor, out_bytes.length);
-            stream = |simd_stream|::emit_local_get(out_bytes, stream, destination_pointer);
-            stream = |simd_stream|::emit_local_get(out_bytes, stream, source_pointer);
-            stream = |simd_stream|::emit_v128_load(out_bytes, stream, 0u64);
-            stream = |simd_stream|::emit_simd_op(out_bytes, stream, |simd_stream|::SUBOP_I16X8_EXTEND_LOW_I8X16_U);
-            stream = |simd_stream|::emit_v128_store(out_bytes, stream, 0u64);
-            stream = |simd_stream|::emit_local_get(out_bytes, stream, destination_pointer);
-            stream = |simd_stream|::emit_local_get(out_bytes, stream, source_pointer);
-            stream = |simd_stream|::emit_v128_load(out_bytes, stream, 16u64);
-            stream = |simd_stream|::emit_simd_op(out_bytes, stream, |simd_stream|::SUBOP_I16X8_EXTEND_LOW_I8X16_U);
-            stream = |simd_stream|::emit_v128_store(out_bytes, stream, 16u64);
-            |simd_stream|::finish_emit(stream, scratch.next_local_index, scratch.allocated_local_count, out_bytes.length, allocated_local_types.length)
+            mutable stream: |simd_stream|::SimdByteStream = |simd_stream|::stream_start(start_cursor, output_bytes.length);
+            stream = |simd_stream|::emit_local_get(output_bytes, stream, destination_pointer);
+            stream = |simd_stream|::emit_local_get(output_bytes, stream, source_pointer);
+            stream = |simd_stream|::emit_v128_load(output_bytes, stream, 0u64);
+            stream = |simd_stream|::emit_simd_op(output_bytes, stream, |simd_stream|::SUBOP_I16X8_EXTEND_LOW_I8X16_U);
+            stream = |simd_stream|::emit_v128_store(output_bytes, stream, 0u64);
+            stream = |simd_stream|::emit_local_get(output_bytes, stream, destination_pointer);
+            stream = |simd_stream|::emit_local_get(output_bytes, stream, source_pointer);
+            stream = |simd_stream|::emit_v128_load(output_bytes, stream, 16u64);
+            stream = |simd_stream|::emit_simd_op(output_bytes, stream, |simd_stream|::SUBOP_I16X8_EXTEND_LOW_I8X16_U);
+            stream = |simd_stream|::emit_v128_store(output_bytes, stream, 16u64);
+            |simd_stream|::finish_emit(stream, scratch.next_local_index, scratch.allocated_local_count, output_bytes.length, allocated_local_types.length)
         },
         kind == |simd_stream|::OP_INT_UNARY_WIDEN_HIGH_IN_LANES_U8X32_TO_I16X16 -> {
-            mutable stream: |simd_stream|::SimdByteStream = |simd_stream|::stream_start(start_cursor, out_bytes.length);
-            stream = |simd_stream|::emit_local_get(out_bytes, stream, destination_pointer);
-            stream = |simd_stream|::emit_local_get(out_bytes, stream, source_pointer);
-            stream = |simd_stream|::emit_v128_load(out_bytes, stream, 0u64);
-            stream = |simd_stream|::emit_simd_op(out_bytes, stream, |simd_stream|::SUBOP_I16X8_EXTEND_HIGH_I8X16_U);
-            stream = |simd_stream|::emit_v128_store(out_bytes, stream, 0u64);
-            stream = |simd_stream|::emit_local_get(out_bytes, stream, destination_pointer);
-            stream = |simd_stream|::emit_local_get(out_bytes, stream, source_pointer);
-            stream = |simd_stream|::emit_v128_load(out_bytes, stream, 16u64);
-            stream = |simd_stream|::emit_simd_op(out_bytes, stream, |simd_stream|::SUBOP_I16X8_EXTEND_HIGH_I8X16_U);
-            stream = |simd_stream|::emit_v128_store(out_bytes, stream, 16u64);
-            |simd_stream|::finish_emit(stream, scratch.next_local_index, scratch.allocated_local_count, out_bytes.length, allocated_local_types.length)
+            mutable stream: |simd_stream|::SimdByteStream = |simd_stream|::stream_start(start_cursor, output_bytes.length);
+            stream = |simd_stream|::emit_local_get(output_bytes, stream, destination_pointer);
+            stream = |simd_stream|::emit_local_get(output_bytes, stream, source_pointer);
+            stream = |simd_stream|::emit_v128_load(output_bytes, stream, 0u64);
+            stream = |simd_stream|::emit_simd_op(output_bytes, stream, |simd_stream|::SUBOP_I16X8_EXTEND_HIGH_I8X16_U);
+            stream = |simd_stream|::emit_v128_store(output_bytes, stream, 0u64);
+            stream = |simd_stream|::emit_local_get(output_bytes, stream, destination_pointer);
+            stream = |simd_stream|::emit_local_get(output_bytes, stream, source_pointer);
+            stream = |simd_stream|::emit_v128_load(output_bytes, stream, 16u64);
+            stream = |simd_stream|::emit_simd_op(output_bytes, stream, |simd_stream|::SUBOP_I16X8_EXTEND_HIGH_I8X16_U);
+            stream = |simd_stream|::emit_v128_store(output_bytes, stream, 16u64);
+            |simd_stream|::finish_emit(stream, scratch.next_local_index, scratch.allocated_local_count, output_bytes.length, allocated_local_types.length)
         },
         kind == |simd_stream|::OP_INT_UNARY_WIDEN_U8X16_TO_I16X16 -> {
-            mutable stream: |simd_stream|::SimdByteStream = |simd_stream|::stream_start(start_cursor, out_bytes.length);
-            stream = |simd_stream|::emit_local_get(out_bytes, stream, destination_pointer);
-            stream = |simd_stream|::emit_local_get(out_bytes, stream, source_pointer);
-            stream = |simd_stream|::emit_v128_load(out_bytes, stream, 0u64);
-            stream = |simd_stream|::emit_simd_op(out_bytes, stream, |simd_stream|::SUBOP_I16X8_EXTEND_LOW_I8X16_U);
-            stream = |simd_stream|::emit_v128_store(out_bytes, stream, 0u64);
-            stream = |simd_stream|::emit_local_get(out_bytes, stream, destination_pointer);
-            stream = |simd_stream|::emit_local_get(out_bytes, stream, source_pointer);
-            stream = |simd_stream|::emit_v128_load(out_bytes, stream, 0u64);
-            stream = |simd_stream|::emit_simd_op(out_bytes, stream, |simd_stream|::SUBOP_I16X8_EXTEND_HIGH_I8X16_U);
-            stream = |simd_stream|::emit_v128_store(out_bytes, stream, 16u64);
-            |simd_stream|::finish_emit(stream, scratch.next_local_index, scratch.allocated_local_count, out_bytes.length, allocated_local_types.length)
+            mutable stream: |simd_stream|::SimdByteStream = |simd_stream|::stream_start(start_cursor, output_bytes.length);
+            stream = |simd_stream|::emit_local_get(output_bytes, stream, destination_pointer);
+            stream = |simd_stream|::emit_local_get(output_bytes, stream, source_pointer);
+            stream = |simd_stream|::emit_v128_load(output_bytes, stream, 0u64);
+            stream = |simd_stream|::emit_simd_op(output_bytes, stream, |simd_stream|::SUBOP_I16X8_EXTEND_LOW_I8X16_U);
+            stream = |simd_stream|::emit_v128_store(output_bytes, stream, 0u64);
+            stream = |simd_stream|::emit_local_get(output_bytes, stream, destination_pointer);
+            stream = |simd_stream|::emit_local_get(output_bytes, stream, source_pointer);
+            stream = |simd_stream|::emit_v128_load(output_bytes, stream, 0u64);
+            stream = |simd_stream|::emit_simd_op(output_bytes, stream, |simd_stream|::SUBOP_I16X8_EXTEND_HIGH_I8X16_U);
+            stream = |simd_stream|::emit_v128_store(output_bytes, stream, 16u64);
+            |simd_stream|::finish_emit(stream, scratch.next_local_index, scratch.allocated_local_count, output_bytes.length, allocated_local_types.length)
         },
         kind == |simd_stream|::OP_INT_UNARY_WIDEN_I16X8_TO_I32X8 -> {
-            mutable stream: |simd_stream|::SimdByteStream = |simd_stream|::stream_start(start_cursor, out_bytes.length);
-            stream = |simd_stream|::emit_local_get(out_bytes, stream, destination_pointer);
-            stream = |simd_stream|::emit_local_get(out_bytes, stream, source_pointer);
-            stream = |simd_stream|::emit_v128_load(out_bytes, stream, 0u64);
-            stream = |simd_stream|::emit_simd_op(out_bytes, stream, |simd_stream|::SUBOP_I32X4_EXTEND_LOW_I16X8_S);
-            stream = |simd_stream|::emit_v128_store(out_bytes, stream, 0u64);
-            stream = |simd_stream|::emit_local_get(out_bytes, stream, destination_pointer);
-            stream = |simd_stream|::emit_local_get(out_bytes, stream, source_pointer);
-            stream = |simd_stream|::emit_v128_load(out_bytes, stream, 0u64);
-            stream = |simd_stream|::emit_simd_op(out_bytes, stream, |simd_stream|::SUBOP_I32X4_EXTEND_HIGH_I16X8_S);
-            stream = |simd_stream|::emit_v128_store(out_bytes, stream, 16u64);
-            |simd_stream|::finish_emit(stream, scratch.next_local_index, scratch.allocated_local_count, out_bytes.length, allocated_local_types.length)
+            mutable stream: |simd_stream|::SimdByteStream = |simd_stream|::stream_start(start_cursor, output_bytes.length);
+            stream = |simd_stream|::emit_local_get(output_bytes, stream, destination_pointer);
+            stream = |simd_stream|::emit_local_get(output_bytes, stream, source_pointer);
+            stream = |simd_stream|::emit_v128_load(output_bytes, stream, 0u64);
+            stream = |simd_stream|::emit_simd_op(output_bytes, stream, |simd_stream|::SUBOP_I32X4_EXTEND_LOW_I16X8_S);
+            stream = |simd_stream|::emit_v128_store(output_bytes, stream, 0u64);
+            stream = |simd_stream|::emit_local_get(output_bytes, stream, destination_pointer);
+            stream = |simd_stream|::emit_local_get(output_bytes, stream, source_pointer);
+            stream = |simd_stream|::emit_v128_load(output_bytes, stream, 0u64);
+            stream = |simd_stream|::emit_simd_op(output_bytes, stream, |simd_stream|::SUBOP_I32X4_EXTEND_HIGH_I16X8_S);
+            stream = |simd_stream|::emit_v128_store(output_bytes, stream, 16u64);
+            |simd_stream|::finish_emit(stream, scratch.next_local_index, scratch.allocated_local_count, output_bytes.length, allocated_local_types.length)
         },
         kind == |simd_stream|::OP_INT_UNARY_WIDEN_U8X8_TO_I32X8 -> {
-            mutable stream: |simd_stream|::SimdByteStream = |simd_stream|::stream_start(start_cursor, out_bytes.length);
-            stream = |simd_stream|::emit_local_get(out_bytes, stream, destination_pointer);
-            stream = |simd_stream|::emit_local_get(out_bytes, stream, source_pointer);
-            stream = |simd_stream|::emit_v128_load64_zero(out_bytes, stream, 0u64);
-            stream = |simd_stream|::emit_simd_op(out_bytes, stream, |simd_stream|::SUBOP_I16X8_EXTEND_LOW_I8X16_U);
-            stream = |simd_stream|::emit_simd_op(out_bytes, stream, |simd_stream|::SUBOP_I32X4_EXTEND_LOW_I16X8_U);
-            stream = |simd_stream|::emit_v128_store(out_bytes, stream, 0u64);
-            stream = |simd_stream|::emit_local_get(out_bytes, stream, destination_pointer);
-            stream = |simd_stream|::emit_local_get(out_bytes, stream, source_pointer);
-            stream = |simd_stream|::emit_v128_load64_zero(out_bytes, stream, 0u64);
-            stream = |simd_stream|::emit_simd_op(out_bytes, stream, |simd_stream|::SUBOP_I16X8_EXTEND_LOW_I8X16_U);
-            stream = |simd_stream|::emit_simd_op(out_bytes, stream, |simd_stream|::SUBOP_I32X4_EXTEND_HIGH_I16X8_U);
-            stream = |simd_stream|::emit_v128_store(out_bytes, stream, 16u64);
-            |simd_stream|::finish_emit(stream, scratch.next_local_index, scratch.allocated_local_count, out_bytes.length, allocated_local_types.length)
+            mutable stream: |simd_stream|::SimdByteStream = |simd_stream|::stream_start(start_cursor, output_bytes.length);
+            stream = |simd_stream|::emit_local_get(output_bytes, stream, destination_pointer);
+            stream = |simd_stream|::emit_local_get(output_bytes, stream, source_pointer);
+            stream = |simd_stream|::emit_v128_load64_zero(output_bytes, stream, 0u64);
+            stream = |simd_stream|::emit_simd_op(output_bytes, stream, |simd_stream|::SUBOP_I16X8_EXTEND_LOW_I8X16_U);
+            stream = |simd_stream|::emit_simd_op(output_bytes, stream, |simd_stream|::SUBOP_I32X4_EXTEND_LOW_I16X8_U);
+            stream = |simd_stream|::emit_v128_store(output_bytes, stream, 0u64);
+            stream = |simd_stream|::emit_local_get(output_bytes, stream, destination_pointer);
+            stream = |simd_stream|::emit_local_get(output_bytes, stream, source_pointer);
+            stream = |simd_stream|::emit_v128_load64_zero(output_bytes, stream, 0u64);
+            stream = |simd_stream|::emit_simd_op(output_bytes, stream, |simd_stream|::SUBOP_I16X8_EXTEND_LOW_I8X16_U);
+            stream = |simd_stream|::emit_simd_op(output_bytes, stream, |simd_stream|::SUBOP_I32X4_EXTEND_HIGH_I16X8_U);
+            stream = |simd_stream|::emit_v128_store(output_bytes, stream, 16u64);
+            |simd_stream|::finish_emit(stream, scratch.next_local_index, scratch.allocated_local_count, output_bytes.length, allocated_local_types.length)
         },
         kind == |simd_stream|::OP_INT_UNARY_DEINTERLEAVE3_U8X16 ->
-            |helpers|::emit_deinterleave3_u8x16(out_bytes, start_cursor, allocated_local_types, scratch, source_pointer, destination_pointer),
+            |sequence_emitters|::emit_deinterleave3_u8x16(output_bytes, start_cursor, allocated_local_types, scratch, source_pointer, destination_pointer),
         kind == |simd_stream|::OP_INT_UNARY_INTERLEAVE3_U8X16 ->
-            |helpers|::emit_interleave3_u8x16(out_bytes, start_cursor, allocated_local_types, scratch, source_pointer, destination_pointer),
+            |sequence_emitters|::emit_interleave3_u8x16(output_bytes, start_cursor, allocated_local_types, scratch, source_pointer, destination_pointer),
         kind == |simd_stream|::OP_INT_UNARY_DEINTERLEAVE4_U8X16 ->
-            |helpers|::emit_deinterleave4_u8x16(out_bytes, start_cursor, allocated_local_types, scratch, source_pointer, destination_pointer),
+            |sequence_emitters|::emit_deinterleave4_u8x16(output_bytes, start_cursor, allocated_local_types, scratch, source_pointer, destination_pointer),
         kind == |simd_stream|::OP_INT_UNARY_INTERLEAVE4_U8X16 ->
-            |helpers|::emit_interleave4_u8x16(out_bytes, start_cursor, allocated_local_types, scratch, source_pointer, destination_pointer),
+            |sequence_emitters|::emit_interleave4_u8x16(output_bytes, start_cursor, allocated_local_types, scratch, source_pointer, destination_pointer),
         kind == |simd_stream|::OP_INT_UNARY_INTERLEAVE4_U8X8 ->
-            |helpers|::emit_interleave4_u8x8(out_bytes, start_cursor, allocated_local_types, scratch, source_pointer, destination_pointer),
+            |sequence_emitters|::emit_interleave4_u8x8(output_bytes, start_cursor, allocated_local_types, scratch, source_pointer, destination_pointer),
         kind == |simd_stream|::OP_INT_UNARY_SHIFT_LEFT_BYTES_U8X16 ->
             emit_int_unary_byte_shift(
-                out_bytes,
+                output_bytes,
                 start_cursor,
                 allocated_local_types.length,
                 scratch,
@@ -649,7 +655,7 @@ machine emit_int_unary_special(
             ),
         kind == |simd_stream|::OP_INT_UNARY_SHIFT_RIGHT_BYTES_U8X16 ->
             emit_int_unary_byte_shift(
-                out_bytes,
+                output_bytes,
                 start_cursor,
                 allocated_local_types.length,
                 scratch,
@@ -659,8 +665,16 @@ machine emit_int_unary_special(
                 destination_pointer
             ),
         kind == |simd_stream|::OP_INT_UNARY_SHUFFLE_U32X4 ->
-            |helpers|::emit_shuffle_4x32(out_bytes, start_cursor, allocated_local_types, scratch, operation.immediate_byte, source_pointer, destination_pointer),
-        _ -> |helpers|::emit_reduce_int_wasm(out_bytes, start_cursor, allocated_local_types, scratch, kind, source_pointer, destination_pointer)
+            |sequence_emitters|::emit_shuffle_4x32(
+                output_bytes,
+                start_cursor,
+                allocated_local_types,
+                scratch,
+                operation.immediate_byte,
+                source_pointer,
+                destination_pointer
+            ),
+        _ -> |sequence_emitters|::emit_reduce_int_wasm(output_bytes, start_cursor, allocated_local_types, scratch, kind, source_pointer, destination_pointer)
     };
     outcome
 }
@@ -688,7 +702,7 @@ public machine emit_packed_integer_unary(
     let movemask_subop: u32 = lookup_int_unary_movemask_subop(kind);
     let outcome: |simd_stream|::SimdEmitResult = match {
         simple_subop != |simd_stream|::SUBOP_NONE -> {
-            let stream: |simd_stream|::SimdByteStream = |helpers|::emit_unary_load_op_store_stream(
+            let stream: |simd_stream|::SimdByteStream = |sequence_emitters|::emit_unary_load_op_store_stream(
                 out_bytes,
                 |simd_stream|::stream_start(start_cursor, out_bytes.length),
                 source_pointer,
@@ -698,7 +712,7 @@ public machine emit_packed_integer_unary(
             |simd_stream|::finish_emit(stream, scratch.next_local_index, scratch.allocated_local_count, out_bytes.length, allocated_local_types.length)
         },
         shift_128_subop != |simd_stream|::SUBOP_NONE -> {
-            let stream: |simd_stream|::SimdByteStream = |helpers|::emit_unary_shift_stream(
+            let stream: |simd_stream|::SimdByteStream = |sequence_emitters|::emit_unary_shift_stream(
                 out_bytes,
                 |simd_stream|::stream_start(start_cursor, out_bytes.length),
                 source_pointer,
@@ -711,8 +725,16 @@ public machine emit_packed_integer_unary(
         },
         shift_256_subop != |simd_stream|::SUBOP_NONE -> {
             mutable stream: |simd_stream|::SimdByteStream = |simd_stream|::stream_start(start_cursor, out_bytes.length);
-            stream = |helpers|::emit_unary_shift_stream(out_bytes, stream, source_pointer, destination_pointer, operation.immediate_byte, shift_256_subop, 0u64);
-            stream = |helpers|::emit_unary_shift_stream(
+            stream = |sequence_emitters|::emit_unary_shift_stream(
+                out_bytes,
+                stream,
+                source_pointer,
+                destination_pointer,
+                operation.immediate_byte,
+                shift_256_subop,
+                0u64
+            );
+            stream = |sequence_emitters|::emit_unary_shift_stream(
                 out_bytes,
                 stream,
                 source_pointer,
@@ -763,7 +785,7 @@ public machine emit_packed_integer_unary(
             |simd_stream|::finish_emit(stream, scratch.next_local_index, scratch.allocated_local_count, out_bytes.length, allocated_local_types.length)
         },
         is_int_unary_copy_128(kind) -> {
-            let stream: |simd_stream|::SimdByteStream = |helpers|::emit_v128_copy_stream(
+            let stream: |simd_stream|::SimdByteStream = |sequence_emitters|::emit_v128_copy_stream(
                 out_bytes,
                 |simd_stream|::stream_start(start_cursor, out_bytes.length),
                 source_pointer,
@@ -774,7 +796,7 @@ public machine emit_packed_integer_unary(
             |simd_stream|::finish_emit(stream, scratch.next_local_index, scratch.allocated_local_count, out_bytes.length, allocated_local_types.length)
         },
         is_int_unary_high_half_256(kind) -> {
-            let stream: |simd_stream|::SimdByteStream = |helpers|::emit_v128_copy_stream(
+            let stream: |simd_stream|::SimdByteStream = |sequence_emitters|::emit_v128_copy_stream(
                 out_bytes,
                 |simd_stream|::stream_start(start_cursor, out_bytes.length),
                 source_pointer,
@@ -786,8 +808,8 @@ public machine emit_packed_integer_unary(
         },
         is_int_unary_copy_256(kind) -> {
             mutable stream: |simd_stream|::SimdByteStream = |simd_stream|::stream_start(start_cursor, out_bytes.length);
-            stream = |helpers|::emit_v128_copy_stream(out_bytes, stream, source_pointer, 0u64, destination_pointer, 0u64);
-            stream = |helpers|::emit_v128_copy_stream(out_bytes, stream, source_pointer, 16u64, destination_pointer, 16u64);
+            stream = |sequence_emitters|::emit_v128_copy_stream(out_bytes, stream, source_pointer, 0u64, destination_pointer, 0u64);
+            stream = |sequence_emitters|::emit_v128_copy_stream(out_bytes, stream, source_pointer, 16u64, destination_pointer, 16u64);
             |simd_stream|::finish_emit(stream, scratch.next_local_index, scratch.allocated_local_count, out_bytes.length, allocated_local_types.length)
         },
         _ -> emit_int_unary_special(out_bytes, start_cursor, allocated_local_types, scratch, operation, source_pointer, destination_pointer)

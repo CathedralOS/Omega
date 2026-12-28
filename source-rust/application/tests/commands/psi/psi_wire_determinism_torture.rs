@@ -143,8 +143,8 @@ fn copy_source_tree(source: &Path, destination: &Path) {
     for entry in fs::read_dir(source).expect("read source directory") {
         let entry = entry.expect("read directory entry");
         let name = entry.file_name();
-        let name_str = name.to_string_lossy();
-        if name_str.starts_with('.') || name_str == "target" || name_str == "build" {
+        let name_text = name.to_string_lossy();
+        if name_text.starts_with('.') || name_text == "target" || name_text == "build" {
             continue;
         }
         let from = entry.path();
@@ -184,13 +184,17 @@ fn parse_published_executable(report: &str, prefix: &str, label: &str) -> PathBu
         .unwrap_or_else(|| panic!("{label}: missing `{prefix}` line in report:\n{report}"))
 }
 
-fn omega_with_env(directory: &Path, arguments: &[&str], envs: &[(&str, &str)]) -> Output {
+fn omega_with_environment(
+    directory: &Path,
+    arguments: &[&str],
+    environment_variables: &[(&str, &str)],
+) -> Output {
     let mut command = Command::new(env!("CARGO_BIN_EXE_omega"));
     command
         .args(arguments)
         .current_dir(directory)
         .stdin(Stdio::null());
-    for &(key, value) in envs {
+    for &(key, value) in environment_variables {
         command.env(key, value);
     }
     command.output().expect("omega runs")
@@ -204,25 +208,25 @@ struct GuestOutcome {
 }
 
 fn run_omega_observed(
-    working_dir: &Path,
-    _outputs_dir: &Path,
-    args: &[&str],
-    envs: &[(&str, &str)],
+    working_directory: &Path,
+    _outputs_directory: &Path,
+    arguments: &[&str],
+    environment_variables: &[(&str, &str)],
     label: &str,
 ) -> Result<GuestOutcome, String> {
-    let mut full_args = vec!["run"];
-    full_args.extend_from_slice(args);
-    let output = omega_with_env(working_dir, &full_args, envs);
+    let mut full_arguments = vec!["run"];
+    full_arguments.extend_from_slice(arguments);
+    let output = omega_with_environment(working_directory, &full_arguments, environment_variables);
     let exit_code = output.status.code().ok_or_else(|| {
         format!(
             "{label}: `omega {}` terminated by signal",
-            full_args.join(" ")
+            full_arguments.join(" ")
         )
     })?;
     if matches!(exit_code, 200 | 202 | 203) {
         return Err(format!(
             "{label}: `omega {}` failed (exit {exit_code}):\nstdout:\n{}\nstderr:\n{}",
-            full_args.join(" "),
+            full_arguments.join(" "),
             String::from_utf8_lossy(&output.stdout),
             String::from_utf8_lossy(&output.stderr)
         ));
@@ -234,9 +238,12 @@ fn run_omega_observed(
     })
 }
 
-fn run_binary_observed(executable: &Path, working_dir: &Path) -> Result<GuestOutcome, String> {
+fn run_binary_observed(
+    executable: &Path,
+    working_directory: &Path,
+) -> Result<GuestOutcome, String> {
     let output = Command::new(executable)
-        .current_dir(working_dir)
+        .current_dir(working_directory)
         .stdin(Stdio::null())
         .output()
         .map_err(|error| format!("failed to execute {}: {error}", executable.display()))?;
@@ -323,12 +330,12 @@ fn generate_host_lock(
             String::from_utf8_lossy(&review.stderr)
         ));
     }
-    let lock_src = source_root.join("omega.lock");
-    let lock_bytes = fs::read(&lock_src)
+    let lock_source = source_root.join("omega.lock");
+    let lock_bytes = fs::read(&lock_source)
         .map_err(|error| format!("{label}: failed to read generated omega.lock: {error}"))?;
     fs::write(lock_destination, &lock_bytes)
         .map_err(|error| format!("{label}: failed to write approved lock: {error}"))?;
-    let _ = fs::remove_file(&lock_src);
+    let _ = fs::remove_file(&lock_source);
     let digest = wire::crypto::blake3::hash(&lock_bytes).to_hex().to_string();
     Ok((lock_destination.to_string_lossy().into_owned(), digest))
 }
@@ -338,16 +345,17 @@ fn verify_case_roundtrip_and_determinism(
     host_target: &str,
 ) -> Result<(), String> {
     let label = case.name;
-    let source_dir = TemporaryDirectory::create(&format!("psi-det-src-{label}"), false).unwrap();
-    let temp_a = TemporaryDirectory::create(&format!("psi-det-alpha-{label}"), false).unwrap();
-    let temp_b = TemporaryDirectory::create(&format!("psi-det-beta-{label}"), false).unwrap();
+    let source_directory =
+        TemporaryDirectory::create(&format!("psi-det-src-{label}"), false).unwrap();
+    let temporary_a = TemporaryDirectory::create(&format!("psi-det-alpha-{label}"), false).unwrap();
+    let temporary_b = TemporaryDirectory::create(&format!("psi-det-beta-{label}"), false).unwrap();
     let consumer = TemporaryDirectory::create(&format!("psi-det-consumer-{label}"), false).unwrap();
 
-    let source_root = source_dir.path().join("project");
+    let source_root = source_directory.path().join("project");
     match case.source {
         ProgramSource::Sample(relative) => {
-            let sample_dir = repo_root().join(relative);
-            copy_source_tree(&sample_dir, &source_root);
+            let sample_directory = repo_root().join(relative);
+            copy_source_tree(&sample_directory, &source_root);
         }
         ProgramSource::Inline(files) => {
             stage_inline_files(&source_root, files);
@@ -356,8 +364,8 @@ fn verify_case_roundtrip_and_determinism(
 
     // 1. Emit .psi twice into two fresh, differently-named output temp
     //    directories and verify identical SHA-256 bytes and manifest identity.
-    let psi_path_a = temp_a.path().join("out_a.psi");
-    let psi_path_b = temp_b.path().join("out_b_longer_name.psi");
+    let psi_path_a = temporary_a.path().join("out_a.psi");
+    let psi_path_b = temporary_b.path().join("out_b_longer_name.psi");
 
     let emit_a = project::omega(
         &source_root,
@@ -440,17 +448,17 @@ fn verify_case_roundtrip_and_determinism(
     // When a program uses reviewed native bindings (e.g. bundled `system` console I/O),
     // the receiving host authorizes them via `OMEGA_HOST_PACKAGE_LOCK` + `_BLAKE3`.
     let lock_pair = if !case.test_contained_untrusted_run {
-        let lock_dest = consumer.path().join("approved_host.lock");
+        let lock_destination = consumer.path().join("approved_host.lock");
         Some(generate_host_lock(
             &source_root,
-            &lock_dest,
+            &lock_destination,
             host_target,
             label,
         )?)
     } else {
         None
     };
-    let host_env: Vec<(&str, &str)> = match &lock_pair {
+    let host_environment: Vec<(&str, &str)> = match &lock_pair {
         Some((path, digest)) => vec![
             ("OMEGA_HOST_PACKAGE_LOCK", path.as_str()),
             ("OMEGA_HOST_PACKAGE_LOCK_BLAKE3", digest.as_str()),
@@ -462,7 +470,7 @@ fn verify_case_roundtrip_and_determinism(
     //    when applicable, contained untrusted).
     let direct_run = run_omega_observed(
         &source_root,
-        &temp_a.path().join("obs_direct_run"),
+        &temporary_a.path().join("obs_direct_run"),
         &["--target", host_target, "build.omg"],
         &[],
         &format!("{label} direct omega run"),
@@ -478,7 +486,7 @@ fn verify_case_roundtrip_and_determinism(
             host_target,
             "product.psi",
         ],
-        &host_env,
+        &host_environment,
         &format!("{label} trusted psi run"),
     )?;
     check_outcomes_match(
@@ -508,8 +516,8 @@ fn verify_case_roundtrip_and_determinism(
 
     // 4. Direct `omega build` twice into fresh output temp dirs -> identical
     //    SHA-256 native executable bytes.
-    let build_dir_a = temp_a.path().join("out_direct_a");
-    let report_path_a = temp_a.path().join("report_a.txt");
+    let build_directory_a = temporary_a.path().join("out_direct_a");
+    let report_path_a = temporary_a.path().join("report_a.txt");
     let build_a = project::omega(
         &source_root,
         &[
@@ -517,7 +525,7 @@ fn verify_case_roundtrip_and_determinism(
             "--target",
             host_target,
             "--build-dir",
-            build_dir_a.to_str().unwrap(),
+            build_directory_a.to_str().unwrap(),
             "--report-file",
             report_path_a.to_str().unwrap(),
             "build.omg",
@@ -531,14 +539,14 @@ fn verify_case_roundtrip_and_determinism(
         ));
     }
     let report_a = fs::read_to_string(&report_path_a).expect("read report_a.txt");
-    let exe_path_a = parse_published_executable(
+    let executable_path_a = parse_published_executable(
         &report_a,
         "published native output to ",
         &format!("{label} direct build A"),
     );
 
-    let build_dir_b = temp_b.path().join("out_direct_b");
-    let report_path_b = temp_b.path().join("report_b.txt");
+    let build_directory_b = temporary_b.path().join("out_direct_b");
+    let report_path_b = temporary_b.path().join("report_b.txt");
     let build_b = project::omega(
         &source_root,
         &[
@@ -546,7 +554,7 @@ fn verify_case_roundtrip_and_determinism(
             "--target",
             host_target,
             "--build-dir",
-            build_dir_b.to_str().unwrap(),
+            build_directory_b.to_str().unwrap(),
             "--report-file",
             report_path_b.to_str().unwrap(),
             "build.omg",
@@ -560,29 +568,29 @@ fn verify_case_roundtrip_and_determinism(
         ));
     }
     let report_b = fs::read_to_string(&report_path_b).expect("read report_b.txt");
-    let exe_path_b = parse_published_executable(
+    let executable_path_b = parse_published_executable(
         &report_b,
         "published native output to ",
         &format!("{label} direct build B"),
     );
 
-    let exe_bytes_a = fs::read(&exe_path_a).expect("read direct executable A");
-    let exe_bytes_b = fs::read(&exe_path_b).expect("read direct executable B");
-    let exe_hash_a = sha256_hex(&exe_bytes_a);
-    let exe_hash_b = sha256_hex(&exe_bytes_b);
-    if exe_hash_a != exe_hash_b || exe_bytes_a != exe_bytes_b {
+    let executable_bytes_a = fs::read(&executable_path_a).expect("read direct executable A");
+    let executable_bytes_b = fs::read(&executable_path_b).expect("read direct executable B");
+    let executable_hash_a = sha256_hex(&executable_bytes_a);
+    let executable_hash_b = sha256_hex(&executable_bytes_b);
+    if executable_hash_a != executable_hash_b || executable_bytes_a != executable_bytes_b {
         return Err(format!(
-            "{label}: direct native executable SHA-256 non-determinism ({exe_hash_a} vs {exe_hash_b}, len A={}, len B={}, first diff={:?})",
-            exe_bytes_a.len(),
-            exe_bytes_b.len(),
-            first_diff_offset(&exe_bytes_a, &exe_bytes_b)
+            "{label}: direct native executable SHA-256 non-determinism ({executable_hash_a} vs {executable_hash_b}, len A={}, len B={}, first diff={:?})",
+            executable_bytes_a.len(),
+            executable_bytes_b.len(),
+            first_diff_offset(&executable_bytes_a, &executable_bytes_b)
         ));
     }
 
     // 5. Build native executable from saved `.psi` via `--trusted-artifact` and
     //    assert 100% bit-for-bit identical native executable bytes to direct build.
-    let build_dir_psi = consumer.path().join("out_from_psi");
-    let build_from_psi = omega_with_env(
+    let build_directory_psi = consumer.path().join("out_from_psi");
+    let build_from_psi = omega_with_environment(
         consumer.path(),
         &[
             "--trusted-artifact",
@@ -590,10 +598,10 @@ fn verify_case_roundtrip_and_determinism(
             "--target",
             host_target,
             "--build-dir",
-            build_dir_psi.to_str().unwrap(),
+            build_directory_psi.to_str().unwrap(),
             "product.psi",
         ],
-        &host_env,
+        &host_environment,
     );
     if !build_from_psi.status.success() {
         return Err(format!(
@@ -603,45 +611,46 @@ fn verify_case_roundtrip_and_determinism(
         ));
     }
     let psi_build_stdout = String::from_utf8_lossy(&build_from_psi.stdout);
-    let exe_path_psi = parse_published_executable(
+    let executable_path_psi = parse_published_executable(
         &psi_build_stdout,
         "executable ",
         &format!("{label} trusted-artifact build"),
     );
-    let exe_bytes_psi = fs::read(&exe_path_psi).expect("read executable built from .psi");
-    let exe_hash_psi = sha256_hex(&exe_bytes_psi);
-    if exe_hash_a != exe_hash_psi || exe_bytes_a != exe_bytes_psi {
+    let executable_bytes_psi =
+        fs::read(&executable_path_psi).expect("read executable built from .psi");
+    let executable_hash_psi = sha256_hex(&executable_bytes_psi);
+    if executable_hash_a != executable_hash_psi || executable_bytes_a != executable_bytes_psi {
         return Err(format!(
-            "{label}: native executable from .psi differs from direct `omega build` ({exe_hash_a} vs {exe_hash_psi}, direct len={}, psi len={}, first diff={:?})",
-            exe_bytes_a.len(),
-            exe_bytes_psi.len(),
-            first_diff_offset(&exe_bytes_a, &exe_bytes_psi)
+            "{label}: native executable from .psi differs from direct `omega build` ({executable_hash_a} vs {executable_hash_psi}, direct len={}, psi len={}, first diff={:?})",
+            executable_bytes_a.len(),
+            executable_bytes_psi.len(),
+            first_diff_offset(&executable_bytes_a, &executable_bytes_psi)
         ));
     }
 
     // 6. Execute both native binaries and assert 100% bit-for-bit agreement with
     //    direct `omega run` and saved `.psi` `omega run`.
-    let run_dir_direct = temp_a.path().join("run_direct");
-    let run_dir_psi = consumer.path().join("run_psi");
-    fs::create_dir_all(&run_dir_direct).unwrap();
-    fs::create_dir_all(&run_dir_psi).unwrap();
+    let run_directory_direct = temporary_a.path().join("run_direct");
+    let run_directory_psi = consumer.path().join("run_psi");
+    fs::create_dir_all(&run_directory_direct).unwrap();
+    fs::create_dir_all(&run_directory_psi).unwrap();
 
-    let native_direct_out = run_binary_observed(&exe_path_a, &run_dir_direct)?;
-    let native_psi_out = run_binary_observed(&exe_path_psi, &run_dir_psi)?;
+    let native_direct_output = run_binary_observed(&executable_path_a, &run_directory_direct)?;
+    let native_psi_output = run_binary_observed(&executable_path_psi, &run_directory_psi)?;
 
     check_outcomes_match(
         label,
         "direct omega run",
         &direct_run,
         "native executable (direct build)",
-        &native_direct_out,
+        &native_direct_output,
     )?;
     check_outcomes_match(
         label,
         "native executable (direct build)",
-        &native_direct_out,
+        &native_direct_output,
         "native executable (from .psi)",
-        &native_psi_out,
+        &native_psi_output,
     )?;
     Ok(())
 }
@@ -1104,45 +1113,45 @@ fn all_six_hosted_targets_psi_and_native_determinism() {
         "windows_arm64",
     ];
 
-    let source_dir = TemporaryDirectory::create("psi-det-6host-src", false).unwrap();
-    let temp_a = TemporaryDirectory::create("psi-det-6host-alpha", false).unwrap();
-    let temp_b = TemporaryDirectory::create("psi-det-6host-beta", false).unwrap();
+    let source_directory = TemporaryDirectory::create("psi-det-6host-src", false).unwrap();
+    let temporary_a = TemporaryDirectory::create("psi-det-6host-alpha", false).unwrap();
+    let temporary_b = TemporaryDirectory::create("psi-det-6host-beta", false).unwrap();
     let consumer = TemporaryDirectory::create("psi-det-6host-consumer", false).unwrap();
 
-    let source_root = source_dir.path().join("project");
+    let source_root = source_directory.path().join("project");
     let files = &[
         ("build.omg", MULTI_HOST_BUILD),
         ("main.omg", SYNTHETIC_NESTED_SUMS_GENERICS),
     ];
     stage_inline_files(&source_root, files);
 
-    let psi_a = temp_a.path().join("all6_a.psi");
-    let psi_b = temp_b.path().join("all6_b_longer.psi");
+    let psi_a = temporary_a.path().join("all6_a.psi");
+    let psi_b = temporary_b.path().join("all6_b_longer.psi");
 
-    let mut emit_args_a = vec!["--emit-psi", psi_a.to_str().unwrap()];
-    let mut emit_args_b = vec!["--emit-psi", psi_b.to_str().unwrap()];
+    let mut emit_arguments_a = vec!["--emit-psi", psi_a.to_str().unwrap()];
+    let mut emit_arguments_b = vec!["--emit-psi", psi_b.to_str().unwrap()];
     for target_name in all_targets {
-        emit_args_a.extend(["--target", target_name]);
-        emit_args_b.extend(["--target", target_name]);
+        emit_arguments_a.extend(["--target", target_name]);
+        emit_arguments_b.extend(["--target", target_name]);
     }
-    emit_args_a.push("build.omg");
-    emit_args_b.push("build.omg");
+    emit_arguments_a.push("build.omg");
+    emit_arguments_b.push("build.omg");
 
-    let out_a = project::omega(&source_root, &emit_args_a);
+    let output_a = project::omega(&source_root, &emit_arguments_a);
     assert!(
-        out_a.status.success(),
+        output_a.status.success(),
         "6-target emit-psi (A) failed: {}",
-        String::from_utf8_lossy(&out_a.stderr)
+        String::from_utf8_lossy(&output_a.stderr)
     );
-    let manifest_a = parse_manifest(&out_a, "6-target emit A");
+    let manifest_a = parse_manifest(&output_a, "6-target emit A");
 
-    let out_b = project::omega(&source_root, &emit_args_b);
+    let output_b = project::omega(&source_root, &emit_arguments_b);
     assert!(
-        out_b.status.success(),
+        output_b.status.success(),
         "6-target emit-psi (B) failed: {}",
-        String::from_utf8_lossy(&out_b.stderr)
+        String::from_utf8_lossy(&output_b.stderr)
     );
-    let manifest_b = parse_manifest(&out_b, "6-target emit B");
+    let manifest_b = parse_manifest(&output_b, "6-target emit B");
 
     let bytes_a = fs::read(&psi_a).unwrap();
     let bytes_b = fs::read(&psi_b).unwrap();

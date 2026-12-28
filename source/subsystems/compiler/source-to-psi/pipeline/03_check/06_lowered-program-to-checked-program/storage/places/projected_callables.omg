@@ -269,9 +269,9 @@ machine seed_backward_uses_step(
         true -> progress,
         false -> {
             let block_index: u64 = use_blocks[use_index] as u64;
-            let op_pos: u64 = use_positions[use_index] as u64;
-            match block_index < block_count && block_index < block_term_pos.length && block_index < block_flat_offsets.length && op_pos <= (block_term_pos[block_index] as u64)
-                    && block_index <= 4294967295u64 && op_pos <= 4294967295u64 {
+            let operation_position: u64 = use_positions[use_index] as u64;
+            match block_index < block_count && block_index < block_term_pos.length && block_index < block_flat_offsets.length && operation_position <= (block_term_pos[block_index] as u64)
+                    && block_index <= 4294967295u64 && operation_position <= 4294967295u64 {
                 false -> BackwardStepProgress {
                         ok: false,
                         stack_length: progress.stack_length,
@@ -279,7 +279,7 @@ machine seed_backward_uses_step(
                     },
                 true -> {
                     let base_offset: u64 = block_flat_offsets[block_index] as u64;
-                    let flat_index: u64 = base_offset + op_pos;
+                    let flat_index: u64 = base_offset + operation_position;
                     match flat_index < visited_stamp.length {
                         false -> BackwardStepProgress {
                                 ok: false,
@@ -316,9 +316,9 @@ machine seed_backward_uses_step(
                                         true -> {
                                             visited_stamp[flat_index] = stamp;
                                             live_blocks[progress.live_count] = block_index as u32;
-                                            live_positions[progress.live_count] = op_pos as u32;
+                                            live_positions[progress.live_count] = operation_position as u32;
                                             stack_blocks[progress.stack_length] = block_index as u32;
-                                            stack_positions[progress.stack_length] = op_pos as u32;
+                                            stack_positions[progress.stack_length] = operation_position as u32;
                                             seed_backward_uses_step(
                                                 use_index + 1u64,
                                                 use_count,
@@ -494,20 +494,20 @@ machine backward_live_positions_loop(
                 false -> {
                     let next_stack_length: u64 = progress.stack_length - 1u64;
                     let block_index: u64 = stack_blocks[next_stack_length] as u64;
-                    let op_pos: u64 = stack_positions[next_stack_length] as u64;
+                    let operation_position: u64 = stack_positions[next_stack_length] as u64;
                     let popped: BackwardStepProgress = BackwardStepProgress {
                         ok: true,
                         stack_length: next_stack_length,
                         live_count: progress.live_count
                     };
-                    match op_pos > 0u64 {
+                    match operation_position > 0u64 {
                         true -> {
-                            let prev_pos: u64 = op_pos - 1u64;
-                            match block_index < block_count && block_index <= 4294967295u64 && prev_pos <= 4294967295u64 {
+                            let previous_position: u64 = operation_position - 1u64;
+                            match block_index < block_count && block_index <= 4294967295u64 && previous_position <= 4294967295u64 {
                                 false -> NOT_FOUND,
                                 true -> {
                                     let base_offset: u64 = block_flat_offsets[block_index] as u64;
-                                    let flat_index: u64 = base_offset + prev_pos;
+                                    let flat_index: u64 = base_offset + previous_position;
                                     match flat_index < visited_stamp.length {
                                         false -> NOT_FOUND,
                                         true ->
@@ -535,9 +535,9 @@ machine backward_live_positions_loop(
                                                         true -> {
                                                             visited_stamp[flat_index] = stamp;
                                                             live_blocks[popped.live_count] = block_index as u32;
-                                                            live_positions[popped.live_count] = prev_pos as u32;
+                                                            live_positions[popped.live_count] = previous_position as u32;
                                                             stack_blocks[popped.stack_length] = block_index as u32;
-                                                            stack_positions[popped.stack_length] = prev_pos as u32;
+                                                            stack_positions[popped.stack_length] = previous_position as u32;
                                                             backward_live_positions_loop(
                                                                 budget - 1u64,
                                                                 block_count,
@@ -918,11 +918,11 @@ public machine merge_sorted_origin_sets(
                 false ->
                     match destination_items[destination_count - 1u64] < source_items[0u64] {
                         true -> {
-                            let after_dst: u64 = copy_origin_slice_step(0u64, destination_count, destination_items, output_items, 0u64);
-                            match after_dst <= output_items.length {
+                            let after_destination: u64 = copy_origin_slice_step(0u64, destination_count, destination_items, output_items, 0u64);
+                            match after_destination <= output_items.length {
                                 false -> SortedOriginMergeResult { changed: true, merged_count: NOT_FOUND },
                                 true -> {
-                                    let total: u64 = copy_origin_slice_step(0u64, source_count, source_items, output_items, after_dst);
+                                    let total: u64 = copy_origin_slice_step(0u64, source_count, source_items, output_items, after_destination);
                                     SortedOriginMergeResult { changed: true, merged_count: total }
                                 }
                             }

@@ -1,25 +1,25 @@
 // Functional tests for `pm_dependency_graph_reconcile` (aliases, bounded reconciliation,
 // custody conflicts, cycle detection, and BFS shortest explanation paths).
 
-use reconcile.omg as rec;
+use reconcile.omg;
 
 public data ReconcileTestBufs {
-    alias_inputs: [|rec|::AliasInput; 8];
+    alias_inputs: [|reconcile|::AliasInput; 8];
     selected_names: [u32; 8];
-    custodies: [|rec|::PackageCustodyInput; 66];
-    dep_edges: [|rec|::DependencyEdgeInput; 66];
-    nodes: [|rec|::AcceptedNode; 66];
-    out_edges: [|rec|::ResolvedEdge; 66];
+    custodies: [|reconcile|::PackageCustodyInput; 66];
+    dep_edges: [|reconcile|::DependencyEdgeInput; 66];
+    nodes: [|reconcile|::AcceptedNode; 66];
+    out_edges: [|reconcile|::ResolvedEdge; 66];
     package_order: [u64; 66];
     node_custody_index: [u64; 66];
     queue: [u64; 66];
     indegrees: [u32; 66];
     edge_target_indices: [u32; 66];
     zero_indegree_queue: [u32; 66];
-    preds: [|rec|::CompactPredecessor; 66];
+    preds: [|reconcile|::CompactPredecessor; 66];
     pending_u32: [u32; 66];
     rev_u32: [u32; 66];
-    path_steps: [|rec|::ResolvedEdge; 66];
+    path_steps: [|reconcile|::ResolvedEdge; 66];
 }
 
 public trait DependencyGraphReconcileTests {
@@ -52,8 +52,8 @@ machine require_true(
 }
 
 machine default_limits(
-) -> |rec|::ClosureLimits {
-    |rec|::ClosureLimits {
+) -> |reconcile|::ClosureLimits {
+    |reconcile|::ClosureLimits {
         max_packages: 16u64,
         max_dependency_requests: 32u64,
         max_depth: 16u64
@@ -61,162 +61,168 @@ machine default_limits(
 }
 
 machine reconcile_bufs(
-    bufs: @mutable ReconcileTestBufs,
+    buffers: @mutable ReconcileTestBufs,
     custody_count: u64,
-    root_custody_idx: u64,
+    root_custody_index: u64,
     edge_count: u64,
-    limits: |rec|::ClosureLimits
-) -> |rec|::ReconcileResult
+    limits: |reconcile|::ClosureLimits
+) -> |reconcile|::ReconcileResult
     requires custody_count <= 66u64 && edge_count <= 66u64
 {
-    |rec|::reconcile_source_closure_slices(
-        @bufs.custodies[0u64..custody_count],
-        root_custody_idx,
-        @bufs.dep_edges[0u64..edge_count],
+    |reconcile|::reconcile_source_closure_slices(
+        @buffers.custodies[0u64..custody_count],
+        root_custody_index,
+        @buffers.dep_edges[0u64..edge_count],
         limits,
-        @mutable bufs.nodes[..],
-        @mutable bufs.out_edges[..],
-        @mutable bufs.package_order[..],
-        @mutable bufs.node_custody_index[..],
-        @mutable bufs.queue[..],
-        @mutable bufs.indegrees[..],
-        @mutable bufs.edge_target_indices[..],
-        @mutable bufs.zero_indegree_queue[..]
+        @mutable buffers.nodes[..],
+        @mutable buffers.out_edges[..],
+        @mutable buffers.package_order[..],
+        @mutable buffers.node_custody_index[..],
+        @mutable buffers.queue[..],
+        @mutable buffers.indegrees[..],
+        @mutable buffers.edge_target_indices[..],
+        @mutable buffers.zero_indegree_queue[..]
     )
 }
 
 machine has_cycle_bufs(
-    bufs: @mutable ReconcileTestBufs,
-    pkg_count: u64,
+    buffers: @mutable ReconcileTestBufs,
+    package_count: u64,
     edge_count: u64
 ) -> bool8
-    requires pkg_count <= 66u64 && edge_count <= 66u64
+    requires package_count <= 66u64 && edge_count <= 66u64
 {
-    |rec|::closure_has_cycle_csr(
-        @bufs.nodes[..],
-        pkg_count,
-        @bufs.out_edges[0u64..edge_count],
+    |reconcile|::closure_has_cycle_csr(
+        @buffers.nodes[..],
+        package_count,
+        @buffers.out_edges[0u64..edge_count],
         edge_count,
-        @mutable bufs.indegrees[..],
-        @mutable bufs.edge_target_indices[..],
-        @mutable bufs.zero_indegree_queue[..]
+        @mutable buffers.indegrees[..],
+        @mutable buffers.edge_target_indices[..],
+        @mutable buffers.zero_indegree_queue[..]
     )
 }
 
 machine build_paths_bufs(
-    bufs: @mutable ReconcileTestBufs,
-    pkg_count: u64,
+    buffers: @mutable ReconcileTestBufs,
+    package_count: u64,
     edge_count: u64,
     root_key: u32,
     has_stop: bool8,
     stop_key: u32
 ) -> bool8
-    requires pkg_count <= 66u64 && edge_count <= 66u64
+    requires package_count <= 66u64 && edge_count <= 66u64
 {
-    |rec|::build_dependency_request_paths_csr(
-        @bufs.nodes[..],
-        pkg_count,
-        @bufs.out_edges[0u64..edge_count],
+    |reconcile|::build_dependency_request_paths_csr(
+        @buffers.nodes[..],
+        package_count,
+        @buffers.out_edges[0u64..edge_count],
         root_key,
         has_stop,
         stop_key,
-        @mutable bufs.preds[..],
-        @mutable bufs.pending_u32[..]
+        @mutable buffers.preds[..],
+        @mutable buffers.pending_u32[..]
     )
 }
 
 machine extract_path_bufs(
-    bufs: @mutable ReconcileTestBufs,
-    pkg_count: u64,
+    buffers: @mutable ReconcileTestBufs,
+    package_count: u64,
     edge_count: u64,
     root_key: u32,
     target_key: u32
-) -> |rec|::PathExtractResult
-    requires pkg_count <= 66u64 && edge_count <= 66u64
+) -> |reconcile|::PathExtractResult
+    requires package_count <= 66u64 && edge_count <= 66u64
 {
-    |rec|::extract_dependency_path_csr(
-        @bufs.nodes[..],
-        pkg_count,
-        @bufs.out_edges[0u64..edge_count],
-        @bufs.preds[..],
+    |reconcile|::extract_dependency_path_csr(
+        @buffers.nodes[..],
+        package_count,
+        @buffers.out_edges[0u64..edge_count],
+        @buffers.preds[..],
         root_key,
         target_key,
-        @mutable bufs.rev_u32[..],
-        @mutable bufs.path_steps[..]
+        @mutable buffers.rev_u32[..],
+        @mutable buffers.path_steps[..]
     )
 }
 
 machine extract_path_at_bufs(
-    bufs: @mutable ReconcileTestBufs,
-    pkg_count: u64,
+    buffers: @mutable ReconcileTestBufs,
+    package_count: u64,
     edge_count: u64,
-    root_pos: u64,
-    target_pos: u64
-) -> |rec|::PathExtractResult
-    requires pkg_count <= 66u64 && edge_count <= 66u64
+    root_position: u64,
+    target_position: u64
+) -> |reconcile|::PathExtractResult
+    requires package_count <= 66u64 && edge_count <= 66u64
 {
-    |rec|::extract_dependency_path_at_csr(
-        pkg_count,
-        @bufs.out_edges[0u64..edge_count],
-        @bufs.preds[..],
-        root_pos,
-        target_pos,
-        @mutable bufs.rev_u32[..],
-        @mutable bufs.path_steps[..]
+    |reconcile|::extract_dependency_path_at_csr(
+        package_count,
+        @buffers.out_edges[0u64..edge_count],
+        @buffers.preds[..],
+        root_position,
+        target_position,
+        @mutable buffers.rev_u32[..],
+        @mutable buffers.path_steps[..]
     )
 }
 
 // Test 1: Requester-local dependency alias uniqueness validation (`aliases.rs`).
 public machine test_alias_uniqueness_validation(
-    bufs: @mutable ReconcileTestBufs
+    buffers: @mutable ReconcileTestBufs
 )
     satisfies DependencyGraphReconcileTests::run
     crashes? Trap
 {
     // Count mismatch rejected
-    let mm: |rec|::AliasValidationResult = |rec|::validate_alias_uniqueness(@bufs.alias_inputs[..], 2u64, @bufs.selected_names[..], 1u64);
-    require_true(mm.status == |rec|::ALIAS_ERR_COUNT_MISMATCH);
+    let mm: |reconcile|::AliasValidationResult = |reconcile|::validate_alias_uniqueness(@buffers.alias_inputs[..], 2u64, @buffers.selected_names[..], 1u64);
+    require_true(mm.status == |reconcile|::ALIAS_ERR_COUNT_MISMATCH);
 
     // Distinct resolved aliases: occ0 explicit 10, occ1 default 20, occ2 explicit 30 -> OK
-    bufs.alias_inputs[0u64] = |rec|::AliasInput { has_explicit: true, explicit_alias_id: 10u32 };
-    bufs.alias_inputs[1u64] = |rec|::AliasInput { has_explicit: false, explicit_alias_id: 0u32 };
-    bufs.alias_inputs[2u64] = |rec|::AliasInput { has_explicit: true, explicit_alias_id: 30u32 };
-    bufs.selected_names[0u64] = 20u32;
-    bufs.selected_names[1u64] = 20u32;
-    bufs.selected_names[2u64] = 20u32;
-    let ok: |rec|::AliasValidationResult = |rec|::validate_alias_uniqueness(@bufs.alias_inputs[..], 3u64, @bufs.selected_names[..], 3u64);
-    require_true(ok.status == |rec|::ALIAS_OK);
+    buffers.alias_inputs[0u64] = |reconcile|::AliasInput { has_explicit: true, explicit_alias_id: 10u32 };
+    buffers.alias_inputs[1u64] = |reconcile|::AliasInput { has_explicit: false, explicit_alias_id: 0u32 };
+    buffers.alias_inputs[2u64] = |reconcile|::AliasInput { has_explicit: true, explicit_alias_id: 30u32 };
+    buffers.selected_names[0u64] = 20u32;
+    buffers.selected_names[1u64] = 20u32;
+    buffers.selected_names[2u64] = 20u32;
+    let ok: |reconcile|::AliasValidationResult = |reconcile|::validate_alias_uniqueness(@buffers.alias_inputs[..], 3u64, @buffers.selected_names[..], 3u64);
+    require_true(ok.status == |reconcile|::ALIAS_OK);
 
     // Duplicate: occ2 drops explicit alias -> resolves to 20 == occ1 -> reports (1, 2, 20)
-    bufs.alias_inputs[2u64] = |rec|::AliasInput { has_explicit: false, explicit_alias_id: 0u32 };
-    let dup: |rec|::AliasValidationResult = |rec|::validate_alias_uniqueness(@bufs.alias_inputs[..], 3u64, @bufs.selected_names[..], 3u64);
-    require_true(dup.status == |rec|::ALIAS_ERR_DUPLICATE && dup.first_occurrence == 1u64 && dup.conflicting_occurrence == 2u64 && dup.dup_alias_id == 20u32);
+    buffers.alias_inputs[2u64] = |reconcile|::AliasInput { has_explicit: false, explicit_alias_id: 0u32 };
+    let alias_validation_result: |reconcile|::AliasValidationResult = |reconcile|::validate_alias_uniqueness(
+        @buffers.alias_inputs[..],
+        3u64,
+        @buffers.selected_names[..],
+        3u64
+    );
+    require_true(alias_validation_result.status == |reconcile|::ALIAS_ERR_DUPLICATE && alias_validation_result.first_occurrence == 1u64 && alias_validation_result.conflicting_occurrence == 2u64
+        && alias_validation_result.dup_alias_id == 20u32);
 
     // Caller-backed slot-slice variant agrees on both valid and duplicate inputs.
     mutable slot_scratch: [u16; 32];
-    bufs.alias_inputs[2u64] = |rec|::AliasInput { has_explicit: true, explicit_alias_id: 30u32 };
-    let ok_s: |rec|::AliasValidationResult = |rec|::validate_alias_uniqueness_with_slots(
-        @bufs.alias_inputs[..],
+    buffers.alias_inputs[2u64] = |reconcile|::AliasInput { has_explicit: true, explicit_alias_id: 30u32 };
+    let ok_s: |reconcile|::AliasValidationResult = |reconcile|::validate_alias_uniqueness_with_slots(
+        @buffers.alias_inputs[..],
         3u64,
-        @bufs.selected_names[..],
-        3u64,
-        @mutable slot_scratch[..]
-    );
-    require_true(ok_s.status == |rec|::ALIAS_OK);
-    bufs.alias_inputs[2u64] = |rec|::AliasInput { has_explicit: false, explicit_alias_id: 0u32 };
-    let dup_s: |rec|::AliasValidationResult = |rec|::validate_alias_uniqueness_with_slots(
-        @bufs.alias_inputs[..],
-        3u64,
-        @bufs.selected_names[..],
+        @buffers.selected_names[..],
         3u64,
         @mutable slot_scratch[..]
     );
-    require_true(dup_s.status == |rec|::ALIAS_ERR_DUPLICATE && dup_s.first_occurrence == 1u64 && dup_s.conflicting_occurrence == 2u64 && dup_s.dup_alias_id == 20u32);
+    require_true(ok_s.status == |reconcile|::ALIAS_OK);
+    buffers.alias_inputs[2u64] = |reconcile|::AliasInput { has_explicit: false, explicit_alias_id: 0u32 };
+    let dup_s: |reconcile|::AliasValidationResult = |reconcile|::validate_alias_uniqueness_with_slots(
+        @buffers.alias_inputs[..],
+        3u64,
+        @buffers.selected_names[..],
+        3u64,
+        @mutable slot_scratch[..]
+    );
+    require_true(dup_s.status == |reconcile|::ALIAS_ERR_DUPLICATE && dup_s.first_occurrence == 1u64 && dup_s.conflicting_occurrence == 2u64 && dup_s.dup_alias_id == 20u32);
 }
 
 // Test 2: Shared diamond custody across Product and Build scopes reconciles cleanly (`reconcile.rs`).
 public machine test_shared_diamond_custody_and_scope_order(
-    bufs: @mutable ReconcileTestBufs
+    buffers: @mutable ReconcileTestBufs
 )
     satisfies DependencyGraphReconcileTests::run
     crashes? Trap
@@ -224,477 +230,477 @@ public machine test_shared_diamond_custody_and_scope_order(
     // Custody 0: root (key 1) -> Product(shared=1), Build(shared=1)
     // Custody 1: shared (key 2) -> Product(leaf=2)
     // Custody 2: leaf (key 3) -> empty
-    bufs.dep_edges[0u64] = |rec|::DependencyEdgeInput {
-        purpose: |rec|::PURPOSE_PRODUCT,
+    buffers.dep_edges[0u64] = |reconcile|::DependencyEdgeInput {
+        purpose: |reconcile|::PURPOSE_PRODUCT,
         has_explicit_alias: false,
         explicit_alias_id: 0u32,
         resolved_custody_idx: 1u64
     };
-    bufs.dep_edges[1u64] = |rec|::DependencyEdgeInput {
-        purpose: |rec|::PURPOSE_BUILD,
+    buffers.dep_edges[1u64] = |reconcile|::DependencyEdgeInput {
+        purpose: |reconcile|::PURPOSE_BUILD,
         has_explicit_alias: false,
         explicit_alias_id: 0u32,
         resolved_custody_idx: 1u64
     };
-    bufs.dep_edges[2u64] = |rec|::DependencyEdgeInput {
-        purpose: |rec|::PURPOSE_PRODUCT,
+    buffers.dep_edges[2u64] = |reconcile|::DependencyEdgeInput {
+        purpose: |reconcile|::PURPOSE_PRODUCT,
         has_explicit_alias: false,
         explicit_alias_id: 0u32,
         resolved_custody_idx: 2u64
     };
 
-    bufs.custodies[0u64] = |rec|::PackageCustodyInput {
+    buffers.custodies[0u64] = |reconcile|::PackageCustodyInput {
         key_id: 1u32,
         package_name_id: 1u32,
-        role: |rec|::ROLE_PACKAGE,
+        role: |reconcile|::ROLE_PACKAGE,
         custody_hash: 100u64,
         edges_start: 0u64,
         edges_len: 2u64
     };
-    bufs.custodies[1u64] = |rec|::PackageCustodyInput {
+    buffers.custodies[1u64] = |reconcile|::PackageCustodyInput {
         key_id: 2u32,
         package_name_id: 2u32,
-        role: |rec|::ROLE_PACKAGE,
+        role: |reconcile|::ROLE_PACKAGE,
         custody_hash: 200u64,
         edges_start: 2u64,
         edges_len: 1u64
     };
-    bufs.custodies[2u64] = |rec|::PackageCustodyInput {
+    buffers.custodies[2u64] = |reconcile|::PackageCustodyInput {
         key_id: 3u32,
         package_name_id: 3u32,
-        role: |rec|::ROLE_PACKAGE,
+        role: |reconcile|::ROLE_PACKAGE,
         custody_hash: 300u64,
         edges_start: 0u64,
         edges_len: 0u64
     };
 
-    let outcome: |rec|::ReconcileResult = reconcile_bufs(bufs, 3u64, 0u64, 3u64, default_limits());
-    require_true(outcome.status == |rec|::RECONCILE_OK && outcome.package_count == 3u64 && outcome.edge_count == 3u64);
-    require_true(bufs.out_edges[0u64].purpose == |rec|::PURPOSE_PRODUCT && bufs.out_edges[0u64].dependency_index == 0u64);
-    require_true(bufs.out_edges[1u64].purpose == |rec|::PURPOSE_BUILD && bufs.out_edges[1u64].dependency_index == 0u64);
-    require_true(bufs.out_edges[2u64].requester_key == 2u32 && bufs.out_edges[2u64].target_key == 3u32);
+    let outcome: |reconcile|::ReconcileResult = reconcile_bufs(buffers, 3u64, 0u64, 3u64, default_limits());
+    require_true(outcome.status == |reconcile|::RECONCILE_OK && outcome.package_count == 3u64 && outcome.edge_count == 3u64);
+    require_true(buffers.out_edges[0u64].purpose == |reconcile|::PURPOSE_PRODUCT && buffers.out_edges[0u64].dependency_index == 0u64);
+    require_true(buffers.out_edges[1u64].purpose == |reconcile|::PURPOSE_BUILD && buffers.out_edges[1u64].dependency_index == 0u64);
+    require_true(buffers.out_edges[2u64].requester_key == 2u32 && buffers.out_edges[2u64].target_key == 3u32);
 }
 
 // Test 3: Limits (packages, requests, depth), non-package role, duplicate alias, conflicting custody, and cycle refusals.
 public machine test_reconcile_limits_roles_conflicts_and_cycles(
-    bufs: @mutable ReconcileTestBufs
+    buffers: @mutable ReconcileTestBufs
 )
     satisfies DependencyGraphReconcileTests::run
     crashes? Trap
 {
-    bufs.dep_edges[0u64] = |rec|::DependencyEdgeInput {
-        purpose: |rec|::PURPOSE_PRODUCT,
+    buffers.dep_edges[0u64] = |reconcile|::DependencyEdgeInput {
+        purpose: |reconcile|::PURPOSE_PRODUCT,
         has_explicit_alias: false,
         explicit_alias_id: 0u32,
         resolved_custody_idx: 1u64
     };
-    bufs.dep_edges[1u64] = |rec|::DependencyEdgeInput {
-        purpose: |rec|::PURPOSE_PRODUCT,
+    buffers.dep_edges[1u64] = |reconcile|::DependencyEdgeInput {
+        purpose: |reconcile|::PURPOSE_PRODUCT,
         has_explicit_alias: false,
         explicit_alias_id: 0u32,
         resolved_custody_idx: 2u64
     };
-    bufs.custodies[0u64] = |rec|::PackageCustodyInput {
+    buffers.custodies[0u64] = |reconcile|::PackageCustodyInput {
         key_id: 1u32,
         package_name_id: 1u32,
-        role: |rec|::ROLE_PACKAGE,
+        role: |reconcile|::ROLE_PACKAGE,
         custody_hash: 10u64,
         edges_start: 0u64,
         edges_len: 2u64
     };
-    bufs.custodies[1u64] = |rec|::PackageCustodyInput {
+    buffers.custodies[1u64] = |reconcile|::PackageCustodyInput {
         key_id: 2u32,
         package_name_id: 2u32,
-        role: |rec|::ROLE_PACKAGE,
+        role: |reconcile|::ROLE_PACKAGE,
         custody_hash: 20u64,
         edges_start: 0u64,
         edges_len: 0u64
     };
-    bufs.custodies[2u64] = |rec|::PackageCustodyInput {
+    buffers.custodies[2u64] = |reconcile|::PackageCustodyInput {
         key_id: 3u32,
         package_name_id: 3u32,
-        role: |rec|::ROLE_PACKAGE,
+        role: |reconcile|::ROLE_PACKAGE,
         custody_hash: 30u64,
         edges_start: 0u64,
         edges_len: 0u64
     };
 
     // max_packages == 0
-    let r_p0: |rec|::ReconcileResult = reconcile_bufs(
-        bufs,
+    let r_p0: |reconcile|::ReconcileResult = reconcile_bufs(
+        buffers,
         3u64,
         0u64,
         2u64,
-        |rec|::ClosureLimits {
+        |reconcile|::ClosureLimits {
             max_packages: 0u64,
             max_dependency_requests: 32u64,
             max_depth: 16u64
         }
     );
-    require_true(r_p0.status == |rec|::RECONCILE_ERR_LIMIT_PACKAGES);
+    require_true(r_p0.status == |reconcile|::RECONCILE_ERR_LIMIT_PACKAGES);
 
     // max_dependency_requests == 1 (root has 2)
-    let r_req1: |rec|::ReconcileResult = reconcile_bufs(
-        bufs,
+    let r_req1: |reconcile|::ReconcileResult = reconcile_bufs(
+        buffers,
         3u64,
         0u64,
         2u64,
-        |rec|::ClosureLimits {
+        |reconcile|::ClosureLimits {
             max_packages: 16u64,
             max_dependency_requests: 1u64,
             max_depth: 16u64
         }
     );
-    require_true(r_req1.status == |rec|::RECONCILE_ERR_LIMIT_REQUESTS);
+    require_true(r_req1.status == |reconcile|::RECONCILE_ERR_LIMIT_REQUESTS);
 
     // max_depth == 0
-    let r_d0: |rec|::ReconcileResult = reconcile_bufs(
-        bufs,
+    let r_d0: |reconcile|::ReconcileResult = reconcile_bufs(
+        buffers,
         3u64,
         0u64,
         2u64,
-        |rec|::ClosureLimits {
+        |reconcile|::ClosureLimits {
             max_packages: 16u64,
             max_dependency_requests: 32u64,
             max_depth: 0u64
         }
     );
-    require_true(r_d0.status == |rec|::RECONCILE_ERR_LIMIT_DEPTH);
+    require_true(r_d0.status == |reconcile|::RECONCILE_ERR_LIMIT_DEPTH);
 
     // Invalid dependency role (Application)
-    bufs.custodies[1u64].role = |rec|::ROLE_APPLICATION;
-    let r_role: |rec|::ReconcileResult = reconcile_bufs(bufs, 3u64, 0u64, 2u64, default_limits());
-    require_true(r_role.status == |rec|::RECONCILE_ERR_INVALID_ROLE);
-    bufs.custodies[1u64].role = |rec|::ROLE_PACKAGE;
+    buffers.custodies[1u64].role = |reconcile|::ROLE_APPLICATION;
+    let r_role: |reconcile|::ReconcileResult = reconcile_bufs(buffers, 3u64, 0u64, 2u64, default_limits());
+    require_true(r_role.status == |reconcile|::RECONCILE_ERR_INVALID_ROLE);
+    buffers.custodies[1u64].role = |reconcile|::ROLE_PACKAGE;
 
     // Duplicate Product alias (both custody 1 and 2 have package_name_id == 2)
-    bufs.custodies[2u64].package_name_id = 2u32;
-    let r_alias: |rec|::ReconcileResult = reconcile_bufs(bufs, 3u64, 0u64, 2u64, default_limits());
-    require_true(r_alias.status == |rec|::RECONCILE_ERR_INVALID_ALIASES && r_alias.first_dup_occ == 0u64 && r_alias.second_dup_occ == 1u64);
+    buffers.custodies[2u64].package_name_id = 2u32;
+    let r_alias: |reconcile|::ReconcileResult = reconcile_bufs(buffers, 3u64, 0u64, 2u64, default_limits());
+    require_true(r_alias.status == |reconcile|::RECONCILE_ERR_INVALID_ALIASES && r_alias.first_dup_occ == 0u64 && r_alias.second_dup_occ == 1u64);
 
     // Conflicting custody: same key_id=2, different custody_hash, across Product & Build scopes (aliases valid)
-    bufs.dep_edges[1u64].purpose = |rec|::PURPOSE_BUILD;
-    bufs.custodies[2u64].key_id = 2u32;
-    bufs.custodies[2u64].custody_hash = 999u64;
-    let r_conf: |rec|::ReconcileResult = reconcile_bufs(bufs, 3u64, 0u64, 2u64, default_limits());
-    require_true(r_conf.status == |rec|::RECONCILE_ERR_CONFLICTING_CUSTODY && r_conf.conflict_key == 2u32);
+    buffers.dep_edges[1u64].purpose = |reconcile|::PURPOSE_BUILD;
+    buffers.custodies[2u64].key_id = 2u32;
+    buffers.custodies[2u64].custody_hash = 999u64;
+    let r_conf: |reconcile|::ReconcileResult = reconcile_bufs(buffers, 3u64, 0u64, 2u64, default_limits());
+    require_true(r_conf.status == |reconcile|::RECONCILE_ERR_CONFLICTING_CUSTODY && r_conf.conflict_key == 2u32);
 
     // Cycle: root (key 1) -> child (key 2) -> root (key 1)
-    bufs.dep_edges[0u64] = |rec|::DependencyEdgeInput {
-        purpose: |rec|::PURPOSE_PRODUCT,
+    buffers.dep_edges[0u64] = |reconcile|::DependencyEdgeInput {
+        purpose: |reconcile|::PURPOSE_PRODUCT,
         has_explicit_alias: false,
         explicit_alias_id: 0u32,
         resolved_custody_idx: 1u64
     };
-    bufs.dep_edges[1u64] = |rec|::DependencyEdgeInput {
-        purpose: |rec|::PURPOSE_PRODUCT,
+    buffers.dep_edges[1u64] = |reconcile|::DependencyEdgeInput {
+        purpose: |reconcile|::PURPOSE_PRODUCT,
         has_explicit_alias: false,
         explicit_alias_id: 0u32,
         resolved_custody_idx: 0u64
     };
-    bufs.custodies[0u64] = |rec|::PackageCustodyInput {
+    buffers.custodies[0u64] = |reconcile|::PackageCustodyInput {
         key_id: 1u32,
         package_name_id: 1u32,
-        role: |rec|::ROLE_PACKAGE,
+        role: |reconcile|::ROLE_PACKAGE,
         custody_hash: 10u64,
         edges_start: 0u64,
         edges_len: 1u64
     };
-    bufs.custodies[1u64] = |rec|::PackageCustodyInput {
+    buffers.custodies[1u64] = |reconcile|::PackageCustodyInput {
         key_id: 2u32,
         package_name_id: 2u32,
-        role: |rec|::ROLE_PACKAGE,
+        role: |reconcile|::ROLE_PACKAGE,
         custody_hash: 20u64,
         edges_start: 1u64,
         edges_len: 1u64
     };
-    let r_cyc: |rec|::ReconcileResult = reconcile_bufs(bufs, 2u64, 0u64, 2u64, default_limits());
-    require_true(r_cyc.status == |rec|::RECONCILE_ERR_CYCLE);
+    let r_cyc: |reconcile|::ReconcileResult = reconcile_bufs(buffers, 2u64, 0u64, 2u64, default_limits());
+    require_true(r_cyc.status == |reconcile|::RECONCILE_ERR_CYCLE);
 }
 
 // Test 4: BFS shortest dependency explanation paths & tie-breaking by authored edge order (`dependency_paths.rs`).
 public machine test_bfs_shortest_explanation_paths(
-    bufs: @mutable ReconcileTestBufs
+    buffers: @mutable ReconcileTestBufs
 )
     satisfies DependencyGraphReconcileTests::run
     crashes? Trap
 {
     // Diamond: root(1) -> [a(2), b(3)], a(2) -> target(4), b(3) -> target(4), a(2) -> c(5), c(5) -> deep(6)
     // Shortest path to target(4) must break tie in authored edge order: root -> a -> target!
-    bufs.dep_edges[0u64] = |rec|::DependencyEdgeInput {
-        purpose: |rec|::PURPOSE_PRODUCT,
+    buffers.dep_edges[0u64] = |reconcile|::DependencyEdgeInput {
+        purpose: |reconcile|::PURPOSE_PRODUCT,
         has_explicit_alias: false,
         explicit_alias_id: 0u32,
         resolved_custody_idx: 1u64
     };
-    bufs.dep_edges[1u64] = |rec|::DependencyEdgeInput {
-        purpose: |rec|::PURPOSE_PRODUCT,
+    buffers.dep_edges[1u64] = |reconcile|::DependencyEdgeInput {
+        purpose: |reconcile|::PURPOSE_PRODUCT,
         has_explicit_alias: false,
         explicit_alias_id: 0u32,
         resolved_custody_idx: 2u64
     };
-    bufs.dep_edges[2u64] = |rec|::DependencyEdgeInput {
-        purpose: |rec|::PURPOSE_PRODUCT,
+    buffers.dep_edges[2u64] = |reconcile|::DependencyEdgeInput {
+        purpose: |reconcile|::PURPOSE_PRODUCT,
         has_explicit_alias: false,
         explicit_alias_id: 0u32,
         resolved_custody_idx: 3u64
     };
-    bufs.dep_edges[3u64] = |rec|::DependencyEdgeInput {
-        purpose: |rec|::PURPOSE_PRODUCT,
+    buffers.dep_edges[3u64] = |reconcile|::DependencyEdgeInput {
+        purpose: |reconcile|::PURPOSE_PRODUCT,
         has_explicit_alias: false,
         explicit_alias_id: 0u32,
         resolved_custody_idx: 4u64
     };
-    bufs.dep_edges[4u64] = |rec|::DependencyEdgeInput {
-        purpose: |rec|::PURPOSE_PRODUCT,
+    buffers.dep_edges[4u64] = |reconcile|::DependencyEdgeInput {
+        purpose: |reconcile|::PURPOSE_PRODUCT,
         has_explicit_alias: false,
         explicit_alias_id: 0u32,
         resolved_custody_idx: 3u64
     };
-    bufs.dep_edges[5u64] = |rec|::DependencyEdgeInput {
-        purpose: |rec|::PURPOSE_PRODUCT,
+    buffers.dep_edges[5u64] = |reconcile|::DependencyEdgeInput {
+        purpose: |reconcile|::PURPOSE_PRODUCT,
         has_explicit_alias: false,
         explicit_alias_id: 0u32,
         resolved_custody_idx: 5u64
     };
 
-    bufs.custodies[0u64] = |rec|::PackageCustodyInput {
+    buffers.custodies[0u64] = |reconcile|::PackageCustodyInput {
         key_id: 1u32,
         package_name_id: 10u32,
-        role: |rec|::ROLE_PACKAGE,
+        role: |reconcile|::ROLE_PACKAGE,
         custody_hash: 1u64,
         edges_start: 0u64,
         edges_len: 2u64
     };
-    bufs.custodies[1u64] = |rec|::PackageCustodyInput {
+    buffers.custodies[1u64] = |reconcile|::PackageCustodyInput {
         key_id: 2u32,
         package_name_id: 20u32,
-        role: |rec|::ROLE_PACKAGE,
+        role: |reconcile|::ROLE_PACKAGE,
         custody_hash: 2u64,
         edges_start: 2u64,
         edges_len: 2u64
     };
-    bufs.custodies[2u64] = |rec|::PackageCustodyInput {
+    buffers.custodies[2u64] = |reconcile|::PackageCustodyInput {
         key_id: 3u32,
         package_name_id: 30u32,
-        role: |rec|::ROLE_PACKAGE,
+        role: |reconcile|::ROLE_PACKAGE,
         custody_hash: 3u64,
         edges_start: 4u64,
         edges_len: 1u64
     };
-    bufs.custodies[3u64] = |rec|::PackageCustodyInput {
+    buffers.custodies[3u64] = |reconcile|::PackageCustodyInput {
         key_id: 4u32,
         package_name_id: 40u32,
-        role: |rec|::ROLE_PACKAGE,
+        role: |reconcile|::ROLE_PACKAGE,
         custody_hash: 4u64,
         edges_start: 0u64,
         edges_len: 0u64
     };
-    bufs.custodies[4u64] = |rec|::PackageCustodyInput {
+    buffers.custodies[4u64] = |reconcile|::PackageCustodyInput {
         key_id: 5u32,
         package_name_id: 50u32,
-        role: |rec|::ROLE_PACKAGE,
+        role: |reconcile|::ROLE_PACKAGE,
         custody_hash: 5u64,
         edges_start: 5u64,
         edges_len: 1u64
     };
-    bufs.custodies[5u64] = |rec|::PackageCustodyInput {
+    buffers.custodies[5u64] = |reconcile|::PackageCustodyInput {
         key_id: 6u32,
         package_name_id: 60u32,
-        role: |rec|::ROLE_PACKAGE,
+        role: |reconcile|::ROLE_PACKAGE,
         custody_hash: 6u64,
         edges_start: 0u64,
         edges_len: 0u64
     };
 
-    let outcome: |rec|::ReconcileResult = reconcile_bufs(bufs, 6u64, 0u64, 6u64, default_limits());
-    require_true(outcome.status == |rec|::RECONCILE_OK && outcome.package_count == 6u64 && outcome.edge_count == 6u64);
+    let outcome: |reconcile|::ReconcileResult = reconcile_bufs(buffers, 6u64, 0u64, 6u64, default_limits());
+    require_true(outcome.status == |reconcile|::RECONCILE_OK && outcome.package_count == 6u64 && outcome.edge_count == 6u64);
 
-    let ok_tree: bool8 = build_paths_bufs(bufs, 6u64, 6u64, 1u32, false, 0u32);
+    let ok_tree: bool8 = build_paths_bufs(buffers, 6u64, 6u64, 1u32, false, 0u32);
     require_true(ok_tree);
 
     // Root to root -> 0 steps
-    let p_root: |rec|::PathExtractResult = extract_path_bufs(bufs, 6u64, 6u64, 1u32, 1u32);
+    let p_root: |reconcile|::PathExtractResult = extract_path_bufs(buffers, 6u64, 6u64, 1u32, 1u32);
     require_true(p_root.found && p_root.step_count == 0u64);
 
     // Root to target(4) -> 2 steps: 1->2, 2->4 (authored-order tie break!)
-    let p_t4: |rec|::PathExtractResult = extract_path_bufs(bufs, 6u64, 6u64, 1u32, 4u32);
+    let p_t4: |reconcile|::PathExtractResult = extract_path_bufs(buffers, 6u64, 6u64, 1u32, 4u32);
     require_true(p_t4.found && p_t4.step_count == 2u64);
-    require_true(bufs.path_steps[0u64].requester_key == 1u32 && bufs.path_steps[0u64].target_key == 2u32);
-    require_true(bufs.path_steps[1u64].requester_key == 2u32 && bufs.path_steps[1u64].target_key == 4u32);
+    require_true(buffers.path_steps[0u64].requester_key == 1u32 && buffers.path_steps[0u64].target_key == 2u32);
+    require_true(buffers.path_steps[1u64].requester_key == 2u32 && buffers.path_steps[1u64].target_key == 4u32);
 
     // Root to deep(6) -> 3 steps: 1->2, 2->5, 5->6
-    let p_t6: |rec|::PathExtractResult = extract_path_bufs(bufs, 6u64, 6u64, 1u32, 6u32);
+    let p_t6: |reconcile|::PathExtractResult = extract_path_bufs(buffers, 6u64, 6u64, 1u32, 6u32);
     require_true(p_t6.found && p_t6.step_count == 3u64);
-    require_true(bufs.path_steps[2u64].requester_key == 5u32 && bufs.path_steps[2u64].target_key == 6u32);
+    require_true(buffers.path_steps[2u64].requester_key == 5u32 && buffers.path_steps[2u64].target_key == 6u32);
 
     // Unknown target returns found == false
-    let p_miss: |rec|::PathExtractResult = extract_path_bufs(bufs, 6u64, 6u64, 1u32, 99u32);
+    let p_miss: |reconcile|::PathExtractResult = extract_path_bufs(buffers, 6u64, 6u64, 1u32, 99u32);
     require_true(!p_miss.found);
 
     // Early stop at target(4): target(4) is found, deep(6) is not yet expanded!
-    let ok_stop: bool8 = build_paths_bufs(bufs, 6u64, 6u64, 1u32, true, 4u32);
+    let ok_stop: bool8 = build_paths_bufs(buffers, 6u64, 6u64, 1u32, true, 4u32);
     require_true(ok_stop);
-    let p_stop4: |rec|::PathExtractResult = extract_path_bufs(bufs, 6u64, 6u64, 1u32, 4u32);
+    let p_stop4: |reconcile|::PathExtractResult = extract_path_bufs(buffers, 6u64, 6u64, 1u32, 4u32);
     require_true(p_stop4.found && p_stop4.step_count == 2u64);
-    let p_stop6: |rec|::PathExtractResult = extract_path_bufs(bufs, 6u64, 6u64, 1u32, 6u32);
+    let p_stop6: |reconcile|::PathExtractResult = extract_path_bufs(buffers, 6u64, 6u64, 1u32, 6u32);
     require_true(!p_stop6.found);
 
     // Direct position path extraction (`extract_dependency_path_at_csr`, 1:1 with Rust `path_at`)
-    let direct_ok: |rec|::PathExtractResult = extract_path_at_bufs(bufs, 6u64, 6u64, 0u64, 3u64);
+    let direct_ok: |reconcile|::PathExtractResult = extract_path_at_bufs(buffers, 6u64, 6u64, 0u64, 3u64);
     require_true(direct_ok.found && direct_ok.step_count == 2u64);
-    let direct_oob: |rec|::PathExtractResult = extract_path_at_bufs(bufs, 6u64, 6u64, 0u64, 9u64);
+    let direct_oob: |reconcile|::PathExtractResult = extract_path_at_bufs(buffers, 6u64, 6u64, 0u64, 9u64);
     require_true(!direct_oob.found);
 }
 
 // Test 5: Out-of-order key insertion into sorted `package_order` + O(V + E) Kahn queue on diamond & cycle.
 public machine test_sorted_package_order_and_kahn_queue_reconciliation(
-    bufs: @mutable ReconcileTestBufs
+    buffers: @mutable ReconcileTestBufs
 )
     satisfies DependencyGraphReconcileTests::run
     crashes? Trap
 {
     // Non-monotonic key discovery order: root(50) -> [left(10), right(30)]; both -> leaf(20).
-    bufs.dep_edges[0u64] = |rec|::DependencyEdgeInput {
-        purpose: |rec|::PURPOSE_PRODUCT,
+    buffers.dep_edges[0u64] = |reconcile|::DependencyEdgeInput {
+        purpose: |reconcile|::PURPOSE_PRODUCT,
         has_explicit_alias: false,
         explicit_alias_id: 0u32,
         resolved_custody_idx: 1u64
     };
-    bufs.dep_edges[1u64] = |rec|::DependencyEdgeInput {
-        purpose: |rec|::PURPOSE_PRODUCT,
+    buffers.dep_edges[1u64] = |reconcile|::DependencyEdgeInput {
+        purpose: |reconcile|::PURPOSE_PRODUCT,
         has_explicit_alias: false,
         explicit_alias_id: 0u32,
         resolved_custody_idx: 2u64
     };
-    bufs.dep_edges[2u64] = |rec|::DependencyEdgeInput {
-        purpose: |rec|::PURPOSE_PRODUCT,
+    buffers.dep_edges[2u64] = |reconcile|::DependencyEdgeInput {
+        purpose: |reconcile|::PURPOSE_PRODUCT,
         has_explicit_alias: false,
         explicit_alias_id: 0u32,
         resolved_custody_idx: 3u64
     };
-    bufs.dep_edges[3u64] = |rec|::DependencyEdgeInput {
-        purpose: |rec|::PURPOSE_PRODUCT,
+    buffers.dep_edges[3u64] = |reconcile|::DependencyEdgeInput {
+        purpose: |reconcile|::PURPOSE_PRODUCT,
         has_explicit_alias: false,
         explicit_alias_id: 0u32,
         resolved_custody_idx: 3u64
     };
 
-    bufs.custodies[0u64] = |rec|::PackageCustodyInput {
+    buffers.custodies[0u64] = |reconcile|::PackageCustodyInput {
         key_id: 50u32,
         package_name_id: 50u32,
-        role: |rec|::ROLE_PACKAGE,
+        role: |reconcile|::ROLE_PACKAGE,
         custody_hash: 500u64,
         edges_start: 0u64,
         edges_len: 2u64
     };
-    bufs.custodies[1u64] = |rec|::PackageCustodyInput {
+    buffers.custodies[1u64] = |reconcile|::PackageCustodyInput {
         key_id: 10u32,
         package_name_id: 10u32,
-        role: |rec|::ROLE_PACKAGE,
+        role: |reconcile|::ROLE_PACKAGE,
         custody_hash: 100u64,
         edges_start: 2u64,
         edges_len: 1u64
     };
-    bufs.custodies[2u64] = |rec|::PackageCustodyInput {
+    buffers.custodies[2u64] = |reconcile|::PackageCustodyInput {
         key_id: 30u32,
         package_name_id: 30u32,
-        role: |rec|::ROLE_PACKAGE,
+        role: |reconcile|::ROLE_PACKAGE,
         custody_hash: 300u64,
         edges_start: 3u64,
         edges_len: 1u64
     };
-    bufs.custodies[3u64] = |rec|::PackageCustodyInput {
+    buffers.custodies[3u64] = |reconcile|::PackageCustodyInput {
         key_id: 20u32,
         package_name_id: 20u32,
-        role: |rec|::ROLE_PACKAGE,
+        role: |reconcile|::ROLE_PACKAGE,
         custody_hash: 200u64,
         edges_start: 0u64,
         edges_len: 0u64
     };
 
-    let diamond_result: |rec|::ReconcileResult = reconcile_bufs(bufs, 4u64, 0u64, 4u64, default_limits());
-    require_true(diamond_result.status == |rec|::RECONCILE_OK && diamond_result.package_count == 4u64 && diamond_result.edge_count == 4u64);
-    require_true(bufs.out_edges[0u64].target_node_index == 1u64 && bufs.out_edges[1u64].target_node_index == 2u64);
-    require_true(bufs.out_edges[2u64].target_node_index == 3u64 && bufs.out_edges[3u64].target_node_index == 3u64);
-    require_true(!has_cycle_bufs(bufs, 4u64, 4u64));
+    let diamond_result: |reconcile|::ReconcileResult = reconcile_bufs(buffers, 4u64, 0u64, 4u64, default_limits());
+    require_true(diamond_result.status == |reconcile|::RECONCILE_OK && diamond_result.package_count == 4u64 && diamond_result.edge_count == 4u64);
+    require_true(buffers.out_edges[0u64].target_node_index == 1u64 && buffers.out_edges[1u64].target_node_index == 2u64);
+    require_true(buffers.out_edges[2u64].target_node_index == 3u64 && buffers.out_edges[3u64].target_node_index == 3u64);
+    require_true(!has_cycle_bufs(buffers, 4u64, 4u64));
 
     // Multiple conflicting packages discovered out of key order (key 30 before key 10):
     // conflict reporting follows sorted package_order and reports key 10 first.
-    bufs.custodies[4u64] = |rec|::PackageCustodyInput {
+    buffers.custodies[4u64] = |reconcile|::PackageCustodyInput {
         key_id: 30u32,
         package_name_id: 31u32,
-        role: |rec|::ROLE_PACKAGE,
+        role: |reconcile|::ROLE_PACKAGE,
         custody_hash: 301u64,
         edges_start: 0u64,
         edges_len: 0u64
     };
-    bufs.custodies[5u64] = |rec|::PackageCustodyInput {
+    buffers.custodies[5u64] = |reconcile|::PackageCustodyInput {
         key_id: 10u32,
         package_name_id: 11u32,
-        role: |rec|::ROLE_PACKAGE,
+        role: |reconcile|::ROLE_PACKAGE,
         custody_hash: 101u64,
         edges_start: 0u64,
         edges_len: 0u64
     };
-    bufs.dep_edges[4u64] = |rec|::DependencyEdgeInput {
-        purpose: |rec|::PURPOSE_BUILD,
+    buffers.dep_edges[4u64] = |reconcile|::DependencyEdgeInput {
+        purpose: |reconcile|::PURPOSE_BUILD,
         has_explicit_alias: false,
         explicit_alias_id: 0u32,
         resolved_custody_idx: 4u64
     };
-    bufs.dep_edges[5u64] = |rec|::DependencyEdgeInput {
-        purpose: |rec|::PURPOSE_BUILD,
+    buffers.dep_edges[5u64] = |reconcile|::DependencyEdgeInput {
+        purpose: |reconcile|::PURPOSE_BUILD,
         has_explicit_alias: false,
         explicit_alias_id: 0u32,
         resolved_custody_idx: 5u64
     };
-    bufs.custodies[3u64].edges_start = 4u64;
-    bufs.custodies[3u64].edges_len = 2u64;
-    let sorted_conflict: |rec|::ReconcileResult = reconcile_bufs(bufs, 6u64, 0u64, 6u64, default_limits());
-    require_true(sorted_conflict.status == |rec|::RECONCILE_ERR_CONFLICTING_CUSTODY && sorted_conflict.conflict_key == 10u32);
+    buffers.custodies[3u64].edges_start = 4u64;
+    buffers.custodies[3u64].edges_len = 2u64;
+    let sorted_conflict: |reconcile|::ReconcileResult = reconcile_bufs(buffers, 6u64, 0u64, 6u64, default_limits());
+    require_true(sorted_conflict.status == |reconcile|::RECONCILE_ERR_CONFLICTING_CUSTODY && sorted_conflict.conflict_key == 10u32);
 
     // Add a back-edge leaf(20) -> left(10) to form a 2-node cycle below root(50).
-    bufs.dep_edges[4u64] = |rec|::DependencyEdgeInput {
-        purpose: |rec|::PURPOSE_PRODUCT,
+    buffers.dep_edges[4u64] = |reconcile|::DependencyEdgeInput {
+        purpose: |reconcile|::PURPOSE_PRODUCT,
         has_explicit_alias: false,
         explicit_alias_id: 0u32,
         resolved_custody_idx: 1u64
     };
-    bufs.custodies[3u64].edges_start = 4u64;
-    bufs.custodies[3u64].edges_len = 1u64;
-    let cycle_result: |rec|::ReconcileResult = reconcile_bufs(bufs, 4u64, 0u64, 5u64, default_limits());
-    require_true(cycle_result.status == |rec|::RECONCILE_ERR_CYCLE);
+    buffers.custodies[3u64].edges_start = 4u64;
+    buffers.custodies[3u64].edges_len = 1u64;
+    let cycle_result: |reconcile|::ReconcileResult = reconcile_bufs(buffers, 4u64, 0u64, 5u64, default_limits());
+    require_true(cycle_result.status == |reconcile|::RECONCILE_ERR_CYCLE);
 
     // Negative: unknown edge purpose fails closed (cannot bypass alias uniqueness).
-    bufs.dep_edges[0u64] = |rec|::DependencyEdgeInput {
+    buffers.dep_edges[0u64] = |reconcile|::DependencyEdgeInput {
         purpose: 99u8,
         has_explicit_alias: false,
         explicit_alias_id: 0u32,
         resolved_custody_idx: 1u64
     };
-    bufs.custodies[0u64].edges_start = 0u64;
-    bufs.custodies[0u64].edges_len = 1u64;
-    bufs.custodies[1u64].edges_start = 0u64;
-    bufs.custodies[1u64].edges_len = 0u64;
-    let bad_purpose: |rec|::ReconcileResult = reconcile_bufs(bufs, 2u64, 0u64, 1u64, default_limits());
-    require_true(bad_purpose.status == |rec|::RECONCILE_ERR_INVALID_ROLE);
+    buffers.custodies[0u64].edges_start = 0u64;
+    buffers.custodies[0u64].edges_len = 1u64;
+    buffers.custodies[1u64].edges_start = 0u64;
+    buffers.custodies[1u64].edges_len = 0u64;
+    let bad_purpose: |reconcile|::ReconcileResult = reconcile_bufs(buffers, 2u64, 0u64, 1u64, default_limits());
+    require_true(bad_purpose.status == |reconcile|::RECONCILE_ERR_INVALID_ROLE);
 
     // Negative: unknown root role fails closed.
-    bufs.dep_edges[0u64].purpose = |rec|::PURPOSE_PRODUCT;
-    bufs.custodies[0u64].role = 99u8;
-    let bad_root_role: |rec|::ReconcileResult = reconcile_bufs(bufs, 2u64, 0u64, 1u64, default_limits());
-    require_true(bad_root_role.status == |rec|::RECONCILE_ERR_INVALID_ROLE);
-    bufs.custodies[0u64].role = |rec|::ROLE_PACKAGE;
+    buffers.dep_edges[0u64].purpose = |reconcile|::PURPOSE_PRODUCT;
+    buffers.custodies[0u64].role = 99u8;
+    let bad_root_role: |reconcile|::ReconcileResult = reconcile_bufs(buffers, 2u64, 0u64, 1u64, default_limits());
+    require_true(bad_root_role.status == |reconcile|::RECONCILE_ERR_INVALID_ROLE);
+    buffers.custodies[0u64].role = |reconcile|::ROLE_PACKAGE;
 
     // Negative: OOB edges_start even with edges_len == 0 fails closed.
-    bufs.custodies[1u64].edges_start = 99u64;
-    bufs.custodies[1u64].edges_len = 0u64;
-    let bad_leaf_start: |rec|::ReconcileResult = reconcile_bufs(bufs, 2u64, 0u64, 1u64, default_limits());
-    require_true(bad_leaf_start.status == |rec|::RECONCILE_ERR_LIMIT_REQUESTS);
+    buffers.custodies[1u64].edges_start = 99u64;
+    buffers.custodies[1u64].edges_len = 0u64;
+    let bad_leaf_start: |reconcile|::ReconcileResult = reconcile_bufs(buffers, 2u64, 0u64, 1u64, default_limits());
+    require_true(bad_leaf_start.status == |reconcile|::RECONCILE_ERR_LIMIT_REQUESTS);
 
     // Negative: closure_has_cycle_csr fails closed (true) on OOB node edge slice or unresolvable target_key.
-    bufs.nodes[0u64] = |rec|::AcceptedNode {
+    buffers.nodes[0u64] = |reconcile|::AcceptedNode {
         key_id: 1u32,
         custody_hash: 1u64,
         depth: 0u64,
@@ -702,7 +708,7 @@ public machine test_sorted_package_order_and_kahn_queue_reconciliation(
         edges_len: 5u64,
         has_conflict: false
     };
-    bufs.nodes[1u64] = |rec|::AcceptedNode {
+    buffers.nodes[1u64] = |reconcile|::AcceptedNode {
         key_id: 2u32,
         custody_hash: 2u64,
         depth: 1u64,
@@ -710,41 +716,41 @@ public machine test_sorted_package_order_and_kahn_queue_reconciliation(
         edges_len: 0u64,
         has_conflict: false
     };
-    bufs.out_edges[0u64] = |rec|::ResolvedEdge {
+    buffers.out_edges[0u64] = |reconcile|::ResolvedEdge {
         requester_key: 1u32,
-        purpose: |rec|::PURPOSE_PRODUCT,
+        purpose: |reconcile|::PURPOSE_PRODUCT,
         dependency_index: 0u64,
         alias_id: 2u32,
         target_key: 2u32,
         target_node_index: 1u64
     };
-    require_true(has_cycle_bufs(bufs, 2u64, 1u64));
+    require_true(has_cycle_bufs(buffers, 2u64, 1u64));
 
-    bufs.nodes[0u64].edges_len = 1u64;
-    bufs.out_edges[0u64].target_key = 999u32;
-    bufs.out_edges[0u64].target_node_index = 99u64;
-    require_true(has_cycle_bufs(bufs, 2u64, 1u64));
+    buffers.nodes[0u64].edges_len = 1u64;
+    buffers.out_edges[0u64].target_key = 999u32;
+    buffers.out_edges[0u64].target_node_index = 99u64;
+    require_true(has_cycle_bufs(buffers, 2u64, 1u64));
 }
 
 machine fill_large_dag_loop(
-    nodes: @mutable [|rec|::AcceptedNode],
-    edges: @mutable [|rec|::ResolvedEdge],
+    nodes: @mutable [|reconcile|::AcceptedNode],
+    edges: @mutable [|reconcile|::ResolvedEdge],
     index: u64,
-    pkg_count: u64
+    package_count: u64
 )
-    requires pkg_count <= nodes.length && pkg_count <= edges.length && pkg_count > 1u64 && pkg_count <= 4294967295u64
-    requires index <= pkg_count
-    terminates by pkg_count - index
+    requires package_count <= nodes.length && package_count <= edges.length && package_count > 1u64 && package_count <= 4294967295u64
+    requires index <= package_count
+    terminates by package_count - index
 {
-    match index >= pkg_count {
+    match index >= package_count {
         true -> {},
         false -> {
-            let has_out: bool8 = index < pkg_count - 1u64;
+            let has_out: bool8 = index < package_count - 1u64;
             let e_len: u64 = match has_out {
                 true -> 1u64,
                 false -> 0u64
             };
-            nodes[index] = |rec|::AcceptedNode {
+            nodes[index] = |reconcile|::AcceptedNode {
                 key_id: (index + 1u64) as u32,
                 custody_hash: index + 1u64,
                 depth: index,
@@ -755,9 +761,9 @@ machine fill_large_dag_loop(
             match has_out {
                 false -> {},
                 true -> {
-                    edges[index] = |rec|::ResolvedEdge {
+                    edges[index] = |reconcile|::ResolvedEdge {
                         requester_key: (index + 1u64) as u32,
-                        purpose: |rec|::PURPOSE_PRODUCT,
+                        purpose: |reconcile|::PURPOSE_PRODUCT,
                         dependency_index: 0u64,
                         alias_id: (index + 2u64) as u32,
                         target_key: (index + 2u64) as u32,
@@ -765,23 +771,23 @@ machine fill_large_dag_loop(
                     };
                 }
             };
-            fill_large_dag_loop(nodes, edges, index + 1u64, pkg_count)
+            fill_large_dag_loop(nodes, edges, index + 1u64, package_count)
         }
     };
 }
 
 // Test 6: Unbounded flat-u32 Kahn cycle detection with caller storage.
 public machine test_unbounded_csr_cycle_detection(
-    bufs: @mutable ReconcileTestBufs
+    buffers: @mutable ReconcileTestBufs
 )
     satisfies DependencyGraphReconcileTests::run
     crashes? Trap
 {
     // Touch fixture buffer cleanly while exercising an independent 40-package / 40-edge graph.
-    require_true(bufs.nodes.length == 66u64);
+    require_true(buffers.nodes.length == 66u64);
 
-    mutable big_nodes: [|rec|::AcceptedNode; 40];
-    mutable big_edges: [|rec|::ResolvedEdge; 40];
+    mutable big_nodes: [|reconcile|::AcceptedNode; 40];
+    mutable big_edges: [|reconcile|::ResolvedEdge; 40];
     fill_large_dag_loop(@mutable big_nodes[..], @mutable big_edges[..], 0u64, 40u64);
 
     mutable indegrees: [u32; 40];
@@ -789,7 +795,7 @@ public machine test_unbounded_csr_cycle_detection(
     mutable queue: [u32; 40];
 
     // 1. 40-package, 39-edge chain is acyclic.
-    require_true(!|rec|::closure_has_cycle_csr(
+    require_true(!|reconcile|::closure_has_cycle_csr(
         @big_nodes[..],
         40u64,
         @big_edges[..],
@@ -800,8 +806,8 @@ public machine test_unbounded_csr_cycle_detection(
     ));
 
     // 2. Stale `target_node_index` falls back to key lookup and still recognizes acyclicity.
-    big_edges[10u64].target_node_index = |rec|::NONE_IDX;
-    require_true(!|rec|::closure_has_cycle_csr(
+    big_edges[10u64].target_node_index = |reconcile|::NONE_IDX;
+    require_true(!|reconcile|::closure_has_cycle_csr(
         @big_nodes[..],
         40u64,
         @big_edges[..],
@@ -814,15 +820,15 @@ public machine test_unbounded_csr_cycle_detection(
     // 3. Adding back-edge 39 -> 0 creates a 40-package cycle -> returns true.
     big_nodes[39u64].edges_start = 39u64;
     big_nodes[39u64].edges_len = 1u64;
-    big_edges[39u64] = |rec|::ResolvedEdge {
+    big_edges[39u64] = |reconcile|::ResolvedEdge {
         requester_key: 40u32,
-        purpose: |rec|::PURPOSE_PRODUCT,
+        purpose: |reconcile|::PURPOSE_PRODUCT,
         dependency_index: 0u64,
         alias_id: 1u32,
         target_key: 1u32,
         target_node_index: 0u64
     };
-    require_true(|rec|::closure_has_cycle_csr(
+    require_true(|reconcile|::closure_has_cycle_csr(
         @big_nodes[..],
         40u64,
         @big_edges[..],
@@ -834,7 +840,7 @@ public machine test_unbounded_csr_cycle_detection(
 
     // 4. Fail-closed negative twins on acyclic graph: undersized scratch, unknown target key, OOB edge slice.
     big_nodes[39u64].edges_len = 0u64;
-    require_true(|rec|::closure_has_cycle_csr(
+    require_true(|reconcile|::closure_has_cycle_csr(
         @big_nodes[..],
         40u64,
         @big_edges[..],
@@ -844,8 +850,8 @@ public machine test_unbounded_csr_cycle_detection(
         @mutable queue[..]
     ));
     big_edges[5u64].target_key = 9999u32;
-    big_edges[5u64].target_node_index = |rec|::NONE_IDX;
-    require_true(|rec|::closure_has_cycle_csr(
+    big_edges[5u64].target_node_index = |reconcile|::NONE_IDX;
+    require_true(|reconcile|::closure_has_cycle_csr(
         @big_nodes[..],
         40u64,
         @big_edges[..],
@@ -858,7 +864,7 @@ public machine test_unbounded_csr_cycle_detection(
     big_edges[5u64].target_node_index = 6u64;
     big_nodes[39u64].edges_start = 39u64;
     big_nodes[39u64].edges_len = 2u64;
-    require_true(|rec|::closure_has_cycle_csr(
+    require_true(|reconcile|::closure_has_cycle_csr(
         @big_nodes[..],
         40u64,
         @big_edges[..],
@@ -871,32 +877,32 @@ public machine test_unbounded_csr_cycle_detection(
 
 // Test 7: Unbounded flat-u32 BFS shortest-path predecessor tree and extraction with caller storage.
 public machine test_unbounded_csr_dependency_paths(
-    bufs: @mutable ReconcileTestBufs
+    buffers: @mutable ReconcileTestBufs
 )
     satisfies DependencyGraphReconcileTests::run
     crashes? Trap
 {
-    require_true(bufs.nodes.length == 66u64);
+    require_true(buffers.nodes.length == 66u64);
 
     // Build a 40-package chain 0 -> 1 -> ... -> 39, plus a shortcut 0 -> 20
     // so the shortest path from root(key=1) to leaf(key=40) takes 1 + 19 = 20 steps
     // instead of 39 steps (and authored order on node 0 is edge 0 -> 1, edge 1 -> 20).
-    mutable big_nodes: [|rec|::AcceptedNode; 40];
-    mutable big_edges: [|rec|::ResolvedEdge; 42];
+    mutable big_nodes: [|reconcile|::AcceptedNode; 40];
+    mutable big_edges: [|reconcile|::ResolvedEdge; 42];
     fill_large_dag_loop(@mutable big_nodes[..], @mutable big_edges[..], 0u64, 40u64);
 
     // Move node 0's edges to [39..41]: edge 39 = 0 -> 1, edge 40 = 0 -> 20.
-    big_edges[39u64] = |rec|::ResolvedEdge {
+    big_edges[39u64] = |reconcile|::ResolvedEdge {
         requester_key: 1u32,
-        purpose: |rec|::PURPOSE_PRODUCT,
+        purpose: |reconcile|::PURPOSE_PRODUCT,
         dependency_index: 0u64,
         alias_id: 2u32,
         target_key: 2u32,
         target_node_index: 1u64
     };
-    big_edges[40u64] = |rec|::ResolvedEdge {
+    big_edges[40u64] = |reconcile|::ResolvedEdge {
         requester_key: 1u32,
-        purpose: |rec|::PURPOSE_BUILD,
+        purpose: |reconcile|::PURPOSE_BUILD,
         dependency_index: 0u64,
         alias_id: 21u32,
         target_key: 21u32,
@@ -905,13 +911,13 @@ public machine test_unbounded_csr_dependency_paths(
     big_nodes[0u64].edges_start = 39u64;
     big_nodes[0u64].edges_len = 2u64;
 
-    mutable preds: [|rec|::CompactPredecessor; 40];
+    mutable preds: [|reconcile|::CompactPredecessor; 40];
     mutable pending: [u32; 40];
     mutable rev_indices: [u32; 40];
-    mutable out_steps: [|rec|::ResolvedEdge; 40];
+    mutable out_steps: [|reconcile|::ResolvedEdge; 40];
 
     // 1. Full BFS across 40 packages finds 20-step shortest path root(1) -> node 20(21) -> ... -> node 39(40).
-    require_true(|rec|::build_dependency_request_paths_csr(
+    require_true(|reconcile|::build_dependency_request_paths_csr(
         @big_nodes[..],
         40u64,
         @big_edges[0u64..41u64],
@@ -921,7 +927,7 @@ public machine test_unbounded_csr_dependency_paths(
         @mutable preds[..],
         @mutable pending[..]
     ));
-    let leaf_path: |rec|::PathExtractResult = |rec|::extract_dependency_path_csr(
+    let leaf_path: |reconcile|::PathExtractResult = |reconcile|::extract_dependency_path_csr(
         @big_nodes[..],
         40u64,
         @big_edges[0u64..41u64],
@@ -937,7 +943,7 @@ public machine test_unbounded_csr_dependency_paths(
     require_true(out_steps[19u64].requester_key == 39u32 && out_steps[19u64].target_key == 40u32);
 
     // 2. Root-to-root extracts 0 steps cleanly.
-    let self_path: |rec|::PathExtractResult = |rec|::extract_dependency_path_at_csr(
+    let self_path: |reconcile|::PathExtractResult = |reconcile|::extract_dependency_path_at_csr(
         40u64,
         @big_edges[0u64..41u64],
         @preds[..],
@@ -950,7 +956,7 @@ public machine test_unbounded_csr_dependency_paths(
 
     // 3. Early stop at key 21 (node 20) stops immediately on discovering node 20;
     // node 20 has its 1-step path, while deeper node 39 was not yet visited.
-    require_true(|rec|::build_dependency_request_paths_csr(
+    require_true(|reconcile|::build_dependency_request_paths_csr(
         @big_nodes[..],
         40u64,
         @big_edges[0u64..41u64],
@@ -960,7 +966,7 @@ public machine test_unbounded_csr_dependency_paths(
         @mutable preds[..],
         @mutable pending[..]
     ));
-    let stopped_path: |rec|::PathExtractResult = |rec|::extract_dependency_path_csr(
+    let stopped_path: |reconcile|::PathExtractResult = |reconcile|::extract_dependency_path_csr(
         @big_nodes[..],
         40u64,
         @big_edges[0u64..41u64],
@@ -971,7 +977,7 @@ public machine test_unbounded_csr_dependency_paths(
         @mutable out_steps[..]
     );
     require_true(stopped_path.found && stopped_path.step_count == 1u64 && out_steps[0u64].target_key == 21u32);
-    let unvisited_path: |rec|::PathExtractResult = |rec|::extract_dependency_path_csr(
+    let unvisited_path: |reconcile|::PathExtractResult = |reconcile|::extract_dependency_path_csr(
         @big_nodes[..],
         40u64,
         @big_edges[0u64..41u64],
@@ -985,7 +991,7 @@ public machine test_unbounded_csr_dependency_paths(
 
     // 4. Fail-closed negative twins: missing root, missing stop key, undersized scratch,
     // unresolved edge target, undersized out_steps, and corrupted predecessor cycle.
-    require_true(!|rec|::build_dependency_request_paths_csr(
+    require_true(!|reconcile|::build_dependency_request_paths_csr(
         @big_nodes[..],
         40u64,
         @big_edges[0u64..41u64],
@@ -995,7 +1001,7 @@ public machine test_unbounded_csr_dependency_paths(
         @mutable preds[..],
         @mutable pending[..]
     ));
-    require_true(!|rec|::build_dependency_request_paths_csr(
+    require_true(!|reconcile|::build_dependency_request_paths_csr(
         @big_nodes[..],
         40u64,
         @big_edges[0u64..41u64],
@@ -1005,7 +1011,7 @@ public machine test_unbounded_csr_dependency_paths(
         @mutable preds[..],
         @mutable pending[..]
     ));
-    require_true(!|rec|::build_dependency_request_paths_csr(
+    require_true(!|reconcile|::build_dependency_request_paths_csr(
         @big_nodes[..],
         40u64,
         @big_edges[0u64..41u64],
@@ -1017,7 +1023,7 @@ public machine test_unbounded_csr_dependency_paths(
     ));
 
     // Undersized out_steps fails closed on 20-step path.
-    require_true(|rec|::build_dependency_request_paths_csr(
+    require_true(|reconcile|::build_dependency_request_paths_csr(
         @big_nodes[..],
         40u64,
         @big_edges[0u64..41u64],
@@ -1027,7 +1033,7 @@ public machine test_unbounded_csr_dependency_paths(
         @mutable preds[..],
         @mutable pending[..]
     ));
-    let short_out: |rec|::PathExtractResult = |rec|::extract_dependency_path_csr(
+    let short_out: |reconcile|::PathExtractResult = |reconcile|::extract_dependency_path_csr(
         @big_nodes[..],
         40u64,
         @big_edges[0u64..41u64],
@@ -1041,8 +1047,8 @@ public machine test_unbounded_csr_dependency_paths(
 
     // Unresolved edge target fails closed in BFS.
     big_edges[20u64].target_key = 9999u32;
-    big_edges[20u64].target_node_index = |rec|::NONE_IDX;
-    require_true(!|rec|::build_dependency_request_paths_csr(
+    big_edges[20u64].target_node_index = |reconcile|::NONE_IDX;
+    require_true(!|reconcile|::build_dependency_request_paths_csr(
         @big_nodes[..],
         40u64,
         @big_edges[0u64..41u64],
@@ -1054,9 +1060,9 @@ public machine test_unbounded_csr_dependency_paths(
     ));
 
     // Corrupted predecessor cycle (node 1 -> node 2 -> node 1) fails closed in extraction.
-    preds[1u64] = |rec|::CompactPredecessor { requester_pos: 2u32, edge_idx: 1u32 };
-    preds[2u64] = |rec|::CompactPredecessor { requester_pos: 1u32, edge_idx: 2u32 };
-    let cyclic_pred: |rec|::PathExtractResult = |rec|::extract_dependency_path_at_csr(
+    preds[1u64] = |reconcile|::CompactPredecessor { requester_pos: 2u32, edge_idx: 1u32 };
+    preds[2u64] = |reconcile|::CompactPredecessor { requester_pos: 1u32, edge_idx: 2u32 };
+    let cyclic_pred: |reconcile|::PathExtractResult = |reconcile|::extract_dependency_path_at_csr(
         40u64,
         @big_edges[0u64..41u64],
         @preds[..],
@@ -1075,12 +1081,12 @@ public machine test_reconcile_long_chain(
     crashes? Trap
 {
     fill(bufs, 0);
-    let limits: |rec|::ClosureLimits = |rec|::ClosureLimits { max_packages: 66, max_dependency_requests: 65, max_depth: 66 };
-    let accepted: |rec|::ReconcileResult = reconcile_bufs(bufs, 66u64, 0u64, 65u64, limits);
-    require_true(accepted.status == |rec|::RECONCILE_OK && accepted.package_count == 66 && accepted.edge_count == 65);
+    let limits: |reconcile|::ClosureLimits = |reconcile|::ClosureLimits { max_packages: 66, max_dependency_requests: 65, max_depth: 66 };
+    let accepted: |reconcile|::ReconcileResult = reconcile_bufs(bufs, 66u64, 0u64, 65u64, limits);
+    require_true(accepted.status == |reconcile|::RECONCILE_OK && accepted.package_count == 66 && accepted.edge_count == 65);
     require_true(bufs.out_edges[64].requester_key == 65 && bufs.out_edges[64].target_key == 66);
-    let refused: |rec|::ReconcileResult = reconcile_bufs(bufs, 66u64, 0u64, 65u64, default_limits());
-    require_true(refused.status == |rec|::RECONCILE_ERR_LIMIT_PACKAGES);
+    let refused: |reconcile|::ReconcileResult = reconcile_bufs(bufs, 66u64, 0u64, 65u64, default_limits());
+    require_true(refused.status == |reconcile|::RECONCILE_ERR_LIMIT_PACKAGES);
 
     machine fill(
         bufs: @mutable ReconcileTestBufs,
@@ -1090,10 +1096,10 @@ public machine test_reconcile_long_chain(
         terminates by 65 - index
     {
         let key: u32 = (index + 1) as u32;
-        bufs.custodies[index] = |rec|::PackageCustodyInput {
+        bufs.custodies[index] = |reconcile|::PackageCustodyInput {
             key_id: key,
             package_name_id: key,
-            role: |rec|::ROLE_PACKAGE,
+            role: |reconcile|::ROLE_PACKAGE,
             custody_hash: index,
             edges_start: index,
             edges_len: 0
@@ -1101,8 +1107,8 @@ public machine test_reconcile_long_chain(
         match index < 65 {
             true -> {
                 bufs.custodies[index].edges_len = 1;
-                bufs.dep_edges[index] = |rec|::DependencyEdgeInput {
-                    purpose: |rec|::PURPOSE_PRODUCT,
+                bufs.dep_edges[index] = |reconcile|::DependencyEdgeInput {
+                    purpose: |reconcile|::PURPOSE_PRODUCT,
                     has_explicit_alias: false,
                     explicit_alias_id: 0,
                     resolved_custody_idx: index + 1
@@ -1115,16 +1121,16 @@ public machine test_reconcile_long_chain(
 }
 
 public machine test_reconcile_unbounded_slices(
-    bufs: @mutable ReconcileTestBufs
+    buffers: @mutable ReconcileTestBufs
 )
     satisfies DependencyGraphReconcileTests::run
     crashes? Trap
 {
     // Exercise 2100 packages (> MAX_RECONCILED_PACKAGES = 2048) via caller-owned slices.
-    mutable custodies: [|rec|::PackageCustodyInput; 2101];
-    mutable dep_edges: [|rec|::DependencyEdgeInput; 2101];
-    mutable nodes: [|rec|::AcceptedNode; 2100];
-    mutable out_edges: [|rec|::ResolvedEdge; 2101];
+    mutable custodies: [|reconcile|::PackageCustodyInput; 2101];
+    mutable dep_edges: [|reconcile|::DependencyEdgeInput; 2101];
+    mutable nodes: [|reconcile|::AcceptedNode; 2100];
+    mutable out_edges: [|reconcile|::ResolvedEdge; 2101];
     mutable package_order: [u64; 2100];
     mutable node_custody_index: [u64; 2100];
     mutable queue: [u64; 2100];
@@ -1133,14 +1139,14 @@ public machine test_reconcile_unbounded_slices(
     mutable zero_indegree_queue: [u32; 2100];
 
     fill_custodies(@mutable custodies[..], @mutable dep_edges[..], 0u64);
-    let large_limits: |rec|::ClosureLimits = |rec|::ClosureLimits {
+    let large_limits: |reconcile|::ClosureLimits = |reconcile|::ClosureLimits {
         max_packages: 2100u64,
         max_dependency_requests: 2101u64,
         max_depth: 2100u64
     };
 
     // 1. Valid 2100-package chain succeeds beyond legacy 2048 cap.
-    let ok_result: |rec|::ReconcileResult = |rec|::reconcile_source_closure_slices(
+    let ok_result: |reconcile|::ReconcileResult = |reconcile|::reconcile_source_closure_slices(
         @custodies[0u64..2100u64],
         0u64,
         @dep_edges[0u64..2099u64],
@@ -1154,12 +1160,12 @@ public machine test_reconcile_unbounded_slices(
         @mutable edge_target_indices[..],
         @mutable zero_indegree_queue[..]
     );
-    require_true(ok_result.status == |rec|::RECONCILE_OK && ok_result.package_count == 2100u64 && ok_result.edge_count == 2099u64);
+    require_true(ok_result.status == |reconcile|::RECONCILE_OK && ok_result.package_count == 2100u64 && ok_result.edge_count == 2099u64);
     require_true(nodes[2099u64].key_id == 2100u32 && nodes[2099u64].depth == 2099u64);
     require_true(out_edges[2098u64].requester_key == 2099u32 && out_edges[2098u64].target_key == 2100u32);
 
     // 2. Undersized caller node slice fails closed with RECONCILE_ERR_LIMIT_PACKAGES.
-    let small_result: |rec|::ReconcileResult = |rec|::reconcile_source_closure_slices(
+    let small_result: |reconcile|::ReconcileResult = |reconcile|::reconcile_source_closure_slices(
         @custodies[0u64..2100u64],
         0u64,
         @dep_edges[0u64..2099u64],
@@ -1173,26 +1179,26 @@ public machine test_reconcile_unbounded_slices(
         @mutable edge_target_indices[..],
         @mutable zero_indegree_queue[..]
     );
-    require_true(small_result.status == |rec|::RECONCILE_ERR_LIMIT_PACKAGES);
+    require_true(small_result.status == |reconcile|::RECONCILE_ERR_LIMIT_PACKAGES);
 
     // 3. Conflicting custody at package 2100 is reported cleanly.
-    custodies[2100u64] = |rec|::PackageCustodyInput {
+    custodies[2100u64] = |reconcile|::PackageCustodyInput {
         key_id: 2100u32,
         package_name_id: 2100u32,
-        role: |rec|::ROLE_PACKAGE,
+        role: |reconcile|::ROLE_PACKAGE,
         custody_hash: 999999u64,
         edges_start: 0u64,
         edges_len: 0u64
     };
-    dep_edges[2099u64] = |rec|::DependencyEdgeInput {
-        purpose: |rec|::PURPOSE_BUILD,
+    dep_edges[2099u64] = |reconcile|::DependencyEdgeInput {
+        purpose: |reconcile|::PURPOSE_BUILD,
         has_explicit_alias: true,
         explicit_alias_id: 9000u32,
         resolved_custody_idx: 2100u64
     };
     custodies[2098u64].edges_start = 2098u64;
     custodies[2098u64].edges_len = 2u64;
-    let conflict_result: |rec|::ReconcileResult = |rec|::reconcile_source_closure_slices(
+    let conflict_result: |reconcile|::ReconcileResult = |reconcile|::reconcile_source_closure_slices(
         @custodies[0u64..2101u64],
         0u64,
         @dep_edges[0u64..2100u64],
@@ -1206,19 +1212,19 @@ public machine test_reconcile_unbounded_slices(
         @mutable edge_target_indices[..],
         @mutable zero_indegree_queue[..]
     );
-    require_true(conflict_result.status == |rec|::RECONCILE_ERR_CONFLICTING_CUSTODY && conflict_result.conflict_key == 2100u32);
+    require_true(conflict_result.status == |reconcile|::RECONCILE_ERR_CONFLICTING_CUSTODY && conflict_result.conflict_key == 2100u32);
 
     // 4. Closing a 2100-package cycle (2100 -> 1) is detected via unbounded Kahn CSR.
     custodies[2098u64].edges_len = 1u64;
-    dep_edges[2099u64] = |rec|::DependencyEdgeInput {
-        purpose: |rec|::PURPOSE_PRODUCT,
+    dep_edges[2099u64] = |reconcile|::DependencyEdgeInput {
+        purpose: |reconcile|::PURPOSE_PRODUCT,
         has_explicit_alias: false,
         explicit_alias_id: 0u32,
         resolved_custody_idx: 0u64
     };
     custodies[2099u64].edges_start = 2099u64;
     custodies[2099u64].edges_len = 1u64;
-    let cycle_result: |rec|::ReconcileResult = |rec|::reconcile_source_closure_slices(
+    let cycle_result: |reconcile|::ReconcileResult = |reconcile|::reconcile_source_closure_slices(
         @custodies[0u64..2100u64],
         0u64,
         @dep_edges[0u64..2100u64],
@@ -1232,12 +1238,12 @@ public machine test_reconcile_unbounded_slices(
         @mutable edge_target_indices[..],
         @mutable zero_indegree_queue[..]
     );
-    require_true(cycle_result.status == |rec|::RECONCILE_ERR_CYCLE && cycle_result.package_count == 2100u64 && cycle_result.edge_count == 2100u64);
-    require_true(bufs.nodes.length == 66u64);
+    require_true(cycle_result.status == |reconcile|::RECONCILE_ERR_CYCLE && cycle_result.package_count == 2100u64 && cycle_result.edge_count == 2100u64);
+    require_true(buffers.nodes.length == 66u64);
 
     machine fill_custodies(
-        custodies: @mutable [|rec|::PackageCustodyInput],
-        dep_edges: @mutable [|rec|::DependencyEdgeInput],
+        custodies: @mutable [|reconcile|::PackageCustodyInput],
+        dep_edges: @mutable [|reconcile|::DependencyEdgeInput],
         package_index: u64
     )
         requires custodies.length >= 2100u64 && dep_edges.length >= 2100u64 && package_index <= 2100u64
@@ -1248,10 +1254,10 @@ public machine test_reconcile_unbounded_slices(
             true -> {
                 let key: u32 = (package_index + 1u64) as u32;
                 let has_next: bool8 = package_index < 2099u64;
-                custodies[package_index] = |rec|::PackageCustodyInput {
+                custodies[package_index] = |reconcile|::PackageCustodyInput {
                     key_id: key,
                     package_name_id: key,
-                    role: |rec|::ROLE_PACKAGE,
+                    role: |reconcile|::ROLE_PACKAGE,
                     custody_hash: package_index,
                     edges_start: package_index,
                     edges_len: match has_next {
@@ -1261,8 +1267,8 @@ public machine test_reconcile_unbounded_slices(
                 };
                 match has_next {
                     true -> {
-                        dep_edges[package_index] = |rec|::DependencyEdgeInput {
-                            purpose: |rec|::PURPOSE_PRODUCT,
+                        dep_edges[package_index] = |reconcile|::DependencyEdgeInput {
+                            purpose: |reconcile|::PURPOSE_PRODUCT,
                             has_explicit_alias: false,
                             explicit_alias_id: 0u32,
                             resolved_custody_idx: package_index + 1u64
@@ -1277,7 +1283,7 @@ public machine test_reconcile_unbounded_slices(
 }
 
 public machine test_shared_edge_slice_cycle_detection_and_path_fail_closed(
-    bufs: @mutable ReconcileTestBufs
+    buffers: @mutable ReconcileTestBufs
 )
     satisfies DependencyGraphReconcileTests::run
     crashes? Trap
@@ -1285,7 +1291,7 @@ public machine test_shared_edge_slice_cycle_detection_and_path_fail_closed(
     // 1. Shared edge slice hiding a cycle: node 0 -> 2 and node 1 -> 2 share edges[0],
     //    while node 2 -> 1 via edges[1]. Both `closure_has_cycle` and `closure_has_cycle_csr`
     //    must count indegrees per node (indegrees[2] == 2) and detect the 1 <-> 2 cycle!
-    bufs.nodes[0u64] = |rec|::AcceptedNode {
+    buffers.nodes[0u64] = |reconcile|::AcceptedNode {
         key_id: 1u32,
         custody_hash: 1u64,
         depth: 0u64,
@@ -1293,7 +1299,7 @@ public machine test_shared_edge_slice_cycle_detection_and_path_fail_closed(
         edges_len: 1u64,
         has_conflict: false
     };
-    bufs.nodes[1u64] = |rec|::AcceptedNode {
+    buffers.nodes[1u64] = |reconcile|::AcceptedNode {
         key_id: 2u32,
         custody_hash: 2u64,
         depth: 1u64,
@@ -1301,7 +1307,7 @@ public machine test_shared_edge_slice_cycle_detection_and_path_fail_closed(
         edges_len: 1u64,
         has_conflict: false
     };
-    bufs.nodes[2u64] = |rec|::AcceptedNode {
+    buffers.nodes[2u64] = |reconcile|::AcceptedNode {
         key_id: 3u32,
         custody_hash: 3u64,
         depth: 1u64,
@@ -1309,17 +1315,17 @@ public machine test_shared_edge_slice_cycle_detection_and_path_fail_closed(
         edges_len: 1u64,
         has_conflict: false
     };
-    bufs.out_edges[0u64] = |rec|::ResolvedEdge {
+    buffers.out_edges[0u64] = |reconcile|::ResolvedEdge {
         requester_key: 1u32,
-        purpose: |rec|::PURPOSE_PRODUCT,
+        purpose: |reconcile|::PURPOSE_PRODUCT,
         dependency_index: 0u64,
         alias_id: 3u32,
         target_key: 3u32,
         target_node_index: 2u64
     };
-    bufs.out_edges[1u64] = |rec|::ResolvedEdge {
+    buffers.out_edges[1u64] = |reconcile|::ResolvedEdge {
         requester_key: 3u32,
-        purpose: |rec|::PURPOSE_PRODUCT,
+        purpose: |reconcile|::PURPOSE_PRODUCT,
         dependency_index: 0u64,
         alias_id: 2u32,
         target_key: 2u32,
@@ -1328,10 +1334,10 @@ public machine test_shared_edge_slice_cycle_detection_and_path_fail_closed(
     mutable indegrees: [u32; 4];
     mutable targets: [u32; 4];
     mutable queue: [u32; 4];
-    require_true(|rec|::closure_has_cycle_csr(
-        @bufs.nodes[..],
+    require_true(|reconcile|::closure_has_cycle_csr(
+        @buffers.nodes[..],
         3u64,
-        @bufs.out_edges[0u64..2u64],
+        @buffers.out_edges[0u64..2u64],
         2u64,
         @mutable indegrees[..],
         @mutable targets[..],
@@ -1340,11 +1346,11 @@ public machine test_shared_edge_slice_cycle_detection_and_path_fail_closed(
 
     // 2. Shared edge slice on an acyclic DAG (0 -> 2, 1 -> 2 sharing edges[0], and 2 is a leaf)
     //    must still report acyclic (`false`) even with an unreferenced valid edge in edges[1].
-    bufs.nodes[2u64].edges_len = 0u64;
-    require_true(!|rec|::closure_has_cycle_csr(
-        @bufs.nodes[..],
+    buffers.nodes[2u64].edges_len = 0u64;
+    require_true(!|reconcile|::closure_has_cycle_csr(
+        @buffers.nodes[..],
         3u64,
-        @bufs.out_edges[0u64..2u64],
+        @buffers.out_edges[0u64..2u64],
         2u64,
         @mutable indegrees[..],
         @mutable targets[..],
@@ -1352,43 +1358,43 @@ public machine test_shared_edge_slice_cycle_detection_and_path_fail_closed(
     ));
 
     // 3. `build_dependency_request_paths_csr` fails closed on missing stop key, OOB edge slice, and unresolved target.
-    require_true(build_paths_bufs(bufs, 3u64, 2u64, 1u32, true, 3u32));
-    require_true(!build_paths_bufs(bufs, 3u64, 2u64, 1u32, true, 999u32));
+    require_true(build_paths_bufs(buffers, 3u64, 2u64, 1u32, true, 3u32));
+    require_true(!build_paths_bufs(buffers, 3u64, 2u64, 1u32, true, 999u32));
 
-    bufs.nodes[0u64].edges_len = 9u64;
-    require_true(!build_paths_bufs(bufs, 3u64, 2u64, 1u32, false, 0u32));
+    buffers.nodes[0u64].edges_len = 9u64;
+    require_true(!build_paths_bufs(buffers, 3u64, 2u64, 1u32, false, 0u32));
 
-    bufs.nodes[0u64].edges_len = 1u64;
-    bufs.out_edges[0u64].target_key = 999u32;
-    bufs.out_edges[0u64].target_node_index = |rec|::NONE_IDX;
-    require_true(!build_paths_bufs(bufs, 3u64, 2u64, 1u32, false, 0u32));
+    buffers.nodes[0u64].edges_len = 1u64;
+    buffers.out_edges[0u64].target_key = 999u32;
+    buffers.out_edges[0u64].target_node_index = |reconcile|::NONE_IDX;
+    require_true(!build_paths_bufs(buffers, 3u64, 2u64, 1u32, false, 0u32));
 }
 
 public machine test_dependency_path_extraction_bounds_and_atomic_output(
-    bufs: @mutable ReconcileTestBufs
+    buffers: @mutable ReconcileTestBufs
 )
     satisfies DependencyGraphReconcileTests::run
     crashes? Trap
 {
-    let sentinel: |rec|::ResolvedEdge = |rec|::ResolvedEdge {
+    let sentinel: |reconcile|::ResolvedEdge = |reconcile|::ResolvedEdge {
         requester_key: 777u32,
-        purpose: |rec|::PURPOSE_BUILD,
+        purpose: |reconcile|::PURPOSE_BUILD,
         dependency_index: 99u64,
         alias_id: 888u32,
         target_key: 999u32,
         target_node_index: 55u64
     };
-    bufs.out_edges[0u64] = |rec|::ResolvedEdge {
+    buffers.out_edges[0u64] = |reconcile|::ResolvedEdge {
         requester_key: 1u32,
-        purpose: |rec|::PURPOSE_PRODUCT,
+        purpose: |reconcile|::PURPOSE_PRODUCT,
         dependency_index: 0u64,
         alias_id: 2u32,
         target_key: 2u32,
         target_node_index: 1u64
     };
-    bufs.out_edges[1u64] = |rec|::ResolvedEdge {
+    buffers.out_edges[1u64] = |reconcile|::ResolvedEdge {
         requester_key: 2u32,
-        purpose: |rec|::PURPOSE_PRODUCT,
+        purpose: |reconcile|::PURPOSE_PRODUCT,
         dependency_index: 0u64,
         alias_id: 3u32,
         target_key: 3u32,
@@ -1396,47 +1402,47 @@ public machine test_dependency_path_extraction_bounds_and_atomic_output(
     };
 
     // 1. Valid 2-step chain 0 -> 1 -> 2 succeeds.
-    bufs.preds[0u64] = |rec|::CompactPredecessor {
-        requester_pos: |rec|::NO_PREDECESSOR_U32,
-        edge_idx: |rec|::NO_PREDECESSOR_U32
+    buffers.preds[0u64] = |reconcile|::CompactPredecessor {
+        requester_pos: |reconcile|::NO_PREDECESSOR_U32,
+        edge_idx: |reconcile|::NO_PREDECESSOR_U32
     };
-    bufs.preds[1u64] = |rec|::CompactPredecessor { requester_pos: 0u32, edge_idx: 0u32 };
-    bufs.preds[2u64] = |rec|::CompactPredecessor { requester_pos: 1u32, edge_idx: 1u32 };
-    let ok_path: |rec|::PathExtractResult = extract_path_at_bufs(bufs, 3u64, 2u64, 0u64, 2u64);
+    buffers.preds[1u64] = |reconcile|::CompactPredecessor { requester_pos: 0u32, edge_idx: 0u32 };
+    buffers.preds[2u64] = |reconcile|::CompactPredecessor { requester_pos: 1u32, edge_idx: 1u32 };
+    let ok_path: |reconcile|::PathExtractResult = extract_path_at_bufs(buffers, 3u64, 2u64, 0u64, 2u64);
     require_true(ok_path.found && ok_path.step_count == 2u64);
-    require_true(bufs.path_steps[0u64].target_key == 2u32 && bufs.path_steps[1u64].target_key == 3u32);
+    require_true(buffers.path_steps[0u64].target_key == 2u32 && buffers.path_steps[1u64].target_key == 3u32);
 
     // 2. Corrupt requester_pos >= pkg_count must NOT walk into stale slots beyond pkg_count.
-    bufs.path_steps[0u64] = sentinel;
-    bufs.path_steps[1u64] = sentinel;
-    bufs.preds[5u64] = |rec|::CompactPredecessor { requester_pos: 0u32, edge_idx: 0u32 };
-    bufs.preds[2u64] = |rec|::CompactPredecessor { requester_pos: 5u32, edge_idx: 1u32 };
-    let stale_slot: |rec|::PathExtractResult = extract_path_at_bufs(bufs, 3u64, 2u64, 0u64, 2u64);
+    buffers.path_steps[0u64] = sentinel;
+    buffers.path_steps[1u64] = sentinel;
+    buffers.preds[5u64] = |reconcile|::CompactPredecessor { requester_pos: 0u32, edge_idx: 0u32 };
+    buffers.preds[2u64] = |reconcile|::CompactPredecessor { requester_pos: 5u32, edge_idx: 1u32 };
+    let stale_slot: |reconcile|::PathExtractResult = extract_path_at_bufs(buffers, 3u64, 2u64, 0u64, 2u64);
     require_true(!stale_slot.found && stale_slot.step_count == 0u64);
-    require_true(bufs.path_steps[0u64].requester_key == 777u32 && bufs.path_steps[1u64].requester_key == 777u32);
+    require_true(buffers.path_steps[0u64].requester_key == 777u32 && buffers.path_steps[1u64].requester_key == 777u32);
 
     // 3. Out-of-bounds edge_idx on step 2 (with valid step 1 edge_idx) fails atomically without mutating path_steps[0].
-    bufs.preds[1u64] = |rec|::CompactPredecessor { requester_pos: 0u32, edge_idx: 0u32 };
-    bufs.preds[2u64] = |rec|::CompactPredecessor { requester_pos: 1u32, edge_idx: 9u32 };
-    let bad_edge: |rec|::PathExtractResult = extract_path_at_bufs(bufs, 3u64, 2u64, 0u64, 2u64);
+    buffers.preds[1u64] = |reconcile|::CompactPredecessor { requester_pos: 0u32, edge_idx: 0u32 };
+    buffers.preds[2u64] = |reconcile|::CompactPredecessor { requester_pos: 1u32, edge_idx: 9u32 };
+    let bad_edge: |reconcile|::PathExtractResult = extract_path_at_bufs(buffers, 3u64, 2u64, 0u64, 2u64);
     require_true(!bad_edge.found && bad_edge.step_count == 0u64);
-    require_true(bufs.path_steps[0u64].requester_key == 777u32 && bufs.path_steps[1u64].requester_key == 777u32);
+    require_true(buffers.path_steps[0u64].requester_key == 777u32 && buffers.path_steps[1u64].requester_key == 777u32);
 
     // 4. CSR extractor also validates edge_idx before mutating out_steps.
-    mutable compact_preds: [|rec|::CompactPredecessor; 4] = [
-        |rec|::CompactPredecessor {
-            requester_pos: |rec|::NO_PREDECESSOR_U32,
-            edge_idx: |rec|::NO_PREDECESSOR_U32
+    mutable compact_preds: [|reconcile|::CompactPredecessor; 4] = [
+        |reconcile|::CompactPredecessor {
+            requester_pos: |reconcile|::NO_PREDECESSOR_U32,
+            edge_idx: |reconcile|::NO_PREDECESSOR_U32
         },
-        |rec|::CompactPredecessor { requester_pos: 0u32, edge_idx: 0u32 },
-        |rec|::CompactPredecessor { requester_pos: 1u32, edge_idx: 9u32 },
-        |rec|::CompactPredecessor { requester_pos: 0u32, edge_idx: 0u32 }
+        |reconcile|::CompactPredecessor { requester_pos: 0u32, edge_idx: 0u32 },
+        |reconcile|::CompactPredecessor { requester_pos: 1u32, edge_idx: 9u32 },
+        |reconcile|::CompactPredecessor { requester_pos: 0u32, edge_idx: 0u32 }
     ];
     mutable rev_u32: [u32; 4];
-    mutable csr_steps: [|rec|::ResolvedEdge; 4] = [sentinel, sentinel, sentinel, sentinel];
-    let bad_edge_csr: |rec|::PathExtractResult = |rec|::extract_dependency_path_at_csr(
+    mutable csr_steps: [|reconcile|::ResolvedEdge; 4] = [sentinel, sentinel, sentinel, sentinel];
+    let bad_edge_csr: |reconcile|::PathExtractResult = |reconcile|::extract_dependency_path_at_csr(
         3u64,
-        @bufs.out_edges[0u64..2u64],
+        @buffers.out_edges[0u64..2u64],
         @compact_preds[..],
         0u64,
         2u64,
@@ -1448,9 +1454,9 @@ public machine test_dependency_path_extraction_bounds_and_atomic_output(
 
     // Repair step 2 edge_idx -> CSR extractor succeeds cleanly.
     compact_preds[2u64].edge_idx = 1u32;
-    let ok_csr: |rec|::PathExtractResult = |rec|::extract_dependency_path_at_csr(
+    let ok_csr: |reconcile|::PathExtractResult = |reconcile|::extract_dependency_path_at_csr(
         3u64,
-        @bufs.out_edges[0u64..2u64],
+        @buffers.out_edges[0u64..2u64],
         @compact_preds[..],
         0u64,
         2u64,

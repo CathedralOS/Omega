@@ -112,17 +112,17 @@ machine contains_u64_sorted(
                     match needle == first {
                         true -> true,
                         false -> {
-                            let last_idx: u64 = byte_length - 1u64;
-                            let last: u64 = sorted[last_idx];
+                            let last_index: u64 = byte_length - 1u64;
+                            let last: u64 = sorted[last_index];
                             match needle > last {
                                 true -> false,
                                 false ->
                                     match needle == last {
                                         true -> true,
                                         false ->
-                                            match last_idx <= 1u64 {
+                                            match last_index <= 1u64 {
                                                 true -> false,
-                                                false -> bsearch(sorted, byte_length, needle, 1u64, last_idx)
+                                                false -> bsearch(sorted, byte_length, needle, 1u64, last_index)
                                             }
                                     }
                             }
@@ -346,17 +346,17 @@ machine contains_sealed_coord_sorted(
                     match sealed_coord_eq(needle, first) {
                         true -> true,
                         false -> {
-                            let last_idx: u64 = byte_length - 1u64;
-                            let last: SealedOperationCoord = sorted[last_idx];
+                            let last_index: u64 = byte_length - 1u64;
+                            let last: SealedOperationCoord = sorted[last_index];
                             match sealed_coord_lt(last, needle) {
                                 true -> false,
                                 false ->
                                     match sealed_coord_eq(needle, last) {
                                         true -> true,
                                         false ->
-                                            match last_idx <= 1u64 {
+                                            match last_index <= 1u64 {
                                                 true -> false,
-                                                false -> bsearch(sorted, byte_length, needle, 1u64, last_idx)
+                                                false -> bsearch(sorted, byte_length, needle, 1u64, last_index)
                                             }
                                     }
                             }
@@ -930,7 +930,7 @@ public machine validate_pending_conditions_and_ranges_with_seals(
 // 1:1 with `validate_operator_association`: fast-path skips operations scan when `demands` is empty,
 // and uses binary search on `demands` when sorted by `op_id`.
 public machine validate_operator_association(
-    has_operator_decl: bool8,
+    has_operator_declaration: bool8,
     owner_matches: bool8,
     overload_matches: bool8,
     boundary_id: u64,
@@ -938,7 +938,7 @@ public machine validate_operator_association(
     ops: @[BoundaryCallOpSpec],
     sorted_demands: @[BoundaryDemandSpec]
 ) -> u32 {
-    let outcome: u32 = match !has_operator_decl || !owner_matches || !overload_matches {
+    let outcome: u32 = match !has_operator_declaration || !owner_matches || !overload_matches {
         true -> ERR_OPERATOR_DECL,
         false ->
             match sorted_demands.length == 0u64 {
@@ -964,17 +964,17 @@ public machine validate_operator_association(
                         match op_id == first {
                             true -> 0u64,
                             false -> {
-                                let last_idx: u64 = demands.length - 1u64;
-                                let last: u64 = demands[last_idx].op_id;
+                                let last_index: u64 = demands.length - 1u64;
+                                let last: u64 = demands[last_index].op_id;
                                 match op_id > last {
                                     true -> demands.length,
                                     false ->
                                         match op_id == last {
-                                            true -> last_idx,
+                                            true -> last_index,
                                             false ->
-                                                match last_idx <= 1u64 {
+                                                match last_index <= 1u64 {
                                                     true -> demands.length,
-                                                    false -> bsearch(demands, op_id, 1u64, last_idx)
+                                                    false -> bsearch(demands, op_id, 1u64, last_index)
                                                 }
                                         }
                                 }

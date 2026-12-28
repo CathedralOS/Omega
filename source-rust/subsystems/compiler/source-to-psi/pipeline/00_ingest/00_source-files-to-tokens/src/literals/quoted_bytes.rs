@@ -24,9 +24,9 @@ impl ByteScanner<'_> {
     pub(crate) fn scan_quoted(
         &mut self,
         start: usize,
-        out: &mut Vec<u8>,
+        output_bytes: &mut Vec<u8>,
     ) -> Result<Span, LexError> {
-        self.scan_quoted_into(start, |bytes| out.extend_from_slice(bytes))
+        self.scan_quoted_into(start, |bytes| output_bytes.extend_from_slice(bytes))
     }
 
     /// Bitmask and offset indexing need the same spans and refusals, but no payload.

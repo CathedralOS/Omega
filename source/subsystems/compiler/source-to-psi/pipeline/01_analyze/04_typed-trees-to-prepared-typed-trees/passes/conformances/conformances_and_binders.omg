@@ -5,7 +5,7 @@
 // {applied_conformances.rs, callable_binder.rs, requirements.rs, provider_methods.rs}` 1:1.
 
 use domains/integer_families.omg as ifam;
-use domains/quotients_and_propositions.omg as qp;
+use domains/quotients_and_propositions.omg;
 
 public const BINDER_OK: u8 = 0u8;
 public const BINDER_UNSERVED_FULL_INTERFACE: u8 = 1u8;
@@ -118,11 +118,11 @@ public machine check_callback_binder(
 // closed applications are deduplicated in `conf_table` and substituted with `TY_NAMED(closed_symbol)`.
 // Mirrors `applied_conformances.rs::close_declared_applications` + `close_type_reference` 1:1.
 public machine close_declared_conformance_apps(
-    conf_templates: @[|qp|::GenericTemplate],
+    conf_templates: @[|quotients_and_propositions|::GenericTemplate],
     type_refs: @mutable [|ifam|::TypeRefNode],
     arg_pool: @[u32],
     roots: @[u32],
-    conf_table: @mutable [|qp|::GeneratedSpecEntry],
+    conf_table: @mutable [|quotients_and_propositions|::GeneratedSpecEntry],
     conf_len: u64,
     next_gen_sym: u32
 ) -> ConformanceAppCloseResult
@@ -132,12 +132,12 @@ public machine close_declared_conformance_apps(
     walk(conf_templates, type_refs, arg_pool, roots, 0u64, conf_table, conf_len, next_gen_sym, 0u32, 0u32)
 
     machine walk(
-        conf_templates: @[|qp|::GenericTemplate],
+        conf_templates: @[|quotients_and_propositions|::GenericTemplate],
         type_refs: @mutable [|ifam|::TypeRefNode],
         arg_pool: @[u32],
         roots: @[u32],
         index: u64,
-        conf_table: @mutable [|qp|::GeneratedSpecEntry],
+        conf_table: @mutable [|quotients_and_propositions|::GeneratedSpecEntry],
         conf_len: u64,
         gen_sym: u32,
         closed_cnt: u32,
@@ -149,15 +149,15 @@ public machine close_declared_conformance_apps(
     {
         let outcome: ConformanceAppCloseResult = match index < roots.length {
             true -> {
-                let occ: u64 = roots[index] as u64;
-                match occ >= type_refs.length {
+                let occurrence: u64 = roots[index] as u64;
+                match occurrence >= type_refs.length {
                     true -> walk(conf_templates, type_refs, arg_pool, roots, index + 1u64, conf_table, conf_len, gen_sym, closed_cnt, open_cnt),
                     _ -> {
-                        let node: |ifam|::TypeRefNode = type_refs[occ];
+                        let node: |ifam|::TypeRefNode = type_refs[occurrence];
                         match node.tag != |ifam|::TY_GENERIC || node.lifetime_len != 0u32 || node.arg_len == 0u32 {
                             true -> walk(conf_templates, type_refs, arg_pool, roots, index + 1u64, conf_table, conf_len, gen_sym, closed_cnt, open_cnt),
                             _ -> {
-                                let sel: |qp|::SelectSpecResult = |qp|::select_specialization_instance(
+                                let selection: |quotients_and_propositions|::SelectSpecResult = |quotients_and_propositions|::select_specialization_instance(
                                     conf_templates,
                                     @type_refs[..],
                                     arg_pool,
@@ -169,11 +169,11 @@ public machine close_declared_conformance_apps(
                                     conf_len,
                                     gen_sym
                                 );
-                                match sel.status == |qp|::SPEC_OK {
+                                match selection.status == |quotients_and_propositions|::SPEC_OK {
                                     true -> {
-                                        type_refs[occ] = |ifam|::TypeRefNode {
+                                        type_refs[occurrence] = |ifam|::TypeRefNode {
                                             tag: |ifam|::TY_NAMED,
-                                            symbol: sel.instance,
+                                            symbol: selection.instance,
                                             arg_start: 0u32,
                                             arg_len: 0u32,
                                             lifetime_len: 0u32,
@@ -192,8 +192,8 @@ public machine close_declared_conformance_apps(
                                             roots,
                                             index + 1u64,
                                             conf_table,
-                                            sel.next_table_len,
-                                            sel.next_gen_sym,
+                                            selection.next_table_len,
+                                            selection.next_gen_sym,
                                             nc,
                                             open_cnt
                                         )
@@ -210,8 +210,8 @@ public machine close_declared_conformance_apps(
                                             roots,
                                             index + 1u64,
                                             conf_table,
-                                            sel.next_table_len,
-                                            sel.next_gen_sym,
+                                            selection.next_table_len,
+                                            selection.next_gen_sym,
                                             closed_cnt,
                                             no
                                         )
@@ -335,7 +335,7 @@ public machine check_requirement_value_binding(
     {
         let outcome: bool8 = match index < kinds.length {
             true ->
-                match kinds[index] == |qp|::PARAM_KIND_CONST || kinds[index] == |qp|::PARAM_KIND_VALUE {
+                match kinds[index] == |quotients_and_propositions|::PARAM_KIND_CONST || kinds[index] == |quotients_and_propositions|::PARAM_KIND_VALUE {
                     true -> all_const_or_value(kinds, index + 1u64),
                     _ -> false
                 },
@@ -369,18 +369,18 @@ public machine find_provider_method_range(
         let outcome: u64 = match lo == hi {
             true -> lo,
             false -> {
-                let mid: u64 = lo + (hi - lo) / 2u64;
-                match rows[mid].requirement < target {
+                let midpoint: u64 = lo + (hi - lo) / 2u64;
+                match rows[midpoint].requirement < target {
                     true -> {
-                        let next_lo: u64 = mid + 1u64;
+                        let next_lo: u64 = midpoint + 1u64;
                         match hi - next_lo < hi - lo {
                             true -> lower_bound(rows, target, next_lo, hi),
                             false -> lo
                         }
                     },
                     false ->
-                        match mid - lo < hi - lo {
-                            true -> lower_bound(rows, target, lo, mid),
+                        match midpoint - lo < hi - lo {
+                            true -> lower_bound(rows, target, lo, midpoint),
                             false -> lo
                         }
                 }

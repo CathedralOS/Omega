@@ -3,15 +3,15 @@
 // Preserve the source occurrence while the imported vocabulary is pending.
 use pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
 use {syntax_trees_text}/types/types.omg;
-use {syntax_trees_text}/names/identifiers.omg as ids;
+use {syntax_trees_text}/names/identifiers.omg;
 use {syntax_trees_text}/names/machine_declarations.omg as declarations;
-use {syntax_trees_text}/storage/relocation.omg as rel;
+use {syntax_trees_text}/storage/relocation.omg;
 use {psi_tokens}/keywords.omg;
 
 public data Policy [copy] {
     case Absent;
     case Invalid;
-    case Named(ordinal: u64, argument: |rel|::PageHandle, import_index: u64, conformance_index: u64, plan_index: u64);
+    case Named(ordinal: u64, argument: |relocation|::PageHandle, import_index: u64, conformance_index: u64, plan_index: u64);
 }
 
 // Other imported parents do not select a policy. An explicit selection
@@ -29,11 +29,11 @@ public machine valid_for(
 
 public machine text(
     source: @[u8],
-    id: |ids|::Identifier
+    id: |identifiers|::Identifier
 ) -> @[u8] {
     let start: u64 = id.source_span.span.start as u64;
     let end: u64 = id.source_span.span.end as u64;
-    transition id.kind == |ids|::IDENT_KIND_SOURCE_BACKED && start < end && end <= source.length {
+    transition id.kind == |identifiers|::IDENT_KIND_SOURCE_BACKED && start < end && end <= source.length {
         true -> @source[start..end],
         false -> @source[..0]
     }
@@ -42,23 +42,23 @@ public machine text(
 machine leaf(
     types: @|types|::TypeReferenceTable,
     name: |types|::StaticName
-) -> |ids|::Identifier {
-    let id: u64 = name.path.start.arena_index as u64;
-    transition name.path.count == 1 && id > 0 && id <= types.used && id <= types.names.length {
-        true -> |types|::tref_names_get(types, id - 1),
-        false -> |ids|::Identifier { .. }
+) -> |identifiers|::Identifier {
+    let path_index: u64 = name.path.start.arena_index as u64;
+    transition name.path.count == 1 && path_index > 0 && path_index <= types.used && path_index <= types.names.length {
+        true -> |types|::tref_names_get(types, path_index - 1),
+        false -> |identifiers|::Identifier { .. }
     }
 }
 
 machine named(
     types: @|types|::TypeReferenceTable,
-    handle: |rel|::PageHandle
+    handle: |relocation|::PageHandle
 ) -> |types|::StaticName {
-    let id: u64 = handle.arena_index as u64;
+    let handle_index: u64 = handle.arena_index as u64;
     let missing: |types|::StaticName = |types|::StaticName { .. };
-    let outcome: |types|::StaticName = match id > 0 && id <= types.count && id <= types.nodes.length {
+    let outcome: |types|::StaticName = match handle_index > 0 && handle_index <= types.count && handle_index <= types.nodes.length {
         true ->
-            match |types|::tref_nodes_get(types, id - 1) {
+            match |types|::tref_nodes_get(types, handle_index - 1) {
                 |types|::TypeReferenceNode::Named { name } -> name,
                 _ -> missing
             },
@@ -84,7 +84,7 @@ machine calling_import(
         // full package-relative path when the two syntax pages are joined.
         !|keywords|::lexeme_equals(text(source, |parser|::root_imports_get(roots, index).alias), qualifier) ->
             calling_import(source, roots, qualifier, index + 1, found),
-        found != roots.import_count || |parser|::root_imports_get(roots, index).root.kind != |ids|::IDENT_KIND_MISSING -> roots.import_count,
+        found != roots.import_count || |parser|::root_imports_get(roots, index).root.kind != |identifiers|::IDENT_KIND_MISSING -> roots.import_count,
         _ -> calling_import(source, roots, qualifier, index + 1, index)
     };
     outcome
@@ -122,7 +122,7 @@ machine provider(
 public machine qualified(
     source: @[u8],
     roots: @|parser|::ParsedRootItems,
-    reference: |rel|::PageHandle,
+    reference: |relocation|::PageHandle,
     qualifier: @[u8],
     name: @[u8]
 ) -> bool8 {
@@ -150,14 +150,14 @@ machine plan(
                             && declaration.parameters.count == 1 && slot > 0 && slot <= roots.parameters.used as u64 && slot <= roots.parameters.items.length {
                         false -> false,
                         true -> {
-                            let arg: |declarations|::StateParameterNode = |declarations|::param_items_get(@roots.parameters, slot - 1);
-                            !arg.is_const && !arg.is_erased && qualified(source, roots, arg.type_reference, qualifier, "BoundarySignature") && qualified(
+                            let argument_value: |declarations|::StateParameterNode = |declarations|::param_items_get(@roots.parameters, slot - 1);
+                            !argument_value.is_const && !argument_value.is_erased && qualified(
                                 source,
                                 roots,
-                                declaration.return_type,
+                                argument_value.type_reference,
                                 qualifier,
-                                "BoundaryPlanResult"
-                            )
+                                "BoundarySignature"
+                            ) && qualified(source, roots, declaration.return_type, qualifier, "BoundaryPlanResult")
                         }
                     }
                 },
@@ -171,8 +171,8 @@ machine select_applied(
     source: @[u8],
     roots: @|parser|::ParsedRootItems,
     base: |types|::StaticName,
-    lifetimes: |rel|::PageHandleSpan,
-    arguments: |rel|::PageHandleSpan,
+    lifetimes: |relocation|::PageHandleSpan,
+    arguments: |relocation|::PageHandleSpan,
     ordinal: u64,
     previous: Policy
 ) -> Policy {
@@ -183,35 +183,35 @@ machine select_applied(
         !(previous in Policy::Absent) || qualifier.length == 0 || lifetimes.count != 0 || arguments.count != 1 -> Policy::Invalid,
         first == 0 || first > roots.tables.type_references.argument_count || first > roots.tables.type_references.arguments.length -> Policy::Invalid,
         _ -> {
-            let argument: |rel|::PageHandle = |types|::tref_arguments_get(@roots.tables.type_references, first - 1);
+            let argument: |relocation|::PageHandle = |types|::tref_arguments_get(@roots.tables.type_references, first - 1);
             let parameter: |types|::StaticName = named(@roots.tables.type_references, argument);
             let alias: @[u8] = text(source, leaf(@roots.tables.type_references, parameter));
             let file: u64 = calling_import(source, roots, qualifier, 0, roots.import_count);
             let index: u64 = provider(source, roots, alias, 0, roots.count);
             match {
-                parameter.qualifier.kind != |ids|::IDENT_KIND_MISSING || alias.length == 0 || file >= roots.import_count -> Policy::Invalid,
+                parameter.qualifier.kind != |identifiers|::IDENT_KIND_MISSING || alias.length == 0 || file >= roots.import_count -> Policy::Invalid,
                 index >= roots.count || index >= roots.items.length -> Policy::Invalid,
                 _ ->
                     match |parser|::root_items_get(roots, index) {
                         |parser|::Root::Conformance { declaration } -> {
-                            let id: u64 = declaration.members.start.arena_index as u64;
+                            let members_index: u64 = declaration.members.start.arena_index as u64;
                             match declaration.generics.type_parameters.count == 0 && declaration.generics.lifetime_parameters.count == 0 && qualified(
                                     source,
                                     roots,
                                     declaration.trait_reference,
                                     qualifier,
                                     "CallingPolicy"
-                                ) && declaration.members.count == 1 && id > 0 {
+                                ) && declaration.members.count == 1 && members_index > 0 {
                                 false -> Policy::Invalid,
                                 true ->
-                                    match plan(source, roots, id - 1, qualifier) {
+                                    match plan(source, roots, members_index - 1, qualifier) {
                                         true ->
                                             Policy::Named {
                                                 ordinal: ordinal,
                                                 argument: argument,
                                                 import_index: file,
                                                 conformance_index: index,
-                                                plan_index: id - 1
+                                                plan_index: members_index - 1
                                             },
                                         false -> Policy::Invalid
                                     }
@@ -228,7 +228,7 @@ machine select_applied(
 public machine select(
     source: @[u8],
     roots: @|parser|::ParsedRootItems,
-    reference: |rel|::PageHandle,
+    reference: |relocation|::PageHandle,
     ordinal: u64,
     previous: Policy
 ) -> Policy {

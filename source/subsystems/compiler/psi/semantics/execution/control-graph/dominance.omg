@@ -188,13 +188,13 @@ machine meet_predecessors(
     nodes: @[DominanceNode],
     count: u64,
     index: u64,
-    end_pos: u64,
+    end_position: u64,
     common: u32
 ) -> u32
-    requires count < nodes.length && index <= end_pos && end_pos <= preds.length
-    terminates by end_pos - index
+    requires count < nodes.length && index <= end_position && end_position <= preds.length
+    terminates by end_position - index
 {
-    let outcome: u32 = match index < end_pos {
+    let outcome: u32 = match index < end_position {
         false -> common,
         true -> {
             let pred: u32 = preds[index];
@@ -209,7 +209,7 @@ machine meet_predecessors(
                                 false -> intersect(nodes, common, pred, count, count)
                             }
                     };
-                    meet_predecessors(preds, nodes, count, index + 1u64, end_pos, next)
+                    meet_predecessors(preds, nodes, count, index + 1u64, end_position, next)
                 }
             }
         }
@@ -249,11 +249,11 @@ machine sweep(
                 roots[block] -> sweep(offsets, preds, ordered, roots, nodes, index + 1u64, changed),
                 _ -> {
                     let start: u64 = offsets[block] as u64;
-                    let end_pos: u64 = offsets[block + 1u64] as u64;
-                    match start <= end_pos && end_pos <= preds.length {
+                    let end_position: u64 = offsets[block + 1u64] as u64;
+                    match start <= end_position && end_position <= preds.length {
                         false -> Pass::Invalid,
                         true -> {
-                            let common: u32 = meet_predecessors(preds, nodes, ordered.length, start, end_pos, NO_PARENT);
+                            let common: u32 = meet_predecessors(preds, nodes, ordered.length, start, end_position, NO_PARENT);
                             match {
                                 // Defer a block until a predecessor is reachable. Linking
                                 // still refuses any unresolved row after convergence.

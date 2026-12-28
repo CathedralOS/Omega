@@ -503,8 +503,8 @@ impl<'a> Prover<'a> {
                 }
             }
         }
-        for def_id in related_defined {
-            for &fact_index in self.bound_facts().value_facts(def_id) {
+        for definition_id in related_defined {
+            for &fact_index in self.bound_facts().value_facts(definition_id) {
                 if matches!(
                     self.facts[fact_index].proposition(),
                     Proposition::LessOrEqual(..) | Proposition::LessThan(..)

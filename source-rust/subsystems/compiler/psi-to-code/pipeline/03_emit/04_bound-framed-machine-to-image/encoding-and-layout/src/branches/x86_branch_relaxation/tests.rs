@@ -90,8 +90,8 @@ fn control_rows(
     };
     functions
         .iter()
-        .flat_map(|f| &f.blocks)
-        .flat_map(|b| &b.instructions)
+        .flat_map(|function| &function.blocks)
+        .flat_map(|block| &block.instructions)
         .filter_map(|row| {
             let branch = row.branch.as_deref()?;
             let make =
@@ -1237,8 +1237,8 @@ fn remap_function_blocks(
 }
 
 fn threading_fixture(has_move: bool, cycle: bool) -> machine_code::ResolvedMachineLayout {
-    let mut f = jump_across_branch_function(3);
-    let mut intermediate = f.blocks[0].clone();
+    let mut branch_function = jump_across_branch_function(3);
+    let mut intermediate = branch_function.blocks[0].clone();
     let relay = SelectedBlockId(17);
     intermediate.block = relay;
     let outgoing = &mut intermediate.instructions[0];
@@ -1254,11 +1254,11 @@ fn threading_fixture(has_move: bool, cycle: bool) -> machine_code::ResolvedMachi
             return_row(SelectedInstructionId(18), 0, vec![0x89, 0xd8]),
         );
     }
-    jump_mut(&mut f.blocks[0].instructions[0]).target_block = relay;
-    conditional_branch_mut(&mut f, 1, 0).when_taken_block = relay;
-    f.blocks.push(intermediate);
-    reflow_production_functions(std::slice::from_mut(&mut f), physical()).unwrap();
-    baseline(vec![f])
+    jump_mut(&mut branch_function.blocks[0].instructions[0]).target_block = relay;
+    conditional_branch_mut(&mut branch_function, 1, 0).when_taken_block = relay;
+    branch_function.blocks.push(intermediate);
+    reflow_production_functions(std::slice::from_mut(&mut branch_function), physical()).unwrap();
+    baseline(vec![branch_function])
 }
 
 #[test]
@@ -1393,7 +1393,11 @@ fn jump_threading_handles_sparse_sorted_blocks_and_missing_target_errors() {
     remap_function_blocks(&mut before.functions[0], |id| {
         SelectedBlockId((id.0 + 1) * 10)
     });
-    assert!(before.functions[0].blocks.is_sorted_by_key(|b| b.block));
+    assert!(
+        before.functions[0]
+            .blocks
+            .is_sorted_by_key(|block| block.block)
+    );
     let forms = [single_controls(&before.functions[0], physical())];
     let mut result = before.clone();
     let budget = sweep_budget();

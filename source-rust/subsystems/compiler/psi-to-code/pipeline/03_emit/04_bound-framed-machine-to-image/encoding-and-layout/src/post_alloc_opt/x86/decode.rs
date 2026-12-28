@@ -8,8 +8,8 @@ use selected_instruction_analyses::simd_cost::MicroarchModel;
 use selected_instructions::InstructionSchedulingClass;
 
 #[inline]
-const fn x86_gpr(reg: u8) -> RegMask {
-    1_u128 << (reg & 15)
+const fn x86_gpr(register: u8) -> RegMask {
+    1_u128 << (register & 15)
 }
 
 /// Track register effects even for spans that must remain scheduling barriers.
@@ -35,9 +35,9 @@ pub(in crate::post_alloc_opt) fn decode_liveness(bytes: &[u8]) -> DecodedInsn {
     if let &[rex @ (0x48 | 0x49), 0xf7, m] = bytes
         && matches!(m & 0xf8, 0xe0 | 0xe8)
     {
-        let rhs = (m & 7) | ((rex & 1) << 3);
+        let right_operand = (m & 7) | ((rex & 1) << 3);
         return DecodedInsn::pure(
-            x86_gpr(0) | x86_gpr(rhs),
+            x86_gpr(0) | x86_gpr(right_operand),
             x86_gpr(0) | x86_gpr(2) | REG_FLAGS,
             4,
         );
@@ -46,11 +46,11 @@ pub(in crate::post_alloc_opt) fn decode_liveness(bytes: &[u8]) -> DecodedInsn {
     if let &[rex @ (0x48 | 0x49), 0xf7, m] = bytes
         && (m >> 6) == 3
     {
-        let reg = (m & 7) | ((rex & 1) << 3);
+        let register = (m & 7) | ((rex & 1) << 3);
         let extension = (m >> 3) & 7;
         if matches!(extension, 2 | 3) {
             let flags = if extension == 3 { REG_FLAGS } else { 0 };
-            return DecodedInsn::pure(x86_gpr(reg), x86_gpr(reg) | flags, 1);
+            return DecodedInsn::pure(x86_gpr(register), x86_gpr(register) | flags, 1);
         }
     }
     // Baseline bit-scan sequence: `[REX]? 0x0f (0xbc|0xbd) modrm 0x75 skip [REX]? 0xb8+r imm32 ([REX]? 0x83 0xf0+r imm8)?`.
@@ -216,8 +216,8 @@ pub(crate) fn decode_x86_64_for_model(bytes: &[u8], model: &MicroarchModel) -> D
 
     // `mov r64/r32, imm` (`0xb8..=0xbf`)
     if (0xb8..=0xbf).contains(&opcode) {
-        let imm_len = if (rex & 0x08) != 0 { 8 } else { 4 };
-        if bytes.len() == index + imm_len {
+        let immediate_length = if (rex & 0x08) != 0 { 8 } else { 4 };
+        if bytes.len() == index + immediate_length {
             let destination = (opcode - 0xb8) | rex_b;
             return DecodedInsn::pure_classed(
                 0,
@@ -503,7 +503,7 @@ pub(crate) fn decode_x86_64_for_model(bytes: &[u8], model: &MicroarchModel) -> D
             return DecodedInsn::BARRIER;
         }
         let is_cmp_or_test = matches!(opcode, 0x39 | 0x3b | 0x85);
-        let dst_is_reg = (opcode & 2) != 0;
+        let destination_is_register = (opcode & 2) != 0;
         return match rm {
             RmOperand::Reg(rm_reg) => {
                 // `xor r, r` (`0x31`/`0x33` with reg == rm_reg) is a zero-idiom (no true read dep).
@@ -515,7 +515,7 @@ pub(crate) fn decode_x86_64_for_model(bytes: &[u8], model: &MicroarchModel) -> D
                 };
                 let writes = if is_cmp_or_test {
                     REG_FLAGS
-                } else if dst_is_reg {
+                } else if destination_is_register {
                     x86_gpr(reg) | REG_FLAGS
                 } else {
                     x86_gpr(rm_reg) | REG_FLAGS
@@ -527,7 +527,7 @@ pub(crate) fn decode_x86_64_for_model(bytes: &[u8], model: &MicroarchModel) -> D
                 };
                 DecodedInsn::pure_classed(reads, writes, class, model)
             }
-            RmOperand::Mem { reads, loc } if dst_is_reg || is_cmp_or_test => {
+            RmOperand::Mem { reads, loc } if destination_is_register || is_cmp_or_test => {
                 DecodedInsn::memory_classed(
                     reads | x86_gpr(reg),
                     if is_cmp_or_test {
@@ -585,12 +585,12 @@ pub(crate) fn decode_x86_64_for_model(bytes: &[u8], model: &MicroarchModel) -> D
 
     // Only CMP and TEST can read memory here without writing it.
     if matches!(opcode, 0x81 | 0x83 | 0xc1 | 0xf7) {
-        let imm_len = if matches!(opcode, 0x81 | 0xf7) { 4 } else { 1 };
+        let immediate_length = if matches!(opcode, 0x81 | 0xf7) { 4 } else { 1 };
         let size = if rex & 8 != 0 { 8 } else { 4 };
         let Some((subop, rm, end)) = decode_modrm(bytes, index, 0, rex_x, rex_b, size) else {
             return DecodedInsn::BARRIER;
         };
-        if end + imm_len != bytes.len() || (opcode == 0xf7 && subop != 0) {
+        if end + immediate_length != bytes.len() || (opcode == 0xf7 && subop != 0) {
             return DecodedInsn::BARRIER;
         }
         if opcode == 0xf7 || (opcode != 0xc1 && subop == 7) {
@@ -639,12 +639,12 @@ pub(crate) fn decode_x86_64_for_model(bytes: &[u8], model: &MicroarchModel) -> D
 
     // `imul r, r/m, imm8/imm32` (`0x6b` / `0x69`)
     if matches!(opcode, 0x69 | 0x6b) {
-        let imm_len = if opcode == 0x69 { 4 } else { 1 };
+        let immediate_length = if opcode == 0x69 { 4 } else { 1 };
         let size = if (rex & 0x08) != 0 { 8 } else { 4 };
         let Some((reg, rm, end)) = decode_modrm(bytes, index, rex_r, rex_x, rex_b, size) else {
             return DecodedInsn::BARRIER;
         };
-        if end + imm_len != bytes.len() {
+        if end + immediate_length != bytes.len() {
             return DecodedInsn::BARRIER;
         }
         return match rm {
@@ -683,10 +683,10 @@ fn decode_modrm(
     let modrm = *bytes.get(index)?;
     index += 1;
     let mode = modrm >> 6;
-    let reg = ((modrm >> 3) & 7) | rex_r;
+    let register = ((modrm >> 3) & 7) | rex_r;
     let rm_low = modrm & 7;
     if mode == 3 {
-        return Some((reg, RmOperand::Reg(rm_low | rex_b), index));
+        return Some((register, RmOperand::Reg(rm_low | rex_b), index));
     }
     // RIP-relative addressing (`mode == 0 && rm_low == 5`) -> treat as barrier.
     if mode == 0 && rm_low == 5 {
@@ -710,7 +710,7 @@ fn decode_modrm(
                 x86_gpr(index_register)
             };
             return Some((
-                reg,
+                register,
                 RmOperand::Mem {
                     reads,
                     loc: MemLoc::Unknown,
@@ -752,5 +752,5 @@ fn decode_modrm(
         },
         None => MemLoc::Unknown,
     };
-    Some((reg, RmOperand::Mem { reads, loc }, index))
+    Some((register, RmOperand::Mem { reads, loc }, index))
 }

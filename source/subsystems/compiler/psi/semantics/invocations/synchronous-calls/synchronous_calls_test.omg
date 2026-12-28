@@ -1,4 +1,4 @@
-use synchronous_calls.omg as sc;
+use synchronous_calls.omg;
 
 public trait SynchronousCallsTests {
     machine run()
@@ -8,7 +8,8 @@ public trait SynchronousCallsTests {
 machine require_true(
     cond: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition cond {
         true -> ok(),
         _ -> fail()
@@ -18,32 +19,34 @@ machine require_true(
     }
 
     machine fail()
-        crashes? Trap {
+        crashes? Trap
+    {
         crash Trap;
     }
 }
 
 public machine test_closure_and_service_reach()
     satisfies SynchronousCallsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Services:
     // 1: base service (no parents)
     // 2: child service (parent = bit 1)
     // 3: fixed boundary service (no parents)
-    let services: [|sc|::ServiceRow; 3] = [
-        |sc|::ServiceRow { id: 1u64, parents_mask: 0u64 },
-        |sc|::ServiceRow { id: 2u64, parents_mask: 2u64 },
-        |sc|::ServiceRow { id: 3u64, parents_mask: 0u64 }
+    let services: [|synchronous_calls|::ServiceRow; 3] = [
+        |synchronous_calls|::ServiceRow { id: 1u64, parents_mask: 0u64 },
+        |synchronous_calls|::ServiceRow { id: 2u64, parents_mask: 2u64 },
+        |synchronous_calls|::ServiceRow { id: 3u64, parents_mask: 0u64 }
     ];
-    let instr_services: [u64; 1] = [2u64];
+    let instruction_services: [u64; 1] = [2u64];
     // Machine 10 calls Boundary 100 (fixed, ceiling bit 3) and Boundary 101 (install-bound, bound to Machine 11)
     // Machine 11 has instr_service 2 (adds bit 2 + parent bit 1)
-    let edges: [|sc|::CallableRef; 2] = [
-        |sc|::CallableRef { kind: |sc|::CALLABLE_BOUNDARY, id: 100u64 },
-        |sc|::CallableRef { kind: |sc|::CALLABLE_BOUNDARY, id: 101u64 }
+    let edges: [|synchronous_calls|::CallableRef; 2] = [
+        |synchronous_calls|::CallableRef { kind: |synchronous_calls|::CALLABLE_BOUNDARY, id: 100u64 },
+        |synchronous_calls|::CallableRef { kind: |synchronous_calls|::CALLABLE_BOUNDARY, id: 101u64 }
     ];
-    let machines: [|sc|::MachineRow; 2] = [
-        |sc|::MachineRow {
+    let machines: [|synchronous_calls|::MachineRow; 2] = [
+        |synchronous_calls|::MachineRow {
             id: 10u64,
             edges_start: 0u64,
             edges_len: 2u64,
@@ -51,7 +54,7 @@ public machine test_closure_and_service_reach()
             instr_services_start: 0u64,
             instr_services_len: 0u64
         },
-        |sc|::MachineRow {
+        |synchronous_calls|::MachineRow {
             id: 11u64,
             edges_start: 0u64,
             edges_len: 0u64,
@@ -60,21 +63,21 @@ public machine test_closure_and_service_reach()
             instr_services_len: 1u64
         }
     ];
-    let boundaries: [|sc|::BoundaryRow; 2] = [
-        |sc|::BoundaryRow {
+    let boundaries: [|synchronous_calls|::BoundaryRow; 2] = [
+        |synchronous_calls|::BoundaryRow {
             id: 100u64,
             identity: 1000u64,
             is_installation_bound: false,
             ceiling_mask: 8u64
         },
-        |sc|::BoundaryRow {
+        |synchronous_calls|::BoundaryRow {
             id: 101u64,
             identity: 1001u64,
             is_installation_bound: true,
             ceiling_mask: 6u64
         }
     ];
-    let bindings: [|sc|::BoundaryBinding; 1] = [|sc|::BoundaryBinding { boundary: 101u64, machine: 11u64 }];
+    let bindings: [|synchronous_calls|::BoundaryBinding; 1] = [|synchronous_calls|::BoundaryBinding { boundary: 101u64, machine: 11u64 }];
     let stop_101: [u64; 1] = [101u64];
     let no_stops: [u64; 0] = [];
     let bad_stop_100: [u64; 1] = [100u64];
@@ -83,24 +86,24 @@ public machine test_closure_and_service_reach()
     mutable visited_b: [bool8; 2] = [false, false];
     mutable out_m: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
     mutable out_b: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
-    mutable pending: [|sc|::CallableRef; 8] = [
-        |sc|::CallableRef { kind: 0u8, id: 0u64 },
-        |sc|::CallableRef { kind: 0u8, id: 0u64 },
-        |sc|::CallableRef { kind: 0u8, id: 0u64 },
-        |sc|::CallableRef { kind: 0u8, id: 0u64 },
-        |sc|::CallableRef { kind: 0u8, id: 0u64 },
-        |sc|::CallableRef { kind: 0u8, id: 0u64 },
-        |sc|::CallableRef { kind: 0u8, id: 0u64 },
-        |sc|::CallableRef { kind: 0u8, id: 0u64 }
+    mutable pending: [|synchronous_calls|::CallableRef; 8] = [
+        |synchronous_calls|::CallableRef { kind: 0u8, id: 0u64 },
+        |synchronous_calls|::CallableRef { kind: 0u8, id: 0u64 },
+        |synchronous_calls|::CallableRef { kind: 0u8, id: 0u64 },
+        |synchronous_calls|::CallableRef { kind: 0u8, id: 0u64 },
+        |synchronous_calls|::CallableRef { kind: 0u8, id: 0u64 },
+        |synchronous_calls|::CallableRef { kind: 0u8, id: 0u64 },
+        |synchronous_calls|::CallableRef { kind: 0u8, id: 0u64 },
+        |synchronous_calls|::CallableRef { kind: 0u8, id: 0u64 }
     ];
     mutable dep_ids: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
 
     // Stopping at 101: collects fixed boundary 100 (bit 3 = 8) + 1 installation dependency (1001)
-    let r_stop: |sc|::ServiceReachResult = |sc|::compute_service_reach_from(
+    let r_stop: |synchronous_calls|::ServiceReachResult = |synchronous_calls|::compute_service_reach_from(
         @machines[..],
         @boundaries[..],
         @services[..],
-        @instr_services[..],
+        @instruction_services[..],
         @edges[..],
         @bindings[..0],
         @bindings[..],
@@ -113,17 +116,17 @@ public machine test_closure_and_service_reach()
         @mutable pending[..],
         @mutable dep_ids[..]
     );
-    require_true(r_stop.status == |sc|::REACH_OK);
+    require_true(r_stop.status == |synchronous_calls|::REACH_OK);
     require_true(r_stop.concrete_mask == 8u64);
     require_true(r_stop.deps_len == 1u64);
     require_true(dep_ids[0u64] == 1001u64);
 
     // Without stop: follows binding 101 -> Machine 11 (adds service 2 + parent 1 = 6, total 14)
-    let r_full: |sc|::ServiceReachResult = |sc|::compute_service_reach_from(
+    let r_full: |synchronous_calls|::ServiceReachResult = |synchronous_calls|::compute_service_reach_from(
         @machines[..],
         @boundaries[..],
         @services[..],
-        @instr_services[..],
+        @instruction_services[..],
         @edges[..],
         @bindings[..0],
         @bindings[..],
@@ -136,16 +139,16 @@ public machine test_closure_and_service_reach()
         @mutable pending[..],
         @mutable dep_ids[..]
     );
-    require_true(r_full.status == |sc|::REACH_OK);
+    require_true(r_full.status == |synchronous_calls|::REACH_OK);
     require_true(r_full.concrete_mask == 14u64);
     require_true(r_full.deps_len == 0u64);
 
     // Stopping at fixed boundary 100 is refused
-    let r_bad: |sc|::ServiceReachResult = |sc|::compute_service_reach_from(
+    let r_bad: |synchronous_calls|::ServiceReachResult = |synchronous_calls|::compute_service_reach_from(
         @machines[..],
         @boundaries[..],
         @services[..],
-        @instr_services[..],
+        @instruction_services[..],
         @edges[..],
         @bindings[..0],
         @bindings[..],
@@ -158,15 +161,15 @@ public machine test_closure_and_service_reach()
         @mutable pending[..],
         @mutable dep_ids[..]
     );
-    require_true(r_bad.status == |sc|::REACH_FIXED_MARKED_INSTALLATION);
+    require_true(r_bad.status == |synchronous_calls|::REACH_FIXED_MARKED_INSTALLATION);
 
     // Negative twin 1: undersized pending / out_boundaries fail closed with REACH_CAPACITY_OR_INVALID.
-    mutable tiny_pending: [|sc|::CallableRef; 1] = [|sc|::CallableRef { kind: 0u8, id: 0u64 }];
-    let r_pend_ov: |sc|::ServiceReachResult = |sc|::compute_service_reach_from(
+    mutable tiny_pending: [|synchronous_calls|::CallableRef; 1] = [|synchronous_calls|::CallableRef { kind: 0u8, id: 0u64 }];
+    let r_pend_ov: |synchronous_calls|::ServiceReachResult = |synchronous_calls|::compute_service_reach_from(
         @machines[..],
         @boundaries[..],
         @services[..],
-        @instr_services[..],
+        @instruction_services[..],
         @edges[..],
         @bindings[..0],
         @bindings[..],
@@ -179,14 +182,14 @@ public machine test_closure_and_service_reach()
         @mutable tiny_pending[..],
         @mutable dep_ids[..]
     );
-    require_true(r_pend_ov.status == |sc|::REACH_CAPACITY_OR_INVALID);
+    require_true(r_pend_ov.status == |synchronous_calls|::REACH_CAPACITY_OR_INVALID);
 
     mutable tiny_out_b: [u64; 1] = [0u64];
-    let r_outb_ov: |sc|::ServiceReachResult = |sc|::compute_service_reach_from(
+    let r_outb_ov: |synchronous_calls|::ServiceReachResult = |synchronous_calls|::compute_service_reach_from(
         @machines[..],
         @boundaries[..],
         @services[..],
-        @instr_services[..],
+        @instruction_services[..],
         @edges[..],
         @bindings[..0],
         @bindings[..],
@@ -199,12 +202,12 @@ public machine test_closure_and_service_reach()
         @mutable pending[..],
         @mutable dep_ids[..]
     );
-    require_true(r_outb_ov.status == |sc|::REACH_CAPACITY_OR_INVALID);
+    require_true(r_outb_ov.status == |synchronous_calls|::REACH_CAPACITY_OR_INVALID);
 
     // Negative twin 2: unknown CallableRef.kind (99u8) fails closed instead of being treated as CALLABLE_MACHINE.
-    let bad_kind_edges: [|sc|::CallableRef; 1] = [|sc|::CallableRef { kind: 99u8, id: 11u64 }];
-    let bad_kind_machines: [|sc|::MachineRow; 2] = [
-        |sc|::MachineRow {
+    let bad_kind_edges: [|synchronous_calls|::CallableRef; 1] = [|synchronous_calls|::CallableRef { kind: 99u8, id: 11u64 }];
+    let bad_kind_machines: [|synchronous_calls|::MachineRow; 2] = [
+        |synchronous_calls|::MachineRow {
             id: 10u64,
             edges_start: 0u64,
             edges_len: 1u64,
@@ -214,11 +217,11 @@ public machine test_closure_and_service_reach()
         },
         machines[1u64]
     ];
-    let r_bad_kind: |sc|::ServiceReachResult = |sc|::compute_service_reach_from(
+    let r_bad_kind: |synchronous_calls|::ServiceReachResult = |synchronous_calls|::compute_service_reach_from(
         @bad_kind_machines[..],
         @boundaries[..],
         @services[..],
-        @instr_services[..],
+        @instruction_services[..],
         @bad_kind_edges[..],
         @bindings[..0],
         @bindings[..],
@@ -231,17 +234,17 @@ public machine test_closure_and_service_reach()
         @mutable pending[..],
         @mutable dep_ids[..]
     );
-    require_true(r_bad_kind.status == |sc|::REACH_CAPACITY_OR_INVALID);
+    require_true(r_bad_kind.status == |synchronous_calls|::REACH_CAPACITY_OR_INVALID);
 
     // Negative twin 3: service id >= 64 fails closed instead of silently vanishing into 0u64 mask.
-    let hi_services: [|sc|::ServiceRow; 1] = [|sc|::ServiceRow { id: 64u64, parents_mask: 0u64 }];
-    let hi_instr_svcs: [u64; 1] = [64u64];
-    let hi_machines: [|sc|::MachineRow; 1] = [|sc|::MachineRow { id: 10u64, edges_start: 0u64, edges_len: 0u64, declared_services_mask: 0u64, instr_services_start: 0u64, instr_services_len: 1u64 }];
-    let r_hi_svc: |sc|::ServiceReachResult = |sc|::compute_service_reach_from(
+    let hi_services: [|synchronous_calls|::ServiceRow; 1] = [|synchronous_calls|::ServiceRow { id: 64u64, parents_mask: 0u64 }];
+    let high_instruction_svcs: [u64; 1] = [64u64];
+    let hi_machines: [|synchronous_calls|::MachineRow; 1] = [|synchronous_calls|::MachineRow { id: 10u64, edges_start: 0u64, edges_len: 0u64, declared_services_mask: 0u64, instr_services_start: 0u64, instr_services_len: 1u64 }];
+    let r_hi_svc: |synchronous_calls|::ServiceReachResult = |synchronous_calls|::compute_service_reach_from(
         @hi_machines[..],
         @boundaries[..],
         @hi_services[..],
-        @hi_instr_svcs[..],
+        @high_instruction_svcs[..],
         @edges[..],
         @bindings[..0],
         @bindings[..],
@@ -254,12 +257,13 @@ public machine test_closure_and_service_reach()
         @mutable pending[..],
         @mutable dep_ids[..]
     );
-    require_true(r_hi_svc.status == |sc|::REACH_ABSENT_NODE);
+    require_true(r_hi_svc.status == |synchronous_calls|::REACH_ABSENT_NODE);
 }
 
 public machine test_installed_bounds_and_condition_demand()
     satisfies SynchronousCallsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Row 0 depends on Row 1; Row 1 has fixed service bit 1 (2); Row 0 adds bit 2 (4) -> resolved {6, 2}
     let fixed: [u64; 2] = [4u64, 2u64];
     let deps_acyclic: [u64; 2] = [2u64, 0u64];
@@ -268,36 +272,36 @@ public machine test_installed_bounds_and_condition_demand()
     let ceilings_tight: [u64; 2] = [4u64, 2u64];
     mutable resolved: [u64; 2] = [0u64, 0u64];
 
-    require_true(|sc|::validate_installed_reach_bounds(@fixed[..], @deps_acyclic[..], @ceilings_ok[..], 2u64, @mutable resolved[..]) == |sc|::REACH_OK);
+    require_true(|synchronous_calls|::validate_installed_reach_bounds(@fixed[..], @deps_acyclic[..], @ceilings_ok[..], 2u64, @mutable resolved[..]) == |synchronous_calls|::REACH_OK);
     require_true(resolved[0u64] == 6u64);
-    require_true(|sc|::validate_installed_reach_bounds(@fixed[..], @deps_acyclic[..], @ceilings_tight[..], 2u64, @mutable resolved[..]) == |sc|::REACH_EXCEEDS_CEILING);
-    require_true(|sc|::validate_installed_reach_bounds(@fixed[..], @deps_cyclic[..], @ceilings_ok[..], 2u64, @mutable resolved[..]) == |sc|::REACH_UNRESOLVED_OR_CYCLIC);
+    require_true(|synchronous_calls|::validate_installed_reach_bounds(@fixed[..], @deps_acyclic[..], @ceilings_tight[..], 2u64, @mutable resolved[..]) == |synchronous_calls|::REACH_EXCEEDS_CEILING);
+    require_true(|synchronous_calls|::validate_installed_reach_bounds(@fixed[..], @deps_cyclic[..], @ceilings_ok[..], 2u64, @mutable resolved[..]) == |synchronous_calls|::REACH_UNRESOLVED_OR_CYCLIC);
 
     // ScalarConditionDemand sorted by (subject_kind, subject_id):
-    let rows: [|sc|::ConditionRow; 4] = [
-        |sc|::ConditionRow {
-            subject_kind: |sc|::SUBJ_MODULE,
+    let rows: [|synchronous_calls|::ConditionRow; 4] = [
+        |synchronous_calls|::ConditionRow {
+            subject_kind: |synchronous_calls|::SUBJ_MODULE,
             subject_id: 0u64,
             is_address_model: false,
             condition_idx: 0u64,
             apps_mask: 256u64
         },
-        |sc|::ConditionRow {
-            subject_kind: |sc|::SUBJ_DECLARATION,
+        |synchronous_calls|::ConditionRow {
+            subject_kind: |synchronous_calls|::SUBJ_DECLARATION,
             subject_id: 4u64,
             is_address_model: true,
             condition_idx: 1u64,
             apps_mask: 16u64
         },
-        |sc|::ConditionRow {
-            subject_kind: |sc|::SUBJ_DECLARATION,
+        |synchronous_calls|::ConditionRow {
+            subject_kind: |synchronous_calls|::SUBJ_DECLARATION,
             subject_id: 4u64,
             is_address_model: false,
             condition_idx: 2u64,
             apps_mask: 64u64
         },
-        |sc|::ConditionRow {
-            subject_kind: |sc|::SUBJ_APPLICATION,
+        |synchronous_calls|::ConditionRow {
+            subject_kind: |synchronous_calls|::SUBJ_APPLICATION,
             subject_id: 7u64,
             is_address_model: false,
             condition_idx: 3u64,
@@ -306,22 +310,46 @@ public machine test_installed_bounds_and_condition_demand()
     ];
     mutable visited: [bool8; 4] = [false, false, false, false];
     // Declaration 4 with address_model_only=true visits only condition 1 (app mask 16), not condition 2 (64)
-    let second_arg: u64 = |sc|::include_condition_subject(@rows[..], |sc|::SUBJ_DECLARATION, 4u64, true, @mutable visited[..]);
-    require_true(second_arg == 16u64);
+    let second_argument: u64 = |synchronous_calls|::include_condition_subject(
+        @rows[..],
+        |synchronous_calls|::SUBJ_DECLARATION,
+        4u64,
+        true,
+        @mutable visited[..]
+    );
+    require_true(second_argument == 16u64);
     // Re-querying Declaration 4 with address_model_only=false visits only unvisited condition 2 (64), NOT condition 1 again
-    let a2: u64 = |sc|::include_condition_subject(@rows[..], |sc|::SUBJ_DECLARATION, 4u64, false, @mutable visited[..]);
-    require_true(a2 == 64u64);
+    let include_condition_subject_result: u64 = |synchronous_calls|::include_condition_subject(
+        @rows[..],
+        |synchronous_calls|::SUBJ_DECLARATION,
+        4u64,
+        false,
+        @mutable visited[..]
+    );
+    require_true(include_condition_subject_result == 64u64);
     // Re-querying Application 7 twice returns 512 then 0
-    let a3: u64 = |sc|::include_condition_subject(@rows[..], |sc|::SUBJ_APPLICATION, 7u64, false, @mutable visited[..]);
-    let a4: u64 = |sc|::include_condition_subject(@rows[..], |sc|::SUBJ_APPLICATION, 7u64, false, @mutable visited[..]);
-    require_true(a3 == 512u64);
-    require_true(a4 == 0u64);
+    let include_condition_subject_result_2: u64 = |synchronous_calls|::include_condition_subject(
+        @rows[..],
+        |synchronous_calls|::SUBJ_APPLICATION,
+        7u64,
+        false,
+        @mutable visited[..]
+    );
+    let include_condition_subject_result_3: u64 = |synchronous_calls|::include_condition_subject(
+        @rows[..],
+        |synchronous_calls|::SUBJ_APPLICATION,
+        7u64,
+        false,
+        @mutable visited[..]
+    );
+    require_true(include_condition_subject_result_2 == 512u64);
+    require_true(include_condition_subject_result_3 == 0u64);
 
-    let workers: [|sc|::BoundaryBinding; 1] = [|sc|::BoundaryBinding { boundary: 5, machine: 99 }];
-    let bindings: [|sc|::BoundaryBinding; 1] = [|sc|::BoundaryBinding { boundary: 5, machine: 12 }];
-    let worker: |sc|::LookupU64 = |sc|::lookup_boundary_callee(@workers[..], @bindings[..], 5);
-    let provider: |sc|::LookupU64 = |sc|::lookup_boundary_callee(@workers[..0], @bindings[..], 5);
+    let workers: [|synchronous_calls|::BoundaryBinding; 1] = [|synchronous_calls|::BoundaryBinding { boundary: 5, machine: 99 }];
+    let bindings: [|synchronous_calls|::BoundaryBinding; 1] = [|synchronous_calls|::BoundaryBinding { boundary: 5, machine: 12 }];
+    let worker: |synchronous_calls|::LookupU64 = |synchronous_calls|::lookup_boundary_callee(@workers[..], @bindings[..], 5);
+    let provider: |synchronous_calls|::LookupU64 = |synchronous_calls|::lookup_boundary_callee(@workers[..0], @bindings[..], 5);
     require_true(worker.found && worker.value == 99);
     require_true(provider.found && provider.value == 12);
-    require_true(!|sc|::lookup_boundary_callee(@workers[..], @bindings[..], 7).found);
+    require_true(!|synchronous_calls|::lookup_boundary_callee(@workers[..], @bindings[..], 7).found);
 }

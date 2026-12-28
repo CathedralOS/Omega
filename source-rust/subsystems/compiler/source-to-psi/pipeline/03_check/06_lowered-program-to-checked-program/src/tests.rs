@@ -477,7 +477,7 @@ machine entry() -> u32 {
     assert!(
         verdicts
             .iter()
-            .all(|v| matches!(v, RouteVerdict::Accepted(_))),
+            .all(|verdict| matches!(verdict, RouteVerdict::Accepted(_))),
         "valid Positive construction and store must accept: {verdicts:?}"
     );
 

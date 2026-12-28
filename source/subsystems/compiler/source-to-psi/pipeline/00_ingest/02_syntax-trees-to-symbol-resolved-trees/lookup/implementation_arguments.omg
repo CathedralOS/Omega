@@ -2,9 +2,9 @@
 // its name and qualifier there while indexing. Resolve them after every
 // page has been indexed, independently of the caller's type handles.
 use lookup/declaration_lookup.omg as lookup;
-use {syntax_trees_text}/declarations.omg as decl;
+use {syntax_trees_text}/declarations.omg;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
-use {syntax_trees_text}/names/identifiers.omg as ids;
+use {syntax_trees_text}/names/identifiers.omg;
 use {syntax_trees_text}/syntax_trees.omg as trees;
 use {syntax_trees_text}/types/types.omg;
 use {syntax_trees_text}/storage/relocation.omg as spans;
@@ -21,17 +21,22 @@ public machine head(
         name.path.count != 1 || index == 0 || index > tables.type_references.used || index > tables.type_references.names.length -> empty,
         name.path.start.generation == 0 || name.path.start.generation != tables.text.sources[0].generation -> empty,
         _ -> {
-            let leaf: |ids|::Identifier = |types|::tref_names_get(@tables.type_references, index - 1);
-            let id: u32 = |lookup|::identifier_name(source, @tables.type_references.generated_names, leaf, true, resolved);
+            let leaf: |identifiers|::Identifier = |types|::tref_names_get(@tables.type_references, index - 1);
+            let name_id: u32 = |lookup|::identifier_name(source, @tables.type_references.generated_names, leaf, true, resolved);
             match {
-                id == 0 -> empty,
-                name.qualifier.kind == |ids|::IDENT_KIND_MISSING -> |symbols|::ImplementationHead { name: id, source_id: leaf.source_span.source_id as u64, .. },
+                name_id == 0 -> empty,
+                name.qualifier.kind == |identifiers|::IDENT_KIND_MISSING ->
+                    |symbols|::ImplementationHead {
+                        name: name_id,
+                        source_id: leaf.source_span.source_id as u64,
+                        ..
+                    },
                 name.qualifier.source_span.source_id != leaf.source_span.source_id -> empty,
                 _ -> {
                     let qualifier: u32 = |lookup|::identifier_name(source, @tables.type_references.generated_names, name.qualifier, true, resolved);
                     match qualifier != 0 {
                         true -> |symbols|::ImplementationHead {
-                                name: id,
+                                name: name_id,
                                 qualifier: qualifier,
                                 source_id: leaf.source_span.source_id as u64,
                                 ..
@@ -53,18 +58,19 @@ machine subject_name(
     arguments: |spans|::PageHandleSpan,
     resolved: @mutable |symbols|::ResolvedSyntaxSideTable
 ) -> u32 {
-    let at: u64 = arguments.start.arena_index as u64;
+    let arguments_index: u64 = arguments.start.arena_index as u64;
     let generation: u32 = tables.text.sources[0].generation;
     let outcome: u32 = match {
         arguments.count != 1 || arguments.start.generation != generation || generation == 0 -> 0,
-        at == 0 || at > tables.type_references.argument_count || at > tables.type_references.arguments.length -> 0,
+        arguments_index == 0 || arguments_index > tables.type_references.argument_count || arguments_index > tables.type_references.arguments.length -> 0,
         _ -> {
-            let reference: |spans|::PageHandle = |types|::tref_arguments_get(@tables.type_references, at - 1);
-            let id: u64 = reference.arena_index as u64;
+            let reference: |spans|::PageHandle = |types|::tref_arguments_get(@tables.type_references, arguments_index - 1);
+            let reference_index: u64 = reference.arena_index as u64;
             match {
-                reference.generation != generation || id == 0 || id > tables.type_references.count || id > tables.type_references.nodes.length -> 0,
+                reference.generation != generation || reference_index == 0 || reference_index > tables.type_references.count || reference_index > tables.type_references.nodes.length ->
+                    0,
                 _ ->
-                    match |types|::tref_nodes_get(@tables.type_references, id - 1) {
+                    match |types|::tref_nodes_get(@tables.type_references, reference_index - 1) {
                         |types|::TypeReferenceNode::Named { name } -> {
                             let subject: |symbols|::ImplementationHead = head(source, tables, name, resolved);
                             match subject.qualifier == 0 {
@@ -89,13 +95,13 @@ machine accepts_subject(
     symbol: u32,
     name: u32
 ) -> bool8 {
-    let id: u64 = symbol as u64;
+    let symbol_id: u64 = symbol as u64;
     let outcome: bool8 = match {
-        id == 0 || id > |symbols|::MAX_SYMBOLS -> false,
-        |symbols|::symbol_kind_get(resolved, id - 1) == |symbols|::KIND_CONFORMANCE -> true,
-        |symbols|::symbol_kind_get(resolved, id - 1) != |symbols|::KIND_GENERIC_PARAM -> false,
+        symbol_id == 0 || symbol_id > |symbols|::MAX_SYMBOLS -> false,
+        |symbols|::symbol_kind_get(resolved, symbol_id - 1) == |symbols|::KIND_CONFORMANCE -> true,
+        |symbols|::symbol_kind_get(resolved, symbol_id - 1) != |symbols|::KIND_GENERIC_PARAM -> false,
         _ -> {
-            let owner: u32 = |symbols|::symbol_parent_get(resolved, id - 1);
+            let owner: u32 = |symbols|::symbol_parent_get(resolved, symbol_id - 1);
             let position: u32 = |symbols|::type_parameter_position(resolved, owner, name);
             let slot: u64 = (owner as u64) -| 1;
             match {
@@ -106,10 +112,10 @@ machine accepts_subject(
                     let subject: u64 = (first -| 1) + ((position - 1) as u64);
                     match {
                         first == 0 || parameters.start.generation != tables.text.sources[0].generation -> false,
-                        |symbols|::symbol_kind_get(resolved, slot) != |symbols|::KIND_TYPE_ALIAS && (parameters.count != 2 || position != 1 || |symbols|::symbol_decl_index_get(resolved, id - 1) as u64 != first) ->
+                        |symbols|::symbol_kind_get(resolved, slot) != |symbols|::KIND_TYPE_ALIAS && (parameters.count != 2 || position != 1 || |symbols|::symbol_decl_index_get(resolved, symbol_id - 1) as u64 != first) ->
                             false,
                         subject >= tables.generics.types.length || subject >= tables.generics.type_count as u64 -> false,
-                        _ -> |decl|::gen_types_get(@tables.generics, subject).kind in |decl|::TypeParameterKind::Type
+                        _ -> |declarations|::gen_types_get(@tables.generics, subject).kind in |declarations|::TypeParameterKind::Type
                     }
                 }
             }
@@ -125,13 +131,13 @@ public machine index(
     reference: |spans|::PageHandle,
     resolved: @mutable |symbols|::ResolvedSyntaxSideTable
 ) {
-    let id: u64 = symbol as u64;
-    let at: u64 = reference.arena_index as u64;
+    let symbol_id: u64 = symbol as u64;
+    let reference_index: u64 = reference.arena_index as u64;
     match {
-        id == 0 || id > resolved.implementation_heads.length -> {},
-        reference.generation != tables.text.sources[0].generation || at == 0 || at > tables.type_references.count || at > tables.type_references.nodes.length -> {},
+        symbol_id == 0 || symbol_id > resolved.implementation_heads.length -> {},
+        reference.generation != tables.text.sources[0].generation || reference_index == 0 || reference_index > tables.type_references.count || reference_index > tables.type_references.nodes.length -> {},
         _ -> {
-            let row: |symbols|::ImplementationHead = match |types|::tref_nodes_get(@tables.type_references, at - 1) {
+            let row: |symbols|::ImplementationHead = match |types|::tref_nodes_get(@tables.type_references, reference_index - 1) {
                 |types|::TypeReferenceNode::Named { name } -> head(source, tables, name, resolved),
                 |types|::TypeReferenceNode::Generic { base_name, arguments, lifetime_arguments } -> {
                     mutable item: |symbols|::ImplementationHead = head(source, tables, base_name, resolved);
@@ -146,8 +152,8 @@ public machine index(
                 },
                 _ -> |symbols|::ImplementationHead { .. }
             };
-            |symbols|::mark_cold(resolved, |symbols|::COLD_IMPLEMENTATION_HEADS, id - 1);
-            |symbols|::implementation_heads_set(resolved, id - 1, row);
+            |symbols|::mark_cold(resolved, |symbols|::COLD_IMPLEMENTATION_HEADS, symbol_id - 1);
+            |symbols|::implementation_heads_set(resolved, symbol_id - 1, row);
         }
     };
 }
@@ -176,11 +182,11 @@ public machine trait_symbol(
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     declaration: u32
 ) -> u32 {
-    let id: u64 = declaration as u64;
+    let declaration_id: u64 = declaration as u64;
     let outcome: u32 = match {
-        id == 0 || id > resolved.implementation_heads.length -> 0,
+        declaration_id == 0 || declaration_id > resolved.implementation_heads.length -> 0,
         _ -> {
-            let target: u32 = resolve(resolved, declaration, |symbols|::implementation_heads_get(resolved, id - 1), |symbols|::NS_TYPE);
+            let target: u32 = resolve(resolved, declaration, |symbols|::implementation_heads_get(resolved, declaration_id - 1), |symbols|::NS_TYPE);
             match target != 0 && (target as u64) <= |symbols|::MAX_SYMBOLS && |symbols|::symbol_kind_get(resolved, (target -1) as u64) == |symbols|::KIND_TRAIT {
                 true -> target,
                 false -> 0
@@ -250,13 +256,13 @@ machine retain_trait(
     declaration: u32,
     required: u32
 ) {
-    let id: u64 = declaration as u64;
-    match id > 0 && id <= resolved.implementation_heads.length {
+    let declaration_id: u64 = declaration as u64;
+    match declaration_id > 0 && declaration_id <= resolved.implementation_heads.length {
         true -> {
-            |symbols|::mark_cold(resolved, |symbols|::COLD_IMPLEMENTATION_HEADS, id - 1);
-            mutable row_w_251: |symbols|::ImplementationHead = |symbols|::implementation_heads_get(resolved, id - 1);
+            |symbols|::mark_cold(resolved, |symbols|::COLD_IMPLEMENTATION_HEADS, declaration_id - 1);
+            mutable row_w_251: |symbols|::ImplementationHead = |symbols|::implementation_heads_get(resolved, declaration_id - 1);
             row_w_251.selected_trait = required;
-            |symbols|::implementation_heads_set(resolved, id - 1, row_w_251);
+            |symbols|::implementation_heads_set(resolved, declaration_id - 1, row_w_251);
         },
         false -> {}
     };

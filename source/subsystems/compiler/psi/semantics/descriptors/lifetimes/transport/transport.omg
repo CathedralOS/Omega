@@ -1,80 +1,80 @@
 // Canonical facade entrypoints for the psi_semantics_descriptor_lifetimes_transport package.
 // Wires all 3 sibling modules (authority_transport, flat_interner_and_overflow, loc_set_and_arrivals).
 
-use authority_transport.omg as at;
-use flat_interner_and_overflow.omg as fio;
-use loc_set_and_arrivals.omg as lsa;
+use authority_transport.omg;
+use flat_interner_and_overflow.omg;
+use loc_set_and_arrivals.omg;
 
 public machine transport_root_bit(
     place_id: u64
 ) -> u64 {
-    |at|::root_bit(place_id)
+    |authority_transport|::root_bit(place_id)
 }
 
 public machine transport_loc_table_lookup_slices(
-    locs: @[|fio|::TransportLocKey],
+    locs: @[|flat_interner_and_overflow|::TransportLocKey],
     hashes: @[u64],
     length: u64,
     buckets: @[u64],
     table_active: bool8,
-    key: |fio|::TransportLocKey
-) -> |fio|::LocLookupResult {
-    |fio|::loc_table_lookup_slices(locs, hashes, length, buckets, table_active, key)
+    key: |flat_interner_and_overflow|::TransportLocKey
+) -> |flat_interner_and_overflow|::LocLookupResult {
+    |flat_interner_and_overflow|::loc_table_lookup_slices(locs, hashes, length, buckets, table_active, key)
 }
 
 public machine transport_loc_table_intern_slices(
-    locs: @mutable [|fio|::TransportLocKey],
+    locs: @mutable [|flat_interner_and_overflow|::TransportLocKey],
     hashes: @mutable [u64],
     length: u64,
     buckets: @mutable [u64],
     table_active: bool8,
-    key: |fio|::TransportLocKey
-) -> |fio|::LocInternSliceResult {
-    |fio|::loc_table_intern_slices(locs, hashes, length, buckets, table_active, key)
+    key: |flat_interner_and_overflow|::TransportLocKey
+) -> |flat_interner_and_overflow|::LocInternSliceResult {
+    |flat_interner_and_overflow|::loc_table_intern_slices(locs, hashes, length, buckets, table_active, key)
 }
 
 public machine transport_overflow_union_mask_slices(
-    entries: @mutable [|fio|::OverflowEntry],
+    entries: @mutable [|flat_interner_and_overflow|::OverflowEntry],
     length: u64,
     block: u64,
     ordinal: u64,
     mask: u64
-) -> |fio|::OverflowUpdateSliceResult {
-    |fio|::overflow_union_mask_slices(entries, length, block, ordinal, mask)
+) -> |flat_interner_and_overflow|::OverflowUpdateSliceResult {
+    |flat_interner_and_overflow|::overflow_union_mask_slices(entries, length, block, ordinal, mask)
 }
 
 public machine transport_overflow_get_mask_slices(
-    entries: @[|fio|::OverflowEntry],
+    entries: @[|flat_interner_and_overflow|::OverflowEntry],
     length: u64,
     block: u64,
     ordinal: u64
 ) -> u64 {
-    |fio|::overflow_get_mask_slices(entries, length, block, ordinal)
+    |flat_interner_and_overflow|::overflow_get_mask_slices(entries, length, block, ordinal)
 }
 
 public machine transport_residence_capture_insert_slices(
-    entries: @mutable [|fio|::ResidenceCaptureKey],
+    entries: @mutable [|flat_interner_and_overflow|::ResidenceCaptureKey],
     length: u64,
-    key: |fio|::ResidenceCaptureKey
-) -> |fio|::ResidenceCaptureInsertSliceResult {
-    |fio|::residence_capture_insert_slices(entries, length, key)
+    key: |flat_interner_and_overflow|::ResidenceCaptureKey
+) -> |flat_interner_and_overflow|::ResidenceCaptureInsertSliceResult {
+    |flat_interner_and_overflow|::residence_capture_insert_slices(entries, length, key)
 }
 
 public machine transport_residence_capture_contains_slices(
-    entries: @[|fio|::ResidenceCaptureKey],
+    entries: @[|flat_interner_and_overflow|::ResidenceCaptureKey],
     length: u64,
-    key: |fio|::ResidenceCaptureKey
+    key: |flat_interner_and_overflow|::ResidenceCaptureKey
 ) -> bool8 {
-    |fio|::residence_capture_contains_slices(entries, length, key)
+    |flat_interner_and_overflow|::residence_capture_contains_slices(entries, length, key)
 }
 
 public machine transport_loc_set_empty(
-) -> |lsa|::LocSet128 {
-    |lsa|::loc_set_empty()
+) -> |loc_set_and_arrivals|::LocSet128 {
+    |loc_set_and_arrivals|::loc_set_empty()
 }
 
 public machine transport_loc_set_is_empty(
-    set: |lsa|::LocSet128
+    set: |loc_set_and_arrivals|::LocSet128
 ) -> bool8 {
-    |lsa|::loc_set_is_empty(set)
+    |loc_set_and_arrivals|::loc_set_is_empty(set)
 }

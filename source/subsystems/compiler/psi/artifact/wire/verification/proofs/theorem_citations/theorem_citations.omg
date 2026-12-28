@@ -149,9 +149,9 @@ machine find_carrier_index_fast(
         type_identity > 0u64 && type_identity <= carriers.length && carriers[type_identity - 1u64].type_identity == type_identity -> type_identity - 1u64,
         type_identity < carriers.length && carriers[type_identity].type_identity == type_identity -> type_identity,
         sorted -> {
-            let found_pos: u64 = partition_carriers(carriers, 0u64, carriers.length, type_identity);
-            match found_pos < carriers.length && carriers[found_pos].type_identity == type_identity {
-                true -> found_pos,
+            let found_position: u64 = partition_carriers(carriers, 0u64, carriers.length, type_identity);
+            match found_position < carriers.length && carriers[found_position].type_identity == type_identity {
+                true -> found_position,
                 false -> carriers.length
             }
         },
@@ -221,8 +221,8 @@ machine has_parameter_slice(
     machine_id: u64,
     proof_position: u64
 ) -> bool8 {
-    let found_pos: u64 = partition_parameters(parameters, 0u64, parameters.length, machine_id, proof_position);
-    found_pos < parameters.length && parameters[found_pos].machine_id == machine_id && parameters[found_pos].proof_position == proof_position
+    let found_position: u64 = partition_parameters(parameters, 0u64, parameters.length, machine_id, proof_position);
+    found_position < parameters.length && parameters[found_position].machine_id == machine_id && parameters[found_position].proof_position == proof_position
 
     machine partition_parameters(
         parameters: @[TheoremParameterRow],
@@ -257,18 +257,19 @@ machine has_parameter_slice(
 }
 
 machine citation_key_ge(
-    prev: TheoremCitationRow,
+    previous: TheoremCitationRow,
     curr: TheoremCitationRow
 ) -> bool8 {
-    let prev_site: u64 = match prev.is_operation_site {
-        true -> prev.site_op_id,
+    let previous_site: u64 = match previous.is_operation_site {
+        true -> previous.site_op_id,
         false -> 0u64
     };
     let curr_site: u64 = match curr.is_operation_site {
         true -> curr.site_op_id,
         false -> 0u64
     };
-    prev.machine_id > curr.machine_id || (prev.machine_id == curr.machine_id && (prev_site > curr_site || (prev_site == curr_site && prev.proof_position >= curr.proof_position)))
+    previous.machine_id > curr.machine_id || (previous.machine_id == curr.machine_id && (previous_site > curr_site || (previous_site == curr_site
+        && previous.proof_position >= curr.proof_position)))
 }
 
 public machine validate_recorded_roles(
@@ -346,11 +347,11 @@ machine find_flat_machine_index(
 machine flat_range_valid(
     start: u32,
     count: u32,
-    total_len: u64
+    total_length: u64
 ) -> bool8 {
     let start_offset: u64 = start as u64;
     let entry_count: u64 = count as u64;
-    start_offset <= total_len && entry_count <= total_len - start_offset
+    start_offset <= total_length && entry_count <= total_length - start_offset
 }
 
 machine count_params_for_machine_flat(
@@ -434,9 +435,9 @@ public machine validate_parameters_roster_flat(
         true -> STATUS_PARAMS_UNORDERED,
         false -> {
             let carriers_sorted: bool8 = carriers_are_sorted(carriers);
-            let param_status: u8 = check_param_rows(machines, formals, carriers, carriers_sorted, parameters, 0u64);
-            match param_status != STATUS_OK {
-                true -> param_status,
+            let parameter_status: u8 = check_param_rows(machines, formals, carriers, carriers_sorted, parameters, 0u64);
+            match parameter_status != STATUS_OK {
+                true -> parameter_status,
                 false -> {
                     let machine_status: u8 = check_machine_headers(machines, formals, parameters, 0u64);
                     match machine_status != STATUS_OK {
@@ -881,9 +882,9 @@ public machine validate_theorem_supply_sites_flat(
         {
             let outcome: bool8 = match slot_index < callee_count {
                 true -> {
-                    let prev_slot: u64 = slots[slot_index - 1u64];
+                    let previous_slot: u64 = slots[slot_index - 1u64];
                     let curr_slot: u64 = slots[slot_index];
-                    match prev_slot < machines.length && curr_slot < machines.length && machines[prev_slot].machine_id <= machines[curr_slot].machine_id {
+                    match previous_slot < machines.length && curr_slot < machines.length && machines[previous_slot].machine_id <= machines[curr_slot].machine_id {
                         true -> check_callees_ordered(machines, slots, callee_count, slot_index + 1u64),
                         false -> false
                     }
@@ -929,11 +930,11 @@ public machine validate_theorem_supply_sites_flat(
             let tail_count: u64 = heap_len - root;
             match tail_count > root + 1u64 {
                 true -> {
-                    let rem_after_left: u64 = tail_count - (root + 1u64);
-                    let left: u64 = heap_len - rem_after_left;
-                    let best: u64 = match rem_after_left > 1u64 {
+                    let remaining_after_left: u64 = tail_count - (root + 1u64);
+                    let left: u64 = heap_len - remaining_after_left;
+                    let best: u64 = match remaining_after_left > 1u64 {
                         true -> {
-                            let right: u64 = heap_len - (rem_after_left - 1u64);
+                            let right: u64 = heap_len - (remaining_after_left - 1u64);
                             match slot_gt(machines, slots[right], slots[left]) {
                                 true -> right,
                                 false -> left
@@ -1005,10 +1006,10 @@ public machine validate_theorem_supply_sites_flat(
         requires callee_count <= slots.length
         ensures result <= machines.length
     {
-        let found_pos: u64 = partition_callees(machines, slots, 0u64, callee_count, callee_id);
-        let outcome: u64 = match found_pos < callee_count {
+        let found_position: u64 = partition_callees(machines, slots, 0u64, callee_count, callee_id);
+        let outcome: u64 = match found_position < callee_count {
             true -> {
-                let slot: u64 = slots[found_pos];
+                let slot: u64 = slots[found_position];
                 match slot < machines.length && machines[slot].machine_id == callee_id {
                     true -> slot,
                     false -> machines.length
@@ -1280,27 +1281,27 @@ public machine validate_theorem_supply_sites_flat(
 }
 
 public machine validate_application_subjects_flat(
-    decls_in: @[ScalarDeclaration],
+    declarations_in: @[ScalarDeclaration],
     dom_matrix: @[bool8],
     dom_stride: u64,
     apps: @[FlatApplicationHeader],
     args: @[ApplicationArg],
-    sorted_decls: @mutable [ScalarDeclaration]
+    sorted_declarations: @mutable [ScalarDeclaration]
 ) -> u8 {
     let outcome: u8 = match {
-        dom_stride > 65536u64 || sorted_decls.length < decls_in.length -> STATUS_CAPACITY_EXCEEDED,
+        dom_stride > 65536u64 || sorted_declarations.length < declarations_in.length -> STATUS_CAPACITY_EXCEEDED,
         dom_matrix.length < dom_stride * dom_stride -> STATUS_CAPACITY_EXCEEDED,
         apps.length == 0u64 -> STATUS_OK,
         _ -> {
-            let decl_count: u64 = decls_in.length;
-            copy_decls(decls_in, sorted_decls, decl_count, 0u64);
-            match decl_count > 1u64 && !decls_sorted(@sorted_decls[..], decl_count) {
-                true -> heapsort_decls(sorted_decls, decl_count),
+            let decl_count: u64 = declarations_in.length;
+            copy_decls(declarations_in, sorted_declarations, decl_count, 0u64);
+            match decl_count > 1u64 && !decls_sorted(@sorted_declarations[..], decl_count) {
+                true -> heapsort_decls(sorted_declarations, decl_count),
                 false -> {}
             };
-            match decl_count > 1u64 && decls_have_dup(@sorted_decls[..], decl_count, 1u64) {
+            match decl_count > 1u64 && decls_have_dup(@sorted_declarations[..], decl_count, 1u64) {
                 true -> STATUS_AMBIGUOUS_SCALAR_DECL,
-                false -> check_apps(@sorted_decls[..], decl_count, dom_matrix, dom_stride, apps, args, 0u64)
+                false -> check_apps(@sorted_declarations[..], decl_count, dom_matrix, dom_stride, apps, args, 0u64)
             }
         }
     };
@@ -1380,11 +1381,11 @@ public machine validate_application_subjects_flat(
             let tail_count: u64 = heap_len - root;
             match tail_count > root + 1u64 {
                 true -> {
-                    let rem_after_left: u64 = tail_count - (root + 1u64);
-                    let left: u64 = heap_len - rem_after_left;
-                    let best: u64 = match rem_after_left > 1u64 {
+                    let remaining_after_left: u64 = tail_count - (root + 1u64);
+                    let left: u64 = heap_len - remaining_after_left;
+                    let best: u64 = match remaining_after_left > 1u64 {
                         true -> {
-                            let right: u64 = heap_len - (rem_after_left - 1u64);
+                            let right: u64 = heap_len - (remaining_after_left - 1u64);
                             match decls[right].value_id > decls[left].value_id {
                                 true -> right,
                                 false -> left
@@ -1487,9 +1488,9 @@ public machine validate_application_subjects_flat(
                     value_id - first_id < decl_count && decls[value_id - first_id].value_id == value_id -> value_id - first_id,
                     1u64 > last_index -> decls.length,
                     _ -> {
-                        let found_pos: u64 = partition_decls(decls, 1u64, last_index, value_id);
-                        match found_pos < decl_count && decls[found_pos].value_id == value_id {
-                            true -> found_pos,
+                        let found_position: u64 = partition_decls(decls, 1u64, last_index, value_id);
+                        match found_position < decl_count && decls[found_position].value_id == value_id {
+                            true -> found_position,
                             false -> decls.length
                         }
                     }
@@ -1564,14 +1565,14 @@ public machine validate_application_subjects_flat(
     {
         let outcome: u8 = match arg_offset < arg_count {
             true -> {
-                let arg: ApplicationArg = args[arg_base + arg_offset];
-                let decl_pos: u64 = find_decl(decls, decl_count, arg.value_id);
-                match decl_pos >= decls.length {
+                let application_argument: ApplicationArg = args[arg_base + arg_offset];
+                let declaration_position: u64 = find_decl(decls, decl_count, application_argument.value_id);
+                match declaration_position >= decls.length {
                     true -> STATUS_MISSING_SCALAR_DECL,
                     false -> {
-                        let decl: ScalarDeclaration = decls[decl_pos];
-                        let dom_ok: bool8 = dom_holds(dom_matrix, dom_stride, decl.def_block, source_block);
-                        match decl.scalar_type == arg.scalar_type && dom_ok {
+                        let scalar_declaration: ScalarDeclaration = decls[declaration_position];
+                        let dom_ok: bool8 = dom_holds(dom_matrix, dom_stride, scalar_declaration.def_block, source_block);
+                        match scalar_declaration.scalar_type == application_argument.scalar_type && dom_ok {
                             true -> check_args(decls, decl_count, dom_matrix, dom_stride, source_block, args, arg_base, arg_count, arg_offset + 1u64),
                             false -> STATUS_SCALAR_CARRIER_OR_DOM
                         }

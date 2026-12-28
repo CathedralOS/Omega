@@ -253,7 +253,7 @@ fn matches_normalized_lifetime_partition(arguments: &[u32], partition: &[u32]) -
     }
     let mut first_seen = [0u32; 32];
     let mut overflow_first_seen: Vec<u32> = Vec::new();
-    let mut seen_args: Option<FlatU32Set> = None;
+    let mut seen_arguments: Option<FlatU32Set> = None;
     let mut next_fresh = 0usize;
     for (&arg, &part) in arguments.iter().zip(partition.iter()) {
         let class = part as usize;
@@ -264,7 +264,7 @@ fn matches_normalized_lifetime_partition(arguments: &[u32], partition: &[u32]) -
                 }
                 first_seen[next_fresh] = arg;
             } else {
-                let seen = seen_args
+                let seen = seen_arguments
                     .get_or_insert_with(|| FlatU32Set::from_slice(&first_seen, arguments.len()));
                 if !seen.insert(arg) {
                     return false;
@@ -401,10 +401,10 @@ mod tests {
 
         let mut skipped_part = partition.clone();
         skipped_part.push(46);
-        let mut skipped_args = arguments;
-        skipped_args.push(200);
+        let mut skipped_arguments = arguments;
+        skipped_arguments.push(200);
         assert!(!matches_normalized_lifetime_partition(
-            &skipped_args,
+            &skipped_arguments,
             &skipped_part
         ));
     }

@@ -193,8 +193,8 @@ public machine validate_packed_op(
     let selected_outcome: u32 = match outcome.has_structural_result {
         false -> ERR_NO_STRUCTURAL_RESULT,
         true -> {
-            let res_ok: bool8 = outcome.unrestricted_plain && outcome.estab_empty && outcome.add_input_empty && outcome.result_lane_valid && outcome.is_op_result_home;
-            match res_ok {
+            let result_ok: bool8 = outcome.unrestricted_plain && outcome.estab_empty && outcome.add_input_empty && outcome.result_lane_valid && outcome.is_op_result_home;
+            match result_ok {
                 false -> ERR_PACKED_RESULT_SHAPE,
                 true -> validate_packed_operands_loop(operands, 0u64)
             }
@@ -284,24 +284,24 @@ machine all_proj_inactive_sibling(
 }
 
 machine check_scalar_case_fields(
-    decls: @[FieldDeclItem],
+    declarations: @[FieldDeclItem],
     inits: @[FieldInitItem],
     index: u64
 ) -> u32
-    requires index <= decls.length
-    requires decls.length == inits.length
-    terminates by decls.length - index
+    requires index <= declarations.length
+    requires declarations.length == inits.length
+    terminates by declarations.length - index
 {
-    let outcome: u32 = match index >= decls.length {
+    let outcome: u32 = match index >= declarations.length {
         true -> OK,
         false -> {
-            let declaration: FieldDeclItem = decls[index];
+            let declaration: FieldDeclItem = declarations[index];
             let field: FieldInitItem = inits[index];
             let ok: bool8 = declaration.field_id == field.field_id && !declaration.is_erased_relevance && declaration.field_type_kind == FIELD_TYPE_SCALAR
                 && declaration.requires_init_evidence == field.has_range_obligation;
             match ok {
                 false -> ERR_FIELD_BINDING_INVALID,
-                true -> check_scalar_case_fields(decls, inits, index + 1u64)
+                true -> check_scalar_case_fields(declarations, inits, index + 1u64)
             }
         }
     };
@@ -318,7 +318,7 @@ public machine validate_establish_scalar_case(
     type_known: bool8,
     is_sum: bool8,
     case_found: bool8,
-    decls: @[FieldDeclItem],
+    declarations: @[FieldDeclItem],
     inits: @[FieldInitItem]
 ) -> u32 {
     let outcome: u32 = match has_structural_result {
@@ -340,9 +340,9 @@ public machine validate_establish_scalar_case(
                                             match case_found {
                                                 false -> ERR_UNKNOWN_CASE,
                                                 true ->
-                                                    match decls.length == inits.length {
+                                                    match declarations.length == inits.length {
                                                         false -> ERR_FIELD_COUNT_MISMATCH,
-                                                        true -> check_scalar_case_fields(decls, inits, 0u64)
+                                                        true -> check_scalar_case_fields(declarations, inits, 0u64)
                                                     }
                                             }
                                     }
@@ -359,7 +359,7 @@ public machine validate_establish_scalar_case(
 machine claims_strictly_increasing(
     claims: @[ConstructorClaimItem],
     index: u64,
-    prev: u64
+    previous: u64
 ) -> bool8
     requires index <= claims.length
     terminates by claims.length - index
@@ -367,7 +367,7 @@ machine claims_strictly_increasing(
     let outcome: bool8 = match index >= claims.length {
         true -> true,
         false ->
-            match claims[index].claim_id <= prev {
+            match claims[index].claim_id <= previous {
                 true -> false,
                 false -> claims_strictly_increasing(claims, index + 1u64, claims[index].claim_id)
             }
@@ -457,17 +457,17 @@ public machine validate_constructor_claims(
 
 public machine validate_constructor_field(
     init: FieldInitItem,
-    decl: FieldDeclItem
+    declaration: FieldDeclItem
 ) -> u32 {
     let outcome: u32 = match init.value_kind == FIELD_VAL_UNINIT {
         true -> OK,
         false ->
             match init.value_kind == FIELD_VAL_PENDING_SCALAR {
                 true ->
-                    match decl.field_type_kind == FIELD_TYPE_SCALAR {
+                    match declaration.field_type_kind == FIELD_TYPE_SCALAR {
                         false -> ERR_FIELD_OPERAND_MISMATCH,
                         true ->
-                            match decl.requires_init_evidence {
+                            match declaration.requires_init_evidence {
                                 true -> ERR_FIELD_OPERAND_MISMATCH,
                                 false -> OK
                             }
@@ -475,10 +475,10 @@ public machine validate_constructor_field(
                 false ->
                     match init.value_kind == FIELD_VAL_SCALAR {
                         true ->
-                            match decl.field_type_kind == FIELD_TYPE_SCALAR {
+                            match declaration.field_type_kind == FIELD_TYPE_SCALAR {
                                 false -> ERR_FIELD_OPERAND_MISMATCH,
                                 true ->
-                                    match init.has_range_obligation == decl.requires_init_evidence {
+                                    match init.has_range_obligation == declaration.requires_init_evidence {
                                         false -> ERR_FIELD_RANGE_OBLIGATION,
                                         true -> OK
                                     }
@@ -487,15 +487,16 @@ public machine validate_constructor_field(
                             match init.value_kind == FIELD_VAL_STRUCTURAL {
                                 false -> ERR_FIELD_OPERAND_MISMATCH,
                                 true -> {
-                                    let carrier_ok: bool8 = decl.field_type_kind == FIELD_TYPE_STRUCTURAL || decl.field_type_kind == FIELD_TYPE_BYTE_OWNED
-                                        || decl.field_type_kind == FIELD_TYPE_BYTE_VIEW;
+                                    let carrier_ok: bool8 = declaration.field_type_kind == FIELD_TYPE_STRUCTURAL || declaration.field_type_kind == FIELD_TYPE_BYTE_OWNED
+                                        || declaration.field_type_kind == FIELD_TYPE_BYTE_VIEW;
                                     match carrier_ok && init.arg_access == ACCESS_OWNED {
                                         false -> ERR_FIELD_OPERAND_MISMATCH,
                                         true ->
                                             match init.arg_has_sub_segment {
                                                 false -> OK,
                                                 true ->
-                                                    match decl.field_type_kind == FIELD_TYPE_STRUCTURAL && init.arg_projected_type_valid && init.arg_projected_type == decl.expected_structural_type {
+                                                    match declaration.field_type_kind == FIELD_TYPE_STRUCTURAL && init.arg_projected_type_valid
+                                                            && init.arg_projected_type == declaration.expected_structural_type {
                                                         false -> ERR_FIELD_OPERAND_MISMATCH,
                                                         true -> OK
                                                     }
@@ -512,31 +513,31 @@ public machine validate_constructor_field(
 // --- Structural case & record establishment (zero-alloc streaming over non-erased roster) ---
 
 machine validate_streaming_fields(
-    decls: @[FieldDeclItem],
+    declarations: @[FieldDeclItem],
     d_idx: u64,
     inits: @[FieldInitItem],
     i_idx: u64,
     require_relevant: bool8,
     filter_erased_type: bool8
 ) -> u32
-    requires d_idx <= decls.length
+    requires d_idx <= declarations.length
     requires i_idx <= inits.length
-    terminates by decls.length - d_idx
+    terminates by declarations.length - d_idx
 {
-    let outcome: u32 = match d_idx >= decls.length {
+    let outcome: u32 = match d_idx >= declarations.length {
         true ->
             match i_idx == inits.length {
                 true -> OK,
                 false -> ERR_FIELD_COUNT_MISMATCH
             },
         false -> {
-            let declaration: FieldDeclItem = decls[d_idx];
+            let declaration: FieldDeclItem = declarations[d_idx];
             let skip: bool8 = match filter_erased_type {
                 true -> declaration.field_type_kind == FIELD_TYPE_ERASED,
                 false -> declaration.is_erased_relevance
             };
             match skip {
-                true -> validate_streaming_fields(decls, d_idx + 1u64, inits, i_idx, require_relevant, filter_erased_type),
+                true -> validate_streaming_fields(declarations, d_idx + 1u64, inits, i_idx, require_relevant, filter_erased_type),
                 false ->
                     match i_idx >= inits.length {
                         true -> ERR_FIELD_COUNT_MISMATCH,
@@ -552,7 +553,7 @@ machine validate_streaming_fields(
                                     let code: u32 = validate_constructor_field(field, declaration);
                                     match code == OK {
                                         false -> code,
-                                        true -> validate_streaming_fields(decls, d_idx + 1u64, inits, i_idx + 1u64, require_relevant, filter_erased_type)
+                                        true -> validate_streaming_fields(declarations, d_idx + 1u64, inits, i_idx + 1u64, require_relevant, filter_erased_type)
                                     }
                                 }
                             }
@@ -571,7 +572,7 @@ public machine validate_establish_structural_case(
     type_known: bool8,
     is_sum_shape: bool8,
     case_found: bool8,
-    combined_decls: @[FieldDeclItem],
+    combined_declarations: @[FieldDeclItem],
     inits: @[FieldInitItem]
 ) -> u32 {
     let outcome: u32 = match has_structural_result {
@@ -592,7 +593,7 @@ public machine validate_establish_structural_case(
                                         true ->
                                             match case_found {
                                                 false -> ERR_UNKNOWN_CASE,
-                                                true -> validate_streaming_fields(combined_decls, 0u64, inits, 0u64, false, true)
+                                                true -> validate_streaming_fields(combined_declarations, 0u64, inits, 0u64, false, true)
                                             }
                                     }
                             }
@@ -609,7 +610,7 @@ public machine validate_establish_record(
     is_op_result_home: bool8,
     type_known: bool8,
     is_record: bool8,
-    decls: @[FieldDeclItem],
+    declarations: @[FieldDeclItem],
     inits: @[FieldInitItem]
 ) -> u32 {
     let outcome: u32 = match has_structural_result {
@@ -627,7 +628,7 @@ public machine validate_establish_record(
                                 true ->
                                     match is_record {
                                         false -> ERR_NOT_RECORD_TYPE,
-                                        true -> validate_streaming_fields(decls, 0u64, inits, 0u64, true, false)
+                                        true -> validate_streaming_fields(declarations, 0u64, inits, 0u64, true, false)
                                     }
                             }
                     }
@@ -641,14 +642,14 @@ public machine validate_establish_record(
 
 public machine validate_establish_byte_sequence_literal(
     result_is_unit: bool8,
-    literal_decl_found: bool8,
+    literal_declaration_found: bool8,
     type_known: bool8,
     is_borrowed_byte_view: bool8
 ) -> u32 {
     let outcome: u32 = match result_is_unit {
         false -> ERR_BYTE_LITERAL_RESULT,
         true ->
-            match literal_decl_found {
+            match literal_declaration_found {
                 false -> ERR_BYTE_LITERAL_DECL,
                 true ->
                     match type_known {
@@ -709,7 +710,7 @@ public machine validate_establish_structural_local(
 
 public machine validate_establish_trivial_affine_local(
     result_is_unit: bool8,
-    local_decl_found: bool8,
+    local_declaration_found: bool8,
     contains_access: bool8,
     type_known: bool8,
     is_empty_record: bool8
@@ -717,7 +718,7 @@ public machine validate_establish_trivial_affine_local(
     let outcome: u32 = match result_is_unit {
         false -> ERR_TRIVIAL_AFFINE_RESULT,
         true ->
-            match local_decl_found {
+            match local_declaration_found {
                 false -> ERR_TRIVIAL_AFFINE_DECL,
                 true ->
                     match contains_access {

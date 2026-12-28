@@ -240,16 +240,16 @@ public machine scan_and_decode_quoted(
                                                                 match idx3 < source.length {
                                                                     false -> QuotedScanResult { status: 2u8, next_pos: source.length, decoded_len: 0u64 },
                                                                     true -> {
-                                                                        let hi: u8 = hex_nibble(source[idx2]);
-                                                                        let lo: u8 = hex_nibble(source[idx3]);
-                                                                        match hi < 16u8 && lo < 16u8 {
+                                                                        let high_nibble: u8 = hex_nibble(source[idx2]);
+                                                                        let low_nibble: u8 = hex_nibble(source[idx3]);
+                                                                        match high_nibble < 16u8 && low_nibble < 16u8 {
                                                                             false -> QuotedScanResult { status: 3u8, next_pos: index, decoded_len: 0u64 },
                                                                             true ->
                                                                                 match out_pos < out.length {
                                                                                     false ->
                                                                                         QuotedScanResult { status: 4u8, next_pos: index, decoded_len: 0u64 },
                                                                                     true -> {
-                                                                                        out[out_pos] = hi * 16u8 + lo;
+                                                                                        out[out_pos] = high_nibble * 16u8 + low_nibble;
                                                                                         let next_dec: u64 = match decoded_len < source.length {
                                                                                             true -> decoded_len + 1u64,
                                                                                             false -> decoded_len
@@ -333,9 +333,9 @@ public machine decode_hex_digest(
 
     machine walk(
         source: @[u8],
-        s_idx: u64,
+        source_index: u64,
         out: @mutable [u8],
-        o_idx: u64,
+        output_index: u64,
         step: u64
     ) -> bool8
         requires step <= 32u64
@@ -344,20 +344,20 @@ public machine decode_hex_digest(
         let outcome: bool8 = match step < 32u64 {
             false -> true,
             true ->
-                match s_idx < source.length && o_idx < out.length {
+                match source_index < source.length && output_index < out.length {
                     false -> false,
                     true -> {
-                        let s1: u64 = s_idx + 1u64;
-                        match s1 < source.length {
+                        let low_nibble_index: u64 = source_index + 1u64;
+                        match low_nibble_index < source.length {
                             false -> false,
                             true -> {
-                                let hi: u8 = hex_nibble(source[s_idx]);
-                                let lo: u8 = hex_nibble(source[s1]);
-                                match hi < 16u8 && lo < 16u8 {
+                                let high_nibble: u8 = hex_nibble(source[source_index]);
+                                let low_nibble: u8 = hex_nibble(source[low_nibble_index]);
+                                match high_nibble < 16u8 && low_nibble < 16u8 {
                                     false -> false,
                                     true -> {
-                                        out[o_idx] = hi * 16u8 + lo;
-                                        walk(source, s1 + 1u64, out, o_idx + 1u64, step + 1u64)
+                                        out[output_index] = high_nibble * 16u8 + low_nibble;
+                                        walk(source, low_nibble_index + 1u64, out, output_index + 1u64, step + 1u64)
                                     }
                                 }
                             }
@@ -386,9 +386,9 @@ public machine scope_open(
     state: @mutable ScopeBitset,
     permits_scalar: bool8
 ) -> u8 {
-    let outcome: u8 = match state.depth >= 1024u64 {
-        true -> 1u8,
-        false -> {
+    let outcome: u8 = match
+    state.depth >= 1024u64 {
+        true -> 1u8, false -> {
             let word: u64 = state.depth >> 6u64;
             let bit: u64 = 1u64 << (state.depth & 63u64);
             state.permits[word] = match permits_scalar {
@@ -399,16 +399,17 @@ public machine scope_open(
             state.depth = state.depth + 1u64;
             0u8
         }
-    };
+    }
+    ;
     outcome
 }
 
 public machine scope_scalar(
     state: @mutable ScopeBitset
 ) -> u8 {
-    let outcome: u8 = match state.depth == 0u64 || state.depth > 1024u64 {
-        true -> 3u8,
-        false -> {
+    let outcome: u8 = match
+    state.depth == 0u64 || state.depth > 1024u64 {
+        true -> 3u8, false -> {
             let top: u64 = state.depth - 1u64;
             let word: u64 = top >> 6u64;
             let bit: u64 = 1u64 << (top & 63u64);
@@ -422,23 +423,24 @@ public machine scope_scalar(
                 }
             }
         }
-    };
+    }
+    ;
     outcome
 }
 
 public machine scope_close(
     state: @mutable ScopeBitset
 ) -> u8 {
-    let outcome: u8 = match state.depth == 0u64 {
-        true -> 2u8,
-        false ->
-            match state.depth > 1024u64 {
-                true -> 1u8,
-                false -> {
-                    state.depth = state.depth - 1u64;
-                    0u8
-                }
+    let outcome: u8 = match
+    state.depth == 0u64 {
+        true -> 2u8, false -> match
+        state.depth > 1024u64 {
+            true -> 1u8, false -> {
+                state.depth = state.depth - 1u64;
+                0u8
             }
-    };
+        }
+    }
+    ;
     outcome
 }

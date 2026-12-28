@@ -8,9 +8,10 @@ mod program;
 use std::path::Path;
 use std::process::{Command, Stdio};
 
-fn omega_cmd(dir: &Path) -> Command {
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_omega"));
-    cmd.current_dir(dir)
+fn omega_command(directory: &Path) -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_omega"));
+    command
+        .current_dir(directory)
         .env(
             "OMEGA_LIBRARY_ROOT",
             Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -18,12 +19,12 @@ fn omega_cmd(dir: &Path) -> Command {
                 .join("source/library"),
         )
         .stdin(Stdio::null());
-    cmd
+    command
 }
 
 #[test]
 fn all_builtin_atomic_types_and_fences_agree_in_psi_and_native() {
-    let app_build = r#"
+    let application_build = r#"
 use main.omg as app;
 machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::Application { name: "atomic_matrix" };
@@ -35,7 +36,7 @@ machine build(builder: @mutable BuildPlan) {
     Build::bind(builder, windows_arm64::ProgramEntry, |app|::main);
 }
 "#;
-    let app_main = r#"
+    let application_main = r#"
 use {omega}/language/core/concurrency/atomic.omg;
 use {omega}/language/core/concurrency/fence_ordering.omg;
 use {omega}/language/core/memory/layout.omg;
@@ -184,13 +185,16 @@ public machine main() blocks? crashes? Abort crashes? Trap terminates? {
 }
 "#;
 
-    let dir = program::project::stage(
+    let directory = program::project::stage(
         "atomic-memory-model",
-        &[("build.omg", app_build), ("main.omg", app_main)],
+        &[
+            ("build.omg", application_build),
+            ("main.omg", application_main),
+        ],
     );
 
     // 1. Psi execution (exit 0)
-    let psi_run = omega_cmd(dir.path())
+    let psi_run = omega_command(directory.path())
         .args(["run", "build.omg"])
         .output()
         .unwrap();
@@ -210,8 +214,9 @@ public machine main() blocks? crashes? Abort crashes? Trap terminates? {
     }
 
     // 2. Native execution on host (exit 0)
-    let native =
-        program::project::build_and_run_command(omega_cmd(dir.path()).args(["build", "build.omg"]));
+    let native = program::project::build_and_run_command(
+        omega_command(directory.path()).args(["build", "build.omg"]),
+    );
     assert!(native.compiler.status.success(), "{:?}", native.compiler);
     let guest = native.execution.unwrap();
     assert!(guest.status.success(), "native guest failed: {guest:?}");
@@ -224,7 +229,7 @@ public machine main() blocks? crashes? Abort crashes? Trap terminates? {
         "windows_x86_64",
         "windows_arm64",
     ] {
-        let cross = omega_cmd(dir.path())
+        let cross = omega_command(directory.path())
             .args(["build", "--target", target, "build.omg"])
             .output()
             .unwrap();
@@ -257,13 +262,13 @@ public machine main() {
     x.store(1i16, Receive);
 }
 "#;
-    for (label, src) in [
+    for (label, source) in [
         ("AtomicBool fetch_add", bad_bool_rmw),
         ("AtomicU8 load(Publish)", bad_load_order),
         ("AtomicI16 store(Receive)", bad_store_order),
     ] {
-        std::fs::write(dir.path().join("main.omg"), src).unwrap();
-        let check = omega_cmd(dir.path())
+        std::fs::write(directory.path().join("main.omg"), source).unwrap();
+        let check = omega_command(directory.path())
             .args(["build", "--check", "build.omg"])
             .output()
             .unwrap();
@@ -348,7 +353,7 @@ fn acquire_pattern_requires_ordered_accesses_to_the_same_payload() {
 
 #[test]
 fn aarch64_linux_and_macos_emit_ordered_atomic_instructions_without_reordering() {
-    let app_build = r#"
+    let application_build = r#"
 use main.omg as app;
 use {omega}/build/dependency.omg;
 use {omega}/language/core/process/process_exit.omg;
@@ -365,7 +370,7 @@ machine build(builder: @mutable BuildPlan) {
 }
 "#;
 
-    let app_main = r#"
+    let application_main = r#"
 use {omega}/language/core/process/process_exit.omg;
 
 data SharedState {
@@ -446,24 +451,24 @@ machine entry_start() terminates? reaches |process_exit|::ProcessExit {
 }
 "#;
 
-    let dir = platform_custody::temporary_directory::TemporaryDirectory::create(
+    let directory = platform_custody::temporary_directory::TemporaryDirectory::create(
         "omega-arm64-mem-fences",
         false,
     )
     .unwrap();
-    std::fs::write(dir.path().join("build.omg"), app_build).unwrap();
-    std::fs::write(dir.path().join("main.omg"), app_main).unwrap();
+    std::fs::write(directory.path().join("build.omg"), application_build).unwrap();
+    std::fs::write(directory.path().join("main.omg"), application_main).unwrap();
 
     for target in ["linux_arm64", "macos_arm64"] {
-        let build_dir = dir.path().join(target);
-        let output = omega_cmd(dir.path())
+        let build_directory = directory.path().join(target);
+        let output = omega_command(directory.path())
             .args([
                 "build",
                 "--target",
                 target,
                 "--every-validator",
                 "--build-dir",
-                build_dir.to_str().unwrap(),
+                build_directory.to_str().unwrap(),
                 "build.omg",
             ])
             .output()
@@ -477,7 +482,7 @@ stderr: {}",
             String::from_utf8_lossy(&output.stderr)
         );
 
-        let image_bytes = std::fs::read(build_dir.join("arm64_mem_fences")).unwrap();
+        let image_bytes = std::fs::read(build_directory.join("arm64_mem_fences")).unwrap();
         let instruction_words: Vec<u32> = image_bytes
             .as_chunks::<4>()
             .0
@@ -553,10 +558,10 @@ stderr: {}",
         // Verify release_store_barrier ordering: non-atomic STR [x2] -> ... -> STLR -> non-atomic STR [x2, #8]
         // (no sinking, stp pairing, or DSE across STLR).
         let release_pattern_found = instruction_words.windows(6).any(|window| {
-            let is_str_base0 = (window[0] & 0xffff_fc00) == 0xf900_0000;
-            let is_stlr_64 = (window[3] & 0xffff_fc00) == 0xc89f_fc00;
-            let is_str_base8 = (window[4] & 0xffff_fc00) == 0xf900_0400;
-            is_str_base0 && is_stlr_64 && is_str_base8
+            let stores_first_payload = (window[0] & 0xffff_fc00) == 0xf900_0000;
+            let stores_release_flag = (window[3] & 0xffff_fc00) == 0xc89f_fc00;
+            let stores_second_payload = (window[4] & 0xffff_fc00) == 0xf900_0400;
+            stores_first_payload && stores_release_flag && stores_second_payload
         });
         assert!(
             release_pattern_found,
@@ -596,10 +601,10 @@ machine main() crashes? Trap {
     machine fail() crashes Trap { crash Trap; }
 }
 "#;
-    let (check, check_diag) = program::invoke(valid, &["--check"]);
-    assert!(check.status.success(), "{check_diag}");
-    let (run, run_diag) = program::invoke(valid, &["run", "--psi-work-budget", "5000"]);
-    assert!(run.status.success(), "{run_diag}");
+    let (check, check_diagnostics) = program::invoke(valid, &["--check"]);
+    assert!(check.status.success(), "{check_diagnostics}");
+    let (run, run_diagnostics) = program::invoke(valid, &["run", "--psi-work-budget", "5000"]);
+    assert!(run.status.success(), "{run_diagnostics}");
 
     let illegal_load = r#"
 data Box128 { cell: AtomicU128; }
@@ -608,11 +613,11 @@ machine main() {
     let _: u128 = b.cell.load(GlobalOrder);
 }
 "#;
-    let (load_out, load_diag) = program::invoke(illegal_load, &["--check"]);
-    assert_eq!(load_out.status.code(), Some(1), "{load_diag}");
+    let (load_output, load_diagnostics) = program::invoke(illegal_load, &["--check"]);
+    assert_eq!(load_output.status.code(), Some(1), "{load_diagnostics}");
     assert!(
-        load_diag.contains("AtomicU128 admits only decisive `compare_exchange`"),
-        "{load_diag}"
+        load_diagnostics.contains("AtomicU128 admits only decisive `compare_exchange`"),
+        "{load_diagnostics}"
     );
 
     let qualified_u128 = r#"
@@ -620,11 +625,16 @@ domain u128::Zero requires self == 0u128;
 data Box128 { cell: Atomic<u128 in u128::Zero>; }
 machine main() { mutable b: Box128; }
 "#;
-    let (qual_out, qual_diag) = program::invoke(qualified_u128, &["--check"]);
-    assert_eq!(qual_out.status.code(), Some(1), "{qual_diag}");
+    let (qualification_output, qualification_diagnostics) =
+        program::invoke(qualified_u128, &["--check"]);
+    assert_eq!(
+        qualification_output.status.code(),
+        Some(1),
+        "{qualification_diagnostics}"
+    );
     assert!(
-        qual_diag.contains("Atomic<u128> cannot carry domain qualifications"),
-        "{qual_diag}"
+        qualification_diagnostics.contains("Atomic<u128> cannot carry domain qualifications"),
+        "{qualification_diagnostics}"
     );
 }
 
@@ -648,10 +658,10 @@ machine main() crashes? Trap {
     machine fail() crashes Trap { crash Trap; }
 }
 "#;
-    let (check, check_diag) = program::invoke(valid, &["--check"]);
-    assert!(check.status.success(), "{check_diag}");
-    let (run, run_diag) = program::invoke(valid, &["run", "--psi-work-budget", "5000"]);
-    assert!(run.status.success(), "{run_diag}");
+    let (check, check_diagnostics) = program::invoke(valid, &["--check"]);
+    assert!(check.status.success(), "{check_diagnostics}");
+    let (run, run_diagnostics) = program::invoke(valid, &["run", "--psi-work-budget", "5000"]);
+    assert!(run.status.success(), "{run_diagnostics}");
 
     let strip_domain = r#"
 domain u32::Small requires self <= 100u32;
@@ -662,14 +672,14 @@ machine main() {
     smash(@b.cell);
 }
 "#;
-    let (strip_out, strip_diag) = program::invoke(strip_domain, &["--check"]);
-    assert_eq!(strip_out.status.code(), Some(1), "{strip_diag}");
+    let (strip_output, strip_diagnostics) = program::invoke(strip_domain, &["--check"]);
+    assert_eq!(strip_output.status.code(), Some(1), "{strip_diagnostics}");
     assert!(
-        strip_diag.contains("atomic borrow resident domain does not match"),
-        "{strip_diag}"
+        strip_diagnostics.contains("atomic borrow resident domain does not match"),
+        "{strip_diagnostics}"
     );
 
-    let bad_zero_init = r#"
+    let invalid_zero_initializer = r#"
 domain u32::Pos requires self > 0u32;
 data Bounded { cell: Atomic<u32 in u32::Pos>; }
 machine main() {
@@ -677,11 +687,12 @@ machine main() {
     let _: u32 in u32::Pos = b.cell.load(Receive);
 }
 "#;
-    let (zero_out, zero_diag) = program::invoke(bad_zero_init, &["--check"]);
-    assert_eq!(zero_out.status.code(), Some(1), "{zero_diag}");
+    let (zero_output, zero_diagnostic) = program::invoke(invalid_zero_initializer, &["--check"]);
+    assert_eq!(zero_output.status.code(), Some(1), "{zero_diagnostic}");
     assert!(
-        zero_diag.contains("`Atomic<u32 in u32::Pos>`") && !zero_diag.contains("IntegerType"),
-        "{zero_diag}"
+        zero_diagnostic.contains("`Atomic<u32 in u32::Pos>`")
+            && !zero_diagnostic.contains("IntegerType"),
+        "{zero_diagnostic}"
     );
 }
 
@@ -704,10 +715,11 @@ machine main() terminates? crashes? Trap {
     machine fail() crashes Trap { crash Trap; }
 }
 "#;
-    let (check, check_diag) = program::invoke(valid_callable, &["--check"]);
-    assert!(check.status.success(), "{check_diag}");
-    let (run, run_diag) = program::invoke(valid_callable, &["run", "--psi-work-budget", "5000"]);
-    assert!(run.status.success(), "{run_diag}");
+    let (check, check_diagnostics) = program::invoke(valid_callable, &["--check"]);
+    assert!(check.status.success(), "{check_diagnostics}");
+    let (run, run_diagnostics) =
+        program::invoke(valid_callable, &["run", "--psi-work-budget", "5000"]);
+    assert!(run.status.success(), "{run_diagnostics}");
 
     let strict_callable = r#"
 data StrictCb = machine(value: u32) -> u32 reaches none;
@@ -716,11 +728,11 @@ machine main() terminates? {
     let _: StrictCb = loop_forever;
 }
 "#;
-    let (strict_out, strict_diag) = program::invoke(strict_callable, &["--check"]);
-    assert_eq!(strict_out.status.code(), Some(1), "{strict_diag}");
+    let (strict_output, strict_diagnostics) = program::invoke(strict_callable, &["--check"]);
+    assert_eq!(strict_output.status.code(), Some(1), "{strict_diagnostics}");
     assert!(
-        strict_diag.contains("no published callable termination guarantee"),
-        "{strict_diag}"
+        strict_diagnostics.contains("no published callable termination guarantee"),
+        "{strict_diagnostics}"
     );
 
     let terminating_caller = r#"
@@ -732,11 +744,11 @@ machine main() {
     let _: u32 = strict_caller(f);
 }
 "#;
-    let (caller_out, caller_diag) = program::invoke(terminating_caller, &["--check"]);
-    assert_eq!(caller_out.status.code(), Some(1), "{caller_diag}");
+    let (caller_output, caller_diagnostics) = program::invoke(terminating_caller, &["--check"]);
+    assert_eq!(caller_output.status.code(), Some(1), "{caller_diagnostics}");
     assert!(
-        caller_diag.contains("guarantees termination but calls"),
-        "{caller_diag}"
+        caller_diagnostics.contains("guarantees termination but calls"),
+        "{caller_diagnostics}"
     );
 
     let unbounded_ranking = r#"
@@ -749,11 +761,11 @@ machine infinite_countdown(remaining: i) terminates by remaining {
 }
 machine main() { infinite_countdown(0); }
 "#;
-    let (rank_out, rank_diag) = program::invoke(unbounded_ranking, &["--check"]);
-    assert_eq!(rank_out.status.code(), Some(1), "{rank_diag}");
+    let (rank_output, rank_diagnostics) = program::invoke(unbounded_ranking, &["--check"]);
+    assert_eq!(rank_output.status.code(), Some(1), "{rank_diagnostics}");
     assert!(
-        rank_diag.contains("termination ranking requires a finite-width integer carrier"),
-        "{rank_diag}"
+        rank_diagnostics.contains("termination ranking requires a finite-width integer carrier"),
+        "{rank_diagnostics}"
     );
 }
 

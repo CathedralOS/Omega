@@ -459,9 +459,9 @@ fn processor_state_serves_system_control_registers_msrs_ports_and_interrupt_cont
     ];
 
     let mut prog = program();
-    let mut m = machine(0, Vec::new());
-    m.blocks[0].operations = ops.into();
-    set_machine(&mut prog, MachineId::new(1).unwrap(), m);
+    let mut test_machine = machine(0, Vec::new());
+    test_machine.blocks[0].operations = ops.into();
+    set_machine(&mut prog, MachineId::new(1).unwrap(), test_machine);
 
     // Without processor_state, preflight explicitly rejects.
     assert!(matches!(
@@ -640,8 +640,8 @@ fn processor_state_serves_descriptor_tables_segments_and_task_register() {
     };
 
     let mut prog = program();
-    let mut m = machine(0, Vec::new());
-    m.blocks[0].operations = vec![
+    let mut test_machine = machine(0, Vec::new());
+    test_machine.blocks[0].operations = vec![
         scalar_op(1, OperationKind::ReadTaskRegister { service }, v_tr),
         scalar_op(
             2,
@@ -661,7 +661,7 @@ fn processor_state_serves_descriptor_tables_segments_and_task_register() {
         ),
     ]
     .into();
-    set_machine(&mut prog, MachineId::new(1).unwrap(), m);
+    set_machine(&mut prog, MachineId::new(1).unwrap(), test_machine);
 
     assert!(matches!(
         check(&prog, None),

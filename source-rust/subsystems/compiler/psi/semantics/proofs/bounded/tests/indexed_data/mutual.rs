@@ -37,14 +37,14 @@ fn mutual_declarations(arena: &mut TermArena) -> Vec<Declaration> {
     let f = forest(arena);
 
     // `node : Π(e : Elem). Π(f : Forest). Tree`
-    let node_ty = {
+    let node_type = {
         let inner = pi(arena, f, t);
         pi(arena, e, inner)
     };
     // `fnil : Forest`
-    let fnil_ty = f;
+    let fnil_type = f;
     // `fcons : Π(t : Tree). Π(f : Forest). Forest`
-    let fcons_ty = {
+    let fcons_type = {
         let inner = pi(arena, f, f);
         pi(arena, t, inner)
     };
@@ -55,7 +55,7 @@ fn mutual_declarations(arena: &mut TermArena) -> Vec<Declaration> {
         0,
         0,
         &[type0, type0],
-        &[(0, node_ty), (1, fnil_ty), (1, fcons_ty)],
+        &[(0, node_type), (1, fnil_type), (1, fcons_type)],
     ));
     declarations
 }
@@ -98,10 +98,10 @@ fn mutual_constructions_compute_and_reject_wrong_sorts_and_non_positivity() {
     // Mutual elimination: `Forest.rec[0] Q_t Q_f m_node m_fnil m_fcons (fcons t f)`
     // computes in one step to `m_fcons t f (Tree.rec ... t) (Forest.rec ... f)`.
     let type0 = type_sort(&mut arena, 0);
-    let q_t_ty = pi(&mut arena, t_ty, type0);
-    let q_f_ty = pi(&mut arena, f_ty, type0);
+    let q_t_type = pi(&mut arena, t_ty, type0);
+    let q_f_type = pi(&mut arena, f_ty, type0);
     // Under [Q_t, Q_f]: Q_f = 0, Q_t = 1.
-    let m_node_ty = {
+    let m_node_type = {
         // Π(e:Elem). Π(f:Forest). Π(ih:Q_f f). Q_t (node e f)
         let ih_ty = {
             let q_f = variable(&mut arena, 2);
@@ -120,19 +120,19 @@ fn mutual_constructions_compute_and_reject_wrong_sorts_and_non_positivity() {
         pi(&mut arena, e_ty, l2)
     };
     // Under [Q_t, Q_f, m_node]: Q_f = 1.
-    let m_fnil_ty = {
+    let m_fnil_type = {
         let q_f = variable(&mut arena, 1);
         apply(&mut arena, q_f, fnil)
     };
     // Under [Q_t, Q_f, m_node, m_fnil]: Q_f = 2, Q_t = 3.
-    let m_fcons_ty = {
+    let m_fcons_type = {
         // Π(t:Tree). Π(f:Forest). Π(ih_t:Q_t t). Π(ih_f:Q_f f). Q_f (fcons t f)
         let ih_t_ty = {
             let q_t = variable(&mut arena, 5);
             let t_var = variable(&mut arena, 1);
             apply(&mut arena, q_t, t_var)
         };
-        let ih_f_ty = {
+        let ih_f_type = {
             let q_f = variable(&mut arena, 5);
             let f_var = variable(&mut arena, 1);
             apply(&mut arena, q_f, f_var)
@@ -144,18 +144,18 @@ fn mutual_constructions_compute_and_reject_wrong_sorts_and_non_positivity() {
             let fc = apps(&mut arena, fcons_head, &[t_var, f_var]);
             apply(&mut arena, q_f, fc)
         };
-        let l4 = pi(&mut arena, ih_f_ty, ret);
+        let l4 = pi(&mut arena, ih_f_type, ret);
         let l3 = pi(&mut arena, ih_t_ty, l4);
         let l2 = pi(&mut arena, f_ty, l3);
         pi(&mut arena, t_ty, l2)
     };
     let elim_ctx = Context::empty()
         .with_signature(signature)
-        .extend(q_t_ty)
-        .extend(q_f_ty)
-        .extend(m_node_ty)
-        .extend(m_fnil_ty)
-        .extend(m_fcons_ty)
+        .extend(q_t_type)
+        .extend(q_f_type)
+        .extend(m_node_type)
+        .extend(m_fnil_type)
+        .extend(m_fcons_type)
         .extend(t_ty)
         .extend(f_ty);
     // In elim_ctx: f = 0, t = 1, m_fcons = 2, m_fnil = 3, m_node = 4, Q_f = 5, Q_t = 6.
@@ -170,8 +170,8 @@ fn mutual_constructions_compute_and_reject_wrong_sorts_and_non_positivity() {
     let t_rec = constant(&mut arena, TREE_REC, vec![Level::Constant(0)]);
     let f_rec = constant(&mut arena, FOREST_REC, vec![Level::Constant(0)]);
     let elim = apps(&mut arena, f_rec, &[q_t, q_f, m_node, m_fnil, m_fcons, fc]);
-    let expected_ty = apply(&mut arena, q_f, fc);
-    check_type(&mut arena, &elim_ctx, elim, expected_ty, &mut budget).unwrap();
+    let expected_type = apply(&mut arena, q_f, fc);
+    check_type(&mut arena, &elim_ctx, elim, expected_type, &mut budget).unwrap();
 
     let ih_t = apps(&mut arena, t_rec, &[q_t, q_f, m_node, m_fnil, m_fcons, t_v]);
     let ih_f = apps(&mut arena, f_rec, &[q_t, q_f, m_node, m_fnil, m_fcons, f_v]);
@@ -182,17 +182,17 @@ fn mutual_constructions_compute_and_reject_wrong_sorts_and_non_positivity() {
             &elim_ctx,
             elim,
             expected_red,
-            expected_ty,
+            expected_type,
             &mut budget
         )
         .unwrap()
     );
 
     // A `node` is a `Tree`, never a `Forest`, and `fcons` is never a `Tree`.
-    let err = check_type(&mut arena, &context, node, f_ty, &mut budget).unwrap_err();
-    assert!(matches!(err, CoreError::TypeMismatch { .. }));
-    let err = check_type(&mut arena, &context, fcons, t_ty, &mut budget).unwrap_err();
-    assert!(matches!(err, CoreError::TypeMismatch { .. }));
+    let error = check_type(&mut arena, &context, node, f_ty, &mut budget).unwrap_err();
+    assert!(matches!(error, CoreError::TypeMismatch { .. }));
+    let error = check_type(&mut arena, &context, fcons, t_ty, &mut budget).unwrap_err();
+    assert!(matches!(error, CoreError::TypeMismatch { .. }));
 
     // Passing a `Tree` where `node` requires `Forest`, or swapping `fcons` arguments, fails.
     let wrong_child = apps(&mut arena, node_head, &[e, t]);
@@ -207,17 +207,17 @@ fn mutual_constructions_compute_and_reject_wrong_sorts_and_non_positivity() {
         f_rec_high,
         &[q_t, q_f, m_node, m_fnil, m_fcons, fc],
     );
-    assert_check_type_mismatch(&mut arena, &elim_ctx, bad_univ, expected_ty, &mut budget);
+    assert_check_type_mismatch(&mut arena, &elim_ctx, bad_univ, expected_type, &mut budget);
 
     // Non-positive mutual occurrence: `mk : Π(_ : Π(_ : Forest). Two). Tree`
     // is rejected by `check_signature` with `NonStrictlyPositiveOccurrence`.
     let c0 = constant(&mut arena, 0, Vec::new());
     let c1 = constant(&mut arena, 1, Vec::new());
-    let two_ty = two(&mut arena);
-    let neg_dom = pi(&mut arena, c1, two_ty);
+    let two_type = two(&mut arena);
+    let neg_dom = pi(&mut arena, c1, two_type);
     let bad_ctor = pi(&mut arena, neg_dom, c0);
     let bad_decls =
         declare_mutual_inductive_family(&mut arena, 0, 0, 0, &[type0, type0], &[(0, bad_ctor)]);
-    let err = check_signature(&mut arena, &bad_decls, &mut budget).unwrap_err();
-    assert!(matches!(err, CoreError::NonStrictlyPositiveOccurrence));
+    let error = check_signature(&mut arena, &bad_decls, &mut budget).unwrap_err();
+    assert!(matches!(error, CoreError::NonStrictlyPositiveOccurrence));
 }

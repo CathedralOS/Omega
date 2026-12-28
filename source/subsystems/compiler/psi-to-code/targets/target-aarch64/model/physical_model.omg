@@ -2,13 +2,13 @@
 // target preservation convention selection.
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/targets/target-aarch64/src/register_model/physical_model.rs` 1:1.
 
-use {wire}/hashes/digest_encoder.omg as dde;
-use {compiler_foundation}/language-core/machine/native_arch.omg as na;
-use {backend_target}/target_profile.omg as tp;
-use {backend_target}/features/aarch64_features.omg as af;
-use {backend_register_model}/register_vocabulary.omg as rv;
-use {backend_register_model}/register_model.omg as rm;
-use {backend_register_model}/reservation_profiles.omg as rp;
+use {wire}/hashes/digest_encoder.omg;
+use {compiler_foundation}/language-core/machine/native_arch.omg as native_architecture;
+use {backend_target}/target_profile.omg;
+use {backend_target}/features/aarch64_features.omg;
+use {backend_register_model}/register_vocabulary.omg;
+use {backend_register_model}/register_model.omg;
+use {backend_register_model}/reservation_profiles.omg;
 
 // Canonical AArch64 RegisterClassId constants (0..=10).
 public const CLASS_GPR64: u16 = 0u16;
@@ -49,7 +49,7 @@ public data OptRegEncoding [copy] {
 
 public data OptMachineRegister [copy] {
     some: bool8;
-    register: |na|::MachineRegister;
+    register: |native_architecture|::MachineRegister;
 }
 
 public data OptConventionIndex [copy] {
@@ -80,7 +80,7 @@ data PoolCursor [copy] {
 
 data AppendRange [copy] {
     ok: bool8;
-    range: |rv|::SliceRange;
+    range: |register_vocabulary|::SliceRange;
     next_len: u64;
 }
 
@@ -117,10 +117,10 @@ public machine encoding(
     bank: u8,
     model_identity: @[u8; 32],
     canonical_identity: @[u8; 32],
-    views: @[|rv|::RegisterView],
+    views: @[|register_vocabulary|::RegisterView],
     view_id: u16
 ) -> OptRegEncoding {
-    let outcome: OptRegEncoding = match !|af|::digest32_eq(model_identity, canonical_identity) || (view_id as u64) >= views.length {
+    let outcome: OptRegEncoding = match !|aarch64_features|::digest32_eq(model_identity, canonical_identity) || (view_id as u64) >= views.length {
         true -> OptRegEncoding { some: false, encoding: 0u8 },
         false -> {
             let class_id: u16 = views[view_id as u64].class_id;
@@ -162,17 +162,26 @@ public machine encoding(
 public machine aarch64_machine_register(
     model_identity: @[u8; 32],
     canonical_identity: @[u8; 32],
-    views: @[|rv|::RegisterView],
+    views: @[|register_vocabulary|::RegisterView],
     view_id: u16
 ) -> OptMachineRegister {
     let enc_x: OptRegEncoding = encoding(REG_BANK_X, model_identity, canonical_identity, views, view_id);
     let outcome: OptMachineRegister = match enc_x.some {
-        true -> OptMachineRegister { some: true, register: |na|::reg_aarch64_x(enc_x.encoding) },
+        true -> OptMachineRegister {
+                some: true,
+                register: |native_architecture|::reg_aarch64_x(enc_x.encoding)
+            },
         false -> {
             let enc_d: OptRegEncoding = encoding(REG_BANK_D, model_identity, canonical_identity, views, view_id);
             match enc_d.some {
-                true -> OptMachineRegister { some: true, register: |na|::reg_aarch64_v(enc_d.encoding) },
-                false -> OptMachineRegister { some: false, register: |na|::reg_aarch64_x(0u8) }
+                true -> OptMachineRegister {
+                        some: true,
+                        register: |native_architecture|::reg_aarch64_v(enc_d.encoding)
+                    },
+                false -> OptMachineRegister {
+                        some: false,
+                        register: |native_architecture|::reg_aarch64_x(0u8)
+                    }
             }
         }
     };
@@ -182,15 +191,15 @@ public machine aarch64_machine_register(
 public machine aarch64_fixed_register_view(
     model_identity: @[u8; 32],
     canonical_identity: @[u8; 32],
-    register: |na|::MachineRegister
+    register: |native_architecture|::MachineRegister
 ) -> OptViewId {
-    let outcome: OptViewId = match !|af|::digest32_eq(model_identity, canonical_identity) {
+    let outcome: OptViewId = match !|aarch64_features|::digest32_eq(model_identity, canonical_identity) {
         true -> OptViewId { some: false, view_id: 0u16 },
         false -> {
-            match register.wire_class == |na|::REG_CLASS_AARCH64_X && register.index <= 30u8 {
+            match register.wire_class == |native_architecture|::REG_CLASS_AARCH64_X && register.index <= 30u8 {
                 true -> OptViewId { some: true, view_id: view_x(register.index) },
                 false -> {
-                    match register.wire_class == |na|::REG_CLASS_AARCH64_V && register.index <= 31u8 {
+                    match register.wire_class == |native_architecture|::REG_CLASS_AARCH64_V && register.index <= 31u8 {
                         true -> OptViewId { some: true, view_id: view_d(register.index) },
                         false -> OptViewId { some: false, view_id: 0u16 }
                     }
@@ -204,12 +213,12 @@ public machine aarch64_fixed_register_view(
 public machine aarch64_fixed_vector128_register_view(
     model_identity: @[u8; 32],
     canonical_identity: @[u8; 32],
-    register: |na|::MachineRegister
+    register: |native_architecture|::MachineRegister
 ) -> OptViewId {
-    let outcome: OptViewId = match !|af|::digest32_eq(model_identity, canonical_identity) {
+    let outcome: OptViewId = match !|aarch64_features|::digest32_eq(model_identity, canonical_identity) {
         true -> OptViewId { some: false, view_id: 0u16 },
         false -> {
-            match register.wire_class == |na|::REG_CLASS_AARCH64_V && register.index <= 31u8 {
+            match register.wire_class == |native_architecture|::REG_CLASS_AARCH64_V && register.index <= 31u8 {
                 true -> OptViewId { some: true, view_id: view_q(register.index) },
                 false -> OptViewId { some: false, view_id: 0u16 }
             }
@@ -219,12 +228,15 @@ public machine aarch64_fixed_vector128_register_view(
 }
 
 public machine aarch64_preservation_convention_index_for_target(
-    target: |tp|::NativeTarget
+    target: |target_profile|::NativeTarget
 ) -> OptConventionIndex {
-    let outcome: OptConventionIndex = match |tp|::native_target_eq(target, |tp|::target_linux_arm64()) {
+    let outcome: OptConventionIndex = match |target_profile|::native_target_eq(target, |target_profile|::target_linux_arm64()) {
         true -> OptConventionIndex { some: true, index: CONV_INDEX_AAPCS64 },
         false -> {
-            match |tp|::native_target_eq(target, |tp|::target_macos_arm64()) || |tp|::native_target_eq(target, |tp|::target_windows_arm64()) {
+            match |target_profile|::native_target_eq(target, |target_profile|::target_macos_arm64()) || |target_profile|::native_target_eq(
+                    target,
+                    |target_profile|::target_windows_arm64()
+                ) {
                 true -> OptConventionIndex { some: true, index: CONV_INDEX_DARWIN_AAPCS64 },
                 false -> OptConventionIndex { some: false, index: 0u64 }
             }
@@ -244,14 +256,14 @@ machine append_bytes(
     let outcome: AppendRange = match source.length > pool.length - position {
         true -> AppendRange {
                 ok: false,
-                range: |rv|::SliceRange { start: 0u64, end: 0u64 },
+                range: |register_vocabulary|::SliceRange { start: 0u64, end: 0u64 },
                 next_len: position
             },
         false -> {
             copy_loop(pool, position, source, 0u64);
             AppendRange {
                 ok: true,
-                range: |rv|::SliceRange { start: position, end: position + source.length },
+                range: |register_vocabulary|::SliceRange { start: position, end: position + source.length },
                 next_len: position + source.length
             }
         }
@@ -288,14 +300,14 @@ machine append_u16s(
     let outcome: AppendRange = match source.length > pool.length - position {
         true -> AppendRange {
                 ok: false,
-                range: |rv|::SliceRange { start: 0u64, end: 0u64 },
+                range: |register_vocabulary|::SliceRange { start: 0u64, end: 0u64 },
                 next_len: position
             },
         false -> {
             copy_loop(pool, position, source, 0u64);
             AppendRange {
                 ok: true,
-                range: |rv|::SliceRange { start: position, end: position + source.length },
+                range: |register_vocabulary|::SliceRange { start: position, end: position + source.length },
                 next_len: position + source.length
             }
         }
@@ -325,27 +337,28 @@ machine append_indexed_name(
     pool: @mutable [u8],
     position: u64,
     prefix: @[u8],
-    reg_index: u8,
+    register_index: u8,
     suffix: @[u8]
 ) -> AppendRange
-    requires position <= pool.length && reg_index <= 31u8
+    requires position <= pool.length && register_index <= 31u8
     ensures result.next_len <= pool.length
 {
-    let second_value: AppendRange = append_bytes(pool, position, prefix);
-    let outcome: AppendRange = match !second_value.ok {
-        true -> second_value,
+    let range_after_prefix: AppendRange = append_bytes(pool, position, prefix);
+    let outcome: AppendRange = match !range_after_prefix.ok {
+        true -> range_after_prefix,
         false -> {
-            let r2: AppendRange = append_digits(pool, second_value.next_len, reg_index);
-            match !r2.ok {
-                true -> r2,
+            let range_after_register_index: AppendRange = append_digits(pool, range_after_prefix.next_len, register_index);
+            match !range_after_register_index.ok {
+                true -> range_after_register_index,
                 false -> {
-                    let r3: AppendRange = append_bytes(pool, r2.next_len, suffix);
-                    match !r3.ok {
-                        true -> r3,
-                        false -> AppendRange {
+                    let range_after_suffix: AppendRange = append_bytes(pool, range_after_register_index.next_len, suffix);
+                    match !range_after_suffix.ok {
+                        true -> range_after_suffix,
+                        false ->
+                            AppendRange {
                                 ok: true,
-                                range: |rv|::SliceRange { start: position, end: r3.next_len },
-                                next_len: r3.next_len
+                                range: |register_vocabulary|::SliceRange { start: position, end: range_after_suffix.next_len },
+                                next_len: range_after_suffix.next_len
                             }
                     }
                 }
@@ -357,19 +370,19 @@ machine append_indexed_name(
     machine append_digits(
         pool: @mutable [u8],
         position: u64,
-        reg_number: u8
+        register_number: u8
     ) -> AppendRange
-        requires position <= pool.length && reg_number <= 31u8
+        requires position <= pool.length && register_number <= 31u8
         ensures result.next_len <= pool.length
     {
-        let outcome: AppendRange = match reg_number < 10u8 {
+        let outcome: AppendRange = match register_number < 10u8 {
             true -> {
-                let depth: [u8; 1] = [48u8 + reg_number];
+                let depth: [u8; 1] = [48u8 + register_number];
                 append_bytes(pool, position, @depth[..])
             },
             false -> {
-                let tens: u8 = reg_number / 10u8;
-                let ones: u8 = reg_number % 10u8;
+                let tens: u8 = register_number / 10u8;
+                let ones: u8 = register_number % 10u8;
                 let delta: [u8; 2] = [48u8 + tens, 48u8 + ones];
                 append_bytes(pool, position, @delta[..])
             }
@@ -379,22 +392,22 @@ machine append_indexed_name(
 }
 
 machine push_unit(
-    units_out: @mutable [|rv|::RegisterUnit],
+    units_output: @mutable [|register_vocabulary|::RegisterUnit],
     name_pool: @mutable [u8],
     current: PoolCursor,
     name: @[u8],
     bits: u16,
     kind: u8
 ) -> PoolCursor
-    requires current.units <= units_out.length && current.names <= name_pool.length && current.units <= 65535u64 && current.view_pool == 0u64
-    ensures result.units <= units_out.length
+    requires current.units <= units_output.length && current.names <= name_pool.length && current.units <= 65535u64 && current.view_pool == 0u64
+    ensures result.units <= units_output.length
         && result.names <= name_pool.length
         && result.units <= 65535u64
         && result.views == current.views
         && result.unit_pool == current.unit_pool
         && result.view_pool == 0u64
 {
-    let outcome: PoolCursor = match !current.ok || current.units >= units_out.length || current.units >= 65535u64 {
+    let outcome: PoolCursor = match !current.ok || current.units >= units_output.length || current.units >= 65535u64 {
         true -> PoolCursor {
                 ok: false,
                 units: current.units,
@@ -416,7 +429,7 @@ machine push_unit(
                         view_pool: 0u64
                     },
                 false -> {
-                    units_out[current.units] = |rv|::RegisterUnit {
+                    units_output[current.units] = |register_vocabulary|::RegisterUnit {
                         id: current.units as u16,
                         name: nr.range,
                         bits: bits,
@@ -438,7 +451,7 @@ machine push_unit(
 }
 
 machine push_view(
-    views_out: @mutable [|rv|::RegisterView],
+    views_output: @mutable [|register_vocabulary|::RegisterView],
     name_pool: @mutable [u8],
     unit_pool: @mutable [u16],
     current: PoolCursor,
@@ -450,19 +463,19 @@ machine push_view(
     write_sem: u8,
     allocatable: bool8
 ) -> PoolCursor
-    requires current.views <= views_out.length
+    requires current.views <= views_output.length
         && current.names <= name_pool.length
         && current.unit_pool <= unit_pool.length
         && current.views <= 65535u64
         && current.view_pool == 0u64
-    ensures result.views <= views_out.length
+    ensures result.views <= views_output.length
         && result.names <= name_pool.length
         && result.unit_pool <= unit_pool.length
         && result.views <= 65535u64
         && result.units == current.units
         && result.view_pool == 0u64
 {
-    let outcome: PoolCursor = match !current.ok || current.views >= views_out.length || current.views >= 65535u64 {
+    let outcome: PoolCursor = match !current.ok || current.views >= views_output.length || current.views >= 65535u64 {
         true -> PoolCursor {
                 ok: false,
                 units: current.units,
@@ -508,7 +521,7 @@ machine push_view(
                                         view_pool: 0u64
                                     },
                                 false -> {
-                                    views_out[current.views] = |rv|::RegisterView {
+                                    views_output[current.views] = |register_vocabulary|::RegisterView {
                                         id: current.views as u16,
                                         name: nr.range,
                                         class_id: class_id,
@@ -538,34 +551,34 @@ machine push_view(
 }
 
 machine emit_x_loop(
-    units_out: @mutable [|rv|::RegisterUnit],
-    views_out: @mutable [|rv|::RegisterView],
+    units_output: @mutable [|register_vocabulary|::RegisterUnit],
+    views_output: @mutable [|register_vocabulary|::RegisterView],
     name_pool: @mutable [u8],
     unit_pool: @mutable [u16],
     current: PoolCursor,
-    reg_index: u8
+    register_index: u8
 ) -> PoolCursor
-    requires current.units <= units_out.length
-        && current.views <= views_out.length
+    requires current.units <= units_output.length
+        && current.views <= views_output.length
         && current.names <= name_pool.length
         && current.unit_pool <= unit_pool.length
         && current.units <= 65535u64
         && current.views <= 65535u64
         && current.view_pool == 0u64
-        && reg_index <= 31u8
-    ensures result.units <= units_out.length
-        && result.views <= views_out.length
+        && register_index <= 31u8
+    ensures result.units <= units_output.length
+        && result.views <= views_output.length
         && result.names <= name_pool.length
         && result.unit_pool <= unit_pool.length
         && result.units <= 65535u64
         && result.views <= 65535u64
         && result.view_pool == 0u64
-    terminates by 31u8 - reg_index
+    terminates by 31u8 - register_index
 {
-    let outcome: PoolCursor = match !current.ok || reg_index >= 31u8 {
+    let outcome: PoolCursor = match !current.ok || register_index >= 31u8 {
         true -> current,
         false -> {
-            match current.units >= units_out.length || current.units >= 65535u64 || current.views > 65533u64 || current.views + 2u64 > views_out.length {
+            match current.units >= units_output.length || current.units >= 65535u64 || current.views > 65533u64 || current.views + 2u64 > views_output.length {
                 true ->
                     PoolCursor {
                         ok: false,
@@ -577,7 +590,7 @@ machine emit_x_loop(
                     },
                 false -> {
                     let uid: u16 = current.units as u16;
-                    let nr_u: AppendRange = append_indexed_name(name_pool, current.names, "x", reg_index, ".storage");
+                    let nr_u: AppendRange = append_indexed_name(name_pool, current.names, "x", register_index, ".storage");
                     match !nr_u.ok {
                         true ->
                             PoolCursor {
@@ -589,14 +602,14 @@ machine emit_x_loop(
                                 view_pool: 0u64
                             },
                         false -> {
-                            units_out[current.units] = |rv|::RegisterUnit {
+                            units_output[current.units] = |register_vocabulary|::RegisterUnit {
                                 id: uid,
                                 name: nr_u.range,
                                 bits: 64u16,
-                                kind: |rv|::UNIT_KIND_INTEGER_LANE
+                                kind: |register_vocabulary|::UNIT_KIND_INTEGER_LANE
                             };
-                            let nr_x: AppendRange = append_indexed_name(name_pool, nr_u.next_len, "x", reg_index, "");
-                            let nr_w: AppendRange = append_indexed_name(name_pool, nr_x.next_len, "w", reg_index, "");
+                            let nr_x: AppendRange = append_indexed_name(name_pool, nr_u.next_len, "x", register_index, "");
+                            let nr_w: AppendRange = append_indexed_name(name_pool, nr_x.next_len, "w", register_index, "");
                             let u_arr: [u16; 1] = [uid];
                             let ux: AppendRange = append_u16s(unit_pool, current.unit_pool, @u_arr[..]);
                             let wx: AppendRange = append_u16s(unit_pool, ux.next_len, @u_arr[..]);
@@ -614,24 +627,24 @@ machine emit_x_loop(
                                     },
                                 false -> {
                                     let vx: u16 = current.views as u16;
-                                    views_out[current.views] = |rv|::RegisterView {
+                                    views_output[current.views] = |register_vocabulary|::RegisterView {
                                         id: vx,
                                         name: nr_x.range,
                                         class_id: CLASS_GPR64,
                                         units: ux.range,
                                         write_units: wx.range,
                                         bits: 64u16,
-                                        write_semantics: |rv|::WRITE_SEM_EXACT_VIEW,
+                                        write_semantics: |register_vocabulary|::WRITE_SEM_EXACT_VIEW,
                                         allocatable: true
                                     };
-                                    views_out[current.views + 1u64] = |rv|::RegisterView {
+                                    views_output[current.views + 1u64] = |register_vocabulary|::RegisterView {
                                         id: vx + 1u16,
                                         name: nr_w.range,
                                         class_id: CLASS_GPR32,
                                         units: uw.range,
                                         write_units: ww.range,
                                         bits: 32u16,
-                                        write_semantics: |rv|::WRITE_SEM_ZERO_EXTENDS_WITHIN_UNIT,
+                                        write_semantics: |register_vocabulary|::WRITE_SEM_ZERO_EXTENDS_WITHIN_UNIT,
                                         allocatable: true
                                     };
                                     let next_c: PoolCursor = PoolCursor {
@@ -642,7 +655,7 @@ machine emit_x_loop(
                                         unit_pool: ww.next_len,
                                         view_pool: 0u64
                                     };
-                                    emit_x_loop(units_out, views_out, name_pool, unit_pool, next_c, reg_index + 1u8)
+                                    emit_x_loop(units_output, views_output, name_pool, unit_pool, next_c, register_index + 1u8)
                                 }
                             }
                         }
@@ -655,34 +668,34 @@ machine emit_x_loop(
 }
 
 machine emit_v_loop(
-    units_out: @mutable [|rv|::RegisterUnit],
-    views_out: @mutable [|rv|::RegisterView],
+    units_output: @mutable [|register_vocabulary|::RegisterUnit],
+    views_output: @mutable [|register_vocabulary|::RegisterView],
     name_pool: @mutable [u8],
     unit_pool: @mutable [u16],
     current: PoolCursor,
-    reg_index: u8
+    register_index: u8
 ) -> PoolCursor
-    requires current.units <= units_out.length
-        && current.views <= views_out.length
+    requires current.units <= units_output.length
+        && current.views <= views_output.length
         && current.names <= name_pool.length
         && current.unit_pool <= unit_pool.length
         && current.units <= 65535u64
         && current.views <= 65535u64
         && current.view_pool == 0u64
-        && reg_index <= 32u8
-    ensures result.units <= units_out.length
-        && result.views <= views_out.length
+        && register_index <= 32u8
+    ensures result.units <= units_output.length
+        && result.views <= views_output.length
         && result.names <= name_pool.length
         && result.unit_pool <= unit_pool.length
         && result.units <= 65535u64
         && result.views <= 65535u64
         && result.view_pool == 0u64
-    terminates by 32u8 - reg_index
+    terminates by 32u8 - register_index
 {
-    let outcome: PoolCursor = match !current.ok || reg_index >= 32u8 {
+    let outcome: PoolCursor = match !current.ok || register_index >= 32u8 {
         true -> current,
         false -> {
-            match current.units > 65533u64 || current.units + 2u64 > units_out.length || current.views > 65532u64 || current.views + 3u64 > views_out.length {
+            match current.units > 65533u64 || current.units + 2u64 > units_output.length || current.views > 65532u64 || current.views + 3u64 > views_output.length {
                 true ->
                     PoolCursor {
                         ok: false,
@@ -695,11 +708,11 @@ machine emit_v_loop(
                 false -> {
                     let low_id: u16 = current.units as u16;
                     let high_id: u16 = low_id + 1u16;
-                    let nr_low: AppendRange = append_indexed_name(name_pool, current.names, "v", reg_index, ".bits0_63");
-                    let nr_high: AppendRange = append_indexed_name(name_pool, nr_low.next_len, "v", reg_index, ".bits64_127");
-                    let nr_q: AppendRange = append_indexed_name(name_pool, nr_high.next_len, "q", reg_index, "");
-                    let nr_d: AppendRange = append_indexed_name(name_pool, nr_q.next_len, "d", reg_index, "");
-                    let nr_s: AppendRange = append_indexed_name(name_pool, nr_d.next_len, "s", reg_index, "");
+                    let nr_low: AppendRange = append_indexed_name(name_pool, current.names, "v", register_index, ".bits0_63");
+                    let nr_high: AppendRange = append_indexed_name(name_pool, nr_low.next_len, "v", register_index, ".bits64_127");
+                    let nr_q: AppendRange = append_indexed_name(name_pool, nr_high.next_len, "q", register_index, "");
+                    let nr_d: AppendRange = append_indexed_name(name_pool, nr_q.next_len, "d", register_index, "");
+                    let nr_s: AppendRange = append_indexed_name(name_pool, nr_d.next_len, "s", register_index, "");
                     let u_pair: [u16; 2] = [low_id, high_id];
                     let u_low: [u16; 1] = [low_id];
                     let uq: AppendRange = append_u16s(unit_pool, current.unit_pool, @u_pair[..]);
@@ -721,47 +734,47 @@ machine emit_v_loop(
                                 view_pool: 0u64
                             },
                         false -> {
-                            units_out[current.units] = |rv|::RegisterUnit {
+                            units_output[current.units] = |register_vocabulary|::RegisterUnit {
                                 id: low_id,
                                 name: nr_low.range,
                                 bits: 64u16,
-                                kind: |rv|::UNIT_KIND_VECTOR_LANE
+                                kind: |register_vocabulary|::UNIT_KIND_VECTOR_LANE
                             };
-                            units_out[current.units + 1u64] = |rv|::RegisterUnit {
+                            units_output[current.units + 1u64] = |register_vocabulary|::RegisterUnit {
                                 id: high_id,
                                 name: nr_high.range,
                                 bits: 64u16,
-                                kind: |rv|::UNIT_KIND_VECTOR_LANE
+                                kind: |register_vocabulary|::UNIT_KIND_VECTOR_LANE
                             };
                             let vq: u16 = current.views as u16;
-                            views_out[current.views] = |rv|::RegisterView {
+                            views_output[current.views] = |register_vocabulary|::RegisterView {
                                 id: vq,
                                 name: nr_q.range,
                                 class_id: CLASS_VECTOR128,
                                 units: uq.range,
                                 write_units: wq.range,
                                 bits: 128u16,
-                                write_semantics: |rv|::WRITE_SEM_EXACT_VIEW,
+                                write_semantics: |register_vocabulary|::WRITE_SEM_EXACT_VIEW,
                                 allocatable: true
                             };
-                            views_out[current.views + 1u64] = |rv|::RegisterView {
+                            views_output[current.views + 1u64] = |register_vocabulary|::RegisterView {
                                 id: vq + 1u16,
                                 name: nr_d.range,
                                 class_id: CLASS_FLOAT64,
                                 units: ud.range,
                                 write_units: wd.range,
                                 bits: 64u16,
-                                write_semantics: |rv|::WRITE_SEM_INSTRUCTION_DEFINED,
+                                write_semantics: |register_vocabulary|::WRITE_SEM_INSTRUCTION_DEFINED,
                                 allocatable: true
                             };
-                            views_out[current.views + 2u64] = |rv|::RegisterView {
+                            views_output[current.views + 2u64] = |register_vocabulary|::RegisterView {
                                 id: vq + 2u16,
                                 name: nr_s.range,
                                 class_id: CLASS_FLOAT32,
                                 units: us.range,
                                 write_units: ws.range,
                                 bits: 32u16,
-                                write_semantics: |rv|::WRITE_SEM_INSTRUCTION_DEFINED,
+                                write_semantics: |register_vocabulary|::WRITE_SEM_INSTRUCTION_DEFINED,
                                 allocatable: true
                             };
                             let next_c: PoolCursor = PoolCursor {
@@ -772,7 +785,7 @@ machine emit_v_loop(
                                 unit_pool: ws.next_len,
                                 view_pool: 0u64
                             };
-                            emit_v_loop(units_out, views_out, name_pool, unit_pool, next_c, reg_index + 1u8)
+                            emit_v_loop(units_output, views_output, name_pool, unit_pool, next_c, register_index + 1u8)
                         }
                     }
                 }
@@ -783,8 +796,8 @@ machine emit_v_loop(
 }
 
 machine emit_classes(
-    classes_out: @mutable [|rv|::RegisterClass],
-    views: @[|rv|::RegisterView],
+    classes_out: @mutable [|register_vocabulary|::RegisterClass],
+    views: @[|register_vocabulary|::RegisterView],
     name_pool: @mutable [u8],
     view_pool: @mutable [u16],
     current: PoolCursor
@@ -792,28 +805,68 @@ machine emit_classes(
     requires classes_out.length >= A64_CLASS_COUNT && current.names <= name_pool.length && current.view_pool <= view_pool.length
     ensures result.names <= name_pool.length && result.view_pool <= view_pool.length && result.unit_pool == current.unit_pool
 {
-    let c0: PoolCursor = emit_one_class(classes_out, views, name_pool, view_pool, current, 0u16, "aarch64.gpr64");
-    let c1: PoolCursor = emit_one_class(classes_out, views, name_pool, view_pool, c0, 1u16, "aarch64.gpr32");
-    let c2: PoolCursor = emit_one_class(classes_out, views, name_pool, view_pool, c1, 2u16, "aarch64.vector128");
-    let c3: PoolCursor = emit_one_class(classes_out, views, name_pool, view_pool, c2, 3u16, "aarch64.float64");
-    let c4: PoolCursor = emit_one_class(classes_out, views, name_pool, view_pool, c3, 4u16, "aarch64.float32");
-    let c5: PoolCursor = emit_one_class(classes_out, views, name_pool, view_pool, c4, 5u16, "aarch64.flags");
-    let c6: PoolCursor = emit_one_class(classes_out, views, name_pool, view_pool, c5, 6u16, "aarch64.stack64");
-    let c7: PoolCursor = emit_one_class(classes_out, views, name_pool, view_pool, c6, 7u16, "aarch64.stack32");
-    let c8: PoolCursor = emit_one_class(classes_out, views, name_pool, view_pool, c7, 8u16, "aarch64.zero");
-    let c9: PoolCursor = emit_one_class(classes_out, views, name_pool, view_pool, c8, 9u16, "aarch64.float-control");
-    emit_one_class(classes_out, views, name_pool, view_pool, c9, 10u16, "aarch64.instruction-pointer")
+    let cursor_after_aarch64_gpr64: PoolCursor = emit_one_class(classes_out, views, name_pool, view_pool, current, 0u16, "aarch64.gpr64");
+    let cursor_after_aarch64_gpr32: PoolCursor = emit_one_class(classes_out, views, name_pool, view_pool, cursor_after_aarch64_gpr64, 1u16, "aarch64.gpr32");
+    let cursor_after_aarch64_vector128: PoolCursor = emit_one_class(
+        classes_out,
+        views,
+        name_pool,
+        view_pool,
+        cursor_after_aarch64_gpr32,
+        2u16,
+        "aarch64.vector128"
+    );
+    let cursor_after_aarch64_float64: PoolCursor = emit_one_class(
+        classes_out,
+        views,
+        name_pool,
+        view_pool,
+        cursor_after_aarch64_vector128,
+        3u16,
+        "aarch64.float64"
+    );
+    let cursor_after_aarch64_float32: PoolCursor = emit_one_class(
+        classes_out,
+        views,
+        name_pool,
+        view_pool,
+        cursor_after_aarch64_float64,
+        4u16,
+        "aarch64.float32"
+    );
+    let cursor_after_aarch64_flags: PoolCursor = emit_one_class(classes_out, views, name_pool, view_pool, cursor_after_aarch64_float32, 5u16, "aarch64.flags");
+    let cursor_after_aarch64_stack64: PoolCursor = emit_one_class(classes_out, views, name_pool, view_pool, cursor_after_aarch64_flags, 6u16, "aarch64.stack64");
+    let cursor_after_aarch64_stack32: PoolCursor = emit_one_class(
+        classes_out,
+        views,
+        name_pool,
+        view_pool,
+        cursor_after_aarch64_stack64,
+        7u16,
+        "aarch64.stack32"
+    );
+    let cursor_after_aarch64_zero: PoolCursor = emit_one_class(classes_out, views, name_pool, view_pool, cursor_after_aarch64_stack32, 8u16, "aarch64.zero");
+    let cursor_after_aarch64_float_control: PoolCursor = emit_one_class(
+        classes_out,
+        views,
+        name_pool,
+        view_pool,
+        cursor_after_aarch64_zero,
+        9u16,
+        "aarch64.float-control"
+    );
+    emit_one_class(classes_out, views, name_pool, view_pool, cursor_after_aarch64_float_control, 10u16, "aarch64.instruction-pointer")
 
     machine emit_one_class(
-        classes_out: @mutable [|rv|::RegisterClass],
-        views: @[|rv|::RegisterView],
+        classes_output: @mutable [|register_vocabulary|::RegisterClass],
+        views: @[|register_vocabulary|::RegisterView],
         name_pool: @mutable [u8],
         view_pool: @mutable [u16],
         current: PoolCursor,
         cid: u16,
         cname: @[u8]
     ) -> PoolCursor
-        requires (cid as u64) < classes_out.length && current.names <= name_pool.length && current.view_pool <= view_pool.length
+        requires (cid as u64) < classes_output.length && current.names <= name_pool.length && current.view_pool <= view_pool.length
         ensures result.names <= name_pool.length && result.view_pool <= view_pool.length && result.unit_pool == current.unit_pool
     {
         let outcome: PoolCursor = match !current.ok {
@@ -844,10 +897,10 @@ machine emit_classes(
                                     view_pool: current.view_pool
                                 },
                             false -> {
-                                classes_out[cid as u64] = |rv|::RegisterClass {
+                                classes_output[cid as u64] = |register_vocabulary|::RegisterClass {
                                     id: cid,
                                     name: nr.range,
-                                    views: |rv|::SliceRange { start: vp_start, end: collected.pos }
+                                    views: |register_vocabulary|::SliceRange { start: vp_start, end: collected.pos }
                                 };
                                 PoolCursor {
                                     ok: true,
@@ -867,7 +920,7 @@ machine emit_classes(
     }
 
     machine collect_views(
-        views: @[|rv|::RegisterView],
+        views: @[|register_vocabulary|::RegisterView],
         cid: u16,
         view_pool: @mutable [u16],
         position: u64,
@@ -931,12 +984,12 @@ machine append_complement(
     transition !walked.ok {
         true -> AppendRange {
                 ok: false,
-                range: |rv|::SliceRange { start: 0u64, end: 0u64 },
+                range: |register_vocabulary|::SliceRange { start: 0u64, end: 0u64 },
                 next_len: position
             },
         false -> AppendRange {
                 ok: true,
-                range: |rv|::SliceRange { start: position, end: walked.pos },
+                range: |register_vocabulary|::SliceRange { start: position, end: walked.pos },
                 next_len: walked.pos
             }
     }
@@ -974,14 +1027,14 @@ machine append_complement(
 }
 
 machine emit_conventions_and_reservations(
-    convs_out: @mutable [|rm|::PreservationConvention],
-    res_out: @mutable [|rm|::RegisterReservationOverlay],
+    convs_output: @mutable [|register_model|::PreservationConvention],
+    res_out: @mutable [|register_model|::RegisterReservationOverlay],
     name_pool: @mutable [u8],
     unit_pool: @mutable [u16],
     view_pool: @mutable [u16],
     current: PoolCursor
 ) -> PoolCursor
-    requires convs_out.length >= A64_CONVENTION_COUNT
+    requires convs_output.length >= A64_CONVENTION_COUNT
         && res_out.length >= A64_RESERVATION_COUNT
         && current.names <= name_pool.length
         && current.unit_pool <= unit_pool.length
@@ -996,13 +1049,13 @@ machine emit_conventions_and_reservations(
             let callee_arr: [u16; 19] = [
                 19u16, 20u16, 21u16, 22u16, 23u16, 24u16, 25u16, 26u16, 27u16, 28u16, 29u16, 49u16, 51u16, 53u16, 55u16, 57u16, 59u16, 61u16, 63u16
             ];
-            let args_arr: [u16; 8] = [0u16, 2u16, 4u16, 6u16, 8u16, 10u16, 12u16, 14u16];
+            let arguments_arr: [u16; 8] = [0u16, 2u16, 4u16, 6u16, 8u16, 10u16, 12u16, 14u16];
             let res_arr: [u16; 1] = [0u16];
 
             let n_aapcs: AppendRange = append_bytes(name_pool, current.names, "aapcs64");
             let n_darwin: AppendRange = append_bytes(name_pool, n_aapcs.next_len, "darwin-aapcs64");
-            let vp_args: AppendRange = append_u16s(view_pool, current.view_pool, @args_arr[..]);
-            let vp_res: AppendRange = append_u16s(view_pool, vp_args.next_len, @res_arr[..]);
+            let vp_arguments: AppendRange = append_u16s(view_pool, current.view_pool, @arguments_arr[..]);
+            let vp_res: AppendRange = append_u16s(view_pool, vp_arguments.next_len, @res_arr[..]);
 
             let up_cfix: AppendRange = append_u16s(unit_pool, current.unit_pool, @common_fixed[..]);
             let up_dfix: AppendRange = append_u16s(unit_pool, up_cfix.next_len, @darwin_fixed[..]);
@@ -1010,7 +1063,7 @@ machine emit_conventions_and_reservations(
             let up_acall: AppendRange = append_complement(unit_pool, up_callee.next_len, @common_fixed[..], @callee_arr[..]);
             let up_dcall: AppendRange = append_complement(unit_pool, up_acall.next_len, @darwin_fixed[..], @callee_arr[..]);
 
-            let conv_ok: bool8 = n_aapcs.ok && n_darwin.ok && vp_args.ok && vp_res.ok && up_cfix.ok && up_dfix.ok && up_callee.ok && up_acall.ok
+            let conv_ok: bool8 = n_aapcs.ok && n_darwin.ok && vp_arguments.ok && vp_res.ok && up_cfix.ok && up_dfix.ok && up_callee.ok && up_acall.ok
                 && up_dcall.ok;
             match !conv_ok {
                 true ->
@@ -1023,9 +1076,9 @@ machine emit_conventions_and_reservations(
                         view_pool: current.view_pool
                     },
                 false -> {
-                    convs_out[0u64] = |rm|::PreservationConvention {
+                    convs_output[0u64] = |register_model|::PreservationConvention {
                         name: n_aapcs.range,
-                        argument_views: vp_args.range,
+                        argument_views: vp_arguments.range,
                         result_views: vp_res.range,
                         caller_saved: up_acall.range,
                         callee_saved: up_callee.range,
@@ -1033,9 +1086,9 @@ machine emit_conventions_and_reservations(
                         stack_alignment: 16u16,
                         red_zone_bytes: 0u16
                     };
-                    convs_out[1u64] = |rm|::PreservationConvention {
+                    convs_output[1u64] = |register_model|::PreservationConvention {
                         name: n_darwin.range,
-                        argument_views: vp_args.range,
+                        argument_views: vp_arguments.range,
                         result_views: vp_res.range,
                         caller_saved: up_dcall.range,
                         callee_saved: up_callee.range,
@@ -1063,12 +1116,12 @@ machine emit_conventions_and_reservations(
     outcome
 
     machine emit_reservations(
-        res_out: @mutable [|rm|::RegisterReservationOverlay],
+        reservation_output: @mutable [|register_model|::RegisterReservationOverlay],
         name_pool: @mutable [u8],
         unit_pool: @mutable [u16],
         current: PoolCursor
     ) -> PoolCursor
-        requires res_out.length >= A64_RESERVATION_COUNT && current.names <= name_pool.length && current.unit_pool <= unit_pool.length
+        requires reservation_output.length >= A64_RESERVATION_COUNT && current.names <= name_pool.length && current.unit_pool <= unit_pool.length
         ensures result.names <= name_pool.length && result.unit_pool <= unit_pool.length && result.view_pool == current.view_pool
     {
         let u_sp: [u16; 1] = [31u16];
@@ -1079,35 +1132,80 @@ machine emit_conventions_and_reservations(
         let u_x27: [u16; 1] = [27u16];
         let u_x28: [u16; 1] = [28u16];
 
-        let first_value: PoolCursor = add_res(res_out, name_pool, unit_pool, current, 0u64, "aarch64.stack-pointer", |rp|::RES_REASON_STACK_POINTER, @u_sp[..]);
-        let second_value: PoolCursor = add_res(
-            res_out,
+        let cursor_after_aarch64_stack_pointer: PoolCursor = add_res(
+            reservation_output,
             name_pool,
             unit_pool,
-            first_value,
+            current,
+            0u64,
+            "aarch64.stack-pointer",
+            |reservation_profiles|::RES_REASON_STACK_POINTER,
+            @u_sp[..]
+        );
+        let cursor_after_aarch64_zero_register: PoolCursor = add_res(
+            reservation_output,
+            name_pool,
+            unit_pool,
+            cursor_after_aarch64_stack_pointer,
             1u64,
             "aarch64.zero-register",
-            |rp|::RES_REASON_ARCHITECTURAL,
+            |reservation_profiles|::RES_REASON_ARCHITECTURAL,
             @u_zero[..]
         );
-        let r2: PoolCursor = add_res(
-            res_out,
+        let cursor_after_aarch64_instruction_pointer: PoolCursor = add_res(
+            reservation_output,
             name_pool,
             unit_pool,
-            second_value,
+            cursor_after_aarch64_zero_register,
             2u64,
             "aarch64.instruction-pointer",
-            |rp|::RES_REASON_ARCHITECTURAL,
+            |reservation_profiles|::RES_REASON_ARCHITECTURAL,
             @u_pc[..]
         );
-        let r3: PoolCursor = add_res(res_out, name_pool, unit_pool, r2, 3u64, "aarch64.frame-pointer", |rp|::RES_REASON_FRAME_POINTER, @u_x29[..]);
-        let r4: PoolCursor = add_res(res_out, name_pool, unit_pool, r3, 4u64, "darwin.aarch64.platform", |rp|::RES_REASON_PLATFORM, @u_x18[..]);
-        let r5: PoolCursor = add_res(res_out, name_pool, unit_pool, r4, 5u64, "omega.aarch64.dispatch", |rp|::RES_REASON_DISPATCH, @u_x27[..]);
-        add_res(res_out, name_pool, unit_pool, r5, 6u64, "omega.aarch64.metering", |rp|::RES_REASON_METERING, @u_x28[..])
+        let cursor_after_aarch64_frame_pointer: PoolCursor = add_res(
+            reservation_output,
+            name_pool,
+            unit_pool,
+            cursor_after_aarch64_instruction_pointer,
+            3u64,
+            "aarch64.frame-pointer",
+            |reservation_profiles|::RES_REASON_FRAME_POINTER,
+            @u_x29[..]
+        );
+        let cursor_after_darwin_aarch64_platform: PoolCursor = add_res(
+            reservation_output,
+            name_pool,
+            unit_pool,
+            cursor_after_aarch64_frame_pointer,
+            4u64,
+            "darwin.aarch64.platform",
+            |reservation_profiles|::RES_REASON_PLATFORM,
+            @u_x18[..]
+        );
+        let cursor_after_omega_aarch64_dispatch: PoolCursor = add_res(
+            reservation_output,
+            name_pool,
+            unit_pool,
+            cursor_after_darwin_aarch64_platform,
+            5u64,
+            "omega.aarch64.dispatch",
+            |reservation_profiles|::RES_REASON_DISPATCH,
+            @u_x27[..]
+        );
+        add_res(
+            reservation_output,
+            name_pool,
+            unit_pool,
+            cursor_after_omega_aarch64_dispatch,
+            6u64,
+            "omega.aarch64.metering",
+            |reservation_profiles|::RES_REASON_METERING,
+            @u_x28[..]
+        )
     }
 
     machine add_res(
-        res_out: @mutable [|rm|::RegisterReservationOverlay],
+        reservation_output: @mutable [|register_model|::RegisterReservationOverlay],
         name_pool: @mutable [u8],
         unit_pool: @mutable [u16],
         current: PoolCursor,
@@ -1116,7 +1214,7 @@ machine emit_conventions_and_reservations(
         reason: u8,
         units: @[u16]
     ) -> PoolCursor
-        requires reservation_index < res_out.length && current.names <= name_pool.length && current.unit_pool <= unit_pool.length
+        requires reservation_index < reservation_output.length && current.names <= name_pool.length && current.unit_pool <= unit_pool.length
         ensures result.names <= name_pool.length && result.unit_pool <= unit_pool.length && result.view_pool == current.view_pool
     {
         let outcome: PoolCursor = match !current.ok {
@@ -1146,7 +1244,11 @@ machine emit_conventions_and_reservations(
                                     view_pool: current.view_pool
                                 },
                             false -> {
-                                res_out[reservation_index] = |rm|::RegisterReservationOverlay { name: nr.range, reason: reason, units: ur.range };
+                                reservation_output[reservation_index] = |register_model|::RegisterReservationOverlay {
+                                    name: nr.range,
+                                    reason: reason,
+                                    units: ur.range
+                                };
                                 PoolCursor {
                                     ok: true,
                                     units: current.units,
@@ -1166,11 +1268,11 @@ machine emit_conventions_and_reservations(
 }
 
 public machine build_aarch64_physical_register_model(
-    units_out: @mutable [|rv|::RegisterUnit],
-    views_out: @mutable [|rv|::RegisterView],
-    classes_out: @mutable [|rv|::RegisterClass],
-    convs_out: @mutable [|rm|::PreservationConvention],
-    res_out: @mutable [|rm|::RegisterReservationOverlay],
+    units_out: @mutable [|register_vocabulary|::RegisterUnit],
+    views_out: @mutable [|register_vocabulary|::RegisterView],
+    classes_out: @mutable [|register_vocabulary|::RegisterClass],
+    convs_out: @mutable [|register_model|::PreservationConvention],
+    res_out: @mutable [|register_model|::RegisterReservationOverlay],
     name_pool_out: @mutable [u8],
     unit_pool_out: @mutable [u16],
     view_pool_out: @mutable [u16]
@@ -1181,7 +1283,7 @@ public machine build_aarch64_physical_register_model(
             || convs_out.length < A64_CONVENTION_COUNT || res_out.length < A64_RESERVATION_COUNT {
         true -> fail_layout(),
         false -> {
-            let c0: PoolCursor = PoolCursor {
+            let initial_pool_cursor: PoolCursor = PoolCursor {
                 ok: true,
                 units: 0u64,
                 views: 0u64,
@@ -1189,130 +1291,185 @@ public machine build_aarch64_physical_register_model(
                 unit_pool: 0u64,
                 view_pool: 0u64
             };
-            let c1: PoolCursor = emit_x_loop(units_out, views_out, name_pool_out, unit_pool_out, c0, 0u8);
-            let c2: PoolCursor = push_unit(units_out, name_pool_out, c1, "sp.storage", 64u16, |rv|::UNIT_KIND_STACK_POINTER);
+            let cursor_after_x_loop: PoolCursor = emit_x_loop(units_out, views_out, name_pool_out, unit_pool_out, initial_pool_cursor, 0u8);
+            let cursor_after_sp_storage: PoolCursor = push_unit(
+                units_out,
+                name_pool_out,
+                cursor_after_x_loop,
+                "sp.storage",
+                64u16,
+                |register_vocabulary|::UNIT_KIND_STACK_POINTER
+            );
             let u_sp: [u16; 1] = [31u16];
-            let c3: PoolCursor = push_view(
+            let cursor_after_sp: PoolCursor = push_view(
                 views_out,
                 name_pool_out,
                 unit_pool_out,
-                c2,
+                cursor_after_sp_storage,
                 "sp",
                 CLASS_STACK64,
                 @u_sp[..],
                 @u_sp[..],
                 64u16,
-                |rv|::WRITE_SEM_EXACT_VIEW,
+                |register_vocabulary|::WRITE_SEM_EXACT_VIEW,
                 false
             );
-            let c4: PoolCursor = push_view(
+            let cursor_after_wsp: PoolCursor = push_view(
                 views_out,
                 name_pool_out,
                 unit_pool_out,
-                c3,
+                cursor_after_sp,
                 "wsp",
                 CLASS_STACK32,
                 @u_sp[..],
                 @u_sp[..],
                 32u16,
-                |rv|::WRITE_SEM_ZERO_EXTENDS_WITHIN_UNIT,
+                |register_vocabulary|::WRITE_SEM_ZERO_EXTENDS_WITHIN_UNIT,
                 false
             );
-            let c5: PoolCursor = push_unit(units_out, name_pool_out, c4, "zero.storage", 64u16, |rv|::UNIT_KIND_ZERO);
+            let cursor_after_zero_storage: PoolCursor = push_unit(
+                units_out,
+                name_pool_out,
+                cursor_after_wsp,
+                "zero.storage",
+                64u16,
+                |register_vocabulary|::UNIT_KIND_ZERO
+            );
             let u_zero: [u16; 1] = [32u16];
-            let c6: PoolCursor = push_view(
+            let cursor_after_xzr: PoolCursor = push_view(
                 views_out,
                 name_pool_out,
                 unit_pool_out,
-                c5,
+                cursor_after_zero_storage,
                 "xzr",
                 CLASS_ZERO,
                 @u_zero[..],
                 @u_zero[..],
                 64u16,
-                |rv|::WRITE_SEM_DISCARDS,
+                |register_vocabulary|::WRITE_SEM_DISCARDS,
                 false
             );
-            let c7: PoolCursor = push_view(
+            let cursor_after_wzr: PoolCursor = push_view(
                 views_out,
                 name_pool_out,
                 unit_pool_out,
-                c6,
+                cursor_after_xzr,
                 "wzr",
                 CLASS_ZERO,
                 @u_zero[..],
                 @u_zero[..],
                 32u16,
-                |rv|::WRITE_SEM_DISCARDS,
+                |register_vocabulary|::WRITE_SEM_DISCARDS,
                 false
             );
-            let c8: PoolCursor = emit_v_loop(units_out, views_out, name_pool_out, unit_pool_out, c7, 0u8);
-            let c9: PoolCursor = push_unit(units_out, name_pool_out, c8, "nzcv.storage", 4u16, |rv|::UNIT_KIND_FLAGS);
+            let cursor_after_v_loop: PoolCursor = emit_v_loop(units_out, views_out, name_pool_out, unit_pool_out, cursor_after_wzr, 0u8);
+            let cursor_after_nzcv_storage: PoolCursor = push_unit(
+                units_out,
+                name_pool_out,
+                cursor_after_v_loop,
+                "nzcv.storage",
+                4u16,
+                |register_vocabulary|::UNIT_KIND_FLAGS
+            );
             let u_nzcv: [u16; 1] = [97u16];
-            let c10: PoolCursor = push_view(
+            let cursor_after_nzcv: PoolCursor = push_view(
                 views_out,
                 name_pool_out,
                 unit_pool_out,
-                c9,
+                cursor_after_nzcv_storage,
                 "nzcv",
                 CLASS_FLAGS,
                 @u_nzcv[..],
                 @u_nzcv[..],
                 4u16,
-                |rv|::WRITE_SEM_INSTRUCTION_DEFINED,
+                |register_vocabulary|::WRITE_SEM_INSTRUCTION_DEFINED,
                 false
             );
-            let c11: PoolCursor = push_unit(units_out, name_pool_out, c10, "fpcr.storage", 32u16, |rv|::UNIT_KIND_FLOATING_CONTROL);
+            let cursor_after_fpcr_storage: PoolCursor = push_unit(
+                units_out,
+                name_pool_out,
+                cursor_after_nzcv,
+                "fpcr.storage",
+                32u16,
+                |register_vocabulary|::UNIT_KIND_FLOATING_CONTROL
+            );
             let u_fpcr: [u16; 1] = [98u16];
-            let c12: PoolCursor = push_view(
+            let cursor_after_fpcr: PoolCursor = push_view(
                 views_out,
                 name_pool_out,
                 unit_pool_out,
-                c11,
+                cursor_after_fpcr_storage,
                 "fpcr",
                 CLASS_FLOAT_CONTROL,
                 @u_fpcr[..],
                 @u_fpcr[..],
                 32u16,
-                |rv|::WRITE_SEM_INSTRUCTION_DEFINED,
+                |register_vocabulary|::WRITE_SEM_INSTRUCTION_DEFINED,
                 false
             );
-            let c13: PoolCursor = push_unit(units_out, name_pool_out, c12, "fpsr.storage", 32u16, |rv|::UNIT_KIND_FLOATING_CONTROL);
+            let cursor_after_fpsr_storage: PoolCursor = push_unit(
+                units_out,
+                name_pool_out,
+                cursor_after_fpcr,
+                "fpsr.storage",
+                32u16,
+                |register_vocabulary|::UNIT_KIND_FLOATING_CONTROL
+            );
             let u_fpsr: [u16; 1] = [99u16];
-            let c14: PoolCursor = push_view(
+            let cursor_after_fpsr: PoolCursor = push_view(
                 views_out,
                 name_pool_out,
                 unit_pool_out,
-                c13,
+                cursor_after_fpsr_storage,
                 "fpsr",
                 CLASS_FLOAT_CONTROL,
                 @u_fpsr[..],
                 @u_fpsr[..],
                 32u16,
-                |rv|::WRITE_SEM_INSTRUCTION_DEFINED,
+                |register_vocabulary|::WRITE_SEM_INSTRUCTION_DEFINED,
                 false
             );
-            let c15: PoolCursor = push_unit(units_out, name_pool_out, c14, "pc.storage", 64u16, |rv|::UNIT_KIND_INSTRUCTION_POINTER);
+            let cursor_after_pc_storage: PoolCursor = push_unit(
+                units_out,
+                name_pool_out,
+                cursor_after_fpsr,
+                "pc.storage",
+                64u16,
+                |register_vocabulary|::UNIT_KIND_INSTRUCTION_POINTER
+            );
             let u_pc: [u16; 1] = [100u16];
-            let c16: PoolCursor = push_view(
+            let cursor_after_pc: PoolCursor = push_view(
                 views_out,
                 name_pool_out,
                 unit_pool_out,
-                c15,
+                cursor_after_pc_storage,
                 "pc",
                 CLASS_INSTRUCTION_POINTER,
                 @u_pc[..],
                 @u_pc[..],
                 64u16,
-                |rv|::WRITE_SEM_INSTRUCTION_DEFINED,
+                |register_vocabulary|::WRITE_SEM_INSTRUCTION_DEFINED,
                 false
             );
-            match !c16.ok || c16.units != A64_UNIT_COUNT || c16.views != A64_VIEW_COUNT {
+            match !cursor_after_pc.ok || cursor_after_pc.units != A64_UNIT_COUNT || cursor_after_pc.views != A64_VIEW_COUNT {
                 true -> fail_layout(),
                 false -> {
-                    let c17: PoolCursor = emit_classes(classes_out, views_out[0u64..A64_VIEW_COUNT], name_pool_out, view_pool_out, c16);
-                    let c18: PoolCursor = emit_conventions_and_reservations(convs_out, res_out, name_pool_out, unit_pool_out, view_pool_out, c17);
-                    match !c18.ok {
+                    let cursor_after_classes: PoolCursor = emit_classes(
+                        classes_out,
+                        views_out[0u64..A64_VIEW_COUNT],
+                        name_pool_out,
+                        view_pool_out,
+                        cursor_after_pc
+                    );
+                    let cursor_after_conventions_and_reservations: PoolCursor = emit_conventions_and_reservations(
+                        convs_out,
+                        res_out,
+                        name_pool_out,
+                        unit_pool_out,
+                        view_pool_out,
+                        cursor_after_classes
+                    );
+                    match !cursor_after_conventions_and_reservations.ok {
                         true -> fail_layout(),
                         false ->
                             A64PhysicalModelLayout {
@@ -1322,9 +1479,9 @@ public machine build_aarch64_physical_register_model(
                                 class_count: A64_CLASS_COUNT,
                                 convention_count: A64_CONVENTION_COUNT,
                                 reservation_count: A64_RESERVATION_COUNT,
-                                name_pool_len: c18.names,
-                                unit_pool_len: c18.unit_pool,
-                                view_pool_len: c18.view_pool
+                                name_pool_len: cursor_after_conventions_and_reservations.names,
+                                unit_pool_len: cursor_after_conventions_and_reservations.unit_pool,
+                                view_pool_len: cursor_after_conventions_and_reservations.view_pool
                             }
                     }
                 }
@@ -1352,23 +1509,23 @@ public machine build_aarch64_physical_register_model(
 }
 
 public machine validate_aarch64_physical_register_model(
-    enc: @mutable |dde|::DomainDigestEncoder,
+    enc: @mutable |digest_encoder|::DomainDigestEncoder,
     scratch: @mutable [u8],
     flags_scratch: @mutable [bool8],
-    units: @[|rv|::RegisterUnit],
-    views: @[|rv|::RegisterView],
-    classes: @[|rv|::RegisterClass],
-    conventions: @[|rm|::PreservationConvention],
-    reservations: @[|rm|::RegisterReservationOverlay],
+    units: @[|register_vocabulary|::RegisterUnit],
+    views: @[|register_vocabulary|::RegisterView],
+    classes: @[|register_vocabulary|::RegisterClass],
+    conventions: @[|register_model|::PreservationConvention],
+    reservations: @[|register_model|::RegisterReservationOverlay],
     name_pool: @[u8],
     unit_pool: @[u16],
     view_pool: @[u16]
-) -> |rm|::PhysicalModelValidationResult {
-    |rm|::validate_physical_register_model(
+) -> |register_model|::PhysicalModelValidationResult {
+    |register_model|::validate_physical_register_model(
         enc,
         scratch,
         flags_scratch,
-        |tp|::ARCH_AARCH64,
+        |target_profile|::ARCH_AARCH64,
         units,
         views,
         classes,

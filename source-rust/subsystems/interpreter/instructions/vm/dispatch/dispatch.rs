@@ -197,21 +197,21 @@ impl TerminalExecution<'_> {
             }
             CompiledOp::IntBitNot { dst, src, ty } => {
                 let Some(TerminalScalarValue::Integer {
-                    scalar_type: st,
-                    value: sv,
+                    scalar_type: source_type,
+                    value: scalar_value,
                 }) = self.values.get_dense(*src)
                 else {
                     return Ok(None);
                 };
-                if *st != *ty {
+                if *source_type != *ty {
                     return Err(malformed());
                 }
-                let val = ty.bitwise_not(*sv).ok_or(malformed())?;
+                let inverted_value = ty.bitwise_not(*scalar_value).ok_or(malformed())?;
                 self.values.set_dense(
                     *dst,
                     TerminalScalarValue::Integer {
                         scalar_type: *ty,
-                        value: val,
+                        value: inverted_value,
                     },
                 )?;
                 Ok(Some(OperationFlow::Advance))

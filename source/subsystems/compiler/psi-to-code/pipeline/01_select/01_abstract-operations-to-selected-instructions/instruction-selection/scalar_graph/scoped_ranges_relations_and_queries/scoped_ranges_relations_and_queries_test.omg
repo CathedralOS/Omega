@@ -574,13 +574,13 @@ machine init_deep_and_guard_tree(
                     };
                 },
                 false -> {
-                    let prev_id: u32 = (10u64 + index - 1u64) as u32;
-                    let cur_id: u32 = (10u64 + index) as u32;
+                    let previous_id: u32 = (10u64 + index - 1u64) as u32;
+                    let current_id: u32 = (10u64 + index) as u32;
                     conditions[index] = |core|::ConditionDefinition {
-                        result_value_id: cur_id,
+                        result_value_id: current_id,
                         kind: |core|::ConditionDefinitionKind::BooleanAnd,
                         predicate: |core|::OrderComparisonPredicate::Equal,
-                        left_value_id: prev_id,
+                        left_value_id: previous_id,
                         right_value_id: 999u32
                     };
                 }
@@ -646,7 +646,7 @@ public machine test_resolve_possible_order_deep_guard_tree_and_large_budget()
     assert_true(legacy_capped.order.bits == 7u8);
 
     // Negative twin: empty guard_work_stack safely skips guard refinement without trapping.
-    let empty_stack_res: |core|::PossibleOrderResult = |core|::resolve_possible_order_with_guard_scratch(
+    let empty_stack_result: |core|::PossibleOrderResult = |core|::resolve_possible_order_with_guard_scratch(
         0u32,
         @no_headers[..],
         @spans[..],
@@ -662,7 +662,7 @@ public machine test_resolve_possible_order_deep_guard_tree_and_large_budget()
         2u32,
         300u64
     );
-    assert_true(empty_stack_res.order.bits == 7u8);
+    assert_true(empty_stack_result.order.bits == 7u8);
 }
 
 machine init_unsorted_boolean_guard_stream(
@@ -679,36 +679,36 @@ machine init_unsorted_boolean_guard_stream(
         true -> {},
         false -> {
             let rev: u64 = (pair_count - 1u64) - index;
-            let lit_val: u32 = (1000u64 + rev) as u32;
-            let lit_op: u32 = (2000u64 + rev) as u32;
-            let cmp_op: u32 = (5000u64 + rev) as u32;
-            let operand_val: u32 = (8000u64 + rev) as u32;
+            let literal_value_id: u32 = (1000u64 + rev) as u32;
+            let literal_operation_id: u32 = (2000u64 + rev) as u32;
+            let cmp_operation: u32 = (5000u64 + rev) as u32;
+            let operand_value: u32 = (8000u64 + rev) as u32;
             let is_false_lit: bool8 = (rev & 1u64) == 0u64;
             instructions[index] = |core|::GuardScanInstruction {
-                operation_id: lit_op,
+                operation_id: literal_operation_id,
                 kind: match is_false_lit {
                     true -> |core|::GuardScanInstructionKind::BooleanConstantFalse,
                     false -> |core|::GuardScanInstructionKind::BooleanConstantTrue
                 },
                 has_ownership: false,
                 has_boolean_result: true,
-                result_value_id: lit_val,
+                result_value_id: literal_value_id,
                 left_value_id: 0u32,
                 right_value_id: 0u32
             };
             instructions[pair_count + index] = |core|::GuardScanInstruction {
-                operation_id: cmp_op,
+                operation_id: cmp_operation,
                 kind: |core|::GuardScanInstructionKind::BooleanEqualCompare,
                 has_ownership: false,
                 has_boolean_result: true,
                 result_value_id: (9000u64 + rev) as u32,
                 left_value_id: match is_false_lit {
-                    true -> operand_val,
-                    false -> lit_val
+                    true -> operand_value,
+                    false -> literal_value_id
                 },
                 right_value_id: match is_false_lit {
-                    true -> lit_val,
-                    false -> operand_val
+                    true -> literal_value_id,
+                    false -> operand_value
                 }
             };
             init_unsorted_boolean_guard_stream(instructions, pair_count, index + 1u64)

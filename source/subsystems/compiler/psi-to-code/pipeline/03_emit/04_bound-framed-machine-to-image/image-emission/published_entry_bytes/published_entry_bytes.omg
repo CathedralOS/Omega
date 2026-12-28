@@ -55,11 +55,11 @@ machine u32_at_in_bounds(
     requires bytes.length >= 4u64
     requires offset <= bytes.length - 4u64
 {
-    let b0: u32 = bytes[offset] as u32;
-    let b1: u32 = bytes[offset + 1u64] as u32;
-    let b2: u32 = bytes[offset + 2u64] as u32;
-    let b3: u32 = bytes[offset + 3u64] as u32;
-    b0 | (b1 << 8u32) | (b2 << 16u32) | (b3 << 24u32)
+    let input_byte_0: u32 = bytes[offset] as u32;
+    let input_byte_1: u32 = bytes[offset + 1u64] as u32;
+    let input_byte_2: u32 = bytes[offset + 2u64] as u32;
+    let input_byte_3: u32 = bytes[offset + 3u64] as u32;
+    input_byte_0 | (input_byte_1 << 8u32) | (input_byte_2 << 16u32) | (input_byte_3 << 24u32)
 }
 
 machine u32_eq_at(
@@ -156,9 +156,10 @@ machine verify_stack_switch_loop(
     requires index <= fixup_fields.length
     terminates by fixup_fields.length - index
 {
-    let outcome: FixupScanState = match !state.ok || index >= fixup_fields.length {
-        true -> state,
-        false -> {
+    let outcome: FixupScanState = match !
+    state.ok || index >= fixup_fields.length {
+        true ->
+        state, false -> {
             let field: u64 = fixup_fields[index];
             match field > MAX_U64 - 4u64 || field > planned.length - 4u64 || state.cursor > field {
                 true -> FixupScanState { ok: false, cursor: state.cursor, any_fixup_changed: false },
@@ -167,10 +168,11 @@ machine verify_stack_switch_loop(
                     match !range_equal_loop(actual, planned, state.cursor, field) {
                         true -> FixupScanState { ok: false, cursor: state.cursor, any_fixup_changed: false },
                         false -> {
-                            let changed_here: bool8 = match state.any_fixup_changed {
-                                true -> true,
-                                false -> !u32_eq_at(actual, planned, field)
-                            };
+                            let changed_here: bool8 = match
+                            state.any_fixup_changed {
+                                true -> true, false -> !u32_eq_at(actual, planned, field)
+                            }
+                            ;
                             verify_stack_switch_loop(
                                 planned,
                                 actual,
@@ -183,7 +185,8 @@ machine verify_stack_switch_loop(
                 }
             }
         }
-    };
+    }
+    ;
     outcome
 }
 

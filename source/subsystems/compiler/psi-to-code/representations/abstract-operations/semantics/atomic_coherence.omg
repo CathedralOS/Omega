@@ -166,20 +166,20 @@ machine writes_strictly_sorted(
 machine write_heap_sift_down(
     buffer: @mutable [ReachingWrite],
     root_index: u64,
-    heap_len: u64
+    heap_length: u64
 )
-    requires heap_len <= buffer.length && root_index < heap_len
-    terminates by heap_len - root_index
+    requires heap_length <= buffer.length && root_index < heap_length
+    terminates by heap_length - root_index
 {
-    let tail_count: u64 = heap_len - root_index;
+    let tail_count: u64 = heap_length - root_index;
     match tail_count > root_index + 1u64 {
         false -> {},
         true -> {
             let rem_after_left: u64 = tail_count - (root_index + 1u64);
-            let left_child: u64 = heap_len - rem_after_left;
+            let left_child: u64 = heap_length - rem_after_left;
             let best_child: u64 = match rem_after_left > 1u64 {
                 true -> {
-                    let right_child: u64 = heap_len - (rem_after_left - 1u64);
+                    let right_child: u64 = heap_length - (rem_after_left - 1u64);
                     match write_lt(buffer[left_child], buffer[right_child]) {
                         true -> right_child,
                         false -> left_child
@@ -187,12 +187,12 @@ machine write_heap_sift_down(
                 },
                 false -> left_child
             };
-            match best_child > root_index && heap_len - best_child < heap_len - root_index && write_lt(buffer[root_index], buffer[best_child]) {
+            match best_child > root_index && heap_length - best_child < heap_length - root_index && write_lt(buffer[root_index], buffer[best_child]) {
                 true -> {
                     let temporary: ReachingWrite = buffer[root_index];
                     buffer[root_index] = buffer[best_child];
                     buffer[best_child] = temporary;
-                    write_heap_sift_down(buffer, best_child, heap_len)
+                    write_heap_sift_down(buffer, best_child, heap_length)
                 },
                 false -> {}
             }
@@ -220,15 +220,15 @@ machine write_heap_build(
 
 machine write_heap_extract(
     buffer: @mutable [ReachingWrite],
-    heap_len: u64
+    heap_length: u64
 )
-    requires heap_len <= buffer.length
-    terminates by heap_len
+    requires heap_length <= buffer.length
+    terminates by heap_length
 {
-    match heap_len <= 1u64 {
+    match heap_length <= 1u64 {
         true -> {},
         false -> {
-            let last_index: u64 = heap_len - 1u64;
+            let last_index: u64 = heap_length - 1u64;
             let max_write: ReachingWrite = buffer[0u64];
             buffer[0u64] = buffer[last_index];
             buffer[last_index] = max_write;
@@ -369,25 +369,25 @@ data BlockScanHit [copy] {
 }
 
 machine scan_block_backward(
-    ops: @[AtomicOpRow],
-    op_start: u64,
-    block_idx: u32,
+    operations: @[AtomicOpRow],
+    operation_start: u64,
+    block_index: u32,
     location_id: u32,
     cursor: u64
 ) -> BlockScanHit
-    requires op_start <= ops.length && cursor <= ops.length - op_start
+    requires operation_start <= operations.length && cursor <= operations.length - operation_start
     terminates by cursor
 {
     let outcome: BlockScanHit = match cursor > 0u64 {
         true -> {
             let cursor_position: u64 = cursor - 1u64;
-            let abs_pos: u64 = op_start + cursor_position;
-            match abs_pos < ops.length {
+            let abs_position: u64 = operation_start + cursor_position;
+            match abs_position < operations.length {
                 true -> {
-                    let operation: AtomicOpRow = ops[abs_pos];
+                    let operation: AtomicOpRow = operations[abs_position];
                     match operation.is_atomic_event && operation.joins_modification_order && operation.location_id == location_id {
                         true -> {
-                            let pos_u32: u32 = match cursor_position <= 4294967295u64 {
+                            let position_u32: u32 = match cursor_position <= 4294967295u64 {
                                 true -> cursor_position as u32,
                                 false -> 4294967295u32
                             };
@@ -395,8 +395,8 @@ machine scan_block_backward(
                                 stopped: true,
                                 write: ReachingWrite {
                                     kind: WRITE_ATOMIC,
-                                    block_or_op: block_idx,
-                                    position: pos_u32
+                                    block_or_op: block_index,
+                                    position: position_u32
                                 }
                             }
                         },
@@ -413,7 +413,7 @@ machine scan_block_backward(
                                     };
                                     BlockScanHit { stopped: true, write: width }
                                 },
-                                false -> scan_block_backward(ops, op_start, block_idx, location_id, cursor_position)
+                                false -> scan_block_backward(operations, operation_start, block_index, location_id, cursor_position)
                             }
                         }
                     }
@@ -485,7 +485,7 @@ machine reaching_writes_loop_slices(
     initial_end: u64,
     visited_block: @mutable [bool8],
     pending_block: @mutable [u64],
-    reached_out: @mutable [ReachingWrite],
+    reached_output: @mutable [ReachingWrite],
     unresolved_predecessor: @mutable bool8,
     reached_overflow: @mutable bool8,
     head: u64,
@@ -493,8 +493,8 @@ machine reaching_writes_loop_slices(
     reached_count: u64
 ) -> u64
     requires
-    blocks.length <= visited_block.length && head <= tail && tail <= pending_block.length && reached_count <= reached_out.length
-    ensures result <= reached_out.length
+    blocks.length <= visited_block.length && head <= tail && tail <= pending_block.length && reached_count <= reached_output.length
+    ensures result <= reached_output.length
     terminates by pending_block.length - head
 {
     let outcome: u64 = match head < tail {
@@ -514,7 +514,7 @@ machine reaching_writes_loop_slices(
                             let hit: BlockScanHit = scan_block_backward(operations, span.op_start, block_number, location_id, scan_end);
                             match hit.stopped {
                                 true -> {
-                                    let next_count: u64 = append_write_compacting_checked(reached_out, reached_count, hit.write, reached_overflow);
+                                    let next_count: u64 = append_write_compacting_checked(reached_output, reached_count, hit.write, reached_overflow);
                                     reaching_writes_loop_slices(
                                         blocks,
                                         operations,
@@ -524,7 +524,7 @@ machine reaching_writes_loop_slices(
                                         initial_end,
                                         visited_block,
                                         pending_block,
-                                        reached_out,
+                                        reached_output,
                                         unresolved_predecessor,
                                         reached_overflow,
                                         next_head,
@@ -545,7 +545,7 @@ machine reaching_writes_loop_slices(
                                         true -> reached_count,
                                         false ->
                                             append_write_compacting_checked(
-                                                reached_out,
+                                                reached_output,
                                                 reached_count,
                                                 ReachingWrite { kind: append_kind, block_or_op: 0u32, position: 0u32 },
                                                 reached_overflow
@@ -570,7 +570,7 @@ machine reaching_writes_loop_slices(
                                         initial_end,
                                         visited_block,
                                         pending_block,
-                                        reached_out,
+                                        reached_output,
                                         unresolved_predecessor,
                                         reached_overflow,
                                         next_head,
@@ -582,7 +582,7 @@ machine reaching_writes_loop_slices(
                         },
                         false -> {
                             let next_count: u64 = append_write_compacting_checked(
-                                reached_out,
+                                reached_output,
                                 reached_count,
                                 ReachingWrite { kind: WRITE_UNKNOWN, block_or_op: 0u32, position: 0u32 },
                                 reached_overflow
@@ -596,7 +596,7 @@ machine reaching_writes_loop_slices(
                                 initial_end,
                                 visited_block,
                                 pending_block,
-                                reached_out,
+                                reached_output,
                                 unresolved_predecessor,
                                 reached_overflow,
                                 next_head,
@@ -616,7 +616,7 @@ machine reaching_writes_loop_slices(
                         initial_end,
                         visited_block,
                         pending_block,
-                        reached_out,
+                        reached_output,
                         unresolved_predecessor,
                         reached_overflow,
                         next_head,
@@ -831,11 +831,11 @@ machine check_path_alternatives_slices(
 {
     let outcome: u32 = match sources.length >= 2u64 && sources_strictly_sorted(sources, 0u64) {
         true -> {
-            let clear_len: u64 = match reached_count <= covered_scratch.length {
+            let clear_length: u64 = match reached_count <= covered_scratch.length {
                 true -> reached_count,
                 false -> covered_scratch.length
             };
-            clear_covered_loop(covered_scratch, clear_len, 0u64);
+            clear_covered_loop(covered_scratch, clear_length, 0u64);
             let scratch_invalid: bool8 = reached_invalid || covered_scratch.length < reached_count;
             check_coverage(sources, 0u64, events, EventCursor { .. }, reader_location, reached, reached_count, scratch_invalid, covered_scratch, 0u64, false)
         },
@@ -931,12 +931,12 @@ machine check_path_alternatives_slices(
 
 machine reached_is_singleton(
     reached: @[ReachingWrite],
-    reached_len: u64,
+    reached_length: u64,
     expected: ReachingWrite
 ) -> bool8
-    requires reached_len <= reached.length
+    requires reached_length <= reached.length
 {
-    reached_len == 1u64 && write_eq(reached[0u64], expected)
+    reached_length == 1u64 && write_eq(reached[0u64], expected)
 }
 
 // Mirrors residency_edge_violation in atomic.rs for arbitrary block counts

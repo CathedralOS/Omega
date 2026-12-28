@@ -55,11 +55,18 @@ impl Declaration {
 
     pub fn inductive(
         level_arity: u32,
-        num_params: u32,
+        parameter_count: u32,
         num_constructors: u32,
-        ty: TermHandle,
+        type_term: TermHandle,
     ) -> Self {
-        Self::mutual_inductive(level_arity, 1, 0, num_params, num_constructors, ty)
+        Self::mutual_inductive(
+            level_arity,
+            1,
+            0,
+            parameter_count,
+            num_constructors,
+            type_term,
+        )
     }
 
     pub fn mutual_inductive(
@@ -460,9 +467,9 @@ pub(crate) fn check_signature_extension_delta_with_scratch(
         );
     }
     let base_position = checked.len();
-    let checked_sig = checked.is_checked();
+    let checked_signature = checked.is_checked();
     let mut context = Context::empty().with_signature(checked);
-    context.set_checked_environment(checked_sig);
+    context.set_checked_environment(checked_signature);
     context.signature_mut().reserve(extra_declarations.len());
     scratch.verified_sort_tys.clear_and_resize(arena.len() + 1);
     for (offset, declaration) in extra_declarations.iter().enumerate() {
@@ -565,9 +572,9 @@ fn check_from(
         stack: pending,
         inferred,
     } = scratch;
-    let checked_sig = signature.is_checked();
+    let checked_signature = signature.is_checked();
     let mut context = Context::empty().with_signature(signature);
-    context.set_checked_environment(checked_sig);
+    context.set_checked_environment(checked_signature);
     if position < declarations.len() {
         context
             .signature_mut()

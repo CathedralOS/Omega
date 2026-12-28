@@ -461,9 +461,9 @@ fn walk_scalar_bounded(
         | ScalarTerm::IeeeFloatLiteral(_)
         | ScalarTerm::Application { .. } => WalkOutcome::Continue,
         ScalarTerm::DeclarationApplication { arguments, .. } => {
-            for arg in arguments {
+            for argument in arguments {
                 let outcome =
-                    walk_scalar_bounded(arg, next_depth, complete, visit, step, scalar, math);
+                    walk_scalar_bounded(argument, next_depth, complete, visit, step, scalar, math);
                 if outcome != WalkOutcome::Continue {
                     return outcome;
                 }

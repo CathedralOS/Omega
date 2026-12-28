@@ -434,8 +434,8 @@ mod tests {
         assert!(!dir.push_unique_entry(b"x", leaf("0000")));
         assert!(dir.push_unique_entry(b"zz", leaf("0000")));
 
-        for (expected_idx, name) in names.iter().enumerate() {
-            assert_eq!(dir.lookup_entry_index(name), Some(expected_idx));
+        for (expected_index, name) in names.iter().enumerate() {
+            assert_eq!(dir.lookup_entry_index(name), Some(expected_index));
         }
         assert_eq!(dir.lookup_entry_index(b"zz"), Some(names.len()));
         assert_eq!(dir.lookup_entry_index(b"missing"), None);

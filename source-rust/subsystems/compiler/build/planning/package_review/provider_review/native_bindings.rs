@@ -182,7 +182,7 @@ fn producer_from_materialization(
 /// Project all reviewed target native bindings and their calling applications into
 /// canonical `PackagePolicyNativeBinding` and `PackagePolicyRepresentationDemand` rows.
 pub(in crate::planning::package_review) fn project(
-    ctx: super::providers::ProviderReviewContext<'_>,
+    context: super::providers::ProviderReviewContext<'_>,
     selected_representations: &[PackagePolicyRepresentationSelection],
     providers: &compiler::ReviewedPackageProviders,
 ) -> Result<ProjectedNativeBindings, Vec<Diagnostic>> {
@@ -196,7 +196,7 @@ pub(in crate::planning::package_review) fn project(
         target,
         exact_toolchain_sources,
         ..
-    } = ctx;
+    } = context;
     let review = providers
         .providers
         .package_review()
@@ -233,10 +233,10 @@ pub(in crate::planning::package_review) fn project(
         let boundary_row = module
             .boundary_machine(row.boundary)
             .ok_or_else(incomplete)?;
-        let boundary_decl = boundary_row.declaration.as_ref().ok_or_else(incomplete)?;
+        let boundary_declaration = boundary_row.declaration.as_ref().ok_or_else(incomplete)?;
         let callable_identity = module
             .identities
-            .text(boundary_decl.source.callable)
+            .text(boundary_declaration.source.callable)
             .ok_or_else(incomplete)?;
         let service_id = boundary_row.owning_service.ok_or_else(incomplete)?;
         let reviewed_service = reviewed_services
@@ -284,7 +284,7 @@ pub(in crate::planning::package_review) fn project(
         let calling_app = &calling_applications[*calling_index];
 
         let (service_method, calling_plan) = build_native_service_method_and_calling(
-            ctx,
+            context,
             selected_representations,
             NativeRequirementDecl {
                 trait_def,
@@ -327,7 +327,7 @@ pub(in crate::planning::package_review) fn project(
                 ));
             }
             let application = if calling_plan.abi.operands.is_empty()
-                && boundary_decl.source.specialization.is_none()
+                && boundary_declaration.source.specialization.is_none()
             {
                 PackagePolicyNativeApplication::Concrete(None)
             } else {
@@ -373,7 +373,7 @@ pub(in crate::planning::package_review) fn project(
 
     let mut covered_unused_generic_count = 0usize;
     for (materialization, import) in &reviewed_bindings.unused_generic_imports {
-        if let Some(binding) = project_unused_generic_import(ctx, materialization, import)? {
+        if let Some(binding) = project_unused_generic_import(context, materialization, import)? {
             projected_bindings.push(binding);
         }
         covered_unused_generic_count += 1;
@@ -495,9 +495,9 @@ struct CallingTypeRefs<'a> {
 }
 
 fn build_native_service_method_and_calling(
-    ctx: super::providers::ProviderReviewContext<'_>,
+    context: super::providers::ProviderReviewContext<'_>,
     selected_representations: &[PackagePolicyRepresentationSelection],
-    target_decl: NativeRequirementDecl<'_>,
+    target_declaration: NativeRequirementDecl<'_>,
     boundary_row: &terminal_psi::BoundaryMachineDeclaration,
     calling_app: &BoundaryCallingApplication,
     representation_target: PackageReviewRepresentationTarget,
@@ -508,13 +508,13 @@ fn build_native_service_method_and_calling(
         module,
         reviewed_services,
         ..
-    } = ctx;
+    } = context;
     let NativeRequirementDecl {
         trait_def,
         signature,
         schema_declaration,
         requirement_identity,
-    } = target_decl;
+    } = target_declaration;
     let syntax = &declarations.syntax;
     let ast = &syntax.ast;
     let incomplete = || {
@@ -529,13 +529,13 @@ fn build_native_service_method_and_calling(
         return Err(incomplete());
     }
 
-    let source_params = ast.items.state_parameters(signature.parameters);
-    if source_params.len() != calling_app.signature.parameters.len() {
+    let source_parameters = ast.items.state_parameters(signature.parameters);
+    if source_parameters.len() != calling_app.signature.parameters.len() {
         return Err(incomplete());
     }
 
-    let trait_type_params = ast.items.type_parameters(trait_def.type_parameters);
-    let sig_type_params = ast.items.type_parameters(signature.type_parameters);
+    let trait_type_parameters = ast.items.type_parameters(trait_def.type_parameters);
+    let signature_type_parameters = ast.items.type_parameters(signature.type_parameters);
     let mut const_substitutions: Vec<(&str, &str)> = Vec::new();
     let mut requirement_arguments: Vec<PackageReviewTypeIdentity> = Vec::new();
     for operand in &calling_app.abi.operands {
@@ -549,7 +549,7 @@ fn build_native_service_method_and_calling(
                 if let Some(digits) = bare
                     .strip_prefix("integer(")
                     .and_then(|rest| rest.strip_suffix(')'))
-                    && let Some(param) = sig_type_params.get(operand.ordinal as usize)
+                    && let Some(param) = signature_type_parameters.get(operand.ordinal as usize)
                 {
                     const_substitutions.push((param.name.as_str(ast), digits));
                 }
@@ -574,18 +574,18 @@ fn build_native_service_method_and_calling(
         names: &signature.lifetime_parameters,
         count: signature.lifetime_parameters.len(),
     };
-    let mut parameters = Vec::with_capacity(source_params.len());
-    let mut semantic_parameters = Vec::with_capacity(source_params.len());
-    let mut parameter_type_identities = Vec::with_capacity(source_params.len());
-    let mut param_refs = Vec::with_capacity(source_params.len());
+    let mut parameters = Vec::with_capacity(source_parameters.len());
+    let mut semantic_parameters = Vec::with_capacity(source_parameters.len());
+    let mut parameter_type_identities = Vec::with_capacity(source_parameters.len());
+    let mut parameter_refs = Vec::with_capacity(source_parameters.len());
     let member_type_ctx = super::providers::ProviderMemberTypeContext {
         declarations,
         files,
-        trait_params: trait_type_params,
-        sig_params: sig_type_params,
+        trait_params: trait_type_parameters,
+        sig_params: signature_type_parameters,
         const_substitutions: &const_substitutions,
     };
-    for (index, &param_handle) in source_params.iter().enumerate() {
+    for (index, &param_handle) in source_parameters.iter().enumerate() {
         let param = ast.items.state_parameter(param_handle);
         let canonical = super::providers::provider_member_type(
             member_type_ctx,
@@ -614,7 +614,7 @@ fn build_native_service_method_and_calling(
             shape_root,
         });
         parameter_type_identities.push(canonical);
-        param_refs.push(param.type_reference);
+        parameter_refs.push(param.type_reference);
     }
 
     let (result, result_type_identity, result_ref) = if signature.return_type.is_valid() {
@@ -712,7 +712,7 @@ fn build_native_service_method_and_calling(
                             ..
                         }),
                 } => {
-                    let param_sym = syntax
+                    let parameter_symbol = syntax
                         .resolved
                         .parameter_symbol(param.name.source_span())
                         .ok_or_else(incomplete)?;
@@ -721,7 +721,7 @@ fn build_native_service_method_and_calling(
                         .nominal_contracts
                         .iter()
                         .find_map(|&(parameter, requirement)| {
-                            (parameter == param_sym).then_some(requirement)
+                            (parameter == parameter_symbol).then_some(requirement)
                         })
                         .ok_or_else(incomplete)?;
                     let (owner_trait_sym, method_ordinal) = syntax
@@ -775,9 +775,9 @@ fn build_native_service_method_and_calling(
             let mut cb_req_identity = cb_trait_identity.clone();
             cb_req_identity.path.push_str("::");
             cb_req_identity.path.push_str(cb_sig.name.as_str(ast));
-            let mut projected_args = Vec::new();
+            let mut projected_arguments = Vec::new();
             for &arg in trait_arguments {
-                projected_args.push(PackageReviewTypeIdentity {
+                projected_arguments.push(PackageReviewTypeIdentity {
                     canonical: callables::declared_type(declarations, files, arg, None)?,
                 });
             }
@@ -791,7 +791,7 @@ fn build_native_service_method_and_calling(
                     PackagePolicyMachineParameterContract::Nominal {
                         trait_identity: cb_trait_identity,
                         requirement_identity: cb_req_identity,
-                        trait_arguments: projected_args,
+                        trait_arguments: projected_arguments,
                     },
                 ),
                 bounds: PackageReviewDataProperties {
@@ -811,11 +811,11 @@ fn build_native_service_method_and_calling(
         let (static_parameter_ordinal, param_name, req_identity) = machine_param_requirements
             .get(row.static_machine_ordinal as usize)
             .ok_or_else(incomplete)?;
-        let mut param_identity = requirement_identity.clone();
-        param_identity.path.push_str("::");
-        param_identity.path.push_str(param_name);
+        let mut parameter_identity = requirement_identity.clone();
+        parameter_identity.path.push_str("::");
+        parameter_identity.path.push_str(param_name);
         callback_binders.push(PackagePolicyCallbackBinder {
-            parameter: param_identity,
+            parameter: parameter_identity,
             static_parameter_ordinal: *static_parameter_ordinal,
             static_machine_ordinal: row.static_machine_ordinal,
             requirement: req_identity.clone(),
@@ -830,8 +830,8 @@ fn build_native_service_method_and_calling(
     let mut native_parameters = Vec::with_capacity(native_rows.len());
     let mut callback_demands = Vec::new();
     let mut callback_materializations = Vec::new();
-    for native_param in native_rows {
-        match (native_param.origin, native_param.shape) {
+    for native_parameter in native_rows {
+        match (native_parameter.origin, native_parameter.shape) {
             (
                 BoundaryNativeParameterOrigin::SemanticFormal { formal_ordinal },
                 BoundaryNativeParameterShape::Semantic(shape_root),
@@ -867,7 +867,7 @@ fn build_native_service_method_and_calling(
                 let cb_param = signature
                     .native_callback_parameters
                     .iter()
-                    .find(|cb| cb.native_ordinal == native_param.native_ordinal)
+                    .find(|cb| cb.native_ordinal == native_parameter.native_ordinal)
                     .ok_or_else(incomplete)?;
                 let req_identity = callback_binders
                     .get(binder_index as usize)
@@ -883,7 +883,7 @@ fn build_native_service_method_and_calling(
                     },
                 });
                 let destination = PackagePolicyCallbackDestination::Parameter {
-                    native_ordinal: native_param.native_ordinal,
+                    native_ordinal: native_parameter.native_ordinal,
                 };
                 callback_demands.push(PackagePolicyCallbackDemand {
                     destination: destination.clone(),
@@ -913,7 +913,7 @@ fn build_native_service_method_and_calling(
         selected_representations,
         calling_app,
         CallingTypeRefs {
-            params: &param_refs,
+            params: &parameter_refs,
             result: result_ref,
         },
         &native_parameters,
@@ -1021,7 +1021,7 @@ fn build_native_service_method_and_calling(
             synchronous_invocations: Vec::new(),
             progress_premises: Vec::new(),
         },
-        parameter_count: source_params.len(),
+        parameter_count: source_parameters.len(),
         parameter_type_identities,
         entry_claims: Vec::new(),
         has_result: result_type_identity.is_some(),
@@ -1269,31 +1269,31 @@ fn canonical_named_callable_key(
     let parameter_tag = CoordinateTag::Parameter.spelling();
     let mutable_tag = CoordinateTag::Mutable.spelling();
     let const_tag = CoordinateTag::Const.spelling();
-    let mut encoded_params = String::new();
+    let mut encoded_parameters = String::new();
     for (index, (parameter, type_identity)) in
         parameters.iter().zip(parameter_type_identities).enumerate()
     {
         if index > 0 {
-            encoded_params.push(',');
+            encoded_parameters.push(',');
         }
-        encoded_params.push_str(parameter_tag);
-        encoded_params.push('(');
-        encoded_params.push_str(mutable_tag);
-        encoded_params.push('(');
-        encoded_params.push_str(if parameter.is_mutable { "yes" } else { "no" });
-        encoded_params.push_str("),");
-        encoded_params.push_str(const_tag);
-        encoded_params.push('(');
-        encoded_params.push_str(if parameter.is_const { "yes" } else { "no" });
-        encoded_params.push_str("),");
-        encoded_params.push_str(type_identity);
-        encoded_params.push(')');
+        encoded_parameters.push_str(parameter_tag);
+        encoded_parameters.push('(');
+        encoded_parameters.push_str(mutable_tag);
+        encoded_parameters.push('(');
+        encoded_parameters.push_str(if parameter.is_mutable { "yes" } else { "no" });
+        encoded_parameters.push_str("),");
+        encoded_parameters.push_str(const_tag);
+        encoded_parameters.push('(');
+        encoded_parameters.push_str(if parameter.is_const { "yes" } else { "no" });
+        encoded_parameters.push_str("),");
+        encoded_parameters.push_str(type_identity);
+        encoded_parameters.push(')');
     }
     let result_dispatch = PackagePolicyCallingPlan::result_dispatch(result_type_identity);
     Ok(format!(
         "named-callable({},{},{})",
         atom(CoordinateTag::Path, &nominal),
-        atom(CoordinateTag::Parameters, &encoded_params),
+        atom(CoordinateTag::Parameters, &encoded_parameters),
         atom(CoordinateTag::ResultDispatch, &result_dispatch),
     ))
 }
@@ -1315,7 +1315,7 @@ fn canonical_closed_calling_application_key(
         }
         local_arguments.push(operand.identity.to_string());
     }
-    let closed_params = compound(
+    let closed_parameters = compound(
         CoordinateTag::ClosedRequirement,
         [
             atom(CoordinateTag::Template, &abi.requirement_identity),
@@ -1328,13 +1328,13 @@ fn canonical_closed_calling_application_key(
     Ok(format!(
         "named-callable({},{},{})",
         atom(CoordinateTag::Path, &nominal),
-        atom(CoordinateTag::Parameters, &closed_params),
+        atom(CoordinateTag::Parameters, &closed_parameters),
         atom(CoordinateTag::ResultDispatch, &result_dispatch),
     ))
 }
 
 fn project_unused_generic_import(
-    ctx: super::providers::ProviderReviewContext<'_>,
+    context: super::providers::ProviderReviewContext<'_>,
     materialization: &NativeBindingMaterialization,
     import: &EvaluatedForeignImport,
 ) -> Result<Option<PackagePolicyNativeBinding>, Vec<Diagnostic>> {
@@ -1347,7 +1347,7 @@ fn project_unused_generic_import(
         exact_toolchain_sources,
         package,
         target,
-    } = ctx;
+    } = context;
     let syntax = &declarations.syntax;
     let ast = &syntax.ast;
     let incomplete = || {
@@ -1537,14 +1537,14 @@ fn project_unused_generic_import(
         _ => return Err(incomplete()),
     };
 
-    let mut sig_matches = ast
+    let mut signature_matches = ast
         .items
         .state_signatures(trait_def.machines)
         .iter()
         .copied()
         .map(|sig_handle| ast.items.state_signature(sig_handle))
         .filter(|sig| sig.name.as_str(ast) == &*surface_method.name);
-    let (Some(signature), None) = (sig_matches.next(), sig_matches.next()) else {
+    let (Some(signature), None) = (signature_matches.next(), signature_matches.next()) else {
         return Err(incomplete());
     };
     if trait_def.type_parameters.is_empty() && signature.type_parameters.is_empty() {
@@ -1568,38 +1568,38 @@ fn project_unused_generic_import(
         return Ok(None);
     }
 
-    let trait_type_params = ast.items.type_parameters(trait_def.type_parameters);
-    let sig_type_params = ast.items.type_parameters(signature.type_parameters);
+    let trait_type_parameters = ast.items.type_parameters(trait_def.type_parameters);
+    let signature_type_parameters = ast.items.type_parameters(signature.type_parameters);
     let member_ctx = super::providers::ProviderMemberTypeContext {
         declarations,
         files,
-        trait_params: trait_type_params,
-        sig_params: sig_type_params,
+        trait_params: trait_type_parameters,
+        sig_params: signature_type_parameters,
         const_substitutions: &[],
     };
     let mut lifetimes = super::providers::ProviderRegions {
         names: &signature.lifetime_parameters,
         count: signature.lifetime_parameters.len(),
     };
-    let source_params = ast.items.state_parameters(signature.parameters);
-    let mut parameters = Vec::with_capacity(source_params.len());
-    let mut parameter_type_identities = Vec::with_capacity(source_params.len());
-    for &param_handle in source_params {
-        let param = ast.items.state_parameter(param_handle);
+    let source_parameters = ast.items.state_parameters(signature.parameters);
+    let mut parameters = Vec::with_capacity(source_parameters.len());
+    let mut parameter_type_identities = Vec::with_capacity(source_parameters.len());
+    for &param_handle in source_parameters {
+        let parameter = ast.items.state_parameter(param_handle);
         let canonical = super::providers::provider_member_type(
             member_ctx,
-            param.type_reference,
+            parameter.type_reference,
             &mut lifetimes,
             false,
             0,
         )?;
         parameters.push(PackageReviewSignatureParameter {
-            name: param.name.as_str(ast).to_owned(),
+            name: parameter.name.as_str(ast).to_owned(),
             type_identity: PackageReviewTypeIdentity {
                 canonical: canonical.clone(),
             },
-            is_const: param.is_const,
-            is_mutable: param.is_mutable,
+            is_const: parameter.is_const,
+            is_mutable: parameter.is_mutable,
         });
         parameter_type_identities.push(canonical);
     }
@@ -1621,14 +1621,14 @@ fn project_unused_generic_import(
         (None, None)
     };
 
-    let static_parameters = sig_type_params
+    let static_parameters = signature_type_parameters
         .iter()
-        .map(|param| {
+        .map(|parameter| {
             super::super::traits::project_static_type_parameter(
                 declarations,
                 files,
                 &schema_declaration.path,
-                param,
+                parameter,
                 &incomplete,
             )
         })
@@ -1681,7 +1681,7 @@ fn project_unused_generic_import(
             synchronous_invocations: Vec::new(),
             progress_premises: Vec::new(),
         },
-        parameter_count: source_params.len(),
+        parameter_count: source_parameters.len(),
         parameter_type_identities,
         entry_claims: Vec::new(),
         has_result: result_type_identity.is_some(),
@@ -1713,9 +1713,9 @@ fn project_unused_generic_import(
     Ok(Some(PackagePolicyNativeBinding {
         application: PackagePolicyNativeApplication::UnusedGeneric {
             declaration,
-            unbound_parameters: sig_type_params
+            unbound_parameters: signature_type_parameters
                 .iter()
-                .map(|param| param.name.as_str(ast).to_owned())
+                .map(|parameter| parameter.name.as_str(ast).to_owned())
                 .collect(),
             custom_calling_policy,
             source_occurrence: materialization.source_occurrence_digest,

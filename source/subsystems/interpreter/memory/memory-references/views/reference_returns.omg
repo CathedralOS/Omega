@@ -1,19 +1,19 @@
 // Match returned descriptors to the alternatives captured for each declared leaf.
 // Paths on leaves and case selections are relative to the returned carrier.
 // Descriptors and resolved storage values use absolute paths in the same segment store.
-use views/capture.omg as cap;
-use views/origin_backings.omg as ob;
+use views/capture.omg;
+use views/origin_backings.omg;
 
 const U64_MAX_RR: u64 = 18446744073709551615;
 
 public data ReferentKey [copy] {
     opaque_identity: u64;
-    path: |cap|::PathSpan;
+    path: |capture|::PathSpan;
 }
 
 public data ReferenceBackingEntry [copy] {
     opaque_identity: u64;
-    path: |cap|::PathSpan;
+    path: |capture|::PathSpan;
     structural_type: u64;
     access: u8;
 }
@@ -24,13 +24,13 @@ public data ResidentReference [copy] {
 }
 
 public data ReturnLeaf [copy] {
-    path: |cap|::PathSpan;
+    path: |capture|::PathSpan;
     referent_type: u64;
     access: u8;
 }
 
 public data CaseSelection [copy] {
-    home: |cap|::PathSpan;
+    home: |capture|::PathSpan;
     selected: u64;
 }
 
@@ -42,10 +42,10 @@ public const RET_MALFORMED: u8 = 4;
 public const RET_WRONG_BACKING: u8 = 5;
 
 machine valid_span(
-    steps: @[|cap|::PathSegmentEntry],
-    path: |cap|::PathSpan
+    steps: @[|capture|::PathSegmentEntry],
+    path: |capture|::PathSpan
 ) -> bool8 {
-    path.start <= path.end && path.end <= steps.length && |cap|::valid_path(@steps[path.start..path.end], 0)
+    path.start <= path.end && path.end <= steps.length && |capture|::valid_path(@steps[path.start..path.end], 0)
 }
 
 // The resident map is strictly ordered by identity and then structural path.
@@ -57,7 +57,7 @@ public data ResidentRange [copy] {
 }
 
 public machine resident_range(
-    steps: @[|cap|::PathSegmentEntry],
+    steps: @[|capture|::PathSegmentEntry],
     residents: @[ResidentReference],
     carrier: ReferentKey
 ) -> ResidentRange {
@@ -69,7 +69,7 @@ public machine resident_range(
 }
 
 machine scan_residents(
-    steps: @[|cap|::PathSegmentEntry],
+    steps: @[|capture|::PathSegmentEntry],
     residents: @[ResidentReference],
     carrier: ReferentKey,
     index: u64,
@@ -84,22 +84,22 @@ machine scan_residents(
         index == residents.length -> ResidentRange { ok: true, start: start, end: end },
         _ -> {
             let key: ReferentKey = residents[index].descriptor;
-            let path: |cap|::PathSpan = key.path;
+            let path: |capture|::PathSpan = key.path;
             match {
                 path.start > path.end || path.end > steps.length -> bad,
                 _ -> {
-                    let value: @[|cap|::PathSegmentEntry] = @steps[path.start..path.end];
+                    let value: @[|capture|::PathSegmentEntry] = @steps[path.start..path.end];
                     let ordered: bool8 = match index == 0 {
                         true -> true,
                         false -> {
-                            let prev: ReferentKey = residents[index - 1].descriptor;
-                            prev.opaque_identity < key.opaque_identity || (prev.opaque_identity == key.opaque_identity && prev.path.start <= prev.path.end
-                                && prev.path.end <= steps.length && |cap|::compare_paths(@steps[prev.path.start..prev.path.end], value, 0) == |cap|::CMP_LESS)
+                            let previous: ReferentKey = residents[index - 1].descriptor;
+                            previous.opaque_identity < key.opaque_identity || (previous.opaque_identity == key.opaque_identity && previous.path.start <= previous.path.end
+                                && previous.path.end <= steps.length && |capture|::compare_paths(@steps[previous.path.start..previous.path.end], value, 0) == |capture|::CMP_LESS)
                         }
                     };
                     match {
-                        !ordered || !|cap|::valid_path(value, 0) -> bad,
-                        key.opaque_identity == carrier.opaque_identity && |cap|::covers_prefix(value, steps, carrier.path) -> {
+                        !ordered || !|capture|::valid_path(value, 0) -> bad,
+                        key.opaque_identity == carrier.opaque_identity && |capture|::covers_prefix(value, steps, carrier.path) -> {
                             let first: u64 = match start == end {
                                 true -> index,
                                 false -> start
@@ -117,12 +117,12 @@ machine scan_residents(
 
 // A trailing case names the same storage as its enclosing sum.
 machine storage_length(
-    path: @[|cap|::PathSegmentEntry]
+    path: @[|capture|::PathSegmentEntry]
 ) -> u64
     ensures result <= path.length
 {
     transition {
-        path.length > 0 && path[path.length - 1].kind == |cap|::PATH_SEGMENT_CASE -> path.length - 1,
+        path.length > 0 && path[path.length - 1].kind == |capture|::PATH_SEGMENT_CASE -> path.length - 1,
         _ -> path.length
     }
 }
@@ -132,9 +132,9 @@ const INACTIVE: u8 = 1;
 const INVALID: u8 = 2;
 
 machine select_case(
-    steps: @[|cap|::PathSegmentEntry],
+    steps: @[|capture|::PathSegmentEntry],
     cases: @[CaseSelection],
-    home: @[|cap|::PathSegmentEntry],
+    home: @[|capture|::PathSegmentEntry],
     expected: u64,
     index: u64,
     found: u8
@@ -145,7 +145,7 @@ machine select_case(
     let outcome: u8 = match {
         index == cases.length -> found,
         !valid_span(steps, cases[index].home) -> INVALID,
-        !|cap|::path_matches(home, steps, cases[index].home) -> select_case(steps, cases, home, expected, index + 1, found),
+        !|capture|::path_matches(home, steps, cases[index].home) -> select_case(steps, cases, home, expected, index + 1, found),
         found != INVALID -> INVALID,
         _ -> {
             let selected: u8 = match cases[index].selected == expected {
@@ -159,9 +159,9 @@ machine select_case(
 }
 
 machine membership(
-    steps: @[|cap|::PathSegmentEntry],
+    steps: @[|capture|::PathSegmentEntry],
     cases: @[CaseSelection],
-    path: @[|cap|::PathSegmentEntry],
+    path: @[|capture|::PathSegmentEntry],
     index: u64
 ) -> u8
     requires index <= path.length
@@ -169,9 +169,9 @@ machine membership(
 {
     let outcome: u8 = match {
         index == path.length -> ACTIVE,
-        path[index].kind != |cap|::PATH_SEGMENT_CASE -> membership(steps, cases, path, index + 1),
+        path[index].kind != |capture|::PATH_SEGMENT_CASE -> membership(steps, cases, path, index + 1),
         _ -> {
-            let prefix: @[|cap|::PathSegmentEntry] = @path[..index];
+            let prefix: @[|capture|::PathSegmentEntry] = @path[..index];
             let selected: u8 = select_case(steps, cases, @prefix[..storage_length(prefix)], path[index].value, 0, INVALID);
             match selected == ACTIVE {
                 true -> membership(steps, cases, path, index + 1),
@@ -183,10 +183,10 @@ machine membership(
 }
 
 machine find_descriptor(
-    steps: @[|cap|::PathSegmentEntry],
+    steps: @[|capture|::PathSegmentEntry],
     residents: @[ResidentReference],
     prefix: u64,
-    suffix: @[|cap|::PathSegmentEntry],
+    suffix: @[|capture|::PathSegmentEntry],
     low: u64,
     high: u64
 ) -> u64
@@ -196,20 +196,20 @@ machine find_descriptor(
     let outcome: u64 = match {
         low == high -> residents.length,
         _ -> {
-            let mid: u64 = low + (high - low) / 2;
-            match mid >= low && mid < high {
+            let midpoint: u64 = low + (high - low) / 2;
+            match midpoint >= low && midpoint < high {
                 false -> residents.length,
                 true -> {
-                    let span: |cap|::PathSpan = residents[mid].descriptor.path;
+                    let span: |capture|::PathSpan = residents[midpoint].descriptor.path;
                     match {
                         span.start > span.end || span.end > steps.length -> residents.length,
                         prefix > span.end - span.start -> residents.length,
                         _ -> {
-                            let order: u8 = |cap|::compare_paths(@steps[span.start + prefix..span.end], suffix, 0);
+                            let order: u8 = |capture|::compare_paths(@steps[span.start + prefix..span.end], suffix, 0);
                             match {
-                                order == |cap|::CMP_LESS -> find_descriptor(steps, residents, prefix, suffix, mid + 1, high),
-                                order == |cap|::CMP_GREATER -> find_descriptor(steps, residents, prefix, suffix, low, mid),
-                                order == |cap|::CMP_EQUAL -> mid,
+                                order == |capture|::CMP_LESS -> find_descriptor(steps, residents, prefix, suffix, midpoint + 1, high),
+                                order == |capture|::CMP_GREATER -> find_descriptor(steps, residents, prefix, suffix, low, midpoint),
+                                order == |capture|::CMP_EQUAL -> midpoint,
                                 _ -> residents.length
                             }
                         }
@@ -222,7 +222,7 @@ machine find_descriptor(
 }
 
 machine matches_row(
-    steps: @[|cap|::PathSegmentEntry],
+    steps: @[|capture|::PathSegmentEntry],
     items: @[ReferenceBackingEntry],
     leaf: ReturnLeaf,
     actual: ReferenceBackingEntry,
@@ -242,10 +242,10 @@ machine matches_row(
         _ -> {
             let expected: ReferenceBackingEntry = items[index];
             match {
-                !valid_span(steps, expected.path) || !|ob|::access_covers(expected.access, leaf.access) -> RET_MALFORMED,
+                !valid_span(steps, expected.path) || !|origin_backings|::access_covers(expected.access, leaf.access) -> RET_MALFORMED,
                 _ -> {
                     let same: bool8 = expected.opaque_identity == actual.opaque_identity && expected.structural_type == actual.structural_type
-                        && |cap|::path_matches(@steps[actual.path.start..actual.path.end], steps, expected.path);
+                        && |capture|::path_matches(@steps[actual.path.start..actual.path.end], steps, expected.path);
                     matches_row(steps, items, leaf, actual, index + 1, matched || same)
                 }
             }
@@ -257,17 +257,17 @@ machine matches_row(
 // Distinct case alternatives may name the same home, but a leaf cannot
 // describe both a sum payload and its enclosing home as separate references.
 machine same_leaf(
-    steps: @[|cap|::PathSegmentEntry],
-    path: @[|cap|::PathSegmentEntry],
-    previous: |cap|::PathSpan
+    steps: @[|capture|::PathSegmentEntry],
+    path: @[|capture|::PathSegmentEntry],
+    previous: |capture|::PathSpan
 ) -> bool8 {
     let outcome: bool8 = match {
         previous.start > previous.end || previous.end > steps.length -> true,
         _ -> {
-            let other: @[|cap|::PathSegmentEntry] = @steps[previous.start..previous.end];
+            let other: @[|capture|::PathSegmentEntry] = @steps[previous.start..previous.end];
             match path.length == other.length {
-                true -> |cap|::compare_paths(path, other, 0) == |cap|::CMP_EQUAL,
-                false -> |cap|::compare_paths(@path[..storage_length(path)], @other[..storage_length(other)], 0) == |cap|::CMP_EQUAL
+                true -> |capture|::compare_paths(path, other, 0) == |capture|::CMP_EQUAL,
+                false -> |capture|::compare_paths(@path[..storage_length(path)], @other[..storage_length(other)], 0) == |capture|::CMP_EQUAL
             }
         }
     };
@@ -275,9 +275,9 @@ machine same_leaf(
 }
 
 machine duplicate_path(
-    steps: @[|cap|::PathSegmentEntry],
+    steps: @[|capture|::PathSegmentEntry],
     previous: @[ReturnLeaf],
-    path: @[|cap|::PathSegmentEntry],
+    path: @[|capture|::PathSegmentEntry],
     index: u64
 ) -> bool8
     requires index <= previous.length
@@ -294,7 +294,7 @@ machine duplicate_path(
 // Only the live prefix of each table is passed. Rows contain projected alternatives
 // in signature order, including a row for each inactive case.
 public machine validate_reference_return(
-    steps: @[|cap|::PathSegmentEntry],
+    steps: @[|capture|::PathSegmentEntry],
     carrier: ReferentKey,
     reference_result: bool8,
     leaves: @[ReturnLeaf],
@@ -316,11 +316,11 @@ public machine validate_reference_return(
 }
 
 machine validate_active_leaf(
-    steps: @[|cap|::PathSegmentEntry],
+    steps: @[|capture|::PathSegmentEntry],
     prefix: u64,
     residents: @[ResidentReference],
     leaf: ReturnLeaf,
-    path: @[|cap|::PathSegmentEntry],
+    path: @[|capture|::PathSegmentEntry],
     row: @[ReferenceBackingEntry]
 ) -> u8 {
     let index: u64 = find_descriptor(steps, residents, prefix, @path[..storage_length(path)], 0, residents.length);
@@ -331,7 +331,7 @@ machine validate_active_leaf(
             let actual: ReferenceBackingEntry = residents[index].backing;
             match {
                 !valid_span(steps, actual.path) -> RET_MALFORMED,
-                actual.structural_type != leaf.referent_type || !|ob|::access_covers(actual.access, leaf.access) -> RET_WRONG_BACKING,
+                actual.structural_type != leaf.referent_type || !|origin_backings|::access_covers(actual.access, leaf.access) -> RET_WRONG_BACKING,
                 _ -> matches_row(steps, row, leaf, actual, 0, false)
             }
         }
@@ -340,7 +340,7 @@ machine validate_active_leaf(
 }
 
 machine validate_leaves(
-    steps: @[|cap|::PathSegmentEntry],
+    steps: @[|capture|::PathSegmentEntry],
     prefix: u64,
     leaves: @[ReturnLeaf],
     cases: @[CaseSelection],
@@ -363,18 +363,18 @@ machine validate_leaves(
             },
         _ -> {
             let leaf: ReturnLeaf = leaves[ordinal];
-            let span: |cap|::PathSpan = leaf.path;
+            let span: |capture|::PathSpan = leaf.path;
             let row: BackingRowSpan = rows[ordinal];
             match {
                 span.start > span.end || span.end > steps.length -> RET_MALFORMED,
                 row.start != cursor || cursor > items.length -> RET_ROSTER_MISMATCH,
                 row.len > items.length - cursor -> RET_ROSTER_MISMATCH,
                 _ -> {
-                    let path: @[|cap|::PathSegmentEntry] = @steps[span.start..span.end];
+                    let path: @[|capture|::PathSegmentEntry] = @steps[span.start..span.end];
                     let selected: u8 = membership(steps, cases, path, 0);
                     let next: u64 = cursor + row.len;
                     match {
-                        !|cap|::valid_path(path, 0) || duplicate_path(steps, @leaves[..ordinal], path, 0) || selected == INVALID -> RET_MALFORMED,
+                        !|capture|::valid_path(path, 0) || duplicate_path(steps, @leaves[..ordinal], path, 0) || selected == INVALID -> RET_MALFORMED,
                         selected == INACTIVE -> validate_leaves(steps, prefix, leaves, cases, residents, rows, items, ordinal + 1, next, active),
                         active >= residents.length -> RET_MISSING_OR_EXTRA_LEAVES,
                         _ -> {
@@ -403,15 +403,15 @@ machine sum_source_cells(
     let outcome: u64 = match (origin_index == source_lens.length) {
         true -> accumulated,
         false -> {
-            let source_len: u64 = source_lens[origin_index];
+            let source_length: u64 = source_lens[origin_index];
             match (accumulated > U64_MAX_RR - 1u64) {
                 true -> U64_MAX_RR,
                 false -> {
                     let plus_one: u64 = accumulated + 1u64;
                     let headroom: u64 = U64_MAX_RR - plus_one;
-                    match (source_len <= headroom) {
+                    match (source_length <= headroom) {
                         false -> U64_MAX_RR,
-                        true -> sum_source_cells(source_lens, origin_index + 1u64, plus_one + source_len)
+                        true -> sum_source_cells(source_lens, origin_index + 1u64, plus_one + source_length)
                     }
                 }
             }
@@ -485,15 +485,15 @@ public machine backing_rows_finish_row(
     spans: @mutable [BackingRowSpan],
     row_start: u64
 ) -> BackingRowMutationResult {
-    let row_idx: u64 = state.row_count;
+    let row_index: u64 = state.row_count;
     let total_items: u64 = state.item_count;
-    let outcome: BackingRowMutationResult = match row_idx < spans.length && row_start <= total_items {
+    let outcome: BackingRowMutationResult = match row_index < spans.length && row_start <= total_items {
         false -> BackingRowMutationResult { ok: false, state: state },
         true -> {
-            spans[row_idx] = BackingRowSpan { start: row_start, len: total_items - row_start };
+            spans[row_index] = BackingRowSpan { start: row_start, len: total_items - row_start };
             BackingRowMutationResult {
                 ok: true,
-                state: BackingRowsState { row_count: row_idx + 1u64, item_count: total_items }
+                state: BackingRowsState { row_count: row_index + 1u64, item_count: total_items }
             }
         }
     };
@@ -506,18 +506,19 @@ public machine backing_rows_get_row(
     spans: @[BackingRowSpan],
     row_index: u64
 ) -> BackingRowLookupResult {
-    let outcome: BackingRowLookupResult = match state.row_count <= spans.length && row_index < state.row_count {
-        false -> BackingRowLookupResult { ok: false, span: BackingRowSpan { start: 0u64, len: 0u64 } },
-        true -> {
+    let outcome: BackingRowLookupResult = match
+    state.row_count <= spans.length && row_index < state.row_count {
+        false -> BackingRowLookupResult { ok: false, span: BackingRowSpan { start: 0u64, len: 0u64 } }, true -> {
             let byte_span: BackingRowSpan = spans[row_index];
             let s_start: u64 = byte_span.start;
-            let s_len: u64 = byte_span.len;
-            match s_start <= state.item_count && s_len <= state.item_count - s_start {
+            let s_length: u64 = byte_span.len;
+            match s_start <= state.item_count && s_length <= state.item_count - s_start {
                 false -> BackingRowLookupResult { ok: false, span: BackingRowSpan { start: 0u64, len: 0u64 } },
                 true -> BackingRowLookupResult { ok: true, span: byte_span }
             }
         }
-    };
+    }
+    ;
     outcome
 }
 

@@ -1,4 +1,4 @@
-use scalar_array.omg as sa;
+use scalar_array.omg;
 
 public trait PsiSemanticsScalarArraysTests {
     machine run()
@@ -8,7 +8,8 @@ public trait PsiSemanticsScalarArraysTests {
 machine expect(
     cond: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition cond {
         true -> {},
         false -> {
@@ -19,17 +20,18 @@ machine expect(
 
 public machine packed_simd_lane_and_plain_type_test()
     satisfies PsiSemanticsScalarArraysTests::run
-    crashes? Trap {
-    mutable types: [|sa|::ScalarArrayTypeRow; 6];
+    crashes? Trap
+{
+    mutable types: [|scalar_array|::ScalarArrayTypeRow; 6];
     // 1: u8 primitive
-    types[0u64] = |sa|::ScalarArrayTypeRow {
+    types[0u64] = |scalar_array|::ScalarArrayTypeRow {
         type_id: 1u32,
-        shape: |sa|::SA_SHAPE_PRIMITIVE_SCALAR,
+        shape: |scalar_array|::SA_SHAPE_PRIMITIVE_SCALAR,
         element_type: 0u32,
         has_literal_len: false,
         literal_len: 0u64,
-        scalar_kind: |sa|::SCALAR_INTEGER,
-        int_sign: |sa|::SIGN_UNSIGNED,
+        scalar_kind: |scalar_array|::SCALAR_INTEGER,
+        int_sign: |scalar_array|::SIGN_UNSIGNED,
         int_bits: 8u16,
         is_copyable: true,
         owns_linear_claim: false,
@@ -39,13 +41,13 @@ public machine packed_simd_lane_and_plain_type_test()
         has_cleanup: false
     };
     // 2: [u8; 16] plain
-    types[1u64] = |sa|::ScalarArrayTypeRow {
+    types[1u64] = |scalar_array|::ScalarArrayTypeRow {
         type_id: 2u32,
-        shape: |sa|::SA_SHAPE_FIXED_ARRAY,
+        shape: |scalar_array|::SA_SHAPE_FIXED_ARRAY,
         element_type: 1u32,
         has_literal_len: true,
         literal_len: 16u64,
-        scalar_kind: |sa|::SCALAR_NONE,
+        scalar_kind: |scalar_array|::SCALAR_NONE,
         int_sign: 0u8,
         int_bits: 0u16,
         is_copyable: true,
@@ -56,14 +58,14 @@ public machine packed_simd_lane_and_plain_type_test()
         has_cleanup: false
     };
     // 3: u32 primitive
-    types[2u64] = |sa|::ScalarArrayTypeRow {
+    types[2u64] = |scalar_array|::ScalarArrayTypeRow {
         type_id: 3u32,
-        shape: |sa|::SA_SHAPE_PRIMITIVE_SCALAR,
+        shape: |scalar_array|::SA_SHAPE_PRIMITIVE_SCALAR,
         element_type: 0u32,
         has_literal_len: false,
         literal_len: 0u64,
-        scalar_kind: |sa|::SCALAR_INTEGER,
-        int_sign: |sa|::SIGN_UNSIGNED,
+        scalar_kind: |scalar_array|::SCALAR_INTEGER,
+        int_sign: |scalar_array|::SIGN_UNSIGNED,
         int_bits: 32u16,
         is_copyable: true,
         owns_linear_claim: false,
@@ -73,13 +75,13 @@ public machine packed_simd_lane_and_plain_type_test()
         has_cleanup: false
     };
     // 4: [u32; 4] plain
-    types[3u64] = |sa|::ScalarArrayTypeRow {
+    types[3u64] = |scalar_array|::ScalarArrayTypeRow {
         type_id: 4u32,
-        shape: |sa|::SA_SHAPE_FIXED_ARRAY,
+        shape: |scalar_array|::SA_SHAPE_FIXED_ARRAY,
         element_type: 3u32,
         has_literal_len: true,
         literal_len: 4u64,
-        scalar_kind: |sa|::SCALAR_NONE,
+        scalar_kind: |scalar_array|::SCALAR_NONE,
         int_sign: 0u8,
         int_bits: 0u16,
         is_copyable: true,
@@ -90,13 +92,13 @@ public machine packed_simd_lane_and_plain_type_test()
         has_cleanup: false
     };
     // 5: [u8; 16] with scalar restriction (non-plain -> refused)
-    types[4u64] = |sa|::ScalarArrayTypeRow {
+    types[4u64] = |scalar_array|::ScalarArrayTypeRow {
         type_id: 5u32,
-        shape: |sa|::SA_SHAPE_FIXED_ARRAY,
+        shape: |scalar_array|::SA_SHAPE_FIXED_ARRAY,
         element_type: 1u32,
         has_literal_len: true,
         literal_len: 16u64,
-        scalar_kind: |sa|::SCALAR_NONE,
+        scalar_kind: |scalar_array|::SCALAR_NONE,
         int_sign: 0u8,
         int_bits: 0u16,
         is_copyable: true,
@@ -107,13 +109,13 @@ public machine packed_simd_lane_and_plain_type_test()
         has_cleanup: false
     };
     // 6: f32 primitive
-    types[5u64] = |sa|::ScalarArrayTypeRow {
+    types[5u64] = |scalar_array|::ScalarArrayTypeRow {
         type_id: 6u32,
-        shape: |sa|::SA_SHAPE_PRIMITIVE_SCALAR,
+        shape: |scalar_array|::SA_SHAPE_PRIMITIVE_SCALAR,
         element_type: 0u32,
         has_literal_len: false,
         literal_len: 0u64,
-        scalar_kind: |sa|::SCALAR_F32,
+        scalar_kind: |scalar_array|::SCALAR_F32,
         int_sign: 0u8,
         int_bits: 32u16,
         is_copyable: true,
@@ -125,31 +127,32 @@ public machine packed_simd_lane_and_plain_type_test()
     };
 
     // UdotAddU8x16ToU32x4: inputs are [u8; 16], third/result are [u32; 4].
-    expect(|sa|::validate_packed_array_role(@types[..], 2u32, |sa|::PACK_TERN_UDOT_ADD_U8X16_TO_U32X4, |sa|::ROLE_INPUT));
-    expect(|sa|::validate_packed_array_role(@types[..], 4u32, |sa|::PACK_TERN_UDOT_ADD_U8X16_TO_U32X4, |sa|::ROLE_THIRD_INPUT));
-    expect(|sa|::validate_packed_array_role(@types[..], 4u32, |sa|::PACK_TERN_UDOT_ADD_U8X16_TO_U32X4, |sa|::ROLE_RESULT));
-    expect(!|sa|::validate_packed_array_role(@types[..], 2u32, |sa|::PACK_TERN_UDOT_ADD_U8X16_TO_U32X4, |sa|::ROLE_RESULT));
+    expect(|scalar_array|::validate_packed_array_role(@types[..], 2u32, |scalar_array|::PACK_TERN_UDOT_ADD_U8X16_TO_U32X4, |scalar_array|::ROLE_INPUT));
+    expect(|scalar_array|::validate_packed_array_role(@types[..], 4u32, |scalar_array|::PACK_TERN_UDOT_ADD_U8X16_TO_U32X4, |scalar_array|::ROLE_THIRD_INPUT));
+    expect(|scalar_array|::validate_packed_array_role(@types[..], 4u32, |scalar_array|::PACK_TERN_UDOT_ADD_U8X16_TO_U32X4, |scalar_array|::ROLE_RESULT));
+    expect(!|scalar_array|::validate_packed_array_role(@types[..], 2u32, |scalar_array|::PACK_TERN_UDOT_ADD_U8X16_TO_U32X4, |scalar_array|::ROLE_RESULT));
 
     // BitSelectF32x4 takes [u32; 4] mask as first input.
-    expect(|sa|::validate_packed_array_role(@types[..], 4u32, |sa|::PACK_F_TERN_BITSELECT_F32X4, |sa|::ROLE_INPUT));
+    expect(|scalar_array|::validate_packed_array_role(@types[..], 4u32, |scalar_array|::PACK_F_TERN_BITSELECT_F32X4, |scalar_array|::ROLE_INPUT));
 
     // Non-plain array rejected before leaf lookup.
-    expect(!|sa|::validate_packed_array_role(@types[..], 5u32, |sa|::PACK_BIN_ADD_U8X16, |sa|::ROLE_INPUT));
+    expect(!|scalar_array|::validate_packed_array_role(@types[..], 5u32, |scalar_array|::PACK_BIN_ADD_U8X16, |scalar_array|::ROLE_INPUT));
 }
 
 public machine scalar_array_leaf_count_and_path_test()
     satisfies PsiSemanticsScalarArraysTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1: u8 primitive; 2: [u8; 4]; 3: [[u8; 4]; 3] (12 leaves); 4: [[u8; 4]; 0] (0 leaves)
-    mutable types: [|sa|::ScalarArrayTypeRow; 4];
-    types[0u64] = |sa|::ScalarArrayTypeRow {
+    mutable types: [|scalar_array|::ScalarArrayTypeRow; 4];
+    types[0u64] = |scalar_array|::ScalarArrayTypeRow {
         type_id: 1u32,
-        shape: |sa|::SA_SHAPE_PRIMITIVE_SCALAR,
+        shape: |scalar_array|::SA_SHAPE_PRIMITIVE_SCALAR,
         element_type: 0u32,
         has_literal_len: false,
         literal_len: 0u64,
-        scalar_kind: |sa|::SCALAR_INTEGER,
-        int_sign: |sa|::SIGN_UNSIGNED,
+        scalar_kind: |scalar_array|::SCALAR_INTEGER,
+        int_sign: |scalar_array|::SIGN_UNSIGNED,
         int_bits: 8u16,
         is_copyable: true,
         owns_linear_claim: false,
@@ -158,13 +161,13 @@ public machine scalar_array_leaf_count_and_path_test()
         has_quotient: false,
         has_cleanup: false
     };
-    types[1u64] = |sa|::ScalarArrayTypeRow {
+    types[1u64] = |scalar_array|::ScalarArrayTypeRow {
         type_id: 2u32,
-        shape: |sa|::SA_SHAPE_FIXED_ARRAY,
+        shape: |scalar_array|::SA_SHAPE_FIXED_ARRAY,
         element_type: 1u32,
         has_literal_len: true,
         literal_len: 4u64,
-        scalar_kind: |sa|::SCALAR_NONE,
+        scalar_kind: |scalar_array|::SCALAR_NONE,
         int_sign: 0u8,
         int_bits: 0u16,
         is_copyable: true,
@@ -174,13 +177,13 @@ public machine scalar_array_leaf_count_and_path_test()
         has_quotient: false,
         has_cleanup: false
     };
-    types[2u64] = |sa|::ScalarArrayTypeRow {
+    types[2u64] = |scalar_array|::ScalarArrayTypeRow {
         type_id: 3u32,
-        shape: |sa|::SA_SHAPE_FIXED_ARRAY,
+        shape: |scalar_array|::SA_SHAPE_FIXED_ARRAY,
         element_type: 2u32,
         has_literal_len: true,
         literal_len: 3u64,
-        scalar_kind: |sa|::SCALAR_NONE,
+        scalar_kind: |scalar_array|::SCALAR_NONE,
         int_sign: 0u8,
         int_bits: 0u16,
         is_copyable: true,
@@ -190,13 +193,13 @@ public machine scalar_array_leaf_count_and_path_test()
         has_quotient: false,
         has_cleanup: false
     };
-    types[3u64] = |sa|::ScalarArrayTypeRow {
+    types[3u64] = |scalar_array|::ScalarArrayTypeRow {
         type_id: 4u32,
-        shape: |sa|::SA_SHAPE_FIXED_ARRAY,
+        shape: |scalar_array|::SA_SHAPE_FIXED_ARRAY,
         element_type: 2u32,
         has_literal_len: true,
         literal_len: 0u64,
-        scalar_kind: |sa|::SCALAR_NONE,
+        scalar_kind: |scalar_array|::SCALAR_NONE,
         int_sign: 0u8,
         int_bits: 0u16,
         is_copyable: true,
@@ -220,32 +223,33 @@ public machine scalar_array_leaf_count_and_path_test()
     out[3u64] = 0u64;
 
     // 2D array [[u8; 4]; 3]: 12 leaves, ordinal 9 -> [2, 1].
-    let cnt2d: |sa|::LeafCountResult = |sa|::scalar_array_leaf_count(@types[..], 3u32, @mutable dims[..]);
+    let cnt2d: |scalar_array|::LeafCountResult = |scalar_array|::scalar_array_leaf_count(@types[..], 3u32, @mutable dims[..]);
     expect(cnt2d.valid && cnt2d.leaf_type_id == 1u32 && cnt2d.count == 12u64);
 
-    let p2d: |sa|::LeafPathResult = |sa|::scalar_array_leaf_path(@types[..], 3u32, 9u64, @mutable dims[..], @mutable out[..]);
+    let p2d: |scalar_array|::LeafPathResult = |scalar_array|::scalar_array_leaf_path(@types[..], 3u32, 9u64, @mutable dims[..], @mutable out[..]);
     expect(p2d.valid && p2d.depth == 2u64 && out[0u64] == 2u64 && out[1u64] == 1u64);
 
     // 1D fast-path: [u8; 4], ordinal 3 -> [3].
-    let p1d: |sa|::LeafPathResult = |sa|::scalar_array_leaf_path(@types[..], 2u32, 3u64, @mutable dims[..], @mutable out[..]);
+    let p1d: |scalar_array|::LeafPathResult = |scalar_array|::scalar_array_leaf_path(@types[..], 2u32, 3u64, @mutable dims[..], @mutable out[..]);
     expect(p1d.valid && p1d.depth == 1u64 && out[0u64] == 3u64);
 
     // Out-of-bounds ordinal and zero-length array rejected for path, 0 count for empty array.
-    let oob: |sa|::LeafPathResult = |sa|::scalar_array_leaf_path(@types[..], 3u32, 12u64, @mutable dims[..], @mutable out[..]);
+    let oob: |scalar_array|::LeafPathResult = |scalar_array|::scalar_array_leaf_path(@types[..], 3u32, 12u64, @mutable dims[..], @mutable out[..]);
     expect(!oob.valid);
 
-    let zero_cnt: |sa|::LeafCountResult = |sa|::scalar_array_leaf_count(@types[..], 4u32, @mutable dims[..]);
-    expect(zero_cnt.valid && zero_cnt.count == 0u64);
+    let zero_count: |scalar_array|::LeafCountResult = |scalar_array|::scalar_array_leaf_count(@types[..], 4u32, @mutable dims[..]);
+    expect(zero_count.valid && zero_count.count == 0u64);
 }
 
 public machine test_linear_claim_prevents_plain_array_storage()
     satisfies PsiSemanticsScalarArraysTests::run
-    crashes? Trap {
-    mutable plain_ty: |sa|::ScalarArrayTypeRow;
+    crashes? Trap
+{
+    mutable plain_ty: |scalar_array|::ScalarArrayTypeRow;
     plain_ty.is_copyable = true;
-    mutable linear_ty: |sa|::ScalarArrayTypeRow;
+    mutable linear_ty: |scalar_array|::ScalarArrayTypeRow;
     linear_ty.is_copyable = true;
     linear_ty.owns_linear_claim = true;
-    expect(|sa|::is_plain_packed_type(plain_ty));
-    expect(!|sa|::is_plain_packed_type(linear_ty));
+    expect(|scalar_array|::is_plain_packed_type(plain_ty));
+    expect(!|scalar_array|::is_plain_packed_type(linear_ty));
 }

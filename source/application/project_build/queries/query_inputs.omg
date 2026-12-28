@@ -23,7 +23,7 @@ use {compiler_source_to_psi}/pipeline/00_ingest/01_tokens-to-syntax-trees/parser
 use {symbol_table}/source_selection.omg as selected;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 use {source_admission}/custody.omg;
-use {system}/virtual_memory/virtual_memory.omg as os_vm;
+use {system}/virtual_memory/virtual_memory.omg;
 
 public data Request [copy] {
     case Refused;
@@ -45,7 +45,7 @@ public machine request(
     restored: @mutable |syntax|::ParsedText,
     output: @mutable |authored|::EntryImports
 ) -> Request
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     request_with_loaded_author(
         entry,
@@ -85,7 +85,7 @@ public machine request_with_loaded_author(
     restored: @mutable |syntax|::ParsedText,
     output: @mutable |authored|::EntryImports
 ) -> Request
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     |authored|::reset(output);
     let count: u64 = execution.dependencies.call_count;

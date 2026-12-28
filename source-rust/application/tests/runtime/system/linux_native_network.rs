@@ -231,19 +231,19 @@ reaches |proc_auth|::StandardOutput
 #[cfg(target_os = "linux")]
 #[test]
 fn linux_native_network_loopback_tcp_udp_and_refused() {
-    let dir = project::stage(
+    let directory = project::stage(
         "linux-native-network",
         &[("build.omg", NET_BUILD), ("main.omg", NET_MAIN)],
     );
-    let dir = dir.path();
-    let built = project::omega(dir, &["build", "--build-dir", "out", "build.omg"]);
+    let directory = directory.path();
+    let built = project::omega(directory, &["build", "--build-dir", "out", "build.omg"]);
     assert!(
         built.status.success(),
         "{}",
         String::from_utf8_lossy(&built.stderr)
     );
-    let ran = Command::new(dir.join("out/linux_net_test"))
-        .current_dir(dir)
+    let ran = Command::new(directory.join("out/linux_net_test"))
+        .current_dir(directory)
         .output()
         .unwrap();
     assert!(
@@ -261,15 +261,15 @@ fn linux_native_network_loopback_tcp_udp_and_refused() {
         "windows_x86_64",
         "windows_arm64",
     ] {
-        let out_dir = format!("out-{target}");
+        let output_directory = format!("out-{target}");
         let cross = project::omega(
-            dir,
+            directory,
             &[
                 "build",
                 "--target",
                 target,
                 "--build-dir",
-                &out_dir,
+                &output_directory,
                 "build.omg",
             ],
         );
@@ -284,7 +284,7 @@ fn linux_native_network_loopback_tcp_udp_and_refused() {
 #[cfg(target_os = "linux")]
 #[test]
 fn linux_native_network_requires_authority_ceiling() {
-    let dir = project::stage(
+    let directory = project::stage(
         "linux-native-network-reach",
         &[
             (
@@ -325,7 +325,7 @@ reaches |proc_exit|::ProcessExit + |net_auth|::NetworkInitiateContact {
         ],
     );
     let output = project::omega(
-        dir.path(),
+        directory.path(),
         &["--check", "--target", "linux_x86_64", "build.omg"],
     );
     let reason = String::from_utf8_lossy(&output.stderr);
@@ -343,7 +343,7 @@ reaches |proc_exit|::ProcessExit + |net_auth|::NetworkInitiateContact {
 #[cfg(target_os = "linux")]
 #[test]
 fn linux_native_network_receive_alongside_access_policy_run() {
-    let dir = project::stage(
+    let directory = project::stage(
         "linux-native-network-run-live",
         &[
             (
@@ -513,15 +513,15 @@ crashes? Abort {
             ),
         ],
     );
-    let dir = dir.path();
-    let built = project::omega(dir, &["build", "--build-dir", "out", "build.omg"]);
+    let directory = directory.path();
+    let built = project::omega(directory, &["build", "--build-dir", "out", "build.omg"]);
     assert!(
         built.status.success(),
         "{}",
         String::from_utf8_lossy(&built.stderr)
     );
-    let ran = Command::new(dir.join("out/linux_net_run_live"))
-        .current_dir(dir)
+    let ran = Command::new(directory.join("out/linux_net_run_live"))
+        .current_dir(directory)
         .output()
         .unwrap();
     assert!(
@@ -535,10 +535,10 @@ crashes? Abort {
 #[test]
 fn socket_readiness_reports_only_the_ready_socket_and_clears_after_drain() {
     let build = include_str!("../../fixtures/network_readiness/run/loopback/build.omg");
-    let main = include_str!("../../fixtures/network_readiness/run/loopback/main.omg");
+    let main_source = include_str!("../../fixtures/network_readiness/run/loopback/main.omg");
     let directory = project::stage(
         "socket-readiness",
-        &[("build.omg", build), ("main.omg", main)],
+        &[("build.omg", build), ("main.omg", main_source)],
     );
     let result = project::build_and_run(directory.path(), &["build.omg"]);
     assert!(result.status.success(), "{result:?}");
@@ -549,11 +549,11 @@ fn connected_datagrams_reject_invalid_sends_and_preserve_message_boundaries() {
     let peer = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
     peer.set_read_timeout(Some(std::time::Duration::from_secs(3)))
         .unwrap();
-    let main = include_str!("../../fixtures/network/native/connected/main.omg")
+    let main_source = include_str!("../../fixtures/network/native/connected/main.omg")
         .replace("43210", &peer.local_addr().unwrap().port().to_string());
     let directory = project::stage(
         "connected-datagram",
-        &[("build.omg", NET_BUILD), ("main.omg", &main)],
+        &[("build.omg", NET_BUILD), ("main.omg", &main_source)],
     );
     let result = project::build_and_run(directory.path(), &["build.omg"]);
     assert!(result.status.success(), "{result:?}");

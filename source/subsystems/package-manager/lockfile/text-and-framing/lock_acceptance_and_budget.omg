@@ -163,17 +163,17 @@ public machine budget_charge_decisions(
 }
 
 machine row_strictly_after(
-    prev: AcceptanceStreamRow,
+    previous: AcceptanceStreamRow,
     current: AcceptanceStreamRow
 ) -> bool8 {
-    let outcome: bool8 = match (prev.kind < current.kind) {
+    let outcome: bool8 = match (previous.kind < current.kind) {
         true -> {
             true
         },
         false -> {
-            match (prev.kind == current.kind) {
+            match (previous.kind == current.kind) {
                 true -> {
-                    prev.key_id < current.key_id
+                    previous.key_id < current.key_id
                 },
                 false -> {
                     false
@@ -200,8 +200,8 @@ machine check_acceptance_rows_slice_loop(
                 false -> {
                     match (index > 0u64) {
                         true -> {
-                            let prev: AcceptanceStreamRow = rows[index - 1u64];
-                            match (row_strictly_after(prev, current)) {
+                            let previous_acceptance_stream_row: AcceptanceStreamRow = rows[index - 1u64];
+                            match (row_strictly_after(previous_acceptance_stream_row, current)) {
                                 true -> check_acceptance_rows_slice_loop(rows, index + 1u64, count),
                                 false -> ERR_INVALID_FRAMING
                             }
@@ -218,7 +218,7 @@ machine check_acceptance_rows_slice_loop(
 
 public machine validate_acceptance_rows_stream_in_slice(
     schema_version: u64,
-    text_len: u64,
+    text_length: u64,
     rows: @[AcceptanceStreamRow],
     row_count: u64,
     maximum_rows: u64,
@@ -242,11 +242,11 @@ public machine validate_acceptance_rows_stream_in_slice(
                         true -> AcceptanceReadOutcome { status: ERR_ALLOC_LIMIT, row_count: 0u64, owned_bytes: 0u64 },
                         false -> {
                             let row_bytes: u64 = row_count * ACCEPTANCE_ROW_OWNED_BYTES;
-                            match (row_bytes <= maximum_owned && text_len <= maximum_owned - row_bytes && text_len <= 18446744073709551615u64 - row_bytes) {
+                            match (row_bytes <= maximum_owned && text_length <= maximum_owned - row_bytes && text_length <= 18446744073709551615u64 - row_bytes) {
                                 false -> AcceptanceReadOutcome { status: ERR_ALLOC_LIMIT, row_count: 0u64, owned_bytes: 0u64 },
                                 true -> {
-                                    let owned: u64 = row_bytes + text_len;
-                                    let max_possible: u64 = text_len / MIN_ACCEPTANCE_ROW_TEXT_BYTES;
+                                    let owned: u64 = row_bytes + text_length;
+                                    let max_possible: u64 = text_length / MIN_ACCEPTANCE_ROW_TEXT_BYTES;
                                     match (row_count > max_possible) {
                                         true -> AcceptanceReadOutcome {
                                                 status: ERR_INVALID_FRAMING,
@@ -281,18 +281,18 @@ data CursorAdvance [copy] {
 }
 
 machine advance_pkg_cursor_slice(
-    pkg_ids: @[u64],
-    pkg_count: u64,
+    package_ids: @[u64],
+    package_count: u64,
     pkg_idx: u64,
     cached_id: u64,
     expected: u64,
     total_hashes: u64
 ) -> CursorAdvance
-    requires pkg_count <= pkg_ids.length && pkg_count <= 9223372036854775807u64 && pkg_idx <= pkg_count && total_hashes <= pkg_idx + 1u64
-    ensures result.pkg_idx <= pkg_count && result.total_hashes <= result.pkg_idx + 1u64
-    terminates by pkg_count - pkg_idx
+    requires package_count <= package_ids.length && package_count <= 9223372036854775807u64 && pkg_idx <= package_count && total_hashes <= pkg_idx + 1u64
+    ensures result.pkg_idx <= package_count && result.total_hashes <= result.pkg_idx + 1u64
+    terminates by package_count - pkg_idx
 {
-    let outcome: CursorAdvance = match (pkg_idx < pkg_count) {
+    let outcome: CursorAdvance = match (pkg_idx < package_count) {
         true -> {
             match (cached_id == expected) {
                 true -> CursorAdvance {
@@ -302,15 +302,15 @@ machine advance_pkg_cursor_slice(
                         total_hashes: total_hashes
                     },
                 false -> {
-                    let next_idx: u64 = pkg_idx + 1u64;
-                    match (next_idx < pkg_count) {
+                    let next_index: u64 = pkg_idx + 1u64;
+                    match (next_index < package_count) {
                         true -> {
-                            let next_id: u64 = pkg_ids[next_idx];
-                            advance_pkg_cursor_slice(pkg_ids, pkg_count, next_idx, next_id, expected, total_hashes + 1u64)
+                            let next_id: u64 = package_ids[next_index];
+                            advance_pkg_cursor_slice(package_ids, package_count, next_index, next_id, expected, total_hashes + 1u64)
                         },
                         false -> CursorAdvance {
                                 found: false,
-                                pkg_idx: next_idx,
+                                pkg_idx: next_index,
                                 cached_id: 0u64,
                                 total_hashes: total_hashes
                             }
@@ -329,35 +329,48 @@ machine advance_pkg_cursor_slice(
 }
 
 machine match_occurrences_slice_loop(
-    pkg_ids: @[u64],
-    pkg_count: u64,
-    occ_pkg_ids: @[u64],
-    occ_idx: u64,
+    package_ids: @[u64],
+    package_count: u64,
+    occurrence_package_ids: @[u64],
+    occurrence_index: u64,
     occ_count: u64,
-    pkg_idx: u64,
+    package_index: u64,
     cached_id: u64,
     total_hashes: u64
 ) -> OccurrenceMatchOutcome
-    requires pkg_count <= pkg_ids.length && pkg_count <= 9223372036854775807u64 && pkg_idx <= pkg_count && total_hashes <= pkg_idx + 1u64
-    requires occ_count <= occ_pkg_ids.length && occ_idx <= occ_count
-    terminates by occ_count - occ_idx
+    requires package_count <= package_ids.length
+        && package_count <= 9223372036854775807u64
+        && package_index <= package_count
+        && total_hashes <= package_index + 1u64
+    requires occ_count <= occurrence_package_ids.length && occurrence_index <= occ_count
+    terminates by occ_count - occurrence_index
 {
-    let outcome: OccurrenceMatchOutcome = match (occ_idx < occ_count) {
+    let outcome: OccurrenceMatchOutcome = match (occurrence_index < occ_count) {
         true -> {
-            let expected: u64 = occ_pkg_ids[occ_idx];
-            let adv: CursorAdvance = advance_pkg_cursor_slice(pkg_ids, pkg_count, pkg_idx, cached_id, expected, total_hashes);
+            let expected: u64 = occurrence_package_ids[occurrence_index];
+            let adv: CursorAdvance = advance_pkg_cursor_slice(package_ids, package_count, package_index, cached_id, expected, total_hashes);
             match (adv.found) {
-                true -> match_occurrences_slice_loop(pkg_ids, pkg_count, occ_pkg_ids, occ_idx + 1u64, occ_count, adv.pkg_idx, adv.cached_id, adv.total_hashes),
+                true ->
+                    match_occurrences_slice_loop(
+                        package_ids,
+                        package_count,
+                        occurrence_package_ids,
+                        occurrence_index + 1u64,
+                        occ_count,
+                        adv.pkg_idx,
+                        adv.cached_id,
+                        adv.total_hashes
+                    ),
                 false -> OccurrenceMatchOutcome {
                         status: ERR_OCCURRENCE_COVERAGE,
-                        matched_count: occ_idx,
+                        matched_count: occurrence_index,
                         identity_hashes: total_hashes
                     }
             }
         },
         false -> OccurrenceMatchOutcome {
                 status: TEXT_OK,
-                matched_count: occ_idx,
+                matched_count: occurrence_index,
                 identity_hashes: total_hashes
             }
     };
@@ -365,12 +378,12 @@ machine match_occurrences_slice_loop(
 }
 
 public machine match_occurrences_to_packages_in_slice(
-    pkg_ids: @[u64],
-    pkg_count: u64,
-    occ_pkg_ids: @[u64],
+    package_ids: @[u64],
+    package_count: u64,
+    occ_package_ids: @[u64],
     occ_count: u64
 ) -> OccurrenceMatchOutcome {
-    let outcome: OccurrenceMatchOutcome = match (pkg_count > pkg_ids.length || occ_count > occ_pkg_ids.length || pkg_count > 9223372036854775807u64) {
+    let outcome: OccurrenceMatchOutcome = match (package_count > package_ids.length || occ_count > occ_package_ids.length || package_count > 9223372036854775807u64) {
         true -> OccurrenceMatchOutcome {
                 status: ERR_OCCURRENCE_COVERAGE,
                 matched_count: 0u64,
@@ -380,15 +393,15 @@ public machine match_occurrences_to_packages_in_slice(
             match (occ_count == 0u64) {
                 true -> OccurrenceMatchOutcome { status: TEXT_OK, matched_count: 0u64, identity_hashes: 0u64 },
                 false -> {
-                    match (pkg_count == 0u64) {
+                    match (package_count == 0u64) {
                         true -> OccurrenceMatchOutcome {
                                 status: ERR_OCCURRENCE_COVERAGE,
                                 matched_count: 0u64,
                                 identity_hashes: 0u64
                             },
                         false -> {
-                            let first_id: u64 = pkg_ids[0u64];
-                            match_occurrences_slice_loop(pkg_ids, pkg_count, occ_pkg_ids, 0u64, occ_count, 0u64, first_id, 1u64)
+                            let first_id: u64 = package_ids[0u64];
+                            match_occurrences_slice_loop(package_ids, package_count, occ_package_ids, 0u64, occ_count, 0u64, first_id, 1u64)
                         }
                     }
                 }

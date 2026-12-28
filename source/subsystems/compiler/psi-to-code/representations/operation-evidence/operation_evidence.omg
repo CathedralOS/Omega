@@ -5,10 +5,10 @@
 // - `boundary-applications/`: boundary applications subpackage
 
 use {boundary_applications}/realization.omg as real;
-use completion_claims.omg as cc;
-use fact_transport.omg as ft;
+use completion_claims.omg;
+use fact_transport.omg;
 use provenance.omg as prov;
-use value_ranges.omg as vr;
+use value_ranges.omg;
 
 public machine terminal_psi_identities_match(
     left: @|real|::TerminalPsiIdentity,
@@ -33,9 +33,9 @@ public machine build_nongeneric_realization(
 
 // 1. completion_claims.omg
 public machine op_evidence_completion_claim_input(
-    source: |cc|::CompletionClaimSource
+    source: |completion_claims|::CompletionClaimSource
 ) -> u64 {
-    |cc|::completion_claim_input(source)
+    |completion_claims|::completion_claim_input(source)
 }
 
 // 2. fact_transport.omg
@@ -43,7 +43,7 @@ public machine op_evidence_digests_equal(
     left: @[u8],
     right: @[u8]
 ) -> bool8 {
-    |ft|::digests_equal(left, right)
+    |fact_transport|::digests_equal(left, right)
 }
 
 // 3. provenance.omg
@@ -56,6 +56,6 @@ public machine op_evidence_prov_operation(
 // 4. value_ranges.omg
 public machine op_evidence_i128_from_u64(
     value: u64
-) -> |vr|::I128 {
-    |vr|::i128_from_u64(value)
+) -> |value_ranges|::I128 {
+    |value_ranges|::i128_from_u64(value)
 }

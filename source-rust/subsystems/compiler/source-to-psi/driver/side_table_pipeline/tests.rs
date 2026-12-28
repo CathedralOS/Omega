@@ -760,7 +760,7 @@ machine main() -> u64 {
 fn collect_main_sample_directories(
     dir: &std::path::Path,
     repo_root: &std::path::Path,
-    out: &mut Vec<(String, Vec<String>)>,
+    sample_directories: &mut Vec<(String, Vec<String>)>,
 ) {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;
@@ -793,12 +793,12 @@ fn collect_main_sample_directories(
                     files.push(rel.to_string_lossy().replace('\\', "/"));
                 }
             }
-            out.push((main_rel_str, files));
+            sample_directories.push((main_rel_str, files));
         }
     }
     subdirs.sort();
     for subdir in subdirs {
-        collect_main_sample_directories(&subdir, repo_root, out);
+        collect_main_sample_directories(&subdir, repo_root, sample_directories);
     }
 }
 
@@ -2303,10 +2303,10 @@ fn runtime_callable_rejects_same_named_machine_and_allows_non_callable_local() {
     assert_main_returns_true(source);
 
     // Parameter of callable type colliding with same-file `machine encode` must fail closed.
-    let colliding_param = source
+    let colliding_parameter = source
         .replace("operation: Transform", "encode: Transform")
         .replace("invoke operation(value)", "invoke encode(value)");
-    let param_errors = publish_additive_portable_for_entry(&colliding_param, "main", false)
+    let param_errors = publish_additive_portable_for_entry(&colliding_parameter, "main", false)
         .expect_err("callable parameter colliding with same-file machine must be rejected");
     assert!(
         param_errors
@@ -8486,7 +8486,7 @@ public const PLUGIN_ENTRY: LayoutStorage<PluginEntry, PluginEntryLayout> = 0;
         implementation: RootBindingSelection::AuthoredPath(Box::from("structural_init")),
         source_span: span,
     }];
-    let err = partition_root_and_callback_bindings_from_side_tables(
+    let error = partition_root_and_callback_bindings_from_side_tables(
         &resolved.ast,
         &resolved.dense_index,
         &side_table,
@@ -8496,7 +8496,7 @@ public const PLUGIN_ENTRY: LayoutStorage<PluginEntry, PluginEntryLayout> = 0;
         true,
     )
     .expect_err("structural coincidence without satisfies must be rejected");
-    let rendered = err
+    let rendered = error
         .iter()
         .map(|d| d.message.as_str())
         .collect::<Vec<_>>()

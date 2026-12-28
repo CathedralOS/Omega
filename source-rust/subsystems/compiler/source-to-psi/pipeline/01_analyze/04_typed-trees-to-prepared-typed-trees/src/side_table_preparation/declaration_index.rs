@@ -266,8 +266,8 @@ impl DeclarationIndex {
                 nested_machines: body.nested_machines,
                 ..Machine::default()
             });
-            let trait_params = syntax.items.type_parameters(definition.type_parameters);
-            let method_params = syntax.items.type_parameters(declaration.type_parameters);
+            let trait_parameters = syntax.items.type_parameters(definition.type_parameters);
+            let method_parameters = syntax.items.type_parameters(declaration.type_parameters);
             added_default_symbols.push(symbol_id);
             index.machines.push(MachineTemplateRecord {
                 symbol_id,
@@ -279,7 +279,7 @@ impl DeclarationIndex {
                 },
                 is_nested: true,
                 is_bodyless: false,
-                generic_param_count: trait_params.len() + method_params.len(),
+                generic_param_count: trait_parameters.len() + method_parameters.len(),
                 enclosing_generic_param_count: 0,
                 enclosing_type_params_start: 0,
                 monomorphic_spec_id: None,
@@ -307,8 +307,12 @@ impl DeclarationIndex {
             }
             if !body.nested_machines.is_empty() {
                 let start = index.enclosing_type_params.len();
-                index.enclosing_type_params.extend_from_slice(trait_params);
-                index.enclosing_type_params.extend_from_slice(method_params);
+                index
+                    .enclosing_type_params
+                    .extend_from_slice(trait_parameters);
+                index
+                    .enclosing_type_params
+                    .extend_from_slice(method_parameters);
                 let end = index.enclosing_type_params.len();
                 for nested in body.nested_machines.handles() {
                     index.index_item(inputs, nested, None, start..end);
@@ -517,8 +521,8 @@ impl DeclarationIndex {
                 if typed.is_build_only_machine(item_slot) {
                     return;
                 }
-                let own_params = syntax.items.type_parameters(machine.type_parameters);
-                let generic_param_count = own_params.len();
+                let own_parameters = syntax.items.type_parameters(machine.type_parameters);
+                let generic_param_count = own_parameters.len();
                 if symbol_id != NONE_SENTINEL {
                     self.machines.push(MachineTemplateRecord {
                         symbol_id,
@@ -536,12 +540,12 @@ impl DeclarationIndex {
                 if !machine.nested_machines.is_empty() {
                     // Siblings share one immutable capture range, including
                     // the parent's captures. Descendants append past this range.
-                    let captures = if own_params.is_empty() {
+                    let captures = if own_parameters.is_empty() {
                         enclosing
                     } else {
                         let start = self.enclosing_type_params.len();
                         self.enclosing_type_params.extend_from_within(enclosing);
-                        self.enclosing_type_params.extend_from_slice(own_params);
+                        self.enclosing_type_params.extend_from_slice(own_parameters);
                         start..self.enclosing_type_params.len()
                     };
                     for nested_handle in machine.nested_machines.handles() {
@@ -560,8 +564,8 @@ impl DeclarationIndex {
                     .and_then(|&type_ref| dense_index.type_reference_slot(type_ref))
                     .and_then(|slot| typed.type_reference_type(slot))
                     .map_or(NONE_SENTINEL, |type_id| type_id.raw());
-                let conf_params = syntax.items.type_parameters(conformance.type_parameters);
-                let conformance_type_param_count = conf_params.len();
+                let conf_parameters = syntax.items.type_parameters(conformance.type_parameters);
+                let conformance_type_param_count = conf_parameters.len();
 
                 for (member_index, member) in syntax
                     .items
@@ -581,8 +585,8 @@ impl DeclarationIndex {
                             || synthesized_conformance_method_symbol(symbol_id, member_index),
                             |member| member.raw(),
                         );
-                    let method_params = syntax.items.type_parameters(machine.type_parameters);
-                    let method_param_count = method_params.len();
+                    let method_parameters = syntax.items.type_parameters(machine.type_parameters);
+                    let method_param_count = method_parameters.len();
                     self.machines.push(MachineTemplateRecord {
                         symbol_id: method_symbol_id,
                         declaration_index: item_slot,
@@ -599,8 +603,10 @@ impl DeclarationIndex {
                     });
                     if !machine.nested_machines.is_empty() {
                         let start = self.enclosing_type_params.len();
-                        self.enclosing_type_params.extend_from_slice(conf_params);
-                        self.enclosing_type_params.extend_from_slice(method_params);
+                        self.enclosing_type_params
+                            .extend_from_slice(conf_parameters);
+                        self.enclosing_type_params
+                            .extend_from_slice(method_parameters);
                         let end = self.enclosing_type_params.len();
                         for nested_handle in machine.nested_machines.handles() {
                             self.index_item(inputs, nested_handle, None, start..end);

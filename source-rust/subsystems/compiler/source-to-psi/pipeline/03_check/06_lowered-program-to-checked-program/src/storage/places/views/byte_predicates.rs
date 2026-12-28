@@ -1628,9 +1628,9 @@ impl<'a> Storage<'a> {
                         | Terminator::Crash { .. }
                         | Terminator::PrivilegeExit { .. } => Vec::new(),
                     };
-                    for args in arrivals {
+                    for arguments in arrivals {
                         saw_arrival = true;
-                        let Some(arg) = args.get(position) else {
+                        let Some(arg) = arguments.get(position) else {
                             visiting.pop();
                             return Ok(None);
                         };

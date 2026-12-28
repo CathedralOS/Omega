@@ -8,7 +8,7 @@ use product/product_imports.omg as imports;
 use product/queries/query_answers.omg as answers;
 use {checked_program_to_psi}/production/build_requests.omg as source;
 use {omega_interpreter}/record_requests.omg as calls;
-use {compiler_foundation}/language-core/build_ops.omg as ops;
+use {compiler_foundation}/language-core/build_ops.omg as build_operations;
 use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
 use {source_admission}/custody.omg;
 use {compiler_facade}/source/source_imports.omg as parsed;
@@ -56,7 +56,7 @@ public machine select_in_scope(
         |requests|::Selection::Refused -> Subject::Refused,
         |requests|::Selection::Selected { query,.. } -> {
             match {
-                query.operation != |ops|::BUILD_OP_PARAMETER_DESCRIPTION && query.operation != |ops|::BUILD_OP_FIELD_DESCRIPTION && query.operation != |ops|::BUILD_OP_CASE_DESCRIPTION ->
+                query.operation != |build_operations|::BUILD_OP_PARAMETER_DESCRIPTION && query.operation != |build_operations|::BUILD_OP_FIELD_DESCRIPTION && query.operation != |build_operations|::BUILD_OP_CASE_DESCRIPTION ->
                     Subject::Refused,
                 !build.has_package_identity || !member.has_package_identity || !|provenance|::package_key_is_valid(build.package_identity) || !|provenance|::package_key_eq(build.package_identity, member.package_identity) ->
                     Subject::Refused,
@@ -79,7 +79,7 @@ public machine select_in_scope(
                     match {
                         alias.length == 0 || symbol == 0 || symbol > product.symbol_count || slot >= product.symbol_parent.length -> Subject::Refused,
                         _ -> {
-                            let parameter: bool8 = query.operation == |ops|::BUILD_OP_PARAMETER_DESCRIPTION;
+                            let parameter: bool8 = query.operation == |build_operations|::BUILD_OP_PARAMETER_DESCRIPTION;
                             let parent: u32 = |symbols|::symbol_parent_get(product, slot);
                             let owner: u32 = match parameter {
                                 true -> trait_owner(product, parent),

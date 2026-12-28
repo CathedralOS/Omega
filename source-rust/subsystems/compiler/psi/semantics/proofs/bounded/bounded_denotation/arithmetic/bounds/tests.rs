@@ -46,7 +46,7 @@ fn quotient_and_remainder_dividend_bounds_derive_without_rule_axioms() {
     let divisor = ScalarTerm::value(divisor_id, ScalarType::Integer(i16_ty));
     let result = ScalarTerm::value(result_id, ScalarType::Integer(i16_ty));
     let lit = |v: i128| ScalarTerm::integer(i16_ty, IntegerValue::Signed(v)).unwrap();
-    let ctx = PropositionContext::from_value_types([
+    let context = PropositionContext::from_value_types([
         (dividend_id, ScalarType::Integer(i16_ty)),
         (divisor_id, ScalarType::Integer(i16_ty)),
         (result_id, ScalarType::Integer(i16_ty)),
@@ -71,7 +71,7 @@ fn quotient_and_remainder_dividend_bounds_derive_without_rule_axioms() {
     let g_le = Proposition::LessOrEqual(result.clone(), dividend.clone());
     let proof_le = affine_bound(&g_le, assumption_proof(p_le.clone(), 0), witness.clone());
     let d_le = denote_bounded_proof_evidence(
-        &ctx,
+        &context,
         &g_le,
         std::slice::from_ref(&p_le),
         std::slice::from_ref(&quot_def),
@@ -96,7 +96,7 @@ fn quotient_and_remainder_dividend_bounds_derive_without_rule_axioms() {
     let g_lt = Proposition::LessThan(result.clone(), dividend.clone());
     let proof_lt = affine_bound(&g_lt, assumption_proof(p_lt.clone(), 0), witness.clone());
     let d_lt = denote_bounded_proof_evidence(
-        &ctx,
+        &context,
         &g_lt,
         std::slice::from_ref(&p_lt),
         std::slice::from_ref(&quot_def),
@@ -112,7 +112,7 @@ fn quotient_and_remainder_dividend_bounds_derive_without_rule_axioms() {
     let bad_lt = affine_bound(&g_lt, assumption_proof(p_le.clone(), 0), witness.clone());
     assert!(
         denote_bounded_proof_evidence(
-            &ctx,
+            &context,
             &g_lt,
             std::slice::from_ref(&p_le),
             std::slice::from_ref(&quot_def),
@@ -150,7 +150,7 @@ fn quotient_and_remainder_dividend_bounds_derive_without_rule_axioms() {
         ]);
         let proof_rem = affine_bound(&goal, assumption_proof(p_rem.clone(), 0), witness.clone());
         let d_rem = denote_bounded_proof_evidence(
-            &ctx,
+            &context,
             &goal,
             std::slice::from_ref(&p_rem),
             std::slice::from_ref(&rem_def),
@@ -185,7 +185,7 @@ fn correlated_add_arbitrary_and_open_endpoints_derive_without_rule_axioms() {
     let cap = ScalarTerm::value(cap_id, ScalarType::Integer(u64_ty));
     let rem = ScalarTerm::value(rem_id, ScalarType::Integer(u64_ty));
     let ulit = |v: u128| ScalarTerm::integer(u64_ty, IntegerValue::Unsigned(v)).unwrap();
-    let ctx = PropositionContext::from_value_types([
+    let context = PropositionContext::from_value_types([
         (pos_id, ScalarType::Integer(u64_ty)),
         (start_id, ScalarType::Integer(u64_ty)),
         (cap_id, ScalarType::Integer(u64_ty)),
@@ -223,7 +223,7 @@ fn correlated_add_arbitrary_and_open_endpoints_derive_without_rule_axioms() {
         IntegerMathTerm::literal(IntegerValue::Unsigned(8184)),
     );
     let checked = verify_bounded_proof_evidence(
-        &ctx,
+        &context,
         &goal_8184,
         std::slice::from_ref(&prem_upper),
         std::slice::from_ref(&def_rem),
@@ -256,7 +256,7 @@ fn correlated_add_arbitrary_and_open_endpoints_derive_without_rule_axioms() {
         },
     );
     verify_bounded_proof_evidence(
-        &ctx,
+        &context,
         &goal_cap,
         std::slice::from_ref(&prem_upper),
         std::slice::from_ref(&def_cap_rem),
@@ -274,7 +274,7 @@ fn correlated_add_arbitrary_and_open_endpoints_derive_without_rule_axioms() {
     let eq_cap_8184 = Proposition::Equal(cap, ulit(8184));
     let axioms = vec![eq_cap_8184, def_cap_rem];
     verify_bounded_proof_evidence(
-        &ctx,
+        &context,
         &goal_8184,
         std::slice::from_ref(&prem_upper),
         &axioms,
@@ -294,7 +294,7 @@ fn correlated_add_arbitrary_and_open_endpoints_derive_without_rule_axioms() {
     );
     assert!(
         verify_bounded_proof_evidence(
-            &ctx,
+            &context,
             &bad_goal,
             std::slice::from_ref(&prem_upper),
             std::slice::from_ref(&def_rem),
@@ -509,7 +509,7 @@ fn direct_multiply_and_quotient_bounds_derive_without_rule_axioms() {
     let a = ScalarTerm::value(a_id, ScalarType::Integer(i32_ty));
     let b = ScalarTerm::value(b_id, ScalarType::Integer(i32_ty));
     let ilit = |v: i128| ScalarTerm::integer(i32_ty, IntegerValue::Signed(v)).unwrap();
-    let ctx = PropositionContext::from_value_types([
+    let context = PropositionContext::from_value_types([
         (a_id, ScalarType::Integer(i32_ty)),
         (b_id, ScalarType::Integer(i32_ty)),
     ])
@@ -561,14 +561,14 @@ fn direct_multiply_and_quotient_bounds_derive_without_rule_axioms() {
             ]
         };
         let prem = Proposition::Conjunction(parts);
-        let lit = IntegerMathTerm::big_literal(&BigInt::from_i64(expected));
+        let literal = IntegerMathTerm::big_literal(&BigInt::from_i64(expected));
         let goal = if lower {
-            Proposition::IntegerMathLessOrEqual(lit, mul_math.clone())
+            Proposition::IntegerMathLessOrEqual(literal, mul_math.clone())
         } else {
-            Proposition::IntegerMathLessOrEqual(mul_math.clone(), lit)
+            Proposition::IntegerMathLessOrEqual(mul_math.clone(), literal)
         };
         let d = verify_bounded_proof_evidence(
-            &ctx,
+            &context,
             &goal,
             std::slice::from_ref(&prem),
             &[],
@@ -640,7 +640,7 @@ fn direct_multiply_and_quotient_bounds_derive_without_rule_axioms() {
             Proposition::LessOrEqual(quot_target.clone(), ilit(expected))
         };
         let d = verify_bounded_proof_evidence(
-            &ctx,
+            &context,
             &goal,
             std::slice::from_ref(&prem),
             &[],
@@ -673,7 +673,7 @@ fn direct_multiply_and_quotient_bounds_derive_without_rule_axioms() {
     let bad_goal = Proposition::LessOrEqual(quot_target.clone(), ilit(5));
     assert!(
         verify_bounded_proof_evidence(
-            &ctx,
+            &context,
             &bad_goal,
             std::slice::from_ref(&bad_prem),
             &[],
@@ -1412,10 +1412,10 @@ fn chain_saturating_and_wrapping_bounds_derive_without_rule_axioms() {
             "{label}: expected 2 variables + {expected_carrier_bounds} carrier bound(s) in assumption closure (zero rule/numeral axioms), got {closure:?}",
         );
         for &decl_idx in &closure {
-            let decl = &checked.proof_evidence.signature[decl_idx as usize];
+            let declaration = &checked.proof_evidence.signature[decl_idx as usize];
             assert!(
                 !matches!(
-                    checked.arena.get(decl.ty),
+                    checked.arena.get(declaration.ty),
                     mathematical_kernel::Term::Pi { .. }
                 ),
                 "{label}: unexpected rule_instance Pi assumption at decl {decl_idx}"
@@ -1658,10 +1658,10 @@ fn shift_bounds_derive_without_rule_axioms() {
         .unwrap_or_else(|err| panic!("{label} failed: {err:?}"));
         let closure = proof_evidence_assumption_closure(&checked.arena, &checked.proof_evidence);
         for &decl_idx in &closure {
-            let decl = &checked.proof_evidence.signature[decl_idx as usize];
+            let declaration = &checked.proof_evidence.signature[decl_idx as usize];
             assert!(
                 !matches!(
-                    checked.arena.get(decl.ty),
+                    checked.arena.get(declaration.ty),
                     mathematical_kernel::Term::Pi { .. }
                 ),
                 "{label}: unexpected rule_instance Pi assumption at decl {decl_idx}"
@@ -1839,10 +1839,10 @@ fn wrapping_and_saturating_division_bounds_derive_without_rule_axioms() {
         .unwrap_or_else(|err| panic!("{label}: {err:?}"));
         let closure = proof_evidence_assumption_closure(&checked.arena, &checked.proof_evidence);
         for &decl_idx in &closure {
-            let decl = &checked.proof_evidence.signature[decl_idx as usize];
+            let declaration = &checked.proof_evidence.signature[decl_idx as usize];
             assert!(
                 !matches!(
-                    checked.arena.get(decl.ty),
+                    checked.arena.get(declaration.ty),
                     mathematical_kernel::Term::Pi { .. }
                 ),
                 "{label}: unexpected rule_instance Pi assumption at decl {decl_idx}"
@@ -1981,10 +1981,10 @@ fn wrapping_and_saturating_division_bounds_derive_without_rule_axioms() {
     for &decl_idx in
         &proof_evidence_assumption_closure(&checked_truth.arena, &checked_truth.proof_evidence)
     {
-        let decl = &checked_truth.proof_evidence.signature[decl_idx as usize];
+        let declaration = &checked_truth.proof_evidence.signature[decl_idx as usize];
         assert!(
             !matches!(
-                checked_truth.arena.get(decl.ty),
+                checked_truth.arena.get(declaration.ty),
                 mathematical_kernel::Term::Pi { .. }
             ),
             "i8 chain saturating div truth-rooted strict upper: unexpected Pi assumption"
@@ -2038,18 +2038,19 @@ fn wrapping_and_saturating_division_bounds_derive_without_rule_axioms() {
 #[test]
 fn direct_wrapping_wide_carriers_stay_within_default_budget() {
     use crate::{Budget, verify_bounded_proof_evidence};
-    for ty in [
+    for value_type in [
         IntegerType::new(IntegerSign::Signed, 16).unwrap(),
         IntegerType::new(IntegerSign::Signed, 32).unwrap(),
         IntegerType::new(IntegerSign::Signed, 64).unwrap(),
     ] {
         let term_for_value_id =
-            |n: u64| ScalarTerm::value(ValueId::new(n).unwrap(), ScalarType::Integer(ty));
-        let signed_literal = |n: i128| ScalarTerm::integer(ty, IntegerValue::Signed(n)).unwrap();
-        let context = value_context(ScalarType::Integer(ty), 2);
+            |n: u64| ScalarTerm::value(ValueId::new(n).unwrap(), ScalarType::Integer(value_type));
+        let signed_literal =
+            |n: i128| ScalarTerm::integer(value_type, IntegerValue::Signed(n)).unwrap();
+        let context = value_context(ScalarType::Integer(value_type), 2);
         let (left_operand, right_operand) = (term_for_value_id(1), term_for_value_id(2));
         let add = ScalarTerm::WrappingIntegerAdd {
-            scalar_type: ty,
+            scalar_type: value_type,
             left: Box::new(left_operand.clone()),
             right: Box::new(right_operand.clone()),
         };
@@ -2096,14 +2097,15 @@ fn direct_wrapping_wide_carriers_stay_within_default_budget() {
 #[test]
 fn wide_carrier_multiply_bounds_verify_with_naf_reduction() {
     use crate::{Budget, verify_bounded_proof_evidence};
-    let ty = IntegerType::new(IntegerSign::Signed, 64).unwrap();
-    let var = |n: u64| ScalarTerm::value(ValueId::new(n).unwrap(), ScalarType::Integer(ty));
-    let lit = |n: i128| ScalarTerm::integer(ty, IntegerValue::Signed(n)).unwrap();
-    let ctx = value_context(ScalarType::Integer(ty), 2);
+    let integer_type = IntegerType::new(IntegerSign::Signed, 64).unwrap();
+    let var =
+        |n: u64| ScalarTerm::value(ValueId::new(n).unwrap(), ScalarType::Integer(integer_type));
+    let lit = |n: i128| ScalarTerm::integer(integer_type, IntegerValue::Signed(n)).unwrap();
+    let context = value_context(ScalarType::Integer(integer_type), 2);
     let (x, y) = (var(1), var(2));
     let check = |target: ScalarTerm, prem: Proposition, goal: Proposition| {
         verify_bounded_proof_evidence(
-            &ctx,
+            &context,
             &goal,
             std::slice::from_ref(&prem),
             &[],
@@ -2119,7 +2121,7 @@ fn wide_carrier_multiply_bounds_verify_with_naf_reduction() {
     // Saturating i64::MIN..=i64::MAX * i64::MIN..=i64::MAX exercises
     // `(2^63 - 1) * (2^63 - 1)` through the NAF trailing-ones collapse.
     let sat_mul = ScalarTerm::SaturatingIntegerMultiply {
-        scalar_type: ty,
+        scalar_type: integer_type,
         left: Box::new(x.clone()),
         right: Box::new(y.clone()),
     };
@@ -2148,7 +2150,7 @@ fn wide_carrier_multiply_bounds_verify_with_naf_reduction() {
     // Wrapping multiply with a non-trivial run-of-ones bound fits in i64
     // when paired with a small constant factor; out-of-range wrapping is refused.
     let wrap_mul = ScalarTerm::WrappingIntegerMultiply {
-        scalar_type: ty,
+        scalar_type: integer_type,
         left: Box::new(x.clone()),
         right: Box::new(y.clone()),
     };

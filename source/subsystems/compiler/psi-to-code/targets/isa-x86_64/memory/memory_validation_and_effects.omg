@@ -8,8 +8,8 @@ operand footprint classification, byte verification, and return-home / alias-par
 Zero `terminates?`.
 */
 
-use encoding/selected_form_encoding.omg as sfe;
-use memory/memory_and_byte_loops.omg as mbl;
+use encoding/selected_form_encoding.omg;
+use memory/memory_and_byte_loops.omg;
 
 public data FrameSlotClass [copy] {
     case LocalSlot;
@@ -204,7 +204,7 @@ public machine classify_x86_64_frame_memory_request(
     };
     let slot_policy_ok: bool8 = frame_slot_policy_ok(is_address, is_store, is_activation_base, is_incoming, member_offset, displacement, alignment_bytes)
         && (!is_wide_vector || alignment_bytes == 1u16);
-    let disp_in_i32: bool8 = displacement >= -2147483648i64 && displacement <= 2147483647i64;
+    let displacement_in_i32: bool8 = displacement >= -2147483648i64 && displacement <= 2147483647i64;
     let width_ok: bool8 = match access {
         FrameAccessKind::ScalarLoadAccess -> scalar_width == 1u8 || scalar_width == 2u8 || scalar_width == 4u8 || scalar_width == 8u8,
         FrameAccessKind::ScalarStoreAccess -> scalar_width == 1u8 || scalar_width == 2u8 || scalar_width == 4u8 || scalar_width == 8u8,
@@ -220,7 +220,7 @@ public machine classify_x86_64_frame_memory_request(
     };
     let outcome: SelectedMemoryFootprint = match {
         !slot_policy_ok || !width_ok -> failed_footprint(MemoryValidationStatus::EncodedFormMismatch),
-        !disp_in_i32 -> failed_footprint(MemoryValidationStatus::DisplacementOutsideI32),
+        !displacement_in_i32 -> failed_footprint(MemoryValidationStatus::DisplacementOutsideI32),
         _ -> {
             match access {
                 FrameAccessKind::FrameAddressAccess ->
@@ -430,13 +430,21 @@ public machine encode_and_validate_ordinary_memory(
 ) -> SelectedMemoryFootprint
     ensures result.encoded_length <= output.length
 {
-    let disp_in_i32: bool8 = displacement >= -2147483648i64 && displacement <= 2147483647i64;
+    let displacement_in_i32: bool8 = displacement >= -2147483648i64 && displacement <= 2147483647i64;
     let outcome: SelectedMemoryFootprint = match {
         base_reg >= 16u8 || data_reg >= 16u8 -> failed_footprint(MemoryValidationStatus::EncodedFormMismatch),
-        operation_kind != |mbl|::MEM_ADDRESS_OFFSET && !disp_in_i32 -> failed_footprint(MemoryValidationStatus::DisplacementOutsideI32),
+        operation_kind != |memory_and_byte_loops|::MEM_ADDRESS_OFFSET && !displacement_in_i32 ->
+            failed_footprint(MemoryValidationStatus::DisplacementOutsideI32),
         (expected_byte_offset as i64) != displacement -> failed_footprint(MemoryValidationStatus::EncodedFormMismatch),
         _ -> {
-            let encoded: |sfe|::AppendResult = |mbl|::encode_ordinary_memory(operation_kind, width, base_reg, data_reg, expected_byte_offset, output);
+            let encoded: |selected_form_encoding|::AppendResult = |memory_and_byte_loops|::encode_ordinary_memory(
+                operation_kind,
+                width,
+                base_reg,
+                data_reg,
+                expected_byte_offset,
+                output
+            );
             match encoded.ok {
                 false -> failed_footprint(MemoryValidationStatus::EncodedFormMismatch),
                 true -> {
@@ -454,8 +462,8 @@ public machine encode_and_validate_ordinary_memory(
                     };
                     match verified_status {
                         MemoryValidationStatus::ValidatedOk -> {
-                            let is_store: bool8 = operation_kind == |mbl|::MEM_STORE;
-                            let is_addr: bool8 = operation_kind == |mbl|::MEM_ADDRESS_OFFSET;
+                            let is_store: bool8 = operation_kind == |memory_and_byte_loops|::MEM_STORE;
+                            let is_address: bool8 = operation_kind == |memory_and_byte_loops|::MEM_ADDRESS_OFFSET;
                             let read_mask: u8 = match is_store {
                                 true -> 3u8,
                                 false -> 1u8
@@ -467,12 +475,12 @@ public machine encode_and_validate_ordinary_memory(
                             let effect: MemoryEffectClass = match is_store {
                                 true -> MemoryEffectClass::EffectWritePointer,
                                 false ->
-                                    match is_addr {
+                                    match is_address {
                                         true -> MemoryEffectClass::EffectNone,
                                         false -> MemoryEffectClass::EffectReadPointer
                                     }
                             };
-                            let access_bytes: u16 = match is_store || is_addr {
+                            let access_bytes: u16 = match is_store || is_address {
                                 true -> 0u16,
                                 false -> width as u16
                             };
@@ -482,7 +490,7 @@ public machine encode_and_validate_ordinary_memory(
                                 read_operand_mask: read_mask,
                                 write_operand_mask: write_mask,
                                 writes_rflags: false,
-                                may_trap: !is_addr,
+                                may_trap: !is_address,
                                 effect_class: effect,
                                 pointer_operand: 0u8,
                                 index_operand: 0u8,
@@ -515,13 +523,13 @@ public machine encode_and_validate_indexed_memory(
 ) -> SelectedMemoryFootprint
     ensures result.encoded_length <= output.length
 {
-    let disp_in_i32: bool8 = displacement >= -2147483648i64 && displacement <= 2147483647i64;
+    let displacement_in_i32: bool8 = displacement >= -2147483648i64 && displacement <= 2147483647i64;
     let outcome: SelectedMemoryFootprint = match {
         base_reg >= 16u8 || index_reg >= 16u8 || data_reg >= 16u8 -> failed_footprint(MemoryValidationStatus::EncodedFormMismatch),
-        !disp_in_i32 -> failed_footprint(MemoryValidationStatus::DisplacementOutsideI32),
+        !displacement_in_i32 -> failed_footprint(MemoryValidationStatus::DisplacementOutsideI32),
         (expected_byte_offset as i64) != displacement -> failed_footprint(MemoryValidationStatus::EncodedFormMismatch),
         _ -> {
-            let encoded: |sfe|::AppendResult = |mbl|::encode_indexed_memory(
+            let encoded: |selected_form_encoding|::AppendResult = |memory_and_byte_loops|::encode_indexed_memory(
                 is_store,
                 signed,
                 width,
@@ -599,13 +607,21 @@ public machine encode_and_validate_packed_memory(
     ensures result.encoded_length <= output.length
 {
     let width_ok: bool8 = width == 3u8 || width == 5u8 || width == 6u8 || width == 7u8;
-    let disp_nonneg: bool8 = displacement >= 0i64 && displacement <= 2147483647i64;
-    let disp_fits: bool8 = disp_nonneg && width_ok && (displacement + ((width as i64) - 1i64)) <= 2147483647i64;
+    let displacement_nonneg: bool8 = displacement >= 0i64 && displacement <= 2147483647i64;
+    let displacement_fits: bool8 = displacement_nonneg && width_ok && (displacement + ((width as i64) - 1i64)) <= 2147483647i64;
     let outcome: SelectedMemoryFootprint = match {
         base_reg >= 16u8 || value_reg >= 16u8 || scratch_reg >= 16u8 -> failed_footprint(MemoryValidationStatus::EncodedFormMismatch),
-        !disp_fits || (expected_byte_offset as i64) != displacement -> failed_footprint(MemoryValidationStatus::EncodedFormMismatch),
+        !displacement_fits || (expected_byte_offset as i64) != displacement -> failed_footprint(MemoryValidationStatus::EncodedFormMismatch),
         _ -> {
-            let encoded: |sfe|::AppendResult = |mbl|::encode_packed_memory(is_load, width, base_reg, value_reg, scratch_reg, expected_byte_offset, output);
+            let encoded: |selected_form_encoding|::AppendResult = |memory_and_byte_loops|::encode_packed_memory(
+                is_load,
+                width,
+                base_reg,
+                value_reg,
+                scratch_reg,
+                expected_byte_offset,
+                output
+            );
             match encoded.ok {
                 false -> failed_footprint(MemoryValidationStatus::EncodedFormMismatch),
                 true -> {

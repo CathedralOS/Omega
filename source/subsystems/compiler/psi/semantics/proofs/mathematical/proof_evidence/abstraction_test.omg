@@ -1,6 +1,6 @@
 use proof_evidence/abstraction.omg;
 use proof_evidence/postorder.omg;
-use {psi_mathematical_term_arena}/reduction/terms_and_whnf.omg as tw;
+use {psi_mathematical_term_arena}/reduction/terms_and_whnf.omg as term_reduction;
 
 public trait AbstractionTests {
     machine run()
@@ -9,18 +9,19 @@ public trait AbstractionTests {
 
 public machine test_dependency_marks_belong_to_one_signature()
     satisfies AbstractionTests::run
-    crashes? Trap {
-    mutable terms: [|tw|::TermNode; 3];
-    terms[0] = |tw|::TermNode { tag: |tw|::TERM_TWO, .. };
-    terms[1] = |tw|::TermNode { tag: |tw|::TERM_CONSTANT, payload: 0, .. };
-    terms[2] = |tw|::TermNode { tag: |tw|::TERM_PAIR, c0: 1, c1: 1, .. };
-    mutable declarations: [|tw|::Declaration; 2];
-    declarations[0] = |tw|::Declaration { ty: 0, kind: |tw|::DeclarationKind::Ordinary, .. };
-    declarations[1] = |tw|::Declaration {
+    crashes? Trap
+{
+    mutable terms: [|term_reduction|::TermNode; 3];
+    terms[0] = |term_reduction|::TermNode { tag: |term_reduction|::TERM_TWO, .. };
+    terms[1] = |term_reduction|::TermNode { tag: |term_reduction|::TERM_CONSTANT, payload: 0, .. };
+    terms[2] = |term_reduction|::TermNode { tag: |term_reduction|::TERM_PAIR, c0: 1, c1: 1, .. };
+    mutable declarations: [|term_reduction|::Declaration; 2];
+    declarations[0] = |term_reduction|::Declaration { ty: 0, kind: |term_reduction|::DeclarationKind::Ordinary, .. };
+    declarations[1] = |term_reduction|::Declaration {
         ty: 0,
         has_body: true,
         body: 2,
-        kind: |tw|::DeclarationKind::Ordinary,
+        kind: |term_reduction|::DeclarationKind::Ordinary,
         ..
     };
     let selected: [u32; 1] = [0];
@@ -55,7 +56,7 @@ public machine test_dependency_marks_belong_to_one_signature()
         @mutable ordered[..],
         16
     );
-    terms[1] = |tw|::TermNode { tag: |tw|::TERM_FST, c0: 2, .. };
+    terms[1] = |term_reduction|::TermNode { tag: |term_reduction|::TERM_FST, c0: 2, .. };
     let cycle: |abstraction|::BindingPlanResult = |abstraction|::plan_abstraction_bindings(
         @terms[..],
         3,
@@ -68,7 +69,7 @@ public machine test_dependency_marks_belong_to_one_signature()
         @mutable ordered[..],
         16
     );
-    terms[1] = |tw|::TermNode { tag: |tw|::TERM_TWO_ONE, .. };
+    terms[1] = |term_reduction|::TermNode { tag: |term_reduction|::TERM_TWO_ONE, .. };
     let short: |abstraction|::BindingPlanResult = |abstraction|::plan_abstraction_bindings(
         @terms[..],
         3,

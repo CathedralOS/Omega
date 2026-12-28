@@ -396,19 +396,19 @@ public machine strip_carrier_qualified_identity(
             at_pos >= before_colon -> none,
             _ -> {
                 let clen_start: u64 = at_pos + 1u64;
-                let clen_len: u64 = before_colon - clen_start;
+                let clen_length: u64 = before_colon - clen_start;
                 match {
-                    !is_canonical_decimal(qualified, clen_start, clen_len, carrier_len) -> none,
+                    !is_canonical_decimal(qualified, clen_start, clen_length, carrier_len) -> none,
                     _ -> {
                         let first_colon: u64 = find_byte(qualified, 0u64, at_pos, 58u8);
                         match {
                             first_colon >= at_pos || first_colon > qualified.length -> none,
                             _ -> {
                                 let fam_start: u64 = first_colon + 1u64;
-                                let fam_len: u64 = at_pos - fam_start;
-                                match fam_len == 0u64 || !is_canonical_decimal(qualified, 0u64, first_colon, fam_len) {
+                                let fam_length: u64 = at_pos - fam_start;
+                                match fam_length == 0u64 || !is_canonical_decimal(qualified, 0u64, first_colon, fam_length) {
                                     true -> none,
-                                    _ -> FamilySlice { matched: true, start: fam_start, len: fam_len }
+                                    _ -> FamilySlice { matched: true, start: fam_start, len: fam_length }
                                 }
                             }
                         }

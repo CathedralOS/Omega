@@ -710,9 +710,9 @@ public machine validate_prepare_original_storage_responses(
     let outcome: u32 = match returned_count != requests.length {
         true -> RESIDENCE_ERR_MALFORMED,
         false -> {
-            let req_status: u32 = scan_responses(requests, 0u64);
-            match req_status != RESIDENCE_OK {
-                true -> req_status,
+            let request_status: u32 = scan_responses(requests, 0u64);
+            match request_status != RESIDENCE_OK {
+                true -> request_status,
                 false -> scan_staged_raw_cells(existing_raw_cells, staged_raw_cells, 0u64)
             }
         }
@@ -827,15 +827,15 @@ public machine validate_original_storage_roots_batch(
         let outcome: u32 = match index < limit {
             false -> RESIDENCE_OK,
             true -> {
-                let prev: StagedOriginalRootEntry = table[index];
-                match prev.has_owner && prev.owner_identity == candidate.owner_identity && prev.owner_path_hash == candidate.owner_path_hash {
+                let previous: StagedOriginalRootEntry = table[index];
+                match previous.has_owner && previous.owner_identity == candidate.owner_identity && previous.owner_path_hash == candidate.owner_path_hash {
                     false -> check_against_table(table, limit, candidate, index + 1u64),
                     true -> {
                         let status: u32 = validate_original_root_consistency(
                             true,
-                            prev.namespace_id,
-                            prev.allocation_id,
-                            prev.structural_type_id,
+                            previous.namespace_id,
+                            previous.allocation_id,
+                            previous.structural_type_id,
                             candidate.namespace_id,
                             candidate.allocation_id,
                             candidate.structural_type_id,
@@ -867,9 +867,9 @@ public machine validate_original_storage_roots_batch(
                 match !candidate.has_owner {
                     true -> scan_staged(existing_roots, staged_roots, index + 1u64),
                     false -> {
-                        let prev_status: u32 = check_against_table(existing_roots, existing_roots.length, candidate, 0u64);
-                        match prev_status != RESIDENCE_OK {
-                            true -> prev_status,
+                        let previous_status: u32 = check_against_table(existing_roots, existing_roots.length, candidate, 0u64);
+                        match previous_status != RESIDENCE_OK {
+                            true -> previous_status,
                             false -> {
                                 let batch_status: u32 = check_against_table(staged_roots, index, candidate, 0u64);
                                 match batch_status != RESIDENCE_OK {
@@ -931,12 +931,12 @@ public machine validate_original_loan_buffer_attachments(
         let outcome: bool8 = match index < requests.length {
             false -> true,
             true -> {
-                let req: LoanAttachmentRequest = requests[index];
-                match !req.argument_path_is_empty {
+                let request: LoanAttachmentRequest = requests[index];
+                match !request.argument_path_is_empty {
                     true -> preflight_requests(requests, buffer_argument_indices, index + 1u64, attached_count, capacity),
                     false -> {
-                        let buffer_idx: u64 = find_buffer(buffer_argument_indices, req.argument_index, 0u64);
-                        match buffer_idx == buffer_argument_indices.length || attached_count == capacity {
+                        let buffer_index: u64 = find_buffer(buffer_argument_indices, request.argument_index, 0u64);
+                        match buffer_index == buffer_argument_indices.length || attached_count == capacity {
                             true -> false,
                             false -> preflight_requests(requests, buffer_argument_indices, index + 1u64, attached_count + 1u64, capacity)
                         }
@@ -951,25 +951,25 @@ public machine validate_original_loan_buffer_attachments(
         requests: @[LoanAttachmentRequest],
         buffer_argument_indices: @[u64],
         index: u64,
-        out_attached_buffers: @mutable [u64],
+        output_attached_buffers: @mutable [u64],
         attached_count: u64
     ) -> LoanAttachmentResult
-        requires index <= requests.length && attached_count <= out_attached_buffers.length
+        requires index <= requests.length && attached_count <= output_attached_buffers.length
         terminates by requests.length - index
     {
         let outcome: LoanAttachmentResult = match index < requests.length {
             false -> LoanAttachmentResult { status: RESIDENCE_OK, attached_count: attached_count },
             true -> {
-                let req: LoanAttachmentRequest = requests[index];
-                match !req.argument_path_is_empty {
-                    true -> scan_requests(requests, buffer_argument_indices, index + 1u64, out_attached_buffers, attached_count),
+                let request: LoanAttachmentRequest = requests[index];
+                match !request.argument_path_is_empty {
+                    true -> scan_requests(requests, buffer_argument_indices, index + 1u64, output_attached_buffers, attached_count),
                     false -> {
-                        let buffer_idx: u64 = find_buffer(buffer_argument_indices, req.argument_index, 0u64);
-                        match buffer_idx == buffer_argument_indices.length || attached_count == out_attached_buffers.length {
+                        let buffer_index: u64 = find_buffer(buffer_argument_indices, request.argument_index, 0u64);
+                        match buffer_index == buffer_argument_indices.length || attached_count == output_attached_buffers.length {
                             true -> LoanAttachmentResult { status: RESIDENCE_ERR_MALFORMED, attached_count: 0u64 },
                             false -> {
-                                out_attached_buffers[attached_count] = buffer_idx;
-                                scan_requests(requests, buffer_argument_indices, index + 1u64, out_attached_buffers, attached_count + 1u64)
+                                output_attached_buffers[attached_count] = buffer_index;
+                                scan_requests(requests, buffer_argument_indices, index + 1u64, output_attached_buffers, attached_count + 1u64)
                             }
                         }
                     }

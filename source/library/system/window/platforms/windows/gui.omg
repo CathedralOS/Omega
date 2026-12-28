@@ -1,6 +1,6 @@
 use text/platforms/windows/utf8.omg;
 use text/terminated.omg;
-use window/platforms/windows/gui_host.omg as gui;
+use window/platforms/windows/gui_host.omg;
 use {omega}/language/core/authority/filesystem_authority.omg as authority;
 use {omega}/language/core/memory/unsafe.omg;
 use {omega}/language/core/authority/presentation_authority.omg as presentation;
@@ -18,8 +18,8 @@ use {omega}/language/core/authority/time_authority.omg as time;
 public const MONITOR_INFO_SIZE: u32 = 40;
 public data MonitorInfo {
     size: u32;
-    monitor: |gui|::WindowsRectangle;
-    work: |gui|::WindowsRectangle;
+    monitor: |gui_host|::WindowsRectangle;
+    work: |gui_host|::WindowsRectangle;
     flags: u32;
 }
 
@@ -91,7 +91,7 @@ public boundary trait WindowsGuiIo {
 
     machine get_window_rect(
         window: u64,
-        rect: @mutable |gui|::WindowsRectangle
+        rect: @mutable |gui_host|::WindowsRectangle
     ) -> i32
         reaches |presentation|::WindowManagement;
 
@@ -144,7 +144,7 @@ public boundary trait WindowsGuiIo {
         reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation + |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation + |time|::ClockObservation + |time|::ExecutionDelay + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemNamespaceMutation + |process|::StandardInput + |process|::StandardOutput + |process_exit|::ProcessExit;
 
     machine peek_message(
-        message: @mutable |gui|::WindowsMessage,
+        message: @mutable |gui_host|::WindowsMessage,
         window: u64,
         minimum: u32,
         maximum: u32,
@@ -153,12 +153,12 @@ public boundary trait WindowsGuiIo {
         reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation + |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation + |time|::ClockObservation + |time|::ExecutionDelay + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemNamespaceMutation + |process|::StandardInput + |process|::StandardOutput + |process_exit|::ProcessExit;
 
     machine translate_message(
-        message: @|gui|::WindowsMessage
+        message: @|gui_host|::WindowsMessage
     ) -> i32
         reaches |presentation|::WindowEventDispatch;
 
     machine dispatch_message(
-        message: @|gui|::WindowsMessage
+        message: @|gui_host|::WindowsMessage
     ) -> i64
         reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation + |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation + |time|::ClockObservation + |time|::ExecutionDelay + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemNamespaceMutation + |process|::StandardInput + |process|::StandardOutput + |process_exit|::ProcessExit;
 
@@ -168,7 +168,7 @@ public boundary trait WindowsGuiIo {
         reaches |presentation|::GlobalInputObservation;
 
     machine adjust_rectangle(
-        rectangle: @mutable |gui|::WindowsRectangle,
+        rectangle: @mutable |gui_host|::WindowsRectangle,
         style: u32,
         menu: i32,
         extended_style: u32
@@ -188,7 +188,7 @@ public boundary trait WindowsGuiIo {
 
     machine client_rectangle(
         window: u64,
-        rectangle: @mutable |gui|::WindowsRectangle
+        rectangle: @mutable |gui_host|::WindowsRectangle
     ) -> i32
         reaches |presentation|::WindowManagement;
 
@@ -278,7 +278,7 @@ machine frame_size(
     width: i32,
     height: i32
 ) -> FrameSize {
-    mutable rectangle: |gui|::WindowsRectangle = |gui|::WindowsRectangle { left: 0, top: 0, right: width, bottom: height };
+    mutable rectangle: |gui_host|::WindowsRectangle = |gui_host|::WindowsRectangle { left: 0, top: 0, right: width, bottom: height };
     let adjusted: i32 = WindowsGuiIo::adjust_rectangle(@mutable rectangle, style, 0, 0);
     let outer_width: i64 = (rectangle.right as i64) - (rectangle.left as i64);
     let outer_height: i64 = (rectangle.bottom as i64) - (rectangle.top as i64);
@@ -325,7 +325,7 @@ machine create_terminated_window(
 }
 
 // Complete explicit provider map over `WindowsGuiIo` bindings.
-NativeWindowsGui satisfies |gui|::WindowsGuiHost {
+NativeWindowsGui satisfies |gui_host|::WindowsGuiHost {
     machine window_create(
         class_name: @[u8],
         title: @[u8],
@@ -364,7 +364,7 @@ NativeWindowsGui satisfies |gui|::WindowsGuiHost {
     }
 
     machine pump_message(
-        message: @mutable |gui|::WindowsMessage
+        message: @mutable |gui_host|::WindowsMessage
     ) -> bool8
         reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation + |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation + |time|::ClockObservation + |time|::ExecutionDelay + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemNamespaceMutation + |process|::StandardInput + |process|::StandardOutput + |process_exit|::ProcessExit
     {
@@ -398,7 +398,7 @@ NativeWindowsGui satisfies |gui|::WindowsGuiHost {
 
     machine client_rectangle(
         window: u64,
-        rectangle: @mutable |gui|::WindowsRectangle
+        rectangle: @mutable |gui_host|::WindowsRectangle
     ) -> i32
         reaches |presentation|::WindowManagement
     {

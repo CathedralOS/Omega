@@ -484,9 +484,9 @@ mod tests {
 
     #[test]
     fn leaf_and_mutual_recursion_csr_fixpoint_and_in_work_set() {
-        let a = ValueId::FIRST;
-        let b = ValueId::new(2).unwrap();
-        let c = ValueId::new(3).unwrap();
+        let first_value_id = ValueId::FIRST;
+        let second_value_id = ValueId::new(2).unwrap();
+        let third_value_id = ValueId::new(3).unwrap();
         let ret = ValueId::new(4).unwrap();
         let at = (semantic_vocabulary::BlockId::new(1).unwrap(), 0);
 
@@ -495,18 +495,18 @@ mod tests {
         let mut sources = ReturnSources::default();
         let leaf_call = AddressCall {
             callee: m_leaf,
-            scalars: vec![a, b],
+            scalars: vec![first_value_id, second_value_id],
             storage: Vec::new(),
             at,
         };
         let leaf_actuals = sources.actuals(&leaf_call, &mut |id| {
             assert_eq!(id, m_leaf);
             Some(AddressReturnBody::new(
-                vec![a, b],
+                vec![first_value_id, second_value_id],
                 vec![ret],
                 |value| {
                     if value == ret {
-                        AddressDefinition::Forward(b)
+                        AddressDefinition::Forward(second_value_id)
                     } else {
                         AddressDefinition::Parameter
                     }
@@ -514,14 +514,14 @@ mod tests {
                 |_, _| ReturnedStorage::Opaque,
             ))
         });
-        assert_eq!(leaf_actuals.values, [b]);
+        assert_eq!(leaf_actuals.values, [second_value_id]);
         assert!(leaf_actuals.exact);
 
         // 2. 3-body mutual recursion cycle (m1 -> m2 -> m3 -> m1) permuting 3 formals
         // exercises zero-scratch CSR scatter and inline u128 `InWorkSet`.
-        let m1 = MachineId::new(30).unwrap();
-        let m2 = MachineId::new(20).unwrap();
-        let m3 = MachineId::new(15).unwrap();
+        let first_machine = MachineId::new(30).unwrap();
+        let second_machine = MachineId::new(20).unwrap();
+        let third_machine = MachineId::new(15).unwrap();
         let mut mutual = ReturnSources::default();
         let call_of = |callee, scalars| AddressCall {
             callee,
@@ -529,34 +529,46 @@ mod tests {
             storage: Vec::new(),
             at,
         };
-        let reached = mutual.actuals(&call_of(m1, vec![a, b, c]), &mut |id| {
-            let (base, next) = if id == m1 {
-                (a, m2)
-            } else if id == m2 {
-                (b, m3)
-            } else if id == m3 {
-                (c, m1)
-            } else {
-                return None;
-            };
-            let call_val = ValueId::new(5).unwrap();
-            Some(AddressReturnBody::new(
-                vec![a, b, c],
-                vec![ret],
-                move |value| {
-                    if value == ret {
-                        AddressDefinition::Incoming(vec![Some(base), Some(call_val)])
-                    } else if value == call_val {
-                        // Rotate arguments `(b, c, a)` around the 3-cycle.
-                        AddressDefinition::Call(call_of(next, vec![b, c, a]))
-                    } else {
-                        AddressDefinition::Parameter
-                    }
-                },
-                |_, _| ReturnedStorage::Opaque,
-            ))
-        });
-        assert_eq!(reached.values, [a, b, c]);
+        let reached = mutual.actuals(
+            &call_of(
+                first_machine,
+                vec![first_value_id, second_value_id, third_value_id],
+            ),
+            &mut |id| {
+                let (base, next) = if id == first_machine {
+                    (first_value_id, second_machine)
+                } else if id == second_machine {
+                    (second_value_id, third_machine)
+                } else if id == third_machine {
+                    (third_value_id, first_machine)
+                } else {
+                    return None;
+                };
+                let call_val = ValueId::new(5).unwrap();
+                Some(AddressReturnBody::new(
+                    vec![first_value_id, second_value_id, third_value_id],
+                    vec![ret],
+                    move |value| {
+                        if value == ret {
+                            AddressDefinition::Incoming(vec![Some(base), Some(call_val)])
+                        } else if value == call_val {
+                            // Rotate arguments `(b, c, a)` around the 3-cycle.
+                            AddressDefinition::Call(call_of(
+                                next,
+                                vec![second_value_id, third_value_id, first_value_id],
+                            ))
+                        } else {
+                            AddressDefinition::Parameter
+                        }
+                    },
+                    |_, _| ReturnedStorage::Opaque,
+                ))
+            },
+        );
+        assert_eq!(
+            reached.values,
+            [first_value_id, second_value_id, third_value_id]
+        );
         assert!(!reached.exact);
 
         // 3. Direct unit coverage of `InWorkSet` inline (<= 128) and heap (> 128) modes.

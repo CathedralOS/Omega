@@ -92,11 +92,11 @@ fn value_index(id: ValueId) -> usize {
 /// borrows, stores, and block-parameter forwarding inside `machine`.
 fn canonical_place_roots(machine: &TerminalMachine) -> Vec<PlaceId> {
     let mut max_place = 0usize;
-    for decl in &machine.structural_parameters {
-        max_place = max_place.max(place_index(decl.place));
+    for declaration in &machine.structural_parameters {
+        max_place = max_place.max(place_index(declaration.place));
     }
-    for decl in &machine.structural_places {
-        max_place = max_place.max(place_index(decl.id));
+    for declaration in &machine.structural_places {
+        max_place = max_place.max(place_index(declaration.id));
     }
     for block in &machine.blocks {
         for param in &block.structural_parameters {
@@ -177,17 +177,18 @@ fn canonical_place_roots(machine: &TerminalMachine) -> Vec<PlaceId> {
                 }
             }
             // Forward structural block arguments along successor edges.
-            for (target, structural_args) in successor_structural_arguments(&block.terminator) {
+            for (target, structural_arguments) in successor_structural_arguments(&block.terminator)
+            {
                 let Some(target_block) = block_of(machine, target) else {
                     continue;
                 };
-                for (param, arg) in target_block
+                for (param, argument) in target_block
                     .structural_parameters
                     .iter()
-                    .zip(structural_args)
+                    .zip(structural_arguments)
                 {
-                    if is_whole_or_referent(&arg.path) {
-                        changed |= union(&mut parent, param.place, arg.place);
+                    if is_whole_or_referent(&argument.path) {
+                        changed |= union(&mut parent, param.place, argument.place);
                     }
                 }
             }
@@ -272,17 +273,17 @@ fn atomic_observed_words(
     machine: &TerminalMachine,
     place_roots: &[PlaceId],
 ) -> Vec<Option<PlaceId>> {
-    let mut max_val = 0usize;
+    let mut maximum_value = 0usize;
     for param in &machine.parameters {
-        max_val = max_val.max(value_index(param.id));
+        maximum_value = maximum_value.max(value_index(param.id));
     }
     for block in &machine.blocks {
         for param in &block.parameters {
-            max_val = max_val.max(value_index(param.id));
+            maximum_value = maximum_value.max(value_index(param.id));
         }
         for operation in &block.operations {
             if let Some(scalar_result) = operation.result.as_scalar() {
-                max_val = max_val.max(value_index(scalar_result.id));
+                maximum_value = maximum_value.max(value_index(scalar_result.id));
             }
         }
     }
@@ -292,7 +293,7 @@ fn atomic_observed_words(
             .copied()
             .unwrap_or(place)
     };
-    let mut observed: Vec<Option<PlaceId>> = vec![None; max_val + 1];
+    let mut observed: Vec<Option<PlaceId>> = vec![None; maximum_value + 1];
     for block in &machine.blocks {
         for operation in &block.operations {
             if let OperationKind::AtomicAccess {
@@ -318,14 +319,14 @@ fn atomic_observed_words(
     while changed {
         changed = false;
         for block in &machine.blocks {
-            for (target, args) in successor_scalar_arguments(&block.terminator) {
+            for (target, arguments) in successor_scalar_arguments(&block.terminator) {
                 let Some(target_block) = block_of(machine, target) else {
                     continue;
                 };
-                for (param, &arg) in target_block.parameters.iter().zip(args) {
-                    let arg_word = observed.get(value_index(arg)).copied().flatten();
+                for (param, &arg) in target_block.parameters.iter().zip(arguments) {
+                    let argument_word = observed.get(value_index(arg)).copied().flatten();
                     let p_idx = value_index(param.id);
-                    if let Some(word) = arg_word
+                    if let Some(word) = argument_word
                         && p_idx < observed.len()
                         && observed[p_idx].is_none()
                     {
@@ -428,12 +429,12 @@ fn verified_parked_wait_word(
             && block_calls_progress
             && is_atomic_parking_boundary(module, *boundary, "wait")
         {
-            let word_arg = structural_arguments.first()?;
-            if !is_whole_or_referent_path(&word_arg.path) {
+            let word_argument = structural_arguments.first()?;
+            if !is_whole_or_referent_path(&word_argument.path) {
                 continue;
             }
             let expected_val = *arguments.first()?;
-            let word_root = canonical(word_arg.place);
+            let word_root = canonical(word_argument.place);
             if observed_words
                 .get(value_index(expected_val))
                 .copied()
@@ -446,12 +447,12 @@ fn verified_parked_wait_word(
             if !verify_core_park_helper(module, call.callee) {
                 continue;
             }
-            let word_arg = call.structural_arguments.first()?;
-            if !is_whole_or_referent_path(&word_arg.path) {
+            let word_argument = call.structural_arguments.first()?;
+            if !is_whole_or_referent_path(&word_argument.path) {
                 continue;
             }
             let expected_val = *call.arguments.first()?;
-            let word_root = canonical(word_arg.place);
+            let word_root = canonical(word_argument.place);
             if observed_words
                 .get(value_index(expected_val))
                 .copied()
@@ -919,15 +920,15 @@ mod tests {
         let mut module = TerminalModule::declarations();
         module.identities = identities.build();
 
-        let atomic_ty = id::<StructuralTypeId>(1);
-        let outcome_ty = id::<StructuralTypeId>(2);
+        let atomic_type = id::<StructuralTypeId>(1);
+        let outcome_type = id::<StructuralTypeId>(2);
         module
             .types
             .structural_types
             .push(StructuralTypeDeclaration {
                 declaration_identity: atomic_ty_ident,
                 quotient_carrier: None,
-                id: atomic_ty,
+                id: atomic_type,
                 identity: atomic_ty_ident,
                 owns_linear_claim: false,
                 multiplicity: StructuralMultiplicity::Unrestricted,
@@ -948,7 +949,7 @@ mod tests {
             .push(StructuralTypeDeclaration {
                 declaration_identity: outcome_ty_ident,
                 quotient_carrier: None,
-                id: outcome_ty,
+                id: outcome_type,
                 identity: outcome_ty_ident,
                 owns_linear_claim: false,
                 multiplicity: StructuralMultiplicity::Unrestricted,
@@ -1059,7 +1060,7 @@ mod tests {
             .push(StructuralParameterDeclaration {
                 place: word_place,
                 position: 0,
-                structural_type: atomic_ty,
+                structural_type: atomic_type,
                 multiplicity: StructuralMultiplicity::Unrestricted,
                 access: StructuralAccess::SharedBorrow,
                 qualifications: Vec::new(),
@@ -1067,7 +1068,7 @@ mod tests {
                 additional_input_qualifications: Vec::new(),
             });
 
-        let mut ops = vec![Operation::unsuspended(
+        let mut operations = vec![Operation::unsuspended(
             id::<OperationId>(1),
             OperationResult::Scalar(ValueDeclaration {
                 id: id::<ValueId>(1),
@@ -1084,7 +1085,7 @@ mod tests {
             },
         )];
         if include_progress {
-            ops.push(Operation::unsuspended(
+            operations.push(Operation::unsuspended(
                 id::<OperationId>(2),
                 OperationResult::Unit,
                 OperationKind::BoundaryCall {
@@ -1096,7 +1097,7 @@ mod tests {
                 },
             ));
         }
-        ops.push(Operation::unsuspended(
+        operations.push(Operation::unsuspended(
             id::<OperationId>(3),
             OperationResult::Unit,
             OperationKind::BoundaryCall {
@@ -1133,7 +1134,7 @@ mod tests {
                 erased_scalar_formals: Vec::new(),
                 erased_proof_formals: Vec::new(),
                 structural_parameters: Default::default(),
-                operations: ops.into(),
+                operations: operations.into(),
                 terminator: Terminator::Jump {
                     edge: id::<EdgeId>(1),
                     target: id::<BlockId>(1),
@@ -1194,14 +1195,14 @@ mod tests {
     fn cas_contention_admits_mismatched_arm_and_rejects_exchanged_arm() {
         let (mut module, word_place) = sync_module_fixture(true, true);
         let outcome_place = id::<PlaceId>(2);
-        let outcome_ty = id::<StructuralTypeId>(2);
+        let outcome_type = id::<StructuralTypeId>(2);
         module.machines[0]
             .structural_places
             .push(StructuralPlaceDeclaration {
                 id: outcome_place,
                 kind: StructuralPlaceKind::OperationResult {
                     producer: id::<OperationId>(4),
-                    structural_type: outcome_ty,
+                    structural_type: outcome_type,
                 },
             });
         // Replace park ops with CompareExchange + StructuralCase(Mismatched -> self, Exchanged -> block 2).
@@ -1212,7 +1213,7 @@ mod tests {
                 id::<OperationId>(4),
                 OperationResult::Structural(std::sync::Arc::new(StructuralOperationResult {
                     place: outcome_place,
-                    structural_type: outcome_ty,
+                    structural_type: outcome_type,
                     multiplicity: StructuralMultiplicity::Unrestricted,
                     qualifications: Vec::new(),
                     projected_qualifications: Vec::new(),
@@ -1277,7 +1278,7 @@ mod tests {
     #[test]
     fn scalar_cas_diamond_admits_when_false_mismatched_and_rejects_swapped_arms() {
         let (mut module, word_place) = sync_module_fixture(true, true);
-        let outcome_ty = id::<StructuralTypeId>(2);
+        let outcome_type = id::<StructuralTypeId>(2);
         let yes_place = id::<PlaceId>(2);
         let no_place = id::<PlaceId>(3);
         let join_place = id::<PlaceId>(4);
@@ -1287,14 +1288,14 @@ mod tests {
                 id: yes_place,
                 kind: StructuralPlaceKind::OperationResult {
                     producer: id::<OperationId>(6),
-                    structural_type: outcome_ty,
+                    structural_type: outcome_type,
                 },
             },
             StructuralPlaceDeclaration {
                 id: no_place,
                 kind: StructuralPlaceKind::OperationResult {
                     producer: id::<OperationId>(7),
-                    structural_type: outcome_ty,
+                    structural_type: outcome_type,
                 },
             },
             StructuralPlaceDeclaration {
@@ -1355,7 +1356,7 @@ mod tests {
         let plain_res = |place: PlaceId| {
             OperationResult::Structural(std::sync::Arc::new(StructuralOperationResult {
                 place,
-                structural_type: outcome_ty,
+                structural_type: outcome_type,
                 multiplicity: StructuralMultiplicity::Unrestricted,
                 qualifications: Vec::new(),
                 projected_qualifications: Vec::new(),
@@ -1433,7 +1434,7 @@ mod tests {
             structural_parameters: vec![StructuralParameterDeclaration {
                 place: join_place,
                 position: 0,
-                structural_type: outcome_ty,
+                structural_type: outcome_type,
                 multiplicity: StructuralMultiplicity::Unrestricted,
                 access: StructuralAccess::Owned,
                 qualifications: Vec::new(),

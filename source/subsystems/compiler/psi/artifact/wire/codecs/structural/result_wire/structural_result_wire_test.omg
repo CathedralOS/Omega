@@ -1,4 +1,4 @@
-use structural_result_wire.omg as srw;
+use structural_result_wire.omg;
 
 public trait StructuralResultWireTests {
     machine run()
@@ -25,12 +25,13 @@ public machine test_projected_operation_result()
     // Rust floor, machine 2, operation 2. Its affine result projects domain 1
     // through case 60 and two fields with identity index 174.
     let bytes: @[u8] = "\x04\0\0\0\0\0\0\0\x2c\0\0\0\0\0\0\0\x02\0\0\0\0\x01\0\0\0\x03\0\0\0\x07\x3c\0\0\0\0\0\0\0\x01\xae\0\0\0\x01\xae\0\0\0\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0";
-    let row: |srw|::DecodeOperationResult = |srw|::decode_operation_result(bytes, 0);
-    assert_true(row.code == |srw|::OK && row.offset == 68 && row.prefix.slot_id == 4 && row.prefix.multiplicity == |srw|::TAG_MULTIPLICITY_AFFINE);
+    let row: |structural_result_wire|::DecodeOperationResult = |structural_result_wire|::decode_operation_result(bytes, 0);
+    assert_true(row.code == |structural_result_wire|::OK && row.offset == 68 && row.prefix.slot_id == 4 && row.prefix.multiplicity == |structural_result_wire|::TAG_MULTIPLICITY_AFFINE);
     assert_true(row.projected_qualifications.count == 1 && row.projected_qualifications.start == 21 && row.projected_qualifications.end == 56);
     assert_true(row.claims.count == 0 && row.claims.end == bytes.length);
-    let header: |srw|::DecodeOperationResultPrefix = |srw|::decode_operation_result_prefix(bytes, 0);
-    assert_true(header.code == |srw|::OK && header.offset == 17 && header.value.slot_id == 4 && header.value.structural_type == 44 && header.value.multiplicity == |srw|::TAG_MULTIPLICITY_AFFINE);
+    let header: |structural_result_wire|::DecodeOperationResultPrefix = |structural_result_wire|::decode_operation_result_prefix(bytes, 0);
+    assert_true(header.code == |structural_result_wire|::OK && header.offset == 17 && header.value.slot_id == 4 && header.value.structural_type == 44
+        && header.value.multiplicity == |structural_result_wire|::TAG_MULTIPLICITY_AFFINE);
 }
 
 public machine test_all_result_lists()
@@ -43,30 +44,30 @@ public machine test_all_result_lists()
     mutable bytes: [u8; 101];
     bytes[0] = 255;
     bytes[100] = 255;
-    let prefix: |srw|::OperationResultPrefix = |srw|::OperationResultPrefix {
+    let prefix: |structural_result_wire|::OperationResultPrefix = |structural_result_wire|::OperationResultPrefix {
         slot_id: 3,
         structural_type: 9,
-        multiplicity: |srw|::TAG_MULTIPLICITY_LINEAR
+        multiplicity: |structural_result_wire|::TAG_MULTIPLICITY_LINEAR
     };
-    assert_true(|srw|::encode_operation_result_prefix(@mutable bytes[..], 1, prefix).offset == 18);
-    _ = |srw|::write_u32_le(@mutable bytes[..], 18, 1);
-    _ = |srw|::write_u64_le(@mutable bytes[..], 22, 2);
-    _ = |srw|::write_u32_le(@mutable bytes[..], 30, 1);
-    _ = |srw|::write_u32_le(@mutable bytes[..], 34, 1);
+    assert_true(|structural_result_wire|::encode_operation_result_prefix(@mutable bytes[..], 1, prefix).offset == 18);
+    _ = |structural_result_wire|::write_u32_le(@mutable bytes[..], 18, 1);
+    _ = |structural_result_wire|::write_u64_le(@mutable bytes[..], 22, 2);
+    _ = |structural_result_wire|::write_u32_le(@mutable bytes[..], 30, 1);
+    _ = |structural_result_wire|::write_u32_le(@mutable bytes[..], 34, 1);
     bytes[38] = 10;
-    _ = |srw|::write_u64_le(@mutable bytes[..], 39, 3);
-    _ = |srw|::write_u32_le(@mutable bytes[..], 47, 1);
-    _ = |srw|::write_u32_le(@mutable bytes[..], 51, 0);
-    _ = |srw|::write_u64_le(@mutable bytes[..], 55, 4);
-    _ = |srw|::write_u32_le(@mutable bytes[..], 63, 1);
-    let route: |srw|::Establishment = |srw|::Establishment { domain: 5, route: 4294967295u32 };
-    assert_true(|srw|::encode_establishment(@mutable bytes[..], 67, route).offset == 83);
-    _ = |srw|::write_u32_le(@mutable bytes[..], 83, 1);
-    _ = |srw|::write_u64_le(@mutable bytes[..], 87, 6);
-    _ = |srw|::write_u32_le(@mutable bytes[..], 95, 1);
+    _ = |structural_result_wire|::write_u64_le(@mutable bytes[..], 39, 3);
+    _ = |structural_result_wire|::write_u32_le(@mutable bytes[..], 47, 1);
+    _ = |structural_result_wire|::write_u32_le(@mutable bytes[..], 51, 0);
+    _ = |structural_result_wire|::write_u64_le(@mutable bytes[..], 55, 4);
+    _ = |structural_result_wire|::write_u32_le(@mutable bytes[..], 63, 1);
+    let route: |structural_result_wire|::Establishment = |structural_result_wire|::Establishment { domain: 5, route: 4294967295u32 };
+    assert_true(|structural_result_wire|::encode_establishment(@mutable bytes[..], 67, route).offset == 83);
+    _ = |structural_result_wire|::write_u32_le(@mutable bytes[..], 83, 1);
+    _ = |structural_result_wire|::write_u64_le(@mutable bytes[..], 87, 6);
+    _ = |structural_result_wire|::write_u32_le(@mutable bytes[..], 95, 1);
     bytes[99] = 3;
-    let result: |srw|::DecodeOperationResult = |srw|::decode_operation_result(@bytes[..], 1);
-    assert_true(result.code == |srw|::OK && result.offset == 100 && result.prefix.multiplicity == |srw|::TAG_MULTIPLICITY_LINEAR);
+    let result: |structural_result_wire|::DecodeOperationResult = |structural_result_wire|::decode_operation_result(@bytes[..], 1);
+    assert_true(result.code == |structural_result_wire|::OK && result.offset == 100 && result.prefix.multiplicity == |structural_result_wire|::TAG_MULTIPLICITY_LINEAR);
     assert_true(result.qualifications.count == 1 && result.qualifications.start == 18 && result.qualifications.end == 30);
     assert_true(result.projected_qualifications.count == 1 && result.projected_qualifications.start == 30 && result.projected_qualifications.end == 47);
     assert_true(result.additional_input_qualifications.count == 1 && result.additional_input_qualifications.start == 47 && result.additional_input_qualifications.end == 63);
@@ -76,27 +77,27 @@ public machine test_all_result_lists()
 
     // AllElements is legal for a qualification, but cannot name a claim.
     bytes[99] = 10;
-    reject(@bytes[..], |srw|::ERR_INVALID_PATH);
+    reject(@bytes[..], |structural_result_wire|::ERR_INVALID_PATH);
     bytes[99] = 3;
     bytes[87] = 0;
-    reject(@bytes[..], |srw|::ERR_ZERO_IDENTITY);
+    reject(@bytes[..], |structural_result_wire|::ERR_ZERO_IDENTITY);
     bytes[87] = 6;
     bytes[79] = 1;
-    reject(@bytes[..], |srw|::ERR_ROUTE_INDEX_OUT_OF_RANGE);
+    reject(@bytes[..], |structural_result_wire|::ERR_ROUTE_INDEX_OUT_OF_RANGE);
     bytes[79] = 0;
     bytes[55] = 0;
-    reject(@bytes[..], |srw|::ERR_ZERO_IDENTITY);
+    reject(@bytes[..], |structural_result_wire|::ERR_ZERO_IDENTITY);
     bytes[55] = 4;
     bytes[38] = 5;
-    reject(@bytes[..], |srw|::ERR_INVALID_PATH);
+    reject(@bytes[..], |structural_result_wire|::ERR_INVALID_PATH);
     bytes[38] = 10;
     bytes[34] = 17;
-    reject(@bytes[..], |srw|::ERR_COLLECTION_TOO_LONG);
+    reject(@bytes[..], |structural_result_wire|::ERR_COLLECTION_TOO_LONG);
     bytes[34] = 1;
     bytes[22] = 0;
-    reject(@bytes[..], |srw|::ERR_ZERO_IDENTITY);
+    reject(@bytes[..], |structural_result_wire|::ERR_ZERO_IDENTITY);
     bytes[21] = 255;
-    reject(@bytes[..], |srw|::ERR_UNEXPECTED_END);
+    reject(@bytes[..], |structural_result_wire|::ERR_UNEXPECTED_END);
 
     machine reject(
         input: @[u8],
@@ -104,7 +105,7 @@ public machine test_all_result_lists()
     )
         crashes? Trap
     {
-        let row: |srw|::DecodeOperationResult = |srw|::decode_operation_result(input, 1);
+        let row: |structural_result_wire|::DecodeOperationResult = |structural_result_wire|::decode_operation_result(input, 1);
         assert_true(row.code == expected && row.offset == 1 && row.prefix.slot_id == 0);
         assert_true(row.qualifications.end == 0 && row.projected_qualifications.end == 0 && row.additional_input_qualifications.end == 0 && row.qualification_establishments.end == 0
             && row.claims.end == 0);
@@ -120,8 +121,8 @@ public machine test_all_result_lists()
         let outcome: bool8 = match length == 0 {
             true -> true,
             false -> {
-                let row: |srw|::DecodeOperationResult = |srw|::decode_operation_result(@input[..length - 1], 1);
-                match row.code == |srw|::ERR_UNEXPECTED_END && row.offset == 1 {
+                let row: |structural_result_wire|::DecodeOperationResult = |structural_result_wire|::decode_operation_result(@input[..length - 1], 1);
+                match row.code == |structural_result_wire|::ERR_UNEXPECTED_END && row.offset == 1 {
                     false -> false,
                     true -> reject_prefixes(input, length - 1)
                 }
@@ -138,29 +139,38 @@ public machine test_route_index_establishment_and_prefixes()
     mutable buffer: [u8; 96];
 
     // RouteIndex u32 round-trip and > u32::MAX rejection.
-    let w_est: |srw|::WireCursor = |srw|::encode_establishment(@mutable buffer[..], 0u64, |srw|::Establishment { domain: 11u64, route: 7u32 });
-    assert_true(w_est.code == |srw|::OK && w_est.offset == 16u64);
-    let d_est: |srw|::DecodeEstablishment = |srw|::decode_establishment(@buffer[..], 0u64);
-    assert_true(d_est.code == |srw|::OK && d_est.offset == 16u64 && d_est.value.domain == 11u64 && d_est.value.route == 7u32);
+    let w_est: |structural_result_wire|::WireCursor = |structural_result_wire|::encode_establishment(
+        @mutable buffer[..],
+        0u64,
+        |structural_result_wire|::Establishment { domain: 11u64, route: 7u32 }
+    );
+    assert_true(w_est.code == |structural_result_wire|::OK && w_est.offset == 16u64);
+    let d_est: |structural_result_wire|::DecodeEstablishment = |structural_result_wire|::decode_establishment(@buffer[..], 0u64);
+    assert_true(d_est.code == |structural_result_wire|::OK && d_est.offset == 16u64 && d_est.value.domain == 11u64 && d_est.value.route == 7u32);
 
     // Out-of-range u64 route index rejects with ERR_ROUTE_INDEX_OUT_OF_RANGE.
-    _ = |srw|::write_u64_le(@mutable buffer[..], 16u64, 4294967296u64);
-    let d_oor: |srw|::ReadU32 = |srw|::decode_route_index(@buffer[..], 16u64);
-    assert_true(d_oor.code == |srw|::ERR_ROUTE_INDEX_OUT_OF_RANGE);
+    _ = |structural_result_wire|::write_u64_le(@mutable buffer[..], 16u64, 4294967296u64);
+    let d_oor: |structural_result_wire|::ReadU32 = |structural_result_wire|::decode_route_index(@buffer[..], 16u64);
+    assert_true(d_oor.code == |structural_result_wire|::ERR_ROUTE_INDEX_OUT_OF_RANGE);
 
     // OperationResultPrefix round-trip and invalid multiplicity check.
-    let pref: |srw|::OperationResultPrefix = |srw|::OperationResultPrefix {
+    let pref: |structural_result_wire|::OperationResultPrefix = |structural_result_wire|::OperationResultPrefix {
         slot_id: 3u64,
         structural_type: 9u64,
-        multiplicity: |srw|::TAG_MULTIPLICITY_LINEAR
+        multiplicity: |structural_result_wire|::TAG_MULTIPLICITY_LINEAR
     };
-    let w_p: |srw|::WireCursor = |srw|::encode_operation_result_prefix(@mutable buffer[..], 24u64, pref);
-    assert_true(w_p.code == |srw|::OK && w_p.offset == 41u64);
-    let d_p: |srw|::DecodeOperationResultPrefix = |srw|::decode_operation_result_prefix(@buffer[..], 24u64);
-    assert_true(d_p.code == |srw|::OK && d_p.offset == 41u64 && d_p.value.slot_id == 3u64 && d_p.value.structural_type == 9u64 && d_p.value.multiplicity == |srw|::TAG_MULTIPLICITY_LINEAR);
+    let w_p: |structural_result_wire|::WireCursor = |structural_result_wire|::encode_operation_result_prefix(@mutable buffer[..], 24u64, pref);
+    assert_true(w_p.code == |structural_result_wire|::OK && w_p.offset == 41u64);
+    let d_p: |structural_result_wire|::DecodeOperationResultPrefix = |structural_result_wire|::decode_operation_result_prefix(@buffer[..], 24u64);
+    assert_true(d_p.code == |structural_result_wire|::OK && d_p.offset == 41u64 && d_p.value.slot_id == 3u64 && d_p.value.structural_type == 9u64
+        && d_p.value.multiplicity == |structural_result_wire|::TAG_MULTIPLICITY_LINEAR);
 
-    let bad_pref: |srw|::OperationResultPrefix = |srw|::OperationResultPrefix { slot_id: 3u64, structural_type: 9u64, multiplicity: 4u8 };
-    assert_true(|srw|::encode_operation_result_prefix(@mutable buffer[..], 24u64, bad_pref).code == |srw|::ERR_INVALID_MULTIPLICITY);
+    let bad_pref: |structural_result_wire|::OperationResultPrefix = |structural_result_wire|::OperationResultPrefix {
+        slot_id: 3u64,
+        structural_type: 9u64,
+        multiplicity: 4u8
+    };
+    assert_true(|structural_result_wire|::encode_operation_result_prefix(@mutable buffer[..], 24u64, bad_pref).code == |structural_result_wire|::ERR_INVALID_MULTIPLICITY);
 }
 
 public machine test_qualification_change_and_reference_source_rules()
@@ -170,7 +180,7 @@ public machine test_qualification_change_and_reference_source_rules()
     mutable buffer: [u8; 64];
 
     // QualificationChangeHeader with 1 establishment fits cleanly in 40 + 16 = 56 bytes.
-    let hdr: |srw|::QualificationChangeHeader = |srw|::QualificationChangeHeader {
+    let qualification_change_header: |structural_result_wire|::QualificationChangeHeader = |structural_result_wire|::QualificationChangeHeader {
         machine_id: 1u64,
         edge_id: 2u64,
         argument_ordinal: 0u32,
@@ -178,15 +188,23 @@ public machine test_qualification_change_and_reference_source_rules()
         destination_id: 4u64,
         establishment_count: 1u32
     };
-    let w_h: |srw|::WireCursor = |srw|::encode_qualification_change_header(@mutable buffer[..], 0u64, hdr);
-    assert_true(w_h.code == |srw|::OK && w_h.offset == 40u64);
-    let w_e: |srw|::WireCursor = |srw|::encode_establishment(@mutable buffer[..], w_h.offset, |srw|::Establishment { domain: 5u64, route: 1u32 });
-    assert_true(w_e.code == |srw|::OK && w_e.offset == 56u64);
-    let d_h: |srw|::DecodeQualificationChangeHeader = |srw|::decode_qualification_change_header(@buffer[..], 0u64);
-    assert_true(d_h.code == |srw|::OK && d_h.offset == 40u64 && d_h.value.establishment_count == 1u32);
+    let w_h: |structural_result_wire|::WireCursor = |structural_result_wire|::encode_qualification_change_header(
+        @mutable buffer[..],
+        0u64,
+        qualification_change_header
+    );
+    assert_true(w_h.code == |structural_result_wire|::OK && w_h.offset == 40u64);
+    let w_e: |structural_result_wire|::WireCursor = |structural_result_wire|::encode_establishment(
+        @mutable buffer[..],
+        w_h.offset,
+        |structural_result_wire|::Establishment { domain: 5u64, route: 1u32 }
+    );
+    assert_true(w_e.code == |structural_result_wire|::OK && w_e.offset == 56u64);
+    let d_h: |structural_result_wire|::DecodeQualificationChangeHeader = |structural_result_wire|::decode_qualification_change_header(@buffer[..], 0u64);
+    assert_true(d_h.code == |structural_result_wire|::OK && d_h.offset == 40u64 && d_h.value.establishment_count == 1u32);
 
     // Oversized establishment_count fails bounded count check upfront.
-    let hdr_big: |srw|::QualificationChangeHeader = |srw|::QualificationChangeHeader {
+    let header_big: |structural_result_wire|::QualificationChangeHeader = |structural_result_wire|::QualificationChangeHeader {
         machine_id: 1u64,
         edge_id: 2u64,
         argument_ordinal: 0u32,
@@ -194,29 +212,59 @@ public machine test_qualification_change_and_reference_source_rules()
         destination_id: 4u64,
         establishment_count: 10u32
     };
-    _ = |srw|::encode_qualification_change_header(@mutable buffer[..], 0u64, hdr_big);
-    assert_true(|srw|::decode_qualification_change_header(@buffer[..], 0u64).code == |srw|::ERR_UNEXPECTED_END);
+    _ = |structural_result_wire|::encode_qualification_change_header(@mutable buffer[..], 0u64, header_big);
+    assert_true(|structural_result_wire|::decode_qualification_change_header(@buffer[..], 0u64).code == |structural_result_wire|::ERR_UNEXPECTED_END);
 
     // Reference source validation outcomes.
-    let r_ok: |srw|::ReferenceSourceOutcome = |srw|::evaluate_reference_source_entry(true, true, 2u8, 2u8, |srw|::EXTENT_PROJECTED, 10u64, 10u64, false, 0u64);
-    assert_true(r_ok.code == |srw|::OK && !r_ok.needs_package_replay);
+    let r_ok: |structural_result_wire|::ReferenceSourceOutcome = |structural_result_wire|::evaluate_reference_source_entry(
+        true,
+        true,
+        2u8,
+        2u8,
+        |structural_result_wire|::EXTENT_PROJECTED,
+        10u64,
+        10u64,
+        false,
+        0u64
+    );
+    assert_true(r_ok.code == |structural_result_wire|::OK && !r_ok.needs_package_replay);
 
-    let r_replay: |srw|::ReferenceSourceOutcome = |srw|::evaluate_reference_source_entry(
+    let r_replay: |structural_result_wire|::ReferenceSourceOutcome = |structural_result_wire|::evaluate_reference_source_entry(
         true,
         true,
         2u8,
         2u8,
-        |srw|::EXTENT_PROJECTED,
+        |structural_result_wire|::EXTENT_PROJECTED,
         10u64,
         99u64,
         true,
         10u64
     );
-    assert_true(r_replay.code == |srw|::OK && r_replay.needs_package_replay);
+    assert_true(r_replay.code == |structural_result_wire|::OK && r_replay.needs_package_replay);
 
-    let r_acc: |srw|::ReferenceSourceOutcome = |srw|::evaluate_reference_source_entry(true, true, 2u8, 3u8, |srw|::EXTENT_PROJECTED, 10u64, 10u64, false, 0u64);
-    assert_true(r_acc.code == |srw|::ERR_MISMATCHED_REFERENT_OR_ACCESS);
+    let r_acc: |structural_result_wire|::ReferenceSourceOutcome = |structural_result_wire|::evaluate_reference_source_entry(
+        true,
+        true,
+        2u8,
+        3u8,
+        |structural_result_wire|::EXTENT_PROJECTED,
+        10u64,
+        10u64,
+        false,
+        0u64
+    );
+    assert_true(r_acc.code == |structural_result_wire|::ERR_MISMATCHED_REFERENT_OR_ACCESS);
 
-    let r_leaf: |srw|::ReferenceSourceOutcome = |srw|::evaluate_reference_source_entry(false, true, 2u8, 2u8, |srw|::EXTENT_WHOLE, 10u64, 10u64, false, 0u64);
-    assert_true(r_leaf.code == |srw|::ERR_NOT_REFERENCE_LEAF);
+    let r_leaf: |structural_result_wire|::ReferenceSourceOutcome = |structural_result_wire|::evaluate_reference_source_entry(
+        false,
+        true,
+        2u8,
+        2u8,
+        |structural_result_wire|::EXTENT_WHOLE,
+        10u64,
+        10u64,
+        false,
+        0u64
+    );
+    assert_true(r_leaf.code == |structural_result_wire|::ERR_NOT_REFERENCE_LEAF);
 }

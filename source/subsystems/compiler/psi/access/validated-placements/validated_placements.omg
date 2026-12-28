@@ -7,11 +7,11 @@
 // - `access/` — validated access fields and stable resource capabilities (`access_fields`, `resources`)
 // - `plan/` — access plan summaries and transfer range policies (`plan`, `plan_policy`)
 
-use access/access_fields.omg as af;
-use access/resources.omg as res;
-use plan/executable_installation.omg as ei;
-use plan/plan.omg as pl;
-use plan/plan_policy.omg as pp;
+use access/access_fields.omg;
+use access/resources.omg;
+use plan/executable_installation.omg;
+use plan/plan.omg;
+use plan/plan_policy.omg;
 
 public const VALIDATE_PLACEMENT_OK: u8 = 0u8;
 public const VALIDATE_PLACEMENT_ERR_ACCESS: u8 = 1u8;
@@ -19,7 +19,7 @@ public const VALIDATE_PLACEMENT_ERR_ZERO_IDENTITY: u8 = 2u8;
 
 public data ValidatePlacementResult [copy] {
     status: u8;
-    validated: |pl|::ValidatedPlacementSummary;
+    validated: |plan|::ValidatedPlacementSummary;
 }
 
 // Deterministic mixing mirroring `non_authoritative_access_compatibility_fingerprint`.
@@ -65,13 +65,13 @@ public machine validate_placement_summary(
     let outcome: ValidatePlacementResult = match !access_valid {
         true -> ValidatePlacementResult {
                 status: VALIDATE_PLACEMENT_ERR_ACCESS,
-                validated: zero_value::<|pl|::ValidatedPlacementSummary>()
+                validated: zero_value::<|plan|::ValidatedPlacementSummary>()
             },
         false ->
             match access_identity == 0u64 {
                 true -> ValidatePlacementResult {
                         status: VALIDATE_PLACEMENT_ERR_ZERO_IDENTITY,
-                        validated: zero_value::<|pl|::ValidatedPlacementSummary>()
+                        validated: zero_value::<|plan|::ValidatedPlacementSummary>()
                     },
                 false -> {
                     let compatibility_fingerprint: u64 = compute_placement_compatibility_fingerprint(access_identity, reach_mask);
@@ -83,8 +83,8 @@ public machine validate_placement_summary(
                     );
                     ValidatePlacementResult {
                         status: VALIDATE_PLACEMENT_OK,
-                        validated: |pl|::ValidatedPlacementSummary {
-                            identity: |pl|::PlacementId { fingerprint: compatibility_fingerprint },
+                        validated: |plan|::ValidatedPlacementSummary {
+                            identity: |plan|::PlacementId { fingerprint: compatibility_fingerprint },
                             interpretation_id: interpretation_id,
                             layout_fingerprint: layout_fingerprint,
                             access_identity: access_identity,
@@ -104,14 +104,14 @@ public machine validate_placement_summary(
 public machine vp_is_power_of_two_u64(
     value: u64
 ) -> bool8 {
-    |af|::is_power_of_two_u64(value)
+    |access_fields|::is_power_of_two_u64(value)
 }
 
 // 2. plan.omg
 public machine vp_access_plan_has_operation_rules(
-    plan: |pl|::AccessPlanSummary
+    plan: |plan|::AccessPlanSummary
 ) -> bool8 {
-    |pl|::access_plan_has_operation_rules(plan)
+    |plan|::access_plan_has_operation_rules(plan)
 }
 
 // 3. plan_policy.omg
@@ -120,7 +120,7 @@ public machine vp_validate_transfer_range(
     transfer_bytes: u64,
     layout_size: u64
 ) -> u8 {
-    |pp|::validate_transfer_range(offset, transfer_bytes, layout_size)
+    |plan_policy|::validate_transfer_range(offset, transfer_bytes, layout_size)
 }
 
 // 4. resources.omg
@@ -129,26 +129,26 @@ public machine vp_stable_permits(
     read: bool8,
     write: bool8
 ) -> bool8 {
-    |res|::stable_permits(stable_capability, read, write)
+    |resources|::stable_permits(stable_capability, read, write)
 }
 
 public machine vp_validate_auto_cleanup_selection(
-    sel: |pl|::AutoCleanupSelection
+    auto_cleanup_selection: |plan|::AutoCleanupSelection
 ) -> u8 {
-    |pl|::validate_auto_cleanup_selection(sel)
+    |plan|::validate_auto_cleanup_selection(auto_cleanup_selection)
 }
 
 public machine vp_validate_dma_transfer_confinement(
-    receipt: |pl|::DmaConfinementReceipt,
+    receipt: |plan|::DmaConfinementReceipt,
     direction: u8,
     space_id: u64,
     addr_start: u64,
-    addr_len: u64,
+    address_length: u64,
     mapping_era: u64,
     lineage_id: u64,
     required_rights_mask: u32
 ) -> u8 {
-    |pl|::validate_dma_transfer_confinement(receipt, direction, space_id, addr_start, addr_len, mapping_era, lineage_id, required_rights_mask)
+    |plan|::validate_dma_transfer_confinement(receipt, direction, space_id, addr_start, address_length, mapping_era, lineage_id, required_rights_mask)
 }
 
 public machine vp_validate_dma_completion_release(
@@ -158,18 +158,18 @@ public machine vp_validate_dma_completion_release(
     ordering_satisfied: bool8,
     device_succeeded: bool8
 ) -> u8 {
-    |pl|::validate_dma_completion_release(loan_id, receipt_ok, borrower_released, ordering_satisfied, device_succeeded)
+    |plan|::validate_dma_completion_release(loan_id, receipt_ok, borrower_released, ordering_satisfied, device_succeeded)
 }
 
 public machine vp_validate_dma_ordering_event(
-    event: |pl|::DmaOrderingEvent,
+    event: |plan|::DmaOrderingEvent,
     expected_role: u8,
     expected_device_id: u64,
     expected_scope_id: u64,
     expected_mapping_era: u64,
     publication_invalidated: bool8
 ) -> u8 {
-    |pl|::validate_dma_ordering_event(event, expected_role, expected_device_id, expected_scope_id, expected_mapping_era, publication_invalidated)
+    |plan|::validate_dma_ordering_event(event, expected_role, expected_device_id, expected_scope_id, expected_mapping_era, publication_invalidated)
 }
 
 // 5. executable_installation.omg (`BA1-14`)
@@ -180,55 +180,62 @@ public machine vp_admit_executable_artifact(
     relocation_count: u32,
     footprint_bytes: u64,
     placement_fingerprint: u64
-) -> |ei|::AdmitExecutableResult {
-    |ei|::admit_executable_artifact(qualification_id, content_digest, evidence_digest, relocation_count, footprint_bytes, placement_fingerprint)
+) -> |executable_installation|::AdmitExecutableResult {
+    |executable_installation|::admit_executable_artifact(
+        qualification_id,
+        content_digest,
+        evidence_digest,
+        relocation_count,
+        footprint_bytes,
+        placement_fingerprint
+    )
 }
 
 public machine vp_invalidate_artifact_on_mutation(
-    artifact: |ei|::AdmittedExecutableQualification
-) -> |ei|::AdmittedExecutableQualification {
-    |ei|::invalidate_artifact_on_mutation(artifact)
+    artifact: |executable_installation|::AdmittedExecutableQualification
+) -> |executable_installation|::AdmittedExecutableQualification {
+    |executable_installation|::invalidate_artifact_on_mutation(artifact)
 }
 
 public machine vp_new_writable_code_placement(
     placement_fingerprint: u64,
     capacity_bytes: u64
-) -> |ei|::CodePlacementTransition {
-    |ei|::new_writable_code_placement(placement_fingerprint, capacity_bytes)
+) -> |executable_installation|::CodePlacementTransition {
+    |executable_installation|::new_writable_code_placement(placement_fingerprint, capacity_bytes)
 }
 
 public machine vp_materialize_code_placement(
-    placement: |ei|::CodePlacement,
-    artifact: |ei|::AdmittedExecutableQualification,
+    placement: |executable_installation|::CodePlacement,
+    artifact: |executable_installation|::AdmittedExecutableQualification,
     materialized_bytes_digest: u64
-) -> |ei|::CodePlacementTransition {
-    |ei|::materialize_code_placement(placement, artifact, materialized_bytes_digest)
+) -> |executable_installation|::CodePlacementTransition {
+    |executable_installation|::materialize_code_placement(placement, artifact, materialized_bytes_digest)
 }
 
 public machine vp_freeze_code_placement(
-    placement: |ei|::CodePlacement
-) -> |ei|::CodePlacementTransition {
-    |ei|::freeze_code_placement(placement)
+    placement: |executable_installation|::CodePlacement
+) -> |executable_installation|::CodePlacementTransition {
+    |executable_installation|::freeze_code_placement(placement)
 }
 
 public machine vp_validate_code_placement_final_bytes(
-    placement: |ei|::CodePlacement,
+    placement: |executable_installation|::CodePlacement,
     expected_final_bytes_digest: u64,
     footprint_bytes: u64
-) -> |ei|::CodePlacementTransition {
-    |ei|::validate_code_placement_final_bytes(placement, expected_final_bytes_digest, footprint_bytes)
+) -> |executable_installation|::CodePlacementTransition {
+    |executable_installation|::validate_code_placement_final_bytes(placement, expected_final_bytes_digest, footprint_bytes)
 }
 
 public machine vp_install_code_placement(
-    placement: |ei|::CodePlacement,
-    report: |ei|::InstallationProviderReport
-) -> |ei|::CodePlacementTransition {
-    |ei|::install_code_placement(placement, report)
+    placement: |executable_installation|::CodePlacement,
+    report: |executable_installation|::InstallationProviderReport
+) -> |executable_installation|::CodePlacementTransition {
+    |executable_installation|::install_code_placement(placement, report)
 }
 
 public machine vp_retire_code_placement(
-    placement: |ei|::CodePlacement,
-    facts: |ei|::RetirementCompletionFacts
-) -> |ei|::CodePlacementTransition {
-    |ei|::retire_code_placement(placement, facts)
+    placement: |executable_installation|::CodePlacement,
+    facts: |executable_installation|::RetirementCompletionFacts
+) -> |executable_installation|::CodePlacementTransition {
+    |executable_installation|::retire_code_placement(placement, facts)
 }

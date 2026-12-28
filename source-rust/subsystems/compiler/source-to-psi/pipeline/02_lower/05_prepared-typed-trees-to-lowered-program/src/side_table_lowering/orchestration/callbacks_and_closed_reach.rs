@@ -1016,7 +1016,7 @@ pub(in crate::side_table_lowering) fn attach_static_callback_conformance_questio
         let Some(declaration) = context.machine_decl(plan.owner.source) else {
             continue;
         };
-        let type_params = context
+        let type_parameters = context
             .syntax
             .items
             .type_parameters(declaration.type_parameters);
@@ -1024,7 +1024,7 @@ pub(in crate::side_table_lowering) fn attach_static_callback_conformance_questio
             let Some(callee) = *maybe_callee else {
                 continue;
             };
-            let Some(param) = type_params.get(index) else {
+            let Some(param) = type_parameters.get(index) else {
                 continue;
             };
             let TypeParameterKind::Const { type_reference } = param.kind else {
@@ -1058,17 +1058,19 @@ pub(in crate::side_table_lowering) fn attach_static_callback_conformance_questio
             }) else {
                 continue;
             };
-            let state_sig = context.syntax.items.state_signature(sig_handle);
+            let state_signature = context.syntax.items.state_signature(sig_handle);
             // Only emit when the binder's callable signature has no authored requires/ensures
             // clauses so we never omit premises that the binder actually provides.
-            if !state_sig.contracts.is_empty() {
+            if !state_signature.contracts.is_empty() {
                 continue;
             }
             let Some(callee_machine) = elaboration.module.machine(callee) else {
                 continue;
             };
-            let service_reach = if state_sig.service_reach_keyword_source_spans.is_empty()
-                || !state_sig.service_reaches.is_empty()
+            let service_reach = if state_signature
+                .service_reach_keyword_source_spans
+                .is_empty()
+                || !state_signature.service_reaches.is_empty()
             {
                 terminal_check_tables::contracts::StaticServiceCeiling::Open
             } else {
@@ -1123,9 +1125,9 @@ pub(in crate::side_table_lowering) fn attach_static_callback_conformance_questio
             let envelope = terminal_check_tables::contracts::StaticCallableEnvelope {
                 service_reach,
                 invocations: Vec::new(),
-                suspends: state_sig.suspends,
-                blocks: state_sig.blocks,
-                termination: if state_sig.terminates_guarantee {
+                suspends: state_signature.suspends,
+                blocks: state_signature.blocks,
+                termination: if state_signature.terminates_guarantee {
                     terminal_psi::TerminalCallableTermination::Terminates {
                         premises: Vec::new(),
                     }
@@ -1135,11 +1137,11 @@ pub(in crate::side_table_lowering) fn attach_static_callback_conformance_questio
             };
             let param_name = param.name.as_str(context.syntax);
             let owner_name = declaration.name.as_str(context.syntax);
-            let decl_handle = symbols::SymbolHandle::from_parts(callee.get() as u32, 1);
+            let declaration_handle = symbols::SymbolHandle::from_parts(callee.get() as u32, 1);
             let req_handle = symbols::SymbolHandle::from_parts((index as u32) + 1, 1);
             elaboration.static_conformances.push(
                 terminal_check_tables::contracts::StaticConformanceQuestion {
-                    declaration: decl_handle,
+                    declaration: declaration_handle,
                     requirement: req_handle,
                     application: format!("{owner_name}::{param_name}").into_boxed_str(),
                     implementation: terminal_check_tables::contracts::StaticImplementation::Machine(
@@ -1165,11 +1167,11 @@ pub(in crate::side_table_lowering) fn attach_static_callback_conformance_questio
         let Some(declaration) = context.machine_decl(plan.source) else {
             continue;
         };
-        let type_params = context
+        let type_parameters = context
             .syntax
             .items
             .type_parameters(declaration.type_parameters);
-        for (index, param) in type_params.iter().enumerate() {
+        for (index, param) in type_parameters.iter().enumerate() {
             let TypeParameterKind::Const { type_reference } = param.kind else {
                 continue;
             };
@@ -1207,15 +1209,17 @@ pub(in crate::side_table_lowering) fn attach_static_callback_conformance_questio
             }) else {
                 continue;
             };
-            let state_sig = context.syntax.items.state_signature(sig_handle);
-            if !state_sig.contracts.is_empty() {
+            let state_signature = context.syntax.items.state_signature(sig_handle);
+            if !state_signature.contracts.is_empty() {
                 continue;
             }
             let Some(callee_machine) = elaboration.module.machine(callee) else {
                 continue;
             };
-            let service_reach = if state_sig.service_reach_keyword_source_spans.is_empty()
-                || !state_sig.service_reaches.is_empty()
+            let service_reach = if state_signature
+                .service_reach_keyword_source_spans
+                .is_empty()
+                || !state_signature.service_reaches.is_empty()
             {
                 terminal_check_tables::contracts::StaticServiceCeiling::Open
             } else {
@@ -1251,12 +1255,16 @@ pub(in crate::side_table_lowering) fn attach_static_callback_conformance_questio
         let Some(declaration) = context.machine_decl(owner_plan.source) else {
             continue;
         };
-        let type_params = context
+        let type_parameters = context
             .syntax
             .items
             .type_parameters(declaration.type_parameters);
-        let spec_args = context.prepared.specialization_type_args(spec_id);
-        for (index, (param, &raw_arg)) in type_params.iter().zip(spec_args.iter()).enumerate() {
+        let spec_arguments = context.prepared.specialization_type_args(spec_id);
+        for (index, (param, &raw_arg)) in type_parameters
+            .iter()
+            .zip(spec_arguments.iter())
+            .enumerate()
+        {
             let TypeParameterKind::Const { type_reference } = param.kind else {
                 continue;
             };
@@ -1291,8 +1299,8 @@ pub(in crate::side_table_lowering) fn attach_static_callback_conformance_questio
             }) else {
                 continue;
             };
-            let state_sig = context.syntax.items.state_signature(sig_handle);
-            if !state_sig.contracts.is_empty() {
+            let state_signature = context.syntax.items.state_signature(sig_handle);
+            if !state_signature.contracts.is_empty() {
                 continue;
             }
             // A direct call elsewhere can specialize the same visitor with
@@ -1332,8 +1340,10 @@ pub(in crate::side_table_lowering) fn attach_static_callback_conformance_questio
                 let Some(callee_machine) = elaboration.module.machine(callee) else {
                     continue;
                 };
-                let service_reach = if state_sig.service_reach_keyword_source_spans.is_empty()
-                    || !state_sig.service_reaches.is_empty()
+                let service_reach = if state_signature
+                    .service_reach_keyword_source_spans
+                    .is_empty()
+                    || !state_signature.service_reaches.is_empty()
                 {
                     terminal_check_tables::contracts::StaticServiceCeiling::Open
                 } else {
@@ -1390,9 +1400,9 @@ pub(in crate::side_table_lowering) fn attach_static_callback_conformance_questio
                 let envelope = terminal_check_tables::contracts::StaticCallableEnvelope {
                     service_reach,
                     invocations: Vec::new(),
-                    suspends: state_sig.suspends,
-                    blocks: state_sig.blocks,
-                    termination: if state_sig.terminates_guarantee {
+                    suspends: state_signature.suspends,
+                    blocks: state_signature.blocks,
+                    termination: if state_signature.terminates_guarantee {
                         terminal_psi::TerminalCallableTermination::Terminates {
                             premises: Vec::new(),
                         }
@@ -1402,11 +1412,11 @@ pub(in crate::side_table_lowering) fn attach_static_callback_conformance_questio
                 };
                 let param_name = param.name.as_str(context.syntax);
                 let owner_name = declaration.name.as_str(context.syntax);
-                let decl_handle = symbols::SymbolHandle::from_parts(callee.get() as u32, 1);
+                let declaration_handle = symbols::SymbolHandle::from_parts(callee.get() as u32, 1);
                 let req_handle = symbols::SymbolHandle::from_parts((index as u32) + 1, 1);
                 elaboration.static_conformances.push(
                     terminal_check_tables::contracts::StaticConformanceQuestion {
-                        declaration: decl_handle,
+                        declaration: declaration_handle,
                         requirement: req_handle,
                         application: format!("{owner_name}::{param_name}").into_boxed_str(),
                         implementation:
@@ -1441,11 +1451,11 @@ pub(in crate::side_table_lowering) fn attach_boundary_slot_specialization_identi
         let Some(spec_id) = plan.spec_id else {
             continue;
         };
-        let spec_args = context.prepared.specialization_type_args(spec_id);
-        if spec_args.is_empty() {
+        let spec_arguments = context.prepared.specialization_type_args(spec_id);
+        if spec_arguments.is_empty() {
             continue;
         }
-        let has_boundary_slot_arg = spec_args.iter().any(|&raw_arg| {
+        let has_boundary_slot_argument = spec_arguments.iter().any(|&raw_arg| {
             prepared_source::side_table::decode_spec_symbol(raw_arg)
                 .and_then(|sym| context.item_for_symbol(sym))
                 .is_some_and(|item| {
@@ -1455,7 +1465,7 @@ pub(in crate::side_table_lowering) fn attach_boundary_slot_specialization_identi
                     )
                 })
         });
-        if !has_boundary_slot_arg {
+        if !has_boundary_slot_argument {
             continue;
         }
         let Some(machine_index) = module.machine_position(plan.machine_id) else {
@@ -1487,12 +1497,12 @@ pub(in crate::side_table_lowering) fn attach_boundary_slot_specialization_identi
             continue;
         };
 
-        let type_params = context
+        let type_parameters = context
             .syntax
             .items
             .type_parameters(machine_decl.type_parameters);
-        let mut parameter_kinds = Vec::with_capacity(type_params.len());
-        let mut telescope: Vec<ClosedReachParameter> = Vec::with_capacity(type_params.len());
+        let mut parameter_kinds = Vec::with_capacity(type_parameters.len());
+        let mut telescope: Vec<ClosedReachParameter> = Vec::with_capacity(type_parameters.len());
         let Ok(mut app_commitment) =
             application_identity::conformance_identity::MachineApplicationCommitment::new(
                 &callable_text,
@@ -1501,35 +1511,36 @@ pub(in crate::side_table_lowering) fn attach_boundary_slot_specialization_identi
             continue;
         };
         let mut built_ok = true;
-        for (param, &raw_arg) in type_params.iter().zip(spec_args.iter()) {
+        for (param, &raw_arg) in type_parameters.iter().zip(spec_arguments.iter()) {
             match param.kind {
                 syntax_trees::item::TypeParameterKind::Type => {
-                    let arg_text = if let Some(ty) = typed_trees::side_table::TypeId::new(raw_arg) {
-                        if let Some(name) = context.typed.type_pool.scalar_name(ty) {
-                            name.to_owned()
-                        } else if let Some(row) = context.typed.type_pool.row(ty)
-                            && row.kind == typed_trees::side_table::TypeKind::Data
-                            && let Some(item) = context.item_for_symbol(row.data_first)
-                            && let Item::Data(data_def) = context.syntax.items.item(item)
-                        {
-                            data_def.name.as_str(context.syntax).to_owned()
+                    let argument_text =
+                        if let Some(ty) = typed_trees::side_table::TypeId::new(raw_arg) {
+                            if let Some(name) = context.typed.type_pool.scalar_name(ty) {
+                                name.to_owned()
+                            } else if let Some(row) = context.typed.type_pool.row(ty)
+                                && row.kind == typed_trees::side_table::TypeKind::Data
+                                && let Some(item) = context.item_for_symbol(row.data_first)
+                                && let Item::Data(data_def) = context.syntax.items.item(item)
+                            {
+                                data_def.name.as_str(context.syntax).to_owned()
+                            } else {
+                                format!("type#{raw_arg}")
+                            }
                         } else {
                             format!("type#{raw_arg}")
-                        }
-                    } else {
-                        format!("type#{raw_arg}")
-                    };
-                    if app_commitment.type_argument(&arg_text).is_err() {
+                        };
+                    if app_commitment.type_argument(&argument_text).is_err() {
                         built_ok = false;
                         break;
                     }
                     parameter_kinds.push(0u8);
                     telescope.push(ClosedReachParameter::Type {
-                        argument: arg_text.into(),
+                        argument: argument_text.into(),
                     });
                 }
                 syntax_trees::item::TypeParameterKind::Const { .. } => {
-                    let arg_name = if let Some(sym) =
+                    let argument_name = if let Some(sym) =
                         prepared_source::side_table::decode_spec_symbol(raw_arg)
                         && let Some(item) = context.item_for_symbol(sym)
                         && let Item::Trait(trait_def) = context.syntax.items.item(item)
@@ -1541,10 +1552,10 @@ pub(in crate::side_table_lowering) fn attach_boundary_slot_specialization_identi
                     let Some(const_value) =
                         application_identity::const_value::CanonicalConstValue::from_decoded(
                             &application_identity::const_value::DecodedCanonicalConstValue::Record {
-                                type_name: arg_name.as_str().into(),
+                                type_name: argument_name.as_str().into(),
                                 fields: Vec::new(),
                             },
-                            arg_name,
+                            argument_name,
                         )
                     else {
                         built_ok = false;
@@ -1565,7 +1576,7 @@ pub(in crate::side_table_lowering) fn attach_boundary_slot_specialization_identi
                 }
             }
         }
-        if !built_ok || telescope.len() != type_params.len() {
+        if !built_ok || telescope.len() != type_parameters.len() {
             continue;
         }
         let specialization_commitment = app_commitment.finish();

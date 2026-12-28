@@ -3,7 +3,7 @@ use passes/constant_track.omg as ctrack;
 use {native_selected_instructions}/selected_instruction_program.omg as selected_ir;
 
 machine try_cancel_rr_chain(
-    inst: @|selected_ir|::SelectedInstructionEntry,
+    instruction: @|selected_ir|::SelectedInstructionEntry,
     tracks: @[|ctrack|::VregTrack],
     bv_defined: @[u16],
     is_arm64_arch: bool8
@@ -11,55 +11,55 @@ machine try_cancel_rr_chain(
     requires tracks.length == |ctrack|::MAX_REWRITE_VREGS && bv_defined.length == |ctrack|::MAX_REWRITE_VREGS
 {
     let none: |ctrack|::RrCancelResult = |ctrack|::RrCancelResult { matched: false, opcode: 0u8, lhs: 0u64, rhs: 0u64 };
-    let outcome: |ctrack|::RrCancelResult = match inst.writes_flags {
+    let outcome: |ctrack|::RrCancelResult = match instruction.writes_flags {
         true -> none,
         false -> {
-            let lhs: u64 = (inst.source_left_vreg as u64);
-            let rhs: u64 = (inst.source_right_vreg as u64);
-            let lhs_rr: bool8 = lhs < |ctrack|::MAX_REWRITE_VREGS && |ctrack|::rr_def_live(tracks, bv_defined, lhs);
-            let rhs_rr: bool8 = rhs < |ctrack|::MAX_REWRITE_VREGS && |ctrack|::rr_def_live(tracks, bv_defined, rhs);
-            let l_op: u8 = match lhs_rr {
-                true -> tracks[lhs].rr_def_opcode,
+            let left_operand: u64 = (instruction.source_left_vreg as u64);
+            let right_operand: u64 = (instruction.source_right_vreg as u64);
+            let left_operand_rr: bool8 = left_operand < |ctrack|::MAX_REWRITE_VREGS && |ctrack|::rr_def_live(tracks, bv_defined, left_operand);
+            let right_operand_rr: bool8 = right_operand < |ctrack|::MAX_REWRITE_VREGS && |ctrack|::rr_def_live(tracks, bv_defined, right_operand);
+            let l_op: u8 = match left_operand_rr {
+                true -> tracks[left_operand].rr_def_opcode,
                 false -> 0u8
             };
-            let l_a: u64 = match lhs_rr {
-                true -> (tracks[lhs].rr_def_lhs as u64),
+            let l_a: u64 = match left_operand_rr {
+                true -> (tracks[left_operand].rr_def_lhs as u64),
                 false -> 0u64
             };
-            let l_b: u64 = match lhs_rr {
-                true -> (tracks[lhs].rr_def_rhs as u64),
+            let l_b: u64 = match left_operand_rr {
+                true -> (tracks[left_operand].rr_def_rhs as u64),
                 false -> 0u64
             };
-            let r_op: u8 = match rhs_rr {
-                true -> tracks[rhs].rr_def_opcode,
+            let r_op: u8 = match right_operand_rr {
+                true -> tracks[right_operand].rr_def_opcode,
                 false -> 0u8
             };
-            let r_a: u64 = match rhs_rr {
-                true -> (tracks[rhs].rr_def_lhs as u64),
+            let r_a: u64 = match right_operand_rr {
+                true -> (tracks[right_operand].rr_def_lhs as u64),
                 false -> 0u64
             };
-            let r_b: u64 = match rhs_rr {
-                true -> (tracks[rhs].rr_def_rhs as u64),
+            let r_b: u64 = match right_operand_rr {
+                true -> (tracks[right_operand].rr_def_rhs as u64),
                 false -> 0u64
             };
-            let is_wrapping: bool8 = inst.auxiliary_kind == |selected_ir|::SEL_ARITH_WRAPPING;
+            let is_wrapping: bool8 = instruction.auxiliary_kind == |selected_ir|::SEL_ARITH_WRAPPING;
             match {
                 // -(a - b) -> b - a ; -(-(a * b)) -> a * b ; AArch64: -(a * b) -> MNEG(a, b)
-                inst.opcode == |selected_ir|::SEL_OP_NEG && lhs_rr && l_op == |selected_ir|::SEL_OP_MNEG ->
+                instruction.opcode == |selected_ir|::SEL_OP_NEG && left_operand_rr && l_op == |selected_ir|::SEL_OP_MNEG ->
                     |ctrack|::RrCancelResult {
                         matched: true,
                         opcode: |selected_ir|::SEL_OP_MUL_RR,
                         lhs: l_a,
                         rhs: l_b
                     },
-                is_arm64_arch && inst.opcode == |selected_ir|::SEL_OP_NEG && lhs_rr && l_op == |selected_ir|::SEL_OP_MUL_RR ->
+                is_arm64_arch && instruction.opcode == |selected_ir|::SEL_OP_NEG && left_operand_rr && l_op == |selected_ir|::SEL_OP_MUL_RR ->
                     |ctrack|::RrCancelResult {
                         matched: true,
                         opcode: |selected_ir|::SEL_OP_MNEG,
                         lhs: l_a,
                         rhs: l_b
                     },
-                inst.opcode == |selected_ir|::SEL_OP_NEG && lhs_rr && l_op == |selected_ir|::SEL_OP_SUB_RR ->
+                instruction.opcode == |selected_ir|::SEL_OP_NEG && left_operand_rr && l_op == |selected_ir|::SEL_OP_SUB_RR ->
                     |ctrack|::RrCancelResult {
                         matched: true,
                         opcode: |selected_ir|::SEL_OP_SUB_RR,
@@ -67,14 +67,14 @@ machine try_cancel_rr_chain(
                         rhs: l_a
                     },
                 // (a - b) + b -> a ; b + (a - b) -> a
-                inst.opcode == |selected_ir|::SEL_OP_ADD_RR && is_wrapping && lhs_rr && l_op == |selected_ir|::SEL_OP_SUB_RR && l_b == rhs ->
+                instruction.opcode == |selected_ir|::SEL_OP_ADD_RR && is_wrapping && left_operand_rr && l_op == |selected_ir|::SEL_OP_SUB_RR && l_b == right_operand ->
                     |ctrack|::RrCancelResult {
                         matched: true,
                         opcode: |selected_ir|::SEL_OP_COPY_I64,
                         lhs: l_a,
                         rhs: 0u64
                     },
-                inst.opcode == |selected_ir|::SEL_OP_ADD_RR && is_wrapping && rhs_rr && r_op == |selected_ir|::SEL_OP_SUB_RR && r_b == lhs ->
+                instruction.opcode == |selected_ir|::SEL_OP_ADD_RR && is_wrapping && right_operand_rr && r_op == |selected_ir|::SEL_OP_SUB_RR && r_b == left_operand ->
                     |ctrack|::RrCancelResult {
                         matched: true,
                         opcode: |selected_ir|::SEL_OP_COPY_I64,
@@ -82,21 +82,21 @@ machine try_cancel_rr_chain(
                         rhs: 0u64
                     },
                 // (a + b) - b -> a ; (a + b) - a -> b ; (a - b) - a -> -b
-                inst.opcode == |selected_ir|::SEL_OP_SUB_RR && is_wrapping && lhs_rr && l_op == |selected_ir|::SEL_OP_ADD_RR && l_b == rhs ->
+                instruction.opcode == |selected_ir|::SEL_OP_SUB_RR && is_wrapping && left_operand_rr && l_op == |selected_ir|::SEL_OP_ADD_RR && l_b == right_operand ->
                     |ctrack|::RrCancelResult {
                         matched: true,
                         opcode: |selected_ir|::SEL_OP_COPY_I64,
                         lhs: l_a,
                         rhs: 0u64
                     },
-                inst.opcode == |selected_ir|::SEL_OP_SUB_RR && is_wrapping && lhs_rr && l_op == |selected_ir|::SEL_OP_ADD_RR && l_a == rhs ->
+                instruction.opcode == |selected_ir|::SEL_OP_SUB_RR && is_wrapping && left_operand_rr && l_op == |selected_ir|::SEL_OP_ADD_RR && l_a == right_operand ->
                     |ctrack|::RrCancelResult {
                         matched: true,
                         opcode: |selected_ir|::SEL_OP_COPY_I64,
                         lhs: l_b,
                         rhs: 0u64
                     },
-                inst.opcode == |selected_ir|::SEL_OP_SUB_RR && is_wrapping && lhs_rr && l_op == |selected_ir|::SEL_OP_SUB_RR && l_a == rhs ->
+                instruction.opcode == |selected_ir|::SEL_OP_SUB_RR && is_wrapping && left_operand_rr && l_op == |selected_ir|::SEL_OP_SUB_RR && l_a == right_operand ->
                     |ctrack|::RrCancelResult {
                         matched: true,
                         opcode: |selected_ir|::SEL_OP_NEG,
@@ -104,21 +104,21 @@ machine try_cancel_rr_chain(
                         rhs: 0u64
                     },
                 // a - (a + b) -> -b ; b - (a + b) -> -a ; a - (a - b) -> b
-                inst.opcode == |selected_ir|::SEL_OP_SUB_RR && is_wrapping && rhs_rr && r_op == |selected_ir|::SEL_OP_ADD_RR && r_a == lhs ->
+                instruction.opcode == |selected_ir|::SEL_OP_SUB_RR && is_wrapping && right_operand_rr && r_op == |selected_ir|::SEL_OP_ADD_RR && r_a == left_operand ->
                     |ctrack|::RrCancelResult {
                         matched: true,
                         opcode: |selected_ir|::SEL_OP_NEG,
                         lhs: r_b,
                         rhs: 0u64
                     },
-                inst.opcode == |selected_ir|::SEL_OP_SUB_RR && is_wrapping && rhs_rr && r_op == |selected_ir|::SEL_OP_ADD_RR && r_b == lhs ->
+                instruction.opcode == |selected_ir|::SEL_OP_SUB_RR && is_wrapping && right_operand_rr && r_op == |selected_ir|::SEL_OP_ADD_RR && r_b == left_operand ->
                     |ctrack|::RrCancelResult {
                         matched: true,
                         opcode: |selected_ir|::SEL_OP_NEG,
                         lhs: r_a,
                         rhs: 0u64
                     },
-                inst.opcode == |selected_ir|::SEL_OP_SUB_RR && is_wrapping && rhs_rr && r_op == |selected_ir|::SEL_OP_SUB_RR && r_a == lhs ->
+                instruction.opcode == |selected_ir|::SEL_OP_SUB_RR && is_wrapping && right_operand_rr && r_op == |selected_ir|::SEL_OP_SUB_RR && r_a == left_operand ->
                     |ctrack|::RrCancelResult {
                         matched: true,
                         opcode: |selected_ir|::SEL_OP_COPY_I64,
@@ -126,28 +126,28 @@ machine try_cancel_rr_chain(
                         rhs: 0u64
                     },
                 // (a ^ b) ^ b -> a ; (a ^ b) ^ a -> b ; symmetric
-                inst.opcode == |selected_ir|::SEL_OP_XOR_RR && lhs_rr && l_op == |selected_ir|::SEL_OP_XOR_RR && l_b == rhs ->
+                instruction.opcode == |selected_ir|::SEL_OP_XOR_RR && left_operand_rr && l_op == |selected_ir|::SEL_OP_XOR_RR && l_b == right_operand ->
                     |ctrack|::RrCancelResult {
                         matched: true,
                         opcode: |selected_ir|::SEL_OP_COPY_I64,
                         lhs: l_a,
                         rhs: 0u64
                     },
-                inst.opcode == |selected_ir|::SEL_OP_XOR_RR && lhs_rr && l_op == |selected_ir|::SEL_OP_XOR_RR && l_a == rhs ->
+                instruction.opcode == |selected_ir|::SEL_OP_XOR_RR && left_operand_rr && l_op == |selected_ir|::SEL_OP_XOR_RR && l_a == right_operand ->
                     |ctrack|::RrCancelResult {
                         matched: true,
                         opcode: |selected_ir|::SEL_OP_COPY_I64,
                         lhs: l_b,
                         rhs: 0u64
                     },
-                inst.opcode == |selected_ir|::SEL_OP_XOR_RR && rhs_rr && r_op == |selected_ir|::SEL_OP_XOR_RR && r_b == lhs ->
+                instruction.opcode == |selected_ir|::SEL_OP_XOR_RR && right_operand_rr && r_op == |selected_ir|::SEL_OP_XOR_RR && r_b == left_operand ->
                     |ctrack|::RrCancelResult {
                         matched: true,
                         opcode: |selected_ir|::SEL_OP_COPY_I64,
                         lhs: r_a,
                         rhs: 0u64
                     },
-                inst.opcode == |selected_ir|::SEL_OP_XOR_RR && rhs_rr && r_op == |selected_ir|::SEL_OP_XOR_RR && r_a == lhs ->
+                instruction.opcode == |selected_ir|::SEL_OP_XOR_RR && right_operand_rr && r_op == |selected_ir|::SEL_OP_XOR_RR && r_a == left_operand ->
                     |ctrack|::RrCancelResult {
                         matched: true,
                         opcode: |selected_ir|::SEL_OP_COPY_I64,
@@ -156,62 +156,62 @@ machine try_cancel_rr_chain(
                     },
                 // Bitwise absorption & idempotence:
                 // a & (a | b) -> a ; (a | b) & a -> a
-                inst.opcode == |selected_ir|::SEL_OP_AND_RR && rhs_rr && r_op == |selected_ir|::SEL_OP_OR_RR && (r_a == lhs || r_b == lhs) ->
+                instruction.opcode == |selected_ir|::SEL_OP_AND_RR && right_operand_rr && r_op == |selected_ir|::SEL_OP_OR_RR && (r_a == left_operand || r_b == left_operand) ->
                     |ctrack|::RrCancelResult {
                         matched: true,
                         opcode: |selected_ir|::SEL_OP_COPY_I64,
-                        lhs: lhs,
+                        lhs: left_operand,
                         rhs: 0u64
                     },
-                inst.opcode == |selected_ir|::SEL_OP_AND_RR && lhs_rr && l_op == |selected_ir|::SEL_OP_OR_RR && (l_a == rhs || l_b == rhs) ->
+                instruction.opcode == |selected_ir|::SEL_OP_AND_RR && left_operand_rr && l_op == |selected_ir|::SEL_OP_OR_RR && (l_a == right_operand || l_b == right_operand) ->
                     |ctrack|::RrCancelResult {
                         matched: true,
                         opcode: |selected_ir|::SEL_OP_COPY_I64,
-                        lhs: rhs,
+                        lhs: right_operand,
                         rhs: 0u64
                     },
                 // a | (a & b) -> a ; (a & b) | a -> a
-                inst.opcode == |selected_ir|::SEL_OP_OR_RR && rhs_rr && r_op == |selected_ir|::SEL_OP_AND_RR && (r_a == lhs || r_b == lhs) ->
+                instruction.opcode == |selected_ir|::SEL_OP_OR_RR && right_operand_rr && r_op == |selected_ir|::SEL_OP_AND_RR && (r_a == left_operand || r_b == left_operand) ->
                     |ctrack|::RrCancelResult {
                         matched: true,
                         opcode: |selected_ir|::SEL_OP_COPY_I64,
-                        lhs: lhs,
+                        lhs: left_operand,
                         rhs: 0u64
                     },
-                inst.opcode == |selected_ir|::SEL_OP_OR_RR && lhs_rr && l_op == |selected_ir|::SEL_OP_AND_RR && (l_a == rhs || l_b == rhs) ->
+                instruction.opcode == |selected_ir|::SEL_OP_OR_RR && left_operand_rr && l_op == |selected_ir|::SEL_OP_AND_RR && (l_a == right_operand || l_b == right_operand) ->
                     |ctrack|::RrCancelResult {
                         matched: true,
                         opcode: |selected_ir|::SEL_OP_COPY_I64,
-                        lhs: rhs,
+                        lhs: right_operand,
                         rhs: 0u64
                     },
                 // (a & b) & a -> (a & b) ; (a | b) | a -> (a | b)
-                inst.opcode == |selected_ir|::SEL_OP_AND_RR && lhs_rr && l_op == |selected_ir|::SEL_OP_AND_RR && (l_a == rhs || l_b == rhs) ->
+                instruction.opcode == |selected_ir|::SEL_OP_AND_RR && left_operand_rr && l_op == |selected_ir|::SEL_OP_AND_RR && (l_a == right_operand || l_b == right_operand) ->
                     |ctrack|::RrCancelResult {
                         matched: true,
                         opcode: |selected_ir|::SEL_OP_COPY_I64,
-                        lhs: lhs,
+                        lhs: left_operand,
                         rhs: 0u64
                     },
-                inst.opcode == |selected_ir|::SEL_OP_AND_RR && rhs_rr && r_op == |selected_ir|::SEL_OP_AND_RR && (r_a == lhs || r_b == lhs) ->
+                instruction.opcode == |selected_ir|::SEL_OP_AND_RR && right_operand_rr && r_op == |selected_ir|::SEL_OP_AND_RR && (r_a == left_operand || r_b == left_operand) ->
                     |ctrack|::RrCancelResult {
                         matched: true,
                         opcode: |selected_ir|::SEL_OP_COPY_I64,
-                        lhs: rhs,
+                        lhs: right_operand,
                         rhs: 0u64
                     },
-                inst.opcode == |selected_ir|::SEL_OP_OR_RR && lhs_rr && l_op == |selected_ir|::SEL_OP_OR_RR && (l_a == rhs || l_b == rhs) ->
+                instruction.opcode == |selected_ir|::SEL_OP_OR_RR && left_operand_rr && l_op == |selected_ir|::SEL_OP_OR_RR && (l_a == right_operand || l_b == right_operand) ->
                     |ctrack|::RrCancelResult {
                         matched: true,
                         opcode: |selected_ir|::SEL_OP_COPY_I64,
-                        lhs: lhs,
+                        lhs: left_operand,
                         rhs: 0u64
                     },
-                inst.opcode == |selected_ir|::SEL_OP_OR_RR && rhs_rr && r_op == |selected_ir|::SEL_OP_OR_RR && (r_a == lhs || r_b == lhs) ->
+                instruction.opcode == |selected_ir|::SEL_OP_OR_RR && right_operand_rr && r_op == |selected_ir|::SEL_OP_OR_RR && (r_a == left_operand || r_b == left_operand) ->
                     |ctrack|::RrCancelResult {
                         matched: true,
                         opcode: |selected_ir|::SEL_OP_COPY_I64,
-                        lhs: rhs,
+                        lhs: right_operand,
                         rhs: 0u64
                     },
                 _ -> none
@@ -224,37 +224,37 @@ machine try_cancel_rr_chain(
 // A left shift followed by an equal right shift keeps exactly the low
 // 64 - count bits. The direction of the second shift determines the sign.
 machine rewrite_immediate(
-    inst: @mutable |selected_ir|::SelectedInstructionEntry,
+    instruction: @mutable |selected_ir|::SelectedInstructionEntry,
     tracks: @[|ctrack|::VregTrack],
     bv_defined: @[u16],
     is_x64: bool8
 ) -> bool8
     requires tracks.length == |ctrack|::MAX_REWRITE_VREGS && bv_defined.length == |ctrack|::MAX_REWRITE_VREGS
 {
-    let mid: u64 = (inst.source_left_vreg as u64);
-    let count: u8 = inst.shift_amount;
-    let signed: bool8 = inst.opcode == |selected_ir|::SEL_OP_SHR_S_RI;
+    let mid: u64 = (instruction.source_left_vreg as u64);
+    let count: u8 = instruction.shift_amount;
+    let signed: bool8 = instruction.opcode == |selected_ir|::SEL_OP_SHR_S_RI;
     let outcome: bool8 = match {
-        mid >= |ctrack|::MAX_REWRITE_VREGS || !|ctrack|::imm_def_live(tracks, bv_defined, mid) || inst.writes_flags -> false,
-        (signed || inst.opcode == |selected_ir|::SEL_OP_SHR_U_RI) && count > 0 && count < 64 && tracks[mid].imm_def_opcode == |selected_ir|::SEL_OP_SHL_RI && tracks[mid].imm_def_shift == count -> {
+        mid >= |ctrack|::MAX_REWRITE_VREGS || !|ctrack|::imm_def_live(tracks, bv_defined, mid) || instruction.writes_flags -> false,
+        (signed || instruction.opcode == |selected_ir|::SEL_OP_SHR_U_RI) && count > 0 && count < 64 && tracks[mid].imm_def_opcode == |selected_ir|::SEL_OP_SHL_RI && tracks[mid].imm_def_shift == count -> {
             let bits: u8 = 64 - count;
-            |selected_ir|::set_extension(inst, bits, signed);
-            inst.source_left_vreg = ((tracks[mid].imm_def_src as u64)) as u16;
-            inst.source_right_vreg = 0u16;
-            inst.immediate_value = 0;
-            inst.shift_amount = 0;
+            |selected_ir|::set_extension(instruction, bits, signed);
+            instruction.source_left_vreg = ((tracks[mid].imm_def_src as u64)) as u16;
+            instruction.source_right_vreg = 0u16;
+            instruction.immediate_value = 0;
+            instruction.shift_amount = 0;
             true
         },
         _ -> {
-            let result: |ctrack|::ImmReassocResult = try_reassociate_imm_chain(inst, tracks, bv_defined, is_x64);
+            let result: |ctrack|::ImmReassocResult = try_reassociate_imm_chain(instruction, tracks, bv_defined, is_x64);
             match result.matched && result.src_vreg < |ctrack|::MAX_REWRITE_VREGS {
                 false -> false,
                 true -> {
-                    inst.opcode = result.opcode;
-                    inst.source_left_vreg = (result.src_vreg) as u16;
-                    inst.source_right_vreg = 0u16;
-                    inst.immediate_value = result.imm;
-                    inst.shift_amount = result.shift;
+                    instruction.opcode = result.opcode;
+                    instruction.source_left_vreg = (result.src_vreg) as u16;
+                    instruction.source_right_vreg = 0u16;
+                    instruction.immediate_value = result.imm;
+                    instruction.shift_amount = result.shift;
                     true
                 }
             }
@@ -264,7 +264,7 @@ machine rewrite_immediate(
 }
 
 machine try_reassociate_imm_chain(
-    inst: @|selected_ir|::SelectedInstructionEntry,
+    instruction: @|selected_ir|::SelectedInstructionEntry,
     tracks: @[|ctrack|::VregTrack],
     bv_defined: @[u16],
     is_x64: bool8
@@ -278,18 +278,18 @@ machine try_reassociate_imm_chain(
         imm: 0u64,
         shift: 0u8
     };
-    let mid: u64 = (inst.source_left_vreg as u64);
-    let outcome: |ctrack|::ImmReassocResult = match mid < |ctrack|::MAX_REWRITE_VREGS && |ctrack|::imm_def_live(tracks, bv_defined, mid) && !inst.writes_flags {
+    let mid: u64 = (instruction.source_left_vreg as u64);
+    let outcome: |ctrack|::ImmReassocResult = match mid < |ctrack|::MAX_REWRITE_VREGS && |ctrack|::imm_def_live(tracks, bv_defined, mid) && !instruction.writes_flags {
         false -> no_match,
         true -> {
             let op1: u8 = tracks[mid].imm_def_opcode;
             let base: u64 = (tracks[mid].imm_def_src as u64);
             let c1: u64 = tracks[mid].imm_def_imm;
             let s1: u8 = tracks[mid].imm_def_shift;
-            let op2: u8 = inst.opcode;
-            let c2: u64 = inst.immediate_value;
-            let s2: u8 = inst.shift_amount;
-            let wrap2: bool8 = inst.auxiliary_kind == |selected_ir|::SEL_ARITH_WRAPPING;
+            let op2: u8 = instruction.opcode;
+            let c2: u64 = instruction.immediate_value;
+            let s2: u8 = instruction.shift_amount;
+            let wrap2: bool8 = instruction.auxiliary_kind == |selected_ir|::SEL_ARITH_WRAPPING;
             let is_and1: bool8 = op1 == |selected_ir|::SEL_OP_AND_RI || op1 == |selected_ir|::SEL_OP_AND_MASK;
             let is_and2: bool8 = op2 == |selected_ir|::SEL_OP_AND_RI || op2 == |selected_ir|::SEL_OP_AND_MASK;
             match {
@@ -538,7 +538,7 @@ machine try_reassociate_imm_chain(
                         shift: clamped_shift
                     }
                 },
-                op1 == |selected_ir|::SEL_OP_ROR_RI && op2 == |selected_ir|::SEL_OP_ROR_RI && tracks[mid].imm_def_aux == 0u8 && inst.auxiliary_kind == 0u8 && s1 < 64u8 && s2 < 64u8 -> {
+                op1 == |selected_ir|::SEL_OP_ROR_RI && op2 == |selected_ir|::SEL_OP_ROR_RI && tracks[mid].imm_def_aux == 0u8 && instruction.auxiliary_kind == 0u8 && s1 < 64u8 && s2 < 64u8 -> {
                     let combined_rot: u8 = (((s1 as u64) + (s2 as u64)) & 63u64) as u8;
                     match combined_rot == 0u8 {
                         true -> |ctrack|::ImmReassocResult {
@@ -558,7 +558,7 @@ machine try_reassociate_imm_chain(
                             }
                     }
                 },
-                op1 == |selected_ir|::SEL_OP_ROR_RI && op2 == |selected_ir|::SEL_OP_ROR_RI && tracks[mid].imm_def_aux == |selected_ir|::SEL_ROR_WIDTH_32 && inst.auxiliary_kind == |selected_ir|::SEL_ROR_WIDTH_32 && s1 < 32u8 && s2 < 32u8 -> {
+                op1 == |selected_ir|::SEL_OP_ROR_RI && op2 == |selected_ir|::SEL_OP_ROR_RI && tracks[mid].imm_def_aux == |selected_ir|::SEL_ROR_WIDTH_32 && instruction.auxiliary_kind == |selected_ir|::SEL_ROR_WIDTH_32 && s1 < 32u8 && s2 < 32u8 -> {
                     let combined_rot32: u8 = (((s1 as u64) + (s2 as u64)) & 31u64) as u8;
                     match combined_rot32 == 0u8 {
                         true -> |ctrack|::ImmReassocResult {
@@ -675,13 +675,13 @@ machine try_reassociate_imm_chain(
                         shift: s1
                     },
                 !is_x64 && op1 == |selected_ir|::SEL_OP_SHL_RI && (op2 == |selected_ir|::SEL_OP_SHR_U_RI || op2 == |selected_ir|::SEL_OP_SHR_S_RI) && s1 >= 1u8 && s2 > s1 && s2 <= 63u8 -> {
-                    let bfx_opc: u8 = match op2 == |selected_ir|::SEL_OP_SHR_U_RI {
+                    let bfx_opcode: u8 = match op2 == |selected_ir|::SEL_OP_SHR_U_RI {
                         true -> |selected_ir|::SEL_OP_UBFX,
                         false -> |selected_ir|::SEL_OP_SBFX
                     };
                     |ctrack|::ImmReassocResult {
                         matched: true,
-                        opcode: bfx_opc,
+                        opcode: bfx_opcode,
                         src_vreg: base,
                         imm: (64u8 - s2) as u64,
                         shift: s2 - s1
@@ -852,11 +852,11 @@ machine try_reassociate_imm_chain(
                         imm: 1u64,
                         shift: 0u8
                     },
-                op2 == |selected_ir|::SEL_OP_MUL_RI && op1 == |selected_ir|::SEL_OP_NEG && inst.auxiliary_kind == |selected_ir|::SEL_ARITH_WRAPPING -> {
-                    let neg_imm: u64 = 0u64 -% c2;
-                    let neg_fits_x64: bool8 = is_x64 && (neg_imm <= 2147483647u64 || neg_imm >= 18446744071562067968u64);
+                op2 == |selected_ir|::SEL_OP_MUL_RI && op1 == |selected_ir|::SEL_OP_NEG && instruction.auxiliary_kind == |selected_ir|::SEL_ARITH_WRAPPING -> {
+                    let neg_immediate: u64 = 0u64 -% c2;
+                    let neg_fits_x64: bool8 = is_x64 && (neg_immediate <= 2147483647u64 || neg_immediate >= 18446744071562067968u64);
                     match {
-                        neg_imm == 1u64 ->
+                        neg_immediate == 1u64 ->
                             |ctrack|::ImmReassocResult {
                                 matched: true,
                                 opcode: |selected_ir|::SEL_OP_COPY_I64,
@@ -869,13 +869,13 @@ machine try_reassociate_imm_chain(
                                 matched: true,
                                 opcode: |selected_ir|::SEL_OP_MUL_RI,
                                 src_vreg: base,
-                                imm: neg_imm,
+                                imm: neg_immediate,
                                 shift: 0u8
                             },
                         _ -> no_match
                     }
                 },
-                op2 == |selected_ir|::SEL_OP_MUL_RI && op1 == |selected_ir|::SEL_OP_MUL_RI && inst.auxiliary_kind == |selected_ir|::SEL_ARITH_WRAPPING -> {
+                op2 == |selected_ir|::SEL_OP_MUL_RI && op1 == |selected_ir|::SEL_OP_MUL_RI && instruction.auxiliary_kind == |selected_ir|::SEL_ARITH_WRAPPING -> {
                     let prod: u64 = c1 *% c2;
                     let prod_fits_x64: bool8 = is_x64 && (prod <= 2147483647u64 || prod >= 18446744071562067968u64);
                     match {

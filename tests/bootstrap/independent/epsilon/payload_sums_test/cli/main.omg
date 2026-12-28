@@ -4,12 +4,12 @@
 // on multi-payload construction, matching, sparse-zero defaults, binder views,
 // left-to-right ByteRange traps, and negative refusal twins.
 
-use {epsilon_bootstrap_common}/bytes.omg as bytes_mod;
+use {epsilon_bootstrap_common}/bytes.omg;
 use {epsilon_bootstrap_common}/eval_harness.omg as harness;
 use {omega}/language/core/authority/filesystem_authority.omg as filesystem_auth;
 use {omega}/language/core/authority/process_authority.omg as process_auth;
 use {omega}/language/core/process/process_exit.omg;
-use {omega}/language/core/process/program_launch.omg as launch_auth;
+use {omega}/language/core/process/program_launch.omg;
 use {system}/time/time_host.omg;
 use {system}/virtual_memory/pages.omg;
 use {system}/virtual_memory/virtual_memory.omg;
@@ -38,27 +38,27 @@ machine verify_negative_wrong_arg_type(
 ) -> bool8
     blocks?
     terminates?
-    reaches |virtual_memory|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |process_auth|::StandardOutput + |process_auth|::StandardError
+    reaches |virtual_memory|::OsPageMemory + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |process_auth|::StandardOutput + |process_auth|::StandardError
     crashes? Trap
     crashes? Abort
 {
     let needle: @[u8] = "Entry::Pair(12, 7)";
     let replacement: @[u8] = "Entry::Pair(self.default_entry, 7)";
-    let outcome: bool8 = match |bytes_mod|::buffer_open(base_source.length +| 64u64) {
-        |bytes_mod|::BufferOpenOutcome::Failed -> false,
-        |bytes_mod|::BufferOpenOutcome::Ok { buffer as replace_init } ->
-            match |bytes_mod|::buffer_replace_single(base_source, needle, replacement, move replace_init) {
-                |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> {
-                    |bytes_mod|::buffer_close(move kept);
+    let outcome: bool8 = match |bytes|::buffer_open(base_source.length +| 64u64) {
+        |bytes|::BufferOpenOutcome::Failed -> false,
+        |bytes|::BufferOpenOutcome::Ok { buffer as replace_init } ->
+            match |bytes|::buffer_replace_single(base_source, needle, replacement, move replace_init) {
+                |bytes|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                    |bytes|::buffer_close(move kept);
                     false
                 },
-                |bytes_mod|::BufferGrowOutcome::Ok { buffer as mutated_source } -> {
+                |bytes|::BufferGrowOutcome::Ok { buffer as mutated_source } -> {
                     let mutated_raw: @[u8] = |pages|::as_slice::<u8>(@mutated_source.run);
-                    let mutated_length: u64 = |bytes_mod|::min_u64(mutated_source.length, mutated_raw.length);
+                    let mutated_length: u64 = |bytes|::min_u64(mutated_source.length, mutated_raw.length);
                     let mutated_slice: @[u8] = @mutated_raw[0..mutated_length];
-                    let verified: bool8 = match |bytes_mod|::bytes_find_from(mutated_slice, replacement, 0u64) {
-                        |bytes_mod|::FindOutcome::Missing -> false,
-                        |bytes_mod|::FindOutcome::Found { offset as found_offset } ->
+                    let verified: bool8 = match |bytes|::bytes_find_from(mutated_slice, replacement, 0u64) {
+                        |bytes|::FindOutcome::Missing -> false,
+                        |bytes|::FindOutcome::Found { offset as found_offset } ->
                             match found_offset <= 4294967295u64 {
                                 false -> false,
                                 true ->
@@ -72,7 +72,7 @@ machine verify_negative_wrong_arg_type(
                                     )
                             }
                     };
-                    |bytes_mod|::buffer_close(move mutated_source);
+                    |bytes|::buffer_close(move mutated_source);
                     verified
                 }
             }
@@ -89,46 +89,46 @@ machine verify_negative_wrong_arg_type(
     ) -> bool8
         blocks?
         terminates?
-        reaches |virtual_memory|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |process_auth|::StandardOutput + |process_auth|::StandardError
+        reaches |virtual_memory|::OsPageMemory + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |process_auth|::StandardOutput + |process_auth|::StandardError
         crashes? Trap
         crashes? Abort
     {
-        let outcome: bool8 = match |bytes_mod|::buffer_open(256u64) {
-            |bytes_mod|::BufferOpenOutcome::Failed -> false,
-            |bytes_mod|::BufferOpenOutcome::Ok { buffer as expected_init } ->
-                match |bytes_mod|::buffer_push_slice(move expected_init, "rejected 18 ") {
-                    |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> {
-                        |bytes_mod|::buffer_close(move kept);
+        let outcome: bool8 = match |bytes|::buffer_open(256u64) {
+            |bytes|::BufferOpenOutcome::Failed -> false,
+            |bytes|::BufferOpenOutcome::Ok { buffer as expected_init } ->
+                match |bytes|::buffer_push_slice(move expected_init, "rejected 18 ") {
+                    |bytes|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                        |bytes|::buffer_close(move kept);
                         false
                     },
-                    |bytes_mod|::BufferGrowOutcome::Ok { buffer as expected_prefix } ->
-                        match |bytes_mod|::buffer_push_u64_decimal(move expected_prefix, found_offset) {
-                            |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> {
-                                |bytes_mod|::buffer_close(move kept);
+                    |bytes|::BufferGrowOutcome::Ok { buffer as expected_prefix } ->
+                        match |bytes|::buffer_push_u64_decimal(move expected_prefix, found_offset) {
+                            |bytes|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                                |bytes|::buffer_close(move kept);
                                 false
                             },
-                            |bytes_mod|::BufferGrowOutcome::Ok { buffer as expected_buffer } -> {
+                            |bytes|::BufferGrowOutcome::Ok { buffer as expected_buffer } -> {
                                 let expected_raw: @[u8] = |pages|::as_slice::<u8>(@expected_buffer.run);
-                                let expected_length: u64 = |bytes_mod|::min_u64(expected_buffer.length, expected_raw.length);
+                                let expected_length: u64 = |bytes|::min_u64(expected_buffer.length, expected_raw.length);
                                 let expected_compiler_text: @[u8] = @expected_raw[0..expected_length];
-                                let checked: bool8 = match |bytes_mod|::buffer_open(4096u64) {
-                                    |bytes_mod|::BufferOpenOutcome::Failed -> false,
-                                    |bytes_mod|::BufferOpenOutcome::Ok { buffer as compiler_init } ->
+                                let checked: bool8 = match |bytes|::buffer_open(4096u64) {
+                                    |bytes|::BufferOpenOutcome::Failed -> false,
+                                    |bytes|::BufferOpenOutcome::Ok { buffer as compiler_init } ->
                                         match blocks? |harness|::observe_binary(epsilon_compiler, mutated_slice, move compiler_init) {
-                                            |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> {
-                                                |bytes_mod|::buffer_close(move kept);
+                                            |bytes|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                                                |bytes|::buffer_close(move kept);
                                                 false
                                             },
-                                            |bytes_mod|::BufferGrowOutcome::Ok { buffer as compiler_buffer } -> {
+                                            |bytes|::BufferGrowOutcome::Ok { buffer as compiler_buffer } -> {
                                                 let compiler_raw: @[u8] = |pages|::as_slice::<u8>(@compiler_buffer.run);
-                                                let compiler_length: u64 = |bytes_mod|::min_u64(compiler_buffer.length, compiler_raw.length);
-                                                let compiler_ok: bool8 = |bytes_mod|::bytes_equal(@compiler_raw[0..compiler_length], expected_compiler_text);
+                                                let compiler_length: u64 = |bytes|::min_u64(compiler_buffer.length, compiler_raw.length);
+                                                let compiler_ok: bool8 = |bytes|::bytes_equal(@compiler_raw[0..compiler_length], expected_compiler_text);
                                                 let eval_ok: bool8 = match compiler_ok {
                                                     false -> false,
                                                     true ->
-                                                        match |bytes_mod|::buffer_open(4096u64) {
-                                                            |bytes_mod|::BufferOpenOutcome::Failed -> false,
-                                                            |bytes_mod|::BufferOpenOutcome::Ok { buffer as eval_init } ->
+                                                        match |bytes|::buffer_open(4096u64) {
+                                                            |bytes|::BufferOpenOutcome::Failed -> false,
+                                                            |bytes|::BufferOpenOutcome::Ok { buffer as eval_init } ->
                                                                 match blocks? |harness|::eval_with_reference(
                                                                         evaluator,
                                                                         closure_digest_raw,
@@ -136,19 +136,16 @@ machine verify_negative_wrong_arg_type(
                                                                         "",
                                                                         move eval_init
                                                                     ) {
-                                                                    |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> {
-                                                                        |bytes_mod|::buffer_close(move kept);
+                                                                    |bytes|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                                                                        |bytes|::buffer_close(move kept);
                                                                         false
                                                                     },
-                                                                    |bytes_mod|::BufferGrowOutcome::Ok { buffer as eval_buffer } -> {
+                                                                    |bytes|::BufferGrowOutcome::Ok { buffer as eval_buffer } -> {
                                                                         let eval_raw: @[u8] = |pages|::as_slice::<u8>(@eval_buffer.run);
-                                                                        let eval_length: u64 = |bytes_mod|::min_u64(eval_buffer.length, eval_raw.length);
+                                                                        let eval_length: u64 = |bytes|::min_u64(eval_buffer.length, eval_raw.length);
                                                                         let expected_eval: [u8; 6] = encode_eval_refusal(18u8, found_offset_u32);
-                                                                        let matched: bool8 = |bytes_mod|::bytes_equal(
-                                                                            @eval_raw[0..eval_length],
-                                                                            @expected_eval[..]
-                                                                        );
-                                                                        |bytes_mod|::buffer_close(move eval_buffer);
+                                                                        let matched: bool8 = |bytes|::bytes_equal(@eval_raw[0..eval_length], @expected_eval[..]);
+                                                                        |bytes|::buffer_close(move eval_buffer);
                                                                         matched
                                                                     }
                                                                 }
@@ -159,12 +156,12 @@ machine verify_negative_wrong_arg_type(
                                                         blocks? |harness|::write_pass_text_line("negative-wrong-arg-type", @compiler_raw[0..compiler_length]),
                                                     false -> {}
                                                 };
-                                                |bytes_mod|::buffer_close(move compiler_buffer);
+                                                |bytes|::buffer_close(move compiler_buffer);
                                                 eval_ok
                                             }
                                         }
                                 };
-                                |bytes_mod|::buffer_close(move expected_buffer);
+                                |bytes|::buffer_close(move expected_buffer);
                                 checked
                             }
                         }
@@ -182,23 +179,23 @@ machine verify_negative_wrong_binder_count(
 ) -> bool8
     blocks?
     terminates?
-    reaches |virtual_memory|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |process_auth|::StandardOutput + |process_auth|::StandardError
+    reaches |virtual_memory|::OsPageMemory + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |process_auth|::StandardOutput + |process_auth|::StandardError
     crashes? Trap
     crashes? Abort
 {
     let needle: @[u8] = "Entry::Pair{x, tag} -> x * 10 + tag";
     let replacement: @[u8] = "Entry::Pair{x} -> x";
-    let outcome: bool8 = match |bytes_mod|::buffer_open(base_source.length +| 64u64) {
-        |bytes_mod|::BufferOpenOutcome::Failed -> false,
-        |bytes_mod|::BufferOpenOutcome::Ok { buffer as replace_init } ->
-            match |bytes_mod|::buffer_replace_single(base_source, needle, replacement, move replace_init) {
-                |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> {
-                    |bytes_mod|::buffer_close(move kept);
+    let outcome: bool8 = match |bytes|::buffer_open(base_source.length +| 64u64) {
+        |bytes|::BufferOpenOutcome::Failed -> false,
+        |bytes|::BufferOpenOutcome::Ok { buffer as replace_init } ->
+            match |bytes|::buffer_replace_single(base_source, needle, replacement, move replace_init) {
+                |bytes|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                    |bytes|::buffer_close(move kept);
                     false
                 },
-                |bytes_mod|::BufferGrowOutcome::Ok { buffer as mutated_source } -> {
+                |bytes|::BufferGrowOutcome::Ok { buffer as mutated_source } -> {
                     let mutated_raw: @[u8] = |pages|::as_slice::<u8>(@mutated_source.run);
-                    let mutated_length: u64 = |bytes_mod|::min_u64(mutated_source.length, mutated_raw.length);
+                    let mutated_length: u64 = |bytes|::min_u64(mutated_source.length, mutated_raw.length);
                     let matched: bool8 = blocks? |harness|::verify_negative_twin(
                         epsilon_compiler,
                         evaluator,
@@ -206,7 +203,7 @@ machine verify_negative_wrong_binder_count(
                         @mutated_raw[0..mutated_length],
                         "negative-wrong-binder-count"
                     );
-                    |bytes_mod|::buffer_close(move mutated_source);
+                    |bytes|::buffer_close(move mutated_source);
                     matched
                 }
             }
@@ -220,55 +217,55 @@ machine verify_pure_mode_control(
 ) -> bool8
     blocks?
     terminates?
-    reaches |virtual_memory|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |process_auth|::StandardOutput + |process_auth|::StandardError
+    reaches |virtual_memory|::OsPageMemory + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |process_auth|::StandardOutput + |process_auth|::StandardError
     crashes? Trap
     crashes? Abort
 {
     let pure_tail: @[u8] = "data Main { console: Console; }\nmachine Main::main(@mutable self) {}\ndata Color { case Red(value: i32); case Blue; }\nmachine nominal(value: Color) -> i32 { return 0; }\n";
-    let outcome: bool8 = match |bytes_mod|::buffer_open(console_bytes.length +| pure_tail.length +| 16u64) {
-        |bytes_mod|::BufferOpenOutcome::Failed -> false,
-        |bytes_mod|::BufferOpenOutcome::Ok { buffer as source_init } ->
-            match |bytes_mod|::buffer_push_slice(move source_init, console_bytes) {
-                |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> {
-                    |bytes_mod|::buffer_close(move kept);
+    let outcome: bool8 = match |bytes|::buffer_open(console_bytes.length +| pure_tail.length +| 16u64) {
+        |bytes|::BufferOpenOutcome::Failed -> false,
+        |bytes|::BufferOpenOutcome::Ok { buffer as source_init } ->
+            match |bytes|::buffer_push_slice(move source_init, console_bytes) {
+                |bytes|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                    |bytes|::buffer_close(move kept);
                     false
                 },
-                |bytes_mod|::BufferGrowOutcome::Ok { buffer as source_prefix } ->
-                    match |bytes_mod|::buffer_push_slice(move source_prefix, pure_tail) {
-                        |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> {
-                            |bytes_mod|::buffer_close(move kept);
+                |bytes|::BufferGrowOutcome::Ok { buffer as source_prefix } ->
+                    match |bytes|::buffer_push_slice(move source_prefix, pure_tail) {
+                        |bytes|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                            |bytes|::buffer_close(move kept);
                             false
                         },
-                        |bytes_mod|::BufferGrowOutcome::Ok { buffer as source_buffer } -> {
+                        |bytes|::BufferGrowOutcome::Ok { buffer as source_buffer } -> {
                             let source_raw: @[u8] = |pages|::as_slice::<u8>(@source_buffer.run);
-                            let source_length: u64 = |bytes_mod|::min_u64(source_buffer.length, source_raw.length);
-                            let matched: bool8 = match |bytes_mod|::buffer_open(4096u64) {
-                                |bytes_mod|::BufferOpenOutcome::Failed -> false,
-                                |bytes_mod|::BufferOpenOutcome::Ok { buffer as obs_init } ->
+                            let source_length: u64 = |bytes|::min_u64(source_buffer.length, source_raw.length);
+                            let matched: bool8 = match |bytes|::buffer_open(4096u64) {
+                                |bytes|::BufferOpenOutcome::Failed -> false,
+                                |bytes|::BufferOpenOutcome::Ok { buffer as obs_init } ->
                                     match blocks? |harness|::observe_binary(epsilon_compiler, @source_raw[0..source_length], move obs_init) {
-                                        |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> {
-                                            |bytes_mod|::buffer_close(move kept);
+                                        |bytes|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                                            |bytes|::buffer_close(move kept);
                                             false
                                         },
-                                        |bytes_mod|::BufferGrowOutcome::Ok { buffer as obs_buffer } -> {
+                                        |bytes|::BufferGrowOutcome::Ok { buffer as obs_buffer } -> {
                                             let obs_raw: @[u8] = |pages|::as_slice::<u8>(@obs_buffer.run);
-                                            let obs_length: u64 = |bytes_mod|::min_u64(obs_buffer.length, obs_raw.length);
+                                            let obs_length: u64 = |bytes|::min_u64(obs_buffer.length, obs_raw.length);
                                             let obs_slice: @[u8] = @obs_raw[0..obs_length];
-                                            let has_def: bool8 = match |bytes_mod|::bytes_find_from(obs_slice, "(def", 0u64) {
-                                                |bytes_mod|::FindOutcome::Found { .. } -> true,
-                                                |bytes_mod|::FindOutcome::Missing -> false
+                                            let has_def: bool8 = match |bytes|::bytes_find_from(obs_slice, "(def", 0u64) {
+                                                |bytes|::FindOutcome::Found { .. } -> true,
+                                                |bytes|::FindOutcome::Missing -> false
                                             };
-                                            let control_ok: bool8 = |bytes_mod|::bytes_starts_with(obs_slice, "unsupported ") && !has_def;
+                                            let control_ok: bool8 = |bytes|::bytes_starts_with(obs_slice, "unsupported ") && !has_def;
                                             match control_ok {
                                                 true -> blocks? |harness|::write_pass_text_line("pure-mode-unsupported-control", obs_slice),
                                                 false -> {}
                                             };
-                                            |bytes_mod|::buffer_close(move obs_buffer);
+                                            |bytes|::buffer_close(move obs_buffer);
                                             control_ok
                                         }
                                     }
                             };
-                            |bytes_mod|::buffer_close(move source_buffer);
+                            |bytes|::buffer_close(move source_buffer);
                             matched
                         }
                     }
@@ -282,18 +279,18 @@ machine run_all_cases(
 ) -> bool8
     blocks?
     terminates?
-    reaches |virtual_memory|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |process_auth|::StandardOutput + |process_auth|::StandardError
+    reaches |virtual_memory|::OsPageMemory + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |process_auth|::StandardOutput + |process_auth|::StandardError
     crashes? Trap
     crashes? Abort
 {
     let compiler_raw: @[u8] = |pages|::as_slice::<u8>(@environment.epsilon_compiler.run);
-    let compiler_length: u64 = |bytes_mod|::min_u64(environment.epsilon_compiler.length, compiler_raw.length);
+    let compiler_length: u64 = |bytes|::min_u64(environment.epsilon_compiler.length, compiler_raw.length);
     let evaluator_raw: @[u8] = |pages|::as_slice::<u8>(@environment.evaluator.run);
-    let evaluator_length: u64 = |bytes_mod|::min_u64(environment.evaluator.length, evaluator_raw.length);
+    let evaluator_length: u64 = |bytes|::min_u64(environment.evaluator.length, evaluator_raw.length);
     let console_raw: @[u8] = |pages|::as_slice::<u8>(@environment.console_bytes.run);
-    let console_length: u64 = |bytes_mod|::min_u64(environment.console_bytes.length, console_raw.length);
+    let console_length: u64 = |bytes|::min_u64(environment.console_bytes.length, console_raw.length);
     let source_raw: @[u8] = |pages|::as_slice::<u8>(@environment.source_bytes.run);
-    let source_length: u64 = |bytes_mod|::min_u64(environment.source_bytes.length, source_raw.length);
+    let source_length: u64 = |bytes|::min_u64(environment.source_bytes.length, source_raw.length);
     let positive_expected: [u8; 6] = expected_positive_all();
     let case_positive_ok: bool8 = blocks? |harness|::run_eval_case(environment, "positive-all", "\x00", @positive_expected[..]);
     let case_second_ok: bool8 = match case_positive_ok {
@@ -334,7 +331,7 @@ machine run_all_cases(
 public machine main()
     blocks?
     terminates?
-    reaches |process_auth|::ProcessArguments + |process_auth|::StandardOutput + |process_auth|::StandardError + |process_exit|::ProcessExit + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration
+    reaches |process_auth|::ProcessArguments + |process_auth|::StandardOutput + |process_auth|::StandardError + |process_exit|::ProcessExit + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration
     crashes? Trap
     crashes? Abort
 {

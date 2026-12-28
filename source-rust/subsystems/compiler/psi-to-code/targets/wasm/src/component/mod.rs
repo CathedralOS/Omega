@@ -71,11 +71,11 @@ pub fn emit_component_and_wit(
             let ImportDesc::Func(tidx) = imp.desc else {
                 return Err("__omega_cabi_mem only supports function imports".to_owned());
             };
-            let sig = core_types
+            let signature = core_types
                 .get(tidx as usize)
                 .ok_or_else(|| format!("__omega_cabi_mem.`{}` invalid type index", imp.name))?
                 .clone();
-            cabi_mem_imports.push((imp.module.clone(), imp.name.clone(), sig));
+            cabi_mem_imports.push((imp.module.clone(), imp.name.clone(), signature));
         } else {
             external_core_imports.push(imp.clone());
         }
@@ -100,8 +100,8 @@ pub fn emit_component_and_wit(
     for &idx in &mem_slot_indices {
         shim_sigs.push(planned[idx].core_sig.clone());
     }
-    for (_, _, sig) in &cabi_mem_imports {
-        shim_sigs.push(sig.clone());
+    for (_, _, signature) in &cabi_mem_imports {
+        shim_sigs.push(signature.clone());
     }
 
     // Step 2: Emit & instantiate the indirect-call shim core module when needed.
@@ -110,27 +110,27 @@ pub fn emit_component_and_wit(
     const UNASSIGNED_CORE_FUNC: u32 = u32::MAX;
     let mut slot_core_funcs: Vec<u32> = vec![UNASSIGNED_CORE_FUNC; planned.len()];
     let mut shim_cabi_mem_core_indices = Vec::<u32>::with_capacity(cabi_mem_imports.len());
-    let mut shim_table_core_idx = None;
+    let mut shim_table_core_index = None;
     if total_shim_slots > 0 {
         let shim_bytes = build_shim_core_module(&shim_sigs);
-        let shim_mod_idx = comp.push_core_module(shim_bytes);
-        let shim_inst_idx = comp.push_core_instance(CoreInstanceDef::Instantiate {
-            module_idx: shim_mod_idx,
+        let shim_mod_index = comp.push_core_module(shim_bytes);
+        let shim_instance_index = comp.push_core_instance(CoreInstanceDef::Instantiate {
+            module_idx: shim_mod_index,
             args: Vec::new(),
         });
-        let table_idx = comp.push_alias(ComponentAlias {
+        let table_index = comp.push_alias(ComponentAlias {
             sort: ComponentSort::Core(CoreSort::Table),
             target: AliasTarget::CoreExport {
-                instance: shim_inst_idx,
+                instance: shim_instance_index,
                 name: std::sync::Arc::from("$imports"),
             },
         });
-        shim_table_core_idx = Some(table_idx);
+        shim_table_core_index = Some(table_index);
         for (k, &slot_idx) in mem_slot_indices.iter().enumerate() {
             let fn_idx = comp.push_alias(ComponentAlias {
                 sort: ComponentSort::Core(CoreSort::Func),
                 target: AliasTarget::CoreExport {
-                    instance: shim_inst_idx,
+                    instance: shim_instance_index,
                     name: format!("f{k}").into(),
                 },
             });
@@ -142,7 +142,7 @@ pub fn emit_component_and_wit(
             let fn_idx = comp.push_alias(ComponentAlias {
                 sort: ComponentSort::Core(CoreSort::Func),
                 target: AliasTarget::CoreExport {
-                    instance: shim_inst_idx,
+                    instance: shim_instance_index,
                     name: format!("f{k}").into(),
                 },
             });
@@ -173,54 +173,55 @@ pub fn emit_component_and_wit(
     // Step 4: Group core imports by their core module string into `CoreInstanceDef::FromExports`.
     let mut by_core_mod = FlatMap::<std::sync::Arc<str>, Vec<(std::sync::Arc<str>, u32)>>::new();
     for (slot_idx, slot) in planned.iter().enumerate() {
-        let core_fn_idx = slot_core_funcs[slot_idx];
+        let core_function_index = slot_core_funcs[slot_idx];
         assert_ne!(
-            core_fn_idx, UNASSIGNED_CORE_FUNC,
+            core_function_index, UNASSIGNED_CORE_FUNC,
             "core func for planned import slot"
         );
         by_core_mod
             .or_insert_with(slot.module.clone(), Vec::new)
-            .push((slot.name.clone(), core_fn_idx));
+            .push((slot.name.clone(), core_function_index));
     }
-    for ((mod_name, field_name, _), &core_fn_idx) in cabi_mem_imports
+    for ((mod_name, field_name, _), &core_function_index) in cabi_mem_imports
         .iter()
         .zip(shim_cabi_mem_core_indices.iter())
     {
         by_core_mod
             .or_insert_with(mod_name.clone(), Vec::new)
-            .push((field_name.clone(), core_fn_idx));
+            .push((field_name.clone(), core_function_index));
     }
 
-    let mut instantiate_args = Vec::with_capacity(by_core_mod.len());
+    let mut instantiate_arguments = Vec::with_capacity(by_core_mod.len());
     for (mod_name, entries) in by_core_mod {
         let exports = entries
             .into_iter()
             .map(|(name, index)| (name, ExportKind::Func, index))
             .collect();
-        let arg_inst_idx = comp.push_core_instance(CoreInstanceDef::FromExports(exports));
-        instantiate_args.push((mod_name, arg_inst_idx));
+        let argument_instance_index =
+            comp.push_core_instance(CoreInstanceDef::FromExports(exports));
+        instantiate_arguments.push((mod_name, argument_instance_index));
     }
 
     // Step 5: Embed and instantiate the main compiled core Wasm module!
-    let main_mod_idx = comp.push_core_module(core_wasm_bytes.to_vec());
-    let main_inst_idx = comp.push_core_instance(CoreInstanceDef::Instantiate {
-        module_idx: main_mod_idx,
-        args: instantiate_args,
+    let main_mod_index = comp.push_core_module(core_wasm_bytes.to_vec());
+    let main_instance_index = comp.push_core_instance(CoreInstanceDef::Instantiate {
+        module_idx: main_mod_index,
+        args: instantiate_arguments,
     });
 
     // Alias linear `memory` and (if present) `cabi_realloc` from main core instance.
-    let core_mem_idx = comp.push_alias(ComponentAlias {
+    let core_memory_index = comp.push_alias(ComponentAlias {
         sort: ComponentSort::Core(CoreSort::Memory),
         target: AliasTarget::CoreExport {
-            instance: main_inst_idx,
+            instance: main_instance_index,
             name: std::sync::Arc::from("memory"),
         },
     });
-    let core_realloc_idx = if emit_cabi_realloc {
+    let core_realloc_index = if emit_cabi_realloc {
         Some(comp.push_alias(ComponentAlias {
             sort: ComponentSort::Core(CoreSort::Func),
             target: AliasTarget::CoreExport {
-                instance: main_inst_idx,
+                instance: main_instance_index,
                 name: std::sync::Arc::from("cabi_realloc"),
             },
         }))
@@ -241,40 +242,45 @@ pub fn emit_component_and_wit(
             else {
                 unreachable!();
             };
-            let mut opts = vec![CanonOpt::Memory(core_mem_idx)];
+            let mut opts = vec![CanonOpt::Memory(core_memory_index)];
             if needs_realloc {
-                let realloc_idx = core_realloc_idx.ok_or_else(|| {
+                let realloc_index = core_realloc_index.ok_or_else(|| {
                     "cabi_realloc required for WASI P2 lowering but not exported".to_owned()
                 })?;
-                opts.push(CanonOpt::Realloc(realloc_idx));
+                opts.push(CanonOpt::Realloc(realloc_index));
             }
             if needs_utf8 {
                 opts.push(CanonOpt::StringUtf8);
             }
-            let real_fn_idx = comp.push_canonical(CanonicalDef::Lower {
+            let real_function_index = comp.push_canonical(CanonicalDef::Lower {
                 func_idx: slot.target_idx,
                 opts,
             });
-            real_shim_funcs.push(real_fn_idx);
+            real_shim_funcs.push(real_function_index);
         }
 
         if !cabi_mem_imports.is_empty() {
             let cabi_mem_bytes = build_cabi_mem_core_module()?;
-            let cabi_mem_mod_idx = comp.push_core_module(cabi_mem_bytes);
-            let cabi_mem_arg_inst = comp.push_core_instance(CoreInstanceDef::FromExports(vec![(
-                std::sync::Arc::from("memory"),
-                ExportKind::Memory,
-                core_mem_idx,
-            )]));
-            let cabi_mem_inst = comp.push_core_instance(CoreInstanceDef::Instantiate {
-                module_idx: cabi_mem_mod_idx,
-                args: vec![(std::sync::Arc::from("mod"), cabi_mem_arg_inst)],
-            });
+            let cabi_memory_mod_index = comp.push_core_module(cabi_mem_bytes);
+            let canonical_abi_memory_argument_instance =
+                comp.push_core_instance(CoreInstanceDef::FromExports(vec![(
+                    std::sync::Arc::from("memory"),
+                    ExportKind::Memory,
+                    core_memory_index,
+                )]));
+            let canonical_abi_memory_instance =
+                comp.push_core_instance(CoreInstanceDef::Instantiate {
+                    module_idx: cabi_memory_mod_index,
+                    args: vec![(
+                        std::sync::Arc::from("mod"),
+                        canonical_abi_memory_argument_instance,
+                    )],
+                });
             for (_, field_name, _) in &cabi_mem_imports {
                 let fn_idx = comp.push_alias(ComponentAlias {
                     sort: ComponentSort::Core(CoreSort::Func),
                     target: AliasTarget::CoreExport {
-                        instance: cabi_mem_inst,
+                        instance: canonical_abi_memory_instance,
                         name: field_name.clone(),
                     },
                 });
@@ -283,55 +289,61 @@ pub fn emit_component_and_wit(
         }
 
         let fixup_bytes = build_fixup_core_module(&shim_sigs);
-        let fixup_mod_idx = comp.push_core_module(fixup_bytes);
+        let fixup_mod_index = comp.push_core_module(fixup_bytes);
 
         let mut fixup_exports = Vec::with_capacity(1 + real_shim_funcs.len());
         fixup_exports.push((
             std::sync::Arc::from("$imports"),
             ExportKind::Table,
-            shim_table_core_idx.expect("shim table exists"),
+            shim_table_core_index.expect("shim table exists"),
         ));
-        for (k, &real_fn_idx) in real_shim_funcs.iter().enumerate() {
-            fixup_exports.push((format!("f{k}").into(), ExportKind::Func, real_fn_idx));
+        for (k, &real_function_index) in real_shim_funcs.iter().enumerate() {
+            fixup_exports.push((
+                format!("f{k}").into(),
+                ExportKind::Func,
+                real_function_index,
+            ));
         }
-        let fixup_arg_inst = comp.push_core_instance(CoreInstanceDef::FromExports(fixup_exports));
+        let fixup_argument_instance =
+            comp.push_core_instance(CoreInstanceDef::FromExports(fixup_exports));
         let _fixup_inst = comp.push_core_instance(CoreInstanceDef::Instantiate {
-            module_idx: fixup_mod_idx,
-            args: vec![(std::sync::Arc::from("mod"), fixup_arg_inst)],
+            module_idx: fixup_mod_index,
+            args: vec![(std::sync::Arc::from("mod"), fixup_argument_instance)],
         });
     }
 
     // Step 7: Export `wasi:cli/run@0.2.0` for `BuildProduct::Application`.
     if has_run_export {
-        let run_result_ty = comp.push_type(ComponentTypeDef::Defined(DefinedType::Result {
+        let run_result_type = comp.push_type(ComponentTypeDef::Defined(DefinedType::Result {
             ok: None,
             err: None,
         }));
-        let run_fn_ty = comp.push_type(ComponentTypeDef::Func(ComponentFuncType {
+        let run_function_type = comp.push_type(ComponentTypeDef::Func(ComponentFuncType {
             params: Vec::new(),
-            result: Some(ComponentValType::TypeIdx(run_result_ty)),
+            result: Some(ComponentValType::TypeIdx(run_result_type)),
         }));
-        let core_run_idx = comp.push_alias(ComponentAlias {
+        let core_run_index = comp.push_alias(ComponentAlias {
             sort: ComponentSort::Core(CoreSort::Func),
             target: AliasTarget::CoreExport {
-                instance: main_inst_idx,
+                instance: main_instance_index,
                 name: std::sync::Arc::from("wasi:cli/run@0.2.0#run"),
             },
         });
-        let comp_run_idx = comp.push_canonical(CanonicalDef::Lift {
-            core_func_idx: core_run_idx,
+        let comp_run_index = comp.push_canonical(CanonicalDef::Lift {
+            core_func_idx: core_run_index,
             opts: Vec::new(),
-            type_idx: run_fn_ty,
+            type_idx: run_function_type,
         });
-        let run_inst_idx = comp.push_component_instance(ComponentInstanceDef::FromExports(vec![(
-            ExternName::kebab("run"),
-            ComponentSort::Func,
-            comp_run_idx,
-        )]));
+        let run_instance_index =
+            comp.push_component_instance(ComponentInstanceDef::FromExports(vec![(
+                ExternName::kebab("run"),
+                ComponentSort::Func,
+                comp_run_index,
+            )]));
         comp.push_export(ComponentExportDef {
             name: ExternName::interface("wasi:cli/run@0.2.0"),
             sort: ComponentSort::Instance,
-            idx: run_inst_idx,
+            idx: run_instance_index,
             ty: None,
         });
     }
@@ -344,10 +356,10 @@ pub fn emit_component_and_wit(
                 || e.result.as_ref().is_some_and(|(t, _)| uses_list_u8(t))
         });
         if needs_list_u8 {
-            let list_ty_idx = comp.push_type(ComponentTypeDef::Defined(DefinedType::List(
+            let list_type_index = comp.push_type(ComponentTypeDef::Defined(DefinedType::List(
                 ComponentValType::Primitive(ComponentPrimType::U8),
             )));
-            defined_type_indices.insert(std::sync::Arc::from("__list_u8"), list_ty_idx);
+            defined_type_indices.insert(std::sync::Arc::from("__list_u8"), list_type_index);
         }
 
         let mut records = FlatMap::<std::sync::Arc<str>, &[WitRecordField]>::new();
@@ -383,15 +395,15 @@ pub fn emit_component_and_wit(
                         )
                     })
                     .collect();
-                let local_rec_idx =
+                let local_rec_index =
                     comp.push_type(ComponentTypeDef::Defined(DefinedType::Record(rec_fields)));
-                let exported_rec_idx = comp.push_export(ComponentExportDef {
+                let exported_rec_index = comp.push_export(ComponentExportDef {
                     name: ExternName::kebab(rec_name.clone()),
                     sort: ComponentSort::Type,
-                    idx: local_rec_idx,
+                    idx: local_rec_index,
                     ty: None,
                 });
-                defined_type_indices.insert(rec_name.clone(), exported_rec_idx);
+                defined_type_indices.insert(rec_name.clone(), exported_rec_index);
                 emitted_records.insert(rec_name.clone());
                 progressed = true;
             }
@@ -402,39 +414,39 @@ pub fn emit_component_and_wit(
 
         for exp in wit_exports {
             let fn_ty = exp.to_component_func_type(&defined_type_indices);
-            let fn_ty_idx = comp.push_type(ComponentTypeDef::Func(fn_ty));
-            let core_fn_idx = comp.push_alias(ComponentAlias {
+            let function_type_index = comp.push_type(ComponentTypeDef::Func(fn_ty));
+            let core_function_index = comp.push_alias(ComponentAlias {
                 sort: ComponentSort::Core(CoreSort::Func),
                 target: AliasTarget::CoreExport {
-                    instance: main_inst_idx,
+                    instance: main_instance_index,
                     name: exp.core_export_name.clone(),
                 },
             });
             let mut opts = Vec::new();
             if exp.needs_memory {
-                opts.push(CanonOpt::Memory(core_mem_idx));
+                opts.push(CanonOpt::Memory(core_memory_index));
             }
             if exp.needs_realloc {
-                let realloc_idx = core_realloc_idx.ok_or_else(|| {
+                let realloc_index = core_realloc_index.ok_or_else(|| {
                     format!(
                         "cabi_realloc required for WIT export `{}` but not exported",
                         exp.wit_name
                     )
                 })?;
-                opts.push(CanonOpt::Realloc(realloc_idx));
+                opts.push(CanonOpt::Realloc(realloc_index));
             }
             if exp.needs_utf8 {
                 opts.push(CanonOpt::StringUtf8);
             }
-            let comp_fn_idx = comp.push_canonical(CanonicalDef::Lift {
-                core_func_idx: core_fn_idx,
+            let comp_function_index = comp.push_canonical(CanonicalDef::Lift {
+                core_func_idx: core_function_index,
                 opts,
-                type_idx: fn_ty_idx,
+                type_idx: function_type_index,
             });
             comp.push_export(ComponentExportDef {
                 name: ExternName::kebab(exp.wit_name.clone()),
                 sort: ComponentSort::Func,
-                idx: comp_fn_idx,
+                idx: comp_function_index,
                 ty: None,
             });
         }
@@ -449,8 +461,8 @@ pub fn emit_component_and_wit(
     })
 }
 
-fn uses_list_u8(ty: &WitType) -> bool {
-    match ty {
+fn uses_list_u8(value_type: &WitType) -> bool {
+    match value_type {
         WitType::ListU8 => true,
         WitType::Record { fields, .. } => fields.iter().any(|f| uses_list_u8(&f.ty)),
         WitType::Bool
@@ -469,8 +481,11 @@ fn uses_list_u8(ty: &WitType) -> bool {
     }
 }
 
-fn record_deps_satisfied(ty: &WitType, defined: &FlatMap<std::sync::Arc<str>, u32>) -> bool {
-    match ty {
+fn record_deps_satisfied(
+    value_type: &WitType,
+    defined: &FlatMap<std::sync::Arc<str>, u32>,
+) -> bool {
+    match value_type {
         WitType::Record { name, fields } => {
             defined.contains_key(name)
                 && fields.iter().all(|f| record_deps_satisfied(&f.ty, defined))
@@ -492,11 +507,11 @@ fn record_deps_satisfied(ty: &WitType, defined: &FlatMap<std::sync::Arc<str>, u3
     }
 }
 
-fn build_shim_core_module(sigs: &[FuncType]) -> Vec<u8> {
-    let k = sigs.len() as u64;
+fn build_shim_core_module(signatures: &[FuncType]) -> Vec<u8> {
+    let k = signatures.len() as u64;
     let mut types = Vec::<FuncType>::new();
-    let mut functions = Vec::<DefinedFunction>::with_capacity(sigs.len());
-    let mut exports = Vec::<Export>::with_capacity(sigs.len() + 1);
+    let mut functions = Vec::<DefinedFunction>::with_capacity(signatures.len());
+    let mut exports = Vec::<Export>::with_capacity(signatures.len() + 1);
 
     exports.push(Export {
         name: std::sync::Arc::from("$imports"),
@@ -504,10 +519,10 @@ fn build_shim_core_module(sigs: &[FuncType]) -> Vec<u8> {
         index: 0,
     });
 
-    for (shim_i, sig) in sigs.iter().enumerate() {
-        let type_idx = crate::wasm::lower::imports_exports::intern_type_ref(&mut types, sig);
-        let mut body = Vec::with_capacity(sig.params.len() + 3);
-        for p_idx in 0..sig.params.len() {
+    for (shim_i, signature) in signatures.iter().enumerate() {
+        let type_idx = crate::wasm::lower::imports_exports::intern_type_ref(&mut types, signature);
+        let mut body = Vec::with_capacity(signature.params.len() + 3);
+        for p_idx in 0..signature.params.len() {
             body.push(Instruction::LocalGet(p_idx as u32));
         }
         body.push(Instruction::I32Const(shim_i as i32));
@@ -516,7 +531,7 @@ fn build_shim_core_module(sigs: &[FuncType]) -> Vec<u8> {
             table_idx: 0,
         });
 
-        let func_idx = functions.len() as u32;
+        let function_index = functions.len() as u32;
         functions.push(DefinedFunction {
             type_idx,
             name: None,
@@ -526,7 +541,7 @@ fn build_shim_core_module(sigs: &[FuncType]) -> Vec<u8> {
         exports.push(Export {
             name: format!("f{shim_i}").into(),
             kind: ExportKind::Func,
-            index: func_idx,
+            index: function_index,
         });
     }
 
@@ -555,11 +570,11 @@ fn build_shim_core_module(sigs: &[FuncType]) -> Vec<u8> {
     module.encode()
 }
 
-fn build_fixup_core_module(sigs: &[FuncType]) -> Vec<u8> {
-    let k = sigs.len() as u64;
+fn build_fixup_core_module(signatures: &[FuncType]) -> Vec<u8> {
+    let k = signatures.len() as u64;
     let mut types = Vec::<FuncType>::new();
-    let mut imports = Vec::<Import>::with_capacity(sigs.len() + 1);
-    let mut func_indices = Vec::<u32>::with_capacity(sigs.len());
+    let mut imports = Vec::<Import>::with_capacity(signatures.len() + 1);
+    let mut func_indices = Vec::<u32>::with_capacity(signatures.len());
 
     imports.push(Import {
         provider: Default::default(),
@@ -577,13 +592,14 @@ fn build_fixup_core_module(sigs: &[FuncType]) -> Vec<u8> {
     });
 
     let mod_name: std::sync::Arc<str> = std::sync::Arc::from("mod");
-    for (shim_i, sig) in sigs.iter().enumerate() {
-        let type_idx = crate::wasm::lower::imports_exports::intern_type_ref(&mut types, sig);
+    for (shim_i, signature) in signatures.iter().enumerate() {
+        let type_index =
+            crate::wasm::lower::imports_exports::intern_type_ref(&mut types, signature);
         imports.push(Import {
             provider: Default::default(),
             module: std::sync::Arc::clone(&mod_name),
             name: format!("f{shim_i}").into(),
-            desc: ImportDesc::Func(type_idx),
+            desc: ImportDesc::Func(type_index),
         });
         func_indices.push(shim_i as u32);
     }
@@ -741,7 +757,7 @@ mod tests {
 
     #[test]
     fn internal_shim_fixup_and_cabi_mem_modules_encode_valid_wasm_headers() {
-        let sigs = vec![
+        let signatures = vec![
             FuncType {
                 params: vec![ValType::I32, ValType::I32],
                 results: vec![ValType::I32],
@@ -751,8 +767,8 @@ mod tests {
                 results: vec![ValType::I32],
             },
         ];
-        let shim = build_shim_core_module(&sigs);
-        let fixup = build_fixup_core_module(&sigs);
+        let shim = build_shim_core_module(&signatures);
+        let fixup = build_fixup_core_module(&signatures);
         let cabi_mem = build_cabi_mem_core_module().expect("cabi_mem core module");
         for bytes in [&shim, &fixup, &cabi_mem] {
             assert!(bytes.len() >= 8);

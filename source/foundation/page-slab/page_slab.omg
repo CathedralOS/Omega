@@ -4,7 +4,7 @@ use {omega}/language/core/memory/backing.omg;
 use {omega}/language/core/memory/each.omg;
 use {omega}/language/core/memory/region.omg;
 use {omega}/language/core/memory/resident.omg;
-use {system}/virtual_memory/virtual_memory.omg as vm;
+use {system}/virtual_memory/virtual_memory.omg;
 
 // Untrusted library-defined linear memory extents over canonical protected
 // `omega::core::memory::Region`. Carries zero compiler privileges, zero
@@ -188,11 +188,11 @@ machine lemma_no_wrap_lt(
 
 machine lemma_mul_succ(
     left: u64,
-    second_arg: u64,
+    second_argument: u64,
     right: u64
 )
-    requires embed(second_arg) == embed(left) + 1
-    ensures embed(second_arg) * embed(right) == embed(left) * embed(right) + embed(right)
+    requires embed(second_argument) == embed(left) + 1
+    ensures embed(second_argument) * embed(right) == embed(left) * embed(right) + embed(right)
     reaches none
 {
 }
@@ -645,9 +645,9 @@ public machine split8<T>(
     let total: u64 = whole.count;
     let parts: RunParts<T> = split::<T>(move whole, lo_count);
     let { left, right } = move parts;
-    let lo: Split4<T> = split4::<T>(move left, lo_lo, c0, c2);
-    let hi: Split4<T> = split4::<T>(move right, hi_lo, c4, c6);
-    Split8::<T> { base: base, count: total, lo: move lo, hi: move hi }
+    let low: Split4<T> = split4::<T>(move left, lo_lo, c0, c2);
+    let high: Split4<T> = split4::<T>(move right, hi_lo, c4, c6);
+    Split8::<T> { base: base, count: total, lo: move low, hi: move high }
 }
 
 public machine retire_split8<T>(
@@ -657,9 +657,9 @@ public machine retire_split8<T>(
     reaches none
 {
     let Split8 { base as _, count as _, lo, hi } = move oct;
-    let e_lo: Extent = retire_split4::<T>(move lo);
-    let e_hi: Extent = retire_split4::<T>(move hi);
-    merge_extents(move e_lo, move e_hi)
+    let lower_extent: Extent = retire_split4::<T>(move lo);
+    let upper_extent: Extent = retire_split4::<T>(move hi);
+    merge_extents(move lower_extent, move upper_extent)
 }
 
 public data Split16<T> [linear]
@@ -697,9 +697,9 @@ public machine split16<T>(
     let total: u64 = whole.count;
     let parts: RunParts<T> = split::<T>(move whole, lo_count);
     let { left, right } = move parts;
-    let lo: Split8<T> = split8::<T>(move left, l_lo, l_ll, c0, c2, l_hl, c4, c6);
-    let hi: Split8<T> = split8::<T>(move right, h_lo, h_ll, c8, c10, h_hl, c12, c14);
-    Split16::<T> { base: base, count: total, lo: move lo, hi: move hi }
+    let low: Split8<T> = split8::<T>(move left, l_lo, l_ll, c0, c2, l_hl, c4, c6);
+    let high: Split8<T> = split8::<T>(move right, h_lo, h_ll, c8, c10, h_hl, c12, c14);
+    Split16::<T> { base: base, count: total, lo: move low, hi: move high }
 }
 
 public machine retire_split16<T>(
@@ -709,9 +709,9 @@ public machine retire_split16<T>(
     reaches none
 {
     let Split16 { base as _, count as _, lo, hi } = move hex;
-    let e_lo: Extent = retire_split8::<T>(move lo);
-    let e_hi: Extent = retire_split8::<T>(move hi);
-    merge_extents(move e_lo, move e_hi)
+    let lower_extent: Extent = retire_split8::<T>(move lo);
+    let upper_extent: Extent = retire_split8::<T>(move hi);
+    merge_extents(move lower_extent, move upper_extent)
 }
 
 // A heterogeneous slab aligns each typed chunk to a 16-byte boundary.
@@ -1037,7 +1037,7 @@ public data PageHetero2<A, B> [linear]
     requires self.tree.byte_length > 0u64, embed(self.tree.byte_length) + embed(self.tail_slack.length) <= 18446744073709551615, self.tail_slack.length == 0u64
         || embed(self.tail_slack.base) == embed(self.tree.base) + embed(self.tree.byte_length)
 {
-    ticket: |vm|::OsPageTicket;
+    ticket: |virtual_memory|::OsPageTicket;
     tail_slack: Extent;
     tree: Chunk2<A, B>;
 }
@@ -1046,7 +1046,7 @@ public data PageHetero8<A, B, C, D, E, F, G, H> [linear]
     requires self.tree.byte_length > 0u64, embed(self.tree.byte_length) + embed(self.tail_slack.length) <= 18446744073709551615, self.tail_slack.length == 0u64
         || embed(self.tail_slack.base) == embed(self.tree.base) + embed(self.tree.byte_length)
 {
-    ticket: |vm|::OsPageTicket;
+    ticket: |virtual_memory|::OsPageTicket;
     tail_slack: Extent;
     tree: Chunk8<A, B, C, D, E, F, G, H>;
 }
@@ -1099,7 +1099,7 @@ public machine alloc_hetero8<A, B, C, D, E, F, G, H>(
         || align_of::<H>() == 4u64
         || align_of::<H>() == 8u64
         || align_of::<H>() == 16u64
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let ba: u64 = chunk_bytes::<A>(ca);
     let bb: u64 = chunk_bytes::<B>(cb);
@@ -1116,13 +1116,13 @@ public machine alloc_hetero8<A, B, C, D, E, F, G, H>(
     let h_hi: u64 = bg + bh;
     let b_hi: u64 = h_lo + h_hi;
     let total_bytes: u64 = b_lo + b_hi;
-    let rounded: u64 = |vm|::page_round_up_4k(total_bytes);
-    let outcome: PageHetero8Outcome<A, B, C, D, E, F, G, H> = match |vm|::VirtualMemoryHost::try_allocate(rounded) {
-        |vm|::VirtualMemoryResult::Failed { code as _ } -> PageHetero8Outcome::Failed,
-        |vm|::VirtualMemoryResult::Ok { mapping } -> {
+    let rounded: u64 = |virtual_memory|::page_round_up_4k(total_bytes);
+    let outcome: PageHetero8Outcome<A, B, C, D, E, F, G, H> = match |virtual_memory|::VirtualMemoryHost::try_allocate(rounded) {
+        |virtual_memory|::VirtualMemoryResult::Failed { code as _ } -> PageHetero8Outcome::Failed,
+        |virtual_memory|::VirtualMemoryResult::Ok { mapping } -> {
             match mapping.length < total_bytes || (mapping.base as u64) % 16u64 != 0u64 || bc >= b_lo - l_lo || h_lo >= total_bytes - b_lo || bg >= total_bytes - b_lo - h_lo {
                 true -> {
-                    |vm|::deallocate_zeroed(move mapping);
+                    |virtual_memory|::deallocate_zeroed(move mapping);
                     PageHetero8Outcome::Failed
                 },
                 false -> {
@@ -1166,13 +1166,13 @@ public machine alloc_hetero8<A, B, C, D, E, F, G, H>(
 public machine release_hetero8<A, B, C, D, E, F, G, H>(
     slab: PageHetero8<A, B, C, D, E, F, G, H>
 )
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let PageHetero8 { ticket, tail_slack, tree } = move slab;
     let prefix: Extent = retire_chunk8::<A, B, C, D, E, F, G, H>(move tree);
     let whole: Extent = merge_extents(move prefix, move tail_slack);
     let { base, length, region as raw_r } = move whole;
-    |vm|::VirtualMemoryHost::deallocate(|backing|::AcquiredRegion::<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, |vm|::OsPageTicket> {
+    |virtual_memory|::VirtualMemoryHost::deallocate(|backing|::AcquiredRegion::<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, |virtual_memory|::OsPageTicket> {
         base: base,
         length: length,
         region: move raw_r,
@@ -1405,13 +1405,13 @@ public machine retire_chunk_split16<T>(
 }
 
 public machine deallocate_extent(
-    ticket: |vm|::OsPageTicket,
+    ticket: |virtual_memory|::OsPageTicket,
     whole: Extent
 )
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let { base, length, region as raw_r } = move whole;
-    |vm|::VirtualMemoryHost::deallocate(|backing|::AcquiredRegion::<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, |vm|::OsPageTicket> {
+    |virtual_memory|::VirtualMemoryHost::deallocate(|backing|::AcquiredRegion::<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, |virtual_memory|::OsPageTicket> {
         base: base,
         length: length,
         region: move raw_r,
@@ -1424,7 +1424,7 @@ public data ZeroedSlab [linear]
     requires self.storage.length > 0u64, embed(self.storage.base) % 16 == 0, embed(self.storage.length) % 16 == 0, embed(self.storage.length) + embed(self.tail_slack.length) <= 18446744073709551615, self.tail_slack.length == 0u64
         || embed(self.tail_slack.base) == embed(self.storage.base) + embed(self.storage.length)
 {
-    ticket: |vm|::OsPageTicket;
+    ticket: |virtual_memory|::OsPageTicket;
     tail_slack: Extent;
     storage: ZeroedExtent;
 }
@@ -1438,21 +1438,21 @@ public machine alloc_zeroed_slab(
     total_bytes: u64
 ) -> ZeroedSlabOutcome
     requires total_bytes > 0u64, embed(total_bytes) % 16 == 0, total_bytes <= 1073741824u64
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    let rounded: u64 = |vm|::page_round_up_4k(total_bytes);
-    let outcome: ZeroedSlabOutcome = match |vm|::VirtualMemoryHost::try_allocate(rounded) {
-        |vm|::VirtualMemoryResult::Failed { code as _ } -> ZeroedSlabOutcome::Failed,
-        |vm|::VirtualMemoryResult::Ok { mapping } -> {
+    let rounded: u64 = |virtual_memory|::page_round_up_4k(total_bytes);
+    let outcome: ZeroedSlabOutcome = match |virtual_memory|::VirtualMemoryHost::try_allocate(rounded) {
+        |virtual_memory|::VirtualMemoryResult::Failed { code as _ } -> ZeroedSlabOutcome::Failed,
+        |virtual_memory|::VirtualMemoryResult::Ok { mapping } -> {
             match mapping.length < total_bytes || (mapping.base as u64) % 16u64 != 0u64 {
                 true -> {
-                    |vm|::deallocate_zeroed(move mapping);
+                    |virtual_memory|::deallocate_zeroed(move mapping);
                     ZeroedSlabOutcome::Failed
                 },
                 false -> {
                     let { base, length, region as raw_r, ticket } = move mapping;
-                    let z: ZeroedExtent = ZeroedExtent { base: base, length: length, region: move raw_r };
-                    let parts: ZeroedExtentParts = split_zeroed_extent(move z, total_bytes);
+                    let zeroed_extent: ZeroedExtent = ZeroedExtent { base: base, length: length, region: move raw_r };
+                    let parts: ZeroedExtentParts = split_zeroed_extent(move zeroed_extent, total_bytes);
                     let { taken, rest } = move parts;
                     let tail_slack: Extent = forget_zeroed(move rest);
                     ZeroedSlabOutcome::Ok {
@@ -1472,7 +1472,7 @@ public machine alloc_zeroed_slab(
 public machine release_zeroed_slab(
     slab: ZeroedSlab
 )
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let ZeroedSlab { ticket, tail_slack, storage } = move slab;
     let prefix: Extent = forget_zeroed(move storage);

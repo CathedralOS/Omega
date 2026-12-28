@@ -150,7 +150,7 @@ machine all_kinds_in_finite_range_loop(
 
 machine all_tuple_lens_match_loop(
     tuple_lens: @[u64],
-    expected_len: u64,
+    expected_length: u64,
     index: u64
 ) -> bool8
     requires index <= tuple_lens.length
@@ -159,8 +159,8 @@ machine all_tuple_lens_match_loop(
     let outcome: bool8 = match index < tuple_lens.length {
         false -> true,
         true ->
-            match tuple_lens[index] == expected_len {
-                true -> all_tuple_lens_match_loop(tuple_lens, expected_len, index + 1u64),
+            match tuple_lens[index] == expected_length {
+                true -> all_tuple_lens_match_loop(tuple_lens, expected_length, index + 1u64),
                 false -> false
             }
     };
@@ -169,12 +169,12 @@ machine all_tuple_lens_match_loop(
 
 public machine validate_schema_classification(
     schema_kind: u8,
-    lifetime_param_count: u32,
-    param_kinds: @[u8],
+    lifetime_parameter_count: u32,
+    parameter_kinds: @[u8],
     has_finite_tuples: bool8,
     finite_tuple_lens: @[u64]
 ) -> u32 {
-    let generic: bool8 = lifetime_param_count != 0u32 || param_kinds.length > 0u64;
+    let generic: bool8 = lifetime_parameter_count != 0u32 || parameter_kinds.length > 0u64;
     let outcome: u32 = match schema_kind {
         0u8 ->
             match !generic && !has_finite_tuples {
@@ -182,15 +182,15 @@ public machine validate_schema_classification(
                 false -> ERR_SCHEMA_CLASS
             },
         1u8 ->
-            match generic && !has_finite_tuples && all_kinds_valid_binder_loop(param_kinds, 0u64) {
+            match generic && !has_finite_tuples && all_kinds_valid_binder_loop(parameter_kinds, 0u64) {
                 true -> ERR_OK,
                 false -> ERR_SCHEMA_CLASS
             },
         2u8 ->
-            match generic && has_finite_tuples && finite_tuple_lens.length > 0u64 && lifetime_param_count == 0u32 && all_kinds_in_finite_range_loop(
-                    param_kinds,
+            match generic && has_finite_tuples && finite_tuple_lens.length > 0u64 && lifetime_parameter_count == 0u32 && all_kinds_in_finite_range_loop(
+                    parameter_kinds,
                     0u64
-                ) && all_tuple_lens_match_loop(finite_tuple_lens, param_kinds.length, 0u64) {
+                ) && all_tuple_lens_match_loop(finite_tuple_lens, parameter_kinds.length, 0u64) {
                 true -> ERR_OK,
                 false -> ERR_SCHEMA_CLASS
             },
@@ -425,9 +425,14 @@ machine apps_sorted_non_decreasing_loop(
             match index == 0u64 {
                 true -> apps_sorted_non_decreasing_loop(apps, 1u64),
                 false -> {
-                    let prev: DispatchAppEntry = apps[index - 1u64];
+                    let previous_dispatch_app_entry: DispatchAppEntry = apps[index - 1u64];
                     let current: DispatchAppEntry = apps[index];
-                    match !app_key_lt(current, prev.owner, prev.commitment, prev.fingerprint) {
+                    match !app_key_lt(
+                            current,
+                            previous_dispatch_app_entry.owner,
+                            previous_dispatch_app_entry.commitment,
+                            previous_dispatch_app_entry.fingerprint
+                        ) {
                         true -> apps_sorted_non_decreasing_loop(apps, index + 1u64),
                         false -> false
                     }
@@ -514,11 +519,11 @@ public machine dispatch_application_lookup(
 machine clause_key_lt(
     entry: ClauseOpEntry,
     owner: u64,
-    decl_id: u64
+    declaration_id: u64
 ) -> bool8 {
     transition entry.owner != owner {
         true -> entry.owner < owner,
-        false -> entry.decl_id < decl_id
+        false -> entry.decl_id < declaration_id
     }
 }
 
@@ -535,9 +540,9 @@ machine clauses_sorted_non_decreasing_loop(
             match index == 0u64 {
                 true -> clauses_sorted_non_decreasing_loop(entries, 1u64),
                 false -> {
-                    let prev: ClauseOpEntry = entries[index - 1u64];
+                    let previous_clause_operation_entry: ClauseOpEntry = entries[index - 1u64];
                     let current: ClauseOpEntry = entries[index];
-                    match !clause_key_lt(current, prev.owner, prev.decl_id) {
+                    match !clause_key_lt(current, previous_clause_operation_entry.owner, previous_clause_operation_entry.decl_id) {
                         true -> clauses_sorted_non_decreasing_loop(entries, index + 1u64),
                         false -> false
                     }
@@ -550,7 +555,7 @@ machine clauses_sorted_non_decreasing_loop(
 machine lower_bound_clause_loop(
     entries: @[ClauseOpEntry],
     owner: u64,
-    decl_id: u64,
+    declaration_id: u64,
     lo: u64,
     span: u64
 ) -> u64
@@ -566,9 +571,9 @@ machine lower_bound_clause_loop(
                 false -> lo,
                 true -> {
                     let mid: u64 = lo + half;
-                    match clause_key_lt(entries[mid], owner, decl_id) {
-                        true -> lower_bound_clause_loop(entries, owner, decl_id, mid + 1u64, span_m1 - half),
-                        false -> lower_bound_clause_loop(entries, owner, decl_id, lo, half)
+                    match clause_key_lt(entries[mid], owner, declaration_id) {
+                        true -> lower_bound_clause_loop(entries, owner, declaration_id, mid + 1u64, span_m1 - half),
+                        false -> lower_bound_clause_loop(entries, owner, declaration_id, lo, half)
                     }
                 }
             }
@@ -580,23 +585,23 @@ machine lower_bound_clause_loop(
 public machine resolve_clause_operation(
     sorted_entries: @[ClauseOpEntry],
     owner: u64,
-    decl_id: u64
+    declaration_id: u64
 ) -> LookupResult {
     let outcome: LookupResult = match clauses_sorted_non_decreasing_loop(sorted_entries, 0u64) {
         false -> LookupResult { status: ERR_CLAUSE_CONFLICT, value: 0u64 },
         true -> {
-            let position: u64 = lower_bound_clause_loop(sorted_entries, owner, decl_id, 0u64, sorted_entries.length);
+            let position: u64 = lower_bound_clause_loop(sorted_entries, owner, declaration_id, 0u64, sorted_entries.length);
             match position < sorted_entries.length {
                 false -> LookupResult { status: ERR_CLAUSE_MISSING, value: 0u64 },
                 true -> {
                     let row: ClauseOpEntry = sorted_entries[position];
-                    match row.owner == owner && row.decl_id == decl_id {
+                    match row.owner == owner && row.decl_id == declaration_id {
                         false -> LookupResult { status: ERR_CLAUSE_MISSING, value: 0u64 },
                         true -> {
                             let conflict: bool8 = match position + 1u64 < sorted_entries.length {
                                 true -> {
                                     let next: ClauseOpEntry = sorted_entries[position + 1u64];
-                                    next.owner == owner && next.decl_id == decl_id
+                                    next.owner == owner && next.decl_id == declaration_id
                                 },
                                 false -> false
                             };

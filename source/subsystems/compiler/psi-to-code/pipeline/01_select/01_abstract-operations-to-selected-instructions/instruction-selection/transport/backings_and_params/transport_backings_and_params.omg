@@ -203,37 +203,37 @@ public machine is_dead_elidable_scalar(
 
 machine push_pending_value(
     pending: @mutable [u64],
-    pending_len: u64,
+    pending_length: u64,
     value: u64
 ) -> PushLenResult
-    requires pending_len <= pending.length
+    requires pending_length <= pending.length
     ensures result.len <= pending.length
 {
-    let outcome: PushLenResult = match pending_len < pending.length {
+    let outcome: PushLenResult = match pending_length < pending.length {
         true -> {
-            pending[pending_len] = value;
-            PushLenResult { len: pending_len + 1u64, overflow: false }
+            pending[pending_length] = value;
+            PushLenResult { len: pending_length + 1u64, overflow: false }
         },
-        false -> PushLenResult { len: pending_len, overflow: true }
+        false -> PushLenResult { len: pending_length, overflow: true }
     };
     outcome
 }
 
 machine push_dep_edge(
     edges: @mutable [ValueDepEdge],
-    edge_len: u64,
+    edge_length: u64,
     dependent: u64,
     source: u64
 ) -> PushLenResult
-    requires edge_len <= edges.length
+    requires edge_length <= edges.length
     ensures result.len <= edges.length
 {
-    let outcome: PushLenResult = match edge_len < edges.length {
+    let outcome: PushLenResult = match edge_length < edges.length {
         true -> {
-            edges[edge_len] = ValueDepEdge { dependent: dependent, source: source };
-            PushLenResult { len: edge_len + 1u64, overflow: false }
+            edges[edge_length] = ValueDepEdge { dependent: dependent, source: source };
+            PushLenResult { len: edge_length + 1u64, overflow: false }
         },
-        false -> PushLenResult { len: edge_len, overflow: true }
+        false -> PushLenResult { len: edge_length, overflow: true }
     };
     outcome
 }
@@ -242,16 +242,16 @@ machine seed_pinned_loop(
     pinned: @[u64],
     index: u64,
     pending: @mutable [u64],
-    pending_len: u64
+    pending_length: u64
 ) -> PushLenResult
-    requires index <= pinned.length && pending_len <= pending.length
+    requires index <= pinned.length && pending_length <= pending.length
     ensures result.len <= pending.length
     terminates by pinned.length - index
 {
     let outcome: PushLenResult = match index >= pinned.length {
-        true -> PushLenResult { len: pending_len, overflow: false },
+        true -> PushLenResult { len: pending_length, overflow: false },
         false -> {
-            let next: PushLenResult = push_pending_value(pending, pending_len, pinned[index]);
+            let next: PushLenResult = push_pending_value(pending, pending_length, pinned[index]);
             match next.overflow {
                 true -> next,
                 false -> seed_pinned_loop(pinned, index + 1u64, pending, next.len)
@@ -262,68 +262,76 @@ machine seed_pinned_loop(
 }
 
 machine collect_inst_deps_loop(
-    insts: @[TransportInst],
+    instructions: @[TransportInst],
     index: u64,
     pending: @mutable [u64],
-    pending_len: u64,
+    pending_length: u64,
     edges: @mutable [ValueDepEdge],
-    edge_len: u64
+    edge_length: u64
 ) -> CollectCounts
-    requires index <= insts.length && pending_len <= pending.length && edge_len <= edges.length
+    requires index <= instructions.length && pending_length <= pending.length && edge_length <= edges.length
     ensures result.pending_len <= pending.length && result.edge_len <= edges.length
-    terminates by insts.length - index
+    terminates by instructions.length - index
 {
-    let outcome: CollectCounts = match index >= insts.length {
+    let outcome: CollectCounts = match index >= instructions.length {
         true -> CollectCounts {
-                pending_len: pending_len,
-                edge_len: edge_len,
+                pending_len: pending_length,
+                edge_len: edge_length,
                 overflow: false
             },
         false -> {
-            let inst: TransportInst = insts[index];
-            match is_pooled_scalar_array(inst.kind, inst.has_byte_literal) || inst.is_aliased_array {
-                true -> collect_inst_deps_loop(insts, index + 1u64, pending, pending_len, edges, edge_len),
+            let instruction: TransportInst = instructions[index];
+            match is_pooled_scalar_array(instruction.kind, instruction.has_byte_literal) || instruction.is_aliased_array {
+                true -> collect_inst_deps_loop(instructions, index + 1u64, pending, pending_length, edges, edge_length),
                 false -> {
-                    let pure: bool8 = is_elidable_pure_scalar(inst.has_ownership, inst.has_result, inst.result_bits, inst.kind);
-                    match (pure || inst.is_elidable_read) && inst.has_result {
+                    let pure: bool8 = is_elidable_pure_scalar(instruction.has_ownership, instruction.has_result, instruction.result_bits, instruction.kind);
+                    match (pure || instruction.is_elidable_read) && instruction.has_result {
                         true -> {
-                            let e1: PushLenResult = match inst.op_count >= 1u64 {
-                                true -> push_dep_edge(edges, edge_len, inst.result_value, inst.op0),
-                                false -> PushLenResult { len: edge_len, overflow: false }
+                            let e1: PushLenResult = match instruction.op_count >= 1u64 {
+                                true -> push_dep_edge(edges, edge_length, instruction.result_value, instruction.op0),
+                                false -> PushLenResult { len: edge_length, overflow: false }
                             };
                             match e1.overflow {
-                                true -> CollectCounts { pending_len: pending_len, edge_len: e1.len, overflow: true },
+                                true -> CollectCounts {
+                                        pending_len: pending_length,
+                                        edge_len: e1.len,
+                                        overflow: true
+                                    },
                                 false -> {
-                                    let e2: PushLenResult = match inst.op_count >= 2u64 {
-                                        true -> push_dep_edge(edges, e1.len, inst.result_value, inst.op1),
+                                    let e2: PushLenResult = match instruction.op_count >= 2u64 {
+                                        true -> push_dep_edge(edges, e1.len, instruction.result_value, instruction.op1),
                                         false -> e1
                                     };
                                     match e2.overflow {
-                                        true -> CollectCounts { pending_len: pending_len, edge_len: e2.len, overflow: true },
-                                        false -> collect_inst_deps_loop(insts, index + 1u64, pending, pending_len, edges, e2.len)
+                                        true -> CollectCounts {
+                                                pending_len: pending_length,
+                                                edge_len: e2.len,
+                                                overflow: true
+                                            },
+                                        false -> collect_inst_deps_loop(instructions, index + 1u64, pending, pending_length, edges, e2.len)
                                     }
                                 }
                             }
                         },
                         false -> {
-                            let second_param: PushLenResult = match inst.op_count >= 1u64 {
-                                true -> push_pending_value(pending, pending_len, inst.op0),
-                                false -> PushLenResult { len: pending_len, overflow: false }
+                            let second_param: PushLenResult = match instruction.op_count >= 1u64 {
+                                true -> push_pending_value(pending, pending_length, instruction.op0),
+                                false -> PushLenResult { len: pending_length, overflow: false }
                             };
                             match second_param.overflow {
                                 true -> CollectCounts {
                                         pending_len: second_param.len,
-                                        edge_len: edge_len,
+                                        edge_len: edge_length,
                                         overflow: true
                                     },
                                 false -> {
-                                    let p2: PushLenResult = match inst.op_count >= 2u64 {
-                                        true -> push_pending_value(pending, second_param.len, inst.op1),
+                                    let p2: PushLenResult = match instruction.op_count >= 2u64 {
+                                        true -> push_pending_value(pending, second_param.len, instruction.op1),
                                         false -> second_param
                                     };
                                     match p2.overflow {
-                                        true -> CollectCounts { pending_len: p2.len, edge_len: edge_len, overflow: true },
-                                        false -> collect_inst_deps_loop(insts, index + 1u64, pending, p2.len, edges, edge_len)
+                                        true -> CollectCounts { pending_len: p2.len, edge_len: edge_length, overflow: true },
+                                        false -> collect_inst_deps_loop(instructions, index + 1u64, pending, p2.len, edges, edge_length)
                                     }
                                 }
                             }
@@ -340,17 +348,17 @@ machine collect_edge_bindings_loop(
     bindings: @[EdgeValueBinding],
     index: u64,
     edges: @mutable [ValueDepEdge],
-    edge_len: u64
+    edge_length: u64
 ) -> PushLenResult
-    requires index <= bindings.length && edge_len <= edges.length
+    requires index <= bindings.length && edge_length <= edges.length
     ensures result.len <= edges.length
     terminates by bindings.length - index
 {
     let outcome: PushLenResult = match index >= bindings.length {
-        true -> PushLenResult { len: edge_len, overflow: false },
+        true -> PushLenResult { len: edge_length, overflow: false },
         false -> {
             let right: EdgeValueBinding = bindings[index];
-            let next: PushLenResult = push_dep_edge(edges, edge_len, right.parameter, right.argument);
+            let next: PushLenResult = push_dep_edge(edges, edge_length, right.parameter, right.argument);
             match next.overflow {
                 true -> next,
                 false -> collect_edge_bindings_loop(bindings, index + 1u64, edges, next.len)
@@ -362,27 +370,27 @@ machine collect_edge_bindings_loop(
 
 machine enqueue_matching_edges_loop(
     edges: @[ValueDepEdge],
-    edge_len: u64,
+    edge_length: u64,
     index: u64,
-    target_val: u64,
+    target_value: u64,
     pending: @mutable [u64],
-    pending_len: u64
+    pending_length: u64
 ) -> PushLenResult
-    requires edge_len <= edges.length && index <= edge_len && pending_len <= pending.length
+    requires edge_length <= edges.length && index <= edge_length && pending_length <= pending.length
     ensures result.len <= pending.length
-    terminates by edge_len - index
+    terminates by edge_length - index
 {
-    let outcome: PushLenResult = match index >= edge_len {
-        true -> PushLenResult { len: pending_len, overflow: false },
+    let outcome: PushLenResult = match index >= edge_length {
+        true -> PushLenResult { len: pending_length, overflow: false },
         false -> {
             let edge: ValueDepEdge = edges[index];
-            let next: PushLenResult = match edge.dependent == target_val {
-                true -> push_pending_value(pending, pending_len, edge.source),
-                false -> PushLenResult { len: pending_len, overflow: false }
+            let next: PushLenResult = match edge.dependent == target_value {
+                true -> push_pending_value(pending, pending_length, edge.source),
+                false -> PushLenResult { len: pending_length, overflow: false }
             };
             match next.overflow {
                 true -> next,
-                false -> enqueue_matching_edges_loop(edges, edge_len, index + 1u64, target_val, pending, next.len)
+                false -> enqueue_matching_edges_loop(edges, edge_length, index + 1u64, target_value, pending, next.len)
             }
         }
     };
@@ -391,37 +399,37 @@ machine enqueue_matching_edges_loop(
 
 machine propagate_required_loop(
     edges: @[ValueDepEdge],
-    edge_len: u64,
+    edge_length: u64,
     pending: @mutable [u64],
-    pending_len: u64,
+    pending_length: u64,
     required: RequiredValueSet,
     rem_unvisited: u64
 ) -> RequiredValueSet
-    requires edge_len <= edges.length && pending_len <= pending.length && pending.length <= 1048576u64 && rem_unvisited <= 256u64
-    terminates by 1048577u64 * rem_unvisited + pending_len
+    requires edge_length <= edges.length && pending_length <= pending.length && pending.length <= 1048576u64 && rem_unvisited <= 256u64
+    terminates by 1048577u64 * rem_unvisited + pending_length
 {
-    let outcome: RequiredValueSet = match pending_len == 0u64 {
+    let outcome: RequiredValueSet = match pending_length == 0u64 {
         true -> required,
         false -> {
-            let top_idx: u64 = pending_len - 1u64;
-            let value: u64 = pending[top_idx];
+            let top_index: u64 = pending_length - 1u64;
+            let value: u64 = pending[top_index];
             match value >= 256u64 {
                 true -> required_set_all(),
                 false ->
                     match required_set_contains(required, value) {
-                        true -> propagate_required_loop(edges, edge_len, pending, top_idx, required, rem_unvisited),
+                        true -> propagate_required_loop(edges, edge_length, pending, top_index, required, rem_unvisited),
                         false ->
                             match rem_unvisited == 0u64 {
                                 true -> required_set_all(),
                                 false -> {
                                     let next_req: RequiredValueSet = required_set_insert(required, value);
-                                    let enq: PushLenResult = enqueue_matching_edges_loop(edges, edge_len, 0u64, value, pending, top_idx);
+                                    let enq: PushLenResult = enqueue_matching_edges_loop(edges, edge_length, 0u64, value, pending, top_index);
                                     match enq.overflow {
                                         true -> required_set_all(),
                                         false -> {
-                                            let next_rem: u64 = rem_unvisited - 1u64;
-                                            match 1048577u64 * next_rem + enq.len < 1048577u64 * rem_unvisited + pending_len {
-                                                true -> propagate_required_loop(edges, edge_len, pending, enq.len, next_req, next_rem),
+                                            let next_remaining: u64 = rem_unvisited - 1u64;
+                                            match 1048577u64 * next_remaining + enq.len < 1048577u64 * rem_unvisited + pending_length {
+                                                true -> propagate_required_loop(edges, edge_length, pending, enq.len, next_req, next_remaining),
                                                 false -> required_set_all()
                                             }
                                         }
@@ -534,23 +542,23 @@ public data BlockParamArrival [copy] {
 }
 
 machine declares_match_loop(
-    decls: @[SlotDeclEntry],
+    declarations: @[SlotDeclEntry],
     index: u64,
     slot_id: u64,
     expected_kind: u64,
     expected_arg0: u64,
     expected_arg1: u64
 ) -> bool8
-    requires index <= decls.length
-    terminates by decls.length - index
+    requires index <= declarations.length
+    terminates by declarations.length - index
 {
-    let outcome: bool8 = match index >= decls.length {
+    let outcome: bool8 = match index >= declarations.length {
         true -> false,
         false -> {
-            let declaration: SlotDeclEntry = decls[index];
+            let declaration: SlotDeclEntry = declarations[index];
             match declaration.slot_id == slot_id {
                 true -> declaration.kind == expected_kind && declaration.arg0 == expected_arg0 && declaration.arg1 == expected_arg1,
-                false -> declares_match_loop(decls, index + 1u64, slot_id, expected_kind, expected_arg0, expected_arg1)
+                false -> declares_match_loop(declarations, index + 1u64, slot_id, expected_kind, expected_arg0, expected_arg1)
             }
         }
     };
@@ -579,24 +587,24 @@ machine collect_arrivals_loop(
     arrivals: @[BlockParamArrival],
     index: u64,
     slot_id: u64,
-    out_blocks: @mutable [u64],
-    out_len: u64
+    output_blocks: @mutable [u64],
+    output_length: u64
 ) -> u64
-    requires index <= arrivals.length && out_len <= out_blocks.length
+    requires index <= arrivals.length && output_length <= output_blocks.length
     terminates by arrivals.length - index
 {
     let outcome: u64 = match index >= arrivals.length {
-        true -> out_len,
+        true -> output_length,
         false -> {
             let left: BlockParamArrival = arrivals[index];
-            let next_len: u64 = match left.slot_id == slot_id && out_len < out_blocks.length {
+            let next_length: u64 = match left.slot_id == slot_id && output_length < output_blocks.length {
                 true -> {
-                    out_blocks[out_len] = left.block_id;
-                    out_len + 1u64
+                    output_blocks[output_length] = left.block_id;
+                    output_length + 1u64
                 },
-                false -> out_len
+                false -> output_length
             };
-            collect_arrivals_loop(arrivals, index + 1u64, slot_id, out_blocks, next_len)
+            collect_arrivals_loop(arrivals, index + 1u64, slot_id, output_blocks, next_length)
         }
     };
     outcome
@@ -667,18 +675,18 @@ machine coords_equal(
 }
 
 machine coord_is_strict_prefix(
-    prev: BackingCoord,
-    cand: BackingCoord
+    previous: BackingCoord,
+    candidate: BackingCoord
 ) -> bool8 {
-    let outcome: bool8 = match prev.fn_id == cand.fn_id && prev.slot_id == cand.slot_id && cand.step_len > prev.step_len {
+    let outcome: bool8 = match previous.fn_id == candidate.fn_id && previous.slot_id == candidate.slot_id && candidate.step_len > previous.step_len {
         false -> false,
         true ->
-            match prev.step_len == 0u64 {
+            match previous.step_len == 0u64 {
                 true -> true,
                 false ->
-                    match prev.step_len == 1u64 {
-                        true -> prev.step0 == cand.step0,
-                        false -> prev.step0 == cand.step0 && prev.step1 == cand.step1
+                    match previous.step_len == 1u64 {
+                        true -> previous.step0 == candidate.step0,
+                        false -> previous.step0 == candidate.step0 && previous.step1 == candidate.step1
                     }
             }
     };
@@ -687,19 +695,19 @@ machine coord_is_strict_prefix(
 
 machine find_existing_coord_loop(
     coords: @[BackingCoord],
-    coord_len: u64,
+    coord_length: u64,
     entry_index: u64,
-    cand: BackingCoord
+    candidate: BackingCoord
 ) -> LookupResult
-    requires coord_len <= coords.length && entry_index <= coord_len
-    terminates by coord_len - entry_index
+    requires coord_length <= coords.length && entry_index <= coord_length
+    terminates by coord_length - entry_index
 {
-    let outcome: LookupResult = match entry_index >= coord_len {
+    let outcome: LookupResult = match entry_index >= coord_length {
         true -> LookupResult { found: false, index: 0u64 },
         false ->
-            match coords_equal(coords[entry_index], cand) {
+            match coords_equal(coords[entry_index], candidate) {
                 true -> LookupResult { found: true, index: entry_index },
-                false -> find_existing_coord_loop(coords, coord_len, entry_index + 1u64, cand)
+                false -> find_existing_coord_loop(coords, coord_length, entry_index + 1u64, candidate)
             }
     };
     outcome
@@ -707,45 +715,45 @@ machine find_existing_coord_loop(
 
 machine has_strict_prefix_loop(
     coords: @[BackingCoord],
-    coord_len: u64,
+    coord_length: u64,
     index: u64,
-    cand: BackingCoord
+    candidate: BackingCoord
 ) -> bool8
-    requires coord_len <= coords.length && index <= coord_len
-    terminates by coord_len - index
+    requires coord_length <= coords.length && index <= coord_length
+    terminates by coord_length - index
 {
-    let outcome: bool8 = match index >= coord_len {
+    let outcome: bool8 = match index >= coord_length {
         true -> false,
         false ->
-            match coord_is_strict_prefix(coords[index], cand) {
+            match coord_is_strict_prefix(coords[index], candidate) {
                 true -> true,
-                false -> has_strict_prefix_loop(coords, coord_len, index + 1u64, cand)
+                false -> has_strict_prefix_loop(coords, coord_length, index + 1u64, candidate)
             }
     };
     outcome
 }
 
 machine compose_coord(
-    caller_fn: u64,
+    caller_function: u64,
     actual_slot: u64,
-    actual_step_len: u64,
+    actual_step_length: u64,
     actual_step0: u64,
     has_extra_step: bool8,
     extra_step: u64
 ) -> BackingCoord {
     let outcome: BackingCoord = match has_extra_step {
         false -> BackingCoord {
-                fn_id: caller_fn,
+                fn_id: caller_function,
                 slot_id: actual_slot,
-                step_len: actual_step_len,
+                step_len: actual_step_length,
                 step0: actual_step0,
                 step1: 0u64,
                 backing: false
             },
         true ->
-            match actual_step_len == 0u64 {
+            match actual_step_length == 0u64 {
                 true -> BackingCoord {
-                        fn_id: caller_fn,
+                        fn_id: caller_function,
                         slot_id: actual_slot,
                         step_len: 1u64,
                         step0: extra_step,
@@ -753,7 +761,7 @@ machine compose_coord(
                         backing: false
                     },
                 false -> BackingCoord {
-                        fn_id: caller_fn,
+                        fn_id: caller_function,
                         slot_id: actual_slot,
                         step_len: 2u64,
                         step0: actual_step0,
@@ -766,61 +774,61 @@ machine compose_coord(
 }
 
 machine fail_expand(
-    coord_len: u64,
-    edge_len: u64
+    coord_length: u64,
+    edge_length: u64
 ) -> ExpandState {
     ExpandState {
         ok: false,
         matched_any: false,
-        coord_len: coord_len,
-        edge_len: edge_len
+        coord_len: coord_length,
+        edge_len: edge_length
     }
 }
 
 machine expand_calls_for_param_loop(
     calls: @[ForeignCallIngress],
-    call_idx: u64,
-    callee_fn: u64,
-    param_position: u64,
+    call_index: u64,
+    callee_function: u64,
+    parameter_position: u64,
     has_extra_step: bool8,
     extra_step: u64,
     cursor: u64,
     coords: @mutable [BackingCoord],
-    coord_len: u64,
+    coord_length: u64,
     rev_edges: @mutable [ReverseDepEdge],
-    edge_len: u64,
+    edge_length: u64,
     found_call: bool8
 ) -> ExpandState
-    requires call_idx <= calls.length && coord_len <= coords.length && edge_len <= rev_edges.length
-    terminates by calls.length - call_idx
+    requires call_index <= calls.length && coord_length <= coords.length && edge_length <= rev_edges.length
+    terminates by calls.length - call_index
 {
-    let outcome: ExpandState = match call_idx >= calls.length {
+    let outcome: ExpandState = match call_index >= calls.length {
         true -> ExpandState {
                 ok: found_call,
                 matched_any: found_call,
-                coord_len: coord_len,
-                edge_len: edge_len
+                coord_len: coord_length,
+                edge_len: edge_length
             },
         false -> {
-            let count: ForeignCallIngress = calls[call_idx];
-            match count.callee_fn != callee_fn || count.param_position != param_position {
+            let count: ForeignCallIngress = calls[call_index];
+            match count.callee_fn != callee_function || count.param_position != parameter_position {
                 true ->
                     expand_calls_for_param_loop(
                         calls,
-                        call_idx + 1u64,
-                        callee_fn,
-                        param_position,
+                        call_index + 1u64,
+                        callee_function,
+                        parameter_position,
                         has_extra_step,
                         extra_step,
                         cursor,
                         coords,
-                        coord_len,
+                        coord_length,
                         rev_edges,
-                        edge_len,
+                        edge_length,
                         found_call
                     ),
                 false -> {
-                    let cand: BackingCoord = compose_coord(
+                    let candidate: BackingCoord = compose_coord(
                         count.caller_fn,
                         count.actual_slot,
                         count.actual_step_len,
@@ -828,47 +836,47 @@ machine expand_calls_for_param_loop(
                         has_extra_step,
                         extra_step
                     );
-                    let lookup: LookupResult = find_existing_coord_loop(coords, coord_len, 0u64, cand);
+                    let lookup: LookupResult = find_existing_coord_loop(coords, coord_length, 0u64, candidate);
                     match lookup.found {
                         true ->
-                            match edge_len < rev_edges.length {
-                                false -> fail_expand(coord_len, edge_len),
+                            match edge_length < rev_edges.length {
+                                false -> fail_expand(coord_length, edge_length),
                                 true -> {
-                                    rev_edges[edge_len] = ReverseDepEdge { dep_coord: lookup.index, dependent_coord: cursor };
+                                    rev_edges[edge_length] = ReverseDepEdge { dep_coord: lookup.index, dependent_coord: cursor };
                                     expand_calls_for_param_loop(
                                         calls,
-                                        call_idx + 1u64,
-                                        callee_fn,
-                                        param_position,
+                                        call_index + 1u64,
+                                        callee_function,
+                                        parameter_position,
                                         has_extra_step,
                                         extra_step,
                                         cursor,
                                         coords,
-                                        coord_len,
+                                        coord_length,
                                         rev_edges,
-                                        edge_len + 1u64,
+                                        edge_length + 1u64,
                                         true
                                     )
                                 }
                             },
                         false ->
-                            match has_strict_prefix_loop(coords, coord_len, 0u64, cand) || coord_len >= coords.length || edge_len >= rev_edges.length {
-                                true -> fail_expand(coord_len, edge_len),
+                            match has_strict_prefix_loop(coords, coord_length, 0u64, candidate) || coord_length >= coords.length || edge_length >= rev_edges.length {
+                                true -> fail_expand(coord_length, edge_length),
                                 false -> {
-                                    coords[coord_len] = cand;
-                                    rev_edges[edge_len] = ReverseDepEdge { dep_coord: coord_len, dependent_coord: cursor };
+                                    coords[coord_length] = candidate;
+                                    rev_edges[edge_length] = ReverseDepEdge { dep_coord: coord_length, dependent_coord: cursor };
                                     expand_calls_for_param_loop(
                                         calls,
-                                        call_idx + 1u64,
-                                        callee_fn,
-                                        param_position,
+                                        call_index + 1u64,
+                                        callee_function,
+                                        parameter_position,
                                         has_extra_step,
                                         extra_step,
                                         cursor,
                                         coords,
-                                        coord_len + 1u64,
+                                        coord_length + 1u64,
                                         rev_edges,
-                                        edge_len + 1u64,
+                                        edge_length + 1u64,
                                         true
                                     )
                                 }
@@ -883,55 +891,55 @@ machine expand_calls_for_param_loop(
 
 machine expand_origins_loop(
     origins: @[BackingOriginRule],
-    origin_idx: u64,
+    origin_index: u64,
     calls: @[ForeignCallIngress],
-    entry_fn: u64,
+    entry_function: u64,
     unresolved_callable_ingress: bool8,
     expected_width: u64,
     cursor: u64,
-    cur_fn: u64,
-    cur_slot: u64,
+    current_function: u64,
+    current_slot: u64,
     coords: @mutable [BackingCoord],
-    coord_len: u64,
+    coord_length: u64,
     rev_edges: @mutable [ReverseDepEdge],
-    edge_len: u64,
+    edge_length: u64,
     matched_any: bool8
 ) -> ExpandState
-    requires origin_idx <= origins.length && coord_len <= coords.length && cursor < coord_len && edge_len <= rev_edges.length
-    terminates by origins.length - origin_idx
+    requires origin_index <= origins.length && coord_length <= coords.length && cursor < coord_length && edge_length <= rev_edges.length
+    terminates by origins.length - origin_index
 {
-    let outcome: ExpandState = match origin_idx >= origins.length {
+    let outcome: ExpandState = match origin_index >= origins.length {
         true -> ExpandState {
                 ok: matched_any,
                 matched_any: matched_any,
-                coord_len: coord_len,
-                edge_len: edge_len
+                coord_len: coord_length,
+                edge_len: edge_length
             },
         false -> {
-            let rule: BackingOriginRule = origins[origin_idx];
-            match rule.fn_id != cur_fn || rule.slot_id != cur_slot {
+            let rule: BackingOriginRule = origins[origin_index];
+            match rule.fn_id != current_function || rule.slot_id != current_slot {
                 true ->
                     expand_origins_loop(
                         origins,
-                        origin_idx + 1u64,
+                        origin_index + 1u64,
                         calls,
-                        entry_fn,
+                        entry_function,
                         unresolved_callable_ingress,
                         expected_width,
                         cursor,
-                        cur_fn,
-                        cur_slot,
+                        current_function,
+                        current_slot,
                         coords,
-                        coord_len,
+                        coord_length,
                         rev_edges,
-                        edge_len,
+                        edge_length,
                         matched_any
                     ),
                 false ->
                     match rule.kind == BACKING_ORIGIN_DIRECT_WIDTH || rule.kind == BACKING_ORIGIN_INLINE_FOOTPRINT {
                         true ->
                             match rule.width_or_param != expected_width {
-                                true -> fail_expand(coord_len, edge_len),
+                                true -> fail_expand(coord_length, edge_length),
                                 false -> {
                                     let count: BackingCoord = coords[cursor];
                                     coords[cursor] = BackingCoord {
@@ -944,60 +952,61 @@ machine expand_origins_loop(
                                     };
                                     expand_origins_loop(
                                         origins,
-                                        origin_idx + 1u64,
+                                        origin_index + 1u64,
                                         calls,
-                                        entry_fn,
+                                        entry_function,
                                         unresolved_callable_ingress,
                                         expected_width,
                                         cursor,
-                                        cur_fn,
-                                        cur_slot,
+                                        current_function,
+                                        current_slot,
                                         coords,
-                                        coord_len,
+                                        coord_length,
                                         rev_edges,
-                                        edge_len,
+                                        edge_length,
                                         true
                                     )
                                 }
                             },
                         false ->
                             match rule.kind == BACKING_ORIGIN_PARAMETER_INGRESS {
-                                false -> fail_expand(coord_len, edge_len),
+                                false -> fail_expand(coord_length, edge_length),
                                 true ->
-                                    match unresolved_callable_ingress || cur_fn == entry_fn {
-                                        true -> fail_expand(coord_len, edge_len),
+                                    match unresolved_callable_ingress || current_function == entry_function {
+                                        true -> fail_expand(coord_length, edge_length),
                                         false -> {
-                                            let st: ExpandState = expand_calls_for_param_loop(
+                                            let expand_state: ExpandState = expand_calls_for_param_loop(
                                                 calls,
                                                 0u64,
-                                                cur_fn,
+                                                current_function,
                                                 rule.width_or_param,
                                                 rule.has_extra_step,
                                                 rule.extra_step,
                                                 cursor,
                                                 coords,
-                                                coord_len,
+                                                coord_length,
                                                 rev_edges,
-                                                edge_len,
+                                                edge_length,
                                                 false
                                             );
-                                            match st.ok && st.coord_len <= coords.length && cursor < st.coord_len && st.edge_len <= rev_edges.length {
-                                                false -> fail_expand(coord_len, edge_len),
+                                            match expand_state.ok && expand_state.coord_len <= coords.length && cursor < expand_state.coord_len
+                                                    && expand_state.edge_len <= rev_edges.length {
+                                                false -> fail_expand(coord_length, edge_length),
                                                 true ->
                                                     expand_origins_loop(
                                                         origins,
-                                                        origin_idx + 1u64,
+                                                        origin_index + 1u64,
                                                         calls,
-                                                        entry_fn,
+                                                        entry_function,
                                                         unresolved_callable_ingress,
                                                         expected_width,
                                                         cursor,
-                                                        cur_fn,
-                                                        cur_slot,
+                                                        current_function,
+                                                        current_slot,
                                                         coords,
-                                                        st.coord_len,
+                                                        expand_state.coord_len,
                                                         rev_edges,
-                                                        st.edge_len,
+                                                        expand_state.edge_len,
                                                         true
                                                     )
                                             }
@@ -1014,57 +1023,57 @@ machine expand_origins_loop(
 machine explore_coords_loop(
     origins: @[BackingOriginRule],
     calls: @[ForeignCallIngress],
-    entry_fn: u64,
+    entry_function: u64,
     unresolved_callable_ingress: bool8,
     expected_width: u64,
     cursor: u64,
     coords: @mutable [BackingCoord],
-    coord_len: u64,
+    coord_length: u64,
     rev_edges: @mutable [ReverseDepEdge],
-    edge_len: u64
+    edge_length: u64
 ) -> ExpandState
-    requires cursor <= coords.length && coord_len <= coords.length && edge_len <= rev_edges.length
+    requires cursor <= coords.length && coord_length <= coords.length && edge_length <= rev_edges.length
     terminates by coords.length - cursor
 {
-    let outcome: ExpandState = match cursor >= coord_len {
+    let outcome: ExpandState = match cursor >= coord_length {
         true -> ExpandState {
                 ok: true,
                 matched_any: true,
-                coord_len: coord_len,
-                edge_len: edge_len
+                coord_len: coord_length,
+                edge_len: edge_length
             },
         false -> {
             let current: BackingCoord = coords[cursor];
-            let st: ExpandState = expand_origins_loop(
+            let expand_state: ExpandState = expand_origins_loop(
                 origins,
                 0u64,
                 calls,
-                entry_fn,
+                entry_function,
                 unresolved_callable_ingress,
                 expected_width,
                 cursor,
                 current.fn_id,
                 current.slot_id,
                 coords,
-                coord_len,
+                coord_length,
                 rev_edges,
-                edge_len,
+                edge_length,
                 false
             );
-            match st.ok && st.coord_len <= coords.length && st.edge_len <= rev_edges.length {
-                false -> fail_expand(coord_len, edge_len),
+            match expand_state.ok && expand_state.coord_len <= coords.length && expand_state.edge_len <= rev_edges.length {
+                false -> fail_expand(coord_length, edge_length),
                 true ->
                     explore_coords_loop(
                         origins,
                         calls,
-                        entry_fn,
+                        entry_function,
                         unresolved_callable_ingress,
                         expected_width,
                         cursor + 1u64,
                         coords,
-                        st.coord_len,
+                        expand_state.coord_len,
                         rev_edges,
-                        st.edge_len
+                        expand_state.edge_len
                     )
             }
         }
@@ -1074,28 +1083,28 @@ machine explore_coords_loop(
 
 machine seed_grounded_loop(
     coords: @[BackingCoord],
-    coord_len: u64,
+    coord_length: u64,
     index: u64,
     grounded: @mutable [bool8],
     worklist: @mutable [u64],
-    work_len: u64
+    work_length: u64
 ) -> u64
-    requires coord_len <= coords.length && coord_len <= grounded.length && index <= coord_len && work_len <= worklist.length
-    terminates by coord_len - index
+    requires coord_length <= coords.length && coord_length <= grounded.length && index <= coord_length && work_length <= worklist.length
+    terminates by coord_length - index
 {
-    let outcome: u64 = match index >= coord_len {
-        true -> work_len,
+    let outcome: u64 = match index >= coord_length {
+        true -> work_length,
         false -> {
             let is_backing: bool8 = coords[index].backing;
             grounded[index] = is_backing;
-            let next_len: u64 = match is_backing && work_len < worklist.length {
+            let next_length: u64 = match is_backing && work_length < worklist.length {
                 true -> {
-                    worklist[work_len] = index;
-                    work_len + 1u64
+                    worklist[work_length] = index;
+                    work_length + 1u64
                 },
-                false -> work_len
+                false -> work_length
             };
-            seed_grounded_loop(coords, coord_len, index + 1u64, grounded, worklist, next_len)
+            seed_grounded_loop(coords, coord_length, index + 1u64, grounded, worklist, next_length)
         }
     };
     outcome
@@ -1103,39 +1112,39 @@ machine seed_grounded_loop(
 
 machine propagate_reverse_edges_for_node(
     rev_edges: @[ReverseDepEdge],
-    edge_len: u64,
+    edge_length: u64,
     index: u64,
     dep_node: u64,
     grounded: @mutable [bool8],
     worklist: @mutable [u64],
-    work_len: u64
+    work_length: u64
 ) -> u64
-    requires edge_len <= rev_edges.length && index <= edge_len && work_len <= worklist.length
-    ensures result >= work_len && result <= worklist.length
-    terminates by edge_len - index
+    requires edge_length <= rev_edges.length && index <= edge_length && work_length <= worklist.length
+    ensures result >= work_length && result <= worklist.length
+    terminates by edge_length - index
 {
-    let outcome: u64 = match index >= edge_len {
-        true -> work_len,
+    let outcome: u64 = match index >= edge_length {
+        true -> work_length,
         false -> {
             let edge: ReverseDepEdge = rev_edges[index];
-            let next_len: u64 = match edge.dep_coord == dep_node && edge.dependent_coord < grounded.length {
-                false -> work_len,
+            let next_length: u64 = match edge.dep_coord == dep_node && edge.dependent_coord < grounded.length {
+                false -> work_length,
                 true ->
                     match grounded[edge.dependent_coord] {
-                        true -> work_len,
+                        true -> work_length,
                         false -> {
                             grounded[edge.dependent_coord] = true;
-                            match work_len < worklist.length {
+                            match work_length < worklist.length {
                                 true -> {
-                                    worklist[work_len] = edge.dependent_coord;
-                                    work_len + 1u64
+                                    worklist[work_length] = edge.dependent_coord;
+                                    work_length + 1u64
                                 },
-                                false -> work_len
+                                false -> work_length
                             }
                         }
                     }
             };
-            propagate_reverse_edges_for_node(rev_edges, edge_len, index + 1u64, dep_node, grounded, worklist, next_len)
+            propagate_reverse_edges_for_node(rev_edges, edge_length, index + 1u64, dep_node, grounded, worklist, next_length)
         }
     };
     outcome
@@ -1143,27 +1152,27 @@ machine propagate_reverse_edges_for_node(
 
 machine propagate_grounded_worklist(
     rev_edges: @[ReverseDepEdge],
-    edge_len: u64,
+    edge_length: u64,
     grounded: @mutable [bool8],
     worklist: @mutable [u64],
-    work_len: u64,
+    work_length: u64,
     rem_ungrounded: u64
 )
-    requires edge_len <= rev_edges.length && work_len <= worklist.length && worklist.length <= 1048576u64 && rem_ungrounded <= 1048576u64
-    terminates by 2u64 * rem_ungrounded + work_len
+    requires edge_length <= rev_edges.length && work_length <= worklist.length && worklist.length <= 1048576u64 && rem_ungrounded <= 1048576u64
+    terminates by 2u64 * rem_ungrounded + work_length
 {
-    match work_len == 0u64 {
+    match work_length == 0u64 {
         true -> {},
         false -> {
-            let top: u64 = work_len - 1u64;
+            let top: u64 = work_length - 1u64;
             let dep_node: u64 = worklist[top];
-            let next_len: u64 = propagate_reverse_edges_for_node(rev_edges, edge_len, 0u64, dep_node, grounded, worklist, top);
-            let pushed: u64 = next_len - top;
+            let next_length: u64 = propagate_reverse_edges_for_node(rev_edges, edge_length, 0u64, dep_node, grounded, worklist, top);
+            let pushed: u64 = next_length - top;
             match pushed <= rem_ungrounded {
                 true -> {
-                    let next_rem: u64 = rem_ungrounded - pushed;
-                    match 2u64 * next_rem + next_len < 2u64 * rem_ungrounded + work_len {
-                        true -> propagate_grounded_worklist(rev_edges, edge_len, grounded, worklist, next_len, next_rem),
+                    let next_remaining: u64 = rem_ungrounded - pushed;
+                    match 2u64 * next_remaining + next_length < 2u64 * rem_ungrounded + work_length {
+                        true -> propagate_grounded_worklist(rev_edges, edge_length, grounded, worklist, next_length, next_remaining),
                         false -> {}
                     }
                 },
@@ -1175,18 +1184,18 @@ machine propagate_grounded_worklist(
 
 machine all_grounded_loop(
     grounded: @[bool8],
-    coord_len: u64,
+    coord_length: u64,
     index: u64
 ) -> bool8
-    requires coord_len <= grounded.length && index <= coord_len
-    terminates by coord_len - index
+    requires coord_length <= grounded.length && index <= coord_length
+    terminates by coord_length - index
 {
-    let outcome: bool8 = match index >= coord_len {
+    let outcome: bool8 = match index >= coord_length {
         true -> true,
         false ->
             match grounded[index] {
                 false -> false,
-                true -> all_grounded_loop(grounded, coord_len, index + 1u64)
+                true -> all_grounded_loop(grounded, coord_length, index + 1u64)
             }
     };
     outcome
@@ -1205,8 +1214,8 @@ public machine matches_foreign_scalar_backing(
     grounded: @mutable [bool8],
     worklist: @mutable [u64]
 ) -> bool8 {
-    let coords_cap: u64 = coords.length;
-    let outcome: bool8 = match coords_cap == 0u64 || grounded.length < coords_cap || worklist.length < coords_cap || grounded.length > 1048576u64
+    let coords_capacity: u64 = coords.length;
+    let outcome: bool8 = match coords_capacity == 0u64 || grounded.length < coords_capacity || worklist.length < coords_capacity || grounded.length > 1048576u64
             || worklist.length > 1048576u64 {
         true -> false,
         false -> {
@@ -1218,7 +1227,7 @@ public machine matches_foreign_scalar_backing(
                 step1: 0u64,
                 backing: false
             };
-            let st: ExpandState = explore_coords_loop(
+            let expand_state: ExpandState = explore_coords_loop(
                 origins,
                 calls,
                 entry_fn,
@@ -1230,16 +1239,16 @@ public machine matches_foreign_scalar_backing(
                 rev_edges,
                 0u64
             );
-            match st.ok && st.coord_len <= coords.length && st.coord_len <= grounded.length && st.edge_len <= rev_edges.length {
+            match expand_state.ok && expand_state.coord_len <= coords.length && expand_state.coord_len <= grounded.length && expand_state.edge_len <= rev_edges.length {
                 false -> false,
                 true -> {
-                    let work_len: u64 = seed_grounded_loop(coords, st.coord_len, 0u64, grounded, worklist, 0u64);
-                    match work_len <= worklist.length {
+                    let work_length: u64 = seed_grounded_loop(coords, expand_state.coord_len, 0u64, grounded, worklist, 0u64);
+                    match work_length <= worklist.length {
                         false -> false,
                         true -> {
-                            let grounded_cap: u64 = grounded.length;
-                            propagate_grounded_worklist(rev_edges, st.edge_len, grounded, worklist, work_len, grounded_cap);
-                            all_grounded_loop(grounded, st.coord_len, 0u64)
+                            let grounded_capacity: u64 = grounded.length;
+                            propagate_grounded_worklist(rev_edges, expand_state.edge_len, grounded, worklist, work_length, grounded_capacity);
+                            all_grounded_loop(grounded, expand_state.coord_len, 0u64)
                         }
                     }
                 }
@@ -1303,16 +1312,16 @@ public machine compute_reachable_machines(
     machine clear_bools(
         flags: @mutable [bool8],
         count: u64,
-        idx: u64
+        index: u64
     )
-        requires count <= flags.length && idx <= count
-        terminates by count - idx
+        requires count <= flags.length && index <= count
+        terminates by count - index
     {
-        match idx >= count {
+        match index >= count {
             true -> {},
             false -> {
-                flags[idx] = false;
-                clear_bools(flags, count, idx + 1u64)
+                flags[index] = false;
+                clear_bools(flags, count, index + 1u64)
             }
         };
     }
@@ -1320,31 +1329,31 @@ public machine compute_reachable_machines(
     machine seed_entries(
         entries: @[u64],
         machine_count: u64,
-        idx: u64,
+        index: u64,
         flags: @mutable [bool8],
         queue: @mutable [u64],
         q_len: u64
     ) -> u64
-        requires machine_count <= flags.length && machine_count <= queue.length && idx <= entries.length && q_len <= queue.length
-        terminates by entries.length - idx
+        requires machine_count <= flags.length && machine_count <= queue.length && index <= entries.length && q_len <= queue.length
+        terminates by entries.length - index
     {
-        let outcome: u64 = match idx >= entries.length {
+        let outcome: u64 = match index >= entries.length {
             true -> q_len,
             false -> {
-                let entry_fn: u64 = entries[idx];
-                let next_len: u64 = match entry_fn < machine_count {
+                let entry_function: u64 = entries[index];
+                let next_length: u64 = match entry_function < machine_count {
                     false -> q_len,
                     true ->
-                        match flags[entry_fn] || q_len >= queue.length {
+                        match flags[entry_function] || q_len >= queue.length {
                             true -> q_len,
                             false -> {
-                                flags[entry_fn] = true;
-                                queue[q_len] = entry_fn;
+                                flags[entry_function] = true;
+                                queue[q_len] = entry_function;
                                 q_len + 1u64
                             }
                         }
                 };
-                seed_entries(entries, machine_count, idx + 1u64, flags, queue, next_len)
+                seed_entries(entries, machine_count, index + 1u64, flags, queue, next_length)
             }
         };
         outcome
@@ -1354,20 +1363,20 @@ public machine compute_reachable_machines(
         edges: @[DirectCallEdge],
         caller: u64,
         machine_count: u64,
-        idx: u64,
+        index: u64,
         flags: @mutable [bool8],
         queue: @mutable [u64],
         q_len: u64
     ) -> u64
-        requires machine_count <= flags.length && machine_count <= queue.length && idx <= edges.length && q_len <= queue.length
+        requires machine_count <= flags.length && machine_count <= queue.length && index <= edges.length && q_len <= queue.length
         ensures result >= q_len && result <= queue.length
-        terminates by edges.length - idx
+        terminates by edges.length - index
     {
-        let outcome: u64 = match idx >= edges.length {
+        let outcome: u64 = match index >= edges.length {
             true -> q_len,
             false -> {
-                let edge: DirectCallEdge = edges[idx];
-                let next_len: u64 = match edge.caller_fn == caller && edge.callee_fn < machine_count {
+                let edge: DirectCallEdge = edges[index];
+                let next_length: u64 = match edge.caller_fn == caller && edge.callee_fn < machine_count {
                     false -> q_len,
                     true ->
                         match flags[edge.callee_fn] || q_len >= queue.length {
@@ -1379,7 +1388,7 @@ public machine compute_reachable_machines(
                             }
                         }
                 };
-                push_callees(edges, caller, machine_count, idx + 1u64, flags, queue, next_len)
+                push_callees(edges, caller, machine_count, index + 1u64, flags, queue, next_length)
             }
         };
         outcome
@@ -1401,15 +1410,15 @@ public machine compute_reachable_machines(
             true -> true,
             false -> {
                 let top: u64 = q_len - 1u64;
-                let current_fn: u64 = queue[top];
-                let next_len: u64 = push_callees(edges, current_fn, machine_count, 0u64, flags, queue, top);
-                let pushed: u64 = next_len - top;
+                let current_function: u64 = queue[top];
+                let next_length: u64 = push_callees(edges, current_function, machine_count, 0u64, flags, queue, top);
+                let pushed: u64 = next_length - top;
                 match pushed <= rem_unvisited {
                     false -> false,
                     true -> {
-                        let next_rem: u64 = rem_unvisited - pushed;
-                        match 2u64 * next_rem + next_len < 2u64 * rem_unvisited + q_len {
-                            true -> drain_reach(edges, machine_count, flags, queue, next_len, next_rem),
+                        let next_remaining: u64 = rem_unvisited - pushed;
+                        match 2u64 * next_remaining + next_length < 2u64 * rem_unvisited + q_len {
+                            true -> drain_reach(edges, machine_count, flags, queue, next_length, next_remaining),
                             false -> false
                         }
                     }
@@ -1424,27 +1433,27 @@ machine filter_reachable_calls_loop(
     calls: @[ForeignCallIngress],
     reachable: @[bool8],
     machine_count: u64,
-    idx: u64,
-    out_calls: @mutable [ForeignCallIngress],
-    out_len: u64
+    index: u64,
+    output_calls: @mutable [ForeignCallIngress],
+    output_length: u64
 ) -> u64
-    requires machine_count <= reachable.length && idx <= calls.length && out_len <= out_calls.length
-    ensures result <= out_calls.length
-    terminates by calls.length - idx
+    requires machine_count <= reachable.length && index <= calls.length && output_length <= output_calls.length
+    ensures result <= output_calls.length
+    terminates by calls.length - index
 {
-    let outcome: u64 = match idx >= calls.length {
-        true -> out_len,
+    let outcome: u64 = match index >= calls.length {
+        true -> output_length,
         false -> {
-            let call: ForeignCallIngress = calls[idx];
-            let keep: bool8 = call.caller_fn < machine_count && reachable[call.caller_fn] && out_len < out_calls.length;
-            let next_len: u64 = match keep {
+            let call: ForeignCallIngress = calls[index];
+            let keep: bool8 = call.caller_fn < machine_count && reachable[call.caller_fn] && output_length < output_calls.length;
+            let next_length: u64 = match keep {
                 true -> {
-                    out_calls[out_len] = call;
-                    out_len + 1u64
+                    output_calls[output_length] = call;
+                    output_length + 1u64
                 },
-                false -> out_len
+                false -> output_length
             };
-            filter_reachable_calls_loop(calls, reachable, machine_count, idx + 1u64, out_calls, next_len)
+            filter_reachable_calls_loop(calls, reachable, machine_count, index + 1u64, output_calls, next_length)
         }
     };
     outcome
@@ -1484,8 +1493,8 @@ public machine matches_foreign_scalar_backing_reachable(
             match !reachable[start_fn] {
                 true -> !unresolved_callable_ingress,
                 false -> {
-                    let filtered_len: u64 = filter_reachable_calls_loop(calls, @reachable[..], machine_count, 0u64, filtered_calls, 0u64);
-                    match filtered_len > filtered_calls.length || coords.length == 0u64 || grounded.length < coords.length || worklist.length < coords.length
+                    let filtered_length: u64 = filter_reachable_calls_loop(calls, @reachable[..], machine_count, 0u64, filtered_calls, 0u64);
+                    match filtered_length > filtered_calls.length || coords.length == 0u64 || grounded.length < coords.length || worklist.length < coords.length
                             || grounded.length > 1048576u64 || worklist.length > 1048576u64 {
                         true -> false,
                         false -> {
@@ -1497,9 +1506,9 @@ public machine matches_foreign_scalar_backing_reachable(
                                 step1: 0u64,
                                 backing: false
                             };
-                            let st: ExpandState = explore_coords_with_entries(
+                            let expand_state: ExpandState = explore_coords_with_entries(
                                 origins,
-                                @filtered_calls[0u64..filtered_len],
+                                @filtered_calls[0u64..filtered_length],
                                 external_entries,
                                 unresolved_callable_ingress,
                                 expected_width,
@@ -1509,15 +1518,15 @@ public machine matches_foreign_scalar_backing_reachable(
                                 rev_edges,
                                 0u64
                             );
-                            match st.ok && st.coord_len <= coords.length && st.coord_len <= grounded.length && st.edge_len <= rev_edges.length {
+                            match expand_state.ok && expand_state.coord_len <= coords.length && expand_state.coord_len <= grounded.length && expand_state.edge_len <= rev_edges.length {
                                 false -> false,
                                 true -> {
-                                    let work_len: u64 = seed_grounded_loop(coords, st.coord_len, 0u64, grounded, worklist, 0u64);
-                                    match work_len <= worklist.length {
+                                    let work_length: u64 = seed_grounded_loop(coords, expand_state.coord_len, 0u64, grounded, worklist, 0u64);
+                                    match work_length <= worklist.length {
                                         false -> false,
                                         true -> {
-                                            propagate_grounded_worklist(rev_edges, st.edge_len, grounded, worklist, work_len, grounded.length);
-                                            all_grounded_loop(grounded, st.coord_len, 0u64)
+                                            propagate_grounded_worklist(rev_edges, expand_state.edge_len, grounded, worklist, work_length, grounded.length);
+                                            all_grounded_loop(grounded, expand_state.coord_len, 0u64)
                                         }
                                     }
                                 }
@@ -1531,81 +1540,81 @@ public machine matches_foreign_scalar_backing_reachable(
 
     machine expand_origins_with_entries(
         origins: @[BackingOriginRule],
-        origin_idx: u64,
+        origin_index: u64,
         calls: @[ForeignCallIngress],
         external_entries: @[u64],
         unresolved_callable_ingress: bool8,
         expected_width: u64,
         cursor: u64,
-        cur_fn: u64,
-        cur_slot: u64,
+        current_function: u64,
+        current_slot: u64,
         coords: @mutable [BackingCoord],
-        coord_len: u64,
+        coord_length: u64,
         rev_edges: @mutable [ReverseDepEdge],
-        edge_len: u64,
+        edge_length: u64,
         matched_any: bool8
     ) -> ExpandState
-        requires origin_idx <= origins.length && coord_len <= coords.length && cursor < coord_len && edge_len <= rev_edges.length
-        terminates by origins.length - origin_idx
+        requires origin_index <= origins.length && coord_length <= coords.length && cursor < coord_length && edge_length <= rev_edges.length
+        terminates by origins.length - origin_index
     {
-        let outcome: ExpandState = match origin_idx >= origins.length {
+        let outcome: ExpandState = match origin_index >= origins.length {
             true -> ExpandState {
                     ok: matched_any,
                     matched_any: matched_any,
-                    coord_len: coord_len,
-                    edge_len: edge_len
+                    coord_len: coord_length,
+                    edge_len: edge_length
                 },
             false -> {
-                let rule: BackingOriginRule = origins[origin_idx];
-                match rule.fn_id != cur_fn || rule.slot_id != cur_slot {
+                let rule: BackingOriginRule = origins[origin_index];
+                match rule.fn_id != current_function || rule.slot_id != current_slot {
                     true ->
                         expand_origins_with_entries(
                             origins,
-                            origin_idx + 1u64,
+                            origin_index + 1u64,
                             calls,
                             external_entries,
                             unresolved_callable_ingress,
                             expected_width,
                             cursor,
-                            cur_fn,
-                            cur_slot,
+                            current_function,
+                            current_slot,
                             coords,
-                            coord_len,
+                            coord_length,
                             rev_edges,
-                            edge_len,
+                            edge_length,
                             matched_any
                         ),
                     false -> {
-                        let st: ExpandState = apply_origin_rule(
+                        let expand_state: ExpandState = apply_origin_rule(
                             rule,
                             calls,
                             external_entries,
                             unresolved_callable_ingress,
                             expected_width,
                             cursor,
-                            cur_fn,
+                            current_function,
                             coords,
-                            coord_len,
+                            coord_length,
                             rev_edges,
-                            edge_len
+                            edge_length
                         );
-                        match st.ok && st.coord_len <= coords.length && cursor < st.coord_len && st.edge_len <= rev_edges.length {
-                            false -> fail_expand(coord_len, edge_len),
+                        match expand_state.ok && expand_state.coord_len <= coords.length && cursor < expand_state.coord_len && expand_state.edge_len <= rev_edges.length {
+                            false -> fail_expand(coord_length, edge_length),
                             true ->
                                 expand_origins_with_entries(
                                     origins,
-                                    origin_idx + 1u64,
+                                    origin_index + 1u64,
                                     calls,
                                     external_entries,
                                     unresolved_callable_ingress,
                                     expected_width,
                                     cursor,
-                                    cur_fn,
-                                    cur_slot,
+                                    current_function,
+                                    current_slot,
                                     coords,
-                                    st.coord_len,
+                                    expand_state.coord_len,
                                     rev_edges,
-                                    st.edge_len,
+                                    expand_state.edge_len,
                                     true
                                 )
                         }
@@ -1623,18 +1632,18 @@ public machine matches_foreign_scalar_backing_reachable(
         unresolved_callable_ingress: bool8,
         expected_width: u64,
         cursor: u64,
-        cur_fn: u64,
+        current_function: u64,
         coords: @mutable [BackingCoord],
-        coord_len: u64,
+        coord_length: u64,
         rev_edges: @mutable [ReverseDepEdge],
-        edge_len: u64
+        edge_length: u64
     ) -> ExpandState
-        requires coord_len <= coords.length && cursor < coord_len && edge_len <= rev_edges.length
+        requires coord_length <= coords.length && cursor < coord_length && edge_length <= rev_edges.length
     {
         let outcome: ExpandState = match rule.kind == BACKING_ORIGIN_DIRECT_WIDTH || rule.kind == BACKING_ORIGIN_INLINE_FOOTPRINT {
             true ->
                 match rule.width_or_param != expected_width {
-                    true -> fail_expand(coord_len, edge_len),
+                    true -> fail_expand(coord_length, edge_length),
                     false -> {
                         let count: BackingCoord = coords[cursor];
                         coords[cursor] = BackingCoord {
@@ -1648,30 +1657,30 @@ public machine matches_foreign_scalar_backing_reachable(
                         ExpandState {
                             ok: true,
                             matched_any: true,
-                            coord_len: coord_len,
-                            edge_len: edge_len
+                            coord_len: coord_length,
+                            edge_len: edge_length
                         }
                     }
                 },
             false ->
                 match rule.kind == BACKING_ORIGIN_PARAMETER_INGRESS {
-                    false -> fail_expand(coord_len, edge_len),
+                    false -> fail_expand(coord_length, edge_length),
                     true ->
-                        match unresolved_callable_ingress || u64_slice_contains(external_entries, external_entries.length, cur_fn, 0u64) {
-                            true -> fail_expand(coord_len, edge_len),
+                        match unresolved_callable_ingress || u64_slice_contains(external_entries, external_entries.length, current_function, 0u64) {
+                            true -> fail_expand(coord_length, edge_length),
                             false ->
                                 expand_calls_for_param_loop(
                                     calls,
                                     0u64,
-                                    cur_fn,
+                                    current_function,
                                     rule.width_or_param,
                                     rule.has_extra_step,
                                     rule.extra_step,
                                     cursor,
                                     coords,
-                                    coord_len,
+                                    coord_length,
                                     rev_edges,
-                                    edge_len,
+                                    edge_length,
                                     false
                                 )
                         }
@@ -1688,23 +1697,23 @@ public machine matches_foreign_scalar_backing_reachable(
         expected_width: u64,
         cursor: u64,
         coords: @mutable [BackingCoord],
-        coord_len: u64,
+        coord_length: u64,
         rev_edges: @mutable [ReverseDepEdge],
-        edge_len: u64
+        edge_length: u64
     ) -> ExpandState
-        requires cursor <= coords.length && coord_len <= coords.length && edge_len <= rev_edges.length
+        requires cursor <= coords.length && coord_length <= coords.length && edge_length <= rev_edges.length
         terminates by coords.length - cursor
     {
-        let outcome: ExpandState = match cursor >= coord_len {
+        let outcome: ExpandState = match cursor >= coord_length {
             true -> ExpandState {
                     ok: true,
                     matched_any: true,
-                    coord_len: coord_len,
-                    edge_len: edge_len
+                    coord_len: coord_length,
+                    edge_len: edge_length
                 },
             false -> {
                 let current: BackingCoord = coords[cursor];
-                let st: ExpandState = expand_origins_with_entries(
+                let expand_state: ExpandState = expand_origins_with_entries(
                     origins,
                     0u64,
                     calls,
@@ -1715,13 +1724,13 @@ public machine matches_foreign_scalar_backing_reachable(
                     current.fn_id,
                     current.slot_id,
                     coords,
-                    coord_len,
+                    coord_length,
                     rev_edges,
-                    edge_len,
+                    edge_length,
                     false
                 );
-                match st.ok && st.coord_len <= coords.length && st.edge_len <= rev_edges.length {
-                    false -> fail_expand(coord_len, edge_len),
+                match expand_state.ok && expand_state.coord_len <= coords.length && expand_state.edge_len <= rev_edges.length {
+                    false -> fail_expand(coord_length, edge_length),
                     true ->
                         explore_coords_with_entries(
                             origins,
@@ -1731,9 +1740,9 @@ public machine matches_foreign_scalar_backing_reachable(
                             expected_width,
                             cursor + 1u64,
                             coords,
-                            st.coord_len,
+                            expand_state.coord_len,
                             rev_edges,
-                            st.edge_len
+                            expand_state.edge_len
                         )
                 }
             }

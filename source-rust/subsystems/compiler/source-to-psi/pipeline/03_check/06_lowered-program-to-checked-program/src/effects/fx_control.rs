@@ -600,10 +600,10 @@ impl FxStatePool {
         self.touched.clear();
     }
 
-    fn alloc_entry_slot(&mut self, block_idx: usize) {
+    fn alloc_entry_slot(&mut self, block_index: usize) {
         let slot = self.next_slot();
         self.slab[slot].reset_entry();
-        self.block_slot[block_idx] = slot as u32;
+        self.block_slot[block_index] = slot as u32;
     }
 
     fn next_slot(&mut self) -> usize {
@@ -615,20 +615,20 @@ impl FxStatePool {
         slot
     }
 
-    fn push_worklist(&mut self, block_idx: usize) {
-        if self.in_worklist.insert(block_idx) {
-            self.worklist.push(block_idx);
+    fn push_worklist(&mut self, block_index: usize) {
+        if self.in_worklist.insert(block_index) {
+            self.worklist.push(block_index);
         }
     }
 
     fn pop_worklist(&mut self) -> Option<usize> {
-        let block_idx = self.worklist.pop()?;
-        self.in_worklist.remove(block_idx);
-        Some(block_idx)
+        let block_index = self.worklist.pop()?;
+        self.in_worklist.remove(block_index);
+        Some(block_index)
     }
 
-    fn load_working(&mut self, block_idx: usize) -> bool {
-        let slot = self.block_slot[block_idx];
+    fn load_working(&mut self, block_index: usize) -> bool {
+        let slot = self.block_slot[block_index];
         if slot == EMPTY_FX_SLOT {
             return false;
         }

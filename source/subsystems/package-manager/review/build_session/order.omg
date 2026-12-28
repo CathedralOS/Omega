@@ -43,9 +43,10 @@ machine is_edge_slice_sorted(
     {
         let outcome: bool8 = match index < edges.length {
             true -> {
-                let prev_pos: u64 = edges[index - 1u64];
-                let curr_pos: u64 = edges[index];
-                let in_order: bool8 = !(curr_pos < node_count && prev_pos < node_count && curr_pos < nodes.length && prev_pos < nodes.length && nodes[curr_pos].package_key < nodes[prev_pos].package_key);
+                let previous_position: u64 = edges[index - 1u64];
+                let current_position: u64 = edges[index];
+                let in_order: bool8 = !(current_position < node_count && previous_position < node_count && current_position < nodes.length && previous_position < nodes.length
+                    && nodes[current_position].package_key < nodes[previous_position].package_key);
                 match in_order {
                     true -> check(nodes, node_count, edges, index + 1u64),
                     _ -> false
@@ -211,11 +212,11 @@ machine zero_visited(
 machine sort_node_edges_if_needed(
     nodes: @[PackageGraphNode],
     sorted_edges: @mutable [u64],
-    node_pos: u64
+    node_position: u64
 ) -> bool8
-    requires sorted_edges.length <= 2147483648u64 && node_pos < nodes.length
+    requires sorted_edges.length <= 2147483648u64 && node_position < nodes.length
 {
-    let count: PackageGraphNode = nodes[node_pos];
+    let count: PackageGraphNode = nodes[node_position];
     let outcome: bool8 = match count.edge_count > 1u64 && count.edge_start <= sorted_edges.length && count.edge_count <= sorted_edges.length - count.edge_start {
         true -> {
             let sub: @mutable [u64] = @mutable sorted_edges[count.edge_start..count.edge_start + count.edge_count];
@@ -241,7 +242,7 @@ machine inc_u64_sat(
 public machine dependency_first_package_order_with_scratch(
     nodes: @[PackageGraphNode],
     edge_targets: @[u64],
-    root_pos: u64,
+    root_position: u64,
     sorted_edges: @mutable [u64],
     visited: @mutable [bool8],
     stack_node: @mutable [u64],
@@ -256,7 +257,7 @@ public machine dependency_first_package_order_with_scratch(
                 sorts_performed: 0u64
             },
         _ ->
-            match root_pos >= nodes.length {
+            match root_position >= nodes.length {
                 true -> PackageOrderStats {
                         status: ORDER_ERR_INVALID_ROOT,
                         count: 0u64,
@@ -269,13 +270,13 @@ public machine dependency_first_package_order_with_scratch(
                     let active_stack_child: @mutable [u64] = @mutable stack_child[0u64..nodes.length];
                     zero_visited(active_visited, 0u64);
                     copy_edges(edge_targets, active_edges, edge_targets.length, 0u64);
-                    let root_sorted: bool8 = sort_node_edges_if_needed(nodes, active_edges, root_pos);
+                    let root_sorted: bool8 = sort_node_edges_if_needed(nodes, active_edges, root_position);
                     let init_sorts: u64 = match root_sorted {
                         true -> 1u64,
                         _ -> 0u64
                     };
-                    active_visited[root_pos] = true;
-                    active_stack_node[0u64] = root_pos;
+                    active_visited[root_position] = true;
+                    active_stack_node[0u64] = root_position;
                     active_stack_child[0u64] = 0u64;
                     let max_steps: u64 = nodes.length + nodes.length + edge_targets.length + 1u64;
                     let preflight: PackageOrderStats = dfs_loop(
@@ -299,12 +300,12 @@ public machine dependency_first_package_order_with_scratch(
                             match preflight.sorts_performed > 0u64 {
                                 true -> {
                                     copy_edges(edge_targets, active_edges, edge_targets.length, 0u64);
-                                    _ = sort_node_edges_if_needed(nodes, active_edges, root_pos);
+                                    _ = sort_node_edges_if_needed(nodes, active_edges, root_position);
                                 },
                                 false -> {}
                             };
-                            active_visited[root_pos] = true;
-                            active_stack_node[0u64] = root_pos;
+                            active_visited[root_position] = true;
+                            active_stack_node[0u64] = root_position;
                             active_stack_child[0u64] = 0u64;
                             let emitted: PackageOrderStats = dfs_loop(
                                 nodes,
@@ -385,15 +386,15 @@ public machine dependency_first_package_order_with_scratch(
                                                 },
                                             true -> {
                                                 stack_child[frame] = c_off + 1u64;
-                                                let target_pos: u64 = sorted_edges[node.edge_start + c_off];
-                                                match target_pos < nodes.length {
+                                                let target_position: u64 = sorted_edges[node.edge_start + c_off];
+                                                match target_position < nodes.length {
                                                     false -> PackageOrderStats {
                                                             status: ORDER_ERR_INVALID_ROOT,
                                                             count: 0u64,
                                                             sorts_performed: sorts_performed
                                                         },
                                                     _ ->
-                                                        match visited[target_pos] {
+                                                        match visited[target_position] {
                                                             true ->
                                                                 dfs_loop(
                                                                     nodes,
@@ -418,13 +419,13 @@ public machine dependency_first_package_order_with_scratch(
                                                                             sorts_performed: sorts_performed
                                                                         },
                                                                     _ -> {
-                                                                        let did_sort: bool8 = sort_node_edges_if_needed(nodes, sorted_edges, target_pos);
+                                                                        let did_sort: bool8 = sort_node_edges_if_needed(nodes, sorted_edges, target_position);
                                                                         let next_sorts: u64 = match did_sort {
                                                                             true -> inc_u64_sat(sorts_performed),
                                                                             _ -> sorts_performed
                                                                         };
-                                                                        visited[target_pos] = true;
-                                                                        stack_node[top] = target_pos;
+                                                                        visited[target_position] = true;
+                                                                        stack_node[top] = target_position;
                                                                         stack_child[top] = 0u64;
                                                                         dfs_loop(
                                                                             nodes,

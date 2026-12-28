@@ -607,7 +607,7 @@ mod tests {
                 length: ArrayExtent::Literal(4),
             },
         );
-        let elem = test_declaration(
+        let element = test_declaration(
             4,
             StructuralMultiplicity::Unrestricted,
             false,
@@ -650,7 +650,7 @@ mod tests {
             claim_leaf,
             data_array,
             record.clone(),
-            elem,
+            element,
             linear_array.clone(),
             root_claim_record.clone(),
         ];

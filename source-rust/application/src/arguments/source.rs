@@ -59,13 +59,13 @@ pub(crate) struct ComplexityArguments {
 
 fn complexity(arguments: &mut Arguments) -> Result<Option<ComplexityArguments>, String> {
     let mut root = None;
-    let mut machine = None;
+    let mut machine_name = None;
     let mut target = None;
     let mut budget = None;
     let mut measurements = None;
     let mut baseline_binary = None;
     let mut candidate_binary = None;
-    let mut helper = None;
+    let mut helper_name = None;
     let mut analysis_limit = None;
     let mut compare = None;
     fn path_value(
@@ -107,8 +107,8 @@ fn complexity(arguments: &mut Arguments) -> Result<Option<ComplexityArguments>, 
             "--baseline-binary" => path_value(arguments, flag, &mut baseline_binary)?,
             "--candidate-binary" => path_value(arguments, flag, &mut candidate_binary)?,
             "--compare" => path_value(arguments, flag, &mut compare)?,
-            "--helper" => text_value(arguments, flag, &mut helper)?,
-            "--machine" => text_value(arguments, flag, &mut machine)?,
+            "--helper" => text_value(arguments, flag, &mut helper_name)?,
+            "--machine" => text_value(arguments, flag, &mut machine_name)?,
             "--target" => text_value(arguments, flag, &mut target)?,
             "--budget" => number_value(arguments, flag, &mut budget)?,
             "--analysis-limit" => number_value(arguments, flag, &mut analysis_limit)?,
@@ -129,10 +129,10 @@ fn complexity(arguments: &mut Arguments) -> Result<Option<ComplexityArguments>, 
         baseline_binary,
         candidate_binary,
         root_path: root.ok_or("missing <root.omg>")?,
-        machine,
+        machine: machine_name,
         target_name: target,
         budget,
-        helper,
+        helper: helper_name,
         analysis_limit,
         compare,
     }))

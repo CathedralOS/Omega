@@ -668,25 +668,25 @@ public machine test_service_schema_catalog_positive_and_negative()
     };
 
     // Zero trait package digest is rejected as malformed structural data.
-    mutable zero_pkg_writer: |wire|::WireWriter = |wire|::writer_new();
-    put_u32(@mutable zero_pkg_writer, @mutable buffers.encoded[..], 1u32);
-    put_u32(@mutable zero_pkg_writer, @mutable buffers.encoded[..], 1u32);
-    put_u32(@mutable zero_pkg_writer, @mutable buffers.encoded[..], 2u32);
-    put_u32(@mutable zero_pkg_writer, @mutable buffers.encoded[..], 0u32);
-    put_u32(@mutable zero_pkg_writer, @mutable buffers.encoded[..], 0u32);
-    put_optional_package(@mutable zero_pkg_writer, @mutable buffers.encoded[..], true, 0u8);
-    put_u32(@mutable zero_pkg_writer, @mutable buffers.encoded[..], 0u32);
-    put_u32(@mutable zero_pkg_writer, @mutable buffers.encoded[..], 0u32);
-    let zero_pkg_length: u64 = zero_pkg_writer.offset;
-    match zero_pkg_length <= buffers.encoded.length {
+    mutable zero_package_writer: |wire|::WireWriter = |wire|::writer_new();
+    put_u32(@mutable zero_package_writer, @mutable buffers.encoded[..], 1u32);
+    put_u32(@mutable zero_package_writer, @mutable buffers.encoded[..], 1u32);
+    put_u32(@mutable zero_package_writer, @mutable buffers.encoded[..], 2u32);
+    put_u32(@mutable zero_package_writer, @mutable buffers.encoded[..], 0u32);
+    put_u32(@mutable zero_package_writer, @mutable buffers.encoded[..], 0u32);
+    put_optional_package(@mutable zero_package_writer, @mutable buffers.encoded[..], true, 0u8);
+    put_u32(@mutable zero_package_writer, @mutable buffers.encoded[..], 0u32);
+    put_u32(@mutable zero_package_writer, @mutable buffers.encoded[..], 0u32);
+    let zero_package_length: u64 = zero_package_writer.offset;
+    match zero_package_length <= buffers.encoded.length {
         true -> {
-            let zero_pkg_result: |catalog|::CatalogResult = |catalog|::decode_service_schema_catalog(
-                @buffers.encoded[0..zero_pkg_length],
+            let zero_package_result: |catalog|::CatalogResult = |catalog|::decode_service_schema_catalog(
+                @buffers.encoded[0..zero_package_length],
                 0u64,
                 @mutable buffers.service_schemas[..],
                 @mutable buffers.identity_scratch[..]
             );
-            require_true(zero_pkg_result.status == |codec|::CODEC_ERR_MALFORMED_STRUCTURAL && zero_pkg_result.count == 0u64);
+            require_true(zero_package_result.status == |codec|::CODEC_ERR_MALFORMED_STRUCTURAL && zero_package_result.count == 0u64);
         },
         false -> {
             crash Trap;
@@ -788,7 +788,7 @@ public machine test_provider_selections_and_exports()
     put_id(@mutable export_writer, @mutable buffers.encoded[..], 9u64);
     put_id(@mutable export_writer, @mutable buffers.encoded[..], 11u64);
 
-    let second_decl_offset: u64 = export_writer.offset;
+    let second_declaration_offset: u64 = export_writer.offset;
     put_u32(@mutable export_writer, @mutable buffers.encoded[..], 1u32);
     let second_app_offset: u64 = export_writer.offset;
     put_u32(@mutable export_writer, @mutable buffers.encoded[..], 3u32);
@@ -796,7 +796,7 @@ public machine test_provider_selections_and_exports()
     put_u32(@mutable export_writer, @mutable buffers.encoded[..], 4u32);
     put_u32(@mutable export_writer, @mutable buffers.encoded[..], 0u32);
     let export_length: u64 = export_writer.offset;
-    require_true(export_length <= buffers.encoded.length && first_boundary_offset < buffers.encoded.length && second_decl_offset < buffers.encoded.length
+    require_true(export_length <= buffers.encoded.length && first_boundary_offset < buffers.encoded.length && second_declaration_offset < buffers.encoded.length
         && second_app_offset < buffers.encoded.length);
 
     let exp_ok: |catalog|::CatalogResult = |catalog|::decode_provider_export_catalog(
@@ -811,9 +811,9 @@ public machine test_provider_selections_and_exports()
     buffers.encoded[second_app_offset] = 2u8;
     require_true(|catalog|::decode_provider_export_catalog(@buffers.encoded[0..export_length], 0u64, @mutable buffers.provider_exports[..]).status == |codec|::CODEC_ERR_NON_CANONICAL_ORDER);
     buffers.encoded[second_app_offset] = 3u8;
-    buffers.encoded[second_decl_offset] = 0u8;
+    buffers.encoded[second_declaration_offset] = 0u8;
     require_true(|catalog|::decode_provider_export_catalog(@buffers.encoded[0..export_length], 0u64, @mutable buffers.provider_exports[..]).status == |codec|::CODEC_ERR_NON_CANONICAL_ORDER);
-    buffers.encoded[second_decl_offset] = 1u8;
+    buffers.encoded[second_declaration_offset] = 1u8;
 
     // Out-of-order export member boundaries (`9` then `9`).
     buffers.encoded[first_boundary_offset] = 9u8;
@@ -956,7 +956,7 @@ public machine test_external_providers_positive_and_negative()
     put_u32(@mutable writer, @mutable buffers.encoded[..], 2u32);
 
     // Row 0: full optional payloads including NumericIntrinsic and specialized MachineDeclaration.
-    let first_req_offset: u64 = writer.offset;
+    let first_requirement_offset: u64 = writer.offset;
     put_u32(@mutable writer, @mutable buffers.encoded[..], 1u32); // requirement
     put_u32(@mutable writer, @mutable buffers.encoded[..], 2u32); // requirement_identity
     put_optional_package(@mutable writer, @mutable buffers.encoded[..], true, 19u8);
@@ -969,7 +969,7 @@ public machine test_external_providers_positive_and_negative()
     put_bool(@mutable writer, @mutable buffers.encoded[..], false); // sealed_intrinsic
     put_bool(@mutable writer, @mutable buffers.encoded[..], true); // target
     put_string(@mutable writer, @mutable buffers.encoded[..], "linux_x86_64");
-    let decl_offsets: MachineDeclOffsets = write_sample_machine_declaration(@mutable writer, @mutable buffers.encoded[..], 10u32, true);
+    let declaration_offsets: MachineDeclOffsets = write_sample_machine_declaration(@mutable writer, @mutable buffers.encoded[..], 10u32, true);
     put_optional_package(@mutable writer, @mutable buffers.encoded[..], true, 29u8);
     put_bool(@mutable writer, @mutable buffers.encoded[..], true); // provider owner
     put_u32(@mutable writer, @mutable buffers.encoded[..], 40u32);
@@ -995,9 +995,10 @@ public machine test_external_providers_positive_and_negative()
     put_u8(@mutable writer, @mutable buffers.encoded[..], |external_wire|::TAG_BINDING_SYSCALL);
     put_u64(@mutable writer, @mutable buffers.encoded[..], 60u64);
     let total_length: u64 = writer.offset;
-    require_true(total_length >= 1u64 && total_length <= buffers.encoded.length && first_req_offset < buffers.encoded.length && numeric_domain_offset < buffers.encoded.length
-        && decl_offsets.contract_offset <= buffers.encoded.length && 32u64 <= buffers.encoded.length - decl_offsets.contract_offset && decl_offsets.extensions_offset < buffers.encoded.length
-        && decl_offsets.crypto_round_offset < buffers.encoded.length && sealed_op_offset < buffers.encoded.length && binding_tag_offset < buffers.encoded.length);
+    require_true(total_length >= 1u64 && total_length <= buffers.encoded.length && first_requirement_offset < buffers.encoded.length && numeric_domain_offset < buffers.encoded.length
+        && declaration_offsets.contract_offset <= buffers.encoded.length && 32u64 <= buffers.encoded.length - declaration_offsets.contract_offset
+        && declaration_offsets.extensions_offset < buffers.encoded.length && declaration_offsets.crypto_round_offset < buffers.encoded.length
+        && sealed_op_offset < buffers.encoded.length && binding_tag_offset < buffers.encoded.length);
 
     let decoded: |catalog|::CatalogResult = |catalog|::decode_external_provider_catalog(
         @buffers.encoded[0..total_length],
@@ -1019,18 +1020,18 @@ public machine test_external_providers_positive_and_negative()
     buffers.encoded[numeric_domain_offset] = 0u8;
 
     // Invalid MachineDeclaration extensions bitmask (4) and crypto round tag (8).
-    buffers.encoded[decl_offsets.extensions_offset] = 4u8;
+    buffers.encoded[declaration_offsets.extensions_offset] = 4u8;
     require_true(|catalog|::decode_external_provider_catalog(@buffers.encoded[0..total_length], 0u64, @mutable buffers.external_providers[..]).status == |codec|::CODEC_ERR_INVALID_TAG);
-    buffers.encoded[decl_offsets.extensions_offset] = 3u8;
+    buffers.encoded[declaration_offsets.extensions_offset] = 3u8;
 
-    buffers.encoded[decl_offsets.crypto_round_offset] = 8u8;
+    buffers.encoded[declaration_offsets.crypto_round_offset] = 8u8;
     require_true(|catalog|::decode_external_provider_catalog(@buffers.encoded[0..total_length], 0u64, @mutable buffers.external_providers[..]).status == |codec|::CODEC_ERR_INVALID_TAG);
-    buffers.encoded[decl_offsets.crypto_round_offset] = 5u8;
+    buffers.encoded[declaration_offsets.crypto_round_offset] = 5u8;
 
     // All-zero realization contract commitment rejected as malformed structural data.
-    fill_range_byte(@mutable buffers.encoded[..], decl_offsets.contract_offset, 0u8, 32u64);
+    fill_range_byte(@mutable buffers.encoded[..], declaration_offsets.contract_offset, 0u8, 32u64);
     require_true(|catalog|::decode_external_provider_catalog(@buffers.encoded[0..total_length], 0u64, @mutable buffers.external_providers[..]).status == |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
-    fill_range_byte(@mutable buffers.encoded[..], decl_offsets.contract_offset, 170u8, 32u64);
+    fill_range_byte(@mutable buffers.encoded[..], declaration_offsets.contract_offset, 170u8, 32u64);
 
     // Retired binding tags (1, 4, 5, 6) rejected.
     buffers.encoded[binding_tag_offset] = 1u8;
@@ -1044,9 +1045,9 @@ public machine test_external_providers_positive_and_negative()
     buffers.encoded[binding_tag_offset] = |external_wire|::TAG_BINDING_SYSCALL;
 
     // Reversed requirement order (`3` then `2`) rejected.
-    buffers.encoded[first_req_offset] = 3u8;
+    buffers.encoded[first_requirement_offset] = 3u8;
     require_true(|catalog|::decode_external_provider_catalog(@buffers.encoded[0..total_length], 0u64, @mutable buffers.external_providers[..]).status == |codec|::CODEC_ERR_NON_CANONICAL_ORDER);
-    buffers.encoded[first_req_offset] = 1u8;
+    buffers.encoded[first_requirement_offset] = 1u8;
 
     // Small output buffer and truncation.
     require_true(|catalog|::decode_external_provider_catalog(@buffers.encoded[0..total_length], 0u64, @mutable buffers.external_providers[0..1]).status == |codec|::CODEC_ERR_COLLECTION_TOO_LONG);
@@ -1148,12 +1149,12 @@ public machine test_provider_candidates_and_instance_requirements()
     require_true(requirements_length >= 1u64 && requirements_length <= buffers.encoded.length && first_template_offset < buffers.encoded.length
         && first_selecting_flag_offset < buffers.encoded.length && first_region_offset < buffers.encoded.length);
 
-    let req_ok: |catalog|::CatalogResult = |catalog|::decode_provider_instance_requirements_catalog(
+    let requirement_decode_result: |catalog|::CatalogResult = |catalog|::decode_provider_instance_requirements_catalog(
         @buffers.encoded[0..requirements_length],
         0u64,
         @mutable buffers.provider_instance_requirements[..]
     );
-    require_true(req_ok.status == |codec|::CODEC_OK && req_ok.count == 2u64 && req_ok.next == requirements_length);
+    require_true(requirement_decode_result.status == |codec|::CODEC_OK && requirement_decode_result.count == 2u64 && requirement_decode_result.next == requirements_length);
     require_true(buffers.provider_instance_requirements[0].required_instance_count == 2u64);
     require_true(buffers.provider_instance_requirements[1].has_package && !buffers.provider_instance_requirements[1].has_selecting_declaration);
 

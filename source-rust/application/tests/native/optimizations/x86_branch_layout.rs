@@ -46,8 +46,8 @@ machine build(builder: @mutable BuildPlan) {
             "build.omg",
         ],
     );
-    let (ok, report) = project::status(&output);
-    assert!(ok, "{report}");
+    let (command_succeeded, report) = project::status(&output);
+    assert!(command_succeeded, "{report}");
     if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
         let run = std::process::Command::new(scratch.path().join("out/branch_layout"))
             .output()

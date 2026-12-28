@@ -49,9 +49,9 @@ machine borrowed_leaf_loop(
                                         false -> true,
                                         true -> {
                                             stack[index] = row.child_a;
-                                            let p2: u64 = index + 1u64;
-                                            stack[p2] = row.child_b;
-                                            $top = p2 + 1u64;
+                                            let second_child_slot: u64 = index + 1u64;
+                                            stack[second_child_slot] = row.child_b;
+                                            $top = second_child_slot + 1u64;
                                             borrowed_leaf_loop(records, rec_count, stack, top, steps + 1u64)
                                         }
                                     }
@@ -115,9 +115,9 @@ machine shared_byte_only_loop(
                                         false -> false,
                                         true -> {
                                             stack[index] = row.child_a;
-                                            let p2: u64 = index + 1u64;
-                                            stack[p2] = row.child_b;
-                                            $top = p2 + 1u64;
+                                            let second_child_slot: u64 = index + 1u64;
+                                            stack[second_child_slot] = row.child_b;
+                                            $top = second_child_slot + 1u64;
                                             shared_byte_only_loop(records, rec_count, stack, top, steps + 1u64)
                                         }
                                     },

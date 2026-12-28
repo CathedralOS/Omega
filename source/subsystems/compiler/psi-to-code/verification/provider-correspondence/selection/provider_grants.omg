@@ -81,10 +81,10 @@ public machine lookup_plan_range(
                 let half_span: u64 = remaining_span / 2u64;
                 match half_span < remaining_span && half_span < ps.length - low_index {
                     true -> {
-                        let mid: u64 = low_index + half_span;
-                        match cmp_plan_key(ps[mid], tid, aid) < 0i8 {
+                        let midpoint: u64 = low_index + half_span;
+                        match cmp_plan_key(ps[midpoint], tid, aid) < 0i8 {
                             true -> {
-                                let next_low: u64 = mid + 1u64;
+                                let next_low: u64 = midpoint + 1u64;
                                 let next_span: u64 = remaining_span - half_span - 1u64;
                                 match next_low <= ps.length && next_span <= ps.length - next_low && next_span < remaining_span {
                                     true -> lower_bound(ps, tid, aid, next_low, next_span),
@@ -118,10 +118,10 @@ public machine lookup_plan_range(
                 let half_span: u64 = remaining_span / 2u64;
                 match half_span < remaining_span && half_span < ps.length - low_index {
                     true -> {
-                        let mid: u64 = low_index + half_span;
-                        match cmp_plan_key(ps[mid], tid, aid) <= 0i8 {
+                        let midpoint: u64 = low_index + half_span;
+                        match cmp_plan_key(ps[midpoint], tid, aid) <= 0i8 {
                             true -> {
-                                let next_low: u64 = mid + 1u64;
+                                let next_low: u64 = midpoint + 1u64;
                                 let next_span: u64 = remaining_span - half_span - 1u64;
                                 match next_low <= ps.length && next_span <= ps.length - next_low && next_span < remaining_span {
                                     true -> upper_bound(ps, tid, aid, next_low, next_span),

@@ -3,18 +3,18 @@ use types/values/value_destinations.omg as destinations;
 use expressions/walk/expression_queries.omg as queries;
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use {compiler_foundation}/numerics/arithmetic.omg as numeric;
-use {syntax_trees_text}/declarations.omg as decl;
+use {syntax_trees_text}/declarations.omg;
 use {syntax_trees_text}/expressions/values.omg as exprs;
 use {syntax_trees_text}/names/machine_declarations.omg as machines;
-use {syntax_trees_text}/storage/relocation.omg as rel;
+use {syntax_trees_text}/storage/relocation.omg;
 use {syntax_trees_text}/statements/control_flow.omg as flow;
 use {syntax_trees_text}/syntax_trees.omg as trees;
 use {syntax_trees_text}/types/types.omg;
-use {symbol_table}/resolved_syntax_side_table.omg as rside;
+use {symbol_table}/resolved_syntax_side_table.omg;
 use {typed_trees_primitive_operators_and_visibility}/primitive_operators.omg as primitive;
-use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as tside;
-use {stage03_selections}/equality_preparation.omg as sel_eq;
-use {stage03_selections}/operator_calls.omg as sel_op;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg;
+use {stage03_selections}/equality_preparation.omg;
+use {stage03_selections}/operator_calls.omg;
 use types/checks/type_calls_and_items.omg as call_item;
 
 // Lowering a constrained type returns its carrier. Check the actual binding
@@ -22,10 +22,10 @@ use types/checks/type_calls_and_items.omg as call_item;
 // expression whose qualification is unknown from its result type.
 machine plain_integer_operand(
     tables: @|trees|::SyntaxTreeTables,
-    resolved: @|rside|::ResolvedSyntaxSideTable,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
     parameters: @[|machines|::StateParameterNode],
-    operand: |rel|::PageHandle,
-    typed: @|tside|::TypedSyntaxSideTable,
+    operand: |relocation|::PageHandle,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
     address_operation: bool8
 ) -> bool8 {
     plain_integer_at_depth(tables, resolved, parameters, operand, typed, address_operation, 0u64, 16u64)
@@ -33,10 +33,10 @@ machine plain_integer_operand(
 
 machine plain_integer_at_depth(
     tables: @|trees|::SyntaxTreeTables,
-    resolved: @|rside|::ResolvedSyntaxSideTable,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
     parameters: @[|machines|::StateParameterNode],
-    operand: |rel|::PageHandle,
-    typed: @|tside|::TypedSyntaxSideTable,
+    operand: |relocation|::PageHandle,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
     address_operation: bool8,
     index_depth: u64,
     remaining: u64
@@ -55,11 +55,12 @@ machine plain_integer_at_depth(
                         int_slot as u64
                     ).value.has_landing,
                 |exprs|::ExpressionNode::Name { .. } ->
-                    (index_depth == 0 && index <= resolved.result_owner.length && |rside|::result_owner_get(resolved, index - 1) != 0) || plain_binding_at_depth(
+                    (index_depth == 0 && index <= resolved.result_owner.length && |resolved_syntax_side_table|::result_owner_get(resolved, index - 1) != 0)
+                        || plain_binding_at_depth(
                         tables,
                         resolved,
                         parameters,
-                        |rside|::expr_syms_get(resolved, index - 1),
+                        |resolved_syntax_side_table|::expr_syms_get(resolved, index - 1),
                         typed,
                         address_operation,
                         index_depth
@@ -67,11 +68,18 @@ machine plain_integer_at_depth(
                 // Built-in wrapping and saturating binaries also yield plain integer
                 // carriers when no scoped/policy operator was selected.
                 |exprs|::ExpressionNode::Binary { expression } ->
-                    index_depth == 0 && (expression.policy == |numeric|::ARITH_EXACT || (!address_operation && |rside|::expr_syms_get(resolved, index - 1) == |rside|::SYMBOL_NONE
-                        && index <= typed.call_targets.length && |tside|::call_targets_get(typed, index - 1) == 0)),
+                    index_depth == 0 && (expression.policy == |numeric|::ARITH_EXACT || (!address_operation && |resolved_syntax_side_table|::expr_syms_get(
+                        resolved,
+                        index - 1
+                    ) == |resolved_syntax_side_table|::SYMBOL_NONE && index <= typed.call_targets.length && |typed_syntax_side_table|::call_targets_get(
+                        typed,
+                        index - 1
+                    ) == 0)),
                 |exprs|::ExpressionNode::Member { .. } ->
-                    (index_depth == 0 && index <= typed.member_fields.length && index <= typed.expr_types.length && |tside|::member_fields_get(typed, index - 1) == 0
-                        && |tside|::expr_types_get(typed, index - 1) == |tside|::TYPE_U64) || plain_field_at_depth(
+                    (index_depth == 0 && index <= typed.member_fields.length && index <= typed.expr_types.length && |typed_syntax_side_table|::member_fields_get(
+                        typed,
+                        index - 1
+                    ) == 0 && |typed_syntax_side_table|::expr_types_get(typed, index - 1) == |typed_syntax_side_table|::TYPE_U64) || plain_field_at_depth(
                         tables,
                         resolved,
                         operand,
@@ -91,25 +99,35 @@ machine plain_integer_at_depth(
                         0u64,
                         16u64
                     )) || (|exprs|::expr_cast_expressions_get(@tables.expressions, cast_slot as u64).form.entry.kind == |semantics|::CAST_ENTRY_REMOVE
-                        && index <= typed.expr_types.length && |tside|::type_kind(@typed.pool, |tside|::expr_types_get(typed, index - 1)) == |tside|::TY_KIND_INT
-                        && |tside|::type_data_b(@typed.pool, |tside|::expr_types_get(typed, index - 1)) != 0)),
+                        && index <= typed.expr_types.length && |typed_syntax_side_table|::type_kind(
+                        @typed.pool,
+                        |typed_syntax_side_table|::expr_types_get(typed, index - 1)
+                    ) == |typed_syntax_side_table|::TY_KIND_INT && |typed_syntax_side_table|::type_data_b(
+                        @typed.pool,
+                        |typed_syntax_side_table|::expr_types_get(typed, index - 1)
+                    ) != 0)),
                 |exprs|::ExpressionNode::Call { slot as call_slot } -> {
-                    let direct_sym: u32 = match index <= typed.call_targets.length && |tside|::call_targets_get(typed, index - 1) != |rside|::SYMBOL_NONE {
-                        true -> |tside|::call_targets_get(typed, index - 1),
-                        false -> |rside|::expr_syms_get(resolved, index - 1)
+                    let direct_symbol: u32 = match index <= typed.call_targets.length && |typed_syntax_side_table|::call_targets_get(typed, index - 1) != |resolved_syntax_side_table|::SYMBOL_NONE {
+                        true -> |typed_syntax_side_table|::call_targets_get(typed, index - 1),
+                        false -> |resolved_syntax_side_table|::expr_syms_get(resolved, index - 1)
                     };
-                    let target_sym: u32 = match direct_sym == |rside|::SYMBOL_NONE && (call_slot as u64) < tables.expressions.call_expressions.length {
+                    let target_symbol: u32 = match direct_symbol == |resolved_syntax_side_table|::SYMBOL_NONE && (call_slot as u64) < tables.expressions.call_expressions.length {
                         true -> {
                             let callee_id: u64 = |exprs|::expr_call_expressions_get(@tables.expressions, call_slot as u64).callee.arena_index as u64;
                             match callee_id > 0 && callee_id <= resolved.expr_syms.length {
-                                true -> |rside|::expr_syms_get(resolved, callee_id - 1),
-                                false -> |rside|::SYMBOL_NONE
+                                true -> |resolved_syntax_side_table|::expr_syms_get(resolved, callee_id - 1),
+                                false -> |resolved_syntax_side_table|::SYMBOL_NONE
                             }
                         },
-                        false -> direct_sym
+                        false -> direct_symbol
                     };
-                    index_depth == 0 && (|rside|::layout_builtin(resolved, |rside|::expr_syms_get(resolved, index - 1)) || (target_sym > 0 && (target_sym as u64) <= typed.plain_scalar_fields.length
-                        && |tside|::plain_scalar_fields_get(typed, (target_sym - 1) as u64)))
+                    index_depth == 0 && (|resolved_syntax_side_table|::layout_builtin(
+                        resolved,
+                        |resolved_syntax_side_table|::expr_syms_get(resolved, index - 1)
+                    ) || (target_symbol > 0 && (target_symbol as u64) <= typed.plain_scalar_fields.length && |typed_syntax_side_table|::plain_scalar_fields_get(
+                        typed,
+                        (target_symbol - 1) as u64
+                    )))
                 },
                 |exprs|::ExpressionNode::Unary { expression } ->
                     match expression.operator {
@@ -130,10 +148,10 @@ machine plain_integer_at_depth(
 
 machine plain_binding_at_depth(
     tables: @|trees|::SyntaxTreeTables,
-    resolved: @|rside|::ResolvedSyntaxSideTable,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
     parameters: @[|machines|::StateParameterNode],
     sym: u32,
-    typed: @|tside|::TypedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
     address_operation: bool8,
     index_depth: u64
 ) -> bool8 {
@@ -144,19 +162,21 @@ machine plain_binding_at_depth(
             match row < resolved.symbol_decl_index.length && row < resolved.symbol_kind.length {
                 false -> false,
                 true -> {
-                    let slot: u64 = |rside|::symbol_decl_index_get(resolved, row) as u64;
-                    let kind: u8 = |rside|::symbol_kind_get(resolved, row);
+                    let slot: u64 = |resolved_syntax_side_table|::symbol_decl_index_get(resolved, row) as u64;
+                    let kind: u8 = |resolved_syntax_side_table|::symbol_kind_get(resolved, row);
                     match {
-                        kind == |rside|::KIND_CONSTANT -> index_depth == 0,
-                        kind == |rside|::KIND_GENERIC_PARAM && index_depth == 0 && slot < tables.generics.type_count as u64 && slot < tables.generics.types.length ->
-                            match |decl|::gen_types_get(@tables.generics, slot).kind {
-                                |decl|::TypeParameterKind::Value { type_reference } -> plain_type_at_depth(tables, resolved, type_reference, 0u64, 16u64),
-                                |decl|::TypeParameterKind::Const { type_reference } -> plain_type_at_depth(tables, resolved, type_reference, 0u64, 16u64),
+                        kind == |resolved_syntax_side_table|::KIND_CONSTANT -> index_depth == 0,
+                        kind == |resolved_syntax_side_table|::KIND_GENERIC_PARAM && index_depth == 0 && slot < tables.generics.type_count as u64 && slot < tables.generics.types.length ->
+                            match |declarations|::gen_types_get(@tables.generics, slot).kind {
+                                |declarations|::TypeParameterKind::Value { type_reference } ->
+                                    plain_type_at_depth(tables, resolved, type_reference, 0u64, 16u64),
+                                |declarations|::TypeParameterKind::Const { type_reference } ->
+                                    plain_type_at_depth(tables, resolved, type_reference, 0u64, 16u64),
                                 _ -> false
                             },
-                        kind == |rside|::KIND_PARAMETER && slot < parameters.length ->
+                        kind == |resolved_syntax_side_table|::KIND_PARAMETER && slot < parameters.length ->
                             plain_type_at_depth(tables, resolved, parameters[slot].type_reference, index_depth, 16u64),
-                        kind == |rside|::KIND_LOCAL && slot < (tables.statements.count as u64) && slot < tables.statements.statements.length ->
+                        kind == |resolved_syntax_side_table|::KIND_LOCAL && slot < (tables.statements.count as u64) && slot < tables.statements.statements.length ->
                             match |flow|::stmt_statements_get(@tables.statements, slot) {
                                 |flow|::StatementNode::LocalData { slot as stmt_slot } if (stmt_slot as u64) < tables.statements.local_data.length -> {
                                     let value: |flow|::TableLocalData = |flow|::stmt_local_data_get(@tables.statements, stmt_slot as u64);
@@ -180,19 +200,19 @@ machine plain_binding_at_depth(
 // Its field slot is meaningful only on the page declaring that record.
 machine plain_field_at_depth(
     tables: @|trees|::SyntaxTreeTables,
-    resolved: @|rside|::ResolvedSyntaxSideTable,
-    read: |rel|::PageHandle,
-    typed: @|tside|::TypedSyntaxSideTable,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    read: |relocation|::PageHandle,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
     index_depth: u64
 ) -> bool8 {
-    let id: u64 = read.arena_index as u64;
-    let outcome: bool8 = match id > 0 && id <= tables.expressions.count && id <= tables.expressions.nodes.length && id <= typed.member_fields.length {
+    let read_index: u64 = read.arena_index as u64;
+    let outcome: bool8 = match read_index > 0 && read_index <= tables.expressions.count && read_index <= tables.expressions.nodes.length && read_index <= typed.member_fields.length {
         false -> false,
         true ->
-            |exprs|::expr_kind(@tables.expressions, id - 1) == |exprs|::EXPR_MEMBER && plain_field_declaration_at_depth(
+            |exprs|::expr_kind(@tables.expressions, read_index - 1) == |exprs|::EXPR_MEMBER && plain_field_declaration_at_depth(
                 tables,
                 resolved,
-                |tside|::member_fields_get(typed, id - 1),
+                |typed_syntax_side_table|::member_fields_get(typed, read_index - 1),
                 typed,
                 index_depth
             )
@@ -202,26 +222,26 @@ machine plain_field_at_depth(
 
 machine plain_field_declaration_at_depth(
     tables: @|trees|::SyntaxTreeTables,
-    resolved: @|rside|::ResolvedSyntaxSideTable,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
     field: u32,
-    typed: @|tside|::TypedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
     index_depth: u64
 ) -> bool8 {
-    let outcome: bool8 = match field > 0 && (field as u64) <= |rside|::MAX_SYMBOLS {
+    let outcome: bool8 = match field > 0 && (field as u64) <= |resolved_syntax_side_table|::MAX_SYMBOLS {
         false -> false,
         true -> {
             let row: u64 = (field - 1) as u64;
-            let owner: u32 = |rside|::symbol_parent_get(resolved, row);
+            let owner: u32 = |resolved_syntax_side_table|::symbol_parent_get(resolved, row);
             let owner_slot: u64 = (owner as u64) -| 1;
-            let slot: u64 = |rside|::symbol_decl_index_get(resolved, row) as u64;
+            let slot: u64 = |resolved_syntax_side_table|::symbol_decl_index_get(resolved, row) as u64;
             match {
-                |rside|::symbol_kind_get(resolved, row) != |rside|::KIND_FIELD || owner == 0 || owner > resolved.symbol_count || owner_slot >= resolved.symbol_kind.length || owner_slot >= resolved.symbol_parent.length ->
+                |resolved_syntax_side_table|::symbol_kind_get(resolved, row) != |resolved_syntax_side_table|::KIND_FIELD || owner == 0 || owner > resolved.symbol_count || owner_slot >= resolved.symbol_kind.length || owner_slot >= resolved.symbol_parent.length ->
                     false,
                 // Saved case projections use the variant's payload page,
                 // not the record member page. Check the original type so
                 // a domain-qualified payload cannot select a builtin.
-                |rside|::symbol_kind_get(resolved, owner_slot) == |rside|::KIND_VARIANT ->
-                    match local_record(resolved, |rside|::symbol_parent_get(resolved, owner_slot)) {
+                |resolved_syntax_side_table|::symbol_kind_get(resolved, owner_slot) == |resolved_syntax_side_table|::KIND_VARIANT ->
+                    match local_record(resolved, |resolved_syntax_side_table|::symbol_parent_get(resolved, owner_slot)) {
                         true ->
                             slot < tables.payload_field_count && slot < tables.payload_fields.length && plain_type_at_depth(
                                 tables,
@@ -230,13 +250,13 @@ machine plain_field_declaration_at_depth(
                                 index_depth,
                                 16u64
                             ),
-                        false -> row < typed.plain_scalar_fields.length && |tside|::plain_scalar_fields_get(typed, row)
+                        false -> row < typed.plain_scalar_fields.length && |typed_syntax_side_table|::plain_scalar_fields_get(typed, row)
                     },
-                !local_record(resolved, owner) -> row < typed.plain_scalar_fields.length && |tside|::plain_scalar_fields_get(typed, row),
+                !local_record(resolved, owner) -> row < typed.plain_scalar_fields.length && |typed_syntax_side_table|::plain_scalar_fields_get(typed, row),
                 slot >= tables.data_member_count || slot >= tables.data_members.length -> false,
                 _ ->
                     match |trees|::tables_data_members_get(tables, slot) {
-                        |decl|::DataMember::Field { value } -> plain_type_at_depth(tables, resolved, value.type_reference, index_depth, 16u64),
+                        |declarations|::DataMember::Field { value } -> plain_type_at_depth(tables, resolved, value.type_reference, index_depth, 16u64),
                         _ -> false
                     }
             }
@@ -246,14 +266,17 @@ machine plain_field_declaration_at_depth(
 }
 
 machine local_record(
-    resolved: @|rside|::ResolvedSyntaxSideTable,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
     owner: u32
 ) -> bool8 {
-    let outcome: bool8 = match owner > 0 && (owner as u64) <= |rside|::MAX_SYMBOLS {
+    let outcome: bool8 = match owner > 0 && (owner as u64) <= |resolved_syntax_side_table|::MAX_SYMBOLS {
         false -> false,
         true -> {
             let slot: u64 = (owner - 1) as u64;
-            |rside|::symbol_kind_get(resolved, slot) == |rside|::KIND_DATA && |rside|::symbol_parent_get(resolved, slot) == resolved.active_module
+            |resolved_syntax_side_table|::symbol_kind_get(resolved, slot) == |resolved_syntax_side_table|::KIND_DATA && |resolved_syntax_side_table|::symbol_parent_get(
+                resolved,
+                slot
+            ) == resolved.active_module
         }
     };
     outcome
@@ -261,8 +284,8 @@ machine local_record(
 
 machine plain_type_at_depth(
     tables: @|trees|::SyntaxTreeTables,
-    resolved: @|rside|::ResolvedSyntaxSideTable,
-    reference: |rel|::PageHandle,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    reference: |relocation|::PageHandle,
     index_depth: u64,
     remaining: u64
 ) -> bool8
@@ -286,7 +309,7 @@ machine plain_type_at_depth(
                         false -> false
                     },
                 |types|::TypeReferenceNode::Named { .. } ->
-                    index_depth == 0 && |type_declarations|::lookup_symbol_kind(resolved, |rside|::type_syms_get(resolved, index - 1)) == |rside|::KIND_BUILTIN_TYPE,
+                    index_depth == 0 && |type_declarations|::lookup_symbol_kind(resolved, |resolved_syntax_side_table|::type_syms_get(resolved, index - 1)) == |resolved_syntax_side_table|::KIND_BUILTIN_TYPE,
                 _ -> false
             }
     };
@@ -297,7 +320,7 @@ machine plain_type_at_depth(
 // including a distinct peer carrier for anonymous literals on either side.
 public machine address(
     tables: @|trees|::SyntaxTreeTables,
-    resolved: @|rside|::ResolvedSyntaxSideTable,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
     parameters: @[|machines|::StateParameterNode],
     expression: |exprs|::TableBinaryExpression,
     scoped: bool8,
@@ -305,27 +328,27 @@ public machine address(
     right: u32,
     start: u64,
     end: u64,
-    typed: @mutable |tside|::TypedSyntaxSideTable
+    typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable
 ) -> u32 {
     let operation: u8 = match expression.operator {
         |exprs|::BinaryOperator::Add -> |primitive|::OP_ADD,
         |exprs|::BinaryOperator::Subtract -> |primitive|::OP_SUB,
         _ -> 0
     };
-    let lhs: u8 = primitive_tag(operation, left, false);
-    let rhs: u8 = primitive_tag(operation, right, true);
-    let result: u8 = |primitive|::builtin_integer_result_carrier(operation, lhs, rhs);
+    let left_operand: u8 = primitive_tag(operation, left, false);
+    let right_operand: u8 = primitive_tag(operation, right, true);
+    let result: u8 = |primitive|::builtin_integer_result_carrier(operation, left_operand, right_operand);
     let outcome: u32 = match {
         scoped || expression.policy != |numeric|::ARITH_EXACT || result == |primitive|::PRIM_NONE || !admitted(tables, resolved, parameters, expression.left, left, typed) || !admitted(tables, resolved, parameters, expression.right, right, typed) -> {
-            |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_TYPE_MISMATCH, start, end, left, right);
-            |tside|::TYPE_NONE
+            |typed_syntax_side_table|::record_refusal(typed, |typed_syntax_side_table|::TYPE_REFUSAL_TYPE_MISMATCH, start, end, left, right);
+            |typed_syntax_side_table|::TYPE_NONE
         },
         _ -> {
-            land(expression.left, left, lhs, typed);
-            land(expression.right, right, rhs, typed);
+            land(expression.left, left, left_operand, typed);
+            land(expression.right, right, right_operand, typed);
             match result == |primitive|::PRIM_ADDR {
-                true -> |tside|::TYPE_ADDRESS,
-                false -> |tside|::TYPE_U64
+                true -> |typed_syntax_side_table|::TYPE_ADDRESS,
+                false -> |typed_syntax_side_table|::TYPE_U64
             }
         }
     };
@@ -337,27 +360,28 @@ public machine address(
         right: bool8
     ) -> u8 {
         transition {
-            ty == |tside|::TYPE_ADDRESS -> |primitive|::PRIM_ADDR,
-            ty == |tside|::TYPE_U64 -> |primitive|::PRIM_U64,
-            ty == |tside|::TYPE_UNTYPED_INT -> |primitive|::integer_peer_operand_carrier(operation, |primitive|::PRIM_ADDR, right),
+            ty == |typed_syntax_side_table|::TYPE_ADDRESS -> |primitive|::PRIM_ADDR,
+            ty == |typed_syntax_side_table|::TYPE_U64 -> |primitive|::PRIM_U64,
+            ty == |typed_syntax_side_table|::TYPE_UNTYPED_INT -> |primitive|::integer_peer_operand_carrier(operation, |primitive|::PRIM_ADDR, right),
             _ -> |primitive|::PRIM_NONE
         }
     }
 
     machine admitted(
         tables: @|trees|::SyntaxTreeTables,
-        resolved: @|rside|::ResolvedSyntaxSideTable,
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
         parameters: @[|machines|::StateParameterNode],
-        operand: |rel|::PageHandle,
+        operand: |relocation|::PageHandle,
         ty: u32,
-        typed: @|tside|::TypedSyntaxSideTable
+        typed: @|typed_syntax_side_table|::TypedSyntaxSideTable
     ) -> bool8 {
-        let id: u64 = operand.arena_index as u64;
+        let operand_index: u64 = operand.arena_index as u64;
         let outcome: bool8 = match {
-            ty != |tside|::TYPE_UNTYPED_INT -> plain_integer_operand(tables, resolved, parameters, operand, typed, true),
-            id == 0 || id > tables.expressions.nodes.length || id > tables.expressions.count || id > typed.expr_types.length -> false,
+            ty != |typed_syntax_side_table|::TYPE_UNTYPED_INT -> plain_integer_operand(tables, resolved, parameters, operand, typed, true),
+            operand_index == 0 || operand_index > tables.expressions.nodes.length || operand_index > tables.expressions.count || operand_index > typed.expr_types.length ->
+                false,
             _ ->
-                match |exprs|::expr_nodes_get(@tables.expressions, id - 1) {
+                match |exprs|::expr_nodes_get(@tables.expressions, operand_index - 1) {
                     |exprs|::ExpressionNode::Integer { slot as int_slot } ->
                         (int_slot as u64) < tables.expressions.integer_expressions.length && !|exprs|::expr_integer_expressions_get(
                             @tables.expressions,
@@ -373,20 +397,20 @@ public machine address(
     }
 
     machine land(
-        operand: |rel|::PageHandle,
+        operand: |relocation|::PageHandle,
         ty: u32,
         selected: u8,
-        typed: @mutable |tside|::TypedSyntaxSideTable
+        typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable
     ) {
-        let id: u64 = operand.arena_index as u64;
-        match ty == |tside|::TYPE_UNTYPED_INT && id > 0 && id <= typed.expr_types.length {
+        let operand_index: u64 = operand.arena_index as u64;
+        match ty == |typed_syntax_side_table|::TYPE_UNTYPED_INT && operand_index > 0 && operand_index <= typed.expr_types.length {
             true -> {
-                |tside|::expr_types_set(
+                |typed_syntax_side_table|::expr_types_set(
                     typed,
-                    id - 1,
+                    operand_index - 1,
                     match selected == |primitive|::PRIM_ADDR {
-                        true -> |tside|::TYPE_ADDRESS,
-                        false -> |tside|::TYPE_U64
+                        true -> |typed_syntax_side_table|::TYPE_ADDRESS,
+                        false -> |typed_syntax_side_table|::TYPE_U64
                     }
                 );
             },
@@ -397,8 +421,8 @@ public machine address(
 
 machine is_type_operand(
     tables: @|trees|::SyntaxTreeTables,
-    resolved: @|rside|::ResolvedSyntaxSideTable,
-    operand: |rel|::PageHandle
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    operand: |relocation|::PageHandle
 ) -> bool8 {
     let index: u64 = operand.arena_index as u64;
     let outcome: bool8 = match index > 0 && index <= tables.expressions.count && index <= tables.expressions.nodes.length && index <= resolved.expr_syms.length {
@@ -407,8 +431,9 @@ machine is_type_operand(
             match |exprs|::expr_nodes_get(@tables.expressions, index - 1) {
                 |exprs|::ExpressionNode::TypeExpression { .. } -> true,
                 |exprs|::ExpressionNode::Name { .. } -> {
-                    let sym_kind: u8 = |type_declarations|::lookup_symbol_kind(resolved, |rside|::expr_syms_get(resolved, index - 1));
-                    sym_kind == |rside|::KIND_GENERIC_PARAM || sym_kind == |rside|::KIND_BUILTIN_TYPE || sym_kind == |rside|::KIND_DATA || sym_kind == |rside|::KIND_TYPE_ALIAS
+                    let symbol_kind: u8 = |type_declarations|::lookup_symbol_kind(resolved, |resolved_syntax_side_table|::expr_syms_get(resolved, index - 1));
+                    symbol_kind == |resolved_syntax_side_table|::KIND_GENERIC_PARAM || symbol_kind == |resolved_syntax_side_table|::KIND_BUILTIN_TYPE
+                        || symbol_kind == |resolved_syntax_side_table|::KIND_DATA || symbol_kind == |resolved_syntax_side_table|::KIND_TYPE_ALIAS
                 },
                 _ -> false
             }
@@ -420,24 +445,27 @@ machine is_type_operand(
 // exact fixed integers does not require a common arithmetic carrier. Keep
 // address integers (width zero) and anonymous landing on the ordinary path.
 public machine integer_operand(
-    resolved: @|rside|::ResolvedSyntaxSideTable,
-    typed: @|tside|::TypedSyntaxSideTable,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
     ty: u32
 ) -> bool8 {
-    |tside|::is_int_type(@typed.pool, ty) || |type_declarations|::policy_integer_parameter(resolved, typed, ty)
+    |typed_syntax_side_table|::is_int_type(@typed.pool, ty) || |type_declarations|::policy_integer_parameter(resolved, typed, ty)
 }
 
 public machine integer_literal(
     tables: @|trees|::SyntaxTreeTables,
-    handle: |rel|::PageHandle
+    handle: |relocation|::PageHandle
 ) -> bool8 {
-    let id: u64 = handle.arena_index as u64;
-    id > 0 && id <= tables.expressions.count && id <= tables.expressions.nodes.length && (|exprs|::expr_kind(@tables.expressions, id - 1) == |exprs|::EXPR_INTEGER)
+    let handle_index: u64 = handle.arena_index as u64;
+    handle_index > 0 && handle_index <= tables.expressions.count && handle_index <= tables.expressions.nodes.length && (|exprs|::expr_kind(
+        @tables.expressions,
+        handle_index - 1
+    ) == |exprs|::EXPR_INTEGER)
 }
 
 public machine comparison(
     tables: @|trees|::SyntaxTreeTables,
-    resolved: @|rside|::ResolvedSyntaxSideTable,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
     parameters: @[|machines|::StateParameterNode],
     left: u32,
     right: u32,
@@ -446,23 +474,26 @@ public machine comparison(
     mathematical: bool8,
     span_start: u64,
     span_end: u64,
-    typed: @mutable |tside|::TypedSyntaxSideTable
+    typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable
 ) -> u32 {
-    let lhs: u8 = |tside|::type_kind(@typed.pool, left);
-    let rhs: u8 = |tside|::type_kind(@typed.pool, right);
-    let compatible: bool8 = |tside|::types_compatible(@typed.pool, left, right);
+    let left_operand: u8 = |typed_syntax_side_table|::type_kind(@typed.pool, left);
+    let right_operand: u8 = |typed_syntax_side_table|::type_kind(@typed.pool, right);
+    let compatible: bool8 = |typed_syntax_side_table|::types_compatible(@typed.pool, left, right);
     let equality: bool8 = expression.operator in |exprs|::BinaryOperator::Equal || expression.operator in |exprs|::BinaryOperator::NotEqual;
     let contextual: bool8 = equality && !has_scoped_operator && left != right;
     let accepted: bool8 = match {
         // Ordinary equality must not turn a shared proof type into a runtime carrier.
-        lhs == |tside|::TY_KIND_MATHEMATICAL_INTEGER || rhs == |tside|::TY_KIND_MATHEMATICAL_INTEGER -> mathematical,
+        left_operand == |typed_syntax_side_table|::TY_KIND_MATHEMATICAL_INTEGER || right_operand == |typed_syntax_side_table|::TY_KIND_MATHEMATICAL_INTEGER ->
+            mathematical,
         left == right && |type_declarations|::policy_integer_parameter(resolved, typed, left) -> true,
         // Comparisons on a policy domain require its selected operator.
-        lhs == |tside|::TY_KIND_POLICY_INTEGER || rhs == |tside|::TY_KIND_POLICY_INTEGER -> false,
-        (lhs == |tside|::TY_KIND_CONST_INTEGER || lhs == |tside|::TY_KIND_GENERIC_PARAM) && |tside|::is_int_type(@typed.pool, right) -> true,
-        (rhs == |tside|::TY_KIND_CONST_INTEGER || rhs == |tside|::TY_KIND_GENERIC_PARAM) && |tside|::is_int_type(@typed.pool, left) -> true,
-        !compatible && lhs == |tside|::TY_KIND_INT && rhs == |tside|::TY_KIND_INT && |tside|::type_data_b(@typed.pool, left) != 0 && |tside|::type_data_b(@typed.pool, right) != 0 ->
-            |sel_op|::classify_core_binary_meaning(|sel_op|::CoreBinaryInput {
+        left_operand == |typed_syntax_side_table|::TY_KIND_POLICY_INTEGER || right_operand == |typed_syntax_side_table|::TY_KIND_POLICY_INTEGER -> false,
+        (left_operand == |typed_syntax_side_table|::TY_KIND_CONST_INTEGER || left_operand == |typed_syntax_side_table|::TY_KIND_GENERIC_PARAM) && |typed_syntax_side_table|::is_int_type(@typed.pool, right) ->
+            true,
+        (right_operand == |typed_syntax_side_table|::TY_KIND_CONST_INTEGER || right_operand == |typed_syntax_side_table|::TY_KIND_GENERIC_PARAM) && |typed_syntax_side_table|::is_int_type(@typed.pool, left) ->
+            true,
+        !compatible && left_operand == |typed_syntax_side_table|::TY_KIND_INT && right_operand == |typed_syntax_side_table|::TY_KIND_INT && |typed_syntax_side_table|::type_data_b(@typed.pool, left) != 0 && |typed_syntax_side_table|::type_data_b(@typed.pool, right) != 0 ->
+            |operator_calls|::classify_core_binary_meaning(|operator_calls|::CoreBinaryInput {
                 policy_is_exact: expression.policy == |numeric|::ARITH_EXACT,
                 has_scoped_operator: has_scoped_operator,
                 both_int_or_anon: true,
@@ -477,34 +508,35 @@ public machine comparison(
                 ) && plain_integer_operand(tables, resolved, parameters, expression.right, typed, false),
                 is_comparison: true,
                 ..
-            }) == |sel_op|::CORE_MEANING_BUILTIN,
+            }) == |operator_calls|::CORE_MEANING_BUILTIN,
         // A fresh truth takes its peer's width independently of the result.
         // The destination check leaves stored values and selected calls alone.
-        contextual && left == |tside|::TYPE_BOOL && |queries|::boolean_carrier(resolved, @typed.pool, right) ->
+        contextual && left == |typed_syntax_side_table|::TYPE_BOOL && |queries|::boolean_carrier(resolved, @typed.pool, right) ->
             |destinations|::case_destination_type(tables, resolved, expression.left, right, typed) == right,
-        contextual && right == |tside|::TYPE_BOOL && |queries|::boolean_carrier(resolved, @typed.pool, left) ->
+        contextual && right == |typed_syntax_side_table|::TYPE_BOOL && |queries|::boolean_carrier(resolved, @typed.pool, left) ->
             |destinations|::case_destination_type(tables, resolved, expression.right, left, typed) == left,
         equality -> {
-            let lhs_is_type: bool8 = is_type_operand(tables, resolved, expression.left);
-            let rhs_is_type: bool8 = is_type_operand(tables, resolved, expression.right);
-            let type_equation: bool8 = left != |tside|::TYPE_NONE && right != |tside|::TYPE_NONE && (lhs_is_type || rhs_is_type);
-            let pair: |sel_eq|::EqualityOperandPairOutcome = |call_item|::classify_equality_pair_canonical(
+            let left_operand_is_type: bool8 = is_type_operand(tables, resolved, expression.left);
+            let right_operand_is_type: bool8 = is_type_operand(tables, resolved, expression.right);
+            let type_equation: bool8 = left != |typed_syntax_side_table|::TYPE_NONE && right != |typed_syntax_side_table|::TYPE_NONE && (left_operand_is_type
+                || right_operand_is_type);
+            let pair: |equality_preparation|::EqualityOperandPairOutcome = |call_item|::classify_equality_pair_canonical(
                 left,
                 right,
-                lhs == |tside|::TY_KIND_DATA,
-                rhs == |tside|::TY_KIND_DATA,
+                left_operand == |typed_syntax_side_table|::TY_KIND_DATA,
+                right_operand == |typed_syntax_side_table|::TY_KIND_DATA,
                 false,
                 left == right
             );
-            type_equation || (compatible && pair.action != |sel_eq|::EQ_OPERAND_PAIR_MISMATCH)
+            type_equation || (compatible && pair.action != |equality_preparation|::EQ_OPERAND_PAIR_MISMATCH)
         },
-        _ -> compatible && |tside|::is_numeric_type(@typed.pool, left)
+        _ -> compatible && |typed_syntax_side_table|::is_numeric_type(@typed.pool, left)
     };
     let outcome: u32 = match accepted {
-        true -> |tside|::TYPE_BOOL,
+        true -> |typed_syntax_side_table|::TYPE_BOOL,
         false -> {
-            |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_TYPE_MISMATCH, span_start, span_end, left, right);
-            |tside|::TYPE_NONE
+            |typed_syntax_side_table|::record_refusal(typed, |typed_syntax_side_table|::TYPE_REFUSAL_TYPE_MISMATCH, span_start, span_end, left, right);
+            |typed_syntax_side_table|::TYPE_NONE
         }
     };
     outcome

@@ -1631,26 +1631,26 @@ mod tests {
 
     #[test]
     fn independent_roots_matches_dense_and_sparse_place_ids() {
-        let p1 = PlaceId::new(1).unwrap();
-        let p5 = PlaceId::new(5).unwrap();
-        let p6 = PlaceId::new(6).unwrap();
+        let place_1 = PlaceId::new(1).unwrap();
+        let place_5 = PlaceId::new(5).unwrap();
+        let place_6 = PlaceId::new(6).unwrap();
         let dense = IndependentRoots::from_sorted(vec![
-            (p1, RootStorage::DirectRoot),
-            (p5, RootStorage::DirectFields),
+            (place_1, RootStorage::DirectRoot),
+            (place_5, RootStorage::DirectFields),
         ]);
         assert!(matches!(dense, IndependentRoots::Dense(_)));
-        assert_eq!(dense.get(p1), RootStorage::DirectRoot);
-        assert_eq!(dense.get(p5), RootStorage::DirectFields);
-        assert_eq!(dense.get(p6), RootStorage::Dependent);
+        assert_eq!(dense.get(place_1), RootStorage::DirectRoot);
+        assert_eq!(dense.get(place_5), RootStorage::DirectFields);
+        assert_eq!(dense.get(place_6), RootStorage::Dependent);
 
         let far = PlaceId::new((DENSE_INDEPENDENT_ROOT_LIMIT + 5) as u64).unwrap();
         let sparse = IndependentRoots::from_sorted(vec![
-            (p1, RootStorage::DirectRoot),
+            (place_1, RootStorage::DirectRoot),
             (far, RootStorage::DirectFields),
         ]);
         assert!(matches!(sparse, IndependentRoots::Sparse(_)));
-        assert_eq!(sparse.get(p1), RootStorage::DirectRoot);
+        assert_eq!(sparse.get(place_1), RootStorage::DirectRoot);
         assert_eq!(sparse.get(far), RootStorage::DirectFields);
-        assert_eq!(sparse.get(p6), RootStorage::Dependent);
+        assert_eq!(sparse.get(place_6), RootStorage::Dependent);
     }
 }

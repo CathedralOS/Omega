@@ -1,7 +1,7 @@
 // Native and WebAssembly emission take the same decoded program and rows.
 use {backend_target}/target_profile.omg as targets;
 use {psiart_to_admitted_input}/psiart_to_admitted_input.omg as admission;
-use {system}/virtual_memory/virtual_memory.omg as vm;
+use {system}/virtual_memory/virtual_memory.omg;
 use {canonical_native_pipeline}/canonical_native_pipeline.omg as pipeline;
 use {canonical_native_pipeline}/psiart_to_canonical_native.omg as bridge;
 use {compiler_psi_to_code}/driver/psi_to_native.omg as driver;
@@ -102,7 +102,7 @@ public machine inspect_published_program(
     operations: @mutable [|scalar_body|::ScalarOperation],
     arguments: @mutable [u64],
     block_rows: @mutable [|scalar_body|::ScalarBlock],
-    block_params: @mutable [|scalar_body|::ScalarValue],
+    block_parameters: @mutable [|scalar_body|::ScalarValue],
     block_literals: @mutable [u8],
     record_rows: @mutable [|inputs|::Input],
     proof_rows: @mutable [[u64; 4]],
@@ -130,7 +130,7 @@ public machine inspect_published_program(
         operations,
         arguments,
         block_rows,
-        block_params,
+        block_parameters,
         block_literals,
         record_rows,
         proof_rows,
@@ -170,7 +170,7 @@ public machine compile_program(
     operations: @mutable [|scalar_body|::ScalarOperation],
     arguments: @mutable [u64],
     block_rows: @mutable [|scalar_body|::ScalarBlock],
-    block_params: @mutable [|scalar_body|::ScalarValue],
+    block_parameters: @mutable [|scalar_body|::ScalarValue],
     block_literals: @[u8],
     record_rows: @[|inputs|::Input],
     proof_rows: @[[u64; 4]],
@@ -180,7 +180,8 @@ public machine compile_program(
     wasm_workspace: @mutable WasmWorkspace,
     image: @mutable [u8]
 ) -> Emission
-    reaches |vm|::OsPageMemory {
+    reaches |virtual_memory|::OsPageMemory
+{
     emission(
         match |targets|::profile_is_wasm(target) {
             true ->
@@ -198,7 +199,7 @@ public machine compile_program(
                     operations,
                     arguments,
                     block_rows,
-                    block_params,
+                    block_parameters,
                     block_literals,
                     record_rows,
                     proof_rows,
@@ -224,7 +225,7 @@ public machine compile_program(
                     operations,
                     arguments,
                     block_rows,
-                    block_params,
+                    block_parameters,
                     block_literals,
                     record_rows,
                     proof_rows,

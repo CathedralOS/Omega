@@ -544,7 +544,7 @@ impl IntegerTheory {
         if let Some(chains) = self.common_numerals {
             return Some(chains);
         }
-        let int_ty = arena.insert(Term::Constant {
+        let integer_type = arena.insert(Term::Constant {
             declaration: core.int,
             levels: Vec::new(),
         });
@@ -566,7 +566,7 @@ impl IntegerTheory {
         });
         let push_numeral = |declarations: &mut Vec<Declaration>, body: TermHandle| -> Option<u32> {
             let declaration_index = u32::try_from(declarations.len()).ok()?;
-            declarations.push(Declaration::definition(0, int_ty, body));
+            declarations.push(Declaration::definition(0, integer_type, body));
             Some(declaration_index)
         };
         let one_body = arena.insert(Term::Apply {
@@ -2076,8 +2076,8 @@ impl<'a> Builder<'a> {
     }
 
     /// `(λ (x : ty). x) term`: checks `term` against `ty` and infers `ty`.
-    pub(super) fn ascribe(&self, ty: TermHandle, term: TermHandle) -> TermHandle {
-        let id_fn = self.lam("_asc", ty, |builder| builder.var("_asc"));
+    pub(super) fn ascribe(&self, type_term: TermHandle, term: TermHandle) -> TermHandle {
+        let id_fn = self.lam("_asc", type_term, |builder| builder.var("_asc"));
         self.apps(id_fn, &[term])
     }
 
@@ -2089,8 +2089,8 @@ impl<'a> Builder<'a> {
         self.insert(Term::Snd { pair })
     }
 
-    pub(super) fn apps(&self, head: TermHandle, args: &[TermHandle]) -> TermHandle {
-        self.arena.borrow_mut().apply_arguments(head, args)
+    pub(super) fn apps(&self, head: TermHandle, arguments: &[TermHandle]) -> TermHandle {
+        self.arena.borrow_mut().apply_arguments(head, arguments)
     }
 
     pub(super) fn app_decl(&self, declaration: u32, arguments: &[TermHandle]) -> TermHandle {
@@ -2098,8 +2098,8 @@ impl<'a> Builder<'a> {
         self.apps(head, arguments)
     }
 
-    pub(super) fn app1(&self, decl: u32, argument: TermHandle) -> TermHandle {
-        let head = self.c0(decl);
+    pub(super) fn app1(&self, declaration: u32, argument: TermHandle) -> TermHandle {
+        let head = self.c0(declaration);
         self.insert(Term::Apply {
             function: head,
             argument,
@@ -2108,11 +2108,11 @@ impl<'a> Builder<'a> {
 
     pub(super) fn app2(
         &self,
-        decl: u32,
+        declaration: u32,
         first_argument: TermHandle,
         second_argument: TermHandle,
     ) -> TermHandle {
-        let head = self.c0(decl);
+        let head = self.c0(declaration);
         self.arena
             .borrow_mut()
             .apply_binary(head, first_argument, second_argument)
@@ -2144,44 +2144,44 @@ impl<'a> Builder<'a> {
     /// `sym : Id ty a b -> Id ty b a`.
     pub(super) fn sym(
         &self,
-        ty: TermHandle,
+        type_term: TermHandle,
         left_term: TermHandle,
         right_term: TermHandle,
         eq: TermHandle,
     ) -> TermHandle {
-        let motive = self.lam("_sym_x", ty, |builder| {
-            let ty1 = builder.shift(ty, 0, 1);
-            let a1 = builder.shift(left_term, 0, 1);
+        let motive = self.lam("_sym_x", type_term, |builder| {
+            let ty1 = builder.shift(type_term, 0, 1);
+            let shifted_term_1 = builder.shift(left_term, 0, 1);
             let bound_term = builder.var("_sym_x");
-            let dom = builder.id(ty1, a1, bound_term);
+            let dom = builder.id(ty1, shifted_term_1, bound_term);
             builder.lam("_sym_p", dom, |builder| {
-                let ty2 = builder.shift(ty, 0, 2);
+                let ty2 = builder.shift(type_term, 0, 2);
                 let a2 = builder.shift(left_term, 0, 2);
                 let bound_term = builder.var("_sym_x");
                 builder.id(ty2, bound_term, a2)
             })
         });
-        let base = self.refl(ty, left_term);
+        let base = self.refl(type_term, left_term);
         self.id_elim(motive, base, right_term, eq)
     }
 
     /// `trans : Id ty a b -> Id ty b c -> Id ty a c`.
     pub(super) fn trans(
         &self,
-        ty: TermHandle,
+        type_term: TermHandle,
         first_term: TermHandle,
         second_term: TermHandle,
         third_term: TermHandle,
         eq_ab: TermHandle,
         eq_bc: TermHandle,
     ) -> TermHandle {
-        let motive = self.lam("_tr_x", ty, |builder| {
-            let ty1 = builder.shift(ty, 0, 1);
-            let b1 = builder.shift(second_term, 0, 1);
+        let motive = self.lam("_tr_x", type_term, |builder| {
+            let ty1 = builder.shift(type_term, 0, 1);
+            let shifted_term_1 = builder.shift(second_term, 0, 1);
             let bound_term = builder.var("_tr_x");
-            let dom = builder.id(ty1, b1, bound_term);
+            let dom = builder.id(ty1, shifted_term_1, bound_term);
             builder.lam("_tr_p", dom, |builder| {
-                let ty2 = builder.shift(ty, 0, 2);
+                let ty2 = builder.shift(type_term, 0, 2);
                 let a2 = builder.shift(first_term, 0, 2);
                 let bound_term = builder.var("_tr_x");
                 builder.id(ty2, a2, bound_term)
@@ -2193,14 +2193,14 @@ impl<'a> Builder<'a> {
     /// Chain of identity transitivity steps: `[(next_endpoint, eq_step), ...]`.
     pub(super) fn trans_chain(
         &self,
-        ty: TermHandle,
+        type_term: TermHandle,
         start: TermHandle,
         steps: &[(TermHandle, TermHandle)],
     ) -> TermHandle {
         let mut iter = steps.iter();
         let &(mut current, mut accumulated) = iter.next().expect("nonempty transitivity chain");
         for &(next, step) in iter {
-            accumulated = self.trans(ty, start, current, next, accumulated, step);
+            accumulated = self.trans(type_term, start, current, next, accumulated, step);
             current = next;
         }
         accumulated
@@ -2209,51 +2209,51 @@ impl<'a> Builder<'a> {
     /// `cong f : Id arg_ty from to -> Id res_ty (f from) (f to)`.
     pub(super) fn cong(
         &self,
-        arg_ty: TermHandle,
-        res_ty: TermHandle,
+        argument_type: TermHandle,
+        result_type: TermHandle,
         f_fn: TermHandle,
         from: TermHandle,
         to: TermHandle,
         eq: TermHandle,
     ) -> TermHandle {
         let f_from = self.apps(f_fn, &[from]);
-        let motive = self.lam("_cg_x", arg_ty, |builder| {
-            let arg_ty1 = builder.shift(arg_ty, 0, 1);
-            let from1 = builder.shift(from, 0, 1);
+        let motive = self.lam("_cg_x", argument_type, |builder| {
+            let arg_ty1 = builder.shift(argument_type, 0, 1);
+            let shifted_term_1 = builder.shift(from, 0, 1);
             let bound_term = builder.var("_cg_x");
-            let dom = builder.id(arg_ty1, from1, bound_term);
+            let dom = builder.id(arg_ty1, shifted_term_1, bound_term);
             builder.lam("_cg_p", dom, |builder| {
-                let res_ty2 = builder.shift(res_ty, 0, 2);
+                let shifted_result_type = builder.shift(result_type, 0, 2);
                 let f_from2 = builder.shift(f_from, 0, 2);
                 let f_fn2 = builder.shift(f_fn, 0, 2);
                 let bound_term = builder.var("_cg_x");
                 let fx = builder.apps(f_fn2, &[bound_term]);
-                builder.id(res_ty2, f_from2, fx)
+                builder.id(shifted_result_type, f_from2, fx)
             })
         });
-        let base = self.refl(res_ty, f_from);
+        let base = self.refl(result_type, f_from);
         self.id_elim(motive, base, to, eq)
     }
 
     /// Transport `value : P from` along `eq : Id ty from to` to `P to`.
     pub(super) fn transport(
         &self,
-        ty: TermHandle,
+        type_term: TermHandle,
         pred: TermHandle,
         from: TermHandle,
         to: TermHandle,
         eq: TermHandle,
         value: TermHandle,
     ) -> TermHandle {
-        let motive = self.lam("_tp_x", ty, |builder| {
-            let ty1 = builder.shift(ty, 0, 1);
-            let from1 = builder.shift(from, 0, 1);
+        let motive = self.lam("_tp_x", type_term, |builder| {
+            let ty1 = builder.shift(type_term, 0, 1);
+            let shifted_term_1 = builder.shift(from, 0, 1);
             let bound_term = builder.var("_tp_x");
-            let dom = builder.id(ty1, from1, bound_term);
+            let dom = builder.id(ty1, shifted_term_1, bound_term);
             builder.lam("_tp_p", dom, |builder| {
-                let pred2 = builder.shift(pred, 0, 2);
+                let shifted_term_2 = builder.shift(pred, 0, 2);
                 let bound_term = builder.var("_tp_x");
-                builder.apps(pred2, &[bound_term])
+                builder.apps(shifted_term_2, &[bound_term])
             })
         });
         self.id_elim(motive, value, to, eq)

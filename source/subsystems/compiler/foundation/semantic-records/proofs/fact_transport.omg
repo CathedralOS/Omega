@@ -878,22 +878,22 @@ public machine accounting_denominators_total_cases(
 public machine report_checked_disposition_sum(
     report: FactBoundaryAccountingReport
 ) -> CheckedU64 {
-    let s1: CheckedU64 = checked_add_u64(report.preserved, report.translated);
-    let outcome: CheckedU64 = match s1.ok {
+    let checked_u64: CheckedU64 = checked_add_u64(report.preserved, report.translated);
+    let outcome: CheckedU64 = match checked_u64.ok {
         false -> CheckedU64 { ok: false, value: 0u64 },
         true -> {
-            let s2: CheckedU64 = checked_add_u64(s1.value, report.legitimately_invalidated);
-            match s2.ok {
+            let checked_u64_step_2: CheckedU64 = checked_add_u64(checked_u64.value, report.legitimately_invalidated);
+            match checked_u64_step_2.ok {
                 false -> CheckedU64 { ok: false, value: 0u64 },
                 true -> {
-                    let s3: CheckedU64 = checked_add_u64(s2.value, report.discharged);
-                    match s3.ok {
+                    let checked_u64_step_3: CheckedU64 = checked_add_u64(checked_u64_step_2.value, report.discharged);
+                    match checked_u64_step_3.ok {
                         false -> CheckedU64 { ok: false, value: 0u64 },
                         true -> {
-                            let s4: CheckedU64 = checked_add_u64(s3.value, report.retained_as_provenance);
-                            match s4.ok {
+                            let checked_u64_step_4: CheckedU64 = checked_add_u64(checked_u64_step_3.value, report.retained_as_provenance);
+                            match checked_u64_step_4.ok {
                                 false -> CheckedU64 { ok: false, value: 0u64 },
-                                true -> checked_add_u64(s4.value, report.unexplained_loss)
+                                true -> checked_add_u64(checked_u64_step_4.value, report.unexplained_loss)
                             }
                         }
                     }
@@ -920,13 +920,13 @@ public machine has_consistent_family_accounting(
     unexplained_loss: u64
 ) -> bool8 {
     let inv_mask_ok: bool8 = (inventoried_families_mask & (~FACT_FAMILY_ALL_MASK)) == 0u16;
-    let acc_mask_ok: bool8 = (accounted_families_mask & (~FACT_FAMILY_ALL_MASK)) == 0u16;
+    let accounted_mask_valid: bool8 = (accounted_families_mask & (~FACT_FAMILY_ALL_MASK)) == 0u16;
     let subset_ok: bool8 = (accounted_families_mask & (~inventoried_families_mask)) == 0u16;
     let inv_count_ok: bool8 = inventoried_families_total == count_ones_u16(inventoried_families_mask);
-    let acc_count_ok: bool8 = inventoried_families_accounted == count_ones_u16(accounted_families_mask);
+    let accounted_count_valid: bool8 = inventoried_families_accounted == count_ones_u16(accounted_families_mask);
     let cap_ok: bool8 = inventoried_families_accounted <= saturating_sub_u64(facts_in, unexplained_loss);
     let unexplained_ok: bool8 = !(unexplained_loss > 0u64 && accounted_families_mask == FACT_FAMILY_ALL_MASK);
-    inv_mask_ok && acc_mask_ok && subset_ok && inv_count_ok && acc_count_ok && cap_ok && unexplained_ok
+    inv_mask_ok && accounted_mask_valid && subset_ok && inv_count_ok && accounted_count_valid && cap_ok && unexplained_ok
 }
 
 public machine report_merge_same_boundary(
@@ -955,16 +955,16 @@ public machine report_merge_same_boundary(
         lhs: FactBoundaryAccountingReport,
         rhs: FactBoundaryAccountingReport
     ) -> ReportMergeResult {
-        let lhs_sum: CheckedU64 = report_checked_disposition_sum(lhs);
-        let rhs_sum: CheckedU64 = report_checked_disposition_sum(rhs);
-        let outcome: ReportMergeResult = match !lhs_sum.ok || lhs.facts_in != lhs_sum.value || !rhs_sum.ok || rhs.facts_in != rhs_sum.value {
+        let left_hand_side_sum: CheckedU64 = report_checked_disposition_sum(lhs);
+        let right_hand_side_sum: CheckedU64 = report_checked_disposition_sum(rhs);
+        let outcome: ReportMergeResult = match !left_hand_side_sum.ok || lhs.facts_in != left_hand_side_sum.value || !right_hand_side_sum.ok || rhs.facts_in != right_hand_side_sum.value {
             true -> ReportMergeResult {
                     ok: false,
                     error_kind: PARSE_ERR_DISPOSITION_CONSERVATION_MISMATCH,
                     report: lhs
                 },
             false -> {
-                let lhs_fam_ok: bool8 = has_consistent_family_accounting(
+                let left_family_valid: bool8 = has_consistent_family_accounting(
                     lhs.inventoried_families_mask,
                     lhs.accounted_families_mask,
                     lhs.inventoried_families_total,
@@ -972,7 +972,7 @@ public machine report_merge_same_boundary(
                     lhs.facts_in,
                     lhs.unexplained_loss
                 );
-                let rhs_fam_ok: bool8 = has_consistent_family_accounting(
+                let right_family_valid: bool8 = has_consistent_family_accounting(
                     rhs.inventoried_families_mask,
                     rhs.accounted_families_mask,
                     rhs.inventoried_families_total,
@@ -980,7 +980,7 @@ public machine report_merge_same_boundary(
                     rhs.facts_in,
                     rhs.unexplained_loss
                 );
-                match !lhs_fam_ok || !rhs_fam_ok {
+                match !left_family_valid || !right_family_valid {
                     true -> ReportMergeResult {
                             ok: false,
                             error_kind: PARSE_ERR_INCONSISTENT_FAMILY_MASK,
@@ -1020,17 +1020,17 @@ public machine report_merge_same_boundary(
                     report: lhs
                 },
             true -> {
-                let unaccounted_lhs: u16 = lhs.inventoried_families_mask & (~lhs.accounted_families_mask);
-                let unaccounted_rhs: u16 = rhs.inventoried_families_mask & (~rhs.accounted_families_mask);
+                let unaccounted_left_hand_side: u16 = lhs.inventoried_families_mask & (~lhs.accounted_families_mask);
+                let unaccounted_right_hand_side: u16 = rhs.inventoried_families_mask & (~rhs.accounted_families_mask);
                 let merged_inv_mask: u16 = lhs.inventoried_families_mask | rhs.inventoried_families_mask;
-                let merged_acc_mask: u16 = (lhs.accounted_families_mask | rhs.accounted_families_mask) & (~(unaccounted_lhs | unaccounted_rhs));
+                let merged_accounted_families_mask: u16 = (lhs.accounted_families_mask | rhs.accounted_families_mask) & (~(unaccounted_left_hand_side | unaccounted_right_hand_side));
                 let merged_inv_total: u64 = count_ones_u16(merged_inv_mask);
-                let merged_acc_total: u64 = count_ones_u16(merged_acc_mask);
+                let merged_accounted_family_count: u64 = count_ones_u16(merged_accounted_families_mask);
                 match !has_consistent_family_accounting(
                         merged_inv_mask,
-                        merged_acc_mask,
+                        merged_accounted_families_mask,
                         merged_inv_total,
-                        merged_acc_total,
+                        merged_accounted_family_count,
                         m_facts_in.value,
                         m_unexplained.value
                     ) {
@@ -1052,9 +1052,9 @@ public machine report_merge_same_boundary(
                                 boundary: lhs.boundary,
                                 machine_id: lhs.machine_id,
                                 inventoried_families_mask: merged_inv_mask,
-                                accounted_families_mask: merged_acc_mask,
+                                accounted_families_mask: merged_accounted_families_mask,
                                 inventoried_families_total: merged_inv_total,
-                                inventoried_families_accounted: merged_acc_total,
+                                inventoried_families_accounted: merged_accounted_family_count,
                                 facts_in: m_facts_in.value,
                                 preserved: m_preserved.value,
                                 translated: m_translated.value,

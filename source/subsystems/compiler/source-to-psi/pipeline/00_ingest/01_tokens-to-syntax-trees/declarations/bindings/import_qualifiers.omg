@@ -4,16 +4,16 @@ use {stage01_file_qualifiers}/file_qualifiers.omg as uses;
 use {stage01_data_and_domain_declarations}/imports.omg;
 use {syntax_trees_text}/names/import_qualifiers.omg as page;
 use {syntax_trees_text}/storage/relocation.omg as spans;
-use {syntax_trees_text}/names/identifiers.omg as ids;
+use {syntax_trees_text}/names/identifiers.omg;
 use {syntax_trees_text}/types/types.omg;
 use {syntax_trees_text}/syntax_trees.omg as trees;
 use {syntax_trees_text}/expressions/values.omg;
 use {psi_tokens}/keywords.omg;
-use {system}/virtual_memory/dynamic_buffer.omg as dyn;
-use {system}/virtual_memory/virtual_memory.omg as vm;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
 
 public data Pending [linear] {
-    rows: |dyn|::DynamicBuffer<|uses|::Occurrence>;
+    rows: |dynamic_buffer|::DynamicBuffer<|uses|::Occurrence>;
     count: u64;
 }
 
@@ -24,11 +24,11 @@ public data PendingCreateOutcome {
 
 public machine pending_create(
 ) -> PendingCreateOutcome
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: PendingCreateOutcome = match |dyn|::allocate::<|uses|::Occurrence>(0u64) {
-        |dyn|::CreateOutcome::Failed -> PendingCreateOutcome::Failed,
-        |dyn|::CreateOutcome::Ok { buffer as rows } -> PendingCreateOutcome::Ok { pending: Pending { rows: move rows, count: 0u64 } }
+    let outcome: PendingCreateOutcome = match |dynamic_buffer|::allocate::<|uses|::Occurrence>(0u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> PendingCreateOutcome::Failed,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as rows } -> PendingCreateOutcome::Ok { pending: Pending { rows: move rows, count: 0u64 } }
     };
     outcome
 }
@@ -36,10 +36,10 @@ public machine pending_create(
 public machine pending_release(
     pending: Pending
 )
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let { rows, count as _ } = move pending;
-    |dyn|::release::<|uses|::Occurrence>(move rows);
+    |dynamic_buffer|::release::<|uses|::Occurrence>(move rows);
 }
 
 public machine pending_clear(
@@ -54,17 +54,17 @@ machine ensure_pending_row_slot(
     pending: @mutable Pending,
     slot: u64
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     ensures !result || pending.rows.length > slot
 {
     transition slot == 18446744073709551615u64 {
         true -> false,
-        false -> |dyn|::ensure_len_zeroed_in_place::<|uses|::Occurrence>(@mutable pending.rows, slot + 1u64)
+        false -> |dynamic_buffer|::ensure_len_zeroed_in_place::<|uses|::Occurrence>(@mutable pending.rows, slot + 1u64)
     }
 }
 
 public data QualifierPage [linear] {
-    rows: |dyn|::DynamicBuffer<|page|::FileQualifier>;
+    rows: |dynamic_buffer|::DynamicBuffer<|page|::FileQualifier>;
     used: u64;
 }
 
@@ -75,11 +75,11 @@ public data QualifierPageCreateOutcome {
 
 public machine qualifier_page_create(
 ) -> QualifierPageCreateOutcome
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: QualifierPageCreateOutcome = match |dyn|::allocate_zeroed::<|page|::FileQualifier>(0u64) {
-        |dyn|::CreateOutcome::Failed -> QualifierPageCreateOutcome::Failed,
-        |dyn|::CreateOutcome::Ok { buffer as rows } -> QualifierPageCreateOutcome::Ok { page: QualifierPage { rows: move rows, used: 0u64 } }
+    let outcome: QualifierPageCreateOutcome = match |dynamic_buffer|::allocate_zeroed::<|page|::FileQualifier>(0u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> QualifierPageCreateOutcome::Failed,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as rows } -> QualifierPageCreateOutcome::Ok { page: QualifierPage { rows: move rows, used: 0u64 } }
     };
     outcome
 }
@@ -87,10 +87,10 @@ public machine qualifier_page_create(
 public machine qualifier_page_release(
     page: QualifierPage
 )
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let { rows, used as _ } = move page;
-    |dyn|::release::<|page|::FileQualifier>(move rows);
+    |dynamic_buffer|::release::<|page|::FileQualifier>(move rows);
 }
 
 public machine qualifier_rows_slice(
@@ -99,7 +99,7 @@ public machine qualifier_rows_slice(
     reaches none
     ensures result.length == page.rows.length
 {
-    |dyn|::as_slice::<|page|::FileQualifier>(@page.rows)
+    |dynamic_buffer|::as_slice::<|page|::FileQualifier>(@page.rows)
 }
 
 public machine qualifier_rows_mut_slice(
@@ -108,20 +108,20 @@ public machine qualifier_rows_mut_slice(
     reaches none
     ensures result.length == page.rows.length
 {
-    |dyn|::as_mut_slice::<|page|::FileQualifier>(@mutable page.rows)
+    |dynamic_buffer|::as_mut_slice::<|page|::FileQualifier>(@mutable page.rows)
 }
 
 public machine ensure_qualifier_row_slot(
     page: @mutable QualifierPage,
     slot: u64
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     ensures page.used == old(page.used)
     ensures !result || (slot < page.rows.length && slot < 4294967294u64)
 {
     let outcome: bool8 = match slot < 4294967294u64 {
         false -> false,
-        true -> |dyn|::ensure_len_zeroed_in_place::<|page|::FileQualifier>(@mutable page.rows, slot + 1u64) && slot < page.rows.length
+        true -> |dynamic_buffer|::ensure_len_zeroed_in_place::<|page|::FileQualifier>(@mutable page.rows, slot + 1u64) && slot < page.rows.length
     };
     outcome
 }
@@ -151,7 +151,7 @@ public machine close_declaration(
     region: |spans|::SyntaxSpan,
     owner: |spans|::SyntaxSpan,
     body: |spans|::SyntaxSpan,
-    head: |ids|::Identifier
+    head: |identifiers|::Identifier
 ) -> bool8 {
     let end: u64 = tables.type_references.count;
     let recorded: u64 = tables.expressions.qualifier_count;
@@ -167,7 +167,7 @@ public machine close_declaration(
             false,
         _ -> {
             let limit: u64 = pending.count;
-            let rows_view: @mutable [|uses|::Occurrence] = |dyn|::as_mut_slice::<|uses|::Occurrence>(@mutable pending.rows);
+            let rows_view: @mutable [|uses|::Occurrence] = |dynamic_buffer|::as_mut_slice::<|uses|::Occurrence>(@mutable pending.rows);
             match start <= limit && limit <= rows_view.length {
                 false -> false,
                 true -> {
@@ -193,7 +193,7 @@ public machine close_declaration(
                 let row: |values|::ExpressionQualifier = rows[index];
                 match row.alias.start < row.alias.end && ensure_pending_row_slot(pending, pending.count) {
                     true -> {
-                        let rows_view: @mutable [|uses|::Occurrence] = |dyn|::as_mut_slice::<|uses|::Occurrence>(@mutable pending.rows);
+                        let rows_view: @mutable [|uses|::Occurrence] = |dynamic_buffer|::as_mut_slice::<|uses|::Occurrence>(@mutable pending.rows);
                         match |uses|::record(rows_view, @mutable pending.count, row.offset, row.alias) {
                             true -> record_expressions(pending, rows, index + 1),
                             false -> false
@@ -278,15 +278,15 @@ public machine close_declaration(
 
     machine record_qualifier(
         pending: @mutable Pending,
-        qualifier: |ids|::Identifier,
+        qualifier: |identifiers|::Identifier,
         offset: u64
     ) -> bool8 {
         let alias: |spans|::SyntaxSpan = qualifier.source_span.span;
-        let outcome: bool8 = match qualifier.kind == |ids|::IDENT_KIND_SOURCE_BACKED {
+        let outcome: bool8 = match qualifier.kind == |identifiers|::IDENT_KIND_SOURCE_BACKED {
             false -> true,
             true ->
                 alias.start < alias.end && ensure_pending_row_slot(pending, pending.count) && |uses|::record(
-                    |dyn|::as_mut_slice::<|uses|::Occurrence>(@mutable pending.rows),
+                    |dynamic_buffer|::as_mut_slice::<|uses|::Occurrence>(@mutable pending.rows),
                     @mutable pending.count,
                     offset,
                     alias
@@ -339,28 +339,28 @@ public machine attach(
     source: @[u8],
     generation: u32,
     items: @mutable [|imports|::UseItem],
-    members: @[|ids|::Identifier],
+    members: @[|identifiers|::Identifier],
     pending: @mutable Pending,
     output: @mutable QualifierPage
 ) -> bool8 {
     let count: u64 = pending.count;
-    let rows_mut: @mutable [|uses|::Occurrence] = |dyn|::as_mut_slice::<|uses|::Occurrence>(@mutable pending.rows);
-    let outcome: bool8 = match count <= rows_mut.length {
+    let mutable_rows: @mutable [|uses|::Occurrence] = |dynamic_buffer|::as_mut_slice::<|uses|::Occurrence>(@mutable pending.rows);
+    let outcome: bool8 = match count <= mutable_rows.length {
         false -> false,
         true -> {
             match count == 0 || items.length == 0 {
                 true -> true,
                 false -> {
-                    match fill_alias_keys(source, @mutable rows_mut[0..count], 0) {
+                    match fill_alias_keys(source, @mutable mutable_rows[0..count], 0) {
                         false -> false,
                         true -> {
                             let reflect_alias: |spans|::SyntaxSpan = find_reflect_alias(source, items, members, 0);
                             match items.length > 4 && count > 32 {
                                 true -> {
-                                    sort_rows_by_key_and_offset(@mutable rows_mut[0..count]);
-                                    group_sorted(source, generation, items, reflect_alias, @rows_mut[0..count], output, 0)
+                                    sort_rows_by_key_and_offset(@mutable mutable_rows[0..count]);
+                                    group_sorted(source, generation, items, reflect_alias, @mutable_rows[0..count], output, 0)
                                 },
-                                false -> group_linear(source, generation, items, reflect_alias, @rows_mut[0..count], output, 0)
+                                false -> group_linear(source, generation, items, reflect_alias, @mutable_rows[0..count], output, 0)
                             }
                         }
                     }
@@ -680,7 +680,7 @@ machine is_reflect_use(
 machine find_reflect_alias(
     source: @[u8],
     items: @[|imports|::UseItem],
-    members: @[|ids|::Identifier],
+    members: @[|identifiers|::Identifier],
     index: u64
 ) -> |spans|::SyntaxSpan
     requires index <= items.length
@@ -704,11 +704,11 @@ machine find_reflect_alias(
 
     machine named(
         source: @[u8],
-        identifier: |ids|::Identifier,
+        identifier: |identifiers|::Identifier,
         name: @[u8]
     ) -> bool8 {
         let span: |spans|::SyntaxSpan = identifier.source_span.span;
-        identifier.kind == |ids|::IDENT_KIND_SOURCE_BACKED && span.start < span.end && span.end <= source.length && |keywords|::lexeme_equals(
+        identifier.kind == |identifiers|::IDENT_KIND_SOURCE_BACKED && span.start < span.end && span.end <= source.length && |keywords|::lexeme_equals(
             @source[(span.start as u64)..(span.end as u64)],
             name
         )
@@ -726,7 +726,7 @@ public machine product_only(
     let count: u64 = item.qualifiers.count as u64;
     let rows: @[|page|::FileQualifier] = qualifier_rows_slice(page);
     let outcome: bool8 = match first > 0 && count > 0 && item.qualifiers.start.generation == generation && first - 1 + count <= page.used && page.used <= rows.length {
-        true -> !|page|::used_in_build(item.root.kind != |ids|::IDENT_KIND_MISSING, @rows[first - 1..first - 1 + count]),
+        true -> !|page|::used_in_build(item.root.kind != |identifiers|::IDENT_KIND_MISSING, @rows[first - 1..first - 1 + count]),
         false -> false
     };
     outcome

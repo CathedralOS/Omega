@@ -279,8 +279,8 @@ impl Form {
                 right,
             } if exact_ring(scalar_type) => {
                 let mut form = Self::of_scalar(interner, left)?;
-                let rhs = Self::of_scalar(interner, right)?;
-                form.add_scaled_in_place(&rhs, 1)?;
+                let right_operand = Self::of_scalar(interner, right)?;
+                form.add_scaled_in_place(&right_operand, 1)?;
                 Some(form)
             }
             ScalarTerm::ExactIntegerSubtract {
@@ -289,8 +289,8 @@ impl Form {
                 right,
             } if exact_ring(scalar_type) => {
                 let mut form = Self::of_scalar(interner, left)?;
-                let rhs = Self::of_scalar(interner, right)?;
-                form.add_scaled_in_place(&rhs, -1)?;
+                let right_operand = Self::of_scalar(interner, right)?;
+                form.add_scaled_in_place(&right_operand, -1)?;
                 Some(form)
             }
             ScalarTerm::ExactIntegerMultiply {
@@ -411,8 +411,8 @@ impl Form {
                 right,
             } if exact_ring(scalar_type) => {
                 let mut form = Self::of_existing_scalar(interner, left)?;
-                let rhs = Self::of_existing_scalar(interner, right)?;
-                form.add_scaled_in_place(&rhs, 1)?;
+                let right_operand = Self::of_existing_scalar(interner, right)?;
+                form.add_scaled_in_place(&right_operand, 1)?;
                 Some(form)
             }
             ScalarTerm::ExactIntegerSubtract {
@@ -421,8 +421,8 @@ impl Form {
                 right,
             } if exact_ring(scalar_type) => {
                 let mut form = Self::of_existing_scalar(interner, left)?;
-                let rhs = Self::of_existing_scalar(interner, right)?;
-                form.add_scaled_in_place(&rhs, -1)?;
+                let right_operand = Self::of_existing_scalar(interner, right)?;
+                form.add_scaled_in_place(&right_operand, -1)?;
                 Some(form)
             }
             ScalarTerm::ExactIntegerMultiply {
@@ -627,8 +627,8 @@ impl Form {
             .map(|index| self.atoms[index].1)
     }
 
-    fn add_atom(&mut self, id: AtomId, coeff: i128) -> Option<()> {
-        if coeff == 0 {
+    fn add_atom(&mut self, id: AtomId, coefficient: i128) -> Option<()> {
+        if coefficient == 0 {
             return Some(());
         }
         match self
@@ -636,14 +636,14 @@ impl Form {
             .binary_search_by_key(&id, |&(atom_id, _)| atom_id)
         {
             Ok(index) => {
-                let next = self.atoms[index].1.checked_add(coeff)?;
+                let next = self.atoms[index].1.checked_add(coefficient)?;
                 if next == 0 {
                     self.atoms.remove(index);
                 } else {
                     self.atoms[index].1 = next;
                 }
             }
-            Err(insert_index) => self.atoms.insert(insert_index, (id, coeff)),
+            Err(insert_index) => self.atoms.insert(insert_index, (id, coefficient)),
         }
         Some(())
     }
@@ -658,8 +658,8 @@ impl Form {
             return Some(());
         }
         self.constant = self.constant.checked_mul(factor)?;
-        for (_, coeff) in &mut self.atoms {
-            *coeff = coeff.checked_mul(factor)?;
+        for (_, coefficient) in &mut self.atoms {
+            *coefficient = coefficient.checked_mul(factor)?;
         }
         Some(())
     }
@@ -676,8 +676,8 @@ impl Form {
             return Some(());
         }
         if other.atoms.len() == 1 {
-            let (id, coeff) = other.atoms[0];
-            return self.add_atom(id, coeff.checked_mul(factor)?);
+            let (id, coefficient) = other.atoms[0];
+            return self.add_atom(id, coefficient.checked_mul(factor)?);
         }
         let mut merged = Vec::with_capacity(self.atoms.len() + other.atoms.len());
         let (mut left_index, mut right_index) = (0, 0);

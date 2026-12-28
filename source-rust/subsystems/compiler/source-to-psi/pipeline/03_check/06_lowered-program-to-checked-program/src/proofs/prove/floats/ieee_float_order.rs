@@ -928,34 +928,43 @@ mod tests {
 
     #[test]
     fn order_graph_csr_interns_sorted_nodes_and_preserves_outgoing_order() {
-        let a = float_var(3);
-        let b = float_var(1);
-        let c = float_var(2);
+        let source_variable = float_var(3);
+        let intermediate_variable = float_var(1);
+        let sink_variable = float_var(2);
 
         let graph = OrderGraph::from_raw_edges(vec![
-            (&a, &b, false, Step::Fact(10)),
-            (&b, &c, true, Step::Fact(20)),
-            (&a, &c, true, Step::Fact(30)),
+            (
+                &source_variable,
+                &intermediate_variable,
+                false,
+                Step::Fact(10),
+            ),
+            (&intermediate_variable, &sink_variable, true, Step::Fact(20)),
+            (&source_variable, &sink_variable, true, Step::Fact(30)),
         ]);
 
         assert_eq!(graph.nodes.len(), 3);
-        let a_id = graph.node_index(&a).expect("a interned");
-        let b_id = graph.node_index(&b).expect("b interned");
-        let c_id = graph.node_index(&c).expect("c interned");
+        let source_id = graph.node_index(&source_variable).expect("a interned");
+        let intermediate_id = graph
+            .node_index(&intermediate_variable)
+            .expect("b interned");
+        let sink_id = graph.node_index(&sink_variable).expect("c interned");
 
-        let a_edges = &graph.edges[graph.edge_offsets[a_id]..graph.edge_offsets[a_id + 1]];
-        assert_eq!(a_edges.len(), 2);
-        assert_eq!(a_edges[0].target_node, b_id);
-        assert!(!a_edges[0].strict);
-        assert_eq!(a_edges[1].target_node, c_id);
-        assert!(a_edges[1].strict);
+        let source_edges =
+            &graph.edges[graph.edge_offsets[source_id]..graph.edge_offsets[source_id + 1]];
+        assert_eq!(source_edges.len(), 2);
+        assert_eq!(source_edges[0].target_node, intermediate_id);
+        assert!(!source_edges[0].strict);
+        assert_eq!(source_edges[1].target_node, sink_id);
+        assert!(source_edges[1].strict);
 
-        let b_edges = &graph.edges[graph.edge_offsets[b_id]..graph.edge_offsets[b_id + 1]];
-        assert_eq!(b_edges.len(), 1);
-        assert_eq!(b_edges[0].target_node, c_id);
-        assert!(b_edges[0].strict);
+        let intermediate_edges = &graph.edges
+            [graph.edge_offsets[intermediate_id]..graph.edge_offsets[intermediate_id + 1]];
+        assert_eq!(intermediate_edges.len(), 1);
+        assert_eq!(intermediate_edges[0].target_node, sink_id);
+        assert!(intermediate_edges[0].strict);
 
-        let c_edges = &graph.edges[graph.edge_offsets[c_id]..graph.edge_offsets[c_id + 1]];
-        assert!(c_edges.is_empty());
+        let sink_edges = &graph.edges[graph.edge_offsets[sink_id]..graph.edge_offsets[sink_id + 1]];
+        assert!(sink_edges.is_empty());
     }
 }

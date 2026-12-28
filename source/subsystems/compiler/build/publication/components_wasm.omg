@@ -93,21 +93,21 @@ public machine bytes_eq(
 // Mirrors `companion_wit_file_name`: replaces trailing `.wasm` with `.wit`, or appends `.wit`.
 public machine companion_wit_file_name(
     wasm_file_name: @[u8],
-    out: @mutable [u8]
+    output_bytes: @mutable [u8]
 ) -> WriteNameResult {
     let wasm_ext: [u8; 5] = ".wasm";
     let wit_ext: [u8; 4] = ".wit";
     let has_wasm: bool8 = wasm_file_name.length >= 5u64 && bytes_eq(@wasm_file_name[wasm_file_name.length - 5u64..wasm_file_name.length], @wasm_ext[..]);
-    let stem_len: u64 = match has_wasm {
+    let stem_length: u64 = match has_wasm {
         true -> wasm_file_name.length - 5u64,
         false -> wasm_file_name.length
     };
-    let outcome: WriteNameResult = match out.length < 4u64 || stem_len > out.length - 4u64 {
+    let outcome: WriteNameResult = match output_bytes.length < 4u64 || stem_length > output_bytes.length - 4u64 {
         true -> WriteNameResult { ok: false, len: 0u64 },
         false -> {
-            let total: u64 = stem_len + 4u64;
-            copy_bytes(@mutable out[0u64..stem_len], @wasm_file_name[0u64..stem_len], 0u64);
-            copy_bytes(@mutable out[stem_len..total], @wit_ext[..], 0u64);
+            let total: u64 = stem_length + 4u64;
+            copy_bytes(@mutable output_bytes[0u64..stem_length], @wasm_file_name[0u64..stem_length], 0u64);
+            copy_bytes(@mutable output_bytes[stem_length..total], @wit_ext[..], 0u64);
             WriteNameResult { ok: true, len: total }
         }
     };

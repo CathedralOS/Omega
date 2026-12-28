@@ -1,4 +1,4 @@
-use git_workspace_session_and_declarations.omg as mod;
+use git_workspace_session_and_declarations.omg;
 
 public trait GitWorkspaceSessionAndDeclarationsTests {
     machine run()
@@ -37,60 +37,137 @@ public machine test_declaration_limits_and_root_member_budgets()
     satisfies GitWorkspaceSessionAndDeclarationsTests::run
     crashes? Trap
 {
-    let source_limits: |mod|::LocalSourceLimits = |mod|::LocalSourceLimits { max_entries: 16u64, max_bytes: 1000u64, max_depth: 8u64 };
-    let bad_total: |mod|::GitWorkspaceDeclarationLimits = |mod|::GitWorkspaceDeclarationLimits {
+    let source_limits: |git_workspace_session_and_declarations|::LocalSourceLimits = |git_workspace_session_and_declarations|::LocalSourceLimits {
+        max_entries: 16u64,
+        max_bytes: 1000u64,
+        max_depth: 8u64
+    };
+    let bad_total: |git_workspace_session_and_declarations|::GitWorkspaceDeclarationLimits = |git_workspace_session_and_declarations|::GitWorkspaceDeclarationLimits {
         maximum_members: 4u64,
         maximum_declaration_bytes: 300u64,
         maximum_total_declaration_bytes: 200u64
     };
-    assert_eq_u64(|mod|::validate_workspace_declaration_limits(source_limits, bad_total), |mod|::ERR_BOUNDARY_INVALID);
+    assert_eq_u64(
+        |git_workspace_session_and_declarations|::validate_workspace_declaration_limits(source_limits, bad_total),
+        |git_workspace_session_and_declarations|::ERR_BOUNDARY_INVALID
+    );
 
-    let decl_limits: |mod|::GitWorkspaceDeclarationLimits = |mod|::GitWorkspaceDeclarationLimits {
+    let declaration_limits: |git_workspace_session_and_declarations|::GitWorkspaceDeclarationLimits = |git_workspace_session_and_declarations|::GitWorkspaceDeclarationLimits {
         maximum_members: 4u64,
         maximum_declaration_bytes: 250u64,
         maximum_total_declaration_bytes: 600u64
     };
-    let valid_members: [|mod|::DeclarationEntry; 2] = [
-        |mod|::DeclarationEntry { member_id: 10u64, kind: |mod|::ENTRY_KIND_FILE, size: 120u64 },
-        |mod|::DeclarationEntry { member_id: 20u64, kind: |mod|::ENTRY_KIND_FILE, size: 180u64 }
+    let valid_members: [|git_workspace_session_and_declarations|::DeclarationEntry; 2] = [
+        |git_workspace_session_and_declarations|::DeclarationEntry {
+            member_id: 10u64,
+            kind: |git_workspace_session_and_declarations|::ENTRY_KIND_FILE,
+            size: 120u64
+        },
+        |git_workspace_session_and_declarations|::DeclarationEntry {
+            member_id: 20u64,
+            kind: |git_workspace_session_and_declarations|::ENTRY_KIND_FILE,
+            size: 180u64
+        }
     ];
-    let ok: |mod|::MemberBudgetOutcome = |mod|::validate_member_declarations_slice(source_limits, decl_limits, 150u64, @valid_members[..]);
-    assert_eq_u64(ok.status, |mod|::STATUS_OK);
+    let ok: |git_workspace_session_and_declarations|::MemberBudgetOutcome = |git_workspace_session_and_declarations|::validate_member_declarations_slice(
+        source_limits,
+        declaration_limits,
+        150u64,
+        @valid_members[..]
+    );
+    assert_eq_u64(ok.status, |git_workspace_session_and_declarations|::STATUS_OK);
     assert_eq_u64(ok.remaining_total_bytes, 450u64);
     assert_eq_u64(ok.accepted_count, 2u64);
 
-    let dup_members: [|mod|::DeclarationEntry; 2] = [
-        |mod|::DeclarationEntry { member_id: 10u64, kind: |mod|::ENTRY_KIND_FILE, size: 50u64 },
-        |mod|::DeclarationEntry { member_id: 10u64, kind: |mod|::ENTRY_KIND_FILE, size: 50u64 }
+    let dup_members: [|git_workspace_session_and_declarations|::DeclarationEntry; 2] = [
+        |git_workspace_session_and_declarations|::DeclarationEntry {
+            member_id: 10u64,
+            kind: |git_workspace_session_and_declarations|::ENTRY_KIND_FILE,
+            size: 50u64
+        },
+        |git_workspace_session_and_declarations|::DeclarationEntry {
+            member_id: 10u64,
+            kind: |git_workspace_session_and_declarations|::ENTRY_KIND_FILE,
+            size: 50u64
+        }
     ];
-    let dup_res: |mod|::MemberBudgetOutcome = |mod|::validate_member_declarations_slice(source_limits, decl_limits, 100u64, @dup_members[..]);
-    assert_eq_u64(dup_res.status, |mod|::ERR_DUPLICATE_MEMBER);
+    let duplicate_result: |git_workspace_session_and_declarations|::MemberBudgetOutcome = |git_workspace_session_and_declarations|::validate_member_declarations_slice(
+        source_limits,
+        declaration_limits,
+        100u64,
+        @dup_members[..]
+    );
+    assert_eq_u64(duplicate_result.status, |git_workspace_session_and_declarations|::ERR_DUPLICATE_MEMBER);
 
     // Unsorted unique roster passes via fallback; unsorted duplicate is rejected.
-    let unsorted_unique: [|mod|::DeclarationEntry; 3] = [
-        |mod|::DeclarationEntry { member_id: 30u64, kind: |mod|::ENTRY_KIND_FILE, size: 40u64 },
-        |mod|::DeclarationEntry { member_id: 10u64, kind: |mod|::ENTRY_KIND_FILE, size: 40u64 },
-        |mod|::DeclarationEntry { member_id: 20u64, kind: |mod|::ENTRY_KIND_FILE, size: 40u64 }
+    let unsorted_unique: [|git_workspace_session_and_declarations|::DeclarationEntry; 3] = [
+        |git_workspace_session_and_declarations|::DeclarationEntry {
+            member_id: 30u64,
+            kind: |git_workspace_session_and_declarations|::ENTRY_KIND_FILE,
+            size: 40u64
+        },
+        |git_workspace_session_and_declarations|::DeclarationEntry {
+            member_id: 10u64,
+            kind: |git_workspace_session_and_declarations|::ENTRY_KIND_FILE,
+            size: 40u64
+        },
+        |git_workspace_session_and_declarations|::DeclarationEntry {
+            member_id: 20u64,
+            kind: |git_workspace_session_and_declarations|::ENTRY_KIND_FILE,
+            size: 40u64
+        }
     ];
-    let unsorted_ok: |mod|::MemberBudgetOutcome = |mod|::validate_member_declarations_slice(source_limits, decl_limits, 100u64, @unsorted_unique[..]);
-    assert_eq_u64(unsorted_ok.status, |mod|::STATUS_OK);
+    let unsorted_ok: |git_workspace_session_and_declarations|::MemberBudgetOutcome = |git_workspace_session_and_declarations|::validate_member_declarations_slice(
+        source_limits,
+        declaration_limits,
+        100u64,
+        @unsorted_unique[..]
+    );
+    assert_eq_u64(unsorted_ok.status, |git_workspace_session_and_declarations|::STATUS_OK);
     assert_eq_u64(unsorted_ok.accepted_count, 3u64);
 
-    let unsorted_dup: [|mod|::DeclarationEntry; 3] = [
-        |mod|::DeclarationEntry { member_id: 30u64, kind: |mod|::ENTRY_KIND_FILE, size: 40u64 },
-        |mod|::DeclarationEntry { member_id: 10u64, kind: |mod|::ENTRY_KIND_FILE, size: 40u64 },
-        |mod|::DeclarationEntry { member_id: 30u64, kind: |mod|::ENTRY_KIND_FILE, size: 40u64 }
+    let unsorted_dup: [|git_workspace_session_and_declarations|::DeclarationEntry; 3] = [
+        |git_workspace_session_and_declarations|::DeclarationEntry {
+            member_id: 30u64,
+            kind: |git_workspace_session_and_declarations|::ENTRY_KIND_FILE,
+            size: 40u64
+        },
+        |git_workspace_session_and_declarations|::DeclarationEntry {
+            member_id: 10u64,
+            kind: |git_workspace_session_and_declarations|::ENTRY_KIND_FILE,
+            size: 40u64
+        },
+        |git_workspace_session_and_declarations|::DeclarationEntry {
+            member_id: 30u64,
+            kind: |git_workspace_session_and_declarations|::ENTRY_KIND_FILE,
+            size: 40u64
+        }
     ];
-    let unsorted_dup_res: |mod|::MemberBudgetOutcome = |mod|::validate_member_declarations_slice(source_limits, decl_limits, 100u64, @unsorted_dup[..]);
-    assert_eq_u64(unsorted_dup_res.status, |mod|::ERR_DUPLICATE_MEMBER);
+    let unsorted_duplicate_result: |git_workspace_session_and_declarations|::MemberBudgetOutcome = |git_workspace_session_and_declarations|::validate_member_declarations_slice(
+        source_limits,
+        declaration_limits,
+        100u64,
+        @unsorted_dup[..]
+    );
+    assert_eq_u64(unsorted_duplicate_result.status, |git_workspace_session_and_declarations|::ERR_DUPLICATE_MEMBER);
 
-    let sym_members: [|mod|::DeclarationEntry; 1] = [|mod|::DeclarationEntry { member_id: 10u64, kind: |mod|::ENTRY_KIND_SYMLINK, size: 20u64 }];
-    let sym_res: |mod|::MemberBudgetOutcome = |mod|::validate_member_declarations_slice(source_limits, decl_limits, 100u64, @sym_members[..]);
-    assert_eq_u64(sym_res.status, |mod|::ERR_NOT_REGULAR_FILE);
+    let symbol_members: [|git_workspace_session_and_declarations|::DeclarationEntry; 1] = [|git_workspace_session_and_declarations|::DeclarationEntry { member_id: 10u64, kind: |git_workspace_session_and_declarations|::ENTRY_KIND_SYMLINK, size: 20u64 }];
+    let symbol_result: |git_workspace_session_and_declarations|::MemberBudgetOutcome = |git_workspace_session_and_declarations|::validate_member_declarations_slice(
+        source_limits,
+        declaration_limits,
+        100u64,
+        @symbol_members[..]
+    );
+    assert_eq_u64(symbol_result.status, |git_workspace_session_and_declarations|::ERR_NOT_REGULAR_FILE);
 
-    let oversized_members: [|mod|::DeclarationEntry; 1] = [|mod|::DeclarationEntry { member_id: 10u64, kind: |mod|::ENTRY_KIND_FILE, size: 260u64 }];
-    let over_res: |mod|::MemberBudgetOutcome = |mod|::validate_member_declarations_slice(source_limits, decl_limits, 100u64, @oversized_members[..]);
-    assert_eq_u64(over_res.status, |mod|::ERR_TOO_MANY_BYTES);
+    let oversized_members: [|git_workspace_session_and_declarations|::DeclarationEntry; 1] = [|git_workspace_session_and_declarations|::DeclarationEntry { member_id: 10u64, kind: |git_workspace_session_and_declarations|::ENTRY_KIND_FILE, size: 260u64 }];
+    let over_result: |git_workspace_session_and_declarations|::MemberBudgetOutcome = |git_workspace_session_and_declarations|::validate_member_declarations_slice(
+        source_limits,
+        declaration_limits,
+        100u64,
+        @oversized_members[..]
+    );
+    assert_eq_u64(over_result.status, |git_workspace_session_and_declarations|::ERR_TOO_MANY_BYTES);
 }
 
 public machine test_catalog_roster_and_custody_selection()
@@ -99,71 +176,80 @@ public machine test_catalog_roster_and_custody_selection()
 {
     let roster: [u64; 3] = [101u64, 202u64, 303u64];
     let empty_roster: [u64; 0] = [];
-    assert_eq_u64(|mod|::verify_selected_member_in_roster_slice(@roster[..], 202u64), |mod|::STATUS_OK);
-    assert_eq_u64(|mod|::verify_selected_member_in_roster_slice(@roster[..], 999u64), |mod|::ERR_MEMBER_ABSENT);
-    assert_eq_u64(|mod|::verify_selected_member_in_roster_slice(@empty_roster[..], 101u64), |mod|::ERR_MEMBER_ABSENT);
+    assert_eq_u64(
+        |git_workspace_session_and_declarations|::verify_selected_member_in_roster_slice(@roster[..], 202u64),
+        |git_workspace_session_and_declarations|::STATUS_OK
+    );
+    assert_eq_u64(
+        |git_workspace_session_and_declarations|::verify_selected_member_in_roster_slice(@roster[..], 999u64),
+        |git_workspace_session_and_declarations|::ERR_MEMBER_ABSENT
+    );
+    assert_eq_u64(
+        |git_workspace_session_and_declarations|::verify_selected_member_in_roster_slice(@empty_roster[..], 101u64),
+        |git_workspace_session_and_declarations|::ERR_MEMBER_ABSENT
+    );
 }
 
 public machine test_inventory_policy_filtering_and_symlink_tracking()
     satisfies GitWorkspaceSessionAndDeclarationsTests::run
     crashes? Trap
 {
-    let entries_no_sym: [|mod|::InventoryEntry; 5] = [
+    let entries_no_symbol: [|git_workspace_session_and_declarations|::InventoryEntry; 5] = [
         // Kept: ordinary root file
-        |mod|::InventoryEntry {
-            kind: |mod|::ENTRY_KIND_FILE,
-            root_seg: |mod|::SEG_ORDINARY,
-            child_seg: |mod|::SEG_ORDINARY,
-            leaf_seg: |mod|::SEG_ORDINARY,
+        |git_workspace_session_and_declarations|::InventoryEntry {
+            kind: |git_workspace_session_and_declarations|::ENTRY_KIND_FILE,
+            root_seg: |git_workspace_session_and_declarations|::SEG_ORDINARY,
+            child_seg: |git_workspace_session_and_declarations|::SEG_ORDINARY,
+            leaf_seg: |git_workspace_session_and_declarations|::SEG_ORDINARY,
             byte_len: 100u64
         },
         // Excluded: root build output/control file
-        |mod|::InventoryEntry {
-            kind: |mod|::ENTRY_KIND_FILE,
-            root_seg: |mod|::SEG_BUILD_OUTPUT_OR_CONTROL,
-            child_seg: |mod|::SEG_ORDINARY,
-            leaf_seg: |mod|::SEG_ORDINARY,
+        |git_workspace_session_and_declarations|::InventoryEntry {
+            kind: |git_workspace_session_and_declarations|::ENTRY_KIND_FILE,
+            root_seg: |git_workspace_session_and_declarations|::SEG_BUILD_OUTPUT_OR_CONTROL,
+            child_seg: |git_workspace_session_and_declarations|::SEG_ORDINARY,
+            leaf_seg: |git_workspace_session_and_declarations|::SEG_ORDINARY,
             byte_len: 999u64
         },
         // Kept: nested file with control/output name is NOT excluded
-        |mod|::InventoryEntry {
-            kind: |mod|::ENTRY_KIND_FILE,
-            root_seg: |mod|::SEG_ORDINARY,
-            child_seg: |mod|::SEG_BUILD_OUTPUT_OR_CONTROL,
-            leaf_seg: |mod|::SEG_ORDINARY,
+        |git_workspace_session_and_declarations|::InventoryEntry {
+            kind: |git_workspace_session_and_declarations|::ENTRY_KIND_FILE,
+            root_seg: |git_workspace_session_and_declarations|::SEG_ORDINARY,
+            child_seg: |git_workspace_session_and_declarations|::SEG_BUILD_OUTPUT_OR_CONTROL,
+            leaf_seg: |git_workspace_session_and_declarations|::SEG_ORDINARY,
             byte_len: 250u64
         },
         // Excluded: nested .git directory
-        |mod|::InventoryEntry {
-            kind: |mod|::ENTRY_KIND_FILE,
-            root_seg: |mod|::SEG_ORDINARY,
-            child_seg: |mod|::SEG_DOT_GIT,
-            leaf_seg: |mod|::SEG_ORDINARY,
+        |git_workspace_session_and_declarations|::InventoryEntry {
+            kind: |git_workspace_session_and_declarations|::ENTRY_KIND_FILE,
+            root_seg: |git_workspace_session_and_declarations|::SEG_ORDINARY,
+            child_seg: |git_workspace_session_and_declarations|::SEG_DOT_GIT,
+            leaf_seg: |git_workspace_session_and_declarations|::SEG_ORDINARY,
             byte_len: 500u64
         },
         // Kept: directory
-        |mod|::InventoryEntry {
-            kind: |mod|::ENTRY_KIND_TREE,
-            root_seg: |mod|::SEG_ORDINARY,
-            child_seg: |mod|::SEG_ORDINARY,
-            leaf_seg: |mod|::SEG_ORDINARY,
+        |git_workspace_session_and_declarations|::InventoryEntry {
+            kind: |git_workspace_session_and_declarations|::ENTRY_KIND_TREE,
+            root_seg: |git_workspace_session_and_declarations|::SEG_ORDINARY,
+            child_seg: |git_workspace_session_and_declarations|::SEG_ORDINARY,
+            leaf_seg: |git_workspace_session_and_declarations|::SEG_ORDINARY,
             byte_len: 0u64
         }
     ];
-    let summary_no_sym: |mod|::InventorySummary = |mod|::summarize_catalog_inventory_slice(@entries_no_sym[..]);
-    assert_eq_bool(summary_no_sym.valid, true);
-    assert_eq_u64(summary_no_sym.kept_entries, 3u64);
-    assert_eq_u64(summary_no_sym.file_count, 2u64);
-    assert_eq_u64(summary_no_sym.byte_count, 350u64);
-    assert_eq_bool(summary_no_sym.has_symlink, false);
+    let summary_no_symbol: |git_workspace_session_and_declarations|::InventorySummary = |git_workspace_session_and_declarations|::summarize_catalog_inventory_slice(@entries_no_symbol[..]);
+    assert_eq_bool(summary_no_symbol.valid, true);
+    assert_eq_u64(summary_no_symbol.kept_entries, 3u64);
+    assert_eq_u64(summary_no_symbol.file_count, 2u64);
+    assert_eq_u64(summary_no_symbol.byte_count, 350u64);
+    assert_eq_bool(summary_no_symbol.has_symlink, false);
 
-    let entries_with_sym: [|mod|::InventoryEntry; 1] = [|mod|::InventoryEntry { kind: |mod|::ENTRY_KIND_SYMLINK, root_seg: |mod|::SEG_ORDINARY, child_seg: |mod|::SEG_ORDINARY, leaf_seg: |mod|::SEG_ORDINARY, byte_len: 12u64 }];
-    let summary_sym: |mod|::InventorySummary = |mod|::summarize_catalog_inventory_slice(@entries_with_sym[..]);
-    assert_eq_bool(summary_sym.valid, true);
-    assert_eq_u64(summary_sym.kept_entries, 1u64);
-    assert_eq_u64(summary_sym.file_count, 1u64);
-    assert_eq_u64(summary_sym.byte_count, 0u64);
-    assert_eq_bool(summary_sym.has_symlink, true);
+    let entries_with_symbol: [|git_workspace_session_and_declarations|::InventoryEntry; 1] = [|git_workspace_session_and_declarations|::InventoryEntry { kind: |git_workspace_session_and_declarations|::ENTRY_KIND_SYMLINK, root_seg: |git_workspace_session_and_declarations|::SEG_ORDINARY, child_seg: |git_workspace_session_and_declarations|::SEG_ORDINARY, leaf_seg: |git_workspace_session_and_declarations|::SEG_ORDINARY, byte_len: 12u64 }];
+    let summary_symbol: |git_workspace_session_and_declarations|::InventorySummary = |git_workspace_session_and_declarations|::summarize_catalog_inventory_slice(@entries_with_symbol[..]);
+    assert_eq_bool(summary_symbol.valid, true);
+    assert_eq_u64(summary_symbol.kept_entries, 1u64);
+    assert_eq_u64(summary_symbol.file_count, 1u64);
+    assert_eq_u64(summary_symbol.byte_count, 0u64);
+    assert_eq_bool(summary_symbol.has_symlink, true);
 
     // Byte-level LocalPackage exclusion parity: root build/omega.lock/.git and nested .git.
     let root_source: [u8; 9] = [98u8, 117u8, 105u8, 108u8, 100u8, 46u8, 111u8, 109u8, 103u8]; // build.omg
@@ -181,72 +267,76 @@ public machine test_inventory_policy_filtering_and_symlink_tracking()
         115u8, 47u8, 46u8, 103u8, 105u8, 116u8, 47u8, 99u8, 111u8, 110u8, 102u8, 105u8, 103u8
     ]; // s/.git/config
     let root_dot_git: [u8; 4] = [46u8, 103u8, 105u8, 116u8]; // .git
-    assert_eq_bool(|mod|::catalog_entry_excluded_bytes(@root_source[..]), false);
-    assert_eq_bool(|mod|::catalog_entry_excluded_bytes(@root_build_dir[..]), true);
-    assert_eq_bool(|mod|::catalog_entry_excluded_bytes(@nested_build_dir[..]), false);
-    assert_eq_bool(|mod|::catalog_entry_excluded_bytes(@root_lock_mixed[..]), true);
-    assert_eq_bool(|mod|::catalog_entry_excluded_bytes(@nested_lock[..]), false);
-    assert_eq_bool(|mod|::catalog_entry_excluded_bytes(@nested_dot_git[..]), true);
-    assert_eq_bool(|mod|::catalog_entry_excluded_bytes(@root_dot_git[..]), true);
+    assert_eq_bool(|git_workspace_session_and_declarations|::catalog_entry_excluded_bytes(@root_source[..]), false);
+    assert_eq_bool(|git_workspace_session_and_declarations|::catalog_entry_excluded_bytes(@root_build_dir[..]), true);
+    assert_eq_bool(|git_workspace_session_and_declarations|::catalog_entry_excluded_bytes(@nested_build_dir[..]), false);
+    assert_eq_bool(|git_workspace_session_and_declarations|::catalog_entry_excluded_bytes(@root_lock_mixed[..]), true);
+    assert_eq_bool(|git_workspace_session_and_declarations|::catalog_entry_excluded_bytes(@nested_lock[..]), false);
+    assert_eq_bool(|git_workspace_session_and_declarations|::catalog_entry_excluded_bytes(@nested_dot_git[..]), true);
+    assert_eq_bool(|git_workspace_session_and_declarations|::catalog_entry_excluded_bytes(@root_dot_git[..]), true);
 }
 
 public machine test_fail_closed_counts_tags_and_large_inventory_bytes()
     satisfies GitWorkspaceSessionAndDeclarationsTests::run
     crashes? Trap
 {
-    let source_limits: |mod|::LocalSourceLimits = |mod|::LocalSourceLimits { max_entries: 16u64, max_bytes: 1000u64, max_depth: 8u64 };
-    let wide_decl_limits: |mod|::GitWorkspaceDeclarationLimits = |mod|::GitWorkspaceDeclarationLimits {
+    let source_limits: |git_workspace_session_and_declarations|::LocalSourceLimits = |git_workspace_session_and_declarations|::LocalSourceLimits {
+        max_entries: 16u64,
+        max_bytes: 1000u64,
+        max_depth: 8u64
+    };
+    let wide_decl_limits: |git_workspace_session_and_declarations|::GitWorkspaceDeclarationLimits = |git_workspace_session_and_declarations|::GitWorkspaceDeclarationLimits {
         maximum_members: 16u64,
         maximum_declaration_bytes: 250u64,
         maximum_total_declaration_bytes: 600u64
     };
-    let large_files: [|mod|::InventoryEntry; 2] = [
-        |mod|::InventoryEntry {
-            kind: |mod|::ENTRY_KIND_FILE,
-            root_seg: |mod|::SEG_ORDINARY,
-            child_seg: |mod|::SEG_ORDINARY,
-            leaf_seg: |mod|::SEG_ORDINARY,
+    let large_files: [|git_workspace_session_and_declarations|::InventoryEntry; 2] = [
+        |git_workspace_session_and_declarations|::InventoryEntry {
+            kind: |git_workspace_session_and_declarations|::ENTRY_KIND_FILE,
+            root_seg: |git_workspace_session_and_declarations|::SEG_ORDINARY,
+            child_seg: |git_workspace_session_and_declarations|::SEG_ORDINARY,
+            leaf_seg: |git_workspace_session_and_declarations|::SEG_ORDINARY,
             byte_len: 2097152u64
         },
-        |mod|::InventoryEntry {
-            kind: |mod|::ENTRY_KIND_FILE,
-            root_seg: |mod|::SEG_ORDINARY,
-            child_seg: |mod|::SEG_ORDINARY,
-            leaf_seg: |mod|::SEG_ORDINARY,
+        |git_workspace_session_and_declarations|::InventoryEntry {
+            kind: |git_workspace_session_and_declarations|::ENTRY_KIND_FILE,
+            root_seg: |git_workspace_session_and_declarations|::SEG_ORDINARY,
+            child_seg: |git_workspace_session_and_declarations|::SEG_ORDINARY,
+            leaf_seg: |git_workspace_session_and_declarations|::SEG_ORDINARY,
             byte_len: 3145728u64
         }
     ];
-    let large_summary: |mod|::InventorySummary = |mod|::summarize_catalog_inventory_slice(@large_files[..]);
+    let large_summary: |git_workspace_session_and_declarations|::InventorySummary = |git_workspace_session_and_declarations|::summarize_catalog_inventory_slice(@large_files[..]);
     assert_eq_bool(large_summary.valid, true);
     assert_eq_u64(large_summary.byte_count, 5242880u64);
 
-    let bad_kind: [|mod|::InventoryEntry; 1] = [|mod|::InventoryEntry { kind: 99u64, root_seg: |mod|::SEG_ORDINARY, child_seg: |mod|::SEG_ORDINARY, leaf_seg: |mod|::SEG_ORDINARY, byte_len: 10u64 }];
-    assert_eq_bool(|mod|::summarize_catalog_inventory_slice(@bad_kind[..]).valid, false);
+    let bad_kind: [|git_workspace_session_and_declarations|::InventoryEntry; 1] = [|git_workspace_session_and_declarations|::InventoryEntry { kind: 99u64, root_seg: |git_workspace_session_and_declarations|::SEG_ORDINARY, child_seg: |git_workspace_session_and_declarations|::SEG_ORDINARY, leaf_seg: |git_workspace_session_and_declarations|::SEG_ORDINARY, byte_len: 10u64 }];
+    assert_eq_bool(|git_workspace_session_and_declarations|::summarize_catalog_inventory_slice(@bad_kind[..]).valid, false);
 
-    let bad_seg: [|mod|::InventoryEntry; 1] = [|mod|::InventoryEntry { kind: |mod|::ENTRY_KIND_FILE, root_seg: 7u64, child_seg: |mod|::SEG_ORDINARY, leaf_seg: |mod|::SEG_ORDINARY, byte_len: 10u64 }];
-    assert_eq_bool(|mod|::summarize_catalog_inventory_slice(@bad_seg[..]).valid, false);
+    let bad_seg: [|git_workspace_session_and_declarations|::InventoryEntry; 1] = [|git_workspace_session_and_declarations|::InventoryEntry { kind: |git_workspace_session_and_declarations|::ENTRY_KIND_FILE, root_seg: 7u64, child_seg: |git_workspace_session_and_declarations|::SEG_ORDINARY, leaf_seg: |git_workspace_session_and_declarations|::SEG_ORDINARY, byte_len: 10u64 }];
+    assert_eq_bool(|git_workspace_session_and_declarations|::summarize_catalog_inventory_slice(@bad_seg[..]).valid, false);
 
-    let overflow_bytes: [|mod|::InventoryEntry; 2] = [
-        |mod|::InventoryEntry {
-            kind: |mod|::ENTRY_KIND_FILE,
-            root_seg: |mod|::SEG_ORDINARY,
-            child_seg: |mod|::SEG_ORDINARY,
-            leaf_seg: |mod|::SEG_ORDINARY,
+    let overflow_bytes: [|git_workspace_session_and_declarations|::InventoryEntry; 2] = [
+        |git_workspace_session_and_declarations|::InventoryEntry {
+            kind: |git_workspace_session_and_declarations|::ENTRY_KIND_FILE,
+            root_seg: |git_workspace_session_and_declarations|::SEG_ORDINARY,
+            child_seg: |git_workspace_session_and_declarations|::SEG_ORDINARY,
+            leaf_seg: |git_workspace_session_and_declarations|::SEG_ORDINARY,
             byte_len: 18446744073709551610u64
         },
-        |mod|::InventoryEntry {
-            kind: |mod|::ENTRY_KIND_FILE,
-            root_seg: |mod|::SEG_ORDINARY,
-            child_seg: |mod|::SEG_ORDINARY,
-            leaf_seg: |mod|::SEG_ORDINARY,
+        |git_workspace_session_and_declarations|::InventoryEntry {
+            kind: |git_workspace_session_and_declarations|::ENTRY_KIND_FILE,
+            root_seg: |git_workspace_session_and_declarations|::SEG_ORDINARY,
+            child_seg: |git_workspace_session_and_declarations|::SEG_ORDINARY,
+            leaf_seg: |git_workspace_session_and_declarations|::SEG_ORDINARY,
             byte_len: 10u64
         }
     ];
-    assert_eq_bool(|mod|::summarize_catalog_inventory_slice(@overflow_bytes[..]).valid, false);
+    assert_eq_bool(|git_workspace_session_and_declarations|::summarize_catalog_inventory_slice(@overflow_bytes[..]).valid, false);
 }
 
 machine fill_sorted_members_48_loop(
-    members: @mutable [|mod|::DeclarationEntry],
+    members: @mutable [|git_workspace_session_and_declarations|::DeclarationEntry],
     index: u64
 )
     requires members.length == 48u64 && index <= 48u64
@@ -255,9 +345,9 @@ machine fill_sorted_members_48_loop(
     match (index >= 48u64) {
         true -> {},
         false -> {
-            members[index] = |mod|::DeclarationEntry {
+            members[index] = |git_workspace_session_and_declarations|::DeclarationEntry {
                 member_id: (index + 1u64) * 10u64,
-                kind: |mod|::ENTRY_KIND_FILE,
+                kind: |git_workspace_session_and_declarations|::ENTRY_KIND_FILE,
                 size: 25u64
             };
             fill_sorted_members_48_loop(members, index + 1u64)
@@ -266,7 +356,7 @@ machine fill_sorted_members_48_loop(
 }
 
 machine fill_unsorted_unique_members_48_loop(
-    members: @mutable [|mod|::DeclarationEntry],
+    members: @mutable [|git_workspace_session_and_declarations|::DeclarationEntry],
     index: u64
 )
     requires members.length == 48u64 && index <= 48u64
@@ -276,9 +366,9 @@ machine fill_unsorted_unique_members_48_loop(
         true -> {},
         false -> {
             let scrambled: u64 = ((index * 17u64 + 11u64) % 48u64) + 1u64;
-            members[index] = |mod|::DeclarationEntry {
+            members[index] = |git_workspace_session_and_declarations|::DeclarationEntry {
                 member_id: scrambled * 100u64,
-                kind: |mod|::ENTRY_KIND_FILE,
+                kind: |git_workspace_session_and_declarations|::ENTRY_KIND_FILE,
                 size: 20u64
             };
             fill_unsorted_unique_members_48_loop(members, index + 1u64)
@@ -303,7 +393,7 @@ machine fill_sorted_roster_64_loop(
 }
 
 machine fill_inventory_64_loop(
-    entries: @mutable [|mod|::InventoryEntry],
+    entries: @mutable [|git_workspace_session_and_declarations|::InventoryEntry],
     index: u64
 )
     requires entries.length == 64u64 && index <= 64u64
@@ -315,67 +405,67 @@ machine fill_inventory_64_loop(
             let remaining: u64 = index % 8u64;
             entries[index] = match remaining {
                 0u64 ->
-                    |mod|::InventoryEntry {
-                        kind: |mod|::ENTRY_KIND_FILE,
-                        root_seg: |mod|::SEG_ORDINARY,
-                        child_seg: |mod|::SEG_ORDINARY,
-                        leaf_seg: |mod|::SEG_ORDINARY,
+                    |git_workspace_session_and_declarations|::InventoryEntry {
+                        kind: |git_workspace_session_and_declarations|::ENTRY_KIND_FILE,
+                        root_seg: |git_workspace_session_and_declarations|::SEG_ORDINARY,
+                        child_seg: |git_workspace_session_and_declarations|::SEG_ORDINARY,
+                        leaf_seg: |git_workspace_session_and_declarations|::SEG_ORDINARY,
                         byte_len: 100u64
                     },
                 1u64 ->
-                    |mod|::InventoryEntry {
-                        kind: |mod|::ENTRY_KIND_FILE,
-                        root_seg: |mod|::SEG_BUILD_OUTPUT_OR_CONTROL,
-                        child_seg: |mod|::SEG_ORDINARY,
-                        leaf_seg: |mod|::SEG_ORDINARY,
+                    |git_workspace_session_and_declarations|::InventoryEntry {
+                        kind: |git_workspace_session_and_declarations|::ENTRY_KIND_FILE,
+                        root_seg: |git_workspace_session_and_declarations|::SEG_BUILD_OUTPUT_OR_CONTROL,
+                        child_seg: |git_workspace_session_and_declarations|::SEG_ORDINARY,
+                        leaf_seg: |git_workspace_session_and_declarations|::SEG_ORDINARY,
                         byte_len: 999u64
                     },
                 2u64 ->
-                    |mod|::InventoryEntry {
-                        kind: |mod|::ENTRY_KIND_FILE,
-                        root_seg: |mod|::SEG_ORDINARY,
-                        child_seg: |mod|::SEG_BUILD_OUTPUT_OR_CONTROL,
-                        leaf_seg: |mod|::SEG_ORDINARY,
+                    |git_workspace_session_and_declarations|::InventoryEntry {
+                        kind: |git_workspace_session_and_declarations|::ENTRY_KIND_FILE,
+                        root_seg: |git_workspace_session_and_declarations|::SEG_ORDINARY,
+                        child_seg: |git_workspace_session_and_declarations|::SEG_BUILD_OUTPUT_OR_CONTROL,
+                        leaf_seg: |git_workspace_session_and_declarations|::SEG_ORDINARY,
                         byte_len: 50u64
                     },
                 3u64 ->
-                    |mod|::InventoryEntry {
-                        kind: |mod|::ENTRY_KIND_FILE,
-                        root_seg: |mod|::SEG_ORDINARY,
-                        child_seg: |mod|::SEG_DOT_GIT,
-                        leaf_seg: |mod|::SEG_ORDINARY,
+                    |git_workspace_session_and_declarations|::InventoryEntry {
+                        kind: |git_workspace_session_and_declarations|::ENTRY_KIND_FILE,
+                        root_seg: |git_workspace_session_and_declarations|::SEG_ORDINARY,
+                        child_seg: |git_workspace_session_and_declarations|::SEG_DOT_GIT,
+                        leaf_seg: |git_workspace_session_and_declarations|::SEG_ORDINARY,
                         byte_len: 777u64
                     },
                 4u64 ->
-                    |mod|::InventoryEntry {
-                        kind: |mod|::ENTRY_KIND_TREE,
-                        root_seg: |mod|::SEG_ORDINARY,
-                        child_seg: |mod|::SEG_ORDINARY,
-                        leaf_seg: |mod|::SEG_ORDINARY,
+                    |git_workspace_session_and_declarations|::InventoryEntry {
+                        kind: |git_workspace_session_and_declarations|::ENTRY_KIND_TREE,
+                        root_seg: |git_workspace_session_and_declarations|::SEG_ORDINARY,
+                        child_seg: |git_workspace_session_and_declarations|::SEG_ORDINARY,
+                        leaf_seg: |git_workspace_session_and_declarations|::SEG_ORDINARY,
                         byte_len: 0u64
                     },
                 5u64 ->
-                    |mod|::InventoryEntry {
-                        kind: |mod|::ENTRY_KIND_SYMLINK,
-                        root_seg: |mod|::SEG_ORDINARY,
-                        child_seg: |mod|::SEG_ORDINARY,
-                        leaf_seg: |mod|::SEG_ORDINARY,
+                    |git_workspace_session_and_declarations|::InventoryEntry {
+                        kind: |git_workspace_session_and_declarations|::ENTRY_KIND_SYMLINK,
+                        root_seg: |git_workspace_session_and_declarations|::SEG_ORDINARY,
+                        child_seg: |git_workspace_session_and_declarations|::SEG_ORDINARY,
+                        leaf_seg: |git_workspace_session_and_declarations|::SEG_ORDINARY,
                         byte_len: 42u64
                     },
                 6u64 ->
-                    |mod|::InventoryEntry {
-                        kind: |mod|::ENTRY_KIND_FILE,
-                        root_seg: |mod|::SEG_DOT_GIT,
-                        child_seg: |mod|::SEG_ORDINARY,
-                        leaf_seg: |mod|::SEG_ORDINARY,
+                    |git_workspace_session_and_declarations|::InventoryEntry {
+                        kind: |git_workspace_session_and_declarations|::ENTRY_KIND_FILE,
+                        root_seg: |git_workspace_session_and_declarations|::SEG_DOT_GIT,
+                        child_seg: |git_workspace_session_and_declarations|::SEG_ORDINARY,
+                        leaf_seg: |git_workspace_session_and_declarations|::SEG_ORDINARY,
                         byte_len: 555u64
                     },
                 _ ->
-                    |mod|::InventoryEntry {
-                        kind: |mod|::ENTRY_KIND_FILE,
-                        root_seg: |mod|::SEG_ORDINARY,
-                        child_seg: |mod|::SEG_ORDINARY,
-                        leaf_seg: |mod|::SEG_ORDINARY,
+                    |git_workspace_session_and_declarations|::InventoryEntry {
+                        kind: |git_workspace_session_and_declarations|::ENTRY_KIND_FILE,
+                        root_seg: |git_workspace_session_and_declarations|::SEG_ORDINARY,
+                        child_seg: |git_workspace_session_and_declarations|::SEG_ORDINARY,
+                        leaf_seg: |git_workspace_session_and_declarations|::SEG_ORDINARY,
                         byte_len: 200u64
                     }
             };
@@ -388,94 +478,159 @@ public machine test_unbounded_slice_declarations_roster_and_inventory_48()
     satisfies GitWorkspaceSessionAndDeclarationsTests::run
     crashes? Trap
 {
-    let source_limits: |mod|::LocalSourceLimits = |mod|::LocalSourceLimits { max_entries: 128u64, max_bytes: 100000u64, max_depth: 16u64 };
-    let decl_limits: |mod|::GitWorkspaceDeclarationLimits = |mod|::GitWorkspaceDeclarationLimits {
+    let source_limits: |git_workspace_session_and_declarations|::LocalSourceLimits = |git_workspace_session_and_declarations|::LocalSourceLimits {
+        max_entries: 128u64,
+        max_bytes: 100000u64,
+        max_depth: 16u64
+    };
+    let declaration_limits: |git_workspace_session_and_declarations|::GitWorkspaceDeclarationLimits = |git_workspace_session_and_declarations|::GitWorkspaceDeclarationLimits {
         maximum_members: 64u64,
         maximum_declaration_bytes: 500u64,
         maximum_total_declaration_bytes: 5000u64
     };
-    mutable sorted_members: [|mod|::DeclarationEntry; 48];
+    mutable sorted_members: [|git_workspace_session_and_declarations|::DeclarationEntry; 48];
     fill_sorted_members_48_loop(@mutable sorted_members[..], 0u64);
     mutable scratch: [u64; 48];
-    let sorted_ok: |mod|::MemberBudgetOutcome = |mod|::validate_member_declarations_slice(source_limits, decl_limits, 200u64, @sorted_members[..]);
-    assert_eq_u64(sorted_ok.status, |mod|::STATUS_OK);
+    let sorted_ok: |git_workspace_session_and_declarations|::MemberBudgetOutcome = |git_workspace_session_and_declarations|::validate_member_declarations_slice(
+        source_limits,
+        declaration_limits,
+        200u64,
+        @sorted_members[..]
+    );
+    assert_eq_u64(sorted_ok.status, |git_workspace_session_and_declarations|::STATUS_OK);
     assert_eq_u64(sorted_ok.accepted_count, 48u64);
     assert_eq_u64(sorted_ok.remaining_total_bytes, 4800u64);
-    let sorted_scratch_ok: |mod|::MemberBudgetOutcome = |mod|::validate_member_declarations_with_scratch(
+    let sorted_scratch_ok: |git_workspace_session_and_declarations|::MemberBudgetOutcome = |git_workspace_session_and_declarations|::validate_member_declarations_with_scratch(
         source_limits,
-        decl_limits,
+        declaration_limits,
         200u64,
         @sorted_members[..],
         @mutable scratch[..]
     );
-    assert_eq_u64(sorted_scratch_ok.status, |mod|::STATUS_OK);
+    assert_eq_u64(sorted_scratch_ok.status, |git_workspace_session_and_declarations|::STATUS_OK);
     assert_eq_u64(sorted_scratch_ok.accepted_count, 48u64);
 
     // 48 unsorted unique entries pass both slice and O(N log N) scratch validators.
-    mutable unsorted_members: [|mod|::DeclarationEntry; 48];
+    mutable unsorted_members: [|git_workspace_session_and_declarations|::DeclarationEntry; 48];
     fill_unsorted_unique_members_48_loop(@mutable unsorted_members[..], 0u64);
-    let unsorted_ok: |mod|::MemberBudgetOutcome = |mod|::validate_member_declarations_slice(source_limits, decl_limits, 100u64, @unsorted_members[..]);
-    assert_eq_u64(unsorted_ok.status, |mod|::STATUS_OK);
-    assert_eq_u64(unsorted_ok.accepted_count, 48u64);
-    let unsorted_scratch_ok: |mod|::MemberBudgetOutcome = |mod|::validate_member_declarations_with_scratch(
+    let unsorted_ok: |git_workspace_session_and_declarations|::MemberBudgetOutcome = |git_workspace_session_and_declarations|::validate_member_declarations_slice(
         source_limits,
-        decl_limits,
+        declaration_limits,
+        100u64,
+        @unsorted_members[..]
+    );
+    assert_eq_u64(unsorted_ok.status, |git_workspace_session_and_declarations|::STATUS_OK);
+    assert_eq_u64(unsorted_ok.accepted_count, 48u64);
+    let unsorted_scratch_ok: |git_workspace_session_and_declarations|::MemberBudgetOutcome = |git_workspace_session_and_declarations|::validate_member_declarations_with_scratch(
+        source_limits,
+        declaration_limits,
         100u64,
         @unsorted_members[..],
         @mutable scratch[..]
     );
-    assert_eq_u64(unsorted_scratch_ok.status, |mod|::STATUS_OK);
+    assert_eq_u64(unsorted_scratch_ok.status, |git_workspace_session_and_declarations|::STATUS_OK);
     assert_eq_u64(unsorted_scratch_ok.accepted_count, 48u64);
 
     // Duplicate before later symlink reports ERR_DUPLICATE_MEMBER in both paths.
-    mutable dup_before_sym: [|mod|::DeclarationEntry; 48];
+    mutable dup_before_sym: [|git_workspace_session_and_declarations|::DeclarationEntry; 48];
     fill_unsorted_unique_members_48_loop(@mutable dup_before_sym[..], 0u64);
     let first_id: u64 = dup_before_sym[5u64].member_id;
     dup_before_sym[40u64].member_id = first_id;
-    dup_before_sym[45u64].kind = |mod|::ENTRY_KIND_SYMLINK;
-    assert_eq_u64(|mod|::validate_member_declarations_slice(source_limits, decl_limits, 100u64, @dup_before_sym[..]).status, |mod|::ERR_DUPLICATE_MEMBER);
+    dup_before_sym[45u64].kind = |git_workspace_session_and_declarations|::ENTRY_KIND_SYMLINK;
     assert_eq_u64(
-        |mod|::validate_member_declarations_with_scratch(source_limits, decl_limits, 100u64, @dup_before_sym[..], @mutable scratch[..]).status,
-        |mod|::ERR_DUPLICATE_MEMBER
+        |git_workspace_session_and_declarations|::validate_member_declarations_slice(source_limits, declaration_limits, 100u64, @dup_before_sym[..]).status,
+        |git_workspace_session_and_declarations|::ERR_DUPLICATE_MEMBER
+    );
+    assert_eq_u64(
+        |git_workspace_session_and_declarations|::validate_member_declarations_with_scratch(
+            source_limits,
+            declaration_limits,
+            100u64,
+            @dup_before_sym[..],
+            @mutable scratch[..]
+        ).status,
+        |git_workspace_session_and_declarations|::ERR_DUPLICATE_MEMBER
     );
 
     // Symlink before later duplicate reports ERR_NOT_REGULAR_FILE in both paths.
-    mutable sym_before_dup: [|mod|::DeclarationEntry; 48];
+    mutable sym_before_dup: [|git_workspace_session_and_declarations|::DeclarationEntry; 48];
     fill_unsorted_unique_members_48_loop(@mutable sym_before_dup[..], 0u64);
-    sym_before_dup[10u64].kind = |mod|::ENTRY_KIND_SYMLINK;
+    sym_before_dup[10u64].kind = |git_workspace_session_and_declarations|::ENTRY_KIND_SYMLINK;
     let dup_later_id: u64 = sym_before_dup[12u64].member_id;
     sym_before_dup[40u64].member_id = dup_later_id;
-    assert_eq_u64(|mod|::validate_member_declarations_slice(source_limits, decl_limits, 100u64, @sym_before_dup[..]).status, |mod|::ERR_NOT_REGULAR_FILE);
     assert_eq_u64(
-        |mod|::validate_member_declarations_with_scratch(source_limits, decl_limits, 100u64, @sym_before_dup[..], @mutable scratch[..]).status,
-        |mod|::ERR_NOT_REGULAR_FILE
+        |git_workspace_session_and_declarations|::validate_member_declarations_slice(source_limits, declaration_limits, 100u64, @sym_before_dup[..]).status,
+        |git_workspace_session_and_declarations|::ERR_NOT_REGULAR_FILE
+    );
+    assert_eq_u64(
+        |git_workspace_session_and_declarations|::validate_member_declarations_with_scratch(
+            source_limits,
+            declaration_limits,
+            100u64,
+            @sym_before_dup[..],
+            @mutable scratch[..]
+        ).status,
+        |git_workspace_session_and_declarations|::ERR_NOT_REGULAR_FILE
     );
 
     // Undersized scratch slice fails closed with ERR_TOO_MANY_FILES.
     mutable small_scratch: [u64; 16];
     assert_eq_u64(
-        |mod|::validate_member_declarations_with_scratch(source_limits, decl_limits, 100u64, @sorted_members[..], @mutable small_scratch[..]).status,
-        |mod|::ERR_TOO_MANY_FILES
+        |git_workspace_session_and_declarations|::validate_member_declarations_with_scratch(
+            source_limits,
+            declaration_limits,
+            100u64,
+            @sorted_members[..],
+            @mutable small_scratch[..]
+        ).status,
+        |git_workspace_session_and_declarations|::ERR_TOO_MANY_FILES
     );
 
     // 64-entry roster membership: linear scan and O(log N) binary search agree.
     mutable roster: [u64; 64];
     fill_sorted_roster_64_loop(@mutable roster[..], 0u64);
-    assert_eq_u64(|mod|::verify_selected_member_in_roster_slice(@roster[..], 1000u64), |mod|::STATUS_OK);
-    assert_eq_u64(|mod|::verify_selected_member_in_roster_slice(@roster[..], 1441u64), |mod|::STATUS_OK);
-    assert_eq_u64(|mod|::verify_selected_member_in_roster_slice(@roster[..], 1442u64), |mod|::ERR_MEMBER_ABSENT);
-    assert_eq_u64(|mod|::verify_selected_member_in_sorted_roster_slice(@roster[..], 1000u64), |mod|::STATUS_OK);
-    assert_eq_u64(|mod|::verify_selected_member_in_sorted_roster_slice(@roster[..], 1224u64), |mod|::STATUS_OK);
-    assert_eq_u64(|mod|::verify_selected_member_in_sorted_roster_slice(@roster[..], 1441u64), |mod|::STATUS_OK);
-    assert_eq_u64(|mod|::verify_selected_member_in_sorted_roster_slice(@roster[..], 999u64), |mod|::ERR_MEMBER_ABSENT);
-    assert_eq_u64(|mod|::verify_selected_member_in_sorted_roster_slice(@roster[..], 1225u64), |mod|::ERR_MEMBER_ABSENT);
-    assert_eq_u64(|mod|::verify_selected_member_in_sorted_roster_slice(@roster[..], 1500u64), |mod|::ERR_MEMBER_ABSENT);
+    assert_eq_u64(
+        |git_workspace_session_and_declarations|::verify_selected_member_in_roster_slice(@roster[..], 1000u64),
+        |git_workspace_session_and_declarations|::STATUS_OK
+    );
+    assert_eq_u64(
+        |git_workspace_session_and_declarations|::verify_selected_member_in_roster_slice(@roster[..], 1441u64),
+        |git_workspace_session_and_declarations|::STATUS_OK
+    );
+    assert_eq_u64(
+        |git_workspace_session_and_declarations|::verify_selected_member_in_roster_slice(@roster[..], 1442u64),
+        |git_workspace_session_and_declarations|::ERR_MEMBER_ABSENT
+    );
+    assert_eq_u64(
+        |git_workspace_session_and_declarations|::verify_selected_member_in_sorted_roster_slice(@roster[..], 1000u64),
+        |git_workspace_session_and_declarations|::STATUS_OK
+    );
+    assert_eq_u64(
+        |git_workspace_session_and_declarations|::verify_selected_member_in_sorted_roster_slice(@roster[..], 1224u64),
+        |git_workspace_session_and_declarations|::STATUS_OK
+    );
+    assert_eq_u64(
+        |git_workspace_session_and_declarations|::verify_selected_member_in_sorted_roster_slice(@roster[..], 1441u64),
+        |git_workspace_session_and_declarations|::STATUS_OK
+    );
+    assert_eq_u64(
+        |git_workspace_session_and_declarations|::verify_selected_member_in_sorted_roster_slice(@roster[..], 999u64),
+        |git_workspace_session_and_declarations|::ERR_MEMBER_ABSENT
+    );
+    assert_eq_u64(
+        |git_workspace_session_and_declarations|::verify_selected_member_in_sorted_roster_slice(@roster[..], 1225u64),
+        |git_workspace_session_and_declarations|::ERR_MEMBER_ABSENT
+    );
+    assert_eq_u64(
+        |git_workspace_session_and_declarations|::verify_selected_member_in_sorted_roster_slice(@roster[..], 1500u64),
+        |git_workspace_session_and_declarations|::ERR_MEMBER_ABSENT
+    );
 
     // 64-entry inventory summary: 8 blocks of 8 -> per block: 5 kept (rem 0,2,4,5,7),
     // 4 file/symlink entries (rem 0,2,5,7), 350 bytes (100+50+200), symlink present.
-    mutable inv: [|mod|::InventoryEntry; 64];
+    mutable inv: [|git_workspace_session_and_declarations|::InventoryEntry; 64];
     fill_inventory_64_loop(@mutable inv[..], 0u64);
-    let summary: |mod|::InventorySummary = |mod|::summarize_catalog_inventory_slice(@inv[..]);
+    let summary: |git_workspace_session_and_declarations|::InventorySummary = |git_workspace_session_and_declarations|::summarize_catalog_inventory_slice(@inv[..]);
     assert_eq_bool(summary.valid, true);
     assert_eq_u64(summary.kept_entries, 40u64);
     assert_eq_u64(summary.file_count, 32u64);

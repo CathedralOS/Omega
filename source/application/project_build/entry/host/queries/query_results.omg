@@ -1,7 +1,7 @@
 // Host side of product_queries.rs::description_contents. Read the result
 // type from the admitted module, not the declaration being described.
 // The caller owns the selected site and the answer bytes until resume.
-use {compiler_foundation}/language-core/build_ops.omg as ops;
+use {compiler_foundation}/language-core/build_ops.omg as build_operations;
 use {build_evaluation_host_product_queries}/description_contents.omg as contents;
 use {build_evaluation_host_product_queries}/product_queries.omg as queries;
 use {omega_interpreter}/record_requests.omg as requests;
@@ -38,9 +38,9 @@ public machine project(
     output.count = 0;
     output.structural_type = 0;
     let query: u8 = match operation {
-        |ops|::BUILD_OP_PARAMETER_DESCRIPTION -> |queries|::QUERY_OPERATION_PARAMETER,
-        |ops|::BUILD_OP_FIELD_DESCRIPTION -> |queries|::QUERY_OPERATION_FIELD,
-        |ops|::BUILD_OP_CASE_DESCRIPTION -> |queries|::QUERY_OPERATION_CASE,
+        |build_operations|::BUILD_OP_PARAMETER_DESCRIPTION -> |queries|::QUERY_OPERATION_PARAMETER,
+        |build_operations|::BUILD_OP_FIELD_DESCRIPTION -> |queries|::QUERY_OPERATION_FIELD,
+        |build_operations|::BUILD_OP_CASE_DESCRIPTION -> |queries|::QUERY_OPERATION_CASE,
         _ -> 255
     };
     let outcome: bool8 = match {

@@ -368,7 +368,7 @@ public machine collect_direct_accesses(
     blocks: @[CycleAccessBlock],
     cursor: u64,
     block_count: u64,
-    ops: @[CycleAccessOp],
+    operations: @[CycleAccessOp],
     segments: @[PathSegment],
     accesses_out: @mutable [DirectAccess],
     access_count: u64
@@ -385,11 +385,11 @@ public machine collect_direct_accesses(
         false -> {
             let block: CycleAccessBlock = blocks[cursor];
             let valid_terminator: bool8 = (block.terminator_kind == ACCESS_TERM_JUMP || block.terminator_kind == ACCESS_TERM_CONDITIONAL) && !block.has_nonempty_storage_transfer_path;
-            match !valid_terminator || block.ops_start > ops.length || block.ops_count > ops.length - block.ops_start {
+            match !valid_terminator || block.ops_start > operations.length || block.ops_count > operations.length - block.ops_start {
                 true -> DirectBlockOpsOutcome { ok: false, access_count: access_count },
                 false -> {
                     let block_outcome: DirectBlockOpsOutcome = scan_block_direct_accesses(
-                        ops,
+                        operations,
                         block.ops_start,
                         block.ops_start + block.ops_count,
                         segments,
@@ -400,7 +400,7 @@ public machine collect_direct_accesses(
                     );
                     match !block_outcome.ok || block_outcome.access_count > accesses_out.length {
                         true -> DirectBlockOpsOutcome { ok: false, access_count: access_count },
-                        false -> collect_direct_accesses(blocks, cursor + 1u64, block_count, ops, segments, accesses_out, block_outcome.access_count)
+                        false -> collect_direct_accesses(blocks, cursor + 1u64, block_count, operations, segments, accesses_out, block_outcome.access_count)
                     }
                 }
             }
@@ -725,19 +725,19 @@ machine summarize_record_fields(
 machine find_decl_index_by_type_id(
     declarations: @[|layout|::RecordDeclSpec],
     entry_index: u64,
-    decl_count: u64,
+    declaration_count: u64,
     target_type_id: u64
 ) -> u64
-    requires decl_count <= declarations.length && entry_index <= decl_count
-    ensures result <= decl_count
-    terminates by decl_count - entry_index
+    requires declaration_count <= declarations.length && entry_index <= declaration_count
+    ensures result <= declaration_count
+    terminates by declaration_count - entry_index
 {
-    let outcome: u64 = match entry_index == decl_count {
-        true -> decl_count,
+    let outcome: u64 = match entry_index == declaration_count {
+        true -> declaration_count,
         false ->
             match declarations[entry_index].type_id == target_type_id {
                 true -> entry_index,
-                false -> find_decl_index_by_type_id(declarations, entry_index + 1u64, decl_count, target_type_id)
+                false -> find_decl_index_by_type_id(declarations, entry_index + 1u64, declaration_count, target_type_id)
             }
     };
     outcome
@@ -748,7 +748,7 @@ machine process_access_groups(
     machine_name: |model|::TextSlice,
     cycle_representative_block_id: u64,
     declarations: @[|layout|::RecordDeclSpec],
-    decl_count: u64,
+    declaration_count: u64,
     field_specs: @[|layout|::FieldSpec],
     records: @[|layout|::MeasuredRecord],
     record_count: u64,
@@ -767,7 +767,7 @@ machine process_access_groups(
     state: @mutable SparseCollectOutcome,
     remaining_groups: u64
 )
-    requires decl_count <= declarations.length && record_count <= records.length && access_count <= accesses.length
+    requires declaration_count <= declarations.length && record_count <= records.length && access_count <= accesses.length
     requires group_start <= access_count && transfer_count <= transfers.length && transfer_count <= seen_scratch.length
     terminates by remaining_groups
 {
@@ -788,8 +788,8 @@ machine process_access_groups(
             );
             state.peak_scratch_bytes = stepping.peak_scratch_bytes;
             let element_size: |layout|::SizeLookup = |layout|::layout_record_size(records, record_count, first_type_id, element_type_id);
-            let declaration_index: u64 = find_decl_index_by_type_id(declarations, 0u64, decl_count, element_type_id);
-            match stepping.found && stepping.site_index < access_count && element_size.found && element_size.size >= config.min_element_size && declaration_index < decl_count {
+            let declaration_index: u64 = find_decl_index_by_type_id(declarations, 0u64, declaration_count, element_type_id);
+            match stepping.found && stepping.site_index < access_count && element_size.found && element_size.size >= config.min_element_size && declaration_index < declaration_count {
                 false -> {},
                 true -> {
                     let declaration: |layout|::RecordDeclSpec = declarations[declaration_index];
@@ -854,7 +854,7 @@ machine process_access_groups(
                 machine_name,
                 cycle_representative_block_id,
                 declarations,
-                decl_count,
+                declaration_count,
                 field_specs,
                 records,
                 record_count,
@@ -888,12 +888,12 @@ public machine collect_sparse_findings(
     segments: @[PathSegment],
     scalar_ops: @[|induction|::CycleScalarOp],
     scalar_op_count: u64,
-    param_forwards: @[|induction|::CycleParamForward],
-    param_forward_count: u64,
+    parameter_forwards: @[|induction|::CycleParamForward],
+    parameter_forward_count: u64,
     sorted_cycle_block_ids: @[u64],
     cycle_id_count: u64,
     declarations: @[|layout|::RecordDeclSpec],
-    decl_count: u64,
+    declaration_count: u64,
     field_specs: @[|layout|::FieldSpec],
     records: @[|layout|::MeasuredRecord],
     record_count: u64,
@@ -912,9 +912,9 @@ public machine collect_sparse_findings(
 ) -> SparseCollectOutcome
     requires cycle_block_count <= cycle_blocks.length
     requires scalar_op_count <= scalar_ops.length
-    requires param_forward_count <= param_forwards.length
+    requires parameter_forward_count <= parameter_forwards.length
     requires cycle_id_count <= sorted_cycle_block_ids.length
-    requires decl_count <= declarations.length
+    requires declaration_count <= declarations.length
     requires record_count <= records.length
 {
     let direct: DirectBlockOpsOutcome = collect_direct_accesses(cycle_blocks, 0u64, cycle_block_count, access_ops, segments, accesses_scratch, 0u64);
@@ -930,8 +930,8 @@ public machine collect_sparse_findings(
             let collected_transfers: |induction|::CollectTransfersOutcome = |induction|::collect_transfers(
                 scalar_ops,
                 scalar_op_count,
-                param_forwards,
-                param_forward_count,
+                parameter_forwards,
+                parameter_forward_count,
                 sorted_cycle_block_ids,
                 cycle_id_count,
                 units_scratch,
@@ -947,7 +947,7 @@ public machine collect_sparse_findings(
                         machine_name,
                         cycle_representative_block_id,
                         declarations,
-                        decl_count,
+                        declaration_count,
                         field_specs,
                         records,
                         record_count,

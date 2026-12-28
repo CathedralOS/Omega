@@ -168,9 +168,9 @@ fn exact_binary_operations() -> Vec<IntegerOperation> {
     ]
 }
 
-fn carrier_values(ty: IntegerType) -> Vec<i128> {
-    let low = to_i128(ty.minimum_value().expect("closed width"));
-    let high = to_i128(ty.maximum_value().expect("closed width"));
+fn carrier_values(value_type: IntegerType) -> Vec<i128> {
+    let low = to_i128(value_type.minimum_value().expect("closed width"));
+    let high = to_i128(value_type.maximum_value().expect("closed width"));
     (low..=high).collect()
 }
 
@@ -182,12 +182,12 @@ fn to_i128(value: IntegerValue) -> i128 {
 }
 
 /// The carrier's own representation of `v`, or none outside its range.
-fn in_carrier(ty: IntegerType, v: i128) -> Option<IntegerValue> {
-    let value = match ty.sign() {
+fn in_carrier(value_type: IntegerType, v: i128) -> Option<IntegerValue> {
+    let value = match value_type.sign() {
         IntegerSign::Signed => IntegerValue::Signed(v),
         IntegerSign::Unsigned => IntegerValue::Unsigned(u128::try_from(v).ok()?),
     };
-    ty.admits(value).then_some(value)
+    value_type.admits(value).then_some(value)
 }
 
 #[derive(Clone, Copy)]
@@ -332,13 +332,13 @@ impl<'a> Model<'a> {
     }
 
     fn spine(&self, mut term: TermHandle) -> (TermHandle, Vec<TermHandle>) {
-        let mut args = Vec::new();
+        let mut arguments = Vec::new();
         while let Term::Apply { function, argument } = self.denotation.arena.get(term) {
-            args.push(argument);
+            arguments.push(argument);
             term = function;
         }
-        args.reverse();
-        (term, args)
+        arguments.reverse();
+        (term, arguments)
     }
 
     fn unreadable(&self, term: TermHandle) -> ! {
@@ -433,8 +433,8 @@ impl<'a> Model<'a> {
                 Some(self.value(left, env)? == self.value(right, env)?)
             }
             Term::Apply { .. } => {
-                let (head, args) = self.spine(term);
-                let [l, r] = args[..] else {
+                let (head, arguments) = self.spine(term);
+                let [l, r] = arguments[..] else {
                     self.unreadable(term);
                 };
                 let (l, r) = (self.value(l, env)?, self.value(r, env)?);
@@ -485,12 +485,12 @@ impl<'a> Model<'a> {
                 _ => self.unreadable(term),
             },
             Term::Apply { .. } => {
-                let (head, args) = self.spine(term);
-                let mut vals = Vec::with_capacity(args.len());
-                for a in args {
-                    vals.push(self.value(a, env)?);
+                let (head, arguments) = self.spine(term);
+                let mut values = Vec::with_capacity(arguments.len());
+                for argument in arguments {
+                    values.push(self.value(argument, env)?);
                 }
-                match (self.meaning(head), &vals[..]) {
+                match (self.meaning(head), &values[..]) {
                     (Some(Meaning::Binary(op)), &[l, r]) => Some(op.eval_i128(l, r).unwrap()),
                     (Some(Meaning::Pow2), &[x]) => {
                         if x < 0 {
@@ -504,7 +504,7 @@ impl<'a> Model<'a> {
                     (Some(Meaning::Numeral(NumeralCtor::Double)), &[x]) => Some(2 * x),
                     (Some(Meaning::Numeral(NumeralCtor::Odd)), &[x]) => Some(2 * x + 1),
                     (Some(Meaning::Numeral(NumeralCtor::Negate)), &[x]) => Some(-x),
-                    (Some(Meaning::Operation(op)), vals) => self.operation(op, vals),
+                    (Some(Meaning::Operation(op)), values) => self.operation(op, values),
                     _ => self.unreadable(term),
                 }
             }
@@ -532,8 +532,8 @@ impl<'a> Model<'a> {
         }
     }
 
-    fn operation(&self, op: IntegerOperation, vals: &[i128]) -> Option<i128> {
-        match (op, vals, self.arithmetic) {
+    fn operation(&self, op: IntegerOperation, values: &[i128]) -> Option<i128> {
+        match (op, values, self.arithmetic) {
             (IntegerOperation::MathematicalValue(_), &[x], _) => Some(x),
             (IntegerOperation::TypedValue(_), &[x], Arithmetic::Integers) => Some(x),
             (IntegerOperation::TypedValue(ty), &[x], Arithmetic::Carriers) => {
@@ -681,20 +681,20 @@ fn weaken_premise(denotation: &mut Denotation, statement: TermHandle, index: usi
     denotation.pi(domain, codomain)
 }
 
-fn integers(d: &Denotation) -> Model<'_> {
-    Model::new(d, Arithmetic::Integers, WINDOW.collect())
+fn integers(denotation: &Denotation) -> Model<'_> {
+    Model::new(denotation, Arithmetic::Integers, WINDOW.collect())
 }
 
-fn assert_holds(model: &Model<'_>, ty: TermHandle, what: &str) {
-    let outcome = model.evaluate(ty);
+fn assert_holds(model: &Model<'_>, value_type: TermHandle, what: &str) {
+    let outcome = model.evaluate(value_type);
     assert!(
         outcome.failed == 0 && outcome.undefined == 0 && outcome.held > 0,
         "{what} does not hold over computed arithmetic: {outcome:?}"
     );
 }
 
-fn assert_refuted(model: &Model<'_>, ty: TermHandle, what: &str) {
-    let outcome = model.evaluate(ty);
+fn assert_refuted(model: &Model<'_>, value_type: TermHandle, what: &str) {
+    let outcome = model.evaluate(value_type);
     assert!(
         outcome.failed + outcome.undefined > 0,
         "{what} holds over computed arithmetic, so it does not show the law exact: {outcome:?}"
@@ -710,15 +710,15 @@ fn every_integer_law_holds_over_the_integers() {
         .map(|&law| (law, declared(&mut d, law)))
         .collect();
     let model = integers(&d);
-    for (law, ty) in statements {
+    for (law, value_type) in statements {
         if matches!(family(law), Family::ExactOperation(_)) {
-            let outcome = model.evaluate(ty);
+            let outcome = model.evaluate(value_type);
             assert!(
                 outcome.failed == 0 && outcome.held > 0,
                 "{law:?} does not hold over computed arithmetic: {outcome:?}"
             );
         } else {
-            assert_holds(&model, ty, &format!("{law:?}"));
+            assert_holds(&model, value_type, &format!("{law:?}"));
         }
     }
 }
@@ -773,9 +773,12 @@ fn comparison_laws_hold_at_every_pair_of_small_integers() {
 #[test]
 fn unbounded_round_trip_requires_only_the_original_domain() {
     for (sign, required_bounds) in [(IntegerSign::Signed, 0), (IntegerSign::Unsigned, 1)] {
-        let ty = IntegerType::unbounded(sign);
+        let integer_type = IntegerType::unbounded(sign);
         let mut denotation = Denotation::new();
-        let round_trip = declared(&mut denotation, CoreLaw::IntegerValueRoundTrip(ty));
+        let round_trip = declared(
+            &mut denotation,
+            CoreLaw::IntegerValueRoundTrip(integer_type),
+        );
         assert_eq!(premise_count(&denotation, round_trip), required_bounds);
         let model = Model::new(&denotation, Arithmetic::Carriers, vec![-257, -1, 0, 1, 257]);
         assert_holds(
@@ -1083,9 +1086,9 @@ fn premise_free_laws_have_refuted_twins() {
     let top = d.tagged_sum(cm2, rest);
     let split_without_zero = d.pi(int, top);
 
-    let op = cast_operations()[0];
-    let cast = declared(&mut d, CoreLaw::CastId(op));
-    let cast_fn = d.integer_operation(op).unwrap();
+    let operation = cast_operations()[0];
+    let cast = declared(&mut d, CoreLaw::CastId(operation));
+    let cast_fn = d.integer_operation(operation).unwrap();
     let (f, x) = (d.constant(cast_fn), d.var(0));
     let app = d.app(f, x);
     let doubler = d.numeral_ctor(NumeralCtor::Double).unwrap();

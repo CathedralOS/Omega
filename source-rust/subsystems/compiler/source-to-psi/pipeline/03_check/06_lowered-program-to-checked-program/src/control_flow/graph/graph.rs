@@ -158,17 +158,17 @@ impl Graph {
         let mut succ_offsets = vec![0usize; count + 1];
         let mut tables_edges = Vec::with_capacity(tables.edges.len());
         for (_, edge) in tables.edges.iter() {
-            let src_slot = index(edge.source.get());
-            if src_slot >= count {
+            let source_slot = index(edge.source.get());
+            if source_slot >= count {
                 return Err(refuse("edge leaves a block past the end"));
             }
             if let Destination::Block(target) = edge.destination {
-                let dst_slot = index(target.get());
-                if dst_slot >= count {
+                let destination_slot = index(target.get());
+                if destination_slot >= count {
                     return Err(refuse("edge enters a block past the end"));
                 }
-                incoming_offsets[dst_slot + 1] += 1;
-                succ_offsets[src_slot + 1] += 1;
+                incoming_offsets[destination_slot + 1] += 1;
+                succ_offsets[source_slot + 1] += 1;
             }
             tables_edges.push((edge.source, edge.destination));
         }
@@ -613,8 +613,8 @@ fn ordered_blocks(
         pending.push((root, 0));
         while let Some((block, next)) = pending.last_mut() {
             let slot = index(block.get());
-            let succs = &succ_targets[succ_offsets[slot]..succ_offsets[slot + 1]];
-            if let Some(&successor) = succs.get(*next) {
+            let successors = &succ_targets[succ_offsets[slot]..succ_offsets[slot + 1]];
+            if let Some(&successor) = successors.get(*next) {
                 *next += 1;
                 if visited.insert(index(successor.get())) {
                     pending.push((successor, 0));

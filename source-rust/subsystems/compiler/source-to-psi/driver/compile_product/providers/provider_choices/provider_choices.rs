@@ -196,13 +196,20 @@ mod tests {
 
     #[test]
     fn applications_participate_in_both_slot_and_provider_equality() {
-        let mut a = choice(2);
-        a.provider.application = Some("Writer<u32>".into());
-        let mut b = a.clone();
-        b.provider.application = Some("Writer<u64>".into());
-        assert!(prepare(&[a.clone(), b.clone()], &[], None).is_err());
-        b.subject.application = Some("Output<u64>".into());
-        let rows = [a, b];
+        let mut original_choice = choice(2);
+        original_choice.provider.application = Some("Writer<u32>".into());
+        let mut modified_choice = original_choice.clone();
+        modified_choice.provider.application = Some("Writer<u64>".into());
+        assert!(
+            prepare(
+                &[original_choice.clone(), modified_choice.clone()],
+                &[],
+                None
+            )
+            .is_err()
+        );
+        modified_choice.subject.application = Some("Output<u64>".into());
+        let rows = [original_choice, modified_choice];
         let choices = prepare(&rows, &rows, None).unwrap();
         assert_eq!(choices.selections, rows);
         assert_eq!(choices.declaration_roots.len(), 2);

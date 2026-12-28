@@ -433,7 +433,7 @@ public machine make_lease(mark: u8) -> Lease {
     Lease { mark: mark }
 }
 "#;
-    let foreign_app_build = r#"
+    let foreign_application_build = r#"
 use {omega}/build/dependency.omg;
 use main.omg as app;
 machine build(build: @mutable BuildPlan) {
@@ -448,7 +448,7 @@ machine build(build: @mutable BuildPlan) {
     Build::bind(build, windows_arm64::ProgramEntry, |app|::main);
 }
 "#;
-    let foreign_app_main = r#"
+    let foreign_application_main = r#"
 use {owner}/main.omg as owner;
 machine steal(lease: |owner|::Lease) -> u8 {
     let |owner|::Lease { mark } = move lease;
@@ -464,15 +464,18 @@ machine main() {
         &[
             ("owner/build.omg", owner_build),
             ("owner/main.omg", owner_main),
-            ("app/build.omg", foreign_app_build),
-            ("app/main.omg", foreign_app_main),
+            ("app/build.omg", foreign_application_build),
+            ("app/main.omg", foreign_application_main),
         ],
     );
-    let (ok, report) = program::project::status(&program::project::omega(
+    let (command_succeeded, report) = program::project::status(&program::project::omega(
         &scratch.path().join("app"),
         &["--check", "build.omg"],
     ));
-    assert!(!ok, "foreign package decomposition must reject");
+    assert!(
+        !command_succeeded,
+        "foreign package decomposition must reject"
+    );
     assert!(
         report
             .contains("only an authorized consumer in the carrier's access plan may decompose it"),
@@ -494,7 +497,7 @@ public machine steal<T>(lease: |owner|::Lease, extra: T) -> u8 {
     mark
 }
 "#;
-    let generic_app_build = r#"
+    let generic_application_build = r#"
 use {omega}/build/dependency.omg;
 use main.omg as app;
 machine build(build: @mutable BuildPlan) {
@@ -511,7 +514,7 @@ machine build(build: @mutable BuildPlan) {
     Build::bind(build, windows_arm64::ProgramEntry, |app|::main);
 }
 "#;
-    let generic_app_main = r#"
+    let generic_application_main = r#"
 use {owner}/main.omg as owner;
 use {helper}/main.omg as helper;
 machine main() {
@@ -526,15 +529,18 @@ machine main() {
             ("owner/main.omg", owner_main),
             ("helper/build.omg", helper_build),
             ("helper/main.omg", helper_main),
-            ("app/build.omg", generic_app_build),
-            ("app/main.omg", generic_app_main),
+            ("app/build.omg", generic_application_build),
+            ("app/main.omg", generic_application_main),
         ],
     );
-    let (ok, report) = program::project::status(&program::project::omega(
+    let (command_succeeded, report) = program::project::status(&program::project::omega(
         &scratch.path().join("app"),
         &["--check", "build.omg"],
     ));
-    assert!(!ok, "foreign generic helper decomposition must reject");
+    assert!(
+        !command_succeeded,
+        "foreign generic helper decomposition must reject"
+    );
     assert!(
         report
             .contains("only an authorized consumer in the carrier's access plan may decompose it"),

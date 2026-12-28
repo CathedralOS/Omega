@@ -1,11 +1,11 @@
 // Functional tests for `pm_review_evidence_rows_and_text`.
 
-use review_evidence_rows_and_text.omg as re;
+use review_evidence_rows_and_text.omg;
 
 public data Bufs {
-    rows: [|re|::RowCoord; 4];
-    writer: |re|::TextWriterState;
-    budget: |re|::EncoderBudget;
+    rows: [|review_evidence_rows_and_text|::RowCoord; 4];
+    writer: |review_evidence_rows_and_text|::TextWriterState;
+    budget: |review_evidence_rows_and_text|::EncoderBudget;
 }
 
 public trait ReviewEvidenceRowsAndTextTests {
@@ -18,7 +18,8 @@ public trait ReviewEvidenceRowsAndTextTests {
 public data TestFn = machine(bufs: @mutable Bufs) crashes? Trap;
 
 public machine with_bufs<const Test: TestFn>()
-    crashes? Trap {
+    crashes? Trap
+{
     mutable bufs: Bufs;
     Test(@mutable bufs);
 }
@@ -26,7 +27,8 @@ public machine with_bufs<const Test: TestFn>()
 machine require_true(
     cond: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition cond {
         true -> {},
         _ -> {
@@ -36,65 +38,72 @@ machine require_true(
 }
 
 public machine test_policy_row_classification_and_ordering(
-    bufs: @mutable Bufs
+    buffers: @mutable Bufs
 )
     satisfies ReviewEvidenceRowsAndTextTests::run
-    crashes? Trap {
-    require_true(|re|::is_valid_row_kind_tag(|re|::ROW_HEADER));
-    require_true(|re|::is_valid_row_kind_tag(|re|::ROW_PUBLIC_MATHEMATICAL_DEFINITION));
-    require_true(|re|::is_valid_row_kind_tag(23));
-    require_true(!|re|::is_valid_row_kind_tag(29));
+    crashes? Trap
+{
+    require_true(|review_evidence_rows_and_text|::is_valid_row_kind_tag(|review_evidence_rows_and_text|::ROW_HEADER));
+    require_true(|review_evidence_rows_and_text|::is_valid_row_kind_tag(|review_evidence_rows_and_text|::ROW_PUBLIC_MATHEMATICAL_DEFINITION));
+    require_true(|review_evidence_rows_and_text|::is_valid_row_kind_tag(23));
+    require_true(!|review_evidence_rows_and_text|::is_valid_row_kind_tag(29));
 
-    require_true(|re|::row_kind_requires_runtime_consent(|re|::ROW_TERMINAL_PERMISSION));
-    require_true(|re|::row_kind_requires_runtime_consent(|re|::ROW_COMPONENT_ASSUMPTION));
-    require_true(!|re|::row_kind_requires_runtime_consent(|re|::ROW_DOMAIN_ISSUANCE));
+    require_true(|review_evidence_rows_and_text|::row_kind_requires_runtime_consent(|review_evidence_rows_and_text|::ROW_TERMINAL_PERMISSION));
+    require_true(|review_evidence_rows_and_text|::row_kind_requires_runtime_consent(|review_evidence_rows_and_text|::ROW_COMPONENT_ASSUMPTION));
+    require_true(!|review_evidence_rows_and_text|::row_kind_requires_runtime_consent(|review_evidence_rows_and_text|::ROW_DOMAIN_ISSUANCE));
 
-    require_true(|re|::row_kind_retained_in_acceptance(|re|::ROW_DOMAIN_ISSUANCE, false));
-    require_true(!|re|::row_kind_retained_in_acceptance(|re|::ROW_HEADER, false));
-    require_true(|re|::row_kind_retained_in_acceptance(|re|::ROW_HEADER, true));
+    require_true(|review_evidence_rows_and_text|::row_kind_retained_in_acceptance(|review_evidence_rows_and_text|::ROW_DOMAIN_ISSUANCE, false));
+    require_true(!|review_evidence_rows_and_text|::row_kind_retained_in_acceptance(|review_evidence_rows_and_text|::ROW_HEADER, false));
+    require_true(|review_evidence_rows_and_text|::row_kind_retained_in_acceptance(|review_evidence_rows_and_text|::ROW_HEADER, true));
 
-    require_true(|re|::row_kind_audit_recommended_on_change(|re|::ROW_NATIVE_BINDING));
-    require_true(!|re|::row_kind_audit_recommended_on_change(|re|::ROW_CALLABLE));
-    require_true(|re|::row_kind_change_audit(|re|::ROW_CALLABLE, true, false));
-    require_true(!|re|::row_kind_change_audit(|re|::ROW_CALLABLE, false, false));
+    require_true(|review_evidence_rows_and_text|::row_kind_audit_recommended_on_change(|review_evidence_rows_and_text|::ROW_NATIVE_BINDING));
+    require_true(!|review_evidence_rows_and_text|::row_kind_audit_recommended_on_change(|review_evidence_rows_and_text|::ROW_CALLABLE));
+    require_true(|review_evidence_rows_and_text|::row_kind_change_audit(|review_evidence_rows_and_text|::ROW_CALLABLE, true, false));
+    require_true(!|review_evidence_rows_and_text|::row_kind_change_audit(|review_evidence_rows_and_text|::ROW_CALLABLE, false, false));
 
-    require_true(|re|::is_valid_intrinsic_tag_code(0));
-    require_true(|re|::is_valid_intrinsic_tag_code(5));
-    require_true(!|re|::is_valid_intrinsic_tag_code(6));
-    require_true(|re|::is_valid_intrinsic_tag_code(7));
-    require_true(|re|::is_valid_intrinsic_tag_code(17));
-    require_true(!|re|::is_valid_intrinsic_tag_code(18));
+    require_true(|review_evidence_rows_and_text|::is_valid_intrinsic_tag_code(0));
+    require_true(|review_evidence_rows_and_text|::is_valid_intrinsic_tag_code(5));
+    require_true(!|review_evidence_rows_and_text|::is_valid_intrinsic_tag_code(6));
+    require_true(|review_evidence_rows_and_text|::is_valid_intrinsic_tag_code(7));
+    require_true(|review_evidence_rows_and_text|::is_valid_intrinsic_tag_code(17));
+    require_true(!|review_evidence_rows_and_text|::is_valid_intrinsic_tag_code(18));
 
     // Strictly ordered row coordinates fast-path check
-    bufs.rows[0] = |re|::RowCoord { kind_tag: 1, key_hash: 10 };
-    bufs.rows[1] = |re|::RowCoord { kind_tag: 1, key_hash: 20 };
-    bufs.rows[2] = |re|::RowCoord {
-        kind_tag: |re|::ROW_PUBLIC_MATHEMATICAL_DEFINITION,
+    buffers.rows[0] = |review_evidence_rows_and_text|::RowCoord { kind_tag: 1, key_hash: 10 };
+    buffers.rows[1] = |review_evidence_rows_and_text|::RowCoord { kind_tag: 1, key_hash: 20 };
+    buffers.rows[2] = |review_evidence_rows_and_text|::RowCoord {
+        kind_tag: |review_evidence_rows_and_text|::ROW_PUBLIC_MATHEMATICAL_DEFINITION,
         key_hash: 5
     };
-    bufs.rows[3] = |re|::RowCoord { kind_tag: |re|::ROW_DOMAIN_ISSUANCE, key_hash: 1 };
-    require_true(|re|::rows_already_strictly_ordered(@bufs.rows[..]));
+    buffers.rows[3] = |review_evidence_rows_and_text|::RowCoord {
+        kind_tag: |review_evidence_rows_and_text|::ROW_DOMAIN_ISSUANCE,
+        key_hash: 1
+    };
+    require_true(|review_evidence_rows_and_text|::rows_already_strictly_ordered(@buffers.rows[..]));
 
     // Reversed DomainIssuance before PublicMathematicalDefinition fails strict order check
-    bufs.rows[2] = |re|::RowCoord { kind_tag: |re|::ROW_DOMAIN_ISSUANCE, key_hash: 1 };
-    bufs.rows[3] = |re|::RowCoord {
-        kind_tag: |re|::ROW_PUBLIC_MATHEMATICAL_DEFINITION,
+    buffers.rows[2] = |review_evidence_rows_and_text|::RowCoord {
+        kind_tag: |review_evidence_rows_and_text|::ROW_DOMAIN_ISSUANCE,
+        key_hash: 1
+    };
+    buffers.rows[3] = |review_evidence_rows_and_text|::RowCoord {
+        kind_tag: |review_evidence_rows_and_text|::ROW_PUBLIC_MATHEMATICAL_DEFINITION,
         key_hash: 5
     };
-    require_true(!|re|::rows_already_strictly_ordered(@bufs.rows[..]));
+    require_true(!|review_evidence_rows_and_text|::rows_already_strictly_ordered(@buffers.rows[..]));
 
     // Out-of-range row kind tag fails strict order check
-    bufs.rows[2] = |re|::RowCoord { kind_tag: 8, key_hash: 5 };
-    bufs.rows[3] = |re|::RowCoord { kind_tag: 29, key_hash: 1 };
-    require_true(!|re|::rows_already_strictly_ordered(@bufs.rows[..]));
+    buffers.rows[2] = |review_evidence_rows_and_text|::RowCoord { kind_tag: 8, key_hash: 5 };
+    buffers.rows[3] = |review_evidence_rows_and_text|::RowCoord { kind_tag: 29, key_hash: 1 };
+    require_true(!|review_evidence_rows_and_text|::rows_already_strictly_ordered(@buffers.rows[..]));
 
     // Duplicate coordinate fails strict order check
-    bufs.rows[1] = |re|::RowCoord { kind_tag: 1, key_hash: 10 };
-    bufs.rows[3] = |re|::RowCoord { kind_tag: 25, key_hash: 1 };
-    require_true(!|re|::rows_already_strictly_ordered(@bufs.rows[..]));
+    buffers.rows[1] = |review_evidence_rows_and_text|::RowCoord { kind_tag: 1, key_hash: 10 };
+    buffers.rows[3] = |review_evidence_rows_and_text|::RowCoord { kind_tag: 25, key_hash: 1 };
+    require_true(!|review_evidence_rows_and_text|::rows_already_strictly_ordered(@buffers.rows[..]));
 
     // Limit clamping respects format defaults
-    let huge: |re|::RowLimits = |re|::RowLimits {
+    let huge: |review_evidence_rows_and_text|::RowLimits = |review_evidence_rows_and_text|::RowLimits {
         maximum_rows: 999999,
         maximum_owned_bytes: 999999999,
         maximum_sequence_elements: 999999999,
@@ -103,66 +112,67 @@ public machine test_policy_row_classification_and_ordering(
         maximum_canonical_bytes: 999999999,
         maximum_text_bytes: 999999999
     };
-    let clamped: |re|::RowLimits = |re|::clamp_row_limits(huge);
-    require_true(clamped.maximum_rows == |re|::DEFAULT_MAX_ROWS);
-    require_true(clamped.maximum_depth == |re|::DEFAULT_MAX_DEPTH);
+    let clamped: |review_evidence_rows_and_text|::RowLimits = |review_evidence_rows_and_text|::clamp_row_limits(huge);
+    require_true(clamped.maximum_rows == |review_evidence_rows_and_text|::DEFAULT_MAX_ROWS);
+    require_true(clamped.maximum_depth == |review_evidence_rows_and_text|::DEFAULT_MAX_DEPTH);
 }
 
 public machine test_text_writer_and_encoder_budgets(
-    bufs: @mutable Bufs
+    buffers: @mutable Bufs
 )
     satisfies ReviewEvidenceRowsAndTextTests::run
-    crashes? Trap {
-    require_true(|re|::is_valid_markup_label("binary_format"));
-    require_true(|re|::is_valid_markup_label("u8"));
-    require_true(!|re|::is_valid_markup_label(""));
-    require_true(!|re|::is_valid_markup_label("9bad"));
-    require_true(!|re|::is_valid_markup_label("BadCase"));
-    require_true(!|re|::is_valid_markup_label("bad-dash"));
+    crashes? Trap
+{
+    require_true(|review_evidence_rows_and_text|::is_valid_markup_label("binary_format"));
+    require_true(|review_evidence_rows_and_text|::is_valid_markup_label("u8"));
+    require_true(!|review_evidence_rows_and_text|::is_valid_markup_label(""));
+    require_true(!|review_evidence_rows_and_text|::is_valid_markup_label("9bad"));
+    require_true(!|review_evidence_rows_and_text|::is_valid_markup_label("BadCase"));
+    require_true(!|review_evidence_rows_and_text|::is_valid_markup_label("bad-dash"));
 
     // Quoted ASCII escaping lengths: "a\"b\\c\n" -> 1 + 2 + 1 + 2 + 1 + 4 = 11
     let sample: @[u8] = "a\"b\\c\n";
-    require_true(|re|::quoted_ascii_escaped_len(sample) == 11);
+    require_true(|review_evidence_rows_and_text|::quoted_ascii_escaped_len(sample) == 11);
 
     // Valid field scope -> single scalar -> close scope -> finish OK
-    bufs.writer.position = 0;
-    bufs.writer.maximum = 1024;
-    bufs.writer.depth = 0;
-    bufs.writer.error = |re|::TEXT_OK;
-    |re|::text_writer_open_scope(@mutable bufs.writer, true);
-    |re|::text_writer_begin_scalar(@mutable bufs.writer);
-    |re|::text_writer_close_scope(@mutable bufs.writer);
-    require_true(|re|::text_writer_finish_status(bufs.writer) == |re|::TEXT_OK);
+    buffers.writer.position = 0;
+    buffers.writer.maximum = 1024;
+    buffers.writer.depth = 0;
+    buffers.writer.error = |review_evidence_rows_and_text|::TEXT_OK;
+    |review_evidence_rows_and_text|::text_writer_open_scope(@mutable buffers.writer, true);
+    |review_evidence_rows_and_text|::text_writer_begin_scalar(@mutable buffers.writer);
+    |review_evidence_rows_and_text|::text_writer_close_scope(@mutable buffers.writer);
+    require_true(|review_evidence_rows_and_text|::text_writer_finish_status(buffers.writer) == |review_evidence_rows_and_text|::TEXT_OK);
 
     // Second scalar inside same field fails with compound error
-    |re|::text_writer_open_scope(@mutable bufs.writer, true);
-    |re|::text_writer_begin_scalar(@mutable bufs.writer);
-    |re|::text_writer_begin_scalar(@mutable bufs.writer);
-    require_true(|re|::text_writer_finish_status(bufs.writer) == |re|::TEXT_ERR_COMPOUND_NEEDS_FIELDS);
+    |review_evidence_rows_and_text|::text_writer_open_scope(@mutable buffers.writer, true);
+    |review_evidence_rows_and_text|::text_writer_begin_scalar(@mutable buffers.writer);
+    |review_evidence_rows_and_text|::text_writer_begin_scalar(@mutable buffers.writer);
+    require_true(|review_evidence_rows_and_text|::text_writer_finish_status(buffers.writer) == |review_evidence_rows_and_text|::TEXT_ERR_COMPOUND_NEEDS_FIELDS);
 
     // Unclosed scope fails with trailing structure
-    bufs.writer.position = 0;
-    bufs.writer.depth = 0;
-    bufs.writer.error = |re|::TEXT_OK;
-    |re|::text_writer_open_scope(@mutable bufs.writer, false);
-    require_true(|re|::text_writer_finish_status(bufs.writer) == |re|::TEXT_ERR_TRAILING_STRUCTURE);
+    buffers.writer.position = 0;
+    buffers.writer.depth = 0;
+    buffers.writer.error = |review_evidence_rows_and_text|::TEXT_OK;
+    |review_evidence_rows_and_text|::text_writer_open_scope(@mutable buffers.writer, false);
+    require_true(|review_evidence_rows_and_text|::text_writer_finish_status(buffers.writer) == |review_evidence_rows_and_text|::TEXT_ERR_TRAILING_STRUCTURE);
 
     // Encoder budget & nesting checks
-    bufs.budget.encoded_bytes = 0;
-    bufs.budget.maximum_bytes = 16;
-    bufs.budget.exceeded = false;
-    bufs.budget.remaining_elements = 3;
-    bufs.budget.depth = 0;
-    bufs.budget.maximum_depth = 2;
+    buffers.budget.encoded_bytes = 0;
+    buffers.budget.maximum_bytes = 16;
+    buffers.budget.exceeded = false;
+    buffers.budget.remaining_elements = 3;
+    buffers.budget.depth = 0;
+    buffers.budget.maximum_depth = 2;
 
-    |re|::encoder_append_bytes(@mutable bufs.budget, 10);
-    require_true(!bufs.budget.exceeded && bufs.budget.encoded_bytes == 10);
-    |re|::encoder_append_bytes(@mutable bufs.budget, 7);
-    require_true(bufs.budget.exceeded);
+    |review_evidence_rows_and_text|::encoder_append_bytes(@mutable buffers.budget, 10);
+    require_true(!buffers.budget.exceeded && buffers.budget.encoded_bytes == 10);
+    |review_evidence_rows_and_text|::encoder_append_bytes(@mutable buffers.budget, 7);
+    require_true(buffers.budget.exceeded);
 
-    require_true(|re|::encoder_enter_nested(@mutable bufs.budget));
-    require_true(|re|::encoder_enter_nested(@mutable bufs.budget));
-    require_true(!|re|::encoder_enter_nested(@mutable bufs.budget));
-    require_true(|re|::encoder_consume_elements(@mutable bufs.budget, 1));
-    require_true(!|re|::encoder_consume_elements(@mutable bufs.budget, 1));
+    require_true(|review_evidence_rows_and_text|::encoder_enter_nested(@mutable buffers.budget));
+    require_true(|review_evidence_rows_and_text|::encoder_enter_nested(@mutable buffers.budget));
+    require_true(!|review_evidence_rows_and_text|::encoder_enter_nested(@mutable buffers.budget));
+    require_true(|review_evidence_rows_and_text|::encoder_consume_elements(@mutable buffers.budget, 1));
+    require_true(!|review_evidence_rows_and_text|::encoder_consume_elements(@mutable buffers.budget, 1));
 }

@@ -184,8 +184,8 @@ fn the_bounds_agree_with_the_computed_remainder_on_every_pair_of_small_operands(
             decide_primitive(&context, instance, PrimitiveJudgment::ClosedIntegerRelation).is_ok()
         };
         let (mut proved, mut refused) = (0u32, 0u32);
-        for a in minimum..=maximum {
-            let (high, low) = (a.max(0), a.min(0));
+        for dividend_value in minimum..=maximum {
+            let (high, low) = (dividend_value.max(0), dividend_value.min(0));
             for (premise, _) in &premises {
                 // From `dividend == a`, stated as its two bounds, the rule
                 // concludes exactly `low <= result` and `result <= high`.
@@ -193,10 +193,10 @@ fn the_bounds_agree_with_the_computed_remainder_on_every_pair_of_small_operands(
                     |bound: Proposition| Proposition::Conjunction(vec![bound, premise.clone()]);
                 let above = from(Proposition::LessOrEqual(
                     dividend.clone(),
-                    literal(integer, a),
+                    literal(integer, dividend_value),
                 ));
                 let below = from(Proposition::LessOrEqual(
-                    literal(integer, a),
+                    literal(integer, dividend_value),
                     dividend.clone(),
                 ));
                 assert_eq!(
@@ -218,27 +218,41 @@ fn the_bounds_agree_with_the_computed_remainder_on_every_pair_of_small_operands(
                     }
                 }
             }
-            for d in minimum..=maximum {
+            for divisor_value in minimum..=maximum {
                 // The side condition, decided by the kernel and by
                 // arithmetic: some premise holds at this divisor.
                 let mut admitted = false;
                 for (index, (_, instance)) in premises.iter().enumerate() {
-                    let allowed = if index == 0 { d > 0 } else { d < -1 };
-                    assert_eq!(holds(&instance(integer, d)), allowed, "{sign:?} {d}");
+                    let allowed = if index == 0 {
+                        divisor_value > 0
+                    } else {
+                        divisor_value < -1
+                    };
+                    assert_eq!(
+                        holds(&instance(integer, divisor_value)),
+                        allowed,
+                        "{sign:?} {divisor_value}"
+                    );
                     admitted |= allowed;
                 }
                 if !admitted {
                     // A zero divisor, and every divisor of minus one, which
                     // covers `MIN % -1`: no premise holds, nothing is concluded.
-                    assert!(d == 0 || d == -1, "{sign:?} {a} % {d}");
+                    assert!(
+                        divisor_value == 0 || divisor_value == -1,
+                        "{sign:?} {dividend_value} % {divisor_value}"
+                    );
                     refused += 1;
                     continue;
                 }
                 // The statement, against the remainder the machine computes.
                 // `%` on `i128` truncates as the carrier does, and no pair
                 // here overflows it.
-                let remainder = a % d;
-                assert!(low <= remainder && remainder <= high, "{sign:?} {a} % {d}");
+                let remainder = dividend_value % divisor_value;
+                assert!(
+                    low <= remainder && remainder <= high,
+                    "{sign:?} {dividend_value} % {divisor_value}"
+                );
                 proved += 1;
             }
         }
@@ -262,9 +276,9 @@ fn whole_proof_evidence_are_accepted_exactly_where_the_divisor_premise_is_provab
             .into_iter()
             .filter(|edge| (minimum..=maximum).contains(edge))
             .collect();
-        for &a in &edges {
-            for &d in &edges {
-                let facts = pinned(integer, a, d);
+        for &dividend_value in &edges {
+            for &divisor_value in &edges {
+                let facts = pinned(integer, dividend_value, divisor_value);
                 let accepts = |proof: &ProofNode| {
                     check_proof_evidence(&context, &proof.conclusion, &facts, &axioms, proof)
                         .is_ok()
@@ -273,22 +287,34 @@ fn whole_proof_evidence_are_accepted_exactly_where_the_divisor_premise_is_provab
                     if !positive && sign == IntegerSign::Unsigned {
                         continue;
                     }
-                    let premise = || divisor_premise(integer, &facts, d, positive);
+                    let premise = || divisor_premise(integer, &facts, divisor_value, positive);
                     let above = bounded(
                         integer,
-                        upper(integer, a.max(0)),
+                        upper(integer, dividend_value.max(0)),
                         assumption(facts[1].clone(), 1),
                         premise(),
                     );
                     let below = bounded(
                         integer,
-                        lower(integer, a.min(0)),
+                        lower(integer, dividend_value.min(0)),
                         assumption(facts[0].clone(), 0),
                         premise(),
                     );
-                    let allowed = if positive { d > 0 } else { d < -1 };
-                    assert_eq!(accepts(&above), allowed, "{sign:?} {a} % {d}");
-                    assert_eq!(accepts(&below), allowed, "{sign:?} {a} % {d}");
+                    let allowed = if positive {
+                        divisor_value > 0
+                    } else {
+                        divisor_value < -1
+                    };
+                    assert_eq!(
+                        accepts(&above),
+                        allowed,
+                        "{sign:?} {dividend_value} % {divisor_value}"
+                    );
+                    assert_eq!(
+                        accepts(&below),
+                        allowed,
+                        "{sign:?} {dividend_value} % {divisor_value}"
+                    );
                 }
             }
         }

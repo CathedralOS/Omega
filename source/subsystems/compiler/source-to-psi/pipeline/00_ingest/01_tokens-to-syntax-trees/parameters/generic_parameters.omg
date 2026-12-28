@@ -5,15 +5,15 @@ use {psi_tokens}/compact.omg as tokens;
 use {psi_tokens}/keywords.omg;
 use {psi_tokens}/punctuation.omg as punct;
 use {psi_tokens}/token_stream.omg as text;
-use {stage01_types_and_cast_entries}/references.omg as refs;
-use {syntax_trees_text}/declarations.omg as decl;
-use {syntax_trees_text}/names/identifiers.omg as ids;
+use {stage01_types_and_cast_entries}/references.omg;
+use {syntax_trees_text}/declarations.omg;
+use {syntax_trees_text}/names/identifiers.omg;
 use {syntax_trees_text}/storage/relocation.omg as spans;
 use {syntax_trees_text}/syntax_trees.omg as trees;
 use properties.omg as props;
 use relation_families.omg as families;
 use {stage01_types_and_cast_entries}/mathematical_types.omg as annotations;
-use {system}/virtual_memory/virtual_memory.omg as vm;
+use {system}/virtual_memory/virtual_memory.omg;
 
 const LESS: u8 = |tokens|::PUNCT_BASE + |punct|::PUNCT_LESS;
 const GREATER: u8 = |tokens|::PUNCT_BASE + |punct|::PUNCT_GREATER;
@@ -48,14 +48,14 @@ public data Issue [copy] {
 
 public data Error [copy] {
     case Identifier(refusal: |input|::ParseRefusal);
-    case Type(issue: |refs|::TypeError);
+    case Type(issue: |references|::TypeError);
     case Annotation(issue: |annotations|::Error);
     case Property(issue: |props|::PropertyError);
     case Binder(issue: Issue);
 }
 
 public data Result [copy] {
-    case Parsed(binders: |decl|::GenericParameters, after_header: |input|::ParserCursor);
+    case Parsed(binders: |declarations|::GenericParameters, after_header: |input|::ParserCursor);
     case Refused(error: Error, site: |input|::ParserCursor);
     case Incomplete;
 }
@@ -69,20 +69,20 @@ public machine parse_generic_parameters(
     tables: @mutable |trees|::SyntaxTreeTables
 ) -> Result
     crashes? Trap
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let outcome: Result = match |input|::cursor_code(stream, cursor) == LESS {
         false -> Result::Parsed {
-                binders: |decl|::GenericParameters { .. },
+                binders: |declarations|::GenericParameters { .. },
                 after_header: cursor
             },
         true -> {
-            match |refs|::stack_create() {
-                |refs|::StackCreateOutcome::Failed -> Result::Incomplete,
-                |refs|::StackCreateOutcome::Ok { stack as created } -> {
-                    mutable stack: |refs|::Stack = move created;
+            match |references|::stack_create() {
+                |references|::StackCreateOutcome::Failed -> Result::Incomplete,
+                |references|::StackCreateOutcome::Ok { stack as created } -> {
+                    mutable stack: |references|::Stack = move created;
                     let parsed: Result = parse_generic_parameters_with_stack(source, stream, cursor, generation, syntax, tables, @mutable stack);
-                    |refs|::stack_release(move stack);
+                    |references|::stack_release(move stack);
                     parsed
                 }
             }
@@ -98,13 +98,13 @@ public machine parse_generic_parameters_with_stack(
     generation: u32,
     syntax: Syntax,
     tables: @mutable |trees|::SyntaxTreeTables,
-    stack: @mutable |refs|::Stack
+    stack: @mutable |references|::Stack
 ) -> Result
     crashes? Trap
 {
     let outcome: Result = match |input|::cursor_code(stream, cursor) == LESS {
         false -> Result::Parsed {
-                binders: |decl|::GenericParameters { .. },
+                binders: |declarations|::GenericParameters { .. },
                 after_header: cursor
             },
         true -> {
@@ -130,7 +130,7 @@ public machine parse_generic_parameters_with_stack(
 machine expected(
     code: u8
 ) -> Error {
-    Error::Type { issue: |refs|::TypeError::Expected { code: code } }
+    Error::Type { issue: |references|::TypeError::Expected { code: code } }
 }
 
 machine parse_list(
@@ -142,7 +142,7 @@ machine parse_list(
     lifetimes: u32,
     types: u32,
     tables: @mutable |trees|::SyntaxTreeTables,
-    stack: @mutable |refs|::Stack,
+    stack: @mutable |references|::Stack,
     remaining: u64
 ) -> Result
     terminates by remaining
@@ -161,7 +161,7 @@ machine parse_list(
                         code == |input|::PUNCT_COMMA -> parse_list(source, stream, next, generation, syntax, lifetimes, types, tables, stack, remaining - 1),
                         code == GREATER ->
                             Result::Parsed {
-                                binders: |decl|::GenericParameters {
+                                binders: |declarations|::GenericParameters {
                                     lifetime_parameters: |spans|::page_handle_span(lifetimes, tables.generics.lifetime_count, generation),
                                     type_parameters: |spans|::page_handle_span(types, tables.generics.type_count, generation)
                                 },
@@ -203,7 +203,7 @@ machine word(
 machine duplicate(
     source: @[u8],
     name: |spans|::SyntaxSpan,
-    page: @|decl|::GenericParameterPage,
+    page: @|declarations|::GenericParameterPage,
     lifetimes: u32,
     types: u32,
     offset: u32
@@ -217,8 +217,8 @@ machine duplicate(
     let named_type: bool8 = index < (page.type_count as u64) && index < page.types.length;
     let outcome: bool8 = match {
         (!named_lifetime && !named_type) || offset == 4294967295u32 -> false,
-        named_lifetime && same_name(source, name, |decl|::gen_lifetimes_get(page, lifetime).source_span.span) -> true,
-        named_type && same_name(source, name, |decl|::gen_types_get(page, index).name.source_span.span) -> true,
+        named_lifetime && same_name(source, name, |declarations|::gen_lifetimes_get(page, lifetime).source_span.span) -> true,
+        named_type && same_name(source, name, |declarations|::gen_types_get(page, index).name.source_span.span) -> true,
         _ -> duplicate(source, name, page, lifetimes, types, offset + 1u32)
     };
     outcome
@@ -258,7 +258,7 @@ machine parse_binder(
     lifetimes: u32,
     types: u32,
     tables: @mutable |trees|::SyntaxTreeTables,
-    stack: @mutable |refs|::Stack
+    stack: @mutable |references|::Stack
 ) -> Binder
     crashes? Trap
 {
@@ -288,17 +288,17 @@ machine parse_binder(
                         is_const -> annotated(source, stream, after, generation, syntax, member, true, repeated, tables, stack),
                         repeated -> refuse(rest, Issue::Duplicate { name: name }),
                         code == TICK -> {
-                            match |decl|::append_lifetime(@mutable tables.generics, member) {
+                            match |declarations|::append_lifetime(@mutable tables.generics, member) {
                                 false -> Binder::Incomplete,
                                 true -> Binder::Taken { rest: rest }
                             }
                         },
-                        is_some -> append(source, stream, rest, member, |decl|::TypeParameterKind::SomeType, @mutable tables.generics),
+                        is_some -> append(source, stream, rest, member, |declarations|::TypeParameterKind::SomeType, @mutable tables.generics),
                         word(source, stream, rest, "satisfies") -> {
                             let bound: |spans|::SyntaxSpan = removed_bound(stream, after, generation);
                             refuse(rest, Issue::RemovedBound { name: name, bound: bound })
                         },
-                        !colon -> append(source, stream, rest, member, |decl|::TypeParameterKind::Type, @mutable tables.generics),
+                        !colon -> append(source, stream, rest, member, |declarations|::TypeParameterKind::Type, @mutable tables.generics),
                         |tokens|::compact_is_identifier_for_parser(|input|::cursor_code(stream, after)) && word(source, stream, |input|::cursor_advance(stream, after), "satisfies") ->
                             refuse(rest, Issue::ConformanceSubject { name: name }),
                         syntax in Syntax::StaticBinders -> {
@@ -324,9 +324,9 @@ machine relation(
     stream: @|tokens|::CompactTokenStream,
     cursor: |input|::ParserCursor,
     generation: u32,
-    name: |ids|::Identifier,
+    name: |identifiers|::Identifier,
     tables: @mutable |trees|::SyntaxTreeTables,
-    stack: @mutable |refs|::Stack
+    stack: @mutable |references|::Stack
 ) -> Binder
     crashes? Trap
 {
@@ -338,7 +338,7 @@ machine relation(
                 |families|::Result::Incomplete -> Binder::Incomplete,
                 |families|::Result::Refused { issue } -> refuse(rest, Issue::Relation { name: name.source_span.span, issue: issue }),
                 |families|::Result::Parsed { contract } ->
-                    append(source, stream, rest, name, |decl|::TypeParameterKind::Proposition { contract: contract }, @mutable tables.generics)
+                    append(source, stream, rest, name, |declarations|::TypeParameterKind::Proposition { contract: contract }, @mutable tables.generics)
             }
         }
     };
@@ -353,11 +353,11 @@ machine annotated(
     cursor: |input|::ParserCursor,
     generation: u32,
     syntax: Syntax,
-    name: |ids|::Identifier,
+    name: |identifiers|::Identifier,
     is_const: bool8,
     repeated: bool8,
     tables: @mutable |trees|::SyntaxTreeTables,
-    stack: @mutable |refs|::Stack
+    stack: @mutable |references|::Stack
 ) -> Binder
     crashes? Trap
 {
@@ -368,25 +368,25 @@ machine annotated(
             match {
                 code == LESS || code == |input|::PUNCT_LEFT_PAREN ->
                     Binder::Refused {
-                        error: Error::Type { issue: |refs|::inline_callable_error() },
+                        error: Error::Type { issue: |references|::inline_callable_error() },
                         site: next
                     },
                 repeated -> refuse(next, Issue::Duplicate { name: name.source_span.span }),
-                _ -> append(source, stream, next, name, |decl|::TypeParameterKind::InferredMachine, @mutable tables.generics)
+                _ -> append(source, stream, next, name, |declarations|::TypeParameterKind::InferredMachine, @mutable tables.generics)
             }
         },
         false -> {
-            match |refs|::parse_type_reference_handle_with_stack(source, stream, cursor, generation, |refs|::TypePosition::Ordinary, tables, stack) {
-                |refs|::TypeResult::Incomplete -> Binder::Incomplete,
-                |refs|::TypeResult::Refused { error, site } -> Binder::Refused { error: Error::Type { issue: error }, site: site },
-                |refs|::TypeResult::Parsed { handle, rest } -> {
+            match |references|::parse_type_reference_handle_with_stack(source, stream, cursor, generation, |references|::TypePosition::Ordinary, tables, stack) {
+                |references|::TypeResult::Incomplete -> Binder::Incomplete,
+                |references|::TypeResult::Refused { error, site } -> Binder::Refused { error: Error::Type { issue: error }, site: site },
+                |references|::TypeResult::Parsed { handle, rest } -> {
                     match {
                         repeated -> refuse(rest, Issue::Duplicate { name: name.source_span.span }),
                         !is_const && word(source, stream, rest, "satisfies") -> refuse(rest, Issue::RetiredEvidence { name: name.source_span.span }),
                         _ -> {
-                            let kind: |decl|::TypeParameterKind = match is_const {
-                                true -> |decl|::TypeParameterKind::Const { type_reference: handle },
-                                false -> |decl|::TypeParameterKind::Value { type_reference: handle }
+                            let kind: |declarations|::TypeParameterKind = match is_const {
+                                true -> |declarations|::TypeParameterKind::Const { type_reference: handle },
+                                false -> |declarations|::TypeParameterKind::Value { type_reference: handle }
                             };
                             append(source, stream, rest, name, kind, @mutable tables.generics)
                         }
@@ -402,14 +402,15 @@ machine append(
     source: @[u8],
     stream: @|tokens|::CompactTokenStream,
     cursor: |input|::ParserCursor,
-    member: |ids|::Identifier,
-    kind: |decl|::TypeParameterKind,
-    page: @mutable |decl|::GenericParameterPage
+    member: |identifiers|::Identifier,
+    kind: |declarations|::TypeParameterKind,
+    page: @mutable |declarations|::GenericParameterPage
 ) -> Binder {
     let brackets: bool8 = |input|::cursor_code(stream, cursor) == |input|::PUNCT_LEFT_BRACKET;
     let outcome: Binder = match {
-        brackets && (kind in |decl|::TypeParameterKind::Machine || kind in |decl|::TypeParameterKind::InferredMachine) -> refuse(cursor, Issue::MachineBounds),
-        brackets && (kind in |decl|::TypeParameterKind::Proposition) -> refuse(cursor, Issue::PropositionBounds),
+        brackets && (kind in |declarations|::TypeParameterKind::Machine || kind in |declarations|::TypeParameterKind::InferredMachine) ->
+            refuse(cursor, Issue::MachineBounds),
+        brackets && (kind in |declarations|::TypeParameterKind::Proposition) -> refuse(cursor, Issue::PropositionBounds),
         _ -> {
             match |props|::parse_property_brackets(source, stream, cursor) {
                 |props|::PropertyResult::Expected { site, code } -> Binder::Refused { error: expected(code), site: site },
@@ -419,7 +420,7 @@ machine append(
                     match (slot as u64) < page.types.length && slot < 4294967295u32 {
                         false -> Binder::Incomplete,
                         true -> {
-                            |decl|::gen_types_set(page, slot as u64, |decl|::TypeParameter { name: member, kind: kind, bounds: properties });
+                            |declarations|::gen_types_set(page, slot as u64, |declarations|::TypeParameter { name: member, kind: kind, bounds: properties });
                             page.type_count = slot + 1u32;
                             Binder::Taken { rest: rest }
                         }

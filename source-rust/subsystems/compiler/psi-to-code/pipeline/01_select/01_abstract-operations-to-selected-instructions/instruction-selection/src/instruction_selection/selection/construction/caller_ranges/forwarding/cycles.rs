@@ -82,11 +82,11 @@ fn pending_graph(graph: &Forwarding) -> Option<(Vec<u32>, InputCsr)> {
     let mut seen = vec![false; entry_count];
     let mut order: Vec<u32> = Vec::new();
     let mut stack: Vec<(u32, bool)> = Vec::new();
-    for (root_idx, entry) in graph.entries.iter().enumerate() {
-        if entry.pending == 0 || seen[root_idx] {
+    for (root_index, entry) in graph.entries.iter().enumerate() {
+        if entry.pending == 0 || seen[root_index] {
             continue;
         }
-        stack.push((root_idx as u32, false));
+        stack.push((root_index as u32, false));
         while let Some((node, finished)) = stack.pop() {
             if finished {
                 order.push(node);

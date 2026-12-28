@@ -5,7 +5,7 @@
 //   - `aggregate_argument.rs` (`emit_aggregate_argument`, `emit_aggregate_transport`)
 // Wired directly to `call_marshaling_and_dispatch.omg` for return routing and slot validation.
 
-use model/call_dispatch_model.omg as cmd;
+use model/call_dispatch_model.omg;
 
 const INLINE_MAX_BYTES: u64 = 64u64;
 const VECTOR128_MIN_BYTES: u64 = 32u64;
@@ -270,13 +270,13 @@ public machine init_agg_state(
 }
 
 machine fail_agg(
-    st: @mutable AggState,
+    lowering_state: @mutable AggState,
     code: u64
 ) {
-    match st.ok {
+    match lowering_state.ok {
         true -> {
-            st.ok = false;
-            st.error_code = code;
+            lowering_state.ok = false;
+            lowering_state.error_code = code;
         },
         false -> {}
     };
@@ -334,35 +334,35 @@ machine is_bank_float_or_vec(
 }
 
 machine push_agg_inst(
-    st: @mutable AggState,
-    insts: @mutable [AggInst],
+    lowering_state: @mutable AggState,
+    instructions: @mutable [AggInst],
     kind: AggInstKind,
     left: u64,
     right: u64,
     count: u64,
     byte_offset: u64,
     byte_size: u64,
-    imm: u64
+    immediate_value: u64
 ) {
-    match !st.ok {
+    match !lowering_state.ok {
         true -> {},
         false -> {
-            let index: u64 = st.inst_len;
-            match index < insts.length && index < 1000000000u64 {
+            let index: u64 = lowering_state.inst_len;
+            match index < instructions.length && index < 1000000000u64 {
                 true -> {
-                    insts[index] = AggInst {
+                    instructions[index] = AggInst {
                         kind: kind,
                         a: left,
                         b: right,
                         c: count,
                         byte_offset: byte_offset,
                         byte_size: byte_size,
-                        imm: imm
+                        imm: immediate_value
                     };
-                    st.inst_len = index + 1u64;
+                    lowering_state.inst_len = index + 1u64;
                 },
                 false -> {
-                    fail_agg(st, AGG_ERR_CAPACITY);
+                    fail_agg(lowering_state, AGG_ERR_CAPACITY);
                 }
             }
         }
@@ -398,7 +398,7 @@ machine alloc_agg_reg(
 }
 
 machine push_agg_mem(
-    st: @mutable AggState,
+    lowering_state: @mutable AggState,
     mems: @mutable [AggMemAccess],
     role: AggMemRole,
     place_id: u64,
@@ -406,10 +406,10 @@ machine push_agg_mem(
     byte_offset: u64,
     byte_size: u64
 ) {
-    match !st.ok {
+    match !lowering_state.ok {
         true -> {},
         false -> {
-            let index: u64 = st.mem_len;
+            let index: u64 = lowering_state.mem_len;
             match index < mems.length && index < 1000000000u64 {
                 true -> {
                     mems[index] = AggMemAccess {
@@ -419,10 +419,10 @@ machine push_agg_mem(
                         byte_offset: byte_offset,
                         byte_size: byte_size
                     };
-                    st.mem_len = index + 1u64;
+                    lowering_state.mem_len = index + 1u64;
                 },
                 false -> {
-                    fail_agg(st, AGG_ERR_CAPACITY);
+                    fail_agg(lowering_state, AGG_ERR_CAPACITY);
                 }
             }
         }
@@ -449,24 +449,24 @@ machine slot_role_eq(
 }
 
 machine has_outgoing_slot_loop(
-    out_slots: @[AggOutgoingSlot],
+    output_slots: @[AggOutgoingSlot],
     byte_length: u64,
     index: u64,
     role: AggSlotRole,
     invocation_site: u64,
     argument_index: u64
 ) -> bool8
-    requires byte_length <= out_slots.length
+    requires byte_length <= output_slots.length
     requires index <= byte_length
     terminates by byte_length - index
 {
     let outcome: bool8 = match index >= byte_length {
         true -> false,
         false -> {
-            let entry: AggOutgoingSlot = out_slots[index];
+            let entry: AggOutgoingSlot = output_slots[index];
             match slot_role_eq(entry.role, role) && entry.invocation_site == invocation_site && entry.argument_index == argument_index {
                 true -> true,
-                false -> has_outgoing_slot_loop(out_slots, byte_length, index + 1u64, role, invocation_site, argument_index)
+                false -> has_outgoing_slot_loop(output_slots, byte_length, index + 1u64, role, invocation_site, argument_index)
             }
         }
     };
@@ -474,8 +474,8 @@ machine has_outgoing_slot_loop(
 }
 
 machine push_outgoing_slot(
-    st: @mutable AggState,
-    out_slots: @mutable [AggOutgoingSlot],
+    lowering_state: @mutable AggState,
+    output_slots: @mutable [AggOutgoingSlot],
     role: AggSlotRole,
     invocation_site: u64,
     argument_index: u64,
@@ -483,26 +483,26 @@ machine push_outgoing_slot(
     alignment: u64,
     abi_stack_byte_offset: u64
 ) -> u64 {
-    let outcome: u64 = match !st.ok {
+    let outcome: u64 = match !lowering_state.ok {
         true -> 0u64,
         false -> {
-            let byte_length: u64 = st.out_slot_len;
-            match byte_length > out_slots.length {
+            let byte_length: u64 = lowering_state.out_slot_len;
+            match byte_length > output_slots.length {
                 true -> {
-                    fail_agg(st, AGG_ERR_CAPACITY);
+                    fail_agg(lowering_state, AGG_ERR_CAPACITY);
                     0u64
                 },
                 false ->
-                    match has_outgoing_slot_loop(out_slots, byte_length, 0u64, role, invocation_site, argument_index) {
+                    match has_outgoing_slot_loop(output_slots, byte_length, 0u64, role, invocation_site, argument_index) {
                         true -> {
-                            fail_agg(st, AGG_ERR_CUSTODY);
+                            fail_agg(lowering_state, AGG_ERR_CUSTODY);
                             0u64
                         },
                         false -> {
-                            let sid: u64 = st.next_out_slot;
-                            match byte_length < out_slots.length && byte_length < 1000000000u64 && sid < 1000000000u64 {
+                            let sid: u64 = lowering_state.next_out_slot;
+                            match byte_length < output_slots.length && byte_length < 1000000000u64 && sid < 1000000000u64 {
                                 true -> {
-                                    out_slots[byte_length] = AggOutgoingSlot {
+                                    output_slots[byte_length] = AggOutgoingSlot {
                                         slot_id: sid,
                                         role: role,
                                         invocation_site: invocation_site,
@@ -511,12 +511,12 @@ machine push_outgoing_slot(
                                         alignment: alignment,
                                         abi_stack_byte_offset: abi_stack_byte_offset
                                     };
-                                    st.out_slot_len = byte_length + 1u64;
-                                    st.next_out_slot = sid + 1u64;
+                                    lowering_state.out_slot_len = byte_length + 1u64;
+                                    lowering_state.next_out_slot = sid + 1u64;
                                     sid
                                 },
                                 false -> {
-                                    fail_agg(st, AGG_ERR_CAPACITY);
+                                    fail_agg(lowering_state, AGG_ERR_CAPACITY);
                                     0u64
                                 }
                             }
@@ -570,12 +570,12 @@ public data ScalarDefLookup [copy] {
 }
 
 machine resolve_scalar_def_loop(
-    scalar_defs: @[AggScalarDef],
+    scalar_definitions: @[AggScalarDef],
     byte_length: u64,
     index: u64,
     value_id: u64
 ) -> ScalarDefLookup
-    requires byte_length <= scalar_defs.length
+    requires byte_length <= scalar_definitions.length
     requires index <= byte_length
     terminates by byte_length - index
 {
@@ -587,7 +587,7 @@ machine resolve_scalar_def_loop(
                 shape_alignment: 0u64
             },
         false -> {
-            let depth: AggScalarDef = scalar_defs[index];
+            let depth: AggScalarDef = scalar_definitions[index];
             match depth.value_id == value_id {
                 true ->
                     ScalarDefLookup {
@@ -596,7 +596,7 @@ machine resolve_scalar_def_loop(
                         shape_byte_size: depth.shape_byte_size,
                         shape_alignment: depth.shape_alignment
                     },
-                false -> resolve_scalar_def_loop(scalar_defs, byte_length, index + 1u64, value_id)
+                false -> resolve_scalar_def_loop(scalar_definitions, byte_length, index + 1u64, value_id)
             }
         }
     };
@@ -974,17 +974,17 @@ machine find_exact_fragment_loop(
 }
 
 machine emit_cleanup_calls_loop(
-    st: @mutable AggState,
-    insts: @mutable [AggInst],
+    lowering_state: @mutable AggState,
+    instructions: @mutable [AggInst],
     remaining: u64
 )
     terminates by remaining
 {
-    match remaining == 0u64 || !st.ok {
+    match remaining == 0u64 || !lowering_state.ok {
         true -> {},
         false -> {
-            push_agg_inst(st, insts, AggInstKind::CleanupCall, remaining, 0u64, 0u64, 0u64, 0u64, 0u64);
-            emit_cleanup_calls_loop(st, insts, remaining - 1u64)
+            push_agg_inst(lowering_state, instructions, AggInstKind::CleanupCall, remaining, 0u64, 0u64, 0u64, 0u64, 0u64);
+            emit_cleanup_calls_loop(lowering_state, instructions, remaining - 1u64)
         }
     };
 }
@@ -1173,7 +1173,7 @@ public machine emit_aggregate_return(
     };
     let ptr_lookup: PlacePointerLookup = find_place_pointer_loop(pointers, 0u64, spec.place_id);
     let has_frag: bool8 = has_place_fragment_loop(fragments, 0u64, spec.place_id);
-    let slot_decision: u64 = |cmd|::validate_aggregate_return_local_slot(
+    let slot_decision: u64 = |call_dispatch_model|::validate_aggregate_return_local_slot(
         spec.empty_return,
         spec.has_candidate_slot,
         slot_scan.has_id,
@@ -1181,7 +1181,7 @@ public machine emit_aggregate_return(
         ptr_lookup.found || has_frag,
         spec.require_backing_when_missing
     );
-    let outcome: AggregateReturnResult = match slot_decision == |cmd|::LOCAL_SLOT_DECISION_ERROR {
+    let outcome: AggregateReturnResult = match slot_decision == |call_dispatch_model|::LOCAL_SLOT_DECISION_ERROR {
         true -> {
             fail_agg(st, AGG_ERR_CUSTODY);
             AggregateReturnResult {
@@ -1196,7 +1196,7 @@ public machine emit_aggregate_return(
             mutable ptr_reg: u64 = 0u64;
             match !spec.empty_return {
                 true ->
-                    match slot_decision == |cmd|::LOCAL_SLOT_DECISION_USE_SLOT {
+                    match slot_decision == |call_dispatch_model|::LOCAL_SLOT_DECISION_USE_SLOT {
                         true -> {
                             ptr_reg = alloc_agg_reg(st, registers, AggRegOrigin::Transport, AggRegBank::Gpr);
                             push_agg_inst(st, insts, AggInstKind::FrameAddrLocal, spec.candidate_slot_id, ptr_reg, 0u64, 0u64, spec.shape_byte_size, 0u64);
@@ -1214,13 +1214,13 @@ public machine emit_aggregate_return(
                 false -> {}
             };
 
-            let ret_kind: u64 = |cmd|::classify_aggregate_return_kind(
+            let ret_kind: u64 = |call_dispatch_model|::classify_aggregate_return_kind(
                 spec.empty_return,
                 spec.is_indirect,
                 st.caps.has_return_aggregate_keys,
                 spec.is_single_i64_register_shape
             );
-            match ret_kind == |cmd|::AGGREGATE_RETURN_INDIRECT {
+            match ret_kind == |call_dispatch_model|::AGGREGATE_RETURN_INDIRECT {
                 true ->
                     match !has_ptr {
                         true -> {
@@ -1297,12 +1297,12 @@ public machine emit_aggregate_return(
                                 },
                                 false -> {}
                             };
-                            match ret_kind == |cmd|::AGGREGATE_RETURN_UNIT {
+                            match ret_kind == |call_dispatch_model|::AGGREGATE_RETURN_UNIT {
                                 true -> {
                                     push_agg_inst(st, insts, AggInstKind::ReturnUnit, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64);
                                 },
                                 false ->
-                                    match ret_kind == |cmd|::AGGREGATE_RETURN_SCALAR {
+                                    match ret_kind == |call_dispatch_model|::AGGREGATE_RETURN_SCALAR {
                                         true -> {
                                             let first_value: u64 = match reg_count >= 1u64 && out_regs.length >= 1u64 {
                                                 true -> out_regs[0u64],
@@ -1407,29 +1407,29 @@ machine scan_outgoing_stack_loop(
     let outcome: OutgoingStackScan = match index >= locations.length {
         true -> accumulator,
         false -> {
-            let loc: AggLocationSpec = locations[index];
-            let is_stack: bool8 = match loc.kind {
+            let location: AggLocationSpec = locations[index];
+            let is_stack: bool8 = match location.kind {
                 AggLocKind::Stack -> true,
                 _ -> false
             };
             let next_acc: OutgoingStackScan = match !is_stack {
                 true -> accumulator,
                 false -> {
-                    let ovf: bool8 = accumulator.overflowed || loc.stack_byte_offset > 1073741824u64 || loc.byte_size > 1073741824u64;
-                    let end_off: u64 = match ovf {
+                    let ovf: bool8 = accumulator.overflowed || location.stack_byte_offset > 1073741824u64 || location.byte_size > 1073741824u64;
+                    let end_offset: u64 = match ovf {
                         true -> accumulator.stack_max_end,
-                        false -> loc.stack_byte_offset + loc.byte_size
+                        false -> location.stack_byte_offset + location.byte_size
                     };
-                    let next_base: u64 = match !accumulator.has_stack || loc.stack_byte_offset < accumulator.stack_base {
-                        true -> loc.stack_byte_offset,
+                    let next_base: u64 = match !accumulator.has_stack || location.stack_byte_offset < accumulator.stack_base {
+                        true -> location.stack_byte_offset,
                         false -> accumulator.stack_base
                     };
-                    let next_end: u64 = match !accumulator.has_stack || end_off > accumulator.stack_max_end {
-                        true -> end_off,
+                    let next_end: u64 = match !accumulator.has_stack || end_offset > accumulator.stack_max_end {
+                        true -> end_offset,
                         false -> accumulator.stack_max_end
                     };
-                    let next_align: u64 = match !accumulator.has_stack || loc.alignment > accumulator.stack_max_alignment {
-                        true -> loc.alignment,
+                    let next_align: u64 = match !accumulator.has_stack || location.alignment > accumulator.stack_max_alignment {
+                        true -> location.alignment,
                         false -> accumulator.stack_max_alignment
                     };
                     OutgoingStackScan {
@@ -1448,150 +1448,161 @@ machine scan_outgoing_stack_loop(
 }
 
 machine push_planned_frag(
-    st: @mutable AggState,
-    frags: @mutable [PlannedArgFragment],
-    frag_len: u64,
+    lowering_state: @mutable AggState,
+    fragments: @mutable [PlannedArgFragment],
+    fragment_length: u64,
     value_byte_offset: u64,
     byte_size: u64,
-    has_reg: bool8,
-    reg_bank: AggRegBank,
+    has_register: bool8,
+    register_bank: AggRegBank,
     has_stack: bool8,
     stack_offset: u64
 ) -> u64
-    requires frag_len <= frags.length
-    ensures result <= frags.length
+    requires fragment_length <= fragments.length
+    ensures result <= fragments.length
 {
-    let outcome: u64 = match frag_len < frags.length {
+    let outcome: u64 = match fragment_length < fragments.length {
         true -> {
-            frags[frag_len] = PlannedArgFragment {
+            fragments[fragment_length] = PlannedArgFragment {
                 value_byte_offset: value_byte_offset,
                 byte_size: byte_size,
-                has_reg: has_reg,
-                reg_bank: reg_bank,
+                has_reg: has_register,
+                reg_bank: register_bank,
                 has_stack: has_stack,
                 stack_offset: stack_offset
             };
-            frag_len + 1u64
+            fragment_length + 1u64
         },
         false -> {
-            fail_agg(st, AGG_ERR_CAPACITY);
-            frag_len
+            fail_agg(lowering_state, AGG_ERR_CAPACITY);
+            fragment_length
         }
     };
     outcome
 }
 
 machine split_stack_run_loop(
-    st: @mutable AggState,
-    frags: @mutable [PlannedArgFragment],
-    frag_len: u64,
+    lowering_state: @mutable AggState,
+    fragments: @mutable [PlannedArgFragment],
+    fragment_length: u64,
     value_base: u64,
-    stack_base_off: u64,
+    stack_base_offset: u64,
     remaining: u64,
     offset: u64,
     use_vec256: bool8,
     use_vec128: bool8
 ) -> u64
-    requires frag_len <= frags.length
+    requires fragment_length <= fragments.length
     requires remaining <= 1073741824u64
     requires offset <= 1073741824u64
     requires value_base <= 1073741824u64
-    requires stack_base_off <= 1073741824u64
-    ensures result <= frags.length
+    requires stack_base_offset <= 1073741824u64
+    ensures result <= fragments.length
     terminates by remaining
 {
-    let outcome: u64 = match remaining == 0u64 || !st.ok {
-        true -> frag_len,
+    let outcome: u64 = match remaining == 0u64 || !lowering_state.ok {
+        true -> fragment_length,
         false ->
             match use_vec256 && remaining >= 32u64 {
                 true -> {
-                    let next_len: u64 = push_planned_frag(
-                        st,
-                        frags,
-                        frag_len,
+                    let next_length: u64 = push_planned_frag(
+                        lowering_state,
+                        fragments,
+                        fragment_length,
                         value_base + offset,
                         32u64,
                         false,
                         AggRegBank::Gpr,
                         true,
-                        stack_base_off + offset
+                        stack_base_offset + offset
                     );
                     match offset <= 1073741824u64 - 32u64 {
-                        true -> split_stack_run_loop(st, frags, next_len, value_base, stack_base_off, remaining - 32u64, offset + 32u64, use_vec256, use_vec128),
-                        false -> next_len
+                        true ->
+                            split_stack_run_loop(
+                                lowering_state,
+                                fragments,
+                                next_length,
+                                value_base,
+                                stack_base_offset,
+                                remaining - 32u64,
+                                offset + 32u64,
+                                use_vec256,
+                                use_vec128
+                            ),
+                        false -> next_length
                     }
                 },
                 false ->
                     match use_vec128 && remaining >= 16u64 {
                         true -> {
-                            let next_len: u64 = push_planned_frag(
-                                st,
-                                frags,
-                                frag_len,
+                            let next_length: u64 = push_planned_frag(
+                                lowering_state,
+                                fragments,
+                                fragment_length,
                                 value_base + offset,
                                 16u64,
                                 false,
                                 AggRegBank::Gpr,
                                 true,
-                                stack_base_off + offset
+                                stack_base_offset + offset
                             );
                             match offset <= 1073741824u64 - 16u64 {
                                 true ->
                                     split_stack_run_loop(
-                                        st,
-                                        frags,
-                                        next_len,
+                                        lowering_state,
+                                        fragments,
+                                        next_length,
                                         value_base,
-                                        stack_base_off,
+                                        stack_base_offset,
                                         remaining - 16u64,
                                         offset + 16u64,
                                         use_vec256,
                                         use_vec128
                                     ),
-                                false -> next_len
+                                false -> next_length
                             }
                         },
                         false ->
                             match remaining >= 8u64 {
                                 true -> {
-                                    let next_len: u64 = push_planned_frag(
-                                        st,
-                                        frags,
-                                        frag_len,
+                                    let next_length: u64 = push_planned_frag(
+                                        lowering_state,
+                                        fragments,
+                                        fragment_length,
                                         value_base + offset,
                                         8u64,
                                         false,
                                         AggRegBank::Gpr,
                                         true,
-                                        stack_base_off + offset
+                                        stack_base_offset + offset
                                     );
                                     match offset <= 1073741824u64 - 8u64 {
                                         true ->
                                             split_stack_run_loop(
-                                                st,
-                                                frags,
-                                                next_len,
+                                                lowering_state,
+                                                fragments,
+                                                next_length,
                                                 value_base,
-                                                stack_base_off,
+                                                stack_base_offset,
                                                 remaining - 8u64,
                                                 offset + 8u64,
                                                 use_vec256,
                                                 use_vec128
                                             ),
-                                        false -> next_len
+                                        false -> next_length
                                     }
                                 },
                                 false ->
                                     push_planned_frag(
-                                        st,
-                                        frags,
-                                        frag_len,
+                                        lowering_state,
+                                        fragments,
+                                        fragment_length,
                                         value_base + offset,
                                         remaining,
                                         false,
                                         AggRegBank::Gpr,
                                         true,
-                                        stack_base_off + offset
+                                        stack_base_offset + offset
                                     )
                             }
                     }
@@ -1601,30 +1612,40 @@ machine split_stack_run_loop(
 }
 
 machine push_stack_chunks(
-    st: @mutable AggState,
-    frags: @mutable [PlannedArgFragment],
-    frag_len: u64,
+    lowering_state: @mutable AggState,
+    fragments: @mutable [PlannedArgFragment],
+    fragment_length: u64,
     value_base: u64,
-    stack_base_off: u64,
+    stack_base_offset: u64,
     byte_size: u64,
     has_copy_bytes: bool8,
     has_vec256: bool8,
     has_vec128: bool8
 ) -> u64
-    requires frag_len <= frags.length
-    ensures result <= frags.length
+    requires fragment_length <= fragments.length
+    ensures result <= fragments.length
 {
-    let outcome: u64 = match byte_size > 1073741824u64 || value_base > 1073741824u64 || stack_base_off > 1073741824u64 {
+    let outcome: u64 = match byte_size > 1073741824u64 || value_base > 1073741824u64 || stack_base_offset > 1073741824u64 {
         true -> {
-            fail_agg(st, AGG_ERR_CUSTODY);
-            frag_len
+            fail_agg(lowering_state, AGG_ERR_CUSTODY);
+            fragment_length
         },
         false ->
             match byte_size > INLINE_MAX_BYTES && has_copy_bytes {
-                true -> push_planned_frag(st, frags, frag_len, value_base, byte_size, false, AggRegBank::Gpr, true, stack_base_off),
+                true -> push_planned_frag(lowering_state, fragments, fragment_length, value_base, byte_size, false, AggRegBank::Gpr, true, stack_base_offset),
                 false -> {
                     let use_vec: bool8 = byte_size >= VECTOR128_MIN_BYTES;
-                    split_stack_run_loop(st, frags, frag_len, value_base, stack_base_off, byte_size, 0u64, use_vec && has_vec256, use_vec && has_vec128)
+                    split_stack_run_loop(
+                        lowering_state,
+                        fragments,
+                        fragment_length,
+                        value_base,
+                        stack_base_offset,
+                        byte_size,
+                        0u64,
+                        use_vec && has_vec256,
+                        use_vec && has_vec128
+                    )
                 }
             }
     };
@@ -1632,7 +1653,7 @@ machine push_stack_chunks(
 }
 
 machine plan_direct_arg_fragments_loop(
-    st: @mutable AggState,
+    lowering_state: @mutable AggState,
     locations: @[AggLocationSpec],
     index: u64,
     stack_base: u64,
@@ -1642,32 +1663,43 @@ machine plan_direct_arg_fragments_loop(
     has_pending: bool8,
     pend_v: u64,
     pend_s: u64,
-    pend_len: u64,
-    frags: @mutable [PlannedArgFragment],
-    frag_len: u64
+    pend_length: u64,
+    fragments: @mutable [PlannedArgFragment],
+    fragment_length: u64
 ) -> u64
     requires index <= locations.length
-    requires frag_len <= frags.length
-    ensures result <= frags.length
+    requires fragment_length <= fragments.length
+    ensures result <= fragments.length
     terminates by locations.length - index
 {
-    let outcome: u64 = match index >= locations.length || !st.ok {
+    let outcome: u64 = match index >= locations.length || !lowering_state.ok {
         true ->
             match has_pending {
-                true -> push_stack_chunks(st, frags, frag_len, pend_v, pend_s, pend_len, has_copy_bytes, has_vec256, has_vec128),
-                false -> frag_len
+                true -> push_stack_chunks(lowering_state, fragments, fragment_length, pend_v, pend_s, pend_length, has_copy_bytes, has_vec256, has_vec128),
+                false -> fragment_length
             },
         false -> {
-            let loc: AggLocationSpec = locations[index];
-            match loc.kind {
+            let location: AggLocationSpec = locations[index];
+            match location.kind {
                 AggLocKind::Register -> {
                     let flushed: u64 = match has_pending {
-                        true -> push_stack_chunks(st, frags, frag_len, pend_v, pend_s, pend_len, has_copy_bytes, has_vec256, has_vec128),
-                        false -> frag_len
+                        true ->
+                            push_stack_chunks(lowering_state, fragments, fragment_length, pend_v, pend_s, pend_length, has_copy_bytes, has_vec256, has_vec128),
+                        false -> fragment_length
                     };
-                    let pushed: u64 = push_planned_frag(st, frags, flushed, loc.value_byte_offset, loc.byte_size, true, loc.reg_bank, false, 0u64);
+                    let pushed: u64 = push_planned_frag(
+                        lowering_state,
+                        fragments,
+                        flushed,
+                        location.value_byte_offset,
+                        location.byte_size,
+                        true,
+                        location.reg_bank,
+                        false,
+                        0u64
+                    );
                     plan_direct_arg_fragments_loop(
-                        st,
+                        lowering_state,
                         locations,
                         index + 1u64,
                         stack_base,
@@ -1678,24 +1710,24 @@ machine plan_direct_arg_fragments_loop(
                         0u64,
                         0u64,
                         0u64,
-                        frags,
+                        fragments,
                         pushed
                     )
                 },
                 AggLocKind::Stack ->
-                    match loc.stack_byte_offset < stack_base || loc.byte_size > 1073741824u64 {
+                    match location.stack_byte_offset < stack_base || location.byte_size > 1073741824u64 {
                         true -> {
-                            fail_agg(st, AGG_ERR_CUSTODY);
-                            frag_len
+                            fail_agg(lowering_state, AGG_ERR_CUSTODY);
+                            fragment_length
                         },
                         false -> {
-                            let rel_s: u64 = loc.stack_byte_offset - stack_base;
-                            let coalesces: bool8 = has_pending && pend_v <= 1073741824u64 && pend_s <= 1073741824u64 && pend_len <= 1073741824u64
-                                && pend_v + pend_len == loc.value_byte_offset && pend_s + pend_len == rel_s;
+                            let rel_s: u64 = location.stack_byte_offset - stack_base;
+                            let coalesces: bool8 = has_pending && pend_v <= 1073741824u64 && pend_s <= 1073741824u64 && pend_length <= 1073741824u64
+                                && pend_v + pend_length == location.value_byte_offset && pend_s + pend_length == rel_s;
                             match coalesces {
                                 true ->
                                     plan_direct_arg_fragments_loop(
-                                        st,
+                                        lowering_state,
                                         locations,
                                         index + 1u64,
                                         stack_base,
@@ -1705,17 +1737,28 @@ machine plan_direct_arg_fragments_loop(
                                         true,
                                         pend_v,
                                         pend_s,
-                                        pend_len + loc.byte_size,
-                                        frags,
-                                        frag_len
+                                        pend_length + location.byte_size,
+                                        fragments,
+                                        fragment_length
                                     ),
                                 false -> {
                                     let flushed: u64 = match has_pending {
-                                        true -> push_stack_chunks(st, frags, frag_len, pend_v, pend_s, pend_len, has_copy_bytes, has_vec256, has_vec128),
-                                        false -> frag_len
+                                        true ->
+                                            push_stack_chunks(
+                                                lowering_state,
+                                                fragments,
+                                                fragment_length,
+                                                pend_v,
+                                                pend_s,
+                                                pend_length,
+                                                has_copy_bytes,
+                                                has_vec256,
+                                                has_vec128
+                                            ),
+                                        false -> fragment_length
                                     };
                                     plan_direct_arg_fragments_loop(
-                                        st,
+                                        lowering_state,
                                         locations,
                                         index + 1u64,
                                         stack_base,
@@ -1723,10 +1766,10 @@ machine plan_direct_arg_fragments_loop(
                                         has_vec256,
                                         has_vec128,
                                         true,
-                                        loc.value_byte_offset,
+                                        location.value_byte_offset,
                                         rel_s,
-                                        loc.byte_size,
-                                        frags,
+                                        location.byte_size,
+                                        fragments,
                                         flushed
                                     )
                                 }
@@ -1734,8 +1777,8 @@ machine plan_direct_arg_fragments_loop(
                         }
                     },
                 _ -> {
-                    fail_agg(st, AGG_ERR_CUSTODY);
-                    frag_len
+                    fail_agg(lowering_state, AGG_ERR_CUSTODY);
+                    fragment_length
                 }
             }
         }
@@ -1814,18 +1857,18 @@ machine emit_argument_register(
 
 machine append_arg_output_register(
     state: @mutable AggState,
-    out_regs: @mutable [u64],
-    out_reg_len: u64,
+    output_registers: @mutable [u64],
+    output_register_length: u64,
     register_id: u64
 ) -> u64 {
-    let outcome: u64 = match out_reg_len < out_regs.length {
+    let outcome: u64 = match output_register_length < output_registers.length {
         true -> {
-            out_regs[out_reg_len] = register_id;
-            out_reg_len + 1u64
+            output_registers[output_register_length] = register_id;
+            output_register_length + 1u64
         },
         false -> {
             fail_agg(state, AGG_ERR_CAPACITY);
-            out_reg_len
+            output_register_length
         }
     };
     outcome
@@ -2228,27 +2271,27 @@ machine emit_planned_arg_fragments_loop(
 
 machine emit_indirect_arg_pointer_delivery(
     state: @mutable AggState,
-    insts: @mutable [AggInst],
+    instructions: @mutable [AggInst],
     mems: @mutable [AggMemAccess],
-    out_slots: @mutable [AggOutgoingSlot],
+    output_slots: @mutable [AggOutgoingSlot],
     spec: AggregateArgSpec,
     indirect_info: IndirectArgInfo,
     has_outgoing: bool8,
-    out_addr: u64,
-    out_regs: @mutable [u64],
-    reg_count: u64
+    output_address: u64,
+    output_registers: @mutable [u64],
+    register_count: u64
 ) -> u64 {
     let outcome: u64 = match {
-        !indirect_info.is_indirect || !state.ok -> reg_count,
+        !indirect_info.is_indirect || !state.ok -> register_count,
         !has_outgoing -> {
             fail_agg(state, AGG_ERR_CUSTODY);
-            reg_count
+            register_count
         },
-        !indirect_info.pointer_in_stack -> append_arg_output_register(state, out_regs, reg_count, out_addr),
+        !indirect_info.pointer_in_stack -> append_arg_output_register(state, output_registers, register_count, output_address),
         true -> {
-            let ptr_slot: u64 = push_outgoing_slot(
+            let pointer_slot: u64 = push_outgoing_slot(
                 state,
-                out_slots,
+                output_slots,
                 AggSlotRole::Argument,
                 spec.invocation_site,
                 spec.argument_index,
@@ -2256,9 +2299,9 @@ machine emit_indirect_arg_pointer_delivery(
                 indirect_info.pointer_alignment,
                 indirect_info.pointer_stack_offset
             );
-            push_agg_mem(state, mems, AggMemRole::WriteOutgoing, spec.place_id, ptr_slot, 0u64, 8u64);
-            push_agg_inst(state, insts, AggInstKind::Store64Slot, ptr_slot, out_addr, 0u64, 0u64, 8u64, 0u64);
-            reg_count
+            push_agg_mem(state, mems, AggMemRole::WriteOutgoing, spec.place_id, pointer_slot, 0u64, 8u64);
+            push_agg_inst(state, instructions, AggInstKind::Store64Slot, pointer_slot, output_address, 0u64, 0u64, 8u64, 0u64);
+            register_count
         }
     };
     outcome

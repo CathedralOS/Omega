@@ -273,8 +273,8 @@ machine resolve_clause_field(
                     match position == f_len {
                         true -> ResolveFieldResult { error: SCHEMA_ERR_CLAUSE_ABSENT_FIELD, val: 0i64 },
                         false -> {
-                            let decl: SchemaFieldDecl = fields[f_start + position];
-                            match decl.field_type_kind != FIELD_TYPE_SCALAR_INT || !int_spec_eq(decl.int_spec, expected_spec) {
+                            let declaration: SchemaFieldDecl = fields[f_start + position];
+                            match declaration.field_type_kind != FIELD_TYPE_SCALAR_INT || !int_spec_eq(declaration.int_spec, expected_spec) {
                                 true -> ResolveFieldResult { error: SCHEMA_ERR_CLAUSE_FIELD_TYPE, val: 0i64 },
                                 false -> {
                                     let v_idx: u64 = bindings[b_start + position].value_idx as u64;
@@ -353,8 +353,8 @@ machine check_clauses_loop(
     let outcome: u8 = match c_idx == c_end {
         true -> SCHEMA_OK,
         false -> {
-            let cl: SchemaClause = clauses[c_idx];
-            match cl.uses_machine_value || cl.uses_case_observation {
+            let schema_clause: SchemaClause = clauses[c_idx];
+            match schema_clause.uses_machine_value || schema_clause.uses_case_observation {
                 true -> SCHEMA_ERR_CLAUSE_UNAVAILABLE,
                 false -> {
                     let lres: ResolveFieldResult = resolve_clause_field(
@@ -365,16 +365,16 @@ machine check_clauses_loop(
                         b_start,
                         b_len,
                         values,
-                        cl.lhs_version,
-                        cl.lhs_root,
-                        cl.lhs_seg_count,
-                        cl.lhs_field_id,
-                        cl.lhs_int_spec
+                        schema_clause.lhs_version,
+                        schema_clause.lhs_root,
+                        schema_clause.lhs_seg_count,
+                        schema_clause.lhs_field_id,
+                        schema_clause.lhs_int_spec
                     );
                     match lres.error != SCHEMA_OK {
                         true -> lres.error,
                         false -> {
-                            let rres: ResolveFieldResult = match cl.rhs_is_field {
+                            let rres: ResolveFieldResult = match schema_clause.rhs_is_field {
                                 true ->
                                     resolve_clause_field(
                                         fields,
@@ -384,18 +384,18 @@ machine check_clauses_loop(
                                         b_start,
                                         b_len,
                                         values,
-                                        cl.rhs_version,
-                                        cl.rhs_root,
-                                        cl.rhs_seg_count,
-                                        cl.rhs_field_id,
-                                        cl.rhs_int_spec
+                                        schema_clause.rhs_version,
+                                        schema_clause.rhs_root,
+                                        schema_clause.rhs_seg_count,
+                                        schema_clause.rhs_field_id,
+                                        schema_clause.rhs_int_spec
                                     ),
-                                false -> ResolveFieldResult { error: SCHEMA_OK, val: cl.rhs_const_val }
+                                false -> ResolveFieldResult { error: SCHEMA_OK, val: schema_clause.rhs_const_val }
                             };
                             match rres.error != SCHEMA_OK {
                                 true -> rres.error,
                                 false ->
-                                    match eval_cmp(cl.op, cl.lhs_int_spec.is_signed, lres.val, rres.val) {
+                                    match eval_cmp(schema_clause.op, schema_clause.lhs_int_spec.is_signed, lres.val, rres.val) {
                                         false -> SCHEMA_ERR_CLAUSE_FALSE,
                                         true -> check_clauses_loop(clauses, c_idx + 1u64, c_end, fields, f_start, f_len, bindings, b_start, b_len, values)
                                     }
@@ -638,9 +638,9 @@ machine check_fields_and_clauses(
     let outcome: CheckOneStep = match valid_roster {
         false -> step_err(SCHEMA_ERR_FIELD_ROSTER, pop_w),
         true -> {
-            let field_res: CheckFieldsResult = check_fields_loop(fields, field_start, field_bindings, binding_start, values, 0u64, field_len, work, pop_w);
-            match field_res.error != SCHEMA_OK {
-                true -> step_err(field_res.error, field_res.next_w),
+            let field_result: CheckFieldsResult = check_fields_loop(fields, field_start, field_bindings, binding_start, values, 0u64, field_len, work, pop_w);
+            match field_result.error != SCHEMA_OK {
+                true -> step_err(field_result.error, field_result.next_w),
                 false ->
                     finish_node_clauses(
                         clauses,
@@ -653,7 +653,7 @@ machine check_fields_and_clauses(
                         binding_start,
                         binding_len,
                         values,
-                        field_res.next_w,
+                        field_result.next_w,
                         0u64
                     )
             }
@@ -678,9 +678,9 @@ machine check_array_node(
     reaches none
 {
     let child_start: u64 = value.child_start;
-    let child_len: u64 = value.child_len;
-    let valid_array: bool8 = value.kind == VAL_ARRAY && decl.array_has_literal_len && decl.array_literal_len == child_len && child_start <= array_items.length
-        && child_len <= array_items.length - child_start;
+    let child_length: u64 = value.child_len;
+    let valid_array: bool8 = value.kind == VAL_ARRAY && decl.array_has_literal_len && decl.array_literal_len == child_length && child_start <= array_items.length
+        && child_length <= array_items.length - child_start;
     let outcome: CheckOneStep = match valid_array {
         false -> step_err(SCHEMA_ERR_SHAPE_MISMATCH, pop_w),
         true -> {
@@ -689,7 +689,7 @@ machine check_array_node(
                 array_items,
                 values,
                 child_start,
-                child_start + child_len,
+                child_start + child_length,
                 values.length,
                 work,
                 pop_w,
@@ -739,21 +739,21 @@ machine check_case_node(
     reaches none
 {
     let case_start: u64 = decl.case_start;
-    let case_len: u64 = decl.case_len;
+    let case_length: u64 = decl.case_len;
     let outcome: CheckOneStep = match {
         value.kind != VAL_CASE -> step_err(SCHEMA_ERR_SHAPE_MISMATCH, pop_w),
-        !(case_start <= cases.length && case_len <= cases.length - case_start) -> step_err(SCHEMA_ERR_ABSENT_CASE, pop_w),
+        !(case_start <= cases.length && case_length <= cases.length - case_start) -> step_err(SCHEMA_ERR_ABSENT_CASE, pop_w),
         _ -> {
-            let case_end: u64 = case_start + case_len;
-            let case_idx: u64 = find_case_loop(cases, case_start, case_end, value.variant_identity);
-            match case_idx >= case_end || case_idx >= cases.length {
+            let case_end: u64 = case_start + case_length;
+            let case_index: u64 = find_case_loop(cases, case_start, case_end, value.variant_identity);
+            match case_index >= case_end || case_index >= cases.length {
                 true -> step_err(SCHEMA_ERR_ABSENT_CASE, pop_w),
                 false -> {
-                    let case_decl: SchemaCaseDecl = cases[case_idx];
+                    let case_declaration: SchemaCaseDecl = cases[case_index];
                     check_fields_and_clauses(
                         fields,
-                        case_decl.field_start,
-                        case_decl.field_len,
+                        case_declaration.field_start,
+                        case_declaration.field_len,
                         field_bindings,
                         value.child_start,
                         value.child_len,
@@ -794,23 +794,23 @@ machine check_one_node(
         t_u64 >= types.length -> step_err(SCHEMA_ERR_MISSING_TYPE, pop_w),
         v_u64 >= values.length -> step_err(SCHEMA_ERR_SHAPE_MISMATCH, pop_w),
         _ -> {
-            let decl: SchemaTypeDecl = types[t_u64];
-            let not_plain: bool8 = decl.has_quotient_carrier || decl.owns_linear_claim || decl.has_nominal_cleanup || !decl.no_code_affine_cleanup
-                || decl.has_scalar_restriction;
+            let declaration: SchemaTypeDecl = types[t_u64];
+            let not_plain: bool8 = declaration.has_quotient_carrier || declaration.owns_linear_claim || declaration.has_nominal_cleanup || !declaration.no_code_affine_cleanup
+                || declaration.has_scalar_restriction;
             match not_plain {
                 true -> step_err(SCHEMA_ERR_NOT_PLAIN_DATA, pop_w),
                 false -> {
                     let value: SchemaValueNode = values[v_u64];
-                    match decl.shape_kind {
-                        0u8 -> check_array_node(decl, value, fields, clauses, values, array_items, field_bindings, work, pop_w),
+                    match declaration.shape_kind {
+                        0u8 -> check_array_node(declaration, value, fields, clauses, values, array_items, field_bindings, work, pop_w),
                         1u8 ->
-                            match value.kind == VAL_INT && integer_admits(decl.prim_int_spec, value.int_bits) {
+                            match value.kind == VAL_INT && integer_admits(declaration.prim_int_spec, value.int_bits) {
                                 false -> step_err(SCHEMA_ERR_SHAPE_MISMATCH, pop_w),
                                 true ->
                                     finish_node_clauses(
                                         clauses,
-                                        decl.requires_start,
-                                        decl.requires_len,
+                                        declaration.requires_start,
+                                        declaration.requires_len,
                                         fields,
                                         0u64,
                                         0u64,
@@ -828,20 +828,20 @@ machine check_one_node(
                                 false ->
                                     check_fields_and_clauses(
                                         fields,
-                                        decl.field_start,
-                                        decl.field_len,
+                                        declaration.field_start,
+                                        declaration.field_len,
                                         field_bindings,
                                         value.child_start,
                                         value.child_len,
                                         clauses,
-                                        decl.requires_start,
-                                        decl.requires_len,
+                                        declaration.requires_start,
+                                        declaration.requires_len,
                                         values,
                                         work,
                                         pop_w
                                     )
                             },
-                        3u8 -> check_case_node(decl, value, cases, fields, clauses, values, field_bindings, work, pop_w),
+                        3u8 -> check_case_node(declaration, value, cases, fields, clauses, values, field_bindings, work, pop_w),
                         _ -> step_err(SCHEMA_ERR_SHAPE_MISMATCH, pop_w)
                     }
                 }

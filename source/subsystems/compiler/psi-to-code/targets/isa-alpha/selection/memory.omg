@@ -94,7 +94,7 @@ public machine load_le_into_r11(
 // and neither destination can be R4.
 machine stage_memory_pair(
     table: @mutable |tape|::Tape,
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     first_destination: u8,
     first_source: u8,
     second_destination: u8,
@@ -104,17 +104,17 @@ machine stage_memory_pair(
 {
     match {
         first_destination != second_source -> {
-            |tape|::pair(table, out, |tape|::MOV, first_destination, first_source);
-            |tape|::pair(table, out, |tape|::MOV, second_destination, second_source);
+            |tape|::pair(table, output_bytes, |tape|::MOV, first_destination, first_source);
+            |tape|::pair(table, output_bytes, |tape|::MOV, second_destination, second_source);
         },
         second_destination != first_source -> {
-            |tape|::pair(table, out, |tape|::MOV, second_destination, second_source);
-            |tape|::pair(table, out, |tape|::MOV, first_destination, first_source);
+            |tape|::pair(table, output_bytes, |tape|::MOV, second_destination, second_source);
+            |tape|::pair(table, output_bytes, |tape|::MOV, first_destination, first_source);
         },
         _ -> {
-            |tape|::pair(table, out, |tape|::MOV, 4u8, first_source);
-            |tape|::pair(table, out, |tape|::MOV, second_destination, second_source);
-            |tape|::pair(table, out, |tape|::MOV, first_destination, 4u8);
+            |tape|::pair(table, output_bytes, |tape|::MOV, 4u8, first_source);
+            |tape|::pair(table, output_bytes, |tape|::MOV, second_destination, second_source);
+            |tape|::pair(table, output_bytes, |tape|::MOV, first_destination, 4u8);
         }
     };
 }
@@ -369,7 +369,7 @@ public machine emit_atomic_access(
 
 machine emit_zero_words_unrolled_step(
     table: @mutable |tape|::Tape,
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     word_index: u64,
     words: u64
 )
@@ -380,11 +380,11 @@ machine emit_zero_words_unrolled_step(
         false -> {},
         true -> {
             match word_index > 0u64 {
-                true -> |tape|::pair(table, out, |tape|::ADD, 11u8, 4u8),
+                true -> |tape|::pair(table, output_bytes, |tape|::ADD, 11u8, 4u8),
                 false -> {}
             };
-            |tape|::pair(table, out, |tape|::STORE, 11u8, 3u8);
-            emit_zero_words_unrolled_step(table, out, word_index + 1u64, words)
+            |tape|::pair(table, output_bytes, |tape|::STORE, 11u8, 3u8);
+            emit_zero_words_unrolled_step(table, output_bytes, word_index + 1u64, words)
         }
     };
 }
@@ -395,7 +395,7 @@ machine emit_zero_words_unrolled_step(
 // the first word beyond memory must trap before the signed end can wrap.
 machine emit_word_loop(
     table: @mutable |tape|::Tape,
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     words: u64,
     copy_source: bool8
 ) {
@@ -403,20 +403,20 @@ machine emit_word_loop(
         true -> words * 8u64,
         false -> |tape|::MEMORY_BYTES + 8u64
     };
-    |tape|::immediate(table, out, 5u8, span);
-    |tape|::pair(table, out, |tape|::ADD, 5u8, 11u8);
+    |tape|::immediate(table, output_bytes, 5u8, span);
+    |tape|::pair(table, output_bytes, |tape|::ADD, 5u8, 11u8);
     let loop_head: u64 = table.length;
     match copy_source {
         true -> {
-            |tape|::pair(table, out, |tape|::LOAD, 3u8, 12u8);
-            |tape|::pair(table, out, |tape|::ADD, 12u8, 4u8);
+            |tape|::pair(table, output_bytes, |tape|::LOAD, 3u8, 12u8);
+            |tape|::pair(table, output_bytes, |tape|::ADD, 12u8, 4u8);
         },
         false -> {}
     };
-    |tape|::pair(table, out, |tape|::STORE, 11u8, 3u8);
-    |tape|::pair(table, out, |tape|::ADD, 11u8, 4u8);
-    |tape|::pair(table, out, |tape|::JLT, 11u8, 5u8);
-    |tape|::word(table, out, loop_head);
+    |tape|::pair(table, output_bytes, |tape|::STORE, 11u8, 3u8);
+    |tape|::pair(table, output_bytes, |tape|::ADD, 11u8, 4u8);
+    |tape|::pair(table, output_bytes, |tape|::JLT, 11u8, 5u8);
+    |tape|::word(table, output_bytes, loop_head);
 }
 
 // Mirrors `#19883` `zero_local_words`: zeroes `ceil(byte_size / 8).max(1)`
@@ -450,7 +450,7 @@ public machine emit_zero_words(
 
 machine emit_copy_words_unrolled_step(
     table: @mutable |tape|::Tape,
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     word_index: u64,
     full_words: u64
 )
@@ -462,21 +462,21 @@ machine emit_copy_words_unrolled_step(
         true -> {
             match word_index > 0u64 {
                 true -> {
-                    |tape|::pair(table, out, |tape|::ADD, 11u8, 4u8);
-                    |tape|::pair(table, out, |tape|::ADD, 12u8, 4u8);
+                    |tape|::pair(table, output_bytes, |tape|::ADD, 11u8, 4u8);
+                    |tape|::pair(table, output_bytes, |tape|::ADD, 12u8, 4u8);
                 },
                 false -> {}
             };
-            |tape|::pair(table, out, |tape|::LOAD, 3u8, 12u8);
-            |tape|::pair(table, out, |tape|::STORE, 11u8, 3u8);
-            emit_copy_words_unrolled_step(table, out, word_index + 1u64, full_words)
+            |tape|::pair(table, output_bytes, |tape|::LOAD, 3u8, 12u8);
+            |tape|::pair(table, output_bytes, |tape|::STORE, 11u8, 3u8);
+            emit_copy_words_unrolled_step(table, output_bytes, word_index + 1u64, full_words)
         }
     };
 }
 
 machine emit_copy_tail_bytes_step(
     table: @mutable |tape|::Tape,
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     byte_index: u64,
     tail_bytes: u64
 )
@@ -488,14 +488,14 @@ machine emit_copy_tail_bytes_step(
         true -> {
             match byte_index > 0u64 {
                 true -> {
-                    |tape|::pair(table, out, |tape|::ADD, 11u8, 4u8);
-                    |tape|::pair(table, out, |tape|::ADD, 12u8, 4u8);
+                    |tape|::pair(table, output_bytes, |tape|::ADD, 11u8, 4u8);
+                    |tape|::pair(table, output_bytes, |tape|::ADD, 12u8, 4u8);
                 },
                 false -> {}
             };
-            |tape|::pair(table, out, |tape|::LOADB, 3u8, 12u8);
-            |tape|::pair(table, out, |tape|::STOREB, 11u8, 3u8);
-            emit_copy_tail_bytes_step(table, out, byte_index + 1u64, tail_bytes)
+            |tape|::pair(table, output_bytes, |tape|::LOADB, 3u8, 12u8);
+            |tape|::pair(table, output_bytes, |tape|::STOREB, 11u8, 3u8);
+            emit_copy_tail_bytes_step(table, output_bytes, byte_index + 1u64, tail_bytes)
         }
     };
 }
@@ -621,12 +621,12 @@ public machine emit_load_encoded_scalar(
             |tape|::pair(table, out, |tape|::MOV, 7u8, 10u8);
             |tape|::pair(table, out, |tape|::DIV, 7u8, 3u8);
             |tape|::pair(table, out, |tape|::JLT, 9u8, 7u8);
-            let done_pos_patch: u64 = |tape|::forward(table, out);
+            let nonnegative_value_patch: u64 = |tape|::forward(table, out);
             |tape|::pair(table, out, |tape|::SUB, 9u8, 10u8);
 
             |tape|::resolve(table, out, done_unsigned_patch);
             |tape|::resolve(table, out, done_wide_patch);
-            |tape|::resolve(table, out, done_pos_patch);
+            |tape|::resolve(table, out, nonnegative_value_patch);
             |tape|::pair(table, out, |tape|::MOV, dst_reg, 9u8);
             true
         }
@@ -699,7 +699,7 @@ public machine emit_store_encoded_scalar(
 
 machine emit_load_packed_bytes_step(
     table: @mutable |tape|::Tape,
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     lane: u8,
     byte_size: u8
 )
@@ -709,12 +709,12 @@ machine emit_load_packed_bytes_step(
     match lane == byte_size {
         true -> {},
         false -> {
-            |tape|::pair(table, out, |tape|::ADD, 11u8, 4u8);
-            |tape|::pair(table, out, |tape|::LOADB, 3u8, 11u8);
-            |tape|::immediate(table, out, 5u8, 1u64 << ((lane as u64) * 8u64));
-            |tape|::pair(table, out, |tape|::MUL, 3u8, 5u8);
-            |tape|::pair(table, out, |tape|::ADD, 12u8, 3u8);
-            emit_load_packed_bytes_step(table, out, lane + 1u8, byte_size)
+            |tape|::pair(table, output_bytes, |tape|::ADD, 11u8, 4u8);
+            |tape|::pair(table, output_bytes, |tape|::LOADB, 3u8, 11u8);
+            |tape|::immediate(table, output_bytes, 5u8, 1u64 << ((lane as u64) * 8u64));
+            |tape|::pair(table, output_bytes, |tape|::MUL, 3u8, 5u8);
+            |tape|::pair(table, output_bytes, |tape|::ADD, 12u8, 3u8);
+            emit_load_packed_bytes_step(table, output_bytes, lane + 1u8, byte_size)
         }
     };
 }
@@ -764,24 +764,24 @@ public machine emit_load_packed_bytes(
 // `DIV` instruction (`R5 == 256`, `R6 == 0`, `R7 == 2^63`, `R8 == 2^55`).
 machine emit_unsigned_shr8_reg(
     table: @mutable |tape|::Tape,
-    out: @mutable [u8],
-    value_reg: u8
+    output_bytes: @mutable [u8],
+    value_register: u8
 ) {
-    |tape|::pair(table, out, |tape|::JLT, value_reg, 6u8);
-    let negative_patch: u64 = |tape|::forward(table, out);
-    |tape|::pair(table, out, |tape|::DIV, value_reg, 5u8);
-    |tape|::byte(table, out, |tape|::JMP);
-    let done_patch: u64 = |tape|::forward(table, out);
-    |tape|::resolve(table, out, negative_patch);
-    |tape|::pair(table, out, |tape|::SUB, value_reg, 7u8);
-    |tape|::pair(table, out, |tape|::DIV, value_reg, 5u8);
-    |tape|::pair(table, out, |tape|::ADD, value_reg, 8u8);
-    |tape|::resolve(table, out, done_patch);
+    |tape|::pair(table, output_bytes, |tape|::JLT, value_register, 6u8);
+    let negative_patch: u64 = |tape|::forward(table, output_bytes);
+    |tape|::pair(table, output_bytes, |tape|::DIV, value_register, 5u8);
+    |tape|::byte(table, output_bytes, |tape|::JMP);
+    let done_patch: u64 = |tape|::forward(table, output_bytes);
+    |tape|::resolve(table, output_bytes, negative_patch);
+    |tape|::pair(table, output_bytes, |tape|::SUB, value_register, 7u8);
+    |tape|::pair(table, output_bytes, |tape|::DIV, value_register, 5u8);
+    |tape|::pair(table, output_bytes, |tape|::ADD, value_register, 8u8);
+    |tape|::resolve(table, output_bytes, done_patch);
 }
 
 machine emit_store_packed_bytes_step(
     table: @mutable |tape|::Tape,
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     lane: u8,
     byte_size: u8
 )
@@ -791,15 +791,15 @@ machine emit_store_packed_bytes_step(
     match lane == byte_size {
         true -> {},
         false -> {
-            |tape|::pair(table, out, |tape|::STOREB, 11u8, 12u8);
+            |tape|::pair(table, output_bytes, |tape|::STOREB, 11u8, 12u8);
             match lane + 1u8 < byte_size {
                 true -> {
-                    |tape|::pair(table, out, |tape|::ADD, 11u8, 4u8);
-                    emit_unsigned_shr8_reg(table, out, 12u8);
+                    |tape|::pair(table, output_bytes, |tape|::ADD, 11u8, 4u8);
+                    emit_unsigned_shr8_reg(table, output_bytes, 12u8);
                 },
                 false -> {}
             };
-            emit_store_packed_bytes_step(table, out, lane + 1u8, byte_size)
+            emit_store_packed_bytes_step(table, output_bytes, lane + 1u8, byte_size)
         }
     };
 }
@@ -871,13 +871,13 @@ public machine emit_scalar_representation_view(
             |tape|::pair(table, out, |tape|::MOV, 3u8, src_reg);
             |tape|::immediate(table, out, 4u8, 0u64);
             |tape|::pair(table, out, |tape|::JLT, 4u8, 3u8);
-            let non_neg_pos: u64 = |tape|::forward(table, out);
+            let positive_value_patch: u64 = |tape|::forward(table, out);
             |tape|::byte(table, out, |tape|::JZ);
             |tape|::byte(table, out, 3u8);
             let non_neg_zero: u64 = |tape|::forward(table, out);
             |tape|::immediate(table, out, 5u8, 9223372036854775808u64); // 1 << 63
             |tape|::pair(table, out, |tape|::ADD, 3u8, 5u8);
-            |tape|::resolve(table, out, non_neg_pos);
+            |tape|::resolve(table, out, positive_value_patch);
             |tape|::resolve(table, out, non_neg_zero);
             |tape|::immediate(table, out, 5u8, 4294967296u64); // 1 << 32
             |tape|::pair(table, out, |tape|::MOD, 3u8, 5u8);

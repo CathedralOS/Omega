@@ -1,5 +1,5 @@
-use domain_issuance_and_conservation.omg as dic;
-use package_requirements_and_owned.omg as pro;
+use domain_issuance_and_conservation.omg;
+use package_requirements_and_owned.omg;
 use packages_and_issuance.omg as entrypoints;
 
 public trait SupplyPackagesAndIssuanceTests {
@@ -8,7 +8,7 @@ public trait SupplyPackagesAndIssuanceTests {
 }
 
 data TestLenderInterner [copy] {
-    entries: [|pro|::LenderKey; 16];
+    entries: [|package_requirements_and_owned|::LenderKey; 16];
     len: u64;
     using_open_slots: bool8;
     slots: [u64; 32];
@@ -31,9 +31,9 @@ public machine test_domain_issuance_and_conservation()
     satisfies SupplyPackagesAndIssuanceTests::run
     crashes? Trap
 {
-    mutable routes: [|dic|::IssuerRouteCheck; 2];
+    mutable routes: [|domain_issuance_and_conservation|::IssuerRouteCheck; 2];
     // Specialized ExactMachine authorized via template identity
-    routes[0u64] = |dic|::IssuerRouteCheck {
+    routes[0u64] = |domain_issuance_and_conservation|::IssuerRouteCheck {
         route_kind: 0u64,
         issuer_identity: 50u64,
         route_target_identity: 70u64,
@@ -48,7 +48,7 @@ public machine test_domain_issuance_and_conservation()
         provider_candidate_matches: false
     };
     // Unmatched CheckedRequirement
-    routes[1u64] = |dic|::IssuerRouteCheck {
+    routes[1u64] = |domain_issuance_and_conservation|::IssuerRouteCheck {
         route_kind: 1u64,
         issuer_identity: 1u64,
         route_target_identity: 2u64,
@@ -62,23 +62,23 @@ public machine test_domain_issuance_and_conservation()
         closed_conformance_matches: false,
         provider_candidate_matches: false
     };
-    assert_true(|dic|::issuer_route_authorizes(routes[0u64]));
-    assert_true(!|dic|::excludes_machine(true, @routes[..], 2u64));
-    assert_true(|dic|::excludes_machine(true, @routes[..], 0u64));
-    assert_true(!|dic|::excludes_machine(false, @routes[..], 0u64));
+    assert_true(|domain_issuance_and_conservation|::issuer_route_authorizes(routes[0u64]));
+    assert_true(!|domain_issuance_and_conservation|::excludes_machine(true, @routes[..], 2u64));
+    assert_true(|domain_issuance_and_conservation|::excludes_machine(true, @routes[..], 0u64));
+    assert_true(!|domain_issuance_and_conservation|::excludes_machine(false, @routes[..], 0u64));
 
     // Precomputed evidence cannot supply a missing identity or a route kind.
     routes[1u64].closed_conformance_matches = true;
-    assert_true(|dic|::issuer_route_authorizes(routes[1u64]));
+    assert_true(|domain_issuance_and_conservation|::issuer_route_authorizes(routes[1u64]));
     routes[1u64].route_target_identity = 0u64;
-    assert_true(!|dic|::issuer_route_authorizes(routes[1u64]));
+    assert_true(!|domain_issuance_and_conservation|::issuer_route_authorizes(routes[1u64]));
     routes[1u64].route_target_identity = 2u64;
     routes[1u64].route_kind = 3u64;
-    assert_true(!|dic|::issuer_route_authorizes(routes[1u64]));
+    assert_true(!|domain_issuance_and_conservation|::issuer_route_authorizes(routes[1u64]));
 
     // Provider conservation formal places mapping
-    mutable params: [|dic|::FormalParamRow; 2];
-    params[0u64] = |dic|::FormalParamRow {
+    mutable params: [|domain_issuance_and_conservation|::FormalParamRow; 2];
+    params[0u64] = |domain_issuance_and_conservation|::FormalParamRow {
         boundary_index: 0u64,
         candidate_index: 0u64,
         boundary_place: 10u64,
@@ -87,7 +87,7 @@ public machine test_domain_issuance_and_conservation()
         actual_type: 100u64,
         actual_position: 0u64
     };
-    params[1u64] = |dic|::FormalParamRow {
+    params[1u64] = |domain_issuance_and_conservation|::FormalParamRow {
         boundary_index: 1u64,
         candidate_index: 1u64,
         boundary_place: 20u64,
@@ -96,11 +96,11 @@ public machine test_domain_issuance_and_conservation()
         actual_type: 200u64,
         actual_position: 1u64
     };
-    assert_true(|dic|::validate_formal_places_mapping(@params[..], 2u64, 30u64, 300u64, 300u64) == 0u64);
+    assert_true(|domain_issuance_and_conservation|::validate_formal_places_mapping(@params[..], 2u64, 30u64, 300u64, 300u64) == 0u64);
     // Result place duplicating param place 20 is rejected (code 4)
-    assert_true(|dic|::validate_formal_places_mapping(@params[..], 2u64, 20u64, 300u64, 300u64) == 4u64);
+    assert_true(|domain_issuance_and_conservation|::validate_formal_places_mapping(@params[..], 2u64, 20u64, 300u64, 300u64) == 4u64);
     // Permuted candidate_index rejected (code 1)
-    params[1u64] = |dic|::FormalParamRow {
+    params[1u64] = |domain_issuance_and_conservation|::FormalParamRow {
         boundary_index: 1u64,
         candidate_index: 0u64,
         boundary_place: 20u64,
@@ -109,7 +109,7 @@ public machine test_domain_issuance_and_conservation()
         actual_type: 200u64,
         actual_position: 1u64
     };
-    assert_true(|dic|::validate_formal_places_mapping(@params[..], 2u64, 30u64, 300u64, 300u64) == 1u64);
+    assert_true(|domain_issuance_and_conservation|::validate_formal_places_mapping(@params[..], 2u64, 30u64, 300u64, 300u64) == 1u64);
 }
 
 public machine test_package_requirements_remapping()
@@ -123,25 +123,45 @@ public machine test_package_requirements_remapping()
     sup_f[0u64] = 110u64;
     sup_f[1u64] = 120u64;
 
-    assert_true(|pro|::fields_are_identical(@pub_f[..], 2u64, @pub_f[..], 2u64));
-    assert_true(!|pro|::fields_are_identical(@pub_f[..], 2u64, @sup_f[..], 2u64));
-    assert_true(|pro|::remap_self_field_id(1u64, 20u64, @pub_f[..], 2u64, @sup_f[..], 2u64) == 120u64);
-    assert_true(|pro|::remap_self_field_id(2u64, 20u64, @pub_f[..], 2u64, @sup_f[..], 2u64) == 20u64);
+    assert_true(|package_requirements_and_owned|::fields_are_identical(@pub_f[..], 2u64, @pub_f[..], 2u64));
+    assert_true(!|package_requirements_and_owned|::fields_are_identical(@pub_f[..], 2u64, @sup_f[..], 2u64));
+    assert_true(|package_requirements_and_owned|::remap_self_field_id(1u64, 20u64, @pub_f[..], 2u64, @sup_f[..], 2u64) == 120u64);
+    assert_true(|package_requirements_and_owned|::remap_self_field_id(2u64, 20u64, @pub_f[..], 2u64, @sup_f[..], 2u64) == 20u64);
     // Mismatched table lengths must fail closed with 0u64.
-    assert_true(|pro|::remap_self_field_id(1u64, 20u64, @pub_f[..], 2u64, @sup_f[..], 1u64) == 0u64);
+    assert_true(|package_requirements_and_owned|::remap_self_field_id(1u64, 20u64, @pub_f[..], 2u64, @sup_f[..], 1u64) == 0u64);
 
     // Multiset match in reversed order after self-field remapping
-    mutable pub_c: [|pro|::FieldClause; 2];
-    pub_c[0u64] = |pro|::FieldClause { root: 1u64, field_id: 10u64, rhs_const: 5u64 };
-    pub_c[1u64] = |pro|::FieldClause { root: 1u64, field_id: 20u64, rhs_const: 9u64 };
-    mutable act_c: [|pro|::FieldClause; 2];
-    act_c[0u64] = |pro|::FieldClause { root: 1u64, field_id: 120u64, rhs_const: 9u64 };
-    act_c[1u64] = |pro|::FieldClause { root: 1u64, field_id: 110u64, rhs_const: 5u64 };
+    mutable pub_c: [|package_requirements_and_owned|::FieldClause; 2];
+    pub_c[0u64] = |package_requirements_and_owned|::FieldClause { root: 1u64, field_id: 10u64, rhs_const: 5u64 };
+    pub_c[1u64] = |package_requirements_and_owned|::FieldClause { root: 1u64, field_id: 20u64, rhs_const: 9u64 };
+    mutable act_c: [|package_requirements_and_owned|::FieldClause; 2];
+    act_c[0u64] = |package_requirements_and_owned|::FieldClause { root: 1u64, field_id: 120u64, rhs_const: 9u64 };
+    act_c[1u64] = |package_requirements_and_owned|::FieldClause { root: 1u64, field_id: 110u64, rhs_const: 5u64 };
 
     mutable used: [bool8; 2];
-    assert_true(|pro|::requirements_same_with_scratch(@pub_c[..], 2u64, @act_c[..], 2u64, @pub_f[..], 2u64, @sup_f[..], 2u64, @mutable used[..]));
-    act_c[1u64] = |pro|::FieldClause { root: 1u64, field_id: 110u64, rhs_const: 6u64 };
-    assert_true(!|pro|::requirements_same_with_scratch(@pub_c[..], 2u64, @act_c[..], 2u64, @pub_f[..], 2u64, @sup_f[..], 2u64, @mutable used[..]));
+    assert_true(|package_requirements_and_owned|::requirements_same_with_scratch(
+        @pub_c[..],
+        2u64,
+        @act_c[..],
+        2u64,
+        @pub_f[..],
+        2u64,
+        @sup_f[..],
+        2u64,
+        @mutable used[..]
+    ));
+    act_c[1u64] = |package_requirements_and_owned|::FieldClause { root: 1u64, field_id: 110u64, rhs_const: 6u64 };
+    assert_true(!|package_requirements_and_owned|::requirements_same_with_scratch(
+        @pub_c[..],
+        2u64,
+        @act_c[..],
+        2u64,
+        @pub_f[..],
+        2u64,
+        @sup_f[..],
+        2u64,
+        @mutable used[..]
+    ));
 }
 
 public machine test_owned_origin_chain_and_cycle()
@@ -149,15 +169,25 @@ public machine test_owned_origin_chain_and_cycle()
     crashes? Trap
 {
     // 1: Opening(77), 2: Move(1), 3: Move(2), 4: Move(4) (self-cycle)
-    mutable nodes: [|pro|::OwnedOriginNode; 4];
-    nodes[0u64] = |pro|::OwnedOriginNode { kind: 1u64, opening_or_prev_place: 77u64 };
-    nodes[1u64] = |pro|::OwnedOriginNode { kind: 2u64, opening_or_prev_place: 1u64 };
-    nodes[2u64] = |pro|::OwnedOriginNode { kind: 2u64, opening_or_prev_place: 2u64 };
-    nodes[3u64] = |pro|::OwnedOriginNode { kind: 2u64, opening_or_prev_place: 4u64 };
+    mutable nodes: [|package_requirements_and_owned|::OwnedOriginNode; 4];
+    nodes[0u64] = |package_requirements_and_owned|::OwnedOriginNode { kind: 1u64, opening_or_prev_place: 77u64 };
+    nodes[1u64] = |package_requirements_and_owned|::OwnedOriginNode { kind: 2u64, opening_or_prev_place: 1u64 };
+    nodes[2u64] = |package_requirements_and_owned|::OwnedOriginNode { kind: 2u64, opening_or_prev_place: 2u64 };
+    nodes[3u64] = |package_requirements_and_owned|::OwnedOriginNode { kind: 2u64, opening_or_prev_place: 4u64 };
 
     mutable seen: [bool8; 4];
-    let ok: |pro|::OwnedOriginResult = |pro|::follow_owned_origin_with_scratch(@nodes[..], 4u64, 3u64, @mutable seen[..]);
-    let cyc: |pro|::OwnedOriginResult = |pro|::follow_owned_origin_with_scratch(@nodes[..], 4u64, 4u64, @mutable seen[..]);
+    let ok: |package_requirements_and_owned|::OwnedOriginResult = |package_requirements_and_owned|::follow_owned_origin_with_scratch(
+        @nodes[..],
+        4u64,
+        3u64,
+        @mutable seen[..]
+    );
+    let cyc: |package_requirements_and_owned|::OwnedOriginResult = |package_requirements_and_owned|::follow_owned_origin_with_scratch(
+        @nodes[..],
+        4u64,
+        4u64,
+        @mutable seen[..]
+    );
     assert_true(ok.found && ok.opening_id == 77u64);
     assert_true(!cyc.found);
 
@@ -165,13 +195,13 @@ public machine test_owned_origin_chain_and_cycle()
     mutable interner: TestLenderInterner;
     intern_sequence(@mutable interner, 1u64, 12u64);
     assert_true(interner.using_open_slots && interner.len == 12u64);
-    let rehit_first: |pro|::LenderInternSliceOutcome = intern_for_test(
+    let rehit_first: |package_requirements_and_owned|::LenderInternSliceOutcome = intern_for_test(
         @mutable interner,
-        |pro|::LenderKey { machine_id: 1u64, field_id: 10u64, input_id: 1u64 }
+        |package_requirements_and_owned|::LenderKey { machine_id: 1u64, field_id: 10u64, input_id: 1u64 }
     );
-    let rehit_last: |pro|::LenderInternSliceOutcome = intern_for_test(
+    let rehit_last: |package_requirements_and_owned|::LenderInternSliceOutcome = intern_for_test(
         @mutable interner,
-        |pro|::LenderKey { machine_id: 12u64, field_id: 120u64, input_id: 0u64 }
+        |package_requirements_and_owned|::LenderKey { machine_id: 12u64, field_id: 120u64, input_id: 0u64 }
     );
     assert_true(rehit_first.ok && rehit_first.entry_index == 0u64);
     assert_true(rehit_last.ok && rehit_last.entry_index == 11u64);
@@ -180,29 +210,29 @@ public machine test_owned_origin_chain_and_cycle()
     // Corrupted open-addressed table with an out-of-range slot index fails closed without mutation.
     mutable bad_index_interner: TestLenderInterner = interner;
     bad_index_interner.slots[0u64] = 15u64;
-    let bad_index_res: |pro|::LenderInternSliceOutcome = intern_for_test(
+    let bad_index_result: |package_requirements_and_owned|::LenderInternSliceOutcome = intern_for_test(
         @mutable bad_index_interner,
-        |pro|::LenderKey { machine_id: 99u64, field_id: 990u64, input_id: 1u64 }
+        |package_requirements_and_owned|::LenderKey { machine_id: 99u64, field_id: 990u64, input_id: 1u64 }
     );
-    assert_true(!bad_index_res.ok && bad_index_interner.len == 12u64);
+    assert_true(!bad_index_result.ok && bad_index_interner.len == 12u64);
 
     // Corrupted open-addressed table with zero empty slots fails closed without mutating entries/len.
     mutable full_slots_interner: TestLenderInterner;
-    full_slots_interner.entries[0u64] = |pro|::LenderKey { machine_id: 1u64, field_id: 10u64, input_id: 1u64 };
+    full_slots_interner.entries[0u64] = |package_requirements_and_owned|::LenderKey { machine_id: 1u64, field_id: 10u64, input_id: 1u64 };
     full_slots_interner.len = 1u64;
     full_slots_interner.using_open_slots = true;
     // Default-initialized slots are all 0u64 (valid index < 1u64, no empty slot).
-    let full_res: |pro|::LenderInternSliceOutcome = intern_for_test(
+    let full_result: |package_requirements_and_owned|::LenderInternSliceOutcome = intern_for_test(
         @mutable full_slots_interner,
-        |pro|::LenderKey { machine_id: 2u64, field_id: 20u64, input_id: 2u64 }
+        |package_requirements_and_owned|::LenderKey { machine_id: 2u64, field_id: 20u64, input_id: 2u64 }
     );
-    assert_true(!full_res.ok && full_slots_interner.len == 1u64 && full_slots_interner.entries[1u64].machine_id == 0u64);
+    assert_true(!full_result.ok && full_slots_interner.len == 1u64 && full_slots_interner.entries[1u64].machine_id == 0u64);
 
     machine intern_for_test(
         interner: @mutable TestLenderInterner,
-        key: |pro|::LenderKey
-    ) -> |pro|::LenderInternSliceOutcome {
-        let outcome: |pro|::LenderInternSliceOutcome = |pro|::lender_interner_intern_slices(
+        key: |package_requirements_and_owned|::LenderKey
+    ) -> |package_requirements_and_owned|::LenderInternSliceOutcome {
+        let outcome: |package_requirements_and_owned|::LenderInternSliceOutcome = |package_requirements_and_owned|::lender_interner_intern_slices(
             @mutable interner.entries[..],
             interner.len,
             interner.using_open_slots,
@@ -226,13 +256,13 @@ public machine test_owned_origin_chain_and_cycle()
         match step <= limit {
             false -> {},
             true -> {
-                let key: |pro|::LenderKey = |pro|::LenderKey {
+                let key: |package_requirements_and_owned|::LenderKey = |package_requirements_and_owned|::LenderKey {
                     machine_id: step,
                     field_id: step * 10u64,
                     input_id: step & 3u64
                 };
-                let first: |pro|::LenderInternSliceOutcome = intern_for_test(interner, key);
-                let second: |pro|::LenderInternSliceOutcome = intern_for_test(interner, key);
+                let first: |package_requirements_and_owned|::LenderInternSliceOutcome = intern_for_test(interner, key);
+                let second: |package_requirements_and_owned|::LenderInternSliceOutcome = intern_for_test(interner, key);
                 assert_true(first.ok && second.ok && first.entry_index == second.entry_index);
                 assert_true(first.entry_index == step - 1u64);
                 intern_sequence(interner, step + 1u64, limit)
@@ -245,7 +275,7 @@ public machine test_wired_all_supply_packages_and_issuance_entrypoints()
     satisfies SupplyPackagesAndIssuanceTests::run
     crashes? Trap
 {
-    let empty_routes: [|dic|::IssuerRouteCheck; 0] = [];
+    let empty_routes: [|domain_issuance_and_conservation|::IssuerRouteCheck; 0] = [];
     assert_true(|entrypoints|::supply_packages_excludes_machine(true, @empty_routes[..], 0u64));
     assert_true(!|entrypoints|::supply_packages_excludes_machine(false, @empty_routes[..], 0u64));
 
@@ -262,8 +292,8 @@ public machine test_unbounded_requirements_owned_and_lender_interner_past_16()
     // 1. requirements_same_with_scratch past 16 clauses (24 clauses in reversed order + remapped self fields).
     mutable pub_f: [u64; 24];
     mutable sup_f: [u64; 24];
-    mutable pub_c: [|pro|::FieldClause; 24];
-    mutable act_c: [|pro|::FieldClause; 24];
+    mutable pub_c: [|package_requirements_and_owned|::FieldClause; 24];
+    mutable act_c: [|package_requirements_and_owned|::FieldClause; 24];
     mutable used_scratch: [bool8; 24];
     mutable tiny_used: [bool8; 10];
     fill_clauses_24(@mutable pub_f[..], @mutable sup_f[..], @mutable pub_c[..], @mutable act_c[..], 0u64);
@@ -306,13 +336,13 @@ public machine test_unbounded_requirements_owned_and_lender_interner_past_16()
     ));
 
     // 2. follow_owned_origin_with_scratch past 16 places (40-node move chain + cycle + undersized scratch).
-    mutable nodes: [|pro|::OwnedOriginNode; 40];
+    mutable nodes: [|package_requirements_and_owned|::OwnedOriginNode; 40];
     mutable seen_scratch: [bool8; 40];
     mutable tiny_seen: [bool8; 16];
-    nodes[0u64] = |pro|::OwnedOriginNode { kind: 1u64, opening_or_prev_place: 4242u64 };
+    nodes[0u64] = |package_requirements_and_owned|::OwnedOriginNode { kind: 1u64, opening_or_prev_place: 4242u64 };
     fill_origin_chain(@mutable nodes[..], 1u64, 40u64);
 
-    let chain_ok: |pro|::OwnedOriginResult = |entrypoints|::supply_packages_follow_owned_origin_with_scratch(
+    let chain_ok: |package_requirements_and_owned|::OwnedOriginResult = |entrypoints|::supply_packages_follow_owned_origin_with_scratch(
         @nodes[..],
         40u64,
         40u64,
@@ -320,7 +350,7 @@ public machine test_unbounded_requirements_owned_and_lender_interner_past_16()
     );
     assert_true(chain_ok.found && chain_ok.opening_id == 4242u64);
     // Negative twin: undersized seen scratch fails closed.
-    let chain_short: |pro|::OwnedOriginResult = |entrypoints|::supply_packages_follow_owned_origin_with_scratch(
+    let chain_short: |package_requirements_and_owned|::OwnedOriginResult = |entrypoints|::supply_packages_follow_owned_origin_with_scratch(
         @nodes[..],
         40u64,
         40u64,
@@ -328,8 +358,8 @@ public machine test_unbounded_requirements_owned_and_lender_interner_past_16()
     );
     assert_true(!chain_short.found);
     // Negative twin: cycle across 40 places (place 1 -> place 40) terminates and fails closed.
-    nodes[0u64] = |pro|::OwnedOriginNode { kind: 2u64, opening_or_prev_place: 40u64 };
-    let chain_cyc: |pro|::OwnedOriginResult = |entrypoints|::supply_packages_follow_owned_origin_with_scratch(
+    nodes[0u64] = |package_requirements_and_owned|::OwnedOriginNode { kind: 2u64, opening_or_prev_place: 40u64 };
+    let chain_cyc: |package_requirements_and_owned|::OwnedOriginResult = |entrypoints|::supply_packages_follow_owned_origin_with_scratch(
         @nodes[..],
         40u64,
         40u64,
@@ -338,58 +368,72 @@ public machine test_unbounded_requirements_owned_and_lender_interner_past_16()
     assert_true(!chain_cyc.found);
 
     // 3. lender_interner_intern_slices past 16 entries (40 unique keys in 80-slot table).
-    mutable entries: [|pro|::LenderKey; 40];
+    mutable entries: [|package_requirements_and_owned|::LenderKey; 40];
     mutable slots: [u64; 80];
-    let state: |pro|::LenderInternSliceOutcome = intern_slice_sequence(@mutable entries[..], @mutable slots[..], 0u64, false, 1u64, 40u64);
+    let state: |package_requirements_and_owned|::LenderInternSliceOutcome = intern_slice_sequence(
+        @mutable entries[..],
+        @mutable slots[..],
+        0u64,
+        false,
+        1u64,
+        40u64
+    );
     assert_true(state.ok && state.next_len == 40u64 && state.next_using_open_slots);
 
     // Re-lookup first and 40th keys returns stable indices without growing len.
-    let rehit_1: |pro|::LenderInternSliceOutcome = |entrypoints|::supply_packages_lender_interner_intern_slices(
+    let rehit_1: |package_requirements_and_owned|::LenderInternSliceOutcome = |entrypoints|::supply_packages_lender_interner_intern_slices(
         @mutable entries[..],
         40u64,
         true,
         @mutable slots[..],
-        |pro|::LenderKey { machine_id: 1u64, field_id: 10u64, input_id: 1u64 }
+        |package_requirements_and_owned|::LenderKey { machine_id: 1u64, field_id: 10u64, input_id: 1u64 }
     );
-    let rehit_40: |pro|::LenderInternSliceOutcome = |entrypoints|::supply_packages_lender_interner_intern_slices(
+    let rehit_40: |package_requirements_and_owned|::LenderInternSliceOutcome = |entrypoints|::supply_packages_lender_interner_intern_slices(
         @mutable entries[..],
         40u64,
         true,
         @mutable slots[..],
-        |pro|::LenderKey { machine_id: 40u64, field_id: 400u64, input_id: 0u64 }
+        |package_requirements_and_owned|::LenderKey { machine_id: 40u64, field_id: 400u64, input_id: 0u64 }
     );
     assert_true(rehit_1.ok && rehit_1.entry_index == 0u64 && rehit_1.next_len == 40u64);
     assert_true(rehit_40.ok && rehit_40.entry_index == 39u64 && rehit_40.next_len == 40u64);
 
     // Negative twin: full entries slice fails closed on new key without mutating len.
-    let overflow: |pro|::LenderInternSliceOutcome = |entrypoints|::supply_packages_lender_interner_intern_slices(
+    let overflow: |package_requirements_and_owned|::LenderInternSliceOutcome = |entrypoints|::supply_packages_lender_interner_intern_slices(
         @mutable entries[..],
         40u64,
         true,
         @mutable slots[..],
-        |pro|::LenderKey { machine_id: 41u64, field_id: 410u64, input_id: 1u64 }
+        |package_requirements_and_owned|::LenderKey { machine_id: 41u64, field_id: 410u64, input_id: 1u64 }
     );
     assert_true(!overflow.ok && overflow.next_len == 40u64 && overflow.next_using_open_slots);
 
     // Negative twin: promotion with undersized slots slice (< 9) fails closed before mutating entries/len.
-    mutable promo_entries: [|pro|::LenderKey; 12];
+    mutable promo_entries: [|package_requirements_and_owned|::LenderKey; 12];
     mutable tiny_slots: [u64; 4];
-    let pre_promo: |pro|::LenderInternSliceOutcome = intern_slice_sequence(@mutable promo_entries[..], @mutable tiny_slots[..], 0u64, false, 1u64, 8u64);
+    let pre_promo: |package_requirements_and_owned|::LenderInternSliceOutcome = intern_slice_sequence(
+        @mutable promo_entries[..],
+        @mutable tiny_slots[..],
+        0u64,
+        false,
+        1u64,
+        8u64
+    );
     assert_true(pre_promo.ok && pre_promo.next_len == 8u64 && !pre_promo.next_using_open_slots);
-    let bad_promo: |pro|::LenderInternSliceOutcome = |entrypoints|::supply_packages_lender_interner_intern_slices(
+    let bad_promo: |package_requirements_and_owned|::LenderInternSliceOutcome = |entrypoints|::supply_packages_lender_interner_intern_slices(
         @mutable promo_entries[..],
         8u64,
         false,
         @mutable tiny_slots[..],
-        |pro|::LenderKey { machine_id: 9u64, field_id: 90u64, input_id: 1u64 }
+        |package_requirements_and_owned|::LenderKey { machine_id: 9u64, field_id: 90u64, input_id: 1u64 }
     );
     assert_true(!bad_promo.ok && bad_promo.next_len == 8u64 && !bad_promo.next_using_open_slots);
 
     machine fill_clauses_24(
         pub_f: @mutable [u64],
         sup_f: @mutable [u64],
-        pub_c: @mutable [|pro|::FieldClause],
-        act_c: @mutable [|pro|::FieldClause],
+        pub_c: @mutable [|package_requirements_and_owned|::FieldClause],
+        act_c: @mutable [|package_requirements_and_owned|::FieldClause],
         index: u64
     )
         requires pub_f.length == 24u64 && sup_f.length == 24u64
@@ -402,13 +446,13 @@ public machine test_unbounded_requirements_owned_and_lender_interner_past_16()
             true -> {
                 pub_f[index] = 100u64 + index;
                 sup_f[index] = 500u64 + index;
-                pub_c[index] = |pro|::FieldClause {
+                pub_c[index] = |package_requirements_and_owned|::FieldClause {
                     root: 1u64,
                     field_id: 100u64 + index,
                     rhs_const: 1000u64 + index
                 };
                 let rev: u64 = 23u64 - index;
-                act_c[rev] = |pro|::FieldClause {
+                act_c[rev] = |package_requirements_and_owned|::FieldClause {
                     root: 1u64,
                     field_id: 500u64 + index,
                     rhs_const: 1000u64 + index
@@ -419,7 +463,7 @@ public machine test_unbounded_requirements_owned_and_lender_interner_past_16()
     }
 
     machine fill_origin_chain(
-        nodes: @mutable [|pro|::OwnedOriginNode],
+        nodes: @mutable [|package_requirements_and_owned|::OwnedOriginNode],
         index: u64,
         total: u64
     )
@@ -429,38 +473,39 @@ public machine test_unbounded_requirements_owned_and_lender_interner_past_16()
         match index < total {
             false -> {},
             true -> {
-                nodes[index] = |pro|::OwnedOriginNode { kind: 2u64, opening_or_prev_place: index };
+                nodes[index] = |package_requirements_and_owned|::OwnedOriginNode { kind: 2u64, opening_or_prev_place: index };
                 fill_origin_chain(nodes, index + 1u64, total)
             }
         };
     }
 
     machine intern_slice_sequence(
-        entries: @mutable [|pro|::LenderKey],
+        entries: @mutable [|package_requirements_and_owned|::LenderKey],
         slots: @mutable [u64],
         length: u64,
         using_open: bool8,
         step: u64,
         limit: u64
-    ) -> |pro|::LenderInternSliceOutcome
+    ) -> |package_requirements_and_owned|::LenderInternSliceOutcome
         requires step >= 1u64 && step <= limit + 1u64 && limit <= 40u64
         terminates by limit + 1u64 - step
         crashes? Trap
     {
-        let outcome: |pro|::LenderInternSliceOutcome = match step <= limit {
-            false -> |pro|::LenderInternSliceOutcome {
+        let outcome: |package_requirements_and_owned|::LenderInternSliceOutcome = match step <= limit {
+            false ->
+                |package_requirements_and_owned|::LenderInternSliceOutcome {
                     ok: true,
                     entry_index: 0u64,
                     next_len: length,
                     next_using_open_slots: using_open
                 },
             true -> {
-                let key: |pro|::LenderKey = |pro|::LenderKey {
+                let key: |package_requirements_and_owned|::LenderKey = |package_requirements_and_owned|::LenderKey {
                     machine_id: step,
                     field_id: step * 10u64,
                     input_id: step & 3u64
                 };
-                let first: |pro|::LenderInternSliceOutcome = |entrypoints|::supply_packages_lender_interner_intern_slices(
+                let first: |package_requirements_and_owned|::LenderInternSliceOutcome = |entrypoints|::supply_packages_lender_interner_intern_slices(
                     entries,
                     length,
                     using_open,
@@ -468,7 +513,7 @@ public machine test_unbounded_requirements_owned_and_lender_interner_past_16()
                     key
                 );
                 assert_true(first.ok && first.entry_index == step - 1u64 && first.next_len == step);
-                let second: |pro|::LenderInternSliceOutcome = |entrypoints|::supply_packages_lender_interner_intern_slices(
+                let second: |package_requirements_and_owned|::LenderInternSliceOutcome = |entrypoints|::supply_packages_lender_interner_intern_slices(
                     entries,
                     first.next_len,
                     first.next_using_open_slots,

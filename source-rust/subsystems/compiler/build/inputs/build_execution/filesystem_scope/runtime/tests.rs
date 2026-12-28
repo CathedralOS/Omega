@@ -195,32 +195,44 @@ fn installed_file_handles_keep_their_backing_and_independent_offsets() {
         (b"/package/asset", b"hello"),
         (b"/live/asset", b"world"),
     ] {
-        let a = runtime.open_file(path).unwrap().unwrap();
-        let b = runtime.open_file(path).unwrap().unwrap();
+        let first_handle = runtime.open_file(path).unwrap().unwrap();
+        let second_handle = runtime.open_file(path).unwrap().unwrap();
         if path == b"/live/asset" {
             std::fs::rename(live.join("asset"), live.join("original")).unwrap();
             std::fs::write(live.join("asset"), b"other").unwrap();
         }
         let mut bytes = [0xff; 6];
-        assert_eq!(runtime.read_handle(a, &mut bytes, 2).unwrap(), Ok(2));
+        assert_eq!(
+            runtime.read_handle(first_handle, &mut bytes, 2).unwrap(),
+            Ok(2)
+        );
         assert_eq!(&bytes[..2], &expected[..2]);
-        assert_eq!(runtime.read_handle(b, &mut bytes, 6).unwrap(), Ok(5));
+        assert_eq!(
+            runtime.read_handle(second_handle, &mut bytes, 6).unwrap(),
+            Ok(5)
+        );
         assert_eq!(&bytes[..5], expected);
-        assert_eq!(runtime.read_handle(a, &mut bytes, 6).unwrap(), Ok(3));
+        assert_eq!(
+            runtime.read_handle(first_handle, &mut bytes, 6).unwrap(),
+            Ok(3)
+        );
         assert_eq!(&bytes[..3], &expected[2..]);
         let after = bytes;
-        assert_eq!(runtime.read_handle(a, &mut bytes, 6).unwrap(), Ok(0));
+        assert_eq!(
+            runtime.read_handle(first_handle, &mut bytes, 6).unwrap(),
+            Ok(0)
+        );
         assert_eq!(bytes, after);
-        assert_eq!(runtime.close_handle(a).unwrap(), Ok(()));
+        assert_eq!(runtime.close_handle(first_handle).unwrap(), Ok(()));
         assert_eq!(
-            runtime.read_handle(a, &mut bytes, 1).unwrap(),
+            runtime.read_handle(first_handle, &mut bytes, 1).unwrap(),
             Err(BuildFileError::BadDescriptor)
         );
         assert_eq!(
-            runtime.close_handle(a).unwrap(),
+            runtime.close_handle(first_handle).unwrap(),
             Err(BuildFileError::BadDescriptor)
         );
-        assert_eq!(runtime.close_handle(b).unwrap(), Ok(()));
+        assert_eq!(runtime.close_handle(second_handle).unwrap(), Ok(()));
     }
     assert_eq!(
         runtime.close_handle(u64::MAX).unwrap(),
@@ -388,7 +400,11 @@ fn snapshot_open_records_why_a_path_cannot_be_read() {
         );
     }
     let effects = runtime.finish().unwrap();
-    let errors: Vec<_> = effects.attempts.iter().map(|op| op.post_error).collect();
+    let errors: Vec<_> = effects
+        .attempts
+        .iter()
+        .map(|attempt| attempt.post_error)
+        .collect();
     // A final or intermediate symlink, an intermediate file, and a missing entry.
     assert_eq!(errors, [40, 40, 20, 2]);
 }

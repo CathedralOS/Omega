@@ -252,14 +252,14 @@ pub(super) fn collect_victim_uses<'source>(
         return Err(RuntimeSpillError::UnsupportedValue);
     };
     let packed = width.is_packed();
-    let definition_inst = definition.and_then(|def_id| {
+    let definition_instruction = definition.and_then(|def_id| {
         function
             .blocks
             .instruction_index_in_block(block_index, def_id)
             .and_then(|inst_index| function.blocks[block_index].instructions.get(inst_index))
     });
-    let definition_kind = definition_inst.map(|inst| inst.kind);
-    let scalar_float_scratch_def = definition_inst
+    let definition_kind = definition_instruction.map(|inst| inst.kind);
+    let scalar_float_scratch_def = definition_instruction
         .is_some_and(|inst| super::super::is_scalar_float_scratch_def(function, inst));
     let integer_word_scratch = !packed && victim.scalar_type.as_integer().is_some();
     let scalar_float_word_scratch = !packed
@@ -911,7 +911,7 @@ pub(super) fn collect_victim_uses<'source>(
             let Some(last_instruction) = pred_instructions.last() else {
                 return Err(RuntimeSpillError::UnsupportedUse);
             };
-            let arg_redefined_after = pred_instructions[earliest_after..].iter().any(|inst| {
+            let argument_redefined_after = pred_instructions[earliest_after..].iter().any(|inst| {
                 inst.operands.iter().any(|operand| {
                     operand.virtual_register == parameter_definition.register
                         && operand.access != RegisterOperandAccess::Use
@@ -921,7 +921,7 @@ pub(super) fn collect_victim_uses<'source>(
                 edge.block_index == pred_block
                     && edge.removed_instructions.contains(&last_instruction.id)
             });
-            if arg_redefined_after || last_removed_by_self_pass {
+            if argument_redefined_after || last_removed_by_self_pass {
                 return Err(RuntimeSpillError::UnsupportedUse);
             }
             parameter_definition.position = StoragePosition::AfterInstruction(last_instruction.id);
@@ -1040,16 +1040,16 @@ fn parameter_definitions(
                     {
                         return Err(RuntimeSpillError::UnsupportedValue);
                     }
-                    let (arg_owner, arg_def) = physical_definition(function, argument)?;
-                    if arg_owner != block_index
-                        || !arg_def.operands.iter().any(|operand| {
+                    let (argument_owner, argument_def) = physical_definition(function, argument)?;
+                    if argument_owner != block_index
+                        || !argument_def.operands.iter().any(|operand| {
                             operand.virtual_register == argument
                                 && operand.access == RegisterOperandAccess::Def
                         })
                     {
                         return Err(RuntimeSpillError::UnsupportedUse);
                     }
-                    let definition_instruction = arg_def.id;
+                    let definition_instruction = argument_def.id;
                     let edge = successor
                         .psi_edge
                         .ok_or(RuntimeSpillError::UnsupportedControlFlow)?;
@@ -1347,47 +1347,47 @@ fn pure_self_copy_chain(
     let (terminal, successors) = control(&block.terminator);
     let mut removed = Vec::with_capacity(2);
     let mut current = argument;
-    let mut consumer_inst: Option<SelectedInstructionId> = None;
+    let mut consumer_instruction: Option<SelectedInstructionId> = None;
     let mut consumer_pos: Option<usize> = None;
 
     for _step in 0..2 {
-        let (owner, def_inst) = physical_definition(function, current).ok()?;
+        let (owner, def_instruction) = physical_definition(function, current).ok()?;
         if owner != block_index {
             return None;
         }
         let def_pos = function
             .blocks
-            .instruction_index_in_block(block_index, def_inst.id)?;
+            .instruction_index_in_block(block_index, def_instruction.id)?;
         if let Some(c_pos) = consumer_pos
             && def_pos >= c_pos
         {
             return None;
         }
         if !matches!(
-            def_inst.kind,
+            def_instruction.kind,
             SelectedInstructionKind::CopyI64
                 | SelectedInstructionKind::CopyFloat64
                 | SelectedInstructionKind::PackedCopy128Reg
                 | SelectedInstructionKind::PackedCopy256Reg
                 | SelectedInstructionKind::PackedCopy512Reg
-        ) || !def_inst.implicit_uses.is_empty()
-            || !def_inst.implicit_defs.is_empty()
-            || !def_inst.clobbers.is_empty()
-            || !def_inst.provenance.work.is_empty()
-            || def_inst.provenance.has_any_obligations()
-            || !def_inst.provenance.edges.is_empty()
+        ) || !def_instruction.implicit_uses.is_empty()
+            || !def_instruction.implicit_defs.is_empty()
+            || !def_instruction.clobbers.is_empty()
+            || !def_instruction.provenance.work.is_empty()
+            || def_instruction.provenance.has_any_obligations()
+            || !def_instruction.provenance.edges.is_empty()
             || function
                 .memory_accesses
                 .iter()
-                .any(|access| access.instruction == def_inst.id)
+                .any(|access| access.instruction == def_instruction.id)
             || function
                 .calls
                 .iter()
-                .any(|call| call.instruction == def_inst.id)
+                .any(|call| call.instruction == def_instruction.id)
         {
             return None;
         }
-        let [src_op, dst_op] = def_inst.operands.as_slice() else {
+        let [src_op, dst_op] = def_instruction.operands.as_slice() else {
             return None;
         };
         if src_op.access != RegisterOperandAccess::Use
@@ -1417,11 +1417,12 @@ fn pure_self_copy_chain(
         // In `block_index`, `current` may only appear in `def_inst` and its sole
         // expected consumer (`consumer_inst` on step 1, or the single `victim_id`
         // edge binding on step 0).
-        for inst in &block.instructions {
-            if inst.id == def_inst.id || Some(inst.id) == consumer_inst {
+        for instruction in &block.instructions {
+            if instruction.id == def_instruction.id || Some(instruction.id) == consumer_instruction
+            {
                 continue;
             }
-            if inst
+            if instruction
                 .operands
                 .iter()
                 .any(|operand| operand.virtual_register == current)
@@ -1443,7 +1444,8 @@ fn pure_self_copy_chain(
                     parameter,
                 } = binding.transport
                     && (arg == current || parameter == current)
-                    && (consumer_inst.is_some() || !(arg == current && parameter == victim_id))
+                    && (consumer_instruction.is_some()
+                        || !(arg == current && parameter == victim_id))
                 {
                     return None;
                 }
@@ -1498,7 +1500,7 @@ fn pure_self_copy_chain(
         // Ensure no other surviving virtual register anchors its origin to `def_inst`.
         let has_other_live_origin = function.virtual_registers.iter().any(|reg| {
             reg.id != current
-                && reg.origin.origin_instruction() == Some(def_inst.id)
+                && reg.origin.origin_instruction() == Some(def_instruction.id)
                 && ((0..function.blocks.len())
                     .any(|block_idx| function.blocks.block_references_register(block_idx, reg.id))
                     || function.virtual_registers.iter().any(|spill_reg| {
@@ -1517,20 +1519,21 @@ fn pure_self_copy_chain(
         if has_other_live_origin {
             return None;
         }
-        removed.push(def_inst.id);
+        removed.push(def_instruction.id);
         if src_op.virtual_register == victim_id {
-            let victim_redefined_after = block.instructions[def_pos + 1..].iter().any(|inst| {
-                inst.operands.iter().any(|operand| {
-                    operand.virtual_register == victim_id
-                        && operand.access != RegisterOperandAccess::Use
-                })
-            });
+            let victim_redefined_after =
+                block.instructions[def_pos + 1..].iter().any(|instruction| {
+                    instruction.operands.iter().any(|operand| {
+                        operand.virtual_register == victim_id
+                            && operand.access != RegisterOperandAccess::Use
+                    })
+                });
             if victim_redefined_after {
                 return None;
             }
             return Some(removed);
         }
-        consumer_inst = Some(def_inst.id);
+        consumer_instruction = Some(def_instruction.id);
         consumer_pos = Some(def_pos);
         current = src_op.virtual_register;
     }
@@ -1734,22 +1737,22 @@ fn unwrap_local_spill_reload(
                 else {
                     return register;
                 };
-                let addr = &instructions[addr_pos];
+                let address = &instructions[addr_pos];
                 let SelectedInstructionKind::FrameAddress {
                     slot: FrameStorageSlotId::Local(spill_slot @ LocalStorageSlotId::Spill { .. }),
                     byte_offset: 0,
-                } = addr.kind
+                } = address.kind
                 else {
                     return register;
                 };
-                let [addr_res] = addr.operands.as_slice() else {
+                let [addr_res] = address.operands.as_slice() else {
                     return register;
                 };
-                if !addr.provenance.edges.is_empty()
-                    || addr.constraint != frame_address.key
-                    || addr.implicit_uses != frame_address.implicit_uses
-                    || addr.implicit_defs != frame_address.implicit_defs
-                    || addr.clobbers != frame_address.clobbers
+                if !address.provenance.edges.is_empty()
+                    || address.constraint != frame_address.key
+                    || address.implicit_uses != frame_address.implicit_uses
+                    || address.implicit_defs != frame_address.implicit_defs
+                    || address.clobbers != frame_address.clobbers
                     || !frame_address.implicit_defs.is_empty()
                     || addr_res.operand != 0
                     || addr_res.access != RegisterOperandAccess::Def
@@ -2157,11 +2160,15 @@ mod tests {
 
         // Case 1: `v_next` (r2) is defined at inst 10 before `v_param` (r1) is read at inst 11.
         // The back-edge store for `v_param <- v_next` must be deferred to after inst 11.
-        let func_later_use = make_fn(vec![mk_binding(v_next, v_param, 2, 1)]);
-        let dom = BlockDominance::of_function(0, &func_later_use).unwrap();
-        let scanned =
-            collect_victim_uses(&func_later_use, VirtualRegisterId(1), &environment, &dom)
-                .expect("should defer back-edge parameter store past later same-block victim use");
+        let function_later_use = make_fn(vec![mk_binding(v_next, v_param, 2, 1)]);
+        let dom = BlockDominance::of_function(0, &function_later_use).unwrap();
+        let scanned = collect_victim_uses(
+            &function_later_use,
+            VirtualRegisterId(1),
+            &environment,
+            &dom,
+        )
+        .expect("should defer back-edge parameter store past later same-block victim use");
         let back_edge_def = scanned
             .definitions
             .iter()
@@ -2174,13 +2181,13 @@ mod tests {
 
         // Case 2: Parallel phi binding `v_prev <- v_param` reloads `v_param` at end-of-block.
         // Storing `v_next` into `v_param`'s slot before end-of-block would clobber it; must reject.
-        let func_parallel_phi = make_fn(vec![
+        let function_parallel_phi = make_fn(vec![
             mk_binding(v_next, v_param, 2, 1),
             mk_binding(v_param, v_prev, 1, 4),
         ]);
-        let dom2 = BlockDominance::of_function(0, &func_parallel_phi).unwrap();
+        let dom2 = BlockDominance::of_function(0, &function_parallel_phi).unwrap();
         let error = collect_victim_uses(
-            &func_parallel_phi,
+            &function_parallel_phi,
             VirtualRegisterId(1),
             &environment,
             &dom2,
@@ -2190,7 +2197,7 @@ mod tests {
         assert_eq!(error, RuntimeSpillError::UnsupportedUse);
 
         // Case 3: `pure_self_copy_chain` must reject when `victim_id` is redefined after the copy.
-        let func_self_copy_redef = SelectedFunction {
+        let function_self_copy_redef = SelectedFunction {
             contracts: Arc::new(SelectedFunctionContracts {
                 machine: MachineId::new(1).unwrap(),
                 attachment: None,
@@ -2253,7 +2260,7 @@ mod tests {
         };
         assert!(
             pure_self_copy_chain(
-                &func_self_copy_redef,
+                &function_self_copy_redef,
                 0,
                 VirtualRegisterId(2),
                 VirtualRegisterId(1),

@@ -137,8 +137,8 @@ machine wrap_sub_u64(
 machine wrap_mul2_u64(
     left: u64
 ) -> u64 {
-    let lo: u64 = left & 9223372036854775807u64;
-    lo + lo
+    let low_63_bits: u64 = left & 9223372036854775807u64;
+    low_63_bits + low_63_bits
 }
 
 // Granlund-Montgomery unsigned 64-bit reciprocal-multiply magic numbers for
@@ -240,7 +240,7 @@ public machine combine_half_open_unsigned_range(
     let outcome: RangeFoldResult = match has_pair {
         false -> RangeFoldResult { valid: false, lo: 0u64, width: 0u64 },
         true -> {
-            let lo: u64 = match b1_kind == 1u8 {
+            let lower_bound: u64 = match b1_kind == 1u8 {
                 true -> b1_val,
                 false -> b2_val
             };
@@ -248,12 +248,12 @@ public machine combine_half_open_unsigned_range(
                 true -> b2_val,
                 false -> b1_val
             };
-            match lo >= 1u64 && lo <= 4095u64 && hi_excl > lo {
+            match lower_bound >= 1u64 && lower_bound <= 4095u64 && hi_excl > lower_bound {
                 false -> RangeFoldResult { valid: false, lo: 0u64, width: 0u64 },
                 true -> {
-                    let width: u64 = hi_excl - lo;
+                    let width: u64 = hi_excl - lower_bound;
                     match width >= 1u64 && width <= 4095u64 {
-                        true -> RangeFoldResult { valid: true, lo: lo, width: width },
+                        true -> RangeFoldResult { valid: true, lo: lower_bound, width: width },
                         false -> RangeFoldResult { valid: false, lo: 0u64, width: 0u64 }
                     }
                 }
@@ -315,8 +315,8 @@ machine empty_div_rem_step(
 }
 
 machine empty_div_rem_plan(
-    next_inst: u32,
-    next_vreg: u32
+    next_instruction: u32,
+    next_virtual_register: u32
 ) -> DivRemPlan
     reaches none
 {
@@ -334,8 +334,8 @@ machine empty_div_rem_plan(
             third_value,
             third_value
         ],
-        next_inst: next_inst,
-        next_vreg: next_vreg
+        next_inst: next_instruction,
+        next_vreg: next_virtual_register
     }
 }
 
@@ -391,12 +391,12 @@ public machine plan_unsigned_div_rem_by_const(
                     // 1. Materialize magic multiplier constant.
                     let mat_id: u32 = ni;
                     ni = bump_u32_bounded(ni);
-                    let magic_vreg: u32 = nv;
+                    let magic_virtual_register: u32 = nv;
                     nv = bump_u32_bounded(nv);
                     plan.steps[0u64] = DivRemStep {
                         kind: STEP_MATERIALIZE_I64,
                         inst_id: mat_id,
-                        op0: magic_vreg,
+                        op0: magic_virtual_register,
                         op1: 0u32,
                         op2: 0u32,
                         op3: 0u32,
@@ -416,7 +416,7 @@ public machine plan_unsigned_div_rem_by_const(
                             id
                         }
                     };
-                    let hi_vreg: u32 = match hi_is_final {
+                    let hi_virtual_register: u32 = match hi_is_final {
                         true -> dst_vreg,
                         false -> {
                             let value: u32 = nv;
@@ -426,15 +426,15 @@ public machine plan_unsigned_div_rem_by_const(
                     };
                     match mulhi_operand_count == 4u8 {
                         true -> {
-                            let low_vreg: u32 = nv;
+                            let low_virtual_register: u32 = nv;
                             nv = bump_u32_bounded(nv);
                             plan.steps[1u64] = DivRemStep {
                                 kind: STEP_MULTIPLY_HIGH_U64_4OP,
                                 inst_id: hi_id,
                                 op0: lhs_vreg,
-                                op1: magic_vreg,
-                                op2: low_vreg,
-                                op3: hi_vreg,
+                                op1: magic_virtual_register,
+                                op2: low_virtual_register,
+                                op3: hi_virtual_register,
                                 imm: 0u64,
                                 is_final: hi_is_final
                             };
@@ -444,8 +444,8 @@ public machine plan_unsigned_div_rem_by_const(
                                 kind: STEP_MULTIPLY_HIGH_U64_3OP,
                                 inst_id: hi_id,
                                 op0: lhs_vreg,
-                                op1: magic_vreg,
-                                op2: hi_vreg,
+                                op1: magic_virtual_register,
+                                op2: hi_virtual_register,
                                 op3: 0u32,
                                 imm: 0u64,
                                 is_final: hi_is_final
@@ -455,7 +455,7 @@ public machine plan_unsigned_div_rem_by_const(
                     count = 2u64;
 
                     // 3. Finish quotient q.
-                    mutable q_vreg: u32 = hi_vreg;
+                    mutable q_vreg: u32 = hi_virtual_register;
                     match !magic.add_indicator {
                         true ->
                             match magic.shift == 0u8 {
@@ -481,7 +481,7 @@ public machine plan_unsigned_div_rem_by_const(
                                     plan.steps[2u64] = DivRemStep {
                                         kind: STEP_SHIFT_RIGHT_U64_IMM,
                                         inst_id: sh_id,
-                                        op0: hi_vreg,
+                                        op0: hi_virtual_register,
                                         op1: quotient,
                                         op2: 0u32,
                                         op3: 0u32,
@@ -502,7 +502,7 @@ public machine plan_unsigned_div_rem_by_const(
                                 kind: STEP_WRAPPING_SUB_I64,
                                 inst_id: sub1_id,
                                 op0: lhs_vreg,
-                                op1: hi_vreg,
+                                op1: hi_virtual_register,
                                 op2: t1,
                                 op3: 0u32,
                                 imm: 0u64,
@@ -545,7 +545,7 @@ public machine plan_unsigned_div_rem_by_const(
                                 kind: STEP_WRAPPING_ADD_I64,
                                 inst_id: add1_id,
                                 op0: t2,
-                                op1: hi_vreg,
+                                op1: hi_virtual_register,
                                 op2: t3,
                                 op3: 0u32,
                                 imm: 0u64,
@@ -597,14 +597,14 @@ public machine plan_unsigned_div_rem_by_const(
                         true -> {
                             let prod_id: u32 = ni;
                             ni = bump_u32_bounded(ni);
-                            let prod_vreg: u32 = nv;
+                            let prod_virtual_register: u32 = nv;
                             nv = bump_u32_bounded(nv);
                             plan.steps[count] = DivRemStep {
                                 kind: STEP_WRAPPING_MUL_I64,
                                 inst_id: prod_id,
                                 op0: q_vreg,
                                 op1: rhs_vreg,
-                                op2: prod_vreg,
+                                op2: prod_virtual_register,
                                 op3: 0u32,
                                 imm: 0u64,
                                 is_final: false
@@ -613,7 +613,7 @@ public machine plan_unsigned_div_rem_by_const(
                                 kind: STEP_WRAPPING_SUB_I64,
                                 inst_id: orig_inst_id,
                                 op0: lhs_vreg,
-                                op1: prod_vreg,
+                                op1: prod_virtual_register,
                                 op2: dst_vreg,
                                 op3: 0u32,
                                 imm: 0u64,

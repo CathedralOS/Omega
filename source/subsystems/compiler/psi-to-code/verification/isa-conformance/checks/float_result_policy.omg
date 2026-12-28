@@ -280,7 +280,7 @@ public machine build_cases(
 )
     reaches none
 {
-    let zero_pos: u64 = match wide {
+    let zero_position: u64 = match wide {
         true -> F64_POS_ZERO_BITS,
         false -> F32_POS_ZERO_BITS
     };
@@ -288,7 +288,7 @@ public machine build_cases(
         true -> F64_NEG_ZERO_BITS,
         false -> F32_NEG_ZERO_BITS
     };
-    let one_pos: u64 = match wide {
+    let one_position: u64 = match wide {
         true -> F64_ONE_BITS,
         false -> F32_ONE_BITS
     };
@@ -296,11 +296,11 @@ public machine build_cases(
         true -> F64_NEG_ONE_BITS,
         false -> F32_NEG_ONE_BITS
     };
-    let two_pos: u64 = match wide {
+    let two_position: u64 = match wide {
         true -> F64_TWO_BITS,
         false -> F32_TWO_BITS
     };
-    let inf_pos: u64 = match wide {
+    let inf_position: u64 = match wide {
         true -> F64_POS_INF_BITS,
         false -> F32_POS_INF_BITS
     };
@@ -308,7 +308,7 @@ public machine build_cases(
         true -> F64_NEG_INF_BITS,
         false -> F32_NEG_INF_BITS
     };
-    let max_val: u64 = maximum_bits(wide);
+    let max_value: u64 = maximum_bits(wide);
     let snan: u64 = match wide {
         true -> F64_SNAN_PAYLOAD,
         false -> F32_SNAN_PAYLOAD
@@ -318,23 +318,31 @@ public machine build_cases(
         false -> F32_QNAN_PAYLOAD
     };
 
-    output.cases[0u64] = FloatPolicyTriple { left: max_val, right: max_val, raw: inf_pos };
-    output.cases[1u64] = FloatPolicyTriple { left: one_neg, right: max_val, raw: inf_neg };
-    output.cases[2u64] = FloatPolicyTriple { left: inf_pos, right: one_pos, raw: inf_pos };
-    output.cases[3u64] = FloatPolicyTriple { left: one_pos, right: inf_neg, raw: inf_neg };
-    output.cases[4u64] = FloatPolicyTriple { left: one_pos, right: zero_pos, raw: inf_pos };
-    output.cases[5u64] = FloatPolicyTriple { left: one_pos, right: zero_neg, raw: inf_neg };
-    output.cases[6u64] = FloatPolicyTriple { left: one_pos, right: MINIMUM_SUBNORMAL_BITS, raw: inf_pos };
-    output.cases[7u64] = FloatPolicyTriple { left: snan, right: one_pos, raw: inf_pos };
-    output.cases[8u64] = FloatPolicyTriple { left: one_pos, right: qnan, raw: inf_neg };
+    output.cases[0u64] = FloatPolicyTriple { left: max_value, right: max_value, raw: inf_position };
+    output.cases[1u64] = FloatPolicyTriple { left: one_neg, right: max_value, raw: inf_neg };
+    output.cases[2u64] = FloatPolicyTriple { left: inf_position, right: one_position, raw: inf_position };
+    output.cases[3u64] = FloatPolicyTriple { left: one_position, right: inf_neg, raw: inf_neg };
+    output.cases[4u64] = FloatPolicyTriple { left: one_position, right: zero_position, raw: inf_position };
+    output.cases[5u64] = FloatPolicyTriple { left: one_position, right: zero_neg, raw: inf_neg };
+    output.cases[6u64] = FloatPolicyTriple {
+        left: one_position,
+        right: MINIMUM_SUBNORMAL_BITS,
+        raw: inf_position
+    };
+    output.cases[7u64] = FloatPolicyTriple { left: snan, right: one_position, raw: inf_position };
+    output.cases[8u64] = FloatPolicyTriple { left: one_position, right: qnan, raw: inf_neg };
 
-    output.cases[9u64] = FloatPolicyTriple { left: one_pos, right: two_pos, raw: zero_pos };
-    output.cases[10u64] = FloatPolicyTriple { left: one_pos, right: two_pos, raw: zero_neg };
-    output.cases[11u64] = FloatPolicyTriple { left: one_pos, right: two_pos, raw: MINIMUM_SUBNORMAL_BITS };
-    output.cases[12u64] = FloatPolicyTriple { left: one_pos, right: two_pos, raw: max_val };
-    output.cases[13u64] = FloatPolicyTriple { left: one_pos, right: two_pos, raw: one_pos };
-    output.cases[14u64] = FloatPolicyTriple { left: one_pos, right: two_pos, raw: snan };
-    output.cases[15u64] = FloatPolicyTriple { left: one_pos, right: two_pos, raw: qnan };
+    output.cases[9u64] = FloatPolicyTriple { left: one_position, right: two_position, raw: zero_position };
+    output.cases[10u64] = FloatPolicyTriple { left: one_position, right: two_position, raw: zero_neg };
+    output.cases[11u64] = FloatPolicyTriple {
+        left: one_position,
+        right: two_position,
+        raw: MINIMUM_SUBNORMAL_BITS
+    };
+    output.cases[12u64] = FloatPolicyTriple { left: one_position, right: two_position, raw: max_value };
+    output.cases[13u64] = FloatPolicyTriple { left: one_position, right: two_position, raw: one_position };
+    output.cases[14u64] = FloatPolicyTriple { left: one_position, right: two_position, raw: snan };
+    output.cases[15u64] = FloatPolicyTriple { left: one_position, right: two_position, raw: qnan };
     output.case_count = FLOAT_POLICY_CASE_COUNT;
 }
 

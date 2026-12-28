@@ -1,7 +1,7 @@
-use activation_funding.omg as af;
+use activation_funding.omg;
 use activation_funding.omg as entry;
-use driver_and_results.omg as dar;
-use step_control_and_spills.omg as scs;
+use driver_and_results.omg;
+use step_control_and_spills.omg;
 
 public trait InterpreterActivationFundingTests {
     machine run()
@@ -11,7 +11,8 @@ public trait InterpreterActivationFundingTests {
 machine require_true(
     cond: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition cond {
         true -> ok(),
         _ -> fail()
@@ -21,7 +22,8 @@ machine require_true(
     }
 
     machine fail()
-        crashes? Trap {
+        crashes? Trap
+    {
         crash Trap;
     }
 }
@@ -30,16 +32,16 @@ machine make_frame(
     identity: u64,
     may_suspend: bool8,
     call_start: u64,
-    call_len: u64
-) -> |af|::TaskFrameRow {
-    |af|::TaskFrameRow {
+    call_length: u64
+) -> |activation_funding|::TaskFrameRow {
+    |activation_funding|::TaskFrameRow {
         identity: identity,
         may_suspend: may_suspend,
         has_unresolved_calls: false,
         state_start: 0u64,
         state_len: 0u64,
         call_start: call_start,
-        call_len: call_len
+        call_len: call_length
     }
 }
 
@@ -48,8 +50,8 @@ machine make_val(
     size_or_bits: u64,
     known: bool8,
     is_opaque: bool8
-) -> |af|::TaskValueRow {
-    |af|::TaskValueRow {
+) -> |activation_funding|::TaskValueRow {
+    |activation_funding|::TaskValueRow {
         kind: kind,
         size_or_bits: size_or_bits,
         known: known,
@@ -59,7 +61,8 @@ machine make_val(
 
 public machine test_fixed_and_split_path_bounds()
     satisfies InterpreterActivationFundingTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable visit_states: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
     mutable bounds: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
     mutable pending_slot: [u64; 16] = [
@@ -70,7 +73,7 @@ public machine test_fixed_and_split_path_bounds()
     ];
 
     // Diamond call graph: 1 -> {2, 3}, 2 -> {4}, 3 -> {4}, 4 -> {}.
-    let diamond_frames: [|af|::TaskFrameRow; 4] = [
+    let diamond_frames: [|activation_funding|::TaskFrameRow; 4] = [
         make_frame(1u64, false, 0u64, 2u64),
         make_frame(2u64, false, 2u64, 1u64),
         make_frame(3u64, false, 3u64, 1u64),
@@ -78,12 +81,12 @@ public machine test_fixed_and_split_path_bounds()
     ];
     let diamond_sizes: [u64; 4] = [8u64, 32u64, 64u64, 16u64];
     let diamond_calls: [u64; 4] = [2u64, 3u64, 4u64, 4u64];
-    let fixed_bound: |af|::SizeOption = |af|::path_bound(
+    let fixed_bound: |activation_funding|::SizeOption = |activation_funding|::path_bound(
         1u64,
         @diamond_frames[..],
         @diamond_sizes[..],
         @diamond_calls[..],
-        |af|::FILTER_ALL,
+        |activation_funding|::FILTER_ALL,
         @mutable visit_states[..],
         @mutable bounds[..],
         @mutable pending_slot[..],
@@ -91,9 +94,9 @@ public machine test_fixed_and_split_path_bounds()
         64u64
     );
     require_true(fixed_bound.valid && fixed_bound.bytes == 88u64);
-    let prep_default: |af|::SizeOption = |af|::SizeOption { valid: true, bytes: 8u64 };
-    require_true(|af|::supports_retained(
-        |af|::STORAGE_FIXED,
+    let prep_default: |activation_funding|::SizeOption = |activation_funding|::SizeOption { valid: true, bytes: 8u64 };
+    require_true(|activation_funding|::supports_retained(
+        |activation_funding|::STORAGE_FIXED,
         1u64,
         prep_default,
         @diamond_frames[..],
@@ -107,8 +110,8 @@ public machine test_fixed_and_split_path_bounds()
         @mutable pending_leaving[..],
         64u64
     ));
-    require_true(!|af|::supports_retained(
-        |af|::STORAGE_FIXED,
+    require_true(!|activation_funding|::supports_retained(
+        |activation_funding|::STORAGE_FIXED,
         1u64,
         prep_default,
         @diamond_frames[..],
@@ -124,19 +127,19 @@ public machine test_fixed_and_split_path_bounds()
     ));
 
     // Cycle 4 -> 1 is rejected.
-    let cyclic_frames: [|af|::TaskFrameRow; 4] = [
+    let cyclic_frames: [|activation_funding|::TaskFrameRow; 4] = [
         make_frame(1u64, false, 0u64, 2u64),
         make_frame(2u64, false, 2u64, 1u64),
         make_frame(3u64, false, 3u64, 1u64),
         make_frame(4u64, false, 4u64, 1u64)
     ];
     let cyclic_calls: [u64; 5] = [2u64, 3u64, 4u64, 4u64, 1u64];
-    let cyclic_bound: |af|::SizeOption = |af|::path_bound(
+    let cyclic_bound: |activation_funding|::SizeOption = |activation_funding|::path_bound(
         1u64,
         @cyclic_frames[..],
         @diamond_sizes[..],
         @cyclic_calls[..],
-        |af|::FILTER_ALL,
+        |activation_funding|::FILTER_ALL,
         @mutable visit_states[..],
         @mutable bounds[..],
         @mutable pending_slot[..],
@@ -146,18 +149,18 @@ public machine test_fixed_and_split_path_bounds()
     require_true(!cyclic_bound.valid);
 
     // Missing frame 4 is rejected.
-    let missing_frames: [|af|::TaskFrameRow; 3] = [
+    let missing_frames: [|activation_funding|::TaskFrameRow; 3] = [
         make_frame(1u64, false, 0u64, 2u64),
         make_frame(2u64, false, 2u64, 1u64),
         make_frame(3u64, false, 3u64, 1u64)
     ];
     let missing_sizes: [u64; 3] = [8u64, 32u64, 64u64];
-    let missing_bound: |af|::SizeOption = |af|::path_bound(
+    let missing_bound: |activation_funding|::SizeOption = |activation_funding|::path_bound(
         1u64,
         @missing_frames[..],
         @missing_sizes[..],
         @diamond_calls[..],
-        |af|::FILTER_ALL,
+        |activation_funding|::FILTER_ALL,
         @mutable visit_states[..],
         @mutable bounds[..],
         @mutable pending_slot[..],
@@ -167,7 +170,7 @@ public machine test_fixed_and_split_path_bounds()
     require_true(!missing_bound.valid);
 
     // Split storage: 1 (susp) -> {2 (susp), 3 (non-susp)}, 3 -> {4 (non-susp)}.
-    let split_frames: [|af|::TaskFrameRow; 4] = [
+    let split_frames: [|activation_funding|::TaskFrameRow; 4] = [
         make_frame(1u64, true, 0u64, 2u64),
         make_frame(2u64, true, 2u64, 0u64),
         make_frame(3u64, false, 2u64, 1u64),
@@ -175,12 +178,12 @@ public machine test_fixed_and_split_path_bounds()
     ];
     let split_sizes: [u64; 4] = [16u64, 24u64, 128u64, 64u64];
     let split_calls: [u64; 3] = [2u64, 3u64, 4u64];
-    let split_all: |af|::SizeOption = |af|::path_bound(
+    let split_all: |activation_funding|::SizeOption = |activation_funding|::path_bound(
         1u64,
         @split_frames[..],
         @split_sizes[..],
         @split_calls[..],
-        |af|::FILTER_ALL,
+        |activation_funding|::FILTER_ALL,
         @mutable visit_states[..],
         @mutable bounds[..],
         @mutable pending_slot[..],
@@ -188,12 +191,12 @@ public machine test_fixed_and_split_path_bounds()
         64u64
     );
     require_true(split_all.valid && split_all.bytes == 208u64);
-    let split_susp: |af|::SizeOption = |af|::path_bound(
+    let split_susp: |activation_funding|::SizeOption = |activation_funding|::path_bound(
         1u64,
         @split_frames[..],
         @split_sizes[..],
         @split_calls[..],
-        |af|::FILTER_SUSPENDING_ONLY,
+        |activation_funding|::FILTER_SUSPENDING_ONLY,
         @mutable visit_states[..],
         @mutable bounds[..],
         @mutable pending_slot[..],
@@ -201,12 +204,12 @@ public machine test_fixed_and_split_path_bounds()
         64u64
     );
     require_true(split_susp.valid && split_susp.bytes == 40u64);
-    let split_exec: |af|::SizeOption = |af|::path_bound(
+    let split_exec: |activation_funding|::SizeOption = |activation_funding|::path_bound(
         3u64,
         @split_frames[..],
         @split_sizes[..],
         @split_calls[..],
-        |af|::FILTER_NON_SUSPENDING_ONLY,
+        |activation_funding|::FILTER_NON_SUSPENDING_ONLY,
         @mutable visit_states[..],
         @mutable bounds[..],
         @mutable pending_slot[..],
@@ -214,8 +217,8 @@ public machine test_fixed_and_split_path_bounds()
         64u64
     );
     require_true(split_exec.valid && split_exec.bytes == 192u64);
-    require_true(|af|::supports_retained(
-        |af|::STORAGE_SPLIT,
+    require_true(|activation_funding|::supports_retained(
+        |activation_funding|::STORAGE_SPLIT,
         1u64,
         prep_default,
         @split_frames[..],
@@ -229,8 +232,8 @@ public machine test_fixed_and_split_path_bounds()
         @mutable pending_leaving[..],
         64u64
     ));
-    require_true(!|af|::supports_retained(
-        |af|::STORAGE_SPLIT,
+    require_true(!|activation_funding|::supports_retained(
+        |activation_funding|::STORAGE_SPLIT,
         1u64,
         prep_default,
         @split_frames[..],
@@ -244,7 +247,7 @@ public machine test_fixed_and_split_path_bounds()
         @mutable pending_leaving[..],
         64u64
     ));
-    require_true(|af|::supports_split_execution(
+    require_true(|activation_funding|::supports_split_execution(
         1u64,
         @split_frames[..],
         @split_sizes[..],
@@ -257,7 +260,7 @@ public machine test_fixed_and_split_path_bounds()
         @mutable pending_leaving[..],
         64u64
     ));
-    require_true(!|af|::supports_split_execution(
+    require_true(!|activation_funding|::supports_split_execution(
         1u64,
         @split_frames[..],
         @split_sizes[..],
@@ -272,16 +275,16 @@ public machine test_fixed_and_split_path_bounds()
     ));
 
     // Non-suspending Split root uses entry_prepare_bytes for retained backing.
-    let params: [|af|::TaskValueRow; 3] = [
-        make_val(|af|::VALUE_SCALAR_BOOL, 0u64, true, false),
-        make_val(|af|::VALUE_SCALAR_INT, 9u64, true, false),
-        make_val(|af|::VALUE_SCALAR_CALLABLE, 0u64, true, false)
+    let parameters: [|activation_funding|::TaskValueRow; 3] = [
+        make_val(|activation_funding|::VALUE_SCALAR_BOOL, 0u64, true, false),
+        make_val(|activation_funding|::VALUE_SCALAR_INT, 9u64, true, false),
+        make_val(|activation_funding|::VALUE_SCALAR_CALLABLE, 0u64, true, false)
     ];
-    let prep: |af|::SizeOption = |af|::entry_prepare_bytes(@params[..]);
+    let prep: |activation_funding|::SizeOption = |activation_funding|::entry_prepare_bytes(@parameters[..]);
     // 8 (control) + 1 (bool) + 2 (i9) + 0 (callable) = 11 bytes.
     require_true(prep.valid && prep.bytes == 11u64);
-    require_true(|af|::supports_retained(
-        |af|::STORAGE_SPLIT,
+    require_true(|activation_funding|::supports_retained(
+        |activation_funding|::STORAGE_SPLIT,
         1u64,
         prep,
         @diamond_frames[..],
@@ -295,8 +298,8 @@ public machine test_fixed_and_split_path_bounds()
         @mutable pending_leaving[..],
         64u64
     ));
-    require_true(!|af|::supports_retained(
-        |af|::STORAGE_SPLIT,
+    require_true(!|activation_funding|::supports_retained(
+        |activation_funding|::STORAGE_SPLIT,
         1u64,
         prep,
         @diamond_frames[..],
@@ -310,7 +313,7 @@ public machine test_fixed_and_split_path_bounds()
         @mutable pending_leaving[..],
         64u64
     ));
-    require_true(|af|::supports_split_execution(
+    require_true(|activation_funding|::supports_split_execution(
         1u64,
         @diamond_frames[..],
         @diamond_sizes[..],
@@ -327,57 +330,73 @@ public machine test_fixed_and_split_path_bounds()
 
 public machine test_frame_bytes_and_value_sizes()
     satisfies InterpreterActivationFundingTests::run
-    crashes? Trap {
-    let s_unit: |af|::SizeOption = |af|::task_value_size(make_val(|af|::VALUE_UNIT, 0u64, true, false));
+    crashes? Trap
+{
+    let s_unit: |activation_funding|::SizeOption = |activation_funding|::task_value_size(make_val(|activation_funding|::VALUE_UNIT, 0u64, true, false));
     require_true(s_unit.valid && s_unit.bytes == 0u64);
-    let s_struct: |af|::SizeOption = |af|::task_value_size(make_val(|af|::VALUE_STRUCTURAL, 24u64, true, false));
+    let s_struct: |activation_funding|::SizeOption = |activation_funding|::task_value_size(make_val(|activation_funding|::VALUE_STRUCTURAL, 24u64, true, false));
     require_true(s_struct.valid && s_struct.bytes == 24u64);
-    let s_opaque: |af|::SizeOption = |af|::task_value_size(make_val(|af|::VALUE_STRUCTURAL, 0u64, false, true));
+    let s_opaque: |activation_funding|::SizeOption = |activation_funding|::task_value_size(make_val(|activation_funding|::VALUE_STRUCTURAL, 0u64, false, true));
     require_true(s_opaque.valid && s_opaque.bytes == 8u64);
-    let s_bad_struct: |af|::SizeOption = |af|::task_value_size(make_val(|af|::VALUE_STRUCTURAL, 0u64, false, false));
+    let s_bad_struct: |activation_funding|::SizeOption = |activation_funding|::task_value_size(make_val(
+        |activation_funding|::VALUE_STRUCTURAL,
+        0u64,
+        false,
+        false
+    ));
     require_true(!s_bad_struct.valid);
-    let s_i7: |af|::SizeOption = |af|::task_value_size(make_val(|af|::VALUE_SCALAR_INT, 7u64, true, false));
+    let s_i7: |activation_funding|::SizeOption = |activation_funding|::task_value_size(make_val(|activation_funding|::VALUE_SCALAR_INT, 7u64, true, false));
     require_true(s_i7.valid && s_i7.bytes == 1u64);
-    let s_i9: |af|::SizeOption = |af|::task_value_size(make_val(|af|::VALUE_SCALAR_INT, 9u64, true, false));
+    let s_i9: |activation_funding|::SizeOption = |activation_funding|::task_value_size(make_val(|activation_funding|::VALUE_SCALAR_INT, 9u64, true, false));
     require_true(s_i9.valid && s_i9.bytes == 2u64);
-    let s_open_int: |af|::SizeOption = |af|::task_value_size(make_val(|af|::VALUE_SCALAR_INT, 64u64, false, false));
-    require_true(!s_open_int.valid);
-    let s_f32: |af|::SizeOption = |af|::task_value_size(make_val(|af|::VALUE_SCALAR_F32, 0u64, true, false));
+    let s_open_integer: |activation_funding|::SizeOption = |activation_funding|::task_value_size(make_val(
+        |activation_funding|::VALUE_SCALAR_INT,
+        64u64,
+        false,
+        false
+    ));
+    require_true(!s_open_integer.valid);
+    let s_f32: |activation_funding|::SizeOption = |activation_funding|::task_value_size(make_val(|activation_funding|::VALUE_SCALAR_F32, 0u64, true, false));
     require_true(s_f32.valid && s_f32.bytes == 4u64);
-    let s_f64: |af|::SizeOption = |af|::task_value_size(make_val(|af|::VALUE_SCALAR_F64, 0u64, true, false));
+    let s_f64: |activation_funding|::SizeOption = |activation_funding|::task_value_size(make_val(|activation_funding|::VALUE_SCALAR_F64, 0u64, true, false));
     require_true(s_f64.valid && s_f64.bytes == 8u64);
-    let s_call: |af|::SizeOption = |af|::task_value_size(make_val(|af|::VALUE_SCALAR_CALLABLE, 0u64, true, false));
+    let s_call: |activation_funding|::SizeOption = |activation_funding|::task_value_size(make_val(
+        |activation_funding|::VALUE_SCALAR_CALLABLE,
+        0u64,
+        true,
+        false
+    ));
     require_true(s_call.valid && s_call.bytes == 8u64);
 
     // State 0: resident [bool (1), f32 (4)] -> base 13; crossing0 [f64 (8)] -> 21, crossing1 [struct(16), callable(8)] -> 37.
     // State 1: resident [struct(24)] -> base 32; no crossings -> 32. Peak = 37.
-    let values: [|af|::TaskValueRow; 6] = [
-        make_val(|af|::VALUE_SCALAR_BOOL, 0u64, true, false),
-        make_val(|af|::VALUE_SCALAR_F32, 0u64, true, false),
-        make_val(|af|::VALUE_SCALAR_F64, 0u64, true, false),
-        make_val(|af|::VALUE_STRUCTURAL, 16u64, true, false),
-        make_val(|af|::VALUE_SCALAR_CALLABLE, 0u64, true, false),
-        make_val(|af|::VALUE_STRUCTURAL, 24u64, true, false)
+    let values: [|activation_funding|::TaskValueRow; 6] = [
+        make_val(|activation_funding|::VALUE_SCALAR_BOOL, 0u64, true, false),
+        make_val(|activation_funding|::VALUE_SCALAR_F32, 0u64, true, false),
+        make_val(|activation_funding|::VALUE_SCALAR_F64, 0u64, true, false),
+        make_val(|activation_funding|::VALUE_STRUCTURAL, 16u64, true, false),
+        make_val(|activation_funding|::VALUE_SCALAR_CALLABLE, 0u64, true, false),
+        make_val(|activation_funding|::VALUE_STRUCTURAL, 24u64, true, false)
     ];
-    let crossings: [|af|::CrossingGroupRow; 2] = [
-        |af|::CrossingGroupRow { value_start: 2u64, value_len: 1u64 },
-        |af|::CrossingGroupRow { value_start: 3u64, value_len: 2u64 }
+    let crossings: [|activation_funding|::CrossingGroupRow; 2] = [
+        |activation_funding|::CrossingGroupRow { value_start: 2u64, value_len: 1u64 },
+        |activation_funding|::CrossingGroupRow { value_start: 3u64, value_len: 2u64 }
     ];
-    let states: [|af|::TaskStateRow; 2] = [
-        |af|::TaskStateRow {
+    let states: [|activation_funding|::TaskStateRow; 2] = [
+        |activation_funding|::TaskStateRow {
             resident_start: 0u64,
             resident_len: 2u64,
             crossing_start: 0u64,
             crossing_len: 2u64
         },
-        |af|::TaskStateRow {
+        |activation_funding|::TaskStateRow {
             resident_start: 5u64,
             resident_len: 1u64,
             crossing_start: 2u64,
             crossing_len: 0u64
         }
     ];
-    let ok_frame: |af|::TaskFrameRow = |af|::TaskFrameRow {
+    let ok_frame: |activation_funding|::TaskFrameRow = |activation_funding|::TaskFrameRow {
         identity: 1u64,
         may_suspend: true,
         has_unresolved_calls: false,
@@ -386,10 +405,10 @@ public machine test_frame_bytes_and_value_sizes()
         call_start: 0u64,
         call_len: 0u64
     };
-    let peak: |af|::SizeOption = |af|::frame_bytes(ok_frame, @states[..], @crossings[..], @values[..]);
+    let peak: |activation_funding|::SizeOption = |activation_funding|::frame_bytes(ok_frame, @states[..], @crossings[..], @values[..]);
     require_true(peak.valid && peak.bytes == 37u64);
 
-    let unresolved_frame: |af|::TaskFrameRow = |af|::TaskFrameRow {
+    let unresolved_frame: |activation_funding|::TaskFrameRow = |activation_funding|::TaskFrameRow {
         identity: 2u64,
         may_suspend: true,
         has_unresolved_calls: true,
@@ -398,39 +417,81 @@ public machine test_frame_bytes_and_value_sizes()
         call_start: 0u64,
         call_len: 0u64
     };
-    let unres_peak: |af|::SizeOption = |af|::frame_bytes(unresolved_frame, @states[..], @crossings[..], @values[..]);
+    let unres_peak: |activation_funding|::SizeOption = |activation_funding|::frame_bytes(unresolved_frame, @states[..], @crossings[..], @values[..]);
     require_true(!unres_peak.valid);
 }
 
 public machine test_step_control_and_scalar_spills()
     satisfies InterpreterActivationFundingTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // StepControl plain park -> reject wrong slot -> answer -> reject duplicate answer.
-    let s0: |scs|::StepControlState = |scs|::step_control_running();
-    let second_param: |scs|::StepTransitionResult = |scs|::step_control_park(s0, 10u64, 20u64, 30u64, |scs|::LEASE_MODE_NONE, 0u64);
-    require_true(second_param.accepted && second_param.next_state.state_kind == |scs|::STEP_STATE_WAITING);
-    let bad_slot: |scs|::StepTransitionResult = |scs|::step_control_answer_from(second_param.next_state, 10u64, 99u64, 30u64);
+    let s0: |step_control_and_spills|::StepControlState = |step_control_and_spills|::step_control_running();
+    let second_parameter: |step_control_and_spills|::StepTransitionResult = |step_control_and_spills|::step_control_park(
+        s0,
+        10u64,
+        20u64,
+        30u64,
+        |step_control_and_spills|::LEASE_MODE_NONE,
+        0u64
+    );
+    require_true(second_parameter.accepted && second_parameter.next_state.state_kind == |step_control_and_spills|::STEP_STATE_WAITING);
+    let bad_slot: |step_control_and_spills|::StepTransitionResult = |step_control_and_spills|::step_control_answer_from(
+        second_parameter.next_state,
+        10u64,
+        99u64,
+        30u64
+    );
     require_true(!bad_slot.accepted);
-    let second_arg: |scs|::StepTransitionResult = |scs|::step_control_answer_from(second_param.next_state, 10u64, 20u64, 30u64);
-    require_true(second_arg.accepted && second_arg.next_state.state_kind == |scs|::STEP_STATE_ANSWERED);
-    let dup: |scs|::StepTransitionResult = |scs|::step_control_answer_from(second_arg.next_state, 10u64, 20u64, 30u64);
+    let second_argument: |step_control_and_spills|::StepTransitionResult = |step_control_and_spills|::step_control_answer_from(
+        second_parameter.next_state,
+        10u64,
+        20u64,
+        30u64
+    );
+    require_true(second_argument.accepted && second_argument.next_state.state_kind == |step_control_and_spills|::STEP_STATE_ANSWERED);
+    let dup: |step_control_and_spills|::StepTransitionResult = |step_control_and_spills|::step_control_answer_from(
+        second_argument.next_state,
+        10u64,
+        20u64,
+        30u64
+    );
     require_true(!dup.accepted);
 
     // StepControl lease flow: park_with_lease -> reject direct answer -> open_lease -> answer_lease.
-    let lp: |scs|::StepTransitionResult = |scs|::step_control_park(s0, 11u64, 21u64, 31u64, |scs|::LEASE_MODE_MUTABLE, 41u64);
+    let lp: |step_control_and_spills|::StepTransitionResult = |step_control_and_spills|::step_control_park(
+        s0,
+        11u64,
+        21u64,
+        31u64,
+        |step_control_and_spills|::LEASE_MODE_MUTABLE,
+        41u64
+    );
     require_true(lp.accepted);
-    require_true(!|scs|::step_control_answer_from(lp.next_state, 11u64, 21u64, 31u64).accepted);
-    let opened: |scs|::StepTransitionResult = |scs|::step_control_open_lease(lp.next_state, 11u64, 21u64, |scs|::LEASE_MODE_MUTABLE, 41u64, 31u64);
-    require_true(opened.accepted && opened.next_state.state_kind == |scs|::STEP_STATE_LEASED);
-    let answered: |scs|::StepTransitionResult = |scs|::step_control_answer_lease(opened.next_state, |scs|::LEASE_MODE_MUTABLE, 41u64, 31u64);
-    require_true(answered.accepted && answered.next_state.state_kind == |scs|::STEP_STATE_ANSWERED);
+    require_true(!|step_control_and_spills|::step_control_answer_from(lp.next_state, 11u64, 21u64, 31u64).accepted);
+    let opened: |step_control_and_spills|::StepTransitionResult = |step_control_and_spills|::step_control_open_lease(
+        lp.next_state,
+        11u64,
+        21u64,
+        |step_control_and_spills|::LEASE_MODE_MUTABLE,
+        41u64,
+        31u64
+    );
+    require_true(opened.accepted && opened.next_state.state_kind == |step_control_and_spills|::STEP_STATE_LEASED);
+    let answered: |step_control_and_spills|::StepTransitionResult = |step_control_and_spills|::step_control_answer_lease(
+        opened.next_state,
+        |step_control_and_spills|::LEASE_MODE_MUTABLE,
+        41u64,
+        31u64
+    );
+    require_true(answered.accepted && answered.next_state.state_kind == |step_control_and_spills|::STEP_STATE_ANSWERED);
 
     // Owned park finish destination checks.
-    let struct_rebind_ok: |scs|::FinishOwnedParkInput = |scs|::FinishOwnedParkInput {
+    let struct_rebind_ok: |step_control_and_spills|::FinishOwnedParkInput = |step_control_and_spills|::FinishOwnedParkInput {
         reply_has_rebound_claims: false,
         reply_has_destination: false,
-        operation_result_kind: |scs|::PARK_DEST_STRUCTURAL,
-        reply_value_kind: |scs|::PARK_DEST_STRUCTURAL,
+        operation_result_kind: |step_control_and_spills|::PARK_DEST_STRUCTURAL,
+        reply_value_kind: |step_control_and_spills|::PARK_DEST_STRUCTURAL,
         scalar_type_matches: false,
         structural_type_matches: true,
         returned_claims_match_value_claims: true,
@@ -438,11 +499,11 @@ public machine test_step_control_and_scalar_spills()
         returned_claims_empty: false,
         has_source_claims: true
     };
-    let struct_missing_source: |scs|::FinishOwnedParkInput = |scs|::FinishOwnedParkInput {
+    let struct_missing_source: |step_control_and_spills|::FinishOwnedParkInput = |step_control_and_spills|::FinishOwnedParkInput {
         reply_has_rebound_claims: false,
         reply_has_destination: false,
-        operation_result_kind: |scs|::PARK_DEST_STRUCTURAL,
-        reply_value_kind: |scs|::PARK_DEST_STRUCTURAL,
+        operation_result_kind: |step_control_and_spills|::PARK_DEST_STRUCTURAL,
+        reply_value_kind: |step_control_and_spills|::PARK_DEST_STRUCTURAL,
         scalar_type_matches: false,
         structural_type_matches: true,
         returned_claims_match_value_claims: true,
@@ -450,339 +511,368 @@ public machine test_step_control_and_scalar_spills()
         returned_claims_empty: false,
         has_source_claims: false
     };
-    require_true(|scs|::classify_finish_owned_park_destination(struct_rebind_ok) == |scs|::PARK_DEST_STRUCTURAL);
-    require_true(|scs|::classify_finish_owned_park_destination(struct_missing_source) == |scs|::PARK_DEST_MALFORMED);
+    require_true(|step_control_and_spills|::classify_finish_owned_park_destination(struct_rebind_ok) == |step_control_and_spills|::PARK_DEST_STRUCTURAL);
+    require_true(|step_control_and_spills|::classify_finish_owned_park_destination(struct_missing_source) == |step_control_and_spills|::PARK_DEST_MALFORMED);
 
     // Concrete spill encoding & signed 12-bit + float NaN + invalid bool decoding (matches spills.rs test).
-    let encoded_i12: |scs|::EncodedSpill = |scs|::encode_spill_scalar_u64(|scs|::SPILL_SCALAR_SIGNED_INT, 12u64, 0xf801u64);
+    let encoded_i12: |step_control_and_spills|::EncodedSpill = |step_control_and_spills|::encode_spill_scalar_u64(
+        |step_control_and_spills|::SPILL_SCALAR_SIGNED_INT,
+        12u64,
+        0xf801u64
+    );
     require_true(encoded_i12.should_spill && encoded_i12.byte_width == 2u64 && encoded_i12.bytes[0u64] == 0x01u8 && encoded_i12.bytes[1u64] == 0xf8u8);
-    let runtime_skip: |scs|::EncodedSpill = |scs|::encode_spill_scalar_u64(|scs|::SPILL_SCALAR_RUNTIME_ONLY, 64u64, 123u64);
+    let runtime_skip: |step_control_and_spills|::EncodedSpill = |step_control_and_spills|::encode_spill_scalar_u64(
+        |step_control_and_spills|::SPILL_SCALAR_RUNTIME_ONLY,
+        64u64,
+        123u64
+    );
     require_true(!runtime_skip.should_spill);
 
     let signed_12_bytes: [u8; 2] = [0x01u8, 0xf8u8];
-    let decoded_i12: |scs|::DecodedSpill = |scs|::decode_spill_scalar_u64(|scs|::SPILL_SCALAR_SIGNED_INT, @signed_12_bytes[..]);
+    let decoded_i12: |step_control_and_spills|::DecodedSpill = |step_control_and_spills|::decode_spill_scalar_u64(
+        |step_control_and_spills|::SPILL_SCALAR_SIGNED_INT,
+        @signed_12_bytes[..]
+    );
     require_true(decoded_i12.valid && decoded_i12.signed_value == -2047i64);
 
     let nan_f32_bytes: [u8; 4] = [0x37u8, 0x00u8, 0xc0u8, 0x7fu8];
-    let decoded_nan: |scs|::DecodedSpill = |scs|::decode_spill_scalar_u64(|scs|::SPILL_SCALAR_BINARY32, @nan_f32_bytes[..]);
+    let decoded_nan: |step_control_and_spills|::DecodedSpill = |step_control_and_spills|::decode_spill_scalar_u64(
+        |step_control_and_spills|::SPILL_SCALAR_BINARY32,
+        @nan_f32_bytes[..]
+    );
     require_true(decoded_nan.valid && decoded_nan.unsigned_value == 0x7fc0_0037u64);
 
     let bad_bool_bytes: [u8; 1] = [2u8];
-    let decoded_bad_bool: |scs|::DecodedSpill = |scs|::decode_spill_scalar_u64(|scs|::SPILL_SCALAR_BOOLEAN, @bad_bool_bytes[..]);
+    let decoded_bad_bool: |step_control_and_spills|::DecodedSpill = |step_control_and_spills|::decode_spill_scalar_u64(
+        |step_control_and_spills|::SPILL_SCALAR_BOOLEAN,
+        @bad_bool_bytes[..]
+    );
     require_true(!decoded_bad_bool.valid);
 }
 
 public machine test_activation_driver_lease_lookup_and_output_preflight()
     satisfies InterpreterActivationFundingTests::run
-    crashes? Trap {
-    require_true(|dar|::owned_activation_token_access_admitted(|dar|::DRIVER_ACCESS_OWNED, true));
-    require_true(!|dar|::owned_activation_token_access_admitted(|dar|::DRIVER_ACCESS_SHARED_BORROW, true));
-    require_true(|dar|::borrowed_activation_token_access_admitted(|dar|::DRIVER_ACCESS_SHARED_BORROW, true));
-    require_true(|dar|::borrowed_activation_token_access_admitted(|dar|::DRIVER_ACCESS_MUTABLE_BORROW, true));
-    require_true(!|dar|::borrowed_activation_token_access_admitted(|dar|::DRIVER_ACCESS_OWNED, true));
+    crashes? Trap
+{
+    require_true(|driver_and_results|::owned_activation_token_access_admitted(|driver_and_results|::DRIVER_ACCESS_OWNED, true));
+    require_true(!|driver_and_results|::owned_activation_token_access_admitted(|driver_and_results|::DRIVER_ACCESS_SHARED_BORROW, true));
+    require_true(|driver_and_results|::borrowed_activation_token_access_admitted(|driver_and_results|::DRIVER_ACCESS_SHARED_BORROW, true));
+    require_true(|driver_and_results|::borrowed_activation_token_access_admitted(|driver_and_results|::DRIVER_ACCESS_MUTABLE_BORROW, true));
+    require_true(!|driver_and_results|::borrowed_activation_token_access_admitted(|driver_and_results|::DRIVER_ACCESS_OWNED, true));
 
     // Single-pass reference carrier lookup prefers exact mutable, falls back to shared when only shared exists.
-    let shared_then_mut: [|dar|::ReferenceTypeEntry; 3] = [
-        |dar|::ReferenceTypeEntry {
+    let shared_then_mut: [|driver_and_results|::ReferenceTypeEntry; 3] = [
+        |driver_and_results|::ReferenceTypeEntry {
             type_identity: 10u64,
             is_reference: true,
             referent_type: 50u64,
-            access: |dar|::DRIVER_ACCESS_SHARED_BORROW
+            access: |driver_and_results|::DRIVER_ACCESS_SHARED_BORROW
         },
-        |dar|::ReferenceTypeEntry {
+        |driver_and_results|::ReferenceTypeEntry {
             type_identity: 11u64,
             is_reference: false,
             referent_type: 50u64,
-            access: |dar|::DRIVER_ACCESS_MUTABLE_BORROW
+            access: |driver_and_results|::DRIVER_ACCESS_MUTABLE_BORROW
         },
-        |dar|::ReferenceTypeEntry {
+        |driver_and_results|::ReferenceTypeEntry {
             type_identity: 12u64,
             is_reference: true,
             referent_type: 50u64,
-            access: |dar|::DRIVER_ACCESS_MUTABLE_BORROW
+            access: |driver_and_results|::DRIVER_ACCESS_MUTABLE_BORROW
         }
     ];
-    let exact_hit: |dar|::ReferenceTypeLookup = |dar|::find_lease_reference_type(@shared_then_mut[..], 50u64, |dar|::DRIVER_ACCESS_MUTABLE_BORROW);
+    let exact_hit: |driver_and_results|::ReferenceTypeLookup = |driver_and_results|::find_lease_reference_type(
+        @shared_then_mut[..],
+        50u64,
+        |driver_and_results|::DRIVER_ACCESS_MUTABLE_BORROW
+    );
     require_true(exact_hit.found && exact_hit.type_identity == 12u64);
 
-    let shared_only: [|dar|::ReferenceTypeEntry; 1] = [|dar|::ReferenceTypeEntry { type_identity: 10u64, is_reference: true, referent_type: 50u64, access: |dar|::DRIVER_ACCESS_SHARED_BORROW }];
-    let fallback_hit: |dar|::ReferenceTypeLookup = |dar|::find_lease_reference_type(@shared_only[..], 50u64, |dar|::DRIVER_ACCESS_MUTABLE_BORROW);
+    let shared_only: [|driver_and_results|::ReferenceTypeEntry; 1] = [|driver_and_results|::ReferenceTypeEntry { type_identity: 10u64, is_reference: true, referent_type: 50u64, access: |driver_and_results|::DRIVER_ACCESS_SHARED_BORROW }];
+    let fallback_hit: |driver_and_results|::ReferenceTypeLookup = |driver_and_results|::find_lease_reference_type(
+        @shared_only[..],
+        50u64,
+        |driver_and_results|::DRIVER_ACCESS_MUTABLE_BORROW
+    );
     require_true(fallback_hit.found && fallback_hit.type_identity == 10u64);
 
     // Step activation split-execution funding rejection vs worker entry.
-    let split_rejected: |dar|::StepActivationInput = |dar|::StepActivationInput {
+    let split_rejected: |driver_and_results|::StepActivationInput = |driver_and_results|::StepActivationInput {
         argument_count: 2u64,
-        parked_control_state: |dar|::DRIVER_STEP_RUNNING,
+        parked_control_state: |driver_and_results|::DRIVER_STEP_RUNNING,
         shape_has_rejected_case: true,
         shape_has_execution_carrier: true,
         execution_backing_supported: false,
         resumed_operation_position: 0u64,
         answered_operation_matches: false
     };
-    let split_ok: |dar|::StepActivationInput = |dar|::StepActivationInput {
+    let split_ok: |driver_and_results|::StepActivationInput = |driver_and_results|::StepActivationInput {
         argument_count: 2u64,
-        parked_control_state: |dar|::DRIVER_STEP_ANSWERED,
+        parked_control_state: |driver_and_results|::DRIVER_STEP_ANSWERED,
         shape_has_rejected_case: true,
         shape_has_execution_carrier: true,
         execution_backing_supported: true,
         resumed_operation_position: 4u64,
         answered_operation_matches: true
     };
-    let waiting_blocked: |dar|::StepActivationInput = |dar|::StepActivationInput {
+    let waiting_blocked: |driver_and_results|::StepActivationInput = |driver_and_results|::StepActivationInput {
         argument_count: 1u64,
-        parked_control_state: |dar|::DRIVER_STEP_WAITING,
+        parked_control_state: |driver_and_results|::DRIVER_STEP_WAITING,
         shape_has_rejected_case: false,
         shape_has_execution_carrier: false,
         execution_backing_supported: false,
         resumed_operation_position: 0u64,
         answered_operation_matches: false
     };
-    require_true(|dar|::classify_step_activation(split_rejected) == |dar|::STEP_ROUTE_REJECT_EXECUTION_FUNDING);
-    require_true(|dar|::classify_step_activation(split_ok) == |dar|::STEP_ROUTE_ENTER_WORKER);
-    require_true(|dar|::classify_step_activation(waiting_blocked) == |dar|::STEP_ROUTE_MALFORMED);
+    require_true(|driver_and_results|::classify_step_activation(split_rejected) == |driver_and_results|::STEP_ROUTE_REJECT_EXECUTION_FUNDING);
+    require_true(|driver_and_results|::classify_step_activation(split_ok) == |driver_and_results|::STEP_ROUTE_ENTER_WORKER);
+    require_true(|driver_and_results|::classify_step_activation(waiting_blocked) == |driver_and_results|::STEP_ROUTE_MALFORMED);
 
     // Lease-get admission & output completion preflight.
-    let lease_ok: |dar|::LeaseGetInput = |dar|::LeaseGetInput {
-        argument_access: |dar|::DRIVER_ACCESS_MUTABLE_BORROW,
-        parked_control_state: |dar|::DRIVER_STEP_LEASED,
-        parked_lease_mode: |dar|::DRIVER_LEASE_MUTABLE,
-        shape_lease_mode: |dar|::DRIVER_LEASE_MUTABLE,
+    let lease_ok: |driver_and_results|::LeaseGetInput = |driver_and_results|::LeaseGetInput {
+        argument_access: |driver_and_results|::DRIVER_ACCESS_MUTABLE_BORROW,
+        parked_control_state: |driver_and_results|::DRIVER_STEP_LEASED,
+        parked_lease_mode: |driver_and_results|::DRIVER_LEASE_MUTABLE,
+        shape_lease_mode: |driver_and_results|::DRIVER_LEASE_MUTABLE,
         shape_requires_mutable: true,
         dest_type_matches: true,
         dest_place_in_use: false,
         has_referent: true
     };
-    let lease_shared_rejected: |dar|::LeaseGetInput = |dar|::LeaseGetInput {
-        argument_access: |dar|::DRIVER_ACCESS_SHARED_BORROW,
-        parked_control_state: |dar|::DRIVER_STEP_LEASED,
-        parked_lease_mode: |dar|::DRIVER_LEASE_SHARED,
-        shape_lease_mode: |dar|::DRIVER_LEASE_SHARED,
+    let lease_shared_rejected: |driver_and_results|::LeaseGetInput = |driver_and_results|::LeaseGetInput {
+        argument_access: |driver_and_results|::DRIVER_ACCESS_SHARED_BORROW,
+        parked_control_state: |driver_and_results|::DRIVER_STEP_LEASED,
+        parked_lease_mode: |driver_and_results|::DRIVER_LEASE_SHARED,
+        shape_lease_mode: |driver_and_results|::DRIVER_LEASE_SHARED,
         shape_requires_mutable: true,
         dest_type_matches: true,
         dest_place_in_use: false,
         has_referent: true
     };
-    require_true(|dar|::admit_lease_get_activation(lease_ok));
-    require_true(!|dar|::admit_lease_get_activation(lease_shared_rejected));
+    require_true(|driver_and_results|::admit_lease_get_activation(lease_ok));
+    require_true(!|driver_and_results|::admit_lease_get_activation(lease_shared_rejected));
 
-    let preflight_ok: |dar|::CompletionOutputPreflight = |dar|::CompletionOutputPreflight {
+    let preflight_ok: |driver_and_results|::CompletionOutputPreflight = |driver_and_results|::CompletionOutputPreflight {
         has_destination: false,
         has_rebound_claims: false,
-        completed_value_kind: |dar|::COMPLETED_VALUE_STRUCTURAL,
+        completed_value_kind: |driver_and_results|::COMPLETED_VALUE_STRUCTURAL,
         returned_claims_empty: false,
         has_byte_sequence: true,
         has_element_view: false
     };
-    let preflight_both_companions: |dar|::CompletionOutputPreflight = |dar|::CompletionOutputPreflight {
+    let preflight_both_companions: |driver_and_results|::CompletionOutputPreflight = |driver_and_results|::CompletionOutputPreflight {
         has_destination: false,
         has_rebound_claims: false,
-        completed_value_kind: |dar|::COMPLETED_VALUE_STRUCTURAL,
+        completed_value_kind: |driver_and_results|::COMPLETED_VALUE_STRUCTURAL,
         returned_claims_empty: true,
         has_byte_sequence: true,
         has_element_view: true
     };
-    let preflight_scalar_with_claims: |dar|::CompletionOutputPreflight = |dar|::CompletionOutputPreflight {
+    let preflight_scalar_with_claims: |driver_and_results|::CompletionOutputPreflight = |driver_and_results|::CompletionOutputPreflight {
         has_destination: false,
         has_rebound_claims: false,
-        completed_value_kind: |dar|::COMPLETED_VALUE_SCALAR,
+        completed_value_kind: |driver_and_results|::COMPLETED_VALUE_SCALAR,
         returned_claims_empty: false,
         has_byte_sequence: false,
         has_element_view: false
     };
-    require_true(|dar|::preflight_complete_activation_output(preflight_ok));
-    require_true(!|dar|::preflight_complete_activation_output(preflight_both_companions));
-    require_true(!|dar|::preflight_complete_activation_output(preflight_scalar_with_claims));
+    require_true(|driver_and_results|::preflight_complete_activation_output(preflight_ok));
+    require_true(!|driver_and_results|::preflight_complete_activation_output(preflight_both_companions));
+    require_true(!|driver_and_results|::preflight_complete_activation_output(preflight_scalar_with_claims));
 
     // Lockstep-first claim-path match & multiset fallback.
     let expected_claim_paths: [u64; 3] = [10u64, 20u64, 30u64];
     let lockstep_claim_paths: [u64; 3] = [10u64, 20u64, 30u64];
     let reordered_claim_paths: [u64; 3] = [30u64, 10u64, 20u64];
     let mismatched_claim_paths: [u64; 3] = [10u64, 20u64, 20u64];
-    require_true(|dar|::claim_paths_match_lockstep_or_multiset(@expected_claim_paths[..], 3u64, @lockstep_claim_paths[..], 3u64));
-    require_true(|dar|::claim_paths_match_lockstep_or_multiset(@expected_claim_paths[..], 3u64, @reordered_claim_paths[..], 3u64));
-    require_true(!|dar|::claim_paths_match_lockstep_or_multiset(@expected_claim_paths[..], 3u64, @mismatched_claim_paths[..], 3u64));
-    require_true(!|dar|::claim_paths_match_lockstep_or_multiset(@expected_claim_paths[..], 3u64, @lockstep_claim_paths[..], 2u64));
+    require_true(|driver_and_results|::claim_paths_match_lockstep_or_multiset(@expected_claim_paths[..], 3u64, @lockstep_claim_paths[..], 3u64));
+    require_true(|driver_and_results|::claim_paths_match_lockstep_or_multiset(@expected_claim_paths[..], 3u64, @reordered_claim_paths[..], 3u64));
+    require_true(!|driver_and_results|::claim_paths_match_lockstep_or_multiset(@expected_claim_paths[..], 3u64, @mismatched_claim_paths[..], 3u64));
+    require_true(!|driver_and_results|::claim_paths_match_lockstep_or_multiset(@expected_claim_paths[..], 3u64, @lockstep_claim_paths[..], 2u64));
 
     // Frame slot lookup edge cases: reverse last-wins scan and sorted dense/sparse fast paths.
-    let empty_frames: [|af|::TaskFrameRow; 0] = [];
-    require_true(!|af|::find_frame_slot(@empty_frames[..], 1u64).found);
-    require_true(!|af|::find_sorted_frame_slot(@empty_frames[..], 1u64).found);
+    let empty_frames: [|activation_funding|::TaskFrameRow; 0] = [];
+    require_true(!|activation_funding|::find_frame_slot(@empty_frames[..], 1u64).found);
+    require_true(!|activation_funding|::find_sorted_frame_slot(@empty_frames[..], 1u64).found);
 
-    let dup_frames: [|af|::TaskFrameRow; 3] = [
+    let dup_frames: [|activation_funding|::TaskFrameRow; 3] = [
         make_frame(5u64, false, 0u64, 0u64),
         make_frame(7u64, false, 0u64, 0u64),
         make_frame(5u64, true, 0u64, 0u64)
     ];
-    let dup_hit: |af|::SlotOption = |af|::find_frame_slot(@dup_frames[..], 5u64);
+    let dup_hit: |activation_funding|::SlotOption = |activation_funding|::find_frame_slot(@dup_frames[..], 5u64);
     require_true(dup_hit.found && dup_hit.slot == 2u64);
-    let mid_hit: |af|::SlotOption = |af|::find_frame_slot(@dup_frames[..], 7u64);
+    let mid_hit: |activation_funding|::SlotOption = |activation_funding|::find_frame_slot(@dup_frames[..], 7u64);
     require_true(mid_hit.found && mid_hit.slot == 1u64);
-    require_true(!|af|::find_frame_slot(@dup_frames[..], 9u64).found);
+    require_true(!|activation_funding|::find_frame_slot(@dup_frames[..], 9u64).found);
 
-    let one_frame: [|af|::TaskFrameRow; 1] = [make_frame(10u64, false, 0u64, 0u64)];
-    let one_hit: |af|::SlotOption = |af|::find_sorted_frame_slot(@one_frame[..], 10u64);
+    let one_frame: [|activation_funding|::TaskFrameRow; 1] = [make_frame(10u64, false, 0u64, 0u64)];
+    let one_hit: |activation_funding|::SlotOption = |activation_funding|::find_sorted_frame_slot(@one_frame[..], 10u64);
     require_true(one_hit.found && one_hit.slot == 0u64);
-    require_true(!|af|::find_sorted_frame_slot(@one_frame[..], 9u64).found);
-    require_true(!|af|::find_sorted_frame_slot(@one_frame[..], 11u64).found);
+    require_true(!|activation_funding|::find_sorted_frame_slot(@one_frame[..], 9u64).found);
+    require_true(!|activation_funding|::find_sorted_frame_slot(@one_frame[..], 11u64).found);
 
-    let two_frames: [|af|::TaskFrameRow; 2] = [
+    let two_frames: [|activation_funding|::TaskFrameRow; 2] = [
         make_frame(10u64, false, 0u64, 0u64),
         make_frame(30u64, false, 0u64, 0u64)
     ];
-    let two_first: |af|::SlotOption = |af|::find_sorted_frame_slot(@two_frames[..], 10u64);
-    let two_last: |af|::SlotOption = |af|::find_sorted_frame_slot(@two_frames[..], 30u64);
+    let two_first: |activation_funding|::SlotOption = |activation_funding|::find_sorted_frame_slot(@two_frames[..], 10u64);
+    let two_last: |activation_funding|::SlotOption = |activation_funding|::find_sorted_frame_slot(@two_frames[..], 30u64);
     require_true(two_first.found && two_first.slot == 0u64);
     require_true(two_last.found && two_last.slot == 1u64);
-    require_true(!|af|::find_sorted_frame_slot(@two_frames[..], 20u64).found);
+    require_true(!|activation_funding|::find_sorted_frame_slot(@two_frames[..], 20u64).found);
 
-    let dense_frames: [|af|::TaskFrameRow; 4] = [
+    let dense_frames: [|activation_funding|::TaskFrameRow; 4] = [
         make_frame(10u64, false, 0u64, 0u64),
         make_frame(11u64, false, 0u64, 0u64),
         make_frame(12u64, false, 0u64, 0u64),
         make_frame(13u64, false, 0u64, 0u64)
     ];
-    let dense_hit: |af|::SlotOption = |af|::find_sorted_frame_slot(@dense_frames[..], 12u64);
+    let dense_hit: |activation_funding|::SlotOption = |activation_funding|::find_sorted_frame_slot(@dense_frames[..], 12u64);
     require_true(dense_hit.found && dense_hit.slot == 2u64);
-    require_true(!|af|::find_sorted_frame_slot(@dense_frames[..], 14u64).found);
+    require_true(!|activation_funding|::find_sorted_frame_slot(@dense_frames[..], 14u64).found);
 
-    let sparse_frames: [|af|::TaskFrameRow; 5] = [
+    let sparse_frames: [|activation_funding|::TaskFrameRow; 5] = [
         make_frame(10u64, false, 0u64, 0u64),
         make_frame(11u64, false, 0u64, 0u64),
         make_frame(20u64, false, 0u64, 0u64),
         make_frame(40u64, false, 0u64, 0u64),
         make_frame(90u64, false, 0u64, 0u64)
     ];
-    let sp_opp: |af|::SlotOption = |af|::find_sorted_frame_slot(@sparse_frames[..], 11u64);
-    let sp_mid: |af|::SlotOption = |af|::find_sorted_frame_slot(@sparse_frames[..], 40u64);
+    let sp_opp: |activation_funding|::SlotOption = |activation_funding|::find_sorted_frame_slot(@sparse_frames[..], 11u64);
+    let sp_mid: |activation_funding|::SlotOption = |activation_funding|::find_sorted_frame_slot(@sparse_frames[..], 40u64);
     require_true(sp_opp.found && sp_opp.slot == 1u64);
     require_true(sp_mid.found && sp_mid.slot == 3u64);
-    require_true(!|af|::find_sorted_frame_slot(@sparse_frames[..], 25u64).found);
+    require_true(!|activation_funding|::find_sorted_frame_slot(@sparse_frames[..], 25u64).found);
 }
 
 public machine test_unified_activation_funding_entrypoints()
     satisfies InterpreterActivationFundingTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // activation_funding: frame slot lookup positive + fail-closed missing target.
-    let frames: [|af|::TaskFrameRow; 2] = [
+    let frames: [|activation_funding|::TaskFrameRow; 2] = [
         make_frame(10u64, false, 0u64, 0u64),
         make_frame(20u64, false, 0u64, 0u64)
     ];
-    let hit: |af|::SlotOption = |entry|::find_frame_slot(@frames[..], 20u64);
-    let miss: |af|::SlotOption = |entry|::find_frame_slot(@frames[..], 99u64);
+    let hit: |activation_funding|::SlotOption = |entry|::find_frame_slot(@frames[..], 20u64);
+    let miss: |activation_funding|::SlotOption = |entry|::find_frame_slot(@frames[..], 99u64);
     require_true(hit.found && hit.slot == 1u64);
     require_true(!miss.found);
 
     // driver_and_results: activation token access admission positive + fail-closed mismatch.
-    require_true(|entry|::owned_activation_token_access_admitted(|dar|::DRIVER_ACCESS_OWNED, true));
-    require_true(!|entry|::owned_activation_token_access_admitted(|dar|::DRIVER_ACCESS_SHARED_BORROW, true));
-    require_true(|entry|::borrowed_activation_token_access_admitted(|dar|::DRIVER_ACCESS_SHARED_BORROW, true));
-    require_true(!|entry|::borrowed_activation_token_access_admitted(|dar|::DRIVER_ACCESS_OWNED, false));
+    require_true(|entry|::owned_activation_token_access_admitted(|driver_and_results|::DRIVER_ACCESS_OWNED, true));
+    require_true(!|entry|::owned_activation_token_access_admitted(|driver_and_results|::DRIVER_ACCESS_SHARED_BORROW, true));
+    require_true(|entry|::borrowed_activation_token_access_admitted(|driver_and_results|::DRIVER_ACCESS_SHARED_BORROW, true));
+    require_true(!|entry|::borrowed_activation_token_access_admitted(|driver_and_results|::DRIVER_ACCESS_OWNED, false));
 
     // step_control_and_spills: running -> parked transition positive + double-park refusal.
-    let running: |scs|::StepControlState = |entry|::step_control_running();
-    let parked: |scs|::StepTransitionResult = |entry|::step_control_park(running, 1u64, 2u64, 3u64, 0u8, 0u64);
+    let running: |step_control_and_spills|::StepControlState = |entry|::step_control_running();
+    let parked: |step_control_and_spills|::StepTransitionResult = |entry|::step_control_park(running, 1u64, 2u64, 3u64, 0u8, 0u64);
     require_true(parked.accepted);
-    let double_park: |scs|::StepTransitionResult = |entry|::step_control_park(parked.next_state, 1u64, 2u64, 3u64, 0u8, 0u64);
+    let double_park: |step_control_and_spills|::StepTransitionResult = |entry|::step_control_park(parked.next_state, 1u64, 2u64, 3u64, 0u8, 0u64);
     require_true(!double_park.accepted);
 }
 
 public machine test_flat_claim_spans_csr_joined_and_multiset_match()
     satisfies InterpreterActivationFundingTests::run
-    crashes? Trap {
-    let prefix: [|dar|::ActivationPathSegment; 2] = [
-        |dar|::ActivationPathSegment { kind: 1u8, value: 10u64 },
-        |dar|::ActivationPathSegment { kind: 2u8, value: 0u64 }
+    crashes? Trap
+{
+    let prefix: [|driver_and_results|::ActivationPathSegment; 2] = [
+        |driver_and_results|::ActivationPathSegment { kind: 1u8, value: 10u64 },
+        |driver_and_results|::ActivationPathSegment { kind: 2u8, value: 0u64 }
     ];
-    let suf_a: [|dar|::ActivationPathSegment; 1] = [|dar|::ActivationPathSegment { kind: 1u8, value: 5u64 }];
-    let suf_b: [|dar|::ActivationPathSegment; 1] = [|dar|::ActivationPathSegment { kind: 1u8, value: 9u64 }];
-    let whole_b: [|dar|::ActivationPathSegment; 3] = [
-        |dar|::ActivationPathSegment { kind: 1u8, value: 10u64 },
-        |dar|::ActivationPathSegment { kind: 2u8, value: 0u64 },
-        |dar|::ActivationPathSegment { kind: 1u8, value: 9u64 }
+    let suf_a: [|driver_and_results|::ActivationPathSegment; 1] = [|driver_and_results|::ActivationPathSegment { kind: 1u8, value: 5u64 }];
+    let suf_b: [|driver_and_results|::ActivationPathSegment; 1] = [|driver_and_results|::ActivationPathSegment { kind: 1u8, value: 9u64 }];
+    let whole_b: [|driver_and_results|::ActivationPathSegment; 3] = [
+        |driver_and_results|::ActivationPathSegment { kind: 1u8, value: 10u64 },
+        |driver_and_results|::ActivationPathSegment { kind: 2u8, value: 0u64 },
+        |driver_and_results|::ActivationPathSegment { kind: 1u8, value: 9u64 }
     ];
-    let whole_a: [|dar|::ActivationPathSegment; 3] = [
-        |dar|::ActivationPathSegment { kind: 1u8, value: 10u64 },
-        |dar|::ActivationPathSegment { kind: 2u8, value: 0u64 },
-        |dar|::ActivationPathSegment { kind: 1u8, value: 5u64 }
+    let whole_a: [|driver_and_results|::ActivationPathSegment; 3] = [
+        |driver_and_results|::ActivationPathSegment { kind: 1u8, value: 10u64 },
+        |driver_and_results|::ActivationPathSegment { kind: 2u8, value: 0u64 },
+        |driver_and_results|::ActivationPathSegment { kind: 1u8, value: 5u64 }
     ];
 
     // 1. Build expected pool via `push_joined` ([A, B, A]) and actual pool via `push` ([B, A, A]).
-    mutable exp_segs: [|dar|::ActivationPathSegment; 16];
-    mutable exp_spans: [|dar|::ActivationPathSpan; 8];
-    mutable exp_state: |dar|::FlatClaimSpansState = |entry|::flat_claim_spans_new();
-    |entry|::flat_claim_spans_push_joined(@mutable exp_state, @mutable exp_segs[..], @mutable exp_spans[..], @prefix[..], @suf_a[..]);
-    |entry|::flat_claim_spans_push_joined(@mutable exp_state, @mutable exp_segs[..], @mutable exp_spans[..], @prefix[..], @suf_b[..]);
-    |entry|::flat_claim_spans_push_joined(@mutable exp_state, @mutable exp_segs[..], @mutable exp_spans[..], @prefix[..], @suf_a[..]);
+    mutable exp_segments: [|driver_and_results|::ActivationPathSegment; 16];
+    mutable exp_spans: [|driver_and_results|::ActivationPathSpan; 8];
+    mutable exp_state: |driver_and_results|::FlatClaimSpansState = |entry|::flat_claim_spans_new();
+    |entry|::flat_claim_spans_push_joined(@mutable exp_state, @mutable exp_segments[..], @mutable exp_spans[..], @prefix[..], @suf_a[..]);
+    |entry|::flat_claim_spans_push_joined(@mutable exp_state, @mutable exp_segments[..], @mutable exp_spans[..], @prefix[..], @suf_b[..]);
+    |entry|::flat_claim_spans_push_joined(@mutable exp_state, @mutable exp_segments[..], @mutable exp_spans[..], @prefix[..], @suf_a[..]);
     require_true(exp_state.ok && exp_state.span_count == 3u64 && exp_state.segment_count == 9u64);
 
-    mutable act_segs: [|dar|::ActivationPathSegment; 16];
-    mutable act_spans: [|dar|::ActivationPathSpan; 8];
-    mutable act_state: |dar|::FlatClaimSpansState = |entry|::flat_claim_spans_new();
-    |entry|::flat_claim_spans_push(@mutable act_state, @mutable act_segs[..], @mutable act_spans[..], @whole_b[..]);
-    |entry|::flat_claim_spans_push(@mutable act_state, @mutable act_segs[..], @mutable act_spans[..], @whole_a[..]);
-    |entry|::flat_claim_spans_push(@mutable act_state, @mutable act_segs[..], @mutable act_spans[..], @whole_a[..]);
+    mutable act_segments: [|driver_and_results|::ActivationPathSegment; 16];
+    mutable act_spans: [|driver_and_results|::ActivationPathSpan; 8];
+    mutable act_state: |driver_and_results|::FlatClaimSpansState = |entry|::flat_claim_spans_new();
+    |entry|::flat_claim_spans_push(@mutable act_state, @mutable act_segments[..], @mutable act_spans[..], @whole_b[..]);
+    |entry|::flat_claim_spans_push(@mutable act_state, @mutable act_segments[..], @mutable act_spans[..], @whole_a[..]);
+    |entry|::flat_claim_spans_push(@mutable act_state, @mutable act_segments[..], @mutable act_spans[..], @whole_a[..]);
     require_true(act_state.ok && act_state.span_count == 3u64 && act_state.segment_count == 9u64);
 
     // Out-of-order multiset match succeeds and leaves both span slices sorted.
-    require_true(!|dar|::flat_claim_spans_is_sorted(@exp_segs[..], @exp_spans[..], 3u64));
-    require_true(|entry|::claim_paths_match_csr(@exp_segs[..], @mutable exp_spans[..], 3u64, @act_segs[..], @mutable act_spans[..], 3u64));
-    require_true(|dar|::flat_claim_spans_is_sorted(@exp_segs[..], @exp_spans[..], 3u64));
-    require_true(|dar|::flat_claim_spans_is_sorted(@act_segs[..], @act_spans[..], 3u64));
+    require_true(!|driver_and_results|::flat_claim_spans_is_sorted(@exp_segments[..], @exp_spans[..], 3u64));
+    require_true(|entry|::claim_paths_match_csr(@exp_segments[..], @mutable exp_spans[..], 3u64, @act_segments[..], @mutable act_spans[..], 3u64));
+    require_true(|driver_and_results|::flat_claim_spans_is_sorted(@exp_segments[..], @exp_spans[..], 3u64));
+    require_true(|driver_and_results|::flat_claim_spans_is_sorted(@act_segments[..], @act_spans[..], 3u64));
 
     // Lockstep fast path on already-sorted pools also succeeds.
-    require_true(|entry|::claim_paths_match_csr(@exp_segs[..], @mutable exp_spans[..], 3u64, @act_segs[..], @mutable act_spans[..], 3u64));
+    require_true(|entry|::claim_paths_match_csr(@exp_segments[..], @mutable exp_spans[..], 3u64, @act_segments[..], @mutable act_spans[..], 3u64));
 
     // Negative twin 1: wrong duplicate multiplicity ([A, A, B] vs [A, B, B]) fails closed.
     act_spans[1u64] = act_spans[2u64];
-    require_true(!|entry|::claim_paths_match_csr(@exp_segs[..], @mutable exp_spans[..], 3u64, @act_segs[..], @mutable act_spans[..], 3u64));
+    require_true(!|entry|::claim_paths_match_csr(@exp_segments[..], @mutable exp_spans[..], 3u64, @act_segments[..], @mutable act_spans[..], 3u64));
 
     // Negative twin 2: count mismatch and out-of-bounds span fail closed.
-    require_true(!|entry|::claim_paths_match_csr(@exp_segs[..], @mutable exp_spans[..], 3u64, @act_segs[..], @mutable act_spans[..], 2u64));
-    act_spans[0u64] = |dar|::ActivationPathSpan { start: 15u64, len: 3u64 };
-    require_true(!|entry|::claim_paths_match_csr(@exp_segs[..], @mutable exp_spans[..], 3u64, @act_segs[..], @mutable act_spans[..], 3u64));
+    require_true(!|entry|::claim_paths_match_csr(@exp_segments[..], @mutable exp_spans[..], 3u64, @act_segments[..], @mutable act_spans[..], 2u64));
+    act_spans[0u64] = |driver_and_results|::ActivationPathSpan { start: 15u64, len: 3u64 };
+    require_true(!|entry|::claim_paths_match_csr(@exp_segments[..], @mutable exp_spans[..], 3u64, @act_segments[..], @mutable act_spans[..], 3u64));
 
     // Negative twin 3: `push_joined` fails closed with sticky `ok = false` on segment or span overflow.
-    mutable tiny_segs: [|dar|::ActivationPathSegment; 2];
-    mutable tiny_spans: [|dar|::ActivationPathSpan; 2];
-    mutable ovf_seg_state: |dar|::FlatClaimSpansState = |entry|::flat_claim_spans_new();
-    |entry|::flat_claim_spans_push_joined(@mutable ovf_seg_state, @mutable tiny_segs[..], @mutable tiny_spans[..], @prefix[..], @suf_a[..]);
-    require_true(!ovf_seg_state.ok && ovf_seg_state.span_count == 0u64);
+    mutable tiny_segments: [|driver_and_results|::ActivationPathSegment; 2];
+    mutable tiny_spans: [|driver_and_results|::ActivationPathSpan; 2];
+    mutable ovf_segment_state: |driver_and_results|::FlatClaimSpansState = |entry|::flat_claim_spans_new();
+    |entry|::flat_claim_spans_push_joined(@mutable ovf_segment_state, @mutable tiny_segments[..], @mutable tiny_spans[..], @prefix[..], @suf_a[..]);
+    require_true(!ovf_segment_state.ok && ovf_segment_state.span_count == 0u64);
 
-    mutable ok_segs: [|dar|::ActivationPathSegment; 4];
-    mutable zero_spans: [|dar|::ActivationPathSpan; 0];
-    mutable ovf_span_state: |dar|::FlatClaimSpansState = |entry|::flat_claim_spans_new();
-    |entry|::flat_claim_spans_push_joined(@mutable ovf_span_state, @mutable ok_segs[..], @mutable zero_spans[..], @prefix[..], @suf_a[..]);
+    mutable ok_segments: [|driver_and_results|::ActivationPathSegment; 4];
+    mutable zero_spans: [|driver_and_results|::ActivationPathSpan; 0];
+    mutable ovf_span_state: |driver_and_results|::FlatClaimSpansState = |entry|::flat_claim_spans_new();
+    |entry|::flat_claim_spans_push_joined(@mutable ovf_span_state, @mutable ok_segments[..], @mutable zero_spans[..], @prefix[..], @suf_a[..]);
     require_true(!ovf_span_state.ok && ovf_span_state.segment_count == 0u64);
 }
 
 public machine test_activation_funding_hardening_tags_bounds_and_spill_widths()
     satisfies InterpreterActivationFundingTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. Zero-bit scalar integer fails closed in task_value_size and entry_prepare_bytes.
-    require_true(!|af|::task_value_size(make_val(|af|::VALUE_SCALAR_INT, 0u64, true, false)).valid);
-    let zero_bit_params: [|af|::TaskValueRow; 1] = [make_val(|af|::VALUE_SCALAR_INT, 0u64, true, false)];
-    require_true(!|af|::entry_prepare_bytes(@zero_bit_params[..]).valid);
+    require_true(!|activation_funding|::task_value_size(make_val(|activation_funding|::VALUE_SCALAR_INT, 0u64, true, false)).valid);
+    let zero_bit_parameters: [|activation_funding|::TaskValueRow; 1] = [make_val(|activation_funding|::VALUE_SCALAR_INT, 0u64, true, false)];
+    require_true(!|activation_funding|::entry_prepare_bytes(@zero_bit_parameters[..]).valid);
 
     // 2. find_sorted_frame_slot verifies identity on dense-endpoint fast path (does not trust duplicate/corrupt interior).
-    let corrupt_dense: [|af|::TaskFrameRow; 4] = [
+    let corrupt_dense: [|activation_funding|::TaskFrameRow; 4] = [
         make_frame(10u64, false, 0u64, 0u64),
         make_frame(10u64, false, 0u64, 0u64),
         make_frame(12u64, false, 0u64, 0u64),
         make_frame(13u64, false, 0u64, 0u64)
     ];
-    require_true(!|af|::find_sorted_frame_slot(@corrupt_dense[..], 11u64).found);
-    let ok_dense_hit: |af|::SlotOption = |af|::find_sorted_frame_slot(@corrupt_dense[..], 12u64);
+    require_true(!|activation_funding|::find_sorted_frame_slot(@corrupt_dense[..], 11u64).found);
+    let ok_dense_hit: |activation_funding|::SlotOption = |activation_funding|::find_sorted_frame_slot(@corrupt_dense[..], 12u64);
     require_true(ok_dense_hit.found && ok_dense_hit.slot == 2u64);
 
     // 3. Unknown filter and unknown storage fail closed instead of returning 0 bytes / treating as split.
-    let single_frame: [|af|::TaskFrameRow; 1] = [make_frame(1u64, false, 0u64, 0u64)];
+    let single_frame: [|activation_funding|::TaskFrameRow; 1] = [make_frame(1u64, false, 0u64, 0u64)];
     let single_size: [u64; 1] = [16u64];
     let no_calls: [u64; 0] = [];
     mutable visit_states: [u64; 4] = zero_value::<[u64; 4]>();
     mutable bounds: [u64; 4] = zero_value::<[u64; 4]>();
     mutable pending_slot: [u64; 4] = zero_value::<[u64; 4]>();
     mutable pending_leaving: [bool8; 4] = zero_value::<[bool8; 4]>();
-    require_true(!|af|::path_bound(
+    require_true(!|activation_funding|::path_bound(
         1u64,
         @single_frame[..],
         @single_size[..],
@@ -794,8 +884,8 @@ public machine test_activation_funding_hardening_tags_bounds_and_spill_widths()
         @mutable pending_leaving[..],
         16u64
     ).valid);
-    let prep_ok: |af|::SizeOption = |af|::SizeOption { valid: true, bytes: 8u64 };
-    require_true(!|af|::supports_retained(
+    let prep_ok: |activation_funding|::SizeOption = |activation_funding|::SizeOption { valid: true, bytes: 8u64 };
+    require_true(!|activation_funding|::supports_retained(
         99u64,
         1u64,
         prep_ok,
@@ -812,13 +902,13 @@ public machine test_activation_funding_hardening_tags_bounds_and_spill_widths()
     ));
 
     // 4. driver_and_results: reject non-borrow expected_access, invalid lease_mode, unknown completed_value_kind, and OOB CSR spans.
-    let owned_ref_entries: [|dar|::ReferenceTypeEntry; 1] = [|dar|::ReferenceTypeEntry { type_identity: 5u64, is_reference: true, referent_type: 50u64, access: |dar|::DRIVER_ACCESS_OWNED }];
-    require_true(!|dar|::find_lease_reference_type(@owned_ref_entries[..], 50u64, |dar|::DRIVER_ACCESS_OWNED).found);
-    require_true(!|dar|::find_lease_reference_type(@owned_ref_entries[..], 50u64, 99u8).found);
+    let owned_ref_entries: [|driver_and_results|::ReferenceTypeEntry; 1] = [|driver_and_results|::ReferenceTypeEntry { type_identity: 5u64, is_reference: true, referent_type: 50u64, access: |driver_and_results|::DRIVER_ACCESS_OWNED }];
+    require_true(!|driver_and_results|::find_lease_reference_type(@owned_ref_entries[..], 50u64, |driver_and_results|::DRIVER_ACCESS_OWNED).found);
+    require_true(!|driver_and_results|::find_lease_reference_type(@owned_ref_entries[..], 50u64, 99u8).found);
 
-    let bad_lease_mode: |dar|::LeaseGetInput = |dar|::LeaseGetInput {
-        argument_access: |dar|::DRIVER_ACCESS_SHARED_BORROW,
-        parked_control_state: |dar|::DRIVER_STEP_LEASED,
+    let bad_lease_mode: |driver_and_results|::LeaseGetInput = |driver_and_results|::LeaseGetInput {
+        argument_access: |driver_and_results|::DRIVER_ACCESS_SHARED_BORROW,
+        parked_control_state: |driver_and_results|::DRIVER_STEP_LEASED,
         parked_lease_mode: 0u8,
         shape_lease_mode: 0u8,
         shape_requires_mutable: false,
@@ -826,9 +916,9 @@ public machine test_activation_funding_hardening_tags_bounds_and_spill_widths()
         dest_place_in_use: false,
         has_referent: true
     };
-    require_true(!|dar|::admit_lease_get_activation(bad_lease_mode));
+    require_true(!|driver_and_results|::admit_lease_get_activation(bad_lease_mode));
 
-    let bad_completed_kind: |dar|::CompletionOutputPreflight = |dar|::CompletionOutputPreflight {
+    let bad_completed_kind: |driver_and_results|::CompletionOutputPreflight = |driver_and_results|::CompletionOutputPreflight {
         has_destination: false,
         has_rebound_claims: false,
         completed_value_kind: 99u8,
@@ -836,53 +926,60 @@ public machine test_activation_funding_hardening_tags_bounds_and_spill_widths()
         has_byte_sequence: false,
         has_element_view: false
     };
-    require_true(!|dar|::preflight_complete_activation_output(bad_completed_kind));
+    require_true(!|driver_and_results|::preflight_complete_activation_output(bad_completed_kind));
 
-    let one_seg: [|dar|::ActivationPathSegment; 1] = [|dar|::ActivationPathSegment { kind: 1u8, value: 1u64 }];
-    let oob_spans: [|dar|::ActivationPathSpan; 2] = [
-        |dar|::ActivationPathSpan { start: 0u64, len: 5u64 },
-        |dar|::ActivationPathSpan { start: 0u64, len: 1u64 }
+    let one_segment: [|driver_and_results|::ActivationPathSegment; 1] = [|driver_and_results|::ActivationPathSegment { kind: 1u8, value: 1u64 }];
+    let oob_spans: [|driver_and_results|::ActivationPathSpan; 2] = [
+        |driver_and_results|::ActivationPathSpan { start: 0u64, len: 5u64 },
+        |driver_and_results|::ActivationPathSpan { start: 0u64, len: 1u64 }
     ];
-    require_true(!|dar|::flat_claim_spans_is_sorted(@one_seg[..], @oob_spans[..], 1u64));
-    require_true(!|dar|::flat_claim_spans_is_sorted(@one_seg[..], @oob_spans[..], 2u64));
+    require_true(!|driver_and_results|::flat_claim_spans_is_sorted(@one_segment[..], @oob_spans[..], 1u64));
+    require_true(!|driver_and_results|::flat_claim_spans_is_sorted(@one_segment[..], @oob_spans[..], 2u64));
 
     // 5. step_control_and_spills: reject unknown lease modes + invalid spill widths & overflowing boolean/f32 bits.
-    let s0: |scs|::StepControlState = |scs|::step_control_running();
-    require_true(!|scs|::step_control_park(s0, 1u64, 2u64, 3u64, 99u8, 4u64).accepted);
-    let bogus_waiting: |scs|::StepControlState = |scs|::StepControlState {
-        state_kind: |scs|::STEP_STATE_WAITING,
+    let s0: |step_control_and_spills|::StepControlState = |step_control_and_spills|::step_control_running();
+    require_true(!|step_control_and_spills|::step_control_park(s0, 1u64, 2u64, 3u64, 99u8, 4u64).accepted);
+    let bogus_waiting: |step_control_and_spills|::StepControlState = |step_control_and_spills|::StepControlState {
+        state_kind: |step_control_and_spills|::STEP_STATE_WAITING,
         suspension_identity: 1u64,
         publication_slot_identity: 2u64,
         reply_type_identity: 3u64,
         lease_mode: 99u8,
         lease_payload_type_identity: 4u64
     };
-    require_true(!|scs|::step_control_open_lease(bogus_waiting, 1u64, 2u64, 99u8, 4u64, 3u64).accepted);
-    let bogus_leased: |scs|::StepControlState = |scs|::StepControlState {
-        state_kind: |scs|::STEP_STATE_LEASED,
+    require_true(!|step_control_and_spills|::step_control_open_lease(bogus_waiting, 1u64, 2u64, 99u8, 4u64, 3u64).accepted);
+    let bogus_leased: |step_control_and_spills|::StepControlState = |step_control_and_spills|::StepControlState {
+        state_kind: |step_control_and_spills|::STEP_STATE_LEASED,
         suspension_identity: 1u64,
         publication_slot_identity: 2u64,
         reply_type_identity: 3u64,
         lease_mode: 99u8,
         lease_payload_type_identity: 4u64
     };
-    require_true(!|scs|::step_control_answer_lease(bogus_leased, 99u8, 4u64, 3u64).accepted);
+    require_true(!|step_control_and_spills|::step_control_answer_lease(bogus_leased, 99u8, 4u64, 3u64).accepted);
 
-    require_true(!|scs|::encode_spill_scalar_u64(|scs|::SPILL_SCALAR_BOOLEAN, 1u64, 2u64).should_spill);
-    require_true(!|scs|::encode_spill_scalar_u64(|scs|::SPILL_SCALAR_BOOLEAN, 1u64, 0x100u64).should_spill);
-    require_true(!|scs|::encode_spill_scalar_u64(|scs|::SPILL_SCALAR_BINARY32, 32u64, 0x1_0000_0000u64).should_spill);
-    let ok_f32_enc: |scs|::EncodedSpill = |scs|::encode_spill_scalar_u64(|scs|::SPILL_SCALAR_BINARY32, 32u64, 0x3f80_0000u64);
+    require_true(!|step_control_and_spills|::encode_spill_scalar_u64(|step_control_and_spills|::SPILL_SCALAR_BOOLEAN, 1u64, 2u64).should_spill);
+    require_true(!|step_control_and_spills|::encode_spill_scalar_u64(|step_control_and_spills|::SPILL_SCALAR_BOOLEAN, 1u64, 0x100u64).should_spill);
+    require_true(!|step_control_and_spills|::encode_spill_scalar_u64(|step_control_and_spills|::SPILL_SCALAR_BINARY32, 32u64, 0x1_0000_0000u64).should_spill);
+    let ok_f32_enc: |step_control_and_spills|::EncodedSpill = |step_control_and_spills|::encode_spill_scalar_u64(
+        |step_control_and_spills|::SPILL_SCALAR_BINARY32,
+        32u64,
+        0x3f80_0000u64
+    );
     require_true(ok_f32_enc.should_spill && ok_f32_enc.byte_width == 4u64);
 
     let wide_bool: [u8; 2] = [1u8, 0u8];
-    require_true(!|scs|::decode_spill_scalar_u64(|scs|::SPILL_SCALAR_BOOLEAN, @wide_bool[..]).valid);
+    require_true(!|step_control_and_spills|::decode_spill_scalar_u64(|step_control_and_spills|::SPILL_SCALAR_BOOLEAN, @wide_bool[..]).valid);
     let short_f32: [u8; 2] = [0u8, 0u8];
-    require_true(!|scs|::decode_spill_scalar_u64(|scs|::SPILL_SCALAR_BINARY32, @short_f32[..]).valid);
+    require_true(!|step_control_and_spills|::decode_spill_scalar_u64(|step_control_and_spills|::SPILL_SCALAR_BINARY32, @short_f32[..]).valid);
     let wide_f32: [u8; 8] = [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
-    require_true(!|scs|::decode_spill_scalar_u64(|scs|::SPILL_SCALAR_BINARY32, @wide_f32[..]).valid);
+    require_true(!|step_control_and_spills|::decode_spill_scalar_u64(|step_control_and_spills|::SPILL_SCALAR_BINARY32, @wide_f32[..]).valid);
     let short_f64: [u8; 4] = [0u8, 0u8, 0u8, 0u8];
-    require_true(!|scs|::decode_spill_scalar_u64(|scs|::SPILL_SCALAR_BINARY64, @short_f64[..]).valid);
+    require_true(!|step_control_and_spills|::decode_spill_scalar_u64(|step_control_and_spills|::SPILL_SCALAR_BINARY64, @short_f64[..]).valid);
     let ok_f64: [u8; 8] = [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0xf0u8, 0x3fu8];
-    let decoded_f64: |scs|::DecodedSpill = |scs|::decode_spill_scalar_u64(|scs|::SPILL_SCALAR_BINARY64, @ok_f64[..]);
+    let decoded_f64: |step_control_and_spills|::DecodedSpill = |step_control_and_spills|::decode_spill_scalar_u64(
+        |step_control_and_spills|::SPILL_SCALAR_BINARY64,
+        @ok_f64[..]
+    );
     require_true(decoded_f64.valid && decoded_f64.unsigned_value == 0x3ff0_0000_0000_0000u64);
 }

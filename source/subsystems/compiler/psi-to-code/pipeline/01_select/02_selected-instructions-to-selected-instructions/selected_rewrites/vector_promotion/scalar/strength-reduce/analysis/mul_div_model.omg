@@ -87,54 +87,54 @@ public machine trailing_zeros_u64(
     let outcome: u8 = match first_value == 0u64 {
         true -> 64u8,
         false -> {
-            let z32: bool8 = (first_value & 0xffffffffu64) == 0u64;
-            let m1: u64 = match z32 {
+            let low_32_bits_zero: bool8 = (first_value & 0xffffffffu64) == 0u64;
+            let bits_after_32_bit_check: u64 = match low_32_bits_zero {
                 true -> first_value >> 32u64,
                 false -> first_value
             };
-            let b1: u8 = match z32 {
+            let count_after_32_bit_check: u8 = match low_32_bits_zero {
                 true -> 32u8,
                 false -> 0u8
             };
-            let z16: bool8 = (m1 & 0xffffu64) == 0u64;
-            let m2: u64 = match z16 {
-                true -> m1 >> 16u64,
-                false -> m1
+            let low_16_bits_zero: bool8 = (bits_after_32_bit_check & 0xffffu64) == 0u64;
+            let bits_after_16_bit_check: u64 = match low_16_bits_zero {
+                true -> bits_after_32_bit_check >> 16u64,
+                false -> bits_after_32_bit_check
             };
-            let b2: u8 = match z16 {
-                true -> b1 + 16u8,
-                false -> b1
+            let count_after_16_bit_check: u8 = match low_16_bits_zero {
+                true -> count_after_32_bit_check + 16u8,
+                false -> count_after_32_bit_check
             };
-            let z8: bool8 = (m2 & 0xffu64) == 0u64;
-            let m3: u64 = match z8 {
-                true -> m2 >> 8u64,
-                false -> m2
+            let low_8_bits_zero: bool8 = (bits_after_16_bit_check & 0xffu64) == 0u64;
+            let bits_after_8_bit_check: u64 = match low_8_bits_zero {
+                true -> bits_after_16_bit_check >> 8u64,
+                false -> bits_after_16_bit_check
             };
-            let b3: u8 = match z8 {
-                true -> b2 + 8u8,
-                false -> b2
+            let count_after_8_bit_check: u8 = match low_8_bits_zero {
+                true -> count_after_16_bit_check + 8u8,
+                false -> count_after_16_bit_check
             };
-            let z4: bool8 = (m3 & 0xfu64) == 0u64;
-            let m4: u64 = match z4 {
-                true -> m3 >> 4u64,
-                false -> m3
+            let low_4_bits_zero: bool8 = (bits_after_8_bit_check & 0xfu64) == 0u64;
+            let bits_after_4_bit_check: u64 = match low_4_bits_zero {
+                true -> bits_after_8_bit_check >> 4u64,
+                false -> bits_after_8_bit_check
             };
-            let b4: u8 = match z4 {
-                true -> b3 + 4u8,
-                false -> b3
+            let count_after_4_bit_check: u8 = match low_4_bits_zero {
+                true -> count_after_8_bit_check + 4u8,
+                false -> count_after_8_bit_check
             };
-            let z2: bool8 = (m4 & 0x3u64) == 0u64;
-            let m5: u64 = match z2 {
-                true -> m4 >> 2u64,
-                false -> m4
+            let low_2_bits_zero: bool8 = (bits_after_4_bit_check & 0x3u64) == 0u64;
+            let bits_after_2_bit_check: u64 = match low_2_bits_zero {
+                true -> bits_after_4_bit_check >> 2u64,
+                false -> bits_after_4_bit_check
             };
-            let b5: u8 = match z2 {
-                true -> b4 + 2u8,
-                false -> b4
+            let count_after_2_bit_check: u8 = match low_2_bits_zero {
+                true -> count_after_4_bit_check + 2u8,
+                false -> count_after_4_bit_check
             };
-            match (m5 & 0x1u64) == 0u64 {
-                true -> b5 + 1u8,
-                false -> b5
+            match (bits_after_2_bit_check & 0x1u64) == 0u64 {
+                true -> count_after_2_bit_check + 1u8,
+                false -> count_after_2_bit_check
             }
         }
     };
@@ -233,7 +233,7 @@ machine step_u_q2(
     q2: u64,
     r2: u64,
     depth: u64,
-    cur_add: bool8
+    current_add: bool8
 ) -> StepPair {
     let r2_plus1: u64 = wrap_add_u64(r2, 1u64);
     let d_minus_r2: u64 = wrap_sub_u64(depth, r2);
@@ -243,9 +243,9 @@ machine step_u_q2(
         true -> StepPair {
                 q: wrap_add_u64(q2x, 1u64),
                 r: wrap_sub_u64(r2x_plus1, depth),
-                add: cur_add || q2 >= (TWO63 - 1u64)
+                add: current_add || q2 >= (TWO63 - 1u64)
             },
-        false -> StepPair { q: q2x, r: r2x_plus1, add: cur_add || q2 >= TWO63 }
+        false -> StepPair { q: q2x, r: r2x_plus1, add: current_add || q2 >= TWO63 }
     };
     outcome
 }
@@ -267,16 +267,16 @@ machine magic_unsigned_loop(
     let outcome: MagicUnsigned = match position >= 128u8 {
         true -> MagicUnsigned { magic: wrap_add_u64(q2, 1u64), shift: 64u8, add: add },
         false -> {
-            let param_count: u8 = position + 1u8;
+            let parameter_count: u8 = position + 1u8;
             let s1: StepPair = step_u_q1(q1, second_value, nc);
             let s2: StepPair = step_u_q2(q2, r2, depth, add);
             let delta: u64 = wrap_sub_u64(wrap_sub_u64(depth, 1u64), s2.r);
-            let keep_going: bool8 = param_count < 128u8 && (s1.q < delta || (s1.q == delta && s1.r == 0u64));
+            let keep_going: bool8 = parameter_count < 128u8 && (s1.q < delta || (s1.q == delta && s1.r == 0u64));
             match keep_going {
-                true -> magic_unsigned_loop(depth, nc, param_count, s1.q, s1.r, s2.q, s2.r, s2.add),
+                true -> magic_unsigned_loop(depth, nc, parameter_count, s1.q, s1.r, s2.q, s2.r, s2.add),
                 false -> MagicUnsigned {
                         magic: wrap_add_u64(s2.q, 1u64),
-                        shift: param_count - 64u8,
+                        shift: parameter_count - 64u8,
                         add: s2.add
                     }
             }
@@ -336,18 +336,18 @@ machine magic_signed_loop(
             MagicSigned { magic_bits: mask, shift: 64u8, add: mask >= TWO63 }
         },
         false -> {
-            let param_count: u8 = position + 1u8;
+            let parameter_count: u8 = position + 1u8;
             let s1: StepPair = step_s_qr(q1, second_value, nc);
             let s2: StepPair = step_s_qr(q2, r2, depth);
             let delta: u64 = wrap_sub_u64(depth, s2.r);
-            let keep_going: bool8 = param_count < 128u8 && (s1.q < delta || (s1.q == delta && s1.r == 0u64));
+            let keep_going: bool8 = parameter_count < 128u8 && (s1.q < delta || (s1.q == delta && s1.r == 0u64));
             match keep_going {
-                true -> magic_signed_loop(depth, nc, param_count, s1.q, s1.r, s2.q, s2.r),
+                true -> magic_signed_loop(depth, nc, parameter_count, s1.q, s1.r, s2.q, s2.r),
                 false -> {
                     let member: u64 = wrap_add_u64(s2.q, 1u64);
                     MagicSigned {
                         magic_bits: member,
-                        shift: param_count - 64u8,
+                        shift: parameter_count - 64u8,
                         add: member >= TWO63
                     }
                 }

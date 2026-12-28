@@ -1,4 +1,4 @@
-use callables.omg as cb;
+use callables.omg;
 use calling_abis.omg as abi;
 use callables_and_abis.omg as entry;
 
@@ -26,16 +26,16 @@ public machine test_callable_contract_admission_and_dedup()
     crashes? Trap
 {
     // Closed callable crash-axis checks.
-    assert_true(|cb|::require_closed_callable(true, true, |cb|::CRASH_AXIS_NONE, false) == |cb|::CB_OK);
-    assert_true(|cb|::require_closed_callable(true, true, |cb|::CRASH_AXIS_ROUTES, true) == |cb|::CB_OK);
-    assert_true(|cb|::require_closed_callable(true, true, |cb|::CRASH_AXIS_NONE, true) == |cb|::CB_FOREIGN);
-    assert_true(|cb|::require_closed_callable(false, true, |cb|::CRASH_AXIS_NONE, false) == |cb|::CB_REJECT);
-    assert_true(|cb|::require_closed_callable(true, false, |cb|::CRASH_AXIS_NONE, false) == |cb|::CB_REJECT);
+    assert_true(|callables|::require_closed_callable(true, true, |callables|::CRASH_AXIS_NONE, false) == |callables|::CB_OK);
+    assert_true(|callables|::require_closed_callable(true, true, |callables|::CRASH_AXIS_ROUTES, true) == |callables|::CB_OK);
+    assert_true(|callables|::require_closed_callable(true, true, |callables|::CRASH_AXIS_NONE, true) == |callables|::CB_FOREIGN);
+    assert_true(|callables|::require_closed_callable(false, true, |callables|::CRASH_AXIS_NONE, false) == |callables|::CB_REJECT);
+    assert_true(|callables|::require_closed_callable(true, false, |callables|::CRASH_AXIS_NONE, false) == |callables|::CB_REJECT);
 
-    mutable contracts: [|cb|::CallableContractRow; 4];
+    mutable contracts: [|callables|::CallableContractRow; 4];
 
     // Stale handle -> ForeignIdentity.
-    let stale: |cb|::CallableTypeInput = |cb|::CallableTypeInput {
+    let stale: |callables|::CallableTypeInput = |callables|::CallableTypeInput {
         source_valid: false,
         source_handle: 999u64,
         has_cached_contract: false,
@@ -45,7 +45,7 @@ public machine test_callable_contract_admission_and_dedup()
         refined_ceiling_closed: false,
         axes_closed: true,
         has_authored_reach_ceiling: true,
-        crash_axis: |cb|::CRASH_AXIS_NONE,
+        crash_axis: |callables|::CRASH_AXIS_NONE,
         has_crash_routes: false,
         has_rigid_param_or_result: false,
         identity_hash: 100u64,
@@ -53,10 +53,10 @@ public machine test_callable_contract_admission_and_dedup()
         signature_hash: 10u64,
         envelope_hash: 20u64
     };
-    assert_true(|cb|::resolve_callable_type(stale, @mutable contracts[..], 0u64).status == |cb|::CB_FOREIGN);
+    assert_true(|callables|::resolve_callable_type(stale, @mutable contracts[..], 0u64).status == |callables|::CB_FOREIGN);
 
     // First valid contract inserts row 0; identical second occurrence reuses row 0 without lifetime subst.
-    let first_in: |cb|::CallableTypeInput = |cb|::CallableTypeInput {
+    let first_in: |callables|::CallableTypeInput = |callables|::CallableTypeInput {
         source_valid: true,
         source_handle: 1u64,
         has_cached_contract: false,
@@ -66,7 +66,7 @@ public machine test_callable_contract_admission_and_dedup()
         refined_ceiling_closed: false,
         axes_closed: true,
         has_authored_reach_ceiling: true,
-        crash_axis: |cb|::CRASH_AXIS_NONE,
+        crash_axis: |callables|::CRASH_AXIS_NONE,
         has_crash_routes: false,
         has_rigid_param_or_result: false,
         identity_hash: 100u64,
@@ -74,14 +74,19 @@ public machine test_callable_contract_admission_and_dedup()
         signature_hash: 10u64,
         envelope_hash: 20u64
     };
-    let first_value: |cb|::CallableTypeResult = |cb|::resolve_callable_type(first_in, @mutable contracts[..], 0u64);
-    assert_true(first_value.status == |cb|::CB_OK && first_value.contract_id == 0u64 && first_value.contract_count == 1u64);
+    let first_callable_type_result: |callables|::CallableTypeResult = |callables|::resolve_callable_type(first_in, @mutable contracts[..], 0u64);
+    assert_true(first_callable_type_result.status == |callables|::CB_OK && first_callable_type_result.contract_id == 0u64 && first_callable_type_result.contract_count == 1u64);
 
-    let second_value: |cb|::CallableTypeResult = |cb|::resolve_callable_type(first_in, @mutable contracts[..], first_value.contract_count);
-    assert_true(second_value.status == |cb|::CB_OK && second_value.contract_id == 0u64 && second_value.contract_count == 1u64 && !second_value.needed_lifetime_subst);
+    let second_callable_type_result: |callables|::CallableTypeResult = |callables|::resolve_callable_type(
+        first_in,
+        @mutable contracts[..],
+        first_callable_type_result.contract_count
+    );
+    assert_true(second_callable_type_result.status == |callables|::CB_OK && second_callable_type_result.contract_id == 0u64 && second_callable_type_result.contract_count == 1u64
+        && !second_callable_type_result.needed_lifetime_subst);
 
     // Equal identity with mismatched lifetime count or signature -> ForeignIdentity.
-    let bad_lt: |cb|::CallableTypeInput = |cb|::CallableTypeInput {
+    let bad_lt: |callables|::CallableTypeInput = |callables|::CallableTypeInput {
         source_valid: true,
         source_handle: 2u64,
         has_cached_contract: false,
@@ -91,7 +96,7 @@ public machine test_callable_contract_admission_and_dedup()
         refined_ceiling_closed: false,
         axes_closed: true,
         has_authored_reach_ceiling: true,
-        crash_axis: |cb|::CRASH_AXIS_NONE,
+        crash_axis: |callables|::CRASH_AXIS_NONE,
         has_crash_routes: false,
         has_rigid_param_or_result: false,
         identity_hash: 100u64,
@@ -99,10 +104,10 @@ public machine test_callable_contract_admission_and_dedup()
         signature_hash: 10u64,
         envelope_hash: 20u64
     };
-    assert_true(|cb|::resolve_callable_type(bad_lt, @mutable contracts[..], second_value.contract_count).status == |cb|::CB_FOREIGN);
+    assert_true(|callables|::resolve_callable_type(bad_lt, @mutable contracts[..], second_callable_type_result.contract_count).status == |callables|::CB_FOREIGN);
 
     // Recursive callable signature -> Unserved.
-    let rec_in: |cb|::CallableTypeInput = |cb|::CallableTypeInput {
+    let rec_in: |callables|::CallableTypeInput = |callables|::CallableTypeInput {
         source_valid: true,
         source_handle: 3u64,
         has_cached_contract: false,
@@ -112,7 +117,7 @@ public machine test_callable_contract_admission_and_dedup()
         refined_ceiling_closed: false,
         axes_closed: true,
         has_authored_reach_ceiling: true,
-        crash_axis: |cb|::CRASH_AXIS_NONE,
+        crash_axis: |callables|::CRASH_AXIS_NONE,
         has_crash_routes: false,
         has_rigid_param_or_result: false,
         identity_hash: 200u64,
@@ -120,22 +125,22 @@ public machine test_callable_contract_admission_and_dedup()
         signature_hash: 30u64,
         envelope_hash: 40u64
     };
-    assert_true(|cb|::resolve_callable_type(rec_in, @mutable contracts[..], second_value.contract_count).status == |cb|::CB_UNSERVED);
+    assert_true(|callables|::resolve_callable_type(rec_in, @mutable contracts[..], second_callable_type_result.contract_count).status == |callables|::CB_UNSERVED);
 }
 
 public machine test_machine_value_descriptor_interning()
     satisfies Stage05CallablesAndAbisTests::run
     crashes? Trap
 {
-    mutable descs: [|cb|::MachineSelectionRow; 4];
+    mutable descs: [|callables|::MachineSelectionRow; 4];
 
-    let valid_mv: |cb|::MachineValueInput = |cb|::MachineValueInput {
+    let valid_mv: |callables|::MachineValueInput = |callables|::MachineValueInput {
         type_ref_valid: true,
         is_callable_type: true,
         contract_id: 1u64,
         selected_valid: true,
         selected_symbol: 50u64,
-        selected_kind: |cb|::SYM_STATE,
+        selected_kind: |callables|::SYM_STATE,
         selected_parent: 40u64,
         entry_symbol: 50u64,
         has_const_literal: false,
@@ -149,21 +154,27 @@ public machine test_machine_value_descriptor_interning()
         conformance_hash: 0u64,
         requirement_hash: 800u64
     };
-    let d0: |cb|::MachineValueResult = |cb|::lower_machine_value(valid_mv, @mutable descs[..], 0u64);
-    assert_true(d0.status == |cb|::CB_OK && d0.descriptor_id == 0u64 && d0.descriptor_count == 1u64 && !d0.reused_descriptor);
+    let first_machine_value_result: |callables|::MachineValueResult = |callables|::lower_machine_value(valid_mv, @mutable descs[..], 0u64);
+    assert_true(first_machine_value_result.status == |callables|::CB_OK && first_machine_value_result.descriptor_id == 0u64 && first_machine_value_result.descriptor_count == 1u64
+        && !first_machine_value_result.reused_descriptor);
 
     // Identical selection reuses descriptor 0.
-    let d1: |cb|::MachineValueResult = |cb|::lower_machine_value(valid_mv, @mutable descs[..], d0.descriptor_count);
-    assert_true(d1.status == |cb|::CB_OK && d1.descriptor_id == 0u64 && d1.descriptor_count == 1u64 && d1.reused_descriptor);
+    let second_machine_value_result: |callables|::MachineValueResult = |callables|::lower_machine_value(
+        valid_mv,
+        @mutable descs[..],
+        first_machine_value_result.descriptor_count
+    );
+    assert_true(second_machine_value_result.status == |callables|::CB_OK && second_machine_value_result.descriptor_id == 0u64 && second_machine_value_result.descriptor_count == 1u64
+        && second_machine_value_result.reused_descriptor);
 
     // Conformance without requirement -> ForeignIdentity.
-    let bad_conf: |cb|::MachineValueInput = |cb|::MachineValueInput {
+    let bad_conf: |callables|::MachineValueInput = |callables|::MachineValueInput {
         type_ref_valid: true,
         is_callable_type: true,
         contract_id: 1u64,
         selected_valid: true,
         selected_symbol: 40u64,
-        selected_kind: |cb|::SYM_MACHINE,
+        selected_kind: |callables|::SYM_MACHINE,
         selected_parent: 0u64,
         entry_symbol: 50u64,
         has_const_literal: false,
@@ -177,16 +188,16 @@ public machine test_machine_value_descriptor_interning()
         conformance_hash: 900u64,
         requirement_hash: 0u64
     };
-    assert_true(|cb|::lower_machine_value(bad_conf, @mutable descs[..], d1.descriptor_count).status == |cb|::CB_FOREIGN);
+    assert_true(|callables|::lower_machine_value(bad_conf, @mutable descs[..], second_machine_value_result.descriptor_count).status == |callables|::CB_FOREIGN);
 
     // Selecting non-entry state -> ForeignIdentity.
-    let bad_state: |cb|::MachineValueInput = |cb|::MachineValueInput {
+    let bad_state: |callables|::MachineValueInput = |callables|::MachineValueInput {
         type_ref_valid: true,
         is_callable_type: true,
         contract_id: 1u64,
         selected_valid: true,
         selected_symbol: 51u64,
-        selected_kind: |cb|::SYM_STATE,
+        selected_kind: |callables|::SYM_STATE,
         selected_parent: 40u64,
         entry_symbol: 50u64,
         has_const_literal: false,
@@ -200,7 +211,7 @@ public machine test_machine_value_descriptor_interning()
         conformance_hash: 0u64,
         requirement_hash: 0u64
     };
-    assert_true(|cb|::lower_machine_value(bad_state, @mutable descs[..], d1.descriptor_count).status == |cb|::CB_FOREIGN);
+    assert_true(|callables|::lower_machine_value(bad_state, @mutable descs[..], second_machine_value_result.descriptor_count).status == |callables|::CB_FOREIGN);
 }
 
 public machine test_calling_abi_parameter_and_projections()
@@ -208,7 +219,7 @@ public machine test_calling_abi_parameter_and_projections()
     crashes? Trap
 {
     // Mutable borrowed slice uses formal slice descriptor; shared borrow uses ordinary storage.
-    let mut_slice: |abi|::AbiParamInput = |abi|::AbiParamInput {
+    let mutable_slice: |abi|::AbiParamInput = |abi|::AbiParamInput {
         ref_valid: true,
         is_reference: true,
         ref_access: |abi|::ACCESS_MUTABLE_BORROW,
@@ -217,7 +228,7 @@ public machine test_calling_abi_parameter_and_projections()
         formal_slice_storage_id: 20u64,
         has_record_backing: true
     };
-    let r_mut: |abi|::AbiParamResult = |abi|::classify_calling_abi_parameter(mut_slice);
+    let r_mut: |abi|::AbiParamResult = |abi|::classify_calling_abi_parameter(mutable_slice);
     assert_true(r_mut.status == |abi|::ABI_OK && r_mut.structural_type == 20u64 && r_mut.access == |abi|::ACCESS_MUTABLE_BORROW && r_mut.has_callback_backing);
 
     let shared_slice: |abi|::AbiParamInput = |abi|::AbiParamInput {
@@ -274,8 +285,8 @@ public machine test_calling_abi_parameter_and_projections()
             telescope_hash: 5u64
         }
     ];
-    let prod_res: |abi|::ProjectionVerifyResult = |abi|::verify_calling_projections(@projs_ok[..], |abi|::SCOPE_PRODUCT);
-    assert_true(prod_res.status == |abi|::ABI_OK && prod_res.selected_index == 0u64 && prod_res.matched_count == 2u64);
+    let product_result: |abi|::ProjectionVerifyResult = |abi|::verify_calling_projections(@projs_ok[..], |abi|::SCOPE_PRODUCT);
+    assert_true(product_result.status == |abi|::ABI_OK && product_result.selected_index == 0u64 && product_result.matched_count == 2u64);
     assert_true(|abi|::verify_calling_projections(@projs_ok[..], |abi|::SCOPE_BUILD).status == |abi|::ABI_UNSERVED);
 
     // Conflicting result_hash in same context refuses.
@@ -408,12 +419,12 @@ public machine test_calling_policy_publish_inherited_receivers_and_unselected_tw
             method_count: 1u64
         }
     ];
-    let pub_res: |abi|::CallingPolicyPublishResult = |entry|::publish_calling_policy_and_conformances(@selections[..], @methods[..]);
-    assert_true(pub_res.status == |abi|::ABI_OK);
-    assert_true(pub_res.published_service_schemas == 1u64 && pub_res.published_provider_selections == 1u64);
-    assert_true(pub_res.published_calling_abi_signatures == 1u64 && pub_res.published_calling_policy_requests == 1u64);
-    assert_true(pub_res.published_default_eligible_count == 0u64);
-    assert_true(pub_res.queued_selected_conformances == 1u64 && pub_res.queued_unselected_conformances == 1u64);
+    let pub_result: |abi|::CallingPolicyPublishResult = |entry|::publish_calling_policy_and_conformances(@selections[..], @methods[..]);
+    assert_true(pub_result.status == |abi|::ABI_OK);
+    assert_true(pub_result.published_service_schemas == 1u64 && pub_result.published_provider_selections == 1u64);
+    assert_true(pub_result.published_calling_abi_signatures == 1u64 && pub_result.published_calling_policy_requests == 1u64);
+    assert_true(pub_result.published_default_eligible_count == 0u64);
+    assert_true(pub_result.queued_selected_conformances == 1u64 && pub_result.queued_unselected_conformances == 1u64);
 
     // Negative twin: selected Calling<Policy> missing its plan proof declaration fails closed.
     let bad_policy: [|abi|::CallingPolicySelectionRow; 1] = [|abi|::CallingPolicySelectionRow { is_selected: true, has_target_name: true, has_schema_name: true, has_provider_name: true, schema_declaration_id: 50u64, has_calling_policy: true, policy_has_proof_declaration: false, first_method_index: 0u64, method_count: 1u64 }];
@@ -421,8 +432,8 @@ public machine test_calling_policy_publish_inherited_receivers_and_unselected_tw
 
     // Inherited boundary trait receivers: child first, then sorted unique parent owners (excluding Calling).
     mutable receivers: [u64; 4];
-    let rec_res: |abi|::CollectReceiversResult = |entry|::collect_inherited_receiver_owners(300u64, @methods[..], @mutable receivers[..]);
-    assert_true(rec_res.status == |abi|::ABI_OK && rec_res.receiver_count == 3u64);
+    let inherited_receivers: |abi|::CollectReceiversResult = |entry|::collect_inherited_receiver_owners(300u64, @methods[..], @mutable receivers[..]);
+    assert_true(inherited_receivers.status == |abi|::ABI_OK && inherited_receivers.receiver_count == 3u64);
     assert_true(receivers[0u64] == 300u64 && receivers[1u64] == 100u64 && receivers[2u64] == 200u64);
 
     // Negative twin: zero trait owner fails closed.
@@ -433,8 +444,8 @@ public machine test_callables_and_abis_entrypoints_wiring()
     satisfies Stage05CallablesAndAbisTests::run
     crashes? Trap
 {
-    assert_true(|entry|::require_closed_callable(true, true, |cb|::CRASH_AXIS_NONE, false) == |cb|::CB_OK);
-    assert_true(|entry|::require_closed_callable(false, true, |cb|::CRASH_AXIS_OPEN, false) != |cb|::CB_OK);
+    assert_true(|entry|::require_closed_callable(true, true, |callables|::CRASH_AXIS_NONE, false) == |callables|::CB_OK);
+    assert_true(|entry|::require_closed_callable(false, true, |callables|::CRASH_AXIS_OPEN, false) != |callables|::CB_OK);
 
     mutable bodies: [u64; 4];
     let count: u64 = |entry|::retain_calling_policy_body(@mutable bodies[..], 0u64, 42u64);
@@ -453,95 +464,101 @@ public machine test_calling_abis_indexed_publication_and_heapsorted_receivers()
     mutable incoming144: [|abi|::BoundaryCallingRow; 144];
     fill_incoming144(@mutable incoming144[..], 0u64);
 
-    mutable ref_pub: [|abi|::BoundaryCallingRow; 96];
-    fill_prepublished16(@mutable ref_pub[..], 0u64);
-    let ref_res: |abi|::PublishCallingResult = |abi|::publish_boundary_calling_signatures(10u64, @known96[..], @incoming144[..], @mutable ref_pub[..], 16u64);
-    assert_true(ref_res.status == |abi|::ABI_OK && ref_res.published_count == 96u64 && !ref_res.skipped_identity_builder);
+    mutable reference_pub: [|abi|::BoundaryCallingRow; 96];
+    fill_prepublished16(@mutable reference_pub[..], 0u64);
+    let reference_result: |abi|::PublishCallingResult = |abi|::publish_boundary_calling_signatures(
+        10u64,
+        @known96[..],
+        @incoming144[..],
+        @mutable reference_pub[..],
+        16u64
+    );
+    assert_true(reference_result.status == |abi|::ABI_OK && reference_result.published_count == 96u64 && !reference_result.skipped_identity_builder);
 
     // Indexed path on dirty prime-sized hash tables (103 and 107).
-    mutable idx_pub: [|abi|::BoundaryCallingRow; 96];
-    fill_prepublished16(@mutable idx_pub[..], 0u64);
+    mutable index_pub: [|abi|::BoundaryCallingRow; 96];
+    fill_prepublished16(@mutable index_pub[..], 0u64);
     mutable prime_known_slots: [u64; 103];
     mutable prime_pub_slots: [u64; 107];
     dirty_u64_slots(@mutable prime_known_slots[..], 0u64);
     dirty_u64_slots(@mutable prime_pub_slots[..], 0u64);
-    let prime_res: |abi|::PublishCallingResult = |entry|::publish_boundary_calling_signatures_indexed(
+    let prime_result: |abi|::PublishCallingResult = |entry|::publish_boundary_calling_signatures_indexed(
         10u64,
         @known96[..],
         @incoming144[..],
-        @mutable idx_pub[..],
+        @mutable index_pub[..],
         16u64,
         @mutable prime_known_slots[..],
         @mutable prime_pub_slots[..]
     );
-    assert_true(prime_res.status == |abi|::ABI_OK && prime_res.published_count == 96u64 && !prime_res.skipped_identity_builder);
-    assert_true(boundary_rows_equal(@ref_pub[..], @idx_pub[..], 0u64));
+    assert_true(prime_result.status == |abi|::ABI_OK && prime_result.published_count == 96u64 && !prime_result.skipped_identity_builder);
+    assert_true(boundary_rows_equal(@reference_pub[..], @index_pub[..], 0u64));
 
     // Indexed path at 100% load (96 known slots, 96 published slots) on dirty scratch.
-    fill_prepublished16(@mutable idx_pub[..], 0u64);
+    fill_prepublished16(@mutable index_pub[..], 0u64);
     mutable full_known_slots: [u64; 96];
     mutable full_pub_slots: [u64; 96];
     dirty_u64_slots(@mutable full_known_slots[..], 0u64);
     dirty_u64_slots(@mutable full_pub_slots[..], 0u64);
-    let full_res: |abi|::PublishCallingResult = |entry|::publish_boundary_calling_signatures_indexed(
+    let full_result: |abi|::PublishCallingResult = |entry|::publish_boundary_calling_signatures_indexed(
         0u64,
         @known96[..],
         @incoming144[..],
-        @mutable idx_pub[..],
+        @mutable index_pub[..],
         16u64,
         @mutable full_known_slots[..],
         @mutable full_pub_slots[..]
     );
-    assert_true(full_res.status == |abi|::ABI_OK && full_res.published_count == 96u64 && full_res.skipped_identity_builder);
-    assert_true(boundary_rows_equal(@ref_pub[..], @idx_pub[..], 0u64));
+    assert_true(full_result.status == |abi|::ABI_OK && full_result.published_count == 96u64 && full_result.skipped_identity_builder);
+    assert_true(boundary_rows_equal(@reference_pub[..], @index_pub[..], 0u64));
 
     // Negative twin 1a: conflicting abi_id for already-published boundary fails closed with ABI_FOREIGN.
-    fill_prepublished16(@mutable idx_pub[..], 0u64);
+    fill_prepublished16(@mutable index_pub[..], 0u64);
     incoming144[143u64].abi_id = 999999u64;
-    let conflict_res: |abi|::PublishCallingResult = |entry|::publish_boundary_calling_signatures_indexed(
+    let conflict_result: |abi|::PublishCallingResult = |entry|::publish_boundary_calling_signatures_indexed(
         10u64,
         @known96[..],
         @incoming144[..],
-        @mutable idx_pub[..],
+        @mutable index_pub[..],
         16u64,
         @mutable prime_known_slots[..],
         @mutable prime_pub_slots[..]
     );
-    assert_true(conflict_res.status == |abi|::ABI_FOREIGN);
+    assert_true(conflict_result.status == |abi|::ABI_FOREIGN);
     incoming144[143u64].abi_id = 7000u64 + (143u64 % 96u64);
 
     // Negative twin 1b: unknown boundary_id fails closed with ABI_FOREIGN.
-    fill_prepublished16(@mutable idx_pub[..], 0u64);
+    fill_prepublished16(@mutable index_pub[..], 0u64);
     incoming144[100u64].boundary_id = 888888u64;
-    let unknown_res: |abi|::PublishCallingResult = |entry|::publish_boundary_calling_signatures_indexed(
+    let unknown_result: |abi|::PublishCallingResult = |entry|::publish_boundary_calling_signatures_indexed(
         10u64,
         @known96[..],
         @incoming144[..],
-        @mutable idx_pub[..],
+        @mutable index_pub[..],
         16u64,
         @mutable prime_known_slots[..],
         @mutable prime_pub_slots[..]
     );
-    assert_true(unknown_res.status == |abi|::ABI_FOREIGN);
+    assert_true(unknown_result.status == |abi|::ABI_FOREIGN);
     incoming144[100u64].boundary_id = 5000u64 + (100u64 % 96u64);
 
     // Negative twin 1c: undersized known_slots (95 < 96) or published_slots (95 < 96) fails closed.
-    fill_prepublished16(@mutable idx_pub[..], 0u64);
+    fill_prepublished16(@mutable index_pub[..], 0u64);
     assert_true(|entry|::publish_boundary_calling_signatures_indexed(
         10u64,
         @known96[..],
         @incoming144[..],
-        @mutable idx_pub[..],
+        @mutable index_pub[..],
         16u64,
         @mutable full_known_slots[0u64..95u64],
         @mutable prime_pub_slots[..]
     ).status == |abi|::ABI_FOREIGN);
-    fill_prepublished16(@mutable idx_pub[..], 0u64);
+    fill_prepublished16(@mutable index_pub[..], 0u64);
     assert_true(|entry|::publish_boundary_calling_signatures_indexed(
         10u64,
         @known96[..],
         @incoming144[..],
-        @mutable idx_pub[..],
+        @mutable index_pub[..],
         16u64,
         @mutable prime_known_slots[..],
         @mutable full_pub_slots[0u64..95u64]
@@ -552,24 +569,24 @@ public machine test_calling_abis_indexed_publication_and_heapsorted_receivers()
     mutable methods128: [|abi|::InheritedMethodOwnerRow; 128];
     fill_methods128(@mutable methods128[..], 0u64);
     mutable wide_out: [u64; 130];
-    let wide_res: |abi|::CollectReceiversResult = |entry|::collect_inherited_receiver_owners(9999u64, @methods128[..], @mutable wide_out[..]);
-    assert_true(wide_res.status == |abi|::ABI_OK && wide_res.receiver_count == 65u64);
+    let wide_result: |abi|::CollectReceiversResult = |entry|::collect_inherited_receiver_owners(9999u64, @methods128[..], @mutable wide_out[..]);
+    assert_true(wide_result.status == |abi|::ABI_OK && wide_result.receiver_count == 65u64);
     assert_true(wide_out[0u64] == 9999u64 && wide_out[1u64] == 1000u64 && wide_out[64u64] == 1063u64);
     assert_true(is_strictly_ascending_u64(@wide_out[1u64..65u64], 0u64));
 
     //    (b) Tight buffer path (65 slots for 128 raw rows deduplicating to 64 unique parents + child):
     //        succeeds with exact parity to the wide heapsort path!
     mutable tight_out: [u64; 65];
-    let tight_res: |abi|::CollectReceiversResult = |entry|::collect_inherited_receiver_owners(9999u64, @methods128[..], @mutable tight_out[..]);
-    assert_true(tight_res.status == |abi|::ABI_OK && tight_res.receiver_count == 65u64);
+    let tight_result: |abi|::CollectReceiversResult = |entry|::collect_inherited_receiver_owners(9999u64, @methods128[..], @mutable tight_out[..]);
+    assert_true(tight_result.status == |abi|::ABI_OK && tight_result.receiver_count == 65u64);
     assert_true(u64_slices_equal(@wide_out[0u64..65u64], @tight_out[..], 0u64));
 
     //    (c) Already strictly ascending 64 methods exercises O(M) fast path with zero swaps.
     mutable asc_methods: [|abi|::InheritedMethodOwnerRow; 64];
     fill_asc_methods64(@mutable asc_methods[..], 0u64);
     mutable asc_out: [u64; 66];
-    let asc_res: |abi|::CollectReceiversResult = |entry|::collect_inherited_receiver_owners(9999u64, @asc_methods[..], @mutable asc_out[..]);
-    assert_true(asc_res.status == |abi|::ABI_OK && asc_res.receiver_count == 65u64);
+    let asc_result: |abi|::CollectReceiversResult = |entry|::collect_inherited_receiver_owners(9999u64, @asc_methods[..], @mutable asc_out[..]);
+    assert_true(asc_result.status == |abi|::ABI_OK && asc_result.receiver_count == 65u64);
     assert_true(u64_slices_equal(@wide_out[0u64..65u64], @asc_out[0u64..65u64], 0u64));
 
     //    (d) Negative twin: undersized tight buffer (64 < 65 needed) fails closed with ABI_UNSERVED.

@@ -3,15 +3,15 @@
 use {syntax_trees_text}/storage/string_pool.omg as spelling_pool;
 use read/typing/instance_types.omg;
 use {syntax_trees_text}/expressions/values.omg as exprs;
-use {syntax_trees_text}/storage/relocation.omg as rel;
+use {syntax_trees_text}/storage/relocation.omg;
 use {syntax_trees_text}/syntax_trees.omg as trees;
-use {symbol_table}/resolved_syntax_side_table.omg as rside;
-use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as tside;
-use {prepared_source}/prepared_syntax_side_table.omg as pside;
-use {lowered_program_names}/lowered_program_ir.omg as ir;
-use {system}/virtual_memory/dynamic_buffer.omg as dyn;
+use {symbol_table}/resolved_syntax_side_table.omg;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg;
+use {prepared_source}/prepared_syntax_side_table.omg;
+use {lowered_program_names}/lowered_program_ir.omg as lowered_program;
+use {system}/virtual_memory/dynamic_buffer.omg;
 use read/proofs/parameter_bounds/boolean_and_domains.omg as pb_bool;
-use read/proofs/parameter_bounds/ensures_and_linear.omg as pb_lin;
+use read/proofs/parameter_bounds/ensures_and_linear.omg;
 use read/proofs/parameter_bounds.omg as pb_root;
 
 // The authenticated Identity call and builtin equality impose the same
@@ -19,18 +19,18 @@ use read/proofs/parameter_bounds.omg as pb_root;
 // Records `ensures result >= param` (or `param <= result`) and optional
 // `result == 0 || ...` lower-bound postconditions on unsigned integer results.
 machine find_result_lower_slot(
-    program: @|ir|::LoweredProgram,
+    program: @|lowered_program|::LoweredProgram,
     owner: u64,
     offset: u64,
     limit: u64
 ) -> u64
-    requires offset <= limit && limit <= |ir|::MAX_RESULT_LOWER_BOUNDS && limit <= program.result_lower_bounds.length
+    requires offset <= limit && limit <= |lowered_program|::MAX_RESULT_LOWER_BOUNDS && limit <= program.result_lower_bounds.length
     terminates by limit - offset
 {
     let outcome: u64 = match offset == limit {
         true -> limit,
         false ->
-            match |ir|::result_lower_bounds_at(program, offset).owner == owner {
+            match |lowered_program|::result_lower_bounds_at(program, offset).owner == owner {
                 true -> offset,
                 false -> find_result_lower_slot(program, owner, offset + 1u64, limit)
             }
@@ -39,19 +39,19 @@ machine find_result_lower_slot(
 }
 
 machine find_result_lower_slot_for_param(
-    program: @|ir|::LoweredProgram,
+    program: @|lowered_program|::LoweredProgram,
     owner: u64,
     param_local: u32,
     offset: u64,
     limit: u64
 ) -> u64
-    requires offset <= limit && limit <= |ir|::MAX_RESULT_LOWER_BOUNDS && limit <= program.result_lower_bounds.length
+    requires offset <= limit && limit <= |lowered_program|::MAX_RESULT_LOWER_BOUNDS && limit <= program.result_lower_bounds.length
     terminates by limit - offset
 {
     let outcome: u64 = match offset == limit {
         true -> limit,
         false -> {
-            let row: |ir|::ResultLowerBound = |ir|::result_lower_bounds_at(program, offset);
+            let row: |lowered_program|::ResultLowerBound = |lowered_program|::result_lower_bounds_at(program, offset);
             match row.owner == owner && (row.param_local == param_local || row.param_local == 0u32) {
                 true -> offset,
                 false -> find_result_lower_slot_for_param(program, owner, param_local, offset + 1u64, limit)
@@ -62,88 +62,97 @@ machine find_result_lower_slot_for_param(
 }
 
 machine ensure_result_lower_slot_for_param(
-    program: @mutable |ir|::LoweredProgram,
+    program: @mutable |lowered_program|::LoweredProgram,
     owner: u64,
     param_local: u32
 ) -> u64 {
-    let limit: u64 = match program.result_lower_bound_count <= |ir|::MAX_RESULT_LOWER_BOUNDS && program.result_lower_bound_count <= program.result_lower_bounds.length {
+    let limit: u64 = match program.result_lower_bound_count <= |lowered_program|::MAX_RESULT_LOWER_BOUNDS && program.result_lower_bound_count <= program.result_lower_bounds.length {
         true -> program.result_lower_bound_count,
         false ->
-            match program.result_lower_bounds.length <= |ir|::MAX_RESULT_LOWER_BOUNDS {
+            match program.result_lower_bounds.length <= |lowered_program|::MAX_RESULT_LOWER_BOUNDS {
                 true -> program.result_lower_bounds.length,
-                false -> |ir|::MAX_RESULT_LOWER_BOUNDS
+                false -> |lowered_program|::MAX_RESULT_LOWER_BOUNDS
             }
     };
     let found: u64 = find_result_lower_slot_for_param(program, owner, param_local, 0u64, limit);
     let outcome: u64 = match {
         found < limit -> found,
-        limit < |ir|::MAX_RESULT_LOWER_BOUNDS && |ir|::append_result_lower_bound(program, |ir|::ResultLowerBound { owner: owner,.. }) -> limit,
-        _ -> |ir|::MAX_RESULT_LOWER_BOUNDS
+        limit < |lowered_program|::MAX_RESULT_LOWER_BOUNDS && |lowered_program|::append_result_lower_bound(program, |lowered_program|::ResultLowerBound { owner: owner,.. }) ->
+            limit,
+        _ -> |lowered_program|::MAX_RESULT_LOWER_BOUNDS
     };
     outcome
 }
 
 machine ensure_result_lower_slot(
-    program: @mutable |ir|::LoweredProgram,
+    program: @mutable |lowered_program|::LoweredProgram,
     owner: u64
 ) -> u64 {
-    let limit: u64 = match program.result_lower_bound_count <= |ir|::MAX_RESULT_LOWER_BOUNDS && program.result_lower_bound_count <= program.result_lower_bounds.length {
+    let limit: u64 = match program.result_lower_bound_count <= |lowered_program|::MAX_RESULT_LOWER_BOUNDS && program.result_lower_bound_count <= program.result_lower_bounds.length {
         true -> program.result_lower_bound_count,
         false ->
-            match program.result_lower_bounds.length <= |ir|::MAX_RESULT_LOWER_BOUNDS {
+            match program.result_lower_bounds.length <= |lowered_program|::MAX_RESULT_LOWER_BOUNDS {
                 true -> program.result_lower_bounds.length,
-                false -> |ir|::MAX_RESULT_LOWER_BOUNDS
+                false -> |lowered_program|::MAX_RESULT_LOWER_BOUNDS
             }
     };
     let found: u64 = find_result_lower_slot(program, owner, 0u64, limit);
     let outcome: u64 = match {
         found < limit -> found,
-        limit < |ir|::MAX_RESULT_LOWER_BOUNDS && |ir|::append_result_lower_bound(program, |ir|::ResultLowerBound { owner: owner,.. }) -> limit,
-        _ -> |ir|::MAX_RESULT_LOWER_BOUNDS
+        limit < |lowered_program|::MAX_RESULT_LOWER_BOUNDS && |lowered_program|::append_result_lower_bound(program, |lowered_program|::ResultLowerBound { owner: owner,.. }) ->
+            limit,
+        _ -> |lowered_program|::MAX_RESULT_LOWER_BOUNDS
     };
     outcome
 }
 
 machine is_result_expr(
-    resolved: @|rside|::ResolvedSyntaxSideTable,
-    typed: @|tside|::TypedSyntaxSideTable,
-    target: |ir|::LoweredMachine,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+    target: |lowered_program|::LoweredMachine,
     carrier: u32,
     generation: u32,
-    handle: |rel|::PageHandle
+    handle: |relocation|::PageHandle
 ) -> bool8 {
     let slot: u64 = (handle.arena_index as u64) -| 1u64;
-    handle.arena_index > 0u32 && handle.generation == generation && slot < resolved.result_owner.length && slot < typed.expr_types.length && |tside|::expr_types_get(
+    handle.arena_index > 0u32 && handle.generation == generation && slot < resolved.result_owner.length && slot < typed.expr_types.length && |typed_syntax_side_table|::expr_types_get(
         typed,
         slot
-    ) == carrier && |rside|::result_owner_get(resolved, slot) != 0u32 && |rside|::result_owner_get(resolved, slot) == target.sym_id
+    ) == carrier && |resolved_syntax_side_table|::result_owner_get(resolved, slot) != 0u32 && |resolved_syntax_side_table|::result_owner_get(resolved, slot) == target.sym_id
 }
 
 machine find_unsigned_param_local(
     tables: @|trees|::SyntaxTreeTables,
-    resolved: @|rside|::ResolvedSyntaxSideTable,
-    typed: @|tside|::TypedSyntaxSideTable,
-    target: |ir|::LoweredMachine,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+    target: |lowered_program|::LoweredMachine,
     carrier: u32,
     generation: u32,
-    handle: |rel|::PageHandle,
-    program: @|ir|::LoweredProgram
+    handle: |relocation|::PageHandle,
+    program: @|lowered_program|::LoweredProgram
 ) -> u32 {
     let index: u64 = handle.arena_index as u64;
     let outcome: u32 = match {
-        handle.generation != generation || index == 0 || index > tables.expressions.count || index > tables.expressions.nodes.length || index > resolved.expr_syms.length || index > typed.expr_types.length || |tside|::expr_types_get(typed, index - 1) != carrier ->
-            |ir|::LOCAL_NONE,
+        handle.generation != generation || index == 0 || index > tables.expressions.count || index > tables.expressions.nodes.length || index > resolved.expr_syms.length || index > typed.expr_types.length || |typed_syntax_side_table|::expr_types_get(typed, index - 1) != carrier ->
+            |lowered_program|::LOCAL_NONE,
         _ -> {
             let plain: bool8 = match |exprs|::expr_nodes_get(@tables.expressions, index - 1) {
                 |exprs|::ExpressionNode::Name { members, extra } -> members.count == 1 && |pb_bool|::plain_name_extra(@tables.expressions, extra),
                 _ -> false
             };
-            let local: u32 = |ir|::find_local_by_sym(program, target.param_start, target.param_count, |rside|::expr_syms_get(resolved, index - 1));
-            let id: u64 = local as u64;
-            match plain && id > 0 && id <= (program.local_count as u64) && id <= program.locals.length && |ir|::locals_at(program, id - 1).is_param
-                    && |ir|::locals_at(program, id - 1).type_id == carrier {
+            let local: u32 = |lowered_program|::find_local_by_sym(
+                program,
+                target.param_start,
+                target.param_count,
+                |resolved_syntax_side_table|::expr_syms_get(resolved, index - 1)
+            );
+            let local_id: u64 = local as u64;
+            match plain && local_id > 0 && local_id <= (program.local_count as u64) && local_id <= program.locals.length && |lowered_program|::locals_at(
+                    program,
+                    local_id - 1
+                ).is_param && |lowered_program|::locals_at(program, local_id - 1).type_id == carrier {
                 true -> local,
-                false -> |ir|::LOCAL_NONE
+                false -> |lowered_program|::LOCAL_NONE
             }
         }
     };
@@ -151,25 +160,28 @@ machine find_unsigned_param_local(
 }
 
 machine is_unsigned_result_carrier(
-    typed: @|tside|::TypedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
     carrier: u32
 ) -> bool8 {
-    let width: u32 = |tside|::type_data_b(@typed.pool, carrier);
-    |tside|::type_kind(@typed.pool, carrier) == |tside|::TY_KIND_INT && |tside|::type_data_a(@typed.pool, carrier) == 0u32 && width > 0u32 && width <= 64u32
+    let width: u32 = |typed_syntax_side_table|::type_data_b(@typed.pool, carrier);
+    |typed_syntax_side_table|::type_kind(@typed.pool, carrier) == |typed_syntax_side_table|::TY_KIND_INT && |typed_syntax_side_table|::type_data_a(
+        @typed.pool,
+        carrier
+    ) == 0u32 && width > 0u32 && width <= 64u32
 }
 
 machine literal_u64_value(
     tables: @|trees|::SyntaxTreeTables,
-    typed: @|tside|::TypedSyntaxSideTable,
-    prepared: @|pside|::PreparedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+    prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
     carrier: u32,
     generation: u32,
-    handle: |rel|::PageHandle
+    handle: |relocation|::PageHandle
 ) -> u64 {
     let slot: u64 = (handle.arena_index as u64) -| 1u64;
     let outcome: u64 = match {
-        handle.arena_index > 0u32 && handle.generation == generation && slot < tables.expressions.nodes.length && slot < typed.expr_types.length && slot < prepared.expr_const.length && (|exprs|::expr_nodes_get(@tables.expressions, slot) in |exprs|::ExpressionNode::Integer) && (|tside|::expr_types_get(typed, slot) == carrier || |tside|::expr_types_get(typed, slot) == |tside|::TYPE_UNTYPED_INT) && |pside|::expr_const_get(prepared, slot).kind == |pside|::CONST_UINT ->
-            |pside|::expr_const_get(prepared, slot).u64_val,
+        handle.arena_index > 0u32 && handle.generation == generation && slot < tables.expressions.nodes.length && slot < typed.expr_types.length && slot < prepared.expr_const.length && (|exprs|::expr_nodes_get(@tables.expressions, slot) in |exprs|::ExpressionNode::Integer) && (|typed_syntax_side_table|::expr_types_get(typed, slot) == carrier || |typed_syntax_side_table|::expr_types_get(typed, slot) == |typed_syntax_side_table|::TYPE_UNTYPED_INT) && |prepared_syntax_side_table|::expr_const_get(prepared, slot).kind == |prepared_syntax_side_table|::CONST_UINT ->
+            |prepared_syntax_side_table|::expr_const_get(prepared, slot).u64_val,
         _ -> 18446744073709551615u64
     };
     outcome
@@ -177,61 +189,64 @@ machine literal_u64_value(
 
 machine has_literal_u64(
     tables: @|trees|::SyntaxTreeTables,
-    typed: @|tside|::TypedSyntaxSideTable,
-    prepared: @|pside|::PreparedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+    prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
     carrier: u32,
     generation: u32,
-    handle: |rel|::PageHandle
+    handle: |relocation|::PageHandle
 ) -> bool8 {
     let slot: u64 = (handle.arena_index as u64) -| 1u64;
     handle.arena_index > 0u32 && handle.generation == generation && slot < tables.expressions.nodes.length && slot < typed.expr_types.length && slot < prepared.expr_const.length
-        && (|exprs|::expr_nodes_get(@tables.expressions, slot) in |exprs|::ExpressionNode::Integer) && (|tside|::expr_types_get(typed, slot) == carrier
-        || |tside|::expr_types_get(typed, slot) == |tside|::TYPE_UNTYPED_INT) && |pside|::expr_const_get(prepared, slot).kind == |pside|::CONST_UINT
+        && (|exprs|::expr_nodes_get(@tables.expressions, slot) in |exprs|::ExpressionNode::Integer) && (|typed_syntax_side_table|::expr_types_get(typed, slot) == carrier
+        || |typed_syntax_side_table|::expr_types_get(typed, slot) == |typed_syntax_side_table|::TYPE_UNTYPED_INT) && |prepared_syntax_side_table|::expr_const_get(
+        prepared,
+        slot
+    ).kind == |prepared_syntax_side_table|::CONST_UINT
 }
 
 public machine retain_result_lower_param(
     tables: @|trees|::SyntaxTreeTables,
-    resolved: @|rside|::ResolvedSyntaxSideTable,
-    typed: @|tside|::TypedSyntaxSideTable,
-    target: |ir|::LoweredMachine,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+    target: |lowered_program|::LoweredMachine,
     owner: u64,
     generation: u32,
     operator: |exprs|::BinaryOperator,
-    lhs: |rel|::PageHandle,
-    rhs: |rel|::PageHandle,
+    lhs: |relocation|::PageHandle,
+    rhs: |relocation|::PageHandle,
     allow_zero: bool8,
-    program: @mutable |ir|::LoweredProgram
+    program: @mutable |lowered_program|::LoweredProgram
 ) -> bool8 {
     let carrier: u32 = target.return_type;
     let direct: bool8 = (operator in |exprs|::BinaryOperator::GreaterOrEqual) || (!allow_zero && (operator in |exprs|::BinaryOperator::Greater));
     let reversed: bool8 = (operator in |exprs|::BinaryOperator::LessOrEqual) || (!allow_zero && (operator in |exprs|::BinaryOperator::Less));
     let is_strict: bool8 = (operator in |exprs|::BinaryOperator::Greater) || (operator in |exprs|::BinaryOperator::Less);
-    let res_handle: |rel|::PageHandle = match direct {
+    let result_handle: |relocation|::PageHandle = match direct {
         true -> lhs,
         false -> rhs
     };
-    let param_handle: |rel|::PageHandle = match direct {
+    let parameter_handle: |relocation|::PageHandle = match direct {
         true -> rhs,
         false -> lhs
     };
-    let param_local: u32 = find_unsigned_param_local(tables, resolved, typed, target, carrier, generation, param_handle, program);
+    let parameter_local: u32 = find_unsigned_param_local(tables, resolved, typed, target, carrier, generation, parameter_handle, program);
     let outcome: bool8 = match {
         (!direct && !reversed) || !is_unsigned_result_carrier(typed, carrier) -> false,
-        !is_result_expr(resolved, typed, target, carrier, generation, res_handle) || param_local == |ir|::LOCAL_NONE -> false,
+        !is_result_expr(resolved, typed, target, carrier, generation, result_handle) || parameter_local == |lowered_program|::LOCAL_NONE -> false,
         _ -> {
-            let slot: u64 = ensure_result_lower_slot_for_param(program, owner, param_local);
-            match slot >= |ir|::MAX_RESULT_LOWER_BOUNDS || slot >= program.result_lower_bounds.length {
+            let slot: u64 = ensure_result_lower_slot_for_param(program, owner, parameter_local);
+            match slot >= |lowered_program|::MAX_RESULT_LOWER_BOUNDS || slot >= program.result_lower_bounds.length {
                 true -> false,
                 false -> {
-                    let existing: |ir|::ResultLowerBound = |ir|::result_lower_bounds_at(program, slot);
-                    match existing.param_local != 0u32 && existing.param_local != param_local {
+                    let existing: |lowered_program|::ResultLowerBound = |lowered_program|::result_lower_bounds_at(program, slot);
+                    match existing.param_local != 0u32 && existing.param_local != parameter_local {
                         true -> false,
                         false -> {
-                            let mut_slice_1: @mutable [|ir|::ResultLowerBound] = |ir|::result_lower_bounds_mut_slice(program);
-                            mut_slice_1[slot].param_local = param_local;
-                            let mut_slice_2: @mutable [|ir|::ResultLowerBound] = |ir|::result_lower_bounds_mut_slice(program);
-                            mut_slice_2[slot].allow_zero_param = existing.allow_zero_param || allow_zero;
-                            let mut_slice_3: @mutable [|ir|::ResultLowerBound] = |ir|::result_lower_bounds_mut_slice(program);
+                            let mutable_slice_1: @mutable [|lowered_program|::ResultLowerBound] = |lowered_program|::result_lower_bounds_mut_slice(program);
+                            mutable_slice_1[slot].param_local = parameter_local;
+                            let mutable_slice_2: @mutable [|lowered_program|::ResultLowerBound] = |lowered_program|::result_lower_bounds_mut_slice(program);
+                            mutable_slice_2[slot].allow_zero_param = existing.allow_zero_param || allow_zero;
+                            let mut_slice_3: @mutable [|lowered_program|::ResultLowerBound] = |lowered_program|::result_lower_bounds_mut_slice(program);
                             mut_slice_3[slot].strict = existing.strict || is_strict;
                             true
                         }
@@ -245,15 +260,15 @@ public machine retain_result_lower_param(
 
 public machine retain_result_zero_or_lower(
     tables: @|trees|::SyntaxTreeTables,
-    resolved: @|rside|::ResolvedSyntaxSideTable,
-    typed: @|tside|::TypedSyntaxSideTable,
-    prepared: @|pside|::PreparedSyntaxSideTable,
-    target: |ir|::LoweredMachine,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+    prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
+    target: |lowered_program|::LoweredMachine,
     owner: u64,
     generation: u32,
     left_id: u64,
     right_id: u64,
-    program: @mutable |ir|::LoweredProgram
+    program: @mutable |lowered_program|::LoweredProgram
 ) -> bool8 {
     let carrier: u32 = target.return_type;
     let outcome: bool8 = match {
@@ -269,15 +284,15 @@ public machine retain_result_zero_or_lower(
 
     machine is_result_eq_zero(
         tables: @|trees|::SyntaxTreeTables,
-        resolved: @|rside|::ResolvedSyntaxSideTable,
-        typed: @|tside|::TypedSyntaxSideTable,
-        prepared: @|pside|::PreparedSyntaxSideTable,
-        target: |ir|::LoweredMachine,
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+        prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
+        target: |lowered_program|::LoweredMachine,
         carrier: u32,
         generation: u32,
         expr_slot: u64
     ) -> bool8 {
-        let outcome: bool8 = match expr_slot >= tables.expressions.nodes.length || expr_slot >= typed.call_targets.length || |tside|::call_targets_get(
+        let outcome: bool8 = match expr_slot >= tables.expressions.nodes.length || expr_slot >= typed.call_targets.length || |typed_syntax_side_table|::call_targets_get(
                 typed,
                 expr_slot
             ) != 0u32 {
@@ -315,17 +330,17 @@ public machine retain_result_zero_or_lower(
 
     machine match_lower_clause(
         tables: @|trees|::SyntaxTreeTables,
-        resolved: @|rside|::ResolvedSyntaxSideTable,
-        typed: @|tside|::TypedSyntaxSideTable,
-        prepared: @|pside|::PreparedSyntaxSideTable,
-        target: |ir|::LoweredMachine,
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+        prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
+        target: |lowered_program|::LoweredMachine,
         owner: u64,
         generation: u32,
         expr_slot: u64,
-        program: @mutable |ir|::LoweredProgram
+        program: @mutable |lowered_program|::LoweredProgram
     ) -> bool8 {
         let carrier: u32 = target.return_type;
-        let outcome: bool8 = match expr_slot >= tables.expressions.nodes.length || expr_slot >= typed.call_targets.length || |tside|::call_targets_get(
+        let outcome: bool8 = match expr_slot >= tables.expressions.nodes.length || expr_slot >= typed.call_targets.length || |typed_syntax_side_table|::call_targets_get(
                 typed,
                 expr_slot
             ) != 0u32 {
@@ -371,29 +386,29 @@ public machine retain_result_zero_or_lower(
 
     machine retain_zero_or_const(
         tables: @|trees|::SyntaxTreeTables,
-        resolved: @|rside|::ResolvedSyntaxSideTable,
-        typed: @|tside|::TypedSyntaxSideTable,
-        prepared: @|pside|::PreparedSyntaxSideTable,
-        target: |ir|::LoweredMachine,
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+        prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
+        target: |lowered_program|::LoweredMachine,
         owner: u64,
         carrier: u32,
         generation: u32,
         operator: |exprs|::BinaryOperator,
-        lhs: |rel|::PageHandle,
-        rhs: |rel|::PageHandle,
-        program: @mutable |ir|::LoweredProgram
+        lhs: |relocation|::PageHandle,
+        rhs: |relocation|::PageHandle,
+        program: @mutable |lowered_program|::LoweredProgram
     ) -> bool8 {
         let direct: bool8 = operator in |exprs|::BinaryOperator::GreaterOrEqual;
         let reversed: bool8 = operator in |exprs|::BinaryOperator::LessOrEqual;
-        let res_handle: |rel|::PageHandle = match direct {
+        let result_handle: |relocation|::PageHandle = match direct {
             true -> lhs,
             false -> rhs
         };
-        let const_handle: |rel|::PageHandle = match direct {
+        let const_handle: |relocation|::PageHandle = match direct {
             true -> rhs,
             false -> lhs
         };
-        let outcome: bool8 = match (!direct && !reversed) || !is_result_expr(resolved, typed, target, carrier, generation, res_handle) || !has_literal_u64(
+        let outcome: bool8 = match (!direct && !reversed) || !is_result_expr(resolved, typed, target, carrier, generation, result_handle) || !has_literal_u64(
                 tables,
                 typed,
                 prepared,
@@ -403,18 +418,18 @@ public machine retain_result_zero_or_lower(
             ) {
             true -> false,
             false -> {
-                let min_val: u64 = literal_u64_value(tables, typed, prepared, carrier, generation, const_handle);
+                let minimum_value: u64 = literal_u64_value(tables, typed, prepared, carrier, generation, const_handle);
                 let slot: u64 = ensure_result_lower_slot(program, owner);
-                match slot >= |ir|::MAX_RESULT_LOWER_BOUNDS || slot >= program.result_lower_bounds.length {
+                match slot >= |lowered_program|::MAX_RESULT_LOWER_BOUNDS || slot >= program.result_lower_bounds.length {
                     true -> false,
                     false -> {
-                        let existing: |ir|::ResultLowerBound = |ir|::result_lower_bounds_at(program, slot);
-                        let mut_slice_3: @mutable [|ir|::ResultLowerBound] = |ir|::result_lower_bounds_mut_slice(program);
-                        mut_slice_3[slot].has_zero_or_const = true;
-                        let mut_slice_4: @mutable [|ir|::ResultLowerBound] = |ir|::result_lower_bounds_mut_slice(program);
-                        mut_slice_4[slot].zero_or_const_min = match existing.has_zero_or_const && existing.zero_or_const_min > min_val {
+                        let existing: |lowered_program|::ResultLowerBound = |lowered_program|::result_lower_bounds_at(program, slot);
+                        let mutable_slice_3: @mutable [|lowered_program|::ResultLowerBound] = |lowered_program|::result_lower_bounds_mut_slice(program);
+                        mutable_slice_3[slot].has_zero_or_const = true;
+                        let mutable_slice_4: @mutable [|lowered_program|::ResultLowerBound] = |lowered_program|::result_lower_bounds_mut_slice(program);
+                        mutable_slice_4[slot].zero_or_const_min = match existing.has_zero_or_const && existing.zero_or_const_min > minimum_value {
                             true -> existing.zero_or_const_min,
-                            false -> min_val
+                            false -> minimum_value
                         };
                         true
                     }
@@ -430,30 +445,30 @@ public machine retain_result_zero_or_lower(
 // Fails closed and rolls back partial rows if any conjunct is unsupported.
 public machine retain_result_bool_guard_disjunction(
     tables: @|trees|::SyntaxTreeTables,
-    resolved: @|rside|::ResolvedSyntaxSideTable,
-    typed: @|tside|::TypedSyntaxSideTable,
-    prepared: @|pside|::PreparedSyntaxSideTable,
-    target: |ir|::LoweredMachine,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+    prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
+    target: |lowered_program|::LoweredMachine,
     owner: u64,
     generation: u32,
     left_slot: u64,
     right_slot: u64,
-    program: @mutable |ir|::LoweredProgram
+    program: @mutable |lowered_program|::LoweredProgram
 ) -> bool8 {
-    let left_neg_res: bool8 = is_negated_bool_result(tables, resolved, typed, target, generation, left_slot);
-    let right_neg_res: bool8 = !left_neg_res && is_negated_bool_result(tables, resolved, typed, target, generation, right_slot);
-    let body_slot: u64 = match left_neg_res {
+    let left_negative_result: bool8 = is_negated_bool_result(tables, resolved, typed, target, generation, left_slot);
+    let right_negative_result: bool8 = !left_negative_result && is_negated_bool_result(tables, resolved, typed, target, generation, right_slot);
+    let body_slot: u64 = match left_negative_result {
         true -> right_slot,
         false -> left_slot
     };
-    let outcome: bool8 = match !|tside|::is_boolean_type(@typed.pool, target.return_type) || (!left_neg_res && !right_neg_res) {
+    let outcome: bool8 = match !|typed_syntax_side_table|::is_boolean_type(@typed.pool, target.return_type) || (!left_negative_result && !right_negative_result) {
         true -> false,
         false -> {
             let saved: u64 = program.result_bool_guard_count;
             mutable stack: [u64; 16];
             stack[0] = body_slot;
-            let ok: bool8 = lower_conjunction(tables, resolved, typed, prepared, owner, @mutable stack[..], 1u64, program, 32u64);
-            match ok {
+            let lower_conjunction_succeeded: bool8 = lower_conjunction(tables, resolved, typed, prepared, owner, @mutable stack[..], 1u64, program, 32u64);
+            match lower_conjunction_succeeded {
                 true -> true,
                 false -> {
                     program.result_bool_guard_count = saved;
@@ -466,9 +481,9 @@ public machine retain_result_bool_guard_disjunction(
 
     machine is_negated_bool_result(
         tables: @|trees|::SyntaxTreeTables,
-        resolved: @|rside|::ResolvedSyntaxSideTable,
-        typed: @|tside|::TypedSyntaxSideTable,
-        target: |ir|::LoweredMachine,
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+        target: |lowered_program|::LoweredMachine,
         generation: u32,
         slot: u64
     ) -> bool8 {
@@ -493,13 +508,13 @@ public machine retain_result_bool_guard_disjunction(
 
     machine lower_conjunction(
         tables: @|trees|::SyntaxTreeTables,
-        resolved: @|rside|::ResolvedSyntaxSideTable,
-        typed: @|tside|::TypedSyntaxSideTable,
-        prepared: @|pside|::PreparedSyntaxSideTable,
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+        prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
         owner: u64,
         stack: @mutable [u64],
         count: u64,
-        program: @mutable |ir|::LoweredProgram,
+        program: @mutable |lowered_program|::LoweredProgram,
         remaining: u64
     ) -> bool8
         terminates by remaining
@@ -513,7 +528,7 @@ public machine retain_result_bool_guard_disjunction(
                 match slot >= tables.expressions.nodes.length {
                     true -> false,
                     false -> {
-                        let pair: |pb_lin|::Pair = |pb_lin|::binary_pair(tables, typed, slot);
+                        let pair: |ensures_and_linear|::Pair = |ensures_and_linear|::binary_pair(tables, typed, slot);
                         match {
                             pair.valid && pair.operator in |exprs|::BinaryOperator::And -> {
                                 match top + 1u64 >= stack.length {
@@ -538,22 +553,32 @@ public machine retain_result_bool_guard_disjunction(
 
     machine leaf_subject(
         tables: @|trees|::SyntaxTreeTables,
-        resolved: @|rside|::ResolvedSyntaxSideTable,
-        typed: @|tside|::TypedSyntaxSideTable,
-        prepared: @|pside|::PreparedSyntaxSideTable,
-        program: @|ir|::LoweredProgram,
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+        prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
+        program: @|lowered_program|::LoweredProgram,
         target: |pb_root|::Target,
         slot: u64
-    ) -> |ir|::GuardSubject {
-        let raw_direct: |ir|::GuardSubject = |pb_lin|::unsigned_widening_subject(tables, resolved, typed, prepared, program, target, slot);
-        let direct: |ir|::GuardSubject = match (raw_direct.field >> 16u32) == 0u32 {
+    ) -> |lowered_program|::GuardSubject {
+        let raw_direct: |lowered_program|::GuardSubject = |ensures_and_linear|::unsigned_widening_subject(
+            tables,
+            resolved,
+            typed,
+            prepared,
+            program,
+            target,
+            slot
+        );
+        let direct: |lowered_program|::GuardSubject = match (raw_direct.field >> 16u32) == 0u32 {
             true -> raw_direct,
-            false -> |ir|::GuardSubject { .. }
+            false -> |lowered_program|::GuardSubject { .. }
         };
-        let outcome: |ir|::GuardSubject = match {
+        let outcome: |lowered_program|::GuardSubject = match {
             direct.local != 0u32 -> direct,
-            slot >= tables.expressions.nodes.length || slot >= typed.expr_types.length || slot >= typed.member_fields.length -> |ir|::GuardSubject { .. },
-            |tside|::expr_types_get(typed, slot) != |tside|::TYPE_U64 || |tside|::member_fields_get(typed, slot) != 0u32 -> |ir|::GuardSubject { .. },
+            slot >= tables.expressions.nodes.length || slot >= typed.expr_types.length || slot >= typed.member_fields.length ->
+                |lowered_program|::GuardSubject { .. },
+            |typed_syntax_side_table|::expr_types_get(typed, slot) != |typed_syntax_side_table|::TYPE_U64 || |typed_syntax_side_table|::member_fields_get(typed, slot) != 0u32 ->
+                |lowered_program|::GuardSubject { .. },
             _ ->
                 match |exprs|::expr_nodes_get(@tables.expressions, slot) {
                     |exprs|::ExpressionNode::Member { slot as member_slot } if (member_slot as u64) < tables.expressions.member_expressions.length -> {
@@ -562,43 +587,58 @@ public machine retain_result_bool_guard_disjunction(
                             true -> value.receiver.arena_index as u64,
                             false -> 0u64
                         };
-                        let recv_kind: u8 = match receiver > 0u64 && receiver <= typed.expr_types.length {
-                            true -> |tside|::type_kind(@typed.pool, |tside|::reference_carrier(@typed.pool, |tside|::expr_types_get(typed, receiver - 1u64))),
+                        let receiver_kind: u8 = match receiver > 0u64 && receiver <= typed.expr_types.length {
+                            true ->
+                                |typed_syntax_side_table|::type_kind(
+                                    @typed.pool,
+                                    |typed_syntax_side_table|::reference_carrier(@typed.pool, |typed_syntax_side_table|::expr_types_get(typed, receiver - 1u64))
+                                ),
                             false -> 0u8
                         };
-                        match recv_kind == |tside|::TY_KIND_SLICE || recv_kind == |tside|::TY_KIND_ARRAY {
-                            false -> |ir|::GuardSubject { .. },
+                        match receiver_kind == |typed_syntax_side_table|::TY_KIND_SLICE || receiver_kind == |typed_syntax_side_table|::TY_KIND_ARRAY {
+                            false -> |lowered_program|::GuardSubject { .. },
                             true -> {
-                                let collection: |ir|::GuardSubject = |pb_lin|::subject(tables, resolved, typed, prepared, program, target, receiver - 1u64);
+                                let collection: |lowered_program|::GuardSubject = |ensures_and_linear|::subject(
+                                    tables,
+                                    resolved,
+                                    typed,
+                                    prepared,
+                                    program,
+                                    target,
+                                    receiver - 1u64
+                                );
                                 match collection.local != 0u32 && !collection.is_length {
-                                    true -> |ir|::GuardSubject {
+                                    true -> |lowered_program|::GuardSubject {
                                             local: collection.local,
                                             field: collection.field,
                                             is_length: true
                                         },
-                                    false -> |ir|::GuardSubject { .. }
+                                    false -> |lowered_program|::GuardSubject { .. }
                                 }
                             }
                         }
                     },
-                    _ -> |ir|::GuardSubject { .. }
+                    _ -> |lowered_program|::GuardSubject { .. }
                 }
         };
         outcome
     }
 
     machine is_mutable_ref_param(
-        program: @|ir|::LoweredProgram,
-        typed: @|tside|::TypedSyntaxSideTable,
+        program: @|lowered_program|::LoweredProgram,
+        typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
         local: u32
     ) -> bool8 {
         let local_slot: u64 = (local as u64) -| 1u64;
         let outcome: bool8 = match local == 0u32 || local_slot >= program.locals.length || local_slot >= (program.local_count as u64) {
             true -> false,
             false -> {
-                let row: |ir|::LoweredLocal = |ir|::locals_at(program, local_slot);
+                let row: |lowered_program|::LoweredLocal = |lowered_program|::locals_at(program, local_slot);
                 let local_ty: u32 = row.type_id as u32;
-                row.is_param && |tside|::type_kind(@typed.pool, local_ty) == |tside|::TY_KIND_REFERENCE && |tside|::type_data_b(@typed.pool, local_ty) == |tside|::REF_ACCESS_MUTABLE
+                row.is_param && |typed_syntax_side_table|::type_kind(@typed.pool, local_ty) == |typed_syntax_side_table|::TY_KIND_REFERENCE && |typed_syntax_side_table|::type_data_b(
+                    @typed.pool,
+                    local_ty
+                ) == |typed_syntax_side_table|::REF_ACCESS_MUTABLE
             }
         };
         outcome
@@ -606,114 +646,147 @@ public machine retain_result_bool_guard_disjunction(
 
     machine lower_leaf(
         tables: @|trees|::SyntaxTreeTables,
-        resolved: @|rside|::ResolvedSyntaxSideTable,
-        typed: @|tside|::TypedSyntaxSideTable,
-        prepared: @|pside|::PreparedSyntaxSideTable,
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+        prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
         owner: u64,
         slot: u64,
-        program: @mutable |ir|::LoweredProgram
+        program: @mutable |lowered_program|::LoweredProgram
     ) -> bool8 {
-        let pair: |pb_lin|::Pair = |pb_lin|::binary_pair(tables, typed, slot);
+        let pair: |ensures_and_linear|::Pair = |ensures_and_linear|::binary_pair(tables, typed, slot);
         let is_le: bool8 = pair.valid && pair.operator in |exprs|::BinaryOperator::LessOrEqual;
         let is_lt: bool8 = pair.valid && pair.operator in |exprs|::BinaryOperator::Less;
         let is_ge: bool8 = pair.valid && pair.operator in |exprs|::BinaryOperator::GreaterOrEqual;
         let is_gt: bool8 = pair.valid && pair.operator in |exprs|::BinaryOperator::Greater;
-        let fwd: bool8 = is_le || is_lt;
+        let forward: bool8 = is_le || is_lt;
         let is_strict: bool8 = is_lt || is_gt;
-        let low_slot: u64 = match fwd {
+        let low_slot: u64 = match forward {
             true -> pair.left,
             false -> pair.right
         };
-        let high_slot: u64 = match fwd {
+        let high_slot: u64 = match forward {
             true -> pair.right,
             false -> pair.left
         };
-        let outcome: bool8 = match (!fwd && !is_ge && !is_gt) || low_slot >= typed.expr_types.length || high_slot >= typed.expr_types.length {
+        let outcome: bool8 = match (!forward && !is_ge && !is_gt) || low_slot >= typed.expr_types.length || high_slot >= typed.expr_types.length {
             true -> false,
             false -> {
-                let low_ty: u32 = |tside|::expr_types_get(typed, low_slot);
-                let high_ty: u32 = |tside|::expr_types_get(typed, high_slot);
-                let carrier: u32 = match low_ty == |tside|::TYPE_UNTYPED_INT {
-                    true -> high_ty,
-                    false -> low_ty
+                let low_type: u32 = |typed_syntax_side_table|::expr_types_get(typed, low_slot);
+                let high_type: u32 = |typed_syntax_side_table|::expr_types_get(typed, high_slot);
+                let carrier: u32 = match low_type == |typed_syntax_side_table|::TYPE_UNTYPED_INT {
+                    true -> high_type,
+                    false -> low_type
                 };
-                let width: u32 = |tside|::type_data_b(@typed.pool, carrier);
-                let low_ty_ok: bool8 = low_ty == carrier || low_ty == |tside|::TYPE_UNTYPED_INT;
-                let high_ty_ok: bool8 = high_ty == carrier || high_ty == |tside|::TYPE_UNTYPED_INT;
-                let unsigned_ok: bool8 = low_ty_ok && high_ty_ok && |tside|::type_kind(@typed.pool, carrier) == |tside|::TY_KIND_INT && |tside|::type_data_a(
-                    @typed.pool,
-                    carrier
-                ) == 0u32 && width > 0u32 && width <= 64u32;
+                let width: u32 = |typed_syntax_side_table|::type_data_b(@typed.pool, carrier);
+                let low_type_valid: bool8 = low_type == carrier || low_type == |typed_syntax_side_table|::TYPE_UNTYPED_INT;
+                let high_type_valid: bool8 = high_type == carrier || high_type == |typed_syntax_side_table|::TYPE_UNTYPED_INT;
+                let unsigned_ok: bool8 = low_type_valid && high_type_valid && |typed_syntax_side_table|::type_kind(@typed.pool, carrier) == |typed_syntax_side_table|::TY_KIND_INT
+                    && |typed_syntax_side_table|::type_data_a(@typed.pool, carrier) == 0u32 && width > 0u32 && width <= 64u32;
                 match !unsigned_ok {
                     true -> false,
                     false -> {
-                        let param_target: |pb_root|::Target = |pb_root|::Target::Machine { machine_index: owner, postcondition: false };
-                        let lhs: |ir|::GuardSubject = leaf_subject(tables, resolved, typed, prepared, program, param_target, low_slot);
-                        let diff: |pb_lin|::Pair = |pb_lin|::binary_pair(tables, typed, high_slot);
-                        match diff.valid && diff.suffix == 0u64 && diff.operator in |exprs|::BinaryOperator::Subtract {
+                        let parameter_target: |pb_root|::Target = |pb_root|::Target::Machine { machine_index: owner, postcondition: false };
+                        let left_operand: |lowered_program|::GuardSubject = leaf_subject(tables, resolved, typed, prepared, program, parameter_target, low_slot);
+                        let difference: |ensures_and_linear|::Pair = |ensures_and_linear|::binary_pair(tables, typed, high_slot);
+                        match difference.valid && difference.suffix == 0u64 && difference.operator in |exprs|::BinaryOperator::Subtract {
                             true -> {
-                                let upper: |ir|::GuardSubject = leaf_subject(tables, resolved, typed, prepared, program, param_target, diff.left);
-                                let lower: |ir|::GuardSubject = leaf_subject(tables, resolved, typed, prepared, program, param_target, diff.right);
-                                lhs.local != 0u32 && lower.local != 0u32 && upper.local != 0u32 && (upper.field == 0u32 || upper.is_length) && |ir|::append_result_bool_guard_ext(
+                                let upper: |lowered_program|::GuardSubject = leaf_subject(
+                                    tables,
+                                    resolved,
+                                    typed,
+                                    prepared,
+                                    program,
+                                    parameter_target,
+                                    difference.left
+                                );
+                                let lower: |lowered_program|::GuardSubject = leaf_subject(
+                                    tables,
+                                    resolved,
+                                    typed,
+                                    prepared,
+                                    program,
+                                    parameter_target,
+                                    difference.right
+                                );
+                                left_operand.local != 0u32 && lower.local != 0u32 && upper.local != 0u32 && (upper.field == 0u32 || upper.is_length)
+                                    && |lowered_program|::append_result_bool_guard_ext(
                                     program,
                                     owner,
                                     carrier,
-                                    |ir|::ScalarGuard::DifferenceBound { value: lhs, lower: lower, upper: upper },
+                                    |lowered_program|::ScalarGuard::DifferenceBound { value: left_operand, lower: lower, upper: upper },
                                     is_strict,
                                     false,
                                     0u64
                                 )
                             },
                             false -> {
-                                let rhs: |ir|::GuardSubject = leaf_subject(tables, resolved, typed, prepared, program, param_target, high_slot);
-                                let lhs_is_const: bool8 = lhs.local == 0u32 && low_slot < prepared.expr_const.length && |pside|::expr_const_get(
+                                let second_guard_subject: |lowered_program|::GuardSubject = leaf_subject(
+                                    tables,
+                                    resolved,
+                                    typed,
+                                    prepared,
+                                    program,
+                                    parameter_target,
+                                    high_slot
+                                );
+                                let left_operand_is_constant: bool8 = left_operand.local == 0u32 && low_slot < prepared.expr_const.length && |prepared_syntax_side_table|::expr_const_get(
                                     prepared,
                                     low_slot
-                                ).kind == |pside|::CONST_UINT;
-                                let rhs_is_const: bool8 = rhs.local == 0u32 && high_slot < prepared.expr_const.length && |pside|::expr_const_get(
-                                    prepared,
-                                    high_slot
-                                ).kind == |pside|::CONST_UINT;
-                                let lhs_mut_field: bool8 = lhs.field != 0u32 && !lhs.is_length && is_mutable_ref_param(program, typed, lhs.local);
-                                let rhs_mut_field: bool8 = rhs.field != 0u32 && !rhs.is_length && is_mutable_ref_param(program, typed, rhs.local);
+                                ).kind == |prepared_syntax_side_table|::CONST_UINT;
+                                let right_operand_is_constant: bool8 = second_guard_subject.local == 0u32 && high_slot < prepared.expr_const.length
+                                    && |prepared_syntax_side_table|::expr_const_get(prepared, high_slot).kind == |prepared_syntax_side_table|::CONST_UINT;
+                                let lhs_mut_field: bool8 = left_operand.field != 0u32 && !left_operand.is_length && is_mutable_ref_param(
+                                    program,
+                                    typed,
+                                    left_operand.local
+                                );
+                                let rhs_mut_field: bool8 = second_guard_subject.field != 0u32 && !second_guard_subject.is_length && is_mutable_ref_param(
+                                    program,
+                                    typed,
+                                    second_guard_subject.local
+                                );
                                 match {
-                                    lhs.local != 0u32 && rhs.local != 0u32 && !lhs_mut_field && !rhs_mut_field ->
-                                        |ir|::append_result_bool_guard_ext(
+                                    left_operand.local != 0u32 && second_guard_subject.local != 0u32 && !lhs_mut_field && !rhs_mut_field ->
+                                        |lowered_program|::append_result_bool_guard_ext(
                                             program,
                                             owner,
                                             carrier,
-                                            |ir|::ScalarGuard::Ordered { lower: lhs, upper: rhs, upper_prefix: 0u32 },
+                                            |lowered_program|::ScalarGuard::Ordered {
+                                                lower: left_operand,
+                                                upper: second_guard_subject,
+                                                upper_prefix: 0u32
+                                            },
                                             is_strict,
                                             false,
                                             0u64
                                         ),
-                                    lhs.local != 0u32 && rhs_is_const ->
-                                        |ir|::append_result_bool_guard_ext(
+                                    left_operand.local != 0u32 && right_operand_is_constant ->
+                                        |lowered_program|::append_result_bool_guard_ext(
                                             program,
                                             owner,
                                             carrier,
-                                            |ir|::ScalarGuard::Ordered {
-                                                lower: lhs,
-                                                upper: |ir|::GuardSubject { .. },
+                                            |lowered_program|::ScalarGuard::Ordered {
+                                                lower: left_operand,
+                                                upper: |lowered_program|::GuardSubject { .. },
                                                 upper_prefix: 0u32
                                             },
                                             is_strict,
                                             true,
-                                            |pside|::expr_const_get(prepared, high_slot).u64_val
+                                            |prepared_syntax_side_table|::expr_const_get(prepared, high_slot).u64_val
                                         ),
-                                    rhs.local != 0u32 && lhs_is_const ->
-                                        |ir|::append_result_bool_guard_ext(
+                                    second_guard_subject.local != 0u32 && left_operand_is_constant ->
+                                        |lowered_program|::append_result_bool_guard_ext(
                                             program,
                                             owner,
                                             carrier,
-                                            |ir|::ScalarGuard::Ordered {
-                                                lower: |ir|::GuardSubject { .. },
-                                                upper: rhs,
+                                            |lowered_program|::ScalarGuard::Ordered {
+                                                lower: |lowered_program|::GuardSubject { .. },
+                                                upper: second_guard_subject,
                                                 upper_prefix: 0u32
                                             },
                                             is_strict,
                                             true,
-                                            |pside|::expr_const_get(prepared, low_slot).u64_val
+                                            |prepared_syntax_side_table|::expr_const_get(prepared, low_slot).u64_val
                                         ),
                                     _ -> false
                                 }
@@ -737,47 +810,47 @@ data UpperParamTarget [copy] {
 
 public machine retain_result_upper_param(
     tables: @|trees|::SyntaxTreeTables,
-    resolved: @|rside|::ResolvedSyntaxSideTable,
-    typed: @|tside|::TypedSyntaxSideTable,
-    prepared: @|pside|::PreparedSyntaxSideTable,
-    target: |ir|::LoweredMachine,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+    prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
+    target: |lowered_program|::LoweredMachine,
     owner: u64,
     generation: u32,
     operator: |exprs|::BinaryOperator,
-    lhs: |rel|::PageHandle,
-    rhs: |rel|::PageHandle,
-    program: @mutable |ir|::LoweredProgram
+    lhs: |relocation|::PageHandle,
+    rhs: |relocation|::PageHandle,
+    program: @mutable |lowered_program|::LoweredProgram
 ) -> bool8 {
     let carrier: u32 = target.return_type;
-    let width: u32 = |tside|::type_data_b(@typed.pool, carrier);
+    let width: u32 = |typed_syntax_side_table|::type_data_b(@typed.pool, carrier);
     let direct_le: bool8 = operator in |exprs|::BinaryOperator::LessOrEqual;
     let reversed_ge: bool8 = operator in |exprs|::BinaryOperator::GreaterOrEqual;
     let direct_lt: bool8 = operator in |exprs|::BinaryOperator::Less;
     let reversed_gt: bool8 = operator in |exprs|::BinaryOperator::Greater;
     let is_eq: bool8 = operator in |exprs|::BinaryOperator::Equal;
-    let lhs_slot: u64 = (lhs.arena_index as u64) -| 1u64;
-    let lhs_is_res: bool8 = lhs.arena_index > 0u32 && lhs.generation == generation && lhs_slot < resolved.result_owner.length && lhs_slot < typed.expr_types.length
-        && |tside|::expr_types_get(typed, lhs_slot) == carrier && |rside|::result_owner_get(resolved, lhs_slot) != 0u32 && |rside|::result_owner_get(
+    let left_operand_slot: u64 = (lhs.arena_index as u64) -| 1u64;
+    let left_operand_is_result: bool8 = lhs.arena_index > 0u32 && lhs.generation == generation && left_operand_slot < resolved.result_owner.length
+        && left_operand_slot < typed.expr_types.length && |typed_syntax_side_table|::expr_types_get(typed, left_operand_slot) == carrier && |resolved_syntax_side_table|::result_owner_get(
         resolved,
-        lhs_slot
-    ) == target.sym_id;
-    let direct: bool8 = direct_le || direct_lt || (is_eq && lhs_is_res);
-    let reversed: bool8 = reversed_ge || reversed_gt || (is_eq && !lhs_is_res);
+        left_operand_slot
+    ) != 0u32 && |resolved_syntax_side_table|::result_owner_get(resolved, left_operand_slot) == target.sym_id;
+    let direct: bool8 = direct_le || direct_lt || (is_eq && left_operand_is_result);
+    let reversed: bool8 = reversed_ge || reversed_gt || (is_eq && !left_operand_is_result);
     let strict: bool8 = direct_lt || reversed_gt;
-    let res_handle: |rel|::PageHandle = match direct {
+    let result_handle: |relocation|::PageHandle = match direct {
         true -> lhs,
         false -> rhs
     };
-    let param_handle: |rel|::PageHandle = match direct {
+    let parameter_handle: |relocation|::PageHandle = match direct {
         true -> rhs,
         false -> lhs
     };
-    let res_slot: u64 = (res_handle.arena_index as u64) -| 1u64;
-    let is_res: bool8 = res_handle.arena_index > 0u32 && res_handle.generation == generation && res_slot < resolved.result_owner.length && res_slot < typed.expr_types.length
-        && |tside|::expr_types_get(typed, res_slot) == carrier && |rside|::result_owner_get(resolved, res_slot) != 0u32 && |rside|::result_owner_get(
+    let result_slot: u64 = (result_handle.arena_index as u64) -| 1u64;
+    let is_result: bool8 = result_handle.arena_index > 0u32 && result_handle.generation == generation && result_slot < resolved.result_owner.length
+        && result_slot < typed.expr_types.length && |typed_syntax_side_table|::expr_types_get(typed, result_slot) == carrier && |resolved_syntax_side_table|::result_owner_get(
         resolved,
-        res_slot
-    ) == target.sym_id;
+        result_slot
+    ) != 0u32 && |resolved_syntax_side_table|::result_owner_get(resolved, result_slot) == target.sym_id;
     let direct_target: UpperParamTarget = match_param_target(
         tables,
         resolved,
@@ -787,28 +860,29 @@ public machine retain_result_upper_param(
         target,
         carrier,
         generation,
-        param_handle,
+        parameter_handle,
         !strict,
         program
     );
-    let resolved_target: UpperParamTarget = match direct_target.param_local != |ir|::LOCAL_NONE {
+    let resolved_target: UpperParamTarget = match direct_target.param_local != |lowered_program|::LOCAL_NONE {
         true -> direct_target,
-        false -> match_param_plus_const(tables, resolved, typed, prepared, owner, target, carrier, generation, param_handle, program)
+        false -> match_param_plus_const(tables, resolved, typed, prepared, owner, target, carrier, generation, parameter_handle, program)
     };
     let outcome: bool8 = match {
         (!direct && !reversed) || owner >= program.machine_meta.length || owner >= program.machine_meta.length -> false,
-        |tside|::type_kind(@typed.pool, carrier) != |tside|::TY_KIND_INT || |tside|::type_data_a(@typed.pool, carrier) != 0 || width == 0 || width > 64 -> false,
-        !is_res -> false,
-        resolved_target.param_local == |ir|::LOCAL_NONE ->
+        |typed_syntax_side_table|::type_kind(@typed.pool, carrier) != |typed_syntax_side_table|::TY_KIND_INT || |typed_syntax_side_table|::type_data_a(@typed.pool, carrier) != 0 || width == 0 || width > 64 ->
+            false,
+        !is_result -> false,
+        resolved_target.param_local == |lowered_program|::LOCAL_NONE ->
             match is_eq && !strict {
-                true -> try_retain_sum_bound(tables, resolved, typed, prepared, owner, target, carrier, generation, param_handle, false, program),
+                true -> try_retain_sum_bound(tables, resolved, typed, prepared, owner, target, carrier, generation, parameter_handle, false, program),
                 false ->
-                    !strict && (try_retain_sub_bound(tables, resolved, typed, prepared, owner, target, carrier, generation, param_handle, program)
-                        || try_retain_sum_bound(tables, resolved, typed, prepared, owner, target, carrier, generation, param_handle, true, program))
+                    !strict && (try_retain_sub_bound(tables, resolved, typed, prepared, owner, target, carrier, generation, parameter_handle, program)
+                        || try_retain_sum_bound(tables, resolved, typed, prepared, owner, target, carrier, generation, parameter_handle, true, program))
             },
         strict && resolved_target.offset != 0u64 -> false,
         resolved_target.field_offset != 0u32 && resolved_target.field_offset_inner != 0u32 ->
-            !strict && resolved_target.offset == 0u64 && !resolved_target.is_length && |ir|::append_result_upper_bound_field2(
+            !strict && resolved_target.offset == 0u64 && !resolved_target.is_length && |lowered_program|::append_result_upper_bound_field2(
                 program,
                 owner,
                 resolved_target.param_local,
@@ -817,7 +891,7 @@ public machine retain_result_upper_param(
                 is_eq
             ),
         resolved_target.field_offset != 0u32 ->
-            !strict && resolved_target.offset == 0u64 && !resolved_target.is_length && |ir|::append_result_upper_bound_field(
+            !strict && resolved_target.offset == 0u64 && !resolved_target.is_length && |lowered_program|::append_result_upper_bound_field(
                 program,
                 owner,
                 resolved_target.param_local,
@@ -826,42 +900,50 @@ public machine retain_result_upper_param(
                 is_eq
             ),
         _ ->
-            |ir|::append_result_upper_bound_exact(program, owner, resolved_target.param_local, resolved_target.is_length, resolved_target.offset, strict, is_eq)
+            |lowered_program|::append_result_upper_bound_exact(
+                program,
+                owner,
+                resolved_target.param_local,
+                resolved_target.is_length,
+                resolved_target.offset,
+                strict,
+                is_eq
+            )
     };
     outcome
 
     machine try_retain_sub_bound(
         tables: @|trees|::SyntaxTreeTables,
-        resolved: @|rside|::ResolvedSyntaxSideTable,
-        typed: @|tside|::TypedSyntaxSideTable,
-        prepared: @|pside|::PreparedSyntaxSideTable,
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+        prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
         owner: u64,
-        target: |ir|::LoweredMachine,
+        target: |lowered_program|::LoweredMachine,
         carrier: u32,
         generation: u32,
-        handle: |rel|::PageHandle,
-        program: @mutable |ir|::LoweredProgram
+        handle: |relocation|::PageHandle,
+        program: @mutable |lowered_program|::LoweredProgram
     ) -> bool8 {
         let index: u64 = handle.arena_index as u64;
         let outcome: bool8 = match handle.generation != generation || index == 0u64 || index > tables.expressions.count || index > tables.expressions.nodes.length
-                || index > typed.expr_types.length || |tside|::expr_types_get(typed, index - 1u64) != carrier {
+                || index > typed.expr_types.length || |typed_syntax_side_table|::expr_types_get(typed, index - 1u64) != carrier {
             true -> false,
             false ->
                 match |exprs|::expr_nodes_get(@tables.expressions, index - 1u64) {
                     |exprs|::ExpressionNode::Binary { expression } if !expression.negation && (expression.operator in |exprs|::BinaryOperator::Subtract) -> {
                         let upper_direct: u32 = find_param_local(tables, resolved, typed, target, carrier, generation, expression.left, program);
-                        let upper_len: u32 = match upper_direct == |ir|::LOCAL_NONE && carrier == |tside|::TYPE_U64 {
+                        let upper_length: u32 = match upper_direct == |lowered_program|::LOCAL_NONE && carrier == |typed_syntax_side_table|::TYPE_U64 {
                             true -> find_slice_length_param(tables, resolved, typed, prepared, target, generation, expression.left, program),
-                            false -> |ir|::LOCAL_NONE
+                            false -> |lowered_program|::LOCAL_NONE
                         };
-                        let upper_local: u32 = match upper_direct != |ir|::LOCAL_NONE {
+                        let upper_local: u32 = match upper_direct != |lowered_program|::LOCAL_NONE {
                             true -> upper_direct,
-                            false -> upper_len
+                            false -> upper_length
                         };
-                        let upper_is_length: bool8 = upper_direct == |ir|::LOCAL_NONE && upper_len != |ir|::LOCAL_NONE;
+                        let upper_is_length: bool8 = upper_direct == |lowered_program|::LOCAL_NONE && upper_length != |lowered_program|::LOCAL_NONE;
                         let sub_local: u32 = find_param_local(tables, resolved, typed, target, carrier, generation, expression.right, program);
-                        match upper_local != |ir|::LOCAL_NONE && sub_local != |ir|::LOCAL_NONE && sub_local != upper_local {
-                            true -> |ir|::append_result_upper_bound_sub(program, owner, upper_local, upper_is_length, sub_local),
+                        match upper_local != |lowered_program|::LOCAL_NONE && sub_local != |lowered_program|::LOCAL_NONE && sub_local != upper_local {
+                            true -> |lowered_program|::append_result_upper_bound_sub(program, owner, upper_local, upper_is_length, sub_local),
                             false -> false
                         }
                     },
@@ -873,41 +955,41 @@ public machine retain_result_upper_param(
 
     machine try_retain_sum_bound(
         tables: @|trees|::SyntaxTreeTables,
-        resolved: @|rside|::ResolvedSyntaxSideTable,
-        typed: @|tside|::TypedSyntaxSideTable,
-        prepared: @|pside|::PreparedSyntaxSideTable,
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+        prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
         owner: u64,
-        target: |ir|::LoweredMachine,
+        target: |lowered_program|::LoweredMachine,
         carrier: u32,
         generation: u32,
-        handle: |rel|::PageHandle,
+        handle: |relocation|::PageHandle,
         is_upper: bool8,
-        program: @mutable |ir|::LoweredProgram
+        program: @mutable |lowered_program|::LoweredProgram
     ) -> bool8 {
         let index: u64 = handle.arena_index as u64;
         let outcome: bool8 = match handle.generation != generation || index == 0u64 || index > tables.expressions.count || index > tables.expressions.nodes.length
-                || index > typed.expr_types.length || |tside|::expr_types_get(typed, index - 1u64) != carrier {
+                || index > typed.expr_types.length || |typed_syntax_side_table|::expr_types_get(typed, index - 1u64) != carrier {
             true -> false,
             false ->
                 match |exprs|::expr_nodes_get(@tables.expressions, index - 1u64) {
                     |exprs|::ExpressionNode::Binary { expression } if !expression.negation && (expression.operator in |exprs|::BinaryOperator::Add) -> {
                         let left_base: u32 = find_param_local(tables, resolved, typed, target, carrier, generation, expression.left, program);
                         let right_base: u32 = find_param_local(tables, resolved, typed, target, carrier, generation, expression.right, program);
-                        let right_len: u32 = match carrier == |tside|::TYPE_U64 {
+                        let right_length: u32 = match carrier == |typed_syntax_side_table|::TYPE_U64 {
                             true -> find_slice_length_param(tables, resolved, typed, prepared, target, generation, expression.right, program),
-                            false -> |ir|::LOCAL_NONE
+                            false -> |lowered_program|::LOCAL_NONE
                         };
-                        let left_len: u32 = match carrier == |tside|::TYPE_U64 {
+                        let left_length: u32 = match carrier == |typed_syntax_side_table|::TYPE_U64 {
                             true -> find_slice_length_param(tables, resolved, typed, prepared, target, generation, expression.left, program),
-                            false -> |ir|::LOCAL_NONE
+                            false -> |lowered_program|::LOCAL_NONE
                         };
                         match {
-                            left_base != |ir|::LOCAL_NONE && right_base != |ir|::LOCAL_NONE ->
-                                |ir|::append_result_sum_bound_ext(program, owner, left_base, right_base, false, is_upper),
-                            left_base != |ir|::LOCAL_NONE && right_len != |ir|::LOCAL_NONE ->
-                                |ir|::append_result_sum_bound_ext(program, owner, left_base, right_len, true, is_upper),
-                            right_base != |ir|::LOCAL_NONE && left_len != |ir|::LOCAL_NONE ->
-                                |ir|::append_result_sum_bound_ext(program, owner, right_base, left_len, true, is_upper),
+                            left_base != |lowered_program|::LOCAL_NONE && right_base != |lowered_program|::LOCAL_NONE ->
+                                |lowered_program|::append_result_sum_bound_ext(program, owner, left_base, right_base, false, is_upper),
+                            left_base != |lowered_program|::LOCAL_NONE && right_length != |lowered_program|::LOCAL_NONE ->
+                                |lowered_program|::append_result_sum_bound_ext(program, owner, left_base, right_length, true, is_upper),
+                            right_base != |lowered_program|::LOCAL_NONE && left_length != |lowered_program|::LOCAL_NONE ->
+                                |lowered_program|::append_result_sum_bound_ext(program, owner, right_base, left_length, true, is_upper),
                             _ -> false
                         }
                     },
@@ -919,31 +1001,31 @@ public machine retain_result_upper_param(
 
     machine match_param_target(
         tables: @|trees|::SyntaxTreeTables,
-        resolved: @|rside|::ResolvedSyntaxSideTable,
-        typed: @|tside|::TypedSyntaxSideTable,
-        prepared: @|pside|::PreparedSyntaxSideTable,
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+        prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
         owner: u64,
-        target: |ir|::LoweredMachine,
+        target: |lowered_program|::LoweredMachine,
         carrier: u32,
         generation: u32,
-        handle: |rel|::PageHandle,
+        handle: |relocation|::PageHandle,
         allow_field: bool8,
-        program: @|ir|::LoweredProgram
+        program: @|lowered_program|::LoweredProgram
     ) -> UpperParamTarget {
         let direct_local: u32 = find_param_local(tables, resolved, typed, target, carrier, generation, handle, program);
-        let length_local: u32 = match direct_local == |ir|::LOCAL_NONE && carrier == |tside|::TYPE_U64 {
+        let length_local: u32 = match direct_local == |lowered_program|::LOCAL_NONE && carrier == |typed_syntax_side_table|::TYPE_U64 {
             true -> find_slice_length_param(tables, resolved, typed, prepared, target, generation, handle, program),
-            false -> |ir|::LOCAL_NONE
+            false -> |lowered_program|::LOCAL_NONE
         };
-        let field_subj: |ir|::GuardSubject = match allow_field && direct_local == |ir|::LOCAL_NONE && length_local == |ir|::LOCAL_NONE {
-            false -> |ir|::GuardSubject { .. },
+        let field_subj: |lowered_program|::GuardSubject = match allow_field && direct_local == |lowered_program|::LOCAL_NONE && length_local == |lowered_program|::LOCAL_NONE {
+            false -> |lowered_program|::GuardSubject { .. },
             true -> {
                 let index: u64 = handle.arena_index as u64;
                 match handle.generation == generation && index > 0u64 && index <= tables.expressions.count && index <= typed.expr_types.length
-                        && |tside|::expr_types_get(typed, index - 1u64) == carrier {
-                    false -> |ir|::GuardSubject { .. },
+                        && |typed_syntax_side_table|::expr_types_get(typed, index - 1u64) == carrier {
+                    false -> |lowered_program|::GuardSubject { .. },
                     true -> {
-                        let subj: |ir|::GuardSubject = |pb_lin|::scalar_or_length_subject(
+                        let subject: |lowered_program|::GuardSubject = |ensures_and_linear|::scalar_or_length_subject(
                             tables,
                             resolved,
                             typed,
@@ -952,22 +1034,24 @@ public machine retain_result_upper_param(
                             |pb_root|::Target::Machine { machine_index: owner, postcondition: false },
                             index - 1u64
                         );
-                        let pid: u64 = subj.local as u64;
-                        match subj.local != 0u32 && subj.field != 0u32 && (subj.field >> 16u32) == 0u32 && !subj.is_length && pid <= (program.local_count as u64)
-                                && pid <= program.locals.length && |ir|::locals_at(program, pid - 1u64).is_param && !|ir|::locals_at(program, pid - 1u64).is_mutable {
-                            true -> subj,
-                            false -> |ir|::GuardSubject { .. }
+                        let first_local_id: u64 = subject.local as u64;
+                        match subject.local != 0u32 && subject.field != 0u32 && (subject.field >> 16u32) == 0u32 && !subject.is_length && first_local_id <= (program.local_count as u64)
+                                && first_local_id <= program.locals.length && |lowered_program|::locals_at(program, first_local_id - 1u64).is_param
+                                && !|lowered_program|::locals_at(program, first_local_id - 1u64).is_mutable {
+                            true -> subject,
+                            false -> |lowered_program|::GuardSubject { .. }
                         }
                     }
                 }
             }
         };
-        let field2: UpperParamTarget = match allow_field && direct_local == |ir|::LOCAL_NONE && length_local == |ir|::LOCAL_NONE && field_subj.local == 0u32 {
+        let first_upper_parameter_target: UpperParamTarget = match allow_field && direct_local == |lowered_program|::LOCAL_NONE && length_local == |lowered_program|::LOCAL_NONE
+                && field_subj.local == 0u32 {
             false -> UpperParamTarget { .. },
             true -> match_depth2_param_field(tables, resolved, typed, prepared, owner, carrier, generation, handle, program)
         };
         transition {
-            direct_local != |ir|::LOCAL_NONE ->
+            direct_local != |lowered_program|::LOCAL_NONE ->
                 UpperParamTarget {
                     param_local: direct_local,
                     is_length: false,
@@ -975,7 +1059,7 @@ public machine retain_result_upper_param(
                     field_offset: 0u32,
                     field_offset_inner: 0u32
                 },
-            length_local != |ir|::LOCAL_NONE ->
+            length_local != |lowered_program|::LOCAL_NONE ->
                 UpperParamTarget {
                     param_local: length_local,
                     is_length: true,
@@ -991,33 +1075,47 @@ public machine retain_result_upper_param(
                     field_offset: field_subj.field,
                     field_offset_inner: 0u32
                 },
-            field2.param_local != |ir|::LOCAL_NONE -> field2,
+            first_upper_parameter_target.param_local != |lowered_program|::LOCAL_NONE -> first_upper_parameter_target,
             _ -> UpperParamTarget { .. }
         }
 
         machine match_depth2_param_field(
             tables: @|trees|::SyntaxTreeTables,
-            resolved: @|rside|::ResolvedSyntaxSideTable,
-            typed: @|tside|::TypedSyntaxSideTable,
-            prepared: @|pside|::PreparedSyntaxSideTable,
+            resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+            typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+            prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
             owner: u64,
             carrier: u32,
             generation: u32,
-            handle: |rel|::PageHandle,
-            program: @|ir|::LoweredProgram
+            handle: |relocation|::PageHandle,
+            program: @|lowered_program|::LoweredProgram
         ) -> UpperParamTarget {
-            let idx: u64 = handle.arena_index as u64;
-            let outcome: UpperParamTarget = match handle.generation != generation || idx == 0u64 || idx > tables.expressions.count || idx > typed.expr_types.length
-                    || |tside|::expr_types_get(typed, idx - 1u64) != carrier || owner >= program.machines.length {
+            let entry_index: u64 = handle.arena_index as u64;
+            let outcome: UpperParamTarget = match handle.generation != generation || entry_index == 0u64 || entry_index > tables.expressions.count
+                    || entry_index > typed.expr_types.length || |typed_syntax_side_table|::expr_types_get(typed, entry_index - 1u64) != carrier
+                    || owner >= program.machines.length {
                 true -> UpperParamTarget { .. },
                 false -> {
-                    mutable probe: |ir|::EnsuresFieldBound = |ir|::EnsuresFieldBound { .. };
-                    let mrow: |ir|::LoweredMachine = |ir|::machines_at(program, owner);
-                    let ok: bool8 = |pb_lin|::extract_param_field_path(tables, resolved, typed, prepared, idx - 1u64, mrow, program, false, @mutable probe);
-                    let pid: u64 = probe.param_local as u64;
-                    match ok && probe.param_local != 0u32 && probe.prefix_depth == 2u64 && !probe.has_index && probe.suffix_depth == 0u64 && pid <= (program.local_count as u64)
-                            && pid <= program.locals.length && |ir|::locals_at(program, pid - 1u64).is_param && !|ir|::locals_at(program, pid - 1u64).is_mutable
-                            && probe.prefix_offsets[0] < 4294967295u32 && probe.prefix_offsets[1] < 4294967295u32 {
+                    mutable probe: |lowered_program|::EnsuresFieldBound = |lowered_program|::EnsuresFieldBound { .. };
+                    let lowered_machine: |lowered_program|::LoweredMachine = |lowered_program|::machines_at(program, owner);
+                    let extract_parameter_field_path_succeeded: bool8 = |ensures_and_linear|::extract_param_field_path(
+                        tables,
+                        resolved,
+                        typed,
+                        prepared,
+                        entry_index - 1u64,
+                        lowered_machine,
+                        program,
+                        false,
+                        @mutable probe
+                    );
+                    let parameter_local_id: u64 = probe.param_local as u64;
+                    match extract_parameter_field_path_succeeded && probe.param_local != 0u32 && probe.prefix_depth == 2u64 && !probe.has_index
+                            && probe.suffix_depth == 0u64 && parameter_local_id <= (program.local_count as u64) && parameter_local_id <= program.locals.length
+                            && |lowered_program|::locals_at(program, parameter_local_id - 1u64).is_param && !|lowered_program|::locals_at(
+                            program,
+                            parameter_local_id - 1u64
+                        ).is_mutable && probe.prefix_offsets[0] < 4294967295u32 && probe.prefix_offsets[1] < 4294967295u32 {
                         true ->
                             UpperParamTarget {
                                 param_local: probe.param_local,
@@ -1036,19 +1134,19 @@ public machine retain_result_upper_param(
 
     machine match_param_plus_const(
         tables: @|trees|::SyntaxTreeTables,
-        resolved: @|rside|::ResolvedSyntaxSideTable,
-        typed: @|tside|::TypedSyntaxSideTable,
-        prepared: @|pside|::PreparedSyntaxSideTable,
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+        prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
         owner: u64,
-        target: |ir|::LoweredMachine,
+        target: |lowered_program|::LoweredMachine,
         carrier: u32,
         generation: u32,
-        handle: |rel|::PageHandle,
-        program: @|ir|::LoweredProgram
+        handle: |relocation|::PageHandle,
+        program: @|lowered_program|::LoweredProgram
     ) -> UpperParamTarget {
         let index: u64 = handle.arena_index as u64;
         let outcome: UpperParamTarget = match handle.generation != generation || index == 0u64 || index > tables.expressions.count || index > tables.expressions.nodes.length
-                || index > typed.expr_types.length || |tside|::expr_types_get(typed, index - 1u64) != carrier {
+                || index > typed.expr_types.length || |typed_syntax_side_table|::expr_types_get(typed, index - 1u64) != carrier {
             true -> UpperParamTarget { .. },
             false ->
                 match |exprs|::expr_nodes_get(@tables.expressions, index - 1u64) {
@@ -1083,7 +1181,7 @@ public machine retain_result_upper_param(
                                     program
                                 );
                                 match {
-                                    left_p.param_local != |ir|::LOCAL_NONE && has_literal_u64(tables, typed, prepared, carrier, generation, expression.right) ->
+                                    left_p.param_local != |lowered_program|::LOCAL_NONE && has_literal_u64(tables, typed, prepared, carrier, generation, expression.right) ->
                                         UpperParamTarget {
                                             param_local: left_p.param_local,
                                             is_length: left_p.is_length,
@@ -1091,7 +1189,7 @@ public machine retain_result_upper_param(
                                             field_offset: 0u32,
                                             field_offset_inner: 0u32
                                         },
-                                    right_p.param_local != |ir|::LOCAL_NONE && has_literal_u64(tables, typed, prepared, carrier, generation, expression.left) ->
+                                    right_p.param_local != |lowered_program|::LOCAL_NONE && has_literal_u64(tables, typed, prepared, carrier, generation, expression.left) ->
                                         UpperParamTarget {
                                             param_local: right_p.param_local,
                                             is_length: right_p.is_length,
@@ -1111,29 +1209,35 @@ public machine retain_result_upper_param(
 
     machine find_param_local(
         tables: @|trees|::SyntaxTreeTables,
-        resolved: @|rside|::ResolvedSyntaxSideTable,
-        typed: @|tside|::TypedSyntaxSideTable,
-        target: |ir|::LoweredMachine,
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+        target: |lowered_program|::LoweredMachine,
         carrier: u32,
         generation: u32,
-        handle: |rel|::PageHandle,
-        program: @|ir|::LoweredProgram
+        handle: |relocation|::PageHandle,
+        program: @|lowered_program|::LoweredProgram
     ) -> u32 {
         let index: u64 = handle.arena_index as u64;
         let outcome: u32 = match {
-            handle.generation != generation || index == 0 || index > tables.expressions.count || index > tables.expressions.nodes.length || index > resolved.expr_syms.length || index > typed.expr_types.length || |tside|::expr_types_get(typed, index - 1) != carrier ->
-                |ir|::LOCAL_NONE,
+            handle.generation != generation || index == 0 || index > tables.expressions.count || index > tables.expressions.nodes.length || index > resolved.expr_syms.length || index > typed.expr_types.length || |typed_syntax_side_table|::expr_types_get(typed, index - 1) != carrier ->
+                |lowered_program|::LOCAL_NONE,
             _ -> {
                 let plain: bool8 = match |exprs|::expr_nodes_get(@tables.expressions, index - 1) {
                     |exprs|::ExpressionNode::Name { members, extra } -> members.count == 1 && |pb_bool|::plain_name_extra(@tables.expressions, extra),
                     _ -> false
                 };
-                let local: u32 = |ir|::find_local_by_sym(program, target.param_start, target.param_count, |rside|::expr_syms_get(resolved, index - 1));
-                let id: u64 = local as u64;
-                match plain && id > 0 && id <= (program.local_count as u64) && id <= program.locals.length && |ir|::locals_at(program, id - 1).is_param
-                        && !|ir|::locals_at(program, id - 1).is_mutable && |ir|::locals_at(program, id - 1).type_id == carrier {
+                let local: u32 = |lowered_program|::find_local_by_sym(
+                    program,
+                    target.param_start,
+                    target.param_count,
+                    |resolved_syntax_side_table|::expr_syms_get(resolved, index - 1)
+                );
+                let second_local_id: u64 = local as u64;
+                match plain && second_local_id > 0 && second_local_id <= (program.local_count as u64) && second_local_id <= program.locals.length
+                        && |lowered_program|::locals_at(program, second_local_id - 1).is_param && !|lowered_program|::locals_at(program, second_local_id - 1).is_mutable
+                        && |lowered_program|::locals_at(program, second_local_id - 1).type_id == carrier {
                     true -> local,
-                    false -> |ir|::LOCAL_NONE
+                    false -> |lowered_program|::LOCAL_NONE
                 }
             }
         };
@@ -1142,34 +1246,43 @@ public machine retain_result_upper_param(
 
     machine find_slice_length_param(
         tables: @|trees|::SyntaxTreeTables,
-        resolved: @|rside|::ResolvedSyntaxSideTable,
-        typed: @|tside|::TypedSyntaxSideTable,
-        prepared: @|pside|::PreparedSyntaxSideTable,
-        target: |ir|::LoweredMachine,
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+        prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
+        target: |lowered_program|::LoweredMachine,
         generation: u32,
-        handle: |rel|::PageHandle,
-        program: @|ir|::LoweredProgram
+        handle: |relocation|::PageHandle,
+        program: @|lowered_program|::LoweredProgram
     ) -> u32 {
         let index: u64 = handle.arena_index as u64;
         let outcome: u32 = match {
-            handle.generation != generation || index == 0 || index > tables.expressions.count || index > tables.expressions.nodes.length -> |ir|::LOCAL_NONE,
+            handle.generation != generation || index == 0 || index > tables.expressions.count || index > tables.expressions.nodes.length ->
+                |lowered_program|::LOCAL_NONE,
             _ -> {
-                let recv: u64 = |pb_bool|::length_receiver(tables, typed, index - 1, false);
-                match recv == 0 || recv > resolved.expr_syms.length || recv > typed.expr_types.length {
-                    true -> |ir|::LOCAL_NONE,
+                let receiver: u64 = |pb_bool|::length_receiver(tables, typed, index - 1, false);
+                match receiver == 0 || receiver > resolved.expr_syms.length || receiver > typed.expr_types.length {
+                    true -> |lowered_program|::LOCAL_NONE,
                     false -> {
-                        let local: u32 = |ir|::find_local_by_sym(program, target.param_start, target.param_count, |rside|::expr_syms_get(resolved, recv - 1));
-                        let id: u64 = local as u64;
-                        match id > 0 && id <= (program.local_count as u64) && id <= program.locals.length && |ir|::locals_at(program, id - 1).is_param
-                                && |ir|::locals_at(program, id - 1).type_id == |pb_root|::substituted_expr_type(
+                        let local: u32 = |lowered_program|::find_local_by_sym(
+                            program,
+                            target.param_start,
+                            target.param_count,
+                            |resolved_syntax_side_table|::expr_syms_get(resolved, receiver - 1)
+                        );
+                        let third_local_id: u64 = local as u64;
+                        match third_local_id > 0 && third_local_id <= (program.local_count as u64) && third_local_id <= program.locals.length
+                                && |lowered_program|::locals_at(program, third_local_id - 1).is_param && |lowered_program|::locals_at(
+                                program,
+                                third_local_id - 1
+                            ).type_id == |pb_root|::substituted_expr_type(
                                 resolved,
                                 typed,
                                 prepared,
                                 target,
-                                |tside|::expr_types_get(typed, recv - 1)
+                                |typed_syntax_side_table|::expr_types_get(typed, receiver - 1)
                             ) {
                             true -> local,
-                            false -> |ir|::LOCAL_NONE
+                            false -> |lowered_program|::LOCAL_NONE
                         }
                     }
                 }
@@ -1188,15 +1301,15 @@ data SentinelMatch [copy] {
 
 public machine retain_result_sentinel_or_upper(
     tables: @|trees|::SyntaxTreeTables,
-    resolved: @|rside|::ResolvedSyntaxSideTable,
-    typed: @|tside|::TypedSyntaxSideTable,
-    prepared: @|pside|::PreparedSyntaxSideTable,
-    target: |ir|::LoweredMachine,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+    prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
+    target: |lowered_program|::LoweredMachine,
     owner: u64,
     generation: u32,
     left_id: u64,
     right_id: u64,
-    program: @mutable |ir|::LoweredProgram
+    program: @mutable |lowered_program|::LoweredProgram
 ) -> bool8 {
     let carrier: u32 = target.return_type;
     let outcome: bool8 = match {
@@ -1223,36 +1336,48 @@ public machine retain_result_sentinel_or_upper(
 
     machine try_retain_result_const_set(
         tables: @|trees|::SyntaxTreeTables,
-        resolved: @|rside|::ResolvedSyntaxSideTable,
-        typed: @|tside|::TypedSyntaxSideTable,
-        prepared: @|pside|::PreparedSyntaxSideTable,
-        target: |ir|::LoweredMachine,
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+        prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
+        target: |lowered_program|::LoweredMachine,
         owner: u64,
         carrier: u32,
         generation: u32,
         left_id: u64,
         right_id: u64,
-        program: @mutable |ir|::LoweredProgram
+        program: @mutable |lowered_program|::LoweredProgram
     ) -> bool8 {
-        mutable row: |ir|::ResultConstSet = |ir|::ResultConstSet { owner: owner, carrier: carrier, .. };
+        mutable row: |lowered_program|::ResultConstSet = |lowered_program|::ResultConstSet { owner: owner, carrier: carrier, .. };
         mutable pending: [u64; 16];
         pending[0u64] = left_id;
         pending[1u64] = right_id;
-        let ok: bool8 = drain_eq_consts(tables, resolved, typed, prepared, target, carrier, generation, @mutable pending, 2u64, @mutable row, 32u64);
-        ok && row.count >= 2u8 && |ir|::append_result_const_set(program, row)
+        let drain_equal_consts_succeeded: bool8 = drain_eq_consts(
+            tables,
+            resolved,
+            typed,
+            prepared,
+            target,
+            carrier,
+            generation,
+            @mutable pending,
+            2u64,
+            @mutable row,
+            32u64
+        );
+        drain_equal_consts_succeeded && row.count >= 2u8 && |lowered_program|::append_result_const_set(program, row)
     }
 
     machine drain_eq_consts(
         tables: @|trees|::SyntaxTreeTables,
-        resolved: @|rside|::ResolvedSyntaxSideTable,
-        typed: @|tside|::TypedSyntaxSideTable,
-        prepared: @|pside|::PreparedSyntaxSideTable,
-        target: |ir|::LoweredMachine,
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+        prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
+        target: |lowered_program|::LoweredMachine,
         carrier: u32,
         generation: u32,
         pending: @mutable [u64; 16],
         pending_count: u64,
-        row: @mutable |ir|::ResultConstSet,
+        row: @mutable |lowered_program|::ResultConstSet,
         remaining_steps: u64
     ) -> bool8
         requires pending_count <= 16u64
@@ -1263,11 +1388,14 @@ public machine retain_result_sentinel_or_upper(
             remaining_steps == 0u64 -> false,
             _ -> {
                 let next_count: u64 = pending_count - 1u64;
-                let expr_slot: u64 = pending[next_count];
-                match expr_slot >= tables.expressions.nodes.length || expr_slot >= typed.call_targets.length || |tside|::call_targets_get(typed, expr_slot) != 0u32 {
+                let expression_slot: u64 = pending[next_count];
+                match expression_slot >= tables.expressions.nodes.length || expression_slot >= typed.call_targets.length || |typed_syntax_side_table|::call_targets_get(
+                        typed,
+                        expression_slot
+                    ) != 0u32 {
                     true -> false,
                     false -> {
-                        let single: SentinelMatch = match_result_eq_const(tables, resolved, typed, prepared, target, carrier, generation, expr_slot);
+                        let single: SentinelMatch = match_result_eq_const(tables, resolved, typed, prepared, target, carrier, generation, expression_slot);
                         match single.valid {
                             true -> {
                                 let count: u64 = row.count as u64;
@@ -1293,7 +1421,7 @@ public machine retain_result_sentinel_or_upper(
                                 }
                             },
                             false -> {
-                                let pair: |pb_lin|::Pair = |pb_lin|::binary_pair(tables, typed, expr_slot);
+                                let pair: |ensures_and_linear|::Pair = |ensures_and_linear|::binary_pair(tables, typed, expression_slot);
                                 match pair.valid && pair.suffix == 0u64 && pair.operator in |exprs|::BinaryOperator::Or && next_count + 2u64 <= 16u64 {
                                     false -> false,
                                     true -> {
@@ -1325,15 +1453,15 @@ public machine retain_result_sentinel_or_upper(
 
     machine match_result_eq_const(
         tables: @|trees|::SyntaxTreeTables,
-        resolved: @|rside|::ResolvedSyntaxSideTable,
-        typed: @|tside|::TypedSyntaxSideTable,
-        prepared: @|pside|::PreparedSyntaxSideTable,
-        target: |ir|::LoweredMachine,
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+        prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
+        target: |lowered_program|::LoweredMachine,
         carrier: u32,
         generation: u32,
         expr_slot: u64
     ) -> SentinelMatch {
-        let outcome: SentinelMatch = match expr_slot >= tables.expressions.nodes.length || expr_slot >= typed.call_targets.length || |tside|::call_targets_get(
+        let outcome: SentinelMatch = match expr_slot >= tables.expressions.nodes.length || expr_slot >= typed.call_targets.length || |typed_syntax_side_table|::call_targets_get(
                 typed,
                 expr_slot
             ) != 0u32 {
@@ -1362,18 +1490,18 @@ public machine retain_result_sentinel_or_upper(
 
     machine match_upper_clause(
         tables: @|trees|::SyntaxTreeTables,
-        resolved: @|rside|::ResolvedSyntaxSideTable,
-        typed: @|tside|::TypedSyntaxSideTable,
-        prepared: @|pside|::PreparedSyntaxSideTable,
-        target: |ir|::LoweredMachine,
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+        prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
+        target: |lowered_program|::LoweredMachine,
         owner: u64,
         carrier: u32,
         generation: u32,
         expr_slot: u64,
         sentinel: u64,
-        program: @mutable |ir|::LoweredProgram
+        program: @mutable |lowered_program|::LoweredProgram
     ) -> bool8 {
-        let outcome: bool8 = match expr_slot >= tables.expressions.nodes.length || expr_slot >= typed.call_targets.length || |tside|::call_targets_get(
+        let outcome: bool8 = match expr_slot >= tables.expressions.nodes.length || expr_slot >= typed.call_targets.length || |typed_syntax_side_table|::call_targets_get(
                 typed,
                 expr_slot
             ) != 0u32 {
@@ -1383,25 +1511,36 @@ public machine retain_result_sentinel_or_upper(
                     |exprs|::ExpressionNode::Binary { expression } if !expression.negation -> {
                         let direct_le: bool8 = expression.operator in |exprs|::BinaryOperator::LessOrEqual;
                         let reversed_ge: bool8 = expression.operator in |exprs|::BinaryOperator::GreaterOrEqual;
-                        let res_handle: |rel|::PageHandle = match direct_le {
+                        let result_handle: |relocation|::PageHandle = match direct_le {
                             true -> expression.left,
                             false -> expression.right
                         };
-                        let param_handle: |rel|::PageHandle = match direct_le {
+                        let parameter_handle: |relocation|::PageHandle = match direct_le {
                             true -> expression.right,
                             false -> expression.left
                         };
-                        match (!direct_le && !reversed_ge) || !is_result_expr(resolved, typed, target, carrier, generation, res_handle) {
+                        match (!direct_le && !reversed_ge) || !is_result_expr(resolved, typed, target, carrier, generation, result_handle) {
                             true -> false,
                             false -> {
-                                let scalar_local: u32 = find_unsigned_param_local(tables, resolved, typed, target, carrier, generation, param_handle, program);
-                                let slice_local: u32 = match scalar_local == |ir|::LOCAL_NONE && carrier == |tside|::TYPE_U64 {
-                                    true -> find_slice_len_param(tables, resolved, typed, prepared, target, generation, param_handle, program),
-                                    false -> |ir|::LOCAL_NONE
+                                let scalar_local: u32 = find_unsigned_param_local(
+                                    tables,
+                                    resolved,
+                                    typed,
+                                    target,
+                                    carrier,
+                                    generation,
+                                    parameter_handle,
+                                    program
+                                );
+                                let slice_local: u32 = match scalar_local == |lowered_program|::LOCAL_NONE && carrier == |typed_syntax_side_table|::TYPE_U64 {
+                                    true -> find_slice_len_param(tables, resolved, typed, prepared, target, generation, parameter_handle, program),
+                                    false -> |lowered_program|::LOCAL_NONE
                                 };
                                 match {
-                                    scalar_local != |ir|::LOCAL_NONE -> |ir|::append_result_upper_bound_sentinel(program, owner, scalar_local, false, sentinel),
-                                    slice_local != |ir|::LOCAL_NONE -> |ir|::append_result_upper_bound_sentinel(program, owner, slice_local, true, sentinel),
+                                    scalar_local != |lowered_program|::LOCAL_NONE ->
+                                        |lowered_program|::append_result_upper_bound_sentinel(program, owner, scalar_local, false, sentinel),
+                                    slice_local != |lowered_program|::LOCAL_NONE ->
+                                        |lowered_program|::append_result_upper_bound_sentinel(program, owner, slice_local, true, sentinel),
                                     _ -> false
                                 }
                             }
@@ -1415,34 +1554,41 @@ public machine retain_result_sentinel_or_upper(
 
     machine find_slice_len_param(
         tables: @|trees|::SyntaxTreeTables,
-        resolved: @|rside|::ResolvedSyntaxSideTable,
-        typed: @|tside|::TypedSyntaxSideTable,
-        prepared: @|pside|::PreparedSyntaxSideTable,
-        target: |ir|::LoweredMachine,
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+        prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
+        target: |lowered_program|::LoweredMachine,
         generation: u32,
-        handle: |rel|::PageHandle,
-        program: @|ir|::LoweredProgram
+        handle: |relocation|::PageHandle,
+        program: @|lowered_program|::LoweredProgram
     ) -> u32 {
         let index: u64 = handle.arena_index as u64;
         let outcome: u32 = match handle.generation != generation || index == 0u64 || index > tables.expressions.count || index > tables.expressions.nodes.length {
-            true -> |ir|::LOCAL_NONE,
+            true -> |lowered_program|::LOCAL_NONE,
             false -> {
-                let recv: u64 = |pb_bool|::length_receiver(tables, typed, index - 1u64, false);
-                match recv == 0u64 || recv > resolved.expr_syms.length || recv > typed.expr_types.length {
-                    true -> |ir|::LOCAL_NONE,
+                let receiver: u64 = |pb_bool|::length_receiver(tables, typed, index - 1u64, false);
+                match receiver == 0u64 || receiver > resolved.expr_syms.length || receiver > typed.expr_types.length {
+                    true -> |lowered_program|::LOCAL_NONE,
                     false -> {
-                        let local: u32 = |ir|::find_local_by_sym(program, target.param_start, target.param_count, |rside|::expr_syms_get(resolved, recv - 1u64));
-                        let id: u64 = local as u64;
-                        match id > 0u64 && id <= (program.local_count as u64) && id <= program.locals.length && |ir|::locals_at(program, id - 1u64).is_param
-                                && |ir|::locals_at(program, id - 1u64).type_id == |pb_root|::substituted_expr_type(
+                        let local: u32 = |lowered_program|::find_local_by_sym(
+                            program,
+                            target.param_start,
+                            target.param_count,
+                            |resolved_syntax_side_table|::expr_syms_get(resolved, receiver - 1u64)
+                        );
+                        let local_id: u64 = local as u64;
+                        match local_id > 0u64 && local_id <= (program.local_count as u64) && local_id <= program.locals.length && |lowered_program|::locals_at(
+                                program,
+                                local_id - 1u64
+                            ).is_param && |lowered_program|::locals_at(program, local_id - 1u64).type_id == |pb_root|::substituted_expr_type(
                                 resolved,
                                 typed,
                                 prepared,
                                 target,
-                                |tside|::expr_types_get(typed, recv - 1u64)
+                                |typed_syntax_side_table|::expr_types_get(typed, receiver - 1u64)
                             ) {
                             true -> local,
-                            false -> |ir|::LOCAL_NONE
+                            false -> |lowered_program|::LOCAL_NONE
                         }
                     }
                 }
@@ -1454,36 +1600,36 @@ public machine retain_result_sentinel_or_upper(
 
 public machine retain_parameters(
     tables: @|trees|::SyntaxTreeTables,
-    resolved: @|rside|::ResolvedSyntaxSideTable,
-    typed: @|tside|::TypedSyntaxSideTable,
-    prepared: @|pside|::PreparedSyntaxSideTable,
-    target: |ir|::LoweredMachine,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+    prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
+    target: |lowered_program|::LoweredMachine,
     owner: u64,
     generation: u32,
     carrier: u32,
     operator: |exprs|::BinaryOperator,
-    lhs: |rel|::PageHandle,
-    rhs: |rel|::PageHandle,
-    program: @mutable |ir|::LoweredProgram
+    lhs: |relocation|::PageHandle,
+    rhs: |relocation|::PageHandle,
+    program: @mutable |lowered_program|::LoweredProgram
 ) -> bool8 {
-    let width: u32 = |tside|::type_data_b(@typed.pool, carrier);
+    let width: u32 = |typed_syntax_side_table|::type_data_b(@typed.pool, carrier);
     let left_direct: u32 = parameter(tables, resolved, typed, target, carrier, generation, lhs, program);
-    let left_slice: u32 = match left_direct == |ir|::LOCAL_NONE {
+    let left_slice: u32 = match left_direct == |lowered_program|::LOCAL_NONE {
         true -> slice_length_parameter(tables, resolved, typed, prepared, target, generation, lhs, program),
-        false -> |ir|::LOCAL_NONE
+        false -> |lowered_program|::LOCAL_NONE
     };
-    let left_is_len: bool8 = left_direct == |ir|::LOCAL_NONE && left_slice != |ir|::LOCAL_NONE;
-    let left: u32 = match left_is_len {
+    let left_is_length: bool8 = left_direct == |lowered_program|::LOCAL_NONE && left_slice != |lowered_program|::LOCAL_NONE;
+    let left: u32 = match left_is_length {
         true -> left_slice,
         false -> left_direct
     };
     let right_direct: u32 = parameter(tables, resolved, typed, target, carrier, generation, rhs, program);
-    let right_slice: u32 = match right_direct == |ir|::LOCAL_NONE {
+    let right_slice: u32 = match right_direct == |lowered_program|::LOCAL_NONE {
         true -> slice_length_parameter(tables, resolved, typed, prepared, target, generation, rhs, program),
-        false -> |ir|::LOCAL_NONE
+        false -> |lowered_program|::LOCAL_NONE
     };
-    let right_is_len: bool8 = right_direct == |ir|::LOCAL_NONE && right_slice != |ir|::LOCAL_NONE;
-    let right: u32 = match right_is_len {
+    let right_is_length: bool8 = right_direct == |lowered_program|::LOCAL_NONE && right_slice != |lowered_program|::LOCAL_NONE;
+    let right: u32 = match right_is_length {
         true -> right_slice,
         false -> right_direct
     };
@@ -1491,13 +1637,14 @@ public machine retain_parameters(
     let strict: bool8 = operator in |exprs|::BinaryOperator::Less || operator in |exprs|::BinaryOperator::Greater;
     let equal: bool8 = operator in |exprs|::BinaryOperator::Equal;
     let outcome: bool8 = match {
-        |tside|::type_kind(@typed.pool, carrier) != |tside|::TY_KIND_INT || |tside|::type_data_a(@typed.pool, carrier) != 0 || width == 0 || width > 64 -> false,
-        left == |ir|::LOCAL_NONE || right == |ir|::LOCAL_NONE -> false,
+        |typed_syntax_side_table|::type_kind(@typed.pool, carrier) != |typed_syntax_side_table|::TY_KIND_INT || |typed_syntax_side_table|::type_data_a(@typed.pool, carrier) != 0 || width == 0 || width > 64 ->
+            false,
+        left == |lowered_program|::LOCAL_NONE || right == |lowered_program|::LOCAL_NONE -> false,
         !equal && !strict && !reverse && !(operator in |exprs|::BinaryOperator::LessOrEqual) -> false,
         _ ->
-            |ir|::append_comparison(
+            |lowered_program|::append_comparison(
                 program,
-                |ir|::ParameterComparison {
+                |lowered_program|::ParameterComparison {
                     owner: owner,
                     carrier: carrier,
                     left: match reverse {
@@ -1509,17 +1656,17 @@ public machine retain_parameters(
                         false -> right
                     },
                     left_length: match reverse {
-                        true -> right_is_len,
-                        false -> left_is_len
+                        true -> right_is_length,
+                        false -> left_is_length
                     },
                     right_length: match reverse {
-                        true -> left_is_len,
-                        false -> right_is_len
+                        true -> left_is_length,
+                        false -> right_is_length
                     },
                     relation: match {
-                        equal -> |ir|::ParameterRelation::Equal,
-                        strict -> |ir|::ParameterRelation::Less,
-                        _ -> |ir|::ParameterRelation::LessOrEqual
+                        equal -> |lowered_program|::ParameterRelation::Equal,
+                        strict -> |lowered_program|::ParameterRelation::Less,
+                        _ -> |lowered_program|::ParameterRelation::LessOrEqual
                     }
                 },
                 target.sym_id
@@ -1529,34 +1676,42 @@ public machine retain_parameters(
 
     machine slice_length_parameter(
         tables: @|trees|::SyntaxTreeTables,
-        resolved: @|rside|::ResolvedSyntaxSideTable,
-        typed: @|tside|::TypedSyntaxSideTable,
-        prepared: @|pside|::PreparedSyntaxSideTable,
-        target: |ir|::LoweredMachine,
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+        prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
+        target: |lowered_program|::LoweredMachine,
         generation: u32,
-        handle: |rel|::PageHandle,
-        program: @|ir|::LoweredProgram
+        handle: |relocation|::PageHandle,
+        program: @|lowered_program|::LoweredProgram
     ) -> u32 {
         let index: u64 = handle.arena_index as u64;
         let outcome: u32 = match {
-            handle.generation != generation || index == 0 || index > tables.expressions.count || index > tables.expressions.nodes.length -> |ir|::LOCAL_NONE,
+            handle.generation != generation || index == 0 || index > tables.expressions.count || index > tables.expressions.nodes.length ->
+                |lowered_program|::LOCAL_NONE,
             _ -> {
-                let recv: u64 = |pb_bool|::length_receiver(tables, typed, index - 1, false);
-                match recv == 0 || recv > resolved.expr_syms.length || recv > typed.expr_types.length {
-                    true -> |ir|::LOCAL_NONE,
+                let receiver: u64 = |pb_bool|::length_receiver(tables, typed, index - 1, false);
+                match receiver == 0 || receiver > resolved.expr_syms.length || receiver > typed.expr_types.length {
+                    true -> |lowered_program|::LOCAL_NONE,
                     false -> {
-                        let local: u32 = |ir|::find_local_by_sym(program, target.param_start, target.param_count, |rside|::expr_syms_get(resolved, recv - 1));
-                        let id: u64 = local as u64;
-                        match id > 0 && id <= (program.local_count as u64) && id <= program.locals.length && |ir|::locals_at(program, id - 1).is_param
-                                && |ir|::locals_at(program, id - 1).type_id == |pb_root|::substituted_expr_type(
+                        let local: u32 = |lowered_program|::find_local_by_sym(
+                            program,
+                            target.param_start,
+                            target.param_count,
+                            |resolved_syntax_side_table|::expr_syms_get(resolved, receiver - 1)
+                        );
+                        let local_id: u64 = local as u64;
+                        match local_id > 0 && local_id <= (program.local_count as u64) && local_id <= program.locals.length && |lowered_program|::locals_at(
+                                program,
+                                local_id - 1
+                            ).is_param && |lowered_program|::locals_at(program, local_id - 1).type_id == |pb_root|::substituted_expr_type(
                                 resolved,
                                 typed,
                                 prepared,
                                 target,
-                                |tside|::expr_types_get(typed, recv - 1)
+                                |typed_syntax_side_table|::expr_types_get(typed, receiver - 1)
                             ) {
                             true -> local,
-                            false -> |ir|::LOCAL_NONE
+                            false -> |lowered_program|::LOCAL_NONE
                         }
                     }
                 }
@@ -1567,21 +1722,21 @@ public machine retain_parameters(
 
     machine parameter(
         tables: @|trees|::SyntaxTreeTables,
-        resolved: @|rside|::ResolvedSyntaxSideTable,
-        typed: @|tside|::TypedSyntaxSideTable,
-        target: |ir|::LoweredMachine,
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+        target: |lowered_program|::LoweredMachine,
         carrier: u32,
         generation: u32,
-        handle: |rel|::PageHandle,
-        program: @|ir|::LoweredProgram
+        handle: |relocation|::PageHandle,
+        program: @|lowered_program|::LoweredProgram
     ) -> u32 {
         let index: u64 = handle.arena_index as u64;
         let outcome: u32 = match {
-            handle.generation != generation || index == 0 || index > tables.expressions.count || index > tables.expressions.nodes.length || index > resolved.expr_syms.length || index > typed.expr_types.length || |tside|::expr_types_get(typed, index - 1) != carrier ->
-                |ir|::LOCAL_NONE,
+            handle.generation != generation || index == 0 || index > tables.expressions.count || index > tables.expressions.nodes.length || index > resolved.expr_syms.length || index > typed.expr_types.length || |typed_syntax_side_table|::expr_types_get(typed, index - 1) != carrier ->
+                |lowered_program|::LOCAL_NONE,
             _ -> {
                 let raw_slot: u64 = index - 1u64;
-                let unwrapped: u64 = match carrier == |tside|::TYPE_U64 {
+                let unwrapped: u64 = match carrier == |typed_syntax_side_table|::TYPE_U64 {
                     true -> |pb_bool|::unwrap_widening_int_cast(tables, typed, raw_slot),
                     false -> raw_slot
                 };
@@ -1595,21 +1750,30 @@ public machine retain_parameters(
                     |exprs|::ExpressionNode::Name { members, extra } -> members.count == 1 && |pb_bool|::plain_name_extra(@tables.expressions, extra),
                     _ -> false
                 };
-                let local: u32 = |ir|::find_local_by_sym(program, target.param_start, target.param_count, |rside|::expr_syms_get(resolved, slot));
-                let id: u64 = local as u64;
-                let loc_ty: u32 = match id > 0 && id <= program.locals.length {
-                    true -> |ir|::locals_at(program, id - 1).type_id as u32,
-                    false -> |tside|::TYPE_NONE
+                let local: u32 = |lowered_program|::find_local_by_sym(
+                    program,
+                    target.param_start,
+                    target.param_count,
+                    |resolved_syntax_side_table|::expr_syms_get(resolved, slot)
+                );
+                let local_id: u64 = local as u64;
+                let local_type: u32 = match local_id > 0 && local_id <= program.locals.length {
+                    true -> |lowered_program|::locals_at(program, local_id - 1).type_id as u32,
+                    false -> |typed_syntax_side_table|::TYPE_NONE
                 };
-                let ty_ok: bool8 = loc_ty == carrier || (widened && carrier == |tside|::TYPE_U64 && |tside|::type_kind(@typed.pool, loc_ty) == |tside|::TY_KIND_INT
-                    && |tside|::type_data_a(@typed.pool, loc_ty) == 0u32 && |tside|::type_data_b(@typed.pool, loc_ty) > 0u32 && |tside|::type_data_b(
+                let type_valid: bool8 = local_type == carrier || (widened && carrier == |typed_syntax_side_table|::TYPE_U64 && |typed_syntax_side_table|::type_kind(
                     @typed.pool,
-                    loc_ty
-                ) < 64u32);
-                match plain && id > 0 && id <= (program.local_count as u64) && id <= program.locals.length && |ir|::locals_at(program, id - 1).is_param
-                        && (!widened || !|ir|::locals_at(program, id - 1).is_mutable) && ty_ok {
+                    local_type
+                ) == |typed_syntax_side_table|::TY_KIND_INT && |typed_syntax_side_table|::type_data_a(@typed.pool, local_type) == 0u32 && |typed_syntax_side_table|::type_data_b(
+                    @typed.pool,
+                    local_type
+                ) > 0u32 && |typed_syntax_side_table|::type_data_b(@typed.pool, local_type) < 64u32);
+                match plain && local_id > 0 && local_id <= (program.local_count as u64) && local_id <= program.locals.length && |lowered_program|::locals_at(
+                        program,
+                        local_id - 1
+                    ).is_param && (!widened || !|lowered_program|::locals_at(program, local_id - 1).is_mutable) && type_valid {
                     true -> local,
-                    false -> |ir|::LOCAL_NONE
+                    false -> |lowered_program|::LOCAL_NONE
                 }
             }
         };
@@ -1620,42 +1784,42 @@ public machine retain_parameters(
 public machine constrain(
     source: @|spelling_pool|::StringPool,
     tables: @|trees|::SyntaxTreeTables,
-    resolved: @|rside|::ResolvedSyntaxSideTable,
-    typed: @|tside|::TypedSyntaxSideTable,
-    prepared: @|pside|::PreparedSyntaxSideTable,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+    prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
     target: |pb_root|::Target,
     generation: u32,
     index: u32,
-    program: @mutable |ir|::LoweredProgram
+    program: @mutable |lowered_program|::LoweredProgram
 ) -> bool8 {
-    let id: u64 = index as u64;
-    let outcome: bool8 = match id == 0 || id > |exprs|::EXPRESSION_CAPACITY {
+    let index_id: u64 = index as u64;
+    let outcome: bool8 = match index_id == 0 || index_id > |exprs|::EXPRESSION_CAPACITY {
         true -> {
-            |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, 0);
+            |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, 0);
             false
         },
         false -> {
             // Binary parents follow their operands. Visit each marked node
             // once in descending order, even when two facts share a subject.
-            match id <= 256u64 {
+            match index_id <= 256u64 {
                 true -> {
                     mutable pending: [bool8; 256];
-                    pending[id - 1] = true;
-                    walk(source, tables, resolved, typed, prepared, target, generation, id, @mutable pending[..], true, program)
+                    pending[index_id - 1] = true;
+                    walk(source, tables, resolved, typed, prepared, target, generation, index_id, @mutable pending[..], true, program)
                 },
                 false ->
-                    match |dyn|::allocate_zeroed::<bool8>(id) {
-                        |dyn|::CreateOutcome::Failed -> {
-                            |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_CAPACITY, 0, 0, 0);
+                    match |dynamic_buffer|::allocate_zeroed::<bool8>(index_id) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_CAPACITY, 0, 0, 0);
                             false
                         },
-                        |dyn|::CreateOutcome::Ok { buffer } -> {
-                            mutable pending_buf: |dyn|::DynamicBuffer<bool8> = move buffer;
-                            let slice: @mutable [bool8] = |dyn|::as_mut_slice::<bool8>(@mutable pending_buf);
-                            slice[id - 1] = true;
-                            let ok: bool8 = walk(source, tables, resolved, typed, prepared, target, generation, id, slice, true, program);
-                            |dyn|::release::<bool8>(move pending_buf);
-                            ok
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer } -> {
+                            mutable pending_buffer: |dynamic_buffer|::DynamicBuffer<bool8> = move buffer;
+                            let slice: @mutable [bool8] = |dynamic_buffer|::as_mut_slice::<bool8>(@mutable pending_buffer);
+                            slice[index_id - 1] = true;
+                            let walk_succeeded: bool8 = walk(source, tables, resolved, typed, prepared, target, generation, index_id, slice, true, program);
+                            |dynamic_buffer|::release::<bool8>(move pending_buffer);
+                            walk_succeeded
                         }
                     }
             }
@@ -1667,20 +1831,20 @@ public machine constrain(
 public machine walk(
     source: @|spelling_pool|::StringPool,
     tables: @|trees|::SyntaxTreeTables,
-    resolved: @|rside|::ResolvedSyntaxSideTable,
-    typed: @|tside|::TypedSyntaxSideTable,
-    prepared: @|pside|::PreparedSyntaxSideTable,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+    prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
     target: |pb_root|::Target,
     generation: u32,
     id: u64,
     pending: @mutable [bool8],
     complete: bool8,
-    program: @mutable |ir|::LoweredProgram
+    program: @mutable |lowered_program|::LoweredProgram
 ) -> bool8
     requires id <= pending.length
     terminates by id
 {
-    let outcome: bool8 = match id == 0 || !|ir|::is_ok(program) {
+    let outcome: bool8 = match id == 0 || !|lowered_program|::is_ok(program) {
         true -> complete,
         false -> {
             let proved: bool8 = !pending[id - 1] || |pb_root|::collect(source, tables, resolved, typed, prepared, target, generation, id, pending, program);
@@ -1692,13 +1856,13 @@ public machine walk(
 
 public machine mark_conjunction(
     target: |pb_root|::Target,
-    program: @mutable |ir|::LoweredProgram
+    program: @mutable |lowered_program|::LoweredProgram
 ) {
     match target {
         |pb_root|::Target::Machine { machine_index, postcondition } -> {
             match postcondition && machine_index < program.machine_meta.length {
                 true -> {
-                    _ = |ir|::set_guarantee(program, machine_index, |ir|::ScalarGuarantee::Other);
+                    _ = |lowered_program|::set_guarantee(program, machine_index, |lowered_program|::ScalarGuarantee::Other);
                 },
                 false -> {}
             }
@@ -1713,16 +1877,16 @@ public machine mark_conjunction(
 // operands must come from the same binder list, including the extent.
 public machine array_equation(
     tables: @|trees|::SyntaxTreeTables,
-    resolved: @|rside|::ResolvedSyntaxSideTable,
-    typed: @|tside|::TypedSyntaxSideTable,
-    prepared: @|pside|::PreparedSyntaxSideTable,
-    machine_row: |ir|::LoweredMachine,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+    prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
+    machine_row: |lowered_program|::LoweredMachine,
     parameter: u64,
     expression: u64
 ) -> bool8 {
     let instance: u64 = machine_row.spec_id as u64;
     let outcome: bool8 = match {
-        instance == 0 || instance >(prepared.specs.count as u64) || instance > |pside|::MAX_SPECS || |pside|::spec_template_sym_get(@prepared.specs, instance - 1) != machine_row.sym_id ->
+        instance == 0 || instance >(prepared.specs.count as u64) || instance > |prepared_syntax_side_table|::MAX_SPECS || |prepared_syntax_side_table|::spec_template_sym_get(@prepared.specs, instance - 1) != machine_row.sym_id ->
             false,
         parameter >= tables.expressions.count || parameter >= tables.expressions.nodes.length || parameter >= resolved.expr_syms.length -> false,
         expression >= tables.expressions.count || expression >= tables.expressions.nodes.length || expression >= typed.expr_types.length -> false,
@@ -1731,20 +1895,27 @@ public machine array_equation(
             match |exprs|::expr_nodes_get(@tables.expressions, parameter) {
                 |exprs|::ExpressionNode::Name { members, extra } -> {
                     let application: |exprs|::StaticSymbolApplication = |exprs|::name_application(@tables.expressions, extra);
-                    let binder: u32 = |rside|::expr_syms_get(resolved, parameter);
+                    let binder: u32 = |resolved_syntax_side_table|::expr_syms_get(resolved, parameter);
                     let position: u64 = |instance_types|::argument_position(resolved, @prepared.specs, instance - 1, binder);
-                    let actual: u32 = |pside|::argument_type(@prepared.specs, position, |tside|::sym_types_slice(typed));
-                    let expected: u32 = |tside|::expr_types_get(typed, expression);
-                    let element: u32 = |tside|::type_data_a(@typed.pool, expected);
+                    let actual: u32 = |prepared_syntax_side_table|::argument_type(@prepared.specs, position, |typed_syntax_side_table|::sym_types_slice(typed));
+                    let expected: u32 = |typed_syntax_side_table|::expr_types_get(typed, expression);
+                    let element: u32 = |typed_syntax_side_table|::type_data_a(@typed.pool, expected);
                     match {
                         members.count != 1 || |exprs|::has_application(application) || application.member.arena_index != 0 -> false,
-                        element == |tside|::TYPE_NONE || element != |tside|::type_data_a(@typed.pool, actual) -> false,
+                        element == |typed_syntax_side_table|::TYPE_NONE || element != |typed_syntax_side_table|::type_data_a(@typed.pool, actual) -> false,
                         _ ->
-                            match (|tside|::array_length(@typed.pool, actual), |tside|::array_length(@typed.pool, expected)) {
-                                (|tside|::FixedArrayLength::Literal { value }, |tside|::FixedArrayLength::ConstParameter { symbol }) -> {
+                            match (|typed_syntax_side_table|::array_length(@typed.pool, actual), |typed_syntax_side_table|::array_length(@typed.pool, expected)) {
+                                (|typed_syntax_side_table|::FixedArrayLength::Literal { value }, |typed_syntax_side_table|::FixedArrayLength::ConstParameter { symbol }) -> {
                                     let extent: u64 = |instance_types|::argument_position(resolved, @prepared.specs, instance - 1, symbol);
-                                    let argument: |pside|::ConstValue = |instance_types|::name_constant(resolved, typed, prepared, machine_row.spec_id, symbol);
-                                    extent < |pside|::MAX_SPEC_ARGS && extent != position && argument.kind == |pside|::CONST_UINT && argument.u64_val == value
+                                    let argument: |prepared_syntax_side_table|::ConstValue = |instance_types|::name_constant(
+                                        resolved,
+                                        typed,
+                                        prepared,
+                                        machine_row.spec_id,
+                                        symbol
+                                    );
+                                    extent < |prepared_syntax_side_table|::MAX_SPEC_ARGS && extent != position && argument.kind == |prepared_syntax_side_table|::CONST_UINT
+                                        && argument.u64_val == value
                                 },
                                 _ -> false
                             }

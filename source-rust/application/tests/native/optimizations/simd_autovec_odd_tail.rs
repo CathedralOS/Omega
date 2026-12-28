@@ -34,8 +34,8 @@ fn assert_bit_exact_stdout(label: &str, psi_stdout: &str, native_stdout: &str) {
     let psi_lines: Vec<&str> = psi_stdout.lines().collect();
     let native_lines: Vec<&str> = native_stdout.lines().collect();
     let mut diffs = String::new();
-    let max_lines = psi_lines.len().max(native_lines.len());
-    for line_index in 0..max_lines {
+    let maximum_lines = psi_lines.len().max(native_lines.len());
+    for line_index in 0..maximum_lines {
         let psi_line = psi_lines.get(line_index).copied().unwrap_or("<missing>");
         let native_line = native_lines.get(line_index).copied().unwrap_or("<missing>");
         if psi_line != native_line {
@@ -119,24 +119,24 @@ fn simd_autovec_odd_tail_bit_exact_native_equals_psi() {
         ),
     ];
 
-    for (label, target, profile, out_dir) in matrix {
-        let mut args = vec![
+    for (label, target, profile, output_directory) in matrix {
+        let mut arguments = vec![
             "build",
             "--every-validator",
             "--target",
             target,
             "--build-dir",
-            out_dir,
+            output_directory,
         ];
         if let Some(profile_name) = profile {
-            args.push("--profile");
-            args.push(profile_name);
+            arguments.push("--profile");
+            arguments.push(profile_name);
         }
-        args.push("build.omg");
-        let output = project::omega(scratch.path(), &args);
-        let (ok, report) = project::status(&output);
+        arguments.push("build.omg");
+        let output = project::omega(scratch.path(), &arguments);
+        let (command_succeeded, report) = project::status(&output);
         assert!(
-            ok,
+            command_succeeded,
             "build `{label}` with --every-validator failed:\n{report}"
         );
     }
@@ -144,7 +144,7 @@ fn simd_autovec_odd_tail_bit_exact_native_equals_psi() {
     // 3. Execute host native SIMD binaries and assert bit-exact agreement with Psi scalar.
     #[cfg(all(target_os = "macos", target_arch = "x86_64"))]
     {
-        for (label, out_dir, expected_simd_tokens) in [
+        for (label, output_directory, expected_simd_tokens) in [
             (
                 "macos-x86_64-sse2",
                 "out-macos-x86_64-sse2",
@@ -161,8 +161,11 @@ fn simd_autovec_odd_tail_bit_exact_native_equals_psi() {
                 &["vpadd", "vpmulld", "vpsadbw", "ymm"][..],
             ),
         ] {
-            let bin = scratch.path().join(out_dir).join("simd_autovec_odd_tail");
-            let run = std::process::Command::new(&bin)
+            let binary_path = scratch
+                .path()
+                .join(output_directory)
+                .join("simd_autovec_odd_tail");
+            let run = std::process::Command::new(&binary_path)
                 .stdin(std::process::Stdio::null())
                 .output()
                 .unwrap_or_else(|error| panic!("failed to run {label}: {error}"));
@@ -177,7 +180,7 @@ fn simd_autovec_odd_tail_bit_exact_native_equals_psi() {
             // Verify actual SIMD instructions were emitted (not silently scalar).
             let disasm = std::process::Command::new("otool")
                 .args(["-tV"])
-                .arg(&bin)
+                .arg(&binary_path)
                 .stdin(std::process::Stdio::null())
                 .output()
                 .expect("otool -tV");
@@ -194,12 +197,15 @@ fn simd_autovec_odd_tail_bit_exact_native_equals_psi() {
 
     #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
     {
-        for (label, out_dir) in [
+        for (label, output_directory) in [
             ("linux-x86_64-sse41", "out-linux-x86_64-sse41"),
             ("linux-x86_64-avx2", "out-linux-x86_64-avx2"),
         ] {
-            let bin = scratch.path().join(out_dir).join("simd_autovec_odd_tail");
-            let run = std::process::Command::new(&bin)
+            let binary_path = scratch
+                .path()
+                .join(output_directory)
+                .join("simd_autovec_odd_tail");
+            let run = std::process::Command::new(&binary_path)
                 .stdin(std::process::Stdio::null())
                 .output()
                 .unwrap_or_else(|error| panic!("failed to run {label}: {error}"));
@@ -215,10 +221,10 @@ fn simd_autovec_odd_tail_bit_exact_native_equals_psi() {
 
     #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
     {
-        let bin = scratch
+        let binary_path = scratch
             .path()
             .join("out-macos-arm64-neon/simd_autovec_odd_tail");
-        let run = std::process::Command::new(&bin)
+        let run = std::process::Command::new(&binary_path)
             .stdin(std::process::Stdio::null())
             .output()
             .expect("failed to run macos-arm64-neon");
@@ -233,10 +239,10 @@ fn simd_autovec_odd_tail_bit_exact_native_equals_psi() {
 
     #[cfg(all(target_os = "linux", target_arch = "aarch64"))]
     {
-        let bin = scratch
+        let binary_path = scratch
             .path()
             .join("out-linux-arm64-dotprod/simd_autovec_odd_tail");
-        let run = std::process::Command::new(&bin)
+        let run = std::process::Command::new(&binary_path)
             .stdin(std::process::Stdio::null())
             .output()
             .expect("failed to run linux-arm64-dotprod");

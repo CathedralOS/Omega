@@ -6,7 +6,7 @@
 // - `machine.omg`: component machine lowering helpers.
 // - `machine_contracts_test.omg`: Psi + native verification suite.
 
-use contracts.omg as ct;
+use contracts.omg;
 use machine.omg as mc;
 
 public machine resolve_crash_ceiling(
@@ -14,15 +14,15 @@ public machine resolve_crash_ceiling(
     is_public_or_boundary: bool8,
     declares_none: bool8,
     has_crash_clauses: bool8
-) -> |ct|::CrashCeilingResult {
-    |ct|::resolve_crash_ceiling(declarer_kind, is_public_or_boundary, declares_none, has_crash_clauses)
+) -> |contracts|::CrashCeilingResult {
+    |contracts|::resolve_crash_ceiling(declarer_kind, is_public_or_boundary, declares_none, has_crash_clauses)
 }
 
 public machine has_builtin_scalar_storage(
     scalar_kind: u64,
     width_is_parameter: bool8
 ) -> bool8 {
-    |ct|::has_builtin_scalar_storage(scalar_kind, width_is_parameter)
+    |contracts|::has_builtin_scalar_storage(scalar_kind, width_is_parameter)
 }
 
 public machine check_published_premises(
@@ -30,7 +30,7 @@ public machine check_published_premises(
     declared_premises: u64,
     read_premises: u64
 ) -> u64 {
-    |ct|::check_published_premises(is_published_terminates, declared_premises, read_premises)
+    |contracts|::check_published_premises(is_published_terminates, declared_premises, read_premises)
 }
 
 public machine prepared_formal_values_match(
@@ -61,5 +61,5 @@ public machine mutable_ref_preserves_value_indices(
     has_ensures_place: bool8,
     target_is_generic_param: bool8
 ) -> bool8 {
-    |ct|::mutable_ref_preserves_value_indices(ref_access, has_ensures_place, target_is_generic_param)
+    |contracts|::mutable_ref_preserves_value_indices(ref_access, has_ensures_place, target_is_generic_param)
 }

@@ -3,8 +3,8 @@ use filesystem/platforms/windows/removal/attributes.omg as attrs;
 use filesystem/platforms/windows/removal/completion.omg as removal_completion;
 use filesystem/platforms/windows/raw/directory.omg;
 use filesystem/platforms/windows/raw/directory_entry.omg;
-use filesystem/platforms/windows/raw/directory_native.omg as directory_io;
-use filesystem/platforms/windows/raw/native.omg as win_io;
+use filesystem/platforms/windows/raw/directory_native.omg;
+use filesystem/platforms/windows/raw/native.omg as windows_native_io;
 use filesystem/platforms/windows/raw/private_handles.omg as private_handle;
 use {omega}/language/core/authority/filesystem_authority.omg as authority;
 
@@ -36,7 +36,7 @@ machine windows_removal_walk(
     // Fast path uses 256 handle frames (4 KiB) and escalates to 4096 frames
     // (64 KiB) only for directory trees deeper than 256 levels.
     mutable frames: [WindowsRemovalFrame; 256];
-    mutable entry: |directory_io|::WindowsNativeDirectoryEntryInfo;
+    mutable entry: |directory_native|::WindowsNativeDirectoryEntryInfo;
     frames[0] = WindowsRemovalFrame::Directory { handle: root };
     let outcome: WindowsWalkOutcome = blocks? windows_removal_walk_slice(@mutable frames[..], @mutable entry, 1, 1);
     transition outcome {
@@ -47,7 +47,7 @@ machine windows_removal_walk(
 
 machine windows_removal_walk_deep(
     small_frames: @[WindowsRemovalFrame],
-    entry: @mutable |directory_io|::WindowsNativeDirectoryEntryInfo,
+    entry: @mutable |directory_native|::WindowsNativeDirectoryEntryInfo,
     child: i64 in |private_handle|::WindowsPrivateNonalertFileOrAbsent
 ) -> u32
     requires small_frames.length == 256
@@ -67,7 +67,7 @@ machine windows_removal_walk_deep(
 
 machine windows_removal_walk_slice(
     frames: @mutable [WindowsRemovalFrame],
-    entry: @mutable |directory_io|::WindowsNativeDirectoryEntryInfo,
+    entry: @mutable |directory_native|::WindowsNativeDirectoryEntryInfo,
     initial_depth: u64,
     initial_restart: u8
 ) -> WindowsWalkOutcome
@@ -82,7 +82,7 @@ machine windows_removal_walk_slice(
 
     machine next(
         frames: @mutable [WindowsRemovalFrame],
-        entry: @mutable |directory_io|::WindowsNativeDirectoryEntryInfo,
+        entry: @mutable |directory_native|::WindowsNativeDirectoryEntryInfo,
         depth: u64,
         restart: u8
     ) -> WindowsWalkOutcome
@@ -124,7 +124,7 @@ machine windows_removal_walk_slice(
 
     machine query(
         frames: @mutable [WindowsRemovalFrame],
-        entry: @mutable |directory_io|::WindowsNativeDirectoryEntryInfo,
+        entry: @mutable |directory_native|::WindowsNativeDirectoryEntryInfo,
         depth: u64,
         restart: u8,
         handle: i64 in |private_handle|::WindowsPrivateNonalertFileOrAbsent
@@ -147,7 +147,7 @@ machine windows_removal_walk_slice(
 
     machine name(
         frames: @mutable [WindowsRemovalFrame],
-        entry: @mutable |directory_io|::WindowsNativeDirectoryEntryInfo,
+        entry: @mutable |directory_native|::WindowsNativeDirectoryEntryInfo,
         depth: u64,
         parent: i64 in |private_handle|::WindowsPrivateNonalertFileOrAbsent,
         length: u64
@@ -165,7 +165,7 @@ machine windows_removal_walk_slice(
 
     machine extent(
         frames: @mutable [WindowsRemovalFrame],
-        entry: @mutable |directory_io|::WindowsNativeDirectoryEntryInfo,
+        entry: @mutable |directory_native|::WindowsNativeDirectoryEntryInfo,
         depth: u64,
         parent: i64 in |private_handle|::WindowsPrivateNonalertFileOrAbsent,
         length: u64
@@ -182,7 +182,7 @@ machine windows_removal_walk_slice(
 
     machine open(
         frames: @mutable [WindowsRemovalFrame],
-        entry: @mutable |directory_io|::WindowsNativeDirectoryEntryInfo,
+        entry: @mutable |directory_native|::WindowsNativeDirectoryEntryInfo,
         depth: u64,
         parent: i64 in |private_handle|::WindowsPrivateNonalertFileOrAbsent,
         length: u64
@@ -210,13 +210,13 @@ machine windows_removal_walk_slice(
         requires frames.length <= 4096 && depth <= frames.length
         blocks?
     {
-        let code: u32 = |removal_completion|::windows_removal_error(|win_io|::WindowsFilesystemIo::c_get_last_error());
+        let code: u32 = |removal_completion|::windows_removal_error(|windows_native_io|::WindowsFilesystemIo::c_get_last_error());
         blocks? unwind(frames, depth, code)
     }
 
     machine attributes(
         frames: @mutable [WindowsRemovalFrame],
-        entry: @mutable |directory_io|::WindowsNativeDirectoryEntryInfo,
+        entry: @mutable |directory_native|::WindowsNativeDirectoryEntryInfo,
         depth: u64,
         child: i64 in |private_handle|::WindowsPrivateNonalertFileOrAbsent
     ) -> WindowsWalkOutcome
@@ -246,7 +246,7 @@ machine windows_removal_walk_slice(
 
     machine kind(
         frames: @mutable [WindowsRemovalFrame],
-        entry: @mutable |directory_io|::WindowsNativeDirectoryEntryInfo,
+        entry: @mutable |directory_native|::WindowsNativeDirectoryEntryInfo,
         depth: u64,
         child: i64 in |private_handle|::WindowsPrivateNonalertFileOrAbsent,
         attributes: u32
@@ -263,7 +263,7 @@ machine windows_removal_walk_slice(
 
     machine capacity(
         frames: @mutable [WindowsRemovalFrame],
-        entry: @mutable |directory_io|::WindowsNativeDirectoryEntryInfo,
+        entry: @mutable |directory_native|::WindowsNativeDirectoryEntryInfo,
         depth: u64,
         child: i64 in |private_handle|::WindowsPrivateNonalertFileOrAbsent
     ) -> WindowsWalkOutcome
@@ -280,7 +280,7 @@ machine windows_removal_walk_slice(
 
     machine push(
         frames: @mutable [WindowsRemovalFrame],
-        entry: @mutable |directory_io|::WindowsNativeDirectoryEntryInfo,
+        entry: @mutable |directory_native|::WindowsNativeDirectoryEntryInfo,
         depth: u64,
         child: i64 in |private_handle|::WindowsPrivateNonalertFileOrAbsent
     ) -> WindowsWalkOutcome
@@ -296,7 +296,7 @@ machine windows_removal_walk_slice(
 
     machine leaf(
         frames: @mutable [WindowsRemovalFrame],
-        entry: @mutable |directory_io|::WindowsNativeDirectoryEntryInfo,
+        entry: @mutable |directory_native|::WindowsNativeDirectoryEntryInfo,
         depth: u64,
         child: i64 in |private_handle|::WindowsPrivateNonalertFileOrAbsent
     ) -> WindowsWalkOutcome
@@ -313,7 +313,7 @@ machine windows_removal_walk_slice(
 
     machine pop(
         frames: @mutable [WindowsRemovalFrame],
-        entry: @mutable |directory_io|::WindowsNativeDirectoryEntryInfo,
+        entry: @mutable |directory_native|::WindowsNativeDirectoryEntryInfo,
         depth: u64,
         handle: i64 in |private_handle|::WindowsPrivateNonalertFileOrAbsent
     ) -> WindowsWalkOutcome
@@ -331,7 +331,7 @@ machine windows_removal_walk_slice(
 
     machine parent(
         frames: @mutable [WindowsRemovalFrame],
-        entry: @mutable |directory_io|::WindowsNativeDirectoryEntryInfo,
+        entry: @mutable |directory_native|::WindowsNativeDirectoryEntryInfo,
         depth: u64
     ) -> WindowsWalkOutcome
         requires frames.length <= 4096 && depth < frames.length

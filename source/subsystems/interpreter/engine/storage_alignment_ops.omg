@@ -12,10 +12,10 @@
 // Uses an explicit heap-free frame stack with a single tail-recursive step
 // machine and mutable state/out slots so recursive type layouts never create
 // native stack cycles or structural return values.
-use engine.omg as eng;
+use engine.omg;
 use engine/paths_and_views.omg as paths;
-use instructions/values.omg as vals;
-use memory/storage.omg as st;
+use instructions/values.omg as scalar_values;
+use memory/storage.omg;
 use {psi_artifact_codec}/inspection/module_inspection.omg as mi;
 use {psi_artifact_codec}/inspection/operation_reader.omg as operations;
 use {psi_artifact_wire}/codecs/sections/structure/module_catalog.omg as catalog;
@@ -25,7 +25,7 @@ use {psi_declaration_encoding}/error.omg as codec;
 use {psi_declaration_encoding}/tags.omg;
 use {psi_declaration_encoding}/wire.omg;
 use {psi_wire_structural_field_wire}/structural_field_wire.omg as sfield;
-use {psi_wire_structural_type_wire}/structural_type_wire.omg as stype;
+use {psi_wire_structural_type_wire}/structural_type_wire.omg;
 
 const MAX_LAYOUT_FRAMES: u64 = 64u64;
 const MAX_U64_ALIGN: u64 = 18446744073709551615u64;
@@ -69,17 +69,17 @@ data StackState [copy] {
 }
 
 machine set_invalid_layout(
-    out: @mutable LayoutResult
+    output: @mutable LayoutResult
 ) {
-    $out = LayoutResult { ok: false, size: 0u64, align: 0u64 };
+    $output = LayoutResult { ok: false, size: 0u64, align: 0u64 };
 }
 
 machine set_layout(
-    out: @mutable LayoutResult,
+    output: @mutable LayoutResult,
     size: u64,
     align: u64
 ) {
-    $out = LayoutResult { ok: true, size: size, align: align };
+    $output = LayoutResult { ok: true, size: size, align: align };
 }
 
 machine set_failed(
@@ -152,22 +152,22 @@ machine max_u64(
 machine align_up_checked(
     offset: u64,
     align: u64,
-    out: @mutable LayoutResult
+    output: @mutable LayoutResult
 ) -> bool8 {
     let outcome: bool8 = match align == 0u64 || !is_power_of_two(align) {
         true -> {
-            set_invalid_layout(out);
+            set_invalid_layout(output);
             false
         },
         false -> {
             let mask: u64 = align - 1u64;
             match offset > MAX_U64_ALIGN - mask {
                 true -> {
-                    set_invalid_layout(out);
+                    set_invalid_layout(output);
                     false
                 },
                 false -> {
-                    set_layout(out, (offset + mask) & ~mask, align);
+                    set_layout(output, (offset + mask) & ~mask, align);
                     true
                 }
             }
@@ -179,15 +179,15 @@ machine align_up_checked(
 machine checked_add_size(
     left: u64,
     right: u64,
-    out: @mutable LayoutResult
+    output: @mutable LayoutResult
 ) -> bool8 {
     let outcome: bool8 = match left > MAX_U64_ALIGN - right {
         true -> {
-            set_invalid_layout(out);
+            set_invalid_layout(output);
             false
         },
         false -> {
-            set_layout(out, left + right, 1u64);
+            set_layout(output, left + right, 1u64);
             true
         }
     };
@@ -197,15 +197,15 @@ machine checked_add_size(
 machine checked_mul_size(
     left: u64,
     right: u64,
-    out: @mutable LayoutResult
+    output: @mutable LayoutResult
 ) -> bool8 {
     let outcome: bool8 = match left != 0u64 && right > MAX_U64_ALIGN / left {
         true -> {
-            set_invalid_layout(out);
+            set_invalid_layout(output);
             false
         },
         false -> {
-            set_layout(out, |vals|::wmul64(left, right), 1u64);
+            set_layout(output, |scalar_values|::wmul64(left, right), 1u64);
             true
         }
     };
@@ -218,23 +218,23 @@ machine append_field_layout(
     child_ok: bool8,
     child_size: u64,
     child_align: u64,
-    out: @mutable LayoutResult
+    output: @mutable LayoutResult
 ) -> bool8 {
     mutable padded: LayoutResult;
     mutable next_size: LayoutResult;
     let outcome: bool8 = match !child_ok || !is_power_of_two(child_align) {
         true -> {
-            set_invalid_layout(out);
+            set_invalid_layout(output);
             false
         },
         false -> {
             match !align_up_checked(current_size, child_align, @mutable padded) || !checked_add_size(padded.size, child_size, @mutable next_size) {
                 true -> {
-                    set_invalid_layout(out);
+                    set_invalid_layout(output);
                     false
                 },
                 false -> {
-                    set_layout(out, next_size.size, max_u64(current_align, child_align));
+                    set_layout(output, next_size.size, max_u64(current_align, child_align));
                     true
                 }
             }
@@ -247,23 +247,23 @@ machine declared_or_default_carrier(
     row: @|structural|::StructuralRow,
     default_size: u64,
     default_align: u64,
-    out: @mutable LayoutResult
+    output: @mutable LayoutResult
 ) -> bool8 {
     let outcome: bool8 = match row.byte_alignment != 0u64 {
         true -> {
             match row.byte_size == 0u64 || !is_power_of_two(row.byte_alignment) {
                 true -> {
-                    set_invalid_layout(out);
+                    set_invalid_layout(output);
                     false
                 },
                 false -> {
-                    set_layout(out, row.byte_size, row.byte_alignment);
+                    set_layout(output, row.byte_size, row.byte_alignment);
                     true
                 }
             }
         },
         false -> {
-            set_layout(out, default_size, default_align);
+            set_layout(output, default_size, default_align);
             true
         }
     };
@@ -273,22 +273,22 @@ machine declared_or_default_carrier(
 machine finalize_sum_layout(
     common_size: u64,
     tag_size: u64,
-    max_payload_size: u64,
+    maximum_payload_size: u64,
     sum_align: u64,
-    out: @mutable LayoutResult
+    output: @mutable LayoutResult
 ) -> bool8 {
     mutable with_tag: LayoutResult;
     mutable padded_pay: LayoutResult;
     mutable total: LayoutResult;
     mutable final_res: LayoutResult;
     let outcome: bool8 = match !checked_add_size(common_size, tag_size, @mutable with_tag) || !align_up_checked(with_tag.size, sum_align, @mutable padded_pay)
-            || !checked_add_size(padded_pay.size, max_payload_size, @mutable total) || !align_up_checked(total.size, sum_align, @mutable final_res) {
+            || !checked_add_size(padded_pay.size, maximum_payload_size, @mutable total) || !align_up_checked(total.size, sum_align, @mutable final_res) {
         true -> {
-            set_invalid_layout(out);
+            set_invalid_layout(output);
             false
         },
         false -> {
-            set_layout(out, final_res.size, sum_align);
+            set_layout(output, final_res.size, sum_align);
             true
         }
     };
@@ -299,22 +299,22 @@ machine finalize_sum_layout(
 // and 64-bit target pointer carriers.
 machine scalar_layout_for_wire(
     scalar_type: |places|::ScalarTypeWire,
-    out: @mutable LayoutResult
+    output: @mutable LayoutResult
 ) -> bool8 {
     let outcome: bool8 = match {
         scalar_type.tag == |places|::SCALAR_BOOLEAN -> {
-            set_layout(out, 1u64, 1u64);
+            set_layout(output, 1u64, 1u64);
             true
         },
         scalar_type.tag == |places|::SCALAR_BOOLEAN_BITS -> {
             match scalar_type.width_bits == 0u16 || scalar_type.width_bits > MAX_SCALAR_BITS {
                 true -> {
-                    set_invalid_layout(out);
+                    set_invalid_layout(output);
                     false
                 },
                 false -> {
                     let bytes: u64 = ((scalar_type.width_bits as u64) + 7u64) / 8u64;
-                    set_layout(out, bytes, next_pow2_capped_8(bytes));
+                    set_layout(output, bytes, next_pow2_capped_8(bytes));
                     true
                 }
             }
@@ -322,20 +322,20 @@ machine scalar_layout_for_wire(
         scalar_type.tag == |places|::SCALAR_INTEGER -> {
             match {
                 scalar_type.sub_tag == |places|::INT_WIRE_ADDRESS -> {
-                    set_layout(out, 8u64, 8u64);
+                    set_layout(output, 8u64, 8u64);
                     true
                 },
                 scalar_type.sub_tag != |places|::INT_WIRE_SIGNED && scalar_type.sub_tag != |places|::INT_WIRE_UNSIGNED -> {
-                    set_invalid_layout(out);
+                    set_invalid_layout(output);
                     false
                 },
                 scalar_type.width_bits == 0u16 || scalar_type.width_bits > MAX_SCALAR_BITS -> {
-                    set_invalid_layout(out);
+                    set_invalid_layout(output);
                     false
                 },
                 _ -> {
                     let bytes: u64 = ((scalar_type.width_bits as u64) + 7u64) / 8u64;
-                    set_layout(out, bytes, next_pow2_capped_8(bytes));
+                    set_layout(output, bytes, next_pow2_capped_8(bytes));
                     true
                 }
             }
@@ -343,25 +343,25 @@ machine scalar_layout_for_wire(
         scalar_type.tag == |places|::SCALAR_IEEE_FLOAT -> {
             match {
                 scalar_type.sub_tag == |places|::FLOAT_BINARY32 -> {
-                    set_layout(out, 4u64, 4u64);
+                    set_layout(output, 4u64, 4u64);
                     true
                 },
                 scalar_type.sub_tag == |places|::FLOAT_BINARY64 -> {
-                    set_layout(out, 8u64, 8u64);
+                    set_layout(output, 8u64, 8u64);
                     true
                 },
                 _ -> {
-                    set_invalid_layout(out);
+                    set_invalid_layout(output);
                     false
                 }
             }
         },
         scalar_type.tag == |places|::SCALAR_CALLABLE -> {
-            set_layout(out, 8u64, 8u64);
+            set_layout(output, 8u64, 8u64);
             true
         },
         _ -> {
-            set_invalid_layout(out);
+            set_invalid_layout(output);
             false
         }
     };
@@ -375,16 +375,16 @@ machine eval_carrier_or_fail(
     sp: u64,
     state: @mutable StackState
 ) {
-    mutable res: LayoutResult;
-    match declared_or_default_carrier(row, default_size, default_align, @mutable res) {
-        true -> set_continue_value(state, sp, res.size, res.align),
+    mutable layout_result: LayoutResult;
+    match declared_or_default_carrier(row, default_size, default_align, @mutable layout_result) {
+        true -> set_continue_value(state, sp, layout_result.size, layout_result.align),
         false -> set_failed(state)
     };
 }
 
 machine eval_type_frame(
     semantic: @[u8],
-    stypes: @[|structural|::StructuralRow],
+    structural_types: @[|structural|::StructuralRow],
     frames: @mutable [LayoutFrame],
     sp: u64,
     type_id: u64,
@@ -392,37 +392,37 @@ machine eval_type_frame(
 )
     requires sp <= frames.length
 {
-    let pos: u64 = |structural|::structural_type_position(stypes, type_id);
-    match type_id == 0u64 || pos >= stypes.length {
+    let position: u64 = |structural|::structural_type_position(structural_types, type_id);
+    match type_id == 0u64 || position >= structural_types.length {
         true -> set_failed(state),
         false -> {
-            let row: |structural|::StructuralRow = stypes[pos];
+            let row: |structural|::StructuralRow = structural_types[position];
             let tag: u8 = row.header.shape.shape_tag;
             let end: u64 = row.payload_end;
             match {
                 end > semantic.length || row.header.shape.offset > end -> set_failed(state),
-                tag == |stype|::TAG_PRIMITIVE_SCALAR || tag == |stype|::TAG_PRIMITIVE_RESTRICTED || tag == |stype|::TAG_ATOMIC_CELL -> {
+                tag == |structural_type_wire|::TAG_PRIMITIVE_SCALAR || tag == |structural_type_wire|::TAG_PRIMITIVE_RESTRICTED || tag == |structural_type_wire|::TAG_ATOMIC_CELL -> {
                     mutable reader: |wire|::WireReader = |wire|::WireReader { offset: row.header.shape.offset };
                     let decoded: |places|::ReadScalarTypeResult = |places|::decode_scalar_type_wire(@mutable reader, @semantic[..end]);
-                    mutable res: LayoutResult;
-                    match decoded.status == |codec|::CODEC_OK && scalar_layout_for_wire(decoded.value, @mutable res) {
-                        true -> set_continue_value(state, sp, res.size, res.align),
+                    mutable layout_result: LayoutResult;
+                    match decoded.status == |codec|::CODEC_OK && scalar_layout_for_wire(decoded.value, @mutable layout_result) {
+                        true -> set_continue_value(state, sp, layout_result.size, layout_result.align),
                         false -> set_failed(state)
                     }
                 },
-                tag == |stype|::TAG_REFERENCE -> eval_carrier_or_fail(@row, 8u64, 8u64, sp, state),
-                tag == |stype|::TAG_ELEMENT_VIEW -> eval_carrier_or_fail(@row, 16u64, 8u64, sp, state),
-                tag == |stype|::TAG_BYTE_SEQUENCE -> eval_carrier_or_fail(@row, 16u64, 8u64, sp, state),
-                tag == |stype|::TAG_RECORD_AUTHORED || tag == |stype|::TAG_RECORD_TARGET_LAYOUT -> {
+                tag == |structural_type_wire|::TAG_REFERENCE -> eval_carrier_or_fail(@row, 8u64, 8u64, sp, state),
+                tag == |structural_type_wire|::TAG_ELEMENT_VIEW -> eval_carrier_or_fail(@row, 16u64, 8u64, sp, state),
+                tag == |structural_type_wire|::TAG_BYTE_SEQUENCE -> eval_carrier_or_fail(@row, 16u64, 8u64, sp, state),
+                tag == |structural_type_wire|::TAG_RECORD_AUTHORED || tag == |structural_type_wire|::TAG_RECORD_TARGET_LAYOUT -> {
                     match row.byte_size == 0u64 || !is_power_of_two(row.byte_alignment) {
                         true -> set_failed(state),
                         false -> set_continue_value(state, sp, row.byte_size, row.byte_alignment)
                     }
                 },
-                tag == |stype|::TAG_RECORD_PACKED || tag == |stype|::TAG_RECORD_WITH_REQUIRES || tag == |stype|::TAG_FINITE_FAMILY ->
+                tag == |structural_type_wire|::TAG_RECORD_PACKED || tag == |structural_type_wire|::TAG_RECORD_WITH_REQUIRES || tag == |structural_type_wire|::TAG_FINITE_FAMILY ->
                     push_record_frame(semantic, frames, sp, @row, state),
-                tag == |stype|::TAG_FIXED_ARRAY -> push_fixed_array_frame(semantic, frames, sp, @row, state),
-                tag == |stype|::TAG_SUM || tag == |stype|::TAG_SUM_WITH_REQUIRES || tag == |stype|::TAG_MIXED || tag == |stype|::TAG_TARGET_SUM || tag == |stype|::TAG_TARGET_SUM_WITH_REQUIRES ->
+                tag == |structural_type_wire|::TAG_FIXED_ARRAY -> push_fixed_array_frame(semantic, frames, sp, @row, state),
+                tag == |structural_type_wire|::TAG_SUM || tag == |structural_type_wire|::TAG_SUM_WITH_REQUIRES || tag == |structural_type_wire|::TAG_MIXED || tag == |structural_type_wire|::TAG_TARGET_SUM || tag == |structural_type_wire|::TAG_TARGET_SUM_WITH_REQUIRES ->
                     push_sum_frame(semantic, frames, sp, @row, state),
                 _ -> set_failed(state)
             }
@@ -443,7 +443,7 @@ machine push_record_frame(
     let end: u64 = row.payload_end;
     let next_sp: u64 = sp +| 1u64;
     match {
-        tag == |stype|::TAG_RECORD_WITH_REQUIRES && row.byte_alignment != 0u64 -> eval_carrier_or_fail(row, 0u64, 0u64, sp, state),
+        tag == |structural_type_wire|::TAG_RECORD_WITH_REQUIRES && row.byte_alignment != 0u64 -> eval_carrier_or_fail(row, 0u64, 0u64, sp, state),
         sp >= frames.length || next_sp > frames.length || end > semantic.length -> set_failed(state),
         _ -> {
             let fields_start: u64 = |structural|::record_fields_start(semantic, $row);
@@ -483,25 +483,25 @@ machine push_fixed_array_frame(
         true -> set_failed(state),
         false -> {
             mutable reader: |wire|::WireReader = |wire|::WireReader { offset: row.header.shape.offset };
-            let elem_id: |wire|::ReadU64Result = |wire|::read_id(@mutable reader, @semantic[..end]);
-            let ext_tag: |wire|::ReadU8Result = match elem_id.status == |codec|::CODEC_OK {
+            let element_id: |wire|::ReadU64Result = |wire|::read_id(@mutable reader, @semantic[..end]);
+            let ext_tag: |wire|::ReadU8Result = match element_id.status == |codec|::CODEC_OK {
                 true -> |wire|::read_u8(@mutable reader, @semantic[..end]),
-                false -> |wire|::ReadU8Result { status: elem_id.status, value: 0u8 }
+                false -> |wire|::ReadU8Result { status: element_id.status, value: 0u8 }
             };
-            let ext_len: |wire|::ReadU64Result = match ext_tag.status == |codec|::CODEC_OK && ext_tag.value == |stype|::EXTENT_LITERAL {
+            let ext_length: |wire|::ReadU64Result = match ext_tag.status == |codec|::CODEC_OK && ext_tag.value == |structural_type_wire|::EXTENT_LITERAL {
                 true -> |wire|::read_u64(@mutable reader, @semantic[..end]),
                 false -> |wire|::ReadU64Result { status: |codec|::CODEC_ERR_INVALID_TAG, value: 0u64 }
             };
-            match ext_len.status != |codec|::CODEC_OK {
+            match ext_length.status != |codec|::CODEC_OK {
                 true -> set_failed(state),
                 false -> {
                     frames[sp] = LayoutFrame {
                         kind: FRAME_ARRAY,
                         awaiting_child: true,
-                        remaining: ext_len.value,
+                        remaining: ext_length.value,
                         ..
                     };
-                    frames[next_sp] = LayoutFrame { kind: FRAME_EVAL_TYPE, type_id: elem_id.value, .. };
+                    frames[next_sp] = LayoutFrame { kind: FRAME_EVAL_TYPE, type_id: element_id.value, .. };
                     set_continue_empty(state, end_sp);
                 }
             }
@@ -568,13 +568,13 @@ machine push_sum_frame(
 machine step_fields_frame(
     semantic: @[u8],
     frames: @mutable [LayoutFrame],
-    idx: u64,
+    index: u64,
     frame: LayoutFrame,
     state: @mutable StackState
 )
-    requires idx < frames.length
+    requires index < frames.length
 {
-    let next_sp: u64 = idx +| 1u64;
+    let next_sp: u64 = index +| 1u64;
     match {
         frame.awaiting_child -> {
             mutable updated: LayoutResult;
@@ -588,7 +588,7 @@ machine step_fields_frame(
                 ) {
                 true -> set_failed(state),
                 false -> {
-                    frames[idx] = LayoutFrame {
+                    frames[index] = LayoutFrame {
                         kind: FRAME_FIELDS,
                         awaiting_child: false,
                         payload_end: frame.payload_end,
@@ -605,7 +605,7 @@ machine step_fields_frame(
         frame.remaining == 0u64 -> {
             mutable final_size: LayoutResult;
             match align_up_checked(frame.acc_size, frame.acc_align, @mutable final_size) {
-                true -> set_continue_value(state, idx, final_size.size, frame.acc_align),
+                true -> set_continue_value(state, index, final_size.size, frame.acc_align),
                 false -> set_failed(state)
             }
         },
@@ -617,22 +617,22 @@ machine step_fields_frame(
                 true -> set_failed(state),
                 false -> {
                     let next_offset: u64 = field.end;
-                    let next_rem: u64 = frame.remaining - 1u64;
+                    let next_remaining: u64 = frame.remaining - 1u64;
                     match field.header.relevance != |sfield|::TAG_RELEVANCE_RELEVANT {
                         true -> {
-                            frames[idx] = LayoutFrame {
+                            frames[index] = LayoutFrame {
                                 kind: FRAME_FIELDS,
                                 awaiting_child: false,
                                 payload_end: frame.payload_end,
                                 offset: next_offset,
-                                remaining: next_rem,
+                                remaining: next_remaining,
                                 acc_size: frame.acc_size,
                                 acc_align: frame.acc_align,
                                 ..
                             };
                             set_continue_empty(state, next_sp);
                         },
-                        false -> step_relevant_field(frames, idx, frame, @field, next_offset, next_rem, state)
+                        false -> step_relevant_field(frames, index, frame, @field, next_offset, next_remaining, state)
                     }
                 }
             }
@@ -642,16 +642,16 @@ machine step_fields_frame(
 
 machine step_relevant_field(
     frames: @mutable [LayoutFrame],
-    idx: u64,
+    index: u64,
     frame: LayoutFrame,
     field: @|sfield|::FieldDeclaration,
     next_offset: u64,
-    next_rem: u64,
+    next_remaining: u64,
     state: @mutable StackState
 )
-    requires idx < frames.length
+    requires index < frames.length
 {
-    let next_sp: u64 = idx +| 1u64;
+    let next_sp: u64 = index +| 1u64;
     let end_sp: u64 = next_sp +| 1u64;
     match field.field_type {
         |sfield|::FieldType::Scalar { value } -> {
@@ -667,12 +667,12 @@ machine step_relevant_field(
                 ) {
                 true -> set_failed(state),
                 false -> {
-                    frames[idx] = LayoutFrame {
+                    frames[index] = LayoutFrame {
                         kind: FRAME_FIELDS,
                         awaiting_child: false,
                         payload_end: frame.payload_end,
                         offset: next_offset,
-                        remaining: next_rem,
+                        remaining: next_remaining,
                         acc_size: updated.size,
                         acc_align: updated.align,
                         ..
@@ -691,12 +691,12 @@ machine step_relevant_field(
             match !leaf_ok || !append_field_layout(frame.acc_size, frame.acc_align, true, leaf_size, leaf_size, @mutable updated) {
                 true -> set_failed(state),
                 false -> {
-                    frames[idx] = LayoutFrame {
+                    frames[index] = LayoutFrame {
                         kind: FRAME_FIELDS,
                         awaiting_child: false,
                         payload_end: frame.payload_end,
                         offset: next_offset,
-                        remaining: next_rem,
+                        remaining: next_remaining,
                         acc_size: updated.size,
                         acc_align: updated.align,
                         ..
@@ -709,12 +709,12 @@ machine step_relevant_field(
             match next_sp >= frames.length || end_sp > frames.length {
                 true -> set_failed(state),
                 false -> {
-                    frames[idx] = LayoutFrame {
+                    frames[index] = LayoutFrame {
                         kind: FRAME_FIELDS,
                         awaiting_child: true,
                         payload_end: frame.payload_end,
                         offset: next_offset,
-                        remaining: next_rem,
+                        remaining: next_remaining,
                         acc_size: frame.acc_size,
                         acc_align: frame.acc_align,
                         ..
@@ -731,11 +731,11 @@ machine step_relevant_field(
 machine step_sum_common_frame(
     semantic: @[u8],
     frames: @mutable [LayoutFrame],
-    idx: u64,
+    index: u64,
     frame: LayoutFrame,
     state: @mutable StackState
 )
-    requires idx < frames.length
+    requires index < frames.length
 {
     match !state.has_value || !state.value_ok || frame.payload_end > semantic.length {
         true -> set_failed(state),
@@ -749,7 +749,7 @@ machine step_sum_common_frame(
                         true -> 1u64,
                         false -> 4u64
                     };
-                    frames[idx] = LayoutFrame {
+                    frames[index] = LayoutFrame {
                         kind: FRAME_SUM_CASES,
                         awaiting_child: false,
                         payload_end: frame.payload_end,
@@ -761,7 +761,7 @@ machine step_sum_common_frame(
                         sum_tag_size: tag_size,
                         ..
                     };
-                    set_continue_empty(state, idx +| 1u64);
+                    set_continue_empty(state, index +| 1u64);
                 }
             }
         }
@@ -771,20 +771,20 @@ machine step_sum_common_frame(
 machine step_sum_cases_frame(
     semantic: @[u8],
     frames: @mutable [LayoutFrame],
-    idx: u64,
+    index: u64,
     frame: LayoutFrame,
     state: @mutable StackState
 )
-    requires idx < frames.length
+    requires index < frames.length
 {
-    let next_sp: u64 = idx +| 1u64;
+    let next_sp: u64 = index +| 1u64;
     let end_sp: u64 = next_sp +| 1u64;
     match {
         frame.awaiting_child -> {
             match !state.has_value || !state.value_ok {
                 true -> set_failed(state),
                 false -> {
-                    frames[idx] = LayoutFrame {
+                    frames[index] = LayoutFrame {
                         kind: FRAME_SUM_CASES,
                         awaiting_child: false,
                         payload_end: frame.payload_end,
@@ -803,7 +803,7 @@ machine step_sum_cases_frame(
         frame.remaining == 0u64 -> {
             mutable final_res: LayoutResult;
             match finalize_sum_layout(frame.sum_common_size, frame.sum_tag_size, frame.acc_size, frame.acc_align, @mutable final_res) {
-                true -> set_continue_value(state, idx, final_res.size, final_res.align),
+                true -> set_continue_value(state, index, final_res.size, final_res.align),
                 false -> set_failed(state)
             }
         },
@@ -816,7 +816,7 @@ machine step_sum_cases_frame(
                     match fields_end > frame.payload_end {
                         true -> set_failed(state),
                         false -> {
-                            frames[idx] = LayoutFrame {
+                            frames[index] = LayoutFrame {
                                 kind: FRAME_SUM_CASES,
                                 awaiting_child: true,
                                 payload_end: frame.payload_end,
@@ -849,7 +849,7 @@ machine step_sum_cases_frame(
 }
 
 machine step_array_frame(
-    idx: u64,
+    index: u64,
     count: u64,
     state: @mutable StackState
 ) {
@@ -861,13 +861,13 @@ machine step_array_frame(
             @mutable total
         ) {
         true -> set_failed(state),
-        false -> set_continue_value(state, idx, total.size, state.value_align)
+        false -> set_continue_value(state, index, total.size, state.value_align)
     };
 }
 
 machine eval_layout_loop(
     semantic: @[u8],
-    stypes: @[|structural|::StructuralRow],
+    structural_types: @[|structural|::StructuralRow],
     frames: @mutable [LayoutFrame],
     state: @mutable StackState,
     steps_remaining: u64,
@@ -893,14 +893,14 @@ machine eval_layout_loop(
             false
         },
         _ -> {
-            let idx: u64 = state.sp - 1u64;
-            let frame: LayoutFrame = frames[idx];
+            let index: u64 = state.sp - 1u64;
+            let frame: LayoutFrame = frames[index];
             match {
-                frame.kind == FRAME_EVAL_TYPE -> eval_type_frame(semantic, stypes, frames, idx, frame.type_id, state),
-                frame.kind == FRAME_ARRAY -> step_array_frame(idx, frame.remaining, state),
-                frame.kind == FRAME_FIELDS -> step_fields_frame(semantic, frames, idx, frame, state),
-                frame.kind == FRAME_SUM_COMMON -> step_sum_common_frame(semantic, frames, idx, frame, state),
-                frame.kind == FRAME_SUM_CASES -> step_sum_cases_frame(semantic, frames, idx, frame, state),
+                frame.kind == FRAME_EVAL_TYPE -> eval_type_frame(semantic, structural_types, frames, index, frame.type_id, state),
+                frame.kind == FRAME_ARRAY -> step_array_frame(index, frame.remaining, state),
+                frame.kind == FRAME_FIELDS -> step_fields_frame(semantic, frames, index, frame, state),
+                frame.kind == FRAME_SUM_COMMON -> step_sum_common_frame(semantic, frames, index, frame, state),
+                frame.kind == FRAME_SUM_CASES -> step_sum_cases_frame(semantic, frames, index, frame, state),
                 _ -> set_failed(state)
             };
             match {
@@ -923,7 +923,7 @@ machine eval_layout_loop(
                     set_invalid_layout(out);
                     false
                 },
-                _ -> eval_layout_loop(semantic, stypes, frames, state, steps_remaining - 1u64, out)
+                _ -> eval_layout_loop(semantic, structural_types, frames, state, steps_remaining - 1u64, out)
             }
         }
     };
@@ -954,7 +954,7 @@ machine type_layout_into(
                 value_align: 0u64
             };
             let step_budget: u64 = match semantic.length < 1073741824u64 {
-                true -> |vals|::wmul64(semantic.length, 8u64) +| 1024u64,
+                true -> |scalar_values|::wmul64(semantic.length, 8u64) +| 1024u64,
                 false -> 8589934592u64
             };
             eval_layout_loop(semantic, stypes, @mutable frames[..], @mutable state, step_budget, out)
@@ -965,11 +965,11 @@ machine type_layout_into(
 
 machine type_alignment(
     semantic: @[u8],
-    stypes: @[|structural|::StructuralRow],
+    structural_types: @[|structural|::StructuralRow],
     type_id: u64
 ) -> u64 {
     mutable layout: LayoutResult;
-    let outcome: u64 = match type_layout_into(semantic, stypes, type_id, @mutable layout) {
+    let outcome: u64 = match type_layout_into(semantic, structural_types, type_id, @mutable layout) {
         true -> layout.align,
         false -> 0u64
     };
@@ -978,48 +978,49 @@ machine type_alignment(
 
 machine binding_alignment(
     semantic: @[u8],
-    stypes: @[|structural|::StructuralRow],
-    binding: @|st|::PlaceBinding
+    structural_types: @[|structural|::StructuralRow],
+    binding: @|storage|::PlaceBinding
 ) -> u64 {
     let outcome: u64 = match {
-        binding.kind == |st|::PLACE_BYTES_SEMANTIC || binding.kind == |st|::PLACE_BYTES_ARENA -> 1u64,
-        binding.kind == |st|::PLACE_ELEM_VIEW -> {
+        binding.kind == |storage|::PLACE_BYTES_SEMANTIC || binding.kind == |storage|::PLACE_BYTES_ARENA -> 1u64,
+        binding.kind == |storage|::PLACE_ELEM_VIEW -> {
             match binding.layout.element_bytes != 0u8 {
                 true -> {
-                    let elem_align: u64 = binding.layout.element_bytes as u64;
-                    match is_power_of_two(elem_align) {
-                        true -> elem_align,
+                    let element_align: u64 = binding.layout.element_bytes as u64;
+                    match is_power_of_two(element_align) {
+                        true -> element_align,
                         false -> 0u64
                     }
                 },
                 false -> {
-                    let pos: u64 = |structural|::structural_type_position(stypes, binding.type_id);
-                    match pos < stypes.length && stypes[pos].header.shape.shape_tag == |stype|::TAG_ELEMENT_VIEW && stypes[pos].target_type != 0u64 {
-                        true -> type_alignment(semantic, stypes, stypes[pos].target_type),
+                    let position: u64 = |structural|::structural_type_position(structural_types, binding.type_id);
+                    match position < structural_types.length && structural_types[position].header.shape.shape_tag == |structural_type_wire|::TAG_ELEMENT_VIEW
+                            && structural_types[position].target_type != 0u64 {
+                        true -> type_alignment(semantic, structural_types, structural_types[position].target_type),
                         false -> 0u64
                     }
                 }
             }
         },
-        binding.kind == |st|::PLACE_SCALAR_REFERENCE -> {
-            let pos: u64 = |structural|::structural_type_position(stypes, binding.type_id);
-            match pos >= stypes.length {
+        binding.kind == |storage|::PLACE_SCALAR_REFERENCE -> {
+            let position: u64 = |structural|::structural_type_position(structural_types, binding.type_id);
+            match position >= structural_types.length {
                 true -> 0u64,
                 false ->
-                    match stypes[pos].header.shape.shape_tag == |stype|::TAG_REFERENCE {
+                    match structural_types[position].header.shape.shape_tag == |structural_type_wire|::TAG_REFERENCE {
                         true ->
-                            match stypes[pos].target_type != 0u64 {
-                                true -> type_alignment(semantic, stypes, stypes[pos].target_type),
+                            match structural_types[position].target_type != 0u64 {
+                                true -> type_alignment(semantic, structural_types, structural_types[position].target_type),
                                 false -> 0u64
                             },
-                        false -> type_alignment(semantic, stypes, binding.type_id)
+                        false -> type_alignment(semantic, structural_types, binding.type_id)
                     }
             }
         },
-        binding.kind == |st|::PLACE_HOME -> {
+        binding.kind == |storage|::PLACE_HOME -> {
             match binding.root_id == 0u64 || binding.type_id == 0u64 {
                 true -> 0u64,
-                false -> type_alignment(semantic, stypes, binding.type_id)
+                false -> type_alignment(semantic, structural_types, binding.type_id)
             }
         },
         _ -> 0u64
@@ -1029,20 +1030,20 @@ machine binding_alignment(
 
 machine clamped_storage_alignment(
     semantic: @[u8],
-    stypes: @[|structural|::StructuralRow],
-    vm: @|st|::InterpreterState,
+    structural_types: @[|structural|::StructuralRow],
+    interpreter: @|storage|::InterpreterState,
     source_place: u64,
-    binding: @|st|::PlaceBinding
+    binding: @|storage|::PlaceBinding
 ) -> u64 {
-    let leaf_align: u64 = binding_alignment(semantic, stypes, binding);
-    let outcome: u64 = match leaf_align == 0u64 || binding.kind != |st|::PLACE_HOME || binding.path.len == 0u8 {
+    let leaf_align: u64 = binding_alignment(semantic, structural_types, binding);
+    let outcome: u64 = match leaf_align == 0u64 || binding.kind != |storage|::PLACE_HOME || binding.path.len == 0u8 {
         true -> leaf_align,
         false -> {
-            let root: |st|::PlaceLookupResult = |st|::frame_get_place(vm, source_place);
-            match !root.found || root.binding.kind != |st|::PLACE_HOME || root.binding.root_id != binding.root_id {
+            let root: |storage|::PlaceLookupResult = |storage|::frame_get_place(interpreter, source_place);
+            match !root.found || root.binding.kind != |storage|::PLACE_HOME || root.binding.root_id != binding.root_id {
                 true -> leaf_align,
                 false -> {
-                    let root_align: u64 = type_alignment(semantic, stypes, root.binding.type_id);
+                    let root_align: u64 = type_alignment(semantic, structural_types, root.binding.type_id);
                     match root_align == 0u64 {
                         true -> 0u64,
                         false ->
@@ -1061,23 +1062,23 @@ machine clamped_storage_alignment(
 machine exec_storage_alignment(
     reader: @mutable |wire|::WireReader,
     semantic: @[u8],
-    stypes: @[|structural|::StructuralRow],
-    vm: @mutable |st|::InterpreterState,
+    structural_types: @[|structural|::StructuralRow],
+    interpreter: @mutable |storage|::InterpreterState,
     site: @|operations|::Operation
-) -> |eng|::OpOutcome {
-    let malformed: |eng|::OpOutcome = |eng|::yield_op(|eng|::RunEvent::Malformed { code: 141u8 });
+) -> |engine|::OpOutcome {
+    let malformed: |engine|::OpOutcome = |engine|::yield_op(|engine|::RunEvent::Malformed { code: 141u8 });
     let result_ok: bool8 = site.scalar.identity != 0u64 && site.place == 0u64 && site.scalar.scalar_type.tag == |places|::SCALAR_INTEGER && site.scalar.scalar_type.sub_tag == |places|::INT_WIRE_UNSIGNED
         && site.scalar.scalar_type.width_bits == 64u16;
-    let outcome: |eng|::OpOutcome = match !result_ok {
+    let outcome: |engine|::OpOutcome = match !result_ok {
         true -> malformed,
         false -> {
             mutable source: |paths|::ArgumentSource;
-            mutable binding: |st|::PlaceBinding = |st|::empty_place();
-            let arg_status: u8 = |paths|::read_argument_into(
+            mutable binding: |storage|::PlaceBinding = |storage|::empty_place();
+            let argument_status: u8 = |paths|::read_argument_into(
                 reader,
                 semantic,
-                stypes,
-                vm,
+                structural_types,
+                interpreter,
                 |paths|::ArgumentPolicy {
                     required_access: |tags|::ACCESS_SHARED_BORROW,
                     whole: false,
@@ -1086,16 +1087,16 @@ machine exec_storage_alignment(
                 @mutable source,
                 @mutable binding
             );
-            match arg_status != |codec|::CODEC_OK || reader.offset != site.payload_end {
+            match argument_status != |codec|::CODEC_OK || reader.offset != site.payload_end {
                 true -> malformed,
                 false -> {
-                    let align: u64 = clamped_storage_alignment(semantic, stypes, vm, source.place, @binding);
+                    let align: u64 = clamped_storage_alignment(semantic, structural_types, interpreter, source.place, @binding);
                     match !is_power_of_two(align) {
                         true -> malformed,
                         false -> {
-                            let result_val: |vals|::ScalarVal = |vals|::with_qualifications(
-                                |vals|::ScalarVal {
-                                    tag: |vals|::VAL_INT,
+                            let result_value: |scalar_values|::ScalarVal = |scalar_values|::with_qualifications(
+                                |scalar_values|::ScalarVal {
+                                    tag: |scalar_values|::VAL_INT,
                                     sign: |places|::INT_WIRE_UNSIGNED,
                                     width_bits: 64u16,
                                     lo: align,
@@ -1104,8 +1105,8 @@ machine exec_storage_alignment(
                                 },
                                 site.scalar.qualifications
                             );
-                            match |st|::frame_set_scalar(vm, site.scalar.identity, result_val) {
-                                true -> |eng|::cont_op(),
+                            match |storage|::frame_set_scalar(interpreter, site.scalar.identity, result_value) {
+                                true -> |engine|::cont_op(),
                                 false -> malformed
                             }
                         }
@@ -1125,14 +1126,14 @@ machine is_address_result(
 }
 
 machine finish_address_result(
-    vm: @mutable |st|::InterpreterState,
+    vm: @mutable |storage|::InterpreterState,
     site: @|operations|::Operation,
     address: u32
-) -> |eng|::OpOutcome {
-    let width_bits: u16 = |vals|::effective_width(|places|::INT_WIRE_ADDRESS, site.scalar.scalar_type.width_bits);
-    let result_val: |vals|::ScalarVal = |vals|::with_qualifications(
-        |vals|::ScalarVal {
-            tag: |vals|::VAL_INT,
+) -> |engine|::OpOutcome {
+    let width_bits: u16 = |scalar_values|::effective_width(|places|::INT_WIRE_ADDRESS, site.scalar.scalar_type.width_bits);
+    let result_val: |scalar_values|::ScalarVal = |scalar_values|::with_qualifications(
+        |scalar_values|::ScalarVal {
+            tag: |scalar_values|::VAL_INT,
             sign: |places|::INT_WIRE_ADDRESS,
             width_bits: width_bits,
             lo: address as u64,
@@ -1141,9 +1142,9 @@ machine finish_address_result(
         },
         site.scalar.qualifications
     );
-    let outcome: |eng|::OpOutcome = match |st|::frame_set_scalar(vm, site.scalar.identity, result_val) {
-        true -> |eng|::cont_op(),
-        false -> |eng|::yield_op(|eng|::RunEvent::Unavailable)
+    let outcome: |engine|::OpOutcome = match |storage|::frame_set_scalar(vm, site.scalar.identity, result_val) {
+        true -> |engine|::cont_op(),
+        false -> |engine|::yield_op(|engine|::RunEvent::Unavailable)
     };
     outcome
 }
@@ -1151,12 +1152,12 @@ machine finish_address_result(
 machine binding_byte_size_checked(
     semantic: @[u8],
     stypes: @[|structural|::StructuralRow],
-    binding: @|st|::PlaceBinding,
+    binding: @|storage|::PlaceBinding,
     out: @mutable u32
 ) -> bool8 {
-    let max_span: u64 = |st|::GUEST_STORAGE_LIMIT as u64;
+    let max_span: u64 = |storage|::GUEST_STORAGE_LIMIT as u64;
     let outcome: bool8 = match {
-        binding.kind == |st|::PLACE_BYTES_SEMANTIC || binding.kind == |st|::PLACE_BYTES_ARENA -> {
+        binding.kind == |storage|::PLACE_BYTES_SEMANTIC || binding.kind == |storage|::PLACE_BYTES_ARENA -> {
             match binding.len <= max_span {
                 true -> {
                     $out = binding.len as u32;
@@ -1165,13 +1166,13 @@ machine binding_byte_size_checked(
                 false -> false
             }
         },
-        binding.kind == |st|::PLACE_ELEM_VIEW -> {
+        binding.kind == |storage|::PLACE_ELEM_VIEW -> {
             mutable elem_layout: LayoutResult;
             let elem_bytes: u64 = match binding.layout.element_bytes != 0u8 {
                 true -> binding.layout.element_bytes as u64,
                 false -> {
                     let pos: u64 = |structural|::structural_type_position(stypes, binding.type_id);
-                    match pos < stypes.length && stypes[pos].header.shape.shape_tag == |stype|::TAG_ELEMENT_VIEW && stypes[pos].target_type != 0u64
+                    match pos < stypes.length && stypes[pos].header.shape.shape_tag == |structural_type_wire|::TAG_ELEMENT_VIEW && stypes[pos].target_type != 0u64
                             && type_layout_into(semantic, stypes, stypes[pos].target_type, @mutable elem_layout) {
                         true -> elem_layout.size,
                         false -> 0u64
@@ -1187,9 +1188,9 @@ machine binding_byte_size_checked(
                 false -> false
             }
         },
-        binding.kind == |st|::PLACE_SCALAR_REFERENCE -> {
+        binding.kind == |storage|::PLACE_SCALAR_REFERENCE -> {
             let pos: u64 = |structural|::structural_type_position(stypes, binding.type_id);
-            let target_type: u64 = match pos < stypes.length && stypes[pos].header.shape.shape_tag == |stype|::TAG_REFERENCE && stypes[pos].target_type != 0u64 {
+            let target_type: u64 = match pos < stypes.length && stypes[pos].header.shape.shape_tag == |structural_type_wire|::TAG_REFERENCE && stypes[pos].target_type != 0u64 {
                 true -> stypes[pos].target_type,
                 false -> binding.type_id
             };
@@ -1202,7 +1203,7 @@ machine binding_byte_size_checked(
                 false -> false
             }
         },
-        binding.kind == |st|::PLACE_HOME -> {
+        binding.kind == |storage|::PLACE_HOME -> {
             mutable layout: LayoutResult;
             match binding.root_id != 0u64 && binding.type_id != 0u64 && type_layout_into(semantic, stypes, binding.type_id, @mutable layout) && layout.size <= max_span {
                 true -> {
@@ -1222,15 +1223,15 @@ machine exec_storage_address(
     reader: @mutable |wire|::WireReader,
     semantic: @[u8],
     stypes: @[|structural|::StructuralRow],
-    vm: @mutable |st|::InterpreterState,
+    vm: @mutable |storage|::InterpreterState,
     site: @|operations|::Operation
-) -> |eng|::OpOutcome {
-    let malformed: |eng|::OpOutcome = |eng|::yield_op(|eng|::RunEvent::Malformed { code: 123u8 });
-    let outcome: |eng|::OpOutcome = match !is_address_result(site) {
+) -> |engine|::OpOutcome {
+    let malformed: |engine|::OpOutcome = |engine|::yield_op(|engine|::RunEvent::Malformed { code: 123u8 });
+    let outcome: |engine|::OpOutcome = match !is_address_result(site) {
         true -> malformed,
         false -> {
             mutable source: |paths|::ArgumentSource;
-            mutable binding: |st|::PlaceBinding = |st|::empty_place();
+            mutable binding: |storage|::PlaceBinding = |storage|::empty_place();
             let arg_status: u8 = |paths|::read_argument_into(
                 reader,
                 semantic,
@@ -1251,9 +1252,9 @@ machine exec_storage_address(
                     match !binding_byte_size_checked(semantic, stypes, @binding, @mutable byte_len) {
                         true -> malformed,
                         false -> {
-                            let address: u32 = |st|::alloc_guest_storage_address(vm, binding.root_id, binding.path, byte_len);
+                            let address: u32 = |storage|::alloc_guest_storage_address(vm, binding.root_id, binding.path, byte_len);
                             match address == 0u32 {
-                                true -> |eng|::yield_op(|eng|::RunEvent::Unavailable),
+                                true -> |engine|::yield_op(|engine|::RunEvent::Unavailable),
                                 false -> finish_address_result(vm, site, address)
                             }
                         }
@@ -1270,24 +1271,24 @@ machine exec_machine_address(
     reader: @mutable |wire|::WireReader,
     semantic: @[u8],
     summary: @|mi|::ModuleSummary,
-    catalog_bufs: @|st|::CatalogBuffers,
-    vm: @mutable |st|::InterpreterState,
+    catalog_bufs: @|storage|::CatalogBuffers,
+    vm: @mutable |storage|::InterpreterState,
     site: @|operations|::Operation
-) -> |eng|::OpOutcome {
-    let malformed: |eng|::OpOutcome = |eng|::yield_op(|eng|::RunEvent::Malformed { code: 150u8 });
-    let outcome: |eng|::OpOutcome = match !is_address_result(site) {
+) -> |engine|::OpOutcome {
+    let malformed: |engine|::OpOutcome = |engine|::yield_op(|engine|::RunEvent::Malformed { code: 150u8 });
+    let outcome: |engine|::OpOutcome = match !is_address_result(site) {
         true -> malformed,
         false -> {
             let machine_id: |wire|::ReadU64Result = |wire|::read_id(reader, semantic);
             let machine_count: u64 = summary.counts.machine_count;
-            let machines_all: @[|catalog|::MachineEntryRow] = |st|::catalog_machines(catalog_bufs);
+            let machines_all: @[|catalog|::MachineEntryRow] = |storage|::catalog_machines(catalog_bufs);
             match machine_id.status != |codec|::CODEC_OK || reader.offset != site.payload_end || machine_id.value == 0u64 || machine_count > machines_all.length
-                    || !|st|::find_machine_index(@machines_all[..machine_count], machine_id.value).found {
+                    || !|storage|::find_machine_index(@machines_all[..machine_count], machine_id.value).found {
                 true -> malformed,
                 false -> {
-                    let address: u32 = |st|::alloc_guest_machine_address(vm, machine_id.value);
+                    let address: u32 = |storage|::alloc_guest_machine_address(vm, machine_id.value);
                     match address == 0u32 {
-                        true -> |eng|::yield_op(|eng|::RunEvent::Unavailable),
+                        true -> |engine|::yield_op(|engine|::RunEvent::Unavailable),
                         false -> finish_address_result(vm, site, address)
                     }
                 }

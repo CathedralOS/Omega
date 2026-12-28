@@ -265,7 +265,7 @@ machine slice_contains_u64(
 machine strictly_increasing_u64(
     items: @[u64],
     index: u64,
-    prev: u64
+    previous: u64
 ) -> bool8
     requires index <= items.length
     terminates by items.length - index
@@ -273,7 +273,7 @@ machine strictly_increasing_u64(
     let outcome: bool8 = match index >= items.length {
         true -> true,
         false ->
-            match items[index] <= prev {
+            match items[index] <= previous {
                 true -> false,
                 false -> strictly_increasing_u64(items, index + 1u64, items[index])
             }
@@ -420,8 +420,8 @@ public machine validate_call_unit(
     op_result_kind: u8,
     callee_found: bool8,
     callee_result_kind: u8,
-    actual_struct_args: u64,
-    callee_struct_params: u64
+    actual_struct_arguments: u64,
+    callee_struct_parameters: u64
 ) -> u32 {
     let outcome: u32 = match op_result_kind == RESULT_UNIT {
         false -> ERR_UNIT_CALL_RESULT,
@@ -432,7 +432,7 @@ public machine validate_call_unit(
                     match callee_result_kind == RESULT_UNIT {
                         false -> ERR_UNIT_CALL_CALLEE_SIG,
                         true ->
-                            match actual_struct_args == callee_struct_params {
+                            match actual_struct_arguments == callee_struct_parameters {
                                 false -> ERR_UNIT_CALL_CALLEE_SIG,
                                 true -> OK
                             }
@@ -597,20 +597,20 @@ public machine validate_call_machine(
 
 public machine validate_call_structural_scalar(
     callee_found: bool8,
-    actual_args: u64,
-    callee_args: u64,
+    actual_arguments: u64,
+    callee_arguments: u64,
     op_result_kind: u8,
     op_result_scalar: u64,
     callee_result_kind: u8,
     callee_result_scalar: u64,
-    actual_struct_args: u64,
-    callee_struct_params: u64
+    actual_struct_arguments: u64,
+    callee_struct_parameters: u64
 ) -> u32 {
     let outcome: u32 = match callee_found {
         false -> ERR_UNKNOWN_CALLEE,
         true -> {
-            let ok: bool8 = actual_args == callee_args && op_result_kind == RESULT_SCALAR && callee_result_kind == RESULT_SCALAR && op_result_scalar == callee_result_scalar
-                && actual_struct_args == callee_struct_params;
+            let ok: bool8 = actual_arguments == callee_arguments && op_result_kind == RESULT_SCALAR && callee_result_kind == RESULT_SCALAR && op_result_scalar == callee_result_scalar
+                && actual_struct_arguments == callee_struct_parameters;
             match ok {
                 false -> ERR_STRUCTURAL_SCALAR_SIG,
                 true -> OK
@@ -647,14 +647,14 @@ machine all_expected_in_actual_loop(
 machine all_expected_in_actual(
     expected: @[u64],
     e_start: u64,
-    e_rem: u64,
+    e_remaining: u64,
     actual: @[u64],
     a_start: u64,
     a_count: u64
 ) -> bool8 {
-    transition e_start <= expected.length && e_rem <= expected.length - e_start && a_start <= actual.length && a_count <= actual.length - a_start {
+    transition e_start <= expected.length && e_remaining <= expected.length - e_start && a_start <= actual.length && a_count <= actual.length - a_start {
         false -> false,
-        true -> all_expected_in_actual_loop(expected, e_start, e_rem, 0u64, actual, a_start, a_count)
+        true -> all_expected_in_actual_loop(expected, e_start, e_remaining, 0u64, actual, a_start, a_count)
     }
 }
 
@@ -692,24 +692,24 @@ machine has_extra_unpreserved_loop(
 machine has_extra_unpreserved(
     actual: @[u64],
     a_start: u64,
-    a_rem: u64,
+    a_remaining: u64,
     expected: @[u64],
     e_start: u64,
     e_count: u64,
     preserved: @[u64]
 ) -> bool8 {
-    transition a_start <= actual.length && a_rem <= actual.length - a_start && e_start <= expected.length && e_count <= expected.length - e_start {
+    transition a_start <= actual.length && a_remaining <= actual.length - a_start && e_start <= expected.length && e_count <= expected.length - e_start {
         false -> true,
-        true -> has_extra_unpreserved_loop(actual, a_start, a_rem, 0u64, expected, e_start, e_count, preserved)
+        true -> has_extra_unpreserved_loop(actual, a_start, a_remaining, 0u64, expected, e_start, e_count, preserved)
     }
 }
 
 public machine validate_call_structural(
     callee_found: bool8,
-    actual_args: u64,
-    callee_args: u64,
-    actual_struct_args: u64,
-    callee_struct_params: u64,
+    actual_arguments: u64,
+    callee_arguments: u64,
+    actual_struct_arguments: u64,
+    callee_struct_parameters: u64,
     selected_evidence_count: u64,
     selected_evidence_matches: bool8,
     exact_payloadless: bool8,
@@ -734,9 +734,10 @@ public machine validate_call_structural(
                 false -> false,
                 true -> slices_equal_u64(actual_quals, actual_result.qual_start, expected_quals, expected_result.qual_start, actual_result.qual_count)
             };
-            let sig_ok: bool8 = actual_args == callee_args && actual_struct_args == callee_struct_params && evidence_payloadless_ok && actual_result.kind == RESULT_STRUCTURAL
-                && expected_result.kind == RESULT_STRUCTURAL && actual_result.multiplicity <= MULT_LINEAR && actual_result.structural_type == expected_result.structural_type
-                && actual_result.multiplicity == expected_result.multiplicity && quals_eq && all_expected_in_actual(
+            let sig_ok: bool8 = actual_arguments == callee_arguments && actual_struct_arguments == callee_struct_parameters && evidence_payloadless_ok
+                && actual_result.kind == RESULT_STRUCTURAL && expected_result.kind == RESULT_STRUCTURAL && actual_result.multiplicity <= MULT_LINEAR
+                && actual_result.structural_type == expected_result.structural_type && actual_result.multiplicity == expected_result.multiplicity
+                && quals_eq && all_expected_in_actual(
                 expected_proj,
                 expected_result.proj_start,
                 expected_result.proj_count,
@@ -874,11 +875,11 @@ public machine validate_external_completion(
     formal_scalar_count: u64,
     first_formal_is_i32_non_addr: bool8,
     formal_struct_count: u64,
-    actual_args: u64,
-    actual_struct_args: u64,
+    actual_arguments: u64,
+    actual_struct_arguments: u64,
     actual_obligs: u64,
     formal_obligs: u64,
-    all_arg_types_match: bool8
+    all_argument_types_match: bool8
 ) -> u32 {
     let outcome: u32 = match boundary_found {
         false -> ERR_UNKNOWN_CALLEE,
@@ -896,11 +897,11 @@ public machine validate_external_completion(
             match sig_ok {
                 false -> ERR_EXT_COMPLETION_SIG,
                 true -> {
-                    let arity_ok: bool8 = actual_args == formal_scalar_count && actual_struct_args == formal_struct_count && actual_obligs == formal_obligs;
+                    let arity_ok: bool8 = actual_arguments == formal_scalar_count && actual_struct_arguments == formal_struct_count && actual_obligs == formal_obligs;
                     match arity_ok {
                         false -> ERR_EXT_COMPLETION_ARITY,
                         true ->
-                            match all_arg_types_match {
+                            match all_argument_types_match {
                                 false -> ERR_EXT_COMPLETION_ARG_TYPE,
                                 true -> OK
                             }
@@ -1045,11 +1046,11 @@ public machine validate_register_access(
     let outcome: u32 = match auth_ok {
         false -> ERR_REGISTER_AUTHORITY,
         true -> {
-            let res_ok: bool8 = match spec.expects_result {
+            let result_ok: bool8 = match spec.expects_result {
                 false -> spec.actual_result_is_unit,
                 true -> !spec.actual_result_is_unit && spec.actual_result_is_unsigned_non_addr && spec.actual_result_bits == spec.expected_result_bits
             };
-            match res_ok {
+            match result_ok {
                 false -> ERR_REGISTER_SIGNATURE,
                 true ->
                     match check_register_inputs(inputs, 0u64) {
@@ -1088,12 +1089,12 @@ public machine validate_register_access(
 
 machine check_outcome_subjects_loop(
     subjects: @[OutcomeSubjectEntry],
-    prop_arg_count: u64,
-    scalar_param_count: u64,
-    struct_param_count: u64,
+    proposition_argument_count: u64,
+    scalar_parameter_count: u64,
+    struct_parameter_count: u64,
     index: u64,
-    has_prev: bool8,
-    prev_pos: u32
+    has_previous: bool8,
+    previous_position: u32
 ) -> u32
     requires index <= subjects.length
     terminates by subjects.length - index
@@ -1102,35 +1103,35 @@ machine check_outcome_subjects_loop(
         true -> OK,
         false -> {
             let state: OutcomeSubjectEntry = subjects[index];
-            let arg_pos_u64: u64 = state.argument_position as u64;
-            let pos_bad: bool8 = match has_prev {
+            let argument_position_u64: u64 = state.argument_position as u64;
+            let position_bad: bool8 = match has_previous {
                 true ->
-                    match prev_pos >= state.argument_position {
+                    match previous_position >= state.argument_position {
                         true -> true,
-                        false -> arg_pos_u64 >= prop_arg_count
+                        false -> argument_position_u64 >= proposition_argument_count
                     },
-                false -> arg_pos_u64 >= prop_arg_count
+                false -> argument_position_u64 >= proposition_argument_count
             };
-            match pos_bad {
+            match position_bad {
                 true -> ERR_OUTCOME_SUBJECT_POSITIONS,
                 false -> {
-                    let param_pos_u64: u64 = state.parameter_position as u64;
-                    let valid: bool8 = match state.is_structural {
-                        false -> param_pos_u64 < scalar_param_count,
-                        true ->
-                            match param_pos_u64 < struct_param_count {
-                                false -> false,
-                                true -> state.structural_field_projection_valid
-                            }
-                    };
+                    let parameter_position_u64: u64 = state.parameter_position as u64;
+                    let valid: bool8 = match
+                    state.is_structural {
+                        false -> parameter_position_u64 < scalar_parameter_count, true -> match parameter_position_u64 < struct_parameter_count {
+                            false -> false,
+                            true -> state.structural_field_projection_valid
+                        }
+                    }
+                    ;
                     match valid {
                         false -> ERR_OUTCOME_SUBJECT_PROJECTION,
                         true ->
                             check_outcome_subjects_loop(
                                 subjects,
-                                prop_arg_count,
-                                scalar_param_count,
-                                struct_param_count,
+                                proposition_argument_count,
+                                scalar_parameter_count,
+                                struct_parameter_count,
                                 index + 1u64,
                                 true,
                                 state.argument_position
@@ -1145,13 +1146,13 @@ machine check_outcome_subjects_loop(
 
 public machine validate_outcome_subjects(
     is_atom_proposition: bool8,
-    prop_arg_count: u64,
-    scalar_param_count: u64,
-    struct_param_count: u64,
+    prop_argument_count: u64,
+    scalar_parameter_count: u64,
+    struct_parameter_count: u64,
     subjects: @[OutcomeSubjectEntry]
 ) -> u32 {
     transition is_atom_proposition {
         false -> ERR_OUTCOME_SUBJECT_NON_ATOM,
-        true -> check_outcome_subjects_loop(subjects, prop_arg_count, scalar_param_count, struct_param_count, 0u64, false, 0u32)
+        true -> check_outcome_subjects_loop(subjects, prop_argument_count, scalar_parameter_count, struct_parameter_count, 0u64, false, 0u32)
     }
 }

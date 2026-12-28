@@ -871,13 +871,13 @@ fn multiply_then_add_matches_separate_multiply_and_add_but_not_fused_multiply_ad
             Err(FloatMeaningNormalizationError::NotEstablished)
         );
 
-        let ctx = PropositionContext::from_value_types(
+        let context = PropositionContext::from_value_types(
             (1..=5).map(|id| (ValueId::new(id).unwrap(), ScalarType::IeeeFloat(format))),
         )
         .unwrap();
         let facts = [eq_mul, eq_add];
         let accepted = accept_proof_evidence(
-            &ctx,
+            &context,
             &goal_mta,
             &[],
             &facts,
@@ -889,7 +889,7 @@ fn multiply_then_add_matches_separate_multiply_and_add_but_not_fused_multiply_ad
         assert_eq!(receipt.assumption_closure, 5);
         assert!(
             accept_proof_evidence(
-                &ctx,
+                &context,
                 &goal_fma,
                 &[],
                 &facts,
@@ -913,7 +913,7 @@ fn closed_float_operations_across_catalog_derive_with_zero_assumptions() {
             .unwrap()
             .contract_identity()
     };
-    let ctx = PropositionContext::default();
+    let context = PropositionContext::default();
 
     let assert_closed = |contract,
                          format,
@@ -933,8 +933,9 @@ fn closed_float_operations_across_catalog_derive_with_zero_assumptions() {
             )
         };
         let good = eq(expected);
-        let accepted = accept_proof_evidence(&ctx, &good, &[], &[], &proof_evidence(&good, &[]))
-            .unwrap_or_else(|e| panic!("{label}: expected kernel acceptance, got {e:?}"));
+        let accepted =
+            accept_proof_evidence(&context, &good, &[], &[], &proof_evidence(&good, &[]))
+                .unwrap_or_else(|e| panic!("{label}: expected kernel acceptance, got {e:?}"));
         let MathematicalCoreDecision::Judged(receipt) = accepted.mathematical_core;
         assert_eq!(
             receipt.assumption_closure, 0,
@@ -942,7 +943,7 @@ fn closed_float_operations_across_catalog_derive_with_zero_assumptions() {
         );
         let bad = eq(wrong);
         assert!(
-            accept_proof_evidence(&ctx, &bad, &[], &[], &proof_evidence(&bad, &[])).is_err(),
+            accept_proof_evidence(&context, &bad, &[], &[], &proof_evidence(&bad, &[])).is_err(),
             "{label}: wrong result must be rejected"
         );
     };

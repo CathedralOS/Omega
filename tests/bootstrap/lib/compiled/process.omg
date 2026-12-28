@@ -5,11 +5,11 @@
 
 use {bootstrap_common}/byte_buffer.omg as shared_buffer;
 use {bootstrap_host_process}/host_process.omg as shared_process;
-use {compiler_cases}/buffer.omg as buffer_lib;
-use {compiler_cases}/sources.omg as source_lib;
-use {omega}/language/core/authority/filesystem_authority.omg as filesystem_auth;
-use {omega}/language/core/authority/process_authority.omg as process_auth;
-use {omega}/language/core/process/program_launch.omg as launch_auth;
+use {compiler_cases}/buffer.omg;
+use {compiler_cases}/sources.omg;
+use {omega}/language/core/authority/filesystem_authority.omg;
+use {omega}/language/core/authority/process_authority.omg;
+use {omega}/language/core/process/program_launch.omg;
 use {system}/console/console.omg;
 use {system}/filesystem/filesystem.omg;
 use {system}/time/time_host.omg;
@@ -22,8 +22,8 @@ public data ProcessRunResult [linear] {
     exit_code: u32;
     signaled: bool8;
     signal_number: u32;
-    stdout_buffer: |buffer_lib|::ByteBuffer;
-    stderr_buffer: |buffer_lib|::ByteBuffer;
+    stdout_buffer: |buffer|::ByteBuffer;
+    stderr_buffer: |buffer|::ByteBuffer;
 }
 
 public data StreamingFileResult [linear] {
@@ -33,23 +33,23 @@ public data StreamingFileResult [linear] {
     signaled: bool8;
     signal_number: u32;
     stdout_byte_count: u64;
-    stderr_buffer: |buffer_lib|::ByteBuffer;
+    stderr_buffer: |buffer|::ByteBuffer;
 }
 
 public data DynamicArgumentOutcome {
-    case End(buffer: |buffer_lib|::ByteBuffer);
-    case Ok(buffer: |buffer_lib|::ByteBuffer);
-    case Error(buffer: |buffer_lib|::ByteBuffer);
+    case End(buffer: |buffer|::ByteBuffer);
+    case Ok(buffer: |buffer|::ByteBuffer);
+    case Error(buffer: |buffer|::ByteBuffer);
 }
 
 public data DynamicEnvironmentOutcome {
-    case Missing(buffer: |buffer_lib|::ByteBuffer);
-    case Ok(buffer: |buffer_lib|::ByteBuffer);
-    case Error(buffer: |buffer_lib|::ByteBuffer);
+    case Missing(buffer: |buffer|::ByteBuffer);
+    case Ok(buffer: |buffer|::ByteBuffer);
+    case Error(buffer: |buffer|::ByteBuffer);
 }
 
 machine to_shared_buffer(
-    buffer: |buffer_lib|::ByteBuffer
+    buffer: |buffer|::ByteBuffer
 ) -> |shared_buffer|::ByteBuffer
     reaches none
 {
@@ -59,21 +59,21 @@ machine to_shared_buffer(
 
 machine from_shared_buffer(
     buffer: |shared_buffer|::ByteBuffer
-) -> |buffer_lib|::ByteBuffer
+) -> |buffer|::ByteBuffer
     reaches none
 {
     let { run, length } = move buffer;
-    |buffer_lib|::ByteBuffer { run: move run, length: length }
+    |buffer|::ByteBuffer { run: move run, length: length }
 }
 
 machine from_shared_read(
     outcome: |shared_buffer|::ReadFileOutcome
-) -> |source_lib|::ReadFileOutcome
+) -> |sources|::ReadFileOutcome
     reaches none
 {
-    let converted: |source_lib|::ReadFileOutcome = match outcome {
-        |shared_buffer|::ReadFileOutcome::Ok { buffer } -> |source_lib|::ReadFileOutcome::Ok { buffer: from_shared_buffer(move buffer) },
-        |shared_buffer|::ReadFileOutcome::Failed { buffer } -> |source_lib|::ReadFileOutcome::Failed { buffer: from_shared_buffer(move buffer) }
+    let converted: |sources|::ReadFileOutcome = match outcome {
+        |shared_buffer|::ReadFileOutcome::Ok { buffer } -> |sources|::ReadFileOutcome::Ok { buffer: from_shared_buffer(move buffer) },
+        |shared_buffer|::ReadFileOutcome::Failed { buffer } -> |sources|::ReadFileOutcome::Failed { buffer: from_shared_buffer(move buffer) }
     };
     converted
 }
@@ -145,8 +145,8 @@ public machine process_run_result_close(
         stdout_buffer,
         stderr_buffer
     } = move result;
-    |buffer_lib|::buffer_close(move stdout_buffer);
-    |buffer_lib|::buffer_close(move stderr_buffer);
+    |buffer|::buffer_close(move stdout_buffer);
+    |buffer|::buffer_close(move stderr_buffer);
 }
 
 public machine streaming_file_result_close(
@@ -165,7 +165,7 @@ public machine streaming_file_result_close(
         stdout_byte_count as _,
         stderr_buffer
     } = move result;
-    |buffer_lib|::buffer_close(move stderr_buffer);
+    |buffer|::buffer_close(move stderr_buffer);
 }
 
 public machine execute_process(
@@ -178,7 +178,7 @@ public machine execute_process(
 ) -> ProcessRunResult
     blocks?
     terminates?
-    reaches |virtual_memory|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+    reaches |virtual_memory|::OsPageMemory + |program_launch|::ProgramLaunch + |time_host|::TimeHost
     crashes? Trap
     crashes? Abort
 {
@@ -200,7 +200,7 @@ public machine execute_binary(
 ) -> ProcessRunResult
     blocks?
     terminates?
-    reaches |virtual_memory|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+    reaches |virtual_memory|::OsPageMemory + |program_launch|::ProgramLaunch + |time_host|::TimeHost
     crashes? Trap
     crashes? Abort
 {
@@ -216,7 +216,7 @@ public machine invoke_command(
 ) -> ProcessRunResult
     blocks?
     terminates?
-    reaches |virtual_memory|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+    reaches |virtual_memory|::OsPageMemory + |program_launch|::ProgramLaunch + |time_host|::TimeHost
     crashes? Trap
     crashes? Abort
 {
@@ -228,7 +228,7 @@ public machine chmod_executable(
     path: @[u8]
 ) -> bool8
     blocks?
-    reaches |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation
+    reaches |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation
 {
     blocks? |shared_process|::chmod_executable(path)
 }
@@ -239,7 +239,7 @@ public machine replace_file_atomic(
 ) -> bool8
     blocks?
     terminates?
-    reaches |virtual_memory|::OsPageMemory + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
+    reaches |virtual_memory|::OsPageMemory + |time_host|::TimeHost + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
     crashes? Trap
     crashes? Abort
 {
@@ -251,17 +251,17 @@ public machine remove_directory_tree_if_exists(
 ) -> bool8
     blocks?
     terminates?
-    reaches |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration
+    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration
 {
     blocks? |shared_process|::remove_directory_tree_if_exists(directory_path)
 }
 
 public machine read_argument_dynamic(
     argument_index: u64,
-    output: |buffer_lib|::ByteBuffer
+    output: |buffer|::ByteBuffer
 ) -> DynamicArgumentOutcome
     terminates?
-    reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments
+    reaches |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments
     crashes? Trap
     crashes? Abort
 {
@@ -275,10 +275,10 @@ public machine read_argument_dynamic(
 
 public machine read_environment_dynamic(
     variable_name: @[u8],
-    output: |buffer_lib|::ByteBuffer
+    output: |buffer|::ByteBuffer
 ) -> DynamicEnvironmentOutcome
     terminates?
-    reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments
+    reaches |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments
     crashes? Trap
     crashes? Abort
 {
@@ -293,11 +293,11 @@ public machine read_environment_dynamic(
 
 public machine read_host_file_exact(
     path: @[u8],
-    output: |buffer_lib|::ByteBuffer
-) -> |source_lib|::ReadFileOutcome
+    output: |buffer|::ByteBuffer
+) -> |sources|::ReadFileOutcome
     blocks?
     terminates?
-    reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
+    reaches |virtual_memory|::OsPageMemory + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
     crashes? Trap
     crashes? Abort
 {
@@ -308,11 +308,11 @@ public machine read_host_file_exact(
 public machine find_xtask_binary(
     repo_root: @[u8],
     is_windows: bool8,
-    output: |buffer_lib|::ByteBuffer
-) -> |source_lib|::ReadFileOutcome
+    output: |buffer|::ByteBuffer
+) -> |sources|::ReadFileOutcome
     blocks?
     terminates?
-    reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |filesystem_auth|::FilesystemMetadataQuery
+    reaches |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |filesystem_authority|::FilesystemMetadataQuery
     crashes? Trap
     crashes? Abort
 {
@@ -326,109 +326,109 @@ public machine find_xtask_binary(
 }
 
 public machine read_stdin_all(
-    output: |buffer_lib|::ByteBuffer
-) -> |source_lib|::ReadFileOutcome
+    output: |buffer|::ByteBuffer
+) -> |sources|::ReadFileOutcome
     blocks?
     terminates?
-    reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardInput
+    reaches |virtual_memory|::OsPageMemory + |process_authority|::StandardInput
     crashes? Trap
     crashes? Abort
 {
-    let selected_outcome: |source_lib|::ReadFileOutcome = match |buffer_lib|::buffer_open(16384u64) {
-        |buffer_lib|::BufferOpenOutcome::Failed -> |source_lib|::ReadFileOutcome::Failed { buffer: move output },
-        |buffer_lib|::BufferOpenOutcome::Ok { buffer as scratch_buffer } -> {
-            mutable scratch: |buffer_lib|::ByteBuffer = move scratch_buffer;
-            let outcome: |source_lib|::ReadFileOutcome = blocks? stream_stdin_with_scratch(@mutable scratch, move output);
-            |buffer_lib|::buffer_close(move scratch);
+    let selected_outcome: |sources|::ReadFileOutcome = match |buffer|::buffer_open(16384u64) {
+        |buffer|::BufferOpenOutcome::Failed -> |sources|::ReadFileOutcome::Failed { buffer: move output },
+        |buffer|::BufferOpenOutcome::Ok { buffer as scratch_buffer } -> {
+            mutable scratch: |buffer|::ByteBuffer = move scratch_buffer;
+            let outcome: |sources|::ReadFileOutcome = blocks? stream_stdin_with_scratch(@mutable scratch, move output);
+            |buffer|::buffer_close(move scratch);
             move outcome
         }
     };
     selected_outcome
 
     machine stream_stdin_with_scratch(
-        scratch: @mutable |buffer_lib|::ByteBuffer,
-        output: |buffer_lib|::ByteBuffer
-    ) -> |source_lib|::ReadFileOutcome
+        scratch: @mutable |buffer|::ByteBuffer,
+        output: |buffer|::ByteBuffer
+    ) -> |sources|::ReadFileOutcome
         blocks?
         terminates?
-        reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardInput
+        reaches |virtual_memory|::OsPageMemory + |process_authority|::StandardInput
         crashes? Trap
         crashes? Abort
     {
         let scratch_slice: @mutable [u8] = |pages|::as_mut_slice::<u8>(@mutable scratch.run);
         transition scratch_slice.length < 16384u64 {
-            true -> |source_lib|::ReadFileOutcome::Failed { buffer: move output },
+            true -> |sources|::ReadFileOutcome::Failed { buffer: move output },
             false -> blocks? read_stdin_loop(scratch_slice, move output)
         }
     }
 
     machine read_stdin_loop(
         scratch_slice: @mutable [u8],
-        output_buffer: |buffer_lib|::ByteBuffer
-    ) -> |source_lib|::ReadFileOutcome
+        output_buffer: |buffer|::ByteBuffer
+    ) -> |sources|::ReadFileOutcome
         requires scratch_slice.length >= 16384u64
         blocks?
         terminates?
-        reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardInput
+        reaches |virtual_memory|::OsPageMemory + |process_authority|::StandardInput
         crashes? Trap
         crashes? Abort
     {
         let read_result: |filesystem|::IoResult = blocks? |console|::Console::read_stdin_bytes(scratch_slice);
         transition read_result {
-            |filesystem|::IoResult::Error { .. } -> |source_lib|::ReadFileOutcome::Failed { buffer: move output_buffer },
+            |filesystem|::IoResult::Error { .. } -> |sources|::ReadFileOutcome::Failed { buffer: move output_buffer },
             |filesystem|::IoResult::Ok { count } -> blocks? handle_stdin_count(scratch_slice, move output_buffer, count)
         }
 
         machine handle_stdin_count(
             scratch_slice: @mutable [u8],
-            output_buffer: |buffer_lib|::ByteBuffer,
+            output_buffer: |buffer|::ByteBuffer,
             byte_count: u64
-        ) -> |source_lib|::ReadFileOutcome
+        ) -> |sources|::ReadFileOutcome
             requires scratch_slice.length >= 16384u64
             blocks?
             terminates?
-            reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardInput
+            reaches |virtual_memory|::OsPageMemory + |process_authority|::StandardInput
             crashes? Trap
             crashes? Abort
         {
             transition byte_count == 0u64 {
-                true -> |source_lib|::ReadFileOutcome::Ok { buffer: move output_buffer },
+                true -> |sources|::ReadFileOutcome::Ok { buffer: move output_buffer },
                 false -> blocks? append_stdin_chunk(scratch_slice, move output_buffer, byte_count)
             }
 
             machine append_stdin_chunk(
                 scratch_slice: @mutable [u8],
-                output_buffer: |buffer_lib|::ByteBuffer,
+                output_buffer: |buffer|::ByteBuffer,
                 byte_count: u64
-            ) -> |source_lib|::ReadFileOutcome
+            ) -> |sources|::ReadFileOutcome
                 requires scratch_slice.length >= 16384u64 && byte_count > 0u64
                 blocks?
                 terminates?
-                reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardInput
+                reaches |virtual_memory|::OsPageMemory + |process_authority|::StandardInput
                 crashes? Trap
                 crashes? Abort
             {
                 transition byte_count <= scratch_slice.length {
-                    false -> |source_lib|::ReadFileOutcome::Failed { buffer: move output_buffer },
+                    false -> |sources|::ReadFileOutcome::Failed { buffer: move output_buffer },
                     true -> blocks? push_verified_stdin_chunk(scratch_slice, move output_buffer, byte_count)
                 }
 
                 machine push_verified_stdin_chunk(
                     scratch_slice: @mutable [u8],
-                    output_buffer: |buffer_lib|::ByteBuffer,
+                    output_buffer: |buffer|::ByteBuffer,
                     byte_count: u64
-                ) -> |source_lib|::ReadFileOutcome
+                ) -> |sources|::ReadFileOutcome
                     requires scratch_slice.length >= 16384u64 && byte_count > 0u64 && byte_count <= scratch_slice.length
                     blocks?
                     terminates?
-                    reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardInput
+                    reaches |virtual_memory|::OsPageMemory + |process_authority|::StandardInput
                     crashes? Trap
                     crashes? Abort
                 {
-                    let pushed: |buffer_lib|::BufferGrowOutcome = |buffer_lib|::buffer_push_slice(move output_buffer, @scratch_slice[0..byte_count]);
+                    let pushed: |buffer|::BufferGrowOutcome = |buffer|::buffer_push_slice(move output_buffer, @scratch_slice[0..byte_count]);
                     transition pushed {
-                        |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |source_lib|::ReadFileOutcome::Failed { buffer: move kept_buffer },
-                        |buffer_lib|::BufferGrowOutcome::Ok { buffer as grown_buffer } -> blocks? read_stdin_loop(scratch_slice, move grown_buffer)
+                        |buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |sources|::ReadFileOutcome::Failed { buffer: move kept_buffer },
+                        |buffer|::BufferGrowOutcome::Ok { buffer as grown_buffer } -> blocks? read_stdin_loop(scratch_slice, move grown_buffer)
                     }
                 }
             }
@@ -444,7 +444,7 @@ public machine execute_pipe_chunks(
 ) -> ProcessRunResult
     blocks?
     terminates?
-    reaches |virtual_memory|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+    reaches |virtual_memory|::OsPageMemory + |program_launch|::ProgramLaunch + |time_host|::TimeHost
     crashes? Trap
     crashes? Abort
 {
@@ -467,7 +467,7 @@ public machine execute_streaming_repeat(
 ) -> ProcessRunResult
     blocks?
     terminates?
-    reaches |virtual_memory|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+    reaches |virtual_memory|::OsPageMemory + |program_launch|::ProgramLaunch + |time_host|::TimeHost
     crashes? Trap
     crashes? Abort
 {
@@ -490,7 +490,7 @@ public machine execute_streaming_to_file(
 ) -> StreamingFileResult
     blocks?
     terminates?
-    reaches |virtual_memory|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
+    reaches |virtual_memory|::OsPageMemory + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
     crashes? Trap
     crashes? Abort
 {

@@ -1,7 +1,7 @@
-use {system}/virtual_memory/virtual_memory.omg as os_vm;
+use {system}/virtual_memory/virtual_memory.omg;
 use {checked_program_to_psi}/production/root_bindings.omg as companion_names;
 use {lowered_program_names}/publication_facts.omg as published;
-use {system}/virtual_memory/dynamic_buffer.omg as dyn;
+use {system}/virtual_memory/dynamic_buffer.omg;
 use product/queries/query_applications.omg as applications;
 use product/queries/query_nominal.omg as nominal_type;
 use {psi_application_identity}/encoding.omg;
@@ -10,7 +10,7 @@ use product/queries/query_answers.omg as answers;
 use {build_evaluation_host_product_queries}/description_contents.omg as contents;
 use {build_inputs}/package_construction.omg as bytes;
 use {checked_program_to_psi}/production/product_queries.omg as queries;
-use {compiler_foundation}/language-core/build_ops.omg as ops;
+use {compiler_foundation}/language-core/build_ops.omg as build_operations;
 use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
 use {compiler_foundation}/semantic-records/source/source_records.omg as records;
 use {source_admission}/custody.omg;
@@ -27,13 +27,13 @@ public trait QuerySignatureTests {
     machine run(
         product: @mutable |symbols|::ResolvedSyntaxSideTable
     )
-        reaches |os_vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
         crashes? Trap;
 }
 
 machine create_tables(
 ) -> |trees|::SyntaxTreeTables
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     let outcome: |trees|::SyntaxTreeTables = match |trees|::syntax_tree_tables_create() {
@@ -47,7 +47,7 @@ machine create_tables(
 
 machine create_typed(
 ) -> |typing|::TypedSyntaxSideTable
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     let outcome: |typing|::TypedSyntaxSideTable = match |typing|::typed_syntax_side_table_create() {
@@ -61,7 +61,7 @@ machine create_typed(
 
 machine create_machine_page(
 ) -> |machines|::MachinePage
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     let outcome: |machines|::MachinePage = match |machines|::machine_page_create() {
@@ -75,7 +75,7 @@ machine create_machine_page(
 
 machine create_parameter_page(
 ) -> |machines|::ParameterPage
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     let outcome: |machines|::ParameterPage = match |machines|::parameter_page_create() {
@@ -136,7 +136,7 @@ public machine test_declared_boundary_signature_and_formal(
     product: @mutable |symbols|::ResolvedSyntaxSideTable
 )
     satisfies QuerySignatureTests::run
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     check_formal(product, false, false);
@@ -146,7 +146,7 @@ public machine test_declared_builtin_references(
     product: @mutable |symbols|::ResolvedSyntaxSideTable
 )
     satisfies QuerySignatureTests::run
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     check_formal(product, true, false);
@@ -156,7 +156,7 @@ public machine test_formal_description_does_not_require_call_admission(
     product: @mutable |symbols|::ResolvedSyntaxSideTable
 )
     satisfies QuerySignatureTests::run
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     check_formal(product, true, true);
@@ -167,7 +167,7 @@ machine check_formal(
     borrowed: bool8,
     stack_clause: bool8
 )
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     let pool: @[u8] = match {
@@ -287,10 +287,10 @@ machine check_formal(
     let index: u64 = (requirement - 1) as u64;
     |symbols|::symbol_is_boundary_trait_set(product, (owner - 1) as u64, true);
     |symbols|::machine_name_spans_set(product, index, members[1].source_span);
-    mutable req_overload: |symbols|::MachineOverload = |symbols|::machine_overloads_get(product, index);
-    req_overload.parameters = 2;
-    req_overload.parameter_count = 2;
-    |symbols|::machine_overloads_set(product, index, req_overload);
+    mutable request_overload: |symbols|::MachineOverload = |symbols|::machine_overloads_get(product, index);
+    request_overload.parameters = 2;
+    request_overload.parameter_count = 2;
+    |symbols|::machine_overloads_set(product, index, request_overload);
     |symbols|::type_syms_set(product, 0, address_id);
     |symbols|::type_syms_set(product, 1, number);
     |typing|::sym_types_set(@mutable typed, (address_id - 1) as u64, |typing|::TYPE_ADDRESS);
@@ -320,13 +320,13 @@ machine check_formal(
                 }
             );
             check(shared.arena_index == 3 && exclusive.arena_index == 4);
-            mutable seed_param: |machines|::StateParameterNode = |machines|::param_items_get(@parameters, 1);
-            seed_param.type_reference = shared;
-            |machines|::param_items_set(@mutable parameters, 1, seed_param);
-            mutable formal_param: |machines|::StateParameterNode = |machines|::param_items_get(@parameters, 2);
-            formal_param.type_reference = exclusive;
-            formal_param.is_mutable = true;
-            |machines|::param_items_set(@mutable parameters, 2, formal_param);
+            mutable seed_parameter: |machines|::StateParameterNode = |machines|::param_items_get(@parameters, 1);
+            seed_parameter.type_reference = shared;
+            |machines|::param_items_set(@mutable parameters, 1, seed_parameter);
+            mutable formal_parameter: |machines|::StateParameterNode = |machines|::param_items_get(@parameters, 2);
+            formal_parameter.type_reference = exclusive;
+            formal_parameter.is_mutable = true;
+            |machines|::param_items_set(@mutable parameters, 2, formal_parameter);
             let input: u32 = |typing|::intern_type(@mutable typed.pool, |typing|::TY_KIND_REFERENCE, |typing|::TYPE_ADDRESS, |typing|::REF_ACCESS_SHARED, 0);
             let destination: u32 = |typing|::intern_type(@mutable typed.pool, |typing|::TY_KIND_REFERENCE, |typing|::TYPE_U64, |typing|::REF_ACCESS_MUTABLE, 0);
             check(|typing|::ensure_type_ref_len(@mutable typed, 4u64));
@@ -393,7 +393,7 @@ machine check_formal_stack(
     parameters: |machines|::ParameterPage,
     typed: |typing|::TypedSyntaxSideTable
 )
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     mutable tables_mut: |trees|::SyntaxTreeTables = move tables;
@@ -467,7 +467,7 @@ machine check_formal_verify(
     parameters_in: |machines|::ParameterPage,
     typed_in: |typing|::TypedSyntaxSideTable
 )
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     mutable tables: |trees|::SyntaxTreeTables = move tables_in;
@@ -497,7 +497,7 @@ machine check_formal_verify(
             crash Trap;
         }
     };
-    query.operation = |ops|::BUILD_OP_PARAMETER_DESCRIPTION;
+    query.operation = |build_operations|::BUILD_OP_PARAMETER_DESCRIPTION;
     query.occurrence = 1;
     query.result_type = 77;
     query.selecting_machine = |published|::Origin { source_id: 3, span: |published|::Range { start: 8, end: 13 } };
@@ -635,9 +635,9 @@ machine check_formal_verify(
     mutated_machine = |machines|::mach_items_get(@page, 1);
     mutated_machine.parameters.start.generation = 7;
     |machines|::mach_items_set(@mutable page, 1, mutated_machine);
-    mutable mutated_param: |machines|::StateParameterNode = |machines|::param_items_get(@parameters, 2);
-    mutated_param.is_erased = true;
-    |machines|::param_items_set(@mutable parameters, 2, mutated_param);
+    mutable mutated_parameter: |machines|::StateParameterNode = |machines|::param_items_get(@parameters, 2);
+    mutated_parameter.is_erased = true;
+    |machines|::param_items_set(@mutable parameters, 2, mutated_parameter);
     check(!|signatures|::prepare(
         @file,
         pool,
@@ -652,9 +652,9 @@ machine check_formal_verify(
         @mutable rows[..],
         @mutable arena[..]
     ));
-    mutated_param = |machines|::param_items_get(@parameters, 2);
-    mutated_param.is_erased = false;
-    |machines|::param_items_set(@mutable parameters, 2, mutated_param);
+    mutated_parameter = |machines|::param_items_get(@parameters, 2);
+    mutated_parameter.is_erased = false;
+    |machines|::param_items_set(@mutable parameters, 2, mutated_parameter);
     match borrowed {
         true -> {
             check(|signatures|::prepare(
@@ -771,7 +771,7 @@ machine check_formal_mismatch(
     typed: |typing|::TypedSyntaxSideTable
 )
     requires rows.length >= 3
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     mutable machine_span: |syntax|::SyntaxSourceSpan = |symbols|::machine_name_spans_get(product, index);
@@ -788,7 +788,7 @@ public machine test_parameter_uses_the_declaring_file_across_aliases(
     product: @mutable |symbols|::ResolvedSyntaxSideTable
 )
     satisfies QuerySignatureTests::run
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     mutable file: |custody|::SourceFile;
@@ -888,7 +888,7 @@ public machine test_checked_parameter_domains_use_the_attachment_file(
     product: @mutable |symbols|::ResolvedSyntaxSideTable
 )
     satisfies QuerySignatureTests::run
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     check_domains(product, false);
@@ -898,7 +898,7 @@ public machine test_closed_alias_parameter_retains_its_installed_provider(
     product: @mutable |symbols|::ResolvedSyntaxSideTable
 )
     satisfies QuerySignatureTests::run
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     check_domains(product, true);
@@ -908,7 +908,7 @@ machine check_domains(
     product: @mutable |symbols|::ResolvedSyntaxSideTable,
     wrapped: bool8
 )
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     let source: @[u8] = match wrapped {
@@ -1070,13 +1070,13 @@ machine check_domains(
             ));
             writer = |encoding|::start();
             small_domain.owner_scope = view_scope;
-            let domain_rows: @mutable [|symbols|::MembershipDomain] = |dyn|::as_mut_slice::<|symbols|::MembershipDomain>(@mutable product.domains);
+            let domain_rows: @mutable [|symbols|::MembershipDomain] = |dynamic_buffer|::as_mut_slice::<|symbols|::MembershipDomain>(@mutable product.domains);
             check(1u64 < domain_rows.length);
             domain_rows[1] = small_domain;
             check(|applications|::parameter(@file, source, reference, 7, true, @tables, product, @typed, value, @mutable output[..], @mutable writer).len == 0);
             writer = |encoding|::start();
             small_domain.owner_scope = data_scope;
-            let restored_rows: @mutable [|symbols|::MembershipDomain] = |dyn|::as_mut_slice::<|symbols|::MembershipDomain>(@mutable product.domains);
+            let restored_rows: @mutable [|symbols|::MembershipDomain] = |dynamic_buffer|::as_mut_slice::<|symbols|::MembershipDomain>(@mutable product.domains);
             check(1u64 < restored_rows.length);
             restored_rows[1] = small_domain;
             view_alias.same_instance = false;
@@ -1188,18 +1188,18 @@ machine check_provider(
     check((alias as u64) <= typed.sym_types.length);
     check((alias as u64) <= typed.provider_alias_targets.length);
     check((alias as u64) <= typed.direct_provider_targets.length);
-    mutable owner_params: |syntax|::PageHandleSpan = |symbols|::type_parameters_get(product, (owner - 1) as u64);
-    owner_params.count = 2;
-    |symbols|::type_parameters_set(product, (owner - 1) as u64, owner_params);
-    mutable required_params: |syntax|::PageHandleSpan = |symbols|::type_parameters_get(product, (required - 1) as u64);
-    required_params.count = 1;
-    |symbols|::type_parameters_set(product, (required - 1) as u64, required_params);
-    mutable template_params: |syntax|::PageHandleSpan = |symbols|::type_parameters_get(product, (template - 1) as u64);
-    template_params.count = 1;
-    |symbols|::type_parameters_set(product, (template - 1) as u64, template_params);
-    mutable provider_params: |syntax|::PageHandleSpan = |symbols|::type_parameters_get(product, (provider - 1) as u64);
-    provider_params.count = 1;
-    |symbols|::type_parameters_set(product, (provider - 1) as u64, provider_params);
+    mutable owner_parameters: |syntax|::PageHandleSpan = |symbols|::type_parameters_get(product, (owner - 1) as u64);
+    owner_parameters.count = 2;
+    |symbols|::type_parameters_set(product, (owner - 1) as u64, owner_parameters);
+    mutable required_parameters: |syntax|::PageHandleSpan = |symbols|::type_parameters_get(product, (required - 1) as u64);
+    required_parameters.count = 1;
+    |symbols|::type_parameters_set(product, (required - 1) as u64, required_parameters);
+    mutable template_parameters: |syntax|::PageHandleSpan = |symbols|::type_parameters_get(product, (template - 1) as u64);
+    template_parameters.count = 1;
+    |symbols|::type_parameters_set(product, (template - 1) as u64, template_parameters);
+    mutable provider_parameters: |syntax|::PageHandleSpan = |symbols|::type_parameters_get(product, (provider - 1) as u64);
+    provider_parameters.count = 1;
+    |symbols|::type_parameters_set(product, (provider - 1) as u64, provider_parameters);
     mutable template_alias: |symbols|::ProviderAlias = |symbols|::ProviderAlias { owner: owner, provider: provider, requirement: required };
     |symbols|::provider_aliases_set(product, (template - 1) as u64, template_alias);
     let implementation: u32 = |typing|::intern_type(@mutable typed.pool, |typing|::TY_KIND_CONST_IMPLEMENTATION, provider, required, value);

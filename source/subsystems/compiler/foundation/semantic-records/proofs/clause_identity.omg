@@ -2,7 +2,7 @@
 // raw float literal identity, and topological clause validation.
 // 1:1 port of `source-rust/subsystems/compiler/foundation/semantic-records/src/proposition/clause_identity.rs`.
 
-use {wire}/hashes/digest_encoder.omg as dde;
+use {wire}/hashes/digest_encoder.omg;
 
 public const CARRIER_PARAMETER: u8 = 0u8;
 public const CARRIER_SCALAR_BOOL: u8 = 1u8;
@@ -68,7 +68,7 @@ public machine clause_carrier_eq(
 // Bit-exact port of `ClauseDeclaration::selected`: SHA-256 domain commitment over
 // `(supplier, requirement, realization)` under `"omega.psi.selected-clause-operation.v1\0"`.
 public machine clause_declaration_selected_digest(
-    enc: @mutable |dde|::DomainDigestEncoder,
+    domain_digest_encoder: @mutable |digest_encoder|::DomainDigestEncoder,
     supplier: @[u8],
     requirement: @[u8],
     realization: @[u8]
@@ -77,11 +77,11 @@ public machine clause_declaration_selected_digest(
         111u8, 109u8, 101u8, 103u8, 97u8, 46u8, 112u8, 115u8, 105u8, 46u8, 115u8, 101u8, 108u8, 101u8, 99u8, 116u8, 101u8, 100u8, 45u8, 99u8, 108u8, 97u8,
         117u8, 115u8, 101u8, 45u8, 111u8, 112u8, 101u8, 114u8, 97u8, 116u8, 105u8, 111u8, 110u8, 46u8, 118u8, 49u8, 0u8
     ];
-    |dde|::dde_init(enc, @domain[..]);
-    |dde|::dde_bytes(enc, supplier);
-    |dde|::dde_bytes(enc, requirement);
-    |dde|::dde_bytes(enc, realization);
-    |dde|::dde_finish(enc)
+    |digest_encoder|::dde_init(domain_digest_encoder, @domain[..]);
+    |digest_encoder|::dde_bytes(domain_digest_encoder, supplier);
+    |digest_encoder|::dde_bytes(domain_digest_encoder, requirement);
+    |digest_encoder|::dde_bytes(domain_digest_encoder, realization);
+    |digest_encoder|::dde_finish(domain_digest_encoder)
 }
 
 machine is_scalar_carrier(

@@ -157,20 +157,20 @@ const PRELUDE_HELPERS: &[(&str, &str)] = &[
 ];
 
 fn render_program_prelude(body: &str) -> String {
-    let mut helpers = String::new();
+    let mut helper_definitions = String::new();
     for (name, definition) in PRELUDE_HELPERS {
         let call_pattern = format!("{name}(");
         if body.contains(&call_pattern) {
-            helpers.push_str(definition);
-            helpers.push('\n');
+            helper_definitions.push_str(definition);
+            helper_definitions.push('\n');
         }
     }
     let mut prelude = String::from("use {omega}/language/core/authority/process_authority.omg;\n");
-    if body.contains("|numeric_policy|") || helpers.contains("|numeric_policy|") {
+    if body.contains("|numeric_policy|") || helper_definitions.contains("|numeric_policy|") {
         prelude.push_str("use {omega}/language/core/numeric/numeric_policy.omg;\n");
     }
     prelude.push('\n');
-    prelude.push_str(&helpers);
+    prelude.push_str(&helper_definitions);
     prelude.push_str(HEX_OUTPUT);
     prelude
 }
@@ -240,7 +240,7 @@ fn is_structural_selected_lowering(optimization: Optimization) -> bool {
     )
 }
 
-fn composable_full_opt_rules(
+fn composable_optimization_rules(
     host: TargetProfile,
     profile: OptimizationProfile,
 ) -> Vec<Optimization> {
@@ -357,9 +357,9 @@ fn verify_three_way(family: &str, seed_index: usize, main_source: &str, expected
         1 => OptimizationProfile::SelectedIncomingSlice,
         _ => OptimizationProfile::PreAllocationSlice,
     };
-    let full_opts = composable_full_opt_rules(host, profile);
-    let build_noopt = render_build_file(&case_name, host, &[]);
-    let build_fullopt = render_build_file(&case_name, host, &full_opts);
+    let profile_optimizations = composable_optimization_rules(host, profile);
+    let build_unoptimized = render_build_file(&case_name, host, &[]);
+    let build_optimized = render_build_file(&case_name, host, &profile_optimizations);
 
     let main_source = format!(
         "{}\n{}\n{main_source}",
@@ -367,8 +367,9 @@ fn verify_three_way(family: &str, seed_index: usize, main_source: &str, expected
         render_program_prelude(main_source)
     );
     std::fs::write(root.join("main.omg"), &main_source).expect("write main.omg");
-    std::fs::write(root.join("build_noopt.omg"), &build_noopt).expect("write build_noopt.omg");
-    std::fs::write(root.join("build_fullopt.omg"), &build_fullopt)
+    std::fs::write(root.join("build_noopt.omg"), &build_unoptimized)
+        .expect("write build_noopt.omg");
+    std::fs::write(root.join("build_fullopt.omg"), &build_optimized)
         .expect("write build_fullopt.omg");
 
     let library_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../source/library");
@@ -407,109 +408,109 @@ fn verify_three_way(family: &str, seed_index: usize, main_source: &str, expected
         .expect("every-validator request");
 
     // Leg 2: Native(disable_all) + --every-validator.
-    let noopt_dir = root.join("out_noopt");
-    let mut noopt_request = ProjectBuildRequest::new(root.join("build_fullopt.omg"))
+    let unoptimized_directory = root.join("out_noopt");
+    let mut unoptimized_request = ProjectBuildRequest::new(root.join("build_fullopt.omg"))
         .staged_build(true)
         .target(host)
-        .build_dir(&noopt_dir);
-    noopt_request.optimization_rollback = OptimizationRollback::disable_all();
-    noopt_request.stage_validators = every_validator.clone();
-    let noopt_built = build_project(&noopt_request).unwrap_or_else(|failure| {
+        .build_dir(&unoptimized_directory);
+    unoptimized_request.optimization_rollback = OptimizationRollback::disable_all();
+    unoptimized_request.stage_validators = every_validator.clone();
+    let unoptimized_built = build_project(&unoptimized_request).unwrap_or_else(|failure| {
         panic!(
             "[{case_name}] Native(disable_all) + --every-validator build failed:\n{failure}\nsource:\n{main_source}"
         )
     });
-    let noopt_exe = noopt_built
+    let unoptimized_executable = unoptimized_built
         .single_target()
         .and_then(|target| target.executable_path.as_deref())
         .expect("no-opt native executable");
-    let noopt_run = Command::new(noopt_exe)
+    let unoptimized_run = Command::new(unoptimized_executable)
         .current_dir(root)
         .stdin(Stdio::null())
         .output()
         .expect("execute no-opt native binary");
     assert!(
-        noopt_run.status.success(),
+        unoptimized_run.status.success(),
         "[{case_name}] Native(disable_all) crashed/exited {:?}:\nstderr:\n{}\nsource:\n{main_source}",
-        noopt_run.status.code(),
-        String::from_utf8_lossy(&noopt_run.stderr),
+        unoptimized_run.status.code(),
+        String::from_utf8_lossy(&unoptimized_run.stderr),
     );
-    let noopt_stdout =
-        String::from_utf8(noopt_run.stdout.clone()).expect("Native(disable_all) stdout utf8");
+    let unoptimized_stdout =
+        String::from_utf8(unoptimized_run.stdout.clone()).expect("Native(disable_all) stdout utf8");
     assert!(
-        noopt_run.stderr.is_empty(),
+        unoptimized_run.stderr.is_empty(),
         "[{case_name}] Native(disable_all) wrote unexpected stderr: {}",
-        String::from_utf8_lossy(&noopt_run.stderr)
+        String::from_utf8_lossy(&unoptimized_run.stderr)
     );
 
     // Leg 3: Native(full-opt) + --every-validator.
-    let fullopt_dir = root.join("out_fullopt");
-    let mut fullopt_request = ProjectBuildRequest::new(root.join("build_fullopt.omg"))
+    let optimized_directory = root.join("out_fullopt");
+    let mut optimized_request = ProjectBuildRequest::new(root.join("build_fullopt.omg"))
         .staged_build(true)
         .target(host)
-        .build_dir(&fullopt_dir);
-    fullopt_request.stage_validators = every_validator;
-    let fullopt_built = build_project(&fullopt_request).unwrap_or_else(|failure| {
+        .build_dir(&optimized_directory);
+    optimized_request.stage_validators = every_validator;
+    let optimized_built = build_project(&optimized_request).unwrap_or_else(|failure| {
         panic!(
             "[{case_name}] Native(full-opt) + --every-validator build failed:\n{failure}\nsource:\n{main_source}"
         )
     });
-    let fullopt_exe = fullopt_built
+    let optimized_executable = optimized_built
         .single_target()
         .and_then(|target| target.executable_path.as_deref())
         .expect("full-opt native executable");
-    let fullopt_run = Command::new(fullopt_exe)
+    let optimized_run = Command::new(optimized_executable)
         .current_dir(root)
         .stdin(Stdio::null())
         .output()
         .expect("execute full-opt native binary");
     assert!(
-        fullopt_run.status.success(),
+        optimized_run.status.success(),
         "[{case_name}] Native(full-opt) crashed/exited {:?}:\nstderr:\n{}\nsource:\n{main_source}",
-        fullopt_run.status.code(),
-        String::from_utf8_lossy(&fullopt_run.stderr),
+        optimized_run.status.code(),
+        String::from_utf8_lossy(&optimized_run.stderr),
     );
-    let fullopt_stdout =
-        String::from_utf8(fullopt_run.stdout.clone()).expect("Native(full-opt) stdout utf8");
+    let optimized_stdout =
+        String::from_utf8(optimized_run.stdout.clone()).expect("Native(full-opt) stdout utf8");
     assert!(
-        fullopt_run.stderr.is_empty(),
+        optimized_run.stderr.is_empty(),
         "[{case_name}] Native(full-opt) wrote unexpected stderr: {}",
-        String::from_utf8_lossy(&fullopt_run.stderr)
+        String::from_utf8_lossy(&optimized_run.stderr)
     );
 
     if let Some(trace) = expected {
-        assert_case_trace("Native(disable_all)", trace, &noopt_stdout);
-        assert_case_trace("Native(full-opt)", trace, &fullopt_stdout);
+        assert_case_trace("Native(disable_all)", trace, &unoptimized_stdout);
+        assert_case_trace("Native(full-opt)", trace, &optimized_stdout);
     }
     assert_eq!(
-        psi_stdout, noopt_stdout,
-        "[{case_name}] MISMATCH Psi vs Native(disable_all)!\nPsi:                 {psi_stdout:?}\nNative(disable_all): {noopt_stdout:?}\nNative(full-opt):    {fullopt_stdout:?}\nsource:\n{main_source}"
+        psi_stdout, unoptimized_stdout,
+        "[{case_name}] MISMATCH Psi vs Native(disable_all)!\nPsi:                 {psi_stdout:?}\nNative(disable_all): {unoptimized_stdout:?}\nNative(full-opt):    {optimized_stdout:?}\nsource:\n{main_source}"
     );
     assert_eq!(
-        psi_stdout, fullopt_stdout,
-        "[{case_name}] MISOPTIMIZATION Psi vs Native(full-opt)!\nPsi:                 {psi_stdout:?}\nNative(disable_all): {noopt_stdout:?}\nNative(full-opt):    {fullopt_stdout:?}\nsource:\n{main_source}"
+        psi_stdout, optimized_stdout,
+        "[{case_name}] MISOPTIMIZATION Psi vs Native(full-opt)!\nPsi:                 {psi_stdout:?}\nNative(disable_all): {unoptimized_stdout:?}\nNative(full-opt):    {optimized_stdout:?}\nsource:\n{main_source}"
     );
 }
 
 // ---------------------------------------------------------------------------
 // Family 0: Complex CFG diamonds, early returns, chained predicates
 // ---------------------------------------------------------------------------
-fn generate_cfg_diamonds_early_return(seed_index: usize) -> String {
-    let mut rng = SeededGenerator::new(0x1001, seed_index);
-    let iterations = rng.range_u64(18, 42);
-    let thresh_a = rng.range_u64(3, 15);
-    let thresh_b = rng.range_u64(7, 25);
-    let salt_a = rng.next_u64() & 0xffff_ffff;
-    let salt_b = rng.next_u64() & 0xffff_ffff;
-    let salt_c = rng.next_u64() & 0xffff_ffff;
-    let mod_mask = (1u64 << rng.range_u64(3, 5)) - 1;
+fn generate_early_return_diamonds(seed_index: usize) -> String {
+    let mut generator = SeededGenerator::new(0x1001, seed_index);
+    let iterations = generator.range_u64(18, 42);
+    let thresh_a = generator.range_u64(3, 15);
+    let thresh_b = generator.range_u64(7, 25);
+    let salt_a = generator.next_u64() & 0xffff_ffff;
+    let salt_b = generator.next_u64() & 0xffff_ffff;
+    let salt_c = generator.next_u64() & 0xffff_ffff;
+    let modulus_mask = (1u64 << generator.range_u64(3, 5)) - 1;
 
     format!(
         r#"
 machine early_return_diamond(step: u64, carry: u64) -> u64 {{
     let w_step: u64 in |numeric_policy|::Wrapping = step as + |numeric_policy|::Wrapping;
     let w_carry: u64 in |numeric_policy|::Wrapping = carry as + |numeric_policy|::Wrapping;
-    let low_bits: u64 = (step ^ carry) & {mod_mask}u64;
+    let low_bits: u64 = (step ^ carry) & {modulus_mask}u64;
     let outcome: u64 = match low_bits == 0u64 {{
         true -> ((w_carry + {salt_a}u64) ^ (w_step * 17u64)) as - |numeric_policy|::Wrapping,
         false -> {{
@@ -569,26 +570,26 @@ public machine main() reaches |process_authority|::StandardOutput {{
 // Family 1: Nested loops, LICM, invariant block parameters, loop fusion
 // ---------------------------------------------------------------------------
 fn generate_nested_loops_licm_fusion(seed_index: usize) -> String {
-    let mut rng = SeededGenerator::new(0x2002, seed_index);
-    let outer_limit = rng.range_u64(5, 11);
-    let inner_limit = rng.range_u64(6, 13);
-    let inv_a = rng.odd_u64(17, 999);
-    let inv_b = rng.odd_u64(31, 777);
-    let array_len = 16usize;
-    let init_vals: Vec<String> = (0..array_len)
-        .map(|_| format!("{}u64", rng.range_u64(1, 5000)))
+    let mut generator = SeededGenerator::new(0x2002, seed_index);
+    let outer_limit = generator.range_u64(5, 11);
+    let inner_limit = generator.range_u64(6, 13);
+    let first_invariant = generator.odd_u64(17, 999);
+    let second_invariant = generator.odd_u64(31, 777);
+    let array_length = 16usize;
+    let initial_values: Vec<String> = (0..array_length)
+        .map(|_| format!("{}u64", generator.range_u64(1, 5000)))
         .collect();
-    let init_literal = init_vals.join(", ");
+    let initial_literal = initial_values.join(", ");
 
     format!(
         r#"
 machine inner_scan(outer_idx: u64, inv_x: u64, inv_y: u64, data: @[u64], acc_in: u64) -> u64
-    requires data.length == {array_len}u64
+    requires data.length == {array_length}u64
 {{
     walk(0u64, acc_in, outer_idx, inv_x, inv_y, data)
 
     machine walk(inner_idx: u64, acc: u64, fixed_outer: u64, k_x: u64, k_y: u64, slice: @[u64]) -> u64
-        requires inner_idx <= {inner_limit}u64 && slice.length == {array_len}u64
+        requires inner_idx <= {inner_limit}u64 && slice.length == {array_length}u64
         terminates by {inner_limit}u64 - inner_idx
     {{
         transition inner_idx == {inner_limit}u64 {{
@@ -597,7 +598,7 @@ machine inner_scan(outer_idx: u64, inv_x: u64, inv_y: u64, data: @[u64], acc_in:
         }}
 
         machine walk_advance(inner_idx: u64, acc: u64, fixed_outer: u64, k_x: u64, k_y: u64, slice: @[u64]) -> u64
-        requires inner_idx <= {inner_limit}u64 && slice.length == {array_len}u64
+        requires inner_idx <= {inner_limit}u64 && slice.length == {array_length}u64
         terminates by {inner_limit}u64 - inner_idx
             requires inner_idx != {inner_limit}u64 {{
                 let w_x: u64 in |numeric_policy|::Wrapping = k_x as + |numeric_policy|::Wrapping;
@@ -612,24 +613,24 @@ machine inner_scan(outer_idx: u64, inv_x: u64, inv_y: u64, data: @[u64], acc_in:
 }}
 
 machine fused_passes(buf: @mutable [u64], factor: u64) -> u64
-    requires buf.length == {array_len}u64
+    requires buf.length == {array_length}u64
 {{
     pass_one(0u64, buf, factor);
     pass_two(0u64, 0u64, buf)
 
     machine pass_one(idx: u64, arr: @mutable [u64], scale: u64)
-        requires idx <= {array_len}u64 && arr.length == {array_len}u64
-        terminates by {array_len}u64 - idx
+        requires idx <= {array_length}u64 && arr.length == {array_length}u64
+        terminates by {array_length}u64 - idx
     {{
-        transition idx == {array_len}u64 {{
+        transition idx == {array_length}u64 {{
             true -> {{}},
             false -> pass_one_advance(idx, arr, scale)
         }}
 
         machine pass_one_advance(idx: u64, arr: @mutable [u64], scale: u64)
-        requires idx <= {array_len}u64 && arr.length == {array_len}u64
-        terminates by {array_len}u64 - idx
-            requires idx != {array_len}u64 {{
+        requires idx <= {array_length}u64 && arr.length == {array_length}u64
+        terminates by {array_length}u64 - idx
+            requires idx != {array_length}u64 {{
                 let cur: u64 in |numeric_policy|::Wrapping = arr[idx] as + |numeric_policy|::Wrapping;
                 let w_scale: u64 in |numeric_policy|::Wrapping = scale as + |numeric_policy|::Wrapping;
                 let updated: u64 in |numeric_policy|::Wrapping = cur * w_scale + (idx as + |numeric_policy|::Wrapping) * 3u64;
@@ -639,18 +640,18 @@ machine fused_passes(buf: @mutable [u64], factor: u64) -> u64
     }}
 
     machine pass_two(idx: u64, total: u64, arr: @mutable [u64]) -> u64
-        requires idx <= {array_len}u64 && arr.length == {array_len}u64
-        terminates by {array_len}u64 - idx
+        requires idx <= {array_length}u64 && arr.length == {array_length}u64
+        terminates by {array_length}u64 - idx
     {{
-        transition idx == {array_len}u64 {{
+        transition idx == {array_length}u64 {{
             true -> total,
             false -> pass_two_advance(idx, total, arr)
         }}
 
         machine pass_two_advance(idx: u64, total: u64, arr: @mutable [u64]) -> u64
-        requires idx <= {array_len}u64 && arr.length == {array_len}u64
-        terminates by {array_len}u64 - idx
-            requires idx != {array_len}u64 {{
+        requires idx <= {array_length}u64 && arr.length == {array_length}u64
+        terminates by {array_length}u64 - idx
+            requires idx != {array_length}u64 {{
                 let next_total: u64 = mix_digest(total, arr[idx]);
                 pass_two(idx + 1u64, next_total, arr)
             }}
@@ -658,13 +659,13 @@ machine fused_passes(buf: @mutable [u64], factor: u64) -> u64
 }}
 
 public machine main() reaches |process_authority|::StandardOutput {{
-    mutable buffer: [u64; {array_len}] = [{init_literal}];
-    let after_nested: u64 = outer_loop(0u64, {inv_a}u64, @buffer[..]);
-    let after_fused: u64 = fused_passes(@mutable buffer[..], {inv_b}u64);
+    mutable buffer: [u64; {array_length}] = [{initial_literal}];
+    let after_nested: u64 = outer_loop(0u64, {first_invariant}u64, @buffer[..]);
+    let after_fused: u64 = fused_passes(@mutable buffer[..], {second_invariant}u64);
     emit_hex_u64(mix_digest(after_nested, after_fused));
 
     machine outer_loop(outer_idx: u64, acc: u64, data: @[u64]) -> u64
-        requires outer_idx <= {outer_limit}u64 && data.length == {array_len}u64
+        requires outer_idx <= {outer_limit}u64 && data.length == {array_length}u64
         terminates by {outer_limit}u64 - outer_idx
     {{
         transition outer_idx == {outer_limit}u64 {{
@@ -673,10 +674,10 @@ public machine main() reaches |process_authority|::StandardOutput {{
         }}
 
         machine outer_loop_advance(outer_idx: u64, acc: u64, data: @[u64]) -> u64
-        requires outer_idx <= {outer_limit}u64 && data.length == {array_len}u64
+        requires outer_idx <= {outer_limit}u64 && data.length == {array_length}u64
         terminates by {outer_limit}u64 - outer_idx
             requires outer_idx != {outer_limit}u64 {{
-                let next_acc: u64 = inner_scan(outer_idx, {inv_a}u64, {inv_b}u64, data, acc);
+                let next_acc: u64 = inner_scan(outer_idx, {first_invariant}u64, {second_invariant}u64, data, acc);
                 outer_loop(outer_idx + 1u64, mix_digest(acc, next_acc), data)
             }}
     }}
@@ -689,13 +690,13 @@ public machine main() reaches |process_authority|::StandardOutput {{
 // Family 2: Switch/jump tables + nested sum/match chains
 // ---------------------------------------------------------------------------
 fn generate_switch_jump_table_match_chains(seed_index: usize) -> String {
-    let mut rng = SeededGenerator::new(0x3003, seed_index);
-    let rounds = rng.range_u64(24, 48);
+    let mut generator = SeededGenerator::new(0x3003, seed_index);
+    let rounds = generator.range_u64(24, 48);
     let mut arm_consts = Vec::new();
     for _ in 0..12 {
-        arm_consts.push(rng.range_u64(11, 99991));
+        arm_consts.push(generator.range_u64(11, 99991));
     }
-    let seed_start = rng.next_u64() & 0x0fff_ffff;
+    let seed_start = generator.next_u64() & 0x0fff_ffff;
 
     format!(
         r#"
@@ -799,14 +800,14 @@ public machine main() reaches |process_authority|::StandardOutput {{
 // Family 3: CSE / GVN / AEGraph / Copy-Prop / High Register Pressure
 // ---------------------------------------------------------------------------
 fn generate_cse_gvn_aegraph_high_pressure(seed_index: usize) -> String {
-    let mut rng = SeededGenerator::new(0x4004, seed_index);
-    let rounds = rng.range_u64(14, 28);
-    let shared_addend_and_mask = rng.odd_u64(3, 5000);
-    let multiplier_and_addend = rng.odd_u64(5, 5000);
-    let exclusive_or_mask = rng.odd_u64(7, 5000);
-    let live_value_increment = rng.odd_u64(9, 5000);
-    let init_a = rng.next_u64() & 0xffff_ffff;
-    let init_b = rng.next_u64() & 0xffff_ffff;
+    let mut generator = SeededGenerator::new(0x4004, seed_index);
+    let rounds = generator.range_u64(14, 28);
+    let shared_addend_and_mask = generator.odd_u64(3, 5000);
+    let multiplier_and_addend = generator.odd_u64(5, 5000);
+    let exclusive_or_mask = generator.odd_u64(7, 5000);
+    let live_value_increment = generator.odd_u64(9, 5000);
+    let initial_left = generator.next_u64() & 0xffff_ffff;
+    let initial_right = generator.next_u64() & 0xffff_ffff;
 
     format!(
         r#"
@@ -848,7 +849,7 @@ machine dag_pressure_kernel(in_a: u64, in_b: u64, in_c: u64) -> u64 {{
 }}
 
 public machine main() reaches |process_authority|::StandardOutput {{
-    let result: u64 = run_steps(0u64, {init_a}u64, {init_b}u64);
+    let result: u64 = run_steps(0u64, {initial_left}u64, {initial_right}u64);
     emit_hex_u64(result);
 
     machine run_steps(step: u64, left: u64, right: u64) -> u64
@@ -882,13 +883,13 @@ public machine main() reaches |process_authority|::StandardOutput {{
 // Family 4: Bit-packing, shift/masking, sign- vs zero-extension chains
 // ---------------------------------------------------------------------------
 fn generate_bitpack_shift_mask_extension(seed_index: usize) -> String {
-    let mut rng = SeededGenerator::new(0x5005, seed_index);
-    let rounds = rng.range_u64(20, 40);
-    let shift_a = rng.range_u64(1, 7);
-    let shift_b = rng.range_u64(1, 15);
-    let shift_c = rng.range_u64(1, 23);
-    let pow2_mod = 1u64 << rng.range_u64(3, 8);
-    let base_seed = rng.next_u64();
+    let mut generator = SeededGenerator::new(0x5005, seed_index);
+    let rounds = generator.range_u64(20, 40);
+    let shift_a = generator.range_u64(1, 7);
+    let shift_b = generator.range_u64(1, 15);
+    let shift_c = generator.range_u64(1, 23);
+    let power_of_two_modulus = 1u64 << generator.range_u64(3, 8);
+    let base_seed = generator.next_u64();
 
     format!(
         r#"
@@ -909,7 +910,7 @@ machine bitpack_and_extend(raw: u64, step: u64) -> u64 {{
     let arith_shift_i32: i32 = word_s >> {shift_a}u32;
     let logic_shift_u32: u32 = word_u >> {shift_a}u32;
     let arith_shift_i64: i64 = sext_i32_i64 >> {shift_b}u64;
-    let pow2_rem: u64 = raw % {pow2_mod}u64;
+    let pow2_rem: u64 = raw % {power_of_two_modulus}u64;
 
     // Algebraic identities & annihilators for SelectedIncoming* rules.
     let id_xor: u64 = zext_u8_u64 ^ 0u64;
@@ -953,18 +954,18 @@ public machine main() reaches |process_authority|::StandardOutput {{
 // Family 5: Mutable slices, subslice windows, dead stores, load forwarding
 // ---------------------------------------------------------------------------
 fn generate_mutable_slices_dse_forwarding(seed_index: usize) -> String {
-    let mut rng = SeededGenerator::new(0x6006, seed_index);
-    let rounds = rng.range_u64(12, 24);
-    let win_lo = rng.range_u64(2, 5);
-    let win_hi = win_lo + rng.range_u64(5, 9);
-    let init_u64: Vec<String> = (0..16)
-        .map(|_| format!("{}u64", rng.range_u64(1, 10000)))
+    let mut generator = SeededGenerator::new(0x6006, seed_index);
+    let rounds = generator.range_u64(12, 24);
+    let window_start = generator.range_u64(2, 5);
+    let window_end = window_start + generator.range_u64(5, 9);
+    let initial_u64: Vec<String> = (0..16)
+        .map(|_| format!("{}u64", generator.range_u64(1, 10000)))
         .collect();
-    let init_u32: Vec<String> = (0..16)
-        .map(|_| format!("{}u32", rng.range_u64(1, 10000)))
+    let initial_u32: Vec<String> = (0..16)
+        .map(|_| format!("{}u32", generator.range_u64(1, 10000)))
         .collect();
-    let init_u8: Vec<String> = (0..16)
-        .map(|_| format!("{}u8", rng.range_u64(1, 250)))
+    let initial_u8: Vec<String> = (0..16)
+        .map(|_| format!("{}u8", generator.range_u64(1, 250)))
         .collect();
 
     format!(
@@ -1005,7 +1006,7 @@ machine mix_typed_slices(
     mid[idx_a] = (cur_mid + ((read_b & 0xffffu64) as u32)) as - |numeric_policy|::Wrapping;
     bytes[idx_c] = ((read_a ^ read_b) & 255u64) as u8;
 
-    mutate_window(@mutable wide[{win_lo}u64..{win_hi}u64], step);
+    mutate_window(@mutable wide[{window_start}u64..{window_end}u64], step);
 
     mix_digest(wide[idx_a] ^ wide[idx_b], ((mid[idx_a] as u64) << 8u64) | (bytes[idx_c] as u64))
 }}
@@ -1055,9 +1056,9 @@ public machine main() reaches |process_authority|::StandardOutput {{
     }}
 }}
 "#,
-        wide_init = init_u64.join(", "),
-        mid_init = init_u32.join(", "),
-        byte_init = init_u8.join(", "),
+        wide_init = initial_u64.join(", "),
+        mid_init = initial_u32.join(", "),
+        byte_init = initial_u8.join(", "),
     )
 }
 
@@ -1065,12 +1066,12 @@ public machine main() reaches |process_authority|::StandardOutput {{
 // Family 6: Struct field aliasing and disjoint field views
 // ---------------------------------------------------------------------------
 fn generate_struct_field_aliasing_views(seed_index: usize) -> String {
-    let mut rng = SeededGenerator::new(0x7007, seed_index);
-    let rounds = rng.range_u64(16, 32);
-    let init_a = rng.range_u64(10, 99999);
-    let init_b = rng.range_i32(-5000, 5000);
-    let init_c = rng.range_u64(1, 250);
-    let init_d = rng.range_u64(1, 60000);
+    let mut generator = SeededGenerator::new(0x7007, seed_index);
+    let rounds = generator.range_u64(16, 32);
+    let initial_primary_and_total = generator.range_u64(10, 99999);
+    let initial_signed_delta = generator.range_i32(-5000, 5000);
+    let initial_tag = generator.range_u64(1, 250);
+    let shared_counter_seed = generator.range_u64(1, 60000);
 
     format!(
         r#"
@@ -1122,15 +1123,15 @@ machine transform_record_by_value(rec: MachineRecord, step: u64) -> MachineRecor
 
 public machine main() reaches |process_authority|::StandardOutput {{
     mutable state: MachineRecord = MachineRecord {{
-        primary: {init_a}u64,
-        secondary: {init_d}u64,
+        primary: {initial_primary_and_total}u64,
+        secondary: {shared_counter_seed}u64,
         inner: InnerCounters {{
-            tag: {init_c}u8,
-            small: {init_d}u16,
-            signed_delta: {init_b}i32,
-            total: {init_a}u64,
+            tag: {initial_tag}u8,
+            small: {shared_counter_seed}u16,
+            signed_delta: {initial_signed_delta}i32,
+            total: {initial_primary_and_total}u64,
         }},
-        flags: {init_d}u32,
+        flags: {shared_counter_seed}u32,
     }};
     drive(0u64, @mutable state);
     let summary_a: u64 = mix_digest(state.primary, state.secondary);
@@ -1171,12 +1172,12 @@ public machine main() reaches |process_authority|::StandardOutput {{
 // Family 7: Multi-callee acyclic inlining chains, tail calls, cold calls, IPRA
 // ---------------------------------------------------------------------------
 fn generate_multi_callee_inlining_ipra(seed_index: usize) -> String {
-    let mut rng = SeededGenerator::new(0x8008, seed_index);
-    let rounds = rng.range_u64(20, 40);
-    let c_leaf_a = rng.odd_u64(13, 9999);
-    let c_leaf_b = rng.odd_u64(29, 9999);
-    let c_cold = rng.next_u64() & 0xffff_ffff;
-    let cold_period = rng.range_u64(5, 9);
+    let mut generator = SeededGenerator::new(0x8008, seed_index);
+    let rounds = generator.range_u64(20, 40);
+    let c_leaf_a = generator.odd_u64(13, 9999);
+    let c_leaf_b = generator.odd_u64(29, 9999);
+    let c_cold = generator.next_u64() & 0xffff_ffff;
+    let cold_period = generator.range_u64(5, 9);
 
     format!(
         r#"
@@ -1251,45 +1252,45 @@ public machine main() reaches |process_authority|::StandardOutput {{
 // ---------------------------------------------------------------------------
 // Family 8: Mixed exact-dyadic float + integer control flow & slice reductions
 // ---------------------------------------------------------------------------
-fn generate_mixed_float_int_simd(seed_index: usize) -> String {
-    let mut rng = SeededGenerator::new(0x9009, seed_index);
-    let len = 8usize;
+fn generate_mixed_float_integer_simd(seed_index: usize) -> String {
+    let mut generator = SeededGenerator::new(0x9009, seed_index);
+    let length = 8usize;
     // Exact dyadic quarter-integers so every add/sub/mul/compare is bit-exact IEEE-754.
-    let f64_vals: Vec<String> = (0..len)
+    let f64_values: Vec<String> = (0..length)
         .map(|_| {
-            let quarters = rng.range_i32(-32, 32);
+            let quarters = generator.range_i32(-32, 32);
             format!("{:.2}f64", (quarters as f64) * 0.25)
         })
         .collect();
-    let f32_vals: Vec<String> = (0..len)
+    let f32_values: Vec<String> = (0..length)
         .map(|_| {
-            let halves = rng.range_i32(-16, 16);
+            let halves = generator.range_i32(-16, 16);
             format!("{:.1}f32", (halves as f32) * 0.5)
         })
         .collect();
-    let bias = format!("{:.2}f64", (rng.range_i32(-8, 8) as f64) * 0.25);
+    let bias = format!("{:.2}f64", (generator.range_i32(-8, 8) as f64) * 0.25);
 
     format!(
         r#"
 machine float_slice_reduce(xs: @mutable [f64], ys: @[f32], bias: f64) -> u64
-    requires xs.length == {len}u64 && ys.length == {len}u64
+    requires xs.length == {length}u64 && ys.length == {length}u64
 {{
     scale_loop(0u64, xs, ys, bias);
     sum_loop(0u64, 0.0f64, 0u64, xs)
 
     machine scale_loop(idx: u64, dst: @mutable [f64], src: @[f32], offset: f64)
-        requires idx <= {len}u64 && dst.length == {len}u64 && src.length == {len}u64
-        terminates by {len}u64 - idx
+        requires idx <= {length}u64 && dst.length == {length}u64 && src.length == {length}u64
+        terminates by {length}u64 - idx
     {{
-        transition idx == {len}u64 {{
+        transition idx == {length}u64 {{
             true -> {{}},
             false -> scale_loop_advance(idx, dst, src, offset)
         }}
 
         machine scale_loop_advance(idx: u64, dst: @mutable [f64], src: @[f32], offset: f64)
-        requires idx <= {len}u64 && dst.length == {len}u64 && src.length == {len}u64
-        terminates by {len}u64 - idx
-            requires idx != {len}u64 {{
+        requires idx <= {length}u64 && dst.length == {length}u64 && src.length == {length}u64
+        terminates by {length}u64 - idx
+            requires idx != {length}u64 {{
                 let widened: f64 = src[idx] as f64;
                 let cur: f64 = dst[idx];
                 let picked: f64 = match cur >= widened {{
@@ -1302,27 +1303,27 @@ machine float_slice_reduce(xs: @mutable [f64], ys: @[f32], bias: f64) -> u64
     }}
 
     machine sum_loop(idx: u64, total: f64, branch_mask: u64, arr: @mutable [f64]) -> u64
-        requires idx <= {len}u64 && arr.length == {len}u64
-        terminates by {len}u64 - idx
+        requires idx <= {length}u64 && arr.length == {length}u64
+        terminates by {length}u64 - idx
     {{
-        transition idx == {len}u64 {{
+        transition idx == {length}u64 {{
             true -> sum_loop_finish(idx, total, branch_mask, arr),
             false -> sum_loop_advance(idx, total, branch_mask, arr)
         }}
 
         machine sum_loop_finish(idx: u64, total: f64, branch_mask: u64, arr: @mutable [f64]) -> u64
-        requires idx <= {len}u64 && arr.length == {len}u64
-        terminates by {len}u64 - idx
-            requires idx == {len}u64 {{
+        requires idx <= {length}u64 && arr.length == {length}u64
+        terminates by {length}u64 - idx
+            requires idx == {length}u64 {{
                 // Hash the exact IEEE-754 64-bit representation of `total`.
                 let ieee_bits: u64 = bits_f64_to_u64(total);
                 mix_digest(ieee_bits, branch_mask)
             }}
 
         machine sum_loop_advance(idx: u64, total: f64, branch_mask: u64, arr: @mutable [f64]) -> u64
-        requires idx <= {len}u64 && arr.length == {len}u64
-        terminates by {len}u64 - idx
-            requires idx != {len}u64 {{
+        requires idx <= {length}u64 && arr.length == {length}u64
+        terminates by {length}u64 - idx
+            requires idx != {length}u64 {{
                 let elem: f64 = arr[idx];
                 let bit: u64 = match elem > 0.0f64 {{
                     true -> wrap_shl_u64(1u64, idx),
@@ -1334,14 +1335,14 @@ machine float_slice_reduce(xs: @mutable [f64], ys: @[f32], bias: f64) -> u64
 }}
 
 public machine main() reaches |process_authority|::StandardOutput {{
-    mutable doubles: [f64; {len}] = [{f64_init}];
-    let singles: [f32; {len}] = [{f32_init}];
+    mutable doubles: [f64; {length}] = [{f64_init}];
+    let singles: [f32; {length}] = [{f32_init}];
     let digest: u64 = float_slice_reduce(@mutable doubles[..], @singles[..], {bias});
     emit_hex_u64(digest);
 }}
 "#,
-        f64_init = f64_vals.join(", "),
-        f32_init = f32_vals.join(", "),
+        f64_init = f64_values.join(", "),
+        f32_init = f32_values.join(", "),
     )
 }
 
@@ -1349,13 +1350,13 @@ public machine main() reaches |process_authority|::StandardOutput {{
 // Family 9: Kitchen-sink chaos (all features combined in one gnarly program)
 // ---------------------------------------------------------------------------
 fn generate_kitchen_sink_chaos(seed_index: usize) -> String {
-    let mut rng = SeededGenerator::new(0xA00A, seed_index);
-    let outer_rounds = rng.range_u64(8, 16);
-    let inner_rounds = rng.range_u64(4, 8);
-    let salt_a = rng.odd_u64(31, 99991);
-    let salt_b = rng.odd_u64(47, 99991);
-    let init_buf: Vec<String> = (0..12)
-        .map(|_| format!("{}u64", rng.range_u64(1, 50000)))
+    let mut generator = SeededGenerator::new(0xA00A, seed_index);
+    let outer_rounds = generator.range_u64(8, 16);
+    let inner_rounds = generator.range_u64(4, 8);
+    let salt_a = generator.odd_u64(31, 99991);
+    let salt_b = generator.odd_u64(47, 99991);
+    let initial_buffer: Vec<String> = (0..12)
+        .map(|_| format!("{}u64", generator.range_u64(1, 50000)))
         .collect();
 
     format!(
@@ -1497,7 +1498,7 @@ public machine main() reaches |process_authority|::StandardOutput {{
     }}
 }}
 "#,
-        buf_init = init_buf.join(", "),
+        buf_init = initial_buffer.join(", "),
     )
 }
 
@@ -1510,10 +1511,7 @@ fn run_family(family_name: &str, generator: fn(usize) -> String) {
 
 #[test]
 fn diff_opt_family_0_cfg_diamonds_early_return() {
-    run_family(
-        "cfg_diamonds_early_return",
-        generate_cfg_diamonds_early_return,
-    );
+    run_family("cfg_diamonds_early_return", generate_early_return_diamonds);
 }
 
 #[test]
@@ -1574,7 +1572,7 @@ fn diff_opt_family_7_multi_callee_inlining_ipra() {
 
 #[test]
 fn diff_opt_family_8_mixed_float_int_simd() {
-    run_family("mixed_float_int_simd", generate_mixed_float_int_simd);
+    run_family("mixed_float_int_simd", generate_mixed_float_integer_simd);
 }
 
 #[test]

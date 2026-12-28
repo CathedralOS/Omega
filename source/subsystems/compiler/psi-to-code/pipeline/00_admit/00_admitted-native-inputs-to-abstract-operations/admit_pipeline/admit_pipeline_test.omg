@@ -1,7 +1,7 @@
 use {system}/virtual_memory/pages.omg as vm_pages;
-use {system}/virtual_memory/virtual_memory.omg as vm;
+use {system}/virtual_memory/virtual_memory.omg;
 use {native_optimization_unit}/graph/proof_and_graph.omg as proof;
-use {function_identity}/function_identity.omg as fi;
+use {function_identity}/function_identity.omg;
 use {native_machine_forms}/entry.omg as publication;
 use {operation_operands}/integer_arithmetic.omg as integer;
 use {admit_calling_policy_plans}/plans/calling_policies.omg as call_plans;
@@ -33,10 +33,10 @@ public data AdmitTestBufs {
     abstract_program: |abstract_ir|::AbstractOperationProgram;
 }
 
-public data AdmitTestFn = machine(bufs: @mutable AdmitTestBufs) reaches |vm|::OsPageMemory crashes? Trap;
+public data AdmitTestFn = machine(bufs: @mutable AdmitTestBufs) reaches |virtual_memory|::OsPageMemory crashes? Trap;
 
 public machine with_admit_bufs<const Test: AdmitTestFn>()
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     match |vm_pages|::allocate_zeroed::<AdmitTestBufs>(1u64) {
@@ -44,15 +44,15 @@ public machine with_admit_bufs<const Test: AdmitTestFn>()
             crash Trap;
         },
         |vm_pages|::ZeroedAllocation::Ready { storage as raw_bufs } -> {
-            mutable bufs_page: |vm_pages|::PageBuffer<AdmitTestBufs> = move raw_bufs;
-            let bufs_slice: @mutable [AdmitTestBufs] = |vm_pages|::as_mut_slice::<AdmitTestBufs>(@mutable bufs_page);
-            match bufs_slice.length >= 1u64 {
+            mutable buffers_page: |vm_pages|::PageBuffer<AdmitTestBufs> = move raw_bufs;
+            let buffers_slice: @mutable [AdmitTestBufs] = |vm_pages|::as_mut_slice::<AdmitTestBufs>(@mutable buffers_page);
+            match buffers_slice.length >= 1u64 {
                 true -> {
-                    Test(@mutable bufs_slice[0u64]);
-                    |vm_pages|::release_plain::<AdmitTestBufs>(move bufs_page);
+                    Test(@mutable buffers_slice[0u64]);
+                    |vm_pages|::release_plain::<AdmitTestBufs>(move buffers_page);
                 },
                 false -> {
-                    |vm_pages|::release_plain::<AdmitTestBufs>(move bufs_page);
+                    |vm_pages|::release_plain::<AdmitTestBufs>(move buffers_page);
                     crash Trap;
                 }
             }
@@ -64,14 +64,14 @@ public trait AdmitPipelineTests {
     machine run(
         bufs: @mutable AdmitTestBufs
     )
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
         crashes? Trap;
 }
 
 machine require_ok(
     condition: bool8
 )
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     transition condition {
@@ -84,24 +84,24 @@ machine require_ok(
 
 machine seed_valid_input(
     input: @mutable |abstract_ir|::AdmittedNativeInputProgram,
-    ad_types: @mutable [u8],
-    ad_bindings: @mutable [|abstract_ir|::ScalarBinding],
-    ad_args: @mutable [u32],
-    ad_ev_idx: @mutable [u16],
-    ad_ev_rows: @mutable [|abstract_ir|::IntegerEvidence],
-    ad_fns: @mutable [|abstract_ir|::AdmittedFunctionInput],
-    ad_blks: @mutable [|abstract_ir|::AdmittedBlockInput],
-    ad_ops: @mutable [|abstract_ir|::AdmittedOpInput],
+    admitted_types: @mutable [u8],
+    admitted_bindings: @mutable [|abstract_ir|::ScalarBinding],
+    admitted_arguments: @mutable [u32],
+    admitted_evidence_index: @mutable [u16],
+    admitted_evidence_rows: @mutable [|abstract_ir|::IntegerEvidence],
+    admitted_functions: @mutable [|abstract_ir|::AdmittedFunctionInput],
+    admitted_blocks: @mutable [|abstract_ir|::AdmittedBlockInput],
+    admitted_operations: @mutable [|abstract_ir|::AdmittedOpInput],
     target_arch: u8
 )
-    requires ad_types.length == 65536
-        && ad_fns.length == |abstract_ir|::MAX_ABSTRACT_FUNCTIONS
-        && ad_blks.length == |abstract_ir|::MAX_ABSTRACT_BLOCKS
-        && ad_ops.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-        && ad_bindings.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-        && ad_args.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-        && ad_ev_idx.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-        && ad_ev_rows.length == |abstract_ir|::MAX_INTEGER_EVIDENCE
+    requires admitted_types.length == 65536
+        && admitted_functions.length == |abstract_ir|::MAX_ABSTRACT_FUNCTIONS
+        && admitted_blocks.length == |abstract_ir|::MAX_ABSTRACT_BLOCKS
+        && admitted_operations.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
+        && admitted_bindings.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
+        && admitted_arguments.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
+        && admitted_evidence_index.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
+        && admitted_evidence_rows.length == |abstract_ir|::MAX_INTEGER_EVIDENCE
 {
     input.target_arch = target_arch;
     input.entry_machine_id = 1u64;
@@ -150,7 +150,7 @@ machine seed_valid_input(
     input.function_count = 1u64;
     input.block_count = 1u64;
     input.operation_count = 2u64;
-    ad_fns[0u64] = |abstract_ir|::AdmittedFunctionInput {
+    admitted_functions[0u64] = |abstract_ir|::AdmittedFunctionInput {
         machine_id: 1u64,
         entry_block_id: 1u64,
         assembly_target_req: |abstract_ir|::TARGET_REQ_ANY,
@@ -162,8 +162,8 @@ machine seed_valid_input(
         ..
     };
     input.scalar_types.count = 1u64;
-    ad_types[0] = |abstract_ir|::SCALAR_TYPE_U64;
-    ad_blks[0u64] = |abstract_ir|::AdmittedBlockInput {
+    admitted_types[0] = |abstract_ir|::SCALAR_TYPE_U64;
+    admitted_blocks[0u64] = |abstract_ir|::AdmittedBlockInput {
         block_id: 1u64,
         scalar_param_count: 1u64,
         structural_param_count: 0u64,
@@ -178,7 +178,7 @@ machine seed_valid_input(
         edge_structural_arg_count: 0u32,
         ..
     };
-    ad_ops[0u64] = |abstract_ir|::AdmittedOpInput {
+    admitted_operations[0u64] = |abstract_ir|::AdmittedOpInput {
         operation_kind: |abstract_ir|::ADMIT_OP_CONST_INT,
         result_value_id: 1u64,
         result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
@@ -187,7 +187,7 @@ machine seed_valid_input(
         immediate_magnitude: 8u64,
         ..
     };
-    ad_ops[1u64] = |abstract_ir|::AdmittedOpInput {
+    admitted_operations[1u64] = |abstract_ir|::AdmittedOpInput {
         operation_kind: |abstract_ir|::ADMIT_OP_ADD,
         psi_operation: 2,
         result_value_id: 2u64,
@@ -204,7 +204,7 @@ machine seed_valid_input(
 machine declared(
     facts: |publication|::AdmittedEntry
 ) -> |publication|::DeclaredEntry
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     transition facts {
@@ -218,7 +218,7 @@ machine declared(
 machine published_entry(
     facts: |publication|::AdmittedEntry
 ) -> |publication|::PublishedEntry
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     transition facts {
@@ -250,7 +250,7 @@ machine seed_native_input(
 machine admit_program(
     buffers: @mutable AdmitTestBufs
 ) -> u32
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     |stage00|::admit_native_inputs_to_abstract_operations(
         @buffers.input_program,
@@ -278,7 +278,7 @@ public machine test_structural_result_keeps_the_declared_storage_identity(
     bufs: @mutable AdmitTestBufs
 )
     satisfies AdmitPipelineTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     seed_native_input(bufs, |abstract_ir|::TARGET_ARCH_X86_64);
@@ -297,7 +297,7 @@ public machine test_admits_valid_x86_64_and_aarch64_inputs(
     bufs: @mutable AdmitTestBufs
 )
     satisfies AdmitPipelineTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     seed_native_input(bufs, |abstract_ir|::TARGET_ARCH_X86_64);
@@ -327,7 +327,7 @@ public machine test_constants_require_their_declared_carrier_and_canonical_word(
     bufs: @mutable AdmitTestBufs
 )
     satisfies AdmitPipelineTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     seed_native_input(bufs, |abstract_ir|::TARGET_ARCH_X86_64);
@@ -361,7 +361,7 @@ public machine test_constants_require_their_declared_carrier_and_canonical_word(
         bits: u64,
         expected: bool8
     )
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
         crashes? Trap
     {
         state.ad_fns[0].result_scalar_type = ty;
@@ -384,7 +384,7 @@ public machine test_selected_entry_keeps_the_checked_application_and_rejects_par
     bufs: @mutable AdmitTestBufs
 )
     satisfies AdmitPipelineTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     seed_native_input(bufs, |abstract_ir|::TARGET_ARCH_X86_64);
@@ -395,7 +395,7 @@ public machine test_selected_entry_keeps_the_checked_application_and_rejects_par
         schema_application: 47,
         ..
     };
-    published.terminal = |fi|::TerminalPsiIdentity { vocabulary_marker: 143, .. };
+    published.terminal = |function_identity|::TerminalPsiIdentity { vocabulary_marker: 143, .. };
     published.physical_source_digest[31] = 73;
     bufs.input_program.entry = |abstract_ir|::EntryInput::Published { entry: published };
     require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_REFUSAL_ENTRY_SCHEMA);
@@ -425,7 +425,7 @@ public machine test_uses_only_live_calling_policy_rows(
     bufs: @mutable AdmitTestBufs
 )
     satisfies AdmitPipelineTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     seed_native_input(bufs, |abstract_ir|::TARGET_ARCH_X86_64);
@@ -462,7 +462,7 @@ public machine test_refuses_target_mismatch_and_invalid_arithmetic(
     bufs: @mutable AdmitTestBufs
 )
     satisfies AdmitPipelineTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     seed_native_input(bufs, |abstract_ir|::TARGET_ARCH_AARCH64);
@@ -491,7 +491,7 @@ public machine test_exact_cast_requires_a_bound_source_and_operation(
     bufs: @mutable AdmitTestBufs
 )
     satisfies AdmitPipelineTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     seed_native_input(bufs, |abstract_ir|::TARGET_ARCH_X86_64);
@@ -541,7 +541,7 @@ public machine test_operation_facts_belong_to_the_checked_psi(
     bufs: @mutable AdmitTestBufs
 )
     satisfies AdmitPipelineTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     seed_native_input(bufs, |abstract_ir|::TARGET_ARCH_X86_64);
@@ -593,7 +593,7 @@ public machine test_integer_policies_carry_the_machine_obligation(
     bufs: @mutable AdmitTestBufs
 )
     satisfies AdmitPipelineTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     seed_native_input(bufs, |abstract_ir|::TARGET_ARCH_X86_64);
@@ -664,7 +664,7 @@ public machine test_field_operations_publish_only_admitted_storage(
     bufs: @mutable AdmitTestBufs
 )
     satisfies AdmitPipelineTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     seed_native_input(bufs, |abstract_ir|::TARGET_ARCH_X86_64);
@@ -711,7 +711,7 @@ public machine test_refuses_storage_access_and_unsupported_op(
     bufs: @mutable AdmitTestBufs
 )
     satisfies AdmitPipelineTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     seed_native_input(bufs, |abstract_ir|::TARGET_ARCH_X86_64);
@@ -726,8 +726,8 @@ public machine test_refuses_storage_access_and_unsupported_op(
 
     seed_native_input(bufs, |abstract_ir|::TARGET_ARCH_X86_64);
     bufs.ad_ops[1u64].operation_kind = 99u8;
-    let op_status: u32 = admit_program(bufs);
-    require_ok(op_status == |abstract_ir|::ADMIT_REFUSAL_UNSUPPORTED_OP);
+    let operation_status: u32 = admit_program(bufs);
+    require_ok(operation_status == |abstract_ir|::ADMIT_REFUSAL_UNSUPPORTED_OP);
     require_ok(!bufs.abstract_program.admitted);
 
     // Function jumping into another function's block must fail closed.
@@ -764,8 +764,8 @@ public machine test_refuses_storage_access_and_unsupported_op(
     bufs.ad_blks[0u64].terminator_kind = |abstract_ir|::ADMIT_TERM_JUMP;
     bufs.ad_blks[0u64].true_target_block = 20u64;
     bufs.ad_blks[0u64].scalar_edges.taken.count = 1u32;
-    let cross_fn_jump: u32 = admit_program(bufs);
-    require_ok(cross_fn_jump == |abstract_ir|::ADMIT_REFUSAL_TERMINATOR);
+    let cross_function_jump: u32 = admit_program(bufs);
+    require_ok(cross_function_jump == |abstract_ir|::ADMIT_REFUSAL_TERMINATOR);
     require_ok(!bufs.abstract_program.admitted);
 
     // RETURN_UNIT with non-unit terminator_return_kind must fail closed.
@@ -786,7 +786,7 @@ public machine test_admits_zext_sext_and_refuses_invalid_width_or_result_type(
     bufs: @mutable AdmitTestBufs
 )
     satisfies AdmitPipelineTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     // Positive twin: ADMIT_OP_ZEXT (8) and ADMIT_OP_SEXT (16) admit cleanly with integer results.
@@ -823,15 +823,15 @@ public machine test_admits_zext_sext_and_refuses_invalid_width_or_result_type(
     // Negative twin 2: non-integer result type (BOOL) fails closed.
     bufs.ad_ops[1u64].immediate_magnitude = 8u64;
     bufs.ad_ops[1u64].result_scalar_type = |abstract_ir|::SCALAR_TYPE_BOOL;
-    let bad_ty: u32 = admit_program(bufs);
-    require_ok(bad_ty == |abstract_ir|::ADMIT_REFUSAL_UNSUPPORTED_OP && !bufs.abstract_program.admitted);
+    let bad_type: u32 = admit_program(bufs);
+    require_ok(bad_type == |abstract_ir|::ADMIT_REFUSAL_UNSUPPORTED_OP && !bufs.abstract_program.admitted);
 }
 
 public machine test_admits_crash_terminator_and_refuses_dirty_fields(
     bufs: @mutable AdmitTestBufs
 )
     satisfies AdmitPipelineTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     seed_native_input(bufs, |abstract_ir|::TARGET_ARCH_X86_64);
@@ -856,7 +856,7 @@ public machine test_admits_min_max_and_refuses_non_integer_result(
     bufs: @mutable AdmitTestBufs
 )
     satisfies AdmitPipelineTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     seed_native_input(bufs, |abstract_ir|::TARGET_ARCH_X86_64);
@@ -882,7 +882,7 @@ public machine test_trapping_shift_preserves_the_independent_count_type(
     bufs: @mutable AdmitTestBufs
 )
     satisfies AdmitPipelineTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     seed_native_input(bufs, |abstract_ir|::TARGET_ARCH_X86_64);
@@ -944,7 +944,7 @@ public machine test_competing_applications_and_oversized_policy_instance_count(
     bufs: @mutable AdmitTestBufs
 )
     satisfies AdmitPipelineTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     seed_native_input(bufs, |abstract_ir|::TARGET_ARCH_X86_64);
@@ -981,7 +981,7 @@ public machine test_sparse_block_identity_and_duplicate_refusal(
     bufs: @mutable AdmitTestBufs
 )
     satisfies AdmitPipelineTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     seed_native_input(bufs, |abstract_ir|::TARGET_ARCH_X86_64);
@@ -1039,7 +1039,7 @@ public machine test_comparison_operands_are_independent_of_the_boolean_result(
     bufs: @mutable AdmitTestBufs
 )
     satisfies AdmitPipelineTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     seed_native_input(bufs, |abstract_ir|::TARGET_ARCH_X86_64);
@@ -1063,7 +1063,7 @@ public machine test_call_operands_partition_the_published_table(
     bufs: @mutable AdmitTestBufs
 )
     satisfies AdmitPipelineTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     seed_native_input(bufs, |abstract_ir|::TARGET_ARCH_X86_64);
@@ -1101,7 +1101,7 @@ public machine test_scalar_bit_operations_admit_unsigned_widths_and_reject_signe
     bufs: @mutable AdmitTestBufs
 )
     satisfies AdmitPipelineTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     seed_native_input(bufs, |abstract_ir|::TARGET_ARCH_X86_64);
@@ -1150,7 +1150,7 @@ public machine test_block_lookup_epoch_isolation_and_unsorted_machine_ids(
     bufs: @mutable AdmitTestBufs
 )
     satisfies AdmitPipelineTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     seed_native_input(bufs, |abstract_ir|::TARGET_ARCH_X86_64);
@@ -1255,7 +1255,7 @@ public machine test_edge_parameters_accept_any_order_and_refuse_repeats(
     bufs: @mutable AdmitTestBufs
 )
     satisfies AdmitPipelineTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     seed_native_input(bufs, |abstract_ir|::TARGET_ARCH_X86_64);
@@ -1298,12 +1298,12 @@ public machine test_edge_parameters_accept_any_order_and_refuse_repeats(
         first: u32,
         second: u32,
         third: u32,
-        bufs: @mutable AdmitTestBufs
+        buffers: @mutable AdmitTestBufs
     ) -> u32 {
-        bufs.ad_bindings[0] = binding(first);
-        bufs.ad_bindings[1] = binding(second);
-        bufs.ad_bindings[2] = binding(third);
-        admit_program(bufs)
+        buffers.ad_bindings[0] = binding(first);
+        buffers.ad_bindings[1] = binding(second);
+        buffers.ad_bindings[2] = binding(third);
+        admit_program(buffers)
     }
 }
 
@@ -1313,7 +1313,7 @@ public machine test_byte_sequence_equal_admits_two_count_arguments(
     bufs: @mutable AdmitTestBufs
 )
     satisfies AdmitPipelineTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     seed_native_input(bufs, |abstract_ir|::TARGET_ARCH_X86_64);
@@ -1354,7 +1354,7 @@ public machine test_admit_scalar_float_and_refusals(
     bufs: @mutable AdmitTestBufs
 )
     satisfies AdmitPipelineTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     seed_native_input(bufs, |abstract_ir|::TARGET_ARCH_X86_64);
@@ -1463,7 +1463,7 @@ machine verify_scalar_float_sub_op_twins(
 )
     requires sub_op <= |abstract_ir|::FLOAT_OP_COUNT
     terminates by |abstract_ir|::FLOAT_OP_COUNT - sub_op
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     match sub_op < |abstract_ir|::FLOAT_OP_COUNT {
@@ -1553,7 +1553,7 @@ public machine test_admit_scalar_float_catalog_twins(
     bufs: @mutable AdmitTestBufs
 )
     satisfies AdmitPipelineTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     seed_native_input(bufs, |abstract_ir|::TARGET_ARCH_X86_64);
@@ -1587,7 +1587,7 @@ public machine test_admit_scalar_float_cross_block_and_conflict_twins(
     bufs: @mutable AdmitTestBufs
 )
     satisfies AdmitPipelineTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     seed_native_input(bufs, |abstract_ir|::TARGET_ARCH_X86_64);
@@ -1663,7 +1663,7 @@ public machine test_admit_custody_kinds_and_bitwise_not_twins(
     bufs: @mutable AdmitTestBufs
 )
     satisfies AdmitPipelineTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     seed_native_input(bufs, |abstract_ir|::TARGET_ARCH_X86_64);

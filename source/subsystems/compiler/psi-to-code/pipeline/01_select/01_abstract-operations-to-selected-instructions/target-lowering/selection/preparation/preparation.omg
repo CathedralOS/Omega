@@ -5,17 +5,17 @@
 // - `native_geometry_and_bindings.omg`: native layout geometry and foreign bindings
 // - `source_publication.omg`: source publication handoff helpers
 
-use invariant_block_params.omg as inv;
-use legalization_and_projection.omg as leg;
+use invariant_block_params.omg;
+use legalization_and_projection.omg;
 use native_geometry_and_bindings.omg as geom;
-use source_publication.omg as sp;
+use source_publication.omg;
 
 // 1. invariant_block_params.omg
 public machine prep_lattice_meet(
-    left_entry: |inv|::LatticeEntry,
-    right_entry: |inv|::LatticeEntry
-) -> |inv|::LatticeEntry {
-    |inv|::lattice_meet(left_entry, right_entry)
+    left_entry: |invariant_block_params|::LatticeEntry,
+    right_entry: |invariant_block_params|::LatticeEntry
+) -> |invariant_block_params|::LatticeEntry {
+    |invariant_block_params|::lattice_meet(left_entry, right_entry)
 }
 
 // 2. legalization_and_projection.omg
@@ -23,7 +23,7 @@ public machine prep_physical_trapping_carrier(
     scalar_sign: u8,
     scalar_bits: u16
 ) -> u8 {
-    |leg|::physical_trapping_carrier(scalar_sign, scalar_bits)
+    |legalization_and_projection|::physical_trapping_carrier(scalar_sign, scalar_bits)
 }
 
 // 3. native_geometry_and_bindings.omg
@@ -39,8 +39,8 @@ public machine prep_validate_source_custody_headers(
 public machine prep_checked_align_up_u32(
     offset: u32,
     alignment: u32
-) -> |sp|::AlignResult {
-    |sp|::checked_align_up_u32(offset, alignment)
+) -> |source_publication|::AlignResult {
+    |source_publication|::checked_align_up_u32(offset, alignment)
 }
 
 public machine prep_encode_constant_zeroed_structural(
@@ -48,19 +48,19 @@ public machine prep_encode_constant_zeroed_structural(
     byte_size: u32,
     alignment: u32,
     out_bytes: @mutable [u8]
-) -> |sp|::ConstantAggregateResult {
-    |sp|::encode_constant_zeroed_structural(is_unrestricted_plain, byte_size, alignment, out_bytes)
+) -> |source_publication|::ConstantAggregateResult {
+    |source_publication|::encode_constant_zeroed_structural(is_unrestricted_plain, byte_size, alignment, out_bytes)
 }
 
 public machine prep_encode_constant_record_fields(
     is_unrestricted_plain: bool8,
     record_byte_size: u32,
     record_alignment: u32,
-    fields: @[|sp|::RecordFieldConstantInput],
+    fields: @[|source_publication|::RecordFieldConstantInput],
     field_count: u64,
     out_bytes: @mutable [u8]
-) -> |sp|::ConstantAggregateResult {
-    |sp|::encode_constant_record_fields(is_unrestricted_plain, record_byte_size, record_alignment, fields, field_count, out_bytes)
+) -> |source_publication|::ConstantAggregateResult {
+    |source_publication|::encode_constant_record_fields(is_unrestricted_plain, record_byte_size, record_alignment, fields, field_count, out_bytes)
 }
 
 public machine prep_build_dominator_euler_from_idom_into(
@@ -76,7 +76,7 @@ public machine prep_build_dominator_euler_from_idom_into(
     stack_nodes: @mutable [u64],
     stack_cursors: @mutable [u64]
 ) -> bool8 {
-    |inv|::build_dominator_euler_from_idom_into(
+    |invariant_block_params|::build_dominator_euler_from_idom_into(
         block_count,
         entry_block,
         idom,
@@ -99,13 +99,13 @@ public machine prep_euler_slices_dominates(
     dominator: u64,
     node: u64
 ) -> bool8 {
-    |inv|::euler_slices_dominates(block_count, reachable, tin, tout, dominator, node)
+    |invariant_block_params|::euler_slices_dominates(block_count, reachable, tin, tout, dominator, node)
 }
 
 public machine prep_analyze_shared_borrow_escapes_csr(
     machine_count: u64,
     direct_escaping: @[bool8],
-    call_edges: @[|sp|::MachineCallEdge],
+    call_edges: @[|source_publication|::MachineCallEdge],
     edge_count: u64,
     escaping_out: @mutable [bool8],
     returned_borrow_out: @mutable [bool8],
@@ -114,7 +114,7 @@ public machine prep_analyze_shared_borrow_escapes_csr(
     targets_scratch: @mutable [u32],
     worklist_scratch: @mutable [u32]
 ) -> bool8 {
-    |sp|::analyze_shared_borrow_escapes_csr(
+    |source_publication|::analyze_shared_borrow_escapes_csr(
         machine_count,
         direct_escaping,
         call_edges,
@@ -130,7 +130,7 @@ public machine prep_analyze_shared_borrow_escapes_csr(
 
 public machine prep_resolve_constant_aggregate_kahn_worklist_csr(
     candidate_count: u64,
-    dep_edges: @[|sp|::AggregateDependencyEdge],
+    dep_edges: @[|source_publication|::AggregateDependencyEdge],
     dep_edge_count: u64,
     candidate_eligible: @[bool8],
     waiter_offsets: @mutable [u32],
@@ -139,8 +139,9 @@ public machine prep_resolve_constant_aggregate_kahn_worklist_csr(
     ready_queue: @mutable [u32],
     resolved_flags: @mutable [bool8]
 ) -> u64
-    ensures result <= candidate_count {
-    |sp|::resolve_constant_aggregate_kahn_worklist_csr(
+    ensures result <= candidate_count
+{
+    |source_publication|::resolve_constant_aggregate_kahn_worklist_csr(
         candidate_count,
         dep_edges,
         dep_edge_count,
@@ -160,7 +161,7 @@ public machine prep_verify_read_only_alias_closure_csr(
     current_machine_index: u64,
     returns_shared_borrow: bool8,
     place_count: u64,
-    events: @[|sp|::PlaceUseEvent],
+    events: @[|source_publication|::PlaceUseEvent],
     event_count: u64,
     machine_count: u64,
     escaping_machines: @[bool8],
@@ -174,7 +175,7 @@ public machine prep_verify_read_only_alias_closure_csr(
     touched_events: @mutable [u32],
     bfs_queue: @mutable [u32]
 ) -> bool8 {
-    |sp|::verify_read_only_alias_closure_csr(
+    |source_publication|::verify_read_only_alias_closure_csr(
         root_place,
         is_arrival_parameter,
         owner_operation_index,
@@ -198,22 +199,22 @@ public machine prep_verify_read_only_alias_closure_csr(
 }
 
 public machine prep_project_core_resident_operation(
-    spec: @|leg|::CoreResidentProjectionSpec
-) -> |leg|::ProjectionStatus {
-    |leg|::project_core_resident_operation(spec)
+    spec: @|legalization_and_projection|::CoreResidentProjectionSpec
+) -> |legalization_and_projection|::ProjectionStatus {
+    |legalization_and_projection|::project_core_resident_operation(spec)
 }
 
 public machine prep_audit_core_op_invariant_block_params(
     operation_kind: u8,
     source_variant: u8
-) -> |inv|::InvariantCoreOpAuditOutcome {
-    |inv|::audit_core_op_invariant_block_params(operation_kind, source_variant)
+) -> |invariant_block_params|::InvariantCoreOpAuditOutcome {
+    |invariant_block_params|::audit_core_op_invariant_block_params(operation_kind, source_variant)
 }
 
 public machine prep_remap_core_op_scalar_operands(
-    operands: @mutable |inv|::CoreOpScalarOperands,
-    replacements: @[|inv|::ScalarReplacementPair],
+    operands: @mutable |invariant_block_params|::CoreOpScalarOperands,
+    replacements: @[|invariant_block_params|::ScalarReplacementPair],
     replacement_count: u64
 ) -> bool8 {
-    |inv|::remap_core_op_scalar_operands(operands, replacements, replacement_count)
+    |invariant_block_params|::remap_core_op_scalar_operands(operands, replacements, replacement_count)
 }

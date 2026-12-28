@@ -215,8 +215,8 @@ mod tests {
 
     #[test]
     fn resolves_lf_and_crlf_positions_and_line_slices() {
-        let lf = "alpha\nbeta\ngamma";
-        let mut cursor = LineCursor::new(lf);
+        let line_feed_text = "alpha\nbeta\ngamma";
+        let mut cursor = LineCursor::new(line_feed_text);
         assert_eq!(cursor.advance_to(0), LineColumn { line: 1, column: 1 });
         assert_eq!(cursor.current_line_bytes(), b"alpha");
         assert_eq!(cursor.advance_to(5), LineColumn { line: 1, column: 6 });

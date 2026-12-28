@@ -3,8 +3,8 @@
 // order and groups retain the order of their first source declaration.
 use {compiler_foundation}/numerics/slice_ordering.omg as ordering;
 use {lowered_program_names}/lowered_types.omg as types;
-use {lowered_program_names}/lowered_program_ir.omg as ir;
-use {system}/virtual_memory/dynamic_buffer.omg as dyn;
+use {lowered_program_names}/lowered_program_ir.omg as lowered_program;
+use {system}/virtual_memory/dynamic_buffer.omg;
 
 public data Slot [copy] {
     selection: u64;
@@ -14,8 +14,8 @@ public data Slot [copy] {
 }
 
 public data Index [linear] {
-    keys: |dyn|::DynamicBuffer<u64>;
-    slots: |dyn|::DynamicBuffer<Slot>;
+    keys: |dynamic_buffer|::DynamicBuffer<u64>;
+    slots: |dynamic_buffer|::DynamicBuffer<Slot>;
 }
 
 public data Outcome {
@@ -26,15 +26,15 @@ public data Outcome {
 public machine create(
     count: u64
 ) -> Outcome {
-    let outcome: Outcome = match |dyn|::allocate_zeroed::<u64>(count) {
-        |dyn|::CreateOutcome::Failed -> Outcome::Failed,
-        |dyn|::CreateOutcome::Ok { buffer as keys } ->
-            match |dyn|::allocate_zeroed::<Slot>(count) {
-                |dyn|::CreateOutcome::Failed -> {
-                    |dyn|::release::<u64>(move keys);
+    let outcome: Outcome = match |dynamic_buffer|::allocate_zeroed::<u64>(count) {
+        |dynamic_buffer|::CreateOutcome::Failed -> Outcome::Failed,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as keys } ->
+            match |dynamic_buffer|::allocate_zeroed::<Slot>(count) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<u64>(move keys);
                     Outcome::Failed
                 },
-                |dyn|::CreateOutcome::Ok { buffer as slots } -> Outcome::Ok { index: Index { keys: move keys, slots: move slots } }
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as slots } -> Outcome::Ok { index: Index { keys: move keys, slots: move slots } }
             }
     };
     outcome
@@ -44,8 +44,8 @@ public machine release(
     index: Index
 ) {
     let { keys, slots } = move index;
-    |dyn|::release::<Slot>(move slots);
-    |dyn|::release::<u64>(move keys);
+    |dynamic_buffer|::release::<Slot>(move slots);
+    |dynamic_buffer|::release::<u64>(move keys);
 }
 
 machine key(
@@ -57,17 +57,17 @@ machine key(
 
 public machine prepare(
     typed: @|types|::LoweredTypes,
-    rows: @[|ir|::BoundaryProviderSelection],
+    rows: @[|lowered_program|::BoundaryProviderSelection],
     index: @mutable Index
 ) -> bool8 {
-    let keys: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable index.keys);
-    let slots: @mutable [Slot] = |dyn|::as_mut_slice::<Slot>(@mutable index.slots);
+    let keys: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(@mutable index.keys);
+    let slots: @mutable [Slot] = |dynamic_buffer|::as_mut_slice::<Slot>(@mutable index.slots);
     order(typed, rows, keys, slots, true) && order(typed, rows, keys, slots, false)
 }
 
 machine order(
     typed: @|types|::LoweredTypes,
-    rows: @[|ir|::BoundaryProviderSelection],
+    rows: @[|lowered_program|::BoundaryProviderSelection],
     keys: @mutable [u64],
     slots: @mutable [Slot],
     groups: bool8
@@ -84,7 +84,7 @@ machine order(
 
     machine row_key(
         typed: @|types|::LoweredTypes,
-        row: |ir|::BoundaryProviderSelection,
+        row: |lowered_program|::BoundaryProviderSelection,
         groups: bool8
     ) -> u64 {
         let owner: u32 = match groups {
@@ -96,7 +96,7 @@ machine order(
 
     machine fill(
         typed: @|types|::LoweredTypes,
-        rows: @[|ir|::BoundaryProviderSelection],
+        rows: @[|lowered_program|::BoundaryProviderSelection],
         keys: @mutable [u64],
         groups: bool8,
         left: u64
@@ -115,7 +115,7 @@ machine order(
 
     machine link(
         typed: @|types|::LoweredTypes,
-        rows: @[|ir|::BoundaryProviderSelection],
+        rows: @[|lowered_program|::BoundaryProviderSelection],
         keys: @[u64],
         slots: @mutable [Slot],
         groups: bool8,
@@ -153,8 +153,8 @@ public machine find(
     member: u32,
     receiver: u32
 ) -> u64 {
-    let keys: @[u64] = |dyn|::as_slice::<u64>(@index.keys);
-    let slots: @[Slot] = |dyn|::as_slice::<Slot>(@index.slots);
+    let keys: @[u64] = |dynamic_buffer|::as_slice::<u64>(@index.keys);
+    let slots: @[Slot] = |dynamic_buffer|::as_slice::<Slot>(@index.slots);
     let result: |ordering|::U64SearchResult = |ordering|::binary_search_u64_index_prefix(keys, keys.length, key(member, receiver));
     transition {
         !result.found || result.index >= slots.length -> slots.length,
@@ -166,7 +166,7 @@ public machine mark_called(
     index: @mutable Index,
     selection: u64
 ) -> bool8 {
-    let slots: @mutable [Slot] = |dyn|::as_mut_slice::<Slot>(@mutable index.slots);
+    let slots: @mutable [Slot] = |dynamic_buffer|::as_mut_slice::<Slot>(@mutable index.slots);
     let outcome: bool8 = match selection >= slots.length {
         true -> false,
         false -> {
@@ -187,7 +187,7 @@ public machine publishes_group(
     index: @Index,
     selection: u64
 ) -> bool8 {
-    let slots: @[Slot] = |dyn|::as_slice::<Slot>(@index.slots);
+    let slots: @[Slot] = |dynamic_buffer|::as_slice::<Slot>(@index.slots);
     let outcome: bool8 = match selection >= slots.length {
         true -> false,
         false -> {

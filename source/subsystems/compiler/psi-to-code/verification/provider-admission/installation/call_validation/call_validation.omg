@@ -703,22 +703,22 @@ machine lookup_installation_row(
 }
 
 machine lookup_csr_boundary_decl_row(
-    boundary_decls: @[CsrBoundaryDecl],
-    boundary_decls_direct: bool8,
-    boundary_decl_indices: @[KeyIndexEntry],
-    boundary_decl_index_count: u64,
+    boundary_declarations: @[CsrBoundaryDecl],
+    boundary_declarations_direct: bool8,
+    boundary_declaration_indices: @[KeyIndexEntry],
+    boundary_declaration_index_count: u64,
     boundary_id: u64
 ) -> u64
-    requires boundary_decl_index_count <= boundary_decl_indices.length
-    ensures result <= boundary_decls.length
+    requires boundary_declaration_index_count <= boundary_declaration_indices.length
+    ensures result <= boundary_declarations.length
 {
-    let outcome: u64 = match boundary_decls_direct {
-        true -> binary_search_csr_boundary_decl(boundary_decls, 0, boundary_decls.length, boundary_id),
+    let outcome: u64 = match boundary_declarations_direct {
+        true -> binary_search_csr_boundary_decl(boundary_declarations, 0, boundary_declarations.length, boundary_id),
         false -> {
-            let position_index: u64 = binary_search_key_index(boundary_decl_indices, 0, boundary_decl_index_count, boundary_id);
-            match position_index < boundary_decl_index_count && boundary_decl_indices[position_index].row_idx < boundary_decls.length {
-                true -> boundary_decl_indices[position_index].row_idx,
-                false -> boundary_decls.length
+            let position_index: u64 = binary_search_key_index(boundary_declaration_indices, 0, boundary_declaration_index_count, boundary_id);
+            match position_index < boundary_declaration_index_count && boundary_declaration_indices[position_index].row_idx < boundary_declarations.length {
+                true -> boundary_declaration_indices[position_index].row_idx,
+                false -> boundary_declarations.length
             }
         }
     };
@@ -1000,21 +1000,21 @@ public machine external_completion_provider_result(
 machine csr_matches_structural_provider_result(
     occurrence: @CsrResultDescriptor,
     boundary_result: @CsrResultDescriptor,
-    cand_abs: @CsrResultDescriptor,
-    cand_term: @CsrResultDescriptor,
+    candidate_abs: @CsrResultDescriptor,
+    candidate_term: @CsrResultDescriptor,
     projection_qualifier_pool: @[u64]
 ) -> bool8 {
     let outcome: bool8 = match {
         occurrence.proj_qual_start > projection_qualifier_pool.length -> false,
         boundary_result.proj_qual_start > projection_qualifier_pool.length -> false,
-        cand_abs.proj_qual_start > projection_qualifier_pool.length -> false,
+        candidate_abs.proj_qual_start > projection_qualifier_pool.length -> false,
         occurrence.proj_qual_len > projection_qualifier_pool.length - occurrence.proj_qual_start -> false,
         boundary_result.proj_qual_len > projection_qualifier_pool.length - boundary_result.proj_qual_start -> false,
-        cand_abs.proj_qual_len > projection_qualifier_pool.length - cand_abs.proj_qual_start -> false,
+        candidate_abs.proj_qual_len > projection_qualifier_pool.length - candidate_abs.proj_qual_start -> false,
         _ ->
-            csr_result_description_equals(cand_abs, cand_term, projection_qualifier_pool) && occurrence.type_id == boundary_result.type_id && cand_abs.type_id == boundary_result.type_id
-                && occurrence.multiplicity == boundary_result.multiplicity && cand_abs.multiplicity == boundary_result.multiplicity && occurrence.qual_hash == boundary_result.qual_hash
-                && occurrence.proj_qual_len == boundary_result.proj_qual_len && u64_range_equals(
+            csr_result_description_equals(candidate_abs, candidate_term, projection_qualifier_pool) && occurrence.type_id == boundary_result.type_id
+                && candidate_abs.type_id == boundary_result.type_id && occurrence.multiplicity == boundary_result.multiplicity && candidate_abs.multiplicity == boundary_result.multiplicity
+                && occurrence.qual_hash == boundary_result.qual_hash && occurrence.proj_qual_len == boundary_result.proj_qual_len && u64_range_equals(
                 projection_qualifier_pool,
                 occurrence.proj_qual_start,
                 boundary_result.proj_qual_start,
@@ -1025,8 +1025,8 @@ machine csr_matches_structural_provider_result(
                 boundary_result.proj_qual_start,
                 0,
                 boundary_result.proj_qual_len,
-                cand_abs.proj_qual_start,
-                cand_abs.proj_qual_len
+                candidate_abs.proj_qual_start,
+                candidate_abs.proj_qual_len
             )
     };
     outcome
@@ -1034,21 +1034,22 @@ machine csr_matches_structural_provider_result(
 
 machine csr_matches_provider_result(
     occurrence: @CsrResultDescriptor,
-    boundary_decl: @CsrBoundaryDecl,
-    cand_abs: @CsrResultDescriptor,
-    cand_term: @CsrResultDescriptor,
+    boundary_declaration: @CsrBoundaryDecl,
+    candidate_abs: @CsrResultDescriptor,
+    candidate_term: @CsrResultDescriptor,
     projection_qualifier_pool: @[u64]
 ) -> bool8 {
-    let accepts: bool8 = (boundary_decl.flags / BDECL_FLAG_ACCEPTS_RESULT) % 2 == 1;
+    let accepts: bool8 = (boundary_declaration.flags / BDECL_FLAG_ACCEPTS_RESULT) % 2 == 1;
     let kind: u64 = occurrence.kind;
-    let kinds_match: bool8 = boundary_decl.result.kind == kind && cand_abs.kind == kind && cand_term.kind == kind;
+    let kinds_match: bool8 = boundary_declaration.result.kind == kind && candidate_abs.kind == kind && candidate_term.kind == kind;
     transition {
         !accepts || !kinds_match -> false,
         kind == RES_UNIT -> true,
         kind == RES_SCALAR ->
-            occurrence.type_id == boundary_decl.result.type_id && cand_abs.type_id == boundary_decl.result.type_id && cand_term.type_id == boundary_decl.result.type_id
-                && cand_abs.value_id == cand_term.value_id,
-        kind == RES_STRUCTURAL -> csr_matches_structural_provider_result(occurrence, @boundary_decl.result, cand_abs, cand_term, projection_qualifier_pool),
+            occurrence.type_id == boundary_declaration.result.type_id && candidate_abs.type_id == boundary_declaration.result.type_id && candidate_term.type_id == boundary_declaration.result.type_id
+                && candidate_abs.value_id == candidate_term.value_id,
+        kind == RES_STRUCTURAL ->
+            csr_matches_structural_provider_result(occurrence, @boundary_declaration.result, candidate_abs, candidate_term, projection_qualifier_pool),
         _ -> false
     }
 }
@@ -1056,7 +1057,7 @@ machine csr_matches_provider_result(
 // --- Flat-CSR claim & projection validation ---
 
 machine collect_csr_param_projections_loop(
-    param_quals: @[CsrParamQual],
+    parameter_quals: @[CsrParamQual],
     start: u64,
     item_index: u64,
     item_length: u64,
@@ -1070,14 +1071,14 @@ machine collect_csr_param_projections_loop(
     output_length: @mutable u64
 ) -> u64
     requires item_index <= item_length
-        && start <= param_quals.length
-        && item_length <= param_quals.length - start
+        && start <= parameter_quals.length
+        && item_length <= parameter_quals.length - start
         && domain_index_count <= domain_indices.length
     terminates by item_length - item_index
 {
     let outcome: u64 = match item_index < item_length {
         true -> {
-            let qualifier_value: CsrParamQual = param_quals[start + item_index];
+            let qualifier_value: CsrParamQual = parameter_quals[start + item_index];
             match qualifier_value.param_index == parameter_index && qualifier_value.path_hash == path_hash {
                 true -> {
                     let domain_slot_index: u64 = lookup_domain_row(domains, domains_direct, domain_indices, domain_index_count, qualifier_value.domain_id);
@@ -1093,7 +1094,7 @@ machine collect_csr_param_projections_loop(
                                             output_result[current_item] = domains[domain_slot_index].projection;
                                             $output_length = current_item + 1;
                                             collect_csr_param_projections_loop(
-                                                param_quals,
+                                                parameter_quals,
                                                 start,
                                                 item_index + 1,
                                                 item_length,
@@ -1110,7 +1111,7 @@ machine collect_csr_param_projections_loop(
                                     },
                                 false ->
                                     collect_csr_param_projections_loop(
-                                        param_quals,
+                                        parameter_quals,
                                         start,
                                         item_index + 1,
                                         item_length,
@@ -1128,7 +1129,7 @@ machine collect_csr_param_projections_loop(
                 },
                 false ->
                     collect_csr_param_projections_loop(
-                        param_quals,
+                        parameter_quals,
                         start,
                         item_index + 1,
                         item_length,
@@ -1149,8 +1150,8 @@ machine collect_csr_param_projections_loop(
 }
 
 machine csr_claim_content_projections(
-    boundary_decl: @CsrBoundaryDecl,
-    param_quals: @[CsrParamQual],
+    boundary_declaration: @CsrBoundaryDecl,
+    parameter_quals: @[CsrParamQual],
     parameter_index: u64,
     path_hash: u64,
     domains: @[DomainDecl],
@@ -1162,17 +1163,17 @@ machine csr_claim_content_projections(
     requires domain_index_count <= domain_indices.length
 {
     let outcome: ProjectionsHeader = match {
-        boundary_decl.param_qual_start > param_quals.length -> ProjectionsHeader { status: VALIDATION_ERR_CALL_MISMATCH, count: 0 },
-        boundary_decl.param_qual_len > param_quals.length - boundary_decl.param_qual_start ->
+        boundary_declaration.param_qual_start > parameter_quals.length -> ProjectionsHeader { status: VALIDATION_ERR_CALL_MISMATCH, count: 0 },
+        boundary_declaration.param_qual_len > parameter_quals.length - boundary_declaration.param_qual_start ->
             ProjectionsHeader { status: VALIDATION_ERR_CALL_MISMATCH, count: 0 },
-        boundary_decl.param_qual_len == 0 -> ProjectionsHeader { status: VALIDATION_OK, count: 0 },
+        boundary_declaration.param_qual_len == 0 -> ProjectionsHeader { status: VALIDATION_OK, count: 0 },
         _ -> {
             mutable collected: u64 = 0;
             let status_code: u64 = collect_csr_param_projections_loop(
-                param_quals,
-                boundary_decl.param_qual_start,
+                parameter_quals,
+                boundary_declaration.param_qual_start,
                 0,
-                boundary_decl.param_qual_len,
+                boundary_declaration.param_qual_len,
                 parameter_index,
                 path_hash,
                 domains,
@@ -1371,8 +1372,8 @@ machine csr_all_content_claims_linked(
 machine csr_check_single_receipt(
     receipt_record: CompletionReceipt,
     stamp: u64,
-    boundary_decl: @CsrBoundaryDecl,
-    param_quals: @[CsrParamQual],
+    boundary_declaration: @CsrBoundaryDecl,
+    parameter_quals: @[CsrParamQual],
     claims: @[EntryClaimRow],
     content_start: u64,
     content_length: u64,
@@ -1403,7 +1404,7 @@ machine csr_check_single_receipt(
         receipt_record.path_hash,
         CsrClaimMatch { count: 0, local_idx: content_length, claim_id: 0 }
     );
-    let outcome: u64 = match found.count != 1 || found.local_idx >= content_length || receipt_record.argument_index >= boundary_decl.structural_param_count {
+    let outcome: u64 = match found.count != 1 || found.local_idx >= content_length || receipt_record.argument_index >= boundary_declaration.structural_param_count {
         true -> VALIDATION_ERR_CALL_MISMATCH,
         false ->
             // Pigeonhole bijection check: since r_len == c_len and every receipt maps uniquely
@@ -1413,8 +1414,8 @@ machine csr_check_single_receipt(
                 false -> {
                     claim_stamps[found.local_idx] = stamp;
                     let required_projection: ProjectionsHeader = csr_claim_content_projections(
-                        boundary_decl,
-                        param_quals,
+                        boundary_declaration,
+                        parameter_quals,
                         receipt_record.argument_index,
                         receipt_record.path_hash,
                         domains,
@@ -1463,8 +1464,8 @@ machine csr_check_receipts_loop(
     item_index: u64,
     receipt_length: u64,
     stamp: u64,
-    boundary_decl: @CsrBoundaryDecl,
-    param_quals: @[CsrParamQual],
+    boundary_declaration: @CsrBoundaryDecl,
+    parameter_quals: @[CsrParamQual],
     claims: @[EntryClaimRow],
     content_start: u64,
     content_length: u64,
@@ -1496,8 +1497,8 @@ machine csr_check_receipts_loop(
             let status: u64 = csr_check_single_receipt(
                 receipts[receipt_start + item_index],
                 stamp,
-                boundary_decl,
-                param_quals,
+                boundary_declaration,
+                parameter_quals,
                 claims,
                 content_start,
                 content_length,
@@ -1521,8 +1522,8 @@ machine csr_check_receipts_loop(
                         item_index + 1,
                         receipt_length,
                         stamp,
-                        boundary_decl,
-                        param_quals,
+                        boundary_declaration,
+                        parameter_quals,
                         claims,
                         content_start,
                         content_length,
@@ -1567,19 +1568,19 @@ machine csr_validate_external_completion(
     installations_direct: bool8,
     installation_indices: @[KeyIndexEntry],
     installation_index_count: u64,
-    boundary_decls: @[CsrBoundaryDecl],
-    boundary_decls_direct: bool8,
-    boundary_decl_indices: @[KeyIndexEntry],
-    boundary_decl_index_count: u64,
+    boundary_declarations: @[CsrBoundaryDecl],
+    boundary_declarations_direct: bool8,
+    boundary_declaration_indices: @[KeyIndexEntry],
+    boundary_declaration_index_count: u64,
     machines: @[CsrTerminalMachine],
     machines_direct: bool8,
     machine_indices: @[KeyIndexEntry],
     machine_index_count: u64,
-    out_calls: @mutable [ValidatedCall],
+    output_calls: @mutable [ValidatedCall],
     emitted_calls: @mutable u64
 ) -> u64
     requires installation_index_count <= installation_indices.length
-        && boundary_decl_index_count <= boundary_decl_indices.length
+        && boundary_declaration_index_count <= boundary_declaration_indices.length
         && machine_index_count <= machine_indices.length
 {
     let installation_row_index: u64 = lookup_installation_row(
@@ -1594,10 +1595,10 @@ machine csr_validate_external_completion(
         false -> {
             let provider_binding: InstalledConformance = installations[installation_row_index];
             let boundary_row_index: u64 = lookup_csr_boundary_decl_row(
-                boundary_decls,
-                boundary_decls_direct,
-                boundary_decl_indices,
-                boundary_decl_index_count,
+                boundary_declarations,
+                boundary_declarations_direct,
+                boundary_declaration_indices,
+                boundary_declaration_index_count,
                 operation_record.boundary_id
             );
             let candidate_row_index: u64 = lookup_csr_machine_row(
@@ -1608,23 +1609,23 @@ machine csr_validate_external_completion(
                 provider_binding.candidate_machine
             );
             let caller_row_index: u64 = lookup_csr_machine_row(machines, machines_direct, machine_indices, machine_index_count, operation_record.caller_machine);
-            match boundary_row_index >= boundary_decls.length || candidate_row_index >= machines.length || caller_row_index >= machines.length {
+            match boundary_row_index >= boundary_declarations.length || candidate_row_index >= machines.length || caller_row_index >= machines.length {
                 true -> VALIDATION_ERR_CALL_MISMATCH,
                 false -> {
-                    let boundary_decl: CsrBoundaryDecl = boundary_decls[boundary_row_index];
-                    let ext_status: u64 = external_completion_provider_result(@boundary_decl);
+                    let boundary_declaration: CsrBoundaryDecl = boundary_declarations[boundary_row_index];
+                    let ext_status: u64 = external_completion_provider_result(@boundary_declaration);
                     let candidate: CsrTerminalMachine = machines[candidate_row_index];
-                    let shape_mismatch: bool8 = operation_record.terminal_matches_count != 1 || !fields_equal || boundary_decl.identity != provider_binding.requirement_identity
-                        || boundary_decl.completion_kind != operation_record.ext_kind || boundary_decl.scalar_param_count != operation_record.scalar_arg_count
-                        || boundary_decl.structural_param_count != operation_record.structural_arg_count || candidate.scalar_param_count != operation_record.scalar_arg_count
+                    let shape_mismatch: bool8 = operation_record.terminal_matches_count != 1 || !fields_equal || boundary_declaration.identity != provider_binding.requirement_identity
+                        || boundary_declaration.completion_kind != operation_record.ext_kind || boundary_declaration.scalar_param_count != operation_record.scalar_arg_count
+                        || boundary_declaration.structural_param_count != operation_record.structural_arg_count || candidate.scalar_param_count != operation_record.scalar_arg_count
                         || candidate.structural_param_count != operation_record.structural_arg_count || candidate.entry_claim_len != 0 || candidate.content_claim_len != 0;
                     match {
                         ext_status != VALIDATION_OK -> ext_status,
                         shape_mismatch -> VALIDATION_ERR_CALL_MISMATCH,
-                        $emitted_calls >= out_calls.length -> VALIDATION_ERR_CALL_MISMATCH,
+                        $emitted_calls >= output_calls.length -> VALIDATION_ERR_CALL_MISMATCH,
                         _ -> {
                             let emit_index: u64 = $emitted_calls;
-                            out_calls[emit_index] = ValidatedCall {
+                            output_calls[emit_index] = ValidatedCall {
                                 caller_machine: operation_record.caller_machine,
                                 site_id: operation_record.site_id,
                                 boundary_id: operation_record.boundary_id,
@@ -1645,9 +1646,9 @@ machine csr_validate_external_completion(
 machine csr_validate_boundary_claims(
     operation_record: CsrPlanOp,
     stamp: u64,
-    boundary_decl: @CsrBoundaryDecl,
+    boundary_declaration: @CsrBoundaryDecl,
     candidate: CsrTerminalMachine,
-    param_quals: @[CsrParamQual],
+    parameter_quals: @[CsrParamQual],
     entry_claims: @[EntryClaimRow],
     content_claims: @[CsrContentEntryClaim],
     content_projections: @[ContentProjection],
@@ -1683,8 +1684,8 @@ machine csr_validate_boundary_claims(
                 0,
                 operation_record.receipt_len,
                 stamp,
-                boundary_decl,
-                param_quals,
+                boundary_declaration,
+                parameter_quals,
                 entry_claims,
                 candidate.entry_claim_start,
                 candidate.entry_claim_len,
@@ -1730,10 +1731,10 @@ machine csr_validate_boundary_call(
     installations_direct: bool8,
     installation_indices: @[KeyIndexEntry],
     installation_index_count: u64,
-    boundary_decls: @[CsrBoundaryDecl],
-    boundary_decls_direct: bool8,
-    boundary_decl_indices: @[KeyIndexEntry],
-    boundary_decl_index_count: u64,
+    boundary_declarations: @[CsrBoundaryDecl],
+    boundary_declarations_direct: bool8,
+    boundary_declaration_indices: @[KeyIndexEntry],
+    boundary_declaration_index_count: u64,
     machines: @[CsrTerminalMachine],
     machines_direct: bool8,
     machine_indices: @[KeyIndexEntry],
@@ -1743,18 +1744,18 @@ machine csr_validate_boundary_call(
     domain_indices: @[KeyIndexEntry],
     domain_index_count: u64,
     projection_qualifier_pool: @[u64],
-    param_quals: @[CsrParamQual],
+    parameter_quals: @[CsrParamQual],
     entry_claims: @[EntryClaimRow],
     content_claims: @[CsrContentEntryClaim],
     content_projections: @[ContentProjection],
     receipts: @[CompletionReceipt],
     projection_scratch: @mutable [ContentProjection],
     claim_stamps: @mutable [u64],
-    out_calls: @mutable [ValidatedCall],
+    output_calls: @mutable [ValidatedCall],
     emitted_calls: @mutable u64
 ) -> u64
     requires installation_index_count <= installation_indices.length
-        && boundary_decl_index_count <= boundary_decl_indices.length
+        && boundary_declaration_index_count <= boundary_declaration_indices.length
         && machine_index_count <= machine_indices.length
         && domain_index_count <= domain_indices.length
 {
@@ -1770,10 +1771,10 @@ machine csr_validate_boundary_call(
         false -> {
             let provider_binding: InstalledConformance = installations[installation_row_index];
             let boundary_row_index: u64 = lookup_csr_boundary_decl_row(
-                boundary_decls,
-                boundary_decls_direct,
-                boundary_decl_indices,
-                boundary_decl_index_count,
+                boundary_declarations,
+                boundary_declarations_direct,
+                boundary_declaration_indices,
+                boundary_declaration_index_count,
                 operation_record.boundary_id
             );
             let candidate_row_index: u64 = lookup_csr_machine_row(
@@ -1784,23 +1785,23 @@ machine csr_validate_boundary_call(
                 provider_binding.candidate_machine
             );
             let caller_row_index: u64 = lookup_csr_machine_row(machines, machines_direct, machine_indices, machine_index_count, operation_record.caller_machine);
-            match boundary_row_index >= boundary_decls.length || candidate_row_index >= machines.length || caller_row_index >= machines.length
+            match boundary_row_index >= boundary_declarations.length || candidate_row_index >= machines.length || caller_row_index >= machines.length
                     || operation_record.terminal_matches_count != 1 {
                 true -> VALIDATION_ERR_CALL_MISMATCH,
                 false -> {
-                    let boundary_decl: CsrBoundaryDecl = boundary_decls[boundary_row_index];
+                    let boundary_declaration: CsrBoundaryDecl = boundary_declarations[boundary_row_index];
                     let candidate: CsrTerminalMachine = machines[candidate_row_index];
                     let result_matches: bool8 = csr_exact_boundary_result(
                         @operation_record.abs_result,
                         @operation_record.terminal_result,
                         projection_qualifier_pool
-                    ) && suspends_execution == term_susp && boundary_decl.identity == provider_binding.requirement_identity && csr_matches_provider_result(
+                    ) && suspends_execution == term_susp && boundary_declaration.identity == provider_binding.requirement_identity && csr_matches_provider_result(
                         @operation_record.terminal_result,
-                        @boundary_decl,
+                        @boundary_declaration,
                         @candidate.abs_result,
                         @candidate.result,
                         projection_qualifier_pool
-                    ) && operation_record.structural_arg_count == provider_binding.sig_param_count && boundary_decl.structural_param_count == operation_record.structural_arg_count
+                    ) && operation_record.structural_arg_count == provider_binding.sig_param_count && boundary_declaration.structural_param_count == operation_record.structural_arg_count
                         && candidate.structural_param_count == operation_record.structural_arg_count && (operation_record.terminal_result.kind != RES_STRUCTURAL
                         || candidate.return_claim_paths_ok != 0) && fields_equal;
                     match !result_matches {
@@ -1809,9 +1810,9 @@ machine csr_validate_boundary_call(
                             let claims_status: u64 = csr_validate_boundary_claims(
                                 operation_record,
                                 stamp,
-                                @boundary_decl,
+                                @boundary_declaration,
                                 candidate,
-                                param_quals,
+                                parameter_quals,
                                 entry_claims,
                                 content_claims,
                                 content_projections,
@@ -1825,10 +1826,10 @@ machine csr_validate_boundary_call(
                             );
                             match {
                                 claims_status != VALIDATION_OK -> claims_status,
-                                $emitted_calls >= out_calls.length -> VALIDATION_ERR_CALL_MISMATCH,
+                                $emitted_calls >= output_calls.length -> VALIDATION_ERR_CALL_MISMATCH,
                                 _ -> {
                                     let emit_index: u64 = $emitted_calls;
-                                    out_calls[emit_index] = ValidatedCall {
+                                    output_calls[emit_index] = ValidatedCall {
                                         caller_machine: operation_record.caller_machine,
                                         site_id: operation_record.site_id,
                                         boundary_id: operation_record.boundary_id,
@@ -1856,10 +1857,10 @@ machine csr_validate_operations_loop(
     installations_direct: bool8,
     installation_indices: @[KeyIndexEntry],
     installation_index_count: u64,
-    boundary_decls: @[CsrBoundaryDecl],
-    boundary_decls_direct: bool8,
-    boundary_decl_indices: @[KeyIndexEntry],
-    boundary_decl_index_count: u64,
+    boundary_declarations: @[CsrBoundaryDecl],
+    boundary_declarations_direct: bool8,
+    boundary_declaration_indices: @[KeyIndexEntry],
+    boundary_declaration_index_count: u64,
     machines: @[CsrTerminalMachine],
     machines_direct: bool8,
     machine_indices: @[KeyIndexEntry],
@@ -1869,20 +1870,20 @@ machine csr_validate_operations_loop(
     domain_indices: @[KeyIndexEntry],
     domain_index_count: u64,
     projection_qualifier_pool: @[u64],
-    param_quals: @[CsrParamQual],
+    parameter_quals: @[CsrParamQual],
     entry_claims: @[EntryClaimRow],
     content_claims: @[CsrContentEntryClaim],
     content_projections: @[ContentProjection],
     receipts: @[CompletionReceipt],
     projection_scratch: @mutable [ContentProjection],
     claim_stamps: @mutable [u64],
-    out_calls: @mutable [ValidatedCall],
+    output_calls: @mutable [ValidatedCall],
     emitted_calls: @mutable u64
 ) -> u64
     requires item_index <= operation_count
         && operation_count <= operations.length
         && installation_index_count <= installation_indices.length
-        && boundary_decl_index_count <= boundary_decl_indices.length
+        && boundary_declaration_index_count <= boundary_declaration_indices.length
         && machine_index_count <= machine_indices.length
         && domain_index_count <= domain_indices.length
     terminates by operation_count - item_index
@@ -1903,15 +1904,15 @@ machine csr_validate_operations_loop(
                         installations_direct,
                         installation_indices,
                         installation_index_count,
-                        boundary_decls,
-                        boundary_decls_direct,
-                        boundary_decl_indices,
-                        boundary_decl_index_count,
+                        boundary_declarations,
+                        boundary_declarations_direct,
+                        boundary_declaration_indices,
+                        boundary_declaration_index_count,
                         machines,
                         machines_direct,
                         machine_indices,
                         machine_index_count,
-                        out_calls,
+                        output_calls,
                         emitted_calls
                     ),
                 operation_record.op_kind == OP_BOUNDARY_CALL ->
@@ -1925,10 +1926,10 @@ machine csr_validate_operations_loop(
                         installations_direct,
                         installation_indices,
                         installation_index_count,
-                        boundary_decls,
-                        boundary_decls_direct,
-                        boundary_decl_indices,
-                        boundary_decl_index_count,
+                        boundary_declarations,
+                        boundary_declarations_direct,
+                        boundary_declaration_indices,
+                        boundary_declaration_index_count,
                         machines,
                         machines_direct,
                         machine_indices,
@@ -1938,14 +1939,14 @@ machine csr_validate_operations_loop(
                         domain_indices,
                         domain_index_count,
                         projection_qualifier_pool,
-                        param_quals,
+                        parameter_quals,
                         entry_claims,
                         content_claims,
                         content_projections,
                         receipts,
                         projection_scratch,
                         claim_stamps,
-                        out_calls,
+                        output_calls,
                         emitted_calls
                     ),
                 operation_record.op_kind == OP_OTHER -> VALIDATION_OK,
@@ -1962,10 +1963,10 @@ machine csr_validate_operations_loop(
                         installations_direct,
                         installation_indices,
                         installation_index_count,
-                        boundary_decls,
-                        boundary_decls_direct,
-                        boundary_decl_indices,
-                        boundary_decl_index_count,
+                        boundary_declarations,
+                        boundary_declarations_direct,
+                        boundary_declaration_indices,
+                        boundary_declaration_index_count,
                         machines,
                         machines_direct,
                         machine_indices,
@@ -1975,14 +1976,14 @@ machine csr_validate_operations_loop(
                         domain_indices,
                         domain_index_count,
                         projection_qualifier_pool,
-                        param_quals,
+                        parameter_quals,
                         entry_claims,
                         content_claims,
                         content_projections,
                         receipts,
                         projection_scratch,
                         claim_stamps,
-                        out_calls,
+                        output_calls,
                         emitted_calls
                     )
             }
@@ -2019,14 +2020,18 @@ public machine validate_installed_provider_calls_csr(
                 flags: CSR_FLAG_EMPTY_FAST_PATH
             },
         false -> {
-            let raw_boundary_decl_count: u64 = boundary_decls.length;
+            let raw_boundary_declaration_count: u64 = boundary_decls.length;
             let raw_machine_count: u64 = machines.length;
             let domains_raw: u64 = domains.length;
             let installations_direct: bool8 = raw_installation_count <= 1 || installations_strictly_sorted(installations, 1, raw_installation_count);
-            let boundary_decls_direct: bool8 = raw_boundary_decl_count <= 1 || csr_boundary_decls_strictly_sorted(boundary_decls, 1, raw_boundary_decl_count);
+            let boundary_declarations_direct: bool8 = raw_boundary_declaration_count <= 1 || csr_boundary_decls_strictly_sorted(
+                boundary_decls,
+                1,
+                raw_boundary_declaration_count
+            );
             let machines_direct: bool8 = raw_machine_count <= 1 || csr_machines_strictly_sorted(machines, 1, raw_machine_count);
             let domains_direct: bool8 = domains_raw <= 1 || domains_strictly_sorted(domains, 1, domains_raw);
-            match (!installations_direct && installation_index_scratch.length < raw_installation_count) || (!boundary_decls_direct && boundary_decl_index_scratch.length < raw_boundary_decl_count)
+            match (!installations_direct && installation_index_scratch.length < raw_installation_count) || (!boundary_declarations_direct && boundary_decl_index_scratch.length < raw_boundary_declaration_count)
                     || (!machines_direct && machine_index_scratch.length < raw_machine_count) || (!domains_direct && domain_index_scratch.length < domains_raw) {
                 true -> CsrCallValidationSummary {
                         status: VALIDATION_ERR_CALL_MISMATCH,
@@ -2034,47 +2039,47 @@ public machine validate_installed_provider_calls_csr(
                         flags: 0
                     },
                 false -> {
-                    mutable inst_idx_n: u64 = 0;
+                    mutable instruction_index_n: u64 = 0;
                     match !installations_direct && raw_installation_count <= installation_index_scratch.length {
                         true -> {
                             fill_installation_index_loop(installations, installation_index_scratch, 0, raw_installation_count);
                             heapsort_key_index(installation_index_scratch, raw_installation_count);
-                            inst_idx_n = deduplicate_key_index_loop(installation_index_scratch, 0, 0, raw_installation_count);
+                            instruction_index_n = deduplicate_key_index_loop(installation_index_scratch, 0, 0, raw_installation_count);
                         },
                         false -> {}
                     };
-                    mutable bdecl_idx_n: u64 = 0;
-                    match !boundary_decls_direct && raw_boundary_decl_count <= boundary_decl_index_scratch.length {
+                    mutable bdecl_index_n: u64 = 0;
+                    match !boundary_declarations_direct && raw_boundary_declaration_count <= boundary_decl_index_scratch.length {
                         true -> {
-                            fill_csr_boundary_decl_index_loop(boundary_decls, boundary_decl_index_scratch, 0, raw_boundary_decl_count);
-                            heapsort_key_index(boundary_decl_index_scratch, raw_boundary_decl_count);
-                            bdecl_idx_n = deduplicate_key_index_loop(boundary_decl_index_scratch, 0, 0, raw_boundary_decl_count);
+                            fill_csr_boundary_decl_index_loop(boundary_decls, boundary_decl_index_scratch, 0, raw_boundary_declaration_count);
+                            heapsort_key_index(boundary_decl_index_scratch, raw_boundary_declaration_count);
+                            bdecl_index_n = deduplicate_key_index_loop(boundary_decl_index_scratch, 0, 0, raw_boundary_declaration_count);
                         },
                         false -> {}
                     };
-                    mutable mach_idx_n: u64 = 0;
+                    mutable mach_index_n: u64 = 0;
                     match !machines_direct && raw_machine_count <= machine_index_scratch.length {
                         true -> {
                             fill_csr_machine_index_loop(machines, machine_index_scratch, 0, raw_machine_count);
                             heapsort_key_index(machine_index_scratch, raw_machine_count);
-                            mach_idx_n = deduplicate_key_index_loop(machine_index_scratch, 0, 0, raw_machine_count);
+                            mach_index_n = deduplicate_key_index_loop(machine_index_scratch, 0, 0, raw_machine_count);
                         },
                         false -> {}
                     };
-                    mutable domains_idx_n: u64 = 0;
+                    mutable domains_index_n: u64 = 0;
                     match !domains_direct && domains_raw <= domain_index_scratch.length {
                         true -> {
                             fill_domains_index_loop(domains, domain_index_scratch, 0, domains_raw);
                             heapsort_key_index(domain_index_scratch, domains_raw);
-                            domains_idx_n = deduplicate_key_index_loop(domain_index_scratch, 0, 0, domains_raw);
+                            domains_index_n = deduplicate_key_index_loop(domain_index_scratch, 0, 0, domains_raw);
                         },
                         false -> {}
                     };
-                    let stamps_len: u64 = claim_stamps.length;
-                    csr_zero_stamps_loop(claim_stamps, 0, stamps_len);
+                    let stamps_length: u64 = claim_stamps.length;
+                    csr_zero_stamps_loop(claim_stamps, 0, stamps_length);
                     mutable emitted_calls: u64 = 0;
-                    let status_code: u64 = match inst_idx_n <= installation_index_scratch.length && bdecl_idx_n <= boundary_decl_index_scratch.length
-                            && mach_idx_n <= machine_index_scratch.length && domains_idx_n <= domain_index_scratch.length {
+                    let status_code: u64 = match instruction_index_n <= installation_index_scratch.length && bdecl_index_n <= boundary_decl_index_scratch.length
+                            && mach_index_n <= machine_index_scratch.length && domains_index_n <= domain_index_scratch.length {
                         true ->
                             csr_validate_operations_loop(
                                 operations,
@@ -2083,19 +2088,19 @@ public machine validate_installed_provider_calls_csr(
                                 installations,
                                 installations_direct,
                                 @installation_index_scratch[..],
-                                inst_idx_n,
+                                instruction_index_n,
                                 boundary_decls,
-                                boundary_decls_direct,
+                                boundary_declarations_direct,
                                 @boundary_decl_index_scratch[..],
-                                bdecl_idx_n,
+                                bdecl_index_n,
                                 machines,
                                 machines_direct,
                                 @machine_index_scratch[..],
-                                mach_idx_n,
+                                mach_index_n,
                                 domains,
                                 domains_direct,
                                 @domain_index_scratch[..],
-                                domains_idx_n,
+                                domains_index_n,
                                 projection_qualifier_pool,
                                 param_quals,
                                 entry_claims,
@@ -2113,7 +2118,7 @@ public machine validate_installed_provider_calls_csr(
                         true -> CSR_FLAG_INST_DIRECT,
                         false -> 0
                     };
-                    let boundary_status: u64 = match boundary_decls_direct {
+                    let boundary_status: u64 = match boundary_declarations_direct {
                         true -> CSR_FLAG_BDECL_DIRECT,
                         false -> 0
                     };

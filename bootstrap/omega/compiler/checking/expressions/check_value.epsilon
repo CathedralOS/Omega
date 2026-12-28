@@ -984,8 +984,8 @@ machine OmegaScalarCompiler::check_value(
         self.wide_literal_highs[expression] = self.literal_high;
         transition true { true -> retain(OmegaCheckedValueKind::WideLiteral, self.literal_value) }
     }
-    machine wide128_literal(w0: i32, w1: i32, w2: i32, w3: i32) {
-        let slot: i32 = self.intern_wide128(w0, w1, w2, w3);
+    machine wide128_literal(least_significant_word: i32, lower_middle_word: i32, upper_middle_word: i32, most_significant_word: i32) {
+        let slot: i32 = self.intern_wide128(least_significant_word, lower_middle_word, upper_middle_word, most_significant_word);
         transition slot >= 0 {
             true -> retain(OmegaCheckedValueKind::Wide128Literal, slot)
             _ -> unsupported(self.diagnostic_offset)
@@ -1981,13 +1981,13 @@ machine OmegaScalarCompiler::check_value(
         }
     }
     machine negate_i128_slot(row: OmegaUnaryExpressionSyntax, slot: i32) {
-        let w0: i32 = self.wide128_w0[slot];
-        let w1: i32 = self.wide128_w1[slot];
-        let w2: i32 = self.wide128_w2[slot];
-        let w3: i32 = self.wide128_w3[slot];
-        transition omega_i128_can_negate(w0, w1, w2, w3) {
-            1 -> wide128_literal(omega_128_neg_w0(w0), omega_128_neg_w1(w0, w1),
-                omega_128_neg_w2(w0, w1, w2), omega_128_neg_w3(w0, w1, w2, w3))
+        let least_significant_word: i32 = self.wide128_w0[slot];
+        let lower_middle_word: i32 = self.wide128_w1[slot];
+        let upper_middle_word: i32 = self.wide128_w2[slot];
+        let most_significant_word: i32 = self.wide128_w3[slot];
+        transition omega_i128_can_negate(least_significant_word, lower_middle_word, upper_middle_word, most_significant_word) {
+            1 -> wide128_literal(omega_128_neg_w0(least_significant_word), omega_128_neg_w1(least_significant_word, lower_middle_word),
+                omega_128_neg_w2(least_significant_word, lower_middle_word, upper_middle_word), omega_128_neg_w3(least_significant_word, lower_middle_word, upper_middle_word, most_significant_word))
             _ -> unsupported(row.operator_start)
         }
     }

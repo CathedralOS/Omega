@@ -1,8 +1,8 @@
-use abstract_inlining/abstract_inlining.omg as ai;
+use abstract_inlining/abstract_inlining.omg;
 use abstract_inlining/compatibility.omg as compat;
 use abstract_inlining/provenance_and_inline_site.omg as prov;
-use {target_lowering_observations_and_references}/lowering/reference_establishment_and_transfers.omg as ret;
-use {target_lowering_observations_and_references}/model/observations_model.omg as oar;
+use {target_lowering_observations_and_references}/lowering/reference_establishment_and_transfers.omg;
+use {target_lowering_observations_and_references}/model/observations_model.omg;
 
 public trait AbstractInliningTests {
     machine run()
@@ -18,11 +18,11 @@ public machine run_abstract_inlining_test<const Test: AbstractInliningTestFn>()
 }
 
 machine require_true(
-    cond: bool8
+    condition: bool8
 )
     crashes? Trap
 {
-    transition cond {
+    transition condition {
         true -> {},
         false -> {
             crash Trap;
@@ -34,11 +34,11 @@ public machine test_inline_modes_and_budgets()
     satisfies AbstractInliningTests::run
     crashes? Trap
 {
-    require_true(|ai|::select_inline_mode(true, true) == |ai|::INLINE_MODE_FULL_ACYCLIC);
-    require_true(|ai|::select_inline_mode(false, true) == |ai|::INLINE_MODE_SIMD_LEAVES_ONLY);
-    require_true(|ai|::select_inline_mode(false, false) == |ai|::INLINE_MODE_OFF);
+    require_true(|abstract_inlining|::select_inline_mode(true, true) == |abstract_inlining|::INLINE_MODE_FULL_ACYCLIC);
+    require_true(|abstract_inlining|::select_inline_mode(false, true) == |abstract_inlining|::INLINE_MODE_SIMD_LEAVES_ONLY);
+    require_true(|abstract_inlining|::select_inline_mode(false, false) == |abstract_inlining|::INLINE_MODE_OFF);
 
-    let simd_leaf: |ai|::CalleeInlineFacts = |ai|::CalleeInlineFacts {
+    let simd_leaf: |abstract_inlining|::CalleeInlineFacts = |abstract_inlining|::CalleeInlineFacts {
         op_count: 120u64,
         block_count: 4u64,
         local_frame_bytes: 256u64,
@@ -47,10 +47,10 @@ public machine test_inline_modes_and_budgets()
         has_cfg_loop: false,
         sound: true
     };
-    require_true(|ai|::callee_within_budget(simd_leaf, 4u64, |ai|::INLINE_MODE_SIMD_LEAVES_ONLY, 10000u64, 0u64));
-    require_true(!|ai|::callee_within_budget(simd_leaf, 4u64, |ai|::INLINE_MODE_OFF, 0u64, 0u64));
+    require_true(|abstract_inlining|::callee_within_budget(simd_leaf, 4u64, |abstract_inlining|::INLINE_MODE_SIMD_LEAVES_ONLY, 10000u64, 0u64));
+    require_true(!|abstract_inlining|::callee_within_budget(simd_leaf, 4u64, |abstract_inlining|::INLINE_MODE_OFF, 0u64, 0u64));
 
-    let giant_frame: |ai|::CalleeInlineFacts = |ai|::CalleeInlineFacts {
+    let giant_frame: |abstract_inlining|::CalleeInlineFacts = |abstract_inlining|::CalleeInlineFacts {
         op_count: 10u64,
         block_count: 1u64,
         local_frame_bytes: 4097u64,
@@ -59,9 +59,9 @@ public machine test_inline_modes_and_budgets()
         has_cfg_loop: false,
         sound: true
     };
-    require_true(!|ai|::callee_within_budget(giant_frame, 1u64, |ai|::INLINE_MODE_FULL_ACYCLIC, 0u64, 0u64));
+    require_true(!|abstract_inlining|::callee_within_budget(giant_frame, 1u64, |abstract_inlining|::INLINE_MODE_FULL_ACYCLIC, 0u64, 0u64));
 
-    let repeated_local: |ai|::CalleeInlineFacts = |ai|::CalleeInlineFacts {
+    let repeated_local: |abstract_inlining|::CalleeInlineFacts = |abstract_inlining|::CalleeInlineFacts {
         op_count: 32u64,
         block_count: 2u64,
         local_frame_bytes: 600u64,
@@ -70,11 +70,11 @@ public machine test_inline_modes_and_budgets()
         has_cfg_loop: false,
         sound: true
     };
-    require_true(|ai|::callee_within_budget(repeated_local, 1u64, |ai|::INLINE_MODE_FULL_ACYCLIC, 0u64, 0u64));
-    require_true(!|ai|::callee_within_budget(repeated_local, 2u64, |ai|::INLINE_MODE_FULL_ACYCLIC, 0u64, 0u64));
-    require_true(!|ai|::callee_within_budget(repeated_local, 1u64, |ai|::INLINE_MODE_FULL_ACYCLIC, 0u64, 7800u64));
+    require_true(|abstract_inlining|::callee_within_budget(repeated_local, 1u64, |abstract_inlining|::INLINE_MODE_FULL_ACYCLIC, 0u64, 0u64));
+    require_true(!|abstract_inlining|::callee_within_budget(repeated_local, 2u64, |abstract_inlining|::INLINE_MODE_FULL_ACYCLIC, 0u64, 0u64));
+    require_true(!|abstract_inlining|::callee_within_budget(repeated_local, 1u64, |abstract_inlining|::INLINE_MODE_FULL_ACYCLIC, 0u64, 7800u64));
 
-    let loop_callee: |ai|::CalleeInlineFacts = |ai|::CalleeInlineFacts {
+    let loop_callee: |abstract_inlining|::CalleeInlineFacts = |abstract_inlining|::CalleeInlineFacts {
         op_count: 160u64,
         block_count: 24u64,
         local_frame_bytes: 256u64,
@@ -83,8 +83,8 @@ public machine test_inline_modes_and_budgets()
         has_cfg_loop: true,
         sound: true
     };
-    require_true(|ai|::callee_within_budget(loop_callee, 2u64, |ai|::INLINE_MODE_FULL_ACYCLIC, 100u64, 0u64));
-    require_true(!|ai|::callee_within_budget(loop_callee, 2u64, |ai|::INLINE_MODE_SIMD_LEAVES_ONLY, 100u64, 0u64));
+    require_true(|abstract_inlining|::callee_within_budget(loop_callee, 2u64, |abstract_inlining|::INLINE_MODE_FULL_ACYCLIC, 100u64, 0u64));
+    require_true(!|abstract_inlining|::callee_within_budget(loop_callee, 2u64, |abstract_inlining|::INLINE_MODE_SIMD_LEAVES_ONLY, 100u64, 0u64));
 }
 
 public machine test_cfg_loop_and_bottom_up_tarjan_waves()
@@ -95,13 +95,13 @@ public machine test_cfg_loop_and_bottom_up_tarjan_waves()
     let dag_offsets: [u64; 5] = [0u64, 2u64, 3u64, 4u64, 4u64];
     let dag_targets: [u64; 4] = [1u64, 2u64, 3u64, 3u64];
     mutable visit: [u8; 4];
-    mutable cfg_stack: [|ai|::CfgDfsFrame; 4];
-    require_true(!|ai|::function_has_cfg_loop(4u64, @dag_offsets[..], @dag_targets[..], @mutable visit[..], @mutable cfg_stack[..]));
+    mutable cfg_stack: [|abstract_inlining|::CfgDfsFrame; 4];
+    require_true(!|abstract_inlining|::function_has_cfg_loop(4u64, @dag_offsets[..], @dag_targets[..], @mutable visit[..], @mutable cfg_stack[..]));
 
     // Back-edge loop: 0 -> 1, 1 -> 2, 2 -> 1
     let loop_offsets: [u64; 4] = [0u64, 1u64, 2u64, 3u64];
     let loop_targets: [u64; 3] = [1u64, 2u64, 1u64];
-    require_true(|ai|::function_has_cfg_loop(3u64, @loop_offsets[..], @loop_targets[..], @mutable visit[..], @mutable cfg_stack[..]));
+    require_true(|abstract_inlining|::function_has_cfg_loop(3u64, @loop_offsets[..], @loop_targets[..], @mutable visit[..], @mutable cfg_stack[..]));
 
     // Tarjan SCC waves over diamond + mutual cycle (4 <-> 5) + self-loop (6 -> 6):
     // 0 -> 1, 0 -> 2, 1 -> 3, 2 -> 3, 4 -> 5, 5 -> 4, 6 -> 6
@@ -111,12 +111,12 @@ public machine test_cfg_loop_and_bottom_up_tarjan_waves()
     mutable lowlink: [u64; 7];
     mutable on_stack: [bool8; 7];
     mutable tarjan_stack: [u64; 7];
-    mutable dfs_stack: [|ai|::TarjanFrame; 7];
+    mutable dfs_stack: [|abstract_inlining|::TarjanFrame; 7];
     mutable scc_of: [u64; 7];
     mutable scc_size: [u64; 7];
     mutable scc_height: [u64; 7];
     mutable is_cyclic: [bool8; 7];
-    let wave_res: |ai|::WaveOrderResult = |ai|::compute_bottom_up_inline_waves(
+    let wave_result: |abstract_inlining|::WaveOrderResult = |abstract_inlining|::compute_bottom_up_inline_waves(
         7u64,
         @cg_offsets[..],
         @cg_targets[..],
@@ -130,7 +130,7 @@ public machine test_cfg_loop_and_bottom_up_tarjan_waves()
         @mutable scc_height[..],
         @mutable is_cyclic[..]
     );
-    require_true(wave_res.ok && wave_res.scc_count == 6u64 && wave_res.max_height == 2u64);
+    require_true(wave_result.ok && wave_result.scc_count == 6u64 && wave_result.max_height == 2u64);
     require_true(!is_cyclic[0u64] && !is_cyclic[1u64] && !is_cyclic[2u64] && !is_cyclic[3u64]);
     require_true(is_cyclic[4u64] && is_cyclic[5u64] && is_cyclic[6u64]);
     let scc0: u64 = scc_of[0u64];
@@ -164,8 +164,8 @@ public machine test_borrow_at_and_soundness_refusals()
     let empty_types: [|compat|::StructuralTypeDesc; 0] = [];
     let empty_fields: [|compat|::StructuralFieldDesc; 0] = [];
 
-    let plain_ops: [|compat|::AbstractOpDesc; 1] = [|compat|::AbstractOpDesc { kind: |compat|::OP_RETURN_NORMAL,.. }];
-    require_true(|compat|::callee_is_sound_to_inline(@header, @plain_ops[..], @empty_types[..], @empty_fields[..]));
+    let plain_operations: [|compat|::AbstractOpDesc; 1] = [|compat|::AbstractOpDesc { kind: |compat|::OP_RETURN_NORMAL,.. }];
+    require_true(|compat|::callee_is_sound_to_inline(@header, @plain_operations[..], @empty_types[..], @empty_fields[..]));
 
     // BorrowAt soundness twins: resolved non-escaping BorrowAt is sound to inline;
     // default/unresolved, escaping, or claim-transferring BorrowAt must fail closed.
@@ -296,47 +296,47 @@ public machine test_borrow_at_and_soundness_refusals()
     require_true(!|compat|::callee_is_sound_to_inline(@header, @view_call_unknown_type[..], @view_types[..], @empty_fields[..]));
 
     // Origin-aware TRUSTED_BORROW_AT_REF native_roots resolution twins.
-    let origins: [|ret|::OperationOriginEntry; 3] = [
-        |ret|::OperationOriginEntry {
+    let origins: [|reference_establishment_and_transfers|::OperationOriginEntry; 3] = [
+        |reference_establishment_and_transfers|::OperationOriginEntry {
             operation_id: 50u64,
             origin_machine_id: 7u64,
             origin_operation_id: 12u64
         },
-        |ret|::OperationOriginEntry {
+        |reference_establishment_and_transfers|::OperationOriginEntry {
             operation_id: 52u64,
             origin_machine_id: 7u64,
             origin_operation_id: 12u64
         },
-        |ret|::OperationOriginEntry {
+        |reference_establishment_and_transfers|::OperationOriginEntry {
             operation_id: 52u64,
             origin_machine_id: 8u64,
             origin_operation_id: 99u64
         }
     ];
-    let native_roots: [|ret|::NativeRootEntry; 1] = [|ret|::NativeRootEntry { machine_id: 7u64, operation_id: 12u64 }];
-    require_true(|ret|::resolve_native_roots_for_op(99u64, 50u64, @origins[..], @native_roots[..]));
-    require_true(!|ret|::resolve_native_roots_for_op(99u64, 51u64, @origins[..], @native_roots[..]));
-    require_true(!|ret|::resolve_native_roots_for_op(99u64, 52u64, @origins[..], @native_roots[..]));
+    let native_roots: [|reference_establishment_and_transfers|::NativeRootEntry; 1] = [|reference_establishment_and_transfers|::NativeRootEntry { machine_id: 7u64, operation_id: 12u64 }];
+    require_true(|reference_establishment_and_transfers|::resolve_native_roots_for_op(99u64, 50u64, @origins[..], @native_roots[..]));
+    require_true(!|reference_establishment_and_transfers|::resolve_native_roots_for_op(99u64, 51u64, @origins[..], @native_roots[..]));
+    require_true(!|reference_establishment_and_transfers|::resolve_native_roots_for_op(99u64, 52u64, @origins[..], @native_roots[..]));
 
-    mutable counts: |ret|::RefTransferCounts;
-    mutable homes: [|ret|::LiveHomeSlot; 4];
-    mutable views: [|ret|::LiveViewSlot; 1];
-    mutable refs: [|ret|::LiveRefSlot; 4];
-    mutable spec: |ret|::EstablishTrustedSpec;
-    spec.kind = |ret|::TRUSTED_BORROW_AT_REF;
+    mutable counts: |reference_establishment_and_transfers|::RefTransferCounts;
+    mutable homes: [|reference_establishment_and_transfers|::LiveHomeSlot; 4];
+    mutable views: [|reference_establishment_and_transfers|::LiveViewSlot; 1];
+    mutable refs: [|reference_establishment_and_transfers|::LiveRefSlot; 4];
+    mutable spec: |reference_establishment_and_transfers|::EstablishTrustedSpec;
+    spec.kind = |reference_establishment_and_transfers|::TRUSTED_BORROW_AT_REF;
     spec.op_id = 50u64;
     spec.result_place = 20u64;
     spec.result_type = 200u64;
-    spec.result_multiplicity = |oar|::MULTIPLICITY_AFFINE;
+    spec.result_multiplicity = |observations_model|::MULTIPLICITY_AFFINE;
     spec.result_claims_empty = true;
     spec.result_qual_estabs_empty = true;
     spec.result_home_ok = true;
     spec.result_is_reference = true;
-    spec.result_ref_access = |oar|::ACCESS_MUTABLE_BORROW;
+    spec.result_ref_access = |observations_model|::ACCESS_MUTABLE_BORROW;
     spec.result_ref_referent = 300u64;
     spec.address_scalar_admitted = true;
     spec.has_native_roots = false;
-    let ok_inlined: |ret|::RefLoweringOut = |ret|::lower_establish_trusted_with_origins(
+    let ok_inlined: |reference_establishment_and_transfers|::RefLoweringOut = |reference_establishment_and_transfers|::lower_establish_trusted_with_origins(
         @mutable counts,
         @mutable homes[..],
         @mutable views[..],
@@ -346,11 +346,11 @@ public machine test_borrow_at_and_soundness_refusals()
         @origins[..],
         @native_roots[..]
     );
-    require_true(ok_inlined.err == |ret|::RET_OK && ok_inlined.inserted_ref);
+    require_true(ok_inlined.err == |reference_establishment_and_transfers|::RET_OK && ok_inlined.inserted_ref);
 
     spec.op_id = 51u64;
     spec.result_place = 21u64;
-    require_true(|ret|::lower_establish_trusted_with_origins(
+    require_true(|reference_establishment_and_transfers|::lower_establish_trusted_with_origins(
         @mutable counts,
         @mutable homes[..],
         @mutable views[..],
@@ -359,11 +359,11 @@ public machine test_borrow_at_and_soundness_refusals()
         99u64,
         @origins[..],
         @native_roots[..]
-    ).err == |ret|::RET_ERR_UNSUPPORTED_CONTROL_FLOW);
+    ).err == |reference_establishment_and_transfers|::RET_ERR_UNSUPPORTED_CONTROL_FLOW);
 
     spec.op_id = 52u64;
     spec.result_place = 22u64;
-    require_true(|ret|::lower_establish_trusted_with_origins(
+    require_true(|reference_establishment_and_transfers|::lower_establish_trusted_with_origins(
         @mutable counts,
         @mutable homes[..],
         @mutable views[..],
@@ -372,10 +372,10 @@ public machine test_borrow_at_and_soundness_refusals()
         99u64,
         @origins[..],
         @native_roots[..]
-    ).err == |ret|::RET_ERR_UNSUPPORTED_CONTROL_FLOW);
+    ).err == |reference_establishment_and_transfers|::RET_ERR_UNSUPPORTED_CONTROL_FLOW);
 
     // Allowed register access event vs privileged IO vs unknown op tag (fail closed).
-    let fence_ops: [|compat|::AbstractOpDesc; 2] = [
+    let fence_operations: [|compat|::AbstractOpDesc; 2] = [
         |compat|::AbstractOpDesc {
             kind: |compat|::OP_REGISTER_ACCESS,
             reg_access_event: |compat|::REG_EVENT_MEMORY_FENCE,
@@ -383,9 +383,9 @@ public machine test_borrow_at_and_soundness_refusals()
         },
         |compat|::AbstractOpDesc { kind: |compat|::OP_RETURN_NORMAL, .. }
     ];
-    require_true(|compat|::callee_is_sound_to_inline(@header, @fence_ops[..], @empty_types[..], @empty_fields[..]));
+    require_true(|compat|::callee_is_sound_to_inline(@header, @fence_operations[..], @empty_types[..], @empty_fields[..]));
 
-    let io_ops: [|compat|::AbstractOpDesc; 2] = [
+    let io_operations: [|compat|::AbstractOpDesc; 2] = [
         |compat|::AbstractOpDesc {
             kind: |compat|::OP_REGISTER_ACCESS,
             reg_access_event: |compat|::REG_EVENT_PRIVILEGED_IO,
@@ -393,39 +393,39 @@ public machine test_borrow_at_and_soundness_refusals()
         },
         |compat|::AbstractOpDesc { kind: |compat|::OP_RETURN_NORMAL, .. }
     ];
-    require_true(!|compat|::callee_is_sound_to_inline(@header, @io_ops[..], @empty_types[..], @empty_fields[..]));
+    require_true(!|compat|::callee_is_sound_to_inline(@header, @io_operations[..], @empty_types[..], @empty_fields[..]));
 
-    let unknown_ops: [|compat|::AbstractOpDesc; 1] = [|compat|::AbstractOpDesc { kind: 250u8,.. }];
-    require_true(!|compat|::callee_is_sound_to_inline(@header, @unknown_ops[..], @empty_types[..], @empty_fields[..]));
+    let unknown_operations: [|compat|::AbstractOpDesc; 1] = [|compat|::AbstractOpDesc { kind: 250u8,.. }];
+    require_true(!|compat|::callee_is_sound_to_inline(@header, @unknown_operations[..], @empty_types[..], @empty_fields[..]));
 
     // Whole-place OP_RELEASE_REFERENCE stays eligible for inlining; case-qualified
     // release paths fail closed because entry seeds all payloads while a spliced
     // constructor supplies only the active case across retained edges (#29071).
-    let whole_release_op: |compat|::AbstractOpDesc = |compat|::AbstractOpDesc {
+    let whole_release_operation: |compat|::AbstractOpDesc = |compat|::AbstractOpDesc {
         kind: |compat|::OP_RELEASE_REFERENCE,
         place_a: 2u64,
         path_is_case_copy: false,
         ..
     };
-    let whole_release_ops: [|compat|::AbstractOpDesc; 2] = [
-        whole_release_op,
+    let whole_release_operations: [|compat|::AbstractOpDesc; 2] = [
+        whole_release_operation,
         |compat|::AbstractOpDesc { kind: |compat|::OP_RETURN_NORMAL, .. }
     ];
-    require_true(|compat|::operation_is_sound_to_inline(whole_release_op, @empty_types[..], @empty_fields[..]));
-    require_true(|compat|::callee_is_sound_to_inline(@header, @whole_release_ops[..], @empty_types[..], @empty_fields[..]));
+    require_true(|compat|::operation_is_sound_to_inline(whole_release_operation, @empty_types[..], @empty_fields[..]));
+    require_true(|compat|::callee_is_sound_to_inline(@header, @whole_release_operations[..], @empty_types[..], @empty_fields[..]));
 
-    let case_release_op: |compat|::AbstractOpDesc = |compat|::AbstractOpDesc {
+    let case_release_operation: |compat|::AbstractOpDesc = |compat|::AbstractOpDesc {
         kind: |compat|::OP_RELEASE_REFERENCE,
         place_a: 2u64,
         path_is_case_copy: true,
         ..
     };
-    let case_release_ops: [|compat|::AbstractOpDesc; 2] = [
-        case_release_op,
+    let case_release_operations: [|compat|::AbstractOpDesc; 2] = [
+        case_release_operation,
         |compat|::AbstractOpDesc { kind: |compat|::OP_RETURN_NORMAL, .. }
     ];
-    require_true(!|compat|::operation_is_sound_to_inline(case_release_op, @empty_types[..], @empty_fields[..]));
-    require_true(!|compat|::callee_is_sound_to_inline(@header, @case_release_ops[..], @empty_types[..], @empty_fields[..]));
+    require_true(!|compat|::operation_is_sound_to_inline(case_release_operation, @empty_types[..], @empty_fields[..]));
+    require_true(!|compat|::callee_is_sound_to_inline(@header, @case_release_operations[..], @empty_types[..], @empty_fields[..]));
 }
 
 public machine test_shared_borrow_materialization_and_reference_establishment()
@@ -495,12 +495,12 @@ public machine test_shared_borrow_materialization_and_reference_establishment()
         |compat|::StructuralPathSegmentDesc { kind: |compat|::SEG_REFERENT, field_identity: 0u64 }
     ];
     let empty_facts: [|compat|::PlaceSizeFact; 0] = [];
-    let empty_refs: [|compat|::OpPlaceRef; 0] = [];
+    let empty_references: [|compat|::OpPlaceRef; 0] = [];
     mutable scratch: [u64; 4];
 
     // 7cef984b positive: <=64B Record leaf accessed via runtime index materializes cleanly.
-    let small_params: [|compat|::CalleeParamDesc; 1] = [|compat|::CalleeParamDesc { place_id: 1u64, structural_type_id: 2u64, access: |compat|::ACCESS_SHARED_BORROW, multiplicity: |compat|::MULT_UNRESTRICTED, has_qualifications: false }];
-    let small_args: [|compat|::CallSiteArgDesc; 1] = [|compat|::CallSiteArgDesc { param_place_id: 1u64, arg_place_id: 10u64, path_start: 0u64, path_len: 1u64, arg_access: |compat|::ACCESS_SHARED_BORROW }];
+    let small_parameters: [|compat|::CalleeParamDesc; 1] = [|compat|::CalleeParamDesc { place_id: 1u64, structural_type_id: 2u64, access: |compat|::ACCESS_SHARED_BORROW, multiplicity: |compat|::MULT_UNRESTRICTED, has_qualifications: false }];
+    let small_arguments: [|compat|::CallSiteArgDesc; 1] = [|compat|::CallSiteArgDesc { param_place_id: 1u64, arg_place_id: 10u64, path_start: 0u64, path_len: 1u64, arg_access: |compat|::ACCESS_SHARED_BORROW }];
     let caller_roots: [|compat|::StructuralWindowRootDesc; 3] = [
         |compat|::StructuralWindowRootDesc {
             place_id: 10u64,
@@ -524,61 +524,61 @@ public machine test_shared_borrow_materialization_and_reference_establishment()
             has_claims: false
         }
     ];
-    let packed_ops: [|compat|::AbstractOpDesc; 1] = [|compat|::AbstractOpDesc { kind: |compat|::OP_PACKED_UNARY, place_a: 1u64, place_b: |compat|::NO_PLACE, place_c: |compat|::NO_PLACE,.. }];
+    let packed_operations: [|compat|::AbstractOpDesc; 1] = [|compat|::AbstractOpDesc { kind: |compat|::OP_PACKED_UNARY, place_a: 1u64, place_b: |compat|::NO_PLACE, place_c: |compat|::NO_PLACE,.. }];
     let mat_ok: |compat|::MaterializeResult = |compat|::collect_materializable_shared_borrow_params(
-        @small_params[..],
-        @small_args[..],
+        @small_parameters[..],
+        @small_arguments[..],
         @caller_roots[..],
         @types[..],
         @fields[..],
         @segments[..],
         @empty_facts[..],
-        @packed_ops[..],
-        @empty_refs[..],
+        @packed_operations[..],
+        @empty_references[..],
         @mutable scratch[..]
     );
     require_true(mat_ok.ok && mat_ok.count == 1u64 && scratch[0u64] == 1u64);
     require_true(|compat|::call_site_arguments_compatible(
-        @small_params[..],
-        @small_args[..],
+        @small_parameters[..],
+        @small_arguments[..],
         @caller_roots[..],
         @types[..],
         @fields[..],
         @segments[..],
         @empty_facts[..],
-        @packed_ops[..],
-        @empty_refs[..],
+        @packed_operations[..],
+        @empty_references[..],
         @mutable scratch[..]
     ));
 
     // 7cef984b negative: 65B FixedArray leaf exceeds MAX_MATERIALIZED_SHARED_BORROW_BYTES -> refused.
-    let big_params: [|compat|::CalleeParamDesc; 1] = [|compat|::CalleeParamDesc { place_id: 1u64, structural_type_id: 4u64, access: |compat|::ACCESS_SHARED_BORROW, multiplicity: |compat|::MULT_UNRESTRICTED, has_qualifications: false }];
-    let big_args: [|compat|::CallSiteArgDesc; 1] = [|compat|::CallSiteArgDesc { param_place_id: 1u64, arg_place_id: 11u64, path_start: 0u64, path_len: 1u64, arg_access: |compat|::ACCESS_SHARED_BORROW }];
+    let big_parameters: [|compat|::CalleeParamDesc; 1] = [|compat|::CalleeParamDesc { place_id: 1u64, structural_type_id: 4u64, access: |compat|::ACCESS_SHARED_BORROW, multiplicity: |compat|::MULT_UNRESTRICTED, has_qualifications: false }];
+    let big_arguments: [|compat|::CallSiteArgDesc; 1] = [|compat|::CallSiteArgDesc { param_place_id: 1u64, arg_place_id: 11u64, path_start: 0u64, path_len: 1u64, arg_access: |compat|::ACCESS_SHARED_BORROW }];
     require_true(!|compat|::call_site_arguments_compatible(
-        @big_params[..],
-        @big_args[..],
+        @big_parameters[..],
+        @big_arguments[..],
         @caller_roots[..],
         @types[..],
         @fields[..],
         @segments[..],
         @empty_facts[..],
-        @packed_ops[..],
-        @empty_refs[..],
+        @packed_operations[..],
+        @empty_references[..],
         @mutable scratch[..]
     ));
 
     // 7cef984b negative: WriteOnlyBorrow caller root cannot be materialized.
     let write_only_root: [|compat|::StructuralWindowRootDesc; 1] = [|compat|::StructuralWindowRootDesc { place_id: 10u64, root_kind: |compat|::ROOT_PARAMETER, structural_type_id: 3u64, access: |compat|::ACCESS_WRITE_ONLY_BORROW, has_claims: false }];
     require_true(!|compat|::call_site_arguments_compatible(
-        @small_params[..],
-        @small_args[..],
+        @small_parameters[..],
+        @small_arguments[..],
         @write_only_root[..],
         @types[..],
         @fields[..],
         @segments[..],
         @empty_facts[..],
-        @packed_ops[..],
-        @empty_refs[..],
+        @packed_operations[..],
+        @empty_references[..],
         @mutable scratch[..]
     ));
 
@@ -600,71 +600,71 @@ public machine test_shared_borrow_materialization_and_reference_establishment()
             has_claims: false
         }
     ];
-    let direct_arg: [|compat|::CallSiteArgDesc; 1] = [|compat|::CallSiteArgDesc { param_place_id: 1u64, arg_place_id: 10u64, path_start: 0u64, path_len: 0u64, arg_access: |compat|::ACCESS_SHARED_BORROW }];
-    let projected_ref_arg: [|compat|::CallSiteArgDesc; 1] = [|compat|::CallSiteArgDesc { param_place_id: 1u64, arg_place_id: 12u64, path_start: 1u64, path_len: 1u64, arg_access: |compat|::ACCESS_SHARED_BORROW }];
-    let mismatched_root_arg: [|compat|::CallSiteArgDesc; 1] = [|compat|::CallSiteArgDesc { param_place_id: 1u64, arg_place_id: 12u64, path_start: 0u64, path_len: 0u64, arg_access: |compat|::ACCESS_SHARED_BORROW }];
-    let est_ref_ops: [|compat|::AbstractOpDesc; 1] = [|compat|::AbstractOpDesc { kind: |compat|::OP_ESTABLISH_REFERENCE, place_a: 1u64, place_b: |compat|::NO_PLACE, place_c: |compat|::NO_PLACE,.. }];
-    let est_access_ops: [|compat|::AbstractOpDesc; 1] = [|compat|::AbstractOpDesc { kind: |compat|::OP_ESTABLISH_ACCESS_REFERENCE, place_a: 1u64, place_b: |compat|::NO_PLACE, place_c: |compat|::NO_PLACE,.. }];
-    let upgrade_ops: [|compat|::AbstractOpDesc; 1] = [|compat|::AbstractOpDesc { kind: |compat|::OP_UPGRADE_MUTABILITY, place_a: 1u64, place_b: |compat|::NO_PLACE, place_c: |compat|::NO_PLACE,.. }];
+    let direct_argument: [|compat|::CallSiteArgDesc; 1] = [|compat|::CallSiteArgDesc { param_place_id: 1u64, arg_place_id: 10u64, path_start: 0u64, path_len: 0u64, arg_access: |compat|::ACCESS_SHARED_BORROW }];
+    let projected_reference_argument: [|compat|::CallSiteArgDesc; 1] = [|compat|::CallSiteArgDesc { param_place_id: 1u64, arg_place_id: 12u64, path_start: 1u64, path_len: 1u64, arg_access: |compat|::ACCESS_SHARED_BORROW }];
+    let mismatched_root_argument: [|compat|::CallSiteArgDesc; 1] = [|compat|::CallSiteArgDesc { param_place_id: 1u64, arg_place_id: 12u64, path_start: 0u64, path_len: 0u64, arg_access: |compat|::ACCESS_SHARED_BORROW }];
+    let est_reference_operations: [|compat|::AbstractOpDesc; 1] = [|compat|::AbstractOpDesc { kind: |compat|::OP_ESTABLISH_REFERENCE, place_a: 1u64, place_b: |compat|::NO_PLACE, place_c: |compat|::NO_PLACE,.. }];
+    let est_access_operations: [|compat|::AbstractOpDesc; 1] = [|compat|::AbstractOpDesc { kind: |compat|::OP_ESTABLISH_ACCESS_REFERENCE, place_a: 1u64, place_b: |compat|::NO_PLACE, place_c: |compat|::NO_PLACE,.. }];
+    let upgrade_operations: [|compat|::AbstractOpDesc; 1] = [|compat|::AbstractOpDesc { kind: |compat|::OP_UPGRADE_MUTABILITY, place_a: 1u64, place_b: |compat|::NO_PLACE, place_c: |compat|::NO_PLACE,.. }];
 
     require_true(|compat|::call_site_arguments_compatible(
-        @small_params[..],
-        @direct_arg[..],
+        @small_parameters[..],
+        @direct_argument[..],
         @direct_root[..],
         @types[..],
         @fields[..],
         @segments[..],
         @empty_facts[..],
-        @est_ref_ops[..],
-        @empty_refs[..],
+        @est_reference_operations[..],
+        @empty_references[..],
         @mutable scratch[..]
     ));
     require_true(!|compat|::call_site_arguments_compatible(
-        @small_params[..],
-        @projected_ref_arg[..],
+        @small_parameters[..],
+        @projected_reference_argument[..],
         @direct_root[..],
         @types[..],
         @fields[..],
         @segments[..],
         @empty_facts[..],
-        @est_ref_ops[..],
-        @empty_refs[..],
+        @est_reference_operations[..],
+        @empty_references[..],
         @mutable scratch[..]
     ));
     require_true(!|compat|::call_site_arguments_compatible(
-        @small_params[..],
-        @mismatched_root_arg[..],
+        @small_parameters[..],
+        @mismatched_root_argument[..],
         @direct_root[..],
         @types[..],
         @fields[..],
         @segments[..],
         @empty_facts[..],
-        @est_access_ops[..],
-        @empty_refs[..],
+        @est_access_operations[..],
+        @empty_references[..],
         @mutable scratch[..]
     ));
     require_true(|compat|::call_site_arguments_compatible(
-        @small_params[..],
-        @direct_arg[..],
+        @small_parameters[..],
+        @direct_argument[..],
         @direct_root[..],
         @types[..],
         @fields[..],
         @segments[..],
         @empty_facts[..],
-        @upgrade_ops[..],
-        @empty_refs[..],
+        @upgrade_operations[..],
+        @empty_references[..],
         @mutable scratch[..]
     ));
     require_true(!|compat|::call_site_arguments_compatible(
-        @small_params[..],
-        @projected_ref_arg[..],
+        @small_parameters[..],
+        @projected_reference_argument[..],
         @direct_root[..],
         @types[..],
         @fields[..],
         @segments[..],
         @empty_facts[..],
-        @upgrade_ops[..],
-        @empty_refs[..],
+        @upgrade_operations[..],
+        @empty_references[..],
         @mutable scratch[..]
     ));
 }
@@ -673,7 +673,7 @@ public machine test_provenance_origins_materialized_copy_emit_and_probes()
     satisfies AbstractInliningTests::run
     crashes? Trap
 {
-    mutable op_origins: [|prov|::InlinedOperationOrigin; 3] = [
+    mutable operation_origins: [|prov|::InlinedOperationOrigin; 3] = [
         |prov|::InlinedOperationOrigin {
             operation: 50u64,
             origin_machine: 9u64,
@@ -690,10 +690,10 @@ public machine test_provenance_origins_materialized_copy_emit_and_probes()
             origin_operation: 3u64
         }
     ];
-    |prov|::sort_inlined_operation_origins(@mutable op_origins[..], 3u64);
-    let r30: |prov|::ResolvedPair = |prov|::resolve_operation_origin(@op_origins[..], 1u64, 30u64);
+    |prov|::sort_inlined_operation_origins(@mutable operation_origins[..], 3u64);
+    let r30: |prov|::ResolvedPair = |prov|::resolve_operation_origin(@operation_origins[..], 1u64, 30u64);
     require_true(r30.origin_machine == 8u64 && r30.origin_id == 3u64);
-    let r_miss: |prov|::ResolvedPair = |prov|::resolve_operation_origin(@op_origins[..], 1u64, 99u64);
+    let r_miss: |prov|::ResolvedPair = |prov|::resolve_operation_origin(@operation_origins[..], 1u64, 99u64);
     require_true(r_miss.origin_machine == 1u64 && r_miss.origin_id == 99u64);
 
     let edge_origins: [|prov|::InlinedEdgeOrigin; 2] = [
@@ -708,13 +708,13 @@ public machine test_provenance_origins_materialized_copy_emit_and_probes()
     require_true(rb.origin_machine == 9u64 && rb.origin_id == 14u64);
 
     let obl_origins: [|prov|::InlinedObligationOrigin; 1] = [|prov|::InlinedObligationOrigin { operation: 30u64, obligation: 2u64, origin_machine: 11u64, origin_operation: 33u64, origin_obligation: 44u64 }];
-    let ro_hit: |prov|::ResolvedObligation = |prov|::resolve_obligation_origin(@obl_origins[..], @op_origins[..], 1u64, 30u64, 2u64);
+    let ro_hit: |prov|::ResolvedObligation = |prov|::resolve_obligation_origin(@obl_origins[..], @operation_origins[..], 1u64, 30u64, 2u64);
     require_true(ro_hit.origin_machine == 11u64 && ro_hit.origin_operation == 33u64 && ro_hit.origin_obligation == 44u64);
-    let ro_fallback: |prov|::ResolvedObligation = |prov|::resolve_obligation_origin(@obl_origins[..], @op_origins[..], 1u64, 30u64, 9u64);
+    let ro_fallback: |prov|::ResolvedObligation = |prov|::resolve_obligation_origin(@obl_origins[..], @operation_origins[..], 1u64, 30u64, 9u64);
     require_true(ro_fallback.origin_machine == 8u64 && ro_fallback.origin_operation == 3u64 && ro_fallback.origin_obligation == 9u64);
 
     // Deduplicated copy emission for two identical shared-borrow args.
-    let params: [|compat|::CalleeParamDesc; 2] = [
+    let parameters: [|compat|::CalleeParamDesc; 2] = [
         |compat|::CalleeParamDesc {
             place_id: 1u64,
             structural_type_id: 2u64,
@@ -730,7 +730,7 @@ public machine test_provenance_origins_materialized_copy_emit_and_probes()
             has_qualifications: false
         }
     ];
-    let args: [|compat|::CallSiteArgDesc; 2] = [
+    let arguments: [|compat|::CallSiteArgDesc; 2] = [
         |compat|::CallSiteArgDesc {
             param_place_id: 1u64,
             arg_place_id: 10u64,
@@ -747,18 +747,18 @@ public machine test_provenance_origins_materialized_copy_emit_and_probes()
         }
     ];
     let segments: [|compat|::StructuralPathSegmentDesc; 1] = [|compat|::StructuralPathSegmentDesc { kind: |compat|::SEG_RUNTIME_INDEX, field_identity: 0u64 }];
-    let mat_params: [u64; 2] = [1u64, 2u64];
+    let mat_parameters: [u64; 2] = [1u64, 2u64];
     mutable copies: [|prov|::MaterializedCopyPlan; 2];
     mutable bindings: [|prov|::ParamCopyBinding; 2];
     mutable emitted_origins: [|prov|::InlinedOperationOrigin; 2];
     let emitted: |prov|::MaterializedCopyEmitResult = |prov|::emit_materialized_shared_borrow_copies(
         1u64,
         30u64,
-        @op_origins[..],
-        @params[..],
-        @args[..],
+        @operation_origins[..],
+        @parameters[..],
+        @arguments[..],
         @segments[..],
-        @mat_params[..],
+        @mat_parameters[..],
         2u64,
         100u64,
         200u64,
@@ -829,7 +829,7 @@ public machine test_collect_feature_probe_branch_blocks()
             when_false_target: 0u64
         }
     ];
-    let ops: [|compat|::FeatureProbeOpRow; 2] = [
+    let operations: [|compat|::FeatureProbeOpRow; 2] = [
         |compat|::FeatureProbeOpRow {
             is_cpu_feature_probe: true,
             is_boolean_not: false,
@@ -845,19 +845,25 @@ public machine test_collect_feature_probe_branch_blocks()
             result_value: 11u64
         }
     ];
-    mutable probe_vals: [u64; 4];
+    mutable probe_values: [u64; 4];
     mutable in_deg: [u32; 4];
     mutable guarded: [bool8; 4];
-    let any: bool8 = |compat|::collect_feature_probe_branch_blocks(@blocks[..], @ops[..], @mutable probe_vals[..], @mutable in_deg[..], @mutable guarded[..]);
+    let any: bool8 = |compat|::collect_feature_probe_branch_blocks(
+        @blocks[..],
+        @operations[..],
+        @mutable probe_values[..],
+        @mutable in_deg[..],
+        @mutable guarded[..]
+    );
     require_true(any);
     require_true(!guarded[0u64] && guarded[1u64] && guarded[2u64] && !guarded[3u64]);
 
     // Negative twin: without a CpuFeatureProbe op, returns false and marks nothing.
-    let no_probe_ops: [|compat|::FeatureProbeOpRow; 1] = [|compat|::FeatureProbeOpRow { is_cpu_feature_probe: false, is_boolean_not: true, operand_value: 10u64, has_result: true, result_value: 11u64 }];
+    let no_probe_operations: [|compat|::FeatureProbeOpRow; 1] = [|compat|::FeatureProbeOpRow { is_cpu_feature_probe: false, is_boolean_not: true, operand_value: 10u64, has_result: true, result_value: 11u64 }];
     let none_marked: bool8 = |compat|::collect_feature_probe_branch_blocks(
         @blocks[..],
-        @no_probe_ops[..],
-        @mutable probe_vals[..],
+        @no_probe_operations[..],
+        @mutable probe_values[..],
         @mutable in_deg[..],
         @mutable guarded[..]
     );
@@ -869,33 +875,33 @@ public machine test_layout_budgets_slice_borrows_and_accessor_gate()
     crashes? Trap
 {
     // 1. `#28720` resolved layout byte-size budgets (fail closed on missing layout/place fact).
-    let layouts: [|ai|::ResolvedTypeLayoutEntry; 2] = [
-        |ai|::ResolvedTypeLayoutEntry { structural_type_id: 10u64, byte_size: 4096u64 },
-        |ai|::ResolvedTypeLayoutEntry { structural_type_id: 11u64, byte_size: 16u64 }
+    let layouts: [|abstract_inlining|::ResolvedTypeLayoutEntry; 2] = [
+        |abstract_inlining|::ResolvedTypeLayoutEntry { structural_type_id: 10u64, byte_size: 4096u64 },
+        |abstract_inlining|::ResolvedTypeLayoutEntry { structural_type_id: 11u64, byte_size: 16u64 }
     ];
-    let places_ok: [|ai|::PlaceLayoutFactEntry; 2] = [
-        |ai|::PlaceLayoutFactEntry {
+    let places_ok: [|abstract_inlining|::PlaceLayoutFactEntry; 2] = [
+        |abstract_inlining|::PlaceLayoutFactEntry {
             place_id: 1u64,
             structural_type_id: 10u64,
             is_vector: false,
             is_parameter: false
         },
-        |ai|::PlaceLayoutFactEntry {
+        |abstract_inlining|::PlaceLayoutFactEntry {
             place_id: 2u64,
             structural_type_id: 11u64,
             is_vector: true,
             is_parameter: true
         }
     ];
-    let est_ok: [|ai|::LocalEstablishDesc; 1] = [|ai|::LocalEstablishDesc { place_id: 1u64, structural_type_id: 10u64 }];
-    require_true(|ai|::callee_non_vector_local_bytes_from_layouts(@est_ok[..], @places_ok[..], @layouts[..]) == 4096u64);
-    require_true(|ai|::callee_local_frame_bytes_from_layouts(@places_ok[..], @layouts[..]) == 4096u64);
+    let est_ok: [|abstract_inlining|::LocalEstablishDesc; 1] = [|abstract_inlining|::LocalEstablishDesc { place_id: 1u64, structural_type_id: 10u64 }];
+    require_true(|abstract_inlining|::callee_non_vector_local_bytes_from_layouts(@est_ok[..], @places_ok[..], @layouts[..]) == 4096u64);
+    require_true(|abstract_inlining|::callee_local_frame_bytes_from_layouts(@places_ok[..], @layouts[..]) == 4096u64);
 
-    let est_missing_place: [|ai|::LocalEstablishDesc; 1] = [|ai|::LocalEstablishDesc { place_id: 99u64, structural_type_id: 10u64 }];
-    require_true(|ai|::callee_non_vector_local_bytes_from_layouts(@est_missing_place[..], @places_ok[..], @layouts[..]) == |ai|::MAX_U64_VALUE);
+    let est_missing_place: [|abstract_inlining|::LocalEstablishDesc; 1] = [|abstract_inlining|::LocalEstablishDesc { place_id: 99u64, structural_type_id: 10u64 }];
+    require_true(|abstract_inlining|::callee_non_vector_local_bytes_from_layouts(@est_missing_place[..], @places_ok[..], @layouts[..]) == |abstract_inlining|::MAX_U64_VALUE);
 
-    let places_missing_layout: [|ai|::PlaceLayoutFactEntry; 1] = [|ai|::PlaceLayoutFactEntry { place_id: 3u64, structural_type_id: 777u64, is_vector: false, is_parameter: false }];
-    require_true(|ai|::callee_local_frame_bytes_from_layouts(@places_missing_layout[..], @layouts[..]) == |ai|::MAX_U64_VALUE);
+    let places_missing_layout: [|abstract_inlining|::PlaceLayoutFactEntry; 1] = [|abstract_inlining|::PlaceLayoutFactEntry { place_id: 3u64, structural_type_id: 777u64, is_vector: false, is_parameter: false }];
+    require_true(|abstract_inlining|::callee_local_frame_bytes_from_layouts(@places_missing_layout[..], @layouts[..]) == |abstract_inlining|::MAX_U64_VALUE);
 
     // 2. `#28720` sealed resident slice borrow BoundaryCall + counted BorrowAt soundness twins.
     let slice_types: [|compat|::StructuralTypeDesc; 2] = [
@@ -985,15 +991,21 @@ public machine test_layout_budgets_slice_borrows_and_accessor_gate()
     require_true(!|compat|::borrow_at_counted_slice_sound(@uncounted_unresolved, @slice_types[..]));
 
     // 3. `#28757` extended read-accessor budget and runtime-index refusal twins.
-    let acc_ops_ok: [u8; 2] = [|ai|::ACC_OP_PURE_GUARD_OR_BRANCH, |ai|::ACC_OP_STORAGE_READ];
-    let acc_ops_pure: [u8; 1] = [|ai|::ACC_OP_PURE_GUARD_OR_BRANCH];
-    let acc_ops_bad: [u8; 2] = [|ai|::ACC_OP_STORAGE_READ, |ai|::ACC_OP_DISALLOWED];
-    require_true(|ai|::is_read_accessor_ops(true, @acc_ops_ok[..]));
-    require_true(!|ai|::is_read_accessor_ops(false, @acc_ops_ok[..]));
-    require_true(!|ai|::is_read_accessor_ops(true, @acc_ops_pure[..]));
-    require_true(!|ai|::is_read_accessor_ops(true, @acc_ops_bad[..]));
+    let acc_operations_ok: [u8; 2] = [
+        |abstract_inlining|::ACC_OP_PURE_GUARD_OR_BRANCH,
+        |abstract_inlining|::ACC_OP_STORAGE_READ
+    ];
+    let acc_operations_pure: [u8; 1] = [|abstract_inlining|::ACC_OP_PURE_GUARD_OR_BRANCH];
+    let acc_operations_bad: [u8; 2] = [
+        |abstract_inlining|::ACC_OP_STORAGE_READ,
+        |abstract_inlining|::ACC_OP_DISALLOWED
+    ];
+    require_true(|abstract_inlining|::is_read_accessor_ops(true, @acc_operations_ok[..]));
+    require_true(!|abstract_inlining|::is_read_accessor_ops(false, @acc_operations_ok[..]));
+    require_true(!|abstract_inlining|::is_read_accessor_ops(true, @acc_operations_pure[..]));
+    require_true(!|abstract_inlining|::is_read_accessor_ops(true, @acc_operations_bad[..]));
 
-    let accessor_facts: |ai|::CalleeInlineFacts = |ai|::CalleeInlineFacts {
+    let accessor_facts: |abstract_inlining|::CalleeInlineFacts = |abstract_inlining|::CalleeInlineFacts {
         op_count: 28u64,
         block_count: 6u64,
         local_frame_bytes: 0u64,
@@ -1002,33 +1014,47 @@ public machine test_layout_budgets_slice_borrows_and_accessor_gate()
         has_cfg_loop: false,
         sound: true
     };
-    require_true(!|ai|::callee_within_budget(accessor_facts, 2u64, |ai|::INLINE_MODE_FULL_ACYCLIC, 8180u64, 0u64));
-    require_true(|ai|::callee_within_budget_with_accessor(accessor_facts, true, 2u64, |ai|::INLINE_MODE_FULL_ACYCLIC, 8180u64, 0u64));
-    require_true(!|ai|::callee_within_budget_with_accessor(accessor_facts, false, 2u64, |ai|::INLINE_MODE_FULL_ACYCLIC, 8180u64, 0u64));
+    require_true(!|abstract_inlining|::callee_within_budget(accessor_facts, 2u64, |abstract_inlining|::INLINE_MODE_FULL_ACYCLIC, 8180u64, 0u64));
+    require_true(|abstract_inlining|::callee_within_budget_with_accessor(
+        accessor_facts,
+        true,
+        2u64,
+        |abstract_inlining|::INLINE_MODE_FULL_ACYCLIC,
+        8180u64,
+        0u64
+    ));
+    require_true(!|abstract_inlining|::callee_within_budget_with_accessor(
+        accessor_facts,
+        false,
+        2u64,
+        |abstract_inlining|::INLINE_MODE_FULL_ACYCLIC,
+        8180u64,
+        0u64
+    ));
 
-    let segs_indexed: [|compat|::StructuralPathSegmentDesc; 1] = [|compat|::StructuralPathSegmentDesc { kind: |compat|::SEG_RUNTIME_INDEX, field_identity: 0u64 }];
-    let segs_plain: [|compat|::StructuralPathSegmentDesc; 1] = [|compat|::StructuralPathSegmentDesc { kind: |compat|::SEG_FIELD, field_identity: 1u64 }];
-    let args_one: [|compat|::CallSiteArgDesc; 1] = [|compat|::CallSiteArgDesc { param_place_id: 1u64, arg_place_id: 2u64, path_start: 0u64, path_len: 1u64, arg_access: |compat|::ACCESS_SHARED_BORROW }];
+    let segments_indexed: [|compat|::StructuralPathSegmentDesc; 1] = [|compat|::StructuralPathSegmentDesc { kind: |compat|::SEG_RUNTIME_INDEX, field_identity: 0u64 }];
+    let segments_plain: [|compat|::StructuralPathSegmentDesc; 1] = [|compat|::StructuralPathSegmentDesc { kind: |compat|::SEG_FIELD, field_identity: 1u64 }];
+    let arguments_one: [|compat|::CallSiteArgDesc; 1] = [|compat|::CallSiteArgDesc { param_place_id: 1u64, arg_place_id: 2u64, path_start: 0u64, path_len: 1u64, arg_access: |compat|::ACCESS_SHARED_BORROW }];
     require_true(!|compat|::accessor_runtime_index_allowed(
         8180u64,
-        |ai|::CALLER_MAX_OPS,
+        |abstract_inlining|::CALLER_MAX_OPS,
         28u64,
-        |ai|::TINY_WRAPPER_MAX_OPS,
+        |abstract_inlining|::TINY_WRAPPER_MAX_OPS,
         6u64,
-        |ai|::TINY_WRAPPER_MAX_BLOCKS,
+        |abstract_inlining|::TINY_WRAPPER_MAX_BLOCKS,
         false,
-        @args_one[..],
-        @segs_indexed[..]
+        @arguments_one[..],
+        @segments_indexed[..]
     ));
     require_true(|compat|::accessor_runtime_index_allowed(
         8180u64,
-        |ai|::CALLER_MAX_OPS,
+        |abstract_inlining|::CALLER_MAX_OPS,
         28u64,
-        |ai|::TINY_WRAPPER_MAX_OPS,
+        |abstract_inlining|::TINY_WRAPPER_MAX_OPS,
         6u64,
-        |ai|::TINY_WRAPPER_MAX_BLOCKS,
+        |abstract_inlining|::TINY_WRAPPER_MAX_BLOCKS,
         false,
-        @args_one[..],
-        @segs_plain[..]
+        @arguments_one[..],
+        @segments_plain[..]
     ));
 }

@@ -1,4 +1,4 @@
-use structural_validation.omg as sv;
+use structural_validation.omg;
 
 public trait StructuralValidationTests {
     machine run()
@@ -14,11 +14,11 @@ public machine run_structural_validation_test<const Test: StructuralValidationTe
 }
 
 machine assert_true(
-    cond: bool8
+    condition: bool8
 )
     crashes? Trap
 {
-    transition cond {
+    transition condition {
         true -> {},
         false -> {
             crash Trap;
@@ -30,103 +30,103 @@ public machine test_incoming_owned_and_borrowed_homes()
     satisfies StructuralValidationTests::run
     crashes? Trap
 {
-    let owned_reg_ok: |sv|::IncomingHomeRow = |sv|::IncomingHomeRow {
-        access: |sv|::ACCESS_OWNED,
+    let owned_register_ok: |structural_validation|::IncomingHomeRow = |structural_validation|::IncomingHomeRow {
+        access: |structural_validation|::ACCESS_OWNED,
         indirect: true,
-        shape_class: |sv|::VALUE_CLASS_INTEGER,
+        shape_class: |structural_validation|::VALUE_CLASS_INTEGER,
         shape_byte_size: 24u64,
         shape_alignment: 8u64,
         location_count: 1u32,
-        place_loc_kind: |sv|::PLACE_LOC_INDIRECT,
+        place_loc_kind: |structural_validation|::PLACE_LOC_INDIRECT,
         place_reg: 3u32,
         place_value_byte_offset: 0u64,
         place_stack_byte_offset: 0u64,
         place_byte_size: 24u64,
         place_alignment: 8u64,
         place_has_copy_slot: true,
-        place_ptr_kind: |sv|::PTR_LOC_REGISTER,
-        source_loc_kind: |sv|::SRC_LOC_INCOMING_INDIRECT_REG,
-        source_ptr_kind: |sv|::PTR_LOC_REGISTER,
+        place_ptr_kind: |structural_validation|::PTR_LOC_REGISTER,
+        source_loc_kind: |structural_validation|::SRC_LOC_INCOMING_INDIRECT_REG,
+        source_ptr_kind: |structural_validation|::PTR_LOC_REGISTER,
         source_reg: 3u32,
         source_stack_byte_offset: 0u64,
         source_alignment: 8u64
     };
-    let borrowed_indirect_ok: |sv|::IncomingHomeRow = |sv|::IncomingHomeRow {
-        access: |sv|::ACCESS_BORROWED,
+    let borrowed_indirect_ok: |structural_validation|::IncomingHomeRow = |structural_validation|::IncomingHomeRow {
+        access: |structural_validation|::ACCESS_BORROWED,
         indirect: true,
-        shape_class: |sv|::VALUE_CLASS_BORROWED_REF,
+        shape_class: |structural_validation|::VALUE_CLASS_BORROWED_REF,
         shape_byte_size: 16u64,
         shape_alignment: 8u64,
         location_count: 1u32,
-        place_loc_kind: |sv|::PLACE_LOC_INDIRECT,
+        place_loc_kind: |structural_validation|::PLACE_LOC_INDIRECT,
         place_reg: 0u32,
         place_value_byte_offset: 0u64,
         place_stack_byte_offset: 32u64,
         place_byte_size: 16u64,
         place_alignment: 8u64,
         place_has_copy_slot: false,
-        place_ptr_kind: |sv|::PTR_LOC_STACK,
-        source_loc_kind: |sv|::SRC_LOC_INCOMING_BORROWED,
-        source_ptr_kind: |sv|::PTR_LOC_STACK,
+        place_ptr_kind: |structural_validation|::PTR_LOC_STACK,
+        source_loc_kind: |structural_validation|::SRC_LOC_INCOMING_BORROWED,
+        source_ptr_kind: |structural_validation|::PTR_LOC_STACK,
         source_reg: 0u32,
         source_stack_byte_offset: 32u64,
         source_alignment: 8u64
     };
-    let unaligned_borrowed: |sv|::IncomingHomeRow = |sv|::IncomingHomeRow {
-        access: |sv|::ACCESS_BORROWED,
+    let unaligned_borrowed: |structural_validation|::IncomingHomeRow = |structural_validation|::IncomingHomeRow {
+        access: |structural_validation|::ACCESS_BORROWED,
         indirect: true,
-        shape_class: |sv|::VALUE_CLASS_BORROWED_REF,
+        shape_class: |structural_validation|::VALUE_CLASS_BORROWED_REF,
         shape_byte_size: 16u64,
         shape_alignment: 8u64,
         location_count: 1u32,
-        place_loc_kind: |sv|::PLACE_LOC_INDIRECT,
+        place_loc_kind: |structural_validation|::PLACE_LOC_INDIRECT,
         place_reg: 0u32,
         place_value_byte_offset: 0u64,
         place_stack_byte_offset: 36u64,
         place_byte_size: 16u64,
         place_alignment: 8u64,
         place_has_copy_slot: false,
-        place_ptr_kind: |sv|::PTR_LOC_STACK,
-        source_loc_kind: |sv|::SRC_LOC_INCOMING_BORROWED,
-        source_ptr_kind: |sv|::PTR_LOC_STACK,
+        place_ptr_kind: |structural_validation|::PTR_LOC_STACK,
+        source_loc_kind: |structural_validation|::SRC_LOC_INCOMING_BORROWED,
+        source_ptr_kind: |structural_validation|::PTR_LOC_STACK,
         source_reg: 0u32,
         source_stack_byte_offset: 36u64,
         source_alignment: 8u64
     };
-    let homes_ok: [|sv|::IncomingHomeRow; 2] = [owned_reg_ok, borrowed_indirect_ok];
-    assert_true(|sv|::validate_incoming_homes(@homes_ok[..]) == |sv|::STATUS_OK);
-    assert_true(|sv|::validate_incoming_location(unaligned_borrowed) == |sv|::STATUS_INCOMING_LOCATION_MISMATCH);
+    let homes_ok: [|structural_validation|::IncomingHomeRow; 2] = [owned_register_ok, borrowed_indirect_ok];
+    assert_true(|structural_validation|::validate_incoming_homes(@homes_ok[..]) == |structural_validation|::STATUS_OK);
+    assert_true(|structural_validation|::validate_incoming_location(unaligned_borrowed) == |structural_validation|::STATUS_INCOMING_LOCATION_MISMATCH);
 
     // Negative twins: unknown access (>= 2) and unknown ptr_kind (>= 2) must fail closed.
-    let bad_access_home: |sv|::IncomingHomeRow = |sv|::IncomingHomeRow {
+    let bad_access_home: |structural_validation|::IncomingHomeRow = |structural_validation|::IncomingHomeRow {
         access: 99u32,
         indirect: true,
-        shape_class: |sv|::VALUE_CLASS_BORROWED_REF,
+        shape_class: |structural_validation|::VALUE_CLASS_BORROWED_REF,
         shape_byte_size: 16u64,
         shape_alignment: 8u64,
         location_count: 1u32,
-        place_loc_kind: |sv|::PLACE_LOC_INDIRECT,
+        place_loc_kind: |structural_validation|::PLACE_LOC_INDIRECT,
         place_reg: 0u32,
         place_value_byte_offset: 0u64,
         place_stack_byte_offset: 32u64,
         place_byte_size: 16u64,
         place_alignment: 8u64,
         place_has_copy_slot: false,
-        place_ptr_kind: |sv|::PTR_LOC_STACK,
-        source_loc_kind: |sv|::SRC_LOC_INCOMING_BORROWED,
-        source_ptr_kind: |sv|::PTR_LOC_STACK,
+        place_ptr_kind: |structural_validation|::PTR_LOC_STACK,
+        source_loc_kind: |structural_validation|::SRC_LOC_INCOMING_BORROWED,
+        source_ptr_kind: |structural_validation|::PTR_LOC_STACK,
         source_reg: 0u32,
         source_stack_byte_offset: 32u64,
         source_alignment: 8u64
     };
-    let bad_ptr_home: |sv|::IncomingHomeRow = |sv|::IncomingHomeRow {
-        access: |sv|::ACCESS_BORROWED,
+    let bad_pointer_home: |structural_validation|::IncomingHomeRow = |structural_validation|::IncomingHomeRow {
+        access: |structural_validation|::ACCESS_BORROWED,
         indirect: true,
-        shape_class: |sv|::VALUE_CLASS_BORROWED_REF,
+        shape_class: |structural_validation|::VALUE_CLASS_BORROWED_REF,
         shape_byte_size: 16u64,
         shape_alignment: 8u64,
         location_count: 1u32,
-        place_loc_kind: |sv|::PLACE_LOC_INDIRECT,
+        place_loc_kind: |structural_validation|::PLACE_LOC_INDIRECT,
         place_reg: 0u32,
         place_value_byte_offset: 0u64,
         place_stack_byte_offset: 32u64,
@@ -134,36 +134,36 @@ public machine test_incoming_owned_and_borrowed_homes()
         place_alignment: 8u64,
         place_has_copy_slot: false,
         place_ptr_kind: 99u32,
-        source_loc_kind: |sv|::SRC_LOC_INCOMING_BORROWED,
+        source_loc_kind: |structural_validation|::SRC_LOC_INCOMING_BORROWED,
         source_ptr_kind: 99u32,
         source_reg: 0u32,
         source_stack_byte_offset: 32u64,
         source_alignment: 8u64
     };
-    assert_true(|sv|::validate_incoming_location(bad_access_home) == |sv|::STATUS_INCOMING_LOCATION_MISMATCH);
-    assert_true(|sv|::validate_incoming_location(bad_ptr_home) == |sv|::STATUS_INCOMING_LOCATION_MISMATCH);
+    assert_true(|structural_validation|::validate_incoming_location(bad_access_home) == |structural_validation|::STATUS_INCOMING_LOCATION_MISMATCH);
+    assert_true(|structural_validation|::validate_incoming_location(bad_pointer_home) == |structural_validation|::STATUS_INCOMING_LOCATION_MISMATCH);
 }
 
 public machine test_unit_stack_envelope_with_normal_and_tail_calls()
     satisfies StructuralValidationTests::run
     crashes? Trap
 {
-    let calls: [|sv|::CallStackEdgeRow; 2] = [
-        |sv|::CallStackEdgeRow {
+    let calls: [|structural_validation|::CallStackEdgeRow; 2] = [
+        |structural_validation|::CallStackEdgeRow {
             owner_id: 10u32,
             callee_id: 2u32,
             section_offset: 64u64,
             tail_call: false
         },
-        |sv|::CallStackEdgeRow {
+        |structural_validation|::CallStackEdgeRow {
             owner_id: 11u32,
             callee_id: 3u32,
             section_offset: 96u64,
             tail_call: true
         }
     ];
-    let recorded_ok: [|sv|::RecordedCallStackRow; 2] = [
-        |sv|::RecordedCallStackRow {
+    let recorded_ok: [|structural_validation|::RecordedCallStackRow; 2] = [
+        |structural_validation|::RecordedCallStackRow {
             owner_id: 10u32,
             target_id: 2u32,
             text_offset: 64u64,
@@ -172,7 +172,7 @@ public machine test_unit_stack_envelope_with_normal_and_tail_calls()
             active_frame_bytes: 24u32,
             transient_bytes: 8u32
         },
-        |sv|::RecordedCallStackRow {
+        |structural_validation|::RecordedCallStackRow {
             owner_id: 11u32,
             target_id: 3u32,
             text_offset: 96u64,
@@ -182,8 +182,8 @@ public machine test_unit_stack_envelope_with_normal_and_tail_calls()
             transient_bytes: 0u32
         }
     ];
-    let recorded_bad_decomp: [|sv|::RecordedCallStackRow; 2] = [
-        |sv|::RecordedCallStackRow {
+    let recorded_bad_decomp: [|structural_validation|::RecordedCallStackRow; 2] = [
+        |structural_validation|::RecordedCallStackRow {
             owner_id: 10u32,
             target_id: 2u32,
             text_offset: 64u64,
@@ -194,8 +194,8 @@ public machine test_unit_stack_envelope_with_normal_and_tail_calls()
         },
         recorded_ok[1u64]
     ];
-    let empty_scalar: [|sv|::RecordedCallStackRow; 0] = [];
-    let envelope: |sv|::StackEnvelopeRow = |sv|::StackEnvelopeRow {
+    let empty_scalar: [|structural_validation|::RecordedCallStackRow; 0] = [];
+    let envelope: |structural_validation|::StackEnvelopeRow = |structural_validation|::StackEnvelopeRow {
         is_unit: true,
         has_unit_stack: true,
         unit_frame_bytes: 24u32,
@@ -205,29 +205,49 @@ public machine test_unit_stack_envelope_with_normal_and_tail_calls()
         scalar_local_peak_bytes: 0u32,
         scalar_stack_alignment: 0u32
     };
-    assert_true(|sv|::validate_function_stack_envelope(envelope, 24u64, 16u16, true, |sv|::ARCH_X86_64, 0u32, @calls[..], @recorded_ok[..], @empty_scalar[..]) == |sv|::STATUS_OK);
-    assert_true(|sv|::validate_function_stack_envelope(
+    assert_true(|structural_validation|::validate_function_stack_envelope(
         envelope,
         24u64,
         16u16,
         true,
-        |sv|::ARCH_X86_64,
+        |structural_validation|::ARCH_X86_64,
+        0u32,
+        @calls[..],
+        @recorded_ok[..],
+        @empty_scalar[..]
+    ) == |structural_validation|::STATUS_OK);
+    assert_true(|structural_validation|::validate_function_stack_envelope(
+        envelope,
+        24u64,
+        16u16,
+        true,
+        |structural_validation|::ARCH_X86_64,
         0u32,
         @calls[..],
         @recorded_bad_decomp[..],
         @empty_scalar[..]
-    ) == |sv|::STATUS_CALL_DECOMPOSITION_MISMATCH);
-    assert_true(|sv|::validate_function_stack_envelope(envelope, 24u64, 16u16, false, |sv|::ARCH_X86_64, 0u32, @calls[..], @recorded_ok[..], @empty_scalar[..]) == |sv|::STATUS_CALL_PREFIX_MISMATCH);
+    ) == |structural_validation|::STATUS_CALL_DECOMPOSITION_MISMATCH);
+    assert_true(|structural_validation|::validate_function_stack_envelope(
+        envelope,
+        24u64,
+        16u16,
+        false,
+        |structural_validation|::ARCH_X86_64,
+        0u32,
+        @calls[..],
+        @recorded_ok[..],
+        @empty_scalar[..]
+    ) == |structural_validation|::STATUS_CALL_PREFIX_MISMATCH);
 }
 
 public machine test_scalar_stack_envelope_aarch64_and_overflow_refusal()
     satisfies StructuralValidationTests::run
     crashes? Trap
 {
-    let calls: [|sv|::CallStackEdgeRow; 1] = [|sv|::CallStackEdgeRow { owner_id: 20u32, callee_id: 4u32, section_offset: 128u64, tail_call: false }];
-    let recorded_scalar: [|sv|::RecordedCallStackRow; 1] = [|sv|::RecordedCallStackRow { owner_id: 20u32, target_id: 4u32, text_offset: 128u64, caller_live_bytes: 32u32, has_decomposition: false, active_frame_bytes: 0u32, transient_bytes: 0u32 }];
-    let empty_unit: [|sv|::RecordedCallStackRow; 0] = [];
-    let envelope: |sv|::StackEnvelopeRow = |sv|::StackEnvelopeRow {
+    let calls: [|structural_validation|::CallStackEdgeRow; 1] = [|structural_validation|::CallStackEdgeRow { owner_id: 20u32, callee_id: 4u32, section_offset: 128u64, tail_call: false }];
+    let recorded_scalar: [|structural_validation|::RecordedCallStackRow; 1] = [|structural_validation|::RecordedCallStackRow { owner_id: 20u32, target_id: 4u32, text_offset: 128u64, caller_live_bytes: 32u32, has_decomposition: false, active_frame_bytes: 0u32, transient_bytes: 0u32 }];
+    let empty_unit: [|structural_validation|::RecordedCallStackRow; 0] = [];
+    let envelope: |structural_validation|::StackEnvelopeRow = |structural_validation|::StackEnvelopeRow {
         is_unit: false,
         has_unit_stack: false,
         unit_frame_bytes: 0u32,
@@ -237,30 +257,40 @@ public machine test_scalar_stack_envelope_aarch64_and_overflow_refusal()
         scalar_local_peak_bytes: 48u32,
         scalar_stack_alignment: 16u32
     };
-    assert_true(|sv|::validate_function_stack_envelope(
+    assert_true(|structural_validation|::validate_function_stack_envelope(
         envelope,
         32u64,
         16u16,
         true,
-        |sv|::ARCH_AARCH64,
+        |structural_validation|::ARCH_AARCH64,
         16u32,
         @calls[..],
         @empty_unit[..],
         @recorded_scalar[..]
-    ) == |sv|::STATUS_OK);
-    assert_true(|sv|::validate_function_stack_envelope(
+    ) == |structural_validation|::STATUS_OK);
+    assert_true(|structural_validation|::validate_function_stack_envelope(
         envelope,
         18446744073709551610u64,
         16u16,
         true,
-        |sv|::ARCH_AARCH64,
+        |structural_validation|::ARCH_AARCH64,
         16u32,
         @calls[..],
         @empty_unit[..],
         @recorded_scalar[..]
-    ) == |sv|::STATUS_OVERFLOW);
+    ) == |structural_validation|::STATUS_OVERFLOW);
     // Negative twin: unknown architecture (>= 4) fails closed instead of defaulting to 0 linkage bytes.
-    assert_true(|sv|::validate_function_stack_envelope(envelope, 32u64, 16u16, true, 99u32, 16u32, @calls[..], @empty_unit[..], @recorded_scalar[..]) == |sv|::STATUS_STACK_ENVELOPE_MISMATCH);
+    assert_true(|structural_validation|::validate_function_stack_envelope(
+        envelope,
+        32u64,
+        16u16,
+        true,
+        99u32,
+        16u32,
+        @calls[..],
+        @empty_unit[..],
+        @recorded_scalar[..]
+    ) == |structural_validation|::STATUS_STACK_ENVELOPE_MISMATCH);
 }
 
 public machine test_site_row_lookup_soa()
@@ -270,29 +300,35 @@ public machine test_site_row_lookup_soa()
     // Sorted (kind, id) table with Operation(10), Operation(20), Operation(20) [dup], Edge(3), Edge(9).
     let s_kinds: [u8; 5] = [0u8, 0u8, 0u8, 1u8, 1u8];
     let s_ids: [u64; 5] = [10u64, 20u64, 20u64, 3u64, 9u64];
-    let sorted: bool8 = |sv|::site_keys_sorted(@s_kinds[..], @s_ids[..]);
+    let sorted: bool8 = |structural_validation|::site_keys_sorted(@s_kinds[..], @s_ids[..]);
     assert_true(sorted);
 
-    let r_op10: |sv|::SiteLookupResult = |sv|::find_unique_site_row_soa(@s_kinds[..], @s_ids[..], 0u8, 10u64, sorted);
-    let r_op20_dup: |sv|::SiteLookupResult = |sv|::find_unique_site_row_soa(@s_kinds[..], @s_ids[..], 0u8, 20u64, sorted);
-    let r_edge3: |sv|::SiteLookupResult = |sv|::find_unique_site_row_soa(@s_kinds[..], @s_ids[..], 1u8, 3u64, sorted);
-    let r_edge9: |sv|::SiteLookupResult = |sv|::find_unique_site_row_soa(@s_kinds[..], @s_ids[..], 1u8, 9u64, sorted);
-    let r_miss: |sv|::SiteLookupResult = |sv|::find_unique_site_row_soa(@s_kinds[..], @s_ids[..], 0u8, 15u64, sorted);
-    assert_true(r_op10.status == |sv|::SITE_LOOKUP_UNIQUE && r_op10.index == 0u64);
-    assert_true(r_op20_dup.status == |sv|::SITE_LOOKUP_DUPLICATE);
-    assert_true(r_edge3.status == |sv|::SITE_LOOKUP_UNIQUE && r_edge3.index == 3u64);
-    assert_true(r_edge9.status == |sv|::SITE_LOOKUP_UNIQUE && r_edge9.index == 4u64);
-    assert_true(r_miss.status == |sv|::SITE_LOOKUP_MISSING);
+    let r_op10: |structural_validation|::SiteLookupResult = |structural_validation|::find_unique_site_row_soa(@s_kinds[..], @s_ids[..], 0u8, 10u64, sorted);
+    let r_op20_dup: |structural_validation|::SiteLookupResult = |structural_validation|::find_unique_site_row_soa(@s_kinds[..], @s_ids[..], 0u8, 20u64, sorted);
+    let r_edge3: |structural_validation|::SiteLookupResult = |structural_validation|::find_unique_site_row_soa(@s_kinds[..], @s_ids[..], 1u8, 3u64, sorted);
+    let r_edge9: |structural_validation|::SiteLookupResult = |structural_validation|::find_unique_site_row_soa(@s_kinds[..], @s_ids[..], 1u8, 9u64, sorted);
+    let r_miss: |structural_validation|::SiteLookupResult = |structural_validation|::find_unique_site_row_soa(@s_kinds[..], @s_ids[..], 0u8, 15u64, sorted);
+    assert_true(r_op10.status == |structural_validation|::SITE_LOOKUP_UNIQUE && r_op10.index == 0u64);
+    assert_true(r_op20_dup.status == |structural_validation|::SITE_LOOKUP_DUPLICATE);
+    assert_true(r_edge3.status == |structural_validation|::SITE_LOOKUP_UNIQUE && r_edge3.index == 3u64);
+    assert_true(r_edge9.status == |structural_validation|::SITE_LOOKUP_UNIQUE && r_edge9.index == 4u64);
+    assert_true(r_miss.status == |structural_validation|::SITE_LOOKUP_MISSING);
 
     // Unsorted table falls back to linear scan with exact duplicate rejection.
     let u_kinds: [u8; 4] = [1u8, 0u8, 1u8, 0u8];
     let u_ids: [u64; 4] = [3u64, 20u64, 3u64, 10u64];
-    let unsorted: bool8 = |sv|::site_keys_sorted(@u_kinds[..], @u_ids[..]);
+    let unsorted: bool8 = |structural_validation|::site_keys_sorted(@u_kinds[..], @u_ids[..]);
     assert_true(!unsorted);
-    let u_op10: |sv|::SiteLookupResult = |sv|::find_unique_site_row_soa(@u_kinds[..], @u_ids[..], 0u8, 10u64, unsorted);
-    let u_edge3_dup: |sv|::SiteLookupResult = |sv|::find_unique_site_row_soa(@u_kinds[..], @u_ids[..], 1u8, 3u64, unsorted);
-    let u_miss: |sv|::SiteLookupResult = |sv|::find_unique_site_row_soa(@u_kinds[..], @u_ids[..], 1u8, 99u64, unsorted);
-    assert_true(u_op10.status == |sv|::SITE_LOOKUP_UNIQUE && u_op10.index == 3u64);
-    assert_true(u_edge3_dup.status == |sv|::SITE_LOOKUP_DUPLICATE);
-    assert_true(u_miss.status == |sv|::SITE_LOOKUP_MISSING);
+    let u_op10: |structural_validation|::SiteLookupResult = |structural_validation|::find_unique_site_row_soa(@u_kinds[..], @u_ids[..], 0u8, 10u64, unsorted);
+    let u_edge3_dup: |structural_validation|::SiteLookupResult = |structural_validation|::find_unique_site_row_soa(
+        @u_kinds[..],
+        @u_ids[..],
+        1u8,
+        3u64,
+        unsorted
+    );
+    let u_miss: |structural_validation|::SiteLookupResult = |structural_validation|::find_unique_site_row_soa(@u_kinds[..], @u_ids[..], 1u8, 99u64, unsorted);
+    assert_true(u_op10.status == |structural_validation|::SITE_LOOKUP_UNIQUE && u_op10.index == 3u64);
+    assert_true(u_edge3_dup.status == |structural_validation|::SITE_LOOKUP_DUPLICATE);
+    assert_true(u_miss.status == |structural_validation|::SITE_LOOKUP_MISSING);
 }

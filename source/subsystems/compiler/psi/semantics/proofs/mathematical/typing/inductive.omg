@@ -1,9 +1,9 @@
 use {psi_mathematical_term_arena}/core/syntax.omg;
 // Structural positivity and inductive head checks for signature admission.
-use {psi_mathematical_term_arena}/reduction/terms_and_whnf.omg as tw;
+use {psi_mathematical_term_arena}/reduction/terms_and_whnf.omg as term_reduction;
 use {psi_mathematical_term_arena}/declarations/inductive_rules.omg as rules;
-use {psi_mathematical_term_arena}/core/levels.omg as lv;
-use {psi_mathematical_term_arena}/reduction/remap_memo.omg as rm;
+use {psi_mathematical_term_arena}/core/levels.omg;
+use {psi_mathematical_term_arena}/reduction/remap_memo.omg as remapping_cache;
 
 public const IND_OK: u8 = 0u8;
 public const IND_ERR_WRONG_HEAD: u8 = 1u8;
@@ -69,7 +69,7 @@ machine reverse_u32(
 // `pending` stack slices. Fails closed (`true`) on undersized scratch, invalid
 // handles, or exhausted work budget.
 public machine contains_any_inductive_into(
-    arena: @[|tw|::TermNode],
+    arena: @[|term_reduction|::TermNode],
     arena_len: u32,
     root: u32,
     base: u32,
@@ -91,7 +91,7 @@ public machine contains_any_inductive_into(
     outcome
 
     machine scan(
-        arena: @[|tw|::TermNode],
+        arena: @[|term_reduction|::TermNode],
         eff_len: u64,
         base_u64: u64,
         end_u64: u64,
@@ -114,11 +114,11 @@ public machine contains_any_inductive_into(
                     seen[handle] -> scan(arena, eff_len, base_u64, end_u64, seen, pending, top, remaining_steps - 1u64),
                     _ -> {
                         seen[handle] = true;
-                        let node: |tw|::TermNode = arena[handle];
-                        let cc: u64 = |tw|::term_child_count(node.tag);
+                        let node: |term_reduction|::TermNode = arena[handle];
+                        let cc: u64 = |term_reduction|::term_child_count(node.tag);
                         match {
-                            node.tag == |tw|::TERM_DUMMY || node.tag > |tw|::TERM_CONSTANT -> true,
-                            node.tag == |tw|::TERM_CONSTANT -> {
+                            node.tag == |term_reduction|::TERM_DUMMY || node.tag > |term_reduction|::TERM_CONSTANT -> true,
+                            node.tag == |term_reduction|::TERM_CONSTANT -> {
                                 let decl_u64: u64 = node.payload as u64;
                                 match decl_u64 >= base_u64 && decl_u64 < end_u64 {
                                     true -> true,
@@ -157,7 +157,7 @@ public machine contains_any_inductive_into(
     }
 
     machine push_node_children(
-        node: |tw|::TermNode,
+        node: |term_reduction|::TermNode,
         cc: u64,
         pending: @mutable [u32],
         top: u64
@@ -187,7 +187,7 @@ public machine contains_any_inductive_into(
 // Unwind an application spine `f a_0 ... a_{k-1}` into `out_args[0..k]` in
 // application order with zero heap allocation.
 public machine unwind_app(
-    arena: @[|tw|::TermNode],
+    arena: @[|term_reduction|::TermNode],
     arena_len: u32,
     root: u32,
     out_args: @mutable [u32]
@@ -201,7 +201,7 @@ public machine unwind_app(
     }
 
     machine walk(
-        arena: @[|tw|::TermNode],
+        arena: @[|term_reduction|::TermNode],
         eff_len: u64,
         current: u32,
         out_args: @mutable [u32],
@@ -216,11 +216,11 @@ public machine unwind_app(
         let outcome: UnwindResult = match handle >= eff_len || handle >= arena.length {
             true -> UnwindResult { ok: false, head: current, arg_count: 0u64 },
             _ -> {
-                let node: |tw|::TermNode = arena[handle];
-                match node.tag == |tw|::TERM_DUMMY || node.tag > |tw|::TERM_CONSTANT {
+                let node: |term_reduction|::TermNode = arena[handle];
+                match node.tag == |term_reduction|::TERM_DUMMY || node.tag > |term_reduction|::TERM_CONSTANT {
                     true -> UnwindResult { ok: false, head: current, arg_count: 0u64 },
                     _ ->
-                        match node.tag == |tw|::TERM_APPLY {
+                        match node.tag == |term_reduction|::TERM_APPLY {
                             true ->
                                 match count < out_args.length && count < eff_len && (node.c1 as u64) < eff_len {
                                     true -> {
@@ -259,25 +259,25 @@ public data Head [copy] {
 // Parameters must reduce to the original binders. Indices cannot contain
 // any member of the block.
 public machine check_inductive_head(
-    term_info: @[|tw|::TermSummary],
+    term_info: @[|term_reduction|::TermSummary],
     intern_slots: @mutable [|syntax|::Slot],
-    arena: @mutable [|tw|::TermNode],
+    arena: @mutable [|term_reduction|::TermNode],
     arena_len: @mutable u32,
-    levels: @mutable [|lv|::LevelNode],
+    levels: @mutable [|levels|::LevelNode],
     level_len: @mutable u32,
-    decls: @[|tw|::SignatureEntry],
+    decls: @[|term_reduction|::SignatureEntry],
     term: u32,
     head: Head,
     members: @[|rules|::Member],
-    budget: @mutable |tw|::Budget,
+    budget: @mutable |term_reduction|::Budget,
     out_indices: @mutable [u32],
     scratch_args: @mutable [u32],
     scratch_seen: @mutable [bool8],
     scratch_pending: @mutable [u32],
-    level_visits: @mutable [|lv|::LevelVisit],
-    normal_params: @mutable [|lv|::NormalParameter],
-    slots: @mutable [|rm|::RemapSlot],
-    work: @mutable [|tw|::RemapFrame],
+    level_visits: @mutable [|levels|::LevelVisit],
+    normal_params: @mutable [|levels|::NormalParameter],
+    slots: @mutable [|remapping_cache|::RemapSlot],
+    work: @mutable [|term_reduction|::RemapFrame],
     reduction_args: @mutable [u32],
     steps: u64
 ) -> HeadCheckResult {
@@ -288,11 +288,11 @@ public machine check_inductive_head(
     let outcome: HeadCheckResult = match {
         !unw.ok || (byte_length as u64) > arena.length || row >= arena.length || unw.head >= byte_length -> wrong,
         _ -> {
-            let node: |tw|::TermNode = arena[row];
+            let node: |term_reduction|::TermNode = arena[row];
             let decl: u64 = node.payload as u64;
             let base: u64 = head.base as u64;
             match {
-                node.tag != |tw|::TERM_CONSTANT || decl < base -> wrong,
+                node.tag != |term_reduction|::TERM_CONSTANT || decl < base -> wrong,
                 _ -> {
                     let mask: u64 = decl - base;
                     let member: u32 = mask as u32;
@@ -300,19 +300,20 @@ public machine check_inductive_head(
                         Target::Any -> true,
                         Target::Member { index } -> member == index
                     };
-                    let identity: |lv|::LevelCompareResult = |lv|::identity_arguments(
+                    let identity: |levels|::LevelCompareResult = |levels|::identity_arguments(
                         @levels[..],
                         $level_len,
-                        |tw|::constant_arguments(node),
+                        |term_reduction|::constant_arguments(node),
                         head.level_arity,
                         level_visits,
                         normal_params
                     );
                     match {
                         !wanted || member >= head.num_mutual || mask >= members.length -> wrong,
-                        identity.status != |lv|::LEVEL_OK -> HeadCheckResult {
+                        identity.status != |levels|::LEVEL_OK ->
+                            HeadCheckResult {
                                 status: IND_ERR_KERNEL,
-                                kernel_status: |tw|::level_error(identity.status),
+                                kernel_status: |term_reduction|::level_error(identity.status),
                                 ..
                             },
                         !identity.holds -> wrong,
@@ -359,20 +360,20 @@ public machine check_inductive_head(
     outcome
 
     machine check_params(
-        term_info: @[|tw|::TermSummary],
+        term_info: @[|term_reduction|::TermSummary],
         intern_slots: @mutable [|syntax|::Slot],
-        arena: @mutable [|tw|::TermNode],
+        arena: @mutable [|term_reduction|::TermNode],
         arena_len: @mutable u32,
-        levels: @mutable [|lv|::LevelNode],
+        levels: @mutable [|levels|::LevelNode],
         level_len: @mutable u32,
-        decls: @[|tw|::SignatureEntry],
+        decls: @[|term_reduction|::SignatureEntry],
         head: Head,
         args: @[u32],
         index: u64,
-        budget: @mutable |tw|::Budget,
-        level_visits: @mutable [|lv|::LevelVisit],
-        slots: @mutable [|rm|::RemapSlot],
-        work: @mutable [|tw|::RemapFrame],
+        budget: @mutable |term_reduction|::Budget,
+        level_visits: @mutable [|levels|::LevelVisit],
+        slots: @mutable [|remapping_cache|::RemapSlot],
+        work: @mutable [|term_reduction|::RemapFrame],
         reduction_args: @mutable [u32],
         steps: u64
     ) -> HeadCheckResult
@@ -384,7 +385,7 @@ public machine check_inductive_head(
             false -> HeadCheckResult { status: IND_OK, .. },
             true -> {
                 let expected: u64 = (head.depth_after_params as u64) + (args.length - 1 - index);
-                let result: |tw|::TermOpResult = |tw|::weak_head_normalize(
+                let result: |term_reduction|::TermOpResult = |term_reduction|::weak_head_normalize(
                     term_info,
                     intern_slots,
                     @mutable intern_count,
@@ -405,8 +406,8 @@ public machine check_inductive_head(
                 $arena_len = result.next_len;
                 let header: u64 = result.handle as u64;
                 match {
-                    result.status != |tw|::KERNEL_OK -> HeadCheckResult { status: IND_ERR_KERNEL, kernel_status: result.status, .. },
-                    header >= arena.length || arena[header].tag != |tw|::TERM_VARIABLE || (arena[header].payload as u64) != expected ->
+                    result.status != |term_reduction|::KERNEL_OK -> HeadCheckResult { status: IND_ERR_KERNEL, kernel_status: result.status, .. },
+                    header >= arena.length || arena[header].tag != |term_reduction|::TERM_VARIABLE || (arena[header].payload as u64) != expected ->
                         HeadCheckResult { status: IND_ERR_PARAM_MISMATCH, .. },
                     _ ->
                         check_params(
@@ -434,7 +435,7 @@ public machine check_inductive_head(
     }
 
     machine check_and_copy_indices(
-        arena: @[|tw|::TermNode],
+        arena: @[|term_reduction|::TermNode],
         arena_len: u32,
         args: @[u32],
         param_count: u64,

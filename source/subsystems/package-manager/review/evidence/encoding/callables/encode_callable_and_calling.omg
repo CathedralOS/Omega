@@ -568,9 +568,9 @@ public machine encode_crash_summary_header(
                     match count_status != ENCODE_STATUS_OK {
                         true -> count_status,
                         false -> {
-                            let req_status: u8 = writer_push_bool(writer, output_buffer, has_structural_requirements);
-                            match req_status != ENCODE_STATUS_OK {
-                                true -> req_status,
+                            let requirement_flag_status: u8 = writer_push_bool(writer, output_buffer, has_structural_requirements);
+                            match requirement_flag_status != ENCODE_STATUS_OK {
+                                true -> requirement_flag_status,
                                 false -> encode_inferred_crash(writer, output_buffer, inferred_tag, inferred_causes)
                             }
                         }
@@ -788,9 +788,9 @@ public machine encode_declaration_abi(
     let outcome: u8 = match coord_status != ENCODE_STATUS_OK {
         true -> coord_status,
         false -> {
-            let req_status: u8 = writer_push_framed_pool_span(writer, output_buffer, text_pool, requirement_start, requirement_length);
-            match req_status != ENCODE_STATUS_OK {
-                true -> req_status,
+            let requirement_span_status: u8 = writer_push_framed_pool_span(writer, output_buffer, text_pool, requirement_start, requirement_length);
+            match requirement_span_status != ENCODE_STATUS_OK {
+                true -> requirement_span_status,
                 false -> {
                     let app_status: u8 = writer_push_framed_pool_span(writer, output_buffer, text_pool, declaring_app_start, declaring_app_length);
                     match app_status != ENCODE_STATUS_OK {
@@ -824,9 +824,9 @@ public machine encode_declaration_abi(
             true -> ENCODE_STATUS_OK,
             false -> {
                 let entry: DeclarationAbiOperandRecord = inner_operands[operand_index];
-                let ord_status: u8 = writer_push_u32_le(inner_writer, inner_output, entry.ordinal);
-                match ord_status != ENCODE_STATUS_OK {
-                    true -> ord_status,
+                let ordinal_status: u8 = writer_push_u32_le(inner_writer, inner_output, entry.ordinal);
+                match ordinal_status != ENCODE_STATUS_OK {
+                    true -> ordinal_status,
                     false -> {
                         let kind_status: u8 = writer_push_u8(inner_writer, inner_output, entry.operand_kind);
                         match kind_status != ENCODE_STATUS_OK {
@@ -866,9 +866,9 @@ public machine encode_native_parameter_origin(
             match tag_status != ENCODE_STATUS_OK {
                 true -> tag_status,
                 false -> {
-                    let ord_status: u8 = writer_push_u32_le(writer, output_buffer, origin.primary_ordinal);
-                    match ord_status != ENCODE_STATUS_OK {
-                        true -> ord_status,
+                    let ordinal_status: u8 = writer_push_u32_le(writer, output_buffer, origin.primary_ordinal);
+                    match ordinal_status != ENCODE_STATUS_OK {
+                        true -> ordinal_status,
                         false -> writer_push_u16_le(writer, output_buffer, origin.shape_or_size)
                     }
                 }
@@ -921,9 +921,9 @@ public machine encode_callback_destination(
             match tag_status != ENCODE_STATUS_OK {
                 true -> tag_status,
                 false -> {
-                    let ord_status: u8 = writer_push_u32_le(writer, output_buffer, destination.native_ordinal);
-                    match ord_status != ENCODE_STATUS_OK {
-                        true -> ord_status,
+                    let ordinal_status: u8 = writer_push_u32_le(writer, output_buffer, destination.native_ordinal);
+                    match ordinal_status != ENCODE_STATUS_OK {
+                        true -> ordinal_status,
                         false -> writer_push_u32_le(writer, output_buffer, destination.layout_index)
                     }
                 }
@@ -965,13 +965,13 @@ public machine encode_layout_placement(
                             match width_status != ENCODE_STATUS_OK {
                                 true -> width_status,
                                 false -> {
-                                    let dst_status: u8 = writer_push_u64_le(writer, output_buffer, placement.destination_lsb);
-                                    match dst_status != ENCODE_STATUS_OK {
-                                        true -> dst_status,
+                                    let destination_status: u8 = writer_push_u64_le(writer, output_buffer, placement.destination_lsb);
+                                    match destination_status != ENCODE_STATUS_OK {
+                                        true -> destination_status,
                                         false -> {
-                                            let src_status: u8 = writer_push_u64_le(writer, output_buffer, placement.source_lsb);
-                                            match src_status != ENCODE_STATUS_OK {
-                                                true -> src_status,
+                                            let source_status: u8 = writer_push_u64_le(writer, output_buffer, placement.source_lsb);
+                                            match source_status != ENCODE_STATUS_OK {
+                                                true -> source_status,
                                                 false -> writer_push_u64_le(writer, output_buffer, placement.bit_width)
                                             }
                                         }

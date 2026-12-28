@@ -196,13 +196,13 @@ machine build(builder: @mutable BuildPlan) {{
 }}
 "
     );
-    let main = format!("use {{bound}}/main.omg as bound;\n\nmachine main() {{\n{body}}}\n");
+    let main_source = format!("use {{bound}}/main.omg as bound;\n\nmachine main() {{\n{body}}}\n");
     let scratch = project::stage(
         name,
         &[
             ("bound_library/main.omg", BOUND_LIBRARY),
             ("bound_library/build.omg", &library_build),
-            ("main.omg", &main),
+            ("main.omg", &main_source),
             (
                 "build.omg",
                 "use main.omg as app;
@@ -270,9 +270,17 @@ fn compile_windows_console(target: &str, machine: u16) -> TemporaryDirectory {
     assert!(output.status.success(), "{output:?}");
     let image = std::fs::read(build.path().join("bound_user.exe")).unwrap();
     assert!(image.starts_with(b"MZ"), "{target}");
-    let pe = u32::from_le_bytes(image[0x3c..0x40].try_into().unwrap()) as usize;
-    assert_eq!(&image[pe..pe + 4], b"PE\0\0", "{target}");
-    assert_eq!(&image[pe + 4..pe + 6], &machine.to_le_bytes(), "{target}");
+    let pe_header_offset = u32::from_le_bytes(image[0x3c..0x40].try_into().unwrap()) as usize;
+    assert_eq!(
+        &image[pe_header_offset..pe_header_offset + 4],
+        b"PE\0\0",
+        "{target}"
+    );
+    assert_eq!(
+        &image[pe_header_offset + 4..pe_header_offset + 6],
+        &machine.to_le_bytes(),
+        "{target}"
+    );
     for import in [b"msvcrt.dll\0".as_slice(), b"_write\0"] {
         assert!(
             image.windows(import.len()).any(|bytes| bytes == import),

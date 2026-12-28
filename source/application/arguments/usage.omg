@@ -2,7 +2,7 @@
 use arguments/invocation.omg as request;
 use {source_rewrite}/rules.omg;
 use {system}/console/console.omg;
-use {system}/console/stderr.omg as err;
+use {system}/console/stderr.omg;
 use {omega}/language/core/authority/process_authority.omg as process;
 
 public machine write_option_error(
@@ -13,11 +13,11 @@ public machine write_option_error(
 {
     match length <= argument.length {
         true -> {
-            |err|::ErrorConsole::write("unrecognized option `");
-            |err|::ErrorConsole::write(@argument[..length]);
-            |err|::ErrorConsole::write_line("`");
+            |stderr|::ErrorConsole::write("unrecognized option `");
+            |stderr|::ErrorConsole::write(@argument[..length]);
+            |stderr|::ErrorConsole::write_line("`");
         },
-        false -> |err|::ErrorConsole::write_line("omega: could not read a complete command-line argument")
+        false -> |stderr|::ErrorConsole::write_line("omega: could not read a complete command-line argument")
     };
 }
 
@@ -84,13 +84,13 @@ machine option_error(
 {
     match issue {
         |request|::OptionIssue::DuplicateFlag -> {
-            |err|::ErrorConsole::write("duplicate ");
-            |err|::ErrorConsole::write_line(token);
+            |stderr|::ErrorConsole::write("duplicate ");
+            |stderr|::ErrorConsole::write_line(token);
         },
         |request|::OptionIssue::UnexpectedPositional -> {
-            |err|::ErrorConsole::write("unexpected extra argument `");
-            |err|::ErrorConsole::write(token);
-            |err|::ErrorConsole::write_line("`");
+            |stderr|::ErrorConsole::write("unexpected extra argument `");
+            |stderr|::ErrorConsole::write(token);
+            |stderr|::ErrorConsole::write_line("`");
         },
         |request|::OptionIssue::MissingValue -> value_error(token, " requires a value"),
         |request|::OptionIssue::InvalidValue -> value_error(token, " requires a nonempty value, not an option"),
@@ -106,20 +106,20 @@ public machine analyze_error(
     reaches |process|::StandardOutput + |process|::StandardError
 {
     match length <= argument.length {
-        false -> |err|::ErrorConsole::write_line("omega: could not read a complete command-line argument"),
+        false -> |stderr|::ErrorConsole::write_line("omega: could not read a complete command-line argument"),
         true -> {
             let token: @[u8] = @argument[..length];
             match reason {
                 |request|::AnalyzeUsageReason::Option { issue } -> option_error(issue, token),
                 |request|::AnalyzeUsageReason::InvalidNumber -> value_error(token, " expects a nonnegative integer in range"),
                 |request|::AnalyzeUsageReason::InvalidMaxBytes ->
-                    |err|::ErrorConsole::write_line("--max-psi-input-bytes requires a nonnegative integer byte count"),
-                |request|::AnalyzeUsageReason::DuplicateView -> |err|::ErrorConsole::write_line("duplicate report view"),
-                |request|::AnalyzeUsageReason::FindingStartsAtOne -> |err|::ErrorConsole::write_line("finding numbers start at 1"),
-                |request|::AnalyzeUsageReason::AllWithIndividualRules -> |err|::ErrorConsole::write_line("choose --all or individual rules"),
-                |request|::AnalyzeUsageReason::PercentageOutOfRange -> |err|::ErrorConsole::write_line("analysis percentages must be between 0 and 100"),
-                |request|::AnalyzeUsageReason::MaxBytesRequiresArtifact -> |err|::ErrorConsole::write_line("--max-psi-input-bytes requires --artifact"),
-                |request|::AnalyzeUsageReason::NeedSingleInput -> |err|::ErrorConsole::write_line("provide exactly one <root.omg> or --artifact <file>")
+                    |stderr|::ErrorConsole::write_line("--max-psi-input-bytes requires a nonnegative integer byte count"),
+                |request|::AnalyzeUsageReason::DuplicateView -> |stderr|::ErrorConsole::write_line("duplicate report view"),
+                |request|::AnalyzeUsageReason::FindingStartsAtOne -> |stderr|::ErrorConsole::write_line("finding numbers start at 1"),
+                |request|::AnalyzeUsageReason::AllWithIndividualRules -> |stderr|::ErrorConsole::write_line("choose --all or individual rules"),
+                |request|::AnalyzeUsageReason::PercentageOutOfRange -> |stderr|::ErrorConsole::write_line("analysis percentages must be between 0 and 100"),
+                |request|::AnalyzeUsageReason::MaxBytesRequiresArtifact -> |stderr|::ErrorConsole::write_line("--max-psi-input-bytes requires --artifact"),
+                |request|::AnalyzeUsageReason::NeedSingleInput -> |stderr|::ErrorConsole::write_line("provide exactly one <root.omg> or --artifact <file>")
             };
         }
     };
@@ -143,18 +143,18 @@ public machine complexity_error(
     reaches |process|::StandardOutput + |process|::StandardError
 {
     match length <= argument.length {
-        false -> |err|::ErrorConsole::write_line("omega: could not read a complete command-line argument"),
+        false -> |stderr|::ErrorConsole::write_line("omega: could not read a complete command-line argument"),
         true -> {
             let token: @[u8] = @argument[..length];
             match reason {
                 |request|::ComplexityUsageReason::Option { issue } -> option_error(issue, token),
                 |request|::ComplexityUsageReason::InvalidNumber -> value_error(token, " expects a nonnegative integer"),
                 |request|::ComplexityUsageReason::BinariesMustPair ->
-                    |err|::ErrorConsole::write_line("--baseline-binary and --candidate-binary must be supplied together"),
+                    |stderr|::ErrorConsole::write_line("--baseline-binary and --candidate-binary must be supplied together"),
                 |request|::ComplexityUsageReason::BinariesRequireMeasurements ->
-                    |err|::ErrorConsole::write_line("--baseline-binary and --candidate-binary require --measurements"),
-                |request|::ComplexityUsageReason::MeasurementsRequireCompare -> |err|::ErrorConsole::write_line("--measurements requires --compare"),
-                |request|::ComplexityUsageReason::MissingRoot -> |err|::ErrorConsole::write_line("missing <root.omg>")
+                    |stderr|::ErrorConsole::write_line("--baseline-binary and --candidate-binary require --measurements"),
+                |request|::ComplexityUsageReason::MeasurementsRequireCompare -> |stderr|::ErrorConsole::write_line("--measurements requires --compare"),
+                |request|::ComplexityUsageReason::MissingRoot -> |stderr|::ErrorConsole::write_line("missing <root.omg>")
             };
         }
     };
@@ -167,8 +167,8 @@ machine value_error(
 )
     reaches |process|::StandardError
 {
-    |err|::ErrorConsole::write(flag);
-    |err|::ErrorConsole::write_line(reason);
+    |stderr|::ErrorConsole::write(flag);
+    |stderr|::ErrorConsole::write_line(reason);
 }
 
 public machine complexity(
@@ -187,13 +187,13 @@ public machine rewrite_rule_error(
 )
     reaches |process|::StandardOutput + |process|::StandardError
 {
-    |err|::ErrorConsole::write(reason);
-    |err|::ErrorConsole::write(" rewrite rule `");
+    |stderr|::ErrorConsole::write(reason);
+    |stderr|::ErrorConsole::write(" rewrite rule `");
     match length <= argument.length {
-        true -> |err|::ErrorConsole::write(@argument[..length]),
+        true -> |stderr|::ErrorConsole::write(@argument[..length]),
         false -> {}
     };
-    |err|::ErrorConsole::write_line("`");
+    |stderr|::ErrorConsole::write_line("`");
     rewrite(true);
 }
 
@@ -233,7 +233,7 @@ public machine rewrite(
         reaches |process|::StandardOutput + |process|::StandardError
     {
         match error {
-            true -> |err|::ErrorConsole::write(text),
+            true -> |stderr|::ErrorConsole::write(text),
             false -> |console|::Console::write(text)
         };
     }
@@ -337,7 +337,7 @@ machine write_usage(
 {
     match error {
         true -> {
-            |err|::ErrorConsole::write_line(text);
+            |stderr|::ErrorConsole::write_line(text);
         },
         false -> {
             |console|::Console::write_line(text);

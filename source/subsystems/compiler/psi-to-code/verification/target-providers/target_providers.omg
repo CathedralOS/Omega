@@ -11,8 +11,8 @@
 // - `target_providers.omg`: receiving admission and unified package entrypoints.
 
 use providers/composition.omg as comp;
-use providers/selections.omg as sel;
-use providers/synchronous_invocations.omg as si;
+use providers/selections.omg;
+use providers/synchronous_invocations.omg;
 
 public const TP_OK: u8 = 0u8;
 public const TP_ERR_NO_TARGET: u8 = 1u8;
@@ -27,8 +27,8 @@ public const TP_ERR_CAPACITY: u8 = 9u8;
 
 public data TerminalTargetProviderProposalMeta [copy] {
     target_id: u64;
-    terminal_psi_digest: |si|::Digest32;
-    optimization_selection_digest: |si|::Digest32;
+    terminal_psi_digest: |synchronous_invocations|::Digest32;
+    optimization_selection_digest: |synchronous_invocations|::Digest32;
     application_required: bool8;
     selection_ok: bool8;
 }
@@ -65,7 +65,7 @@ public machine tp_err(
 }
 
 machine check_plans_target_loop(
-    plans: @[|si|::ProviderPlanSpec],
+    plans: @[|synchronous_invocations|::ProviderPlanSpec],
     target_id: u64,
     index: u64
 ) -> u8
@@ -74,8 +74,8 @@ machine check_plans_target_loop(
 {
     let outcome: u8 = match index < plans.length {
         true -> {
-            let position: |si|::ProviderPlanSpec = plans[index];
-            match !|sel|::selected_plan_target_ok(position) {
+            let position: |synchronous_invocations|::ProviderPlanSpec = plans[index];
+            match !|selections|::selected_plan_target_ok(position) {
                 true -> TP_ERR_NO_TARGET,
                 false -> {
                     match position.target_id != target_id {
@@ -91,8 +91,8 @@ machine check_plans_target_loop(
 }
 
 machine rosters_equal_loop(
-    left_slice: @[|sel|::ProviderInstallationSelection],
-    bytes: @[|sel|::ProviderInstallationSelection],
+    left_slice: @[|selections|::ProviderInstallationSelection],
+    bytes: @[|selections|::ProviderInstallationSelection],
     byte_length: u64,
     index: u64
 ) -> bool8
@@ -101,7 +101,7 @@ machine rosters_equal_loop(
 {
     let outcome: bool8 = match index < byte_length {
         true -> {
-            match !|sel|::installation_eq(left_slice[index], bytes[index]) {
+            match !|selections|::installation_eq(left_slice[index], bytes[index]) {
                 true -> false,
                 false -> rosters_equal_loop(left_slice, bytes, byte_length, index + 1u64)
             }
@@ -112,8 +112,8 @@ machine rosters_equal_loop(
 }
 
 machine copy_installations_loop(
-    source: @[|sel|::ProviderInstallationSelection],
-    destination: @mutable [|sel|::ProviderInstallationSelection],
+    source: @[|selections|::ProviderInstallationSelection],
+    destination: @mutable [|selections|::ProviderInstallationSelection],
     byte_length: u64,
     index: u64
 )
@@ -132,8 +132,8 @@ machine copy_installations_loop(
 // Catalog admission verifies every supplied installation maps to a canonical
 // candidate conformance entry in the module with no duplicate boundary bindings.
 machine installation_in_candidates_loop(
-    inst: |sel|::ProviderInstallationSelection,
-    candidates: @[|sel|::ProviderCandidateConformance],
+    instruction: |selections|::ProviderInstallationSelection,
+    candidates: @[|selections|::ProviderCandidateConformance],
     index: u64
 ) -> bool8
     requires index <= candidates.length
@@ -141,13 +141,13 @@ machine installation_in_candidates_loop(
 {
     let outcome: bool8 = match index < candidates.length {
         true -> {
-            let count: |sel|::ProviderCandidateConformance = candidates[index];
-            let ok: bool8 = inst.boundary_id != 0u64 && inst.candidate_machine_id != 0u64 && inst.provider_identity != 0u64 && inst.provider_declaration_id != 0u64
-                && count.boundary_id == inst.boundary_id && count.candidate_machine_id == inst.candidate_machine_id && count.provider_identity == inst.provider_identity
-                && count.provider_declaration_id == inst.provider_declaration_id;
+            let count: |selections|::ProviderCandidateConformance = candidates[index];
+            let ok: bool8 = instruction.boundary_id != 0u64 && instruction.candidate_machine_id != 0u64 && instruction.provider_identity != 0u64
+                && instruction.provider_declaration_id != 0u64 && count.boundary_id == instruction.boundary_id && count.candidate_machine_id == instruction.candidate_machine_id
+                && count.provider_identity == instruction.provider_identity && count.provider_declaration_id == instruction.provider_declaration_id;
             match ok {
                 true -> true,
-                false -> installation_in_candidates_loop(inst, candidates, index + 1u64)
+                false -> installation_in_candidates_loop(instruction, candidates, index + 1u64)
             }
         },
         false -> false
@@ -156,7 +156,7 @@ machine installation_in_candidates_loop(
 }
 
 machine supplied_nondecreasing_by_boundary_loop(
-    supplied: @[|sel|::ProviderInstallationSelection],
+    supplied: @[|selections|::ProviderInstallationSelection],
     byte_length: u64,
     index: u64
 ) -> bool8
@@ -176,7 +176,7 @@ machine supplied_nondecreasing_by_boundary_loop(
 }
 
 machine supplied_has_duplicate_boundary_before(
-    supplied: @[|sel|::ProviderInstallationSelection],
+    supplied: @[|selections|::ProviderInstallationSelection],
     limit: u64,
     boundary_id: u64,
     index: u64
@@ -197,11 +197,11 @@ machine supplied_has_duplicate_boundary_before(
 }
 
 machine check_catalog_installations_loop(
-    supplied: @[|sel|::ProviderInstallationSelection],
+    supplied: @[|selections|::ProviderInstallationSelection],
     byte_length: u64,
     index: u64,
     sorted_by_boundary: bool8,
-    candidates: @[|sel|::ProviderCandidateConformance]
+    candidates: @[|selections|::ProviderCandidateConformance]
 ) -> bool8
     requires byte_length <= supplied.length && index <= byte_length
     terminates by byte_length - index
@@ -229,18 +229,18 @@ machine check_catalog_installations_loop(
 }
 
 public machine selection_from_plans_slices(
-    plans: @[|si|::ProviderPlanSpec],
-    rows: @[|si|::PlanRowSpec],
-    receivers: @[|si|::ReceiverApplicationSpec],
+    plans: @[|synchronous_invocations|::ProviderPlanSpec],
+    rows: @[|synchronous_invocations|::PlanRowSpec],
+    receivers: @[|synchronous_invocations|::ReceiverApplicationSpec],
     receiver_reqs: @[u64],
     provider_selections: @[|comp|::ModuleProviderSelectionSpec],
     schemas: @[|comp|::ServiceSchemaEntry],
-    candidates: @[|sel|::ProviderCandidateConformance],
-    req_groups: @[|sel|::ProviderInstanceRequirementGroup],
-    req_instances: @[|sel|::RequiredProviderInstance],
-    projected_rows_scratch: @mutable [|sel|::ProjectedRowSlice],
+    candidates: @[|selections|::ProviderCandidateConformance],
+    req_groups: @[|selections|::ProviderInstanceRequirementGroup],
+    req_instances: @[|selections|::RequiredProviderInstance],
+    projected_rows_scratch: @mutable [|selections|::ProjectedRowSlice],
     projected_positions_scratch: @mutable [u64],
-    out_roster: @mutable [|sel|::ProviderInstallationSelection],
+    out_roster: @mutable [|selections|::ProviderInstallationSelection],
     out_roster_count: @mutable u64
 ) -> TargetProviderAdmitResult {
     $out_roster_count = 0u64;
@@ -248,7 +248,7 @@ public machine selection_from_plans_slices(
     let outcome: TargetProviderAdmitResult = match schema_status != |comp|::COMP_OK {
         true -> tp_err(TP_ERR_SCHEMA_INVALID, schema_status),
         false -> {
-            let roster_status: u8 = |sel|::checked_candidate_roster_slices(
+            let roster_status: u8 = |selections|::checked_candidate_roster_slices(
                 plans,
                 rows,
                 receivers,
@@ -261,7 +261,7 @@ public machine selection_from_plans_slices(
                 out_roster,
                 out_roster_count
             );
-            match roster_status != |sel|::SEL_OK {
+            match roster_status != |selections|::SEL_OK {
                 true -> tp_err(TP_ERR_ROSTER_BUILD, roster_status),
                 false -> tp_ok($out_roster_count, 0u64)
             }
@@ -272,15 +272,15 @@ public machine selection_from_plans_slices(
 
 public machine admit_checked_roster_slices(
     target_id: u64,
-    plans: @[|si|::ProviderPlanSpec],
-    rows: @[|si|::PlanRowSpec],
-    receivers: @[|si|::ReceiverApplicationSpec],
+    plans: @[|synchronous_invocations|::ProviderPlanSpec],
+    rows: @[|synchronous_invocations|::PlanRowSpec],
+    receivers: @[|synchronous_invocations|::ReceiverApplicationSpec],
     receiver_reqs: @[u64],
-    methods: @[|si|::ServiceMethodSpec],
-    invocations: @[|si|::ServiceSynchronousInvocation],
-    candidates: @[|sel|::ProviderCandidateConformance],
-    req_groups: @[|sel|::ProviderInstanceRequirementGroup],
-    req_instances: @[|sel|::RequiredProviderInstance],
+    methods: @[|synchronous_invocations|::ServiceMethodSpec],
+    invocations: @[|synchronous_invocations|::ServiceSynchronousInvocation],
+    candidates: @[|selections|::ProviderCandidateConformance],
+    req_groups: @[|selections|::ProviderInstanceRequirementGroup],
+    req_instances: @[|selections|::RequiredProviderInstance],
     machines: @[|comp|::MachineCallNode],
     boundaries: @[|comp|::BoundaryDeclSpec],
     services: @[|comp|::ServiceDeclSpec],
@@ -291,18 +291,18 @@ public machine admit_checked_roster_slices(
     closure_has_target: bool8,
     closure_target_id: u64,
     folded_deps: @[|comp|::FoldedConstantDependencySpec],
-    supplied: @[|sel|::ProviderInstallationSelection],
+    supplied: @[|selections|::ProviderInstallationSelection],
     supplied_len: u64,
-    projected_rows_scratch: @mutable [|sel|::ProjectedRowSlice],
+    projected_rows_scratch: @mutable [|selections|::ProjectedRowSlice],
     projected_positions_scratch: @mutable [u64],
     inventory_visited_scratch: @mutable [u8],
     inventory_stack_scratch: @mutable [u64],
     inventory_slots_scratch: @mutable [u64],
-    inventory_entries_scratch: @mutable [|si|::SynchronousEntryIdentity],
+    inventory_entries_scratch: @mutable [|synchronous_invocations|::SynchronousEntryIdentity],
     requirement_slots_scratch: @mutable [|comp|::RequirementSlot],
-    row_facts_scratch: @mutable [|si|::RowFactsSlice],
-    checked_targets_scratch: @mutable [|si|::SynchronousBoundaryTarget],
-    checked_entries_scratch: @mutable [|si|::SynchronousEntryIdentity],
+    row_facts_scratch: @mutable [|synchronous_invocations|::RowFactsSlice],
+    checked_targets_scratch: @mutable [|synchronous_invocations|::SynchronousBoundaryTarget],
+    checked_entries_scratch: @mutable [|synchronous_invocations|::SynchronousEntryIdentity],
     fused_row_position_starts_scratch: @mutable [u64],
     fused_row_position_lengths_scratch: @mutable [u64],
     fused_row_has_projection_scratch: @mutable [u8],
@@ -312,16 +312,16 @@ public machine admit_checked_roster_slices(
     sync_plan_edges_scratch: @mutable [u64],
     sync_plan_row_node_starts_scratch: @mutable [u64],
     sync_plan_row_node_lengths_scratch: @mutable [u64],
-    sync_row_edges_scratch: @mutable [|si|::RowEdge],
-    sync_authored_targets_scratch: @mutable [|si|::SynchronousBoundaryTarget],
-    sync_authored_entries_scratch: @mutable [|si|::SynchronousEntryIdentity],
-    sync_row_nodes_scratch: @mutable [|si|::RowCompositionNode],
+    sync_row_edges_scratch: @mutable [|synchronous_invocations|::RowEdge],
+    sync_authored_targets_scratch: @mutable [|synchronous_invocations|::SynchronousBoundaryTarget],
+    sync_authored_entries_scratch: @mutable [|synchronous_invocations|::SynchronousEntryIdentity],
+    sync_row_nodes_scratch: @mutable [|synchronous_invocations|::RowCompositionNode],
     sync_color_scratch: @mutable [u8],
     sync_dfs_nodes_scratch: @mutable [u64],
     sync_dfs_edge_positions_scratch: @mutable [u64],
     sync_visited_scratch: @mutable [u8],
     sync_stack_scratch: @mutable [u64],
-    folded_preimages: @mutable [|si|::Digest32]
+    folded_preimages: @mutable [|synchronous_invocations|::Digest32]
 ) -> TargetProviderAdmitResult {
     let target_status: u8 = check_plans_target_loop(plans, target_id, 0u64);
     let outcome: TargetProviderAdmitResult = match target_status != TP_OK {
@@ -430,17 +430,17 @@ public machine admit_checked_roster_slices(
 
 public machine admit_selection_slices(
     target_id: u64,
-    plans: @[|si|::ProviderPlanSpec],
-    rows: @[|si|::PlanRowSpec],
-    receivers: @[|si|::ReceiverApplicationSpec],
+    plans: @[|synchronous_invocations|::ProviderPlanSpec],
+    rows: @[|synchronous_invocations|::PlanRowSpec],
+    receivers: @[|synchronous_invocations|::ReceiverApplicationSpec],
     receiver_reqs: @[u64],
-    methods: @[|si|::ServiceMethodSpec],
-    invocations: @[|si|::ServiceSynchronousInvocation],
+    methods: @[|synchronous_invocations|::ServiceMethodSpec],
+    invocations: @[|synchronous_invocations|::ServiceSynchronousInvocation],
     provider_selections: @[|comp|::ModuleProviderSelectionSpec],
     schemas: @[|comp|::ServiceSchemaEntry],
-    candidates: @[|sel|::ProviderCandidateConformance],
-    req_groups: @[|sel|::ProviderInstanceRequirementGroup],
-    req_instances: @[|sel|::RequiredProviderInstance],
+    candidates: @[|selections|::ProviderCandidateConformance],
+    req_groups: @[|selections|::ProviderInstanceRequirementGroup],
+    req_instances: @[|selections|::RequiredProviderInstance],
     machines: @[|comp|::MachineCallNode],
     boundaries: @[|comp|::BoundaryDeclSpec],
     services: @[|comp|::ServiceDeclSpec],
@@ -450,20 +450,20 @@ public machine admit_selection_slices(
     closure_has_target: bool8,
     closure_target_id: u64,
     folded_deps: @[|comp|::FoldedConstantDependencySpec],
-    supplied_candidates: @[|sel|::ProviderInstallationSelection],
-    expected_roster_scratch: @mutable [|sel|::ProviderInstallationSelection],
-    sorted_supplied_scratch: @mutable [|sel|::ProviderInstallationSelection],
-    folded_preimages_scratch: @mutable [|si|::Digest32],
-    projected_rows_scratch: @mutable [|sel|::ProjectedRowSlice],
+    supplied_candidates: @[|selections|::ProviderInstallationSelection],
+    expected_roster_scratch: @mutable [|selections|::ProviderInstallationSelection],
+    sorted_supplied_scratch: @mutable [|selections|::ProviderInstallationSelection],
+    folded_preimages_scratch: @mutable [|synchronous_invocations|::Digest32],
+    projected_rows_scratch: @mutable [|selections|::ProjectedRowSlice],
     projected_positions_scratch: @mutable [u64],
     inventory_visited_scratch: @mutable [u8],
     inventory_stack_scratch: @mutable [u64],
     inventory_slots_scratch: @mutable [u64],
-    inventory_entries_scratch: @mutable [|si|::SynchronousEntryIdentity],
+    inventory_entries_scratch: @mutable [|synchronous_invocations|::SynchronousEntryIdentity],
     requirement_slots_scratch: @mutable [|comp|::RequirementSlot],
-    row_facts_scratch: @mutable [|si|::RowFactsSlice],
-    checked_targets_scratch: @mutable [|si|::SynchronousBoundaryTarget],
-    checked_entries_scratch: @mutable [|si|::SynchronousEntryIdentity],
+    row_facts_scratch: @mutable [|synchronous_invocations|::RowFactsSlice],
+    checked_targets_scratch: @mutable [|synchronous_invocations|::SynchronousBoundaryTarget],
+    checked_entries_scratch: @mutable [|synchronous_invocations|::SynchronousEntryIdentity],
     fused_row_position_starts_scratch: @mutable [u64],
     fused_row_position_lengths_scratch: @mutable [u64],
     fused_row_has_projection_scratch: @mutable [u8],
@@ -473,10 +473,10 @@ public machine admit_selection_slices(
     sync_plan_edges_scratch: @mutable [u64],
     sync_plan_row_node_starts_scratch: @mutable [u64],
     sync_plan_row_node_lengths_scratch: @mutable [u64],
-    sync_row_edges_scratch: @mutable [|si|::RowEdge],
-    sync_authored_targets_scratch: @mutable [|si|::SynchronousBoundaryTarget],
-    sync_authored_entries_scratch: @mutable [|si|::SynchronousEntryIdentity],
-    sync_row_nodes_scratch: @mutable [|si|::RowCompositionNode],
+    sync_row_edges_scratch: @mutable [|synchronous_invocations|::RowEdge],
+    sync_authored_targets_scratch: @mutable [|synchronous_invocations|::SynchronousBoundaryTarget],
+    sync_authored_entries_scratch: @mutable [|synchronous_invocations|::SynchronousEntryIdentity],
+    sync_row_nodes_scratch: @mutable [|synchronous_invocations|::RowCompositionNode],
     sync_color_scratch: @mutable [u8],
     sync_dfs_nodes_scratch: @mutable [u64],
     sync_dfs_edge_positions_scratch: @mutable [u64],
@@ -488,7 +488,7 @@ public machine admit_selection_slices(
         true -> tp_err(TP_ERR_SCHEMA_INVALID, schema_status),
         false -> {
             mutable expected_count: u64 = 0u64;
-            let roster_status: u8 = |sel|::checked_candidate_roster_slices(
+            let roster_status: u8 = |selections|::checked_candidate_roster_slices(
                 plans,
                 rows,
                 receivers,
@@ -501,7 +501,7 @@ public machine admit_selection_slices(
                 expected_roster_scratch,
                 @mutable expected_count
             );
-            match roster_status != |sel|::SEL_OK {
+            match roster_status != |selections|::SEL_OK {
                 true -> tp_err(TP_ERR_ROSTER_BUILD, roster_status),
                 false -> {
                     match supplied_candidates.length != expected_count || expected_count > expected_roster_scratch.length {
@@ -568,13 +568,13 @@ public machine admit_selection_slices(
                                     // If supplied is already sorted (or <= 1) and didn't equal expected, skip copying and sorting.
                                     let already_sorted: bool8 = match expected_count <= 1u64 {
                                         true -> true,
-                                        false -> |sel|::installations_nondecreasing_loop(supplied_candidates, expected_count, 1u64)
+                                        false -> |selections|::installations_nondecreasing_loop(supplied_candidates, expected_count, 1u64)
                                     };
                                     match already_sorted || expected_count > sorted_supplied_scratch.length {
                                         true -> tp_err(TP_ERR_ROSTER_DIFFERS, 0u8),
                                         false -> {
                                             copy_installations_loop(supplied_candidates, sorted_supplied_scratch, expected_count, 0u64);
-                                            |sel|::heapsort_installations(sorted_supplied_scratch, expected_count);
+                                            |selections|::heapsort_installations(sorted_supplied_scratch, expected_count);
                                             let sorted_equal: bool8 = rosters_equal_loop(
                                                 @sorted_supplied_scratch[..],
                                                 @expected_roster_scratch[..],
@@ -653,15 +653,15 @@ public machine admit_selection_slices(
 
 public machine admit_selected_checked_providers_slices(
     target_id: u64,
-    plans: @[|si|::ProviderPlanSpec],
-    rows: @[|si|::PlanRowSpec],
-    receivers: @[|si|::ReceiverApplicationSpec],
+    plans: @[|synchronous_invocations|::ProviderPlanSpec],
+    rows: @[|synchronous_invocations|::PlanRowSpec],
+    receivers: @[|synchronous_invocations|::ReceiverApplicationSpec],
     receiver_reqs: @[u64],
-    methods: @[|si|::ServiceMethodSpec],
-    invocations: @[|si|::ServiceSynchronousInvocation],
-    candidates: @[|sel|::ProviderCandidateConformance],
-    req_groups: @[|sel|::ProviderInstanceRequirementGroup],
-    req_instances: @[|sel|::RequiredProviderInstance],
+    methods: @[|synchronous_invocations|::ServiceMethodSpec],
+    invocations: @[|synchronous_invocations|::ServiceSynchronousInvocation],
+    candidates: @[|selections|::ProviderCandidateConformance],
+    req_groups: @[|selections|::ProviderInstanceRequirementGroup],
+    req_instances: @[|selections|::RequiredProviderInstance],
     machines: @[|comp|::MachineCallNode],
     boundaries: @[|comp|::BoundaryDeclSpec],
     services: @[|comp|::ServiceDeclSpec],
@@ -672,18 +672,18 @@ public machine admit_selected_checked_providers_slices(
     closure_has_target: bool8,
     closure_target_id: u64,
     folded_deps: @[|comp|::FoldedConstantDependencySpec],
-    expected_roster_scratch: @mutable [|sel|::ProviderInstallationSelection],
-    folded_preimages_scratch: @mutable [|si|::Digest32],
-    projected_rows_scratch: @mutable [|sel|::ProjectedRowSlice],
+    expected_roster_scratch: @mutable [|selections|::ProviderInstallationSelection],
+    folded_preimages_scratch: @mutable [|synchronous_invocations|::Digest32],
+    projected_rows_scratch: @mutable [|selections|::ProjectedRowSlice],
     projected_positions_scratch: @mutable [u64],
     inventory_visited_scratch: @mutable [u8],
     inventory_stack_scratch: @mutable [u64],
     inventory_slots_scratch: @mutable [u64],
-    inventory_entries_scratch: @mutable [|si|::SynchronousEntryIdentity],
+    inventory_entries_scratch: @mutable [|synchronous_invocations|::SynchronousEntryIdentity],
     requirement_slots_scratch: @mutable [|comp|::RequirementSlot],
-    row_facts_scratch: @mutable [|si|::RowFactsSlice],
-    checked_targets_scratch: @mutable [|si|::SynchronousBoundaryTarget],
-    checked_entries_scratch: @mutable [|si|::SynchronousEntryIdentity],
+    row_facts_scratch: @mutable [|synchronous_invocations|::RowFactsSlice],
+    checked_targets_scratch: @mutable [|synchronous_invocations|::SynchronousBoundaryTarget],
+    checked_entries_scratch: @mutable [|synchronous_invocations|::SynchronousEntryIdentity],
     fused_row_position_starts_scratch: @mutable [u64],
     fused_row_position_lengths_scratch: @mutable [u64],
     fused_row_has_projection_scratch: @mutable [u8],
@@ -693,10 +693,10 @@ public machine admit_selected_checked_providers_slices(
     sync_plan_edges_scratch: @mutable [u64],
     sync_plan_row_node_starts_scratch: @mutable [u64],
     sync_plan_row_node_lengths_scratch: @mutable [u64],
-    sync_row_edges_scratch: @mutable [|si|::RowEdge],
-    sync_authored_targets_scratch: @mutable [|si|::SynchronousBoundaryTarget],
-    sync_authored_entries_scratch: @mutable [|si|::SynchronousEntryIdentity],
-    sync_row_nodes_scratch: @mutable [|si|::RowCompositionNode],
+    sync_row_edges_scratch: @mutable [|synchronous_invocations|::RowEdge],
+    sync_authored_targets_scratch: @mutable [|synchronous_invocations|::SynchronousBoundaryTarget],
+    sync_authored_entries_scratch: @mutable [|synchronous_invocations|::SynchronousEntryIdentity],
+    sync_row_nodes_scratch: @mutable [|synchronous_invocations|::RowCompositionNode],
     sync_color_scratch: @mutable [u8],
     sync_dfs_nodes_scratch: @mutable [u64],
     sync_dfs_edge_positions_scratch: @mutable [u64],
@@ -704,7 +704,7 @@ public machine admit_selected_checked_providers_slices(
     sync_stack_scratch: @mutable [u64]
 ) -> TargetProviderAdmitResult {
     mutable roster_count: u64 = 0u64;
-    let roster_status: u8 = |sel|::selected_checked_installations_slices(
+    let roster_status: u8 = |selections|::selected_checked_installations_slices(
         plans,
         rows,
         receivers,
@@ -717,7 +717,7 @@ public machine admit_selected_checked_providers_slices(
         expected_roster_scratch,
         @mutable roster_count
     );
-    transition roster_status != |sel|::SEL_OK {
+    transition roster_status != |selections|::SEL_OK {
         true -> tp_err(TP_ERR_ROSTER_BUILD, roster_status),
         false ->
             admit_checked_roster_slices(
@@ -782,16 +782,16 @@ public machine target_providers_comp_ok(
 }
 
 public machine target_providers_selected_plan_target_ok(
-    plan: |si|::ProviderPlanSpec
+    plan: |synchronous_invocations|::ProviderPlanSpec
 ) -> bool8 {
-    |sel|::selected_plan_target_ok(plan)
+    |selections|::selected_plan_target_ok(plan)
 }
 
 public machine target_providers_digest_eq(
-    left: |si|::Digest32,
-    right: |si|::Digest32
+    left: |synchronous_invocations|::Digest32,
+    right: |synchronous_invocations|::Digest32
 ) -> bool8 {
-    |si|::digest_eq(left, right)
+    |synchronous_invocations|::digest_eq(left, right)
 }
 
 public machine target_providers_tp_ok(
@@ -802,30 +802,30 @@ public machine target_providers_tp_ok(
 }
 
 public machine target_providers_validate_selected_synchronous_composition_slices(
-    plans: @[|si|::ProviderPlanSpec],
-    receivers: @[|si|::ReceiverApplicationSpec],
-    methods: @[|si|::ServiceMethodSpec],
-    invocations: @[|si|::ServiceSynchronousInvocation],
-    rows: @[|si|::PlanRowSpec],
-    checked_row_facts: @[|si|::RowFactsSlice],
-    checked_targets: @[|si|::SynchronousBoundaryTarget],
-    checked_entries: @[|si|::SynchronousEntryIdentity],
+    plans: @[|synchronous_invocations|::ProviderPlanSpec],
+    receivers: @[|synchronous_invocations|::ReceiverApplicationSpec],
+    methods: @[|synchronous_invocations|::ServiceMethodSpec],
+    invocations: @[|synchronous_invocations|::ServiceSynchronousInvocation],
+    rows: @[|synchronous_invocations|::PlanRowSpec],
+    checked_row_facts: @[|synchronous_invocations|::RowFactsSlice],
+    checked_targets: @[|synchronous_invocations|::SynchronousBoundaryTarget],
+    checked_entries: @[|synchronous_invocations|::SynchronousEntryIdentity],
     plan_edge_starts_scratch: @mutable [u64],
     plan_edge_lens_scratch: @mutable [u64],
     plan_edges_scratch: @mutable [u64],
     plan_row_node_starts_scratch: @mutable [u64],
     plan_row_node_lens_scratch: @mutable [u64],
-    row_edges_scratch: @mutable [|si|::RowEdge],
-    authored_targets_scratch: @mutable [|si|::SynchronousBoundaryTarget],
-    authored_entries_scratch: @mutable [|si|::SynchronousEntryIdentity],
-    row_nodes_scratch: @mutable [|si|::RowCompositionNode],
+    row_edges_scratch: @mutable [|synchronous_invocations|::RowEdge],
+    authored_targets_scratch: @mutable [|synchronous_invocations|::SynchronousBoundaryTarget],
+    authored_entries_scratch: @mutable [|synchronous_invocations|::SynchronousEntryIdentity],
+    row_nodes_scratch: @mutable [|synchronous_invocations|::RowCompositionNode],
     color_scratch: @mutable [u8],
     dfs_nodes_scratch: @mutable [u64],
     dfs_edge_pos_scratch: @mutable [u64],
     visited_scratch: @mutable [u8],
     stack_scratch: @mutable [u64]
-) -> |si|::SyncValidationResult {
-    |si|::validate_selected_synchronous_composition_slices(
+) -> |synchronous_invocations|::SyncValidationResult {
+    |synchronous_invocations|::validate_selected_synchronous_composition_slices(
         plans,
         receivers,
         methods,
@@ -852,19 +852,19 @@ public machine target_providers_validate_selected_synchronous_composition_slices
 }
 
 public machine target_providers_checked_candidate_roster_slices(
-    plans: @[|si|::ProviderPlanSpec],
-    rows: @[|si|::PlanRowSpec],
-    receivers: @[|si|::ReceiverApplicationSpec],
+    plans: @[|synchronous_invocations|::ProviderPlanSpec],
+    rows: @[|synchronous_invocations|::PlanRowSpec],
+    receivers: @[|synchronous_invocations|::ReceiverApplicationSpec],
     receiver_reqs: @[u64],
-    candidates: @[|sel|::ProviderCandidateConformance],
-    req_groups: @[|sel|::ProviderInstanceRequirementGroup],
-    req_instances: @[|sel|::RequiredProviderInstance],
-    projected_rows_scratch: @mutable [|sel|::ProjectedRowSlice],
+    candidates: @[|selections|::ProviderCandidateConformance],
+    req_groups: @[|selections|::ProviderInstanceRequirementGroup],
+    req_instances: @[|selections|::RequiredProviderInstance],
+    projected_rows_scratch: @mutable [|selections|::ProjectedRowSlice],
     projected_positions_scratch: @mutable [u64],
-    out_roster: @mutable [|sel|::ProviderInstallationSelection],
+    out_roster: @mutable [|selections|::ProviderInstallationSelection],
     out_count: @mutable u64
 ) -> u8 {
-    |sel|::checked_candidate_roster_slices(
+    |selections|::checked_candidate_roster_slices(
         plans,
         rows,
         receivers,
@@ -896,12 +896,12 @@ public machine target_providers_derive_provider_realization_inventory_slices(
     schemas: @[|comp|::ServiceSchemaEntry],
     schemas_start: u64,
     schemas_len: u64,
-    receivers: @[|si|::ReceiverApplicationSpec],
+    receivers: @[|synchronous_invocations|::ReceiverApplicationSpec],
     visited_scratch: @mutable [u8],
     stack_scratch: @mutable [u64],
     slots_out: @mutable [u64],
     out_slot_count: @mutable u64,
-    entries_out: @mutable [|si|::SynchronousEntryIdentity],
+    entries_out: @mutable [|synchronous_invocations|::SynchronousEntryIdentity],
     out_entry_count: @mutable u64
 ) -> u8 {
     |comp|::derive_provider_realization_inventory_slices(
@@ -932,18 +932,18 @@ public machine target_providers_derive_provider_realization_inventory_slices(
 }
 
 public machine target_providers_selection_from_plans_slices(
-    plans: @[|si|::ProviderPlanSpec],
-    rows: @[|si|::PlanRowSpec],
-    receivers: @[|si|::ReceiverApplicationSpec],
+    plans: @[|synchronous_invocations|::ProviderPlanSpec],
+    rows: @[|synchronous_invocations|::PlanRowSpec],
+    receivers: @[|synchronous_invocations|::ReceiverApplicationSpec],
     receiver_reqs: @[u64],
     provider_selections: @[|comp|::ModuleProviderSelectionSpec],
     schemas: @[|comp|::ServiceSchemaEntry],
-    candidates: @[|sel|::ProviderCandidateConformance],
-    req_groups: @[|sel|::ProviderInstanceRequirementGroup],
-    req_instances: @[|sel|::RequiredProviderInstance],
-    projected_rows_scratch: @mutable [|sel|::ProjectedRowSlice],
+    candidates: @[|selections|::ProviderCandidateConformance],
+    req_groups: @[|selections|::ProviderInstanceRequirementGroup],
+    req_instances: @[|selections|::RequiredProviderInstance],
+    projected_rows_scratch: @mutable [|selections|::ProjectedRowSlice],
     projected_positions_scratch: @mutable [u64],
-    out_roster: @mutable [|sel|::ProviderInstallationSelection],
+    out_roster: @mutable [|selections|::ProviderInstallationSelection],
     out_roster_count: @mutable u64
 ) -> TargetProviderAdmitResult {
     selection_from_plans_slices(
@@ -964,15 +964,15 @@ public machine target_providers_selection_from_plans_slices(
 }
 
 public machine target_providers_validate_provider_composition_slices(
-    plans: @[|si|::ProviderPlanSpec],
-    rows: @[|si|::PlanRowSpec],
-    receivers: @[|si|::ReceiverApplicationSpec],
+    plans: @[|synchronous_invocations|::ProviderPlanSpec],
+    rows: @[|synchronous_invocations|::PlanRowSpec],
+    receivers: @[|synchronous_invocations|::ReceiverApplicationSpec],
     receiver_reqs: @[u64],
-    methods: @[|si|::ServiceMethodSpec],
-    invocations: @[|si|::ServiceSynchronousInvocation],
-    candidates: @[|sel|::ProviderCandidateConformance],
-    req_groups: @[|sel|::ProviderInstanceRequirementGroup],
-    req_instances: @[|sel|::RequiredProviderInstance],
+    methods: @[|synchronous_invocations|::ServiceMethodSpec],
+    invocations: @[|synchronous_invocations|::ServiceSynchronousInvocation],
+    candidates: @[|selections|::ProviderCandidateConformance],
+    req_groups: @[|selections|::ProviderInstanceRequirementGroup],
+    req_instances: @[|selections|::RequiredProviderInstance],
     machines: @[|comp|::MachineCallNode],
     root_m_start: u64,
     root_m_len: u64,
@@ -991,16 +991,16 @@ public machine target_providers_validate_provider_composition_slices(
     independent: @[|comp|::IndependentProviderModuleSpec],
     ind_cands: @[|comp|::IndependentCandidatePair],
     ind_outgoing: @[u64],
-    sel_proj_rows_scratch: @mutable [|sel|::ProjectedRowSlice],
+    sel_proj_rows_scratch: @mutable [|selections|::ProjectedRowSlice],
     sel_proj_positions_scratch: @mutable [u64],
     inv_visited_scratch: @mutable [u8],
     inv_stack_scratch: @mutable [u64],
     inv_slots_scratch: @mutable [u64],
-    inv_entries_scratch: @mutable [|si|::SynchronousEntryIdentity],
+    inv_entries_scratch: @mutable [|synchronous_invocations|::SynchronousEntryIdentity],
     req_slots_scratch: @mutable [|comp|::RequirementSlot],
-    row_facts_scratch: @mutable [|si|::RowFactsSlice],
-    checked_targets_scratch: @mutable [|si|::SynchronousBoundaryTarget],
-    checked_entries_scratch: @mutable [|si|::SynchronousEntryIdentity],
+    row_facts_scratch: @mutable [|synchronous_invocations|::RowFactsSlice],
+    checked_targets_scratch: @mutable [|synchronous_invocations|::SynchronousBoundaryTarget],
+    checked_entries_scratch: @mutable [|synchronous_invocations|::SynchronousEntryIdentity],
     fused_row_pos_starts_scratch: @mutable [u64],
     fused_row_pos_lens_scratch: @mutable [u64],
     fused_row_has_proj_scratch: @mutable [u8],
@@ -1010,10 +1010,10 @@ public machine target_providers_validate_provider_composition_slices(
     sync_plan_edges_scratch: @mutable [u64],
     sync_plan_row_node_starts_scratch: @mutable [u64],
     sync_plan_row_node_lens_scratch: @mutable [u64],
-    sync_row_edges_scratch: @mutable [|si|::RowEdge],
-    sync_authored_targets_scratch: @mutable [|si|::SynchronousBoundaryTarget],
-    sync_authored_entries_scratch: @mutable [|si|::SynchronousEntryIdentity],
-    sync_row_nodes_scratch: @mutable [|si|::RowCompositionNode],
+    sync_row_edges_scratch: @mutable [|synchronous_invocations|::RowEdge],
+    sync_authored_targets_scratch: @mutable [|synchronous_invocations|::SynchronousBoundaryTarget],
+    sync_authored_entries_scratch: @mutable [|synchronous_invocations|::SynchronousEntryIdentity],
+    sync_row_nodes_scratch: @mutable [|synchronous_invocations|::RowCompositionNode],
     sync_color_scratch: @mutable [u8],
     sync_dfs_nodes_scratch: @mutable [u64],
     sync_dfs_edge_pos_scratch: @mutable [u64],
@@ -1080,23 +1080,23 @@ public machine target_providers_validate_provider_composition_slices(
 }
 
 public machine target_providers_selected_checked_invocation_rows_slices(
-    plans: @[|si|::ProviderPlanSpec],
-    rows: @[|si|::PlanRowSpec],
-    receivers: @[|si|::ReceiverApplicationSpec],
+    plans: @[|synchronous_invocations|::ProviderPlanSpec],
+    rows: @[|synchronous_invocations|::PlanRowSpec],
+    receivers: @[|synchronous_invocations|::ReceiverApplicationSpec],
     receiver_reqs: @[u64],
-    candidates: @[|sel|::ProviderCandidateConformance],
-    req_groups: @[|sel|::ProviderInstanceRequirementGroup],
-    req_instances: @[|sel|::RequiredProviderInstance],
-    callables: @[|sel|::ProofCallableAssociation],
-    headers: @[|sel|::ProofCallableHeader],
-    proj_rows_scratch: @mutable [|sel|::ProjectedRowSlice],
+    candidates: @[|selections|::ProviderCandidateConformance],
+    req_groups: @[|selections|::ProviderInstanceRequirementGroup],
+    req_instances: @[|selections|::RequiredProviderInstance],
+    callables: @[|selections|::ProofCallableAssociation],
+    headers: @[|selections|::ProofCallableHeader],
+    proj_rows_scratch: @mutable [|selections|::ProjectedRowSlice],
     proj_positions_scratch: @mutable [u64],
-    out_inv_rows: @mutable [|sel|::SelectedCheckedInvocationRow],
+    out_inv_rows: @mutable [|selections|::SelectedCheckedInvocationRow],
     out_inv_row_count: @mutable u64,
-    out_cands: @mutable [|sel|::SelectedCheckedInvocationCandidate],
+    out_cands: @mutable [|selections|::SelectedCheckedInvocationCandidate],
     out_cand_count: @mutable u64
 ) -> u8 {
-    |sel|::selected_checked_invocation_rows_slices(
+    |selections|::selected_checked_invocation_rows_slices(
         plans,
         rows,
         receivers,
@@ -1116,19 +1116,19 @@ public machine target_providers_selected_checked_invocation_rows_slices(
 }
 
 public machine target_providers_selected_checked_installations_slices(
-    plans: @[|si|::ProviderPlanSpec],
-    rows: @[|si|::PlanRowSpec],
-    receivers: @[|si|::ReceiverApplicationSpec],
+    plans: @[|synchronous_invocations|::ProviderPlanSpec],
+    rows: @[|synchronous_invocations|::PlanRowSpec],
+    receivers: @[|synchronous_invocations|::ReceiverApplicationSpec],
     receiver_reqs: @[u64],
-    candidates: @[|sel|::ProviderCandidateConformance],
-    req_groups: @[|sel|::ProviderInstanceRequirementGroup],
-    req_instances: @[|sel|::RequiredProviderInstance],
-    proj_rows_scratch: @mutable [|sel|::ProjectedRowSlice],
+    candidates: @[|selections|::ProviderCandidateConformance],
+    req_groups: @[|selections|::ProviderInstanceRequirementGroup],
+    req_instances: @[|selections|::RequiredProviderInstance],
+    proj_rows_scratch: @mutable [|selections|::ProjectedRowSlice],
     proj_positions_scratch: @mutable [u64],
-    out_installs: @mutable [|sel|::ProviderInstallationSelection],
+    out_installs: @mutable [|selections|::ProviderInstallationSelection],
     out_count: @mutable u64
 ) -> u8 {
-    |sel|::selected_checked_installations_slices(
+    |selections|::selected_checked_installations_slices(
         plans,
         rows,
         receivers,
@@ -1144,19 +1144,19 @@ public machine target_providers_selected_checked_installations_slices(
 }
 
 public machine target_providers_close_checked_provider_specializations_slices(
-    plans: @[|si|::ProviderPlanSpec],
-    rows: @[|si|::PlanRowSpec],
-    receivers: @[|si|::ReceiverApplicationSpec],
+    plans: @[|synchronous_invocations|::ProviderPlanSpec],
+    rows: @[|synchronous_invocations|::PlanRowSpec],
+    receivers: @[|synchronous_invocations|::ReceiverApplicationSpec],
     receiver_reqs: @[u64],
-    candidates: @[|sel|::ProviderCandidateConformance],
-    req_groups: @[|sel|::ProviderInstanceRequirementGroup],
-    req_instances: @[|sel|::RequiredProviderInstance],
-    proj_rows_scratch: @mutable [|sel|::ProjectedRowSlice],
+    candidates: @[|selections|::ProviderCandidateConformance],
+    req_groups: @[|selections|::ProviderInstanceRequirementGroup],
+    req_instances: @[|selections|::RequiredProviderInstance],
+    proj_rows_scratch: @mutable [|selections|::ProjectedRowSlice],
     proj_positions_scratch: @mutable [u64],
-    out_specs: @mutable [|sel|::SelectedRequirementSpecialization],
+    out_specs: @mutable [|selections|::SelectedRequirementSpecialization],
     out_count: @mutable u64
 ) -> u8 {
-    |sel|::close_checked_provider_specializations_slices(
+    |selections|::close_checked_provider_specializations_slices(
         plans,
         rows,
         receivers,
@@ -1173,15 +1173,15 @@ public machine target_providers_close_checked_provider_specializations_slices(
 
 public machine target_providers_admit_checked_roster_slices(
     target_id: u64,
-    plans: @[|si|::ProviderPlanSpec],
-    rows: @[|si|::PlanRowSpec],
-    receivers: @[|si|::ReceiverApplicationSpec],
+    plans: @[|synchronous_invocations|::ProviderPlanSpec],
+    rows: @[|synchronous_invocations|::PlanRowSpec],
+    receivers: @[|synchronous_invocations|::ReceiverApplicationSpec],
     receiver_reqs: @[u64],
-    methods: @[|si|::ServiceMethodSpec],
-    invocations: @[|si|::ServiceSynchronousInvocation],
-    candidates: @[|sel|::ProviderCandidateConformance],
-    req_groups: @[|sel|::ProviderInstanceRequirementGroup],
-    req_instances: @[|sel|::RequiredProviderInstance],
+    methods: @[|synchronous_invocations|::ServiceMethodSpec],
+    invocations: @[|synchronous_invocations|::ServiceSynchronousInvocation],
+    candidates: @[|selections|::ProviderCandidateConformance],
+    req_groups: @[|selections|::ProviderInstanceRequirementGroup],
+    req_instances: @[|selections|::RequiredProviderInstance],
     machines: @[|comp|::MachineCallNode],
     boundaries: @[|comp|::BoundaryDeclSpec],
     services: @[|comp|::ServiceDeclSpec],
@@ -1192,18 +1192,18 @@ public machine target_providers_admit_checked_roster_slices(
     closure_has_target: bool8,
     closure_target_id: u64,
     folded_deps: @[|comp|::FoldedConstantDependencySpec],
-    supplied: @[|sel|::ProviderInstallationSelection],
+    supplied: @[|selections|::ProviderInstallationSelection],
     supplied_len: u64,
-    projected_rows_scratch: @mutable [|sel|::ProjectedRowSlice],
+    projected_rows_scratch: @mutable [|selections|::ProjectedRowSlice],
     projected_positions_scratch: @mutable [u64],
     inventory_visited_scratch: @mutable [u8],
     inventory_stack_scratch: @mutable [u64],
     inventory_slots_scratch: @mutable [u64],
-    inventory_entries_scratch: @mutable [|si|::SynchronousEntryIdentity],
+    inventory_entries_scratch: @mutable [|synchronous_invocations|::SynchronousEntryIdentity],
     requirement_slots_scratch: @mutable [|comp|::RequirementSlot],
-    row_facts_scratch: @mutable [|si|::RowFactsSlice],
-    checked_targets_scratch: @mutable [|si|::SynchronousBoundaryTarget],
-    checked_entries_scratch: @mutable [|si|::SynchronousEntryIdentity],
+    row_facts_scratch: @mutable [|synchronous_invocations|::RowFactsSlice],
+    checked_targets_scratch: @mutable [|synchronous_invocations|::SynchronousBoundaryTarget],
+    checked_entries_scratch: @mutable [|synchronous_invocations|::SynchronousEntryIdentity],
     fused_row_position_starts_scratch: @mutable [u64],
     fused_row_position_lengths_scratch: @mutable [u64],
     fused_row_has_projection_scratch: @mutable [u8],
@@ -1213,16 +1213,16 @@ public machine target_providers_admit_checked_roster_slices(
     sync_plan_edges_scratch: @mutable [u64],
     sync_plan_row_node_starts_scratch: @mutable [u64],
     sync_plan_row_node_lengths_scratch: @mutable [u64],
-    sync_row_edges_scratch: @mutable [|si|::RowEdge],
-    sync_authored_targets_scratch: @mutable [|si|::SynchronousBoundaryTarget],
-    sync_authored_entries_scratch: @mutable [|si|::SynchronousEntryIdentity],
-    sync_row_nodes_scratch: @mutable [|si|::RowCompositionNode],
+    sync_row_edges_scratch: @mutable [|synchronous_invocations|::RowEdge],
+    sync_authored_targets_scratch: @mutable [|synchronous_invocations|::SynchronousBoundaryTarget],
+    sync_authored_entries_scratch: @mutable [|synchronous_invocations|::SynchronousEntryIdentity],
+    sync_row_nodes_scratch: @mutable [|synchronous_invocations|::RowCompositionNode],
     sync_color_scratch: @mutable [u8],
     sync_dfs_nodes_scratch: @mutable [u64],
     sync_dfs_edge_positions_scratch: @mutable [u64],
     sync_visited_scratch: @mutable [u8],
     sync_stack_scratch: @mutable [u64],
-    folded_preimages: @mutable [|si|::Digest32]
+    folded_preimages: @mutable [|synchronous_invocations|::Digest32]
 ) -> TargetProviderAdmitResult {
     admit_checked_roster_slices(
         target_id,
@@ -1281,17 +1281,17 @@ public machine target_providers_admit_checked_roster_slices(
 
 public machine target_providers_admit_selection_slices(
     target_id: u64,
-    plans: @[|si|::ProviderPlanSpec],
-    rows: @[|si|::PlanRowSpec],
-    receivers: @[|si|::ReceiverApplicationSpec],
+    plans: @[|synchronous_invocations|::ProviderPlanSpec],
+    rows: @[|synchronous_invocations|::PlanRowSpec],
+    receivers: @[|synchronous_invocations|::ReceiverApplicationSpec],
     receiver_reqs: @[u64],
-    methods: @[|si|::ServiceMethodSpec],
-    invocations: @[|si|::ServiceSynchronousInvocation],
+    methods: @[|synchronous_invocations|::ServiceMethodSpec],
+    invocations: @[|synchronous_invocations|::ServiceSynchronousInvocation],
     provider_selections: @[|comp|::ModuleProviderSelectionSpec],
     schemas: @[|comp|::ServiceSchemaEntry],
-    candidates: @[|sel|::ProviderCandidateConformance],
-    req_groups: @[|sel|::ProviderInstanceRequirementGroup],
-    req_instances: @[|sel|::RequiredProviderInstance],
+    candidates: @[|selections|::ProviderCandidateConformance],
+    req_groups: @[|selections|::ProviderInstanceRequirementGroup],
+    req_instances: @[|selections|::RequiredProviderInstance],
     machines: @[|comp|::MachineCallNode],
     boundaries: @[|comp|::BoundaryDeclSpec],
     services: @[|comp|::ServiceDeclSpec],
@@ -1301,20 +1301,20 @@ public machine target_providers_admit_selection_slices(
     closure_has_target: bool8,
     closure_target_id: u64,
     folded_deps: @[|comp|::FoldedConstantDependencySpec],
-    supplied_candidates: @[|sel|::ProviderInstallationSelection],
-    expected_roster_scratch: @mutable [|sel|::ProviderInstallationSelection],
-    sorted_supplied_scratch: @mutable [|sel|::ProviderInstallationSelection],
-    folded_preimages_scratch: @mutable [|si|::Digest32],
-    projected_rows_scratch: @mutable [|sel|::ProjectedRowSlice],
+    supplied_candidates: @[|selections|::ProviderInstallationSelection],
+    expected_roster_scratch: @mutable [|selections|::ProviderInstallationSelection],
+    sorted_supplied_scratch: @mutable [|selections|::ProviderInstallationSelection],
+    folded_preimages_scratch: @mutable [|synchronous_invocations|::Digest32],
+    projected_rows_scratch: @mutable [|selections|::ProjectedRowSlice],
     projected_positions_scratch: @mutable [u64],
     inventory_visited_scratch: @mutable [u8],
     inventory_stack_scratch: @mutable [u64],
     inventory_slots_scratch: @mutable [u64],
-    inventory_entries_scratch: @mutable [|si|::SynchronousEntryIdentity],
+    inventory_entries_scratch: @mutable [|synchronous_invocations|::SynchronousEntryIdentity],
     requirement_slots_scratch: @mutable [|comp|::RequirementSlot],
-    row_facts_scratch: @mutable [|si|::RowFactsSlice],
-    checked_targets_scratch: @mutable [|si|::SynchronousBoundaryTarget],
-    checked_entries_scratch: @mutable [|si|::SynchronousEntryIdentity],
+    row_facts_scratch: @mutable [|synchronous_invocations|::RowFactsSlice],
+    checked_targets_scratch: @mutable [|synchronous_invocations|::SynchronousBoundaryTarget],
+    checked_entries_scratch: @mutable [|synchronous_invocations|::SynchronousEntryIdentity],
     fused_row_position_starts_scratch: @mutable [u64],
     fused_row_position_lengths_scratch: @mutable [u64],
     fused_row_has_projection_scratch: @mutable [u8],
@@ -1324,10 +1324,10 @@ public machine target_providers_admit_selection_slices(
     sync_plan_edges_scratch: @mutable [u64],
     sync_plan_row_node_starts_scratch: @mutable [u64],
     sync_plan_row_node_lengths_scratch: @mutable [u64],
-    sync_row_edges_scratch: @mutable [|si|::RowEdge],
-    sync_authored_targets_scratch: @mutable [|si|::SynchronousBoundaryTarget],
-    sync_authored_entries_scratch: @mutable [|si|::SynchronousEntryIdentity],
-    sync_row_nodes_scratch: @mutable [|si|::RowCompositionNode],
+    sync_row_edges_scratch: @mutable [|synchronous_invocations|::RowEdge],
+    sync_authored_targets_scratch: @mutable [|synchronous_invocations|::SynchronousBoundaryTarget],
+    sync_authored_entries_scratch: @mutable [|synchronous_invocations|::SynchronousEntryIdentity],
+    sync_row_nodes_scratch: @mutable [|synchronous_invocations|::RowCompositionNode],
     sync_color_scratch: @mutable [u8],
     sync_dfs_nodes_scratch: @mutable [u64],
     sync_dfs_edge_positions_scratch: @mutable [u64],
@@ -1393,15 +1393,15 @@ public machine target_providers_admit_selection_slices(
 
 public machine target_providers_admit_selected_checked_providers_slices(
     target_id: u64,
-    plans: @[|si|::ProviderPlanSpec],
-    rows: @[|si|::PlanRowSpec],
-    receivers: @[|si|::ReceiverApplicationSpec],
+    plans: @[|synchronous_invocations|::ProviderPlanSpec],
+    rows: @[|synchronous_invocations|::PlanRowSpec],
+    receivers: @[|synchronous_invocations|::ReceiverApplicationSpec],
     receiver_reqs: @[u64],
-    methods: @[|si|::ServiceMethodSpec],
-    invocations: @[|si|::ServiceSynchronousInvocation],
-    candidates: @[|sel|::ProviderCandidateConformance],
-    req_groups: @[|sel|::ProviderInstanceRequirementGroup],
-    req_instances: @[|sel|::RequiredProviderInstance],
+    methods: @[|synchronous_invocations|::ServiceMethodSpec],
+    invocations: @[|synchronous_invocations|::ServiceSynchronousInvocation],
+    candidates: @[|selections|::ProviderCandidateConformance],
+    req_groups: @[|selections|::ProviderInstanceRequirementGroup],
+    req_instances: @[|selections|::RequiredProviderInstance],
     machines: @[|comp|::MachineCallNode],
     boundaries: @[|comp|::BoundaryDeclSpec],
     services: @[|comp|::ServiceDeclSpec],
@@ -1412,18 +1412,18 @@ public machine target_providers_admit_selected_checked_providers_slices(
     closure_has_target: bool8,
     closure_target_id: u64,
     folded_deps: @[|comp|::FoldedConstantDependencySpec],
-    expected_roster_scratch: @mutable [|sel|::ProviderInstallationSelection],
-    folded_preimages_scratch: @mutable [|si|::Digest32],
-    projected_rows_scratch: @mutable [|sel|::ProjectedRowSlice],
+    expected_roster_scratch: @mutable [|selections|::ProviderInstallationSelection],
+    folded_preimages_scratch: @mutable [|synchronous_invocations|::Digest32],
+    projected_rows_scratch: @mutable [|selections|::ProjectedRowSlice],
     projected_positions_scratch: @mutable [u64],
     inventory_visited_scratch: @mutable [u8],
     inventory_stack_scratch: @mutable [u64],
     inventory_slots_scratch: @mutable [u64],
-    inventory_entries_scratch: @mutable [|si|::SynchronousEntryIdentity],
+    inventory_entries_scratch: @mutable [|synchronous_invocations|::SynchronousEntryIdentity],
     requirement_slots_scratch: @mutable [|comp|::RequirementSlot],
-    row_facts_scratch: @mutable [|si|::RowFactsSlice],
-    checked_targets_scratch: @mutable [|si|::SynchronousBoundaryTarget],
-    checked_entries_scratch: @mutable [|si|::SynchronousEntryIdentity],
+    row_facts_scratch: @mutable [|synchronous_invocations|::RowFactsSlice],
+    checked_targets_scratch: @mutable [|synchronous_invocations|::SynchronousBoundaryTarget],
+    checked_entries_scratch: @mutable [|synchronous_invocations|::SynchronousEntryIdentity],
     fused_row_position_starts_scratch: @mutable [u64],
     fused_row_position_lengths_scratch: @mutable [u64],
     fused_row_has_projection_scratch: @mutable [u8],
@@ -1433,10 +1433,10 @@ public machine target_providers_admit_selected_checked_providers_slices(
     sync_plan_edges_scratch: @mutable [u64],
     sync_plan_row_node_starts_scratch: @mutable [u64],
     sync_plan_row_node_lengths_scratch: @mutable [u64],
-    sync_row_edges_scratch: @mutable [|si|::RowEdge],
-    sync_authored_targets_scratch: @mutable [|si|::SynchronousBoundaryTarget],
-    sync_authored_entries_scratch: @mutable [|si|::SynchronousEntryIdentity],
-    sync_row_nodes_scratch: @mutable [|si|::RowCompositionNode],
+    sync_row_edges_scratch: @mutable [|synchronous_invocations|::RowEdge],
+    sync_authored_targets_scratch: @mutable [|synchronous_invocations|::SynchronousBoundaryTarget],
+    sync_authored_entries_scratch: @mutable [|synchronous_invocations|::SynchronousEntryIdentity],
+    sync_row_nodes_scratch: @mutable [|synchronous_invocations|::RowCompositionNode],
     sync_color_scratch: @mutable [u8],
     sync_dfs_nodes_scratch: @mutable [u64],
     sync_dfs_edge_positions_scratch: @mutable [u64],

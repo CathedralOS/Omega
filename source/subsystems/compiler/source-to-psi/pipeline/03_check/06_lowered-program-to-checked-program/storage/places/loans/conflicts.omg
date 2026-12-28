@@ -377,14 +377,14 @@ machine lower_bound_occ(
 {
     let outcome: u64 = match lo < hi {
         true -> {
-            let mid: u64 = lo + (hi - lo) / 2u64;
-            let next_lo: u64 = mid + 1u64;
-            match lo <= mid && mid < hi && next_lo <= hi && hi - next_lo < hi - lo && mid - lo < hi - lo {
+            let midpoint: u64 = lo + (hi - lo) / 2u64;
+            let next_lo: u64 = midpoint + 1u64;
+            match lo <= midpoint && midpoint < hi && next_lo <= hi && hi - next_lo < hi - lo && midpoint - lo < hi - lo {
                 true -> {
-                    let row: LoanOccurrenceRow = rows[mid];
+                    let row: LoanOccurrenceRow = rows[midpoint];
                     match occ_key_less(row, probe) {
                         true -> lower_bound_occ(rows, min_bound, max_bound, next_lo, hi, probe),
-                        false -> lower_bound_occ(rows, min_bound, max_bound, lo, mid, probe)
+                        false -> lower_bound_occ(rows, min_bound, max_bound, lo, midpoint, probe)
                     }
                 },
                 false -> lo

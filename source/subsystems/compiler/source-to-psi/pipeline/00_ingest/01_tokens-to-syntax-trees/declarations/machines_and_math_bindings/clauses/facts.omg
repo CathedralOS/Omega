@@ -9,14 +9,14 @@ use {source_parser_expressions}/operators/operators.omg;
 use {syntax_trees_text}/expressions/values.omg;
 use {source_parser_token_input}/token_input.omg as input;
 use {source_parser_expressions}/parse/state.omg as expr_state;
-use {stage01_types_and_cast_entries}/references.omg as refs;
+use {stage01_types_and_cast_entries}/references.omg;
 use {psi_tokens}/compact.omg as tokens;
 use {psi_tokens}/keywords.omg;
 use {psi_tokens}/punctuation.omg as punct;
 use {psi_tokens}/token_stream.omg as text;
 use {stage01_contracts}/effects_and_clauses.omg as effects;
 use {syntax_trees_text}/names/machine_declarations.omg as syntax;
-use {syntax_trees_text}/names/identifiers.omg as ids;
+use {syntax_trees_text}/names/identifiers.omg;
 use {syntax_trees_text}/syntax_trees.omg as trees;
 use {syntax_trees_text}/storage/relocation.omg as spans;
 use {system}/virtual_memory/dynamic_buffer.omg as dyn;
@@ -68,8 +68,8 @@ public machine has_plain_selector(
         true -> {
             let clause: |syntax|::OperationalClause = clauses[index];
             let span: |spans|::SyntaxSpan = clause.binding.source_span.span;
-            match (clause.kind in |syntax|::ClauseKind::Ensures) && |ids|::ident_is_source_backed(clause.binding) && span.start < span.end && span.end <= source.length
-                    && |keywords|::lexeme_equals(@source[(span.start as u64)..(span.end as u64)], |text|::spelling(source, name)) {
+            match (clause.kind in |syntax|::ClauseKind::Ensures) && |identifiers|::ident_is_source_backed(clause.binding) && span.start < span.end
+                    && span.end <= source.length && |keywords|::lexeme_equals(@source[(span.start as u64)..(span.end as u64)], |text|::spelling(source, name)) {
                 true -> true,
                 false -> has_plain_selector(source, clauses, index + 1u64, end, name)
             }
@@ -365,7 +365,7 @@ public machine parse_domain_facts(
     generation: u32,
     page: @mutable |syntax|::ClausePage,
     table: @mutable |trees|::SyntaxTreeTables,
-    stack: @mutable |refs|::Stack
+    stack: @mutable |references|::Stack
 ) -> Result
     crashes? Trap
 {
@@ -384,7 +384,7 @@ public machine parse_default_domain_facts(
     generation: u32,
     page: @mutable |syntax|::ClausePage,
     table: @mutable |trees|::SyntaxTreeTables,
-    stack: @mutable |refs|::Stack
+    stack: @mutable |references|::Stack
 ) -> Result
     crashes? Trap
 {
@@ -403,7 +403,7 @@ public machine parse_capability_facts(
     generation: u32,
     page: @mutable |syntax|::ClausePage,
     table: @mutable |trees|::SyntaxTreeTables,
-    stack: @mutable |refs|::Stack
+    stack: @mutable |references|::Stack
 ) -> Result
     crashes? Trap
 {
@@ -425,7 +425,7 @@ public machine parse_machine_facts(
     assembly: bool8,
     page: @mutable |syntax|::ClausePage,
     table: @mutable |trees|::SyntaxTreeTables,
-    stack: @mutable |refs|::Stack
+    stack: @mutable |references|::Stack
 ) -> Result
     crashes? Trap
 {
@@ -439,7 +439,7 @@ public machine parse_machine_facts(
     let code: u8 = |input|::cursor_code(stream, cursor);
     let outcome: Result = match {
         !required && !(kind in |syntax|::ClauseKind::Crashes) -> Result::Parsed { rest: cursor },
-        (kind in |syntax|::ClauseKind::Requires) && |ids|::ident_is_source_backed(label.binding) -> Result::NamedRequires,
+        (kind in |syntax|::ClauseKind::Requires) && |identifiers|::ident_is_source_backed(label.binding) -> Result::NamedRequires,
         required && cursor.pos >= cursor.end -> Result::MissingTerminator,
         required && code == |tokens|::KEYWORD_BASE + |keywords|::KW_MACHINE -> Result::Incomplete,
         !required && boundary_at(owner, source, stream, cursor) -> Result::Parsed { rest: cursor },
@@ -461,7 +461,7 @@ public machine parse_machine_facts_with_outcomes(
     assembly: bool8,
     page: @mutable |syntax|::ClausePage,
     table: @mutable |trees|::SyntaxTreeTables,
-    stack: @mutable |refs|::Stack,
+    stack: @mutable |references|::Stack,
     prior_first: u64,
     prior_end: u64,
     outcomes: @mutable |dyn|::DynamicBuffer<OutcomeEntry>,
@@ -481,12 +481,12 @@ public machine parse_machine_facts_with_outcomes(
     let code: u8 = |input|::cursor_code(stream, cursor);
     let outcome: Result = match {
         !required && !(kind in |syntax|::ClauseKind::Crashes) -> Result::Parsed { rest: cursor },
-        (kind in |syntax|::ClauseKind::Requires) && |ids|::ident_is_source_backed(label.binding) -> Result::NamedRequires,
+        (kind in |syntax|::ClauseKind::Requires) && |identifiers|::ident_is_source_backed(label.binding) -> Result::NamedRequires,
         required && cursor.pos >= cursor.end -> Result::MissingTerminator,
         required && code == |tokens|::KEYWORD_BASE + |keywords|::KW_MACHINE -> Result::Incomplete,
         !required && boundary_at(owner, source, stream, cursor) -> Result::Parsed { rest: cursor },
         refinement -> parse_fact_list(FactOwner::Refinement, source, stream, cursor, generation, page, table, stack, capacity),
-        (kind in |syntax|::ClauseKind::Ensures) && !|ids|::ident_is_source_backed(label.binding) && starts_outcome_case_group(stream, cursor) ->
+        (kind in |syntax|::ClauseKind::Ensures) && !|identifiers|::ident_is_source_backed(label.binding) && starts_outcome_case_group(stream, cursor) ->
             parse_outcome_group_checked(source, stream, cursor, generation, page, table, stack, prior_first, prior_end, outcomes, conflict, capacity),
         (kind in |syntax|::ClauseKind::Ensures) -> parse_plain_ensures_facts(owner, source, stream, cursor, generation, page, table, stack, capacity),
         _ -> parse_fact_list(owner, source, stream, cursor, generation, page, table, stack, capacity)
@@ -502,7 +502,7 @@ machine parse_plain_ensures_facts(
     generation: u32,
     page: @mutable |syntax|::ClausePage,
     table: @mutable |trees|::SyntaxTreeTables,
-    stack: @mutable |refs|::Stack,
+    stack: @mutable |references|::Stack,
     capacity: u64
 ) -> Result
     crashes? Trap
@@ -532,7 +532,7 @@ machine starts_following_item(
     cursor: |input|::ParserCursor,
     generation: u32,
     table: @mutable |trees|::SyntaxTreeTables,
-    stack: @mutable |refs|::Stack
+    stack: @mutable |references|::Stack
 ) -> bool8 {
     let code: u8 = |input|::cursor_code(stream, cursor);
     let word: @[u8] = |text|::spelling(source, |tokens|::stream_span(stream, (cursor.pos as u64)));
@@ -572,7 +572,7 @@ machine parse_fact_list(
     generation: u32,
     page: @mutable |syntax|::ClausePage,
     table: @mutable |trees|::SyntaxTreeTables,
-    stack: @mutable |refs|::Stack,
+    stack: @mutable |references|::Stack,
     remaining: u64
 ) -> Result
     terminates by remaining
@@ -825,7 +825,7 @@ machine parse_outcome_group(
     head_index: u32,
     page: @mutable |syntax|::ClausePage,
     table: @mutable |trees|::SyntaxTreeTables,
-    stack: @mutable |refs|::Stack,
+    stack: @mutable |references|::Stack,
     remaining: u64
 ) -> Result
     crashes? Trap
@@ -845,7 +845,7 @@ machine parse_outcome_group_rows(
     generation: u32,
     page: @mutable |syntax|::ClausePage,
     table: @mutable |trees|::SyntaxTreeTables,
-    stack: @mutable |refs|::Stack,
+    stack: @mutable |references|::Stack,
     has_rows: bool8,
     remaining: u64
 ) -> Result
@@ -903,7 +903,7 @@ machine parse_outcome_group_checked(
     generation: u32,
     page: @mutable |syntax|::ClausePage,
     table: @mutable |trees|::SyntaxTreeTables,
-    stack: @mutable |refs|::Stack,
+    stack: @mutable |references|::Stack,
     prior_first: u64,
     prior_end: u64,
     outcomes: @mutable |dyn|::DynamicBuffer<OutcomeEntry>,
@@ -977,13 +977,13 @@ machine record_outcome_selector_checked(
     prior_first: u64,
     prior_end: u64,
     outcomes: @mutable |dyn|::DynamicBuffer<OutcomeEntry>,
-    binding: |ids|::Identifier,
+    binding: |identifiers|::Identifier,
     selector_cursor: |input|::ParserCursor,
     conflict: @mutable OutcomeConflict
 ) -> u8
     reaches |vm|::OsPageMemory
 {
-    let outcome: u8 = match !|ids|::ident_is_source_backed(binding) {
+    let outcome: u8 = match !|identifiers|::ident_is_source_backed(binding) {
         true -> OUTCOME_RECORD_OK,
         false -> {
             let selector_span: |tokens|::TokenSpan = |tokens|::stream_span(stream, selector_cursor.pos as u64);
@@ -1022,7 +1022,7 @@ machine parse_outcome_group_rows_checked(
     generation: u32,
     page: @mutable |syntax|::ClausePage,
     table: @mutable |trees|::SyntaxTreeTables,
-    stack: @mutable |refs|::Stack,
+    stack: @mutable |references|::Stack,
     prior_first: u64,
     prior_end: u64,
     outcomes: @mutable |dyn|::DynamicBuffer<OutcomeEntry>,
@@ -1133,13 +1133,13 @@ machine may_have_top_level_logical_operator(
     stream: @|tokens|::CompactTokenStream,
     cursor: |input|::ParserCursor
 ) -> bool8 {
-    let stream_len: u64 = match stream.token_len <= |tokens|::stream_kinds_len(stream) {
+    let stream_length: u64 = match stream.token_len <= |tokens|::stream_kinds_len(stream) {
         true -> stream.token_len,
         false -> |tokens|::stream_kinds_len(stream)
     };
-    let limit: u64 = match cursor.end <= stream_len {
+    let limit: u64 = match cursor.end <= stream_length {
         true -> (cursor.end as u64),
-        false -> stream_len
+        false -> stream_length
     };
     let kinds_view: @[u8] = |tokens|::stream_kinds_range(stream, 0u64, limit);
     transition cursor.pos < limit && (cursor.pos as u64) <= kinds_view.length {
@@ -1185,11 +1185,11 @@ machine subject(
     cursor: |input|::ParserCursor,
     generation: u32,
     table: @mutable |trees|::SyntaxTreeTables,
-    stack: @mutable |refs|::Stack
+    stack: @mutable |references|::Stack
 ) -> |expr_state|::ExpressionResult {
     let outcome: |expr_state|::ExpressionResult = match !may_have_top_level_logical_operator(stream, cursor) {
         true ->
-            |refs|::parse_expression_handle_with_stack(
+            |references|::parse_expression_handle_with_stack(
                 source,
                 stream,
                 cursor,
@@ -1200,7 +1200,7 @@ machine subject(
             ),
         false -> {
             let before: |trees|::OperandCheckpoint = |trees|::operand_checkpoint(table);
-            let trial: |expr_state|::ExpressionResult = |refs|::parse_expression_handle_with_stack(
+            let trial: |expr_state|::ExpressionResult = |references|::parse_expression_handle_with_stack(
                 source,
                 stream,
                 cursor,
@@ -1217,7 +1217,7 @@ machine subject(
                 true -> trial,
                 false -> {
                     |trees|::rewind_operand(table, before);
-                    |refs|::parse_expression_handle_with_stack(
+                    |references|::parse_expression_handle_with_stack(
                         source,
                         stream,
                         cursor,
@@ -1376,7 +1376,7 @@ machine domains(
     alternatives: bool8,
     page: @mutable |syntax|::ClausePage,
     table: @mutable |trees|::SyntaxTreeTables,
-    stack: @mutable |refs|::Stack,
+    stack: @mutable |references|::Stack,
     remaining: u64
 ) -> Result
     terminates by remaining
@@ -1384,8 +1384,8 @@ machine domains(
     let outcome: Result = match remaining == 0 {
         true -> Result::Incomplete,
         false -> {
-            match |refs|::parse_proof_membership_with_stack(source, stream, separator, value, alternatives, table, stack) {
-                |refs|::ProofMember::Expression { result } -> {
+            match |references|::parse_proof_membership_with_stack(source, stream, separator, value, alternatives, table, stack) {
+                |references|::ProofMember::Expression { result } -> {
                     match result {
                         |expr_state|::ExpressionResult::Incomplete -> Result::Incomplete,
                         |expr_state|::ExpressionResult::Expected { code, site } -> Result::Expected { code: code, site: site },
@@ -1393,7 +1393,7 @@ machine domains(
                         |expr_state|::ExpressionResult::Parsed { handle, rest } -> append(page, |syntax|::ProofFact::Expression { value: handle }, rest)
                     }
                 },
-                |refs|::ProofMember::Conjunct { test, rest } -> {
+                |references|::ProofMember::Conjunct { test, rest } -> {
                     let added: Result = append(page, |syntax|::ProofFact::Membership { test: test }, rest);
                     match (added in Result::Parsed) && |input|::cursor_code(stream, rest) == |tokens|::PUNCT_BASE + |punct|::PUNCT_AMPERSAND {
                         true -> domains(source, stream, rest, value, false, page, table, stack, remaining - 1),
@@ -1415,7 +1415,7 @@ machine range_fact(
     value: |spans|::PageHandle,
     page: @mutable |syntax|::ClausePage,
     table: @mutable |trees|::SyntaxTreeTables,
-    stack: @mutable |refs|::Stack
+    stack: @mutable |references|::Stack
 ) -> Result {
     mutable bounds: |values|::TableRangeExpression;
     let outcome: Result = match |ranking|::parse_bounds(source, stream, first, value.generation, table, stack, @mutable bounds) {
@@ -1497,7 +1497,7 @@ machine parse_fact(
     generation: u32,
     page: @mutable |syntax|::ClausePage,
     table: @mutable |trees|::SyntaxTreeTables,
-    stack: @mutable |refs|::Stack
+    stack: @mutable |references|::Stack
 ) -> Result {
     let capacity: u64 = page.facts.length;
     let outcome: Result = match subject((owner in FactOwner::DefaultDomain) || (owner in FactOwner::Domain), source, stream, cursor, generation, table, stack) {

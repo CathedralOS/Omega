@@ -351,13 +351,13 @@ fn append_saturating(
     bytes: &mut Vec<u8>,
     operation: SaturatingOperation,
     carrier: SaturatingCarrier,
-    regs: &[u8],
+    registers: &[u8],
 ) -> Result<(), Error> {
     let form = SaturatingForm::of(operation, carrier);
-    if !form.accepts_registers(regs) {
+    if !form.accepts_registers(registers) {
         return Err(Error::EncodedFormMismatch);
     }
-    let (left, right, result) = (regs[0], regs[1], regs[2]);
+    let (left, right, result) = (registers[0], registers[1], registers[2]);
     let alu = if operation == SaturatingOperation::Add {
         0x01
     } else {
@@ -382,7 +382,7 @@ fn append_saturating(
             bytes.extend([rex64(0, 0, result), 0xf7, modrm(3, 2, result)]);
         }
         SaturatingForm::ClampSignedNarrow | SaturatingForm::ClampUnsignedNarrow => {
-            let scratch = regs[3];
+            let scratch = registers[3];
             rr64(bytes, 0x89, left, result);
             rr64(bytes, alu, right, result);
             append_clamp(bytes, result, scratch, carrier.maximum_bits(), CMOVG);
@@ -394,7 +394,7 @@ fn append_saturating(
             // Precompute the saturation limit for signed overflow in `s`:
             // `not l; sar 63; btc 63` yields `i64::MAX` when `l >= 0` and
             // `i64::MIN` when `l < 0`, then `cmovo` selects it if the ALU op overflows.
-            let scratch = regs[3];
+            let scratch = registers[3];
             rr64(bytes, 0x89, left, scratch);
             bytes.extend([
                 rex64(0, 0, scratch),
@@ -436,12 +436,12 @@ fn append_saturating(
             append_idiv(bytes, right);
         }
         SaturatingForm::RemainderUnsigned => {
-            append_self_clear(bytes, regs[3]);
+            append_self_clear(bytes, registers[3]);
             bytes.extend([rex64(0, 0, right), 0xf7, modrm(3, 6, right)]);
-            rr64(bytes, 0x89, regs[3], result);
+            rr64(bytes, 0x89, registers[3], result);
         }
         SaturatingForm::RemainderSigned => {
-            append_self_clear(bytes, regs[3]);
+            append_self_clear(bytes, registers[3]);
             bytes.extend([
                 rex64(0, 0, right),
                 0x83,
@@ -455,10 +455,10 @@ fn append_saturating(
                 0xf7,
                 modrm(3, 7, right),
             ]);
-            rr64(bytes, 0x89, regs[3], result);
+            rr64(bytes, 0x89, registers[3], result);
         }
         SaturatingForm::MultiplySignedNarrow | SaturatingForm::MultiplyUnsignedNarrow => {
-            let scratch = regs[3];
+            let scratch = registers[3];
             rr64(bytes, 0x89, left, result);
             append_imul(bytes, right, result);
             if form == SaturatingForm::MultiplySignedNarrow {
@@ -469,7 +469,7 @@ fn append_saturating(
             }
         }
         SaturatingForm::MultiplyI64 => {
-            let scratch = regs[3];
+            let scratch = registers[3];
             rr64(bytes, 0x89, left, scratch);
             rr64(bytes, 0x31, right, scratch);
             bytes.extend([
@@ -503,23 +503,28 @@ fn append_shift_by_cl(bytes: &mut Vec<u8>, digit: u8, destination: u8) {
     bytes.extend([rex64(0, 0, destination), 0xd3, modrm(3, digit, destination)]);
 }
 
-fn append_trapping(bytes: &mut Vec<u8>, form: TrappingForm, regs: &[u8]) -> Result<(), Error> {
+fn append_trapping(bytes: &mut Vec<u8>, form: TrappingForm, registers: &[u8]) -> Result<(), Error> {
     let shape = TrappingShape::of(form);
-    if !shape.accepts_registers(regs) {
+    if !shape.accepts_registers(registers) {
         return Err(Error::EncodedFormMismatch);
     }
     let arith = |bytes: &mut Vec<u8>, arithmetic: TrappingArithmetic| {
-        rr64(bytes, 0x89, regs[0], regs[2]);
+        rr64(bytes, 0x89, registers[0], registers[2]);
         match arithmetic {
-            TrappingArithmetic::Add => rr64(bytes, 0x01, regs[1], regs[2]),
-            TrappingArithmetic::Subtract => rr64(bytes, 0x29, regs[1], regs[2]),
-            TrappingArithmetic::Multiply => append_imul(bytes, regs[1], regs[2]),
+            TrappingArithmetic::Add => rr64(bytes, 0x01, registers[1], registers[2]),
+            TrappingArithmetic::Subtract => rr64(bytes, 0x29, registers[1], registers[2]),
+            TrappingArithmetic::Multiply => append_imul(bytes, registers[1], registers[2]),
         }
     };
     let sh_check = |bytes: &mut Vec<u8>, width: u8| {
-        bytes.extend([rex64(0, 0, regs[1]), 0x83, modrm(3, 7, regs[1]), width]);
+        bytes.extend([
+            rex64(0, 0, registers[1]),
+            0x83,
+            modrm(3, 7, registers[1]),
+            width,
+        ]);
         append_trap_unless(bytes, JB);
-        rr64(bytes, 0x89, regs[0], regs[2]);
+        rr64(bytes, 0x89, registers[0], registers[2]);
     };
 
     match shape {
@@ -533,14 +538,14 @@ fn append_trapping(bytes: &mut Vec<u8>, form: TrappingForm, regs: &[u8]) -> Resu
         }
         TrappingShape::NarrowRange(arithmetic, check) => {
             arith(bytes, arithmetic);
-            append_range_check(bytes, check, regs[2], regs[3]);
+            append_range_check(bytes, check, registers[2], registers[3]);
         }
         TrappingShape::MultiplyHighHalf => {
-            bytes.extend([rex64(0, 0, regs[1]), 0xf7, modrm(3, 4, regs[1])]);
+            bytes.extend([rex64(0, 0, registers[1]), 0xf7, modrm(3, 4, registers[1])]);
             append_trap_unless(bytes, JNO);
         }
         TrappingShape::Division { guard, remainder } => {
-            let div = regs[1];
+            let div = registers[1];
             append_self_test(bytes, div);
             append_trap_unless(bytes, JNE);
             if let Some(guard) = guard {
@@ -578,26 +583,26 @@ fn append_trapping(bytes: &mut Vec<u8>, form: TrappingForm, regs: &[u8]) -> Resu
         }
         TrappingShape::ShiftLeftRoundTrip { signed } => {
             sh_check(bytes, 64);
-            append_shift_by_cl(bytes, 4, regs[2]);
-            rr64(bytes, 0x89, regs[2], regs[3]);
-            append_shift_by_cl(bytes, if signed { 7 } else { 5 }, regs[3]);
-            rr64(bytes, 0x39, regs[0], regs[3]);
+            append_shift_by_cl(bytes, 4, registers[2]);
+            rr64(bytes, 0x89, registers[2], registers[3]);
+            append_shift_by_cl(bytes, if signed { 7 } else { 5 }, registers[3]);
+            rr64(bytes, 0x39, registers[0], registers[3]);
             append_trap_unless(bytes, JE);
         }
         TrappingShape::ShiftLeftRange { width, check } => {
             sh_check(bytes, width);
-            append_shift_by_cl(bytes, 4, regs[2]);
-            append_range_check(bytes, check, regs[2], regs[3]);
+            append_shift_by_cl(bytes, 4, registers[2]);
+            append_range_check(bytes, check, registers[2], registers[3]);
         }
         TrappingShape::ShiftRight { width, signed } => {
             sh_check(bytes, width);
-            append_shift_by_cl(bytes, if signed { 7 } else { 5 }, regs[2]);
+            append_shift_by_cl(bytes, if signed { 7 } else { 5 }, registers[2]);
         }
         TrappingShape::Convert(check) => {
             if let Some(check) = check {
-                append_range_check(bytes, check, regs[0], regs[2]);
+                append_range_check(bytes, check, registers[0], registers[2]);
             }
-            rr64(bytes, 0x89, regs[0], regs[1]);
+            rr64(bytes, 0x89, registers[0], registers[1]);
         }
     }
     Ok(())
@@ -606,8 +611,8 @@ fn append_trapping(bytes: &mut Vec<u8>, form: TrappingForm, regs: &[u8]) -> Resu
 // x86-64 `div`/`idiv`/`mul`/`imul` hardwire operand 0 and the low result to
 // `rax` (0) and the high half/remainder to `rdx` (2), so the divisor/multiplier
 // (`regs[1]`) cannot alias `rdx`.
-fn require_div_layout(regs: &[u8]) -> Result<(), Error> {
-    if regs[0] != 0 || regs[2] != 0 || regs[3] != 2 || regs[1] == 2 {
+fn require_div_layout(registers: &[u8]) -> Result<(), Error> {
+    if registers[0] != 0 || registers[2] != 0 || registers[3] != 2 || registers[1] == 2 {
         return Err(Error::EncodedFormMismatch);
     }
     Ok(())
@@ -616,22 +621,22 @@ fn require_div_layout(regs: &[u8]) -> Result<(), Error> {
 pub(crate) fn encode_unchecked(
     kind: Kind,
     alternative: MachineAlternativeKey,
-    regs: &[u8],
+    registers: &[u8],
 ) -> Result<Vec<u8>, Error> {
     let mut bytes = Vec::with_capacity(if sat_op(kind).is_some() { 48 } else { 16 });
-    encode_unchecked_into(kind, alternative, regs, &mut bytes)?;
+    encode_unchecked_into(kind, alternative, registers, &mut bytes)?;
     Ok(bytes)
 }
 
 pub(crate) fn encode_unchecked_into(
     kind: Kind,
     alternative: MachineAlternativeKey,
-    regs: &[u8],
+    registers: &[u8],
     bytes: &mut Vec<u8>,
 ) -> Result<(), Error> {
     bytes.clear();
     if let Some((operation, carrier)) = sat_op(kind) {
-        append_saturating(bytes, operation, carrier, regs)?;
+        append_saturating(bytes, operation, carrier, registers)?;
         return Ok(());
     }
     match kind {
@@ -642,12 +647,12 @@ pub(crate) fn encode_unchecked_into(
         | Kind::NearestIeeeFloatArithmetic { .. }
         | Kind::FloatResultPolicy { .. } => return Err(Error::EncodedFormMismatch),
         Kind::RegisterAccess { operation } => {
-            let encoded = super::register_access::encode(operation, regs)?;
+            let encoded = super::register_access::encode(operation, registers)?;
             bytes.extend_from_slice(&encoded);
             return Ok(());
         }
         Kind::AtomicAccess { form } => {
-            let encoded = super::atomic::encode(form, regs)?;
+            let encoded = super::atomic::encode(form, registers)?;
             bytes.extend_from_slice(&encoded);
             return Ok(());
         }
@@ -666,26 +671,26 @@ pub(crate) fn encode_unchecked_into(
             if integer_bits(value)? != 0 {
                 return Err(Error::AlternativeMismatch);
             }
-            append_self_clear(bytes, regs[0]);
+            append_self_clear(bytes, registers[0]);
         }
         Kind::MaterializeI64 { value } => {
             let bits = integer_bits(value)?;
             if bits <= u32::MAX as u64 {
-                if regs[0] >= 8 {
+                if registers[0] >= 8 {
                     bytes.push(0x41);
                 }
-                bytes.push(0xb8 | (regs[0] & 7));
+                bytes.push(0xb8 | (registers[0] & 7));
                 bytes.extend((bits as u32).to_le_bytes());
             } else if let Ok(immediate) = i32::try_from(bits as i64) {
                 // REX.W + C7 /0 writes the sign-extended imm32 without touching flags.
-                bytes.extend([rex64(0, 0, regs[0]), 0xc7, modrm(3, 0, regs[0])]);
+                bytes.extend([rex64(0, 0, registers[0]), 0xc7, modrm(3, 0, registers[0])]);
                 bytes.extend(immediate.to_le_bytes());
             } else {
-                bytes.extend([0x48 | (regs[0] >> 3), 0xb8 | (regs[0] & 7)]);
+                bytes.extend([0x48 | (registers[0] >> 3), 0xb8 | (registers[0] & 7)]);
                 bytes.extend(bits.to_le_bytes());
             }
         }
-        Kind::ImageAddress { .. } => bytes.extend(byte_literal_address_bytes(regs[0])),
+        Kind::ImageAddress { .. } => bytes.extend(byte_literal_address_bytes(registers[0])),
         Kind::MaterializeBooleanEqual
         | Kind::MaterializeBooleanNotEqual
         | Kind::MaterializeBooleanU64LessThan
@@ -702,7 +707,7 @@ pub(crate) fn encode_unchecked_into(
                 Kind::MaterializeBooleanU64LessOrEqual => 6,
                 _ => 14,
             };
-            append_boolean(bytes, regs[0], cc);
+            append_boolean(bytes, registers[0], cc);
         }
         Kind::ZeroExtendU8
         | Kind::ZeroExtendU16
@@ -720,12 +725,12 @@ pub(crate) fn encode_unchecked_into(
                 Kind::SignExtendI32 => (true, None, 0x63, false),
                 _ => (false, None, 0x89, true),
             };
-            let (reg, rm) = if swap {
-                (regs[0], regs[1])
+            let (register, rm) = if swap {
+                (registers[0], registers[1])
             } else {
-                (regs[1], regs[0])
+                (registers[1], registers[0])
             };
-            let rex_byte = rex(wide, reg, 0, rm);
+            let rex_byte = rex(wide, register, 0, rm);
             // `movzx r32, r/m8` needs a bare `0x40` REX prefix for codes 4..7 so
             // it reads `spl`/`bpl`/`sil`/`dil` instead of `ah`/`ch`/`dh`/`bh`.
             if rex_byte != 0x40 || (matches!(kind, Kind::ZeroExtendU8) && rm >= 4) {
@@ -734,13 +739,13 @@ pub(crate) fn encode_unchecked_into(
             if let Some(prefix) = op1 {
                 bytes.push(prefix);
             }
-            bytes.extend([op2, modrm(3, reg, rm)]);
+            bytes.extend([op2, modrm(3, register, rm)]);
         }
         Kind::ExtendIntegerWord(extension) => {
-            let result = regs[1];
+            let result = registers[1];
             let count = 64 - extension.bits();
-            if regs[0] != result {
-                rr64(bytes, 0x89, regs[0], result);
+            if registers[0] != result {
+                rr64(bytes, 0x89, registers[0], result);
             }
             // Shift out the padding, then restore the low bits with the declared sign.
             for operation in [4, if extension.is_signed() { 7 } else { 5 }] {
@@ -749,10 +754,10 @@ pub(crate) fn encode_unchecked_into(
         }
         // A copy whose source and destination got the same register is
         // already complete; `mov r, r` would only spend a slot.
-        Kind::CopyI64 if regs[0] == regs[1] => {}
-        Kind::CopyI64 => rr64(bytes, 0x89, regs[0], regs[1]),
-        Kind::CompareI64Zero => append_self_test(bytes, regs[0]),
-        Kind::CompareI64 => rr64(bytes, 0x39, regs[1], regs[0]),
+        Kind::CopyI64 if registers[0] == registers[1] => {}
+        Kind::CopyI64 => rr64(bytes, 0x89, registers[0], registers[1]),
+        Kind::CompareI64Zero => append_self_test(bytes, registers[0]),
+        Kind::CompareI64 => rr64(bytes, 0x39, registers[1], registers[0]),
         Kind::SelectI64 { condition } => {
             use selected_instructions::SelectI64Condition as C;
             let cc: u8 = match condition {
@@ -767,7 +772,7 @@ pub(crate) fn encode_unchecked_into(
                 C::I64LessOrEqual => 0xe,
                 C::I64GreaterThan => 0xf,
             };
-            let (true_val, false_val, destination) = (regs[0], regs[1], regs[2]);
+            let (true_val, false_val, destination) = (registers[0], registers[1], registers[2]);
             if destination == false_val {
                 bytes.extend([
                     rex64(destination, 0, true_val),
@@ -796,86 +801,91 @@ pub(crate) fn encode_unchecked_into(
             let imm = i32_imm(immediate)?;
             // TEST sets the same condition codes used by integer consumers as CMP against zero.
             if imm == 0 {
-                append_self_test(bytes, regs[0]);
+                append_self_test(bytes, registers[0]);
             } else if let Ok(imm8) = i8::try_from(imm) {
-                bytes.extend([rex64(0, 0, regs[0]), 0x83, modrm(3, 7, regs[0]), imm8 as u8]);
+                bytes.extend([
+                    rex64(0, 0, registers[0]),
+                    0x83,
+                    modrm(3, 7, registers[0]),
+                    imm8 as u8,
+                ]);
             } else {
-                bytes.extend([rex64(0, 0, regs[0]), 0x81, modrm(3, 7, regs[0])]);
+                bytes.extend([rex64(0, 0, registers[0]), 0x81, modrm(3, 7, registers[0])]);
                 bytes.extend(imm.to_le_bytes());
             }
         }
         Kind::ByteViewAddress | Kind::WrappingAddI64 | Kind::ExactAddI64 { .. } => {
-            append_lea_reg(bytes, regs[0], regs[1], regs[2]);
+            append_lea_reg(bytes, registers[0], registers[1], registers[2]);
         }
         Kind::AddShiftedLeftI64 { shift } => {
-            append_lea_scaled(bytes, regs[0], regs[1], shift, regs[2])?;
+            append_lea_scaled(bytes, registers[0], registers[1], shift, registers[2])?;
         }
         Kind::ExactDivideU64 { .. } => {
-            require_div_layout(regs)?;
-            bytes.extend([rex64(0, 0, regs[1]), 0xf7, modrm(3, 6, regs[1])]);
+            require_div_layout(registers)?;
+            bytes.extend([rex64(0, 0, registers[1]), 0xf7, modrm(3, 6, registers[1])]);
         }
         Kind::ExactRemainderU64 { .. } => {
-            require_div_layout(regs)?;
-            append_self_clear(bytes, regs[3]);
-            bytes.extend([rex64(0, 0, regs[1]), 0xf7, modrm(3, 6, regs[1])]);
-            rr64(bytes, 0x89, regs[3], regs[2]);
+            require_div_layout(registers)?;
+            append_self_clear(bytes, registers[3]);
+            bytes.extend([rex64(0, 0, registers[1]), 0xf7, modrm(3, 6, registers[1])]);
+            rr64(bytes, 0x89, registers[3], registers[2]);
         }
         // Both products define operand 2 (RAX, low) and operand 3 (RDX, high).
         Kind::MultiplyHighU64 => {
-            require_div_layout(regs)?;
-            bytes.extend([rex64(0, 0, regs[1]), 0xf7, modrm(3, 4, regs[1])]);
+            require_div_layout(registers)?;
+            bytes.extend([rex64(0, 0, registers[1]), 0xf7, modrm(3, 4, registers[1])]);
         }
         Kind::MultiplyHighI64 => {
-            require_div_layout(regs)?;
-            bytes.extend([rex64(0, 0, regs[1]), 0xf7, modrm(3, 5, regs[1])]);
+            require_div_layout(registers)?;
+            bytes.extend([rex64(0, 0, registers[1]), 0xf7, modrm(3, 5, registers[1])]);
         }
         Kind::WrappingDivideI64 { .. } => {
             // When `divisor == -1`, bypass `idiv` and negate `rax` directly so
             // `i64::MIN / -1` wraps to `i64::MIN` instead of faulting with `#DE`.
-            require_div_layout(regs)?;
+            require_div_layout(registers)?;
             bytes.extend([
-                rex64(0, 0, regs[1]),
+                rex64(0, 0, registers[1]),
                 0x83,
-                modrm(3, 7, regs[1]),
+                modrm(3, 7, registers[1]),
                 0xff,
                 0x75,
                 5,
-                rex64(0, 0, regs[2]),
+                rex64(0, 0, registers[2]),
                 0xf7,
-                modrm(3, 3, regs[2]),
+                modrm(3, 3, registers[2]),
                 0xeb,
                 5,
             ]);
-            append_idiv(bytes, regs[1]);
+            append_idiv(bytes, registers[1]);
         }
         Kind::ExactDivideI64 { .. } => {
-            require_div_layout(regs)?;
-            append_idiv(bytes, regs[1]);
+            require_div_layout(registers)?;
+            append_idiv(bytes, registers[1]);
         }
         Kind::ExactRemainderI64 { .. } => {
-            require_div_layout(regs)?;
-            append_idiv(bytes, regs[1]);
-            rr64(bytes, 0x89, regs[3], regs[2]);
+            require_div_layout(registers)?;
+            append_idiv(bytes, registers[1]);
+            rr64(bytes, 0x89, registers[3], registers[2]);
         }
         Kind::WrappingRemainderI64 { .. } => {
-            require_div_layout(regs)?;
-            append_self_clear(bytes, regs[3]);
+            require_div_layout(registers)?;
+            append_self_clear(bytes, registers[3]);
             bytes.extend([
-                rex64(0, 0, regs[1]),
+                rex64(0, 0, registers[1]),
                 0x83,
-                modrm(3, 7, regs[1]),
+                modrm(3, 7, registers[1]),
                 0xff,
                 0x74,
                 5,
                 0x48,
                 0x99,
-                rex64(0, 0, regs[1]),
+                rex64(0, 0, registers[1]),
                 0xf7,
-                modrm(3, 7, regs[1]),
+                modrm(3, 7, registers[1]),
             ]);
-            rr64(bytes, 0x89, regs[3], regs[2]);
+            rr64(bytes, 0x89, registers[3], registers[2]);
         }
-        Kind::TrappingInteger { form } => append_trapping(bytes, form, regs)?,
+        Kind::TrappingInteger { form } => append_trapping(bytes, form, registers)?,
         Kind::BitwiseAndI64 | Kind::BitwiseOrI64 | Kind::BitwiseXorI64 => {
             // Subset dispatch over the 600+ variant ISA instruction/alternative catalog.
             #[allow(clippy::wildcard_enum_match_arm)]
@@ -884,20 +894,20 @@ pub(crate) fn encode_unchecked_into(
                 Kind::BitwiseOrI64 => 0x09,
                 _ => 0x21,
             };
-            if regs[2] == regs[0] {
-                rr64(bytes, opcode, regs[1], regs[2]);
-            } else if regs[2] == regs[1] {
-                rr64(bytes, opcode, regs[0], regs[2]);
+            if registers[2] == registers[0] {
+                rr64(bytes, opcode, registers[1], registers[2]);
+            } else if registers[2] == registers[1] {
+                rr64(bytes, opcode, registers[0], registers[2]);
             } else {
-                rr64(bytes, 0x89, regs[0], regs[2]);
-                rr64(bytes, opcode, regs[1], regs[2]);
+                rr64(bytes, 0x89, registers[0], registers[2]);
+                rr64(bytes, opcode, registers[1], registers[2]);
             }
         }
         Kind::BitwiseNotI64 => {
-            if regs[1] != regs[0] {
-                rr64(bytes, 0x89, regs[0], regs[1]);
+            if registers[1] != registers[0] {
+                rr64(bytes, 0x89, registers[0], registers[1]);
             }
-            bytes.extend([rex64(0, 0, regs[1]), 0xf7, modrm(3, 2, regs[1])]);
+            bytes.extend([rex64(0, 0, registers[1]), 0xf7, modrm(3, 2, registers[1])]);
         }
         Kind::Bmi1TrailingZerosU64 | Kind::Bmi1TrailingZerosU32 => {
             bytes.push(0xf3);
@@ -905,13 +915,13 @@ pub(crate) fn encode_unchecked_into(
                 bytes,
                 BitScan::Trailing,
                 matches!(kind, Kind::Bmi1TrailingZerosU64),
-                regs[0],
-                regs[1],
+                registers[0],
+                registers[1],
             );
         }
         Kind::Sse42CountOnesU64 | Kind::Sse42CountOnesU32 => {
             let is_64 = matches!(kind, Kind::Sse42CountOnesU64);
-            let (source, destination) = (regs[0], regs[1]);
+            let (source, destination) = (registers[0], registers[1]);
             bytes.push(0xf3);
             if is_64 {
                 bytes.push(rex64(destination, 0, source));
@@ -924,7 +934,7 @@ pub(crate) fn encode_unchecked_into(
             bytes.extend([0x0f, 0xb8, modrm(3, destination, source)]);
         }
         Kind::CountOnesU64 => {
-            let (source, destination) = (regs[0], regs[1]);
+            let (source, destination) = (registers[0], registers[1]);
             append_input_copy(bytes, true, source, 0);
             rr64(bytes, 0x89, 0, 1);
             append_immediate_shift(bytes, true, 1, 5, 1);
@@ -952,7 +962,7 @@ pub(crate) fn encode_unchecked_into(
             append_input_copy(bytes, true, 0, destination);
         }
         Kind::CountOnesU32 => {
-            let (source, destination) = (regs[0], regs[1]);
+            let (source, destination) = (registers[0], registers[1]);
             if source != 0 {
                 let prefix = rex(false, source, 0, 0);
                 if prefix != 0x40 {
@@ -995,8 +1005,8 @@ pub(crate) fn encode_unchecked_into(
                 bytes,
                 BitScan::Trailing,
                 matches!(kind, Kind::TrailingZerosU64),
-                regs[0],
-                regs[1],
+                registers[0],
+                registers[1],
             );
         }
         Kind::LeadingZerosU64 | Kind::LeadingZerosU32 => {
@@ -1004,19 +1014,19 @@ pub(crate) fn encode_unchecked_into(
                 bytes,
                 BitScan::Leading,
                 matches!(kind, Kind::LeadingZerosU64),
-                regs[0],
-                regs[1],
+                registers[0],
+                registers[1],
             );
         }
         Kind::SwapBytesU64 => {
-            let (source, destination) = (regs[0], regs[1]);
+            let (source, destination) = (registers[0], registers[1]);
             if destination != source {
                 rr64(bytes, 0x89, source, destination);
             }
             bytes.extend([rex64(0, 0, destination), 0x0f, 0xc8 + (destination & 7)]);
         }
         Kind::SwapBytesU32 => {
-            let (source, destination) = (regs[0], regs[1]);
+            let (source, destination) = (registers[0], registers[1]);
             if destination != source {
                 let rex = 0x40 | ((source >> 3) << 2) | (destination >> 3);
                 if rex != 0x40 {
@@ -1030,17 +1040,17 @@ pub(crate) fn encode_unchecked_into(
             bytes.extend([0x0f, 0xc8 + (destination & 7)]);
         }
         Kind::ExactAddI64Immediate { immediate, .. } => {
-            append_lea_imm(bytes, regs[0], regs[1], u12(immediate)? as i32);
+            append_lea_imm(bytes, registers[0], registers[1], u12(immediate)? as i32);
         }
         Kind::ExactSubtractI64Immediate { immediate, .. }
         | Kind::WrappingSubtractI64Immediate { immediate } => {
-            append_lea_imm(bytes, regs[0], regs[1], -(u12(immediate)? as i32));
+            append_lea_imm(bytes, registers[0], registers[1], -(u12(immediate)? as i32));
         }
         Kind::WrappingAddI64Immediate { offset } => {
-            append_lea_imm(bytes, regs[0], regs[1], offset);
+            append_lea_imm(bytes, registers[0], registers[1], offset);
         }
         Kind::ShiftLeftI64Immediate { shift } => {
-            let (source, destination) = (regs[0], regs[1]);
+            let (source, destination) = (registers[0], registers[1]);
             match shift {
                 1..=3 if destination == source => {
                     append_immediate_shift(bytes, true, destination, 4, shift);
@@ -1067,7 +1077,7 @@ pub(crate) fn encode_unchecked_into(
             if !(1..=63).contains(&shift) {
                 return Err(Error::EncodedFormMismatch);
             }
-            append_input_copy(bytes, true, regs[0], regs[1]);
+            append_input_copy(bytes, true, registers[0], registers[1]);
             // Subset dispatch over the 600+ variant ISA instruction/alternative catalog.
             #[allow(clippy::wildcard_enum_match_arm)]
             let ext = match kind {
@@ -1075,26 +1085,26 @@ pub(crate) fn encode_unchecked_into(
                 Kind::ShiftRightI64Immediate { .. } => 7,
                 _ => 1,
             };
-            append_immediate_shift(bytes, true, regs[1], ext, shift);
+            append_immediate_shift(bytes, true, registers[1], ext, shift);
         }
         Kind::RotateRightI32Immediate { shift } => {
             if !(1..=31).contains(&shift) {
                 return Err(Error::EncodedFormMismatch);
             }
-            append_input_copy(bytes, false, regs[0], regs[1]);
-            append_immediate_shift(bytes, false, regs[1], 1, shift);
+            append_input_copy(bytes, false, registers[0], registers[1]);
+            append_immediate_shift(bytes, false, registers[1], 1, shift);
         }
         Kind::BitwiseAndI64Mask { width } => {
             if !(1..=31).contains(&width) {
                 return Err(Error::EncodedFormMismatch);
             }
             let mask = ((1u32 << width) - 1) as i32;
-            append_bitwise_immediate(bytes, regs[0], regs[1], 4, mask);
+            append_bitwise_immediate(bytes, registers[0], registers[1], 4, mask);
         }
         Kind::ExactMultiplyI64Immediate { immediate, .. }
         | Kind::WrappingMultiplyI64Immediate { immediate } => {
-            let source = regs[0];
-            let destination = regs[1];
+            let source = registers[0];
+            let destination = registers[1];
             let prefix = rex64(destination, 0, source);
             let operands = modrm(3, destination, source);
             if let Ok(short) = i8::try_from(immediate) {
@@ -1118,30 +1128,30 @@ pub(crate) fn encode_unchecked_into(
                 Kind::BitwiseXorI64Immediate { .. } => 6,
                 _ => unreachable!(),
             };
-            append_bitwise_immediate(bytes, regs[0], regs[1], ext, imm32);
+            append_bitwise_immediate(bytes, registers[0], registers[1], ext, imm32);
         }
         Kind::ExactSubtractI64 { .. } | Kind::WrappingSubtractI64 => match alternative.variant {
-            0 => append_self_clear(bytes, regs[2]),
-            1 => rr64(bytes, 0x29, regs[1], regs[2]),
+            0 => append_self_clear(bytes, registers[2]),
+            1 => rr64(bytes, 0x29, registers[1], registers[2]),
             2 => {
                 // `dst == right` and `dst != left`: compute `(-r) + l` in place
                 // so we do not need a scratch register to preserve `left`.
-                bytes.extend([rex64(0, 0, regs[2]), 0xf7, modrm(3, 3, regs[2])]);
-                rr64(bytes, 0x01, regs[0], regs[2]);
+                bytes.extend([rex64(0, 0, registers[2]), 0xf7, modrm(3, 3, registers[2])]);
+                rr64(bytes, 0x01, registers[0], registers[2]);
             }
             3 => {
-                rr64(bytes, 0x89, regs[0], regs[2]);
-                rr64(bytes, 0x29, regs[1], regs[2]);
+                rr64(bytes, 0x89, registers[0], registers[2]);
+                rr64(bytes, 0x29, registers[1], registers[2]);
             }
             _ => return Err(Error::AlternativeMismatch),
         },
         Kind::ExactMultiplyI64 { .. } | Kind::WrappingMultiplyI64 => match alternative.variant {
-            0 => append_imul(bytes, regs[2], regs[2]),
-            1 => append_imul(bytes, regs[1], regs[2]),
-            2 => append_imul(bytes, regs[0], regs[2]),
+            0 => append_imul(bytes, registers[2], registers[2]),
+            1 => append_imul(bytes, registers[1], registers[2]),
+            2 => append_imul(bytes, registers[0], registers[2]),
             3 => {
-                rr64(bytes, 0x89, regs[0], regs[2]);
-                append_imul(bytes, regs[1], regs[2]);
+                rr64(bytes, 0x89, registers[0], registers[2]);
+                append_imul(bytes, registers[1], registers[2]);
             }
             _ => return Err(Error::AlternativeMismatch),
         },
@@ -1153,7 +1163,7 @@ pub(crate) fn encode_unchecked_into(
             // BMI2 is optional on every hosted target. The baseline 64-bit
             // shift reads the low six bits of CL. Narrow wrapping operations
             // have already reduced their counts to the source word width.
-            let [source, count, destination] = [regs[0], regs[1], regs[2]];
+            let [source, count, destination] = [registers[0], registers[1], registers[2]];
             if count != 1 || destination == count || destination == source {
                 return Err(Error::EncodedFormMismatch);
             }
@@ -1169,7 +1179,7 @@ pub(crate) fn encode_unchecked_into(
         }
         Kind::Bmi1BlsrI64 => {
             // BLSR dst, src: VEX.NDD.LZ.0F38.W1 F3 /1 (ModRM.reg = 1, rm = src, vvvv = ~dst).
-            let [source, destination] = [regs[0], regs[1]];
+            let [source, destination] = [registers[0], registers[1]];
             let vex1 = 0xe2 ^ ((source & 8) << 2);
             let vex2 = 0x80 | ((!destination & 15) << 3);
             bytes.extend([0xc4, vex1, vex2, 0xf3, modrm(3, 1, source)]);
@@ -1177,11 +1187,11 @@ pub(crate) fn encode_unchecked_into(
         Kind::Bmi1AndnI64 | Kind::Bmi2BzhiU64 => {
             // ANDN complements vvvv. BZHI takes its index from vvvv.
             let (source, control, opcode) = if kind == Kind::Bmi1AndnI64 {
-                (regs[1], regs[0], 0xf2)
+                (registers[1], registers[0], 0xf2)
             } else {
-                (regs[0], regs[1], 0xf5)
+                (registers[0], registers[1], 0xf5)
             };
-            let destination = regs[2];
+            let destination = registers[2];
             let extensions = 0xe2 ^ ((destination & 8) << 4) ^ ((source & 8) << 2);
             bytes.extend([
                 0xc4,
@@ -1194,7 +1204,7 @@ pub(crate) fn encode_unchecked_into(
         Kind::Bmi2WrappingShiftI64 { direction } | Kind::Bmi2ExactShiftI64 { direction, .. } => {
             // BMI2 3-operand variable shifts (`shlx`/`sarx`/`shrx`):
             // VEX.LZ.{66,F3,F2}.0F38.W1 F7 /r — ModRM.reg = dst, ModRM.rm = src, VEX.vvvv = ~count.
-            let [source, count, destination] = [regs[0], regs[1], regs[2]];
+            let [source, count, destination] = [registers[0], registers[1], registers[2]];
             let pp = match direction {
                 selected_instructions::instructions::Bmi2ShiftDirection::Left => 1,
                 selected_instructions::instructions::Bmi2ShiftDirection::RightArithmetic => 2,

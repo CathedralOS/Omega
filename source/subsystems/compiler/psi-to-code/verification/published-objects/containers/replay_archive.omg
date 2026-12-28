@@ -114,14 +114,14 @@ public machine lookup_private_body(
                 match half_span < remaining_span && half_span < es.length - low_index {
                     false -> LookupResult { found: false, index: low_index },
                     true -> {
-                        let mid: u64 = low_index + half_span;
-                        let cmp: i8 = cmp_key32(@es[mid].identity, key);
+                        let midpoint: u64 = low_index + half_span;
+                        let cmp: i8 = cmp_key32(@es[midpoint].identity, key);
                         match cmp == 0i8 {
-                            true -> LookupResult { found: true, index: mid },
+                            true -> LookupResult { found: true, index: midpoint },
                             false ->
                                 match cmp < 0i8 {
                                     true -> {
-                                        let next_low: u64 = mid + 1u64;
+                                        let next_low: u64 = midpoint + 1u64;
                                         let next_span: u64 = remaining_span - half_span - 1u64;
                                         match next_low <= es.length && next_span <= es.length - next_low && next_span < remaining_span {
                                             true -> bsearch(es, key, next_low, next_span),
@@ -187,12 +187,12 @@ public machine validate_sorted_components(
     {
         let outcome: bool8 = match key > 0 {
             true -> {
-                let prev: u64 = key - 1;
-                match cmp_key32(@es[prev].slot, @es[current].slot) == 0i8 {
+                let previous: u64 = key - 1;
+                match cmp_key32(@es[previous].slot, @es[current].slot) == 0i8 {
                     true ->
-                        match es[prev].encoding_id == enc_id {
+                        match es[previous].encoding_id == enc_id {
                             true -> true,
-                            false -> has_same_encoding_before(es, current, enc_id, prev)
+                            false -> has_same_encoding_before(es, current, enc_id, previous)
                         },
                     false -> false
                 }
@@ -231,10 +231,10 @@ public machine lookup_component_body(
                 match half_span < remaining_span && half_span < es.length - low_index {
                     false -> low_index,
                     true -> {
-                        let mid: u64 = low_index + half_span;
-                        match cmp_key32(@es[mid].slot, key) < 0i8 {
+                        let midpoint: u64 = low_index + half_span;
+                        match cmp_key32(@es[midpoint].slot, key) < 0i8 {
                             true -> {
-                                let next_low: u64 = mid + 1u64;
+                                let next_low: u64 = midpoint + 1u64;
                                 let next_span: u64 = remaining_span - half_span - 1u64;
                                 match next_low <= es.length && next_span <= es.length - next_low && next_span < remaining_span {
                                     true -> lower_bound(es, key, next_low, next_span),

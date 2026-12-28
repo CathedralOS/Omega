@@ -3,7 +3,7 @@
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/targets/calling-conventions/src/boundary_values.rs`
 // and `classify_scalar_leaves` in `structural_shapes.rs` 1:1.
 
-use vocabulary.omg as voc;
+use vocabulary.omg;
 
 // BoundaryOpaqueRepresentationMovementRole kinds.
 public const OPAQUE_ROLE_PARAMETER: u8 = 0u8;
@@ -63,7 +63,7 @@ public data BoundaryValueField [copy] {
 
 public data BoundaryClassifyResult [copy] {
     error: u8;
-    shape: |voc|::ValueShape;
+    shape: |vocabulary|::ValueShape;
 }
 
 public machine bshape_integer(
@@ -139,7 +139,7 @@ public machine bshape_record(
 // Tracks HFA eligibility (up to 4 contiguous 4-byte or 8-byte float leaves)
 // and System V AMD64 two-eightbyte classification in O(1) stack space.
 public data LeafClassifier [copy] {
-    referent: |voc|::ValueShape;
+    referent: |vocabulary|::ValueShape;
     policy: u8;
     hfa_possible: bool8;
     hfa_member_size: u32;
@@ -152,7 +152,7 @@ public data LeafClassifier [copy] {
 }
 
 public machine leaf_classifier_new(
-    referent: |voc|::ValueShape,
+    referent: |vocabulary|::ValueShape,
     policy: u8
 ) -> LeafClassifier {
     LeafClassifier {
@@ -208,7 +208,7 @@ public machine leaf_classifier_push(
     };
 
     // 2. Update System V AMD64 two-eightbyte state (only needed for <= 16-byte aggregates).
-    match accumulator.policy == |voc|::POLICY_SYSTEM_V_AMD64 && accumulator.referent.byte_size <= 16u32 && accumulator.sysv_error == BV_OK {
+    match accumulator.policy == |vocabulary|::POLICY_SYSTEM_V_AMD64 && accumulator.referent.byte_size <= 16u32 && accumulator.sysv_error == BV_OK {
         true -> {
             match {
                 byte_size == 0u32 || offset > 4294967295u32 - byte_size -> {
@@ -250,63 +250,68 @@ public machine leaf_classifier_push(
 public machine leaf_classifier_finish(
     accumulator: @LeafClassifier
 ) -> BoundaryClassifyResult {
-    let ref_s: |voc|::ValueShape = accumulator.referent;
+    let reference_s: |vocabulary|::ValueShape = accumulator.referent;
     let policy: u8 = accumulator.policy;
     let outcome: BoundaryClassifyResult = match {
-        policy == |voc|::POLICY_MICROSOFT_X64 -> BoundaryClassifyResult {
+        policy == |vocabulary|::POLICY_MICROSOFT_X64 ->
+            BoundaryClassifyResult {
                 error: BV_OK,
-                shape: |voc|::shape_integer(ref_s.byte_size, ref_s.alignment)
+                shape: |vocabulary|::shape_integer(reference_s.byte_size, reference_s.alignment)
             },
         _ -> {
             let msize: u32 = accumulator.hfa_member_size;
             let count: u8 = accumulator.hfa_count;
-            let is_hfa: bool8 = accumulator.hfa_possible && count >= 1u8 && count <= 4u8 && (msize == 4u32 || msize == 8u32) && ref_s.byte_size == msize * (count as u32)
-                && ref_s.alignment == (msize as u16);
+            let is_hfa: bool8 = accumulator.hfa_possible && count >= 1u8 && count <= 4u8 && (msize == 4u32 || msize == 8u32) && reference_s.byte_size == msize * (count as u32)
+                && reference_s.alignment == (msize as u16);
             match {
-                is_hfa && (|voc|::policy_is_aapcs64(policy) || (policy == |voc|::POLICY_SYSTEM_V_AMD64 && count > 1u8 && ref_s.byte_size <= 16u32)) ->
-                    BoundaryClassifyResult { error: BV_OK, shape: |voc|::shape_hfa(msize as u16, count) },
-                is_hfa && policy == |voc|::POLICY_SYSTEM_V_AMD64 && count == 1u8 ->
-                    BoundaryClassifyResult { error: BV_OK, shape: |voc|::shape_float(msize as u16) },
-                policy == |voc|::POLICY_DARWIN_AAPCS64 ->
+                is_hfa && (|vocabulary|::policy_is_aapcs64(policy) || (policy == |vocabulary|::POLICY_SYSTEM_V_AMD64 && count > 1u8 && reference_s.byte_size <= 16u32)) ->
                     BoundaryClassifyResult {
                         error: BV_OK,
-                        shape: |voc|::shape_integer_aggregate(ref_s.byte_size, ref_s.alignment)
+                        shape: |vocabulary|::shape_hfa(msize as u16, count)
                     },
-                policy != |voc|::POLICY_SYSTEM_V_AMD64 || ref_s.byte_size > 16u32 ->
+                is_hfa && policy == |vocabulary|::POLICY_SYSTEM_V_AMD64 && count == 1u8 ->
+                    BoundaryClassifyResult { error: BV_OK, shape: |vocabulary|::shape_float(msize as u16) },
+                policy == |vocabulary|::POLICY_DARWIN_AAPCS64 ->
                     BoundaryClassifyResult {
                         error: BV_OK,
-                        shape: |voc|::shape_integer(ref_s.byte_size, ref_s.alignment)
+                        shape: |vocabulary|::shape_integer_aggregate(reference_s.byte_size, reference_s.alignment)
                     },
-                accumulator.sysv_error != BV_OK -> BoundaryClassifyResult { error: accumulator.sysv_error, shape: ref_s },
-                !accumulator.eb0_seen -> BoundaryClassifyResult { error: BV_ERR_NO_SCALAR_LEAVES, shape: ref_s },
-                ref_s.byte_size > 8u32 && !accumulator.eb1_seen -> BoundaryClassifyResult { error: BV_ERR_UNCOVERED_SECOND_EIGHTBYTE, shape: ref_s },
+                policy != |vocabulary|::POLICY_SYSTEM_V_AMD64 || reference_s.byte_size > 16u32 ->
+                    BoundaryClassifyResult {
+                        error: BV_OK,
+                        shape: |vocabulary|::shape_integer(reference_s.byte_size, reference_s.alignment)
+                    },
+                accumulator.sysv_error != BV_OK -> BoundaryClassifyResult { error: accumulator.sysv_error, shape: reference_s },
+                !accumulator.eb0_seen -> BoundaryClassifyResult { error: BV_ERR_NO_SCALAR_LEAVES, shape: reference_s },
+                reference_s.byte_size > 8u32 && !accumulator.eb1_seen -> BoundaryClassifyResult { error: BV_ERR_UNCOVERED_SECOND_EIGHTBYTE, shape: reference_s },
                 _ -> {
                     let first: bool8 = accumulator.eb0_sse;
-                    let second: bool8 = match ref_s.byte_size > 8u32 {
+                    let second: bool8 = match reference_s.byte_size > 8u32 {
                         true -> accumulator.eb1_sse,
                         false -> false
                     };
                     match {
-                        !first && !second -> BoundaryClassifyResult {
+                        !first && !second ->
+                            BoundaryClassifyResult {
                                 error: BV_OK,
-                                shape: |voc|::shape_integer(ref_s.byte_size, ref_s.alignment)
+                                shape: |vocabulary|::shape_integer(reference_s.byte_size, reference_s.alignment)
                             },
-                        ref_s.byte_size <= 8u32 -> BoundaryClassifyResult {
+                        reference_s.byte_size <= 8u32 -> BoundaryClassifyResult {
                                 error: BV_ERR_UNREPRESENTABLE_ONE_EIGHTBYTE_SSE,
-                                shape: ref_s
+                                shape: reference_s
                             },
                         _ -> {
                             let c0: u8 = match first {
-                                true -> |voc|::SYSV_EIGHTBYTE_SSE,
-                                false -> |voc|::SYSV_EIGHTBYTE_INTEGER
+                                true -> |vocabulary|::SYSV_EIGHTBYTE_SSE,
+                                false -> |vocabulary|::SYSV_EIGHTBYTE_INTEGER
                             };
                             let c1: u8 = match second {
-                                true -> |voc|::SYSV_EIGHTBYTE_SSE,
-                                false -> |voc|::SYSV_EIGHTBYTE_INTEGER
+                                true -> |vocabulary|::SYSV_EIGHTBYTE_SSE,
+                                false -> |vocabulary|::SYSV_EIGHTBYTE_INTEGER
                             };
                             BoundaryClassifyResult {
                                 error: BV_OK,
-                                shape: |voc|::shape_system_v_aggregate(ref_s.byte_size, ref_s.alignment, c0, c1)
+                                shape: |vocabulary|::shape_system_v_aggregate(reference_s.byte_size, reference_s.alignment, c0, c1)
                             }
                         }
                     }
@@ -335,7 +340,7 @@ public machine classify_boundary_value_with_scratch(
     policy: u8,
     stack_scratch: @mutable [BoundaryWalkFrame]
 ) -> BoundaryClassifyResult {
-    let dummy: |voc|::ValueShape = |voc|::shape_integer(0u32, 1u16);
+    let dummy: |vocabulary|::ValueShape = |vocabulary|::shape_integer(0u32, 1u16);
     let outcome: BoundaryClassifyResult = match (root as u64) < shapes.length {
         true -> {
             let root_shape: BoundaryValueShape = shapes[root as u64];
@@ -345,13 +350,13 @@ public machine classify_boundary_value_with_scratch(
                 root_shape.class_kind == BOUNDARY_CLASS_INTEGER || root_shape.class_kind == BOUNDARY_CLASS_REFERENCE ->
                     BoundaryClassifyResult {
                         error: BV_OK,
-                        shape: |voc|::shape_integer(byte_size, alignment)
+                        shape: |vocabulary|::shape_integer(byte_size, alignment)
                     },
                 root_shape.class_kind == BOUNDARY_CLASS_FLOAT ->
                     BoundaryClassifyResult {
                         error: BV_OK,
-                        shape: |voc|::ValueShape {
-                            class_kind: |voc|::VAL_CLASS_FLOAT,
+                        shape: |vocabulary|::ValueShape {
+                            class_kind: |vocabulary|::VAL_CLASS_FLOAT,
                             aux_a: 0u8,
                             aux_b: 0u8,
                             byte_size: byte_size,
@@ -359,16 +364,16 @@ public machine classify_boundary_value_with_scratch(
                         }
                     },
                 root_shape.class_kind == BOUNDARY_CLASS_FIXED_ARRAY || root_shape.class_kind == BOUNDARY_CLASS_RECORD -> {
-                    match policy == |voc|::POLICY_MICROSOFT_X64 {
+                    match policy == |vocabulary|::POLICY_MICROSOFT_X64 {
                         true -> BoundaryClassifyResult {
                                 error: BV_OK,
-                                shape: |voc|::shape_integer(byte_size, alignment)
+                                shape: |vocabulary|::shape_integer(byte_size, alignment)
                             },
                         false -> {
                             match stack_scratch.length == 0u64 {
                                 true -> BoundaryClassifyResult { error: BV_ERR_NESTING_LIMIT, shape: dummy },
                                 false -> {
-                                    mutable classifier: LeafClassifier = leaf_classifier_new(|voc|::shape_integer(byte_size, alignment), policy);
+                                    mutable classifier: LeafClassifier = leaf_classifier_new(|vocabulary|::shape_integer(byte_size, alignment), policy);
                                     stack_scratch[0u64] = BoundaryWalkFrame {
                                         mode: FRAME_ENTER,
                                         shape_id: root,
@@ -555,7 +560,7 @@ public machine validate_abi_shape_with_scratch(
     shapes: @[BoundaryValueShape],
     fields: @[BoundaryValueField],
     root: u16,
-    abi: |voc|::ValueShape,
+    abi: |vocabulary|::ValueShape,
     policy: u8,
     stack_scratch: @mutable [BoundaryWalkFrame]
 ) -> u8 {
@@ -567,7 +572,7 @@ public machine validate_abi_shape_with_scratch(
                     let classified: BoundaryClassifyResult = classify_boundary_value_with_scratch(shapes, fields, root, policy, stack_scratch);
                     match {
                         classified.error != BV_OK -> classified.error,
-                        |voc|::shape_eq(abi, classified.shape) -> BV_OK,
+                        |vocabulary|::shape_eq(abi, classified.shape) -> BV_OK,
                         _ -> BV_ERR_CLASS_MISMATCH
                     }
                 },

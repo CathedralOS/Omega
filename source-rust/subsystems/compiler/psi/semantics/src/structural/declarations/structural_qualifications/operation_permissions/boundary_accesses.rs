@@ -348,8 +348,8 @@ impl Permissions<'_, '_> {
                     field
                         .operations
                         .iter()
-                        .filter(move |op| op.boundary == *boundary)
-                        .map(|op| op.kind)
+                        .filter(move |operation| operation.boundary == *boundary)
+                        .map(|operation| operation.kind)
                 })
             });
         let (Some(kind), None) = (matching_accessors.next(), matching_accessors.next()) else {

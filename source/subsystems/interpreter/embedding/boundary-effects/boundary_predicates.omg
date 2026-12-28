@@ -238,26 +238,26 @@ machine preflight_scalar_bindings(
     }
 
     machine preflight_loop(
-        param_tags: @[u64],
+        parameter_tags: @[u64],
         args: @[ScalarArgumentSummary],
         total_count: u64,
-        arg_index: u64
+        argument_index: u64
     ) -> u8
-        requires total_count <= param_tags.length
+        requires total_count <= parameter_tags.length
         requires total_count <= args.length
-        requires arg_index <= total_count
-        terminates by total_count - arg_index
+        requires argument_index <= total_count
+        terminates by total_count - argument_index
     {
-        let outcome: u8 = match arg_index < total_count {
+        let outcome: u8 = match argument_index < total_count {
             true -> {
-                let argument: ScalarArgumentSummary = args[arg_index];
-                match argument.type_tag != param_tags[arg_index] {
+                let argument: ScalarArgumentSummary = args[argument_index];
+                match argument.type_tag != parameter_tags[argument_index] {
                     true -> PRED_ERR_MALFORMED,
                     false -> {
                         let bind_status: u8 = validate_bind_scalar_value(argument);
                         match bind_status != PRED_STATUS_OK {
                             true -> bind_status,
-                            false -> preflight_loop(param_tags, args, total_count, arg_index + 1u64)
+                            false -> preflight_loop(parameter_tags, args, total_count, argument_index + 1u64)
                         }
                     }
                 }
@@ -292,28 +292,28 @@ public machine validate_scalar_bindings(
     outcome
 
     machine bind_loop(
-        param_tags: @[u64],
+        parameter_tags: @[u64],
         args: @[ScalarArgumentSummary],
         total_count: u64,
-        arg_index: u64,
+        argument_index: u64,
         bound_entries: @mutable [BoundScalarEntry]
     ) -> ScalarBindingsOutcome
-        requires total_count <= param_tags.length
+        requires total_count <= parameter_tags.length
         requires total_count <= args.length
         requires total_count <= bound_entries.length
-        requires arg_index <= total_count
-        terminates by total_count - arg_index
+        requires argument_index <= total_count
+        terminates by total_count - argument_index
     {
-        let outcome: ScalarBindingsOutcome = match arg_index < total_count {
+        let outcome: ScalarBindingsOutcome = match argument_index < total_count {
             true -> {
-                let argument: ScalarArgumentSummary = args[arg_index];
-                match argument.type_tag != param_tags[arg_index] {
-                    true -> ScalarBindingsOutcome { status: PRED_ERR_MALFORMED, bound_count: arg_index },
+                let argument: ScalarArgumentSummary = args[argument_index];
+                match argument.type_tag != parameter_tags[argument_index] {
+                    true -> ScalarBindingsOutcome { status: PRED_ERR_MALFORMED, bound_count: argument_index },
                     false -> {
-                        let bind_status: u8 = bind_scalar_value(argument, bound_entries, arg_index);
+                        let bind_status: u8 = bind_scalar_value(argument, bound_entries, argument_index);
                         match bind_status != PRED_STATUS_OK {
-                            true -> ScalarBindingsOutcome { status: bind_status, bound_count: arg_index },
-                            false -> bind_loop(param_tags, args, total_count, arg_index + 1u64, bound_entries)
+                            true -> ScalarBindingsOutcome { status: bind_status, bound_count: argument_index },
+                            false -> bind_loop(parameter_tags, args, total_count, argument_index + 1u64, bound_entries)
                         }
                     }
                 }
@@ -369,34 +369,34 @@ public machine observed_argument_for_phase(
         parameters: @[StructuralParameterDescriptor],
         total_parameters: u64,
         target_place: u64,
-        param_index: u64
+        parameter_index: u64
     ) -> ObservedArgumentLookup
         requires total_parameters <= parameters.length
-        requires param_index <= total_parameters
-        terminates by total_parameters - param_index
+        requires parameter_index <= total_parameters
+        terminates by total_parameters - parameter_index
     {
-        let outcome: ObservedArgumentLookup = match param_index < total_parameters {
+        let outcome: ObservedArgumentLookup = match parameter_index < total_parameters {
             true -> {
-                let parameter: StructuralParameterDescriptor = parameters[param_index];
+                let parameter: StructuralParameterDescriptor = parameters[parameter_index];
                 match parameter.place_id == target_place {
                     true ->
                         match observation_phase == OBSERVATION_PHASE_ENTRY {
                             true -> ObservedArgumentLookup {
                                     status: PRED_STATUS_OK,
                                     has_position: true,
-                                    position: param_index
+                                    position: parameter_index
                                 },
                             false ->
                                 match parameter.access == ACCESS_SHARED_BORROW {
                                     true -> ObservedArgumentLookup {
                                             status: PRED_STATUS_OK,
                                             has_position: true,
-                                            position: param_index
+                                            position: parameter_index
                                         },
                                     false -> ObservedArgumentLookup { status: PRED_STATUS_OK, has_position: false, position: 0u64 }
                                 }
                         },
-                    false -> find_param(observation_phase, parameters, total_parameters, target_place, param_index + 1u64)
+                    false -> find_param(observation_phase, parameters, total_parameters, target_place, parameter_index + 1u64)
                 }
             },
             false ->
@@ -669,11 +669,11 @@ machine evaluate_single_proposition_node(
             match node.first_child >= table_count || node.second_child >= table_count {
                 true -> TRUTH_UNKNOWN,
                 false -> {
-                    let left_val: u8 = truth_table[node.first_child];
-                    let right_val: u8 = truth_table[node.second_child];
+                    let left_value: u8 = truth_table[node.first_child];
+                    let right_value: u8 = truth_table[node.second_child];
                     match {
-                        left_val == TRUTH_FALSE || right_val == TRUTH_FALSE -> TRUTH_FALSE,
-                        left_val == TRUTH_TRUE && right_val == TRUTH_TRUE -> TRUTH_TRUE,
+                        left_value == TRUTH_FALSE || right_value == TRUTH_FALSE -> TRUTH_FALSE,
+                        left_value == TRUTH_TRUE && right_value == TRUTH_TRUE -> TRUTH_TRUE,
                         _ -> TRUTH_UNKNOWN
                     }
                 }
@@ -682,11 +682,11 @@ machine evaluate_single_proposition_node(
             match node.first_child >= table_count || node.second_child >= table_count {
                 true -> TRUTH_UNKNOWN,
                 false -> {
-                    let left_val: u8 = truth_table[node.first_child];
-                    let right_val: u8 = truth_table[node.second_child];
+                    let left_value: u8 = truth_table[node.first_child];
+                    let right_value: u8 = truth_table[node.second_child];
                     match {
-                        left_val == TRUTH_TRUE || right_val == TRUTH_TRUE -> TRUTH_TRUE,
-                        left_val == TRUTH_FALSE && right_val == TRUTH_FALSE -> TRUTH_FALSE,
+                        left_value == TRUTH_TRUE || right_value == TRUTH_TRUE -> TRUTH_TRUE,
+                        left_value == TRUTH_FALSE && right_value == TRUTH_FALSE -> TRUTH_FALSE,
                         _ -> TRUTH_UNKNOWN
                     }
                 }
@@ -805,21 +805,21 @@ public machine evaluate_closed_proposition_with_scratch(
     machine eval_dag_postorder(
         prop_nodes: @[PropositionNode],
         total_nodes: u64,
-        root_idx: u64,
+        root_index: u64,
         truths: @mutable [u8],
         entries: @[BoundScalarEntry],
         entry_count: u64,
         aggregate: ReturnedAggregateObservation
     ) -> u8
         requires total_nodes <= prop_nodes.length && total_nodes <= truths.length && total_nodes <= PROP_WORKLIST_WIDE
-        requires root_idx < total_nodes && entry_count <= entries.length
+        requires root_index < total_nodes && entry_count <= entries.length
     {
         let ok: bool8 = match total_nodes <= PROP_WORKLIST_SMALL {
             true -> {
                 mutable stack_nodes: [u16; PROP_WORKLIST_SMALL];
                 mutable stack_expanded: [bool8; PROP_WORKLIST_SMALL];
                 mutable state: [u8; PROP_WORKLIST_SMALL];
-                stack_nodes[0u64] = root_idx as u16;
+                stack_nodes[0u64] = root_index as u16;
                 stack_expanded[0u64] = false;
                 eval_dag_dfs_loop(
                     prop_nodes,
@@ -830,7 +830,7 @@ public machine evaluate_closed_proposition_with_scratch(
                     aggregate,
                     @mutable stack_nodes[..],
                     @mutable stack_expanded[..],
-                    @mutable state[..],
+                    @mutable state [..],
                     1u64,
                     total_nodes * 4u64
                 )
@@ -839,7 +839,7 @@ public machine evaluate_closed_proposition_with_scratch(
                 mutable stack_nodes: [u16; PROP_WORKLIST_WIDE];
                 mutable stack_expanded: [bool8; PROP_WORKLIST_WIDE];
                 mutable state: [u8; PROP_WORKLIST_WIDE];
-                stack_nodes[0u64] = root_idx as u16;
+                stack_nodes[0u64] = root_index as u16;
                 stack_expanded[0u64] = false;
                 eval_dag_dfs_loop(
                     prop_nodes,
@@ -850,17 +850,17 @@ public machine evaluate_closed_proposition_with_scratch(
                     aggregate,
                     @mutable stack_nodes[..],
                     @mutable stack_expanded[..],
-                    @mutable state[..],
+                    @mutable state [..],
                     1u64,
                     total_nodes * 4u64
                 )
             }
         };
         let outcome: u8 = match ok {
-            true -> truths[root_idx],
+            true -> truths[root_index],
             false -> {
                 clear_truth_table_loop(truths, total_nodes, 0u64);
-                converge_loop(prop_nodes, total_nodes, root_idx, total_nodes, truths, entries, entry_count, aggregate)
+                converge_loop(prop_nodes, total_nodes, root_index, total_nodes, truths, entries, entry_count, aggregate)
             }
         };
         outcome
@@ -882,7 +882,7 @@ public machine evaluate_closed_proposition_with_scratch(
     }
 
     machine push_dfs_child(
-        child_idx: u64,
+        child_index: u64,
         total_nodes: u64,
         stack_nodes: @mutable [u16],
         stack_expanded: @mutable [bool8],
@@ -894,11 +894,11 @@ public machine evaluate_closed_proposition_with_scratch(
         ensures result.next_sp <= stack_nodes.length && result.next_sp <= stack_expanded.length
     {
         let outcome: DfsExpandResult = match {
-            child_idx >= total_nodes -> dfs_expand_fail(),
-            state[child_idx] == 2u8 -> dfs_expand_ok(sp),
+            child_index >= total_nodes -> dfs_expand_fail(),
+            state [child_index] == 2u8 -> dfs_expand_ok(sp),
             sp >= stack_nodes.length || sp >= stack_expanded.length -> dfs_expand_fail(),
             _ -> {
-                stack_nodes[sp] = child_idx as u16;
+                stack_nodes[sp] = child_index as u16;
                 stack_expanded[sp] = false;
                 dfs_expand_ok(sp + 1u64)
             }
@@ -963,7 +963,7 @@ public machine evaluate_closed_proposition_with_scratch(
                     expanded -> {
                         let value: u8 = evaluate_single_proposition_node(prop_nodes[current], truths, total_nodes, entries, entry_count, aggregate);
                         truths[current] = value;
-                        state[current] = 2u8;
+                        state [current] = 2u8;
                         eval_dag_dfs_loop(
                             prop_nodes,
                             total_nodes,
@@ -978,7 +978,7 @@ public machine evaluate_closed_proposition_with_scratch(
                             fuel - 1u64
                         )
                     },
-                    state[current] == 2u8 ->
+                    state [current] == 2u8 ->
                         eval_dag_dfs_loop(
                             prop_nodes,
                             total_nodes,
@@ -992,11 +992,11 @@ public machine evaluate_closed_proposition_with_scratch(
                             top,
                             fuel - 1u64
                         ),
-                    state[current] == 1u8 -> false,
+                    state [current] == 1u8 -> false,
                     _ -> {
-                        state[current] = 1u8;
+                        state [current] = 1u8;
                         stack_expanded[top] = true;
-                        let step: DfsExpandResult = expand_dfs_node(prop_nodes[current], total_nodes, stack_nodes, stack_expanded, @state[..], sp);
+                        let step: DfsExpandResult = expand_dfs_node(prop_nodes[current], total_nodes, stack_nodes, stack_expanded, @state [..], sp);
                         match step.ok {
                             false -> false,
                             true ->

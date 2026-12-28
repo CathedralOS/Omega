@@ -1,6 +1,6 @@
-use domain_aliases.omg as da;
-use domain_constraints_and_qualifications.omg as dcq;
-use carrier_qualifications.omg as cq;
+use domain_aliases.omg;
+use domain_constraints_and_qualifications.omg;
+use carrier_qualifications.omg;
 use domain_constraints_and_aliases.omg as entry;
 
 public trait DomainConstraintsAndAliasesTests {
@@ -28,50 +28,50 @@ public machine test_domain_alias_expansion_cycle_and_dedup()
 {
     // 0: leaf D0, 1: leaf D1, 2: alias A2 = D0 + D1 (carrier 10), 3: alias A3 = A2 + D1 (dedup D1),
     // 4: cyclic alias A4 -> A5, 5: cyclic alias A5 -> A4, 6: empty alias A6.
-    let decls: [|da|::DomainDecl; 7] = [
-        |da|::DomainDecl {
+    let declarations: [|domain_aliases|::DomainDecl; 7] = [
+        |domain_aliases|::DomainDecl {
             symbol: 0u32,
             is_alias: false,
             constituent_start: 0u64,
             constituent_end: 0u64,
             carrier_type: 10u32
         },
-        |da|::DomainDecl {
+        |domain_aliases|::DomainDecl {
             symbol: 1u32,
             is_alias: false,
             constituent_start: 0u64,
             constituent_end: 0u64,
             carrier_type: 10u32
         },
-        |da|::DomainDecl {
+        |domain_aliases|::DomainDecl {
             symbol: 2u32,
             is_alias: true,
             constituent_start: 0u64,
             constituent_end: 2u64,
             carrier_type: 10u32
         },
-        |da|::DomainDecl {
+        |domain_aliases|::DomainDecl {
             symbol: 3u32,
             is_alias: true,
             constituent_start: 2u64,
             constituent_end: 4u64,
             carrier_type: 10u32
         },
-        |da|::DomainDecl {
+        |domain_aliases|::DomainDecl {
             symbol: 4u32,
             is_alias: true,
             constituent_start: 4u64,
             constituent_end: 5u64,
             carrier_type: 10u32
         },
-        |da|::DomainDecl {
+        |domain_aliases|::DomainDecl {
             symbol: 5u32,
             is_alias: true,
             constituent_start: 5u64,
             constituent_end: 6u64,
             carrier_type: 10u32
         },
-        |da|::DomainDecl {
+        |domain_aliases|::DomainDecl {
             symbol: 6u32,
             is_alias: true,
             constituent_start: 6u64,
@@ -80,9 +80,9 @@ public machine test_domain_alias_expansion_cycle_and_dedup()
         }
     ];
     let constituents: [u32; 6] = [0u32, 1u32, 2u32, 1u32, 5u32, 4u32];
-    let empty_f: |da|::AliasFrame = |da|::AliasFrame { symbol: 0u32, c_idx: 0u64, c_end: 0u64, carrier: 0u32 };
-    let empty_m: |da|::ExpandedMember = |da|::ExpandedMember { symbol: 0u32, carrier_type: 0u32 };
-    mutable frames: [|da|::AliasFrame; 8] = [
+    let empty_f: |domain_aliases|::AliasFrame = |domain_aliases|::AliasFrame { symbol: 0u32, c_idx: 0u64, c_end: 0u64, carrier: 0u32 };
+    let empty_m: |domain_aliases|::ExpandedMember = |domain_aliases|::ExpandedMember { symbol: 0u32, carrier_type: 0u32 };
+    mutable frames: [|domain_aliases|::AliasFrame; 8] = [
         empty_f,
         empty_f,
         empty_f,
@@ -93,7 +93,7 @@ public machine test_domain_alias_expansion_cycle_and_dedup()
         empty_f
     ];
     mutable visited: [u32; 8] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
-    mutable out: [|da|::ExpandedMember; 8] = [
+    mutable output_buffer: [|domain_aliases|::ExpandedMember; 8] = [
         empty_m,
         empty_m,
         empty_m,
@@ -105,19 +105,40 @@ public machine test_domain_alias_expansion_cycle_and_dedup()
     ];
 
     // Nested alias A3 expands to deduplicated {D0, D1}.
-    let ok: |da|::ExpandResult = |da|::expand_domain_alias(@decls[..], @constituents[..], 3u32, @mutable frames[..], @mutable visited[..], @mutable out[..]);
-    require_true(ok.status == 0u8);
-    require_true(ok.member_count == 2u64);
-    require_true(out[0u64].symbol == 0u32 && out[0u64].carrier_type == 10u32);
-    require_true(out[1u64].symbol == 1u32 && out[1u64].carrier_type == 10u32);
+    let first_expand_result: |domain_aliases|::ExpandResult = |domain_aliases|::expand_domain_alias(
+        @declarations[..],
+        @constituents[..],
+        3u32,
+        @mutable frames[..],
+        @mutable visited[..],
+        @mutable output_buffer[..]
+    );
+    require_true(first_expand_result.status == 0u8);
+    require_true(first_expand_result.member_count == 2u64);
+    require_true(output_buffer[0u64].symbol == 0u32 && output_buffer[0u64].carrier_type == 10u32);
+    require_true(output_buffer[1u64].symbol == 1u32 && output_buffer[1u64].carrier_type == 10u32);
 
     // Cycle A4 -> A5 -> A4 returns status 1 (AliasCycle).
-    let cyc: |da|::ExpandResult = |da|::expand_domain_alias(@decls[..], @constituents[..], 4u32, @mutable frames[..], @mutable visited[..], @mutable out[..]);
+    let cyc: |domain_aliases|::ExpandResult = |domain_aliases|::expand_domain_alias(
+        @declarations[..],
+        @constituents[..],
+        4u32,
+        @mutable frames[..],
+        @mutable visited[..],
+        @mutable output_buffer[..]
+    );
     require_true(cyc.status == 1u8);
     require_true(cyc.offending_symbol == 4u32);
 
     // Empty alias A6 returns status 2 (EmptyAlias).
-    let emp: |da|::ExpandResult = |da|::expand_domain_alias(@decls[..], @constituents[..], 6u32, @mutable frames[..], @mutable visited[..], @mutable out[..]);
+    let emp: |domain_aliases|::ExpandResult = |domain_aliases|::expand_domain_alias(
+        @declarations[..],
+        @constituents[..],
+        6u32,
+        @mutable frames[..],
+        @mutable visited[..],
+        @mutable output_buffer[..]
+    );
     require_true(emp.status == 2u8);
 }
 
@@ -126,50 +147,50 @@ public machine test_domain_constraint_selection_arity_ambiguity_and_qualificatio
     crashes? Trap
 {
     // 1. Policy-only constraint span triggers fast-path skips.
-    let policy_only: [|dcq|::ConstraintEntry; 2] = [
-        |dcq|::ConstraintEntry {
+    let policy_only: [|domain_constraints_and_qualifications|::ConstraintEntry; 2] = [
+        |domain_constraints_and_qualifications|::ConstraintEntry {
             is_domain: false,
             is_declared: false,
             has_arguments: false,
             policy_id: 1u8
         },
-        |dcq|::ConstraintEntry {
+        |domain_constraints_and_qualifications|::ConstraintEntry {
             is_domain: false,
             is_declared: false,
             has_arguments: false,
             policy_id: 2u8
         }
     ];
-    require_true(!|dcq|::span_has_domain_constraint(@policy_only[..]));
-    require_true(!|dcq|::span_has_parameterized_domain(@policy_only[..]));
+    require_true(!|domain_constraints_and_qualifications|::span_has_domain_constraint(@policy_only[..]));
+    require_true(!|domain_constraints_and_qualifications|::span_has_parameterized_domain(@policy_only[..]));
 
-    let with_param_dom: [|dcq|::ConstraintEntry; 2] = [
-        |dcq|::ConstraintEntry {
+    let with_parameter_domain: [|domain_constraints_and_qualifications|::ConstraintEntry; 2] = [
+        |domain_constraints_and_qualifications|::ConstraintEntry {
             is_domain: false,
             is_declared: false,
             has_arguments: false,
             policy_id: 1u8
         },
-        |dcq|::ConstraintEntry {
+        |domain_constraints_and_qualifications|::ConstraintEntry {
             is_domain: true,
             is_declared: true,
             has_arguments: true,
             policy_id: 0u8
         }
     ];
-    require_true(|dcq|::span_has_domain_constraint(@with_param_dom[..]));
-    require_true(|dcq|::span_has_parameterized_domain(@with_param_dom[..]));
+    require_true(|domain_constraints_and_qualifications|::span_has_domain_constraint(@with_parameter_domain[..]));
+    require_true(|domain_constraints_and_qualifications|::span_has_parameterized_domain(@with_parameter_domain[..]));
 
     // 2. Competing domain candidates disambiguated by CarrierQualifications.
-    let candidates: [|dcq|::DomainCandidate; 2] = [
-        |dcq|::DomainCandidate {
+    let candidates: [|domain_constraints_and_qualifications|::DomainCandidate; 2] = [
+        |domain_constraints_and_qualifications|::DomainCandidate {
             symbol: 10u32,
             expected_arity: 1u32,
             accepts_carrier: true,
             requires_policy: 2u8,
             requires_domain: 50u32
         },
-        |dcq|::DomainCandidate {
+        |domain_constraints_and_qualifications|::DomainCandidate {
             symbol: 20u32,
             expected_arity: 1u32,
             accepts_carrier: true,
@@ -179,19 +200,34 @@ public machine test_domain_constraint_selection_arity_ambiguity_and_qualificatio
     ];
     let pols_wrapping: [u8; 1] = [1u8];
     let doms_empty: [u32; 1] = [0u32];
-    let sel_ok: |dcq|::CandidateSelection = |dcq|::select_written_domain_candidate(@candidates[..], 1u32, @pols_wrapping[..], @doms_empty[..]);
+    let sel_ok: |domain_constraints_and_qualifications|::CandidateSelection = |domain_constraints_and_qualifications|::select_written_domain_candidate(
+        @candidates[..],
+        1u32,
+        @pols_wrapping[..],
+        @doms_empty[..]
+    );
     require_true(sel_ok.status == 0u8);
     require_true(sel_ok.selected_symbol == 20u32);
 
     // Wrong arity on uniquely qualified candidate returns status 1 (ArityMismatch).
-    let sel_arity: |dcq|::CandidateSelection = |dcq|::select_written_domain_candidate(@candidates[..], 2u32, @pols_wrapping[..], @doms_empty[..]);
+    let sel_arity: |domain_constraints_and_qualifications|::CandidateSelection = |domain_constraints_and_qualifications|::select_written_domain_candidate(
+        @candidates[..],
+        2u32,
+        @pols_wrapping[..],
+        @doms_empty[..]
+    );
     require_true(sel_arity.status == 1u8);
     require_true(sel_arity.selected_symbol == 20u32);
 
     // Both candidates satisfied -> status 2 (Ambiguous).
     let pols_both: [u8; 2] = [1u8, 2u8];
-    let doms_50: [u32; 1] = [50u32];
-    let sel_ambig: |dcq|::CandidateSelection = |dcq|::select_written_domain_candidate(@candidates[..], 1u32, @pols_both[..], @doms_50[..]);
+    let domains_50: [u32; 1] = [50u32];
+    let sel_ambig: |domain_constraints_and_qualifications|::CandidateSelection = |domain_constraints_and_qualifications|::select_written_domain_candidate(
+        @candidates[..],
+        1u32,
+        @pols_both[..],
+        @domains_50[..]
+    );
     require_true(sel_ambig.status == 2u8);
     require_true(sel_ambig.match_count == 2u64);
 }
@@ -201,32 +237,32 @@ public machine test_refinement_ancestor_chain_and_alias_plan()
     crashes? Trap
 {
     // Chain: 100 -> 200 -> 300 -> 100 (cycle terminates cleanly at 3 nodes).
-    let rows: [|cq|::RefinementParentRow; 3] = [
-        |cq|::RefinementParentRow {
+    let rows: [|carrier_qualifications|::RefinementParentRow; 3] = [
+        |carrier_qualifications|::RefinementParentRow {
             domain_symbol: 100u32,
             parent_symbol: 200u32,
             has_parent: true
         },
-        |cq|::RefinementParentRow {
+        |carrier_qualifications|::RefinementParentRow {
             domain_symbol: 200u32,
             parent_symbol: 300u32,
             has_parent: true
         },
-        |cq|::RefinementParentRow {
+        |carrier_qualifications|::RefinementParentRow {
             domain_symbol: 300u32,
             parent_symbol: 100u32,
             has_parent: true
         }
     ];
     mutable chain: [u32; 6] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
-    let count: u64 = |cq|::walk_refinement_ancestor_chain(@rows[..], 100u32, @mutable chain[..]);
+    let count: u64 = |carrier_qualifications|::walk_refinement_ancestor_chain(@rows[..], 100u32, @mutable chain[..]);
     require_true(count == 3u64);
     require_true(chain[0u64] == 100u32 && chain[1u64] == 200u32 && chain[2u64] == 300u32);
 
     // Alias expansion entry routing.
-    require_true(|cq|::plan_domain_alias_expansion(false, false) == |cq|::ALIAS_PLAN_NON_ALIAS);
-    require_true(|cq|::plan_domain_alias_expansion(true, true) == |cq|::ALIAS_PLAN_TYPED_CACHE);
-    require_true(|cq|::plan_domain_alias_expansion(true, false) == |cq|::ALIAS_PLAN_EXPAND_AND_DEDUP);
+    require_true(|carrier_qualifications|::plan_domain_alias_expansion(false, false) == |carrier_qualifications|::ALIAS_PLAN_NON_ALIAS);
+    require_true(|carrier_qualifications|::plan_domain_alias_expansion(true, true) == |carrier_qualifications|::ALIAS_PLAN_TYPED_CACHE);
+    require_true(|carrier_qualifications|::plan_domain_alias_expansion(true, false) == |carrier_qualifications|::ALIAS_PLAN_EXPAND_AND_DEDUP);
 }
 
 public machine test_in_place_candidate_qualification_filtering()
@@ -234,21 +270,21 @@ public machine test_in_place_candidate_qualification_filtering()
     crashes? Trap
 {
     let policies: [u8; 1] = [2u8];
-    let avail_domains: [|cq|::QualifiedDomainEntry; 2] = [
-        |cq|::QualifiedDomainEntry {
+    let avail_domains: [|carrier_qualifications|::QualifiedDomainEntry; 2] = [
+        |carrier_qualifications|::QualifiedDomainEntry {
             symbol: 50u32,
             instance_identity: 0u64,
             is_parameterless: true
         },
-        |cq|::QualifiedDomainEntry {
+        |carrier_qualifications|::QualifiedDomainEntry {
             symbol: 60u32,
             instance_identity: 777u64,
             is_parameterless: false
         }
     ];
-    mutable candidates: [|cq|::CandidateQualRequirement; 4] = [
+    mutable candidates: [|carrier_qualifications|::CandidateQualRequirement; 4] = [
         // 0: unconstrained target with valid canonical indices -> kept via fast path.
-        |cq|::CandidateQualRequirement {
+        |carrier_qualifications|::CandidateQualRequirement {
             candidate_symbol: 1u32,
             canonical_indices_valid: true,
             target_is_constrained: false,
@@ -258,17 +294,17 @@ public machine test_in_place_candidate_qualification_filtering()
             required_domain_is_parameterless: true
         },
         // 1: invalid canonical indices -> dropped even if unconstrained.
-        |cq|::CandidateQualRequirement {
+        |carrier_qualifications|::CandidateQualRequirement {
             candidate_symbol: 2u32,
             canonical_indices_valid: false,
             target_is_constrained: false,
             requires_policy: 0u8,
-            required_domain_symbol: |cq|::QUAL_ABSENT,
+            required_domain_symbol: |carrier_qualifications|::QUAL_ABSENT,
             required_instance_identity: 0u64,
             required_domain_is_parameterless: false
         },
         // 2: constrained requiring policy 2 + parameterless domain 50 -> kept.
-        |cq|::CandidateQualRequirement {
+        |carrier_qualifications|::CandidateQualRequirement {
             candidate_symbol: 3u32,
             canonical_indices_valid: true,
             target_is_constrained: true,
@@ -278,7 +314,7 @@ public machine test_in_place_candidate_qualification_filtering()
             required_domain_is_parameterless: true
         },
         // 3: constrained requiring indexed domain 60 with wrong identity 888 -> dropped.
-        |cq|::CandidateQualRequirement {
+        |carrier_qualifications|::CandidateQualRequirement {
             candidate_symbol: 4u32,
             canonical_indices_valid: true,
             target_is_constrained: true,
@@ -288,7 +324,7 @@ public machine test_in_place_candidate_qualification_filtering()
             required_domain_is_parameterless: false
         }
     ];
-    let kept: u64 = |cq|::retain_possible_domain_candidates_in_place(@mutable candidates[..], @policies[..], @avail_domains[..]);
+    let kept: u64 = |carrier_qualifications|::retain_possible_domain_candidates_in_place(@mutable candidates[..], @policies[..], @avail_domains[..]);
     require_true(kept == 2u64);
     require_true(candidates[0u64].candidate_symbol == 1u32 && candidates[1u64].candidate_symbol == 3u32);
 }
@@ -297,7 +333,7 @@ public machine test_order_preserving_expanded_member_dedup()
     satisfies DomainConstraintsAndAliasesTests::run
     crashes? Trap
 {
-    let invalid_member: |da|::ExpandedMemberKey = |da|::ExpandedMemberKey {
+    let invalid_member: |domain_aliases|::ExpandedMemberKey = |domain_aliases|::ExpandedMemberKey {
         symbol_valid: false,
         symbol_index: 0u32,
         symbol_generation: 0u32,
@@ -307,8 +343,8 @@ public machine test_order_preserving_expanded_member_dedup()
         carrier_index: 0u32,
         carrier_generation: 0u32
     };
-    mutable members: [|da|::ExpandedMemberKey; 8] = [
-        |da|::ExpandedMemberKey {
+    mutable members: [|domain_aliases|::ExpandedMemberKey; 8] = [
+        |domain_aliases|::ExpandedMemberKey {
             symbol_valid: true,
             symbol_index: 3u32,
             symbol_generation: 1u32,
@@ -319,7 +355,7 @@ public machine test_order_preserving_expanded_member_dedup()
             carrier_generation: 1u32
         },
         invalid_member,
-        |da|::ExpandedMemberKey {
+        |domain_aliases|::ExpandedMemberKey {
             symbol_valid: true,
             symbol_index: 1u32,
             symbol_generation: 1u32,
@@ -329,7 +365,7 @@ public machine test_order_preserving_expanded_member_dedup()
             carrier_index: 2u32,
             carrier_generation: 1u32
         },
-        |da|::ExpandedMemberKey {
+        |domain_aliases|::ExpandedMemberKey {
             symbol_valid: true,
             symbol_index: 3u32,
             symbol_generation: 1u32,
@@ -339,7 +375,7 @@ public machine test_order_preserving_expanded_member_dedup()
             carrier_index: 1u32,
             carrier_generation: 1u32
         },
-        |da|::ExpandedMemberKey {
+        |domain_aliases|::ExpandedMemberKey {
             symbol_valid: true,
             symbol_index: 3u32,
             symbol_generation: 1u32,
@@ -350,7 +386,7 @@ public machine test_order_preserving_expanded_member_dedup()
             carrier_generation: 1u32
         },
         invalid_member,
-        |da|::ExpandedMemberKey {
+        |domain_aliases|::ExpandedMemberKey {
             symbol_valid: true,
             symbol_index: 1u32,
             symbol_generation: 1u32,
@@ -360,7 +396,7 @@ public machine test_order_preserving_expanded_member_dedup()
             carrier_index: 2u32,
             carrier_generation: 1u32
         },
-        |da|::ExpandedMemberKey {
+        |domain_aliases|::ExpandedMemberKey {
             symbol_valid: true,
             symbol_index: 1u32,
             symbol_generation: 1u32,
@@ -372,8 +408,8 @@ public machine test_order_preserving_expanded_member_dedup()
         }
     ];
     mutable keep: [bool8; 8] = [false, false, false, false, false, false, false, false];
-    let third_value: |da|::IndexedMemberKey = |da|::IndexedMemberKey { key: invalid_member, original_index: 0u64 };
-    mutable indexed_keys: [|da|::IndexedMemberKey; 8] = [
+    let third_value: |domain_aliases|::IndexedMemberKey = |domain_aliases|::IndexedMemberKey { key: invalid_member, original_index: 0u64 };
+    mutable indexed_keys: [|domain_aliases|::IndexedMemberKey; 8] = [
         third_value,
         third_value,
         third_value,
@@ -384,7 +420,7 @@ public machine test_order_preserving_expanded_member_dedup()
         third_value
     ];
 
-    let kept_count: u64 = |da|::deduplicate_expanded_members_ordered(@mutable members[..], 8u64, @mutable keep[..], @mutable indexed_keys[..]);
+    let kept_count: u64 = |domain_aliases|::deduplicate_expanded_members_ordered(@mutable members[..], 8u64, @mutable keep[..], @mutable indexed_keys[..]);
     require_true(kept_count == 6u64);
     require_true(members[0u64].symbol_valid && members[0u64].symbol_index == 3u32 && members[0u64].application_id == 10u64);
     require_true(!members[1u64].symbol_valid);
@@ -400,120 +436,139 @@ public machine test_undeclared_domain_owner_diagnosis_and_deferral()
 {
     // 1. Single visible domain with undeclared plain owner (`domain Other::Storage` applied to `Workspace`)
     //    diagnoses MISMATCH_UNDECLARED_OWNER with the undeclared owner name ID.
-    let undeclared_owner_cand: [|dcq|::ClosedCarrierCandidate; 1] = [|dcq|::ClosedCarrierCandidate { symbol: 10u32, arity_matches: true, index_args_closed: true, target_owner_resolved: false, target_owner_undeclared: true, undeclared_owner_name: 777u32 }];
-    let diag_undecl: |dcq|::WrittenDomainMismatchDiagnosis = |dcq|::diagnose_written_domain_mismatch(true, true, @undeclared_owner_cand[..]);
-    require_true(diag_undecl.kind == |dcq|::MISMATCH_UNDECLARED_OWNER);
+    let undeclared_owner_candidate: [|domain_constraints_and_qualifications|::ClosedCarrierCandidate; 1] = [|domain_constraints_and_qualifications|::ClosedCarrierCandidate { symbol: 10u32, arity_matches: true, index_args_closed: true, target_owner_resolved: false, target_owner_undeclared: true, undeclared_owner_name: 777u32 }];
+    let diag_undecl: |domain_constraints_and_qualifications|::WrittenDomainMismatchDiagnosis = |domain_constraints_and_qualifications|::diagnose_written_domain_mismatch(
+        true,
+        true,
+        @undeclared_owner_candidate[..]
+    );
+    require_true(diag_undecl.kind == |domain_constraints_and_qualifications|::MISMATCH_UNDECLARED_OWNER);
     require_true(diag_undecl.domain_symbol == 10u32 && diag_undecl.undeclared_owner_name == 777u32);
 
     // 2. Single visible domain with declared wrong owner diagnoses MISMATCH_CARRIER_INCOMPATIBLE.
-    let wrong_declared_cand: [|dcq|::ClosedCarrierCandidate; 1] = [|dcq|::ClosedCarrierCandidate { symbol: 11u32, arity_matches: true, index_args_closed: true, target_owner_resolved: true, target_owner_undeclared: false, undeclared_owner_name: 0u32 }];
-    let diag_wrong: |dcq|::WrittenDomainMismatchDiagnosis = |dcq|::diagnose_written_domain_mismatch(true, true, @wrong_declared_cand[..]);
-    require_true(diag_wrong.kind == |dcq|::MISMATCH_CARRIER_INCOMPATIBLE && diag_wrong.undeclared_owner_name == 0u32);
+    let wrong_declared_candidate: [|domain_constraints_and_qualifications|::ClosedCarrierCandidate; 1] = [|domain_constraints_and_qualifications|::ClosedCarrierCandidate { symbol: 11u32, arity_matches: true, index_args_closed: true, target_owner_resolved: true, target_owner_undeclared: false, undeclared_owner_name: 0u32 }];
+    let diag_wrong: |domain_constraints_and_qualifications|::WrittenDomainMismatchDiagnosis = |domain_constraints_and_qualifications|::diagnose_written_domain_mismatch(
+        true,
+        true,
+        @wrong_declared_candidate[..]
+    );
+    require_true(diag_wrong.kind == |domain_constraints_and_qualifications|::MISMATCH_CARRIER_INCOMPATIBLE && diag_wrong.undeclared_owner_name == 0u32);
 
     // 3. Unresolved generic carrier, open index args, missing source span, or unresolved non-undeclared target defers.
-    require_true(|dcq|::diagnose_written_domain_mismatch(true, false, @undeclared_owner_cand[..]).kind == |dcq|::MISMATCH_DEFER);
-    require_true(|dcq|::diagnose_written_domain_mismatch(false, true, @undeclared_owner_cand[..]).kind == |dcq|::MISMATCH_DEFER);
-    let open_target: [|dcq|::ClosedCarrierCandidate; 1] = [|dcq|::ClosedCarrierCandidate { symbol: 12u32, arity_matches: true, index_args_closed: true, target_owner_resolved: false, target_owner_undeclared: false, undeclared_owner_name: 0u32 }];
-    require_true(|dcq|::diagnose_written_domain_mismatch(true, true, @open_target[..]).kind == |dcq|::MISMATCH_DEFER);
+    require_true(|domain_constraints_and_qualifications|::diagnose_written_domain_mismatch(true, false, @undeclared_owner_candidate[..]).kind == |domain_constraints_and_qualifications|::MISMATCH_DEFER);
+    require_true(|domain_constraints_and_qualifications|::diagnose_written_domain_mismatch(false, true, @undeclared_owner_candidate[..]).kind == |domain_constraints_and_qualifications|::MISMATCH_DEFER);
+    let open_target: [|domain_constraints_and_qualifications|::ClosedCarrierCandidate; 1] = [|domain_constraints_and_qualifications|::ClosedCarrierCandidate { symbol: 12u32, arity_matches: true, index_args_closed: true, target_owner_resolved: false, target_owner_undeclared: false, undeclared_owner_name: 0u32 }];
+    require_true(|domain_constraints_and_qualifications|::diagnose_written_domain_mismatch(true, true, @open_target[..]).kind == |domain_constraints_and_qualifications|::MISMATCH_DEFER);
 
     // 4. Two closed visible candidates (one undeclared, one declared) diagnose MISMATCH_CARRIER_INCOMPATIBLE (no single owner).
-    let two_closed: [|dcq|::ClosedCarrierCandidate; 2] = [undeclared_owner_cand[0u64], wrong_declared_cand[0u64]];
-    let diag_two: |dcq|::WrittenDomainMismatchDiagnosis = |dcq|::diagnose_written_domain_mismatch(true, true, @two_closed[..]);
-    require_true(diag_two.kind == |dcq|::MISMATCH_CARRIER_INCOMPATIBLE && diag_two.undeclared_owner_name == 0u32);
+    let two_closed: [|domain_constraints_and_qualifications|::ClosedCarrierCandidate; 2] = [
+        undeclared_owner_candidate[0u64],
+        wrong_declared_candidate[0u64]
+    ];
+    let diag_two: |domain_constraints_and_qualifications|::WrittenDomainMismatchDiagnosis = |domain_constraints_and_qualifications|::diagnose_written_domain_mismatch(
+        true,
+        true,
+        @two_closed[..]
+    );
+    require_true(diag_two.kind == |domain_constraints_and_qualifications|::MISMATCH_CARRIER_INCOMPATIBLE && diag_two.undeclared_owner_name == 0u32);
 
     // 5. Cohort deferral includes SymbolKind::Domain as a valid declaration owner and handles unused domains.
     //    Symbol 0: module (OTHER), Symbol 1: domain (DOMAIN, sym=500), Symbol 2: param under machine (OTHER -> parent 3),
     //    Symbol 3: machine (MACHINE, sym=600), Symbol 4: cyclic OTHER node (4 -> 4).
-    let syms: [|dcq|::SymbolRow; 5] = [
-        |dcq|::SymbolRow {
+    let symbols: [|domain_constraints_and_qualifications|::SymbolRow; 5] = [
+        |domain_constraints_and_qualifications|::SymbolRow {
             symbol: 1u32,
-            kind: |dcq|::SYM_KIND_OTHER,
+            kind: |domain_constraints_and_qualifications|::SYM_KIND_OTHER,
             has_parent: false,
             parent_index: 0u32
         },
-        |dcq|::SymbolRow {
+        |domain_constraints_and_qualifications|::SymbolRow {
             symbol: 500u32,
-            kind: |dcq|::SYM_KIND_DOMAIN,
+            kind: |domain_constraints_and_qualifications|::SYM_KIND_DOMAIN,
             has_parent: true,
             parent_index: 0u32
         },
-        |dcq|::SymbolRow {
+        |domain_constraints_and_qualifications|::SymbolRow {
             symbol: 601u32,
-            kind: |dcq|::SYM_KIND_OTHER,
+            kind: |domain_constraints_and_qualifications|::SYM_KIND_OTHER,
             has_parent: true,
             parent_index: 3u32
         },
-        |dcq|::SymbolRow {
+        |domain_constraints_and_qualifications|::SymbolRow {
             symbol: 600u32,
-            kind: |dcq|::SYM_KIND_MACHINE,
+            kind: |domain_constraints_and_qualifications|::SYM_KIND_MACHINE,
             has_parent: true,
             parent_index: 0u32
         },
-        |dcq|::SymbolRow {
+        |domain_constraints_and_qualifications|::SymbolRow {
             symbol: 700u32,
-            kind: |dcq|::SYM_KIND_OTHER,
+            kind: |domain_constraints_and_qualifications|::SYM_KIND_OTHER,
             has_parent: true,
             parent_index: 4u32
         }
     ];
-    require_true(|dcq|::enclosing_declaration_symbol(@syms[..], 1u32) == 500u32);
-    require_true(|dcq|::enclosing_declaration_symbol(@syms[..], 2u32) == 600u32);
-    require_true(|dcq|::enclosing_declaration_symbol(@syms[..], 0u32) == 0u32);
-    require_true(|dcq|::enclosing_declaration_symbol(@syms[..], 4u32) == 0u32);
+    require_true(|domain_constraints_and_qualifications|::enclosing_declaration_symbol(@symbols[..], 1u32) == 500u32);
+    require_true(|domain_constraints_and_qualifications|::enclosing_declaration_symbol(@symbols[..], 2u32) == 600u32);
+    require_true(|domain_constraints_and_qualifications|::enclosing_declaration_symbol(@symbols[..], 0u32) == 0u32);
+    require_true(|domain_constraints_and_qualifications|::enclosing_declaration_symbol(@symbols[..], 4u32) == 0u32);
 
-    let refs: [|dcq|::UndeclaredTypeRefEntry; 4] = [
+    let references: [|domain_constraints_and_qualifications|::UndeclaredTypeRefEntry; 4] = [
         // Unused domain with undeclared owner `Other` (name 777) -> recorded against domain 500.
-        |dcq|::UndeclaredTypeRefEntry {
+        |domain_constraints_and_qualifications|::UndeclaredTypeRefEntry {
             symbol_index: 1u32,
             is_plain_unresolved: true,
             names_any_visible_decl: false,
             name_id: 777u32
         },
         // Plain unresolved name that matches a visible non-type decl -> skipped.
-        |dcq|::UndeclaredTypeRefEntry {
+        |domain_constraints_and_qualifications|::UndeclaredTypeRefEntry {
             symbol_index: 1u32,
             is_plain_unresolved: true,
             names_any_visible_decl: true,
             name_id: 778u32
         },
         // Machine parameter with undeclared type `Missing` (name 888) -> recorded against machine 600.
-        |dcq|::UndeclaredTypeRefEntry {
+        |domain_constraints_and_qualifications|::UndeclaredTypeRefEntry {
             symbol_index: 2u32,
             is_plain_unresolved: true,
             names_any_visible_decl: false,
             name_id: 888u32
         },
         // Resolved type reference -> skipped.
-        |dcq|::UndeclaredTypeRefEntry {
+        |domain_constraints_and_qualifications|::UndeclaredTypeRefEntry {
             symbol_index: 2u32,
             is_plain_unresolved: false,
             names_any_visible_decl: false,
             name_id: 889u32
         }
     ];
-    mutable out_refusals: [|dcq|::DeferredUndeclaredRefusal; 4];
-    let collected: |dcq|::CollectUndeclaredResult = |dcq|::collect_deferred_undeclared_type_refusals(@syms[..], @refs[..], @mutable out_refusals[..]);
+    mutable out_refusals: [|domain_constraints_and_qualifications|::DeferredUndeclaredRefusal; 4];
+    let collected: |domain_constraints_and_qualifications|::CollectUndeclaredResult = |domain_constraints_and_qualifications|::collect_deferred_undeclared_type_refusals(
+        @symbols[..],
+        @references[..],
+        @mutable out_refusals[..]
+    );
     require_true(collected.ok && collected.count == 2u64);
     require_true(out_refusals[0u64].owner_symbol == 500u32 && out_refusals[0u64].name_id == 777u32);
     require_true(out_refusals[1u64].owner_symbol == 600u32 && out_refusals[1u64].name_id == 888u32);
 
     // Capacity overflow fails closed.
-    mutable tiny: [|dcq|::DeferredUndeclaredRefusal; 1];
-    require_true(!|dcq|::collect_deferred_undeclared_type_refusals(@syms[..], @refs[..], @mutable tiny[..]).ok);
+    mutable tiny: [|domain_constraints_and_qualifications|::DeferredUndeclaredRefusal; 1];
+    require_true(!|domain_constraints_and_qualifications|::collect_deferred_undeclared_type_refusals(@symbols[..], @references[..], @mutable tiny[..]).ok);
 }
 
 public machine test_wired_all_domain_constraints_and_aliases_entrypoints()
     satisfies DomainConstraintsAndAliasesTests::run
     crashes? Trap
 {
-    require_true(|entry|::domain_constraints_plan_domain_alias_expansion(false, false) == |cq|::ALIAS_PLAN_NON_ALIAS);
+    require_true(|entry|::domain_constraints_plan_domain_alias_expansion(false, false) == |carrier_qualifications|::ALIAS_PLAN_NON_ALIAS);
 
-    mutable members: [|da|::ExpandedMemberKey; 1];
+    mutable members: [|domain_aliases|::ExpandedMemberKey; 1];
     mutable keep: [bool8; 1] = [true];
-    mutable idx_keys: [|da|::IndexedMemberKey; 1];
-    require_true(|entry|::domain_constraints_deduplicate_expanded_members_ordered(@mutable members[..], 1u64, @mutable keep[..], @mutable idx_keys[..]) == 1u64);
+    mutable index_keys: [|domain_aliases|::IndexedMemberKey; 1];
+    require_true(|entry|::domain_constraints_deduplicate_expanded_members_ordered(@mutable members[..], 1u64, @mutable keep[..], @mutable index_keys[..]) == 1u64);
 
-    let no_entries: [|dcq|::ConstraintEntry; 0] = [];
+    let no_entries: [|domain_constraints_and_qualifications|::ConstraintEntry; 0] = [];
     require_true(!|entry|::domain_constraints_span_has_domain_constraint(@no_entries[..]));
 }
 
@@ -524,27 +579,83 @@ public machine test_integer_carrier_families_and_fixed_width_queries()
     crashes? Trap
 {
     // Fixed-width and unbounded integer carriers match their families.
-    require_true(|cq|::classify_integer_carrier_family_eligibility(|cq|::INT_FAMILY_ANY_INTEGER, |cq|::CARRIER_KIND_FIXED_UNSIGNED, 19u64, false, false, false) == |cq|::CARRIER_ELIG_OK);
-    require_true(|cq|::classify_integer_carrier_family_eligibility(|cq|::INT_FAMILY_SIGNED, |cq|::CARRIER_KIND_FIXED_SIGNED, 257u64, false, false, false) == |cq|::CARRIER_ELIG_OK);
-    require_true(|cq|::classify_integer_carrier_family_eligibility(|cq|::INT_FAMILY_UNSIGNED, |cq|::CARRIER_KIND_UNBOUNDED_UNSIGNED, 0u64, false, false, false) == |cq|::CARRIER_ELIG_OK);
-    require_true(|cq|::classify_integer_carrier_family_eligibility(|cq|::INT_FAMILY_ANY_INTEGER, |cq|::CARRIER_KIND_TYPE_PARAM, 0u64, false, true, false) == |cq|::CARRIER_ELIG_OK);
+    require_true(|carrier_qualifications|::classify_integer_carrier_family_eligibility(
+        |carrier_qualifications|::INT_FAMILY_ANY_INTEGER,
+        |carrier_qualifications|::CARRIER_KIND_FIXED_UNSIGNED,
+        19u64,
+        false,
+        false,
+        false
+    ) == |carrier_qualifications|::CARRIER_ELIG_OK);
+    require_true(|carrier_qualifications|::classify_integer_carrier_family_eligibility(
+        |carrier_qualifications|::INT_FAMILY_SIGNED,
+        |carrier_qualifications|::CARRIER_KIND_FIXED_SIGNED,
+        257u64,
+        false,
+        false,
+        false
+    ) == |carrier_qualifications|::CARRIER_ELIG_OK);
+    require_true(|carrier_qualifications|::classify_integer_carrier_family_eligibility(
+        |carrier_qualifications|::INT_FAMILY_UNSIGNED,
+        |carrier_qualifications|::CARRIER_KIND_UNBOUNDED_UNSIGNED,
+        0u64,
+        false,
+        false,
+        false
+    ) == |carrier_qualifications|::CARRIER_ELIG_OK);
+    require_true(|carrier_qualifications|::classify_integer_carrier_family_eligibility(
+        |carrier_qualifications|::INT_FAMILY_ANY_INTEGER,
+        |carrier_qualifications|::CARRIER_KIND_TYPE_PARAM,
+        0u64,
+        false,
+        true,
+        false
+    ) == |carrier_qualifications|::CARRIER_ELIG_OK);
 
     // Negative twins: zero width, signed-on-unsigned, non-integer, unestablished open T.
-    require_true(|cq|::classify_integer_carrier_family_eligibility(|cq|::INT_FAMILY_UNSIGNED, |cq|::CARRIER_KIND_FIXED_UNSIGNED, 0u64, false, false, false) == |cq|::CARRIER_ELIG_INVALID_WIDTH);
-    require_true(|cq|::classify_integer_carrier_family_eligibility(|cq|::INT_FAMILY_UNSIGNED, |cq|::CARRIER_KIND_FIXED_SIGNED, 32u64, false, false, false) == |cq|::CARRIER_ELIG_WRONG_FAMILY);
-    require_true(|cq|::classify_integer_carrier_family_eligibility(|cq|::INT_FAMILY_ANY_INTEGER, |cq|::CARRIER_KIND_OTHER, 64u64, false, false, false) == |cq|::CARRIER_ELIG_WRONG_FAMILY);
-    require_true(|cq|::classify_integer_carrier_family_eligibility(|cq|::INT_FAMILY_SIGNED, |cq|::CARRIER_KIND_TYPE_PARAM, 0u64, true, false, false) == |cq|::CARRIER_ELIG_UNESTABLISHED_PARAM);
+    require_true(|carrier_qualifications|::classify_integer_carrier_family_eligibility(
+        |carrier_qualifications|::INT_FAMILY_UNSIGNED,
+        |carrier_qualifications|::CARRIER_KIND_FIXED_UNSIGNED,
+        0u64,
+        false,
+        false,
+        false
+    ) == |carrier_qualifications|::CARRIER_ELIG_INVALID_WIDTH);
+    require_true(|carrier_qualifications|::classify_integer_carrier_family_eligibility(
+        |carrier_qualifications|::INT_FAMILY_UNSIGNED,
+        |carrier_qualifications|::CARRIER_KIND_FIXED_SIGNED,
+        32u64,
+        false,
+        false,
+        false
+    ) == |carrier_qualifications|::CARRIER_ELIG_WRONG_FAMILY);
+    require_true(|carrier_qualifications|::classify_integer_carrier_family_eligibility(
+        |carrier_qualifications|::INT_FAMILY_ANY_INTEGER,
+        |carrier_qualifications|::CARRIER_KIND_OTHER,
+        64u64,
+        false,
+        false,
+        false
+    ) == |carrier_qualifications|::CARRIER_ELIG_WRONG_FAMILY);
+    require_true(|carrier_qualifications|::classify_integer_carrier_family_eligibility(
+        |carrier_qualifications|::INT_FAMILY_SIGNED,
+        |carrier_qualifications|::CARRIER_KIND_TYPE_PARAM,
+        0u64,
+        true,
+        false,
+        false
+    ) == |carrier_qualifications|::CARRIER_ELIG_UNESTABLISHED_PARAM);
 
     // #24117 fixed-width query carrier checks (`!carrier.qualified`).
-    require_true(|cq|::validate_fixed_width_query_carrier(true, 19u64, false, false, false));
-    require_true(!|cq|::validate_fixed_width_query_carrier(true, 0u64, false, false, false));
-    require_true(!|cq|::validate_fixed_width_query_carrier(true, 19u64, true, false, false));
-    require_true(!|cq|::validate_fixed_width_query_carrier(true, 19u64, false, true, false));
-    require_true(!|cq|::validate_fixed_width_query_carrier(true, 19u64, false, false, true));
-    require_true(!|cq|::validate_fixed_width_query_carrier(false, 19u64, false, false, false));
+    require_true(|carrier_qualifications|::validate_fixed_width_query_carrier(true, 19u64, false, false, false));
+    require_true(!|carrier_qualifications|::validate_fixed_width_query_carrier(true, 0u64, false, false, false));
+    require_true(!|carrier_qualifications|::validate_fixed_width_query_carrier(true, 19u64, true, false, false));
+    require_true(!|carrier_qualifications|::validate_fixed_width_query_carrier(true, 19u64, false, true, false));
+    require_true(!|carrier_qualifications|::validate_fixed_width_query_carrier(true, 19u64, false, false, true));
+    require_true(!|carrier_qualifications|::validate_fixed_width_query_carrier(false, 19u64, false, false, false));
 
     // #24158 contract-clause carrier mismatch prefix check.
-    require_true(|cq|::should_prefix_domain_carrier_contract_mismatch(true, true));
-    require_true(!|cq|::should_prefix_domain_carrier_contract_mismatch(false, true));
-    require_true(!|cq|::should_prefix_domain_carrier_contract_mismatch(true, false));
+    require_true(|carrier_qualifications|::should_prefix_domain_carrier_contract_mismatch(true, true));
+    require_true(!|carrier_qualifications|::should_prefix_domain_carrier_contract_mismatch(false, true));
+    require_true(!|carrier_qualifications|::should_prefix_domain_carrier_contract_mismatch(true, false));
 }

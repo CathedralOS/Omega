@@ -2,12 +2,12 @@
 // Mirrors `source-rust/subsystems/interpreter/host/native-worker/src/private_filesystem/tests.rs`
 // and `fixture.rs`.
 
-use private_filesystem.omg as pfs;
-use {system}/virtual_memory/virtual_memory.omg as vm;
+use private_filesystem.omg;
+use {system}/virtual_memory/virtual_memory.omg;
 
 public trait PrivateFilesystemTests {
     machine run()
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
         crashes? Trap;
 }
 
@@ -112,191 +112,242 @@ machine read_u64_le(
 
 public machine test_io_empty_start_and_dup_append()
     satisfies PrivateFilesystemTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    match |pfs|::create(|pfs|::ABI_LINUX_X64) {
-        |pfs|::CreateOutcome::Failed -> {
+    match |private_filesystem|::create(|private_filesystem|::ABI_LINUX_X64) {
+        |private_filesystem|::CreateOutcome::Failed -> {
             crash Trap;
         },
-        |pfs|::CreateOutcome::Ok { filesystem as initial } -> {
-            mutable fs: |pfs|::PrivateFilesystem = move initial;
-            require_true(|pfs|::live_node_count(@fs) == 1u64);
-            require_true(|pfs|::models_standard(@fs, 0i32) && |pfs|::models_standard(@fs, 2i32));
-            require_true(|pfs|::openat(@mutable fs, |pfs|::LINUX_AT_FDCWD, "/notes.txt", |pfs|::O_RDONLY, 420i64) == 0i64 - |pfs|::ENOENT);
+        |private_filesystem|::CreateOutcome::Ok { filesystem as initial } -> {
+            mutable fs: |private_filesystem|::PrivateFilesystem = move initial;
+            require_true(|private_filesystem|::live_node_count(@fs) == 1u64);
+            require_true(|private_filesystem|::models_standard(@fs, 0i32) && |private_filesystem|::models_standard(@fs, 2i32));
+            require_true(|private_filesystem|::openat(@mutable fs, |private_filesystem|::LINUX_AT_FDCWD, "/notes.txt", |private_filesystem|::O_RDONLY, 420i64) == 0i64 - |private_filesystem|::ENOENT);
 
-            let fd_raw: i64 = |pfs|::openat(@mutable fs, |pfs|::LINUX_AT_FDCWD, "/notes.txt", |pfs|::O_WRONLY | |pfs|::O_CREAT | |pfs|::O_TRUNC, 420i64);
-            require_true(fd_raw == 3i64);
-            let fd: i32 = expect_fd(fd_raw);
-            require_true(|pfs|::write(@mutable fs, fd, "hello") == 5i64);
-            let dup_raw: i64 = |pfs|::dup(@mutable fs, fd);
+            let file_descriptor_raw: i64 = |private_filesystem|::openat(
+                @mutable fs,
+                |private_filesystem|::LINUX_AT_FDCWD,
+                "/notes.txt",
+                |private_filesystem|::O_WRONLY | |private_filesystem|::O_CREAT | |private_filesystem|::O_TRUNC,
+                420i64
+            );
+            require_true(file_descriptor_raw == 3i64);
+            let file_descriptor: i32 = expect_fd(file_descriptor_raw);
+            require_true(|private_filesystem|::write(@mutable fs, file_descriptor, "hello") == 5i64);
+            let dup_raw: i64 = |private_filesystem|::dup(@mutable fs, file_descriptor);
             require_true(dup_raw == 4i64);
-            let dup_fd: i32 = expect_fd(dup_raw);
-            require_true(|pfs|::write(@mutable fs, dup_fd, "!") == 1i64);
-            require_true(|pfs|::close(@mutable fs, fd) == 0i64);
-            require_true(|pfs|::close(@mutable fs, dup_fd) == 0i64);
+            let dup_file_descriptor: i32 = expect_fd(dup_raw);
+            require_true(|private_filesystem|::write(@mutable fs, dup_file_descriptor, "!") == 1i64);
+            require_true(|private_filesystem|::close(@mutable fs, file_descriptor) == 0i64);
+            require_true(|private_filesystem|::close(@mutable fs, dup_file_descriptor) == 0i64);
 
             // Relative path resolves from ROOT, reads back written bytes.
-            let rfd_raw: i64 = |pfs|::openat(@mutable fs, |pfs|::LINUX_AT_FDCWD, "notes.txt", |pfs|::O_RDONLY, 0i64);
+            let rfd_raw: i64 = |private_filesystem|::openat(
+                @mutable fs,
+                |private_filesystem|::LINUX_AT_FDCWD,
+                "notes.txt",
+                |private_filesystem|::O_RDONLY,
+                0i64
+            );
             require_true(rfd_raw == 3i64);
             let rfd: i32 = expect_fd(rfd_raw);
             mutable buffer: [u8; 16];
-            require_true(|pfs|::read(@mutable fs, rfd, @mutable buffer[..]) == 6i64);
+            require_true(|private_filesystem|::read(@mutable fs, rfd, @mutable buffer[..]) == 6i64);
             require_true(bytes_equal(@buffer[..6u64], "hello!"));
-            require_true(|pfs|::pread64(@mutable fs, rfd, @mutable buffer[..4u64], 2i64) == 4i64);
+            require_true(|private_filesystem|::pread64(@mutable fs, rfd, @mutable buffer[..4u64], 2i64) == 4i64);
             require_true(bytes_equal(@buffer[..4u64], "llo!"));
             // Unlinked file survives while open descriptor remains.
-            require_true(|pfs|::unlinkat(@mutable fs, |pfs|::LINUX_AT_FDCWD, "/notes.txt", 0i64) == 0i64);
-            require_true(|pfs|::live_node_count(@fs) == 2u64);
-            require_true(|pfs|::pread64(@mutable fs, rfd, @mutable buffer[..5u64], 0i64) == 5i64);
+            require_true(|private_filesystem|::unlinkat(@mutable fs, |private_filesystem|::LINUX_AT_FDCWD, "/notes.txt", 0i64) == 0i64);
+            require_true(|private_filesystem|::live_node_count(@fs) == 2u64);
+            require_true(|private_filesystem|::pread64(@mutable fs, rfd, @mutable buffer[..5u64], 0i64) == 5i64);
             require_true(bytes_equal(@buffer[..5u64], "hello"));
-            require_true(|pfs|::close(@mutable fs, rfd) == 0i64);
-            require_true(|pfs|::live_node_count(@fs) == 1u64);
-            require_true(|pfs|::stored_byte_count(@fs) == 0u64);
-            |pfs|::release(move fs);
+            require_true(|private_filesystem|::close(@mutable fs, rfd) == 0i64);
+            require_true(|private_filesystem|::live_node_count(@fs) == 1u64);
+            require_true(|private_filesystem|::stored_byte_count(@fs) == 0u64);
+            |private_filesystem|::release(move fs);
         }
     };
 }
 
 public machine test_directories_stat_abis_and_dirents()
     satisfies PrivateFilesystemTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    match |pfs|::create(|pfs|::ABI_LINUX_X64) {
-        |pfs|::CreateOutcome::Failed -> {
+    match |private_filesystem|::create(|private_filesystem|::ABI_LINUX_X64) {
+        |private_filesystem|::CreateOutcome::Failed -> {
             crash Trap;
         },
-        |pfs|::CreateOutcome::Ok { filesystem as initial } -> {
-            mutable fs: |pfs|::PrivateFilesystem = move initial;
-            require_true(|pfs|::mkdirat(@mutable fs, |pfs|::LINUX_AT_FDCWD, "/data", 511i64) == 0i64);
-            let fd_raw: i64 = |pfs|::openat(@mutable fs, |pfs|::LINUX_AT_FDCWD, "/data/a", |pfs|::O_WRONLY | |pfs|::O_CREAT, 420i64);
-            require_true(fd_raw == 3i64);
-            let fd: i32 = expect_fd(fd_raw);
-            require_true(|pfs|::write(@mutable fs, fd, "alpha") == 5i64);
-            require_true(|pfs|::close(@mutable fs, fd) == 0i64);
+        |private_filesystem|::CreateOutcome::Ok { filesystem as initial } -> {
+            mutable fs: |private_filesystem|::PrivateFilesystem = move initial;
+            require_true(|private_filesystem|::mkdirat(@mutable fs, |private_filesystem|::LINUX_AT_FDCWD, "/data", 511i64) == 0i64);
+            let file_descriptor_raw: i64 = |private_filesystem|::openat(
+                @mutable fs,
+                |private_filesystem|::LINUX_AT_FDCWD,
+                "/data/a",
+                |private_filesystem|::O_WRONLY | |private_filesystem|::O_CREAT,
+                420i64
+            );
+            require_true(file_descriptor_raw == 3i64);
+            let file_descriptor: i32 = expect_fd(file_descriptor_raw);
+            require_true(|private_filesystem|::write(@mutable fs, file_descriptor, "alpha") == 5i64);
+            require_true(|private_filesystem|::close(@mutable fs, file_descriptor) == 0i64);
 
             // Non-empty directory removal fails with ENOTEMPTY.
-            require_true(|pfs|::unlinkat(@mutable fs, |pfs|::LINUX_AT_FDCWD, "/data", |pfs|::AT_REMOVEDIR) == 0i64 - |pfs|::ENOTEMPTY);
+            require_true(|private_filesystem|::unlinkat(@mutable fs, |private_filesystem|::LINUX_AT_FDCWD, "/data", |private_filesystem|::AT_REMOVEDIR) == 0i64 - |private_filesystem|::ENOTEMPTY);
             // Directory enumeration emits `.`, `..`, and `a` (24 bytes each = 72).
-            let dfd: i64 = |pfs|::openat(@mutable fs, |pfs|::LINUX_AT_FDCWD, "/data", |pfs|::O_RDONLY | |pfs|::O_DIRECTORY_X64, 0i64);
-            require_true(dfd >= 3i64 && dfd <= 1024i64);
+            let directory_descriptor: i64 = |private_filesystem|::openat(
+                @mutable fs,
+                |private_filesystem|::LINUX_AT_FDCWD,
+                "/data",
+                |private_filesystem|::O_RDONLY | |private_filesystem|::O_DIRECTORY_X64,
+                0i64
+            );
+            require_true(directory_descriptor >= 3i64 && directory_descriptor <= 1024i64);
             mutable dbuf: [u8; 256];
-            require_true(|pfs|::getdents64(@mutable fs, dfd as i32, @mutable dbuf[..]) == 72i64);
+            require_true(|private_filesystem|::getdents64(@mutable fs, directory_descriptor as i32, @mutable dbuf[..]) == 72i64);
             require_true(dbuf[67u64] == 97u8); // 'a'
 
             // Linux x86-64 stat layout (144B): mode 0o040755 at offset 24.
-            mutable stat_buf: [u8; 144];
-            require_true(|pfs|::fstat(@fs, dfd as i32, @mutable stat_buf[..]) == 0i64);
-            require_true(read_u32_le(@stat_buf[..], 24u64) == 16877u32);
-            require_true(|pfs|::close(@mutable fs, dfd as i32) == 0i64);
+            mutable stat_buffer: [u8; 144];
+            require_true(|private_filesystem|::fstat(@fs, directory_descriptor as i32, @mutable stat_buffer[..]) == 0i64);
+            require_true(read_u32_le(@stat_buffer[..], 24u64) == 16877u32);
+            require_true(|private_filesystem|::close(@mutable fs, directory_descriptor as i32) == 0i64);
 
             // Linux arm64 stat layout (128B): file size 5 at offset 48.
-            require_true(|pfs|::select_abi(@mutable fs, |pfs|::ABI_LINUX_ARM64));
-            require_true(|pfs|::newfstatat(@fs, |pfs|::LINUX_AT_FDCWD, "/data/a", @mutable stat_buf[..128u64], 0i64) == 0i64);
-            require_true(read_u64_le(@stat_buf[..], 48u64) == 5u64);
+            require_true(|private_filesystem|::select_abi(@mutable fs, |private_filesystem|::ABI_LINUX_ARM64));
+            require_true(|private_filesystem|::newfstatat(@fs, |private_filesystem|::LINUX_AT_FDCWD, "/data/a", @mutable stat_buffer[..128u64], 0i64) == 0i64);
+            require_true(read_u64_le(@stat_buffer[..], 48u64) == 5u64);
 
             // Darwin arm64 getdirentries64 & stat (144B, size at offset 96).
-            require_true(|pfs|::select_abi(@mutable fs, |pfs|::ABI_DARWIN_ARM64));
-            let d2: i64 = |pfs|::openat(@mutable fs, |pfs|::LINUX_AT_FDCWD, "/data", |pfs|::O_RDONLY, 0i64);
+            require_true(|private_filesystem|::select_abi(@mutable fs, |private_filesystem|::ABI_DARWIN_ARM64));
+            let d2: i64 = |private_filesystem|::openat(@mutable fs, |private_filesystem|::LINUX_AT_FDCWD, "/data", |private_filesystem|::O_RDONLY, 0i64);
             require_true(d2 >= 3i64 && d2 <= 1024i64);
-            let outcome: |pfs|::DirentriesOutcome = |pfs|::getdirentries64(@mutable fs, d2 as i32, @mutable dbuf[..]);
+            let outcome: |private_filesystem|::DirentriesOutcome = |private_filesystem|::getdirentries64(@mutable fs, d2 as i32, @mutable dbuf[..]);
             require_true(outcome.errno == 0i64 && outcome.bytes_written > 0u64 && outcome.next_position == 3i64);
-            require_true(|pfs|::close(@mutable fs, d2 as i32) == 0i64);
-            require_true(|pfs|::newfstatat(@fs, |pfs|::LINUX_AT_FDCWD, "/data/a", @mutable stat_buf[..], 0i64) == 0i64);
-            require_true(read_u64_le(@stat_buf[..], 96u64) == 5u64);
-            |pfs|::release(move fs);
+            require_true(|private_filesystem|::close(@mutable fs, d2 as i32) == 0i64);
+            require_true(|private_filesystem|::newfstatat(@fs, |private_filesystem|::LINUX_AT_FDCWD, "/data/a", @mutable stat_buffer[..], 0i64) == 0i64);
+            require_true(read_u64_le(@stat_buffer[..], 96u64) == 5u64);
+            |private_filesystem|::release(move fs);
         }
     };
 }
 
 public machine test_symlinks_realpath_rename_permissions_and_flock()
     satisfies PrivateFilesystemTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    match |pfs|::create(|pfs|::ABI_LINUX_X64) {
-        |pfs|::CreateOutcome::Failed -> {
+    match |private_filesystem|::create(|private_filesystem|::ABI_LINUX_X64) {
+        |private_filesystem|::CreateOutcome::Failed -> {
             crash Trap;
         },
-        |pfs|::CreateOutcome::Ok { filesystem as initial } -> {
-            mutable fs: |pfs|::PrivateFilesystem = move initial;
-            require_true(|pfs|::mkdirat(@mutable fs, |pfs|::LINUX_AT_FDCWD, "/dir", 493i64) == 0i64);
-            require_true(|pfs|::mkdirat(@mutable fs, |pfs|::LINUX_AT_FDCWD, "/dir/sub", 493i64) == 0i64);
+        |private_filesystem|::CreateOutcome::Ok { filesystem as initial } -> {
+            mutable fs: |private_filesystem|::PrivateFilesystem = move initial;
+            require_true(|private_filesystem|::mkdirat(@mutable fs, |private_filesystem|::LINUX_AT_FDCWD, "/dir", 493i64) == 0i64);
+            require_true(|private_filesystem|::mkdirat(@mutable fs, |private_filesystem|::LINUX_AT_FDCWD, "/dir/sub", 493i64) == 0i64);
             // Directory cannot be moved beneath itself (EINVAL).
-            require_true(|pfs|::renameat(@mutable fs, |pfs|::LINUX_AT_FDCWD, "/dir", |pfs|::LINUX_AT_FDCWD, "/dir/sub/moved") == 0i64 - |pfs|::EINVAL);
+            require_true(|private_filesystem|::renameat(
+                @mutable fs,
+                |private_filesystem|::LINUX_AT_FDCWD,
+                "/dir",
+                |private_filesystem|::LINUX_AT_FDCWD,
+                "/dir/sub/moved"
+            ) == 0i64 - |private_filesystem|::EINVAL);
             // Symlink and realpath resolve through symlink + `.` / `..`.
-            require_true(|pfs|::symlinkat(@mutable fs, "/dir/sub", |pfs|::LINUX_AT_FDCWD, "/lnk") == 0i64);
-            mutable out: [u8; 64];
-            let rp: |pfs|::RealpathOutcome = |pfs|::realpath(@fs, "/lnk/./../sub", @mutable out[..]);
-            require_true(rp.errno == 0i64 && bytes_equal(@out[..rp.length], "/dir/sub"));
+            require_true(|private_filesystem|::symlinkat(@mutable fs, "/dir/sub", |private_filesystem|::LINUX_AT_FDCWD, "/lnk") == 0i64);
+            mutable output: [u8; 64];
+            let rp: |private_filesystem|::RealpathOutcome = |private_filesystem|::realpath(@fs, "/lnk/./../sub", @mutable output[..]);
+            require_true(rp.errno == 0i64 && bytes_equal(@output[..rp.length], "/dir/sub"));
             // Symlink cycle triggers ELOOP.
-            require_true(|pfs|::symlinkat(@mutable fs, "/b", |pfs|::LINUX_AT_FDCWD, "/a") == 0i64);
-            require_true(|pfs|::symlinkat(@mutable fs, "/a", |pfs|::LINUX_AT_FDCWD, "/b") == 0i64);
-            require_true(|pfs|::realpath(@fs, "/a", @mutable out[..]).errno == |pfs|::ELOOP);
+            require_true(|private_filesystem|::symlinkat(@mutable fs, "/b", |private_filesystem|::LINUX_AT_FDCWD, "/a") == 0i64);
+            require_true(|private_filesystem|::symlinkat(@mutable fs, "/a", |private_filesystem|::LINUX_AT_FDCWD, "/b") == 0i64);
+            require_true(|private_filesystem|::realpath(@fs, "/a", @mutable output[..]).errno == |private_filesystem|::ELOOP);
 
             // Permissions and flock.
-            let f1: i64 = |pfs|::openat(@mutable fs, |pfs|::LINUX_AT_FDCWD, "/lockfile", |pfs|::O_RDWR | |pfs|::O_CREAT, 420i64);
-            let f2: i64 = |pfs|::openat(@mutable fs, |pfs|::LINUX_AT_FDCWD, "/lockfile", |pfs|::O_RDWR, 0i64);
+            let f1: i64 = |private_filesystem|::openat(
+                @mutable fs,
+                |private_filesystem|::LINUX_AT_FDCWD,
+                "/lockfile",
+                |private_filesystem|::O_RDWR | |private_filesystem|::O_CREAT,
+                420i64
+            );
+            let f2: i64 = |private_filesystem|::openat(@mutable fs, |private_filesystem|::LINUX_AT_FDCWD, "/lockfile", |private_filesystem|::O_RDWR, 0i64);
             require_true(f1 >= 3i64 && f2 >= 3i64 && f1 <= 1024i64 && f2 <= 1024i64 && f1 != f2);
-            require_true(|pfs|::flock(@mutable fs, f1 as i32, |pfs|::LOCK_EX) == 0i64);
-            require_true(|pfs|::flock(@mutable fs, f2 as i32, |pfs|::LOCK_EX | |pfs|::LOCK_NB) == 0i64 - |pfs|::EAGAIN);
-            require_true(|pfs|::flock(@mutable fs, f2 as i32, |pfs|::LOCK_EX) == 0i64 - |pfs|::EDEADLK);
-            require_true(|pfs|::flock(@mutable fs, f1 as i32, |pfs|::LOCK_UN) == 0i64);
-            require_true(|pfs|::flock(@mutable fs, f2 as i32, |pfs|::LOCK_SH) == 0i64);
-            require_true(|pfs|::fchmod(@mutable fs, f1 as i32, 0i64) == 0i64);
-            require_true(|pfs|::openat(@mutable fs, |pfs|::LINUX_AT_FDCWD, "/lockfile", |pfs|::O_RDONLY, 0i64) == 0i64 - |pfs|::EACCES);
-            require_true(|pfs|::fchown(@mutable fs, f1 as i32, 1000i64, 0i64) == 0i64 - |pfs|::EPERM);
-            require_true(|pfs|::close(@mutable fs, f1 as i32) == 0i64);
-            require_true(|pfs|::close(@mutable fs, f2 as i32) == 0i64);
-            |pfs|::release(move fs);
+            require_true(|private_filesystem|::flock(@mutable fs, f1 as i32, |private_filesystem|::LOCK_EX) == 0i64);
+            require_true(|private_filesystem|::flock(@mutable fs, f2 as i32, |private_filesystem|::LOCK_EX | |private_filesystem|::LOCK_NB) == 0i64 - |private_filesystem|::EAGAIN);
+            require_true(|private_filesystem|::flock(@mutable fs, f2 as i32, |private_filesystem|::LOCK_EX) == 0i64 - |private_filesystem|::EDEADLK);
+            require_true(|private_filesystem|::flock(@mutable fs, f1 as i32, |private_filesystem|::LOCK_UN) == 0i64);
+            require_true(|private_filesystem|::flock(@mutable fs, f2 as i32, |private_filesystem|::LOCK_SH) == 0i64);
+            require_true(|private_filesystem|::fchmod(@mutable fs, f1 as i32, 0i64) == 0i64);
+            require_true(|private_filesystem|::openat(@mutable fs, |private_filesystem|::LINUX_AT_FDCWD, "/lockfile", |private_filesystem|::O_RDONLY, 0i64) == 0i64 - |private_filesystem|::EACCES);
+            require_true(|private_filesystem|::fchown(@mutable fs, f1 as i32, 1000i64, 0i64) == 0i64 - |private_filesystem|::EPERM);
+            require_true(|private_filesystem|::close(@mutable fs, f1 as i32) == 0i64);
+            require_true(|private_filesystem|::close(@mutable fs, f2 as i32) == 0i64);
+            |private_filesystem|::release(move fs);
         }
     };
 }
 
 public machine test_fixture_seeding_and_absent_vs_empty_capture()
     satisfies PrivateFilesystemTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    match |pfs|::create(|pfs|::ABI_LINUX_X64) {
-        |pfs|::CreateOutcome::Failed -> {
+    match |private_filesystem|::create(|private_filesystem|::ABI_LINUX_X64) {
+        |private_filesystem|::CreateOutcome::Failed -> {
             crash Trap;
         },
-        |pfs|::CreateOutcome::Ok { filesystem as initial } -> {
-            mutable fs: |pfs|::PrivateFilesystem = move initial;
+        |private_filesystem|::CreateOutcome::Ok { filesystem as initial } -> {
+            mutable fs: |private_filesystem|::PrivateFilesystem = move initial;
             // Reject invalid fixture paths (`.`, `..`, leading slash, empty segment).
-            require_true(|pfs|::seed_initial_file(@mutable fs, "../escape", "x") == 0i64 - |pfs|::EINVAL);
-            require_true(|pfs|::seed_initial_file(@mutable fs, "/abs.txt", "x") == 0i64 - |pfs|::EINVAL);
-            require_true(|pfs|::seed_initial_file(@mutable fs, "a//b", "x") == 0i64 - |pfs|::EINVAL);
+            require_true(|private_filesystem|::seed_initial_file(@mutable fs, "../escape", "x") == 0i64 - |private_filesystem|::EINVAL);
+            require_true(|private_filesystem|::seed_initial_file(@mutable fs, "/abs.txt", "x") == 0i64 - |private_filesystem|::EINVAL);
+            require_true(|private_filesystem|::seed_initial_file(@mutable fs, "a//b", "x") == 0i64 - |private_filesystem|::EINVAL);
 
             // Seed nested file + empty file + duplicate refusal.
-            require_true(|pfs|::seed_initial_file(@mutable fs, "inputs/nested/msg.txt", "omega") == 0i64);
-            require_true(|pfs|::seed_initial_file(@mutable fs, "inputs/nested/msg.txt", "dup") == 0i64 - |pfs|::EEXIST);
-            require_true(|pfs|::seed_initial_file(@mutable fs, "empty.txt", "") == 0i64);
+            require_true(|private_filesystem|::seed_initial_file(@mutable fs, "inputs/nested/msg.txt", "omega") == 0i64);
+            require_true(|private_filesystem|::seed_initial_file(@mutable fs, "inputs/nested/msg.txt", "dup") == 0i64 - |private_filesystem|::EEXIST);
+            require_true(|private_filesystem|::seed_initial_file(@mutable fs, "empty.txt", "") == 0i64);
 
-            mutable out: [u8; 32];
+            mutable output: [u8; 32];
             // Absent vs empty must remain distinct.
-            let missing: |pfs|::FixtureReadOutcome = |pfs|::read_declared_file(@fs, "missing.txt", 32u64, @mutable out[..]);
-            require_true(missing.status == |pfs|::FIXTURE_READ_ABSENT);
-            let empty_res: |pfs|::FixtureReadOutcome = |pfs|::read_declared_file(@fs, "empty.txt", 32u64, @mutable out[..]);
-            require_true(empty_res.status == |pfs|::FIXTURE_READ_PRESENT && empty_res.length == 0u64);
+            let missing: |private_filesystem|::FixtureReadOutcome = |private_filesystem|::read_declared_file(@fs, "missing.txt", 32u64, @mutable output[..]);
+            require_true(missing.status == |private_filesystem|::FIXTURE_READ_ABSENT);
+            let empty_res: |private_filesystem|::FixtureReadOutcome = |private_filesystem|::read_declared_file(@fs, "empty.txt", 32u64, @mutable output[..]);
+            require_true(empty_res.status == |private_filesystem|::FIXTURE_READ_PRESENT && empty_res.length == 0u64);
             // Present file reads back verbatim, and allowance overflow fails closed.
-            let present: |pfs|::FixtureReadOutcome = |pfs|::read_declared_file(@fs, "inputs/nested/msg.txt", 32u64, @mutable out[..]);
-            require_true(present.status == |pfs|::FIXTURE_READ_PRESENT && present.length == 5u64 && bytes_equal(@out[..5u64], "omega"));
-            let too_big: |pfs|::FixtureReadOutcome = |pfs|::read_declared_file(@fs, "inputs/nested/msg.txt", 4u64, @mutable out[..]);
-            require_true(too_big.status == |pfs|::FIXTURE_READ_ERROR && too_big.errno == |pfs|::EFBIG);
+            let present: |private_filesystem|::FixtureReadOutcome = |private_filesystem|::read_declared_file(
+                @fs,
+                "inputs/nested/msg.txt",
+                32u64,
+                @mutable output[..]
+            );
+            require_true(present.status == |private_filesystem|::FIXTURE_READ_PRESENT && present.length == 5u64 && bytes_equal(@output[..5u64], "omega"));
+            let too_big: |private_filesystem|::FixtureReadOutcome = |private_filesystem|::read_declared_file(
+                @fs,
+                "inputs/nested/msg.txt",
+                4u64,
+                @mutable output[..]
+            );
+            require_true(too_big.status == |private_filesystem|::FIXTURE_READ_ERROR && too_big.errno == |private_filesystem|::EFBIG);
             // Symlink inside namespace is resolved during declared-output capture.
-            require_true(|pfs|::symlinkat(@mutable fs, "inputs/nested/msg.txt", |pfs|::LINUX_AT_FDCWD, "alias.txt") == 0i64);
-            let via_link: |pfs|::FixtureReadOutcome = |pfs|::read_declared_file(@fs, "alias.txt", 32u64, @mutable out[..]);
-            require_true(via_link.status == |pfs|::FIXTURE_READ_PRESENT && via_link.length == 5u64 && bytes_equal(@out[..5u64], "omega"));
+            require_true(|private_filesystem|::symlinkat(@mutable fs, "inputs/nested/msg.txt", |private_filesystem|::LINUX_AT_FDCWD, "alias.txt") == 0i64);
+            let via_link: |private_filesystem|::FixtureReadOutcome = |private_filesystem|::read_declared_file(@fs, "alias.txt", 32u64, @mutable output[..]);
+            require_true(via_link.status == |private_filesystem|::FIXTURE_READ_PRESENT && via_link.length == 5u64 && bytes_equal(@output[..5u64], "omega"));
             // Directory and chmod 000 refuse declared-file capture.
-            let dir_res: |pfs|::FixtureReadOutcome = |pfs|::read_declared_file(@fs, "inputs", 32u64, @mutable out[..]);
-            require_true(dir_res.status == |pfs|::FIXTURE_READ_ERROR && dir_res.errno == |pfs|::EISDIR);
-            require_true(|pfs|::fchmodat(@mutable fs, |pfs|::LINUX_AT_FDCWD, "inputs/nested/msg.txt", 0i64) == 0i64);
-            let denied: |pfs|::FixtureReadOutcome = |pfs|::read_declared_file(@fs, "inputs/nested/msg.txt", 32u64, @mutable out[..]);
-            require_true(denied.status == |pfs|::FIXTURE_READ_ERROR && denied.errno == |pfs|::EACCES);
-            |pfs|::release(move fs);
+            let directory_res: |private_filesystem|::FixtureReadOutcome = |private_filesystem|::read_declared_file(@fs, "inputs", 32u64, @mutable output[..]);
+            require_true(directory_res.status == |private_filesystem|::FIXTURE_READ_ERROR && directory_res.errno == |private_filesystem|::EISDIR);
+            require_true(|private_filesystem|::fchmodat(@mutable fs, |private_filesystem|::LINUX_AT_FDCWD, "inputs/nested/msg.txt", 0i64) == 0i64);
+            let denied: |private_filesystem|::FixtureReadOutcome = |private_filesystem|::read_declared_file(
+                @fs,
+                "inputs/nested/msg.txt",
+                32u64,
+                @mutable output[..]
+            );
+            require_true(denied.status == |private_filesystem|::FIXTURE_READ_ERROR && denied.errno == |private_filesystem|::EACCES);
+            |private_filesystem|::release(move fs);
         }
     };
 }

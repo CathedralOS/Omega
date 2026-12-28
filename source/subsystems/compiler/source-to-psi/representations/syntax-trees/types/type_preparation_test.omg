@@ -1,11 +1,11 @@
 // Unit & parity tests for `type_preparation.omg`.
 
-use types/type_preparation.omg as tp;
+use types/type_preparation.omg;
 use types/type_preparation_index.omg as prep_index;
-use {system}/virtual_memory/virtual_memory.omg as vm;
+use {system}/virtual_memory/virtual_memory.omg;
 
 public data TypePrepTestBufs [linear] {
-    prep: |tp|::TypePreparation;
+    prep: |type_preparation|::TypePreparation;
     src_decls: [u32; 4];
     dst_decls: [u32; 4];
 }
@@ -14,29 +14,29 @@ public trait TypePreparationTests {
     machine run(
         bufs: @mutable TypePrepTestBufs
     )
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
         crashes? Trap;
 }
 
-public data TypePrepTestFn = machine(bufs: @mutable TypePrepTestBufs) reaches |vm|::OsPageMemory crashes? Trap;
+public data TypePrepTestFn = machine(bufs: @mutable TypePrepTestBufs) reaches |virtual_memory|::OsPageMemory crashes? Trap;
 
 public machine with_type_prep_bufs<const Test: TypePrepTestFn>()
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    match |tp|::tp_create() {
-        |tp|::TypePreparationCreateOutcome::Failed -> {
+    match |type_preparation|::tp_create() {
+        |type_preparation|::TypePreparationCreateOutcome::Failed -> {
             crash Trap;
         },
-        |tp|::TypePreparationCreateOutcome::Ok { prep } -> {
-            mutable bufs: TypePrepTestBufs = TypePrepTestBufs {
+        |type_preparation|::TypePreparationCreateOutcome::Ok { prep } -> {
+            mutable buffers: TypePrepTestBufs = TypePrepTestBufs {
                 prep: move prep,
                 src_decls: zero_value::<[u32; 4]>(),
                 dst_decls: zero_value::<[u32; 4]>()
             };
-            Test(@mutable bufs);
-            let { prep as release_prep, src_decls as _, dst_decls as _ } = move bufs;
-            |tp|::tp_release(move release_prep);
+            Test(@mutable buffers);
+            let { prep as release_prep, src_decls as _, dst_decls as _ } = move buffers;
+            |type_preparation|::tp_release(move release_prep);
         }
     };
 }
@@ -59,131 +59,132 @@ public machine test_alias_headers_generic_origins_and_visibility(
     bufs: @mutable TypePrepTestBufs
 )
     satisfies TypePreparationTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    |tp|::tp_init(@mutable bufs.prep);
+    |type_preparation|::tp_init(@mutable bufs.prep);
 
     // Out-of-order sorted insertion + idempotence into alias_header_refs.
-    assert_check(|tp|::tp_retain_alias_header_ref(@mutable bufs.prep, 30u32) == |tp|::TP_OK);
-    assert_check(|tp|::tp_retain_alias_header_ref(@mutable bufs.prep, 10u32) == |tp|::TP_OK);
-    assert_check(|tp|::tp_retain_alias_header_ref(@mutable bufs.prep, 20u32) == |tp|::TP_OK);
-    assert_check(|tp|::tp_retain_alias_header_ref(@mutable bufs.prep, 20u32) == |tp|::TP_OK);
+    assert_check(|type_preparation|::tp_retain_alias_header_ref(@mutable bufs.prep, 30u32) == |type_preparation|::TP_OK);
+    assert_check(|type_preparation|::tp_retain_alias_header_ref(@mutable bufs.prep, 10u32) == |type_preparation|::TP_OK);
+    assert_check(|type_preparation|::tp_retain_alias_header_ref(@mutable bufs.prep, 20u32) == |type_preparation|::TP_OK);
+    assert_check(|type_preparation|::tp_retain_alias_header_ref(@mutable bufs.prep, 20u32) == |type_preparation|::TP_OK);
     assert_check(bufs.prep.alias_header_count == 3u64);
-    assert_check(|tp|::tp_is_alias_header_ref(@bufs.prep, 10u32));
-    assert_check(|tp|::tp_is_alias_header_ref(@bufs.prep, 20u32));
-    assert_check(|tp|::tp_is_alias_header_ref(@bufs.prep, 30u32));
-    assert_check(!|tp|::tp_is_alias_header_ref(@bufs.prep, 15u32));
-    assert_check(|tp|::tp_retain_alias_header_ref(@mutable bufs.prep, 0u32) == |tp|::TP_ERR_INVALID);
+    assert_check(|type_preparation|::tp_is_alias_header_ref(@bufs.prep, 10u32));
+    assert_check(|type_preparation|::tp_is_alias_header_ref(@bufs.prep, 20u32));
+    assert_check(|type_preparation|::tp_is_alias_header_ref(@bufs.prep, 30u32));
+    assert_check(!|type_preparation|::tp_is_alias_header_ref(@bufs.prep, 15u32));
+    assert_check(|type_preparation|::tp_retain_alias_header_ref(@mutable bufs.prep, 0u32) == |type_preparation|::TP_ERR_INVALID);
 
     // Generic application origins (both ClosedInstance and NestedData on same instance).
-    assert_check(|tp|::tp_retain_generic_origin(@mutable bufs.prep, 50u32, 51u32, |tp|::APP_ORIGIN_CLOSED_INSTANCE) == |tp|::TP_OK);
-    assert_check(|tp|::tp_retain_generic_origin(@mutable bufs.prep, 50u32, 52u32, |tp|::APP_ORIGIN_NESTED_DATA) == |tp|::TP_OK);
-    assert_check(|tp|::tp_lookup_generic_origin(@bufs.prep, 50u32, |tp|::APP_ORIGIN_CLOSED_INSTANCE) == 51u32);
-    assert_check(|tp|::tp_lookup_generic_origin(@bufs.prep, 50u32, |tp|::APP_ORIGIN_NESTED_DATA) == 52u32);
+    assert_check(|type_preparation|::tp_retain_generic_origin(@mutable bufs.prep, 50u32, 51u32, |type_preparation|::APP_ORIGIN_CLOSED_INSTANCE) == |type_preparation|::TP_OK);
+    assert_check(|type_preparation|::tp_retain_generic_origin(@mutable bufs.prep, 50u32, 52u32, |type_preparation|::APP_ORIGIN_NESTED_DATA) == |type_preparation|::TP_OK);
+    assert_check(|type_preparation|::tp_lookup_generic_origin(@bufs.prep, 50u32, |type_preparation|::APP_ORIGIN_CLOSED_INSTANCE) == 51u32);
+    assert_check(|type_preparation|::tp_lookup_generic_origin(@bufs.prep, 50u32, |type_preparation|::APP_ORIGIN_NESTED_DATA) == 52u32);
     // Negative twins: duplicate slot or self-origin rejected.
-    assert_check(|tp|::tp_retain_generic_origin(@mutable bufs.prep, 50u32, 53u32, |tp|::APP_ORIGIN_CLOSED_INSTANCE) == |tp|::TP_ERR_DUPLICATE);
-    assert_check(|tp|::tp_retain_generic_origin(@mutable bufs.prep, 50u32, 50u32, |tp|::APP_ORIGIN_CLOSED_INSTANCE) == |tp|::TP_ERR_INVALID);
+    assert_check(|type_preparation|::tp_retain_generic_origin(@mutable bufs.prep, 50u32, 53u32, |type_preparation|::APP_ORIGIN_CLOSED_INSTANCE) == |type_preparation|::TP_ERR_DUPLICATE);
+    assert_check(|type_preparation|::tp_retain_generic_origin(@mutable bufs.prep, 50u32, 50u32, |type_preparation|::APP_ORIGIN_CLOSED_INSTANCE) == |type_preparation|::TP_ERR_INVALID);
 
     // Type alias application deduplication & visibility filtering.
-    assert_check(|tp|::tp_retain_type_alias_app(@mutable bufs.prep, 60u32, 61u32, 100u32, 110u32) == |tp|::TP_OK);
-    assert_check(|tp|::tp_retain_type_alias_app(@mutable bufs.prep, 60u32, 61u32, 100u32, 110u32) == |tp|::TP_OK);
-    assert_check(|tp|::tp_count_type_alias_apps(@bufs.prep, 60u32) == 1u64);
+    assert_check(|type_preparation|::tp_retain_type_alias_app(@mutable bufs.prep, 60u32, 61u32, 100u32, 110u32) == |type_preparation|::TP_OK);
+    assert_check(|type_preparation|::tp_retain_type_alias_app(@mutable bufs.prep, 60u32, 61u32, 100u32, 110u32) == |type_preparation|::TP_OK);
+    assert_check(|type_preparation|::tp_count_type_alias_apps(@bufs.prep, 60u32) == 1u64);
 
     // Visibility matches `generic_nodes()`: excludes alias header refs (20), generic targets (51, 52), alias targets (61).
-    assert_check(!|tp|::tp_is_generic_node_visible(@bufs.prep, 20u32));
-    assert_check(!|tp|::tp_is_generic_node_visible(@bufs.prep, 51u32));
-    assert_check(!|tp|::tp_is_generic_node_visible(@bufs.prep, 52u32));
-    assert_check(!|tp|::tp_is_generic_node_visible(@bufs.prep, 61u32));
-    assert_check(|tp|::tp_is_generic_node_visible(@bufs.prep, 50u32));
-    assert_check(|tp|::tp_is_generic_node_visible(@bufs.prep, 99u32));
+    assert_check(!|type_preparation|::tp_is_generic_node_visible(@bufs.prep, 20u32));
+    assert_check(!|type_preparation|::tp_is_generic_node_visible(@bufs.prep, 51u32));
+    assert_check(!|type_preparation|::tp_is_generic_node_visible(@bufs.prep, 52u32));
+    assert_check(!|type_preparation|::tp_is_generic_node_visible(@bufs.prep, 61u32));
+    assert_check(|type_preparation|::tp_is_generic_node_visible(@bufs.prep, 50u32));
+    assert_check(|type_preparation|::tp_is_generic_node_visible(@bufs.prep, 99u32));
 }
 
 public machine test_operand_owners_conflict_copy_and_remap(
     bufs: @mutable TypePrepTestBufs
 )
     satisfies TypePreparationTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    |tp|::tp_init(@mutable bufs.prep);
+    |type_preparation|::tp_init(@mutable bufs.prep);
 
     // Absent lookup.
-    assert_check(|tp|::tp_lookup_operand_owner(@bufs.prep, 1u32).status == |tp|::OWNER_ABSENT);
+    assert_check(|type_preparation|::tp_lookup_operand_owner(@bufs.prep, 1u32).status == |type_preparation|::OWNER_ABSENT);
 
     // Retain owner, idempotent re-retain, then conflicting declaration poisons to OWNER_UNRESOLVED.
-    assert_check(|tp|::tp_retain_operand_owner(@mutable bufs.prep, 1u32, 100u32) == |tp|::TP_OK);
-    assert_check(|tp|::tp_retain_operand_owner(@mutable bufs.prep, 1u32, 100u32) == |tp|::TP_OK);
-    let ok1: |tp|::OperandOwnerLookup = |tp|::tp_lookup_operand_owner(@bufs.prep, 1u32);
-    assert_check(ok1.status == |tp|::OWNER_VALID && ok1.declaration == 100u32);
+    assert_check(|type_preparation|::tp_retain_operand_owner(@mutable bufs.prep, 1u32, 100u32) == |type_preparation|::TP_OK);
+    assert_check(|type_preparation|::tp_retain_operand_owner(@mutable bufs.prep, 1u32, 100u32) == |type_preparation|::TP_OK);
+    let first_operand_owner_lookup: |type_preparation|::OperandOwnerLookup = |type_preparation|::tp_lookup_operand_owner(@bufs.prep, 1u32);
+    assert_check(first_operand_owner_lookup.status == |type_preparation|::OWNER_VALID && first_operand_owner_lookup.declaration == 100u32);
 
-    assert_check(|tp|::tp_retain_operand_owner(@mutable bufs.prep, 2u32, 100u32) == |tp|::TP_OK);
-    assert_check(|tp|::tp_retain_operand_owner(@mutable bufs.prep, 2u32, 200u32) == |tp|::TP_OK);
-    assert_check(|tp|::tp_lookup_operand_owner(@bufs.prep, 2u32).status == |tp|::OWNER_UNRESOLVED);
+    assert_check(|type_preparation|::tp_retain_operand_owner(@mutable bufs.prep, 2u32, 100u32) == |type_preparation|::TP_OK);
+    assert_check(|type_preparation|::tp_retain_operand_owner(@mutable bufs.prep, 2u32, 200u32) == |type_preparation|::TP_OK);
+    assert_check(|type_preparation|::tp_lookup_operand_owner(@bufs.prep, 2u32).status == |type_preparation|::OWNER_UNRESOLVED);
 
     // Copying unresolved owner propagates OWNER_UNRESOLVED; copying valid propagates valid.
-    assert_check(|tp|::tp_retain_copied_operand_owner(@mutable bufs.prep, 2u32, 3u32) == |tp|::TP_OK);
-    assert_check(|tp|::tp_lookup_operand_owner(@bufs.prep, 3u32).status == |tp|::OWNER_UNRESOLVED);
+    assert_check(|type_preparation|::tp_retain_copied_operand_owner(@mutable bufs.prep, 2u32, 3u32) == |type_preparation|::TP_OK);
+    assert_check(|type_preparation|::tp_lookup_operand_owner(@bufs.prep, 3u32).status == |type_preparation|::OWNER_UNRESOLVED);
 
     let frontier: u64 = bufs.prep.operand_owner_count;
-    assert_check(|tp|::tp_retain_copied_operand_owner(@mutable bufs.prep, 1u32, 4u32) == |tp|::TP_OK);
-    assert_check(|tp|::tp_retain_operand_owner(@mutable bufs.prep, 5u32, 300u32) == |tp|::TP_OK);
+    assert_check(|type_preparation|::tp_retain_copied_operand_owner(@mutable bufs.prep, 1u32, 4u32) == |type_preparation|::TP_OK);
+    assert_check(|type_preparation|::tp_retain_operand_owner(@mutable bufs.prep, 5u32, 300u32) == |type_preparation|::TP_OK);
 
     // Remap only entries at or after `frontier`: 100 -> 500, 300 unmapped -> OWNER_UNRESOLVED.
     bufs.src_decls[0u64] = 100u32;
     bufs.dst_decls[0u64] = 500u32;
-    |tp|::tp_remap_operand_owners(@mutable bufs.prep, frontier, @bufs.src_decls[..], @bufs.dst_decls[..], 1u64);
+    |type_preparation|::tp_remap_operand_owners(@mutable bufs.prep, frontier, @bufs.src_decls[..], @bufs.dst_decls[..], 1u64);
 
-    assert_check(|tp|::tp_lookup_operand_owner(@bufs.prep, 1u32).declaration == 100u32);
-    let m4: |tp|::OperandOwnerLookup = |tp|::tp_lookup_operand_owner(@bufs.prep, 4u32);
-    assert_check(m4.status == |tp|::OWNER_VALID && m4.declaration == 500u32);
-    assert_check(|tp|::tp_lookup_operand_owner(@bufs.prep, 5u32).status == |tp|::OWNER_UNRESOLVED);
+    assert_check(|type_preparation|::tp_lookup_operand_owner(@bufs.prep, 1u32).declaration == 100u32);
+    let second_operand_owner_lookup: |type_preparation|::OperandOwnerLookup = |type_preparation|::tp_lookup_operand_owner(@bufs.prep, 4u32);
+    assert_check(second_operand_owner_lookup.status == |type_preparation|::OWNER_VALID && second_operand_owner_lookup.declaration == 500u32);
+    assert_check(|type_preparation|::tp_lookup_operand_owner(@bufs.prep, 5u32).status == |type_preparation|::OWNER_UNRESOLVED);
 }
 
 public machine test_replace_occurrence_const_norm_and_rewind(
     bufs: @mutable TypePrepTestBufs
 )
     satisfies TypePreparationTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    |tp|::tp_init(@mutable bufs.prep);
+    |type_preparation|::tp_init(@mutable bufs.prep);
 
     // Populate all 5 occurrence-keyed tables on source = 10 and stale data on dest = 20.
-    assert_check(|tp|::tp_retain_operand_owner(@mutable bufs.prep, 10u32, 101u32) == |tp|::TP_OK);
-    assert_check(|tp|::tp_retain_operand_owner(@mutable bufs.prep, 20u32, 202u32) == |tp|::TP_OK);
-    assert_check(|tp|::tp_retain_generic_origin(@mutable bufs.prep, 10u32, 11u32, |tp|::APP_ORIGIN_CLOSED_INSTANCE) == |tp|::TP_OK);
-    assert_check(|tp|::tp_retain_generic_origin(@mutable bufs.prep, 20u32, 21u32, |tp|::APP_ORIGIN_CLOSED_INSTANCE) == |tp|::TP_OK);
-    assert_check(|tp|::tp_retain_pending_const_arg(@mutable bufs.prep, 10u32, 77u32) == |tp|::TP_OK);
-    assert_check(|tp|::tp_retain_pending_const_arg(@mutable bufs.prep, 20u32, 88u32) == |tp|::TP_OK);
-    assert_check(|tp|::tp_retain_type_alias_app(@mutable bufs.prep, 10u32, 12u32, 5u32, 9u32) == |tp|::TP_OK);
-    assert_check(|tp|::tp_retain_type_alias_app(@mutable bufs.prep, 20u32, 22u32, 1u32, 2u32) == |tp|::TP_OK);
-    assert_check(|tp|::tp_retain_const_norm(@mutable bufs.prep, 10u32, 30u32, 40u32, 12345u64) == |tp|::TP_OK);
-    assert_check(|tp|::tp_set_const_norm_authored_expr(@mutable bufs.prep, 10u32, 7u32) == |tp|::TP_OK);
-    assert_check(|tp|::tp_set_const_norm_materialized_expr(@mutable bufs.prep, 10u32, 8u32) == |tp|::TP_OK);
+    assert_check(|type_preparation|::tp_retain_operand_owner(@mutable bufs.prep, 10u32, 101u32) == |type_preparation|::TP_OK);
+    assert_check(|type_preparation|::tp_retain_operand_owner(@mutable bufs.prep, 20u32, 202u32) == |type_preparation|::TP_OK);
+    assert_check(|type_preparation|::tp_retain_generic_origin(@mutable bufs.prep, 10u32, 11u32, |type_preparation|::APP_ORIGIN_CLOSED_INSTANCE) == |type_preparation|::TP_OK);
+    assert_check(|type_preparation|::tp_retain_generic_origin(@mutable bufs.prep, 20u32, 21u32, |type_preparation|::APP_ORIGIN_CLOSED_INSTANCE) == |type_preparation|::TP_OK);
+    assert_check(|type_preparation|::tp_retain_pending_const_arg(@mutable bufs.prep, 10u32, 77u32) == |type_preparation|::TP_OK);
+    assert_check(|type_preparation|::tp_retain_pending_const_arg(@mutable bufs.prep, 20u32, 88u32) == |type_preparation|::TP_OK);
+    assert_check(|type_preparation|::tp_retain_type_alias_app(@mutable bufs.prep, 10u32, 12u32, 5u32, 9u32) == |type_preparation|::TP_OK);
+    assert_check(|type_preparation|::tp_retain_type_alias_app(@mutable bufs.prep, 20u32, 22u32, 1u32, 2u32) == |type_preparation|::TP_OK);
+    assert_check(|type_preparation|::tp_retain_const_norm(@mutable bufs.prep, 10u32, 30u32, 40u32, 12345u64) == |type_preparation|::TP_OK);
+    assert_check(|type_preparation|::tp_set_const_norm_authored_expr(@mutable bufs.prep, 10u32, 7u32) == |type_preparation|::TP_OK);
+    assert_check(|type_preparation|::tp_set_const_norm_materialized_expr(@mutable bufs.prep, 10u32, 8u32) == |type_preparation|::TP_OK);
     // Negative twin: setting authored_expr twice fails with TP_ERR_DUPLICATE.
-    assert_check(|tp|::tp_set_const_norm_authored_expr(@mutable bufs.prep, 10u32, 9u32) == |tp|::TP_ERR_DUPLICATE);
+    assert_check(|type_preparation|::tp_set_const_norm_authored_expr(@mutable bufs.prep, 10u32, 9u32) == |type_preparation|::TP_ERR_DUPLICATE);
 
     // Self-replace rejected.
-    assert_check(|tp|::tp_replace_type_occurrence(@mutable bufs.prep, 10u32, 10u32) == |tp|::TP_ERR_INVALID);
+    assert_check(|type_preparation|::tp_replace_type_occurrence(@mutable bufs.prep, 10u32, 10u32) == |type_preparation|::TP_ERR_INVALID);
 
-    let ckpt: |tp|::TypePreparationCheckpoint = |tp|::tp_checkpoint(@bufs.prep);
+    let ckpt: |type_preparation|::TypePreparationCheckpoint = |type_preparation|::tp_checkpoint(@bufs.prep);
 
     // Replace dest = 20 with source = 10: stale dest entries deactivated, source entries copied.
-    assert_check(|tp|::tp_replace_type_occurrence(@mutable bufs.prep, 20u32, 10u32) == |tp|::TP_OK);
-    assert_check(|tp|::tp_lookup_operand_owner(@bufs.prep, 20u32).declaration == 101u32);
-    assert_check(|tp|::tp_lookup_generic_origin(@bufs.prep, 20u32, |tp|::APP_ORIGIN_CLOSED_INSTANCE) == 11u32);
+    assert_check(|type_preparation|::tp_replace_type_occurrence(@mutable bufs.prep, 20u32, 10u32) == |type_preparation|::TP_OK);
+    assert_check(|type_preparation|::tp_lookup_operand_owner(@bufs.prep, 20u32).declaration == 101u32);
+    assert_check(|type_preparation|::tp_lookup_generic_origin(@bufs.prep, 20u32, |type_preparation|::APP_ORIGIN_CLOSED_INSTANCE) == 11u32);
     // Old target 21 is no longer referenced, so it becomes visible again!
-    assert_check(|tp|::tp_is_generic_node_visible(@bufs.prep, 21u32));
-    assert_check(|tp|::tp_is_generic_node_visible(@bufs.prep, 22u32));
-    assert_check(|tp|::tp_has_pending_const_arg(@bufs.prep, 20u32, 77u32));
-    assert_check(!|tp|::tp_has_pending_const_arg(@bufs.prep, 20u32, 88u32));
-    assert_check(|tp|::tp_count_type_alias_apps(@bufs.prep, 20u32) == 1u64);
-    let cn: |tp|::ConstNormLookup = |tp|::tp_lookup_const_norm(@bufs.prep, 20u32);
-    assert_check(cn.found && cn.authored_expr == 7u32 && cn.materialized_expr == 8u32 && cn.encoding_hash == 12345u64);
+    assert_check(|type_preparation|::tp_is_generic_node_visible(@bufs.prep, 21u32));
+    assert_check(|type_preparation|::tp_is_generic_node_visible(@bufs.prep, 22u32));
+    assert_check(|type_preparation|::tp_has_pending_const_arg(@bufs.prep, 20u32, 77u32));
+    assert_check(!|type_preparation|::tp_has_pending_const_arg(@bufs.prep, 20u32, 88u32));
+    assert_check(|type_preparation|::tp_count_type_alias_apps(@bufs.prep, 20u32) == 1u64);
+    let constant_normalization_lookup: |type_preparation|::ConstNormLookup = |type_preparation|::tp_lookup_const_norm(@bufs.prep, 20u32);
+    assert_check(constant_normalization_lookup.found && constant_normalization_lookup.authored_expr == 7u32 && constant_normalization_lookup.materialized_expr == 8u32
+        && constant_normalization_lookup.encoding_hash == 12345u64);
 
     // Rewind truncates appended rows back to checkpoint counts.
-    |tp|::tp_rewind(@mutable bufs.prep, ckpt);
+    |type_preparation|::tp_rewind(@mutable bufs.prep, ckpt);
     assert_check(bufs.prep.operand_owner_count == ckpt.operand_owner_count);
     assert_check(bufs.prep.generic_origin_count == ckpt.generic_origin_count);
     assert_check(bufs.prep.const_norm_count == ckpt.const_norm_count);
@@ -193,10 +194,10 @@ public machine test_flat_preparation_index_targets_origins_and_visibility(
     bufs: @mutable TypePrepTestBufs
 )
     satisfies TypePreparationTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    |tp|::tp_init(@mutable bufs.prep);
+    |type_preparation|::tp_init(@mutable bufs.prep);
     let empty_target: |prep_index|::TargetCountEntry = |prep_index|::empty_target_count_entry();
     let empty_origin: |prep_index|::OriginPairEntry = |prep_index|::empty_origin_pair_entry();
 

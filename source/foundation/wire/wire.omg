@@ -11,13 +11,13 @@
 // - `hashes/`               — BLAKE3, SHA-256, checked SHA-1, FNV-1a, and domain digest encoders
 
 use codec.omg as legacy_codec;
-use codec_bytes.omg as cb;
-use cursor.omg as cur;
-use error_display.omg as ed;
-use record_views.omg as rv;
-use tagged_vocabulary.omg as tv;
-use hashes/blake3.omg as b3;
-use hashes/digest_encoder.omg as dde;
+use codec_bytes.omg;
+use cursor.omg;
+use error_display.omg;
+use record_views.omg;
+use tagged_vocabulary.omg;
+use hashes/blake3.omg;
+use hashes/digest_encoder.omg;
 use hashes/fnv1a.omg as fnv;
 use hashes/sha1_checked.omg as sha1;
 use hashes/sha256.omg;
@@ -37,42 +37,42 @@ public machine wire_u16_from_le_bytes(
     b0: u8,
     b1: u8
 ) -> u16 {
-    |cb|::u16_from_le_bytes(b0, b1)
+    |codec_bytes|::u16_from_le_bytes(b0, b1)
 }
 
 // 3. cursor.omg
 public machine wire_cursor_new(
-) -> |cur|::Cursor {
-    |cur|::cursor_new()
+) -> |cursor|::Cursor {
+    |cursor|::cursor_new()
 }
 
 public machine wire_cursor_remaining(
     encoded: @[u8],
-    cursor: @|cur|::Cursor
+    cursor: @|cursor|::Cursor
 ) -> u64 {
-    |cur|::cursor_remaining(encoded, cursor)
+    |cursor|::cursor_remaining(encoded, cursor)
 }
 
 // 4. error_display.omg
 public machine wire_fixed_error_formatted_length(
     message_length: u64
 ) -> u64 {
-    |ed|::fixed_error_formatted_length(message_length)
+    |error_display|::fixed_error_formatted_length(message_length)
 }
 
 // 5. record_views.omg
 public machine wire_accessor_kind_is_valid(
     accessor_kind: u8
 ) -> bool8 {
-    |rv|::accessor_kind_is_valid(accessor_kind)
+    |record_views|::accessor_kind_is_valid(accessor_kind)
 }
 
 // 6. tagged_vocabulary.omg
 public machine wire_tagged_variant_unnamed(
     wire_tag: u8,
     ordinal: u16
-) -> |tv|::TaggedVariant {
-    |tv|::tagged_variant_unnamed(wire_tag, ordinal)
+) -> |tagged_vocabulary|::TaggedVariant {
+    |tagged_vocabulary|::tagged_variant_unnamed(wire_tag, ordinal)
 }
 
 // 7. hashes/blake3.omg
@@ -83,21 +83,21 @@ public machine wire_blake3_compress(
     block_len: u32,
     flags: u32
 ) -> [u32; 8] {
-    |b3|::compress(chaining_value, block_words, counter, block_len, flags)
+    |blake3|::compress(chaining_value, block_words, counter, block_len, flags)
 }
 
 // 8. hashes/digest_encoder.omg
 public machine wire_dde_init(
-    enc: @mutable |dde|::DomainDigestEncoder,
+    enc: @mutable |digest_encoder|::DomainDigestEncoder,
     domain: @[u8]
 ) {
-    |dde|::dde_init(enc, domain);
+    |digest_encoder|::dde_init(enc, domain);
 }
 
 public machine wire_dde_finish(
-    enc: @|dde|::DomainDigestEncoder
+    enc: @|digest_encoder|::DomainDigestEncoder
 ) -> [u8; 32] {
-    |dde|::dde_finish(enc)
+    |digest_encoder|::dde_finish(enc)
 }
 
 // 9. hashes/fnv1a.omg

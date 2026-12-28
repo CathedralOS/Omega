@@ -177,17 +177,17 @@ public machine is_inert_carrier(
                         match needle == first {
                             true -> true,
                             false -> {
-                                let last_idx: u64 = sorted.length - 1u64;
-                                let last: u64 = sorted[last_idx];
+                                let last_index: u64 = sorted.length - 1u64;
+                                let last: u64 = sorted[last_index];
                                 match needle > last {
                                     true -> false,
                                     false ->
                                         match needle == last {
                                             true -> true,
                                             false ->
-                                                match last_idx <= 1u64 {
+                                                match last_index <= 1u64 {
                                                     true -> false,
-                                                    false -> bsearch_u64(sorted, needle, 1u64, last_idx)
+                                                    false -> bsearch_u64(sorted, needle, 1u64, last_index)
                                                 }
                                         }
                                 }
@@ -315,11 +315,11 @@ public machine same_repositioned_placements(
             false -> {
                 let lp: FieldStoragePlacement = left_placements[index];
                 let rp: FieldStoragePlacement = right_placements[index];
-                let ord: u64 = find_ordinal(left_fields, lp.field_id, 0u64);
-                match ord >= left_fields.length || ord >= right_fields.length {
+                let ordinal: u64 = find_ordinal(left_fields, lp.field_id, 0u64);
+                match ordinal >= left_fields.length || ordinal >= right_fields.length {
                     true -> false,
                     false -> {
-                        let mapped_id: u64 = right_fields[ord].field_id;
+                        let mapped_id: u64 = right_fields[ordinal].field_id;
                         match mapped_id == rp.field_id && lp.byte_offset == rp.byte_offset && lp.schema_field_id == rp.schema_field_id && lp.key == rp.key {
                             false -> false,
                             true -> walk(left_fields, right_fields, left_placements, right_placements, index + 1u64)

@@ -425,13 +425,19 @@ impl<'machine> GroundRange<'_, 'machine, '_> {
         Some(())
     }
 
-    fn value(&mut self, id: ValueId, ty: ScalarType, before: Point, depth: usize) -> Option<()> {
+    fn value(
+        &mut self,
+        id: ValueId,
+        value_type: ScalarType,
+        before: Point,
+        depth: usize,
+    ) -> Option<()> {
         self.visit(depth)?;
         if self.active.contains(&id) {
             return None;
         }
         self.active.push(id);
-        let result = self.value_origin(id, ty, before, depth);
+        let result = self.value_origin(id, value_type, before, depth);
         self.active.pop();
         result
     }
@@ -464,17 +470,23 @@ impl<'machine> GroundRange<'_, 'machine, '_> {
     fn value_origin(
         &mut self,
         id: ValueId,
-        ty: ScalarType,
+        value_type: ScalarType,
         before: Point,
         depth: usize,
     ) -> Option<()> {
-        if self.index.value_type(id)? != ty {
+        if self.index.value_type(id)? != value_type {
             return None;
         }
         let exact = if self.index.definition_sites(id).next().is_some() {
             let (block, position) = self.definition(id, before)?;
             let start = self.steps.len();
-            let result = self.operation(&block.operations[position], block, position, ty, depth);
+            let result = self.operation(
+                &block.operations[position],
+                block,
+                position,
+                value_type,
+                depth,
+            );
             if result.is_none() {
                 self.steps.truncate(start);
             }
@@ -487,7 +499,12 @@ impl<'machine> GroundRange<'_, 'machine, '_> {
                 let mut ok = true;
                 for (ordinal, (source, value)) in incoming.into_iter().enumerate() {
                     if self
-                        .value(value, ty, (source.id, source.operations.len()), depth + 1)
+                        .value(
+                            value,
+                            value_type,
+                            (source.id, source.operations.len()),
+                            depth + 1,
+                        )
                         .is_none()
                     {
                         ok = false;
@@ -527,17 +544,17 @@ impl<'machine> GroundRange<'_, 'machine, '_> {
         if !self.allow_interval_bounds {
             return None;
         }
-        self.bounded_value(id, ty, before, depth)
+        self.bounded_value(id, value_type, before, depth)
     }
 
     fn bounded_value(
         &mut self,
         id: ValueId,
-        ty: ScalarType,
+        value_type: ScalarType,
         before: Point,
         depth: usize,
     ) -> Option<()> {
-        let (min, max) = carrier_bounds(ty)?;
+        let (min, max) = carrier_bounds(value_type)?;
         self.steps.push(Step::Bounds {
             low: min.clone(),
             high: max.clone(),
@@ -759,7 +776,7 @@ impl<'machine> GroundRange<'_, 'machine, '_> {
         operation: &Operation,
         block: &Block,
         position: usize,
-        ty: ScalarType,
+        value_type: ScalarType,
         depth: usize,
     ) -> Option<()> {
         let before = (block.id, position);
@@ -774,7 +791,7 @@ impl<'machine> GroundRange<'_, 'machine, '_> {
             OperationKind::ReadScalarApplication { application } => self.term(
                 &ScalarTerm::Application {
                     application: *application,
-                    scalar_type: ty,
+                    scalar_type: value_type,
                 },
                 before,
                 depth + 1,
@@ -805,7 +822,7 @@ impl<'machine> GroundRange<'_, 'machine, '_> {
                     machine,
                     at,
                     operation.result.scalar_ref()?.id,
-                    ty,
+                    value_type,
                 )?;
                 for (ordinal, ((block, position), term)) in sources.into_iter().enumerate() {
                     self.term(&term, (block, position as usize), depth + 1)?;
@@ -828,7 +845,7 @@ impl<'machine> GroundRange<'_, 'machine, '_> {
                     &header.scalar_contract_parameters()?,
                     arguments,
                     header.scalar_ensures.iter(),
-                    ty,
+                    value_type,
                     before,
                     depth,
                 )?;
@@ -848,7 +865,7 @@ impl<'machine> GroundRange<'_, 'machine, '_> {
                     &callee.parameters,
                     invocation.arguments,
                     callee.ensures.iter().map(|clause| &clause.proposition),
-                    ty,
+                    value_type,
                     before,
                     depth,
                 )
@@ -869,11 +886,11 @@ impl<'machine> GroundRange<'_, 'machine, '_> {
         parameters: &[terminal_psi::ValueDeclaration],
         arguments: &[ValueId],
         clauses: impl Iterator<Item = &'c Proposition> + Clone,
-        ty: ScalarType,
+        value_type: ScalarType,
         before: Point,
         depth: usize,
     ) -> Option<()> {
-        if result.scalar_type != ty || parameters.len() != arguments.len() {
+        if result.scalar_type != value_type || parameters.len() != arguments.len() {
             return None;
         }
         let rename = |expression: &ScalarTerm| {
@@ -891,7 +908,7 @@ impl<'machine> GroundRange<'_, 'machine, '_> {
             });
             complete.then_some(expression)
         };
-        let name = ScalarTerm::value(result.id, ty);
+        let name = ScalarTerm::value(result.id, value_type);
         if clauses
             .clone()
             .find_map(|clause| self.equated(clause, &name, &rename, before, depth + 1))
@@ -902,7 +919,7 @@ impl<'machine> GroundRange<'_, 'machine, '_> {
         if !self.allow_interval_bounds {
             return None;
         }
-        let (min, max) = carrier_bounds(ty)?;
+        let (min, max) = carrier_bounds(value_type)?;
         self.steps.push(Step::Bounds {
             low: min.clone(),
             high: max.clone(),
@@ -1015,8 +1032,8 @@ fn math_matches_scalar(math: &semantic_vocabulary::IntegerMathTerm, name: &Scala
     ) || matches!(math, IntegerMathTerm::Embed(inner) if inner.as_ref() == name)
 }
 
-fn carrier_bounds(ty: ScalarType) -> Option<(BigInt, BigInt)> {
-    let integer = ty.as_integer()?;
+fn carrier_bounds(value_type: ScalarType) -> Option<(BigInt, BigInt)> {
+    let integer = value_type.as_integer()?;
     Some((
         mathematical_integer(integer.minimum_value()?),
         mathematical_integer(integer.maximum_value()?),

@@ -2,8 +2,8 @@
 // Covers every doctest and unit test from `source-rust/foundation/source-text/src/lib.rs`
 // plus UTF-8 mid-character offsets, out-of-bounds offsets, and buffer boundary controls.
 
-use float_literal.omg as flt;
-use source_text.omg as st;
+use float_literal.omg;
+use source_text.omg;
 
 public data SourceTextTestBufs {
     out: [u8; 256];
@@ -21,8 +21,8 @@ public data SourceTextTestFn = machine(bufs: @mutable SourceTextTestBufs) crashe
 public machine with_source_text_bufs<const Test: SourceTextTestFn>()
     crashes? Trap
 {
-    mutable bufs: SourceTextTestBufs;
-    Test(@mutable bufs);
+    mutable buffers: SourceTextTestBufs;
+    Test(@mutable buffers);
 }
 
 machine require_true(
@@ -47,40 +47,40 @@ machine require_true(
 
 machine bytes_equal(
     left: @[u8],
-    left_len: u64,
+    left_length: u64,
     right: @[u8]
 ) -> bool8 {
-    transition left_len <= left.length && left_len == right.length {
-        true -> loop_cmp(left, right, left_len, 0),
+    transition left_length <= left.length && left_length == right.length {
+        true -> loop_cmp(left, right, left_length, 0),
         _ -> false
     }
 
     machine loop_cmp(
         left: @[u8],
         right: @[u8],
-        compare_len: u64,
+        compare_length: u64,
         byte_index: u64
     ) -> bool8
-        requires compare_len <= left.length && compare_len <= right.length && byte_index <= compare_len
-        terminates by compare_len - byte_index
+        requires compare_length <= left.length && compare_length <= right.length && byte_index <= compare_length
+        terminates by compare_length - byte_index
     {
-        transition byte_index < compare_len {
-            true -> loop_cmp_advance(left, right, compare_len, byte_index),
+        transition byte_index < compare_length {
+            true -> loop_cmp_advance(left, right, compare_length, byte_index),
             _ -> true
         }
 
         machine loop_cmp_advance(
             left: @[u8],
             right: @[u8],
-            compare_len: u64,
+            compare_length: u64,
             byte_index: u64
         ) -> bool8
-            requires compare_len <= left.length && compare_len <= right.length && byte_index <= compare_len
-            terminates by compare_len - byte_index
-            requires byte_index < compare_len
+            requires compare_length <= left.length && compare_length <= right.length && byte_index <= compare_length
+            terminates by compare_length - byte_index
+            requires byte_index < compare_length
         {
             transition left[byte_index] == right[byte_index] {
-                true -> loop_cmp(left, right, compare_len, byte_index + 1),
+                true -> loop_cmp(left, right, compare_length, byte_index + 1),
                 _ -> false
             }
         }
@@ -93,23 +93,23 @@ public machine test_span_and_source_span_constructors(
     satisfies SourceTextTests::run
     crashes? Trap
 {
-    let s1: |st|::Span = |st|::span_new(7, 12);
-    let s2: |st|::Span = |st|::span_new(7, 12);
-    let s3: |st|::Span = |st|::span_new(12, 7);
-    require_true(|st|::span_eq(s1, s2));
-    require_true(!|st|::span_eq(s1, s3));
-    require_true(|st|::span_len(s1) == 5);
-    require_true(!|st|::span_is_empty(s1));
-    require_true(|st|::span_len(s3) == 0);
-    require_true(|st|::span_is_empty(s3));
+    let s1: |source_text|::Span = |source_text|::span_new(7, 12);
+    let s2: |source_text|::Span = |source_text|::span_new(7, 12);
+    let s3: |source_text|::Span = |source_text|::span_new(12, 7);
+    require_true(|source_text|::span_eq(s1, s2));
+    require_true(!|source_text|::span_eq(s1, s3));
+    require_true(|source_text|::span_len(s1) == 5);
+    require_true(!|source_text|::span_is_empty(s1));
+    require_true(|source_text|::span_len(s3) == 0);
+    require_true(|source_text|::span_is_empty(s3));
 
-    let id1: |st|::SourceId = |st|::source_id_new(3);
-    let id2: |st|::SourceId = |st|::source_id_new(4);
-    let sp1: |st|::SourceSpan = |st|::source_span_new(id1, s1);
-    let sp2: |st|::SourceSpan = |st|::source_span_new(id1, s2);
-    let sp3: |st|::SourceSpan = |st|::source_span_new(id2, s1);
-    require_true(|st|::source_span_eq(sp1, sp2));
-    require_true(!|st|::source_span_eq(sp1, sp3));
+    let id1: |source_text|::SourceId = |source_text|::source_id_new(3);
+    let id2: |source_text|::SourceId = |source_text|::source_id_new(4);
+    let sp1: |source_text|::SourceSpan = |source_text|::source_span_new(id1, s1);
+    let sp2: |source_text|::SourceSpan = |source_text|::source_span_new(id1, s2);
+    let sp3: |source_text|::SourceSpan = |source_text|::source_span_new(id2, s1);
+    require_true(|source_text|::source_span_eq(sp1, sp2));
+    require_true(!|source_text|::source_span_eq(sp1, sp3));
 }
 
 public machine test_source_position_utf8_and_multiline(
@@ -120,25 +120,25 @@ public machine test_source_position_utf8_and_multiline(
 {
     // "é\nx" = [0xC3, 0xA9, 0x0A, 0x78]
     let text: [u8; 4] = [195u8, 169u8, 10u8, 120u8];
-    let at_start: |st|::SourcePosition = |st|::source_position_of(@text[..], 0);
+    let at_start: |source_text|::SourcePosition = |source_text|::source_position_of(@text[..], 0);
     require_true(at_start.line == 1 && at_start.column == 1);
 
     // Mid-character byte offset 1 still counts leading byte at index 0.
-    let inside_accent: |st|::SourcePosition = |st|::source_position_of(@text[..], 1);
+    let inside_accent: |source_text|::SourcePosition = |source_text|::source_position_of(@text[..], 1);
     require_true(inside_accent.line == 1 && inside_accent.column == 2);
 
     // Doctest case: offset 2 is after 'é' (2 bytes, 1 scalar).
-    let after_accent: |st|::SourcePosition = |st|::source_position_of(@text[..], 2);
+    let after_accent: |source_text|::SourcePosition = |source_text|::source_position_of(@text[..], 2);
     require_true(after_accent.line == 1 && after_accent.column == 2);
 
     // Doctest case: offset 3 is after '\n'.
-    let after_newline: |st|::SourcePosition = |st|::source_position_of(@text[..], 3);
+    let after_newline: |source_text|::SourcePosition = |source_text|::source_position_of(@text[..], 3);
     require_true(after_newline.line == 2 && after_newline.column == 1);
 
     // Offset at end and past end clamp cleanly.
-    let at_end: |st|::SourcePosition = |st|::source_position_of(@text[..], 4);
+    let at_end: |source_text|::SourcePosition = |source_text|::source_position_of(@text[..], 4);
     require_true(at_end.line == 2 && at_end.column == 2);
-    let past_end: |st|::SourcePosition = |st|::source_position_of(@text[..], 99);
+    let past_end: |source_text|::SourcePosition = |source_text|::source_position_of(@text[..], 99);
     require_true(past_end.line == 2 && past_end.column == 2);
 
     // Multi-line with 3-byte and 4-byte UTF-8 scalars: "a\n€😀z"
@@ -146,11 +146,11 @@ public machine test_source_position_utf8_and_multiline(
     let multiline: [u8; 10] = [
         97u8, 10u8, 226u8, 130u8, 172u8, 240u8, 159u8, 152u8, 128u8, 122u8
     ];
-    let after_euro: |st|::SourcePosition = |st|::source_position_of(@multiline[..], 5);
+    let after_euro: |source_text|::SourcePosition = |source_text|::source_position_of(@multiline[..], 5);
     require_true(after_euro.line == 2 && after_euro.column == 2);
-    let after_emoji: |st|::SourcePosition = |st|::source_position_of(@multiline[..], 9);
+    let after_emoji: |source_text|::SourcePosition = |source_text|::source_position_of(@multiline[..], 9);
     require_true(after_emoji.line == 2 && after_emoji.column == 3);
-    let after_suffix: |st|::SourcePosition = |st|::source_position_of(@multiline[..], 10);
+    let after_suffix: |source_text|::SourcePosition = |source_text|::source_position_of(@multiline[..], 10);
     require_true(after_suffix.line == 2 && after_suffix.column == 4);
 }
 
@@ -163,27 +163,27 @@ public machine test_byte_view_equality_independent_of_owner_and_offset(
     let storage: [u8; 4] = [9u8, 0u8, 255u8, 8u8];
     let separate_storage: [u8; 2] = [0u8, 255u8];
 
-    let view: |st|::SourceByteRangeResult = |st|::source_byte_range_from_shared(4, 1, 3);
-    let separate_view: |st|::SourceByteRangeResult = |st|::source_byte_range_from_shared(2, 0, 2);
-    let other_view: |st|::SourceByteRangeResult = |st|::source_byte_range_from_shared(4, 0, 2);
-    let reversed: |st|::SourceByteRangeResult = |st|::source_byte_range_from_shared(4, 3, 2);
-    let out_of_bounds: |st|::SourceByteRangeResult = |st|::source_byte_range_from_shared(4, 1, 5);
+    let view: |source_text|::SourceByteRangeResult = |source_text|::source_byte_range_from_shared(4, 1, 3);
+    let separate_view: |source_text|::SourceByteRangeResult = |source_text|::source_byte_range_from_shared(2, 0, 2);
+    let other_view: |source_text|::SourceByteRangeResult = |source_text|::source_byte_range_from_shared(4, 0, 2);
+    let reversed: |source_text|::SourceByteRangeResult = |source_text|::source_byte_range_from_shared(4, 3, 2);
+    let out_of_bounds: |source_text|::SourceByteRangeResult = |source_text|::source_byte_range_from_shared(4, 1, 5);
 
     require_true(view.ok && separate_view.ok && other_view.ok);
     require_true(!reversed.ok && !out_of_bounds.ok);
-    require_true(|st|::source_byte_range_len(view.range) == 2);
-    require_true(!|st|::source_byte_range_is_empty(view.range));
-    let empty: |st|::SourceByteRangeResult = |st|::source_byte_range_from_shared(4, 2, 2);
-    let at_end: |st|::SourceByteRangeResult = |st|::source_byte_range_from_shared(4, 4, 4);
-    let past_end: |st|::SourceByteRangeResult = |st|::source_byte_range_from_shared(4, 5, 5);
+    require_true(|source_text|::source_byte_range_len(view.range) == 2);
+    require_true(!|source_text|::source_byte_range_is_empty(view.range));
+    let empty: |source_text|::SourceByteRangeResult = |source_text|::source_byte_range_from_shared(4, 2, 2);
+    let at_end: |source_text|::SourceByteRangeResult = |source_text|::source_byte_range_from_shared(4, 4, 4);
+    let past_end: |source_text|::SourceByteRangeResult = |source_text|::source_byte_range_from_shared(4, 5, 5);
     require_true(empty.ok && empty.range.start == 0 && empty.range.end == 0);
     require_true(at_end.ok && at_end.range.start == 0 && at_end.range.end == 0);
     require_true(!past_end.ok);
-    require_true(|st|::source_byte_range_is_empty(empty.range));
-    require_true(|st|::source_bytes_eq(@storage[..0], empty.range, @separate_storage[..], |st|::SourceByteRange { .. }));
+    require_true(|source_text|::source_byte_range_is_empty(empty.range));
+    require_true(|source_text|::source_bytes_eq(@storage[..0], empty.range, @separate_storage[..], |source_text|::SourceByteRange { .. }));
 
-    require_true(|st|::source_bytes_eq(@storage[..], view.range, @separate_storage[..], separate_view.range));
-    require_true(!|st|::source_bytes_eq(@storage[..], view.range, @storage[..], other_view.range));
+    require_true(|source_text|::source_bytes_eq(@storage[..], view.range, @separate_storage[..], separate_view.range));
+    require_true(!|source_text|::source_bytes_eq(@storage[..], view.range, @storage[..], other_view.range));
 }
 
 public machine test_display_literal_bytes_escapes_and_bounds(
@@ -195,36 +195,36 @@ public machine test_display_literal_bytes_escapes_and_bounds(
     // Empty input -> "\"\""
     let empty_storage: [u8; 1] = [0u8];
     let expected_empty: [u8; 2] = "\"\"";
-    let empty_result: |st|::DisplayLiteralResult = |st|::display_literal_bytes(@empty_storage[0..0], @mutable bufs.out[..]);
+    let empty_result: |source_text|::DisplayLiteralResult = |source_text|::display_literal_bytes(@empty_storage[0..0], @mutable bufs.out[..]);
     require_true(empty_result.ok && empty_result.out_len == 2);
-    require_true(|st|::display_literal_bytes_len(@empty_storage[0..0]) == 2);
+    require_true(|source_text|::display_literal_bytes_len(@empty_storage[0..0]) == 2);
     require_true(bytes_equal(@bufs.out[..], empty_result.out_len, @expected_empty[..]));
 
     // Plain printable ASCII
     let plain: [u8; 8] = "hello ~!";
     let expected_plain: [u8; 10] = "\"hello ~!\"";
-    let plain_result: |st|::DisplayLiteralResult = |st|::display_literal_bytes(@plain[..], @mutable bufs.out[..]);
+    let plain_result: |source_text|::DisplayLiteralResult = |source_text|::display_literal_bytes(@plain[..], @mutable bufs.out[..]);
     require_true(plain_result.ok && plain_result.out_len == 10);
-    require_true(|st|::display_literal_bytes_len(@plain[..]) == 10);
+    require_true(|source_text|::display_literal_bytes_len(@plain[..]) == 10);
     require_true(bytes_equal(@bufs.out[..], plain_result.out_len, @expected_plain[..]));
 
     // All special escapes + low/high hex bytes: [\ , " , \n , \r , \t , 0x00 , 0x1f , 0x7f , 0xff]
     let mixed: [u8; 9] = [92u8, 34u8, 10u8, 13u8, 9u8, 0u8, 31u8, 127u8, 255u8];
-    let mixed_result: |st|::DisplayLiteralResult = |st|::display_literal_bytes(@mixed[..], @mutable bufs.out[..]);
+    let mixed_result: |source_text|::DisplayLiteralResult = |source_text|::display_literal_bytes(@mixed[..], @mutable bufs.out[..]);
     let expected_mixed: [u8; 28] = "\"\\\\\\\"\\n\\r\\t\\x00\\x1f\\x7f\\xff\"";
     require_true(mixed_result.ok && mixed_result.out_len == 28);
-    require_true(|st|::display_literal_bytes_len(@mixed[..]) == 28);
+    require_true(|source_text|::display_literal_bytes_len(@mixed[..]) == 28);
     require_true(bytes_equal(@bufs.out[..], mixed_result.out_len, @expected_mixed[..]));
 
     // Too-small buffer fails closed without trapping; exact 2-byte buffer fits empty literal.
     mutable tiny: [u8; 3] = [0u8, 0u8, 0u8];
-    let short_result: |st|::DisplayLiteralResult = |st|::display_literal_bytes(@plain[..], @mutable tiny[..]);
+    let short_result: |source_text|::DisplayLiteralResult = |source_text|::display_literal_bytes(@plain[..], @mutable tiny[..]);
     require_true(!short_result.ok);
     mutable exact_empty: [u8; 2] = [0u8, 0u8];
-    let exact_result: |st|::DisplayLiteralResult = |st|::display_literal_bytes(@empty_storage[0..0], @mutable exact_empty[..]);
+    let exact_result: |source_text|::DisplayLiteralResult = |source_text|::display_literal_bytes(@empty_storage[0..0], @mutable exact_empty[..]);
     require_true(exact_result.ok && exact_result.out_len == 2u64 && bytes_equal(@exact_empty[..], 2u64, @expected_empty[..]));
     mutable one_byte: [u8; 1] = [0u8];
-    require_true(!|st|::display_literal_bytes(@empty_storage[0..0], @mutable one_byte[..]).ok);
+    require_true(!|source_text|::display_literal_bytes(@empty_storage[0..0], @mutable one_byte[..]).ok);
 }
 
 public machine test_every_byte_fits_its_quoted_width_without_partial_writes(
@@ -243,16 +243,16 @@ public machine test_every_byte_fits_its_quoted_width_without_partial_writes(
         crashes? Trap
     {
         let input: [u8; 1] = [byte];
-        let length: u64 = |st|::display_literal_bytes_len(@input[..]);
+        let length: u64 = |source_text|::display_literal_bytes_len(@input[..]);
         match length >= 3u64 && length <= 6u64 {
             false -> {
                 crash Trap;
             },
             true -> {
                 mutable guard: [u8; 6] = "abcdef";
-                let short: |st|::DisplayLiteralResult = |st|::display_literal_bytes(@input[..], @mutable guard[..length - 1u64]);
+                let short: |source_text|::DisplayLiteralResult = |source_text|::display_literal_bytes(@input[..], @mutable guard[..length - 1u64]);
                 require_true(!short.ok && short.out_len == 0u64 && bytes_equal(@guard[..], 6u64, "abcdef"));
-                let exact: |st|::DisplayLiteralResult = |st|::display_literal_bytes(@input[..], @mutable output[..length]);
+                let exact: |source_text|::DisplayLiteralResult = |source_text|::display_literal_bytes(@input[..], @mutable output[..length]);
                 require_true(exact.ok && exact.out_len == length);
                 require_true(output[0] == 34u8 && output[length - 1u64] == 34u8);
                 match byte == 9u8 || byte == 10u8 || byte == 13u8 || byte == 34u8 || byte == 92u8 {
@@ -288,48 +288,48 @@ public machine test_utf8_validation_and_write_escaped_bytes(
     let valid_all: [u8; 10] = [
         97u8, 195u8, 169u8, 226u8, 130u8, 172u8, 240u8, 159u8, 152u8, 128u8
     ];
-    let ok_empty: |st|::Utf8ValidationOutcome = |st|::validate_utf8_span(@valid_all[0..0]);
+    let ok_empty: |source_text|::Utf8ValidationOutcome = |source_text|::validate_utf8_span(@valid_all[0..0]);
     require_true(ok_empty.ok && ok_empty.valid_up_to == 0u64 && ok_empty.span_end == 0u64);
-    let ok_full: |st|::Utf8ValidationOutcome = |st|::validate_utf8_span(@valid_all[..]);
+    let ok_full: |source_text|::Utf8ValidationOutcome = |source_text|::validate_utf8_span(@valid_all[..]);
     require_true(ok_full.ok && ok_full.valid_up_to == 10u64 && ok_full.span_end == 10u64);
-    require_true(|st|::is_valid_utf8_range(@valid_all[..], 1u64, 6u64));
+    require_true(|source_text|::is_valid_utf8_range(@valid_all[..], 1u64, 6u64));
 
     // Negative UTF-8 twins: overlong, surrogate, >U+10FFFF, lone continuation, truncated, interrupted, OOB range.
     let overlong_2: [u8; 2] = [192u8, 175u8];
     let overlong_3: [u8; 3] = [224u8, 128u8, 128u8];
     let surrogate: [u8; 3] = [237u8, 160u8, 128u8];
-    let above_max: [u8; 4] = [244u8, 144u8, 128u8, 128u8];
+    let above_maximum: [u8; 4] = [244u8, 144u8, 128u8, 128u8];
     let lone_cont: [u8; 1] = [128u8];
-    require_true(!|st|::validate_utf8_span(@overlong_2[..]).ok);
-    require_true(!|st|::validate_utf8_span(@overlong_3[..]).ok);
-    require_true(!|st|::validate_utf8_span(@surrogate[..]).ok);
-    require_true(!|st|::validate_utf8_span(@above_max[..]).ok);
-    require_true(!|st|::validate_utf8_span(@lone_cont[..]).ok);
+    require_true(!|source_text|::validate_utf8_span(@overlong_2[..]).ok);
+    require_true(!|source_text|::validate_utf8_span(@overlong_3[..]).ok);
+    require_true(!|source_text|::validate_utf8_span(@surrogate[..]).ok);
+    require_true(!|source_text|::validate_utf8_span(@above_maximum[..]).ok);
+    require_true(!|source_text|::validate_utf8_span(@lone_cont[..]).ok);
 
-    let truncated: |st|::Utf8ValidationOutcome = |st|::validate_utf8_span(@valid_all[6..8]);
+    let truncated: |source_text|::Utf8ValidationOutcome = |source_text|::validate_utf8_span(@valid_all[6..8]);
     require_true(!truncated.ok && truncated.valid_up_to == 0u64 && truncated.span_end == 2u64);
-    let interrupted: |st|::Utf8ValidationOutcome = |st|::validate_utf8_span("\n\xC3\xA9\xF0\x9F\x98!");
+    let interrupted: |source_text|::Utf8ValidationOutcome = |source_text|::validate_utf8_span("\n\xC3\xA9\xF0\x9F\x98!");
     require_true(!interrupted.ok && interrupted.valid_up_to == 3u64 && interrupted.span_end == 6u64);
-    require_true(!|st|::is_valid_utf8_range(@valid_all[..], 6u64, 8u64));
-    require_true(!|st|::is_valid_utf8_range(@valid_all[..], 5u64, 3u64));
-    require_true(!|st|::is_valid_utf8_range(@valid_all[..], 0u64, 11u64));
+    require_true(!|source_text|::is_valid_utf8_range(@valid_all[..], 6u64, 8u64));
+    require_true(!|source_text|::is_valid_utf8_range(@valid_all[..], 5u64, 3u64));
+    require_true(!|source_text|::is_valid_utf8_range(@valid_all[..], 0u64, 11u64));
 
     // Unquoted `write_escaped_bytes` at non-zero offset + fail-closed capacity & OOB offset.
     bufs.out[0u64] = 91u8;
     let payload: [u8; 4] = [97u8, 10u8, 34u8, 255u8];
-    let escaped: |st|::DisplayLiteralResult = |st|::write_escaped_bytes(@payload[..], @mutable bufs.out[..], 1u64);
+    let escaped: |source_text|::DisplayLiteralResult = |source_text|::write_escaped_bytes(@payload[..], @mutable bufs.out[..], 1u64);
     let expected: [u8; 10] = "[a\\n\\\"\\xff";
     require_true(escaped.ok && escaped.out_len == 10u64);
     require_true(bytes_equal(@bufs.out[..], 10u64, @expected[..]));
-    require_true(!|st|::write_escaped_bytes(@payload[..], @mutable bufs.out[0..9], 1u64).ok);
-    require_true(!|st|::write_escaped_bytes(@payload[..], @mutable bufs.out[0..4], 5u64).ok);
+    require_true(!|source_text|::write_escaped_bytes(@payload[..], @mutable bufs.out[0..9], 1u64).ok);
+    require_true(!|source_text|::write_escaped_bytes(@payload[..], @mutable bufs.out[0..4], 5u64).ok);
 
     // Capacity overflow in write_escaped_bytes and display_literal_bytes leaves output untouched.
     mutable guarded_output: [u8; 5] = [0xAAu8, 0xBBu8, 0xCCu8, 0xDDu8, 0xEEu8];
-    let short_body: |st|::DisplayLiteralResult = |st|::write_escaped_bytes(@payload[..], @mutable guarded_output[..], 1u64);
+    let short_body: |source_text|::DisplayLiteralResult = |source_text|::write_escaped_bytes(@payload[..], @mutable guarded_output[..], 1u64);
     require_true(!short_body.ok && short_body.out_len == 1u64 && guarded_output[1u64] == 0xBBu8 && guarded_output[2u64] == 0xCCu8);
 
-    let short_literal: |st|::DisplayLiteralResult = |st|::display_literal_bytes(@payload[..], @mutable guarded_output[..]);
+    let short_literal: |source_text|::DisplayLiteralResult = |source_text|::display_literal_bytes(@payload[..], @mutable guarded_output[..]);
     require_true(!short_literal.ok && short_literal.out_len == 0u64 && guarded_output[0u64] == 0xAAu8 && guarded_output[1u64] == 0xBBu8);
 }
 
@@ -338,25 +338,25 @@ machine verify_cursor_matches_every_offset(
 )
     crashes? Trap
 {
-    mutable cursor: |st|::LineCursor = |st|::line_cursor_new();
+    mutable cursor: |source_text|::LineCursor = |source_text|::line_cursor_new();
     let last_offset: u64 = match sample.length <= 18446744073709551613u64 {
         true -> sample.length + 2u64,
         _ -> sample.length
     };
     walk_offsets(@mutable cursor, sample, 0u64, last_offset);
-    let clamped: |st|::SourcePosition = |st|::line_cursor_advance_to(@mutable cursor, sample, 18446744073709551615u64);
-    let expected_end: |st|::SourcePosition = |st|::source_position_of(sample, 18446744073709551615u64);
+    let clamped: |source_text|::SourcePosition = |source_text|::line_cursor_advance_to(@mutable cursor, sample, 18446744073709551615u64);
+    let expected_end: |source_text|::SourcePosition = |source_text|::source_position_of(sample, 18446744073709551615u64);
     require_true(clamped.line == expected_end.line && clamped.column == expected_end.column);
-    let rewound: |st|::SourcePosition = |st|::line_cursor_advance_to(@mutable cursor, sample, 1u64);
-    let expected_first: |st|::SourcePosition = |st|::source_position_of(sample, 1u64);
+    let rewound: |source_text|::SourcePosition = |source_text|::line_cursor_advance_to(@mutable cursor, sample, 1u64);
+    let expected_first: |source_text|::SourcePosition = |source_text|::source_position_of(sample, 1u64);
     require_true(rewound.line == expected_first.line && rewound.column == expected_first.column);
-    let repeated: |st|::SourcePosition = |st|::line_cursor_advance_to(@mutable cursor, sample, 1u64);
+    let repeated: |source_text|::SourcePosition = |source_text|::line_cursor_advance_to(@mutable cursor, sample, 1u64);
     require_true(repeated.line == expected_first.line && repeated.column == expected_first.column);
-    let origin: |st|::SourcePosition = |st|::line_cursor_advance_to(@mutable cursor, sample, 0u64);
+    let origin: |source_text|::SourcePosition = |source_text|::line_cursor_advance_to(@mutable cursor, sample, 0u64);
     require_true(origin.line == 1u64 && origin.column == 1u64);
 
     machine walk_offsets(
-        cursor: @mutable |st|::LineCursor,
+        cursor: @mutable |source_text|::LineCursor,
         source: @[u8],
         offset: u64,
         limit: u64
@@ -365,9 +365,9 @@ machine verify_cursor_matches_every_offset(
         terminates by limit - offset
         crashes? Trap
     {
-        let actual: |st|::SourcePosition = |st|::line_cursor_advance_to(cursor, source, offset);
-        let lookup: |st|::SourcePosition = |st|::source_position_of(source, offset);
-        let parser_position: |st|::SourcePosition = |st|::line_column_at_offset(source, offset);
+        let actual: |source_text|::SourcePosition = |source_text|::line_cursor_advance_to(cursor, source, offset);
+        let lookup: |source_text|::SourcePosition = |source_text|::source_position_of(source, offset);
+        let parser_position: |source_text|::SourcePosition = |source_text|::line_column_at_offset(source, offset);
         require_true(actual.line == lookup.line && actual.column == lookup.column);
         require_true(parser_position.line == lookup.line && parser_position.column == lookup.column);
         transition offset < limit {
@@ -379,7 +379,7 @@ machine verify_cursor_matches_every_offset(
 
 // Spell out the expected positions independently of the shared scanner.
 machine check_position(
-    cursor: @mutable |st|::LineCursor,
+    cursor: @mutable |source_text|::LineCursor,
     source: @[u8],
     offset: u64,
     line: u64,
@@ -387,9 +387,9 @@ machine check_position(
 )
     crashes? Trap
 {
-    let incremental: |st|::SourcePosition = |st|::line_cursor_advance_to(cursor, source, offset);
-    let lookup: |st|::SourcePosition = |st|::source_position_of(source, offset);
-    let parser_position: |st|::SourcePosition = |st|::line_column_at_offset(source, offset);
+    let incremental: |source_text|::SourcePosition = |source_text|::line_cursor_advance_to(cursor, source, offset);
+    let lookup: |source_text|::SourcePosition = |source_text|::source_position_of(source, offset);
+    let parser_position: |source_text|::SourcePosition = |source_text|::line_column_at_offset(source, offset);
     require_true(incremental.line == line && incremental.column == column);
     require_true(lookup.line == line && lookup.column == column);
     require_true(parser_position.line == line && parser_position.column == column);
@@ -405,7 +405,7 @@ public machine test_cursor_counts_scalar_starts_on_rewinds_and_repeated_offsets(
     let sample: [u8; 10] = [
         240u8, 159u8, 152u8, 128u8, 13u8, 10u8, 101u8, 204u8, 129u8, 10u8
     ];
-    mutable cursor: |st|::LineCursor;
+    mutable cursor: |source_text|::LineCursor;
     check_position(@mutable cursor, @sample[..], 0u64, 1u64, 1u64);
     check_position(@mutable cursor, @sample[..], 2u64, 1u64, 2u64);
     check_position(@mutable cursor, @sample[..], 2u64, 1u64, 2u64);
@@ -417,7 +417,7 @@ public machine test_cursor_counts_scalar_starts_on_rewinds_and_repeated_offsets(
     check_position(@mutable cursor, @sample[..], 1u64, 1u64, 2u64);
     check_position(@mutable cursor, @sample[..], 0u64, 1u64, 1u64);
     check_position(@mutable cursor, @sample[..], 10u64, 3u64, 1u64);
-    |st|::line_cursor_reset(@mutable cursor);
+    |source_text|::line_cursor_reset(@mutable cursor);
     require_true(cursor.offset == 0u64 && cursor.position.line == 1u64 && cursor.position.column == 1u64);
     verify_cursor_matches_every_offset(@sample[..]);
     bufs.out[0u64] = 0u8;
@@ -462,13 +462,13 @@ public machine test_float_literal_normalization_across_words(
     crashes? Trap
 {
     // Positive and negative scaling move bits between the two significand words.
-    let large: |flt|::ParsedFloat = |flt|::parse_float_span("1e27", 0, 4, true);
-    let small: |flt|::ParsedFloat = |flt|::parse_float_span("1e-10", 0, 5, true);
+    let large: |float_literal|::ParsedFloat = |float_literal|::parse_float_span("1e27", 0, 4, true);
+    let small: |float_literal|::ParsedFloat = |float_literal|::parse_float_span("1e-10", 0, 5, true);
     require_true(large.ok && large.is_f64 == 1 && large.bits == 0x4589d971e4fe8402u64);
     require_true(small.ok && small.is_f64 == 1 && small.bits == 0x3ddb7cdfd9d7bdbbu64);
     // Halfway values round to the even mantissa on opposite sides.
-    let lower: |flt|::ParsedFloat = |flt|::parse_float_span("16777217.0f32", 0, 13, true);
-    let upper: |flt|::ParsedFloat = |flt|::parse_float_span("16777219.0f32", 0, 13, true);
+    let lower: |float_literal|::ParsedFloat = |float_literal|::parse_float_span("16777217.0f32", 0, 13, true);
+    let upper: |float_literal|::ParsedFloat = |float_literal|::parse_float_span("16777219.0f32", 0, 13, true);
     require_true(lower.ok && lower.is_f64 == 0 && lower.bits == 0x4b800000u64);
     require_true(upper.ok && upper.is_f64 == 0 && upper.bits == 0x4b800002u64);
     bufs.out[0u64] = 0u8;
@@ -482,35 +482,35 @@ public machine test_float_literal_extreme_exponents_preserve_sign(
 {
     // Regression: 6-digit negative exponents (100001..=999999) previously exceeded
     // `apply_exp`'s 100000 clamp threshold and flipped to +100000 (+Infinity).
-    let neg_100001: |flt|::ParsedFloat = |flt|::parse_float_span("1.0e-100001", 0, 11, true);
-    let neg_500000: |flt|::ParsedFloat = |flt|::parse_float_span("1.0e-500000", 0, 11, true);
-    let neg_999999: |flt|::ParsedFloat = |flt|::parse_float_span("1.0e-999999", 0, 11, true);
-    let neg_huge: |flt|::ParsedFloat = |flt|::parse_float_span("1.0e-10000000", 0, 13, true);
-    let neg_f32: |flt|::ParsedFloat = |flt|::parse_float_span("1.0e-100001f32", 0, 14, true);
-    let neg_f64: |flt|::ParsedFloat = |flt|::parse_float_span("1.0e-999999f64", 0, 14, false);
-    require_true(neg_100001.ok && neg_100001.is_f64 == 1 && neg_100001.bits == 0u64);
-    require_true(neg_500000.ok && neg_500000.is_f64 == 1 && neg_500000.bits == 0u64);
-    require_true(neg_999999.ok && neg_999999.is_f64 == 1 && neg_999999.bits == 0u64);
-    require_true(neg_huge.ok && neg_huge.is_f64 == 1 && neg_huge.bits == 0u64);
-    require_true(neg_f32.ok && neg_f32.is_f64 == 0 && neg_f32.bits == 0u64);
-    require_true(neg_f64.ok && neg_f64.is_f64 == 1 && neg_f64.bits == 0u64);
+    let negative_exponent_100001: |float_literal|::ParsedFloat = |float_literal|::parse_float_span("1.0e-100001", 0, 11, true);
+    let negative_exponent_500000: |float_literal|::ParsedFloat = |float_literal|::parse_float_span("1.0e-500000", 0, 11, true);
+    let negative_exponent_999999: |float_literal|::ParsedFloat = |float_literal|::parse_float_span("1.0e-999999", 0, 11, true);
+    let negative_exponent_ten_million: |float_literal|::ParsedFloat = |float_literal|::parse_float_span("1.0e-10000000", 0, 13, true);
+    let negative_exponent_f32: |float_literal|::ParsedFloat = |float_literal|::parse_float_span("1.0e-100001f32", 0, 14, true);
+    let negative_exponent_f64: |float_literal|::ParsedFloat = |float_literal|::parse_float_span("1.0e-999999f64", 0, 14, false);
+    require_true(negative_exponent_100001.ok && negative_exponent_100001.is_f64 == 1 && negative_exponent_100001.bits == 0u64);
+    require_true(negative_exponent_500000.ok && negative_exponent_500000.is_f64 == 1 && negative_exponent_500000.bits == 0u64);
+    require_true(negative_exponent_999999.ok && negative_exponent_999999.is_f64 == 1 && negative_exponent_999999.bits == 0u64);
+    require_true(negative_exponent_ten_million.ok && negative_exponent_ten_million.is_f64 == 1 && negative_exponent_ten_million.bits == 0u64);
+    require_true(negative_exponent_f32.ok && negative_exponent_f32.is_f64 == 0 && negative_exponent_f32.bits == 0u64);
+    require_true(negative_exponent_f64.ok && negative_exponent_f64.is_f64 == 1 && negative_exponent_f64.bits == 0u64);
 
     // Positive extreme exponents overflow cleanly to +Infinity.
-    let pos_100001: |flt|::ParsedFloat = |flt|::parse_float_span("1.0e+100001", 0, 11, true);
-    let pos_999999: |flt|::ParsedFloat = |flt|::parse_float_span("1.0e999999", 0, 10, true);
-    let pos_f32: |flt|::ParsedFloat = |flt|::parse_float_span("1.0e+100001f32", 0, 14, true);
-    let zero_pos: |flt|::ParsedFloat = |flt|::parse_float_span("0.0e+999999", 0, 11, true);
-    require_true(pos_100001.ok && pos_100001.is_f64 == 1 && pos_100001.bits == 9218868437227405312u64);
-    require_true(pos_999999.ok && pos_999999.is_f64 == 1 && pos_999999.bits == 9218868437227405312u64);
-    require_true(pos_f32.ok && pos_f32.is_f64 == 0 && pos_f32.bits == 2139095040u64);
-    require_true(zero_pos.ok && zero_pos.bits == 0u64);
+    let positive_exponent_100001: |float_literal|::ParsedFloat = |float_literal|::parse_float_span("1.0e+100001", 0, 11, true);
+    let positive_exponent_999999: |float_literal|::ParsedFloat = |float_literal|::parse_float_span("1.0e999999", 0, 10, true);
+    let positive_exponent_f32: |float_literal|::ParsedFloat = |float_literal|::parse_float_span("1.0e+100001f32", 0, 14, true);
+    let zero_with_positive_exponent: |float_literal|::ParsedFloat = |float_literal|::parse_float_span("0.0e+999999", 0, 11, true);
+    require_true(positive_exponent_100001.ok && positive_exponent_100001.is_f64 == 1 && positive_exponent_100001.bits == 9218868437227405312u64);
+    require_true(positive_exponent_999999.ok && positive_exponent_999999.is_f64 == 1 && positive_exponent_999999.bits == 9218868437227405312u64);
+    require_true(positive_exponent_f32.ok && positive_exponent_f32.is_f64 == 0 && positive_exponent_f32.bits == 2139095040u64);
+    require_true(zero_with_positive_exponent.ok && zero_with_positive_exponent.bits == 0u64);
 
     // Subnormal boundaries and invalid exponent rejection controls.
-    let min_sub_f64: |flt|::ParsedFloat = |flt|::parse_float_span("5e-324", 0, 6, true);
-    let min_sub_f32: |flt|::ParsedFloat = |flt|::parse_float_span("1.4e-45f32", 0, 10, true);
-    let bad_exp: |flt|::ParsedFloat = |flt|::parse_float_span("1.0e-", 0, 5, true);
-    require_true(min_sub_f64.ok && min_sub_f64.bits == 1u64);
-    require_true(min_sub_f32.ok && min_sub_f32.is_f64 == 0 && min_sub_f32.bits == 1u64);
-    require_true(!bad_exp.ok);
+    let minimum_subnormal_f64: |float_literal|::ParsedFloat = |float_literal|::parse_float_span("5e-324", 0, 6, true);
+    let minimum_subnormal_f32: |float_literal|::ParsedFloat = |float_literal|::parse_float_span("1.4e-45f32", 0, 10, true);
+    let invalid_exponent: |float_literal|::ParsedFloat = |float_literal|::parse_float_span("1.0e-", 0, 5, true);
+    require_true(minimum_subnormal_f64.ok && minimum_subnormal_f64.bits == 1u64);
+    require_true(minimum_subnormal_f32.ok && minimum_subnormal_f32.is_f64 == 0 && minimum_subnormal_f32.bits == 1u64);
+    require_true(!invalid_exponent.ok);
     bufs.out[0u64] = 0u8;
 }

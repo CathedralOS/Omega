@@ -8,67 +8,68 @@
 // - `typing_queries.omg`: domain typing query helpers.
 // - `domain_casts_and_queries_test.omg`: Psi + native verification suite.
 
-use cast_operand_and_view_accounting.omg as cov;
-use domain_cast_accounting.omg as dca;
-use owner_and_step_accounting.omg as osa;
-use typing_queries.omg as tq;
+use cast_operand_and_view_accounting.omg;
+use domain_cast_accounting.omg;
+use owner_and_step_accounting.omg;
+use typing_queries.omg;
 
 // 1. cast_operand_and_view_accounting.omg
 public machine dcq_walk_domain_cast_operand(
-    nodes: @[|cov|::CastChainNode],
+    nodes: @[|cast_operand_and_view_accounting|::CastChainNode],
     outermost: u32
-) -> |cov|::CastOperandResult {
-    |cov|::walk_domain_cast_operand(nodes, outermost)
+) -> |cast_operand_and_view_accounting|::CastOperandResult {
+    |cast_operand_and_view_accounting|::walk_domain_cast_operand(nodes, outermost)
 }
 
 // 2. domain_cast_accounting.omg
 public machine dcq_mark_inner_cast_entries(
-    sites: @[|dca|::CastSite],
+    sites: @[|domain_cast_accounting|::CastSite],
     is_inner: @mutable [bool8]
 ) -> u64 {
-    |dca|::mark_inner_cast_entries(sites, is_inner)
+    |domain_cast_accounting|::mark_inner_cast_entries(sites, is_inner)
 }
 
 // 3. owner_and_step_accounting.omg
 public machine dcq_resolve_unique_cast_owner(
     raw_owners: @[u32],
-    init_map: @[|osa|::InitializerOwnerMap]
-) -> |osa|::CastOwnerResolution {
-    |osa|::resolve_unique_cast_owner(raw_owners, init_map)
+    init_map: @[|owner_and_step_accounting|::InitializerOwnerMap]
+) -> |owner_and_step_accounting|::CastOwnerResolution {
+    |owner_and_step_accounting|::resolve_unique_cast_owner(raw_owners, init_map)
 }
 
 public machine dcq_has_non_exact_carried_domain(
     constraint_kinds: @[u8]
 ) -> bool8 {
-    |osa|::has_non_exact_carried_domain(constraint_kinds)
+    |owner_and_step_accounting|::has_non_exact_carried_domain(constraint_kinds)
 }
 
 public machine dcq_plan_domain_cast_step_types(
     entry_kinds: @[u8],
-    steps_out: @mutable [|osa|::CastStepTypePlan]
-) -> |osa|::CastStepSummary
-    requires entry_kinds.length <= |osa|::MAX_CAST_STEP_ENTRIES
-    requires entry_kinds.length <= steps_out.length {
-    |osa|::plan_domain_cast_step_types(entry_kinds, steps_out)
+    steps_out: @mutable [|owner_and_step_accounting|::CastStepTypePlan]
+) -> |owner_and_step_accounting|::CastStepSummary
+    requires entry_kinds.length <= |owner_and_step_accounting|::MAX_CAST_STEP_ENTRIES
+    requires entry_kinds.length <= steps_out.length
+{
+    |owner_and_step_accounting|::plan_domain_cast_step_types(entry_kinds, steps_out)
 }
 
 public machine dcq_plan_cast_run_fast_paths(
     entry_kinds: @[u8]
-) -> |osa|::CastRunFastPaths {
-    |osa|::plan_cast_run_fast_paths(entry_kinds)
+) -> |owner_and_step_accounting|::CastRunFastPaths {
+    |owner_and_step_accounting|::plan_cast_run_fast_paths(entry_kinds)
 }
 
 public machine dcq_step_needs_before_view_wrap(
     position: u64,
     entry_kind: u8
 ) -> bool8 {
-    |osa|::step_needs_before_view_wrap(position, entry_kind)
+    |owner_and_step_accounting|::step_needs_before_view_wrap(position, entry_kind)
 }
 
 public machine dcq_domain_label_may_strip_carrier_prefix(
     has_double_colon: bool8
 ) -> bool8 {
-    |osa|::domain_label_may_strip_carrier_prefix(has_double_colon)
+    |owner_and_step_accounting|::domain_label_may_strip_carrier_prefix(has_double_colon)
 }
 
 public machine dcq_domain_target_matches_scalar(
@@ -76,16 +77,18 @@ public machine dcq_domain_target_matches_scalar(
     target_scalar_type_id: u64,
     value_scalar_type_id: u64
 ) -> bool8
-    reaches none {
-    |osa|::domain_target_matches_scalar(target_is_generic_carrier, target_scalar_type_id, value_scalar_type_id)
+    reaches none
+{
+    |owner_and_step_accounting|::domain_target_matches_scalar(target_is_generic_carrier, target_scalar_type_id, value_scalar_type_id)
 }
 
 public machine dcq_should_forward_plain_scalar_expected_type(
     is_entry_cast: bool8,
     expected_is_plain_scalar: bool8
 ) -> bool8
-    reaches none {
-    |osa|::should_forward_plain_scalar_expected_type(is_entry_cast, expected_is_plain_scalar)
+    reaches none
+{
+    |owner_and_step_accounting|::should_forward_plain_scalar_expected_type(is_entry_cast, expected_is_plain_scalar)
 }
 
 public machine dcq_validate_slice_element_domain_cast(
@@ -93,29 +96,32 @@ public machine dcq_validate_slice_element_domain_cast(
     removes_cleanup_domain: bool8,
     element_geometry_unchanged: bool8
 ) -> u8
-    reaches none {
-    |osa|::validate_slice_element_domain_cast(is_slice_element_cast, removes_cleanup_domain, element_geometry_unchanged)
+    reaches none
+{
+    |owner_and_step_accounting|::validate_slice_element_domain_cast(is_slice_element_cast, removes_cleanup_domain, element_geometry_unchanged)
 }
 
 public machine dcq_should_preserve_reference_descriptor_in_coercion(
     expr_is_cast_or_borrow: bool8,
     result_is_reference_descriptor: bool8
 ) -> bool8
-    reaches none {
-    |osa|::should_preserve_reference_descriptor_in_coercion(expr_is_cast_or_borrow, result_is_reference_descriptor)
+    reaches none
+{
+    |owner_and_step_accounting|::should_preserve_reference_descriptor_in_coercion(expr_is_cast_or_borrow, result_is_reference_descriptor)
 }
 
 public machine dcq_split_and_merge_scalar_element_qualification(
     has_arithmetic_policy: bool8,
     has_nominal_or_predicated_domains: bool8
-) -> |osa|::SplitElementQualification
-    reaches none {
-    |osa|::split_and_merge_scalar_element_qualification(has_arithmetic_policy, has_nominal_or_predicated_domains)
+) -> |owner_and_step_accounting|::SplitElementQualification
+    reaches none
+{
+    |owner_and_step_accounting|::split_and_merge_scalar_element_qualification(has_arithmetic_policy, has_nominal_or_predicated_domains)
 }
 
 // 4. typing_queries.omg
 public machine dcq_join_match_arm_types(
-    arms: @[|tq|::MatchArmType]
-) -> |tq|::TypeJoinResult {
-    |tq|::join_match_arm_types(arms)
+    arms: @[|typing_queries|::MatchArmType]
+) -> |typing_queries|::TypeJoinResult {
+    |typing_queries|::join_match_arm_types(arms)
 }

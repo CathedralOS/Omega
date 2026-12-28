@@ -477,8 +477,8 @@ fn deterministic_random_syntax_mutations_never_panic_or_ice() {
             match op {
                 0 => {
                     // Insert random token
-                    let tok = splice_tokens[rng.next_usize(splice_tokens.len())];
-                    mutated.insert_str(pos, tok);
+                    let token = splice_tokens[rng.next_usize(splice_tokens.len())];
+                    mutated.insert_str(pos, token);
                 }
                 1 => {
                     // Delete a slice
@@ -497,8 +497,8 @@ fn deterministic_random_syntax_mutations_never_panic_or_ice() {
                         while end < len && !mutated.is_char_boundary(end) {
                             end += 1;
                         }
-                        let tok = splice_tokens[rng.next_usize(splice_tokens.len())];
-                        mutated.replace_range(pos..end, tok);
+                        let token = splice_tokens[rng.next_usize(splice_tokens.len())];
+                        mutated.replace_range(pos..end, token);
                     }
                 }
                 _ => {

@@ -634,16 +634,16 @@ mod tests {
         // 3. LastRootWrites lookup (24 keys): flat sorted Vec vs BTreeMap.
         let mut btree: BTreeMap<(u64, u64), usize> = BTreeMap::new();
         let mut flat: Vec<((u64, u64), usize)> = Vec::new();
-        for k in 1..=24u64 {
-            btree.insert((k / 4 + 1, k), k as usize * 3);
-            flat.push(((k / 4 + 1, k), k as usize * 3));
+        for root_index in 1..=24u64 {
+            btree.insert((root_index / 4 + 1, root_index), root_index as usize * 3);
+            flat.push(((root_index / 4 + 1, root_index), root_index as usize * 3));
         }
         flat.sort_by_key(|&(key, _)| key);
         let start_btree = Instant::now();
         let mut btree_sum = 0usize;
         for iter in 0..ITERATIONS {
-            let k = (iter as u64 % 24) + 1;
-            if let Some(&pos) = btree.get(&(k / 4 + 1, k)) {
+            let root_index = (iter as u64 % 24) + 1;
+            if let Some(&pos) = btree.get(&(root_index / 4 + 1, root_index)) {
                 btree_sum = btree_sum.wrapping_add(pos);
             }
         }
@@ -652,8 +652,8 @@ mod tests {
         let start_flat = Instant::now();
         let mut flat_sum = 0usize;
         for iter in 0..ITERATIONS {
-            let k = (iter as u64 % 24) + 1;
-            let key = (k / 4 + 1, k);
+            let root_index = (iter as u64 % 24) + 1;
+            let key = (root_index / 4 + 1, root_index);
             if let Ok(idx) = flat.binary_search_by_key(&key, |&(entry_key, _)| entry_key) {
                 flat_sum = flat_sum.wrapping_add(flat[idx].1);
             }
@@ -722,22 +722,26 @@ mod tests {
         let start_vec = Instant::now();
         let mut vec_hits = 0usize;
         for _ in 0..ITERATIONS {
-            let mut m = vec![true; VARIANTS];
-            for (variant, alive) in m.iter_mut().enumerate() {
+            let mut variant_flags = vec![true; VARIANTS];
+            for (variant, alive) in variant_flags.iter_mut().enumerate() {
                 if variant != 11 {
                     *alive = false;
                 }
             }
             let mut single = None;
-            for (v, &alive) in m.iter().enumerate() {
+            for (variant_index, &alive) in variant_flags.iter().enumerate() {
                 if alive {
-                    single = if single.is_none() { Some(v) } else { None };
+                    single = if single.is_none() {
+                        Some(variant_index)
+                    } else {
+                        None
+                    };
                 }
             }
             if single == Some(11) {
                 vec_hits += 1;
             }
-            black_box(&m);
+            black_box(&variant_flags);
         }
         let vec_ns = start_vec.elapsed().as_nanos() as f64 / ITERATIONS as f64;
 
@@ -745,16 +749,16 @@ mod tests {
         let start_mask = Instant::now();
         let mut mask_hits = 0usize;
         for _ in 0..ITERATIONS {
-            let mut m = SumTagMask::all_variants(VARIANTS);
-            for v in 0..VARIANTS {
-                if v != 11 {
-                    m.exclude_variant(v);
+            let mut variant_mask = SumTagMask::all_variants(VARIANTS);
+            for variant_index in 0..VARIANTS {
+                if variant_index != 11 {
+                    variant_mask.exclude_variant(variant_index);
                 }
             }
-            if m.exact_variant() == Some(11) {
+            if variant_mask.exact_variant() == Some(11) {
                 mask_hits += 1;
             }
-            black_box(&m);
+            black_box(&variant_mask);
         }
         let mask_ns = start_mask.elapsed().as_nanos() as f64 / ITERATIONS as f64;
 

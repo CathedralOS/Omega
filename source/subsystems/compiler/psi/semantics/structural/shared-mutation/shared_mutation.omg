@@ -108,17 +108,17 @@ machine cached_mutation_from_mark(
 machine clear_mutation_marks(
     state_marks: @mutable [u8],
     mark_cursor: u64,
-    types_len: u64
+    types_length: u64
 )
-    requires mark_cursor <= types_len
-    requires types_len <= state_marks.length
-    terminates by types_len - mark_cursor
+    requires mark_cursor <= types_length
+    requires types_length <= state_marks.length
+    terminates by types_length - mark_cursor
 {
-    match mark_cursor == types_len {
+    match mark_cursor == types_length {
         true -> {},
         false -> {
             state_marks[mark_cursor] = MUT_MARK_UNVISITED;
-            clear_mutation_marks(state_marks, mark_cursor + 1u64, types_len)
+            clear_mutation_marks(state_marks, mark_cursor + 1u64, types_length)
         }
     };
 }
@@ -126,19 +126,19 @@ machine clear_mutation_marks(
 machine find_first_type_step(
     types: @[SharedMutTypeRow],
     type_cursor: u64,
-    types_len: u64,
+    types_length: u64,
     target_type_id: u32
 ) -> u64
-    requires type_cursor <= types_len
-    requires types_len <= types.length
-    terminates by types_len - type_cursor
+    requires type_cursor <= types_length
+    requires types_length <= types.length
+    terminates by types_length - type_cursor
 {
-    let outcome: u64 = match type_cursor == types_len {
-        true -> types_len,
+    let outcome: u64 = match type_cursor == types_length {
+        true -> types_length,
         false -> {
             match types[type_cursor].type_id == target_type_id {
                 true -> type_cursor,
-                false -> find_first_type_step(types, type_cursor + 1u64, types_len, target_type_id)
+                false -> find_first_type_step(types, type_cursor + 1u64, types_length, target_type_id)
             }
         }
     };
@@ -175,7 +175,7 @@ machine leaf_type_mutation(
 machine push_composite_frame(
     type_row: SharedMutTypeRow,
     type_position: u64,
-    fields_len_cap: u64,
+    fields_length_capacity: u64,
     frames: @mutable [MutFrame],
     stack_depth: u64
 ) -> PushFrameOutcome
@@ -213,10 +213,10 @@ machine push_composite_frame(
                     PushFrameOutcome { ok: true, edges: 1u64 }
                 },
                 false -> {
-                    match type_row.shape == SM_SHAPE_COMPOSITE && type_row.fields_start <= fields_len_cap {
+                    match type_row.shape == SM_SHAPE_COMPOSITE && type_row.fields_start <= fields_length_capacity {
                         false -> PushFrameOutcome { ok: false, edges: 0u64 },
                         true -> {
-                            match type_row.fields_len <= fields_len_cap - type_row.fields_start {
+                            match type_row.fields_len <= fields_length_capacity - type_row.fields_start {
                                 false -> PushFrameOutcome { ok: false, edges: 0u64 },
                                 true -> {
                                     frames[stack_depth] = MutFrame {
@@ -284,8 +284,8 @@ machine mut_step_done(
 
 machine visit_mut_child(
     types: @[SharedMutTypeRow],
-    types_len: u64,
-    fields_len: u64,
+    types_length: u64,
+    fields_length: u64,
     frames: @mutable [MutFrame],
     stack_depth: u64,
     state_marks: @mutable [u8],
@@ -293,8 +293,8 @@ machine visit_mut_child(
     next_edges: u64,
     remaining_pushes: u64
 ) -> MutChildStep
-    requires types_len <= types.length
-    requires types_len <= state_marks.length
+    requires types_length <= types.length
+    requires types_length <= state_marks.length
     requires stack_depth <= frames.length && stack_depth <= MAX_UNBOUNDED_MUT_FRAMES
     requires next_edges <= MAX_UNBOUNDED_MUT_EDGES
     requires remaining_pushes <= MAX_UNBOUNDED_MUT_PUSHES
@@ -303,8 +303,8 @@ machine visit_mut_child(
     ensures result.next_edges <= MAX_UNBOUNDED_MUT_EDGES
     ensures result.next_pushes <= MAX_UNBOUNDED_MUT_PUSHES
 {
-    let child_position: u64 = find_first_type_step(types, 0u64, types_len, child_type_id);
-    let outcome: MutChildStep = match child_position < types_len {
+    let child_position: u64 = find_first_type_step(types, 0u64, types_length, child_type_id);
+    let outcome: MutChildStep = match child_position < types_length {
         false -> mut_step_done(MUT_UNBOUNDED),
         true -> {
             let child_mark: u8 = state_marks[child_position];
@@ -350,7 +350,7 @@ machine visit_mut_child(
                         },
                         stack_depth >= frames.length || stack_depth >= MAX_UNBOUNDED_MUT_FRAMES || remaining_pushes == 0u64 -> mut_step_done(MUT_UNBOUNDED),
                         _ -> {
-                            let push_outcome: PushFrameOutcome = push_composite_frame(child_row, child_position, fields_len, frames, stack_depth);
+                            let push_outcome: PushFrameOutcome = push_composite_frame(child_row, child_position, fields_length, frames, stack_depth);
                             let pushed_edge_count: u64 = push_outcome.edges;
                             match push_outcome.ok && pushed_edge_count <= MAX_UNBOUNDED_MUT_EDGES - next_edges {
                                 false -> mut_step_done(MUT_UNBOUNDED),
@@ -379,7 +379,7 @@ machine visit_mut_child(
 
 machine mut_dfs_step(
     types: @[SharedMutTypeRow],
-    types_len: u64,
+    types_length: u64,
     fields: @[SharedMutFieldRow],
     frames: @mutable [MutFrame],
     stack_depth: u64,
@@ -390,8 +390,8 @@ machine mut_dfs_step(
     remaining_edges: u64,
     remaining_pushes: u64
 ) -> u8
-    requires types_len <= types.length
-    requires types_len <= state_marks.length
+    requires types_length <= types.length
+    requires types_length <= state_marks.length
     requires stack_depth <= frames.length && stack_depth <= MAX_UNBOUNDED_MUT_FRAMES
     requires return_phase <= 1u64
     requires remaining_edges <= MAX_UNBOUNDED_MUT_EDGES
@@ -401,7 +401,7 @@ machine mut_dfs_step(
     let outcome: u8 = match stack_depth == 0u64 {
         true -> child_result,
         false -> {
-            let cur_measure: u64 = 4294967296u64 * remaining_pushes + 4u64 * remaining_edges + 2u64 * stack_depth + return_phase;
+            let current_measure: u64 = 4294967296u64 * remaining_pushes + 4u64 * remaining_edges + 2u64 * stack_depth + return_phase;
             let top_index: u64 = stack_depth - 1u64;
             let top: MutFrame = frames[top_index];
             match {
@@ -419,7 +419,7 @@ machine mut_dfs_step(
                             };
                             mut_dfs_step(
                                 types,
-                                types_len,
+                                types_length,
                                 fields,
                                 frames,
                                 top_index,
@@ -443,7 +443,19 @@ machine mut_dfs_step(
                                 best: merged,
                                 cycle_hit: merged_cycle
                             };
-                            mut_dfs_step(types, types_len, fields, frames, stack_depth, state_marks, 0u64, MUT_NONE, false, remaining_edges, remaining_pushes)
+                            mut_dfs_step(
+                                types,
+                                types_length,
+                                fields,
+                                frames,
+                                stack_depth,
+                                state_marks,
+                                0u64,
+                                MUT_NONE,
+                                false,
+                                remaining_edges,
+                                remaining_pushes
+                            )
                         }
                     }
                 },
@@ -463,7 +475,7 @@ machine mut_dfs_step(
                     };
                     let step: MutChildStep = visit_mut_child(
                         types,
-                        types_len,
+                        types_length,
                         fields.length,
                         frames,
                         stack_depth,
@@ -473,12 +485,12 @@ machine mut_dfs_step(
                         remaining_pushes
                     );
                     let next_measure: u64 = 4294967296u64 * step.next_pushes + 4u64 * step.next_edges + 2u64 * step.next_depth + step.next_phase;
-                    match step.done || next_measure >= cur_measure {
+                    match step.done || next_measure >= current_measure {
                         true -> step.result,
                         false ->
                             mut_dfs_step(
                                 types,
-                                types_len,
+                                types_length,
                                 fields,
                                 frames,
                                 step.next_depth,
@@ -506,7 +518,7 @@ machine mut_dfs_step(
                     };
                     mut_dfs_step(
                         types,
-                        types_len,
+                        types_length,
                         fields,
                         frames,
                         top_index,
@@ -535,14 +547,14 @@ machine mut_dfs_step(
                     };
                     match {
                         field_row.is_erased || field_row.kind == SM_FIELD_SCALAR || field_row.kind == SM_FIELD_BYTE_SHARED ->
-                            mut_dfs_step(types, types_len, fields, frames, stack_depth, state_marks, 0u64, MUT_NONE, false, next_edges, remaining_pushes),
+                            mut_dfs_step(types, types_length, fields, frames, stack_depth, state_marks, 0u64, MUT_NONE, false, next_edges, remaining_pushes),
                         field_row.kind == SM_FIELD_ATOMIC || field_row.kind == SM_FIELD_ATOMIC_BOUNDED_INTEGER ->
-                            mut_dfs_step(types, types_len, fields, frames, stack_depth, state_marks, 1u64, MUT_INLINE, false, next_edges, remaining_pushes),
+                            mut_dfs_step(types, types_length, fields, frames, stack_depth, state_marks, 1u64, MUT_INLINE, false, next_edges, remaining_pushes),
                         field_row.kind == SM_FIELD_BYTE_MUT_VIEW || field_row.kind != SM_FIELD_STRUCTURAL -> MUT_UNBOUNDED,
                         _ -> {
                             let step: MutChildStep = visit_mut_child(
                                 types,
-                                types_len,
+                                types_length,
                                 fields.length,
                                 frames,
                                 stack_depth,
@@ -552,12 +564,12 @@ machine mut_dfs_step(
                                 remaining_pushes
                             );
                             let next_measure: u64 = 4294967296u64 * step.next_pushes + 4u64 * step.next_edges + 2u64 * step.next_depth + step.next_phase;
-                            match step.done || next_measure >= cur_measure {
+                            match step.done || next_measure >= current_measure {
                                 true -> step.result,
                                 false ->
                                     mut_dfs_step(
                                         types,
-                                        types_len,
+                                        types_length,
                                         fields,
                                         frames,
                                         step.next_depth,
@@ -582,16 +594,16 @@ machine mut_dfs_step(
 // slices for the DFS frame stack and per-type state marks (clears `state_marks[0..types_len]`).
 public machine shared_mutation_for_type_with_scratch(
     types: @[SharedMutTypeRow],
-    types_len: u64,
+    types_length: u64,
     fields: @[SharedMutFieldRow],
     root_type_id: u32,
     frames: @mutable [MutFrame],
     state_marks: @mutable [u8]
 ) -> u8
-    requires types_len <= types.length
+    requires types_length <= types.length
 {
-    let root_position: u64 = find_first_type_step(types, 0u64, types_len, root_type_id);
-    let outcome: u8 = match root_position < types_len {
+    let root_position: u64 = find_first_type_step(types, 0u64, types_length, root_type_id);
+    let outcome: u8 = match root_position < types_length {
         false -> MUT_UNBOUNDED,
         true -> {
             let root_row: SharedMutTypeRow = types[root_position];
@@ -599,21 +611,21 @@ public machine shared_mutation_for_type_with_scratch(
             match leaf < 3u8 {
                 true -> leaf,
                 false -> {
-                    match frames.length > 0u64 && state_marks.length >= types_len {
+                    match frames.length > 0u64 && state_marks.length >= types_length {
                         false -> MUT_UNBOUNDED,
                         true -> {
-                            clear_mutation_marks(state_marks, 0u64, types_len);
+                            clear_mutation_marks(state_marks, 0u64, types_length);
                             let push_outcome: PushFrameOutcome = push_composite_frame(root_row, root_position, fields.length, frames, 0u64);
                             let pushed_edge_count: u64 = push_outcome.edges;
                             match push_outcome.ok && pushed_edge_count <= MAX_UNBOUNDED_MUT_EDGES {
                                 false -> MUT_UNBOUNDED,
                                 true -> {
                                     state_marks[root_position] = MUT_MARK_ACTIVE;
-                                    let push_budget: u64 = match types_len <= MAX_UNBOUNDED_MUT_PUSHES / 4u64 {
-                                        true -> types_len * 4u64,
+                                    let push_budget: u64 = match types_length <= MAX_UNBOUNDED_MUT_PUSHES / 4u64 {
+                                        true -> types_length * 4u64,
                                         false -> MAX_UNBOUNDED_MUT_PUSHES
                                     };
-                                    mut_dfs_step(types, types_len, fields, frames, 1u64, state_marks, 0u64, MUT_NONE, false, pushed_edge_count, push_budget)
+                                    mut_dfs_step(types, types_length, fields, frames, 1u64, state_marks, 0u64, MUT_NONE, false, pushed_edge_count, push_budget)
                                 }
                             }
                         }
@@ -628,13 +640,13 @@ public machine shared_mutation_for_type_with_scratch(
 // Mirrors `field_mutation` for a direct field row using caller-owned scratch slices.
 public machine shared_mutation_for_field_with_scratch(
     types: @[SharedMutTypeRow],
-    types_len: u64,
+    types_length: u64,
     fields: @[SharedMutFieldRow],
     field: SharedMutFieldRow,
     frames: @mutable [MutFrame],
     state_marks: @mutable [u8]
 ) -> u8
-    requires types_len <= types.length
+    requires types_length <= types.length
 {
     let outcome: u8 = match field.is_erased || field.kind == SM_FIELD_SCALAR || field.kind == SM_FIELD_BYTE_SHARED {
         true -> MUT_NONE,
@@ -643,7 +655,7 @@ public machine shared_mutation_for_field_with_scratch(
                 true -> MUT_INLINE,
                 false -> {
                     match field.kind == SM_FIELD_STRUCTURAL {
-                        true -> shared_mutation_for_type_with_scratch(types, types_len, fields, field.structural_type_id, frames, state_marks),
+                        true -> shared_mutation_for_type_with_scratch(types, types_length, fields, field.structural_type_id, frames, state_marks),
                         false -> MUT_UNBOUNDED
                     }
                 }

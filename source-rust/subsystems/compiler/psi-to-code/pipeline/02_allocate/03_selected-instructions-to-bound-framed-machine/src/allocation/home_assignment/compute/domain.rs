@@ -142,22 +142,22 @@ pub(crate) fn build_domains_reusing<'a>(
     }
 
     validate_and_group_tied_components(function, legality, ranges, scratch)?;
-    let vregs = &legality.virtual_registers;
+    let virtual_registers = &legality.virtual_registers;
     let mut extra_refs: Vec<&VirtualRegisterAllocationLegality> = Vec::new();
     for &first_idx in &scratch.member_head {
         if first_idx == u32::MAX {
             continue;
         }
-        let mut leader = &vregs[first_idx as usize];
-        let mut next_idx = scratch.member_next[first_idx as usize];
+        let mut leader = &virtual_registers[first_idx as usize];
+        let mut next_index = scratch.member_next[first_idx as usize];
         scratch.extra_indices.clear();
-        while next_idx != u32::MAX {
-            scratch.extra_indices.push(next_idx as usize);
-            next_idx = scratch.member_next[next_idx as usize];
+        while next_index != u32::MAX {
+            scratch.extra_indices.push(next_index as usize);
+            next_index = scratch.member_next[next_index as usize];
         }
         extra_refs.clear();
         for &member_idx in &scratch.extra_indices {
-            extra_refs.push(&vregs[member_idx]);
+            extra_refs.push(&virtual_registers[member_idx]);
         }
         if leader.spans.is_empty() && extra_refs.iter().all(|member| member.spans.is_empty()) {
             continue;
@@ -301,11 +301,11 @@ fn validate_and_group_tied_components(
                 && components.leader(edge.lower) == components.leader(edge.higher)
         });
     if !clobbered_leaders.is_empty() || check_interference {
-        let vregs = &legality.virtual_registers;
+        let virtual_registers = &legality.virtual_registers;
         let has_member = |head: u32, reg: VirtualRegisterId| {
             let mut member_index = head;
             while member_index != u32::MAX {
-                if vregs[member_index as usize].virtual_register == reg {
+                if virtual_registers[member_index as usize].virtual_register == reg {
                     return true;
                 }
                 member_index = member_next[member_index as usize];
@@ -316,7 +316,7 @@ fn validate_and_group_tied_components(
             if head == u32::MAX {
                 continue;
             }
-            let leader = &vregs[head as usize];
+            let leader = &virtual_registers[head as usize];
             let has_extra = member_next[head as usize] != u32::MAX;
             if !clobbered_leaders.is_empty() {
                 let member_leader = components.leader(leader.virtual_register);
@@ -368,16 +368,19 @@ fn validate_and_group_tied_components(
                 while left_idx != u32::MAX {
                     reject(
                         leader.virtual_register,
-                        vregs[left_idx as usize].virtual_register,
+                        virtual_registers[left_idx as usize].virtual_register,
                     )?;
                     left_idx = member_next[left_idx as usize];
                 }
                 let mut outer = member_next[head as usize];
                 while outer != u32::MAX {
-                    let left_reg = vregs[outer as usize].virtual_register;
+                    let left_register = virtual_registers[outer as usize].virtual_register;
                     let mut inner = member_next[outer as usize];
                     while inner != u32::MAX {
-                        reject(left_reg, vregs[inner as usize].virtual_register)?;
+                        reject(
+                            left_register,
+                            virtual_registers[inner as usize].virtual_register,
+                        )?;
                         inner = member_next[inner as usize];
                     }
                     outer = member_next[outer as usize];
@@ -401,14 +404,14 @@ fn build_domain<'a>(
             std::mem::swap(leader, &mut extra[0]);
         }
     } else if extra.len() > 1 {
-        let mut min_idx = 0usize;
+        let mut min_index = 0usize;
         for member_index in 1..extra.len() {
-            if extra[member_index].virtual_register < extra[min_idx].virtual_register {
-                min_idx = member_index;
+            if extra[member_index].virtual_register < extra[min_index].virtual_register {
+                min_index = member_index;
             }
         }
-        if extra[min_idx].virtual_register < leader.virtual_register {
-            std::mem::swap(leader, &mut extra[min_idx]);
+        if extra[min_index].virtual_register < leader.virtual_register {
+            std::mem::swap(leader, &mut extra[min_index]);
         }
         if !extra.is_sorted_by_key(|member| member.virtual_register) {
             extra.sort_unstable_by_key(|member| member.virtual_register);

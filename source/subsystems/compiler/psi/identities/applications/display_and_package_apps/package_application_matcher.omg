@@ -62,8 +62,8 @@ public machine check_witness_substitution(
             false -> false,
             true -> {
                 let index: u64 = witnesses.length - remaining;
-                let cur_id: u32 = witnesses[index].formal_atom_id;
-                match contains_formal(witnesses, cur_id, index) {
+                let current_id: u32 = witnesses[index].formal_atom_id;
+                match contains_formal(witnesses, current_id, index) {
                     true -> true,
                     false -> has_duplicate_formal(witnesses, remaining - 1u64)
                 }
@@ -140,10 +140,10 @@ public machine check_witness_substitution(
                         match pn.kind != 1u8 || an.kind != 1u8 || pn.id != an.id || pn.arg_count != an.arg_count {
                             true -> false,
                             false -> {
-                                let push_res: u64 = push_arg_pairs(nodes, arg_indices, witnesses, pn.first_arg, an.first_arg, pn.arg_count, frames, top);
-                                match push_res > frames.length {
+                                let push_result: u64 = push_arg_pairs(nodes, arg_indices, witnesses, pn.first_arg, an.first_arg, pn.arg_count, frames, top);
+                                match push_result > frames.length {
                                     true -> false,
-                                    false -> step(nodes, arg_indices, witnesses, frames, push_res, budget - 1u64)
+                                    false -> step(nodes, arg_indices, witnesses, frames, push_result, budget - 1u64)
                                 }
                             }
                         }
@@ -231,17 +231,17 @@ public machine check_witness_substitution(
 public machine application_uses_witness(
     nodes: @[TypeAppNode],
     arg_indices: @[u64],
-    root_idx: u64,
+    root_index: u64,
     witness_atom_id: u32,
     stack: @mutable [u64]
 ) -> bool8 {
-    let outcome: bool8 = match root_idx >= nodes.length || stack.length == 0u64 {
+    let outcome: bool8 = match root_index >= nodes.length || stack.length == 0u64 {
         true -> false,
         false ->
-            match nodes[root_idx].kind != 1u8 {
+            match nodes[root_index].kind != 1u8 {
                 true -> false,
                 false -> {
-                    stack[0u64] = root_idx;
+                    stack[0u64] = root_index;
                     dfs(nodes, arg_indices, witness_atom_id, stack, 1u64, 512u64)
                 }
             }
@@ -263,19 +263,19 @@ public machine application_uses_witness(
             false -> false,
             true -> {
                 let top: u64 = sp - 1u64;
-                let node_idx: u64 = stack[top];
-                match node_idx >= nodes.length {
+                let node_index: u64 = stack[top];
+                match node_index >= nodes.length {
                     true -> false,
                     false -> {
-                        let node: TypeAppNode = nodes[node_idx];
-                        let scan_res: u64 = scan_args(nodes, arg_indices, witness_atom_id, node.first_arg, node.arg_count, stack, top);
+                        let node: TypeAppNode = nodes[node_index];
+                        let scan_result: u64 = scan_args(nodes, arg_indices, witness_atom_id, node.first_arg, node.arg_count, stack, top);
                         // 18446744073709551615u64 sentinel means found!
-                        match scan_res == 18446744073709551615u64 {
+                        match scan_result == 18446744073709551615u64 {
                             true -> true,
                             false ->
-                                match scan_res > stack.length {
+                                match scan_result > stack.length {
                                     true -> false,
-                                    false -> dfs(nodes, arg_indices, witness_atom_id, stack, scan_res, budget - 1u64)
+                                    false -> dfs(nodes, arg_indices, witness_atom_id, stack, scan_result, budget - 1u64)
                                 }
                         }
                     }
@@ -303,14 +303,14 @@ public machine application_uses_witness(
                 match current >= arg_indices.length {
                     true -> sp,
                     false -> {
-                        let arg_idx: u64 = arg_indices[current];
-                        match arg_idx >= nodes.length {
+                        let argument_index: u64 = arg_indices[current];
+                        match argument_index >= nodes.length {
                             true -> scan_args(nodes, arg_indices, witness_atom_id, current + 1u64, remaining - 1u64, stack, sp),
                             false -> {
-                                let arg_node: TypeAppNode = nodes[arg_idx];
-                                match arg_node.kind == 0u8 {
+                                let argument_node: TypeAppNode = nodes[argument_index];
+                                match argument_node.kind == 0u8 {
                                     true ->
-                                        match arg_node.id == witness_atom_id {
+                                        match argument_node.id == witness_atom_id {
                                             true -> 18446744073709551615u64,
                                             false -> scan_args(nodes, arg_indices, witness_atom_id, current + 1u64, remaining - 1u64, stack, sp)
                                         },
@@ -318,7 +318,7 @@ public machine application_uses_witness(
                                         match sp < stack.length {
                                             false -> scan_args(nodes, arg_indices, witness_atom_id, current + 1u64, remaining - 1u64, stack, sp),
                                             true -> {
-                                                stack[sp] = arg_idx;
+                                                stack[sp] = argument_index;
                                                 scan_args(nodes, arg_indices, witness_atom_id, current + 1u64, remaining - 1u64, stack, sp + 1u64)
                                             }
                                         }

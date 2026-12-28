@@ -3,7 +3,7 @@
 // All spans borrow the original pool, including the directory prefixes.
 use {build_input_trees}/staged_output_tree.omg as tree;
 use {system}/virtual_memory/dynamic_buffer.omg;
-use {system}/virtual_memory/virtual_memory.omg as vm;
+use {system}/virtual_memory/virtual_memory.omg;
 
 public data Selection {
     rows: [|tree|::TreeEntryRef; 4096];
@@ -22,7 +22,7 @@ public data DynamicSelectionOutcome {
 public machine allocate_dynamic(
     initial_rows: u64
 ) -> DynamicSelectionOutcome
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let outcome: DynamicSelectionOutcome = match |dynamic_buffer|::allocate::<|tree|::TreeEntryRef>(initial_rows) {
         |dynamic_buffer|::CreateOutcome::Failed -> DynamicSelectionOutcome::Failed,
@@ -34,7 +34,7 @@ public machine allocate_dynamic(
 public machine release_dynamic(
     selection: DynamicSelection
 )
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let { rows } = move selection;
     |dynamic_buffer|::release::<|tree|::TreeEntryRef>(move rows);
@@ -45,7 +45,7 @@ public machine retain_file_dynamic(
     file: |tree|::TreeEntryRef,
     capture: @mutable DynamicSelection
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let start: u64 = file.path_start;
     let body: u64 = file.payload_start;
@@ -63,7 +63,7 @@ public machine retain_file_dynamic(
         index: u64
     ) -> bool8
         requires index <= name.length
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
         terminates by name.length - index
     {
         let outcome: bool8 = match {
@@ -92,7 +92,7 @@ public machine retain_file_dynamic(
         entry: |tree|::TreeEntryRef,
         capture: @mutable DynamicSelection
     ) -> bool8
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
     {
         let count: u64 = |dynamic_buffer|::len::<|tree|::TreeEntryRef>(@capture.rows);
         let slot: |tree|::LookupResult = |tree|::lookup_entry(|dynamic_buffer|::as_slice::<|tree|::TreeEntryRef>(@capture.rows), pool, path);

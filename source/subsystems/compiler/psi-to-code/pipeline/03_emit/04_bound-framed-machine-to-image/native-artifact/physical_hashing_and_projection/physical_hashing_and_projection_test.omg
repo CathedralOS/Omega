@@ -1,4 +1,4 @@
-use physical_hashing_and_projection.omg as php;
+use physical_hashing_and_projection.omg;
 
 public trait PhysicalHashingAndProjectionTests {
     machine run()
@@ -10,27 +10,31 @@ public data PhysicalHashingAndProjectionTestFn = machine() crashes? Trap reaches
 
 public machine run_physical_hashing_and_projection_test<const Test: PhysicalHashingAndProjectionTestFn>()
     crashes? Trap
-    reaches none {
+    reaches none
+{
     Test();
 }
 
 machine require_true(
-    cond: bool8
+    condition: bool8
 )
     crashes? Trap
-    reaches none {
-    transition cond {
+    reaches none
+{
+    transition condition {
         true -> pass(),
         _ -> fail()
     }
 
     machine pass()
-        reaches none {
+        reaches none
+    {
     }
 
     machine fail()
         crashes? Trap
-        reaches none {
+        reaches none
+    {
         crash Trap;
     }
 }
@@ -38,225 +42,226 @@ machine require_true(
 public machine test_optimized_projection_and_d29_scoping()
     satisfies PhysicalHashingAndProjectionTests::run
     crashes? Trap
-    reaches none {
-    let refs: [|php|::D29RefRow; 2] = [
-        |php|::D29RefRow { terminal: 99u64, operation: 10u64 },
-        |php|::D29RefRow { terminal: 99u64, operation: 20u64 }
+    reaches none
+{
+    let refs: [|physical_hashing_and_projection|::D29RefRow; 2] = [
+        |physical_hashing_and_projection|::D29RefRow { terminal: 99u64, operation: 10u64 },
+        |physical_hashing_and_projection|::D29RefRow { terminal: 99u64, operation: 20u64 }
     ];
 
     // Ordinary op 5 can appear in machine 1 and machine 2; D29 op 10 appears uniquely.
-    let ok_occs: [|php|::SourceOccurrenceRow; 3] = [
-        |php|::SourceOccurrenceRow {
+    let ok_occs: [|physical_hashing_and_projection|::SourceOccurrenceRow; 3] = [
+        |physical_hashing_and_projection|::SourceOccurrenceRow {
             machine: 1u64,
             has_operation: true,
             operation: 5u64,
             has_boundary: false
         },
-        |php|::SourceOccurrenceRow {
+        |physical_hashing_and_projection|::SourceOccurrenceRow {
             machine: 1u64,
             has_operation: true,
             operation: 10u64,
             has_boundary: true
         },
-        |php|::SourceOccurrenceRow {
+        |physical_hashing_and_projection|::SourceOccurrenceRow {
             machine: 2u64,
             has_operation: true,
             operation: 5u64,
             has_boundary: false
         }
     ];
-    mutable small_d29_ops: [u64; 4];
+    mutable small_d29_operations: [u64; 4];
     mutable small_surviving: [bool8; 4];
     mutable small_seen_m: [u64; 4];
     mutable small_seen_o: [u64; 4];
-    let outcome: |php|::ProjectionSummary = |php|::validate_optimized_projection_with_scratch(
+    let outcome: |physical_hashing_and_projection|::ProjectionSummary = |physical_hashing_and_projection|::validate_optimized_projection_with_scratch(
         99u64,
         99u64,
         @refs[..],
         @ok_occs[..],
-        @mutable small_d29_ops[..],
+        @mutable small_d29_operations[..],
         @mutable small_surviving[..],
         @mutable small_seen_m[..],
         @mutable small_seen_o[..]
     );
-    require_true(outcome.status == |php|::ERR_OK && outcome.surviving_operators == 1u64 && outcome.surviving_boundaries == 1u64);
+    require_true(outcome.status == |physical_hashing_and_projection|::ERR_OK && outcome.surviving_operators == 1u64 && outcome.surviving_boundaries == 1u64);
 
     // Detached final plan rejected.
-    require_true(|php|::validate_optimized_projection_with_scratch(
+    require_true(|physical_hashing_and_projection|::validate_optimized_projection_with_scratch(
         99u64,
         100u64,
         @refs[..],
         @ok_occs[..],
-        @mutable small_d29_ops[..],
+        @mutable small_d29_operations[..],
         @mutable small_surviving[..],
         @mutable small_seen_m[..],
         @mutable small_seen_o[..]
-    ).status == |php|::ERR_DETACHED_PLAN);
+    ).status == |physical_hashing_and_projection|::ERR_DETACHED_PLAN);
 
     // Ambiguous surviving D29 op across machines rejected.
-    mutable ambig_d29: [|php|::SourceOccurrenceRow; 3] = ok_occs;
+    mutable ambig_d29: [|physical_hashing_and_projection|::SourceOccurrenceRow; 3] = ok_occs;
     ambig_d29[2u64].operation = 10u64;
-    require_true(|php|::validate_optimized_projection_with_scratch(
+    require_true(|physical_hashing_and_projection|::validate_optimized_projection_with_scratch(
         99u64,
         99u64,
         @refs[..],
         @ambig_d29[..],
-        @mutable small_d29_ops[..],
+        @mutable small_d29_operations[..],
         @mutable small_surviving[..],
         @mutable small_seen_m[..],
         @mutable small_seen_o[..]
-    ).status == |php|::ERR_REPEATED_SURVIVING_D29);
+    ).status == |physical_hashing_and_projection|::ERR_REPEATED_SURVIVING_D29);
 
     // Duplicate (machine, operation) in same machine rejected.
-    mutable dup_local: [|php|::SourceOccurrenceRow; 3] = ok_occs;
+    mutable dup_local: [|physical_hashing_and_projection|::SourceOccurrenceRow; 3] = ok_occs;
     dup_local[2u64].
 
     machine = 1u64;
 
-    require_true(|php|::validate_optimized_projection_with_scratch(
+    require_true(|physical_hashing_and_projection|::validate_optimized_projection_with_scratch(
         99u64,
         99u64,
         @refs[..],
         @dup_local[..],
-        @mutable small_d29_ops[..],
+        @mutable small_d29_operations[..],
         @mutable small_surviving[..],
         @mutable small_seen_m[..],
         @mutable small_seen_o[..]
-    ).status == |php|::ERR_DUPLICATE_FINAL_OP);
+    ).status == |physical_hashing_and_projection|::ERR_DUPLICATE_FINAL_OP);
 
     // 18-element slice coverage via caller-provided scratch,
     // including dirty scratch reuse and ERR_CAPACITY on undersized scratch.
-    let refs18: [|php|::D29RefRow; 18] = [
-        |php|::D29RefRow { terminal: 99u64, operation: 1u64 },
-        |php|::D29RefRow { terminal: 99u64, operation: 2u64 },
-        |php|::D29RefRow { terminal: 99u64, operation: 3u64 },
-        |php|::D29RefRow { terminal: 99u64, operation: 4u64 },
-        |php|::D29RefRow { terminal: 99u64, operation: 5u64 },
-        |php|::D29RefRow { terminal: 99u64, operation: 6u64 },
-        |php|::D29RefRow { terminal: 99u64, operation: 7u64 },
-        |php|::D29RefRow { terminal: 99u64, operation: 8u64 },
-        |php|::D29RefRow { terminal: 99u64, operation: 9u64 },
-        |php|::D29RefRow { terminal: 99u64, operation: 10u64 },
-        |php|::D29RefRow { terminal: 99u64, operation: 11u64 },
-        |php|::D29RefRow { terminal: 99u64, operation: 12u64 },
-        |php|::D29RefRow { terminal: 99u64, operation: 13u64 },
-        |php|::D29RefRow { terminal: 99u64, operation: 14u64 },
-        |php|::D29RefRow { terminal: 99u64, operation: 15u64 },
-        |php|::D29RefRow { terminal: 99u64, operation: 16u64 },
-        |php|::D29RefRow { terminal: 99u64, operation: 17u64 },
-        |php|::D29RefRow { terminal: 99u64, operation: 18u64 }
+    let refs18: [|physical_hashing_and_projection|::D29RefRow; 18] = [
+        |physical_hashing_and_projection|::D29RefRow { terminal: 99u64, operation: 1u64 },
+        |physical_hashing_and_projection|::D29RefRow { terminal: 99u64, operation: 2u64 },
+        |physical_hashing_and_projection|::D29RefRow { terminal: 99u64, operation: 3u64 },
+        |physical_hashing_and_projection|::D29RefRow { terminal: 99u64, operation: 4u64 },
+        |physical_hashing_and_projection|::D29RefRow { terminal: 99u64, operation: 5u64 },
+        |physical_hashing_and_projection|::D29RefRow { terminal: 99u64, operation: 6u64 },
+        |physical_hashing_and_projection|::D29RefRow { terminal: 99u64, operation: 7u64 },
+        |physical_hashing_and_projection|::D29RefRow { terminal: 99u64, operation: 8u64 },
+        |physical_hashing_and_projection|::D29RefRow { terminal: 99u64, operation: 9u64 },
+        |physical_hashing_and_projection|::D29RefRow { terminal: 99u64, operation: 10u64 },
+        |physical_hashing_and_projection|::D29RefRow { terminal: 99u64, operation: 11u64 },
+        |physical_hashing_and_projection|::D29RefRow { terminal: 99u64, operation: 12u64 },
+        |physical_hashing_and_projection|::D29RefRow { terminal: 99u64, operation: 13u64 },
+        |physical_hashing_and_projection|::D29RefRow { terminal: 99u64, operation: 14u64 },
+        |physical_hashing_and_projection|::D29RefRow { terminal: 99u64, operation: 15u64 },
+        |physical_hashing_and_projection|::D29RefRow { terminal: 99u64, operation: 16u64 },
+        |physical_hashing_and_projection|::D29RefRow { terminal: 99u64, operation: 17u64 },
+        |physical_hashing_and_projection|::D29RefRow { terminal: 99u64, operation: 18u64 }
     ];
-    let occs18: [|php|::SourceOccurrenceRow; 18] = [
-        |php|::SourceOccurrenceRow {
+    let occs18: [|physical_hashing_and_projection|::SourceOccurrenceRow; 18] = [
+        |physical_hashing_and_projection|::SourceOccurrenceRow {
             machine: 1u64,
             has_operation: true,
             operation: 1u64,
             has_boundary: false
         },
-        |php|::SourceOccurrenceRow {
+        |physical_hashing_and_projection|::SourceOccurrenceRow {
             machine: 1u64,
             has_operation: true,
             operation: 2u64,
             has_boundary: false
         },
-        |php|::SourceOccurrenceRow {
+        |physical_hashing_and_projection|::SourceOccurrenceRow {
             machine: 1u64,
             has_operation: true,
             operation: 3u64,
             has_boundary: false
         },
-        |php|::SourceOccurrenceRow {
+        |physical_hashing_and_projection|::SourceOccurrenceRow {
             machine: 1u64,
             has_operation: true,
             operation: 4u64,
             has_boundary: false
         },
-        |php|::SourceOccurrenceRow {
+        |physical_hashing_and_projection|::SourceOccurrenceRow {
             machine: 1u64,
             has_operation: true,
             operation: 5u64,
             has_boundary: false
         },
-        |php|::SourceOccurrenceRow {
+        |physical_hashing_and_projection|::SourceOccurrenceRow {
             machine: 1u64,
             has_operation: true,
             operation: 6u64,
             has_boundary: false
         },
-        |php|::SourceOccurrenceRow {
+        |physical_hashing_and_projection|::SourceOccurrenceRow {
             machine: 1u64,
             has_operation: true,
             operation: 7u64,
             has_boundary: false
         },
-        |php|::SourceOccurrenceRow {
+        |physical_hashing_and_projection|::SourceOccurrenceRow {
             machine: 1u64,
             has_operation: true,
             operation: 8u64,
             has_boundary: false
         },
-        |php|::SourceOccurrenceRow {
+        |physical_hashing_and_projection|::SourceOccurrenceRow {
             machine: 1u64,
             has_operation: true,
             operation: 9u64,
             has_boundary: false
         },
-        |php|::SourceOccurrenceRow {
+        |physical_hashing_and_projection|::SourceOccurrenceRow {
             machine: 1u64,
             has_operation: true,
             operation: 10u64,
             has_boundary: false
         },
-        |php|::SourceOccurrenceRow {
+        |physical_hashing_and_projection|::SourceOccurrenceRow {
             machine: 1u64,
             has_operation: true,
             operation: 11u64,
             has_boundary: false
         },
-        |php|::SourceOccurrenceRow {
+        |physical_hashing_and_projection|::SourceOccurrenceRow {
             machine: 1u64,
             has_operation: true,
             operation: 12u64,
             has_boundary: false
         },
-        |php|::SourceOccurrenceRow {
+        |physical_hashing_and_projection|::SourceOccurrenceRow {
             machine: 1u64,
             has_operation: true,
             operation: 13u64,
             has_boundary: false
         },
-        |php|::SourceOccurrenceRow {
+        |physical_hashing_and_projection|::SourceOccurrenceRow {
             machine: 1u64,
             has_operation: true,
             operation: 14u64,
             has_boundary: false
         },
-        |php|::SourceOccurrenceRow {
+        |physical_hashing_and_projection|::SourceOccurrenceRow {
             machine: 1u64,
             has_operation: true,
             operation: 15u64,
             has_boundary: false
         },
-        |php|::SourceOccurrenceRow {
+        |physical_hashing_and_projection|::SourceOccurrenceRow {
             machine: 1u64,
             has_operation: true,
             operation: 16u64,
             has_boundary: false
         },
-        |php|::SourceOccurrenceRow {
+        |physical_hashing_and_projection|::SourceOccurrenceRow {
             machine: 1u64,
             has_operation: true,
             operation: 17u64,
             has_boundary: true
         },
-        |php|::SourceOccurrenceRow {
+        |physical_hashing_and_projection|::SourceOccurrenceRow {
             machine: 1u64,
             has_operation: true,
             operation: 18u64,
             has_boundary: true
         }
     ];
-    mutable d29_ops_scratch: [u64; 18] = [
+    mutable d29_operations_scratch: [u64; 18] = [
         0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64
     ];
     mutable surviving_d29_scratch: [bool8; 18] = [
@@ -265,61 +270,63 @@ public machine test_optimized_projection_and_d29_scoping()
     mutable seen_machines_scratch: [u64; 18] = [
         0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64
     ];
-    mutable seen_ops_scratch: [u64; 18] = [
+    mutable seen_operations_scratch: [u64; 18] = [
         0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64
     ];
-    require_true(|php|::validate_optimized_projection_with_scratch(
+    require_true(|physical_hashing_and_projection|::validate_optimized_projection_with_scratch(
         99u64,
         99u64,
         @refs18[..],
         @occs18[..],
-        @mutable d29_ops_scratch[0u64..16u64],
+        @mutable d29_operations_scratch[0u64..16u64],
         @mutable surviving_d29_scratch[..],
         @mutable seen_machines_scratch[..],
-        @mutable seen_ops_scratch[..]
-    ).status == |php|::ERR_CAPACITY);
+        @mutable seen_operations_scratch[..]
+    ).status == |physical_hashing_and_projection|::ERR_CAPACITY);
 
-    let res18: |php|::ProjectionSummary = |php|::validate_optimized_projection_with_scratch(
+    let projection_summary_18: |physical_hashing_and_projection|::ProjectionSummary = |physical_hashing_and_projection|::validate_optimized_projection_with_scratch(
         99u64,
         99u64,
         @refs18[..],
         @occs18[..],
-        @mutable d29_ops_scratch[..],
+        @mutable d29_operations_scratch[..],
         @mutable surviving_d29_scratch[..],
         @mutable seen_machines_scratch[..],
-        @mutable seen_ops_scratch[..]
+        @mutable seen_operations_scratch[..]
     );
-    require_true(res18.status == |php|::ERR_OK && res18.surviving_operators == 18u64 && res18.surviving_boundaries == 2u64);
-    require_true(|php|::validate_optimized_projection_with_scratch(
+    require_true(projection_summary_18.status == |physical_hashing_and_projection|::ERR_OK && projection_summary_18.surviving_operators == 18u64
+        && projection_summary_18.surviving_boundaries == 2u64);
+    require_true(|physical_hashing_and_projection|::validate_optimized_projection_with_scratch(
         99u64,
         99u64,
         @refs18[..],
         @occs18[..],
-        @mutable d29_ops_scratch[0u64..17u64],
+        @mutable d29_operations_scratch[0u64..17u64],
         @mutable surviving_d29_scratch[..],
         @mutable seen_machines_scratch[..],
-        @mutable seen_ops_scratch[..]
-    ).status == |php|::ERR_CAPACITY);
+        @mutable seen_operations_scratch[..]
+    ).status == |physical_hashing_and_projection|::ERR_CAPACITY);
 }
 
 public machine test_originals_roster_and_hashing_tags()
     satisfies PhysicalHashingAndProjectionTests::run
     crashes? Trap
-    reaches none {
-    require_true(|php|::validate_private_original(7u64, 7u64, true) == |php|::ERR_OK);
-    require_true(|php|::validate_private_original(7u64, 8u64, true) == |php|::ERR_ORIGINAL_NAMESPACE);
+    reaches none
+{
+    require_true(|physical_hashing_and_projection|::validate_private_original(7u64, 7u64, true) == |physical_hashing_and_projection|::ERR_OK);
+    require_true(|physical_hashing_and_projection|::validate_private_original(7u64, 8u64, true) == |physical_hashing_and_projection|::ERR_ORIGINAL_NAMESPACE);
 
     let uniq_ids: [u64; 3] = [101u64, 202u64, 303u64];
     let dup_ids: [u64; 3] = [101u64, 202u64, 101u64];
     let emitted: [u64; 4] = [303u64, 101u64, 202u64, 404u64];
-    require_true(|php|::validate_originals_unique(@uniq_ids[0u64..1u64]) == |php|::ERR_OK);
-    require_true(|php|::validate_originals_unique(@uniq_ids[..]) == |php|::ERR_OK);
-    require_true(|php|::validate_originals_unique(@dup_ids[..]) == |php|::ERR_ORIGINAL_DUPLICATE);
+    require_true(|physical_hashing_and_projection|::validate_originals_unique(@uniq_ids[0u64..1u64]) == |physical_hashing_and_projection|::ERR_OK);
+    require_true(|physical_hashing_and_projection|::validate_originals_unique(@uniq_ids[..]) == |physical_hashing_and_projection|::ERR_OK);
+    require_true(|physical_hashing_and_projection|::validate_originals_unique(@dup_ids[..]) == |physical_hashing_and_projection|::ERR_ORIGINAL_DUPLICATE);
 
     let empty_ids: [u64; 0] = [];
-    require_true(|php|::require_originals_roster(@empty_ids[..], @empty_ids[..]) == |php|::ERR_OK);
-    require_true(|php|::require_originals_roster(@uniq_ids[..], @emitted[..]) == |php|::ERR_OK);
-    require_true(|php|::require_originals_roster(@uniq_ids[..], @emitted[0u64..2u64]) == |php|::ERR_ORIGINAL_ABSENT_BODY);
+    require_true(|physical_hashing_and_projection|::require_originals_roster(@empty_ids[..], @empty_ids[..]) == |physical_hashing_and_projection|::ERR_OK);
+    require_true(|physical_hashing_and_projection|::require_originals_roster(@uniq_ids[..], @emitted[..]) == |physical_hashing_and_projection|::ERR_OK);
+    require_true(|physical_hashing_and_projection|::require_originals_roster(@uniq_ids[..], @emitted[0u64..2u64]) == |physical_hashing_and_projection|::ERR_ORIGINAL_ABSENT_BODY);
 
     // 18-element slice coverage beyond MAX_ITEMS = 16.
     let ids18: [u64; 18] = [
@@ -327,125 +334,129 @@ public machine test_originals_roster_and_hashing_tags()
     ];
     mutable dup18: [u64; 18] = ids18;
     dup18[17u64] = 1u64;
-    require_true(|php|::validate_originals_unique(@ids18[..]) == |php|::ERR_OK);
-    require_true(|php|::validate_originals_unique(@dup18[..]) == |php|::ERR_ORIGINAL_DUPLICATE);
-    require_true(|php|::require_originals_roster(@ids18[..], @ids18[..]) == |php|::ERR_OK);
-    require_true(|php|::require_originals_roster(@ids18[..], @ids18[0u64..17u64]) == |php|::ERR_ORIGINAL_ABSENT_BODY);
+    require_true(|physical_hashing_and_projection|::validate_originals_unique(@ids18[..]) == |physical_hashing_and_projection|::ERR_OK);
+    require_true(|physical_hashing_and_projection|::validate_originals_unique(@dup18[..]) == |physical_hashing_and_projection|::ERR_ORIGINAL_DUPLICATE);
+    require_true(|physical_hashing_and_projection|::require_originals_roster(@ids18[..], @ids18[..]) == |physical_hashing_and_projection|::ERR_OK);
+    require_true(|physical_hashing_and_projection|::require_originals_roster(@ids18[..], @ids18[0u64..17u64]) == |physical_hashing_and_projection|::ERR_ORIGINAL_ABSENT_BODY);
 
     // Distinctness of StaticInterrupt vs AccessLifecycle tags & float builtin tags (`tag_tests`).
-    require_true(|php|::BUILTIN_STATIC_INTERRUPT != |php|::BUILTIN_ACCESS_LIFECYCLE);
-    require_true(|php|::REALIZE_STATIC_INTERRUPT != |php|::REALIZE_ACCESS_LIFECYCLE);
-    require_true(|php|::nearest_float_builtin_tag(0u8, false) == 4u8);
-    require_true(|php|::nearest_float_builtin_tag(0u8, true) == 5u8);
-    require_true(|php|::is_valid_gap_subject_tag(8u8) && !|php|::is_valid_gap_subject_tag(1u8));
-    require_true(|php|::is_valid_mechanism_tag(7u8) && !|php|::is_valid_mechanism_tag(0u8));
+    require_true(|physical_hashing_and_projection|::BUILTIN_STATIC_INTERRUPT != |physical_hashing_and_projection|::BUILTIN_ACCESS_LIFECYCLE);
+    require_true(|physical_hashing_and_projection|::REALIZE_STATIC_INTERRUPT != |physical_hashing_and_projection|::REALIZE_ACCESS_LIFECYCLE);
+    require_true(|physical_hashing_and_projection|::nearest_float_builtin_tag(0u8, false) == 4u8);
+    require_true(|physical_hashing_and_projection|::nearest_float_builtin_tag(0u8, true) == 5u8);
+    require_true(|physical_hashing_and_projection|::is_valid_gap_subject_tag(8u8) && !|physical_hashing_and_projection|::is_valid_gap_subject_tag(1u8));
+    require_true(|physical_hashing_and_projection|::is_valid_mechanism_tag(7u8) && !|physical_hashing_and_projection|::is_valid_mechanism_tag(0u8));
 }
 
 public machine test_physical_hashing_builtin_and_realization_digests()
     satisfies PhysicalHashingAndProjectionTests::run
     crashes? Trap
-    reaches none {
+    reaches none
+{
     // 1. Exact builtin tag values matching Rust physical/derivation/hashing.rs
-    require_true(|php|::BUILTIN_CORE_EACH == 238u8);
-    require_true(|php|::BUILTIN_CORE_RESIDENT == 239u8);
-    require_true(|php|::BUILTIN_CORE_RESIDENT_PINNED_FIELD_MUT == 240u8);
-    require_true(|php|::BUILTIN_WASM_MEMORY_GROW == 241u8);
-    require_true(|php|::BUILTIN_WASM_ATOMIC_WAIT32 == 242u8);
-    require_true(|php|::BUILTIN_WASM_ATOMIC_WAIT64 == 243u8);
-    require_true(|php|::BUILTIN_WASM_ATOMIC_NOTIFY == 244u8);
-    require_true(|php|::BUILTIN_ALPHA_CONSOLE_READ_BYTE == 245u8);
-    require_true(|php|::BUILTIN_ALPHA_CONSOLE_WRITE_BYTE == 246u8);
-    require_true(|php|::BUILTIN_FIXED_ACTIVATION == 248u8);
+    require_true(|physical_hashing_and_projection|::BUILTIN_CORE_EACH == 238u8);
+    require_true(|physical_hashing_and_projection|::BUILTIN_CORE_RESIDENT == 239u8);
+    require_true(|physical_hashing_and_projection|::BUILTIN_CORE_RESIDENT_PINNED_FIELD_MUT == 240u8);
+    require_true(|physical_hashing_and_projection|::BUILTIN_WASM_MEMORY_GROW == 241u8);
+    require_true(|physical_hashing_and_projection|::BUILTIN_WASM_ATOMIC_WAIT32 == 242u8);
+    require_true(|physical_hashing_and_projection|::BUILTIN_WASM_ATOMIC_WAIT64 == 243u8);
+    require_true(|physical_hashing_and_projection|::BUILTIN_WASM_ATOMIC_NOTIFY == 244u8);
+    require_true(|physical_hashing_and_projection|::BUILTIN_ALPHA_CONSOLE_READ_BYTE == 245u8);
+    require_true(|physical_hashing_and_projection|::BUILTIN_ALPHA_CONSOLE_WRITE_BYTE == 246u8);
+    require_true(|physical_hashing_and_projection|::BUILTIN_FIXED_ACTIVATION == 248u8);
 
     // Distinct builtin tags produce distinct valid digests
-    let d_each: |php|::PhysicalHashDigest = |php|::hash_builtin_execution_tag_digest(|php|::BUILTIN_CORE_EACH);
-    let d_res: |php|::PhysicalHashDigest = |php|::hash_builtin_execution_tag_digest(|php|::BUILTIN_CORE_RESIDENT);
-    let d_pinned: |php|::PhysicalHashDigest = |php|::hash_builtin_execution_tag_digest(|php|::BUILTIN_CORE_RESIDENT_PINNED_FIELD_MUT);
-    let d_wasm_grow: |php|::PhysicalHashDigest = |php|::hash_builtin_execution_tag_digest(|php|::BUILTIN_WASM_MEMORY_GROW);
-    let d_wasm_notify: |php|::PhysicalHashDigest = |php|::hash_builtin_execution_tag_digest(|php|::BUILTIN_WASM_ATOMIC_NOTIFY);
-    let d_alpha_read: |php|::PhysicalHashDigest = |php|::hash_builtin_execution_tag_digest(|php|::BUILTIN_ALPHA_CONSOLE_READ_BYTE);
-    let d_alpha_write: |php|::PhysicalHashDigest = |php|::hash_builtin_execution_tag_digest(|php|::BUILTIN_ALPHA_CONSOLE_WRITE_BYTE);
-    let d_fixed: |php|::PhysicalHashDigest = |php|::hash_builtin_execution_tag_digest(|php|::BUILTIN_FIXED_ACTIVATION);
+    let d_each: |physical_hashing_and_projection|::PhysicalHashDigest = |physical_hashing_and_projection|::hash_builtin_execution_tag_digest(|physical_hashing_and_projection|::BUILTIN_CORE_EACH);
+    let d_res: |physical_hashing_and_projection|::PhysicalHashDigest = |physical_hashing_and_projection|::hash_builtin_execution_tag_digest(|physical_hashing_and_projection|::BUILTIN_CORE_RESIDENT);
+    let d_pinned: |physical_hashing_and_projection|::PhysicalHashDigest = |physical_hashing_and_projection|::hash_builtin_execution_tag_digest(|physical_hashing_and_projection|::BUILTIN_CORE_RESIDENT_PINNED_FIELD_MUT);
+    let d_wasm_grow: |physical_hashing_and_projection|::PhysicalHashDigest = |physical_hashing_and_projection|::hash_builtin_execution_tag_digest(|physical_hashing_and_projection|::BUILTIN_WASM_MEMORY_GROW);
+    let d_wasm_notify: |physical_hashing_and_projection|::PhysicalHashDigest = |physical_hashing_and_projection|::hash_builtin_execution_tag_digest(|physical_hashing_and_projection|::BUILTIN_WASM_ATOMIC_NOTIFY);
+    let d_alpha_read: |physical_hashing_and_projection|::PhysicalHashDigest = |physical_hashing_and_projection|::hash_builtin_execution_tag_digest(|physical_hashing_and_projection|::BUILTIN_ALPHA_CONSOLE_READ_BYTE);
+    let d_alpha_write: |physical_hashing_and_projection|::PhysicalHashDigest = |physical_hashing_and_projection|::hash_builtin_execution_tag_digest(|physical_hashing_and_projection|::BUILTIN_ALPHA_CONSOLE_WRITE_BYTE);
+    let d_fixed: |physical_hashing_and_projection|::PhysicalHashDigest = |physical_hashing_and_projection|::hash_builtin_execution_tag_digest(|physical_hashing_and_projection|::BUILTIN_FIXED_ACTIVATION);
     require_true(d_each.valid && d_res.valid && d_pinned.valid && d_wasm_grow.valid && d_wasm_notify.valid && d_alpha_read.valid && d_alpha_write.valid
         && d_fixed.valid);
-    require_true(!|php|::digests_equal(d_each, d_res));
-    require_true(!|php|::digests_equal(d_res, d_pinned));
-    require_true(!|php|::digests_equal(d_wasm_grow, d_wasm_notify));
-    require_true(!|php|::digests_equal(d_alpha_read, d_alpha_write));
-    require_true(!|php|::digests_equal(d_alpha_write, d_fixed));
+    require_true(!|physical_hashing_and_projection|::digests_equal(d_each, d_res));
+    require_true(!|physical_hashing_and_projection|::digests_equal(d_res, d_pinned));
+    require_true(!|physical_hashing_and_projection|::digests_equal(d_wasm_grow, d_wasm_notify));
+    require_true(!|physical_hashing_and_projection|::digests_equal(d_alpha_read, d_alpha_write));
+    require_true(!|physical_hashing_and_projection|::digests_equal(d_alpha_write, d_fixed));
 
     // Negative twins: retired/unknown builtin tags fail closed
-    require_true(!|php|::is_valid_builtin_execution_tag(0u8));
-    require_true(!|php|::is_valid_builtin_execution_tag(2u8));
-    require_true(!|php|::is_valid_builtin_execution_tag(237u8));
-    require_true(!|php|::is_valid_builtin_execution_tag(247u8));
-    require_true(!|php|::is_valid_builtin_execution_tag(249u8));
-    require_true(!|php|::is_valid_builtin_execution_tag(252u8));
-    require_true(!|php|::is_valid_builtin_execution_tag(255u8));
-    require_true(!|php|::hash_builtin_execution_tag_digest(247u8).valid);
+    require_true(!|physical_hashing_and_projection|::is_valid_builtin_execution_tag(0u8));
+    require_true(!|physical_hashing_and_projection|::is_valid_builtin_execution_tag(2u8));
+    require_true(!|physical_hashing_and_projection|::is_valid_builtin_execution_tag(237u8));
+    require_true(!|physical_hashing_and_projection|::is_valid_builtin_execution_tag(247u8));
+    require_true(!|physical_hashing_and_projection|::is_valid_builtin_execution_tag(249u8));
+    require_true(!|physical_hashing_and_projection|::is_valid_builtin_execution_tag(252u8));
+    require_true(!|physical_hashing_and_projection|::is_valid_builtin_execution_tag(255u8));
+    require_true(!|physical_hashing_and_projection|::hash_builtin_execution_tag_digest(247u8).valid);
 
     // 2. Exact realization tags 17..=22 and payload-sensitive digests
-    require_true(|php|::REALIZE_WASM_INTRINSIC == 17u8);
-    require_true(|php|::REALIZE_ALPHA_CONSOLE_READ_BYTE == 18u8);
-    require_true(|php|::REALIZE_ALPHA_CONSOLE_WRITE_BYTE == 19u8);
-    require_true(|php|::REALIZE_CORE_RESIDENT == 20u8);
-    require_true(|php|::REALIZE_CORE_RESIDENT_PINNED_FIELD_MUT == 21u8);
-    require_true(|php|::REALIZE_CORE_EACH == 22u8);
+    require_true(|physical_hashing_and_projection|::REALIZE_WASM_INTRINSIC == 17u8);
+    require_true(|physical_hashing_and_projection|::REALIZE_ALPHA_CONSOLE_READ_BYTE == 18u8);
+    require_true(|physical_hashing_and_projection|::REALIZE_ALPHA_CONSOLE_WRITE_BYTE == 19u8);
+    require_true(|physical_hashing_and_projection|::REALIZE_CORE_RESIDENT == 20u8);
+    require_true(|physical_hashing_and_projection|::REALIZE_CORE_RESIDENT_PINNED_FIELD_MUT == 21u8);
+    require_true(|physical_hashing_and_projection|::REALIZE_CORE_EACH == 22u8);
 
-    mutable real_in: |php|::BoundaryRealizationHashInput;
-    real_in.tag = |php|::REALIZE_WASM_INTRINSIC;
-    let r_wasm: |php|::PhysicalHashDigest = |php|::hash_boundary_realization_digest(@real_in);
-    real_in.tag = |php|::REALIZE_ALPHA_CONSOLE_READ_BYTE;
-    let r_alpha_read: |php|::PhysicalHashDigest = |php|::hash_boundary_realization_digest(@real_in);
-    real_in.tag = |php|::REALIZE_ALPHA_CONSOLE_WRITE_BYTE;
-    let r_alpha_write: |php|::PhysicalHashDigest = |php|::hash_boundary_realization_digest(@real_in);
+    mutable real_in: |physical_hashing_and_projection|::BoundaryRealizationHashInput;
+    real_in.tag = |physical_hashing_and_projection|::REALIZE_WASM_INTRINSIC;
+    let r_wasm: |physical_hashing_and_projection|::PhysicalHashDigest = |physical_hashing_and_projection|::hash_boundary_realization_digest(@real_in);
+    real_in.tag = |physical_hashing_and_projection|::REALIZE_ALPHA_CONSOLE_READ_BYTE;
+    let r_alpha_read: |physical_hashing_and_projection|::PhysicalHashDigest = |physical_hashing_and_projection|::hash_boundary_realization_digest(@real_in);
+    real_in.tag = |physical_hashing_and_projection|::REALIZE_ALPHA_CONSOLE_WRITE_BYTE;
+    let r_alpha_write: |physical_hashing_and_projection|::PhysicalHashDigest = |physical_hashing_and_projection|::hash_boundary_realization_digest(@real_in);
     require_true(r_wasm.valid && r_alpha_read.valid && r_alpha_write.valid);
-    require_true(!|php|::digests_equal(r_wasm, r_alpha_read) && !|php|::digests_equal(r_alpha_read, r_alpha_write));
+    require_true(!|physical_hashing_and_projection|::digests_equal(r_wasm, r_alpha_read) && !|physical_hashing_and_projection|::digests_equal(
+        r_alpha_read,
+        r_alpha_write
+    ));
 
     // REALIZE_CORE_RESIDENT hashes op byte 0..=15; distinct ops -> distinct digests; >= 16 fails closed
-    real_in.tag = |php|::REALIZE_CORE_RESIDENT;
+    real_in.tag = |physical_hashing_and_projection|::REALIZE_CORE_RESIDENT;
     real_in.op_byte = 0u8;
-    let r_res_init: |php|::PhysicalHashDigest = |php|::hash_boundary_realization_digest(@real_in);
+    let r_res_init: |physical_hashing_and_projection|::PhysicalHashDigest = |physical_hashing_and_projection|::hash_boundary_realization_digest(@real_in);
     real_in.op_byte = 15u8;
-    let r_res_reloc: |php|::PhysicalHashDigest = |php|::hash_boundary_realization_digest(@real_in);
-    require_true(r_res_init.valid && r_res_reloc.valid && !|php|::digests_equal(r_res_init, r_res_reloc));
+    let r_res_relocation: |physical_hashing_and_projection|::PhysicalHashDigest = |physical_hashing_and_projection|::hash_boundary_realization_digest(@real_in);
+    require_true(r_res_init.valid && r_res_relocation.valid && !|physical_hashing_and_projection|::digests_equal(r_res_init, r_res_relocation));
     real_in.op_byte = 16u8;
-    require_true(!|php|::hash_boundary_realization_digest(@real_in).valid);
+    require_true(!|physical_hashing_and_projection|::hash_boundary_realization_digest(@real_in).valid);
 
     // REALIZE_CORE_RESIDENT_PINNED_FIELD_MUT hashes both owner and field IDs
-    real_in.tag = |php|::REALIZE_CORE_RESIDENT_PINNED_FIELD_MUT;
+    real_in.tag = |physical_hashing_and_projection|::REALIZE_CORE_RESIDENT_PINNED_FIELD_MUT;
     real_in.op_byte = 0u8;
     real_in.primary_id = 100u64;
     real_in.secondary_id = 1u64;
-    let r_pf_a: |php|::PhysicalHashDigest = |php|::hash_boundary_realization_digest(@real_in);
+    let r_pf_a: |physical_hashing_and_projection|::PhysicalHashDigest = |physical_hashing_and_projection|::hash_boundary_realization_digest(@real_in);
     real_in.secondary_id = 2u64;
-    let r_pf_b: |php|::PhysicalHashDigest = |php|::hash_boundary_realization_digest(@real_in);
+    let r_pf_b: |physical_hashing_and_projection|::PhysicalHashDigest = |physical_hashing_and_projection|::hash_boundary_realization_digest(@real_in);
     real_in.primary_id = 101u64;
     real_in.secondary_id = 1u64;
-    let r_pf_c: |php|::PhysicalHashDigest = |php|::hash_boundary_realization_digest(@real_in);
+    let r_pf_c: |physical_hashing_and_projection|::PhysicalHashDigest = |physical_hashing_and_projection|::hash_boundary_realization_digest(@real_in);
     require_true(r_pf_a.valid && r_pf_b.valid && r_pf_c.valid);
-    require_true(!|php|::digests_equal(r_pf_a, r_pf_b) && !|php|::digests_equal(r_pf_a, r_pf_c));
+    require_true(!|physical_hashing_and_projection|::digests_equal(r_pf_a, r_pf_b) && !|physical_hashing_and_projection|::digests_equal(r_pf_a, r_pf_c));
 
     // REALIZE_CORE_EACH hashes op byte 0..=24; distinct ops -> distinct digests; >= 25 fails closed
-    real_in.tag = |php|::REALIZE_CORE_EACH;
+    real_in.tag = |physical_hashing_and_projection|::REALIZE_CORE_EACH;
     real_in.op_byte = 0u8;
-    let r_each_0: |php|::PhysicalHashDigest = |php|::hash_boundary_realization_digest(@real_in);
+    let r_each_0: |physical_hashing_and_projection|::PhysicalHashDigest = |physical_hashing_and_projection|::hash_boundary_realization_digest(@real_in);
     real_in.op_byte = 24u8;
-    let r_each_24: |php|::PhysicalHashDigest = |php|::hash_boundary_realization_digest(@real_in);
-    require_true(r_each_0.valid && r_each_24.valid && !|php|::digests_equal(r_each_0, r_each_24));
+    let r_each_24: |physical_hashing_and_projection|::PhysicalHashDigest = |physical_hashing_and_projection|::hash_boundary_realization_digest(@real_in);
+    require_true(r_each_0.valid && r_each_24.valid && !|physical_hashing_and_projection|::digests_equal(r_each_0, r_each_24));
     real_in.op_byte = 25u8;
-    require_true(!|php|::hash_boundary_realization_digest(@real_in).valid);
+    require_true(!|physical_hashing_and_projection|::hash_boundary_realization_digest(@real_in).valid);
 
     // Negative twins: retired realization tag 12 and unknown tags 0, 6, 14, 16, 23 fail closed
-    require_true(!|php|::is_valid_boundary_realization_tag(0u8));
-    require_true(!|php|::is_valid_boundary_realization_tag(6u8));
-    require_true(!|php|::is_valid_boundary_realization_tag(12u8));
-    require_true(!|php|::is_valid_boundary_realization_tag(14u8));
-    require_true(!|php|::is_valid_boundary_realization_tag(16u8));
-    require_true(!|php|::is_valid_boundary_realization_tag(23u8));
+    require_true(!|physical_hashing_and_projection|::is_valid_boundary_realization_tag(0u8));
+    require_true(!|physical_hashing_and_projection|::is_valid_boundary_realization_tag(6u8));
+    require_true(!|physical_hashing_and_projection|::is_valid_boundary_realization_tag(12u8));
+    require_true(!|physical_hashing_and_projection|::is_valid_boundary_realization_tag(14u8));
+    require_true(!|physical_hashing_and_projection|::is_valid_boundary_realization_tag(16u8));
+    require_true(!|physical_hashing_and_projection|::is_valid_boundary_realization_tag(23u8));
     real_in.tag = 12u8;
     real_in.op_byte = 0u8;
-    require_true(!|php|::hash_boundary_realization_digest(@real_in).valid);
+    require_true(!|physical_hashing_and_projection|::hash_boundary_realization_digest(@real_in).valid);
     real_in.tag = 23u8;
-    require_true(!|php|::hash_boundary_realization_digest(@real_in).valid);
+    require_true(!|physical_hashing_and_projection|::hash_boundary_realization_digest(@real_in).valid);
 }

@@ -1,16 +1,16 @@
-use {system}/filesystem/filesystem.omg as fs;
+use {system}/filesystem/filesystem.omg;
 // Literal prefix controls for the shared Beta hexadecimal-word parser.
 // Exercises every printable initial token byte (33..126 except ',' and ';') across
 // assertion, late-assertion, control-word, and data-word templates with '' and '\n'.
 
-use {omega}/language/core/authority/process_authority.omg as proc_auth;
-use {omega}/language/core/collections/byte_observation.omg as byte_obs;
-use {omega}/language/core/process/process_exit.omg as proc_exit;
-use {omega}/language/core/process/program_launch.omg as launch_auth;
-use {system}/arguments/arguments.omg as args_svc;
+use {omega}/language/core/authority/process_authority.omg;
+use {omega}/language/core/collections/byte_observation.omg;
+use {omega}/language/core/process/process_exit.omg;
+use {omega}/language/core/process/program_launch.omg;
+use {system}/arguments/arguments.omg;
 use {system}/console/console.omg;
 use {system}/console/stderr.omg;
-use {system}/console_process/console_process.omg as cp;
+use {system}/console_process/console_process.omg;
 use {system}/time/time_host.omg;
 
 const TIMEOUT_SECS: u64 = 30u64;
@@ -35,29 +35,36 @@ machine bytes_eq_loop(
 ) -> bool8
     requires left.length == right.length, index <= left.length
     reaches none
-    terminates by left.length - index {
+    terminates by left.length - index
+{
     transition index >= left.length {
         true -> true,
         false -> bytes_eq_loop_advance(left, right, index)
     }
 
-    machine bytes_eq_loop_advance(left: @[u8], right: @[u8], index: u64) -> bool8
-    requires left.length == right.length, index <= left.length
-    reaches none
-    terminates by left.length - index
-        requires index < left.length {
-            transition left[index] == right[index] {
-                true -> bytes_eq_loop(left, right, index + 1u64),
-                false -> false
-            }
+    machine bytes_eq_loop_advance(
+        left: @[u8],
+        right: @[u8],
+        index: u64
+    ) -> bool8
+        requires left.length == right.length, index <= left.length
+        reaches none
+        terminates by left.length - index
+        requires index < left.length
+    {
+        transition left[index] == right[index] {
+            true -> bytes_eq_loop(left, right, index + 1u64),
+            false -> false
         }
+    }
 }
 
 machine bytes_eq(
     left: @[u8],
     right: @[u8]
 ) -> bool8
-    reaches none {
+    reaches none
+{
     transition left.length == right.length {
         false -> false,
         true -> bytes_eq_loop(left, right, 0u64)
@@ -73,8 +80,9 @@ machine run_child(
 ) -> CaptureOutcome
     blocks?
     terminates?
-    reaches |launch_auth|::ProgramLaunch + |time_host|::TimeHost {
-    let outcome: CaptureOutcome = match |byte_obs|::no_nul(executable) {
+    reaches |program_launch|::ProgramLaunch + |time_host|::TimeHost
+{
+    let outcome: CaptureOutcome = match |byte_observation|::no_nul(executable) {
         false -> CaptureOutcome {
                 ok: false,
                 exit_code: 0u32,
@@ -82,76 +90,98 @@ machine run_child(
                 stderr_len: 0u64
             },
         true -> {
-            let stdio: |cp|::StdioConfig = |cp|::StdioConfig {
-                stdin: |cp|::StreamMode::Pipe,
-                stdout: |cp|::StreamMode::Pipe,
-                stderr: |cp|::StreamMode::Pipe
+            let stdio: |console_process|::StdioConfig = |console_process|::StdioConfig {
+                stdin: |console_process|::StreamMode::Pipe,
+                stdout: |console_process|::StreamMode::Pipe,
+                stderr: |console_process|::StreamMode::Pipe
             };
             let no_args: [@[u8]; 0] = [];
             let no_env: [@[u8]; 0] = [];
-            match blocks? |cp|::ConsoleProcessService::spawn(executable, @no_args[..], "", @no_env[..], stdio) {
-                |cp|::SpawnOutcome::Error { .. } -> CaptureOutcome {
+            match blocks? |console_process|::ConsoleProcessService::spawn(executable, @no_args[..], "", @no_env[..], stdio) {
+                |console_process|::SpawnOutcome::Error { .. } -> CaptureOutcome {
                         ok: false,
                         exit_code: 0u32,
                         stdout_len: 0u64,
                         stderr_len: 0u64
                     },
-                |cp|::SpawnOutcome::Ok { child } -> blocks? drive(move child, header, stdin_bytes, stdout_buf, stderr_buf)
+                |console_process|::SpawnOutcome::Ok { child } -> blocks? drive(move child, header, stdin_bytes, stdout_buf, stderr_buf)
             }
         }
     };
     outcome
 
     machine write_all_pipe(
-        pipe: @|cp|::PipeWriter,
+        pipe: @|console_process|::PipeWriter,
         bytes: @[u8],
         offset: u64
     ) -> bool8
         requires offset <= bytes.length
         blocks?
-        terminates? {
+        terminates?
+    {
         transition offset == bytes.length {
             true -> true,
             false -> blocks? write_all_pipe_advance(pipe, bytes, offset)
         }
 
-        machine write_all_pipe_advance(pipe: @|cp|::PipeWriter, bytes: @[u8], offset: u64) -> bool8
-        requires offset <= bytes.length
-        blocks?
-        terminates?
-            requires offset != bytes.length {
-                let selected_branch: |cp|::PipeTransferOutcome = blocks? |cp|::ConsoleProcessService::write_pipe(pipe, @bytes[offset..bytes.length]);
-                transition selected_branch {
-                    |cp|::PipeTransferOutcome::Error { kind } ->
-                        blocks? write_all_pipe_step_2(pipe, bytes, offset, kind),
-                    |cp|::PipeTransferOutcome::Ok { count } -> blocks? write_all_pipe_step_3(pipe, bytes, offset, count)
-                }
-
-                machine write_all_pipe_step_2(pipe: @|cp|::PipeWriter, bytes: @[u8], offset: u64, kind: |cp|::ProcessErrorKind) -> bool8
-        requires offset <= bytes.length
-        blocks?
-        terminates?
-            requires offset != bytes.length { transition kind {
-                            |cp|::ProcessErrorKind::Interrupted -> blocks? write_all_pipe(pipe, bytes, offset),
-                            |cp|::ProcessErrorKind::BrokenPipe -> true,
-                            _ -> false
-                        } }
-
-                machine write_all_pipe_step_3(pipe: @|cp|::PipeWriter, bytes: @[u8], offset: u64, count: u64) -> bool8
-        requires offset <= bytes.length
-        blocks?
-        terminates?
-            requires offset != bytes.length {
-                        transition count > 0u64 && count <= bytes.length - offset {
-                            true -> blocks? write_all_pipe(pipe, bytes, offset + count),
-                            false -> false
-                        }
-                    }
+        machine write_all_pipe_advance(
+            pipe: @|console_process|::PipeWriter,
+            bytes: @[u8],
+            offset: u64
+        ) -> bool8
+            requires offset <= bytes.length
+            blocks?
+            terminates?
+            requires offset != bytes.length
+        {
+            let selected_branch: |console_process|::PipeTransferOutcome = blocks? |console_process|::ConsoleProcessService::write_pipe(
+                pipe,
+                @bytes[offset..bytes.length]
+            );
+            transition selected_branch {
+                |console_process|::PipeTransferOutcome::Error { kind } -> blocks? write_all_pipe_step_2(pipe, bytes, offset, kind),
+                |console_process|::PipeTransferOutcome::Ok { count } -> blocks? write_all_pipe_step_3(pipe, bytes, offset, count)
             }
+
+            machine write_all_pipe_step_2(
+                pipe: @|console_process|::PipeWriter,
+                bytes: @[u8],
+                offset: u64,
+                kind: |console_process|::ProcessErrorKind
+            ) -> bool8
+                requires offset <= bytes.length
+                blocks?
+                terminates?
+                requires offset != bytes.length
+            {
+                transition kind {
+                    |console_process|::ProcessErrorKind::Interrupted -> blocks? write_all_pipe(pipe, bytes, offset),
+                    |console_process|::ProcessErrorKind::BrokenPipe -> true,
+                    _ -> false
+                }
+            }
+
+            machine write_all_pipe_step_3(
+                pipe: @|console_process|::PipeWriter,
+                bytes: @[u8],
+                offset: u64,
+                count: u64
+            ) -> bool8
+                requires offset <= bytes.length
+                blocks?
+                terminates?
+                requires offset != bytes.length
+            {
+                transition count > 0u64 && count <= bytes.length - offset {
+                    true -> blocks? write_all_pipe(pipe, bytes, offset + count),
+                    false -> false
+                }
+            }
+        }
     }
 
     machine drive(
-        child: |cp|::SpawnedChild,
+        child: |console_process|::SpawnedChild,
         header: @[u8],
         stdin_bytes: @[u8],
         stdout_buf: @mutable [u8],
@@ -159,8 +189,9 @@ machine run_child(
     ) -> CaptureOutcome
         blocks?
         terminates?
-        reaches |time_host|::TimeHost {
-        let |cp|::SpawnedChild {
+        reaches |time_host|::TimeHost
+    {
+        let |console_process|::SpawnedChild {
             process as running,
             stdin as input_pipe,
             stdout as out_pipe,
@@ -170,10 +201,10 @@ machine run_child(
             true -> blocks? write_all_pipe(@input_pipe, header, 0u64) && blocks? write_all_pipe(@input_pipe, stdin_bytes, 0u64),
             false -> true
         };
-        _ = |cp|::ConsoleProcessService::close_writer(move input_pipe);
+        _ = |console_process|::ConsoleProcessService::close_writer(move input_pipe);
         let outcome: CaptureOutcome = match write_ok {
             false -> {
-                _ = blocks? |cp|::ConsoleProcessService::terminate(move running);
+                _ = blocks? |console_process|::ConsoleProcessService::terminate(move running);
                 CaptureOutcome {
                     ok: false,
                     exit_code: 0u32,
@@ -188,15 +219,15 @@ machine run_child(
                 blocks? poll(move running, @out_pipe, @err_pipe, stdout_buf, stderr_buf, 0u64, 0u64, start, max_ticks)
             }
         };
-        _ = |cp|::ConsoleProcessService::close_reader(move out_pipe);
-        _ = |cp|::ConsoleProcessService::close_reader(move err_pipe);
+        _ = |console_process|::ConsoleProcessService::close_reader(move out_pipe);
+        _ = |console_process|::ConsoleProcessService::close_reader(move err_pipe);
         outcome
     }
 
     machine poll(
-        child: |cp|::ChildProcess,
-        out_pipe: @|cp|::PipeReader,
-        err_pipe: @|cp|::PipeReader,
+        child: |console_process|::ChildProcess,
+        out_pipe: @|console_process|::PipeReader,
+        err_pipe: @|console_process|::PipeReader,
         stdout_buf: @mutable [u8],
         stderr_buf: @mutable [u8],
         out_len: u64,
@@ -207,103 +238,166 @@ machine run_child(
         requires out_len <= stdout_buf.length && err_len <= stderr_buf.length
         blocks?
         terminates?
-        reaches |time_host|::TimeHost {
-        let state: |cp|::WaitPollOutcome = |cp|::ConsoleProcessService::try_wait(move child);
+        reaches |time_host|::TimeHost
+    {
+        let state: |console_process|::WaitPollOutcome = |console_process|::ConsoleProcessService::try_wait(move child);
         let out_prog: DrainProgress = blocks? drain_pipe(out_pipe, stdout_buf, out_len);
         let err_prog: DrainProgress = blocks? drain_pipe(err_pipe, stderr_buf, err_len);
         let both_ok: bool8 = out_prog.ok && err_prog.ok;
         transition state {
-            |cp|::WaitPollOutcome::Error { .. } -> CaptureOutcome {
+            |console_process|::WaitPollOutcome::Error { .. } -> CaptureOutcome {
                     ok: false,
                     exit_code: 0u32,
                     stdout_len: 0u64,
                     stderr_len: 0u64
                 },
-            |cp|::WaitPollOutcome::Exited { status } ->
+            |console_process|::WaitPollOutcome::Exited { status } ->
                 blocks? poll_finish(stdout_buf, stderr_buf, out_len, err_len, status, both_ok, err_prog, out_prog),
-            |cp|::WaitPollOutcome::Running { child as live } -> blocks? poll_advance(out_pipe, err_pipe, stdout_buf, stderr_buf, out_len, err_len, start_ticks, max_ticks, move live, both_ok, err_prog, out_prog)
+            |console_process|::WaitPollOutcome::Running { child as live } ->
+                blocks? poll_advance(
+                    out_pipe,
+                    err_pipe,
+                    stdout_buf,
+                    stderr_buf,
+                    out_len,
+                    err_len,
+                    start_ticks,
+                    max_ticks,
+                    move live,
+                    both_ok,
+                    err_prog,
+                    out_prog
+                )
         }
 
-        machine poll_finish(stdout_buf: @mutable [u8], stderr_buf: @mutable [u8], out_len: u64, err_len: u64, status: |cp|::ExitStatus, both_ok: bool8, err_prog: DrainProgress, out_prog: DrainProgress) -> CaptureOutcome
-        requires out_len <= stdout_buf.length && err_len <= stderr_buf.length
-        blocks?
-        terminates?
-        reaches |time_host|::TimeHost { let outcome: CaptureOutcome = match both_ok {
-                    true ->
-                        match status {
-                            |cp|::ExitStatus::Exited { code } ->
-                                CaptureOutcome {
-                                    ok: true,
-                                    exit_code: code,
-                                    stdout_len: out_prog.length,
-                                    stderr_len: err_prog.length
-                                },
-                            _ -> CaptureOutcome {
-                                    ok: false,
-                                    exit_code: 0u32,
-                                    stdout_len: 0u64,
-                                    stderr_len: 0u64
-                                }
-                        },
-                    false -> CaptureOutcome {
-                            ok: false,
-                            exit_code: 0u32,
-                            stdout_len: 0u64,
-                            stderr_len: 0u64
-                        }
-                };
-        outcome }
-
-        machine poll_advance(out_pipe: @|cp|::PipeReader, err_pipe: @|cp|::PipeReader, stdout_buf: @mutable [u8], stderr_buf: @mutable [u8], out_len: u64, err_len: u64, start_ticks: u64, max_ticks: u64, live: |cp|::ChildProcess, both_ok: bool8, err_prog: DrainProgress, out_prog: DrainProgress) -> CaptureOutcome
-        requires out_len <= stdout_buf.length && err_len <= stderr_buf.length
-        blocks?
-        terminates?
-        reaches |time_host|::TimeHost {
-                let now: u64 = |time_host|::TimeHost::monotonic_ticks();
-                transition !both_ok || now < start_ticks || now - start_ticks >= max_ticks {
-                    true -> blocks? poll_step_2(stdout_buf, stderr_buf, out_len, err_len, move live),
-                    false -> blocks? poll_step_3(out_pipe, err_pipe, stdout_buf, stderr_buf, out_len, err_len, start_ticks, max_ticks, move live, err_prog, out_prog)
-                }
-
-                machine poll_step_2(stdout_buf: @mutable [u8], stderr_buf: @mutable [u8], out_len: u64, err_len: u64, live: |cp|::ChildProcess) -> CaptureOutcome
-        requires out_len <= stdout_buf.length && err_len <= stderr_buf.length
-        blocks?
-        terminates?
-        reaches |time_host|::TimeHost {
-                        _ = blocks? |cp|::ConsoleProcessService::terminate(move live);
-                        CaptureOutcome {
-                            ok: false,
-                            exit_code: 0u32,
-                            stdout_len: 0u64,
-                            stderr_len: 0u64
-                        }
+        machine poll_finish(
+            stdout_buf: @mutable [u8],
+            stderr_buf: @mutable [u8],
+            out_len: u64,
+            err_len: u64,
+            status: |console_process|::ExitStatus,
+            both_ok: bool8,
+            err_prog: DrainProgress,
+            out_prog: DrainProgress
+        ) -> CaptureOutcome
+            requires out_len <= stdout_buf.length && err_len <= stderr_buf.length
+            blocks?
+            terminates?
+            reaches |time_host|::TimeHost
+        {
+            let outcome: CaptureOutcome = match both_ok {
+                true ->
+                    match status {
+                        |console_process|::ExitStatus::Exited { code } ->
+                            CaptureOutcome {
+                                ok: true,
+                                exit_code: code,
+                                stdout_len: out_prog.length,
+                                stderr_len: err_prog.length
+                            },
+                        _ -> CaptureOutcome {
+                                ok: false,
+                                exit_code: 0u32,
+                                stdout_len: 0u64,
+                                stderr_len: 0u64
+                            }
+                    },
+                false -> CaptureOutcome {
+                        ok: false,
+                        exit_code: 0u32,
+                        stdout_len: 0u64,
+                        stderr_len: 0u64
                     }
+            };
+            outcome
+        }
 
-                machine poll_step_3(out_pipe: @|cp|::PipeReader, err_pipe: @|cp|::PipeReader, stdout_buf: @mutable [u8], stderr_buf: @mutable [u8], out_len: u64, err_len: u64, start_ticks: u64, max_ticks: u64, live: |cp|::ChildProcess, err_prog: DrainProgress, out_prog: DrainProgress) -> CaptureOutcome
-        requires out_len <= stdout_buf.length && err_len <= stderr_buf.length
-        blocks?
-        terminates?
-        reaches |time_host|::TimeHost {
-                        match out_prog.length == out_len && err_prog.length == err_len {
-                            true -> blocks? |time_host|::TimeHost::sleep(POLL_MILLIS),
-                            false -> {}
-                        };
-                        blocks? poll(move live, out_pipe, err_pipe, stdout_buf, stderr_buf, out_prog.length, err_prog.length, start_ticks, max_ticks)
-                    }
+        machine poll_advance(
+            out_pipe: @|console_process|::PipeReader,
+            err_pipe: @|console_process|::PipeReader,
+            stdout_buf: @mutable [u8],
+            stderr_buf: @mutable [u8],
+            out_len: u64,
+            err_len: u64,
+            start_ticks: u64,
+            max_ticks: u64,
+            live: |console_process|::ChildProcess,
+            both_ok: bool8,
+            err_prog: DrainProgress,
+            out_prog: DrainProgress
+        ) -> CaptureOutcome
+            requires out_len <= stdout_buf.length && err_len <= stderr_buf.length
+            blocks?
+            terminates?
+            reaches |time_host|::TimeHost
+        {
+            let now: u64 = |time_host|::TimeHost::monotonic_ticks();
+            transition !both_ok || now < start_ticks || now - start_ticks >= max_ticks {
+                true -> blocks? poll_step_2(stdout_buf, stderr_buf, out_len, err_len, move live),
+                false ->
+                    blocks? poll_step_3(out_pipe, err_pipe, stdout_buf, stderr_buf, out_len, err_len, start_ticks, max_ticks, move live, err_prog, out_prog)
             }
+
+            machine poll_step_2(
+                stdout_buf: @mutable [u8],
+                stderr_buf: @mutable [u8],
+                out_len: u64,
+                err_len: u64,
+                live: |console_process|::ChildProcess
+            ) -> CaptureOutcome
+                requires out_len <= stdout_buf.length && err_len <= stderr_buf.length
+                blocks?
+                terminates?
+                reaches |time_host|::TimeHost
+            {
+                _ = blocks? |console_process|::ConsoleProcessService::terminate(move live);
+                CaptureOutcome {
+                    ok: false,
+                    exit_code: 0u32,
+                    stdout_len: 0u64,
+                    stderr_len: 0u64
+                }
+            }
+
+            machine poll_step_3(
+                out_pipe: @|console_process|::PipeReader,
+                err_pipe: @|console_process|::PipeReader,
+                stdout_buf: @mutable [u8],
+                stderr_buf: @mutable [u8],
+                out_len: u64,
+                err_len: u64,
+                start_ticks: u64,
+                max_ticks: u64,
+                live: |console_process|::ChildProcess,
+                err_prog: DrainProgress,
+                out_prog: DrainProgress
+            ) -> CaptureOutcome
+                requires out_len <= stdout_buf.length && err_len <= stderr_buf.length
+                blocks?
+                terminates?
+                reaches |time_host|::TimeHost
+            {
+                match out_prog.length == out_len && err_prog.length == err_len {
+                    true -> blocks? |time_host|::TimeHost::sleep(POLL_MILLIS),
+                    false -> {}
+                };
+                blocks? poll(move live, out_pipe, err_pipe, stdout_buf, stderr_buf, out_prog.length, err_prog.length, start_ticks, max_ticks)
+            }
+        }
     }
 
     machine drain_pipe(
-        pipe: @|cp|::PipeReader,
+        pipe: @|console_process|::PipeReader,
         buffer: @mutable [u8],
         offset: u64
     ) -> DrainProgress
         requires offset <= buffer.length
         ensures result.length <= buffer.length
-        blocks? {
-        let outcome: DrainProgress = match blocks? |cp|::PipeProbe::available(pipe) {
-            |cp|::PipeTransferOutcome::Error { .. } -> DrainProgress { ok: false, length: 0u64 },
-            |cp|::PipeTransferOutcome::Ok { count } -> {
+        blocks?
+    {
+        let outcome: DrainProgress = match blocks? |console_process|::PipeProbe::available(pipe) {
+            |console_process|::PipeTransferOutcome::Error { .. } -> DrainProgress { ok: false, length: 0u64 },
+            |console_process|::PipeTransferOutcome::Ok { count } -> {
                 match count <= buffer.length - offset {
                     false -> DrainProgress { ok: false, length: 0u64 },
                     true -> blocks? read_exact(pipe, buffer, offset + count, count)
@@ -314,7 +408,7 @@ machine run_child(
     }
 
     machine read_exact(
-        pipe: @|cp|::PipeReader,
+        pipe: @|console_process|::PipeReader,
         buffer: @mutable [u8],
         end: u64,
         remaining: u64
@@ -322,37 +416,55 @@ machine run_child(
         requires remaining <= end && end <= buffer.length
         ensures result.length <= buffer.length
         blocks?
-        terminates by remaining {
+        terminates by remaining
+    {
         transition remaining == 0u64 {
             true -> DrainProgress { ok: true, length: end },
             false -> blocks? read_exact_advance(pipe, buffer, end, remaining)
         }
 
-        machine read_exact_advance(pipe: @|cp|::PipeReader, buffer: @mutable [u8], end: u64, remaining: u64) -> DrainProgress
-        requires remaining <= end && end <= buffer.length
-        ensures result.length <= buffer.length
-        blocks?
-        terminates by remaining
-            requires remaining > 0u64 {
-                let offset: u64 = end - remaining;
-                let selected_branch: |cp|::PipeTransferOutcome = blocks? |cp|::ConsoleProcessService::read_pipe(pipe, @mutable buffer[offset..end], remaining);
-                transition selected_branch {
-                    |cp|::PipeTransferOutcome::Error { .. } -> DrainProgress { ok: false, length: 0u64 },
-                    |cp|::PipeTransferOutcome::Ok { count } -> blocks? read_exact_step_2(pipe, buffer, end, remaining, count)
-                }
-
-                machine read_exact_step_2(pipe: @|cp|::PipeReader, buffer: @mutable [u8], end: u64, remaining: u64, count: u64) -> DrainProgress
-        requires remaining <= end && end <= buffer.length
-        ensures result.length <= buffer.length
-        blocks?
-        terminates by remaining
-            requires remaining > 0u64 {
-                        transition count > 0u64 && count <= remaining {
-                            true -> blocks? read_exact(pipe, buffer, end, remaining - count),
-                            false -> DrainProgress { ok: false, length: 0u64 }
-                        }
-                    }
+        machine read_exact_advance(
+            pipe: @|console_process|::PipeReader,
+            buffer: @mutable [u8],
+            end: u64,
+            remaining: u64
+        ) -> DrainProgress
+            requires remaining <= end && end <= buffer.length
+            ensures result.length <= buffer.length
+            blocks?
+            terminates by remaining
+            requires remaining > 0u64
+        {
+            let offset: u64 = end - remaining;
+            let selected_branch: |console_process|::PipeTransferOutcome = blocks? |console_process|::ConsoleProcessService::read_pipe(
+                pipe,
+                @mutable buffer[offset..end],
+                remaining
+            );
+            transition selected_branch {
+                |console_process|::PipeTransferOutcome::Error { .. } -> DrainProgress { ok: false, length: 0u64 },
+                |console_process|::PipeTransferOutcome::Ok { count } -> blocks? read_exact_step_2(pipe, buffer, end, remaining, count)
             }
+
+            machine read_exact_step_2(
+                pipe: @|console_process|::PipeReader,
+                buffer: @mutable [u8],
+                end: u64,
+                remaining: u64,
+                count: u64
+            ) -> DrainProgress
+                requires remaining <= end && end <= buffer.length
+                ensures result.length <= buffer.length
+                blocks?
+                terminates by remaining
+                requires remaining > 0u64
+            {
+                transition count > 0u64 && count <= remaining {
+                    true -> blocks? read_exact(pipe, buffer, end, remaining - count),
+                    false -> DrainProgress { ok: false, length: 0u64 }
+                }
+            }
+        }
     }
 }
 
@@ -362,7 +474,8 @@ machine build_source(
     add_newline: bool8,
     buf: @mutable [u8; 32]
 ) -> u64
-    reaches none {
+    reaches none
+{
     let base_len: u64 = match case_kind {
         0u64 -> {
             // "<prefix>x0:"
@@ -424,7 +537,8 @@ machine expected_stdout_for_case(
     case_kind: u64,
     valid: bool8
 ) -> @[u8]
-    reaches none {
+    reaches none
+{
     let outcome: @[u8] = match case_kind {
         0u64 -> "",
         1u64 -> "\x00\x00",
@@ -452,7 +566,8 @@ machine run_case_both_endings(
 ) -> bool8
     blocks?
     terminates?
-    reaches |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |proc_auth|::StandardError {
+    reaches |program_launch|::ProgramLaunch + |time_host|::TimeHost + |process_authority|::StandardError
+{
     blocks? run_one(compiler, header, case_kind, prefix, valid, false, observations) && blocks? run_one(
         compiler,
         header,
@@ -474,7 +589,8 @@ machine run_case_both_endings(
     ) -> bool8
         blocks?
         terminates?
-        reaches |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |proc_auth|::StandardError {
+        reaches |program_launch|::ProgramLaunch + |time_host|::TimeHost + |process_authority|::StandardError
+    {
         mutable src_buf: [u8; 32];
         mutable out_buf: [u8; 256];
         mutable err_buf: [u8; 256];
@@ -516,7 +632,8 @@ machine run_all_cases_for_prefix(
 ) -> bool8
     blocks?
     terminates?
-    reaches |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |proc_auth|::StandardError {
+    reaches |program_launch|::ProgramLaunch + |time_host|::TimeHost + |process_authority|::StandardError
+{
     let valid: bool8 = prefix == 48u8;
     blocks? run_case_both_endings(compiler, header, 0u64, prefix, valid, observations) && blocks? run_case_both_endings(
         compiler,
@@ -543,27 +660,34 @@ machine sweep_prefixes(
 ) -> bool8
     blocks?
     terminates?
-    reaches |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |proc_auth|::StandardError {
+    reaches |program_launch|::ProgramLaunch + |time_host|::TimeHost + |process_authority|::StandardError
+{
     transition byte_val >= 127u64 {
         true -> true,
         false -> blocks? sweep_prefixes_advance(compiler, header, byte_val, observations)
     }
 
-    machine sweep_prefixes_advance(compiler: @[u8], header: @[u8], byte_val: u64, observations: @mutable [u64; 1]) -> bool8
-    blocks?
-    terminates?
-    reaches |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |proc_auth|::StandardError
-        requires byte_val < 127u64 {
-            let skip: bool8 = byte_val == 44u64 || byte_val == 59u64;
-            let ok: bool8 = match skip {
-                true -> true,
-                false -> blocks? run_all_cases_for_prefix(compiler, header, byte_val as u8, observations)
-            };
-            transition ok {
-                false -> false,
-                true -> blocks? sweep_prefixes(compiler, header, byte_val + 1u64, observations)
-            }
+    machine sweep_prefixes_advance(
+        compiler: @[u8],
+        header: @[u8],
+        byte_val: u64,
+        observations: @mutable [u64; 1]
+    ) -> bool8
+        blocks?
+        terminates?
+        reaches |program_launch|::ProgramLaunch + |time_host|::TimeHost + |process_authority|::StandardError
+        requires byte_val < 127u64
+    {
+        let skip: bool8 = byte_val == 44u64 || byte_val == 59u64;
+        let ok: bool8 = match skip {
+            true -> true,
+            false -> blocks? run_all_cases_for_prefix(compiler, header, byte_val as u8, observations)
+        };
+        transition ok {
+            false -> false,
+            true -> blocks? sweep_prefixes(compiler, header, byte_val + 1u64, observations)
         }
+    }
 }
 
 machine format_u64_decimal(
@@ -571,7 +695,8 @@ machine format_u64_decimal(
     out: @mutable [u8; 24]
 ) -> u64
     reaches none
-    ensures result >= 1u64 && result <= 24u64 {
+    ensures result >= 1u64 && result <= 24u64
+{
     mutable reversed_digits: [u8; 24];
     let digit_count: u64 = digits(value, @mutable reversed_digits, 0u64);
     reverse(@reversed_digits, out, digit_count, 0u64);
@@ -585,7 +710,8 @@ machine format_u64_decimal(
         requires count <= 23u64
         reaches none
         ensures result >= 1u64 && result <= 24u64
-        terminates by 24u64 - count {
+        terminates by 24u64 - count
+    {
         let digit_byte: u8 = ((remaining % 10u64) + 48u64) as u8;
         reversed_digits[count] = digit_byte;
         let next_value: u64 = remaining / 10u64;
@@ -604,20 +730,27 @@ machine format_u64_decimal(
     )
         requires total >= 1u64 && total <= 24u64, index <= total
         reaches none
-        terminates by total - index {
+        terminates by total - index
+    {
         transition index == total {
             true -> {},
             false -> reverse_advance(reversed_digits, destination, total, index)
         }
 
-        machine reverse_advance(reversed_digits: @[u8; 24], destination: @mutable [u8; 24], total: u64, index: u64)
-        requires total >= 1u64 && total <= 24u64, index <= total
-        reaches none
-        terminates by total - index
-            requires index != total {
-                destination[index] = reversed_digits[total - 1u64 - index];
-                reverse(reversed_digits, destination, total, index + 1u64)
-            }
+        machine reverse_advance(
+            reversed_digits: @[u8; 24],
+            destination: @mutable [u8; 24],
+            total: u64,
+            index: u64
+        )
+            requires total >= 1u64 && total <= 24u64, index <= total
+            reaches none
+            terminates by total - index
+            requires index != total
+        {
+            destination[index] = reversed_digits[total - 1u64 - index];
+            reverse(reversed_digits, destination, total, index + 1u64)
+        }
     }
 }
 
@@ -627,7 +760,8 @@ machine run_sweep(
 ) -> i32
     blocks?
     terminates?
-    reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost {
+    reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |program_launch|::ProgramLaunch + |time_host|::TimeHost
+{
     mutable observations: [u64; 1] = [0u64];
     let outcome: i32 = match blocks? sweep_prefixes(compiler, header, 33u64, @mutable observations) {
         false -> 1,
@@ -649,51 +783,70 @@ machine read_header(
 ) -> u64
     blocks?
     terminates?
-    reaches |proc_auth|::StandardInput {
+    reaches |process_authority|::StandardInput
+{
     transition offset < bytes.length {
         false -> 0u64,
-        true ->
-            blocks? read_header_advance(bytes, offset)
+        true -> blocks? read_header_advance(bytes, offset)
     }
 
-    machine read_header_advance(bytes: @mutable [u8], offset: u64) -> u64
-    blocks?
-    terminates?
-    reaches |proc_auth|::StandardInput
-        requires offset < bytes.length { let selected_branch: |fs|::IoResult = blocks? |console|::Console::read_stdin_bytes(@mutable bytes[offset..bytes.length]);
+    machine read_header_advance(
+        bytes: @mutable [u8],
+        offset: u64
+    ) -> u64
+        blocks?
+        terminates?
+        reaches |process_authority|::StandardInput
+        requires offset < bytes.length
+    {
+        let selected_branch: |filesystem|::IoResult = blocks? |console|::Console::read_stdin_bytes(@mutable bytes[offset..bytes.length]);
         transition selected_branch {
-                |fs|::IoResult::Error { kind } ->
-                    blocks? read_header_step_2(bytes, offset, kind),
-                |fs|::IoResult::Ok { count } ->
-                    blocks? read_header_step_3(bytes, offset, count)
+            |filesystem|::IoResult::Error { kind } -> blocks? read_header_step_2(bytes, offset, kind),
+            |filesystem|::IoResult::Ok { count } -> blocks? read_header_step_3(bytes, offset, count)
+        }
+
+        machine read_header_step_2(
+            bytes: @mutable [u8],
+            offset: u64,
+            kind: |filesystem|::ErrorKind
+        ) -> u64
+            blocks?
+            terminates?
+            reaches |process_authority|::StandardInput
+            requires offset < bytes.length
+        {
+            transition kind {
+                |filesystem|::ErrorKind::Interrupted -> blocks? read_header(bytes, offset),
+                _ -> 0u64
             }
+        }
 
-        machine read_header_step_2(bytes: @mutable [u8], offset: u64, kind: |fs|::ErrorKind) -> u64
-    blocks?
-    terminates?
-    reaches |proc_auth|::StandardInput
-        requires offset < bytes.length { transition kind {
-                        |fs|::ErrorKind::Interrupted -> blocks? read_header(bytes, offset),
-                        _ -> 0u64
-                    } }
-
-        machine read_header_step_3(bytes: @mutable [u8], offset: u64, count: u64) -> u64
-    blocks?
-    terminates?
-    reaches |proc_auth|::StandardInput
-        requires offset < bytes.length { transition count == 0u64 {
-                        true -> offset,
-                        false -> blocks? read_header(bytes, offset +| count)
-                    } } }
+        machine read_header_step_3(
+            bytes: @mutable [u8],
+            offset: u64,
+            count: u64
+        ) -> u64
+            blocks?
+            terminates?
+            reaches |process_authority|::StandardInput
+            requires offset < bytes.length
+        {
+            transition count == 0u64 {
+                true -> offset,
+                false -> blocks? read_header(bytes, offset +| count)
+            }
+        }
+    }
 }
 
 public machine main()
     blocks?
     terminates?
-    reaches |proc_auth|::StandardInput + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |proc_exit|::ProcessExit + |launch_auth|::ProgramLaunch + |time_host|::TimeHost {
+    reaches |process_authority|::StandardInput + |process_authority|::ProcessArguments + |process_authority|::StandardOutput + |process_authority|::StandardError + |process_exit|::ProcessExit + |program_launch|::ProgramLaunch + |time_host|::TimeHost
+{
     mutable compiler_buf: [u8; 4096];
-    let code: i32 = match |args_svc|::ProcessArgumentReader::read_argument(1u64, @mutable compiler_buf[..]) {
-        |args_svc|::ArgumentRead::Ok { length } -> {
+    let code: i32 = match |arguments|::ProcessArgumentReader::read_argument(1u64, @mutable compiler_buf[..]) {
+        |arguments|::ArgumentRead::Ok { length } -> {
             match length > 0u64 && length <= 4096u64 {
                 false -> {
                     |stderr|::ErrorConsole::write_line("usage: word_prefix ALPHA < FRAMED_COMPILER");
@@ -714,5 +867,5 @@ public machine main()
             2
         }
     };
-    |proc_exit|::ProcessExit::exit_process(code);
+    |process_exit|::ProcessExit::exit_process(code);
 }

@@ -138,17 +138,17 @@ public machine validate_witness_tuple(
 }
 
 machine next_non_erased_decl_loop(
-    decls: @[DeclaredFieldRow],
+    declarations: @[DeclaredFieldRow],
     index: u64
 ) -> u64
-    requires index <= decls.length
-    ensures result <= decls.length
-    terminates by decls.length - index
+    requires index <= declarations.length
+    ensures result <= declarations.length
+    terminates by declarations.length - index
 {
-    let outcome: u64 = match index < decls.length {
+    let outcome: u64 = match index < declarations.length {
         true -> {
-            match decls[index].is_erased {
-                true -> next_non_erased_decl_loop(decls, index + 1u64),
+            match declarations[index].is_erased {
+                true -> next_non_erased_decl_loop(declarations, index + 1u64),
                 false -> index
             }
         },
@@ -158,7 +158,7 @@ machine next_non_erased_decl_loop(
 }
 
 machine check_repacked_field(
-    decl: DeclaredFieldRow,
+    declaration: DeclaredFieldRow,
     init: SuppliedInitRow
 ) -> bool8 {
     let outcome: bool8 = match init.kind == INIT_SCALAR {
@@ -171,7 +171,7 @@ machine check_repacked_field(
                 true -> {
                     // Owner carries its opening through the checked move; Reference
                     // must additionally preserve its original storage version.
-                    match decl.nominal_uses_witness {
+                    match declaration.nominal_uses_witness {
                         true -> {
                             init.has_opening_origin && init.contributor_has_witness
                         },
@@ -187,31 +187,31 @@ machine check_repacked_field(
 }
 
 machine check_construction_fields_loop(
-    decls: @[DeclaredFieldRow],
-    decl_idx: u64,
+    declarations: @[DeclaredFieldRow],
+    declaration_index: u64,
     supplied: @[SuppliedInitRow],
-    sup_idx: u64,
+    sup_index: u64,
     has_repacked: bool8
 ) -> u8
-    requires decl_idx <= decls.length
-    requires sup_idx <= supplied.length
-    terminates by supplied.length - sup_idx
+    requires declaration_index <= declarations.length
+    requires sup_index <= supplied.length
+    terminates by supplied.length - sup_index
 {
-    let next_decl: u64 = next_non_erased_decl_loop(decls, decl_idx);
-    let outcome: u8 = match sup_idx < supplied.length {
+    let next_declaration: u64 = next_non_erased_decl_loop(declarations, declaration_index);
+    let outcome: u8 = match sup_index < supplied.length {
         false -> {
-            match next_decl < decls.length {
+            match next_declaration < declarations.length {
                 true -> CONS_ERR_OMITTED_FIELD,
                 false -> CONS_OK
             }
         },
         true -> {
-            match next_decl < decls.length {
+            match next_declaration < declarations.length {
                 false -> CONS_ERR_FIELD_MISMATCH,
                 true -> {
-                    let decl: DeclaredFieldRow = decls[next_decl];
-                    let init: SuppliedInitRow = supplied[sup_idx];
-                    match decl.field_id != init.field_id {
+                    let declared_field_row: DeclaredFieldRow = declarations[next_declaration];
+                    let init: SuppliedInitRow = supplied[sup_index];
+                    match declared_field_row.field_id != init.field_id {
                         true -> CONS_ERR_FIELD_MISMATCH,
                         false -> {
                             let owned_ok: bool8 = init.kind == INIT_SCALAR || (init.kind == INIT_STRUCTURAL && init.access == ACCESS_OWNED);
@@ -221,10 +221,20 @@ machine check_construction_fields_loop(
                                     match init.has_producer_type && init.substitution_admits {
                                         false -> CONS_ERR_SUBSTITUTION_MISMATCH,
                                         true -> {
-                                            let repacked_ok: bool8 = !has_repacked || !decl.uses_repacked_witness || check_repacked_field(decl, init);
+                                            let repacked_ok: bool8 = !has_repacked || !declared_field_row.uses_repacked_witness || check_repacked_field(
+                                                declared_field_row,
+                                                init
+                                            );
                                             match repacked_ok {
                                                 false -> CONS_ERR_REPACKED_STALE_OR_MISSING,
-                                                true -> check_construction_fields_loop(decls, next_decl + 1u64, supplied, sup_idx + 1u64, has_repacked)
+                                                true ->
+                                                    check_construction_fields_loop(
+                                                        declarations,
+                                                        next_declaration + 1u64,
+                                                        supplied,
+                                                        sup_index + 1u64,
+                                                        has_repacked
+                                                    )
                                             }
                                         }
                                     }
@@ -241,9 +251,9 @@ machine check_construction_fields_loop(
 
 // 1:1 with field-by-field construction validation in `construction::construction`.
 public machine validate_construction_fields(
-    decls: @[DeclaredFieldRow],
+    declarations: @[DeclaredFieldRow],
     supplied: @[SuppliedInitRow],
     has_repacked: bool8
 ) -> u8 {
-    check_construction_fields_loop(decls, 0u64, supplied, 0u64, has_repacked)
+    check_construction_fields_loop(declarations, 0u64, supplied, 0u64, has_repacked)
 }

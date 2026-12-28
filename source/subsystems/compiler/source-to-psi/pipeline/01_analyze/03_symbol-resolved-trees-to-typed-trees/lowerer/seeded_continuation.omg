@@ -65,8 +65,8 @@ machine scan_selected_duplicates(
     let outcome: bool8 = match outer == selected.length {
         true -> true,
         false -> {
-            let dup_idx: u64 = find_selected_ordinal(selected, selected[outer], outer + 1u64);
-            match dup_idx < selected.length {
+            let duplicate_index: u64 = find_selected_ordinal(selected, selected[outer], outer + 1u64);
+            match duplicate_index < selected.length {
                 true -> false,
                 false -> scan_selected_duplicates(selected, outer + 1u64)
             }

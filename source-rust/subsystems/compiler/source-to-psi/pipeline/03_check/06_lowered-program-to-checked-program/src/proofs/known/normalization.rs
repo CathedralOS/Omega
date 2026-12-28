@@ -123,10 +123,10 @@ impl<'parent> BranchPreparation<'parent> {
             let Some(Some(child_eq_idx)) = child_defined.get(value).copied() else {
                 continue;
             };
-            let child_fact_idx = child_equations[child_eq_idx];
+            let child_fact_index = child_equations[child_eq_idx];
             let parent_prop = parent_facts[parent_fact_idx].proposition();
-            let child_prop = child_facts[child_fact_idx].proposition();
-            if (self.parent_declaration(child_fact_idx, parent_prepared) == Some(parent_fact_idx)
+            let child_prop = child_facts[child_fact_index].proposition();
+            if (self.parent_declaration(child_fact_index, parent_prepared) == Some(parent_fact_idx)
                 || std::ptr::eq(parent_prop, child_prop)
                 || parent_prop == child_prop)
                 && parent_fact_idx < map.len()
@@ -162,11 +162,11 @@ impl<'parent> BranchPreparation<'parent> {
         mapped.clear();
         let mut all_shared = true;
         for &old_eq_fact in previous {
-            let child_eq_idx = parent_eq_to_child_eq.get(old_eq_fact).copied().flatten()?;
-            let child_fact_idx = child_equations[child_eq_idx];
+            let child_eq_index = parent_eq_to_child_eq.get(old_eq_fact).copied().flatten()?;
+            let child_fact_index = child_equations[child_eq_index];
             all_shared &=
-                child_facts[child_fact_idx].shares_proof_cell_with(&parent_facts[old_eq_fact]);
-            mapped.push(child_eq_idx);
+                child_facts[child_fact_index].shares_proof_cell_with(&parent_facts[old_eq_fact]);
+            mapped.push(child_eq_index);
         }
         let outcome = if row.result == old {
             Inherited::Unchanged
@@ -224,8 +224,9 @@ impl<'parent> BranchPreparation<'parent> {
         let mut all_shared = facts[index].shares_proof_cell_with(&parent[old]);
         for (&old_eq, &eq_index) in previous.iter().zip(selected) {
             let current = equations[eq_index];
-            let matches_decl = self.parent_declaration(current, prepared) == Some(old_eq);
-            if !matches_decl && parent[old_eq].proposition() != facts[current].proposition() {
+            let matches_declaration = self.parent_declaration(current, prepared) == Some(old_eq);
+            if !matches_declaration && parent[old_eq].proposition() != facts[current].proposition()
+            {
                 return None;
             }
             all_shared &= facts[current].shares_proof_cell_with(&parent[old_eq]);

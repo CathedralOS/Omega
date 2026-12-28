@@ -982,7 +982,7 @@ impl TerminalExecution<'_> {
                         .find(|row| row.field == field_id)
                     && !field_qual.value_type.qualifications.is_empty()
                 {
-                    let value_decl = terminal_psi::ValueDeclaration {
+                    let value_declaration = terminal_psi::ValueDeclaration {
                         id: semantic_vocabulary::ValueId::new(1).expect("nonzero"),
                         scalar_type: field_qual.value_type.scalar_type,
                         qualifications: field_qual.value_type.qualifications,
@@ -992,7 +992,7 @@ impl TerminalExecution<'_> {
                         self.program.catalogs.types.structural_domains.iter(),
                         &self.program.catalogs.types.scalar_qualifications,
                         value.structural_type,
-                        &value_decl,
+                        &value_declaration,
                     ) else {
                         return Err(malformed());
                     };

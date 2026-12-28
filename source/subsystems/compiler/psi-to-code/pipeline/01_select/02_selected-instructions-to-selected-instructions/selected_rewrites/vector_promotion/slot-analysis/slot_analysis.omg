@@ -167,20 +167,20 @@ public machine collect_multi_def_flags_with_origins(
     }
 
     machine scan_edge_params(
-        params: @[u64],
+        parameters: @[u64],
         index: u64,
         count: u64,
         counts: @mutable [u32],
         seen: @mutable [bool8],
         multi: @mutable [bool8]
     )
-        requires index <= params.length && count <= counts.length && count <= seen.length && count <= multi.length
-        terminates by params.length - index
+        requires index <= parameters.length && count <= counts.length && count <= seen.length && count <= multi.length
+        terminates by parameters.length - index
     {
-        match index < params.length {
+        match index < parameters.length {
             false -> {},
             true -> {
-                let value: u64 = params[index];
+                let value: u64 = parameters[index];
                 match value < count && !seen[value] {
                     true -> {
                         seen[value] = true;
@@ -188,26 +188,26 @@ public machine collect_multi_def_flags_with_origins(
                     },
                     false -> {}
                 };
-                scan_edge_params(params, index + 1u64, count, counts, seen, multi)
+                scan_edge_params(parameters, index + 1u64, count, counts, seen, multi)
             }
         };
     }
 
     machine scan_inst_defs(
-        defs: @[u64],
+        definitions: @[u64],
         index: u64,
         count: u64,
         counts: @mutable [u32],
         multi: @mutable [bool8]
     )
-        requires index <= defs.length && count <= counts.length && count <= multi.length
-        terminates by defs.length - index
+        requires index <= definitions.length && count <= counts.length && count <= multi.length
+        terminates by definitions.length - index
     {
-        match index < defs.length {
+        match index < definitions.length {
             false -> {},
             true -> {
-                record_def(defs[index], count, counts, multi);
-                scan_inst_defs(defs, index + 1u64, count, counts, multi)
+                record_def(definitions[index], count, counts, multi);
+                scan_inst_defs(definitions, index + 1u64, count, counts, multi)
             }
         };
     }
@@ -307,20 +307,20 @@ machine slot_index(
     machine search(
         xs: @[Slot],
         key: u64,
-        lo: u64,
-        hi: u64
+        lower_bound: u64,
+        upper_bound: u64
     ) -> u64
-        requires lo <= hi && hi <= xs.length
-        terminates by hi - lo
+        requires lower_bound <= upper_bound && upper_bound <= xs.length
+        terminates by upper_bound - lower_bound
     {
-        let outcome: u64 = match lo < hi {
+        let outcome: u64 = match lower_bound < upper_bound {
             false -> xs.length,
             true -> {
-                let mid: u64 = lo + (hi - lo) / 2;
+                let midpoint: u64 = lower_bound + (upper_bound - lower_bound) / 2;
                 match {
-                    xs[mid].slot_id == key -> mid,
-                    xs[mid].slot_id < key -> search(xs, key, mid + 1, hi),
-                    _ -> search(xs, key, lo, mid)
+                    xs[midpoint].slot_id == key -> midpoint,
+                    xs[midpoint].slot_id < key -> search(xs, key, midpoint + 1, upper_bound),
+                    _ -> search(xs, key, lower_bound, midpoint)
                 }
             }
         };
@@ -461,10 +461,10 @@ public machine propagate_local_ptrs(
     machine index_edges(
         es: @[PtrDeriveInst],
         first: @mutable [u64],
-        prev: @mutable [u64],
+        previous: @mutable [u64],
         index: u64
     )
-        requires index <= es.length && es.length <= prev.length
+        requires index <= es.length && es.length <= previous.length
         terminates by es.length - index
     {
         match index < es.length {
@@ -473,12 +473,12 @@ public machine propagate_local_ptrs(
                 let source: u64 = es[index].src_vreg;
                 match source < first.length {
                     true -> {
-                        prev[index] = first[source];
+                        previous[index] = first[source];
                         first[source] = index + 1;
                     },
                     false -> {}
                 };
-                index_edges(es, first, prev, index + 1)
+                index_edges(es, first, previous, index + 1)
             }
         };
     }
@@ -663,11 +663,11 @@ public machine flat_set_contains(
 
     machine search(
         entries: @[u64],
-        lo: u64,
+        lower_bound: u64,
         span: u64,
         key: u64
     ) -> bool8
-        requires lo <= entries.length && span <= entries.length - lo
+        requires lower_bound <= entries.length && span <= entries.length - lower_bound
         terminates by span
     {
         let outcome: bool8 = match span == 0u64 {
@@ -675,17 +675,17 @@ public machine flat_set_contains(
             _ -> {
                 let span_m1: u64 = span - 1u64;
                 let half: u64 = span / 2u64;
-                match half <= span_m1 && half < entries.length - lo {
+                match half <= span_m1 && half < entries.length - lower_bound {
                     false -> false,
                     true -> {
-                        let mid: u64 = lo + half;
-                        let current: u64 = entries[mid];
+                        let midpoint: u64 = lower_bound + half;
+                        let current: u64 = entries[midpoint];
                         match current == key {
                             true -> true,
                             _ ->
                                 match current < key {
-                                    true -> search(entries, mid + 1u64, span_m1 - half, key),
-                                    _ -> search(entries, lo, half, key)
+                                    true -> search(entries, midpoint + 1u64, span_m1 - half, key),
+                                    _ -> search(entries, lower_bound, half, key)
                                 }
                         }
                     }

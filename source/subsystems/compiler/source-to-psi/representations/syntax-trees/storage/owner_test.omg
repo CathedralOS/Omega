@@ -1,13 +1,13 @@
 // Unit & parity tests for `owner.omg`.
 
-use storage/owner.omg as own;
+use storage/owner.omg;
 use storage/string_pool.omg as strings;
-use {system}/virtual_memory/virtual_memory.omg as vm;
+use {system}/virtual_memory/virtual_memory.omg;
 
 public data OwnerTestBufs [linear] {
-    left: |own|::SyntaxTextOwner;
-    right: |own|::SyntaxTextOwner;
-    merged: |own|::SyntaxTextOwner;
+    left: |owner|::SyntaxTextOwner;
+    right: |owner|::SyntaxTextOwner;
+    merged: |owner|::SyntaxTextOwner;
     gens: [u32; 4];
 }
 
@@ -15,50 +15,50 @@ public trait OwnerTests {
     machine run(
         bufs: @mutable OwnerTestBufs
     )
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
         crashes? Trap;
 }
 
-public data OwnerTestFn = machine(bufs: @mutable OwnerTestBufs) reaches |vm|::OsPageMemory crashes? Trap;
+public data OwnerTestFn = machine(bufs: @mutable OwnerTestBufs) reaches |virtual_memory|::OsPageMemory crashes? Trap;
 
 public machine with_owner_bufs<const Test: OwnerTestFn>()
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    match |own|::owner_create() {
-        |own|::SyntaxTextOwnerCreateOutcome::Failed -> {
+    match |owner|::owner_create() {
+        |owner|::SyntaxTextOwnerCreateOutcome::Failed -> {
             crash Trap;
         },
-        |own|::SyntaxTextOwnerCreateOutcome::Ok { owner as left } ->
-            match |own|::owner_create() {
-                |own|::SyntaxTextOwnerCreateOutcome::Failed -> {
-                    |own|::owner_release(move left);
+        |owner|::SyntaxTextOwnerCreateOutcome::Ok { owner as left } ->
+            match |owner|::owner_create() {
+                |owner|::SyntaxTextOwnerCreateOutcome::Failed -> {
+                    |owner|::owner_release(move left);
                     crash Trap;
                 },
-                |own|::SyntaxTextOwnerCreateOutcome::Ok { owner as right } ->
-                    match |own|::owner_create() {
-                        |own|::SyntaxTextOwnerCreateOutcome::Failed -> {
-                            |own|::owner_release(move right);
-                            |own|::owner_release(move left);
+                |owner|::SyntaxTextOwnerCreateOutcome::Ok { owner as right } ->
+                    match |owner|::owner_create() {
+                        |owner|::SyntaxTextOwnerCreateOutcome::Failed -> {
+                            |owner|::owner_release(move right);
+                            |owner|::owner_release(move left);
                             crash Trap;
                         },
-                        |own|::SyntaxTextOwnerCreateOutcome::Ok { owner as merged } -> {
-                            mutable bufs: OwnerTestBufs = OwnerTestBufs {
+                        |owner|::SyntaxTextOwnerCreateOutcome::Ok { owner as merged } -> {
+                            mutable buffers: OwnerTestBufs = OwnerTestBufs {
                                 left: move left,
                                 right: move right,
                                 merged: move merged,
                                 gens: zero_value::<[u32; 4]>()
                             };
-                            Test(@mutable bufs);
+                            Test(@mutable buffers);
                             let {
                                 left as done_left,
                                 right as done_right,
                                 merged as done_merged,
                                 gens as _
-                            } = move bufs;
-                            |own|::owner_release(move done_merged);
-                            |own|::owner_release(move done_right);
-                            |own|::owner_release(move done_left);
+                            } = move buffers;
+                            |owner|::owner_release(move done_merged);
+                            |owner|::owner_release(move done_right);
+                            |owner|::owner_release(move done_left);
                         }
                     }
             }
@@ -89,104 +89,105 @@ public machine test_retain_lookup_merge_and_generation_validation(
     bufs: @mutable OwnerTestBufs
 )
     satisfies OwnerTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     // Left owns generations 2, 6, 10; right owns 1, 6 (duplicate), 8, 12
-    |own|::owner_init(@mutable bufs.left);
-    |own|::owner_init(@mutable bufs.right);
+    |owner|::owner_init(@mutable bufs.left);
+    |owner|::owner_init(@mutable bufs.right);
 
-    let h2: |own|::RetainedSourceHandle = |own|::owner_retain(@mutable bufs.left, 2u32, 20u32, 2u32);
-    let h6_l: |own|::RetainedSourceHandle = |own|::owner_retain(@mutable bufs.left, 6u32, 60u32, 6u32);
-    let h10: |own|::RetainedSourceHandle = |own|::owner_retain(@mutable bufs.left, 10u32, 100u32, 10u32);
-    require_true(h2.arena_index == 1u32 && h6_l.arena_index == 1u32 && h10.arena_index == 1u32);
+    let first_retained_source_handle: |owner|::RetainedSourceHandle = |owner|::owner_retain(@mutable bufs.left, 2u32, 20u32, 2u32);
+    let second_retained_source_handle: |owner|::RetainedSourceHandle = |owner|::owner_retain(@mutable bufs.left, 6u32, 60u32, 6u32);
+    let third_retained_source_handle: |owner|::RetainedSourceHandle = |owner|::owner_retain(@mutable bufs.left, 10u32, 100u32, 10u32);
+    require_true(first_retained_source_handle.arena_index == 1u32 && second_retained_source_handle.arena_index == 1u32 && third_retained_source_handle.arena_index == 1u32);
 
     // Reject zero or non-monotonic retain
-    let h_zero: |own|::RetainedSourceHandle = |own|::owner_retain(@mutable bufs.left, 0u32, 0u32, 0u32);
-    let h_back: |own|::RetainedSourceHandle = |own|::owner_retain(@mutable bufs.left, 10u32, 0u32, 0u32);
+    let h_zero: |owner|::RetainedSourceHandle = |owner|::owner_retain(@mutable bufs.left, 0u32, 0u32, 0u32);
+    let h_back: |owner|::RetainedSourceHandle = |owner|::owner_retain(@mutable bufs.left, 10u32, 0u32, 0u32);
     require_true(h_zero.arena_index == 0u32 && h_back.arena_index == 0u32);
 
-    let h1: |own|::RetainedSourceHandle = |own|::owner_retain(@mutable bufs.right, 1u32, 10u32, 1u32);
-    let h6_r: |own|::RetainedSourceHandle = |own|::owner_retain(@mutable bufs.right, 6u32, 999u32, 9u32);
-    let h8: |own|::RetainedSourceHandle = |own|::owner_retain(@mutable bufs.right, 8u32, 80u32, 8u32);
-    let h12: |own|::RetainedSourceHandle = |own|::owner_retain(@mutable bufs.right, 12u32, 120u32, 12u32);
-    require_true(h1.arena_index == 1u32 && h6_r.arena_index == 1u32 && h8.arena_index == 1u32 && h12.arena_index == 1u32);
+    let fourth_retained_source_handle: |owner|::RetainedSourceHandle = |owner|::owner_retain(@mutable bufs.right, 1u32, 10u32, 1u32);
+    let fifth_retained_source_handle: |owner|::RetainedSourceHandle = |owner|::owner_retain(@mutable bufs.right, 6u32, 999u32, 9u32);
+    let sixth_retained_source_handle: |owner|::RetainedSourceHandle = |owner|::owner_retain(@mutable bufs.right, 8u32, 80u32, 8u32);
+    let seventh_retained_source_handle: |owner|::RetainedSourceHandle = |owner|::owner_retain(@mutable bufs.right, 12u32, 120u32, 12u32);
+    require_true(fourth_retained_source_handle.arena_index == 1u32 && fifth_retained_source_handle.arena_index == 1u32 && sixth_retained_source_handle.arena_index == 1u32
+        && seventh_retained_source_handle.arena_index == 1u32);
 
     // Interleaved merge: deduplicates generation 6 preserving left's offset (60), total 6 entries
-    require_true(|own|::owner_merge_into(@bufs.left, @bufs.right, @mutable bufs.merged));
+    require_true(|owner|::owner_merge_into(@bufs.left, @bufs.right, @mutable bufs.merged));
     require_true(bufs.merged.count == 6u64);
-    require_true(|own|::owner_entry_at(@bufs.merged, 0u64).generation == 1u32);
-    require_true(|own|::owner_entry_at(@bufs.merged, 1u64).generation == 2u32);
-    require_true(|own|::owner_entry_at(@bufs.merged, 2u64).generation == 6u32 && |own|::owner_entry_at(@bufs.merged, 2u64).text_offset == 60u32);
-    require_true(|own|::owner_entry_at(@bufs.merged, 3u64).generation == 8u32);
-    require_true(|own|::owner_entry_at(@bufs.merged, 4u64).generation == 10u32);
-    require_true(|own|::owner_entry_at(@bufs.merged, 5u64).generation == 12u32);
+    require_true(|owner|::owner_entry_at(@bufs.merged, 0u64).generation == 1u32);
+    require_true(|owner|::owner_entry_at(@bufs.merged, 1u64).generation == 2u32);
+    require_true(|owner|::owner_entry_at(@bufs.merged, 2u64).generation == 6u32 && |owner|::owner_entry_at(@bufs.merged, 2u64).text_offset == 60u32);
+    require_true(|owner|::owner_entry_at(@bufs.merged, 3u64).generation == 8u32);
+    require_true(|owner|::owner_entry_at(@bufs.merged, 4u64).generation == 10u32);
+    require_true(|owner|::owner_entry_at(@bufs.merged, 5u64).generation == 12u32);
 
     // Lookup: last-entry fast path (12), binary search (1, 6, 8), miss (7), wrong arena (0)
-    let r12: |own|::RetainedSourceEntry = |own|::owner_lookup(@bufs.merged, h12);
-    let second_value: |own|::RetainedSourceEntry = |own|::owner_lookup(@bufs.merged, h1);
-    let r6: |own|::RetainedSourceEntry = |own|::owner_lookup(@bufs.merged, h6_l);
-    let r_miss: |own|::RetainedSourceEntry = |own|::owner_lookup(@bufs.merged, |own|::RetainedSourceHandle { arena_index: 1u32, generation: 7u32 });
-    let r_bad_arena: |own|::RetainedSourceEntry = |own|::owner_lookup(@bufs.merged, |own|::RetainedSourceHandle { arena_index: 2u32, generation: 12u32 });
-    require_true(r12.generation != 0 && r12.text_offset == 120u32);
-    require_true(second_value.generation != 0 && second_value.text_offset == 10u32);
-    require_true(r6.generation != 0 && r6.text_offset == 60u32);
+    let first_retained_source_entry: |owner|::RetainedSourceEntry = |owner|::owner_lookup(@bufs.merged, seventh_retained_source_handle);
+    let second_retained_source_entry: |owner|::RetainedSourceEntry = |owner|::owner_lookup(@bufs.merged, fourth_retained_source_handle);
+    let third_retained_source_entry: |owner|::RetainedSourceEntry = |owner|::owner_lookup(@bufs.merged, second_retained_source_handle);
+    let r_miss: |owner|::RetainedSourceEntry = |owner|::owner_lookup(@bufs.merged, |owner|::RetainedSourceHandle { arena_index: 1u32, generation: 7u32 });
+    let r_bad_arena: |owner|::RetainedSourceEntry = |owner|::owner_lookup(@bufs.merged, |owner|::RetainedSourceHandle { arena_index: 2u32, generation: 12u32 });
+    require_true(first_retained_source_entry.generation != 0 && first_retained_source_entry.text_offset == 120u32);
+    require_true(second_retained_source_entry.generation != 0 && second_retained_source_entry.text_offset == 10u32);
+    require_true(third_retained_source_entry.generation != 0 && third_retained_source_entry.text_offset == 60u32);
     require_true(r_miss.generation == 0 && r_bad_arena.generation == 0);
 
-    let empty: |own|::RetainedSourceHandle = |own|::owner_retain(@mutable bufs.merged, 13, 0, 0);
-    let entry: |own|::RetainedSourceEntry = |own|::owner_lookup(@bufs.merged, empty);
+    let empty: |owner|::RetainedSourceHandle = |owner|::owner_retain(@mutable bufs.merged, 13, 0, 0);
+    let entry: |owner|::RetainedSourceEntry = |owner|::owner_lookup(@bufs.merged, empty);
     require_true(entry.generation == 13 && entry.text_len == 0 && entry.text_offset == 0);
-    require_true(|own|::owner_lookup(@bufs.merged, |own|::RetainedSourceHandle { .. }).generation == 0);
+    require_true(|owner|::owner_lookup(@bufs.merged, |owner|::RetainedSourceHandle { .. }).generation == 0);
 
     // Fast-path disjoint append merge (left [2, 6, 10] + right [20])
-    |own|::owner_init(@mutable bufs.right);
-    let h20: |own|::RetainedSourceHandle = |own|::owner_retain(@mutable bufs.right, 20u32, 200u32, 20u32);
-    require_true(|own|::owner_merge_into(@bufs.left, @bufs.right, @mutable bufs.merged));
+    |owner|::owner_init(@mutable bufs.right);
+    let eighth_retained_source_handle: |owner|::RetainedSourceHandle = |owner|::owner_retain(@mutable bufs.right, 20u32, 200u32, 20u32);
+    require_true(|owner|::owner_merge_into(@bufs.left, @bufs.right, @mutable bufs.merged));
     require_true(bufs.merged.count == 4u64);
-    let r20: |own|::RetainedSourceEntry = |own|::owner_lookup(@bufs.merged, h20);
-    require_true(r20.generation != 0 && r20.text_offset == 200u32);
+    let sixth_retained_source_entry: |owner|::RetainedSourceEntry = |owner|::owner_lookup(@bufs.merged, eighth_retained_source_handle);
+    require_true(sixth_retained_source_entry.generation != 0 && sixth_retained_source_entry.text_offset == 200u32);
 
     // Storage strict-generation validation: strictly increasing passes, zero or duplicate fails
     bufs.gens[0u64] = 1u32;
     bufs.gens[1u64] = 4u32;
     bufs.gens[2u64] = 9u32;
-    require_true(|own|::validate_strict_generations(@bufs.gens[..], 3u64));
+    require_true(|owner|::validate_strict_generations(@bufs.gens[..], 3u64));
     bufs.gens[1u64] = 1u32;
-    require_true(!|own|::validate_strict_generations(@bufs.gens[..], 3u64));
+    require_true(!|owner|::validate_strict_generations(@bufs.gens[..], 3u64));
     bufs.gens[0u64] = 0u32;
-    require_true(!|own|::validate_strict_generations(@bufs.gens[..], 1u64));
+    require_true(!|owner|::validate_strict_generations(@bufs.gens[..], 1u64));
 }
 
 public machine test_dynamic_growth_beyond_legacy_32_entry_cap(
     bufs: @mutable OwnerTestBufs
 )
     satisfies OwnerTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    |own|::owner_init(@mutable bufs.left);
-    |own|::owner_init(@mutable bufs.right);
-    |own|::owner_init(@mutable bufs.merged);
+    |owner|::owner_init(@mutable bufs.left);
+    |owner|::owner_init(@mutable bufs.right);
+    |owner|::owner_init(@mutable bufs.merged);
     // Left gets 40 odd generations (1, 3, ..., 79); right gets 40 even generations (2, 4, ..., 80).
     fill(@mutable bufs.left, 1u32, 40u32);
     fill(@mutable bufs.right, 2u32, 40u32);
-    let shared: |own|::RetainedSourceHandle = |own|::owner_retain(@mutable bufs.left, 80u32, 999u32, 1u32);
+    let shared: |owner|::RetainedSourceHandle = |owner|::owner_retain(@mutable bufs.left, 80u32, 999u32, 1u32);
     require_true(shared.generation == 80u32);
     // Union has 80 distinct entries (> legacy 32-entry fixed cap) with left winning generation 80.
-    require_true(|own|::owner_merge_into(@bufs.left, @bufs.right, @mutable bufs.merged));
+    require_true(|owner|::owner_merge_into(@bufs.left, @bufs.right, @mutable bufs.merged));
     require_true(bufs.merged.count == 80u64);
-    let duplicate: |own|::RetainedSourceEntry = |own|::owner_lookup(@bufs.merged, shared);
+    let duplicate: |owner|::RetainedSourceEntry = |owner|::owner_lookup(@bufs.merged, shared);
     require_true(duplicate.generation == 80u32 && duplicate.text_offset == 999u32);
-    require_true(|own|::owner_entry_at(@bufs.merged, 0u64).generation == 1u32);
-    require_true(|own|::owner_entry_at(@bufs.merged, 78u64).generation == 79u32);
-    require_true(|own|::owner_entry_at(@bufs.merged, 79u64).generation == 80u32);
+    require_true(|owner|::owner_entry_at(@bufs.merged, 0u64).generation == 1u32);
+    require_true(|owner|::owner_entry_at(@bufs.merged, 78u64).generation == 79u32);
+    require_true(|owner|::owner_entry_at(@bufs.merged, 79u64).generation == 80u32);
 
     machine fill(
-        owner: @mutable |own|::SyntaxTextOwner,
+        owner: @mutable |owner|::SyntaxTextOwner,
         first: u32,
         remaining: u32
     )
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         terminates by remaining
     {
@@ -196,16 +197,16 @@ public machine test_dynamic_growth_beyond_legacy_32_entry_cap(
         }
 
         machine fill_advance(
-            owner: @mutable |own|::SyntaxTextOwner,
+            owner: @mutable |owner|::SyntaxTextOwner,
             first: u32,
             remaining: u32
         )
-            reaches |vm|::OsPageMemory
+            reaches |virtual_memory|::OsPageMemory
             crashes? Trap
             terminates by remaining
             requires remaining > 0u32 && first <= 200u32
         {
-            let handle: |own|::RetainedSourceHandle = |own|::owner_retain(owner, first, first, 1u32);
+            let handle: |owner|::RetainedSourceHandle = |owner|::owner_retain(owner, first, first, 1u32);
             require_true(handle.generation == first);
             fill(owner, first + 2u32, remaining - 1u32)
         }
@@ -216,7 +217,7 @@ public machine test_interned_spelling_ranges(
     bufs: @mutable OwnerTestBufs
 )
     satisfies OwnerTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     match |strings|::string_pool_create() {
@@ -247,7 +248,7 @@ public machine test_spelling_borrows_only_the_bytes(
     bufs: @mutable OwnerTestBufs
 )
     satisfies OwnerTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     let bytes: @[u8] = "abcd";
@@ -268,7 +269,7 @@ public machine test_string_pool_epoch_clear_and_wraparound(
     bufs: @mutable OwnerTestBufs
 )
     satisfies OwnerTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     match |strings|::string_pool_create() {
@@ -314,57 +315,60 @@ public machine test_single_source_inline_lookup_and_stale_overflow_twins(
     _bufs: @mutable OwnerTestBufs
 )
     satisfies OwnerTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    match |own|::owner_create() {
-        |own|::SyntaxTextOwnerCreateOutcome::Failed -> {
+    match |owner|::owner_create() {
+        |owner|::SyntaxTextOwnerCreateOutcome::Failed -> {
             crash Trap;
         },
-        |own|::SyntaxTextOwnerCreateOutcome::Ok { owner as created } -> {
-            mutable text_owner: |own|::SyntaxTextOwner = move created;
+        |owner|::SyntaxTextOwnerCreateOutcome::Ok { owner as created } -> {
+            mutable text_owner: |owner|::SyntaxTextOwner = move created;
             // Positive twin 1: restored single-source inline slot resolves even when overflow is empty.
             text_owner.count = 1u64;
-            text_owner.sources[0u64] = |own|::RetainedSourceEntry { generation: 42u32, text_offset: 12u32, text_len: 99u32 };
-            let handle_ok: |own|::RetainedSourceHandle = |own|::RetainedSourceHandle {
-                arena_index: |own|::RETAINED_SOURCE_ARENA_INDEX,
+            text_owner.sources[0u64] = |owner|::RetainedSourceEntry { generation: 42u32, text_offset: 12u32, text_len: 99u32 };
+            let handle_ok: |owner|::RetainedSourceHandle = |owner|::RetainedSourceHandle {
+                arena_index: |owner|::RETAINED_SOURCE_ARENA_INDEX,
                 generation: 42u32
             };
-            let found: |own|::RetainedSourceEntry = |own|::owner_lookup(@text_owner, handle_ok);
+            let found: |owner|::RetainedSourceEntry = |owner|::owner_lookup(@text_owner, handle_ok);
             require_true(found.generation == 42u32 && found.text_offset == 12u32 && found.text_len == 99u32);
-            let at0: |own|::RetainedSourceEntry = |own|::owner_entry_at(@text_owner, 0u64);
-            require_true(at0.generation == 42u32 && at0.text_len == 99u32);
+            let first_retained_source_entry: |owner|::RetainedSourceEntry = |owner|::owner_entry_at(@text_owner, 0u64);
+            require_true(first_retained_source_entry.generation == 42u32 && first_retained_source_entry.text_len == 99u32);
 
             // Negative twins: mismatched generation, zero generation, invalid arena, out-of-range index, or count == 0 fail closed.
-            let wrong_gen: |own|::RetainedSourceEntry = |own|::owner_lookup(
+            let wrong_gen: |owner|::RetainedSourceEntry = |owner|::owner_lookup(
                 @text_owner,
-                |own|::RetainedSourceHandle {
-                    arena_index: |own|::RETAINED_SOURCE_ARENA_INDEX,
+                |owner|::RetainedSourceHandle {
+                    arena_index: |owner|::RETAINED_SOURCE_ARENA_INDEX,
                     generation: 43u32
                 }
             );
             require_true(wrong_gen.generation == 0u32);
-            let zero_gen: |own|::RetainedSourceEntry = |own|::owner_lookup(
+            let zero_gen: |owner|::RetainedSourceEntry = |owner|::owner_lookup(
                 @text_owner,
-                |own|::RetainedSourceHandle {
-                    arena_index: |own|::RETAINED_SOURCE_ARENA_INDEX,
+                |owner|::RetainedSourceHandle {
+                    arena_index: |owner|::RETAINED_SOURCE_ARENA_INDEX,
                     generation: 0u32
                 }
             );
             require_true(zero_gen.generation == 0u32);
-            let bad_arena: |own|::RetainedSourceEntry = |own|::owner_lookup(@text_owner, |own|::RetainedSourceHandle { arena_index: 99u32, generation: 42u32 });
+            let bad_arena: |owner|::RetainedSourceEntry = |owner|::owner_lookup(
+                @text_owner,
+                |owner|::RetainedSourceHandle { arena_index: 99u32, generation: 42u32 }
+            );
             require_true(bad_arena.generation == 0u32);
-            require_true(|own|::owner_entry_at(@text_owner, 1u64).generation == 0u32);
-            |own|::owner_init(@mutable text_owner);
-            require_true(|own|::owner_lookup(@text_owner, handle_ok).generation == 0u32);
-            require_true(|own|::owner_entry_at(@text_owner, 0u64).generation == 0u32);
+            require_true(|owner|::owner_entry_at(@text_owner, 1u64).generation == 0u32);
+            |owner|::owner_init(@mutable text_owner);
+            require_true(|owner|::owner_lookup(@text_owner, handle_ok).generation == 0u32);
+            require_true(|owner|::owner_entry_at(@text_owner, 0u64).generation == 0u32);
 
             // Positive twin 2: owner_retain populates both inline slot 0 and overflow cleanly after reset.
-            let retained: |own|::RetainedSourceHandle = |own|::owner_retain(@mutable text_owner, 77u32, 0u32, 256u32);
-            require_true(retained.arena_index == |own|::RETAINED_SOURCE_ARENA_INDEX && retained.generation == 77u32);
-            let found2: |own|::RetainedSourceEntry = |own|::owner_lookup(@text_owner, retained);
-            require_true(found2.generation == 77u32 && found2.text_len == 256u32);
-            |own|::owner_release(move text_owner);
+            let retained: |owner|::RetainedSourceHandle = |owner|::owner_retain(@mutable text_owner, 77u32, 0u32, 256u32);
+            require_true(retained.arena_index == |owner|::RETAINED_SOURCE_ARENA_INDEX && retained.generation == 77u32);
+            let second_retained_source_entry: |owner|::RetainedSourceEntry = |owner|::owner_lookup(@text_owner, retained);
+            require_true(second_retained_source_entry.generation == 77u32 && second_retained_source_entry.text_len == 256u32);
+            |owner|::owner_release(move text_owner);
         }
     };
 }

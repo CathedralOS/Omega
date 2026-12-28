@@ -2,22 +2,22 @@
 // Ports unit tests from `source-rust/subsystems/compiler/build/model/`:
 // `tests/accounts.rs`, `tests/cached_usage.rs`, `receipts/tests.rs`, and `values.rs`.
 
-use {wire}/hashes/digest_encoder.omg as dde;
-use accounting/accounting.omg as acc;
-use accounting/receipts.omg as rec;
-use accounting/work.omg as wk;
-use contracts.omg as c;
+use {wire}/hashes/digest_encoder.omg;
+use accounting/accounting.omg;
+use accounting/receipts.omg;
+use accounting/work.omg;
+use contracts.omg;
 use model.omg as bm_ep;
-use policy/admission.omg as adm;
-use policy/behavior_exclusions.omg as be;
+use policy/admission.omg;
+use policy/behavior_exclusions.omg;
 use policy/values.omg as val;
 
 public data BuildModelTestBufs {
-    sponsor_a: |acc|::BuildEvaluationSponsor;
-    sponsor_b: |acc|::BuildEvaluationSponsor;
-    inv_a: |acc|::EvaluationInvocationAccount;
-    inv_b: |acc|::EvaluationInvocationAccount;
-    enc: |dde|::DomainDigestEncoder;
+    sponsor_a: |accounting|::BuildEvaluationSponsor;
+    sponsor_b: |accounting|::BuildEvaluationSponsor;
+    inv_a: |accounting|::EvaluationInvocationAccount;
+    inv_b: |accounting|::EvaluationInvocationAccount;
+    enc: |digest_encoder|::DomainDigestEncoder;
 }
 
 public trait BuildModelTests {
@@ -88,171 +88,214 @@ machine make_limits(
     bytes: u64,
     result_cells: u64,
     result_bytes: u64
-) -> |c|::BuildEvaluationSponsorLimits {
-    let limit: |c|::OptSponsorLimits = |c|::sponsor_limits_new(work, log, 8u64, 8u64, cells, bytes, result_cells, result_bytes);
+) -> |contracts|::BuildEvaluationSponsorLimits {
+    let limit: |contracts|::OptSponsorLimits = |contracts|::sponsor_limits_new(work, log, 8u64, 8u64, cells, bytes, result_cells, result_bytes);
     limit.limits
 }
 
 machine measured_usage(
-    bufs: @mutable BuildModelTestBufs
-) -> |c|::BuildEvaluationUsage
+    buffers: @mutable BuildModelTestBufs
+) -> |contracts|::BuildEvaluationUsage
     crashes? Trap
 {
-    let limit: |c|::BuildEvaluationSponsorLimits = make_limits(100u64, 100u64, 100u64, 100u64, 100u64, 100u64);
-    require_true(|acc|::sponsor_new(1u64, limit, |c|::measurement_current(), @mutable bufs.sponsor_a) == |c|::ACC_OK);
-    require_true(|acc|::sponsor_begin_invocation(@bufs.sponsor_a, 1u64, |c|::measurement_current(), 100u64, @mutable bufs.inv_a) == |c|::ACC_OK);
-    mutable lease: |acc|::EvaluationStorageLease = |acc|::EvaluationStorageLease { .. };
-    let second_value: |acc|::AccountingResult = |acc|::invocation_reserve_site(@mutable bufs.sponsor_a, @mutable bufs.inv_a, 7u64, 3u64, 6u64, @mutable lease);
-    require_true(second_value.error == |c|::ACC_OK);
-    let r2: |acc|::AccountingResult = |acc|::invocation_charge_build_log_bytes(@mutable bufs.sponsor_a, @mutable bufs.inv_a, 2u64);
-    require_true(r2.error == |c|::ACC_OK);
-    let r3: |acc|::AccountingResult = |acc|::invocation_charge_result_custody(@mutable bufs.sponsor_a, @mutable bufs.inv_a, 2u64, 4u64);
-    require_true(r3.error == |c|::ACC_OK);
-    |acc|::lease_release(@mutable bufs.sponsor_a, @mutable bufs.inv_a, @mutable lease);
-    |acc|::invocation_snapshot(@bufs.sponsor_a, @bufs.inv_a)
+    let limit: |contracts|::BuildEvaluationSponsorLimits = make_limits(100u64, 100u64, 100u64, 100u64, 100u64, 100u64);
+    require_true(|accounting|::sponsor_new(1u64, limit, |contracts|::measurement_current(), @mutable buffers.sponsor_a) == |contracts|::ACC_OK);
+    require_true(|accounting|::sponsor_begin_invocation(@buffers.sponsor_a, 1u64, |contracts|::measurement_current(), 100u64, @mutable buffers.inv_a) == |contracts|::ACC_OK);
+    mutable lease: |accounting|::EvaluationStorageLease = |accounting|::EvaluationStorageLease { .. };
+    let invocation_reserve_site_result: |accounting|::AccountingResult = |accounting|::invocation_reserve_site(
+        @mutable buffers.sponsor_a,
+        @mutable buffers.inv_a,
+        7u64,
+        3u64,
+        6u64,
+        @mutable lease
+    );
+    require_true(invocation_reserve_site_result.error == |contracts|::ACC_OK);
+    let accounting_result: |accounting|::AccountingResult = |accounting|::invocation_charge_build_log_bytes(
+        @mutable buffers.sponsor_a,
+        @mutable buffers.inv_a,
+        2u64
+    );
+    require_true(accounting_result.error == |contracts|::ACC_OK);
+    let accounting_result_2: |accounting|::AccountingResult = |accounting|::invocation_charge_result_custody(
+        @mutable buffers.sponsor_a,
+        @mutable buffers.inv_a,
+        2u64,
+        4u64
+    );
+    require_true(accounting_result_2.error == |contracts|::ACC_OK);
+    |accounting|::lease_release(@mutable buffers.sponsor_a, @mutable buffers.inv_a, @mutable lease);
+    |accounting|::invocation_snapshot(@buffers.sponsor_a, @buffers.inv_a)
 }
 
 public machine test_non_current_measurement_and_atomic_combined_site(
-    bufs: @mutable BuildModelTestBufs
+    buffers: @mutable BuildModelTestBufs
 )
     satisfies BuildModelTests::run
     crashes? Trap
 {
-    let limit: |c|::BuildEvaluationSponsorLimits = make_limits(10u64, 8u64, 4u64, 8u64, 4u64, 8u64);
-    let other_sched: |c|::EvaluationMeasurementIdentity = |c|::EvaluationMeasurementIdentity { work_schedule: 1u32, storage_schedule: 2u32 };
-    require_true(|acc|::sponsor_new(1u64, limit, other_sched, @mutable bufs.sponsor_a) == |c|::ACC_ERR_UNSUPPORTED_MEASUREMENT);
-    require_true(|acc|::sponsor_new(1u64, limit, |c|::measurement_current(), @mutable bufs.sponsor_a) == |c|::ACC_OK);
-    require_true(|acc|::sponsor_begin_invocation(@bufs.sponsor_a, 1u64, other_sched, 10u64, @mutable bufs.inv_a) == |c|::ACC_ERR_UNSUPPORTED_MEASUREMENT);
-    require_true(|acc|::sponsor_begin_invocation(@bufs.sponsor_a, 1u64, |c|::measurement_current(), 5u64, @mutable bufs.inv_a) == |c|::ACC_OK);
+    let limit: |contracts|::BuildEvaluationSponsorLimits = make_limits(10u64, 8u64, 4u64, 8u64, 4u64, 8u64);
+    let other_sched: |contracts|::EvaluationMeasurementIdentity = |contracts|::EvaluationMeasurementIdentity { work_schedule: 1u32, storage_schedule: 2u32 };
+    require_true(|accounting|::sponsor_new(1u64, limit, other_sched, @mutable buffers.sponsor_a) == |contracts|::ACC_ERR_UNSUPPORTED_MEASUREMENT);
+    require_true(|accounting|::sponsor_new(1u64, limit, |contracts|::measurement_current(), @mutable buffers.sponsor_a) == |contracts|::ACC_OK);
+    require_true(|accounting|::sponsor_begin_invocation(@buffers.sponsor_a, 1u64, other_sched, 10u64, @mutable buffers.inv_a) == |contracts|::ACC_ERR_UNSUPPORTED_MEASUREMENT);
+    require_true(|accounting|::sponsor_begin_invocation(@buffers.sponsor_a, 1u64, |contracts|::measurement_current(), 5u64, @mutable buffers.inv_a) == |contracts|::ACC_OK);
 
     // Rejected combined site (bytes 9 > 8) leaves BOTH work and storage untouched.
-    mutable lease: |acc|::EvaluationStorageLease = |acc|::EvaluationStorageLease { .. };
-    let fail_res: |acc|::AccountingResult = |acc|::invocation_reserve_site(@mutable bufs.sponsor_a, @mutable bufs.inv_a, 3u64, 4u64, 9u64, @mutable lease);
-    require_true(fail_res.error == |c|::ACC_ERR_EXHAUSTED);
-    require_true(bufs.sponsor_a.work_units == 0u64 && bufs.sponsor_a.live_storage_cells == 0u64);
+    mutable lease: |accounting|::EvaluationStorageLease = |accounting|::EvaluationStorageLease { .. };
+    let fail_result: |accounting|::AccountingResult = |accounting|::invocation_reserve_site(
+        @mutable buffers.sponsor_a,
+        @mutable buffers.inv_a,
+        3u64,
+        4u64,
+        9u64,
+        @mutable lease
+    );
+    require_true(fail_result.error == |contracts|::ACC_ERR_EXHAUSTED);
+    require_true(buffers.sponsor_a.work_units == 0u64 && buffers.sponsor_a.live_storage_cells == 0u64);
 
     // Accepted combined site reserves both; second 3-work site fails invocation budget (5) without changing counters.
-    let ok_res: |acc|::AccountingResult = |acc|::invocation_reserve_site(@mutable bufs.sponsor_a, @mutable bufs.inv_a, 3u64, 4u64, 8u64, @mutable lease);
-    require_true(ok_res.error == |c|::ACC_OK);
-    mutable lease2: |acc|::EvaluationStorageLease = |acc|::EvaluationStorageLease { .. };
-    let over_res: |acc|::AccountingResult = |acc|::invocation_reserve_site(@mutable bufs.sponsor_a, @mutable bufs.inv_a, 3u64, 0u64, 0u64, @mutable lease2);
-    require_true(over_res.error == |c|::ACC_ERR_EXHAUSTED && bufs.sponsor_a.work_units == 3u64);
-    |acc|::lease_release(@mutable bufs.sponsor_a, @mutable bufs.inv_a, @mutable lease);
-    require_true(bufs.sponsor_a.live_storage_cells == 0u64 && bufs.sponsor_a.live_payload_bytes == 0u64 && bufs.sponsor_a.work_units == 3u64);
+    let success_accounting_result: |accounting|::AccountingResult = |accounting|::invocation_reserve_site(
+        @mutable buffers.sponsor_a,
+        @mutable buffers.inv_a,
+        3u64,
+        4u64,
+        8u64,
+        @mutable lease
+    );
+    require_true(success_accounting_result.error == |contracts|::ACC_OK);
+    mutable lease2: |accounting|::EvaluationStorageLease = |accounting|::EvaluationStorageLease { .. };
+    let over_result: |accounting|::AccountingResult = |accounting|::invocation_reserve_site(
+        @mutable buffers.sponsor_a,
+        @mutable buffers.inv_a,
+        3u64,
+        0u64,
+        0u64,
+        @mutable lease2
+    );
+    require_true(over_result.error == |contracts|::ACC_ERR_EXHAUSTED && buffers.sponsor_a.work_units == 3u64);
+    |accounting|::lease_release(@mutable buffers.sponsor_a, @mutable buffers.inv_a, @mutable lease);
+    require_true(buffers.sponsor_a.live_storage_cells == 0u64 && buffers.sponsor_a.live_payload_bytes == 0u64 && buffers.sponsor_a.work_units == 3u64);
 }
 
 public machine test_lease_grow_shrink_absorb_truncate_and_sibling_mismatch(
-    bufs: @mutable BuildModelTestBufs
+    buffers: @mutable BuildModelTestBufs
 )
     satisfies BuildModelTests::run
     crashes? Trap
 {
-    let limit: |c|::BuildEvaluationSponsorLimits = make_limits(10u64, 8u64, 4u64, 8u64, 4u64, 8u64);
-    require_true(|acc|::sponsor_new(1u64, limit, |c|::measurement_current(), @mutable bufs.sponsor_a) == |c|::ACC_OK);
-    require_true(|acc|::sponsor_begin_invocation(@bufs.sponsor_a, 10u64, |c|::measurement_current(), 10u64, @mutable bufs.inv_a) == |c|::ACC_OK);
-    require_true(|acc|::sponsor_begin_invocation(@bufs.sponsor_a, 20u64, |c|::measurement_current(), 10u64, @mutable bufs.inv_b) == |c|::ACC_OK);
+    let limit: |contracts|::BuildEvaluationSponsorLimits = make_limits(10u64, 8u64, 4u64, 8u64, 4u64, 8u64);
+    require_true(|accounting|::sponsor_new(1u64, limit, |contracts|::measurement_current(), @mutable buffers.sponsor_a) == |contracts|::ACC_OK);
+    require_true(|accounting|::sponsor_begin_invocation(@buffers.sponsor_a, 10u64, |contracts|::measurement_current(), 10u64, @mutable buffers.inv_a) == |contracts|::ACC_OK);
+    require_true(|accounting|::sponsor_begin_invocation(@buffers.sponsor_a, 20u64, |contracts|::measurement_current(), 10u64, @mutable buffers.inv_b) == |contracts|::ACC_OK);
 
-    mutable left: |acc|::EvaluationStorageLease = |acc|::EvaluationStorageLease { .. };
-    mutable right: |acc|::EvaluationStorageLease = |acc|::EvaluationStorageLease { .. };
-    require_true(|acc|::invocation_reserve_storage(@mutable bufs.sponsor_a, @mutable bufs.inv_a, 2u64, 3u64, @mutable left).error == |c|::ACC_OK);
-    require_true(|acc|::invocation_reserve_storage(@mutable bufs.sponsor_a, @mutable bufs.inv_a, 2u64, 5u64, @mutable right).error == |c|::ACC_OK);
+    mutable left: |accounting|::EvaluationStorageLease = |accounting|::EvaluationStorageLease { .. };
+    mutable right: |accounting|::EvaluationStorageLease = |accounting|::EvaluationStorageLease { .. };
+    require_true(|accounting|::invocation_reserve_storage(@mutable buffers.sponsor_a, @mutable buffers.inv_a, 2u64, 3u64, @mutable left).error == |contracts|::ACC_OK);
+    require_true(|accounting|::invocation_reserve_storage(@mutable buffers.sponsor_a, @mutable buffers.inv_a, 2u64, 5u64, @mutable right).error == |contracts|::ACC_OK);
 
     // Growth beyond ceiling & excess shrink fail without changing counters.
-    require_true(|acc|::lease_grow(@mutable bufs.sponsor_a, @mutable bufs.inv_a, @mutable left, 1u64, 0u64).error == |c|::ACC_ERR_EXHAUSTED);
-    require_true(|acc|::lease_shrink(@mutable bufs.sponsor_a, @mutable bufs.inv_a, @mutable left, 3u64, 0u64).error == |c|::ACC_ERR_LEASE_RELEASE_EXCEEDS);
+    require_true(|accounting|::lease_grow(@mutable buffers.sponsor_a, @mutable buffers.inv_a, @mutable left, 1u64, 0u64).error == |contracts|::ACC_ERR_EXHAUSTED);
+    require_true(|accounting|::lease_shrink(@mutable buffers.sponsor_a, @mutable buffers.inv_a, @mutable left, 3u64, 0u64).error == |contracts|::ACC_ERR_LEASE_RELEASE_EXCEEDS);
 
     // Absorb transfers both dimensions without recharging.
-    require_true(|acc|::lease_absorb(@mutable left, @mutable right).error == |c|::ACC_OK);
-    |acc|::lease_release(@mutable bufs.sponsor_a, @mutable bufs.inv_a, @mutable right);
-    require_true(bufs.sponsor_a.live_storage_cells == 4u64 && bufs.sponsor_a.live_payload_bytes == 8u64);
+    require_true(|accounting|::lease_absorb(@mutable left, @mutable right).error == |contracts|::ACC_OK);
+    |accounting|::lease_release(@mutable buffers.sponsor_a, @mutable buffers.inv_a, @mutable right);
+    require_true(buffers.sponsor_a.live_storage_cells == 4u64 && buffers.sponsor_a.live_payload_bytes == 8u64);
 
     // Truncate above held is a no-op; truncate to 1 releases 3 cells and preserves bytes.
-    |acc|::lease_truncate_cells(@mutable bufs.sponsor_a, @mutable bufs.inv_a, @mutable left, |acc|::U64_MAX);
-    require_true(bufs.sponsor_a.live_storage_cells == 4u64);
-    |acc|::lease_truncate_cells(@mutable bufs.sponsor_a, @mutable bufs.inv_a, @mutable left, 1u64);
-    require_true(bufs.sponsor_a.live_storage_cells == 1u64 && bufs.sponsor_a.live_payload_bytes == 8u64);
+    |accounting|::lease_truncate_cells(@mutable buffers.sponsor_a, @mutable buffers.inv_a, @mutable left, |accounting|::U64_MAX);
+    require_true(buffers.sponsor_a.live_storage_cells == 4u64);
+    |accounting|::lease_truncate_cells(@mutable buffers.sponsor_a, @mutable buffers.inv_a, @mutable left, 1u64);
+    require_true(buffers.sponsor_a.live_storage_cells == 1u64 && buffers.sponsor_a.live_payload_bytes == 8u64);
 
     // Sibling invocation lease cannot be absorbed into left, grown/shrunk against inv_a, or released against inv_a.
-    mutable sib: |acc|::EvaluationStorageLease = |acc|::EvaluationStorageLease { .. };
-    require_true(|acc|::invocation_reserve_storage(@mutable bufs.sponsor_a, @mutable bufs.inv_b, 1u64, 0u64, @mutable sib).error == |c|::ACC_OK);
-    require_true(|acc|::lease_absorb(@mutable left, @mutable sib).error == |c|::ACC_ERR_LEASE_ACCOUNT_MISMATCH);
-    require_true(|acc|::lease_grow(@mutable bufs.sponsor_a, @mutable bufs.inv_a, @mutable sib, 1u64, 0u64).error == |c|::ACC_ERR_LEASE_ACCOUNT_MISMATCH);
-    require_true(|acc|::lease_shrink(@mutable bufs.sponsor_a, @mutable bufs.inv_a, @mutable sib, 1u64, 0u64).error == |c|::ACC_ERR_LEASE_ACCOUNT_MISMATCH);
-    |acc|::lease_release(@mutable bufs.sponsor_a, @mutable bufs.inv_a, @mutable sib);
-    require_true(sib.cells == 1u64 && bufs.inv_b.live_storage_cells == 1u64);
+    mutable sib: |accounting|::EvaluationStorageLease = |accounting|::EvaluationStorageLease { .. };
+    require_true(|accounting|::invocation_reserve_storage(@mutable buffers.sponsor_a, @mutable buffers.inv_b, 1u64, 0u64, @mutable sib).error == |contracts|::ACC_OK);
+    require_true(|accounting|::lease_absorb(@mutable left, @mutable sib).error == |contracts|::ACC_ERR_LEASE_ACCOUNT_MISMATCH);
+    require_true(|accounting|::lease_grow(@mutable buffers.sponsor_a, @mutable buffers.inv_a, @mutable sib, 1u64, 0u64).error == |contracts|::ACC_ERR_LEASE_ACCOUNT_MISMATCH);
+    require_true(|accounting|::lease_shrink(@mutable buffers.sponsor_a, @mutable buffers.inv_a, @mutable sib, 1u64, 0u64).error == |contracts|::ACC_ERR_LEASE_ACCOUNT_MISMATCH);
+    |accounting|::lease_release(@mutable buffers.sponsor_a, @mutable buffers.inv_a, @mutable sib);
+    require_true(sib.cells == 1u64 && buffers.inv_b.live_storage_cells == 1u64);
 
     // Cross-sponsor invocation charges are rejected fail-closed.
-    require_true(|acc|::sponsor_new(99u64, limit, |c|::measurement_current(), @mutable bufs.sponsor_b) == |c|::ACC_OK);
-    require_true(|acc|::invocation_charge_work(@mutable bufs.sponsor_b, @mutable bufs.inv_a, 1u64).error == |c|::ACC_ERR_LEASE_ACCOUNT_MISMATCH);
-    require_true(|acc|::invocation_charge_build_log_bytes(@mutable bufs.sponsor_b, @mutable bufs.inv_a, 1u64).error == |c|::ACC_ERR_LEASE_ACCOUNT_MISMATCH);
-    require_true(|acc|::invocation_charge_fs_attempt(@mutable bufs.sponsor_b, @mutable bufs.inv_a).error == |c|::ACC_ERR_LEASE_ACCOUNT_MISMATCH);
-    require_true(|acc|::invocation_charge_result_custody(@mutable bufs.sponsor_b, @mutable bufs.inv_a, 1u64, 1u64).error == |c|::ACC_ERR_LEASE_ACCOUNT_MISMATCH);
+    require_true(|accounting|::sponsor_new(99u64, limit, |contracts|::measurement_current(), @mutable buffers.sponsor_b) == |contracts|::ACC_OK);
+    require_true(|accounting|::invocation_charge_work(@mutable buffers.sponsor_b, @mutable buffers.inv_a, 1u64).error == |contracts|::ACC_ERR_LEASE_ACCOUNT_MISMATCH);
+    require_true(|accounting|::invocation_charge_build_log_bytes(@mutable buffers.sponsor_b, @mutable buffers.inv_a, 1u64).error == |contracts|::ACC_ERR_LEASE_ACCOUNT_MISMATCH);
+    require_true(|accounting|::invocation_charge_fs_attempt(@mutable buffers.sponsor_b, @mutable buffers.inv_a).error == |contracts|::ACC_ERR_LEASE_ACCOUNT_MISMATCH);
+    require_true(|accounting|::invocation_charge_result_custody(@mutable buffers.sponsor_b, @mutable buffers.inv_a, 1u64, 1u64).error == |contracts|::ACC_ERR_LEASE_ACCOUNT_MISMATCH);
 
-    |acc|::lease_release(@mutable bufs.sponsor_a, @mutable bufs.inv_b, @mutable sib);
-    |acc|::lease_release(@mutable bufs.sponsor_a, @mutable bufs.inv_a, @mutable left);
-    require_true(bufs.sponsor_a.live_storage_cells == 0u64 && bufs.sponsor_a.live_payload_bytes == 0u64);
+    |accounting|::lease_release(@mutable buffers.sponsor_a, @mutable buffers.inv_b, @mutable sib);
+    |accounting|::lease_release(@mutable buffers.sponsor_a, @mutable buffers.inv_a, @mutable left);
+    require_true(buffers.sponsor_a.live_storage_cells == 0u64 && buffers.sponsor_a.live_payload_bytes == 0u64);
 }
 
 public machine test_cached_pure_usage_charge_peaks_refusal_and_overflow(
-    bufs: @mutable BuildModelTestBufs
+    buffers: @mutable BuildModelTestBufs
 )
     satisfies BuildModelTests::run
     crashes? Trap
 {
-    let usage: |c|::BuildEvaluationUsage = measured_usage(bufs);
-    require_true(|c|::usage_validate(@usage) == |c|::USAGE_OK);
+    let usage: |contracts|::BuildEvaluationUsage = measured_usage(buffers);
+    require_true(|contracts|::usage_validate(@usage) == |contracts|::USAGE_OK);
 
-    let limit: |c|::BuildEvaluationSponsorLimits = make_limits(100u64, 100u64, 100u64, 100u64, 100u64, 100u64);
-    require_true(|acc|::sponsor_new(2u64, limit, |c|::measurement_current(), @mutable bufs.sponsor_b) == |c|::ACC_OK);
-    require_true(|acc|::sponsor_begin_invocation(@bufs.sponsor_b, 2u64, |c|::measurement_current(), 100u64, @mutable bufs.inv_b) == |c|::ACC_OK);
-    mutable existing: |acc|::EvaluationStorageLease = |acc|::EvaluationStorageLease { .. };
-    require_true(|acc|::invocation_reserve_storage(@mutable bufs.sponsor_b, @mutable bufs.inv_b, 0u64, 11u64, @mutable existing).error == |c|::ACC_OK);
+    let limit: |contracts|::BuildEvaluationSponsorLimits = make_limits(100u64, 100u64, 100u64, 100u64, 100u64, 100u64);
+    require_true(|accounting|::sponsor_new(2u64, limit, |contracts|::measurement_current(), @mutable buffers.sponsor_b) == |contracts|::ACC_OK);
+    require_true(|accounting|::sponsor_begin_invocation(@buffers.sponsor_b, 2u64, |contracts|::measurement_current(), 100u64, @mutable buffers.inv_b) == |contracts|::ACC_OK);
+    mutable existing: |accounting|::EvaluationStorageLease = |accounting|::EvaluationStorageLease { .. };
+    require_true(|accounting|::invocation_reserve_storage(@mutable buffers.sponsor_b, @mutable buffers.inv_b, 0u64, 11u64, @mutable existing).error == |contracts|::ACC_OK);
 
     // Charging refreshes session peak (11 + 6 = 17) while keeping live bytes at 11.
-    let rep: |acc|::UsageChargeResult = |acc|::sponsor_charge_pure_usage(@mutable bufs.sponsor_b, usage);
-    require_true(rep.error == |acc|::CHARGE_OK);
-    require_true(bufs.sponsor_b.work_units == 7u64);
-    require_true(bufs.sponsor_b.result_storage_cells == 2u64 && bufs.sponsor_b.result_payload_bytes == 4u64);
-    require_true(bufs.sponsor_b.live_payload_bytes == 11u64);
+    let rep: |accounting|::UsageChargeResult = |accounting|::sponsor_charge_pure_usage(@mutable buffers.sponsor_b, usage);
+    require_true(rep.error == |accounting|::CHARGE_OK);
+    require_true(buffers.sponsor_b.work_units == 7u64);
+    require_true(buffers.sponsor_b.result_storage_cells == 2u64 && buffers.sponsor_b.result_payload_bytes == 4u64);
+    require_true(buffers.sponsor_b.live_payload_bytes == 11u64);
     require_true(rep.usage.session_peak_live_payload_bytes == 17u64);
     require_true(rep.usage.peak_live_payload_bytes == 6u64);
-    |acc|::lease_release(@mutable bufs.sponsor_b, @mutable bufs.inv_b, @mutable existing);
+    |accounting|::lease_release(@mutable buffers.sponsor_b, @mutable buffers.inv_b, @mutable existing);
 
     // Effectful usage cannot be charged as pure.
-    mutable effectful: |c|::BuildEvaluationUsage = usage;
+    mutable effectful: |contracts|::BuildEvaluationUsage = usage;
     effectful.filesystem_operation_attempts = 1u64;
-    require_true(|acc|::sponsor_charge_pure_usage(@mutable bufs.sponsor_b, effectful).error == |acc|::CHARGE_ERR_EFFECTFUL_USAGE);
+    require_true(|accounting|::sponsor_charge_pure_usage(@mutable buffers.sponsor_b, effectful).error == |accounting|::CHARGE_ERR_EFFECTFUL_USAGE);
 
     // An overflowing charge does not change any other axis.
-    let max_lim: |c|::BuildEvaluationSponsorLimits = make_limits(|acc|::U64_MAX, 100u64, 100u64, 100u64, 100u64, 100u64);
-    require_true(|acc|::sponsor_new(3u64, max_lim, |c|::measurement_current(), @mutable bufs.sponsor_b) == |c|::ACC_OK);
-    require_true(|acc|::sponsor_begin_invocation(@bufs.sponsor_b, 3u64, |c|::measurement_current(), |acc|::U64_MAX, @mutable bufs.inv_b) == |c|::ACC_OK);
-    require_true(|acc|::invocation_charge_work(@mutable bufs.sponsor_b, @mutable bufs.inv_b, |acc|::U64_MAX).error == |c|::ACC_OK);
-    require_true(|acc|::sponsor_charge_pure_usage(@mutable bufs.sponsor_b, usage).error == |acc|::CHARGE_ERR_OVERFLOW);
-    require_true(bufs.sponsor_b.result_storage_cells == 0u64);
+    let maximum_limit: |contracts|::BuildEvaluationSponsorLimits = make_limits(|accounting|::U64_MAX, 100u64, 100u64, 100u64, 100u64, 100u64);
+    require_true(|accounting|::sponsor_new(3u64, maximum_limit, |contracts|::measurement_current(), @mutable buffers.sponsor_b) == |contracts|::ACC_OK);
+    require_true(|accounting|::sponsor_begin_invocation(
+        @buffers.sponsor_b,
+        3u64,
+        |contracts|::measurement_current(),
+        |accounting|::U64_MAX,
+        @mutable buffers.inv_b
+    ) == |contracts|::ACC_OK);
+    require_true(|accounting|::invocation_charge_work(@mutable buffers.sponsor_b, @mutable buffers.inv_b, |accounting|::U64_MAX).error == |contracts|::ACC_OK);
+    require_true(|accounting|::sponsor_charge_pure_usage(@mutable buffers.sponsor_b, usage).error == |accounting|::CHARGE_ERR_OVERFLOW);
+    require_true(buffers.sponsor_b.result_storage_cells == 0u64);
 }
 
 // Rust receipts/tests.rs uses a 100-unit invocation with no charges.
 // Pin the whole v3 frame, both with and without a child source commitment.
 public machine test_native_receipt_matches_terminal_psi_identity(
-    bufs: @mutable BuildModelTestBufs
+    buffers: @mutable BuildModelTestBufs
 )
     satisfies BuildModelTests::run
     crashes? Trap
 {
-    let limit: |c|::BuildEvaluationSponsorLimits = make_limits(100u64, 100u64, 100u64, 100u64, 100u64, 100u64);
-    let measurement: |c|::EvaluationMeasurementIdentity = |c|::measurement_current();
-    require_true(|acc|::sponsor_new(1u64, limit, measurement, @mutable bufs.sponsor_a) == |c|::ACC_OK);
-    require_true(|acc|::sponsor_begin_invocation(@bufs.sponsor_a, 1u64, measurement, 100u64, @mutable bufs.inv_a) == |c|::ACC_OK);
-    let header: |rec|::NativeBuildEvaluationHeader = |rec|::NativeBuildEvaluationHeader {
+    let limit: |contracts|::BuildEvaluationSponsorLimits = make_limits(100u64, 100u64, 100u64, 100u64, 100u64, 100u64);
+    let measurement: |contracts|::EvaluationMeasurementIdentity = |contracts|::measurement_current();
+    require_true(|accounting|::sponsor_new(1u64, limit, measurement, @mutable buffers.sponsor_a) == |contracts|::ACC_OK);
+    require_true(|accounting|::sponsor_begin_invocation(@buffers.sponsor_a, 1u64, measurement, 100u64, @mutable buffers.inv_a) == |contracts|::ACC_OK);
+    let header: |receipts|::NativeBuildEvaluationHeader = |receipts|::NativeBuildEvaluationHeader {
         vocabulary_marker: 143u16,
         program_fingerprint: make_fill32(9u8),
-        usage: |acc|::invocation_snapshot(@bufs.sponsor_a, @bufs.inv_a),
+        usage: |accounting|::invocation_snapshot(@buffers.sponsor_a, @buffers.inv_a),
         observation_digest: make_fill32(8u8)
     };
-    require_true(|c|::usage_validate(@header.usage) == |c|::USAGE_OK);
-    let prep: |rec|::DependencyPreparation = |rec|::DependencyPreparation {
-        purpose: |rec|::DEP_SCOPE_PRODUCT,
+    require_true(|contracts|::usage_validate(@header.usage) == |contracts|::USAGE_OK);
+    let prep: |receipts|::DependencyPreparation = |receipts|::DependencyPreparation {
+        purpose: |receipts|::DEP_SCOPE_PRODUCT,
         request_ordinal: 0u64,
         package_digest: make_fill32(1u8),
         inputs: make_fill32(2u8),
@@ -261,39 +304,47 @@ public machine test_native_receipt_matches_terminal_psi_identity(
         has_handoff: false,
         handoff: make_fill32(0u8)
     };
-    let preps: [|rec|::DependencyPreparation; 1] = [prep];
-    let plain: |rec|::NativeBuildEvaluationDigestResult = |rec|::native_build_evaluation_identity_digest_slice(@header, @preps[0u64..0u64], @mutable bufs.enc);
+    let preps: [|receipts|::DependencyPreparation; 1] = [prep];
+    let plain: |receipts|::NativeBuildEvaluationDigestResult = |receipts|::native_build_evaluation_identity_digest_slice(
+        @header,
+        @preps[0u64..0u64],
+        @mutable buffers.enc
+    );
     let expected: [u8; 32] = [
         165u8, 58u8, 155u8, 223u8, 167u8, 4u8, 136u8, 0u8, 255u8, 53u8, 9u8, 192u8, 212u8, 4u8, 92u8, 198u8, 74u8, 121u8, 149u8, 1u8, 5u8, 15u8, 202u8, 79u8,
         2u8, 78u8, 85u8, 197u8, 79u8, 174u8, 118u8, 97u8
     ];
-    require_true(plain.ok && |rec|::digest_eq(@plain.digest[..], @expected[..]));
+    require_true(plain.ok && |receipts|::digest_eq(@plain.digest[..], @expected[..]));
 
-    let child: |rec|::NativeBuildEvaluationDigestResult = |rec|::native_build_evaluation_identity_digest_slice(@header, @preps[..], @mutable bufs.enc);
+    let child: |receipts|::NativeBuildEvaluationDigestResult = |receipts|::native_build_evaluation_identity_digest_slice(
+        @header,
+        @preps[..],
+        @mutable buffers.enc
+    );
     let with_child: [u8; 32] = [
         245u8, 223u8, 190u8, 128u8, 92u8, 81u8, 63u8, 181u8, 6u8, 109u8, 10u8, 51u8, 4u8, 240u8, 175u8, 81u8, 76u8, 174u8, 89u8, 52u8, 171u8, 3u8, 1u8, 237u8,
         246u8, 177u8, 126u8, 215u8, 24u8, 250u8, 122u8, 168u8
     ];
-    require_true(child.ok && |rec|::digest_eq(@child.digest[..], @with_child[..]));
+    require_true(child.ok && |receipts|::digest_eq(@child.digest[..], @with_child[..]));
 }
 
 public machine test_native_build_evaluation_receipt_identity_digest_distinguishes_all_fields(
-    bufs: @mutable BuildModelTestBufs
+    buffers: @mutable BuildModelTestBufs
 )
     satisfies BuildModelTests::run
     crashes? Trap
 {
-    let usage: |c|::BuildEvaluationUsage = measured_usage(bufs);
-    let header: |rec|::NativeBuildEvaluationHeader = |rec|::NativeBuildEvaluationHeader {
+    let usage: |contracts|::BuildEvaluationUsage = measured_usage(buffers);
+    let header: |receipts|::NativeBuildEvaluationHeader = |receipts|::NativeBuildEvaluationHeader {
         vocabulary_marker: 1u16,
         program_fingerprint: make_fill32(9u8),
         usage: usage,
         observation_digest: make_fill32(8u8)
     };
-    require_true(|c|::usage_validate(@header.usage) == |c|::USAGE_OK);
+    require_true(|contracts|::usage_validate(@header.usage) == |contracts|::USAGE_OK);
 
-    let prep: |rec|::DependencyPreparation = |rec|::DependencyPreparation {
-        purpose: |rec|::DEP_SCOPE_PRODUCT,
+    let prep: |receipts|::DependencyPreparation = |receipts|::DependencyPreparation {
+        purpose: |receipts|::DEP_SCOPE_PRODUCT,
         request_ordinal: 0u64,
         package_digest: make_fill32(1u8),
         inputs: make_fill32(2u8),
@@ -302,31 +353,47 @@ public machine test_native_build_evaluation_receipt_identity_digest_distinguishe
         has_handoff: false,
         handoff: make_fill32(0u8)
     };
-    let preps_a: [|rec|::DependencyPreparation; 1] = [prep];
-    let d_plain: |rec|::NativeBuildEvaluationDigestResult = |rec|::native_build_evaluation_identity_digest_slice(
+    let preps_a: [|receipts|::DependencyPreparation; 1] = [prep];
+    let d_plain: |receipts|::NativeBuildEvaluationDigestResult = |receipts|::native_build_evaluation_identity_digest_slice(
         @header,
         @preps_a[0u64..0u64],
-        @mutable bufs.enc
+        @mutable buffers.enc
     );
     require_true(d_plain.ok);
 
     // Add a product dependency preparation with child build source commitment.
-    let d_with_child: |rec|::NativeBuildEvaluationDigestResult = |rec|::native_build_evaluation_identity_digest_slice(@header, @preps_a[..], @mutable bufs.enc);
-    require_true(d_with_child.ok && !|rec|::digest_eq(@d_plain.digest[..], @d_with_child.digest[..]));
+    let d_with_child: |receipts|::NativeBuildEvaluationDigestResult = |receipts|::native_build_evaluation_identity_digest_slice(
+        @header,
+        @preps_a[..],
+        @mutable buffers.enc
+    );
+    require_true(d_with_child.ok && !|receipts|::digest_eq(@d_plain.digest[..], @d_with_child.digest[..]));
 
     // Changing child commitment or removing it changes the digest.
-    mutable preps_b: [|rec|::DependencyPreparation; 1] = [prep];
+    mutable preps_b: [|receipts|::DependencyPreparation; 1] = [prep];
     preps_b[0u64].child_build_source = make_fill32(4u8);
-    let d_other_child: |rec|::NativeBuildEvaluationDigestResult = |rec|::native_build_evaluation_identity_digest_slice(@header, @preps_b[..], @mutable bufs.enc);
-    require_true(d_other_child.ok && !|rec|::digest_eq(@d_with_child.digest[..], @d_other_child.digest[..]));
+    let d_other_child: |receipts|::NativeBuildEvaluationDigestResult = |receipts|::native_build_evaluation_identity_digest_slice(
+        @header,
+        @preps_b[..],
+        @mutable buffers.enc
+    );
+    require_true(d_other_child.ok && !|receipts|::digest_eq(@d_with_child.digest[..], @d_other_child.digest[..]));
 
     preps_b[0u64].has_child_build_source = false;
-    let d_no_child: |rec|::NativeBuildEvaluationDigestResult = |rec|::native_build_evaluation_identity_digest_slice(@header, @preps_b[..], @mutable bufs.enc);
-    require_true(d_no_child.ok && !|rec|::digest_eq(@d_with_child.digest[..], @d_no_child.digest[..]));
+    let d_no_child: |receipts|::NativeBuildEvaluationDigestResult = |receipts|::native_build_evaluation_identity_digest_slice(
+        @header,
+        @preps_b[..],
+        @mutable buffers.enc
+    );
+    require_true(d_no_child.ok && !|receipts|::digest_eq(@d_with_child.digest[..], @d_no_child.digest[..]));
 
     // Determinism: recomputing preps_a gives identical digest.
-    let d_repeat: |rec|::NativeBuildEvaluationDigestResult = |rec|::native_build_evaluation_identity_digest_slice(@header, @preps_a[..], @mutable bufs.enc);
-    require_true(d_repeat.ok && |rec|::digest_eq(@d_with_child.digest[..], @d_repeat.digest[..]));
+    let d_repeat: |receipts|::NativeBuildEvaluationDigestResult = |receipts|::native_build_evaluation_identity_digest_slice(
+        @header,
+        @preps_a[..],
+        @mutable buffers.enc
+    );
+    require_true(d_repeat.ok && |receipts|::digest_eq(@d_with_child.digest[..], @d_repeat.digest[..]));
 }
 
 public machine test_build_time_value_retained_cells_and_payload_bytes(
@@ -406,9 +473,9 @@ public machine test_build_time_value_retained_cells_and_payload_bytes(
         span_start: 10u32,
         span_len: 20u32
     };
-    let pub_res: |val|::PublishBehaviorExclusionResult = |val|::behavior_exclusion_publish(authored);
-    require_true(pub_res.ok && pub_res.exclusion.kind == |val|::EXCL_CRASH_CAUSE && pub_res.exclusion.value_code == 3u32 && pub_res.exclusion.span_start == 10u32
-        && pub_res.exclusion.span_len == 20u32);
+    let publication_result: |val|::PublishBehaviorExclusionResult = |val|::behavior_exclusion_publish(authored);
+    require_true(publication_result.ok && publication_result.exclusion.kind == |val|::EXCL_CRASH_CAUSE && publication_result.exclusion.value_code == 3u32
+        && publication_result.exclusion.span_start == 10u32 && publication_result.exclusion.span_len == 20u32);
     mutable bad_auth: |val|::AuthoredBehaviorExclusion = authored;
     bad_auth.kind = 99u8;
     require_true(!|val|::behavior_exclusion_publish(bad_auth).ok);
@@ -420,28 +487,28 @@ public machine test_admitted_invocation_receipt_and_pending_conditions(
     satisfies BuildModelTests::run
     crashes? Trap
 {
-    let receipt: |adm|::AdmittedEvaluationReceipt = |adm|::AdmittedEvaluationReceipt {
+    let receipt: |admission|::AdmittedEvaluationReceipt = |admission|::AdmittedEvaluationReceipt {
         artifact_id: 100u64,
         has_target: true,
         target_id: 200u64,
         declaration_id: 7u64,
-        requester: |adm|::DeclarationCustodySummary { kind: |adm|::CUSTODY_PACKAGE, package_id: 1u64 }
+        requester: |admission|::DeclarationCustodySummary { kind: |admission|::CUSTODY_PACKAGE, package_id: 1u64 }
     };
-    require_true(|adm|::require_admitted_invocation(receipt, 100u64, true, 200u64, 7u64) == |adm|::ADMIT_OK);
-    require_true(|adm|::require_admitted_invocation(receipt, 101u64, true, 200u64, 7u64) == |adm|::ADMIT_ERR_ARTIFACT_MISMATCH);
-    require_true(|adm|::require_admitted_invocation(receipt, 100u64, false, 0u64, 7u64) == |adm|::ADMIT_ERR_TARGET_MISMATCH);
-    require_true(|adm|::require_admitted_invocation(receipt, 100u64, true, 200u64, 8u64) == |adm|::ADMIT_ERR_DECLARATION_MISMATCH);
+    require_true(|admission|::require_admitted_invocation(receipt, 100u64, true, 200u64, 7u64) == |admission|::ADMIT_OK);
+    require_true(|admission|::require_admitted_invocation(receipt, 101u64, true, 200u64, 7u64) == |admission|::ADMIT_ERR_ARTIFACT_MISMATCH);
+    require_true(|admission|::require_admitted_invocation(receipt, 100u64, false, 0u64, 7u64) == |admission|::ADMIT_ERR_TARGET_MISMATCH);
+    require_true(|admission|::require_admitted_invocation(receipt, 100u64, true, 200u64, 8u64) == |admission|::ADMIT_ERR_DECLARATION_MISMATCH);
 
-    require_true(|adm|::check_work_schedule_match(42u64, 42u64) == |adm|::ADMIT_OK);
-    require_true(|adm|::check_work_schedule_match(42u64, 43u64) == |adm|::ADMIT_ERR_SCHEDULE_MISMATCH);
+    require_true(|admission|::check_work_schedule_match(42u64, 42u64) == |admission|::ADMIT_OK);
+    require_true(|admission|::check_work_schedule_match(42u64, 43u64) == |admission|::ADMIT_ERR_SCHEDULE_MISMATCH);
 
     let deps: [u64; 2] = [10u64, 20u64];
     let ok_pending: [u64; 1] = [30u64];
     let hit_pending: [u64; 2] = [30u64, 20u64];
     let global_pending: [u64; 1] = [0u64];
-    require_true(|adm|::check_pending_evaluation_conditions(@ok_pending[..], @deps[..]) == |adm|::ADMIT_OK);
-    require_true(|adm|::check_pending_evaluation_conditions(@hit_pending[..], @deps[..]) == |adm|::ADMIT_ERR_PENDING_CONDITION);
-    require_true(|adm|::check_pending_evaluation_conditions(@global_pending[..], @deps[..]) == |adm|::ADMIT_ERR_PENDING_CONDITION);
+    require_true(|admission|::check_pending_evaluation_conditions(@ok_pending[..], @deps[..]) == |admission|::ADMIT_OK);
+    require_true(|admission|::check_pending_evaluation_conditions(@hit_pending[..], @deps[..]) == |admission|::ADMIT_ERR_PENDING_CONDITION);
+    require_true(|admission|::check_pending_evaluation_conditions(@global_pending[..], @deps[..]) == |admission|::ADMIT_ERR_PENDING_CONDITION);
 }
 
 public machine test_declaration_selection_custody_and_supplier_mediation(
@@ -453,137 +520,214 @@ public machine test_declaration_selection_custody_and_supplier_mediation(
     // Package 1 (decl 1) calls Package 3 (decl 2) via supplier Package 2:
     // Allowed authority edges (4 sorted rows exercising head, interior, tail, and gaps):
     // (1 -> 2), (2 -> 3), (4 -> 5), (6 -> 7), NOT direct (1 -> 3).
-    let allowed: [|adm|::DeclarationAuthorityReq; 4] = [
-        |adm|::DeclarationAuthorityReq { requester_pkg: 1u64, owner_pkg: 2u64 },
-        |adm|::DeclarationAuthorityReq { requester_pkg: 2u64, owner_pkg: 3u64 },
-        |adm|::DeclarationAuthorityReq { requester_pkg: 4u64, owner_pkg: 5u64 },
-        |adm|::DeclarationAuthorityReq { requester_pkg: 6u64, owner_pkg: 7u64 }
+    let allowed: [|admission|::DeclarationAuthorityReq; 4] = [
+        |admission|::DeclarationAuthorityReq { requester_pkg: 1u64, owner_pkg: 2u64 },
+        |admission|::DeclarationAuthorityReq { requester_pkg: 2u64, owner_pkg: 3u64 },
+        |admission|::DeclarationAuthorityReq { requester_pkg: 4u64, owner_pkg: 5u64 },
+        |admission|::DeclarationAuthorityReq { requester_pkg: 6u64, owner_pkg: 7u64 }
     ];
-    let decls: [|adm|::DeclarationSummary; 2] = [
-        |adm|::DeclarationSummary {
+    let declarations: [|admission|::DeclarationSummary; 2] = [
+        |admission|::DeclarationSummary {
             declaration_id: 1u64,
-            custody: |adm|::DeclarationCustodySummary { kind: |adm|::CUSTODY_PACKAGE, package_id: 1u64 },
+            custody: |admission|::DeclarationCustodySummary { kind: |admission|::CUSTODY_PACKAGE, package_id: 1u64 },
             entry_requires: false,
             req_start: 0u64,
             req_end: 4u64
         },
-        |adm|::DeclarationSummary {
+        |admission|::DeclarationSummary {
             declaration_id: 2u64,
-            custody: |adm|::DeclarationCustodySummary { kind: |adm|::CUSTODY_PACKAGE, package_id: 3u64 },
+            custody: |admission|::DeclarationCustodySummary { kind: |admission|::CUSTODY_PACKAGE, package_id: 3u64 },
             entry_requires: false,
             req_start: 4u64,
             req_end: 4u64
         }
     ];
-    let edges: [|adm|::InvocationEdgeSummary; 1] = [|adm|::InvocationEdgeSummary { caller_decl: 1u64, callee_decl: 2u64, is_provider: false, is_static_delegation: false, has_ordinal: true, call_ordinal: 2u64 }];
-    let suppliers: [|adm|::SupplierDispatchRow; 4] = [
-        |adm|::SupplierDispatchRow {
+    let edges: [|admission|::InvocationEdgeSummary; 1] = [|admission|::InvocationEdgeSummary { caller_decl: 1u64, callee_decl: 2u64, is_provider: false, is_static_delegation: false, has_ordinal: true, call_ordinal: 2u64 }];
+    let suppliers: [|admission|::SupplierDispatchRow; 4] = [
+        |admission|::SupplierDispatchRow {
             caller_decl: 1u64,
             call_ordinal: 0u64,
             callee_decl: 2u64,
             supplier_pkg: 2u64
         },
-        |adm|::SupplierDispatchRow {
+        |admission|::SupplierDispatchRow {
             caller_decl: 1u64,
             call_ordinal: 2u64,
             callee_decl: 2u64,
             supplier_pkg: 2u64
         },
-        |adm|::SupplierDispatchRow {
+        |admission|::SupplierDispatchRow {
             caller_decl: 1u64,
             call_ordinal: 5u64,
             callee_decl: 2u64,
             supplier_pkg: 2u64
         },
-        |adm|::SupplierDispatchRow {
+        |admission|::SupplierDispatchRow {
             caller_decl: 9u64,
             call_ordinal: 0u64,
             callee_decl: 2u64,
             supplier_pkg: 2u64
         }
     ];
-    let req_pkg1: |adm|::DeclarationCustodySummary = |adm|::DeclarationCustodySummary { kind: |adm|::CUSTODY_PACKAGE, package_id: 1u64 };
+    let package_custody: |admission|::DeclarationCustodySummary = |admission|::DeclarationCustodySummary {
+        kind: |admission|::CUSTODY_PACKAGE,
+        package_id: 1u64
+    };
 
     // Direct selection fast paths: head, interior, tail, below-head, interior-gap, above-tail.
-    let pkg0: |adm|::DeclarationCustodySummary = |adm|::DeclarationCustodySummary { kind: |adm|::CUSTODY_PACKAGE, package_id: 0u64 };
-    let pkg2: |adm|::DeclarationCustodySummary = |adm|::DeclarationCustodySummary { kind: |adm|::CUSTODY_PACKAGE, package_id: 2u64 };
-    let pkg4: |adm|::DeclarationCustodySummary = |adm|::DeclarationCustodySummary { kind: |adm|::CUSTODY_PACKAGE, package_id: 4u64 };
-    let pkg5: |adm|::DeclarationCustodySummary = |adm|::DeclarationCustodySummary { kind: |adm|::CUSTODY_PACKAGE, package_id: 5u64 };
-    let pkg6: |adm|::DeclarationCustodySummary = |adm|::DeclarationCustodySummary { kind: |adm|::CUSTODY_PACKAGE, package_id: 6u64 };
-    let pkg7: |adm|::DeclarationCustodySummary = |adm|::DeclarationCustodySummary { kind: |adm|::CUSTODY_PACKAGE, package_id: 7u64 };
-    let pkg9: |adm|::DeclarationCustodySummary = |adm|::DeclarationCustodySummary { kind: |adm|::CUSTODY_PACKAGE, package_id: 9u64 };
-    require_true(|adm|::check_declaration_selection(req_pkg1, pkg2, @allowed[..], false, false) == |adm|::ADMIT_OK);
-    require_true(|adm|::check_declaration_selection(pkg4, pkg5, @allowed[..], false, false) == |adm|::ADMIT_OK);
-    require_true(|adm|::check_declaration_selection(pkg6, pkg7, @allowed[..], false, false) == |adm|::ADMIT_OK);
-    require_true(|adm|::check_declaration_selection(pkg0, req_pkg1, @allowed[..], false, false) == |adm|::ADMIT_ERR_SELECTION_DENIED);
-    require_true(|adm|::check_declaration_selection(pkg4, pkg6, @allowed[..], false, false) == |adm|::ADMIT_ERR_SELECTION_DENIED);
-    require_true(|adm|::check_declaration_selection(pkg9, pkg7, @allowed[..], false, false) == |adm|::ADMIT_ERR_SELECTION_DENIED);
+    let declaration_custody_summary: |admission|::DeclarationCustodySummary = |admission|::DeclarationCustodySummary {
+        kind: |admission|::CUSTODY_PACKAGE,
+        package_id: 0u64
+    };
+    let declaration_custody_summary_2: |admission|::DeclarationCustodySummary = |admission|::DeclarationCustodySummary {
+        kind: |admission|::CUSTODY_PACKAGE,
+        package_id: 2u64
+    };
+    let declaration_custody_summary_3: |admission|::DeclarationCustodySummary = |admission|::DeclarationCustodySummary {
+        kind: |admission|::CUSTODY_PACKAGE,
+        package_id: 4u64
+    };
+    let declaration_custody_summary_4: |admission|::DeclarationCustodySummary = |admission|::DeclarationCustodySummary {
+        kind: |admission|::CUSTODY_PACKAGE,
+        package_id: 5u64
+    };
+    let declaration_custody_summary_5: |admission|::DeclarationCustodySummary = |admission|::DeclarationCustodySummary {
+        kind: |admission|::CUSTODY_PACKAGE,
+        package_id: 6u64
+    };
+    let declaration_custody_summary_6: |admission|::DeclarationCustodySummary = |admission|::DeclarationCustodySummary {
+        kind: |admission|::CUSTODY_PACKAGE,
+        package_id: 7u64
+    };
+    let declaration_custody_summary_7: |admission|::DeclarationCustodySummary = |admission|::DeclarationCustodySummary {
+        kind: |admission|::CUSTODY_PACKAGE,
+        package_id: 9u64
+    };
+    require_true(|admission|::check_declaration_selection(package_custody, declaration_custody_summary_2, @allowed[..], false, false) == |admission|::ADMIT_OK);
+    require_true(|admission|::check_declaration_selection(declaration_custody_summary_3, declaration_custody_summary_4, @allowed[..], false, false) == |admission|::ADMIT_OK);
+    require_true(|admission|::check_declaration_selection(declaration_custody_summary_5, declaration_custody_summary_6, @allowed[..], false, false) == |admission|::ADMIT_OK);
+    require_true(|admission|::check_declaration_selection(declaration_custody_summary, package_custody, @allowed[..], false, false) == |admission|::ADMIT_ERR_SELECTION_DENIED);
+    require_true(|admission|::check_declaration_selection(declaration_custody_summary_3, declaration_custody_summary_5, @allowed[..], false, false) == |admission|::ADMIT_ERR_SELECTION_DENIED);
+    require_true(|admission|::check_declaration_selection(declaration_custody_summary_7, declaration_custody_summary_6, @allowed[..], false, false) == |admission|::ADMIT_ERR_SELECTION_DENIED);
 
     // Custody isolation (`custody.rs::closed_contract_custody_never_substitutes_for_a_package_edge`):
     // ToolchainContract never crosses into Package custody, UnownedUser never reaches Toolchain/ToolchainContract,
     // non-UnownedUser never selects UnownedUser, and unknown custody kinds fail closed.
-    let tc: |adm|::DeclarationCustodySummary = |adm|::DeclarationCustodySummary { kind: |adm|::CUSTODY_TOOLCHAIN, package_id: 0u64 };
-    let tcc: |adm|::DeclarationCustodySummary = |adm|::DeclarationCustodySummary { kind: |adm|::CUSTODY_TOOLCHAIN_CONTRACT, package_id: 0u64 };
-    let usr: |adm|::DeclarationCustodySummary = |adm|::DeclarationCustodySummary { kind: |adm|::CUSTODY_UNOWNED_USER, package_id: 0u64 };
-    let unk: |adm|::DeclarationCustodySummary = |adm|::DeclarationCustodySummary { kind: 99u8, package_id: 0u64 };
-    require_true(|adm|::check_declaration_selection(req_pkg1, tcc, @allowed[..], true, true) == |adm|::ADMIT_ERR_SELECTION_DENIED);
-    require_true(|adm|::check_declaration_selection(tcc, req_pkg1, @allowed[..], true, true) == |adm|::ADMIT_ERR_SELECTION_DENIED);
-    require_true(|adm|::check_declaration_selection(usr, tc, @allowed[..], true, true) == |adm|::ADMIT_ERR_SELECTION_DENIED);
-    require_true(|adm|::check_declaration_selection(usr, tcc, @allowed[..], true, true) == |adm|::ADMIT_ERR_SELECTION_DENIED);
-    require_true(|adm|::check_declaration_selection(tc, usr, @allowed[..], true, true) == |adm|::ADMIT_ERR_SELECTION_DENIED);
-    require_true(|adm|::check_declaration_selection(tcc, usr, @allowed[..], true, true) == |adm|::ADMIT_ERR_SELECTION_DENIED);
-    require_true(|adm|::check_declaration_selection(tc, unk, @allowed[..], true, true) == |adm|::ADMIT_ERR_SELECTION_DENIED);
-    require_true(|adm|::check_declaration_selection(tcc, tcc, @allowed[..], false, false) == |adm|::ADMIT_OK);
-    require_true(|adm|::check_declaration_selection(tcc, tc, @allowed[..], false, false) == |adm|::ADMIT_OK);
-    require_true(|adm|::check_declaration_selection(tc, tcc, @allowed[..], false, false) == |adm|::ADMIT_OK);
-    require_true(|adm|::check_declaration_selection(tc, req_pkg1, @allowed[..], false, false) == |adm|::ADMIT_OK);
-    require_true(|adm|::check_declaration_selection(req_pkg1, tc, @allowed[..], false, false) == |adm|::ADMIT_OK);
-    require_true(|adm|::check_declaration_selection(usr, usr, @allowed[..], true, false) == |adm|::ADMIT_OK);
-    require_true(|adm|::check_declaration_selection(usr, req_pkg1, @allowed[..], false, true) == |adm|::ADMIT_OK);
+    let tc: |admission|::DeclarationCustodySummary = |admission|::DeclarationCustodySummary { kind: |admission|::CUSTODY_TOOLCHAIN, package_id: 0u64 };
+    let tcc: |admission|::DeclarationCustodySummary = |admission|::DeclarationCustodySummary {
+        kind: |admission|::CUSTODY_TOOLCHAIN_CONTRACT,
+        package_id: 0u64
+    };
+    let usr: |admission|::DeclarationCustodySummary = |admission|::DeclarationCustodySummary { kind: |admission|::CUSTODY_UNOWNED_USER, package_id: 0u64 };
+    let unk: |admission|::DeclarationCustodySummary = |admission|::DeclarationCustodySummary { kind: 99u8, package_id: 0u64 };
+    require_true(|admission|::check_declaration_selection(package_custody, tcc, @allowed[..], true, true) == |admission|::ADMIT_ERR_SELECTION_DENIED);
+    require_true(|admission|::check_declaration_selection(tcc, package_custody, @allowed[..], true, true) == |admission|::ADMIT_ERR_SELECTION_DENIED);
+    require_true(|admission|::check_declaration_selection(usr, tc, @allowed[..], true, true) == |admission|::ADMIT_ERR_SELECTION_DENIED);
+    require_true(|admission|::check_declaration_selection(usr, tcc, @allowed[..], true, true) == |admission|::ADMIT_ERR_SELECTION_DENIED);
+    require_true(|admission|::check_declaration_selection(tc, usr, @allowed[..], true, true) == |admission|::ADMIT_ERR_SELECTION_DENIED);
+    require_true(|admission|::check_declaration_selection(tcc, usr, @allowed[..], true, true) == |admission|::ADMIT_ERR_SELECTION_DENIED);
+    require_true(|admission|::check_declaration_selection(tc, unk, @allowed[..], true, true) == |admission|::ADMIT_ERR_SELECTION_DENIED);
+    require_true(|admission|::check_declaration_selection(tcc, tcc, @allowed[..], false, false) == |admission|::ADMIT_OK);
+    require_true(|admission|::check_declaration_selection(tcc, tc, @allowed[..], false, false) == |admission|::ADMIT_OK);
+    require_true(|admission|::check_declaration_selection(tc, tcc, @allowed[..], false, false) == |admission|::ADMIT_OK);
+    require_true(|admission|::check_declaration_selection(tc, package_custody, @allowed[..], false, false) == |admission|::ADMIT_OK);
+    require_true(|admission|::check_declaration_selection(package_custody, tc, @allowed[..], false, false) == |admission|::ADMIT_OK);
+    require_true(|admission|::check_declaration_selection(usr, usr, @allowed[..], true, false) == |admission|::ADMIT_OK);
+    require_true(|admission|::check_declaration_selection(usr, package_custody, @allowed[..], false, true) == |admission|::ADMIT_OK);
 
     // Supplier-mediated dispatch succeeds (interior supplier row) without direct (1 -> 3) edge.
-    require_true(|adm|::validate_invocation_selections(1u64, req_pkg1, @decls[..], @allowed[..], @edges[..], @suppliers[..], @allowed[..], false, false) == |adm|::ADMIT_OK);
+    require_true(|admission|::validate_invocation_selections(
+        1u64,
+        package_custody,
+        @declarations[..],
+        @allowed[..],
+        @edges[..],
+        @suppliers[..],
+        @allowed[..],
+        false,
+        false
+    ) == |admission|::ADMIT_OK);
     // Head supplier row succeeds.
-    let head_edges: [|adm|::InvocationEdgeSummary; 1] = [|adm|::InvocationEdgeSummary { caller_decl: 1u64, callee_decl: 2u64, is_provider: false, is_static_delegation: false, has_ordinal: true, call_ordinal: 0u64 }];
-    require_true(|adm|::validate_invocation_selections(1u64, req_pkg1, @decls[..], @allowed[..], @head_edges[..], @suppliers[..], @allowed[..], false, false) == |adm|::ADMIT_OK);
+    let head_edges: [|admission|::InvocationEdgeSummary; 1] = [|admission|::InvocationEdgeSummary { caller_decl: 1u64, callee_decl: 2u64, is_provider: false, is_static_delegation: false, has_ordinal: true, call_ordinal: 0u64 }];
+    require_true(|admission|::validate_invocation_selections(
+        1u64,
+        package_custody,
+        @declarations[..],
+        @allowed[..],
+        @head_edges[..],
+        @suppliers[..],
+        @allowed[..],
+        false,
+        false
+    ) == |admission|::ADMIT_OK);
     // Gap ordinal falls through to direct check and is denied.
-    let gap_edges: [|adm|::InvocationEdgeSummary; 1] = [|adm|::InvocationEdgeSummary { caller_decl: 1u64, callee_decl: 2u64, is_provider: false, is_static_delegation: false, has_ordinal: true, call_ordinal: 3u64 }];
-    require_true(|adm|::validate_invocation_selections(1u64, req_pkg1, @decls[..], @allowed[..], @gap_edges[..], @suppliers[..], @allowed[..], false, false) == |adm|::ADMIT_ERR_SELECTION_DENIED);
+    let gap_edges: [|admission|::InvocationEdgeSummary; 1] = [|admission|::InvocationEdgeSummary { caller_decl: 1u64, callee_decl: 2u64, is_provider: false, is_static_delegation: false, has_ordinal: true, call_ordinal: 3u64 }];
+    require_true(|admission|::validate_invocation_selections(
+        1u64,
+        package_custody,
+        @declarations[..],
+        @allowed[..],
+        @gap_edges[..],
+        @suppliers[..],
+        @allowed[..],
+        false,
+        false
+    ) == |admission|::ADMIT_ERR_SELECTION_DENIED);
 
     // Without supplier row, direct (1 -> 3) call is denied.
-    require_true(|adm|::validate_invocation_selections(1u64, req_pkg1, @decls[..], @allowed[..], @edges[..], @suppliers[0..0], @allowed[..], false, false) == |adm|::ADMIT_ERR_SELECTION_DENIED);
+    require_true(|admission|::validate_invocation_selections(
+        1u64,
+        package_custody,
+        @declarations[..],
+        @allowed[..],
+        @edges[..],
+        @suppliers[0..0],
+        @allowed[..],
+        false,
+        false
+    ) == |admission|::ADMIT_ERR_SELECTION_DENIED);
 
     // Supplier row naming a different callee is refused.
-    let bad_sup: [|adm|::SupplierDispatchRow; 1] = [|adm|::SupplierDispatchRow { caller_decl: 1u64, call_ordinal: 2u64, callee_decl: 99u64, supplier_pkg: 2u64 }];
-    require_true(|adm|::validate_invocation_selections(1u64, req_pkg1, @decls[..], @allowed[..], @edges[..], @bad_sup[..], @allowed[..], false, false) == |adm|::ADMIT_ERR_SUPPLIER_CALLEE_MISMATCH);
+    let bad_sup: [|admission|::SupplierDispatchRow; 1] = [|admission|::SupplierDispatchRow { caller_decl: 1u64, call_ordinal: 2u64, callee_decl: 99u64, supplier_pkg: 2u64 }];
+    require_true(|admission|::validate_invocation_selections(
+        1u64,
+        package_custody,
+        @declarations[..],
+        @allowed[..],
+        @edges[..],
+        @bad_sup[..],
+        @allowed[..],
+        false,
+        false
+    ) == |admission|::ADMIT_ERR_SUPPLIER_CALLEE_MISMATCH);
 
     // Authored `requires` on root is refused.
-    let req_decls: [|adm|::DeclarationSummary; 1] = [|adm|::DeclarationSummary { declaration_id: 1u64, custody: req_pkg1, entry_requires: true, req_start: 0u64, req_end: 0u64 }];
-    require_true(|adm|::validate_invocation_selections(
+    let declarations_with_requires: [|admission|::DeclarationSummary; 1] = [|admission|::DeclarationSummary { declaration_id: 1u64, custody: package_custody, entry_requires: true, req_start: 0u64, req_end: 0u64 }];
+    require_true(|admission|::validate_invocation_selections(
         1u64,
-        req_pkg1,
-        @req_decls[..],
+        package_custody,
+        @declarations_with_requires[..],
         @allowed[0..0],
         @edges[0..0],
         @suppliers[0..0],
         @allowed[..],
         false,
         false
-    ) == |adm|::ADMIT_ERR_ENTRY_REQUIRES);
+    ) == |admission|::ADMIT_ERR_ENTRY_REQUIRES);
 
     // Missing custody provenance is refused.
-    let missing_decls: [|adm|::DeclarationSummary; 1] = [|adm|::DeclarationSummary { declaration_id: 1u64, custody: |adm|::DeclarationCustodySummary { kind: |adm|::CUSTODY_MISSING, package_id: 0u64 }, entry_requires: false, req_start: 0u64, req_end: 0u64 }];
-    require_true(|adm|::validate_invocation_selections(
+    let missing_declarations: [|admission|::DeclarationSummary; 1] = [|admission|::DeclarationSummary { declaration_id: 1u64, custody: |admission|::DeclarationCustodySummary { kind: |admission|::CUSTODY_MISSING, package_id: 0u64 }, entry_requires: false, req_start: 0u64, req_end: 0u64 }];
+    require_true(|admission|::validate_invocation_selections(
         1u64,
-        req_pkg1,
-        @missing_decls[..],
+        package_custody,
+        @missing_declarations[..],
         @allowed[0..0],
         @edges[0..0],
         @suppliers[0..0],
         @allowed[..],
         false,
         false
-    ) == |adm|::ADMIT_ERR_MISSING_PROVENANCE);
+    ) == |admission|::ADMIT_ERR_MISSING_PROVENANCE);
 }
 
 public machine test_behavior_exclusions_author_to_published_conversion(
@@ -592,13 +736,13 @@ public machine test_behavior_exclusions_author_to_published_conversion(
     satisfies BuildModelTests::run
     crashes? Trap
 {
-    let span_a: |be|::SourceSpanRecord = |be|::SourceSpanRecord { file_id: 1u32, start_byte: 10u32, end_byte: 42u32 };
-    let span_b: |be|::SourceSpanRecord = |be|::SourceSpanRecord { file_id: 1u32, start_byte: 50u32, end_byte: 88u32 };
-    let span_c: |be|::SourceSpanRecord = |be|::SourceSpanRecord { file_id: 2u32, start_byte: 4u32, end_byte: 30u32 };
+    let span_a: |behavior_exclusions|::SourceSpanRecord = |behavior_exclusions|::SourceSpanRecord { file_id: 1u32, start_byte: 10u32, end_byte: 42u32 };
+    let span_b: |behavior_exclusions|::SourceSpanRecord = |behavior_exclusions|::SourceSpanRecord { file_id: 1u32, start_byte: 50u32, end_byte: 88u32 };
+    let span_c: |behavior_exclusions|::SourceSpanRecord = |behavior_exclusions|::SourceSpanRecord { file_id: 2u32, start_byte: 4u32, end_byte: 30u32 };
     let pool: [u8; 8] = "os::fsFs";
 
-    let auth_crash: |be|::AuthoredBehaviorExclusionSpan = |be|::AuthoredBehaviorExclusionSpan {
-        kind: |be|::EXCLUSION_CRASH_CAUSE,
+    let auth_crash: |behavior_exclusions|::AuthoredBehaviorExclusionSpan = |behavior_exclusions|::AuthoredBehaviorExclusionSpan {
+        kind: |behavior_exclusions|::EXCLUSION_CRASH_CAUSE,
         tag: 3u8,
         target_symbol: 101u32,
         selecting_machine: 7u32,
@@ -608,8 +752,8 @@ public machine test_behavior_exclusions_author_to_published_conversion(
         service_name_len: 0u64,
         source_span: span_a
     };
-    let auth_phys: |be|::AuthoredBehaviorExclusionSpan = |be|::AuthoredBehaviorExclusionSpan {
-        kind: |be|::EXCLUSION_PHYSICAL_AUTHORITY_CLASS,
+    let auth_phys: |behavior_exclusions|::AuthoredBehaviorExclusionSpan = |behavior_exclusions|::AuthoredBehaviorExclusionSpan {
+        kind: |behavior_exclusions|::EXCLUSION_PHYSICAL_AUTHORITY_CLASS,
         tag: 2u8,
         target_symbol: 102u32,
         selecting_machine: 7u32,
@@ -619,8 +763,8 @@ public machine test_behavior_exclusions_author_to_published_conversion(
         service_name_len: 0u64,
         source_span: span_b
     };
-    let auth_svc: |be|::AuthoredBehaviorExclusionSpan = |be|::AuthoredBehaviorExclusionSpan {
-        kind: |be|::EXCLUSION_SERVICE,
+    let auth_svc: |behavior_exclusions|::AuthoredBehaviorExclusionSpan = |behavior_exclusions|::AuthoredBehaviorExclusionSpan {
+        kind: |behavior_exclusions|::EXCLUSION_SERVICE,
         tag: 0u8,
         target_symbol: 103u32,
         selecting_machine: 8u32,
@@ -631,105 +775,109 @@ public machine test_behavior_exclusions_author_to_published_conversion(
         source_span: span_c
     };
 
-    let authored: [|be|::AuthoredBehaviorExclusionSpan; 3] = [auth_crash, auth_phys, auth_svc];
-    mutable published: [|be|::PublishedBehaviorExclusionSpan; 3];
-    let batch: |be|::PublishBatchResult = |be|::publish_behavior_exclusions_span_batch(@pool[..], @authored[..], @mutable published[..]);
+    let authored: [|behavior_exclusions|::AuthoredBehaviorExclusionSpan; 3] = [auth_crash, auth_phys, auth_svc];
+    mutable published: [|behavior_exclusions|::PublishedBehaviorExclusionSpan; 3];
+    let batch: |behavior_exclusions|::PublishBatchResult = |behavior_exclusions|::publish_behavior_exclusions_span_batch(
+        @pool[..],
+        @authored[..],
+        @mutable published[..]
+    );
     require_true(batch.ok && batch.count == 3u64);
 
     // CrashCause and PhysicalAuthorityClass preserve tag + span and strip symbol handles/service identity.
-    require_true(published[0u64].kind == |be|::EXCLUSION_CRASH_CAUSE && published[0u64].tag == 3u8 && published[0u64].service_identity_len == 0u64
-        && |be|::source_span_eq(published[0u64].source_span, span_a));
-    require_true(published[1u64].kind == |be|::EXCLUSION_PHYSICAL_AUTHORITY_CLASS && published[1u64].tag == 2u8 && |be|::source_span_eq(
+    require_true(published[0u64].kind == |behavior_exclusions|::EXCLUSION_CRASH_CAUSE && published[0u64].tag == 3u8 && published[0u64].service_identity_len == 0u64
+        && |behavior_exclusions|::source_span_eq(published[0u64].source_span, span_a));
+    require_true(published[1u64].kind == |behavior_exclusions|::EXCLUSION_PHYSICAL_AUTHORITY_CLASS && published[1u64].tag == 2u8 && |behavior_exclusions|::source_span_eq(
         published[1u64].source_span,
         span_b
     ));
 
     // Service preserves canonical identity span + source span and drops short authored name & symbol handles.
-    require_true(published[2u64].kind == |be|::EXCLUSION_SERVICE && published[2u64].service_identity_len == 6u64 && |be|::source_span_eq(
+    require_true(published[2u64].kind == |behavior_exclusions|::EXCLUSION_SERVICE && published[2u64].service_identity_len == 6u64 && |behavior_exclusions|::source_span_eq(
         published[2u64].source_span,
         span_c
     ));
-    let same_svc: |be|::PublishExclusionSpanResult = |be|::publish_behavior_exclusion_span(@pool[..], @auth_svc);
-    require_true(same_svc.ok && |be|::published_exclusion_span_eq(@pool[..], @published[2u64], @pool[..], @same_svc.exclusion));
-    require_true(!|be|::published_exclusion_span_kind_eq(@pool[..], @published[0u64], @pool[..], @published[1u64]));
-    require_true(!|be|::published_exclusion_span_kind_eq(@pool[..], @published[1u64], @pool[..], @published[2u64]));
+    let same_svc: |behavior_exclusions|::PublishExclusionSpanResult = |behavior_exclusions|::publish_behavior_exclusion_span(@pool[..], @auth_svc);
+    require_true(same_svc.ok && |behavior_exclusions|::published_exclusion_span_eq(@pool[..], @published[2u64], @pool[..], @same_svc.exclusion));
+    require_true(!|behavior_exclusions|::published_exclusion_span_kind_eq(@pool[..], @published[0u64], @pool[..], @published[1u64]));
+    require_true(!|behavior_exclusions|::published_exclusion_span_kind_eq(@pool[..], @published[1u64], @pool[..], @published[2u64]));
 
     // Empty/out-of-bounds service identity length and unknown authored kind fail closed in single and batch publish without mutating `out`.
-    mutable empty_id_svc: |be|::AuthoredBehaviorExclusionSpan = auth_svc;
+    mutable empty_id_svc: |behavior_exclusions|::AuthoredBehaviorExclusionSpan = auth_svc;
     empty_id_svc.service_identity_len = 0u64;
-    require_true(!|be|::publish_behavior_exclusion_span(@pool[..], @empty_id_svc).ok);
-    mutable bad_len: |be|::AuthoredBehaviorExclusionSpan = auth_svc;
-    bad_len.service_identity_len = pool.length + 1u64;
-    require_true(!|be|::publish_behavior_exclusion_span(@pool[..], @bad_len).ok);
-    mutable bad_kind: |be|::AuthoredBehaviorExclusionSpan = auth_crash;
+    require_true(!|behavior_exclusions|::publish_behavior_exclusion_span(@pool[..], @empty_id_svc).ok);
+    mutable bad_length: |behavior_exclusions|::AuthoredBehaviorExclusionSpan = auth_svc;
+    bad_length.service_identity_len = pool.length + 1u64;
+    require_true(!|behavior_exclusions|::publish_behavior_exclusion_span(@pool[..], @bad_length).ok);
+    mutable bad_kind: |behavior_exclusions|::AuthoredBehaviorExclusionSpan = auth_crash;
     bad_kind.kind = 99u8;
-    require_true(!|be|::publish_behavior_exclusion_span(@pool[..], @bad_kind).ok);
-    let sentinel: |be|::PublishedBehaviorExclusionSpan = published[1u64];
+    require_true(!|behavior_exclusions|::publish_behavior_exclusion_span(@pool[..], @bad_kind).ok);
+    let sentinel: |behavior_exclusions|::PublishedBehaviorExclusionSpan = published[1u64];
     published[0u64] = sentinel;
-    let bad_batch_in: [|be|::AuthoredBehaviorExclusionSpan; 2] = [auth_crash, bad_kind];
-    require_true(!|be|::publish_behavior_exclusions_span_batch(@pool[..], @bad_batch_in[..], @mutable published[..]).ok);
-    require_true(|be|::published_exclusion_span_eq(@pool[..], @published[0u64], @pool[..], @sentinel));
+    let bad_batch_in: [|behavior_exclusions|::AuthoredBehaviorExclusionSpan; 2] = [auth_crash, bad_kind];
+    require_true(!|behavior_exclusions|::publish_behavior_exclusions_span_batch(@pool[..], @bad_batch_in[..], @mutable published[..]).ok);
+    require_true(|behavior_exclusions|::published_exclusion_span_eq(@pool[..], @published[0u64], @pool[..], @sentinel));
 }
 
 public machine test_sponsored_and_unsponsored_work_meters(
-    bufs: @mutable BuildModelTestBufs
+    buffers: @mutable BuildModelTestBufs
 )
     satisfies BuildModelTests::run
     crashes? Trap
 {
-    let limit: |c|::BuildEvaluationSponsorLimits = make_limits(20u64, 64u64, 64u64, 64u64, 64u64, 64u64);
-    require_true(|acc|::sponsor_new(10u64, limit, |c|::measurement_current(), @mutable bufs.sponsor_a) == |c|::ACC_OK);
-    require_true(|acc|::sponsor_begin_invocation(@bufs.sponsor_a, 11u64, |c|::measurement_current(), 12u64, @mutable bufs.inv_a) == |c|::ACC_OK);
+    let limit: |contracts|::BuildEvaluationSponsorLimits = make_limits(20u64, 64u64, 64u64, 64u64, 64u64, 64u64);
+    require_true(|accounting|::sponsor_new(10u64, limit, |contracts|::measurement_current(), @mutable buffers.sponsor_a) == |contracts|::ACC_OK);
+    require_true(|accounting|::sponsor_begin_invocation(@buffers.sponsor_a, 11u64, |contracts|::measurement_current(), 12u64, @mutable buffers.inv_a) == |contracts|::ACC_OK);
 
     // Mismatched work schedule is refused before binding a meter.
-    mutable bad_inv: |acc|::EvaluationInvocationAccount = bufs.inv_a;
+    mutable bad_inv: |accounting|::EvaluationInvocationAccount = buffers.inv_a;
     bad_inv.measurement.work_schedule = 99u32;
-    mutable meter: |wk|::EvaluationWorkMeter = |wk|::unsponsored_meter(false, 0u64);
-    require_true(|wk|::sponsored_meter(@bad_inv, false, 0u64, @mutable meter) == |wk|::WORK_METER_ERR_MEASUREMENT_MISMATCH);
-    require_true(|wk|::sponsored_meter(@bufs.inv_a, true, 0u64, @mutable meter) == |wk|::WORK_METER_ERR_QUANTUM_ZERO);
+    mutable meter: |work|::EvaluationWorkMeter = |work|::unsponsored_meter(false, 0u64);
+    require_true(|work|::sponsored_meter(@bad_inv, false, 0u64, @mutable meter) == |work|::WORK_METER_ERR_MEASUREMENT_MISMATCH);
+    require_true(|work|::sponsored_meter(@buffers.inv_a, true, 0u64, @mutable meter) == |work|::WORK_METER_ERR_QUANTUM_ZERO);
 
     // Sponsored meter with quantum = 5 buffers < 5 units and pays on crossing quantum + flush.
-    require_true(|wk|::sponsored_meter(@bufs.inv_a, true, 5u64, @mutable meter) == |wk|::WORK_METER_OK);
-    require_true(|wk|::meter_is_sponsored(@meter));
-    require_true(|wk|::meter_charge_sponsored(@mutable meter, @mutable bufs.sponsor_a, @mutable bufs.inv_a, 3u64) == |wk|::WORK_METER_OK);
-    require_true(meter.pending_units == 3u64 && bufs.inv_a.work_units == 0u64);
-    require_true(|wk|::meter_charge_sponsored(@mutable meter, @mutable bufs.sponsor_a, @mutable bufs.inv_a, 4u64) == |wk|::WORK_METER_OK);
-    require_true(meter.pending_units == 0u64 && bufs.inv_a.work_units == 7u64 && bufs.sponsor_a.work_units == 7u64);
+    require_true(|work|::sponsored_meter(@buffers.inv_a, true, 5u64, @mutable meter) == |work|::WORK_METER_OK);
+    require_true(|work|::meter_is_sponsored(@meter));
+    require_true(|work|::meter_charge_sponsored(@mutable meter, @mutable buffers.sponsor_a, @mutable buffers.inv_a, 3u64) == |work|::WORK_METER_OK);
+    require_true(meter.pending_units == 3u64 && buffers.inv_a.work_units == 0u64);
+    require_true(|work|::meter_charge_sponsored(@mutable meter, @mutable buffers.sponsor_a, @mutable buffers.inv_a, 4u64) == |work|::WORK_METER_OK);
+    require_true(meter.pending_units == 0u64 && buffers.inv_a.work_units == 7u64 && buffers.sponsor_a.work_units == 7u64);
 
     // Remaining buffered 2 units pay on explicit flush.
-    require_true(|wk|::meter_charge_sponsored(@mutable meter, @mutable bufs.sponsor_a, @mutable bufs.inv_a, 2u64) == |wk|::WORK_METER_OK);
-    require_true(meter.pending_units == 2u64 && bufs.inv_a.work_units == 7u64);
-    require_true(|wk|::meter_flush_sponsored(@mutable meter, @mutable bufs.sponsor_a, @mutable bufs.inv_a) == |wk|::WORK_METER_OK);
-    require_true(meter.pending_units == 0u64 && bufs.inv_a.work_units == 9u64 && meter.total_units == 9u64);
+    require_true(|work|::meter_charge_sponsored(@mutable meter, @mutable buffers.sponsor_a, @mutable buffers.inv_a, 2u64) == |work|::WORK_METER_OK);
+    require_true(meter.pending_units == 2u64 && buffers.inv_a.work_units == 7u64);
+    require_true(|work|::meter_flush_sponsored(@mutable meter, @mutable buffers.sponsor_a, @mutable buffers.inv_a) == |work|::WORK_METER_OK);
+    require_true(meter.pending_units == 0u64 && buffers.inv_a.work_units == 9u64 && meter.total_units == 9u64);
 
     // Exceeding invocation work budget (12) fails atomically without mutating account or meter.
-    require_true(|wk|::meter_charge_sponsored(@mutable meter, @mutable bufs.sponsor_a, @mutable bufs.inv_a, 5u64) == |wk|::WORK_METER_ERR_EXHAUSTED);
-    require_true(bufs.inv_a.work_units == 9u64 && bufs.sponsor_a.work_units == 9u64 && meter.total_units == 9u64);
+    require_true(|work|::meter_charge_sponsored(@mutable meter, @mutable buffers.sponsor_a, @mutable buffers.inv_a, 5u64) == |work|::WORK_METER_ERR_EXHAUSTED);
+    require_true(buffers.inv_a.work_units == 9u64 && buffers.sponsor_a.work_units == 9u64 && meter.total_units == 9u64);
 
     // Unsponsored meter tracks total units without touching any sponsor account.
-    mutable free_meter: |wk|::EvaluationWorkMeter = |wk|::unsponsored_meter(false, 0u64);
-    require_true(!|wk|::meter_is_sponsored(@free_meter));
-    require_true(|wk|::meter_charge_unsponsored(@mutable free_meter, 100u64) == |wk|::WORK_METER_OK);
-    require_true(free_meter.total_units == 100u64 && bufs.inv_a.work_units == 9u64);
+    mutable free_meter: |work|::EvaluationWorkMeter = |work|::unsponsored_meter(false, 0u64);
+    require_true(!|work|::meter_is_sponsored(@free_meter));
+    require_true(|work|::meter_charge_unsponsored(@mutable free_meter, 100u64) == |work|::WORK_METER_OK);
+    require_true(free_meter.total_units == 100u64 && buffers.inv_a.work_units == 9u64);
 
     // Sponsored meter rejects cross-invocation and cross-sponsor charges/flushes without mutating state.
-    require_true(|acc|::sponsor_begin_invocation(@bufs.sponsor_a, 22u64, |c|::measurement_current(), 12u64, @mutable bufs.inv_b) == |c|::ACC_OK);
-    require_true(|wk|::meter_charge_sponsored(@mutable meter, @mutable bufs.sponsor_a, @mutable bufs.inv_b, 1u64) == |wk|::WORK_METER_ERR_ACCOUNT_MISMATCH);
-    require_true(|wk|::meter_flush_sponsored(@mutable meter, @mutable bufs.sponsor_a, @mutable bufs.inv_b) == |wk|::WORK_METER_ERR_ACCOUNT_MISMATCH);
-    require_true(|acc|::sponsor_new(77u64, limit, |c|::measurement_current(), @mutable bufs.sponsor_b) == |c|::ACC_OK);
-    require_true(|wk|::meter_charge_sponsored(@mutable meter, @mutable bufs.sponsor_b, @mutable bufs.inv_a, 1u64) == |wk|::WORK_METER_ERR_ACCOUNT_MISMATCH);
-    require_true(|wk|::meter_flush_sponsored(@mutable meter, @mutable bufs.sponsor_b, @mutable bufs.inv_a) == |wk|::WORK_METER_ERR_ACCOUNT_MISMATCH);
-    require_true(bufs.inv_b.work_units == 0u64 && bufs.sponsor_b.work_units == 0u64 && meter.total_units == 9u64);
+    require_true(|accounting|::sponsor_begin_invocation(@buffers.sponsor_a, 22u64, |contracts|::measurement_current(), 12u64, @mutable buffers.inv_b) == |contracts|::ACC_OK);
+    require_true(|work|::meter_charge_sponsored(@mutable meter, @mutable buffers.sponsor_a, @mutable buffers.inv_b, 1u64) == |work|::WORK_METER_ERR_ACCOUNT_MISMATCH);
+    require_true(|work|::meter_flush_sponsored(@mutable meter, @mutable buffers.sponsor_a, @mutable buffers.inv_b) == |work|::WORK_METER_ERR_ACCOUNT_MISMATCH);
+    require_true(|accounting|::sponsor_new(77u64, limit, |contracts|::measurement_current(), @mutable buffers.sponsor_b) == |contracts|::ACC_OK);
+    require_true(|work|::meter_charge_sponsored(@mutable meter, @mutable buffers.sponsor_b, @mutable buffers.inv_a, 1u64) == |work|::WORK_METER_ERR_ACCOUNT_MISMATCH);
+    require_true(|work|::meter_flush_sponsored(@mutable meter, @mutable buffers.sponsor_b, @mutable buffers.inv_a) == |work|::WORK_METER_ERR_ACCOUNT_MISMATCH);
+    require_true(buffers.inv_b.work_units == 0u64 && buffers.sponsor_b.work_units == 0u64 && meter.total_units == 9u64);
 }
 
 public machine test_wired_all_build_model_entrypoints(
-    bufs: @mutable BuildModelTestBufs
+    buffers: @mutable BuildModelTestBufs
 )
     satisfies BuildModelTests::run
     crashes? Trap
 {
-    let meas: |c|::EvaluationMeasurementIdentity = |bm_ep|::bm_measurement_current();
-    let limit: |c|::BuildEvaluationSponsorLimits = |c|::BuildEvaluationSponsorLimits {
+    let meas: |contracts|::EvaluationMeasurementIdentity = |bm_ep|::bm_measurement_current();
+    let limit: |contracts|::BuildEvaluationSponsorLimits = |contracts|::BuildEvaluationSponsorLimits {
         work_budget: 100u64,
         maximum_build_log_bytes: 1024u64,
         maximum_filesystem_operation_attempts: 16u64,
@@ -739,29 +887,37 @@ public machine test_wired_all_build_model_entrypoints(
         maximum_result_storage_cells: 32u64,
         maximum_result_payload_bytes: 2048u64
     };
-    require_true(|bm_ep|::bm_sponsor_new(1u64, limit, meas, @mutable bufs.sponsor_a) == |c|::ACC_OK);
-    let rcpt: |adm|::AdmittedEvaluationReceipt = |adm|::AdmittedEvaluationReceipt {
+    require_true(|bm_ep|::bm_sponsor_new(1u64, limit, meas, @mutable buffers.sponsor_a) == |contracts|::ACC_OK);
+    let rcpt: |admission|::AdmittedEvaluationReceipt = |admission|::AdmittedEvaluationReceipt {
         artifact_id: 10u64,
         has_target: true,
         target_id: 2u64,
         declaration_id: 3u64,
-        requester: |adm|::DeclarationCustodySummary { kind: |adm|::CUSTODY_PACKAGE, package_id: 7u64 }
+        requester: |admission|::DeclarationCustodySummary { kind: |admission|::CUSTODY_PACKAGE, package_id: 7u64 }
     };
-    require_true(|bm_ep|::bm_require_admitted_invocation(rcpt, 10u64, true, 2u64, 3u64) == |adm|::ADMIT_OK);
-    require_true(|bm_ep|::bm_require_admitted_invocation(rcpt, 11u64, true, 2u64, 3u64) == |adm|::ADMIT_ERR_ARTIFACT_MISMATCH);
-    let sp1: |be|::SourceSpanRecord = |be|::SourceSpanRecord { file_id: 1u32, start_byte: 4u32, end_byte: 10u32 };
-    let sp2: |be|::SourceSpanRecord = |be|::SourceSpanRecord { file_id: 1u32, start_byte: 4u32, end_byte: 12u32 };
-    require_true(|bm_ep|::bm_source_span_eq(sp1, sp1));
-    require_true(!|bm_ep|::bm_source_span_eq(sp1, sp2));
+    require_true(|bm_ep|::bm_require_admitted_invocation(rcpt, 10u64, true, 2u64, 3u64) == |admission|::ADMIT_OK);
+    require_true(|bm_ep|::bm_require_admitted_invocation(rcpt, 11u64, true, 2u64, 3u64) == |admission|::ADMIT_ERR_ARTIFACT_MISMATCH);
+    let source_span_record: |behavior_exclusions|::SourceSpanRecord = |behavior_exclusions|::SourceSpanRecord {
+        file_id: 1u32,
+        start_byte: 4u32,
+        end_byte: 10u32
+    };
+    let source_span_record_2: |behavior_exclusions|::SourceSpanRecord = |behavior_exclusions|::SourceSpanRecord {
+        file_id: 1u32,
+        start_byte: 4u32,
+        end_byte: 12u32
+    };
+    require_true(|bm_ep|::bm_source_span_eq(source_span_record, source_span_record));
+    require_true(!|bm_ep|::bm_source_span_eq(source_span_record, source_span_record_2));
     mutable d_pkg: [u8; 32];
     mutable d_in: [u8; 32];
     d_pkg[0u64] = 1u8;
     d_in[0u64] = 2u8;
-    let dep_items: [|rec|::DependencyPreparation; 1] = [|rec|::DependencyPreparation { purpose: 0u8, request_ordinal: 0u64, package_digest: d_pkg, inputs: d_in, has_child_build_source: false, child_build_source: d_in, has_handoff: false, handoff: d_in }];
+    let dep_items: [|receipts|::DependencyPreparation; 1] = [|receipts|::DependencyPreparation { purpose: 0u8, request_ordinal: 0u64, package_digest: d_pkg, inputs: d_in, has_child_build_source: false, child_build_source: d_in, has_handoff: false, handoff: d_in }];
     let domain: [u8; 16] = "omega.test.preps";
-    |dde|::dde_init(@mutable bufs.enc, @domain[..]);
-    |bm_ep|::bm_preparations_write_identity_slice(@dep_items[..], @mutable bufs.enc);
-    let prep_digest: [u8; 32] = |dde|::dde_finish(@bufs.enc);
+    |digest_encoder|::dde_init(@mutable buffers.enc, @domain[..]);
+    |bm_ep|::bm_preparations_write_identity_slice(@dep_items[..], @mutable buffers.enc);
+    let prep_digest: [u8; 32] = |digest_encoder|::dde_finish(@buffers.enc);
     require_true(prep_digest[0u64] != 0u8 || prep_digest[1u64] != 0u8);
     let pub_bad: |val|::PublishBehaviorExclusionResult = |bm_ep|::bm_behavior_exclusion_publish(|val|::AuthoredBehaviorExclusion {
         kind: 99u8,
@@ -773,12 +929,12 @@ public machine test_wired_all_build_model_entrypoints(
         span_len: 0u32
     });
     require_true(!pub_bad.ok);
-    let mask: |wk|::EvaluationWorkMeter = |bm_ep|::bm_unsponsored_meter(false, 0u64);
-    require_true(!|wk|::meter_is_sponsored(@mask));
+    let mask: |work|::EvaluationWorkMeter = |bm_ep|::bm_unsponsored_meter(false, 0u64);
+    require_true(!|work|::meter_is_sponsored(@mask));
 }
 
 machine fill_unbounded_preparations(
-    destination: @mutable [|rec|::DependencyPreparation],
+    destination: @mutable [|receipts|::DependencyPreparation],
     index: u64
 )
     requires index <= destination.length && destination.length <= 64u64
@@ -787,10 +943,10 @@ machine fill_unbounded_preparations(
     match index < destination.length {
         true -> {
             let scope: u8 = match index % 2u64 == 0u64 {
-                true -> |rec|::DEP_SCOPE_PRODUCT,
-                _ -> |rec|::DEP_SCOPE_BUILD
+                true -> |receipts|::DEP_SCOPE_PRODUCT,
+                _ -> |receipts|::DEP_SCOPE_BUILD
             };
-            destination[index] = |rec|::DependencyPreparation {
+            destination[index] = |receipts|::DependencyPreparation {
                 purpose: scope,
                 request_ordinal: index,
                 package_digest: make_fill32((index + 1u64) as u8),
@@ -853,38 +1009,50 @@ machine fill_unbounded_value_tree(
 }
 
 public machine test_unbounded_receipts_and_value_tree_slices(
-    bufs: @mutable BuildModelTestBufs
+    buffers: @mutable BuildModelTestBufs
 )
     satisfies BuildModelTests::run
     crashes? Trap
 {
     // 48 dependency preparations (> MAX_PREPARATIONS = 32) hashed via unbounded slice entrypoint.
-    let usage: |c|::BuildEvaluationUsage = measured_usage(bufs);
-    let header: |rec|::NativeBuildEvaluationHeader = |rec|::NativeBuildEvaluationHeader {
+    let usage: |contracts|::BuildEvaluationUsage = measured_usage(buffers);
+    let header: |receipts|::NativeBuildEvaluationHeader = |receipts|::NativeBuildEvaluationHeader {
         vocabulary_marker: 143u16,
         program_fingerprint: make_fill32(9u8),
         usage: usage,
         observation_digest: make_fill32(8u8)
     };
-    mutable preps48: [|rec|::DependencyPreparation; 48];
+    mutable preps48: [|receipts|::DependencyPreparation; 48];
     fill_unbounded_preparations(@mutable preps48[..], 0u64);
 
-    let d48_a: |rec|::NativeBuildEvaluationDigestResult = |bm_ep|::bm_native_build_evaluation_identity_digest_slice(@header, @preps48[..], @mutable bufs.enc);
-    let d48_b: |rec|::NativeBuildEvaluationDigestResult = |bm_ep|::bm_native_build_evaluation_identity_digest_slice(@header, @preps48[..], @mutable bufs.enc);
-    require_true(d48_a.ok && d48_b.ok && |rec|::digest_eq(@d48_a.digest[..], @d48_b.digest[..]));
+    let d48_a: |receipts|::NativeBuildEvaluationDigestResult = |bm_ep|::bm_native_build_evaluation_identity_digest_slice(
+        @header,
+        @preps48[..],
+        @mutable buffers.enc
+    );
+    let d48_b: |receipts|::NativeBuildEvaluationDigestResult = |bm_ep|::bm_native_build_evaluation_identity_digest_slice(
+        @header,
+        @preps48[..],
+        @mutable buffers.enc
+    );
+    require_true(d48_a.ok && d48_b.ok && |receipts|::digest_eq(@d48_a.digest[..], @d48_b.digest[..]));
 
     // Mutating the 48th preparation (index 47, past MAX_PREPARATIONS = 32) changes the digest.
     preps48[47u64].has_handoff = !preps48[47u64].has_handoff;
-    let d48_mut: |rec|::NativeBuildEvaluationDigestResult = |bm_ep|::bm_native_build_evaluation_identity_digest_slice(@header, @preps48[..], @mutable bufs.enc);
-    require_true(d48_mut.ok && !|rec|::digest_eq(@d48_a.digest[..], @d48_mut.digest[..]));
+    let d48_mut: |receipts|::NativeBuildEvaluationDigestResult = |bm_ep|::bm_native_build_evaluation_identity_digest_slice(
+        @header,
+        @preps48[..],
+        @mutable buffers.enc
+    );
+    require_true(d48_mut.ok && !|receipts|::digest_eq(@d48_a.digest[..], @d48_mut.digest[..]));
 
     // Single-item slice produces a distinct digest from the 48-item slice.
-    let d1_slice: |rec|::NativeBuildEvaluationDigestResult = |bm_ep|::bm_native_build_evaluation_identity_digest_slice(
+    let d1_slice: |receipts|::NativeBuildEvaluationDigestResult = |bm_ep|::bm_native_build_evaluation_identity_digest_slice(
         @header,
         @preps48[0u64..1u64],
-        @mutable bufs.enc
+        @mutable buffers.enc
     );
-    require_true(d1_slice.ok && !|rec|::digest_eq(@d48_a.digest[..], @d1_slice.digest[..]));
+    require_true(d1_slice.ok && !|receipts|::digest_eq(@d48_a.digest[..], @d1_slice.digest[..]));
 
     // 80-node BuildTimeValue tree (> MAX_VALUE_NODES = 64) with 79 children:
     // 26 VAL_TEXT (5 bytes each = 130) + 27 VAL_STATIC_CALLABLE (9 bytes each = 243) + 26 VAL_INT (0) => 80 cells, 373 bytes.
@@ -960,9 +1128,9 @@ public machine test_unbounded_behavior_exclusions_span_above_128(
     fill_identity_bytes(@mutable pool[..], 0u64, 200u64, 0u64);
     fill_identity_bytes(@mutable pool[..], 200u64, 200u64, 0u64);
 
-    let span1: |be|::SourceSpanRecord = |be|::SourceSpanRecord { file_id: 7u32, start_byte: 10u32, end_byte: 42u32 };
-    let authored_a: |be|::AuthoredBehaviorExclusionSpan = |be|::AuthoredBehaviorExclusionSpan {
-        kind: |be|::EXCLUSION_SERVICE,
+    let span1: |behavior_exclusions|::SourceSpanRecord = |behavior_exclusions|::SourceSpanRecord { file_id: 7u32, start_byte: 10u32, end_byte: 42u32 };
+    let authored_a: |behavior_exclusions|::AuthoredBehaviorExclusionSpan = |behavior_exclusions|::AuthoredBehaviorExclusionSpan {
+        kind: |behavior_exclusions|::EXCLUSION_SERVICE,
         tag: 99u8,
         target_symbol: 11u32,
         selecting_machine: 22u32,
@@ -972,8 +1140,8 @@ public machine test_unbounded_behavior_exclusions_span_above_128(
         service_name_len: 80u64,
         source_span: span1
     };
-    let authored_b: |be|::AuthoredBehaviorExclusionSpan = |be|::AuthoredBehaviorExclusionSpan {
-        kind: |be|::EXCLUSION_SERVICE,
+    let authored_b: |behavior_exclusions|::AuthoredBehaviorExclusionSpan = |behavior_exclusions|::AuthoredBehaviorExclusionSpan {
+        kind: |behavior_exclusions|::EXCLUSION_SERVICE,
         tag: 0u8,
         target_symbol: 33u32,
         selecting_machine: 44u32,
@@ -984,8 +1152,8 @@ public machine test_unbounded_behavior_exclusions_span_above_128(
         source_span: span1
     };
 
-    let pub_a: |be|::PublishExclusionSpanResult = |bm_ep|::bm_publish_behavior_exclusion_span(@pool[..], @authored_a);
-    let pub_b: |be|::PublishExclusionSpanResult = |bm_ep|::bm_publish_behavior_exclusion_span(@pool[..], @authored_b);
+    let pub_a: |behavior_exclusions|::PublishExclusionSpanResult = |bm_ep|::bm_publish_behavior_exclusion_span(@pool[..], @authored_a);
+    let pub_b: |behavior_exclusions|::PublishExclusionSpanResult = |bm_ep|::bm_publish_behavior_exclusion_span(@pool[..], @authored_b);
     require_true(pub_a.ok && pub_b.ok && pub_a.exclusion.tag == 0u8 && pub_a.exclusion.service_identity_len == 200u64);
     require_true(|bm_ep|::bm_published_exclusion_span_eq(@pool[..], @pub_a.exclusion, @pool[..], @pub_b.exclusion));
 
@@ -994,8 +1162,8 @@ public machine test_unbounded_behavior_exclusions_span_above_128(
     require_true(!|bm_ep|::bm_published_exclusion_span_eq(@pool[..], @pub_a.exclusion, @pool[..], @pub_b.exclusion));
 
     // Atomic batch publication with crash cause + 200-byte service identity.
-    let authored_crash: |be|::AuthoredBehaviorExclusionSpan = |be|::AuthoredBehaviorExclusionSpan {
-        kind: |be|::EXCLUSION_CRASH_CAUSE,
+    let authored_crash: |behavior_exclusions|::AuthoredBehaviorExclusionSpan = |behavior_exclusions|::AuthoredBehaviorExclusionSpan {
+        kind: |behavior_exclusions|::EXCLUSION_CRASH_CAUSE,
         tag: 3u8,
         target_symbol: 1u32,
         selecting_machine: 2u32,
@@ -1005,14 +1173,18 @@ public machine test_unbounded_behavior_exclusions_span_above_128(
         service_name_len: 0u64,
         source_span: span1
     };
-    let batch_ok_in: [|be|::AuthoredBehaviorExclusionSpan; 2] = [authored_crash, authored_a];
-    mutable batch_out: [|be|::PublishedBehaviorExclusionSpan; 2];
-    let batch_res: |be|::PublishBatchResult = |bm_ep|::bm_publish_behavior_exclusions_span_batch(@pool[..], @batch_ok_in[..], @mutable batch_out[..]);
-    require_true(batch_res.ok && batch_res.count == 2u64 && batch_out[0u64].kind == |be|::EXCLUSION_CRASH_CAUSE && batch_out[1u64].service_identity_len == 200u64);
+    let batch_ok_in: [|behavior_exclusions|::AuthoredBehaviorExclusionSpan; 2] = [authored_crash, authored_a];
+    mutable batch_out: [|behavior_exclusions|::PublishedBehaviorExclusionSpan; 2];
+    let batch_result: |behavior_exclusions|::PublishBatchResult = |bm_ep|::bm_publish_behavior_exclusions_span_batch(
+        @pool[..],
+        @batch_ok_in[..],
+        @mutable batch_out[..]
+    );
+    require_true(batch_result.ok && batch_result.count == 2u64 && batch_out[0u64].kind == |behavior_exclusions|::EXCLUSION_CRASH_CAUSE && batch_out[1u64].service_identity_len == 200u64);
 
     // Fail-closed negative twins: out-of-bounds span, empty identity, unknown kind, undersized output.
-    let bad_oob: |be|::AuthoredBehaviorExclusionSpan = |be|::AuthoredBehaviorExclusionSpan {
-        kind: |be|::EXCLUSION_SERVICE,
+    let bad_oob: |behavior_exclusions|::AuthoredBehaviorExclusionSpan = |behavior_exclusions|::AuthoredBehaviorExclusionSpan {
+        kind: |behavior_exclusions|::EXCLUSION_SERVICE,
         tag: 0u8,
         target_symbol: 0u32,
         selecting_machine: 0u32,
@@ -1024,8 +1196,8 @@ public machine test_unbounded_behavior_exclusions_span_above_128(
     };
     require_true(!|bm_ep|::bm_publish_behavior_exclusion_span(@pool[..], @bad_oob).ok);
 
-    let bad_empty: |be|::AuthoredBehaviorExclusionSpan = |be|::AuthoredBehaviorExclusionSpan {
-        kind: |be|::EXCLUSION_SERVICE,
+    let bad_empty: |behavior_exclusions|::AuthoredBehaviorExclusionSpan = |behavior_exclusions|::AuthoredBehaviorExclusionSpan {
+        kind: |behavior_exclusions|::EXCLUSION_SERVICE,
         tag: 0u8,
         target_symbol: 0u32,
         selecting_machine: 0u32,
@@ -1037,12 +1209,16 @@ public machine test_unbounded_behavior_exclusions_span_above_128(
     };
     require_true(!|bm_ep|::bm_publish_behavior_exclusion_span(@pool[..], @bad_empty).ok);
 
-    let batch_bad_in: [|be|::AuthoredBehaviorExclusionSpan; 2] = [authored_crash, bad_oob];
-    mutable batch_out_clean: [|be|::PublishedBehaviorExclusionSpan; 2];
-    let bad_batch_res: |be|::PublishBatchResult = |bm_ep|::bm_publish_behavior_exclusions_span_batch(@pool[..], @batch_bad_in[..], @mutable batch_out_clean[..]);
-    require_true(!bad_batch_res.ok && bad_batch_res.count == 0u64 && batch_out_clean[0u64].tag == 0u8);
+    let batch_bad_in: [|behavior_exclusions|::AuthoredBehaviorExclusionSpan; 2] = [authored_crash, bad_oob];
+    mutable batch_out_clean: [|behavior_exclusions|::PublishedBehaviorExclusionSpan; 2];
+    let bad_batch_result: |behavior_exclusions|::PublishBatchResult = |bm_ep|::bm_publish_behavior_exclusions_span_batch(
+        @pool[..],
+        @batch_bad_in[..],
+        @mutable batch_out_clean[..]
+    );
+    require_true(!bad_batch_result.ok && bad_batch_result.count == 0u64 && batch_out_clean[0u64].tag == 0u8);
 
-    mutable tiny_out: [|be|::PublishedBehaviorExclusionSpan; 1];
+    mutable tiny_out: [|behavior_exclusions|::PublishedBehaviorExclusionSpan; 1];
     require_true(!|bm_ep|::bm_publish_behavior_exclusions_span_batch(@pool[..], @batch_ok_in[..], @mutable tiny_out[..]).ok);
 }
 
@@ -1055,65 +1231,89 @@ public machine test_behavior_exclusion_union_and_evaluation(
     let pool: [u8; 16] = [
         67u8, 111u8, 110u8, 115u8, 111u8, 108u8, 101u8, 0u8, 67u8, 111u8, 110u8, 115u8, 111u8, 108u8, 101u8, 0u8
     ];
-    let span: |be|::SourceSpanRecord = |be|::SourceSpanRecord { file_id: 1u32, start_byte: 0u32, end_byte: 4u32 };
-    let ex_trap: |be|::PublishedBehaviorExclusionSpan = |be|::PublishedBehaviorExclusionSpan {
-        kind: |be|::EXCLUSION_CRASH_CAUSE,
-        tag: |be|::CRASH_CAUSE_TRAP,
+    let span: |behavior_exclusions|::SourceSpanRecord = |behavior_exclusions|::SourceSpanRecord { file_id: 1u32, start_byte: 0u32, end_byte: 4u32 };
+    let ex_trap: |behavior_exclusions|::PublishedBehaviorExclusionSpan = |behavior_exclusions|::PublishedBehaviorExclusionSpan {
+        kind: |behavior_exclusions|::EXCLUSION_CRASH_CAUSE,
+        tag: |behavior_exclusions|::CRASH_CAUSE_TRAP,
         service_identity_start: 0u64,
         service_identity_len: 0u64,
         source_span: span
     };
-    let ex_out: |be|::PublishedBehaviorExclusionSpan = |be|::PublishedBehaviorExclusionSpan {
-        kind: |be|::EXCLUSION_PHYSICAL_AUTHORITY_CLASS,
-        tag: |be|::PHYSICAL_AUTH_PROCESS_OUTPUT,
+    let ex_out: |behavior_exclusions|::PublishedBehaviorExclusionSpan = |behavior_exclusions|::PublishedBehaviorExclusionSpan {
+        kind: |behavior_exclusions|::EXCLUSION_PHYSICAL_AUTHORITY_CLASS,
+        tag: |behavior_exclusions|::PHYSICAL_AUTH_PROCESS_OUTPUT,
         service_identity_start: 0u64,
         service_identity_len: 0u64,
         source_span: span
     };
-    let ex_console: |be|::PublishedBehaviorExclusionSpan = |be|::PublishedBehaviorExclusionSpan {
-        kind: |be|::EXCLUSION_SERVICE,
+    let ex_console: |behavior_exclusions|::PublishedBehaviorExclusionSpan = |behavior_exclusions|::PublishedBehaviorExclusionSpan {
+        kind: |behavior_exclusions|::EXCLUSION_SERVICE,
         tag: 0u8,
         service_identity_start: 0u64,
         service_identity_len: 7u64,
         source_span: span
     };
-    let ex_bad_phys: |be|::PublishedBehaviorExclusionSpan = |be|::PublishedBehaviorExclusionSpan {
-        kind: |be|::EXCLUSION_PHYSICAL_AUTHORITY_CLASS,
+    let ex_bad_phys: |behavior_exclusions|::PublishedBehaviorExclusionSpan = |behavior_exclusions|::PublishedBehaviorExclusionSpan {
+        kind: |behavior_exclusions|::EXCLUSION_PHYSICAL_AUTHORITY_CLASS,
         tag: 16u8,
         service_identity_start: 0u64,
         service_identity_len: 0u64,
         source_span: span
     };
 
-    require_true(|bm_ep|::bm_validate_behavior_exclusion_tag(|be|::EXCLUSION_CRASH_CAUSE, |be|::CRASH_CAUSE_TRAP));
-    require_true(|bm_ep|::bm_validate_behavior_exclusion_tag(|be|::EXCLUSION_CRASH_CAUSE, |be|::CRASH_CAUSE_ABORT));
-    require_true(!|bm_ep|::bm_validate_behavior_exclusion_tag(|be|::EXCLUSION_CRASH_CAUSE, 2u8));
-    require_true(|bm_ep|::bm_validate_behavior_exclusion_tag(|be|::EXCLUSION_PHYSICAL_AUTHORITY_CLASS, |be|::PHYSICAL_AUTH_OFF_MACHINE_NETWORK_TRANSMIT));
-    require_true(!|bm_ep|::bm_validate_behavior_exclusion_tag(|be|::EXCLUSION_PHYSICAL_AUTHORITY_CLASS, 16u8));
+    require_true(|bm_ep|::bm_validate_behavior_exclusion_tag(|behavior_exclusions|::EXCLUSION_CRASH_CAUSE, |behavior_exclusions|::CRASH_CAUSE_TRAP));
+    require_true(|bm_ep|::bm_validate_behavior_exclusion_tag(|behavior_exclusions|::EXCLUSION_CRASH_CAUSE, |behavior_exclusions|::CRASH_CAUSE_ABORT));
+    require_true(!|bm_ep|::bm_validate_behavior_exclusion_tag(|behavior_exclusions|::EXCLUSION_CRASH_CAUSE, 2u8));
+    require_true(|bm_ep|::bm_validate_behavior_exclusion_tag(
+        |behavior_exclusions|::EXCLUSION_PHYSICAL_AUTHORITY_CLASS,
+        |behavior_exclusions|::PHYSICAL_AUTH_OFF_MACHINE_NETWORK_TRANSMIT
+    ));
+    require_true(!|bm_ep|::bm_validate_behavior_exclusion_tag(|behavior_exclusions|::EXCLUSION_PHYSICAL_AUTHORITY_CLASS, 16u8));
     require_true(!|bm_ep|::bm_validate_behavior_exclusion_tag(9u8, 0u8));
 
     // Idempotent set-union merge keeps existing bans and deduplicates duplicates.
-    let existing: [|be|::PublishedBehaviorExclusionSpan; 2] = [ex_trap, ex_console];
-    let incoming: [|be|::PublishedBehaviorExclusionSpan; 2] = [ex_trap, ex_out];
-    mutable merged: [|be|::PublishedBehaviorExclusionSpan; 4];
-    let merged_res: |be|::PublishBatchResult = |bm_ep|::bm_merge_behavior_exclusions_union(@pool[..], @existing[..], 2u64, @incoming[..], @mutable merged[..]);
-    require_true(merged_res.ok && merged_res.count == 3u64);
+    let existing: [|behavior_exclusions|::PublishedBehaviorExclusionSpan; 2] = [ex_trap, ex_console];
+    let incoming: [|behavior_exclusions|::PublishedBehaviorExclusionSpan; 2] = [ex_trap, ex_out];
+    mutable merged: [|behavior_exclusions|::PublishedBehaviorExclusionSpan; 4];
+    let merged_result: |behavior_exclusions|::PublishBatchResult = |bm_ep|::bm_merge_behavior_exclusions_union(
+        @pool[..],
+        @existing[..],
+        2u64,
+        @incoming[..],
+        @mutable merged[..]
+    );
+    require_true(merged_result.ok && merged_result.count == 3u64);
 
     // Invalid physical authority class rejects fail-closed.
-    let bad_in: [|be|::PublishedBehaviorExclusionSpan; 1] = [ex_bad_phys];
+    let bad_in: [|behavior_exclusions|::PublishedBehaviorExclusionSpan; 1] = [ex_bad_phys];
     require_true(!|bm_ep|::bm_merge_behavior_exclusions_union(@pool[..], @existing[..], 2u64, @bad_in[..], @mutable merged[..]).ok);
 
     // Satisfied when closure is complete and matching evidence is proved absent.
-    let absent_ev: [|be|::ExecutableBehaviorEvidence; 1] = [|be|::ExecutableBehaviorEvidence { kind: |be|::EXCLUSION_SERVICE, tag: 0u8, service_identity_start: 8u64, service_identity_len: 7u64, state: |be|::BEHAVIOR_EVIDENCE_ABSENT_PROVED, source_site_id: 11u32 }];
-    let sat_res: |be|::BehaviorExclusionCheckResult = |bm_ep|::bm_evaluate_behavior_exclusions(@pool[..], @merged[0u64..3u64], @absent_ev[..], true);
-    require_true(sat_res.status == |be|::EXCLUSION_OUTCOME_SATISFIED);
+    let absent_ev: [|behavior_exclusions|::ExecutableBehaviorEvidence; 1] = [|behavior_exclusions|::ExecutableBehaviorEvidence { kind: |behavior_exclusions|::EXCLUSION_SERVICE, tag: 0u8, service_identity_start: 8u64, service_identity_len: 7u64, state: |behavior_exclusions|::BEHAVIOR_EVIDENCE_ABSENT_PROVED, source_site_id: 11u32 }];
+    let sat_result: |behavior_exclusions|::BehaviorExclusionCheckResult = |bm_ep|::bm_evaluate_behavior_exclusions(
+        @pool[..],
+        @merged[0u64..3u64],
+        @absent_ev[..],
+        true
+    );
+    require_true(sat_result.status == |behavior_exclusions|::EXCLUSION_OUTCOME_SATISFIED);
 
     // Incomplete evidence produces UNPROVED (distinct from PROHIBITED).
-    let inc_res: |be|::BehaviorExclusionCheckResult = |bm_ep|::bm_evaluate_behavior_exclusions(@pool[..], @merged[0u64..3u64], @absent_ev[..], false);
-    require_true(inc_res.status == |be|::EXCLUSION_OUTCOME_UNPROVED);
+    let inc_result: |behavior_exclusions|::BehaviorExclusionCheckResult = |bm_ep|::bm_evaluate_behavior_exclusions(
+        @pool[..],
+        @merged[0u64..3u64],
+        @absent_ev[..],
+        false
+    );
+    require_true(inc_result.status == |behavior_exclusions|::EXCLUSION_OUTCOME_UNPROVED);
 
     // Prohibited path overrides incomplete evidence so violations stay visible.
-    let hit_ev: [|be|::ExecutableBehaviorEvidence; 1] = [|be|::ExecutableBehaviorEvidence { kind: |be|::EXCLUSION_SERVICE, tag: 0u8, service_identity_start: 8u64, service_identity_len: 7u64, state: |be|::BEHAVIOR_EVIDENCE_POSSIBLE, source_site_id: 42u32 }];
-    let bad_res: |be|::BehaviorExclusionCheckResult = |bm_ep|::bm_evaluate_behavior_exclusions(@pool[..], @merged[0u64..3u64], @hit_ev[..], false);
-    require_true(bad_res.status == |be|::EXCLUSION_OUTCOME_PROHIBITED && bad_res.source_site_id == 42u32);
+    let hit_ev: [|behavior_exclusions|::ExecutableBehaviorEvidence; 1] = [|behavior_exclusions|::ExecutableBehaviorEvidence { kind: |behavior_exclusions|::EXCLUSION_SERVICE, tag: 0u8, service_identity_start: 8u64, service_identity_len: 7u64, state: |behavior_exclusions|::BEHAVIOR_EVIDENCE_POSSIBLE, source_site_id: 42u32 }];
+    let bad_result: |behavior_exclusions|::BehaviorExclusionCheckResult = |bm_ep|::bm_evaluate_behavior_exclusions(
+        @pool[..],
+        @merged[0u64..3u64],
+        @hit_ev[..],
+        false
+    );
+    require_true(bad_result.status == |behavior_exclusions|::EXCLUSION_OUTCOME_PROHIBITED && bad_result.source_site_id == 42u32);
 }

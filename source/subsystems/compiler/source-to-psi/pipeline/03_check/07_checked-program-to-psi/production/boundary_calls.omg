@@ -7,14 +7,14 @@ use {lowered_program_names}/publication_facts.omg as symbols;
 use {lowered_program_names}/publication_facts.omg as primitives;
 use {lowered_program_names}/publication_facts.omg as syntax;
 use {lowered_program_names}/lowered_types.omg as types;
-use {lowered_program_names}/lowered_program_ir.omg as ir;
+use {lowered_program_names}/lowered_program_ir.omg as lowered_program;
 use production/machines/machine_order.omg;
 use production/values/field_projection.omg as projection;
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use {psi_artifact_codec}/publication/canonical_publish.omg as codec;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar;
 use {psi_artifact_wire}/codecs/sections/calling/access_and_calling_catalog.omg as calling;
-use production/machines/call_arguments.omg as args;
+use production/machines/call_arguments.omg;
 use production/build_requests.omg as requests;
 use production/product_queries.omg as queries;
 use {checked_program}/checked_program_verdict.omg as checked_verdict;
@@ -147,12 +147,12 @@ machine independent_result(
     shape: |machine_results|::Shape,
     input: @|codec|::CanonicalPublishInput
 ) -> bool8 {
-    let id: u64 = shape.storage;
+    let entry_id: u64 = shape.storage;
     let kind: u8 = |types|::type_kind(@typed.pool, |storage|::unwrap_policy_integer(typed, shape.source));
     transition {
-        id == 0 ->
+        entry_id == 0 ->
             kind == |types|::TY_KIND_UNIT || kind == |types|::TY_KIND_BOOL || kind == |types|::TY_KIND_INT || kind == |types|::TY_KIND_FLOAT || shape.source == |types|::TYPE_ADDRESS,
-        _ -> |storage|::independent_structural(input, id)
+        _ -> |storage|::independent_structural(input, entry_id)
     }
 }
 
@@ -187,7 +187,7 @@ machine declaration_scope(
 // suspend or block.
 machine bound_nonwaiting_provider(
     typed: @|types|::LoweredTypes,
-    program: @|ir|::LoweredProgram,
+    program: @|lowered_program|::LoweredProgram,
     member: u32,
     receiver: u32,
     remaining: u64
@@ -198,7 +198,7 @@ machine bound_nonwaiting_provider(
     let outcome: bool8 = match {
         remaining == 0 || member == 0 -> false,
         _ -> {
-            let row: |ir|::BoundaryProviderSelection = |ir|::boundary_provider_selections_at(program, remaining - 1);
+            let row: |lowered_program|::BoundaryProviderSelection = |lowered_program|::boundary_provider_selections_at(program, remaining - 1);
             match row.requirement_member != member || row.receiver != receiver {
                 true -> bound_nonwaiting_provider(typed, program, member, receiver, remaining - 1),
                 false -> {
@@ -206,9 +206,9 @@ machine bound_nonwaiting_provider(
                     match {
                         machine_id == 0 || row.provider_machine > program.machine_count || machine_id > program.machines.length || machine_id > program.machine_meta.length ->
                             false,
-                        |ir|::machine_requirement_at(program, machine_id - 1) != member -> false,
+                        |lowered_program|::machine_requirement_at(program, machine_id - 1) != member -> false,
                         _ -> {
-                            let impl_symbol: u64 = |ir|::machines_at(program, machine_id - 1).sym_id as u64;
+                            let impl_symbol: u64 = |lowered_program|::machines_at(program, machine_id - 1).sym_id as u64;
                             let impl_slot: u64 = impl_symbol -| 1;
                             match {
                                 impl_symbol == 0 || impl_slot >= |types|::MAX_SYMBOLS -> false,
@@ -347,36 +347,36 @@ machine append_application_suffix(
 machine owner_of(
     resolved: @|symbols|::Publication,
     typed: @|types|::LoweredTypes,
-    program: @|ir|::LoweredProgram,
+    program: @|lowered_program|::LoweredProgram,
     row: |types|::BoundaryApplication,
     applied: bool8,
     caller_may_block: bool8,
     shape: |machine_results|::Shape,
     input: @|codec|::CanonicalPublishInput
 ) -> u32 {
-    let id: u64 = row.symbol as u64;
+    let symbol_id: u64 = row.symbol as u64;
     let service: u32 = |primitives|::owner(@resolved.primitives, row.symbol);
     let primitive: bool8 = service != 0;
     let core_memory: bool8 = lookup_core_memory_execution(@resolved.primitives, row.symbol).found;
     let outcome: u32 = match {
-        id == 0 || id > resolved.symbol_kind.length || id >(resolved.symbol_count as u64) -> 0,
+        symbol_id == 0 || symbol_id > resolved.symbol_kind.length || symbol_id >(resolved.symbol_count as u64) -> 0,
         row.receiver != 0 && (primitive || core_memory || applied || row.member_arguments != 0) -> 0,
-        (primitive || core_memory) && |symbols|::symbol_kind_at(resolved, id - 1) != |symbols|::KIND_MACHINE -> 0,
-        !primitive && !core_memory && |symbols|::symbol_kind_at(resolved, id - 1) != |symbols|::KIND_STATE -> 0,
-        !core_memory && !applied && (row.member_arguments != 0 || |symbols|::parameter_count_at(resolved, id - 1) != 0) -> 0,
-        !core_memory && (|symbols|::lifetime_count_at(resolved, id - 1) != 0 && !independent_result(typed, shape, input)) -> 0,
-        |types|::waiting_at(typed, id - 1).block_modality == |semantics|::MODALITY_MUST -> 0,
-        |types|::waiting_at(typed, id - 1).block_modality != |semantics|::MODALITY_NEVER && !caller_may_block -> 0,
-        |types|::waiting_at(typed, id - 1).suspend_modality == |semantics|::MODALITY_MUST -> 0,
-        |types|::waiting_at(typed, id - 1).suspend_modality != |semantics|::MODALITY_NEVER && (program.boundary_provider_selection_count > program.boundary_provider_selections.length || !bound_nonwaiting_provider(typed, program, row.symbol, row.receiver, program.boundary_provider_selection_count)) ->
+        (primitive || core_memory) && |symbols|::symbol_kind_at(resolved, symbol_id - 1) != |symbols|::KIND_MACHINE -> 0,
+        !primitive && !core_memory && |symbols|::symbol_kind_at(resolved, symbol_id - 1) != |symbols|::KIND_STATE -> 0,
+        !core_memory && !applied && (row.member_arguments != 0 || |symbols|::parameter_count_at(resolved, symbol_id - 1) != 0) -> 0,
+        !core_memory && (|symbols|::lifetime_count_at(resolved, symbol_id - 1) != 0 && !independent_result(typed, shape, input)) -> 0,
+        |types|::waiting_at(typed, symbol_id - 1).block_modality == |semantics|::MODALITY_MUST -> 0,
+        |types|::waiting_at(typed, symbol_id - 1).block_modality != |semantics|::MODALITY_NEVER && !caller_may_block -> 0,
+        |types|::waiting_at(typed, symbol_id - 1).suspend_modality == |semantics|::MODALITY_MUST -> 0,
+        |types|::waiting_at(typed, symbol_id - 1).suspend_modality != |semantics|::MODALITY_NEVER && (program.boundary_provider_selection_count > program.boundary_provider_selections.length || !bound_nonwaiting_provider(typed, program, row.symbol, row.receiver, program.boundary_provider_selection_count)) ->
             0,
         core_memory ->
-            match |types|::boundary_owner_at(typed, id - 1) == 0 && declaration_scope(resolved, |symbols|::symbol_parent_at(resolved, id - 1)) {
+            match |types|::boundary_owner_at(typed, symbol_id - 1) == 0 && declaration_scope(resolved, |symbols|::symbol_parent_at(resolved, symbol_id - 1)) {
                 true -> row.symbol,
                 false -> 0
             },
         _ -> {
-            let owner: u32 = |types|::boundary_owner_at(typed, id - 1);
+            let owner: u32 = |types|::boundary_owner_at(typed, symbol_id - 1);
             let index: u64 = (owner as u64) -| 1;
             match {
                 owner == 0 || owner > resolved.symbol_count || index >= resolved.symbol_kind.length || index >= resolved.parameter_count.length -> 0,
@@ -384,7 +384,7 @@ machine owner_of(
                 row.receiver == 0 && |symbols|::parameter_count_at(resolved, index) != 0 -> 0,
                 row.receiver != 0 && (|types|::type_kind(@typed.pool, row.receiver) != |types|::TY_KIND_GENERIC_INSTANCE || |types|::type_data_a(@typed.pool, row.receiver) != owner || |symbols|::parameter_count_at(resolved, index) != |types|::type_data_c(@typed.pool, row.receiver)) ->
                     0,
-                (primitive && service != owner) || (!primitive && |symbols|::symbol_parent_at(resolved, id - 1) != owner) || !declaration_scope(resolved, |symbols|::symbol_parent_at(resolved, index)) ->
+                (primitive && service != owner) || (!primitive && |symbols|::symbol_parent_at(resolved, symbol_id - 1) != owner) || !declaration_scope(resolved, |symbols|::symbol_parent_at(resolved, index)) ->
                     0,
                 |symbols|::symbol_kind_at(resolved, index) != |symbols|::KIND_TRAIT || !|symbols|::symbol_flag_at(resolved, index, |symbols|::PUB_FLAG_IS_BOUNDARY_TRAIT) ->
                     0,
@@ -442,7 +442,7 @@ public machine selection_request(
 machine native_request(
     resolved: @|symbols|::Publication,
     typed: @|types|::LoweredTypes,
-    program: @|ir|::LoweredProgram,
+    program: @|lowered_program|::LoweredProgram,
     slot: u64,
     machine_id: u64,
     boundary: u64,
@@ -453,20 +453,20 @@ machine native_request(
     pending_native: @mutable |roots|::Pending,
     native_names: @mutable |roots|::CompanionNames
 ) -> |requests|::Request {
-    let inst: |ir|::LoweredInst = |ir|::insts_at(program, slot);
-    let id: u64 = inst.selection as u64;
-    let first: u64 = inst.arg_b as u64;
+    let instruction: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, slot);
+    let selection_id: u64 = instruction.selection as u64;
+    let first: u64 = instruction.arg_b as u64;
     let absent: |requests|::Request = |requests|::Request::Unsupported;
     let outcome: |requests|::Request = match {
-        id == 0 || id > typed.selection_count || id > typed.selections.length -> absent,
+        selection_id == 0 || selection_id > typed.selection_count || selection_id > typed.selections.length -> absent,
         machine_id == 0 || machine_id > program.machines.length || machine_id >(program.machine_count as u64) -> absent,
         first >= program.args.length || first >= program.arg_count -> absent,
         _ -> {
-            let row: |types|::BuildSelection = |types|::selection_at(typed, id - 1);
+            let row: |types|::BuildSelection = |types|::selection_at(typed, selection_id - 1);
             match action {
                 |native|::Action::Absent -> absent,
                 |native|::Action::Prepare -> {
-                    let author: |syntax|::Origin = |queries|::author_of(resolved, |ir|::machines_at(program, machine_id - 1).sym_id);
+                    let author: |syntax|::Origin = |queries|::author_of(resolved, |lowered_program|::machines_at(program, machine_id - 1).sym_id);
                     mutable saved: |types|::ProductOperands = row.operands;
                     match {
                         author.source_id != saved.source_span.source_id || author.span.start >= author.span.end || author.span.end > saved.source_span.span.start ->
@@ -478,7 +478,7 @@ machine native_request(
                             match saved.subject.name != 0 && |roots|::remember(slot, catalog.requests.count, pending_native) {
                                 false -> absent,
                                 true -> |requests|::Request::PrepareNative {
-                                        occurrence: inst.selection,
+                                        occurrence: instruction.selection,
                                         selecting_machine: author,
                                         operand: saved
                                     }
@@ -487,16 +487,18 @@ machine native_request(
                     }
                 },
                 |native|::Action::Commit { ty, locator } -> {
-                    let activation: u64 = |ir|::args_at(program, first) as u64;
-                    let at: u64 = |roots|::lookup(program, activation, inst.selection, row.prepare, pending_native);
+                    let activation: u64 = |lowered_program|::args_at(program, first) as u64;
+                    let entry_position: u64 = |roots|::lookup(program, activation, instruction.selection, row.prepare, pending_native);
                     let storage_id: u64 = |native|::declared_storage(input, boundary, map, ty, locator);
                     match {
-                        at == 0 || at > catalog.requests.count || at > catalog.requests.calls.length || storage_id == 0 -> absent,
-                        catalog.requests.calls[at - 1].machine_id != machine_id -> absent,
+                        entry_position == 0 || entry_position > catalog.requests.count || entry_position > catalog.requests.calls.length || storage_id == 0 ->
+                            absent,
+                        catalog.requests.calls[entry_position - 1].machine_id != machine_id -> absent,
                         !|roots|::consume(activation, pending_native) -> absent,
-                        _ -> |requests|::Request::CommitNative {
-                                occurrence: inst.selection,
-                                preparation: at,
+                        _ ->
+                            |requests|::Request::CommitNative {
+                                occurrence: instruction.selection,
+                                preparation: entry_position,
                                 storage: storage_id,
                                 locator: locator
                             }
@@ -517,10 +519,10 @@ public machine is_host_process_exit_primitive(
 public machine is_process_exit_call(
     resolved: @|symbols|::Publication,
     typed: @|types|::LoweredTypes,
-    inst: |ir|::LoweredInst
+    inst: |lowered_program|::LoweredInst
 ) -> bool8 {
     let application: u64 = inst.arg_a as u64;
-    let outcome: bool8 = match inst.op != |ir|::OP_BOUNDARY_CALL || application == 0 || application > typed.boundary_applications.length {
+    let outcome: bool8 = match inst.op != |lowered_program|::OP_BOUNDARY_CALL || application == 0 || application > typed.boundary_applications.length {
         true -> false,
         false -> {
             let member: u32 = |types|::boundary_application_at(typed, application - 1).symbol;
@@ -549,33 +551,33 @@ machine structural_result(
 public machine declare_process_exit(
     resolved: @|symbols|::Publication,
     typed: @|types|::LoweredTypes,
-    program: @|ir|::LoweredProgram,
+    program: @|lowered_program|::LoweredProgram,
     slot: u64,
     caller_may_block: bool8,
     map: @mutable |storage|::TypeMap,
     catalog: @mutable Catalog,
     input: @mutable |codec|::CanonicalPublishInput
 ) -> u64 {
-    let inst: |ir|::LoweredInst = |ir|::insts_at(program, slot);
-    let application: u64 = inst.arg_a as u64;
-    let signature: u32 = |types|::applied_boundary_signature(typed, inst.arg_a);
+    let instruction: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, slot);
+    let application: u64 = instruction.arg_a as u64;
+    let signature: u32 = |types|::applied_boundary_signature(typed, instruction.arg_a);
     let table: u64 = input.boundary_machine_count;
-    let old: u64 = find(@catalog.applications[..], inst.arg_a, table);
+    let old: u64 = find(@catalog.applications[..], instruction.arg_a, table);
     let outcome: u64 = match {
         application == 0 || application > typed.boundary_applications.length || signature == |types|::TYPE_NONE -> 0,
-        (inst.type_id as u32) != |types|::type_data_c(@typed.pool, signature) || inst.imm_u64 != 1u64 || |types|::type_data_b(@typed.pool, signature) != 1u32 ->
+        (instruction.type_id as u32) != |types|::type_data_c(@typed.pool, signature) || instruction.imm_u64 != 1u64 || |types|::type_data_b(@typed.pool, signature) != 1u32 ->
             0,
-        inst.selection != 0 -> 0,
+        instruction.selection != 0 -> 0,
         _ -> {
             let row: |types|::BoundaryApplication = |types|::boundary_application_at(typed, application - 1);
-            let shape: |machine_results|::Shape = |machine_results|::describe(resolved, typed, program, inst.type_id as u32, map, input);
+            let shape: |machine_results|::Shape = |machine_results|::describe(resolved, typed, program, instruction.type_id as u32, map, input);
             let owner: u32 = owner_of(resolved, typed, program, row, false, caller_may_block, shape, input);
-            let param_slot: u64 = |types|::type_data_a(@typed.pool, signature) as u64;
-            let param_ty: u32 = match param_slot < typed.pool.args.length && param_slot < (typed.pool.args_count as u64) {
-                true -> |types|::pool_arg_at(@typed.pool, param_slot),
+            let parameter_slot: u64 = |types|::type_data_a(@typed.pool, signature) as u64;
+            let parameter_type: u32 = match parameter_slot < typed.pool.args.length && parameter_slot < (typed.pool.args_count as u64) {
+                true -> |types|::pool_arg_at(@typed.pool, parameter_slot),
                 false -> |types|::TYPE_NONE
             };
-            let carrier: |scalar|::ScalarType = |storage|::scalar_type_for_type_id(typed, param_ty);
+            let carrier: |scalar|::ScalarType = |storage|::scalar_type_for_type_id(typed, parameter_type);
             let order: u64 = input.boundary_param_order_count;
             let scalars: u64 = input.boundary_scalar_param_count;
             let structural: u64 = input.boundary_struct_param_count;
@@ -590,7 +592,7 @@ public machine declare_process_exit(
                 _ -> {
                     input.boundary_param_order[order] = |calling|::PARAMETER_KIND_SCALAR;
                     input.boundary_param_order_count = order + 1;
-                    declare(resolved, program, owner, row, inst.arg_a, structural_result(shape), order, scalars, structural, may_block, catalog, input)
+                    declare(resolved, program, owner, row, instruction.arg_a, structural_result(shape), order, scalars, structural, may_block, catalog, input)
                 }
             }
         }
@@ -601,7 +603,7 @@ public machine declare_process_exit(
 public machine emit(
     resolved: @|symbols|::Publication,
     typed: @|types|::LoweredTypes,
-    program: @|ir|::LoweredProgram,
+    program: @|lowered_program|::LoweredProgram,
     slot: u64,
     machine_id: u64,
     operation: u64,
@@ -617,36 +619,34 @@ public machine emit(
     pending: @mutable |roots|::PendingTables,
     companion_names: @mutable |requests|::CompanionNamePools,
     input: @mutable |codec|::CanonicalPublishInput
-) -> |args|::Emitted {
-    let inst: |ir|::LoweredInst = |ir|::insts_at(program, slot);
-    let application: u64 = inst.arg_a as u64;
-    let signature: u32 = |types|::applied_boundary_signature(typed, inst.arg_a);
+) -> |call_arguments|::Emitted {
+    let instruction: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, slot);
+    let application: u64 = instruction.arg_a as u64;
+    let signature: u32 = |types|::applied_boundary_signature(typed, instruction.arg_a);
     let table: u64 = input.boundary_machine_count;
-    let old: u64 = find(@catalog.applications[..], inst.arg_a, table);
+    let old: u64 = find(@catalog.applications[..], instruction.arg_a, table);
     let target: u64 = input.op_count;
     let index: u64 = input.struct_op_count;
-    let sig_ret: u32 = match signature != |types|::TYPE_NONE {
+    let signature_return: u32 = match signature != |types|::TYPE_NONE {
         true -> |types|::type_data_c(@typed.pool, signature),
         false -> |types|::TYPE_NONE
     };
-    let ret_ok: bool8 = (inst.type_id as u32) == sig_ret || (|types|::is_erased_data_type(typed, inst.type_id as u32) && |types|::is_erased_data_type(
-        typed,
-        sig_ret
-    ) && |types|::types_compatible(@typed.pool, inst.type_id as u32, sig_ret));
-    let selected_outcome: |args|::Emitted = match {
-        application == 0 || application > typed.boundary_applications.length || signature == |types|::TYPE_NONE -> |args|::Emitted { .. },
-        !ret_ok || inst.imm_u64 != (|types|::type_data_b(@typed.pool, signature) as u64) -> |args|::Emitted { .. },
-        inst.arg_b > program.arg_count || (program.arg_count as u64) > program.args.length -> |args|::Emitted { .. },
-        !|codec|::has_room(input, target, input.ops.length) || !|codec|::has_room(input, index, input.struct_ops.length) -> |args|::Emitted { .. },
-        target >= input.ops.length || index >= input.struct_ops.length -> |args|::Emitted { .. },
+    let return_valid: bool8 = (instruction.type_id as u32) == signature_return || (|types|::is_erased_data_type(typed, instruction.type_id as u32)
+        && |types|::is_erased_data_type(typed, signature_return) && |types|::types_compatible(@typed.pool, instruction.type_id as u32, signature_return));
+    let selected_outcome: |call_arguments|::Emitted = match {
+        application == 0 || application > typed.boundary_applications.length || signature == |types|::TYPE_NONE -> |call_arguments|::Emitted { .. },
+        !return_valid || instruction.imm_u64 != (|types|::type_data_b(@typed.pool, signature) as u64) -> |call_arguments|::Emitted { .. },
+        instruction.arg_b > program.arg_count || (program.arg_count as u64) > program.args.length -> |call_arguments|::Emitted { .. },
+        !|codec|::has_room(input, target, input.ops.length) || !|codec|::has_room(input, index, input.struct_ops.length) -> |call_arguments|::Emitted { .. },
+        target >= input.ops.length || index >= input.struct_ops.length -> |call_arguments|::Emitted { .. },
         _ -> {
             let row: |types|::BoundaryApplication = |types|::boundary_application_at(typed, application - 1);
-            let provider: |providers|::Action = match catalog.collect_requests && inst.selection != 0 {
-                true -> |requests|::provider_action(resolved, typed, inst.selection, inst.arg_a),
+            let provider: |providers|::Action = match catalog.collect_requests && instruction.selection != 0 {
+                true -> |requests|::provider_action(resolved, typed, instruction.selection, instruction.arg_a),
                 false -> |providers|::Action::Absent
             };
-            let locator: |native|::Action = match catalog.collect_requests && inst.selection != 0 {
-                true -> |requests|::native_action(resolved, typed, inst.selection, inst.arg_a),
+            let locator: |native|::Action = match catalog.collect_requests && instruction.selection != 0 {
+                true -> |requests|::native_action(resolved, typed, instruction.selection, instruction.arg_a),
                 false -> |native|::Action::Absent
             };
             let selecting: bool8 = !(provider in |providers|::Action::Absent);
@@ -654,15 +654,21 @@ public machine emit(
             let applied: bool8 = (provider in |providers|::Action::Option) || (locator in |native|::Action::Commit);
             let owner: u32 = owner_of(resolved, typed, program, row, applied, caller_may_block, shape, input);
             let selected: bool8 = owner != 0 && owner == resolved.selection_protocol;
-            let binding: bool8 = selected && catalog.collect_requests && |requests|::path_binding(resolved, typed, inst.selection, inst.arg_a);
-            let grouping: bool8 = selected && catalog.collect_requests && |requests|::test_group(resolved, typed, program, inst.selection, inst.arg_a);
+            let binding: bool8 = selected && catalog.collect_requests && |requests|::path_binding(resolved, typed, instruction.selection, instruction.arg_a);
+            let grouping: bool8 = selected && catalog.collect_requests && |requests|::test_group(
+                resolved,
+                typed,
+                program,
+                instruction.selection,
+                instruction.arg_a
+            );
             let request: |requests|::Request = match {
                 selected && catalog.collect_requests && row.description_protocol != 0 -> {
                     let query: |queries|::Query = |queries|::retain(
                         resolved,
                         typed,
                         program,
-                        inst,
+                        instruction,
                         machine_id,
                         shape.storage,
                         @mutable companion_names.services
@@ -673,62 +679,72 @@ public machine emit(
                     }
                 },
                 binding || selecting || grouping || recording -> |requests|::Request::Unsupported,
-                selected -> selection_request(resolved, typed, inst.selection, inst.arg_a, catalog, @mutable companion_names.services, input),
+                selected -> selection_request(resolved, typed, instruction.selection, instruction.arg_a, catalog, @mutable companion_names.services, input),
                 catalog.collect_requests && row.symbol > 0 ->
                     |requests|::classify(resolved, typed, |types|::declaration_at(@program.types, (row.symbol - 1) as u64).request, row.symbol, signature),
                 catalog.collect_requests -> |requests|::Request::Unsupported,
                 _ -> |requests|::Request::Unsupported
             };
             let start: u64 = input.arg_count;
-            let rows: |args|::Arguments = |args|::Arguments {
-                start: inst.arg_b as u64,
-                formals: |args|::Formals::Requirement {
+            let rows: |call_arguments|::Arguments = |call_arguments|::Arguments {
+                start: instruction.arg_b as u64,
+                formals: |call_arguments|::Formals::Requirement {
                     first: |types|::type_data_a(@typed.pool, signature) as u64,
                     declare: old == 0
                 },
-                count: inst.imm_u64,
+                count: instruction.imm_u64,
                 first_struct: input.struct_arg_count,
                 first_param: input.boundary_struct_param_count,
                 instruction: slot
             };
             let order: u64 = input.boundary_param_order_count;
             let scalars: u64 = input.boundary_scalar_param_count;
-            let empty: bool8 = |storage|::is_uninhabited(typed, program, sig_ret);
+            let empty: bool8 = |storage|::is_uninhabited(typed, program, signature_return);
             let outcome: |calling|::BoundaryCallResultWire = match {
                 shape.storage != 0 -> structural_result(shape),
-                (inst.type_id as u32) == |types|::TYPE_UNIT || |types|::is_erased_data_type(typed, inst.type_id as u32) ->
+                (instruction.type_id as u32) == |types|::TYPE_UNIT || |types|::is_erased_data_type(typed, instruction.type_id as u32) ->
                     |calling|::BoundaryCallResultWire { tag: |tags|::CALL_RESULT_UNIT, .. },
                 _ -> |codec|::boundary_call_result_scalar(result.scalar_type)
             };
             let core_borrow: bool8 = core_memory_returns_reference(lookup_core_memory_execution(@resolved.primitives, row.symbol));
             match {
-                empty && !shape.uninhabited -> |args|::Emitted { .. },
+                empty && !shape.uninhabited -> |call_arguments|::Emitted { .. },
                 row.description_protocol != 0 && (binding || selecting || grouping || recording || !(request in |requests|::Request::ProductQuery)) ->
-                    |args|::Emitted { .. },
-                selected && !binding && !selecting && !grouping && !recording && (request in |requests|::Request::Unsupported) -> |args|::Emitted { .. },
-                shape.referent != 0 && !grouping && !core_borrow -> |args|::Emitted { .. },
-                core_borrow && (shape.referent == 0 || shape.storage == 0 || shape.multiplicity != |tags|::MULTIPLICITY_AFFINE) -> |args|::Emitted { .. },
-                grouping && (inst.type_id as u32) != |types|::TYPE_U64 && (shape.referent == 0 || shape.storage == 0 || shape.multiplicity != |tags|::MULTIPLICITY_AFFINE) ->
-                    |args|::Emitted { .. },
-                !selected && inst.selection != 0 -> |args|::Emitted { .. },
-                owner == 0 || !|args|::append(typed, program, values, carriers, places, moves, input, rows, 0) -> |args|::Emitted { .. },
+                    |call_arguments|::Emitted { .. },
+                selected && !binding && !selecting && !grouping && !recording && (request in |requests|::Request::Unsupported) ->
+                    |call_arguments|::Emitted { .. },
+                shape.referent != 0 && !grouping && !core_borrow -> |call_arguments|::Emitted { .. },
+                core_borrow && (shape.referent == 0 || shape.storage == 0 || shape.multiplicity != |tags|::MULTIPLICITY_AFFINE) ->
+                    |call_arguments|::Emitted { .. },
+                grouping && (instruction.type_id as u32) != |types|::TYPE_U64 && (shape.referent == 0 || shape.storage == 0 || shape.multiplicity != |tags|::MULTIPLICITY_AFFINE) ->
+                    |call_arguments|::Emitted { .. },
+                !selected && instruction.selection != 0 -> |call_arguments|::Emitted { .. },
+                owner == 0 || !|call_arguments|::append(typed, program, values, carriers, places, moves, input, rows, 0) -> |call_arguments|::Emitted { .. },
                 // Intern the result after its formals, in signature order.
                 old == 0 && outcome.tag == |tags|::CALL_RESULT_SCALAR && |codec|::scalar_storage_type(input, result.scalar_type, false, 0) == 0 ->
-                    |args|::Emitted { .. },
+                    |call_arguments|::Emitted { .. },
                 _ -> {
                     let may_block: bool8 = row.symbol > 0 && |semantics|::modality_is_possible(|types|::waiting_at(typed, (row.symbol - 1) as u64).block_modality);
-                    let id: u64 = match old == 0 {
+                    let entry_id: u64 = match old == 0 {
                         false -> old,
-                        true -> declare(resolved, program, owner, row, inst.arg_a, outcome, order, scalars, rows.first_param, may_block, catalog, input)
+                        true -> declare(resolved, program, owner, row, instruction.arg_a, outcome, order, scalars, rows.first_param, may_block, catalog, input)
                     };
-                    let emitted: |args|::Emitted = |args|::finish(input, rows, start, operation, id, result, |machine_results|::destination_type(shape));
+                    let emitted: |call_arguments|::Emitted = |call_arguments|::finish(
+                        input,
+                        rows,
+                        start,
+                        operation,
+                        entry_id,
+                        result,
+                        |machine_results|::destination_type(shape)
+                    );
                     match {
                         !emitted.ok || !catalog.collect_requests -> {},
                         binding || selecting || grouping -> {
                             let site: |roots|::Site = |roots|::Site {
                                 machine_id: machine_id,
                                 operation_id: operation,
-                                boundary_id: id
+                                boundary_id: entry_id
                             };
                             let kept: bool8 = match {
                                 grouping ->
@@ -780,7 +796,7 @@ public machine emit(
                                 program,
                                 slot,
                                 machine_id,
-                                id,
+                                entry_id,
                                 locator,
                                 map,
                                 input,
@@ -793,7 +809,7 @@ public machine emit(
                                 |requests|::Call {
                                     machine_id: machine_id,
                                     operation_id: operation,
-                                    boundary_id: id,
+                                    boundary_id: entry_id,
                                     request: captured
                                 }
                             )
@@ -804,7 +820,7 @@ public machine emit(
                                 |requests|::Call {
                                     machine_id: machine_id,
                                     operation_id: operation,
-                                    boundary_id: id,
+                                    boundary_id: entry_id,
                                     request: request
                                 }
                             )
@@ -855,12 +871,12 @@ machine bind_process_exit(
                             catalog.exit_requirement = slot + 1;
                         }
                     };
-                    let id: u64 = catalog.exit_primitive;
+                    let primitive_id: u64 = catalog.exit_primitive;
                     match {
-                        id == 0 -> true,
-                        id > input.boundary_machines.length -> false,
+                        primitive_id == 0 -> true,
+                        primitive_id > input.boundary_machines.length -> false,
                         _ -> {
-                            input.boundary_machines[id - 1].source.execution.id = catalog.exit_requirement;
+                            input.boundary_machines[primitive_id - 1].source.execution.id = catalog.exit_requirement;
                             true
                         }
                     }
@@ -873,7 +889,7 @@ machine bind_process_exit(
 
 machine declare(
     resolved: @|symbols|::Publication,
-    program: @|ir|::LoweredProgram,
+    program: @|lowered_program|::LoweredProgram,
     owner: u32,
     row: |types|::BoundaryApplication,
     application: u32,
@@ -891,27 +907,27 @@ machine declare(
     let core_memory: bool8 = core_binding.found && member != 0 && owner == member;
     let direct_machine: bool8 = primitive || core_memory;
     let terminal: bool8 = !core_memory && owner != 0 && owner == resolved.primitives.process_exit.service;
-    let op_entry: u8 = match {
+    let operation_entry: u8 = match {
         core_memory -> core_binding.tag,
         primitive && terminal -> |execution|::HOSTED_PRIMITIVE,
         primitive && member == resolved.primitives.read_byte.primitive -> |execution|::ALPHA_CONSOLE_READ_BYTE,
         primitive && member == resolved.primitives.write_byte.primitive -> |execution|::ALPHA_CONSOLE_WRITE_BYTE,
         _ -> |execution|::PROVIDER
     };
-    let exec_op: u8 = match core_memory {
+    let execution_operation: u8 = match core_memory {
         true -> core_binding.operation,
         false -> 0u8
     };
-    let at: u64 = input.boundary_machine_count;
+    let entry_position: u64 = input.boundary_machine_count;
     let svc: u64 = match core_memory {
         true -> 0,
         false -> service(resolved, owner, row.receiver, catalog, input)
     };
     let first: u64 = input.boundary_service_id_count;
-    let requirement: u64 = |ir|::requirement_id(program, member);
+    let requirement: u64 = |lowered_program|::requirement_id(program, member);
     let outcome: u64 = match {
-        !|codec|::has_room(input, at, input.boundary_machines.length) || !|codec|::has_room(input, at, catalog.applications.length) -> 0,
-        (!core_memory && svc == 0) || at >= input.boundary_machines.length || at >= catalog.applications.length -> 0,
+        !|codec|::has_room(input, entry_position, input.boundary_machines.length) || !|codec|::has_room(input, entry_position, catalog.applications.length) -> 0,
+        (!core_memory && svc == 0) || entry_position >= input.boundary_machines.length || entry_position >= catalog.applications.length -> 0,
         !core_memory && !publish_requirement(@program.requirement_reach, resolved, requirement, catalog, input) -> 0,
         primitive && input.boundary_service_id_count == first && input.boundary_service_id_count >= input.boundary_service_ids.length -> {
             input.exhausted = true;
@@ -959,14 +975,14 @@ machine declare(
             match name < input.name_len {
                 false -> 0,
                 true -> {
-                    input.boundary_machines[at] = |codec|::PublishedBoundaryMachineSpec {
+                    input.boundary_machines[entry_position] = |codec|::PublishedBoundaryMachineSpec {
                         source: |codec|::PublishedBoundarySource {
-                            execution: |execution|::Execution { tag: op_entry, operation: exec_op, .. },
+                            execution: |execution|::Execution { tag: operation_entry, operation: execution_operation, .. },
                             package_key: package,
                             may_block: may_block,
                             ..
                         },
-                        id: at + 1,
+                        id: entry_position + 1,
                         name_start: name,
                         name_len: input.name_len -| name,
                         owner_start: root.start,
@@ -1002,12 +1018,12 @@ machine declare(
                         result: result,
                         ..
                     };
-                    match terminal && !bind_process_exit(resolved, owner, member, primitive, root, at, catalog, input) {
+                    match terminal && !bind_process_exit(resolved, owner, member, primitive, root, entry_position, catalog, input) {
                         true -> 0,
                         false -> {
-                            catalog.applications[at] = application;
-                            input.boundary_machine_count = at + 1;
-                            at + 1
+                            catalog.applications[entry_position] = application;
+                            input.boundary_machine_count = entry_position + 1;
+                            entry_position + 1
                         }
                     }
                 }
@@ -1020,7 +1036,7 @@ machine declare(
 // declare/boundaries.rs publishes the same closed row for fixed reach
 // and the ceiling. The owning service stays separate from both.
 machine publish_requirement(
-    rows: @|ir|::ServiceRows,
+    rows: @|lowered_program|::ServiceRows,
     resolved: @|symbols|::Publication,
     requirement: u64,
     catalog: @mutable Catalog,
@@ -1029,16 +1045,16 @@ machine publish_requirement(
     let outcome: bool8 = match {
         requirement == 0 -> true,
         _ -> {
-            let count: u64 = |ir|::service_row_count(rows, requirement - 1);
+            let count: u64 = |lowered_program|::service_row_count(rows, requirement - 1);
             match {
                 count == 0 -> true,
-                requirement > rows.rows.length || count > |ir|::MAX_SERVICE_REACH -> false,
+                requirement > rows.rows.length || count > |lowered_program|::MAX_SERVICE_REACH -> false,
                 _ -> {
-                    mutable row_buf: [u64; |ir|::MAX_SERVICE_REACH];
+                    mutable row_buffer: [u64; |lowered_program|::MAX_SERVICE_REACH];
                     let first: u64 = input.boundary_service_id_count;
                     mutable selected: [bool8; |codec|::CANONICAL_MAX_SERVICES] = zero_value::<[bool8; |codec|::CANONICAL_MAX_SERVICES]>();
-                    match !|ir|::copy_service_row(rows, requirement - 1u64, @mutable row_buf[..]) || !mark_services(
-                            @row_buf[..],
+                    match !|lowered_program|::copy_service_row(rows, requirement - 1u64, @mutable row_buffer[..]) || !mark_services(
+                            @row_buffer[..],
                             count,
                             resolved,
                             catalog,
@@ -1073,7 +1089,7 @@ machine publish_requirement(
 // Map each specialization's sorted symbols to this artifact's service
 // identities. A declaration may mention a service that has no call site.
 public machine publish_reach(
-    program: @|ir|::LoweredProgram,
+    program: @|lowered_program|::LoweredProgram,
     resolved: @|symbols|::Publication,
     entry: u64,
     numbering: |machine_order|::Numbering,
@@ -1081,13 +1097,13 @@ public machine publish_reach(
     input: @mutable |codec|::CanonicalPublishInput,
     slot: u64
 ) -> bool8
-    requires slot <= |ir|::MAX_LOWERED_MACHINES
-    terminates by |ir|::MAX_LOWERED_MACHINES - slot
+    requires slot <= |lowered_program|::MAX_LOWERED_MACHINES
+    terminates by |lowered_program|::MAX_LOWERED_MACHINES - slot
 {
     let source: u64 = |machine_order|::original(numbering, slot +| 1) -| 1;
     let outcome: bool8 = match {
         slot == input.machine_count -> publish_parents(program, resolved, catalog, input, 0),
-        source >= |ir|::MAX_LOWERED_MACHINES || slot >= |ir|::MAX_LOWERED_MACHINES || slot >= input.machines.length -> false,
+        source >= |lowered_program|::MAX_LOWERED_MACHINES || slot >= |lowered_program|::MAX_LOWERED_MACHINES || slot >= input.machines.length -> false,
         _ -> {
             let first: u64 = input.machine_service_id_count;
             match !publish_row(@program.reach, resolved, source, slot + 1 == entry, catalog, input) {
@@ -1097,12 +1113,12 @@ public machine publish_reach(
                     match !publish_row(@program.entries, resolved, source, false, catalog, input) {
                         true -> false,
                         false -> {
-                            input.machines[slot].promises.authored_reaches = |ir|::service_row_authored(@program.reach, source);
+                            input.machines[slot].promises.authored_reaches = |lowered_program|::service_row_authored(@program.reach, source);
                             input.machines[slot].first_service_reach = first;
-                            input.machines[slot].service_reach_count = |ir|::service_row_count(@program.reach, source);
-                            input.machines[slot].promises.authored_invokes = |ir|::service_row_authored(@program.entries, source);
+                            input.machines[slot].service_reach_count = |lowered_program|::service_row_count(@program.reach, source);
+                            input.machines[slot].promises.authored_invokes = |lowered_program|::service_row_authored(@program.entries, source);
                             input.machines[slot].first_synchronous_entry = entries;
-                            input.machines[slot].synchronous_entry_count = |ir|::service_row_count(@program.entries, source);
+                            input.machines[slot].synchronous_entry_count = |lowered_program|::service_row_count(@program.entries, source);
                             publish_reach(program, resolved, entry, numbering, catalog, input, slot + 1)
                         }
                     }
@@ -1114,25 +1130,25 @@ public machine publish_reach(
 }
 
 machine publish_row(
-    rows: @|ir|::ServiceRows,
+    rows: @|lowered_program|::ServiceRows,
     resolved: @|symbols|::Publication,
     slot: u64,
     root: bool8,
     catalog: @mutable Catalog,
     input: @mutable |codec|::CanonicalPublishInput
 ) -> bool8
-    requires slot < |ir|::MAX_LOWERED_MACHINES
+    requires slot < |lowered_program|::MAX_LOWERED_MACHINES
 {
-    let count: u64 = |ir|::service_row_count(rows, slot);
+    let count: u64 = |lowered_program|::service_row_count(rows, slot);
     let outcome: bool8 = match {
         count == 0 -> true,
-        count > |ir|::MAX_SERVICE_REACH -> false,
+        count > |lowered_program|::MAX_SERVICE_REACH -> false,
         _ -> {
-            mutable row_buf: [u64; |ir|::MAX_SERVICE_REACH];
+            mutable row_buffer: [u64; |lowered_program|::MAX_SERVICE_REACH];
             let first: u64 = input.machine_service_id_count;
             mutable selected: [bool8; |codec|::CANONICAL_MAX_SERVICES] = zero_value::<[bool8; |codec|::CANONICAL_MAX_SERVICES]>();
-            match !|ir|::copy_service_row(rows, slot, @mutable row_buf[..]) || !mark_services(
-                    @row_buf[..],
+            match !|lowered_program|::copy_service_row(rows, slot, @mutable row_buffer[..]) || !mark_services(
+                    @row_buffer[..],
                     count,
                     resolved,
                     catalog,
@@ -1180,12 +1196,12 @@ machine mark_services(
                     false,
                 |symbols|::parameter_count_at(resolved, owner - 1) != 0 || |symbols|::lifetime_count_at(resolved, owner - 1) != 0 -> false,
                 _ -> {
-                    let id: u64 = service(resolved, owner as u32, 0u32, catalog, input);
+                    let entry_id: u64 = service(resolved, owner as u32, 0u32, catalog, input);
                     match {
-                        id == 0 || id > selected.length -> false,
-                        selected[id - 1] -> false,
+                        entry_id == 0 || entry_id > selected.length -> false,
+                        selected[entry_id - 1] -> false,
                         _ -> {
-                            selected[id - 1] = true;
+                            selected[entry_id - 1] = true;
                             mark_services(row, count, resolved, catalog, input, selected, at + 1)
                         }
                     }
@@ -1228,7 +1244,7 @@ machine append_services(
 }
 
 machine publish_parents(
-    program: @|ir|::LoweredProgram,
+    program: @|lowered_program|::LoweredProgram,
     resolved: @|symbols|::Publication,
     catalog: @mutable Catalog,
     input: @mutable |codec|::CanonicalPublishInput,
@@ -1243,7 +1259,7 @@ machine publish_parents(
         slot >= catalog.owners.length || slot >= catalog.owner_receivers.length || slot >= input.services.length -> false,
         applied -> {
             let owner: u64 = catalog.owners[slot] as u64;
-            let row: u64 = lookup(|ir|::service_closures_slice(program), owner, program.service_closure_count);
+            let row: u64 = lookup(|lowered_program|::service_closures_slice(program), owner, program.service_closure_count);
             match applied_parentless(program, resolved, owner, row) {
                 false -> false,
                 true -> {
@@ -1254,13 +1270,13 @@ machine publish_parents(
             }
         },
         _ -> {
-            let row: u64 = lookup(|ir|::service_closures_slice(program), catalog.owners[slot] as u64, program.service_closure_count);
+            let row: u64 = lookup(|lowered_program|::service_closures_slice(program), catalog.owners[slot] as u64, program.service_closure_count);
             let first: u64 = input.service_parent_count;
             mutable selected: [bool8; |codec|::CANONICAL_MAX_SERVICES] = zero_value::<[bool8; |codec|::CANONICAL_MAX_SERVICES]>();
             match {
                 row == 0 || row > program.service_closures.length -> false,
                 _ -> {
-                    let closure_row: |ir|::ServiceClosure = |ir|::service_closures_at(program, row - 1);
+                    let closure_row: |lowered_program|::ServiceClosure = |lowered_program|::service_closures_at(program, row - 1);
                     match {
                         !mark_services(@closure_row.symbols[..], closure_row.count, resolved, catalog, input, @mutable selected[..], 0) -> false,
                         !selected[slot] -> false,
@@ -1287,7 +1303,7 @@ machine publish_parents(
     outcome
 
     machine applied_parentless(
-        program: @|ir|::LoweredProgram,
+        program: @|lowered_program|::LoweredProgram,
         resolved: @|symbols|::Publication,
         owner: u64,
         row: u64
@@ -1298,13 +1314,13 @@ machine publish_parents(
             |symbols|::PUB_FLAG_IS_BOUNDARY_TRAIT
         ) && |symbols|::symbol_kind_at(resolved, owner - 1) == |symbols|::KIND_TRAIT && (|symbols|::parameter_count_at(resolved, owner - 1) != 0
             || |symbols|::lifetime_count_at(resolved, owner - 1) != 0);
-        let no_extra_parents: bool8 = row == 0 || (row <= program.service_closures.length && |ir|::service_closures_at(program, row - 1).count == 1
-            && |ir|::service_closures_at(program, row - 1).symbols[0] == owner);
+        let no_extra_parents: bool8 = row == 0 || (row <= program.service_closures.length && |lowered_program|::service_closures_at(program, row - 1).count == 1
+            && |lowered_program|::service_closures_at(program, row - 1).symbols[0] == owner);
         generic_trait && no_extra_parents
     }
 
     machine lookup(
-        rows: @[|ir|::ServiceClosure],
+        rows: @[|lowered_program|::ServiceClosure],
         owner: u64,
         count: u64
     ) -> u64

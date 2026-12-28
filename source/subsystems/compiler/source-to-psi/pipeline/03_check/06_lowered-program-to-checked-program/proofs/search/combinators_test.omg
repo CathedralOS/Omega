@@ -224,12 +224,12 @@ public machine conjunction_before_disjunction_split()
         pair(|tables|::PROP_CONJUNCTION, 15u32, 16u32, false)
     ];
     expect(|structural|::initialize(@mutable rows[..], 18u64));
-    let req: |graph|::Frame = |graph|::Frame { goal: 17u32, extra: |graph|::INVALID, cases: 2u64, .. };
-    expect(|splitting|::prove_under(@mutable rows[..], req, 200u64));
+    let frame: |graph|::Frame = |graph|::Frame { goal: 17u32, extra: |graph|::INVALID, cases: 2u64, .. };
+    expect(|splitting|::prove_under(@mutable rows[..], frame, 200u64));
     // Negative twin: without `b <= c`, `a <= c` cannot be proved even with full budget.
     rows[10].premise = false;
     expect(|structural|::initialize(@mutable rows[..], 18u64));
-    expect(!|splitting|::prove_under(@mutable rows[..], req, 200u64));
+    expect(!|splitting|::prove_under(@mutable rows[..], frame, 200u64));
 }
 
 public machine unit_disjunction_eliminates_false_arm()
@@ -245,17 +245,17 @@ public machine unit_disjunction_eliminates_false_arm()
         pair(|tables|::PROP_DISJUNCTION, 2u32, 4u32, true)
     ];
     expect(|structural|::initialize(@mutable rows[..], 6u64));
-    let req: |graph|::Frame = |graph|::Frame { goal: 4u32, extra: |graph|::INVALID, cases: 1u64, .. };
+    let frame: |graph|::Frame = |graph|::Frame { goal: 4u32, extra: |graph|::INVALID, cases: 1u64, .. };
     // Positive: `FALSE || (x <= y)` yields `x <= y` with zero case splits.
-    expect(|splitting|::prove_under(@mutable rows[..], req, 12u64));
+    expect(|splitting|::prove_under(@mutable rows[..], frame, 12u64));
     // Positive symmetric: `(x <= y) || FALSE` also yields `x <= y` with zero case splits.
     rows[5] = pair(|tables|::PROP_DISJUNCTION, 4u32, 2u32, true);
     expect(|structural|::initialize(@mutable rows[..], 6u64));
-    expect(|splitting|::prove_under(@mutable rows[..], req, 12u64));
+    expect(|splitting|::prove_under(@mutable rows[..], frame, 12u64));
     // Negative twin: replacing `FALSE` with `(x < y)` cannot deduce `x <= y` without splitting.
     rows[5] = pair(|tables|::PROP_DISJUNCTION, 3u32, 4u32, true);
     expect(|structural|::initialize(@mutable rows[..], 6u64));
-    expect(!|splitting|::prove_under(@mutable rows[..], req, 12u64));
+    expect(!|splitting|::prove_under(@mutable rows[..], frame, 12u64));
     // Negative twin: `FALSE || (x <= y)` still refuses strict `x < y`.
     rows[5] = pair(|tables|::PROP_DISJUNCTION, 2u32, 4u32, true);
     expect(!|search|::prove_combinators(@mutable rows[..], 3u32));
@@ -272,25 +272,25 @@ public machine pruned_rows_cannot_prove_or_contradict()
         pair(|tables|::PROP_LESS_THAN, 0u32, 1u32, true),
         pair(|tables|::PROP_LESS_OR_EQUAL, 0u32, 1u32, false)
     ];
-    let req: |graph|::Frame = |graph|::Frame { goal: 4u32, extra: |graph|::INVALID, cases: 1u64, .. };
+    let frame: |graph|::Frame = |graph|::Frame { goal: 4u32, extra: |graph|::INVALID, cases: 1u64, .. };
     // Pruned falsehood and pruned order premise must neither contradict nor supply an edge.
     rows[2].pruned = true;
     rows[3].pruned = true;
     expect(|structural|::initialize(@mutable rows[..], 5u64));
-    expect(!|splitting|::prove_under(@mutable rows[..], req, 12u64));
+    expect(!|splitting|::prove_under(@mutable rows[..], frame, 12u64));
     // Even if a caller manually stamped `level = 1` on a pruned row, `scan` and `candidate` ignore it.
     rows[2].level = 1u64;
     rows[3].level = 1u64;
-    expect(!|splitting|::prove_under(@mutable rows[..], req, 12u64));
+    expect(!|splitting|::prove_under(@mutable rows[..], frame, 12u64));
     // Positive twin: unpruning the order premise proves `x <= y`.
     rows[3].pruned = false;
     expect(|structural|::initialize(@mutable rows[..], 5u64));
-    expect(|splitting|::prove_under(@mutable rows[..], req, 12u64));
+    expect(|splitting|::prove_under(@mutable rows[..], frame, 12u64));
     // Positive twin: unpruning the falsehood premise contradicts and proves any goal.
     rows[2].pruned = false;
     rows[3].pruned = true;
     expect(|structural|::initialize(@mutable rows[..], 5u64));
-    expect(|splitting|::prove_under(@mutable rows[..], req, 12u64));
+    expect(|splitting|::prove_under(@mutable rows[..], frame, 12u64));
 }
 
 public machine vacuous_implication_triggers_modus_ponens()
@@ -306,14 +306,14 @@ public machine vacuous_implication_triggers_modus_ponens()
         pair(|tables|::PROP_IMPLICATION, 2u32, 3u32, false),
         pair(|tables|::PROP_IMPLICATION, 5u32, 4u32, true)
     ];
-    let req: |graph|::Frame = |graph|::Frame { goal: 4u32, extra: |graph|::INVALID, cases: 1u64, .. };
+    let frame: |graph|::Frame = |graph|::Frame { goal: 4u32, extra: |graph|::INVALID, cases: 1u64, .. };
     // Positive: `(FALSE -> (x < y)) -> (x <= y)` yields `x <= y` via vacuous implication introduction.
     expect(|structural|::initialize(@mutable rows[..], 7u64));
-    expect(|splitting|::prove_under(@mutable rows[..], req, 12u64));
+    expect(|splitting|::prove_under(@mutable rows[..], frame, 12u64));
     // Negative twin: replacing `FALSE` with `(x < y)` leaves `((x < y) -> (x < y))` unproved by direct step.
     rows[5] = pair(|tables|::PROP_IMPLICATION, 3u32, 3u32, false);
     expect(|structural|::initialize(@mutable rows[..], 7u64));
-    expect(!|splitting|::prove_under(@mutable rows[..], req, 12u64));
+    expect(!|splitting|::prove_under(@mutable rows[..], frame, 12u64));
 }
 
 public machine matching_literal_definitions_close_later_disjunct()
@@ -339,10 +339,10 @@ public machine matching_literal_definitions_close_later_disjunct()
         pair(|tables|::PROP_CONJUNCTION, 8u32, 9u32, false),
         pair(|tables|::PROP_DISJUNCTION, 7u32, 10u32, false)
     ];
-    let req: |graph|::Frame = |graph|::Frame { goal: 11u32, extra: |graph|::INVALID, cases: 1u64, .. };
+    let first_frame: |graph|::Frame = |graph|::Frame { goal: 11u32, extra: |graph|::INVALID, cases: 1u64, .. };
     // Positive (`feb5e6b2e`): closes on the first step with `cases = 1, fuel = 1`.
     expect(|structural|::initialize(@mutable rows[..], 12u64));
-    expect(|splitting|::prove_under(@mutable rows[..], req, 1u64));
+    expect(|splitting|::prove_under(@mutable rows[..], first_frame, 1u64));
 
     // Positive displaced twin: `left + 1 == zero + 5` and `right + 2 == zero + 6` prove `left + 3 == right + 3`.
     rows[5].node.left = |graph|::Endpoint { subject: 0u32, offset: 1i64 };
@@ -352,18 +352,18 @@ public machine matching_literal_definitions_close_later_disjunct()
     rows[8].node.left = |graph|::Endpoint { subject: 0u32, offset: 3i64 };
     rows[8].node.right = |graph|::Endpoint { subject: 1u32, offset: 3i64 };
     expect(|structural|::initialize(@mutable rows[..], 12u64));
-    expect(|splitting|::prove_under(@mutable rows[..], req, 1u64));
+    expect(|splitting|::prove_under(@mutable rows[..], first_frame, 1u64));
 
     // Negative twin: pruned shared-anchor premise must NOT prove `left == right`.
     rows[6].pruned = true;
     expect(|structural|::initialize(@mutable rows[..], 12u64));
-    expect(!|splitting|::prove_under(@mutable rows[..], req, 200u64));
+    expect(!|splitting|::prove_under(@mutable rows[..], first_frame, 200u64));
 
     // Negative twin: distinct literal definitions (`right == one`) fail even with full budget.
     rows[5] = pair(|tables|::PROP_EQUAL, 0u32, 2u32, true);
     rows[6] = pair(|tables|::PROP_EQUAL, 1u32, 3u32, true);
     rows[8] = pair(|tables|::PROP_EQUAL, 0u32, 1u32, false);
     expect(|structural|::initialize(@mutable rows[..], 12u64));
-    let full_req: |graph|::Frame = |graph|::Frame { goal: 11u32, extra: |graph|::INVALID, cases: 64u64, .. };
-    expect(!|splitting|::prove_under(@mutable rows[..], full_req, 200u64));
+    let full_requirement: |graph|::Frame = |graph|::Frame { goal: 11u32, extra: |graph|::INVALID, cases: 64u64, .. };
+    expect(!|splitting|::prove_under(@mutable rows[..], full_requirement, 200u64));
 }

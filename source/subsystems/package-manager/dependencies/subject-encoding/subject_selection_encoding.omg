@@ -1,105 +1,105 @@
 // The text codec checks request grammar and service ordering. Tags here
 // belong to the binary subject, independently of the text codec's IDs.
 use {package_manager_subject_text_framing}/source_closure_wire.omg as wire;
-use framing_and_source.omg as f;
+use framing_and_source.omg;
 
 machine selection(
-    enc: @mutable |f|::Encoder,
+    encoder: @mutable |framing_and_source|::Encoder,
     pool: @[u8],
     kind: u64,
     name: |wire|::WireSpan
 ) {
     match kind == |wire|::SEL_ROOT || kind == |wire|::SEL_NAMED {
-        true -> |f|::optional(enc, pool, kind == |wire|::SEL_NAMED, name),
+        true -> |framing_and_source|::optional(encoder, pool, kind == |wire|::SEL_NAMED, name),
         false -> {
-            enc.failed = true;
+            encoder.failed = true;
         }
     };
 }
 
 public machine navigation(
-    enc: @mutable |f|::Encoder,
+    encoder: @mutable |framing_and_source|::Encoder,
     pool: @[u8],
     kind: u64,
     member: |wire|::WireSpan
 ) {
     match kind == |wire|::NAV_ROOT || kind == |wire|::NAV_MEMBER {
-        true -> |f|::optional(enc, pool, kind == |wire|::NAV_MEMBER, member),
+        true -> |framing_and_source|::optional(encoder, pool, kind == |wire|::NAV_MEMBER, member),
         false -> {
-            enc.failed = true;
+            encoder.failed = true;
         }
     };
 }
 
 public machine root(
-    enc: @mutable |f|::Encoder,
+    encoder: @mutable |framing_and_source|::Encoder,
     pool: @[u8],
     row: @|wire|::WireRootSelection
 ) {
     match {
         row.request_kind == |wire|::ROOT_REQ_GIT -> {
-            |f|::byte(enc, 0u8);
-            |f|::field(enc, pool, row.field_a);
-            |f|::field(enc, pool, row.field_b);
-            selection(enc, pool, row.selection_kind, row.selection_name);
+            |framing_and_source|::byte(encoder, 0u8);
+            |framing_and_source|::field(encoder, pool, row.field_a);
+            |framing_and_source|::field(encoder, pool, row.field_b);
+            selection(encoder, pool, row.selection_kind, row.selection_name);
         },
         row.request_kind == |wire|::ROOT_REQ_WORKSPACE_MEMBER -> {
-            |f|::byte(enc, 1u8);
-            |f|::lineage(enc, pool, @row.workspace_lineage);
-            |f|::field(enc, pool, row.field_a);
-            |f|::field(enc, pool, row.field_b);
+            |framing_and_source|::byte(encoder, 1u8);
+            |framing_and_source|::lineage(encoder, pool, @row.workspace_lineage);
+            |framing_and_source|::field(encoder, pool, row.field_a);
+            |framing_and_source|::field(encoder, pool, row.field_b);
         },
         row.request_kind == |wire|::ROOT_REQ_EXTERNAL_LOCAL -> {
-            |f|::byte(enc, 2u8);
-            |f|::field(enc, pool, row.field_a);
-            |f|::fixed(enc, @row.source_context[..]);
+            |framing_and_source|::byte(encoder, 2u8);
+            |framing_and_source|::field(encoder, pool, row.field_a);
+            |framing_and_source|::fixed(encoder, @row.source_context[..]);
         },
         row.request_kind == |wire|::ROOT_REQ_BUNDLED -> {
-            |f|::byte(enc, 3u8);
-            |f|::field(enc, pool, row.field_a);
+            |framing_and_source|::byte(encoder, 3u8);
+            |framing_and_source|::field(encoder, pool, row.field_a);
         },
         _ -> {
-            enc.failed = true;
+            encoder.failed = true;
         }
     };
     match {
-        row.role == |wire|::ROLE_PACKAGE -> |f|::byte(enc, 0u8),
-        row.role == |wire|::ROLE_APPLICATION -> |f|::byte(enc, 1u8),
-        row.role == |wire|::ROLE_WORKSPACE -> |f|::byte(enc, 2u8),
-        row.role == |wire|::ROLE_SHARED_LIBRARY -> |f|::byte(enc, 3u8),
+        row.role == |wire|::ROLE_PACKAGE -> |framing_and_source|::byte(encoder, 0u8),
+        row.role == |wire|::ROLE_APPLICATION -> |framing_and_source|::byte(encoder, 1u8),
+        row.role == |wire|::ROLE_WORKSPACE -> |framing_and_source|::byte(encoder, 2u8),
+        row.role == |wire|::ROLE_SHARED_LIBRARY -> |framing_and_source|::byte(encoder, 3u8),
         _ -> {
-            enc.failed = true;
+            encoder.failed = true;
         }
     };
-    |f|::identity(enc, pool, @row.selected);
+    |framing_and_source|::identity(encoder, pool, @row.selected);
 }
 
 public machine request(
-    enc: @mutable |f|::Encoder,
+    encoder: @mutable |framing_and_source|::Encoder,
     pool: @[u8],
     row: @|wire|::WireDepRequest
 ) {
     match {
-        row.kind == |wire|::DEP_REQ_PATH -> |f|::byte(enc, 0u8),
-        row.kind == |wire|::DEP_REQ_GIT -> |f|::byte(enc, 1u8),
-        row.kind == |wire|::DEP_REQ_BUNDLED -> |f|::byte(enc, 2u8),
+        row.kind == |wire|::DEP_REQ_PATH -> |framing_and_source|::byte(encoder, 0u8),
+        row.kind == |wire|::DEP_REQ_GIT -> |framing_and_source|::byte(encoder, 1u8),
+        row.kind == |wire|::DEP_REQ_BUNDLED -> |framing_and_source|::byte(encoder, 2u8),
         _ -> {
-            enc.failed = true;
+            encoder.failed = true;
         }
     };
-    |f|::optional(enc, pool, row.has_alias, row.alias);
-    |f|::field(enc, pool, row.field_a);
+    |framing_and_source|::optional(encoder, pool, row.has_alias, row.alias);
+    |framing_and_source|::field(encoder, pool, row.field_a);
     match row.kind == |wire|::DEP_REQ_GIT {
         true -> {
-            |f|::field(enc, pool, row.field_b);
-            selection(enc, pool, row.selection_kind, row.selection_name);
+            |framing_and_source|::field(encoder, pool, row.field_b);
+            selection(encoder, pool, row.selection_kind, row.selection_name);
         },
         false -> {}
     };
 }
 
 machine services_loop(
-    enc: @mutable |f|::Encoder,
+    encoder: @mutable |framing_and_source|::Encoder,
     pool: @[u8],
     services: @[|wire|::WireSpan],
     admitted: u64,
@@ -108,25 +108,25 @@ machine services_loop(
     requires index <= services.length
     terminates by services.length - index
 {
-    match index < services.length && !enc.failed {
+    match index < services.length && !encoder.failed {
         false -> {},
         true -> {
             // One logical path, with a framed non-UTF-8 marker before its name.
             match index >= admitted {
                 true -> {
-                    |f|::count(enc, 1u64);
-                    |f|::byte(enc, 255u8);
+                    |framing_and_source|::count(encoder, 1u64);
+                    |framing_and_source|::byte(encoder, 255u8);
                 },
                 false -> {}
             };
-            |f|::field(enc, pool, services[index]);
-            services_loop(enc, pool, services, admitted, index + 1u64)
+            |framing_and_source|::field(encoder, pool, services[index]);
+            services_loop(encoder, pool, services, admitted, index + 1u64)
         }
     };
 }
 
 public machine reach(
-    enc: @mutable |f|::Encoder,
+    encoder: @mutable |framing_and_source|::Encoder,
     pool: @[u8],
     services: @[|wire|::WireSpan],
     offset: u64,
@@ -135,24 +135,24 @@ public machine reach(
 ) {
     match offset > services.length || total > services.length - offset || deferred > total {
         true -> {
-            enc.failed = true;
+            encoder.failed = true;
         },
         false -> {
-            |f|::count(enc, total);
-            services_loop(enc, pool, @services[offset..offset + total], total - deferred, 0u64);
+            |framing_and_source|::count(encoder, total);
+            services_loop(encoder, pool, @services[offset..offset + total], total - deferred, 0u64);
         }
     };
 }
 
 public machine purpose(
-    enc: @mutable |f|::Encoder,
+    encoder: @mutable |framing_and_source|::Encoder,
     value: u64
 ) {
     match {
-        value == |wire|::PURPOSE_PRODUCT -> |f|::byte(enc, 0u8),
-        value == |wire|::PURPOSE_BUILD -> |f|::byte(enc, 1u8),
+        value == |wire|::PURPOSE_PRODUCT -> |framing_and_source|::byte(encoder, 0u8),
+        value == |wire|::PURPOSE_BUILD -> |framing_and_source|::byte(encoder, 1u8),
         _ -> {
-            enc.failed = true;
+            encoder.failed = true;
         }
     };
 }

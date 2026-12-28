@@ -67,7 +67,7 @@ pub(super) fn emit_vector_select(
     cmp_rhs: VirtualRegisterId,
     when_true: VirtualRegisterId,
     when_false: VirtualRegisterId,
-    out: &mut Vec<SelectedInstruction>,
+    output_instructions: &mut Vec<SelectedInstruction>,
 ) -> Result<VirtualRegisterId, VectorizationError> {
     if memory.width == VectorWidth::Bits512 {
         use selected_instructions::instructions::IntegerBinary512 as Binary;
@@ -76,7 +76,7 @@ pub(super) fn emit_vector_select(
             .packed_add_f32x16
             .ok_or(VectorizationError::MalformedLoop)?;
         let mask = emit.scratch(when_true, 2)?;
-        out.push(emit.instruction(
+        output_instructions.push(emit.instruction(
             SelectedInstructionKind::PackedIntegerBinary512 {
                 operation: compare.zmm_operation(),
             },
@@ -84,7 +84,7 @@ pub(super) fn emit_vector_select(
             &[cmp_lhs, cmp_rhs, mask],
         )?);
         let true_part = emit.scratch(when_true, 2)?;
-        out.push(emit.instruction(
+        output_instructions.push(emit.instruction(
             SelectedInstructionKind::PackedIntegerBinary512 {
                 operation: Binary::And,
             },
@@ -92,7 +92,7 @@ pub(super) fn emit_vector_select(
             &[mask, when_true, true_part],
         )?);
         let false_part = emit.scratch(when_false, 2)?;
-        out.push(emit.instruction(
+        output_instructions.push(emit.instruction(
             SelectedInstructionKind::PackedIntegerBinary512 {
                 operation: Binary::AndNot,
             },
@@ -100,7 +100,7 @@ pub(super) fn emit_vector_select(
             &[mask, when_false, false_part],
         )?);
         let result = emit.scratch(when_true, 2)?;
-        out.push(emit.instruction(
+        output_instructions.push(emit.instruction(
             SelectedInstructionKind::PackedIntegerBinary512 {
                 operation: Binary::Or,
             },
@@ -118,21 +118,21 @@ pub(super) fn emit_vector_select(
             .packed_add_f32x8_reg
             .ok_or(VectorizationError::MalformedLoop)?;
         let mask = emit.scratch(when_true, 2)?;
-        out.push(emit.instruction(cmp_kind, key, &[cmp_lhs, cmp_rhs, mask])?);
+        output_instructions.push(emit.instruction(cmp_kind, key, &[cmp_lhs, cmp_rhs, mask])?);
         let true_part = emit.scratch(when_true, 2)?;
-        out.push(emit.instruction(
+        output_instructions.push(emit.instruction(
             SelectedInstructionKind::PackedAndU8x32Reg,
             key,
             &[mask, when_true, true_part],
         )?);
         let false_part = emit.scratch(when_false, 2)?;
-        out.push(emit.instruction(
+        output_instructions.push(emit.instruction(
             SelectedInstructionKind::PackedAndNotU8x32Reg,
             key,
             &[mask, when_false, false_part],
         )?);
         let result = emit.scratch(when_true, 2)?;
-        out.push(emit.instruction(
+        output_instructions.push(emit.instruction(
             SelectedInstructionKind::PackedOrU8x32Reg,
             key,
             &[true_part, false_part, result],
@@ -147,9 +147,9 @@ pub(super) fn emit_vector_select(
         .packed_bit_select_i16x8_reg
         .ok_or(VectorizationError::MalformedLoop)?;
     let mask = emit.scratch(when_true, 2)?;
-    out.push(emit.instruction(cmp_kind, cmp_key, &[cmp_lhs, cmp_rhs, mask])?);
+    output_instructions.push(emit.instruction(cmp_kind, cmp_key, &[cmp_lhs, cmp_rhs, mask])?);
     let result = emit.scratch(when_true, 3)?;
-    out.push(emit.instruction(
+    output_instructions.push(emit.instruction(
         SelectedInstructionKind::PackedBitSelectI16x8Reg,
         select_key,
         &[mask, when_true, when_false, result],
@@ -234,7 +234,7 @@ pub(super) fn transform_loop(
             .map_err(|_| VectorizationError::MalformedLoop)?,
     );
 
-    let vector_ty = if memory.wide() {
+    let vector_type = if memory.wide() {
         ScalarType::Integer(
             IntegerType::new(IntegerSign::Unsigned, if zmm { 512 } else { 256 })
                 .map_err(|_| VectorizationError::MalformedLoop)?,
@@ -952,7 +952,7 @@ pub(super) fn transform_loop(
             }
             None => {
                 let operand = if memory.indexed { 2 } else { 1 };
-                let loaded = push_vreg(function, vector_class, vector_ty, instruction, operand)?;
+                let loaded = push_vreg(function, vector_class, vector_type, instruction, operand)?;
                 let kind = if zmm {
                     if tap_bytes != 0 {
                         SelectedInstructionKind::PackedLoad512 {
@@ -1074,7 +1074,7 @@ pub(super) fn transform_loop(
                 let mut source = dag_vregs[*input];
                 for (kind, key) in memory.sign_extension(*shift, constraints) {
                     let instruction = alloc_inst(next_inst_id);
-                    let result = push_vreg(function, vector_class, vector_ty, instruction, 1)?;
+                    let result = push_vreg(function, vector_class, vector_type, instruction, 1)?;
                     body_insts.push(build_inst(
                         instruction,
                         kind,
@@ -1095,7 +1095,7 @@ pub(super) fn transform_loop(
                     let (kind, key) = x86::widen_instruction(extension, memory.wide(), constraints)
                         .ok_or(VectorizationError::MalformedLoop)?;
                     let instruction = alloc_inst(next_inst_id);
-                    let result = push_vreg(function, vector_class, vector_ty, instruction, 1)?;
+                    let result = push_vreg(function, vector_class, vector_type, instruction, 1)?;
                     body_insts.push(build_inst(
                         instruction,
                         kind,
@@ -1160,7 +1160,7 @@ pub(super) fn transform_loop(
             VecDagNode::Broadcast(source) => {
                 if zmm && matches!(source, UniformScalar::Literal(0)) {
                     let instruction = alloc_inst(next_inst_id);
-                    let vector = push_vreg(function, vector_class, vector_ty, instruction, 0)?;
+                    let vector = push_vreg(function, vector_class, vector_type, instruction, 0)?;
                     vec_preheader.instructions.push(build_inst(
                         instruction,
                         SelectedInstructionKind::PackedMaterializeZero512,
@@ -1178,7 +1178,7 @@ pub(super) fn transform_loop(
                     && let UniformScalar::Float32(float_source) = *source
                 {
                     let instruction = alloc_inst(next_inst_id);
-                    let vector = push_vreg(function, vector_class, vector_ty, instruction, 1)?;
+                    let vector = push_vreg(function, vector_class, vector_type, instruction, 1)?;
                     let (kind, key) = if memory.wide() {
                         (
                             SelectedInstructionKind::PackedSplatF32x8Reg,
@@ -1241,7 +1241,7 @@ pub(super) fn transform_loop(
                     }
                 };
                 let instruction = alloc_inst(next_inst_id);
-                let vector = push_vreg(function, vector_class, vector_ty, instruction, 1)?;
+                let vector = push_vreg(function, vector_class, vector_type, instruction, 1)?;
                 let lane_bytes = lp.domain.elem_size();
                 let (kind, key) = if zmm {
                     (
@@ -1305,7 +1305,8 @@ pub(super) fn transform_loop(
                     let vrhs = dag_vregs[right];
                     if copy {
                         let instruction = alloc_inst(next_inst_id);
-                        let scratch = push_vreg(function, vector_class, vector_ty, instruction, 1)?;
+                        let scratch =
+                            push_vreg(function, vector_class, vector_type, instruction, 1)?;
                         body_insts.push(build_inst(
                             instruction,
                             SelectedInstructionKind::PackedCopy128Reg,
@@ -1319,7 +1320,7 @@ pub(super) fn transform_loop(
                         vlhs = scratch;
                     }
                     let op_id = alloc_inst(next_inst_id);
-                    let vres = push_vreg(function, vector_class, vector_ty, op_id, 2)?;
+                    let vres = push_vreg(function, vector_class, vector_type, op_id, 2)?;
                     body_insts.push(build_inst(
                         op_id,
                         kind,
@@ -1338,9 +1339,9 @@ pub(super) fn transform_loop(
                 {
                     let vlhs = dag_vregs[*lhs];
                     let vrhs = dag_vregs[*rhs];
-                    let max_val = if memory.wide() {
+                    let maximum_value = if memory.wide() {
                         let id = alloc_inst(next_inst_id);
-                        let result = push_vreg(function, vector_class, vector_ty, id, 2)?;
+                        let result = push_vreg(function, vector_class, vector_type, id, 2)?;
                         body_insts.push(build_inst(
                             id,
                             max_kind,
@@ -1352,32 +1353,33 @@ pub(super) fn transform_loop(
                         result
                     } else {
                         let copy_id = alloc_inst(next_inst_id);
-                        let copy_reg = push_vreg(function, vector_class, vector_ty, copy_id, 1)?;
+                        let copy_register =
+                            push_vreg(function, vector_class, vector_type, copy_id, 1)?;
                         body_insts.push(build_inst(
                             copy_id,
                             SelectedInstructionKind::PackedCopy128Reg,
                             constraints
                                 .packed_copy_128_reg
                                 .ok_or(VectorizationError::MalformedLoop)?,
-                            &[vlhs, copy_reg],
+                            &[vlhs, copy_register],
                             catalog,
                             op_prov.clone(),
                         )?);
                         let id = alloc_inst(next_inst_id);
-                        let result = push_vreg(function, vector_class, vector_ty, id, 2)?;
+                        let result = push_vreg(function, vector_class, vector_type, id, 2)?;
                         body_insts.push(build_inst(
                             id,
                             max_kind,
                             max_key,
-                            &[copy_reg, vrhs, result],
+                            &[copy_register, vrhs, result],
                             catalog,
                             op_prov.clone(),
                         )?);
                         result
                     };
-                    let min_val = if memory.wide() {
+                    let minimum_value = if memory.wide() {
                         let id = alloc_inst(next_inst_id);
-                        let result = push_vreg(function, vector_class, vector_ty, id, 2)?;
+                        let result = push_vreg(function, vector_class, vector_type, id, 2)?;
                         body_insts.push(build_inst(
                             id,
                             min_kind,
@@ -1389,36 +1391,37 @@ pub(super) fn transform_loop(
                         result
                     } else {
                         let copy_id = alloc_inst(next_inst_id);
-                        let copy_reg = push_vreg(function, vector_class, vector_ty, copy_id, 1)?;
+                        let copy_register =
+                            push_vreg(function, vector_class, vector_type, copy_id, 1)?;
                         body_insts.push(build_inst(
                             copy_id,
                             SelectedInstructionKind::PackedCopy128Reg,
                             constraints
                                 .packed_copy_128_reg
                                 .ok_or(VectorizationError::MalformedLoop)?,
-                            &[vlhs, copy_reg],
+                            &[vlhs, copy_register],
                             catalog,
                             op_prov.clone(),
                         )?);
                         let id = alloc_inst(next_inst_id);
-                        let result = push_vreg(function, vector_class, vector_ty, id, 2)?;
+                        let result = push_vreg(function, vector_class, vector_type, id, 2)?;
                         body_insts.push(build_inst(
                             id,
                             min_kind,
                             min_key,
-                            &[copy_reg, vrhs, result],
+                            &[copy_register, vrhs, result],
                             catalog,
                             op_prov.clone(),
                         )?);
                         result
                     };
                     let sub_id = alloc_inst(next_inst_id);
-                    let vres = push_vreg(function, vector_class, vector_ty, sub_id, 2)?;
+                    let vres = push_vreg(function, vector_class, vector_type, sub_id, 2)?;
                     body_insts.push(build_inst(
                         sub_id,
                         sub_kind,
                         sub_key,
-                        &[max_val, min_val, vres],
+                        &[maximum_value, minimum_value, vres],
                         catalog,
                         op_prov.clone(),
                     )?);
@@ -1438,7 +1441,7 @@ pub(super) fn transform_loop(
                 let vrhs = dag_vregs[right];
                 if copy {
                     let instruction = alloc_inst(next_inst_id);
-                    let scratch = push_vreg(function, vector_class, vector_ty, instruction, 1)?;
+                    let scratch = push_vreg(function, vector_class, vector_type, instruction, 1)?;
                     body_insts.push(build_inst(
                         instruction,
                         SelectedInstructionKind::PackedCopy128Reg,
@@ -1452,7 +1455,7 @@ pub(super) fn transform_loop(
                     vlhs = scratch;
                 }
                 let op_id = alloc_inst(next_inst_id);
-                let vres = push_vreg(function, vector_class, vector_ty, op_id, 2)?;
+                let vres = push_vreg(function, vector_class, vector_type, op_id, 2)?;
                 let op_inst = build_inst(
                     op_id,
                     kind,
@@ -1541,7 +1544,7 @@ pub(super) fn transform_loop(
                 // eight original low halves in the first XMM lane.
                 for (kind, key) in memory.sign_extension(16, constraints) {
                     let instruction = alloc_inst(next_inst_id);
-                    let result = push_vreg(function, vector_class, vector_ty, instruction, 1)?;
+                    let result = push_vreg(function, vector_class, vector_type, instruction, 1)?;
                     body_insts.push(build_inst(
                         instruction,
                         kind,
@@ -1553,7 +1556,7 @@ pub(super) fn transform_loop(
                     stored = result;
                 }
                 let instruction = alloc_inst(next_inst_id);
-                let packed = push_vreg(function, vector_class, vector_ty, instruction, 2)?;
+                let packed = push_vreg(function, vector_class, vector_type, instruction, 2)?;
                 body_insts.push(build_inst(
                     instruction,
                     Kind::PackedPackI32x8ToI16x16Reg,
@@ -1756,7 +1759,7 @@ pub(super) fn transform_loop(
     let tail_update = body_insts.len();
     let iv_add_id = alloc_inst(next_inst_id);
     let iv_next_vreg = push_vreg(function, gpr_class, u64_ty, iv_add_id, 2)?;
-    let iv_add_inst = build_inst(
+    let iv_add_instruction = build_inst(
         iv_add_id,
         SelectedInstructionKind::WrappingAddI64,
         constraints.add_i64,
@@ -1764,10 +1767,10 @@ pub(super) fn transform_loop(
         catalog,
         op_prov.clone(),
     )?;
-    body_insts.push(iv_add_inst);
+    body_insts.push(iv_add_instruction);
 
     let iv_copy_id = alloc_inst(next_inst_id);
-    let iv_copy_inst = build_inst(
+    let iv_copy_instruction = build_inst(
         iv_copy_id,
         SelectedInstructionKind::CopyI64,
         constraints.copy_i64,
@@ -1775,7 +1778,7 @@ pub(super) fn transform_loop(
         catalog,
         op_prov.clone(),
     )?;
-    body_insts.push(iv_copy_inst);
+    body_insts.push(iv_copy_instruction);
 
     // A constant smaller than two full vectors has no vector backedge.
     let terminator = if single_vector {
@@ -1919,18 +1922,18 @@ pub(super) fn build_inst(
     id: SelectedInstructionId,
     kind: SelectedInstructionKind,
     key: RegisterConstraintKey,
-    vregs: &[VirtualRegisterId],
+    virtual_registers: &[VirtualRegisterId],
     catalog: &PreparedRegisterConstraintCatalog,
     provenance: SelectedInstructionProvenance,
 ) -> Result<SelectedInstruction, VectorizationError> {
     let constraint_row = row(catalog, key)?;
-    if constraint_row.operands.len() != vregs.len() {
+    if constraint_row.operands.len() != virtual_registers.len() {
         return Err(VectorizationError::MalformedLoop);
     }
     let operands = constraint_row
         .operands
         .iter()
-        .zip(vregs.iter())
+        .zip(virtual_registers.iter())
         .map(|(spec, &virtual_register)| SelectedOperand {
             operand: spec.operand,
             virtual_register,

@@ -2,26 +2,26 @@
 // in committed call statements. Other uses of the same alias stay host code.
 use {syntax_trees_display_and_root_bindings}/root_binding_rules.omg as grammar;
 use {syntax_trees_text}/expressions/values.omg;
-use {system}/virtual_memory/dynamic_buffer.omg as dyn;
+use {system}/virtual_memory/dynamic_buffer.omg;
 use {syntax_trees_text}/statements/control_flow.omg as flow;
 use {syntax_trees_text}/syntax_trees.omg as trees;
-use {syntax_trees_text}/names/identifiers.omg as ids;
+use {syntax_trees_text}/names/identifiers.omg;
 use {syntax_trees_text}/names/machine_declarations.omg as machines;
-use {syntax_trees_text}/declarations.omg as decl;
+use {syntax_trees_text}/declarations.omg;
 use {syntax_trees_text}/types/types.omg;
-use {syntax_trees_text}/storage/relocation.omg as rel;
+use {syntax_trees_text}/storage/relocation.omg;
 use {stage01_file_qualifiers}/file_qualifiers.omg as uses;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/declarations/bindings/import_qualifiers.omg as qualifiers;
 use {psi_tokens}/keywords.omg;
 
 public machine named(
     source: @[u8],
-    name: |ids|::Identifier,
+    name: |identifiers|::Identifier,
     word: @[u8]
 ) -> bool8 {
     let start: u64 = name.source_span.span.start as u64;
     let end: u64 = name.source_span.span.end as u64;
-    name.kind == |ids|::IDENT_KIND_SOURCE_BACKED && start < end && end <= source.length && |keywords|::lexeme_equals(@source[start..end], word)
+    name.kind == |identifiers|::IDENT_KIND_SOURCE_BACKED && start < end && end <= source.length && |keywords|::lexeme_equals(@source[start..end], word)
 }
 
 public machine mark_calls(
@@ -37,7 +37,7 @@ public machine mark_calls(
         start > end || end > tables.statements.statements.length -> false,
         count == 0 -> true,
         _ -> {
-            let rows_view: @mutable [|uses|::Occurrence] = |dyn|::as_mut_slice::<|uses|::Occurrence>(@mutable pending.rows);
+            let rows_view: @mutable [|uses|::Occurrence] = |dynamic_buffer|::as_mut_slice::<|uses|::Occurrence>(@mutable pending.rows);
             match count <= rows_view.length {
                 false -> false,
                 true -> {
@@ -64,10 +64,10 @@ public machine mark_calls(
                 let statement: |flow|::StatementNode = statements[index];
                 match statement {
                     |flow|::StatementNode::Call { value } -> {
-                        let at: u64 = value.expression.arena_index as u64;
-                        match !value.discards_result && at > 0 && at <= table.count && at <= table.nodes.length {
+                        let expression_index: u64 = value.expression.arena_index as u64;
+                        match !value.discards_result && expression_index > 0 && expression_index <= table.count && expression_index <= table.nodes.length {
                             true -> {
-                                let node: |values|::ExpressionNode = |values|::expr_nodes_get(table, at - 1);
+                                let node: |values|::ExpressionNode = |values|::expr_nodes_get(table, expression_index - 1);
                                 match node {
                                     |values|::ExpressionNode::Call { slot } ->
                                         match (slot as u64) < table.call_expressions.length {
@@ -122,20 +122,23 @@ machine mark_call(
     call: |values|::TableCallExpression,
     rows: @mutable [|uses|::Occurrence]
 ) {
-    let at: u64 = call.receiver.arena_index as u64;
+    let receiver_index: u64 = call.receiver.arena_index as u64;
     let first: u64 = call.arguments.start.arena_index as u64;
-    match call.target_is_static && at > 0 && at <= table.count && at <= table.nodes.length && named(source, call.target, "bind") && first > 0
-            && call.arguments.count == 3 && first + 2 <= (table.handle_count as u64) && first + 2 <= table.expression_handles.length {
+    match call.target_is_static && receiver_index > 0 && receiver_index <= table.count && receiver_index <= table.nodes.length && named(
+            source,
+            call.target,
+            "bind"
+        ) && first > 0 && call.arguments.count == 3 && first + 2 <= (table.handle_count as u64) && first + 2 <= table.expression_handles.length {
         false -> {},
         true -> {
-            let plain: bool8 = match |values|::expr_nodes_get(table, at - 1) {
+            let plain: bool8 = match |values|::expr_nodes_get(table, receiver_index - 1) {
                 |values|::ExpressionNode::Name { members, extra } ->
                     members.count == 1 && extra == 0u32 && named(source, |values|::name_identifier(table, members, extra), "Build"),
                 _ -> false
             };
             let shape: |grammar|::CallCandidate = |grammar|::candidate(call, true, plain);
-            let slot: |rel|::PageHandle = |values|::expr_expression_handles_get(table, first);
-            let implementation: |rel|::PageHandle = |values|::expr_expression_handles_get(table, first + 1);
+            let slot: |relocation|::PageHandle = |values|::expr_expression_handles_get(table, first);
+            let implementation: |relocation|::PageHandle = |values|::expr_expression_handles_get(table, first + 1);
             let checked: |grammar|::RootBindingValidation = |grammar|::validate_operands(table, shape, slot, implementation);
             match |grammar|::is_root_binding_candidate(shape) && checked.status == 0 {
                 true -> {
@@ -152,16 +155,16 @@ machine mark_call(
 
     machine mark(
         table: @|values|::ExpressionTable,
-        handle: |rel|::PageHandle,
+        handle: |relocation|::PageHandle,
         rows: @mutable [|uses|::Occurrence]
     ) {
-        let at: u64 = handle.arena_index as u64;
-        match at > 0 && at <= table.count && at <= table.nodes.length {
+        let handle_index: u64 = handle.arena_index as u64;
+        match handle_index > 0 && handle_index <= table.count && handle_index <= table.nodes.length {
             true ->
-                match |values|::expr_nodes_get(table, at - 1) {
+                match |values|::expr_nodes_get(table, handle_index - 1) {
                     |values|::ExpressionNode::Name { members, extra } -> {
-                        let name: |ids|::Identifier = |values|::name_identifier(table, members, extra);
-                        |uses|::mark(rows, name.source_span.span.start as u64, |uses|::QualifierUse::RootOperand { schema: |rel|::PageHandle { .. } })
+                        let name: |identifiers|::Identifier = |values|::name_identifier(table, members, extra);
+                        |uses|::mark(rows, name.source_span.span.start as u64, |uses|::QualifierUse::RootOperand { schema: |relocation|::PageHandle { .. } })
                     },
                     |values|::ExpressionNode::ZeroValue -> {},
                     |values|::ExpressionNode::TypeExpression -> {},
@@ -201,16 +204,16 @@ public machine close_machine(
     let first: u64 = item.generics.type_parameters.start.arena_index as u64;
     let count: u64 = item.generics.type_parameters.count as u64;
     let used: u64 = pending.count;
-    let rows_view: @mutable [|uses|::Occurrence] = |dyn|::as_mut_slice::<|uses|::Occurrence>(@mutable pending.rows);
+    let rows_view: @mutable [|uses|::Occurrence] = |dynamic_buffer|::as_mut_slice::<|uses|::Occurrence>(@mutable pending.rows);
     match first > 0 && count > 0 && first - 1 + count <= tables.generics.types.length && used > 0 && used <= rows_view.length {
-        true -> bind(source, @|decl|::gen_types_slice(@tables.generics)[first - 1..first - 1 + count], item.span.span, @mutable rows_view[..used], 0),
+        true -> bind(source, @|declarations|::gen_types_slice(@tables.generics)[first - 1..first - 1 + count], item.span.span, @mutable rows_view[..used], 0),
         false -> {}
     };
 
     machine bind(
         source: @[u8],
-        parameters: @[|decl|::TypeParameter],
-        body: |rel|::SyntaxSpan,
+        parameters: @[|declarations|::TypeParameter],
+        body: |relocation|::SyntaxSpan,
         rows: @mutable [|uses|::Occurrence],
         index: u64
     )
@@ -221,15 +224,15 @@ public machine close_machine(
             index == parameters.length -> {},
             !named(source, parameters[index].name, "Build") -> bind(source, parameters, body, rows, index + 1),
             _ -> {
-                let parameter: |decl|::TypeParameter = parameters[index];
+                let parameter: |declarations|::TypeParameter = parameters[index];
                 match parameter.kind {
-                    |decl|::TypeParameterKind::Const { type_reference } -> |uses|::record_build_binder(rows, body, false, type_reference),
-                    |decl|::TypeParameterKind::Type -> |uses|::record_build_binder(rows, body, true, |rel|::PageHandle { .. }),
-                    |decl|::TypeParameterKind::SomeType -> {},
-                    |decl|::TypeParameterKind::Value -> {},
-                    |decl|::TypeParameterKind::Proposition -> {},
-                    |decl|::TypeParameterKind::Machine -> {},
-                    |decl|::TypeParameterKind::InferredMachine -> {}
+                    |declarations|::TypeParameterKind::Const { type_reference } -> |uses|::record_build_binder(rows, body, false, type_reference),
+                    |declarations|::TypeParameterKind::Type -> |uses|::record_build_binder(rows, body, true, |relocation|::PageHandle { .. }),
+                    |declarations|::TypeParameterKind::SomeType -> {},
+                    |declarations|::TypeParameterKind::Value -> {},
+                    |declarations|::TypeParameterKind::Proposition -> {},
+                    |declarations|::TypeParameterKind::Machine -> {},
+                    |declarations|::TypeParameterKind::InferredMachine -> {}
                 }
             }
         };
@@ -238,21 +241,21 @@ public machine close_machine(
 
 public machine schema_name(
     tables: @|trees|::SyntaxTreeTables,
-    schema: |rel|::PageHandle
-) -> |ids|::Identifier {
-    let at: u64 = schema.arena_index as u64;
-    let outcome: |ids|::Identifier = match at > 0 && at <= tables.type_references.count && at <= tables.type_references.nodes.length {
-        false -> |ids|::ident_missing(),
+    schema: |relocation|::PageHandle
+) -> |identifiers|::Identifier {
+    let schema_index: u64 = schema.arena_index as u64;
+    let outcome: |identifiers|::Identifier = match schema_index > 0 && schema_index <= tables.type_references.count && schema_index <= tables.type_references.nodes.length {
+        false -> |identifiers|::ident_missing(),
         true -> {
-            let path: |types|::StaticName = match |types|::tref_nodes_get(@tables.type_references, at - 1) {
+            let path: |types|::StaticName = match |types|::tref_nodes_get(@tables.type_references, schema_index - 1) {
                 |types|::TypeReferenceNode::Named { name } -> name,
                 |types|::TypeReferenceNode::Generic { base_name,.. } -> base_name,
                 _ -> |types|::StaticName { .. }
             };
             let member: u64 = path.path.start.arena_index as u64;
-            match path.qualifier.kind == |ids|::IDENT_KIND_MISSING && path.path.count == 1 && member > 0 && member <= tables.type_references.names.length {
+            match path.qualifier.kind == |identifiers|::IDENT_KIND_MISSING && path.path.count == 1 && member > 0 && member <= tables.type_references.names.length {
                 true -> |types|::tref_names_get(@tables.type_references, member - 1),
-                false -> |ids|::ident_missing()
+                false -> |identifiers|::ident_missing()
             }
         }
     };

@@ -5,17 +5,17 @@ Stage 00_ingest/02_syntax-trees-to-symbol-resolved-trees/names/template_subjects
 `source-rust/subsystems/compiler/source-to-psi/pipeline/00_ingest/02_syntax-trees-to-symbol-resolved-trees/src/names/declarations/top_level/data.rs`.
 */
 
-use domain_projections.omg as dp;
+use domain_projections.omg;
 
 public data TemplateSubjectRow [copy] {
     name_start: u32;
     name_len: u32;
-    subject: |dp|::SymKey;
+    subject: |domain_projections|::SymKey;
 }
 
 public data TemplateSubjectLookup [copy] {
     found: bool8;
-    subject: |dp|::SymKey;
+    subject: |domain_projections|::SymKey;
 }
 
 machine ts_bytes_cmp(
@@ -70,9 +70,9 @@ machine ts_cmp_row_to_slice(
 {
     let rs: u64 = row.name_start as u64;
     let rl: u64 = row.name_len as u64;
-    let r_ok: bool8 = rs <= pool.length && rl <= pool.length - rs;
+    let right_within_bounds: bool8 = rs <= pool.length && rl <= pool.length - rs;
     let q_ok: bool8 = q_start <= query.length && q_len <= query.length - q_start;
-    transition r_ok && q_ok {
+    transition right_within_bounds && q_ok {
         true -> ts_bytes_cmp(pool, rs, rs + rl, query, q_start, q_start + q_len),
         _ -> 0i8
     }
@@ -115,11 +115,11 @@ machine ts_lower_bound_slice(
             let half_span: u64 = remaining_span / 2u64;
             match half_span <= remaining_after_mid && half_span <= end_bound - low_index {
                 true -> {
-                    let mid: u64 = low_index + half_span;
-                    match mid < end_bound {
+                    let midpoint: u64 = low_index + half_span;
+                    match midpoint < end_bound {
                         true ->
-                            match ts_cmp_row_to_slice(rows[mid], pool, query, q_start, q_len) < 0i8 {
-                                true -> ts_lower_bound_slice(rows, end_bound, pool, mid + 1u64, remaining_after_mid - half_span, query, q_start, q_len),
+                            match ts_cmp_row_to_slice(rows[midpoint], pool, query, q_start, q_len) < 0i8 {
+                                true -> ts_lower_bound_slice(rows, end_bound, pool, midpoint + 1u64, remaining_after_mid - half_span, query, q_start, q_len),
                                 false -> ts_lower_bound_slice(rows, end_bound, pool, low_index, half_span, query, q_start, q_len)
                             },
                         false -> low_index
@@ -160,7 +160,7 @@ public machine ts_insert_slice(
     pool: @[u8],
     name_start: u32,
     name_len: u32,
-    subject: |dp|::SymKey
+    subject: |domain_projections|::SymKey
 ) -> TemplateSubjectInsertResult
     requires byte_length <= rows.length
     ensures result.new_len <= rows.length
@@ -176,8 +176,8 @@ public machine ts_insert_slice(
                 false -> TemplateSubjectInsertResult { ok: false, new_len: 0u64 }
             },
         false -> {
-            let last_cmp: i8 = ts_cmp_row_to_slice(rows[byte_length - 1u64], pool, pool, name_start as u64, name_len as u64);
-            match last_cmp < 0i8 {
+            let last_comparison: i8 = ts_cmp_row_to_slice(rows[byte_length - 1u64], pool, pool, name_start as u64, name_len as u64);
+            match last_comparison < 0i8 {
                 true ->
                     match byte_length < rows.length {
                         true -> {
@@ -187,18 +187,18 @@ public machine ts_insert_slice(
                         false -> TemplateSubjectInsertResult { ok: false, new_len: byte_length }
                     },
                 false -> {
-                    match last_cmp == 0i8 {
+                    match last_comparison == 0i8 {
                         true -> {
                             rows[byte_length - 1u64].subject = subject;
                             TemplateSubjectInsertResult { ok: true, new_len: byte_length }
                         },
                         false -> {
                             let position: u64 = ts_lower_bound_slice(@rows[..], byte_length, pool, 0u64, byte_length, pool, name_start as u64, name_len as u64);
-                            let hit: bool8 = match position < byte_length {
+                            let match_found: bool8 = match position < byte_length {
                                 true -> ts_cmp_row_to_slice(rows[position], pool, pool, name_start as u64, name_len as u64) == 0i8,
                                 false -> false
                             };
-                            match hit {
+                            match match_found {
                                 true -> {
                                     rows[position].subject = subject;
                                     TemplateSubjectInsertResult { ok: true, new_len: byte_length }
@@ -236,16 +236,25 @@ public machine ts_get_slice(
             let position: u64 = ts_lower_bound_slice(rows, byte_length, pool, 0u64, byte_length, query, 0u64, query.length);
             match position < byte_length {
                 true -> {
-                    let cmp: i8 = ts_cmp_row_to_slice(rows[position], pool, query, 0u64, query.length);
-                    match cmp == 0i8 {
+                    let comparison: i8 = ts_cmp_row_to_slice(rows[position], pool, query, 0u64, query.length);
+                    match comparison == 0i8 {
                         true -> TemplateSubjectLookup { found: true, subject: rows[position].subject },
-                        false -> TemplateSubjectLookup { found: false, subject: |dp|::sym_key_invalid() }
+                        false -> TemplateSubjectLookup {
+                                found: false,
+                                subject: |domain_projections|::sym_key_invalid()
+                            }
                     }
                 },
-                false -> TemplateSubjectLookup { found: false, subject: |dp|::sym_key_invalid() }
+                false -> TemplateSubjectLookup {
+                        found: false,
+                        subject: |domain_projections|::sym_key_invalid()
+                    }
             }
         },
-        false -> TemplateSubjectLookup { found: false, subject: |dp|::sym_key_invalid() }
+        false -> TemplateSubjectLookup {
+                found: false,
+                subject: |domain_projections|::sym_key_invalid()
+            }
     };
     outcome
 }
@@ -358,25 +367,25 @@ machine ts_merge_pass(
     reaches none
     terminates by byte_length - position
 {
-    let remaining_after_pos: u64 = byte_length - position;
-    match remaining_after_pos <= width {
+    let remaining_after_position: u64 = byte_length - position;
+    match remaining_after_position <= width {
         true -> ts_copy_rows_range(source, destination, position, byte_length),
         false -> {
-            let tail_after_mid: u64 = remaining_after_pos - width;
-            let mid: u64 = byte_length - tail_after_mid;
+            let tail_after_mid: u64 = remaining_after_position - width;
+            let midpoint: u64 = byte_length - tail_after_mid;
             match tail_after_mid <= width {
                 true -> {
-                    match position <= mid && mid <= byte_length {
-                        true -> ts_merge_run(source, destination, pool, mid, byte_length, position, mid, position),
+                    match position <= midpoint && midpoint <= byte_length {
+                        true -> ts_merge_run(source, destination, pool, midpoint, byte_length, position, midpoint, position),
                         false -> {}
                     }
                 },
                 false -> {
                     let tail_after_right: u64 = tail_after_mid - width;
                     let right: u64 = byte_length - tail_after_right;
-                    match position <= mid && mid <= right && right <= byte_length && byte_length - right < byte_length - position {
+                    match position <= midpoint && midpoint <= right && right <= byte_length && byte_length - right < byte_length - position {
                         true -> {
-                            ts_merge_run(source, destination, pool, mid, right, position, mid, position);
+                            ts_merge_run(source, destination, pool, midpoint, right, position, midpoint, position);
                             ts_merge_pass(source, destination, pool, byte_length, width, right)
                         },
                         false -> {}
@@ -439,16 +448,16 @@ machine ts_dedup_last_wins_slice(
     let outcome: u64 = match read_idx < byte_length {
         false -> write_idx,
         true -> {
-            let next_idx: u64 = read_idx + 1u64;
-            let eclipsed_by_later: bool8 = match next_idx < byte_length {
-                true -> ts_cmp_rows(rows[read_idx], rows[next_idx], pool) == 0i8,
+            let next_index: u64 = read_idx + 1u64;
+            let eclipsed_by_later: bool8 = match next_index < byte_length {
+                true -> ts_cmp_rows(rows[read_idx], rows[next_index], pool) == 0i8,
                 false -> false
             };
             match eclipsed_by_later {
-                true -> ts_dedup_last_wins_slice(rows, pool, next_idx, write_idx, byte_length),
+                true -> ts_dedup_last_wins_slice(rows, pool, next_index, write_idx, byte_length),
                 false -> {
                     rows[write_idx] = rows[read_idx];
-                    ts_dedup_last_wins_slice(rows, pool, next_idx, write_idx + 1u64, byte_length)
+                    ts_dedup_last_wins_slice(rows, pool, next_index, write_idx + 1u64, byte_length)
                 }
             }
         }

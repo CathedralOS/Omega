@@ -160,25 +160,25 @@ machine find_required_domain_slice(
 public machine has_valid_required_closure_slice(
     domains: @[StructuralDomainEntry],
     domain_count: u64,
-    root_idx: u64,
+    root_index: u64,
     visited: @mutable [u8],
     stack_idx: @mutable [u64],
     stack_child: @mutable [u64],
     max_steps: u64
 ) -> bool8
     requires domain_count <= domains.length
-        && root_idx < domain_count
+        && root_index < domain_count
         && domain_count <= visited.length
         && domain_count <= stack_idx.length
         && domain_count <= stack_child.length
 {
-    let root: StructuralDomainEntry = domains[root_idx];
+    let root: StructuralDomainEntry = domains[root_index];
     let outcome: bool8 = match !root.has_required_memberships || root.required_count > MAX_REQUIRED_PARENTS {
         true -> false,
         false -> {
             clear_u8_slice(visited, 0u64, domain_count);
-            visited[root_idx] = 1u8;
-            stack_idx[0u64] = root_idx;
+            visited[root_index] = 1u8;
+            stack_idx[0u64] = root_index;
             stack_child[0u64] = 0u64;
             dfs_loop(domains, domain_count, visited, stack_idx, stack_child, 1u64, max_steps)
         }
@@ -418,7 +418,7 @@ public machine same_domain_slice(
     right_count: u64,
     target_idx: u64,
     visited_scratch: @mutable [u8],
-    stack_idx_scratch: @mutable [u64],
+    stack_index_scratch: @mutable [u64],
     stack_child_scratch: @mutable [u64],
     pending_scratch: @mutable [IndexPair],
     paired_scratch: @mutable [DomainPair],
@@ -430,8 +430,8 @@ public machine same_domain_slice(
         && target_idx < right_count
         && left_count <= visited_scratch.length
         && right_count <= visited_scratch.length
-        && left_count <= stack_idx_scratch.length
-        && right_count <= stack_idx_scratch.length
+        && left_count <= stack_index_scratch.length
+        && right_count <= stack_index_scratch.length
         && left_count <= stack_child_scratch.length
         && right_count <= stack_child_scratch.length
         && pending_scratch.length > 0u64
@@ -441,13 +441,13 @@ public machine same_domain_slice(
     let outcome: bool8 = match !same_domain_definition_slice(left_ids, s_root, right_ids, t_root) {
         true -> false,
         false ->
-            match !has_valid_required_closure_slice(left_domains, left_count, source_idx, visited_scratch, stack_idx_scratch, stack_child_scratch, max_steps)
+            match !has_valid_required_closure_slice(left_domains, left_count, source_idx, visited_scratch, stack_index_scratch, stack_child_scratch, max_steps)
                     || !has_valid_required_closure_slice(
                     right_domains,
                     right_count,
                     target_idx,
                     visited_scratch,
-                    stack_idx_scratch,
+                    stack_index_scratch,
                     stack_child_scratch,
                     max_steps
                 ) {
@@ -577,11 +577,11 @@ public machine same_domain_slice(
     {
         let outcome: PushParentsResult = match position < source.required_count {
             true -> {
-                let sp: FindResult = find_required_domain_slice(left_domains, left_count, source.carrier, source.required_semantic_domains[position]);
-                match sp.found && !sp.ambiguous && sp.index < left_count {
+                let find_result: FindResult = find_required_domain_slice(left_domains, left_count, source.carrier, source.required_semantic_domains[position]);
+                match find_result.found && !find_result.ambiguous && find_result.index < left_count {
                     false -> PushParentsResult { ok: false, count: pending_count },
                     true -> {
-                        let source_parent: StructuralDomainEntry = left_domains[sp.index];
+                        let source_parent: StructuralDomainEntry = left_domains[find_result.index];
                         let tp: FindResult = find_matching_target_parent(
                             left_ids,
                             source_parent,
@@ -596,7 +596,7 @@ public machine same_domain_slice(
                         match tp.found && !tp.ambiguous && tp.index < right_count && pending_count < pending.length {
                             false -> PushParentsResult { ok: false, count: pending_count },
                             true -> {
-                                pending[pending_count] = IndexPair { source_idx: sp.index, target_idx: tp.index };
+                                pending[pending_count] = IndexPair { source_idx: find_result.index, target_idx: tp.index };
                                 push_parents(
                                     left_ids,
                                     left_domains,
@@ -734,7 +734,7 @@ public machine admit_memberships_slice(
     target_type: u32,
     target_required: @[u32],
     input_index: u32,
-    out: @mutable [|comp|::MembershipMapEntry],
+    output: @mutable [|comp|::MembershipMapEntry],
     out_offset: u64,
     mapped_scratch: @mutable [u32],
     visited_scratch: @mutable [u8],
@@ -744,7 +744,7 @@ public machine admit_memberships_slice(
     paired_scratch: @mutable [DomainPair],
     max_steps: u64
 ) -> AdmitMembershipsResult
-    requires out_offset <= out.length
+    requires out_offset <= output.length
 {
     let selected_outcome: AdmitMembershipsResult = match source_domain_count > source_domains.length || target_domain_count > target_domains.length
             || source_domain_count > visited_scratch.length || target_domain_count > visited_scratch.length || source_domain_count > stack_idx_scratch.length
@@ -752,8 +752,8 @@ public machine admit_memberships_slice(
             || pending_scratch.length == 0u64 || source_required.length > mapped_scratch.length {
         true -> AdmitMembershipsResult { status: MEM_ERR_CAPACITY_EXCEEDED, binding_count: 0u64 },
         false -> {
-            let out_len: u64 = out.length;
-            let destination: @mutable [|comp|::MembershipMapEntry] = @mutable out[out_offset..out_len];
+            let output_length: u64 = output.length;
+            let destination: @mutable [|comp|::MembershipMapEntry] = @mutable output[out_offset..output_length];
             let outcome: AdmitMembershipsResult = collect_bindings(
                 source_ids,
                 source_domains,
@@ -939,8 +939,8 @@ public machine admit_memberships_slice(
     {
         let outcome: AdmitMembershipsResult = match entry_index < src_count {
             true -> {
-                let src_row: StructuralDomainEntry = source_domains[entry_index];
-                match src_row.carrier == source_type {
+                let source_row: StructuralDomainEntry = source_domains[entry_index];
+                match source_row.carrier == source_type {
                     false ->
                         collect_bindings(
                             source_ids,
@@ -992,7 +992,7 @@ public machine admit_memberships_slice(
                                             true -> {
                                                 destination[written] = |comp|::MembershipMapEntry {
                                                     input_index: input_index,
-                                                    source_domain: src_row.id,
+                                                    source_domain: source_row.id,
                                                     target_domain: target_domains[mask.index].id
                                                 };
                                                 collect_bindings(
@@ -1124,11 +1124,11 @@ public machine admit_memberships_slice(
         match tail_count > root_index + 1u64 {
             false -> {},
             true -> {
-                let rem_after_left: u64 = tail_count - (root_index + 1u64);
-                let left_child: u64 = heap_count - rem_after_left;
-                let best_child: u64 = match rem_after_left > 1u64 {
+                let remaining_after_left: u64 = tail_count - (root_index + 1u64);
+                let left_child: u64 = heap_count - remaining_after_left;
+                let best_child: u64 = match remaining_after_left > 1u64 {
                     true -> {
-                        let right_child: u64 = heap_count - (rem_after_left - 1u64);
+                        let right_child: u64 = heap_count - (remaining_after_left - 1u64);
                         match values[left_child] < values[right_child] {
                             true -> right_child,
                             false -> left_child
@@ -1383,10 +1383,10 @@ public machine admit_result_memberships_slice(
     provider_domain_count: u64,
     supplied: BoundaryResultSlice,
     supplied_quals: @[u32],
-    out: @mutable [|comp|::MembershipMapEntry],
+    output: @mutable [|comp|::MembershipMapEntry],
     mapped_scratch: @mutable [u32],
     visited_scratch: @mutable [u8],
-    stack_idx_scratch: @mutable [u64],
+    stack_index_scratch: @mutable [u64],
     stack_child_scratch: @mutable [u64],
     pending_scratch: @mutable [IndexPair],
     paired_scratch: @mutable [DomainPair],
@@ -1411,7 +1411,7 @@ public machine admit_result_memberships_slice(
                                         true -> AdmitMembershipsResult { status: MEM_ERR_CAPACITY_EXCEEDED, binding_count: 0u64 },
                                         false -> {
                                             let sup_end: u64 = supplied.qualification_start + supplied.qualification_len;
-                                            let req_end: u64 = required.qualification_start + required.qualification_len;
+                                            let required_qualification_end: u64 = required.qualification_start + required.qualification_len;
                                             admit_memberships_slice(
                                                 provider_ids,
                                                 provider_domains,
@@ -1422,13 +1422,13 @@ public machine admit_result_memberships_slice(
                                                 receiver_domains,
                                                 receiver_domain_count,
                                                 required.structural_type,
-                                                @required_quals[required.qualification_start..req_end],
+                                                @required_quals[required.qualification_start..required_qualification_end],
                                                 0u32,
-                                                out,
+                                                output,
                                                 0u64,
                                                 mapped_scratch,
                                                 visited_scratch,
-                                                stack_idx_scratch,
+                                                stack_index_scratch,
                                                 stack_child_scratch,
                                                 pending_scratch,
                                                 paired_scratch,

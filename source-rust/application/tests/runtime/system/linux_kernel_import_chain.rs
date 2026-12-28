@@ -61,7 +61,7 @@ machine build(builder: @mutable BuildPlan) {
 }
 "#;
 
-    let main = r#"use {omega}/language/core/process/process_exit.omg;
+    let main_source = r#"use {omega}/language/core/process/process_exit.omg;
 use {system}/calling/calling.omg as abi;
 use {system}/calling/platforms/posix/byte_view_calling.omg as syscall_abi;
 
@@ -132,7 +132,7 @@ reaches KernelWrite + ForeignMath + |process_exit|::ProcessExit
 
     let scratch = project::stage(
         "linux-kernel-import-chain",
-        &[("build.omg", build), ("main.omg", main)],
+        &[("build.omg", build), ("main.omg", main_source)],
     );
     for target in ["linux_x86_64", "linux_arm64"] {
         let psi = project::observe(scratch.path(), &["run", "--target", target, "build.omg"]);
@@ -193,7 +193,7 @@ machine build(builder: @mutable BuildPlan) {
 }
 "#;
 
-    let main = r#"use {omega}/language/core/process/process_exit.omg;
+    let main_source = r#"use {omega}/language/core/process/process_exit.omg;
 use {system}/calling/calling.omg as abi;
 use {system}/calling/platforms/posix/byte_view_calling.omg as syscall_abi;
 
@@ -261,7 +261,7 @@ reaches KernelChain + |process_exit|::ProcessExit
 
     let scratch = project::stage(
         "unavailable-linux-syscall",
-        &[("build.omg", build), ("main.omg", main)],
+        &[("build.omg", build), ("main.omg", main_source)],
     );
     for target in ["linux_x86_64", "linux_arm64"] {
         let psi = project::observe(scratch.path(), &["run", "--target", target, "build.omg"]);
@@ -340,7 +340,7 @@ machine build(builder: @mutable BuildPlan) {
 }
 "#;
 
-    let main = r#"use {omega}/language/core/process/process_exit.omg;
+    let main_source = r#"use {omega}/language/core/process/process_exit.omg;
 use {system}/calling/calling.omg as abi;
 use {system}/calling/platforms/posix/byte_view_calling.omg as syscall_abi;
 
@@ -423,7 +423,7 @@ reaches ProcessProbe + ForeignMath + |process_exit|::ProcessExit
 
     let scratch = project::stage(
         "linux-process-identity-chain",
-        &[("build.omg", build), ("main.omg", main)],
+        &[("build.omg", build), ("main.omg", main_source)],
     );
     for target in ["linux_x86_64", "linux_arm64"] {
         let psi = project::observe(scratch.path(), &["run", "--target", target, "build.omg"]);

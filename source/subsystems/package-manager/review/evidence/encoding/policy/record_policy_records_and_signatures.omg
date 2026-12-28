@@ -3,7 +3,7 @@
 // movement/placement records, and external/public signature records.
 // Mirrors `source-rust/subsystems/package-manager/review/evidence/src/record/{baseline/getters.rs,calling/*,package/{package.rs,boundary_policy.rs,callable_policy/getters.rs,providers.rs,provider_policy/{methods.rs,plans.rs},terminal_permissions/generics.rs},public_policy/{declarations.rs,getters.rs,public_policy.rs,validation/signatures.rs},representation/{mod.rs,movement.rs,policy.rs,target.rs},signatures/*}` 1:1.
 
-use encoding/callables/encode_callable_and_calling.omg as enc;
+use encoding/callables/encode_callable_and_calling.omg;
 
 // Boundary value classes (`record/representation/movement.rs`).
 public const VALUE_CLASS_BORROWED_SCALAR_REF: u8 = 0u8;
@@ -320,7 +320,7 @@ public machine matches_service_parameter_identity(
 
 public machine validate_terminal_service_method_telescope(
     service_lifetime_count: u32,
-    service_static_param_count: u64,
+    service_static_parameter_count: u64,
     method_header: TerminalServiceMethodHeader,
     schema_lifetime_arguments: @[u32],
     parameter_identities_match: bool8,
@@ -329,7 +329,7 @@ public machine validate_terminal_service_method_telescope(
     reaches none
 {
     let counts_match: bool8 = method_header.schema_lifetime_parameter_count == service_lifetime_count && method_header.application_lifetime_parameter_count == 0u32
-        && method_header.schema_argument_count == service_static_param_count && !(service_static_param_count > 0u64 && method_header.calling_plan_count > 0u64)
+        && method_header.schema_argument_count == service_static_parameter_count && !(service_static_parameter_count > 0u64 && method_header.calling_plan_count > 0u64)
         && parameter_identities_match && result_identity_matches;
     let outcome: u8 = match !counts_match || schema_lifetime_arguments.length != (service_lifetime_count as u64) {
         true -> RECORD_ERR_TERMINAL_TELESCOPE_MISMATCH,
@@ -389,9 +389,10 @@ public machine baseline_total_policy_entries(
 }
 
 public machine nominal_identity_is_resolved(
-    identity: |enc|::NominalIdentityRecord
+    identity: |encode_callable_and_calling|::NominalIdentityRecord
 ) -> bool8
     reaches none
 {
-    (identity.owner_kind == |enc|::NOMINAL_OWNER_PACKAGE || identity.owner_kind == |enc|::NOMINAL_OWNER_TOOLCHAIN_SOURCE) && identity.path_length > 0u64
+    (identity.owner_kind == |encode_callable_and_calling|::NOMINAL_OWNER_PACKAGE || identity.owner_kind == |encode_callable_and_calling|::NOMINAL_OWNER_TOOLCHAIN_SOURCE)
+        && identity.path_length > 0u64
 }

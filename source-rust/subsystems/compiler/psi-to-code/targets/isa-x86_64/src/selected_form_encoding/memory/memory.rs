@@ -265,18 +265,21 @@ fn mem_alu_request(
     if operands.len() != expected_ops {
         return Err(Error::OperandCountMismatch);
     }
-    let mut regs = [0u8; 3];
+    let mut registers = [0u8; 3];
     for (slot_index, &operand_id) in operands.iter().enumerate() {
-        regs[slot_index] = resolve_gpr64_code(physical, operand_id)?;
+        registers[slot_index] = resolve_gpr64_code(physical, operand_id)?;
     }
     let mut bytes = Vec::with_capacity(12);
     // Subset dispatch over the 600+ variant ISA instruction/alternative catalog.
     #[allow(clippy::wildcard_enum_match_arm)]
     let (reads, writes, pointer_operand, byte_count) = match kind {
         Kind::CompareMemI64 { mem_on_left, .. } => {
-            let (reg, base) = (regs[0], regs[1]);
-            bytes.extend([rex64(reg, 0, base), if mem_on_left { 0x39 } else { 0x3b }]);
-            append_base_displacement(&mut bytes, reg, base, disp);
+            let (register, base) = (registers[0], registers[1]);
+            bytes.extend([
+                rex64(register, 0, base),
+                if mem_on_left { 0x39 } else { 0x3b },
+            ]);
+            append_base_displacement(&mut bytes, register, base, disp);
             (vec![0u16, 1], Vec::new(), 1u16, 8u16)
         }
         Kind::CompareMemI64Immediate {
@@ -284,7 +287,7 @@ fn mem_alu_request(
             byte_size,
             ..
         } => {
-            let base = regs[0];
+            let base = registers[0];
             if byte_size == 1 {
                 let imm8: u8 = match immediate {
                     semantic_vocabulary::IntegerValue::Signed(value) => {
@@ -331,7 +334,7 @@ fn mem_alu_request(
             (vec![0u16], Vec::new(), 0u16, u16::from(byte_size))
         }
         Kind::AddMemI64 { .. } => {
-            let (accumulator, base, destination) = (regs[0], regs[1], regs[2]);
+            let (accumulator, base, destination) = (registers[0], registers[1], registers[2]);
             if destination == accumulator {
                 bytes.extend([rex64(destination, 0, base), 0x03]);
                 append_base_displacement(&mut bytes, destination, base, disp);

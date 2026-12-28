@@ -112,7 +112,7 @@ machine selected(
                                             check(|side|::type_parameters_get(@symbols, slot).count == 2);
                                         }
                                     };
-                                    let param: u32 = |side|::find_child_by_name_and_kind(
+                                    let parameter: u32 = |side|::find_child_by_name_and_kind(
                                         @symbols,
                                         owner,
                                         |side|::lookup_name_id(@symbols.names, "T"),
@@ -124,14 +124,14 @@ machine selected(
                                         |side|::lookup_name_id(@symbols.names, "N"),
                                         |side|::KIND_GENERIC_PARAM
                                     );
-                                    check(param != 0 && count != 0 && count != param);
+                                    check(parameter != 0 && count != 0 && count != parameter);
                                     // The local const annotation, implementation argument and
                                     // selected trait occupy the three type rows in this page.
                                     check(|resolve_batch|::symbol_at(@symbols, first.type_syms, 0) != 0 && |resolve_batch|::symbol_at(
                                         @symbols,
                                         first.type_syms,
                                         1
-                                    ) == param && |resolve_batch|::symbol_at(@symbols, first.type_syms, 2) == target);
+                                    ) == parameter && |resolve_batch|::symbol_at(@symbols, first.type_syms, 2) == target);
                                 },
                                 _ -> {
                                     crash Trap;

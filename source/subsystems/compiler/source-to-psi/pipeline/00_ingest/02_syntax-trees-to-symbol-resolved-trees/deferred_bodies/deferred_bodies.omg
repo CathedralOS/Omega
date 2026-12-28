@@ -113,10 +113,10 @@ public machine find_pending_position(
 ) -> u32 {
     let outcome: u32 = match sorted_entries.length > 0u64 {
         true -> {
-            let first_idx: u32 = sorted_entries[0u64].sym_idx;
-            match sym_idx >= first_idx {
+            let first_index: u32 = sorted_entries[0u64].sym_idx;
+            match sym_idx >= first_index {
                 true -> {
-                    let delta: u64 = (sym_idx - first_idx) as u64;
+                    let delta: u64 = (sym_idx - first_index) as u64;
                     match delta < sorted_entries.length {
                         true -> {
                             let probe: PendingSlotEntry = sorted_entries[delta];
@@ -301,14 +301,14 @@ public machine propagate_callable_type_demand_with_epoch(
                     false -> 0u8
                 };
                 write_u8_at(out_demanded, index, flag);
-                let sym_slot: u64 = node.symbol_id as u64;
-                match sym_slot < demand_slots.length {
+                let symbol_slot: u64 = node.symbol_id as u64;
+                match symbol_slot < demand_slots.length {
                     true -> {
-                        let slot_val: u32 = match demand {
+                        let slot_value: u32 = match demand {
                             true -> 1u32,
                             false -> 0u32
                         };
-                        _ = |epoch|::epoch_table_set(demand_table, demand_slots, node.symbol_id, slot_val);
+                        _ = |epoch|::epoch_table_set(demand_table, demand_slots, node.symbol_id, slot_value);
                     },
                     false -> {}
                 };
@@ -413,13 +413,13 @@ machine binary_search_symbol_loop(
             match half < span && half <= pending_symbols.length - low {
                 false -> pending_symbols.length,
                 true -> {
-                    let mid: u64 = low + half;
-                    let sym: u32 = pending_symbols[mid];
-                    match sym == target {
-                        true -> mid,
+                    let midpoint: u64 = low + half;
+                    let symbol_id: u32 = pending_symbols[midpoint];
+                    match symbol_id == target {
+                        true -> midpoint,
                         false ->
-                            match sym < target {
-                                true -> binary_search_symbol_loop(pending_symbols, target, mid + 1u64, (span - half) - 1u64),
+                            match symbol_id < target {
+                                true -> binary_search_symbol_loop(pending_symbols, target, midpoint + 1u64, (span - half) - 1u64),
                                 false -> binary_search_symbol_loop(pending_symbols, target, low, half)
                             }
                     }
@@ -473,10 +473,10 @@ machine mark_selected_pending_loop(
     let outcome: MarkSelectedResult = match index < selected_symbols.length {
         false -> MarkSelectedResult { ok: true, taken_count: taken_count },
         true -> {
-            let sym: u32 = selected_symbols[index];
+            let symbol_id: u32 = selected_symbols[index];
             let position: u64 = match pending_is_strictly_ascending {
-                true -> find_symbol_in_pending_sorted(pending_symbols, sym),
-                false -> find_symbol_in_pending(pending_symbols, sym, 0u64)
+                true -> find_symbol_in_pending_sorted(pending_symbols, symbol_id),
+                false -> find_symbol_in_pending(pending_symbols, symbol_id, 0u64)
             };
             match position < pending_symbols.length && position < taken_flags.length {
                 false -> MarkSelectedResult { ok: false, taken_count: 0u32 },
@@ -497,7 +497,7 @@ machine mark_selected_pending_loop(
                                 false -> MarkSelectedResult { ok: false, taken_count: 0u32 },
                                 true -> {
                                     taken_flags[position] = 1u8;
-                                    out_taken[taken_count as u64] = sym;
+                                    out_taken[taken_count as u64] = symbol_id;
                                     mark_selected_pending_loop(
                                         pending_symbols,
                                         pending_is_strictly_ascending,

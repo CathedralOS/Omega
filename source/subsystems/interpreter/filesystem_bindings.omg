@@ -11,12 +11,12 @@ use {psi_declaration_encoding}/declarations/places.omg;
 use {psi_declaration_encoding}/error.omg as codec;
 use {psi_declaration_encoding}/tags.omg;
 use {psi_declaration_encoding}/wire.omg;
-use {psi_wire_structural_type_wire}/structural_type_wire.omg as stype;
+use {psi_wire_structural_type_wire}/structural_type_wire.omg;
 use {backend_target}/target_profile.omg as profile;
-use engine/indexing.omg as idx;
+use engine/indexing.omg;
 use engine/paths_and_views.omg as paths;
 use boundaries.omg as bounds;
-use memory/storage.omg as st;
+use memory/storage.omg;
 
 machine field(
     bytes: @[u8],
@@ -84,7 +84,7 @@ public machine array(
     formal: |contracts|::StructuralParameter
 ) -> |fs|::StructuralParameterInfo {
     let invalid: |fs|::StructuralParameterInfo = |fs|::StructuralParameterInfo { .. };
-    let found: |st|::IndexLookupResult = |idx|::find_structural_row_loop(types, formal.storage, 0);
+    let found: |storage|::IndexLookupResult = |indexing|::find_structural_row_loop(types, formal.storage, 0);
     let outcome: |fs|::StructuralParameterInfo = match {
         formal.status != |codec|::CODEC_OK || formal.qualified || formal.multiplicity != |tags|::MULTIPLICITY_UNRESTRICTED -> invalid,
         formal.access != |tags|::ACCESS_MUTABLE_BORROW && formal.access != |tags|::ACCESS_SHARED_BORROW -> invalid,
@@ -95,13 +95,13 @@ public machine array(
             let element: |wire|::ReadU64Result = |wire|::read_id(@mutable reader, bytes);
             let extent: |wire|::ReadU8Result = |wire|::read_u8(@mutable reader, bytes);
             let size: |wire|::ReadU64Result = |wire|::read_u64(@mutable reader, bytes);
-            let cell: |st|::IndexLookupResult = |idx|::find_structural_row_loop(types, element.value, 0);
+            let cell: |storage|::IndexLookupResult = |indexing|::find_structural_row_loop(types, element.value, 0);
             match {
                 row.header.shape.declares_requires || row.header.owns_linear_claim -> invalid,
-                row.header.shape.shape_tag != |stype|::TAG_FIXED_ARRAY || element.status != |codec|::CODEC_OK -> invalid,
-                extent.status != |codec|::CODEC_OK || extent.value != |stype|::EXTENT_LITERAL -> invalid,
+                row.header.shape.shape_tag != |structural_type_wire|::TAG_FIXED_ARRAY || element.status != |codec|::CODEC_OK -> invalid,
+                extent.status != |codec|::CODEC_OK || extent.value != |structural_type_wire|::EXTENT_LITERAL -> invalid,
                 size.status != |codec|::CODEC_OK || size.value == 0 || reader.offset != row.payload_end -> invalid,
-                !cell.found || cell.index >= types.length || types[cell.index].header.shape.shape_tag != |stype|::TAG_PRIMITIVE_SCALAR -> invalid,
+                !cell.found || cell.index >= types.length || types[cell.index].header.shape.shape_tag != |structural_type_wire|::TAG_PRIMITIVE_SCALAR -> invalid,
                 _ -> {
                     let scalar: |fs|::ScalarParameterInfo = integer(bytes, types[cell.index].header.shape.offset);
                     |fs|::StructuralParameterInfo {
@@ -138,12 +138,12 @@ public machine libc(
         selected.route != |fs|::CONFINED || row.scalar_parameter_count != 0 -> 0,
         selected.call_kind == |fs|::LIBC_CALL_ERRNO -> {
             let id: u64 = |paths|::shared_referent(types, row.result_structural_type);
-            let cell: |st|::IndexLookupResult = |idx|::find_structural_row_loop(types, id, 0);
+            let cell: |storage|::IndexLookupResult = |indexing|::find_structural_row_loop(types, id, 0);
             match {
                 row.parameter_count != 0 || row.structural_parameter_count != 0 -> 0,
                 row.result_tag != |tags|::CALL_RESULT_STRUCTURAL || row.result_lifetime_count != 1 -> 0,
                 id == 0 || !cell.found || cell.index >= types.length -> 0,
-                types[cell.index].header.shape.shape_tag != |stype|::TAG_PRIMITIVE_SCALAR -> 0,
+                types[cell.index].header.shape.shape_tag != |structural_type_wire|::TAG_PRIMITIVE_SCALAR -> 0,
                 _ -> {
                     let order: [u8; 0] = [];
                     let inputs: [|fs|::StructuralParameterInfo; 0] = [];
@@ -163,18 +163,18 @@ public machine libc(
         row.parameter_count != 2 || row.structural_parameter_count != 2 || row.result_tag != |tags|::CALL_RESULT_SCALAR -> 0,
         _ -> {
             mutable order: |wire|::WireReader = |wire|::WireReader { offset: row.parameter_order_start };
-            mutable params: |wire|::WireReader = |wire|::WireReader { offset: row.structural_parameters_start };
+            mutable parameters: |wire|::WireReader = |wire|::WireReader { offset: row.structural_parameters_start };
             mutable output: |wire|::WireReader = |wire|::WireReader { offset: row.result_start };
             let count: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable order, bytes, 1);
-            let size: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable params, bytes, 1);
+            let size: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable parameters, bytes, 1);
             let tag: |wire|::ReadU8Result = |wire|::read_u8(@mutable output, bytes);
             match {
                 count.status != |codec|::CODEC_OK || count.value != 2 || order.offset > bytes.length || 2 > bytes.length - order.offset -> 0,
                 size.status != |codec|::CODEC_OK || size.value != 2 || tag.status != |codec|::CODEC_OK || tag.value != row.result_tag -> 0,
                 _ -> {
-                    let path: |contracts|::StructuralParameter = |contracts|::decode_structural_parameter(@mutable params, bytes, 0, true);
-                    let dest: |contracts|::StructuralParameter = |contracts|::decode_structural_parameter(@mutable params, bytes, 1, true);
-                    let inputs: [|fs|::StructuralParameterInfo; 2] = [array(bytes, types, path), array(bytes, types, dest)];
+                    let path: |contracts|::StructuralParameter = |contracts|::decode_structural_parameter(@mutable parameters, bytes, 0, true);
+                    let destination: |contracts|::StructuralParameter = |contracts|::decode_structural_parameter(@mutable parameters, bytes, 1, true);
+                    let inputs: [|fs|::StructuralParameterInfo; 2] = [array(bytes, types, path), array(bytes, types, destination)];
                     let result: |posix|::ResultType = |posix|::ResultType {
                         access: |fs|::ACCESS_OWNED,
                         integer: integer(bytes, output.offset)

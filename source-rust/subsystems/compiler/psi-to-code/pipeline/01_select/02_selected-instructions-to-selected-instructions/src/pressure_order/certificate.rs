@@ -161,17 +161,17 @@ fn check_with_scratch(
 fn signature_with_scratch(
     function: &SelectedFunction,
     kind: Kind,
-    reg_state: &mut Vec<u32>,
+    register_state: &mut Vec<u32>,
     source: &mut Vec<u32>,
     leaves: &mut Vec<u32>,
 ) -> Option<()> {
     let word = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).ok()?);
     let vreg_count = function.virtual_registers.len();
-    reg_state.clear();
-    reg_state.resize(vreg_count, 0);
+    register_state.clear();
+    register_state.resize(vreg_count, 0);
     for row in function.instructions_and_terminators() {
         for register in row.vreg_uses() {
-            let slot = reg_state.get_mut(register.0 as usize)?;
+            let slot = register_state.get_mut(register.0 as usize)?;
             let count = *slot & super::USE_COUNT_MASK;
             if count >= super::USE_COUNT_MASK {
                 return None;
@@ -200,7 +200,7 @@ fn signature_with_scratch(
             return None;
         }
         for input in row.vreg_uses() {
-            if (reg_state[input.0 as usize] & super::DEFINED_BIT) == 0
+            if (register_state[input.0 as usize] & super::DEFINED_BIT) == 0
                 && !function.is_entry_register(function.virtual_register(input)?)
             {
                 return None;
@@ -228,7 +228,7 @@ fn signature_with_scratch(
                 let register = function.virtual_register(operand.virtual_register)?;
                 if register.scalar_type != word
                     || register.class != operand.class
-                    || (reg_state[register.id.0 as usize] & super::USE_COUNT_MASK) != 1
+                    || (register_state[register.id.0 as usize] & super::USE_COUNT_MASK) != 1
                 {
                     return None;
                 }
@@ -261,11 +261,11 @@ fn signature_with_scratch(
         for output in row.vreg_defs() {
             let register = function.virtual_register(output)?;
             let index = output.0 as usize;
-            let state = reg_state[index];
+            let state = register_state[index];
             if (state & super::DEFINED_BIT) != 0 || function.is_entry_register(register) {
                 return None;
             }
-            reg_state[index] = state | super::DEFINED_BIT;
+            register_state[index] = state | super::DEFINED_BIT;
             if register.scalar_type == word && (state & super::USE_COUNT_MASK) == 1 {
                 source[index] = call;
             }

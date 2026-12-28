@@ -30,7 +30,7 @@ public machine test_driver_synchronization_admission_screen()
     mutable empty_bounds: [|codec_sync|::BoundaryDeclRow; 1];
     mutable empty_machines: [|codec_sync|::SyncMachineRow; 1];
     mutable empty_blocks: [|codec_sync|::SyncBlockRow; 1];
-    mutable empty_ops: [|codec_sync|::SyncOperationRow; 1];
+    mutable empty_operations: [|codec_sync|::SyncOperationRow; 1];
     mutable reached_ids: [u64; 1];
     reached_ids[0u64] = 1u64;
 
@@ -54,7 +54,7 @@ public machine test_driver_synchronization_admission_screen()
         @empty_bounds[0u64..0u64],
         @empty_machines[0u64..0u64],
         @empty_blocks[0u64..0u64],
-        @empty_ops[0u64..0u64],
+        @empty_operations[0u64..0u64],
         @reached_ids[0u64..0u64],
         |driver_sync|::EXECUTION_ENGINE_NATIVE
     );
@@ -63,7 +63,7 @@ public machine test_driver_synchronization_admission_screen()
         @empty_bounds[0u64..0u64],
         @empty_machines[0u64..0u64],
         @empty_blocks[0u64..0u64],
-        @empty_ops[0u64..0u64],
+        @empty_operations[0u64..0u64],
         @reached_ids[0u64..0u64],
         |driver_sync|::EXECUTION_ENGINE_PSI
     );
@@ -104,8 +104,8 @@ public machine test_driver_synchronization_admission_screen()
         has_assembly_exit: false,
         has_cleanup_invoke: false
     };
-    mutable ops: [|codec_sync|::SyncOperationRow; 2];
-    ops[0u64] = |codec_sync|::SyncOperationRow {
+    mutable operations: [|codec_sync|::SyncOperationRow; 2];
+    operations[0u64] = |codec_sync|::SyncOperationRow {
         row: |codec_sync|::sync_row_other(|codec_sync|::TAG_ORDINARY),
         has_suspension_crossing: false,
         is_policy_allowed: true,
@@ -114,26 +114,26 @@ public machine test_driver_synchronization_admission_screen()
     };
 
     // 1. Default entry admitted on Native and Psi.
-    let def_native: |driver_sync|::DriverSyncAdmissionResult = |driver_sync|::admit_synchronization(
+    let definition_native: |driver_sync|::DriverSyncAdmissionResult = |driver_sync|::admit_synchronization(
         @summary,
         @empty_bounds[0u64..0u64],
         @machines[0u64..1u64],
         @blocks[0u64..1u64],
-        @ops[0u64..1u64],
+        @operations[0u64..1u64],
         @reached_ids[0u64..0u64],
         |driver_sync|::EXECUTION_ENGINE_NATIVE
     );
-    let def_psi: |driver_sync|::DriverSyncAdmissionResult = |driver_sync|::admit_synchronization(
+    let definition_psi: |driver_sync|::DriverSyncAdmissionResult = |driver_sync|::admit_synchronization(
         @summary,
         @empty_bounds[0u64..0u64],
         @machines[0u64..1u64],
         @blocks[0u64..1u64],
-        @ops[0u64..1u64],
+        @operations[0u64..1u64],
         @reached_ids[0u64..0u64],
         |driver_sync|::EXECUTION_ENGINE_PSI
     );
-    require_true(def_native.admitted && def_native.refusal_kind == |driver_sync|::REFUSAL_NONE);
-    require_true(def_psi.admitted && def_psi.refusal_kind == |driver_sync|::REFUSAL_NONE);
+    require_true(definition_native.admitted && definition_native.refusal_kind == |driver_sync|::REFUSAL_NONE);
+    require_true(definition_psi.admitted && definition_psi.refusal_kind == |driver_sync|::REFUSAL_NONE);
 
     // 2. Unreviewed suspension tables refuse on both Native and Psi.
     summary.has_suspension_tables = true;
@@ -142,7 +142,7 @@ public machine test_driver_synchronization_admission_screen()
         @empty_bounds[0u64..0u64],
         @machines[0u64..1u64],
         @blocks[0u64..1u64],
-        @ops[0u64..1u64],
+        @operations[0u64..1u64],
         @reached_ids[0u64..0u64],
         |driver_sync|::EXECUTION_ENGINE_NATIVE
     ).admitted);
@@ -151,7 +151,7 @@ public machine test_driver_synchronization_admission_screen()
         @empty_bounds[0u64..0u64],
         @machines[0u64..1u64],
         @blocks[0u64..1u64],
-        @ops[0u64..1u64],
+        @operations[0u64..1u64],
         @reached_ids[0u64..0u64],
         |driver_sync|::EXECUTION_ENGINE_PSI
     ).admitted);
@@ -164,7 +164,7 @@ public machine test_driver_synchronization_admission_screen()
         @empty_bounds[0u64..0u64],
         @machines[0u64..1u64],
         @blocks[0u64..1u64],
-        @ops[0u64..1u64],
+        @operations[0u64..1u64],
         @reached_ids[0u64..1u64],
         |driver_sync|::EXECUTION_ENGINE_NATIVE
     ).admitted);
@@ -174,7 +174,7 @@ public machine test_driver_synchronization_admission_screen()
         @empty_bounds[0u64..0u64],
         @machines[0u64..1u64],
         @blocks[0u64..1u64],
-        @ops[0u64..1u64],
+        @operations[0u64..1u64],
         @reached_ids[0u64..1u64],
         |driver_sync|::EXECUTION_ENGINE_NATIVE
     ).admitted);
@@ -183,7 +183,7 @@ public machine test_driver_synchronization_admission_screen()
         @empty_bounds[0u64..0u64],
         @machines[0u64..1u64],
         @blocks[0u64..1u64],
-        @ops[0u64..1u64],
+        @operations[0u64..1u64],
         @reached_ids[0u64..0u64],
         |driver_sync|::EXECUTION_ENGINE_NATIVE
     ).admitted);
@@ -195,7 +195,7 @@ public machine test_driver_synchronization_admission_screen()
         @empty_bounds[0u64..0u64],
         @machines[0u64..1u64],
         @blocks[0u64..1u64],
-        @ops[0u64..1u64],
+        @operations[0u64..1u64],
         @reached_ids[0u64..1u64],
         |driver_sync|::EXECUTION_ENGINE_NATIVE
     ).admitted);
@@ -205,7 +205,7 @@ public machine test_driver_synchronization_admission_screen()
     summary.entry_id = 1u64;
     machines[0u64].block_count = 1u64;
     blocks[0u64].op_count = 2u64;
-    ops[1u64] = |codec_sync|::SyncOperationRow {
+    operations[1u64] = |codec_sync|::SyncOperationRow {
         row: |codec_sync|::sync_row_other(|codec_sync|::TAG_HARDWARE_OP),
         has_suspension_crossing: false,
         is_policy_allowed: true,
@@ -217,7 +217,7 @@ public machine test_driver_synchronization_admission_screen()
         @empty_bounds[0u64..0u64],
         @machines[0u64..1u64],
         @blocks[0u64..1u64],
-        @ops[0u64..2u64],
+        @operations[0u64..2u64],
         @reached_ids[0u64..0u64],
         |driver_sync|::EXECUTION_ENGINE_NATIVE
     );
@@ -226,7 +226,7 @@ public machine test_driver_synchronization_admission_screen()
         @empty_bounds[0u64..0u64],
         @machines[0u64..1u64],
         @blocks[0u64..1u64],
-        @ops[0u64..2u64],
+        @operations[0u64..2u64],
         @reached_ids[0u64..0u64],
         |driver_sync|::EXECUTION_ENGINE_PSI
     );
@@ -240,7 +240,7 @@ public machine test_driver_synchronization_admission_screen()
         @empty_bounds[0u64..0u64],
         @machines[0u64..1u64],
         @blocks[0u64..1u64],
-        @ops[0u64..2u64],
+        @operations[0u64..2u64],
         @reached_ids[0u64..0u64],
         99u8
     );
@@ -268,7 +268,7 @@ public machine test_synchronization_engine_selection()
     let empty_bounds: [|codec_sync|::BoundaryDeclRow; 0] = [];
     let machines: [|codec_sync|::SyncMachineRow; 1] = [|codec_sync|::SyncMachineRow { machine_id: 1u64, block_start: 0u64, block_count: 1u64, published_may_block: false, published_may_suspend: false, declared_must_block: false, declared_must_suspend: false, is_callback_registrar_or_body: false }];
     let blocks: [|codec_sync|::SyncBlockRow; 1] = [|codec_sync|::SyncBlockRow { op_start: 0u64, op_count: 1u64, terminator_kind: |codec_sync|::TERM_POLICY_ALLOWED, exit_boundary_id: 0u64, has_assembly_exit: false, has_cleanup_invoke: false }];
-    let ops: [|codec_sync|::SyncOperationRow; 1] = [|codec_sync|::SyncOperationRow { row: |codec_sync|::sync_row_other(|codec_sync|::TAG_ORDINARY), has_suspension_crossing: false, is_policy_allowed: true, has_direct_callee: false, direct_callee_id: 0u64 }];
+    let operations: [|codec_sync|::SyncOperationRow; 1] = [|codec_sync|::SyncOperationRow { row: |codec_sync|::sync_row_other(|codec_sync|::TAG_ORDINARY), has_suspension_crossing: false, is_policy_allowed: true, has_direct_callee: false, direct_callee_id: 0u64 }];
     let empty_reached: [u64; 0] = [];
 
     let ok_drv: |driver_sync|::DriverSyncAdmissionResult = |driver_sync|::admit_synchronization(
@@ -276,7 +276,7 @@ public machine test_synchronization_engine_selection()
         @empty_bounds[..],
         @machines[..],
         @blocks[..],
-        @ops[..],
+        @operations[..],
         @empty_reached[..],
         |driver_sync|::EXECUTION_ENGINE_NATIVE
     );
@@ -287,7 +287,7 @@ public machine test_synchronization_engine_selection()
         @empty_bounds[..],
         @machines[..],
         @blocks[..],
-        @ops[..],
+        @operations[..],
         @empty_reached[..],
         99u8
     );

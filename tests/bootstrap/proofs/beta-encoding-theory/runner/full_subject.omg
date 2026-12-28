@@ -4,16 +4,16 @@ use gate.omg as runner_gate;
 use {beta_encoding_theory_fixtures}/encoding.omg;
 use {beta_encoding_theory_fixtures}/identity.omg;
 use {beta_encoding_theory_fixtures}/stepper.omg;
-use {proofs_support}/deep_stack.omg as stack_mod;
-use {proofs_support}/derivation_gate.omg as gate_mod;
-use {proofs_support}/wire.omg as wire_mod;
-use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
-use {omega}/language/core/authority/process_authority.omg as proc_auth;
-use {omega}/language/core/process/program_launch.omg as launch_auth;
+use {proofs_support}/deep_stack.omg;
+use {proofs_support}/derivation_gate.omg;
+use {proofs_support}/wire.omg;
+use {omega}/language/core/authority/filesystem_authority.omg;
+use {omega}/language/core/authority/process_authority.omg;
+use {omega}/language/core/process/program_launch.omg;
 use {system}/console/console.omg;
 use {system}/console/stderr.omg;
 use {system}/time/time_host.omg;
-use {system}/virtual_memory/virtual_memory.omg as vm;
+use {system}/virtual_memory/virtual_memory.omg;
 
 public const FULL_SUBJECT_REQUEST_BYTES: u64 = 135485028;
 public const FULL_SUBJECT_TERTIARY_BYTES: u64 = 140000000;
@@ -53,22 +53,23 @@ public data FullSubjectSummary [copy] {
 
 public data HistoricalBlobsDynamic {
     case Failed;
-    case Ok(source_buffer: |stack_mod|::DynamicBuffer, tape_buffer: |stack_mod|::DynamicBuffer);
+    case Ok(source_buffer: |deep_stack|::DynamicBuffer, tape_buffer: |deep_stack|::DynamicBuffer);
 }
 
 public machine release_historical_blobs(
     blobs: HistoricalBlobsDynamic
 )
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     match move blobs {
         HistoricalBlobsDynamic::Failed -> {},
         HistoricalBlobsDynamic::Ok { source_buffer, tape_buffer } -> {
-            mutable live_source: |stack_mod|::DynamicBuffer = move source_buffer;
-            mutable live_tape: |stack_mod|::DynamicBuffer = move tape_buffer;
-            |stack_mod|::release_dynamic_buffer(move live_source);
-            |stack_mod|::release_dynamic_buffer(move live_tape);
+            mutable live_source: |deep_stack|::DynamicBuffer = move source_buffer;
+            mutable live_tape: |deep_stack|::DynamicBuffer = move tape_buffer;
+            |deep_stack|::release_dynamic_buffer(move live_source);
+            |deep_stack|::release_dynamic_buffer(move live_tape);
         }
     };
 }
@@ -81,7 +82,8 @@ public machine load_historical_blobs_dynamic(
     terminates?
     crashes? Trap
     crashes? Abort
-    reaches |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |vm|::OsPageMemory {
+    reaches |process_authority|::StandardError + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
+{
     let args_src: [@[u8]; 4] = [
         "-C",
         repo_root,
@@ -94,43 +96,43 @@ public machine load_historical_blobs_dynamic(
         "show",
         "d19361fe4deae73e1b488a940a872fec1ed885cb:bootstrap/2_gamma/gamma_evaluator_bytecode.tape"
     ];
-    let outcome: HistoricalBlobsDynamic = match blocks? |gate_mod|::spawn_capture_stdout_dynamic(git_exe, @args_src[..], GIT_SHOW_TIMEOUT_SECS) {
-        |stack_mod|::DynamicBufferOutcome::Failed -> {
+    let outcome: HistoricalBlobsDynamic = match blocks? |derivation_gate|::spawn_capture_stdout_dynamic(git_exe, @args_src[..], GIT_SHOW_TIMEOUT_SECS) {
+        |deep_stack|::DynamicBufferOutcome::Failed -> {
             |stderr|::ErrorConsole::write_line("full subject: failed to read historical source git blob");
             HistoricalBlobsDynamic::Failed
         },
-        |stack_mod|::DynamicBufferOutcome::Ok { buffer as source_buffer } -> {
-            mutable live_src: |stack_mod|::DynamicBuffer = move source_buffer;
-            match blocks? |gate_mod|::spawn_capture_stdout_dynamic(git_exe, @args_tape[..], GIT_SHOW_TIMEOUT_SECS) {
-                |stack_mod|::DynamicBufferOutcome::Failed -> {
-                    |stack_mod|::release_dynamic_buffer(move live_src);
+        |deep_stack|::DynamicBufferOutcome::Ok { buffer as source_buffer } -> {
+            mutable live_src: |deep_stack|::DynamicBuffer = move source_buffer;
+            match blocks? |derivation_gate|::spawn_capture_stdout_dynamic(git_exe, @args_tape[..], GIT_SHOW_TIMEOUT_SECS) {
+                |deep_stack|::DynamicBufferOutcome::Failed -> {
+                    |deep_stack|::release_dynamic_buffer(move live_src);
                     |stderr|::ErrorConsole::write_line("full subject: failed to read historical tape git blob");
                     HistoricalBlobsDynamic::Failed
                 },
-                |stack_mod|::DynamicBufferOutcome::Ok { buffer as tape_buffer } -> {
-                    mutable live_tape: |stack_mod|::DynamicBuffer = move tape_buffer;
-                    let src_raw: @[u8] = |stack_mod|::storage_slice(@live_src.arena.storage);
-                    let tape_raw: @[u8] = |stack_mod|::storage_slice(@live_tape.arena.storage);
+                |deep_stack|::DynamicBufferOutcome::Ok { buffer as tape_buffer } -> {
+                    mutable live_tape: |deep_stack|::DynamicBuffer = move tape_buffer;
+                    let src_raw: @[u8] = |deep_stack|::storage_slice(@live_src.arena.storage);
+                    let tape_raw: @[u8] = |deep_stack|::storage_slice(@live_tape.arena.storage);
                     let lengths_ok: bool8 = live_src.length == 47756 && live_src.length <= src_raw.length && live_tape.length == 8575 && live_tape.length <= tape_raw.length;
                     match lengths_ok {
                         false -> {
-                            |stack_mod|::release_dynamic_buffer(move live_tape);
-                            |stack_mod|::release_dynamic_buffer(move live_src);
+                            |deep_stack|::release_dynamic_buffer(move live_tape);
+                            |deep_stack|::release_dynamic_buffer(move live_src);
                             |stderr|::ErrorConsole::write_line("full subject: historical blob length mismatch");
                             HistoricalBlobsDynamic::Failed
                         },
                         true -> {
                             mutable source_hex: [u8; 64];
                             mutable tape_hex: [u8; 64];
-                            let ok_src_sha: bool8 = |gate_mod|::sha256_hex(src_raw[0..live_src.length], @mutable source_hex);
-                            let ok_tape_sha: bool8 = |gate_mod|::sha256_hex(tape_raw[0..live_tape.length], @mutable tape_hex);
-                            let hashes_ok: bool8 = ok_src_sha && ok_tape_sha && |gate_mod|::slices_equal(@source_hex[..], recorded_source_sha256())
-                                && |gate_mod|::slices_equal(@tape_hex[..], recorded_tape_sha256());
+                            let ok_src_sha: bool8 = |derivation_gate|::sha256_hex(src_raw[0..live_src.length], @mutable source_hex);
+                            let ok_tape_sha: bool8 = |derivation_gate|::sha256_hex(tape_raw[0..live_tape.length], @mutable tape_hex);
+                            let hashes_ok: bool8 = ok_src_sha && ok_tape_sha && |derivation_gate|::slices_equal(@source_hex[..], recorded_source_sha256())
+                                && |derivation_gate|::slices_equal(@tape_hex[..], recorded_tape_sha256());
                             match hashes_ok {
                                 true -> HistoricalBlobsDynamic::Ok { source_buffer: move live_src, tape_buffer: move live_tape },
                                 false -> {
-                                    |stack_mod|::release_dynamic_buffer(move live_tape);
-                                    |stack_mod|::release_dynamic_buffer(move live_src);
+                                    |deep_stack|::release_dynamic_buffer(move live_tape);
+                                    |deep_stack|::release_dynamic_buffer(move live_src);
                                     |stderr|::ErrorConsole::write_line("full subject: historical blob mismatch");
                                     HistoricalBlobsDynamic::Failed
                                 }
@@ -152,17 +154,18 @@ public machine build_full_subject_request(
     request_buffer: @mutable [u8],
     print_census: bool8
 ) -> FullSubjectSummary
-    reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |time_host|::TimeHost + |vm|::OsPageMemory
+    reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let layout_init: |stepper|::StepperLayout = |stepper|::compute_stepper_layout(2500000u64, 8000000u64, 4194304u64, 3500000u64, 18000000u64, 4194304u64);
-    let outcome: FullSubjectSummary = match |stack_mod|::allocate_secondary_byte_arena(layout_init.total_bytes_needed) {
-        |stack_mod|::SecondaryByteArenaOutcome::Failed -> FullSubjectSummary { .. },
-        |stack_mod|::SecondaryByteArenaOutcome::Ok { arena } -> {
-            mutable secondary_arena: |stack_mod|::SecondaryByteArena = move arena;
-            let stepper_buffer: @mutable [u8] = |stack_mod|::storage_slice_mut(@mutable secondary_arena.storage);
+    let outcome: FullSubjectSummary = match |deep_stack|::allocate_secondary_byte_arena(layout_init.total_bytes_needed) {
+        |deep_stack|::SecondaryByteArenaOutcome::Failed -> FullSubjectSummary { .. },
+        |deep_stack|::SecondaryByteArenaOutcome::Ok { arena } -> {
+            mutable secondary_arena: |deep_stack|::SecondaryByteArena = move arena;
+            let stepper_buffer: @mutable [u8] = |deep_stack|::storage_slice_mut(@mutable secondary_arena.storage);
             let sum: FullSubjectSummary = run_with_stepper(catalog, defs, source_bytes, tape_bytes, stepper_buffer, layout_init, request_buffer, print_census);
-            |stack_mod|::release_secondary_byte_arena(move secondary_arena);
+            |deep_stack|::release_secondary_byte_arena(move secondary_arena);
             sum
         }
     };
@@ -178,9 +181,10 @@ public machine build_full_subject_request(
         request_buffer: @mutable [u8],
         print_census: bool8
     ) -> FullSubjectSummary
-        reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |time_host|::TimeHost {
+        reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |time_host|::TimeHost
+    {
         let freq: u64 = |time_host|::TimeHost::monotonic_ticks_per_second();
-        let first_value: u64 = |time_host|::TimeHost::monotonic_ticks();
+        let start_ticks: u64 = |time_host|::TimeHost::monotonic_ticks();
         mutable layout: |stepper|::StepperLayout = layout_init;
         |stepper|::reset_stepper(stepper_buffer, @mutable layout);
         let src_tree: u32 = |stepper|::stepper_source_tree(catalog, stepper_buffer, @mutable layout, source_bytes);
@@ -196,7 +200,7 @@ public machine build_full_subject_request(
                 FullSubjectSummary { .. }
             },
             true -> {
-                mutable request_state: |wire_mod|::ByteBufferState = |wire_mod|::ByteBufferState { length: 0, overflow: false };
+                mutable request_state: |wire|::ByteBufferState = |wire|::ByteBufferState { length: 0, overflow: false };
                 let encode_summary: |stepper|::EncodeSummary = |stepper|::stepper_encode_and_emit(
                     stepper_buffer,
                     @mutable layout,
@@ -207,8 +211,8 @@ public machine build_full_subject_request(
                     @mutable request_state
                 );
                 let max_depth: u64 = |stepper|::stepper_max_premise_depth(stepper_buffer, @mutable layout);
-                let second_value: u64 = |time_host|::TimeHost::monotonic_ticks();
-                let elapsed_ms: u64 = compute_ms(first_value, second_value, freq);
+                let finish_ticks: u64 = |time_host|::TimeHost::monotonic_ticks();
+                let elapsed_ms: u64 = compute_ms(start_ticks, finish_ticks, freq);
                 match encode_summary.ok && !request_state.overflow && request_state.length <= request_buffer.length {
                     false -> {
                         |stderr|::ErrorConsole::write_line("full subject: encode/emit failed");
@@ -253,14 +257,14 @@ public machine build_full_subject_request(
     }
 
     machine compute_ms(
-        first_value: u64,
-        second_value: u64,
+        start_ticks: u64,
+        finish_ticks: u64,
         freq: u64
     ) -> u64 {
-        let outcome: u64 = match freq > 0 && second_value >= first_value {
+        let outcome: u64 = match freq > 0 && finish_ticks >= start_ticks {
             false -> 0,
             true -> {
-                let delta_ticks: u64 = second_value - first_value;
+                let delta_ticks: u64 = finish_ticks - start_ticks;
                 let whole_seconds: u64 = delta_ticks / freq;
                 let remainder_ticks: u64 = delta_ticks % freq;
                 match whole_seconds <= 0xFFFFFFFFFFFFu64 && remainder_ticks <= 0xFFFFFFFFFFFFu64 {
@@ -282,13 +286,14 @@ public machine build_full_subject_request(
         elapsed_ms: u64,
         print_census: bool8
     ) -> bool8
-        reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError {
+        reaches |process_authority|::StandardOutput + |process_authority|::StandardError
+    {
         mutable hex: [u8; 64];
-        let ok_sha: bool8 = |gate_mod|::sha256_hex(req, @mutable hex);
+        let ok_sha: bool8 = |derivation_gate|::sha256_hex(req, @mutable hex);
         let ok_values: bool8 = ok_sha && encode_summary.owner_bytes == 532144 && encode_summary.owner_terms == 22253 && encode_summary.witness_terms == 2130844
             && encode_summary.certificate_bytes == 134835960 && encode_summary.proof_rows == 3182974 && encode_summary.reflexivity == 69828 && encode_summary.symmetry == 0
             && encode_summary.transitivity == 1157751 && encode_summary.congruence == 936662 && encode_summary.unfolding == 1018733 && max_depth == 204
-            && req.length == FULL_SUBJECT_REQUEST_BYTES && |gate_mod|::slices_equal(@hex[..], recorded_request_sha256());
+            && req.length == FULL_SUBJECT_REQUEST_BYTES && |derivation_gate|::slices_equal(@hex[..], recorded_request_sha256());
         let outcome: bool8 = match ok_values {
             false -> {
                 print_full_summary(encode_summary, max_depth, req.length, @hex[..], elapsed_ms);
@@ -315,7 +320,8 @@ public machine build_full_subject_request(
         hex: @[u8],
         elapsed_ms: u64
     )
-        reaches |proc_auth|::StandardOutput {
+        reaches |process_authority|::StandardOutput
+    {
         |console|::Console::write("full subject: owner_terms=");
         |runner_gate|::console_write_u64(encode_summary.owner_terms);
         |console|::Console::write(" owner_bytes=");
@@ -356,7 +362,8 @@ public machine build_full_subject_request(
         stepper_buffer: @[u8],
         layout: @|stepper|::StepperLayout
     ) -> bool8
-        reaches |proc_auth|::StandardOutput {
+        reaches |process_authority|::StandardOutput
+    {
         mutable ctor_used: [bool8; 512];
         mutable clause_used: [bool8; 3200];
         clear_bools(@mutable ctor_used[..], 0);
@@ -406,19 +413,24 @@ public machine build_full_subject_request(
             index: u64
         )
             requires index <= buffer.length
-            terminates by buffer.length - index {
+            terminates by buffer.length - index
+        {
             transition index < buffer.length {
                 false -> {},
                 true -> clear_bools_advance(buffer, index)
             }
 
-            machine clear_bools_advance(buffer: @mutable [bool8], index: u64)
-            requires index <= buffer.length
-            terminates by buffer.length - index
-                requires index < buffer.length {
-                    buffer[index] = false;
-                    clear_bools(buffer, index + 1)
-                }
+            machine clear_bools_advance(
+                buffer: @mutable [bool8],
+                index: u64
+            )
+                requires index <= buffer.length
+                terminates by buffer.length - index
+                requires index < buffer.length
+            {
+                buffer[index] = false;
+                clear_bools(buffer, index + 1)
+            }
         }
 
         machine read_word_safe(
@@ -440,7 +452,7 @@ public machine build_full_subject_request(
                     true -> {
                         let byte_off: u64 = word_idx * 4;
                         match buffer.length >= 4 && byte_off <= buffer.length - 4 {
-                            true -> |wire_mod|::read_u32_le(buffer, byte_off),
+                            true -> |wire|::read_u32_le(buffer, byte_off),
                             false -> 0u32
                         }
                     }
@@ -456,26 +468,33 @@ public machine build_full_subject_request(
             ctor_used: @mutable [bool8; 512]
         )
             requires index <= layout.node_count
-            terminates by layout.node_count - index {
+            terminates by layout.node_count - index
+        {
             transition index < layout.node_count {
                 false -> {},
                 true -> mark_ctors_advance(stepper_buffer, layout, index, ctor_used)
             }
 
-            machine mark_ctors_advance(stepper_buffer: @[u8], layout: @|stepper|::StepperLayout, index: u64, ctor_used: @mutable [bool8; 512])
-            requires index <= layout.node_count
-            terminates by layout.node_count - index
-                requires index < layout.node_count {
-                    let tag: u32 = read_word_safe(stepper_buffer, layout.off_node_tag, index);
-                    let sym: u32 = read_word_safe(stepper_buffer, layout.off_node_sym, index);
-                    match tag == 1u32 && sym >= 1u32 && ((sym - 1u32) as u64) < 512 {
-                        true -> {
-                            ctor_used[(sym - 1u32) as u64] = true;
-                        },
-                        false -> {}
-                    };
-                    mark_ctors(stepper_buffer, layout, index + 1, ctor_used)
-                }
+            machine mark_ctors_advance(
+                stepper_buffer: @[u8],
+                layout: @|stepper|::StepperLayout,
+                index: u64,
+                ctor_used: @mutable [bool8; 512]
+            )
+                requires index <= layout.node_count
+                terminates by layout.node_count - index
+                requires index < layout.node_count
+            {
+                let tag: u32 = read_word_safe(stepper_buffer, layout.off_node_tag, index);
+                let sym: u32 = read_word_safe(stepper_buffer, layout.off_node_sym, index);
+                match tag == 1u32 && sym >= 1u32 && ((sym - 1u32) as u64) < 512 {
+                    true -> {
+                        ctor_used[(sym - 1u32) as u64] = true;
+                    },
+                    false -> {}
+                };
+                mark_ctors(stepper_buffer, layout, index + 1, ctor_used)
+            }
         }
 
         machine mark_clauses(
@@ -486,53 +505,61 @@ public machine build_full_subject_request(
             clause_used: @mutable [bool8; 3200]
         )
             requires index <= layout.proof_count
-            terminates by layout.proof_count - index {
+            terminates by layout.proof_count - index
+        {
             transition index < layout.proof_count {
                 false -> {},
                 true -> mark_clauses_advance(catalog, stepper_buffer, layout, index, clause_used)
             }
 
-            machine mark_clauses_advance(catalog: @|encoding|::TheoryCatalog, stepper_buffer: @[u8], layout: @|stepper|::StepperLayout, index: u64, clause_used: @mutable [bool8; 3200])
-            requires index <= layout.proof_count
-            terminates by layout.proof_count - index
-                requires index < layout.proof_count {
-                    let proof_offset: u64 = read_word_safe(stepper_buffer, layout.off_proof_off, index) as u64;
-                    let rule: u32 = read_word_safe(stepper_buffer, layout.off_proof_words, proof_offset);
-                    match rule == 5u32 {
-                        false -> {},
-                        true -> {
-                            let left: u32 = read_word_safe(stepper_buffer, layout.off_proof_words, proof_offset + 1);
-                            let ordinal: u64 = read_word_safe(stepper_buffer, layout.off_proof_words, proof_offset + 3) as u64;
-                            match left >= 1u32 && (left as u64) <= layout.node_count && ordinal >= 1 {
-                                false -> {},
-                                true -> {
-                                    let l_sym: u32 = read_word_safe(stepper_buffer, layout.off_node_sym, (left - 1u32) as u64);
-                                    match l_sym >= 1u32 && ((l_sym - 1u32) as u64) < catalog.fn_count && ((l_sym - 1u32) as u64) < |encoding|::MAX_FUNCS {
-                                        false -> {},
-                                        true -> {
-                                            let c_start: u64 = catalog.fn_clause_start[(l_sym - 1u32) as u64] as u64;
-                                            let c_count: u64 = catalog.fn_clause_count[(l_sym - 1u32) as u64] as u64;
-                                            let congruence_offset: u64 = ordinal - 1;
-                                            match congruence_offset < c_count && c_start <= 3200 && congruence_offset <= 3200 {
-                                                true -> {
-                                                    let clause_idx: u64 = c_start + congruence_offset;
-                                                    match clause_idx < 3200 {
-                                                        true -> {
-                                                            clause_used[clause_idx] = true;
-                                                        },
-                                                        false -> {}
-                                                    };
-                                                },
-                                                false -> {}
-                                            };
-                                        }
-                                    };
-                                }
-                            };
-                        }
-                    };
-                    mark_clauses(catalog, stepper_buffer, layout, index + 1, clause_used)
-                }
+            machine mark_clauses_advance(
+                catalog: @|encoding|::TheoryCatalog,
+                stepper_buffer: @[u8],
+                layout: @|stepper|::StepperLayout,
+                index: u64,
+                clause_used: @mutable [bool8; 3200]
+            )
+                requires index <= layout.proof_count
+                terminates by layout.proof_count - index
+                requires index < layout.proof_count
+            {
+                let proof_offset: u64 = read_word_safe(stepper_buffer, layout.off_proof_off, index) as u64;
+                let rule: u32 = read_word_safe(stepper_buffer, layout.off_proof_words, proof_offset);
+                match rule == 5u32 {
+                    false -> {},
+                    true -> {
+                        let left: u32 = read_word_safe(stepper_buffer, layout.off_proof_words, proof_offset + 1);
+                        let ordinal: u64 = read_word_safe(stepper_buffer, layout.off_proof_words, proof_offset + 3) as u64;
+                        match left >= 1u32 && (left as u64) <= layout.node_count && ordinal >= 1 {
+                            false -> {},
+                            true -> {
+                                let l_sym: u32 = read_word_safe(stepper_buffer, layout.off_node_sym, (left - 1u32) as u64);
+                                match l_sym >= 1u32 && ((l_sym - 1u32) as u64) < catalog.fn_count && ((l_sym - 1u32) as u64) < |encoding|::MAX_FUNCS {
+                                    false -> {},
+                                    true -> {
+                                        let c_start: u64 = catalog.fn_clause_start[(l_sym - 1u32) as u64] as u64;
+                                        let c_count: u64 = catalog.fn_clause_count[(l_sym - 1u32) as u64] as u64;
+                                        let congruence_offset: u64 = ordinal - 1;
+                                        match congruence_offset < c_count && c_start <= 3200 && congruence_offset <= 3200 {
+                                            true -> {
+                                                let clause_idx: u64 = c_start + congruence_offset;
+                                                match clause_idx < 3200 {
+                                                    true -> {
+                                                        clause_used[clause_idx] = true;
+                                                    },
+                                                    false -> {}
+                                                };
+                                            },
+                                            false -> {}
+                                        };
+                                    }
+                                };
+                            }
+                        };
+                    }
+                };
+                mark_clauses(catalog, stepper_buffer, layout, index + 1, clause_used)
+            }
         }
 
         machine count_fns(
@@ -545,48 +572,89 @@ public machine build_full_subject_request(
             overflow: @mutable bool8
         )
             requires function_index <= catalog.fn_count && catalog.fn_count <= |encoding|::MAX_FUNCS
-            terminates by catalog.fn_count - function_index {
+            terminates by catalog.fn_count - function_index
+        {
             transition function_index < catalog.fn_count && !$overflow {
                 false -> {},
                 true -> count_fns_advance(catalog, clause_used, function_index, fn_unfolded, covered, declared, overflow)
             }
 
-            machine count_fns_advance(catalog: @|encoding|::TheoryCatalog, clause_used: @[bool8; 3200], function_index: u64, fn_unfolded: @mutable u64, covered: @mutable u64, declared: @mutable u64, overflow: @mutable bool8)
-            requires function_index <= catalog.fn_count && catalog.fn_count <= |encoding|::MAX_FUNCS
-            terminates by catalog.fn_count - function_index
-                requires function_index < catalog.fn_count && !$overflow {
-                    let c_start: u64 = catalog.fn_clause_start[function_index] as u64;
-                    let c_count: u64 = catalog.fn_clause_count[function_index] as u64;
-                    let used_in_fn: u64 = count_fn_clauses(clause_used, c_start, c_count, 0, 0);
-                    match used_in_fn > 0 && $fn_unfolded <= |encoding|::MAX_FUNCS {
-                        true -> {
-                            $fn_unfolded = $fn_unfolded + 1;
-                        },
-                        false -> {}
-                    };
-                    let current_covered: u64 = $covered;
-                    let current_declared: u64 = $declared;
-                    transition used_in_fn <= |encoding|::MAX_CLAUSES && c_count <= |encoding|::MAX_CLAUSES && current_covered <= 1048576 && current_declared <= 1048576 {
-                        true -> count_fns_step_2(catalog, clause_used, function_index, fn_unfolded, covered, declared, overflow, current_declared, current_covered, used_in_fn, c_count),
-                        false -> count_fns_step_3(catalog, function_index, overflow)
-                    }
-
-                    machine count_fns_step_2(catalog: @|encoding|::TheoryCatalog, clause_used: @[bool8; 3200], function_index: u64, fn_unfolded: @mutable u64, covered: @mutable u64, declared: @mutable u64, overflow: @mutable bool8, current_declared: u64, current_covered: u64, used_in_fn: u64, c_count: u64)
-            requires function_index <= catalog.fn_count && catalog.fn_count <= |encoding|::MAX_FUNCS
-            terminates by catalog.fn_count - function_index
-                requires function_index < catalog.fn_count && !$overflow {
-                            $covered = current_covered + used_in_fn;
-                            $declared = current_declared + c_count;
-                            count_fns(catalog, clause_used, function_index + 1, fn_unfolded, covered, declared, overflow)
-                        }
-
-                    machine count_fns_step_3(catalog: @|encoding|::TheoryCatalog, function_index: u64, overflow: @mutable bool8)
-            requires function_index <= catalog.fn_count && catalog.fn_count <= |encoding|::MAX_FUNCS
-            terminates by catalog.fn_count - function_index
-                requires function_index < catalog.fn_count && !$overflow {
-                            $overflow = true;
-                        }
+            machine count_fns_advance(
+                catalog: @|encoding|::TheoryCatalog,
+                clause_used: @[bool8; 3200],
+                function_index: u64,
+                fn_unfolded: @mutable u64,
+                covered: @mutable u64,
+                declared: @mutable u64,
+                overflow: @mutable bool8
+            )
+                requires function_index <= catalog.fn_count && catalog.fn_count <= |encoding|::MAX_FUNCS
+                terminates by catalog.fn_count - function_index
+                requires function_index < catalog.fn_count && !$overflow
+            {
+                let c_start: u64 = catalog.fn_clause_start[function_index] as u64;
+                let c_count: u64 = catalog.fn_clause_count[function_index] as u64;
+                let used_in_fn: u64 = count_fn_clauses(clause_used, c_start, c_count, 0, 0);
+                match used_in_fn > 0 && $fn_unfolded <= |encoding|::MAX_FUNCS {
+                    true -> {
+                        $fn_unfolded = $fn_unfolded + 1;
+                    },
+                    false -> {}
+                };
+                let current_covered: u64 = $covered;
+                let current_declared: u64 = $declared;
+                transition used_in_fn <= |encoding|::MAX_CLAUSES && c_count <= |encoding|::MAX_CLAUSES && current_covered <= 1048576 && current_declared <= 1048576 {
+                    true ->
+                        count_fns_step_2(
+                            catalog,
+                            clause_used,
+                            function_index,
+                            fn_unfolded,
+                            covered,
+                            declared,
+                            overflow,
+                            current_declared,
+                            current_covered,
+                            used_in_fn,
+                            c_count
+                        ),
+                    false -> count_fns_step_3(catalog, function_index, overflow)
                 }
+
+                machine count_fns_step_2(
+                    catalog: @|encoding|::TheoryCatalog,
+                    clause_used: @[bool8; 3200],
+                    function_index: u64,
+                    fn_unfolded: @mutable u64,
+                    covered: @mutable u64,
+                    declared: @mutable u64,
+                    overflow: @mutable bool8,
+                    current_declared: u64,
+                    current_covered: u64,
+                    used_in_fn: u64,
+                    c_count: u64
+                )
+                    requires function_index <= catalog.fn_count && catalog.fn_count <= |encoding|::MAX_FUNCS
+                    terminates by catalog.fn_count - function_index
+                    requires function_index < catalog.fn_count && !$overflow
+                {
+                    $covered = current_covered + used_in_fn;
+                    $declared = current_declared + c_count;
+                    count_fns(catalog, clause_used, function_index + 1, fn_unfolded, covered, declared, overflow)
+                }
+
+                machine count_fns_step_3(
+                    catalog: @|encoding|::TheoryCatalog,
+                    function_index: u64,
+                    overflow: @mutable bool8
+                )
+                    requires function_index <= catalog.fn_count && catalog.fn_count <= |encoding|::MAX_FUNCS
+                    terminates by catalog.fn_count - function_index
+                    requires function_index < catalog.fn_count && !$overflow
+                {
+                    $overflow = true;
+                }
+            }
         }
 
         machine count_fn_clauses(
@@ -597,21 +665,29 @@ public machine build_full_subject_request(
             acc: u64
         ) -> u64
             requires offset <= c_count
-            terminates by c_count - offset {
+            terminates by c_count - offset
+        {
             transition offset < c_count && c_start <= |encoding|::MAX_CLAUSES && offset < |encoding|::MAX_CLAUSES - c_start {
                 false -> acc,
                 true -> count_fn_clauses_advance(clause_used, c_start, c_count, offset, acc)
             }
 
-            machine count_fn_clauses_advance(clause_used: @[bool8; 3200], c_start: u64, c_count: u64, offset: u64, acc: u64) -> u64
-            requires offset <= c_count
-            terminates by c_count - offset {
-                    let next_acc: u64 = match clause_used[c_start + offset] && acc <= |encoding|::MAX_CLAUSES {
-                        true -> acc + 1,
-                        false -> acc
-                    };
-                    count_fn_clauses(clause_used, c_start, c_count, offset + 1, next_acc)
-                }
+            machine count_fn_clauses_advance(
+                clause_used: @[bool8; 3200],
+                c_start: u64,
+                c_count: u64,
+                offset: u64,
+                acc: u64
+            ) -> u64
+                requires offset <= c_count
+                terminates by c_count - offset
+            {
+                let next_acc: u64 = match clause_used[c_start + offset] && acc <= |encoding|::MAX_CLAUSES {
+                    true -> acc + 1,
+                    false -> acc
+                };
+                count_fn_clauses(clause_used, c_start, c_count, offset + 1, next_acc)
+            }
         }
 
         machine count_ctors(
@@ -622,32 +698,40 @@ public machine build_full_subject_request(
             overflow: @mutable bool8
         )
             requires index <= total && total <= 512
-            terminates by total - index {
+            terminates by total - index
+        {
             transition index < total && !$overflow {
                 false -> {},
                 true -> count_ctors_advance(ctor_used, total, index, used_count, overflow)
             }
 
-            machine count_ctors_advance(ctor_used: @[bool8; 512], total: u64, index: u64, used_count: @mutable u64, overflow: @mutable bool8)
-            requires index <= total && total <= 512
-            terminates by total - index
-                requires index < total && !$overflow {
-                    match ctor_used[index] {
-                        false -> {},
-                        true -> {
-                            let current_used: u64 = $used_count;
-                            match current_used <= 512 {
-                                true -> {
-                                    $used_count = current_used + 1;
-                                },
-                                false -> {
-                                    $overflow = true;
-                                }
-                            };
-                        }
-                    };
-                    count_ctors(ctor_used, total, index + 1, used_count, overflow)
-                }
+            machine count_ctors_advance(
+                ctor_used: @[bool8; 512],
+                total: u64,
+                index: u64,
+                used_count: @mutable u64,
+                overflow: @mutable bool8
+            )
+                requires index <= total && total <= 512
+                terminates by total - index
+                requires index < total && !$overflow
+            {
+                match ctor_used[index] {
+                    false -> {},
+                    true -> {
+                        let current_used: u64 = $used_count;
+                        match current_used <= 512 {
+                            true -> {
+                                $used_count = current_used + 1;
+                            },
+                            false -> {
+                                $overflow = true;
+                            }
+                        };
+                    }
+                };
+                count_ctors(ctor_used, total, index + 1, used_count, overflow)
+            }
         }
     }
 }
@@ -662,7 +746,8 @@ public machine run_full_subject_cmd(
     terminates?
     crashes? Trap
     crashes? Abort
-    reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
+    reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
+{
     let outcome: i32 = match emit_mode && emit_path.length == 0 {
         true -> {
             |stderr|::ErrorConsole::write_line("produce-request: emit path must not be empty");
@@ -694,17 +779,18 @@ public machine run_full_subject_cmd(
         terminates?
         crashes? Trap
         crashes? Abort
-        reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |time_host|::TimeHost + |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
-        let outcome: i32 = match |stack_mod|::allocate_byte_arena(|identity|::FIXED_PACKAGE_BYTES + 4096) {
-            |stack_mod|::ByteArenaOutcome::Failed -> 1,
-            |stack_mod|::ByteArenaOutcome::Ok { arena } -> {
-                mutable live_defs: |stack_mod|::ByteArena = move arena;
-                let definitions_buffer: @mutable [u8] = |stack_mod|::storage_slice_mut(@mutable live_defs.storage);
+        reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |time_host|::TimeHost + |virtual_memory|::OsPageMemory + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
+    {
+        let outcome: i32 = match |deep_stack|::allocate_byte_arena(|identity|::FIXED_PACKAGE_BYTES + 4096) {
+            |deep_stack|::ByteArenaOutcome::Failed -> 1,
+            |deep_stack|::ByteArenaOutcome::Ok { arena } -> {
+                mutable live_defs: |deep_stack|::ByteArena = move arena;
+                let definitions_buffer: @mutable [u8] = |deep_stack|::storage_slice_mut(@mutable live_defs.storage);
                 mutable catalog: |encoding|::TheoryCatalog = |encoding|::TheoryCatalog { .. };
-                mutable defs_state: |wire_mod|::ByteBufferState = |wire_mod|::ByteBufferState { length: 0, overflow: false };
+                mutable defs_state: |wire|::ByteBufferState = |wire|::ByteBufferState { length: 0, overflow: false };
                 |identity|::build_complete_theory(@mutable catalog, definitions_buffer, @mutable defs_state);
                 let inner_rc: i32 = blocks? run_with_defs_buffer(@catalog, defs_state, definitions_buffer, blobs, emit_path, emit_mode);
-                |stack_mod|::release_byte_arena(move live_defs);
+                |deep_stack|::release_byte_arena(move live_defs);
                 inner_rc
             }
         };
@@ -713,7 +799,7 @@ public machine run_full_subject_cmd(
 
     machine run_with_defs_buffer(
         catalog: @|encoding|::TheoryCatalog,
-        defs_state: |wire_mod|::ByteBufferState,
+        defs_state: |wire|::ByteBufferState,
         definitions_buffer: @[u8],
         blobs: @HistoricalBlobsDynamic,
         emit_path: @[u8],
@@ -723,7 +809,8 @@ public machine run_full_subject_cmd(
         terminates?
         crashes? Trap
         crashes? Abort
-        reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |time_host|::TimeHost + |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
+        reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |time_host|::TimeHost + |virtual_memory|::OsPageMemory + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
+    {
         transition !catalog.overflow && !defs_state.overflow && defs_state.length == |identity|::FIXED_PACKAGE_BYTES && defs_state.length <= definitions_buffer.length {
             false -> 1,
             true -> blocks? run_loaded(catalog, definitions_buffer[0..|identity|::FIXED_PACKAGE_BYTES], blobs, emit_path, emit_mode)
@@ -741,12 +828,13 @@ public machine run_full_subject_cmd(
         terminates?
         crashes? Trap
         crashes? Abort
-        reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |time_host|::TimeHost + |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
+        reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |time_host|::TimeHost + |virtual_memory|::OsPageMemory + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
+    {
         let outcome: i32 = match blobs {
             HistoricalBlobsDynamic::Failed -> 1,
             HistoricalBlobsDynamic::Ok { source_buffer, tape_buffer } -> {
-                let src_raw: @[u8] = |stack_mod|::storage_slice(@source_buffer.arena.storage);
-                let tape_raw: @[u8] = |stack_mod|::storage_slice(@tape_buffer.arena.storage);
+                let src_raw: @[u8] = |deep_stack|::storage_slice(@source_buffer.arena.storage);
+                let tape_raw: @[u8] = |deep_stack|::storage_slice(@tape_buffer.arena.storage);
                 match source_buffer.length <= src_raw.length && tape_buffer.length <= tape_raw.length {
                     false -> 1,
                     true -> blocks? with_req_arena(catalog, defs, src_raw[0..source_buffer.length], tape_raw[0..tape_buffer.length], emit_path, emit_mode)
@@ -768,15 +856,16 @@ public machine run_full_subject_cmd(
         terminates?
         crashes? Trap
         crashes? Abort
-        reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |time_host|::TimeHost + |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
-        let outcome: i32 = match |stack_mod|::allocate_tertiary_byte_arena(FULL_SUBJECT_TERTIARY_BYTES) {
-            |stack_mod|::TertiaryByteArenaOutcome::Failed -> 1,
-            |stack_mod|::TertiaryByteArenaOutcome::Ok { arena } -> {
-                mutable tertiary_arena: |stack_mod|::TertiaryByteArena = move arena;
-                let request_buffer: @mutable [u8] = |stack_mod|::storage_slice_mut(@mutable tertiary_arena.storage);
+        reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |time_host|::TimeHost + |virtual_memory|::OsPageMemory + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
+    {
+        let outcome: i32 = match |deep_stack|::allocate_tertiary_byte_arena(FULL_SUBJECT_TERTIARY_BYTES) {
+            |deep_stack|::TertiaryByteArenaOutcome::Failed -> 1,
+            |deep_stack|::TertiaryByteArenaOutcome::Ok { arena } -> {
+                mutable tertiary_arena: |deep_stack|::TertiaryByteArena = move arena;
+                let request_buffer: @mutable [u8] = |deep_stack|::storage_slice_mut(@mutable tertiary_arena.storage);
                 let sum: FullSubjectSummary = build_full_subject_request(catalog, defs, src, tape, request_buffer, !emit_mode);
                 let exit_code: i32 = blocks? emit_request_buffer(request_buffer, sum, emit_path, emit_mode);
-                |stack_mod|::release_tertiary_byte_arena(move tertiary_arena);
+                |deep_stack|::release_tertiary_byte_arena(move tertiary_arena);
                 exit_code
             }
         };
@@ -793,14 +882,15 @@ public machine run_full_subject_cmd(
         terminates?
         crashes? Trap
         crashes? Abort
-        reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
+        reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |virtual_memory|::OsPageMemory + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
+    {
         let outcome: i32 = match sum.ok && sum.request_bytes == FULL_SUBJECT_REQUEST_BYTES && sum.request_bytes <= request_buffer.length {
             false -> 1,
             true ->
                 match emit_mode {
                     false -> 0,
                     true -> {
-                        let ok_w: bool8 = blocks? |gate_mod|::write_file_atomic(emit_path, request_buffer[0..FULL_SUBJECT_REQUEST_BYTES]);
+                        let ok_w: bool8 = blocks? |derivation_gate|::write_file_atomic(emit_path, request_buffer[0..FULL_SUBJECT_REQUEST_BYTES]);
                         match ok_w {
                             false -> 1,
                             true -> {

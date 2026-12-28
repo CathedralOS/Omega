@@ -150,17 +150,17 @@ public machine operation_allowed_in_forwarding(
 }
 
 machine all_ops_allowed_loop(
-    ops: @[ForwardingOp],
+    operations: @[ForwardingOp],
     index: u64
 ) -> bool8
-    requires index <= ops.length
-    terminates by ops.length - index
+    requires index <= operations.length
+    terminates by operations.length - index
 {
-    let outcome: bool8 = match (index >= ops.length) {
+    let outcome: bool8 = match (index >= operations.length) {
         true -> true,
         false -> {
-            match (operation_allowed_in_forwarding(ops[index])) {
-                true -> all_ops_allowed_loop(ops, index + 1u64),
+            match (operation_allowed_in_forwarding(operations[index])) {
+                true -> all_ops_allowed_loop(operations, index + 1u64),
                 false -> false
             }
         }
@@ -280,7 +280,7 @@ public machine check_forwarding_body(
     result_place: u64,
     formal_is_owned: bool8,
     entry_claims: @[EntryClaimRow],
-    ops: @[ForwardingOp],
+    operations: @[ForwardingOp],
     blocks: @[ForwardingBlockTerm]
 ) -> ForwardingOutcome {
     let sub: ForwardingSubjects = projection_subjects(law);
@@ -306,7 +306,7 @@ public machine check_forwarding_body(
                             match (lu.count == 1u64) {
                                 false -> ForwardingOutcome { ok: false, code: 6u64, claim: 0u64 },
                                 true -> {
-                                    match (all_ops_allowed_loop(ops, 0u64)) {
+                                    match (all_ops_allowed_loop(operations, 0u64)) {
                                         false -> ForwardingOutcome { ok: false, code: 12u64, claim: 0u64 },
                                         true -> check_blocks_loop(blocks, lu.claim, 0u64, false)
                                     }

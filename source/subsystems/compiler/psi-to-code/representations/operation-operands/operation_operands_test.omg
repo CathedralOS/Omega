@@ -1,11 +1,11 @@
-use {compiler_foundation}/semantic-records/scalars/scalars.omg as sc;
+use {compiler_foundation}/semantic-records/scalars/scalars.omg;
 use values.omg as val;
 use calls.omg;
-use integer_arithmetic.omg as ia;
-use structural_stores.omg as ss;
-use access_references.omg as ar;
-use access_lifecycles.omg as al;
-use place_facts.omg as pf;
+use integer_arithmetic.omg;
+use structural_stores.omg;
+use access_references.omg;
+use access_lifecycles.omg;
+use place_facts.omg;
 
 public trait OperationOperandsTests {
     machine run()
@@ -21,11 +21,11 @@ public machine run_operation_operands_test<const Test: OperationOperandsTestFn>(
 }
 
 machine require_true(
-    cond: bool8
+    condition: bool8
 )
     crashes? Trap
 {
-    transition cond {
+    transition condition {
         true -> ok(),
         _ -> fail()
     }
@@ -47,8 +47,8 @@ public machine test_values_calls_and_integer_arithmetic()
     // Values & function result accessors.
     let res_scalar: |val|::AbstractFunctionResult = |val|::func_result_scalar(|val|::AbstractResult {
         value: 7u64,
-        scalar_type: |sc|::ScalarTypeDesc {
-            kind: |sc|::SCALAR_TYPE_BOOLEAN,
+        scalar_type: |scalars|::ScalarTypeDesc {
+            kind: |scalars|::SCALAR_TYPE_BOOLEAN,
             int_carrier: 0u8,
             int_sign: 0u8,
             int_bits: 0u16,
@@ -75,23 +75,27 @@ public machine test_values_calls_and_integer_arithmetic()
     require_true(rc.ok && rc.len == 17u64 && buffer[0u64] == 2u8 && buffer[1u64] == 5u8 && buffer[9u64] == 99u8);
 
     // IntegerArithmetic obligation invariants.
-    require_true(|ia|::integer_arithmetic_new(|ia|::OVERFLOW_WRAPPING, |ia|::OP_ADD, 0u64).some);
-    require_true(!|ia|::integer_arithmetic_new(|ia|::OVERFLOW_WRAPPING, |ia|::OP_ADD, 1u64).some);
-    require_true(!|ia|::integer_arithmetic_new(|ia|::OVERFLOW_EXACT, |ia|::OP_ADD, 0u64).some);
-    let ex_add: |ia|::OptIntegerArithmetic = |ia|::integer_arithmetic_new(|ia|::OVERFLOW_EXACT, |ia|::OP_ADD, 42u64);
-    require_true(ex_add.some && |ia|::integer_arithmetic_is(ex_add.value, |ia|::OVERFLOW_EXACT, |ia|::OP_ADD));
-    require_true(|ia|::integer_arithmetic_obligation(ex_add.value).some && |ia|::integer_arithmetic_obligation(ex_add.value).value == 42u64);
+    require_true(|integer_arithmetic|::integer_arithmetic_new(|integer_arithmetic|::OVERFLOW_WRAPPING, |integer_arithmetic|::OP_ADD, 0u64).some);
+    require_true(!|integer_arithmetic|::integer_arithmetic_new(|integer_arithmetic|::OVERFLOW_WRAPPING, |integer_arithmetic|::OP_ADD, 1u64).some);
+    require_true(!|integer_arithmetic|::integer_arithmetic_new(|integer_arithmetic|::OVERFLOW_EXACT, |integer_arithmetic|::OP_ADD, 0u64).some);
+    let ex_add: |integer_arithmetic|::OptIntegerArithmetic = |integer_arithmetic|::integer_arithmetic_new(
+        |integer_arithmetic|::OVERFLOW_EXACT,
+        |integer_arithmetic|::OP_ADD,
+        42u64
+    );
+    require_true(ex_add.some && |integer_arithmetic|::integer_arithmetic_is(ex_add.value, |integer_arithmetic|::OVERFLOW_EXACT, |integer_arithmetic|::OP_ADD));
+    require_true(|integer_arithmetic|::integer_arithmetic_obligation(ex_add.value).some && |integer_arithmetic|::integer_arithmetic_obligation(ex_add.value).value == 42u64);
     // Division/remainder always require an obligation under every overflow policy.
-    require_true(!|ia|::integer_arithmetic_new(|ia|::OVERFLOW_WRAPPING, |ia|::OP_DIVIDE, 0u64).some);
-    require_true(|ia|::integer_arithmetic_new(|ia|::OVERFLOW_WRAPPING, |ia|::OP_DIVIDE, 7u64).some);
-    require_true(!|ia|::integer_arithmetic_new(|ia|::OVERFLOW_SATURATING, |ia|::OP_REMAINDER, 0u64).some);
-    require_true(|ia|::integer_arithmetic_new(|ia|::OVERFLOW_SATURATING, |ia|::OP_REMAINDER, 8u64).some);
-    require_true(|ia|::shift_policy_overflow(|ia|::shift_policy_exact(9u64)) == |ia|::OVERFLOW_EXACT);
-    require_true(!|ia|::shift_policy_valid(|ia|::shift_policy_exact(0)));
-    require_true(|ia|::shift_policy_valid(|ia|::shift_policy_exact(18446744073709551615u64)));
-    require_true(|ia|::shift_policy_valid(|ia|::shift_policy_wrapping()));
-    require_true(!|ia|::shift_policy_valid(|ia|::IntegerShiftPolicy { kind: 2, obligation: 0 }));
-    require_true(!|ia|::shift_policy_obligation(|ia|::shift_policy_wrapping()).some);
+    require_true(!|integer_arithmetic|::integer_arithmetic_new(|integer_arithmetic|::OVERFLOW_WRAPPING, |integer_arithmetic|::OP_DIVIDE, 0u64).some);
+    require_true(|integer_arithmetic|::integer_arithmetic_new(|integer_arithmetic|::OVERFLOW_WRAPPING, |integer_arithmetic|::OP_DIVIDE, 7u64).some);
+    require_true(!|integer_arithmetic|::integer_arithmetic_new(|integer_arithmetic|::OVERFLOW_SATURATING, |integer_arithmetic|::OP_REMAINDER, 0u64).some);
+    require_true(|integer_arithmetic|::integer_arithmetic_new(|integer_arithmetic|::OVERFLOW_SATURATING, |integer_arithmetic|::OP_REMAINDER, 8u64).some);
+    require_true(|integer_arithmetic|::shift_policy_overflow(|integer_arithmetic|::shift_policy_exact(9u64)) == |integer_arithmetic|::OVERFLOW_EXACT);
+    require_true(!|integer_arithmetic|::shift_policy_valid(|integer_arithmetic|::shift_policy_exact(0)));
+    require_true(|integer_arithmetic|::shift_policy_valid(|integer_arithmetic|::shift_policy_exact(18446744073709551615u64)));
+    require_true(|integer_arithmetic|::shift_policy_valid(|integer_arithmetic|::shift_policy_wrapping()));
+    require_true(!|integer_arithmetic|::shift_policy_valid(|integer_arithmetic|::IntegerShiftPolicy { kind: 2, obligation: 0 }));
+    require_true(!|integer_arithmetic|::shift_policy_obligation(|integer_arithmetic|::shift_policy_wrapping()).some);
 }
 
 public machine test_stores_references_and_lifecycles()
@@ -99,120 +103,130 @@ public machine test_stores_references_and_lifecycles()
     crashes? Trap
 {
     // InstantiatedFieldTypes canonicalization + binary search + duplicate rejection.
-    mutable fields: [|ss|::InstantiatedFieldEntry; 3] = [
-        |ss|::InstantiatedFieldEntry {
+    mutable fields: [|structural_stores|::InstantiatedFieldEntry; 3] = [
+        |structural_stores|::InstantiatedFieldEntry {
             field_id: 30u64,
             field_type_kind: 1u8,
             field_type_ref: 300u64
         },
-        |ss|::InstantiatedFieldEntry {
+        |structural_stores|::InstantiatedFieldEntry {
             field_id: 10u64,
             field_type_kind: 2u8,
             field_type_ref: 100u64
         },
-        |ss|::InstantiatedFieldEntry {
+        |structural_stores|::InstantiatedFieldEntry {
             field_id: 20u64,
             field_type_kind: 3u8,
             field_type_ref: 200u64
         }
     ];
-    require_true(|ss|::instantiated_fields_canonicalize(@mutable fields[..]));
+    require_true(|structural_stores|::instantiated_fields_canonicalize(@mutable fields[..]));
     require_true(fields[0u64].field_id == 10u64 && fields[1u64].field_id == 20u64 && fields[2u64].field_id == 30u64);
-    let hit: |ss|::OptInstantiatedField = |ss|::instantiated_fields_get(@fields[..], 20u64);
+    let hit: |structural_stores|::OptInstantiatedField = |structural_stores|::instantiated_fields_get(@fields[..], 20u64);
     require_true(hit.some && hit.entry.field_type_ref == 200u64);
-    require_true(!|ss|::instantiated_fields_get(@fields[..], 25u64).some);
+    require_true(!|structural_stores|::instantiated_fields_get(@fields[..], 25u64).some);
 
-    mutable dup_fields: [|ss|::InstantiatedFieldEntry; 2] = [
-        |ss|::InstantiatedFieldEntry { field_id: 10u64, field_type_kind: 1u8, field_type_ref: 1u64 },
-        |ss|::InstantiatedFieldEntry { field_id: 10u64, field_type_kind: 2u8, field_type_ref: 2u64 }
+    mutable dup_fields: [|structural_stores|::InstantiatedFieldEntry; 2] = [
+        |structural_stores|::InstantiatedFieldEntry { field_id: 10u64, field_type_kind: 1u8, field_type_ref: 1u64 },
+        |structural_stores|::InstantiatedFieldEntry { field_id: 10u64, field_type_kind: 2u8, field_type_ref: 2u64 }
     ];
-    require_true(!|ss|::instantiated_fields_canonicalize(@mutable dup_fields[..]));
+    require_true(!|structural_stores|::instantiated_fields_canonicalize(@mutable dup_fields[..]));
 
     // AccessReferenceBacking invariants.
     let commit: [u8; 32] = "cccccccccccccccccccccccccccccccc";
-    let b_ram: |ar|::AccessReferenceBacking = |ar|::backing_ordinary_ram(10u64, 20u64, commit);
-    require_true(|ar|::backing_source_type(b_ram) == 10u64 && !|ar|::backing_resident_base_field(b_ram).some && |ar|::backing_derives_address_from_source(b_ram));
-    let b_res: |ar|::AccessReferenceBacking = |ar|::backing_resident(1u64, 10u64, 20u64, 55u64, 56u64, commit);
-    require_true(|ar|::backing_source_type(b_res) == 1u64 && |ar|::backing_resident_base_field(b_res).some && |ar|::backing_resident_base_field(b_res).value == 55u64);
-    let b_ext: |ar|::AccessReferenceBacking = |ar|::backing_borrowed_extent(2u64, 10u64, 20u64, 55u64, 56u64, 9u64, commit);
-    require_true(|ar|::backing_source_type(b_ext) == 2u64 && !|ar|::backing_derives_address_from_source(b_ext));
-    mutable b_bad: |ar|::AccessReferenceBacking = b_ram;
+    let b_ram: |access_references|::AccessReferenceBacking = |access_references|::backing_ordinary_ram(10u64, 20u64, commit);
+    require_true(|access_references|::backing_source_type(b_ram) == 10u64 && !|access_references|::backing_resident_base_field(b_ram).some && |access_references|::backing_derives_address_from_source(b_ram));
+    let b_res: |access_references|::AccessReferenceBacking = |access_references|::backing_resident(1u64, 10u64, 20u64, 55u64, 56u64, commit);
+    require_true(|access_references|::backing_source_type(b_res) == 1u64 && |access_references|::backing_resident_base_field(b_res).some && |access_references|::backing_resident_base_field(b_res).value == 55u64);
+    let b_ext: |access_references|::AccessReferenceBacking = |access_references|::backing_borrowed_extent(2u64, 10u64, 20u64, 55u64, 56u64, 9u64, commit);
+    require_true(|access_references|::backing_source_type(b_ext) == 2u64 && !|access_references|::backing_derives_address_from_source(b_ext));
+    mutable b_bad: |access_references|::AccessReferenceBacking = b_ram;
     b_bad.kind = 99u8;
-    require_true(!|ar|::backing_derives_address_from_source(b_bad));
+    require_true(!|access_references|::backing_derives_address_from_source(b_bad));
 
-    let d_shared: |ss|::StructuralStoreDestination = |ss|::StructuralStoreDestination {
-        kind: |ss|::STORE_DEST_PARAMETER,
+    let d_shared: |structural_stores|::StructuralStoreDestination = |structural_stores|::StructuralStoreDestination {
+        kind: |structural_stores|::STORE_DEST_PARAMETER,
         place: 1u64,
         structural_type: 2u64,
         multiplicity: 0u8,
-        access: |ss|::STRUCT_ACCESS_SHARED_BORROW,
+        access: |structural_stores|::STRUCT_ACCESS_SHARED_BORROW,
         producer_or_block: 0u64
     };
-    let d_unknown_access: |ss|::StructuralStoreDestination = |ss|::StructuralStoreDestination {
-        kind: |ss|::STORE_DEST_PARAMETER,
+    let d_unknown_access: |structural_stores|::StructuralStoreDestination = |structural_stores|::StructuralStoreDestination {
+        kind: |structural_stores|::STORE_DEST_PARAMETER,
         place: 1u64,
         structural_type: 2u64,
         multiplicity: 0u8,
         access: 99u8,
         producer_or_block: 0u64
     };
-    require_true(|ss|::store_dest_borrowed_parameter(d_shared));
-    require_true(!|ss|::store_dest_borrowed_parameter(d_unknown_access));
+    require_true(|structural_stores|::store_dest_borrowed_parameter(d_shared));
+    require_true(!|structural_stores|::store_dest_borrowed_parameter(d_unknown_access));
 
     // AccessLifecycleOperands ownership role checks (mirrors Rust tests).
-    let second_arg: |al|::StructuralArgRef = |al|::StructuralArgRef {
+    let second_structural_argument_reference: |access_lifecycles|::StructuralArgRef = |access_lifecycles|::StructuralArgRef {
         place: 1u64,
-        access: |ss|::STRUCT_ACCESS_OWNED,
+        access: |structural_stores|::STRUCT_ACCESS_OWNED,
         path_start: 0u64,
         path_len: 1u64
     };
-    let a2: |al|::StructuralArgRef = |al|::StructuralArgRef {
+    let structural_argument_reference_2: |access_lifecycles|::StructuralArgRef = |access_lifecycles|::StructuralArgRef {
         place: 2u64,
-        access: |ss|::STRUCT_ACCESS_OWNED,
+        access: |structural_stores|::STRUCT_ACCESS_OWNED,
         path_start: 1u64,
         path_len: 1u64
     };
-    let a3: |al|::StructuralArgRef = |al|::StructuralArgRef {
+    let structural_argument_reference_3: |access_lifecycles|::StructuralArgRef = |access_lifecycles|::StructuralArgRef {
         place: 3u64,
-        access: |ss|::STRUCT_ACCESS_SHARED_BORROW,
+        access: |structural_stores|::STRUCT_ACCESS_SHARED_BORROW,
         path_start: 2u64,
         path_len: 1u64
     };
-    let a4: |al|::StructuralArgRef = |al|::StructuralArgRef {
+    let structural_argument_reference_4: |access_lifecycles|::StructuralArgRef = |access_lifecycles|::StructuralArgRef {
         place: 4u64,
-        access: |ss|::STRUCT_ACCESS_SHARED_BORROW,
+        access: |structural_stores|::STRUCT_ACCESS_SHARED_BORROW,
         path_start: 3u64,
         path_len: 0u64
     };
-    let a_mut: |al|::StructuralArgRef = |al|::StructuralArgRef {
+    let a_mut: |access_lifecycles|::StructuralArgRef = |access_lifecycles|::StructuralArgRef {
         place: 1u64,
-        access: |ss|::STRUCT_ACCESS_MUTABLE_BORROW,
+        access: |structural_stores|::STRUCT_ACCESS_MUTABLE_BORROW,
         path_start: 0u64,
         path_len: 0u64
     };
 
-    let owned_args: [|al|::StructuralArgRef; 2] = [second_arg, a3];
-    let wrong_profile: [|al|::StructuralArgRef; 2] = [a4, a_mut];
-    let view_args_mut: [|al|::StructuralArgRef; 2] = [a_mut, a3];
-    let view_args_shared: [|al|::StructuralArgRef; 2] = [a4, a3];
-    let too_many: [|al|::StructuralArgRef; 3] = [a_mut, a3, a2];
-    require_true(!retains_view(@owned_args[..]));
+    let owned_arguments: [|access_lifecycles|::StructuralArgRef; 2] = [
+        second_structural_argument_reference,
+        structural_argument_reference_3
+    ];
+    let wrong_profile: [|access_lifecycles|::StructuralArgRef; 2] = [structural_argument_reference_4, a_mut];
+    let view_arguments_mut: [|access_lifecycles|::StructuralArgRef; 2] = [a_mut, structural_argument_reference_3];
+    let view_arguments_shared: [|access_lifecycles|::StructuralArgRef; 2] = [
+        structural_argument_reference_4,
+        structural_argument_reference_3
+    ];
+    let too_many: [|access_lifecycles|::StructuralArgRef; 3] = [
+        a_mut,
+        structural_argument_reference_3,
+        structural_argument_reference_2
+    ];
+    require_true(!retains_view(@owned_arguments[..]));
     require_true(!retains_view(@wrong_profile[..]));
-    require_true(retains_view(@view_args_mut[..]));
-    require_true(retains_view(@view_args_shared[..]));
-    require_true(!retains_view(@view_args_mut[0u64..1u64]));
+    require_true(retains_view(@view_arguments_mut[..]));
+    require_true(retains_view(@view_arguments_shared[..]));
+    require_true(!retains_view(@view_arguments_mut[0u64..1u64]));
     require_true(!retains_view(@too_many[..]));
 }
 
 machine retains_view(
-    args: @[|al|::StructuralArgRef]
+    arguments: @[|access_lifecycles|::StructuralArgRef]
 ) -> bool8 {
-    let outcome: bool8 = match |al|::access_lifecycle_from_arguments(args) {
-        |al|::AccessLifecycleOperands::Refused -> false,
-        |al|::AccessLifecycleOperands::View { storage, profile } ->
-            args.length == 2u64 && storage.place == args[0u64].place && storage.access == args[0u64].access && storage.path_start == args[0u64].path_start
-                && storage.path_len == args[0u64].path_len && profile.place == args[1u64].place && profile.access == args[1u64].access && profile.path_start == args[1u64].path_start
-                && profile.path_len == args[1u64].path_len
+    let outcome: bool8 = match |access_lifecycles|::access_lifecycle_from_arguments(arguments) {
+        |access_lifecycles|::AccessLifecycleOperands::Refused -> false,
+        |access_lifecycles|::AccessLifecycleOperands::View { storage, profile } ->
+            arguments.length == 2u64 && storage.place == arguments[0u64].place && storage.access == arguments[0u64].access && storage.path_start == arguments[0u64].path_start
+                && storage.path_len == arguments[0u64].path_len && profile.place == arguments[1u64].place && profile.access == arguments[1u64].access
+                && profile.path_start == arguments[1u64].path_start && profile.path_len == arguments[1u64].path_len
     };
     outcome
 }
@@ -222,15 +236,15 @@ public machine test_reference_call_arithmetic_and_store_operands()
     crashes? Trap
 {
     let comm: [u8; 32] = "0123456789abcdef0123456789abcdef";
-    let bak: |ar|::AccessReferenceBacking = |ar|::backing_ordinary_ram(10u64, 20u64, comm);
+    let bak: |access_references|::AccessReferenceBacking = |access_references|::backing_ordinary_ram(10u64, 20u64, comm);
     require_true(bak.schema == 10u64 && bak.carrier == 20u64);
 
     let tgt: |calls|::AbstractCallTarget = |calls|::call_target_machine(77u64);
     require_true(tgt.machine_id == 77u64);
-    require_true(|ia|::operator_is_division(|ia|::OP_DIVIDE));
-    require_true(!|ia|::operator_is_division(|ia|::OP_ADD));
+    require_true(|integer_arithmetic|::operator_is_division(|integer_arithmetic|::OP_DIVIDE));
+    require_true(!|integer_arithmetic|::operator_is_division(|integer_arithmetic|::OP_ADD));
 
-    let dest: |ss|::StructuralStoreDestination = |ss|::StructuralStoreDestination {
+    let destination: |structural_stores|::StructuralStoreDestination = |structural_stores|::StructuralStoreDestination {
         kind: 255u8,
         place: 0u64,
         structural_type: 0u64,
@@ -238,7 +252,7 @@ public machine test_reference_call_arithmetic_and_store_operands()
         access: 0u8,
         producer_or_block: 0u64
     };
-    require_true(!|ss|::store_dest_borrowed_parameter(dest));
+    require_true(!|structural_stores|::store_dest_borrowed_parameter(destination));
     let outcome: |val|::AbstractResult = |val|::abstract_result_empty();
     require_true(outcome.value == 0u64);
 }
@@ -247,67 +261,67 @@ public machine test_place_facts_and_inlined_origins()
     satisfies OperationOperandsTests::run
     crashes? Trap
 {
-    let f32_desc: |sc|::ScalarTypeDesc = |sc|::ScalarTypeDesc {
-        kind: |sc|::SCALAR_TYPE_IEEE_FLOAT,
-        float_format: |sc|::IEEE_FMT_BINARY32,
+    let f32_descriptor: |scalars|::ScalarTypeDesc = |scalars|::ScalarTypeDesc {
+        kind: |scalars|::SCALAR_TYPE_IEEE_FLOAT,
+        float_format: |scalars|::IEEE_FMT_BINARY32,
         ..
     };
-    let u64_desc: |sc|::ScalarTypeDesc = |sc|::ScalarTypeDesc { kind: |sc|::SCALAR_TYPE_INTEGER, int_bits: 64u16, .. };
-    require_true(|pf|::place_reg_class_is_float(|pf|::place_reg_class_scalar(f32_desc)));
-    require_true(!|pf|::place_reg_class_is_float(|pf|::place_reg_class_scalar(u64_desc)));
-    require_true(!|pf|::place_reg_class_is_vector(|pf|::place_reg_class_aggregate()));
-    require_true(|pf|::place_reg_class_is_vector(|pf|::place_reg_class_vector_128()));
-    require_true(|pf|::place_reg_class_is_vector(|pf|::place_reg_class_vector_256()));
-    require_true(|pf|::place_reg_class_is_vector(|pf|::place_reg_class_vector_512()));
+    let u64_descriptor: |scalars|::ScalarTypeDesc = |scalars|::ScalarTypeDesc { kind: |scalars|::SCALAR_TYPE_INTEGER, int_bits: 64u16, .. };
+    require_true(|place_facts|::place_reg_class_is_float(|place_facts|::place_reg_class_scalar(f32_descriptor)));
+    require_true(!|place_facts|::place_reg_class_is_float(|place_facts|::place_reg_class_scalar(u64_descriptor)));
+    require_true(!|place_facts|::place_reg_class_is_vector(|place_facts|::place_reg_class_aggregate()));
+    require_true(|place_facts|::place_reg_class_is_vector(|place_facts|::place_reg_class_vector_128()));
+    require_true(|place_facts|::place_reg_class_is_vector(|place_facts|::place_reg_class_vector_256()));
+    require_true(|place_facts|::place_reg_class_is_vector(|place_facts|::place_reg_class_vector_512()));
 
-    mutable ops: [|pf|::InlinedOperationOrigin; 3] = [
-        |pf|::InlinedOperationOrigin {
+    mutable operations: [|place_facts|::InlinedOperationOrigin; 3] = [
+        |place_facts|::InlinedOperationOrigin {
             operation: 30u64,
             origin_machine: 3u64,
             origin_operation: 300u64
         },
-        |pf|::InlinedOperationOrigin {
+        |place_facts|::InlinedOperationOrigin {
             operation: 10u64,
             origin_machine: 1u64,
             origin_operation: 100u64
         },
-        |pf|::InlinedOperationOrigin {
+        |place_facts|::InlinedOperationOrigin {
             operation: 20u64,
             origin_machine: 2u64,
             origin_operation: 200u64
         }
     ];
-    |pf|::sort_inlined_operations(@mutable ops[..], 3u64);
-    let hit_op: |pf|::ResolvedIdOrigin = |pf|::resolve_inlined_operation(@ops[..], 3u64, 99u64, 20u64);
-    let miss_op: |pf|::ResolvedIdOrigin = |pf|::resolve_inlined_operation(@ops[..], 3u64, 99u64, 25u64);
-    require_true(hit_op.machine_id == 2u64 && hit_op.item_id == 200u64);
-    require_true(miss_op.machine_id == 99u64 && miss_op.item_id == 25u64);
+    |place_facts|::sort_inlined_operations(@mutable operations[..], 3u64);
+    let hit_operation: |place_facts|::ResolvedIdOrigin = |place_facts|::resolve_inlined_operation(@operations[..], 3u64, 99u64, 20u64);
+    let miss_operation: |place_facts|::ResolvedIdOrigin = |place_facts|::resolve_inlined_operation(@operations[..], 3u64, 99u64, 25u64);
+    require_true(hit_operation.machine_id == 2u64 && hit_operation.item_id == 200u64);
+    require_true(miss_operation.machine_id == 99u64 && miss_operation.item_id == 25u64);
 
-    mutable edges: [|pf|::InlinedEdgeOrigin; 2] = [
-        |pf|::InlinedEdgeOrigin { edge: 8u64, origin_machine: 4u64, origin_edge: 80u64 },
-        |pf|::InlinedEdgeOrigin { edge: 2u64, origin_machine: 5u64, origin_edge: 20u64 }
+    mutable edges: [|place_facts|::InlinedEdgeOrigin; 2] = [
+        |place_facts|::InlinedEdgeOrigin { edge: 8u64, origin_machine: 4u64, origin_edge: 80u64 },
+        |place_facts|::InlinedEdgeOrigin { edge: 2u64, origin_machine: 5u64, origin_edge: 20u64 }
     ];
-    |pf|::sort_inlined_edges(@mutable edges[..], 2u64);
-    let hit_edge: |pf|::ResolvedIdOrigin = |pf|::resolve_inlined_edge(@edges[..], 2u64, 77u64, 2u64);
+    |place_facts|::sort_inlined_edges(@mutable edges[..], 2u64);
+    let hit_edge: |place_facts|::ResolvedIdOrigin = |place_facts|::resolve_inlined_edge(@edges[..], 2u64, 77u64, 2u64);
     require_true(hit_edge.machine_id == 5u64 && hit_edge.item_id == 20u64);
 
-    mutable blocks: [|pf|::InlinedBlockOrigin; 2] = [
-        |pf|::InlinedBlockOrigin { block: 12u64, origin_machine: 6u64, origin_block: 120u64 },
-        |pf|::InlinedBlockOrigin { block: 4u64, origin_machine: 7u64, origin_block: 40u64 }
+    mutable blocks: [|place_facts|::InlinedBlockOrigin; 2] = [
+        |place_facts|::InlinedBlockOrigin { block: 12u64, origin_machine: 6u64, origin_block: 120u64 },
+        |place_facts|::InlinedBlockOrigin { block: 4u64, origin_machine: 7u64, origin_block: 40u64 }
     ];
-    |pf|::sort_inlined_blocks(@mutable blocks[..], 2u64);
-    let hit_blk: |pf|::ResolvedIdOrigin = |pf|::resolve_inlined_block(@blocks[..], 2u64, 88u64, 12u64);
-    require_true(hit_blk.machine_id == 6u64 && hit_blk.item_id == 120u64);
+    |place_facts|::sort_inlined_blocks(@mutable blocks[..], 2u64);
+    let hit_block: |place_facts|::ResolvedIdOrigin = |place_facts|::resolve_inlined_block(@blocks[..], 2u64, 88u64, 12u64);
+    require_true(hit_block.machine_id == 6u64 && hit_block.item_id == 120u64);
 
-    mutable obs: [|pf|::InlinedObligationOrigin; 2] = [
-        |pf|::InlinedObligationOrigin {
+    mutable obs: [|place_facts|::InlinedObligationOrigin; 2] = [
+        |place_facts|::InlinedObligationOrigin {
             operation: 20u64,
             obligation: 5u64,
             origin_machine: 2u64,
             origin_operation: 201u64,
             origin_obligation: 50u64
         },
-        |pf|::InlinedObligationOrigin {
+        |place_facts|::InlinedObligationOrigin {
             operation: 10u64,
             obligation: 2u64,
             origin_machine: 1u64,
@@ -315,11 +329,19 @@ public machine test_place_facts_and_inlined_origins()
             origin_obligation: 20u64
         }
     ];
-    let uns: |pf|::ResolvedObligationOrigin = |pf|::resolve_inlined_obligation_unsorted(@obs[..], 2u64, @ops[..], 3u64, 99u64, 20u64, 9u64);
+    let uns: |place_facts|::ResolvedObligationOrigin = |place_facts|::resolve_inlined_obligation_unsorted(
+        @obs[..],
+        2u64,
+        @operations[..],
+        3u64,
+        99u64,
+        20u64,
+        9u64
+    );
     require_true(uns.machine_id == 2u64 && uns.operation_id == 200u64 && uns.obligation_id == 9u64);
-    |pf|::sort_inlined_obligations(@mutable obs[..], 2u64);
-    let exact: |pf|::ResolvedObligationOrigin = |pf|::resolve_inlined_obligation(@obs[..], 2u64, @ops[..], 3u64, 99u64, 20u64, 5u64);
-    let fallback: |pf|::ResolvedObligationOrigin = |pf|::resolve_inlined_obligation(@obs[..], 2u64, @ops[..], 3u64, 99u64, 20u64, 9u64);
+    |place_facts|::sort_inlined_obligations(@mutable obs[..], 2u64);
+    let exact: |place_facts|::ResolvedObligationOrigin = |place_facts|::resolve_inlined_obligation(@obs[..], 2u64, @operations[..], 3u64, 99u64, 20u64, 5u64);
+    let fallback: |place_facts|::ResolvedObligationOrigin = |place_facts|::resolve_inlined_obligation(@obs[..], 2u64, @operations[..], 3u64, 99u64, 20u64, 9u64);
     require_true(exact.machine_id == 2u64 && exact.operation_id == 201u64 && exact.obligation_id == 50u64);
     require_true(fallback.machine_id == 2u64 && fallback.operation_id == 200u64 && fallback.obligation_id == 9u64);
 }

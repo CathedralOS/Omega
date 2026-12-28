@@ -1,4 +1,4 @@
-use {slot_analysis}/slot_analysis.omg as sa;
+use {slot_analysis}/slot_analysis.omg;
 // Self-host Omega port of 32-byte (AVX2 / VECTOR256) stack-slot promotion:
 // O(1) overlap masks, escape analysis,
 // and canonical chunk lookups. See block.omg for instruction rewriting.
@@ -22,7 +22,7 @@ public data SlotSpec [copy] {
     slot_id: u32;
     size_bytes: u32;
     is_foreign_result_home: bool8;
-    kind: |sa|::SlotKind;
+    kind: |slot_analysis|::SlotKind;
 }
 
 public data InstOp [copy] {
@@ -121,7 +121,7 @@ public machine overlap_mask_32(
 
 machine prepare_slots(
     specs: @[SlotSpec],
-    slots: @mutable [|sa|::Slot],
+    slots: @mutable [|slot_analysis|::Slot],
     index: u64
 )
     requires index <= specs.length && specs.length <= slots.length
@@ -132,10 +132,10 @@ machine prepare_slots(
         true -> {
             let spec: SlotSpec = specs[index];
             let size: u64 = spec.size_bytes as u64;
-            slots[index] = |sa|::Slot {
+            slots[index] = |slot_analysis|::Slot {
                 slot_id: spec.slot_id as u64,
                 size_bytes: size,
-                escaped: spec.is_foreign_result_home || !|sa|::is_candidate_local_slot(spec.kind, size, true),
+                escaped: spec.is_foreign_result_home || !|slot_analysis|::is_candidate_local_slot(spec.kind, size, true),
                 ..
             };
             prepare_slots(specs, slots, index + 1)
@@ -144,7 +144,7 @@ machine prepare_slots(
 }
 
 machine reset_origins(
-    origins: @mutable [|sa|::PtrOriginEntry],
+    origins: @mutable [|slot_analysis|::PtrOriginEntry],
     index: u64
 )
     requires index <= origins.length
@@ -153,50 +153,50 @@ machine reset_origins(
     match index < origins.length {
         false -> {},
         true -> {
-            origins[index] = |sa|::PtrOriginEntry { slot: |sa|::NO_SLOT, offset: 0 };
+            origins[index] = |slot_analysis|::PtrOriginEntry { slot: |slot_analysis|::NO_SLOT, offset: 0 };
             reset_origins(origins, index + 1)
         }
     };
 }
 
 machine pointer_edges(
-    insts: @[InstOp],
-    slots: @mutable [|sa|::Slot],
-    origins: @mutable [|sa|::PtrOriginEntry],
+    instructions: @[InstOp],
+    slots: @mutable [|slot_analysis|::Slot],
+    origins: @mutable [|slot_analysis|::PtrOriginEntry],
     multi: @[bool8],
-    edges: @mutable [|sa|::PtrDeriveInst],
+    edges: @mutable [|slot_analysis|::PtrDeriveInst],
     index: u64,
     count: u64
 ) -> u64
-    requires index <= insts.length && count <= index
-    terminates by insts.length - index
+    requires index <= instructions.length && count <= index
+    terminates by instructions.length - index
 {
-    let outcome: u64 = match index < insts.length {
+    let outcome: u64 = match index < instructions.length {
         false -> count,
         true -> {
-            let operation: InstOp = insts[index];
+            let operation: InstOp = instructions[index];
             match {
                 operation.kind == OP_LOCAL_ADDR -> {
-                    let root: |sa|::PtrOriginEntry = |sa|::PtrOriginEntry {
+                    let root: |slot_analysis|::PtrOriginEntry = |slot_analysis|::PtrOriginEntry {
                         slot: operation.slot_id as u64,
                         offset: operation.offset as u64
                     };
-                    _ = |sa|::record_origin(slots, origins, multi, operation.dst as u64, root);
-                    pointer_edges(insts, slots, origins, multi, edges, index + 1, count)
+                    _ = |slot_analysis|::record_origin(slots, origins, multi, operation.dst as u64, root);
+                    pointer_edges(instructions, slots, origins, multi, edges, index + 1, count)
                 },
-                operation.kind != OP_COPY && operation.kind != OP_ADDR_OFFSET -> pointer_edges(insts, slots, origins, multi, edges, index + 1, count),
+                operation.kind != OP_COPY && operation.kind != OP_ADDR_OFFSET -> pointer_edges(instructions, slots, origins, multi, edges, index + 1, count),
                 count >= edges.length -> count + 1,
                 _ -> {
                     let offset: u64 = match operation.kind == OP_ADDR_OFFSET {
                         true -> operation.offset as u64,
                         false -> 0
                     };
-                    edges[count] = |sa|::PtrDeriveInst {
+                    edges[count] = |slot_analysis|::PtrDeriveInst {
                         src_vreg: operation.src0 as u64,
                         dst_vreg: operation.dst as u64,
                         add_offset: offset
                     };
-                    pointer_edges(insts, slots, origins, multi, edges, index + 1, count + 1)
+                    pointer_edges(instructions, slots, origins, multi, edges, index + 1, count + 1)
                 }
             }
         }
@@ -205,35 +205,36 @@ machine pointer_edges(
 }
 
 machine escape_register(
-    slots: @mutable [|sa|::Slot],
-    origins: @[|sa|::PtrOriginEntry],
+    slots: @mutable [|slot_analysis|::Slot],
+    origins: @[|slot_analysis|::PtrOriginEntry],
     register: u32
 ) {
     let index: u64 = register as u64;
     transition index < origins.length {
-        true -> |sa|::escape_slot(slots, origins[index].slot),
+        true -> |slot_analysis|::escape_slot(slots, origins[index].slot),
         false -> {}
     }
 }
 
 machine collect_escape_uses(
-    insts: @[InstOp],
-    slots: @mutable [|sa|::Slot],
-    origins: @[|sa|::PtrOriginEntry],
+    instructions: @[InstOp],
+    slots: @mutable [|slot_analysis|::Slot],
+    origins: @[|slot_analysis|::PtrOriginEntry],
     index: u64
 )
-    requires index <= insts.length
-    terminates by insts.length - index
+    requires index <= instructions.length
+    terminates by instructions.length - index
 {
-    match index < insts.length {
+    match index < instructions.length {
         false -> {},
         true -> {
-            let operation: InstOp = insts[index];
+            let operation: InstOp = instructions[index];
             let source: u64 = operation.src0 as u64;
             let load: bool8 = is_load(operation.kind);
             let store: bool8 = is_store(operation.kind);
             match (load || store || operation.kind == OP_SCALAR_CLOBBER) && source < origins.length {
-                true -> |sa|::observe_access(slots, origins[source], operation.slot_id as u64, operation.offset as u64, operation.access_bytes as u64),
+                true ->
+                    |slot_analysis|::observe_access(slots, origins[source], operation.slot_id as u64, operation.offset as u64, operation.access_bytes as u64),
                 false -> {}
             };
             let unknown: bool8 = operation.kind > OP_PACKED_STORE128;
@@ -245,7 +246,7 @@ machine collect_escape_uses(
                 true -> escape_register(slots, origins, operation.src1),
                 false -> {}
             };
-            collect_escape_uses(insts, slots, origins, index + 1)
+            collect_escape_uses(instructions, slots, origins, index + 1)
         }
     };
 }
@@ -256,9 +257,9 @@ public machine analyze_vec256_slots(
     specs: @[SlotSpec],
     insts: @[InstOp],
     multi: @[bool8],
-    slots: @mutable [|sa|::Slot],
-    origins: @mutable [|sa|::PtrOriginEntry],
-    edges: @mutable [|sa|::PtrDeriveInst],
+    slots: @mutable [|slot_analysis|::Slot],
+    origins: @mutable [|slot_analysis|::PtrOriginEntry],
+    edges: @mutable [|slot_analysis|::PtrDeriveInst],
     queue: @mutable [u64],
     heads: @mutable [u64],
     links: @mutable [u64]
@@ -268,13 +269,13 @@ public machine analyze_vec256_slots(
         _ -> {
             prepare_slots(specs, slots, 0);
             reset_origins(origins, 0);
-            match |sa|::slots_ordered(slots) {
+            match |slot_analysis|::slots_ordered(slots) {
                 false -> false,
                 true -> {
                     let count: u64 = pointer_edges(insts, slots, origins, multi, edges, 0, 0);
                     match {
                         count > edges.length -> false,
-                        !|sa|::propagate_local_ptrs(@edges[0..count], slots, multi, origins, queue, heads, links) -> false,
+                        !|slot_analysis|::propagate_local_ptrs(@edges[0..count], slots, multi, origins, queue, heads, links) -> false,
                         _ -> {
                             collect_escape_uses(insts, slots, origins, 0);
                             true

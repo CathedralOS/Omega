@@ -268,8 +268,8 @@ public machine test_closed_application_work_and_domain_const_filter()
     kinds[1u64] = |const_arguments|::ARG_NODE_NAMED_CONST_DECLARATION;
     assert_equal_bool(|const_arguments|::domain_constraint_has_const_argument(@kinds[..]), true);
 
-    mutable single_arg: [|const_arguments|::ClosedArgumentRow; 1];
-    single_arg[0u64] = |const_arguments|::ClosedArgumentRow {
+    mutable single_argument: [|const_arguments|::ClosedArgumentRow; 1];
+    single_argument[0u64] = |const_arguments|::ClosedArgumentRow {
         arena_index: 5u32,
         node_kind: |const_arguments|::ARG_NODE_CONST_EXPRESSION,
         needs_admission: true,
@@ -281,18 +281,18 @@ public machine test_closed_application_work_and_domain_const_filter()
         false,
         0u32,
         false,
-        @single_arg[..]
+        @single_argument[..]
     );
     assert_equal_u32(sort_ok.verdict, |const_arguments|::APPLICATION_WORK_SORT_ARITY_OK);
 
-    mutable two_args: [|const_arguments|::ClosedArgumentRow; 2];
-    two_args[0u64] = |const_arguments|::ClosedArgumentRow {
+    mutable two_arguments: [|const_arguments|::ClosedArgumentRow; 2];
+    two_arguments[0u64] = |const_arguments|::ClosedArgumentRow {
         arena_index: 4u32,
         node_kind: |const_arguments|::ARG_NODE_NAMED_OTHER_VALID,
         needs_admission: false,
         has_lifetime_owner: true
     };
-    two_args[1u64] = |const_arguments|::ClosedArgumentRow {
+    two_arguments[1u64] = |const_arguments|::ClosedArgumentRow {
         arena_index: 8u32,
         node_kind: |const_arguments|::ARG_NODE_CONST_EXPRESSION,
         needs_admission: true,
@@ -304,7 +304,7 @@ public machine test_closed_application_work_and_domain_const_filter()
         false,
         0u32,
         false,
-        @two_args[..]
+        @two_arguments[..]
     );
     assert_equal_u32(sort_bad.verdict, |const_arguments|::APPLICATION_WORK_SORT_ARITY_ERROR);
 
@@ -315,7 +315,7 @@ public machine test_closed_application_work_and_domain_const_filter()
         false,
         0u32,
         true,
-        @two_args[..]
+        @two_arguments[..]
     );
     assert_equal_u32(skipped.verdict, |const_arguments|::APPLICATION_WORK_SKIP_NO_FRONTIER_WORK);
 
@@ -326,7 +326,7 @@ public machine test_closed_application_work_and_domain_const_filter()
         false,
         0u32,
         true,
-        @two_args[..]
+        @two_arguments[..]
     );
     assert_equal_u32(deferred.verdict, |const_arguments|::APPLICATION_WORK_DEFER_UNAVAILABLE_DECLARATION);
     assert_equal_u32(deferred.demanded_count, 1u32);
@@ -338,7 +338,7 @@ public machine test_closed_application_work_and_domain_const_filter()
         true,
         2u32,
         true,
-        @two_args[..]
+        @two_arguments[..]
     );
     assert_equal_u32(checked.verdict, |const_arguments|::APPLICATION_WORK_CHECK_ARGUMENTS);
     assert_equal_u32(checked.arguments_needing_owner, 1u32);
@@ -497,9 +497,9 @@ public machine test_domain_index_normalization_and_arity_mismatch_precheck()
     satisfies Stage03TypeReferenceLoweringTests::run
     crashes? Trap
 {
-    let empty_idx: [|const_argument_normalization|::IndexSlot; 0] = [];
+    let empty_index: [|const_argument_normalization|::IndexSlot; 0] = [];
     let p_empty: |const_argument_normalization|::DomainNormalizationPlan = |const_argument_normalization|::plan_domain_index_normalization(
-        @empty_idx[..],
+        @empty_index[..],
         false
     );
     assert_equal_u32(p_empty.strategy as u32, |const_argument_normalization|::DOMAIN_NORM_EMPTY_FAST_PATH as u32);
@@ -549,25 +549,34 @@ public machine test_deferred_holder_deduplication()
 {
     let empty_raw: [u32; 2] = [0u32, 0u32];
     mutable out0: [u32; 2] = [0u32, 0u32];
-    let s0: |const_argument_normalization|::HolderDedupSummary = |const_argument_normalization|::dedup_deferred_holders(@empty_raw[..], @mutable out0[..]);
-    assert_equal_u32(s0.action as u32, |const_argument_normalization|::HOLDER_ACTION_REFUSE_UNHELD as u32);
-    assert_equal_bool(s0.unique_count == 0u64, true);
+    let first_holder_dedup_summary: |const_argument_normalization|::HolderDedupSummary = |const_argument_normalization|::dedup_deferred_holders(
+        @empty_raw[..],
+        @mutable out0[..]
+    );
+    assert_equal_u32(first_holder_dedup_summary.action as u32, |const_argument_normalization|::HOLDER_ACTION_REFUSE_UNHELD as u32);
+    assert_equal_bool(first_holder_dedup_summary.unique_count == 0u64, true);
 
     let unsorted_raw: [u32; 5] = [30u32, 0u32, 10u32, 30u32, 20u32];
     mutable out1: [u32; 5] = [0u32, 0u32, 0u32, 0u32, 0u32];
-    let s1: |const_argument_normalization|::HolderDedupSummary = |const_argument_normalization|::dedup_deferred_holders(@unsorted_raw[..], @mutable out1[..]);
-    assert_equal_u32(s1.action as u32, |const_argument_normalization|::HOLDER_ACTION_RECORD_REFUSALS as u32);
-    assert_equal_bool(s1.unique_count == 3u64, true);
-    assert_equal_bool(s1.was_already_sorted, false);
+    let second_holder_dedup_summary: |const_argument_normalization|::HolderDedupSummary = |const_argument_normalization|::dedup_deferred_holders(
+        @unsorted_raw[..],
+        @mutable out1[..]
+    );
+    assert_equal_u32(second_holder_dedup_summary.action as u32, |const_argument_normalization|::HOLDER_ACTION_RECORD_REFUSALS as u32);
+    assert_equal_bool(second_holder_dedup_summary.unique_count == 3u64, true);
+    assert_equal_bool(second_holder_dedup_summary.was_already_sorted, false);
     assert_equal_u32(out1[0u64], 10u32);
     assert_equal_u32(out1[1u64], 20u32);
     assert_equal_u32(out1[2u64], 30u32);
 
     let sorted_raw: [u32; 3] = [5u32, 5u32, 9u32];
     mutable out2: [u32; 3] = [0u32, 0u32, 0u32];
-    let s2: |const_argument_normalization|::HolderDedupSummary = |const_argument_normalization|::dedup_deferred_holders(@sorted_raw[..], @mutable out2[..]);
-    assert_equal_bool(s2.unique_count == 2u64, true);
-    assert_equal_bool(s2.was_already_sorted, true);
+    let third_holder_dedup_summary: |const_argument_normalization|::HolderDedupSummary = |const_argument_normalization|::dedup_deferred_holders(
+        @sorted_raw[..],
+        @mutable out2[..]
+    );
+    assert_equal_bool(third_holder_dedup_summary.unique_count == 2u64, true);
+    assert_equal_bool(third_holder_dedup_summary.was_already_sorted, true);
 }
 
 // 10. Span-backed application sites borrow HandleSpan without allocating a Vec.
@@ -772,7 +781,7 @@ public machine test_arithmetic_result_carrier_unbounded_depth_and_visited_twins(
     mutable epoch_24: |arithmetic_and_constraint_subjects|::EpochTable;
 
     // Positive twin: caller-owned EpochTable visited slice resolves depth-20 wrapper chain with O(1) reset.
-    let ok_res: |arithmetic_and_constraint_subjects|::ArithmeticCarrierResolution = |trle|::trl_resolve_arithmetic_result_carrier_into(
+    let valid_result: |arithmetic_and_constraint_subjects|::ArithmeticCarrierResolution = |trle|::trl_resolve_arithmetic_result_carrier_into(
         @type_nodes[..],
         @constraint_nodes[..],
         0u32,
@@ -780,16 +789,16 @@ public machine test_arithmetic_result_carrier_unbounded_depth_and_visited_twins(
         @mutable visited_24[..],
         @mutable epoch_24
     );
-    assert_equal_bool(ok_res.is_numeric_carrier, true);
-    assert_equal_u32(ok_res.carrier_symbol, 42u32);
-    assert_equal_u32(ok_res.base_type_node, 19u32);
-    assert_equal_u32(ok_res.effective_policy, |arithmetic_and_constraint_subjects|::ARITHMETIC_POLICY_WRAPPING);
-    assert_equal_bool(ok_res.should_wrap_base_carrier, true);
+    assert_equal_bool(valid_result.is_numeric_carrier, true);
+    assert_equal_u32(valid_result.carrier_symbol, 42u32);
+    assert_equal_u32(valid_result.base_type_node, 19u32);
+    assert_equal_u32(valid_result.effective_policy, |arithmetic_and_constraint_subjects|::ARITHMETIC_POLICY_WRAPPING);
+    assert_equal_bool(valid_result.should_wrap_base_carrier, true);
 
     // Negative twin 1: undersized 16-entry visited slice fails closed for 20 type nodes.
     mutable visited_16: [|arithmetic_and_constraint_subjects|::EpochSlot; 16];
     mutable epoch_16: |arithmetic_and_constraint_subjects|::EpochTable;
-    let short_res: |arithmetic_and_constraint_subjects|::ArithmeticCarrierResolution = |trle|::trl_resolve_arithmetic_result_carrier_into(
+    let short_result: |arithmetic_and_constraint_subjects|::ArithmeticCarrierResolution = |trle|::trl_resolve_arithmetic_result_carrier_into(
         @type_nodes[..],
         @constraint_nodes[..],
         0u32,
@@ -797,11 +806,11 @@ public machine test_arithmetic_result_carrier_unbounded_depth_and_visited_twins(
         @mutable visited_16[..],
         @mutable epoch_16
     );
-    assert_equal_bool(short_res.is_numeric_carrier, false);
+    assert_equal_bool(short_result.is_numeric_carrier, false);
 
     // Negative twin 3: deep cycle at node 18 -> node 5 fails closed in O(1) lookup.
     type_nodes[18u64].base_type_node = 5u32;
-    let cyc_res: |arithmetic_and_constraint_subjects|::ArithmeticCarrierResolution = |trle|::trl_resolve_arithmetic_result_carrier_into(
+    let cycle_result: |arithmetic_and_constraint_subjects|::ArithmeticCarrierResolution = |trle|::trl_resolve_arithmetic_result_carrier_into(
         @type_nodes[..],
         @constraint_nodes[..],
         0u32,
@@ -809,7 +818,7 @@ public machine test_arithmetic_result_carrier_unbounded_depth_and_visited_twins(
         @mutable visited_24[..],
         @mutable epoch_24
     );
-    assert_equal_bool(cyc_res.is_numeric_carrier, false);
+    assert_equal_bool(cycle_result.is_numeric_carrier, false);
 }
 
 machine init_index_slots_4200(
@@ -946,9 +955,9 @@ public machine test_const_argument_normalization_above_4096_and_dedup()
         |trle|::trl_classify_application_arg_storage(|const_argument_normalization|::APP_SOURCE_SERVICE_REACH) as u32,
         |const_argument_normalization|::ARG_STORAGE_OWNED_VEC as u32
     );
-    let param_flags: [bool8; 2] = [false, true];
-    assert_equal_bool(|trle|::trl_should_enter_const_arg_normalization_loop(@param_flags[..], 2u64), true);
-    assert_equal_bool(|trle|::trl_should_enter_const_arg_normalization_loop(@param_flags[..], 0u64), false);
+    let parameter_flags: [bool8; 2] = [false, true];
+    assert_equal_bool(|trle|::trl_should_enter_const_arg_normalization_loop(@parameter_flags[..], 2u64), true);
+    assert_equal_bool(|trle|::trl_should_enter_const_arg_normalization_loop(@parameter_flags[..], 0u64), false);
 }
 
 public machine test_value_param_named_binding_admission_and_alias_requests()

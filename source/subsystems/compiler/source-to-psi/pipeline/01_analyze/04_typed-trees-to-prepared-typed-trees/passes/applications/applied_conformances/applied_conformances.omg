@@ -1,6 +1,6 @@
 use {compiler_checked_output}/counts.omg as output;
-use {system}/virtual_memory/dynamic_buffer.omg as dyn;
-use {system}/virtual_memory/virtual_memory.omg as vm;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
 // Stage 04 applied generic conformance root discovery, eligibility filtering,
 // and realizing-member copy deduplication mirroring
 // `passes/specialization/conformances/applied_conformances.rs`.
@@ -229,12 +229,12 @@ public machine classify_conformance_specialization_work(
     type_count_after: u64
 ) -> ConformanceSpecWorkPlan {
     let run_body: bool8 = !cache_hit;
-    let run_args: bool8 = run_body && template_arg_count > 0u64;
+    let run_arguments: bool8 = run_body && template_arg_count > 0u64;
     ConformanceSpecWorkPlan {
         needs_key_clone: run_body,
-        needs_template_arg_substitution: run_args,
-        needs_const_expr_settlement: run_args && has_const_expression,
-        needs_data_app_prepare: run_args && type_count_after > type_count_before
+        needs_template_arg_substitution: run_arguments,
+        needs_const_expr_settlement: run_arguments && has_const_expression,
+        needs_data_app_prepare: run_arguments && type_count_after > type_count_before
     }
 }
 
@@ -574,7 +574,7 @@ public machine detect_inherited_default_conflict(
     candidate_count: u64
 ) -> u8
     requires candidate_count <= candidates.length
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let outcome: u8 = match candidate_count <= DEFAULT_HASH_THRESHOLD {
         true -> scan_default_conflict_outer_loop(candidates, candidate_count, 0u64),
@@ -583,16 +583,16 @@ public machine detect_inherited_default_conflict(
                 true -> scan_default_conflict_outer_loop(candidates, candidate_count, 0u64),
                 false -> {
                     let bucket_count: u64 = next_pow2_buckets(candidate_count + candidate_count, 64u64, 57u64);
-                    match |dyn|::allocate_zeroed::<DefaultMethodSlot>(bucket_count) {
-                        |dyn|::CreateOutcome::Failed -> scan_default_conflict_outer_loop(candidates, candidate_count, 0u64),
-                        |dyn|::CreateOutcome::Ok { buffer } -> {
-                            mutable table: |dyn|::DynamicBuffer<DefaultMethodSlot> = move buffer;
-                            let slots: @mutable [DefaultMethodSlot] = |dyn|::as_mut_slice::<DefaultMethodSlot>(@mutable table);
+                    match |dynamic_buffer|::allocate_zeroed::<DefaultMethodSlot>(bucket_count) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> scan_default_conflict_outer_loop(candidates, candidate_count, 0u64),
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer } -> {
+                            mutable table: |dynamic_buffer|::DynamicBuffer<DefaultMethodSlot> = move buffer;
+                            let slots: @mutable [DefaultMethodSlot] = |dynamic_buffer|::as_mut_slice::<DefaultMethodSlot>(@mutable table);
                             let status: u8 = match slots.length == bucket_count && bucket_count > 0u64 {
                                 true -> scan_default_conflicts_hashed(candidates, candidate_count, slots, bucket_count - 1u64, 0u64),
                                 false -> scan_default_conflict_outer_loop(candidates, candidate_count, 0u64)
                             };
-                            |dyn|::release::<DefaultMethodSlot>(move table);
+                            |dynamic_buffer|::release::<DefaultMethodSlot>(move table);
                             status
                         }
                     }

@@ -1,8 +1,8 @@
 // Bind one physical program and checked frame to exact handler measurements.
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/verification/installation-admission/src/authority.rs` 1:1.
 
-use guards/admit_installation_guards.omg as grd;
-use guards/arrival.omg as arr;
+use guards/admit_installation_guards.omg;
+use guards/arrival.omg;
 
 public const AUTH_OK: u32 = 0u32;
 public const AUTH_ERR_PROGRAM_MISMATCH: u32 = 1u32;
@@ -26,7 +26,7 @@ public data FramePlanHeader [copy] {
 }
 
 public data BoundInstallationAuthority [copy] {
-    program: |grd|::BoundInstalledEntry;
+    program: |admit_installation_guards|::BoundInstalledEntry;
     physical_program_identity: u64;
     frame_digest: u64;
 }
@@ -45,8 +45,8 @@ public machine authority_matches_frame(
 }
 
 machine req_exact_eq(
-    left: |grd|::InstalledStackRequirement,
-    right: |grd|::InstalledStackRequirement
+    left: |admit_installation_guards|::InstalledStackRequirement,
+    right: |admit_installation_guards|::InstalledStackRequirement
 ) -> bool8 {
     left.installation_machine == right.installation_machine && left.operation_id == right.operation_id && left.placement_index == right.placement_index
         && left.psi == right.psi && left.target == right.target && left.entry_machine == right.entry_machine && left.body_bytes == right.body_bytes
@@ -55,8 +55,8 @@ machine req_exact_eq(
 }
 
 machine check_uncomposed_iter(
-    actual: @[|grd|::InstalledStackRequirement],
-    expected: @[|grd|::InstalledStackRequirement],
+    actual: @[|admit_installation_guards|::InstalledStackRequirement],
+    expected: @[|admit_installation_guards|::InstalledStackRequirement],
     index: u64
 ) -> u32
     requires actual.length == expected.length && index <= actual.length
@@ -65,13 +65,16 @@ machine check_uncomposed_iter(
     let outcome: u32 = match (index >= actual.length) {
         true -> AUTH_OK,
         false -> {
-            let mask: |grd|::InstalledStackRequirement = actual[index];
-            let group: |grd|::InstalledStackRequirement = expected[index];
-            let invalid_uncomposed: bool8 = mask.has_arrival || !|grd|::own_stack_bytes_ok(mask) || !|grd|::is_power_of_two_u32(mask.alignment);
+            let mask: |admit_installation_guards|::InstalledStackRequirement = actual[index];
+            let group: |admit_installation_guards|::InstalledStackRequirement = expected[index];
+            let invalid_uncomposed: bool8 = mask.has_arrival || !|admit_installation_guards|::own_stack_bytes_ok(mask) || !|admit_installation_guards|::is_power_of_two_u32(mask.alignment);
             match (invalid_uncomposed) {
                 true -> AUTH_ERR_NOT_FINITE_UNCOMPOSED,
                 false -> {
-                    let same_key: bool8 = |grd|::placement_key_eq(|grd|::req_placement_key(mask), |grd|::req_placement_key(group));
+                    let same_key: bool8 = |admit_installation_guards|::placement_key_eq(
+                        |admit_installation_guards|::req_placement_key(mask),
+                        |admit_installation_guards|::req_placement_key(group)
+                    );
                     match (!same_key) {
                         true -> AUTH_ERR_KEY_DIFFERS,
                         false -> check_uncomposed_iter(actual, expected, index + 1u64)
@@ -84,8 +87,8 @@ machine check_uncomposed_iter(
 }
 
 machine check_exact_reqs_iter(
-    actual: @[|grd|::InstalledStackRequirement],
-    expected: @[|grd|::InstalledStackRequirement],
+    actual: @[|admit_installation_guards|::InstalledStackRequirement],
+    expected: @[|admit_installation_guards|::InstalledStackRequirement],
     index: u64
 ) -> bool8
     requires actual.length == expected.length && index <= actual.length
@@ -106,10 +109,10 @@ machine check_exact_reqs_iter(
 public machine verify_bound_installation_authority(
     physical: PhysicalProgramHeader,
     frame: FramePlanHeader,
-    resources_program: |grd|::BoundInstalledEntry,
-    expected: @[|grd|::InstalledStackRequirement],
-    actual: @[|grd|::InstalledStackRequirement],
-    root: |arr|::PhysicalStackRoot
+    resources_program: |admit_installation_guards|::BoundInstalledEntry,
+    expected: @[|admit_installation_guards|::InstalledStackRequirement],
+    actual: @[|admit_installation_guards|::InstalledStackRequirement],
+    root: |arrival|::PhysicalStackRoot
 ) -> AuthorityVerifyOutcome {
     let zero_auth: BoundInstallationAuthority = BoundInstallationAuthority {
         program: resources_program,

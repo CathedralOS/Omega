@@ -1,62 +1,62 @@
-use {system}/virtual_memory/virtual_memory.omg as vm;
-use {compiler_foundation}/test-selection/selection.omg as sel;
-use bindings_inventory.omg as bi;
-use execution_scheduling.omg as es;
-use file_observations.omg as fo;
-use orchestration_contracts.omg as oc;
-use plan_and_wasm.omg as pw;
-use registered_tests.omg as rte;
-use result_assessment.omg as ra;
+use {system}/virtual_memory/virtual_memory.omg;
+use {compiler_foundation}/test-selection/selection.omg;
+use bindings_inventory.omg;
+use execution_scheduling.omg;
+use file_observations.omg;
+use orchestration_contracts.omg;
+use plan_and_wasm.omg;
+use registered_tests.omg;
+use result_assessment.omg;
 
 public trait FileObservationsTests {
     machine run()
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
         crashes? Trap;
 }
 
 public machine test_group_selection_requires_each_positive_filter_and_applies_exclusions()
     satisfies FileObservationsTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     let text: @[u8] = "A::runB::runC::runfastslowFastA::run";
-    let left: |sel|::Text = |sel|::Text { start: 0, end: 6 };
-    let right: |sel|::Text = |sel|::Text { start: 6, end: 12 };
-    let count: |sel|::Text = |sel|::Text { start: 12, end: 18 };
-    let fast: |sel|::Text = |sel|::Text { start: 18, end: 22 };
-    let slow: |sel|::Text = |sel|::Text { start: 22, end: 26 };
-    let tags: [|sel|::Text; 3] = [fast, slow, fast];
-    mutable groups: [|sel|::Group; 3] = [
-        |sel|::Group { name: left, first_tag: 0, tag_end: 1 },
-        |sel|::Group { name: right, first_tag: 1, tag_end: 3 },
-        |sel|::Group { name: count, first_tag: 3, tag_end: 3 }
+    let left: |selection|::Text = |selection|::Text { start: 0, end: 6 };
+    let right: |selection|::Text = |selection|::Text { start: 6, end: 12 };
+    let count: |selection|::Text = |selection|::Text { start: 12, end: 18 };
+    let fast: |selection|::Text = |selection|::Text { start: 18, end: 22 };
+    let slow: |selection|::Text = |selection|::Text { start: 22, end: 26 };
+    let tags: [|selection|::Text; 3] = [fast, slow, fast];
+    mutable groups: [|selection|::Group; 3] = [
+        |selection|::Group { name: left, first_tag: 0, tag_end: 1 },
+        |selection|::Group { name: right, first_tag: 1, tag_end: 3 },
+        |selection|::Group { name: count, first_tag: 3, tag_end: 3 }
     ];
-    mutable operands: [|sel|::Selector; 5] = [
-        |sel|::Selector::GroupName { value: |sel|::Text { start: 30, end: 36 } },
-        |sel|::Selector::GroupName { value: right },
-        |sel|::Selector::GroupName { value: count },
-        |sel|::Selector::Tag { value: fast },
-        |sel|::Selector::ExcludeTag { value: slow }
+    mutable operands: [|selection|::Selector; 5] = [
+        |selection|::Selector::GroupName { value: |selection|::Text { start: 30, end: 36 } },
+        |selection|::Selector::GroupName { value: right },
+        |selection|::Selector::GroupName { value: count },
+        |selection|::Selector::Tag { value: fast },
+        |selection|::Selector::ExcludeTag { value: slow }
     ];
-    require_true(|sel|::select_group(text, @groups[..], @tags[..], @operands[..], 0) in |sel|::Selection::Selected);
-    require_true(|sel|::select_group(text, @groups[..], @tags[..], @operands[..], 1) in |sel|::Selection::Skipped);
-    require_true(|sel|::select_group(text, @groups[..], @tags[..], @operands[..], 2) in |sel|::Selection::Skipped);
-    require_true(|sel|::select_group(text, @groups[..], @tags[..], @operands[..4], 1) in |sel|::Selection::Selected);
-    require_true(|sel|::select_group(text, @groups[..], @tags[..], @operands[..0], 2) in |sel|::Selection::Selected);
-    require_true(|sel|::select_group(text, @groups[..0], @tags[..], @operands[..0], 0) in |sel|::Selection::Skipped);
-    require_true(|sel|::select_group(text, @groups[..0], @tags[..], @operands[..], 0) in |sel|::Selection::Unknown);
-    operands[4] = |sel|::Selector::ExcludeTag { value: |sel|::Text { start: 26, end: 30 } };
-    let unknown: |sel|::Selection = |sel|::select_group(text, @groups[..], @tags[..], @operands[..], 0);
+    require_true(|selection|::select_group(text, @groups[..], @tags[..], @operands[..], 0) in |selection|::Selection::Selected);
+    require_true(|selection|::select_group(text, @groups[..], @tags[..], @operands[..], 1) in |selection|::Selection::Skipped);
+    require_true(|selection|::select_group(text, @groups[..], @tags[..], @operands[..], 2) in |selection|::Selection::Skipped);
+    require_true(|selection|::select_group(text, @groups[..], @tags[..], @operands[..4], 1) in |selection|::Selection::Selected);
+    require_true(|selection|::select_group(text, @groups[..], @tags[..], @operands[..0], 2) in |selection|::Selection::Selected);
+    require_true(|selection|::select_group(text, @groups[..0], @tags[..], @operands[..0], 0) in |selection|::Selection::Skipped);
+    require_true(|selection|::select_group(text, @groups[..0], @tags[..], @operands[..], 0) in |selection|::Selection::Unknown);
+    operands[4] = |selection|::Selector::ExcludeTag { value: |selection|::Text { start: 26, end: 30 } };
+    let unknown: |selection|::Selection = |selection|::select_group(text, @groups[..], @tags[..], @operands[..], 0);
     require_true(
         match unknown {
-            |sel|::Selection::Unknown { operand } -> operand == 4,
+            |selection|::Selection::Unknown { operand } -> operand == 4,
             _ -> false
         }
     );
-    operands[4] = |sel|::Selector::Tag { value: |sel|::Text { start: 18, end: 21 } };
-    require_true(|sel|::select_group(text, @groups[..], @tags[..], @operands[..], 0) in |sel|::Selection::Unknown);
+    operands[4] = |selection|::Selector::Tag { value: |selection|::Text { start: 18, end: 21 } };
+    require_true(|selection|::select_group(text, @groups[..], @tags[..], @operands[..], 0) in |selection|::Selection::Unknown);
     groups[2].tag_end = 4;
-    require_true(|sel|::select_group(text, @groups[..], @tags[..], @operands[..0], 0) in |sel|::Selection::InvalidRegistration);
+    require_true(|selection|::select_group(text, @groups[..], @tags[..], @operands[..0], 0) in |selection|::Selection::InvalidRegistration);
 }
 
 machine require_true(
@@ -81,55 +81,55 @@ machine require_true(
 
 public machine test_sorted_file_observations_and_comparison()
     satisfies FileObservationsTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     // Pool: "a.txt"(0..5) + "disk.img"(5..13) + "z.bin"(13..18) + "hello"(18..23) + "hellX"(23..28)
     let pool: [u8; 28] = "a.txtdisk.imgz.binhellohellX";
-    let path_a: |fo|::ByteSpan = |fo|::ByteSpan { start: 0u64, len: 5u64 };
-    let path_disk: |fo|::ByteSpan = |fo|::ByteSpan { start: 5u64, len: 8u64 };
-    let path_z: |fo|::ByteSpan = |fo|::ByteSpan { start: 13u64, len: 5u64 };
-    let content_ok: |fo|::ByteSpan = |fo|::ByteSpan { start: 18u64, len: 5u64 };
-    let content_diff: |fo|::ByteSpan = |fo|::ByteSpan { start: 23u64, len: 5u64 };
-    let empty_span: |fo|::ByteSpan = |fo|::ByteSpan { start: 0u64, len: 0u64 };
+    let path_a: |file_observations|::ByteSpan = |file_observations|::ByteSpan { start: 0u64, len: 5u64 };
+    let path_disk: |file_observations|::ByteSpan = |file_observations|::ByteSpan { start: 5u64, len: 8u64 };
+    let path_z: |file_observations|::ByteSpan = |file_observations|::ByteSpan { start: 13u64, len: 5u64 };
+    let content_ok: |file_observations|::ByteSpan = |file_observations|::ByteSpan { start: 18u64, len: 5u64 };
+    let content_diff: |file_observations|::ByteSpan = |file_observations|::ByteSpan { start: 23u64, len: 5u64 };
+    let empty_span: |file_observations|::ByteSpan = |file_observations|::ByteSpan { start: 0u64, len: 0u64 };
 
-    let psi_files: [|fo|::ObservedFileEntry; 3] = [
-        |fo|::ObservedFileEntry {
+    let psi_files: [|file_observations|::ObservedFileEntry; 3] = [
+        |file_observations|::ObservedFileEntry {
             path: path_a,
-            kind: |fo|::FILE_OBS_PRESENT,
+            kind: |file_observations|::FILE_OBS_PRESENT,
             content: content_ok
         },
-        |fo|::ObservedFileEntry {
+        |file_observations|::ObservedFileEntry {
             path: path_disk,
-            kind: |fo|::FILE_OBS_ABSENT,
+            kind: |file_observations|::FILE_OBS_ABSENT,
             content: empty_span
         },
-        |fo|::ObservedFileEntry {
+        |file_observations|::ObservedFileEntry {
             path: path_z,
-            kind: |fo|::FILE_OBS_PRESENT,
+            kind: |file_observations|::FILE_OBS_PRESENT,
             content: empty_span
         }
     ];
 
     // Binary-search lookup hits exact sorted slots and handles empty/1-elem/2-elem/endpoint/gap cases.
-    let empty_files: [|fo|::ObservedFileEntry; 0] = [];
-    let l_empty: |fo|::LookupResult = |fo|::lookup_observed_file(@pool[..], @empty_files[..], @pool[..], path_a);
+    let empty_files: [|file_observations|::ObservedFileEntry; 0] = [];
+    let l_empty: |file_observations|::LookupResult = |file_observations|::lookup_observed_file(@pool[..], @empty_files[..], @pool[..], path_a);
     require_true(!l_empty.found && l_empty.index == 0u64);
-    let single_file: [|fo|::ObservedFileEntry; 1] = [psi_files[1u64]];
-    let l_s_hit: |fo|::LookupResult = |fo|::lookup_observed_file(@pool[..], @single_file[..], @pool[..], path_disk);
-    let l_s_lo: |fo|::LookupResult = |fo|::lookup_observed_file(@pool[..], @single_file[..], @pool[..], path_a);
-    let l_s_hi: |fo|::LookupResult = |fo|::lookup_observed_file(@pool[..], @single_file[..], @pool[..], path_z);
+    let single_file: [|file_observations|::ObservedFileEntry; 1] = [psi_files[1u64]];
+    let l_s_hit: |file_observations|::LookupResult = |file_observations|::lookup_observed_file(@pool[..], @single_file[..], @pool[..], path_disk);
+    let l_s_lo: |file_observations|::LookupResult = |file_observations|::lookup_observed_file(@pool[..], @single_file[..], @pool[..], path_a);
+    let l_s_hi: |file_observations|::LookupResult = |file_observations|::lookup_observed_file(@pool[..], @single_file[..], @pool[..], path_z);
     require_true(l_s_hit.found && l_s_hit.index == 0u64);
     require_true(!l_s_lo.found && l_s_lo.index == 0u64);
     require_true(!l_s_hi.found && l_s_hi.index == 1u64);
-    let pair_files: [|fo|::ObservedFileEntry; 2] = [psi_files[0u64], psi_files[2u64]];
-    let l_p_mid: |fo|::LookupResult = |fo|::lookup_observed_file(@pool[..], @pair_files[..], @pool[..], path_disk);
+    let pair_files: [|file_observations|::ObservedFileEntry; 2] = [psi_files[0u64], psi_files[2u64]];
+    let l_p_mid: |file_observations|::LookupResult = |file_observations|::lookup_observed_file(@pool[..], @pair_files[..], @pool[..], path_disk);
     require_true(!l_p_mid.found && l_p_mid.index == 1u64);
-    let l_a: |fo|::LookupResult = |fo|::lookup_observed_file(@pool[..], @psi_files[..], @pool[..], path_a);
-    let l_disk: |fo|::LookupResult = |fo|::lookup_observed_file(@pool[..], @psi_files[..], @pool[..], path_disk);
-    let l_z: |fo|::LookupResult = |fo|::lookup_observed_file(@pool[..], @psi_files[..], @pool[..], path_z);
-    let l_miss: |fo|::LookupResult = |fo|::lookup_observed_file(@pool[..], @psi_files[..], @pool[..], content_ok);
-    let l_before: |fo|::LookupResult = |fo|::lookup_observed_file(@pool[..], @psi_files[..], @pool[..], empty_span);
+    let l_a: |file_observations|::LookupResult = |file_observations|::lookup_observed_file(@pool[..], @psi_files[..], @pool[..], path_a);
+    let l_disk: |file_observations|::LookupResult = |file_observations|::lookup_observed_file(@pool[..], @psi_files[..], @pool[..], path_disk);
+    let l_z: |file_observations|::LookupResult = |file_observations|::lookup_observed_file(@pool[..], @psi_files[..], @pool[..], path_z);
+    let l_miss: |file_observations|::LookupResult = |file_observations|::lookup_observed_file(@pool[..], @psi_files[..], @pool[..], content_ok);
+    let l_before: |file_observations|::LookupResult = |file_observations|::lookup_observed_file(@pool[..], @psi_files[..], @pool[..], empty_span);
     require_true(l_a.found && l_a.index == 0u64);
     require_true(l_disk.found && l_disk.index == 1u64);
     require_true(l_z.found && l_z.index == 2u64);
@@ -137,190 +137,210 @@ public machine test_sorted_file_observations_and_comparison()
     require_true(!l_before.found && l_before.index == 0u64);
 
     // Expectations check passes when matching Bytes / Missing / Observe.
-    let exp_ok: [|fo|::FileExpectationEntry; 3] = [
-        |fo|::FileExpectationEntry {
+    let exp_ok: [|file_observations|::FileExpectationEntry; 3] = [
+        |file_observations|::FileExpectationEntry {
             path: path_a,
-            kind: |fo|::FILE_EXP_BYTES,
+            kind: |file_observations|::FILE_EXP_BYTES,
             expected: content_ok
         },
-        |fo|::FileExpectationEntry {
+        |file_observations|::FileExpectationEntry {
             path: path_disk,
-            kind: |fo|::FILE_EXP_MISSING,
+            kind: |file_observations|::FILE_EXP_MISSING,
             expected: empty_span
         },
-        |fo|::FileExpectationEntry {
+        |file_observations|::FileExpectationEntry {
             path: path_z,
-            kind: |fo|::FILE_EXP_OBSERVE,
+            kind: |file_observations|::FILE_EXP_OBSERVE,
             expected: empty_span
         }
     ];
-    let c_ok: |fo|::ExpectCheckResult = |fo|::check_file_expectations(@pool[..], @exp_ok[..], @pool[..], @psi_files[..]);
-    require_true(c_ok.verdict == |fo|::CHECK_OK);
+    let c_ok: |file_observations|::ExpectCheckResult = |file_observations|::check_file_expectations(@pool[..], @exp_ok[..], @pool[..], @psi_files[..]);
+    require_true(c_ok.verdict == |file_observations|::CHECK_OK);
 
     // Absent vs empty file is strictly distinct in expectations (z.bin is empty present, not missing).
-    let exp_z_missing: [|fo|::FileExpectationEntry; 1] = [|fo|::FileExpectationEntry { path: path_z, kind: |fo|::FILE_EXP_MISSING, expected: empty_span }];
-    let c_missing_fail: |fo|::ExpectCheckResult = |fo|::check_file_expectations(@pool[..], @exp_z_missing[..], @pool[..], @psi_files[..]);
-    require_true(c_missing_fail.verdict == |fo|::CHECK_EXPECTED_MISSING_GOT_PRESENT);
+    let exp_z_missing: [|file_observations|::FileExpectationEntry; 1] = [|file_observations|::FileExpectationEntry { path: path_z, kind: |file_observations|::FILE_EXP_MISSING, expected: empty_span }];
+    let c_missing_fail: |file_observations|::ExpectCheckResult = |file_observations|::check_file_expectations(
+        @pool[..],
+        @exp_z_missing[..],
+        @pool[..],
+        @psi_files[..]
+    );
+    require_true(c_missing_fail.verdict == |file_observations|::CHECK_EXPECTED_MISSING_GOT_PRESENT);
 
     // Byte difference reports exact offset 4 ("hello" vs "hellX").
-    let exp_diff: [|fo|::FileExpectationEntry; 1] = [|fo|::FileExpectationEntry { path: path_a, kind: |fo|::FILE_EXP_BYTES, expected: content_diff }];
-    let c_diff: |fo|::ExpectCheckResult = |fo|::check_file_expectations(@pool[..], @exp_diff[..], @pool[..], @psi_files[..]);
-    require_true(c_diff.verdict == |fo|::CHECK_BYTE_DIFF && c_diff.diff_offset == 4u64);
+    let exp_diff: [|file_observations|::FileExpectationEntry; 1] = [|file_observations|::FileExpectationEntry { path: path_a, kind: |file_observations|::FILE_EXP_BYTES, expected: content_diff }];
+    let c_diff: |file_observations|::ExpectCheckResult = |file_observations|::check_file_expectations(@pool[..], @exp_diff[..], @pool[..], @psi_files[..]);
+    require_true(c_diff.verdict == |file_observations|::CHECK_BYTE_DIFF && c_diff.diff_offset == 4u64);
 
     // Psi vs native comparison agrees on identical sorted tables.
-    let cmp_ok: |fo|::CompareFilesResult = |fo|::compare_observed_files(@pool[..], @psi_files[..], @pool[..], @psi_files[..]);
-    require_true(cmp_ok.verdict == |fo|::CMP_AGREES);
+    let cmp_ok: |file_observations|::CompareFilesResult = |file_observations|::compare_observed_files(@pool[..], @psi_files[..], @pool[..], @psi_files[..]);
+    require_true(cmp_ok.verdict == |file_observations|::CMP_AGREES);
 
     // Psi absent vs native empty present reports presence difference at index 1.
-    let native_empty_disk: [|fo|::ObservedFileEntry; 3] = [
-        |fo|::ObservedFileEntry {
+    let native_empty_disk: [|file_observations|::ObservedFileEntry; 3] = [
+        |file_observations|::ObservedFileEntry {
             path: path_a,
-            kind: |fo|::FILE_OBS_PRESENT,
+            kind: |file_observations|::FILE_OBS_PRESENT,
             content: content_ok
         },
-        |fo|::ObservedFileEntry {
+        |file_observations|::ObservedFileEntry {
             path: path_disk,
-            kind: |fo|::FILE_OBS_PRESENT,
+            kind: |file_observations|::FILE_OBS_PRESENT,
             content: empty_span
         },
-        |fo|::ObservedFileEntry {
+        |file_observations|::ObservedFileEntry {
             path: path_z,
-            kind: |fo|::FILE_OBS_PRESENT,
+            kind: |file_observations|::FILE_OBS_PRESENT,
             content: empty_span
         }
     ];
-    let cmp_pres: |fo|::CompareFilesResult = |fo|::compare_observed_files(@pool[..], @psi_files[..], @pool[..], @native_empty_disk[..]);
-    require_true(cmp_pres.verdict == |fo|::CMP_PRESENCE_DIFF && cmp_pres.entry_index == 1u64);
+    let cmp_pres: |file_observations|::CompareFilesResult = |file_observations|::compare_observed_files(
+        @pool[..],
+        @psi_files[..],
+        @pool[..],
+        @native_empty_disk[..]
+    );
+    require_true(cmp_pres.verdict == |file_observations|::CMP_PRESENCE_DIFF && cmp_pres.entry_index == 1u64);
 
     // Byte diff at index 0, offset 4.
-    let native_byte_diff: [|fo|::ObservedFileEntry; 3] = [
-        |fo|::ObservedFileEntry {
+    let native_byte_diff: [|file_observations|::ObservedFileEntry; 3] = [
+        |file_observations|::ObservedFileEntry {
             path: path_a,
-            kind: |fo|::FILE_OBS_PRESENT,
+            kind: |file_observations|::FILE_OBS_PRESENT,
             content: content_diff
         },
-        |fo|::ObservedFileEntry {
+        |file_observations|::ObservedFileEntry {
             path: path_disk,
-            kind: |fo|::FILE_OBS_ABSENT,
+            kind: |file_observations|::FILE_OBS_ABSENT,
             content: empty_span
         },
-        |fo|::ObservedFileEntry {
+        |file_observations|::ObservedFileEntry {
             path: path_z,
-            kind: |fo|::FILE_OBS_PRESENT,
+            kind: |file_observations|::FILE_OBS_PRESENT,
             content: empty_span
         }
     ];
-    let cmp_byte: |fo|::CompareFilesResult = |fo|::compare_observed_files(@pool[..], @psi_files[..], @pool[..], @native_byte_diff[..]);
-    require_true(cmp_byte.verdict == |fo|::CMP_BYTE_DIFF && cmp_byte.entry_index == 0u64 && cmp_byte.diff_offset == 4u64);
+    let cmp_byte: |file_observations|::CompareFilesResult = |file_observations|::compare_observed_files(
+        @pool[..],
+        @psi_files[..],
+        @pool[..],
+        @native_byte_diff[..]
+    );
+    require_true(cmp_byte.verdict == |file_observations|::CMP_BYTE_DIFF && cmp_byte.entry_index == 0u64 && cmp_byte.diff_offset == 4u64);
 
     // Differing file name lists rejected.
-    let short_native: [|fo|::ObservedFileEntry; 2] = [
-        |fo|::ObservedFileEntry {
+    let short_native: [|file_observations|::ObservedFileEntry; 2] = [
+        |file_observations|::ObservedFileEntry {
             path: path_a,
-            kind: |fo|::FILE_OBS_PRESENT,
+            kind: |file_observations|::FILE_OBS_PRESENT,
             content: content_ok
         },
-        |fo|::ObservedFileEntry {
+        |file_observations|::ObservedFileEntry {
             path: path_disk,
-            kind: |fo|::FILE_OBS_ABSENT,
+            kind: |file_observations|::FILE_OBS_ABSENT,
             content: empty_span
         }
     ];
-    let cmp_len: |fo|::CompareFilesResult = |fo|::compare_observed_files(@pool[..], @psi_files[..], @pool[..], @short_native[..]);
-    require_true(cmp_len.verdict == |fo|::CMP_NAMES_DIFFER);
+    let comparison_length: |file_observations|::CompareFilesResult = |file_observations|::compare_observed_files(
+        @pool[..],
+        @psi_files[..],
+        @pool[..],
+        @short_native[..]
+    );
+    require_true(comparison_length.verdict == |file_observations|::CMP_NAMES_DIFFER);
 
     // Unknown expectation and observation kinds fail closed instead of matching as bytes/present.
-    let exp_bad_kind: [|fo|::FileExpectationEntry; 1] = [|fo|::FileExpectationEntry { path: path_a, kind: 99u8, expected: content_ok }];
-    require_true(|fo|::check_file_expectations(@pool[..], @exp_bad_kind[..], @pool[..], @psi_files[..]).verdict == |fo|::CHECK_INVALID_KIND);
+    let exp_bad_kind: [|file_observations|::FileExpectationEntry; 1] = [|file_observations|::FileExpectationEntry { path: path_a, kind: 99u8, expected: content_ok }];
+    require_true(|file_observations|::check_file_expectations(@pool[..], @exp_bad_kind[..], @pool[..], @psi_files[..]).verdict == |file_observations|::CHECK_INVALID_KIND);
 
-    let obs_bad_kind: [|fo|::ObservedFileEntry; 1] = [|fo|::ObservedFileEntry { path: path_a, kind: 99u8, content: content_ok }];
-    let exp_valid_a: [|fo|::FileExpectationEntry; 1] = [|fo|::FileExpectationEntry { path: path_a, kind: |fo|::FILE_EXP_BYTES, expected: content_ok }];
-    require_true(|fo|::check_file_expectations(@pool[..], @exp_valid_a[..], @pool[..], @obs_bad_kind[..]).verdict == |fo|::CHECK_INVALID_KIND);
-    require_true(|fo|::compare_observed_files(@pool[..], @obs_bad_kind[..], @pool[..], @obs_bad_kind[..]).verdict == |fo|::CMP_INVALID_KIND);
+    let obs_bad_kind: [|file_observations|::ObservedFileEntry; 1] = [|file_observations|::ObservedFileEntry { path: path_a, kind: 99u8, content: content_ok }];
+    let exp_valid_a: [|file_observations|::FileExpectationEntry; 1] = [|file_observations|::FileExpectationEntry { path: path_a, kind: |file_observations|::FILE_EXP_BYTES, expected: content_ok }];
+    require_true(|file_observations|::check_file_expectations(@pool[..], @exp_valid_a[..], @pool[..], @obs_bad_kind[..]).verdict == |file_observations|::CHECK_INVALID_KIND);
+    require_true(|file_observations|::compare_observed_files(@pool[..], @obs_bad_kind[..], @pool[..], @obs_bad_kind[..]).verdict == |file_observations|::CMP_INVALID_KIND);
 }
 
 public machine test_registered_engine_planning()
     satisfies FileObservationsTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    require_true(|pw|::target_provides_default_finite_stdin(|pw|::TARGET_PROFILE_MACOS_ARM64));
-    require_true(|pw|::target_provides_default_finite_stdin(|pw|::TARGET_PROFILE_WASM32_WASI_P2));
-    require_true(!|pw|::target_provides_default_finite_stdin(|pw|::TARGET_PROFILE_UEFI_X64));
-    require_true(!|pw|::target_provides_default_finite_stdin(|pw|::TARGET_PROFILE_WASM32_FREESTANDING));
+    require_true(|plan_and_wasm|::target_provides_default_finite_stdin(|plan_and_wasm|::TARGET_PROFILE_MACOS_ARM64));
+    require_true(|plan_and_wasm|::target_provides_default_finite_stdin(|plan_and_wasm|::TARGET_PROFILE_WASM32_WASI_P2));
+    require_true(!|plan_and_wasm|::target_provides_default_finite_stdin(|plan_and_wasm|::TARGET_PROFILE_UEFI_X64));
+    require_true(!|plan_and_wasm|::target_provides_default_finite_stdin(|plan_and_wasm|::TARGET_PROFILE_WASM32_FREESTANDING));
 
-    require_true(|pw|::clamp_cohort_worker_count(32u64, 100u64) == 16u64);
-    require_true(|pw|::clamp_cohort_worker_count(8u64, 3u64) == 3u64);
-    require_true(|pw|::clamp_cohort_worker_count(0u64, 0u64) == 1u64);
+    require_true(|plan_and_wasm|::clamp_cohort_worker_count(32u64, 100u64) == 16u64);
+    require_true(|plan_and_wasm|::clamp_cohort_worker_count(8u64, 3u64) == 3u64);
+    require_true(|plan_and_wasm|::clamp_cohort_worker_count(0u64, 0u64) == 1u64);
 
-    let linux_private_fs: |pw|::PlannedEnginesResult = |pw|::plan_test_engines(
-        |pw|::TARGET_PROFILE_LINUX_X64,
+    let linux_private_fs: |plan_and_wasm|::PlannedEnginesResult = |plan_and_wasm|::plan_test_engines(
+        |plan_and_wasm|::TARGET_PROFILE_LINUX_X64,
         true,
-        |pw|::TARGET_PROFILE_LINUX_X64,
+        |plan_and_wasm|::TARGET_PROFILE_LINUX_X64,
         false,
         true,
-        |pw|::ENGINE_POLICY_REQUIRED,
-        |pw|::ENGINE_POLICY_REQUIRED,
-        |pw|::EXECUTION_MODE_COMPARE
+        |plan_and_wasm|::ENGINE_POLICY_REQUIRED,
+        |plan_and_wasm|::ENGINE_POLICY_REQUIRED,
+        |plan_and_wasm|::EXECUTION_MODE_COMPARE
     );
     require_true(linux_private_fs.psi_scheduled && linux_private_fs.native_scheduled);
 
-    let mac_private_fs: |pw|::PlannedEnginesResult = |pw|::plan_test_engines(
-        |pw|::TARGET_PROFILE_MACOS_ARM64,
+    let mac_private_fs: |plan_and_wasm|::PlannedEnginesResult = |plan_and_wasm|::plan_test_engines(
+        |plan_and_wasm|::TARGET_PROFILE_MACOS_ARM64,
         true,
-        |pw|::TARGET_PROFILE_MACOS_ARM64,
+        |plan_and_wasm|::TARGET_PROFILE_MACOS_ARM64,
         false,
         true,
-        |pw|::ENGINE_POLICY_REQUIRED,
-        |pw|::ENGINE_POLICY_IF_AVAILABLE,
-        |pw|::EXECUTION_MODE_AVAILABLE
+        |plan_and_wasm|::ENGINE_POLICY_REQUIRED,
+        |plan_and_wasm|::ENGINE_POLICY_IF_AVAILABLE,
+        |plan_and_wasm|::EXECUTION_MODE_AVAILABLE
     );
-    require_true(mac_private_fs.psi_scheduled && !mac_private_fs.native_scheduled && mac_private_fs.native_unavailable_reason == |pw|::ENGINE_UNAVAILABLE_NO_PRIVATE_FS);
+    require_true(mac_private_fs.psi_scheduled && !mac_private_fs.native_scheduled && mac_private_fs.native_unavailable_reason == |plan_and_wasm|::ENGINE_UNAVAILABLE_NO_PRIVATE_FS);
 
-    let interpret_required_native: |pw|::PlannedEnginesResult = |pw|::plan_test_engines(
-        |pw|::TARGET_PROFILE_MACOS_ARM64,
+    let interpret_required_native: |plan_and_wasm|::PlannedEnginesResult = |plan_and_wasm|::plan_test_engines(
+        |plan_and_wasm|::TARGET_PROFILE_MACOS_ARM64,
         true,
-        |pw|::TARGET_PROFILE_MACOS_ARM64,
+        |plan_and_wasm|::TARGET_PROFILE_MACOS_ARM64,
         false,
         false,
-        |pw|::ENGINE_POLICY_REQUIRED,
-        |pw|::ENGINE_POLICY_REQUIRED,
-        |pw|::EXECUTION_MODE_INTERPRET
+        |plan_and_wasm|::ENGINE_POLICY_REQUIRED,
+        |plan_and_wasm|::ENGINE_POLICY_REQUIRED,
+        |plan_and_wasm|::EXECUTION_MODE_INTERPRET
     );
     require_true(interpret_required_native.psi_scheduled && interpret_required_native.has_native_destination && !interpret_required_native.native_scheduled
-        && interpret_required_native.native_unavailable_reason == |pw|::ENGINE_UNAVAILABLE_REQUIRES_BUILD);
+        && interpret_required_native.native_unavailable_reason == |plan_and_wasm|::ENGINE_UNAVAILABLE_REQUIRES_BUILD);
 
     // Unknown engine policy or execution mode tags fail closed without scheduling engines.
-    let bad_psi_policy: |pw|::PlannedEnginesResult = |pw|::plan_test_engines(
-        |pw|::TARGET_PROFILE_LINUX_X64,
+    let bad_psi_policy: |plan_and_wasm|::PlannedEnginesResult = |plan_and_wasm|::plan_test_engines(
+        |plan_and_wasm|::TARGET_PROFILE_LINUX_X64,
         true,
-        |pw|::TARGET_PROFILE_LINUX_X64,
+        |plan_and_wasm|::TARGET_PROFILE_LINUX_X64,
         false,
         false,
         99u8,
-        |pw|::ENGINE_POLICY_REQUIRED,
-        |pw|::EXECUTION_MODE_COMPARE
+        |plan_and_wasm|::ENGINE_POLICY_REQUIRED,
+        |plan_and_wasm|::EXECUTION_MODE_COMPARE
     );
     require_true(!bad_psi_policy.psi_scheduled && !bad_psi_policy.native_scheduled && !bad_psi_policy.has_native_destination);
-    let bad_native_policy: |pw|::PlannedEnginesResult = |pw|::plan_test_engines(
-        |pw|::TARGET_PROFILE_LINUX_X64,
+    let bad_native_policy: |plan_and_wasm|::PlannedEnginesResult = |plan_and_wasm|::plan_test_engines(
+        |plan_and_wasm|::TARGET_PROFILE_LINUX_X64,
         true,
-        |pw|::TARGET_PROFILE_LINUX_X64,
+        |plan_and_wasm|::TARGET_PROFILE_LINUX_X64,
         false,
         false,
-        |pw|::ENGINE_POLICY_REQUIRED,
+        |plan_and_wasm|::ENGINE_POLICY_REQUIRED,
         99u8,
-        |pw|::EXECUTION_MODE_COMPARE
+        |plan_and_wasm|::EXECUTION_MODE_COMPARE
     );
     require_true(!bad_native_policy.psi_scheduled && !bad_native_policy.native_scheduled && !bad_native_policy.has_native_destination);
-    let bad_exec_mode: |pw|::PlannedEnginesResult = |pw|::plan_test_engines(
-        |pw|::TARGET_PROFILE_LINUX_X64,
+    let bad_exec_mode: |plan_and_wasm|::PlannedEnginesResult = |plan_and_wasm|::plan_test_engines(
+        |plan_and_wasm|::TARGET_PROFILE_LINUX_X64,
         true,
-        |pw|::TARGET_PROFILE_LINUX_X64,
+        |plan_and_wasm|::TARGET_PROFILE_LINUX_X64,
         false,
         false,
-        |pw|::ENGINE_POLICY_REQUIRED,
-        |pw|::ENGINE_POLICY_REQUIRED,
+        |plan_and_wasm|::ENGINE_POLICY_REQUIRED,
+        |plan_and_wasm|::ENGINE_POLICY_REQUIRED,
         99u8
     );
     require_true(!bad_exec_mode.psi_scheduled && !bad_exec_mode.native_scheduled && !bad_exec_mode.has_native_destination);
@@ -328,150 +348,184 @@ public machine test_registered_engine_planning()
 
 public machine test_riscv_psi_needs_no_native_host_or_private_adapter()
     satisfies FileObservationsTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    let ordinary: |pw|::PlannedEnginesResult = plan(false);
+    let ordinary: |plan_and_wasm|::PlannedEnginesResult = plan(false);
     require_true(ordinary.psi_scheduled && ordinary.has_native_destination && !ordinary.native_scheduled);
-    require_true(ordinary.native_unavailable_reason == |pw|::ENGINE_UNAVAILABLE_CROSS_TARGET);
-    let private: |pw|::PlannedEnginesResult = plan(true);
-    require_true(!private.psi_scheduled && private.psi_unavailable_reason == |pw|::ENGINE_UNAVAILABLE_NO_PRIVATE_FS);
+    require_true(ordinary.native_unavailable_reason == |plan_and_wasm|::ENGINE_UNAVAILABLE_CROSS_TARGET);
+    let private: |plan_and_wasm|::PlannedEnginesResult = plan(true);
+    require_true(!private.psi_scheduled && private.psi_unavailable_reason == |plan_and_wasm|::ENGINE_UNAVAILABLE_NO_PRIVATE_FS);
 
     machine plan(
         filesystem: bool8
-    ) -> |pw|::PlannedEnginesResult {
-        |pw|::plan_test_engines(
-            |pw|::TARGET_PROFILE_LINUX_RISCV64,
+    ) -> |plan_and_wasm|::PlannedEnginesResult {
+        |plan_and_wasm|::plan_test_engines(
+            |plan_and_wasm|::TARGET_PROFILE_LINUX_RISCV64,
             true,
-            |pw|::TARGET_PROFILE_LINUX_X64,
+            |plan_and_wasm|::TARGET_PROFILE_LINUX_X64,
             false,
             filesystem,
-            |pw|::ENGINE_POLICY_IF_AVAILABLE,
-            |pw|::ENGINE_POLICY_IF_AVAILABLE,
-            |pw|::EXECUTION_MODE_AVAILABLE
+            |plan_and_wasm|::ENGINE_POLICY_IF_AVAILABLE,
+            |plan_and_wasm|::ENGINE_POLICY_IF_AVAILABLE,
+            |plan_and_wasm|::EXECUTION_MODE_AVAILABLE
         )
     }
 }
 
 public machine test_wasmtime_trap_stderr()
     satisfies FileObservationsTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     let trap_stderr: [u8; 66] = "guest\nError: failed to run a.wasm\nCaused by:\n  0: wasm trap: trap\n";
-    let trap_result: |pw|::WasmtimeTrapClassification = |pw|::classify_wasmtime_trap_stderr(@trap_stderr[..], 66u64, false);
-    require_true(trap_result.status == |pw|::WASMTIME_STDERR_TRAP && trap_result.truncate_offset == 6u64);
-    let ok_exit_result: |pw|::WasmtimeTrapClassification = |pw|::classify_wasmtime_trap_stderr(@trap_stderr[..], 66u64, true);
-    require_true(ok_exit_result.status == |pw|::WASMTIME_STDERR_NONE);
+    let trap_result: |plan_and_wasm|::WasmtimeTrapClassification = |plan_and_wasm|::classify_wasmtime_trap_stderr(@trap_stderr[..], 66u64, false);
+    require_true(trap_result.status == |plan_and_wasm|::WASMTIME_STDERR_TRAP && trap_result.truncate_offset == 6u64);
+    let ok_exit_result: |plan_and_wasm|::WasmtimeTrapClassification = |plan_and_wasm|::classify_wasmtime_trap_stderr(@trap_stderr[..], 66u64, true);
+    require_true(ok_exit_result.status == |plan_and_wasm|::WASMTIME_STDERR_NONE);
 
     let runner_err: [u8; 56] = "Error: failed to run a.wasm\nCaused by:\n  unknown import\n";
-    let runner_result: |pw|::WasmtimeTrapClassification = |pw|::classify_wasmtime_trap_stderr(@runner_err[..], 56u64, false);
-    require_true(runner_result.status == |pw|::WASMTIME_STDERR_RUNNER_FAILED);
+    let runner_result: |plan_and_wasm|::WasmtimeTrapClassification = |plan_and_wasm|::classify_wasmtime_trap_stderr(@runner_err[..], 56u64, false);
+    require_true(runner_result.status == |plan_and_wasm|::WASMTIME_STDERR_RUNNER_FAILED);
 }
 
 public machine test_process_exit_stream_diffs_and_result_assessment()
     satisfies FileObservationsTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     // 1. Host wait-status & trap presentation (`observations.rs::tests`).
-    let linux_x64_trap: |ra|::ProcessExitObservation = |ra|::trap_presentation(|pw|::TARGET_PROFILE_LINUX_X64);
-    require_true(linux_x64_trap.kind == |ra|::EXIT_OBS_SIGNALED && linux_x64_trap.code_or_signal == 4i32);
-    let arm64_trap: |ra|::ProcessExitObservation = |ra|::trap_presentation(|pw|::TARGET_PROFILE_MACOS_ARM64);
-    require_true(arm64_trap.kind == |ra|::EXIT_OBS_SIGNALED && arm64_trap.code_or_signal == 5i32);
-    let wasm_trap: |ra|::ProcessExitObservation = |ra|::trap_presentation(|pw|::TARGET_PROFILE_WASM32_WASI);
-    require_true(wasm_trap.kind == |ra|::EXIT_OBS_WASM_TRAP);
-    require_true(|ra|::trap_presentation(|pw|::TARGET_PROFILE_UEFI_X64).kind == |ra|::EXIT_OBS_NONE);
+    let linux_x64_trap: |result_assessment|::ProcessExitObservation = |result_assessment|::trap_presentation(|plan_and_wasm|::TARGET_PROFILE_LINUX_X64);
+    require_true(linux_x64_trap.kind == |result_assessment|::EXIT_OBS_SIGNALED && linux_x64_trap.code_or_signal == 4i32);
+    let arm64_trap: |result_assessment|::ProcessExitObservation = |result_assessment|::trap_presentation(|plan_and_wasm|::TARGET_PROFILE_MACOS_ARM64);
+    require_true(arm64_trap.kind == |result_assessment|::EXIT_OBS_SIGNALED && arm64_trap.code_or_signal == 5i32);
+    let wasm_trap: |result_assessment|::ProcessExitObservation = |result_assessment|::trap_presentation(|plan_and_wasm|::TARGET_PROFILE_WASM32_WASI);
+    require_true(wasm_trap.kind == |result_assessment|::EXIT_OBS_WASM_TRAP);
+    require_true(|result_assessment|::trap_presentation(|plan_and_wasm|::TARGET_PROFILE_UEFI_X64).kind == |result_assessment|::EXIT_OBS_NONE);
 
     // Numeric completion never accepts a signal or WasmTrap.
-    let sig5: |ra|::ProcessExitObservation = |ra|::ProcessExitObservation { kind: |ra|::EXIT_OBS_SIGNALED, code_or_signal: 5i32 };
-    let term_none: |ra|::ProcessExitObservation = |ra|::ProcessExitObservation { kind: |ra|::EXIT_OBS_TERMINATED, code_or_signal: 0i32 };
-    let exit70: |ra|::ProcessExitObservation = |ra|::ProcessExitObservation { kind: |ra|::EXIT_OBS_EXITED, code_or_signal: 70i32 };
-    let exit212: |ra|::ProcessExitObservation = |ra|::ProcessExitObservation { kind: |ra|::EXIT_OBS_EXITED, code_or_signal: 212i32 };
-    let exit0: |ra|::ProcessExitObservation = |ra|::ProcessExitObservation { kind: |ra|::EXIT_OBS_EXITED, code_or_signal: 0i32 };
-    let exit1: |ra|::ProcessExitObservation = |ra|::ProcessExitObservation { kind: |ra|::EXIT_OBS_EXITED, code_or_signal: 1i32 };
-    let exit_neg44: |ra|::ProcessExitObservation = |ra|::ProcessExitObservation { kind: |ra|::EXIT_OBS_EXITED, code_or_signal: -44i32 };
+    let process_exit_observation: |result_assessment|::ProcessExitObservation = |result_assessment|::ProcessExitObservation {
+        kind: |result_assessment|::EXIT_OBS_SIGNALED,
+        code_or_signal: 5i32
+    };
+    let term_none: |result_assessment|::ProcessExitObservation = |result_assessment|::ProcessExitObservation {
+        kind: |result_assessment|::EXIT_OBS_TERMINATED,
+        code_or_signal: 0i32
+    };
+    let exit70: |result_assessment|::ProcessExitObservation = |result_assessment|::ProcessExitObservation {
+        kind: |result_assessment|::EXIT_OBS_EXITED,
+        code_or_signal: 70i32
+    };
+    let exit212: |result_assessment|::ProcessExitObservation = |result_assessment|::ProcessExitObservation {
+        kind: |result_assessment|::EXIT_OBS_EXITED,
+        code_or_signal: 212i32
+    };
+    let exit0: |result_assessment|::ProcessExitObservation = |result_assessment|::ProcessExitObservation {
+        kind: |result_assessment|::EXIT_OBS_EXITED,
+        code_or_signal: 0i32
+    };
+    let exit1: |result_assessment|::ProcessExitObservation = |result_assessment|::ProcessExitObservation {
+        kind: |result_assessment|::EXIT_OBS_EXITED,
+        code_or_signal: 1i32
+    };
+    let exit_neg44: |result_assessment|::ProcessExitObservation = |result_assessment|::ProcessExitObservation {
+        kind: |result_assessment|::EXIT_OBS_EXITED,
+        code_or_signal: -44i32
+    };
 
-    require_true(|ra|::matches_host_presentation(sig5, 5i32, true) == |ra|::MATCH_DIFFERS);
-    require_true(|ra|::matches_host_presentation(term_none, -1i32, true) == |ra|::MATCH_DIFFERS);
-    require_true(|ra|::matches_host_presentation(exit70, 70i32, true) == |ra|::MATCH_AGREES);
-    require_true(|ra|::matches_host_presentation(wasm_trap, 0i32, true) == |ra|::MATCH_DIFFERS);
+    require_true(|result_assessment|::matches_host_presentation(process_exit_observation, 5i32, true) == |result_assessment|::MATCH_DIFFERS);
+    require_true(|result_assessment|::matches_host_presentation(term_none, -1i32, true) == |result_assessment|::MATCH_DIFFERS);
+    require_true(|result_assessment|::matches_host_presentation(exit70, 70i32, true) == |result_assessment|::MATCH_AGREES);
+    require_true(|result_assessment|::matches_host_presentation(wasm_trap, 0i32, true) == |result_assessment|::MATCH_DIFFERS);
 
     // Unix low-byte truncation yields MATCH_UNVERIFIED rather than false agreement.
-    require_true(|ra|::matches_host_presentation(exit212, -44i32, true) == |ra|::MATCH_UNVERIFIED);
-    require_true(|ra|::matches_host_presentation(exit212, -44i32, false) == |ra|::MATCH_DIFFERS);
-    require_true(|ra|::matches_host_presentation(exit0, 256i32, true) == |ra|::MATCH_UNVERIFIED);
-    require_true(|ra|::matches_host_presentation(exit1, 256i32, true) == |ra|::MATCH_DIFFERS);
-    require_true(|ra|::matches_host_presentation(exit_neg44, -44i32, false) == |ra|::MATCH_AGREES);
-    require_true(|ra|::matches_host_presentation(exit_neg44, -44i32, true) == |ra|::MATCH_DIFFERS);
+    require_true(|result_assessment|::matches_host_presentation(exit212, -44i32, true) == |result_assessment|::MATCH_UNVERIFIED);
+    require_true(|result_assessment|::matches_host_presentation(exit212, -44i32, false) == |result_assessment|::MATCH_DIFFERS);
+    require_true(|result_assessment|::matches_host_presentation(exit0, 256i32, true) == |result_assessment|::MATCH_UNVERIFIED);
+    require_true(|result_assessment|::matches_host_presentation(exit1, 256i32, true) == |result_assessment|::MATCH_DIFFERS);
+    require_true(|result_assessment|::matches_host_presentation(exit_neg44, -44i32, false) == |result_assessment|::MATCH_AGREES);
+    require_true(|result_assessment|::matches_host_presentation(exit_neg44, -44i32, true) == |result_assessment|::MATCH_DIFFERS);
 
     // Crash presentation checks: SIGSEGV (11) rejected, CrashCause::Abort unverified.
-    let sig11: |ra|::ProcessExitObservation = |ra|::ProcessExitObservation { kind: |ra|::EXIT_OBS_SIGNALED, code_or_signal: 11i32 };
-    require_true(|ra|::matches_crash_presentation_for_target(
+    let process_exit_observation_2: |result_assessment|::ProcessExitObservation = |result_assessment|::ProcessExitObservation {
+        kind: |result_assessment|::EXIT_OBS_SIGNALED,
+        code_or_signal: 11i32
+    };
+    require_true(|result_assessment|::matches_crash_presentation_for_target(
         linux_x64_trap,
-        |pw|::TARGET_PROFILE_LINUX_X64,
-        |pw|::TARGET_PROFILE_LINUX_X64,
-        |ra|::CRASH_CAUSE_TRAP
-    ) == |ra|::MATCH_AGREES);
-    require_true(|ra|::matches_crash_presentation_for_target(sig11, |pw|::TARGET_PROFILE_LINUX_X64, |pw|::TARGET_PROFILE_LINUX_X64, |ra|::CRASH_CAUSE_TRAP) == |ra|::MATCH_DIFFERS);
-    require_true(|ra|::matches_crash_presentation_for_target(
+        |plan_and_wasm|::TARGET_PROFILE_LINUX_X64,
+        |plan_and_wasm|::TARGET_PROFILE_LINUX_X64,
+        |result_assessment|::CRASH_CAUSE_TRAP
+    ) == |result_assessment|::MATCH_AGREES);
+    require_true(|result_assessment|::matches_crash_presentation_for_target(
+        process_exit_observation_2,
+        |plan_and_wasm|::TARGET_PROFILE_LINUX_X64,
+        |plan_and_wasm|::TARGET_PROFILE_LINUX_X64,
+        |result_assessment|::CRASH_CAUSE_TRAP
+    ) == |result_assessment|::MATCH_DIFFERS);
+    require_true(|result_assessment|::matches_crash_presentation_for_target(
         linux_x64_trap,
-        |pw|::TARGET_PROFILE_LINUX_X64,
-        |pw|::TARGET_PROFILE_LINUX_X64,
-        |ra|::CRASH_CAUSE_ABORT
-    ) == |ra|::MATCH_UNVERIFIED);
-    require_true(|ra|::matches_crash_presentation_for_target(
+        |plan_and_wasm|::TARGET_PROFILE_LINUX_X64,
+        |plan_and_wasm|::TARGET_PROFILE_LINUX_X64,
+        |result_assessment|::CRASH_CAUSE_ABORT
+    ) == |result_assessment|::MATCH_UNVERIFIED);
+    require_true(|result_assessment|::matches_crash_presentation_for_target(
         wasm_trap,
-        |pw|::TARGET_PROFILE_WASM32_WASI,
-        |pw|::TARGET_PROFILE_LINUX_X64,
-        |ra|::CRASH_CAUSE_TRAP
-    ) == |ra|::MATCH_AGREES);
+        |plan_and_wasm|::TARGET_PROFILE_WASM32_WASI,
+        |plan_and_wasm|::TARGET_PROFILE_LINUX_X64,
+        |result_assessment|::CRASH_CAUSE_TRAP
+    ) == |result_assessment|::MATCH_AGREES);
 
     // 2. Native/Psi termination matching (`observation.rs`).
-    let psi_ret: |ra|::PsiTermination = |ra|::PsiTermination {
-        kind: |ra|::PSI_TERM_RETURNED,
+    let psi_ret: |result_assessment|::PsiTermination = |result_assessment|::PsiTermination {
+        kind: |result_assessment|::PSI_TERM_RETURNED,
         crash_cause: 0u8,
         exit_code: 0i32
     };
-    let psi_exit7: |ra|::PsiTermination = |ra|::PsiTermination {
-        kind: |ra|::PSI_TERM_EXITED,
+    let psi_exit7: |result_assessment|::PsiTermination = |result_assessment|::PsiTermination {
+        kind: |result_assessment|::PSI_TERM_EXITED,
         crash_cause: 0u8,
         exit_code: 7i32
     };
-    let nat_ret_clean: |ra|::NativeTermination = |ra|::NativeTermination {
-        target_profile: |pw|::TARGET_PROFILE_LINUX_X64,
+    let nat_ret_clean: |result_assessment|::NativeTermination = |result_assessment|::NativeTermination {
+        target_profile: |plan_and_wasm|::TARGET_PROFILE_LINUX_X64,
         status: exit0,
         can_exit: false
     };
-    let nat_ret_can_exit: |ra|::NativeTermination = |ra|::NativeTermination {
-        target_profile: |pw|::TARGET_PROFILE_LINUX_X64,
+    let nat_ret_can_exit: |result_assessment|::NativeTermination = |result_assessment|::NativeTermination {
+        target_profile: |plan_and_wasm|::TARGET_PROFILE_LINUX_X64,
         status: exit0,
         can_exit: true
     };
-    require_true(|ra|::psi_expect_return(psi_ret) == |ra|::ENGINE_OK);
-    require_true(|ra|::psi_expect_return(psi_exit7) == |ra|::ENGINE_FAILED);
-    require_true(|ra|::native_expect_return(nat_ret_clean) == |ra|::ENGINE_OK);
-    require_true(|ra|::native_expect_return(nat_ret_can_exit) == |ra|::ENGINE_INCOMPLETE);
-    require_true(|ra|::native_matches_psi_termination(nat_ret_clean, psi_ret, |pw|::TARGET_PROFILE_LINUX_X64, true) == |ra|::MATCH_AGREES);
-    require_true(|ra|::native_matches_psi_termination(nat_ret_can_exit, psi_ret, |pw|::TARGET_PROFILE_LINUX_X64, true) == |ra|::MATCH_UNVERIFIED);
-    require_true(|ra|::native_matches_psi_termination(nat_ret_clean, psi_exit7, |pw|::TARGET_PROFILE_LINUX_X64, true) == |ra|::MATCH_DIFFERS);
+    require_true(|result_assessment|::psi_expect_return(psi_ret) == |result_assessment|::ENGINE_OK);
+    require_true(|result_assessment|::psi_expect_return(psi_exit7) == |result_assessment|::ENGINE_FAILED);
+    require_true(|result_assessment|::native_expect_return(nat_ret_clean) == |result_assessment|::ENGINE_OK);
+    require_true(|result_assessment|::native_expect_return(nat_ret_can_exit) == |result_assessment|::ENGINE_INCOMPLETE);
+    require_true(|result_assessment|::native_matches_psi_termination(nat_ret_clean, psi_ret, |plan_and_wasm|::TARGET_PROFILE_LINUX_X64, true) == |result_assessment|::MATCH_AGREES);
+    require_true(|result_assessment|::native_matches_psi_termination(nat_ret_can_exit, psi_ret, |plan_and_wasm|::TARGET_PROFILE_LINUX_X64, true) == |result_assessment|::MATCH_UNVERIFIED);
+    require_true(|result_assessment|::native_matches_psi_termination(nat_ret_clean, psi_exit7, |plan_and_wasm|::TARGET_PROFILE_LINUX_X64, true) == |result_assessment|::MATCH_DIFFERS);
 
     // 3. Stream byte diffs (`result/streams.rs::tests`).
     let out_full: [u8; 2] = [255u8, 66u8];
     let out_short: [u8; 1] = [255u8];
     let err_full: [u8; 2] = [33u8, 10u8];
     let err_short: [u8; 1] = [33u8];
-    let sd_eq: |ra|::StreamDiff = |ra|::first_stream_difference(@out_full[..], @err_full[..], @out_full[..], @err_full[..]);
+    let sd_eq: |result_assessment|::StreamDiff = |result_assessment|::first_stream_difference(@out_full[..], @err_full[..], @out_full[..], @err_full[..]);
     require_true(!sd_eq.differs);
-    let sd_out: |ra|::StreamDiff = |ra|::first_stream_difference(@out_full[..], @err_full[..], @out_short[..], @err_short[0u64..0u64]);
-    require_true(sd_out.differs && sd_out.stream == |ra|::STREAM_STDOUT && sd_out.offset == 1u64);
-    let sd_err: |ra|::StreamDiff = |ra|::first_stream_difference(@out_full[..], @err_full[..], @out_full[..], @err_short[..]);
-    require_true(sd_err.differs && sd_err.stream == |ra|::STREAM_STDERR && sd_err.offset == 1u64);
+    let sd_out: |result_assessment|::StreamDiff = |result_assessment|::first_stream_difference(
+        @out_full[..],
+        @err_full[..],
+        @out_short[..],
+        @err_short[0u64..0u64]
+    );
+    require_true(sd_out.differs && sd_out.stream == |result_assessment|::STREAM_STDOUT && sd_out.offset == 1u64);
+    let sd_err: |result_assessment|::StreamDiff = |result_assessment|::first_stream_difference(@out_full[..], @err_full[..], @out_full[..], @err_short[..]);
+    require_true(sd_err.differs && sd_err.stream == |result_assessment|::STREAM_STDERR && sd_err.offset == 1u64);
 
     // 4. Full observation comparison & dual-engine assessment (`result.rs`).
     let empty_pool: [u8; 1] = [0u8];
-    let empty_files: [|fo|::ObservedFileEntry; 1] = [|fo|::ObservedFileEntry { path: |fo|::ByteSpan { start: 0u64, len: 0u64 }, kind: |fo|::FILE_OBS_ABSENT, content: |fo|::ByteSpan { start: 0u64, len: 0u64 } }];
-    let cmp_ok: |ra|::CompareObservationsResult = |ra|::compare_observations(
+    let empty_files: [|file_observations|::ObservedFileEntry; 1] = [|file_observations|::ObservedFileEntry { path: |file_observations|::ByteSpan { start: 0u64, len: 0u64 }, kind: |file_observations|::FILE_OBS_ABSENT, content: |file_observations|::ByteSpan { start: 0u64, len: 0u64 } }];
+    let cmp_ok: |result_assessment|::CompareObservationsResult = |result_assessment|::compare_observations(
         psi_ret,
         @out_full[..],
         @err_full[..],
@@ -482,13 +536,13 @@ public machine test_process_exit_stream_diffs_and_result_assessment()
         @err_full[..],
         @empty_pool[..],
         @empty_files[0u64..0u64],
-        |pw|::TARGET_PROFILE_LINUX_X64,
+        |plan_and_wasm|::TARGET_PROFILE_LINUX_X64,
         true
     );
-    require_true(cmp_ok.verdict == |ra|::OBS_CMP_AGREES);
+    require_true(cmp_ok.verdict == |result_assessment|::OBS_CMP_AGREES);
 
     // Unverified termination still reports stream diff first if streams differ (`result.rs`).
-    let cmp_unver_stream: |ra|::CompareObservationsResult = |ra|::compare_observations(
+    let cmp_unver_stream: |result_assessment|::CompareObservationsResult = |result_assessment|::compare_observations(
         psi_ret,
         @out_full[..],
         @err_full[..],
@@ -499,13 +553,13 @@ public machine test_process_exit_stream_diffs_and_result_assessment()
         @err_full[..],
         @empty_pool[..],
         @empty_files[0u64..0u64],
-        |pw|::TARGET_PROFILE_LINUX_X64,
+        |plan_and_wasm|::TARGET_PROFILE_LINUX_X64,
         true
     );
-    require_true(cmp_unver_stream.verdict == |ra|::OBS_CMP_STDOUT_DIFFERS && cmp_unver_stream.diff_offset == 1u64);
+    require_true(cmp_unver_stream.verdict == |result_assessment|::OBS_CMP_STDOUT_DIFFERS && cmp_unver_stream.diff_offset == 1u64);
 
     // Unverified termination with matching streams/files reports OBS_CMP_TERMINATION_UNVERIFIED.
-    let cmp_unver: |ra|::CompareObservationsResult = |ra|::compare_observations(
+    let cmp_unver: |result_assessment|::CompareObservationsResult = |result_assessment|::compare_observations(
         psi_ret,
         @out_full[..],
         @err_full[..],
@@ -516,457 +570,641 @@ public machine test_process_exit_stream_diffs_and_result_assessment()
         @err_full[..],
         @empty_pool[..],
         @empty_files[0u64..0u64],
-        |pw|::TARGET_PROFILE_LINUX_X64,
+        |plan_and_wasm|::TARGET_PROFILE_LINUX_X64,
         true
     );
-    require_true(cmp_unver.verdict == |ra|::OBS_CMP_TERMINATION_UNVERIFIED);
+    require_true(cmp_unver.verdict == |result_assessment|::OBS_CMP_TERMINATION_UNVERIFIED);
 
     // Assessment matrix (`result.rs::assess`).
-    let a_ok: |ra|::AssessmentOutcome = |ra|::assess_registered_test(
-        |ra|::ENGINE_OK,
+    let a_ok: |result_assessment|::AssessmentOutcome = |result_assessment|::assess_registered_test(
+        |result_assessment|::ENGINE_OK,
         true,
-        |ra|::ENGINE_OK,
-        |pw|::EXECUTION_MODE_COMPARE,
+        |result_assessment|::ENGINE_OK,
+        |plan_and_wasm|::EXECUTION_MODE_COMPARE,
         true,
-        |ra|::OBS_CMP_AGREES
+        |result_assessment|::OBS_CMP_AGREES
     );
     require_true(!a_ok.failed && a_ok.psi_passed && a_ok.native_passed && !a_ok.has_unavailable);
-    let missing_native: |ra|::AssessmentOutcome = |ra|::assess_registered_test(
-        |ra|::ENGINE_OK,
+    let missing_native: |result_assessment|::AssessmentOutcome = |result_assessment|::assess_registered_test(
+        |result_assessment|::ENGINE_OK,
         false,
-        |ra|::ENGINE_OK,
-        |pw|::EXECUTION_MODE_COMPARE,
+        |result_assessment|::ENGINE_OK,
+        |plan_and_wasm|::EXECUTION_MODE_COMPARE,
         true,
-        |ra|::OBS_CMP_AGREES
+        |result_assessment|::OBS_CMP_AGREES
     );
-    require_true(missing_native.failed && missing_native.compare_verdict == |ra|::OBS_CMP_MISSING_OBSERVATION);
-    let missing_psi: |ra|::AssessmentOutcome = |ra|::assess_registered_test(
-        |ra|::ENGINE_UNAVAILABLE,
+    require_true(missing_native.failed && missing_native.compare_verdict == |result_assessment|::OBS_CMP_MISSING_OBSERVATION);
+    let missing_psi: |result_assessment|::AssessmentOutcome = |result_assessment|::assess_registered_test(
+        |result_assessment|::ENGINE_UNAVAILABLE,
         true,
-        |ra|::ENGINE_OK,
-        |pw|::EXECUTION_MODE_COMPARE,
+        |result_assessment|::ENGINE_OK,
+        |plan_and_wasm|::EXECUTION_MODE_COMPARE,
         true,
-        |ra|::OBS_CMP_AGREES
+        |result_assessment|::OBS_CMP_AGREES
     );
-    require_true(missing_psi.failed && missing_psi.compare_verdict == |ra|::OBS_CMP_MISSING_OBSERVATION);
-    let a_cmp_fail: |ra|::AssessmentOutcome = |ra|::assess_registered_test(
-        |ra|::ENGINE_OK,
+    require_true(missing_psi.failed && missing_psi.compare_verdict == |result_assessment|::OBS_CMP_MISSING_OBSERVATION);
+    let a_cmp_fail: |result_assessment|::AssessmentOutcome = |result_assessment|::assess_registered_test(
+        |result_assessment|::ENGINE_OK,
         true,
-        |ra|::ENGINE_OK,
-        |pw|::EXECUTION_MODE_COMPARE,
+        |result_assessment|::ENGINE_OK,
+        |plan_and_wasm|::EXECUTION_MODE_COMPARE,
         true,
-        |ra|::OBS_CMP_STDOUT_DIFFERS
+        |result_assessment|::OBS_CMP_STDOUT_DIFFERS
     );
-    require_true(a_cmp_fail.failed && a_cmp_fail.compare_verdict == |ra|::OBS_CMP_STDOUT_DIFFERS);
-    let a_avail_unavail: |ra|::AssessmentOutcome = |ra|::assess_registered_test(
-        |ra|::ENGINE_OK,
+    require_true(a_cmp_fail.failed && a_cmp_fail.compare_verdict == |result_assessment|::OBS_CMP_STDOUT_DIFFERS);
+    let a_avail_unavail: |result_assessment|::AssessmentOutcome = |result_assessment|::assess_registered_test(
+        |result_assessment|::ENGINE_OK,
         true,
-        |ra|::ENGINE_UNAVAILABLE,
-        |pw|::EXECUTION_MODE_AVAILABLE,
+        |result_assessment|::ENGINE_UNAVAILABLE,
+        |plan_and_wasm|::EXECUTION_MODE_AVAILABLE,
         false,
-        |ra|::OBS_CMP_AGREES
+        |result_assessment|::OBS_CMP_AGREES
     );
     require_true(!a_avail_unavail.failed && a_avail_unavail.psi_passed && a_avail_unavail.has_unavailable);
-    let a_all_unavail: |ra|::AssessmentOutcome = |ra|::assess_registered_test(
-        |ra|::ENGINE_UNAVAILABLE,
+    let a_all_unavail: |result_assessment|::AssessmentOutcome = |result_assessment|::assess_registered_test(
+        |result_assessment|::ENGINE_UNAVAILABLE,
         true,
-        |ra|::ENGINE_UNAVAILABLE,
-        |pw|::EXECUTION_MODE_AVAILABLE,
+        |result_assessment|::ENGINE_UNAVAILABLE,
+        |plan_and_wasm|::EXECUTION_MODE_AVAILABLE,
         false,
-        |ra|::OBS_CMP_AGREES
+        |result_assessment|::OBS_CMP_AGREES
     );
     require_true(a_all_unavail.failed && a_all_unavail.has_unavailable);
-    let a_bad_psi: |ra|::AssessmentOutcome = |ra|::assess_registered_test(
+    let a_bad_psi: |result_assessment|::AssessmentOutcome = |result_assessment|::assess_registered_test(
         99u8,
         true,
-        |ra|::ENGINE_OK,
-        |pw|::EXECUTION_MODE_AVAILABLE,
+        |result_assessment|::ENGINE_OK,
+        |plan_and_wasm|::EXECUTION_MODE_AVAILABLE,
         false,
-        |ra|::OBS_CMP_AGREES
+        |result_assessment|::OBS_CMP_AGREES
     );
     require_true(a_bad_psi.failed);
-    let a_bad_native: |ra|::AssessmentOutcome = |ra|::assess_registered_test(
-        |ra|::ENGINE_OK,
+    let a_bad_native: |result_assessment|::AssessmentOutcome = |result_assessment|::assess_registered_test(
+        |result_assessment|::ENGINE_OK,
         true,
         99u8,
-        |pw|::EXECUTION_MODE_AVAILABLE,
+        |plan_and_wasm|::EXECUTION_MODE_AVAILABLE,
         false,
-        |ra|::OBS_CMP_AGREES
+        |result_assessment|::OBS_CMP_AGREES
     );
     require_true(a_bad_native.failed);
-    let a_bad_mode: |ra|::AssessmentOutcome = |ra|::assess_registered_test(|ra|::ENGINE_OK, true, |ra|::ENGINE_OK, 99u8, true, |ra|::OBS_CMP_AGREES);
+    let a_bad_mode: |result_assessment|::AssessmentOutcome = |result_assessment|::assess_registered_test(
+        |result_assessment|::ENGINE_OK,
+        true,
+        |result_assessment|::ENGINE_OK,
+        99u8,
+        true,
+        |result_assessment|::OBS_CMP_AGREES
+    );
     require_true(a_bad_mode.failed);
 }
 
 public machine test_binding_inventory_receipt_and_canonical_order()
     satisfies FileObservationsTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    require_true(|bi|::validate_binding_inventory_receipt(false, false) == |bi|::INVENTORY_NO_RUNTIME_RECEIPT);
-    require_true(|bi|::validate_binding_inventory_receipt(true, false) == |bi|::INVENTORY_LOST_PSI_INVENTORY);
-    require_true(|bi|::validate_binding_inventory_receipt(true, true) == |bi|::INVENTORY_OK);
+    require_true(|bindings_inventory|::validate_binding_inventory_receipt(false, false) == |bindings_inventory|::INVENTORY_NO_RUNTIME_RECEIPT);
+    require_true(|bindings_inventory|::validate_binding_inventory_receipt(true, false) == |bindings_inventory|::INVENTORY_LOST_PSI_INVENTORY);
+    require_true(|bindings_inventory|::validate_binding_inventory_receipt(true, true) == |bindings_inventory|::INVENTORY_OK);
 
-    let raw: [|bi|::BindingInventoryRow; 3] = [
-        |bi|::BindingInventoryRow {
+    let raw: [|bindings_inventory|::BindingInventoryRow; 3] = [
+        |bindings_inventory|::BindingInventoryRow {
             program_fingerprint: 200u64,
             boundary_id: 2u32,
-            mechanism: |bi|::BINDING_SYSCALL,
+            mechanism: |bindings_inventory|::BINDING_SYSCALL,
             target_id: 60u64,
             secondary_id: 0u64
         },
-        |bi|::BindingInventoryRow {
+        |bindings_inventory|::BindingInventoryRow {
             program_fingerprint: 100u64,
             boundary_id: 5u32,
-            mechanism: |bi|::BINDING_IMPORT_ELF_VERSIONED,
+            mechanism: |bindings_inventory|::BINDING_IMPORT_ELF_VERSIONED,
             target_id: 1u64,
             secondary_id: 2u64
         },
-        |bi|::BindingInventoryRow {
+        |bindings_inventory|::BindingInventoryRow {
             program_fingerprint: 100u64,
             boundary_id: 1u32,
-            mechanism: |bi|::BINDING_PROVIDER_MACHINE,
+            mechanism: |bindings_inventory|::BINDING_PROVIDER_MACHINE,
             target_id: 7u64,
             secondary_id: 0u64
         }
     ];
-    mutable out: [|bi|::BindingInventoryRow; 4];
-    let ok: |bi|::CollectBindingsOutcome = |bi|::collect_binding_inventory(true, true, @raw[..], @mutable out[..]);
-    require_true(ok.status == |bi|::INVENTORY_OK && ok.count == 3u64 && !ok.is_none);
+    mutable out: [|bindings_inventory|::BindingInventoryRow; 4];
+    let ok: |bindings_inventory|::CollectBindingsOutcome = |bindings_inventory|::collect_binding_inventory(true, true, @raw[..], @mutable out[..]);
+    require_true(ok.status == |bindings_inventory|::INVENTORY_OK && ok.count == 3u64 && !ok.is_none);
     require_true(out[0u64].program_fingerprint == 100u64 && out[0u64].boundary_id == 1u32);
     require_true(out[1u64].program_fingerprint == 100u64 && out[1u64].boundary_id == 5u32);
     require_true(out[2u64].program_fingerprint == 200u64 && out[2u64].boundary_id == 2u32);
 
     // Empty bindings list reports `is_none = true` ("bindings: none").
-    let empty_ok: |bi|::CollectBindingsOutcome = |bi|::collect_binding_inventory(true, true, @raw[0u64..0u64], @mutable out[..]);
-    require_true(empty_ok.status == |bi|::INVENTORY_OK && empty_ok.count == 0u64 && empty_ok.is_none);
+    let empty_ok: |bindings_inventory|::CollectBindingsOutcome = |bindings_inventory|::collect_binding_inventory(true, true, @raw[0u64..0u64], @mutable out[..]);
+    require_true(empty_ok.status == |bindings_inventory|::INVENTORY_OK && empty_ok.count == 0u64 && empty_ok.is_none);
 }
 
 public machine test_registered_tests_use_the_per_test_psi_allowance()
     satisfies FileObservationsTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    require_true(|es|::resolve_test_work_budget(false, 0u64) == 100000000u64);
-    require_true(|es|::resolve_test_work_budget(true, 1u64) == 1u64);
-    require_true(|es|::resolve_test_work_budget(true, 1500000000u64) == 1500000000u64);
+    require_true(|execution_scheduling|::resolve_test_work_budget(false, 0u64) == 100000000u64);
+    require_true(|execution_scheduling|::resolve_test_work_budget(true, 1u64) == 1u64);
+    require_true(|execution_scheduling|::resolve_test_work_budget(true, 1500000000u64) == 1500000000u64);
 }
 
 public machine test_execution_scheduling_capture_and_psi_adapters()
     satisfies FileObservationsTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     // Worker count respects active budget, 16-worker ceiling, and bucket length
-    require_true(|es|::cohort_worker_count(259u64, true, 2u64, 32u64) == 2u64);
-    require_true(|es|::cohort_worker_count(1u64, true, 2u64, 32u64) == 1u64);
-    require_true(|es|::cohort_worker_count(100u64, false, 0u64, 64u64) == 16u64);
-    require_true(|es|::cohort_worker_count(0u64, false, 0u64, 8u64) == 1u64);
+    require_true(|execution_scheduling|::cohort_worker_count(259u64, true, 2u64, 32u64) == 2u64);
+    require_true(|execution_scheduling|::cohort_worker_count(1u64, true, 2u64, 32u64) == 1u64);
+    require_true(|execution_scheduling|::cohort_worker_count(100u64, false, 0u64, 64u64) == 16u64);
+    require_true(|execution_scheduling|::cohort_worker_count(0u64, false, 0u64, 8u64) == 1u64);
 
     // Cohort grouping: non-Wasm promotes size >= 2 groups, leaves size-1 as singles; Wasm keeps all singles
     let keys: [u64; 5] = [10u64, 20u64, 10u64, 30u64, 20u64];
     mutable cohort_ids: [u64; 5];
     mutable is_cohort: [bool8; 5];
-    let native_summary: |es|::CohortPlanSummary = |es|::partition_tests_into_cohorts(@keys[..], false, @mutable cohort_ids[..], @mutable is_cohort[..]);
+    let native_summary: |execution_scheduling|::CohortPlanSummary = |execution_scheduling|::partition_tests_into_cohorts(
+        @keys[..],
+        false,
+        @mutable cohort_ids[..],
+        @mutable is_cohort[..]
+    );
     require_true(native_summary.cohort_count == 2u64 && native_summary.cohort_test_count == 4u64 && native_summary.single_test_count == 1u64);
     require_true(is_cohort[0u64] && is_cohort[2u64] && cohort_ids[0u64] == cohort_ids[2u64] && cohort_ids[0u64] == 0u64);
     require_true(is_cohort[1u64] && is_cohort[4u64] && cohort_ids[1u64] == cohort_ids[4u64] && cohort_ids[1u64] == 1u64);
     require_true(!is_cohort[3u64]);
 
-    let wasm_summary: |es|::CohortPlanSummary = |es|::partition_tests_into_cohorts(@keys[..], true, @mutable cohort_ids[..], @mutable is_cohort[..]);
+    let wasm_summary: |execution_scheduling|::CohortPlanSummary = |execution_scheduling|::partition_tests_into_cohorts(
+        @keys[..],
+        true,
+        @mutable cohort_ids[..],
+        @mutable is_cohort[..]
+    );
     require_true(wasm_summary.cohort_count == 0u64 && wasm_summary.cohort_test_count == 0u64 && wasm_summary.single_test_count == 5u64);
     require_true(!is_cohort[0u64] && !is_cohort[4u64]);
 
     // Standard input sourcing & native capture error mapping
-    require_true(|es|::resolve_standard_input_mode(true, |pw|::TARGET_PROFILE_WASM32_FREESTANDING) == |es|::STDIN_EXPLICIT);
-    require_true(|es|::resolve_standard_input_mode(false, |pw|::TARGET_PROFILE_LINUX_X64) == |es|::STDIN_EMPTY_PIPE);
-    require_true(|es|::resolve_standard_input_mode(false, |pw|::TARGET_PROFILE_WASM32_FREESTANDING) == |es|::STDIN_NONE);
-    require_true(|es|::classify_native_capture_error(|es|::CAPTURE_ERR_SPAWN, false) == |ra|::ENGINE_UNAVAILABLE);
-    require_true(|es|::classify_native_capture_error(|es|::CAPTURE_ERR_INVALID_LIMITS, false) == |ra|::ENGINE_FAILED);
-    require_true(|es|::classify_native_capture_error(|es|::CAPTURE_ERR_TIMED_OUT, false) == |ra|::ENGINE_INCOMPLETE);
-    require_true(|es|::classify_native_capture_error(|es|::CAPTURE_ERR_NONE, true) == |ra|::ENGINE_INCOMPLETE);
-    require_true(|es|::classify_native_capture_error(|es|::CAPTURE_ERR_NONE, false) == |ra|::ENGINE_OK);
+    require_true(|execution_scheduling|::resolve_standard_input_mode(true, |plan_and_wasm|::TARGET_PROFILE_WASM32_FREESTANDING) == |execution_scheduling|::STDIN_EXPLICIT);
+    require_true(|execution_scheduling|::resolve_standard_input_mode(false, |plan_and_wasm|::TARGET_PROFILE_LINUX_X64) == |execution_scheduling|::STDIN_EMPTY_PIPE);
+    require_true(|execution_scheduling|::resolve_standard_input_mode(false, |plan_and_wasm|::TARGET_PROFILE_WASM32_FREESTANDING) == |execution_scheduling|::STDIN_NONE);
+    require_true(|execution_scheduling|::classify_native_capture_error(|execution_scheduling|::CAPTURE_ERR_SPAWN, false) == |result_assessment|::ENGINE_UNAVAILABLE);
+    require_true(|execution_scheduling|::classify_native_capture_error(|execution_scheduling|::CAPTURE_ERR_INVALID_LIMITS, false) == |result_assessment|::ENGINE_FAILED);
+    require_true(|execution_scheduling|::classify_native_capture_error(|execution_scheduling|::CAPTURE_ERR_TIMED_OUT, false) == |result_assessment|::ENGINE_INCOMPLETE);
+    require_true(|execution_scheduling|::classify_native_capture_error(|execution_scheduling|::CAPTURE_ERR_NONE, true) == |result_assessment|::ENGINE_INCOMPLETE);
+    require_true(|execution_scheduling|::classify_native_capture_error(|execution_scheduling|::CAPTURE_ERR_NONE, false) == |result_assessment|::ENGINE_OK);
 
     // Psi runtime error & execution status mapping
-    require_true(|es|::map_psi_runtime_error(true, false, true) == |ra|::ENGINE_INCOMPLETE);
-    require_true(|es|::map_psi_runtime_error(false, true, true) == |ra|::ENGINE_INCOMPLETE);
-    require_true(|es|::map_psi_runtime_error(false, false, true) == |ra|::ENGINE_UNAVAILABLE);
-    require_true(|es|::map_psi_runtime_error(false, false, false) == |ra|::ENGINE_FAILED);
+    require_true(|execution_scheduling|::map_psi_runtime_error(true, false, true) == |result_assessment|::ENGINE_INCOMPLETE);
+    require_true(|execution_scheduling|::map_psi_runtime_error(false, true, true) == |result_assessment|::ENGINE_INCOMPLETE);
+    require_true(|execution_scheduling|::map_psi_runtime_error(false, false, true) == |result_assessment|::ENGINE_UNAVAILABLE);
+    require_true(|execution_scheduling|::map_psi_runtime_error(false, false, false) == |result_assessment|::ENGINE_FAILED);
 
-    let psi_ret: |es|::PsiExecutionClassification = |es|::classify_psi_execution_status(|es|::PSI_STATUS_COMPLETE_UNIT, 0i32, 0u8);
-    require_true(psi_ret.engine_status == |ra|::ENGINE_OK && psi_ret.termination_kind == |ra|::PSI_TERM_RETURNED);
-    let psi_exit: |es|::PsiExecutionClassification = |es|::classify_psi_execution_status(|es|::PSI_STATUS_EXTERNAL_COMPLETION, 42i32, 0u8);
-    require_true(psi_exit.engine_status == |ra|::ENGINE_OK && psi_exit.termination_kind == |ra|::PSI_TERM_EXITED && psi_exit.exit_code == 42i32);
-    require_true(|es|::classify_psi_execution_status(|es|::PSI_STATUS_SPONSOR_EXHAUSTED, 0i32, 0u8).engine_status == |ra|::ENGINE_INCOMPLETE);
-    require_true(|es|::classify_psi_execution_status(|es|::PSI_STATUS_NON_UNIT_OR_OTHER, 0i32, 0u8).engine_status == |ra|::ENGINE_FAILED);
+    let psi_ret: |execution_scheduling|::PsiExecutionClassification = |execution_scheduling|::classify_psi_execution_status(
+        |execution_scheduling|::PSI_STATUS_COMPLETE_UNIT,
+        0i32,
+        0u8
+    );
+    require_true(psi_ret.engine_status == |result_assessment|::ENGINE_OK && psi_ret.termination_kind == |result_assessment|::PSI_TERM_RETURNED);
+    let psi_exit: |execution_scheduling|::PsiExecutionClassification = |execution_scheduling|::classify_psi_execution_status(
+        |execution_scheduling|::PSI_STATUS_EXTERNAL_COMPLETION,
+        42i32,
+        0u8
+    );
+    require_true(psi_exit.engine_status == |result_assessment|::ENGINE_OK && psi_exit.termination_kind == |result_assessment|::PSI_TERM_EXITED
+        && psi_exit.exit_code == 42i32);
+    require_true(|execution_scheduling|::classify_psi_execution_status(|execution_scheduling|::PSI_STATUS_SPONSOR_EXHAUSTED, 0i32, 0u8).engine_status == |result_assessment|::ENGINE_INCOMPLETE);
+    require_true(|execution_scheduling|::classify_psi_execution_status(|execution_scheduling|::PSI_STATUS_NON_UNIT_OR_OTHER, 0i32, 0u8).engine_status == |result_assessment|::ENGINE_FAILED);
 
     // Psi private filesystem mode selection & Windows private path validation
-    require_true(|es|::select_psi_filesystem_mode(false, |pw|::TARGET_PROFILE_LINUX_X64, |pw|::TARGET_PROFILE_LINUX_X64, false) == |es|::FS_MODE_STANDARD_STREAMS_ONLY);
-    require_true(|es|::select_psi_filesystem_mode(true, |pw|::TARGET_PROFILE_WASM32_WASI, |pw|::TARGET_PROFILE_LINUX_X64, false) == |es|::FS_MODE_PRIVATE_IN_MEMORY);
-    require_true(|es|::select_psi_filesystem_mode(true, |pw|::TARGET_PROFILE_WINDOWS_X64, |pw|::TARGET_PROFILE_WINDOWS_X64, true) == |es|::FS_MODE_WINDOWS_MAPPED_PRIVATE);
-    require_true(|es|::select_psi_filesystem_mode(true, |pw|::TARGET_PROFILE_WINDOWS_X64, |pw|::TARGET_PROFILE_LINUX_X64, false) == |es|::FS_MODE_UNAVAILABLE);
+    require_true(|execution_scheduling|::select_psi_filesystem_mode(
+        false,
+        |plan_and_wasm|::TARGET_PROFILE_LINUX_X64,
+        |plan_and_wasm|::TARGET_PROFILE_LINUX_X64,
+        false
+    ) == |execution_scheduling|::FS_MODE_STANDARD_STREAMS_ONLY);
+    require_true(|execution_scheduling|::select_psi_filesystem_mode(
+        true,
+        |plan_and_wasm|::TARGET_PROFILE_WASM32_WASI,
+        |plan_and_wasm|::TARGET_PROFILE_LINUX_X64,
+        false
+    ) == |execution_scheduling|::FS_MODE_PRIVATE_IN_MEMORY);
+    require_true(|execution_scheduling|::select_psi_filesystem_mode(
+        true,
+        |plan_and_wasm|::TARGET_PROFILE_WINDOWS_X64,
+        |plan_and_wasm|::TARGET_PROFILE_WINDOWS_X64,
+        true
+    ) == |execution_scheduling|::FS_MODE_WINDOWS_MAPPED_PRIVATE);
+    require_true(|execution_scheduling|::select_psi_filesystem_mode(
+        true,
+        |plan_and_wasm|::TARGET_PROFILE_WINDOWS_X64,
+        |plan_and_wasm|::TARGET_PROFILE_LINUX_X64,
+        false
+    ) == |execution_scheduling|::FS_MODE_UNAVAILABLE);
 
     let good_win: [u8; 11] = "dir/out.txt";
-    require_true(|es|::validate_windows_private_path(@good_win[..]) == |es|::WIN_PATH_OK);
+    require_true(|execution_scheduling|::validate_windows_private_path(@good_win[..]) == |execution_scheduling|::WIN_PATH_OK);
     let dotdot_win: [u8; 6] = "a/../b";
-    require_true(|es|::validate_windows_private_path(@dotdot_win[..]) == |es|::WIN_PATH_ERR_NOT_CANONICAL);
+    require_true(|execution_scheduling|::validate_windows_private_path(@dotdot_win[..]) == |execution_scheduling|::WIN_PATH_ERR_NOT_CANONICAL);
     let drive_win: [u8; 5] = "C:out";
-    require_true(|es|::validate_windows_private_path(@drive_win[..]) == |es|::WIN_PATH_ERR_SEPARATOR_OR_DRIVE);
+    require_true(|execution_scheduling|::validate_windows_private_path(@drive_win[..]) == |execution_scheduling|::WIN_PATH_ERR_SEPARATOR_OR_DRIVE);
     let bad_utf8: [u8; 2] = [255u8, 65u8];
-    require_true(|es|::validate_windows_private_path(@bad_utf8[..]) == |es|::WIN_PATH_ERR_INVALID_UTF8);
+    require_true(|execution_scheduling|::validate_windows_private_path(@bad_utf8[..]) == |execution_scheduling|::WIN_PATH_ERR_INVALID_UTF8);
 
-    require_true(|es|::classify_windows_private_walk_step(false, |es|::FILE_ATTRIBUTE_REPARSE_POINT, false, true, true) == |es|::WIN_WALK_ERR_NOT_REGULAR_FILE);
-    require_true(|es|::classify_windows_private_walk_step(false, 0u32, false, true, false) == |es|::WIN_WALK_ABSENT);
-    require_true(|es|::classify_windows_private_walk_step(false, 0u32, true, false, true) == |es|::WIN_WALK_ERR_NOT_REGULAR_FILE);
-    require_true(|es|::classify_windows_private_walk_step(false, 0u32, false, true, true) == |es|::WIN_WALK_CONTINUE);
+    require_true(|execution_scheduling|::classify_windows_private_walk_step(false, |execution_scheduling|::FILE_ATTRIBUTE_REPARSE_POINT, false, true, true) == |execution_scheduling|::WIN_WALK_ERR_NOT_REGULAR_FILE);
+    require_true(|execution_scheduling|::classify_windows_private_walk_step(false, 0u32, false, true, false) == |execution_scheduling|::WIN_WALK_ABSENT);
+    require_true(|execution_scheduling|::classify_windows_private_walk_step(false, 0u32, true, false, true) == |execution_scheduling|::WIN_WALK_ERR_NOT_REGULAR_FILE);
+    require_true(|execution_scheduling|::classify_windows_private_walk_step(false, 0u32, false, true, true) == |execution_scheduling|::WIN_WALK_CONTINUE);
 }
 
 public machine test_native_psi_and_wasm_orchestration_contracts()
     satisfies FileObservationsTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     // 1. Native/Wasm staging (`native.rs::{stage, stage_cohort_entry}`).
-    let wasm_staged: |oc|::StagedTestOutcome = |oc|::stage_native_or_wasm_test(true, false, true, true, 77u64, false, false, false, false);
-    require_true(wasm_staged.engine_status == |ra|::ENGINE_OK && wasm_staged.staged_kind == |oc|::STAGED_KIND_WASM);
+    let wasm_staged: |orchestration_contracts|::StagedTestOutcome = |orchestration_contracts|::stage_native_or_wasm_test(
+        true,
+        false,
+        true,
+        true,
+        77u64,
+        false,
+        false,
+        false,
+        false
+    );
+    require_true(wasm_staged.engine_status == |result_assessment|::ENGINE_OK && wasm_staged.staged_kind == |orchestration_contracts|::STAGED_KIND_WASM);
     require_true(wasm_staged.can_exit && wasm_staged.has_cohort_entry && wasm_staged.cohort_entry_id == 77u64);
 
-    let native_staged: |oc|::StagedTestOutcome = |oc|::stage_native_or_wasm_test(false, true, false, false, 0u64, true, true, true, true);
-    require_true(native_staged.engine_status == |ra|::ENGINE_OK && native_staged.staged_kind == |oc|::STAGED_KIND_NATIVE);
+    let native_staged: |orchestration_contracts|::StagedTestOutcome = |orchestration_contracts|::stage_native_or_wasm_test(
+        false,
+        true,
+        false,
+        false,
+        0u64,
+        true,
+        true,
+        true,
+        true
+    );
+    require_true(native_staged.engine_status == |result_assessment|::ENGINE_OK && native_staged.staged_kind == |orchestration_contracts|::STAGED_KIND_NATIVE);
 
-    let missing_native: |oc|::StagedTestOutcome = |oc|::stage_native_or_wasm_test(false, false, false, false, 0u64, true, true, true, true);
-    require_true(missing_native.engine_status == |ra|::ENGINE_FAILED);
+    let missing_native: |orchestration_contracts|::StagedTestOutcome = |orchestration_contracts|::stage_native_or_wasm_test(
+        false,
+        false,
+        false,
+        false,
+        0u64,
+        true,
+        true,
+        true,
+        true
+    );
+    require_true(missing_native.engine_status == |result_assessment|::ENGINE_FAILED);
 
-    let temp_dir_failed: |oc|::StagedTestOutcome = |oc|::stage_native_or_wasm_test(false, true, false, false, 0u64, false, true, true, true);
-    require_true(temp_dir_failed.engine_status == |ra|::ENGINE_UNAVAILABLE);
+    let temp_directory_failed: |orchestration_contracts|::StagedTestOutcome = |orchestration_contracts|::stage_native_or_wasm_test(
+        false,
+        true,
+        false,
+        false,
+        0u64,
+        false,
+        true,
+        true,
+        true
+    );
+    require_true(temp_directory_failed.engine_status == |result_assessment|::ENGINE_UNAVAILABLE);
 
     // 2. Native bounded capture budget & outcome assessment (`native.rs::tests`).
-    let budget: |oc|::NativeCaptureBudgetSpec = |oc|::NativeCaptureBudgetSpec {
+    let budget: |orchestration_contracts|::NativeCaptureBudgetSpec = |orchestration_contracts|::NativeCaptureBudgetSpec {
         stdout_bytes: 3u64,
         stderr_bytes: 3u64,
         combined_output_bytes: 5u64,
-        file_capture_bytes: |es|::TEST_FILE_CAPTURE_BYTES
+        file_capture_bytes: |execution_scheduling|::TEST_FILE_CAPTURE_BYTES
     };
-    require_true(|oc|::validate_native_capture_budget(budget, 2u64, 3u64) == |es|::CAPTURE_ERR_NONE);
-    require_true(|oc|::validate_native_capture_budget(budget, 4u64, 0u64) == |es|::CAPTURE_ERR_OUTPUT_OVERFLOW);
-    require_true(|oc|::validate_native_capture_budget(budget, 3u64, 3u64) == |es|::CAPTURE_ERR_AGGREGATE_OVERFLOW);
+    require_true(|orchestration_contracts|::validate_native_capture_budget(budget, 2u64, 3u64) == |execution_scheduling|::CAPTURE_ERR_NONE);
+    require_true(|orchestration_contracts|::validate_native_capture_budget(budget, 4u64, 0u64) == |execution_scheduling|::CAPTURE_ERR_OUTPUT_OVERFLOW);
+    require_true(|orchestration_contracts|::validate_native_capture_budget(budget, 3u64, 3u64) == |execution_scheduling|::CAPTURE_ERR_AGGREGATE_OVERFLOW);
 
-    let ok_capture: |oc|::NativeCaptureAssessment = |oc|::assess_native_capture_outcome(
+    let ok_capture: |orchestration_contracts|::NativeCaptureAssessment = |orchestration_contracts|::assess_native_capture_outcome(
         native_staged,
         true,
         true,
-        |es|::CAPTURE_ERR_NONE,
+        |execution_scheduling|::CAPTURE_ERR_NONE,
         false,
         true,
-        |ra|::EXIT_OBS_EXITED,
+        |result_assessment|::EXIT_OBS_EXITED,
         0i32,
         2u64
     );
-    require_true(ok_capture.engine_status == |ra|::ENGINE_OK && ok_capture.declared_file_count == 2u64);
-    let file_err_capture: |oc|::NativeCaptureAssessment = |oc|::assess_native_capture_outcome(
+    require_true(ok_capture.engine_status == |result_assessment|::ENGINE_OK && ok_capture.declared_file_count == 2u64);
+    let file_err_capture: |orchestration_contracts|::NativeCaptureAssessment = |orchestration_contracts|::assess_native_capture_outcome(
         native_staged,
         true,
         true,
-        |es|::CAPTURE_ERR_NONE,
+        |execution_scheduling|::CAPTURE_ERR_NONE,
         false,
         false,
-        |ra|::EXIT_OBS_EXITED,
+        |result_assessment|::EXIT_OBS_EXITED,
         0i32,
         2u64
     );
-    require_true(file_err_capture.engine_status == |ra|::ENGINE_INCOMPLETE);
+    require_true(file_err_capture.engine_status == |result_assessment|::ENGINE_INCOMPLETE);
 
     // 3. Psi artifact preparation, cohort sharing vs reload, and sorted path binary search (`psi.rs`).
-    let shared_spilled: |oc|::PreparedPsiArtifact = |oc|::prepare_psi_artifact(|oc|::PSI_SOURCE_SHARED_SPILLED, true, true, true, |ra|::ENGINE_OK, 99u64);
+    let shared_spilled: |orchestration_contracts|::PreparedPsiArtifact = |orchestration_contracts|::prepare_psi_artifact(
+        |orchestration_contracts|::PSI_SOURCE_SHARED_SPILLED,
+        true,
+        true,
+        true,
+        |result_assessment|::ENGINE_OK,
+        99u64
+    );
     require_true(shared_spilled.has_cohort_entry && shared_spilled.cohort_entry_id == 99u64);
-    let resolved_preloaded: |oc|::ResolvedPsiExecution = |oc|::resolve_psi_artifact_source(true, shared_spilled, true, true, false);
-    require_true(resolved_preloaded.engine_status == |ra|::ENGINE_OK && resolved_preloaded.used_shared_preloaded && !resolved_preloaded.reloaded_from_spill);
-    let resolved_reloaded: |oc|::ResolvedPsiExecution = |oc|::resolve_psi_artifact_source(true, shared_spilled, false, false, true);
-    require_true(resolved_reloaded.engine_status == |ra|::ENGINE_OK && !resolved_reloaded.used_shared_preloaded && resolved_reloaded.reloaded_from_spill);
-    let missing_prepared: |oc|::ResolvedPsiExecution = |oc|::resolve_psi_artifact_source(false, shared_spilled, false, false, true);
-    require_true(missing_prepared.engine_status == |ra|::ENGINE_FAILED);
+    let resolved_preloaded: |orchestration_contracts|::ResolvedPsiExecution = |orchestration_contracts|::resolve_psi_artifact_source(
+        true,
+        shared_spilled,
+        true,
+        true,
+        false
+    );
+    require_true(resolved_preloaded.engine_status == |result_assessment|::ENGINE_OK && resolved_preloaded.used_shared_preloaded && !resolved_preloaded.reloaded_from_spill);
+    let resolved_reloaded: |orchestration_contracts|::ResolvedPsiExecution = |orchestration_contracts|::resolve_psi_artifact_source(
+        true,
+        shared_spilled,
+        false,
+        false,
+        true
+    );
+    require_true(resolved_reloaded.engine_status == |result_assessment|::ENGINE_OK && !resolved_reloaded.used_shared_preloaded && resolved_reloaded.reloaded_from_spill);
+    let missing_prepared: |orchestration_contracts|::ResolvedPsiExecution = |orchestration_contracts|::resolve_psi_artifact_source(
+        false,
+        shared_spilled,
+        false,
+        false,
+        true
+    );
+    require_true(missing_prepared.engine_status == |result_assessment|::ENGINE_FAILED);
 
     let sorted_keys: [u64; 4] = [10u64, 25u64, 40u64, 90u64];
-    require_true(|oc|::contains_sorted_path_key(@sorted_keys[..], 25u64));
-    require_true(|oc|::contains_sorted_path_key(@sorted_keys[..], 90u64));
-    require_true(!|oc|::contains_sorted_path_key(@sorted_keys[..], 33u64));
+    require_true(|orchestration_contracts|::contains_sorted_path_key(@sorted_keys[..], 25u64));
+    require_true(|orchestration_contracts|::contains_sorted_path_key(@sorted_keys[..], 90u64));
+    require_true(!|orchestration_contracts|::contains_sorted_path_key(@sorted_keys[..], 33u64));
 
     // 4. Wasmtime discovery precedence (`wasm.rs::discover_wasmtime_with`).
     let path_flags: [bool8; 3] = [false, true, true];
-    let env_ok: |oc|::WasmtimeDiscoveryOutcome = |oc|::discover_wasmtime_candidate(true, true, @path_flags[..], true);
-    require_true(env_ok.engine_status == |ra|::ENGINE_OK && env_ok.source_kind == |oc|::DISCOVERY_ENV_BIN);
+    let env_ok: |orchestration_contracts|::WasmtimeDiscoveryOutcome = |orchestration_contracts|::discover_wasmtime_candidate(true, true, @path_flags[..], true);
+    require_true(env_ok.engine_status == |result_assessment|::ENGINE_OK && env_ok.source_kind == |orchestration_contracts|::DISCOVERY_ENV_BIN);
     // Missing explicit OMEGA_WASMTIME_BIN must fail immediately without falling back to PATH.
-    let env_missing: |oc|::WasmtimeDiscoveryOutcome = |oc|::discover_wasmtime_candidate(true, false, @path_flags[..], true);
-    require_true(env_missing.engine_status == |ra|::ENGINE_UNAVAILABLE && env_missing.source_kind == |oc|::DISCOVERY_ERR_ENV_MISSING);
-    let path_hit: |oc|::WasmtimeDiscoveryOutcome = |oc|::discover_wasmtime_candidate(false, false, @path_flags[..], true);
-    require_true(path_hit.engine_status == |ra|::ENGINE_OK && path_hit.source_kind == |oc|::DISCOVERY_PATH_ENTRY && path_hit.matched_path_index == 1u64);
+    let env_missing: |orchestration_contracts|::WasmtimeDiscoveryOutcome = |orchestration_contracts|::discover_wasmtime_candidate(
+        true,
+        false,
+        @path_flags[..],
+        true
+    );
+    require_true(env_missing.engine_status == |result_assessment|::ENGINE_UNAVAILABLE && env_missing.source_kind == |orchestration_contracts|::DISCOVERY_ERR_ENV_MISSING);
+    let path_hit: |orchestration_contracts|::WasmtimeDiscoveryOutcome = |orchestration_contracts|::discover_wasmtime_candidate(
+        false,
+        false,
+        @path_flags[..],
+        true
+    );
+    require_true(path_hit.engine_status == |result_assessment|::ENGINE_OK && path_hit.source_kind == |orchestration_contracts|::DISCOVERY_PATH_ENTRY
+        && path_hit.matched_path_index == 1u64);
     let no_path_flags: [bool8; 2] = [false, false];
-    let default_hit: |oc|::WasmtimeDiscoveryOutcome = |oc|::discover_wasmtime_candidate(false, false, @no_path_flags[..], true);
-    require_true(default_hit.engine_status == |ra|::ENGINE_OK && default_hit.source_kind == |oc|::DISCOVERY_DEFAULT_PATH);
-    let none_found: |oc|::WasmtimeDiscoveryOutcome = |oc|::discover_wasmtime_candidate(false, false, @no_path_flags[..], false);
-    require_true(none_found.engine_status == |ra|::ENGINE_UNAVAILABLE && none_found.source_kind == |oc|::DISCOVERY_ERR_NOT_FOUND);
+    let default_hit: |orchestration_contracts|::WasmtimeDiscoveryOutcome = |orchestration_contracts|::discover_wasmtime_candidate(
+        false,
+        false,
+        @no_path_flags[..],
+        true
+    );
+    require_true(default_hit.engine_status == |result_assessment|::ENGINE_OK && default_hit.source_kind == |orchestration_contracts|::DISCOVERY_DEFAULT_PATH);
+    let none_found: |orchestration_contracts|::WasmtimeDiscoveryOutcome = |orchestration_contracts|::discover_wasmtime_candidate(
+        false,
+        false,
+        @no_path_flags[..],
+        false
+    );
+    require_true(none_found.engine_status == |result_assessment|::ENGINE_UNAVAILABLE && none_found.source_kind == |orchestration_contracts|::DISCOVERY_ERR_NOT_FOUND);
 
     // 5. WASI private path validation, invocation flags, and trap reconciliation (`wasm.rs`).
     let valid_rel: [u8; 12] = "sub/file.txt";
-    require_true(|oc|::validate_wasi_private_relative_path(@valid_rel[..]) == |oc|::WASI_PATH_OK);
+    require_true(|orchestration_contracts|::validate_wasi_private_relative_path(@valid_rel[..]) == |orchestration_contracts|::WASI_PATH_OK);
     let abs_path: [u8; 8] = "/etc/foo";
-    require_true(|oc|::validate_wasi_private_relative_path(@abs_path[..]) == |oc|::WASI_PATH_ERR_EMPTY_OR_ABSOLUTE);
+    require_true(|orchestration_contracts|::validate_wasi_private_relative_path(@abs_path[..]) == |orchestration_contracts|::WASI_PATH_ERR_EMPTY_OR_ABSOLUTE);
     let escape_path: [u8; 9] = "a/../b.tx";
-    require_true(|oc|::validate_wasi_private_relative_path(@escape_path[..]) == |oc|::WASI_PATH_ERR_ESCAPES_ROOT);
+    require_true(|orchestration_contracts|::validate_wasi_private_relative_path(@escape_path[..]) == |orchestration_contracts|::WASI_PATH_ERR_ESCAPES_ROOT);
 
     // Core Wasm module with shared memory flags = 0x03 (min=1, max=2, shared) -> sets threads+shared-memory.
     let shared_wasm: [u8; 15] = [
         0u8, 97u8, 115u8, 109u8, 1u8, 0u8, 0u8, 0u8, 5u8, 5u8, 1u8, 3u8, 1u8, 2u8, 0u8
     ];
-    let p2_flags: u32 = |oc|::plan_wasmtime_invocation_flags(|pw|::TARGET_PROFILE_WASM32_WASI_P2, false, @shared_wasm[..], true);
-    require_true((p2_flags & |oc|::WASM_FLAG_CAP_MALLOC_ARENAS) != 0u32);
-    require_true((p2_flags & |oc|::WASM_FLAG_COMPONENT_MODEL_CLI) != 0u32);
-    require_true((p2_flags & |oc|::WASM_FLAG_WASI_ARGV0) != 0u32);
-    require_true((p2_flags & |oc|::WASM_FLAG_WASI_PRIVATE_DIR) != 0u32);
-    require_true((p2_flags & |oc|::WASM_FLAG_SHARED_MEMORY_THREADS) != 0u32);
-    require_true((p2_flags & |oc|::WASM_FLAG_MEMORY64) == 0u32);
+    let p2_flags: u32 = |orchestration_contracts|::plan_wasmtime_invocation_flags(|plan_and_wasm|::TARGET_PROFILE_WASM32_WASI_P2, false, @shared_wasm[..], true);
+    require_true((p2_flags & |orchestration_contracts|::WASM_FLAG_CAP_MALLOC_ARENAS) != 0u32);
+    require_true((p2_flags & |orchestration_contracts|::WASM_FLAG_COMPONENT_MODEL_CLI) != 0u32);
+    require_true((p2_flags & |orchestration_contracts|::WASM_FLAG_WASI_ARGV0) != 0u32);
+    require_true((p2_flags & |orchestration_contracts|::WASM_FLAG_WASI_PRIVATE_DIR) != 0u32);
+    require_true((p2_flags & |orchestration_contracts|::WASM_FLAG_SHARED_MEMORY_THREADS) != 0u32);
+    require_true((p2_flags & |orchestration_contracts|::WASM_FLAG_MEMORY64) == 0u32);
 
-    let wasm64_flags: u32 = |oc|::plan_wasmtime_invocation_flags(|pw|::TARGET_PROFILE_WASM64_WASI, false, @shared_wasm[0..8], false);
-    require_true((wasm64_flags & |oc|::WASM_FLAG_CAP_MALLOC_ARENAS) != 0u32);
-    require_true((wasm64_flags & |oc|::WASM_FLAG_MEMORY64) != 0u32);
-    require_true((wasm64_flags & |oc|::WASM_FLAG_WASI_PRIVATE_DIR) == 0u32);
+    let wasm64_flags: u32 = |orchestration_contracts|::plan_wasmtime_invocation_flags(
+        |plan_and_wasm|::TARGET_PROFILE_WASM64_WASI,
+        false,
+        @shared_wasm[0..8],
+        false
+    );
+    require_true((wasm64_flags & |orchestration_contracts|::WASM_FLAG_CAP_MALLOC_ARENAS) != 0u32);
+    require_true((wasm64_flags & |orchestration_contracts|::WASM_FLAG_MEMORY64) != 0u32);
+    require_true((wasm64_flags & |orchestration_contracts|::WASM_FLAG_WASI_PRIVATE_DIR) == 0u32);
     // Non-Wasm or unknown target profiles fail closed with 0 flags.
-    require_true(|oc|::plan_wasmtime_invocation_flags(|pw|::TARGET_PROFILE_LINUX_X64, false, @shared_wasm[..], true) == 0u32);
-    require_true(|oc|::plan_wasmtime_invocation_flags(99u8, false, @shared_wasm[..], true) == 0u32);
+    require_true(|orchestration_contracts|::plan_wasmtime_invocation_flags(|plan_and_wasm|::TARGET_PROFILE_LINUX_X64, false, @shared_wasm[..], true) == 0u32);
+    require_true(|orchestration_contracts|::plan_wasmtime_invocation_flags(99u8, false, @shared_wasm[..], true) == 0u32);
 
     // Shared spilled cohort artifact with artifact_ok == false fails closed even when reload_ok is true.
-    let bad_shared_spilled: |oc|::PreparedPsiArtifact = |oc|::prepare_psi_artifact(|oc|::PSI_SOURCE_SHARED_SPILLED, false, true, true, |ra|::ENGINE_OK, 99u64);
-    require_true(|oc|::resolve_psi_artifact_source(true, bad_shared_spilled, false, false, true).engine_status == |ra|::ENGINE_FAILED);
+    let bad_shared_spilled: |orchestration_contracts|::PreparedPsiArtifact = |orchestration_contracts|::prepare_psi_artifact(
+        |orchestration_contracts|::PSI_SOURCE_SHARED_SPILLED,
+        false,
+        true,
+        true,
+        |result_assessment|::ENGINE_OK,
+        99u64
+    );
+    require_true(|orchestration_contracts|::resolve_psi_artifact_source(true, bad_shared_spilled, false, false, true).engine_status == |result_assessment|::ENGINE_FAILED);
 
     let trap_stderr: [u8; 56] = "user\nError: failed to run `t.wasm`\nCaused by:\nwasm trap:";
-    let trap_status: |oc|::WasmObservationStatus = |oc|::reconcile_wasm_observation_status(|ra|::EXIT_OBS_EXITED, 134i32, @trap_stderr[..]);
-    require_true(trap_status.engine_status == |ra|::ENGINE_OK && trap_status.exit_kind == |ra|::EXIT_OBS_WASM_TRAP);
+    let trap_status: |orchestration_contracts|::WasmObservationStatus = |orchestration_contracts|::reconcile_wasm_observation_status(
+        |result_assessment|::EXIT_OBS_EXITED,
+        134i32,
+        @trap_stderr[..]
+    );
+    require_true(trap_status.engine_status == |result_assessment|::ENGINE_OK && trap_status.exit_kind == |result_assessment|::EXIT_OBS_WASM_TRAP);
     require_true(trap_status.stripped_trap_trailer && trap_status.trimmed_stderr_length == 5u64);
 }
 
 public machine test_registered_tests_fail_closed_and_utf8_parity()
     satisfies FileObservationsTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     // 1. Unknown target_profile or host_profile fails closed in plan_test_engines instead of scheduling engines.
-    let bad_profiles: |pw|::PlannedEnginesResult = |pw|::plan_test_engines(
+    let bad_profiles: |plan_and_wasm|::PlannedEnginesResult = |plan_and_wasm|::plan_test_engines(
         99u8,
         true,
         99u8,
         false,
         false,
-        |pw|::ENGINE_POLICY_REQUIRED,
-        |pw|::ENGINE_POLICY_REQUIRED,
-        |pw|::EXECUTION_MODE_COMPARE
+        |plan_and_wasm|::ENGINE_POLICY_REQUIRED,
+        |plan_and_wasm|::ENGINE_POLICY_REQUIRED,
+        |plan_and_wasm|::EXECUTION_MODE_COMPARE
     );
     require_true(!bad_profiles.psi_scheduled && !bad_profiles.native_scheduled && !bad_profiles.has_native_destination);
 
     // 2. Failed Psi layouts with ENGINE_OK or invalid error tag never fail open to ENGINE_OK.
-    let bad_layout_ok: |oc|::PreparedPsiArtifact = |oc|::prepare_psi_artifact(|oc|::PSI_SOURCE_SHARED_SPILLED, true, true, false, |ra|::ENGINE_OK, 7u64);
-    require_true(|oc|::resolve_psi_artifact_source(true, bad_layout_ok, true, true, true).engine_status == |ra|::ENGINE_FAILED);
-    let bad_layout_tag: |oc|::PreparedPsiArtifact = |oc|::prepare_psi_artifact(|oc|::PSI_SOURCE_SHARED_SPILLED, true, true, false, 99u8, 7u64);
-    require_true(|oc|::resolve_psi_artifact_source(true, bad_layout_tag, true, true, true).engine_status == |ra|::ENGINE_FAILED);
+    let bad_layout_ok: |orchestration_contracts|::PreparedPsiArtifact = |orchestration_contracts|::prepare_psi_artifact(
+        |orchestration_contracts|::PSI_SOURCE_SHARED_SPILLED,
+        true,
+        true,
+        false,
+        |result_assessment|::ENGINE_OK,
+        7u64
+    );
+    require_true(|orchestration_contracts|::resolve_psi_artifact_source(true, bad_layout_ok, true, true, true).engine_status == |result_assessment|::ENGINE_FAILED);
+    let bad_layout_tag: |orchestration_contracts|::PreparedPsiArtifact = |orchestration_contracts|::prepare_psi_artifact(
+        |orchestration_contracts|::PSI_SOURCE_SHARED_SPILLED,
+        true,
+        true,
+        false,
+        99u8,
+        7u64
+    );
+    require_true(|orchestration_contracts|::resolve_psi_artifact_source(true, bad_layout_tag, true, true, true).engine_status == |result_assessment|::ENGINE_FAILED);
 
     // 3. Invalid exit_kind fails closed in assess_native_capture_outcome and reconcile_wasm_observation_status.
-    let native_staged: |oc|::StagedTestOutcome = |oc|::stage_native_or_wasm_test(false, true, false, false, 0u64, true, true, true, true);
-    let bad_native_exit: |oc|::NativeCaptureAssessment = |oc|::assess_native_capture_outcome(
+    let native_staged: |orchestration_contracts|::StagedTestOutcome = |orchestration_contracts|::stage_native_or_wasm_test(
+        false,
+        true,
+        false,
+        false,
+        0u64,
+        true,
+        true,
+        true,
+        true
+    );
+    let bad_native_exit: |orchestration_contracts|::NativeCaptureAssessment = |orchestration_contracts|::assess_native_capture_outcome(
         native_staged,
         true,
         true,
-        |es|::CAPTURE_ERR_NONE,
+        |execution_scheduling|::CAPTURE_ERR_NONE,
         false,
         true,
         99u8,
         0i32,
         0u64
     );
-    require_true(bad_native_exit.engine_status == |ra|::ENGINE_FAILED && bad_native_exit.termination_status_kind == |ra|::EXIT_OBS_NONE);
+    require_true(bad_native_exit.engine_status == |result_assessment|::ENGINE_FAILED && bad_native_exit.termination_status_kind == |result_assessment|::EXIT_OBS_NONE);
 
     let empty_err: [u8; 0] = [];
-    let bad_wasm_exit: |oc|::WasmObservationStatus = |oc|::reconcile_wasm_observation_status(99u8, 0i32, @empty_err[..]);
-    require_true(bad_wasm_exit.engine_status == |ra|::ENGINE_FAILED && bad_wasm_exit.exit_kind == |ra|::EXIT_OBS_NONE);
+    let bad_wasm_exit: |orchestration_contracts|::WasmObservationStatus = |orchestration_contracts|::reconcile_wasm_observation_status(
+        99u8,
+        0i32,
+        @empty_err[..]
+    );
+    require_true(bad_wasm_exit.engine_status == |result_assessment|::ENGINE_FAILED && bad_wasm_exit.exit_kind == |result_assessment|::EXIT_OBS_NONE);
 
     // 4. Unsorted path keys fail closed in contains_sorted_path_key.
     let unsorted_keys: [u64; 3] = [40u64, 10u64, 25u64];
-    require_true(!|oc|::contains_sorted_path_key(@unsorted_keys[..], 10u64));
-    require_true(!|oc|::contains_sorted_path_key(@unsorted_keys[..], 40u64));
+    require_true(!|orchestration_contracts|::contains_sorted_path_key(@unsorted_keys[..], 10u64));
+    require_true(!|orchestration_contracts|::contains_sorted_path_key(@unsorted_keys[..], 40u64));
 
     // 5. Rust parity: validate_wasi_private_relative_path accepts valid multibyte UTF-8 ("café.txt")
     //    and rejects invalid UTF-8 sequences.
     let utf8_cafe: [u8; 9] = [99u8, 97u8, 102u8, 195u8, 169u8, 46u8, 116u8, 120u8, 116u8];
-    require_true(|oc|::validate_wasi_private_relative_path(@utf8_cafe[..]) == |oc|::WASI_PATH_OK);
+    require_true(|orchestration_contracts|::validate_wasi_private_relative_path(@utf8_cafe[..]) == |orchestration_contracts|::WASI_PATH_OK);
     let invalid_utf8: [u8; 3] = [97u8, 195u8, 40u8];
-    require_true(|oc|::validate_wasi_private_relative_path(@invalid_utf8[..]) == |oc|::WASI_PATH_ERR_INVALID_UTF8);
+    require_true(|orchestration_contracts|::validate_wasi_private_relative_path(@invalid_utf8[..]) == |orchestration_contracts|::WASI_PATH_ERR_INVALID_UTF8);
 }
 
 public machine test_wired_all_registered_tests_entrypoints()
     satisfies FileObservationsTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     // 1. bindings_inventory.omg (positive vs fail-closed missing runtime/artifact)
-    require_true(|rte|::reg_tests_validate_binding_inventory_receipt(true, true) == |bi|::INVENTORY_OK);
-    require_true(|rte|::reg_tests_validate_binding_inventory_receipt(false, true) == |bi|::INVENTORY_NO_RUNTIME_RECEIPT);
-    require_true(|rte|::reg_tests_validate_binding_inventory_receipt(true, false) == |bi|::INVENTORY_LOST_PSI_INVENTORY);
+    require_true(|registered_tests|::reg_tests_validate_binding_inventory_receipt(true, true) == |bindings_inventory|::INVENTORY_OK);
+    require_true(|registered_tests|::reg_tests_validate_binding_inventory_receipt(false, true) == |bindings_inventory|::INVENTORY_NO_RUNTIME_RECEIPT);
+    require_true(|registered_tests|::reg_tests_validate_binding_inventory_receipt(true, false) == |bindings_inventory|::INVENTORY_LOST_PSI_INVENTORY);
 
     // 2. execution_scheduling.omg
-    require_true(|rte|::reg_tests_cohort_worker_count(4u64, false, 1u64, 8u64) == 4u64);
-    require_true(|rte|::reg_tests_cohort_worker_count(4u64, true, 2u64, 8u64) == 2u64);
+    require_true(|registered_tests|::reg_tests_cohort_worker_count(4u64, false, 1u64, 8u64) == 4u64);
+    require_true(|registered_tests|::reg_tests_cohort_worker_count(4u64, true, 2u64, 8u64) == 2u64);
 
     // 3. file_observations.omg (fail-closed lookup on empty observations)
-    let obs_empty: [|fo|::ObservedFileEntry; 0] = [];
+    let obs_empty: [|file_observations|::ObservedFileEntry; 0] = [];
     let pool: [u8; 4] = "a.tx";
-    let target: |fo|::ByteSpan = |fo|::ByteSpan { start: 0u64, len: 4u64 };
-    require_true(!|rte|::reg_tests_lookup_observed_file(@pool[..], @obs_empty[..], @pool[..], target).found);
+    let target: |file_observations|::ByteSpan = |file_observations|::ByteSpan { start: 0u64, len: 4u64 };
+    require_true(!|registered_tests|::reg_tests_lookup_observed_file(@pool[..], @obs_empty[..], @pool[..], target).found);
 
     // 4. orchestration_contracts.omg (positive budget vs fail-closed zero/overflow)
-    let ok_budget: |oc|::NativeCaptureBudgetSpec = |oc|::NativeCaptureBudgetSpec {
+    let ok_budget: |orchestration_contracts|::NativeCaptureBudgetSpec = |orchestration_contracts|::NativeCaptureBudgetSpec {
         stdout_bytes: 1024u64,
         stderr_bytes: 1024u64,
         combined_output_bytes: 1536u64,
         file_capture_bytes: 4096u64
     };
-    let bad_budget: |oc|::NativeCaptureBudgetSpec = |oc|::NativeCaptureBudgetSpec {
+    let bad_budget: |orchestration_contracts|::NativeCaptureBudgetSpec = |orchestration_contracts|::NativeCaptureBudgetSpec {
         stdout_bytes: 0u64,
         stderr_bytes: 1024u64,
         combined_output_bytes: 1024u64,
         file_capture_bytes: 4096u64
     };
-    require_true(|rte|::reg_tests_validate_native_capture_budget(ok_budget, 512u64, 512u64) == |es|::CAPTURE_ERR_NONE);
-    require_true(|rte|::reg_tests_validate_native_capture_budget(ok_budget, 2048u64, 0u64) == |es|::CAPTURE_ERR_OUTPUT_OVERFLOW);
-    require_true(|rte|::reg_tests_validate_native_capture_budget(bad_budget, 0u64, 0u64) == |es|::CAPTURE_ERR_INVALID_LIMITS);
+    require_true(|registered_tests|::reg_tests_validate_native_capture_budget(ok_budget, 512u64, 512u64) == |execution_scheduling|::CAPTURE_ERR_NONE);
+    require_true(|registered_tests|::reg_tests_validate_native_capture_budget(ok_budget, 2048u64, 0u64) == |execution_scheduling|::CAPTURE_ERR_OUTPUT_OVERFLOW);
+    require_true(|registered_tests|::reg_tests_validate_native_capture_budget(bad_budget, 0u64, 0u64) == |execution_scheduling|::CAPTURE_ERR_INVALID_LIMITS);
 
     // 5. plan_and_wasm.omg
-    require_true(|rte|::reg_tests_clamp_cohort_worker_count(8u64, 3u64) == 3u64);
-    require_true(|rte|::reg_tests_clamp_cohort_worker_count(0u64, 3u64) == 1u64);
+    require_true(|registered_tests|::reg_tests_clamp_cohort_worker_count(8u64, 3u64) == 3u64);
+    require_true(|registered_tests|::reg_tests_clamp_cohort_worker_count(0u64, 3u64) == 1u64);
 
     // 6. result_assessment.omg (positive hosted Linux x64 trap vs fail-closed UEFI)
-    let trap_obs: |ra|::ProcessExitObservation = |rte|::reg_tests_trap_presentation(|pw|::TARGET_PROFILE_LINUX_X64);
-    require_true(trap_obs.kind == |ra|::EXIT_OBS_SIGNALED);
-    require_true(|rte|::reg_tests_trap_presentation(|pw|::TARGET_PROFILE_UEFI_X64).kind == |ra|::EXIT_OBS_NONE);
+    let trap_obs: |result_assessment|::ProcessExitObservation = |registered_tests|::reg_tests_trap_presentation(|plan_and_wasm|::TARGET_PROFILE_LINUX_X64);
+    require_true(trap_obs.kind == |result_assessment|::EXIT_OBS_SIGNALED);
+    require_true(|registered_tests|::reg_tests_trap_presentation(|plan_and_wasm|::TARGET_PROFILE_UEFI_X64).kind == |result_assessment|::EXIT_OBS_NONE);
 }
 
 public machine test_collect_binding_inventory_reverse_heapsort()
     satisfies FileObservationsTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    mutable raw: [|bi|::BindingInventoryRow; 32];
+    mutable raw: [|bindings_inventory|::BindingInventoryRow; 32];
     fill_reverse_bindings(@mutable raw[..], 0u64);
-    mutable out: [|bi|::BindingInventoryRow; 32];
+    mutable out: [|bindings_inventory|::BindingInventoryRow; 32];
 
-    let outcome: |bi|::CollectBindingsOutcome = |bi|::collect_binding_inventory(true, true, @raw[..], @mutable out[..]);
-    require_true(outcome.status == |bi|::INVENTORY_OK && outcome.count == 32u64 && !outcome.is_none);
+    let outcome: |bindings_inventory|::CollectBindingsOutcome = |bindings_inventory|::collect_binding_inventory(true, true, @raw[..], @mutable out[..]);
+    require_true(outcome.status == |bindings_inventory|::INVENTORY_OK && outcome.count == 32u64 && !outcome.is_none);
     require_true(verify_sorted_bindings(@out[..], 0u64));
 
     // Re-running on already-sorted bindings exercises the O(N) sorted fast path.
-    mutable out2: [|bi|::BindingInventoryRow; 32];
-    let res2: |bi|::CollectBindingsOutcome = |bi|::collect_binding_inventory(true, true, @out[..], @mutable out2[..]);
-    require_true(res2.status == |bi|::INVENTORY_OK && res2.count == 32u64 && verify_sorted_bindings(@out2[..], 0u64));
+    mutable out2: [|bindings_inventory|::BindingInventoryRow; 32];
+    let collect_bindings_outcome: |bindings_inventory|::CollectBindingsOutcome = |bindings_inventory|::collect_binding_inventory(
+        true,
+        true,
+        @out[..],
+        @mutable out2[..]
+    );
+    require_true(collect_bindings_outcome.status == |bindings_inventory|::INVENTORY_OK && collect_bindings_outcome.count == 32u64 && verify_sorted_bindings(
+        @out2[..],
+        0u64
+    ));
 
     machine fill_reverse_bindings(
-        rows: @mutable [|bi|::BindingInventoryRow],
+        rows: @mutable [|bindings_inventory|::BindingInventoryRow],
         index: u64
     )
         requires rows.length == 32u64 && index <= 32u64
@@ -976,10 +1214,10 @@ public machine test_collect_binding_inventory_reverse_heapsort()
             false -> {},
             true -> {
                 let rev: u64 = 31u64 - index;
-                rows[index] = |bi|::BindingInventoryRow {
+                rows[index] = |bindings_inventory|::BindingInventoryRow {
                     program_fingerprint: rev / 4u64,
                     boundary_id: (rev % 4u64) as u32,
-                    mechanism: |bi|::BINDING_PROVIDER_MACHINE,
+                    mechanism: |bindings_inventory|::BINDING_PROVIDER_MACHINE,
                     target_id: rev * 10u64,
                     secondary_id: rev
                 };
@@ -989,7 +1227,7 @@ public machine test_collect_binding_inventory_reverse_heapsort()
     }
 
     machine verify_sorted_bindings(
-        rows: @[|bi|::BindingInventoryRow],
+        rows: @[|bindings_inventory|::BindingInventoryRow],
         index: u64
     ) -> bool8
         requires rows.length == 32u64 && index <= 32u64
@@ -1009,41 +1247,73 @@ public machine test_collect_binding_inventory_reverse_heapsort()
 
 public machine test_file_observation_and_comparison_message_formatting()
     satisfies FileObservationsTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    mutable buf: [u8; 256] = zero_value::<[u8; 256]>();
+    mutable buffer: [u8; 256] = zero_value::<[u8; 256]>();
     let empty_bytes: [u8; 0] = [];
     let hello: @[u8] = "hello";
     let hell_lf: [u8; 6] = [104u8, 101u8, 108u8, 108u8, 10u8, 255u8];
 
     // Description formatting matches observation.rs:35-41.
-    let d_miss: |fo|::ObsFormatResult = |fo|::format_file_observation_description(@mutable buf[..], 0u64, |fo|::FILE_OBS_ABSENT, 0u64);
-    require_true(d_miss.status == |fo|::OBS_FMT_OK && d_miss.len <= buf.length && |fo|::obs_text_equals(@buf[0u64..d_miss.len], "missing"));
+    let d_miss: |file_observations|::ObsFormatResult = |file_observations|::format_file_observation_description(
+        @mutable buffer[..],
+        0u64,
+        |file_observations|::FILE_OBS_ABSENT,
+        0u64
+    );
+    require_true(d_miss.status == |file_observations|::OBS_FMT_OK && d_miss.len <= buffer.length && |file_observations|::obs_text_equals(
+        @buffer[0u64..d_miss.len],
+        "missing"
+    ));
 
-    let d_empty: |fo|::ObsFormatResult = |fo|::format_file_observation_description(@mutable buf[..], 0u64, |fo|::FILE_OBS_PRESENT, 0u64);
-    require_true(d_empty.status == |fo|::OBS_FMT_OK && d_empty.len <= buf.length && |fo|::obs_text_equals(@buf[0u64..d_empty.len], "empty file (0 bytes)"));
+    let d_empty: |file_observations|::ObsFormatResult = |file_observations|::format_file_observation_description(
+        @mutable buffer[..],
+        0u64,
+        |file_observations|::FILE_OBS_PRESENT,
+        0u64
+    );
+    require_true(d_empty.status == |file_observations|::OBS_FMT_OK && d_empty.len <= buffer.length && |file_observations|::obs_text_equals(
+        @buffer[0u64..d_empty.len],
+        "empty file (0 bytes)"
+    ));
 
-    let d_bytes: |fo|::ObsFormatResult = |fo|::format_file_observation_description(@mutable buf[..], 0u64, |fo|::FILE_OBS_PRESENT, 12u64);
-    require_true(d_bytes.status == |fo|::OBS_FMT_OK && d_bytes.len <= buf.length && |fo|::obs_text_equals(@buf[0u64..d_bytes.len], "12 bytes"));
-    require_true(|fo|::format_file_observation_description(@mutable buf[..], 0u64, 99u8, 1u64).status == |fo|::OBS_FMT_ERR_INVALID_KIND);
+    let d_bytes: |file_observations|::ObsFormatResult = |file_observations|::format_file_observation_description(
+        @mutable buffer[..],
+        0u64,
+        |file_observations|::FILE_OBS_PRESENT,
+        12u64
+    );
+    require_true(d_bytes.status == |file_observations|::OBS_FMT_OK && d_bytes.len <= buffer.length && |file_observations|::obs_text_equals(
+        @buffer[0u64..d_bytes.len],
+        "12 bytes"
+    ));
+    require_true(|file_observations|::format_file_observation_description(@mutable buffer[..], 0u64, 99u8, 1u64).status == |file_observations|::OBS_FMT_ERR_INVALID_KIND);
 
     // Expectation messages match result.rs:54-69, 112-131.
-    let ok_res: |fo|::ExpectCheckResult = |fo|::ExpectCheckResult {
-        verdict: |fo|::CHECK_OK,
+    let success_expect_check_result: |file_observations|::ExpectCheckResult = |file_observations|::ExpectCheckResult {
+        verdict: |file_observations|::CHECK_OK,
         entry_index: 0u64,
         diff_offset: 0u64
     };
-    let f_ok: |fo|::ObsFormatResult = |fo|::format_file_expectation_message(@mutable buf[..], 0u64, "out.bin", hello, true, hello, ok_res);
-    require_true(f_ok.status == |fo|::OBS_FMT_OK && f_ok.len == 0u64);
+    let f_ok: |file_observations|::ObsFormatResult = |file_observations|::format_file_expectation_message(
+        @mutable buffer[..],
+        0u64,
+        "out.bin",
+        hello,
+        true,
+        hello,
+        success_expect_check_result
+    );
+    require_true(f_ok.status == |file_observations|::OBS_FMT_OK && f_ok.len == 0u64);
 
-    let no_obs: |fo|::ExpectCheckResult = |fo|::ExpectCheckResult {
-        verdict: |fo|::CHECK_NO_OBSERVATION,
+    let no_obs: |file_observations|::ExpectCheckResult = |file_observations|::ExpectCheckResult {
+        verdict: |file_observations|::CHECK_NO_OBSERVATION,
         entry_index: 0u64,
         diff_offset: 0u64
     };
-    let f_no: |fo|::ObsFormatResult = |fo|::format_file_expectation_message(
-        @mutable buf[..],
+    let f_no: |file_observations|::ObsFormatResult = |file_observations|::format_file_expectation_message(
+        @mutable buffer[..],
         0u64,
         "out.bin",
         @empty_bytes[..],
@@ -1051,163 +1321,227 @@ public machine test_file_observation_and_comparison_message_formatting()
         @empty_bytes[..],
         no_obs
     );
-    require_true(f_no.status == |fo|::OBS_FMT_OK && f_no.len <= buf.length && |fo|::obs_text_equals(@buf[0u64..f_no.len], "file `out.bin` has no observation"));
+    require_true(f_no.status == |file_observations|::OBS_FMT_OK && f_no.len <= buffer.length && |file_observations|::obs_text_equals(
+        @buffer[0u64..f_no.len],
+        "file `out.bin` has no observation"
+    ));
 
-    let exp_miss: |fo|::ExpectCheckResult = |fo|::ExpectCheckResult {
-        verdict: |fo|::CHECK_EXPECTED_MISSING_GOT_PRESENT,
+    let exp_miss: |file_observations|::ExpectCheckResult = |file_observations|::ExpectCheckResult {
+        verdict: |file_observations|::CHECK_EXPECTED_MISSING_GOT_PRESENT,
         entry_index: 0u64,
         diff_offset: 0u64
     };
-    let f_miss: |fo|::ObsFormatResult = |fo|::format_file_expectation_message(@mutable buf[..], 0u64, "a.txt", @empty_bytes[..], true, hello, exp_miss);
-    require_true(f_miss.status == |fo|::OBS_FMT_OK && f_miss.len <= buf.length && |fo|::obs_text_equals(
-        @buf[0u64..f_miss.len],
+    let f_miss: |file_observations|::ObsFormatResult = |file_observations|::format_file_expectation_message(
+        @mutable buffer[..],
+        0u64,
+        "a.txt",
+        @empty_bytes[..],
+        true,
+        hello,
+        exp_miss
+    );
+    require_true(f_miss.status == |file_observations|::OBS_FMT_OK && f_miss.len <= buffer.length && |file_observations|::obs_text_equals(
+        @buffer[0u64..f_miss.len],
         "file `a.txt` expected missing, observed 5 bytes"
     ));
 
-    let exp_pres: |fo|::ExpectCheckResult = |fo|::ExpectCheckResult {
-        verdict: |fo|::CHECK_EXPECTED_PRESENT_GOT_MISSING,
+    let exp_pres: |file_observations|::ExpectCheckResult = |file_observations|::ExpectCheckResult {
+        verdict: |file_observations|::CHECK_EXPECTED_PRESENT_GOT_MISSING,
         entry_index: 0u64,
         diff_offset: 0u64
     };
-    let f_pres: |fo|::ObsFormatResult = |fo|::format_file_expectation_message(@mutable buf[..], 0u64, "a.txt", hello, false, @empty_bytes[..], exp_pres);
-    require_true(f_pres.status == |fo|::OBS_FMT_OK && f_pres.len <= buf.length && |fo|::obs_text_equals(
-        @buf[0u64..f_pres.len],
+    let f_pres: |file_observations|::ObsFormatResult = |file_observations|::format_file_expectation_message(
+        @mutable buffer[..],
+        0u64,
+        "a.txt",
+        hello,
+        false,
+        @empty_bytes[..],
+        exp_pres
+    );
+    require_true(f_pres.status == |file_observations|::OBS_FMT_OK && f_pres.len <= buffer.length && |file_observations|::obs_text_equals(
+        @buffer[0u64..f_pres.len],
         "file `a.txt` expected 5 bytes, observed missing"
     ));
 
-    let byte_diff: |fo|::ExpectCheckResult = |fo|::ExpectCheckResult {
-        verdict: |fo|::CHECK_BYTE_DIFF,
+    let byte_diff: |file_observations|::ExpectCheckResult = |file_observations|::ExpectCheckResult {
+        verdict: |file_observations|::CHECK_BYTE_DIFF,
         entry_index: 0u64,
         diff_offset: 4u64
     };
-    let f_diff: |fo|::ObsFormatResult = |fo|::format_file_expectation_message(@mutable buf[..], 0u64, "a.txt", hello, true, @hell_lf[..], byte_diff);
-    let exp_diff_msg: @[u8] = "file `a.txt` differs at byte 4: expected 0x6f, observed 0x0a";
-    require_true(f_diff.status == |fo|::OBS_FMT_OK && f_diff.len <= buf.length && |fo|::obs_text_equals(@buf[0u64..f_diff.len], exp_diff_msg));
+    let f_diff: |file_observations|::ObsFormatResult = |file_observations|::format_file_expectation_message(
+        @mutable buffer[..],
+        0u64,
+        "a.txt",
+        hello,
+        true,
+        @hell_lf[..],
+        byte_diff
+    );
+    let expected_diff_message: @[u8] = "file `a.txt` differs at byte 4: expected 0x6f, observed 0x0a";
+    require_true(f_diff.status == |file_observations|::OBS_FMT_OK && f_diff.len <= buffer.length && |file_observations|::obs_text_equals(
+        @buffer[0u64..f_diff.len],
+        expected_diff_message
+    ));
 
-    let eof_diff: |fo|::ExpectCheckResult = |fo|::ExpectCheckResult {
-        verdict: |fo|::CHECK_BYTE_DIFF,
+    let eof_diff: |file_observations|::ExpectCheckResult = |file_observations|::ExpectCheckResult {
+        verdict: |file_observations|::CHECK_BYTE_DIFF,
         entry_index: 0u64,
         diff_offset: 5u64
     };
-    let f_eof: |fo|::ObsFormatResult = |fo|::format_file_expectation_message(@mutable buf[..], 0u64, "a.txt", hello, true, @hell_lf[..], eof_diff);
-    require_true(f_eof.status == |fo|::OBS_FMT_OK && f_eof.len <= buf.length && |fo|::obs_text_equals(
-        @buf[0u64..f_eof.len],
+    let f_eof: |file_observations|::ObsFormatResult = |file_observations|::format_file_expectation_message(
+        @mutable buffer[..],
+        0u64,
+        "a.txt",
+        hello,
+        true,
+        @hell_lf[..],
+        eof_diff
+    );
+    require_true(f_eof.status == |file_observations|::OBS_FMT_OK && f_eof.len <= buffer.length && |file_observations|::obs_text_equals(
+        @buffer[0u64..f_eof.len],
         "file `a.txt` differs at byte 5: expected end of file, observed 0xff"
     ));
 
     // Negative twins: invalid verdict, missing observed bytes for byte diff, 1-byte-short buffer.
-    let bad_verdict: |fo|::ExpectCheckResult = |fo|::ExpectCheckResult { verdict: 99u8, entry_index: 0u64, diff_offset: 0u64 };
-    require_true(|fo|::format_file_expectation_message(@mutable buf[..], 0u64, "a.txt", hello, true, hello, bad_verdict).status == |fo|::OBS_FMT_ERR_INVALID_KIND);
-    require_true(|fo|::format_file_expectation_message(@mutable buf[..], 0u64, "a.txt", hello, false, @empty_bytes[..], byte_diff).status == |fo|::OBS_FMT_ERR_INVALID_KIND);
-    require_true(|fo|::format_file_expectation_message(@mutable buf[0u64..exp_diff_msg.length - 1u64], 0u64, "a.txt", hello, true, @hell_lf[..], byte_diff).status == |fo|::OBS_FMT_ERR_BUFFER_SMALL);
+    let bad_verdict: |file_observations|::ExpectCheckResult = |file_observations|::ExpectCheckResult { verdict: 99u8, entry_index: 0u64, diff_offset: 0u64 };
+    require_true(|file_observations|::format_file_expectation_message(@mutable buffer[..], 0u64, "a.txt", hello, true, hello, bad_verdict).status == |file_observations|::OBS_FMT_ERR_INVALID_KIND);
+    require_true(|file_observations|::format_file_expectation_message(@mutable buffer[..], 0u64, "a.txt", hello, false, @empty_bytes[..], byte_diff).status == |file_observations|::OBS_FMT_ERR_INVALID_KIND);
+    require_true(|file_observations|::format_file_expectation_message(
+        @mutable buffer[0u64..expected_diff_message.length - 1u64],
+        0u64,
+        "a.txt",
+        hello,
+        true,
+        @hell_lf[..],
+        byte_diff
+    ).status == |file_observations|::OBS_FMT_ERR_BUFFER_SMALL);
 
     // Comparison messages match result.rs:133-152, 184-202.
-    let cmp_names: |fo|::CompareFilesResult = |fo|::CompareFilesResult {
-        verdict: |fo|::CMP_NAMES_DIFFER,
+    let cmp_names: |file_observations|::CompareFilesResult = |file_observations|::CompareFilesResult {
+        verdict: |file_observations|::CMP_NAMES_DIFFER,
         entry_index: 0u64,
         diff_offset: 0u64
     };
-    let c_names: |fo|::ObsFormatResult = |fo|::format_file_comparison_message(
-        @mutable buf[..],
+    let c_names: |file_observations|::ObsFormatResult = |file_observations|::format_file_comparison_message(
+        @mutable buffer[..],
         0u64,
         "a.txt",
-        |fo|::FILE_OBS_PRESENT,
+        |file_observations|::FILE_OBS_PRESENT,
         hello,
-        |fo|::FILE_OBS_PRESENT,
+        |file_observations|::FILE_OBS_PRESENT,
         hello,
         cmp_names
     );
-    require_true(c_names.status == |fo|::OBS_FMT_OK && c_names.len <= buf.length && |fo|::obs_text_equals(
-        @buf[0u64..c_names.len],
+    require_true(c_names.status == |file_observations|::OBS_FMT_OK && c_names.len <= buffer.length && |file_observations|::obs_text_equals(
+        @buffer[0u64..c_names.len],
         "native/Psi comparison unavailable because the observed file names differ"
     ));
 
-    let cmp_pres: |fo|::CompareFilesResult = |fo|::CompareFilesResult {
-        verdict: |fo|::CMP_PRESENCE_DIFF,
+    let cmp_pres: |file_observations|::CompareFilesResult = |file_observations|::CompareFilesResult {
+        verdict: |file_observations|::CMP_PRESENCE_DIFF,
         entry_index: 1u64,
         diff_offset: 0u64
     };
-    let c_pres: |fo|::ObsFormatResult = |fo|::format_file_comparison_message(
-        @mutable buf[..],
+    let c_pres: |file_observations|::ObsFormatResult = |file_observations|::format_file_comparison_message(
+        @mutable buffer[..],
         0u64,
         "disk.img",
-        |fo|::FILE_OBS_ABSENT,
+        |file_observations|::FILE_OBS_ABSENT,
         @empty_bytes[..],
-        |fo|::FILE_OBS_PRESENT,
+        |file_observations|::FILE_OBS_PRESENT,
         @empty_bytes[..],
         cmp_pres
     );
-    require_true(c_pres.status == |fo|::OBS_FMT_OK && c_pres.len <= buf.length && |fo|::obs_text_equals(
-        @buf[0u64..c_pres.len],
+    require_true(c_pres.status == |file_observations|::OBS_FMT_OK && c_pres.len <= buffer.length && |file_observations|::obs_text_equals(
+        @buffer[0u64..c_pres.len],
         "native/Psi comparison for file `disk.img`: Psi observed missing, native observed empty file (0 bytes)"
     ));
 
-    let cmp_byte: |fo|::CompareFilesResult = |fo|::CompareFilesResult {
-        verdict: |fo|::CMP_BYTE_DIFF,
+    let cmp_byte: |file_observations|::CompareFilesResult = |file_observations|::CompareFilesResult {
+        verdict: |file_observations|::CMP_BYTE_DIFF,
         entry_index: 0u64,
         diff_offset: 5u64
     };
-    let c_byte: |fo|::ObsFormatResult = |fo|::format_file_comparison_message(
-        @mutable buf[..],
+    let c_byte: |file_observations|::ObsFormatResult = |file_observations|::format_file_comparison_message(
+        @mutable buffer[..],
         0u64,
         "a.txt",
-        |fo|::FILE_OBS_PRESENT,
+        |file_observations|::FILE_OBS_PRESENT,
         @hell_lf[..],
-        |fo|::FILE_OBS_PRESENT,
+        |file_observations|::FILE_OBS_PRESENT,
         hello,
         cmp_byte
     );
-    require_true(c_byte.status == |fo|::OBS_FMT_OK && c_byte.len <= buf.length && |fo|::obs_text_equals(
-        @buf[0u64..c_byte.len],
+    require_true(c_byte.status == |file_observations|::OBS_FMT_OK && c_byte.len <= buffer.length && |file_observations|::obs_text_equals(
+        @buffer[0u64..c_byte.len],
         "native/Psi comparison for file `a.txt`: differs at byte 5: Psi 0xff, native end of file"
     ));
 
-    let cmp_agrees: |fo|::CompareFilesResult = |fo|::CompareFilesResult {
-        verdict: |fo|::CMP_AGREES,
+    let cmp_agrees: |file_observations|::CompareFilesResult = |file_observations|::CompareFilesResult {
+        verdict: |file_observations|::CMP_AGREES,
         entry_index: 0u64,
         diff_offset: 0u64
     };
-    let c_ok: |fo|::ObsFormatResult = |fo|::format_file_comparison_message(
-        @mutable buf[..],
+    let c_ok: |file_observations|::ObsFormatResult = |file_observations|::format_file_comparison_message(
+        @mutable buffer[..],
         0u64,
         "a.txt",
-        |fo|::FILE_OBS_PRESENT,
+        |file_observations|::FILE_OBS_PRESENT,
         hello,
-        |fo|::FILE_OBS_PRESENT,
+        |file_observations|::FILE_OBS_PRESENT,
         hello,
         cmp_agrees
     );
-    require_true(c_ok.status == |fo|::OBS_FMT_OK && c_ok.len == 0u64);
+    require_true(c_ok.status == |file_observations|::OBS_FMT_OK && c_ok.len == 0u64);
 
     // Negative twins for comparison formatting.
-    let cmp_bad: |fo|::CompareFilesResult = |fo|::CompareFilesResult { verdict: 99u8, entry_index: 0u64, diff_offset: 0u64 };
-    require_true(|fo|::format_file_comparison_message(@mutable buf[..], 0u64, "a.txt", |fo|::FILE_OBS_PRESENT, hello, |fo|::FILE_OBS_PRESENT, hello, cmp_bad).status == |fo|::OBS_FMT_ERR_INVALID_KIND);
-    require_true(|fo|::format_file_comparison_message(@mutable buf[..], 0u64, "a.txt", 99u8, hello, |fo|::FILE_OBS_PRESENT, hello, cmp_pres).status == |fo|::OBS_FMT_ERR_INVALID_KIND);
-    require_true(|fo|::format_file_comparison_message(
-        @mutable buf[..],
+    let cmp_bad: |file_observations|::CompareFilesResult = |file_observations|::CompareFilesResult { verdict: 99u8, entry_index: 0u64, diff_offset: 0u64 };
+    require_true(|file_observations|::format_file_comparison_message(
+        @mutable buffer[..],
         0u64,
         "a.txt",
-        |fo|::FILE_OBS_ABSENT,
+        |file_observations|::FILE_OBS_PRESENT,
+        hello,
+        |file_observations|::FILE_OBS_PRESENT,
+        hello,
+        cmp_bad
+    ).status == |file_observations|::OBS_FMT_ERR_INVALID_KIND);
+    require_true(|file_observations|::format_file_comparison_message(
+        @mutable buffer[..],
+        0u64,
+        "a.txt",
+        99u8,
+        hello,
+        |file_observations|::FILE_OBS_PRESENT,
+        hello,
+        cmp_pres
+    ).status == |file_observations|::OBS_FMT_ERR_INVALID_KIND);
+    require_true(|file_observations|::format_file_comparison_message(
+        @mutable buffer[..],
+        0u64,
+        "a.txt",
+        |file_observations|::FILE_OBS_ABSENT,
         @empty_bytes[..],
-        |fo|::FILE_OBS_PRESENT,
+        |file_observations|::FILE_OBS_PRESENT,
         hello,
         cmp_byte
-    ).status == |fo|::OBS_FMT_ERR_INVALID_KIND);
-    require_true(|fo|::format_file_comparison_message(
-        @mutable buf[0u64..10u64],
+    ).status == |file_observations|::OBS_FMT_ERR_INVALID_KIND);
+    require_true(|file_observations|::format_file_comparison_message(
+        @mutable buffer[0u64..10u64],
         0u64,
         "a.txt",
-        |fo|::FILE_OBS_PRESENT,
+        |file_observations|::FILE_OBS_PRESENT,
         hello,
-        |fo|::FILE_OBS_PRESENT,
+        |file_observations|::FILE_OBS_PRESENT,
         hello,
         cmp_names
-    ).status == |fo|::OBS_FMT_ERR_BUFFER_SMALL);
+    ).status == |file_observations|::OBS_FMT_ERR_BUFFER_SMALL);
 }
 
 public machine test_stream_and_comparison_verdict_formatting()
     satisfies FileObservationsTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     mutable buf: [u8; 256];
@@ -1216,200 +1550,237 @@ public machine test_stream_and_comparison_verdict_formatting()
     let obs_out: [u8; 2] = [0x00u8, 0x7fu8];
 
     // Stdout byte diff with lowercase hex bytes.
-    let r_out: |fo|::ObsFormatResult = |fo|::format_stream_byte_mismatch(@mutable buf[..], 0u64, "stdout", 1u64, true, 0xffu8, true, 0x7fu8);
-    let exp_out_msg: @[u8] = "stdout byte 1: expected 0xff, observed 0x7f";
-    require_true(r_out.status == |fo|::OBS_FMT_OK && r_out.len == exp_out_msg.length && |fo|::obs_text_equals(@buf[0u64..r_out.len], exp_out_msg));
+    let r_out: |file_observations|::ObsFormatResult = |file_observations|::format_stream_byte_mismatch(
+        @mutable buf[..],
+        0u64,
+        "stdout",
+        1u64,
+        true,
+        0xffu8,
+        true,
+        0x7fu8
+    );
+    let expected_output_message: @[u8] = "stdout byte 1: expected 0xff, observed 0x7f";
+    require_true(r_out.status == |file_observations|::OBS_FMT_OK && r_out.len == expected_output_message.length && |file_observations|::obs_text_equals(
+        @buf[0u64..r_out.len],
+        expected_output_message
+    ));
 
     // Stderr EOF diff at offset 0.
-    let r_err: |fo|::ObsFormatResult = |fo|::format_stream_byte_mismatch(@mutable buf[..], 0u64, "stderr", 0u64, false, 0u8, true, 0x00u8);
-    let exp_err_msg: @[u8] = "stderr byte 0: expected end of stream, observed 0x00";
-    require_true(r_err.status == |fo|::OBS_FMT_OK && r_err.len == exp_err_msg.length && |fo|::obs_text_equals(@buf[0u64..r_err.len], exp_err_msg));
+    let r_err: |file_observations|::ObsFormatResult = |file_observations|::format_stream_byte_mismatch(
+        @mutable buf[..],
+        0u64,
+        "stderr",
+        0u64,
+        false,
+        0u8,
+        true,
+        0x00u8
+    );
+    let expected_error_message: @[u8] = "stderr byte 0: expected end of stream, observed 0x00";
+    require_true(r_err.status == |file_observations|::OBS_FMT_OK && r_err.len == expected_error_message.length && |file_observations|::obs_text_equals(
+        @buf[0u64..r_err.len],
+        expected_error_message
+    ));
 
     // Negative twins for stream mismatch formatter.
-    require_true(|fo|::format_stream_byte_mismatch(@mutable buf[..], 0u64, "", 1u64, true, 0xffu8, true, 0x7fu8).status == |fo|::OBS_FMT_ERR_INVALID_KIND);
-    require_true(|fo|::format_stream_byte_mismatch(@mutable buf[0u64..exp_out_msg.length - 1u64], 0u64, "stdout", 1u64, true, 0xffu8, true, 0x7fu8).status == |fo|::OBS_FMT_ERR_BUFFER_SMALL);
+    require_true(|file_observations|::format_stream_byte_mismatch(@mutable buf[..], 0u64, "", 1u64, true, 0xffu8, true, 0x7fu8).status == |file_observations|::OBS_FMT_ERR_INVALID_KIND);
+    require_true(|file_observations|::format_stream_byte_mismatch(
+        @mutable buf[0u64..expected_output_message.length - 1u64],
+        0u64,
+        "stdout",
+        1u64,
+        true,
+        0xffu8,
+        true,
+        0x7fu8
+    ).status == |file_observations|::OBS_FMT_ERR_BUFFER_SMALL);
 
     // All 9 OBS_CMP_* verdicts via result_assessment::format_compare_observations_message.
-    let cmp_ok: |ra|::CompareObservationsResult = |ra|::CompareObservationsResult {
-        verdict: |ra|::OBS_CMP_AGREES,
+    let cmp_ok: |result_assessment|::CompareObservationsResult = |result_assessment|::CompareObservationsResult {
+        verdict: |result_assessment|::OBS_CMP_AGREES,
         entry_index: 0u64,
         diff_offset: 0u64
     };
-    let c_ok: |fo|::ObsFormatResult = |ra|::format_compare_observations_message(
+    let c_ok: |file_observations|::ObsFormatResult = |result_assessment|::format_compare_observations_message(
         @mutable buf[..],
         0u64,
         cmp_ok,
         "a.txt",
-        |fo|::FILE_OBS_ABSENT,
+        |file_observations|::FILE_OBS_ABSENT,
         @empty_bytes[..],
-        |fo|::FILE_OBS_ABSENT,
+        |file_observations|::FILE_OBS_ABSENT,
         @empty_bytes[..]
     );
-    require_true(c_ok.status == |fo|::OBS_FMT_OK && c_ok.len == 0u64);
+    require_true(c_ok.status == |file_observations|::OBS_FMT_OK && c_ok.len == 0u64);
 
-    let cmp_term: |ra|::CompareObservationsResult = |ra|::CompareObservationsResult {
-        verdict: |ra|::OBS_CMP_TERMINATION_DIFFERS,
+    let cmp_term: |result_assessment|::CompareObservationsResult = |result_assessment|::CompareObservationsResult {
+        verdict: |result_assessment|::OBS_CMP_TERMINATION_DIFFERS,
         entry_index: 0u64,
         diff_offset: 0u64
     };
-    let c_term: |fo|::ObsFormatResult = |ra|::format_compare_observations_message(
+    let c_term: |file_observations|::ObsFormatResult = |result_assessment|::format_compare_observations_message(
         @mutable buf[..],
         0u64,
         cmp_term,
         "",
-        |fo|::FILE_OBS_ABSENT,
+        |file_observations|::FILE_OBS_ABSENT,
         @empty_bytes[..],
-        |fo|::FILE_OBS_ABSENT,
+        |file_observations|::FILE_OBS_ABSENT,
         @empty_bytes[..]
     );
     let exp_term: @[u8] = "native/Psi comparison differs in termination";
-    require_true(c_term.status == |fo|::OBS_FMT_OK && |fo|::obs_text_equals(@buf[0u64..c_term.len], exp_term));
+    require_true(c_term.status == |file_observations|::OBS_FMT_OK && |file_observations|::obs_text_equals(@buf[0u64..c_term.len], exp_term));
 
-    let cmp_stdout: |ra|::CompareObservationsResult = |ra|::CompareObservationsResult {
-        verdict: |ra|::OBS_CMP_STDOUT_DIFFERS,
+    let cmp_stdout: |result_assessment|::CompareObservationsResult = |result_assessment|::CompareObservationsResult {
+        verdict: |result_assessment|::OBS_CMP_STDOUT_DIFFERS,
         entry_index: 0u64,
         diff_offset: 12u64
     };
-    let c_stdout: |fo|::ObsFormatResult = |ra|::format_compare_observations_message(
+    let c_stdout: |file_observations|::ObsFormatResult = |result_assessment|::format_compare_observations_message(
         @mutable buf[..],
         0u64,
         cmp_stdout,
         "",
-        |fo|::FILE_OBS_ABSENT,
+        |file_observations|::FILE_OBS_ABSENT,
         @empty_bytes[..],
-        |fo|::FILE_OBS_ABSENT,
+        |file_observations|::FILE_OBS_ABSENT,
         @empty_bytes[..]
     );
     let exp_stdout: @[u8] = "native/Psi comparison differs at stdout byte 12";
-    require_true(c_stdout.status == |fo|::OBS_FMT_OK && |fo|::obs_text_equals(@buf[0u64..c_stdout.len], exp_stdout));
+    require_true(c_stdout.status == |file_observations|::OBS_FMT_OK && |file_observations|::obs_text_equals(@buf[0u64..c_stdout.len], exp_stdout));
 
-    let cmp_stderr: |ra|::CompareObservationsResult = |ra|::CompareObservationsResult {
-        verdict: |ra|::OBS_CMP_STDERR_DIFFERS,
+    let cmp_stderr: |result_assessment|::CompareObservationsResult = |result_assessment|::CompareObservationsResult {
+        verdict: |result_assessment|::OBS_CMP_STDERR_DIFFERS,
         entry_index: 0u64,
         diff_offset: 0u64
     };
-    let c_stderr: |fo|::ObsFormatResult = |ra|::format_compare_observations_message(
+    let c_stderr: |file_observations|::ObsFormatResult = |result_assessment|::format_compare_observations_message(
         @mutable buf[..],
         0u64,
         cmp_stderr,
         "",
-        |fo|::FILE_OBS_ABSENT,
+        |file_observations|::FILE_OBS_ABSENT,
         @empty_bytes[..],
-        |fo|::FILE_OBS_ABSENT,
+        |file_observations|::FILE_OBS_ABSENT,
         @empty_bytes[..]
     );
     let exp_stderr: @[u8] = "native/Psi comparison differs at stderr byte 0";
-    require_true(c_stderr.status == |fo|::OBS_FMT_OK && |fo|::obs_text_equals(@buf[0u64..c_stderr.len], exp_stderr));
+    require_true(c_stderr.status == |file_observations|::OBS_FMT_OK && |file_observations|::obs_text_equals(@buf[0u64..c_stderr.len], exp_stderr));
 
-    let cmp_names: |ra|::CompareObservationsResult = |ra|::CompareObservationsResult {
-        verdict: |ra|::OBS_CMP_FILE_NAMES_DIFFER,
+    let cmp_names: |result_assessment|::CompareObservationsResult = |result_assessment|::CompareObservationsResult {
+        verdict: |result_assessment|::OBS_CMP_FILE_NAMES_DIFFER,
         entry_index: 0u64,
         diff_offset: 0u64
     };
-    let c_names: |fo|::ObsFormatResult = |ra|::format_compare_observations_message(
+    let c_names: |file_observations|::ObsFormatResult = |result_assessment|::format_compare_observations_message(
         @mutable buf[..],
         0u64,
         cmp_names,
         "",
-        |fo|::FILE_OBS_ABSENT,
+        |file_observations|::FILE_OBS_ABSENT,
         @empty_bytes[..],
-        |fo|::FILE_OBS_ABSENT,
+        |file_observations|::FILE_OBS_ABSENT,
         @empty_bytes[..]
     );
     let exp_names: @[u8] = "native/Psi comparison unavailable because the observed file names differ";
-    require_true(c_names.status == |fo|::OBS_FMT_OK && |fo|::obs_text_equals(@buf[0u64..c_names.len], exp_names));
+    require_true(c_names.status == |file_observations|::OBS_FMT_OK && |file_observations|::obs_text_equals(@buf[0u64..c_names.len], exp_names));
 
-    let cmp_pres: |ra|::CompareObservationsResult = |ra|::CompareObservationsResult {
-        verdict: |ra|::OBS_CMP_FILE_PRESENCE_DIFFERS,
+    let cmp_pres: |result_assessment|::CompareObservationsResult = |result_assessment|::CompareObservationsResult {
+        verdict: |result_assessment|::OBS_CMP_FILE_PRESENCE_DIFFERS,
         entry_index: 0u64,
         diff_offset: 0u64
     };
-    let c_pres: |fo|::ObsFormatResult = |ra|::format_compare_observations_message(
+    let c_pres: |file_observations|::ObsFormatResult = |result_assessment|::format_compare_observations_message(
         @mutable buf[..],
         0u64,
         cmp_pres,
         "out.txt",
-        |fo|::FILE_OBS_ABSENT,
+        |file_observations|::FILE_OBS_ABSENT,
         @empty_bytes[..],
-        |fo|::FILE_OBS_PRESENT,
+        |file_observations|::FILE_OBS_PRESENT,
         "hi"
     );
     let exp_pres: @[u8] = "native/Psi comparison for file `out.txt`: Psi observed missing, native observed 2 bytes";
-    require_true(c_pres.status == |fo|::OBS_FMT_OK && |fo|::obs_text_equals(@buf[0u64..c_pres.len], exp_pres));
+    require_true(c_pres.status == |file_observations|::OBS_FMT_OK && |file_observations|::obs_text_equals(@buf[0u64..c_pres.len], exp_pres));
 
-    let cmp_bytes: |ra|::CompareObservationsResult = |ra|::CompareObservationsResult {
-        verdict: |ra|::OBS_CMP_FILE_BYTES_DIFFER,
+    let cmp_bytes: |result_assessment|::CompareObservationsResult = |result_assessment|::CompareObservationsResult {
+        verdict: |result_assessment|::OBS_CMP_FILE_BYTES_DIFFER,
         entry_index: 0u64,
         diff_offset: 1u64
     };
-    let c_bytes: |fo|::ObsFormatResult = |ra|::format_compare_observations_message(
+    let c_bytes: |file_observations|::ObsFormatResult = |result_assessment|::format_compare_observations_message(
         @mutable buf[..],
         0u64,
         cmp_bytes,
         "out.txt",
-        |fo|::FILE_OBS_PRESENT,
+        |file_observations|::FILE_OBS_PRESENT,
         @exp_out[..],
-        |fo|::FILE_OBS_PRESENT,
+        |file_observations|::FILE_OBS_PRESENT,
         @obs_out[..]
     );
     let exp_bytes: @[u8] = "native/Psi comparison for file `out.txt`: differs at byte 1: Psi 0xff, native 0x7f";
-    require_true(c_bytes.status == |fo|::OBS_FMT_OK && |fo|::obs_text_equals(@buf[0u64..c_bytes.len], exp_bytes));
+    require_true(c_bytes.status == |file_observations|::OBS_FMT_OK && |file_observations|::obs_text_equals(@buf[0u64..c_bytes.len], exp_bytes));
 
-    let cmp_unv: |ra|::CompareObservationsResult = |ra|::CompareObservationsResult {
-        verdict: |ra|::OBS_CMP_TERMINATION_UNVERIFIED,
+    let cmp_unv: |result_assessment|::CompareObservationsResult = |result_assessment|::CompareObservationsResult {
+        verdict: |result_assessment|::OBS_CMP_TERMINATION_UNVERIFIED,
         entry_index: 0u64,
         diff_offset: 0u64
     };
-    let c_unv: |fo|::ObsFormatResult = |ra|::format_compare_observations_message(
+    let c_unv: |file_observations|::ObsFormatResult = |result_assessment|::format_compare_observations_message(
         @mutable buf[..],
         0u64,
         cmp_unv,
         "",
-        |fo|::FILE_OBS_ABSENT,
+        |file_observations|::FILE_OBS_ABSENT,
         @empty_bytes[..],
-        |fo|::FILE_OBS_ABSENT,
+        |file_observations|::FILE_OBS_ABSENT,
         @empty_bytes[..]
     );
     let exp_unv: @[u8] = "native/Psi comparison unavailable because the host cannot distinguish the exact termination";
-    require_true(c_unv.status == |fo|::OBS_FMT_OK && |fo|::obs_text_equals(@buf[0u64..c_unv.len], exp_unv));
+    require_true(c_unv.status == |file_observations|::OBS_FMT_OK && |file_observations|::obs_text_equals(@buf[0u64..c_unv.len], exp_unv));
 
-    let cmp_miss: |ra|::CompareObservationsResult = |ra|::CompareObservationsResult {
-        verdict: |ra|::OBS_CMP_MISSING_OBSERVATION,
+    let cmp_miss: |result_assessment|::CompareObservationsResult = |result_assessment|::CompareObservationsResult {
+        verdict: |result_assessment|::OBS_CMP_MISSING_OBSERVATION,
         entry_index: 0u64,
         diff_offset: 0u64
     };
-    let c_miss: |fo|::ObsFormatResult = |ra|::format_compare_observations_message(
+    let c_miss: |file_observations|::ObsFormatResult = |result_assessment|::format_compare_observations_message(
         @mutable buf[..],
         0u64,
         cmp_miss,
         "",
-        |fo|::FILE_OBS_ABSENT,
+        |file_observations|::FILE_OBS_ABSENT,
         @empty_bytes[..],
-        |fo|::FILE_OBS_ABSENT,
+        |file_observations|::FILE_OBS_ABSENT,
         @empty_bytes[..]
     );
     let exp_miss: @[u8] = "native/Psi comparison unavailable because both observations are required";
-    require_true(c_miss.status == |fo|::OBS_FMT_OK && |fo|::obs_text_equals(@buf[0u64..c_miss.len], exp_miss));
+    require_true(c_miss.status == |file_observations|::OBS_FMT_OK && |file_observations|::obs_text_equals(@buf[0u64..c_miss.len], exp_miss));
 
-    let cmp_bad: |ra|::CompareObservationsResult = |ra|::CompareObservationsResult { verdict: 99u8, entry_index: 0u64, diff_offset: 0u64 };
-    require_true(|ra|::format_compare_observations_message(
+    let cmp_bad: |result_assessment|::CompareObservationsResult = |result_assessment|::CompareObservationsResult {
+        verdict: 99u8,
+        entry_index: 0u64,
+        diff_offset: 0u64
+    };
+    require_true(|result_assessment|::format_compare_observations_message(
         @mutable buf[..],
         0u64,
         cmp_bad,
         "",
-        |fo|::FILE_OBS_ABSENT,
+        |file_observations|::FILE_OBS_ABSENT,
         @empty_bytes[..],
-        |fo|::FILE_OBS_ABSENT,
+        |file_observations|::FILE_OBS_ABSENT,
         @empty_bytes[..]
-    ).status == |fo|::OBS_FMT_ERR_INVALID_KIND);
-    require_true(|ra|::format_compare_observations_message(
+    ).status == |file_observations|::OBS_FMT_ERR_INVALID_KIND);
+    require_true(|result_assessment|::format_compare_observations_message(
         @mutable buf[0u64..exp_term.length - 1u64],
         0u64,
         cmp_term,
         "",
-        |fo|::FILE_OBS_ABSENT,
+        |file_observations|::FILE_OBS_ABSENT,
         @empty_bytes[..],
-        |fo|::FILE_OBS_ABSENT,
+        |file_observations|::FILE_OBS_ABSENT,
         @empty_bytes[..]
-    ).status == |fo|::OBS_FMT_ERR_BUFFER_SMALL);
+    ).status == |file_observations|::OBS_FMT_ERR_BUFFER_SMALL);
 }

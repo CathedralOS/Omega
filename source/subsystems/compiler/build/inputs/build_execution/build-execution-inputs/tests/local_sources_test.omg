@@ -1,6 +1,6 @@
 use {build_inputs}/dependency_graph.omg as graph;
-use {system}/virtual_memory/dynamic_buffer.omg as dyn;
-use {system}/virtual_memory/virtual_memory.omg as vm;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
 use source_bytes.omg;
 use build_imports.omg as authored;
 use prelude_sources.omg as prelude;
@@ -8,11 +8,11 @@ use local_sources.omg;
 use {compiler_facade_build_inputs}/selection.omg as sources;
 use {source_admission}/custody.omg;
 use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
-use {compiler_facade_build_inputs}/imports.omg as ids;
+use {compiler_facade_build_inputs}/imports.omg;
 
 public trait LocalSourceTests {
     machine growth()
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
         crashes? Trap;
 
     machine run()
@@ -35,7 +35,7 @@ machine check(
 
 public machine test_grow_paths_owners_and_pending_packages()
     satisfies LocalSourceTests::growth
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     match |authored|::allocate_imports() {
@@ -50,9 +50,9 @@ public machine test_grow_paths_owners_and_pending_packages()
             // The same path can appear under different dependency owners.
             // Seed that prefix directly to avoid a quadratic sequence of lookups.
             let span: |custody|::TextSpan = |custody|::TextSpan { start: 0, len: 8 };
-            check(|dyn|::resize_fill_in_place::<|custody|::TextSpan>(@mutable imports.local_paths, 4096, span));
-            check(|dyn|::ensure_len_zeroed_in_place::<u64>(@mutable imports.owners, 4096));
-            fill_owners(|dyn|::as_mut_slice::<u64>(@mutable imports.owners), 0);
+            check(|dynamic_buffer|::resize_fill_in_place::<|custody|::TextSpan>(@mutable imports.local_paths, 4096, span));
+            check(|dynamic_buffer|::ensure_len_zeroed_in_place::<u64>(@mutable imports.owners, 4096));
+            fill_owners(|dynamic_buffer|::as_mut_slice::<u64>(@mutable imports.owners), 0);
             imports.header.local_count = 4096;
             check(|authored|::enqueue_dynamic("unit", 4096, @mutable imports) == 4096);
             check(|authored|::enqueue_dynamic("unit", 4096, @mutable imports) == 4096);
@@ -62,16 +62,16 @@ public machine test_grow_paths_owners_and_pending_packages()
 
             let packages: [|graph|::PackageKeyDigest; 0] = [];
             let edges: [|graph|::PackageDependencyEdge; 0] = [];
-            let root: |ids|::Identifier = |ids|::source_name(1u32, 0u64, 0u64, 3u64);
-            let parts: [|ids|::Identifier; 1] = [|ids|::source_name(1u32, 0u64, 3u64, 7u64)];
+            let root: |imports|::Identifier = |imports|::source_name(1u32, 0u64, 0u64, 3u64);
+            let parts: [|imports|::Identifier; 1] = [|imports|::source_name(1u32, 0u64, 3u64, 7u64)];
             check(|authored|::select_dynamic("depcore", 0, 1, root, @parts[..], 0, @mutable imports, |authored|::Scope::Build, @packages[..], @edges[..], ""));
-            let pending: @[|authored|::PendingPackage] = |dyn|::as_slice::<|authored|::PendingPackage>(@imports.packages);
+            let pending: @[|authored|::PendingPackage] = |dynamic_buffer|::as_slice::<|authored|::PendingPackage>(@imports.packages);
             check(pending.length > 0);
             let first: |authored|::PendingPackage = pending[0];
-            check(|dyn|::resize_fill_in_place::<|authored|::PendingPackage>(@mutable imports.packages, 2048, first));
+            check(|dynamic_buffer|::resize_fill_in_place::<|authored|::PendingPackage>(@mutable imports.packages, 2048, first));
             imports.header.package_count = 2048;
             check(|authored|::select_dynamic("depcore", 0, 1, root, @parts[..], 2048, @mutable imports, |authored|::Scope::Build, @packages[..], @edges[..], ""));
-            let grown: @[|authored|::PendingPackage] = |dyn|::as_slice::<|authored|::PendingPackage>(@imports.packages);
+            let grown: @[|authored|::PendingPackage] = |dynamic_buffer|::as_slice::<|authored|::PendingPackage>(@imports.packages);
             check(imports.header.package_count == 2049 && grown.length >= 2049 && grown[0].ordinal == 0 && grown[2048].ordinal == 2048);
             imports.header.package_count = grown.length +| 1;
             check(!|authored|::reserve_request(@mutable imports, 7, true));
@@ -142,8 +142,8 @@ machine request(
     ordinal: u64,
     work: @mutable |authored|::EntryImports
 ) -> bool8 {
-    let path: [|ids|::Identifier; 1] = [|ids|::source_name(generation, source, 0, name.length)];
-    |authored|::request(name, source, generation, |ids|::ident_missing(), @path[..], ordinal, work)
+    let path: [|imports|::Identifier; 1] = [|imports|::source_name(generation, source, 0, name.length)];
+    |authored|::request(name, source, generation, |imports|::ident_missing(), @path[..], ordinal, work)
 }
 
 machine file(
@@ -255,8 +255,8 @@ public machine test_only_current_product_pages_can_satisfy_an_import()
 machine token(
     start: u64,
     end: u64
-) -> |ids|::Identifier {
-    |ids|::source_name(1, 0, start, end)
+) -> |imports|::Identifier {
+    |imports|::source_name(1, 0, start, end)
 }
 
 machine entry(
@@ -296,9 +296,9 @@ public machine test_bound_member_selects_core_without_opening_another_local_file
     mutable prepared: |prelude|::PreparedSources;
     entry(@mutable files[..], @mutable bytes[..]);
     check(|local_sources|::begin("main.omg", @mutable input));
-    let root: |ids|::Identifier = token(5, 10);
-    let option: [|ids|::Identifier; 4] = [token(12, 20), token(21, 25), token(26, 31), token(32, 38)];
-    let policy: [|ids|::Identifier; 4] = [token(12, 20), token(21, 25), token(26, 33), token(34, 48)];
+    let root: |imports|::Identifier = token(5, 10);
+    let option: [|imports|::Identifier; 4] = [token(12, 20), token(21, 25), token(26, 31), token(32, 38)];
+    let policy: [|imports|::Identifier; 4] = [token(12, 20), token(21, 25), token(26, 33), token(34, 48)];
     check(|local_sources|::request("use {omega}/language/core/types/option.omg;", 0, 1, root, @option[..], 0, @mutable input));
     check(|local_sources|::request("use {omega}/language/core/numeric/numeric_policy.omg;", 0, 1, root, @policy[..], 2, @mutable input));
     check(!|local_sources|::assemble_member(@input, @mutable files[..], @mutable bytes[..8], 8, @mutable prepared));
@@ -324,9 +324,9 @@ public machine test_product_core_aliases_share_a_page_and_retain_nested_imports(
     crashes? Trap
 {
     mutable input: |authored|::EntryImports;
-    let root: |ids|::Identifier = token(5, 10);
-    let leaf: [|ids|::Identifier; 4] = [token(12, 20), token(21, 25), token(26, 31), token(32, 36)];
-    let streams: [|ids|::Identifier; 4] = [token(12, 20), token(21, 25), token(26, 33), token(34, 41)];
+    let root: |imports|::Identifier = token(5, 10);
+    let leaf: [|imports|::Identifier; 4] = [token(12, 20), token(21, 25), token(26, 31), token(32, 36)];
+    let streams: [|imports|::Identifier; 4] = [token(12, 20), token(21, 25), token(26, 33), token(34, 41)];
     check(|local_sources|::request("use {omega}/language/core/types/drop.omg as first;", 0, 1, root, @leaf[..], 1, @mutable input));
     check(|local_sources|::request("use {omega}/language/core/types/drop.omg as second;", 0, 1, root, @leaf[..], 3, @mutable input));
     check(|local_sources|::request("use {omega}/language/core/sandbox/streams.omg as io;", 0, 1, root, @streams[..], 4, @mutable input));
@@ -377,9 +377,9 @@ public machine test_product_rejects_unavailable_and_build_only_imports()
     crashes? Trap
 {
     mutable input: |authored|::EntryImports;
-    let root: |ids|::Identifier = token(5, 10);
-    let leaf: [|ids|::Identifier; 4] = [token(12, 20), token(21, 25), token(26, 31), token(32, 36)];
-    let build: [|ids|::Identifier; 2] = [token(12, 17), token(18, 28)];
+    let root: |imports|::Identifier = token(5, 10);
+    let leaf: [|imports|::Identifier; 4] = [token(12, 20), token(21, 25), token(26, 31), token(32, 36)];
+    let build: [|imports|::Identifier; 2] = [token(12, 17), token(18, 28)];
     check(!|local_sources|::request("use {other}/language/core/types/drop.omg;", 0, 1, root, @leaf[..], 0, @mutable input));
     check(!|local_sources|::request("use {omega}/language/core/types/drip.omg;", 0, 1, root, @leaf[..], 0, @mutable input));
     check(!|local_sources|::request("use {omega}/build/dependency.omg;", 0, 1, root, @build[..], 0, @mutable input));
@@ -403,8 +403,8 @@ public machine test_named_product_keeps_one_owner_across_imports()
     mutable input: |authored|::EntryImports;
     check(|local_sources|::begin("main.omg", @mutable input));
     check(request("a", 0, 1, 0, @mutable input));
-    let root: |ids|::Identifier = token(5, 10);
-    let leaf: [|ids|::Identifier; 4] = [token(12, 20), token(21, 25), token(26, 31), token(32, 36)];
+    let root: |imports|::Identifier = token(5, 10);
+    let leaf: [|imports|::Identifier; 4] = [token(12, 20), token(21, 25), token(26, 31), token(32, 36)];
     check(|local_sources|::request("use {omega}/language/core/types/drop.omg;", 0, 1, root, @leaf[..], 1, @mutable input));
     mutable files: [|custody|::SourceFile; 3];
     mutable pool: [u8; 4096];
@@ -485,8 +485,8 @@ public machine test_product_paths_are_scoped_to_the_issuing_package()
     check(input.local_count == 2 && input.owners[1] == 3);
     check(!qualified("libmain", 2, 3, 0, @packages[..], @edges[..], @mutable input));
     check(!qualified("libmain", 3, 4, 0, @packages[..], @edges[..], @mutable input));
-    let local: [|ids|::Identifier; 1] = [|ids|::source_name(2, 1, 0, 4)];
-    check(|authored|::select_import("main", 1, 2, |ids|::ident_missing(), @local[..], 1, @mutable input, scope, @packages[..], @edges[..], "libtwo"));
+    let local: [|imports|::Identifier; 1] = [|imports|::source_name(2, 1, 0, 4)];
+    check(|authored|::select_import("main", 1, 2, |imports|::ident_missing(), @local[..], 1, @mutable input, scope, @packages[..], @edges[..], "libtwo"));
     check(input.local_count == 2 && input.count == 4 && input.package_count == 0);
     check(input.edges[3].ordinal == 1);
     let target: |authored|::Target = input.edges[3].target;
@@ -608,8 +608,8 @@ public machine test_product_paths_are_scoped_to_the_issuing_package()
         edges: @[|graph|::PackageDependencyEdge],
         imports: @mutable |authored|::EntryImports
     ) -> bool8 {
-        let root: |ids|::Identifier = |ids|::source_name(generation, id, 0, 3);
-        let path: [|ids|::Identifier; 1] = [|ids|::source_name(generation, id, 3, text.length)];
+        let root: |imports|::Identifier = |imports|::source_name(generation, id, 0, 3);
+        let path: [|imports|::Identifier; 1] = [|imports|::source_name(generation, id, 3, text.length)];
         packages.length > 0 && |authored|::select_import(
             text,
             id,
@@ -630,12 +630,12 @@ public machine test_source_name_rejects_u32_overflow()
     satisfies LocalSourceTests::run
     crashes? Trap
 {
-    let valid_loc: |ids|::Location = |ids|::locate(8, 0, 1, |ids|::source_name(1, 0, 1, 5));
+    let valid_loc: |imports|::Location = |imports|::locate(8, 0, 1, |imports|::source_name(1, 0, 1, 5));
     check(!valid_loc.missing && valid_loc.valid && valid_loc.start == 1 && valid_loc.end == 5);
-    let overflow_source: |ids|::Location = |ids|::locate(8, 4294967296, 1, |ids|::source_name(1, 4294967296, 1, 5));
+    let overflow_source: |imports|::Location = |imports|::locate(8, 4294967296, 1, |imports|::source_name(1, 4294967296, 1, 5));
     check(overflow_source.missing && !overflow_source.valid);
-    let overflow_start: |ids|::Location = |ids|::locate(8, 0, 1, |ids|::source_name(1, 0, 4294967296, 5));
+    let overflow_start: |imports|::Location = |imports|::locate(8, 0, 1, |imports|::source_name(1, 0, 4294967296, 5));
     check(overflow_start.missing && !overflow_start.valid);
-    let overflow_end: |ids|::Location = |ids|::locate(8, 0, 1, |ids|::source_name(1, 0, 1, 4294967296));
+    let overflow_end: |imports|::Location = |imports|::locate(8, 0, 1, |imports|::source_name(1, 0, 1, 4294967296));
     check(overflow_end.missing && !overflow_end.valid);
 }

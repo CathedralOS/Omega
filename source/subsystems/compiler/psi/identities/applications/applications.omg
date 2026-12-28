@@ -9,64 +9,64 @@
 // - `const_and_framing/`, `display_and_package_apps/`, `type_identity_grammar/`,
 //   `type_identity_index/`: subpackages for framing, display, grammar, and indexing
 
-use {wire}/hashes/digest_encoder.omg as dde;
-use {psi_application_identity_const_and_framing}/const_value_framing.omg as cvf;
-use {psi_application_identity_display_and_package_apps}/callable_display_parser.omg as cdp;
-use {psi_application_identity_type_identity_grammar}/type_identity_grammar.omg as tig;
-use {psi_application_identity_type_identity_index}/type_identity_index.omg as tii;
-use callback_declarations.omg as cb;
+use {wire}/hashes/digest_encoder.omg;
+use {psi_application_identity_const_and_framing}/const_value_framing.omg;
+use {psi_application_identity_display_and_package_apps}/callable_display_parser.omg;
+use {psi_application_identity_type_identity_grammar}/type_identity_grammar.omg;
+use {psi_application_identity_type_identity_index}/type_identity_index.omg;
+use callback_declarations.omg;
 use closed_callables.omg as closed;
-use conformance_identity.omg as ci;
-use encoding.omg as enc;
+use conformance_identity.omg;
+use encoding.omg;
 use opaque_representations.omg as orep;
-use system_boundary.omg as sb;
+use system_boundary.omg;
 
 public machine framing_is_canonical_decimal(
     spelling: @[u8]
 ) -> bool8 {
-    |cvf|::is_canonical_decimal(spelling)
+    |const_value_framing|::is_canonical_decimal(spelling)
 }
 
 public machine display_call_bounds_ok(
     bytes: @[u8]
 ) -> bool8 {
-    let bounds: |cdp|::CallBoundsResult = |cdp|::parse_call_bounds(bytes);
+    let bounds: |callable_display_parser|::CallBoundsResult = |callable_display_parser|::parse_call_bounds(bytes);
     bounds.ok
 }
 
 public machine grammar_source_type_valid(
     description: @[u8]
 ) -> bool8 {
-    let parsed: |tig|::ParseResult = |tig|::validate_source_type_description(description);
-    parsed.status == |tig|::ERR_OK
+    let parsed: |type_identity_grammar|::ParseResult = |type_identity_grammar|::validate_source_type_description(description);
+    parsed.status == |type_identity_grammar|::ERR_OK
 }
 
 public machine index_array_length_valid(
     text: @[u8]
 ) -> bool8 {
-    let parsed: |tii|::ParseResult = |tii|::parse_array_length(text);
-    parsed.status == |tii|::ERR_OK
+    let parsed: |type_identity_index|::ParseResult = |type_identity_index|::parse_array_length(text);
+    parsed.status == |type_identity_index|::ERR_OK
 }
 
 // 1. callback_declarations.omg
 public machine apps_private_callback_slot_validate(
-    encoder: @mutable |dde|::DomainDigestEncoder,
-    declaration_len: u64,
-    trait_len: u64,
-    semantic_len: u64,
-    layout_len: u64,
-    requirement_len: u64,
+    encoder: @mutable |digest_encoder|::DomainDigestEncoder,
+    declaration_length: u64,
+    trait_length: u64,
+    semantic_length: u64,
+    layout_length: u64,
+    requirement_length: u64,
     report_fingerprint: u64,
     commitment: [u8; 32],
     application_encoding: @[u8]
 ) -> bool8 {
-    |cb|::private_callback_slot_validate(
+    |callback_declarations|::private_callback_slot_validate(
         encoder,
-        declaration_len,
-        trait_len,
-        semantic_len,
-        layout_len,
-        requirement_len,
+        declaration_length,
+        trait_length,
+        semantic_length,
+        layout_length,
+        requirement_length,
         report_fingerprint,
         commitment,
         application_encoding
@@ -76,7 +76,7 @@ public machine apps_private_callback_slot_validate(
 // 2. closed_callables.omg
 public machine apps_encode_closed_callable_contract(
     output: @mutable [u8],
-    writer: @mutable |enc|::Writer,
+    writer: @mutable |encoding|::Writer,
     parameters: @[|closed|::Scalar],
     result: |closed|::Scalar
 ) {
@@ -85,21 +85,21 @@ public machine apps_encode_closed_callable_contract(
 
 // 3. conformance_identity.omg
 public machine apps_machine_app_commitment_init(
-    encoder: @mutable |dde|::DomainDigestEncoder,
+    encoder: @mutable |digest_encoder|::DomainDigestEncoder,
     callable: @[u8]
 ) -> bool8 {
-    |ci|::machine_app_commitment_init(encoder, callable)
+    |conformance_identity|::machine_app_commitment_init(encoder, callable)
 }
 
 // 4. encoding.omg
 public machine apps_encoding_start(
-) -> |enc|::Writer {
-    |enc|::start()
+) -> |encoding|::Writer {
+    |encoding|::start()
 }
 
 // 5. opaque_representations.omg
 public machine apps_selected_application_commitment(
-    encoder: @mutable |dde|::DomainDigestEncoder,
+    encoder: @mutable |digest_encoder|::DomainDigestEncoder,
     conformance_commitment: [u8; 32],
     lifecycle: u8,
     copy_disposition: u8,
@@ -111,8 +111,8 @@ public machine apps_selected_application_commitment(
 // 6. system_boundary.omg
 public machine apps_system_boundary_entry(
     output: @mutable [u8],
-    writer: @mutable |enc|::Writer,
-    boundary: |sb|::SystemBoundary
+    writer: @mutable |encoding|::Writer,
+    boundary: |system_boundary|::SystemBoundary
 ) {
-    |sb|::system_boundary_entry(output, writer, boundary);
+    |system_boundary|::system_boundary_entry(output, writer, boundary);
 }

@@ -1,4 +1,4 @@
-use {system}/virtual_memory/dynamic_buffer.omg as dyn;
+use {system}/virtual_memory/dynamic_buffer.omg;
 // Constants and `[copy]` data records for Stage 06 proof reuse and transport.
 // --- 1. Constants & Status Codes ---
 
@@ -260,8 +260,8 @@ public data InstantiationState [linear] {
     owner_machine_id: u64;
     authored_formal_count: u64;
     rigid_value_parameter_count: u64;
-    bound_parameters: |dyn|::DynamicBuffer<BoundValueParameter>;
-    type_bindings: |dyn|::DynamicBuffer<RigidTypeBinding>;
+    bound_parameters: |dynamic_buffer|::DynamicBuffer<BoundValueParameter>;
+    type_bindings: |dynamic_buffer|::DynamicBuffer<RigidTypeBinding>;
 }
 
 public data MovedValueResult [copy] {

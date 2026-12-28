@@ -350,7 +350,7 @@ pub(super) fn finalize_provider_roots(
                     let owner_sym = context
                         .resolved
                         .item_symbol(context.dense_index, item_handle)?;
-                    let sig_handle = context
+                    let signature_handle = context
                         .syntax
                         .items
                         .state_signatures(trait_def.machines)
@@ -362,7 +362,7 @@ pub(super) fn finalize_provider_roots(
                     let method_name = context
                         .syntax
                         .items
-                        .state_signature(sig_handle)
+                        .state_signature(signature_handle)
                         .name
                         .as_str(context.syntax)
                         .to_owned();
@@ -375,8 +375,8 @@ pub(super) fn finalize_provider_roots(
             else {
                 continue;
             };
-            let arg_slot = trait_param_count + method_param_index;
-            let Some(&raw_arg) = method.type_args.get(arg_slot) else {
+            let argument_slot = trait_param_count + method_param_index;
+            let Some(&raw_arg) = method.type_args.get(argument_slot) else {
                 continue;
             };
             let Some(body_machine) = context.callback_machine(raw_arg, &method.type_args) else {

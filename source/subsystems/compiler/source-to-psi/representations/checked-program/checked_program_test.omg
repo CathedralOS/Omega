@@ -1,18 +1,18 @@
 // Unit tests for checked_program mirroring Rust invariants.
 
-use {system}/virtual_memory/virtual_memory.omg as vm;
-use checked_facts.omg as cf;
-use checked_program.omg as cp;
-use checked_program_verdict.omg as cpv;
+use {system}/virtual_memory/virtual_memory.omg;
+use checked_facts.omg;
+use checked_program.omg;
+use checked_program_verdict.omg;
 
 public data CheckedProgramTestBufs {
-    forms: [|cp|::CheckedFormMetrics; 4];
-    clause_values: [|cp|::ClauseValueView; 8];
-    props: [|cp|::PropositionNode; 8];
+    forms: [|checked_program|::CheckedFormMetrics; 4];
+    clause_values: [|checked_program|::ClauseValueView; 8];
+    props: [|checked_program|::PropositionNode; 8];
     child_props: [u64; 8];
     ensures_list: [u64; 8];
-    value_params: [|cp|::ValueParamEntry; 4];
-    rigid_vals: [|cp|::RigidValueEntry; 4];
+    value_params: [|checked_program|::ValueParamEntry; 4];
+    rigid_vals: [|checked_program|::RigidValueEntry; 4];
 }
 
 public data CheckedProgramTestFn = machine(bufs: @mutable CheckedProgramTestBufs) crashes? Trap;
@@ -20,8 +20,8 @@ public data CheckedProgramTestFn = machine(bufs: @mutable CheckedProgramTestBufs
 public machine with_checked_program_bufs<const Test: CheckedProgramTestFn>()
     crashes? Trap
 {
-    mutable bufs: CheckedProgramTestBufs;
-    Test(@mutable bufs);
+    mutable buffers: CheckedProgramTestBufs;
+    Test(@mutable buffers);
 }
 
 machine assert_true(
@@ -39,10 +39,10 @@ machine assert_true(
 }
 
 machine clean_facts(
-) -> |cp|::ElaborationPublicationFacts
+) -> |checked_program|::ElaborationPublicationFacts
     reaches none
 {
-    |cp|::ElaborationPublicationFacts {
+    |checked_program|::ElaborationPublicationFacts {
         has_installation_bound_refinement: false,
         requirements_len: 0u64,
         static_reach_parameters_len: 0u64,
@@ -74,22 +74,22 @@ public machine test_metrics_and_publish_invocation(
     satisfies CheckedProgramTests::run
     crashes? Trap
 {
-    let primary: |cp|::CheckedFormMetrics = |cp|::CheckedFormMetrics { lowered_instructions: 100u64, obligations: 25u64 };
-    bufs.forms[0] = |cp|::CheckedFormMetrics { lowered_instructions: 40u64, obligations: 10u64 };
-    bufs.forms[1] = |cp|::CheckedFormMetrics { lowered_instructions: 60u64, obligations: 15u64 };
+    let primary: |checked_program|::CheckedFormMetrics = |checked_program|::CheckedFormMetrics { lowered_instructions: 100u64, obligations: 25u64 };
+    bufs.forms[0] = |checked_program|::CheckedFormMetrics { lowered_instructions: 40u64, obligations: 10u64 };
+    bufs.forms[1] = |checked_program|::CheckedFormMetrics { lowered_instructions: 60u64, obligations: 15u64 };
 
-    assert_true(|cp|::checked_publication_instruction_count(primary, @bufs.forms[0..2]) == 200u64);
-    assert_true(|cp|::checked_publication_obligation_count(primary, @bufs.forms[0..2]) == 50u64);
+    assert_true(|checked_program|::checked_publication_instruction_count(primary, @bufs.forms[0..2]) == 200u64);
+    assert_true(|checked_program|::checked_publication_obligation_count(primary, @bufs.forms[0..2]) == 50u64);
 
     // Saturating addition never overflows u64.
-    let near_max: |cp|::CheckedFormMetrics = |cp|::CheckedFormMetrics {
+    let near_max: |checked_program|::CheckedFormMetrics = |checked_program|::CheckedFormMetrics {
         lowered_instructions: 18446744073709551610u64,
         obligations: 18446744073709551610u64
     };
-    assert_true(|cp|::checked_publication_instruction_count(near_max, @bufs.forms[0..1]) == 18446744073709551615u64);
+    assert_true(|checked_program|::checked_publication_instruction_count(near_max, @bufs.forms[0..1]) == 18446744073709551615u64);
 
-    assert_true(|cp|::publish_invocation_status(false) == |cp|::PUB_OK);
-    assert_true(|cp|::publish_invocation_status(true) == |cp|::PUB_ERR_OPTIMIZATION_WITHOUT_RECORD);
+    assert_true(|checked_program|::publish_invocation_status(false) == |checked_program|::PUB_OK);
+    assert_true(|checked_program|::publish_invocation_status(true) == |checked_program|::PUB_ERR_OPTIMIZATION_WITHOUT_RECORD);
 }
 
 public machine test_withhold_unpublishable_guarantees(
@@ -99,60 +99,63 @@ public machine test_withhold_unpublishable_guarantees(
     crashes? Trap
 {
     // Clause values 0..2: portable (Structural+Input, Scalar+AppSelected).
-    bufs.clause_values[0] = |cp|::ClauseValueView {
-        carrier: |cp|::CARRIER_STRUCTURAL,
-        operand: |cp|::OPERAND_INPUT
+    bufs.clause_values[0] = |checked_program|::ClauseValueView {
+        carrier: |checked_program|::CARRIER_STRUCTURAL,
+        operand: |checked_program|::OPERAND_INPUT
     };
-    bufs.clause_values[1] = |cp|::ClauseValueView {
-        carrier: |cp|::CARRIER_SCALAR,
-        operand: |cp|::OPERAND_APP_SELECTED
+    bufs.clause_values[1] = |checked_program|::ClauseValueView {
+        carrier: |checked_program|::CARRIER_SCALAR,
+        operand: |checked_program|::OPERAND_APP_SELECTED
     };
     // Clause values 2..4: non-portable (Structural+Construction).
-    bufs.clause_values[2] = |cp|::ClauseValueView { carrier: |cp|::CARRIER_SCALAR, operand: |cp|::OPERAND_SCALAR };
-    bufs.clause_values[3] = |cp|::ClauseValueView {
-        carrier: |cp|::CARRIER_STRUCTURAL,
-        operand: |cp|::OPERAND_CONSTRUCTION
+    bufs.clause_values[2] = |checked_program|::ClauseValueView {
+        carrier: |checked_program|::CARRIER_SCALAR,
+        operand: |checked_program|::OPERAND_SCALAR
+    };
+    bufs.clause_values[3] = |checked_program|::ClauseValueView {
+        carrier: |checked_program|::CARRIER_STRUCTURAL,
+        operand: |checked_program|::OPERAND_CONSTRUCTION
     };
 
     // prop 0: portable leaf
-    bufs.props[0] = |cp|::PropositionNode {
-        kind: |cp|::PROP_PORTABLE_LEAF,
+    bufs.props[0] = |checked_program|::PropositionNode {
+        kind: |checked_program|::PROP_PORTABLE_LEAF,
         range_start: 0u64,
         range_len: 0u64
     };
     // prop 1: portable DeclarationIdentity (values 0..2)
-    bufs.props[1] = |cp|::PropositionNode {
-        kind: |cp|::PROP_DECLARATION_IDENTITY,
+    bufs.props[1] = |checked_program|::PropositionNode {
+        kind: |checked_program|::PROP_DECLARATION_IDENTITY,
         range_start: 0u64,
         range_len: 2u64
     };
     // prop 2: unpublishable DeclarationIdentity (values 2..4)
-    bufs.props[2] = |cp|::PropositionNode {
-        kind: |cp|::PROP_DECLARATION_IDENTITY,
+    bufs.props[2] = |checked_program|::PropositionNode {
+        kind: |checked_program|::PROP_DECLARATION_IDENTITY,
         range_start: 2u64,
         range_len: 2u64
     };
     // prop 3: Conjunction(prop 1, prop 2) -> unpublishable
     bufs.child_props[0] = 1u64;
     bufs.child_props[1] = 2u64;
-    bufs.props[3] = |cp|::PropositionNode {
-        kind: |cp|::PROP_CONJUNCTION,
+    bufs.props[3] = |checked_program|::PropositionNode {
+        kind: |checked_program|::PROP_CONJUNCTION,
         range_start: 0u64,
         range_len: 2u64
     };
     // prop 4: Implication(prop 0 -> prop 1) -> publishable
     bufs.child_props[2] = 0u64;
     bufs.child_props[3] = 1u64;
-    bufs.props[4] = |cp|::PropositionNode {
-        kind: |cp|::PROP_IMPLICATION,
+    bufs.props[4] = |checked_program|::PropositionNode {
+        kind: |checked_program|::PROP_IMPLICATION,
         range_start: 2u64,
         range_len: 2u64
     };
     // prop 5: Implication(prop 2 -> prop 0) -> unpublishable (unpublishable premise)
     bufs.child_props[4] = 2u64;
     bufs.child_props[5] = 0u64;
-    bufs.props[5] = |cp|::PropositionNode {
-        kind: |cp|::PROP_IMPLICATION,
+    bufs.props[5] = |checked_program|::PropositionNode {
+        kind: |checked_program|::PROP_IMPLICATION,
         range_start: 4u64,
         range_len: 2u64
     };
@@ -164,8 +167,8 @@ public machine test_withhold_unpublishable_guarantees(
     bufs.ensures_list[4] = 4u64;
     bufs.ensures_list[5] = 5u64;
 
-    mutable scratch: [|cp|::PropositionVisit; 6];
-    let result: |cp|::GuaranteeFilterResult = |cp|::withhold_unpublishable_guarantees(
+    mutable scratch: [|checked_program|::PropositionVisit; 6];
+    let result: |checked_program|::GuaranteeFilterResult = |checked_program|::withhold_unpublishable_guarantees(
         @mutable bufs.ensures_list[0..6],
         @bufs.props[0..6],
         @bufs.child_props[0..6],
@@ -184,40 +187,52 @@ public machine test_publication_validation_rules(
     satisfies CheckedProgramTests::run
     crashes? Trap
 {
-    let ok_f: |cp|::ElaborationPublicationFacts = clean_facts();
-    let r_ok: |cp|::ValidationResult = |cp|::validate_elaboration_for_publication(ok_f, @bufs.value_params[0..0], @bufs.rigid_vals[0..0]);
-    assert_true(r_ok.status == |cp|::PUB_OK);
+    let ok_f: |checked_program|::ElaborationPublicationFacts = clean_facts();
+    let r_ok: |checked_program|::ValidationResult = |checked_program|::validate_elaboration_for_publication(
+        ok_f,
+        @bufs.value_params[0..0],
+        @bufs.rigid_vals[0..0]
+    );
+    assert_true(r_ok.status == |checked_program|::PUB_OK);
 
     // Installation reach refinement refused first.
-    mutable ref_f: |cp|::ElaborationPublicationFacts = ok_f;
+    mutable ref_f: |checked_program|::ElaborationPublicationFacts = ok_f;
     ref_f.has_installation_bound_refinement = true;
     ref_f.requirements_len = 2u64;
-    assert_true(|cp|::validate_elaboration_for_publication(ref_f, @bufs.value_params[0..0], @bufs.rigid_vals[0..0]).status == |cp|::PUB_ERR_INSTALLATION_REACH_REFINEMENT);
+    assert_true(|checked_program|::validate_elaboration_for_publication(ref_f, @bufs.value_params[0..0], @bufs.rigid_vals[0..0]).status == |checked_program|::PUB_ERR_INSTALLATION_REACH_REFINEMENT);
 
     // Static value parameters and rigid values summarized in a single pass.
-    bufs.value_params[0] = |cp|::ValueParamEntry { machine_id: 1u32, count: 0u64 };
-    bufs.value_params[1] = |cp|::ValueParamEntry { machine_id: 4u32, count: 2u64 };
-    bufs.value_params[2] = |cp|::ValueParamEntry { machine_id: 9u32, count: 1u64 };
-    bufs.rigid_vals[0] = |cp|::RigidValueEntry { machine_id: 2u32, value_id: 10u32, has_rigid: false };
-    bufs.rigid_vals[1] = |cp|::RigidValueEntry { machine_id: 7u32, value_id: 12u32, has_rigid: true };
-    bufs.rigid_vals[2] = |cp|::RigidValueEntry { machine_id: 8u32, value_id: 15u32, has_rigid: true };
+    bufs.value_params[0] = |checked_program|::ValueParamEntry { machine_id: 1u32, count: 0u64 };
+    bufs.value_params[1] = |checked_program|::ValueParamEntry { machine_id: 4u32, count: 2u64 };
+    bufs.value_params[2] = |checked_program|::ValueParamEntry { machine_id: 9u32, count: 1u64 };
+    bufs.rigid_vals[0] = |checked_program|::RigidValueEntry { machine_id: 2u32, value_id: 10u32, has_rigid: false };
+    bufs.rigid_vals[1] = |checked_program|::RigidValueEntry { machine_id: 7u32, value_id: 12u32, has_rigid: true };
+    bufs.rigid_vals[2] = |checked_program|::RigidValueEntry { machine_id: 8u32, value_id: 15u32, has_rigid: true };
 
-    let r_gen: |cp|::ValidationResult = |cp|::validate_elaboration_for_publication(ok_f, @bufs.value_params[0..3], @bufs.rigid_vals[0..3]);
-    assert_true(r_gen.status == |cp|::PUB_ERR_GENERIC_CHECK_FORM);
+    let r_gen: |checked_program|::ValidationResult = |checked_program|::validate_elaboration_for_publication(
+        ok_f,
+        @bufs.value_params[0..3],
+        @bufs.rigid_vals[0..3]
+    );
+    assert_true(r_gen.status == |checked_program|::PUB_ERR_GENERIC_CHECK_FORM);
     assert_true(r_gen.static_value_machine_count == 2u64 && r_gen.has_first_static && r_gen.first_static_machine == 4u32);
     assert_true(r_gen.rigid_value_count == 2u64 && r_gen.has_first_rigid && r_gen.first_rigid_machine == 7u32 && r_gen.first_rigid_value == 12u32);
 
     // Undeclared machine refused with witness machine id.
-    mutable und_f: |cp|::ElaborationPublicationFacts = ok_f;
+    mutable und_f: |checked_program|::ElaborationPublicationFacts = ok_f;
     und_f.has_undeclared = true;
     und_f.first_undeclared_machine = 33u32;
-    let r_und: |cp|::ValidationResult = |cp|::validate_elaboration_for_publication(und_f, @bufs.value_params[0..0], @bufs.rigid_vals[0..0]);
-    assert_true(r_und.status == |cp|::PUB_ERR_UNDECLARED && r_und.undeclared_machine == 33u32);
+    let r_und: |checked_program|::ValidationResult = |checked_program|::validate_elaboration_for_publication(
+        und_f,
+        @bufs.value_params[0..0],
+        @bufs.rigid_vals[0..0]
+    );
+    assert_true(r_und.status == |checked_program|::PUB_ERR_UNDECLARED && r_und.undeclared_machine == 33u32);
 
     // Invalid activation storage -> semantic refusal.
-    mutable sem_f: |cp|::ElaborationPublicationFacts = ok_f;
+    mutable sem_f: |checked_program|::ElaborationPublicationFacts = ok_f;
     sem_f.activation_storage_valid = false;
-    assert_true(|cp|::validate_elaboration_for_publication(sem_f, @bufs.value_params[0..0], @bufs.rigid_vals[0..0]).status == |cp|::PUB_ERR_SEMANTIC);
+    assert_true(|checked_program|::validate_elaboration_for_publication(sem_f, @bufs.value_params[0..0], @bufs.rigid_vals[0..0]).status == |checked_program|::PUB_ERR_SEMANTIC);
 }
 
 public machine test_wired_all_checked_program_entrypoints(
@@ -227,23 +242,23 @@ public machine test_wired_all_checked_program_entrypoints(
     crashes? Trap
 {
     // checked_program.omg through facade
-    let primary: |cp|::CheckedFormMetrics = |cp|::CheckedFormMetrics { lowered_instructions: 3u64, obligations: 1u64 };
-    bufs.forms[0u64] = |cp|::CheckedFormMetrics { lowered_instructions: 4u64, obligations: 2u64 };
-    assert_true(|cp|::checked_publication_instruction_count(primary, @bufs.forms[0u64..1u64]) == 7u64);
-    assert_true(|cp|::checked_publication_obligation_count(primary, @bufs.forms[0u64..1u64]) == 3u64);
-    assert_true(|cp|::publish_invocation_status(false) == |cp|::PUB_OK);
-    assert_true(|cp|::publish_invocation_status(true) == |cp|::PUB_ERR_OPTIMIZATION_WITHOUT_RECORD);
+    let primary: |checked_program|::CheckedFormMetrics = |checked_program|::CheckedFormMetrics { lowered_instructions: 3u64, obligations: 1u64 };
+    bufs.forms[0u64] = |checked_program|::CheckedFormMetrics { lowered_instructions: 4u64, obligations: 2u64 };
+    assert_true(|checked_program|::checked_publication_instruction_count(primary, @bufs.forms[0u64..1u64]) == 7u64);
+    assert_true(|checked_program|::checked_publication_obligation_count(primary, @bufs.forms[0u64..1u64]) == 3u64);
+    assert_true(|checked_program|::publish_invocation_status(false) == |checked_program|::PUB_OK);
+    assert_true(|checked_program|::publish_invocation_status(true) == |checked_program|::PUB_ERR_OPTIMIZATION_WITHOUT_RECORD);
 
     // checked_program_verdict.omg through facade
-    let iv_ok: |cpv|::Interval = |cpv|::unsigned_interval(2u64, 10u64);
-    let iv_bad: |cpv|::Interval = |cpv|::unsigned_interval(10u64, 2u64);
+    let iv_ok: |checked_program_verdict|::Interval = |checked_program_verdict|::unsigned_interval(2u64, 10u64);
+    let iv_bad: |checked_program_verdict|::Interval = |checked_program_verdict|::unsigned_interval(10u64, 2u64);
     assert_true(iv_ok.known && iv_ok.minimum == 2i128 && iv_ok.maximum == 10i128);
     assert_true(!iv_bad.known);
 
     // PublicationPurpose::PackageReview refuses invocation code.
-    assert_true(|cp|::publish_invocation_status_for_purpose(|cp|::PUB_PURPOSE_PROGRAM, false) == |cp|::PUB_OK);
-    assert_true(|cp|::publish_invocation_status_for_purpose(|cp|::PUB_PURPOSE_PROGRAM, true) == |cp|::PUB_ERR_OPTIMIZATION_WITHOUT_RECORD);
-    assert_true(|cp|::publish_invocation_status_for_purpose(|cp|::PUB_PURPOSE_PACKAGE_REVIEW, false) == |cp|::PUB_ERR_SEMANTIC);
+    assert_true(|checked_program|::publish_invocation_status_for_purpose(|checked_program|::PUB_PURPOSE_PROGRAM, false) == |checked_program|::PUB_OK);
+    assert_true(|checked_program|::publish_invocation_status_for_purpose(|checked_program|::PUB_PURPOSE_PROGRAM, true) == |checked_program|::PUB_ERR_OPTIMIZATION_WITHOUT_RECORD);
+    assert_true(|checked_program|::publish_invocation_status_for_purpose(|checked_program|::PUB_PURPOSE_PACKAGE_REVIEW, false) == |checked_program|::PUB_ERR_SEMANTIC);
 }
 
 public machine test_checked_facts_publication_boundary_accounting_twins(
@@ -258,58 +273,58 @@ public machine test_checked_facts_publication_boundary_accounting_twins(
     mutable digest_bad: [u8; 32];
     digest_bad[0u64] = 119u8;
 
-    mutable facts: [|cf|::CheckedFact; 3];
-    facts[0u64] = |cf|::CheckedFact {
+    mutable facts: [|checked_facts|::CheckedFact; 3];
+    facts[0u64] = |checked_facts|::CheckedFact {
         machine_id: 1u32,
         has_obligation: true,
         obligation_id: 2u64,
         fact_family: 1u8,
         evidence_kind: 1u8,
         fingerprint: digest_good,
-        transport_kind: |cf|::TRANSPORT_PUBLISHED_GUARANTEE,
+        transport_kind: |checked_facts|::TRANSPORT_PUBLISHED_GUARANTEE,
         closed_disposition: 0u8
     };
-    facts[1u64] = |cf|::CheckedFact {
+    facts[1u64] = |checked_facts|::CheckedFact {
         machine_id: 1u32,
         has_obligation: true,
         obligation_id: 1u64,
         fact_family: 0u8,
         evidence_kind: 1u8,
         fingerprint: digest_good,
-        transport_kind: |cf|::TRANSPORT_CLOSED_AT_CHECK,
-        closed_disposition: |cf|::DISPOSITION_DISCHARGED
+        transport_kind: |checked_facts|::TRANSPORT_CLOSED_AT_CHECK,
+        closed_disposition: |checked_facts|::DISPOSITION_DISCHARGED
     };
-    facts[2u64] = |cf|::CheckedFact {
+    facts[2u64] = |checked_facts|::CheckedFact {
         machine_id: 1u32,
         has_obligation: true,
         obligation_id: 9u64,
         fact_family: 8u8,
-        evidence_kind: |cf|::EVIDENCE_SEALED_OBLIGATION,
+        evidence_kind: |checked_facts|::EVIDENCE_SEALED_OBLIGATION,
         fingerprint: digest_good,
-        transport_kind: |cf|::TRANSPORT_SEALED,
+        transport_kind: |checked_facts|::TRANSPORT_SEALED,
         closed_disposition: 0u8
     };
-    mutable facts_scratch: [|cf|::CheckedFact; 3];
-    |cf|::sort_checked_facts_by_machine_with_scratch(@mutable facts[..], @mutable facts_scratch[..]);
+    mutable facts_scratch: [|checked_facts|::CheckedFact; 3];
+    |checked_facts|::sort_checked_facts_by_machine_with_scratch(@mutable facts[..], @mutable facts_scratch[..]);
     assert_true(facts[0u64].obligation_id == 1u64 && facts[1u64].obligation_id == 2u64 && facts[2u64].obligation_id == 9u64);
 
-    mutable withheld: [|cf|::WithheldGuaranteeFact; 2];
-    withheld[0u64] = |cf|::WithheldGuaranteeFact { machine_id: 1u32, obligation_id: 2u64 };
-    withheld[1u64] = |cf|::WithheldGuaranteeFact { machine_id: 1u32, obligation_id: 2u64 };
-    let unique_withheld: u64 = |cf|::sort_and_dedup_withheld_guarantees(@mutable withheld[..]);
+    mutable withheld: [|checked_facts|::WithheldGuaranteeFact; 2];
+    withheld[0u64] = |checked_facts|::WithheldGuaranteeFact { machine_id: 1u32, obligation_id: 2u64 };
+    withheld[1u64] = |checked_facts|::WithheldGuaranteeFact { machine_id: 1u32, obligation_id: 2u64 };
+    let unique_withheld: u64 = |checked_facts|::sort_and_dedup_withheld_guarantees(@mutable withheld[..]);
     assert_true(unique_withheld == 1u64);
 
-    mutable seals: [|cf|::PublishedSealView; 1];
-    seals[0u64] = |cf|::PublishedSealView {
+    mutable seals: [|checked_facts|::PublishedSealView; 1];
+    seals[0u64] = |checked_facts|::PublishedSealView {
         machine_id: 1u32,
         obligation_id: 9u64,
         fingerprint: digest_good
     };
-    mutable guarantees: [|cf|::PublishedGuaranteeView; 0];
-    mutable unresolved: [|cf|::UnresolvedCheckedFact; 0];
+    mutable guarantees: [|checked_facts|::PublishedGuaranteeView; 0];
+    mutable unresolved: [|checked_facts|::UnresolvedCheckedFact; 0];
 
     // Positive twin: closed-at-check + withheld guarantee + matching PSIOEVD seal -> clean.
-    let clean_summary: |cf|::BoundaryAccountingSummary = |cf|::account_machine_publication_boundary(
+    let clean_summary: |checked_facts|::BoundaryAccountingSummary = |checked_facts|::account_machine_publication_boundary(
         1u32,
         @facts[..],
         @unresolved[..],
@@ -321,7 +336,7 @@ public machine test_checked_facts_publication_boundary_accounting_twins(
 
     // Negative twin 1: mismatched seal fingerprint fails closed with unexplained_loss.
     seals[0u64].fingerprint = digest_bad;
-    let bad_seal: |cf|::BoundaryAccountingSummary = |cf|::account_machine_publication_boundary(
+    let bad_seal: |checked_facts|::BoundaryAccountingSummary = |checked_facts|::account_machine_publication_boundary(
         1u32,
         @facts[..],
         @unresolved[..],
@@ -333,7 +348,7 @@ public machine test_checked_facts_publication_boundary_accounting_twins(
 
     // Negative twin 2: unpublished guarantee without withheld record fails closed.
     seals[0u64].fingerprint = digest_good;
-    let missing_withheld: |cf|::BoundaryAccountingSummary = |cf|::account_machine_publication_boundary(
+    let missing_withheld: |checked_facts|::BoundaryAccountingSummary = |checked_facts|::account_machine_publication_boundary(
         1u32,
         @facts[..],
         @unresolved[..],
@@ -345,7 +360,7 @@ public machine test_checked_facts_publication_boundary_accounting_twins(
 }
 
 machine init_270_props_step(
-    props: @mutable [|cp|::PropositionNode],
+    props: @mutable [|checked_program|::PropositionNode],
     child_props: @mutable [u64],
     index: u64
 )
@@ -357,8 +372,8 @@ machine init_270_props_step(
     match index == 270u64 {
         true -> {},
         false -> {
-            props[index] = |cp|::PropositionNode {
-                kind: |cp|::PROP_PORTABLE_LEAF,
+            props[index] = |checked_program|::PropositionNode {
+                kind: |checked_program|::PROP_PORTABLE_LEAF,
                 range_start: 0u64,
                 range_len: 0u64
             };
@@ -380,39 +395,39 @@ public machine test_wide_guarantees_and_short_scratch(
     crashes? Trap
 {
     // 270 propositions (>256) with a 70-child conjunction (>64 stack slots).
-    mutable props: [|cp|::PropositionNode; 270];
+    mutable props: [|checked_program|::PropositionNode; 270];
     mutable child_props: [u64; 72];
     init_270_props_step(@mutable props[..], @mutable child_props[..], 0u64);
 
     // Prop 0: Conjunction of 70 portable leaves (props 1..70).
-    props[0u64] = |cp|::PropositionNode {
-        kind: |cp|::PROP_CONJUNCTION,
+    props[0u64] = |checked_program|::PropositionNode {
+        kind: |checked_program|::PROP_CONJUNCTION,
         range_start: 0u64,
         range_len: 70u64
     };
     // Prop 268: Unportable declaration identity (OPERAND_APP_SOURCE).
-    mutable clause_vals: [|cp|::ClauseValueView; 1];
-    clause_vals[0u64] = |cp|::ClauseValueView {
-        carrier: |cp|::CARRIER_SCALAR,
-        operand: |cp|::OPERAND_APP_SOURCE
+    mutable clause_vals: [|checked_program|::ClauseValueView; 1];
+    clause_vals[0u64] = |checked_program|::ClauseValueView {
+        carrier: |checked_program|::CARRIER_SCALAR,
+        operand: |checked_program|::OPERAND_APP_SOURCE
     };
-    props[268u64] = |cp|::PropositionNode {
-        kind: |cp|::PROP_DECLARATION_IDENTITY,
+    props[268u64] = |checked_program|::PropositionNode {
+        kind: |checked_program|::PROP_DECLARATION_IDENTITY,
         range_start: 0u64,
         range_len: 1u64
     };
     // Prop 269: Implication (prop 0 -> prop 268), unpublishable because conclusion is unportable.
-    props[269u64] = |cp|::PropositionNode {
-        kind: |cp|::PROP_IMPLICATION,
+    props[269u64] = |checked_program|::PropositionNode {
+        kind: |checked_program|::PROP_IMPLICATION,
         range_start: 70u64,
         range_len: 2u64
     };
 
     child_props[70u64] = 0u64;
     child_props[71u64] = 268u64;
-    mutable scratch: [|cp|::PropositionVisit; 270];
+    mutable scratch: [|checked_program|::PropositionVisit; 270];
     mutable roots: [u64; 3] = [0u64, 269u64, 267u64];
-    let short: |cp|::GuaranteeFilterResult = |cp|::withhold_unpublishable_guarantees(
+    let short: |checked_program|::GuaranteeFilterResult = |checked_program|::withhold_unpublishable_guarantees(
         @mutable roots[..],
         @props[..],
         @child_props[..],
@@ -420,7 +435,7 @@ public machine test_wide_guarantees_and_short_scratch(
         @mutable scratch[..269u64]
     );
     assert_true(!short.ok && roots[0u64] == 0u64 && roots[1u64] == 269u64 && roots[2u64] == 267u64);
-    let filtered: |cp|::GuaranteeFilterResult = |cp|::withhold_unpublishable_guarantees(
+    let filtered: |checked_program|::GuaranteeFilterResult = |checked_program|::withhold_unpublishable_guarantees(
         @mutable roots[..],
         @props[..],
         @child_props[..],
@@ -431,7 +446,7 @@ public machine test_wide_guarantees_and_short_scratch(
 }
 
 machine fill_checked_facts_80_step(
-    facts: @mutable [|cf|::CheckedFact],
+    facts: @mutable [|checked_facts|::CheckedFact],
     index: u64
 )
     requires facts.length == 80u64 && index <= 80u64
@@ -441,20 +456,20 @@ machine fill_checked_facts_80_step(
         false -> {},
         true -> {
             // 40 distinct machines in reverse pairs so equal keys test exact stability via fact_family.
-            let pair_idx: u64 = 39u64 - (index / 2u64);
+            let pair_index: u64 = 39u64 - (index / 2u64);
             let is_second: bool8 = (index % 2u64) == 1u64;
-            facts[index] = |cf|::CheckedFact {
-                machine_id: pair_idx as u32,
+            facts[index] = |checked_facts|::CheckedFact {
+                machine_id: pair_index as u32,
                 has_obligation: true,
-                obligation_id: 100u64 + pair_idx,
+                obligation_id: 100u64 + pair_index,
                 fact_family: match is_second {
                     true -> 2u8,
                     false -> 1u8
                 },
                 evidence_kind: 0u8,
                 fingerprint: zero_value::<[u8; 32]>(),
-                transport_kind: |cf|::TRANSPORT_SEALED,
-                closed_disposition: |cf|::DISPOSITION_PRESERVED
+                transport_kind: |checked_facts|::TRANSPORT_SEALED,
+                closed_disposition: |checked_facts|::DISPOSITION_PRESERVED
             };
             fill_checked_facts_80_step(facts, index + 1u64)
         }
@@ -462,7 +477,7 @@ machine fill_checked_facts_80_step(
 }
 
 machine fill_withheld_80_step(
-    withheld: @mutable [|cf|::WithheldGuaranteeFact],
+    withheld: @mutable [|checked_facts|::WithheldGuaranteeFact],
     index: u64
 )
     requires withheld.length == 80u64 && index <= 80u64
@@ -476,7 +491,7 @@ machine fill_withheld_80_step(
                 true -> 63u64 - index,
                 false -> index - 64u64
             };
-            withheld[index] = |cf|::WithheldGuaranteeFact { machine_id: (key / 4u64) as u32, obligation_id: key % 4u64 };
+            withheld[index] = |checked_facts|::WithheldGuaranteeFact { machine_id: (key / 4u64) as u32, obligation_id: key % 4u64 };
             fill_withheld_80_step(withheld, index + 1u64)
         }
     };
@@ -489,22 +504,22 @@ public machine test_checked_facts_nlogn_stable_mergesort_and_heapsort_dedup(
     crashes? Trap
 {
     // 1. 80 reverse-ordered CheckedFacts with duplicate keys: O(N log N) mergesort preserves relative order.
-    mutable facts: [|cf|::CheckedFact; 80] = zero_value::<[|cf|::CheckedFact; 80]>();
-    mutable scratch: [|cf|::CheckedFact; 80] = zero_value::<[|cf|::CheckedFact; 80]>();
+    mutable facts: [|checked_facts|::CheckedFact; 80] = zero_value::<[|checked_facts|::CheckedFact; 80]>();
+    mutable scratch: [|checked_facts|::CheckedFact; 80] = zero_value::<[|checked_facts|::CheckedFact; 80]>();
     fill_checked_facts_80_step(@mutable facts[..], 0u64);
-    |cf|::sort_checked_facts_by_machine_with_scratch(@mutable facts[..], @mutable scratch[..]);
+    |checked_facts|::sort_checked_facts_by_machine_with_scratch(@mutable facts[..], @mutable scratch[..]);
     assert_true(facts[0u64].machine_id == 0u32 && facts[0u64].fact_family == 1u8);
     assert_true(facts[1u64].machine_id == 0u32 && facts[1u64].fact_family == 2u8);
     assert_true(facts[78u64].machine_id == 39u32 && facts[78u64].fact_family == 1u8);
     assert_true(facts[79u64].machine_id == 39u32 && facts[79u64].fact_family == 2u8);
     // Re-running on already-sorted input hits the O(N) fast path cleanly.
-    |cf|::sort_checked_facts_by_machine_with_scratch(@mutable facts[..], @mutable scratch[..]);
+    |checked_facts|::sort_checked_facts_by_machine_with_scratch(@mutable facts[..], @mutable scratch[..]);
     assert_true(facts[0u64].machine_id == 0u32 && facts[0u64].fact_family == 1u8 && facts[79u64].fact_family == 2u8);
 
     // 2. 80 unsorted WithheldGuaranteeFacts with 16 duplicates -> 64 strictly sorted unique via O(N log N) heapsort.
-    mutable withheld: [|cf|::WithheldGuaranteeFact; 80] = zero_value::<[|cf|::WithheldGuaranteeFact; 80]>();
+    mutable withheld: [|checked_facts|::WithheldGuaranteeFact; 80] = zero_value::<[|checked_facts|::WithheldGuaranteeFact; 80]>();
     fill_withheld_80_step(@mutable withheld[..], 0u64);
-    let unique: u64 = |cf|::sort_and_dedup_withheld_guarantees(@mutable withheld[..]);
+    let unique: u64 = |checked_facts|::sort_and_dedup_withheld_guarantees(@mutable withheld[..]);
     assert_true(unique == 64u64);
     assert_true(withheld[0u64].machine_id == 0u32 && withheld[0u64].obligation_id == 0u64);
     assert_true(withheld[63u64].machine_id == 15u32 && withheld[63u64].obligation_id == 3u64);
@@ -516,29 +531,29 @@ public machine test_withhold_cyclic_and_unknown_guarantees(
     satisfies CheckedProgramTests::run
     crashes? Trap
 {
-    bufs.props[0u64] = |cp|::PropositionNode {
-        kind: |cp|::PROP_PORTABLE_LEAF,
+    bufs.props[0u64] = |checked_program|::PropositionNode {
+        kind: |checked_program|::PROP_PORTABLE_LEAF,
         range_start: 0u64,
         range_len: 0u64
     };
-    bufs.props[1u64] = |cp|::PropositionNode {
-        kind: |cp|::PROP_DISJUNCTION,
+    bufs.props[1u64] = |checked_program|::PropositionNode {
+        kind: |checked_program|::PROP_DISJUNCTION,
         range_start: 0u64,
         range_len: 2u64
     };
-    bufs.props[2u64] = |cp|::PropositionNode {
-        kind: |cp|::PROP_IMPLICATION,
+    bufs.props[2u64] = |checked_program|::PropositionNode {
+        kind: |checked_program|::PROP_IMPLICATION,
         range_start: 2u64,
         range_len: 2u64
     };
-    bufs.props[3u64] = |cp|::PropositionNode { kind: 255u8, range_start: 0u64, range_len: 0u64 };
+    bufs.props[3u64] = |checked_program|::PropositionNode { kind: 255u8, range_start: 0u64, range_len: 0u64 };
     bufs.child_props[0u64] = 0u64;
     bufs.child_props[1u64] = 2u64;
     mutable roots: [u64; 6] = [1u64, 0u64, 3u64, 2u64, 4u64, 0u64];
-    mutable scratch: [|cp|::PropositionVisit; 4];
+    mutable scratch: [|checked_program|::PropositionVisit; 4];
     bufs.child_props[2u64] = 1u64;
     bufs.child_props[3u64] = 0u64;
-    let first: |cp|::GuaranteeFilterResult = |cp|::withhold_unpublishable_guarantees(
+    let first: |checked_program|::GuaranteeFilterResult = |checked_program|::withhold_unpublishable_guarantees(
         @mutable roots[..],
         @bufs.props[..4u64],
         @bufs.child_props[..4u64],
@@ -548,10 +563,14 @@ public machine test_withhold_cyclic_and_unknown_guarantees(
     assert_true(first.ok && first.kept == 2u64 && roots[0u64] == 0u64 && roots[1u64] == 0u64);
 
     // Reused storage, repeated edges and a single-body proposition.
-    bufs.props[3u64] = |cp|::PropositionNode { kind: |cp|::PROP_BODY, range_start: 2u64, range_len: 1u64 };
+    bufs.props[3u64] = |checked_program|::PropositionNode {
+        kind: |checked_program|::PROP_BODY,
+        range_start: 2u64,
+        range_len: 1u64
+    };
     bufs.child_props[1u64] = 0u64;
     mutable again: [u64; 3] = [3u64, 2u64, 1u64];
-    let next: |cp|::GuaranteeFilterResult = |cp|::withhold_unpublishable_guarantees(
+    let next: |checked_program|::GuaranteeFilterResult = |checked_program|::withhold_unpublishable_guarantees(
         @mutable again[..],
         @bufs.props[..4u64],
         @bufs.child_props[..4u64],
@@ -567,18 +586,18 @@ public machine test_deep_body_projection_and_invalid_spans(
     satisfies CheckedProgramTests::run
     crashes? Trap
 {
-    mutable props: [|cp|::PropositionNode; 512];
+    mutable props: [|checked_program|::PropositionNode; 512];
     mutable edges: [u64; 511];
-    mutable visits: [|cp|::PropositionVisit; 512];
-    let no_values: [|cp|::ClauseValueView; 0] = [];
+    mutable visits: [|checked_program|::PropositionVisit; 512];
+    let no_values: [|checked_program|::ClauseValueView; 0] = [];
     initialize(@mutable props[..], @mutable edges[..], 0u64);
-    props[511u64] = |cp|::PropositionNode {
-        kind: |cp|::PROP_PORTABLE_LEAF,
+    props[511u64] = |checked_program|::PropositionNode {
+        kind: |checked_program|::PROP_PORTABLE_LEAF,
         range_start: 0u64,
         range_len: 0u64
     };
     mutable roots: [u64; 4] = [0u64, 2u64, 4u64, 511u64];
-    let all: |cp|::GuaranteeFilterResult = |cp|::withhold_unpublishable_guarantees(
+    let all: |checked_program|::GuaranteeFilterResult = |checked_program|::withhold_unpublishable_guarantees(
         @mutable roots[..],
         @props[..],
         @edges[..],
@@ -587,14 +606,14 @@ public machine test_deep_body_projection_and_invalid_spans(
     );
     assert_true(all.ok && all.kept == 4u64);
 
-    props[510u64] = |cp|::PropositionNode {
-        kind: |cp|::PROP_DECLARATION_IDENTITY,
+    props[510u64] = |checked_program|::PropositionNode {
+        kind: |checked_program|::PROP_DECLARATION_IDENTITY,
         range_start: 18446744073709551615u64,
         range_len: 1u64
     };
     props[2u64].range_len = 18446744073709551615u64;
-    props[0u64].kind = |cp|::PROP_IMPLICATION;
-    let filtered: |cp|::GuaranteeFilterResult = |cp|::withhold_unpublishable_guarantees(
+    props[0u64].kind = |checked_program|::PROP_IMPLICATION;
+    let filtered: |checked_program|::GuaranteeFilterResult = |checked_program|::withhold_unpublishable_guarantees(
         @mutable roots[..],
         @props[..],
         @edges[..],
@@ -604,7 +623,7 @@ public machine test_deep_body_projection_and_invalid_spans(
     assert_true(filtered.ok && filtered.kept == 1u64 && roots[0u64] == 511u64);
 
     machine initialize(
-        nodes: @mutable [|cp|::PropositionNode],
+        nodes: @mutable [|checked_program|::PropositionNode],
         children: @mutable [u64],
         index: u64
     )
@@ -613,7 +632,11 @@ public machine test_deep_body_projection_and_invalid_spans(
     {
         match index < children.length {
             true -> {
-                nodes[index] = |cp|::PropositionNode { kind: |cp|::PROP_BODY, range_start: index, range_len: 1u64 };
+                nodes[index] = |checked_program|::PropositionNode {
+                    kind: |checked_program|::PROP_BODY,
+                    range_start: index,
+                    range_len: 1u64
+                };
                 children[index] = index + 1u64;
                 initialize(nodes, children, index + 1u64)
             },
@@ -624,140 +647,156 @@ public machine test_deep_body_projection_and_invalid_spans(
 
 public trait VerdictResetTests {
     machine run()
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
         crashes? Trap;
 }
 
 public machine test_verdict_prefix_reset_and_fail_closed_fallback()
     satisfies VerdictResetTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    mutable verdict: |cpv|::CheckedProgramVerdict = match |cpv|::verdict_create() {
-        |cpv|::VerdictCreateOutcome::Failed -> {
+    mutable verdict: |checked_program_verdict|::CheckedProgramVerdict = match |checked_program_verdict|::verdict_create() {
+        |checked_program_verdict|::VerdictCreateOutcome::Failed -> {
             crash Trap;
         },
-        |cpv|::VerdictCreateOutcome::Ok { verdict as created } -> move created
+        |checked_program_verdict|::VerdictCreateOutcome::Ok { verdict as created } -> move created
     };
 
     // 1. Bounded prefix reuse: expose 8 rows, populate all 13 columns at slots 0 and 7.
-    |cpv|::init_checked_verdict_for_values(@mutable verdict, 8u64);
+    |checked_program_verdict|::init_checked_verdict_for_values(@mutable verdict, 8u64);
     populate_slot(@mutable verdict, 0u64);
     populate_slot(@mutable verdict, 7u64);
-    |cpv|::set_exact_arithmetic_proved(@mutable verdict, 8u64, true);
+    |checked_program_verdict|::set_exact_arithmetic_proved(@mutable verdict, 8u64, true);
 
     // Re-init to 3 rows: all previously populated columns (including tail 3..9) must clear.
-    |cpv|::init_checked_verdict_for_values(@mutable verdict, 3u64);
+    |checked_program_verdict|::init_checked_verdict_for_values(@mutable verdict, 3u64);
     assert_slot_clear(@verdict, 0u64);
     assert_slot_clear(@verdict, 7u64);
-    assert_true(!|cpv|::exact_arithmetic_proved_at(@verdict, 8u64));
+    assert_true(!|checked_program_verdict|::exact_arithmetic_proved_at(@verdict, 8u64));
 
     // 2. Widening via expose_value_count and set_value_range grows dynamically and clears on re-init.
-    |cpv|::expose_value_count(@mutable verdict, 9u64);
-    |cpv|::set_value_range(@mutable verdict, 10u32, |cpv|::unsigned_interval(4u64, 4u64));
-    |cpv|::set_exact_arithmetic_proved(@mutable verdict, 9u64, true);
-    |cpv|::init_checked_verdict_for_values(@mutable verdict, 0u64);
-    assert_true(!|cpv|::exact_arithmetic_proved_at(@verdict, 8u64));
+    |checked_program_verdict|::expose_value_count(@mutable verdict, 9u64);
+    |checked_program_verdict|::set_value_range(@mutable verdict, 10u32, |checked_program_verdict|::unsigned_interval(4u64, 4u64));
+    |checked_program_verdict|::set_exact_arithmetic_proved(@mutable verdict, 9u64, true);
+    |checked_program_verdict|::init_checked_verdict_for_values(@mutable verdict, 0u64);
+    assert_true(!|checked_program_verdict|::exact_arithmetic_proved_at(@verdict, 8u64));
     assert_slot_clear(@verdict, 9u64);
 
     // 3. Fail-closed Unknown extent: init_checked_verdict clears high slots on next init.
     let high_slot: u64 = 4095u64;
-    |cpv|::init_checked_verdict(@mutable verdict);
+    |checked_program_verdict|::init_checked_verdict(@mutable verdict);
     populate_slot(@mutable verdict, high_slot);
-    |cpv|::init_checked_verdict_for_values(@mutable verdict, 4u64);
+    |checked_program_verdict|::init_checked_verdict_for_values(@mutable verdict, 4u64);
     assert_slot_clear(@verdict, high_slot);
 
     // 4. Fail-closed uninitialized-but-populated verdict: caller sets admitted without
     // going through init, so init_checked_verdict_for_values must clear in full.
     verdict.initialized = false;
-    verdict.exposed_values = |cpv|::ValueExtent::Rows { count: 1u64 };
+    verdict.exposed_values = |checked_program_verdict|::ValueExtent::Rows { count: 1u64 };
     verdict.admitted = true;
-    |cpv|::set_value_range_slot(@mutable verdict, 100u64, |cpv|::unsigned_interval(7u64, 9u64));
-    |cpv|::init_checked_verdict_for_values(@mutable verdict, 4u64);
-    assert_true(!verdict.admitted && !|cpv|::range_known_at(@verdict, 100u64));
-    |cpv|::verdict_release(move verdict);
+    |checked_program_verdict|::set_value_range_slot(@mutable verdict, 100u64, |checked_program_verdict|::unsigned_interval(7u64, 9u64));
+    |checked_program_verdict|::init_checked_verdict_for_values(@mutable verdict, 4u64);
+    assert_true(!verdict.admitted && !|checked_program_verdict|::range_known_at(@verdict, 100u64));
+    |checked_program_verdict|::verdict_release(move verdict);
 
     machine populate_slot(
-        target: @mutable |cpv|::CheckedProgramVerdict,
+        target: @mutable |checked_program_verdict|::CheckedProgramVerdict,
         slot: u64
     )
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
     {
-        |cpv|::set_value_range_slot(target, slot, |cpv|::unsigned_interval(1u64, 5u64));
-        |cpv|::set_window_origin(target, slot, |cpv|::WindowOrigin { collection: 2u32, start: 3u32 });
-        |cpv|::set_window_end(target, slot, 4u32);
-        |cpv|::set_guarded_index(target, slot, |cpv|::GuardedIndex { collection: 5u32, index: 6u32 });
-        |cpv|::set_index_minimum_length(target, slot, 7u64);
-        |cpv|::set_exact_arithmetic_proved(target, slot, true);
-        |cpv|::set_operand_order(target, slot, |cpv|::ValueOrder { lower: 8u32, upper: 9u32 });
-        |cpv|::set_bounded_sum(target, slot, |cpv|::BoundedSum { left: 10u32, right: 11u32 });
-        |cpv|::set_moved_into_argument(target, slot, 12u32);
-        |cpv|::set_moved_into_local(target, slot, 13u32);
-        |cpv|::set_payload_case(target, slot, 14u32);
-        |cpv|::set_literal_domain(target, slot, 15u32);
-        _ = |cpv|::set_progress_call(target, slot, |cpv|::ProgressCall { caller: 16u32, callee: 17u32, component: 18u32 });
+        |checked_program_verdict|::set_value_range_slot(target, slot, |checked_program_verdict|::unsigned_interval(1u64, 5u64));
+        |checked_program_verdict|::set_window_origin(target, slot, |checked_program_verdict|::WindowOrigin { collection: 2u32, start: 3u32 });
+        |checked_program_verdict|::set_window_end(target, slot, 4u32);
+        |checked_program_verdict|::set_guarded_index(target, slot, |checked_program_verdict|::GuardedIndex { collection: 5u32, index: 6u32 });
+        |checked_program_verdict|::set_index_minimum_length(target, slot, 7u64);
+        |checked_program_verdict|::set_exact_arithmetic_proved(target, slot, true);
+        |checked_program_verdict|::set_operand_order(target, slot, |checked_program_verdict|::ValueOrder { lower: 8u32, upper: 9u32 });
+        |checked_program_verdict|::set_bounded_sum(target, slot, |checked_program_verdict|::BoundedSum { left: 10u32, right: 11u32 });
+        |checked_program_verdict|::set_moved_into_argument(target, slot, 12u32);
+        |checked_program_verdict|::set_moved_into_local(target, slot, 13u32);
+        |checked_program_verdict|::set_payload_case(target, slot, 14u32);
+        |checked_program_verdict|::set_literal_domain(target, slot, 15u32);
+        _ = |checked_program_verdict|::set_progress_call(
+            target,
+            slot,
+            |checked_program_verdict|::ProgressCall { caller: 16u32, callee: 17u32, component: 18u32 }
+        );
     }
 
     machine assert_slot_clear(
-        target: @|cpv|::CheckedProgramVerdict,
+        target: @|checked_program_verdict|::CheckedProgramVerdict,
         slot: u64
     )
         crashes? Trap
     {
-        assert_true(!|cpv|::range_known_at(target, slot) && |cpv|::value_range_at(target, slot).minimum == 0i128 && |cpv|::value_range_at(target, slot).maximum == 0i128);
-        let win_orig: |cpv|::WindowOrigin = |cpv|::window_origin_at(target, slot);
-        let guard: |cpv|::GuardedIndex = |cpv|::guarded_index_at(target, slot);
-        let ord: |cpv|::ValueOrder = |cpv|::operand_order_at(target, slot);
-        let bsum: |cpv|::BoundedSum = |cpv|::bounded_sum_at(target, slot);
-        let pcall: |cpv|::ProgressCall = |cpv|::progress_call_at(target, slot);
+        assert_true(!|checked_program_verdict|::range_known_at(target, slot) && |checked_program_verdict|::value_range_at(target, slot).minimum == 0i128
+            && |checked_program_verdict|::value_range_at(target, slot).maximum == 0i128);
+        let win_orig: |checked_program_verdict|::WindowOrigin = |checked_program_verdict|::window_origin_at(target, slot);
+        let guard: |checked_program_verdict|::GuardedIndex = |checked_program_verdict|::guarded_index_at(target, slot);
+        let value_order: |checked_program_verdict|::ValueOrder = |checked_program_verdict|::operand_order_at(target, slot);
+        let bsum: |checked_program_verdict|::BoundedSum = |checked_program_verdict|::bounded_sum_at(target, slot);
+        let pcall: |checked_program_verdict|::ProgressCall = |checked_program_verdict|::progress_call_at(target, slot);
         assert_true(win_orig.collection == 0u32 && win_orig.start == 0u32);
-        assert_true(|cpv|::window_end_at(target, slot) == 0u32);
+        assert_true(|checked_program_verdict|::window_end_at(target, slot) == 0u32);
         assert_true(guard.collection == 0u32 && guard.index == 0u32);
-        assert_true(|cpv|::index_minimum_length_at(target, slot) == 0u64);
-        assert_true(!|cpv|::exact_arithmetic_proved_at(target, slot));
-        assert_true(ord.lower == 0u32 && ord.upper == 0u32);
+        assert_true(|checked_program_verdict|::index_minimum_length_at(target, slot) == 0u64);
+        assert_true(!|checked_program_verdict|::exact_arithmetic_proved_at(target, slot));
+        assert_true(value_order.lower == 0u32 && value_order.upper == 0u32);
         assert_true(bsum.left == 0u32 && bsum.right == 0u32);
-        assert_true(|cpv|::moved_into_argument_at(target, slot) == 0u32 && |cpv|::moved_into_local_at(target, slot) == 0u32);
-        assert_true(|cpv|::payload_case_at(target, slot) == 0u32 && |cpv|::literal_domain_at(target, slot) == 0u32);
+        assert_true(|checked_program_verdict|::moved_into_argument_at(target, slot) == 0u32 && |checked_program_verdict|::moved_into_local_at(target, slot) == 0u32);
+        assert_true(|checked_program_verdict|::payload_case_at(target, slot) == 0u32 && |checked_program_verdict|::literal_domain_at(target, slot) == 0u32);
         assert_true(pcall.caller == 0u32 && pcall.callee == 0u32 && pcall.component == 0u32);
     }
 }
 
 public machine test_verdict_unsafe_atoms_accessors_and_reset()
     satisfies VerdictResetTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    mutable verdict: |cpv|::CheckedProgramVerdict = match |cpv|::verdict_create() {
-        |cpv|::VerdictCreateOutcome::Failed -> {
+    mutable verdict: |checked_program_verdict|::CheckedProgramVerdict = match |checked_program_verdict|::verdict_create() {
+        |checked_program_verdict|::VerdictCreateOutcome::Failed -> {
             crash Trap;
         },
-        |cpv|::VerdictCreateOutcome::Ok { verdict as created } -> move created
+        |checked_program_verdict|::VerdictCreateOutcome::Ok { verdict as created } -> move created
     };
-    |cpv|::init_checked_verdict_for_values(@mutable verdict, 4u64);
-    |cpv|::set_machine_unsafe_atoms(
+    |checked_program_verdict|::init_checked_verdict_for_values(@mutable verdict, 4u64);
+    |checked_program_verdict|::set_machine_unsafe_atoms(
         @mutable verdict,
         0u64,
-        |cpv|::UNSAFE_ATOM_BIT_RAW_MEMORY_READ,
-        |cpv|::UNSAFE_ATOM_BIT_RAW_MEMORY_READ | |cpv|::UNSAFE_ATOM_BIT_FOREIGN_CODE_EXECUTION
+        |checked_program_verdict|::UNSAFE_ATOM_BIT_RAW_MEMORY_READ,
+        |checked_program_verdict|::UNSAFE_ATOM_BIT_RAW_MEMORY_READ | |checked_program_verdict|::UNSAFE_ATOM_BIT_FOREIGN_CODE_EXECUTION
     );
-    |cpv|::set_machine_unsafe_atoms(@mutable verdict, 2u64, |cpv|::UNSAFE_ATOM_BIT_RAW_MEMORY_WRITE, |cpv|::UNSAFE_ATOM_BIT_RAW_MEMORY_WRITE);
+    |checked_program_verdict|::set_machine_unsafe_atoms(
+        @mutable verdict,
+        2u64,
+        |checked_program_verdict|::UNSAFE_ATOM_BIT_RAW_MEMORY_WRITE,
+        |checked_program_verdict|::UNSAFE_ATOM_BIT_RAW_MEMORY_WRITE
+    );
     // Unadmitted verdict fails closed to zero for all queries.
-    assert_true(|cpv|::machine_direct_unsafe_atoms_at(@verdict, 0u64) == 0u8);
-    assert_true(|cpv|::machine_unsafe_atoms_at(@verdict, 0u64) == 0u8);
-    assert_true(|cpv|::program_unsafe_atoms_union(@verdict) == 0u8);
+    assert_true(|checked_program_verdict|::machine_direct_unsafe_atoms_at(@verdict, 0u64) == 0u8);
+    assert_true(|checked_program_verdict|::machine_unsafe_atoms_at(@verdict, 0u64) == 0u8);
+    assert_true(|checked_program_verdict|::program_unsafe_atoms_union(@verdict) == 0u8);
     // Admitted verdict exposes exact per-machine bitmasks and union.
     verdict.admitted = true;
-    assert_true(|cpv|::machine_direct_unsafe_atoms_at(@verdict, 0u64) == |cpv|::UNSAFE_ATOM_BIT_RAW_MEMORY_READ);
-    assert_true(|cpv|::machine_unsafe_atoms_at(@verdict, 0u64) == (|cpv|::UNSAFE_ATOM_BIT_RAW_MEMORY_READ | |cpv|::UNSAFE_ATOM_BIT_FOREIGN_CODE_EXECUTION));
-    assert_true(|cpv|::machine_unsafe_atoms_at(@verdict, 1u64) == 0u8);
-    assert_true(|cpv|::machine_unsafe_atoms_at(@verdict, 2u64) == |cpv|::UNSAFE_ATOM_BIT_RAW_MEMORY_WRITE);
-    assert_true(|cpv|::machine_unsafe_atoms_at(@verdict, 3u64) == 0u8);
-    assert_true(|cpv|::program_unsafe_atoms_union(@verdict) == (|cpv|::UNSAFE_ATOM_BIT_RAW_MEMORY_READ | |cpv|::UNSAFE_ATOM_BIT_RAW_MEMORY_WRITE | |cpv|::UNSAFE_ATOM_BIT_FOREIGN_CODE_EXECUTION));
+    assert_true(|checked_program_verdict|::machine_direct_unsafe_atoms_at(@verdict, 0u64) == |checked_program_verdict|::UNSAFE_ATOM_BIT_RAW_MEMORY_READ);
+    assert_true(|checked_program_verdict|::machine_unsafe_atoms_at(@verdict, 0u64) == (|checked_program_verdict|::UNSAFE_ATOM_BIT_RAW_MEMORY_READ | |checked_program_verdict|::UNSAFE_ATOM_BIT_FOREIGN_CODE_EXECUTION));
+    assert_true(|checked_program_verdict|::machine_unsafe_atoms_at(@verdict, 1u64) == 0u8);
+    assert_true(|checked_program_verdict|::machine_unsafe_atoms_at(@verdict, 2u64) == |checked_program_verdict|::UNSAFE_ATOM_BIT_RAW_MEMORY_WRITE);
+    assert_true(|checked_program_verdict|::machine_unsafe_atoms_at(@verdict, 3u64) == 0u8);
+    assert_true(|checked_program_verdict|::program_unsafe_atoms_union(@verdict) == (|checked_program_verdict|::UNSAFE_ATOM_BIT_RAW_MEMORY_READ | |checked_program_verdict|::UNSAFE_ATOM_BIT_RAW_MEMORY_WRITE | |checked_program_verdict|::UNSAFE_ATOM_BIT_FOREIGN_CODE_EXECUTION));
     // Re-initializing clears all previously populated unsafe-atom rows.
-    |cpv|::init_checked_verdict_for_values(@mutable verdict, 2u64);
+    |checked_program_verdict|::init_checked_verdict_for_values(@mutable verdict, 2u64);
     assert_true(verdict.machine_unsafe_atoms_count == 0u32);
-    assert_true(|cpv|::machine_direct_unsafe_atoms_raw(@verdict, 0u64) == 0u8 && |cpv|::machine_unsafe_atoms_raw(@verdict, 0u64) == 0u8);
-    assert_true(|cpv|::machine_direct_unsafe_atoms_raw(@verdict, 2u64) == 0u8 && |cpv|::machine_unsafe_atoms_raw(@verdict, 2u64) == 0u8);
-    |cpv|::verdict_release(move verdict);
+    assert_true(|checked_program_verdict|::machine_direct_unsafe_atoms_raw(@verdict, 0u64) == 0u8 && |checked_program_verdict|::machine_unsafe_atoms_raw(
+        @verdict,
+        0u64
+    ) == 0u8);
+    assert_true(|checked_program_verdict|::machine_direct_unsafe_atoms_raw(@verdict, 2u64) == 0u8 && |checked_program_verdict|::machine_unsafe_atoms_raw(
+        @verdict,
+        2u64
+    ) == 0u8);
+    |checked_program_verdict|::verdict_release(move verdict);
 }

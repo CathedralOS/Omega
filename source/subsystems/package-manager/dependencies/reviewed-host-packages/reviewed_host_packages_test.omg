@@ -419,10 +419,10 @@ public machine test_host_lock_env_pair_policy()
 
     let path_env: [u8; 23] = |reviewed_host|::host_lock_path_env_name();
     let digest_env: [u8; 30] = |reviewed_host|::host_lock_digest_env_name();
-    let msg: [u8; 104] = |reviewed_host|::host_lock_pair_incomplete_message();
+    let message: [u8; 104] = |reviewed_host|::host_lock_pair_incomplete_message();
     assert_true(path_env[0u64] == 79u8 && path_env[22u64] == 75u8);
     assert_true(digest_env[0u64] == 79u8 && digest_env[29u64] == 51u8);
-    assert_true(msg[0u64] == 115u8 && msg[103u64] == 115u8);
+    assert_true(message[0u64] == 115u8 && message[103u64] == 115u8);
 
     assert_true(|reviewed_host|::classify_host_lock_env_states(|reviewed_host|::HOST_LOCK_ENV_MISSING, |reviewed_host|::HOST_LOCK_ENV_MISSING) == |reviewed_host|::HOST_LOCK_PAIR_DISABLED);
     assert_true(|reviewed_host|::classify_host_lock_env_states(|reviewed_host|::HOST_LOCK_ENV_OK, |reviewed_host|::HOST_LOCK_ENV_OK) == |reviewed_host|::HOST_LOCK_PAIR_CONFIGURED);

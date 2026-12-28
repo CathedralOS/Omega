@@ -167,8 +167,8 @@ fn installed_interrupt_entry_bridge_populates_21_word_arrival_frame_and_preserve
         let entry_plan = InstalledInterruptEntryPlan::new(frame);
         let bridge = plan_installed_interrupt_entry_bridge(make_request(), entry_plan)
             .expect("installed interrupt entry bridge must plan");
-        let ops = &bridge.instructions().operations;
-        let local_bytes = ops
+        let operations = &bridge.instructions().operations;
+        let local_bytes = operations
             .iter()
             .find_map(|op| {
                 if let Op::Frame {
@@ -189,7 +189,7 @@ fn installed_interrupt_entry_bridge_populates_21_word_arrival_frame_and_preserve
 
         // Locate the FrameAddress + PointerMemory store to root::ARRIVAL_FRAME.
         let mut arrival_frame_offset = None;
-        for window in ops.windows(2) {
+        for window in operations.windows(2) {
             if let [
                 Op::FrameAddress {
                     register: addr_reg,
@@ -215,7 +215,7 @@ fn installed_interrupt_entry_bridge_populates_21_word_arrival_frame_and_preserve
         // Collect all 8-byte FrameMemory load->store copies into `arrival_frame[0..21]`.
         let mut copied_sources = std::collections::BTreeMap::new();
         let mut const_stores = std::collections::BTreeMap::new();
-        for window in ops.windows(2) {
+        for window in operations.windows(2) {
             match window {
                 [
                     Op::FrameMemory {
@@ -304,7 +304,7 @@ fn installed_interrupt_entry_bridge_populates_21_word_arrival_frame_and_preserve
             "root_ptr at [IST_TOP - 56] must never be copied into arrival_frame"
         );
         assert!(
-            !ops.iter().any(|op| matches!(
+            !operations.iter().any(|op| matches!(
                 op,
                 Op::FrameMemory {
                     offset,
@@ -366,10 +366,10 @@ fn ordinary_entry_bridge_plans_all_six_hosted_targets_and_refuses_wasm() {
         let expected_residue = target.call_entry_stack_residue_bytes().unwrap();
         assert_eq!(bridge.frame_bytes() % 16, expected_residue, "{target:?}");
 
-        let ops = &bridge.instructions().operations;
+        let operations = &bridge.instructions().operations;
         let expected_granule = target.stack_commit_granule_bytes().unwrap();
         assert!(
-            ops.iter().any(|op| matches!(
+            operations.iter().any(|op| matches!(
                 op,
                 Op::Frame {
                     interval,
@@ -384,7 +384,7 @@ fn ordinary_entry_bridge_plans_all_six_hosted_targets_and_refuses_wasm() {
             Architecture::Aarch64 => {
                 // Must save and restore x30 (LR) and never touch x18 (platform/TEB register).
                 assert!(
-                    ops.iter().any(|op| matches!(
+                    operations.iter().any(|op| matches!(
                         op,
                         Op::FrameMemory {
                             register: MachineRegister::Aarch64X(30),
@@ -395,7 +395,7 @@ fn ordinary_entry_bridge_plans_all_six_hosted_targets_and_refuses_wasm() {
                     "AArch64 bridge must save x30 on {target:?}"
                 );
                 assert!(
-                    !ops.iter().any(|op| matches!(
+                    !operations.iter().any(|op| matches!(
                         op,
                         Op::FrameMemory {
                             register: MachineRegister::Aarch64X(18),
@@ -410,12 +410,12 @@ fn ordinary_entry_bridge_plans_all_six_hosted_targets_and_refuses_wasm() {
             }
             Architecture::X86_64 => {
                 // SysV AMD64 & Win64 both return the caller's indirect result pointer in RAX.
-                let call_index = ops
+                let call_index = operations
                     .iter()
                     .position(|op| matches!(op, Op::Call))
                     .expect("bridge must call body");
                 assert!(
-                    ops[call_index + 1..].iter().any(|op| matches!(
+                    operations[call_index + 1..].iter().any(|op| matches!(
                         op,
                         Op::FrameMemory {
                             register: MachineRegister::X86Rax,

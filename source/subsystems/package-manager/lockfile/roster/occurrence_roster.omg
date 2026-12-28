@@ -183,13 +183,13 @@ machine validate_requests_step(
     let outcome: bool8 = match index == request_count {
         true -> true,
         false -> {
-            let req: DependencyRequestEdge = requests[index];
-            let purpose_ok: bool8 = req.purpose == PURPOSE_PRODUCT || req.purpose == PURPOSE_BUILD;
+            let dependency_request_edge: DependencyRequestEdge = requests[index];
+            let purpose_ok: bool8 = dependency_request_edge.purpose == PURPOSE_PRODUCT || dependency_request_edge.purpose == PURPOSE_BUILD;
             let order_ok: bool8 = match index == 0u64 {
                 true -> true,
-                false -> requests[index - 1u64].requester_key_id <= req.requester_key_id
+                false -> requests[index - 1u64].requester_key_id <= dependency_request_edge.requester_key_id
             };
-            let requester_known: bool8 = binary_search_u64_loop(package_key_ids, req.requester_key_id, 0u64, package_count) < package_count;
+            let requester_known: bool8 = binary_search_u64_loop(package_key_ids, dependency_request_edge.requester_key_id, 0u64, package_count) < package_count;
             match purpose_ok && order_ok && requester_known {
                 false -> false,
                 true -> validate_requests_step(package_key_ids, package_count, requests, request_count, index + 1u64)
@@ -252,12 +252,12 @@ machine csr_build_edge_ranges_step(
     let outcome: bool8 = match package_index == package_count {
         true -> true,
         false -> {
-            let pkg_key: u64 = package_key_ids[package_index];
-            let start_cursor: u64 = advance_requests_before_key_loop(requests, request_count, request_cursor, pkg_key);
+            let package_key: u64 = package_key_ids[package_index];
+            let start_cursor: u64 = advance_requests_before_key_loop(requests, request_count, request_cursor, package_key);
             match start_cursor <= request_count {
                 false -> false,
                 true -> {
-                    let end_cursor: u64 = advance_requests_matching_key_loop(requests, request_count, start_cursor, pkg_key);
+                    let end_cursor: u64 = advance_requests_matching_key_loop(requests, request_count, start_cursor, package_key);
                     match start_cursor <= end_cursor && end_cursor <= request_count {
                         false -> false,
                         true -> {
@@ -306,14 +306,14 @@ machine csr_propagate_requester_edges_step(
     let outcome: CsrPropagateStep = match edge_index == edge_end {
         true -> CsrPropagateStep { ok: true, pending_count: pending_count },
         false -> {
-            let req: DependencyRequestEdge = requests[edge_index];
-            let contribution: u8 = match req.purpose == PURPOSE_PRODUCT {
+            let dependency_request_edge: DependencyRequestEdge = requests[edge_index];
+            let contribution: u8 = match dependency_request_edge.purpose == PURPOSE_PRODUCT {
                 true -> requester_mask,
                 false -> PURPOSE_BUILD_MASK
             };
             let cached_target: u32 = edge_targets[edge_index];
             let selected_u64: u64 = match cached_target == UNRESOLVED_TARGET_U32 {
-                true -> binary_search_u64_loop(package_key_ids, req.selected_key_id, 0u64, package_count),
+                true -> binary_search_u64_loop(package_key_ids, dependency_request_edge.selected_key_id, 0u64, package_count),
                 false -> cached_target as u64
             };
             match selected_u64 < package_count {

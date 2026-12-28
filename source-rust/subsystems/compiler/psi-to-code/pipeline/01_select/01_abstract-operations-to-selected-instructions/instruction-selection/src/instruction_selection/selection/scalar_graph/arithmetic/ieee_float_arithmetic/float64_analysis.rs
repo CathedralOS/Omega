@@ -611,11 +611,11 @@ pub(super) fn propagate_float64_fp_uses_csr<T>(
     }
     // Scatter directly using `reverse_offsets[param_slot]` as write cursors, then
     // shift right by one to restore CSR bucket bounds without a separate cursor vec.
-    let mut reverse_args = vec![0usize; valid_edge_count];
+    let mut reverse_arguments = vec![0usize; valid_edge_count];
     for &(arg_slot, param_slot) in binding_edges {
         if !is_unsupported(&candidates[arg_slot]) && !is_unsupported(&candidates[param_slot]) {
             let write_slot = reverse_offsets[param_slot];
-            reverse_args[write_slot] = arg_slot;
+            reverse_arguments[write_slot] = arg_slot;
             reverse_offsets[param_slot] = write_slot + 1;
         }
     }
@@ -631,7 +631,8 @@ pub(super) fn propagate_float64_fp_uses_csr<T>(
     while head_index < worklist.len() {
         let param_slot = worklist[head_index];
         head_index += 1;
-        for &arg_slot in &reverse_args[reverse_offsets[param_slot]..reverse_offsets[param_slot + 1]]
+        for &arg_slot in
+            &reverse_arguments[reverse_offsets[param_slot]..reverse_offsets[param_slot + 1]]
         {
             if !has_fp_use(&candidates[arg_slot]) {
                 mark_fp_use(&mut candidates[arg_slot]);

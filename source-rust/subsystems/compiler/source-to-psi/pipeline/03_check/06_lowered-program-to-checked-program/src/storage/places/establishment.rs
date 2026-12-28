@@ -68,9 +68,10 @@ impl<B: crate::Bindings<Error = crate::Unbound>> crate::Bindings for SubjectBind
         &mut self,
         root: PlaceId,
         path: &[semantic_vocabulary::ScalarReadProjection],
-        ty: ScalarType,
+        value_type: ScalarType,
     ) -> Result<ScalarTerm, Self::Error> {
-        self.inner.structural_read(self.remap(root), path, ty)
+        self.inner
+            .structural_read(self.remap(root), path, value_type)
     }
 
     fn extent(
@@ -630,7 +631,7 @@ impl<'a> Storage<'a> {
         tables: &MachineTables,
         actual: &Lineage,
         path: &[semantic_vocabulary::ScalarReadProjection],
-        ty: ScalarType,
+        value_type: ScalarType,
         contents: EntryContents,
     ) -> Option<ScalarTerm> {
         let cell = self.entry_cell(tables, actual, path, contents)?;
@@ -647,10 +648,10 @@ impl<'a> Storage<'a> {
         // exists is the clause's own formation obligation, not something
         // this name asserts.
         let stable = cell.frozen || !self.storage_ever_written(actual.root);
-        if cell.ty != ty || !stable {
+        if cell.ty != value_type || !stable {
             return None;
         }
-        ScalarTerm::structural_read(actual.root, cell.path, ty).ok()
+        ScalarTerm::structural_read(actual.root, cell.path, value_type).ok()
     }
 
     /// The value that stands for the entry contents of the input cell
@@ -669,14 +670,14 @@ impl<'a> Storage<'a> {
         &self,
         tables: &MachineTables,
         leaf: &Lineage,
-        ty: ScalarType,
+        value_type: ScalarType,
         point: (BlockId, usize),
         concerns: Construct,
     ) -> Checked<Option<ScalarTerm>> {
         let Some(cell) = self.entry_cell(tables, leaf, &[], EntryContents::Unwritten) else {
             return Ok(None);
         };
-        if cell.ty != ty || self.graph.in_cycle(point.0)? {
+        if cell.ty != value_type || self.graph.in_cycle(point.0)? {
             return Ok(None);
         }
         let read = self.graph.dominance_of(point.0)?;
@@ -714,11 +715,11 @@ impl<'a> Storage<'a> {
             .values
             .checked(held, self.machine, concerns)?
             .scalar_type
-            != ty
+            != value_type
         {
             return Ok(None);
         }
-        Ok(Some(ScalarTerm::value(held, ty)))
+        Ok(Some(ScalarTerm::value(held, value_type)))
     }
 
     /// The path and type of an input's cell as `entry_read` names it, when

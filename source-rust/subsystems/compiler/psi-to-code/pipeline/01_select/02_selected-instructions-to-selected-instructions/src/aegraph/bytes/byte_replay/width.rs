@@ -170,9 +170,10 @@ fn row(boundary: Boundary, domains: &DomainTable, assignment: &[u8; MAX_CLASSES]
         0 => 0,
         1 => assignment[boundary.classes[0] as usize] as usize,
         _ => {
-            let c0 = boundary.classes[0] as usize;
-            let c1 = boundary.classes[1] as usize;
-            (assignment[c0] as usize) * domains.class_len(c1) + (assignment[c1] as usize)
+            let first_class = boundary.classes[0] as usize;
+            let second_class = boundary.classes[1] as usize;
+            (assignment[first_class] as usize) * domains.class_len(second_class)
+                + (assignment[second_class] as usize)
         }
     }
 }
@@ -311,11 +312,11 @@ pub(super) fn certificate(graph: &Graph, prune: bool) -> Option<Certificate> {
                     assignment[boundary.classes[0] as usize] = row_index as u8;
                 }
                 _ => {
-                    let c0 = boundary.classes[0] as usize;
-                    let c1 = boundary.classes[1] as usize;
-                    let d1 = domains.class_len(c1);
-                    assignment[c0] = (row_index / d1) as u8;
-                    assignment[c1] = (row_index % d1) as u8;
+                    let first_class = boundary.classes[0] as usize;
+                    let second_class = boundary.classes[1] as usize;
+                    let second_class_length = domains.class_len(second_class);
+                    assignment[first_class] = (row_index / second_class_length) as u8;
+                    assignment[second_class] = (row_index % second_class_length) as u8;
                 }
             }
             let mut best_cost = u64::MAX;

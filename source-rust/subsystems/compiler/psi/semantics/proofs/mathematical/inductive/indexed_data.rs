@@ -228,9 +228,13 @@ impl SchemeArena {
     ) -> SchemeHandle {
         let start = u32::try_from(self.parameters.len()).expect("scheme parameter range fits");
         self.parameters.extend(arguments);
-        let len = u32::try_from(self.parameters.len() - start as usize)
+        let parameter_count = u32::try_from(self.parameters.len() - start as usize)
             .expect("scheme parameter count fits");
-        self.push(SchemeNode::ParameterDomain(function, start, len))
+        self.push(SchemeNode::ParameterDomain(
+            function,
+            start,
+            parameter_count,
+        ))
     }
 
     fn app(&mut self, function: SchemeHandle, argument: SchemeHandle) -> SchemeHandle {
@@ -370,11 +374,11 @@ fn result_sort_level(
     function: TermHandle,
 ) -> Result<Level, IndexedDataError> {
     let mut budget = Budget::new(DEFAULT_CONVERSION_STEPS);
-    let mut ty = infer_type(arena, context, function, &mut budget)?;
+    let mut type_term = infer_type(arena, context, function, &mut budget)?;
     loop {
-        let head = weak_head_normalize(arena, context.signature(), ty, &mut budget)?;
+        let head = weak_head_normalize(arena, context.signature(), type_term, &mut budget)?;
         if let Term::Pi { codomain, .. } = arena.get(head) {
-            ty = codomain;
+            type_term = codomain;
         } else if let Term::Sort(sort) = arena.get(head) {
             return Ok(sort.level());
         } else {
@@ -391,11 +395,11 @@ fn retain(
     arena: &mut TermArena,
     declarations: &mut Vec<Declaration>,
     level_arity: u32,
-    ty: TermHandle,
+    type_term: TermHandle,
     body: TermHandle,
 ) -> TermHandle {
     let declaration = declarations.len() as u32;
-    declarations.push(Declaration::definition(level_arity, ty, body));
+    declarations.push(Declaration::definition(level_arity, type_term, body));
     arena.insert(Term::Constant {
         declaration,
         levels: identity_levels(level_arity),
@@ -406,11 +410,11 @@ fn retain(
 fn retain_closed(
     arena: &mut TermArena,
     declarations: &mut Vec<Declaration>,
-    ty: TermHandle,
+    type_term: TermHandle,
     body: TermHandle,
 ) -> TermHandle {
-    let arity = universe_parameter_arity(arena, &[ty, body]);
-    retain(arena, declarations, arity, ty, body)
+    let arity = universe_parameter_arity(arena, &[type_term, body]);
+    retain(arena, declarations, arity, type_term, body)
 }
 
 fn apply(arena: &mut TermArena, function: TermHandle, argument: TermHandle) -> TermHandle {
@@ -573,10 +577,14 @@ impl<'a> Builder<'a> {
         }
         body
     }
-    fn apply_uniform(&mut self, head: TermHandle, uniform_params: &[IndexedField]) -> SchemeHandle {
+    fn apply_uniform(
+        &mut self,
+        head: TermHandle,
+        uniform_parameters: &[IndexedField],
+    ) -> SchemeHandle {
         let mut term = self.terms.schemes.closed(head);
-        for param in uniform_params {
-            let variable = self.terms.schemes.var(Key::Named(param.name));
+        for parameter in uniform_parameters {
+            let variable = self.terms.schemes.var(Key::Named(parameter.name));
             term = self.terms.schemes.app(term, variable);
         }
         term
@@ -606,8 +614,8 @@ impl IndexedData {
         arena: &mut TermArena,
         declarations: &mut Vec<Declaration>,
     ) -> Result<DeclaredIndexedData, IndexedDataError> {
-        let uniform_params: Vec<IndexedField> = self.uniform_parameters().copied().collect();
-        let uniform_param_count = uniform_params.len() as u32;
+        let uniform_parameters: Vec<IndexedField> = self.uniform_parameters().copied().collect();
+        let uniform_param_count = uniform_parameters.len() as u32;
         let checking = context(declarations, self.level_arity);
 
         let mut index_level = Level::Constant(0);
@@ -631,24 +639,24 @@ impl IndexedData {
 
         let mut builder = Builder::new(&self, &[]);
         let mut index_body = builder.index_type()?;
-        let mut index_ty = builder.terms.schemes.universe(index_level);
-        for param in uniform_params.iter().rev() {
-            let domain = builder.terms.schemes.closed(param.domain);
+        let mut index_type = builder.terms.schemes.universe(index_level);
+        for parameter in uniform_parameters.iter().rev() {
+            let domain = builder.terms.schemes.closed(parameter.domain);
             index_body = builder
                 .terms
                 .schemes
-                .lam(Key::Named(param.name), domain, index_body);
-            index_ty = builder
+                .lam(Key::Named(parameter.name), domain, index_body);
+            index_type = builder
                 .terms
                 .schemes
-                .pi(Key::Named(param.name), domain, index_ty);
+                .pi(Key::Named(parameter.name), domain, index_type);
         }
-        let index_decl_ty = builder.terms.schemes.lower_closed(index_ty, arena)?;
+        let index_declaration_type = builder.terms.schemes.lower_closed(index_type, arena)?;
         let index_decl_body = builder.terms.schemes.lower_closed(index_body, arena)?;
         let index_type_decl = declarations.len() as u32;
         declarations.push(Declaration::definition(
             self.level_arity,
-            index_decl_ty,
+            index_declaration_type,
             index_decl_body,
         ));
 
@@ -664,29 +672,29 @@ impl IndexedData {
         });
 
         let idx_binder = builder.terms.fresh();
-        let idx_type_app = builder.apply_uniform(idx_type_const, &uniform_params);
+        let idx_type_app = builder.apply_uniform(idx_type_const, &uniform_parameters);
         let family_sort = builder.terms.schemes.universe(family_level.clone());
         let mut inductive_ty_scheme =
             builder
                 .terms
                 .schemes
                 .pi(idx_binder, idx_type_app, family_sort);
-        for param in uniform_params.iter().rev() {
-            let domain = builder.terms.schemes.closed(param.domain);
+        for parameter in uniform_parameters.iter().rev() {
+            let domain = builder.terms.schemes.closed(parameter.domain);
             inductive_ty_scheme =
                 builder
                     .terms
                     .schemes
-                    .pi(Key::Named(param.name), domain, inductive_ty_scheme);
+                    .pi(Key::Named(parameter.name), domain, inductive_ty_scheme);
         }
-        let inductive_ty = builder
+        let inductive_type = builder
             .terms
             .schemes
             .lower_closed(inductive_ty_scheme, arena)?;
 
         let index_positions = builder.index_positions()?;
         let mut ctor_types = Vec::with_capacity(self.cases.len());
-        for (case_idx, case) in self.cases.iter().enumerate() {
+        for (case_index, case) in self.cases.iter().enumerate() {
             let payload_vars: Vec<SchemeHandle> = case
                 .payload
                 .iter()
@@ -702,18 +710,18 @@ impl IndexedData {
                 })
                 .collect();
             let out_index = builder.index_value(out_values);
-            let ind_head = builder.apply_uniform(ind_const, &uniform_params);
+            let ind_head = builder.apply_uniform(ind_const, &uniform_parameters);
             let mut ctor_scheme = builder.terms.schemes.app(ind_head, out_index);
 
             for child in (0..case.child_indices.len()).rev() {
-                let child_idx = builder.child_index(case_idx, child, &payload_vars);
-                let child_head = builder.apply_uniform(ind_const, &uniform_params);
-                let child_ty = builder.terms.schemes.app(child_head, child_idx);
+                let child_idx = builder.child_index(case_index, child, &payload_vars);
+                let child_head = builder.apply_uniform(ind_const, &uniform_parameters);
+                let child_type = builder.terms.schemes.app(child_head, child_idx);
                 let binder = builder.terms.fresh();
-                ctor_scheme = builder.terms.schemes.pi(binder, child_ty, ctor_scheme);
+                ctor_scheme = builder.terms.schemes.pi(binder, child_type, ctor_scheme);
             }
             let constraint_binder = builder.terms.fresh();
-            let constraint_app = builder.constraint_application(case_idx);
+            let constraint_app = builder.constraint_application(case_index);
             ctor_scheme = builder
                 .terms
                 .schemes
@@ -732,12 +740,13 @@ impl IndexedData {
                     .schemes
                     .pi(Key::Named(field.name), domain, ctor_scheme);
             }
-            for param in uniform_params.iter().rev() {
-                let domain = builder.terms.schemes.closed(param.domain);
-                ctor_scheme = builder
-                    .terms
-                    .schemes
-                    .pi(Key::Named(param.name), domain, ctor_scheme);
+            for parameter in uniform_parameters.iter().rev() {
+                let domain = builder.terms.schemes.closed(parameter.domain);
+                ctor_scheme =
+                    builder
+                        .terms
+                        .schemes
+                        .pi(Key::Named(parameter.name), domain, ctor_scheme);
             }
             ctor_types.push(builder.terms.schemes.lower_closed(ctor_scheme, arena)?);
         }
@@ -747,7 +756,7 @@ impl IndexedData {
             base,
             self.level_arity,
             uniform_param_count,
-            inductive_ty,
+            inductive_type,
             &ctor_types,
         );
         declarations.extend(block);
@@ -857,9 +866,9 @@ impl IndexedInstance<'_> {
                 "the constructor's values do not match its case",
             ));
         }
-        let ctor_decl = self.declared.inductive + 1 + arguments.case as u32;
+        let ctor_declaration = self.declared.inductive + 1 + arguments.case as u32;
         let ctor_const = arena.insert(Term::Constant {
-            declaration: ctor_decl,
+            declaration: ctor_declaration,
             levels: self.levels.clone(),
         });
         let mut value = arena.apply_arguments(ctor_const, &self.uniform);
@@ -891,11 +900,11 @@ impl IndexedInstance<'_> {
         result_level: Level,
     ) -> TermHandle {
         let sort = arena.insert(Term::Sort(Sort::Type(result_level)));
-        let ty = arena.insert(Term::Pi {
+        let type_term = arena.insert(Term::Pi {
             domain: self.index_type,
             codomain: sort,
         });
-        retain_closed(arena, declarations, ty, invariant)
+        retain_closed(arena, declarations, type_term, invariant)
     }
 
     /// The type the induction needs of case `case`'s lemma:
@@ -1039,19 +1048,22 @@ impl IndexedInstance<'_> {
 
             let invariant_head = builder.terms.schemes.closed(invariant);
             for (child, &ih_key) in ih_keys.iter().enumerate().rev() {
-                let ih_ty = builder
+                let induction_hypothesis_type = builder
                     .terms
                     .schemes
                     .app(invariant_head, child_indices[child]);
-                body = builder.terms.schemes.lam(ih_key, ih_ty, body);
+                body = builder
+                    .terms
+                    .schemes
+                    .lam(ih_key, induction_hypothesis_type, body);
             }
             let ind_uniform_head = builder.terms.schemes.closed(ind_at_uniform);
             for (child, &child_key) in child_keys.iter().enumerate().rev() {
-                let child_ty = builder
+                let child_type = builder
                     .terms
                     .schemes
                     .app(ind_uniform_head, child_indices[child]);
-                body = builder.terms.schemes.lam(child_key, child_ty, body);
+                body = builder.terms.schemes.lam(child_key, child_type, body);
             }
             let constraint_app = builder.constraint_application(case);
             body = builder
@@ -1075,11 +1087,11 @@ impl IndexedInstance<'_> {
             minors.push(builder.terms.schemes.lower_closed(body, arena)?);
         }
 
-        let rec_decl = self.declared.inductive + 1 + data.cases.len() as u32;
+        let rec_declaration = self.declared.inductive + 1 + data.cases.len() as u32;
         let mut rec_levels = self.levels.clone();
         rec_levels.push(result_level);
         let rec_const = arena.insert(Term::Constant {
-            declaration: rec_decl,
+            declaration: rec_declaration,
             levels: rec_levels,
         });
         let mut rec_app = arena.apply_arguments(rec_const, &self.uniform);
@@ -1140,11 +1152,11 @@ impl IndexedInstance<'_> {
             domain: evidence_type,
             codomain: proposition,
         });
-        let ty = arena.insert(Term::Pi {
+        let type_term = arena.insert(Term::Pi {
             domain: self.index_type,
             codomain: result,
         });
-        (theorem, ty)
+        (theorem, type_term)
     }
 }
 

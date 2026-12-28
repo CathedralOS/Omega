@@ -281,8 +281,8 @@ fn acquired_region_layout(
     let mut base_field = None;
     let mut length_field = None;
     let mut has_erased_region = false;
-    let address_ty = IntegerType::address(64).map_err(|_| "address(64) unavailable")?;
-    let length_ty = IntegerType::new(IntegerSign::Unsigned, 64).map_err(|_| "u64 unavailable")?;
+    let address_type = IntegerType::address(64).map_err(|_| "address(64) unavailable")?;
+    let length_type = IntegerType::new(IntegerSign::Unsigned, 64).map_err(|_| "u64 unavailable")?;
     for field in fields {
         let name = module.identities.text(field.identity);
         if field.relevance.is_erased() {
@@ -292,7 +292,7 @@ fn acquired_region_layout(
             Some("base")
                 if field.field_type
                     == terminal_psi::StructuralFieldType::Scalar(ScalarType::Integer(
-                        address_ty,
+                        address_type,
                     )) =>
             {
                 base_field = Some(field);
@@ -300,7 +300,7 @@ fn acquired_region_layout(
             Some("length")
                 if field.field_type
                     == terminal_psi::StructuralFieldType::Scalar(ScalarType::Integer(
-                        length_ty,
+                        length_type,
                     )) =>
             {
                 length_field = Some(field);

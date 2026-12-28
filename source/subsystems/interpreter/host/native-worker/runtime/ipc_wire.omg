@@ -1,7 +1,7 @@
 // Bounded private-worker IPC framing (`Packet`, `Cursor`, `Geometry`).
 // Mirrors `source-rust/subsystems/interpreter/host/native-worker/src/ipc/wire.rs` 1:1.
 
-use {wire}/codec_bytes.omg as cb;
+use {wire}/codec_bytes.omg;
 
 public const MAXIMUM_PACKET_BYTES: u64 = 16777216u64;
 
@@ -100,16 +100,16 @@ machine copy_slice_loop(
 
 machine copy_bytes_at(
     destination: @mutable [u8],
-    dst_off: u64,
+    destination_offset: u64,
     source: @[u8],
     _idx: u64
 ) {
     match source.length <= destination.length {
         false -> {},
         true -> {
-            match dst_off <= destination.length - source.length {
+            match destination_offset <= destination.length - source.length {
                 false -> {},
-                true -> copy_slice_loop(@mutable destination[dst_off..dst_off + source.length], source, 0u64)
+                true -> copy_slice_loop(@mutable destination[destination_offset..destination_offset + source.length], source, 0u64)
             }
         }
     };
@@ -163,7 +163,7 @@ public machine packet_number(
                     match 8u64 <= MAXIMUM_PACKET_BYTES - writer.len && 8u64 <= buffer.length - writer.len {
                         false -> PacketWriter { len: writer.len, err: WIRE_ERR_BUDGET },
                         true -> {
-                            let le: [u8; 8] = |cb|::u64_to_le_bytes(value);
+                            let le: [u8; 8] = |codec_bytes|::u64_to_le_bytes(value);
                             copy_bytes_at(buffer, writer.len, @le[..], 0u64);
                             PacketWriter { len: writer.len + 8u64, err: WIRE_OK }
                         }
@@ -249,7 +249,7 @@ public machine cursor_number(
                 false -> NumberReadResult { err: WIRE_ERR_TRUNCATED, value: 0u64, cursor: cursor },
                 true -> {
                     let slice: @[u8] = @bytes[outcome..outcome + 8u64];
-                    let entry_value: u64 = |cb|::u64_from_le_bytes(
+                    let entry_value: u64 = |codec_bytes|::u64_from_le_bytes(
                         slice[0u64],
                         slice[1u64],
                         slice[2u64],
@@ -360,11 +360,11 @@ public machine geometry_read(
                                 false -> {
                                     mutable ref_ext: u64 = 0u64;
                                     mutable ref_aln: u64 = 0u64;
-                                    mutable cur_after: PacketCursor = r_tag.cursor;
-                                    mutable sub_err: u8 = WIRE_OK;
+                                    mutable current_after: PacketCursor = r_tag.cursor;
+                                    mutable sub_error: u8 = WIRE_OK;
                                     match tag == BORROW_FIXED {
                                         true -> {
-                                            let r_re: NumberReadResult = cursor_number(cur_after, bytes);
+                                            let r_re: NumberReadResult = cursor_number(current_after, bytes);
                                             match r_re.err == WIRE_OK {
                                                 true -> {
                                                     let r_ra: NumberReadResult = cursor_number(r_re.cursor, bytes);
@@ -372,22 +372,22 @@ public machine geometry_read(
                                                         true -> {
                                                             ref_ext = r_re.value;
                                                             ref_aln = r_ra.value;
-                                                            cur_after = r_ra.cursor;
+                                                            current_after = r_ra.cursor;
                                                         },
                                                         false -> {
-                                                            sub_err = r_ra.err;
+                                                            sub_error = r_ra.err;
                                                         }
                                                     };
                                                 },
                                                 false -> {
-                                                    sub_err = r_re.err;
+                                                    sub_error = r_re.err;
                                                 }
                                             };
                                         },
                                         false -> {}
                                     };
-                                    match sub_err != WIRE_OK {
-                                        true -> GeometryReadResult { err: sub_err, geometry: empty_g, cursor: cursor },
+                                    match sub_error != WIRE_OK {
+                                        true -> GeometryReadResult { err: sub_error, geometry: empty_g, cursor: cursor },
                                         false -> {
                                             match ext > MAXIMUM_PACKET_BYTES || !is_power_of_two_u64(aln) || aln > MAXIMUM_PACKET_BYTES {
                                                 true -> GeometryReadResult {
@@ -421,7 +421,7 @@ public machine geometry_read(
                                                                             referent_extent: ref_ext,
                                                                             referent_alignment: ref_aln
                                                                         },
-                                                                        cursor: cur_after
+                                                                        cursor: current_after
                                                                     }
                                                             }
                                                         }
@@ -472,16 +472,16 @@ public machine validate_response_frame(
                 false -> {
                     match r_tag.value == RESPONSE_ERROR {
                         true -> {
-                            let r_err: BytesSpanResult = cursor_bytes(r_tag.cursor, frame);
-                            match r_err.err != WIRE_OK {
-                                true -> ResponseFrameResult { err: r_err.err, payload_start: 0u64, payload_len: 0u64 },
+                            let r_error: BytesSpanResult = cursor_bytes(r_tag.cursor, frame);
+                            match r_error.err != WIRE_OK {
+                                true -> ResponseFrameResult { err: r_error.err, payload_start: 0u64, payload_len: 0u64 },
                                 false -> {
-                                    let fin: u8 = cursor_finish(r_err.cursor);
+                                    let fin: u8 = cursor_finish(r_error.cursor);
                                     match fin == WIRE_OK {
                                         true -> ResponseFrameResult {
                                                 err: WIRE_ERR_REMOTE,
-                                                payload_start: r_err.start,
-                                                payload_len: r_err.len
+                                                payload_start: r_error.start,
+                                                payload_len: r_error.len
                                             },
                                         false -> ResponseFrameResult { err: fin, payload_start: 0u64, payload_len: 0u64 }
                                     }

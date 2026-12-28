@@ -1355,8 +1355,8 @@ machine check_subrange_services_step(
         true -> |operational|::REACH_OK,
         false -> {
             let service_id: u64 = service_pool[current_index];
-            let decl_position: u64 = find_service_decl_index(service_decls, decl_count, service_id, 0u64);
-            match decl_position < decl_count {
+            let declaration_position: u64 = find_service_decl_index(service_decls, decl_count, service_id, 0u64);
+            match declaration_position < decl_count {
                 false -> |operational|::REACH_ERR_UNDECLARED,
                 true ->
                     match require_parents {
@@ -1372,8 +1372,8 @@ machine check_subrange_services_step(
                                 require_parents
                             ),
                         true -> {
-                            let parent_begin: u64 = service_decls[decl_position].parent_start as u64;
-                            let parent_finish: u64 = service_decls[decl_position].parent_end as u64;
+                            let parent_begin: u64 = service_decls[declaration_position].parent_start as u64;
+                            let parent_finish: u64 = service_decls[declaration_position].parent_end as u64;
                             match parent_begin <= parent_finish && parent_finish <= parent_ids.length {
                                 false -> |operational|::REACH_ERR_OMITS_PARENT,
                                 true ->
@@ -2141,13 +2141,13 @@ machine validate_single_requirement_row(
     service_pool: @[u64],
     entry_pool: @[CeilingEntry]
 ) -> CeilingRefusal {
-    let decl_matches: bool8 = row.envelope_matches_source && row.has_suspension && row.may_suspend == row.envelope.may_suspend && row.has_blocking
+    let declaration_matches: bool8 = row.envelope_matches_source && row.has_suspension && row.may_suspend == row.envelope.may_suspend && row.has_blocking
         && row.may_block == row.envelope.may_block && row.may_diverge == row.envelope.may_diverge;
     let outcome: CeilingRefusal = match {
         !row.has_envelope && row.has_source_declaration -> make_foreign_fault(DETAIL_REQ_LOST_DECLARED_ROW, row.machine_id, CONSTRUCT_MACHINE, row.machine_id),
         !row.has_envelope -> make_ok_refusal(),
         !row.has_source_declaration -> make_foreign_fault(DETAIL_REQ_NO_SOURCE_DECL, row.machine_id, CONSTRUCT_MACHINE, row.machine_id),
-        !decl_matches -> make_foreign_fault(DETAIL_REQ_DECL_MISMATCH, row.machine_id, CONSTRUCT_MACHINE, row.machine_id),
+        !declaration_matches -> make_foreign_fault(DETAIL_REQ_DECL_MISMATCH, row.machine_id, CONSTRUCT_MACHINE, row.machine_id),
         !row.is_in_requirements || !row.blocks_empty || row.has_named_declaration || row.has_runtime_envelope ->
             make_foreign_fault(DETAIL_REQ_NOT_BODYLESS, row.machine_id, CONSTRUCT_MACHINE, row.machine_id),
         !requirement_reach_consistent(row, service_pool) -> make_foreign_fault(DETAIL_REQ_REACH_MISMATCH, row.machine_id, CONSTRUCT_MACHINE, row.machine_id),
@@ -3884,7 +3884,7 @@ machine judge_direct_call_contribution(
                             };
                             let has_substituted_params: bool8 = selected_possibilities.descriptor_start != selected_possibilities.descriptor_end
                                 || selected_possibilities.formal_start != selected_possibilities.formal_end || selected_possibilities.unresolved_start != selected_possibilities.unresolved_end;
-                            let after_params: ResolvedAccumState = match {
+                            let after_parameters: ResolvedAccumState = match {
                                 collected_entries.refusal.reason != REFUSAL_OK ->
                                     ResolvedAccumState {
                                         refusal: collected_entries.refusal,
@@ -3922,13 +3922,13 @@ machine judge_direct_call_contribution(
                                         flags: zero_flags
                                     }
                             };
-                            match after_params.refusal.reason != REFUSAL_OK {
+                            match after_parameters.refusal.reason != REFUSAL_OK {
                                 true ->
                                     CallJudgeResult {
-                                        refusal: after_params.refusal,
-                                        reach_count: after_params.reach_count,
-                                        entry_count: after_params.entry_count,
-                                        flags: after_params.flags,
+                                        refusal: after_parameters.refusal,
+                                        reach_count: after_parameters.reach_count,
+                                        entry_count: after_parameters.entry_count,
+                                        flags: after_parameters.flags,
                                         excess_count: initial_excess_count
                                     },
                                 false ->
@@ -3936,7 +3936,7 @@ machine judge_direct_call_contribution(
                                         call_site,
                                         caller_ceiling,
                                         callee_envelope,
-                                        after_params,
+                                        after_parameters,
                                         narrowed_or_refinement_reach,
                                         narrowed_reach_count,
                                         service_pool,

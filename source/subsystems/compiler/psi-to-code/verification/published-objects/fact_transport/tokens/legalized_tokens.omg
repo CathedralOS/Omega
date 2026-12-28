@@ -277,32 +277,32 @@ public machine machine_is_externally_reachable(
 }
 
 machine append_terminal_constants(
-    terminal_ops: @[TerminalIntegerConstantOp],
+    terminal_operations: @[TerminalIntegerConstantOp],
     index: u64,
-    out_buf: @mutable [IntegerConstantRow],
+    output_buffer: @mutable [IntegerConstantRow],
     written: u64
 ) -> ClosedConstantsResult
-    requires index <= terminal_ops.length && written <= out_buf.length
-    ensures result.count <= out_buf.length
-    terminates by terminal_ops.length - index
+    requires index <= terminal_operations.length && written <= output_buffer.length
+    ensures result.count <= output_buffer.length
+    terminates by terminal_operations.length - index
 {
-    let outcome: ClosedConstantsResult = match index >= terminal_ops.length {
+    let outcome: ClosedConstantsResult = match index >= terminal_operations.length {
         true -> ClosedConstantsResult { ok: true, count: written },
         false -> {
-            let op: @TerminalIntegerConstantOp = @terminal_ops[index];
-            match !op.has_scalar_result {
-                true -> append_terminal_constants(terminal_ops, index + 1u64, out_buf, written),
+            let operation: @TerminalIntegerConstantOp = @terminal_operations[index];
+            match !operation.has_scalar_result {
+                true -> append_terminal_constants(terminal_operations, index + 1u64, output_buffer, written),
                 false ->
-                    match written < out_buf.length {
+                    match written < output_buffer.length {
                         false -> ClosedConstantsResult { ok: false, count: written },
                         true -> {
-                            out_buf[written] = IntegerConstantRow {
-                                machine_id: op.machine_id,
-                                value_id: op.result_value_id,
-                                value_hi: op.value_hi,
-                                value_lo: op.value_lo
+                            output_buffer[written] = IntegerConstantRow {
+                                machine_id: operation.machine_id,
+                                value_id: operation.result_value_id,
+                                value_hi: operation.value_hi,
+                                value_lo: operation.value_lo
                             };
-                            append_terminal_constants(terminal_ops, index + 1u64, out_buf, written + 1u64)
+                            append_terminal_constants(terminal_operations, index + 1u64, output_buffer, written + 1u64)
                         }
                     }
             }
@@ -331,23 +331,25 @@ machine check_param_across_sites(
     requires base_count <= base_constants.length && site_index <= sites.length
     terminates by sites.length - site_index
 {
-    let outcome: SiteParamCheck = match !state.valid || site_index >= sites.length {
-        true -> state,
-        false -> {
+    let outcome: SiteParamCheck = match !
+    state.valid || site_index >= sites.length {
+        true ->
+        state, false -> {
             let site: @DirectCallSiteDesc = @sites[site_index];
             match site.callee_machine_id != callee_id {
                 true -> check_param_across_sites(base_constants, base_count, sites, call_args, callee_id, slot, site_index + 1u64, state),
                 false -> check_matching_site(base_constants, base_count, sites, call_args, callee_id, slot, site_index, site, state)
             }
         }
-    };
+    }
+    ;
     outcome
 
     machine check_matching_site(
         base_constants: @[IntegerConstantRow],
         base_count: u64,
         sites: @[DirectCallSiteDesc],
-        call_args: @[u64],
+        call_arguments: @[u64],
         callee_id: u64,
         slot: u64,
         site_index: u64,
@@ -363,11 +365,11 @@ machine check_param_across_sites(
             value_hi: 0i64,
             value_lo: 0u64
         };
-        let outcome: SiteParamCheck = match slot >= site.arg_count || site.arg_start > call_args.length || slot >= call_args.length - site.arg_start {
+        let outcome: SiteParamCheck = match slot >= site.arg_count || site.arg_start > call_arguments.length || slot >= call_arguments.length - site.arg_start {
             true -> invalid,
             false -> {
-                let arg_value_id: u64 = call_args[site.arg_start + slot];
-                let hit: u64 = lookup_integer_constant(base_constants, base_count, site.caller_machine_id, arg_value_id);
+                let argument_value_id: u64 = call_arguments[site.arg_start + slot];
+                let hit: u64 = lookup_integer_constant(base_constants, base_count, site.caller_machine_id, argument_value_id);
                 match hit >= base_count {
                     true -> invalid,
                     false -> {
@@ -382,7 +384,7 @@ machine check_param_across_sites(
                                     value_hi: row.value_hi,
                                     value_lo: row.value_lo
                                 };
-                                check_param_across_sites(base_constants, base_count, sites, call_args, callee_id, slot, site_index + 1u64, next_state)
+                                check_param_across_sites(base_constants, base_count, sites, call_arguments, callee_id, slot, site_index + 1u64, next_state)
                             }
                         }
                     }
@@ -396,7 +398,7 @@ machine check_param_across_sites(
 machine count_and_validate_sites(
     sites: @[DirectCallSiteDesc],
     callee_id: u64,
-    param_count: u64,
+    parameter_count: u64,
     index: u64,
     matched_count: u64
 ) -> u64
@@ -408,16 +410,16 @@ machine count_and_validate_sites(
         false -> {
             let site: @DirectCallSiteDesc = @sites[index];
             match site.callee_machine_id != callee_id {
-                true -> count_and_validate_sites(sites, callee_id, param_count, index + 1u64, matched_count),
+                true -> count_and_validate_sites(sites, callee_id, parameter_count, index + 1u64, matched_count),
                 false ->
-                    match site.arg_count != param_count {
+                    match site.arg_count != parameter_count {
                         true -> 0u64,
                         false -> {
                             let next_count: u64 = match matched_count < 18446744073709551615u64 {
                                 true -> matched_count + 1u64,
                                 false -> matched_count
                             };
-                            count_and_validate_sites(sites, callee_id, param_count, index + 1u64, next_count)
+                            count_and_validate_sites(sites, callee_id, parameter_count, index + 1u64, next_count)
                         }
                     }
             }
@@ -429,23 +431,23 @@ machine count_and_validate_sites(
 machine derive_machine_params(
     base_constants: @[IntegerConstantRow],
     base_count: u64,
-    param_value_ids: @[u64],
+    parameter_value_ids: @[u64],
     sites: @[DirectCallSiteDesc],
-    call_args: @[u64],
-    machine_desc: @ClosedConstantMachineDesc,
+    call_arguments: @[u64],
+    machine_descriptor: @ClosedConstantMachineDesc,
     slot: u64,
-    out_constants: @mutable [IntegerConstantRow],
+    output_constants: @mutable [IntegerConstantRow],
     written: u64
 ) -> ClosedConstantsResult
-    requires base_count <= base_constants.length && written <= out_constants.length && slot <= machine_desc.param_count
-    ensures result.count <= out_constants.length
-    terminates by machine_desc.param_count - slot
+    requires base_count <= base_constants.length && written <= output_constants.length && slot <= machine_descriptor.param_count
+    ensures result.count <= output_constants.length
+    terminates by machine_descriptor.param_count - slot
 {
-    let outcome: ClosedConstantsResult = match slot >= machine_desc.param_count {
+    let outcome: ClosedConstantsResult = match slot >= machine_descriptor.param_count {
         true -> ClosedConstantsResult { ok: true, count: written },
         false -> {
-            let param_bounds_ok: bool8 = machine_desc.param_start <= param_value_ids.length && slot < param_value_ids.length - machine_desc.param_start;
-            match !param_bounds_ok {
+            let parameter_bounds_ok: bool8 = machine_descriptor.param_start <= parameter_value_ids.length && slot < parameter_value_ids.length - machine_descriptor.param_start;
+            match !parameter_bounds_ok {
                 true -> ClosedConstantsResult { ok: false, count: written },
                 false -> {
                     let start_state: SiteParamCheck = SiteParamCheck {
@@ -458,8 +460,8 @@ machine derive_machine_params(
                         base_constants,
                         base_count,
                         sites,
-                        call_args,
-                        machine_desc.machine_id,
+                        call_arguments,
+                        machine_descriptor.machine_id,
                         slot,
                         0u64,
                         start_state
@@ -469,33 +471,33 @@ machine derive_machine_params(
                             derive_machine_params(
                                 base_constants,
                                 base_count,
-                                param_value_ids,
+                                parameter_value_ids,
                                 sites,
-                                call_args,
-                                machine_desc,
+                                call_arguments,
+                                machine_descriptor,
                                 slot + 1u64,
-                                out_constants,
+                                output_constants,
                                 written
                             ),
                         true ->
-                            match written < out_constants.length {
+                            match written < output_constants.length {
                                 false -> ClosedConstantsResult { ok: false, count: written },
                                 true -> {
-                                    out_constants[written] = IntegerConstantRow {
-                                        machine_id: machine_desc.machine_id,
-                                        value_id: param_value_ids[machine_desc.param_start + slot],
+                                    output_constants[written] = IntegerConstantRow {
+                                        machine_id: machine_descriptor.machine_id,
+                                        value_id: parameter_value_ids[machine_descriptor.param_start + slot],
                                         value_hi: check.value_hi,
                                         value_lo: check.value_lo
                                     };
                                     derive_machine_params(
                                         base_constants,
                                         base_count,
-                                        param_value_ids,
+                                        parameter_value_ids,
                                         sites,
-                                        call_args,
-                                        machine_desc,
+                                        call_arguments,
+                                        machine_descriptor,
                                         slot + 1u64,
-                                        out_constants,
+                                        output_constants,
                                         written + 1u64
                                     )
                                 }
@@ -513,15 +515,15 @@ machine derive_all_machines(
     base_constants: @[IntegerConstantRow],
     base_count: u64,
     machines: @[ClosedConstantMachineDesc],
-    param_value_ids: @[u64],
+    parameter_value_ids: @[u64],
     sites: @[DirectCallSiteDesc],
-    call_args: @[u64],
+    call_arguments: @[u64],
     machine_index: u64,
-    out_constants: @mutable [IntegerConstantRow],
+    output_constants: @mutable [IntegerConstantRow],
     written: u64
 ) -> ClosedConstantsResult
-    requires base_count <= base_constants.length && machine_index <= machines.length && written <= out_constants.length
-    ensures result.count <= out_constants.length
+    requires base_count <= base_constants.length && machine_index <= machines.length && written <= output_constants.length
+    ensures result.count <= output_constants.length
     terminates by machines.length - machine_index
 {
     let outcome: ClosedConstantsResult = match machine_index >= machines.length {
@@ -536,11 +538,11 @@ machine derive_all_machines(
                         base_constants,
                         base_count,
                         machines,
-                        param_value_ids,
+                        parameter_value_ids,
                         sites,
-                        call_args,
+                        call_arguments,
                         machine_index + 1u64,
-                        out_constants,
+                        output_constants,
                         written
                     ),
                 false -> {
@@ -552,23 +554,23 @@ machine derive_all_machines(
                                 base_constants,
                                 base_count,
                                 machines,
-                                param_value_ids,
+                                parameter_value_ids,
                                 sites,
-                                call_args,
+                                call_arguments,
                                 machine_index + 1u64,
-                                out_constants,
+                                output_constants,
                                 written
                             ),
                         false -> {
                             let step: ClosedConstantsResult = derive_machine_params(
                                 base_constants,
                                 base_count,
-                                param_value_ids,
+                                parameter_value_ids,
                                 sites,
-                                call_args,
+                                call_arguments,
                                 desc,
                                 0u64,
-                                out_constants,
+                                output_constants,
                                 written
                             );
                             match !step.ok {
@@ -579,11 +581,11 @@ machine derive_all_machines(
                                         base_constants,
                                         base_count,
                                         machines,
-                                        param_value_ids,
+                                        parameter_value_ids,
                                         sites,
-                                        call_args,
+                                        call_arguments,
                                         machine_index + 1u64,
-                                        out_constants,
+                                        output_constants,
                                         step.count
                                     )
                             }

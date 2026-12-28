@@ -429,16 +429,16 @@ mod tests {
             .complete_product([])
             .unwrap()
         };
-        let a = close(&first);
-        let b = close(&second);
-        assert_eq!(a.owner(), b.owner());
-        a.require_capture(Some(&first.clone())).unwrap();
-        assert!(a.require_capture(Some(&second)).is_err());
+        let first_product = close(&first);
+        let second_product = close(&second);
+        assert_eq!(first_product.owner(), second_product.owner());
+        first_product.require_capture(Some(&first.clone())).unwrap();
+        assert!(first_product.require_capture(Some(&second)).is_err());
         let reacquired =
             crate::capture_anonymous_compilation_source(first.canonical_live_root()).unwrap();
-        assert_eq!(a.owner(), close(&reacquired).owner());
-        assert!(a.require_capture(Some(&reacquired)).is_err());
-        assert!(a.require_capture(None).is_err());
+        assert_eq!(first_product.owner(), close(&reacquired).owner());
+        assert!(first_product.require_capture(Some(&reacquired)).is_err());
+        assert!(first_product.require_capture(None).is_err());
     }
 
     #[test]

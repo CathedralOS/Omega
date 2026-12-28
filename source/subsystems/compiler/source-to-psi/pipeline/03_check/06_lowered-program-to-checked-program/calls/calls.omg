@@ -11,12 +11,12 @@
 use {stage06_arrivals_and_captured_contracts}/arrivals.omg as c_arrivals;
 use {stage06_arrivals_and_captured_contracts}/callable_arrivals.omg as c_callable;
 use {stage06_arrivals_and_captured_contracts}/captured.omg as c_captured;
-use {system}/virtual_memory/dynamic_buffer.omg as dyn;
-use {system}/virtual_memory/virtual_memory.omg as vm;
-use generic_storage.omg as c_gen;
-use machine_inputs.omg as c_min;
-use nominal_calls.omg as c_nom;
-use contract_validation.omg as c_val;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+use generic_storage.omg;
+use machine_inputs.omg;
+use nominal_calls.omg;
+use contract_validation.omg;
 
 public machine arrival_block_exists_in_dense_table(
     block_count: u64,
@@ -60,15 +60,15 @@ public machine calls_validate_generic_storage(
     type_count: u64,
     source_count: u64,
     binder_count: u64,
-    types: @[|c_gen|::StructuralTypeRow],
-    sources: @[|c_gen|::GenericStorageSource],
+    types: @[|generic_storage|::StructuralTypeRow],
+    sources: @[|generic_storage|::GenericStorageSource],
     generic_binders: @[u32]
 ) -> u8
     requires type_count <= types.length
     requires source_count <= sources.length
     requires binder_count <= generic_binders.length
 {
-    |c_gen|::validate_generic_storage(type_count, source_count, binder_count, types, sources, generic_binders)
+    |generic_storage|::validate_generic_storage(type_count, source_count, binder_count, types, sources, generic_binders)
 }
 
 public machine calls_prepare_machine_inputs(
@@ -76,46 +76,57 @@ public machine calls_prepare_machine_inputs(
     source_count: u64,
     req_count: u64,
     carried_count: u64,
-    sources: @[|c_min|::SourceBranchRange],
+    sources: @[|machine_inputs|::SourceBranchRange],
     requirements: @[u32],
     carried_specializations: @[u32],
-    out_inputs: @mutable [|c_min|::MachineInputRow]
+    out_inputs: @mutable [|machine_inputs|::MachineInputRow]
 ) -> u64
     requires machine_count <= out_inputs.length
     requires source_count <= sources.length
     requires req_count <= requirements.length
     requires carried_count <= carried_specializations.length
 {
-    |c_min|::prepare_machine_inputs(machine_count, source_count, req_count, carried_count, sources, requirements, carried_specializations, out_inputs)
+    |machine_inputs|::prepare_machine_inputs(machine_count, source_count, req_count, carried_count, sources, requirements, carried_specializations, out_inputs)
 }
 
 public machine calls_lookup_machine_input(
     machine_id: u32,
     machine_count: u64,
-    inputs: @[|c_min|::MachineInputRow]
-) -> |c_min|::MachineInputLookup
+    inputs: @[|machine_inputs|::MachineInputRow]
+) -> |machine_inputs|::MachineInputLookup
     requires machine_count <= inputs.length
 {
-    |c_min|::lookup_machine_input(machine_id, machine_count, inputs)
+    |machine_inputs|::lookup_machine_input(machine_id, machine_count, inputs)
 }
 
 public machine calls_validate_nominal_calls(
     machine_count: u64,
     type_count: u64,
     call_count: u64,
-    machines: @[|c_nom|::MachineRosterRow],
-    formals: @[|c_nom|::StructuralFormalRow],
-    sites: @[|c_nom|::EmittedCallSiteRow],
-    actual_args: @[|c_nom|::ActualStructuralArgRow],
-    nominal_types: @[|c_nom|::NominalTypePair],
-    nominal_calls: @[|c_nom|::NominalCallRow],
-    const_args: @[|c_nom|::ConstArgBindingRow]
-) -> |c_nom|::NominalValidationResult
+    machines: @[|nominal_calls|::MachineRosterRow],
+    formals: @[|nominal_calls|::StructuralFormalRow],
+    sites: @[|nominal_calls|::EmittedCallSiteRow],
+    actual_args: @[|nominal_calls|::ActualStructuralArgRow],
+    nominal_types: @[|nominal_calls|::NominalTypePair],
+    nominal_calls: @[|nominal_calls|::NominalCallRow],
+    const_args: @[|nominal_calls|::ConstArgBindingRow]
+) -> |nominal_calls|::NominalValidationResult
     requires machine_count <= machines.length
     requires type_count <= nominal_types.length
     requires call_count <= nominal_calls.length
 {
-    |c_nom|::validate_nominal_calls(machine_count, type_count, call_count, machines, formals, sites, actual_args, nominal_types, nominal_calls, const_args)
+    |nominal_calls|::validate_nominal_calls(
+        machine_count,
+        type_count,
+        call_count,
+        machines,
+        formals,
+        sites,
+        actual_args,
+        nominal_types,
+        nominal_calls,
+        const_args
+    )
 }
 
 // --- Boundary call contracts (mirrors `calls/call_contracts.rs`) ------------
@@ -473,7 +484,7 @@ machine collect_required_domains(
 
 data DomainClosure {
     case Invalid;
-    case Valid(rows: |dyn|::DynamicBuffer<DomainWalkRow>, count: u64);
+    case Valid(rows: |dynamic_buffer|::DynamicBuffer<DomainWalkRow>, count: u64);
 }
 
 machine domain_closure(
@@ -481,16 +492,16 @@ machine domain_closure(
     domains: @[StructuralDomainSpec],
     required_domains: @[u64]
 ) -> DomainClosure
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: DomainClosure = match |dyn|::allocate_zeroed::<DomainWalkRow>(domains.length) {
-        |dyn|::CreateOutcome::Failed -> DomainClosure::Invalid,
-        |dyn|::CreateOutcome::Ok { buffer } -> {
-            mutable rows: |dyn|::DynamicBuffer<DomainWalkRow> = move buffer;
-            let count: u64 = collect_required_domains(domains, required_domains, domain_id, |dyn|::as_mut_slice::<DomainWalkRow>(@mutable rows));
+    let outcome: DomainClosure = match |dynamic_buffer|::allocate_zeroed::<DomainWalkRow>(domains.length) {
+        |dynamic_buffer|::CreateOutcome::Failed -> DomainClosure::Invalid,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer } -> {
+            mutable rows: |dynamic_buffer|::DynamicBuffer<DomainWalkRow> = move buffer;
+            let count: u64 = collect_required_domains(domains, required_domains, domain_id, |dynamic_buffer|::as_mut_slice::<DomainWalkRow>(@mutable rows));
             match count == 0u64 || count > rows.length {
                 true -> {
-                    |dyn|::release::<DomainWalkRow>(move rows);
+                    |dynamic_buffer|::release::<DomainWalkRow>(move rows);
                     DomainClosure::Invalid
                 },
                 false -> DomainClosure::Valid { rows: move rows, count: count }
@@ -528,16 +539,24 @@ machine domain_prerequisites_covered_in_root(
     present_start: u64,
     present_count: u64
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let outcome: bool8 = match domain_closure(domain_id, domains, required_domains) {
         DomainClosure::Invalid -> false,
         DomainClosure::Valid { rows, count } -> {
             let covered: bool8 = match count > 0u64 && count <= rows.length {
-                true -> closure_all_present_in_root_loop(|dyn|::as_slice::<DomainWalkRow>(@rows), count, 0u64, present_quals, present_start, present_count),
+                true ->
+                    closure_all_present_in_root_loop(
+                        |dynamic_buffer|::as_slice::<DomainWalkRow>(@rows),
+                        count,
+                        0u64,
+                        present_quals,
+                        present_start,
+                        present_count
+                    ),
                 false -> false
             };
-            |dyn|::release::<DomainWalkRow>(move rows);
+            |dynamic_buffer|::release::<DomainWalkRow>(move rows);
             covered
         }
     };
@@ -580,16 +599,16 @@ machine domain_closure_unconditional_without_projection(
     required_domains: @[u64],
     expected_carrier: u64
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let outcome: bool8 = match domain_closure(domain_id, domains, required_domains) {
         DomainClosure::Invalid -> false,
         DomainClosure::Valid { rows, count } -> {
             let covered: bool8 = match count > 0u64 && count <= rows.length {
-                true -> closure_unconditional_no_projection_loop(|dyn|::as_slice::<DomainWalkRow>(@rows), count, 0u64, domains, expected_carrier),
+                true -> closure_unconditional_no_projection_loop(|dynamic_buffer|::as_slice::<DomainWalkRow>(@rows), count, 0u64, domains, expected_carrier),
                 false -> false
             };
-            |dyn|::release::<DomainWalkRow>(move rows);
+            |dynamic_buffer|::release::<DomainWalkRow>(move rows);
             covered
         }
     };
@@ -613,9 +632,9 @@ machine path_segments_equal_loop(
     let outcome: bool8 = match offset < path_len {
         false -> true,
         true -> {
-            let left_seg: PathSegmentRow = path_segments[start_left + offset];
-            let right_seg: PathSegmentRow = path_segments[start_right + offset];
-            match left_seg.segment_kind == right_seg.segment_kind && left_seg.identity == right_seg.identity {
+            let left_segment: PathSegmentRow = path_segments[start_left + offset];
+            let right_segment: PathSegmentRow = path_segments[start_right + offset];
+            match left_segment.segment_kind == right_segment.segment_kind && left_segment.identity == right_segment.identity {
                 false -> false,
                 true -> path_segments_equal_loop(path_segments, start_left, start_right, path_len, offset + 1u64)
             }
@@ -721,7 +740,7 @@ machine domain_prerequisites_covered_on_same_path(
     target_path_start: u64,
     target_path_len: u64
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let outcome: bool8 = match proj_start <= projected_quals.length && proj_count <= projected_quals.length - proj_start {
         false -> false,
@@ -732,7 +751,7 @@ machine domain_prerequisites_covered_on_same_path(
                     let covered: bool8 = match count > 0u64 && count <= rows.length {
                         true ->
                             closure_all_present_on_same_path_loop(
-                                |dyn|::as_slice::<DomainWalkRow>(@rows),
+                                |dynamic_buffer|::as_slice::<DomainWalkRow>(@rows),
                                 count,
                                 0u64,
                                 projected_quals,
@@ -744,7 +763,7 @@ machine domain_prerequisites_covered_on_same_path(
                             ),
                         false -> false
                     };
-                    |dyn|::release::<DomainWalkRow>(move rows);
+                    |dynamic_buffer|::release::<DomainWalkRow>(move rows);
                     covered
                 }
             }
@@ -962,7 +981,7 @@ machine provider_check_root_quals_loop(
     requires boundary.formal_count <= formals.length
     requires qual_end <= result_quals.length
     requires cursor <= qual_end
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     terminates by qual_end - cursor
 {
     let outcome: bool8 = match cursor < qual_end {
@@ -1042,7 +1061,7 @@ machine provider_check_projected_quals_loop(
     requires boundary.formal_count <= formals.length
     requires proj_end <= projected_quals.length
     requires cursor <= proj_end
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     terminates by proj_end - cursor
 {
     let outcome: bool8 = match cursor < proj_end {
@@ -1132,7 +1151,7 @@ public machine provider_forwards_result_memberships(
     result_quals: @[u64],
     projected_quals: @[ProjectedQualificationRow]
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let outcome: bool8 = match {
         !boundary.has_declaration || boundary.execution_tag != BOUNDARY_EXEC_PROVIDER -> false,
@@ -1205,7 +1224,7 @@ machine core_resident_check_quals_loop(
 ) -> bool8
     requires qual_end <= result_quals.length
     requires cursor <= qual_end
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     terminates by qual_end - cursor
 {
     let outcome: bool8 = match cursor < qual_end {
@@ -1260,7 +1279,7 @@ public machine core_resident_returns_memberships(
     routes: @[|c_captured|::EstablishmentRouteRow],
     result_quals: @[u64]
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let mode: u8 = core_resident_operation_mode(boundary.execution_op);
     let outcome: bool8 = match {
@@ -1356,7 +1375,7 @@ public machine core_each_returns_memberships(
     formals: @[BoundaryFormalSpec],
     result_quals: @[u64]
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let mode: u8 = core_each_operation_mode(boundary.execution_op);
     let outcome: bool8 = match {
@@ -1367,7 +1386,7 @@ public machine core_each_returns_memberships(
             match boundary.formal_count != 1u64 || formals.length == 0u64 {
                 true -> false,
                 false -> {
-                    let each_param: BoundaryFormalSpec = formals[0u64];
+                    let each_parameter: BoundaryFormalSpec = formals[0u64];
                     let type_slot: u64 = find_type_index_loop(structural_types, result_spec.structural_type, 0u64);
                     let has_referent: bool8 = match type_slot < structural_types.length {
                         true -> structural_types[type_slot].is_reference,
@@ -1377,7 +1396,7 @@ public machine core_each_returns_memberships(
                         true -> structural_types[type_slot].referent_type,
                         false -> 0u64
                     };
-                    each_param.qual_count > 0u64 && core_each_check_extract_quals_loop(
+                    each_parameter.qual_count > 0u64 && core_each_check_extract_quals_loop(
                         result_spec.structural_type,
                         has_referent,
                         referent_type,
@@ -1431,7 +1450,7 @@ public machine boundary_result_memberships_admitted(
     result_quals: @[u64],
     projected_quals: @[ProjectedQualificationRow]
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let outcome: bool8 = match {
         result_spec.qual_count == 0u64 && result_spec.proj_count == 0u64 -> true,
@@ -1479,39 +1498,39 @@ public machine boundary_result_memberships_admitted(
 }
 
 // Re-exports for `contract_validation` (AUD3-07 and AUD3-09).
-public const BOUNDARY_CONTRACT_OK: u8 = |c_val|::BOUNDARY_CONTRACT_OK;
-public const BOUNDARY_CONTRACT_UNKNOWN_STRUCTURAL_DOMAIN: u8 = |c_val|::BOUNDARY_CONTRACT_UNKNOWN_STRUCTURAL_DOMAIN;
-public const BOUNDARY_CONTRACT_UNKNOWN_SCALAR_DOMAIN: u8 = |c_val|::BOUNDARY_CONTRACT_UNKNOWN_SCALAR_DOMAIN;
-public const BOUNDARY_CONTRACT_REF_OUTPUT_OUT_OF_RANGE: u8 = |c_val|::BOUNDARY_CONTRACT_REF_OUTPUT_OUT_OF_RANGE;
-public const BOUNDARY_CONTRACT_REGION_PARAM_OUT_OF_RANGE: u8 = |c_val|::BOUNDARY_CONTRACT_REGION_PARAM_OUT_OF_RANGE;
-public const BOUNDARY_CONTRACT_REGION_UNKNOWN_CARRIER: u8 = |c_val|::BOUNDARY_CONTRACT_REGION_UNKNOWN_CARRIER;
-public const BOUNDARY_CONTRACT_INVALID_ORIGIN_KIND: u8 = |c_val|::BOUNDARY_CONTRACT_INVALID_ORIGIN_KIND;
-public const BOUNDARY_CONTRACT_CAPACITY: u8 = |c_val|::BOUNDARY_CONTRACT_CAPACITY;
-public const REGION_ORIGIN_PARAMETER: u8 = |c_val|::REGION_ORIGIN_PARAMETER;
-public const REGION_ORIGIN_INVOCATION: u8 = |c_val|::REGION_ORIGIN_INVOCATION;
+public const BOUNDARY_CONTRACT_OK: u8 = |contract_validation|::BOUNDARY_CONTRACT_OK;
+public const BOUNDARY_CONTRACT_UNKNOWN_STRUCTURAL_DOMAIN: u8 = |contract_validation|::BOUNDARY_CONTRACT_UNKNOWN_STRUCTURAL_DOMAIN;
+public const BOUNDARY_CONTRACT_UNKNOWN_SCALAR_DOMAIN: u8 = |contract_validation|::BOUNDARY_CONTRACT_UNKNOWN_SCALAR_DOMAIN;
+public const BOUNDARY_CONTRACT_REF_OUTPUT_OUT_OF_RANGE: u8 = |contract_validation|::BOUNDARY_CONTRACT_REF_OUTPUT_OUT_OF_RANGE;
+public const BOUNDARY_CONTRACT_REGION_PARAM_OUT_OF_RANGE: u8 = |contract_validation|::BOUNDARY_CONTRACT_REGION_PARAM_OUT_OF_RANGE;
+public const BOUNDARY_CONTRACT_REGION_UNKNOWN_CARRIER: u8 = |contract_validation|::BOUNDARY_CONTRACT_REGION_UNKNOWN_CARRIER;
+public const BOUNDARY_CONTRACT_INVALID_ORIGIN_KIND: u8 = |contract_validation|::BOUNDARY_CONTRACT_INVALID_ORIGIN_KIND;
+public const BOUNDARY_CONTRACT_CAPACITY: u8 = |contract_validation|::BOUNDARY_CONTRACT_CAPACITY;
+public const REGION_ORIGIN_PARAMETER: u8 = |contract_validation|::REGION_ORIGIN_PARAMETER;
+public const REGION_ORIGIN_INVOCATION: u8 = |contract_validation|::REGION_ORIGIN_INVOCATION;
 
-public const TERM_PREMISE_OK: u8 = |c_val|::TERM_PREMISE_OK;
-public const TERM_PREMISE_DUPLICATE: u8 = |c_val|::TERM_PREMISE_DUPLICATE;
-public const TERM_PREMISE_UNKNOWN_DOMAIN: u8 = |c_val|::TERM_PREMISE_UNKNOWN_DOMAIN;
-public const TERM_PREMISE_PARAMETER_OUT_OF_RANGE: u8 = |c_val|::TERM_PREMISE_PARAMETER_OUT_OF_RANGE;
-public const TERM_PREMISE_NON_STRUCTURAL_PARAMETER: u8 = |c_val|::TERM_PREMISE_NON_STRUCTURAL_PARAMETER;
-public const TERM_PREMISE_CAPACITY: u8 = |c_val|::TERM_PREMISE_CAPACITY;
+public const TERM_PREMISE_OK: u8 = |contract_validation|::TERM_PREMISE_OK;
+public const TERM_PREMISE_DUPLICATE: u8 = |contract_validation|::TERM_PREMISE_DUPLICATE;
+public const TERM_PREMISE_UNKNOWN_DOMAIN: u8 = |contract_validation|::TERM_PREMISE_UNKNOWN_DOMAIN;
+public const TERM_PREMISE_PARAMETER_OUT_OF_RANGE: u8 = |contract_validation|::TERM_PREMISE_PARAMETER_OUT_OF_RANGE;
+public const TERM_PREMISE_NON_STRUCTURAL_PARAMETER: u8 = |contract_validation|::TERM_PREMISE_NON_STRUCTURAL_PARAMETER;
+public const TERM_PREMISE_CAPACITY: u8 = |contract_validation|::TERM_PREMISE_CAPACITY;
 
-public data ResultRefRegion = |c_val|::ResultRefRegion;
-public data StructuralBoundaryContractInput = |c_val|::StructuralBoundaryContractInput;
-public data StaticTerminationPremise = |c_val|::StaticTerminationPremise;
+public data ResultRefRegion = |contract_validation|::ResultRefRegion;
+public data StructuralBoundaryContractInput = |contract_validation|::StructuralBoundaryContractInput;
+public data StaticTerminationPremise = |contract_validation|::StaticTerminationPremise;
 
 public machine calls_validate_structural_boundary_contract(
-    input: @|c_val|::StructuralBoundaryContractInput,
+    input: @|contract_validation|::StructuralBoundaryContractInput,
     normal_qualification_domains: @[u32],
     scalar_requirement_domains: @[u32],
     reference_output_params: @[u64],
-    result_regions: @[|c_val|::ResultRefRegion],
+    result_regions: @[|contract_validation|::ResultRefRegion],
     declared_structural_domains: @[u32],
     declared_scalar_domains: @[u32],
     declared_structural_types: @[u32]
 ) -> u8 {
-    |c_val|::validate_structural_boundary_contract(
+    |contract_validation|::validate_structural_boundary_contract(
         input,
         normal_qualification_domains,
         scalar_requirement_domains,
@@ -1524,14 +1543,14 @@ public machine calls_validate_structural_boundary_contract(
 }
 
 public machine calls_validate_static_termination_premises(
-    premises: @[|c_val|::StaticTerminationPremise],
+    premises: @[|contract_validation|::StaticTerminationPremise],
     premise_count: u64,
     declared_structural_domains: @[u32],
     declared_domain_count: u64,
     runtime_formal_is_structural: @[bool8],
     runtime_formal_count: u64
 ) -> u8 {
-    |c_val|::validate_static_termination_premises(
+    |contract_validation|::validate_static_termination_premises(
         premises,
         premise_count,
         declared_structural_domains,

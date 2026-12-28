@@ -6,14 +6,14 @@ use super::*;
 pub(super) fn recognize_counted_loop(
     function: &AbstractFunction,
     header_id: BlockId,
-    preds: &Predecessors,
+    predecessors: &Predecessors,
     consts: &FlatMap<ValueId, IntegerValue>,
     defs: &FlatMap<ValueId, Option<BlockId>>,
 ) -> Option<CountedLoop> {
     if header_id == function.entry {
         return None;
     }
-    let header_preds = preds.get(&header_id)?;
+    let header_preds = predecessors.get(&header_id)?;
     if header_preds.len() != 2 {
         return None;
     }
@@ -48,7 +48,7 @@ pub(super) fn recognize_counted_loop(
     }
 
     // Body must be a single block with unique predecessor `header` jumping back to `header`.
-    let body_preds = preds.get(&body_id)?;
+    let body_preds = predecessors.get(&body_id)?;
     if body_id == function.entry || body_preds != [header_id] {
         return None;
     }
@@ -122,8 +122,8 @@ pub(super) fn recognize_counted_loop(
     let backedge_place_bindings = map_place_bindings(back_struct_bindings)?;
 
     // Start value of `iv_header` must be 0.
-    let init_val = *entry_scalar_bindings.get(&iv_header)?;
-    if !is_zero_const(consts, init_val) {
+    let initial_value = *entry_scalar_bindings.get(&iv_header)?;
+    if !is_zero_const(consts, initial_value) {
         return None;
     }
 
@@ -164,11 +164,11 @@ pub(super) fn recognize_counted_loop(
         if param.value == iv_header {
             continue;
         }
-        let back_arg = *backedge_scalar_bindings.get(&param.value)?;
+        let back_argument = *backedge_scalar_bindings.get(&param.value)?;
         let resolved_back = body_scalar_bindings
-            .get(&back_arg)
+            .get(&back_argument)
             .copied()
-            .unwrap_or(back_arg);
+            .unwrap_or(back_argument);
         if resolved_back != param.value {
             return None;
         }
@@ -828,10 +828,10 @@ pub(super) fn apply_fusion(function: &mut AbstractFunction, plan: FusionPlan) {
             .blocks
             .binary_search_by_key(&plan.l1.preheader, |block| block.block)
     {
-        let ops = &mut function.blocks[preheader_index].operations;
-        let term = ops.pop().expect("preheader has terminator");
-        ops.extend(plan.hoisted_bridge_ops.into_vec());
-        ops.push(term);
+        let operations = &mut function.blocks[preheader_index].operations;
+        let term = operations.pop().expect("preheader has terminator");
+        operations.extend(plan.hoisted_bridge_ops.into_vec());
+        operations.push(term);
     }
 
     // 2. Collect transformed B2 operations to append into B1.
@@ -860,10 +860,10 @@ pub(super) fn apply_fusion(function: &mut AbstractFunction, plan: FusionPlan) {
         .binary_search_by_key(&plan.l1.body, |block| block.block)
         .expect("B1 exists");
     {
-        let ops = &mut function.blocks[b1_idx].operations;
-        let term = ops.pop().expect("B1 has terminator");
-        ops.extend(b2_ops_to_append);
-        ops.push(term);
+        let operations = &mut function.blocks[b1_idx].operations;
+        let term = operations.pop().expect("B1 has terminator");
+        operations.extend(b2_ops_to_append);
+        operations.push(term);
     }
 
     // 4. Rewrite H1's `when_false` edge to jump directly to L2's exit `E2`.

@@ -22,19 +22,21 @@ use typed_trees::side_table::{TypeId, TypedSideTable, TypedSideTableCounts};
 
 use super::{SideTableLoweringInput, lower_from_side_tables};
 
-pub(super) fn dummy_span(start: usize, end: usize) -> SourceSpan {
+pub(super) fn fixture_span(start: usize, end: usize) -> SourceSpan {
     SourceSpan {
         source_id: SourceId(1),
         span: source_text::Span { start, end },
     }
 }
 
-pub(super) fn make_ident(name: &str, start: usize) -> Identifier {
-    Identifier::new(name, dummy_span(start, start + name.len()))
+pub(super) fn make_identifier(name: &str, start: usize) -> Identifier {
+    Identifier::new(name, fixture_span(start, start + name.len()))
 }
 
 pub(super) fn make_named_type(syntax: &mut SyntaxTrees, name: &str) -> TypeReferenceHandle {
-    syntax.type_references.insert_named(make_ident(name, 1))
+    syntax
+        .type_references
+        .insert_named(make_identifier(name, 1))
 }
 
 macro_rules! push_span {
@@ -52,29 +54,32 @@ macro_rules! push_span {
     }};
 }
 
-pub(super) fn make_ident_path(syntax: &mut SyntaxTrees, names: &[&str]) -> HandleSpan<Identifier> {
+pub(super) fn make_identifier_path(
+    syntax: &mut SyntaxTrees,
+    names: &[&str],
+) -> HandleSpan<Identifier> {
     push_span!(names.iter().copied().enumerate(), |(index, name)| {
         syntax
             .expressions
-            .append_identifier_path_member(make_ident(name, 10 + index * 4))
+            .append_identifier_path_member(make_identifier(name, 10 + index * 4))
     })
 }
 
-pub(super) fn make_name_expr(syntax: &mut SyntaxTrees, names: &[&str]) -> ExpressionHandle {
-    let span = make_ident_path(syntax, names);
+pub(super) fn make_name_expression(syntax: &mut SyntaxTrees, names: &[&str]) -> ExpressionHandle {
+    let span = make_identifier_path(syntax, names);
     syntax.expressions.insert(ExpressionNode::Name {
         members: span,
         application: None,
     })
 }
 
-pub(super) fn push_params(
+pub(super) fn push_parameters(
     syntax: &mut SyntaxTrees,
-    params: &[StateParameterHandle],
+    parameters: &[StateParameterHandle],
 ) -> HandleSpan<StateParameterHandle> {
-    push_span!(params, |&param| syntax
+    push_span!(parameters, |&parameter| syntax
         .items
-        .append_state_parameter_handle(param))
+        .append_state_parameter_handle(parameter))
 }
 
 pub(super) fn push_states(
@@ -86,9 +91,11 @@ pub(super) fn push_states(
 
 pub(super) fn push_statements(
     syntax: &mut SyntaxTrees,
-    stmts: &[StatementHandle],
+    statements: &[StatementHandle],
 ) -> HandleSpan<StatementHandle> {
-    push_span!(stmts, |&stmt| syntax.items.append_statement_handle(stmt))
+    push_span!(statements, |&statement| syntax
+        .items
+        .append_statement_handle(statement))
 }
 
 pub(super) fn push_data_members(
@@ -125,27 +132,27 @@ pub(super) fn bind_type(
     typed: &mut TypedSideTable,
     dense_index: &DenseSyntaxIndex,
     handle: TypeReferenceHandle,
-    ty: TypeId,
+    type_id: TypeId,
 ) {
-    typed.bind_type_reference_type(dense_index.type_reference_slot(handle).unwrap(), ty);
+    typed.bind_type_reference_type(dense_index.type_reference_slot(handle).unwrap(), type_id);
 }
 
-pub(super) fn bind_expr(
+pub(super) fn bind_expression_type(
     typed: &mut TypedSideTable,
     dense_index: &DenseSyntaxIndex,
     handle: ExpressionHandle,
-    ty: TypeId,
+    type_id: TypeId,
 ) {
-    typed.bind_expression_type(dense_index.expression_slot(handle).unwrap(), ty);
+    typed.bind_expression_type(dense_index.expression_slot(handle).unwrap(), type_id);
 }
 
-pub(super) fn reg_mono(
+pub(super) fn register_monomorphic_specialization(
     prepared: &mut PreparedSideTable,
     dense_index: &DenseSyntaxIndex,
-    sym: SymbolId,
+    symbol_id: SymbolId,
 ) -> Option<SpecId> {
     prepared.register_monomorphic_specialization(
-        sym.raw(),
+        symbol_id.raw(),
         0,
         false,
         0,
@@ -153,16 +160,16 @@ pub(super) fn reg_mono(
     )
 }
 
-pub(super) fn make_param(
+pub(super) fn make_state_parameter(
     syntax: &mut SyntaxTrees,
     name: &str,
-    pos: usize,
+    source_offset: usize,
     type_reference: TypeReferenceHandle,
 ) -> StateParameterHandle {
     syntax
         .items
         .insert_state_parameter_node(StateParameterNode {
-            name: make_ident(name, pos),
+            name: make_identifier(name, source_offset),
             type_reference,
             ..Default::default()
         })
@@ -185,7 +192,7 @@ pub(super) fn make_binary(
         }))
 }
 
-pub(super) fn lower_with_spec(
+pub(super) fn lower_with_specialization(
     syntax: &SyntaxTrees,
     dense_index: &DenseSyntaxIndex,
     resolved: &ResolvedSideTable,

@@ -215,18 +215,18 @@ impl Denotation {
                 Proposition::Equal(left_term, right_term)
                     if left_term == count || right_term == count =>
                 {
-                    let lit = if left_term == count {
+                    let literal = if left_term == count {
                         right_term
                     } else {
                         left_term
                     };
-                    let Some((ty, raw_value)) = lit.integer_big() else {
+                    let Some((ty, raw_value)) = literal.integer_big() else {
                         return Ok(None);
                     };
                     if ty != count_type || exact_count.is_some() {
                         return Ok(None);
                     }
-                    let lt = self.fixed_scalar_term(lit)?;
+                    let lt = self.fixed_scalar_term(literal)?;
                     exact_count = Some((raw_value, lt, part, ev));
                 }
                 Proposition::LessOrEqual(left_term, right_term) if right_term == count => {
@@ -670,8 +670,8 @@ impl Denotation {
                 let shifted_l = shift(&mut self.arena, k1_d_t, 0, 2);
                 let shifted_d = shift(&mut self.arena, d_t, 0, 2);
                 let v1 = self.var(1);
-                let rhs = self.arena.apply_binary(mul_fn, v1, shifted_d);
-                let body = self.id(int, shifted_l, rhs);
+                let right_operand = self.arena.apply_binary(mul_fn, v1, shifted_d);
+                let body = self.id(int, shifted_l, right_operand);
                 let base = self.refl(int, k1_d_t);
                 self.id_elim(int, k1_t, k_add_1, sym_add1, base, body)
             };
@@ -1621,7 +1621,7 @@ impl Denotation {
                     let c_plus_1 = self.binary_terms(BinaryOp::Add, c_t, one)?;
                     let c_plus_1_b = self.binary_terms(BinaryOp::Mul, c_plus_1, b)?;
                     let succ_eq = self.rem_succ_applied_big(c_val)?;
-                    let sym_succ = self.symmetry(int, c_plus_1, c1_t, succ_eq);
+                    let reversed_successor_equality = self.symmetry(int, c_plus_1, c1_t, succ_eq);
                     let mul_fn = self.constant(core.int_mul);
                     let mul_c1_eq = {
                         let shifted_kb = shift(&mut self.arena, c1_b, 0, 2);
@@ -1630,14 +1630,14 @@ impl Denotation {
                         let v1_b = self.arena.apply_binary(mul_fn, v1, shifted_b);
                         let body = self.id(int, shifted_kb, v1_b);
                         let base = self.refl(int, c1_b);
-                        self.id_elim(int, c1_t, c_plus_1, sym_succ, base, body)
+                        self.id_elim(int, c1_t, c_plus_1, reversed_successor_equality, base, body)
                     };
-                    let a_lt_expr =
+                    let a_lt_expression =
                         self.ord_subst(true, false, c1_b, c_plus_1_b, a, mul_c1_eq, a_lt_c1b)?;
                     let head = self.constant(div_laws.int_quot_bound_pos_upper_strict);
                     Ok(Some(self.arena.apply_arguments(
                         head,
-                        &[b, a, c_t, zero_le_c, one_le_b, a_lt_expr],
+                        &[b, a, c_t, zero_le_c, one_le_b, a_lt_expression],
                     )))
                 }
             } else if *c_val > zero_big {
@@ -1704,7 +1704,7 @@ impl Denotation {
                 let c_sub_1 = self.binary_terms(BinaryOp::Sub, c_t, one)?;
                 let c_sub_1_b = self.binary_terms(BinaryOp::Mul, c_sub_1, b)?;
                 let sub_eq = self.rem_nonpos_sub_one_eq(c_val)?;
-                let sym_sub = self.symmetry(int, c_sub_1, cm1_t, sub_eq);
+                let reversed_subtraction_equality = self.symmetry(int, c_sub_1, cm1_t, sub_eq);
                 let mul_fn = self.constant(core.int_mul);
                 let mul_cm1_eq = {
                     let shifted_kb = shift(&mut self.arena, cm1_b, 0, 2);
@@ -1713,14 +1713,21 @@ impl Denotation {
                     let v1_b = self.arena.apply_binary(mul_fn, v1, shifted_b);
                     let body = self.id(int, shifted_kb, v1_b);
                     let base = self.refl(int, cm1_b);
-                    self.id_elim(int, cm1_t, c_sub_1, sym_sub, base, body)
+                    self.id_elim(
+                        int,
+                        cm1_t,
+                        c_sub_1,
+                        reversed_subtraction_equality,
+                        base,
+                        body,
+                    )
                 };
-                let expr_lt_a =
+                let expression_lt_a =
                     self.ord_subst(true, true, cm1_b, c_sub_1_b, a, mul_cm1_eq, cm1b_lt_a)?;
                 let head = self.constant(div_laws.int_quot_bound_pos_lower_strict);
                 Ok(Some(self.arena.apply_arguments(
                     head,
-                    &[b, a, c_t, c_le_zero, one_le_b, expr_lt_a],
+                    &[b, a, c_t, c_le_zero, one_le_b, expression_lt_a],
                 )))
             }
         } else {
@@ -1796,7 +1803,7 @@ impl Denotation {
                     let c_plus_1 = self.binary_terms(BinaryOp::Add, c_t, one)?;
                     let c_plus_1_b = self.binary_terms(BinaryOp::Mul, c_plus_1, b)?;
                     let succ_eq = self.rem_succ_applied_big(c_val)?;
-                    let sym_succ = self.symmetry(int, c_plus_1, c1_t, succ_eq);
+                    let reversed_successor_equality = self.symmetry(int, c_plus_1, c1_t, succ_eq);
                     let mul_fn = self.constant(core.int_mul);
                     let mul_c1_eq = {
                         let shifted_kb = shift(&mut self.arena, c1_b, 0, 2);
@@ -1805,14 +1812,14 @@ impl Denotation {
                         let v1_b = self.arena.apply_binary(mul_fn, v1, shifted_b);
                         let body = self.id(int, shifted_kb, v1_b);
                         let base = self.refl(int, c1_b);
-                        self.id_elim(int, c1_t, c_plus_1, sym_succ, base, body)
+                        self.id_elim(int, c1_t, c_plus_1, reversed_successor_equality, base, body)
                     };
-                    let expr_lt_a =
+                    let expression_lt_a =
                         self.ord_subst(true, true, c1_b, c_plus_1_b, a, mul_c1_eq, c1b_lt_a)?;
                     let head = self.constant(div_laws.int_quot_bound_neg_upper_strict);
                     Ok(Some(self.arena.apply_arguments(
                         head,
-                        &[b, a, c_t, zero_le_c, b_le_neg1, expr_lt_a],
+                        &[b, a, c_t, zero_le_c, b_le_neg1, expression_lt_a],
                     )))
                 }
             } else if *c_val > zero_big {
@@ -1871,7 +1878,7 @@ impl Denotation {
                 let c_sub_1 = self.binary_terms(BinaryOp::Sub, c_t, one)?;
                 let c_sub_1_b = self.binary_terms(BinaryOp::Mul, c_sub_1, b)?;
                 let sub_eq = self.rem_nonpos_sub_one_eq(c_val)?;
-                let sym_sub = self.symmetry(int, c_sub_1, cm1_t, sub_eq);
+                let reversed_subtraction_equality = self.symmetry(int, c_sub_1, cm1_t, sub_eq);
                 let mul_fn = self.constant(core.int_mul);
                 let mul_cm1_eq = {
                     let shifted_kb = shift(&mut self.arena, cm1_b, 0, 2);
@@ -1880,14 +1887,21 @@ impl Denotation {
                     let v1_b = self.arena.apply_binary(mul_fn, v1, shifted_b);
                     let body = self.id(int, shifted_kb, v1_b);
                     let base = self.refl(int, cm1_b);
-                    self.id_elim(int, cm1_t, c_sub_1, sym_sub, base, body)
+                    self.id_elim(
+                        int,
+                        cm1_t,
+                        c_sub_1,
+                        reversed_subtraction_equality,
+                        base,
+                        body,
+                    )
                 };
-                let a_lt_expr =
+                let a_lt_expression =
                     self.ord_subst(true, false, cm1_b, c_sub_1_b, a, mul_cm1_eq, a_lt_cm1b)?;
                 let head = self.constant(div_laws.int_quot_bound_neg_lower_strict);
                 Ok(Some(self.arena.apply_arguments(
                     head,
-                    &[b, a, c_t, c_le_zero, b_le_neg1, a_lt_expr],
+                    &[b, a, c_t, c_le_zero, b_le_neg1, a_lt_expression],
                 )))
             }
         }
@@ -1896,10 +1910,10 @@ impl Denotation {
     /// Build `int_double`/`int_odd` (and outer `int_neg` if negative) directly for any `BigInt`.
     pub(super) fn rem_applied_signed_big(
         &mut self,
-        val: &BigInt,
+        value: &BigInt,
     ) -> Result<TermHandle, BoundedDenotationError> {
-        let abs_t = self.rem_applied_big(&val.abs())?;
-        if val.is_negative() {
+        let abs_t = self.rem_applied_big(&value.abs())?;
+        if value.is_negative() {
             let (core, _) = self.integer_bitwise_ops()?;
             let neg_fn = self.constant(core.int_neg);
             Ok(self.app(neg_fn, abs_t))
@@ -1988,10 +2002,11 @@ impl Denotation {
                     let sub_def_fn = self.constant(clamp.int_sub_def_eq);
                     let sub_db = self.binary_terms(BinaryOp::Sub, db, b_app)?;
                     let def_eq = self.arena.apply_binary(sub_def_fn, db, b_app);
-                    let sym_def = self.symmetry(int, sub_db, s1, def_eq);
+                    let reversed_definition = self.symmetry(int, sub_db, s1, def_eq);
                     let cancel_fn = self.constant(bw_laws.int_sub_add_cancel_right);
                     let e2 = self.arena.apply_binary(cancel_fn, d_app, b_app);
-                    let s1_eq_d = self.transitivity(int, s1, sub_db, d_app, sym_def, e2);
+                    let s1_eq_d =
+                        self.transitivity(int, s1, sub_db, d_app, reversed_definition, e2);
                     Ok(self.transitivity(int, s0, s1, d_app, e1, s1_eq_d))
                 } else {
                     // b_abs = a + d => a + (-b_abs) = a + ((-a) + (-d)) = (a + (-a)) + (-d) = 0 + (-d) = -d
@@ -2244,8 +2259,9 @@ impl Denotation {
             if right_term != operand {
                 return None;
             }
-            let (ty, literal_value) = left_term.integer_big()?;
-            (ty == ity && literal_value.add(&delta) >= min_bound).then_some((literal_value, *ev))
+            let (value_type, literal_value) = left_term.integer_big()?;
+            (value_type == ity && literal_value.add(&delta) >= min_bound)
+                .then_some((literal_value, *ev))
         }) {
             Some((bound_value, ev))
         } else if let Some((true, strict, cur_val, cur_ev)) = current_bound
@@ -2278,8 +2294,9 @@ impl Denotation {
             if left_term != operand {
                 return None;
             }
-            let (ty, literal_value) = right_term.integer_big()?;
-            (ty == ity && literal_value.add(&delta) <= max_bound).then_some((literal_value, *ev))
+            let (value_type, literal_value) = right_term.integer_big()?;
+            (value_type == ity && literal_value.add(&delta) <= max_bound)
+                .then_some((literal_value, *ev))
         }) {
             Some((bound_value, ev))
         } else if let Some((false, strict, cur_val, cur_ev)) = current_bound
@@ -2310,10 +2327,10 @@ impl Denotation {
         )?;
         let raw_le_raw = self.le_refl(raw_t)?;
 
-        let min_val = op_lo_val.add(&delta);
-        let max_val = op_hi_val.add(&delta);
-        let min_t = self.math_literal(min_val.clone())?;
-        let max_t = self.math_literal(max_val.clone())?;
+        let minimum_value = op_lo_val.add(&delta);
+        let maximum_value = op_hi_val.add(&delta);
+        let min_t = self.math_literal(minimum_value.clone())?;
+        let max_t = self.math_literal(maximum_value.clone())?;
         let op_lo_t = self.math_literal(op_lo_val.clone())?;
         let op_hi_t = self.math_literal(op_hi_val.clone())?;
         let (mono_fn, op_kind) = if is_sub {
@@ -2351,10 +2368,10 @@ impl Denotation {
         let Some((_, wrap_eq)) = self.wrap_range_identity(
             ity,
             exact_t,
-            &min_val,
+            &minimum_value,
             min_t,
             min_le_exact,
-            &max_val,
+            &maximum_value,
             max_t,
             exact_le_max,
         )?

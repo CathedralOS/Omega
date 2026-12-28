@@ -63,7 +63,7 @@ fn shift(amount: &str, maximum: u8) -> Result<u8, &'static str> {
 fn expression(
     choice: &Choice,
     constants: &[Option<u64>],
-    arch: &str,
+    architecture: &str,
 ) -> Result<Option<Affine>, &'static str> {
     let name = opcode(choice);
     let children = choice.children.as_slice();
@@ -86,7 +86,7 @@ fn expression(
         let [base, index] = children else {
             return Err("invalid scaled add");
         };
-        let scale = 1u64 << shift(amount, if arch == "x86_64" { 3 } else { 63 })?;
+        let scale = 1u64 << shift(amount, if architecture == "x86_64" { 3 } else { 63 })?;
         return Ok(if base == index {
             Some(Affine::new(constants, *base, scale + 1, 0))
         } else if let Some(value) = constants[*index] {
@@ -111,7 +111,7 @@ fn expression(
         let [left, right] = children else {
             return Err("invalid shifted operands");
         };
-        if arch != "arm64"
+        if architecture != "arm64"
             || choice.bytes != Some(4)
             || !matches!(
                 operation,
@@ -153,14 +153,14 @@ fn expression(
         };
         return Ok(Some(Affine::new(constants, source, factor, offset)));
     }
-    immediate(name, children, constants, arch)
+    immediate(name, children, constants, architecture)
 }
 
 fn immediate(
     name: &str,
     children: &[usize],
     constants: &[Option<u64>],
-    arch: &str,
+    architecture: &str,
 ) -> Result<Option<Affine>, &'static str> {
     let Some((operation, arguments)) = name.split_once('(') else {
         return Ok(None);
@@ -211,7 +211,7 @@ fn immediate(
             return Ok(None);
         }
         "Zext" | "Sext" if matches!(amount, "8" | "16" | "32") => return Ok(None),
-        "ExtractBits" if arch == "arm64" => {
+        "ExtractBits" if architecture == "arm64" => {
             let (start, width) = amount.split_once(',').ok_or("invalid bit field")?;
             let start = start.parse::<u8>().map_err(|_| "invalid start")?;
             if start >= 64 {
@@ -227,8 +227,8 @@ fn immediate(
 
 // Derive the expected pair from the register subtraction. Looking only
 // at immediates that survived serialization would miss a deleted choice.
-fn paired_magnitude(arch: &str, magnitude: u64) -> bool {
-    match arch {
+fn paired_magnitude(architecture: &str, magnitude: u64) -> bool {
+    match architecture {
         "x86_64" => (1..=0x7fff_ffff).contains(&magnitude),
         "arm64" => {
             (1..=4095).contains(&magnitude)
@@ -238,7 +238,7 @@ fn paired_magnitude(arch: &str, magnitude: u64) -> bool {
     }
 }
 
-pub(super) fn check(graph: &Graph, arch: &str) -> Result<(usize, usize), &'static str> {
+pub(super) fn check(graph: &Graph, architecture: &str) -> Result<(usize, usize), &'static str> {
     let mut constants = vec![None; graph.classes.len()];
     for (choices, slot) in graph.classes.iter().zip(&mut constants) {
         for choice in choices {
@@ -266,13 +266,13 @@ pub(super) fn check(graph: &Graph, arch: &str) -> Result<(usize, usize), &'stati
         }
         available.sort_unstable();
         for choice in choices {
-            if let Some(affine) = expression(choice, &constants, arch)? {
+            if let Some(affine) = expression(choice, &constants, architecture)? {
                 expressions.push(affine);
                 if opcode(choice) == "Sub(_,_)"
                     && let [source, literal] = choice.children.as_slice()
                     && constants[*source].is_none()
                     && let Some(magnitude) = constants[*literal]
-                    && paired_magnitude(arch, magnitude)
+                    && paired_magnitude(architecture, magnitude)
                 {
                     for required in [
                         format!("SubImm(_,{magnitude})"),

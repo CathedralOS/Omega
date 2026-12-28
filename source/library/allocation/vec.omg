@@ -1,4 +1,4 @@
-use extent.omg as ext;
+use extent.omg;
 use {omega}/language/core/memory/each.omg;
 use {omega}/language/core/memory/region.omg;
 use {omega}/language/core/memory/resident.omg;
@@ -36,7 +36,7 @@ public data PoppedElement<T> [linear] {
 
 public data GrownVec<T> [linear] {
     vec: Vec<T>;
-    old_backing: |ext|::Extent;
+    old_backing: |extent|::Extent;
 }
 
 public data VecPushOutcome<T> {
@@ -50,8 +50,8 @@ public data VecPopOutcome<T> {
 }
 
 public data VecGrowOutcome<T> {
-    case Grown(vec: Vec<T>, old_backing: |ext|::Extent);
-    case TooSmall(vec: Vec<T>, rejected_backing: |ext|::Extent);
+    case Grown(vec: Vec<T>, old_backing: |extent|::Extent);
+    case TooSmall(vec: Vec<T>, rejected_backing: |extent|::Extent);
 }
 
 // ---------------------------------------------------------------------------
@@ -60,11 +60,11 @@ public data VecGrowOutcome<T> {
 
 machine lemma_mul_succ(
     left: u64,
-    second_arg: u64,
+    second_argument: u64,
     right: u64
 )
-    requires embed(second_arg) == embed(left) + 1
-    ensures embed(second_arg) * embed(right) == embed(left) * embed(right) + embed(right)
+    requires embed(second_argument) == embed(left) + 1
+    ensures embed(second_argument) * embed(right) == embed(left) * embed(right) + embed(right)
     reaches none
 {
 }
@@ -259,40 +259,40 @@ machine lemma_conservation_from_occ(
 
 machine lemma_addr_mul_eq(
     base: address,
-    target_addr: address,
+    target_address: address,
     count: u64,
     stride: u64,
     offset_bytes: u64
 )
-    requires embed(offset_bytes) == embed(count) * embed(stride), embed(target_addr) == embed(base) + embed(offset_bytes)
-    ensures embed(target_addr) == embed(base) + embed(count) * embed(stride)
+    requires embed(offset_bytes) == embed(count) * embed(stride), embed(target_address) == embed(base) + embed(offset_bytes)
+    ensures embed(target_address) == embed(base) + embed(count) * embed(stride)
     reaches none
 {
 }
 
 machine lemma_addr_occ_from_mul(
     base: address,
-    target_addr: address,
+    target_address: address,
     count: u64,
     stride: u64,
     offset_bytes: u64
 )
-    requires embed(offset_bytes) == embed(count) * embed(stride), embed(target_addr) == embed(base) + embed(count) * embed(stride)
-    ensures embed(target_addr) == embed(base) + embed(offset_bytes)
+    requires embed(offset_bytes) == embed(count) * embed(stride), embed(target_address) == embed(base) + embed(count) * embed(stride)
+    ensures embed(target_address) == embed(base) + embed(offset_bytes)
     reaches none
 {
 }
 
 machine lemma_pop_spare_adjacent(
     base: address,
-    cell_addr: address,
+    cell_address: address,
     spare_base: address,
     next_count: u64,
     count: u64,
     stride: u64
 )
-    requires embed(next_count) + 1 == embed(count), embed(cell_addr) == embed(base) + embed(next_count) * embed(stride), embed(spare_base) == embed(base) + embed(count) * embed(stride)
-    ensures embed(spare_base) == embed(cell_addr) + embed(stride)
+    requires embed(next_count) + 1 == embed(count), embed(cell_address) == embed(base) + embed(next_count) * embed(stride), embed(spare_base) == embed(base) + embed(count) * embed(stride)
+    ensures embed(spare_base) == embed(cell_address) + embed(stride)
     reaches none
 {
     lemma_mul_succ(next_count, count, stride);
@@ -300,44 +300,44 @@ machine lemma_pop_spare_adjacent(
 
 machine lemma_cell_end_eq(
     base: address,
-    cell_addr: address,
+    cell_address: address,
     next_occupied_bytes: u64,
     stride: u64,
     occupied_bytes: u64
 )
-    requires embed(cell_addr) == embed(base) + embed(next_occupied_bytes), embed(next_occupied_bytes) + embed(stride) == embed(occupied_bytes)
-    ensures embed(cell_addr) + embed(stride) == embed(base) + embed(occupied_bytes)
+    requires embed(cell_address) == embed(base) + embed(next_occupied_bytes), embed(next_occupied_bytes) + embed(stride) == embed(occupied_bytes)
+    ensures embed(cell_address) + embed(stride) == embed(base) + embed(occupied_bytes)
     reaches none
 {
 }
 
 machine lemma_cell_no_wrap_bound(
     base: address,
-    cell_addr: address,
+    cell_address: address,
     stride: u64,
     occupied_bytes: u64,
     byte_capacity: u64
 )
-    requires embed(cell_addr) + embed(stride) == embed(base) + embed(occupied_bytes), occupied_bytes <= byte_capacity, |region|::no_wrap(base, byte_capacity)
-    ensures |region|::no_wrap(cell_addr, stride)
+    requires embed(cell_address) + embed(stride) == embed(base) + embed(occupied_bytes), occupied_bytes <= byte_capacity, |region|::no_wrap(base, byte_capacity)
+    ensures |region|::no_wrap(cell_address, stride)
     reaches none
 {
 }
 
 machine lemma_cell_no_wrap(
     base: address,
-    cell_addr: address,
+    cell_address: address,
     next_occupied_bytes: u64,
     stride: u64,
     occupied_bytes: u64,
     byte_capacity: u64
 )
-    requires embed(cell_addr) == embed(base) + embed(next_occupied_bytes), embed(next_occupied_bytes) + embed(stride) == embed(occupied_bytes), occupied_bytes <= byte_capacity, |region|::no_wrap(base, byte_capacity)
-    ensures |region|::no_wrap(cell_addr, stride)
+    requires embed(cell_address) == embed(base) + embed(next_occupied_bytes), embed(next_occupied_bytes) + embed(stride) == embed(occupied_bytes), occupied_bytes <= byte_capacity, |region|::no_wrap(base, byte_capacity)
+    ensures |region|::no_wrap(cell_address, stride)
     reaches none
 {
-    lemma_cell_end_eq(base, cell_addr, next_occupied_bytes, stride, occupied_bytes);
-    lemma_cell_no_wrap_bound(base, cell_addr, stride, occupied_bytes, byte_capacity);
+    lemma_cell_end_eq(base, cell_address, next_occupied_bytes, stride, occupied_bytes);
+    lemma_cell_no_wrap_bound(base, cell_address, stride, occupied_bytes, byte_capacity);
 }
 
 machine compute_cell_addr(
@@ -363,16 +363,16 @@ machine compute_cell_addr(
 
 // Isolated single-element append onto `EachAt` so proof obligations stay small.
 machine append_one_resident<T, base: address, stride: u64, count: u64, next_count: u64, cell_addr: address>(
-    runtime_cell_addr: address,
+    runtime_cell_address: address,
     live: |each|::EachAt<|region|::ActiveVirtual, |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, T, base> in |resident|::Resident::Live<|resident|::Movable>, base, stride, 0u64, count> in |each|::EachAt::Custody,
     cell_region: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, cell_addr, stride> in |region|::Region::Backed & |region|::Region::Vacant,
     value: T
 ) -> |each|::EachAt<|region|::ActiveVirtual, |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, T, base> in |resident|::Resident::Live<|resident|::Movable>, base, stride, 0u64, next_count> in |each|::EachAt::Custody
-    requires runtime_cell_addr == cell_addr, stride == size_of::<T>(), embed(next_count) == embed(count) + 1, embed(base) % embed(align_of::<T>()) == 0, embed(cell_addr) == embed(base) + embed(count) * embed(stride)
+    requires runtime_cell_address == cell_addr, stride == size_of::<T>(), embed(next_count) == embed(count) + 1, embed(base) % embed(align_of::<T>()) == 0, embed(cell_addr) == embed(base) + embed(count) * embed(stride)
     reaches none
 {
     let item: |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, T, cell_addr> in |resident|::Resident::Live<|resident|::Movable> = |resident|::initialize::<|region|::UnknownFill, T, cell_addr, stride>(
-        runtime_cell_addr,
+        runtime_cell_address,
         move cell_region,
         move value
     );
@@ -399,7 +399,7 @@ public machine capacity<T>(
 // `byte_capacity = storage.length` so any trailing page tail slack (e.g.
 // `4096 % 24 == 16`) stays conserved in `spare` for exact reclamation.
 public machine with_extent<T>(
-    storage: |ext|::Extent
+    storage: |extent|::Extent
 ) -> Vec<T>
     requires embed(size_of::<T>()) > 0, embed(storage.base) % embed(align_of::<T>()) == 0
     ensures result.base == storage.base, result.count == 0u64, result.spare_bytes == storage.length, result.byte_capacity == storage.length
@@ -571,17 +571,17 @@ public machine pop_last<T>(
     let next_spare_bytes: u64 = spare_bytes + stride;
     lemma_pop_next_occ(next_count, count, stride, occupied_bytes, next_occupied_bytes);
     lemma_conservation_from_occ(next_count, stride, next_occupied_bytes, next_spare_bytes, byte_capacity);
-    let cell_addr: address = compute_cell_addr(base, next_count, stride, next_occupied_bytes, byte_capacity);
-    lemma_addr_mul_eq(base, cell_addr, next_count, stride, next_occupied_bytes);
-    lemma_cell_no_wrap(base, cell_addr, next_occupied_bytes, stride, occupied_bytes, byte_capacity);
+    let cell_address: address = compute_cell_addr(base, next_count, stride, next_occupied_bytes, byte_capacity);
+    lemma_addr_mul_eq(base, cell_address, next_count, stride, next_occupied_bytes);
+    lemma_cell_no_wrap(base, cell_address, next_occupied_bytes, stride, occupied_bytes, byte_capacity);
     let split_parts: |each|::EachAtParts<|region|::ActiveVirtual, |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, T, base> in |resident|::Resident::Live<|resident|::Movable>, base, stride, 0u64, next_count, count> = |each|::split_at::<|region|::ActiveVirtual, |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, T, base> in |resident|::Resident::Live<|resident|::Movable>, base, stride, 0u64, count, next_count>(move live);
     let { left as prefix_live, right as tail_single } = move split_parts;
-    let item: |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, T, cell_addr> in |resident|::Resident::Live<|resident|::Movable> = |each|::into_one_at::<|region|::ActiveVirtual, |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, T, base> in |resident|::Resident::Live<|resident|::Movable>, |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, T, cell_addr> in |resident|::Resident::Live<|resident|::Movable>, base, stride, next_count, count, next_count, cell_addr>(move tail_single);
-    let moved: |resident|::MovedOut<|region|::ActiveVirtual, T, cell_addr, stride> = |resident|::move_out::<T, cell_addr, stride>(cell_addr, move item);
+    let item: |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, T, cell_address> in |resident|::Resident::Live<|resident|::Movable> = |each|::into_one_at::<|region|::ActiveVirtual, |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, T, base> in |resident|::Resident::Live<|resident|::Movable>, |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, T, cell_address> in |resident|::Resident::Live<|resident|::Movable>, base, stride, next_count, count, next_count, cell_address>(move tail_single);
+    let moved: |resident|::MovedOut<|region|::ActiveVirtual, T, cell_address, stride> = |resident|::move_out::<T, cell_address, stride>(cell_address, move item);
     let { value, vacated as cell_vacant } = move moved;
     let outcome: PoppedElement<T> = match spare_bytes == 0u64 {
         true -> {
-            let next_spare: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, cell_addr, next_spare_bytes> in |region|::Region::Backed & |region|::Region::Vacant = |region|::merge_vacant::<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, cell_addr, stride, spare_base, spare_bytes, cell_addr, next_spare_bytes>(
+            let next_spare: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, cell_address, next_spare_bytes> in |region|::Region::Backed & |region|::Region::Vacant = |region|::merge_vacant::<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, cell_address, stride, spare_base, spare_bytes, cell_address, next_spare_bytes>(
                 move cell_vacant,
                 move spare
             );
@@ -589,7 +589,7 @@ public machine pop_last<T>(
                 vec: Vec {
                     base: base,
                     count: next_count,
-                    spare_base: cell_addr,
+                    spare_base: cell_address,
                     spare_bytes: next_spare_bytes,
                     byte_capacity: byte_capacity,
                     stride: stride,
@@ -600,8 +600,8 @@ public machine pop_last<T>(
             }
         },
         false -> {
-            lemma_pop_spare_adjacent(base, cell_addr, spare_base, next_count, count, stride);
-            let next_spare: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, cell_addr, next_spare_bytes> in |region|::Region::Backed & |region|::Region::Vacant = |region|::merge_vacant::<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, cell_addr, stride, spare_base, spare_bytes, cell_addr, next_spare_bytes>(
+            lemma_pop_spare_adjacent(base, cell_address, spare_base, next_count, count, stride);
+            let next_spare: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, cell_address, next_spare_bytes> in |region|::Region::Backed & |region|::Region::Vacant = |region|::merge_vacant::<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, cell_address, stride, spare_base, spare_bytes, cell_address, next_spare_bytes>(
                 move cell_vacant,
                 move spare
             );
@@ -609,7 +609,7 @@ public machine pop_last<T>(
                 vec: Vec {
                     base: base,
                     count: next_count,
-                    spare_base: cell_addr,
+                    spare_base: cell_address,
                     spare_bytes: next_spare_bytes,
                     byte_capacity: byte_capacity,
                     stride: stride,
@@ -650,19 +650,19 @@ machine recompose_old_backing<old_base: address, count: u64, stride: u64, occupi
     runtime_old_byte_capacity: u64,
     vacated_source: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, old_base, occupied_bytes> in |region|::Region::Backed & |region|::Region::Vacant,
     old_spare: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, old_spare_base, old_spare_bytes> in |region|::Region::Backed & |region|::Region::Vacant
-) -> |ext|::Extent
+) -> |extent|::Extent
     requires runtime_old_base == old_base, runtime_count == count, runtime_stride == stride, runtime_occupied_bytes == occupied_bytes, runtime_old_spare_base == old_spare_base, runtime_old_spare_bytes == old_spare_bytes, runtime_old_byte_capacity == old_byte_capacity, occupied_bytes > 0u64, embed(occupied_bytes) == embed(count) * embed(stride), embed(occupied_bytes) + embed(old_spare_bytes) == embed(old_byte_capacity), |region|::no_wrap(old_base, old_byte_capacity), old_spare_bytes == 0u64
         || embed(old_spare_base) == embed(old_base) + embed(count) * embed(stride)
     ensures result.base == runtime_old_base, result.length == runtime_old_byte_capacity
     reaches none
 {
-    let outcome: |ext|::Extent = match runtime_old_spare_bytes == 0u64 {
+    let outcome: |extent|::Extent = match runtime_old_spare_bytes == 0u64 {
         true -> {
             let merged: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, old_base, old_byte_capacity> in |region|::Region::Backed & |region|::Region::Vacant = |region|::merge_vacant::<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, old_base, occupied_bytes, old_spare_base, old_spare_bytes, old_base, old_byte_capacity>(
                 move vacated_source,
                 move old_spare
             );
-            |ext|::Extent {
+            |extent|::Extent {
                 base: runtime_old_base,
                 length: runtime_old_byte_capacity,
                 region: move merged
@@ -674,7 +674,7 @@ machine recompose_old_backing<old_base: address, count: u64, stride: u64, occupi
                 move vacated_source,
                 move old_spare
             );
-            |ext|::Extent {
+            |extent|::Extent {
                 base: runtime_old_base,
                 length: runtime_old_byte_capacity,
                 region: move merged
@@ -690,7 +690,7 @@ machine recompose_old_backing<old_base: address, count: u64, stride: u64, occupi
 // `old_backing` of `vec.byte_capacity` bytes.
 public machine grow_into<T>(
     vector: Vec<T>,
-    new_backing: |ext|::Extent
+    new_backing: |extent|::Extent
 ) -> GrownVec<T>
     requires new_backing.length >= vector.byte_capacity, embed(new_backing.base) % embed(align_of::<T>()) == 0
     ensures result.vec.base == new_backing.base, result.vec.count == vector.count, result.vec.byte_capacity == new_backing.length, result.old_backing.base == vector.base, result.old_backing.length == vector.byte_capacity
@@ -728,7 +728,7 @@ public machine grow_into<T>(
                             live: move new_live,
                             spare: move new_region
                         },
-                        old_backing: |ext|::Extent {
+                        old_backing: |extent|::Extent {
                             base: old_base,
                             length: old_byte_capacity,
                             region: move old_spare
@@ -746,7 +746,7 @@ public machine grow_into<T>(
                             live: move new_live,
                             spare: move new_region
                         },
-                        old_backing: |ext|::Extent {
+                        old_backing: |extent|::Extent {
                             base: old_base,
                             length: old_byte_capacity,
                             region: move old_spare
@@ -762,8 +762,8 @@ public machine grow_into<T>(
             lemma_conservation_from_occ(count, element_stride, occupied_bytes, new_spare_bytes, new_byte_capacity);
             match occupied_bytes < new_byte_capacity {
                 false -> {
-                    let dst_parts: |region|::VacantRegionParts<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, new_base, occupied_bytes, new_base, 0u64> = |region|::split_vacant::<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, new_base, new_byte_capacity, occupied_bytes, new_base, 0u64>(move new_region);
-                    let { left as dst_prefix, right as new_spare } = move dst_parts;
+                    let destination_parts: |region|::VacantRegionParts<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, new_base, occupied_bytes, new_base, 0u64> = |region|::split_vacant::<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, new_base, new_byte_capacity, occupied_bytes, new_base, 0u64>(move new_region);
+                    let { left as dst_prefix, right as new_spare } = move destination_parts;
                     let moved: |resident|::Relocated<|region|::ActiveVirtual, |region|::ReadWrite, |region|::ActiveVirtual, T, old_base, new_base, element_stride, count, occupied_bytes> = |resident|::relocate::<|region|::ReadWrite, |region|::UnknownFill, T, old_base, new_base, element_stride, count, occupied_bytes>(
                         old_base,
                         new_base,
@@ -772,7 +772,7 @@ public machine grow_into<T>(
                         move dst_prefix
                     );
                     let { destination as new_live, vacated_source } = move moved;
-                    let old_ext: |ext|::Extent = recompose_old_backing::<old_base, count, element_stride, occupied_bytes, old_spare_base, old_spare_bytes, old_byte_capacity>(
+                    let old_ext: |extent|::Extent = recompose_old_backing::<old_base, count, element_stride, occupied_bytes, old_spare_base, old_spare_bytes, old_byte_capacity>(
                         old_base,
                         count,
                         element_stride,
@@ -801,8 +801,8 @@ public machine grow_into<T>(
                     lemma_no_wrap_lt(new_base, occupied_bytes, new_byte_capacity);
                     let new_spare_base: address = new_base + occupied_bytes;
                     lemma_addr_mul_eq(new_base, new_spare_base, count, element_stride, occupied_bytes);
-                    let dst_parts: |region|::VacantRegionParts<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, new_base, occupied_bytes, new_spare_base, new_spare_bytes> = |region|::split_vacant::<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, new_base, new_byte_capacity, occupied_bytes, new_spare_base, new_spare_bytes>(move new_region);
-                    let { left as dst_prefix, right as new_spare } = move dst_parts;
+                    let destination_parts: |region|::VacantRegionParts<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, new_base, occupied_bytes, new_spare_base, new_spare_bytes> = |region|::split_vacant::<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, new_base, new_byte_capacity, occupied_bytes, new_spare_base, new_spare_bytes>(move new_region);
+                    let { left as dst_prefix, right as new_spare } = move destination_parts;
                     let moved: |resident|::Relocated<|region|::ActiveVirtual, |region|::ReadWrite, |region|::ActiveVirtual, T, old_base, new_base, element_stride, count, occupied_bytes> = |resident|::relocate::<|region|::ReadWrite, |region|::UnknownFill, T, old_base, new_base, element_stride, count, occupied_bytes>(
                         old_base,
                         new_base,
@@ -811,7 +811,7 @@ public machine grow_into<T>(
                         move dst_prefix
                     );
                     let { destination as new_live, vacated_source } = move moved;
-                    let old_ext: |ext|::Extent = recompose_old_backing::<old_base, count, element_stride, occupied_bytes, old_spare_base, old_spare_bytes, old_byte_capacity>(
+                    let old_ext: |extent|::Extent = recompose_old_backing::<old_base, count, element_stride, occupied_bytes, old_spare_base, old_spare_bytes, old_byte_capacity>(
                         old_base,
                         count,
                         element_stride,
@@ -844,7 +844,7 @@ public machine grow_into<T>(
 
 public machine try_grow_into<T>(
     vector: Vec<T>,
-    new_backing: |ext|::Extent
+    new_backing: |extent|::Extent
 ) -> VecGrowOutcome<T>
     requires embed(new_backing.base) % embed(align_of::<T>()) == 0
     ensures (match result { VecGrowOutcome::Grown { vec as out, old_backing } -> out.base == new_backing.base && out.count == vector.count && out.byte_capacity == new_backing.length && old_backing.base == vector.base && old_backing.length == vector.byte_capacity, VecGrowOutcome::TooSmall { vec as out, rejected_backing } -> out.base == vector.base && out.count == vector.count && out.spare_bytes == vector.spare_bytes && out.byte_capacity == vector.byte_capacity && rejected_backing.base == new_backing.base && rejected_backing.length == new_backing.length, })
@@ -866,7 +866,7 @@ public machine try_grow_into<T>(
 // linear elements that were popped and discharged.
 public machine into_extent_empty<T>(
     vector: Vec<T>
-) -> |ext|::Extent
+) -> |extent|::Extent
     requires vector.count == 0u64
     ensures result.base == vector.base, result.length == vector.byte_capacity
     reaches none
@@ -882,14 +882,14 @@ public machine into_extent_empty<T>(
     } = move vector;
     let stride: u64 = size_of::<T>();
     |each|::retire_empty_at::<|region|::ActiveVirtual, |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, T, base> in |resident|::Resident::Live<|resident|::Movable>, base, stride, 0u64, 0u64>(move live);
-    |ext|::Extent { base: base, length: byte_capacity, region: move spare }
+    |extent|::Extent { base: base, length: byte_capacity, region: move spare }
 }
 
 // Reclaim the exact original `Extent` (including any trailing page tail slack)
 // from a `Vec<T>` of plain non-linear `T` in zero runtime instructions.
 public machine retire_plain<T>(
     vector: Vec<T>
-) -> |ext|::Extent
+) -> |extent|::Extent
     ensures result.base == vector.base, result.length == vector.byte_capacity
     reaches none
 {
@@ -903,10 +903,10 @@ public machine retire_plain<T>(
         spare
     } = move vector;
     let stride: u64 = size_of::<T>();
-    let outcome: |ext|::Extent = match count == 0u64 {
+    let outcome: |extent|::Extent = match count == 0u64 {
         true -> {
             |each|::retire_empty_at::<|region|::ActiveVirtual, |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, T, base> in |resident|::Resident::Live<|resident|::Movable>, base, stride, 0u64, 0u64>(move live);
-            |ext|::Extent { base: base, length: byte_capacity, region: move spare }
+            |extent|::Extent { base: base, length: byte_capacity, region: move spare }
         },
         false -> {
             let occupied_bytes: u64 = byte_capacity - spare_bytes;

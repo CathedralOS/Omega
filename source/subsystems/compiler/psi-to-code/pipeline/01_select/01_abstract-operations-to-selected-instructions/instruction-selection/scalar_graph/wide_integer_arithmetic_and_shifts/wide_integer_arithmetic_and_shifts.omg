@@ -202,7 +202,7 @@ public machine wide_negate_limbs(
 machine add_sub_limbs_loop(
     left_slice: @[u64],
     bytes: @[u64],
-    out: @mutable [u64],
+    output: @mutable [u64],
     count: u64,
     index: u64,
     carry_or_borrow: u64,
@@ -210,7 +210,7 @@ machine add_sub_limbs_loop(
 ) -> u64
     requires count <= left_slice.length
     requires count <= bytes.length
-    requires count <= out.length
+    requires count <= output.length
     requires index <= count
     terminates by count - index
 {
@@ -231,8 +231,8 @@ machine add_sub_limbs_loop(
                         true -> 1u64,
                         false -> 0u64
                     };
-                    out[index] = d2;
-                    add_sub_limbs_loop(left_slice, bytes, out, count, index + 1u64, b1 | b2, true)
+                    output[index] = d2;
+                    add_sub_limbs_loop(left_slice, bytes, output, count, index + 1u64, b1 | b2, true)
                 },
                 false -> {
                     let s1: u64 = wrapping_add_u64(av, bv);
@@ -245,8 +245,8 @@ machine add_sub_limbs_loop(
                         true -> 1u64,
                         false -> 0u64
                     };
-                    out[index] = s2;
-                    add_sub_limbs_loop(left_slice, bytes, out, count, index + 1u64, c1 | c2, false)
+                    output[index] = s2;
+                    add_sub_limbs_loop(left_slice, bytes, output, count, index + 1u64, c1 | c2, false)
                 }
             }
         }
@@ -370,7 +370,7 @@ public machine plan_wide_to_narrow_convert(
             },
         false -> {
             let check_range: bool8 = policy == WIDE_POLICY_TRAPPING || policy == WIDE_POLICY_SATURATING;
-            let min_val: u64 = match !dst_signed {
+            let min_value: u64 = match !dst_signed {
                 true -> 0u64,
                 false ->
                     match dst_bits == 64u64 {
@@ -385,7 +385,7 @@ public machine plan_wide_to_narrow_convert(
                         }
                     }
             };
-            let max_val: u64 = match !dst_signed {
+            let max_value: u64 = match !dst_signed {
                 true ->
                     match dst_bits == 64u64 {
                         true -> 18446744073709551615u64,
@@ -415,8 +415,8 @@ public machine plan_wide_to_narrow_convert(
                 needs_neg_upper_loop: check_range && dst_signed && src_signed,
                 needs_low_shift_check: check_range && !dst_signed && dst_bits < 64u64,
                 needs_normalize: dst_bits < 64u64,
-                min_val: min_val,
-                max_val: max_val
+                min_val: min_value,
+                max_val: max_value
             }
         }
     };
@@ -547,11 +547,11 @@ public machine wide_compare_limbs(
                         false -> 2u64
                     },
                 false -> {
-                    let max_len: u64 = match left_slice.length >= bytes.length {
+                    let max_length: u64 = match left_slice.length >= bytes.length {
                         true -> left_slice.length,
                         false -> bytes.length
                     };
-                    compare_limbs_down_loop(left_slice, a_ext, bytes, b_ext, max_len)
+                    compare_limbs_down_loop(left_slice, a_ext, bytes, b_ext, max_length)
                 }
             };
             match pred == CMP_EQUAL {

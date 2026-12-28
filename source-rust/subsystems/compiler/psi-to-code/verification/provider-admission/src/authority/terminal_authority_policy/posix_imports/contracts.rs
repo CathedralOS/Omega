@@ -144,26 +144,31 @@ mod tests {
     #[test]
     fn a_wait_needs_the_zero_in_the_original_descriptor_count_argument() {
         let word = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
-        let args = [
+        let arguments = [
             ValueId::FIRST,
             ValueId::new(2).unwrap(),
             ValueId::new(3).unwrap(),
         ];
-        let known_zero = |value| (value == args[1]).then_some((word, IntegerValue::Unsigned(0)));
+        let known_zero =
+            |value| (value == arguments[1]).then_some((word, IntegerValue::Unsigned(0)));
         let poll = Contract::DescriptorFreePoll(CallingPolicy::DarwinAapcs64);
-        assert!(poll.admits_arguments(&args, &args, &[word; 3], known_zero));
-        assert!(!poll.admits_arguments(&args, &args, &[word; 3], |_| None));
-        assert!(!poll.admits_arguments(&args, &args, &[word; 3], |value| {
-            (value == args[0]).then_some((word, IntegerValue::Unsigned(0)))
-        }));
+        assert!(poll.admits_arguments(&arguments, &arguments, &[word; 3], known_zero));
+        assert!(!poll.admits_arguments(&arguments, &arguments, &[word; 3], |_| None));
+        assert!(
+            !poll.admits_arguments(&arguments, &arguments, &[word; 3], |value| {
+                (value == arguments[0]).then_some((word, IntegerValue::Unsigned(0)))
+            })
+        );
         assert!(!poll.admits_arguments(
-            &args,
-            &[args[1], args[0], args[2]],
+            &arguments,
+            &[arguments[1], arguments[0], arguments[2]],
             &[word; 3],
             known_zero
         ));
-        assert!(!poll.admits_arguments(&args, &args, &[word; 3], |_| {
-            Some((word, IntegerValue::Unsigned(1)))
-        }));
+        assert!(
+            !poll.admits_arguments(&arguments, &arguments, &[word; 3], |_| {
+                Some((word, IntegerValue::Unsigned(1)))
+            })
+        );
     }
 }

@@ -1,4 +1,4 @@
-use membership_analysis.omg as ma;
+use membership_analysis.omg;
 
 public trait MembershipAnalysisTests {
     machine run()
@@ -35,66 +35,76 @@ public machine test_joins_case_roots_and_capture_return()
     let targets: [u64; 4] = [1u64, 2u64, 2u64, 0u64];
     mutable is_join: [bool8; 4] = [false, false, false, false];
     mutable counts: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
-    let jres: |ma|::JoinCountResult = |ma|::identify_join_blocks_into(0u64, @targets[..], @mutable is_join[..], @mutable counts[..]);
+    let jres: |membership_analysis|::JoinCountResult = |membership_analysis|::identify_join_blocks_into(
+        0u64,
+        @targets[..],
+        @mutable is_join[..],
+        @mutable counts[..]
+    );
     require_true(jres.ok && jres.count == 2u64 && is_join[0u64] && !is_join[1u64] && is_join[2u64] && !is_join[3u64]);
 
     // Filter Case-projected declared roots and sort by root_place
-    let facts: [|ma|::DeclaredFact; 4] = [
-        |ma|::DeclaredFact { root_place: 9u64, domain_id: 1u64, has_case_projection: true },
-        |ma|::DeclaredFact {
+    let facts: [|membership_analysis|::DeclaredFact; 4] = [
+        |membership_analysis|::DeclaredFact { root_place: 9u64, domain_id: 1u64, has_case_projection: true },
+        |membership_analysis|::DeclaredFact {
             root_place: 2u64,
             domain_id: 2u64,
             has_case_projection: false
         },
-        |ma|::DeclaredFact { root_place: 3u64, domain_id: 3u64, has_case_projection: true },
-        |ma|::DeclaredFact {
+        |membership_analysis|::DeclaredFact { root_place: 3u64, domain_id: 3u64, has_case_projection: true },
+        |membership_analysis|::DeclaredFact {
             root_place: 5u64,
             domain_id: 4u64,
             has_case_projection: false
         }
     ];
-    let empty_decl: |ma|::DeclaredFact = |ma|::DeclaredFact {
+    let empty_declaration: |membership_analysis|::DeclaredFact = |membership_analysis|::DeclaredFact {
         root_place: 0u64,
         domain_id: 0u64,
         has_case_projection: false
     };
-    mutable roots: [|ma|::DeclaredFact; 4] = [empty_decl, empty_decl, empty_decl, empty_decl];
-    let rcount: u64 = |ma|::filter_case_declared_roots(@facts[..], @mutable roots[..]);
+    mutable roots: [|membership_analysis|::DeclaredFact; 4] = [
+        empty_declaration,
+        empty_declaration,
+        empty_declaration,
+        empty_declaration
+    ];
+    let rcount: u64 = |membership_analysis|::filter_case_declared_roots(@facts[..], @mutable roots[..]);
     require_true(rcount == 2u64);
     require_true(roots[0u64].root_place == 3u64 && roots[0u64].domain_id == 3u64);
     require_true(roots[1u64].root_place == 9u64 && roots[1u64].domain_id == 1u64);
 
     // Capture return: drop ValueImage inside source, keep Referent inside source and external ValueImage
-    let deps: [|ma|::ReturnDep; 3] = [
-        |ma|::ReturnDep {
+    let deps: [|membership_analysis|::ReturnDep; 3] = [
+        |membership_analysis|::ReturnDep {
             fact_root: 1u64,
             fact_in_source: true,
-            dep_kind: |ma|::DEP_VALUE_IMAGE,
+            dep_kind: |membership_analysis|::DEP_VALUE_IMAGE,
             dep_in_source: true
         },
-        |ma|::ReturnDep {
+        |membership_analysis|::ReturnDep {
             fact_root: 1u64,
             fact_in_source: true,
-            dep_kind: |ma|::DEP_REFERENT,
+            dep_kind: |membership_analysis|::DEP_REFERENT,
             dep_in_source: true
         },
-        |ma|::ReturnDep {
+        |membership_analysis|::ReturnDep {
             fact_root: 2u64,
             fact_in_source: false,
-            dep_kind: |ma|::DEP_VALUE_IMAGE,
+            dep_kind: |membership_analysis|::DEP_VALUE_IMAGE,
             dep_in_source: true
         }
     ];
-    let empty_dep: |ma|::ReturnDep = |ma|::ReturnDep {
+    let empty_dep: |membership_analysis|::ReturnDep = |membership_analysis|::ReturnDep {
         fact_root: 0u64,
         fact_in_source: false,
         dep_kind: 0u8,
         dep_in_source: false
     };
-    mutable kept: [|ma|::ReturnDep; 3] = [empty_dep, empty_dep, empty_dep];
-    let kcount: u64 = |ma|::capture_return_dependencies(@deps[..], @mutable kept[..]);
+    mutable kept: [|membership_analysis|::ReturnDep; 3] = [empty_dep, empty_dep, empty_dep];
+    let kcount: u64 = |membership_analysis|::capture_return_dependencies(@deps[..], @mutable kept[..]);
     require_true(kcount == 2u64);
-    require_true(kept[0u64].dep_kind == |ma|::DEP_REFERENT && kept[1u64].fact_root == 2u64);
+    require_true(kept[0u64].dep_kind == |membership_analysis|::DEP_REFERENT && kept[1u64].fact_root == 2u64);
 }
 
 public machine test_membership_dataflow_fixpoint_and_checks()
@@ -107,8 +117,8 @@ public machine test_membership_dataflow_fixpoint_and_checks()
     // 2 (branch B): produces bit1 | bit3 -> edge to 3
     // 3 (join): meets (bit0|bit1|bit2) & (bit0|bit1|bit3) = bit0|bit1; straight-line to 4
     // 4 (call + transfer): requires bit1 (site 77), transfers bit0 -> bit4, invalidates bit0, returns promising bit1|bit4
-    let nodes: [|ma|::FlowNode; 5] = [
-        |ma|::FlowNode {
+    let nodes: [|membership_analysis|::FlowNode; 5] = [
+        |membership_analysis|::FlowNode {
             is_block_entry: true,
             is_return: false,
             required_mask: 0u64,
@@ -123,7 +133,7 @@ public machine test_membership_dataflow_fixpoint_and_checks()
             succ_start: 0u64,
             succ_len: 2u64
         },
-        |ma|::FlowNode {
+        |membership_analysis|::FlowNode {
             is_block_entry: true,
             is_return: false,
             required_mask: 0u64,
@@ -138,7 +148,7 @@ public machine test_membership_dataflow_fixpoint_and_checks()
             succ_start: 2u64,
             succ_len: 1u64
         },
-        |ma|::FlowNode {
+        |membership_analysis|::FlowNode {
             is_block_entry: true,
             is_return: false,
             required_mask: 0u64,
@@ -153,7 +163,7 @@ public machine test_membership_dataflow_fixpoint_and_checks()
             succ_start: 3u64,
             succ_len: 1u64
         },
-        |ma|::FlowNode {
+        |membership_analysis|::FlowNode {
             is_block_entry: true,
             is_return: false,
             required_mask: 0u64,
@@ -168,7 +178,7 @@ public machine test_membership_dataflow_fixpoint_and_checks()
             succ_start: 4u64,
             succ_len: 1u64
         },
-        |ma|::FlowNode {
+        |membership_analysis|::FlowNode {
             is_block_entry: false,
             is_return: true,
             required_mask: 2u64,
@@ -184,12 +194,12 @@ public machine test_membership_dataflow_fixpoint_and_checks()
             succ_len: 0u64
         }
     ];
-    let edges: [|ma|::FlowEdge; 5] = [
-        |ma|::FlowEdge { target: 1u64, kill_mask: 0u64, gen_mask: 0u64 },
-        |ma|::FlowEdge { target: 2u64, kill_mask: 0u64, gen_mask: 0u64 },
-        |ma|::FlowEdge { target: 3u64, kill_mask: 0u64, gen_mask: 0u64 },
-        |ma|::FlowEdge { target: 3u64, kill_mask: 0u64, gen_mask: 0u64 },
-        |ma|::FlowEdge { target: 4u64, kill_mask: 0u64, gen_mask: 0u64 }
+    let edges: [|membership_analysis|::FlowEdge; 5] = [
+        |membership_analysis|::FlowEdge { target: 1u64, kill_mask: 0u64, gen_mask: 0u64 },
+        |membership_analysis|::FlowEdge { target: 2u64, kill_mask: 0u64, gen_mask: 0u64 },
+        |membership_analysis|::FlowEdge { target: 3u64, kill_mask: 0u64, gen_mask: 0u64 },
+        |membership_analysis|::FlowEdge { target: 3u64, kill_mask: 0u64, gen_mask: 0u64 },
+        |membership_analysis|::FlowEdge { target: 4u64, kill_mask: 0u64, gen_mask: 0u64 }
     ];
 
     mutable before: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
@@ -202,7 +212,7 @@ public machine test_membership_dataflow_fixpoint_and_checks()
     mutable r_vis: [bool8; 5] = zero_value::<[bool8; 5]>();
     mutable r_ok: [bool8; 5] = zero_value::<[bool8; 5]>();
     // Non-terminating machine ignores premise_mask (bit2) -> STATUS_OK, straight-line carry used for 3 -> 4!
-    let res_ok: |ma|::DataflowResult = |ma|::run_membership_dataflow_into(
+    let result_ok: |membership_analysis|::DataflowResult = |membership_analysis|::run_membership_dataflow_into(
         @nodes[..],
         @edges[..],
         0u64,
@@ -219,11 +229,11 @@ public machine test_membership_dataflow_fixpoint_and_checks()
         @mutable r_vis[..],
         @mutable r_ok[..]
     );
-    require_true(res_ok.status == |ma|::STATUS_OK && res_ok.straight_line_steps >= 1u64);
+    require_true(result_ok.status == |membership_analysis|::STATUS_OK && result_ok.straight_line_steps >= 1u64);
     require_true(before[3u64] == 3u64 && before[4u64] == 3u64);
 
     // Terminating machine requires premise bit2 (dropped at join!) -> STATUS_UNCOVERED_PREMISE at site 88!
-    let res_prem: |ma|::DataflowResult = |ma|::run_membership_dataflow_into(
+    let uncovered_premise_result: |membership_analysis|::DataflowResult = |membership_analysis|::run_membership_dataflow_into(
         @nodes[..],
         @edges[..],
         0u64,
@@ -240,10 +250,10 @@ public machine test_membership_dataflow_fixpoint_and_checks()
         @mutable r_vis[..],
         @mutable r_ok[..]
     );
-    require_true(res_prem.status == |ma|::STATUS_UNCOVERED_PREMISE && res_prem.blamed_site == 88u64);
+    require_true(uncovered_premise_result.status == |membership_analysis|::STATUS_UNCOVERED_PREMISE && uncovered_premise_result.blamed_site == 88u64);
 
     // Promising invalidated bit0 on return -> STATUS_UNMET_RESULT!
-    let res_ret: |ma|::DataflowResult = |ma|::run_membership_dataflow_into(
+    let result_ret: |membership_analysis|::DataflowResult = |membership_analysis|::run_membership_dataflow_into(
         @nodes[..],
         @edges[..],
         0u64,
@@ -260,62 +270,105 @@ public machine test_membership_dataflow_fixpoint_and_checks()
         @mutable r_vis[..],
         @mutable r_ok[..]
     );
-    require_true(res_ret.status == |ma|::STATUS_UNMET_RESULT);
+    require_true(result_ret.status == |membership_analysis|::STATUS_UNMET_RESULT);
 }
 
 public machine test_pending_position_queue_and_min_unsatisfied_call_site()
     satisfies MembershipAnalysisTests::run
     crashes? Trap
 {
-    mutable heap: [|ma|::PositionKey; 8] = zero_value::<[|ma|::PositionKey; 8]>();
-    let p_2_1: |ma|::PositionKey = |ma|::PositionKey { block_id: 2u32, op_index: 1u32 };
-    let p_0_3: |ma|::PositionKey = |ma|::PositionKey { block_id: 0u32, op_index: 3u32 };
-    let p_0_1: |ma|::PositionKey = |ma|::PositionKey { block_id: 0u32, op_index: 1u32 };
-    let p_1_0: |ma|::PositionKey = |ma|::PositionKey { block_id: 1u32, op_index: 0u32 };
+    mutable heap: [|membership_analysis|::PositionKey; 8] = zero_value::<[|membership_analysis|::PositionKey; 8]>();
+    let p_2_1: |membership_analysis|::PositionKey = |membership_analysis|::PositionKey { block_id: 2u32, op_index: 1u32 };
+    let p_0_3: |membership_analysis|::PositionKey = |membership_analysis|::PositionKey { block_id: 0u32, op_index: 3u32 };
+    let p_0_1: |membership_analysis|::PositionKey = |membership_analysis|::PositionKey { block_id: 0u32, op_index: 1u32 };
+    let p_1_0: |membership_analysis|::PositionKey = |membership_analysis|::PositionKey { block_id: 1u32, op_index: 0u32 };
 
     // Out-of-order inserts deduplicate and pop in strict ascending (block_id, op_index) order.
-    let i1: |ma|::PendingSliceInsertResult = |ma|::pending_slice_insert(@mutable heap[..], 0u64, p_2_1);
-    require_true(i1.ok && i1.inserted && i1.new_len == 1u64);
-    let i2: |ma|::PendingSliceInsertResult = |ma|::pending_slice_insert(@mutable heap[..], i1.new_len, p_0_3);
-    require_true(i2.ok && i2.inserted && i2.new_len == 2u64);
-    let i3: |ma|::PendingSliceInsertResult = |ma|::pending_slice_insert(@mutable heap[..], i2.new_len, p_0_1);
-    require_true(i3.ok && i3.inserted && i3.new_len == 3u64);
-    let i_dup: |ma|::PendingSliceInsertResult = |ma|::pending_slice_insert(@mutable heap[..], i3.new_len, p_0_3);
+    let pending_slice_insert_result: |membership_analysis|::PendingSliceInsertResult = |membership_analysis|::pending_slice_insert(
+        @mutable heap[..],
+        0u64,
+        p_2_1
+    );
+    require_true(pending_slice_insert_result.ok && pending_slice_insert_result.inserted && pending_slice_insert_result.new_len == 1u64);
+    let pending_slice_insert_result_2: |membership_analysis|::PendingSliceInsertResult = |membership_analysis|::pending_slice_insert(
+        @mutable heap[..],
+        pending_slice_insert_result.new_len,
+        p_0_3
+    );
+    require_true(pending_slice_insert_result_2.ok && pending_slice_insert_result_2.inserted && pending_slice_insert_result_2.new_len == 2u64);
+    let pending_slice_insert_result_3: |membership_analysis|::PendingSliceInsertResult = |membership_analysis|::pending_slice_insert(
+        @mutable heap[..],
+        pending_slice_insert_result_2.new_len,
+        p_0_1
+    );
+    require_true(pending_slice_insert_result_3.ok && pending_slice_insert_result_3.inserted && pending_slice_insert_result_3.new_len == 3u64);
+    let i_dup: |membership_analysis|::PendingSliceInsertResult = |membership_analysis|::pending_slice_insert(
+        @mutable heap[..],
+        pending_slice_insert_result_3.new_len,
+        p_0_3
+    );
     require_true(i_dup.ok && !i_dup.inserted && i_dup.new_len == 3u64);
-    let i4: |ma|::PendingSliceInsertResult = |ma|::pending_slice_insert(@mutable heap[..], i_dup.new_len, p_1_0);
-    require_true(i4.ok && i4.inserted && i4.new_len == 4u64);
+    let pending_slice_insert_result_4: |membership_analysis|::PendingSliceInsertResult = |membership_analysis|::pending_slice_insert(
+        @mutable heap[..],
+        i_dup.new_len,
+        p_1_0
+    );
+    require_true(pending_slice_insert_result_4.ok && pending_slice_insert_result_4.inserted && pending_slice_insert_result_4.new_len == 4u64);
 
-    let first_value: |ma|::PendingSlicePopResult = |ma|::pending_slice_pop_first(@mutable heap[..], i4.new_len);
-    require_true(first_value.found && first_value.position.block_id == 0u32 && first_value.position.op_index == 1u32 && first_value.new_len == 3u64);
+    let pending_slice_pop_first_result: |membership_analysis|::PendingSlicePopResult = |membership_analysis|::pending_slice_pop_first(
+        @mutable heap[..],
+        pending_slice_insert_result_4.new_len
+    );
+    require_true(pending_slice_pop_first_result.found && pending_slice_pop_first_result.position.block_id == 0u32 && pending_slice_pop_first_result.position.op_index == 1u32
+        && pending_slice_pop_first_result.new_len == 3u64);
     // Re-inserting a popped position succeeds.
-    let i_re: |ma|::PendingSliceInsertResult = |ma|::pending_slice_insert(@mutable heap[..], first_value.new_len, p_0_1);
+    let i_re: |membership_analysis|::PendingSliceInsertResult = |membership_analysis|::pending_slice_insert(
+        @mutable heap[..],
+        pending_slice_pop_first_result.new_len,
+        p_0_1
+    );
     require_true(i_re.ok && i_re.inserted && i_re.new_len == 4u64);
-    let r0_again: |ma|::PendingSlicePopResult = |ma|::pending_slice_pop_first(@mutable heap[..], i_re.new_len);
+    let r0_again: |membership_analysis|::PendingSlicePopResult = |membership_analysis|::pending_slice_pop_first(@mutable heap[..], i_re.new_len);
     require_true(r0_again.found && r0_again.position.block_id == 0u32 && r0_again.position.op_index == 1u32 && r0_again.new_len == 3u64);
 
-    let second_value: |ma|::PendingSlicePopResult = |ma|::pending_slice_pop_first(@mutable heap[..], r0_again.new_len);
-    require_true(second_value.found && second_value.position.block_id == 0u32 && second_value.position.op_index == 3u32 && second_value.new_len == 2u64);
-    let r2: |ma|::PendingSlicePopResult = |ma|::pending_slice_pop_first(@mutable heap[..], second_value.new_len);
-    require_true(r2.found && r2.position.block_id == 1u32 && r2.position.op_index == 0u32 && r2.new_len == 1u64);
-    let r3: |ma|::PendingSlicePopResult = |ma|::pending_slice_pop_first(@mutable heap[..], r2.new_len);
-    require_true(r3.found && r3.position.block_id == 2u32 && r3.position.op_index == 1u32 && r3.new_len == 0u64);
-    let r_empty: |ma|::PendingSlicePopResult = |ma|::pending_slice_pop_first(@mutable heap[..], r3.new_len);
+    let pending_slice_pop_first_result_2: |membership_analysis|::PendingSlicePopResult = |membership_analysis|::pending_slice_pop_first(
+        @mutable heap[..],
+        r0_again.new_len
+    );
+    require_true(pending_slice_pop_first_result_2.found && pending_slice_pop_first_result_2.position.block_id == 0u32 && pending_slice_pop_first_result_2.position.op_index == 3u32
+        && pending_slice_pop_first_result_2.new_len == 2u64);
+    let pending_slice_pop_result: |membership_analysis|::PendingSlicePopResult = |membership_analysis|::pending_slice_pop_first(
+        @mutable heap[..],
+        pending_slice_pop_first_result_2.new_len
+    );
+    require_true(pending_slice_pop_result.found && pending_slice_pop_result.position.block_id == 1u32 && pending_slice_pop_result.position.op_index == 0u32
+        && pending_slice_pop_result.new_len == 1u64);
+    let pending_slice_pop_result_2: |membership_analysis|::PendingSlicePopResult = |membership_analysis|::pending_slice_pop_first(
+        @mutable heap[..],
+        pending_slice_pop_result.new_len
+    );
+    require_true(pending_slice_pop_result_2.found && pending_slice_pop_result_2.position.block_id == 2u32 && pending_slice_pop_result_2.position.op_index == 1u32
+        && pending_slice_pop_result_2.new_len == 0u64);
+    let r_empty: |membership_analysis|::PendingSlicePopResult = |membership_analysis|::pending_slice_pop_first(
+        @mutable heap[..],
+        pending_slice_pop_result_2.new_len
+    );
     require_true(!r_empty.found && r_empty.new_len == 0u64);
 
     // Lexicographically smallest failing position wins; cleared entries are ignored.
-    let entries: [|ma|::UnsatisfiedCallEntry; 3] = [
-        |ma|::UnsatisfiedCallEntry { position: p_2_1, has_missing: true, site: 210u64 },
-        |ma|::UnsatisfiedCallEntry { position: p_0_1, has_missing: false, site: 10u64 },
-        |ma|::UnsatisfiedCallEntry { position: p_0_3, has_missing: true, site: 30u64 }
+    let entries: [|membership_analysis|::UnsatisfiedCallEntry; 3] = [
+        |membership_analysis|::UnsatisfiedCallEntry { position: p_2_1, has_missing: true, site: 210u64 },
+        |membership_analysis|::UnsatisfiedCallEntry { position: p_0_1, has_missing: false, site: 10u64 },
+        |membership_analysis|::UnsatisfiedCallEntry { position: p_0_3, has_missing: true, site: 30u64 }
     ];
-    let blamed: |ma|::UnsatisfiedCallLookup = |ma|::min_unsatisfied_call_site(@entries[..], 3u64);
+    let blamed: |membership_analysis|::UnsatisfiedCallLookup = |membership_analysis|::min_unsatisfied_call_site(@entries[..], 3u64);
     require_true(blamed.found && blamed.site == 30u64);
 
-    let all_ok: [|ma|::UnsatisfiedCallEntry; 2] = [
-        |ma|::UnsatisfiedCallEntry { position: p_0_1, has_missing: false, site: 10u64 },
-        |ma|::UnsatisfiedCallEntry { position: p_2_1, has_missing: false, site: 210u64 }
+    let all_ok: [|membership_analysis|::UnsatisfiedCallEntry; 2] = [
+        |membership_analysis|::UnsatisfiedCallEntry { position: p_0_1, has_missing: false, site: 10u64 },
+        |membership_analysis|::UnsatisfiedCallEntry { position: p_2_1, has_missing: false, site: 210u64 }
     ];
-    let clean: |ma|::UnsatisfiedCallLookup = |ma|::min_unsatisfied_call_site(@all_ok[..], 2u64);
+    let clean: |membership_analysis|::UnsatisfiedCallLookup = |membership_analysis|::min_unsatisfied_call_site(@all_ok[..], 2u64);
     require_true(!clean.found);
 }
 
@@ -327,27 +380,27 @@ public machine test_dependency_merge_and_observed_body_filter()
     let left_low: [u64; 3] = [1u64, 4u64, 7u64];
     let right_high: [u64; 2] = [10u64, 15u64];
     mutable merged: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
-    let disjoint_count: u64 = |ma|::merge_sorted_dependencies_u64(@left_low[..], 3u64, @right_high[..], 2u64, @mutable merged[..]);
+    let disjoint_count: u64 = |membership_analysis|::merge_sorted_dependencies_u64(@left_low[..], 3u64, @right_high[..], 2u64, @mutable merged[..]);
     require_true(disjoint_count == 5u64 && merged[0u64] == 1u64 && merged[1u64] == 4u64 && merged[2u64] == 7u64 && merged[3u64] == 10u64 && merged[4u64] == 15u64);
 
-    let swapped_count: u64 = |ma|::merge_sorted_dependencies_u64(@right_high[..], 2u64, @left_low[..], 3u64, @mutable merged[..]);
+    let swapped_count: u64 = |membership_analysis|::merge_sorted_dependencies_u64(@right_high[..], 2u64, @left_low[..], 3u64, @mutable merged[..]);
     require_true(swapped_count == 5u64 && merged[0u64] == 1u64 && merged[4u64] == 15u64);
 
     // Interleaved two-pointer merge with duplicates collapsed.
     let left_overlap: [u64; 4] = [2u64, 5u64, 9u64, 12u64];
     let right_overlap: [u64; 4] = [1u64, 5u64, 10u64, 12u64];
-    let overlap_count: u64 = |ma|::merge_sorted_dependencies_u64(@left_overlap[..], 4u64, @right_overlap[..], 4u64, @mutable merged[..]);
+    let overlap_count: u64 = |membership_analysis|::merge_sorted_dependencies_u64(@left_overlap[..], 4u64, @right_overlap[..], 4u64, @mutable merged[..]);
     require_true(overlap_count == 6u64 && merged[0u64] == 1u64 && merged[1u64] == 2u64 && merged[2u64] == 5u64 && merged[3u64] == 9u64 && merged[4u64] == 10u64
         && merged[5u64] == 12u64);
 
     // Empty fast path.
-    let empty_count: u64 = |ma|::merge_sorted_dependencies_u64(@left_overlap[..], 0u64, @right_high[..], 2u64, @mutable merged[..]);
+    let empty_count: u64 = |membership_analysis|::merge_sorted_dependencies_u64(@left_overlap[..], 0u64, @right_high[..], 2u64, @mutable merged[..]);
     require_true(empty_count == 2u64 && merged[0u64] == 10u64 && merged[1u64] == 15u64);
 
     // In-place O(N + M) observed-body compaction.
     mutable bodies: [u64; 6] = [2u64, 5u64, 8u64, 11u64, 14u64, 19u64];
     let observed: [u64; 5] = [1u64, 5u64, 9u64, 14u64, 19u64];
-    let retained_count: u64 = |ma|::retain_observed_bodies_u64(@mutable bodies[..], 6u64, @observed[..], 5u64);
+    let retained_count: u64 = |membership_analysis|::retain_observed_bodies_u64(@mutable bodies[..], 6u64, @observed[..], 5u64);
     require_true(retained_count == 3u64 && bodies[0u64] == 5u64 && bodies[1u64] == 14u64 && bodies[2u64] == 19u64);
 }
 
@@ -355,7 +408,7 @@ public machine test_membership_dataflow_fails_closed_on_invalid_graphs_and_site_
     satisfies MembershipAnalysisTests::run
     crashes? Trap
 {
-    let base_node: |ma|::FlowNode = |ma|::FlowNode {
+    let base_node: |membership_analysis|::FlowNode = |membership_analysis|::FlowNode {
         is_block_entry: true,
         is_return: false,
         required_mask: 0u64,
@@ -370,8 +423,8 @@ public machine test_membership_dataflow_fails_closed_on_invalid_graphs_and_site_
         succ_start: 0u64,
         succ_len: 0u64
     };
-    let no_edges: [|ma|::FlowEdge; 0] = [];
-    let no_nodes: [|ma|::FlowNode; 0] = [];
+    let no_edges: [|membership_analysis|::FlowEdge; 0] = [];
+    let no_nodes: [|membership_analysis|::FlowNode; 0] = [];
     mutable small_before: [u64; 1] = [0u64];
     mutable visited1: [bool8; 1] = zero_value::<[bool8; 1]>();
     mutable in_wl1: [bool8; 1] = zero_value::<[bool8; 1]>();
@@ -383,7 +436,7 @@ public machine test_membership_dataflow_fails_closed_on_invalid_graphs_and_site_
     mutable r_ok1: [bool8; 1] = zero_value::<[bool8; 1]>();
 
     // Empty graph, invalid entry, and undersized output/scratch must fail closed.
-    let empty_result: |ma|::DataflowResult = |ma|::run_membership_dataflow_into(
+    let empty_result: |membership_analysis|::DataflowResult = |membership_analysis|::run_membership_dataflow_into(
         @no_nodes[..],
         @no_edges[..],
         0u64,
@@ -400,10 +453,10 @@ public machine test_membership_dataflow_fails_closed_on_invalid_graphs_and_site_
         @mutable r_vis1[..],
         @mutable r_ok1[..]
     );
-    require_true(empty_result.status == |ma|::STATUS_CAPACITY_OR_INVALID);
+    require_true(empty_result.status == |membership_analysis|::STATUS_CAPACITY_OR_INVALID);
 
-    let single_node: [|ma|::FlowNode; 1] = [base_node];
-    let bad_entry: |ma|::DataflowResult = |ma|::run_membership_dataflow_into(
+    let single_node: [|membership_analysis|::FlowNode; 1] = [base_node];
+    let bad_entry: |membership_analysis|::DataflowResult = |membership_analysis|::run_membership_dataflow_into(
         @single_node[..],
         @no_edges[..],
         1u64,
@@ -420,10 +473,10 @@ public machine test_membership_dataflow_fails_closed_on_invalid_graphs_and_site_
         @mutable r_vis1[..],
         @mutable r_ok1[..]
     );
-    require_true(bad_entry.status == |ma|::STATUS_CAPACITY_OR_INVALID);
+    require_true(bad_entry.status == |membership_analysis|::STATUS_CAPACITY_OR_INVALID);
 
     mutable zero_before: [u64; 0] = [];
-    let short_before: |ma|::DataflowResult = |ma|::run_membership_dataflow_into(
+    let short_before: |membership_analysis|::DataflowResult = |membership_analysis|::run_membership_dataflow_into(
         @single_node[..],
         @no_edges[..],
         0u64,
@@ -440,11 +493,11 @@ public machine test_membership_dataflow_fails_closed_on_invalid_graphs_and_site_
         @mutable r_vis1[..],
         @mutable r_ok1[..]
     );
-    require_true(short_before.status == |ma|::STATUS_CAPACITY_OR_INVALID);
+    require_true(short_before.status == |membership_analysis|::STATUS_CAPACITY_OR_INVALID);
 
     // Out-of-bounds edge range and out-of-bounds target must fail closed.
-    let bad_edge_range_node: [|ma|::FlowNode; 1] = [|ma|::FlowNode { is_block_entry: true, is_return: false, required_mask: 0u64, required_site: 0u64, premise_mask: 0u64, premise_site: 0u64, invalidate_mask: 0u64, transfer_src_bit: 0u64, transfer_dst_bit: 0u64, has_transfer: false, produced_mask: 0u64, succ_start: 18446744073709551615u64, succ_len: 1u64 }];
-    let bad_range_result: |ma|::DataflowResult = |ma|::run_membership_dataflow_into(
+    let bad_edge_range_node: [|membership_analysis|::FlowNode; 1] = [|membership_analysis|::FlowNode { is_block_entry: true, is_return: false, required_mask: 0u64, required_site: 0u64, premise_mask: 0u64, premise_site: 0u64, invalidate_mask: 0u64, transfer_src_bit: 0u64, transfer_dst_bit: 0u64, has_transfer: false, produced_mask: 0u64, succ_start: 18446744073709551615u64, succ_len: 1u64 }];
+    let bad_range_result: |membership_analysis|::DataflowResult = |membership_analysis|::run_membership_dataflow_into(
         @bad_edge_range_node[..],
         @no_edges[..],
         0u64,
@@ -461,11 +514,11 @@ public machine test_membership_dataflow_fails_closed_on_invalid_graphs_and_site_
         @mutable r_vis1[..],
         @mutable r_ok1[..]
     );
-    require_true(bad_range_result.status == |ma|::STATUS_CAPACITY_OR_INVALID);
+    require_true(bad_range_result.status == |membership_analysis|::STATUS_CAPACITY_OR_INVALID);
 
-    let one_bad_target_node: [|ma|::FlowNode; 1] = [|ma|::FlowNode { is_block_entry: true, is_return: false, required_mask: 0u64, required_site: 0u64, premise_mask: 0u64, premise_site: 0u64, invalidate_mask: 0u64, transfer_src_bit: 0u64, transfer_dst_bit: 0u64, has_transfer: false, produced_mask: 0u64, succ_start: 0u64, succ_len: 1u64 }];
-    let bad_target_edge: [|ma|::FlowEdge; 1] = [|ma|::FlowEdge { target: 5u64, kill_mask: 0u64, gen_mask: 0u64 }];
-    let bad_target_result: |ma|::DataflowResult = |ma|::run_membership_dataflow_into(
+    let one_bad_target_node: [|membership_analysis|::FlowNode; 1] = [|membership_analysis|::FlowNode { is_block_entry: true, is_return: false, required_mask: 0u64, required_site: 0u64, premise_mask: 0u64, premise_site: 0u64, invalidate_mask: 0u64, transfer_src_bit: 0u64, transfer_dst_bit: 0u64, has_transfer: false, produced_mask: 0u64, succ_start: 0u64, succ_len: 1u64 }];
+    let bad_target_edge: [|membership_analysis|::FlowEdge; 1] = [|membership_analysis|::FlowEdge { target: 5u64, kill_mask: 0u64, gen_mask: 0u64 }];
+    let bad_target_result: |membership_analysis|::DataflowResult = |membership_analysis|::run_membership_dataflow_into(
         @one_bad_target_node[..],
         @bad_target_edge[..],
         0u64,
@@ -482,11 +535,11 @@ public machine test_membership_dataflow_fails_closed_on_invalid_graphs_and_site_
         @mutable r_vis1[..],
         @mutable r_ok1[..]
     );
-    require_true(bad_target_result.status == |ma|::STATUS_CAPACITY_OR_INVALID);
+    require_true(bad_target_result.status == |membership_analysis|::STATUS_CAPACITY_OR_INVALID);
 
     // Invalid transfer bit index (>= 64) must fail closed.
-    let bad_transfer_node: [|ma|::FlowNode; 1] = [|ma|::FlowNode { is_block_entry: true, is_return: false, required_mask: 0u64, required_site: 0u64, premise_mask: 0u64, premise_site: 0u64, invalidate_mask: 0u64, transfer_src_bit: 64u64, transfer_dst_bit: 0u64, has_transfer: true, produced_mask: 0u64, succ_start: 0u64, succ_len: 0u64 }];
-    let bad_transfer_result: |ma|::DataflowResult = |ma|::run_membership_dataflow_into(
+    let bad_transfer_node: [|membership_analysis|::FlowNode; 1] = [|membership_analysis|::FlowNode { is_block_entry: true, is_return: false, required_mask: 0u64, required_site: 0u64, premise_mask: 0u64, premise_site: 0u64, invalidate_mask: 0u64, transfer_src_bit: 64u64, transfer_dst_bit: 0u64, has_transfer: true, produced_mask: 0u64, succ_start: 0u64, succ_len: 0u64 }];
+    let bad_transfer_result: |membership_analysis|::DataflowResult = |membership_analysis|::run_membership_dataflow_into(
         @bad_transfer_node[..],
         @no_edges[..],
         0u64,
@@ -503,11 +556,11 @@ public machine test_membership_dataflow_fails_closed_on_invalid_graphs_and_site_
         @mutable r_vis1[..],
         @mutable r_ok1[..]
     );
-    require_true(bad_transfer_result.status == |ma|::STATUS_CAPACITY_OR_INVALID);
+    require_true(bad_transfer_result.status == |membership_analysis|::STATUS_CAPACITY_OR_INVALID);
 
     // Unmet required_mask or premise_mask at site 0 must still fail (never masked by 0 sentinel).
-    let site_zero_call_node: [|ma|::FlowNode; 1] = [|ma|::FlowNode { is_block_entry: true, is_return: false, required_mask: 1u64, required_site: 0u64, premise_mask: 0u64, premise_site: 0u64, invalidate_mask: 0u64, transfer_src_bit: 0u64, transfer_dst_bit: 0u64, has_transfer: false, produced_mask: 0u64, succ_start: 0u64, succ_len: 0u64 }];
-    let site_zero_call: |ma|::DataflowResult = |ma|::run_membership_dataflow_into(
+    let site_zero_call_node: [|membership_analysis|::FlowNode; 1] = [|membership_analysis|::FlowNode { is_block_entry: true, is_return: false, required_mask: 1u64, required_site: 0u64, premise_mask: 0u64, premise_site: 0u64, invalidate_mask: 0u64, transfer_src_bit: 0u64, transfer_dst_bit: 0u64, has_transfer: false, produced_mask: 0u64, succ_start: 0u64, succ_len: 0u64 }];
+    let site_zero_call: |membership_analysis|::DataflowResult = |membership_analysis|::run_membership_dataflow_into(
         @site_zero_call_node[..],
         @no_edges[..],
         0u64,
@@ -524,10 +577,10 @@ public machine test_membership_dataflow_fails_closed_on_invalid_graphs_and_site_
         @mutable r_vis1[..],
         @mutable r_ok1[..]
     );
-    require_true(site_zero_call.status == |ma|::STATUS_UNMET_INPUT && site_zero_call.blamed_site == 0u64);
+    require_true(site_zero_call.status == |membership_analysis|::STATUS_UNMET_INPUT && site_zero_call.blamed_site == 0u64);
 
-    let site_zero_premise_node: [|ma|::FlowNode; 1] = [|ma|::FlowNode { is_block_entry: true, is_return: false, required_mask: 0u64, required_site: 0u64, premise_mask: 2u64, premise_site: 0u64, invalidate_mask: 0u64, transfer_src_bit: 0u64, transfer_dst_bit: 0u64, has_transfer: false, produced_mask: 0u64, succ_start: 0u64, succ_len: 0u64 }];
-    let site_zero_premise: |ma|::DataflowResult = |ma|::run_membership_dataflow_into(
+    let site_zero_premise_node: [|membership_analysis|::FlowNode; 1] = [|membership_analysis|::FlowNode { is_block_entry: true, is_return: false, required_mask: 0u64, required_site: 0u64, premise_mask: 2u64, premise_site: 0u64, invalidate_mask: 0u64, transfer_src_bit: 0u64, transfer_dst_bit: 0u64, has_transfer: false, produced_mask: 0u64, succ_start: 0u64, succ_len: 0u64 }];
+    let site_zero_premise: |membership_analysis|::DataflowResult = |membership_analysis|::run_membership_dataflow_into(
         @site_zero_premise_node[..],
         @no_edges[..],
         0u64,
@@ -544,7 +597,7 @@ public machine test_membership_dataflow_fails_closed_on_invalid_graphs_and_site_
         @mutable r_vis1[..],
         @mutable r_ok1[..]
     );
-    require_true(site_zero_premise.status == |ma|::STATUS_UNCOVERED_PREMISE && site_zero_premise.blamed_site == 0u64);
+    require_true(site_zero_premise.status == |membership_analysis|::STATUS_UNCOVERED_PREMISE && site_zero_premise.blamed_site == 0u64);
 }
 
 public machine test_membership_analysis_unbounded_slices()
@@ -555,16 +608,26 @@ public machine test_membership_analysis_unbounded_slices()
     let join_targets: [u64; 5] = [1u64, 25u64, 25u64, 0u64, 31u64];
     mutable is_join_32: [bool8; 32] = zero_value::<[bool8; 32]>();
     mutable counts_32: [u64; 32] = zero_value::<[u64; 32]>();
-    let jc_ok: |ma|::JoinCountResult = |ma|::identify_join_blocks_into(0u64, @join_targets[..], @mutable is_join_32[..], @mutable counts_32[..]);
+    let jc_ok: |membership_analysis|::JoinCountResult = |membership_analysis|::identify_join_blocks_into(
+        0u64,
+        @join_targets[..],
+        @mutable is_join_32[..],
+        @mutable counts_32[..]
+    );
     require_true(jc_ok.ok && jc_ok.count == 2u64 && is_join_32[0u64] && is_join_32[25u64] && !is_join_32[1u64] && !is_join_32[31u64]);
     mutable tiny_counts: [u64; 16] = zero_value::<[u64; 16]>();
-    let jc_oom: |ma|::JoinCountResult = |ma|::identify_join_blocks_into(0u64, @join_targets[..], @mutable is_join_32[..], @mutable tiny_counts[..]);
+    let jc_oom: |membership_analysis|::JoinCountResult = |membership_analysis|::identify_join_blocks_into(
+        0u64,
+        @join_targets[..],
+        @mutable is_join_32[..],
+        @mutable tiny_counts[..]
+    );
     require_true(!jc_oom.ok && jc_oom.count == 0u64);
 
     // 2. run_membership_dataflow_into over 40 nodes (> 16 MAX_NODES and > 16 straight-line chain):
     // 0 -> 1 -> ... -> 24 (straight-line carry, 24 steps) -> {25 (gen bit 1), 26} -> 27 (join: drops bit 1, keeps bit 0) -> ... -> 39 (return)
-    mutable nodes: [|ma|::FlowNode; 40] = zero_value::<[|ma|::FlowNode; 40]>();
-    mutable edges: [|ma|::FlowEdge; 40] = zero_value::<[|ma|::FlowEdge; 40]>();
+    mutable nodes: [|membership_analysis|::FlowNode; 40] = zero_value::<[|membership_analysis|::FlowNode; 40]>();
+    mutable edges: [|membership_analysis|::FlowEdge; 40] = zero_value::<[|membership_analysis|::FlowEdge; 40]>();
     init_40_flow(@mutable nodes[..], @mutable edges[..], 0u64);
 
     mutable before: [u64; 40] = zero_value::<[u64; 40]>();
@@ -577,7 +640,7 @@ public machine test_membership_analysis_unbounded_slices()
     mutable r_vis: [bool8; 40] = zero_value::<[bool8; 40]>();
     mutable r_ok: [bool8; 40] = zero_value::<[bool8; 40]>();
 
-    let df_ok: |ma|::DataflowResult = |ma|::run_membership_dataflow_into(
+    let df_ok: |membership_analysis|::DataflowResult = |membership_analysis|::run_membership_dataflow_into(
         @nodes[..],
         @edges[..],
         0u64,
@@ -594,12 +657,12 @@ public machine test_membership_analysis_unbounded_slices()
         @mutable r_vis[..],
         @mutable r_ok[..]
     );
-    require_true(df_ok.status == |ma|::STATUS_OK);
+    require_true(df_ok.status == |membership_analysis|::STATUS_OK);
     require_true(df_ok.straight_line_steps >= 30u64);
     require_true(before[27u64] == 1u64 && before[39u64] == 1u64);
 
     // Reuse dirty scratch requiring bit 1 (which was only set on one arm of the diamond) -> STATUS_UNMET_RESULT.
-    let df_unmet: |ma|::DataflowResult = |ma|::run_membership_dataflow_into(
+    let df_unmet: |membership_analysis|::DataflowResult = |membership_analysis|::run_membership_dataflow_into(
         @nodes[..],
         @edges[..],
         0u64,
@@ -616,11 +679,11 @@ public machine test_membership_analysis_unbounded_slices()
         @mutable r_vis[..],
         @mutable r_ok[..]
     );
-    require_true(df_unmet.status == |ma|::STATUS_UNMET_RESULT);
+    require_true(df_unmet.status == |membership_analysis|::STATUS_UNMET_RESULT);
 
     // Undersized visited slice (16 < 40) fails closed.
     mutable tiny_vis: [bool8; 16] = zero_value::<[bool8; 16]>();
-    let df_oom: |ma|::DataflowResult = |ma|::run_membership_dataflow_into(
+    let df_oom: |membership_analysis|::DataflowResult = |membership_analysis|::run_membership_dataflow_into(
         @nodes[..],
         @edges[..],
         0u64,
@@ -637,34 +700,34 @@ public machine test_membership_analysis_unbounded_slices()
         @mutable r_vis[..],
         @mutable r_ok[..]
     );
-    require_true(df_oom.status == |ma|::STATUS_CAPACITY_OR_INVALID);
+    require_true(df_oom.status == |membership_analysis|::STATUS_CAPACITY_OR_INVALID);
 
     // 3. Unbounded min-heap pending_slice_{insert,pop_first} over 64 positions (> 32 PENDING_HEAP_CAP):
-    mutable heap: [|ma|::PositionKey; 64] = zero_value::<[|ma|::PositionKey; 64]>();
-    let filled_len: u64 = push_64_desc(@mutable heap[..], 0u64, 0u64);
-    require_true(filled_len == 64u64);
+    mutable heap: [|membership_analysis|::PositionKey; 64] = zero_value::<[|membership_analysis|::PositionKey; 64]>();
+    let filled_length: u64 = push_64_desc(@mutable heap[..], 0u64, 0u64);
+    require_true(filled_length == 64u64);
 
     // Duplicate insert succeeds with inserted=false; 65th distinct insert fails closed (ok=false).
-    let dup_res: |ma|::PendingSliceInsertResult = |ma|::pending_slice_insert(
+    let duplicate_result: |membership_analysis|::PendingSliceInsertResult = |membership_analysis|::pending_slice_insert(
         @mutable heap[..],
-        filled_len,
-        |ma|::PositionKey { block_id: 3u32, op_index: 5u32 }
+        filled_length,
+        |membership_analysis|::PositionKey { block_id: 3u32, op_index: 5u32 }
     );
-    require_true(dup_res.ok && !dup_res.inserted && dup_res.new_len == 64u64);
-    let full_res: |ma|::PendingSliceInsertResult = |ma|::pending_slice_insert(
+    require_true(duplicate_result.ok && !duplicate_result.inserted && duplicate_result.new_len == 64u64);
+    let full_result: |membership_analysis|::PendingSliceInsertResult = |membership_analysis|::pending_slice_insert(
         @mutable heap[..],
-        filled_len,
-        |ma|::PositionKey { block_id: 99u32, op_index: 0u32 }
+        filled_length,
+        |membership_analysis|::PositionKey { block_id: 99u32, op_index: 0u32 }
     );
-    require_true(!full_res.ok && !full_res.inserted && full_res.new_len == 64u64);
+    require_true(!full_result.ok && !full_result.inserted && full_result.new_len == 64u64);
 
     // Pop all 64 and verify ascending lexicographic order.
-    let final_len: u64 = pop_64_asc(@mutable heap[..], 64u64, 0u64);
-    require_true(final_len == 0u64);
+    let final_length: u64 = pop_64_asc(@mutable heap[..], 64u64, 0u64);
+    require_true(final_length == 0u64);
 
     machine init_40_flow(
-        nodes: @mutable [|ma|::FlowNode],
-        edges: @mutable [|ma|::FlowEdge],
+        nodes: @mutable [|membership_analysis|::FlowNode],
+        edges: @mutable [|membership_analysis|::FlowEdge],
         index: u64
     )
         requires nodes.length == 40u64 && edges.length == 40u64 && index <= 40u64
@@ -674,8 +737,8 @@ public machine test_membership_analysis_unbounded_slices()
             true -> {
                 match index < 24u64 {
                     true -> {
-                        edges[index] = |ma|::FlowEdge { target: index + 1u64, kill_mask: 0u64, gen_mask: 0u64 };
-                        nodes[index] = |ma|::FlowNode {
+                        edges[index] = |membership_analysis|::FlowEdge { target: index + 1u64, kill_mask: 0u64, gen_mask: 0u64 };
+                        nodes[index] = |membership_analysis|::FlowNode {
                             is_block_entry: index == 0u64,
                             is_return: false,
                             required_mask: 0u64,
@@ -694,9 +757,9 @@ public machine test_membership_analysis_unbounded_slices()
                     false ->
                         match index == 24u64 {
                             true -> {
-                                edges[24u64] = |ma|::FlowEdge { target: 25u64, kill_mask: 0u64, gen_mask: 2u64 };
-                                edges[25u64] = |ma|::FlowEdge { target: 26u64, kill_mask: 0u64, gen_mask: 0u64 };
-                                nodes[24u64] = |ma|::FlowNode {
+                                edges[24u64] = |membership_analysis|::FlowEdge { target: 25u64, kill_mask: 0u64, gen_mask: 2u64 };
+                                edges[25u64] = |membership_analysis|::FlowEdge { target: 26u64, kill_mask: 0u64, gen_mask: 0u64 };
+                                nodes[24u64] = |membership_analysis|::FlowNode {
                                     is_block_entry: false,
                                     is_return: false,
                                     required_mask: 0u64,
@@ -716,8 +779,8 @@ public machine test_membership_analysis_unbounded_slices()
                                 match index == 25u64 || index == 26u64 {
                                     true -> {
                                         let slot: u64 = index + 1u64;
-                                        edges[slot] = |ma|::FlowEdge { target: 27u64, kill_mask: 0u64, gen_mask: 0u64 };
-                                        nodes[index] = |ma|::FlowNode {
+                                        edges[slot] = |membership_analysis|::FlowEdge { target: 27u64, kill_mask: 0u64, gen_mask: 0u64 };
+                                        nodes[index] = |membership_analysis|::FlowNode {
                                             is_block_entry: true,
                                             is_return: false,
                                             required_mask: 0u64,
@@ -737,8 +800,8 @@ public machine test_membership_analysis_unbounded_slices()
                                         match index < 39u64 {
                                             true -> {
                                                 let slot: u64 = index + 1u64;
-                                                edges[slot] = |ma|::FlowEdge { target: index + 1u64, kill_mask: 0u64, gen_mask: 0u64 };
-                                                nodes[index] = |ma|::FlowNode {
+                                                edges[slot] = |membership_analysis|::FlowEdge { target: index + 1u64, kill_mask: 0u64, gen_mask: 0u64 };
+                                                nodes[index] = |membership_analysis|::FlowNode {
                                                     is_block_entry: index == 27u64,
                                                     is_return: false,
                                                     required_mask: 0u64,
@@ -755,7 +818,7 @@ public machine test_membership_analysis_unbounded_slices()
                                                 };
                                             },
                                             false -> {
-                                                nodes[39u64] = |ma|::FlowNode {
+                                                nodes[39u64] = |membership_analysis|::FlowNode {
                                                     is_block_entry: false,
                                                     is_return: true,
                                                     required_mask: 0u64,
@@ -782,7 +845,7 @@ public machine test_membership_analysis_unbounded_slices()
     }
 
     machine push_64_desc(
-        heap: @mutable [|ma|::PositionKey],
+        heap: @mutable [|membership_analysis|::PositionKey],
         byte_length: u64,
         index: u64
     ) -> u64
@@ -794,8 +857,11 @@ public machine test_membership_analysis_unbounded_slices()
             false -> byte_length,
             true -> {
                 let rev: u64 = 63u64 - index;
-                let position: |ma|::PositionKey = |ma|::PositionKey { block_id: (rev / 8u64) as u32, op_index: (rev % 8u64) as u32 };
-                let ins: |ma|::PendingSliceInsertResult = |ma|::pending_slice_insert(heap, byte_length, position);
+                let position: |membership_analysis|::PositionKey = |membership_analysis|::PositionKey {
+                    block_id: (rev / 8u64) as u32,
+                    op_index: (rev % 8u64) as u32
+                };
+                let ins: |membership_analysis|::PendingSliceInsertResult = |membership_analysis|::pending_slice_insert(heap, byte_length, position);
                 require_true(ins.ok && ins.inserted && ins.new_len == index + 1u64);
                 push_64_desc(heap, index + 1u64, index + 1u64)
             }
@@ -804,7 +870,7 @@ public machine test_membership_analysis_unbounded_slices()
     }
 
     machine pop_64_asc(
-        heap: @mutable [|ma|::PositionKey],
+        heap: @mutable [|membership_analysis|::PositionKey],
         byte_length: u64,
         index: u64
     ) -> u64
@@ -815,7 +881,7 @@ public machine test_membership_analysis_unbounded_slices()
         let outcome: u64 = match index < 64u64 {
             false -> byte_length,
             true -> {
-                let pointer: |ma|::PendingSlicePopResult = |ma|::pending_slice_pop_first(heap, byte_length);
+                let pointer: |membership_analysis|::PendingSlicePopResult = |membership_analysis|::pending_slice_pop_first(heap, byte_length);
                 require_true(pointer.found && pointer.position.block_id == (index / 8u64) as u32 && pointer.position.op_index == (index % 8u64) as u32
                     && pointer.new_len == byte_length - 1u64);
                 pop_64_asc(heap, byte_length - 1u64, index + 1u64)
@@ -829,22 +895,22 @@ public machine test_filter_case_declared_roots_heapsort_48_reverse()
     satisfies MembershipAnalysisTests::run
     crashes? Trap
 {
-    mutable facts: [|ma|::DeclaredFact; 48];
-    mutable out: [|ma|::DeclaredFact; 48];
+    mutable facts: [|membership_analysis|::DeclaredFact; 48];
+    mutable out: [|membership_analysis|::DeclaredFact; 48];
     fill_rev_facts(@mutable facts[..], 0u64);
 
-    let count: u64 = |ma|::filter_case_declared_roots(@facts[..], @mutable out[..]);
+    let count: u64 = |membership_analysis|::filter_case_declared_roots(@facts[..], @mutable out[..]);
     require_true(count == 48u64);
     verify_asc_facts(@out[..], 0u64);
 
     // Re-running on already sorted input takes the O(N) fast path and preserves exact order.
-    mutable out2: [|ma|::DeclaredFact; 48];
-    let n2: u64 = |ma|::filter_case_declared_roots(@out[..], @mutable out2[..]);
-    require_true(n2 == 48u64);
+    mutable out2: [|membership_analysis|::DeclaredFact; 48];
+    let filter_case_declared_roots_result: u64 = |membership_analysis|::filter_case_declared_roots(@out[..], @mutable out2[..]);
+    require_true(filter_case_declared_roots_result == 48u64);
     verify_asc_facts(@out2[..], 0u64);
 
     machine fill_rev_facts(
-        buffer: @mutable [|ma|::DeclaredFact],
+        buffer: @mutable [|membership_analysis|::DeclaredFact],
         index: u64
     )
         requires buffer.length >= 48u64 && index <= 48u64
@@ -854,7 +920,7 @@ public machine test_filter_case_declared_roots_heapsort_48_reverse()
             false -> {},
             true -> {
                 let rev: u64 = 47u64 - index;
-                buffer[index] = |ma|::DeclaredFact {
+                buffer[index] = |membership_analysis|::DeclaredFact {
                     root_place: rev / 2u64 + 1u64,
                     domain_id: rev % 2u64 + 10u64,
                     has_case_projection: true
@@ -865,7 +931,7 @@ public machine test_filter_case_declared_roots_heapsort_48_reverse()
     }
 
     machine verify_asc_facts(
-        buffer: @[|ma|::DeclaredFact],
+        buffer: @[|membership_analysis|::DeclaredFact],
         index: u64
     )
         requires buffer.length >= 48u64 && index <= 48u64

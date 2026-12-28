@@ -351,9 +351,9 @@ fn build_pred_edges_csr<'a>(
         .expect("non-zero predecessor edge count has at least one successor edge");
     let mut pred_edges = vec![(0u32, placeholder_edge); total_preds];
     let mut write_cursors = pred_edge_offsets[..node_count].to_vec();
-    for (src_idx, step) in steps.iter().enumerate() {
-        let edge_start = edge_target_offsets[src_idx] as usize;
-        let edge_end = edge_target_offsets[src_idx + 1] as usize;
+    for (source_index, step) in steps.iter().enumerate() {
+        let edge_start = edge_target_offsets[source_index] as usize;
+        let edge_end = edge_target_offsets[source_index + 1] as usize;
         for (edge, &target_idx) in step
             .successors
             .iter()
@@ -361,7 +361,7 @@ fn build_pred_edges_csr<'a>(
         {
             if target_idx != u32::MAX {
                 let slot = write_cursors[target_idx as usize] as usize;
-                pred_edges[slot] = (src_idx as u32, edge);
+                pred_edges[slot] = (source_index as u32, edge);
                 write_cursors[target_idx as usize] += 1;
             }
         }
@@ -508,19 +508,19 @@ impl<'a> FlowPredecessors<'a> {
     #[inline]
     pub(super) fn step_for_each_deriv_from(
         &self,
-        pos_idx: usize,
+        position_index: usize,
         loc: &DescriptorLocation,
         mut f: impl FnMut(&'a DescriptorLocation, &'a DescriptorLocation),
     ) {
-        if let Some(index) = self.step_index(pos_idx)
+        if let Some(index) = self.step_index(position_index)
             && let Some(sorted) = index.derivations_by_src.as_deref()
         {
             for_each_sorted_pair_containing(sorted, loc, |pair| pair.0, f);
             return;
         }
-        for (src, dst) in &self.steps[pos_idx].derivations {
-            if src.contains(loc) {
-                f(src, dst);
+        for (source, destination) in &self.steps[position_index].derivations {
+            if source.contains(loc) {
+                f(source, destination);
             }
         }
     }
@@ -528,19 +528,19 @@ impl<'a> FlowPredecessors<'a> {
     #[inline]
     pub(super) fn step_for_each_auth_from(
         &self,
-        pos_idx: usize,
+        position_index: usize,
         loc: &DescriptorLocation,
         mut f: impl FnMut(&'a DescriptorLocation, &'a DescriptorLocation),
     ) {
-        if let Some(index) = self.step_index(pos_idx)
+        if let Some(index) = self.step_index(position_index)
             && let Some(sorted) = index.auth_by_src.as_deref()
         {
             for_each_sorted_pair_containing(sorted, loc, |pair| pair.0, f);
             return;
         }
-        for (src, dst) in &self.steps[pos_idx].authority_derivations {
-            if src.contains(loc) {
-                f(src, dst);
+        for (source, destination) in &self.steps[position_index].authority_derivations {
+            if source.contains(loc) {
+                f(source, destination);
             }
         }
     }
@@ -548,11 +548,11 @@ impl<'a> FlowPredecessors<'a> {
     #[inline]
     pub(super) fn step_for_each_auth_to(
         &self,
-        pos_idx: usize,
+        position_index: usize,
         loc: &DescriptorLocation,
         mut f: impl FnMut(&'a DescriptorLocation, &'a DescriptorLocation) -> bool,
     ) {
-        if let Some(index) = self.step_index(pos_idx)
+        if let Some(index) = self.step_index(position_index)
             && let Some(sorted) = index.auth_by_dst.as_deref()
         {
             let root = loc.root;
@@ -572,7 +572,7 @@ impl<'a> FlowPredecessors<'a> {
             }
             return;
         }
-        for (src, dst) in &self.steps[pos_idx].authority_derivations {
+        for (src, dst) in &self.steps[position_index].authority_derivations {
             if dst.contains(loc) && !f(src, dst) {
                 return;
             }
@@ -731,12 +731,12 @@ fn descriptor_lifetime_compact_with_predecessors(
         cutoff,
         &needs_contents,
     );
-    let birth_idx = predecessors.position_index(birth);
-    let birth_is_live = birth_idx.is_some_and(|idx| live_pos.binary_search(&idx).is_ok());
+    let birth_index = predecessors.position_index(birth);
+    let birth_is_live = birth_index.is_some_and(|idx| live_pos.binary_search(&idx).is_ok());
     let has_recurring = start == DescriptorStart::AfterDefinition
         && birth_is_live
         && !escaped
-        && birth_idx.is_some_and(|idx| predecessors.steps[idx as usize].view_reborrow.is_some())
+        && birth_index.is_some_and(|idx| predecessors.steps[idx as usize].view_reborrow.is_some())
         && {
             let demand = DescriptorDemand {
                 escaped,
@@ -760,7 +760,7 @@ fn descriptor_lifetime_compact_with_predecessors(
             .is_some()
         };
     let fresh = !birth_is_live
-        && birth_idx
+        && birth_index
             .is_some_and(|idx| predecessors.step_any_def_contains(idx as usize, descriptor));
     let (authorized, surviving) =
         if start == DescriptorStart::AfterDefinition && !has_recurring && !fresh {
@@ -1059,8 +1059,8 @@ fn returns_with_previous_authority(
     } else {
         build_unindexed_reachable_predecessors(steps, birth)?
     };
-    let birth_idx = returns.position_index(birth)? as usize;
-    let arrivals = returns.pred_edges_for(birth_idx);
+    let birth_index = returns.position_index(birth)? as usize;
+    let arrivals = returns.pred_edges_for(birth_index);
     if arrivals.is_empty() {
         return None;
     }

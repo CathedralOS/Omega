@@ -4,18 +4,18 @@
 
 use {bootstrap_common}/byte_buffer.omg as shared_buffer;
 use {bootstrap_host_process}/host_process.omg as shared_process;
-use {conformance_vectors}/vectors.omg as vec;
-use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
-use {omega}/language/core/authority/process_authority.omg as proc_auth;
-use {omega}/language/core/collections/byte_observation.omg as byte_obs;
-use {omega}/language/core/process/process_exit.omg as proc_exit;
-use {omega}/language/core/process/program_launch.omg as launch_auth;
-use {system}/arguments/arguments.omg as args_svc;
+use {conformance_vectors}/vectors.omg;
+use {omega}/language/core/authority/filesystem_authority.omg;
+use {omega}/language/core/authority/process_authority.omg;
+use {omega}/language/core/collections/byte_observation.omg;
+use {omega}/language/core/process/process_exit.omg;
+use {omega}/language/core/process/program_launch.omg;
+use {system}/arguments/arguments.omg;
 use {system}/console/console.omg;
 use {system}/console/stderr.omg;
 use {system}/time/time_host.omg;
 use {system}/virtual_memory/pages.omg;
-use {system}/virtual_memory/virtual_memory.omg as vm;
+use {system}/virtual_memory/virtual_memory.omg;
 
 const DEFAULT_TIMEOUT_SECS: u64 = 0u64;
 
@@ -101,7 +101,7 @@ machine copy_into(
 ) -> u64
     reaches none
 {
-    |vec|::append_slice(destination, 0u64, source)
+    |vectors|::append_slice(destination, 0u64, source)
 }
 
 machine join_path(
@@ -115,12 +115,12 @@ machine join_path(
         true -> 0u64,
         false -> {
             let needs_separator: bool8 = directory[directory.length - 1u64] != 47u8 && directory[directory.length - 1u64] != 92u8;
-            let directory_end: u64 = |vec|::append_slice(destination, 0u64, directory);
+            let directory_end: u64 = |vectors|::append_slice(destination, 0u64, directory);
             let separator_end: u64 = match needs_separator {
-                true -> |vec|::append_u8(destination, directory_end, 47u8),
+                true -> |vectors|::append_u8(destination, directory_end, 47u8),
                 false -> directory_end
             };
-            |vec|::append_slice(destination, separator_end, relative)
+            |vectors|::append_slice(destination, separator_end, relative)
         }
     };
     outcome
@@ -132,7 +132,7 @@ machine read_entire_into(
 ) -> ReadOutcome
     blocks?
     terminates?
-    reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
 {
     let outcome: ReadOutcome = match blocks? |shared_buffer|::read_host_file_into_slice(path, destination, 0u64) {
         |shared_buffer|::SliceReadOutcome::Failed -> ReadOutcome::Failed,
@@ -146,7 +146,7 @@ machine resolve_conformance_dir(
 ) -> bool8
     blocks?
     terminates?
-    reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
 {
     blocks? probe(config, 0u64)
 
@@ -172,7 +172,7 @@ machine resolve_conformance_dir(
     ) -> bool8
         blocks?
         terminates?
-        reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+        reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
     {
         transition candidate_index >= 7u64 {
             true -> false,
@@ -186,7 +186,7 @@ machine resolve_conformance_dir(
             requires candidate_index < 7u64
             blocks?
             terminates?
-            reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+            reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
         {
             let directory: @[u8] = candidate(candidate_index);
             mutable probe_path: [u8; 4096];
@@ -214,30 +214,30 @@ machine parse_cli(
 ) -> bool8
     blocks?
     terminates?
-    reaches |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+    reaches |process_authority|::ProcessArguments + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
 {
     mutable first_argument: [u8; 4096];
-    let outcome: bool8 = match |args_svc|::ProcessArgumentReader::read_argument(1u64, @mutable first_argument[..]) {
-        |args_svc|::ArgumentRead::Ok { length } ->
+    let outcome: bool8 = match |arguments|::ProcessArgumentReader::read_argument(1u64, @mutable first_argument[..]) {
+        |arguments|::ArgumentRead::Ok { length } ->
             match length > 0u64 && length <= 4096u64 {
                 false -> false,
                 true -> {
                     let subcommand: @[u8] = @first_argument[0..length];
-                    let rung_ok: bool8 = match |vec|::bytes_eq(subcommand, "gamma") {
+                    let rung_ok: bool8 = match |vectors|::bytes_eq(subcommand, "gamma") {
                         true -> {
                             config.has_rung = true;
                             config.rung = Rung::Gamma;
                             true
                         },
                         false ->
-                            match |vec|::bytes_eq(subcommand, "epsilon") {
+                            match |vectors|::bytes_eq(subcommand, "epsilon") {
                                 true -> {
                                     config.has_rung = true;
                                     config.rung = Rung::Epsilon;
                                     true
                                 },
                                 false ->
-                                    match |vec|::bytes_eq(subcommand, "omega") {
+                                    match |vectors|::bytes_eq(subcommand, "omega") {
                                         true -> {
                                             config.has_rung = true;
                                             config.rung = Rung::Omega;
@@ -263,7 +263,7 @@ machine parse_cli(
     ) -> bool8
         blocks?
         terminates?
-        reaches |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+        reaches |process_authority|::ProcessArguments + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
     {
         transition argument_index >= 64u64 {
             true -> false,
@@ -277,36 +277,36 @@ machine parse_cli(
             requires argument_index < 64u64
             blocks?
             terminates?
-            reaches |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+            reaches |process_authority|::ProcessArguments + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
         {
             mutable argument_buffer: [u8; 4096];
             mutable reached_end: bool8 = false;
             mutable parse_failed: bool8 = false;
             mutable next_index: u64 = argument_index +% 1u64;
-            match |args_svc|::ProcessArgumentReader::read_argument(argument_index, @mutable argument_buffer[..]) {
-                |args_svc|::ArgumentRead::End -> {
+            match |arguments|::ProcessArgumentReader::read_argument(argument_index, @mutable argument_buffer[..]) {
+                |arguments|::ArgumentRead::End -> {
                     reached_end = true;
                 },
-                |args_svc|::ArgumentRead::Ok { length } ->
+                |arguments|::ArgumentRead::Ok { length } ->
                     match length > 0u64 && length <= 4096u64 {
                         false -> {
                             parse_failed = true;
                         },
                         true -> {
                             let argument: @[u8] = @argument_buffer[0..length];
-                            match |vec|::bytes_eq(argument, "--timeout") {
+                            match |vectors|::bytes_eq(argument, "--timeout") {
                                 true -> {
                                     parse_failed = !parse_timeout_option(config, next_index);
                                     next_index = next_index +% 1u64;
                                 },
                                 false ->
-                                    match |vec|::bytes_eq(argument, "--profile") {
+                                    match |vectors|::bytes_eq(argument, "--profile") {
                                         true -> {
                                             parse_failed = !parse_profile_option(config, next_index);
                                             next_index = next_index +% 1u64;
                                         },
                                         false ->
-                                            match |vec|::bytes_eq(argument, "--conformance-dir") {
+                                            match |vectors|::bytes_eq(argument, "--conformance-dir") {
                                                 true -> {
                                                     parse_failed = !parse_conformance_dir_option(config, next_index);
                                                     next_index = next_index +% 1u64;
@@ -336,7 +336,7 @@ machine parse_cli(
         ) -> bool8
             blocks?
             terminates?
-            reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+            reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
         {
             transition parse_failed {
                 true -> false,
@@ -349,11 +349,11 @@ machine parse_cli(
         config: @mutable CliConfig,
         value_index: u64
     ) -> bool8
-        reaches |proc_auth|::ProcessArguments
+        reaches |process_authority|::ProcessArguments
     {
         mutable value_buffer: [u8; 64];
-        let outcome: bool8 = match |args_svc|::ProcessArgumentReader::read_argument(value_index, @mutable value_buffer[..]) {
-            |args_svc|::ArgumentRead::Ok { length } ->
+        let outcome: bool8 = match |arguments|::ProcessArgumentReader::read_argument(value_index, @mutable value_buffer[..]) {
+            |arguments|::ArgumentRead::Ok { length } ->
                 match length > 0u64 && length <= 64u64 {
                     false -> false,
                     true -> {
@@ -377,7 +377,7 @@ machine parse_cli(
         config: @mutable CliConfig,
         value_index: u64
     ) -> bool8
-        reaches |proc_auth|::ProcessArguments
+        reaches |process_authority|::ProcessArguments
     {
         let is_epsilon: bool8 = match config.rung {
             Rung::Epsilon -> true,
@@ -387,31 +387,31 @@ machine parse_cli(
             false -> false,
             true -> {
                 mutable value_buffer: [u8; 64];
-                match |args_svc|::ProcessArgumentReader::read_argument(value_index, @mutable value_buffer[..]) {
-                    |args_svc|::ArgumentRead::Ok { length } ->
+                match |arguments|::ProcessArgumentReader::read_argument(value_index, @mutable value_buffer[..]) {
+                    |arguments|::ArgumentRead::Ok { length } ->
                         match length > 0u64 && length <= 64u64 {
                             false -> false,
                             true -> {
                                 let profile_name: @[u8] = @value_buffer[0..length];
-                                match |vec|::bytes_eq(profile_name, "language") {
+                                match |vectors|::bytes_eq(profile_name, "language") {
                                     true -> {
                                         config.profile = EpsilonProfile::Language;
                                         true
                                     },
                                     false ->
-                                        match |vec|::bytes_eq(profile_name, "historical-at") {
+                                        match |vectors|::bytes_eq(profile_name, "historical-at") {
                                             true -> {
                                                 config.profile = EpsilonProfile::HistoricalAt;
                                                 true
                                             },
                                             false ->
-                                                match |vec|::bytes_eq(profile_name, "input-view") {
+                                                match |vectors|::bytes_eq(profile_name, "input-view") {
                                                     true -> {
                                                         config.profile = EpsilonProfile::InputView;
                                                         true
                                                     },
                                                     false ->
-                                                        match |vec|::bytes_eq(profile_name, "syntax-controls") {
+                                                        match |vectors|::bytes_eq(profile_name, "syntax-controls") {
                                                             true -> {
                                                                 config.profile = EpsilonProfile::SyntaxControls;
                                                                 true
@@ -434,11 +434,11 @@ machine parse_cli(
         config: @mutable CliConfig,
         value_index: u64
     ) -> bool8
-        reaches |proc_auth|::ProcessArguments
+        reaches |process_authority|::ProcessArguments
     {
         mutable value_buffer: [u8; 4096];
-        let outcome: bool8 = match |args_svc|::ProcessArgumentReader::read_argument(value_index, @mutable value_buffer[..]) {
-            |args_svc|::ArgumentRead::Ok { length } ->
+        let outcome: bool8 = match |arguments|::ProcessArgumentReader::read_argument(value_index, @mutable value_buffer[..]) {
+            |arguments|::ArgumentRead::Ok { length } ->
                 match length > 0u64 && length <= 4096u64 {
                     false -> false,
                     true -> {
@@ -502,7 +502,7 @@ machine parse_cli(
     ) -> bool8
         blocks?
         terminates?
-        reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+        reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
     {
         let arguments_ok: bool8 = match config.rung {
             Rung::Gamma -> config.evaluator_len > 0u64,
@@ -532,7 +532,7 @@ machine run_child(
 ) -> CaptureOutcome
     blocks?
     terminates?
-    reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+    reaches |virtual_memory|::OsPageMemory + |program_launch|::ProgramLaunch + |time_host|::TimeHost
     crashes? Trap
     crashes? Abort
 {
@@ -569,14 +569,14 @@ machine observe_case(
 )
     blocks?
     terminates?
-    reaches |proc_auth|::StandardError + |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+    reaches |process_authority|::StandardError + |virtual_memory|::OsPageMemory + |program_launch|::ProgramLaunch + |time_host|::TimeHost
     crashes? Trap
     crashes? Abort
 {
     mutable out_buf: [u8; 8192];
     mutable err_buf: [u8; 8192];
     let cap: CaptureOutcome = blocks? run_child(executable, args, payload, cfg.has_timeout, cfg.timeout_secs, @mutable out_buf[..], @mutable err_buf[..]);
-    let ok: bool8 = cap.ok && cap.exit_code == expected_exit && cap.stderr_len == 0u64 && cap.stdout_len <= out_buf.length && |vec|::bytes_eq(
+    let ok: bool8 = cap.ok && cap.exit_code == expected_exit && cap.stderr_len == 0u64 && cap.stdout_len <= out_buf.length && |vectors|::bytes_eq(
         @out_buf[0..cap.stdout_len],
         expected_out
     );
@@ -602,7 +602,7 @@ machine run_gamma(
 )
     blocks?
     terminates?
-    reaches |proc_auth|::StandardError + |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+    reaches |process_authority|::StandardError + |virtual_memory|::OsPageMemory + |program_launch|::ProgramLaunch + |time_host|::TimeHost
     crashes? Trap
     crashes? Abort
 {
@@ -623,14 +623,14 @@ machine run_gamma(
         args: @[@[u8]],
         index: u64
     )
-        requires index <= |vec|::GAMMA_CASE_COUNT
+        requires index <= |vectors|::GAMMA_CASE_COUNT
         blocks?
         terminates?
-        reaches |proc_auth|::StandardError + |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+        reaches |process_authority|::StandardError + |virtual_memory|::OsPageMemory + |program_launch|::ProgramLaunch + |time_host|::TimeHost
         crashes? Trap
         crashes? Abort
     {
-        transition index == |vec|::GAMMA_CASE_COUNT {
+        transition index == |vectors|::GAMMA_CASE_COUNT {
             true -> {},
             false -> blocks? walk_valid_advance(cfg, workspace, counts, exe, args, index)
         }
@@ -643,15 +643,15 @@ machine run_gamma(
             args: @[@[u8]],
             index: u64
         )
-            requires index < |vec|::GAMMA_CASE_COUNT
+            requires index < |vectors|::GAMMA_CASE_COUNT
             blocks?
             terminates?
-            reaches |proc_auth|::StandardError + |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+            reaches |process_authority|::StandardError + |virtual_memory|::OsPageMemory + |program_launch|::ProgramLaunch + |time_host|::TimeHost
             crashes? Trap
             crashes? Abort
         {
             mutable nlen: [u64; 1] = [0u64];
-            let meta: |vec|::CaseMeta = |vec|::gamma_case(
+            let meta: |vectors|::CaseMeta = |vectors|::gamma_case(
                 index,
                 @mutable workspace.payload[..],
                 @mutable workspace.expected_out[..],
@@ -692,14 +692,14 @@ machine run_gamma(
         args: @[@[u8]],
         index: u64
     )
-        requires index <= |vec|::INVALID_GAMMA_COUNT
+        requires index <= |vectors|::INVALID_GAMMA_COUNT
         blocks?
         terminates?
-        reaches |proc_auth|::StandardError + |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+        reaches |process_authority|::StandardError + |virtual_memory|::OsPageMemory + |program_launch|::ProgramLaunch + |time_host|::TimeHost
         crashes? Trap
         crashes? Abort
     {
-        transition index == |vec|::INVALID_GAMMA_COUNT {
+        transition index == |vectors|::INVALID_GAMMA_COUNT {
             true -> {},
             false -> blocks? walk_invalid_advance(cfg, workspace, counts, exe, args, index)
         }
@@ -712,15 +712,15 @@ machine run_gamma(
             args: @[@[u8]],
             index: u64
         )
-            requires index < |vec|::INVALID_GAMMA_COUNT
+            requires index < |vectors|::INVALID_GAMMA_COUNT
             blocks?
             terminates?
-            reaches |proc_auth|::StandardError + |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+            reaches |process_authority|::StandardError + |virtual_memory|::OsPageMemory + |program_launch|::ProgramLaunch + |time_host|::TimeHost
             crashes? Trap
             crashes? Abort
         {
-            let source: @[u8] = |vec|::invalid_gamma_source(index);
-            let plen: u64 = |vec|::frame_gamma_request(source, "", @mutable workspace.payload[..]);
+            let source: @[u8] = |vectors|::invalid_gamma_source(index);
+            let plen: u64 = |vectors|::frame_gamma_request(source, "", @mutable workspace.payload[..]);
             let safe_p: u64 = match plen <= workspace.payload.length {
                 true -> plen,
                 false -> workspace.payload.length
@@ -744,11 +744,11 @@ machine run_epsilon_obs(
 )
     blocks?
     terminates?
-    reaches |proc_auth|::StandardError + |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+    reaches |process_authority|::StandardError + |virtual_memory|::OsPageMemory + |program_launch|::ProgramLaunch + |time_host|::TimeHost
     crashes? Trap
     crashes? Abort
 {
-    let plen: u64 = |vec|::frame_eereq(@req.closure_digest, source, stdin_bytes, @mutable req.payload[..]);
+    let plen: u64 = |vectors|::frame_eereq(@req.closure_digest, source, stdin_bytes, @mutable req.payload[..]);
     let safe_p: u64 = match plen <= req.payload.length {
         true -> plen,
         false -> req.payload.length
@@ -768,11 +768,11 @@ machine run_epsilon_language(
 )
     blocks?
     terminates?
-    reaches |proc_auth|::StandardError + |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+    reaches |process_authority|::StandardError + |virtual_memory|::OsPageMemory + |program_launch|::ProgramLaunch + |time_host|::TimeHost
     crashes? Trap
     crashes? Abort
 {
-    let clen: u64 = |vec|::epsilon_console_prefix(view, receiver, @mutable workspace.console_buf[..]);
+    let clen: u64 = |vectors|::epsilon_console_prefix(view, receiver, @mutable workspace.console_buf[..]);
     let safe_c: u64 = match clen <= workspace.console_buf.length {
         true -> clen,
         false -> workspace.console_buf.length
@@ -782,21 +782,21 @@ machine run_epsilon_language(
     blocks? run_epsilon_obs(exe, args, "empty source", "", "", "\x02\x08\x00\x00\x00\x00", cfg, req, counts);
 
     // 2. exit
-    let p_exit: u64 = |vec|::append_slice(@mutable workspace.source_scratch[..], 0u64, @workspace.console_buf[0..safe_c]);
-    let p_exit2: u64 = |vec|::append_slice(@mutable workspace.source_scratch[..], p_exit, "self.console.write_byte(65); self.console.exit_process(42); }");
+    let p_exit: u64 = |vectors|::append_slice(@mutable workspace.source_scratch[..], 0u64, @workspace.console_buf[0..safe_c]);
+    let p_exit2: u64 = |vectors|::append_slice(@mutable workspace.source_scratch[..], p_exit, "self.console.write_byte(65); self.console.exit_process(42); }");
     let safe_exit: u64 = match p_exit2 <= workspace.source_scratch.length {
         true -> p_exit2,
         false -> workspace.source_scratch.length
     };
     mutable exp_exit: [u8; 6];
     exp_exit[0] = 0u8;
-    |byte_obs|::store_u32_le(@mutable exp_exit[..], 1u64, 42u32);
+    |byte_observation|::store_u32_le(@mutable exp_exit[..], 1u64, 42u32);
     exp_exit[5] = 65u8;
     blocks? run_epsilon_obs(exe, args, "exit", @workspace.source_scratch[0..safe_exit], "", @exp_exit[..], cfg, req, counts);
 
     // 3. stdin
-    let p_in: u64 = |vec|::append_slice(@mutable workspace.source_scratch[..], 0u64, @workspace.console_buf[0..safe_c]);
-    let p_in2: u64 = |vec|::append_slice(
+    let p_in: u64 = |vectors|::append_slice(@mutable workspace.source_scratch[..], 0u64, @workspace.console_buf[0..safe_c]);
+    let p_in2: u64 = |vectors|::append_slice(
         @mutable workspace.source_scratch[..],
         p_in,
         "let x: i32 = self.console.read_byte(); self.console.write_byte(x); self.console.exit_process(x); }"
@@ -807,13 +807,13 @@ machine run_epsilon_language(
     };
     mutable exp_in: [u8; 6];
     exp_in[0] = 0u8;
-    |byte_obs|::store_u32_le(@mutable exp_in[..], 1u64, 90u32);
+    |byte_observation|::store_u32_le(@mutable exp_in[..], 1u64, 90u32);
     exp_in[5] = 90u8;
     blocks? run_epsilon_obs(exe, args, "stdin", @workspace.source_scratch[0..safe_in], "Z", @exp_in[..], cfg, req, counts);
 
     // 4. trap
-    let p_trap: u64 = |vec|::append_slice(@mutable workspace.source_scratch[..], 0u64, @workspace.console_buf[0..safe_c]);
-    let p_trap2: u64 = |vec|::append_slice(@mutable workspace.source_scratch[..], p_trap, "self.console.write_byte(66); let x: i32 = 1 / 0; }");
+    let p_trap: u64 = |vectors|::append_slice(@mutable workspace.source_scratch[..], 0u64, @workspace.console_buf[0..safe_c]);
+    let p_trap2: u64 = |vectors|::append_slice(@mutable workspace.source_scratch[..], p_trap, "self.console.write_byte(66); let x: i32 = 1 / 0; }");
     let safe_trap: u64 = match p_trap2 <= workspace.source_scratch.length {
         true -> p_trap2,
         false -> workspace.source_scratch.length
@@ -822,18 +822,18 @@ machine run_epsilon_language(
 
     // 5. empty EEREQ (<8sBBHIQQQ = 40 bytes)
     mutable mal40: [u8; 40];
-    let x1: u64 = |vec|::append_slice(@mutable mal40[..], 0u64, "\xffEEOUT\x01\x00");
-    let x2: u64 = |vec|::append_u8(@mutable mal40[..], x1, 1u8);
-    let x3: u64 = |vec|::append_u8(@mutable mal40[..], x2, 1u8);
-    let x4: u64 = |vec|::append_u8(@mutable mal40[..], x3, 0u8);
-    let x5: u64 = |vec|::append_u8(@mutable mal40[..], x4, 0u8);
-    let x6: u64 = |vec|::append_u32_le(@mutable mal40[..], x5, 1u32);
-    let x7: u64 = |vec|::append_u32_le(@mutable mal40[..], x6, 0u32);
-    let x8: u64 = |vec|::append_u32_le(@mutable mal40[..], x7, 0u32);
-    let x9: u64 = |vec|::append_u32_le(@mutable mal40[..], x8, 0u32);
-    let x10: u64 = |vec|::append_u32_le(@mutable mal40[..], x9, 0u32);
-    let x11: u64 = |vec|::append_u32_le(@mutable mal40[..], x10, 0u32);
-    let x12: u64 = |vec|::append_u32_le(@mutable mal40[..], x11, 0u32);
+    let x1: u64 = |vectors|::append_slice(@mutable mal40[..], 0u64, "\xffEEOUT\x01\x00");
+    let x2: u64 = |vectors|::append_u8(@mutable mal40[..], x1, 1u8);
+    let x3: u64 = |vectors|::append_u8(@mutable mal40[..], x2, 1u8);
+    let x4: u64 = |vectors|::append_u8(@mutable mal40[..], x3, 0u8);
+    let x5: u64 = |vectors|::append_u8(@mutable mal40[..], x4, 0u8);
+    let x6: u64 = |vectors|::append_u32_le(@mutable mal40[..], x5, 1u32);
+    let x7: u64 = |vectors|::append_u32_le(@mutable mal40[..], x6, 0u32);
+    let x8: u64 = |vectors|::append_u32_le(@mutable mal40[..], x7, 0u32);
+    let x9: u64 = |vectors|::append_u32_le(@mutable mal40[..], x8, 0u32);
+    let x10: u64 = |vectors|::append_u32_le(@mutable mal40[..], x9, 0u32);
+    let x11: u64 = |vectors|::append_u32_le(@mutable mal40[..], x10, 0u32);
+    let x12: u64 = |vectors|::append_u32_le(@mutable mal40[..], x11, 0u32);
     let safe_x12: u64 = match x12 <= mal40.length {
         true -> x12,
         false -> mal40.length
@@ -848,7 +848,7 @@ machine load_epsilon_fixture(
 ) -> ReadOutcome
     blocks?
     terminates?
-    reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
 {
     let clen: u64 = match cfg.conformance_len <= 4096u64 {
         true -> cfg.conformance_len,
@@ -877,7 +877,7 @@ machine make_rejection(
 {
     out[0] = 2u8;
     out[1] = reason;
-    |byte_obs|::store_u32_le(@mutable out[..], 2u64, (offset & 0xFFFFFFFFu64) as u32);
+    |byte_observation|::store_u32_le(@mutable out[..], 2u64, (offset & 0xFFFFFFFFu64) as u32);
 }
 
 machine make_exit42(
@@ -891,7 +891,7 @@ machine make_exit42(
         true -> status as u32,
         false -> ((status + 2147483647 + 1) as u32) | 0x80000000u32
     };
-    |byte_obs|::store_u32_le(@mutable out[..], 1u64, bits);
+    |byte_observation|::store_u32_le(@mutable out[..], 1u64, bits);
 }
 
 machine run_epsilon_input_view(
@@ -904,7 +904,7 @@ machine run_epsilon_input_view(
 )
     blocks?
     terminates?
-    reaches |proc_auth|::StandardError + |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+    reaches |process_authority|::StandardError + |virtual_memory|::OsPageMemory + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
     crashes? Trap
     crashes? Abort
 {
@@ -921,10 +921,10 @@ machine run_epsilon_input_view(
                 false -> workspace.source_scratch.length
             };
             blocks? run_epsilon_obs(exe, args, "empty input", @workspace.source_scratch[0..safe_s], "", @exited[..], cfg, req, counts);
-            let e1: u64 = |vec|::append_slice(@mutable workspace.expected_out[..], 0u64, @exited[..]);
-            let e2: u64 = |vec|::append_slice(@mutable workspace.expected_out[..], e1, "\xff\xff\n");
-            let safe_e2: u64 = match e2 <= workspace.expected_out.length {
-                true -> e2,
+            let after_first_exit_frame: u64 = |vectors|::append_slice(@mutable workspace.expected_out[..], 0u64, @exited[..]);
+            let after_binary_output: u64 = |vectors|::append_slice(@mutable workspace.expected_out[..], after_first_exit_frame, "\xff\xff\n");
+            let safe_e2: u64 = match after_binary_output <= workspace.expected_out.length {
+                true -> after_binary_output,
                 false -> workspace.expected_out.length
             };
             blocks? run_epsilon_obs(
@@ -938,10 +938,10 @@ machine run_epsilon_input_view(
                 req,
                 counts
             );
-            let e3: u64 = |vec|::append_slice(@mutable workspace.expected_out[..], 0u64, @exited[..]);
-            let e4: u64 = |vec|::append_slice(@mutable workspace.expected_out[..], e3, "\x00\x00Z\xff\n");
-            let safe_e4: u64 = match e4 <= workspace.expected_out.length {
-                true -> e4,
+            let after_second_exit_frame: u64 = |vectors|::append_slice(@mutable workspace.expected_out[..], 0u64, @exited[..]);
+            let after_zero_prefixed_output: u64 = |vectors|::append_slice(@mutable workspace.expected_out[..], after_second_exit_frame, "\x00\x00Z\xff\n");
+            let safe_e4: u64 = match after_zero_prefixed_output <= workspace.expected_out.length {
+                true -> after_zero_prefixed_output,
                 false -> workspace.expected_out.length
             };
             blocks? run_epsilon_obs(
@@ -980,7 +980,7 @@ machine run_epsilon_input_view(
                 true -> slen,
                 false -> workspace.source_scratch.length
             };
-            let off: u64 = |vec|::find_subslice(@workspace.source_scratch[0..safe_s], "self.console", 0u64);
+            let off: u64 = |vectors|::find_subslice(@workspace.source_scratch[0..safe_s], "self.console", 0u64);
             mutable rej: [u8; 6];
             make_rejection(20u8, off, @mutable rej);
             blocks? run_epsilon_obs(exe, args, "write to input view", @workspace.source_scratch[0..safe_s], "Z", @rej[..], cfg, req, counts);
@@ -1011,7 +1011,7 @@ machine run_epsilon_syntax_controls(
 )
     blocks?
     terminates?
-    reaches |proc_auth|::StandardError + |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+    reaches |process_authority|::StandardError + |virtual_memory|::OsPageMemory + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
     crashes? Trap
     crashes? Abort
 {
@@ -1030,15 +1030,15 @@ machine run_epsilon_syntax_controls(
                 true -> tlen,
                 false -> workspace.fixture_scratch.length
             };
-            let ep1: u64 = |vec|::append_slice(@mutable workspace.expected_out[..], 0u64, "A\\xff\\x00\\\"\\\\\\nZ");
-            let ep2: u64 = |vec|::append_slice(@mutable workspace.expected_out[..], ep1, "A\\xff\\x00\\\"\\\\\\nZ");
-            let ep3: u64 = |vec|::append_slice(@mutable workspace.expected_out[..], ep2, "A\\xff\\x00\\\"\\\\\\nZ");
-            let ep4: u64 = |vec|::append_slice(@mutable workspace.expected_out[..], ep3, "A\\xff\\x00\\\"\\\\\\nZend");
+            let ep1: u64 = |vectors|::append_slice(@mutable workspace.expected_out[..], 0u64, "A\\xff\\x00\\\"\\\\\\nZ");
+            let ep2: u64 = |vectors|::append_slice(@mutable workspace.expected_out[..], ep1, "A\\xff\\x00\\\"\\\\\\nZ");
+            let ep3: u64 = |vectors|::append_slice(@mutable workspace.expected_out[..], ep2, "A\\xff\\x00\\\"\\\\\\nZ");
+            let ep4: u64 = |vectors|::append_slice(@mutable workspace.expected_out[..], ep3, "A\\xff\\x00\\\"\\\\\\nZend");
             let safe_ep: u64 = match ep4 <= workspace.expected_out.length {
                 true -> ep4,
                 false -> workspace.expected_out.length
             };
-            let slen: u64 = |vec|::replace_first(
+            let slen: u64 = |vectors|::replace_first(
                 @workspace.fixture_scratch[0..safe_t],
                 "@PAYLOAD@",
                 @workspace.expected_out[0..safe_ep],
@@ -1049,12 +1049,12 @@ machine run_epsilon_syntax_controls(
                 false -> workspace.source_scratch.length
             };
 
-            let c1: u64 = |vec|::append_slice(@mutable workspace.stdin_scratch[..], 0u64, "A\xff\x00\"\\\nZ");
-            let c2: u64 = |vec|::append_slice(@mutable workspace.stdin_scratch[..], c1, "A\xff\x00\"\\\nZ");
-            let c3: u64 = |vec|::append_slice(@mutable workspace.stdin_scratch[..], c2, "A\xff\x00\"\\\nZ");
-            let c4: u64 = |vec|::append_slice(@mutable workspace.stdin_scratch[..], c3, "A\xff\x00\"\\\nZend");
-            let safe_c: u64 = match c4 <= workspace.stdin_scratch.length && c4 >= 1u64 {
-                true -> c4,
+            let after_first_literal: u64 = |vectors|::append_slice(@mutable workspace.stdin_scratch[..], 0u64, "A\xff\x00\"\\\nZ");
+            let after_second_literal: u64 = |vectors|::append_slice(@mutable workspace.stdin_scratch[..], after_first_literal, "A\xff\x00\"\\\nZ");
+            let after_third_literal: u64 = |vectors|::append_slice(@mutable workspace.stdin_scratch[..], after_second_literal, "A\xff\x00\"\\\nZ");
+            let after_literal_suffix: u64 = |vectors|::append_slice(@mutable workspace.stdin_scratch[..], after_third_literal, "A\xff\x00\"\\\nZend");
+            let safe_c: u64 = match after_literal_suffix <= workspace.stdin_scratch.length && after_literal_suffix >= 1u64 {
+                true -> after_literal_suffix,
                 false -> 1u64
             };
 
@@ -1138,9 +1138,9 @@ machine run_epsilon_syntax_controls(
                 false -> workspace.fixture_scratch.length
             };
             mutable exp_esc: [u8; 8];
-            let elen: u64 = |vec|::append_u8(@mutable exp_esc[..], 0u64, 0u8);
-            let elen2: u64 = |vec|::append_i32_le(@mutable exp_esc[..], elen, 1);
-            let elen3: u64 = |vec|::append_slice(@mutable exp_esc[..], elen2, "BA\n");
+            let elen: u64 = |vectors|::append_u8(@mutable exp_esc[..], 0u64, 0u8);
+            let elen2: u64 = |vectors|::append_i32_le(@mutable exp_esc[..], elen, 1);
+            let elen3: u64 = |vectors|::append_slice(@mutable exp_esc[..], elen2, "BA\n");
             let safe_e3: u64 = match elen3 <= exp_esc.length {
                 true -> elen3,
                 false -> exp_esc.length
@@ -1174,11 +1174,11 @@ machine run_epsilon_syntax_controls(
                 false -> workspace.fixture_scratch.length
             };
             mutable exp_inf: [u8; 11];
-            let i1: u64 = |vec|::append_u8(@mutable exp_inf[..], 0u64, 0u8);
-            let i2: u64 = |vec|::append_i32_le(@mutable exp_inf[..], i1, 42);
-            let i3: u64 = |vec|::append_slice(@mutable exp_inf[..], i2, "\x03\x03\x20\x00\x01\x03");
-            let safe_i3: u64 = match i3 <= exp_inf.length {
-                true -> i3,
+            let after_status: u64 = |vectors|::append_u8(@mutable exp_inf[..], 0u64, 0u8);
+            let after_exit_code: u64 = |vectors|::append_i32_le(@mutable exp_inf[..], after_status, 42);
+            let after_inferred_payload: u64 = |vectors|::append_slice(@mutable exp_inf[..], after_exit_code, "\x03\x03\x20\x00\x01\x03");
+            let safe_i3: u64 = match after_inferred_payload <= exp_inf.length {
+                true -> after_inferred_payload,
                 false -> exp_inf.length
             };
             blocks? run_epsilon_obs(
@@ -1193,13 +1193,13 @@ machine run_epsilon_syntax_controls(
                 counts
             );
 
-            let mlen: u64 = |vec|::replace_first(@workspace.fixture_scratch[0..safe_f], "1 + 2 * 2", "1 + ", @mutable workspace.source_scratch[..]);
+            let mlen: u64 = |vectors|::replace_first(@workspace.fixture_scratch[0..safe_f], "1 + 2 * 2", "1 + ", @mutable workspace.source_scratch[..]);
             let safe_m: u64 = match mlen <= workspace.source_scratch.length {
                 true -> mlen,
                 false -> workspace.source_scratch.length
             };
-            let anchor_start: u64 = |vec|::find_subslice(@workspace.source_scratch[0..safe_m], "1 + )", 0u64);
-            let close_off: u64 = |vec|::find_subslice(@workspace.source_scratch[0..safe_m], ")", anchor_start);
+            let anchor_start: u64 = |vectors|::find_subslice(@workspace.source_scratch[0..safe_m], "1 + )", 0u64);
+            let close_off: u64 = |vectors|::find_subslice(@workspace.source_scratch[0..safe_m], ")", anchor_start);
             mutable rej: [u8; 6];
             make_rejection(7u8, close_off, @mutable rej);
             blocks? run_epsilon_obs(exe, args, "missing right operand before close paren", @workspace.source_scratch[0..safe_m], "", @rej[..], cfg, req, counts);
@@ -1227,7 +1227,7 @@ machine run_epsilon_syntax_controls(
     };
 
     // 6. duplicate selectors & arm result controls
-    let clen: u64 = |vec|::epsilon_console_prefix("@[u8]", "@mutable self", @mutable workspace.console_buf[..]);
+    let clen: u64 = |vectors|::epsilon_console_prefix("@[u8]", "@mutable self", @mutable workspace.console_buf[..]);
     let safe_c: u64 = match clen <= workspace.console_buf.length {
         true -> clen,
         false -> workspace.console_buf.length
@@ -1250,17 +1250,17 @@ machine run_epsilon_syntax_controls(
     )
         blocks?
         terminates?
-        reaches |proc_auth|::StandardError + |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+        reaches |process_authority|::StandardError + |virtual_memory|::OsPageMemory + |program_launch|::ProgramLaunch + |time_host|::TimeHost
         crashes? Trap
         crashes? Abort
     {
-        let p1: u64 = |vec|::epsilon_console_prefix(view, receiver, @mutable workspace.source_scratch[..]);
-        let p2: u64 = |vec|::append_slice(@mutable workspace.source_scratch[..], p1, "self.console.exit_process(42); }");
-        let safe_s: u64 = match p2 <= workspace.source_scratch.length {
-            true -> p2,
+        let after_console_prefix: u64 = |vectors|::epsilon_console_prefix(view, receiver, @mutable workspace.source_scratch[..]);
+        let after_exit_call: u64 = |vectors|::append_slice(@mutable workspace.source_scratch[..], after_console_prefix, "self.console.exit_process(42); }");
+        let safe_s: u64 = match after_exit_call <= workspace.source_scratch.length {
+            true -> after_exit_call,
             false -> workspace.source_scratch.length
         };
-        let off: u64 = |vec|::find_subslice(@workspace.source_scratch[0..safe_s], "&", 0u64);
+        let off: u64 = |vectors|::find_subslice(@workspace.source_scratch[0..safe_s], "&", 0u64);
         mutable rej: [u8; 6];
         make_rejection(7u8, off, @mutable rej);
         blocks? run_epsilon_obs(exe, args, label, @workspace.source_scratch[0..safe_s], "", @rej[..], cfg, req, counts);
@@ -1283,16 +1283,16 @@ machine run_epsilon_syntax_controls(
         requires safe_f <= workspace.fixture_scratch.length
         blocks?
         terminates?
-        reaches |proc_auth|::StandardError + |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+        reaches |process_authority|::StandardError + |virtual_memory|::OsPageMemory + |program_launch|::ProgramLaunch + |time_host|::TimeHost
         crashes? Trap
         crashes? Abort
     {
-        let slen: u64 = |vec|::replace_first(@workspace.fixture_scratch[0..safe_f], old, new_tok, @mutable workspace.source_scratch[..]);
+        let slen: u64 = |vectors|::replace_first(@workspace.fixture_scratch[0..safe_f], old, new_tok, @mutable workspace.source_scratch[..]);
         let safe_s: u64 = match slen <= workspace.source_scratch.length {
             true -> slen,
             false -> workspace.source_scratch.length
         };
-        let off: u64 = |vec|::find_subslice(@workspace.source_scratch[0..safe_s], anchor, 0u64);
+        let off: u64 = |vectors|::find_subslice(@workspace.source_scratch[0..safe_s], anchor, 0u64);
         mutable rej: [u8; 6];
         make_rejection(reason, off, @mutable rej);
         blocks? run_epsilon_obs(exe, args, label, @workspace.source_scratch[0..safe_s], "", @rej[..], cfg, req, counts);
@@ -1312,27 +1312,27 @@ machine run_epsilon_syntax_controls(
         requires safe_c <= workspace.console_buf.length
         blocks?
         terminates?
-        reaches |proc_auth|::StandardError + |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+        reaches |process_authority|::StandardError + |virtual_memory|::OsPageMemory + |program_launch|::ProgramLaunch + |time_host|::TimeHost
         crashes? Trap
         crashes? Abort
     {
-        let p1: u64 = |vec|::append_slice(@mutable workspace.source_scratch[..], 0u64, @workspace.console_buf[0..safe_c]);
-        let p2: u64 = |vec|::append_slice(@mutable workspace.source_scratch[..], p1, "transition 0 { ");
-        let p3: u64 = |vec|::append_slice(@mutable workspace.source_scratch[..], p2, first);
-        let p4: u64 = |vec|::append_slice(@mutable workspace.source_scratch[..], p3, " -> {} ");
-        let p5: u64 = |vec|::append_slice(@mutable workspace.source_scratch[..], p4, second);
-        let p6: u64 = |vec|::append_slice(@mutable workspace.source_scratch[..], p5, " -> {} } }");
-        let safe_s: u64 = match p6 <= workspace.source_scratch.length {
-            true -> p6,
+        let after_console_prefix: u64 = |vectors|::append_slice(@mutable workspace.source_scratch[..], 0u64, @workspace.console_buf[0..safe_c]);
+        let after_transition_header: u64 = |vectors|::append_slice(@mutable workspace.source_scratch[..], after_console_prefix, "transition 0 { ");
+        let after_first_selector: u64 = |vectors|::append_slice(@mutable workspace.source_scratch[..], after_transition_header, first);
+        let after_first_arm: u64 = |vectors|::append_slice(@mutable workspace.source_scratch[..], after_first_selector, " -> {} ");
+        let after_second_selector: u64 = |vectors|::append_slice(@mutable workspace.source_scratch[..], after_first_arm, second);
+        let after_second_arm: u64 = |vectors|::append_slice(@mutable workspace.source_scratch[..], after_second_selector, " -> {} } }");
+        let safe_s: u64 = match after_second_arm <= workspace.source_scratch.length {
+            true -> after_second_arm,
             false -> workspace.source_scratch.length
         };
-        let needle_end: u64 = |vec|::append_slice(@mutable workspace.stdin_scratch[..], 0u64, second);
-        let needle_end2: u64 = |vec|::append_slice(@mutable workspace.stdin_scratch[..], needle_end, " -> {} }");
+        let needle_end: u64 = |vectors|::append_slice(@mutable workspace.stdin_scratch[..], 0u64, second);
+        let needle_end2: u64 = |vectors|::append_slice(@mutable workspace.stdin_scratch[..], needle_end, " -> {} }");
         let safe_n: u64 = match needle_end2 <= workspace.stdin_scratch.length {
             true -> needle_end2,
             false -> workspace.stdin_scratch.length
         };
-        let off: u64 = |vec|::find_subslice(@workspace.source_scratch[0..safe_s], @workspace.stdin_scratch[0..safe_n], 0u64);
+        let off: u64 = |vectors|::find_subslice(@workspace.source_scratch[0..safe_s], @workspace.stdin_scratch[0..safe_n], 0u64);
         mutable rej: [u8; 6];
         make_rejection(25u8, off, @mutable rej);
         blocks? run_epsilon_obs(exe, args, "duplicate selectors", @workspace.source_scratch[0..safe_s], "", @rej[..], cfg, req, counts);
@@ -1350,28 +1350,28 @@ machine run_epsilon_syntax_controls(
         requires safe_c <= workspace.console_buf.length
         blocks?
         terminates?
-        reaches |proc_auth|::StandardError + |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+        reaches |process_authority|::StandardError + |virtual_memory|::OsPageMemory + |program_launch|::ProgramLaunch + |time_host|::TimeHost
         crashes? Trap
         crashes? Abort
     {
-        let p1: u64 = |vec|::append_slice(@mutable workspace.source_scratch[..], 0u64, @workspace.console_buf[0..safe_c]);
-        let p2: u64 = |vec|::append_slice(
+        let after_console_prefix: u64 = |vectors|::append_slice(@mutable workspace.source_scratch[..], 0u64, @workspace.console_buf[0..safe_c]);
+        let after_transition_body: u64 = |vectors|::append_slice(
             @mutable workspace.source_scratch[..],
-            p1,
+            after_console_prefix,
             "let b: i32 = self.console.read_byte(); noop(b); let t: Tag = make_tag(b); let extra: i32 = eval(b); transition t { Tag::Zero -> self.console.exit_process(extra) Tag::One { v } -> self.console.exit_process(extra + v) } } "
         );
-        let p3: u64 = |vec|::append_slice(
+        let after_tag_declarations: u64 = |vectors|::append_slice(
             @mutable workspace.source_scratch[..],
-            p2,
+            after_transition_body,
             "data Tag { case One(value: i32); case Zero; } machine helper(x: i32) -> i32 { return x + 10; } machine noop(x: i32) { transition x { 0 -> {} _ -> {} } } "
         );
-        let p4: u64 = |vec|::append_slice(
+        let after_helpers: u64 = |vectors|::append_slice(
             @mutable workspace.source_scratch[..],
-            p3,
+            after_tag_declarations,
             "machine make_tag(x: i32) -> Tag { transition x { 0 -> Tag::Zero _ -> Tag::One(x) } } machine eval(x: i32) -> i32 { transition x { 0 -> 7 1 -> -3 2 -> x + 40 3 -> helper(x) _ -> step(x) } machine step(y: i32) { return y * 2; } }"
         );
-        let safe_s: u64 = match p4 <= workspace.source_scratch.length {
-            true -> p4,
+        let safe_s: u64 = match after_helpers <= workspace.source_scratch.length {
+            true -> after_helpers,
             false -> workspace.source_scratch.length
         };
 
@@ -1448,18 +1448,18 @@ machine run_epsilon_syntax_controls(
         requires safe_c <= workspace.console_buf.length
         blocks?
         terminates?
-        reaches |proc_auth|::StandardError + |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+        reaches |process_authority|::StandardError + |virtual_memory|::OsPageMemory + |program_launch|::ProgramLaunch + |time_host|::TimeHost
         crashes? Trap
         crashes? Abort
     {
-        let p1: u64 = |vec|::append_slice(@mutable workspace.source_scratch[..], 0u64, @workspace.console_buf[0..safe_c]);
-        let p2: u64 = |vec|::append_slice(@mutable workspace.source_scratch[..], p1, body);
-        let p3: u64 = |vec|::append_slice(@mutable workspace.source_scratch[..], p2, " }");
-        let safe_s: u64 = match p3 <= workspace.source_scratch.length {
-            true -> p3,
+        let after_console_prefix: u64 = |vectors|::append_slice(@mutable workspace.source_scratch[..], 0u64, @workspace.console_buf[0..safe_c]);
+        let after_rejected_body: u64 = |vectors|::append_slice(@mutable workspace.source_scratch[..], after_console_prefix, body);
+        let after_body_end: u64 = |vectors|::append_slice(@mutable workspace.source_scratch[..], after_rejected_body, " }");
+        let safe_s: u64 = match after_body_end <= workspace.source_scratch.length {
+            true -> after_body_end,
             false -> workspace.source_scratch.length
         };
-        let rel_off: u64 = |vec|::find_subslice(body, anchor, 0u64);
+        let rel_off: u64 = |vectors|::find_subslice(body, anchor, 0u64);
         mutable rej: [u8; 6];
         make_rejection(reason, safe_c +% rel_off, @mutable rej);
         blocks? run_epsilon_obs(exe, args, label, @workspace.source_scratch[0..safe_s], "", @rej[..], cfg, req, counts);
@@ -1481,18 +1481,18 @@ machine run_epsilon_syntax_controls(
         requires safe_c <= workspace.console_buf.length
         blocks?
         terminates?
-        reaches |proc_auth|::StandardError + |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+        reaches |process_authority|::StandardError + |virtual_memory|::OsPageMemory + |program_launch|::ProgramLaunch + |time_host|::TimeHost
         crashes? Trap
         crashes? Abort
     {
-        let p1: u64 = |vec|::append_slice(@mutable workspace.source_scratch[..], 0u64, @workspace.console_buf[0..safe_c]);
-        let p2: u64 = |vec|::append_slice(@mutable workspace.source_scratch[..], p1, "self.console.exit_process(0); } ");
-        let p3: u64 = |vec|::append_slice(@mutable workspace.source_scratch[..], p2, decl);
-        let safe_s: u64 = match p3 <= workspace.source_scratch.length {
-            true -> p3,
+        let after_console_prefix: u64 = |vectors|::append_slice(@mutable workspace.source_scratch[..], 0u64, @workspace.console_buf[0..safe_c]);
+        let after_exit: u64 = |vectors|::append_slice(@mutable workspace.source_scratch[..], after_console_prefix, "self.console.exit_process(0); } ");
+        let after_rejected_declaration: u64 = |vectors|::append_slice(@mutable workspace.source_scratch[..], after_exit, decl);
+        let safe_s: u64 = match after_rejected_declaration <= workspace.source_scratch.length {
+            true -> after_rejected_declaration,
             false -> workspace.source_scratch.length
         };
-        let off: u64 = |vec|::find_subslice(@workspace.source_scratch[0..safe_s], anchor, 0u64);
+        let off: u64 = |vectors|::find_subslice(@workspace.source_scratch[0..safe_s], anchor, 0u64);
         mutable rej: [u8; 6];
         make_rejection(reason, off, @mutable rej);
         blocks? run_epsilon_obs(exe, args, label, @workspace.source_scratch[0..safe_s], "", @rej[..], cfg, req, counts);
@@ -1505,7 +1505,7 @@ machine run_omega(
 )
     blocks?
     terminates?
-    reaches |proc_auth|::StandardError + |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+    reaches |process_authority|::StandardError + |virtual_memory|::OsPageMemory + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
     crashes? Trap
     crashes? Abort
 {
@@ -1613,7 +1613,7 @@ machine run_omega(
     )
         blocks?
         terminates?
-        reaches |proc_auth|::StandardError + |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+        reaches |process_authority|::StandardError + |virtual_memory|::OsPageMemory + |program_launch|::ProgramLaunch + |time_host|::TimeHost
         crashes? Trap
         crashes? Abort
     {
@@ -1818,7 +1818,7 @@ machine run_with_workspace(
 ) -> i32
     blocks?
     terminates?
-    reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+    reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |virtual_memory|::OsPageMemory + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
     crashes? Trap
     crashes? Abort
 {
@@ -1840,7 +1840,7 @@ machine run_with_workspace(
                         true -> rlen,
                         false -> workspace.closure.length
                     };
-                    match |vec|::compute_sha256(@workspace.closure[0..safe_r], @mutable req.closure_digest) {
+                    match |vectors|::compute_sha256(@workspace.closure[0..safe_r], @mutable req.closure_digest) {
                         false -> {
                             counts[1] = counts[1] +% 1u64;
                         },
@@ -1899,7 +1899,7 @@ machine dispatch_req(
 ) -> i32
     blocks?
     terminates?
-    reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+    reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |virtual_memory|::OsPageMemory + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
     crashes? Trap
     crashes? Abort
 {
@@ -1917,7 +1917,7 @@ machine dispatch_ws(
 ) -> i32
     blocks?
     terminates?
-    reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+    reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |virtual_memory|::OsPageMemory + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
     crashes? Trap
     crashes? Abort
 {
@@ -1936,7 +1936,7 @@ machine run_with_ws_storage(
     terminates?
     crashes? Trap
     crashes? Abort
-    reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+    reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |virtual_memory|::OsPageMemory + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
 {
     let outcome: i32 = match |pages|::allocate_zeroed::<RequestBuffer>(1u64) {
         |pages|::ZeroedAllocation::Failed -> 1,
@@ -1955,7 +1955,7 @@ public machine main()
     terminates?
     crashes? Trap
     crashes? Abort
-    reaches |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |proc_exit|::ProcessExit + |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+    reaches |process_authority|::ProcessArguments + |process_authority|::StandardOutput + |process_authority|::StandardError + |process_exit|::ProcessExit + |virtual_memory|::OsPageMemory + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
 {
     mutable cfg: CliConfig;
     cfg.has_rung = false;
@@ -1983,5 +1983,5 @@ public machine main()
                 }
             }
     };
-    |proc_exit|::ProcessExit::exit_process(code);
+    |process_exit|::ProcessExit::exit_process(code);
 }

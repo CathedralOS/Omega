@@ -414,19 +414,19 @@ impl LegalityScratch {
         scratch.early_offsets.clear();
         scratch.early_item_indices.clear();
         if !function.early_clobbers.is_empty() {
-            let max_early_reg = function
+            let max_early_register = function
                 .early_clobbers
                 .iter()
                 .map(|early| early.def_virtual_register.0 as usize)
                 .max()
                 .unwrap_or(0);
-            let reg_slots = max_early_reg + 1;
+            let register_slots = max_early_register + 1;
             scratch.early_counts.clear();
-            scratch.early_counts.resize(reg_slots, 0);
+            scratch.early_counts.resize(register_slots, 0);
             for early in &function.early_clobbers {
                 scratch.early_counts[early.def_virtual_register.0 as usize] += 1;
             }
-            scratch.early_offsets.reserve(reg_slots + 1);
+            scratch.early_offsets.reserve(register_slots + 1);
             let mut total = 0usize;
             scratch.early_offsets.push(0);
             for &count in &scratch.early_counts {
@@ -436,7 +436,7 @@ impl LegalityScratch {
             scratch.early_item_indices.resize(total, 0);
             scratch
                 .early_counts
-                .copy_from_slice(&scratch.early_offsets[..reg_slots]);
+                .copy_from_slice(&scratch.early_offsets[..register_slots]);
             for (item_idx, early) in function.early_clobbers.iter().enumerate() {
                 let reg_slot = early.def_virtual_register.0 as usize;
                 let cursor = scratch.early_counts[reg_slot];

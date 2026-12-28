@@ -251,14 +251,14 @@ impl EvidenceScope {
             return Ok(None);
         }
         let parameters = syntax.items.type_parameters(machine.type_parameters);
-        let args = static_arguments(syntax, call);
-        if args.len() != parameters.len() {
+        let arguments = static_arguments(syntax, call);
+        if arguments.len() != parameters.len() {
             return Err(invalid());
         }
         let bindings: Vec<_> = parameters
             .iter()
             .map(|param| param.name.as_str(syntax))
-            .zip(args)
+            .zip(arguments)
             .collect();
         let applied = self.application(context, id, reference, &bindings)?;
         self.require(syntax, scope, id, argument, &applied)
@@ -341,13 +341,13 @@ impl EvidenceScope {
                 )?);
             } else {
                 let data = declaration(context, applied.family).ok_or_else(invalid)?;
-                let params = syntax.items.type_parameters(data.type_parameters);
+                let parameters = syntax.items.type_parameters(data.type_parameters);
                 let type_index = record
                     .types
                     .iter()
                     .position(|&(position, _)| {
                         argument_name(syntax, field.type_reference)
-                            == Some(params[position as usize].name.as_str(syntax))
+                            == Some(parameters[position as usize].name.as_str(syntax))
                     })
                     .ok_or_else(invalid)?;
                 let expected = applied.types[type_index].as_ref();
@@ -417,18 +417,19 @@ impl EvidenceScope {
         if name(syntax, body) != Some(param.name.as_str(syntax)) {
             return Err(invalid());
         }
-        let args = static_arguments(syntax, call);
-        let params = syntax.items.type_parameters(definition.type_parameters);
-        if args.len() != params.len() {
+        let arguments = static_arguments(syntax, call);
+        let parameters = syntax.items.type_parameters(definition.type_parameters);
+        if arguments.len() != parameters.len() {
             return Err(invalid());
         }
-        let bindings: Vec<_> = params
+        let bindings: Vec<_> = parameters
             .iter()
             .map(|param| param.name.as_str(syntax))
-            .zip(args)
+            .zip(arguments)
             .collect();
-        for ty in [param.ty, definition.result] {
-            let MathematicalTypeNode::Ordinary(reference) = syntax.items.mathematical_type(ty)
+        for value_type in [param.ty, definition.result] {
+            let MathematicalTypeNode::Ordinary(reference) =
+                syntax.items.mathematical_type(value_type)
             else {
                 return Err(invalid());
             };

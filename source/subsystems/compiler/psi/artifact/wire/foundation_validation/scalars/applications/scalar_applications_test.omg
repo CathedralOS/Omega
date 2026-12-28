@@ -1,4 +1,4 @@
-use scalar_applications.omg as sa;
+use scalar_applications.omg;
 
 public trait ScalarApplicationsTests {
     machine run()
@@ -23,11 +23,11 @@ public machine test_catalog_subjects_and_observations()
     satisfies ScalarApplicationsTests::run
     crashes? Trap
 {
-    let apps_ok: [|sa|::ScalarAppSpec; 2] = [
-        |sa|::ScalarAppSpec {
-            kind: |sa|::APP_LAYOUT_OBS,
+    let apps_ok: [|scalar_applications|::ScalarAppSpec; 2] = [
+        |scalar_applications|::ScalarAppSpec {
+            kind: |scalar_applications|::APP_LAYOUT_OBS,
             subject_known: true,
-            semantics_version: |sa|::LAYOUT_SEMANTICS_VERSION,
+            semantics_version: |scalar_applications|::LAYOUT_SEMANTICS_VERSION,
             is_fixed_u64: true,
             is_integer: true,
             entry_machine_id: 0u64,
@@ -35,8 +35,8 @@ public machine test_catalog_subjects_and_observations()
             entry_zero_args: false,
             entry_result_matches: false
         },
-        |sa|::ScalarAppSpec {
-            kind: |sa|::APP_EVALUATE,
+        |scalar_applications|::ScalarAppSpec {
+            kind: |scalar_applications|::APP_EVALUATE,
             subject_known: false,
             semantics_version: 0u32,
             is_fixed_u64: true,
@@ -47,49 +47,57 @@ public machine test_catalog_subjects_and_observations()
             entry_result_matches: true
         }
     ];
-    require_true(|sa|::validate_scalar_application_catalog(@apps_ok[..]) == |sa|::ERR_OK);
+    require_true(|scalar_applications|::validate_scalar_application_catalog(@apps_ok[..]) == |scalar_applications|::ERR_OK);
 
-    let apps_bad_ver: [|sa|::ScalarAppSpec; 1] = [|sa|::ScalarAppSpec { kind: |sa|::APP_LAYOUT_OBS, subject_known: true, semantics_version: 99u32, is_fixed_u64: true, is_integer: true, entry_machine_id: 0u64, entry_is_machine: false, entry_zero_args: false, entry_result_matches: false }];
-    require_true(|sa|::validate_scalar_application_catalog(@apps_bad_ver[..]) == |sa|::ERR_LAYOUT_VERSION);
+    let apps_bad_ver: [|scalar_applications|::ScalarAppSpec; 1] = [|scalar_applications|::ScalarAppSpec { kind: |scalar_applications|::APP_LAYOUT_OBS, subject_known: true, semantics_version: 99u32, is_fixed_u64: true, is_integer: true, entry_machine_id: 0u64, entry_is_machine: false, entry_zero_args: false, entry_result_matches: false }];
+    require_true(|scalar_applications|::validate_scalar_application_catalog(@apps_bad_ver[..]) == |scalar_applications|::ERR_LAYOUT_VERSION);
 
-    let subjects_ok: [|sa|::ConditionSubjectSpec; 2] = [
-        |sa|::ConditionSubjectSpec { kind: |sa|::SUBJ_MODULE, id: 0u64, present: false },
-        |sa|::ConditionSubjectSpec { kind: |sa|::SUBJ_DECLARATION, id: 1u64, present: true }
+    let subjects_ok: [|scalar_applications|::ConditionSubjectSpec; 2] = [
+        |scalar_applications|::ConditionSubjectSpec {
+            kind: |scalar_applications|::SUBJ_MODULE,
+            id: 0u64,
+            present: false
+        },
+        |scalar_applications|::ConditionSubjectSpec {
+            kind: |scalar_applications|::SUBJ_DECLARATION,
+            id: 1u64,
+            present: true
+        }
     ];
-    let obs_ok: [|sa|::RangeObsSpec; 3] = [
-        |sa|::RangeObsSpec {
-            kind: |sa|::OBS_LITERAL,
+    let obs_ok: [|scalar_applications|::RangeObsSpec; 3] = [
+        |scalar_applications|::RangeObsSpec {
+            kind: |scalar_applications|::OBS_LITERAL,
             app_idx: 0u64,
             machine_id: 0u64,
             is_integer: true,
             occurrence_matches: false
         },
-        |sa|::RangeObsSpec {
-            kind: |sa|::OBS_APPLICATION,
+        |scalar_applications|::RangeObsSpec {
+            kind: |scalar_applications|::OBS_APPLICATION,
             app_idx: 0u64,
             machine_id: 0u64,
             is_integer: true,
             occurrence_matches: false
         },
-        |sa|::RangeObsSpec {
-            kind: |sa|::OBS_ENTRY_RESULT,
+        |scalar_applications|::RangeObsSpec {
+            kind: |scalar_applications|::OBS_ENTRY_RESULT,
             app_idx: 1u64,
             machine_id: 7u64,
             is_integer: true,
             occurrence_matches: true
         }
     ];
-    let obs_wrong_machine: [|sa|::RangeObsSpec; 1] = [|sa|::RangeObsSpec { kind: |sa|::OBS_ENTRY_RESULT, app_idx: 1u64, machine_id: 8u64, is_integer: true, occurrence_matches: true }];
-    require_true(|sa|::validate_subjects_and_observations(@subjects_ok[..], @apps_ok[..], @obs_ok[..]) == |sa|::ERR_OK);
-    require_true(|sa|::validate_subjects_and_observations(@subjects_ok[..], @apps_ok[..], @obs_wrong_machine[..]) == |sa|::ERR_OBS_ENTRY_MISMATCH);
+    let obs_wrong_machine: [|scalar_applications|::RangeObsSpec; 1] = [|scalar_applications|::RangeObsSpec { kind: |scalar_applications|::OBS_ENTRY_RESULT, app_idx: 1u64, machine_id: 8u64, is_integer: true, occurrence_matches: true }];
+    require_true(|scalar_applications|::validate_subjects_and_observations(@subjects_ok[..], @apps_ok[..], @obs_ok[..]) == |scalar_applications|::ERR_OK);
+    require_true(|scalar_applications|::validate_subjects_and_observations(@subjects_ok[..], @apps_ok[..], @obs_wrong_machine[..]) == |scalar_applications|::ERR_OBS_ENTRY_MISMATCH);
 
     // Unknown application, subject, and observation kind tags fail closed.
-    let apps_bad_kind: [|sa|::ScalarAppSpec; 1] = [|sa|::ScalarAppSpec { kind: 99u32, subject_known: true, semantics_version: 1u32, is_fixed_u64: true, is_integer: true, entry_machine_id: 7u64, entry_is_machine: true, entry_zero_args: true, entry_result_matches: true }];
-    require_true(|sa|::validate_scalar_application_catalog(@apps_bad_kind[..]) == |sa|::ERR_INVALID_KIND);
-    let subjects_bad_kind: [|sa|::ConditionSubjectSpec; 1] = [|sa|::ConditionSubjectSpec { kind: 99u32, id: 1u64, present: true }];
-    require_true(|sa|::validate_subjects_and_observations(@subjects_bad_kind[..], @apps_ok[..], @obs_ok[..]) == |sa|::ERR_INVALID_KIND);
-    let obs_bad_kind: [|sa|::RangeObsSpec; 1] = [|sa|::RangeObsSpec { kind: 99u32, app_idx: 1u64, machine_id: 7u64, is_integer: true, occurrence_matches: true }];
-    require_true(|sa|::validate_subjects_and_observations(@subjects_ok[..], @apps_ok[..], @obs_bad_kind[..]) == |sa|::ERR_INVALID_KIND);
+    let apps_bad_kind: [|scalar_applications|::ScalarAppSpec; 1] = [|scalar_applications|::ScalarAppSpec { kind: 99u32, subject_known: true, semantics_version: 1u32, is_fixed_u64: true, is_integer: true, entry_machine_id: 7u64, entry_is_machine: true, entry_zero_args: true, entry_result_matches: true }];
+    require_true(|scalar_applications|::validate_scalar_application_catalog(@apps_bad_kind[..]) == |scalar_applications|::ERR_INVALID_KIND);
+    let subjects_bad_kind: [|scalar_applications|::ConditionSubjectSpec; 1] = [|scalar_applications|::ConditionSubjectSpec { kind: 99u32, id: 1u64, present: true }];
+    require_true(|scalar_applications|::validate_subjects_and_observations(@subjects_bad_kind[..], @apps_ok[..], @obs_ok[..]) == |scalar_applications|::ERR_INVALID_KIND);
+    let obs_bad_kind: [|scalar_applications|::RangeObsSpec; 1] = [|scalar_applications|::RangeObsSpec { kind: 99u32, app_idx: 1u64, machine_id: 7u64, is_integer: true, occurrence_matches: true }];
+    require_true(|scalar_applications|::validate_subjects_and_observations(@subjects_ok[..], @apps_ok[..], @obs_bad_kind[..]) == |scalar_applications|::ERR_INVALID_KIND);
 }
 
 public machine test_pending_conditions_ranges_and_operator_demands()
@@ -101,16 +109,32 @@ public machine test_pending_conditions_ranges_and_operator_demands()
     let preds: [u64; 2] = [100u64, 200u64];
     let preds_dup: [u64; 2] = [100u64, 100u64];
     let ranges: [u64; 1] = [300u64];
-    let lc: [|sa|::ExpectedPredicateSpec; 1] = [|sa|::ExpectedPredicateSpec { is_decl_subject: true, owner_id: 5u64, predicate_hash: 100u64 }];
-    let ae: [|sa|::ExpectedPredicateSpec; 1] = [|sa|::ExpectedPredicateSpec { is_decl_subject: true, owner_id: 12u64, predicate_hash: 200u64 }];
-    let tr_ok: [|sa|::ExpectedRangeSpec; 1] = [|sa|::ExpectedRangeSpec { machine_id: 2u64, obligation_id: 1u64, owner_id: 20u64, range_hash: 300u64 }];
-    let tr_missing_owner: [|sa|::ExpectedRangeSpec; 1] = [|sa|::ExpectedRangeSpec { machine_id: 2u64, obligation_id: 1u64, owner_id: 99u64, range_hash: 300u64 }];
-    let tr_below_owner: [|sa|::ExpectedRangeSpec; 1] = [|sa|::ExpectedRangeSpec { machine_id: 2u64, obligation_id: 1u64, owner_id: 1u64, range_hash: 300u64 }];
-    require_true(|sa|::validate_pending_conditions_and_ranges(@pending_raw[..], @mutable scratch[..], @preds[..], @ranges[..], @lc[..], @ae[..], @tr_ok[..]) == |sa|::ERR_OK);
+    let lc: [|scalar_applications|::ExpectedPredicateSpec; 1] = [|scalar_applications|::ExpectedPredicateSpec { is_decl_subject: true, owner_id: 5u64, predicate_hash: 100u64 }];
+    let ae: [|scalar_applications|::ExpectedPredicateSpec; 1] = [|scalar_applications|::ExpectedPredicateSpec { is_decl_subject: true, owner_id: 12u64, predicate_hash: 200u64 }];
+    let tr_ok: [|scalar_applications|::ExpectedRangeSpec; 1] = [|scalar_applications|::ExpectedRangeSpec { machine_id: 2u64, obligation_id: 1u64, owner_id: 20u64, range_hash: 300u64 }];
+    let tr_missing_owner: [|scalar_applications|::ExpectedRangeSpec; 1] = [|scalar_applications|::ExpectedRangeSpec { machine_id: 2u64, obligation_id: 1u64, owner_id: 99u64, range_hash: 300u64 }];
+    let tr_below_owner: [|scalar_applications|::ExpectedRangeSpec; 1] = [|scalar_applications|::ExpectedRangeSpec { machine_id: 2u64, obligation_id: 1u64, owner_id: 1u64, range_hash: 300u64 }];
+    require_true(|scalar_applications|::validate_pending_conditions_and_ranges(
+        @pending_raw[..],
+        @mutable scratch[..],
+        @preds[..],
+        @ranges[..],
+        @lc[..],
+        @ae[..],
+        @tr_ok[..]
+    ) == |scalar_applications|::ERR_OK);
     // Duplicate predicate fails layout call uniqueness check (count == 2 != 1).
-    require_true(|sa|::validate_pending_conditions_and_ranges(@pending_raw[..], @mutable scratch[..], @preds_dup[..], @ranges[..], @lc[..], @ae[..], @tr_ok[..]) == |sa|::ERR_PENDING_LAYOUT_CALL);
+    require_true(|scalar_applications|::validate_pending_conditions_and_ranges(
+        @pending_raw[..],
+        @mutable scratch[..],
+        @preds_dup[..],
+        @ranges[..],
+        @lc[..],
+        @ae[..],
+        @tr_ok[..]
+    ) == |scalar_applications|::ERR_PENDING_LAYOUT_CALL);
     // Target range with non-pending owner (above & below range) fails lookup.
-    require_true(|sa|::validate_pending_conditions_and_ranges(
+    require_true(|scalar_applications|::validate_pending_conditions_and_ranges(
         @pending_raw[..],
         @mutable scratch[..],
         @preds[..],
@@ -118,8 +142,8 @@ public machine test_pending_conditions_ranges_and_operator_demands()
         @lc[..],
         @ae[..],
         @tr_missing_owner[..]
-    ) == |sa|::ERR_PENDING_TARGET_RANGE);
-    require_true(|sa|::validate_pending_conditions_and_ranges(
+    ) == |scalar_applications|::ERR_PENDING_TARGET_RANGE);
+    require_true(|scalar_applications|::validate_pending_conditions_and_ranges(
         @pending_raw[..],
         @mutable scratch[..],
         @preds[..],
@@ -127,22 +151,22 @@ public machine test_pending_conditions_ranges_and_operator_demands()
         @lc[..],
         @ae[..],
         @tr_below_owner[..]
-    ) == |sa|::ERR_PENDING_TARGET_RANGE);
+    ) == |scalar_applications|::ERR_PENDING_TARGET_RANGE);
 
     // Operator association: fast path on empty demands & binary search on sorted demands.
-    let ops: [|sa|::BoundaryCallOpSpec; 2] = [
-        |sa|::BoundaryCallOpSpec { op_id: 10u64, boundary_id: 3u64 },
-        |sa|::BoundaryCallOpSpec { op_id: 20u64, boundary_id: 4u64 }
+    let operations: [|scalar_applications|::BoundaryCallOpSpec; 2] = [
+        |scalar_applications|::BoundaryCallOpSpec { op_id: 10u64, boundary_id: 3u64 },
+        |scalar_applications|::BoundaryCallOpSpec { op_id: 20u64, boundary_id: 4u64 }
     ];
-    let demands_ok: [|sa|::BoundaryDemandSpec; 2] = [
-        |sa|::BoundaryDemandSpec { op_id: 10u64, requirement_hash: 555u64 },
-        |sa|::BoundaryDemandSpec { op_id: 20u64, requirement_hash: 999u64 }
+    let demands_ok: [|scalar_applications|::BoundaryDemandSpec; 2] = [
+        |scalar_applications|::BoundaryDemandSpec { op_id: 10u64, requirement_hash: 555u64 },
+        |scalar_applications|::BoundaryDemandSpec { op_id: 20u64, requirement_hash: 999u64 }
     ];
-    let demands_bad: [|sa|::BoundaryDemandSpec; 1] = [|sa|::BoundaryDemandSpec { op_id: 10u64, requirement_hash: 777u64 }];
-    let no_demands: [|sa|::BoundaryDemandSpec; 0] = [];
-    require_true(|sa|::validate_operator_association(true, true, true, 3u64, 555u64, @ops[..], @no_demands[..]) == |sa|::ERR_OK);
-    require_true(|sa|::validate_operator_association(true, true, true, 3u64, 555u64, @ops[..], @demands_ok[..]) == |sa|::ERR_OK);
-    require_true(|sa|::validate_operator_association(true, true, true, 3u64, 555u64, @ops[..], @demands_bad[..]) == |sa|::ERR_OPERATOR_DEMAND);
+    let demands_bad: [|scalar_applications|::BoundaryDemandSpec; 1] = [|scalar_applications|::BoundaryDemandSpec { op_id: 10u64, requirement_hash: 777u64 }];
+    let no_demands: [|scalar_applications|::BoundaryDemandSpec; 0] = [];
+    require_true(|scalar_applications|::validate_operator_association(true, true, true, 3u64, 555u64, @operations[..], @no_demands[..]) == |scalar_applications|::ERR_OK);
+    require_true(|scalar_applications|::validate_operator_association(true, true, true, 3u64, 555u64, @operations[..], @demands_ok[..]) == |scalar_applications|::ERR_OK);
+    require_true(|scalar_applications|::validate_operator_association(true, true, true, 3u64, 555u64, @operations[..], @demands_bad[..]) == |scalar_applications|::ERR_OPERATOR_DEMAND);
 }
 
 public machine test_sealed_operation_proofs_for_target_ranges()
@@ -156,15 +180,15 @@ public machine test_sealed_operation_proofs_for_target_ranges()
     // unsealed companion obligation.
     let empty_u64: [u64; 0] = [];
     mutable scratch_u64: [u64; 2];
-    let empty_preds: [|sa|::ExpectedPredicateSpec; 0] = [];
+    let empty_preds: [|scalar_applications|::ExpectedPredicateSpec; 0] = [];
     let caller_id: u64 = 2u64;
     let evaluator_id: u64 = 1u64;
-    let omitted_range: [|sa|::ExpectedRangeSpec; 1] = [|sa|::ExpectedRangeSpec { machine_id: caller_id, obligation_id: 1u64, owner_id: 77u64, range_hash: 901u64 }];
-    let no_seals: [|sa|::SealedOperationCoord; 0] = [];
-    mutable scratch_seals: [|sa|::SealedOperationCoord; 4];
+    let omitted_range: [|scalar_applications|::ExpectedRangeSpec; 1] = [|scalar_applications|::ExpectedRangeSpec { machine_id: caller_id, obligation_id: 1u64, owner_id: 77u64, range_hash: 901u64 }];
+    let no_seals: [|scalar_applications|::SealedOperationCoord; 0] = [];
+    mutable scratch_seals: [|scalar_applications|::SealedOperationCoord; 4];
 
     // 1. Standalone unsealed semantic module still requires the pending target range.
-    require_true(|sa|::validate_pending_conditions_and_ranges(
+    require_true(|scalar_applications|::validate_pending_conditions_and_ranges(
         @empty_u64[..],
         @mutable scratch_u64[..],
         @empty_u64[..],
@@ -172,8 +196,8 @@ public machine test_sealed_operation_proofs_for_target_ranges()
         @empty_preds[..],
         @empty_preds[..],
         @omitted_range[..]
-    ) == |sa|::ERR_PENDING_TARGET_RANGE);
-    require_true(|sa|::validate_pending_conditions_and_ranges_with_seals(
+    ) == |scalar_applications|::ERR_PENDING_TARGET_RANGE);
+    require_true(|scalar_applications|::validate_pending_conditions_and_ranges_with_seals(
         @empty_u64[..],
         @mutable scratch_u64[..],
         @empty_u64[..],
@@ -183,16 +207,16 @@ public machine test_sealed_operation_proofs_for_target_ranges()
         @omitted_range[..],
         @no_seals[..],
         @mutable scratch_seals[..]
-    ) == |sa|::ERR_PENDING_TARGET_RANGE);
+    ) == |scalar_applications|::ERR_PENDING_TARGET_RANGE);
 
     // 2. Unsorted + duplicate seals containing `(caller_id, 1)` discharge the omitted range.
-    let matching_seals: [|sa|::SealedOperationCoord; 4] = [
-        |sa|::SealedOperationCoord { machine_id: 5u64, obligation_id: 3u64 },
-        |sa|::SealedOperationCoord { machine_id: caller_id, obligation_id: 1u64 },
-        |sa|::SealedOperationCoord { machine_id: evaluator_id, obligation_id: 4u64 },
-        |sa|::SealedOperationCoord { machine_id: caller_id, obligation_id: 1u64 }
+    let matching_seals: [|scalar_applications|::SealedOperationCoord; 4] = [
+        |scalar_applications|::SealedOperationCoord { machine_id: 5u64, obligation_id: 3u64 },
+        |scalar_applications|::SealedOperationCoord { machine_id: caller_id, obligation_id: 1u64 },
+        |scalar_applications|::SealedOperationCoord { machine_id: evaluator_id, obligation_id: 4u64 },
+        |scalar_applications|::SealedOperationCoord { machine_id: caller_id, obligation_id: 1u64 }
     ];
-    require_true(|sa|::validate_pending_conditions_and_ranges_with_seals(
+    require_true(|scalar_applications|::validate_pending_conditions_and_ranges_with_seals(
         @empty_u64[..],
         @mutable scratch_u64[..],
         @empty_u64[..],
@@ -202,12 +226,12 @@ public machine test_sealed_operation_proofs_for_target_ranges()
         @omitted_range[..],
         @matching_seals[..],
         @mutable scratch_seals[..]
-    ) == |sa|::ERR_OK);
+    ) == |scalar_applications|::ERR_OK);
 
     // 3. Wrong machine (`evaluator_id`, 1) and wrong obligation (`caller_id`, 2) fail closed.
-    let wrong_machine: [|sa|::SealedOperationCoord; 1] = [|sa|::SealedOperationCoord { machine_id: evaluator_id, obligation_id: 1u64 }];
-    let wrong_obligation: [|sa|::SealedOperationCoord; 1] = [|sa|::SealedOperationCoord { machine_id: caller_id, obligation_id: 2u64 }];
-    require_true(|sa|::validate_pending_conditions_and_ranges_with_seals(
+    let wrong_machine: [|scalar_applications|::SealedOperationCoord; 1] = [|scalar_applications|::SealedOperationCoord { machine_id: evaluator_id, obligation_id: 1u64 }];
+    let wrong_obligation: [|scalar_applications|::SealedOperationCoord; 1] = [|scalar_applications|::SealedOperationCoord { machine_id: caller_id, obligation_id: 2u64 }];
+    require_true(|scalar_applications|::validate_pending_conditions_and_ranges_with_seals(
         @empty_u64[..],
         @mutable scratch_u64[..],
         @empty_u64[..],
@@ -217,8 +241,8 @@ public machine test_sealed_operation_proofs_for_target_ranges()
         @omitted_range[..],
         @wrong_machine[..],
         @mutable scratch_seals[..]
-    ) == |sa|::ERR_PENDING_TARGET_RANGE);
-    require_true(|sa|::validate_pending_conditions_and_ranges_with_seals(
+    ) == |scalar_applications|::ERR_PENDING_TARGET_RANGE);
+    require_true(|scalar_applications|::validate_pending_conditions_and_ranges_with_seals(
         @empty_u64[..],
         @mutable scratch_u64[..],
         @empty_u64[..],
@@ -228,12 +252,12 @@ public machine test_sealed_operation_proofs_for_target_ranges()
         @omitted_range[..],
         @wrong_obligation[..],
         @mutable scratch_seals[..]
-    ) == |sa|::ERR_PENDING_TARGET_RANGE);
+    ) == |scalar_applications|::ERR_PENDING_TARGET_RANGE);
 
     // 4. Zero coordinates never match even if a malformed zero seal is supplied.
-    let zero_range: [|sa|::ExpectedRangeSpec; 1] = [|sa|::ExpectedRangeSpec { machine_id: 0u64, obligation_id: 1u64, owner_id: 77u64, range_hash: 901u64 }];
-    let zero_seal: [|sa|::SealedOperationCoord; 1] = [|sa|::SealedOperationCoord { machine_id: 0u64, obligation_id: 1u64 }];
-    require_true(|sa|::validate_pending_conditions_and_ranges_with_seals(
+    let zero_range: [|scalar_applications|::ExpectedRangeSpec; 1] = [|scalar_applications|::ExpectedRangeSpec { machine_id: 0u64, obligation_id: 1u64, owner_id: 77u64, range_hash: 901u64 }];
+    let zero_seal: [|scalar_applications|::SealedOperationCoord; 1] = [|scalar_applications|::SealedOperationCoord { machine_id: 0u64, obligation_id: 1u64 }];
+    require_true(|scalar_applications|::validate_pending_conditions_and_ranges_with_seals(
         @empty_u64[..],
         @mutable scratch_u64[..],
         @empty_u64[..],
@@ -243,17 +267,17 @@ public machine test_sealed_operation_proofs_for_target_ranges()
         @zero_range[..],
         @zero_seal[..],
         @mutable scratch_seals[..]
-    ) == |sa|::ERR_PENDING_TARGET_RANGE);
+    ) == |scalar_applications|::ERR_PENDING_TARGET_RANGE);
 
     // 5. Mixed sealed + unsealed ranges still require the unsealed range, and tiny scratch returns ERR_CAPACITY.
-    let two_ranges: [|sa|::ExpectedRangeSpec; 2] = [
-        |sa|::ExpectedRangeSpec {
+    let two_ranges: [|scalar_applications|::ExpectedRangeSpec; 2] = [
+        |scalar_applications|::ExpectedRangeSpec {
             machine_id: caller_id,
             obligation_id: 1u64,
             owner_id: 77u64,
             range_hash: 901u64
         },
-        |sa|::ExpectedRangeSpec {
+        |scalar_applications|::ExpectedRangeSpec {
             machine_id: caller_id,
             obligation_id: 2u64,
             owner_id: 88u64,
@@ -262,7 +286,7 @@ public machine test_sealed_operation_proofs_for_target_ranges()
     ];
     let pending_second: [u64; 1] = [88u64];
     let ranges_second: [u64; 1] = [902u64];
-    require_true(|sa|::validate_pending_conditions_and_ranges_with_seals(
+    require_true(|scalar_applications|::validate_pending_conditions_and_ranges_with_seals(
         @empty_u64[..],
         @mutable scratch_u64[..],
         @empty_u64[..],
@@ -272,8 +296,8 @@ public machine test_sealed_operation_proofs_for_target_ranges()
         @two_ranges[..],
         @matching_seals[..],
         @mutable scratch_seals[..]
-    ) == |sa|::ERR_PENDING_TARGET_RANGE);
-    require_true(|sa|::validate_pending_conditions_and_ranges_with_seals(
+    ) == |scalar_applications|::ERR_PENDING_TARGET_RANGE);
+    require_true(|scalar_applications|::validate_pending_conditions_and_ranges_with_seals(
         @pending_second[..],
         @mutable scratch_u64[..],
         @empty_u64[..],
@@ -283,9 +307,9 @@ public machine test_sealed_operation_proofs_for_target_ranges()
         @two_ranges[..],
         @matching_seals[..],
         @mutable scratch_seals[..]
-    ) == |sa|::ERR_OK);
-    mutable tiny_seal_scratch: [|sa|::SealedOperationCoord; 1];
-    require_true(|sa|::validate_pending_conditions_and_ranges_with_seals(
+    ) == |scalar_applications|::ERR_OK);
+    mutable tiny_seal_scratch: [|scalar_applications|::SealedOperationCoord; 1];
+    require_true(|scalar_applications|::validate_pending_conditions_and_ranges_with_seals(
         @empty_u64[..],
         @mutable scratch_u64[..],
         @empty_u64[..],
@@ -295,7 +319,7 @@ public machine test_sealed_operation_proofs_for_target_ranges()
         @omitted_range[..],
         @matching_seals[..],
         @mutable tiny_seal_scratch[..]
-    ) == |sa|::ERR_CAPACITY);
+    ) == |scalar_applications|::ERR_CAPACITY);
 }
 
 public machine test_pending_and_sealed_heapsorts_72()
@@ -304,12 +328,12 @@ public machine test_pending_and_sealed_heapsorts_72()
 {
     mutable pending72: [u64; 72];
     mutable scratch_u64: [u64; 72];
-    mutable seals72: [|sa|::SealedOperationCoord; 72];
-    mutable scratch_seals: [|sa|::SealedOperationCoord; 72];
+    mutable seals72: [|scalar_applications|::SealedOperationCoord; 72];
+    mutable scratch_seals: [|scalar_applications|::SealedOperationCoord; 72];
     mutable range_hashes: [u64; 12];
-    mutable expected_ranges: [|sa|::ExpectedRangeSpec; 24];
+    mutable expected_ranges: [|scalar_applications|::ExpectedRangeSpec; 24];
     let empty_u64: [u64; 0] = [];
-    let empty_preds: [|sa|::ExpectedPredicateSpec; 0] = [];
+    let empty_preds: [|scalar_applications|::ExpectedPredicateSpec; 0] = [];
 
     // 72 unsorted pending owners (48 unique 100..570 step 10 + 24 dups) and
     // 72 unsorted sealed operation coords (48 unique across 6 machines x 8 obligations + 24 dups).
@@ -318,7 +342,7 @@ public machine test_pending_and_sealed_heapsorts_72()
     fill_expected_24(@mutable range_hashes[..], @mutable expected_ranges[..], 0u64);
 
     // 12 ranges matched by pending owners + 12 ranges discharged by sealed coordinates -> ERR_OK.
-    require_true(|sa|::validate_pending_conditions_and_ranges_with_seals(
+    require_true(|scalar_applications|::validate_pending_conditions_and_ranges_with_seals(
         @pending72[..],
         @mutable scratch_u64[..],
         @empty_u64[..],
@@ -328,12 +352,12 @@ public machine test_pending_and_sealed_heapsorts_72()
         @expected_ranges[..],
         @seals72[..],
         @mutable scratch_seals[..]
-    ) == |sa|::ERR_OK);
+    ) == |scalar_applications|::ERR_OK);
 
     // Fail-closed twin 1: changing a pending-backed range's owner to a non-pending ID fails closed.
     let saved_owner: u64 = expected_ranges[5u64].owner_id;
     expected_ranges[5u64].owner_id = 9999u64;
-    require_true(|sa|::validate_pending_conditions_and_ranges_with_seals(
+    require_true(|scalar_applications|::validate_pending_conditions_and_ranges_with_seals(
         @pending72[..],
         @mutable scratch_u64[..],
         @empty_u64[..],
@@ -343,13 +367,13 @@ public machine test_pending_and_sealed_heapsorts_72()
         @expected_ranges[..],
         @seals72[..],
         @mutable scratch_seals[..]
-    ) == |sa|::ERR_PENDING_TARGET_RANGE);
+    ) == |scalar_applications|::ERR_PENDING_TARGET_RANGE);
     expected_ranges[5u64].owner_id = saved_owner;
 
     // Fail-closed twin 2: changing a sealed-backed range's obligation to an unsealed ID fails closed.
     let saved_ob: u64 = expected_ranges[18u64].obligation_id;
     expected_ranges[18u64].obligation_id = 99u64;
-    require_true(|sa|::validate_pending_conditions_and_ranges_with_seals(
+    require_true(|scalar_applications|::validate_pending_conditions_and_ranges_with_seals(
         @pending72[..],
         @mutable scratch_u64[..],
         @empty_u64[..],
@@ -359,11 +383,11 @@ public machine test_pending_and_sealed_heapsorts_72()
         @expected_ranges[..],
         @seals72[..],
         @mutable scratch_seals[..]
-    ) == |sa|::ERR_PENDING_TARGET_RANGE);
+    ) == |scalar_applications|::ERR_PENDING_TARGET_RANGE);
     expected_ranges[18u64].obligation_id = saved_ob;
 
     // Restored valid inputs succeed again with reused dirty scratch.
-    require_true(|sa|::validate_pending_conditions_and_ranges_with_seals(
+    require_true(|scalar_applications|::validate_pending_conditions_and_ranges_with_seals(
         @pending72[..],
         @mutable scratch_u64[..],
         @empty_u64[..],
@@ -373,7 +397,7 @@ public machine test_pending_and_sealed_heapsorts_72()
         @expected_ranges[..],
         @seals72[..],
         @mutable scratch_seals[..]
-    ) == |sa|::ERR_OK);
+    ) == |scalar_applications|::ERR_OK);
 
     machine fill_pending_72(
         destination: @mutable [u64],
@@ -396,7 +420,7 @@ public machine test_pending_and_sealed_heapsorts_72()
     }
 
     machine fill_seals_72(
-        destination: @mutable [|sa|::SealedOperationCoord],
+        destination: @mutable [|scalar_applications|::SealedOperationCoord],
         index: u64
     )
         requires destination.length == 72u64 && index <= 72u64
@@ -409,7 +433,7 @@ public machine test_pending_and_sealed_heapsorts_72()
                     true -> (index * 29u64 + 13u64) % 48u64,
                     false -> ((index - 48u64) * 17u64 + 1u64) % 48u64
                 };
-                destination[index] = |sa|::SealedOperationCoord {
+                destination[index] = |scalar_applications|::SealedOperationCoord {
                     machine_id: (key / 8u64) + 1u64,
                     obligation_id: (key % 8u64) + 1u64
                 };
@@ -420,7 +444,7 @@ public machine test_pending_and_sealed_heapsorts_72()
 
     machine fill_expected_24(
         hashes: @mutable [u64],
-        ranges: @mutable [|sa|::ExpectedRangeSpec],
+        ranges: @mutable [|scalar_applications|::ExpectedRangeSpec],
         index: u64
     )
         requires hashes.length == 12u64 && ranges.length == 24u64 && index <= 24u64
@@ -433,7 +457,7 @@ public machine test_pending_and_sealed_heapsorts_72()
                     true -> {
                         let handle: u64 = 5000u64 + index;
                         hashes[index] = handle;
-                        ranges[index] = |sa|::ExpectedRangeSpec {
+                        ranges[index] = |scalar_applications|::ExpectedRangeSpec {
                             machine_id: 99u64,
                             obligation_id: 99u64,
                             owner_id: 100u64 + (index * 4u64) * 10u64,
@@ -442,7 +466,7 @@ public machine test_pending_and_sealed_heapsorts_72()
                     },
                     false -> {
                         let key: u64 = (index - 12u64) * 4u64;
-                        ranges[index] = |sa|::ExpectedRangeSpec {
+                        ranges[index] = |scalar_applications|::ExpectedRangeSpec {
                             machine_id: (key / 8u64) + 1u64,
                             obligation_id: (key % 8u64) + 1u64,
                             owner_id: 8888u64,

@@ -1,5 +1,5 @@
 use token_wait.omg;
-use sync_model.omg as sm;
+use sync_model.omg;
 
 public trait SyncModelTests {
     machine run()
@@ -31,8 +31,8 @@ machine make_masked_edge(
     to_block: u64,
     must_unmask: bool8,
     consumed_wake_edge: bool8
-) -> |sm|::MaskedCfgEdgeRow {
-    |sm|::MaskedCfgEdgeRow {
+) -> |sync_model|::MaskedCfgEdgeRow {
+    |sync_model|::MaskedCfgEdgeRow {
         from_block: from_block,
         to_block: to_block,
         must_unmask: must_unmask,
@@ -41,8 +41,8 @@ machine make_masked_edge(
 }
 
 machine check_sound_v_loop(
-    eff: |sm|::WriteEffectRow,
-    pred: |sm|::ValuePredicateRow,
+    eff: |sync_model|::WriteEffectRow,
+    pred: |sync_model|::ValuePredicateRow,
     entry_value: u64
 ) -> bool8
     requires entry_value <= 16u64
@@ -74,7 +74,7 @@ machine check_sound_v_loop(
 }
 
 machine check_sound_val_loop(
-    eff: |sm|::WriteEffectRow,
+    eff: |sync_model|::WriteEffectRow,
     p_kind: u64,
     mask: u64,
     item_value: u64
@@ -85,8 +85,8 @@ machine check_sound_val_loop(
     let outcome: bool8 = match item_value < 4u64 {
         false -> true,
         true -> {
-            let pred: |sm|::ValuePredicateRow = |sm|::ValuePredicateRow { kind: p_kind, mask: mask, value: item_value };
-            let ok: bool8 = match |sm|::write_effect_implies(eff, pred) {
+            let pred: |sync_model|::ValuePredicateRow = |sync_model|::ValuePredicateRow { kind: p_kind, mask: mask, value: item_value };
+            let ok: bool8 = match |sync_model|::write_effect_implies(eff, pred) {
                 false -> true,
                 true -> check_sound_v_loop(eff, pred, 0u64)
             };
@@ -100,7 +100,7 @@ machine check_sound_val_loop(
 }
 
 machine check_sound_mask_loop(
-    eff: |sm|::WriteEffectRow,
+    eff: |sync_model|::WriteEffectRow,
     p_kind: u64,
     mask: u64
 ) -> bool8
@@ -119,7 +119,7 @@ machine check_sound_mask_loop(
 }
 
 machine check_sound_pkind_loop(
-    eff: |sm|::WriteEffectRow,
+    eff: |sync_model|::WriteEffectRow,
     p_kind: u64
 ) -> bool8
     requires p_kind <= 4u64
@@ -138,18 +138,18 @@ machine check_sound_pkind_loop(
 
 machine check_sound_eval_loop(
     e_kind: u64,
-    e_val: u64
+    e_value: u64
 ) -> bool8
-    requires e_val <= 4u64
-    terminates by 4u64 - e_val
+    requires e_value <= 4u64
+    terminates by 4u64 - e_value
 {
-    let outcome: bool8 = match e_val < 4u64 {
+    let outcome: bool8 = match e_value < 4u64 {
         false -> true,
         true -> {
-            let eff: |sm|::WriteEffectRow = |sm|::WriteEffectRow { kind: e_kind, value: e_val };
+            let eff: |sync_model|::WriteEffectRow = |sync_model|::WriteEffectRow { kind: e_kind, value: e_value };
             match check_sound_pkind_loop(eff, 0u64) {
                 false -> false,
-                true -> check_sound_eval_loop(e_kind, e_val + 1u64)
+                true -> check_sound_eval_loop(e_kind, e_value + 1u64)
             }
         }
     };
@@ -178,34 +178,34 @@ public machine test_predicates_and_masked_cycles()
     crashes? Trap
 {
     // Mirrors r11_01b_wrong_wake_bitmask_is_rejected & consuming_zero_falsifies_claim_predicate.
-    let claim_pred: |sm|::ValuePredicateRow = |sm|::ValuePredicateRow { kind: |sm|::PRED_MASK_EQ, mask: 1u64, value: 1u64 };
-    require_true(|sm|::write_effect_implies(|sm|::WriteEffectRow { kind: |sm|::EFF_FETCH_OR_CONST, value: 1u64 }, claim_pred));
-    require_true(|sm|::write_effect_implies(|sm|::WriteEffectRow { kind: |sm|::EFF_FETCH_OR_CONST, value: 3u64 }, claim_pred));
-    require_true(!|sm|::write_effect_implies(|sm|::WriteEffectRow { kind: |sm|::EFF_FETCH_OR_CONST, value: 2u64 }, claim_pred));
-    require_true(!|sm|::write_effect_implies(|sm|::WriteEffectRow { kind: |sm|::EFF_FETCH_OR_CONST, value: 0u64 }, claim_pred));
-    require_true(|sm|::write_effect_implies(|sm|::WriteEffectRow { kind: |sm|::EFF_STORE_CONST, value: 1u64 }, claim_pred));
-    require_true(!|sm|::write_effect_implies(|sm|::WriteEffectRow { kind: |sm|::EFF_STORE_CONST, value: 2u64 }, claim_pred));
-    require_true(!|sm|::write_effect_implies(|sm|::WriteEffectRow { kind: |sm|::EFF_UNKNOWN, value: 0u64 }, claim_pred));
+    let claim_pred: |sync_model|::ValuePredicateRow = |sync_model|::ValuePredicateRow { kind: |sync_model|::PRED_MASK_EQ, mask: 1u64, value: 1u64 };
+    require_true(|sync_model|::write_effect_implies(|sync_model|::WriteEffectRow { kind: |sync_model|::EFF_FETCH_OR_CONST, value: 1u64 }, claim_pred));
+    require_true(|sync_model|::write_effect_implies(|sync_model|::WriteEffectRow { kind: |sync_model|::EFF_FETCH_OR_CONST, value: 3u64 }, claim_pred));
+    require_true(!|sync_model|::write_effect_implies(|sync_model|::WriteEffectRow { kind: |sync_model|::EFF_FETCH_OR_CONST, value: 2u64 }, claim_pred));
+    require_true(!|sync_model|::write_effect_implies(|sync_model|::WriteEffectRow { kind: |sync_model|::EFF_FETCH_OR_CONST, value: 0u64 }, claim_pred));
+    require_true(|sync_model|::write_effect_implies(|sync_model|::WriteEffectRow { kind: |sync_model|::EFF_STORE_CONST, value: 1u64 }, claim_pred));
+    require_true(!|sync_model|::write_effect_implies(|sync_model|::WriteEffectRow { kind: |sync_model|::EFF_STORE_CONST, value: 2u64 }, claim_pred));
+    require_true(!|sync_model|::write_effect_implies(|sync_model|::WriteEffectRow { kind: |sync_model|::EFF_UNKNOWN, value: 0u64 }, claim_pred));
 
-    let neg_claim: |sm|::ValuePredicateRow = |sm|::predicate_negate(claim_pred);
-    require_true(|sm|::write_effect_implies(|sm|::WriteEffectRow { kind: |sm|::EFF_FETCH_AND_CONST, value: 0u64 }, neg_claim));
-    require_true(|sm|::write_effect_implies(|sm|::WriteEffectRow { kind: |sm|::EFF_STORE_CONST, value: 0u64 }, neg_claim));
-    require_true(!|sm|::write_effect_implies(|sm|::WriteEffectRow { kind: |sm|::EFF_FETCH_AND_CONST, value: 1u64 }, neg_claim));
+    let neg_claim: |sync_model|::ValuePredicateRow = |sync_model|::predicate_negate(claim_pred);
+    require_true(|sync_model|::write_effect_implies(|sync_model|::WriteEffectRow { kind: |sync_model|::EFF_FETCH_AND_CONST, value: 0u64 }, neg_claim));
+    require_true(|sync_model|::write_effect_implies(|sync_model|::WriteEffectRow { kind: |sync_model|::EFF_STORE_CONST, value: 0u64 }, neg_claim));
+    require_true(!|sync_model|::write_effect_implies(|sync_model|::WriteEffectRow { kind: |sync_model|::EFF_FETCH_AND_CONST, value: 1u64 }, neg_claim));
 
     // Exhaustive 4-bit soundness check.
     require_true(check_sound_eff_loop(0u64));
 
     // write_effect_meet preserves common bits only.
-    let m1: |sm|::WriteEffectRow = |sm|::write_effect_meet(
-        |sm|::WriteEffectRow { kind: |sm|::EFF_FETCH_OR_CONST, value: 3u64 },
-        |sm|::WriteEffectRow { kind: |sm|::EFF_FETCH_OR_CONST, value: 1u64 }
+    let effect_meet_write_result: |sync_model|::WriteEffectRow = |sync_model|::write_effect_meet(
+        |sync_model|::WriteEffectRow { kind: |sync_model|::EFF_FETCH_OR_CONST, value: 3u64 },
+        |sync_model|::WriteEffectRow { kind: |sync_model|::EFF_FETCH_OR_CONST, value: 1u64 }
     );
-    require_true(m1.kind == |sm|::EFF_FETCH_OR_CONST && m1.value == 1u64);
-    let m2: |sm|::WriteEffectRow = |sm|::write_effect_meet(
-        |sm|::WriteEffectRow { kind: |sm|::EFF_FETCH_OR_CONST, value: 2u64 },
-        |sm|::WriteEffectRow { kind: |sm|::EFF_FETCH_OR_CONST, value: 1u64 }
+    require_true(effect_meet_write_result.kind == |sync_model|::EFF_FETCH_OR_CONST && effect_meet_write_result.value == 1u64);
+    let effect_meet_write_result_2: |sync_model|::WriteEffectRow = |sync_model|::write_effect_meet(
+        |sync_model|::WriteEffectRow { kind: |sync_model|::EFF_FETCH_OR_CONST, value: 2u64 },
+        |sync_model|::WriteEffectRow { kind: |sync_model|::EFF_FETCH_OR_CONST, value: 1u64 }
     );
-    require_true(m2.kind == |sm|::EFF_UNKNOWN);
+    require_true(effect_meet_write_result_2.kind == |sync_model|::EFF_UNKNOWN);
 
     // Masked subgraph acyclicity tests (all 5 Rust unit tests).
     mutable color: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
@@ -217,16 +217,16 @@ public machine test_predicates_and_masked_cycles()
     ];
 
     let r3: [bool8; 3] = [true, true, true];
-    let valid_wait: [|sm|::MaskedCfgEdgeRow; 4] = [
+    let valid_wait: [|sync_model|::MaskedCfgEdgeRow; 4] = [
         make_masked_edge(0u64, 1u64, false, false),
         make_masked_edge(1u64, 2u64, false, false),
         make_masked_edge(1u64, 1u64, false, true),
         make_masked_edge(2u64, 1u64, true, false)
     ];
-    require_true(|sm|::masked_subgraph_is_acyclic(3u64, @r3[..], @valid_wait[..], @mutable color[..], @mutable stack_node[..], @mutable stack_edge[..]));
+    require_true(|sync_model|::masked_subgraph_is_acyclic(3u64, @r3[..], @valid_wait[..], @mutable color[..], @mutable stack_node[..], @mutable stack_edge[..]));
 
     let r5: [bool8; 5] = [true, true, true, true, true];
-    let r11_02: [|sm|::MaskedCfgEdgeRow; 6] = [
+    let r11_02: [|sync_model|::MaskedCfgEdgeRow; 6] = [
         make_masked_edge(0u64, 1u64, false, false),
         make_masked_edge(1u64, 2u64, false, false),
         make_masked_edge(2u64, 3u64, false, false),
@@ -234,16 +234,16 @@ public machine test_predicates_and_masked_cycles()
         make_masked_edge(2u64, 4u64, false, false),
         make_masked_edge(4u64, 1u64, false, false)
     ];
-    require_true(!|sm|::masked_subgraph_is_acyclic(5u64, @r5[..], @r11_02[..], @mutable color[..], @mutable stack_node[..], @mutable stack_edge[..]));
+    require_true(!|sync_model|::masked_subgraph_is_acyclic(5u64, @r5[..], @r11_02[..], @mutable color[..], @mutable stack_node[..], @mutable stack_edge[..]));
 
     let r2: [bool8; 2] = [true, true];
-    let self_loop: [|sm|::MaskedCfgEdgeRow; 2] = [
+    let self_loop: [|sync_model|::MaskedCfgEdgeRow; 2] = [
         make_masked_edge(0u64, 1u64, false, false),
         make_masked_edge(1u64, 1u64, false, false)
     ];
-    require_true(!|sm|::masked_subgraph_is_acyclic(2u64, @r2[..], @self_loop[..], @mutable color[..], @mutable stack_node[..], @mutable stack_edge[..]));
+    require_true(!|sync_model|::masked_subgraph_is_acyclic(2u64, @r2[..], @self_loop[..], @mutable color[..], @mutable stack_node[..], @mutable stack_edge[..]));
 
-    let multi_hop: [|sm|::MaskedCfgEdgeRow; 6] = [
+    let multi_hop: [|sync_model|::MaskedCfgEdgeRow; 6] = [
         make_masked_edge(0u64, 1u64, false, false),
         make_masked_edge(1u64, 2u64, false, false),
         make_masked_edge(2u64, 3u64, false, false),
@@ -251,16 +251,16 @@ public machine test_predicates_and_masked_cycles()
         make_masked_edge(1u64, 4u64, false, false),
         make_masked_edge(4u64, 1u64, true, false)
     ];
-    require_true(!|sm|::masked_subgraph_is_acyclic(5u64, @r5[..], @multi_hop[..], @mutable color[..], @mutable stack_node[..], @mutable stack_edge[..]));
+    require_true(!|sync_model|::masked_subgraph_is_acyclic(5u64, @r5[..], @multi_hop[..], @mutable color[..], @mutable stack_node[..], @mutable stack_edge[..]));
 
     let r4_partial: [bool8; 4] = [true, true, false, false];
-    let unreach_cycle: [|sm|::MaskedCfgEdgeRow; 4] = [
+    let unreach_cycle: [|sync_model|::MaskedCfgEdgeRow; 4] = [
         make_masked_edge(0u64, 1u64, false, false),
         make_masked_edge(1u64, 0u64, true, false),
         make_masked_edge(2u64, 3u64, false, false),
         make_masked_edge(3u64, 2u64, false, false)
     ];
-    require_true(|sm|::masked_subgraph_is_acyclic(
+    require_true(|sync_model|::masked_subgraph_is_acyclic(
         4u64,
         @r4_partial[..],
         @unreach_cycle[..],
@@ -285,11 +285,11 @@ public machine test_lock_order_wait_discharge_and_protocol()
     // 3 nodes: node 1 conflicts with node 2 (alias), node 0 disjoint.
     // Acyclic 0 -> {1, 2}.
     let ok_offsets: [u64; 4] = [0u64, 2u64, 2u64, 2u64];
-    let ok_rows: [|sm|::CsrLockTargetRow; 2] = [
-        |sm|::CsrLockTargetRow { target_node: 1u64, machine_id: 1u64, operation_id: 10u64 },
-        |sm|::CsrLockTargetRow { target_node: 2u64, machine_id: 1u64, operation_id: 10u64 }
+    let ok_rows: [|sync_model|::CsrLockTargetRow; 2] = [
+        |sync_model|::CsrLockTargetRow { target_node: 1u64, machine_id: 1u64, operation_id: 10u64 },
+        |sync_model|::CsrLockTargetRow { target_node: 2u64, machine_id: 1u64, operation_id: 10u64 }
     ];
-    let r_ok: |sm|::SyncFailure = |sm|::check_lock_order_acyclic_csr(
+    let r_ok: |sync_model|::SyncFailure = |sync_model|::check_lock_order_acyclic_csr(
         3u64,
         @ok_offsets[..],
         @ok_rows[..],
@@ -297,12 +297,12 @@ public machine test_lock_order_wait_discharge_and_protocol()
         @mutable snode[..],
         @mutable scursor[..]
     );
-    require_true(r_ok.cause == |sm|::CAUSE_OK);
+    require_true(r_ok.cause == |sync_model|::CAUSE_OK);
 
     // Self-conflict edge 1 -> 1 (via conflict with 2) -> cycle.
     let self_offsets: [u64; 4] = [0u64, 0u64, 1u64, 1u64];
-    let self_rows: [|sm|::CsrLockTargetRow; 1] = [|sm|::CsrLockTargetRow { target_node: 1u64, machine_id: 2u64, operation_id: 20u64 }];
-    let r_self: |sm|::SyncFailure = |sm|::check_lock_order_acyclic_csr(
+    let self_rows: [|sync_model|::CsrLockTargetRow; 1] = [|sync_model|::CsrLockTargetRow { target_node: 1u64, machine_id: 2u64, operation_id: 20u64 }];
+    let r_self: |sync_model|::SyncFailure = |sync_model|::check_lock_order_acyclic_csr(
         3u64,
         @self_offsets[..],
         @self_rows[..],
@@ -310,16 +310,16 @@ public machine test_lock_order_wait_discharge_and_protocol()
         @mutable snode[..],
         @mutable scursor[..]
     );
-    require_true(r_self.cause == |sm|::CAUSE_LOCK_ORDER_CYCLE && r_self.operation_id == 20u64);
+    require_true(r_self.cause == |sync_model|::CAUSE_LOCK_ORDER_CYCLE && r_self.operation_id == 20u64);
 
     // Conflict-expanded cycle: 0 -> {1, 2} and 2 -> 0 (since 1 conflicts with 2).
     let cyc_offsets: [u64; 4] = [0u64, 2u64, 2u64, 3u64];
-    let cyc_rows: [|sm|::CsrLockTargetRow; 3] = [
-        |sm|::CsrLockTargetRow { target_node: 1u64, machine_id: 1u64, operation_id: 11u64 },
-        |sm|::CsrLockTargetRow { target_node: 2u64, machine_id: 1u64, operation_id: 11u64 },
-        |sm|::CsrLockTargetRow { target_node: 0u64, machine_id: 2u64, operation_id: 22u64 }
+    let cyc_rows: [|sync_model|::CsrLockTargetRow; 3] = [
+        |sync_model|::CsrLockTargetRow { target_node: 1u64, machine_id: 1u64, operation_id: 11u64 },
+        |sync_model|::CsrLockTargetRow { target_node: 2u64, machine_id: 1u64, operation_id: 11u64 },
+        |sync_model|::CsrLockTargetRow { target_node: 0u64, machine_id: 2u64, operation_id: 22u64 }
     ];
-    let short_stack: |sm|::SyncFailure = |sm|::check_lock_order_acyclic_csr(
+    let short_stack: |sync_model|::SyncFailure = |sync_model|::check_lock_order_acyclic_csr(
         3u64,
         @cyc_offsets[..],
         @cyc_rows[..],
@@ -327,8 +327,8 @@ public machine test_lock_order_wait_discharge_and_protocol()
         @mutable snode[0..1],
         @mutable scursor[0..1]
     );
-    require_true(short_stack.cause == |sm|::CAUSE_UNPROVED);
-    let r_cyc: |sm|::SyncFailure = |sm|::check_lock_order_acyclic_csr(
+    require_true(short_stack.cause == |sync_model|::CAUSE_UNPROVED);
+    let r_cyc: |sync_model|::SyncFailure = |sync_model|::check_lock_order_acyclic_csr(
         3u64,
         @cyc_offsets[..],
         @cyc_rows[..],
@@ -336,40 +336,40 @@ public machine test_lock_order_wait_discharge_and_protocol()
         @mutable snode[..],
         @mutable scursor[..]
     );
-    require_true(r_cyc.cause == |sm|::CAUSE_LOCK_ORDER_CYCLE && r_cyc.operation_id == 22u64);
+    require_true(r_cyc.cause == |sync_model|::CAUSE_LOCK_ORDER_CYCLE && r_cyc.operation_id == 22u64);
 
     // Wait discharge: P0 has no waits, writes res 10 |= 1; P1 waits (res 10 & 1 == 1), writes res 20 = 7; P2 waits (res 20 == 7).
-    let no_init: [|sm|::MustWriteRow; 0] = [];
-    let waits_ok: [|sm|::WaitObligationRow; 2] = [
-        |sm|::WaitObligationRow {
+    let no_init: [|sync_model|::MustWriteRow; 0] = [];
+    let waits_ok: [|sync_model|::WaitObligationRow; 2] = [
+        |sync_model|::WaitObligationRow {
             resource_id: 10u64,
             exact_path: true,
-            predicate: |sm|::ValuePredicateRow { kind: |sm|::PRED_MASK_EQ, mask: 1u64, value: 1u64 },
+            predicate: |sync_model|::ValuePredicateRow { kind: |sync_model|::PRED_MASK_EQ, mask: 1u64, value: 1u64 },
             machine_id: 2u64,
             operation_id: 200u64
         },
-        |sm|::WaitObligationRow {
+        |sync_model|::WaitObligationRow {
             resource_id: 20u64,
             exact_path: true,
-            predicate: |sm|::ValuePredicateRow { kind: |sm|::PRED_EQ, mask: 0u64, value: 7u64 },
+            predicate: |sync_model|::ValuePredicateRow { kind: |sync_model|::PRED_EQ, mask: 0u64, value: 7u64 },
             machine_id: 3u64,
             operation_id: 300u64
         }
     ];
-    let writes_ok: [|sm|::MustWriteRow; 2] = [
-        |sm|::MustWriteRow {
+    let writes_ok: [|sync_model|::MustWriteRow; 2] = [
+        |sync_model|::MustWriteRow {
             resource_id: 10u64,
             exact_path: true,
-            effect: |sm|::WriteEffectRow { kind: |sm|::EFF_FETCH_OR_CONST, value: 1u64 }
+            effect: |sync_model|::WriteEffectRow { kind: |sync_model|::EFF_FETCH_OR_CONST, value: 1u64 }
         },
-        |sm|::MustWriteRow {
+        |sync_model|::MustWriteRow {
             resource_id: 20u64,
             exact_path: true,
-            effect: |sm|::WriteEffectRow { kind: |sm|::EFF_STORE_CONST, value: 7u64 }
+            effect: |sync_model|::WriteEffectRow { kind: |sync_model|::EFF_STORE_CONST, value: 7u64 }
         }
     ];
-    let parts_ok: [|sm|::WaitParticipantRow; 3] = [
-        |sm|::WaitParticipantRow {
+    let parts_ok: [|sync_model|::WaitParticipantRow; 3] = [
+        |sync_model|::WaitParticipantRow {
             wait_start: 0u64,
             wait_len: 0u64,
             write_start: 0u64,
@@ -378,7 +378,7 @@ public machine test_lock_order_wait_discharge_and_protocol()
             may_crash: false,
             has_unknown_call: false
         },
-        |sm|::WaitParticipantRow {
+        |sync_model|::WaitParticipantRow {
             wait_start: 0u64,
             wait_len: 1u64,
             write_start: 1u64,
@@ -387,7 +387,7 @@ public machine test_lock_order_wait_discharge_and_protocol()
             may_crash: false,
             has_unknown_call: false
         },
-        |sm|::WaitParticipantRow {
+        |sync_model|::WaitParticipantRow {
             wait_start: 1u64,
             wait_len: 1u64,
             write_start: 2u64,
@@ -398,14 +398,26 @@ public machine test_lock_order_wait_discharge_and_protocol()
         }
     ];
     mutable unblocked: [bool8; 4] = [false, false, false, false];
-    let short_waits: |sm|::SyncFailure = |sm|::check_wait_discharge(@no_init[..], @parts_ok[..], @waits_ok[0..1], @writes_ok[..], @mutable unblocked[..]);
-    require_true(short_waits.cause == |sm|::CAUSE_UNPROVED);
-    let wd_ok: |sm|::SyncFailure = |sm|::check_wait_discharge(@no_init[..], @parts_ok[..], @waits_ok[..], @writes_ok[..], @mutable unblocked[..]);
-    require_true(wd_ok.cause == |sm|::CAUSE_OK);
+    let short_waits: |sync_model|::SyncFailure = |sync_model|::check_wait_discharge(
+        @no_init[..],
+        @parts_ok[..],
+        @waits_ok[0..1],
+        @writes_ok[..],
+        @mutable unblocked[..]
+    );
+    require_true(short_waits.cause == |sync_model|::CAUSE_UNPROVED);
+    let wd_ok: |sync_model|::SyncFailure = |sync_model|::check_wait_discharge(
+        @no_init[..],
+        @parts_ok[..],
+        @waits_ok[..],
+        @writes_ok[..],
+        @mutable unblocked[..]
+    );
+    require_true(wd_ok.cause == |sync_model|::CAUSE_OK);
 
     // If P0 may_crash, P1's wait is never discharged -> Unproved at op 200.
-    let parts_crash: [|sm|::WaitParticipantRow; 2] = [
-        |sm|::WaitParticipantRow {
+    let parts_crash: [|sync_model|::WaitParticipantRow; 2] = [
+        |sync_model|::WaitParticipantRow {
             wait_start: 0u64,
             wait_len: 0u64,
             write_start: 0u64,
@@ -416,16 +428,22 @@ public machine test_lock_order_wait_discharge_and_protocol()
         },
         parts_ok[1u64]
     ];
-    let wd_fail: |sm|::SyncFailure = |sm|::check_wait_discharge(@no_init[..], @parts_crash[..], @waits_ok[..], @writes_ok[..], @mutable unblocked[..]);
-    require_true(wd_fail.cause == |sm|::CAUSE_UNPROVED && wd_fail.operation_id == 200u64);
+    let wd_fail: |sync_model|::SyncFailure = |sync_model|::check_wait_discharge(
+        @no_init[..],
+        @parts_crash[..],
+        @waits_ok[..],
+        @writes_ok[..],
+        @mutable unblocked[..]
+    );
+    require_true(wd_fail.cause == |sync_model|::CAUSE_UNPROVED && wd_fail.operation_id == 200u64);
 
     // Protocol composition: P0 acquires pool 0 (1), enables signal 0, releases pool 0 (1); P1 waits signal 0, acquires pool 0 (1).
     let no_sigs: [u64; 0] = [];
     let caps1: [u64; 1] = [1u64];
     let no_alt: [u64; 0] = [];
-    let proto_steps: [|sm|::ProtocolStepRow; 5] = [
-        |sm|::ProtocolStepRow {
-            kind: |sm|::STEP_ACQUIRE_CAPACITY,
+    let proto_steps: [|sync_model|::ProtocolStepRow; 5] = [
+        |sync_model|::ProtocolStepRow {
+            kind: |sync_model|::STEP_ACQUIRE_CAPACITY,
             target_id: 0u64,
             permits: 1u64,
             alt_signal_start: 0u64,
@@ -435,8 +453,8 @@ public machine test_lock_order_wait_discharge_and_protocol()
             machine_id: 1u64,
             operation_id: 1u64
         },
-        |sm|::ProtocolStepRow {
-            kind: |sm|::STEP_ENABLE_SIGNAL,
+        |sync_model|::ProtocolStepRow {
+            kind: |sync_model|::STEP_ENABLE_SIGNAL,
             target_id: 0u64,
             permits: 0u64,
             alt_signal_start: 0u64,
@@ -446,8 +464,8 @@ public machine test_lock_order_wait_discharge_and_protocol()
             machine_id: 1u64,
             operation_id: 2u64
         },
-        |sm|::ProtocolStepRow {
-            kind: |sm|::STEP_RELEASE_CAPACITY,
+        |sync_model|::ProtocolStepRow {
+            kind: |sync_model|::STEP_RELEASE_CAPACITY,
             target_id: 0u64,
             permits: 1u64,
             alt_signal_start: 0u64,
@@ -457,8 +475,8 @@ public machine test_lock_order_wait_discharge_and_protocol()
             machine_id: 1u64,
             operation_id: 3u64
         },
-        |sm|::ProtocolStepRow {
-            kind: |sm|::STEP_WAIT_SIGNAL,
+        |sync_model|::ProtocolStepRow {
+            kind: |sync_model|::STEP_WAIT_SIGNAL,
             target_id: 0u64,
             permits: 0u64,
             alt_signal_start: 0u64,
@@ -468,8 +486,8 @@ public machine test_lock_order_wait_discharge_and_protocol()
             machine_id: 2u64,
             operation_id: 4u64
         },
-        |sm|::ProtocolStepRow {
-            kind: |sm|::STEP_ACQUIRE_CAPACITY,
+        |sync_model|::ProtocolStepRow {
+            kind: |sync_model|::STEP_ACQUIRE_CAPACITY,
             target_id: 0u64,
             permits: 1u64,
             alt_signal_start: 0u64,
@@ -480,14 +498,14 @@ public machine test_lock_order_wait_discharge_and_protocol()
             operation_id: 5u64
         }
     ];
-    let proto_parts: [|sm|::ParticipantProtocolRow; 2] = [
-        |sm|::ParticipantProtocolRow { step_start: 0u64, step_len: 3u64 },
-        |sm|::ParticipantProtocolRow { step_start: 3u64, step_len: 2u64 }
+    let proto_parts: [|sync_model|::ParticipantProtocolRow; 2] = [
+        |sync_model|::ParticipantProtocolRow { step_start: 0u64, step_len: 3u64 },
+        |sync_model|::ParticipantProtocolRow { step_start: 3u64, step_len: 2u64 }
     ];
     mutable pc: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
     mutable enabled: [bool8; 4] = [false, false, false, false];
     mutable avail: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
-    let pr_ok: |sm|::SyncFailure = |sm|::check_protocol_composition(
+    let pr_ok: |sync_model|::SyncFailure = |sync_model|::check_protocol_composition(
         @no_sigs[..],
         @caps1[..],
         @proto_parts[..],
@@ -497,11 +515,11 @@ public machine test_lock_order_wait_discharge_and_protocol()
         @mutable enabled[..],
         @mutable avail[..]
     );
-    require_true(pr_ok.cause == |sm|::CAUSE_OK);
+    require_true(pr_ok.cause == |sync_model|::CAUSE_OK);
 
     // Producer first succeeds in isolation. If the waiter wins the only slot,
     // the producer cannot acquire it to publish the signal.
-    let race: [|sm|::ProtocolStepRow; 6] = [
+    let race: [|sync_model|::ProtocolStepRow; 6] = [
         proto_steps[0],
         proto_steps[1],
         proto_steps[2],
@@ -509,11 +527,11 @@ public machine test_lock_order_wait_discharge_and_protocol()
         proto_steps[3],
         proto_steps[2]
     ];
-    let both: [|sm|::ParticipantProtocolRow; 2] = [
+    let both: [|sync_model|::ParticipantProtocolRow; 2] = [
         proto_parts[0],
-        |sm|::ParticipantProtocolRow { step_start: 3u64, step_len: 3u64 }
+        |sync_model|::ParticipantProtocolRow { step_start: 3u64, step_len: 3u64 }
     ];
-    let blocked: |sm|::SyncFailure = |sm|::check_protocol_composition(
+    let blocked: |sync_model|::SyncFailure = |sync_model|::check_protocol_composition(
         @no_sigs[..],
         @caps1[..],
         @both[..],
@@ -523,9 +541,9 @@ public machine test_lock_order_wait_discharge_and_protocol()
         @mutable enabled[..],
         @mutable avail[..]
     );
-    require_true(blocked.cause == |sm|::CAUSE_CAPACITY_EXHAUSTED);
+    require_true(blocked.cause == |sync_model|::CAUSE_CAPACITY_EXHAUSTED);
     let caps2: [u64; 1] = [2u64];
-    let safe: |sm|::SyncFailure = |sm|::check_protocol_composition(
+    let safe: |sync_model|::SyncFailure = |sync_model|::check_protocol_composition(
         @no_sigs[..],
         @caps2[..],
         @both[..],
@@ -535,10 +553,10 @@ public machine test_lock_order_wait_discharge_and_protocol()
         @mutable enabled[..],
         @mutable avail[..]
     );
-    require_true(safe.cause == |sm|::CAUSE_OK);
+    require_true(safe.cause == |sync_model|::CAUSE_OK);
 
     // A truncated cursor table must never silently omit the waiter.
-    let short: |sm|::SyncFailure = |sm|::check_protocol_composition(
+    let short: |sync_model|::SyncFailure = |sync_model|::check_protocol_composition(
         @no_sigs[..],
         @caps2[..],
         @both[..],
@@ -548,11 +566,11 @@ public machine test_lock_order_wait_discharge_and_protocol()
         @mutable enabled[..],
         @mutable avail[..]
     );
-    require_true(short.cause == |sm|::CAUSE_UNPROVED);
+    require_true(short.cause == |sync_model|::CAUSE_UNPROVED);
 
     // Zero capacity causes CapacityExhausted (takes precedence over P1's CircularCompletion).
     let caps0: [u64; 1] = [0u64];
-    let pr_cap: |sm|::SyncFailure = |sm|::check_protocol_composition(
+    let pr_cap: |sync_model|::SyncFailure = |sync_model|::check_protocol_composition(
         @no_sigs[..],
         @caps0[..],
         @proto_parts[..],
@@ -562,7 +580,7 @@ public machine test_lock_order_wait_discharge_and_protocol()
         @mutable enabled[..],
         @mutable avail[..]
     );
-    require_true(pr_cap.cause == |sm|::CAUSE_CAPACITY_EXHAUSTED && pr_cap.operation_id == 1u64);
+    require_true(pr_cap.cause == |sync_model|::CAUSE_CAPACITY_EXHAUSTED && pr_cap.operation_id == 1u64);
 }
 
 machine protocol_step(
@@ -570,8 +588,8 @@ machine protocol_step(
     target: u64,
     permits: u64,
     operation: u64
-) -> |sm|::ProtocolStepRow {
-    mutable row: |sm|::ProtocolStepRow;
+) -> |sync_model|::ProtocolStepRow {
+    mutable row: |sync_model|::ProtocolStepRow;
     row.kind = kind;
     row.target_id = target;
     row.permits = permits;
@@ -585,23 +603,23 @@ public machine test_later_publications_resume_earlier_waiters()
     crashes? Trap
 {
     let empty: [u64; 0] = [];
-    let participants: [|sm|::ParticipantProtocolRow; 3] = [
-        |sm|::ParticipantProtocolRow { step_start: 0, step_len: 1 },
-        |sm|::ParticipantProtocolRow { step_start: 1, step_len: 2 },
-        |sm|::ParticipantProtocolRow { step_start: 3, step_len: 1 }
+    let participants: [|sync_model|::ParticipantProtocolRow; 3] = [
+        |sync_model|::ParticipantProtocolRow { step_start: 0, step_len: 1 },
+        |sync_model|::ParticipantProtocolRow { step_start: 1, step_len: 2 },
+        |sync_model|::ParticipantProtocolRow { step_start: 3, step_len: 1 }
     ];
-    mutable steps: [|sm|::ProtocolStepRow; 4] = [
-        protocol_step(|sm|::STEP_WAIT_SIGNAL, 2, 0, 1),
-        protocol_step(|sm|::STEP_WAIT_SIGNAL, 1, 0, 2),
-        protocol_step(|sm|::STEP_ENABLE_SIGNAL, 2, 0, 3),
-        protocol_step(|sm|::STEP_ENABLE_SIGNAL, 1, 0, 4)
+    mutable steps: [|sync_model|::ProtocolStepRow; 4] = [
+        protocol_step(|sync_model|::STEP_WAIT_SIGNAL, 2, 0, 1),
+        protocol_step(|sync_model|::STEP_WAIT_SIGNAL, 1, 0, 2),
+        protocol_step(|sync_model|::STEP_ENABLE_SIGNAL, 2, 0, 3),
+        protocol_step(|sync_model|::STEP_ENABLE_SIGNAL, 1, 0, 4)
     ];
     mutable positions: [u64; 3];
     mutable enabled: [bool8; 3];
     mutable available: [u64; 0] = [];
 
     // Each publication wakes a participant already visited in this sweep.
-    let complete: |sm|::SyncFailure = |sm|::check_protocol_composition(
+    let complete: |sync_model|::SyncFailure = |sync_model|::check_protocol_composition(
         @empty[..],
         @empty[..],
         @participants[..],
@@ -611,12 +629,12 @@ public machine test_later_publications_resume_earlier_waiters()
         @mutable enabled[..],
         @mutable available[..]
     );
-    require_true(complete.cause == |sm|::CAUSE_OK);
+    require_true(complete.cause == |sync_model|::CAUSE_OK);
     require_true(positions[0] == 1 && positions[1] == 2 && positions[2] == 1 && enabled[1] && enabled[2]);
 
-    steps[3] = protocol_step(|sm|::STEP_ACQUIRE_CAPACITY, 0, 1, 4);
+    steps[3] = protocol_step(|sync_model|::STEP_ACQUIRE_CAPACITY, 0, 1, 4);
     steps[3].machine_id = 3;
-    let blocked: |sm|::SyncFailure = |sm|::check_protocol_composition(
+    let blocked: |sync_model|::SyncFailure = |sync_model|::check_protocol_composition(
         @empty[..],
         @empty[..],
         @participants[..],
@@ -626,7 +644,7 @@ public machine test_later_publications_resume_earlier_waiters()
         @mutable enabled[..],
         @mutable available[..]
     );
-    require_true(blocked.cause == |sm|::CAUSE_CAPACITY_EXHAUSTED && blocked.machine_id == 3 && blocked.operation_id == 4);
+    require_true(blocked.cause == |sync_model|::CAUSE_CAPACITY_EXHAUSTED && blocked.machine_id == 3 && blocked.operation_id == 4);
     require_true(positions[0] == 0 && positions[1] == 0 && positions[2] == 0 && !enabled[1] && !enabled[2]);
 }
 
@@ -636,15 +654,15 @@ public machine test_pool_proof_flags_are_replaced_by_permit_balances()
 {
     let empty: [u64; 0] = [];
     mutable capacities: [u64; 2] = [1, 2];
-    let participants: [|sm|::ParticipantProtocolRow; 2] = [
-        |sm|::ParticipantProtocolRow { step_start: 0, step_len: 3 },
-        |sm|::ParticipantProtocolRow { step_start: 3, step_len: 1 }
+    let participants: [|sync_model|::ParticipantProtocolRow; 2] = [
+        |sync_model|::ParticipantProtocolRow { step_start: 0, step_len: 3 },
+        |sync_model|::ParticipantProtocolRow { step_start: 3, step_len: 1 }
     ];
-    let steps: [|sm|::ProtocolStepRow; 4] = [
-        protocol_step(|sm|::STEP_ACQUIRE_CAPACITY, 0, 1, 1),
-        protocol_step(|sm|::STEP_ACQUIRE_CAPACITY, 1, 2, 2),
-        protocol_step(|sm|::STEP_RELEASE_CAPACITY, 1, 2, 3),
-        protocol_step(|sm|::STEP_ACQUIRE_CAPACITY, 1, 1, 4)
+    let steps: [|sync_model|::ProtocolStepRow; 4] = [
+        protocol_step(|sync_model|::STEP_ACQUIRE_CAPACITY, 0, 1, 1),
+        protocol_step(|sync_model|::STEP_ACQUIRE_CAPACITY, 1, 2, 2),
+        protocol_step(|sync_model|::STEP_RELEASE_CAPACITY, 1, 2, 3),
+        protocol_step(|sync_model|::STEP_ACQUIRE_CAPACITY, 1, 1, 4)
     ];
     mutable positions: [u64; 2];
     mutable enabled: [bool8; 0] = [];
@@ -652,7 +670,7 @@ public machine test_pool_proof_flags_are_replaced_by_permit_balances()
 
     // Both finish in this order, but the last participant can take one
     // permit first and prevent operation 2 from obtaining two.
-    let blocked: |sm|::SyncFailure = |sm|::check_protocol_composition(
+    let blocked: |sync_model|::SyncFailure = |sync_model|::check_protocol_composition(
         @empty[..],
         @capacities[..],
         @participants[..],
@@ -662,11 +680,11 @@ public machine test_pool_proof_flags_are_replaced_by_permit_balances()
         @mutable enabled[..],
         @mutable available[..]
     );
-    require_true(blocked.cause == |sm|::CAUSE_CAPACITY_EXHAUSTED && blocked.operation_id == 2);
+    require_true(blocked.cause == |sync_model|::CAUSE_CAPACITY_EXHAUSTED && blocked.operation_id == 2);
     require_true(positions[0] == 3 && positions[1] == 1 && available[0] == 0 && available[1] == 1 && available[2] == 0);
 
     capacities[1] = 3;
-    let safe: |sm|::SyncFailure = |sm|::check_protocol_composition(
+    let safe: |sync_model|::SyncFailure = |sync_model|::check_protocol_composition(
         @empty[..],
         @capacities[..],
         @participants[..],
@@ -676,7 +694,7 @@ public machine test_pool_proof_flags_are_replaced_by_permit_balances()
         @mutable enabled[..],
         @mutable available[..]
     );
-    require_true(safe.cause == |sm|::CAUSE_OK);
+    require_true(safe.cause == |sync_model|::CAUSE_OK);
     require_true(available[0] == 0 && available[1] == 2 && available[2] == 0);
 }
 
@@ -686,9 +704,9 @@ public machine test_publication_between_capacity_requests()
 {
     let capacity: [u64; 1] = [2];
     let empty: [u64; 0] = [];
-    let participants: [|sm|::ParticipantProtocolRow; 2] = [
-        |sm|::ParticipantProtocolRow { step_start: 0, step_len: 5 },
-        |sm|::ParticipantProtocolRow { step_start: 5, step_len: 4 }
+    let participants: [|sync_model|::ParticipantProtocolRow; 2] = [
+        |sync_model|::ParticipantProtocolRow { step_start: 0, step_len: 5 },
+        |sync_model|::ParticipantProtocolRow { step_start: 5, step_len: 4 }
     ];
     mutable positions: [u64; 2];
     mutable enabled: [bool8; 65];
@@ -696,18 +714,18 @@ public machine test_publication_between_capacity_requests()
 
     // The peer can hold one permit only after signal 63. The owner
     // needs the second permit before it can release the peer with 64.
-    mutable steps: [|sm|::ProtocolStepRow; 9] = [
-        protocol_step(|sm|::STEP_ACQUIRE_CAPACITY, 0, 1, 1),
-        protocol_step(|sm|::STEP_ENABLE_MASK, 1u64 << 63, 0, 2),
-        protocol_step(|sm|::STEP_ACQUIRE_CAPACITY, 0, 1, 3),
-        protocol_step(|sm|::STEP_RELEASE_CAPACITY, 0, 2, 4),
-        protocol_step(|sm|::STEP_ENABLE_SIGNAL, 64, 0, 5),
-        protocol_step(|sm|::STEP_WAIT_SIGNAL, 63, 0, 6),
-        protocol_step(|sm|::STEP_ACQUIRE_CAPACITY, 0, 1, 7),
-        protocol_step(|sm|::STEP_WAIT_SIGNAL, 64, 0, 8),
-        protocol_step(|sm|::STEP_RELEASE_CAPACITY, 0, 1, 9)
+    mutable steps: [|sync_model|::ProtocolStepRow; 9] = [
+        protocol_step(|sync_model|::STEP_ACQUIRE_CAPACITY, 0, 1, 1),
+        protocol_step(|sync_model|::STEP_ENABLE_MASK, 1u64 << 63, 0, 2),
+        protocol_step(|sync_model|::STEP_ACQUIRE_CAPACITY, 0, 1, 3),
+        protocol_step(|sync_model|::STEP_RELEASE_CAPACITY, 0, 2, 4),
+        protocol_step(|sync_model|::STEP_ENABLE_SIGNAL, 64, 0, 5),
+        protocol_step(|sync_model|::STEP_WAIT_SIGNAL, 63, 0, 6),
+        protocol_step(|sync_model|::STEP_ACQUIRE_CAPACITY, 0, 1, 7),
+        protocol_step(|sync_model|::STEP_WAIT_SIGNAL, 64, 0, 8),
+        protocol_step(|sync_model|::STEP_RELEASE_CAPACITY, 0, 1, 9)
     ];
-    let blocked: |sm|::SyncFailure = |sm|::check_protocol_composition(
+    let blocked: |sync_model|::SyncFailure = |sync_model|::check_protocol_composition(
         @empty[..],
         @capacity[..],
         @participants[..],
@@ -717,11 +735,11 @@ public machine test_publication_between_capacity_requests()
         @mutable enabled[..],
         @mutable available[..]
     );
-    require_true(blocked.cause == |sm|::CAUSE_CAPACITY_EXHAUSTED && blocked.operation_id == 3);
+    require_true(blocked.cause == |sync_model|::CAUSE_CAPACITY_EXHAUSTED && blocked.operation_id == 3);
     // Waiting for 64 first keeps the peer out until both permits are free.
     steps[5].target_id = 64;
     steps[7].target_id = 63;
-    let safe: |sm|::SyncFailure = |sm|::check_protocol_composition(
+    let safe: |sync_model|::SyncFailure = |sync_model|::check_protocol_composition(
         @empty[..],
         @capacity[..],
         @participants[..],
@@ -731,7 +749,7 @@ public machine test_publication_between_capacity_requests()
         @mutable enabled[..],
         @mutable available[..]
     );
-    require_true(safe.cause == |sm|::CAUSE_OK);
+    require_true(safe.cause == |sync_model|::CAUSE_OK);
 }
 
 public machine test_check_lock_order_acyclic_csr()
@@ -740,16 +758,16 @@ public machine test_check_lock_order_acyclic_csr()
 {
     // Acyclic CSR diamond: 0 -> {1, 2}, 1 -> 3, 2 -> 3.
     let dag_offsets: [u64; 5] = [0u64, 2u64, 3u64, 4u64, 4u64];
-    let dag_targets: [|sm|::CsrLockTargetRow; 4] = [
-        |sm|::CsrLockTargetRow { target_node: 1u64, machine_id: 1u64, operation_id: 10u64 },
-        |sm|::CsrLockTargetRow { target_node: 2u64, machine_id: 1u64, operation_id: 11u64 },
-        |sm|::CsrLockTargetRow { target_node: 3u64, machine_id: 2u64, operation_id: 20u64 },
-        |sm|::CsrLockTargetRow { target_node: 3u64, machine_id: 3u64, operation_id: 30u64 }
+    let dag_targets: [|sync_model|::CsrLockTargetRow; 4] = [
+        |sync_model|::CsrLockTargetRow { target_node: 1u64, machine_id: 1u64, operation_id: 10u64 },
+        |sync_model|::CsrLockTargetRow { target_node: 2u64, machine_id: 1u64, operation_id: 11u64 },
+        |sync_model|::CsrLockTargetRow { target_node: 3u64, machine_id: 2u64, operation_id: 20u64 },
+        |sync_model|::CsrLockTargetRow { target_node: 3u64, machine_id: 3u64, operation_id: 30u64 }
     ];
     mutable color: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
     mutable stack_node: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
     mutable stack_cursor: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
-    let dag_res: |sm|::SyncFailure = |sm|::check_lock_order_acyclic_csr(
+    let dag_result: |sync_model|::SyncFailure = |sync_model|::check_lock_order_acyclic_csr(
         4u64,
         @dag_offsets[..],
         @dag_targets[..],
@@ -757,16 +775,16 @@ public machine test_check_lock_order_acyclic_csr()
         @mutable stack_node[..],
         @mutable stack_cursor[..]
     );
-    require_true(dag_res.cause == |sm|::CAUSE_OK);
+    require_true(dag_result.cause == |sync_model|::CAUSE_OK);
 
     // Cyclic CSR: 0 -> 1 -> 2 -> 0 (back-edge machine 9, op 99).
     let cyc_offsets: [u64; 4] = [0u64, 1u64, 2u64, 3u64];
-    let cyc_targets: [|sm|::CsrLockTargetRow; 3] = [
-        |sm|::CsrLockTargetRow { target_node: 1u64, machine_id: 7u64, operation_id: 77u64 },
-        |sm|::CsrLockTargetRow { target_node: 2u64, machine_id: 8u64, operation_id: 88u64 },
-        |sm|::CsrLockTargetRow { target_node: 0u64, machine_id: 9u64, operation_id: 99u64 }
+    let cyc_targets: [|sync_model|::CsrLockTargetRow; 3] = [
+        |sync_model|::CsrLockTargetRow { target_node: 1u64, machine_id: 7u64, operation_id: 77u64 },
+        |sync_model|::CsrLockTargetRow { target_node: 2u64, machine_id: 8u64, operation_id: 88u64 },
+        |sync_model|::CsrLockTargetRow { target_node: 0u64, machine_id: 9u64, operation_id: 99u64 }
     ];
-    let truncated: |sm|::SyncFailure = |sm|::check_lock_order_acyclic_csr(
+    let truncated: |sync_model|::SyncFailure = |sync_model|::check_lock_order_acyclic_csr(
         3u64,
         @cyc_offsets[0..3],
         @cyc_targets[..],
@@ -774,8 +792,8 @@ public machine test_check_lock_order_acyclic_csr()
         @mutable stack_node[..],
         @mutable stack_cursor[..]
     );
-    require_true(truncated.cause == |sm|::CAUSE_UNPROVED);
-    let cyc_res: |sm|::SyncFailure = |sm|::check_lock_order_acyclic_csr(
+    require_true(truncated.cause == |sync_model|::CAUSE_UNPROVED);
+    let cycle_result: |sync_model|::SyncFailure = |sync_model|::check_lock_order_acyclic_csr(
         3u64,
         @cyc_offsets[..],
         @cyc_targets[..],
@@ -783,12 +801,12 @@ public machine test_check_lock_order_acyclic_csr()
         @mutable stack_node[..],
         @mutable stack_cursor[..]
     );
-    require_true(cyc_res.cause == |sm|::CAUSE_LOCK_ORDER_CYCLE && cyc_res.machine_id == 9u64 && cyc_res.operation_id == 99u64);
+    require_true(cycle_result.cause == |sync_model|::CAUSE_LOCK_ORDER_CYCLE && cycle_result.machine_id == 9u64 && cycle_result.operation_id == 99u64);
 
     // Out-of-bounds target node in CSR must fail closed with CAUSE_UNPROVED.
     let oob_offsets: [u64; 3] = [0u64, 1u64, 1u64];
-    let oob_targets: [|sm|::CsrLockTargetRow; 1] = [|sm|::CsrLockTargetRow { target_node: 9u64, machine_id: 1u64, operation_id: 1u64 }];
-    let oob_res: |sm|::SyncFailure = |sm|::check_lock_order_acyclic_csr(
+    let oob_targets: [|sync_model|::CsrLockTargetRow; 1] = [|sync_model|::CsrLockTargetRow { target_node: 9u64, machine_id: 1u64, operation_id: 1u64 }];
+    let out_of_bounds_result: |sync_model|::SyncFailure = |sync_model|::check_lock_order_acyclic_csr(
         2u64,
         @oob_offsets[..],
         @oob_targets[..],
@@ -796,17 +814,17 @@ public machine test_check_lock_order_acyclic_csr()
         @mutable stack_node[..],
         @mutable stack_cursor[..]
     );
-    require_true(oob_res.cause == |sm|::CAUSE_UNPROVED);
+    require_true(out_of_bounds_result.cause == |sync_model|::CAUSE_UNPROVED);
 
     // Malformed protocol span with zero pools must still fail closed with CAUSE_UNPROVED.
     let no_sigs: [u64; 0] = [];
     let no_caps: [u64; 0] = [];
-    let bad_parts: [|sm|::ParticipantProtocolRow; 1] = [|sm|::ParticipantProtocolRow { step_start: 4u64, step_len: 1u64 }];
-    let no_steps: [|sm|::ProtocolStepRow; 0] = [];
+    let bad_parts: [|sync_model|::ParticipantProtocolRow; 1] = [|sync_model|::ParticipantProtocolRow { step_start: 4u64, step_len: 1u64 }];
+    let no_steps: [|sync_model|::ProtocolStepRow; 0] = [];
     mutable pc: [u64; 1] = [0u64];
     mutable en: [bool8; 1] = [false];
     mutable av: [u64; 1] = [0u64];
-    let bad_proto: |sm|::SyncFailure = |sm|::check_protocol_composition(
+    let bad_proto: |sync_model|::SyncFailure = |sync_model|::check_protocol_composition(
         @no_sigs[..],
         @no_caps[..],
         @bad_parts[..],
@@ -816,14 +834,14 @@ public machine test_check_lock_order_acyclic_csr()
         @mutable en[..],
         @mutable av[..]
     );
-    require_true(bad_proto.cause == |sm|::CAUSE_UNPROVED);
+    require_true(bad_proto.cause == |sync_model|::CAUSE_UNPROVED);
 }
 
 public machine test_enabled_signal_bitset_tiers()
     satisfies SyncModelTests::run
     crashes? Trap
 {
-    mutable meta: |sm|::EnabledSignalSliceMeta = |sm|::enabled_signals_slice_meta_init();
+    mutable meta: |sync_model|::EnabledSignalSliceMeta = |sync_model|::enabled_signals_slice_meta_init();
     mutable extra_words: [u64; 8] = zero_value::<[u64; 8]>();
     mutable sparse_slots: [u64; 32] = zero_value::<[u64; 32]>();
     mutable sparse_occupied: [bool8; 32] = zero_value::<[bool8; 32]>();
@@ -835,17 +853,17 @@ public machine test_enabled_signal_bitset_tiers()
         575u64,
         576u64,
         1000000u64,
-        |sm|::U64_MAX
+        |sync_model|::U64_MAX
     ];
     insert_samples(@mutable meta, @mutable extra_words[..], @mutable sparse_slots[..], @mutable sparse_occupied[..], @samples[..], 0u64);
     verify_samples(@meta, @extra_words[..], @sparse_slots[..], @sparse_occupied[..], @samples[..], 0u64);
-    require_true(!|sm|::enabled_signals_contains_slices(@meta, @extra_words[..], @sparse_slots[..], @sparse_occupied[..], 1u64));
-    require_true(!|sm|::enabled_signals_contains_slices(@meta, @extra_words[..], @sparse_slots[..], @sparse_occupied[..], 65u64));
-    require_true(!|sm|::enabled_signals_contains_slices(@meta, @extra_words[..], @sparse_slots[..], @sparse_occupied[..], 577u64));
+    require_true(!|sync_model|::enabled_signals_contains_slices(@meta, @extra_words[..], @sparse_slots[..], @sparse_occupied[..], 1u64));
+    require_true(!|sync_model|::enabled_signals_contains_slices(@meta, @extra_words[..], @sparse_slots[..], @sparse_occupied[..], 65u64));
+    require_true(!|sync_model|::enabled_signals_contains_slices(@meta, @extra_words[..], @sparse_slots[..], @sparse_occupied[..], 577u64));
     require_true(meta.sparse_count == 3u64);
 
     machine insert_samples(
-        mask: @mutable |sm|::EnabledSignalSliceMeta,
+        mask: @mutable |sync_model|::EnabledSignalSliceMeta,
         ew: @mutable [u64],
         ss: @mutable [u64],
         so: @mutable [bool8],
@@ -860,16 +878,16 @@ public machine test_enabled_signal_bitset_tiers()
             false -> {},
             true -> {
                 let signal_id: u64 = ids[entry_index];
-                require_true(!|sm|::enabled_signals_contains_slices(mask, @ew[..], @ss[..], @so[..], signal_id));
-                require_true(|sm|::enabled_signals_insert_slices(mask, ew, ss, so, signal_id));
-                require_true(|sm|::enabled_signals_insert_slices(mask, ew, ss, so, signal_id));
+                require_true(!|sync_model|::enabled_signals_contains_slices(mask, @ew[..], @ss[..], @so[..], signal_id));
+                require_true(|sync_model|::enabled_signals_insert_slices(mask, ew, ss, so, signal_id));
+                require_true(|sync_model|::enabled_signals_insert_slices(mask, ew, ss, so, signal_id));
                 insert_samples(mask, ew, ss, so, ids, entry_index + 1u64)
             }
         };
     }
 
     machine verify_samples(
-        mask: @|sm|::EnabledSignalSliceMeta,
+        mask: @|sync_model|::EnabledSignalSliceMeta,
         ew: @[u64],
         ss: @[u64],
         so: @[bool8],
@@ -883,7 +901,7 @@ public machine test_enabled_signal_bitset_tiers()
         match entry_index < ids.length {
             false -> {},
             true -> {
-                require_true(|sm|::enabled_signals_contains_slices(mask, ew, ss, so, ids[entry_index]));
+                require_true(|sync_model|::enabled_signals_contains_slices(mask, ew, ss, so, ids[entry_index]));
                 verify_samples(mask, ew, ss, so, ids, entry_index + 1u64)
             }
         };
@@ -895,7 +913,7 @@ public machine test_enabled_signal_slices_extended_dense_prime_sparse_and_fail_c
     crashes? Trap
 {
     // 16 extra words cover dense IDs [64, 1088), well past legacy 576 cap; 61 prime sparse slots filled to 100% load.
-    mutable meta: |sm|::EnabledSignalSliceMeta = |sm|::enabled_signals_slice_meta_init();
+    mutable meta: |sync_model|::EnabledSignalSliceMeta = |sync_model|::enabled_signals_slice_meta_init();
     mutable extra_words: [u64; 16];
     mutable sparse_slots: [u64; 61];
     mutable sparse_occupied: [bool8; 61];
@@ -904,34 +922,34 @@ public machine test_enabled_signal_slices_extended_dense_prime_sparse_and_fail_c
     insert_dense(@mutable meta, @mutable extra_words[..], @mutable sparse_slots[..], @mutable sparse_occupied[..], @dense_ids[..], 0u64);
     require_true(meta.sparse_count == 0u64);
     verify_dense(@meta, @extra_words[..], @sparse_slots[..], @sparse_occupied[..], @dense_ids[..], 0u64);
-    require_true(!|sm|::enabled_signals_contains_slices(@meta, @extra_words[..], @sparse_slots[..], @sparse_occupied[..], 577u64));
-    require_true(!|sm|::enabled_signals_contains_slices(@meta, @extra_words[..], @sparse_slots[..], @sparse_occupied[..], 1086u64));
-    require_true(!|sm|::enabled_signals_contains_slices(@meta, @extra_words[..], @sparse_slots[..], @sparse_occupied[..], 1088u64));
+    require_true(!|sync_model|::enabled_signals_contains_slices(@meta, @extra_words[..], @sparse_slots[..], @sparse_occupied[..], 577u64));
+    require_true(!|sync_model|::enabled_signals_contains_slices(@meta, @extra_words[..], @sparse_slots[..], @sparse_occupied[..], 1086u64));
+    require_true(!|sync_model|::enabled_signals_contains_slices(@meta, @extra_words[..], @sparse_slots[..], @sparse_occupied[..], 1088u64));
 
     // Fill all 61 prime sparse slots to 100% load (60 patterned IDs + U64_MAX).
     insert_sparse_range(@mutable meta, @mutable extra_words[..], @mutable sparse_slots[..], @mutable sparse_occupied[..], 0u64, 60u64);
-    require_true(|sm|::enabled_signals_insert_slices(
+    require_true(|sync_model|::enabled_signals_insert_slices(
         @mutable meta,
         @mutable extra_words[..],
         @mutable sparse_slots[..],
         @mutable sparse_occupied[..],
-        |sm|::U64_MAX
+        |sync_model|::U64_MAX
     ));
-    require_true(|sm|::enabled_signals_insert_slices(
+    require_true(|sync_model|::enabled_signals_insert_slices(
         @mutable meta,
         @mutable extra_words[..],
         @mutable sparse_slots[..],
         @mutable sparse_occupied[..],
-        |sm|::U64_MAX
+        |sync_model|::U64_MAX
     ));
     require_true(meta.sparse_count == 61u64);
     verify_sparse_range(@meta, @extra_words[..], @sparse_slots[..], @sparse_occupied[..], 0u64, 60u64);
-    require_true(|sm|::enabled_signals_contains_slices(@meta, @extra_words[..], @sparse_slots[..], @sparse_occupied[..], |sm|::U64_MAX));
+    require_true(|sync_model|::enabled_signals_contains_slices(@meta, @extra_words[..], @sparse_slots[..], @sparse_occupied[..], |sync_model|::U64_MAX));
 
     // At 100% sparse load: miss lookup terminates cleanly, existing re-insert succeeds, new sparse insert fails closed.
     let overflow_id: u64 = 999999u64;
-    require_true(!|sm|::enabled_signals_contains_slices(@meta, @extra_words[..], @sparse_slots[..], @sparse_occupied[..], overflow_id));
-    require_true(!|sm|::enabled_signals_insert_slices(
+    require_true(!|sync_model|::enabled_signals_contains_slices(@meta, @extra_words[..], @sparse_slots[..], @sparse_occupied[..], overflow_id));
+    require_true(!|sync_model|::enabled_signals_insert_slices(
         @mutable meta,
         @mutable extra_words[..],
         @mutable sparse_slots[..],
@@ -939,21 +957,39 @@ public machine test_enabled_signal_slices_extended_dense_prime_sparse_and_fail_c
         overflow_id
     ));
     require_true(meta.sparse_count == 61u64);
-    require_true(|sm|::enabled_signals_insert_slices(@mutable meta, @mutable extra_words[..], @mutable sparse_slots[..], @mutable sparse_occupied[..], 1088u64));
+    require_true(|sync_model|::enabled_signals_insert_slices(
+        @mutable meta,
+        @mutable extra_words[..],
+        @mutable sparse_slots[..],
+        @mutable sparse_occupied[..],
+        1088u64
+    ));
 
     // Empty sparse slices allow dense signals but fail closed on sparse signals.
-    mutable empty_meta: |sm|::EnabledSignalSliceMeta = |sm|::enabled_signals_slice_meta_init();
+    mutable empty_meta: |sync_model|::EnabledSignalSliceMeta = |sync_model|::enabled_signals_slice_meta_init();
     mutable empty_extra: [u64; 1];
     mutable empty_slots: [u64; 0] = [];
     mutable empty_occ: [bool8; 0] = [];
-    require_true(|sm|::enabled_signals_insert_slices(@mutable empty_meta, @mutable empty_extra[..], @mutable empty_slots[..], @mutable empty_occ[..], 127u64));
-    require_true(|sm|::enabled_signals_contains_slices(@empty_meta, @empty_extra[..], @empty_slots[..], @empty_occ[..], 127u64));
-    require_true(!|sm|::enabled_signals_insert_slices(@mutable empty_meta, @mutable empty_extra[..], @mutable empty_slots[..], @mutable empty_occ[..], 128u64));
-    require_true(!|sm|::enabled_signals_contains_slices(@empty_meta, @empty_extra[..], @empty_slots[..], @empty_occ[..], 128u64));
+    require_true(|sync_model|::enabled_signals_insert_slices(
+        @mutable empty_meta,
+        @mutable empty_extra[..],
+        @mutable empty_slots[..],
+        @mutable empty_occ[..],
+        127u64
+    ));
+    require_true(|sync_model|::enabled_signals_contains_slices(@empty_meta, @empty_extra[..], @empty_slots[..], @empty_occ[..], 127u64));
+    require_true(!|sync_model|::enabled_signals_insert_slices(
+        @mutable empty_meta,
+        @mutable empty_extra[..],
+        @mutable empty_slots[..],
+        @mutable empty_occ[..],
+        128u64
+    ));
+    require_true(!|sync_model|::enabled_signals_contains_slices(@empty_meta, @empty_extra[..], @empty_slots[..], @empty_occ[..], 128u64));
 
     // Mismatched sparse slice lengths fail closed for both lookup and insert.
-    require_true(!|sm|::enabled_signals_contains_slices(@meta, @extra_words[..], @sparse_slots[..], @sparse_occupied[..60u64], 0u64));
-    require_true(!|sm|::enabled_signals_insert_slices(
+    require_true(!|sync_model|::enabled_signals_contains_slices(@meta, @extra_words[..], @sparse_slots[..], @sparse_occupied[..60u64], 0u64));
+    require_true(!|sync_model|::enabled_signals_insert_slices(
         @mutable meta,
         @mutable extra_words[..],
         @mutable sparse_slots[..],
@@ -962,7 +998,7 @@ public machine test_enabled_signal_slices_extended_dense_prime_sparse_and_fail_c
     ));
 
     machine insert_dense(
-        mask: @mutable |sm|::EnabledSignalSliceMeta,
+        mask: @mutable |sync_model|::EnabledSignalSliceMeta,
         ew: @mutable [u64],
         ss: @mutable [u64],
         so: @mutable [bool8],
@@ -977,15 +1013,15 @@ public machine test_enabled_signal_slices_extended_dense_prime_sparse_and_fail_c
             false -> {},
             true -> {
                 let sid: u64 = ids[index];
-                require_true(!|sm|::enabled_signals_contains_slices(mask, @ew[..], @ss[..], @so[..], sid));
-                require_true(|sm|::enabled_signals_insert_slices(mask, ew, ss, so, sid));
+                require_true(!|sync_model|::enabled_signals_contains_slices(mask, @ew[..], @ss[..], @so[..], sid));
+                require_true(|sync_model|::enabled_signals_insert_slices(mask, ew, ss, so, sid));
                 insert_dense(mask, ew, ss, so, ids, index + 1u64)
             }
         };
     }
 
     machine verify_dense(
-        mask: @|sm|::EnabledSignalSliceMeta,
+        mask: @|sync_model|::EnabledSignalSliceMeta,
         ew: @[u64],
         ss: @[u64],
         so: @[bool8],
@@ -999,14 +1035,14 @@ public machine test_enabled_signal_slices_extended_dense_prime_sparse_and_fail_c
         match index < ids.length {
             false -> {},
             true -> {
-                require_true(|sm|::enabled_signals_contains_slices(mask, ew, ss, so, ids[index]));
+                require_true(|sync_model|::enabled_signals_contains_slices(mask, ew, ss, so, ids[index]));
                 verify_dense(mask, ew, ss, so, ids, index + 1u64)
             }
         };
     }
 
     machine insert_sparse_range(
-        mask: @mutable |sm|::EnabledSignalSliceMeta,
+        mask: @mutable |sync_model|::EnabledSignalSliceMeta,
         ew: @mutable [u64],
         ss: @mutable [u64],
         so: @mutable [bool8],
@@ -1021,15 +1057,15 @@ public machine test_enabled_signal_slices_extended_dense_prime_sparse_and_fail_c
             false -> {},
             true -> {
                 let sid: u64 = 1088u64 + step * 17u64;
-                require_true(|sm|::enabled_signals_insert_slices(mask, ew, ss, so, sid));
-                require_true(|sm|::enabled_signals_insert_slices(mask, ew, ss, so, sid));
+                require_true(|sync_model|::enabled_signals_insert_slices(mask, ew, ss, so, sid));
+                require_true(|sync_model|::enabled_signals_insert_slices(mask, ew, ss, so, sid));
                 insert_sparse_range(mask, ew, ss, so, step + 1u64, limit)
             }
         };
     }
 
     machine verify_sparse_range(
-        mask: @|sm|::EnabledSignalSliceMeta,
+        mask: @|sync_model|::EnabledSignalSliceMeta,
         ew: @[u64],
         ss: @[u64],
         so: @[bool8],
@@ -1044,7 +1080,7 @@ public machine test_enabled_signal_slices_extended_dense_prime_sparse_and_fail_c
             false -> {},
             true -> {
                 let sid: u64 = 1088u64 + step * 17u64;
-                require_true(|sm|::enabled_signals_contains_slices(mask, ew, ss, so, sid));
+                require_true(|sync_model|::enabled_signals_contains_slices(mask, ew, ss, so, sid));
                 verify_sparse_range(mask, ew, ss, so, step + 1u64, limit)
             }
         };

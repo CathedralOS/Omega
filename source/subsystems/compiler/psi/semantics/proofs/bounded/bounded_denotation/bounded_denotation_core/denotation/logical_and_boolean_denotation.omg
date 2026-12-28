@@ -282,19 +282,19 @@ machine pool_slice_equals(
 
 machine copy_to_pool(
     pool: @mutable [u32],
-    dst_start: u64,
+    destination_start: u64,
     children: @[u32],
     index: u64
 )
-    requires dst_start <= pool.length
-    requires children.length <= pool.length - dst_start
+    requires destination_start <= pool.length
+    requires children.length <= pool.length - destination_start
     requires index <= children.length
     terminates by children.length - index
 {
     match index < children.length {
         true -> {
-            pool[dst_start + index] = children[index];
-            copy_to_pool(pool, dst_start, children, index + 1u64)
+            pool[destination_start + index] = children[index];
+            copy_to_pool(pool, destination_start, children, index + 1u64)
         },
         false -> {}
     };
@@ -403,8 +403,8 @@ public machine logical_table_intern_logical_into(
                             true -> {
                                 let entry: LogicalEntry = logical_entries[e_idx];
                                 let e_start: u64 = entry.start as u64;
-                                let e_len: u64 = entry.len as u64;
-                                match entry.hash == hash && logical_kind_eq(entry.kind, kind) && e_len == children.length && e_start <= key_pool.length
+                                let entry_length: u64 = entry.len as u64;
+                                match entry.hash == hash && logical_kind_eq(entry.kind, kind) && entry_length == children.length && e_start <= key_pool.length
                                         && children.length <= key_pool.length - e_start {
                                     true ->
                                         match pool_slice_equals(@key_pool[..], e_start, children, 0u64) {
@@ -585,11 +585,11 @@ public machine denote_logical_dag_into(
     {
         let outcome: u64 = match start < end_offset && wsp < work_cap {
             true -> {
-                let prev_end: u64 = end_offset - 1u64;
+                let previous_end: u64 = end_offset - 1u64;
                 work_is_close[wsp] = false;
-                work_arg0[wsp] = edges[prev_end];
+                work_arg0[wsp] = edges[previous_end];
                 work_arg1[wsp] = 0u32;
-                push_children_rev(edges, start, prev_end, work_is_close, work_arg0, work_arg1, work_cap, wsp + 1u64)
+                push_children_rev(edges, start, previous_end, work_is_close, work_arg0, work_arg1, work_cap, wsp + 1u64)
             },
             false -> wsp
         };
@@ -1271,7 +1271,7 @@ public machine first_boolean_atom_into(
                             remaining_budget: ev.remaining_budget
                         },
                     false -> {
-                        let next_rem: u64 = match ev.remaining_budget < remaining {
+                        let next_remaining: u64 = match ev.remaining_budget < remaining {
                             true -> ev.remaining_budget,
                             false -> remaining - 1u64
                         };
@@ -1286,9 +1286,9 @@ public machine first_boolean_atom_into(
                                                 // Priority: function, then argument -> push reverse.
                                                 stack[top] = count.c1;
                                                 stack[top + 1u64] = count.c0;
-                                                search(nodes, decls, two_handle, stack, top + 2u64, cont_kind, cont_a, cont_b, next_rem)
+                                                search(nodes, decls, two_handle, stack, top + 2u64, cont_kind, cont_a, cont_b, next_remaining)
                                             },
-                                            false -> search(nodes, decls, two_handle, stack, top, cont_kind, cont_a, cont_b, next_rem)
+                                            false -> search(nodes, decls, two_handle, stack, top, cont_kind, cont_a, cont_b, next_remaining)
                                         },
                                     9u8 ->
                                         match stack.length >= 3u64 && top <= stack.length - 3u64 {
@@ -1297,36 +1297,36 @@ public machine first_boolean_atom_into(
                                                 stack[top] = count.c0;
                                                 stack[top + 1u64] = count.c2;
                                                 stack[top + 2u64] = count.c1;
-                                                search(nodes, decls, two_handle, stack, top + 3u64, cont_kind, cont_a, cont_b, next_rem)
+                                                search(nodes, decls, two_handle, stack, top + 3u64, cont_kind, cont_a, cont_b, next_remaining)
                                             },
-                                            false -> search(nodes, decls, two_handle, stack, top, cont_kind, cont_a, cont_b, next_rem)
+                                            false -> search(nodes, decls, two_handle, stack, top, cont_kind, cont_a, cont_b, next_remaining)
                                         },
                                     6u8 ->
                                         match stack.length >= 2u64 && top <= stack.length - 2u64 {
                                             true -> {
                                                 stack[top] = count.c1;
                                                 stack[top + 1u64] = count.c0;
-                                                search(nodes, decls, two_handle, stack, top + 2u64, cont_kind, cont_a, cont_b, next_rem)
+                                                search(nodes, decls, two_handle, stack, top + 2u64, cont_kind, cont_a, cont_b, next_remaining)
                                             },
-                                            false -> search(nodes, decls, two_handle, stack, top, cont_kind, cont_a, cont_b, next_rem)
+                                            false -> search(nodes, decls, two_handle, stack, top, cont_kind, cont_a, cont_b, next_remaining)
                                         },
                                     7u8 ->
                                         match stack.length >= 2u64 && top <= stack.length - 2u64 {
                                             true -> {
                                                 stack[top] = count.c1;
                                                 stack[top + 1u64] = count.c0;
-                                                search(nodes, decls, two_handle, stack, top + 2u64, cont_kind, cont_a, cont_b, next_rem)
+                                                search(nodes, decls, two_handle, stack, top + 2u64, cont_kind, cont_a, cont_b, next_remaining)
                                             },
-                                            false -> search(nodes, decls, two_handle, stack, top, cont_kind, cont_a, cont_b, next_rem)
+                                            false -> search(nodes, decls, two_handle, stack, top, cont_kind, cont_a, cont_b, next_remaining)
                                         },
                                     8u8 ->
                                         match stack.length >= 2u64 && top <= stack.length - 2u64 {
                                             true -> {
                                                 stack[top] = count.c1;
                                                 stack[top + 1u64] = count.c0;
-                                                search(nodes, decls, two_handle, stack, top + 2u64, cont_kind, cont_a, cont_b, next_rem)
+                                                search(nodes, decls, two_handle, stack, top + 2u64, cont_kind, cont_a, cont_b, next_remaining)
                                             },
-                                            false -> search(nodes, decls, two_handle, stack, top, cont_kind, cont_a, cont_b, next_rem)
+                                            false -> search(nodes, decls, two_handle, stack, top, cont_kind, cont_a, cont_b, next_remaining)
                                         },
                                     10u8 ->
                                         match stack.length >= 4u64 && top <= stack.length - 4u64 {
@@ -1336,14 +1336,14 @@ public machine first_boolean_atom_into(
                                                 stack[top + 1u64] = count.c2;
                                                 stack[top + 2u64] = count.c1;
                                                 stack[top + 3u64] = count.c3;
-                                                search(nodes, decls, two_handle, stack, top + 4u64, cont_kind, cont_a, cont_b, next_rem)
+                                                search(nodes, decls, two_handle, stack, top + 4u64, cont_kind, cont_a, cont_b, next_remaining)
                                             },
-                                            false -> search(nodes, decls, two_handle, stack, top, cont_kind, cont_a, cont_b, next_rem)
+                                            false -> search(nodes, decls, two_handle, stack, top, cont_kind, cont_a, cont_b, next_remaining)
                                         },
-                                    _ -> search(nodes, decls, two_handle, stack, top, cont_kind, cont_a, cont_b, next_rem)
+                                    _ -> search(nodes, decls, two_handle, stack, top, cont_kind, cont_a, cont_b, next_remaining)
                                 }
                             },
-                            false -> search(nodes, decls, two_handle, stack, top, cont_kind, cont_a, cont_b, next_rem)
+                            false -> search(nodes, decls, two_handle, stack, top, cont_kind, cont_a, cont_b, next_remaining)
                         }
                     }
                 }
@@ -1372,12 +1372,12 @@ public machine boolean_negation_complement_match(
             let group: BoolTermNode = nodes[g_idx];
             match position.tag == BTERM_PI && group.tag == BTERM_ID && group.c0 == two_handle {
                 true -> {
-                    let dom_idx: u64 = position.c0 as u64;
-                    let cod_idx: u64 = position.c1 as u64;
-                    match dom_idx < nodes.length && cod_idx < nodes.length {
+                    let dom_index: u64 = position.c0 as u64;
+                    let cod_index: u64 = position.c1 as u64;
+                    match dom_index < nodes.length && cod_index < nodes.length {
                         true -> {
-                            let dom: BoolTermNode = nodes[dom_idx];
-                            let cod: BoolTermNode = nodes[cod_idx];
+                            let dom: BoolTermNode = nodes[dom_index];
+                            let cod: BoolTermNode = nodes[cod_index];
                             let cod_is_false: bool8 = cod.tag == BTERM_ID && cod.c0 == two_handle && cod.c1 == two_zero_handle && cod.c2 == two_one_handle;
                             let dom_matches: bool8 = dom.tag == BTERM_ID && dom.c0 == two_handle && dom.c1 == group.c1;
                             match cod_is_false && dom_matches {

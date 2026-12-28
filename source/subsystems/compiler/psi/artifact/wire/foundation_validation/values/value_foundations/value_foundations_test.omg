@@ -1,4 +1,4 @@
-use value_foundations.omg as vf;
+use value_foundations.omg;
 
 public trait ValueFoundationsTests {
     machine run()
@@ -23,7 +23,7 @@ public machine test_packed_arrays_cases_and_claims()
     satisfies ValueFoundationsTests::run
     crashes? Trap
 {
-    let res_ok: |vf|::PackedOpResultSpec = |vf|::PackedOpResultSpec {
+    let result_ok: |value_foundations|::PackedOpResultSpec = |value_foundations|::PackedOpResultSpec {
         has_structural_result: true,
         unrestricted_plain: true,
         estab_empty: true,
@@ -31,170 +31,235 @@ public machine test_packed_arrays_cases_and_claims()
         result_lane_valid: true,
         is_op_result_home: true
     };
-    let ops_ok: [|vf|::PackedOperandSpec; 2] = [
-        |vf|::PackedOperandSpec {
+    let ops_ok: [|value_foundations|::PackedOperandSpec; 2] = [
+        |value_foundations|::PackedOperandSpec {
             root_known: true,
             has_authority: true,
-            access: |vf|::ACCESS_SHARED_BORROW,
+            access: |value_foundations|::ACCESS_SHARED_BORROW,
             lane_type_valid: true,
             projection_accessible: true
         },
-        |vf|::PackedOperandSpec {
+        |value_foundations|::PackedOperandSpec {
             root_known: true,
             has_authority: true,
-            access: |vf|::ACCESS_SHARED_BORROW,
+            access: |value_foundations|::ACCESS_SHARED_BORROW,
             lane_type_valid: true,
             projection_accessible: true
         }
     ];
-    let ops_bad_access: [|vf|::PackedOperandSpec; 1] = [|vf|::PackedOperandSpec { root_known: true, has_authority: true, access: |vf|::ACCESS_MUTABLE_BORROW, lane_type_valid: true, projection_accessible: true }];
-    assert_eq_u32(|vf|::validate_packed_op(res_ok, @ops_ok[..]), |vf|::OK);
-    assert_eq_u32(|vf|::validate_packed_op(res_ok, @ops_bad_access[..]), |vf|::ERR_PACKED_OPERAND_SHAPE);
+    let ops_bad_access: [|value_foundations|::PackedOperandSpec; 1] = [|value_foundations|::PackedOperandSpec { root_known: true, has_authority: true, access: |value_foundations|::ACCESS_MUTABLE_BORROW, lane_type_valid: true, projection_accessible: true }];
+    assert_eq_u32(|value_foundations|::validate_packed_op(result_ok, @ops_ok[..]), |value_foundations|::OK);
+    assert_eq_u32(|value_foundations|::validate_packed_op(result_ok, @ops_bad_access[..]), |value_foundations|::ERR_PACKED_OPERAND_SHAPE);
 
     // Scalar array establishment.
     assert_eq_u32(
-        |vf|::validate_establish_scalar_array(true, true, 4u64, true, |vf|::MULT_UNRESTRICTED, true, true, true, true, true, 4u64, false, false),
-        |vf|::OK
+        |value_foundations|::validate_establish_scalar_array(
+            true,
+            true,
+            4u64,
+            true,
+            |value_foundations|::MULT_UNRESTRICTED,
+            true,
+            true,
+            true,
+            true,
+            true,
+            4u64,
+            false,
+            false
+        ),
+        |value_foundations|::OK
     );
     assert_eq_u32(
-        |vf|::validate_establish_scalar_array(true, true, 4u64, true, |vf|::MULT_UNRESTRICTED, true, true, true, true, true, 4u64, false, true),
-        |vf|::ERR_SCALAR_ARRAY_RESTRICTION
+        |value_foundations|::validate_establish_scalar_array(
+            true,
+            true,
+            4u64,
+            true,
+            |value_foundations|::MULT_UNRESTRICTED,
+            true,
+            true,
+            true,
+            true,
+            true,
+            4u64,
+            false,
+            true
+        ),
+        |value_foundations|::ERR_SCALAR_ARRAY_RESTRICTION
     );
 
     // Scalar case: inactive sibling projected qualification admitted; active rejected.
-    let projs_inactive: [|vf|::ScalarCaseProjItem; 1] = [|vf|::ScalarCaseProjItem { starts_with_case: true, case_id: 1u64 }];
-    let projs_active: [|vf|::ScalarCaseProjItem; 1] = [|vf|::ScalarCaseProjItem { starts_with_case: true, case_id: 2u64 }];
-    let empty_decls: [|vf|::FieldDeclItem; 0] = [];
-    let empty_inits: [|vf|::FieldInitItem; 0] = [];
+    let projs_inactive: [|value_foundations|::ScalarCaseProjItem; 1] = [|value_foundations|::ScalarCaseProjItem { starts_with_case: true, case_id: 1u64 }];
+    let projs_active: [|value_foundations|::ScalarCaseProjItem; 1] = [|value_foundations|::ScalarCaseProjItem { starts_with_case: true, case_id: 2u64 }];
+    let empty_declarations: [|value_foundations|::FieldDeclItem; 0] = [];
+    let empty_inits: [|value_foundations|::FieldInitItem; 0] = [];
     assert_eq_u32(
-        |vf|::validate_establish_scalar_case(
+        |value_foundations|::validate_establish_scalar_case(
             true,
             2u64,
-            |vf|::MULT_UNRESTRICTED,
+            |value_foundations|::MULT_UNRESTRICTED,
             true,
             @projs_inactive[..],
             true,
             true,
             true,
             true,
-            @empty_decls[..],
+            @empty_declarations[..],
             @empty_inits[..]
         ),
-        |vf|::OK
+        |value_foundations|::OK
     );
     assert_eq_u32(
-        |vf|::validate_establish_scalar_case(
+        |value_foundations|::validate_establish_scalar_case(
             true,
             2u64,
-            |vf|::MULT_UNRESTRICTED,
+            |value_foundations|::MULT_UNRESTRICTED,
             true,
             @projs_active[..],
             true,
             true,
             true,
             true,
-            @empty_decls[..],
+            @empty_declarations[..],
             @empty_inits[..]
         ),
-        |vf|::ERR_SCALAR_CASE_SURFACE
+        |value_foundations|::ERR_SCALAR_CASE_SURFACE
     );
     assert_eq_u32(
-        |vf|::validate_establish_scalar_case(true, 2u64, 99u8, true, @projs_inactive[..], true, true, true, true, @empty_decls[..], @empty_inits[..]),
-        |vf|::ERR_SCALAR_CASE_SURFACE
+        |value_foundations|::validate_establish_scalar_case(
+            true,
+            2u64,
+            99u8,
+            true,
+            @projs_inactive[..],
+            true,
+            true,
+            true,
+            true,
+            @empty_declarations[..],
+            @empty_inits[..]
+        ),
+        |value_foundations|::ERR_SCALAR_CASE_SURFACE
     );
 
     // Constructor claims: empty fast path, valid disjoint, and conflict.
-    let empty_claims: [|vf|::ConstructorClaimItem; 0] = [];
-    let claims_ok: [|vf|::ConstructorClaimItem; 2] = [
-        |vf|::ConstructorClaimItem { claim_id: 1u64, static_owned_valid: true, storage_key: 10u64 },
-        |vf|::ConstructorClaimItem { claim_id: 2u64, static_owned_valid: true, storage_key: 20u64 }
+    let empty_claims: [|value_foundations|::ConstructorClaimItem; 0] = [];
+    let claims_ok: [|value_foundations|::ConstructorClaimItem; 2] = [
+        |value_foundations|::ConstructorClaimItem { claim_id: 1u64, static_owned_valid: true, storage_key: 10u64 },
+        |value_foundations|::ConstructorClaimItem { claim_id: 2u64, static_owned_valid: true, storage_key: 20u64 }
     ];
-    let claims_conflict: [|vf|::ConstructorClaimItem; 2] = [
-        |vf|::ConstructorClaimItem { claim_id: 1u64, static_owned_valid: true, storage_key: 10u64 },
-        |vf|::ConstructorClaimItem { claim_id: 2u64, static_owned_valid: true, storage_key: 10u64 }
+    let claims_conflict: [|value_foundations|::ConstructorClaimItem; 2] = [
+        |value_foundations|::ConstructorClaimItem { claim_id: 1u64, static_owned_valid: true, storage_key: 10u64 },
+        |value_foundations|::ConstructorClaimItem { claim_id: 2u64, static_owned_valid: true, storage_key: 10u64 }
     ];
-    assert_eq_u32(|vf|::validate_constructor_claims(@empty_claims[..]), |vf|::OK);
-    assert_eq_u32(|vf|::validate_constructor_claims(@claims_ok[..]), |vf|::OK);
-    assert_eq_u32(|vf|::validate_constructor_claims(@claims_conflict[..]), |vf|::ERR_CONSTRUCTOR_CLAIMS_CONFLICT);
+    assert_eq_u32(|value_foundations|::validate_constructor_claims(@empty_claims[..]), |value_foundations|::OK);
+    assert_eq_u32(|value_foundations|::validate_constructor_claims(@claims_ok[..]), |value_foundations|::OK);
+    assert_eq_u32(|value_foundations|::validate_constructor_claims(@claims_conflict[..]), |value_foundations|::ERR_CONSTRUCTOR_CLAIMS_CONFLICT);
 }
 
 public machine test_records_locals_arrays_and_native_code_layout()
     satisfies ValueFoundationsTests::run
     crashes? Trap
 {
-    let empty_claims: [|vf|::ConstructorClaimItem; 0] = [];
-    let decls: [|vf|::FieldDeclItem; 3] = [
-        |vf|::FieldDeclItem {
+    let empty_claims: [|value_foundations|::ConstructorClaimItem; 0] = [];
+    let declarations: [|value_foundations|::FieldDeclItem; 3] = [
+        |value_foundations|::FieldDeclItem {
             field_id: 1u64,
             is_erased_relevance: true,
             is_relevant: false,
-            field_type_kind: |vf|::FIELD_TYPE_ERASED,
+            field_type_kind: |value_foundations|::FIELD_TYPE_ERASED,
             requires_init_evidence: false,
             expected_structural_type: 0u64
         },
-        |vf|::FieldDeclItem {
+        |value_foundations|::FieldDeclItem {
             field_id: 2u64,
             is_erased_relevance: false,
             is_relevant: true,
-            field_type_kind: |vf|::FIELD_TYPE_SCALAR,
+            field_type_kind: |value_foundations|::FIELD_TYPE_SCALAR,
             requires_init_evidence: true,
             expected_structural_type: 0u64
         },
-        |vf|::FieldDeclItem {
+        |value_foundations|::FieldDeclItem {
             field_id: 3u64,
             is_erased_relevance: false,
             is_relevant: true,
-            field_type_kind: |vf|::FIELD_TYPE_STRUCTURAL,
+            field_type_kind: |value_foundations|::FIELD_TYPE_STRUCTURAL,
             requires_init_evidence: false,
             expected_structural_type: 50u64
         }
     ];
-    let inits_ok: [|vf|::FieldInitItem; 2] = [
-        |vf|::FieldInitItem {
+    let inits_ok: [|value_foundations|::FieldInitItem; 2] = [
+        |value_foundations|::FieldInitItem {
             field_id: 2u64,
-            value_kind: |vf|::FIELD_VAL_SCALAR,
+            value_kind: |value_foundations|::FIELD_VAL_SCALAR,
             has_range_obligation: true,
-            arg_access: |vf|::ACCESS_OWNED,
+            arg_access: |value_foundations|::ACCESS_OWNED,
             arg_has_sub_segment: false,
             arg_projected_type_valid: false,
             arg_projected_type: 0u64
         },
-        |vf|::FieldInitItem {
+        |value_foundations|::FieldInitItem {
             field_id: 3u64,
-            value_kind: |vf|::FIELD_VAL_STRUCTURAL,
+            value_kind: |value_foundations|::FIELD_VAL_STRUCTURAL,
             has_range_obligation: false,
-            arg_access: |vf|::ACCESS_OWNED,
+            arg_access: |value_foundations|::ACCESS_OWNED,
             arg_has_sub_segment: true,
             arg_projected_type_valid: true,
             arg_projected_type: 50u64
         }
     ];
-    assert_eq_u32(|vf|::validate_establish_record(true, @empty_claims[..], true, true, true, @decls[..], @inits_ok[..]), |vf|::OK);
-    assert_eq_u32(|vf|::validate_establish_structural_case(true, @empty_claims[..], true, true, true, true, @decls[..], @inits_ok[..]), |vf|::OK);
+    assert_eq_u32(
+        |value_foundations|::validate_establish_record(true, @empty_claims[..], true, true, true, @declarations[..], @inits_ok[..]),
+        |value_foundations|::OK
+    );
+    assert_eq_u32(
+        |value_foundations|::validate_establish_structural_case(true, @empty_claims[..], true, true, true, true, @declarations[..], @inits_ok[..]),
+        |value_foundations|::OK
+    );
 
     // Locals & byte sequence operations.
-    assert_eq_u32(|vf|::validate_establish_byte_sequence_literal(true, true, true, true), |vf|::OK);
-    assert_eq_u32(|vf|::validate_establish_zeroed_structural(true, |vf|::MULT_AFFINE, true, true, true, true, true), |vf|::OK);
-    assert_eq_u32(|vf|::validate_establish_zeroed_structural(true, 99u8, true, true, true, true, true), |vf|::ERR_ZEROED_SHAPE);
-    assert_eq_u32(|vf|::validate_establish_structural_local(true, true, true), |vf|::OK);
-    assert_eq_u32(|vf|::validate_establish_trivial_affine_local(true, true, false, true, true), |vf|::OK);
+    assert_eq_u32(|value_foundations|::validate_establish_byte_sequence_literal(true, true, true, true), |value_foundations|::OK);
     assert_eq_u32(
-        |vf|::validate_establish_primitive_local(true, true, 8u64, true, true, |vf|::MULT_UNRESTRICTED, true, true, true, true, true, false, false, true, 8u64),
-        |vf|::OK
+        |value_foundations|::validate_establish_zeroed_structural(true, |value_foundations|::MULT_AFFINE, true, true, true, true, true),
+        |value_foundations|::OK
     );
-    assert_eq_u32(|vf|::validate_establish_byte_sequence_concatenation(true, true, true), |vf|::OK);
+    assert_eq_u32(|value_foundations|::validate_establish_zeroed_structural(true, 99u8, true, true, true, true, true), |value_foundations|::ERR_ZEROED_SHAPE);
+    assert_eq_u32(|value_foundations|::validate_establish_structural_local(true, true, true), |value_foundations|::OK);
+    assert_eq_u32(|value_foundations|::validate_establish_trivial_affine_local(true, true, false, true, true), |value_foundations|::OK);
+    assert_eq_u32(
+        |value_foundations|::validate_establish_primitive_local(
+            true,
+            true,
+            8u64,
+            true,
+            true,
+            |value_foundations|::MULT_UNRESTRICTED,
+            true,
+            true,
+            true,
+            true,
+            true,
+            false,
+            false,
+            true,
+            8u64
+        ),
+        |value_foundations|::OK
+    );
+    assert_eq_u32(|value_foundations|::validate_establish_byte_sequence_concatenation(true, true, true), |value_foundations|::OK);
 
     // Structural array establishment.
-    let elems_ok: [|vf|::ArrayElementItem; 2] = [
-        |vf|::ArrayElementItem {
-            access: |vf|::ACCESS_OWNED,
+    let elems_ok: [|value_foundations|::ArrayElementItem; 2] = [
+        |value_foundations|::ArrayElementItem {
+            access: |value_foundations|::ACCESS_OWNED,
             home_id: 2u64,
             source_known: true,
             resolved_type: 50u64,
             projection_valid: true
         },
-        |vf|::ArrayElementItem {
-            access: |vf|::ACCESS_OWNED,
+        |value_foundations|::ArrayElementItem {
+            access: |value_foundations|::ACCESS_OWNED,
             home_id: 3u64,
             source_known: true,
             resolved_type: 50u64,
@@ -202,15 +267,15 @@ public machine test_records_locals_arrays_and_native_code_layout()
         }
     ];
     assert_eq_u32(
-        |vf|::validate_establish_structural_array(
+        |value_foundations|::validate_establish_structural_array(
             true,
             @empty_claims[..],
             true,
             true,
             1u64,
             true,
-            |vf|::COLLECTION_FIXED_ARRAY,
-            |vf|::EXTENT_LITERAL,
+            |value_foundations|::COLLECTION_FIXED_ARRAY,
+            |value_foundations|::EXTENT_LITERAL,
             2u64,
             50u64,
             true,
@@ -221,15 +286,15 @@ public machine test_records_locals_arrays_and_native_code_layout()
             true,
             @elems_ok[..]
         ),
-        |vf|::OK
+        |value_foundations|::OK
     );
 
     // Machine address & native code layout.
-    assert_eq_u32(|vf|::validate_machine_address(true, true, true, true), |vf|::OK);
-    let ncl_ok: |vf|::NativeCodeLayoutSpec = |vf|::NativeCodeLayoutSpec {
+    assert_eq_u32(|value_foundations|::validate_machine_address(true, true, true, true), |value_foundations|::OK);
+    let ncl_ok: |value_foundations|::NativeCodeLayoutSpec = |value_foundations|::NativeCodeLayoutSpec {
         has_structural_result: true,
         machine_known: true,
-        multiplicity: |vf|::MULT_UNRESTRICTED,
+        multiplicity: |value_foundations|::MULT_UNRESTRICTED,
         custody_empty: true,
         is_op_result_home: true,
         result_type_known: true,
@@ -246,8 +311,8 @@ public machine test_records_locals_arrays_and_native_code_layout()
         region_field0_is_addr: true,
         region_field1_is_u64: true
     };
-    assert_eq_u32(|vf|::validate_native_code_layout(ncl_ok), |vf|::OK);
-    mutable ncl_bad_mult: |vf|::NativeCodeLayoutSpec = ncl_ok;
+    assert_eq_u32(|value_foundations|::validate_native_code_layout(ncl_ok), |value_foundations|::OK);
+    mutable ncl_bad_mult: |value_foundations|::NativeCodeLayoutSpec = ncl_ok;
     ncl_bad_mult.multiplicity = 99u8;
-    assert_eq_u32(|vf|::validate_native_code_layout(ncl_bad_mult), |vf|::ERR_NATIVE_CODE_CUSTODY);
+    assert_eq_u32(|value_foundations|::validate_native_code_layout(ncl_bad_mult), |value_foundations|::ERR_NATIVE_CODE_CUSTODY);
 }

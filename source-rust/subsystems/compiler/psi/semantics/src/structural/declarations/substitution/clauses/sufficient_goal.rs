@@ -241,19 +241,21 @@ impl<B: ClauseBindings + ?Sized> ClauseBindings for GoalAlternatives<'_, B> {
         &mut self,
         root: PlaceId,
         path: &[ScalarReadProjection],
-        ty: ScalarType,
+        value_type: ScalarType,
     ) -> Result<ScalarTerm, B::Error> {
         if let Some((GoalObservation::StructuralRead(sr, sp, st), values)) = &self.observation
             && *sr == root
-            && *st == ty
+            && *st == value_type
             && sp.as_slice() == path
         {
             return Ok(values[self.selected].clone());
         }
-        let values = self.bindings.structural_read_alternatives(root, path, ty)?;
+        let values = self
+            .bindings
+            .structural_read_alternatives(root, path, value_type)?;
         self.select(
-            || GoalObservation::StructuralRead(root, path.to_vec(), ty),
-            ty,
+            || GoalObservation::StructuralRead(root, path.to_vec(), value_type),
+            value_type,
             values,
         )
     }

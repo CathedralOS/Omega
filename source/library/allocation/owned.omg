@@ -1,5 +1,5 @@
-use allocator.omg as alloc;
-use extent.omg as ext;
+use allocator.omg;
+use extent.omg;
 use {omega}/language/core/memory/region.omg;
 use {omega}/language/core/memory/resident.omg;
 
@@ -35,19 +35,19 @@ public data ResidentOwner<Pool, T> [linear]
 
 public data ResidentOutcome<Pool, T> {
     case Ready(owner: ResidentOwner<Pool, T>);
-    case Rejected(storage: |ext|::Extent, align: u64, value: T, reason: ResidentFailure);
+    case Rejected(storage: |extent|::Extent, align: u64, value: T, reason: ResidentFailure);
 }
 
 public data RetiredResident<Pool, T> [linear]
     requires self.align > 0u64
 {
-    storage: |ext|::Extent;
+    storage: |extent|::Extent;
     align: u64;
     value: T;
 }
 
 machine establish_checked<Pool, T>(
-    storage: |ext|::Extent,
+    storage: |extent|::Extent,
     align: u64,
     value: T
 ) -> ResidentOwner<Pool, T>
@@ -56,15 +56,15 @@ machine establish_checked<Pool, T>(
     ensures result.base == storage.base, result.length == storage.length, result.align == align
 {
     let { base, length, region as whole } = move storage;
-    let elem_size: u64 = size_of::<T>();
-    let tail_length: u64 = length - elem_size;
+    let element_size: u64 = size_of::<T>();
+    let tail_length: u64 = length - element_size;
     let tail_base: address = match tail_length == 0u64 {
         true -> base,
-        false -> ((base as u64) + elem_size) as address
+        false -> ((base as u64) + element_size) as address
     };
-    let parts: |region|::VacantRegionParts<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, elem_size, tail_base, tail_length> = |region|::split_vacant::<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, length, elem_size, tail_base, tail_length>(move whole);
+    let parts: |region|::VacantRegionParts<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, element_size, tail_base, tail_length> = |region|::split_vacant::<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, length, element_size, tail_base, tail_length>(move whole);
     let { left, right } = move parts;
-    let live: |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, T, base> in |resident|::Resident::Live<|resident|::Movable> = |resident|::initialize::<|region|::UnknownFill, T, base, elem_size>(
+    let live: |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, T, base> in |resident|::Resident::Live<|resident|::Movable> = |resident|::initialize::<|region|::UnknownFill, T, base, element_size>(
         base,
         move left,
         move value
@@ -81,7 +81,7 @@ machine establish_checked<Pool, T>(
 }
 
 public machine establish_resident<Pool, T>(
-    storage: |ext|::Extent,
+    storage: |extent|::Extent,
     align: u64,
     value: T
 ) -> ResidentOutcome<Pool, T>
@@ -136,15 +136,15 @@ public machine retire_resident<Pool, T>(
         resident as live,
         tail
     } = move owner;
-    let elem_size: u64 = size_of::<T>();
-    let moved: |resident|::MovedOut<|region|::ActiveVirtual, T, base, elem_size> = |resident|::move_out::<T, base, elem_size>(base, move live);
+    let element_size: u64 = size_of::<T>();
+    let moved: |resident|::MovedOut<|region|::ActiveVirtual, T, base, element_size> = |resident|::move_out::<T, base, element_size>(base, move live);
     let { value, vacated } = move moved;
-    let whole: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, length> in |region|::Region::Backed & |region|::Region::Vacant = |region|::merge_vacant::<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, elem_size, tail_base, tail_length, base, length>(
+    let whole: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, length> in |region|::Region::Backed & |region|::Region::Vacant = |region|::merge_vacant::<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, element_size, tail_base, tail_length, base, length>(
         move vacated,
         move tail
     );
     RetiredResident::<Pool, T> {
-        storage: |ext|::Extent { base: base, length: length, region: move whole },
+        storage: |extent|::Extent { base: base, length: length, region: move whole },
         align: align,
         value: move value
     }
@@ -166,16 +166,16 @@ public data Owned<'lifetime, Backing, Rights, Reclamation, T> [linear]
 
 public data OwnedOutcome<'lifetime, Backing, Rights, Reclamation, T> {
     case Ready(owner: Owned<'lifetime, Backing, Rights, Reclamation, T>);
-    case Rejected(allocation: |alloc|::Allocation<'lifetime, Backing, Rights, Reclamation>, value: T, reason: ResidentFailure);
+    case Rejected(allocation: |allocator|::Allocation<'lifetime, Backing, Rights, Reclamation>, value: T, reason: ResidentFailure);
 }
 
 public data RetiredOwned<'lifetime, Backing, Rights, Reclamation, T> [linear] {
-    allocation: |alloc|::Allocation<'lifetime, Backing, Rights, Reclamation>;
+    allocation: |allocator|::Allocation<'lifetime, Backing, Rights, Reclamation>;
     value: T;
 }
 
 machine establish_owned_checked<'lifetime, Backing, Rights, Reclamation, T>(
-    extent: |ext|::Extent,
+    extent: |extent|::Extent,
     align: u64,
     value: T
 ) -> Owned<'lifetime, Backing, Rights, Reclamation, T>
@@ -183,15 +183,15 @@ machine establish_owned_checked<'lifetime, Backing, Rights, Reclamation, T>(
     requires align > 0u64, embed(size_of::<T>()) <= embed(extent.length), embed(extent.base) % embed(align_of::<T>()) == 0
 {
     let { base, length, region as whole } = move extent;
-    let elem_size: u64 = size_of::<T>();
-    let tail_length: u64 = length - elem_size;
+    let element_size: u64 = size_of::<T>();
+    let tail_length: u64 = length - element_size;
     let tail_base: address = match tail_length == 0u64 {
         true -> base,
-        false -> ((base as u64) + elem_size) as address
+        false -> ((base as u64) + element_size) as address
     };
-    let parts: |region|::VacantRegionParts<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, elem_size, tail_base, tail_length> = |region|::split_vacant::<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, length, elem_size, tail_base, tail_length>(move whole);
+    let parts: |region|::VacantRegionParts<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, element_size, tail_base, tail_length> = |region|::split_vacant::<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, length, element_size, tail_base, tail_length>(move whole);
     let { left, right } = move parts;
-    let live: |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, T, base> in |resident|::Resident::Live<|resident|::Movable> = |resident|::initialize::<|region|::UnknownFill, T, base, elem_size>(
+    let live: |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, T, base> in |resident|::Resident::Live<|resident|::Movable> = |resident|::initialize::<|region|::UnknownFill, T, base, element_size>(
         base,
         move left,
         move value
@@ -211,19 +211,19 @@ machine establish_owned_checked<'lifetime, Backing, Rights, Reclamation, T>(
 // allocating new memory. On failure, returns both the vacant allocation and
 // `value` unchanged.
 public machine establish<'lifetime, Backing, Rights, Reclamation, T>(
-    allocation: |alloc|::Allocation<'lifetime, Backing, Rights, Reclamation>,
+    allocation: |allocator|::Allocation<'lifetime, Backing, Rights, Reclamation>,
     value: T
 ) -> OwnedOutcome<'lifetime, Backing, Rights, Reclamation, T>
     reaches none
 {
     let { extent, align } = move allocation;
-    let elem_size: u64 = size_of::<T>();
-    let elem_align: u64 = align_of::<T>();
+    let element_size: u64 = size_of::<T>();
+    let element_align: u64 = align_of::<T>();
     let outcome: OwnedOutcome<'lifetime, Backing, Rights, Reclamation, T> = match {
-        extent.length < elem_size -> OwnedOutcome::<'lifetime,
-        Backing, Rights, Reclamation, T>::Rejected { allocation: |alloc|::Allocation::<'lifetime, Backing, Rights, Reclamation> { extent: move extent, align: align }, value: move value, reason: ResidentFailure::SizeTooSmall }, elem_align == 0u64 || (extent.base as u64) % elem_align != 0u64 ->
+        extent.length < element_size -> OwnedOutcome::<'lifetime,
+        Backing, Rights, Reclamation, T>::Rejected { allocation: |allocator|::Allocation::<'lifetime, Backing, Rights, Reclamation> { extent: move extent, align: align }, value: move value, reason: ResidentFailure::SizeTooSmall }, element_align == 0u64 || (extent.base as u64) % element_align != 0u64 ->
             OwnedOutcome::<'lifetime,
-        Backing, Rights, Reclamation, T>::Rejected { allocation: |alloc|::Allocation::<'lifetime, Backing, Rights, Reclamation> { extent: move extent, align: align }, value: move value, reason: ResidentFailure::Misaligned }, _ ->
+        Backing, Rights, Reclamation, T>::Rejected { allocation: |allocator|::Allocation::<'lifetime, Backing, Rights, Reclamation> { extent: move extent, align: align }, value: move value, reason: ResidentFailure::Misaligned }, _ ->
             OwnedOutcome::<'lifetime,
         Backing, Rights, Reclamation, T>::Ready {
             owner: establish_owned_checked::<'lifetime, Backing, Rights, Reclamation, T>(move extent, align, move value)
@@ -267,16 +267,16 @@ public machine retire<'lifetime, Backing, Rights, Reclamation, T>(
         resident as live,
         tail
     } = move owner;
-    let elem_size: u64 = size_of::<T>();
-    let moved: |resident|::MovedOut<|region|::ActiveVirtual, T, base, elem_size> = |resident|::move_out::<T, base, elem_size>(base, move live);
+    let element_size: u64 = size_of::<T>();
+    let moved: |resident|::MovedOut<|region|::ActiveVirtual, T, base, element_size> = |resident|::move_out::<T, base, element_size>(base, move live);
     let { value, vacated } = move moved;
-    let whole: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, length> in |region|::Region::Backed & |region|::Region::Vacant = |region|::merge_vacant::<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, elem_size, tail_base, tail_length, base, length>(
+    let whole: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, length> in |region|::Region::Backed & |region|::Region::Vacant = |region|::merge_vacant::<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, element_size, tail_base, tail_length, base, length>(
         move vacated,
         move tail
     );
     RetiredOwned::<'lifetime, Backing, Rights, Reclamation, T> {
-        allocation: |alloc|::Allocation::<'lifetime, Backing, Rights, Reclamation> {
-            extent: |ext|::Extent { base: base, length: length, region: move whole },
+        allocation: |allocator|::Allocation::<'lifetime, Backing, Rights, Reclamation> {
+            extent: |extent|::Extent { base: base, length: length, region: move whole },
             align: align
         },
         value: move value

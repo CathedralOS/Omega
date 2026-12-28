@@ -161,7 +161,7 @@ public machine verify_linear_sync_slices(
 // scratch/output overflow) and suspension frontier verification.
 public machine verify_suspension_loans_and_frontier_slices(
     config: @SyncSuspensionScalarConfig,
-    loan_arg_path: @[|suspension_loans|::ArgPathSeg],
+    loan_argument_path: @[|suspension_loans|::ArgPathSeg],
     loan_births: @[|suspension_loans|::BirthNode],
     loan_surviving: @mutable [|suspension_loans|::SurvivingEntry],
     materialized_loans_scratch: @mutable [|suspension_loans|::LoanRecord],
@@ -178,24 +178,24 @@ public machine verify_suspension_loans_and_frontier_slices(
                 reason: |refusals|::SemanticVerifyRefusal::SuspensionLoanDangling { origin_kind: |suspension_loans|::ORIGIN_INVALID }
             },
         false -> {
-            let arg_origin: |suspension_loans|::ArgOriginOut = |suspension_loans|::classify_argument_origin(
+            let argument_origin: |suspension_loans|::ArgOriginOut = |suspension_loans|::classify_argument_origin(
                 config.loan_arg_place_id,
                 config.loan_arg_place_kind,
                 config.loan_arg_place_access,
                 config.loan_arg_is_byte_literal,
                 config.loan_arg_tip_is_descriptor,
                 config.loan_arg_tip_access,
-                loan_arg_path
+                loan_argument_path
             );
-            let surviving_len: u64 = |suspension_surviving|::finalize_surviving_entries(loan_surviving, config.loan_surviving_count);
+            let surviving_length: u64 = |suspension_surviving|::finalize_surviving_entries(loan_surviving, config.loan_surviving_count);
             let has_surviving: bool8 = |suspension_surviving|::has_surviving_birth_at(
-                @loan_surviving[0u64..surviving_len],
+                @loan_surviving[0u64..surviving_length],
                 config.loan_query_pos,
                 config.loan_query_loc
             );
             let written: |suspension_loans|::LoanWrite = |suspension_loans|::materialize_all_births(
                 loan_births,
-                @loan_surviving[0u64..surviving_len],
+                @loan_surviving[0u64..surviving_length],
                 materialized_loans_scratch,
                 birth_handles_scratch,
                 birth_emitted_scratch,
@@ -205,18 +205,18 @@ public machine verify_suspension_loans_and_frontier_slices(
                 |suspension_loans|::LoanWrite::Refused -> false,
                 |suspension_loans|::LoanWrite::Written { count } ->
                     count <= materialized_loans_scratch.length && all_surviving_births_emitted(
-                        @loan_surviving[0u64..surviving_len],
+                        @loan_surviving[0u64..surviving_length],
                         @birth_emitted_scratch[..],
                         loan_births.length,
                         0u64
                     ) && all_materialized_loans_backed(@materialized_loans_scratch[..], count, 0u64)
             };
-            let loans_ok: bool8 = arg_origin.kind != |suspension_loans|::ORIGIN_INVALID && (!config.require_surviving_birth || has_surviving)
+            let loans_ok: bool8 = argument_origin.kind != |suspension_loans|::ORIGIN_INVALID && (!config.require_surviving_birth || has_surviving)
                 && loans_backed;
             match !loans_ok {
                 true ->
                     |refusals|::PillarVerifyOutcome::Refused {
-                        reason: |refusals|::SemanticVerifyRefusal::SuspensionLoanDangling { origin_kind: arg_origin.kind }
+                        reason: |refusals|::SemanticVerifyRefusal::SuspensionLoanDangling { origin_kind: argument_origin.kind }
                     },
                 false -> {
                     match config.frontier_op_count > frontier_op_defs.length || config.frontier_op_count > frontier_op_uses.length || config.frontier_call_pos >= config.frontier_op_count {

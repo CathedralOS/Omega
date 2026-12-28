@@ -2,7 +2,7 @@
 // locators, terminal permissions, and boundary applications.
 // Mirrors `source-rust/subsystems/package-manager/review/evidence/src/record/package/{provider_policy/{validation.rs,binding_validation.rs},terminal_permissions.rs,boundary_policy/validation.rs}` 1:1.
 
-use validation/baseline_validation.omg as bv;
+use validation/baseline_validation.omg;
 
 // Target family tags matching `TargetProfile` checks in `binding_validation.rs`.
 public const TARGET_LINUX_X64: u8 = 0u8;
@@ -253,15 +253,15 @@ public machine validate_foreign_locator(
 // Mirrors `binding_validation.rs::matches_owner`.
 public machine matches_owner(
     owner_kind: u8,
-    owner_pkg: u64,
-    has_expected_pkg: bool8,
-    expected_pkg: u64
+    owner_package: u64,
+    has_expected_package: bool8,
+    expected_package: u64
 ) -> bool8
     reaches none
 {
-    transition has_expected_pkg {
-        true -> owner_kind == |bv|::OWNER_KIND_PACKAGE && owner_pkg == expected_pkg,
-        false -> owner_kind == |bv|::OWNER_KIND_TOOLCHAIN
+    transition has_expected_package {
+        true -> owner_kind == |baseline_validation|::OWNER_KIND_PACKAGE && owner_package == expected_package,
+        false -> owner_kind == |baseline_validation|::OWNER_KIND_TOOLCHAIN
     }
 }
 
@@ -322,14 +322,14 @@ public machine validate_provider_row_binding(
 public machine find_provider_row_in_plan(
     rows: @[ProviderRowSummary],
     row_start: u64,
-    row_len: u64,
+    row_length: u64,
     requirement_id: u64
 ) -> u64
     reaches none
 {
-    transition row_start <= rows.length && row_len <= rows.length - row_start {
+    transition row_start <= rows.length && row_length <= rows.length - row_start {
         false -> rows.length,
-        true -> search(rows, requirement_id, row_start, row_len)
+        true -> search(rows, requirement_id, row_start, row_length)
     }
 
     machine search(
@@ -378,15 +378,15 @@ public machine find_provider_row_in_plan(
 public machine find_family_coordinate(
     coords: @[ProviderFamilyCoordinateSummary],
     coord_start: u64,
-    coord_len: u64,
+    coord_length: u64,
     requirement_id: u64,
     operator_decl_id: u64
 ) -> u64
     reaches none
 {
-    transition coord_start <= coords.length && coord_len <= coords.length - coord_start {
+    transition coord_start <= coords.length && coord_length <= coords.length - coord_start {
         false -> coords.length,
-        true -> search(coords, requirement_id, operator_decl_id, coord_start, coord_len)
+        true -> search(coords, requirement_id, operator_decl_id, coord_start, coord_length)
     }
 
     machine search(
@@ -544,7 +544,7 @@ public machine validate_selected_providers(
         let outcome: bool8 = match index < res_len {
             false -> true,
             true ->
-                match |bv|::binary_search_u64_slice(service_pool, upper_start, upper_len, service_pool[res_start + index]) {
+                match |baseline_validation|::binary_search_u64_slice(service_pool, upper_start, upper_len, service_pool[res_start + index]) {
                     false -> false,
                     true -> check_reach_subset(service_pool, upper_start, upper_len, res_start, res_len, index + 1u64)
                 }
@@ -1037,7 +1037,7 @@ public machine validate_boundary_applications(
     plans: @[ProviderPlanSummary],
     rows: @[ProviderRowSummary],
     demands: @[BoundaryDemandSummary],
-    demand_req_ordinals: @[u32],
+    demand_binder_ordinals: @[u32],
     realizations: @[BoundaryRealizationSummary]
 ) -> u8
     reaches none
@@ -1056,7 +1056,7 @@ public machine validate_boundary_applications(
             match !d_ord || !r_ord {
                 true -> PROV_ERR_UNORDERED,
                 false -> {
-                    let d_err: u8 = check_demands(package_id, demands, demand_req_ordinals, 0u64);
+                    let d_err: u8 = check_demands(package_id, demands, demand_binder_ordinals, 0u64);
                     match d_err != PROV_OK {
                         true -> d_err,
                         false -> check_realizations(plans, rows, realizations, 0u64)
@@ -1136,7 +1136,7 @@ public machine validate_boundary_applications(
             false -> PROV_OK,
             true -> {
                 let depth: BoundaryDemandSummary = demands[index];
-                match depth.producer_owner_kind != |bv|::OWNER_KIND_PACKAGE || depth.producer_owner_pkg != package_id || depth.arg_len == 0u64
+                match depth.producer_owner_kind != |baseline_validation|::OWNER_KIND_PACKAGE || depth.producer_owner_pkg != package_id || depth.arg_len == 0u64
                         || depth.arg_start > ordinals.length || depth.arg_len > ordinals.length - depth.arg_start {
                     true -> PROV_ERR_BOUNDARY_DEMAND_INVALID,
                     false ->

@@ -17,12 +17,12 @@ use {psi_artifact_wire}/codecs/sections/calling/access_and_calling_catalog.omg a
 use {psi_artifact_wire}/codecs/sections/calling/callable_and_contract_catalog.omg as callable_contract;
 use {psi_artifact_wire}/codecs/sections/structure/machine_body_catalog.omg as machine_body;
 use {psi_artifact_wire}/codecs/sections/structure/module_catalog.omg as catalog;
-use {psi_artifact_wire}/observation_profile.omg as obs;
+use {psi_artifact_wire}/observation_profile.omg;
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
 use {psi_artifact_wire}/codecs/sections/contracts/service_reach_catalog.omg as service_reach;
 use inspection/observation_operations.omg as operations;
 use inspection/operation_reader.omg as rows;
-use inspection/module_inspection.omg as mi;
+use inspection/module_inspection.omg;
 
 public const PROFILE_OK: u8 = 0u8;
 public const PROFILE_ERR_NON_PORTABLE: u8 = 1u8;
@@ -91,22 +91,22 @@ machine scalar_type_eq(
 }
 
 machine is_fixed_integer_wire(
-    ty: |places|::ScalarTypeWire
+    scalar_type_wire: |places|::ScalarTypeWire
 ) -> bool8 {
-    ty.tag == |places|::SCALAR_INTEGER && (ty.sub_tag == |places|::INT_WIRE_SIGNED || ty.sub_tag == |places|::INT_WIRE_UNSIGNED) && ty.width_bits > 0u16
-        && ty.width_bits <= |obs|::OBS_MAX_FIXED_INTEGER_BITS
+    scalar_type_wire.tag == |places|::SCALAR_INTEGER && (scalar_type_wire.sub_tag == |places|::INT_WIRE_SIGNED || scalar_type_wire.sub_tag == |places|::INT_WIRE_UNSIGNED)
+        && scalar_type_wire.width_bits > 0u16 && scalar_type_wire.width_bits <= |observation_profile|::OBS_MAX_FIXED_INTEGER_BITS
 }
 
 machine is_observable_scalar_wire(
-    ty: |places|::ScalarTypeWire
+    scalar_type_wire: |places|::ScalarTypeWire
 ) -> bool8 {
-    ty.tag == |places|::SCALAR_BOOLEAN || ty.tag == |places|::SCALAR_IEEE_FLOAT || is_fixed_integer_wire(ty)
+    scalar_type_wire.tag == |places|::SCALAR_BOOLEAN || scalar_type_wire.tag == |places|::SCALAR_IEEE_FLOAT || is_fixed_integer_wire(scalar_type_wire)
 }
 
 machine is_i32_wire(
-    ty: |places|::ScalarTypeWire
+    scalar_type_wire: |places|::ScalarTypeWire
 ) -> bool8 {
-    ty.tag == |places|::SCALAR_INTEGER && ty.sub_tag == |places|::INT_WIRE_SIGNED && ty.width_bits == 32u16
+    scalar_type_wire.tag == |places|::SCALAR_INTEGER && scalar_type_wire.sub_tag == |places|::INT_WIRE_SIGNED && scalar_type_wire.width_bits == 32u16
 }
 
 // ============================================================================
@@ -172,9 +172,9 @@ machine lookup_value_type_loop(
     requires index <= ws.val_count && ws.val_count <= MAX_MACHINE_VALUES
     terminates by ws.val_count - index
 {
-    let zero_ty: |places|::ScalarTypeWire = |places|::ScalarTypeWire { tag: 0u8, sub_tag: 0u8, width_bits: 0u16, contract_id: 0u64 };
+    let zero_type: |places|::ScalarTypeWire = |places|::ScalarTypeWire { tag: 0u8, sub_tag: 0u8, width_bits: 0u16, contract_id: 0u64 };
     let outcome: ScalarLookup = match index < ws.val_count {
-        false -> ScalarLookup { found: false, ty: zero_ty },
+        false -> ScalarLookup { found: false, ty: zero_type },
         true ->
             match ws.val_ids[index] == value_id {
                 true -> ScalarLookup { found: true, ty: ws.val_types[index] },
@@ -189,17 +189,17 @@ machine lookup_value_type(
     value_id: u64,
     index: u64
 ) -> ScalarLookup {
-    let zero_ty: |places|::ScalarTypeWire = |places|::ScalarTypeWire { tag: 0u8, sub_tag: 0u8, width_bits: 0u16, contract_id: 0u64 };
+    let zero_type: |places|::ScalarTypeWire = |places|::ScalarTypeWire { tag: 0u8, sub_tag: 0u8, width_bits: 0u16, contract_id: 0u64 };
     transition index <= ws.val_count && ws.val_count <= MAX_MACHINE_VALUES {
         true -> lookup_value_type_loop(ws, value_id, index),
-        false -> ScalarLookup { found: false, ty: zero_ty }
+        false -> ScalarLookup { found: false, ty: zero_type }
     }
 }
 
 machine record_value_type(
     ws: @mutable ObservationProfileWorkspace,
     value_id: u64,
-    ty: |places|::ScalarTypeWire
+    scalar_type_wire: |places|::ScalarTypeWire
 ) -> u8 {
     let count: u64 = ws.val_count;
     let outcome: u8 = match count < MAX_MACHINE_VALUES {
@@ -210,7 +210,7 @@ machine record_value_type(
                 true -> PROFILE_ERR_MALFORMED_MODULE,
                 false -> {
                     ws.val_ids[count] = value_id;
-                    ws.val_types[count] = ty;
+                    ws.val_types[count] = scalar_type_wire;
                     ws.val_count = count + 1u64;
                     PROFILE_OK
                 }
@@ -228,7 +228,7 @@ machine write_public_identity(
     writer: @mutable |wire|::WireWriter,
     destination: @mutable [u8]
 ) -> u8 {
-    let slot: |prefix|::IdentitySlot = |mi|::identity_slot(identities, identity_count, identity_index);
+    let slot: |prefix|::IdentitySlot = |module_inspection|::identity_slot(identities, identity_count, identity_index);
     let outcome: u8 = match slot.start < slot.end && slot.end <= semantic.length {
         false -> PROFILE_ERR_MALFORMED_MODULE,
         true -> {
@@ -247,18 +247,18 @@ machine write_public_identity(
 // ============================================================================
 
 machine encode_scalar_schema_wire(
-    ty: |places|::ScalarTypeWire,
+    scalar_type_wire: |places|::ScalarTypeWire,
     writer: @mutable |wire|::WireWriter,
     destination: @mutable [u8]
 ) -> u8 {
-    let outcome: u8 = match is_observable_scalar_wire(ty) {
+    let outcome: u8 = match is_observable_scalar_wire(scalar_type_wire) {
         false -> PROFILE_ERR_INVALID_SCHEMA,
         true -> {
-            let s0: u8 = |wire|::write_u8(writer, destination, 1u8);
-            match s0 != |codec|::CODEC_OK {
+            let byte_1_write_status: u8 = |wire|::write_u8(writer, destination, 1u8);
+            match byte_1_write_status != |codec|::CODEC_OK {
                 true -> PROFILE_ERR_CAPACITY,
                 false ->
-                    match |places|::encode_scalar_type_wire(writer, destination, ty) == |codec|::CODEC_OK {
+                    match |places|::encode_scalar_type_wire(writer, destination, scalar_type_wire) == |codec|::CODEC_OK {
                         true -> PROFILE_OK,
                         false -> PROFILE_ERR_CAPACITY
                     }
@@ -274,8 +274,8 @@ machine copy_strictly_increasing_quals(
     writer: @mutable |wire|::WireWriter,
     destination: @mutable [u8],
     remaining: u64,
-    has_prev: bool8,
-    prev: u64
+    has_previous: bool8,
+    previous: u64
 ) -> u8
     terminates by remaining
 {
@@ -285,7 +285,7 @@ machine copy_strictly_increasing_quals(
             let dom: |wire|::ReadU64Result = |wire|::read_id(reader, semantic);
             match {
                 dom.status != |codec|::CODEC_OK -> PROFILE_ERR_MALFORMED_MODULE,
-                has_prev && dom.value <= prev -> PROFILE_ERR_INVALID_SCHEMA,
+                has_previous && dom.value <= previous -> PROFILE_ERR_INVALID_SCHEMA,
                 _ ->
                     match |wire|::write_id(writer, destination, dom.value) == |codec|::CODEC_OK {
                         false -> PROFILE_ERR_CAPACITY,
@@ -310,24 +310,24 @@ machine encode_structural_schema_from_wire(
     let outcome: u8 = match q_count.status == |codec|::CODEC_OK && q_count.value <= MAX_U32_AS_U64 {
         false -> PROFILE_ERR_MALFORMED_MODULE,
         true -> {
-            let s0: u8 = |wire|::write_u8(writer, destination, 1u8);
-            let s1: u8 = match s0 == |codec|::CODEC_OK {
+            let byte_1_write_status: u8 = |wire|::write_u8(writer, destination, 1u8);
+            let structural_type_write_status: u8 = match byte_1_write_status == |codec|::CODEC_OK {
                 true -> |wire|::write_id(writer, destination, structural_type),
-                false -> s0
+                false -> byte_1_write_status
             };
-            let s2: u8 = match s1 == |codec|::CODEC_OK {
+            let multiplicity_write_status: u8 = match structural_type_write_status == |codec|::CODEC_OK {
                 true -> |wire|::write_u8(writer, destination, multiplicity),
-                false -> s1
+                false -> structural_type_write_status
             };
-            let s3: u8 = match s2 == |codec|::CODEC_OK {
+            let access_write_status: u8 = match multiplicity_write_status == |codec|::CODEC_OK {
                 true -> |wire|::write_u8(writer, destination, access),
-                false -> s2
+                false -> multiplicity_write_status
             };
-            let s4: u8 = match s3 == |codec|::CODEC_OK {
+            let qualification_count_write_status: u8 = match access_write_status == |codec|::CODEC_OK {
                 true -> |wire|::write_u32(writer, destination, q_count.value as u32),
-                false -> s3
+                false -> access_write_status
             };
-            match s4 != |codec|::CODEC_OK {
+            match qualification_count_write_status != |codec|::CODEC_OK {
                 true -> PROFILE_ERR_CAPACITY,
                 false -> {
                     let q_status: u8 = copy_strictly_increasing_quals(quals_reader, semantic, writer, destination, q_count.value, false, 0u64);
@@ -417,7 +417,7 @@ machine encode_one_structural_param(
 
 machine encode_inputs_loop(
     semantic: @[u8],
-    scalars_are_decls: bool8,
+    scalars_are_declarations: bool8,
     order_reader: @mutable |wire|::WireReader,
     scalar_reader: @mutable |wire|::WireReader,
     struct_reader: @mutable |wire|::WireReader,
@@ -443,7 +443,7 @@ machine encode_inputs_loop(
                     match remaining_scalars > 0u64 {
                         false -> PROFILE_ERR_MALFORMED_MODULE,
                         true -> {
-                            let scalar_res: |places|::ReadScalarTypeResult = match scalars_are_decls {
+                            let scalar_result: |places|::ReadScalarTypeResult = match scalars_are_declarations {
                                 true -> {
                                     let declaration: |callable_contract|::ScalarDeclaration = |callable_contract|::decode_value_declaration(
                                         scalar_reader,
@@ -453,19 +453,19 @@ machine encode_inputs_loop(
                                 },
                                 false -> |places|::decode_scalar_type_wire(scalar_reader, semantic)
                             };
-                            match scalar_res.status != |codec|::CODEC_OK {
+                            match scalar_result.status != |codec|::CODEC_OK {
                                 true -> PROFILE_ERR_MALFORMED_MODULE,
                                 false -> {
                                     match |wire|::write_u8(writer, destination, 1u8) != |codec|::CODEC_OK {
                                         true -> PROFILE_ERR_CAPACITY,
                                         false -> {
-                                            let enc_status: u8 = encode_scalar_schema_wire(scalar_res.value, writer, destination);
+                                            let enc_status: u8 = encode_scalar_schema_wire(scalar_result.value, writer, destination);
                                             match enc_status != PROFILE_OK {
                                                 true -> enc_status,
                                                 false ->
                                                     encode_inputs_loop(
                                                         semantic,
-                                                        scalars_are_decls,
+                                                        scalars_are_declarations,
                                                         order_reader,
                                                         scalar_reader,
                                                         struct_reader,
@@ -493,7 +493,7 @@ machine encode_inputs_loop(
                                 false ->
                                     encode_inputs_loop(
                                         semantic,
-                                        scalars_are_decls,
+                                        scalars_are_declarations,
                                         order_reader,
                                         scalar_reader,
                                         struct_reader,
@@ -516,7 +516,7 @@ machine encode_inputs_loop(
 
 machine encode_inputs_from_offsets(
     semantic: @[u8],
-    scalars_are_decls: bool8,
+    scalars_are_declarations: bool8,
     order_start: u64,
     scalar_start: u64,
     struct_start: u64,
@@ -538,7 +538,7 @@ machine encode_inputs_from_offsets(
                 false ->
                     encode_inputs_loop(
                         semantic,
-                        scalars_are_decls,
+                        scalars_are_declarations,
                         @mutable order_r,
                         @mutable scalar_r,
                         @mutable struct_r,
@@ -571,26 +571,26 @@ machine encode_result_from_offset(
                 false -> PROFILE_ERR_CAPACITY
             },
         tag.value == |tags|::CALL_RESULT_SCALAR -> {
-            let ty_res: |places|::ReadScalarTypeResult = match is_machine_result {
+            let value_declaration_read: |places|::ReadScalarTypeResult = match is_machine_result {
                 true -> {
                     let declaration: |callable_contract|::ScalarDeclaration = |callable_contract|::decode_value_declaration(@mutable reader, semantic);
                     |places|::ReadScalarTypeResult { status: declaration.status, value: declaration.scalar_type }
                 },
                 false -> {
-                    let st: |places|::ReadScalarTypeResult = |places|::decode_scalar_type_wire(@mutable reader, semantic);
-                    let q_status: u8 = match st.status == |codec|::CODEC_OK {
+                    let scalar_type_read: |places|::ReadScalarTypeResult = |places|::decode_scalar_type_wire(@mutable reader, semantic);
+                    let q_status: u8 = match scalar_type_read.status == |codec|::CODEC_OK {
                         true -> |wire|::read_u64(@mutable reader, semantic).status,
-                        false -> st.status
+                        false -> scalar_type_read.status
                     };
-                    |places|::ReadScalarTypeResult { status: q_status, value: st.value }
+                    |places|::ReadScalarTypeResult { status: q_status, value: scalar_type_read.value }
                 }
             };
-            match ty_res.status != |codec|::CODEC_OK {
+            match value_declaration_read.status != |codec|::CODEC_OK {
                 true -> PROFILE_ERR_MALFORMED_MODULE,
                 false ->
                     match |wire|::write_u8(writer, destination, 2u8) != |codec|::CODEC_OK {
                         true -> PROFILE_ERR_CAPACITY,
-                        false -> encode_scalar_schema_wire(ty_res.value, writer, destination)
+                        false -> encode_scalar_schema_wire(value_declaration_read.value, writer, destination)
                     }
             }
         },
@@ -708,13 +708,13 @@ machine collect_blocks_values_loop(
                 true -> PROFILE_ERR_MALFORMED_MODULE,
                 false -> {
                     let is_entry: bool8 = block_id.value == entry_block;
-                    let s0: u8 = collect_value_decls_list(reader, semantic, ws);
-                    let s1: u8 = match s0 == PROFILE_OK {
+                    let collect_value_declarations_list_status: u8 = collect_value_decls_list(reader, semantic, ws);
+                    let collect_value_declarations_list_status_2: u8 = match collect_value_declarations_list_status == PROFILE_OK {
                         true -> collect_value_decls_list(reader, semantic, ws),
-                        false -> s0
+                        false -> collect_value_declarations_list_status
                     };
-                    match s1 != PROFILE_OK {
-                        true -> s1,
+                    match collect_value_declarations_list_status_2 != PROFILE_OK {
+                        true -> collect_value_declarations_list_status_2,
                         false -> {
                             let pf_status: u8 = |machine_body|::skip_proof_formals(reader, semantic);
                             let sp_status: u8 = match pf_status == |codec|::CODEC_OK {
@@ -766,8 +766,8 @@ machine collect_machine_scalar_values(
     ws: @mutable ObservationProfileWorkspace
 ) -> u8 {
     ws.val_count = 0u64;
-    mutable param_r: |wire|::WireReader = |wire|::WireReader { offset: machine_row.contract.parameters_start };
-    let p_status: u8 = collect_value_decls_list(@mutable param_r, semantic, ws);
+    mutable parameter_reader: |wire|::WireReader = |wire|::WireReader { offset: machine_row.contract.parameters_start };
+    let p_status: u8 = collect_value_decls_list(@mutable parameter_reader, semantic, ws);
     let outcome: u8 = match p_status != PROFILE_OK {
         true -> p_status,
         false -> {
@@ -816,24 +816,28 @@ machine emit_boundary_crash_routes_loop(
                                 offset: ws.g_bcrash_len,
                                 role: |wire|::ROLE_CLOSED_PUBLICATION
                             };
-                            let s0: u8 = |wire|::write_u8(@mutable wr, @mutable ws.g_bcrash_buf[..], |obs|::OBS_GROUP_BOUNDARY_CRASH);
-                            let s1: u8 = match s0 == |codec|::CODEC_OK {
+                            let observation_group_boundary_crash_write_status: u8 = |wire|::write_u8(
+                                @mutable wr,
+                                @mutable ws.g_bcrash_buf[..],
+                                |observation_profile|::OBS_GROUP_BOUNDARY_CRASH
+                            );
+                            let machine_id_write_status: u8 = match observation_group_boundary_crash_write_status == |codec|::CODEC_OK {
                                 true -> |wire|::write_id(@mutable wr, @mutable ws.g_bcrash_buf[..], machine_id),
-                                false -> s0
+                                false -> observation_group_boundary_crash_write_status
                             };
-                            let s2: u8 = match s1 == |codec|::CODEC_OK {
+                            let block_id_write_status: u8 = match machine_id_write_status == |codec|::CODEC_OK {
                                 true -> |wire|::write_id(@mutable wr, @mutable ws.g_bcrash_buf[..], block_id),
-                                false -> s1
+                                false -> machine_id_write_status
                             };
-                            let s3: u8 = match s2 == |codec|::CODEC_OK {
+                            let operation_id_write_status: u8 = match block_id_write_status == |codec|::CODEC_OK {
                                 true -> |wire|::write_id(@mutable wr, @mutable ws.g_bcrash_buf[..], op_id),
-                                false -> s2
+                                false -> block_id_write_status
                             };
-                            let s4: u8 = match s3 == |codec|::CODEC_OK {
+                            let boundary_id_write_status: u8 = match operation_id_write_status == |codec|::CODEC_OK {
                                 true -> |wire|::write_id(@mutable wr, @mutable ws.g_bcrash_buf[..], bm.boundary_id),
-                                false -> s3
+                                false -> operation_id_write_status
                             };
-                            match s4 != |codec|::CODEC_OK {
+                            match boundary_id_write_status != |codec|::CODEC_OK {
                                 true -> PROFILE_ERR_CAPACITY,
                                 false -> {
                                     let id_status: u8 = write_public_identity(
@@ -927,28 +931,32 @@ machine emit_boundary_call_rows(
                                                 offset: ws.g_event_len,
                                                 role: |wire|::ROLE_CLOSED_PUBLICATION
                                             };
-                                            let s0: u8 = |wire|::write_u8(@mutable wr, @mutable ws.g_event_buf[..], |obs|::OBS_GROUP_ORDINARY_EVENT);
-                                            let s1: u8 = match s0 == |codec|::CODEC_OK {
+                                            let observation_group_ordinary_event_write_status: u8 = |wire|::write_u8(
+                                                @mutable wr,
+                                                @mutable ws.g_event_buf[..],
+                                                |observation_profile|::OBS_GROUP_ORDINARY_EVENT
+                                            );
+                                            let machine_id_write_status: u8 = match observation_group_ordinary_event_write_status == |codec|::CODEC_OK {
                                                 true -> |wire|::write_id(@mutable wr, @mutable ws.g_event_buf[..], machine_id),
-                                                false -> s0
+                                                false -> observation_group_ordinary_event_write_status
                                             };
-                                            let s2: u8 = match s1 == |codec|::CODEC_OK {
+                                            let block_id_write_status: u8 = match machine_id_write_status == |codec|::CODEC_OK {
                                                 true -> |wire|::write_id(@mutable wr, @mutable ws.g_event_buf[..], block_id),
-                                                false -> s1
+                                                false -> machine_id_write_status
                                             };
-                                            let s3: u8 = match s2 == |codec|::CODEC_OK {
+                                            let operation_id_write_status: u8 = match block_id_write_status == |codec|::CODEC_OK {
                                                 true -> |wire|::write_id(@mutable wr, @mutable ws.g_event_buf[..], op_id),
-                                                false -> s2
+                                                false -> block_id_write_status
                                             };
-                                            let s4: u8 = match s3 == |codec|::CODEC_OK {
+                                            let byte_1_write_status: u8 = match operation_id_write_status == |codec|::CODEC_OK {
                                                 true -> |wire|::write_u8(@mutable wr, @mutable ws.g_event_buf[..], 1u8),
-                                                false -> s3
+                                                false -> operation_id_write_status
                                             };
-                                            let s5: u8 = match s4 == |codec|::CODEC_OK {
+                                            let boundary_id_write_status: u8 = match byte_1_write_status == |codec|::CODEC_OK {
                                                 true -> |wire|::write_id(@mutable wr, @mutable ws.g_event_buf[..], bm.boundary_id),
-                                                false -> s4
+                                                false -> byte_1_write_status
                                             };
-                                            match s5 != |codec|::CODEC_OK {
+                                            match boundary_id_write_status != |codec|::CODEC_OK {
                                                 true -> PROFILE_ERR_CAPACITY,
                                                 false -> {
                                                     let id_status: u8 = write_public_identity(
@@ -972,7 +980,7 @@ machine emit_boundary_call_rows(
                                                             ),
                                                         false -> id_status
                                                     };
-                                                    let res_status: u8 = match in_status == PROFILE_OK {
+                                                    let result_status: u8 = match in_status == PROFILE_OK {
                                                         true ->
                                                             encode_result_from_offset(
                                                                 semantic,
@@ -983,8 +991,8 @@ machine emit_boundary_call_rows(
                                                             ),
                                                         false -> in_status
                                                     };
-                                                    match res_status != PROFILE_OK {
-                                                        true -> res_status,
+                                                    match result_status != PROFILE_OK {
+                                                        true -> result_status,
                                                         false -> {
                                                             ws.g_event_len = wr.offset;
                                                             ws.g_event_count = ws.g_event_count + 1u32;
@@ -1026,28 +1034,32 @@ machine emit_port_write_row(
                 offset: ws.g_event_len,
                 role: |wire|::ROLE_CLOSED_PUBLICATION
             };
-            let s0: u8 = |wire|::write_u8(@mutable wr, @mutable ws.g_event_buf[..], |obs|::OBS_GROUP_ORDINARY_EVENT);
-            let s1: u8 = match s0 == |codec|::CODEC_OK {
+            let observation_group_ordinary_event_write_status: u8 = |wire|::write_u8(
+                @mutable wr,
+                @mutable ws.g_event_buf[..],
+                |observation_profile|::OBS_GROUP_ORDINARY_EVENT
+            );
+            let machine_id_write_status: u8 = match observation_group_ordinary_event_write_status == |codec|::CODEC_OK {
                 true -> |wire|::write_id(@mutable wr, @mutable ws.g_event_buf[..], machine_id),
-                false -> s0
+                false -> observation_group_ordinary_event_write_status
             };
-            let s2: u8 = match s1 == |codec|::CODEC_OK {
+            let block_id_write_status: u8 = match machine_id_write_status == |codec|::CODEC_OK {
                 true -> |wire|::write_id(@mutable wr, @mutable ws.g_event_buf[..], block_id),
-                false -> s1
+                false -> machine_id_write_status
             };
-            let s3: u8 = match s2 == |codec|::CODEC_OK {
+            let operation_id_write_status: u8 = match block_id_write_status == |codec|::CODEC_OK {
                 true -> |wire|::write_id(@mutable wr, @mutable ws.g_event_buf[..], op_id),
-                false -> s2
+                false -> block_id_write_status
             };
-            let s4: u8 = match s3 == |codec|::CODEC_OK {
+            let byte_2_write_status: u8 = match operation_id_write_status == |codec|::CODEC_OK {
                 true -> |wire|::write_u8(@mutable wr, @mutable ws.g_event_buf[..], 2u8),
-                false -> s3
+                false -> operation_id_write_status
             };
-            let s5: u8 = match s4 == |codec|::CODEC_OK {
+            let service_id_write_status: u8 = match byte_2_write_status == |codec|::CODEC_OK {
                 true -> |wire|::write_id(@mutable wr, @mutable ws.g_event_buf[..], svc.service_id),
-                false -> s4
+                false -> byte_2_write_status
             };
-            match s5 != |codec|::CODEC_OK {
+            match service_id_write_status != |codec|::CODEC_OK {
                 true -> PROFILE_ERR_CAPACITY,
                 false -> {
                     let id_status: u8 = write_public_identity(semantic, identities, identity_count, svc.identity, @mutable wr, @mutable ws.g_event_buf[..]);
@@ -1055,36 +1067,40 @@ machine emit_port_write_row(
                         true -> id_status,
                         false -> {
                             // PortWrite schema: inputs = [Exact u16, Exact u8], result = Unit.
-                            let u16_ty: |places|::ScalarTypeWire = |places|::ScalarTypeWire {
+                            let u16_type: |places|::ScalarTypeWire = |places|::ScalarTypeWire {
                                 tag: |places|::SCALAR_INTEGER,
                                 sub_tag: |places|::INT_WIRE_UNSIGNED,
                                 width_bits: 16u16,
                                 contract_id: 0u64
                             };
-                            let u8_ty: |places|::ScalarTypeWire = |places|::ScalarTypeWire {
+                            let u8_type: |places|::ScalarTypeWire = |places|::ScalarTypeWire {
                                 tag: |places|::SCALAR_INTEGER,
                                 sub_tag: |places|::INT_WIRE_UNSIGNED,
                                 width_bits: 8u16,
                                 contract_id: 0u64
                             };
-                            let t0: u8 = |wire|::write_u32(@mutable wr, @mutable ws.g_event_buf[..], 2u32);
-                            let t1: u8 = match t0 == |codec|::CODEC_OK {
+                            let u32_write_status: u8 = |wire|::write_u32(@mutable wr, @mutable ws.g_event_buf[..], 2u32);
+                            let byte_1_write_status: u8 = match u32_write_status == |codec|::CODEC_OK {
                                 true -> |wire|::write_u8(@mutable wr, @mutable ws.g_event_buf[..], 1u8),
-                                false -> t0
+                                false -> u32_write_status
                             };
-                            match t1 != |codec|::CODEC_OK {
+                            match byte_1_write_status != |codec|::CODEC_OK {
                                 true -> PROFILE_ERR_CAPACITY,
                                 false -> {
-                                    let e0: u8 = encode_scalar_schema_wire(u16_ty, @mutable wr, @mutable ws.g_event_buf[..]);
-                                    match e0 != PROFILE_OK {
-                                        true -> e0,
+                                    let g_event_buffer_write_status: u8 = encode_scalar_schema_wire(u16_type, @mutable wr, @mutable ws.g_event_buf[..]);
+                                    match g_event_buffer_write_status != PROFILE_OK {
+                                        true -> g_event_buffer_write_status,
                                         false ->
                                             match |wire|::write_u8(@mutable wr, @mutable ws.g_event_buf[..], 1u8) != |codec|::CODEC_OK {
                                                 true -> PROFILE_ERR_CAPACITY,
                                                 false -> {
-                                                    let e1: u8 = encode_scalar_schema_wire(u8_ty, @mutable wr, @mutable ws.g_event_buf[..]);
-                                                    match e1 != PROFILE_OK {
-                                                        true -> e1,
+                                                    let g_event_buffer_write_status_2: u8 = encode_scalar_schema_wire(
+                                                        u8_type,
+                                                        @mutable wr,
+                                                        @mutable ws.g_event_buf[..]
+                                                    );
+                                                    match g_event_buffer_write_status_2 != PROFILE_OK {
+                                                        true -> g_event_buffer_write_status_2,
                                                         false ->
                                                             match |wire|::write_u8(@mutable wr, @mutable ws.g_event_buf[..], 1u8) == |codec|::CODEC_OK {
                                                                 false -> PROFILE_ERR_CAPACITY,
@@ -1114,61 +1130,65 @@ machine emit_trapping_integer_row(
     block_id: u64,
     op_id: u64,
     trap: |machine_body|::TrappingIntegerRead,
-    has_res_scalar: bool8,
-    res_ty: |places|::ScalarTypeWire,
+    has_result_scalar: bool8,
+    result_type: |places|::ScalarTypeWire,
     ws: @mutable ObservationProfileWorkspace
 ) -> u8 {
-    let outcome: u8 = match has_res_scalar && is_fixed_integer_wire(res_ty) && (ws.g_trap_count as u64) < MAX_U32_AS_U64 {
+    let outcome: u8 = match has_result_scalar && is_fixed_integer_wire(result_type) && (ws.g_trap_count as u64) < MAX_U32_AS_U64 {
         false -> PROFILE_ERR_INVALID_SCHEMA,
         true -> {
             // Rust failure_carriers uses the right operand, shift count or
             // conversion source. For a binary primitive only the count may differ.
             let left: ScalarLookup = lookup_value_type(ws, trap.inputs.first, 0u64);
-            let op_ty_res: ScalarLookup = match {
+            let operation_type_result: ScalarLookup = match {
                 !left.found || trap.is_conversion -> left,
-                !scalar_type_eq(left.ty, res_ty) -> ScalarLookup { found: false, ty: res_ty },
+                !scalar_type_eq(left.ty, result_type) -> ScalarLookup { found: false, ty: result_type },
                 _ -> {
                     let right: ScalarLookup = lookup_value_type(ws, trap.inputs.second, 0u64);
-                    match trap.is_shift || scalar_type_eq(right.ty, res_ty) {
+                    match trap.is_shift || scalar_type_eq(right.ty, result_type) {
                         true -> right,
-                        false -> ScalarLookup { found: false, ty: res_ty }
+                        false -> ScalarLookup { found: false, ty: result_type }
                     }
                 }
             };
-            match op_ty_res.found && is_fixed_integer_wire(op_ty_res.ty) {
+            match operation_type_result.found && is_fixed_integer_wire(operation_type_result.ty) {
                 false -> PROFILE_ERR_INVALID_SCHEMA,
                 true -> {
                     mutable wr: |wire|::WireWriter = |wire|::WireWriter { offset: ws.g_trap_len, role: |wire|::ROLE_CLOSED_PUBLICATION };
-                    let s0: u8 = |wire|::write_u8(@mutable wr, @mutable ws.g_trap_buf[..], |obs|::OBS_GROUP_TRAPPING_OPERATION);
-                    let s1: u8 = match s0 == |codec|::CODEC_OK {
+                    let observation_group_trapping_operation_write_status: u8 = |wire|::write_u8(
+                        @mutable wr,
+                        @mutable ws.g_trap_buf[..],
+                        |observation_profile|::OBS_GROUP_TRAPPING_OPERATION
+                    );
+                    let machine_id_write_status: u8 = match observation_group_trapping_operation_write_status == |codec|::CODEC_OK {
                         true -> |wire|::write_id(@mutable wr, @mutable ws.g_trap_buf[..], machine_id),
-                        false -> s0
+                        false -> observation_group_trapping_operation_write_status
                     };
-                    let s2: u8 = match s1 == |codec|::CODEC_OK {
+                    let block_id_write_status: u8 = match machine_id_write_status == |codec|::CODEC_OK {
                         true -> |wire|::write_id(@mutable wr, @mutable ws.g_trap_buf[..], block_id),
-                        false -> s1
+                        false -> machine_id_write_status
                     };
-                    let s3: u8 = match s2 == |codec|::CODEC_OK {
+                    let operation_id_write_status: u8 = match block_id_write_status == |codec|::CODEC_OK {
                         true -> |wire|::write_id(@mutable wr, @mutable ws.g_trap_buf[..], op_id),
-                        false -> s2
+                        false -> block_id_write_status
                     };
-                    let s4: u8 = match s3 == |codec|::CODEC_OK {
+                    let crash_cause_trap_write_status: u8 = match operation_id_write_status == |codec|::CODEC_OK {
                         true -> |wire|::write_u8(@mutable wr, @mutable ws.g_trap_buf[..], |tags|::CRASH_CAUSE_TRAP),
-                        false -> s3
+                        false -> operation_id_write_status
                     };
-                    let s5: u8 = match s4 == |codec|::CODEC_OK {
+                    let primitive_write_status: u8 = match crash_cause_trap_write_status == |codec|::CODEC_OK {
                         true -> |wire|::write_u8(@mutable wr, @mutable ws.g_trap_buf[..], trap.primitive),
-                        false -> s4
+                        false -> crash_cause_trap_write_status
                     };
-                    let s6: u8 = match s5 == |codec|::CODEC_OK {
-                        true -> |places|::encode_integer_type_wire(@mutable wr, @mutable ws.g_trap_buf[..], res_ty),
-                        false -> s5
+                    let result_type_write_status: u8 = match primitive_write_status == |codec|::CODEC_OK {
+                        true -> |places|::encode_integer_type_wire(@mutable wr, @mutable ws.g_trap_buf[..], result_type),
+                        false -> primitive_write_status
                     };
-                    let s7: u8 = match s6 == |codec|::CODEC_OK {
-                        true -> |places|::encode_integer_type_wire(@mutable wr, @mutable ws.g_trap_buf[..], op_ty_res.ty),
-                        false -> s6
+                    let type_write_status: u8 = match result_type_write_status == |codec|::CODEC_OK {
+                        true -> |places|::encode_integer_type_wire(@mutable wr, @mutable ws.g_trap_buf[..], operation_type_result.ty),
+                        false -> result_type_write_status
                     };
-                    match s7 == |codec|::CODEC_OK {
+                    match type_write_status == |codec|::CODEC_OK {
                         false -> PROFILE_ERR_CAPACITY,
                         true -> {
                             ws.g_trap_len = wr.offset;
@@ -1187,43 +1207,49 @@ machine emit_trapping_float_row(
     machine_id: u64,
     block_id: u64,
     op_id: u64,
-    has_res_scalar: bool8,
-    res_ty: |places|::ScalarTypeWire,
+    has_result_scalar: bool8,
+    result_type: |places|::ScalarTypeWire,
     raw_id: u64,
     ws: @mutable ObservationProfileWorkspace
 ) -> u8 {
     let raw_lookup: ScalarLookup = lookup_value_type(ws, raw_id, 0u64);
-    let outcome: u8 = match raw_lookup.found && raw_lookup.ty.tag == |places|::SCALAR_IEEE_FLOAT && has_res_scalar && scalar_type_eq(res_ty, raw_lookup.ty)
-            && (ws.g_trap_count as u64) < MAX_U32_AS_U64 {
+    let outcome: u8 = match raw_lookup.found && raw_lookup.ty.tag == |places|::SCALAR_IEEE_FLOAT && has_result_scalar && scalar_type_eq(
+            result_type,
+            raw_lookup.ty
+        ) && (ws.g_trap_count as u64) < MAX_U32_AS_U64 {
         false -> PROFILE_ERR_MALFORMED_MODULE,
         true -> {
             mutable wr: |wire|::WireWriter = |wire|::WireWriter { offset: ws.g_trap_len, role: |wire|::ROLE_CLOSED_PUBLICATION };
-            let s0: u8 = |wire|::write_u8(@mutable wr, @mutable ws.g_trap_buf[..], |obs|::OBS_GROUP_TRAPPING_OPERATION);
-            let s1: u8 = match s0 == |codec|::CODEC_OK {
+            let observation_group_trapping_operation_write_status: u8 = |wire|::write_u8(
+                @mutable wr,
+                @mutable ws.g_trap_buf[..],
+                |observation_profile|::OBS_GROUP_TRAPPING_OPERATION
+            );
+            let machine_id_write_status: u8 = match observation_group_trapping_operation_write_status == |codec|::CODEC_OK {
                 true -> |wire|::write_id(@mutable wr, @mutable ws.g_trap_buf[..], machine_id),
-                false -> s0
+                false -> observation_group_trapping_operation_write_status
             };
-            let s2: u8 = match s1 == |codec|::CODEC_OK {
+            let block_id_write_status: u8 = match machine_id_write_status == |codec|::CODEC_OK {
                 true -> |wire|::write_id(@mutable wr, @mutable ws.g_trap_buf[..], block_id),
-                false -> s1
+                false -> machine_id_write_status
             };
-            let s3: u8 = match s2 == |codec|::CODEC_OK {
+            let operation_id_write_status: u8 = match block_id_write_status == |codec|::CODEC_OK {
                 true -> |wire|::write_id(@mutable wr, @mutable ws.g_trap_buf[..], op_id),
-                false -> s2
+                false -> block_id_write_status
             };
-            let s4: u8 = match s3 == |codec|::CODEC_OK {
+            let crash_cause_trap_write_status: u8 = match operation_id_write_status == |codec|::CODEC_OK {
                 true -> |wire|::write_u8(@mutable wr, @mutable ws.g_trap_buf[..], |tags|::CRASH_CAUSE_TRAP),
-                false -> s3
+                false -> operation_id_write_status
             };
-            let s5: u8 = match s4 == |codec|::CODEC_OK {
+            let byte_9_write_status: u8 = match crash_cause_trap_write_status == |codec|::CODEC_OK {
                 true -> |wire|::write_u8(@mutable wr, @mutable ws.g_trap_buf[..], 9u8),
-                false -> s4
+                false -> crash_cause_trap_write_status
             };
-            let s6: u8 = match s5 == |codec|::CODEC_OK {
+            let sub_tag_write_status: u8 = match byte_9_write_status == |codec|::CODEC_OK {
                 true -> |wire|::write_u8(@mutable wr, @mutable ws.g_trap_buf[..], raw_lookup.ty.sub_tag),
-                false -> s5
+                false -> byte_9_write_status
             };
-            match s6 == |codec|::CODEC_OK {
+            match sub_tag_write_status == |codec|::CODEC_OK {
                 false -> PROFILE_ERR_CAPACITY,
                 true -> {
                     ws.g_trap_len = wr.offset;
@@ -1250,24 +1276,28 @@ machine emit_crash_edge_row(
                 offset: ws.g_crash_len,
                 role: |wire|::ROLE_CLOSED_PUBLICATION
             };
-            let s0: u8 = |wire|::write_u8(@mutable wr, @mutable ws.g_crash_buf[..], |obs|::OBS_GROUP_CRASH_EDGE);
-            let s1: u8 = match s0 == |codec|::CODEC_OK {
+            let observation_group_crash_edge_write_status: u8 = |wire|::write_u8(
+                @mutable wr,
+                @mutable ws.g_crash_buf[..],
+                |observation_profile|::OBS_GROUP_CRASH_EDGE
+            );
+            let machine_id_write_status: u8 = match observation_group_crash_edge_write_status == |codec|::CODEC_OK {
                 true -> |wire|::write_id(@mutable wr, @mutable ws.g_crash_buf[..], machine_id),
-                false -> s0
+                false -> observation_group_crash_edge_write_status
             };
-            let s2: u8 = match s1 == |codec|::CODEC_OK {
+            let block_id_write_status: u8 = match machine_id_write_status == |codec|::CODEC_OK {
                 true -> |wire|::write_id(@mutable wr, @mutable ws.g_crash_buf[..], block_id),
-                false -> s1
+                false -> machine_id_write_status
             };
-            let s3: u8 = match s2 == |codec|::CODEC_OK {
+            let edge_id_write_status: u8 = match block_id_write_status == |codec|::CODEC_OK {
                 true -> |wire|::write_id(@mutable wr, @mutable ws.g_crash_buf[..], edge_id),
-                false -> s2
+                false -> block_id_write_status
             };
-            let s4: u8 = match s3 == |codec|::CODEC_OK {
+            let cause_write_status: u8 = match edge_id_write_status == |codec|::CODEC_OK {
                 true -> |wire|::write_u8(@mutable wr, @mutable ws.g_crash_buf[..], cause),
-                false -> s3
+                false -> edge_id_write_status
             };
-            match s4 == |codec|::CODEC_OK {
+            match cause_write_status == |codec|::CODEC_OK {
                 false -> PROFILE_ERR_CAPACITY,
                 true -> {
                     ws.g_crash_len = wr.offset;
@@ -1290,13 +1320,13 @@ machine boundary_has_single_i32_param(
         true -> {
             mutable or_r: |wire|::WireReader = |wire|::WireReader { offset: bm.parameter_order_start };
             let oc: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable or_r, semantic, 1u64);
-            let ok0: |wire|::ReadU8Result = match oc.status == |codec|::CODEC_OK && oc.value == 1u64 {
+            let read_u8_result: |wire|::ReadU8Result = match oc.status == |codec|::CODEC_OK && oc.value == 1u64 {
                 true -> |wire|::read_u8(@mutable or_r, semantic),
                 false -> |wire|::ReadU8Result { status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL, value: 0u8 }
             };
             mutable sr_r: |wire|::WireReader = |wire|::WireReader { offset: bm.scalar_parameters_start };
             let sc: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable sr_r, semantic, 1u64);
-            let st: |places|::ReadScalarTypeResult = match sc.status == |codec|::CODEC_OK && sc.value == 1u64 {
+            let scalar_type_read: |places|::ReadScalarTypeResult = match sc.status == |codec|::CODEC_OK && sc.value == 1u64 {
                 true -> |places|::decode_scalar_type_wire(@mutable sr_r, semantic),
                 false ->
                     |places|::ReadScalarTypeResult {
@@ -1304,7 +1334,8 @@ machine boundary_has_single_i32_param(
                         value: |places|::ScalarTypeWire { tag: 0u8, sub_tag: 0u8, width_bits: 0u16, contract_id: 0u64 }
                     }
             };
-            ok0.status == |codec|::CODEC_OK && ok0.value == |callable_contract|::PARAMETER_KIND_SCALAR && st.status == |codec|::CODEC_OK && is_i32_wire(st.value)
+            read_u8_result.status == |codec|::CODEC_OK && read_u8_result.value == |callable_contract|::PARAMETER_KIND_SCALAR && scalar_type_read.status == |codec|::CODEC_OK
+                && is_i32_wire(scalar_type_read.value)
         }
     };
     outcome
@@ -1323,47 +1354,51 @@ machine emit_external_completion_row(
     arg0_id: u64,
     ws: @mutable ObservationProfileWorkspace
 ) -> u8 {
-    let arg_lookup: ScalarLookup = lookup_value_type(ws, arg0_id, 0u64);
+    let argument_lookup: ScalarLookup = lookup_value_type(ws, arg0_id, 0u64);
     let b_found: LookupIndex = find_boundary_index(boundaries, boundary_id, 0u64);
-    let outcome: u8 = match kind == 1u8 && arg_lookup.found && is_i32_wire(arg_lookup.ty) && b_found.found && b_found.index < boundaries.length
+    let outcome: u8 = match kind == 1u8 && argument_lookup.found && is_i32_wire(argument_lookup.ty) && b_found.found && b_found.index < boundaries.length
             && (ws.g_exit_count as u64) < MAX_U32_AS_U64 {
         false -> PROFILE_ERR_MALFORMED_MODULE,
         true -> {
             let bm: |access_calling|::BoundaryMachineRow = boundaries[b_found.index];
-            let req_found: LookupIndex = find_boundary_index(boundaries, bm.external_completion_requirement, 0u64);
-            match req_found.found && req_found.index < boundaries.length && boundary_has_single_i32_param(semantic, @bm) {
+            let completion_requirement_lookup: LookupIndex = find_boundary_index(boundaries, bm.external_completion_requirement, 0u64);
+            match completion_requirement_lookup.found && completion_requirement_lookup.index < boundaries.length && boundary_has_single_i32_param(semantic, @bm) {
                 false -> PROFILE_ERR_MALFORMED_MODULE,
                 true -> {
-                    let req: |access_calling|::BoundaryMachineRow = boundaries[req_found.index];
-                    match boundary_has_single_i32_param(semantic, @req) {
+                    let boundary_machine_row: |access_calling|::BoundaryMachineRow = boundaries[completion_requirement_lookup.index];
+                    match boundary_has_single_i32_param(semantic, @boundary_machine_row) {
                         false -> PROFILE_ERR_MALFORMED_MODULE,
                         true -> {
                             mutable wr: |wire|::WireWriter = |wire|::WireWriter { offset: ws.g_exit_len, role: |wire|::ROLE_CLOSED_PUBLICATION };
-                            let s0: u8 = |wire|::write_u8(@mutable wr, @mutable ws.g_exit_buf[..], |obs|::OBS_GROUP_EXTERNAL_TERMINATION);
-                            let s1: u8 = match s0 == |codec|::CODEC_OK {
+                            let observation_group_external_termination_write_status: u8 = |wire|::write_u8(
+                                @mutable wr,
+                                @mutable ws.g_exit_buf[..],
+                                |observation_profile|::OBS_GROUP_EXTERNAL_TERMINATION
+                            );
+                            let machine_id_write_status: u8 = match observation_group_external_termination_write_status == |codec|::CODEC_OK {
                                 true -> |wire|::write_id(@mutable wr, @mutable ws.g_exit_buf[..], machine_id),
-                                false -> s0
+                                false -> observation_group_external_termination_write_status
                             };
-                            let s2: u8 = match s1 == |codec|::CODEC_OK {
+                            let block_id_write_status: u8 = match machine_id_write_status == |codec|::CODEC_OK {
                                 true -> |wire|::write_id(@mutable wr, @mutable ws.g_exit_buf[..], block_id),
-                                false -> s1
+                                false -> machine_id_write_status
                             };
-                            let s3: u8 = match s2 == |codec|::CODEC_OK {
+                            let edge_id_write_status: u8 = match block_id_write_status == |codec|::CODEC_OK {
                                 true -> |wire|::write_id(@mutable wr, @mutable ws.g_exit_buf[..], edge_id),
-                                false -> s2
+                                false -> block_id_write_status
                             };
-                            let s4: u8 = match s3 == |codec|::CODEC_OK {
-                                true -> |wire|::write_id(@mutable wr, @mutable ws.g_exit_buf[..], req.boundary_id),
-                                false -> s3
+                            let boundary_id_write_status: u8 = match edge_id_write_status == |codec|::CODEC_OK {
+                                true -> |wire|::write_id(@mutable wr, @mutable ws.g_exit_buf[..], boundary_machine_row.boundary_id),
+                                false -> edge_id_write_status
                             };
-                            match s4 != |codec|::CODEC_OK {
+                            match boundary_id_write_status != |codec|::CODEC_OK {
                                 true -> PROFILE_ERR_CAPACITY,
                                 false -> {
                                     let id_status: u8 = write_public_identity(
                                         semantic,
                                         identities,
                                         identity_count,
-                                        req.identity,
+                                        boundary_machine_row.identity,
                                         @mutable wr,
                                         @mutable ws.g_exit_buf[..]
                                     );
@@ -1380,9 +1415,9 @@ machine emit_external_completion_row(
                                             encode_inputs_from_offsets(
                                                 semantic,
                                                 false,
-                                                req.parameter_order_start,
-                                                req.scalar_parameters_start,
-                                                req.structural_parameters_start,
+                                                boundary_machine_row.parameter_order_start,
+                                                boundary_machine_row.scalar_parameters_start,
+                                                boundary_machine_row.structural_parameters_start,
                                                 @mutable wr,
                                                 @mutable ws.g_exit_buf[..]
                                             ),
@@ -1505,20 +1540,20 @@ machine emit_blocks_loop(
                 true -> PROFILE_ERR_MALFORMED_MODULE,
                 false -> {
                     let is_entry: bool8 = block_id.value == entry_block;
-                    let s0: u8 = skip_value_decls_only_list(reader, semantic);
-                    let s1: u8 = match s0 == |codec|::CODEC_OK {
+                    let skip_value_declarations_only_list_status: u8 = skip_value_decls_only_list(reader, semantic);
+                    let skip_value_declarations_only_list_status_2: u8 = match skip_value_declarations_only_list_status == |codec|::CODEC_OK {
                         true -> skip_value_decls_only_list(reader, semantic),
-                        false -> s0
+                        false -> skip_value_declarations_only_list_status
                     };
-                    let s2: u8 = match s1 == |codec|::CODEC_OK {
+                    let skip_proof_formals_status: u8 = match skip_value_declarations_only_list_status_2 == |codec|::CODEC_OK {
                         true -> |machine_body|::skip_proof_formals(reader, semantic),
-                        false -> s1
+                        false -> skip_value_declarations_only_list_status_2
                     };
-                    let s3: u8 = match s2 == |codec|::CODEC_OK {
+                    let skip_block_structural_parameters_pub_status: u8 = match skip_proof_formals_status == |codec|::CODEC_OK {
                         true -> |machine_body|::skip_block_structural_params_pub(reader, semantic, is_entry),
-                        false -> s2
+                        false -> skip_proof_formals_status
                     };
-                    match s3 != |codec|::CODEC_OK {
+                    match skip_block_structural_parameters_pub_status != |codec|::CODEC_OK {
                         true -> PROFILE_ERR_MALFORMED_MODULE,
                         false -> {
                             let op_count: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, semantic, 12u64);
@@ -1578,17 +1613,18 @@ machine emit_blocks_loop(
                                                                 true -> |wire|::read_u8(reader, semantic),
                                                                 false -> |wire|::ReadU8Result { status: b_id.status, value: 0u8 }
                                                             };
-                                                            let arg_count: |wire|::ReadU32Result = match kind.status == |codec|::CODEC_OK {
+                                                            let argument_count: |wire|::ReadU32Result = match kind.status == |codec|::CODEC_OK {
                                                                 true -> |wire|::read_u32(reader, semantic),
                                                                 false -> |wire|::ReadU32Result { status: kind.status, value: 0u32 }
                                                             };
-                                                            let arg0: |wire|::ReadU64Result = match arg_count.status == |codec|::CODEC_OK && arg_count.value == 1u32 {
+                                                            let id_read: |wire|::ReadU64Result = match argument_count.status == |codec|::CODEC_OK
+                                                                    && argument_count.value == 1u32 {
                                                                 true -> |wire|::read_id(reader, semantic),
                                                                 false -> |wire|::ReadU64Result { status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL, value: 0u64 }
                                                             };
-                                                            let struct_count: |wire|::ReadU32Result = match arg0.status == |codec|::CODEC_OK {
+                                                            let struct_count: |wire|::ReadU32Result = match id_read.status == |codec|::CODEC_OK {
                                                                 true -> |wire|::read_u32(reader, semantic),
-                                                                false -> |wire|::ReadU32Result { status: arg0.status, value: 0u32 }
+                                                                false -> |wire|::ReadU32Result { status: id_read.status, value: 0u32 }
                                                             };
                                                             let em: u8 = match struct_count.status == |codec|::CODEC_OK && struct_count.value == 0u32 {
                                                                 true ->
@@ -1602,7 +1638,7 @@ machine emit_blocks_loop(
                                                                         edge.value,
                                                                         b_id.value,
                                                                         kind.value,
-                                                                        arg0.value,
+                                                                        id_read.value,
                                                                         ws
                                                                     ),
                                                                 false -> PROFILE_ERR_MALFORMED_MODULE
@@ -1715,12 +1751,12 @@ machine append_group(
     count: u32,
     group_bytes: @[u8]
 ) -> u8 {
-    let s0: u8 = |wire|::write_u32(writer, destination, count);
-    let s1: u8 = match s0 == |codec|::CODEC_OK {
+    let count_write_status: u8 = |wire|::write_u32(writer, destination, count);
+    let group_bytes_write_status: u8 = match count_write_status == |codec|::CODEC_OK {
         true -> |wire|::write_bytes(writer, destination, group_bytes),
-        false -> s0
+        false -> count_write_status
     };
-    transition s1 == |codec|::CODEC_OK {
+    transition group_bytes_write_status == |codec|::CODEC_OK {
         true -> PROFILE_OK,
         false -> PROFILE_ERR_CAPACITY
     }
@@ -1733,13 +1769,13 @@ machine append_group(
 public machine derive_and_encode_observation_profile(
     semantic: @[u8],
     identities: @[|prefix|::IdentitySlot],
-    summary: @|mi|::ModuleSummary,
+    summary: @|module_inspection|::ModuleSummary,
     tables: @|catalog|::ModuleCatalogTables,
     boundary_machines: @[|access_calling|::BoundaryMachineRow],
     machines: @[|catalog|::MachineEntryRow],
     has_invocation_scope: bool8,
     ws: @mutable ObservationProfileWorkspace,
-    out: @mutable [u8]
+    output_bytes: @mutable [u8]
 ) -> ObservationProfileResult {
     let counts: |catalog|::ModuleSectionCounts = summary.counts;
     let id_count: u64 = summary.identity_count;
@@ -1748,14 +1784,14 @@ public machine derive_and_encode_observation_profile(
     let sv_count: u64 = counts.service_count;
     let outcome: ObservationProfileResult = match {
         has_invocation_scope -> fail_profile(PROFILE_ERR_NON_PORTABLE),
-        out.length < |obs|::OBS_HEADER_LEN -> fail_profile(PROFILE_ERR_CAPACITY),
+        output_bytes.length < |observation_profile|::OBS_HEADER_LEN -> fail_profile(PROFILE_ERR_CAPACITY),
         id_count > identities.length || mc_count > machines.length || bm_count > boundary_machines.length || sv_count > tables.services.length ->
             fail_profile(PROFILE_ERR_MALFORMED_MODULE),
         _ ->
             match summary.entry {
                 |prefix|::CallableEntry::Machine { id as entry_id } -> {
-                    let hdr_status: u8 = |obs|::obs_encode_header(summary.identity, out);
-                    match hdr_status == |obs|::OBS_OK {
+                    let header_status: u8 = |observation_profile|::obs_encode_header(summary.identity, output_bytes);
+                    match header_status == |observation_profile|::OBS_OK {
                         false -> fail_profile(PROFILE_ERR_ZERO_COMMITMENT),
                         true -> {
                             let live_machines: @[|catalog|::MachineEntryRow] = @machines[0u64..mc_count];
@@ -1767,20 +1803,20 @@ public machine derive_and_encode_observation_profile(
                                 true -> {
                                     let entry_row: |catalog|::MachineEntryRow = live_machines[entry_lookup.index];
                                     mutable wr: |wire|::WireWriter = |wire|::WireWriter {
-                                        offset: |obs|::OBS_HEADER_LEN,
+                                        offset: |observation_profile|::OBS_HEADER_LEN,
                                         role: |wire|::ROLE_CLOSED_PUBLICATION
                                     };
                                     // Group 1 (Entry): mandatory single root row.
-                                    let s0: u8 = |wire|::write_u32(@mutable wr, out, 1u32);
-                                    let s1: u8 = match s0 == |codec|::CODEC_OK {
-                                        true -> |wire|::write_u8(@mutable wr, out, |obs|::OBS_GROUP_ENTRY),
-                                        false -> s0
+                                    let u32_write_status: u8 = |wire|::write_u32(@mutable wr, output_bytes, 1u32);
+                                    let observation_group_entry_write_status: u8 = match u32_write_status == |codec|::CODEC_OK {
+                                        true -> |wire|::write_u8(@mutable wr, output_bytes, |observation_profile|::OBS_GROUP_ENTRY),
+                                        false -> u32_write_status
                                     };
-                                    let s2: u8 = match s1 == |codec|::CODEC_OK {
-                                        true -> |wire|::write_id(@mutable wr, out, entry_id),
-                                        false -> s1
+                                    let entry_id_write_status: u8 = match observation_group_entry_write_status == |codec|::CODEC_OK {
+                                        true -> |wire|::write_id(@mutable wr, output_bytes, entry_id),
+                                        false -> observation_group_entry_write_status
                                     };
-                                    match s2 != |codec|::CODEC_OK {
+                                    match entry_id_write_status != |codec|::CODEC_OK {
                                         true -> fail_profile(PROFILE_ERR_CAPACITY),
                                         false -> {
                                             let in_status: u8 = encode_inputs_from_offsets(
@@ -1790,14 +1826,14 @@ public machine derive_and_encode_observation_profile(
                                                 entry_row.contract.parameters_start,
                                                 entry_row.contract.structural_parameters_start,
                                                 @mutable wr,
-                                                out
+                                                output_bytes
                                             );
-                                            let res_status: u8 = match in_status == PROFILE_OK {
-                                                true -> encode_result_from_offset(semantic, true, entry_row.contract.result_start, @mutable wr, out),
+                                            let result_status: u8 = match in_status == PROFILE_OK {
+                                                true -> encode_result_from_offset(semantic, true, entry_row.contract.result_start, @mutable wr, output_bytes),
                                                 false -> in_status
                                             };
-                                            match res_status != PROFILE_OK {
-                                                true -> fail_profile(res_status),
+                                            match result_status != PROFILE_OK {
+                                                true -> fail_profile(result_status),
                                                 false -> {
                                                     ws.g_crash_len = 0u64;
                                                     ws.g_crash_count = 0u32;
@@ -1824,26 +1860,54 @@ public machine derive_and_encode_observation_profile(
                                                             && ws.g_exit_len <= ws.g_exit_buf.length {
                                                         false -> fail_profile(scan_status),
                                                         true -> {
-                                                            let g2: u8 = append_group(@mutable wr, out, ws.g_crash_count, @ws.g_crash_buf[0u64..ws.g_crash_len]);
-                                                            let g3: u8 = match g2 == PROFILE_OK {
+                                                            let g_crash_buffer_write_status: u8 = append_group(
+                                                                @mutable wr,
+                                                                output_bytes,
+                                                                ws.g_crash_count,
+                                                                @ws.g_crash_buf[0u64..ws.g_crash_len]
+                                                            );
+                                                            let g_bcrash_buffer_write_status: u8 = match g_crash_buffer_write_status == PROFILE_OK {
                                                                 true ->
-                                                                    append_group(@mutable wr, out, ws.g_bcrash_count, @ws.g_bcrash_buf[0u64..ws.g_bcrash_len]),
-                                                                false -> g2
+                                                                    append_group(
+                                                                        @mutable wr,
+                                                                        output_bytes,
+                                                                        ws.g_bcrash_count,
+                                                                        @ws.g_bcrash_buf[0u64..ws.g_bcrash_len]
+                                                                    ),
+                                                                false -> g_crash_buffer_write_status
                                                             };
-                                                            let g4: u8 = match g3 == PROFILE_OK {
-                                                                true -> append_group(@mutable wr, out, ws.g_trap_count, @ws.g_trap_buf[0u64..ws.g_trap_len]),
-                                                                false -> g3
+                                                            let g_trap_buffer_write_status: u8 = match g_bcrash_buffer_write_status == PROFILE_OK {
+                                                                true ->
+                                                                    append_group(
+                                                                        @mutable wr,
+                                                                        output_bytes,
+                                                                        ws.g_trap_count,
+                                                                        @ws.g_trap_buf[0u64..ws.g_trap_len]
+                                                                    ),
+                                                                false -> g_bcrash_buffer_write_status
                                                             };
-                                                            let g5: u8 = match g4 == PROFILE_OK {
-                                                                true -> append_group(@mutable wr, out, ws.g_event_count, @ws.g_event_buf[0u64..ws.g_event_len]),
-                                                                false -> g4
+                                                            let g_event_buffer_write_status: u8 = match g_trap_buffer_write_status == PROFILE_OK {
+                                                                true ->
+                                                                    append_group(
+                                                                        @mutable wr,
+                                                                        output_bytes,
+                                                                        ws.g_event_count,
+                                                                        @ws.g_event_buf[0u64..ws.g_event_len]
+                                                                    ),
+                                                                false -> g_trap_buffer_write_status
                                                             };
-                                                            let g6: u8 = match g5 == PROFILE_OK {
-                                                                true -> append_group(@mutable wr, out, ws.g_exit_count, @ws.g_exit_buf[0u64..ws.g_exit_len]),
-                                                                false -> g5
+                                                            let g_exit_buffer_write_status: u8 = match g_event_buffer_write_status == PROFILE_OK {
+                                                                true ->
+                                                                    append_group(
+                                                                        @mutable wr,
+                                                                        output_bytes,
+                                                                        ws.g_exit_count,
+                                                                        @ws.g_exit_buf[0u64..ws.g_exit_len]
+                                                                    ),
+                                                                false -> g_event_buffer_write_status
                                                             };
-                                                            match g6 == PROFILE_OK {
-                                                                false -> fail_profile(g6),
+                                                            match g_exit_buffer_write_status == PROFILE_OK {
+                                                                false -> fail_profile(g_exit_buffer_write_status),
                                                                 true -> ObservationProfileResult { ok: true, status: PROFILE_OK, written: wr.offset }
                                                             }
                                                         }
@@ -1897,7 +1961,7 @@ machine bytes_equal_loop(
 public machine verify_module_observation_profile(
     semantic: @[u8],
     identities: @[|prefix|::IdentitySlot],
-    summary: @|mi|::ModuleSummary,
+    summary: @|module_inspection|::ModuleSummary,
     tables: @|catalog|::ModuleCatalogTables,
     boundary_machines: @[|access_calling|::BoundaryMachineRow],
     machines: @[|catalog|::MachineEntryRow],
@@ -1906,12 +1970,12 @@ public machine verify_module_observation_profile(
     ws: @mutable ObservationProfileWorkspace,
     scratch_out: @mutable [u8]
 ) -> u8 {
-    let hdr: |obs|::ObservationHeaderDecode = |obs|::obs_decode_header(supplied);
-    let outcome: u8 = match hdr.status == |obs|::OBS_OK {
+    let observation_header_decode: |observation_profile|::ObservationHeaderDecode = |observation_profile|::obs_decode_header(supplied);
+    let outcome: u8 = match observation_header_decode.status == |observation_profile|::OBS_OK {
         false -> PROFILE_ERR_HEADER,
         true -> {
-            let cmp: u8 = |obs|::obs_compare_identities(hdr.identity, summary.identity);
-            match cmp == |obs|::OBS_OK {
+            let cmp: u8 = |observation_profile|::obs_compare_identities(observation_header_decode.identity, summary.identity);
+            match cmp == |observation_profile|::OBS_OK {
                 false -> PROFILE_ERR_MISMATCH,
                 true -> {
                     let derived: ObservationProfileResult = derive_and_encode_observation_profile(

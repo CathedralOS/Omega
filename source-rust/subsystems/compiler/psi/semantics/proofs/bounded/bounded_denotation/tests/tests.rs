@@ -52,17 +52,17 @@ fn budget() -> Budget {
 fn vid(n: u32) -> ValueId {
     ValueId::new(u64::from(n) + 1).unwrap()
 }
-fn val(n: u32, ty: IntegerType) -> ScalarTerm {
-    ScalarTerm::value(vid(n), ScalarType::Integer(ty))
+fn val(n: u32, value_type: IntegerType) -> ScalarTerm {
+    ScalarTerm::value(vid(n), ScalarType::Integer(value_type))
 }
 fn bval(n: u32) -> ScalarTerm {
     ScalarTerm::value(vid(n), ScalarType::Boolean)
 }
-fn u(ty: IntegerType, v: u128) -> ScalarTerm {
-    ScalarTerm::integer(ty, IntegerValue::Unsigned(v)).unwrap()
+fn u(value_type: IntegerType, v: u128) -> ScalarTerm {
+    ScalarTerm::integer(value_type, IntegerValue::Unsigned(v)).unwrap()
 }
-fn s(ty: IntegerType, v: i128) -> ScalarTerm {
-    ScalarTerm::integer(ty, IntegerValue::Signed(v)).unwrap()
+fn s(value_type: IntegerType, v: i128) -> ScalarTerm {
+    ScalarTerm::integer(value_type, IntegerValue::Signed(v)).unwrap()
 }
 fn mlit_u(v: u128) -> IntegerMathTerm {
     IntegerMathTerm::literal(IntegerValue::Unsigned(v))
@@ -70,19 +70,19 @@ fn mlit_u(v: u128) -> IntegerMathTerm {
 fn mlit_s(v: i128) -> IntegerMathTerm {
     IntegerMathTerm::literal(IntegerValue::Signed(v))
 }
-fn mvar(n: u32, ty: IntegerType) -> IntegerMathTerm {
+fn mvar(n: u32, value_type: IntegerType) -> IntegerMathTerm {
     IntegerMathTerm::MathValue {
-        source_type: ty,
+        source_type: value_type,
         value: vid(n),
     }
 }
 fn ctx_of(pairs: &[(u32, ScalarType)]) -> PropositionContext {
     PropositionContext::from_value_types(pairs.iter().map(|&(id, ty)| (vid(id), ty))).unwrap()
 }
-fn ctx_int(ids: &[u32], ty: IntegerType) -> PropositionContext {
+fn ctx_int(ids: &[u32], value_type: IntegerType) -> PropositionContext {
     ctx_of(
         &ids.iter()
-            .map(|&id| (id, ScalarType::Integer(ty)))
+            .map(|&id| (id, ScalarType::Integer(value_type)))
             .collect::<Vec<_>>(),
     )
 }
@@ -102,27 +102,27 @@ fn assume(index: usize, prop: Proposition) -> ProofNode {
 fn sax(index: usize, prop: Proposition) -> ProofNode {
     node(prop, ProofRule::SemanticAxiom { index })
 }
-fn prim(j: PrimitiveJudgment, prop: Proposition) -> ProofNode {
-    node(prop, ProofRule::Primitive(j))
+fn prim(primitive_judgment: PrimitiveJudgment, prop: Proposition) -> ProofNode {
+    node(prop, ProofRule::Primitive(primitive_judgment))
 }
 fn verify_ok(
-    ctx: &PropositionContext,
+    context: &PropositionContext,
     goal: &Proposition,
     assumptions: &[Proposition],
     axioms: &[Proposition],
     proof: &ProofNode,
 ) -> BoundedDenotation {
-    verify_bounded_proof_evidence(ctx, goal, assumptions, axioms, proof, &mut budget())
+    verify_bounded_proof_evidence(context, goal, assumptions, axioms, proof, &mut budget())
         .expect("valid proof evidence")
 }
 fn verify_and_forge(
-    ctx: &PropositionContext,
+    context: &PropositionContext,
     goal: &Proposition,
     assumptions: &[Proposition],
     axioms: &[Proposition],
     proof: &ProofNode,
 ) -> BoundedDenotation {
-    let d = test_utilities::verify_and_assert_forged(ctx, goal, assumptions, axioms, proof);
+    let d = test_utilities::verify_and_assert_forged(context, goal, assumptions, axioms, proof);
     let mut copy = BoundedDenotation {
         arena: d.arena.clone(),
         proof_evidence: d.proof_evidence.clone(),
@@ -134,45 +134,45 @@ fn verify_and_forge(
     d
 }
 fn expect_err(
-    ctx: &PropositionContext,
+    context: &PropositionContext,
     goal: &Proposition,
     assumptions: &[Proposition],
     axioms: &[Proposition],
     proof: &ProofNode,
 ) {
-    test_utilities::assert_refused(ctx, goal, assumptions, axioms, proof);
+    test_utilities::assert_refused(context, goal, assumptions, axioms, proof);
 }
-fn add_s(ty: IntegerType, l: ScalarTerm, r: ScalarTerm) -> ScalarTerm {
+fn add_s(value_type: IntegerType, l: ScalarTerm, r: ScalarTerm) -> ScalarTerm {
     ScalarTerm::ExactIntegerAdd {
-        scalar_type: ty,
+        scalar_type: value_type,
         left: Box::new(l),
         right: Box::new(r),
     }
 }
-fn sub_s(ty: IntegerType, l: ScalarTerm, r: ScalarTerm) -> ScalarTerm {
+fn sub_s(value_type: IntegerType, l: ScalarTerm, r: ScalarTerm) -> ScalarTerm {
     ScalarTerm::ExactIntegerSubtract {
-        scalar_type: ty,
+        scalar_type: value_type,
         left: Box::new(l),
         right: Box::new(r),
     }
 }
-fn mul_s(ty: IntegerType, l: ScalarTerm, r: ScalarTerm) -> ScalarTerm {
+fn mul_s(value_type: IntegerType, l: ScalarTerm, r: ScalarTerm) -> ScalarTerm {
     ScalarTerm::ExactIntegerMultiply {
-        scalar_type: ty,
+        scalar_type: value_type,
         left: Box::new(l),
         right: Box::new(r),
     }
 }
-fn div_s(ty: IntegerType, l: ScalarTerm, r: ScalarTerm) -> ScalarTerm {
+fn div_s(value_type: IntegerType, l: ScalarTerm, r: ScalarTerm) -> ScalarTerm {
     ScalarTerm::ExactIntegerDivide {
-        scalar_type: ty,
+        scalar_type: value_type,
         left: Box::new(l),
         right: Box::new(r),
     }
 }
-fn bnot(x: ScalarTerm) -> ScalarTerm {
+fn bnot(scalar_term: ScalarTerm) -> ScalarTerm {
     ScalarTerm::BooleanNot {
-        operand: Box::new(x),
+        operand: Box::new(scalar_term),
     }
 }
 fn beq(l: ScalarTerm, r: ScalarTerm) -> ScalarTerm {
@@ -438,11 +438,11 @@ fn exact_source_order_projection_uses_checked_correspondence() {
 
 #[test]
 fn product_substitution_changes_only_the_factor_with_evidence() {
-    let ty = u64_ty();
-    let ctx = ctx_int(&[1, 2, 3], ty);
-    let x = mvar(1, ty);
-    let y = mvar(2, ty);
-    let z = mvar(3, ty);
+    let value_type = u64_ty();
+    let context = ctx_int(&[1, 2, 3], value_type);
+    let x = mvar(1, value_type);
+    let y = mvar(2, value_type);
+    let z = mvar(3, value_type);
     let mul = |left, right| IntegerMathTerm::Multiply(Box::new(left), Box::new(right));
     let original = mul(x.clone(), z.clone());
     let relation = Proposition::IntegerMathLessOrEqual(original.clone(), original.clone());
@@ -463,20 +463,20 @@ fn product_substitution_changes_only_the_factor_with_evidence() {
         )
     };
     let changed = prove(mul(y.clone(), z));
-    verify_and_forge(&ctx, &changed.conclusion, &assumptions, &[], &changed);
+    verify_and_forge(&context, &changed.conclusion, &assumptions, &[], &changed);
     let wrong = prove(mul(y.clone(), y));
-    expect_err(&ctx, &wrong.conclusion, &assumptions, &[], &wrong);
+    expect_err(&context, &wrong.conclusion, &assumptions, &[], &wrong);
 }
 
 #[test]
 fn exact_closures_contracts_equality_order_and_primitive_decisions() {
     let u8 = u8_ty();
     // Contract entailment discharge shape: signature.len() == 4, closure == {0..=3}
-    let ctx = ctx_int(&[0, 1], u8);
+    let context = ctx_int(&[0, 1], u8);
     let (x, y) = (val(0, u8), val(1, u8));
     let p = le(x.clone(), y.clone());
     let d = verify_and_forge(
-        &ctx,
+        &context,
         &p,
         std::slice::from_ref(&p),
         &[],
@@ -499,7 +499,7 @@ fn exact_closures_contracts_equality_order_and_primitive_decisions() {
             body: std::sync::Arc::new(assume(0, p.clone())),
         },
     );
-    let d_imp = verify_and_forge(&ctx, &imp_goal, &[], &[], &imp_proof);
+    let d_imp = verify_and_forge(&context, &imp_goal, &[], &[], &imp_proof);
     assert!(d_imp.proof_evidence.context.is_empty());
     assert!(d_imp.assumptions.is_empty());
 
@@ -511,7 +511,7 @@ fn exact_closures_contracts_equality_order_and_primitive_decisions() {
             relation: std::sync::Arc::new(assume(0, lt_xy.clone())),
         },
     );
-    let d_wk = verify_and_forge(&ctx, &p, std::slice::from_ref(&lt_xy), &[], &wk);
+    let d_wk = verify_and_forge(&context, &p, std::slice::from_ref(&lt_xy), &[], &wk);
     assert_eq!(
         proof_evidence_assumption_closure(&d_wk.arena, &d_wk.proof_evidence).len(),
         2,
@@ -621,7 +621,7 @@ fn exact_closures_contracts_equality_order_and_primitive_decisions() {
 #[test]
 fn equality_symmetry_transitivity_order_substitution_and_semantic_axioms() {
     let u8 = u8_ty();
-    let ctx = ctx_int(&[0, 1, 2], u8);
+    let context = ctx_int(&[0, 1, 2], u8);
     let (x, y, z) = (val(0, u8), val(1, u8), val(2, u8));
     let (exy, eyz, exz, eyx) = (
         eq(x.clone(), y.clone()),
@@ -629,19 +629,31 @@ fn equality_symmetry_transitivity_order_substitution_and_semantic_axioms() {
         eq(x.clone(), z.clone()),
         eq(y.clone(), x.clone()),
     );
-    let sym = node(
+    let symmetry_proof = node(
         eyx.clone(),
         ProofRule::EqualitySymmetry {
             equality: std::sync::Arc::new(assume(0, exy.clone())),
         },
     );
-    let d_sym = verify_and_forge(&ctx, &eyx, std::slice::from_ref(&exy), &[], &sym);
+    let symmetry_evidence = verify_and_forge(
+        &context,
+        &eyx,
+        std::slice::from_ref(&exy),
+        &[],
+        &symmetry_proof,
+    );
     assert_eq!(
-        d_sym.arena.get(d_sym.proof_evidence.term),
+        symmetry_evidence
+            .arena
+            .get(symmetry_evidence.proof_evidence.term),
         Term::Variable(0)
     );
     assert_eq!(
-        proof_evidence_assumption_closure(&d_sym.arena, &d_sym.proof_evidence).len(),
+        proof_evidence_assumption_closure(
+            &symmetry_evidence.arena,
+            &symmetry_evidence.proof_evidence
+        )
+        .len(),
         2,
         "only the two integer variables remain in the assumption closure"
     );
@@ -668,7 +680,7 @@ fn equality_symmetry_transitivity_order_substitution_and_semantic_axioms() {
             middle_equals_right: std::sync::Arc::new(assume(1, eyz.clone())),
         },
     );
-    let d_tr = verify_and_forge(&ctx, &exz, &[exy.clone(), eyz.clone()], &[], &tr);
+    let d_tr = verify_and_forge(&context, &exz, &[exy.clone(), eyz.clone()], &[], &tr);
     assert!(matches!(
         d_tr.arena.get(d_tr.proof_evidence.term),
         Term::IdElim { .. }
@@ -687,7 +699,7 @@ fn equality_symmetry_transitivity_order_substitution_and_semantic_axioms() {
             middle_equals_right: std::sync::Arc::new(assume(1, myz.clone())),
         },
     );
-    let d_mtr = verify_and_forge(&ctx, &mxz, &[mxy.clone(), myz.clone()], &[], &mtr);
+    let d_mtr = verify_and_forge(&context, &mxz, &[mxy.clone(), myz.clone()], &[], &mtr);
     assert!(matches!(
         d_mtr.arena.get(d_mtr.proof_evidence.term),
         Term::IdElim { .. }
@@ -695,7 +707,7 @@ fn equality_symmetry_transitivity_order_substitution_and_semantic_axioms() {
 
     // Fixed <-> math equality crossing in both directions
     let d_fm = verify_and_forge(
-        &ctx,
+        &context,
         &mxy,
         std::slice::from_ref(&exy),
         &[],
@@ -703,7 +715,7 @@ fn equality_symmetry_transitivity_order_substitution_and_semantic_axioms() {
     );
     assert_eq!(d_fm.arena.get(d_fm.proof_evidence.term), Term::Variable(0));
     let d_mf = verify_and_forge(
-        &ctx,
+        &context,
         &exy,
         std::slice::from_ref(&mxy),
         &[],
@@ -721,7 +733,7 @@ fn equality_symmetry_transitivity_order_substitution_and_semantic_axioms() {
             endpoint: 0,
         },
     );
-    let d_sub = verify_and_forge(&ctx, &lyz, &[lxz.clone(), exy.clone()], &[], &subst);
+    let d_sub = verify_and_forge(&context, &lyz, &[lxz.clone(), exy.clone()], &[], &subst);
     assert_rechecks_and_rejects_forge(&d_sub);
     let bad_subst = node(
         lyz.clone(),
@@ -731,12 +743,12 @@ fn equality_symmetry_transitivity_order_substitution_and_semantic_axioms() {
             endpoint: 1,
         },
     );
-    expect_err(&ctx, &lyz, &[lxz.clone(), exy.clone()], &[], &bad_subst);
+    expect_err(&context, &lyz, &[lxz.clone(), exy.clone()], &[], &bad_subst);
 
     // Semantic axioms bind after assumption roster
     let ax_node = sax(0, eyz.clone());
     let d_ax = verify_and_forge(
-        &ctx,
+        &context,
         &eyz,
         std::slice::from_ref(&exy),
         std::slice::from_ref(&eyz),
@@ -748,7 +760,7 @@ fn equality_symmetry_transitivity_order_substitution_and_semantic_axioms() {
 
     // Wrong goal rejected
     expect_err(
-        &ctx,
+        &context,
         &exz,
         std::slice::from_ref(&exy),
         &[],
@@ -861,7 +873,7 @@ fn binary_carry_signed_zero_closures_and_large_opaque_values() {
 
 #[test]
 fn boolean_case_exhaustion_uses_only_the_scrutinee() {
-    let ctx = ctx_bool(&[0, 1]);
+    let context = ctx_bool(&[0, 1]);
     for literal in [false, true] {
         let cases = |other| {
             Proposition::Disjunction(vec![
@@ -871,14 +883,14 @@ fn boolean_case_exhaustion_uses_only_the_scrutinee() {
         };
         let goal = cases(bval(0));
         let proof = node(goal.clone(), ProofRule::StructuralCaseExhaustion);
-        let checked = verify_and_forge(&ctx, &goal, &[], &[], &proof);
+        let checked = verify_and_forge(&context, &goal, &[], &[], &proof);
         assert_eq!(
             proof_evidence_assumption_closure(&checked.arena, &checked.proof_evidence),
             vec![0]
         );
         let wrong = cases(bval(1));
         expect_err(
-            &ctx,
+            &context,
             &wrong,
             &[],
             &[],
@@ -889,16 +901,17 @@ fn boolean_case_exhaustion_uses_only_the_scrutinee() {
 
 #[test]
 fn boolean_cases_cover_a_computed_integer_comparison() {
-    let ty = u8_ty();
-    let ctx = ctx_int(&[0, 1], ty);
-    let comparison = ScalarTerm::integer_less_than(ty, val(0, ty), val(1, ty)).unwrap();
+    let value_type = u8_ty();
+    let context = ctx_int(&[0, 1], value_type);
+    let comparison =
+        ScalarTerm::integer_less_than(value_type, val(0, value_type), val(1, value_type)).unwrap();
     let cases = Proposition::Disjunction(
         [false, true]
             .map(|literal| eq(comparison.clone(), ScalarTerm::Boolean(literal)))
             .into(),
     );
     let proof = node(cases.clone(), ProofRule::StructuralCaseExhaustion);
-    verify_and_forge(&ctx, &cases, &[], &[], &proof);
+    verify_and_forge(&context, &cases, &[], &[], &proof);
 }
 
 #[test]
@@ -963,18 +976,21 @@ fn boolean_truth_tables_case_analysis_transport_and_linear_growth() {
         }
     }
     // Symbolic boolean distinctness & closure {0, 1}
-    let ctx = ctx_bool(&[0, 1]);
+    let context = ctx_bool(&[0, 1]);
     let (b, c) = (bval(0), bval(1));
     let eq_bc = eq(b.clone(), c.clone());
-    let d_sym = verify_and_forge(
-        &ctx,
+    let symmetry_evidence = verify_and_forge(
+        &context,
         &eq_bc,
         std::slice::from_ref(&eq_bc),
         &[],
         &assume(0, eq_bc.clone()),
     );
     assert_eq!(
-        proof_evidence_assumption_closure(&d_sym.arena, &d_sym.proof_evidence),
+        proof_evidence_assumption_closure(
+            &symmetry_evidence.arena,
+            &symmetry_evidence.proof_evidence
+        ),
         vec![0, 1]
     );
 
@@ -984,12 +1000,12 @@ fn boolean_truth_tables_case_analysis_transport_and_linear_growth() {
         for _ in 0..depth {
             term = beq(term, ScalarTerm::Boolean(true));
         }
-        let mut den = Denotation::new();
-        den.scalar_term(&term).unwrap();
+        let mut denominator = Denotation::new();
+        denominator.scalar_term(&term).unwrap();
         assert!(
-            den.arena.len() <= 6 * depth + 32,
+            denominator.arena.len() <= 6 * depth + 32,
             "arena {} > {}",
-            den.arena.len(),
+            denominator.arena.len(),
             6 * depth + 32
         );
     }
@@ -1026,7 +1042,7 @@ fn boolean_truth_tables_case_analysis_transport_and_linear_growth() {
                 premise: std::sync::Arc::new(assume(0, prem.clone())),
             },
         );
-        let d = verify_and_forge(&ctx, &goal, std::slice::from_ref(&prem), &[], &proof);
+        let d = verify_and_forge(&context, &goal, std::slice::from_ref(&prem), &[], &proof);
         assert_rechecks_and_rejects_forge(&d);
     }
 
@@ -1040,17 +1056,24 @@ fn boolean_truth_tables_case_analysis_transport_and_linear_growth() {
             equalities: vec![std::sync::Arc::new(assume(1, eq_bc.clone()))],
         },
     );
-    verify_and_forge(&ctx, &g_true, &[p_true.clone(), eq_bc.clone()], &[], &vet);
+    verify_and_forge(
+        &context,
+        &g_true,
+        &[p_true.clone(), eq_bc.clone()],
+        &[],
+        &vet,
+    );
 
     // Boolean transport declines uncovered open leaf and skips non-boolean neutrals
-    let mut den = Denotation::new();
+    let mut denominator = Denotation::new();
     let (b_true, c_true, ev) = (
-        den.denote(&p_true).unwrap(),
-        den.denote(&g_true).unwrap(),
-        den.var(0),
+        denominator.denote(&p_true).unwrap(),
+        denominator.denote(&g_true).unwrap(),
+        denominator.var(0),
     );
     assert!(
-        den.boolean_goal_transport(b_true, c_true, ev, true)
+        denominator
+            .boolean_goal_transport(b_true, c_true, ev, true)
             .unwrap()
             .is_none()
     );
@@ -1062,9 +1085,10 @@ fn boolean_truth_tables_case_analysis_transport_and_linear_growth() {
         },
         ScalarTerm::Boolean(true),
     );
-    let ilt_t = den.denote(&int_lt).unwrap();
+    let ilt_t = denominator.denote(&int_lt).unwrap();
     assert!(
-        den.boolean_goal_transport(ilt_t, ilt_t, ev, false)
+        denominator
+            .boolean_goal_transport(ilt_t, ilt_t, ev, false)
             .unwrap()
             .is_some()
     );
@@ -1086,7 +1110,7 @@ fn casts_policy_distinctions_order_translation_and_antisymmetry() {
         i32_ty(),
     );
     // Single exact cast edge i16 -> i8
-    let ctx = ctx_of(&[(0, ScalarType::Integer(i16)), (1, ScalarType::Integer(i8))]);
+    let context = ctx_of(&[(0, ScalarType::Integer(i16)), (1, ScalarType::Integer(i8))]);
     let (x16, x8) = (val(0, i16), val(1, i8));
     let def_cast = eq(
         x8.clone(),
@@ -1110,14 +1134,14 @@ fn casts_policy_distinctions_order_translation_and_antisymmetry() {
         },
     );
     let d = verify_and_forge(
-        &ctx,
+        &context,
         &goal,
         std::slice::from_ref(&prem),
         std::slice::from_ref(&def_cast),
         &proof,
     );
     assert_rechecks_and_rejects_forge(&d);
-    expect_err(&ctx, &goal, std::slice::from_ref(&prem), &[], &proof);
+    expect_err(&context, &goal, std::slice::from_ref(&prem), &[], &proof);
 
     // Multi-edge chain i16 -> u16 -> i8 and Truth-root u8 -> u64 carrier membership
     let ctx_m = ctx_of(&[
@@ -1189,39 +1213,39 @@ fn casts_policy_distinctions_order_translation_and_antisymmetry() {
     }
 
     // Fixed scalar policy/carrier distinctions are not definitional equalities
-    let mut den = Denotation::new();
+    let mut denominator = Denotation::new();
     let (v0, v1) = (val(0, u8), val(1, u8));
-    let wa = den
+    let wa = denominator
         .fixed_scalar_term(&ScalarTerm::WrappingIntegerAdd {
             scalar_type: u8,
             left: Box::new(v0.clone()),
             right: Box::new(v1.clone()),
         })
         .unwrap();
-    let sa = den
+    let sa = denominator
         .fixed_scalar_term(&ScalarTerm::SaturatingIntegerAdd {
             scalar_type: u8,
             left: Box::new(v0.clone()),
             right: Box::new(v1.clone()),
         })
         .unwrap();
-    assert!(!den.arena.structurally_equal(wa, sa));
-    let w16 = den
+    assert!(!denominator.arena.structurally_equal(wa, sa));
+    let w16 = denominator
         .fixed_scalar_term(&ScalarTerm::IntegerWiden {
             source_type: u8,
             target_type: u16,
             operand: Box::new(v0.clone()),
         })
         .unwrap();
-    let w32 = den
+    let w32 = denominator
         .fixed_scalar_term(&ScalarTerm::IntegerWiden {
             source_type: u8,
             target_type: u32,
             operand: Box::new(v0.clone()),
         })
         .unwrap();
-    assert!(!den.arena.structurally_equal(w16, w32));
-    let sh8 = den
+    assert!(!denominator.arena.structurally_equal(w16, w32));
+    let sh8 = denominator
         .fixed_scalar_term(&ScalarTerm::ExactIntegerShiftLeft {
             value_type: u8,
             count_type: u8,
@@ -1229,7 +1253,7 @@ fn casts_policy_distinctions_order_translation_and_antisymmetry() {
             count: Box::new(v1.clone()),
         })
         .unwrap();
-    let sh16 = den
+    let sh16 = denominator
         .fixed_scalar_term(&ScalarTerm::ExactIntegerShiftLeft {
             value_type: u8,
             count_type: u16,
@@ -1237,7 +1261,7 @@ fn casts_policy_distinctions_order_translation_and_antisymmetry() {
             count: Box::new(val(2, u16)),
         })
         .unwrap();
-    assert!(!den.arena.structurally_equal(sh8, sh16));
+    assert!(!denominator.arena.structurally_equal(sh8, sh16));
 
     // Order translation: open + closed numeral + rejections + 16384-deep addend rejection
     let ctx_t = ctx_int(&[0, 1, 2], i32);
@@ -1461,9 +1485,9 @@ fn casts_policy_distinctions_order_translation_and_antisymmetry() {
     );
 
     // Order antisymmetry (signed + unsigned + literal + reversed + rejections)
-    for ty in [u8, i32] {
-        let c = ctx_int(&[0, 1], ty);
-        let (p0, p1) = (val(0, ty), val(1, ty));
+    for value_type in [u8, i32] {
+        let c = ctx_int(&[0, 1], value_type);
+        let (p0, p1) = (val(0, value_type), val(1, value_type));
         let (fwd, bwd, eq_g, eq_rev) = (
             le(p0.clone(), p1.clone()),
             le(p1.clone(), p0.clone()),
@@ -1565,24 +1589,44 @@ fn two_mathematical_orders_certify_equality_of_their_exact_endpoints() {
 fn addition_subtraction_and_multiplication_bounds() {
     let (u8, u64, i1, i2, i32, i128) = (u8_ty(), u64_ty(), i1_ty(), i2_ty(), i32_ty(), i128_ty());
     // Exact add & subtract definition bounds across u8/u64/i32/i128 (lower/upper/reversed) + rejections
-    for ty in [u8, u64, i32, i128] {
-        let c = ctx_int(&[0, 1, 2], ty);
-        let (x, y, out) = (val(0, ty), val(1, ty), val(2, ty));
-        let (a_lo, b_lo, a_hi, b_hi) = if ty.sign() == IntegerSign::Unsigned {
-            (u(ty, 2), u(ty, 3), u(ty, 10), u(ty, 20))
+    for value_type in [u8, u64, i32, i128] {
+        let c = ctx_int(&[0, 1, 2], value_type);
+        let (x, y, out) = (val(0, value_type), val(1, value_type), val(2, value_type));
+        let (a_lo, b_lo, a_hi, b_hi) = if value_type.sign() == IntegerSign::Unsigned {
+            (
+                u(value_type, 2),
+                u(value_type, 3),
+                u(value_type, 10),
+                u(value_type, 20),
+            )
         } else {
-            (s(ty, -5), s(ty, -3), s(ty, 10), s(ty, 20))
+            (
+                s(value_type, -5),
+                s(value_type, -3),
+                s(value_type, 10),
+                s(value_type, 20),
+            )
         };
-        let (sum_lo, sum_hi, diff_lo, diff_hi) = if ty.sign() == IntegerSign::Unsigned {
-            (u(ty, 5), u(ty, 30), u(ty, 0), u(ty, 7))
+        let (sum_lo, sum_hi, diff_lo, diff_hi) = if value_type.sign() == IntegerSign::Unsigned {
+            (
+                u(value_type, 5),
+                u(value_type, 30),
+                u(value_type, 0),
+                u(value_type, 7),
+            )
         } else {
-            (s(ty, -8), s(ty, 30), s(ty, -25), s(ty, 13))
+            (
+                s(value_type, -8),
+                s(value_type, 30),
+                s(value_type, -25),
+                s(value_type, 13),
+            )
         };
         for rev in [false, true] {
             let add_def = if rev {
-                eq(add_s(ty, x.clone(), y.clone()), out.clone())
+                eq(add_s(value_type, x.clone(), y.clone()), out.clone())
             } else {
-                eq(out.clone(), add_s(ty, x.clone(), y.clone()))
+                eq(out.clone(), add_s(value_type, x.clone(), y.clone()))
             };
             let (pl, pr, gl) = (
                 le(a_lo.clone(), x.clone()),
@@ -1624,11 +1668,11 @@ fn addition_subtraction_and_multiplication_bounds() {
             );
 
             let sub_def = if rev {
-                eq(sub_s(ty, x.clone(), y.clone()), out.clone())
+                eq(sub_s(value_type, x.clone(), y.clone()), out.clone())
             } else {
-                eq(out.clone(), sub_s(ty, x.clone(), y.clone()))
+                eq(out.clone(), sub_s(value_type, x.clone(), y.clone()))
             };
-            if ty.sign() == IntegerSign::Signed {
+            if value_type.sign() == IntegerSign::Signed {
                 let (p1, p2, g1) = (
                     le(a_lo.clone(), x.clone()),
                     le(y.clone(), b_hi.clone()),
@@ -1669,7 +1713,7 @@ fn addition_subtraction_and_multiplication_bounds() {
                 );
             }
         }
-        let bad_def = eq(out.clone(), add_s(ty, x.clone(), y.clone()));
+        let bad_def = eq(out.clone(), add_s(value_type, x.clone(), y.clone()));
         let (pl, pr, bad_g) = (
             le(a_lo.clone(), x.clone()),
             le(b_lo.clone(), y.clone()),
@@ -2053,7 +2097,7 @@ fn correlated_forbidden_roots_positive_negative_out_of_interval_and_mutations() 
             upper_bound_axiom: 5,
             conclusion: Proposition::Conjunction(vec![lo_p, hi_p]),
         };
-        let params = [vid(0)];
+        let parameters = [vid(0)];
         let proof = node(
             goal.clone(),
             ProofRule::IntegerCorrelatedForbiddenRoots {
@@ -2065,7 +2109,7 @@ fn correlated_forbidden_roots_positive_negative_out_of_interval_and_mutations() 
             &goal,
             &assumptions,
             &axioms,
-            &params,
+            &parameters,
             &proof,
             &mut budget(),
             false,
@@ -2087,7 +2131,7 @@ fn correlated_forbidden_roots_positive_negative_out_of_interval_and_mutations() 
                 &bad_goal,
                 &assumptions,
                 &axioms,
-                &params,
+                &parameters,
                 &node(
                     bad_goal.clone(),
                     ProofRule::IntegerCorrelatedForbiddenRoots {
@@ -2402,9 +2446,9 @@ fn source_content_and_source_integer_theories() {
 
     // Resume reuses vocabulary & proves goals; refuses swapped/shifted/truncated records
     let saved = theory.positions();
-    let decl_before_resume = decls.len();
+    let declaration_before_resume = decls.len();
     let mut resumed = SourceIntegerTheory::resume(&mut arena, &mut decls, saved).unwrap();
-    assert_eq!(decls.len(), decl_before_resume);
+    assert_eq!(decls.len(), declaration_before_resume);
     assert!(
         resumed
             .predicate_from_assumptions(&mut arena, &mut decls, goal, &assumptions, 0)
@@ -2455,12 +2499,12 @@ fn source_content_and_source_integer_theories() {
         left: v0,
         right: zero,
     });
-    let dep_sig = arena.insert(Term::Sigma {
+    let dep_signature = arena.insert(Term::Sigma {
         domain: int,
         codomain: dep_body,
     });
     assert!(matches!(
-        resumed.predicate_from_assumptions(&mut arena, &mut decls, x_le_sum, &[dep_sig], 0),
+        resumed.predicate_from_assumptions(&mut arena, &mut decls, x_le_sum, &[dep_signature], 0),
         Err(BoundedDenotationError::Unsupported(_))
     ));
 }
@@ -2472,7 +2516,7 @@ fn source_content_and_source_integer_theories() {
 #[test]
 fn connectives_disjunctions_content_conservation_and_equality_transport() {
     let u8 = u8_ty();
-    let ctx = ctx_int(&[0, 1, 2], u8);
+    let context = ctx_int(&[0, 1, 2], u8);
     let (x, y, z) = (val(0, u8), val(1, u8), val(2, u8));
     let (p, q, r) = (
         le(x.clone(), y.clone()),
@@ -2555,10 +2599,10 @@ fn connectives_disjunctions_content_conservation_and_equality_transport() {
             },
         );
         if goal == Proposition::Falsehood {
-            let mut d = verify_ok(&ctx, &goal, std::slice::from_ref(&prem), &[], &pr);
+            let mut d = verify_ok(&context, &goal, std::slice::from_ref(&prem), &[], &pr);
             let _ = forge_term_and_assert_rejected(&mut d);
         } else {
-            let d = verify_and_forge(&ctx, &goal, std::slice::from_ref(&prem), &[], &pr);
+            let d = verify_and_forge(&context, &goal, std::slice::from_ref(&prem), &[], &pr);
             assert_rechecks_and_rejects_forge(&d);
         }
     }
@@ -2566,7 +2610,7 @@ fn connectives_disjunctions_content_conservation_and_equality_transport() {
     let bad_p = Proposition::Conjunction(vec![eq(x.clone(), y.clone()), r.clone()]);
     let bad_g = Proposition::Conjunction(vec![eq(x.clone(), z.clone()), r.clone()]);
     expect_err(
-        &ctx,
+        &context,
         &bad_g,
         std::slice::from_ref(&bad_p),
         &[],
@@ -2587,7 +2631,7 @@ fn connectives_disjunctions_content_conservation_and_equality_transport() {
             index: 1,
         },
     );
-    verify_and_forge(&ctx, &disj, std::slice::from_ref(&q), &[], &intro);
+    verify_and_forge(&context, &disj, std::slice::from_ref(&q), &[], &intro);
     let elim = node(
         disj.clone(),
         ProofRule::DisjunctionElimination {
@@ -2617,19 +2661,25 @@ fn connectives_disjunctions_content_conservation_and_equality_transport() {
             ],
         },
     );
-    verify_and_forge(&ctx, &disj, std::slice::from_ref(&disj), &[], &elim);
+    verify_and_forge(&context, &disj, std::slice::from_ref(&disj), &[], &elim);
 
     let many: Vec<Proposition> = (0..64u128).map(|i| le(x.clone(), u(u8, i))).collect();
     let wide_disj = Proposition::Disjunction(many.clone());
-    for idx in [0usize, 31, 63] {
+    for disjunct_index in [0usize, 31, 63] {
         let pr = node(
             wide_disj.clone(),
             ProofRule::DisjunctionIntroduction {
-                disjunct: std::sync::Arc::new(assume(0, many[idx].clone())),
-                index: idx,
+                disjunct: std::sync::Arc::new(assume(0, many[disjunct_index].clone())),
+                index: disjunct_index,
             },
         );
-        verify_ok(&ctx, &wide_disj, std::slice::from_ref(&many[idx]), &[], &pr);
+        verify_ok(
+            &context,
+            &wide_disj,
+            std::slice::from_ref(&many[disjunct_index]),
+            &[],
+            &pr,
+        );
     }
 
     // Content conservation transitivity (IdElim), reflexivity (Refl), & rejection
@@ -2715,15 +2765,15 @@ fn connectives_disjunctions_content_conservation_and_equality_transport() {
 fn default_stack_depth_width_scope_restoration_and_logical_table_invariants() {
     let u8 = u8_ty();
     std::thread::spawn(move || {
-        let ctx = ctx_int(&[0, 1], u8);
+        let context = ctx_int(&[0, 1], u8);
         let atom = le(val(0, u8), val(1, u8));
         let mut nested = atom.clone();
         for _ in 0..8192 {
             nested = imp(atom.clone(), nested);
         }
-        let mut den = Denotation::new();
-        let t1 = den.denote(&nested).unwrap();
-        let t2 = den.denote(&nested).unwrap();
+        let mut denominator = Denotation::new();
+        let t1 = denominator.denote(&nested).unwrap();
+        let t2 = denominator.denote(&nested).unwrap();
         assert_eq!(t1, t2);
 
         let wide = Proposition::Conjunction(vec![atom.clone(); 16_384]);
@@ -2771,7 +2821,7 @@ fn default_stack_depth_width_scope_restoration_and_logical_table_invariants() {
                     },
                 );
             }
-            let res = verify_bounded_proof_evidence(
+            let verify_bounded_proof_evidence_result = verify_bounded_proof_evidence(
                 &PropositionContext::default(),
                 &Proposition::Truth,
                 &[],
@@ -2780,26 +2830,27 @@ fn default_stack_depth_width_scope_restoration_and_logical_table_invariants() {
                 &mut budget(),
             );
             if valid {
-                res.expect("4096-deep valid chain passes");
+                verify_bounded_proof_evidence_result.expect("4096-deep valid chain passes");
             } else {
-                assert!(res.is_err());
+                assert!(verify_bounded_proof_evidence_result.is_err());
             }
         }
-        let _ = ctx;
+        let _ = context;
     })
     .join()
     .expect("default-stack thread succeeded");
 
     // Shared allowance across failed alternatives (allowance in 0..=3)
-    let mut den = Denotation::new();
-    let a = den.denote(&le(val(0, u8), val(1, u8))).unwrap();
-    let b = den.denote(&le(val(1, u8), val(0, u8))).unwrap();
-    let conj = den.sigma(a, a);
-    let ev = den.var(0);
+    let mut denominator = Denotation::new();
+    let a = denominator.denote(&le(val(0, u8), val(1, u8))).unwrap();
+    let b = denominator.denote(&le(val(1, u8), val(0, u8))).unwrap();
+    let conj = denominator.sigma(a, a);
+    let ev = denominator.var(0);
     for allow in 0..=3u64 {
         let mut rem = allow;
         assert!(
-            den.oriented_coercion(conj, b, ev, &mut rem)
+            denominator
+                .oriented_coercion(conj, b, ev, &mut rem)
                 .unwrap()
                 .is_none()
         );
@@ -2807,11 +2858,11 @@ fn default_stack_depth_width_scope_restoration_and_logical_table_invariants() {
     }
 
     // Scope restoration after scope errors
-    let ctx = ctx_int(&[0, 1], u8);
+    let context = ctx_int(&[0, 1], u8);
     let (p, q) = (le(val(0, u8), val(1, u8)), le(val(1, u8), val(0, u8)));
     let mut elab = Elaboration::new(
         Denotation::new(),
-        &ctx,
+        &context,
         &p,
         std::slice::from_ref(&p),
         &[],
@@ -2857,8 +2908,8 @@ fn default_stack_depth_width_scope_restoration_and_logical_table_invariants() {
     let dom = den2.two;
     let v0 = den2.var(0);
     let dep_cod = den2.id(dom, v0, den2.two_zero);
-    let dep_sig = den2.sigma(dom, dep_cod);
-    assert!(den2.closed_inhabitant(dep_sig).unwrap().is_none());
+    let dep_signature = den2.sigma(dom, dep_cod);
+    assert!(den2.closed_inhabitant(dep_signature).unwrap().is_none());
     let (z_id, o_id) = (
         den2.id(dom, den2.two_zero, den2.two_zero),
         den2.id(dom, den2.two_one, den2.two_one),
@@ -2877,7 +2928,7 @@ fn default_stack_depth_width_scope_restoration_and_logical_table_invariants() {
 fn retired_integer_order_multiply_pow2_and_discreteness_rules_have_zero_rule_instances() {
     let u8 = u8_ty();
     let i32_t = i32_ty();
-    let ctx = ctx_int(&[0, 1, 2, 3], i32_t);
+    let context = ctx_int(&[0, 1, 2, 3], i32_t);
     let (a, b, c, r) = (val(0, i32_t), val(1, i32_t), val(2, i32_t), val(3, i32_t));
     let (ma, mb, mc) = (mvar(0, i32_t), mvar(1, i32_t), mvar(2, i32_t));
     let mlit = |v: i128| IntegerMathTerm::literal(IntegerValue::Signed(v));
@@ -2891,7 +2942,7 @@ fn retired_integer_order_multiply_pow2_and_discreteness_rules_have_zero_rule_ins
         IntegerMathTerm::Multiply(Box::new(mb.clone()), Box::new(mc.clone())),
     );
     let mul_right = verify_and_forge(
-        &ctx,
+        &context,
         &mul_right_goal,
         &[nonneg_c.clone(), a_le_b.clone()],
         &[],
@@ -2914,7 +2965,7 @@ fn retired_integer_order_multiply_pow2_and_discreteness_rules_have_zero_rule_ins
         IntegerMathTerm::Multiply(Box::new(mc.clone()), Box::new(mb.clone())),
     );
     let mul_left = verify_and_forge(
-        &ctx,
+        &context,
         &mul_left_goal,
         &[nonneg_c.clone(), a_le_b.clone()],
         &[],
@@ -2937,7 +2988,7 @@ fn retired_integer_order_multiply_pow2_and_discreteness_rules_have_zero_rule_ins
         IntegerMathTerm::Multiply(Box::new(ma.clone()), Box::new(mc.clone())),
     );
     expect_err(
-        &ctx,
+        &context,
         &bad_mul,
         &[nonneg_c, a_le_b],
         &[],
@@ -2958,7 +3009,7 @@ fn retired_integer_order_multiply_pow2_and_discreteness_rules_have_zero_rule_ins
     let exp_prem = mle(mlit(3), ma.clone());
     let pow_goal = mle(pow2(mlit(3)), pow2(ma.clone()));
     let d_pow = verify_and_forge(
-        &ctx,
+        &context,
         &pow_goal,
         std::slice::from_ref(&exp_prem),
         &[],
@@ -2998,7 +3049,7 @@ fn retired_integer_order_multiply_pow2_and_discreteness_rules_have_zero_rule_ins
     let neg_exp = mle(mlit(-1), ma.clone());
     let neg_pow_goal = mle(pow2(mlit(-1)), pow2(ma.clone()));
     expect_err(
-        &ctx,
+        &context,
         &neg_pow_goal,
         std::slice::from_ref(&neg_exp),
         &[],
@@ -3017,7 +3068,7 @@ fn retired_integer_order_multiply_pow2_and_discreteness_rules_have_zero_rule_ins
         mb.clone(),
     );
     let d_disc = verify_and_forge(
-        &ctx,
+        &context,
         &disc_goal,
         std::slice::from_ref(&a_lt_b),
         &[],
@@ -3039,7 +3090,7 @@ fn retired_integer_order_multiply_pow2_and_discreteness_rules_have_zero_rule_ins
         mb.clone(),
     );
     expect_err(
-        &ctx,
+        &context,
         &bad_disc,
         std::slice::from_ref(&a_lt_b),
         &[],
@@ -3059,7 +3110,7 @@ fn retired_integer_order_multiply_pow2_and_discreteness_rules_have_zero_rule_ins
     let pos_b = lt(s(i32_t, 0), b.clone());
     let add_ord_goal = lt(a.clone(), r.clone());
     let d_add = verify_and_forge(
-        &ctx,
+        &context,
         &add_ord_goal,
         &[add_def.clone(), pos_b.clone()],
         &[],
@@ -3109,7 +3160,7 @@ fn retired_integer_order_multiply_pow2_and_discreteness_rules_have_zero_rule_ins
     let le_bc = le(b.clone(), c.clone());
     let le_ac = le(a.clone(), c.clone());
     let d_le_tr = verify_and_forge(
-        &ctx,
+        &context,
         &le_ac,
         &[le_ab.clone(), le_bc.clone()],
         &[],
@@ -3130,7 +3181,7 @@ fn retired_integer_order_multiply_pow2_and_discreteness_rules_have_zero_rule_ins
     let lt_bc = lt(b.clone(), c.clone());
     let lt_ac = lt(a.clone(), c.clone());
     let d_lt_tr = verify_and_forge(
-        &ctx,
+        &context,
         &lt_ac,
         &[lt_ab.clone(), lt_bc.clone()],
         &[],
@@ -3150,7 +3201,7 @@ fn retired_integer_order_multiply_pow2_and_discreteness_rules_have_zero_rule_ins
     let le_ba = le(b.clone(), a.clone());
     let eq_ab = eq(a.clone(), b.clone());
     let d_anti = verify_and_forge(
-        &ctx,
+        &context,
         &eq_ab,
         &[le_ab.clone(), le_ba.clone()],
         &[],
@@ -3169,7 +3220,7 @@ fn retired_integer_order_multiply_pow2_and_discreteness_rules_have_zero_rule_ins
 
     let eq_bc = eq(b.clone(), c.clone());
     let d_sub = verify_and_forge(
-        &ctx,
+        &context,
         &le_ac,
         &[le(a.clone(), b.clone()), eq_bc.clone()],
         &[],
@@ -3193,7 +3244,7 @@ fn unsigned_saturating_subtraction_antitone_derives_without_rule_axioms() {
     let u32_ty = IntegerType::new(IntegerSign::Unsigned, 32).unwrap();
     let v = |id: u64| ScalarTerm::value(ValueId::new(id).unwrap(), ScalarType::Integer(u32_ty));
     let (s, l, m1, m2, b1, b2) = (v(1), v(2), v(3), v(4), v(5), v(6));
-    let ctx = PropositionContext::from_value_types(
+    let context = PropositionContext::from_value_types(
         (1..=6).map(|id| (ValueId::new(id).unwrap(), ScalarType::Integer(u32_ty))),
     )
     .unwrap();
@@ -3216,7 +3267,7 @@ fn unsigned_saturating_subtraction_antitone_derives_without_rule_axioms() {
     let ord_le =
         Proposition::Conjunction(vec![le(m1.clone(), m2.clone()), le(b2.clone(), b1.clone())]);
     let d_sat_le = verify_and_forge(
-        &ctx,
+        &context,
         &le(s.clone(), l.clone()),
         &[sat_after.clone(), sat_before.clone(), ord_le.clone()],
         &[],
@@ -3242,7 +3293,7 @@ fn unsigned_saturating_subtraction_antitone_derives_without_rule_axioms() {
         lt(b2.clone(), m2.clone()),
     ]);
     let d_sat_lt_m = verify_and_forge(
-        &ctx,
+        &context,
         &lt(s.clone(), l.clone()),
         &[sat_after.clone(), sat_before.clone(), ord_lt_m.clone()],
         &[],
@@ -3267,7 +3318,7 @@ fn unsigned_saturating_subtraction_antitone_derives_without_rule_axioms() {
         lt(b2.clone(), m2.clone()),
     ]);
     let d_sat_lt_b = verify_and_forge(
-        &ctx,
+        &context,
         &lt(s.clone(), l.clone()),
         &[sat_after.clone(), sat_before.clone(), ord_lt_b.clone()],
         &[],
@@ -3287,7 +3338,7 @@ fn unsigned_saturating_subtraction_antitone_derives_without_rule_axioms() {
 
     // 4. (sat, exact) and (exact, sat) non-strict.
     verify_and_forge(
-        &ctx,
+        &context,
         &le(s.clone(), l.clone()),
         &[sat_after.clone(), exact_before.clone(), ord_le.clone()],
         &[],
@@ -3301,7 +3352,7 @@ fn unsigned_saturating_subtraction_antitone_derives_without_rule_axioms() {
         ),
     );
     verify_and_forge(
-        &ctx,
+        &context,
         &le(s.clone(), l.clone()),
         &[exact_after.clone(), sat_before.clone(), ord_le.clone()],
         &[],
@@ -3321,7 +3372,7 @@ fn unsigned_saturating_subtraction_antitone_derives_without_rule_axioms() {
     let ord_refl =
         Proposition::Conjunction(vec![le(m1.clone(), m2.clone()), le(zero_u32, b1.clone())]);
     verify_and_forge(
-        &ctx,
+        &context,
         &le(s.clone(), m2.clone()),
         &[sat_after.clone(), refl_m2.clone(), ord_refl.clone()],
         &[],
@@ -3345,7 +3396,7 @@ fn unsigned_saturating_subtraction_antitone_derives_without_rule_axioms() {
         le(zero_u32_lit, b1.clone()),
     ]);
     verify_and_forge(
-        &ctx,
+        &context,
         &le(s.clone(), max_u32.clone()),
         &[sat_after.clone(), refl_max.clone(), ord_refl_max.clone()],
         &[],
@@ -3362,7 +3413,7 @@ fn unsigned_saturating_subtraction_antitone_derives_without_rule_axioms() {
     // 6. Negative twin: strict `<` without `b2 < m2` (zero plateau) is rejected.
     let ord_no_pos = Proposition::Conjunction(vec![lt(m1, m2), le(b2, b1)]);
     expect_err(
-        &ctx,
+        &context,
         &lt(s.clone(), l.clone()),
         &[sat_after.clone(), sat_before.clone(), ord_no_pos.clone()],
         &[],
@@ -3378,7 +3429,7 @@ fn unsigned_saturating_subtraction_antitone_derives_without_rule_axioms() {
 
     // 7. Negative twin: reversed conclusion `l <= s` is rejected.
     expect_err(
-        &ctx,
+        &context,
         &le(l.clone(), s.clone()),
         &[sat_after.clone(), sat_before.clone(), ord_le.clone()],
         &[],
@@ -3403,7 +3454,7 @@ fn unsigned_saturating_subtraction_antitone_derives_without_rule_axioms() {
         Proposition::Conjunction(vec![le(zero.clone(), zero.clone()), le(one.clone(), one)]);
     let unsound_goal = le(zero, neg_one);
     expect_err(
-        &ctx,
+        &context,
         &unsound_goal,
         &[sat_zero.clone(), exact_neg_one.clone(), ord_trivial.clone()],
         &[],
@@ -3423,7 +3474,7 @@ fn unsigned_saturating_subtraction_antitone_derives_without_rule_axioms() {
 fn closed_exact_shift_left_large_counts_pass_kernel_budget() {
     let u64_ty = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
     let u32_ty = IntegerType::new(IntegerSign::Unsigned, 32).unwrap();
-    let ctx = PropositionContext::default();
+    let context = PropositionContext::default();
     for (ty, val, count, max_val) in [
         (u64_ty, 1u128, 8u128, u64::MAX as u128),
         (u64_ty, 0u128, 8u128, u64::MAX as u128),
@@ -3432,14 +3483,14 @@ fn closed_exact_shift_left_large_counts_pass_kernel_budget() {
         (u64_ty, 1u128, 63u128, u64::MAX as u128),
         (u32_ty, 30u128, 16u128, u32::MAX as u128),
     ] {
-        let expr = ScalarTerm::ExactIntegerShiftLeft {
+        let expression = ScalarTerm::ExactIntegerShiftLeft {
             value_type: ty,
             count_type: ty,
             value: Box::new(ScalarTerm::integer(ty, IntegerValue::Unsigned(val)).unwrap()),
             count: Box::new(ScalarTerm::integer(ty, IntegerValue::Unsigned(count)).unwrap()),
         };
         let bound = ScalarTerm::integer(ty, IntegerValue::Unsigned(max_val)).unwrap();
-        let goal = le(expr.clone(), bound.clone());
+        let goal = le(expression.clone(), bound.clone());
         let lifted = Proposition::IntegerMathLessOrEqual(
             IntegerMathTerm::ShiftLeft {
                 value: Box::new(mlit_u(val)),
@@ -3462,7 +3513,7 @@ fn closed_exact_shift_left_large_counts_pass_kernel_budget() {
                 endpoint: 1,
             },
         );
-        crate::accept_proof_evidence(&ctx, &goal, &[], &[], &proof)
+        crate::accept_proof_evidence(&context, &goal, &[], &[], &proof)
             .unwrap_or_else(|e| panic!("failed for ({val} << {count}): {e:?}"));
     }
 }
@@ -3534,21 +3585,21 @@ fn mixed_width_shift_transport_checks_the_count_and_representability() {
 #[test]
 fn value_equality_transport_shift_left_passes_kernel_budget() {
     let u64_ty = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
-    let v3 = ValueId::new(3).unwrap();
-    let v4 = ValueId::new(4).unwrap();
-    let ctx = PropositionContext::from_value_types([
-        (v3, ScalarType::Integer(u64_ty)),
-        (v4, ScalarType::Integer(u64_ty)),
+    let value_3 = ValueId::new(3).unwrap();
+    let value_4 = ValueId::new(4).unwrap();
+    let context = PropositionContext::from_value_types([
+        (value_3, ScalarType::Integer(u64_ty)),
+        (value_4, ScalarType::Integer(u64_ty)),
     ])
     .unwrap();
     for (val, count) in [(1u128, 8u128), (0, 8), (1, 15), (30, 16), (1, 63)] {
         let axioms = [
             eq(
-                ScalarTerm::value(v3, ScalarType::Integer(u64_ty)),
+                ScalarTerm::value(value_3, ScalarType::Integer(u64_ty)),
                 ScalarTerm::integer(u64_ty, IntegerValue::Unsigned(val)).unwrap(),
             ),
             eq(
-                ScalarTerm::value(v4, ScalarType::Integer(u64_ty)),
+                ScalarTerm::value(value_4, ScalarType::Integer(u64_ty)),
                 ScalarTerm::integer(u64_ty, IntegerValue::Unsigned(count)).unwrap(),
             ),
         ];
@@ -3556,11 +3607,11 @@ fn value_equality_transport_shift_left_passes_kernel_budget() {
             IntegerMathTerm::ShiftLeft {
                 value: Box::new(IntegerMathTerm::MathValue {
                     source_type: u64_ty,
-                    value: v3,
+                    value: value_3,
                 }),
                 count: Box::new(IntegerMathTerm::MathValue {
                     source_type: u64_ty,
-                    value: v4,
+                    value: value_4,
                 }),
             },
             mlit_u(u64::MAX as u128),
@@ -3591,7 +3642,7 @@ fn value_equality_transport_shift_left_passes_kernel_budget() {
                 ],
             },
         );
-        crate::accept_proof_evidence(&ctx, &goal, &[], &axioms, &proof)
+        crate::accept_proof_evidence(&context, &goal, &[], &axioms, &proof)
             .unwrap_or_else(|e| panic!("failed for ({val} << {count}): {e:?}"));
     }
 }
@@ -3599,7 +3650,7 @@ fn value_equality_transport_shift_left_passes_kernel_budget() {
 #[test]
 fn value_equality_transport_large_pow2_shift_left_with_negative_twin() {
     let u64 = u64_ty();
-    let ctx = ctx_int(&[0], u64);
+    let context = ctx_int(&[0], u64);
     let v = val(0, u64);
     let shl = ScalarTerm::ExactIntegerShiftLeft {
         value_type: u64,
@@ -3623,7 +3674,13 @@ fn value_equality_transport_large_pow2_shift_left_with_negative_twin() {
             equalities: vec![std::sync::Arc::new(assume(0, def_v.clone()))],
         },
     );
-    verify_and_forge(&ctx, &good, std::slice::from_ref(&def_v), &[], &good_proof);
+    verify_and_forge(
+        &context,
+        &good,
+        std::slice::from_ref(&def_v),
+        &[],
+        &good_proof,
+    );
 
     let bad = mle(mvar(0, u64), mlit_u(u32::MAX as u128));
     let bad_proof = node(
@@ -3633,13 +3690,13 @@ fn value_equality_transport_large_pow2_shift_left_with_negative_twin() {
             equalities: vec![std::sync::Arc::new(assume(0, def_v.clone()))],
         },
     );
-    expect_err(&ctx, &bad, &[def_v], &[], &bad_proof);
+    expect_err(&context, &bad, &[def_v], &[], &bad_proof);
 }
 
 #[test]
 fn value_equality_transport_boolean_equal_not_and_open_refl_with_negative_twins() {
     let u64 = u64_ty();
-    let ctx = ctx_of(&[
+    let context = ctx_of(&[
         (0, ScalarType::Integer(u64)),
         (1, ScalarType::Integer(u64)),
         (2, ScalarType::Integer(u64)),
@@ -3689,7 +3746,7 @@ fn value_equality_transport_boolean_equal_not_and_open_refl_with_negative_twins(
             equalities: vec![def_not],
         },
     );
-    verify_and_forge(&ctx, &not_goal, &assumptions, &[], &not_proof);
+    verify_and_forge(&context, &not_goal, &assumptions, &[], &not_proof);
 
     // From `b_xy == true` and `(b_xy == b_ab) == true`, prove `a <= b`.
     let good_goal = le(a.clone(), b.clone());
@@ -3701,7 +3758,7 @@ fn value_equality_transport_boolean_equal_not_and_open_refl_with_negative_twins(
             equalities: eqs_eq.clone(),
         },
     );
-    verify_and_forge(&ctx, &good_goal, &assumptions, &[], &good_proof);
+    verify_and_forge(&context, &good_goal, &assumptions, &[], &good_proof);
 
     // Open `x <= x` reflexivity: `b_refl == true` from `x <= x`.
     let refl_goal = eq(b_refl, ScalarTerm::Boolean(true));
@@ -3712,7 +3769,7 @@ fn value_equality_transport_boolean_equal_not_and_open_refl_with_negative_twins(
             equalities: vec![def_refl],
         },
     );
-    verify_and_forge(&ctx, &refl_goal, &assumptions, &[], &refl_proof);
+    verify_and_forge(&context, &refl_goal, &assumptions, &[], &refl_proof);
 
     // Negative twin: `b < a` does not follow from `a <= b`.
     let bad_goal = lt(b, a);
@@ -3723,13 +3780,13 @@ fn value_equality_transport_boolean_equal_not_and_open_refl_with_negative_twins(
             equalities: eqs_eq,
         },
     );
-    expect_err(&ctx, &bad_goal, &assumptions, &[], &bad_proof);
+    expect_err(&context, &bad_goal, &assumptions, &[], &bad_proof);
 }
 
 #[test]
 fn value_equality_transport_multi_branch_disjunction_with_negative_twin() {
     let u64 = u64_ty();
-    let ctx = ctx_of(&[
+    let context = ctx_of(&[
         (0, ScalarType::Integer(u64)),
         (1, ScalarType::Boolean),
         (2, ScalarType::Boolean),
@@ -3770,7 +3827,7 @@ fn value_equality_transport_multi_branch_disjunction_with_negative_twin() {
             equalities: eqs.clone(),
         },
     );
-    verify_and_forge(&ctx, &good_goal, &assumptions, &[], &good_proof);
+    verify_and_forge(&context, &good_goal, &assumptions, &[], &good_proof);
 
     let bad_goal = Proposition::Disjunction(vec![
         eq(c.clone(), u(u64, 1)),
@@ -3784,14 +3841,14 @@ fn value_equality_transport_multi_branch_disjunction_with_negative_twin() {
             equalities: eqs,
         },
     );
-    expect_err(&ctx, &bad_goal, &assumptions, &[], &bad_proof);
+    expect_err(&context, &bad_goal, &assumptions, &[], &bad_proof);
 }
 
 #[test]
 fn value_equality_transport_closed_opaque_ops_with_negative_twins() {
     let u64 = u64_ty();
     let truth = prim(PrimitiveJudgment::Truth, Proposition::Truth);
-    let ctx = ctx_int(&[0, 1, 2], u64);
+    let context = ctx_int(&[0, 1, 2], u64);
     let (x, y, z) = (val(0, u64), val(1, u64), val(2, u64));
     let wmul_xx = ScalarTerm::WrappingIntegerMultiply {
         scalar_type: u64,
@@ -3817,7 +3874,7 @@ fn value_equality_transport_closed_opaque_ops_with_negative_twins() {
         },
     );
     verify_and_forge(
-        &ctx,
+        &context,
         &concl_wmul,
         std::slice::from_ref(&def_x4),
         &[],
@@ -3837,7 +3894,7 @@ fn value_equality_transport_closed_opaque_ops_with_negative_twins() {
             equalities: vec![std::sync::Arc::new(assume(0, def_x4.clone()))],
         },
     );
-    expect_err(&ctx, &bad_concl_wmul, &[def_x4], &[], &bad_wmul_proof);
+    expect_err(&context, &bad_concl_wmul, &[def_x4], &[], &bad_wmul_proof);
 
     // `ExactIntegerShiftRight`: `120 >> 1 + 120 >> 1 >= 120`.
     let shr_xy = ScalarTerm::ExactIntegerShiftRight {
@@ -3876,7 +3933,7 @@ fn value_equality_transport_closed_opaque_ops_with_negative_twins() {
             equalities: eqs.clone(),
         },
     );
-    verify_and_forge(&ctx, &concl_shr, &assumptions, &[], &shr_proof);
+    verify_and_forge(&context, &concl_shr, &assumptions, &[], &shr_proof);
 
     let bad_concl_shr = mle(
         mlit_u(121),
@@ -3889,7 +3946,7 @@ fn value_equality_transport_closed_opaque_ops_with_negative_twins() {
             equalities: eqs,
         },
     );
-    expect_err(&ctx, &bad_concl_shr, &assumptions, &[], &bad_shr_proof);
+    expect_err(&context, &bad_concl_shr, &assumptions, &[], &bad_shr_proof);
 }
 
 #[test]

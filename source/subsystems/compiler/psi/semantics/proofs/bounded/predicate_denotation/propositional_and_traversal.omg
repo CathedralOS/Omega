@@ -451,11 +451,11 @@ machine check_rule_assumption(
             }
         },
         false -> {
-            let loc_idx: u64 = index - ambient.length;
-            match loc_idx < local_count && loc_idx < local.length {
+            let location_index: u64 = index - ambient.length;
+            match location_index < local_count && location_index < local.length {
                 false -> local_outcome(TRAV_ERR_UNKNOWN_ASSUMPTION, next_mask, amb_count, ax_count),
                 true -> {
-                    let st: u8 = match prop_eq(props, prop_children, local[loc_idx], step.conclusion, pairs, prop_max_steps) {
+                    let st: u8 = match prop_eq(props, prop_children, local[location_index], step.conclusion, pairs, prop_max_steps) {
                         true -> TRAV_OK,
                         false -> TRAV_ERR_ASSUMPTION_MISMATCH
                     };
@@ -981,8 +981,8 @@ machine step_dag_enter(
     let outcome: ProofDagState = match nid >= steps.length {
         true -> dag_state_fail(state, TRAV_ERR_INVALID_NODE),
         false -> {
-            let cur_scope: u32 = scope_stack[state.scope_depth - 1u64];
-            match can_reuse(memo[nid], cur_scope) {
+            let current_scope: u32 = scope_stack[state.scope_depth - 1u64];
+            match can_reuse(memo[nid], current_scope) {
                 true -> {
                     uses_local_stack[state.uses_local_depth - 1u64] = uses_local_stack[state.uses_local_depth - 1u64] || (memo[nid] in ProofMemo::Local);
                     mutable next: ProofDagState = state;
@@ -1032,10 +1032,10 @@ machine step_dag_post(
     requires state.uses_local_depth >= 1u64 && state.uses_local_depth <= uses_local_stack.length
 {
     let nid: u64 = act.a as u64;
-    let outcome: ProofDagState = match nid >= steps.length || state.uses_local_depth <= 1u64 {
-        true -> dag_state_fail(state, TRAV_ERR_INVALID_NODE),
-        false -> {
-            let out: LocalCheckOutcome = check_step_locally(
+    let outcome: ProofDagState = match nid >= steps.length ||
+    state.uses_local_depth <= 1u64 {
+        true -> dag_state_fail(state, TRAV_ERR_INVALID_NODE), false -> {
+            let output_local_check_outcome: LocalCheckOutcome = check_step_locally(
                 props,
                 prop_children,
                 steps,
@@ -1054,11 +1054,11 @@ machine step_dag_post(
                 prop_max_steps
             );
             mutable next: ProofDagState = state;
-            next.status = out.status;
-            next.rules_mask = out.rules_mask;
-            next.amb_count = out.ambient_count;
-            next.ax_count = out.axiom_count;
-            match out.status != TRAV_OK {
+            next.status = output_local_check_outcome.status;
+            next.rules_mask = output_local_check_outcome.rules_mask;
+            next.amb_count = output_local_check_outcome.ambient_count;
+            next.ax_count = output_local_check_outcome.axiom_count;
+            match output_local_check_outcome.status != TRAV_OK {
                 true -> next,
                 false -> {
                     let next_depth: u64 = state.uses_local_depth - 1u64;
@@ -1077,7 +1077,8 @@ machine step_dag_post(
                 }
             }
         }
-    };
+    }
+    ;
     outcome
 }
 
@@ -1224,9 +1225,9 @@ machine step_dag_push_assumption(
     act: PendingAction,
     state: ProofDagState
 ) -> ProofDagState {
-    let outcome: ProofDagState = match state.local_count >= local_assumptions.length || state.scope_depth >= scope_stack.length || state.next_scope == 4294967295u32 {
-        true -> dag_state_fail(state, TRAV_ERR_STACK_OVERFLOW),
-        false -> {
+    let outcome: ProofDagState = match
+    state.local_count >= local_assumptions.length || state.scope_depth >= scope_stack.length || state.next_scope == 4294967295u32 {
+        true -> dag_state_fail(state, TRAV_ERR_STACK_OVERFLOW), false -> {
             local_assumptions[state.local_count] = act.a;
             scope_stack[state.scope_depth] = state.next_scope;
             mutable next: ProofDagState = state;
@@ -1236,7 +1237,8 @@ machine step_dag_push_assumption(
             next.sp = top;
             next
         }
-    };
+    }
+    ;
     outcome
 }
 
@@ -1244,16 +1246,17 @@ machine step_dag_pop_assumption(
     top: u64,
     state: ProofDagState
 ) -> ProofDagState {
-    let outcome: ProofDagState = match state.local_count == 0u64 || state.scope_depth <= 1u64 {
-        true -> dag_state_fail(state, TRAV_ERR_STACK_OVERFLOW),
-        false -> {
+    let outcome: ProofDagState = match
+    state.local_count == 0u64 || state.scope_depth <= 1u64 {
+        true -> dag_state_fail(state, TRAV_ERR_STACK_OVERFLOW), false -> {
             mutable next: ProofDagState = state;
             next.local_count = state.local_count - 1u64;
             next.scope_depth = state.scope_depth - 1u64;
             next.sp = top;
             next
         }
-    };
+    }
+    ;
     outcome
 }
 
@@ -1287,7 +1290,8 @@ machine verify_proof_dag_run(
     requires state.sp <= pending.length
     terminates by remaining_steps
 {
-    let outcome: TraversalAcceptance = match state.sp > 0u64 && remaining_steps > 0u64 {
+    let outcome: TraversalAcceptance = match
+    state.sp > 0u64 && remaining_steps > 0u64 {
         true -> {
             let top: u64 = state.sp - 1u64;
             let act: PendingAction = pending[top];
@@ -1348,24 +1352,23 @@ machine verify_proof_dag_run(
                         prop_max_steps
                     )
             }
-        },
-        false ->
-            match state.sp > 0u64 {
-                true -> traversal_from_state(dag_state_fail(state, TRAV_ERR_STACK_OVERFLOW)),
-                false -> {
-                    let root_idx: u64 = root_node as u64;
-                    let final_status: u8 = match root_idx >= steps.length {
-                        true -> TRAV_ERR_INVALID_NODE,
-                        false ->
-                            match prop_eq(props, prop_children, steps[root_idx].conclusion, goal, pairs, prop_max_steps) {
-                                true -> TRAV_OK,
-                                false -> TRAV_ERR_GOAL_MISMATCH
-                            }
-                    };
-                    traversal_from_state(dag_state_fail(state, final_status))
-                }
+        }, false -> match
+        state.sp > 0u64 {
+            true -> traversal_from_state(dag_state_fail(state, TRAV_ERR_STACK_OVERFLOW)), false -> {
+                let root_index: u64 = root_node as u64;
+                let final_status: u8 = match root_index >= steps.length {
+                    true -> TRAV_ERR_INVALID_NODE,
+                    false ->
+                        match prop_eq(props, prop_children, steps[root_index].conclusion, goal, pairs, prop_max_steps) {
+                            true -> TRAV_OK,
+                            false -> TRAV_ERR_GOAL_MISMATCH
+                        }
+                };
+                traversal_from_state(dag_state_fail(state, final_status))
             }
-    };
+        }
+    }
+    ;
     outcome
 }
 

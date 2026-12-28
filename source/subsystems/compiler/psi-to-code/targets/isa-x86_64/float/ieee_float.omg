@@ -10,14 +10,14 @@ public data MxcsrEncoded [copy] {
 }
 
 machine encode_mxcsr_rsp_displacement(
-    reg_field: u8,
+    register_field: u8,
     byte_offset: u32
 ) -> MxcsrEncoded {
     let outcome: MxcsrEncoded = match byte_offset == 0u32 {
         true -> MxcsrEncoded {
                 ok: true,
                 len: 4u8,
-                bytes: [15u8, 174u8, reg_field | 4u8, 36u8, 0u8, 0u8, 0u8, 0u8]
+                bytes: [15u8, 174u8, register_field | 4u8, 36u8, 0u8, 0u8, 0u8, 0u8]
             },
         _ -> {
             match byte_offset <= 127u32 {
@@ -27,7 +27,7 @@ machine encode_mxcsr_rsp_displacement(
                         bytes: [
                             15u8,
                             174u8,
-                            reg_field | 68u8,
+                            register_field | 68u8,
                             36u8,
                             byte_offset as u8,
                             0u8,
@@ -45,7 +45,7 @@ machine encode_mxcsr_rsp_displacement(
                             MxcsrEncoded {
                                 ok: true,
                                 len: 8u8,
-                                bytes: [15u8, 174u8, reg_field | 132u8, 36u8, d0, d1, d2, d3]
+                                bytes: [15u8, 174u8, register_field | 132u8, 36u8, d0, d1, d2, d3]
                             }
                         },
                         _ -> MxcsrEncoded {

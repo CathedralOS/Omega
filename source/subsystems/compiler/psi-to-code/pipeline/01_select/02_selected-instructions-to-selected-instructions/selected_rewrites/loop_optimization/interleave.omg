@@ -2,12 +2,12 @@
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/src/selected_rewrites/loop_optimization/interleave.rs`
 // using fail-closed shape/overflow validation and caller-owned stream displacement slices.
 
-use {selected_analyses_dataflow}/loop_optimization/cost.omg as lc;
-use counted_loop.omg as cl;
+use {selected_analyses_dataflow}/loop_optimization/cost.omg;
+use counted_loop.omg;
 
 public data OffsetKindResult [copy] {
     valid: bool8;
-    kind: |cl|::CountedInstKind;
+    kind: |counted_loop|::CountedInstKind;
 }
 
 public data InterleaveCfgPlan [copy] {
@@ -35,7 +35,7 @@ machine add_i32_checked_val(
 }
 
 public machine offset_indexed_kind(
-    kind: |cl|::CountedInstKind,
+    kind: |counted_loop|::CountedInstKind,
     stream_byte_displacement: i32
 ) -> OffsetKindResult
     reaches none
@@ -44,12 +44,12 @@ public machine offset_indexed_kind(
         true -> OffsetKindResult { valid: true, kind: kind },
         false ->
             match kind {
-                |cl|::CountedInstKind::PackedLoad128Indexed { scale, byte_offset, base_vreg, index_vreg, dest_vreg } ->
+                |counted_loop|::CountedInstKind::PackedLoad128Indexed { scale, byte_offset, base_vreg, index_vreg, dest_vreg } ->
                     match ((byte_offset as i64) + (stream_byte_displacement as i64)) >= -2147483648i64 && ((byte_offset as i64) + (stream_byte_displacement as i64)) <= 2147483647i64 {
                         true ->
                             OffsetKindResult {
                                 valid: true,
-                                kind: |cl|::CountedInstKind::PackedLoad128Indexed {
+                                kind: |counted_loop|::CountedInstKind::PackedLoad128Indexed {
                                     scale: scale,
                                     byte_offset: add_i32_checked_val(byte_offset, stream_byte_displacement),
                                     base_vreg: base_vreg,
@@ -59,12 +59,12 @@ public machine offset_indexed_kind(
                             },
                         false -> OffsetKindResult { valid: false, kind: kind }
                     },
-                |cl|::CountedInstKind::PackedStore128Indexed { scale, byte_offset, base_vreg, index_vreg, value_vreg } ->
+                |counted_loop|::CountedInstKind::PackedStore128Indexed { scale, byte_offset, base_vreg, index_vreg, value_vreg } ->
                     match ((byte_offset as i64) + (stream_byte_displacement as i64)) >= -2147483648i64 && ((byte_offset as i64) + (stream_byte_displacement as i64)) <= 2147483647i64 {
                         true ->
                             OffsetKindResult {
                                 valid: true,
-                                kind: |cl|::CountedInstKind::PackedStore128Indexed {
+                                kind: |counted_loop|::CountedInstKind::PackedStore128Indexed {
                                     scale: scale,
                                     byte_offset: add_i32_checked_val(byte_offset, stream_byte_displacement),
                                     base_vreg: base_vreg,
@@ -74,12 +74,12 @@ public machine offset_indexed_kind(
                             },
                         false -> OffsetKindResult { valid: false, kind: kind }
                     },
-                |cl|::CountedInstKind::PackedLoad256Indexed { scale, byte_offset, base_vreg, index_vreg, dest_vreg } ->
+                |counted_loop|::CountedInstKind::PackedLoad256Indexed { scale, byte_offset, base_vreg, index_vreg, dest_vreg } ->
                     match ((byte_offset as i64) + (stream_byte_displacement as i64)) >= -2147483648i64 && ((byte_offset as i64) + (stream_byte_displacement as i64)) <= 2147483647i64 {
                         true ->
                             OffsetKindResult {
                                 valid: true,
-                                kind: |cl|::CountedInstKind::PackedLoad256Indexed {
+                                kind: |counted_loop|::CountedInstKind::PackedLoad256Indexed {
                                     scale: scale,
                                     byte_offset: add_i32_checked_val(byte_offset, stream_byte_displacement),
                                     base_vreg: base_vreg,
@@ -89,12 +89,12 @@ public machine offset_indexed_kind(
                             },
                         false -> OffsetKindResult { valid: false, kind: kind }
                     },
-                |cl|::CountedInstKind::PackedStore256Indexed { scale, byte_offset, base_vreg, index_vreg, value_vreg } ->
+                |counted_loop|::CountedInstKind::PackedStore256Indexed { scale, byte_offset, base_vreg, index_vreg, value_vreg } ->
                     match ((byte_offset as i64) + (stream_byte_displacement as i64)) >= -2147483648i64 && ((byte_offset as i64) + (stream_byte_displacement as i64)) <= 2147483647i64 {
                         true ->
                             OffsetKindResult {
                                 valid: true,
-                                kind: |cl|::CountedInstKind::PackedStore256Indexed {
+                                kind: |counted_loop|::CountedInstKind::PackedStore256Indexed {
                                     scale: scale,
                                     byte_offset: add_i32_checked_val(byte_offset, stream_byte_displacement),
                                     base_vreg: base_vreg,
@@ -104,12 +104,12 @@ public machine offset_indexed_kind(
                             },
                         false -> OffsetKindResult { valid: false, kind: kind }
                     },
-                |cl|::CountedInstKind::CompareI64 { left_vreg as _, right_vreg as _ } -> OffsetKindResult { valid: true, kind: kind },
-                |cl|::CountedInstKind::CompareI64Immediate { index_vreg as _, valid_unsigned as _, immediate as _ } ->
+                |counted_loop|::CountedInstKind::CompareI64 { left_vreg as _, right_vreg as _ } -> OffsetKindResult { valid: true, kind: kind },
+                |counted_loop|::CountedInstKind::CompareI64Immediate { index_vreg as _, valid_unsigned as _, immediate as _ } ->
                     OffsetKindResult { valid: true, kind: kind },
-                |cl|::CountedInstKind::WrappingAddI64Immediate { source_vreg as _, dest_vreg as _, valid_u64 as _, offset as _ } ->
+                |counted_loop|::CountedInstKind::WrappingAddI64Immediate { source_vreg as _, dest_vreg as _, valid_u64 as _, offset as _ } ->
                     OffsetKindResult { valid: true, kind: kind },
-                |cl|::CountedInstKind::Other -> OffsetKindResult { valid: true, kind: kind }
+                |counted_loop|::CountedInstKind::Other -> OffsetKindResult { valid: true, kind: kind }
             }
     };
     outcome
@@ -135,8 +135,8 @@ machine invalid_plan(
 }
 
 public machine plan_interleaved_loop(
-    candidate: @|cl|::CountedVectorLoop,
-    shape: |lc|::LoopShape,
+    candidate: @|counted_loop|::CountedVectorLoop,
+    shape: |cost|::LoopShape,
     has_widening_plan: bool8,
     has_fma_zmm_conversion: bool8,
     next_block_id: u32,
@@ -149,41 +149,41 @@ public machine plan_interleaved_loop(
     let shape_ok: bool8 = (ipv == 1u32 && (ilv == 2u32 || ilv == 4u32) && !has_widening_plan) || (ipv == 2u32 && (ilv == 2u32 || ilv == 4u32)
         && has_widening_plan) || (ipv == 4u32 && ilv == 1u32 && has_widening_plan);
     let units_per_iter: u64 = match candidate.topology {
-        |cl|::LoopAccessTopology::Contiguous32 -> 1u64,
-        |cl|::LoopAccessTopology::Contiguous64 ->
+        |counted_loop|::LoopAccessTopology::Contiguous32 -> 1u64,
+        |counted_loop|::LoopAccessTopology::Contiguous64 ->
             match ipv == 4u32 {
                 true -> 2u64,
                 false -> 0u64
             },
-        |cl|::LoopAccessTopology::Independent16 -> 0u64
+        |counted_loop|::LoopAccessTopology::Independent16 -> 0u64
     };
     let stream_count_u64: u64 = ilv as u64;
     let pre_ok: bool8 = shape_ok && units_per_iter > 0u64 && candidate.step > 0u64 && stream_count_u64 <= out_displacements.length && next_block_id < 4294967293u32;
     let outcome: InterleaveCfgPlan = match pre_ok {
         false -> invalid_plan(),
         true -> {
-            let group_iters: u64 = (|lc|::loop_shape_iterations_per_group(shape) as u64) / units_per_iter;
+            let group_iters: u64 = (|cost|::loop_shape_iterations_per_group(shape) as u64) / units_per_iter;
             let step_ok: bool8 = group_iters > 0u64 && candidate.step <= 2147483647u64 / group_iters;
             match step_ok {
                 false -> invalid_plan(),
                 true -> {
                     let group_step: u64 = candidate.step *| group_iters;
-                    let bytes_per_vec: i32 = (|lc|::loop_shape_vector_bits(shape) / 8u32) as i32;
+                    let bytes_per_vec: i32 = (|cost|::loop_shape_vector_bits(shape) / 8u32) as i32;
                     let is_runtime: bool8 = match candidate.bound {
-                        |cl|::LoopBound::Runtime { limit_vreg as _ } -> true,
-                        |cl|::LoopBound::Constant { limit as _ } -> false
+                        |counted_loop|::LoopBound::Runtime { limit_vreg as _ } -> true,
+                        |counted_loop|::LoopBound::Constant { limit as _ } -> false
                     };
                     let cutoff_ok: bool8 = match candidate.bound {
-                        |cl|::LoopBound::Runtime { limit_vreg as _ } -> true,
-                        |cl|::LoopBound::Constant { limit } -> limit >= group_step && (limit - group_step) < 18446744073709551615u64
+                        |counted_loop|::LoopBound::Runtime { limit_vreg as _ } -> true,
+                        |counted_loop|::LoopBound::Constant { limit } -> limit >= group_step && (limit - group_step) < 18446744073709551615u64
                     };
                     match cutoff_ok {
                         false -> invalid_plan(),
                         true -> {
                             fill_displacements(out_displacements, stream_count_u64, bytes_per_vec, 0u64);
                             let cutoff: u64 = match candidate.bound {
-                                |cl|::LoopBound::Runtime { limit_vreg as _ } -> 0u64,
-                                |cl|::LoopBound::Constant { limit } ->
+                                |counted_loop|::LoopBound::Runtime { limit_vreg as _ } -> 0u64,
+                                |counted_loop|::LoopBound::Constant { limit } ->
                                     match limit >= group_step && (limit - group_step) < 18446744073709551615u64 {
                                         true -> (limit - group_step) + 1u64,
                                         false -> 0u64
@@ -217,12 +217,12 @@ public machine plan_interleaved_loop(
     outcome
 
     machine fill_displacements(
-        out_buf: @mutable [i32],
+        output_buffer: @mutable [i32],
         count: u64,
         bytes_per_vec: i32,
         index: u64
     )
-        requires count <= out_buf.length && index <= count
+        requires count <= output_buffer.length && index <= count
         reaches none
         terminates by count - index
     {
@@ -233,11 +233,11 @@ public machine plan_interleaved_loop(
                     true -> (bytes_per_vec as i64) *| (index as i64),
                     false -> 0i64
                 };
-                out_buf[index] = match prod >= -2147483648i64 && prod <= 2147483647i64 {
+                output_buffer[index] = match prod >= -2147483648i64 && prod <= 2147483647i64 {
                     true -> prod as i32,
                     false -> 0i32
                 };
-                fill_displacements(out_buf, count, bytes_per_vec, index + 1u64)
+                fill_displacements(output_buffer, count, bytes_per_vec, index + 1u64)
             }
         };
     }

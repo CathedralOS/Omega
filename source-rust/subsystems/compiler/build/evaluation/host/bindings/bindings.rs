@@ -222,9 +222,9 @@ impl TerminalBuildBindingHost {
     }
 
     pub(crate) fn native_formations(&self) -> Vec<NativeBindingFormation> {
-        let len = self.native_formations.len();
-        let mut formations = Vec::with_capacity(len);
-        if len <= 16 {
+        let native_formation_count = self.native_formations.len();
+        let mut formations = Vec::with_capacity(native_formation_count);
+        if native_formation_count <= 16 {
             for formation in self.native_formations.iter() {
                 if !formations.contains(formation) {
                     formations.push(formation.clone());
@@ -232,8 +232,9 @@ impl TerminalBuildBindingHost {
             }
             return formations;
         }
-        let mut heads: arena::FlatFnvMap<(u64, u64), u32> = arena::FlatFnvMap::with_capacity(len);
-        let mut next_in_bucket: Vec<u32> = Vec::with_capacity(len);
+        let mut heads: arena::FlatFnvMap<(u64, u64), u32> =
+            arena::FlatFnvMap::with_capacity(native_formation_count);
+        let mut next_in_bucket: Vec<u32> = Vec::with_capacity(native_formation_count);
         for formation in self.native_formations.iter() {
             let key = (
                 ((formation.author.source_id.0 as u64) << 32)
@@ -263,9 +264,9 @@ impl TerminalBuildBindingHost {
     }
 
     pub(crate) fn declared(&self) -> Vec<Arc<ProductDeclarationRequest>> {
-        let len = self.declarations.len();
-        let mut declarations = Vec::with_capacity(len);
-        if len <= 16 {
+        let declaration_count = self.declarations.len();
+        let mut declarations = Vec::with_capacity(declaration_count);
+        if declaration_count <= 16 {
             for declaration in self.declarations.iter() {
                 if !declarations.contains(declaration) {
                     declarations.push(Arc::clone(declaration));
@@ -273,8 +274,9 @@ impl TerminalBuildBindingHost {
             }
             return declarations;
         }
-        let mut heads: arena::FlatFnvMap<(u64, u64), u32> = arena::FlatFnvMap::with_capacity(len);
-        let mut next_in_bucket: Vec<u32> = Vec::with_capacity(len);
+        let mut heads: arena::FlatFnvMap<(u64, u64), u32> =
+            arena::FlatFnvMap::with_capacity(declaration_count);
+        let mut next_in_bucket: Vec<u32> = Vec::with_capacity(declaration_count);
         for declaration in self.declarations.iter() {
             let key = (
                 ((declaration.source_span.source_id.0 as u64) << 32)

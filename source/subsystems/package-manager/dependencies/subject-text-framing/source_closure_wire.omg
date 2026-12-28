@@ -541,7 +541,7 @@ machine is_lower_hex_loop(
 
 machine encode_hex32_loop(
     digest: @[u8; 32],
-    out: @mutable [u8; 64],
+    output_bytes: @mutable [u8; 64],
     byte_index: u64
 )
     requires byte_index <= DIGEST_BYTES
@@ -551,9 +551,9 @@ machine encode_hex32_loop(
         false -> {},
         true -> {
             let byte: u8 = digest[byte_index];
-            out[byte_index * 2u64] = hex_nibble((byte >> 4u8) & 15u8);
-            out[(byte_index * 2u64) + 1u64] = hex_nibble(byte & 15u8);
-            encode_hex32_loop(digest, out, byte_index + 1u64)
+            output_bytes[byte_index * 2u64] = hex_nibble((byte >> 4u8) & 15u8);
+            output_bytes[(byte_index * 2u64) + 1u64] = hex_nibble(byte & 15u8);
+            encode_hex32_loop(digest, output_bytes, byte_index + 1u64)
         }
     };
 }
@@ -561,7 +561,7 @@ machine encode_hex32_loop(
 machine decode_hex32_loop(
     hex: @[u8],
     byte_index: u64,
-    out: @mutable [u8; 32]
+    output_bytes: @mutable [u8; 32]
 ) -> bool8
     requires hex.length == HEX_DIGEST_BYTES
     requires byte_index <= DIGEST_BYTES
@@ -575,8 +575,8 @@ machine decode_hex32_loop(
             match hi < 16u8 && lo < 16u8 {
                 false -> false,
                 true -> {
-                    out[byte_index] = (hi << 4u8) | lo;
-                    decode_hex32_loop(hex, byte_index + 1u64, out)
+                    output_bytes[byte_index] = (hi << 4u8) | lo;
+                    decode_hex32_loop(hex, byte_index + 1u64, output_bytes)
                 }
             }
         }
@@ -589,70 +589,72 @@ machine decode_hex32_loop(
 // =========================================================================
 
 machine write_fail(
-    st: WriteState,
+    write_state: WriteState,
     status: u64
 ) -> WriteState
-    ensures result.pos == st.pos
+    ensures result.pos == write_state.pos
 {
     WriteState {
         status: status,
-        pos: st.pos,
-        mode: st.mode,
-        maximum: st.maximum
+        pos: write_state.pos,
+        mode: write_state.mode,
+        maximum: write_state.maximum
     }
 }
 
 machine writer_append(
-    st: WriteState,
+    write_state: WriteState,
     output: @mutable [u8],
     expected: @[u8],
     bytes: @[u8]
 ) -> WriteState {
-    let outcome: WriteState = match st.status != SCW_OK {
-        true -> st,
+    let outcome: WriteState = match write_state.status != SCW_OK {
+        true -> write_state,
         false -> {
-            match st.pos > st.maximum || bytes.length > st.maximum - st.pos {
-                true -> write_fail(st, SCW_ERR_RECORD_LIMIT),
+            match write_state.pos > write_state.maximum || bytes.length > write_state.maximum - write_state.pos {
+                true -> write_fail(write_state, SCW_ERR_RECORD_LIMIT),
                 false -> {
                     match {
-                        st.mode == WRITE_MODE_VERIFY -> {
-                            match st.pos <= expected.length && bytes.length <= expected.length - st.pos {
-                                false -> write_fail(st, SCW_ERR_NOT_CANONICAL),
+                        write_state.mode == WRITE_MODE_VERIFY -> {
+                            match write_state.pos <= expected.length && bytes.length <= expected.length - write_state.pos {
+                                false -> write_fail(write_state, SCW_ERR_NOT_CANONICAL),
                                 true -> {
-                                    let exp_slice: @[u8] = slice_span(expected, st.pos, bytes.length);
+                                    let exp_slice: @[u8] = slice_span(expected, write_state.pos, bytes.length);
                                     match bytes_equal(exp_slice, bytes) {
-                                        false -> write_fail(st, SCW_ERR_NOT_CANONICAL),
-                                        true -> WriteState {
+                                        false -> write_fail(write_state, SCW_ERR_NOT_CANONICAL),
+                                        true ->
+                                            WriteState {
                                                 status: SCW_OK,
-                                                pos: st.pos + bytes.length,
+                                                pos: write_state.pos + bytes.length,
                                                 mode: WRITE_MODE_VERIFY,
-                                                maximum: st.maximum
+                                                maximum: write_state.maximum
                                             }
                                     }
                                 }
                             }
                         },
-                        st.mode == WRITE_MODE_MEASURE -> {
-                            match st.pos <= output.length && bytes.length <= output.length - st.pos {
-                                false -> write_fail(st, SCW_ERR_RECORD_LIMIT),
-                                true -> WriteState {
+                        write_state.mode == WRITE_MODE_MEASURE -> {
+                            match write_state.pos <= output.length && bytes.length <= output.length - write_state.pos {
+                                false -> write_fail(write_state, SCW_ERR_RECORD_LIMIT),
+                                true ->
+                                    WriteState {
                                         status: SCW_OK,
-                                        pos: st.pos + bytes.length,
+                                        pos: write_state.pos + bytes.length,
                                         mode: WRITE_MODE_MEASURE,
-                                        maximum: st.maximum
+                                        maximum: write_state.maximum
                                     }
                             }
                         },
                         _ -> {
-                            match st.pos <= output.length && bytes.length <= output.length - st.pos {
-                                false -> write_fail(st, SCW_ERR_RECORD_LIMIT),
+                            match write_state.pos <= output.length && bytes.length <= output.length - write_state.pos {
+                                false -> write_fail(write_state, SCW_ERR_RECORD_LIMIT),
                                 true -> {
-                                    copy_bytes_at(output, st.pos, bytes, 0u64);
+                                    copy_bytes_at(output, write_state.pos, bytes, 0u64);
                                     WriteState {
                                         status: SCW_OK,
-                                        pos: st.pos + bytes.length,
+                                        pos: write_state.pos + bytes.length,
                                         mode: WRITE_MODE_EMIT,
-                                        maximum: st.maximum
+                                        maximum: write_state.maximum
                                     }
                                 }
                             }
@@ -693,7 +695,7 @@ machine scan_unescaped_run_loop(
 }
 
 machine write_unescaped_run_if_nonempty(
-    st: WriteState,
+    write_state: WriteState,
     output: @mutable [u8],
     expected: @[u8],
     value: @[u8],
@@ -702,22 +704,22 @@ machine write_unescaped_run_if_nonempty(
     requires run_end <= value.length
 {
     transition run_end > 0u64 {
-        true -> writer_append(st, output, expected, @value[0u64..run_end]),
-        false -> st
+        true -> writer_append(write_state, output, expected, @value[0u64..run_end]),
+        false -> write_state
     }
 }
 
 machine write_escaped_byte(
-    st: WriteState,
+    write_state: WriteState,
     output: @mutable [u8],
     expected: @[u8],
     byte: u8
 ) -> WriteState {
     let outcome: WriteState = match byte == ASCII_QUOTE {
-        true -> writer_append(st, output, expected, "\\\""),
+        true -> writer_append(write_state, output, expected, "\\\""),
         false -> {
             match byte == ASCII_BACKSLASH {
-                true -> writer_append(st, output, expected, "\\\\"),
+                true -> writer_append(write_state, output, expected, "\\\\"),
                 false -> {
                     let esc: [u8; 4] = [
                         ASCII_BACKSLASH,
@@ -725,7 +727,7 @@ machine write_escaped_byte(
                         hex_nibble((byte >> 4u8) & 15u8),
                         hex_nibble(byte & 15u8)
                     ];
-                    writer_append(st, output, expected, @esc[..])
+                    writer_append(write_state, output, expected, @esc[..])
                 }
             }
         }
@@ -734,18 +736,18 @@ machine write_escaped_byte(
 }
 
 machine write_quoted_body_loop(
-    st: WriteState,
+    write_state: WriteState,
     output: @mutable [u8],
     expected: @[u8],
     value: @[u8]
 ) -> WriteState
     terminates by value.length
 {
-    let outcome: WriteState = match value.length > 0u64 && st.status == SCW_OK {
-        false -> st,
+    let outcome: WriteState = match value.length > 0u64 && write_state.status == SCW_OK {
+        false -> write_state,
         true -> {
             let run_end: u64 = scan_unescaped_run_loop(value, 0u64);
-            let after_run: WriteState = write_unescaped_run_if_nonempty(st, output, expected, value, run_end);
+            let after_run: WriteState = write_unescaped_run_if_nonempty(write_state, output, expected, value, run_end);
             match run_end < value.length && after_run.status == SCW_OK {
                 false -> after_run,
                 true -> {
@@ -760,18 +762,18 @@ machine write_quoted_body_loop(
 }
 
 machine writer_quoted_field(
-    st: WriteState,
+    write_state: WriteState,
     output: @mutable [u8],
     expected: @[u8],
     value: @[u8]
 ) -> WriteState {
-    let s1: WriteState = writer_append(st, output, expected, " \"");
-    let s2: WriteState = write_quoted_body_loop(s1, output, expected, value);
-    writer_append(s2, output, expected, "\"")
+    let after_separator: WriteState = writer_append(write_state, output, expected, " \"");
+    let after_value: WriteState = write_quoted_body_loop(after_separator, output, expected, value);
+    writer_append(after_value, output, expected, "\"")
 }
 
 machine writer_quoted_span(
-    st: WriteState,
+    write_state: WriteState,
     output: @mutable [u8],
     expected: @[u8],
     pool: @[u8],
@@ -780,21 +782,21 @@ machine writer_quoted_span(
     let byte_offset: u64 = span.offset;
     let byte_length: u64 = span.length;
     let outcome: WriteState = match byte_offset <= pool.length && byte_length <= pool.length - byte_offset {
-        false -> write_fail(st, SCW_ERR_INVALID_FRAMING),
-        true -> writer_quoted_field(st, output, expected, slice_span(pool, byte_offset, byte_length))
+        false -> write_fail(write_state, SCW_ERR_INVALID_FRAMING),
+        true -> writer_quoted_field(write_state, output, expected, slice_span(pool, byte_offset, byte_length))
     };
     outcome
 }
 
 machine writer_quoted_digest(
-    st: WriteState,
+    write_state: WriteState,
     output: @mutable [u8],
     expected: @[u8],
     digest: @[u8; 32]
 ) -> WriteState {
-    mutable hex_buf: [u8; 64] = zero_value::<[u8; 64]>();
-    encode_hex32_loop(digest, @mutable hex_buf, 0u64);
-    writer_quoted_field(st, output, expected, @hex_buf[..])
+    mutable hex_buffer: [u8; 64] = zero_value::<[u8; 64]>();
+    encode_hex32_loop(digest, @mutable hex_buffer, 0u64);
+    writer_quoted_field(write_state, output, expected, @hex_buffer[..])
 }
 
 machine count_decimal_digits_loop(
@@ -829,7 +831,7 @@ machine write_decimal_rev_loop(
 }
 
 machine writer_number_row(
-    st: WriteState,
+    write_state: WriteState,
     output: @mutable [u8],
     expected: @[u8],
     label: @[u8],
@@ -838,45 +840,45 @@ machine writer_number_row(
     let digits: u64 = count_decimal_digits_loop(value, 1u64);
     mutable buffer: [u8; 20] = zero_value::<[u8; 20]>();
     write_decimal_rev_loop(@mutable buffer, digits - 1u64, value);
-    let s1: WriteState = writer_append(st, output, expected, label);
-    let s2: WriteState = writer_append(s1, output, expected, " ");
-    let s3: WriteState = writer_append(s2, output, expected, @buffer[0u64..digits]);
-    writer_append(s3, output, expected, "\n")
+    let after_label: WriteState = writer_append(write_state, output, expected, label);
+    let after_separator: WriteState = writer_append(after_label, output, expected, " ");
+    let after_append: WriteState = writer_append(after_separator, output, expected, @buffer[0u64..digits]);
+    writer_append(after_append, output, expected, "\n")
 }
 
 machine writer_row0(
-    st: WriteState,
+    write_state: WriteState,
     output: @mutable [u8],
     expected: @[u8],
     label: @[u8]
 ) -> WriteState {
-    let s1: WriteState = writer_append(st, output, expected, label);
-    writer_append(s1, output, expected, "\n")
+    let after_label: WriteState = writer_append(write_state, output, expected, label);
+    writer_append(after_label, output, expected, "\n")
 }
 
 machine writer_row1_bytes(
-    st: WriteState,
+    write_state: WriteState,
     output: @mutable [u8],
     expected: @[u8],
     label: @[u8],
     value: @[u8]
 ) -> WriteState {
-    let s1: WriteState = writer_append(st, output, expected, label);
-    let s2: WriteState = writer_quoted_field(s1, output, expected, value);
-    writer_append(s2, output, expected, "\n")
+    let after_label: WriteState = writer_append(write_state, output, expected, label);
+    let write_state_2: WriteState = writer_quoted_field(after_label, output, expected, value);
+    writer_append(write_state_2, output, expected, "\n")
 }
 
 machine writer_row1_span(
-    st: WriteState,
+    write_state: WriteState,
     output: @mutable [u8],
     expected: @[u8],
     label: @[u8],
     pool: @[u8],
     span: WireSpan
 ) -> WriteState {
-    let s1: WriteState = writer_append(st, output, expected, label);
-    let s2: WriteState = writer_quoted_span(s1, output, expected, pool, span);
-    writer_append(s2, output, expected, "\n")
+    let after_label: WriteState = writer_append(write_state, output, expected, label);
+    let write_state_2: WriteState = writer_quoted_span(after_label, output, expected, pool, span);
+    writer_append(write_state_2, output, expected, "\n")
 }
 
 // =========================================================================
@@ -884,7 +886,7 @@ machine writer_row1_span(
 // =========================================================================
 
 machine write_lineage(
-    st: WriteState,
+    write_state: WriteState,
     output: @mutable [u8],
     expected: @[u8],
     pool: @[u8],
@@ -892,25 +894,25 @@ machine write_lineage(
 ) -> WriteState {
     let outcome: WriteState = match {
         lineage.kind == LINEAGE_GITHUB -> {
-            let s1: WriteState = writer_append(st, output, expected, "lineage github");
+            let s1: WriteState = writer_append(write_state, output, expected, "lineage github");
             let s2: WriteState = writer_quoted_span(s1, output, expected, pool, lineage.field_a);
             let s3: WriteState = writer_quoted_span(s2, output, expected, pool, lineage.field_b);
             writer_append(s3, output, expected, "\n")
         },
-        lineage.kind == LINEAGE_GITLAB -> writer_row1_span(st, output, expected, "lineage gitlab", pool, lineage.field_a),
+        lineage.kind == LINEAGE_GITLAB -> writer_row1_span(write_state, output, expected, "lineage gitlab", pool, lineage.field_a),
         lineage.kind == LINEAGE_GIT_HTTPS || lineage.kind == LINEAGE_GIT_SSH || lineage.kind == LINEAGE_GIT_SCP -> {
             match lineage.kind == LINEAGE_GIT_SCP && lineage.has_port {
-                true -> write_fail(st, SCW_ERR_INVALID_FRAMING),
+                true -> write_fail(write_state, SCW_ERR_INVALID_FRAMING),
                 false -> {
                     let transport: @[u8] = match {
                         lineage.kind == LINEAGE_GIT_HTTPS -> "lineage git https",
                         lineage.kind == LINEAGE_GIT_SSH -> "lineage git ssh",
                         _ -> "lineage git scp"
                     };
-                    let s1: WriteState = writer_append(st, output, expected, transport);
+                    let s1: WriteState = writer_append(write_state, output, expected, transport);
                     let s2: WriteState = writer_quoted_span(s1, output, expected, pool, lineage.field_a);
                     let s3: WriteState = writer_quoted_span(s2, output, expected, pool, lineage.field_b);
-                    let s4: WriteState = match lineage.has_port {
+                    let write_state_2: WriteState = match lineage.has_port {
                         false -> writer_quoted_field(s3, output, expected, ""),
                         true -> {
                             let pval: u64 = lineage.port as u64;
@@ -920,36 +922,36 @@ machine write_lineage(
                             writer_quoted_field(s3, output, expected, @pbuf[0u64..digits])
                         }
                     };
-                    let s5: WriteState = writer_quoted_span(s4, output, expected, pool, lineage.field_c);
-                    writer_append(s5, output, expected, "\n")
+                    let write_state_3: WriteState = writer_quoted_span(write_state_2, output, expected, pool, lineage.field_c);
+                    writer_append(write_state_3, output, expected, "\n")
                 }
             }
         },
         lineage.kind == LINEAGE_BUNDLED -> {
-            let s1: WriteState = writer_append(st, output, expected, "lineage bundled");
+            let s1: WriteState = writer_append(write_state, output, expected, "lineage bundled");
             let s2: WriteState = writer_quoted_digest(s1, output, expected, @lineage.digest);
             let s3: WriteState = writer_quoted_span(s2, output, expected, pool, lineage.field_b);
             writer_append(s3, output, expected, "\n")
         },
         lineage.kind == LINEAGE_WORKSPACE -> {
-            let s1: WriteState = writer_append(st, output, expected, "lineage workspace");
+            let s1: WriteState = writer_append(write_state, output, expected, "lineage workspace");
             let s2: WriteState = writer_quoted_digest(s1, output, expected, @lineage.digest);
             let s3: WriteState = writer_quoted_span(s2, output, expected, pool, lineage.field_b);
             writer_append(s3, output, expected, "\n")
         },
         lineage.kind == LINEAGE_EXTERNAL_LOCAL -> {
-            let s1: WriteState = writer_append(st, output, expected, "lineage external-local");
+            let s1: WriteState = writer_append(write_state, output, expected, "lineage external-local");
             let s2: WriteState = writer_quoted_digest(s1, output, expected, @lineage.digest);
             let s3: WriteState = writer_quoted_span(s2, output, expected, pool, lineage.field_b);
             writer_append(s3, output, expected, "\n")
         },
-        _ -> write_fail(st, SCW_ERR_INVALID_FRAMING)
+        _ -> write_fail(write_state, SCW_ERR_INVALID_FRAMING)
     };
     outcome
 }
 
 machine write_resolution(
-    st: WriteState,
+    write_state: WriteState,
     output: @mutable [u8],
     expected: @[u8],
     pool: @[u8],
@@ -957,63 +959,63 @@ machine write_resolution(
 ) -> WriteState {
     let outcome: WriteState = match {
         resolution.kind == RES_GIT -> {
-            let s1: WriteState = writer_append(st, output, expected, "resolution git");
+            let s1: WriteState = writer_append(write_state, output, expected, "resolution git");
             let s2: WriteState = writer_quoted_span(s1, output, expected, pool, resolution.commit_hex);
-            let s3: WriteState = writer_quoted_span(s2, output, expected, pool, resolution.tree_hex);
-            let s4: WriteState = writer_quoted_digest(s3, output, expected, @resolution.content);
-            writer_append(s4, output, expected, "\n")
+            let write_state_2: WriteState = writer_quoted_span(s2, output, expected, pool, resolution.tree_hex);
+            let write_state_3: WriteState = writer_quoted_digest(write_state_2, output, expected, @resolution.content);
+            writer_append(write_state_3, output, expected, "\n")
         },
         resolution.kind == RES_BUNDLED -> {
-            let s1: WriteState = writer_append(st, output, expected, "resolution bundled");
+            let s1: WriteState = writer_append(write_state, output, expected, "resolution bundled");
             let s2: WriteState = writer_quoted_digest(s1, output, expected, @resolution.content);
             writer_append(s2, output, expected, "\n")
         },
         resolution.kind == RES_WORKSPACE -> {
-            let s1: WriteState = writer_append(st, output, expected, "resolution workspace");
+            let s1: WriteState = writer_append(write_state, output, expected, "resolution workspace");
             let s2: WriteState = writer_quoted_digest(s1, output, expected, @resolution.content);
             writer_append(s2, output, expected, "\n")
         },
         resolution.kind == RES_EXTERNAL_LOCAL -> {
-            let s1: WriteState = writer_append(st, output, expected, "resolution external-local");
+            let s1: WriteState = writer_append(write_state, output, expected, "resolution external-local");
             let s2: WriteState = writer_quoted_digest(s1, output, expected, @resolution.content);
             writer_append(s2, output, expected, "\n")
         },
-        _ -> write_fail(st, SCW_ERR_INVALID_FRAMING)
+        _ -> write_fail(write_state, SCW_ERR_INVALID_FRAMING)
     };
     outcome
 }
 
 machine write_key(
-    st: WriteState,
+    write_state: WriteState,
     output: @mutable [u8],
     expected: @[u8],
     pool: @[u8],
     key: @WirePackageKey
 ) -> WriteState {
-    let s1: WriteState = writer_row1_span(st, output, expected, "name", pool, key.name);
-    write_lineage(s1, output, expected, pool, @key.lineage)
+    let write_state_2: WriteState = writer_row1_span(write_state, output, expected, "name", pool, key.name);
+    write_lineage(write_state_2, output, expected, pool, @key.lineage)
 }
 
 machine write_source(
-    st: WriteState,
+    write_state: WriteState,
     output: @mutable [u8],
     expected: @[u8],
     pool: @[u8],
     source: @WireResolvedSource
 ) -> WriteState {
     let outcome: WriteState = match !lineage_matches_resolution(source.key.lineage.kind, source.resolution.kind) {
-        true -> write_fail(st, SCW_ERR_RESOLUTION_LINEAGE_MISMATCH),
+        true -> write_fail(write_state, SCW_ERR_RESOLUTION_LINEAGE_MISMATCH),
         false -> {
-            let s1: WriteState = writer_row0(st, output, expected, "source");
-            let s2: WriteState = write_key(s1, output, expected, pool, @source.key);
-            write_resolution(s2, output, expected, pool, @source.resolution)
+            let write_state_2: WriteState = writer_row0(write_state, output, expected, "source");
+            let after_key: WriteState = write_key(write_state_2, output, expected, pool, @source.key);
+            write_resolution(after_key, output, expected, pool, @source.resolution)
         }
     };
     outcome
 }
 
 machine write_selection(
-    st: WriteState,
+    write_state: WriteState,
     output: @mutable [u8],
     expected: @[u8],
     pool: @[u8],
@@ -1021,82 +1023,83 @@ machine write_selection(
     selection_name: WireSpan
 ) -> WriteState {
     transition {
-        selection_kind == SEL_ROOT -> writer_row0(st, output, expected, "selection root"),
-        selection_kind == SEL_NAMED -> writer_row1_span(st, output, expected, "selection named", pool, selection_name),
-        _ -> write_fail(st, SCW_ERR_INVALID_FRAMING)
+        selection_kind == SEL_ROOT -> writer_row0(write_state, output, expected, "selection root"),
+        selection_kind == SEL_NAMED -> writer_row1_span(write_state, output, expected, "selection named", pool, selection_name),
+        _ -> write_fail(write_state, SCW_ERR_INVALID_FRAMING)
     }
 }
 
 machine write_dep_request(
-    st: WriteState,
+    write_state: WriteState,
     output: @mutable [u8],
     expected: @[u8],
     pool: @[u8],
-    req: @WireDepRequest
+    wire_dependency_request: @WireDepRequest
 ) -> WriteState {
-    let s1: WriteState = match {
-        req.kind == DEP_REQ_BUNDLED -> writer_row1_span(st, output, expected, "request bundled", pool, req.field_a),
-        req.kind == DEP_REQ_PATH -> writer_row1_span(st, output, expected, "request path", pool, req.field_a),
-        req.kind == DEP_REQ_GIT -> {
-            let sa: WriteState = writer_append(st, output, expected, "request git");
-            let sb: WriteState = writer_quoted_span(sa, output, expected, pool, req.field_a);
-            let sc: WriteState = writer_quoted_span(sb, output, expected, pool, req.field_b);
+    let after_separator: WriteState = match {
+        wire_dependency_request.kind == DEP_REQ_BUNDLED ->
+            writer_row1_span(write_state, output, expected, "request bundled", pool, wire_dependency_request.field_a),
+        wire_dependency_request.kind == DEP_REQ_PATH -> writer_row1_span(write_state, output, expected, "request path", pool, wire_dependency_request.field_a),
+        wire_dependency_request.kind == DEP_REQ_GIT -> {
+            let sa: WriteState = writer_append(write_state, output, expected, "request git");
+            let sb: WriteState = writer_quoted_span(sa, output, expected, pool, wire_dependency_request.field_a);
+            let sc: WriteState = writer_quoted_span(sb, output, expected, pool, wire_dependency_request.field_b);
             let sd: WriteState = writer_append(sc, output, expected, "\n");
-            write_selection(sd, output, expected, pool, req.selection_kind, req.selection_name)
+            write_selection(sd, output, expected, pool, wire_dependency_request.selection_kind, wire_dependency_request.selection_name)
         },
-        _ -> write_fail(st, SCW_ERR_INVALID_FRAMING)
+        _ -> write_fail(write_state, SCW_ERR_INVALID_FRAMING)
     };
-    transition req.has_alias {
-        false -> writer_row0(s1, output, expected, "alias none"),
-        true -> writer_row1_span(s1, output, expected, "alias named", pool, req.alias)
+    transition wire_dependency_request.has_alias {
+        false -> writer_row0(after_separator, output, expected, "alias none"),
+        true -> writer_row1_span(after_separator, output, expected, "alias named", pool, wire_dependency_request.alias)
     }
 }
 
 machine write_root(
-    st: WriteState,
+    write_state: WriteState,
     output: @mutable [u8],
     expected: @[u8],
     pool: @[u8],
     root: @WireRootSelection
 ) -> WriteState {
-    let s1: WriteState = writer_row0(st, output, expected, "root");
-    let s2: WriteState = match {
-        root.role == ROLE_PACKAGE -> writer_row0(s1, output, expected, "role package"),
-        root.role == ROLE_APPLICATION -> writer_row0(s1, output, expected, "role application"),
-        root.role == ROLE_SHARED_LIBRARY -> writer_row0(s1, output, expected, "role shared_library"),
-        root.role == ROLE_WORKSPACE -> writer_row0(s1, output, expected, "role workspace"),
-        _ -> write_fail(s1, SCW_ERR_INVALID_FRAMING)
+    let write_state_2: WriteState = writer_row0(write_state, output, expected, "root");
+    let after_scw_error_invalid_framing: WriteState = match {
+        root.role == ROLE_PACKAGE -> writer_row0(write_state_2, output, expected, "role package"),
+        root.role == ROLE_APPLICATION -> writer_row0(write_state_2, output, expected, "role application"),
+        root.role == ROLE_SHARED_LIBRARY -> writer_row0(write_state_2, output, expected, "role shared_library"),
+        root.role == ROLE_WORKSPACE -> writer_row0(write_state_2, output, expected, "role workspace"),
+        _ -> write_fail(write_state_2, SCW_ERR_INVALID_FRAMING)
     };
-    let s3: WriteState = match {
-        root.request_kind == ROOT_REQ_BUNDLED -> writer_row1_span(s2, output, expected, "request bundled", pool, root.field_a),
+    let after_separator: WriteState = match {
+        root.request_kind == ROOT_REQ_BUNDLED -> writer_row1_span(after_scw_error_invalid_framing, output, expected, "request bundled", pool, root.field_a),
         root.request_kind == ROOT_REQ_GIT -> {
-            let sa: WriteState = writer_append(s2, output, expected, "request git");
+            let sa: WriteState = writer_append(after_scw_error_invalid_framing, output, expected, "request git");
             let sb: WriteState = writer_quoted_span(sa, output, expected, pool, root.field_a);
             let sc: WriteState = writer_quoted_span(sb, output, expected, pool, root.field_b);
             let sd: WriteState = writer_append(sc, output, expected, "\n");
             write_selection(sd, output, expected, pool, root.selection_kind, root.selection_name)
         },
         root.request_kind == ROOT_REQ_WORKSPACE_MEMBER -> {
-            let sa: WriteState = writer_append(s2, output, expected, "request workspace-member");
+            let sa: WriteState = writer_append(after_scw_error_invalid_framing, output, expected, "request workspace-member");
             let sb: WriteState = writer_quoted_span(sa, output, expected, pool, root.field_a);
             let sc: WriteState = writer_quoted_span(sb, output, expected, pool, root.field_b);
             let sd: WriteState = writer_append(sc, output, expected, "\n");
             write_lineage(sd, output, expected, pool, @root.workspace_lineage)
         },
         root.request_kind == ROOT_REQ_EXTERNAL_LOCAL -> {
-            let sa: WriteState = writer_append(s2, output, expected, "request external-local");
+            let sa: WriteState = writer_append(after_scw_error_invalid_framing, output, expected, "request external-local");
             let sb: WriteState = writer_quoted_span(sa, output, expected, pool, root.field_a);
             let sc: WriteState = writer_quoted_digest(sb, output, expected, @root.source_context);
             writer_append(sc, output, expected, "\n")
         },
-        _ -> write_fail(s2, SCW_ERR_INVALID_FRAMING)
+        _ -> write_fail(after_scw_error_invalid_framing, SCW_ERR_INVALID_FRAMING)
     };
-    let s4: WriteState = writer_row0(s3, output, expected, "selected");
-    write_source(s4, output, expected, pool, @root.selected)
+    let write_state_3: WriteState = writer_row0(after_separator, output, expected, "selected");
+    write_source(write_state_3, output, expected, pool, @root.selected)
 }
 
 machine write_services_loop(
-    st: WriteState,
+    write_state: WriteState,
     output: @mutable [u8],
     expected: @[u8],
     pool: @[u8],
@@ -1111,15 +1114,15 @@ machine write_services_loop(
     requires rel_index <= service_count
     terminates by service_count - rel_index
 {
-    let outcome: WriteState = match rel_index < service_count && st.status == SCW_OK {
-        false -> st,
+    let outcome: WriteState = match rel_index < service_count && write_state.status == SCW_OK {
+        false -> write_state,
         true -> {
             let index: u64 = base_offset + rel_index;
             let kind: @[u8] = match rel_index < admitted_count {
                 true -> "service",
                 false -> "deferred-service"
             };
-            let next_st: WriteState = writer_row1_span(st, output, expected, kind, pool, services[index]);
+            let next_st: WriteState = writer_row1_span(write_state, output, expected, kind, pool, services[index]);
             write_services_loop(next_st, output, expected, pool, services, base_offset, rel_index + 1u64, service_count, admitted_count)
         }
     };
@@ -1127,7 +1130,7 @@ machine write_services_loop(
 }
 
 machine write_authored_scope_loop(
-    st: WriteState,
+    write_state: WriteState,
     output: @mutable [u8],
     expected: @[u8],
     pool: @[u8],
@@ -1142,29 +1145,29 @@ machine write_authored_scope_loop(
     requires rel_index <= scope_count
     terminates by scope_count - rel_index
 {
-    let outcome: WriteState = match rel_index < scope_count && st.status == SCW_OK {
-        false -> st,
+    let outcome: WriteState = match rel_index < scope_count && write_state.status == SCW_OK {
+        false -> write_state,
         true -> {
             let item: WireAuthoredUse = authored[base_offset + rel_index];
-            let s1: WriteState = write_dep_request(st, output, expected, pool, @item.request);
-            let s2: WriteState = writer_number_row(s1, output, expected, "max-reach", item.service_count);
+            let after_request: WriteState = write_dep_request(write_state, output, expected, pool, @item.request);
+            let write_state_2: WriteState = writer_number_row(after_request, output, expected, "max-reach", item.service_count);
             let srv_off: u64 = item.service_offset;
-            let srv_cnt: u64 = item.service_count;
-            match item.deferred_service_count <= srv_cnt && srv_off <= services.length && srv_cnt <= services.length - srv_off {
-                false -> write_fail(s2, SCW_ERR_INVALID_FRAMING),
+            let srv_count: u64 = item.service_count;
+            match item.deferred_service_count <= srv_count && srv_off <= services.length && srv_count <= services.length - srv_off {
+                false -> write_fail(write_state_2, SCW_ERR_INVALID_FRAMING),
                 true -> {
-                    let s3: WriteState = write_services_loop(
-                        s2,
+                    let after_services_loop: WriteState = write_services_loop(
+                        write_state_2,
                         output,
                         expected,
                         pool,
                         services,
                         srv_off,
                         0u64,
-                        srv_cnt,
-                        srv_cnt - item.deferred_service_count
+                        srv_count,
+                        srv_count - item.deferred_service_count
                     );
-                    write_authored_scope_loop(s3, output, expected, pool, authored, services, base_offset, rel_index + 1u64, scope_count)
+                    write_authored_scope_loop(after_services_loop, output, expected, pool, authored, services, base_offset, rel_index + 1u64, scope_count)
                 }
             }
         }
@@ -1173,7 +1176,7 @@ machine write_authored_scope_loop(
 }
 
 machine write_navigation(
-    st: WriteState,
+    write_state: WriteState,
     output: @mutable [u8],
     expected: @[u8],
     pool: @[u8],
@@ -1181,27 +1184,27 @@ machine write_navigation(
     nav_member: WireSpan
 ) -> WriteState {
     transition {
-        nav_kind == NAV_ROOT -> writer_row0(st, output, expected, "navigation root"),
-        nav_kind == NAV_MEMBER -> writer_row1_span(st, output, expected, "navigation member", pool, nav_member),
-        _ -> write_fail(st, SCW_ERR_INVALID_FRAMING)
+        nav_kind == NAV_ROOT -> writer_row0(write_state, output, expected, "navigation root"),
+        nav_kind == NAV_MEMBER -> writer_row1_span(write_state, output, expected, "navigation member", pool, nav_member),
+        _ -> write_fail(write_state, SCW_ERR_INVALID_FRAMING)
     }
 }
 
 machine write_purpose(
-    st: WriteState,
+    write_state: WriteState,
     output: @mutable [u8],
     expected: @[u8],
     purpose: u64
 ) -> WriteState {
     transition {
-        purpose == PURPOSE_PRODUCT -> writer_row1_bytes(st, output, expected, "purpose", "product"),
-        purpose == PURPOSE_BUILD -> writer_row1_bytes(st, output, expected, "purpose", "build"),
-        _ -> write_fail(st, SCW_ERR_INVALID_FRAMING)
+        purpose == PURPOSE_PRODUCT -> writer_row1_bytes(write_state, output, expected, "purpose", "product"),
+        purpose == PURPOSE_BUILD -> writer_row1_bytes(write_state, output, expected, "purpose", "build"),
+        _ -> write_fail(write_state, SCW_ERR_INVALID_FRAMING)
     }
 }
 
 machine write_packages_loop(
-    st: WriteState,
+    write_state: WriteState,
     output: @mutable [u8],
     expected: @[u8],
     pool: @[u8],
@@ -1210,32 +1213,59 @@ machine write_packages_loop(
     services: @[WireSpan],
     base_offset: u64,
     rel_index: u64,
-    pkg_count: u64
+    package_count: u64
 ) -> WriteState
     requires base_offset <= packages.length
-    requires pkg_count <= packages.length - base_offset
-    requires rel_index <= pkg_count
-    terminates by pkg_count - rel_index
+    requires package_count <= packages.length - base_offset
+    requires rel_index <= package_count
+    terminates by package_count - rel_index
 {
-    let outcome: WriteState = match rel_index < pkg_count && st.status == SCW_OK {
-        false -> st,
+    let outcome: WriteState = match rel_index < package_count && write_state.status == SCW_OK {
+        false -> write_state,
         true -> {
-            let pkg: WirePackageEntry = packages[base_offset + rel_index];
-            let s1: WriteState = writer_row0(st, output, expected, "package");
-            let s2: WriteState = write_source(s1, output, expected, pool, @pkg.source);
-            let s3: WriteState = write_navigation(s2, output, expected, pool, pkg.nav_kind, pkg.nav_member);
-            let prod_off: u64 = pkg.product_offset;
-            let prod_cnt: u64 = pkg.product_count;
-            let bld_off: u64 = pkg.build_offset;
-            let bld_cnt: u64 = pkg.build_count;
-            match prod_off <= authored.length && prod_cnt <= authored.length - prod_off && bld_off <= authored.length && bld_cnt <= authored.length - bld_off {
-                false -> write_fail(s3, SCW_ERR_INVALID_FRAMING),
+            let wire_package_entry: WirePackageEntry = packages[base_offset + rel_index];
+            let write_state_2: WriteState = writer_row0(write_state, output, expected, "package");
+            let after_source: WriteState = write_source(write_state_2, output, expected, pool, @wire_package_entry.source);
+            let after_nav_member: WriteState = write_navigation(
+                after_source,
+                output,
+                expected,
+                pool,
+                wire_package_entry.nav_kind,
+                wire_package_entry.nav_member
+            );
+            let prod_off: u64 = wire_package_entry.product_offset;
+            let prod_count: u64 = wire_package_entry.product_count;
+            let bld_off: u64 = wire_package_entry.build_offset;
+            let bld_count: u64 = wire_package_entry.build_count;
+            match prod_off <= authored.length && prod_count <= authored.length - prod_off && bld_off <= authored.length && bld_count <= authored.length - bld_off {
+                false -> write_fail(after_nav_member, SCW_ERR_INVALID_FRAMING),
                 true -> {
-                    let s4: WriteState = writer_number_row(s3, output, expected, "authored", prod_cnt);
-                    let s5: WriteState = write_authored_scope_loop(s4, output, expected, pool, authored, services, prod_off, 0u64, prod_cnt);
-                    let s6: WriteState = writer_number_row(s5, output, expected, "authored-build", bld_cnt);
-                    let s7: WriteState = write_authored_scope_loop(s6, output, expected, pool, authored, services, bld_off, 0u64, bld_cnt);
-                    write_packages_loop(s7, output, expected, pool, packages, authored, services, base_offset, rel_index + 1u64, pkg_count)
+                    let write_state_3: WriteState = writer_number_row(after_nav_member, output, expected, "authored", prod_count);
+                    let after_product_count: WriteState = write_authored_scope_loop(
+                        write_state_3,
+                        output,
+                        expected,
+                        pool,
+                        authored,
+                        services,
+                        prod_off,
+                        0u64,
+                        prod_count
+                    );
+                    let write_state_4: WriteState = writer_number_row(after_product_count, output, expected, "authored-build", bld_count);
+                    let after_bld_count: WriteState = write_authored_scope_loop(
+                        write_state_4,
+                        output,
+                        expected,
+                        pool,
+                        authored,
+                        services,
+                        bld_off,
+                        0u64,
+                        bld_count
+                    );
+                    write_packages_loop(after_bld_count, output, expected, pool, packages, authored, services, base_offset, rel_index + 1u64, package_count)
                 }
             }
         }
@@ -1244,7 +1274,7 @@ machine write_packages_loop(
 }
 
 machine write_edges_loop(
-    st: WriteState,
+    write_state: WriteState,
     output: @mutable [u8],
     expected: @[u8],
     pool: @[u8],
@@ -1258,31 +1288,31 @@ machine write_edges_loop(
     requires rel_index <= edge_count
     terminates by edge_count - rel_index
 {
-    let outcome: WriteState = match rel_index < edge_count && st.status == SCW_OK {
-        false -> st,
+    let outcome: WriteState = match rel_index < edge_count && write_state.status == SCW_OK {
+        false -> write_state,
         true -> {
             let edge: WireEdgeEntry = edges[base_offset + rel_index];
-            let s1: WriteState = writer_row0(st, output, expected, "edge");
-            let s2: WriteState = writer_row0(s1, output, expected, "requester");
-            let s3: WriteState = write_key(s2, output, expected, pool, @edge.requester);
-            let s4: WriteState = write_purpose(s3, output, expected, edge.purpose);
-            let s5: WriteState = writer_number_row(s4, output, expected, "ordinal", edge.ordinal);
-            let s6: WriteState = write_dep_request(s5, output, expected, pool, @edge.request);
-            let s7: WriteState = writer_row1_span(s6, output, expected, "resolved-alias", pool, edge.resolved_alias);
-            let s8: WriteState = writer_row0(s7, output, expected, "selected");
-            let s9: WriteState = write_source(s8, output, expected, pool, @edge.selected);
-            write_edges_loop(s9, output, expected, pool, edges, base_offset, rel_index + 1u64, edge_count)
+            let write_state_2: WriteState = writer_row0(write_state, output, expected, "edge");
+            let write_state_3: WriteState = writer_row0(write_state_2, output, expected, "requester");
+            let after_requester: WriteState = write_key(write_state_3, output, expected, pool, @edge.requester);
+            let after_purpose: WriteState = write_purpose(after_requester, output, expected, edge.purpose);
+            let write_state_4: WriteState = writer_number_row(after_purpose, output, expected, "ordinal", edge.ordinal);
+            let after_request: WriteState = write_dep_request(write_state_4, output, expected, pool, @edge.request);
+            let write_state_5: WriteState = writer_row1_span(after_request, output, expected, "resolved-alias", pool, edge.resolved_alias);
+            let write_state_6: WriteState = writer_row0(write_state_5, output, expected, "selected");
+            let after_selected: WriteState = write_source(write_state_6, output, expected, pool, @edge.selected);
+            write_edges_loop(after_selected, output, expected, pool, edges, base_offset, rel_index + 1u64, edge_count)
         }
     };
     outcome
 }
 
 machine write_subject_core_v8(
-    st: WriteState,
+    write_state: WriteState,
     output: @mutable [u8],
     expected: @[u8],
     header: @WireSubjectHeader,
-    pkg_offset: u64,
+    package_offset: u64,
     edge_offset: u64,
     packages: @[WirePackageEntry],
     authored: @[WireAuthoredUse],
@@ -1291,20 +1321,31 @@ machine write_subject_core_v8(
     pool: @[u8]
 ) -> WriteState {
     let outcome: WriteState = match header.target_id < TARGET_ALPHA_BOOTSTRAP || header.target_id > MAX_TARGET_ID {
-        true -> write_fail(st, SCW_ERR_UNKNOWN_TARGET),
+        true -> write_fail(write_state, SCW_ERR_UNKNOWN_TARGET),
         false -> {
             let pkg_cnt: u64 = header.package_count;
             let edge_cnt: u64 = header.edge_count;
-            match pkg_offset <= packages.length && pkg_cnt <= packages.length - pkg_offset && edge_offset <= edges.length && edge_cnt <= edges.length - edge_offset {
-                false -> write_fail(st, SCW_ERR_COUNT_LIMIT),
+            match package_offset <= packages.length && pkg_cnt <= packages.length - package_offset && edge_offset <= edges.length && edge_cnt <= edges.length - edge_offset {
+                false -> write_fail(write_state, SCW_ERR_COUNT_LIMIT),
                 true -> {
-                    let s1: WriteState = writer_number_row(st, output, expected, "omega-source-closure", SOURCE_CLOSURE_TEXT_VERSION);
-                    let s2: WriteState = writer_row1_bytes(s1, output, expected, "target", target_profile_identity(header.target_id));
-                    let s3: WriteState = write_root(s2, output, expected, pool, @header.root);
-                    let s4: WriteState = writer_number_row(s3, output, expected, "packages", pkg_cnt);
-                    let s5: WriteState = write_packages_loop(s4, output, expected, pool, packages, authored, services, pkg_offset, 0u64, pkg_cnt);
-                    let s6: WriteState = writer_number_row(s5, output, expected, "edges", edge_cnt);
-                    write_edges_loop(s6, output, expected, pool, edges, edge_offset, 0u64, edge_cnt)
+                    let write_state_2: WriteState = writer_number_row(write_state, output, expected, "omega-source-closure", SOURCE_CLOSURE_TEXT_VERSION);
+                    let write_state_3: WriteState = writer_row1_bytes(write_state_2, output, expected, "target", target_profile_identity(header.target_id));
+                    let after_root: WriteState = write_root(write_state_3, output, expected, pool, @header.root);
+                    let write_state_4: WriteState = writer_number_row(after_root, output, expected, "packages", pkg_cnt);
+                    let after_package_count: WriteState = write_packages_loop(
+                        write_state_4,
+                        output,
+                        expected,
+                        pool,
+                        packages,
+                        authored,
+                        services,
+                        package_offset,
+                        0u64,
+                        pkg_cnt
+                    );
+                    let write_state_5: WriteState = writer_number_row(after_package_count, output, expected, "edges", edge_cnt);
+                    write_edges_loop(write_state_5, output, expected, pool, edges, edge_offset, 0u64, edge_cnt)
                 }
             }
         }
@@ -1313,11 +1354,11 @@ machine write_subject_core_v8(
 }
 
 machine write_subject_no_catalog_v8(
-    st: WriteState,
+    write_state: WriteState,
     output: @mutable [u8],
     expected: @[u8],
     header: @WireSubjectHeader,
-    pkg_offset: u64,
+    package_offset: u64,
     edge_offset: u64,
     packages: @[WirePackageEntry],
     authored: @[WireAuthoredUse],
@@ -1325,13 +1366,25 @@ machine write_subject_no_catalog_v8(
     edges: @[WireEdgeEntry],
     pool: @[u8]
 ) -> WriteState {
-    let s1: WriteState = write_subject_core_v8(st, output, expected, header, pkg_offset, edge_offset, packages, authored, services, edges, pool);
-    let s2: WriteState = writer_number_row(s1, output, expected, "catalog-dependencies", 0u64);
-    writer_row0(s2, output, expected, "end")
+    let after_pool: WriteState = write_subject_core_v8(
+        write_state,
+        output,
+        expected,
+        header,
+        package_offset,
+        edge_offset,
+        packages,
+        authored,
+        services,
+        edges,
+        pool
+    );
+    let write_state_2: WriteState = writer_number_row(after_pool, output, expected, "catalog-dependencies", 0u64);
+    writer_row0(write_state_2, output, expected, "end")
 }
 
 machine write_catalog_observer(
-    st: WriteState,
+    write_state: WriteState,
     output: @mutable [u8],
     expected: @[u8],
     pool: @[u8],
@@ -1339,27 +1392,27 @@ machine write_catalog_observer(
 ) -> WriteState {
     let outcome: WriteState = match {
         dep.observer_kind == CATALOG_OBSERVER_MEMBER -> {
-            let s1: WriteState = writer_row0(st, output, expected, "observer member");
+            let s1: WriteState = writer_row0(write_state, output, expected, "observer member");
             let s2: WriteState = write_source(s1, output, expected, pool, @dep.observer_source);
             write_navigation(s2, output, expected, pool, dep.observer_nav_kind, dep.observer_nav_member)
         },
         dep.observer_kind == CATALOG_OBSERVER_WORKSPACE -> {
             match !lineage_matches_resolution(dep.observer_source.key.lineage.kind, dep.observer_source.resolution.kind) {
-                true -> write_fail(st, SCW_ERR_RESOLUTION_LINEAGE_MISMATCH),
+                true -> write_fail(write_state, SCW_ERR_RESOLUTION_LINEAGE_MISMATCH),
                 false -> {
-                    let s1: WriteState = writer_row0(st, output, expected, "observer workspace");
+                    let s1: WriteState = writer_row0(write_state, output, expected, "observer workspace");
                     let s2: WriteState = write_lineage(s1, output, expected, pool, @dep.observer_source.key.lineage);
                     write_resolution(s2, output, expected, pool, @dep.observer_source.resolution)
                 }
             }
         },
-        _ -> write_fail(st, SCW_ERR_INVALID_FRAMING)
+        _ -> write_fail(write_state, SCW_ERR_INVALID_FRAMING)
     };
     outcome
 }
 
 machine write_catalog_dependencies_loop(
-    st: WriteState,
+    write_state: WriteState,
     output: @mutable [u8],
     expected: @[u8],
     pool: @[u8],
@@ -1375,32 +1428,42 @@ machine write_catalog_dependencies_loop(
     requires cat_index <= cat_count
     terminates by cat_count - cat_index
 {
-    let outcome: WriteState = match cat_index < cat_count && st.status == SCW_OK {
-        false -> st,
+    let outcome: WriteState = match cat_index < cat_count && write_state.status == SCW_OK {
+        false -> write_state,
         true -> {
             let dep: WireCatalogDependency = catalogs[cat_index];
-            let s1: WriteState = writer_row0(st, output, expected, "catalog-dependency");
-            let s2: WriteState = write_catalog_observer(s1, output, expected, pool, @dep);
-            let s3: WriteState = match dep.has_preparation {
-                false -> writer_number_row(s2, output, expected, "preparing", 0u64),
+            let write_state_2: WriteState = writer_row0(write_state, output, expected, "catalog-dependency");
+            let after_dependency: WriteState = write_catalog_observer(write_state_2, output, expected, pool, @dep);
+            let write_state_3: WriteState = match dep.has_preparation {
+                false -> writer_number_row(after_dependency, output, expected, "preparing", 0u64),
                 true -> {
-                    let second_param: WriteState = writer_number_row(s2, output, expected, "preparing", 1u64);
-                    let p2: WriteState = writer_number_row(second_param, output, expected, "stage", dep.preparation_stage);
-                    writer_row1_span(p2, output, expected, "successor", pool, dep.preparation_successor)
+                    let second_param: WriteState = writer_number_row(after_dependency, output, expected, "preparing", 1u64);
+                    let write_state_4: WriteState = writer_number_row(second_param, output, expected, "stage", dep.preparation_stage);
+                    writer_row1_span(write_state_4, output, expected, "successor", pool, dep.preparation_successor)
                 }
             };
-            let s4: WriteState = writer_number_row(s3, output, expected, "ordinal", dep.ordinal);
-            let s5: WriteState = write_purpose(s4, output, expected, dep.purpose);
-            let s6: WriteState = write_dep_request(s5, output, expected, pool, @dep.request);
-            let s7: WriteState = writer_number_row(s6, output, expected, "max-reach", dep.service_count);
+            let write_state_5: WriteState = writer_number_row(write_state_3, output, expected, "ordinal", dep.ordinal);
+            let after_purpose: WriteState = write_purpose(write_state_5, output, expected, dep.purpose);
+            let after_request: WriteState = write_dep_request(after_purpose, output, expected, pool, @dep.request);
+            let write_state_6: WriteState = writer_number_row(after_request, output, expected, "max-reach", dep.service_count);
             let srv_off: u64 = dep.service_offset;
-            let srv_cnt: u64 = dep.service_count;
-            match dep.deferred_service_count <= srv_cnt && srv_off <= services.length && srv_cnt <= services.length - srv_off {
-                false -> write_fail(s7, SCW_ERR_INVALID_FRAMING),
+            let srv_count: u64 = dep.service_count;
+            match dep.deferred_service_count <= srv_count && srv_off <= services.length && srv_count <= services.length - srv_off {
+                false -> write_fail(write_state_6, SCW_ERR_INVALID_FRAMING),
                 true -> {
-                    let s8: WriteState = write_services_loop(s7, output, expected, pool, services, srv_off, 0u64, srv_cnt, srv_cnt - dep.deferred_service_count);
-                    let s9: WriteState = write_subject_no_catalog_v8(
-                        s8,
+                    let after_services_loop: WriteState = write_services_loop(
+                        write_state_6,
+                        output,
+                        expected,
+                        pool,
+                        services,
+                        srv_off,
+                        0u64,
+                        srv_count,
+                        srv_count - dep.deferred_service_count
+                    );
+                    let after_pool: WriteState = write_subject_no_catalog_v8(
+                        after_services_loop,
                         output,
                         expected,
                         @dep.provider_header,
@@ -1412,7 +1475,19 @@ machine write_catalog_dependencies_loop(
                         edges,
                         pool
                     );
-                    write_catalog_dependencies_loop(s9, output, expected, pool, packages, authored, services, edges, catalogs, cat_index + 1u64, cat_count)
+                    write_catalog_dependencies_loop(
+                        after_pool,
+                        output,
+                        expected,
+                        pool,
+                        packages,
+                        authored,
+                        services,
+                        edges,
+                        catalogs,
+                        cat_index + 1u64,
+                        cat_count
+                    )
                 }
             }
         }
@@ -1421,7 +1496,7 @@ machine write_catalog_dependencies_loop(
 }
 
 machine write_subject_with_catalog_v8(
-    st: WriteState,
+    write_state: WriteState,
     output: @mutable [u8],
     expected: @[u8],
     header: @WireSubjectHeader,
@@ -1434,12 +1509,24 @@ machine write_subject_with_catalog_v8(
     pool: @[u8]
 ) -> WriteState {
     let outcome: WriteState = match catalog_count > catalogs.length {
-        true -> write_fail(st, SCW_ERR_COUNT_LIMIT),
+        true -> write_fail(write_state, SCW_ERR_COUNT_LIMIT),
         false -> {
-            let s1: WriteState = write_subject_core_v8(st, output, expected, header, 0u64, 0u64, packages, authored, services, edges, pool);
-            let s2: WriteState = writer_number_row(s1, output, expected, "catalog-dependencies", catalog_count);
-            let s3: WriteState = write_catalog_dependencies_loop(s2, output, expected, pool, packages, authored, services, edges, catalogs, 0u64, catalog_count);
-            writer_row0(s3, output, expected, "end")
+            let after_pool: WriteState = write_subject_core_v8(write_state, output, expected, header, 0u64, 0u64, packages, authored, services, edges, pool);
+            let write_state_2: WriteState = writer_number_row(after_pool, output, expected, "catalog-dependencies", catalog_count);
+            let after_catalog_count: WriteState = write_catalog_dependencies_loop(
+                write_state_2,
+                output,
+                expected,
+                pool,
+                packages,
+                authored,
+                services,
+                edges,
+                catalogs,
+                0u64,
+                catalog_count
+            );
+            writer_row0(after_catalog_count, output, expected, "end")
         }
     };
     outcome
@@ -1654,8 +1741,8 @@ machine scan_atom_loop(
                     }
                 },
                 true -> {
-                    let next_len: u64 = (position - start) + 1u64;
-                    match next_len > MAX_ATOM_BYTES {
+                    let next_length: u64 = (position - start) + 1u64;
+                    match next_length > MAX_ATOM_BYTES {
                         true -> AtomRead {
                                 status: SCW_ERR_INVALID_FRAMING,
                                 start: start,
@@ -1696,18 +1783,19 @@ machine expect_atom_sep(
     requires position <= text.length
     ensures result.next_pos <= text.length
 {
-    let tok: AtomRead = read_atom_sep(text, position, expected_sep);
-    let outcome: AtomRead = match tok.status != SCW_OK {
-        true -> tok,
+    let atom_separator_read: AtomRead = read_atom_sep(text, position, expected_sep);
+    let outcome: AtomRead = match atom_separator_read.status != SCW_OK {
+        true -> atom_separator_read,
         false -> {
-            let tok_bytes: @[u8] = slice_span(text, tok.start, tok.length);
-            match bytes_equal(tok_bytes, expected) {
-                true -> tok,
-                false -> AtomRead {
+            let token_bytes: @[u8] = slice_span(text, atom_separator_read.start, atom_separator_read.length);
+            match bytes_equal(token_bytes, expected) {
+                true -> atom_separator_read,
+                false ->
+                    AtomRead {
                         status: SCW_ERR_INVALID_FRAMING,
-                        start: tok.start,
+                        start: atom_separator_read.start,
                         length: 0u64,
-                        next_pos: tok.next_pos,
+                        next_pos: atom_separator_read.next_pos,
                         canonical: false
                     }
             }
@@ -1767,16 +1855,16 @@ machine read_number_sep(
     requires position <= text.length
     ensures result.next_pos <= text.length
 {
-    let tok: AtomRead = read_atom_sep(text, position, expected_sep);
-    let outcome: U64Read = match tok.status != SCW_OK {
+    let atom_sep_read: AtomRead = read_atom_sep(text, position, expected_sep);
+    let outcome: U64Read = match atom_sep_read.status != SCW_OK {
         true -> U64Read {
-                status: tok.status,
+                status: atom_sep_read.status,
                 value: 0u64,
                 next_pos: position,
                 canonical: false
             },
         false -> {
-            let digits: @[u8] = slice_span(text, tok.start, tok.length);
+            let digits: @[u8] = slice_span(text, atom_sep_read.start, atom_sep_read.length);
             let parsed: U64Read = parse_decimal_atom_loop(digits, 0u64, 0u64);
             match parsed.status != SCW_OK {
                 true -> U64Read {
@@ -1798,8 +1886,8 @@ machine read_number_sep(
                             U64Read {
                                 status: SCW_OK,
                                 value: parsed.value,
-                                next_pos: tok.next_pos,
-                                canonical: tok.canonical && no_leading_zero
+                                next_pos: atom_sep_read.next_pos,
+                                canonical: atom_sep_read.canonical && no_leading_zero
                             }
                         }
                     }
@@ -1972,7 +2060,7 @@ machine decode_quoted_loop(
     text: @[u8],
     position: u64,
     max_field_bytes: u64,
-    decoded_len: u64,
+    decoded_length: u64,
     pool_out: @mutable [u8],
     pool_used: u64,
     dry_run: bool8,
@@ -1980,7 +2068,7 @@ machine decode_quoted_loop(
 ) -> QuotedRead
     requires position <= text.length
     requires pool_used <= pool_out.length
-    requires decoded_len <= pool_used
+    requires decoded_length <= pool_used
     ensures result.next_pos <= text.length
     ensures result.pool_used <= pool_out.length
     ensures result.span.length <= pool_out.length
@@ -1995,7 +2083,7 @@ machine decode_quoted_loop(
                 true ->
                     QuotedRead {
                         status: SCW_OK,
-                        span: WireSpan { offset: 0u64, length: decoded_len },
+                        span: WireSpan { offset: 0u64, length: decoded_length },
                         next_pos: position + 1u64,
                         pool_used: pool_used,
                         raw_start: 0u64,
@@ -2003,7 +2091,7 @@ machine decode_quoted_loop(
                         canonical: canonical
                     },
                 false -> {
-                    match decoded_len >= max_field_bytes {
+                    match decoded_length >= max_field_bytes {
                         true -> quoted_err(SCW_ERR_INVALID_FRAMING, position, pool_used),
                         false -> {
                             let step: QuotedByteStep = decode_quoted_byte_step(text, position, byte);
@@ -2018,7 +2106,7 @@ machine decode_quoted_loop(
                                                 text,
                                                 step.next_pos,
                                                 max_field_bytes,
-                                                decoded_len + 1u64,
+                                                decoded_length + 1u64,
                                                 pool_out,
                                                 pool_used + 1u64,
                                                 dry_run,
@@ -2090,32 +2178,32 @@ machine read_quoted_into_pool_sep(
 machine decode_one_quoted_byte(
     text: @[u8],
     position: u64,
-    end_pos: u64
+    end_position: u64
 ) -> DecodedStep
-    requires position < end_pos
-    requires end_pos <= text.length
+    requires position < end_position
+    requires end_position <= text.length
     ensures result.next_pos > position
-    ensures result.next_pos <= end_pos
+    ensures result.next_pos <= end_position
 {
     let byte: u8 = text[position];
     let outcome: DecodedStep = match byte != ASCII_BACKSLASH {
         true -> DecodedStep { byte_value: byte, next_pos: position + 1u64 },
         false -> {
-            match position + 1u64 < end_pos {
-                false -> DecodedStep { byte_value: 0u8, next_pos: end_pos },
+            match position + 1u64 < end_position {
+                false -> DecodedStep { byte_value: 0u8, next_pos: end_position },
                 true -> {
                     let esc: u8 = text[position + 1u64];
                     match esc == ASCII_QUOTE || esc == ASCII_BACKSLASH {
                         true -> DecodedStep { byte_value: esc, next_pos: position + 2u64 },
                         false -> {
-                            match end_pos >= 4u64 && position <= end_pos - 4u64 {
-                                false -> DecodedStep { byte_value: 0u8, next_pos: end_pos },
+                            match end_position >= 4u64 && position <= end_position - 4u64 {
+                                false -> DecodedStep { byte_value: 0u8, next_pos: end_position },
                                 true -> {
                                     let hi: u8 = decode_nibble(text[position + 2u64]);
                                     let lo: u8 = decode_nibble(text[position + 3u64]);
                                     match hi < 16u8 && lo < 16u8 {
                                         true -> DecodedStep { byte_value: (hi << 4u8) | lo, next_pos: position + 4u64 },
-                                        false -> DecodedStep { byte_value: 0u8, next_pos: end_pos }
+                                        false -> DecodedStep { byte_value: 0u8, next_pos: end_position }
                                     }
                                 }
                             }
@@ -2217,17 +2305,17 @@ machine cursor_err(
 
 machine cursor_step(
     current: ReadCursor,
-    next_pos: u64,
+    next_position: u64,
     next_pool_used: u64,
     step_canonical: bool8
 ) -> ReadCursor
     ensures result.status == SCW_OK
-    ensures result.pos == next_pos
+    ensures result.pos == next_position
     ensures result.pool_used == next_pool_used
 {
     ReadCursor {
         status: SCW_OK,
-        pos: next_pos,
+        pos: next_position,
         pool_used: next_pool_used,
         dry_run: current.dry_run,
         canonical_ok: current.canonical_ok && step_canonical
@@ -2258,21 +2346,42 @@ machine read_github_lineage_body(
     ensures result.cursor.pos <= text.length
     ensures result.cursor.pool_used <= pool_out.length
 {
-    let q1: QuotedRead = read_quoted_into_pool_sep(text, current.pos, limits.maximum_identity_bytes, pool_out, current.pool_used, current.dry_run, SEP_SPACE);
-    let outcome: LineageRead = match q1.status != SCW_OK {
-        true -> lineage_err(current, q1.status),
+    let quoted_into_pool_separator_read: QuotedRead = read_quoted_into_pool_sep(
+        text,
+        current.pos,
+        limits.maximum_identity_bytes,
+        pool_out,
+        current.pool_used,
+        current.dry_run,
+        SEP_SPACE
+    );
+    let outcome: LineageRead = match quoted_into_pool_separator_read.status != SCW_OK {
+        true -> lineage_err(current, quoted_into_pool_separator_read.status),
         false -> {
-            let q2: QuotedRead = read_quoted_into_pool_sep(text, q1.next_pos, limits.maximum_identity_bytes, pool_out, q1.pool_used, current.dry_run, SEP_SPACE);
-            match q2.status != SCW_OK {
-                true -> lineage_err(current, q2.status),
+            let quoted_into_pool_separator_read_2: QuotedRead = read_quoted_into_pool_sep(
+                text,
+                quoted_into_pool_separator_read.next_pos,
+                limits.maximum_identity_bytes,
+                pool_out,
+                quoted_into_pool_separator_read.pool_used,
+                current.dry_run,
+                SEP_SPACE
+            );
+            match quoted_into_pool_separator_read_2.status != SCW_OK {
+                true -> lineage_err(current, quoted_into_pool_separator_read_2.status),
                 false ->
                     LineageRead {
-                        cursor: cursor_step(current, q2.next_pos, q2.pool_used, q1.canonical && q2.canonical),
+                        cursor: cursor_step(
+                            current,
+                            quoted_into_pool_separator_read_2.next_pos,
+                            quoted_into_pool_separator_read_2.pool_used,
+                            quoted_into_pool_separator_read.canonical && quoted_into_pool_separator_read_2.canonical
+                        ),
                         lineage: WireLineage {
                             kind: LINEAGE_GITHUB,
                             digest: zero_value::<[u8; 32]>(),
-                            field_a: q1.span,
-                            field_b: q2.span,
+                            field_a: quoted_into_pool_separator_read.span,
+                            field_b: quoted_into_pool_separator_read_2.span,
                             field_c: empty_span(),
                             has_port: false,
                             port: 0u16
@@ -2295,16 +2404,24 @@ machine read_gitlab_lineage_body(
     ensures result.cursor.pos <= text.length
     ensures result.cursor.pool_used <= pool_out.length
 {
-    let q1: QuotedRead = read_quoted_into_pool_sep(text, current.pos, limits.maximum_identity_bytes, pool_out, current.pool_used, current.dry_run, SEP_SPACE);
-    let outcome: LineageRead = match q1.status != SCW_OK {
-        true -> lineage_err(current, q1.status),
+    let quoted_into_pool_sep_read: QuotedRead = read_quoted_into_pool_sep(
+        text,
+        current.pos,
+        limits.maximum_identity_bytes,
+        pool_out,
+        current.pool_used,
+        current.dry_run,
+        SEP_SPACE
+    );
+    let outcome: LineageRead = match quoted_into_pool_sep_read.status != SCW_OK {
+        true -> lineage_err(current, quoted_into_pool_sep_read.status),
         false ->
             LineageRead {
-                cursor: cursor_step(current, q1.next_pos, q1.pool_used, q1.canonical),
+                cursor: cursor_step(current, quoted_into_pool_sep_read.next_pos, quoted_into_pool_sep_read.pool_used, quoted_into_pool_sep_read.canonical),
                 lineage: WireLineage {
                     kind: LINEAGE_GITLAB,
                     digest: zero_value::<[u8; 32]>(),
-                    field_a: q1.span,
+                    field_a: quoted_into_pool_sep_read.span,
                     field_b: empty_span(),
                     field_c: empty_span(),
                     has_port: false,
@@ -2372,23 +2489,28 @@ machine read_lineage(
     ensures result.cursor.pos <= text.length
     ensures result.cursor.pool_used <= pool_out.length
 {
-    let hdr: AtomRead = expect_atom_sep(text, current.pos, "lineage", SEP_NEWLINE);
-    let outcome: LineageRead = match hdr.status != SCW_OK {
-        true -> lineage_err(current, hdr.status),
+    let atom_separator_read: AtomRead = expect_atom_sep(text, current.pos, "lineage", SEP_NEWLINE);
+    let outcome: LineageRead = match atom_separator_read.status != SCW_OK {
+        true -> lineage_err(current, atom_separator_read.status),
         false -> {
-            let kind_tok: AtomRead = read_atom_sep(text, hdr.next_pos, SEP_SPACE);
-            match kind_tok.status != SCW_OK {
-                true -> lineage_err(current, kind_tok.status),
+            let kind_token: AtomRead = read_atom_sep(text, atom_separator_read.next_pos, SEP_SPACE);
+            match kind_token.status != SCW_OK {
+                true -> lineage_err(current, kind_token.status),
                 false -> {
-                    let body_cur: ReadCursor = cursor_step(current, kind_tok.next_pos, current.pool_used, hdr.canonical && kind_tok.canonical);
-                    let kind_bytes: @[u8] = slice_span(text, kind_tok.start, kind_tok.length);
+                    let body_current: ReadCursor = cursor_step(
+                        current,
+                        kind_token.next_pos,
+                        current.pool_used,
+                        atom_separator_read.canonical && kind_token.canonical
+                    );
+                    let kind_bytes: @[u8] = slice_span(text, kind_token.start, kind_token.length);
                     match {
-                        bytes_equal(kind_bytes, "github") -> read_github_lineage_body(text, body_cur, limits, pool_out),
-                        bytes_equal(kind_bytes, "gitlab") -> read_gitlab_lineage_body(text, body_cur, limits, pool_out),
-                        bytes_equal(kind_bytes, "git") -> read_git_lineage_body(text, body_cur, limits, pool_out),
-                        bytes_equal(kind_bytes, "bundled") -> read_local_lineage_body(text, body_cur, LINEAGE_BUNDLED, limits, pool_out),
-                        bytes_equal(kind_bytes, "workspace") -> read_local_lineage_body(text, body_cur, LINEAGE_WORKSPACE, limits, pool_out),
-                        bytes_equal(kind_bytes, "external-local") -> read_local_lineage_body(text, body_cur, LINEAGE_EXTERNAL_LOCAL, limits, pool_out),
+                        bytes_equal(kind_bytes, "github") -> read_github_lineage_body(text, body_current, limits, pool_out),
+                        bytes_equal(kind_bytes, "gitlab") -> read_gitlab_lineage_body(text, body_current, limits, pool_out),
+                        bytes_equal(kind_bytes, "git") -> read_git_lineage_body(text, body_current, limits, pool_out),
+                        bytes_equal(kind_bytes, "bundled") -> read_local_lineage_body(text, body_current, LINEAGE_BUNDLED, limits, pool_out),
+                        bytes_equal(kind_bytes, "workspace") -> read_local_lineage_body(text, body_current, LINEAGE_WORKSPACE, limits, pool_out),
+                        bytes_equal(kind_bytes, "external-local") -> read_local_lineage_body(text, body_current, LINEAGE_EXTERNAL_LOCAL, limits, pool_out),
                         _ -> lineage_err(current, SCW_ERR_INVALID_FRAMING)
                     }
                 }
@@ -2412,8 +2534,8 @@ machine read_git_lineage_port_and_path(
     ensures result.cursor.pos <= text.length
     ensures result.cursor.pool_used <= pool_out.length
 {
-    mutable port_buf: [u8; 8] = zero_value::<[u8; 8]>();
-    let q_port: QuotedRead = read_quoted_into_pool_sep(text, current.pos, 5u64, @mutable port_buf[..], 0u64, false, SEP_SPACE);
+    mutable port_buffer: [u8; 8] = zero_value::<[u8; 8]>();
+    let q_port: QuotedRead = read_quoted_into_pool_sep(text, current.pos, 5u64, @mutable port_buffer[..], 0u64, false, SEP_SPACE);
     let outcome: LineageRead = match q_port.status != SCW_OK {
         true -> lineage_err(current, q_port.status),
         false -> {
@@ -2423,12 +2545,12 @@ machine read_git_lineage_port_and_path(
                 false -> {
                     let parsed_port: U64Read = match has_port {
                         false -> U64Read { status: SCW_OK, value: 0u64, next_pos: 0u64, canonical: true },
-                        true -> parse_decimal_atom_loop(@port_buf[0u64..q_port.span.length], 0u64, 0u64)
+                        true -> parse_decimal_atom_loop(@port_buffer[0u64..q_port.span.length], 0u64, 0u64)
                     };
                     match parsed_port.status != SCW_OK || parsed_port.value > 65535u64 {
                         true -> lineage_err(current, SCW_ERR_INVALID_FRAMING),
                         false -> {
-                            let port_canon: bool8 = !has_port || q_port.span.length == 1u64 || port_buf[0u64] != ASCII_ZERO;
+                            let port_canon: bool8 = !has_port || q_port.span.length == 1u64 || port_buffer[0u64] != ASCII_ZERO;
                             let q_path: QuotedRead = read_quoted_into_pool_sep(
                                 text,
                                 q_port.next_pos,
@@ -2474,11 +2596,11 @@ machine read_git_lineage_body(
     ensures result.cursor.pos <= text.length
     ensures result.cursor.pool_used <= pool_out.length
 {
-    let tr_tok: AtomRead = read_atom_sep(text, current.pos, SEP_SPACE);
-    let outcome: LineageRead = match tr_tok.status != SCW_OK {
-        true -> lineage_err(current, tr_tok.status),
+    let tr_token: AtomRead = read_atom_sep(text, current.pos, SEP_SPACE);
+    let outcome: LineageRead = match tr_token.status != SCW_OK {
+        true -> lineage_err(current, tr_token.status),
         false -> {
-            let tr_bytes: @[u8] = slice_span(text, tr_tok.start, tr_tok.length);
+            let tr_bytes: @[u8] = slice_span(text, tr_token.start, tr_token.length);
             let lin_kind: u64 = match {
                 bytes_equal(tr_bytes, "https") -> LINEAGE_GIT_HTTPS,
                 bytes_equal(tr_bytes, "ssh") -> LINEAGE_GIT_SSH,
@@ -2490,7 +2612,7 @@ machine read_git_lineage_body(
                 false -> {
                     let q_user: QuotedRead = read_quoted_into_pool_sep(
                         text,
-                        tr_tok.next_pos,
+                        tr_token.next_pos,
                         limits.maximum_identity_bytes,
                         pool_out,
                         current.pool_used,
@@ -2514,7 +2636,7 @@ machine read_git_lineage_body(
                                 false ->
                                     read_git_lineage_port_and_path(
                                         text,
-                                        cursor_step(current, q_host.next_pos, q_host.pool_used, tr_tok.canonical && q_user.canonical && q_host.canonical),
+                                        cursor_step(current, q_host.next_pos, q_host.pool_used, tr_token.canonical && q_user.canonical && q_host.canonical),
                                         lin_kind,
                                         q_user.span,
                                         q_host.span,
@@ -2566,7 +2688,7 @@ machine resolution_err(
 machine read_git_hex_oid_into_pool(
     text: @[u8],
     position: u64,
-    exact_len: u64,
+    exact_length: u64,
     pool_out: @mutable [u8],
     pool_used: u64,
     dry_run: bool8
@@ -2578,24 +2700,24 @@ machine read_git_hex_oid_into_pool(
 {
     mutable temporary: [u8; 64] = zero_value::<[u8; 64]>();
     let quotient: QuotedRead = read_quoted_into_pool_sep(text, position, HEX_DIGEST_BYTES, @mutable temporary[..], 0u64, false, SEP_SPACE);
-    let len_ok: bool8 = match exact_len == 0u64 {
+    let length_ok: bool8 = match exact_length == 0u64 {
         true -> quotient.span.length == SHA1_HEX_BYTES || quotient.span.length == HEX_DIGEST_BYTES,
-        false -> quotient.span.length == exact_len
+        false -> quotient.span.length == exact_length
     };
-    let outcome: QuotedRead = match quotient.status != SCW_OK || !len_ok {
+    let outcome: QuotedRead = match quotient.status != SCW_OK || !length_ok {
         true -> quoted_err(SCW_ERR_INVALID_FRAMING, position, pool_used),
         false -> {
-            let oid_len: u64 = quotient.span.length;
-            match !is_lower_hex_loop(@temporary[0u64..oid_len], 0u64) {
+            let oid_length: u64 = quotient.span.length;
+            match !is_lower_hex_loop(@temporary[0u64..oid_length], 0u64) {
                 true -> quoted_err(SCW_ERR_INVALID_FRAMING, position, pool_used),
                 false -> {
-                    match oid_len > pool_out.length - pool_used {
+                    match oid_length > pool_out.length - pool_used {
                         true -> quoted_err(SCW_ERR_POOL_CAPACITY, position, pool_used),
                         false -> {
-                            let next_pool: u64 = append_pool_if_emit(pool_out, pool_used, @temporary[0u64..oid_len], dry_run);
+                            let next_pool: u64 = append_pool_if_emit(pool_out, pool_used, @temporary[0u64..oid_length], dry_run);
                             QuotedRead {
                                 status: SCW_OK,
-                                span: WireSpan { offset: pool_used, length: oid_len },
+                                span: WireSpan { offset: pool_used, length: oid_length },
                                 next_pos: quotient.next_pos,
                                 pool_used: next_pool,
                                 raw_start: 0u64,
@@ -2613,35 +2735,42 @@ machine read_git_hex_oid_into_pool(
 
 machine read_git_resolution_body(
     text: @[u8],
-    orig_cur: ReadCursor,
-    start_pos: u64,
-    hdr_canon: bool8,
+    original_cursor: ReadCursor,
+    start_position: u64,
+    header_canon: bool8,
     pool_out: @mutable [u8]
 ) -> ResolutionRead
-    requires orig_cur.pos <= text.length
-    requires orig_cur.pool_used <= pool_out.length
-    requires start_pos <= text.length
+    requires original_cursor.pos <= text.length
+    requires original_cursor.pool_used <= pool_out.length
+    requires start_position <= text.length
     ensures result.cursor.pos <= text.length
     ensures result.cursor.pool_used <= pool_out.length
 {
-    let q_commit: QuotedRead = read_git_hex_oid_into_pool(text, start_pos, 0u64, pool_out, orig_cur.pool_used, orig_cur.dry_run);
+    let q_commit: QuotedRead = read_git_hex_oid_into_pool(text, start_position, 0u64, pool_out, original_cursor.pool_used, original_cursor.dry_run);
     let outcome: ResolutionRead = match q_commit.status != SCW_OK {
-        true -> resolution_err(orig_cur, q_commit.status),
+        true -> resolution_err(original_cursor, q_commit.status),
         false -> {
-            let q_tree: QuotedRead = read_git_hex_oid_into_pool(text, q_commit.next_pos, q_commit.span.length, pool_out, q_commit.pool_used, orig_cur.dry_run);
+            let q_tree: QuotedRead = read_git_hex_oid_into_pool(
+                text,
+                q_commit.next_pos,
+                q_commit.span.length,
+                pool_out,
+                q_commit.pool_used,
+                original_cursor.dry_run
+            );
             match q_tree.status != SCW_OK {
-                true -> resolution_err(orig_cur, q_tree.status),
+                true -> resolution_err(original_cursor, q_tree.status),
                 false -> {
                     let d_content: DigestRead = read_quoted_hex_digest(text, q_tree.next_pos);
                     match d_content.status != SCW_OK {
-                        true -> resolution_err(orig_cur, d_content.status),
+                        true -> resolution_err(original_cursor, d_content.status),
                         false ->
                             ResolutionRead {
                                 cursor: cursor_step(
-                                    orig_cur,
+                                    original_cursor,
                                     d_content.next_pos,
                                     q_tree.pool_used,
-                                    hdr_canon && q_commit.canonical && q_tree.canonical && d_content.canonical
+                                    header_canon && q_commit.canonical && q_tree.canonical && d_content.canonical
                                 ),
                                 resolution: WireResolution {
                                     kind: RES_GIT,
@@ -2660,33 +2789,33 @@ machine read_git_resolution_body(
 
 machine read_non_git_resolution_body(
     text: @[u8],
-    orig_cur: ReadCursor,
-    start_pos: u64,
-    hdr_canon: bool8,
+    orig_current: ReadCursor,
+    start_position: u64,
+    header_canon: bool8,
     kind_bytes: @[u8]
 ) -> ResolutionRead
-    requires orig_cur.pos <= text.length
-    requires start_pos <= text.length
+    requires orig_current.pos <= text.length
+    requires start_position <= text.length
     ensures result.cursor.pos <= text.length
-    ensures result.cursor.pool_used == orig_cur.pool_used
+    ensures result.cursor.pool_used == orig_current.pool_used
 {
-    let res_kind: u64 = match {
+    let resolution_kind: u64 = match {
         bytes_equal(kind_bytes, "bundled") -> RES_BUNDLED,
         bytes_equal(kind_bytes, "workspace") -> RES_WORKSPACE,
         bytes_equal(kind_bytes, "external-local") -> RES_EXTERNAL_LOCAL,
         _ -> 0u64
     };
-    let outcome: ResolutionRead = match res_kind == 0u64 {
-        true -> resolution_err(orig_cur, SCW_ERR_INVALID_FRAMING),
+    let outcome: ResolutionRead = match resolution_kind == 0u64 {
+        true -> resolution_err(orig_current, SCW_ERR_INVALID_FRAMING),
         false -> {
-            let d_content: DigestRead = read_quoted_hex_digest(text, start_pos);
+            let d_content: DigestRead = read_quoted_hex_digest(text, start_position);
             match d_content.status != SCW_OK {
-                true -> resolution_err(orig_cur, d_content.status),
+                true -> resolution_err(orig_current, d_content.status),
                 false ->
                     ResolutionRead {
-                        cursor: cursor_step(orig_cur, d_content.next_pos, orig_cur.pool_used, hdr_canon && d_content.canonical),
+                        cursor: cursor_step(orig_current, d_content.next_pos, orig_current.pool_used, header_canon && d_content.canonical),
                         resolution: WireResolution {
-                            kind: res_kind,
+                            kind: resolution_kind,
                             commit_hex: empty_span(),
                             tree_hex: empty_span(),
                             content: d_content.digest
@@ -2708,19 +2837,19 @@ machine read_resolution(
     ensures result.cursor.pos <= text.length
     ensures result.cursor.pool_used <= pool_out.length
 {
-    let hdr: AtomRead = expect_atom_sep(text, current.pos, "resolution", SEP_NEWLINE);
-    let outcome: ResolutionRead = match hdr.status != SCW_OK {
-        true -> resolution_err(current, hdr.status),
+    let atom_sep_read: AtomRead = expect_atom_sep(text, current.pos, "resolution", SEP_NEWLINE);
+    let outcome: ResolutionRead = match atom_sep_read.status != SCW_OK {
+        true -> resolution_err(current, atom_sep_read.status),
         false -> {
-            let kind_tok: AtomRead = read_atom_sep(text, hdr.next_pos, SEP_SPACE);
-            match kind_tok.status != SCW_OK {
-                true -> resolution_err(current, kind_tok.status),
+            let kind_token: AtomRead = read_atom_sep(text, atom_sep_read.next_pos, SEP_SPACE);
+            match kind_token.status != SCW_OK {
+                true -> resolution_err(current, kind_token.status),
                 false -> {
-                    let hdr_canon: bool8 = hdr.canonical && kind_tok.canonical;
-                    let kind_bytes: @[u8] = slice_span(text, kind_tok.start, kind_tok.length);
+                    let header_canon: bool8 = atom_sep_read.canonical && kind_token.canonical;
+                    let kind_bytes: @[u8] = slice_span(text, kind_token.start, kind_token.length);
                     match bytes_equal(kind_bytes, "git") {
-                        true -> read_git_resolution_body(text, current, kind_tok.next_pos, hdr_canon, pool_out),
-                        false -> read_non_git_resolution_body(text, current, kind_tok.next_pos, hdr_canon, kind_bytes)
+                        true -> read_git_resolution_body(text, current, kind_token.next_pos, header_canon, pool_out),
+                        false -> read_non_git_resolution_body(text, current, kind_token.next_pos, header_canon, kind_bytes)
                     }
                 }
             }
@@ -2741,13 +2870,16 @@ machine read_key(
     ensures result.cursor.pool_used <= pool_out.length
 {
     let empty_key: WirePackageKey = zero_value::<WirePackageKey>();
-    let hdr: AtomRead = expect_atom_sep(text, current.pos, "name", SEP_NEWLINE);
-    let outcome: KeyRead = match hdr.status != SCW_OK {
-        true -> KeyRead { cursor: cursor_err(current, hdr.status), key: empty_key },
+    let atom_sep_read: AtomRead = expect_atom_sep(text, current.pos, "name", SEP_NEWLINE);
+    let outcome: KeyRead = match atom_sep_read.status != SCW_OK {
+        true -> KeyRead {
+                cursor: cursor_err(current, atom_sep_read.status),
+                key: empty_key
+            },
         false -> {
             let q_name: QuotedRead = read_quoted_into_pool_sep(
                 text,
-                hdr.next_pos,
+                atom_sep_read.next_pos,
                 limits.maximum_identity_bytes,
                 pool_out,
                 current.pool_used,
@@ -2765,7 +2897,7 @@ machine read_key(
                         false -> {
                             let lin: LineageRead = read_lineage(
                                 text,
-                                cursor_step(current, q_name.next_pos, q_name.pool_used, hdr.canonical && q_name.canonical),
+                                cursor_step(current, q_name.next_pos, q_name.pool_used, atom_sep_read.canonical && q_name.canonical),
                                 limits,
                                 pool_out
                             );
@@ -2796,23 +2928,26 @@ machine read_source(
     ensures result.cursor.pos <= text.length
     ensures result.cursor.pool_used <= pool_out.length
 {
-    let empty_src: WireResolvedSource = zero_value::<WireResolvedSource>();
-    let hdr: AtomRead = expect_atom_sep(text, current.pos, "source", SEP_NEWLINE);
-    let outcome: SourceRead = match hdr.status != SCW_OK {
-        true -> SourceRead { cursor: cursor_err(current, hdr.status), source: empty_src },
+    let empty_source: WireResolvedSource = zero_value::<WireResolvedSource>();
+    let atom_sep_read: AtomRead = expect_atom_sep(text, current.pos, "source", SEP_NEWLINE);
+    let outcome: SourceRead = match atom_sep_read.status != SCW_OK {
+        true -> SourceRead {
+                cursor: cursor_err(current, atom_sep_read.status),
+                source: empty_source
+            },
         false -> {
-            let kr: KeyRead = read_key(text, cursor_step(current, hdr.next_pos, current.pool_used, hdr.canonical), limits, pool_out);
+            let kr: KeyRead = read_key(text, cursor_step(current, atom_sep_read.next_pos, current.pool_used, atom_sep_read.canonical), limits, pool_out);
             match kr.cursor.status != SCW_OK {
-                true -> SourceRead { cursor: kr.cursor, source: empty_src },
+                true -> SourceRead { cursor: kr.cursor, source: empty_source },
                 false -> {
                     let rr: ResolutionRead = read_resolution(text, kr.cursor, pool_out);
                     match rr.cursor.status != SCW_OK {
-                        true -> SourceRead { cursor: rr.cursor, source: empty_src },
+                        true -> SourceRead { cursor: rr.cursor, source: empty_source },
                         false -> {
                             match !lineage_matches_resolution(kr.key.lineage.kind, rr.resolution.kind) {
                                 true -> SourceRead {
                                         cursor: cursor_err(rr.cursor, SCW_ERR_RESOLUTION_LINEAGE_MISMATCH),
-                                        source: empty_src
+                                        source: empty_source
                                     },
                                 false -> SourceRead {
                                         cursor: rr.cursor,
@@ -2839,37 +2974,37 @@ machine dep_req_err(
 
 machine read_dep_request_git_selection(
     text: @[u8],
-    orig_cur: ReadCursor,
-    start_pos: u64,
+    orig_current: ReadCursor,
+    start_position: u64,
     pool_used: u64,
-    prev_canon: bool8,
+    previous_canon: bool8,
     field_a: WireSpan,
     field_b: WireSpan,
     limits: WireLimits,
     pool_out: @mutable [u8]
 ) -> DepReqRead
-    requires orig_cur.pos <= text.length
-    requires orig_cur.pool_used <= pool_out.length
-    requires start_pos <= text.length
+    requires orig_current.pos <= text.length
+    requires orig_current.pool_used <= pool_out.length
+    requires start_position <= text.length
     requires pool_used <= pool_out.length
     ensures result.cursor.pos <= text.length
     ensures result.cursor.pool_used <= pool_out.length
 {
-    let sel_hdr: AtomRead = expect_atom_sep(text, start_pos, "selection", SEP_NEWLINE);
-    let outcome: DepReqRead = match sel_hdr.status != SCW_OK {
-        true -> dep_req_err(cursor_err(orig_cur, sel_hdr.status)),
+    let sel_header: AtomRead = expect_atom_sep(text, start_position, "selection", SEP_NEWLINE);
+    let outcome: DepReqRead = match sel_header.status != SCW_OK {
+        true -> dep_req_err(cursor_err(orig_current, sel_header.status)),
         false -> {
-            let sel_tok: AtomRead = read_atom_sep(text, sel_hdr.next_pos, SEP_SPACE);
-            match sel_tok.status != SCW_OK {
-                true -> dep_req_err(cursor_err(orig_cur, sel_tok.status)),
+            let sel_token: AtomRead = read_atom_sep(text, sel_header.next_pos, SEP_SPACE);
+            match sel_token.status != SCW_OK {
+                true -> dep_req_err(cursor_err(orig_current, sel_token.status)),
                 false -> {
-                    let git_canon: bool8 = prev_canon && sel_hdr.canonical && sel_tok.canonical;
-                    let sel_bytes: @[u8] = slice_span(text, sel_tok.start, sel_tok.length);
+                    let git_canon: bool8 = previous_canon && sel_header.canonical && sel_token.canonical;
+                    let sel_bytes: @[u8] = slice_span(text, sel_token.start, sel_token.length);
                     match 0u8 {
                         _ if bytes_equal(sel_bytes, "root") ->
                             read_dep_request_alias(
                                 text,
-                                cursor_step(orig_cur, sel_tok.next_pos, pool_used, git_canon),
+                                cursor_step(orig_current, sel_token.next_pos, pool_used, git_canon),
                                 limits,
                                 pool_out,
                                 DEP_REQ_GIT,
@@ -2881,19 +3016,19 @@ machine read_dep_request_git_selection(
                         _ if bytes_equal(sel_bytes, "named") -> {
                             let qsel: QuotedRead = read_quoted_into_pool_sep(
                                 text,
-                                sel_tok.next_pos,
+                                sel_token.next_pos,
                                 limits.maximum_identity_bytes,
                                 pool_out,
                                 pool_used,
-                                orig_cur.dry_run,
+                                orig_current.dry_run,
                                 SEP_SPACE
                             );
                             match qsel.status != SCW_OK {
-                                true -> dep_req_err(cursor_err(orig_cur, qsel.status)),
+                                true -> dep_req_err(cursor_err(orig_current, qsel.status)),
                                 false ->
                                     read_dep_request_alias(
                                         text,
-                                        cursor_step(orig_cur, qsel.next_pos, qsel.pool_used, git_canon && qsel.canonical),
+                                        cursor_step(orig_current, qsel.next_pos, qsel.pool_used, git_canon && qsel.canonical),
                                         limits,
                                         pool_out,
                                         DEP_REQ_GIT,
@@ -2904,7 +3039,7 @@ machine read_dep_request_git_selection(
                                     )
                             }
                         },
-                        _ -> dep_req_err(cursor_err(orig_cur, SCW_ERR_INVALID_FRAMING))
+                        _ -> dep_req_err(cursor_err(orig_current, SCW_ERR_INVALID_FRAMING))
                     }
                 }
             }
@@ -2915,25 +3050,26 @@ machine read_dep_request_git_selection(
 
 machine read_dep_request_git_body(
     text: @[u8],
-    orig_cur: ReadCursor,
-    start_pos: u64,
+    orig_current: ReadCursor,
+    start_position: u64,
     pool_used: u64,
-    prev_canon: bool8,
+    previous_canon: bool8,
     field_a: WireSpan,
     limits: WireLimits,
     pool_out: @mutable [u8]
 ) -> DepReqRead
-    requires orig_cur.pos <= text.length
-    requires orig_cur.pool_used <= pool_out.length
-    requires start_pos <= text.length
+    requires orig_current.pos <= text.length
+    requires orig_current.pool_used <= pool_out.length
+    requires start_position <= text.length
     requires pool_used <= pool_out.length
     ensures result.cursor.pos <= text.length
     ensures result.cursor.pool_used <= pool_out.length
 {
-    let qb: QuotedRead = read_quoted_into_pool_sep(text, start_pos, limits.maximum_request_bytes, pool_out, pool_used, orig_cur.dry_run, SEP_SPACE);
+    let qb: QuotedRead = read_quoted_into_pool_sep(text, start_position, limits.maximum_request_bytes, pool_out, pool_used, orig_current.dry_run, SEP_SPACE);
     let outcome: DepReqRead = match qb.status != SCW_OK {
-        true -> dep_req_err(cursor_err(orig_cur, qb.status)),
-        false -> read_dep_request_git_selection(text, orig_cur, qb.next_pos, qb.pool_used, prev_canon && qb.canonical, field_a, qb.span, limits, pool_out)
+        true -> dep_req_err(cursor_err(orig_current, qb.status)),
+        false ->
+            read_dep_request_git_selection(text, orig_current, qb.next_pos, qb.pool_used, previous_canon && qb.canonical, field_a, qb.span, limits, pool_out)
     };
     outcome
 }
@@ -2949,32 +3085,32 @@ machine read_dep_request(
     ensures result.cursor.pos <= text.length
     ensures result.cursor.pool_used <= pool_out.length
 {
-    let hdr: AtomRead = expect_atom_sep(text, current.pos, "request", SEP_NEWLINE);
-    let outcome: DepReqRead = match hdr.status != SCW_OK {
-        true -> dep_req_err(cursor_err(current, hdr.status)),
+    let atom_sep_read: AtomRead = expect_atom_sep(text, current.pos, "request", SEP_NEWLINE);
+    let outcome: DepReqRead = match atom_sep_read.status != SCW_OK {
+        true -> dep_req_err(cursor_err(current, atom_sep_read.status)),
         false -> {
-            let kind_tok: AtomRead = read_atom_sep(text, hdr.next_pos, SEP_SPACE);
-            match kind_tok.status != SCW_OK {
-                true -> dep_req_err(cursor_err(current, kind_tok.status)),
+            let kind_token: AtomRead = read_atom_sep(text, atom_sep_read.next_pos, SEP_SPACE);
+            match kind_token.status != SCW_OK {
+                true -> dep_req_err(cursor_err(current, kind_token.status)),
                 false -> {
-                    let hdr_canon: bool8 = hdr.canonical && kind_tok.canonical;
-                    let kind_bytes: @[u8] = slice_span(text, kind_tok.start, kind_tok.length);
-                    let req_kind: u64 = match {
+                    let header_canon: bool8 = atom_sep_read.canonical && kind_token.canonical;
+                    let kind_bytes: @[u8] = slice_span(text, kind_token.start, kind_token.length);
+                    let request_kind: u64 = match {
                         bytes_equal(kind_bytes, "bundled") -> DEP_REQ_BUNDLED,
                         bytes_equal(kind_bytes, "path") -> DEP_REQ_PATH,
                         bytes_equal(kind_bytes, "git") -> DEP_REQ_GIT,
                         _ -> 0u64
                     };
-                    match req_kind == 0u64 {
+                    match request_kind == 0u64 {
                         true -> dep_req_err(cursor_err(current, SCW_ERR_INVALID_FRAMING)),
                         false -> {
-                            let max_a: u64 = match req_kind == DEP_REQ_BUNDLED {
+                            let max_a: u64 = match request_kind == DEP_REQ_BUNDLED {
                                 true -> limits.maximum_identity_bytes,
                                 false -> limits.maximum_request_bytes
                             };
                             let qa: QuotedRead = read_quoted_into_pool_sep(
                                 text,
-                                kind_tok.next_pos,
+                                kind_token.next_pos,
                                 max_a,
                                 pool_out,
                                 current.pool_used,
@@ -2984,14 +3120,14 @@ machine read_dep_request(
                             match qa.status != SCW_OK {
                                 true -> dep_req_err(cursor_err(current, qa.status)),
                                 false -> {
-                                    match req_kind == DEP_REQ_GIT {
+                                    match request_kind == DEP_REQ_GIT {
                                         true ->
                                             read_dep_request_git_body(
                                                 text,
                                                 current,
                                                 qa.next_pos,
                                                 qa.pool_used,
-                                                hdr_canon && qa.canonical,
+                                                header_canon && qa.canonical,
                                                 qa.span,
                                                 limits,
                                                 pool_out
@@ -2999,10 +3135,10 @@ machine read_dep_request(
                                         false ->
                                             read_dep_request_alias(
                                                 text,
-                                                cursor_step(current, qa.next_pos, qa.pool_used, hdr_canon && qa.canonical),
+                                                cursor_step(current, qa.next_pos, qa.pool_used, header_canon && qa.canonical),
                                                 limits,
                                                 pool_out,
-                                                req_kind,
+                                                request_kind,
                                                 qa.span,
                                                 empty_span(),
                                                 SEL_ROOT,
@@ -3025,7 +3161,7 @@ machine read_dep_request_alias(
     current: ReadCursor,
     limits: WireLimits,
     pool_out: @mutable [u8],
-    req_kind: u64,
+    request_kind: u64,
     field_a: WireSpan,
     field_b: WireSpan,
     sel_kind: u64,
@@ -3040,18 +3176,18 @@ machine read_dep_request_alias(
     let outcome: DepReqRead = match al_hdr.status != SCW_OK {
         true -> dep_req_err(cursor_err(current, al_hdr.status)),
         false -> {
-            let al_tok: AtomRead = read_atom_sep(text, al_hdr.next_pos, SEP_SPACE);
-            match al_tok.status != SCW_OK {
-                true -> dep_req_err(cursor_err(current, al_tok.status)),
+            let al_token: AtomRead = read_atom_sep(text, al_hdr.next_pos, SEP_SPACE);
+            match al_token.status != SCW_OK {
+                true -> dep_req_err(cursor_err(current, al_token.status)),
                 false -> {
-                    let al_canon: bool8 = al_hdr.canonical && al_tok.canonical;
-                    let al_bytes: @[u8] = slice_span(text, al_tok.start, al_tok.length);
+                    let al_canon: bool8 = al_hdr.canonical && al_token.canonical;
+                    let al_bytes: @[u8] = slice_span(text, al_token.start, al_token.length);
                     match 0u8 {
                         _ if bytes_equal(al_bytes, "none") ->
                             DepReqRead {
-                                cursor: cursor_step(current, al_tok.next_pos, current.pool_used, al_canon),
+                                cursor: cursor_step(current, al_token.next_pos, current.pool_used, al_canon),
                                 request: WireDepRequest {
-                                    kind: req_kind,
+                                    kind: request_kind,
                                     field_a: field_a,
                                     field_b: field_b,
                                     selection_kind: sel_kind,
@@ -3063,7 +3199,7 @@ machine read_dep_request_alias(
                         _ if bytes_equal(al_bytes, "named") -> {
                             let q_al: QuotedRead = read_quoted_into_pool_sep(
                                 text,
-                                al_tok.next_pos,
+                                al_token.next_pos,
                                 limits.maximum_identity_bytes,
                                 pool_out,
                                 current.pool_used,
@@ -3076,7 +3212,7 @@ machine read_dep_request_alias(
                                     DepReqRead {
                                         cursor: cursor_step(current, q_al.next_pos, q_al.pool_used, al_canon && q_al.canonical),
                                         request: WireDepRequest {
-                                            kind: req_kind,
+                                            kind: request_kind,
                                             field_a: field_a,
                                             field_b: field_b,
                                             selection_kind: sel_kind,
@@ -3098,32 +3234,32 @@ machine read_dep_request_alias(
 
 machine read_root_after_role(
     text: @[u8],
-    orig_cur: ReadCursor,
-    start_pos: u64,
-    prev_canon: bool8,
+    orig_current: ReadCursor,
+    start_position: u64,
+    previous_canon: bool8,
     role: u64,
     limits: WireLimits,
     pool_out: @mutable [u8]
 ) -> RootRead
-    requires orig_cur.pos <= text.length
-    requires orig_cur.pool_used <= pool_out.length
-    requires start_pos <= text.length
+    requires orig_current.pos <= text.length
+    requires orig_current.pool_used <= pool_out.length
+    requires start_position <= text.length
     ensures result.cursor.pos <= text.length
     ensures result.cursor.pool_used <= pool_out.length
 {
-    let req_hdr: AtomRead = expect_atom_sep(text, start_pos, "request", SEP_NEWLINE);
-    let outcome: RootRead = match req_hdr.status != SCW_OK {
-        true -> root_err(cursor_err(orig_cur, req_hdr.status)),
+    let request_header: AtomRead = expect_atom_sep(text, start_position, "request", SEP_NEWLINE);
+    let outcome: RootRead = match request_header.status != SCW_OK {
+        true -> root_err(cursor_err(orig_current, request_header.status)),
         false -> {
-            let rk_tok: AtomRead = read_atom_sep(text, req_hdr.next_pos, SEP_SPACE);
-            match rk_tok.status != SCW_OK {
-                true -> root_err(cursor_err(orig_cur, rk_tok.status)),
+            let rk_token: AtomRead = read_atom_sep(text, request_header.next_pos, SEP_SPACE);
+            match rk_token.status != SCW_OK {
+                true -> root_err(cursor_err(orig_current, rk_token.status)),
                 false ->
                     read_root_request_and_selected(
                         text,
-                        cursor_step(orig_cur, rk_tok.next_pos, orig_cur.pool_used, prev_canon && req_hdr.canonical && rk_tok.canonical),
+                        cursor_step(orig_current, rk_token.next_pos, orig_current.pool_used, previous_canon && request_header.canonical && rk_token.canonical),
                         role,
-                        slice_span(text, rk_tok.start, rk_tok.length),
+                        slice_span(text, rk_token.start, rk_token.length),
                         limits,
                         pool_out
                     )
@@ -3148,15 +3284,15 @@ machine read_root(
     let outcome: RootRead = match r_hdr.status != SCW_OK {
         true -> root_err(cursor_err(current, r_hdr.status)),
         false -> {
-            let role_hdr: AtomRead = expect_atom_sep(text, r_hdr.next_pos, "role", SEP_NEWLINE);
-            match role_hdr.status != SCW_OK {
-                true -> root_err(cursor_err(current, role_hdr.status)),
+            let role_header: AtomRead = expect_atom_sep(text, r_hdr.next_pos, "role", SEP_NEWLINE);
+            match role_header.status != SCW_OK {
+                true -> root_err(cursor_err(current, role_header.status)),
                 false -> {
-                    let role_tok: AtomRead = read_atom_sep(text, role_hdr.next_pos, SEP_SPACE);
-                    match role_tok.status != SCW_OK {
-                        true -> root_err(cursor_err(current, role_tok.status)),
+                    let role_token: AtomRead = read_atom_sep(text, role_header.next_pos, SEP_SPACE);
+                    match role_token.status != SCW_OK {
+                        true -> root_err(cursor_err(current, role_token.status)),
                         false -> {
-                            let role_bytes: @[u8] = slice_span(text, role_tok.start, role_tok.length);
+                            let role_bytes: @[u8] = slice_span(text, role_token.start, role_token.length);
                             let role: u64 = match {
                                 bytes_equal(role_bytes, "package") -> ROLE_PACKAGE,
                                 bytes_equal(role_bytes, "application") -> ROLE_APPLICATION,
@@ -3170,8 +3306,8 @@ machine read_root(
                                     read_root_after_role(
                                         text,
                                         current,
-                                        role_tok.next_pos,
-                                        r_hdr.canonical && role_hdr.canonical && role_tok.canonical,
+                                        role_token.next_pos,
+                                        r_hdr.canonical && role_header.canonical && role_token.canonical,
                                         role,
                                         limits,
                                         pool_out
@@ -3206,14 +3342,14 @@ machine finish_root_selected(
     ensures result.cursor.pool_used <= pool_out.length
 {
     let empty_root: WireRootSelection = zero_value::<WireRootSelection>();
-    let sel_hdr: AtomRead = expect_atom_sep(text, current.pos, "selected", SEP_NEWLINE);
-    let outcome: RootRead = match sel_hdr.status != SCW_OK {
+    let sel_header: AtomRead = expect_atom_sep(text, current.pos, "selected", SEP_NEWLINE);
+    let outcome: RootRead = match sel_header.status != SCW_OK {
         true -> RootRead {
-                cursor: cursor_err(current, sel_hdr.status),
+                cursor: cursor_err(current, sel_header.status),
                 root: empty_root
             },
         false -> {
-            let sr: SourceRead = read_source(text, cursor_step(current, sel_hdr.next_pos, current.pool_used, sel_hdr.canonical), limits, pool_out);
+            let sr: SourceRead = read_source(text, cursor_step(current, sel_header.next_pos, current.pool_used, sel_header.canonical), limits, pool_out);
             match sr.cursor.status != SCW_OK {
                 true -> RootRead { cursor: sr.cursor, root: empty_root },
                 false ->
@@ -3368,38 +3504,38 @@ machine read_root_request_workspace_member(
 
 machine read_root_git_selection(
     text: @[u8],
-    orig_cur: ReadCursor,
-    start_pos: u64,
+    orig_current: ReadCursor,
+    start_position: u64,
     pool_used: u64,
-    prev_canon: bool8,
+    previous_canon: bool8,
     role: u64,
     loc_span: WireSpan,
     rev_span: WireSpan,
     limits: WireLimits,
     pool_out: @mutable [u8]
 ) -> RootRead
-    requires orig_cur.pos <= text.length
-    requires orig_cur.pool_used <= pool_out.length
-    requires start_pos <= text.length
+    requires orig_current.pos <= text.length
+    requires orig_current.pool_used <= pool_out.length
+    requires start_position <= text.length
     requires pool_used <= pool_out.length
     ensures result.cursor.pos <= text.length
     ensures result.cursor.pool_used <= pool_out.length
 {
-    let sh: AtomRead = expect_atom_sep(text, start_pos, "selection", SEP_NEWLINE);
+    let sh: AtomRead = expect_atom_sep(text, start_position, "selection", SEP_NEWLINE);
     let outcome: RootRead = match sh.status != SCW_OK {
-        true -> root_err(cursor_err(orig_cur, sh.status)),
+        true -> root_err(cursor_err(orig_current, sh.status)),
         false -> {
-            let st: AtomRead = read_atom_sep(text, sh.next_pos, SEP_SPACE);
-            match st.status != SCW_OK {
-                true -> root_err(cursor_err(orig_cur, st.status)),
+            let atom_separator_read: AtomRead = read_atom_sep(text, sh.next_pos, SEP_SPACE);
+            match atom_separator_read.status != SCW_OK {
+                true -> root_err(cursor_err(orig_current, atom_separator_read.status)),
                 false -> {
-                    let git_canon: bool8 = prev_canon && sh.canonical && st.canonical;
-                    let sb: @[u8] = slice_span(text, st.start, st.length);
+                    let git_canon: bool8 = previous_canon && sh.canonical && atom_separator_read.canonical;
+                    let sb: @[u8] = slice_span(text, atom_separator_read.start, atom_separator_read.length);
                     match 0u8 {
                         _ if bytes_equal(sb, "root") ->
                             finish_root_selected(
                                 text,
-                                cursor_step(orig_cur, st.next_pos, pool_used, git_canon),
+                                cursor_step(orig_current, atom_separator_read.next_pos, pool_used, git_canon),
                                 limits,
                                 pool_out,
                                 role,
@@ -3414,19 +3550,19 @@ machine read_root_git_selection(
                         _ if bytes_equal(sb, "named") -> {
                             let qsn: QuotedRead = read_quoted_into_pool_sep(
                                 text,
-                                st.next_pos,
+                                atom_separator_read.next_pos,
                                 limits.maximum_identity_bytes,
                                 pool_out,
                                 pool_used,
-                                orig_cur.dry_run,
+                                orig_current.dry_run,
                                 SEP_SPACE
                             );
                             match qsn.status != SCW_OK {
-                                true -> root_err(cursor_err(orig_cur, qsn.status)),
+                                true -> root_err(cursor_err(orig_current, qsn.status)),
                                 false ->
                                     finish_root_selected(
                                         text,
-                                        cursor_step(orig_cur, qsn.next_pos, qsn.pool_used, git_canon && qsn.canonical),
+                                        cursor_step(orig_current, qsn.next_pos, qsn.pool_used, git_canon && qsn.canonical),
                                         limits,
                                         pool_out,
                                         role,
@@ -3440,7 +3576,7 @@ machine read_root_git_selection(
                                     )
                             }
                         },
-                        _ -> root_err(cursor_err(orig_cur, SCW_ERR_INVALID_FRAMING))
+                        _ -> root_err(cursor_err(orig_current, SCW_ERR_INVALID_FRAMING))
                     }
                 }
             }
@@ -3631,10 +3767,11 @@ machine read_authored_scope(
     ensures result.authored_used <= authored_out.length
     ensures result.service_used <= services_out.length
 {
-    let hdr: AtomRead = expect_atom_sep(text, current.pos, label, SEP_NEWLINE);
-    let outcome: AuthoredScopeRead = match hdr.status != SCW_OK {
-        true -> AuthoredScopeRead {
-                cursor: cursor_err(current, hdr.status),
+    let atom_sep_read: AtomRead = expect_atom_sep(text, current.pos, label, SEP_NEWLINE);
+    let outcome: AuthoredScopeRead = match atom_sep_read.status != SCW_OK {
+        true ->
+            AuthoredScopeRead {
+                cursor: cursor_err(current, atom_sep_read.status),
                 authored_used: authored_used,
                 service_used: service_used,
                 scope_count: 0u64
@@ -3653,7 +3790,7 @@ machine read_authored_scope(
                         scope_count: 0u64
                     },
                 false -> {
-                    let count: U64Read = read_count_sep(text, hdr.next_pos, limits.maximum_dependency_requests - subject_authored_used, SEP_SPACE);
+                    let count: U64Read = read_count_sep(text, atom_sep_read.next_pos, limits.maximum_dependency_requests - subject_authored_used, SEP_SPACE);
                     match count.status != SCW_OK {
                         true ->
                             AuthoredScopeRead {
@@ -3665,7 +3802,7 @@ machine read_authored_scope(
                         false ->
                             read_authored_items_loop(
                                 text,
-                                cursor_step(current, count.next_pos, current.pool_used, hdr.canonical && count.canonical),
+                                cursor_step(current, count.next_pos, current.pool_used, atom_sep_read.canonical && count.canonical),
                                 0u64,
                                 count.value,
                                 authored_used,
@@ -3777,8 +3914,8 @@ machine read_purpose(
                 canonical: false
             },
         false -> {
-            mutable purp_buf: [u8; 16] = zero_value::<[u8; 16]>();
-            let qp: QuotedRead = read_quoted_into_pool_sep(text, ph.next_pos, 16u64, @mutable purp_buf[..], 0u64, false, SEP_SPACE);
+            mutable purp_buffer: [u8; 16] = zero_value::<[u8; 16]>();
+            let qp: QuotedRead = read_quoted_into_pool_sep(text, ph.next_pos, 16u64, @mutable purp_buffer[..], 0u64, false, SEP_SPACE);
             match qp.status != SCW_OK {
                 true -> PurposeRead {
                         status: qp.status,
@@ -3787,7 +3924,7 @@ machine read_purpose(
                         canonical: false
                     },
                 false -> {
-                    let pslice: @[u8] = @purp_buf[0u64..qp.span.length];
+                    let pslice: @[u8] = @purp_buffer[0u64..qp.span.length];
                     let purpose: u64 = match {
                         bytes_equal(pslice, "product") -> PURPOSE_PRODUCT,
                         bytes_equal(pslice, "build") -> PURPOSE_BUILD,
@@ -3896,7 +4033,7 @@ machine read_single_package(
                     match nav.cursor.status != SCW_OK {
                         true -> packages_loop_err(nav.cursor, authored_used, service_used),
                         false -> {
-                            let prod_res: AuthoredScopeRead = read_authored_scope(
+                            let product_scope_read: AuthoredScopeRead = read_authored_scope(
                                 text,
                                 nav.cursor,
                                 "authored",
@@ -3908,23 +4045,23 @@ machine read_single_package(
                                 authored_out,
                                 services_out
                             );
-                            match prod_res.cursor.status != SCW_OK {
-                                true -> packages_loop_err(prod_res.cursor, authored_used, service_used),
+                            match product_scope_read.cursor.status != SCW_OK {
+                                true -> packages_loop_err(product_scope_read.cursor, authored_used, service_used),
                                 false -> {
-                                    let bld_res: AuthoredScopeRead = read_authored_scope(
+                                    let bld_result: AuthoredScopeRead = read_authored_scope(
                                         text,
-                                        prod_res.cursor,
+                                        product_scope_read.cursor,
                                         "authored-build",
                                         subject_authored_base,
-                                        prod_res.authored_used,
-                                        prod_res.service_used,
+                                        product_scope_read.authored_used,
+                                        product_scope_read.service_used,
                                         limits,
                                         pool_out,
                                         authored_out,
                                         services_out
                                     );
-                                    match bld_res.cursor.status != SCW_OK {
-                                        true -> packages_loop_err(bld_res.cursor, authored_used, service_used),
+                                    match bld_result.cursor.status != SCW_OK {
+                                        true -> packages_loop_err(bld_result.cursor, authored_used, service_used),
                                         false -> {
                                             write_package_entry_if_emit(
                                                 current.dry_run,
@@ -3933,15 +4070,15 @@ machine read_single_package(
                                                 nav.nav_kind,
                                                 nav.nav_member,
                                                 authored_used,
-                                                prod_res.scope_count,
-                                                prod_res.authored_used,
-                                                bld_res.scope_count,
+                                                product_scope_read.scope_count,
+                                                product_scope_read.authored_used,
+                                                bld_result.scope_count,
                                                 packages_out
                                             );
                                             PackagesLoopRead {
-                                                cursor: bld_res.cursor,
-                                                authored_used: bld_res.authored_used,
-                                                service_used: bld_res.service_used
+                                                cursor: bld_result.cursor,
+                                                authored_used: bld_result.authored_used,
+                                                service_used: bld_result.service_used
                                             }
                                         }
                                     }
@@ -3961,7 +4098,7 @@ machine read_packages_loop(
     current: ReadCursor,
     base_offset: u64,
     rel_index: u64,
-    pkg_count: u64,
+    package_count: u64,
     subject_authored_base: u64,
     authored_used: u64,
     service_used: u64,
@@ -3974,17 +4111,17 @@ machine read_packages_loop(
     requires current.pos <= text.length
     requires current.pool_used <= pool_out.length
     requires base_offset <= packages_out.length
-    requires pkg_count <= packages_out.length - base_offset
-    requires rel_index <= pkg_count
+    requires package_count <= packages_out.length - base_offset
+    requires rel_index <= package_count
     requires authored_used <= authored_out.length
     requires service_used <= services_out.length
     ensures result.cursor.pos <= text.length
     ensures result.cursor.pool_used <= pool_out.length
     ensures result.authored_used <= authored_out.length
     ensures result.service_used <= services_out.length
-    terminates by pkg_count - rel_index
+    terminates by package_count - rel_index
 {
-    let outcome: PackagesLoopRead = match rel_index < pkg_count {
+    let outcome: PackagesLoopRead = match rel_index < package_count {
         false -> PackagesLoopRead {
                 cursor: current,
                 authored_used: authored_used,
@@ -4012,7 +4149,7 @@ machine read_packages_loop(
                         step.cursor,
                         base_offset,
                         rel_index + 1u64,
-                        pkg_count,
+                        package_count,
                         subject_authored_base,
                         step.authored_used,
                         step.service_used,
@@ -4066,15 +4203,15 @@ machine read_edge_purpose_and_ordinal(
             match oh.status != SCW_OK {
                 true -> edge_prefix_err(cursor_err(current, oh.status)),
                 false -> {
-                    let ord: U64Read = read_number_sep(text, oh.next_pos, 4294967295u64, SEP_SPACE);
-                    match ord.status != SCW_OK {
-                        true -> edge_prefix_err(cursor_err(current, ord.status)),
+                    let ordinal_read: U64Read = read_number_sep(text, oh.next_pos, 4294967295u64, SEP_SPACE);
+                    match ordinal_read.status != SCW_OK {
+                        true -> edge_prefix_err(cursor_err(current, ordinal_read.status)),
                         false ->
                             EdgePrefixRead {
-                                cursor: cursor_step(current, ord.next_pos, current.pool_used, pr.canonical && oh.canonical && ord.canonical),
+                                cursor: cursor_step(current, ordinal_read.next_pos, current.pool_used, pr.canonical && oh.canonical && ordinal_read.canonical),
                                 requester: requester,
                                 purpose: pr.purpose,
-                                ordinal: ord.value
+                                ordinal: ordinal_read.value
                             }
                     }
                 }
@@ -4235,10 +4372,10 @@ machine read_edges_loop(
     let outcome: ReadCursor = match rel_index < edge_count {
         false -> current,
         true -> {
-            let next_cur: ReadCursor = read_single_edge(text, current, base_offset + rel_index, limits, pool_out, edges_out);
-            match next_cur.status != SCW_OK {
-                true -> next_cur,
-                false -> read_edges_loop(text, next_cur, base_offset, rel_index + 1u64, edge_count, limits, pool_out, edges_out)
+            let next_current: ReadCursor = read_single_edge(text, current, base_offset + rel_index, limits, pool_out, edges_out);
+            match next_current.status != SCW_OK {
+                true -> next_current,
+                false -> read_edges_loop(text, next_current, base_offset, rel_index + 1u64, edge_count, limits, pool_out, edges_out)
             }
         }
     };
@@ -4293,27 +4430,27 @@ machine subject_header_and_root_err(
 machine read_subject_target_and_root(
     text: @[u8],
     current: ReadCursor,
-    start_pos: u64,
+    start_position: u64,
     prior_canonical: bool8,
     limits: WireLimits,
     pool_out: @mutable [u8]
 ) -> SubjectHeaderAndRootRead
     requires current.pos <= text.length
-    requires start_pos <= text.length
+    requires start_position <= text.length
     requires current.pool_used <= pool_out.length
     ensures result.cursor.pos <= text.length
     ensures result.cursor.pool_used <= pool_out.length
 {
-    let th: AtomRead = expect_atom_sep(text, start_pos, "target", SEP_NEWLINE);
+    let th: AtomRead = expect_atom_sep(text, start_position, "target", SEP_NEWLINE);
     let outcome: SubjectHeaderAndRootRead = match th.status != SCW_OK {
         true -> subject_header_and_root_err(current, th.status),
         false -> {
-            mutable tgt_buf: [u8; 64] = zero_value::<[u8; 64]>();
-            let qt: QuotedRead = read_quoted_into_pool_sep(text, th.next_pos, 64u64, @mutable tgt_buf[..], 0u64, false, SEP_SPACE);
+            mutable target_buffer: [u8; 64] = zero_value::<[u8; 64]>();
+            let qt: QuotedRead = read_quoted_into_pool_sep(text, th.next_pos, 64u64, @mutable target_buffer[..], 0u64, false, SEP_SPACE);
             match qt.status != SCW_OK {
                 true -> subject_header_and_root_err(current, qt.status),
                 false -> {
-                    let tgt_id: u64 = parse_target_profile_identity(@tgt_buf[0u64..qt.span.length]);
+                    let tgt_id: u64 = parse_target_profile_identity(@target_buffer[0u64..qt.span.length]);
                     match tgt_id == TARGET_NONE {
                         true -> subject_header_and_root_err(current, SCW_ERR_UNKNOWN_TARGET),
                         false -> {
@@ -4351,11 +4488,11 @@ machine read_subject_header_target_and_root(
         true -> SEP_NONE,
         false -> SEP_NEWLINE
     };
-    let h1: AtomRead = expect_atom_sep(text, current.pos, "omega-source-closure", h1_sep);
-    let outcome: SubjectHeaderAndRootRead = match h1.status != SCW_OK {
-        true -> subject_header_and_root_err(current, h1.status),
+    let atom_separator_read: AtomRead = expect_atom_sep(text, current.pos, "omega-source-closure", h1_sep);
+    let outcome: SubjectHeaderAndRootRead = match atom_separator_read.status != SCW_OK {
+        true -> subject_header_and_root_err(current, atom_separator_read.status),
         false -> {
-            let ver: U64Read = read_number_sep(text, h1.next_pos, 18446744073709551615u64, SEP_SPACE);
+            let ver: U64Read = read_number_sep(text, atom_separator_read.next_pos, 18446744073709551615u64, SEP_SPACE);
             match ver.status != SCW_OK || ver.value != SOURCE_CLOSURE_TEXT_VERSION {
                 true ->
                     subject_header_and_root_err(
@@ -4365,7 +4502,7 @@ machine read_subject_header_target_and_root(
                             false -> SCW_ERR_UNSUPPORTED_VERSION
                         }
                     ),
-                false -> read_subject_target_and_root(text, current, ver.next_pos, h1.canonical && ver.canonical, limits, pool_out)
+                false -> read_subject_target_and_root(text, current, ver.next_pos, atom_separator_read.canonical && ver.canonical, limits, pool_out)
             }
         }
     };
@@ -4577,13 +4714,13 @@ machine read_subject_core_v8(
     ensures result.service_used <= services_out.length
     ensures result.edge_used <= edges_out.length
 {
-    let hdr_root: SubjectHeaderAndRootRead = read_subject_header_target_and_root(text, current, limits, pool_out);
-    let outcome: SubjectCoreRead = match hdr_root.cursor.status != SCW_OK {
-        true -> subject_core_err(current, hdr_root.cursor.status, pkg_used, authored_used, service_used, edge_used),
+    let header_root: SubjectHeaderAndRootRead = read_subject_header_target_and_root(text, current, limits, pool_out);
+    let outcome: SubjectCoreRead = match header_root.cursor.status != SCW_OK {
+        true -> subject_core_err(current, header_root.cursor.status, pkg_used, authored_used, service_used, edge_used),
         false -> {
             let pkgs: PackagesSectionRead = read_subject_packages_section(
                 text,
-                hdr_root.cursor,
+                header_root.cursor,
                 pkg_used,
                 authored_used,
                 service_used,
@@ -4600,9 +4737,9 @@ machine read_subject_core_v8(
                     match edges.cursor.status != SCW_OK {
                         true -> subject_core_err(current, edges.cursor.status, pkg_used, authored_used, service_used, edge_used),
                         false -> {
-                            let hdr: WireSubjectHeader = WireSubjectHeader {
-                                target_id: hdr_root.target_id,
-                                root: hdr_root.root,
+                            let wire_subject_header: WireSubjectHeader = WireSubjectHeader {
+                                target_id: header_root.target_id,
+                                root: header_root.root,
                                 package_count: pkgs.pkg_count,
                                 authored_count: match pkgs.authored_used >= authored_used {
                                     true -> pkgs.authored_used - authored_used,
@@ -4616,7 +4753,7 @@ machine read_subject_core_v8(
                             };
                             SubjectCoreRead {
                                 cursor: edges.cursor,
-                                header: hdr,
+                                header: wire_subject_header,
                                 pkg_used: pkgs.pkg_used,
                                 authored_used: pkgs.authored_used,
                                 service_used: pkgs.service_used,
@@ -4688,13 +4825,13 @@ machine read_catalog_observer_member(
 
 machine read_catalog_observer_workspace(
     text: @[u8],
-    orig_cur: ReadCursor,
+    original_cursor: ReadCursor,
     current: ReadCursor,
     limits: WireLimits,
     pool_out: @mutable [u8]
 ) -> CatalogObserverRead
-    requires orig_cur.pos <= text.length
-    requires orig_cur.pool_used <= pool_out.length
+    requires original_cursor.pos <= text.length
+    requires original_cursor.pool_used <= pool_out.length
     requires current.pos <= text.length
     requires current.pool_used <= pool_out.length
     ensures result.cursor.pos <= text.length
@@ -4709,7 +4846,7 @@ machine read_catalog_observer_workspace(
                 true -> catalog_observer_err(rr.cursor),
                 false -> {
                     match !lineage_matches_resolution(lr.lineage.kind, rr.resolution.kind) {
-                        true -> catalog_observer_err(cursor_err(orig_cur, SCW_ERR_RESOLUTION_LINEAGE_MISMATCH)),
+                        true -> catalog_observer_err(cursor_err(original_cursor, SCW_ERR_RESOLUTION_LINEAGE_MISMATCH)),
                         false ->
                             CatalogObserverRead {
                                 cursor: rr.cursor,
@@ -4744,15 +4881,15 @@ machine read_catalog_observer(
     let outcome: CatalogObserverRead = match oh.status != SCW_OK {
         true -> catalog_observer_err(cursor_err(current, oh.status)),
         false -> {
-            let role_tok: AtomRead = read_atom_sep(text, oh.next_pos, SEP_SPACE);
-            match role_tok.status != SCW_OK {
-                true -> catalog_observer_err(cursor_err(current, role_tok.status)),
+            let role_token: AtomRead = read_atom_sep(text, oh.next_pos, SEP_SPACE);
+            match role_token.status != SCW_OK {
+                true -> catalog_observer_err(cursor_err(current, role_token.status)),
                 false -> {
-                    let next_cur: ReadCursor = cursor_step(current, role_tok.next_pos, current.pool_used, oh.canonical && role_tok.canonical);
-                    let rb: @[u8] = slice_span(text, role_tok.start, role_tok.length);
+                    let next_current: ReadCursor = cursor_step(current, role_token.next_pos, current.pool_used, oh.canonical && role_token.canonical);
+                    let rb: @[u8] = slice_span(text, role_token.start, role_token.length);
                     match 0u8 {
-                        _ if bytes_equal(rb, "member") -> read_catalog_observer_member(text, next_cur, limits, pool_out),
-                        _ if bytes_equal(rb, "workspace") -> read_catalog_observer_workspace(text, current, next_cur, limits, pool_out),
+                        _ if bytes_equal(rb, "member") -> read_catalog_observer_member(text, next_current, limits, pool_out),
+                        _ if bytes_equal(rb, "workspace") -> read_catalog_observer_workspace(text, current, next_current, limits, pool_out),
                         _ -> catalog_observer_err(cursor_err(current, SCW_ERR_INVALID_FRAMING))
                     }
                 }
@@ -4786,45 +4923,45 @@ machine prep_err(
 
 machine read_catalog_preparation_details(
     text: @[u8],
-    orig_cur: ReadCursor,
-    start_pos: u64,
+    orig_current: ReadCursor,
+    start_position: u64,
     prep_canon: bool8,
     limits: WireLimits,
     pool_out: @mutable [u8]
 ) -> PrepRead
-    requires orig_cur.pos <= text.length
-    requires orig_cur.pool_used <= pool_out.length
-    requires start_pos <= text.length
+    requires orig_current.pos <= text.length
+    requires orig_current.pool_used <= pool_out.length
+    requires start_position <= text.length
     ensures result.cursor.pos <= text.length
     ensures result.cursor.pool_used <= pool_out.length
 {
-    let sh: AtomRead = expect_atom_sep(text, start_pos, "stage", SEP_NEWLINE);
+    let sh: AtomRead = expect_atom_sep(text, start_position, "stage", SEP_NEWLINE);
     let outcome: PrepRead = match sh.status != SCW_OK {
-        true -> prep_err(orig_cur, sh.status),
+        true -> prep_err(orig_current, sh.status),
         false -> {
             let stg: U64Read = read_number_sep(text, sh.next_pos, 4294967295u64, SEP_SPACE);
             match stg.status != SCW_OK {
-                true -> prep_err(orig_cur, stg.status),
+                true -> prep_err(orig_current, stg.status),
                 false -> {
                     let such: AtomRead = expect_atom_sep(text, stg.next_pos, "successor", SEP_NEWLINE);
                     match such.status != SCW_OK {
-                        true -> prep_err(orig_cur, such.status),
+                        true -> prep_err(orig_current, such.status),
                         false -> {
                             let qs: QuotedRead = read_quoted_into_pool_sep(
                                 text,
                                 such.next_pos,
                                 limits.maximum_request_bytes,
                                 pool_out,
-                                orig_cur.pool_used,
-                                orig_cur.dry_run,
+                                orig_current.pool_used,
+                                orig_current.dry_run,
                                 SEP_SPACE
                             );
                             match qs.status != SCW_OK {
-                                true -> prep_err(orig_cur, qs.status),
+                                true -> prep_err(orig_current, qs.status),
                                 false ->
                                     PrepRead {
                                         cursor: cursor_step(
-                                            orig_cur,
+                                            orig_current,
                                             qs.next_pos,
                                             qs.pool_used,
                                             prep_canon && sh.canonical && stg.canonical && such.canonical && qs.canonical
@@ -5109,17 +5246,17 @@ machine read_catalog_dep_spec(
     let outcome: CatalogDepSpecRead = match oh.status != SCW_OK {
         true -> catalog_dep_spec_err(current, oh.status, service_used),
         false -> {
-            let ord: U64Read = read_number_sep(text, oh.next_pos, 4294967295u64, SEP_SPACE);
-            match ord.status != SCW_OK {
-                true -> catalog_dep_spec_err(current, ord.status, service_used),
+            let ordinal_read: U64Read = read_number_sep(text, oh.next_pos, 4294967295u64, SEP_SPACE);
+            match ordinal_read.status != SCW_OK {
+                true -> catalog_dep_spec_err(current, ordinal_read.status, service_used),
                 false -> {
-                    let pr: PurposeRead = read_purpose(text, ord.next_pos);
+                    let pr: PurposeRead = read_purpose(text, ordinal_read.next_pos);
                     match pr.status != SCW_OK {
                         true -> catalog_dep_spec_err(current, pr.status, service_used),
                         false -> {
                             let dr: DepReqRead = read_dep_request(
                                 text,
-                                cursor_step(current, pr.next_pos, current.pool_used, oh.canonical && ord.canonical && pr.canonical),
+                                cursor_step(current, pr.next_pos, current.pool_used, oh.canonical && ordinal_read.canonical && pr.canonical),
                                 limits,
                                 pool_out
                             );
@@ -5132,7 +5269,7 @@ machine read_catalog_dep_spec(
                                         false ->
                                             CatalogDepSpecRead {
                                                 cursor: svc.cursor,
-                                                ordinal: ord.value,
+                                                ordinal: ordinal_read.value,
                                                 purpose: pr.purpose,
                                                 request: dr.request,
                                                 deferred_service_count: svc.deferred_service_count,
@@ -5224,12 +5361,12 @@ machine read_catalog_dep_provider_and_end(
     let outcome: SubjectCoreRead = match prov.cursor.status != SCW_OK {
         true -> subject_core_err(current, prov.cursor.status, pkg_used, authored_used, service_used, edge_used),
         false -> {
-            let end_cur: ReadCursor = read_catalog_dep_nested_end(text, prov.cursor);
-            match end_cur.status != SCW_OK {
-                true -> subject_core_err(current, end_cur.status, pkg_used, authored_used, service_used, edge_used),
+            let end_current: ReadCursor = read_catalog_dep_nested_end(text, prov.cursor);
+            match end_current.status != SCW_OK {
+                true -> subject_core_err(current, end_current.status, pkg_used, authored_used, service_used, edge_used),
                 false ->
                     SubjectCoreRead {
-                        cursor: end_cur,
+                        cursor: end_current,
                         header: prov.header,
                         pkg_used: prov.pkg_used,
                         authored_used: prov.authored_used,
@@ -5249,7 +5386,7 @@ machine write_catalog_dependency_if_emit(
     prep: PrepRead,
     spec: CatalogDepSpecRead,
     service_used: u64,
-    pkg_used: u64,
+    package_used: u64,
     edge_used: u64,
     provider_header: WireSubjectHeader,
     catalogs_out: @mutable [WireCatalogDependency]
@@ -5274,7 +5411,7 @@ machine write_catalog_dependency_if_emit(
                 deferred_service_count: spec.deferred_service_count,
                 service_count: spec.service_count,
                 provider_header: provider_header,
-                provider_package_offset: pkg_used,
+                provider_package_offset: package_used,
                 provider_edge_offset: edge_used
             };
         }
@@ -5494,18 +5631,18 @@ machine finish_recovery_pass_v8(
     header: WireSubjectHeader,
     catalog_count: u64,
     cloop: CatalogLoopRead,
-    pool_len: u64
+    pool_length: u64
 ) -> SourceClosureCatalogRecoveryResult
     requires cloop.cursor.pos <= text.length
-    requires cloop.cursor.pool_used <= pool_len
-    ensures result.pool_used <= pool_len
+    requires cloop.cursor.pool_used <= pool_length
+    ensures result.pool_used <= pool_length
 {
     let end_h: AtomRead = expect_atom_sep(text, cloop.cursor.pos, "end", SEP_NEWLINE);
     let outcome: SourceClosureCatalogRecoveryResult = match end_h.status != SCW_OK {
         true -> catalog_recovery_err(end_h.status),
         false -> {
-            let trailing_pos: u64 = skip_ws_loop(text, end_h.next_pos);
-            match trailing_pos != text.length {
+            let trailing_position: u64 = skip_ws_loop(text, end_h.next_pos);
+            match trailing_position != text.length {
                 true -> catalog_recovery_err(SCW_ERR_INVALID_FRAMING),
                 false -> {
                     let end_nl_ok: bool8 = end_h.next_pos < text.length && end_h.next_pos + 1u64 == text.length && text[end_h.next_pos] == 10u8;
@@ -5544,7 +5681,7 @@ machine run_recovery_pass_v8(
 ) -> SourceClosureCatalogRecoveryResult
     ensures result.pool_used <= pool_out.length
 {
-    let init_cur: ReadCursor = ReadCursor {
+    let initial_current: ReadCursor = ReadCursor {
         status: SCW_OK,
         pos: 0u64,
         pool_used: 0u64,
@@ -5553,7 +5690,7 @@ machine run_recovery_pass_v8(
     };
     let core: SubjectCoreRead = read_subject_core_v8(
         text,
-        init_cur,
+        initial_current,
         0u64,
         0u64,
         0u64,
@@ -5660,14 +5797,14 @@ public machine recover_and_verify_source_closure_v8_with_catalog(
                         true -> populated,
                         false -> {
                             mutable dummy_out: [u8; 0] = [];
-                            let first_value: WriteState = WriteState {
+                            let write_state: WriteState = WriteState {
                                 status: SCW_OK,
                                 pos: 0u64,
                                 mode: WRITE_MODE_VERIFY,
                                 maximum: limits.maximum_record_bytes
                             };
                             let verified: WriteState = write_subject_with_catalog_v8(
-                                first_value,
+                                write_state,
                                 @mutable dummy_out[..],
                                 text,
                                 @populated.header,

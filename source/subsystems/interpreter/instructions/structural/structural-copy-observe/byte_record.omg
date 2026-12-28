@@ -1,6 +1,6 @@
 // A materialized byte array and an implicit zero array obey the same
 // footprint, scalar and record requirements.
-use {psi_semantics_shared_mutation}/decoded_record.omg as dr;
+use {psi_semantics_shared_mutation}/decoded_record.omg;
 
 // One scalar fits in u128. The record and its field list are caller-sized.
 const MAX_FIELD_BYTES: u64 = 16;
@@ -96,7 +96,7 @@ machine stage_fields(
     bytes: @[u64],
     window: RecordWindow,
     fields: @[ByteRecordLeaf],
-    scratch: @mutable [|dr|::DecodedFieldRow],
+    scratch: @mutable [|decoded_record|::DecodedFieldRow],
     index: u64
 ) -> u64
     requires fields.length <= scratch.length && index <= fields.length
@@ -110,10 +110,10 @@ machine stage_fields(
             match decoded.status == DECODE_OK {
                 false -> decoded.status,
                 true -> {
-                    scratch[index] = |dr|::DecodedFieldRow {
+                    scratch[index] = |decoded_record|::DecodedFieldRow {
                         field_id: field.field_id,
                         scalar_type_tag: field.scalar_type_tag,
-                        value: |dr|::unsigned(decoded.value)
+                        value: |decoded_record|::unsigned(decoded.value)
                     };
                     stage_fields(bytes, window, fields, scratch, index + 1)
                 }
@@ -130,9 +130,9 @@ public machine decode_byte_carrier_record(
     window: RecordWindow,
     is_plain_unrestricted: bool8,
     fields: @[ByteRecordLeaf],
-    requirements: @[|dr|::DecodedRequirementRow],
-    scratch: @mutable [|dr|::DecodedFieldRow],
-    output: @mutable [|dr|::DecodedFieldRow]
+    requirements: @[|decoded_record|::DecodedRequirementRow],
+    scratch: @mutable [|decoded_record|::DecodedFieldRow],
+    output: @mutable [|decoded_record|::DecodedFieldRow]
 ) -> DecodedByteRecord {
     let outcome: DecodedByteRecord = match {
         !is_plain_unrestricted || fields.length > scratch.length || fields.length > output.length ->
@@ -145,10 +145,10 @@ public machine decode_byte_carrier_record(
             match status == DECODE_OK {
                 false -> DecodedByteRecord { status: status, field_count: 0 },
                 true -> {
-                    let checked: u8 = |dr|::check_decoded_record_requirements(requirements, @mutable scratch[..fields.length]);
+                    let checked: u8 = |decoded_record|::check_decoded_record_requirements(requirements, @mutable scratch[..fields.length]);
                     match {
-                        checked == |dr|::DECODED_VIOLATED -> DecodedByteRecord { status: DECODE_REQUIREMENT_VIOLATED, field_count: 0 },
-                        checked != |dr|::DECODED_OK -> DecodedByteRecord { status: DECODE_UNSUPPORTED_REQUIREMENT, field_count: 0 },
+                        checked == |decoded_record|::DECODED_VIOLATED -> DecodedByteRecord { status: DECODE_REQUIREMENT_VIOLATED, field_count: 0 },
+                        checked != |decoded_record|::DECODED_OK -> DecodedByteRecord { status: DECODE_UNSUPPORTED_REQUIREMENT, field_count: 0 },
                         _ -> {
                             publish(@scratch[..fields.length], output, 0);
                             DecodedByteRecord { status: DECODE_OK, field_count: fields.length }
@@ -161,17 +161,17 @@ public machine decode_byte_carrier_record(
     outcome
 
     machine publish(
-        staged: @[|dr|::DecodedFieldRow],
-        dest: @mutable [|dr|::DecodedFieldRow],
+        staged: @[|decoded_record|::DecodedFieldRow],
+        destination: @mutable [|decoded_record|::DecodedFieldRow],
         index: u64
     )
-        requires staged.length <= dest.length && index <= staged.length
+        requires staged.length <= destination.length && index <= staged.length
         terminates by staged.length - index
     {
         match index < staged.length {
             true -> {
-                dest[index] = staged[index];
-                publish(staged, dest, index + 1)
+                destination[index] = staged[index];
+                publish(staged, destination, index + 1)
             },
             false -> {}
         };

@@ -1218,8 +1218,8 @@ impl DescriptorContentsQuery {
             query.validate_indexed(index, root_type)?;
             query
         };
-        let ty = array.selected_type_indexed(index, root_type)??;
-        match index.find(ty)?.shape {
+        let value_type = array.selected_type_indexed(index, root_type)??;
+        match index.find(value_type)?.shape {
             StructuralTypeShape::FixedArray { .. }
             | StructuralTypeShape::ByteSequence(
                 terminal_psi::ByteSequenceCarrier::BoundedOwned { .. }

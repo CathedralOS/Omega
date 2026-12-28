@@ -109,12 +109,12 @@ public machine check_region_return_window(
                     match (!actual_view_fits || selected_offset > U64_MAX_OB - actual_view_offset) {
                         true -> RegionReturnCheck { .. },
                         false -> {
-                            let eff_off: u64 = selected_offset + actual_view_offset;
-                            match (eff_off < allowed_offset || eff_off > U64_MAX_OB - actual_view_length || eff_off + actual_view_length > allowed_end) {
+                            let eff_offset: u64 = selected_offset + actual_view_offset;
+                            match (eff_offset < allowed_offset || eff_offset > U64_MAX_OB - actual_view_length || eff_offset + actual_view_length > allowed_end) {
                                 true -> RegionReturnCheck { .. },
                                 false -> RegionReturnCheck {
                                         matched: true,
-                                        effective_offset: eff_off,
+                                        effective_offset: eff_offset,
                                         effective_length: actual_view_length
                                     }
                             }

@@ -75,21 +75,21 @@ public machine resolve_local_mutable_field_homes(
 }
 
 machine any_arg_writes_location_loop(
-    args: @[CallWriteArgRow],
+    arguments: @[CallWriteArgRow],
     index: u64,
     location_root: u64
 ) -> bool8
-    requires index <= args.length
-    terminates by args.length - index
+    requires index <= arguments.length
+    terminates by arguments.length - index
 {
-    let outcome: bool8 = match index < args.length {
+    let outcome: bool8 = match index < arguments.length {
         true -> {
-            let left: CallWriteArgRow = args[index];
+            let left: CallWriteArgRow = arguments[index];
             let direct: bool8 = left.arg_place == location_root && left.arg_access == ACCESS_MUTABLE_BORROW && left.direct_path_covers_package;
             let via_view: bool8 = left.is_mutable_elem_view && left.backing_place == location_root && left.backing_path_covers_package;
             match direct || via_view {
                 true -> true,
-                false -> any_arg_writes_location_loop(args, index + 1u64, location_root)
+                false -> any_arg_writes_location_loop(arguments, index + 1u64, location_root)
             }
         },
         false -> false
@@ -103,36 +103,36 @@ public machine local_call_write_origins_resolved(
     path_ends_with_referent: bool8,
     carrier_has_field_tail: bool8,
     location_root: u64,
-    call_args: @[CallWriteArgRow],
+    call_arguments: @[CallWriteArgRow],
     homes_found: bool8,
     any_home_has_runtime_index: bool8
 ) -> bool8 {
     let outcome: bool8 = match schemas_empty || !path_ends_with_referent || !carrier_has_field_tail {
         true -> false,
         false -> {
-            any_arg_writes_location_loop(call_args, 0u64, location_root) && homes_found && !any_home_has_runtime_index
+            any_arg_writes_location_loop(call_arguments, 0u64, location_root) && homes_found && !any_home_has_runtime_index
         }
     };
     outcome
 }
 
 machine count_opened_call_homes_loop(
-    args: @[OpenedCallArgRow],
+    arguments: @[OpenedCallArgRow],
     index: u64,
     accumulator: u64
 ) -> u64
-    requires index <= args.length
+    requires index <= arguments.length
     requires accumulator <= index
-    terminates by args.length - index
+    terminates by arguments.length - index
 {
-    let outcome: u64 = match index < args.length {
+    let outcome: u64 = match index < arguments.length {
         true -> {
-            let left: OpenedCallArgRow = args[index];
+            let left: OpenedCallArgRow = arguments[index];
             let emits: bool8 = left.has_borrowed_argument && left.ends_with_referent && left.has_hidden_reference_field && left.target_count == 1u64
                 && !left.target_has_runtime_index && left.input_and_backing_valid;
             match emits {
-                true -> count_opened_call_homes_loop(args, index + 1u64, accumulator + 1u64),
-                false -> count_opened_call_homes_loop(args, index + 1u64, accumulator)
+                true -> count_opened_call_homes_loop(arguments, index + 1u64, accumulator + 1u64),
+                false -> count_opened_call_homes_loop(arguments, index + 1u64, accumulator)
             }
         },
         false -> accumulator
@@ -143,10 +143,10 @@ machine count_opened_call_homes_loop(
 // 1:1 with `restoration::opened_call_homes` filtering & count.
 public machine count_opened_call_homes(
     has_invocation_contract: bool8,
-    args: @[OpenedCallArgRow]
+    arguments: @[OpenedCallArgRow]
 ) -> u64 {
     transition has_invocation_contract {
         false -> 0u64,
-        true -> count_opened_call_homes_loop(args, 0u64, 0u64)
+        true -> count_opened_call_homes_loop(arguments, 0u64, 0u64)
     }
 }

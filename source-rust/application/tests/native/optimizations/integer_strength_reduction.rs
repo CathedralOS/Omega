@@ -1,6 +1,6 @@
 // Keep the left operand live across many constant right operands. Compare every
 // word, including the high bits, without folding the observations into a digest.
-use super::{Optimization, OptimizationProfile, TargetProfile, composable_full_opt_rules};
+use super::{Optimization, OptimizationProfile, TargetProfile, composable_optimization_rules};
 use std::fmt::Write;
 use std::process::{Command, Stdio};
 
@@ -10,7 +10,7 @@ const OUTPUT: &str = "reaches |process_authority|::StandardOutput";
 
 fn verify(label: &str, source: &str, expected: &[u8], traps: bool) {
     let host = TargetProfile::host();
-    let rules = composable_full_opt_rules(host, OptimizationProfile::FullPipeline);
+    let rules = composable_optimization_rules(host, OptimizationProfile::FullPipeline);
     assert!(rules.contains(&Optimization::UnsignedPowerOfTwoRemainderMask));
     assert!(rules.contains(&Optimization::SelectedScalarCleanup));
     let mut build = format!(

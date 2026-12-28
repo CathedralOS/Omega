@@ -9,22 +9,22 @@
 // - `signatures_and_lifetimes.omg`: declaration signature and lifetime typing.
 // - `contracts_and_signatures_test.omg`: Psi + native verification suite.
 
-use invocations_and_parameter_domains.omg as cs_inv;
-use membership_domain_selections.omg as cs_mds;
-use runtime_callable_inventory.omg as cs_rci;
-use runtime_callables.omg as cs_rc;
-use signatures_and_lifetimes.omg as cs_sl;
+use invocations_and_parameter_domains.omg;
+use membership_domain_selections.omg;
+use runtime_callable_inventory.omg;
+use runtime_callables.omg;
+use signatures_and_lifetimes.omg;
 
 public machine cs_is_plain_qualified_identifier_path(
     path_bytes: @[u8]
 ) -> bool8 {
-    |cs_inv|::is_plain_qualified_identifier_path(path_bytes)
+    |invocations_and_parameter_domains|::is_plain_qualified_identifier_path(path_bytes)
 }
 
 public machine cs_validate_holder_carrier_identities(
-    holders: @[|cs_mds|::HolderCarrierRow]
+    holders: @[|membership_domain_selections|::HolderCarrierRow]
 ) -> u32 {
-    |cs_mds|::validate_holder_carrier_identities(holders)
+    |membership_domain_selections|::validate_holder_carrier_identities(holders)
 }
 
 public machine cs_insert_scope_sorted_inline(
@@ -32,18 +32,19 @@ public machine cs_insert_scope_sorted_inline(
     extra: @mutable [u32],
     extra_len: u64,
     scope: u32
-) -> |cs_rci|::ScopeInsertResult
-    requires extra_len < extra.length {
-    |cs_rci|::insert_scope_sorted_inline(first, extra, extra_len, scope)
+) -> |runtime_callable_inventory|::ScopeInsertResult
+    requires extra_len < extra.length
+{
+    |runtime_callable_inventory|::insert_scope_sorted_inline(first, extra, extra_len, scope)
 }
 
 public machine cs_verify_named_implementation_namespace_path(
-    nodes: @[|cs_rci|::NamespaceSymbolNode],
+    nodes: @[|runtime_callable_inventory|::NamespaceSymbolNode],
     members: @[u32],
     head_symbol: u32,
     path_symbol: u32
-) -> |cs_rci|::ImplPathOutcome {
-    |cs_rci|::verify_named_implementation_namespace_path(nodes, members, head_symbol, path_symbol)
+) -> |runtime_callable_inventory|::ImplPathOutcome {
+    |runtime_callable_inventory|::verify_named_implementation_namespace_path(nodes, members, head_symbol, path_symbol)
 }
 
 public machine cs_assign_call_use_contract(
@@ -52,8 +53,14 @@ public machine cs_assign_call_use_contract(
     previous_assigned_valid: bool8,
     previous_assigned_contract: u32,
     resolved_contract: u32
-) -> |cs_rci|::BindUseOutcome {
-    |cs_rci|::assign_call_use_contract(is_new_use, existing_binding_valid, previous_assigned_valid, previous_assigned_contract, resolved_contract)
+) -> |runtime_callable_inventory|::BindUseOutcome {
+    |runtime_callable_inventory|::assign_call_use_contract(
+        is_new_use,
+        existing_binding_valid,
+        previous_assigned_valid,
+        previous_assigned_contract,
+        resolved_contract
+    )
 }
 
 public machine cs_classify_named_requirement_contract_eligibility(
@@ -61,17 +68,18 @@ public machine cs_classify_named_requirement_contract_eligibility(
     has_lifetime_parameters: bool8,
     trait_type_param_kinds: @[u32]
 ) -> u32 {
-    |cs_rc|::classify_named_requirement_contract_eligibility(owner_matches_lexical_owner, has_lifetime_parameters, trait_type_param_kinds)
+    |runtime_callables|::classify_named_requirement_contract_eligibility(owner_matches_lexical_owner, has_lifetime_parameters, trait_type_param_kinds)
 }
 
 public machine cs_bind_invocation_lifetime_slots(
     signature_symbol: u32,
     parameters: @[u32],
     tags: @[u32],
-    retained: @[|cs_sl|::LifetimeIdentityRow],
-    regions: @mutable [|cs_sl|::LifetimeIdentityRow]
-) -> |cs_sl|::LifetimeBindResult
+    retained: @[|signatures_and_lifetimes|::LifetimeIdentityRow],
+    regions: @mutable [|signatures_and_lifetimes|::LifetimeIdentityRow]
+) -> |signatures_and_lifetimes|::LifetimeBindResult
     requires parameters.length <= 4294967296u64
-    requires tags.length <= regions.length {
-    |cs_sl|::bind_invocation_lifetime_slots(signature_symbol, parameters, tags, retained, regions)
+    requires tags.length <= regions.length
+{
+    |signatures_and_lifetimes|::bind_invocation_lifetime_slots(signature_symbol, parameters, tags, retained, regions)
 }

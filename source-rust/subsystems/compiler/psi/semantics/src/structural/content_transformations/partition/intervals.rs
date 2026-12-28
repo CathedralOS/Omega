@@ -414,9 +414,9 @@ mod bounds_table_tests {
 
         // Mutual atom orders populate `equal` past inline threshold.
         for step in (1..=20u64).rev() {
-            let a = math_var(step);
-            let b = math_var(step + 100);
-            bounds.order(b, a);
+            let first_term = math_var(step);
+            let second_term = math_var(step + 100);
+            bounds.order(second_term, first_term);
         }
         assert!(bounds.equal.entries.is_promoted());
         assert_eq!(

@@ -96,20 +96,20 @@ public data CopyRemovalAdmission [copy] {
 }
 
 machine find_inst_by_id(
-    insts: @[SelectedInstruction],
-    inst_id: u32,
-    inst_index: u64
+    instructions: @[SelectedInstruction],
+    instruction_id: u32,
+    instruction_index: u64
 ) -> u64
-    requires inst_index <= insts.length
-    terminates by insts.length - inst_index
+    requires instruction_index <= instructions.length
+    terminates by instructions.length - instruction_index
 {
-    let outcome: u64 = match inst_index >= insts.length {
-        true -> insts.length,
+    let outcome: u64 = match instruction_index >= instructions.length {
+        true -> instructions.length,
         _ -> {
-            let inst: SelectedInstruction = insts[inst_index];
-            match !inst.is_terminator && inst.id == inst_id {
-                true -> inst_index,
-                _ -> find_inst_by_id(insts, inst_id, inst_index + 1u64)
+            let instruction: SelectedInstruction = instructions[instruction_index];
+            match !instruction.is_terminator && instruction.id == instruction_id {
+                true -> instruction_index,
+                _ -> find_inst_by_id(instructions, instruction_id, instruction_index + 1u64)
             }
         }
     };
@@ -117,19 +117,19 @@ machine find_inst_by_id(
 }
 
 machine find_vreg_by_id(
-    vregs: @[VirtualRegister],
-    vreg_id: u32,
-    vreg_index: u64
+    virtual_registers: @[VirtualRegister],
+    virtual_register_id: u32,
+    virtual_register_index: u64
 ) -> u64
-    requires vreg_index <= vregs.length
-    terminates by vregs.length - vreg_index
+    requires virtual_register_index <= virtual_registers.length
+    terminates by virtual_registers.length - virtual_register_index
 {
-    let outcome: u64 = match vreg_index >= vregs.length {
-        true -> vregs.length,
+    let outcome: u64 = match virtual_register_index >= virtual_registers.length {
+        true -> virtual_registers.length,
         _ -> {
-            match vregs[vreg_index].id == vreg_id {
-                true -> vreg_index,
-                _ -> find_vreg_by_id(vregs, vreg_id, vreg_index + 1u64)
+            match virtual_registers[virtual_register_index].id == virtual_register_id {
+                true -> virtual_register_index,
+                _ -> find_vreg_by_id(virtual_registers, virtual_register_id, virtual_register_index + 1u64)
             }
         }
     };
@@ -137,25 +137,25 @@ machine find_vreg_by_id(
 }
 
 machine other_origin_mentions(
-    vregs: @[VirtualRegister],
+    virtual_registers: @[VirtualRegister],
     skip_index: u64,
     copy_id: u32,
-    output_vreg: u32,
-    vreg_index: u64
+    output_virtual_register: u32,
+    virtual_register_index: u64
 ) -> bool8
-    requires vreg_index <= vregs.length
-    terminates by vregs.length - vreg_index
+    requires virtual_register_index <= virtual_registers.length
+    terminates by virtual_registers.length - virtual_register_index
 {
-    let outcome: bool8 = match vreg_index >= vregs.length {
+    let outcome: bool8 = match virtual_register_index >= virtual_registers.length {
         true -> false,
         _ -> {
-            let register: VirtualRegister = vregs[vreg_index];
-            let hit: bool8 = vreg_index != skip_index && ((register.origin_kind == ORIGIN_INSTRUCTION_RESULT || register.origin_kind == ORIGIN_INSTRUCTION_SCRATCH)
+            let register: VirtualRegister = virtual_registers[virtual_register_index];
+            let hit: bool8 = virtual_register_index != skip_index && ((register.origin_kind == ORIGIN_INSTRUCTION_RESULT || register.origin_kind == ORIGIN_INSTRUCTION_SCRATCH)
                 && register.origin_instruction == copy_id || register.origin_kind == ORIGIN_SPILL_ADDRESS && (register.origin_instruction == copy_id
-                || register.origin_subject_vreg == output_vreg));
+                || register.origin_subject_vreg == output_virtual_register));
             match hit {
                 true -> true,
-                _ -> other_origin_mentions(vregs, skip_index, copy_id, output_vreg, vreg_index + 1u64)
+                _ -> other_origin_mentions(virtual_registers, skip_index, copy_id, output_virtual_register, virtual_register_index + 1u64)
             }
         }
     };
@@ -164,7 +164,7 @@ machine other_origin_mentions(
 
 machine any_spill_slot_mentions(
     slots: @[u32],
-    vreg: u32,
+    virtual_register: u32,
     slot_index: u64
 ) -> bool8
     requires slot_index <= slots.length
@@ -173,9 +173,9 @@ machine any_spill_slot_mentions(
     let outcome: bool8 = match slot_index >= slots.length {
         true -> false,
         _ -> {
-            match slots[slot_index] == vreg {
+            match slots[slot_index] == virtual_register {
                 true -> true,
-                _ -> any_spill_slot_mentions(slots, vreg, slot_index + 1u64)
+                _ -> any_spill_slot_mentions(slots, virtual_register, slot_index + 1u64)
             }
         }
     };
@@ -184,7 +184,7 @@ machine any_spill_slot_mentions(
 
 machine any_successor_mentions(
     bindings: @[SuccessorBinding],
-    vreg: u32,
+    virtual_register: u32,
     binding_index: u64
 ) -> bool8
     requires binding_index <= bindings.length
@@ -194,11 +194,11 @@ machine any_successor_mentions(
         true -> false,
         _ -> {
             let right: SuccessorBinding = bindings[binding_index];
-            let hit: bool8 = (right.has_argument && right.argument_vreg == vreg) || (right.has_parameter && right.parameter_vreg == vreg) || (right.has_local_spill_vreg
-                && right.local_spill_vreg == vreg) || (right.has_borrowed_case_pointer && right.borrowed_case_pointer_vreg == vreg);
+            let hit: bool8 = (right.has_argument && right.argument_vreg == virtual_register) || (right.has_parameter && right.parameter_vreg == virtual_register)
+                || (right.has_local_spill_vreg && right.local_spill_vreg == virtual_register) || (right.has_borrowed_case_pointer && right.borrowed_case_pointer_vreg == virtual_register);
             match hit {
                 true -> true,
-                _ -> any_successor_mentions(bindings, vreg, binding_index + 1u64)
+                _ -> any_successor_mentions(bindings, virtual_register, binding_index + 1u64)
             }
         }
     };
@@ -220,62 +220,70 @@ data CollectUsesResult [copy] {
 
 machine scan_inst_operands_for_output(
     operands: @[SelectedOperand],
-    op_end: u64,
-    op_index: u64,
-    inst_idx: u64,
+    operand_end: u64,
+    operand_index: u64,
+    instruction_index: u64,
     same_block: bool8,
     after_copy: bool8,
-    inst_pos: u32,
-    output_vreg: u32,
+    instruction_position: u32,
+    output_virtual_register: u32,
     input_class: u16,
-    out_uses: @mutable [CopyUse],
-    uses_len: u64,
-    last_pos: u32
+    output_uses: @mutable [CopyUse],
+    uses_length: u64,
+    last_position: u32
 ) -> CollectUsesResult
-    requires op_index <= op_end
-    requires op_end <= operands.length
-    terminates by op_end - op_index
+    requires operand_index <= operand_end
+    requires operand_end <= operands.length
+    terminates by operand_end - operand_index
 {
-    let outcome: CollectUsesResult = match op_index >= op_end {
-        true -> CollectUsesResult { ok: true, uses_len: uses_len, last_position: last_pos },
+    let outcome: CollectUsesResult = match operand_index >= operand_end {
+        true -> CollectUsesResult {
+                ok: true,
+                uses_len: uses_length,
+                last_position: last_position
+            },
         _ -> {
-            let operation: SelectedOperand = operands[op_index];
-            match operation.virtual_register != output_vreg {
+            let operand: SelectedOperand = operands[operand_index];
+            match operand.virtual_register != output_virtual_register {
                 true ->
                     scan_inst_operands_for_output(
                         operands,
-                        op_end,
-                        op_index + 1u64,
-                        inst_idx,
+                        operand_end,
+                        operand_index + 1u64,
+                        instruction_index,
                         same_block,
                         after_copy,
-                        inst_pos,
-                        output_vreg,
+                        instruction_position,
+                        output_virtual_register,
                         input_class,
-                        out_uses,
-                        uses_len,
-                        last_pos
+                        output_uses,
+                        uses_length,
+                        last_position
                     ),
                 _ -> {
-                    let valid: bool8 = same_block && after_copy && operation.access == ACCESS_USE && !operation.has_fixed_view && !operation.has_tied_to
-                        && !operation.early_clobber && operation.reg_class == input_class;
-                    match !valid || uses_len >= out_uses.length {
-                        true -> CollectUsesResult { ok: false, uses_len: uses_len, last_position: last_pos },
+                    let valid: bool8 = same_block && after_copy && operand.access == ACCESS_USE && !operand.has_fixed_view && !operand.has_tied_to
+                        && !operand.early_clobber && operand.reg_class == input_class;
+                    match !valid || uses_length >= output_uses.length {
+                        true -> CollectUsesResult {
+                                ok: false,
+                                uses_len: uses_length,
+                                last_position: last_position
+                            },
                         _ -> {
-                            out_uses[uses_len] = CopyUse { inst_index: inst_idx, operand_index: op_index };
-                            let next_last: u32 = max_u32(last_pos, inst_pos);
+                            output_uses[uses_length] = CopyUse { inst_index: instruction_index, operand_index: operand_index };
+                            let next_last: u32 = max_u32(last_position, instruction_position);
                             scan_inst_operands_for_output(
                                 operands,
-                                op_end,
-                                op_index + 1u64,
-                                inst_idx,
+                                operand_end,
+                                operand_index + 1u64,
+                                instruction_index,
                                 same_block,
                                 after_copy,
-                                inst_pos,
-                                output_vreg,
+                                instruction_position,
+                                output_virtual_register,
                                 input_class,
-                                out_uses,
-                                uses_len + 1u64,
+                                output_uses,
+                                uses_length + 1u64,
                                 next_last
                             )
                         }
@@ -298,76 +306,88 @@ machine max_u32(
 }
 
 machine collect_copy_uses(
-    insts: @[SelectedInstruction],
+    instructions: @[SelectedInstruction],
     operands: @[SelectedOperand],
-    copy_inst_index: u64,
+    copy_instruction_index: u64,
     copy_block_index: u32,
     copy_position: u32,
-    output_vreg: u32,
+    output_virtual_register: u32,
     input_class: u16,
-    inst_index: u64,
-    out_uses: @mutable [CopyUse],
-    uses_len: u64,
-    last_pos: u32
+    instruction_index: u64,
+    output_uses: @mutable [CopyUse],
+    uses_length: u64,
+    last_position: u32
 ) -> CollectUsesResult
-    requires inst_index <= insts.length
-    terminates by insts.length - inst_index
+    requires instruction_index <= instructions.length
+    terminates by instructions.length - instruction_index
 {
-    let selected_outcome: CollectUsesResult = match inst_index >= insts.length {
-        true -> CollectUsesResult { ok: true, uses_len: uses_len, last_position: last_pos },
+    let selected_outcome: CollectUsesResult = match instruction_index >= instructions.length {
+        true -> CollectUsesResult {
+                ok: true,
+                uses_len: uses_length,
+                last_position: last_position
+            },
         _ -> {
-            let inst: SelectedInstruction = insts[inst_index];
-            match inst.has_local_spill_slot && inst.local_spill_vreg == output_vreg {
-                true -> CollectUsesResult { ok: false, uses_len: uses_len, last_position: last_pos },
+            let instruction: SelectedInstruction = instructions[instruction_index];
+            match instruction.has_local_spill_slot && instruction.local_spill_vreg == output_virtual_register {
+                true -> CollectUsesResult {
+                        ok: false,
+                        uses_len: uses_length,
+                        last_position: last_position
+                    },
                 _ -> {
-                    match inst_index == copy_inst_index {
+                    match instruction_index == copy_instruction_index {
                         true ->
                             collect_copy_uses(
-                                insts,
+                                instructions,
                                 operands,
-                                copy_inst_index,
+                                copy_instruction_index,
                                 copy_block_index,
                                 copy_position,
-                                output_vreg,
+                                output_virtual_register,
                                 input_class,
-                                inst_index + 1u64,
-                                out_uses,
-                                uses_len,
-                                last_pos
+                                instruction_index + 1u64,
+                                output_uses,
+                                uses_length,
+                                last_position
                             ),
                         _ -> {
-                            let start: u64 = inst.operands_start as u64;
-                            let byte_length: u64 = inst.operands_len as u64;
+                            let start: u64 = instruction.operands_start as u64;
+                            let byte_length: u64 = instruction.operands_len as u64;
                             match start > operands.length || byte_length > operands.length - start {
-                                true -> CollectUsesResult { ok: false, uses_len: uses_len, last_position: last_pos },
+                                true -> CollectUsesResult {
+                                        ok: false,
+                                        uses_len: uses_length,
+                                        last_position: last_position
+                                    },
                                 _ -> {
                                     let outcome: CollectUsesResult = scan_inst_operands_for_output(
                                         operands,
                                         start + byte_length,
                                         start,
-                                        inst_index,
-                                        inst.block_index == copy_block_index,
-                                        inst.position > copy_position,
-                                        inst.position,
-                                        output_vreg,
+                                        instruction_index,
+                                        instruction.block_index == copy_block_index,
+                                        instruction.position > copy_position,
+                                        instruction.position,
+                                        output_virtual_register,
                                         input_class,
-                                        out_uses,
-                                        uses_len,
-                                        last_pos
+                                        output_uses,
+                                        uses_length,
+                                        last_position
                                     );
                                     match !outcome.ok {
                                         true -> outcome,
                                         _ ->
                                             collect_copy_uses(
-                                                insts,
+                                                instructions,
                                                 operands,
-                                                copy_inst_index,
+                                                copy_instruction_index,
                                                 copy_block_index,
                                                 copy_position,
-                                                output_vreg,
+                                                output_virtual_register,
                                                 input_class,
-                                                inst_index + 1u64,
-                                                out_uses,
+                                                instruction_index + 1u64,
+                                                output_uses,
                                                 outcome.uses_len,
                                                 outcome.last_position
                                             )
@@ -385,21 +405,21 @@ machine collect_copy_uses(
 
 machine operand_redefines_vreg(
     operands: @[SelectedOperand],
-    op_end: u64,
-    op_index: u64,
-    vreg: u32
+    operand_end: u64,
+    operand_index: u64,
+    virtual_register: u32
 ) -> bool8
-    requires op_index <= op_end
-    requires op_end <= operands.length
-    terminates by op_end - op_index
+    requires operand_index <= operand_end
+    requires operand_end <= operands.length
+    terminates by operand_end - operand_index
 {
-    let outcome: bool8 = match op_index >= op_end {
+    let outcome: bool8 = match operand_index >= operand_end {
         true -> false,
         _ -> {
-            let operation: SelectedOperand = operands[op_index];
-            match operation.access != ACCESS_USE && operation.virtual_register == vreg {
+            let operand: SelectedOperand = operands[operand_index];
+            match operand.access != ACCESS_USE && operand.virtual_register == virtual_register {
                 true -> true,
-                _ -> operand_redefines_vreg(operands, op_end, op_index + 1u64, vreg)
+                _ -> operand_redefines_vreg(operands, operand_end, operand_index + 1u64, virtual_register)
             }
         }
     };
@@ -407,33 +427,44 @@ machine operand_redefines_vreg(
 }
 
 machine intervening_redefinition(
-    insts: @[SelectedInstruction],
+    instructions: @[SelectedInstruction],
     operands: @[SelectedOperand],
     block_index: u32,
-    after_pos: u32,
-    before_pos: u32,
-    vreg: u32,
-    inst_index: u64
+    after_position: u32,
+    before_position: u32,
+    virtual_register: u32,
+    instruction_index: u64
 ) -> bool8
-    requires inst_index <= insts.length
-    terminates by insts.length - inst_index
+    requires instruction_index <= instructions.length
+    terminates by instructions.length - instruction_index
 {
-    let outcome: bool8 = match inst_index >= insts.length {
+    let outcome: bool8 = match instruction_index >= instructions.length {
         true -> false,
         _ -> {
-            let inst: SelectedInstruction = insts[inst_index];
-            let in_window: bool8 = inst.block_index == block_index && !inst.is_terminator && inst.position > after_pos && inst.position < before_pos;
+            let instruction: SelectedInstruction = instructions[instruction_index];
+            let in_window: bool8 = instruction.block_index == block_index && !instruction.is_terminator && instruction.position > after_position
+                && instruction.position < before_position;
             match !in_window {
-                true -> intervening_redefinition(insts, operands, block_index, after_pos, before_pos, vreg, inst_index + 1u64),
+                true ->
+                    intervening_redefinition(instructions, operands, block_index, after_position, before_position, virtual_register, instruction_index + 1u64),
                 _ -> {
-                    let start: u64 = inst.operands_start as u64;
-                    let byte_length: u64 = inst.operands_len as u64;
+                    let start: u64 = instruction.operands_start as u64;
+                    let byte_length: u64 = instruction.operands_len as u64;
                     match start > operands.length || byte_length > operands.length - start {
                         true -> true,
                         _ -> {
-                            match operand_redefines_vreg(operands, start + byte_length, start, vreg) {
+                            match operand_redefines_vreg(operands, start + byte_length, start, virtual_register) {
                                 true -> true,
-                                _ -> intervening_redefinition(insts, operands, block_index, after_pos, before_pos, vreg, inst_index + 1u64)
+                                _ ->
+                                    intervening_redefinition(
+                                        instructions,
+                                        operands,
+                                        block_index,
+                                        after_position,
+                                        before_position,
+                                        virtual_register,
+                                        instruction_index + 1u64
+                                    )
                             }
                         }
                     }
@@ -446,19 +477,19 @@ machine intervening_redefinition(
 
 machine operand_has_any_write(
     operands: @[SelectedOperand],
-    op_end: u64,
-    op_index: u64
+    operand_end: u64,
+    operand_index: u64
 ) -> bool8
-    requires op_index <= op_end
-    requires op_end <= operands.length
-    terminates by op_end - op_index
+    requires operand_index <= operand_end
+    requires operand_end <= operands.length
+    terminates by operand_end - operand_index
 {
-    let outcome: bool8 = match op_index >= op_end {
+    let outcome: bool8 = match operand_index >= operand_end {
         true -> false,
         _ -> {
-            match operands[op_index].access != ACCESS_USE {
+            match operands[operand_index].access != ACCESS_USE {
                 true -> true,
-                _ -> operand_has_any_write(operands, op_end, op_index + 1u64)
+                _ -> operand_has_any_write(operands, operand_end, operand_index + 1u64)
             }
         }
     };
@@ -466,32 +497,33 @@ machine operand_has_any_write(
 }
 
 machine has_any_intervening_def(
-    insts: @[SelectedInstruction],
+    instructions: @[SelectedInstruction],
     operands: @[SelectedOperand],
     block_index: u32,
-    after_pos: u32,
-    before_pos: u32,
-    inst_index: u64
+    after_position: u32,
+    before_position: u32,
+    instruction_index: u64
 ) -> bool8
-    requires inst_index <= insts.length
-    terminates by insts.length - inst_index
+    requires instruction_index <= instructions.length
+    terminates by instructions.length - instruction_index
 {
-    let outcome: bool8 = match inst_index >= insts.length {
+    let outcome: bool8 = match instruction_index >= instructions.length {
         true -> false,
         _ -> {
-            let inst: SelectedInstruction = insts[inst_index];
-            let in_window: bool8 = inst.block_index == block_index && !inst.is_terminator && inst.position > after_pos && inst.position < before_pos;
+            let instruction: SelectedInstruction = instructions[instruction_index];
+            let in_window: bool8 = instruction.block_index == block_index && !instruction.is_terminator && instruction.position > after_position
+                && instruction.position < before_position;
             match !in_window {
-                true -> has_any_intervening_def(insts, operands, block_index, after_pos, before_pos, inst_index + 1u64),
+                true -> has_any_intervening_def(instructions, operands, block_index, after_position, before_position, instruction_index + 1u64),
                 _ -> {
-                    let start: u64 = inst.operands_start as u64;
-                    let byte_length: u64 = inst.operands_len as u64;
+                    let start: u64 = instruction.operands_start as u64;
+                    let byte_length: u64 = instruction.operands_len as u64;
                     match start > operands.length || byte_length > operands.length - start {
                         true -> true,
                         _ -> {
                             match operand_has_any_write(operands, start + byte_length, start) {
                                 true -> true,
-                                _ -> has_any_intervening_def(insts, operands, block_index, after_pos, before_pos, inst_index + 1u64)
+                                _ -> has_any_intervening_def(instructions, operands, block_index, after_position, before_position, instruction_index + 1u64)
                             }
                         }
                     }
@@ -547,13 +579,13 @@ data SameHomePassResult [copy] {
 }
 
 machine propagate_binding_edges(
-    vregs: @[VirtualRegister],
+    virtual_registers: @[VirtualRegister],
     bindings: @[SuccessorBinding],
     in_home: @mutable [bool8],
     index: u64,
     changed: bool8
 ) -> SameHomePassResult
-    requires vregs.length <= in_home.length
+    requires virtual_registers.length <= in_home.length
     requires index <= bindings.length
     terminates by bindings.length - index
 {
@@ -562,24 +594,24 @@ machine propagate_binding_edges(
         _ -> {
             let right: SuccessorBinding = bindings[index];
             match !(right.has_argument && right.has_parameter) {
-                true -> propagate_binding_edges(vregs, bindings, in_home, index + 1u64, changed),
+                true -> propagate_binding_edges(virtual_registers, bindings, in_home, index + 1u64, changed),
                 _ -> {
-                    let arg_idx: u64 = find_vreg_by_id(vregs, right.argument_vreg, 0u64);
-                    let param_idx: u64 = find_vreg_by_id(vregs, right.parameter_vreg, 0u64);
-                    match arg_idx >= vregs.length || param_idx >= vregs.length {
+                    let argument_index: u64 = find_vreg_by_id(virtual_registers, right.argument_vreg, 0u64);
+                    let parameter_index: u64 = find_vreg_by_id(virtual_registers, right.parameter_vreg, 0u64);
+                    match argument_index >= virtual_registers.length || parameter_index >= virtual_registers.length {
                         true -> SameHomePassResult { failed_closed: true, changed: false },
                         _ -> {
-                            let arg_in: bool8 = in_home[arg_idx];
-                            let param_in: bool8 = in_home[param_idx];
-                            let next_changed: bool8 = match arg_in != param_in {
+                            let argument_in: bool8 = in_home[argument_index];
+                            let parameter_in: bool8 = in_home[parameter_index];
+                            let next_changed: bool8 = match argument_in != parameter_in {
                                 true -> {
-                                    in_home[arg_idx] = true;
-                                    in_home[param_idx] = true;
+                                    in_home[argument_index] = true;
+                                    in_home[parameter_index] = true;
                                     true
                                 },
                                 false -> changed
                             };
-                            propagate_binding_edges(vregs, bindings, in_home, index + 1u64, next_changed)
+                            propagate_binding_edges(virtual_registers, bindings, in_home, index + 1u64, next_changed)
                         }
                     }
                 }
@@ -590,31 +622,31 @@ machine propagate_binding_edges(
 }
 
 machine propagate_inst_tied_edges(
-    vregs: @[VirtualRegister],
-    inst_ops: @[SelectedOperand],
+    virtual_registers: @[VirtualRegister],
+    instruction_operands: @[SelectedOperand],
     in_home: @mutable [bool8],
     offset: u64,
     changed: bool8
 ) -> SameHomePassResult
-    requires vregs.length <= in_home.length
-    requires offset <= inst_ops.length
-    terminates by inst_ops.length - offset
+    requires virtual_registers.length <= in_home.length
+    requires offset <= instruction_operands.length
+    terminates by instruction_operands.length - offset
 {
-    let outcome: SameHomePassResult = match offset >= inst_ops.length {
+    let outcome: SameHomePassResult = match offset >= instruction_operands.length {
         true -> SameHomePassResult { failed_closed: false, changed: changed },
         _ -> {
-            let operation: SelectedOperand = inst_ops[offset];
-            match !operation.has_tied_to {
-                true -> propagate_inst_tied_edges(vregs, inst_ops, in_home, offset + 1u64, changed),
+            let operand: SelectedOperand = instruction_operands[offset];
+            match !operand.has_tied_to {
+                true -> propagate_inst_tied_edges(virtual_registers, instruction_operands, in_home, offset + 1u64, changed),
                 _ -> {
-                    let tied_off: u64 = operation.tied_to as u64;
-                    match tied_off < inst_ops.length {
+                    let tied_offset: u64 = operand.tied_to as u64;
+                    match tied_offset < instruction_operands.length {
                         false -> SameHomePassResult { failed_closed: true, changed: false },
                         true -> {
-                            let other: SelectedOperand = inst_ops[tied_off];
-                            let a_idx: u64 = find_vreg_by_id(vregs, operation.virtual_register, 0u64);
-                            let b_idx: u64 = find_vreg_by_id(vregs, other.virtual_register, 0u64);
-                            match a_idx >= vregs.length || b_idx >= vregs.length {
+                            let other: SelectedOperand = instruction_operands[tied_offset];
+                            let a_idx: u64 = find_vreg_by_id(virtual_registers, operand.virtual_register, 0u64);
+                            let b_idx: u64 = find_vreg_by_id(virtual_registers, other.virtual_register, 0u64);
+                            match a_idx >= virtual_registers.length || b_idx >= virtual_registers.length {
                                 true -> SameHomePassResult { failed_closed: true, changed: false },
                                 _ -> {
                                     let a_in: bool8 = in_home[a_idx];
@@ -627,7 +659,7 @@ machine propagate_inst_tied_edges(
                                         },
                                         false -> changed
                                     };
-                                    propagate_inst_tied_edges(vregs, inst_ops, in_home, offset + 1u64, next_changed)
+                                    propagate_inst_tied_edges(virtual_registers, instruction_operands, in_home, offset + 1u64, next_changed)
                                 }
                             }
                         }
@@ -640,30 +672,30 @@ machine propagate_inst_tied_edges(
 }
 
 machine propagate_all_tied_edges(
-    insts: @[SelectedInstruction],
+    instructions: @[SelectedInstruction],
     operands: @[SelectedOperand],
-    vregs: @[VirtualRegister],
+    virtual_registers: @[VirtualRegister],
     in_home: @mutable [bool8],
-    inst_index: u64,
+    instruction_index: u64,
     changed: bool8
 ) -> SameHomePassResult
-    requires vregs.length <= in_home.length
-    requires inst_index <= insts.length
-    terminates by insts.length - inst_index
+    requires virtual_registers.length <= in_home.length
+    requires instruction_index <= instructions.length
+    terminates by instructions.length - instruction_index
 {
-    let outcome: SameHomePassResult = match inst_index >= insts.length {
+    let outcome: SameHomePassResult = match instruction_index >= instructions.length {
         true -> SameHomePassResult { failed_closed: false, changed: changed },
         _ -> {
-            let inst: SelectedInstruction = insts[inst_index];
-            let start: u64 = inst.operands_start as u64;
-            let byte_length: u64 = inst.operands_len as u64;
+            let instruction: SelectedInstruction = instructions[instruction_index];
+            let start: u64 = instruction.operands_start as u64;
+            let byte_length: u64 = instruction.operands_len as u64;
             match start > operands.length || byte_length > operands.length - start {
                 true -> SameHomePassResult { failed_closed: true, changed: false },
                 _ -> {
-                    let step: SameHomePassResult = propagate_inst_tied_edges(vregs, @operands[start..start + byte_length], in_home, 0u64, changed);
+                    let step: SameHomePassResult = propagate_inst_tied_edges(virtual_registers, @operands[start..start + byte_length], in_home, 0u64, changed);
                     match step.failed_closed {
                         true -> step,
-                        _ -> propagate_all_tied_edges(insts, operands, vregs, in_home, inst_index + 1u64, step.changed)
+                        _ -> propagate_all_tied_edges(instructions, operands, virtual_registers, in_home, instruction_index + 1u64, step.changed)
                     }
                 }
             }
@@ -673,30 +705,30 @@ machine propagate_all_tied_edges(
 }
 
 machine expand_input_home_class(
-    insts: @[SelectedInstruction],
+    instructions: @[SelectedInstruction],
     operands: @[SelectedOperand],
-    vregs: @[VirtualRegister],
+    virtual_registers: @[VirtualRegister],
     bindings: @[SuccessorBinding],
     in_home: @mutable [bool8],
     remaining_passes: u64
 ) -> bool8
-    requires vregs.length <= in_home.length
+    requires virtual_registers.length <= in_home.length
     terminates by remaining_passes
 {
     let outcome: bool8 = match remaining_passes == 0u64 {
         true -> true,
         _ -> {
-            let b_res: SameHomePassResult = propagate_binding_edges(vregs, bindings, in_home, 0u64, false);
+            let b_res: SameHomePassResult = propagate_binding_edges(virtual_registers, bindings, in_home, 0u64, false);
             match b_res.failed_closed {
                 true -> true,
                 _ -> {
-                    let t_res: SameHomePassResult = propagate_all_tied_edges(insts, operands, vregs, in_home, 0u64, b_res.changed);
+                    let t_res: SameHomePassResult = propagate_all_tied_edges(instructions, operands, virtual_registers, in_home, 0u64, b_res.changed);
                     match t_res.failed_closed {
                         true -> true,
                         _ -> {
                             match !t_res.changed {
                                 true -> false,
-                                _ -> expand_input_home_class(insts, operands, vregs, bindings, in_home, remaining_passes - 1u64)
+                                _ -> expand_input_home_class(instructions, operands, virtual_registers, bindings, in_home, remaining_passes - 1u64)
                             }
                         }
                     }
@@ -709,30 +741,30 @@ machine expand_input_home_class(
 
 machine operand_redefines_home(
     operands: @[SelectedOperand],
-    vregs: @[VirtualRegister],
+    virtual_registers: @[VirtualRegister],
     in_home: @[bool8],
-    op_end: u64,
-    op_index: u64
+    operand_end: u64,
+    operand_index: u64
 ) -> bool8
-    requires vregs.length <= in_home.length
-    requires op_index <= op_end
-    requires op_end <= operands.length
-    terminates by op_end - op_index
+    requires virtual_registers.length <= in_home.length
+    requires operand_index <= operand_end
+    requires operand_end <= operands.length
+    terminates by operand_end - operand_index
 {
-    let outcome: bool8 = match op_index >= op_end {
+    let outcome: bool8 = match operand_index >= operand_end {
         true -> false,
         _ -> {
-            let operation: SelectedOperand = operands[op_index];
-            match operation.access == ACCESS_USE {
-                true -> operand_redefines_home(operands, vregs, in_home, op_end, op_index + 1u64),
+            let operand: SelectedOperand = operands[operand_index];
+            match operand.access == ACCESS_USE {
+                true -> operand_redefines_home(operands, virtual_registers, in_home, operand_end, operand_index + 1u64),
                 _ -> {
-                    let reg_idx: u64 = find_vreg_by_id(vregs, operation.virtual_register, 0u64);
-                    match reg_idx >= vregs.length {
+                    let register_index: u64 = find_vreg_by_id(virtual_registers, operand.virtual_register, 0u64);
+                    match register_index >= virtual_registers.length {
                         true -> true,
                         _ -> {
-                            match in_home[reg_idx] {
+                            match in_home[register_index] {
                                 true -> true,
-                                _ -> operand_redefines_home(operands, vregs, in_home, op_end, op_index + 1u64)
+                                _ -> operand_redefines_home(operands, virtual_registers, in_home, operand_end, operand_index + 1u64)
                             }
                         }
                     }
@@ -744,35 +776,56 @@ machine operand_redefines_home(
 }
 
 machine intervening_home_redefinition_scan(
-    insts: @[SelectedInstruction],
+    instructions: @[SelectedInstruction],
     operands: @[SelectedOperand],
-    vregs: @[VirtualRegister],
+    virtual_registers: @[VirtualRegister],
     in_home: @[bool8],
     block_index: u32,
-    after_pos: u32,
-    before_pos: u32,
-    inst_index: u64
+    after_position: u32,
+    before_position: u32,
+    instruction_index: u64
 ) -> bool8
-    requires vregs.length <= in_home.length
-    requires inst_index <= insts.length
-    terminates by insts.length - inst_index
+    requires virtual_registers.length <= in_home.length
+    requires instruction_index <= instructions.length
+    terminates by instructions.length - instruction_index
 {
-    let outcome: bool8 = match inst_index >= insts.length {
+    let outcome: bool8 = match instruction_index >= instructions.length {
         true -> false,
         _ -> {
-            let inst: SelectedInstruction = insts[inst_index];
-            let in_window: bool8 = inst.block_index == block_index && !inst.is_terminator && inst.position > after_pos && inst.position < before_pos;
+            let instruction: SelectedInstruction = instructions[instruction_index];
+            let in_window: bool8 = instruction.block_index == block_index && !instruction.is_terminator && instruction.position > after_position
+                && instruction.position < before_position;
             match !in_window {
-                true -> intervening_home_redefinition_scan(insts, operands, vregs, in_home, block_index, after_pos, before_pos, inst_index + 1u64),
+                true ->
+                    intervening_home_redefinition_scan(
+                        instructions,
+                        operands,
+                        virtual_registers,
+                        in_home,
+                        block_index,
+                        after_position,
+                        before_position,
+                        instruction_index + 1u64
+                    ),
                 _ -> {
-                    let start: u64 = inst.operands_start as u64;
-                    let byte_length: u64 = inst.operands_len as u64;
+                    let start: u64 = instruction.operands_start as u64;
+                    let byte_length: u64 = instruction.operands_len as u64;
                     match start > operands.length || byte_length > operands.length - start {
                         true -> true,
                         _ -> {
-                            match operand_redefines_home(operands, vregs, in_home, start + byte_length, start) {
+                            match operand_redefines_home(operands, virtual_registers, in_home, start + byte_length, start) {
                                 true -> true,
-                                _ -> intervening_home_redefinition_scan(insts, operands, vregs, in_home, block_index, after_pos, before_pos, inst_index + 1u64)
+                                _ ->
+                                    intervening_home_redefinition_scan(
+                                        instructions,
+                                        operands,
+                                        virtual_registers,
+                                        in_home,
+                                        block_index,
+                                        after_position,
+                                        before_position,
+                                        instruction_index + 1u64
+                                    )
                             }
                         }
                     }
@@ -784,54 +837,54 @@ machine intervening_home_redefinition_scan(
 }
 
 machine intervening_same_home_redefinition_into(
-    insts: @[SelectedInstruction],
+    instructions: @[SelectedInstruction],
     operands: @[SelectedOperand],
-    vregs: @[VirtualRegister],
+    virtual_registers: @[VirtualRegister],
     successor_bindings: @[SuccessorBinding],
     block_index: u32,
-    after_pos: u32,
-    before_pos: u32,
-    input_vreg: u32,
+    after_position: u32,
+    before_position: u32,
+    input_virtual_register: u32,
     in_home_scratch: @mutable [bool8]
 ) -> bool8 {
-    let outcome: bool8 = match !has_any_intervening_def(insts, operands, block_index, after_pos, before_pos, 0u64) {
+    let outcome: bool8 = match !has_any_intervening_def(instructions, operands, block_index, after_position, before_position, 0u64) {
         true -> false,
         _ -> {
-            match intervening_redefinition(insts, operands, block_index, after_pos, before_pos, input_vreg, 0u64) {
+            match intervening_redefinition(instructions, operands, block_index, after_position, before_position, input_virtual_register, 0u64) {
                 true -> true,
                 _ -> {
                     let has_edges: bool8 = bindings_have_same_home_edge(successor_bindings, 0u64) || operands_have_tied_edge(operands, 0u64);
                     match !has_edges {
                         true -> false,
                         _ -> {
-                            match vregs.length > in_home_scratch.length || vregs.length == 18446744073709551615u64 {
+                            match virtual_registers.length > in_home_scratch.length || virtual_registers.length == 18446744073709551615u64 {
                                 true -> true,
                                 _ -> {
-                                    let input_idx: u64 = find_vreg_by_id(vregs, input_vreg, 0u64);
-                                    match input_idx >= vregs.length {
+                                    let input_index: u64 = find_vreg_by_id(virtual_registers, input_virtual_register, 0u64);
+                                    match input_index >= virtual_registers.length {
                                         true -> true,
                                         _ -> {
-                                            clear_home_flags(in_home_scratch, vregs.length, 0u64);
-                                            in_home_scratch[input_idx] = true;
+                                            clear_home_flags(in_home_scratch, virtual_registers.length, 0u64);
+                                            in_home_scratch[input_index] = true;
                                             let failed: bool8 = expand_input_home_class(
-                                                insts,
+                                                instructions,
                                                 operands,
-                                                vregs,
+                                                virtual_registers,
                                                 successor_bindings,
                                                 in_home_scratch,
-                                                vregs.length + 1u64
+                                                virtual_registers.length + 1u64
                                             );
                                             match failed {
                                                 true -> true,
                                                 _ ->
                                                     intervening_home_redefinition_scan(
-                                                        insts,
+                                                        instructions,
                                                         operands,
-                                                        vregs,
+                                                        virtual_registers,
                                                         @in_home_scratch[..],
                                                         block_index,
-                                                        after_pos,
-                                                        before_pos,
+                                                        after_position,
+                                                        before_position,
                                                         0u64
                                                     )
                                             }
@@ -887,18 +940,18 @@ machine checked_add5_u64(
     depth: u64,
     entry: u64
 ) -> CheckedU64 {
-    let s1: CheckedU64 = checked_add_u64(left, right);
-    let outcome: CheckedU64 = match !s1.ok {
-        true -> s1,
+    let checked_add_1: CheckedU64 = checked_add_u64(left, right);
+    let outcome: CheckedU64 = match !checked_add_1.ok {
+        true -> checked_add_1,
         _ -> {
-            let s2: CheckedU64 = checked_add_u64(s1.value, count);
-            match !s2.ok {
-                true -> s2,
+            let checked_add_2: CheckedU64 = checked_add_u64(checked_add_1.value, count);
+            match !checked_add_2.ok {
+                true -> checked_add_2,
                 _ -> {
-                    let s3: CheckedU64 = checked_add_u64(s2.value, depth);
-                    match !s3.ok {
-                        true -> s3,
-                        _ -> checked_add_u64(s3.value, entry)
+                    let checked_add_3: CheckedU64 = checked_add_u64(checked_add_2.value, depth);
+                    match !checked_add_3.ok {
+                        true -> checked_add_3,
+                        _ -> checked_add_u64(checked_add_3.value, entry)
                     }
                 }
             }
@@ -935,23 +988,23 @@ public machine admit_copy_removal_into(
     out_uses: @mutable [CopyUse],
     in_home_scratch: @mutable [bool8]
 ) -> CopyRemovalAdmission {
-    let copy_idx: u64 = find_inst_by_id(insts, copy_id, 0u64);
-    let outcome: CopyRemovalAdmission = match copy_idx >= insts.length {
+    let copy_index: u64 = find_inst_by_id(insts, copy_id, 0u64);
+    let outcome: CopyRemovalAdmission = match copy_index >= insts.length {
         true -> copy_err(COPY_ERR_SOURCE_MISMATCH),
         _ -> {
-            let copy_inst: SelectedInstruction = insts[copy_idx];
-            match copy_inst.kind != KIND_COPY_I64 || copy_inst.operands_len != 2u32 {
+            let copy_instruction: SelectedInstruction = insts[copy_index];
+            match copy_instruction.kind != KIND_COPY_I64 || copy_instruction.operands_len != 2u32 {
                 true -> copy_err(COPY_ERR_UNSUPPORTED_INSTRUCTION),
                 _ -> {
-                    let start: u64 = copy_inst.operands_start as u64;
+                    let start: u64 = copy_instruction.operands_start as u64;
                     match operands.length < 2u64 || start > operands.length - 2u64 {
                         true -> copy_err(COPY_ERR_UNSUPPORTED_INSTRUCTION),
                         _ -> {
-                            let in_op: SelectedOperand = operands[start];
-                            let out_op: SelectedOperand = operands[start + 1u64];
-                            let pair_ok: bool8 = in_op.operand == 0u16 && in_op.access == ACCESS_USE && !in_op.has_fixed_view && !in_op.has_tied_to
-                                && !in_op.early_clobber && out_op.operand == 1u16 && out_op.access == ACCESS_DEF && !out_op.has_fixed_view && !out_op.has_tied_to
-                                && !out_op.early_clobber;
+                            let in_operand: SelectedOperand = operands[start];
+                            let output_operand: SelectedOperand = operands[start + 1u64];
+                            let pair_ok: bool8 = in_operand.operand == 0u16 && in_operand.access == ACCESS_USE && !in_operand.has_fixed_view && !in_operand.has_tied_to
+                                && !in_operand.early_clobber && output_operand.operand == 1u16 && output_operand.access == ACCESS_DEF && !output_operand.has_fixed_view
+                                && !output_operand.has_tied_to && !output_operand.early_clobber;
                             match !pair_ok {
                                 true -> copy_err(COPY_ERR_UNSUPPORTED_INSTRUCTION),
                                 _ ->
@@ -961,10 +1014,10 @@ public machine admit_copy_removal_into(
                                         vregs,
                                         spill_slots,
                                         successor_bindings,
-                                        copy_idx,
-                                        copy_inst,
-                                        in_op.virtual_register,
-                                        out_op.virtual_register,
+                                        copy_index,
+                                        copy_instruction,
+                                        in_operand.virtual_register,
+                                        output_operand.virtual_register,
                                         base_scan_steps,
                                         budget_limit,
                                         out_uses,
@@ -981,60 +1034,62 @@ public machine admit_copy_removal_into(
 }
 
 machine admit_copy_after_pair(
-    insts: @[SelectedInstruction],
+    instructions: @[SelectedInstruction],
     operands: @[SelectedOperand],
-    vregs: @[VirtualRegister],
+    virtual_registers: @[VirtualRegister],
     spill_slots: @[u32],
     successor_bindings: @[SuccessorBinding],
-    copy_idx: u64,
-    copy_inst: SelectedInstruction,
-    input_vreg: u32,
-    output_vreg: u32,
+    copy_index: u64,
+    copy_instruction: SelectedInstruction,
+    input_virtual_register: u32,
+    output_virtual_register: u32,
     base_scan_steps: u64,
     budget_limit: u64,
-    out_uses: @mutable [CopyUse],
+    output_uses: @mutable [CopyUse],
     in_home_scratch: @mutable [bool8]
 ) -> CopyRemovalAdmission {
-    let outcome: CopyRemovalAdmission = match input_vreg == output_vreg {
+    let outcome: CopyRemovalAdmission = match input_virtual_register == output_virtual_register {
         true -> copy_err(COPY_ERR_UNSUPPORTED_REGISTER),
         _ -> {
-            let out_reg_idx: u64 = find_vreg_by_id(vregs, output_vreg, 0u64);
-            let in_reg_idx: u64 = find_vreg_by_id(vregs, input_vreg, 0u64);
-            match out_reg_idx >= vregs.length || in_reg_idx >= vregs.length {
+            let output_register_index: u64 = find_vreg_by_id(virtual_registers, output_virtual_register, 0u64);
+            let in_register_index: u64 = find_vreg_by_id(virtual_registers, input_virtual_register, 0u64);
+            match output_register_index >= virtual_registers.length || in_register_index >= virtual_registers.length {
                 true -> copy_err(COPY_ERR_UNSUPPORTED_REGISTER),
                 _ -> {
-                    let out_reg: VirtualRegister = vregs[out_reg_idx];
-                    let in_reg: VirtualRegister = vregs[in_reg_idx];
-                    let copy_defined: bool8 = (out_reg.origin_kind == ORIGIN_INSTRUCTION_RESULT && out_reg.origin_instruction == copy_inst.id)
-                        || (out_reg.origin_kind == ORIGIN_INSTRUCTION_SCRATCH && out_reg.origin_instruction == copy_inst.id && out_reg.origin_operand == 1u16);
-                    let reg_ok: bool8 = copy_defined && !out_reg.has_entry_fixed_view && out_reg.scalar_type == in_reg.scalar_type && out_reg.reg_class == in_reg.reg_class;
-                    match !reg_ok {
+                    let output_register: VirtualRegister = virtual_registers[output_register_index];
+                    let in_register: VirtualRegister = virtual_registers[in_register_index];
+                    let copy_defined: bool8 = (output_register.origin_kind == ORIGIN_INSTRUCTION_RESULT && output_register.origin_instruction == copy_instruction.id)
+                        || (output_register.origin_kind == ORIGIN_INSTRUCTION_SCRATCH && output_register.origin_instruction == copy_instruction.id
+                        && output_register.origin_operand == 1u16);
+                    let register_ok: bool8 = copy_defined && !output_register.has_entry_fixed_view && output_register.scalar_type == in_register.scalar_type
+                        && output_register.reg_class == in_register.reg_class;
+                    match !register_ok {
                         true -> copy_err(COPY_ERR_UNSUPPORTED_REGISTER),
                         _ -> {
-                            let constraint_ok: bool8 = copy_inst.constraint_matches_copy && copy_inst.constraint_use_class == in_reg.reg_class
-                                && copy_inst.constraint_def_class == out_reg.reg_class;
+                            let constraint_ok: bool8 = copy_instruction.constraint_matches_copy && copy_instruction.constraint_use_class == in_register.reg_class
+                                && copy_instruction.constraint_def_class == output_register.reg_class;
                             match !constraint_ok {
                                 true -> copy_err(COPY_ERR_CONSTRAINT_MISMATCH),
                                 _ -> {
-                                    let forbidden_inst: bool8 = copy_inst.is_call || copy_inst.is_memory_access || copy_inst.is_normalized_foreign_call;
-                                    match forbidden_inst {
+                                    let forbidden_instruction: bool8 = copy_instruction.is_call || copy_instruction.is_memory_access || copy_instruction.is_normalized_foreign_call;
+                                    match forbidden_instruction {
                                         true -> copy_err(COPY_ERR_UNSUPPORTED_INSTRUCTION),
                                         _ ->
                                             admit_copy_uses_and_budget(
-                                                insts,
+                                                instructions,
                                                 operands,
-                                                vregs,
+                                                virtual_registers,
                                                 spill_slots,
                                                 successor_bindings,
-                                                copy_idx,
-                                                copy_inst,
-                                                input_vreg,
-                                                output_vreg,
-                                                out_reg_idx,
-                                                in_reg.reg_class,
+                                                copy_index,
+                                                copy_instruction,
+                                                input_virtual_register,
+                                                output_virtual_register,
+                                                output_register_index,
+                                                in_register.reg_class,
                                                 base_scan_steps,
                                                 budget_limit,
-                                                out_uses,
+                                                output_uses,
                                                 in_home_scratch
                                             )
                                     }
@@ -1050,42 +1105,42 @@ machine admit_copy_after_pair(
 }
 
 machine admit_copy_uses_and_budget(
-    insts: @[SelectedInstruction],
+    instructions: @[SelectedInstruction],
     operands: @[SelectedOperand],
-    vregs: @[VirtualRegister],
+    virtual_registers: @[VirtualRegister],
     spill_slots: @[u32],
     successor_bindings: @[SuccessorBinding],
-    copy_idx: u64,
-    copy_inst: SelectedInstruction,
-    input_vreg: u32,
-    output_vreg: u32,
-    out_reg_idx: u64,
+    copy_index: u64,
+    copy_instruction: SelectedInstruction,
+    input_virtual_register: u32,
+    output_virtual_register: u32,
+    output_register_index: u64,
     input_class: u16,
     base_scan_steps: u64,
     budget_limit: u64,
-    out_uses: @mutable [CopyUse],
+    output_uses: @mutable [CopyUse],
     in_home_scratch: @mutable [bool8]
 ) -> CopyRemovalAdmission {
-    let forbidden_mention: bool8 = any_spill_slot_mentions(spill_slots, output_vreg, 0u64) || other_origin_mentions(
-        vregs,
-        out_reg_idx,
-        copy_inst.id,
-        output_vreg,
+    let forbidden_mention: bool8 = any_spill_slot_mentions(spill_slots, output_virtual_register, 0u64) || other_origin_mentions(
+        virtual_registers,
+        output_register_index,
+        copy_instruction.id,
+        output_virtual_register,
         0u64
-    ) || any_successor_mentions(successor_bindings, output_vreg, 0u64);
+    ) || any_successor_mentions(successor_bindings, output_virtual_register, 0u64);
     let outcome: CopyRemovalAdmission = match forbidden_mention {
         true -> copy_err(COPY_ERR_UNSUPPORTED_USE),
         _ -> {
             let collected: CollectUsesResult = collect_copy_uses(
-                insts,
+                instructions,
                 operands,
-                copy_idx,
-                copy_inst.block_index,
-                copy_inst.position,
-                output_vreg,
+                copy_index,
+                copy_instruction.block_index,
+                copy_instruction.position,
+                output_virtual_register,
                 input_class,
                 0u64,
-                out_uses,
+                output_uses,
                 0u64,
                 0u32
             );
@@ -1093,14 +1148,14 @@ machine admit_copy_uses_and_budget(
                 true -> copy_err(COPY_ERR_UNSUPPORTED_USE),
                 _ -> {
                     let clobbered: bool8 = intervening_same_home_redefinition_into(
-                        insts,
+                        instructions,
                         operands,
-                        vregs,
+                        virtual_registers,
                         successor_bindings,
-                        copy_inst.block_index,
-                        copy_inst.position,
+                        copy_instruction.block_index,
+                        copy_instruction.position,
                         collected.last_position,
-                        input_vreg,
+                        input_virtual_register,
                         in_home_scratch
                     );
                     match clobbered {
@@ -1108,9 +1163,9 @@ machine admit_copy_uses_and_budget(
                         _ -> {
                             let total_checked: CheckedU64 = checked_add5_u64(
                                 base_scan_steps,
-                                insts.length,
+                                instructions.length,
                                 successor_bindings.length,
-                                vregs.length,
+                                virtual_registers.length,
                                 spill_slots.length
                             );
                             match !total_checked.ok {
@@ -1121,12 +1176,12 @@ machine admit_copy_uses_and_budget(
                                         _ ->
                                             CopyRemovalAdmission {
                                                 status: COPY_OK,
-                                                copy_inst_index: copy_idx,
-                                                copy_block_index: copy_inst.block_index,
-                                                copy_position: copy_inst.position,
-                                                input_vreg: input_vreg,
-                                                output_vreg: output_vreg,
-                                                output_vreg_index: out_reg_idx,
+                                                copy_inst_index: copy_index,
+                                                copy_block_index: copy_instruction.block_index,
+                                                copy_position: copy_instruction.position,
+                                                input_vreg: input_virtual_register,
+                                                output_vreg: output_virtual_register,
+                                                output_vreg_index: output_register_index,
                                                 uses_len: collected.uses_len,
                                                 measured_steps: total_checked.value
                                             }
@@ -1165,24 +1220,24 @@ public machine lower_register(
 
 machine rewrite_copy_uses_loop(
     uses: @[CopyUse],
-    uses_len: u64,
-    input_vreg: u32,
+    uses_length: u64,
+    input_virtual_register: u32,
     operands: @mutable [SelectedOperand],
     use_index: u64
 ) -> bool8
-    requires uses_len <= uses.length
-    requires use_index <= uses_len
-    terminates by uses_len - use_index
+    requires uses_length <= uses.length
+    requires use_index <= uses_length
+    terminates by uses_length - use_index
 {
-    let outcome: bool8 = match use_index >= uses_len {
+    let outcome: bool8 = match use_index >= uses_length {
         true -> true,
         _ -> {
-            let op_index: u64 = uses[use_index].operand_index;
-            match op_index >= operands.length {
+            let operand_index: u64 = uses[use_index].operand_index;
+            match operand_index >= operands.length {
                 true -> false,
                 _ -> {
-                    operands[op_index].virtual_register = input_vreg;
-                    rewrite_copy_uses_loop(uses, uses_len, input_vreg, operands, use_index + 1u64)
+                    operands[operand_index].virtual_register = input_virtual_register;
+                    rewrite_copy_uses_loop(uses, uses_length, input_virtual_register, operands, use_index + 1u64)
                 }
             }
         }
@@ -1195,23 +1250,23 @@ machine redensify_operands_loop(
     skip_start: u64,
     skip_end: u64,
     removed: u32,
-    op_index: u64
+    operand_index: u64
 ) -> bool8
-    requires op_index <= operands.length
-    terminates by operands.length - op_index
+    requires operand_index <= operands.length
+    terminates by operands.length - operand_index
 {
-    let outcome: bool8 = match op_index >= operands.length {
+    let outcome: bool8 = match operand_index >= operands.length {
         true -> true,
         _ -> {
-            match op_index >= skip_start && op_index < skip_end {
-                true -> redensify_operands_loop(operands, skip_start, skip_end, removed, op_index + 1u64),
+            match operand_index >= skip_start && operand_index < skip_end {
+                true -> redensify_operands_loop(operands, skip_start, skip_end, removed, operand_index + 1u64),
                 _ -> {
-                    let lr: LowerRegResult = lower_register(operands[op_index].virtual_register, removed);
+                    let lr: LowerRegResult = lower_register(operands[operand_index].virtual_register, removed);
                     match !lr.ok {
                         true -> false,
                         _ -> {
-                            operands[op_index].virtual_register = lr.value;
-                            redensify_operands_loop(operands, skip_start, skip_end, removed, op_index + 1u64)
+                            operands[operand_index].virtual_register = lr.value;
+                            redensify_operands_loop(operands, skip_start, skip_end, removed, operand_index + 1u64)
                         }
                     }
                 }
@@ -1264,9 +1319,9 @@ public machine apply_copy_removal(
                 true -> COPY_ERR_SOURCE_MISMATCH,
                 _ -> {
                     let s_end: u64 = s_start + s_len;
-                    let ops_ok: bool8 = redensify_operands_loop(operands, s_start, s_end, admitted.output_vreg, 0u64);
+                    let operands_updated: bool8 = redensify_operands_loop(operands, s_start, s_end, admitted.output_vreg, 0u64);
                     let slots_ok: bool8 = redensify_slots_loop(spill_slots, admitted.output_vreg, 0u64);
-                    match ops_ok && slots_ok {
+                    match operands_updated && slots_ok {
                         true -> COPY_OK,
                         _ -> COPY_ERR_SOURCE_MISMATCH
                     }
@@ -1300,15 +1355,15 @@ machine redensify_successor_bindings_loop(
         true -> true,
         _ -> {
             let right: SuccessorBinding = bindings[binding_index];
-            let arg_r: LowerRegResult = redensify_optional_reg(right.has_argument, right.argument_vreg, removed);
-            let param_r: LowerRegResult = redensify_optional_reg(right.has_parameter, right.parameter_vreg, removed);
+            let argument_r: LowerRegResult = redensify_optional_reg(right.has_argument, right.argument_vreg, removed);
+            let parameter_r: LowerRegResult = redensify_optional_reg(right.has_parameter, right.parameter_vreg, removed);
             let spill_r: LowerRegResult = redensify_optional_reg(right.has_local_spill_vreg, right.local_spill_vreg, removed);
             let case_r: LowerRegResult = redensify_optional_reg(right.has_borrowed_case_pointer, right.borrowed_case_pointer_vreg, removed);
-            match arg_r.ok && param_r.ok && spill_r.ok && case_r.ok {
+            match argument_r.ok && parameter_r.ok && spill_r.ok && case_r.ok {
                 false -> false,
                 true -> {
-                    bindings[binding_index].argument_vreg = arg_r.value;
-                    bindings[binding_index].parameter_vreg = param_r.value;
+                    bindings[binding_index].argument_vreg = argument_r.value;
+                    bindings[binding_index].parameter_vreg = parameter_r.value;
                     bindings[binding_index].local_spill_vreg = spill_r.value;
                     bindings[binding_index].borrowed_case_pointer_vreg = case_r.value;
                     redensify_successor_bindings_loop(bindings, removed, binding_index + 1u64)

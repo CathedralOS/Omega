@@ -213,11 +213,11 @@ pub(in super::super) fn validate_exported_data_const_with_index(
             "native data export `{path}` must have an immutable `CLayout`/`LayoutStorage` type, got `{carrier_name}`"
         )));
     }
-    let type_args = syntax
+    let type_arguments = syntax
         .tables
         .type_references
         .type_reference_handles(*arguments);
-    let Some(&semantic_arg) = type_args.first() else {
+    let Some(&semantic_arg) = type_arguments.first() else {
         return Err(refuse(format!(
             "native data export `{path}` requires a closed record semantic type"
         )));
@@ -482,7 +482,7 @@ struct CallbackRequirement<'a> {
 }
 
 fn resolve_private_callback_slot_requirement(
-    ctx: CallbackSlotContext<'_>,
+    context: CallbackSlotContext<'_>,
     slot_symbol: SymbolId,
     conformance: &syntax_trees::item::ConformanceItem,
     slot_path: &str,
@@ -493,7 +493,7 @@ fn resolve_private_callback_slot_requirement(
         dense_index,
         resolved,
         items_by_symbol,
-    } = ctx;
+    } = context;
     let invalid_slot = |message: String| {
         Diagnostic::error(message)
             .with_refusal_kind(DriverRefusalKind::RootBindingSlotInvalid)
@@ -514,11 +514,11 @@ fn resolve_private_callback_slot_requirement(
             "binding slot `{slot_path}` must implement `core::layout::PrivateCallbackSlot`"
         )));
     }
-    let trait_args = syntax
+    let trait_arguments = syntax
         .tables
         .type_references
         .type_reference_handles(conformance.trait_arguments);
-    let Some(&requirement_arg) = trait_args.get(2) else {
+    let Some(&requirement_arg) = trait_arguments.get(2) else {
         return Err(invalid_slot(format!(
             "private callback slot `{slot_path}` is missing its callable requirement argument"
         )));
@@ -539,8 +539,8 @@ fn resolve_private_callback_slot_requirement(
             "private callback slot `{slot_path}` requirement argument must be a `reflect::callable(...)` call"
         )));
     };
-    let call_args = syntax.tables.expressions.expression_handles(call.arguments);
-    let [requirement_expr] = call_args else {
+    let call_arguments = syntax.tables.expressions.expression_handles(call.arguments);
+    let [requirement_expr] = call_arguments else {
         return Err(invalid_slot(format!(
             "private callback slot `{slot_path}` callable requirement must name one boundary trait machine"
         )));
@@ -584,7 +584,7 @@ fn resolve_private_callback_slot_requirement(
 }
 
 fn validate_private_callback_implementation(
-    ctx: CallbackSlotContext<'_>,
+    context: CallbackSlotContext<'_>,
     slot_path: &str,
     implementation_path: &str,
     machine: &syntax_trees::item::Machine,
@@ -596,7 +596,7 @@ fn validate_private_callback_implementation(
         resolved,
         items_by_symbol,
         ..
-    } = ctx;
+    } = context;
     let CallbackRequirement {
         trait_symbol: required_trait_symbol,
         method_name: required_method_name,
@@ -911,7 +911,7 @@ struct FieldWriteTarget<'a> {
 }
 
 fn encode_laid_out_value<F: Fn(SymbolId) -> Option<semantic_vocabulary::MachineId>>(
-    ctx: ExportEncodingContext<'_, F>,
+    context: ExportEncodingContext<'_, F>,
     layout: &prepared_source::side_table::PreparedFixedLayoutEntry,
     value: &crate::compile_time_invocations::BuildTimeValue,
     base_offset: u64,
@@ -928,7 +928,7 @@ fn encode_laid_out_value<F: Fn(SymbolId) -> Option<semantic_vocabulary::MachineI
         resolve_machine,
         export_path,
         ..
-    } = ctx;
+    } = context;
 
     for private_field in &layout.private_fields {
         let (impl_symbol, impl_label) = if let Some(binding) = callback_bindings
@@ -988,7 +988,7 @@ fn encode_laid_out_value<F: Fn(SymbolId) -> Option<semantic_vocabulary::MachineI
             | AuthoredFieldStorage::Direct { byte_offset } => {
                 let offset = base_offset + *byte_offset;
                 encode_field_value(
-                    ctx,
+                    context,
                     FieldWriteTarget {
                         target_name: &layout.target_name,
                         little_endian: layout.little_endian,
@@ -1014,7 +1014,7 @@ fn encode_laid_out_value<F: Fn(SymbolId) -> Option<semantic_vocabulary::MachineI
                     let elem_offset =
                         base_offset + *byte_offset + (index as u64) * (*element_stride);
                     encode_field_value(
-                        ctx,
+                        context,
                         FieldWriteTarget {
                             target_name: &layout.target_name,
                             little_endian: layout.little_endian,
@@ -1063,7 +1063,7 @@ fn collect_data_field_types(
 }
 
 fn encode_field_value<F: Fn(SymbolId) -> Option<semantic_vocabulary::MachineId>>(
-    ctx: ExportEncodingContext<'_, F>,
+    context: ExportEncodingContext<'_, F>,
     target: FieldWriteTarget<'_>,
     value: &crate::compile_time_invocations::BuildTimeValue,
     bytes: &mut [u8],
@@ -1074,7 +1074,7 @@ fn encode_field_value<F: Fn(SymbolId) -> Option<semantic_vocabulary::MachineId>>
         prepared,
         export_path,
         ..
-    } = ctx;
+    } = context;
     let FieldWriteTarget {
         target_name,
         little_endian,
@@ -1148,7 +1148,7 @@ fn encode_field_value<F: Fn(SymbolId) -> Option<semantic_vocabulary::MachineId>>
             let stride = byte_size / (elements.len() as u64);
             for (index, element) in elements.iter().enumerate() {
                 encode_field_value(
-                    ctx,
+                    context,
                     FieldWriteTarget {
                         target_name,
                         little_endian,
@@ -1174,7 +1174,7 @@ fn encode_field_value<F: Fn(SymbolId) -> Option<semantic_vocabulary::MachineId>>
                     "exported data `{export_path}` nested struct field has no settled fixed layout for target `{target_name}`"
                 ));
             };
-            encode_laid_out_value(ctx, nested, value, offset, bytes, relocations)
+            encode_laid_out_value(context, nested, value, offset, bytes, relocations)
         }
         BuildTimeValue::Unit => Ok(()),
         other => Err(format!(

@@ -90,28 +90,28 @@ public machine is_strictly_increasing_u32(
 
 public machine bool_dep_normalize(
     concrete: bool8,
-    params: @mutable [u32],
+    parameters: @mutable [u32],
     param_count: u64
 ) -> BoolDepResult
-    requires param_count <= params.length
+    requires param_count <= parameters.length
 {
     let outcome: BoolDepResult = match concrete {
         true -> BoolDepResult { concrete: true, .. },
-        false -> BoolDepResult { param_count: sort_and_dedup_u32(params, param_count), .. }
+        false -> BoolDepResult { param_count: sort_and_dedup_u32(parameters, param_count), .. }
     };
     outcome
 }
 
 public machine bool_dep_is_normalized(
     concrete: bool8,
-    params: @[u32],
-    param_count: u64
+    parameters: @[u32],
+    parameter_count: u64
 ) -> bool8
-    requires param_count <= params.length
+    requires parameter_count <= parameters.length
 {
-    transition concrete && param_count > 0u64 {
+    transition concrete && parameter_count > 0u64 {
         true -> false,
-        false -> is_strictly_increasing_u32(params, param_count)
+        false -> is_strictly_increasing_u32(parameters, parameter_count)
     }
 }
 
@@ -403,22 +403,22 @@ public machine bool_dep_join(
 }
 
 machine eval_bool_params_loop(
-    params: @[u32],
+    parameters: @[u32],
     index: u64,
-    param_count: u64,
+    parameter_count: u64,
     selected: @[u8],
     accumulator: bool8
 ) -> bool8
-    requires param_count <= params.length
-    requires index <= param_count
-    terminates by param_count - index
+    requires parameter_count <= parameters.length
+    requires index <= parameter_count
+    terminates by parameter_count - index
 {
-    let outcome: bool8 = match index >= param_count {
+    let outcome: bool8 = match index >= parameter_count {
         true -> accumulator,
         false -> {
-            let position: u64 = params[index] as u64;
+            let position: u64 = parameters[index] as u64;
             let hit: bool8 = position < selected.length && selected[position] != 0u8;
-            eval_bool_params_loop(params, index + 1u64, param_count, selected, accumulator || hit)
+            eval_bool_params_loop(parameters, index + 1u64, parameter_count, selected, accumulator || hit)
         }
     };
     outcome
@@ -426,33 +426,33 @@ machine eval_bool_params_loop(
 
 public machine bool_dep_evaluate(
     concrete: bool8,
-    params: @[u32],
-    param_count: u64,
+    parameters: @[u32],
+    parameter_count: u64,
     selected: @[u8]
 ) -> bool8
-    requires param_count <= params.length
+    requires parameter_count <= parameters.length
 {
     transition concrete {
         true -> true,
-        false -> eval_bool_params_loop(params, 0u64, param_count, selected, false)
+        false -> eval_bool_params_loop(parameters, 0u64, parameter_count, selected, false)
     }
 }
 
 public machine validate_published_bool_dep(
     concrete: bool8,
-    params: @[u32],
-    param_count: u64,
-    telescope_len: u64
+    parameters: @[u32],
+    parameter_count: u64,
+    telescope_length: u64
 ) -> u8
-    requires param_count <= params.length
+    requires parameter_count <= parameters.length
 {
-    let outcome: u8 = match !bool_dep_is_normalized(concrete, params, param_count) {
+    let outcome: u8 = match !bool_dep_is_normalized(concrete, parameters, parameter_count) {
         true -> EC_ERR_NOT_NORMALIZED,
         false -> {
-            match param_count > 0u64 {
+            match parameter_count > 0u64 {
                 true -> {
-                    let max_p: u64 = params[param_count - 1u64] as u64;
-                    match max_p >= telescope_len {
+                    let max_p: u64 = parameters[parameter_count - 1u64] as u64;
+                    match max_p >= telescope_length {
                         true -> EC_ERR_OUT_OF_TELESCOPE,
                         false -> EC_OK
                     }
@@ -466,18 +466,18 @@ public machine validate_published_bool_dep(
 
 public machine bool_dep_insert_parameter(
     concrete: bool8,
-    params: @mutable [u32],
+    parameters: @mutable [u32],
     param_count: u64,
     parameter: u32
 ) -> BoolDepResult
-    requires param_count <= params.length
-    ensures result.param_count <= params.length
+    requires param_count <= parameters.length
+    ensures result.param_count <= parameters.length
 {
     let outcome: BoolDepResult = match concrete {
         true -> BoolDepResult { concrete: true, .. },
         false -> {
-            let count: u64 = sort_and_dedup_u32(params, param_count);
-            let inserted: UnionSize = insert_unique_sorted_u32(params, count, parameter);
+            let count: u64 = sort_and_dedup_u32(parameters, param_count);
+            let inserted: UnionSize = insert_unique_sorted_u32(parameters, count, parameter);
             BoolDepResult { param_count: inserted.count, overflow: inserted.overflow, .. }
         }
     };
@@ -486,15 +486,15 @@ public machine bool_dep_insert_parameter(
 
 public machine set_dep_normalize(
     concrete: @mutable [u32],
-    concrete_len: u64,
-    params: @mutable [u32],
-    param_len: u64
+    concrete_length: u64,
+    parameters: @mutable [u32],
+    parameter_length: u64
 ) -> SetDepResult
-    requires concrete_len <= concrete.length
-    requires param_len <= params.length
+    requires concrete_length <= concrete.length
+    requires parameter_length <= parameters.length
 {
-    let concrete_count: u64 = sort_and_dedup_u32(concrete, concrete_len);
-    let parameter_count: u64 = sort_and_dedup_u32(params, param_len);
+    let concrete_count: u64 = sort_and_dedup_u32(concrete, concrete_length);
+    let parameter_count: u64 = sort_and_dedup_u32(parameters, parameter_length);
     SetDepResult {
         concrete_count: concrete_count,
         param_count: parameter_count,
@@ -726,21 +726,21 @@ public machine set_dep_join_forwarded(
 
 public machine validate_published_set_dep(
     concrete: @[u32],
-    concrete_len: u64,
-    params: @[u32],
-    param_len: u64,
-    telescope_len: u64
+    concrete_length: u64,
+    parameters: @[u32],
+    parameter_length: u64,
+    telescope_length: u64
 ) -> u8
-    requires concrete_len <= concrete.length
-    requires param_len <= params.length
+    requires concrete_length <= concrete.length
+    requires parameter_length <= parameters.length
 {
-    let outcome: u8 = match !is_strictly_increasing_u32(concrete, concrete_len) || !is_strictly_increasing_u32(params, param_len) {
+    let outcome: u8 = match !is_strictly_increasing_u32(concrete, concrete_length) || !is_strictly_increasing_u32(parameters, parameter_length) {
         true -> EC_ERR_NOT_NORMALIZED,
         false -> {
-            match param_len > 0u64 {
+            match parameter_length > 0u64 {
                 true -> {
-                    let max_p: u64 = params[param_len - 1u64] as u64;
-                    match max_p >= telescope_len {
+                    let max_p: u64 = parameters[parameter_length - 1u64] as u64;
+                    match max_p >= telescope_length {
                         true -> EC_ERR_OUT_OF_TELESCOPE,
                         false -> EC_OK
                     }

@@ -14,16 +14,16 @@ public machine prepare_build_sources_into(
     bytes: @mutable [u8],
     byte_count: u64,
     selection: @mutable |sources|::SourceSelection,
-    out: @mutable |prelude|::PreparedSources
+    output: @mutable |prelude|::PreparedSources
 ) -> u8 {
     let outcome: u8 = match plan.status == |manifest_planner|::PLAN_OK {
         false -> {
-            |prelude|::reset_prepared_sources(out);
-            out.units.status = |prelude|::PRELUDE_INVALID_SOURCE;
+            |prelude|::reset_prepared_sources(output);
+            output.units.status = |prelude|::PRELUDE_INVALID_SOURCE;
             |prelude|::PRELUDE_INVALID_SOURCE
         },
         true ->
-            |prelude|::prepare_sources_into(imports, plan.build_prelude, plan.authored_entry.source_id, files, file_count, bytes, byte_count, selection, out)
+            |prelude|::prepare_sources_into(imports, plan.build_prelude, plan.authored_entry.source_id, files, file_count, bytes, byte_count, selection, output)
     };
     outcome
 }

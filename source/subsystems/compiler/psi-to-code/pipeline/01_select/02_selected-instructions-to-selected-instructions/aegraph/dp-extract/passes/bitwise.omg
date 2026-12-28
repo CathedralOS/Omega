@@ -212,11 +212,11 @@ public machine bw_match_vector_vpternlogd(
     let outcome: BwTile = match (span_len != 2u64 && span_len != 3u64) || start_index > rows.length || span_len > rows.length - start_index {
         true -> none,
         false -> {
-            let root_idx: u64 = start_index +| (span_len - 1u64);
-            match root_idx >= rows.length {
+            let root_index: u64 = start_index +| (span_len - 1u64);
+            match root_index >= rows.length {
                 true -> none,
                 false -> {
-                    let root_row: BwRow = rows[root_idx];
+                    let root_row: BwRow = rows[root_index];
                     let root_cls: BwLogicClass = bw_classify_logic(root_row.op_kind);
                     let feat_ok: bool8 = root_cls.valid && bw_has_feature(features, BW_FEAT_AVX512F) && (root_cls.width_bits == 512u16 || bw_has_feature(
                         features,
@@ -235,57 +235,56 @@ public machine bw_match_vector_vpternlogd(
     machine resolve_col(
         rows: @[BwRow],
         start_index: u64,
-        pos: u64,
+        position: u64,
         t0: u8,
         t1: u8,
-        reg: u32,
+        register_number: u32,
         state: BwEvalStep
     ) -> BwEvalStep
-        requires start_index < rows.length && pos <= rows.length - start_index
+        requires start_index < rows.length && position <= rows.length - start_index
     {
-        let p0_match: bool8 = match pos >= 1u64 {
-            true -> bw_output_vreg(rows[start_index]) == reg,
+        let p0_match: bool8 = match position >= 1u64 {
+            true -> bw_output_vreg(rows[start_index]) == register_number,
             false -> false
         };
-        let p1_match: bool8 = match pos >= 2u64 && start_index < rows.length - 1u64 {
-            true -> bw_output_vreg(rows[start_index + 1u64]) == reg,
+        let p1_match: bool8 = match position >= 2u64 && start_index < rows.length - 1u64 {
+            true -> bw_output_vreg(rows[start_index + 1u64]) == register_number,
             false -> false
         };
-        let outcome: BwEvalStep = match !state.ok {
-            true -> state,
-            false ->
-                match p1_match {
+        let outcome: BwEvalStep = match !
+        state.ok {
+            true ->
+            state, false -> match p1_match {
+                true -> BwEvalStep {
+                    ok: true,
+                    leaf_count: state.leaf_count,
+                    leaf0: state.leaf0,
+                    leaf1: state.leaf1,
+                    leaf2: state.leaf2,
+                    table_val: t1
+                }, false -> match p0_match {
                     true -> BwEvalStep {
                             ok: true,
                             leaf_count: state.leaf_count,
                             leaf0: state.leaf0,
                             leaf1: state.leaf1,
                             leaf2: state.leaf2,
-                            table_val: t1
+                            table_val: t0
                         },
-                    false ->
-                        match p0_match {
-                            true ->
-                                BwEvalStep {
-                                    ok: true,
-                                    leaf_count: state.leaf_count,
-                                    leaf0: state.leaf0,
-                                    leaf1: state.leaf1,
-                                    leaf2: state.leaf2,
-                                    table_val: t0
-                                },
-                            false -> bind_leaf(reg, state)
-                        }
+                    false -> bind_leaf(register_number, state)
                 }
-        };
+            }
+        }
+        ;
         outcome
     }
 
     machine bind_leaf(
-        reg: u32,
+        register_number: u32,
         state: BwEvalStep
     ) -> BwEvalStep {
-        let outcome: BwEvalStep = match state.leaf_count >= 1u8 && state.leaf0 == reg {
+        let outcome: BwEvalStep = match
+        state.leaf_count >= 1u8 && state.leaf0 == register_number {
             true -> {
                 let mask0: BwByteOpt = bw_leaf_mask(0u8);
                 BwEvalStep {
@@ -296,49 +295,47 @@ public machine bw_match_vector_vpternlogd(
                     leaf2: state.leaf2,
                     table_val: mask0.value
                 }
-            },
-            false ->
-                match state.leaf_count >= 2u8 && state.leaf1 == reg {
+            }, false -> match
+            state.leaf_count >= 2u8 && state.leaf1 == register_number {
+                true -> {
+                    let mask1: BwByteOpt = bw_leaf_mask(1u8);
+                    BwEvalStep {
+                        ok: mask1.ok,
+                        leaf_count: state.leaf_count,
+                        leaf0: state.leaf0,
+                        leaf1: state.leaf1,
+                        leaf2: state.leaf2,
+                        table_val: mask1.value
+                    }
+                }, false -> match
+                state.leaf_count >= 3u8 && state.leaf2 == register_number {
                     true -> {
-                        let mask1: BwByteOpt = bw_leaf_mask(1u8);
+                        let mask2: BwByteOpt = bw_leaf_mask(2u8);
                         BwEvalStep {
-                            ok: mask1.ok,
+                            ok: mask2.ok,
                             leaf_count: state.leaf_count,
                             leaf0: state.leaf0,
                             leaf1: state.leaf1,
                             leaf2: state.leaf2,
-                            table_val: mask1.value
+                            table_val: mask2.value
                         }
-                    },
-                    false ->
-                        match state.leaf_count >= 3u8 && state.leaf2 == reg {
-                            true -> {
-                                let mask2: BwByteOpt = bw_leaf_mask(2u8);
-                                BwEvalStep {
-                                    ok: mask2.ok,
-                                    leaf_count: state.leaf_count,
-                                    leaf0: state.leaf0,
-                                    leaf1: state.leaf1,
-                                    leaf2: state.leaf2,
-                                    table_val: mask2.value
-                                }
-                            },
-                            false -> add_new_leaf(reg, state)
-                        }
+                    }, false -> add_new_leaf(register_number, state)
                 }
-        };
+            }
+        }
+        ;
         outcome
     }
 
     machine add_new_leaf(
-        reg: u32,
+        register_number: u32,
         state: BwEvalStep
     ) -> BwEvalStep {
         transition state.leaf_count {
             0u8 -> BwEvalStep {
                     ok: true,
                     leaf_count: 1u8,
-                    leaf0: reg,
+                    leaf0: register_number,
                     leaf1: state.leaf1,
                     leaf2: state.leaf2,
                     table_val: 240u8
@@ -347,7 +344,7 @@ public machine bw_match_vector_vpternlogd(
                     ok: true,
                     leaf_count: 2u8,
                     leaf0: state.leaf0,
-                    leaf1: reg,
+                    leaf1: register_number,
                     leaf2: state.leaf2,
                     table_val: 204u8
                 },
@@ -356,7 +353,7 @@ public machine bw_match_vector_vpternlogd(
                     leaf_count: 3u8,
                     leaf0: state.leaf0,
                     leaf1: state.leaf1,
-                    leaf2: reg,
+                    leaf2: register_number,
                     table_val: 170u8
                 },
             _ -> BwEvalStep {
@@ -373,52 +370,53 @@ public machine bw_match_vector_vpternlogd(
     machine eval_row(
         rows: @[BwRow],
         start_index: u64,
-        pos: u64,
+        position: u64,
         width_bits: u16,
         t0: u8,
         t1: u8,
         state: BwEvalStep
     ) -> BwEvalStep
-        requires start_index < rows.length && pos < rows.length - start_index
+        requires start_index < rows.length && position < rows.length - start_index
     {
-        let row: BwRow = rows[start_index + pos];
+        let row: BwRow = rows[start_index + position];
         let cls: BwLogicClass = bw_classify_logic(row.op_kind);
-        let outcome: BwEvalStep = match !state.ok || !cls.valid || cls.width_bits != width_bits || row.operand_count != 3u8 {
+        let outcome: BwEvalStep = match !
+        state.ok || !cls.valid || cls.width_bits != width_bits || row.operand_count != 3u8 {
             true -> BwEvalStep {
-                    ok: false,
-                    leaf_count: 0u8,
-                    leaf0: 0u32,
-                    leaf1: 0u32,
-                    leaf2: 0u32,
-                    table_val: 0u8
-                },
-            false -> {
-                let left_st: BwEvalStep = resolve_col(rows, start_index, pos, t0, t1, row.op0_vreg, state);
-                let right_st: BwEvalStep = resolve_col(rows, start_index, pos, t0, t1, row.op1_vreg, left_st);
-                let out_tbl: BwByteOpt = bw_eval_logic(cls.logic_op, left_st.table_val, right_st.table_val);
+                ok: false,
+                leaf_count: 0u8,
+                leaf0: 0u32,
+                leaf1: 0u32,
+                leaf2: 0u32,
+                table_val: 0u8
+            }, false -> {
+                let left_st: BwEvalStep = resolve_col(rows, start_index, position, t0, t1, row.op0_vreg, state);
+                let right_st: BwEvalStep = resolve_col(rows, start_index, position, t0, t1, row.op1_vreg, left_st);
+                let output_tbl: BwByteOpt = bw_eval_logic(cls.logic_op, left_st.table_val, right_st.table_val);
                 BwEvalStep {
-                    ok: right_st.ok && out_tbl.ok,
+                    ok: right_st.ok && output_tbl.ok,
                     leaf_count: right_st.leaf_count,
                     leaf0: right_st.leaf0,
                     leaf1: right_st.leaf1,
                     leaf2: right_st.leaf2,
-                    table_val: out_tbl.value
+                    table_val: output_tbl.value
                 }
             }
-        };
+        }
+        ;
         outcome
     }
 
     machine eval_vector_tree(
         rows: @[BwRow],
         start_index: u64,
-        span_len: u64,
+        span_length: u64,
         width_bits: u16,
         root_id: u32,
-        root_out: u32,
+        root_output: u32,
         none: BwTile
     ) -> BwTile
-        requires start_index < rows.length && span_len <= rows.length - start_index && (span_len == 2u64 || span_len == 3u64)
+        requires start_index < rows.length && span_length <= rows.length - start_index && (span_length == 2u64 || span_length == 3u64)
     {
         let init: BwEvalStep = BwEvalStep {
             ok: true,
@@ -440,7 +438,7 @@ public machine bw_match_vector_vpternlogd(
                     table_val: 0u8
                 }
         };
-        let final_st: BwEvalStep = match span_len == 3u64 && 2u64 < rows.length - start_index {
+        let final_st: BwEvalStep = match span_length == 3u64 && 2u64 < rows.length - start_index {
             true -> eval_row(rows, start_index, 2u64, width_bits, s0.table_val, s1.table_val, s1),
             false -> s1
         };
@@ -460,10 +458,10 @@ public machine bw_match_vector_vpternlogd(
                     reg0: final_st.leaf1,
                     reg1: final_st.leaf2,
                     reg2: final_st.leaf0,
-                    reg3: root_out,
+                    reg3: root_output,
                     root_id: root_id,
                     start_index: start_index,
-                    span_len: span_len
+                    span_len: span_length
                 }
         }
     }
@@ -493,13 +491,13 @@ public machine bw_match_scalar_bmi(
     let outcome: BwTile = match (span_len != 2u64 && span_len != 3u64) || start_index > rows.length || span_len > rows.length - start_index {
         true -> none,
         false -> {
-            let root_idx: u64 = start_index +| (span_len - 1u64);
-            let mask_idx: u64 = start_index +| (span_len - 2u64);
-            match root_idx >= rows.length || mask_idx >= rows.length {
+            let root_index: u64 = start_index +| (span_len - 1u64);
+            let mask_index: u64 = start_index +| (span_len - 2u64);
+            match root_index >= rows.length || mask_index >= rows.length {
                 true -> none,
                 false -> {
-                    let root_row: BwRow = rows[root_idx];
-                    let mask_row: BwRow = rows[mask_idx];
+                    let root_row: BwRow = rows[root_index];
+                    let mask_row: BwRow = rows[mask_index];
                     match root_row.op_kind != BW_OP_BITWISE_AND_I64 || root_row.operand_count != 3u8 || mask_row.operand_count != 2u8 || start_index >= rows.length {
                         true -> none,
                         false -> match_after_shape(rows, vreg_facts, start_index, span_len, root_row, mask_row, features, none)
@@ -512,9 +510,9 @@ public machine bw_match_scalar_bmi(
 
     machine match_after_shape(
         rows: @[BwRow],
-        vreg_facts: @[BwVregFact],
+        virtual_register_facts: @[BwVregFact],
         start_index: u64,
-        span_len: u64,
+        span_length: u64,
         root_row: BwRow,
         mask_row: BwRow,
         features: u32,
@@ -522,16 +520,16 @@ public machine bw_match_scalar_bmi(
     ) -> BwTile
         requires start_index < rows.length
     {
-        let mask_out: u32 = bw_output_vreg(mask_row);
-        let value_reg: u32 = match root_row.op0_vreg == mask_out {
+        let mask_output: u32 = bw_output_vreg(mask_row);
+        let value_register: u32 = match root_row.op0_vreg == mask_output {
             true -> root_row.op1_vreg,
             false -> root_row.op0_vreg
         };
-        let paired_ok: bool8 = root_row.op0_vreg == mask_out || root_row.op1_vreg == mask_out;
+        let paired_ok: bool8 = root_row.op0_vreg == mask_output || root_row.op1_vreg == mask_output;
         let outcome: BwTile = match !paired_ok {
             true -> none,
             false ->
-                match span_len == 2u64 {
+                match span_length == 2u64 {
                     true ->
                         match mask_row.op_kind == BW_OP_BITWISE_NOT_I64 && bw_has_feature(features, BW_FEAT_BMI1) {
                             true ->
@@ -540,7 +538,7 @@ public machine bw_match_scalar_bmi(
                                     imm8: 0u8,
                                     reg_count: 3u8,
                                     reg0: mask_row.op0_vreg,
-                                    reg1: value_reg,
+                                    reg1: value_register,
                                     reg2: bw_output_vreg(root_row),
                                     reg3: 0u32,
                                     root_id: root_row.id,
@@ -549,7 +547,7 @@ public machine bw_match_scalar_bmi(
                                 },
                             false -> none
                         },
-                    false -> match_bzhi(rows[start_index], mask_row, root_row, value_reg, vreg_facts, start_index, features, none)
+                    false -> match_bzhi(rows[start_index], mask_row, root_row, value_register, virtual_register_facts, start_index, features, none)
                 }
         };
         outcome
@@ -559,8 +557,8 @@ public machine bw_match_scalar_bmi(
         shift_row: BwRow,
         mask_row: BwRow,
         root_row: BwRow,
-        value_reg: u32,
-        vreg_facts: @[BwVregFact],
+        value_register: u32,
+        virtual_register_facts: @[BwVregFact],
         start_index: u64,
         features: u32,
         none: BwTile
@@ -568,14 +566,14 @@ public machine bw_match_scalar_bmi(
         let shift_is_left: bool8 = shift_row.op_kind == BW_OP_WRAPPING_SHL_I64 || shift_row.op_kind == BW_OP_BMI2_SHL_I64;
         let shape_ok: bool8 = bw_has_feature(features, BW_FEAT_BMI2) && mask_row.op_kind == BW_OP_WRAPPING_SUB_I64_IMM && mask_row.has_imm_u64
             && mask_row.imm_u64 == 1u64 && mask_row.op0_vreg == bw_output_vreg(shift_row) && shift_row.operand_count == 3u8 && shift_is_left;
-        let base_idx: u64 = shift_row.op0_vreg as u64;
-        let count_reg: u32 = shift_row.op1_vreg;
-        let count_idx: u64 = count_reg as u64;
-        let outcome: BwTile = match !shape_ok || base_idx >= vreg_facts.length || count_idx >= vreg_facts.length {
+        let base_index: u64 = shift_row.op0_vreg as u64;
+        let count_register: u32 = shift_row.op1_vreg;
+        let count_index: u64 = count_register as u64;
+        let outcome: BwTile = match !shape_ok || base_index >= virtual_register_facts.length || count_index >= virtual_register_facts.length {
             true -> none,
             false -> {
-                let base_fact: BwVregFact = vreg_facts[base_idx];
-                let count_fact: BwVregFact = vreg_facts[count_idx];
+                let base_fact: BwVregFact = virtual_register_facts[base_index];
+                let count_fact: BwVregFact = virtual_register_facts[count_index];
                 let count_in_6bit: bool8 = (count_fact.has_range && count_fact.range_min >= 0i64 && count_fact.range_max < 64i64) || (count_fact.has_const
                     && count_fact.const_value < 64u64);
                 match !base_fact.has_const || base_fact.const_value != 1u64 || !count_in_6bit {
@@ -585,8 +583,8 @@ public machine bw_match_scalar_bmi(
                             tile_kind: BW_TILE_BZHI_U64,
                             imm8: 0u8,
                             reg_count: 3u8,
-                            reg0: value_reg,
-                            reg1: count_reg,
+                            reg0: value_register,
+                            reg1: count_register,
                             reg2: bw_output_vreg(root_row),
                             reg3: 0u32,
                             root_id: root_row.id,
@@ -604,7 +602,7 @@ machine bw_count_reads_in_span(
     rows: @[BwRow],
     cursor: u64,
     end_index: u64,
-    target_vreg: u32,
+    target_virtual_register: u32,
     acc: u32
 ) -> u32
     requires end_index <= rows.length && cursor <= end_index
@@ -614,15 +612,15 @@ machine bw_count_reads_in_span(
         true -> acc,
         false -> {
             let row: BwRow = rows[cursor];
-            let hit0: u32 = match row.operand_count >= 1u8 && row.op0_vreg == target_vreg {
+            let hit0: u32 = match row.operand_count >= 1u8 && row.op0_vreg == target_virtual_register {
                 true -> 1u32,
                 false -> 0u32
             };
-            let hit1: u32 = match row.operand_count >= 3u8 && row.op1_vreg == target_vreg {
+            let hit1: u32 = match row.operand_count >= 3u8 && row.op1_vreg == target_virtual_register {
                 true -> 1u32,
                 false -> 0u32
             };
-            bw_count_reads_in_span(rows, cursor + 1u64, end_index, target_vreg, acc +| hit0 +| hit1)
+            bw_count_reads_in_span(rows, cursor + 1u64, end_index, target_virtual_register, acc +| hit0 +| hit1)
         }
     };
     outcome
@@ -640,20 +638,20 @@ machine bw_candidate_admissible(
     rows: @[BwRow],
     vreg_facts: @[BwVregFact],
     start_index: u64,
-    span_len: u64,
+    span_length: u64,
     tile: BwTile
 ) -> bool8 {
-    let end_index: u64 = start_index +| span_len;
-    let header_ok: bool8 = tile.tile_kind != BW_TILE_NONE && span_len >= 2u64 && start_index < end_index;
+    let end_index: u64 = start_index +| span_length;
+    let header_ok: bool8 = tile.tile_kind != BW_TILE_NONE && span_length >= 2u64 && start_index < end_index;
     let outcome: bool8 = match header_ok {
         false -> false,
         true ->
             match end_index <= rows.length {
                 false -> false,
                 true -> {
-                    let root_idx: u64 = end_index - 1u64;
-                    match start_index <= root_idx && root_idx < rows.length && root_idx <= end_index {
-                        true -> check_producers(rows, vreg_facts, start_index, root_idx, end_index, rows[root_idx], tile),
+                    let root_index: u64 = end_index - 1u64;
+                    match start_index <= root_index && root_index < rows.length && root_index <= end_index {
+                        true -> check_producers(rows, vreg_facts, start_index, root_index, end_index, rows[root_index], tile),
                         false -> false
                     }
                 }
@@ -663,7 +661,7 @@ machine bw_candidate_admissible(
 
     machine check_producers(
         rows: @[BwRow],
-        vreg_facts: @[BwVregFact],
+        virtual_register_facts: @[BwVregFact],
         cursor: u64,
         limit: u64,
         end_index: u64,
@@ -677,14 +675,14 @@ machine bw_candidate_admissible(
             true -> !root_row.clobbers_live,
             false -> {
                 let prod: BwRow = rows[cursor];
-                let prod_out: u32 = bw_output_vreg(prod);
-                let out_idx: u64 = prod_out as u64;
-                let inner_uses: u32 = bw_count_reads_in_span(rows, cursor + 1u64, end_index, prod_out, 0u32);
-                let uses_ok: bool8 = out_idx < vreg_facts.length && inner_uses > 0u32 && inner_uses == vreg_facts[out_idx].use_count;
-                let meta_ok: bool8 = !prod.clobbers_live && !bw_tile_contains_reg(tile, prod_out) && prod.inlined_machine == root_row.inlined_machine
+                let prod_output: u32 = bw_output_vreg(prod);
+                let output_index: u64 = prod_output as u64;
+                let inner_uses: u32 = bw_count_reads_in_span(rows, cursor + 1u64, end_index, prod_output, 0u32);
+                let uses_ok: bool8 = output_index < virtual_register_facts.length && inner_uses > 0u32 && inner_uses == virtual_register_facts[output_index].use_count;
+                let metadata_ok: bool8 = !prod.clobbers_live && !bw_tile_contains_reg(tile, prod_output) && prod.inlined_machine == root_row.inlined_machine
                     && prod.inlined_chain_hash == root_row.inlined_chain_hash;
-                match uses_ok && meta_ok {
-                    true -> check_producers(rows, vreg_facts, cursor + 1u64, limit, end_index, root_row, tile),
+                match uses_ok && metadata_ok {
+                    true -> check_producers(rows, virtual_register_facts, cursor + 1u64, limit, end_index, root_row, tile),
                     false -> false
                 }
             }
@@ -739,15 +737,15 @@ public machine bw_extract_cover(
     machine clear_choices(
         choices: @mutable [BwChoice],
         count: u64,
-        idx: u64
+        index: u64
     ) -> bool8
-        requires count <= choices.length && idx <= count
-        terminates by count - idx
+        requires count <= choices.length && index <= count
+        terminates by count - index
     {
-        let outcome: bool8 = match idx >= count {
+        let outcome: bool8 = match index >= count {
             true -> true,
             false -> {
-                choices[idx] = BwChoice {
+                choices[index] = BwChoice {
                     has_choice: false,
                     start_index: 0u64,
                     tile: BwTile {
@@ -763,7 +761,7 @@ public machine bw_extract_cover(
                         span_len: 0u64
                     }
                 };
-                clear_choices(choices, count, idx + 1u64)
+                clear_choices(choices, count, index + 1u64)
             }
         };
         outcome
@@ -771,32 +769,32 @@ public machine bw_extract_cover(
 
     machine try_span(
         rows: @[BwRow],
-        vreg_facts: @[BwVregFact],
+        virtual_register_facts: @[BwVregFact],
         features: u32,
-        end_pos: u64,
-        span_len: u64,
+        end_position: u64,
+        span_length: u64,
         costs: @mutable [u64],
         choices: @mutable [BwChoice]
     )
-        requires rows.length < costs.length && rows.length <= choices.length && end_pos >= 1u64 && end_pos <= rows.length
+        requires rows.length < costs.length && rows.length <= choices.length && end_position >= 1u64 && end_position <= rows.length
     {
-        match span_len > end_pos {
+        match span_length > end_position {
             true -> {},
             false -> {
-                let start_pos: u64 = end_pos - span_len;
-                let cand_cost: u64 = costs[start_pos] +| 1u64;
-                match cand_cost < costs[end_pos] {
+                let start_position: u64 = end_position - span_length;
+                let candidate_cost: u64 = costs[start_position] +| 1u64;
+                match candidate_cost < costs[end_position] {
                     false -> {},
                     true -> {
-                        let root_row: BwRow = rows[end_pos - 1u64];
+                        let root_row: BwRow = rows[end_position - 1u64];
                         let tile: BwTile = match root_row.op_kind == BW_OP_BITWISE_AND_I64 {
-                            true -> bw_match_scalar_bmi(rows, vreg_facts, start_pos, span_len, features),
-                            false -> bw_match_vector_vpternlogd(rows, start_pos, span_len, features)
+                            true -> bw_match_scalar_bmi(rows, virtual_register_facts, start_position, span_length, features),
+                            false -> bw_match_vector_vpternlogd(rows, start_position, span_length, features)
                         };
-                        match bw_candidate_admissible(rows, vreg_facts, start_pos, span_len, tile) {
+                        match bw_candidate_admissible(rows, virtual_register_facts, start_position, span_length, tile) {
                             true -> {
-                                costs[end_pos] = cand_cost;
-                                choices[end_pos - 1u64] = BwChoice { has_choice: true, start_index: start_pos, tile: tile };
+                                costs[end_position] = candidate_cost;
+                                choices[end_position - 1u64] = BwChoice { has_choice: true, start_index: start_position, tile: tile };
                             },
                             false -> {}
                         };
@@ -808,44 +806,44 @@ public machine bw_extract_cover(
 
     machine dp_scan(
         rows: @[BwRow],
-        vreg_facts: @[BwVregFact],
+        virtual_register_facts: @[BwVregFact],
         features: u32,
-        idx: u64,
-        run_len: u64,
+        index: u64,
+        run_length: u64,
         costs: @mutable [u64],
         choices: @mutable [BwChoice]
     )
-        requires rows.length < costs.length && rows.length <= choices.length && idx <= rows.length
-        terminates by rows.length - idx
+        requires rows.length < costs.length && rows.length <= choices.length && index <= rows.length
+        terminates by rows.length - index
     {
-        match idx >= rows.length {
+        match index >= rows.length {
             true -> {},
             false -> {
-                let end_pos: u64 = idx + 1u64;
-                costs[end_pos] = costs[idx] +| 1u64;
-                let row: BwRow = rows[idx];
+                let end_position: u64 = index + 1u64;
+                costs[end_position] = costs[index] +| 1u64;
+                let row: BwRow = rows[index];
                 let blocked: bool8 = row.operand_count == 0u8 || row.has_implicit_defs || row.has_implicit_uses || row.has_provenance_edges || row.is_barrier
                     || !row.all_operands_single_def_use_def;
                 let next_run: u64 = match blocked {
                     true -> 0u64,
                     false -> {
-                        let updated: u64 = run_len +| 1u64;
+                        let updated: u64 = run_length +| 1u64;
                         match updated >= 2u64 {
                             true -> {
-                                try_span(rows, vreg_facts, features, end_pos, 2u64, costs, choices);
+                                try_span(rows, virtual_register_facts, features, end_position, 2u64, costs, choices);
                             },
                             false -> {}
                         };
                         match updated >= 3u64 {
                             true -> {
-                                try_span(rows, vreg_facts, features, end_pos, 3u64, costs, choices);
+                                try_span(rows, virtual_register_facts, features, end_position, 3u64, costs, choices);
                             },
                             false -> {}
                         };
                         updated
                     }
                 };
-                dp_scan(rows, vreg_facts, features, end_pos, next_run, costs, choices)
+                dp_scan(rows, virtual_register_facts, features, end_position, next_run, costs, choices)
             }
         };
     }
@@ -853,22 +851,22 @@ public machine bw_extract_cover(
     machine emit_selected(
         choices: @[BwChoice],
         remaining: u64,
-        tiles_out: @mutable [BwTile],
+        tiles_output: @mutable [BwTile],
         emitted: u64
     ) -> u64
-        requires remaining <= choices.length && emitted <= tiles_out.length
+        requires remaining <= choices.length && emitted <= tiles_output.length
         terminates by remaining
     {
         let outcome: u64 = match remaining == 0u64 {
             true -> emitted,
             false -> {
                 let choice: BwChoice = choices[remaining - 1u64];
-                match choice.has_choice && choice.start_index < remaining && emitted < tiles_out.length {
+                match choice.has_choice && choice.start_index < remaining && emitted < tiles_output.length {
                     true -> {
-                        tiles_out[emitted] = choice.tile;
-                        emit_selected(choices, choice.start_index, tiles_out, emitted + 1u64)
+                        tiles_output[emitted] = choice.tile;
+                        emit_selected(choices, choice.start_index, tiles_output, emitted + 1u64)
                     },
-                    false -> emit_selected(choices, remaining - 1u64, tiles_out, emitted)
+                    false -> emit_selected(choices, remaining - 1u64, tiles_output, emitted)
                 }
             }
         };

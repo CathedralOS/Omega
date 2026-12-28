@@ -1780,11 +1780,11 @@ impl Lowering<'_> {
             Reached::Value(value) => {
                 // A join with only one returning arm has no second frontier to
                 // remove arm locals. Mark their exit after capturing the result.
-                let first_local = self
+                let first_arm_local_index = self
                     .lexical_homes
                     .partition_point(|home| home.get() <= arrivals.outer_roots as u64);
-                if first_local < self.lexical_homes.len() {
-                    let homes = self.lexical_homes[first_local..].to_vec();
+                if first_arm_local_index < self.lexical_homes.len() {
+                    let homes = self.lexical_homes[first_arm_local_index..].to_vec();
                     self.retire_homes(&homes, SourceOrigin::Unpositioned(Unpositioned::MatchJoin))?;
                 }
                 // Retire temporary match subjects from innermost to outermost

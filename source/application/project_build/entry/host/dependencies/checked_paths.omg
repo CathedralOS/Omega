@@ -2,8 +2,8 @@
 // One traversal fixes the requester lineage, target and empty child inputs.
 // Only the name of a completed package can be replayed. Every caller still
 // consumes its own acquisition cursor and checks its own registration batch.
-use {system}/virtual_memory/virtual_memory.omg as os_vm;
-use {system}/virtual_memory/dynamic_buffer.omg as db;
+use {system}/virtual_memory/virtual_memory.omg;
+use {system}/virtual_memory/dynamic_buffer.omg;
 use {omega}/language/core/collections/byte_observation.omg as observation;
 use host/dependencies/dependency_requests.omg as requests;
 use activation/receiver_inputs.omg as receiver;
@@ -35,9 +35,9 @@ public data Table {
 }
 
 public data Buffers [linear] {
-    heads: |db|::DynamicBuffer<u64>;
-    rows: |db|::DynamicBuffer<Declaration>;
-    text: |db|::DynamicBuffer<u8>;
+    heads: |dynamic_buffer|::DynamicBuffer<u64>;
+    rows: |dynamic_buffer|::DynamicBuffer<Declaration>;
+    text: |dynamic_buffer|::DynamicBuffer<u8>;
 }
 
 public data BuffersOutcome {
@@ -47,24 +47,24 @@ public data BuffersOutcome {
 
 public machine allocate_buffers(
 ) -> BuffersOutcome
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: BuffersOutcome = match |db|::allocate::<Declaration>(0u64) {
-        |db|::CreateOutcome::<Declaration>::Failed -> BuffersOutcome::Failed,
-        |db|::CreateOutcome::<Declaration>::Ok { buffer as rows } ->
-            match |db|::allocate::<u8>(0u64) {
-                |db|::CreateOutcome::<u8>::Failed -> {
-                    |db|::release::<Declaration>(move rows);
+    let outcome: BuffersOutcome = match |dynamic_buffer|::allocate::<Declaration>(0u64) {
+        |dynamic_buffer|::CreateOutcome::<Declaration>::Failed -> BuffersOutcome::Failed,
+        |dynamic_buffer|::CreateOutcome::<Declaration>::Ok { buffer as rows } ->
+            match |dynamic_buffer|::allocate::<u8>(0u64) {
+                |dynamic_buffer|::CreateOutcome::<u8>::Failed -> {
+                    |dynamic_buffer|::release::<Declaration>(move rows);
                     BuffersOutcome::Failed
                 },
-                |db|::CreateOutcome::<u8>::Ok { buffer as text } ->
-                    match |db|::allocate::<u64>(0u64) {
-                        |db|::CreateOutcome::<u64>::Failed -> {
-                            |db|::release::<u8>(move text);
-                            |db|::release::<Declaration>(move rows);
+                |dynamic_buffer|::CreateOutcome::<u8>::Ok { buffer as text } ->
+                    match |dynamic_buffer|::allocate::<u64>(0u64) {
+                        |dynamic_buffer|::CreateOutcome::<u64>::Failed -> {
+                            |dynamic_buffer|::release::<u8>(move text);
+                            |dynamic_buffer|::release::<Declaration>(move rows);
                             BuffersOutcome::Failed
                         },
-                        |db|::CreateOutcome::<u64>::Ok { buffer as heads } ->
+                        |dynamic_buffer|::CreateOutcome::<u64>::Ok { buffer as heads } ->
                             BuffersOutcome::Ok {
                                 buffers: Buffers { heads: move heads, rows: move rows, text: move text }
                             }
@@ -77,12 +77,12 @@ public machine allocate_buffers(
 public machine release_buffers(
     buffers: Buffers
 )
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let { heads, rows, text } = move buffers;
-    |db|::release::<u64>(move heads);
-    |db|::release::<u8>(move text);
-    |db|::release::<Declaration>(move rows);
+    |dynamic_buffer|::release::<u64>(move heads);
+    |dynamic_buffer|::release::<u8>(move text);
+    |dynamic_buffer|::release::<Declaration>(move rows);
 }
 
 public machine reset(
@@ -91,9 +91,9 @@ public machine reset(
 ) {
     table.count = 0;
     table.used = 0;
-    |db|::clear::<u64>(@mutable buffers.heads);
-    |db|::clear::<Declaration>(@mutable buffers.rows);
-    |db|::clear::<u8>(@mutable buffers.text);
+    |dynamic_buffer|::clear::<u64>(@mutable buffers.heads);
+    |dynamic_buffer|::clear::<Declaration>(@mutable buffers.rows);
+    |dynamic_buffer|::clear::<u8>(@mutable buffers.text);
 }
 
 // Include ordered local import paths and file boundaries. Equal concatenated
@@ -221,7 +221,7 @@ machine reserve_index(
     buffers: @mutable Buffers,
     count: u64
 ) -> bool8
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let outcome: bool8 = match {
         count > buffers.rows.length || count > buffers.heads.length -> false,
@@ -232,12 +232,12 @@ machine reserve_index(
                 false -> count +| count
             };
             match {
-                length <= count || !|db|::ensure_capacity_in_place::<u64>(@mutable buffers.heads, length) -> false,
+                length <= count || !|dynamic_buffer|::ensure_capacity_in_place::<u64>(@mutable buffers.heads, length) -> false,
                 _ -> {
-                    |db|::clear::<u64>(@mutable buffers.heads);
-                    |db|::resize_zeroed_in_place::<u64>(@mutable buffers.heads, length) && rebuild(
-                        |db|::as_mut_slice::<Declaration>(@mutable buffers.rows),
-                        |db|::as_mut_slice::<u64>(@mutable buffers.heads),
+                    |dynamic_buffer|::clear::<u64>(@mutable buffers.heads);
+                    |dynamic_buffer|::resize_zeroed_in_place::<u64>(@mutable buffers.heads, length) && rebuild(
+                        |dynamic_buffer|::as_mut_slice::<Declaration>(@mutable buffers.rows),
+                        |dynamic_buffer|::as_mut_slice::<u64>(@mutable buffers.heads),
                         count,
                         0
                     )
@@ -275,7 +275,7 @@ public machine lookup(
         Key::Unavailable -> Lookup::Missing,
         Key::Captured { installed, identity, capture } -> probe(table, buffers, installed, @identity, @capture, "", output),
         Key::Entry { identity, source } -> {
-            let text: @[u8] = |db|::as_slice::<u8>(@buffers.text);
+            let text: @[u8] = |dynamic_buffer|::as_slice::<u8>(@buffers.text);
             mutable empty: [u8; 32];
             match {
                 table.used > text.length || source.length == 0 || source.offset > table.used || source.length > table.used - source.offset -> Lookup::Invalid,
@@ -295,9 +295,9 @@ machine probe(
     entry: @[u8],
     output: @mutable [u8]
 ) -> Lookup {
-    let heads: @[u64] = |db|::as_slice::<u64>(@buffers.heads);
-    let rows: @[Declaration] = |db|::as_slice::<Declaration>(@buffers.rows);
-    let text: @[u8] = |db|::as_slice::<u8>(@buffers.text);
+    let heads: @[u64] = |dynamic_buffer|::as_slice::<u64>(@buffers.heads);
+    let rows: @[Declaration] = |dynamic_buffer|::as_slice::<Declaration>(@buffers.rows);
+    let text: @[u8] = |dynamic_buffer|::as_slice::<u8>(@buffers.text);
     let outcome: Lookup = match {
         table.used > text.length || table.count > rows.length || table.count > heads.length -> Lookup::Invalid,
         table.count == 0 -> Lookup::Missing,
@@ -373,7 +373,7 @@ public machine select_path(
     pending: @mutable Key,
     output: @mutable [u8]
 ) -> Lookup
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     $pending = Key::Unavailable;
     let outcome: Lookup = match {
@@ -401,7 +401,7 @@ public machine select_path(
             let result: Lookup = probe(table, buffers, false, @identity, @empty, @pool[..entry], output);
             match {
                 !(result in Lookup::Missing) -> result,
-                table.used != buffers.text.length || !|db|::extend_bytes_in_place(@mutable buffers.text, @pool[..entry]) -> Lookup::Invalid,
+                table.used != buffers.text.length || !|dynamic_buffer|::extend_bytes_in_place(@mutable buffers.text, @pool[..entry]) -> Lookup::Invalid,
                 _ -> {
                     $pending = Key::Entry {
                         identity: identity,
@@ -425,7 +425,7 @@ public machine remember(
     result: |receiver|::Invocation,
     text: @[u8]
 ) -> bool8
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let outcome: bool8 = match key {
         Key::Unavailable -> true,
@@ -447,23 +447,23 @@ public machine remember(
         row: Declaration,
         text: @[u8]
     ) -> bool8
-        reaches |os_vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
     {
         let size: u64 = |children|::package_length(row.result);
         let next: u64 = table.count;
         let outcome: bool8 = match {
             size == 0 || size > text.length || table.used != buffers.text.length -> false,
             !reserve_index(buffers, next) -> false,
-            !|db|::ensure_len_zeroed_in_place::<Declaration>(@mutable buffers.rows, next +| 1u64) -> false,
-            !|db|::extend_bytes_in_place(@mutable buffers.text, @text[..size]) -> false,
+            !|dynamic_buffer|::ensure_len_zeroed_in_place::<Declaration>(@mutable buffers.rows, next +| 1u64) -> false,
+            !|dynamic_buffer|::extend_bytes_in_place(@mutable buffers.text, @text[..size]) -> false,
             _ -> {
-                let rows: @mutable [Declaration] = |db|::as_mut_slice::<Declaration>(@mutable buffers.rows);
+                let rows: @mutable [Declaration] = |dynamic_buffer|::as_mut_slice::<Declaration>(@mutable buffers.rows);
                 match next >= rows.length {
                     true -> false,
                     false -> {
                         rows[next] = row;
                         rows[next].name = |views|::FieldSpan { offset: table.used, length: size };
-                        match link(rows, |db|::as_mut_slice::<u64>(@mutable buffers.heads), next) {
+                        match link(rows, |dynamic_buffer|::as_mut_slice::<u64>(@mutable buffers.heads), next) {
                             false -> false,
                             true -> {
                                 table.used = buffers.text.length;

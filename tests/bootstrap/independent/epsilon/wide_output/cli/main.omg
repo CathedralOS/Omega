@@ -1,29 +1,30 @@
 // CLI entry for `wide_output` (`tests/bootstrap/independent/epsilon/wide_output.py`).
 
-use {epsilon_bootstrap_common}/bytes.omg as bytes_mod;
-use {epsilon_bootstrap_common}/rusage.omg as rusage_mod;
-use {epsilon_wide_output}/calibrate.omg as calibrate_mod;
-use {epsilon_wide_output}/wide_output.omg as wide_mod;
-use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
-use {omega}/language/core/authority/process_authority.omg as proc_auth;
+use {epsilon_bootstrap_common}/bytes.omg;
+use {epsilon_bootstrap_common}/rusage.omg;
+use {epsilon_wide_output}/calibrate.omg;
+use {epsilon_wide_output}/wide_output.omg;
+use {omega}/language/core/authority/filesystem_authority.omg;
+use {omega}/language/core/authority/process_authority.omg;
 use {system}/virtual_memory/pages.omg;
-use {omega}/language/core/process/process_exit.omg as proc_exit;
-use {omega}/language/core/process/program_launch.omg as launch_auth;
+use {omega}/language/core/process/process_exit.omg;
+use {omega}/language/core/process/program_launch.omg;
 use {system}/time/time_host.omg;
-use {system}/virtual_memory/virtual_memory.omg as vm;
+use {system}/virtual_memory/virtual_memory.omg;
 
 public machine main()
     blocks?
     terminates?
-    reaches |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |proc_exit|::ProcessExit + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |rusage_mod|::ChildResourceUsage + |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+    reaches |process_authority|::ProcessArguments + |process_authority|::StandardOutput + |process_authority|::StandardError + |process_exit|::ProcessExit + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |rusage|::ChildResourceUsage + |virtual_memory|::OsPageMemory + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
     crashes? Trap
-    crashes? Abort {
-    match |bytes_mod|::arg_list_collect() {
-        |bytes_mod|::ArgListOutcome::Failed -> {
-            _ = blocks? |bytes_mod|::write_stderr_line("wide_output: failed to read arguments");
-            |proc_exit|::ProcessExit::exit_process(1i32);
+    crashes? Abort
+{
+    match |bytes|::arg_list_collect() {
+        |bytes|::ArgListOutcome::Failed -> {
+            _ = blocks? |bytes|::write_stderr_line("wide_output: failed to read arguments");
+            |process_exit|::ProcessExit::exit_process(1i32);
         },
-        |bytes_mod|::ArgListOutcome::Ok { list as args } -> {
+        |bytes|::ArgListOutcome::Ok { list as args } -> {
             mutable traverse: bool8 = false;
             mutable calibrate: bool8 = false;
             mutable has_frame: bool8 = false;
@@ -44,13 +45,13 @@ public machine main()
             );
             match parse_ok && positional_count == 2u64 && !(has_frame && traverse) {
                 false -> {
-                    |bytes_mod|::arg_list_close(move args);
-                    _ = blocks? |bytes_mod|::write_stderr_line("usage: wide_output <repo> <output> [--traverse] [--calibrate | --frame <observation>]");
-                    |proc_exit|::ProcessExit::exit_process(2i32);
+                    |bytes|::arg_list_close(move args);
+                    _ = blocks? |bytes|::write_stderr_line("usage: wide_output <repo> <output> [--traverse] [--calibrate | --frame <observation>]");
+                    |process_exit|::ProcessExit::exit_process(2i32);
                 },
                 true -> {
-                    let span_repo: |bytes_mod|::ArgSpan = |bytes_mod|::arg_list_span(@args, repo_arg_index);
-                    let span_out: |bytes_mod|::ArgSpan = |bytes_mod|::arg_list_span(@args, output_arg_index);
+                    let span_repo: |bytes|::ArgSpan = |bytes|::arg_list_span(@args, repo_arg_index);
+                    let span_out: |bytes|::ArgSpan = |bytes|::arg_list_span(@args, output_arg_index);
                     let arena_raw: @[u8] = |pages|::as_slice::<u8>(@args.arena.run);
                     let valid_pos: bool8 = span_repo.valid && span_repo.start <= arena_raw.length && span_repo.length <= arena_raw.length - span_repo.start
                         && span_out.valid && span_out.start <= arena_raw.length && span_out.length <= arena_raw.length - span_out.start;
@@ -61,11 +62,11 @@ public machine main()
                             let out_path: @[u8] = @arena_raw[span_out.start..span_out.start + span_out.length];
                             match has_frame {
                                 true -> {
-                                    let span_frame: |bytes_mod|::ArgSpan = |bytes_mod|::arg_list_span(@args, frame_arg_index);
+                                    let span_frame: |bytes|::ArgSpan = |bytes|::arg_list_span(@args, frame_arg_index);
                                     match span_frame.valid && span_frame.start <= arena_raw.length && span_frame.length <= arena_raw.length - span_frame.start {
                                         false -> false,
                                         true ->
-                                            blocks? |wide_mod|::run_frame(
+                                            blocks? |wide_output|::run_frame(
                                                 repo_path,
                                                 @arena_raw[span_frame.start..span_frame.start + span_frame.length],
                                                 out_path
@@ -73,19 +74,19 @@ public machine main()
                                     }
                                 },
                                 false -> {
-                                    let constructed: bool8 = blocks? |wide_mod|::run_construct(repo_path, out_path, traverse);
+                                    let constructed: bool8 = blocks? |wide_output|::run_construct(repo_path, out_path, traverse);
                                     match constructed && calibrate {
-                                        true -> blocks? |calibrate_mod|::run_calibrate(repo_path, out_path),
+                                        true -> blocks? |calibrate|::run_calibrate(repo_path, out_path),
                                         false -> constructed
                                     }
                                 }
                             }
                         }
                     };
-                    |bytes_mod|::arg_list_close(move args);
+                    |bytes|::arg_list_close(move args);
                     match ok {
-                        false -> |proc_exit|::ProcessExit::exit_process(1i32),
-                        true -> |proc_exit|::ProcessExit::exit_process(0i32)
+                        false -> |process_exit|::ProcessExit::exit_process(1i32),
+                        true -> |process_exit|::ProcessExit::exit_process(0i32)
                     }
                 }
             }
@@ -93,7 +94,7 @@ public machine main()
     };
 
     machine parse_cli_args(
-        args: @|bytes_mod|::ArgList,
+        args: @|bytes|::ArgList,
         arg_index: u64,
         traverse: @mutable bool8,
         calibrate: @mutable bool8,
@@ -104,46 +105,401 @@ public machine main()
         positional_count: @mutable u64
     ) -> bool8
         terminates?
-        reaches none {
+        reaches none
+    {
         transition arg_index >= args.count {
             true -> true,
-            false -> parse_cli_args_advance(args, arg_index, traverse, calibrate, has_frame, frame_arg_index, repo_arg_index, output_arg_index, positional_count)
+            false ->
+                parse_cli_args_advance(args, arg_index, traverse, calibrate, has_frame, frame_arg_index, repo_arg_index, output_arg_index, positional_count)
         }
 
-        machine parse_cli_args_advance(args: @|bytes_mod|::ArgList, arg_index: u64, traverse: @mutable bool8, calibrate: @mutable bool8, has_frame: @mutable bool8, frame_arg_index: @mutable u64, repo_arg_index: @mutable u64, output_arg_index: @mutable u64, positional_count: @mutable u64) -> bool8
-        terminates?
-        reaches none
-            requires arg_index < args.count {
-                let span: |bytes_mod|::ArgSpan = |bytes_mod|::arg_list_span(args, arg_index);
-                let arena_raw: @[u8] = |pages|::as_slice::<u8>(@args.arena.run);
-                transition span.valid && span.start <= arena_raw.length && span.length <= arena_raw.length - span.start {
-                    false -> false,
-                    true -> parse_cli_args_step_2(args, arg_index, traverse, calibrate, has_frame, frame_arg_index, repo_arg_index, output_arg_index, positional_count, arena_raw, span)
+        machine parse_cli_args_advance(
+            args: @|bytes|::ArgList,
+            arg_index: u64,
+            traverse: @mutable bool8,
+            calibrate: @mutable bool8,
+            has_frame: @mutable bool8,
+            frame_arg_index: @mutable u64,
+            repo_arg_index: @mutable u64,
+            output_arg_index: @mutable u64,
+            positional_count: @mutable u64
+        ) -> bool8
+            terminates?
+            reaches none
+            requires arg_index < args.count
+        {
+            let span: |bytes|::ArgSpan = |bytes|::arg_list_span(args, arg_index);
+            let arena_raw: @[u8] = |pages|::as_slice::<u8>(@args.arena.run);
+            transition span.valid && span.start <= arena_raw.length && span.length <= arena_raw.length - span.start {
+                false -> false,
+                true ->
+                    parse_cli_args_step_2(
+                        args,
+                        arg_index,
+                        traverse,
+                        calibrate,
+                        has_frame,
+                        frame_arg_index,
+                        repo_arg_index,
+                        output_arg_index,
+                        positional_count,
+                        arena_raw,
+                        span
+                    )
+            }
+
+            machine parse_cli_args_step_2(
+                args: @|bytes|::ArgList,
+                arg_index: u64,
+                traverse: @mutable bool8,
+                calibrate: @mutable bool8,
+                has_frame: @mutable bool8,
+                frame_arg_index: @mutable u64,
+                repo_arg_index: @mutable u64,
+                output_arg_index: @mutable u64,
+                positional_count: @mutable u64,
+                arena_raw: @[u8],
+                span: |bytes|::ArgSpan
+            ) -> bool8
+                terminates?
+                reaches none
+                requires arg_index < args.count
+                requires span.valid && span.start <= arena_raw.length && span.length <= arena_raw.length - span.start
+            {
+                let slice: @[u8] = @arena_raw[span.start..span.start + span.length];
+                let selected_branch: bool8 = |bytes|::bytes_equal(slice, "--traverse");
+                transition selected_branch {
+                    true ->
+                        parse_cli_args_step_3(
+                            args,
+                            arg_index,
+                            traverse,
+                            calibrate,
+                            has_frame,
+                            frame_arg_index,
+                            repo_arg_index,
+                            output_arg_index,
+                            positional_count,
+                            arena_raw,
+                            span,
+                            selected_branch
+                        ),
+                    false ->
+                        parse_cli_args_step_4(
+                            args,
+                            arg_index,
+                            traverse,
+                            calibrate,
+                            has_frame,
+                            frame_arg_index,
+                            repo_arg_index,
+                            output_arg_index,
+                            positional_count,
+                            arena_raw,
+                            span,
+                            selected_branch,
+                            slice
+                        )
                 }
 
-                machine parse_cli_args_step_2(args: @|bytes_mod|::ArgList, arg_index: u64, traverse: @mutable bool8, calibrate: @mutable bool8, has_frame: @mutable bool8, frame_arg_index: @mutable u64, repo_arg_index: @mutable u64, output_arg_index: @mutable u64, positional_count: @mutable u64, arena_raw: @[u8], span: |bytes_mod|::ArgSpan) -> bool8
-        terminates?
-        reaches none
-            requires arg_index < args.count
-                    requires span.valid && span.start <= arena_raw.length && span.length <= arena_raw.length - span.start {
-                        let slice: @[u8] = @arena_raw[span.start..span.start + span.length];
-                        let selected_branch: bool8 = |bytes_mod|::bytes_equal(slice, "--traverse");
-                        transition selected_branch {
-                            true -> parse_cli_args_step_3(args, arg_index, traverse, calibrate, has_frame, frame_arg_index, repo_arg_index, output_arg_index, positional_count, arena_raw, span, selected_branch),
+                machine parse_cli_args_step_3(
+                    args: @|bytes|::ArgList,
+                    arg_index: u64,
+                    traverse: @mutable bool8,
+                    calibrate: @mutable bool8,
+                    has_frame: @mutable bool8,
+                    frame_arg_index: @mutable u64,
+                    repo_arg_index: @mutable u64,
+                    output_arg_index: @mutable u64,
+                    positional_count: @mutable u64,
+                    arena_raw: @[u8],
+                    span: |bytes|::ArgSpan,
+                    selected_branch: bool8
+                ) -> bool8
+                    terminates?
+                    reaches none
+                    requires arg_index < args.count
+                    requires span.valid && span.start <= arena_raw.length && span.length <= arena_raw.length - span.start
+                    requires selected_branch
+                {
+                    $traverse = true;
+                    parse_cli_args(args, arg_index + 1u64, traverse, calibrate, has_frame, frame_arg_index, repo_arg_index, output_arg_index, positional_count)
+                }
+
+                machine parse_cli_args_step_4(
+                    args: @|bytes|::ArgList,
+                    arg_index: u64,
+                    traverse: @mutable bool8,
+                    calibrate: @mutable bool8,
+                    has_frame: @mutable bool8,
+                    frame_arg_index: @mutable u64,
+                    repo_arg_index: @mutable u64,
+                    output_arg_index: @mutable u64,
+                    positional_count: @mutable u64,
+                    arena_raw: @[u8],
+                    span: |bytes|::ArgSpan,
+                    selected_branch: bool8,
+                    slice: @[u8]
+                ) -> bool8
+                    terminates?
+                    reaches none
+                    requires arg_index < args.count
+                    requires span.valid && span.start <= arena_raw.length && span.length <= arena_raw.length - span.start
+                    requires !(selected_branch)
+                {
+                    let selected_branch_next: bool8 = |bytes|::bytes_equal(slice, "--calibrate");
+                    transition selected_branch_next {
+                        true ->
+                            parse_cli_args_step_5(
+                                args,
+                                arg_index,
+                                traverse,
+                                calibrate,
+                                has_frame,
+                                frame_arg_index,
+                                repo_arg_index,
+                                output_arg_index,
+                                positional_count,
+                                arena_raw,
+                                span,
+                                selected_branch,
+                                selected_branch_next
+                            ),
+                        false ->
+                            parse_cli_args_step_6(
+                                args,
+                                arg_index,
+                                traverse,
+                                calibrate,
+                                has_frame,
+                                frame_arg_index,
+                                repo_arg_index,
+                                output_arg_index,
+                                positional_count,
+                                arena_raw,
+                                span,
+                                selected_branch,
+                                slice,
+                                selected_branch_next
+                            )
+                    }
+
+                    machine parse_cli_args_step_5(
+                        args: @|bytes|::ArgList,
+                        arg_index: u64,
+                        traverse: @mutable bool8,
+                        calibrate: @mutable bool8,
+                        has_frame: @mutable bool8,
+                        frame_arg_index: @mutable u64,
+                        repo_arg_index: @mutable u64,
+                        output_arg_index: @mutable u64,
+                        positional_count: @mutable u64,
+                        arena_raw: @[u8],
+                        span: |bytes|::ArgSpan,
+                        selected_branch: bool8,
+                        selected_branch_next: bool8
+                    ) -> bool8
+                        terminates?
+                        reaches none
+                        requires arg_index < args.count
+                        requires span.valid && span.start <= arena_raw.length && span.length <= arena_raw.length - span.start
+                        requires !(selected_branch)
+                        requires selected_branch_next
+                    {
+                        transition $has_frame {
+                            true -> false,
                             false ->
-                                parse_cli_args_step_4(args, arg_index, traverse, calibrate, has_frame, frame_arg_index, repo_arg_index, output_arg_index, positional_count, arena_raw, span, selected_branch, slice)
+                                parse_cli_args_step_7(
+                                    args,
+                                    arg_index,
+                                    traverse,
+                                    calibrate,
+                                    has_frame,
+                                    frame_arg_index,
+                                    repo_arg_index,
+                                    output_arg_index,
+                                    positional_count,
+                                    arena_raw,
+                                    span,
+                                    selected_branch,
+                                    selected_branch_next
+                                )
                         }
 
-                        machine parse_cli_args_step_3(args: @|bytes_mod|::ArgList, arg_index: u64, traverse: @mutable bool8, calibrate: @mutable bool8, has_frame: @mutable bool8, frame_arg_index: @mutable u64, repo_arg_index: @mutable u64, output_arg_index: @mutable u64, positional_count: @mutable u64, arena_raw: @[u8], span: |bytes_mod|::ArgSpan, selected_branch: bool8) -> bool8
-        terminates?
-        reaches none
-            requires arg_index < args.count
-                    requires span.valid && span.start <= arena_raw.length && span.length <= arena_raw.length - span.start
-                            requires selected_branch {
-                                $traverse = true;
+                        machine parse_cli_args_step_7(
+                            args: @|bytes|::ArgList,
+                            arg_index: u64,
+                            traverse: @mutable bool8,
+                            calibrate: @mutable bool8,
+                            has_frame: @mutable bool8,
+                            frame_arg_index: @mutable u64,
+                            repo_arg_index: @mutable u64,
+                            output_arg_index: @mutable u64,
+                            positional_count: @mutable u64,
+                            arena_raw: @[u8],
+                            span: |bytes|::ArgSpan,
+                            selected_branch: bool8,
+                            selected_branch_next: bool8
+                        ) -> bool8
+                            terminates?
+                            reaches none
+                            requires arg_index < args.count
+                            requires span.valid && span.start <= arena_raw.length && span.length <= arena_raw.length - span.start
+                            requires !(selected_branch)
+                            requires selected_branch_next
+                            requires !($has_frame)
+                        {
+                            $calibrate = true;
+                            parse_cli_args(
+                                args,
+                                arg_index + 1u64,
+                                traverse,
+                                calibrate,
+                                has_frame,
+                                frame_arg_index,
+                                repo_arg_index,
+                                output_arg_index,
+                                positional_count
+                            )
+                        }
+                    }
+
+                    machine parse_cli_args_step_6(
+                        args: @|bytes|::ArgList,
+                        arg_index: u64,
+                        traverse: @mutable bool8,
+                        calibrate: @mutable bool8,
+                        has_frame: @mutable bool8,
+                        frame_arg_index: @mutable u64,
+                        repo_arg_index: @mutable u64,
+                        output_arg_index: @mutable u64,
+                        positional_count: @mutable u64,
+                        arena_raw: @[u8],
+                        span: |bytes|::ArgSpan,
+                        selected_branch: bool8,
+                        slice: @[u8],
+                        selected_branch_next: bool8
+                    ) -> bool8
+                        terminates?
+                        reaches none
+                        requires arg_index < args.count
+                        requires span.valid && span.start <= arena_raw.length && span.length <= arena_raw.length - span.start
+                        requires !(selected_branch)
+                        requires !(selected_branch_next)
+                    {
+                        let selected_branch_next_next: bool8 = |bytes|::bytes_equal(slice, "--frame");
+                        transition selected_branch_next_next {
+                            true ->
+                                parse_cli_args_step_8(
+                                    args,
+                                    arg_index,
+                                    traverse,
+                                    calibrate,
+                                    has_frame,
+                                    frame_arg_index,
+                                    repo_arg_index,
+                                    output_arg_index,
+                                    positional_count,
+                                    arena_raw,
+                                    span,
+                                    selected_branch,
+                                    selected_branch_next,
+                                    selected_branch_next_next
+                                ),
+                            false ->
+                                parse_cli_args_step_9(
+                                    args,
+                                    arg_index,
+                                    traverse,
+                                    calibrate,
+                                    has_frame,
+                                    frame_arg_index,
+                                    repo_arg_index,
+                                    output_arg_index,
+                                    positional_count,
+                                    arena_raw,
+                                    span,
+                                    selected_branch,
+                                    slice,
+                                    selected_branch_next,
+                                    selected_branch_next_next
+                                )
+                        }
+
+                        machine parse_cli_args_step_8(
+                            args: @|bytes|::ArgList,
+                            arg_index: u64,
+                            traverse: @mutable bool8,
+                            calibrate: @mutable bool8,
+                            has_frame: @mutable bool8,
+                            frame_arg_index: @mutable u64,
+                            repo_arg_index: @mutable u64,
+                            output_arg_index: @mutable u64,
+                            positional_count: @mutable u64,
+                            arena_raw: @[u8],
+                            span: |bytes|::ArgSpan,
+                            selected_branch: bool8,
+                            selected_branch_next: bool8,
+                            selected_branch_next_next: bool8
+                        ) -> bool8
+                            terminates?
+                            reaches none
+                            requires arg_index < args.count
+                            requires span.valid && span.start <= arena_raw.length && span.length <= arena_raw.length - span.start
+                            requires !(selected_branch)
+                            requires !(selected_branch_next)
+                            requires selected_branch_next_next
+                        {
+                            transition $calibrate || arg_index + 1u64 >= args.count {
+                                true -> false,
+                                false ->
+                                    parse_cli_args_step_10(
+                                        args,
+                                        arg_index,
+                                        traverse,
+                                        calibrate,
+                                        has_frame,
+                                        frame_arg_index,
+                                        repo_arg_index,
+                                        output_arg_index,
+                                        positional_count,
+                                        arena_raw,
+                                        span,
+                                        selected_branch,
+                                        selected_branch_next,
+                                        selected_branch_next_next
+                                    )
+                            }
+
+                            machine parse_cli_args_step_10(
+                                args: @|bytes|::ArgList,
+                                arg_index: u64,
+                                traverse: @mutable bool8,
+                                calibrate: @mutable bool8,
+                                has_frame: @mutable bool8,
+                                frame_arg_index: @mutable u64,
+                                repo_arg_index: @mutable u64,
+                                output_arg_index: @mutable u64,
+                                positional_count: @mutable u64,
+                                arena_raw: @[u8],
+                                span: |bytes|::ArgSpan,
+                                selected_branch: bool8,
+                                selected_branch_next: bool8,
+                                selected_branch_next_next: bool8
+                            ) -> bool8
+                                terminates?
+                                reaches none
+                                requires arg_index < args.count
+                                requires span.valid && span.start <= arena_raw.length && span.length <= arena_raw.length - span.start
+                                requires !(selected_branch)
+                                requires !(selected_branch_next)
+                                requires selected_branch_next_next
+                            {
+                                $has_frame = true;
+                                $frame_arg_index = arg_index + 1u64;
                                 parse_cli_args(
                                     args,
-                                    arg_index + 1u64,
+                                    arg_index + 2u64,
                                     traverse,
                                     calibrate,
                                     has_frame,
@@ -153,195 +509,260 @@ public machine main()
                                     positional_count
                                 )
                             }
+                        }
 
-                        machine parse_cli_args_step_4(args: @|bytes_mod|::ArgList, arg_index: u64, traverse: @mutable bool8, calibrate: @mutable bool8, has_frame: @mutable bool8, frame_arg_index: @mutable u64, repo_arg_index: @mutable u64, output_arg_index: @mutable u64, positional_count: @mutable u64, arena_raw: @[u8], span: |bytes_mod|::ArgSpan, selected_branch: bool8, slice: @[u8]) -> bool8
-        terminates?
-        reaches none
-            requires arg_index < args.count
-                    requires span.valid && span.start <= arena_raw.length && span.length <= arena_raw.length - span.start
-                            requires !(selected_branch) { let selected_branch_next: bool8 = |bytes_mod|::bytes_equal(slice, "--calibrate");
-                            transition selected_branch_next {
+                        machine parse_cli_args_step_9(
+                            args: @|bytes|::ArgList,
+                            arg_index: u64,
+                            traverse: @mutable bool8,
+                            calibrate: @mutable bool8,
+                            has_frame: @mutable bool8,
+                            frame_arg_index: @mutable u64,
+                            repo_arg_index: @mutable u64,
+                            output_arg_index: @mutable u64,
+                            positional_count: @mutable u64,
+                            arena_raw: @[u8],
+                            span: |bytes|::ArgSpan,
+                            selected_branch: bool8,
+                            slice: @[u8],
+                            selected_branch_next: bool8,
+                            selected_branch_next_next: bool8
+                        ) -> bool8
+                            terminates?
+                            reaches none
+                            requires arg_index < args.count
+                            requires span.valid && span.start <= arena_raw.length && span.length <= arena_raw.length - span.start
+                            requires !(selected_branch)
+                            requires !(selected_branch_next)
+                            requires !(selected_branch_next_next)
+                        {
+                            let selected_branch_next_next_next: bool8 = |bytes|::is_option_arg(slice);
+                            transition selected_branch_next_next_next {
+                                true -> false,
+                                false ->
+                                    parse_cli_args_step_11(
+                                        args,
+                                        arg_index,
+                                        traverse,
+                                        calibrate,
+                                        has_frame,
+                                        frame_arg_index,
+                                        repo_arg_index,
+                                        output_arg_index,
+                                        positional_count,
+                                        arena_raw,
+                                        span,
+                                        selected_branch,
+                                        selected_branch_next,
+                                        selected_branch_next_next,
+                                        selected_branch_next_next_next
+                                    )
+                            }
+
+                            machine parse_cli_args_step_11(
+                                args: @|bytes|::ArgList,
+                                arg_index: u64,
+                                traverse: @mutable bool8,
+                                calibrate: @mutable bool8,
+                                has_frame: @mutable bool8,
+                                frame_arg_index: @mutable u64,
+                                repo_arg_index: @mutable u64,
+                                output_arg_index: @mutable u64,
+                                positional_count: @mutable u64,
+                                arena_raw: @[u8],
+                                span: |bytes|::ArgSpan,
+                                selected_branch: bool8,
+                                selected_branch_next: bool8,
+                                selected_branch_next_next: bool8,
+                                selected_branch_next_next_next: bool8
+                            ) -> bool8
+                                terminates?
+                                reaches none
+                                requires arg_index < args.count
+                                requires span.valid && span.start <= arena_raw.length && span.length <= arena_raw.length - span.start
+                                requires !(selected_branch)
+                                requires !(selected_branch_next)
+                                requires !(selected_branch_next_next)
+                                requires !(selected_branch_next_next_next)
+                            {
+                                transition $positional_count == 0u64 {
                                     true ->
-                                        parse_cli_args_step_5(args, arg_index, traverse, calibrate, has_frame, frame_arg_index, repo_arg_index, output_arg_index, positional_count, arena_raw, span, selected_branch, selected_branch_next),
+                                        parse_cli_args_step_12(
+                                            args,
+                                            arg_index,
+                                            traverse,
+                                            calibrate,
+                                            has_frame,
+                                            frame_arg_index,
+                                            repo_arg_index,
+                                            output_arg_index,
+                                            positional_count,
+                                            arena_raw,
+                                            span,
+                                            selected_branch,
+                                            selected_branch_next,
+                                            selected_branch_next_next,
+                                            selected_branch_next_next_next
+                                        ),
                                     false ->
-                                        parse_cli_args_step_6(args, arg_index, traverse, calibrate, has_frame, frame_arg_index, repo_arg_index, output_arg_index, positional_count, arena_raw, span, selected_branch, slice, selected_branch_next)
+                                        parse_cli_args_step_13(
+                                            args,
+                                            arg_index,
+                                            traverse,
+                                            calibrate,
+                                            has_frame,
+                                            frame_arg_index,
+                                            repo_arg_index,
+                                            output_arg_index,
+                                            positional_count,
+                                            arena_raw,
+                                            span,
+                                            selected_branch,
+                                            selected_branch_next,
+                                            selected_branch_next_next,
+                                            selected_branch_next_next_next
+                                        )
                                 }
 
-                            machine parse_cli_args_step_5(args: @|bytes_mod|::ArgList, arg_index: u64, traverse: @mutable bool8, calibrate: @mutable bool8, has_frame: @mutable bool8, frame_arg_index: @mutable u64, repo_arg_index: @mutable u64, output_arg_index: @mutable u64, positional_count: @mutable u64, arena_raw: @[u8], span: |bytes_mod|::ArgSpan, selected_branch: bool8, selected_branch_next: bool8) -> bool8
-        terminates?
-        reaches none
-            requires arg_index < args.count
-                    requires span.valid && span.start <= arena_raw.length && span.length <= arena_raw.length - span.start
-                            requires !(selected_branch)
-                                requires selected_branch_next { transition $has_frame {
-                                            true -> false,
-                                            false -> parse_cli_args_step_7(args, arg_index, traverse, calibrate, has_frame, frame_arg_index, repo_arg_index, output_arg_index, positional_count, arena_raw, span, selected_branch, selected_branch_next)
-                                        }
-
-                                machine parse_cli_args_step_7(args: @|bytes_mod|::ArgList, arg_index: u64, traverse: @mutable bool8, calibrate: @mutable bool8, has_frame: @mutable bool8, frame_arg_index: @mutable u64, repo_arg_index: @mutable u64, output_arg_index: @mutable u64, positional_count: @mutable u64, arena_raw: @[u8], span: |bytes_mod|::ArgSpan, selected_branch: bool8, selected_branch_next: bool8) -> bool8
-        terminates?
-        reaches none
-            requires arg_index < args.count
-                    requires span.valid && span.start <= arena_raw.length && span.length <= arena_raw.length - span.start
-                            requires !(selected_branch)
-                                requires selected_branch_next
-                                    requires !($has_frame) {
-                                                $calibrate = true;
-                                                parse_cli_args(
-                                                    args,
-                                                    arg_index + 1u64,
-                                                    traverse,
-                                                    calibrate,
-                                                    has_frame,
-                                                    frame_arg_index,
-                                                    repo_arg_index,
-                                                    output_arg_index,
-                                                    positional_count
-                                                )
-                                            } }
-
-                            machine parse_cli_args_step_6(args: @|bytes_mod|::ArgList, arg_index: u64, traverse: @mutable bool8, calibrate: @mutable bool8, has_frame: @mutable bool8, frame_arg_index: @mutable u64, repo_arg_index: @mutable u64, output_arg_index: @mutable u64, positional_count: @mutable u64, arena_raw: @[u8], span: |bytes_mod|::ArgSpan, selected_branch: bool8, slice: @[u8], selected_branch_next: bool8) -> bool8
-        terminates?
-        reaches none
-            requires arg_index < args.count
-                    requires span.valid && span.start <= arena_raw.length && span.length <= arena_raw.length - span.start
-                            requires !(selected_branch)
-                                requires !(selected_branch_next) { let selected_branch_next_next: bool8 = |bytes_mod|::bytes_equal(slice, "--frame");
-                                transition selected_branch_next_next {
-                                            true ->
-                                                parse_cli_args_step_8(args, arg_index, traverse, calibrate, has_frame, frame_arg_index, repo_arg_index, output_arg_index, positional_count, arena_raw, span, selected_branch, selected_branch_next, selected_branch_next_next),
-                                            false ->
-                                                parse_cli_args_step_9(args, arg_index, traverse, calibrate, has_frame, frame_arg_index, repo_arg_index, output_arg_index, positional_count, arena_raw, span, selected_branch, slice, selected_branch_next, selected_branch_next_next)
-                                        }
-
-                                machine parse_cli_args_step_8(args: @|bytes_mod|::ArgList, arg_index: u64, traverse: @mutable bool8, calibrate: @mutable bool8, has_frame: @mutable bool8, frame_arg_index: @mutable u64, repo_arg_index: @mutable u64, output_arg_index: @mutable u64, positional_count: @mutable u64, arena_raw: @[u8], span: |bytes_mod|::ArgSpan, selected_branch: bool8, selected_branch_next: bool8, selected_branch_next_next: bool8) -> bool8
-        terminates?
-        reaches none
-            requires arg_index < args.count
-                    requires span.valid && span.start <= arena_raw.length && span.length <= arena_raw.length - span.start
-                            requires !(selected_branch)
-                                requires !(selected_branch_next)
-                                    requires selected_branch_next_next { transition $calibrate || arg_index + 1u64 >= args.count {
-                                                    true -> false,
-                                                    false -> parse_cli_args_step_10(args, arg_index, traverse, calibrate, has_frame, frame_arg_index, repo_arg_index, output_arg_index, positional_count, arena_raw, span, selected_branch, selected_branch_next, selected_branch_next_next)
-                                                }
-
-                                    machine parse_cli_args_step_10(args: @|bytes_mod|::ArgList, arg_index: u64, traverse: @mutable bool8, calibrate: @mutable bool8, has_frame: @mutable bool8, frame_arg_index: @mutable u64, repo_arg_index: @mutable u64, output_arg_index: @mutable u64, positional_count: @mutable u64, arena_raw: @[u8], span: |bytes_mod|::ArgSpan, selected_branch: bool8, selected_branch_next: bool8, selected_branch_next_next: bool8) -> bool8
-        terminates?
-        reaches none
-            requires arg_index < args.count
-                    requires span.valid && span.start <= arena_raw.length && span.length <= arena_raw.length - span.start
-                            requires !(selected_branch)
-                                requires !(selected_branch_next)
-                                    requires selected_branch_next_next {
-                                                        $has_frame = true;
-                                                        $frame_arg_index = arg_index + 1u64;
-                                                        parse_cli_args(
-                                                            args,
-                                                            arg_index + 2u64,
-                                                            traverse,
-                                                            calibrate,
-                                                            has_frame,
-                                                            frame_arg_index,
-                                                            repo_arg_index,
-                                                            output_arg_index,
-                                                            positional_count
-                                                        )
-                                                    } }
-
-                                machine parse_cli_args_step_9(args: @|bytes_mod|::ArgList, arg_index: u64, traverse: @mutable bool8, calibrate: @mutable bool8, has_frame: @mutable bool8, frame_arg_index: @mutable u64, repo_arg_index: @mutable u64, output_arg_index: @mutable u64, positional_count: @mutable u64, arena_raw: @[u8], span: |bytes_mod|::ArgSpan, selected_branch: bool8, slice: @[u8], selected_branch_next: bool8, selected_branch_next_next: bool8) -> bool8
-        terminates?
-        reaches none
-            requires arg_index < args.count
-                    requires span.valid && span.start <= arena_raw.length && span.length <= arena_raw.length - span.start
-                            requires !(selected_branch)
-                                requires !(selected_branch_next)
-                                    requires !(selected_branch_next_next) { let selected_branch_next_next_next: bool8 = |bytes_mod|::is_option_arg(slice);
-                                    transition selected_branch_next_next_next {
-                                                    true -> false,
-                                                    false ->
-                                                        parse_cli_args_step_11(args, arg_index, traverse, calibrate, has_frame, frame_arg_index, repo_arg_index, output_arg_index, positional_count, arena_raw, span, selected_branch, selected_branch_next, selected_branch_next_next, selected_branch_next_next_next)
-                                                }
-
-                                    machine parse_cli_args_step_11(args: @|bytes_mod|::ArgList, arg_index: u64, traverse: @mutable bool8, calibrate: @mutable bool8, has_frame: @mutable bool8, frame_arg_index: @mutable u64, repo_arg_index: @mutable u64, output_arg_index: @mutable u64, positional_count: @mutable u64, arena_raw: @[u8], span: |bytes_mod|::ArgSpan, selected_branch: bool8, selected_branch_next: bool8, selected_branch_next_next: bool8, selected_branch_next_next_next: bool8) -> bool8
-        terminates?
-        reaches none
-            requires arg_index < args.count
-                    requires span.valid && span.start <= arena_raw.length && span.length <= arena_raw.length - span.start
-                            requires !(selected_branch)
-                                requires !(selected_branch_next)
+                                machine parse_cli_args_step_12(
+                                    args: @|bytes|::ArgList,
+                                    arg_index: u64,
+                                    traverse: @mutable bool8,
+                                    calibrate: @mutable bool8,
+                                    has_frame: @mutable bool8,
+                                    frame_arg_index: @mutable u64,
+                                    repo_arg_index: @mutable u64,
+                                    output_arg_index: @mutable u64,
+                                    positional_count: @mutable u64,
+                                    arena_raw: @[u8],
+                                    span: |bytes|::ArgSpan,
+                                    selected_branch: bool8,
+                                    selected_branch_next: bool8,
+                                    selected_branch_next_next: bool8,
+                                    selected_branch_next_next_next: bool8
+                                ) -> bool8
+                                    terminates?
+                                    reaches none
+                                    requires arg_index < args.count
+                                    requires span.valid && span.start <= arena_raw.length && span.length <= arena_raw.length - span.start
+                                    requires !(selected_branch)
+                                    requires !(selected_branch_next)
                                     requires !(selected_branch_next_next)
-                                        requires !(selected_branch_next_next_next) { transition $positional_count == 0u64 {
-                                                            true -> parse_cli_args_step_12(args, arg_index, traverse, calibrate, has_frame, frame_arg_index, repo_arg_index, output_arg_index, positional_count, arena_raw, span, selected_branch, selected_branch_next, selected_branch_next_next, selected_branch_next_next_next),
-                                                            false ->
-                                                                parse_cli_args_step_13(args, arg_index, traverse, calibrate, has_frame, frame_arg_index, repo_arg_index, output_arg_index, positional_count, arena_raw, span, selected_branch, selected_branch_next, selected_branch_next_next, selected_branch_next_next_next)
-                                                        }
+                                    requires !(selected_branch_next_next_next)
+                                    requires $positional_count == 0u64
+                                {
+                                    $repo_arg_index = arg_index;
+                                    $positional_count = 1u64;
+                                    parse_cli_args(
+                                        args,
+                                        arg_index + 1u64,
+                                        traverse,
+                                        calibrate,
+                                        has_frame,
+                                        frame_arg_index,
+                                        repo_arg_index,
+                                        output_arg_index,
+                                        positional_count
+                                    )
+                                }
 
-                                        machine parse_cli_args_step_12(args: @|bytes_mod|::ArgList, arg_index: u64, traverse: @mutable bool8, calibrate: @mutable bool8, has_frame: @mutable bool8, frame_arg_index: @mutable u64, repo_arg_index: @mutable u64, output_arg_index: @mutable u64, positional_count: @mutable u64, arena_raw: @[u8], span: |bytes_mod|::ArgSpan, selected_branch: bool8, selected_branch_next: bool8, selected_branch_next_next: bool8, selected_branch_next_next_next: bool8) -> bool8
-        terminates?
-        reaches none
-            requires arg_index < args.count
-                    requires span.valid && span.start <= arena_raw.length && span.length <= arena_raw.length - span.start
-                            requires !(selected_branch)
-                                requires !(selected_branch_next)
+                                machine parse_cli_args_step_13(
+                                    args: @|bytes|::ArgList,
+                                    arg_index: u64,
+                                    traverse: @mutable bool8,
+                                    calibrate: @mutable bool8,
+                                    has_frame: @mutable bool8,
+                                    frame_arg_index: @mutable u64,
+                                    repo_arg_index: @mutable u64,
+                                    output_arg_index: @mutable u64,
+                                    positional_count: @mutable u64,
+                                    arena_raw: @[u8],
+                                    span: |bytes|::ArgSpan,
+                                    selected_branch: bool8,
+                                    selected_branch_next: bool8,
+                                    selected_branch_next_next: bool8,
+                                    selected_branch_next_next_next: bool8
+                                ) -> bool8
+                                    terminates?
+                                    reaches none
+                                    requires arg_index < args.count
+                                    requires span.valid && span.start <= arena_raw.length && span.length <= arena_raw.length - span.start
+                                    requires !(selected_branch)
+                                    requires !(selected_branch_next)
                                     requires !(selected_branch_next_next)
+                                    requires !(selected_branch_next_next_next)
+                                    requires $positional_count > 0u64
+                                {
+                                    transition $positional_count == 1u64 {
+                                        true ->
+                                            parse_cli_args_step_14(
+                                                args,
+                                                arg_index,
+                                                traverse,
+                                                calibrate,
+                                                has_frame,
+                                                frame_arg_index,
+                                                repo_arg_index,
+                                                output_arg_index,
+                                                positional_count,
+                                                arena_raw,
+                                                span,
+                                                selected_branch,
+                                                selected_branch_next,
+                                                selected_branch_next_next,
+                                                selected_branch_next_next_next
+                                            ),
+                                        false -> false
+                                    }
+
+                                    machine parse_cli_args_step_14(
+                                        args: @|bytes|::ArgList,
+                                        arg_index: u64,
+                                        traverse: @mutable bool8,
+                                        calibrate: @mutable bool8,
+                                        has_frame: @mutable bool8,
+                                        frame_arg_index: @mutable u64,
+                                        repo_arg_index: @mutable u64,
+                                        output_arg_index: @mutable u64,
+                                        positional_count: @mutable u64,
+                                        arena_raw: @[u8],
+                                        span: |bytes|::ArgSpan,
+                                        selected_branch: bool8,
+                                        selected_branch_next: bool8,
+                                        selected_branch_next_next: bool8,
+                                        selected_branch_next_next_next: bool8
+                                    ) -> bool8
+                                        terminates?
+                                        reaches none
+                                        requires arg_index < args.count
+                                        requires span.valid && span.start <= arena_raw.length && span.length <= arena_raw.length - span.start
+                                        requires !(selected_branch)
+                                        requires !(selected_branch_next)
+                                        requires !(selected_branch_next_next)
                                         requires !(selected_branch_next_next_next)
-                                            requires $positional_count == 0u64 {
-                                                                $repo_arg_index = arg_index;
-                                                                $positional_count = 1u64;
-                                                                parse_cli_args(
-                                                                    args,
-                                                                    arg_index + 1u64,
-                                                                    traverse,
-                                                                    calibrate,
-                                                                    has_frame,
-                                                                    frame_arg_index,
-                                                                    repo_arg_index,
-                                                                    output_arg_index,
-                                                                    positional_count
-                                                                )
-                                                            }
-
-                                        machine parse_cli_args_step_13(args: @|bytes_mod|::ArgList, arg_index: u64, traverse: @mutable bool8, calibrate: @mutable bool8, has_frame: @mutable bool8, frame_arg_index: @mutable u64, repo_arg_index: @mutable u64, output_arg_index: @mutable u64, positional_count: @mutable u64, arena_raw: @[u8], span: |bytes_mod|::ArgSpan, selected_branch: bool8, selected_branch_next: bool8, selected_branch_next_next: bool8, selected_branch_next_next_next: bool8) -> bool8
-        terminates?
-        reaches none
-            requires arg_index < args.count
-                    requires span.valid && span.start <= arena_raw.length && span.length <= arena_raw.length - span.start
-                            requires !(selected_branch)
-                                requires !(selected_branch_next)
-                                    requires !(selected_branch_next_next)
-                                        requires !(selected_branch_next_next_next)
-                                            requires $positional_count > 0u64 { transition $positional_count == 1u64 {
-                                                                    true -> parse_cli_args_step_14(args, arg_index, traverse, calibrate, has_frame, frame_arg_index, repo_arg_index, output_arg_index, positional_count, arena_raw, span, selected_branch, selected_branch_next, selected_branch_next_next, selected_branch_next_next_next),
-                                                                    false -> false
-                                                                }
-
-                                            machine parse_cli_args_step_14(args: @|bytes_mod|::ArgList, arg_index: u64, traverse: @mutable bool8, calibrate: @mutable bool8, has_frame: @mutable bool8, frame_arg_index: @mutable u64, repo_arg_index: @mutable u64, output_arg_index: @mutable u64, positional_count: @mutable u64, arena_raw: @[u8], span: |bytes_mod|::ArgSpan, selected_branch: bool8, selected_branch_next: bool8, selected_branch_next_next: bool8, selected_branch_next_next_next: bool8) -> bool8
-        terminates?
-        reaches none
-            requires arg_index < args.count
-                    requires span.valid && span.start <= arena_raw.length && span.length <= arena_raw.length - span.start
-                            requires !(selected_branch)
-                                requires !(selected_branch_next)
-                                    requires !(selected_branch_next_next)
-                                        requires !(selected_branch_next_next_next)
-                                            requires $positional_count > 0u64
-                                                requires $positional_count == 1u64 {
-                                                                        $output_arg_index = arg_index;
-                                                                        $positional_count = 2u64;
-                                                                        parse_cli_args(
-                                                                            args,
-                                                                            arg_index + 1u64,
-                                                                            traverse,
-                                                                            calibrate,
-                                                                            has_frame,
-                                                                            frame_arg_index,
-                                                                            repo_arg_index,
-                                                                            output_arg_index,
-                                                                            positional_count
-                                                                        )
-                                                                    } } } } } }
+                                        requires $positional_count > 0u64
+                                        requires $positional_count == 1u64
+                                    {
+                                        $output_arg_index = arg_index;
+                                        $positional_count = 2u64;
+                                        parse_cli_args(
+                                            args,
+                                            arg_index + 1u64,
+                                            traverse,
+                                            calibrate,
+                                            has_frame,
+                                            frame_arg_index,
+                                            repo_arg_index,
+                                            output_arg_index,
+                                            positional_count
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
+                }
             }
+        }
     }
 }

@@ -143,14 +143,14 @@ machine closed_reach_telescope_status(
     match_length: bool8
 ) -> u8 {
     let kinds: [u8; 2] = [|closed_reach|::PARAM_TYPE, |closed_reach|::PARAM_CONST];
-    let params_ok: [|closed_reach|::TelescopeParam; 2] = [
+    let parameters_ok: [|closed_reach|::TelescopeParam; 2] = [
         |closed_reach|::TelescopeParam { kind: |closed_reach|::PARAM_TYPE, const_is_canonical: true },
         |closed_reach|::TelescopeParam { kind: |closed_reach|::PARAM_CONST, const_is_canonical: true }
     ];
-    let params_short: [|closed_reach|::TelescopeParam; 1] = [|closed_reach|::TelescopeParam { kind: |closed_reach|::PARAM_TYPE, const_is_canonical: true }];
+    let parameters_short: [|closed_reach|::TelescopeParam; 1] = [|closed_reach|::TelescopeParam { kind: |closed_reach|::PARAM_TYPE, const_is_canonical: true }];
     transition match_length {
-        true -> |closed_reach|::validate_telescope(@kinds[..], @params_ok[..]),
-        false -> |closed_reach|::validate_telescope(@kinds[..], @params_short[..])
+        true -> |closed_reach|::validate_telescope(@kinds[..], @parameters_ok[..]),
+        false -> |closed_reach|::validate_telescope(@kinds[..], @parameters_short[..])
     }
 }
 
@@ -158,7 +158,7 @@ machine complete_claims_has_duplicate_ids(
     first_type_id: u64,
     second_type_id: u64
 ) -> bool8 {
-    let decls: [|complete_claims|::ClaimTypeDecl; 2] = [
+    let declarations: [|complete_claims|::ClaimTypeDecl; 2] = [
         |complete_claims|::ClaimTypeDecl {
             type_id: first_type_id,
             owns_linear_claim: false,
@@ -180,7 +180,7 @@ machine complete_claims_has_duplicate_ids(
             array_len: 0u64
         }
     ];
-    |complete_claims|::has_duplicate_decl_ids(@decls[..])
+    |complete_claims|::has_duplicate_decl_ids(@declarations[..])
 }
 
 machine theorem_data_subjects_flatten(

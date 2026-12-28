@@ -1,5 +1,5 @@
-use structural_subslice_and_concat.omg as sc;
-use subslice_and_concat_lowering.omg as scl;
+use structural_subslice_and_concat.omg;
+use subslice_and_concat_lowering.omg;
 
 public trait StructuralSubsliceAndConcatTests {
     machine run()
@@ -15,11 +15,11 @@ public machine run_structural_subslice_and_concat_test<const Test: StructuralSub
 }
 
 machine assert_true(
-    cond: bool8
+    condition: bool8
 )
     crashes? Trap
 {
-    transition cond {
+    transition condition {
         true -> {},
         false -> {
             crash Trap;
@@ -31,28 +31,55 @@ public machine test_byte_concatenation_establish_and_spans()
     satisfies StructuralSubsliceAndConcatTests::run
     crashes? Trap
 {
-    let est: |sc|::ByteConcatEstablishPlan = |sc|::plan_byte_concatenation_establish(true, 128u64, false, true, true);
+    let est: |structural_subslice_and_concat|::ByteConcatEstablishPlan = |structural_subslice_and_concat|::plan_byte_concatenation_establish(
+        true,
+        128u64,
+        false,
+        true,
+        true
+    );
     assert_true(est.valid);
     assert_true(est.slot_bytes == 136u64 && est.slot_align == 8u64);
     assert_true(est.length_offset == 0u64 && est.payload_offset == 8u64);
 
     // Duplicate pointer registration rejected.
-    let dup: |sc|::ByteConcatEstablishPlan = |sc|::plan_byte_concatenation_establish(true, 128u64, true, true, true);
+    let dup: |structural_subslice_and_concat|::ByteConcatEstablishPlan = |structural_subslice_and_concat|::plan_byte_concatenation_establish(
+        true,
+        128u64,
+        true,
+        true,
+        true
+    );
     assert_true(!dup.valid);
 
-    assert_true(|sc|::plan_concat_operand_pointer(false, true, false) == |sc|::CONCAT_PTR_FIELD_PAYLOAD);
-    assert_true(|sc|::plan_concat_operand_pointer(true, false, true) == |sc|::CONCAT_PTR_PROJECTED_BACKING);
-    assert_true(|sc|::plan_concat_operand_pointer(true, true, true) == |sc|::CONCAT_PTR_VIEW_OFFSET);
-    assert_true(|sc|::plan_concat_operand_pointer(true, true, false) == |sc|::CONCAT_PTR_DIRECT_BACKING);
+    assert_true(|structural_subslice_and_concat|::plan_concat_operand_pointer(false, true, false) == |structural_subslice_and_concat|::CONCAT_PTR_FIELD_PAYLOAD);
+    assert_true(|structural_subslice_and_concat|::plan_concat_operand_pointer(true, false, true) == |structural_subslice_and_concat|::CONCAT_PTR_PROJECTED_BACKING);
+    assert_true(|structural_subslice_and_concat|::plan_concat_operand_pointer(true, true, true) == |structural_subslice_and_concat|::CONCAT_PTR_VIEW_OFFSET);
+    assert_true(|structural_subslice_and_concat|::plan_concat_operand_pointer(true, true, false) == |structural_subslice_and_concat|::CONCAT_PTR_DIRECT_BACKING);
 
     // Bounded owned byte sequence shifts span offset by +8 (skipping length word).
-    let owned_span: |sc|::ConcatSpanOffsetPlan = |sc|::plan_concat_operand_span_offset(true, true, 16u64, 0u64);
+    let owned_span: |structural_subslice_and_concat|::ConcatSpanOffsetPlan = |structural_subslice_and_concat|::plan_concat_operand_span_offset(
+        true,
+        true,
+        16u64,
+        0u64
+    );
     assert_true(owned_span.valid && owned_span.byte_offset == 24u64);
 
-    let view_span: |sc|::ConcatSpanOffsetPlan = |sc|::plan_concat_operand_span_offset(true, false, 16u64, 0u64);
+    let view_span: |structural_subslice_and_concat|::ConcatSpanOffsetPlan = |structural_subslice_and_concat|::plan_concat_operand_span_offset(
+        true,
+        false,
+        16u64,
+        0u64
+    );
     assert_true(view_span.valid && view_span.byte_offset == 16u64);
 
-    let field_span: |sc|::ConcatSpanOffsetPlan = |sc|::plan_concat_operand_span_offset(false, false, 0u64, 40u64);
+    let field_span: |structural_subslice_and_concat|::ConcatSpanOffsetPlan = |structural_subslice_and_concat|::plan_concat_operand_span_offset(
+        false,
+        false,
+        0u64,
+        40u64
+    );
     assert_true(field_span.valid && field_span.byte_offset == 40u64);
 }
 
@@ -62,7 +89,7 @@ public machine test_byte_and_element_subslice_plans()
 {
     // ElementView subslice of an existing parent element view: scales stride (12B align 8 -> 16)
     // and adds parent offset + materializes 16B descriptor.
-    let ev_spec: |sc|::SubsliceCreateSpec = |sc|::SubsliceCreateSpec {
+    let ev_spec: |structural_subslice_and_concat|::SubsliceCreateSpec = |structural_subslice_and_concat|::SubsliceCreateSpec {
         is_element_view: true,
         source_matches_kind: true,
         same_element_type: true,
@@ -78,14 +105,14 @@ public machine test_byte_and_element_subslice_plans()
         has_parent_view: true,
         requires_descriptor: true
     };
-    let ev_plan: |sc|::SubsliceCreatePlan = |sc|::plan_subslice_create(ev_spec);
+    let ev_plan: |structural_subslice_and_concat|::SubsliceCreatePlan = |structural_subslice_and_concat|::plan_subslice_create(ev_spec);
     assert_true(ev_plan.valid);
     assert_true(ev_plan.needs_stride_scale && ev_plan.element_stride == 16u64);
     assert_true(ev_plan.reuses_parent_view && ev_plan.emits_offset_add);
     assert_true(ev_plan.materializes_descriptor && ev_plan.descriptor_slot_bytes == 16u64);
 
     // ByteSequence subslice with non-empty path does not reuse parent view or scale stride.
-    let bs_spec: |sc|::SubsliceCreateSpec = |sc|::SubsliceCreateSpec {
+    let bs_spec: |structural_subslice_and_concat|::SubsliceCreateSpec = |structural_subslice_and_concat|::SubsliceCreateSpec {
         is_element_view: false,
         source_matches_kind: true,
         same_element_type: false,
@@ -101,13 +128,13 @@ public machine test_byte_and_element_subslice_plans()
         has_parent_view: true,
         requires_descriptor: false
     };
-    let bs_plan: |sc|::SubsliceCreatePlan = |sc|::plan_subslice_create(bs_spec);
+    let bs_plan: |structural_subslice_and_concat|::SubsliceCreatePlan = |structural_subslice_and_concat|::plan_subslice_create(bs_spec);
     assert_true(bs_plan.valid);
     assert_true(!bs_plan.needs_stride_scale && !bs_plan.reuses_parent_view);
     assert_true(!bs_plan.materializes_descriptor && bs_plan.descriptor_slot_bytes == 0u64);
 
     // Mismatched element type rejected.
-    let bad_ev: |sc|::SubsliceCreateSpec = |sc|::SubsliceCreateSpec {
+    let bad_ev: |structural_subslice_and_concat|::SubsliceCreateSpec = |structural_subslice_and_concat|::SubsliceCreateSpec {
         is_element_view: true,
         source_matches_kind: true,
         same_element_type: false,
@@ -123,10 +150,10 @@ public machine test_byte_and_element_subslice_plans()
         has_parent_view: false,
         requires_descriptor: false
     };
-    assert_true(!|sc|::plan_subslice_create(bad_ev).valid);
+    assert_true(!|structural_subslice_and_concat|::plan_subslice_create(bad_ev).valid);
 
     // Unit-stride element view skips stride scaling (matching Rust subslice.rs).
-    let unit_ev: |sc|::SubsliceCreateSpec = |sc|::SubsliceCreateSpec {
+    let unit_ev: |structural_subslice_and_concat|::SubsliceCreateSpec = |structural_subslice_and_concat|::SubsliceCreateSpec {
         is_element_view: true,
         source_matches_kind: true,
         same_element_type: true,
@@ -142,11 +169,11 @@ public machine test_byte_and_element_subslice_plans()
         has_parent_view: false,
         requires_descriptor: false
     };
-    let unit_plan: |sc|::SubsliceCreatePlan = |sc|::plan_subslice_create(unit_ev);
+    let unit_plan: |structural_subslice_and_concat|::SubsliceCreatePlan = |structural_subslice_and_concat|::plan_subslice_create(unit_ev);
     assert_true(unit_plan.valid && !unit_plan.needs_stride_scale && unit_plan.element_stride == 1u64);
 
     // Alignment above u16::MAX or aligned stride overflowing u32::MAX rejected.
-    let bad_align: |sc|::SubsliceCreateSpec = |sc|::SubsliceCreateSpec {
+    let bad_align: |structural_subslice_and_concat|::SubsliceCreateSpec = |structural_subslice_and_concat|::SubsliceCreateSpec {
         is_element_view: true,
         source_matches_kind: true,
         same_element_type: true,
@@ -162,9 +189,9 @@ public machine test_byte_and_element_subslice_plans()
         has_parent_view: false,
         requires_descriptor: false
     };
-    assert_true(!|sc|::plan_subslice_create(bad_align).valid);
+    assert_true(!|structural_subslice_and_concat|::plan_subslice_create(bad_align).valid);
 
-    let ovf_stride: |sc|::SubsliceCreateSpec = |sc|::SubsliceCreateSpec {
+    let ovf_stride: |structural_subslice_and_concat|::SubsliceCreateSpec = |structural_subslice_and_concat|::SubsliceCreateSpec {
         is_element_view: true,
         source_matches_kind: true,
         same_element_type: true,
@@ -180,12 +207,12 @@ public machine test_byte_and_element_subslice_plans()
         has_parent_view: false,
         requires_descriptor: false
     };
-    assert_true(!|sc|::plan_subslice_create(ovf_stride).valid);
+    assert_true(!|structural_subslice_and_concat|::plan_subslice_create(ovf_stride).valid);
 }
 
 machine default_scl_keys(
-) -> |scl|::ScConstraintKeys {
-    |scl|::ScConstraintKeys {
+) -> |subslice_and_concat_lowering|::ScConstraintKeys {
+    |subslice_and_concat_lowering|::ScConstraintKeys {
         materialize_i64: 1u32,
         frame_address: 2u32,
         address_offset: 3u32,
@@ -204,7 +231,7 @@ public machine test_subslice_and_byte_concatenation_lowering()
     satisfies StructuralSubsliceAndConcatTests::run
     crashes? Trap
 {
-    mutable st: |scl|::ScEmitState = |scl|::ScEmitState {
+    mutable emission_state: |subslice_and_concat_lowering|::ScEmitState = |subslice_and_concat_lowering|::ScEmitState {
         keys: default_scl_keys(),
         next_vreg: 500u32,
         inst_len: 0u64,
@@ -214,15 +241,15 @@ public machine test_subslice_and_byte_concatenation_lowering()
         byte_view_len: 0u64,
         elem_view_len: 0u64
     };
-    mutable insts: [|scl|::ScEmittedInst; 64];
-    mutable fps: [|scl|::ScEmittedFootprint; 32];
-    mutable slots: [|scl|::ScLocalSlot; 8];
-    mutable ptrs: [|scl|::ScPlacePointer; 8];
-    mutable bviews: [|scl|::ScByteViewEntry; 8];
-    mutable eviews: [|scl|::ScElementViewEntry; 8];
+    mutable instructions: [|subslice_and_concat_lowering|::ScEmittedInst; 64];
+    mutable fps: [|subslice_and_concat_lowering|::ScEmittedFootprint; 32];
+    mutable slots: [|subslice_and_concat_lowering|::ScLocalSlot; 8];
+    mutable pointers: [|subslice_and_concat_lowering|::ScPlacePointer; 8];
+    mutable bviews: [|subslice_and_concat_lowering|::ScByteViewEntry; 8];
+    mutable eviews: [|subslice_and_concat_lowering|::ScElementViewEntry; 8];
 
     // 1. First byte-sequence subslice (place 10 from place 1, no parent view, no descriptor): ExactSub = inst 0.
-    let bs1: |scl|::SubsliceLoweringSpec = |scl|::SubsliceLoweringSpec {
+    let subslice_lowering_specification_1: |subslice_and_concat_lowering|::SubsliceLoweringSpec = |subslice_and_concat_lowering|::SubsliceLoweringSpec {
         operation: 1u64,
         result_place: 10u64,
         source_place: 1u64,
@@ -245,20 +272,20 @@ public machine test_subslice_and_byte_concatenation_lowering()
         end_vreg: 42u32,
         length_value: 100u64
     };
-    assert_true(|scl|::emit_subslice_create(
-        @mutable st,
-        @mutable insts[..],
+    assert_true(|subslice_and_concat_lowering|::emit_subslice_create(
+        @mutable emission_state,
+        @mutable instructions[..],
         @mutable slots[..],
-        @mutable ptrs[..],
+        @mutable pointers[..],
         @mutable bviews[..],
         @mutable eviews[..],
-        bs1
-    ) == |scl|::SC_OK);
-    assert_true(st.inst_len == 1u64 && insts[0u64].kind == |scl|::SCIK_EXACT_SUB_I64);
-    assert_true(st.byte_view_len == 1u64 && bviews[0u64].place == 10u64 && bviews[0u64].backing_pointer == 40u32 && bviews[0u64].root == 1u64);
+        subslice_lowering_specification_1
+    ) == |subslice_and_concat_lowering|::SC_OK);
+    assert_true(emission_state.inst_len == 1u64 && instructions[0u64].kind == |subslice_and_concat_lowering|::SCIK_EXACT_SUB_I64);
+    assert_true(emission_state.byte_view_len == 1u64 && bviews[0u64].place == 10u64 && bviews[0u64].backing_pointer == 40u32 && bviews[0u64].root == 1u64);
 
     // 2. Chained byte-sequence subslice (place 11 from parent place 10) reuses parent backing/root + emits ExactAddI64 + ExactSubI64 (insts 1..2).
-    let bs2: |scl|::SubsliceLoweringSpec = |scl|::SubsliceLoweringSpec {
+    let subslice_lowering_specification_2: |subslice_and_concat_lowering|::SubsliceLoweringSpec = |subslice_and_concat_lowering|::SubsliceLoweringSpec {
         operation: 2u64,
         result_place: 11u64,
         source_place: 10u64,
@@ -281,21 +308,21 @@ public machine test_subslice_and_byte_concatenation_lowering()
         end_vreg: 44u32,
         length_value: 101u64
     };
-    assert_true(|scl|::emit_subslice_create(
-        @mutable st,
-        @mutable insts[..],
+    assert_true(|subslice_and_concat_lowering|::emit_subslice_create(
+        @mutable emission_state,
+        @mutable instructions[..],
         @mutable slots[..],
-        @mutable ptrs[..],
+        @mutable pointers[..],
         @mutable bviews[..],
         @mutable eviews[..],
-        bs2
-    ) == |scl|::SC_OK);
-    assert_true(st.inst_len == 3u64 && insts[1u64].kind == |scl|::SCIK_EXACT_ADD_I64 && insts[2u64].kind == |scl|::SCIK_EXACT_SUB_I64);
-    assert_true(st.byte_view_len == 2u64 && bviews[1u64].backing_pointer == 40u32 && bviews[1u64].root == 1u64 && bviews[1u64].root_length == 100u64);
+        subslice_lowering_specification_2
+    ) == |subslice_and_concat_lowering|::SC_OK);
+    assert_true(emission_state.inst_len == 3u64 && instructions[1u64].kind == |subslice_and_concat_lowering|::SCIK_EXACT_ADD_I64 && instructions[2u64].kind == |subslice_and_concat_lowering|::SCIK_EXACT_SUB_I64);
+    assert_true(emission_state.byte_view_len == 2u64 && bviews[1u64].backing_pointer == 40u32 && bviews[1u64].root == 1u64 && bviews[1u64].root_length == 100u64);
 
     // 3. Element-view subslice with stride 16 (12B align 8) + materialized descriptor:
     //    ShiftLeft(4), ExactSub, BVA, FrameAddr, Store(0), Store(8) = insts 3..8.
-    let ev1: |scl|::SubsliceLoweringSpec = |scl|::SubsliceLoweringSpec {
+    let subslice_lowering_specification_1_2: |subslice_and_concat_lowering|::SubsliceLoweringSpec = |subslice_and_concat_lowering|::SubsliceLoweringSpec {
         operation: 3u64,
         result_place: 20u64,
         source_place: 2u64,
@@ -318,27 +345,27 @@ public machine test_subslice_and_byte_concatenation_lowering()
         end_vreg: 52u32,
         length_value: 200u64
     };
-    assert_true(|scl|::emit_subslice_create(
-        @mutable st,
-        @mutable insts[..],
+    assert_true(|subslice_and_concat_lowering|::emit_subslice_create(
+        @mutable emission_state,
+        @mutable instructions[..],
         @mutable slots[..],
-        @mutable ptrs[..],
+        @mutable pointers[..],
         @mutable bviews[..],
         @mutable eviews[..],
-        ev1
-    ) == |scl|::SC_OK);
-    assert_true(st.inst_len == 9u64);
-    assert_true(insts[3u64].kind == |scl|::SCIK_SHIFT_LEFT_I64_IMM && insts[3u64].imm_u8 == 4u8);
-    assert_true(insts[4u64].kind == |scl|::SCIK_EXACT_SUB_I64);
-    assert_true(insts[5u64].kind == |scl|::SCIK_BYTE_VIEW_ADDRESS);
-    assert_true(insts[6u64].kind == |scl|::SCIK_FRAME_ADDRESS);
-    assert_true(insts[7u64].kind == |scl|::SCIK_STORE && insts[7u64].imm_u32 == 0u32);
-    assert_true(insts[8u64].kind == |scl|::SCIK_STORE && insts[8u64].imm_u32 == 8u32);
-    assert_true(st.elem_view_len == 1u64 && eviews[0u64].element_stride == 16u32);
-    assert_true(st.slot_len == 1u64 && slots[0u64].byte_size == 16u32 && st.ptr_len == 1u64);
+        subslice_lowering_specification_1_2
+    ) == |subslice_and_concat_lowering|::SC_OK);
+    assert_true(emission_state.inst_len == 9u64);
+    assert_true(instructions[3u64].kind == |subslice_and_concat_lowering|::SCIK_SHIFT_LEFT_I64_IMM && instructions[3u64].imm_u8 == 4u8);
+    assert_true(instructions[4u64].kind == |subslice_and_concat_lowering|::SCIK_EXACT_SUB_I64);
+    assert_true(instructions[5u64].kind == |subslice_and_concat_lowering|::SCIK_BYTE_VIEW_ADDRESS);
+    assert_true(instructions[6u64].kind == |subslice_and_concat_lowering|::SCIK_FRAME_ADDRESS);
+    assert_true(instructions[7u64].kind == |subslice_and_concat_lowering|::SCIK_STORE && instructions[7u64].imm_u32 == 0u32);
+    assert_true(instructions[8u64].kind == |subslice_and_concat_lowering|::SCIK_STORE && instructions[8u64].imm_u32 == 8u32);
+    assert_true(emission_state.elem_view_len == 1u64 && eviews[0u64].element_stride == 16u32);
+    assert_true(emission_state.slot_len == 1u64 && slots[0u64].byte_size == 16u32 && emission_state.ptr_len == 1u64);
 
     // Negative twin: element subslice without view access returns SC_ERR_CUSTODY; duplicate place returns SC_ERR_INVALID.
-    let no_acc: |scl|::SubsliceLoweringSpec = |scl|::SubsliceLoweringSpec {
+    let no_acc: |subslice_and_concat_lowering|::SubsliceLoweringSpec = |subslice_and_concat_lowering|::SubsliceLoweringSpec {
         operation: 4u64,
         result_place: 21u64,
         source_place: 2u64,
@@ -361,28 +388,28 @@ public machine test_subslice_and_byte_concatenation_lowering()
         end_vreg: 52u32,
         length_value: 200u64
     };
-    assert_true(|scl|::emit_subslice_create(
-        @mutable st,
-        @mutable insts[..],
+    assert_true(|subslice_and_concat_lowering|::emit_subslice_create(
+        @mutable emission_state,
+        @mutable instructions[..],
         @mutable slots[..],
-        @mutable ptrs[..],
+        @mutable pointers[..],
         @mutable bviews[..],
         @mutable eviews[..],
         no_acc
-    ) == |scl|::SC_ERR_CUSTODY);
-    assert_true(|scl|::emit_subslice_create(
-        @mutable st,
-        @mutable insts[..],
+    ) == |subslice_and_concat_lowering|::SC_ERR_CUSTODY);
+    assert_true(|subslice_and_concat_lowering|::emit_subslice_create(
+        @mutable emission_state,
+        @mutable instructions[..],
         @mutable slots[..],
-        @mutable ptrs[..],
+        @mutable pointers[..],
         @mutable bviews[..],
         @mutable eviews[..],
-        ev1
-    ) == |scl|::SC_ERR_INVALID);
+        subslice_lowering_specification_1_2
+    ) == |subslice_and_concat_lowering|::SC_ERR_INVALID);
 
     // 4. Byte concatenation (`byte_concatenation.rs`): left = active view place 11, right = field payload.
     //    BVA(left view offset), FrameAddr, AddrOffset(8), CopyBytes(left), BVA(right dst), CopyBytes(right), ExactAdd, Store(0, 8) = insts 9..16.
-    let left_op: |scl|::ConcatOperandSpec = |scl|::ConcatOperandSpec {
+    let left_operand: |subslice_and_concat_lowering|::ConcatOperandSpec = |subslice_and_concat_lowering|::ConcatOperandSpec {
         place: 11u64,
         is_whole: true,
         path_is_empty: true,
@@ -396,7 +423,7 @@ public machine test_subslice_and_byte_concatenation_lowering()
         projected_backing_vreg: 0u32,
         direct_backing_vreg: 0u32
     };
-    let right_op: |scl|::ConcatOperandSpec = |scl|::ConcatOperandSpec {
+    let right_operand: |subslice_and_concat_lowering|::ConcatOperandSpec = |subslice_and_concat_lowering|::ConcatOperandSpec {
         place: 30u64,
         is_whole: false,
         path_is_empty: false,
@@ -410,68 +437,73 @@ public machine test_subslice_and_byte_concatenation_lowering()
         projected_backing_vreg: 0u32,
         direct_backing_vreg: 0u32
     };
-    let concat_spec: |scl|::ByteConcatLoweringSpec = |scl|::ByteConcatLoweringSpec {
+    let concat_spec: |subslice_and_concat_lowering|::ByteConcatLoweringSpec = |subslice_and_concat_lowering|::ByteConcatLoweringSpec {
         operation: 5u64,
         result_place: 40u64,
         capacity_valid: true,
         capacity: 128u32,
         capacity_obligation: 400u64,
         accepted_fact: 401u64,
-        left: left_op,
-        right: right_op
+        left: left_operand,
+        right: right_operand
     };
-    let lroots: [|scl|::ScSpanRoot; 1] = [|scl|::ScSpanRoot { root_place: 1u64, length_value: 100u64 }];
-    let rroots: [|scl|::ScSpanRoot; 0] = [];
-    assert_true(|scl|::emit_byte_concatenation_establish(
-        @mutable st,
-        @mutable insts[..],
+    let lroots: [|subslice_and_concat_lowering|::ScSpanRoot; 1] = [|subslice_and_concat_lowering|::ScSpanRoot { root_place: 1u64, length_value: 100u64 }];
+    let rroots: [|subslice_and_concat_lowering|::ScSpanRoot; 0] = [];
+    assert_true(|subslice_and_concat_lowering|::emit_byte_concatenation_establish(
+        @mutable emission_state,
+        @mutable instructions[..],
         @mutable fps[..],
         @mutable slots[..],
-        @mutable ptrs[..],
+        @mutable pointers[..],
         @bviews[..],
         concat_spec,
         @lroots[..],
         @rroots[..]
-    ) == |scl|::SC_OK);
-    assert_true(st.slot_len == 2u64 && slots[1u64].byte_size == 136u32 && slots[1u64].alignment == 8u32);
-    assert_true(st.ptr_len == 2u64 && ptrs[1u64].place == 40u64);
-    assert_true(st.inst_len == 17u64);
-    assert_true(insts[9u64].kind == |scl|::SCIK_BYTE_VIEW_ADDRESS);
-    assert_true(insts[10u64].kind == |scl|::SCIK_FRAME_ADDRESS);
-    assert_true(insts[11u64].kind == |scl|::SCIK_ADDRESS_OFFSET && insts[11u64].imm_u32 == 8u32);
-    assert_true(insts[12u64].kind == |scl|::SCIK_COPY_BYTES);
-    assert_true(insts[13u64].kind == |scl|::SCIK_BYTE_VIEW_ADDRESS);
-    assert_true(insts[14u64].kind == |scl|::SCIK_COPY_BYTES);
-    assert_true(insts[15u64].kind == |scl|::SCIK_EXACT_ADD_I64);
-    assert_true(insts[16u64].kind == |scl|::SCIK_STORE && insts[16u64].imm_u32 == 0u32 && insts[16u64].imm_u8 == 8u8);
+    ) == |subslice_and_concat_lowering|::SC_OK);
+    assert_true(emission_state.slot_len == 2u64 && slots[1u64].byte_size == 136u32 && slots[1u64].alignment == 8u32);
+    assert_true(emission_state.ptr_len == 2u64 && pointers[1u64].place == 40u64);
+    assert_true(emission_state.inst_len == 17u64);
+    assert_true(instructions[9u64].kind == |subslice_and_concat_lowering|::SCIK_BYTE_VIEW_ADDRESS);
+    assert_true(instructions[10u64].kind == |subslice_and_concat_lowering|::SCIK_FRAME_ADDRESS);
+    assert_true(instructions[11u64].kind == |subslice_and_concat_lowering|::SCIK_ADDRESS_OFFSET && instructions[11u64].imm_u32 == 8u32);
+    assert_true(instructions[12u64].kind == |subslice_and_concat_lowering|::SCIK_COPY_BYTES);
+    assert_true(instructions[13u64].kind == |subslice_and_concat_lowering|::SCIK_BYTE_VIEW_ADDRESS);
+    assert_true(instructions[14u64].kind == |subslice_and_concat_lowering|::SCIK_COPY_BYTES);
+    assert_true(instructions[15u64].kind == |subslice_and_concat_lowering|::SCIK_EXACT_ADD_I64);
+    assert_true(instructions[16u64].kind == |subslice_and_concat_lowering|::SCIK_STORE && instructions[16u64].imm_u32 == 0u32 && instructions[16u64].imm_u8 == 8u8);
     // 5 footprints: ReadSpan(left root 1), WritePlace(40, 8, 128), ReadSpan(right 30, off 24), WritePlace(40, 8, 128), WritePlace(40, 0, 8).
-    assert_true(st.fp_len == 5u64 && fps[2u64].byte_offset == 24u32 && fps[4u64].byte_count == 8u32);
+    assert_true(emission_state.fp_len == 5u64 && fps[2u64].byte_offset == 24u32 && fps[4u64].byte_count == 8u32);
 
     // Negative twin: duplicate result place 40 fails closed.
-    assert_true(|scl|::emit_byte_concatenation_establish(
-        @mutable st,
-        @mutable insts[..],
+    assert_true(|subslice_and_concat_lowering|::emit_byte_concatenation_establish(
+        @mutable emission_state,
+        @mutable instructions[..],
         @mutable fps[..],
         @mutable slots[..],
-        @mutable ptrs[..],
+        @mutable pointers[..],
         @bviews[..],
         concat_spec,
         @lroots[..],
         @rroots[..]
-    ) == |scl|::SC_ERR_INVALID);
+    ) == |subslice_and_concat_lowering|::SC_ERR_INVALID);
 }
 
 public machine test_wired_subslice_and_concat_entrypoints()
     satisfies StructuralSubsliceAndConcatTests::run
     crashes? Trap
 {
-    assert_true(|sc|::plan_concat_operand_pointer(true, true, true) == |sc|::CONCAT_PTR_VIEW_OFFSET);
-    assert_true(|sc|::plan_concat_operand_pointer(false, true, false) == |sc|::CONCAT_PTR_FIELD_PAYLOAD);
-    mutable st: |scl|::ScEmitState;
-    st.byte_view_len = 2u64;
-    mutable insts: [|scl|::ScEmittedInst; 1];
-    mutable views: [|scl|::ScByteViewEntry; 1];
-    mutable operation: |scl|::ConcatOperandSpec;
-    let outcome: |scl|::ScVregResult = |scl|::emit_concat_operand_pointer(@mutable st, @mutable insts[..], @views[..], operation);
-    assert_true(outcome.status == |scl|::SC_ERR_CAPACITY);
+    assert_true(|structural_subslice_and_concat|::plan_concat_operand_pointer(true, true, true) == |structural_subslice_and_concat|::CONCAT_PTR_VIEW_OFFSET);
+    assert_true(|structural_subslice_and_concat|::plan_concat_operand_pointer(false, true, false) == |structural_subslice_and_concat|::CONCAT_PTR_FIELD_PAYLOAD);
+    mutable emission_state: |subslice_and_concat_lowering|::ScEmitState;
+    emission_state.byte_view_len = 2u64;
+    mutable instructions: [|subslice_and_concat_lowering|::ScEmittedInst; 1];
+    mutable views: [|subslice_and_concat_lowering|::ScByteViewEntry; 1];
+    mutable operand: |subslice_and_concat_lowering|::ConcatOperandSpec;
+    let outcome: |subslice_and_concat_lowering|::ScVregResult = |subslice_and_concat_lowering|::emit_concat_operand_pointer(
+        @mutable emission_state,
+        @mutable instructions[..],
+        @views[..],
+        operand
+    );
+    assert_true(outcome.status == |subslice_and_concat_lowering|::SC_ERR_CAPACITY);
 }

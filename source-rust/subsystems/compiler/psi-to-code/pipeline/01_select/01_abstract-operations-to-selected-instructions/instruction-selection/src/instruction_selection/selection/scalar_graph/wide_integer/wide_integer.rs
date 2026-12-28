@@ -253,26 +253,26 @@ impl<'a, 'b> WideEmitter<'a, 'b> {
     fn pair_input(
         &mut self,
         value: ValueId,
-        pointer_reg: VirtualRegisterId,
+        pointer_register: VirtualRegisterId,
     ) -> Result<[VirtualRegisterId; 2], SelectedInstructionError> {
         if let Some(pair) = self.pair(value) {
             return Ok(pair.words);
         }
         Ok([
-            self.load_u64(pointer_reg, 0)?,
-            self.load_u64(pointer_reg, 8)?,
+            self.load_u64(pointer_register, 0)?,
+            self.load_u64(pointer_register, 8)?,
         ])
     }
     fn pair_output(
         &mut self,
         value: ValueId,
-        pointer_reg: VirtualRegisterId,
-        low_reg: VirtualRegisterId,
-        high_reg: VirtualRegisterId,
+        pointer_register: VirtualRegisterId,
+        low_register: VirtualRegisterId,
+        high_register: VirtualRegisterId,
     ) -> Result<(), SelectedInstructionError> {
-        self.store_u64(pointer_reg, 0, low_reg)?;
-        self.store_u64(pointer_reg, 8, high_reg)?;
-        self.remember_pair(value, [low_reg, high_reg], None);
+        self.store_u64(pointer_register, 0, low_register)?;
+        self.store_u64(pointer_register, 8, high_register)?;
+        self.remember_pair(value, [low_register, high_register], None);
         Ok(())
     }
 
@@ -294,8 +294,8 @@ impl<'a, 'b> WideEmitter<'a, 'b> {
         let slot_index = self.next_scratch_slot;
         self.next_scratch_slot += 1;
         let slot = alloc_scratch_slot(self.builder, self.row.operation, slot_index, byte_size);
-        let addr = self.slot_addr(slot)?;
-        Ok((slot, addr))
+        let address = self.slot_addr(slot)?;
+        Ok((slot, address))
     }
 
     pub(crate) fn bin(
@@ -412,25 +412,25 @@ impl<'a, 'b> WideEmitter<'a, 'b> {
 
     pub(crate) fn load_u64(
         &mut self,
-        pointer_reg: VirtualRegisterId,
+        pointer_register: VirtualRegisterId,
         byte_offset: u32,
     ) -> Result<VirtualRegisterId, SelectedInstructionError> {
         let destination = self.reg()?;
         let prov = self.take_provenance();
         self.builder
-            .emit_load64(byte_offset, pointer_reg, destination, prov)?;
+            .emit_load64(byte_offset, pointer_register, destination, prov)?;
         Ok(destination)
     }
 
     pub(crate) fn store_u64(
         &mut self,
-        pointer_reg: VirtualRegisterId,
+        pointer_register: VirtualRegisterId,
         byte_offset: u32,
-        value_reg: VirtualRegisterId,
+        value_register: VirtualRegisterId,
     ) -> Result<(), SelectedInstructionError> {
         let prov = self.take_provenance();
         self.builder
-            .emit_store(byte_offset, 8, pointer_reg, value_reg, prov)
+            .emit_store(byte_offset, 8, pointer_register, value_register, prov)
     }
 
     pub(crate) fn elem_ptr(
@@ -452,24 +452,24 @@ impl<'a, 'b> WideEmitter<'a, 'b> {
         base: VirtualRegisterId,
         limb_index: VirtualRegisterId,
     ) -> Result<VirtualRegisterId, SelectedInstructionError> {
-        let pointer_reg = self.elem_ptr(base, limb_index)?;
-        self.load_u64(pointer_reg, 0)
+        let pointer_register = self.elem_ptr(base, limb_index)?;
+        self.load_u64(pointer_register, 0)
     }
 
     pub(crate) fn store_limb(
         &mut self,
         base: VirtualRegisterId,
         limb_index: VirtualRegisterId,
-        value_reg: VirtualRegisterId,
+        value_register: VirtualRegisterId,
     ) -> Result<(), SelectedInstructionError> {
-        let pointer_reg = self.elem_ptr(base, limb_index)?;
-        self.store_u64(pointer_reg, 0, value_reg)
+        let pointer_register = self.elem_ptr(base, limb_index)?;
+        self.store_u64(pointer_register, 0, value_register)
     }
 
     /// Canonicalize the top limb of `dst_ptr` according to `integer.bits()` and `integer.sign()`.
     pub(crate) fn canonicalize_top_limb(
         &mut self,
-        dst_ptr: VirtualRegisterId,
+        destination_pointer: VirtualRegisterId,
         integer: ClosedIntegerType,
     ) -> Result<(), SelectedInstructionError> {
         let remainder_bits = integer.bits() % 64;
@@ -477,7 +477,7 @@ impl<'a, 'b> WideEmitter<'a, 'b> {
             return Ok(());
         }
         let top_offset = (limbs(integer) - 1) * 8;
-        let top = self.load_u64(dst_ptr, top_offset)?;
+        let top = self.load_u64(destination_pointer, top_offset)?;
         let normalized = if integer.sign() == IntegerSign::Unsigned {
             let mask = self.const_u64((1u64 << remainder_bits) - 1)?;
             self.bin(SelectedInstructionKind::BitwiseAndI64, top, mask)?
@@ -486,20 +486,20 @@ impl<'a, 'b> WideEmitter<'a, 'b> {
             let shl = self.bin(SelectedInstructionKind::WrappingShiftLeftI64, top, shift)?;
             self.bin(SelectedInstructionKind::WrappingShiftRightI64, shl, shift)?
         };
-        self.store_u64(dst_ptr, top_offset, normalized)
+        self.store_u64(destination_pointer, top_offset, normalized)
     }
 
     /// Returns `0` for unsigned or non-negative signed, `!0u64` for negative signed.
     pub(crate) fn sign_ext_word(
         &mut self,
-        src_ptr: VirtualRegisterId,
+        source_pointer: VirtualRegisterId,
         integer: ClosedIntegerType,
     ) -> Result<VirtualRegisterId, SelectedInstructionError> {
         if integer.sign() == IntegerSign::Unsigned {
             return self.const_u64(0);
         }
         let top_offset = (limbs(integer) - 1) * 8;
-        let top = self.load_u64(src_ptr, top_offset)?;
+        let top = self.load_u64(source_pointer, top_offset)?;
         let c63 = self.const_u64(63)?;
         self.bin(SelectedInstructionKind::WrappingShiftRightI64, top, c63)
     }
@@ -507,14 +507,14 @@ impl<'a, 'b> WideEmitter<'a, 'b> {
     /// Returns `0` or `1`: the sign bit of `integer` (always `0` for unsigned).
     pub(crate) fn sign_bit(
         &mut self,
-        src_ptr: VirtualRegisterId,
+        source_pointer: VirtualRegisterId,
         integer: ClosedIntegerType,
     ) -> Result<VirtualRegisterId, SelectedInstructionError> {
         if integer.sign() == IntegerSign::Unsigned {
             return self.const_u64(0);
         }
         let top_offset = (limbs(integer) - 1) * 8;
-        let top = self.load_u64(src_ptr, top_offset)?;
+        let top = self.load_u64(source_pointer, top_offset)?;
         let c63 = self.const_u64(63)?;
         self.bin(SelectedInstructionKind::WrappingShiftRightU64, top, c63)
     }
@@ -522,20 +522,20 @@ impl<'a, 'b> WideEmitter<'a, 'b> {
     /// Copy `count` 64-bit limbs from `src_ptr` to `dst_ptr` using a loop.
     pub(crate) fn copy_limbs(
         &mut self,
-        src_ptr: VirtualRegisterId,
-        dst_ptr: VirtualRegisterId,
+        source_pointer: VirtualRegisterId,
+        destination_pointer: VirtualRegisterId,
         count: u32,
     ) -> Result<(), SelectedInstructionError> {
         if count <= 2 {
             for limb_index in 0..count {
-                let value = self.load_u64(src_ptr, 8 * limb_index)?;
-                self.store_u64(dst_ptr, 8 * limb_index, value)?;
+                let value = self.load_u64(source_pointer, 8 * limb_index)?;
+                self.store_u64(destination_pointer, 8 * limb_index, value)?;
             }
             return Ok(());
         }
-        let (_, idx_ptr) = self.alloc_scratch(8)?;
+        let (_, index_pointer) = self.alloc_scratch(8)?;
         let zero = self.const_u64(0)?;
-        self.store_u64(idx_ptr, 0, zero)?;
+        self.store_u64(index_pointer, 0, zero)?;
         let row = self.row;
         let prov = self.provenance.clone();
         operation_control::while_nonzero(
@@ -543,19 +543,19 @@ impl<'a, 'b> WideEmitter<'a, 'b> {
             row,
             |builder| {
                 let mut sub_emitter = WideEmitter::sub(builder, row, prov.clone(), 0);
-                let limb_index = sub_emitter.load_u64(idx_ptr, 0)?;
+                let limb_index = sub_emitter.load_u64(index_pointer, 0)?;
                 let limit = sub_emitter.const_u64(u64::from(count))?;
                 sub_emitter.ult(limb_index, limit)
             },
             |builder| {
                 let mut sub_emitter = WideEmitter::sub(builder, row, prov.clone(), 0);
-                let limb_index = sub_emitter.load_u64(idx_ptr, 0)?;
-                let limb_value = sub_emitter.load_limb(src_ptr, limb_index)?;
-                sub_emitter.store_limb(dst_ptr, limb_index, limb_value)?;
+                let limb_index = sub_emitter.load_u64(index_pointer, 0)?;
+                let limb_value = sub_emitter.load_limb(source_pointer, limb_index)?;
+                sub_emitter.store_limb(destination_pointer, limb_index, limb_value)?;
                 let one = sub_emitter.const_u64(1)?;
                 let next_i =
                     sub_emitter.bin(SelectedInstructionKind::WrappingAddI64, limb_index, one)?;
-                sub_emitter.store_u64(idx_ptr, 0, next_i)
+                sub_emitter.store_u64(index_pointer, 0, next_i)
             },
         )
     }
@@ -563,20 +563,20 @@ impl<'a, 'b> WideEmitter<'a, 'b> {
     /// Fill limbs `[start..end)` of `dst_ptr` with `fill_val`.
     pub(crate) fn fill_limbs(
         &mut self,
-        dst_ptr: VirtualRegisterId,
+        destination_pointer: VirtualRegisterId,
         start: u32,
         end: u32,
         fill_val: VirtualRegisterId,
     ) -> Result<(), SelectedInstructionError> {
         if end.saturating_sub(start) <= 2 {
             for limb_index in start..end {
-                self.store_u64(dst_ptr, 8 * limb_index, fill_val)?;
+                self.store_u64(destination_pointer, 8 * limb_index, fill_val)?;
             }
             return Ok(());
         }
-        let (_, idx_ptr) = self.alloc_scratch(8)?;
-        let start_reg = self.const_u64(u64::from(start))?;
-        self.store_u64(idx_ptr, 0, start_reg)?;
+        let (_, index_pointer) = self.alloc_scratch(8)?;
+        let start_register = self.const_u64(u64::from(start))?;
+        self.store_u64(index_pointer, 0, start_register)?;
         let row = self.row;
         let prov = self.provenance.clone();
         operation_control::while_nonzero(
@@ -584,18 +584,18 @@ impl<'a, 'b> WideEmitter<'a, 'b> {
             row,
             |builder| {
                 let mut sub_emitter = WideEmitter::sub(builder, row, prov.clone(), 0);
-                let limb_index = sub_emitter.load_u64(idx_ptr, 0)?;
+                let limb_index = sub_emitter.load_u64(index_pointer, 0)?;
                 let limit = sub_emitter.const_u64(u64::from(end))?;
                 sub_emitter.ult(limb_index, limit)
             },
             |builder| {
                 let mut sub_emitter = WideEmitter::sub(builder, row, prov.clone(), 0);
-                let limb_index = sub_emitter.load_u64(idx_ptr, 0)?;
-                sub_emitter.store_limb(dst_ptr, limb_index, fill_val)?;
+                let limb_index = sub_emitter.load_u64(index_pointer, 0)?;
+                sub_emitter.store_limb(destination_pointer, limb_index, fill_val)?;
                 let one = sub_emitter.const_u64(1)?;
                 let next_i =
                     sub_emitter.bin(SelectedInstructionKind::WrappingAddI64, limb_index, one)?;
-                sub_emitter.store_u64(idx_ptr, 0, next_i)
+                sub_emitter.store_u64(index_pointer, 0, next_i)
             },
         )
     }
@@ -603,12 +603,12 @@ impl<'a, 'b> WideEmitter<'a, 'b> {
     /// Write the minimum value of `integer` into `dst_ptr`.
     pub(crate) fn write_min(
         &mut self,
-        dst_ptr: VirtualRegisterId,
+        destination_pointer: VirtualRegisterId,
         integer: ClosedIntegerType,
     ) -> Result<(), SelectedInstructionError> {
         let limb_count = limbs(integer);
         let zero = self.const_u64(0)?;
-        self.fill_limbs(dst_ptr, 0, limb_count, zero)?;
+        self.fill_limbs(destination_pointer, 0, limb_count, zero)?;
         if integer.sign() == IntegerSign::Signed {
             let remainder_bits = integer.bits() % 64;
             let top = if remainder_bits == 0 {
@@ -617,8 +617,8 @@ impl<'a, 'b> WideEmitter<'a, 'b> {
                 // Canonical sign-extended -2^(rem-1) in 64-bit word.
                 !((1u64 << (remainder_bits - 1)) - 1)
             };
-            let top_reg = self.const_u64(top)?;
-            self.store_u64(dst_ptr, (limb_count - 1) * 8, top_reg)?;
+            let top_register = self.const_u64(top)?;
+            self.store_u64(destination_pointer, (limb_count - 1) * 8, top_register)?;
         }
         Ok(())
     }
@@ -626,12 +626,12 @@ impl<'a, 'b> WideEmitter<'a, 'b> {
     /// Write the maximum value of `integer` into `dst_ptr`.
     pub(crate) fn write_max(
         &mut self,
-        dst_ptr: VirtualRegisterId,
+        destination_pointer: VirtualRegisterId,
         integer: ClosedIntegerType,
     ) -> Result<(), SelectedInstructionError> {
         let limb_count = limbs(integer);
         let ones = self.const_u64(u64::MAX)?;
-        self.fill_limbs(dst_ptr, 0, limb_count.saturating_sub(1), ones)?;
+        self.fill_limbs(destination_pointer, 0, limb_count.saturating_sub(1), ones)?;
         let remainder_bits = integer.bits() % 64;
         let top = if integer.sign() == IntegerSign::Unsigned {
             if remainder_bits == 0 {
@@ -644,8 +644,8 @@ impl<'a, 'b> WideEmitter<'a, 'b> {
         } else {
             (1u64 << (remainder_bits - 1)) - 1
         };
-        let top_reg = self.const_u64(top)?;
-        self.store_u64(dst_ptr, (limb_count - 1) * 8, top_reg)
+        let top_register = self.const_u64(top)?;
+        self.store_u64(destination_pointer, (limb_count - 1) * 8, top_register)
     }
 
     /// Trap if `condition_is_bad != 0` (i.e. require `condition_is_bad == 0`).
@@ -739,8 +739,8 @@ pub(crate) fn try_emit(
         }
         LegalizedScalarInstructionKind::IntegerWiden { operand, .. }
         | LegalizedScalarInstructionKind::IntegerExactCast { operand, .. } => {
-            let src_wide = builder.resolve_wide(*operand).is_some();
-            if result_wide.is_some() || src_wide {
+            let source_wide = builder.resolve_wide(*operand).is_some();
+            if result_wide.is_some() || source_wide {
                 shifts_compare_convert::emit_convert_with_policy(
                     operation,
                     *operand,
@@ -753,8 +753,8 @@ pub(crate) fn try_emit(
             return Ok(false);
         }
         LegalizedScalarInstructionKind::TrappingConvert { operand, .. } => {
-            let src_wide = builder.resolve_wide(*operand).is_some();
-            if result_wide.is_some() || src_wide {
+            let source_wide = builder.resolve_wide(*operand).is_some();
+            if result_wide.is_some() || source_wide {
                 shifts_compare_convert::emit_convert_with_policy(
                     operation,
                     *operand,

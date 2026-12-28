@@ -99,7 +99,7 @@ pub(crate) unsafe fn compact_masks_raw_avx2(
 ) -> usize {
     unsafe {
         let start = out;
-        let lut_ptr = COMPACT_SHUFFLE_LUT.0.as_ptr();
+        let lut_pointer = COMPACT_SHUFFLE_LUT.0.as_ptr();
         let step_8 = _mm256_set1_epi32(8);
         let step_64 = _mm256_set1_epi32(64);
         let mut chunk_base = _mm256_set1_epi32(base_offset as i32);
@@ -112,7 +112,7 @@ pub(crate) unsafe fn compact_masks_raw_avx2(
                 while byte_index < 8 {
                     let byte_mask = mask_bytes[byte_index] as usize;
                     let expanded = _mm256_add_epi32(
-                        _mm256_cvtepu8_epi32(_mm_loadl_epi64(lut_ptr.add(byte_mask).cast())),
+                        _mm256_cvtepu8_epi32(_mm_loadl_epi64(lut_pointer.add(byte_mask).cast())),
                         lane_base,
                     );
                     _mm256_storeu_si256(out.cast(), expanded);
@@ -132,7 +132,7 @@ pub(crate) unsafe fn compact_masks_raw_avx2(
 /// operators to `resolve_special`.
 #[inline(always)]
 unsafe fn resolve_special_fast(
-    bytes_ptr: *const u8,
+    bytes_pointer: *const u8,
     token_index: usize,
     start: usize,
     end: usize,
@@ -140,14 +140,14 @@ unsafe fn resolve_special_fast(
     resolve_special: &mut impl FnMut(usize, usize, usize, u8) -> u8,
 ) -> u8 {
     unsafe {
-        let second = *bytes_ptr.add(start + 1);
+        let second = *bytes_pointer.add(start + 1);
         let width = end - start;
         if first.is_ascii_digit() {
             let is_radix = first == b'0' && matches!(second | 0x20, b'b' | b'o' | b'x');
             if !is_radix {
                 let mut cursor = start + 1;
                 while cursor < end {
-                    let byte = *bytes_ptr.add(cursor);
+                    let byte = *bytes_pointer.add(cursor);
                     if !byte.is_ascii_digit() && byte != b'_' {
                         if byte != b'.' && (byte | 0x20) != b'e' {
                             return CompactTokenKind::INT_BASE + (2 << 2) + 1;
@@ -165,7 +165,7 @@ unsafe fn resolve_special_fast(
                 let mut cursor = start + 2;
                 let mut saw_digit = false;
                 while cursor < end {
-                    let byte = *bytes_ptr.add(cursor);
+                    let byte = *bytes_pointer.add(cursor);
                     if byte.is_ascii_hexdigit() {
                         saw_digit = true;
                         cursor += 1;
@@ -232,11 +232,11 @@ pub(crate) unsafe fn fill_kinds_avx2(
     // - `prefix_buffer` and `special_buffer` hold `BLOCK_TOKEN_LIMIT + 8` slots so unconditional 8-wide `vpmovzxbd` stores
     //   never overrun even when all 512 tokens in a block are pending.
     unsafe {
-        let starts_ptr = starts.as_ptr();
-        let bytes_ptr = bytes.as_ptr();
-        let kinds_ptr = kinds.as_mut_ptr();
-        let table_ptr = FAST_DISPATCH_REV.0.as_ptr();
-        let lut_ptr = COMPACT_SHUFFLE_LUT.0.as_ptr();
+        let starts_pointer = starts.as_ptr();
+        let bytes_pointer = bytes.as_ptr();
+        let kinds_pointer = kinds.as_mut_ptr();
+        let table_pointer = FAST_DISPATCH_REV.0.as_ptr();
+        let lut_pointer = COMPACT_SHUFFLE_LUT.0.as_ptr();
 
         let cap_vec = _mm256_set1_epi32(DISPATCH_CAP_LEN as i32);
         let one_vec = _mm256_set1_epi32(1);
@@ -261,27 +261,27 @@ pub(crate) unsafe fn fill_kinds_avx2(
             // Phase 1: Zero data-dependent branches across 8-token groups.
             let mut cursor = block_start;
             while cursor < block_end {
-                let starts_lo = _mm256_loadu_si256(starts_ptr.add(cursor).cast());
-                let starts_hi = _mm256_loadu_si256(starts_ptr.add(cursor + 1).cast());
+                let starts_lo = _mm256_loadu_si256(starts_pointer.add(cursor).cast());
+                let starts_hi = _mm256_loadu_si256(starts_pointer.add(cursor + 1).cast());
                 let lengths = _mm256_sub_epi32(starts_hi, starts_lo);
                 let capped_lengths = _mm256_min_epu32(lengths, cap_vec);
 
-                let entry0 =
-                    *table_ptr.add(*bytes_ptr.add(*starts_ptr.add(cursor) as usize) as usize);
-                let entry1 =
-                    *table_ptr.add(*bytes_ptr.add(*starts_ptr.add(cursor + 1) as usize) as usize);
-                let entry2 =
-                    *table_ptr.add(*bytes_ptr.add(*starts_ptr.add(cursor + 2) as usize) as usize);
-                let entry3 =
-                    *table_ptr.add(*bytes_ptr.add(*starts_ptr.add(cursor + 3) as usize) as usize);
-                let entry4 =
-                    *table_ptr.add(*bytes_ptr.add(*starts_ptr.add(cursor + 4) as usize) as usize);
-                let entry5 =
-                    *table_ptr.add(*bytes_ptr.add(*starts_ptr.add(cursor + 5) as usize) as usize);
-                let entry6 =
-                    *table_ptr.add(*bytes_ptr.add(*starts_ptr.add(cursor + 6) as usize) as usize);
-                let entry7 =
-                    *table_ptr.add(*bytes_ptr.add(*starts_ptr.add(cursor + 7) as usize) as usize);
+                let entry0 = *table_pointer
+                    .add(*bytes_pointer.add(*starts_pointer.add(cursor) as usize) as usize);
+                let entry1 = *table_pointer
+                    .add(*bytes_pointer.add(*starts_pointer.add(cursor + 1) as usize) as usize);
+                let entry2 = *table_pointer
+                    .add(*bytes_pointer.add(*starts_pointer.add(cursor + 2) as usize) as usize);
+                let entry3 = *table_pointer
+                    .add(*bytes_pointer.add(*starts_pointer.add(cursor + 3) as usize) as usize);
+                let entry4 = *table_pointer
+                    .add(*bytes_pointer.add(*starts_pointer.add(cursor + 4) as usize) as usize);
+                let entry5 = *table_pointer
+                    .add(*bytes_pointer.add(*starts_pointer.add(cursor + 5) as usize) as usize);
+                let entry6 = *table_pointer
+                    .add(*bytes_pointer.add(*starts_pointer.add(cursor + 6) as usize) as usize);
+                let entry7 = *table_pointer
+                    .add(*bytes_pointer.add(*starts_pointer.add(cursor + 7) as usize) as usize);
 
                 let entries = _mm256_setr_epi32(
                     entry0 as i32,
@@ -299,7 +299,7 @@ pub(crate) unsafe fn fill_kinds_avx2(
                     _mm256_castsi256_si128(shuffled),
                     _mm256_extracti128_si256::<1>(shuffled),
                 );
-                _mm_storel_epi64(kinds_ptr.add(cursor).cast(), packed_kinds);
+                _mm_storel_epi64(kinds_pointer.add(cursor).cast(), packed_kinds);
 
                 let prefix_mask = _mm256_movemask_ps(_mm256_castsi256_ps(_mm256_sllv_epi32(
                     entries,
@@ -312,7 +312,9 @@ pub(crate) unsafe fn fill_kinds_avx2(
                 ))) as u32;
 
                 let prefix_vec = _mm256_add_epi32(
-                    _mm256_cvtepu8_epi32(_mm_loadl_epi64(lut_ptr.add(prefix_mask as usize).cast())),
+                    _mm256_cvtepu8_epi32(_mm_loadl_epi64(
+                        lut_pointer.add(prefix_mask as usize).cast(),
+                    )),
                     token_indices,
                 );
                 _mm256_storeu_si256(prefix_out.cast(), prefix_vec);
@@ -320,7 +322,7 @@ pub(crate) unsafe fn fill_kinds_avx2(
 
                 let special_vec = _mm256_add_epi32(
                     _mm256_cvtepu8_epi32(_mm_loadl_epi64(
-                        lut_ptr.add(special_mask as usize).cast(),
+                        lut_pointer.add(special_mask as usize).cast(),
                     )),
                     token_indices,
                 );
@@ -338,27 +340,29 @@ pub(crate) unsafe fn fill_kinds_avx2(
                 let token1 = *prefix_cursor.add(1) as usize;
                 prefix_cursor = prefix_cursor.add(2);
 
-                let start0 = *starts_ptr.add(token0) as usize;
-                let end0 = *starts_ptr.add(token0 + 1) as usize;
-                let start1 = *starts_ptr.add(token1) as usize;
-                let end1 = *starts_ptr.add(token1 + 1) as usize;
+                let start0 = *starts_pointer.add(token0) as usize;
+                let end0 = *starts_pointer.add(token0 + 1) as usize;
+                let start1 = *starts_pointer.add(token1) as usize;
+                let end1 = *starts_pointer.add(token1 + 1) as usize;
 
-                let word0 = std::ptr::read_unaligned(bytes_ptr.add(start0).cast::<u64>()).to_le();
-                let word1 = std::ptr::read_unaligned(bytes_ptr.add(start1).cast::<u64>()).to_le();
-                let base0 = *table_ptr.add(word0 as u8 as usize) as u8;
-                let base1 = *table_ptr.add(word1 as u8 as usize) as u8;
+                let word0 =
+                    std::ptr::read_unaligned(bytes_pointer.add(start0).cast::<u64>()).to_le();
+                let word1 =
+                    std::ptr::read_unaligned(bytes_pointer.add(start1).cast::<u64>()).to_le();
+                let base0 = *table_pointer.add(word0 as u8 as usize) as u8;
+                let base1 = *table_pointer.add(word1 as u8 as usize) as u8;
 
-                *kinds_ptr.add(token0) = resolve_fast(word0, start0, end0 - start0, base0);
-                *kinds_ptr.add(token1) = resolve_fast(word1, start1, end1 - start1, base1);
+                *kinds_pointer.add(token0) = resolve_fast(word0, start0, end0 - start0, base0);
+                *kinds_pointer.add(token1) = resolve_fast(word1, start1, end1 - start1, base1);
             }
             while prefix_cursor < prefix_out {
                 let token_index = *prefix_cursor as usize;
                 prefix_cursor = prefix_cursor.add(1);
-                let start = *starts_ptr.add(token_index) as usize;
-                let end = *starts_ptr.add(token_index + 1) as usize;
-                let word = std::ptr::read_unaligned(bytes_ptr.add(start).cast::<u64>()).to_le();
-                let base = *table_ptr.add(word as u8 as usize) as u8;
-                *kinds_ptr.add(token_index) = resolve_fast(word, start, end - start, base);
+                let start = *starts_pointer.add(token_index) as usize;
+                let end = *starts_pointer.add(token_index + 1) as usize;
+                let word = std::ptr::read_unaligned(bytes_pointer.add(start).cast::<u64>()).to_le();
+                let base = *table_pointer.add(word as u8 as usize) as u8;
+                *kinds_pointer.add(token_index) = resolve_fast(word, start, end - start, base);
             }
 
             // Phase 3: Special wide token drain (~3.4% of tokens).
@@ -366,11 +370,11 @@ pub(crate) unsafe fn fill_kinds_avx2(
             while special_cursor < special_out {
                 let token_index = *special_cursor as usize;
                 special_cursor = special_cursor.add(1);
-                let start = *starts_ptr.add(token_index) as usize;
-                let end = *starts_ptr.add(token_index + 1) as usize;
-                let first = *bytes_ptr.add(start);
-                *kinds_ptr.add(token_index) = resolve_special_fast(
-                    bytes_ptr,
+                let start = *starts_pointer.add(token_index) as usize;
+                let end = *starts_pointer.add(token_index + 1) as usize;
+                let first = *bytes_pointer.add(start);
+                *kinds_pointer.add(token_index) = resolve_special_fast(
+                    bytes_pointer,
                     token_index,
                     start,
                     end,
@@ -385,14 +389,14 @@ pub(crate) unsafe fn fill_kinds_avx2(
         // Scalar tail for the final `< 8` tokens before `fast_count`.
         let mut token_index = block_start;
         while token_index < fast_count {
-            let start = *starts_ptr.add(token_index) as usize;
-            let end = *starts_ptr.add(token_index + 1) as usize;
+            let start = *starts_pointer.add(token_index) as usize;
+            let end = *starts_pointer.add(token_index + 1) as usize;
             let width = end - start;
-            let first = *bytes_ptr.add(start);
-            let entry = *table_ptr.add(first as usize);
+            let first = *bytes_pointer.add(start);
+            let entry = *table_pointer.add(first as usize);
             let kind = if width > 1 && (entry as i32) < 0 {
                 resolve_special_fast(
-                    bytes_ptr,
+                    bytes_pointer,
                     token_index,
                     start,
                     end,
@@ -400,12 +404,12 @@ pub(crate) unsafe fn fill_kinds_avx2(
                     &mut resolve_special,
                 )
             } else if ((entry << width.min(DISPATCH_CAP_LEN)) as i32) < 0 {
-                let word = std::ptr::read_unaligned(bytes_ptr.add(start).cast::<u64>()).to_le();
+                let word = std::ptr::read_unaligned(bytes_pointer.add(start).cast::<u64>()).to_le();
                 resolve_fast(word, start, width, entry as u8)
             } else {
                 entry as u8
             };
-            *kinds_ptr.add(token_index) = kind;
+            *kinds_pointer.add(token_index) = kind;
             token_index += 1;
         }
 

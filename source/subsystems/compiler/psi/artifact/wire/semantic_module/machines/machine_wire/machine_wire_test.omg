@@ -1,4 +1,4 @@
-use machine_wire.omg as mw;
+use machine_wire.omg;
 use {psi_declaration_encoding}/declarations/places.omg;
 
 public trait MachineWireTests {
@@ -27,30 +27,30 @@ public machine test_call_formation_and_assembly_target_round_trip()
     mutable buffer: [u8; 64];
 
     // AssemblyTarget: 0/1/2 valid, 3 rejected.
-    let wt: |mw|::WireCursor = |mw|::encode_assembly_target(@mutable buffer[..], 0u64, |mw|::TAG_ASSEMBLY_TARGET_AARCH64);
-    assert_true(wt.code == |mw|::OK && wt.offset == 1u64);
-    let dt: |mw|::ReadU8 = |mw|::decode_assembly_target(@buffer[..], 0u64);
-    assert_true(dt.code == |mw|::OK && dt.value == |mw|::TAG_ASSEMBLY_TARGET_AARCH64);
-    assert_true(|mw|::encode_assembly_target(@mutable buffer[..], 1u64, 3u8).code == |mw|::ERR_UNKNOWN_ASSEMBLY_TARGET);
+    let wt: |machine_wire|::WireCursor = |machine_wire|::encode_assembly_target(@mutable buffer[..], 0u64, |machine_wire|::TAG_ASSEMBLY_TARGET_AARCH64);
+    assert_true(wt.code == |machine_wire|::OK && wt.offset == 1u64);
+    let dt: |machine_wire|::ReadU8 = |machine_wire|::decode_assembly_target(@buffer[..], 0u64);
+    assert_true(dt.code == |machine_wire|::OK && dt.value == |machine_wire|::TAG_ASSEMBLY_TARGET_AARCH64);
+    assert_true(|machine_wire|::encode_assembly_target(@mutable buffer[..], 1u64, 3u8).code == |machine_wire|::ERR_UNKNOWN_ASSEMBLY_TARGET);
 
     // CallFormation with Edge site, acknowledgement, and Some(tail_callee).
-    let form: |mw|::CallFormationRecord = |mw|::CallFormationRecord {
-        site: |mw|::CallSiteRecord { tag: |mw|::TAG_CALL_SITE_EDGE, id: 19u64 },
-        acknowledgement: |mw|::CallAcknowledgementRecord {
-            origin: |mw|::TAG_CALL_ORIGIN_COMPILER_GENERATED,
-            suspend_modality: |mw|::TAG_MODALITY_MAY,
-            block_modality: |mw|::TAG_MODALITY_NEVER,
+    let form: |machine_wire|::CallFormationRecord = |machine_wire|::CallFormationRecord {
+        site: |machine_wire|::CallSiteRecord { tag: |machine_wire|::TAG_CALL_SITE_EDGE, id: 19u64 },
+        acknowledgement: |machine_wire|::CallAcknowledgementRecord {
+            origin: |machine_wire|::TAG_CALL_ORIGIN_COMPILER_GENERATED,
+            suspend_modality: |machine_wire|::TAG_MODALITY_MAY,
+            block_modality: |machine_wire|::TAG_MODALITY_NEVER,
             suspension_position: true
         },
         has_tail_callee: true,
         tail_callee: 88u64
     };
-    let wf: |mw|::WireCursor = |mw|::encode_call_formation(@mutable buffer[..], 4u64, form);
-    assert_true(wf.code == |mw|::OK && wf.offset == 26u64);
-    let df: |mw|::DecodeCallFormation = |mw|::decode_call_formation(@buffer[..], 4u64);
-    assert_true(df.code == |mw|::OK && df.offset == 26u64 && df.value.site.tag == |mw|::TAG_CALL_SITE_EDGE && df.value.site.id == 19u64 && df.value.acknowledgement.suspend_modality == |mw|::TAG_MODALITY_MAY
-        && df.value.acknowledgement.block_modality == |mw|::TAG_MODALITY_NEVER && df.value.acknowledgement.suspension_position && df.value.has_tail_callee
-        && df.value.tail_callee == 88u64);
+    let wf: |machine_wire|::WireCursor = |machine_wire|::encode_call_formation(@mutable buffer[..], 4u64, form);
+    assert_true(wf.code == |machine_wire|::OK && wf.offset == 26u64);
+    let df: |machine_wire|::DecodeCallFormation = |machine_wire|::decode_call_formation(@buffer[..], 4u64);
+    assert_true(df.code == |machine_wire|::OK && df.offset == 26u64 && df.value.site.tag == |machine_wire|::TAG_CALL_SITE_EDGE && df.value.site.id == 19u64
+        && df.value.acknowledgement.suspend_modality == |machine_wire|::TAG_MODALITY_MAY && df.value.acknowledgement.block_modality == |machine_wire|::TAG_MODALITY_NEVER
+        && df.value.acknowledgement.suspension_position && df.value.has_tail_callee && df.value.tail_callee == 88u64);
 }
 
 public machine test_ranked_scc_header_bounds_and_retired_tag()
@@ -60,33 +60,45 @@ public machine test_ranked_scc_header_bounds_and_retired_tag()
     mutable buffer: [u8; 64];
 
     // Tag 0 => None.
-    let w_none: |mw|::WireCursor = |mw|::encode_ranked_scc_header(@mutable buffer[..], 0u64, |mw|::RankedSccHeader { is_present: false, component_count: 0u32 });
-    assert_true(w_none.code == |mw|::OK && w_none.offset == 1u64 && buffer[0u64] == 0u8);
-    let d_none: |mw|::DecodeRankedSccHeader = |mw|::decode_ranked_scc_header(@buffer[..], 0u64);
-    assert_true(d_none.code == |mw|::OK && !d_none.value.is_present);
+    let w_none: |machine_wire|::WireCursor = |machine_wire|::encode_ranked_scc_header(
+        @mutable buffer[..],
+        0u64,
+        |machine_wire|::RankedSccHeader { is_present: false, component_count: 0u32 }
+    );
+    assert_true(w_none.code == |machine_wire|::OK && w_none.offset == 1u64 && buffer[0u64] == 0u8);
+    let d_none: |machine_wire|::DecodeRankedSccHeader = |machine_wire|::decode_ranked_scc_header(@buffer[..], 0u64);
+    assert_true(d_none.code == |machine_wire|::OK && !d_none.value.is_present);
 
     // Retired tag 2 rejects with ERR_INVALID_TAG.
-    _ = |mw|::write_u8(@mutable buffer[..], 1u64, 2u8);
-    assert_true(|mw|::decode_ranked_scc_header(@buffer[..], 1u64).code == |mw|::ERR_INVALID_TAG);
+    _ = |machine_wire|::write_u8(@mutable buffer[..], 1u64, 2u8);
+    assert_true(|machine_wire|::decode_ranked_scc_header(@buffer[..], 1u64).code == |machine_wire|::ERR_INVALID_TAG);
 
     // Tag 3 with empty components fails fail-fast on encode before writing.
-    _ = |mw|::write_u8(@mutable buffer[..], 2u64, 55u8);
-    let w_empty: |mw|::WireCursor = |mw|::encode_ranked_scc_header(@mutable buffer[..], 2u64, |mw|::RankedSccHeader { is_present: true, component_count: 0u32 });
-    assert_true(w_empty.code == |mw|::ERR_EMPTY_RANKED_COMPONENTS && buffer[2u64] == 55u8);
+    _ = |machine_wire|::write_u8(@mutable buffer[..], 2u64, 55u8);
+    let w_empty: |machine_wire|::WireCursor = |machine_wire|::encode_ranked_scc_header(
+        @mutable buffer[..],
+        2u64,
+        |machine_wire|::RankedSccHeader { is_present: true, component_count: 0u32 }
+    );
+    assert_true(w_empty.code == |machine_wire|::ERR_EMPTY_RANKED_COMPONENTS && buffer[2u64] == 55u8);
 
     // Tag 3 with 1 component fits in remaining 56 bytes (min 8 bytes/component).
-    let w_ok: |mw|::WireCursor = |mw|::encode_ranked_scc_header(@mutable buffer[..], 4u64, |mw|::RankedSccHeader { is_present: true, component_count: 1u32 });
-    assert_true(w_ok.code == |mw|::OK && w_ok.offset == 9u64 && buffer[4u64] == 3u8);
-    let d_ok: |mw|::DecodeRankedSccHeader = |mw|::decode_ranked_scc_header(@buffer[..], 4u64);
-    assert_true(d_ok.code == |mw|::OK && d_ok.value.is_present && d_ok.value.component_count == 1u32);
+    let w_ok: |machine_wire|::WireCursor = |machine_wire|::encode_ranked_scc_header(
+        @mutable buffer[..],
+        4u64,
+        |machine_wire|::RankedSccHeader { is_present: true, component_count: 1u32 }
+    );
+    assert_true(w_ok.code == |machine_wire|::OK && w_ok.offset == 9u64 && buffer[4u64] == 3u8);
+    let d_ok: |machine_wire|::DecodeRankedSccHeader = |machine_wire|::decode_ranked_scc_header(@buffer[..], 4u64);
+    assert_true(d_ok.code == |machine_wire|::OK && d_ok.value.is_present && d_ok.value.component_count == 1u32);
 
     // Empty rank tuple count (0) rejects immediately with ERR_EMPTY_RANK_TUPLE.
-    _ = |mw|::write_u32_le(@mutable buffer[..], 16u64, 0u32);
-    assert_true(|mw|::decode_rank_tuple_count(@buffer[..], 16u64).code == |mw|::ERR_EMPTY_RANK_TUPLE);
+    _ = |machine_wire|::write_u32_le(@mutable buffer[..], 16u64, 0u32);
+    assert_true(|machine_wire|::decode_rank_tuple_count(@buffer[..], 16u64).code == |machine_wire|::ERR_EMPTY_RANK_TUPLE);
 
     // Oversized rank tuple count (10 > 44 / 10) rejects with ERR_UNEXPECTED_END.
-    _ = |mw|::write_u32_le(@mutable buffer[..], 16u64, 10u32);
-    assert_true(|mw|::decode_rank_tuple_count(@buffer[..], 16u64).code == |mw|::ERR_UNEXPECTED_END);
+    _ = |machine_wire|::write_u32_le(@mutable buffer[..], 16u64, 10u32);
+    assert_true(|machine_wire|::decode_rank_tuple_count(@buffer[..], 16u64).code == |machine_wire|::ERR_UNEXPECTED_END);
 }
 
 public machine test_ranked_scc_component_tuple_and_edge_roundtrip_and_refusals()
@@ -94,90 +106,113 @@ public machine test_ranked_scc_component_tuple_and_edge_roundtrip_and_refusals()
     crashes? Trap
 {
     mutable buffer: [u8; 256];
-    let i8_ty: |places|::ScalarTypeWire = |places|::ScalarTypeWire {
+    let i8_type: |places|::ScalarTypeWire = |places|::ScalarTypeWire {
         tag: |places|::SCALAR_INTEGER,
         sub_tag: |places|::INT_WIRE_SIGNED,
         width_bits: 8u16,
         contract_id: 0u64
     };
-    let u64_ty: |places|::ScalarTypeWire = |places|::ScalarTypeWire {
+    let u64_type: |places|::ScalarTypeWire = |places|::ScalarTypeWire {
         tag: |places|::SCALAR_INTEGER,
         sub_tag: |places|::INT_WIRE_UNSIGNED,
         width_bits: 64u16,
         contract_id: 0u64
     };
-    let b1_ranks: [|mw|::RankValueEntry; 2] = [
-        |mw|::RankValueEntry { integer_type: i8_ty, value_id: 1u64 },
-        |mw|::RankValueEntry { integer_type: u64_ty, value_id: 2u64 }
+    let b1_ranks: [|machine_wire|::RankValueEntry; 2] = [
+        |machine_wire|::RankValueEntry { integer_type: i8_type, value_id: 1u64 },
+        |machine_wire|::RankValueEntry { integer_type: u64_type, value_id: 2u64 }
     ];
-    let edge_ranks: [|mw|::RankValueEntry; 2] = [
-        |mw|::RankValueEntry { integer_type: i8_ty, value_id: 3u64 },
-        |mw|::RankValueEntry { integer_type: u64_ty, value_id: 4u64 }
+    let edge_ranks: [|machine_wire|::RankValueEntry; 2] = [
+        |machine_wire|::RankValueEntry { integer_type: i8_type, value_id: 3u64 },
+        |machine_wire|::RankValueEntry { integer_type: u64_type, value_id: 4u64 }
     ];
 
     // Positive: encode complete tag-3 ranked_scc with 1 component, 1 block rank, 2 edges (Preserving + Strict).
-    let c0: |mw|::WireCursor = |mw|::encode_ranked_scc_header(@mutable buffer[..], 0u64, |mw|::RankedSccHeader { is_present: true, component_count: 1u32 });
-    assert_true(c0.code == |mw|::OK);
-    let c1: |mw|::WireCursor = |mw|::encode_ranked_component_header(@mutable buffer[..], c0.offset, 1u32);
-    assert_true(c1.code == |mw|::OK);
-    let c2: |mw|::WireCursor = |mw|::encode_ranked_block_rank(@mutable buffer[..], c1.offset, 10u64, @b1_ranks[..]);
-    assert_true(c2.code == |mw|::OK);
-    let c3: |mw|::WireCursor = |mw|::encode_ranked_edge_count(@mutable buffer[..], c2.offset, 2u32);
-    assert_true(c3.code == |mw|::OK);
-    let e_pres: |mw|::RankedEdgeHeader = |mw|::RankedEdgeHeader {
+    let after_ranked_scc_header: |machine_wire|::WireCursor = |machine_wire|::encode_ranked_scc_header(
+        @mutable buffer[..],
+        0u64,
+        |machine_wire|::RankedSccHeader { is_present: true, component_count: 1u32 }
+    );
+    assert_true(after_ranked_scc_header.code == |machine_wire|::OK);
+    let after_ranked_component_header: |machine_wire|::WireCursor = |machine_wire|::encode_ranked_component_header(
+        @mutable buffer[..],
+        after_ranked_scc_header.offset,
+        1u32
+    );
+    assert_true(after_ranked_component_header.code == |machine_wire|::OK);
+    let after_b1_ranks: |machine_wire|::WireCursor = |machine_wire|::encode_ranked_block_rank(
+        @mutable buffer[..],
+        after_ranked_component_header.offset,
+        10u64,
+        @b1_ranks[..]
+    );
+    assert_true(after_b1_ranks.code == |machine_wire|::OK);
+    let after_ranked_edge_count: |machine_wire|::WireCursor = |machine_wire|::encode_ranked_edge_count(@mutable buffer[..], after_b1_ranks.offset, 2u32);
+    assert_true(after_ranked_edge_count.code == |machine_wire|::OK);
+    let e_pres: |machine_wire|::RankedEdgeHeader = |machine_wire|::RankedEdgeHeader {
         edge_id: 20u64,
         source_block: 10u64,
         target_block: 10u64,
-        comparison: |mw|::TAG_RANK_COMPARISON_PRESERVING
+        comparison: |machine_wire|::TAG_RANK_COMPARISON_PRESERVING
     };
-    let c4: |mw|::WireCursor = |mw|::encode_ranked_edge(@mutable buffer[..], c3.offset, e_pres, @edge_ranks[..]);
-    assert_true(c4.code == |mw|::OK);
-    let e_strict: |mw|::RankedEdgeHeader = |mw|::RankedEdgeHeader {
+    let after_edge_ranks: |machine_wire|::WireCursor = |machine_wire|::encode_ranked_edge(
+        @mutable buffer[..],
+        after_ranked_edge_count.offset,
+        e_pres,
+        @edge_ranks[..]
+    );
+    assert_true(after_edge_ranks.code == |machine_wire|::OK);
+    let e_strict: |machine_wire|::RankedEdgeHeader = |machine_wire|::RankedEdgeHeader {
         edge_id: 21u64,
         source_block: 10u64,
         target_block: 10u64,
-        comparison: |mw|::TAG_RANK_COMPARISON_STRICT
+        comparison: |machine_wire|::TAG_RANK_COMPARISON_STRICT
     };
-    let c5: |mw|::WireCursor = |mw|::encode_ranked_edge(@mutable buffer[..], c4.offset, e_strict, @edge_ranks[..]);
-    assert_true(c5.code == |mw|::OK && c5.offset <= 256u64);
+    let after_edge_ranks_2: |machine_wire|::WireCursor = |machine_wire|::encode_ranked_edge(
+        @mutable buffer[..],
+        after_edge_ranks.offset,
+        e_strict,
+        @edge_ranks[..]
+    );
+    assert_true(after_edge_ranks_2.code == |machine_wire|::OK && after_edge_ranks_2.offset <= 256u64);
 
     // Decode header, component, block rank tuple, and edge comparison tags back.
-    let d_hdr: |mw|::DecodeRankedSccHeader = |mw|::decode_ranked_scc_header(@buffer[0u64..c5.offset], 0u64);
-    assert_true(d_hdr.code == |mw|::OK && d_hdr.value.is_present && d_hdr.value.component_count == 1u32);
-    let d_comp: |mw|::ReadU32 = |mw|::decode_ranked_component_header(@buffer[0u64..c5.offset], d_hdr.offset);
-    assert_true(d_comp.code == |mw|::OK && d_comp.value == 1u32);
-    let d_blk: |mw|::ReadU64 = |mw|::read_u64_le(@buffer[0u64..c5.offset], d_comp.offset);
-    assert_true(d_blk.code == |mw|::OK && d_blk.value == 10u64);
-    let d_tcnt: |mw|::ReadU32 = |mw|::decode_rank_tuple_count(@buffer[0u64..c5.offset], d_blk.offset);
-    assert_true(d_tcnt.code == |mw|::OK && d_tcnt.value == 2u32);
-    let d_v0: |mw|::DecodeRankValueEntry = |mw|::decode_rank_value(@buffer[0u64..c5.offset], d_tcnt.offset);
-    assert_true(d_v0.code == |mw|::OK && d_v0.value.integer_type.sub_tag == 1u8 && d_v0.value.integer_type.width_bits == 8u16 && d_v0.value.value_id == 1u64);
-    let d_v1: |mw|::DecodeRankValueEntry = |mw|::decode_rank_value(@buffer[0u64..c5.offset], d_v0.offset);
-    assert_true(d_v1.code == |mw|::OK && d_v1.value.integer_type.sub_tag == 2u8 && d_v1.value.integer_type.width_bits == 64u16 && d_v1.value.value_id == 2u64);
-    let d_ecnt: |mw|::ReadU32 = |mw|::decode_ranked_edge_count(@buffer[0u64..c5.offset], d_v1.offset);
-    assert_true(d_ecnt.code == |mw|::OK && d_ecnt.value == 2u32);
+    let d_hdr: |machine_wire|::DecodeRankedSccHeader = |machine_wire|::decode_ranked_scc_header(@buffer[0u64..after_edge_ranks_2.offset], 0u64);
+    assert_true(d_hdr.code == |machine_wire|::OK && d_hdr.value.is_present && d_hdr.value.component_count == 1u32);
+    let d_comp: |machine_wire|::ReadU32 = |machine_wire|::decode_ranked_component_header(@buffer[0u64..after_edge_ranks_2.offset], d_hdr.offset);
+    assert_true(d_comp.code == |machine_wire|::OK && d_comp.value == 1u32);
+    let d_blk: |machine_wire|::ReadU64 = |machine_wire|::read_u64_le(@buffer[0u64..after_edge_ranks_2.offset], d_comp.offset);
+    assert_true(d_blk.code == |machine_wire|::OK && d_blk.value == 10u64);
+    let d_tcnt: |machine_wire|::ReadU32 = |machine_wire|::decode_rank_tuple_count(@buffer[0u64..after_edge_ranks_2.offset], d_blk.offset);
+    assert_true(d_tcnt.code == |machine_wire|::OK && d_tcnt.value == 2u32);
+    let d_v0: |machine_wire|::DecodeRankValueEntry = |machine_wire|::decode_rank_value(@buffer[0u64..after_edge_ranks_2.offset], d_tcnt.offset);
+    assert_true(d_v0.code == |machine_wire|::OK && d_v0.value.integer_type.sub_tag == 1u8 && d_v0.value.integer_type.width_bits == 8u16 && d_v0.value.value_id == 1u64);
+    let d_v1: |machine_wire|::DecodeRankValueEntry = |machine_wire|::decode_rank_value(@buffer[0u64..after_edge_ranks_2.offset], d_v0.offset);
+    assert_true(d_v1.code == |machine_wire|::OK && d_v1.value.integer_type.sub_tag == 2u8 && d_v1.value.integer_type.width_bits == 64u16 && d_v1.value.value_id == 2u64);
+    let d_ecnt: |machine_wire|::ReadU32 = |machine_wire|::decode_ranked_edge_count(@buffer[0u64..after_edge_ranks_2.offset], d_v1.offset);
+    assert_true(d_ecnt.code == |machine_wire|::OK && d_ecnt.value == 2u32);
 
     // Negative twins: empty component, empty rank tuple, invalid comparison tags, bad integer width, zero id, short buffer.
-    let empty_ranks: [|mw|::RankValueEntry; 0] = [];
-    assert_true(|mw|::encode_ranked_component_header(@mutable buffer[..], 0u64, 0u32).code == |mw|::ERR_EMPTY_CYCLIC_RANKS);
-    assert_true(|mw|::encode_rank_tuple(@mutable buffer[..], 0u64, @empty_ranks[..]).code == |mw|::ERR_EMPTY_RANK_TUPLE);
-    assert_true(|mw|::encode_ranked_block_rank(@mutable buffer[..], 0u64, 0u64, @b1_ranks[..]).code == |mw|::ERR_ZERO_IDENTITY);
-    let bad_cmp: |mw|::RankedEdgeHeader = |mw|::RankedEdgeHeader {
+    let empty_ranks: [|machine_wire|::RankValueEntry; 0] = [];
+    assert_true(|machine_wire|::encode_ranked_component_header(@mutable buffer[..], 0u64, 0u32).code == |machine_wire|::ERR_EMPTY_CYCLIC_RANKS);
+    assert_true(|machine_wire|::encode_rank_tuple(@mutable buffer[..], 0u64, @empty_ranks[..]).code == |machine_wire|::ERR_EMPTY_RANK_TUPLE);
+    assert_true(|machine_wire|::encode_ranked_block_rank(@mutable buffer[..], 0u64, 0u64, @b1_ranks[..]).code == |machine_wire|::ERR_ZERO_IDENTITY);
+    let bad_cmp: |machine_wire|::RankedEdgeHeader = |machine_wire|::RankedEdgeHeader {
         edge_id: 22u64,
         source_block: 10u64,
         target_block: 10u64,
         comparison: 3u8
     };
-    assert_true(|mw|::encode_ranked_edge(@mutable buffer[..], 0u64, bad_cmp, @edge_ranks[..]).code == |mw|::ERR_INVALID_TAG);
-    assert_true(|mw|::encode_rank_comparison(@mutable buffer[..], 0u64, 0u8).code == |mw|::ERR_INVALID_TAG);
+    assert_true(|machine_wire|::encode_ranked_edge(@mutable buffer[..], 0u64, bad_cmp, @edge_ranks[..]).code == |machine_wire|::ERR_INVALID_TAG);
+    assert_true(|machine_wire|::encode_rank_comparison(@mutable buffer[..], 0u64, 0u8).code == |machine_wire|::ERR_INVALID_TAG);
 
-    let bad_width_ranks: [|mw|::RankValueEntry; 1] = [|mw|::RankValueEntry { integer_type: |places|::ScalarTypeWire { tag: |places|::SCALAR_INTEGER, sub_tag: |places|::INT_WIRE_ADDRESS, width_bits: 129u16, contract_id: 0u64 }, value_id: 9u64 }];
-    assert_true(|mw|::encode_rank_tuple(@mutable buffer[..], 0u64, @bad_width_ranks[..]).code == |mw|::ERR_INVALID_INTEGER_TYPE);
+    let bad_width_ranks: [|machine_wire|::RankValueEntry; 1] = [|machine_wire|::RankValueEntry { integer_type: |places|::ScalarTypeWire { tag: |places|::SCALAR_INTEGER, sub_tag: |places|::INT_WIRE_ADDRESS, width_bits: 129u16, contract_id: 0u64 }, value_id: 9u64 }];
+    assert_true(|machine_wire|::encode_rank_tuple(@mutable buffer[..], 0u64, @bad_width_ranks[..]).code == |machine_wire|::ERR_INVALID_INTEGER_TYPE);
 
     mutable tiny: [u8; 16];
     tiny[0u64] = 0x77u8;
-    let short_edge: |mw|::WireCursor = |mw|::encode_ranked_edge(@mutable tiny[..], 0u64, e_strict, @edge_ranks[..]);
-    assert_true(short_edge.code == |mw|::ERR_BUFFER_TOO_SMALL && short_edge.offset == 0u64 && tiny[0u64] == 0x77u8);
+    let short_edge: |machine_wire|::WireCursor = |machine_wire|::encode_ranked_edge(@mutable tiny[..], 0u64, e_strict, @edge_ranks[..]);
+    assert_true(short_edge.code == |machine_wire|::ERR_BUFFER_TOO_SMALL && short_edge.offset == 0u64 && tiny[0u64] == 0x77u8);
 }
 
 public machine test_sync_retry_scc_roundtrip_and_refusals()
@@ -187,95 +222,133 @@ public machine test_sync_retry_scc_roundtrip_and_refusals()
     mutable buffer: [u8; 160];
 
     // Positive: encode tag-4 header, 1 component, 2 blocks, and 3 edges covering all retry kinds.
-    let c0: |mw|::WireCursor = |mw|::encode_sync_retry_scc_header(@mutable buffer[..], 0u64, 1u32);
-    assert_true(c0.code == |mw|::OK && c0.offset == 5u64 && buffer[0u64] == |mw|::TAG_RANKED_SCC_SYNCHRONIZATION_RETRY);
-    let c1: |mw|::WireCursor = |mw|::encode_sync_retry_block_count(@mutable buffer[..], c0.offset, 2u32);
-    assert_true(c1.code == |mw|::OK);
-    let c2: |mw|::WireCursor = |mw|::write_u64_le(@mutable buffer[..], c1.offset, 10u64);
-    assert_true(c2.code == |mw|::OK);
-    let c3: |mw|::WireCursor = |mw|::write_u64_le(@mutable buffer[..], c2.offset, 11u64);
-    assert_true(c3.code == |mw|::OK);
-    let c4: |mw|::WireCursor = |mw|::encode_sync_retry_edge_count(@mutable buffer[..], c3.offset, 3u32);
-    assert_true(c4.code == |mw|::OK);
-    let e0: |mw|::SyncRetryEdgeRecord = |mw|::SyncRetryEdgeRecord {
+    let after_sync_retry_scc_header: |machine_wire|::WireCursor = |machine_wire|::encode_sync_retry_scc_header(@mutable buffer[..], 0u64, 1u32);
+    assert_true(after_sync_retry_scc_header.code == |machine_wire|::OK && after_sync_retry_scc_header.offset == 5u64 && buffer[0u64] == |machine_wire|::TAG_RANKED_SCC_SYNCHRONIZATION_RETRY);
+    let after_sync_retry_block_count: |machine_wire|::WireCursor = |machine_wire|::encode_sync_retry_block_count(
+        @mutable buffer[..],
+        after_sync_retry_scc_header.offset,
+        2u32
+    );
+    assert_true(after_sync_retry_block_count.code == |machine_wire|::OK);
+    let after_u64_le: |machine_wire|::WireCursor = |machine_wire|::write_u64_le(@mutable buffer[..], after_sync_retry_block_count.offset, 10u64);
+    assert_true(after_u64_le.code == |machine_wire|::OK);
+    let after_u64_le_2: |machine_wire|::WireCursor = |machine_wire|::write_u64_le(@mutable buffer[..], after_u64_le.offset, 11u64);
+    assert_true(after_u64_le_2.code == |machine_wire|::OK);
+    let after_sync_retry_edge_count: |machine_wire|::WireCursor = |machine_wire|::encode_sync_retry_edge_count(@mutable buffer[..], after_u64_le_2.offset, 3u32);
+    assert_true(after_sync_retry_edge_count.code == |machine_wire|::OK);
+    let sync_retry_edge_record: |machine_wire|::SyncRetryEdgeRecord = |machine_wire|::SyncRetryEdgeRecord {
         edge_id: 20u64,
         source_block: 10u64,
         target_block: 11u64,
-        kind: |mw|::TAG_SYNC_RETRY_CONTROL_FLOW
+        kind: |machine_wire|::TAG_SYNC_RETRY_CONTROL_FLOW
     };
-    let e1: |mw|::SyncRetryEdgeRecord = |mw|::SyncRetryEdgeRecord {
+    let sync_retry_edge_record_2: |machine_wire|::SyncRetryEdgeRecord = |machine_wire|::SyncRetryEdgeRecord {
         edge_id: 21u64,
         source_block: 11u64,
         target_block: 10u64,
-        kind: |mw|::TAG_SYNC_RETRY_PARKED_WAIT
+        kind: |machine_wire|::TAG_SYNC_RETRY_PARKED_WAIT
     };
-    let e2: |mw|::SyncRetryEdgeRecord = |mw|::SyncRetryEdgeRecord {
+    let sync_retry_edge_record_3: |machine_wire|::SyncRetryEdgeRecord = |machine_wire|::SyncRetryEdgeRecord {
         edge_id: 22u64,
         source_block: 11u64,
         target_block: 10u64,
-        kind: |mw|::TAG_SYNC_RETRY_COMPARE_EXCHANGE_CONTENTION
+        kind: |machine_wire|::TAG_SYNC_RETRY_COMPARE_EXCHANGE_CONTENTION
     };
-    let c5: |mw|::WireCursor = |mw|::encode_sync_retry_edge(@mutable buffer[..], c4.offset, e0);
-    assert_true(c5.code == |mw|::OK);
-    let c6: |mw|::WireCursor = |mw|::encode_sync_retry_edge(@mutable buffer[..], c5.offset, e1);
-    assert_true(c6.code == |mw|::OK);
-    let c7: |mw|::WireCursor = |mw|::encode_sync_retry_edge(@mutable buffer[..], c6.offset, e2);
-    assert_true(c7.code == |mw|::OK && c7.offset == 104u64);
+    let after_sync_retry_edge_record: |machine_wire|::WireCursor = |machine_wire|::encode_sync_retry_edge(
+        @mutable buffer[..],
+        after_sync_retry_edge_count.offset,
+        sync_retry_edge_record
+    );
+    assert_true(after_sync_retry_edge_record.code == |machine_wire|::OK);
+    let after_sync_retry_edge_record_2: |machine_wire|::WireCursor = |machine_wire|::encode_sync_retry_edge(
+        @mutable buffer[..],
+        after_sync_retry_edge_record.offset,
+        sync_retry_edge_record_2
+    );
+    assert_true(after_sync_retry_edge_record_2.code == |machine_wire|::OK);
+    let after_sync_retry_edge_record_3: |machine_wire|::WireCursor = |machine_wire|::encode_sync_retry_edge(
+        @mutable buffer[..],
+        after_sync_retry_edge_record_2.offset,
+        sync_retry_edge_record_3
+    );
+    assert_true(after_sync_retry_edge_record_3.code == |machine_wire|::OK && after_sync_retry_edge_record_3.offset == 104u64);
 
     // Decode everything back and verify exact round-trip.
-    let d0: |mw|::ReadU32 = |mw|::decode_sync_retry_scc_header(@buffer[0u64..c7.offset], 0u64);
-    assert_true(d0.code == |mw|::OK && d0.value == 1u32 && d0.offset == 5u64);
-    let d1: |mw|::ReadU32 = |mw|::decode_sync_retry_block_count(@buffer[0u64..c7.offset], d0.offset);
-    assert_true(d1.code == |mw|::OK && d1.value == 2u32);
-    let db0: |mw|::ReadU64 = |mw|::read_u64_le(@buffer[0u64..c7.offset], d1.offset);
-    let db1: |mw|::ReadU64 = |mw|::read_u64_le(@buffer[0u64..c7.offset], db0.offset);
-    assert_true(db0.code == |mw|::OK && db0.value == 10u64 && db1.code == |mw|::OK && db1.value == 11u64);
-    let d2: |mw|::ReadU32 = |mw|::decode_sync_retry_edge_count(@buffer[0u64..c7.offset], db1.offset);
-    assert_true(d2.code == |mw|::OK && d2.value == 3u32);
-    let de0: |mw|::DecodeSyncRetryEdge = |mw|::decode_sync_retry_edge(@buffer[0u64..c7.offset], d2.offset);
-    let de1: |mw|::DecodeSyncRetryEdge = |mw|::decode_sync_retry_edge(@buffer[0u64..c7.offset], de0.offset);
-    let de2: |mw|::DecodeSyncRetryEdge = |mw|::decode_sync_retry_edge(@buffer[0u64..c7.offset], de1.offset);
-    assert_true(de0.code == |mw|::OK && de0.value.edge_id == 20u64 && de0.value.kind == |mw|::TAG_SYNC_RETRY_CONTROL_FLOW);
-    assert_true(de1.code == |mw|::OK && de1.value.edge_id == 21u64 && de1.value.kind == |mw|::TAG_SYNC_RETRY_PARKED_WAIT);
-    assert_true(de2.code == |mw|::OK && de2.value.edge_id == 22u64 && de2.value.kind == |mw|::TAG_SYNC_RETRY_COMPARE_EXCHANGE_CONTENTION && de2.offset == c7.offset);
+    let sync_retry_scc_header_read: |machine_wire|::ReadU32 = |machine_wire|::decode_sync_retry_scc_header(
+        @buffer[0u64..after_sync_retry_edge_record_3.offset],
+        0u64
+    );
+    assert_true(sync_retry_scc_header_read.code == |machine_wire|::OK && sync_retry_scc_header_read.value == 1u32 && sync_retry_scc_header_read.offset == 5u64);
+    let sync_retry_block_count_read: |machine_wire|::ReadU32 = |machine_wire|::decode_sync_retry_block_count(
+        @buffer[0u64..after_sync_retry_edge_record_3.offset],
+        sync_retry_scc_header_read.offset
+    );
+    assert_true(sync_retry_block_count_read.code == |machine_wire|::OK && sync_retry_block_count_read.value == 2u32);
+    let u64_le_read: |machine_wire|::ReadU64 = |machine_wire|::read_u64_le(
+        @buffer[0u64..after_sync_retry_edge_record_3.offset],
+        sync_retry_block_count_read.offset
+    );
+    let u64_le_read_2: |machine_wire|::ReadU64 = |machine_wire|::read_u64_le(@buffer[0u64..after_sync_retry_edge_record_3.offset], u64_le_read.offset);
+    assert_true(u64_le_read.code == |machine_wire|::OK && u64_le_read.value == 10u64 && u64_le_read_2.code == |machine_wire|::OK && u64_le_read_2.value == 11u64);
+    let sync_retry_edge_count_read: |machine_wire|::ReadU32 = |machine_wire|::decode_sync_retry_edge_count(
+        @buffer[0u64..after_sync_retry_edge_record_3.offset],
+        u64_le_read_2.offset
+    );
+    assert_true(sync_retry_edge_count_read.code == |machine_wire|::OK && sync_retry_edge_count_read.value == 3u32);
+    let sync_retry_edge_decoding: |machine_wire|::DecodeSyncRetryEdge = |machine_wire|::decode_sync_retry_edge(
+        @buffer[0u64..after_sync_retry_edge_record_3.offset],
+        sync_retry_edge_count_read.offset
+    );
+    let sync_retry_edge_decoding_2: |machine_wire|::DecodeSyncRetryEdge = |machine_wire|::decode_sync_retry_edge(
+        @buffer[0u64..after_sync_retry_edge_record_3.offset],
+        sync_retry_edge_decoding.offset
+    );
+    let sync_retry_edge_decoding_3: |machine_wire|::DecodeSyncRetryEdge = |machine_wire|::decode_sync_retry_edge(
+        @buffer[0u64..after_sync_retry_edge_record_3.offset],
+        sync_retry_edge_decoding_2.offset
+    );
+    assert_true(sync_retry_edge_decoding.code == |machine_wire|::OK && sync_retry_edge_decoding.value.edge_id == 20u64 && sync_retry_edge_decoding.value.kind == |machine_wire|::TAG_SYNC_RETRY_CONTROL_FLOW);
+    assert_true(sync_retry_edge_decoding_2.code == |machine_wire|::OK && sync_retry_edge_decoding_2.value.edge_id == 21u64 && sync_retry_edge_decoding_2.value.kind == |machine_wire|::TAG_SYNC_RETRY_PARKED_WAIT);
+    assert_true(sync_retry_edge_decoding_3.code == |machine_wire|::OK && sync_retry_edge_decoding_3.value.edge_id == 22u64 && sync_retry_edge_decoding_3.value.kind == |machine_wire|::TAG_SYNC_RETRY_COMPARE_EXCHANGE_CONTENTION
+        && sync_retry_edge_decoding_3.offset == after_sync_retry_edge_record_3.offset);
 
     // Negative twins: empty component/block/edge counts, wrong tag, zero IDs, bad retry kind, short buffer.
-    assert_true(|mw|::encode_sync_retry_scc_header(@mutable buffer[..], 0u64, 0u32).code == |mw|::ERR_EMPTY_RANKED_COMPONENTS);
-    assert_true(|mw|::encode_sync_retry_block_count(@mutable buffer[..], 0u64, 0u32).code == |mw|::ERR_EMPTY_SYNC_RETRY_CYCLE);
-    assert_true(|mw|::encode_sync_retry_edge_count(@mutable buffer[..], 0u64, 0u32).code == |mw|::ERR_EMPTY_SYNC_RETRY_CYCLE);
-    let zero_edge: |mw|::SyncRetryEdgeRecord = |mw|::SyncRetryEdgeRecord {
+    assert_true(|machine_wire|::encode_sync_retry_scc_header(@mutable buffer[..], 0u64, 0u32).code == |machine_wire|::ERR_EMPTY_RANKED_COMPONENTS);
+    assert_true(|machine_wire|::encode_sync_retry_block_count(@mutable buffer[..], 0u64, 0u32).code == |machine_wire|::ERR_EMPTY_SYNC_RETRY_CYCLE);
+    assert_true(|machine_wire|::encode_sync_retry_edge_count(@mutable buffer[..], 0u64, 0u32).code == |machine_wire|::ERR_EMPTY_SYNC_RETRY_CYCLE);
+    let zero_edge: |machine_wire|::SyncRetryEdgeRecord = |machine_wire|::SyncRetryEdgeRecord {
         edge_id: 0u64,
         source_block: 10u64,
         target_block: 11u64,
-        kind: |mw|::TAG_SYNC_RETRY_PARKED_WAIT
+        kind: |machine_wire|::TAG_SYNC_RETRY_PARKED_WAIT
     };
-    assert_true(|mw|::encode_sync_retry_edge(@mutable buffer[..], 0u64, zero_edge).code == |mw|::ERR_ZERO_IDENTITY);
-    let bad_kind_low: |mw|::SyncRetryEdgeRecord = |mw|::SyncRetryEdgeRecord {
+    assert_true(|machine_wire|::encode_sync_retry_edge(@mutable buffer[..], 0u64, zero_edge).code == |machine_wire|::ERR_ZERO_IDENTITY);
+    let bad_kind_low: |machine_wire|::SyncRetryEdgeRecord = |machine_wire|::SyncRetryEdgeRecord {
         edge_id: 23u64,
         source_block: 10u64,
         target_block: 11u64,
         kind: 0u8
     };
-    let bad_kind_high: |mw|::SyncRetryEdgeRecord = |mw|::SyncRetryEdgeRecord {
+    let bad_kind_high: |machine_wire|::SyncRetryEdgeRecord = |machine_wire|::SyncRetryEdgeRecord {
         edge_id: 23u64,
         source_block: 10u64,
         target_block: 11u64,
         kind: 4u8
     };
-    assert_true(|mw|::encode_sync_retry_edge(@mutable buffer[..], 0u64, bad_kind_low).code == |mw|::ERR_INVALID_TAG);
-    assert_true(|mw|::encode_sync_retry_edge(@mutable buffer[..], 0u64, bad_kind_high).code == |mw|::ERR_INVALID_TAG);
+    assert_true(|machine_wire|::encode_sync_retry_edge(@mutable buffer[..], 0u64, bad_kind_low).code == |machine_wire|::ERR_INVALID_TAG);
+    assert_true(|machine_wire|::encode_sync_retry_edge(@mutable buffer[..], 0u64, bad_kind_high).code == |machine_wire|::ERR_INVALID_TAG);
 
     // Decode-side negative twins on mutated wire bytes.
     buffer[0u64] = 3u8;
-    assert_true(|mw|::decode_sync_retry_scc_header(@buffer[0u64..c7.offset], 0u64).code == |mw|::ERR_INVALID_TAG);
-    buffer[0u64] = |mw|::TAG_RANKED_SCC_SYNCHRONIZATION_RETRY;
-    buffer[c7.offset - 1u64] = 4u8;
-    assert_true(|mw|::decode_sync_retry_edge(@buffer[0u64..c7.offset], de1.offset).code == |mw|::ERR_INVALID_TAG);
-    buffer[c7.offset - 1u64] = |mw|::TAG_SYNC_RETRY_COMPARE_EXCHANGE_CONTENTION;
-    assert_true(|mw|::decode_sync_retry_edge(@buffer[0u64..c7.offset - 1u64], de1.offset).code == |mw|::ERR_UNEXPECTED_END);
+    assert_true(|machine_wire|::decode_sync_retry_scc_header(@buffer[0u64..after_sync_retry_edge_record_3.offset], 0u64).code == |machine_wire|::ERR_INVALID_TAG);
+    buffer[0u64] = |machine_wire|::TAG_RANKED_SCC_SYNCHRONIZATION_RETRY;
+    buffer[after_sync_retry_edge_record_3.offset - 1u64] = 4u8;
+    assert_true(|machine_wire|::decode_sync_retry_edge(@buffer[0u64..after_sync_retry_edge_record_3.offset], sync_retry_edge_decoding_2.offset).code == |machine_wire|::ERR_INVALID_TAG);
+    buffer[after_sync_retry_edge_record_3.offset - 1u64] = |machine_wire|::TAG_SYNC_RETRY_COMPARE_EXCHANGE_CONTENTION;
+    assert_true(|machine_wire|::decode_sync_retry_edge(@buffer[0u64..after_sync_retry_edge_record_3.offset - 1u64], sync_retry_edge_decoding_2.offset).code == |machine_wire|::ERR_UNEXPECTED_END);
 
     mutable tiny: [u8; 24];
     tiny[0u64] = 0x55u8;
-    let short_sync: |mw|::WireCursor = |mw|::encode_sync_retry_edge(@mutable tiny[..], 0u64, e0);
-    assert_true(short_sync.code == |mw|::ERR_BUFFER_TOO_SMALL && short_sync.offset == 0u64 && tiny[0u64] == 0x55u8);
+    let short_sync: |machine_wire|::WireCursor = |machine_wire|::encode_sync_retry_edge(@mutable tiny[..], 0u64, sync_retry_edge_record);
+    assert_true(short_sync.code == |machine_wire|::ERR_BUFFER_TOO_SMALL && short_sync.offset == 0u64 && tiny[0u64] == 0x55u8);
 }

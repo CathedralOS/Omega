@@ -124,11 +124,11 @@ machine main() {}
     assert!(!output.status.success(), "{report}");
     assert!(report.contains("unknown type `S`"), "{report}");
 
-    let extra_owner_arg = source.replace(
+    let extra_owner_argument = source.replace(
         "@Packet<'a, u32>::Payload<Item>",
         "@Packet<'a, u32, Item>::Payload<Item>",
     );
-    let (output, report) = program::invoke(&extra_owner_arg, &["--check"]);
+    let (output, report) = program::invoke(&extra_owner_argument, &["--check"]);
     assert!(!output.status.success(), "{report}");
     assert!(
         report.contains("nested data path requires 1 argument on `Packet`, received 2"),
@@ -184,12 +184,12 @@ machine main() crashes? Trap {
 
 #[test]
 fn an_imported_nested_generic_record_decomposes_in_a_let_pattern() {
-    let env = r#"
+    let environment_source = r#"
 public data Envelope<T> {
     data Marker [copy] { flag: bool8; }
 }
 "#;
-    let main = r#"
+    let main_source = r#"
 use env.omg;
 machine main() crashes? Trap {
     let m: |env|::Envelope<u32>::Marker = |env|::Envelope::<u32>::Marker { flag: true };
@@ -199,14 +199,19 @@ machine main() crashes? Trap {
     machine wrong() crashes Trap { crash Trap; }
 }
 "#;
-    program::assert_files_silent_return(&[("env.omg", env), ("main.omg", main)]);
+    program::assert_files_silent_return(&[
+        ("env.omg", environment_source),
+        ("main.omg", main_source),
+    ]);
 
-    let mismatched = main.replace(
+    let mismatched = main_source.replace(
         "let |env|::Envelope<u32>::Marker { flag } = m;",
         "let |env|::Envelope<bool8>::Marker { flag } = m;",
     );
-    let (output, report) =
-        program::invoke_files(&[("env.omg", env), ("main.omg", &mismatched)], &["--check"]);
+    let (output, report) = program::invoke_files(
+        &[("env.omg", environment_source), ("main.omg", &mismatched)],
+        &["--check"],
+    );
     assert!(!output.status.success(), "{report}");
     assert!(
         report.contains(

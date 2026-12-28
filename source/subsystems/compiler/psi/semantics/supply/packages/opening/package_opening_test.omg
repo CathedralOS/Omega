@@ -1,8 +1,8 @@
 // Tests for `opening.omg`, `versions.omg`, and `subjects_requirements.omg`.
 
-use opening.omg as op;
-use subjects_requirements.omg as sr;
-use versions.omg as ver;
+use opening.omg;
+use subjects_requirements.omg;
+use versions.omg;
 
 public trait PsiSemanticsPackageOpeningTests {
     machine run()
@@ -12,7 +12,8 @@ public trait PsiSemanticsPackageOpeningTests {
 machine assert_true(
     cond: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition cond {
         true -> {},
         false -> {
@@ -23,10 +24,11 @@ machine assert_true(
 
 public machine package_opening_projection_and_invocation_test()
     satisfies PsiSemanticsPackageOpeningTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Callable scalar read produces Descriptor; leaf copy requires shared ref; move requires witness-indexed carrier.
-    let desc_in: |op|::ProjectionCheckInput = |op|::ProjectionCheckInput {
-        op_kind: |op|::PROJ_OP_SCALAR_READ,
+    let desc_in: |opening|::ProjectionCheckInput = |opening|::ProjectionCheckInput {
+        op_kind: |opening|::PROJ_OP_SCALAR_READ,
         move_source_is_owned: false,
         tail_identity_matches: true,
         same_storage_at_parent: true,
@@ -36,11 +38,11 @@ public machine package_opening_projection_and_invocation_test()
         has_structural_result: false,
         substitution_admits: true
     };
-    let r_desc: |op|::ProjectionCheckResult = |op|::validate_package_projection(desc_in);
-    assert_true(r_desc.ok && r_desc.projected_kind == |op|::PROJ_KIND_DESCRIPTOR);
+    let r_desc: |opening|::ProjectionCheckResult = |opening|::validate_package_projection(desc_in);
+    assert_true(r_desc.ok && r_desc.projected_kind == |opening|::PROJ_KIND_DESCRIPTOR);
 
-    let copy_mut_ref: |op|::ProjectionCheckInput = |op|::ProjectionCheckInput {
-        op_kind: |op|::PROJ_OP_LEAF_COPY,
+    let copy_mut_ref: |opening|::ProjectionCheckInput = |opening|::ProjectionCheckInput {
+        op_kind: |opening|::PROJ_OP_LEAF_COPY,
         move_source_is_owned: false,
         tail_identity_matches: true,
         same_storage_at_parent: true,
@@ -50,18 +52,18 @@ public machine package_opening_projection_and_invocation_test()
         has_structural_result: true,
         substitution_admits: true
     };
-    assert_true(!|op|::validate_package_projection(copy_mut_ref).ok);
+    assert_true(!|opening|::validate_package_projection(copy_mut_ref).ok);
 
     // Subject reference matching: StoredReference requires same_storage; Witness accepts shared copy.
-    assert_true(!|op|::subject_reference_prefix_matches(|op|::FIELD_MATCH_STORED_REF, |op|::ACCESS_SHARED_BORROW, false, true));
-    assert_true(|op|::subject_reference_prefix_matches(|op|::FIELD_MATCH_WITNESS, |op|::ACCESS_SHARED_BORROW, false, true));
+    assert_true(!|opening|::subject_reference_prefix_matches(|opening|::FIELD_MATCH_STORED_REF, |opening|::ACCESS_SHARED_BORROW, false, true));
+    assert_true(|opening|::subject_reference_prefix_matches(|opening|::FIELD_MATCH_WITNESS, |opening|::ACCESS_SHARED_BORROW, false, true));
 
     // Opened invocation argument: direct witness ref covered by MutableBorrow for SharedBorrow formal.
-    let wit_arg: |op|::OpenedInvocationArg = |op|::OpenedInvocationArg {
+    let wit_argument: |opening|::OpenedInvocationArg = |opening|::OpenedInvocationArg {
         formal_nominal_uses_witness: false,
         formal_is_direct_witness: true,
-        formal_access: |op|::ACCESS_SHARED_BORROW,
-        arg_access: |op|::ACCESS_SHARED_BORROW,
+        formal_access: |opening|::ACCESS_SHARED_BORROW,
+        arg_access: |opening|::ACCESS_SHARED_BORROW,
         arg_path_empty: false,
         arg_place_type_matches: false,
         owner_origin_matches: false,
@@ -69,22 +71,22 @@ public machine package_opening_projection_and_invocation_test()
         field_substitution_admits: false,
         subject_ref_found: true,
         subject_ref_matches_witness: true,
-        subject_ref_access: |op|::ACCESS_MUTABLE_BORROW
+        subject_ref_access: |opening|::ACCESS_MUTABLE_BORROW
     };
-    let ra: |op|::InvocationArgResult = |op|::validate_opened_invocation_arg(wit_arg);
-    assert_true(ra.ok && ra.role == |op|::ARG_ROLE_WITNESS_REF);
+    let ra: |opening|::InvocationArgResult = |opening|::validate_opened_invocation_arg(wit_argument);
+    assert_true(ra.ok && ra.role == |opening|::ARG_ROLE_WITNESS_REF);
 
     // Positive/negative twins for structural_access_covers, subject_reference_prefix_matches, and borrowed owner access tags.
-    assert_true(|op|::structural_access_covers(|op|::ACCESS_MUTABLE_BORROW, |op|::ACCESS_WRITE_ONLY_BORROW));
-    assert_true(!|op|::structural_access_covers(|op|::ACCESS_OWNED, 99u8));
-    assert_true(!|op|::structural_access_covers(99u8, 99u8));
-    assert_true(!|op|::subject_reference_prefix_matches(99u8, |op|::ACCESS_SHARED_BORROW, true, false));
+    assert_true(|opening|::structural_access_covers(|opening|::ACCESS_MUTABLE_BORROW, |opening|::ACCESS_WRITE_ONLY_BORROW));
+    assert_true(!|opening|::structural_access_covers(|opening|::ACCESS_OWNED, 99u8));
+    assert_true(!|opening|::structural_access_covers(99u8, 99u8));
+    assert_true(!|opening|::subject_reference_prefix_matches(99u8, |opening|::ACCESS_SHARED_BORROW, true, false));
 
-    let borrowed_owner_ok: |op|::OpenedInvocationArg = |op|::OpenedInvocationArg {
+    let borrowed_owner_ok: |opening|::OpenedInvocationArg = |opening|::OpenedInvocationArg {
         formal_nominal_uses_witness: true,
         formal_is_direct_witness: false,
-        formal_access: |op|::ACCESS_SHARED_BORROW,
-        arg_access: |op|::ACCESS_SHARED_BORROW,
+        formal_access: |opening|::ACCESS_SHARED_BORROW,
+        arg_access: |opening|::ACCESS_SHARED_BORROW,
         arg_path_empty: true,
         arg_place_type_matches: true,
         owner_origin_matches: true,
@@ -92,10 +94,10 @@ public machine package_opening_projection_and_invocation_test()
         field_substitution_admits: false,
         subject_ref_found: false,
         subject_ref_matches_witness: false,
-        subject_ref_access: |op|::ACCESS_OWNED
+        subject_ref_access: |opening|::ACCESS_OWNED
     };
-    assert_true(|op|::validate_opened_invocation_arg(borrowed_owner_ok).ok);
-    let borrowed_owner_bad_tag: |op|::OpenedInvocationArg = |op|::OpenedInvocationArg {
+    assert_true(|opening|::validate_opened_invocation_arg(borrowed_owner_ok).ok);
+    let borrowed_owner_bad_tag: |opening|::OpenedInvocationArg = |opening|::OpenedInvocationArg {
         formal_nominal_uses_witness: true,
         formal_is_direct_witness: false,
         formal_access: 99u8,
@@ -107,25 +109,26 @@ public machine package_opening_projection_and_invocation_test()
         field_substitution_admits: false,
         subject_ref_found: false,
         subject_ref_matches_witness: false,
-        subject_ref_access: |op|::ACCESS_OWNED
+        subject_ref_access: |opening|::ACCESS_OWNED
     };
-    assert_true(!|op|::validate_opened_invocation_arg(borrowed_owner_bad_tag).ok);
+    assert_true(!|opening|::validate_opened_invocation_arg(borrowed_owner_bad_tag).ok);
 }
 
 public machine package_storage_version_and_witness_preservation_test()
     satisfies PsiSemanticsPackageOpeningTests::run
-    crashes? Trap {
-    let between_ok: [|ver|::BetweenOpRow; 2] = [
-        |ver|::BetweenOpRow {
-            kind: |ver|::BETWEEN_TRIVIAL_READ_OR_CONST,
+    crashes? Trap
+{
+    let between_ok: [|versions|::BetweenOpRow; 2] = [
+        |versions|::BetweenOpRow {
+            kind: |versions|::BETWEEN_TRIVIAL_READ_OR_CONST,
             envelope_pure_sync: false,
             arity_matches: false,
             same_opening: false,
             has_witness_formal: false,
             all_args_safe: false
         },
-        |ver|::BetweenOpRow {
-            kind: |ver|::BETWEEN_CALL_MACHINE,
+        |versions|::BetweenOpRow {
+            kind: |versions|::BETWEEN_CALL_MACHINE,
             envelope_pure_sync: true,
             arity_matches: true,
             same_opening: true,
@@ -133,19 +136,19 @@ public machine package_storage_version_and_witness_preservation_test()
             all_args_safe: true
         }
     ];
-    assert_true(|ver|::same_block_between_preserves_version(true, 1u32, 4u32, @between_ok[..]));
-    assert_true(!|ver|::same_block_between_preserves_version(false, 1u32, 4u32, @between_ok[..]));
+    assert_true(|versions|::same_block_between_preserves_version(true, 1u32, 4u32, @between_ok[..]));
+    assert_true(!|versions|::same_block_between_preserves_version(false, 1u32, 4u32, @between_ok[..]));
 
     // Primitive output storage permits ByteSequence, Bool, Float, plain Int; rejects Address, Callable, and non-scalar outer shapes.
-    assert_true(|ver|::primitive_output_storage_ok(|ver|::SHAPE_BYTE_SEQ, |ver|::LEAF_NONE));
-    assert_true(|ver|::primitive_output_storage_ok(|ver|::SHAPE_PRIMITIVE_SCALAR, |ver|::LEAF_INT_PLAIN));
-    assert_true(!|ver|::primitive_output_storage_ok(|ver|::SHAPE_PRIMITIVE_SCALAR, |ver|::LEAF_INT_ADDRESS));
-    assert_true(!|ver|::primitive_output_storage_ok(|ver|::SHAPE_ELEM_VIEW, |ver|::LEAF_CALLABLE));
-    assert_true(!|ver|::primitive_output_storage_ok(|ver|::SHAPE_OTHER, |ver|::LEAF_BOOL));
-    assert_true(!|ver|::primitive_output_storage_ok(99u8, |ver|::LEAF_BOOL));
+    assert_true(|versions|::primitive_output_storage_ok(|versions|::SHAPE_BYTE_SEQ, |versions|::LEAF_NONE));
+    assert_true(|versions|::primitive_output_storage_ok(|versions|::SHAPE_PRIMITIVE_SCALAR, |versions|::LEAF_INT_PLAIN));
+    assert_true(!|versions|::primitive_output_storage_ok(|versions|::SHAPE_PRIMITIVE_SCALAR, |versions|::LEAF_INT_ADDRESS));
+    assert_true(!|versions|::primitive_output_storage_ok(|versions|::SHAPE_ELEM_VIEW, |versions|::LEAF_CALLABLE));
+    assert_true(!|versions|::primitive_output_storage_ok(|versions|::SHAPE_OTHER, |versions|::LEAF_BOOL));
+    assert_true(!|versions|::primitive_output_storage_ok(99u8, |versions|::LEAF_BOOL));
 
     // Preserves package witness: checked store site matching opening or unguarded ordinary scalar member.
-    let ordinary_scalar: |ver|::WitnessPreserveOp = |ver|::WitnessPreserveOp {
+    let ordinary_scalar: |versions|::WitnessPreserveOp = |versions|::WitnessPreserveOp {
         is_field_store_op: true,
         subject_path_static: true,
         in_package_sites: false,
@@ -155,9 +158,9 @@ public machine package_storage_version_and_witness_preservation_test()
         field_is_ordinary_scalar: true,
         field_needs_opening: false
     };
-    assert_true(|ver|::preserves_package_witness_op(ordinary_scalar));
+    assert_true(|versions|::preserves_package_witness_op(ordinary_scalar));
 
-    let dynamic_subject: |ver|::WitnessPreserveOp = |ver|::WitnessPreserveOp {
+    let dynamic_subject: |versions|::WitnessPreserveOp = |versions|::WitnessPreserveOp {
         is_field_store_op: true,
         subject_path_static: false,
         in_package_sites: true,
@@ -167,62 +170,63 @@ public machine package_storage_version_and_witness_preservation_test()
         field_is_ordinary_scalar: false,
         field_needs_opening: false
     };
-    assert_true(!|ver|::preserves_package_witness_op(dynamic_subject));
+    assert_true(!|versions|::preserves_package_witness_op(dynamic_subject));
 }
 
 public machine package_subjects_and_requirements_rebind_test()
     satisfies PsiSemanticsPackageOpeningTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Two distinct copy homes sharing common ancestor home 100 at same pos_id 5 relate cleanly.
-    let left_chain: [|sr|::ObservationPoint; 2] = [
-        |sr|::ObservationPoint {
+    let left_chain: [|subjects_requirements|::ObservationPoint; 2] = [
+        |subjects_requirements|::ObservationPoint {
             home_id: 200u64,
             pos_id: 9u64,
             unchanged_with_same_home: false
         },
-        |sr|::ObservationPoint {
+        |subjects_requirements|::ObservationPoint {
             home_id: 100u64,
             pos_id: 5u64,
             unchanged_with_same_home: false
         }
     ];
-    let right_chain: [|sr|::ObservationPoint; 2] = [
-        |sr|::ObservationPoint {
+    let right_chain: [|subjects_requirements|::ObservationPoint; 2] = [
+        |subjects_requirements|::ObservationPoint {
             home_id: 300u64,
             pos_id: 12u64,
             unchanged_with_same_home: false
         },
-        |sr|::ObservationPoint {
+        |subjects_requirements|::ObservationPoint {
             home_id: 100u64,
             pos_id: 5u64,
             unchanged_with_same_home: false
         }
     ];
-    assert_true(|sr|::observations_related(@left_chain[..], @right_chain[..], true));
+    assert_true(|subjects_requirements|::observations_related(@left_chain[..], @right_chain[..], true));
     // requires_copy rejects identical initial home (200 == 200).
-    assert_true(!|sr|::observations_related(@left_chain[..], @left_chain[..], true));
-    assert_true(|sr|::observations_related(@left_chain[..], @left_chain[..], false));
+    assert_true(!|subjects_requirements|::observations_related(@left_chain[..], @left_chain[..], true));
+    assert_true(|subjects_requirements|::observations_related(@left_chain[..], @left_chain[..], false));
 
     // Requirements rebinding maps PlaceId(1) field IDs [10, 20] -> [100, 200] independent of clause order.
-    let pub_c: [|sr|::ClauseFieldRef; 2] = [
-        |sr|::ClauseFieldRef {
+    let pub_c: [|subjects_requirements|::ClauseFieldRef; 2] = [
+        |subjects_requirements|::ClauseFieldRef {
             root_place: 1u64,
             first_field_id: 10u64,
             clause_body_tag: 7u64
         },
-        |sr|::ClauseFieldRef {
+        |subjects_requirements|::ClauseFieldRef {
             root_place: 1u64,
             first_field_id: 20u64,
             clause_body_tag: 8u64
         }
     ];
-    let act_c: [|sr|::ClauseFieldRef; 2] = [
-        |sr|::ClauseFieldRef {
+    let act_c: [|subjects_requirements|::ClauseFieldRef; 2] = [
+        |subjects_requirements|::ClauseFieldRef {
             root_place: 1u64,
             first_field_id: 200u64,
             clause_body_tag: 8u64
         },
-        |sr|::ClauseFieldRef {
+        |subjects_requirements|::ClauseFieldRef {
             root_place: 1u64,
             first_field_id: 100u64,
             clause_body_tag: 7u64
@@ -231,22 +235,23 @@ public machine package_subjects_and_requirements_rebind_test()
     let fields: [u64; 2] = [10u64, 20u64];
     let supplied: [u64; 2] = [100u64, 200u64];
     mutable used: [bool8; 4] = [false, false, false, false];
-    assert_true(|sr|::requirements_same_with_rebind(@pub_c[..], @act_c[..], @fields[..], @supplied[..], @mutable used[..]));
+    assert_true(|subjects_requirements|::requirements_same_with_rebind(@pub_c[..], @act_c[..], @fields[..], @supplied[..], @mutable used[..]));
 
     // Mismatched supplied field rejects rebinding.
     let bad_supplied: [u64; 2] = [100u64, 999u64];
-    assert_true(!|sr|::requirements_same_with_rebind(@pub_c[..], @act_c[..], @fields[..], @bad_supplied[..], @mutable used[..]));
+    assert_true(!|subjects_requirements|::requirements_same_with_rebind(@pub_c[..], @act_c[..], @fields[..], @bad_supplied[..], @mutable used[..]));
 }
 
 public machine test_wired_all_package_opening_entrypoints()
     satisfies PsiSemanticsPackageOpeningTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // opening: structural_access_covers, validate_package_projection, subject_reference_prefix_matches, validate_opened_invocation_arg
-    assert_true(|op|::structural_access_covers(|op|::ACCESS_OWNED, |op|::ACCESS_SHARED_BORROW));
-    assert_true(!|op|::structural_access_covers(|op|::ACCESS_SHARED_BORROW, |op|::ACCESS_OWNED));
+    assert_true(|opening|::structural_access_covers(|opening|::ACCESS_OWNED, |opening|::ACCESS_SHARED_BORROW));
+    assert_true(!|opening|::structural_access_covers(|opening|::ACCESS_SHARED_BORROW, |opening|::ACCESS_OWNED));
 
-    mutable pinp: |op|::ProjectionCheckInput = |op|::ProjectionCheckInput {
-        op_kind: |op|::PROJ_OP_SCALAR_READ,
+    mutable pinp: |opening|::ProjectionCheckInput = |opening|::ProjectionCheckInput {
+        op_kind: |opening|::PROJ_OP_SCALAR_READ,
         move_source_is_owned: false,
         tail_identity_matches: true,
         same_storage_at_parent: true,
@@ -256,20 +261,20 @@ public machine test_wired_all_package_opening_entrypoints()
         has_structural_result: false,
         substitution_admits: true
     };
-    let pres_ok: |op|::ProjectionCheckResult = |op|::validate_package_projection(pinp);
+    let pres_ok: |opening|::ProjectionCheckResult = |opening|::validate_package_projection(pinp);
     assert_true(pres_ok.ok);
-    pinp.op_kind = |op|::PROJ_OP_OTHER;
-    let pres_bad: |op|::ProjectionCheckResult = |op|::validate_package_projection(pinp);
+    pinp.op_kind = |opening|::PROJ_OP_OTHER;
+    let pres_bad: |opening|::ProjectionCheckResult = |opening|::validate_package_projection(pinp);
     assert_true(!pres_bad.ok);
 
-    assert_true(|op|::subject_reference_prefix_matches(|op|::FIELD_MATCH_STORED_REF, |op|::ACCESS_SHARED_BORROW, true, false));
-    assert_true(!|op|::subject_reference_prefix_matches(|op|::FIELD_MATCH_STORED_REF, |op|::ACCESS_SHARED_BORROW, false, false));
+    assert_true(|opening|::subject_reference_prefix_matches(|opening|::FIELD_MATCH_STORED_REF, |opening|::ACCESS_SHARED_BORROW, true, false));
+    assert_true(!|opening|::subject_reference_prefix_matches(|opening|::FIELD_MATCH_STORED_REF, |opening|::ACCESS_SHARED_BORROW, false, false));
 
-    mutable iarg: |op|::OpenedInvocationArg = |op|::OpenedInvocationArg {
+    mutable iarg: |opening|::OpenedInvocationArg = |opening|::OpenedInvocationArg {
         formal_nominal_uses_witness: false,
         formal_is_direct_witness: false,
-        formal_access: |op|::ACCESS_SHARED_BORROW,
-        arg_access: |op|::ACCESS_OWNED,
+        formal_access: |opening|::ACCESS_SHARED_BORROW,
+        arg_access: |opening|::ACCESS_OWNED,
         arg_path_empty: true,
         arg_place_type_matches: true,
         owner_origin_matches: false,
@@ -277,41 +282,53 @@ public machine test_wired_all_package_opening_entrypoints()
         field_substitution_admits: true,
         subject_ref_found: false,
         subject_ref_matches_witness: false,
-        subject_ref_access: |op|::ACCESS_SHARED_BORROW
+        subject_ref_access: |opening|::ACCESS_SHARED_BORROW
     };
-    let ires_ok: |op|::InvocationArgResult = |op|::validate_opened_invocation_arg(iarg);
+    let ires_ok: |opening|::InvocationArgResult = |opening|::validate_opened_invocation_arg(iarg);
     assert_true(ires_ok.ok);
     iarg.formal_is_direct_witness = true;
-    let ires_bad: |op|::InvocationArgResult = |op|::validate_opened_invocation_arg(iarg);
+    let ires_bad: |opening|::InvocationArgResult = |opening|::validate_opened_invocation_arg(iarg);
     assert_true(!ires_bad.ok);
 
     // subjects_requirements: observations_same_value, observations_related, requirements_same_with_rebind
-    let ob1: |sr|::ObservationPoint = |sr|::ObservationPoint { home_id: 1u64, pos_id: 2u64, unchanged_with_same_home: true };
-    let ob2: |sr|::ObservationPoint = |sr|::ObservationPoint { home_id: 1u64, pos_id: 5u64, unchanged_with_same_home: true };
-    let ob3: |sr|::ObservationPoint = |sr|::ObservationPoint { home_id: 2u64, pos_id: 5u64, unchanged_with_same_home: false };
-    assert_true(|sr|::observations_same_value(ob1, ob2));
-    assert_true(!|sr|::observations_same_value(ob1, ob3));
-    let left_obs: [|sr|::ObservationPoint; 1] = [ob1];
-    let right_obs: [|sr|::ObservationPoint; 1] = [ob2];
-    let bad_obs: [|sr|::ObservationPoint; 1] = [ob3];
-    assert_true(|sr|::observations_related(@left_obs[..], @right_obs[..], false));
-    assert_true(!|sr|::observations_related(@left_obs[..], @bad_obs[..], false));
+    let observation_point: |subjects_requirements|::ObservationPoint = |subjects_requirements|::ObservationPoint {
+        home_id: 1u64,
+        pos_id: 2u64,
+        unchanged_with_same_home: true
+    };
+    let observation_point_2: |subjects_requirements|::ObservationPoint = |subjects_requirements|::ObservationPoint {
+        home_id: 1u64,
+        pos_id: 5u64,
+        unchanged_with_same_home: true
+    };
+    let observation_point_3: |subjects_requirements|::ObservationPoint = |subjects_requirements|::ObservationPoint {
+        home_id: 2u64,
+        pos_id: 5u64,
+        unchanged_with_same_home: false
+    };
+    assert_true(|subjects_requirements|::observations_same_value(observation_point, observation_point_2));
+    assert_true(!|subjects_requirements|::observations_same_value(observation_point, observation_point_3));
+    let left_obs: [|subjects_requirements|::ObservationPoint; 1] = [observation_point];
+    let right_obs: [|subjects_requirements|::ObservationPoint; 1] = [observation_point_2];
+    let bad_obs: [|subjects_requirements|::ObservationPoint; 1] = [observation_point_3];
+    assert_true(|subjects_requirements|::observations_related(@left_obs[..], @right_obs[..], false));
+    assert_true(!|subjects_requirements|::observations_related(@left_obs[..], @bad_obs[..], false));
 
-    let pub_c: [|sr|::ClauseFieldRef; 1] = [|sr|::ClauseFieldRef { root_place: 1u64, first_field_id: 10u64, clause_body_tag: 7u64 }];
-    let act_c: [|sr|::ClauseFieldRef; 1] = [|sr|::ClauseFieldRef { root_place: 1u64, first_field_id: 100u64, clause_body_tag: 7u64 }];
+    let pub_c: [|subjects_requirements|::ClauseFieldRef; 1] = [|subjects_requirements|::ClauseFieldRef { root_place: 1u64, first_field_id: 10u64, clause_body_tag: 7u64 }];
+    let act_c: [|subjects_requirements|::ClauseFieldRef; 1] = [|subjects_requirements|::ClauseFieldRef { root_place: 1u64, first_field_id: 100u64, clause_body_tag: 7u64 }];
     let fids: [u64; 1] = [10u64];
     let sids_ok: [u64; 1] = [100u64];
     let sids_bad: [u64; 1] = [200u64];
     mutable used: [bool8; 2];
-    assert_true(|sr|::requirements_same_with_rebind(@pub_c[..], @act_c[..], @fids[..], @sids_ok[..], @mutable used[..]));
-    assert_true(!|sr|::requirements_same_with_rebind(@pub_c[..], @act_c[..], @fids[..], @sids_bad[..], @mutable used[..]));
+    assert_true(|subjects_requirements|::requirements_same_with_rebind(@pub_c[..], @act_c[..], @fids[..], @sids_ok[..], @mutable used[..]));
+    assert_true(!|subjects_requirements|::requirements_same_with_rebind(@pub_c[..], @act_c[..], @fids[..], @sids_bad[..], @mutable used[..]));
 
     // versions: same_block_between_preserves_version, preserves_package_witness_op, primitive_output_storage_ok
-    let between_ok: [|ver|::BetweenOpRow; 1] = [|ver|::BetweenOpRow { kind: |ver|::BETWEEN_TRIVIAL_READ_OR_CONST, envelope_pure_sync: true, arity_matches: true, same_opening: true, has_witness_formal: false, all_args_safe: true }];
-    assert_true(|ver|::same_block_between_preserves_version(true, 1u32, 3u32, @between_ok[..]));
-    assert_true(!|ver|::same_block_between_preserves_version(false, 1u32, 3u32, @between_ok[..]));
+    let between_ok: [|versions|::BetweenOpRow; 1] = [|versions|::BetweenOpRow { kind: |versions|::BETWEEN_TRIVIAL_READ_OR_CONST, envelope_pure_sync: true, arity_matches: true, same_opening: true, has_witness_formal: false, all_args_safe: true }];
+    assert_true(|versions|::same_block_between_preserves_version(true, 1u32, 3u32, @between_ok[..]));
+    assert_true(!|versions|::same_block_between_preserves_version(false, 1u32, 3u32, @between_ok[..]));
 
-    mutable wop: |ver|::WitnessPreserveOp = |ver|::WitnessPreserveOp {
+    mutable wop: |versions|::WitnessPreserveOp = |versions|::WitnessPreserveOp {
         is_field_store_op: true,
         subject_path_static: true,
         in_package_sites: true,
@@ -321,37 +338,43 @@ public machine test_wired_all_package_opening_entrypoints()
         field_is_ordinary_scalar: false,
         field_needs_opening: false
     };
-    assert_true(|ver|::preserves_package_witness_op(wop));
+    assert_true(|versions|::preserves_package_witness_op(wop));
     wop.site_is_matching_store = false;
-    assert_true(!|ver|::preserves_package_witness_op(wop));
+    assert_true(!|versions|::preserves_package_witness_op(wop));
 
-    assert_true(|ver|::primitive_output_storage_ok(|ver|::SHAPE_PRIMITIVE_SCALAR, |ver|::LEAF_BOOL));
-    assert_true(!|ver|::primitive_output_storage_ok(|ver|::SHAPE_OTHER, |ver|::LEAF_NONE));
+    assert_true(|versions|::primitive_output_storage_ok(|versions|::SHAPE_PRIMITIVE_SCALAR, |versions|::LEAF_BOOL));
+    assert_true(!|versions|::primitive_output_storage_ok(|versions|::SHAPE_OTHER, |versions|::LEAF_NONE));
 }
 
 public machine package_contract_clause_remapping_preserves_extents_and_predicates_test()
     satisfies PsiSemanticsPackageOpeningTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let pub_fields: [u64; 2] = [10u64, 20u64];
     let sup_fields: [u64; 2] = [110u64, 220u64];
 
     // ViewExtent preserves scalar_type/payload and remaps root-1 leading field ID.
-    let extent_in: |sr|::ContractClauseTerm = |sr|::ContractClauseTerm {
-        term_kind: |sr|::CLAUSE_TERM_VIEW_EXTENT,
+    let extent_in: |subjects_requirements|::ContractClauseTerm = |subjects_requirements|::ContractClauseTerm {
+        term_kind: |subjects_requirements|::CLAUSE_TERM_VIEW_EXTENT,
         root_place: 1u64,
         leading_field_id: 10u64,
         path_tail_tag: 7u64,
-        scalar_kind: |sr|::CLAUSE_SCALAR_INTEGER,
+        scalar_kind: |subjects_requirements|::CLAUSE_SCALAR_INTEGER,
         scalar_payload: 64u64,
         predicate_tag: 0u64
     };
-    let extent_member: |sr|::RemappedClauseTerm = |sr|::remap_contract_clause_term(|sr|::BINDINGS_MEMBER_FIELDS, extent_in, @pub_fields[..], @sup_fields[..]);
-    assert_true(extent_member.status == |sr|::REMAP_OK && extent_member.term.term_kind == |sr|::CLAUSE_TERM_VIEW_EXTENT && extent_member.term.leading_field_id == 110u64
-        && extent_member.term.path_tail_tag == 7u64 && extent_member.term.scalar_payload == 64u64);
+    let extent_member: |subjects_requirements|::RemappedClauseTerm = |subjects_requirements|::remap_contract_clause_term(
+        |subjects_requirements|::BINDINGS_MEMBER_FIELDS,
+        extent_in,
+        @pub_fields[..],
+        @sup_fields[..]
+    );
+    assert_true(extent_member.status == |subjects_requirements|::REMAP_OK && extent_member.term.term_kind == |subjects_requirements|::CLAUSE_TERM_VIEW_EXTENT
+        && extent_member.term.leading_field_id == 110u64 && extent_member.term.path_tail_tag == 7u64 && extent_member.term.scalar_payload == 64u64);
 
     // ByteSequencePredicate preserves predicate tag and remaps under PlaceFields for non-root-1 too.
-    let pred_in: |sr|::ContractClauseTerm = |sr|::ContractClauseTerm {
-        term_kind: |sr|::CLAUSE_TERM_BYTE_PREDICATE,
+    let pred_in: |subjects_requirements|::ContractClauseTerm = |subjects_requirements|::ContractClauseTerm {
+        term_kind: |subjects_requirements|::CLAUSE_TERM_BYTE_PREDICATE,
         root_place: 3u64,
         leading_field_id: 20u64,
         path_tail_tag: 9u64,
@@ -359,32 +382,58 @@ public machine package_contract_clause_remapping_preserves_extents_and_predicate
         scalar_payload: 0u64,
         predicate_tag: 42u64
     };
-    let pred_place: |sr|::RemappedClauseTerm = |sr|::remap_contract_clause_term(|sr|::BINDINGS_PLACE_FIELDS, pred_in, @pub_fields[..], @sup_fields[..]);
-    assert_true(pred_place.status == |sr|::REMAP_OK && pred_place.term.leading_field_id == 220u64 && pred_place.term.predicate_tag == 42u64);
-    let pred_member: |sr|::RemappedClauseTerm = |sr|::remap_contract_clause_term(|sr|::BINDINGS_MEMBER_FIELDS, pred_in, @pub_fields[..], @sup_fields[..]);
-    assert_true(pred_member.status == |sr|::REMAP_OK && pred_member.term.leading_field_id == 20u64 && pred_member.term.predicate_tag == 42u64);
+    let pred_place: |subjects_requirements|::RemappedClauseTerm = |subjects_requirements|::remap_contract_clause_term(
+        |subjects_requirements|::BINDINGS_PLACE_FIELDS,
+        pred_in,
+        @pub_fields[..],
+        @sup_fields[..]
+    );
+    assert_true(pred_place.status == |subjects_requirements|::REMAP_OK && pred_place.term.leading_field_id == 220u64 && pred_place.term.predicate_tag == 42u64);
+    let pred_member: |subjects_requirements|::RemappedClauseTerm = |subjects_requirements|::remap_contract_clause_term(
+        |subjects_requirements|::BINDINGS_MEMBER_FIELDS,
+        pred_in,
+        @pub_fields[..],
+        @sup_fields[..]
+    );
+    assert_true(pred_member.status == |subjects_requirements|::REMAP_OK && pred_member.term.leading_field_id == 20u64 && pred_member.term.predicate_tag == 42u64);
 
     // BooleanBits structural read is accepted; Callable read is rejected.
-    let bool_bits_in: |sr|::ContractClauseTerm = |sr|::ContractClauseTerm {
-        term_kind: |sr|::CLAUSE_TERM_STRUCTURAL_READ,
+    let bool_bits_in: |subjects_requirements|::ContractClauseTerm = |subjects_requirements|::ContractClauseTerm {
+        term_kind: |subjects_requirements|::CLAUSE_TERM_STRUCTURAL_READ,
         root_place: 1u64,
         leading_field_id: 10u64,
         path_tail_tag: 0u64,
-        scalar_kind: |sr|::CLAUSE_SCALAR_BOOLEAN_BITS,
+        scalar_kind: |subjects_requirements|::CLAUSE_SCALAR_BOOLEAN_BITS,
         scalar_payload: 1u64,
         predicate_tag: 0u64
     };
-    let bool_out: |sr|::RemappedClauseTerm = |sr|::remap_contract_clause_term(|sr|::BINDINGS_MEMBER_FIELDS, bool_bits_in, @pub_fields[..], @sup_fields[..]);
-    assert_true(bool_out.status == |sr|::REMAP_OK && bool_out.term.scalar_kind == |sr|::CLAUSE_SCALAR_BOOLEAN_BITS && bool_out.term.leading_field_id == 110u64);
+    let bool_out: |subjects_requirements|::RemappedClauseTerm = |subjects_requirements|::remap_contract_clause_term(
+        |subjects_requirements|::BINDINGS_MEMBER_FIELDS,
+        bool_bits_in,
+        @pub_fields[..],
+        @sup_fields[..]
+    );
+    assert_true(bool_out.status == |subjects_requirements|::REMAP_OK && bool_out.term.scalar_kind == |subjects_requirements|::CLAUSE_SCALAR_BOOLEAN_BITS
+        && bool_out.term.leading_field_id == 110u64);
 
-    mutable callable_in: |sr|::ContractClauseTerm = bool_bits_in;
-    callable_in.scalar_kind = |sr|::CLAUSE_SCALAR_CALLABLE;
-    assert_true(|sr|::remap_contract_clause_term(|sr|::BINDINGS_MEMBER_FIELDS, callable_in, @pub_fields[..], @sup_fields[..]).status == |sr|::REMAP_ERR_NONNUMERIC_STRUCTURAL_READ);
-    assert_true(|sr|::remap_contract_clause_term(|sr|::BINDINGS_PLACE_FIELDS, callable_in, @pub_fields[..], @sup_fields[..]).status == |sr|::REMAP_ERR_NONNUMERIC_STRUCTURAL_READ);
+    mutable callable_in: |subjects_requirements|::ContractClauseTerm = bool_bits_in;
+    callable_in.scalar_kind = |subjects_requirements|::CLAUSE_SCALAR_CALLABLE;
+    assert_true(|subjects_requirements|::remap_contract_clause_term(
+        |subjects_requirements|::BINDINGS_MEMBER_FIELDS,
+        callable_in,
+        @pub_fields[..],
+        @sup_fields[..]
+    ).status == |subjects_requirements|::REMAP_ERR_NONNUMERIC_STRUCTURAL_READ);
+    assert_true(|subjects_requirements|::remap_contract_clause_term(
+        |subjects_requirements|::BINDINGS_PLACE_FIELDS,
+        callable_in,
+        @pub_fields[..],
+        @sup_fields[..]
+    ).status == |subjects_requirements|::REMAP_ERR_NONNUMERIC_STRUCTURAL_READ);
 
     // whole_input and identity_input preserve root/path; unmapped fields, zero root, and unknown tags fail closed.
-    let whole_in: |sr|::ContractClauseTerm = |sr|::ContractClauseTerm {
-        term_kind: |sr|::CLAUSE_TERM_WHOLE_INPUT,
+    let whole_in: |subjects_requirements|::ContractClauseTerm = |subjects_requirements|::ContractClauseTerm {
+        term_kind: |subjects_requirements|::CLAUSE_TERM_WHOLE_INPUT,
         root_place: 5u64,
         leading_field_id: 0u64,
         path_tail_tag: 0u64,
@@ -392,11 +441,16 @@ public machine package_contract_clause_remapping_preserves_extents_and_predicate
         scalar_payload: 0u64,
         predicate_tag: 0u64
     };
-    let whole_out: |sr|::RemappedClauseTerm = |sr|::remap_contract_clause_term(|sr|::BINDINGS_MEMBER_FIELDS, whole_in, @pub_fields[..], @sup_fields[..]);
-    assert_true(whole_out.status == |sr|::REMAP_OK && whole_out.term.root_place == 5u64);
+    let whole_out: |subjects_requirements|::RemappedClauseTerm = |subjects_requirements|::remap_contract_clause_term(
+        |subjects_requirements|::BINDINGS_MEMBER_FIELDS,
+        whole_in,
+        @pub_fields[..],
+        @sup_fields[..]
+    );
+    assert_true(whole_out.status == |subjects_requirements|::REMAP_OK && whole_out.term.root_place == 5u64);
 
-    let ident_in: |sr|::ContractClauseTerm = |sr|::ContractClauseTerm {
-        term_kind: |sr|::CLAUSE_TERM_IDENTITY_INPUT,
+    let ident_in: |subjects_requirements|::ContractClauseTerm = |subjects_requirements|::ContractClauseTerm {
+        term_kind: |subjects_requirements|::CLAUSE_TERM_IDENTITY_INPUT,
         root_place: 1u64,
         leading_field_id: 20u64,
         path_tail_tag: 3u64,
@@ -404,19 +458,34 @@ public machine package_contract_clause_remapping_preserves_extents_and_predicate
         scalar_payload: 0u64,
         predicate_tag: 0u64
     };
-    let ident_out: |sr|::RemappedClauseTerm = |sr|::remap_contract_clause_term(|sr|::BINDINGS_MEMBER_FIELDS, ident_in, @pub_fields[..], @sup_fields[..]);
-    assert_true(ident_out.status == |sr|::REMAP_OK && ident_out.term.leading_field_id == 220u64 && ident_out.term.path_tail_tag == 3u64);
+    let ident_out: |subjects_requirements|::RemappedClauseTerm = |subjects_requirements|::remap_contract_clause_term(
+        |subjects_requirements|::BINDINGS_MEMBER_FIELDS,
+        ident_in,
+        @pub_fields[..],
+        @sup_fields[..]
+    );
+    assert_true(ident_out.status == |subjects_requirements|::REMAP_OK && ident_out.term.leading_field_id == 220u64 && ident_out.term.path_tail_tag == 3u64);
 
-    mutable missing_field: |sr|::ContractClauseTerm = extent_in;
+    mutable missing_field: |subjects_requirements|::ContractClauseTerm = extent_in;
     missing_field.leading_field_id = 999u64;
-    assert_true(|sr|::remap_contract_clause_term(|sr|::BINDINGS_MEMBER_FIELDS, missing_field, @pub_fields[..], @sup_fields[..]).status == |sr|::REMAP_ERR_MISSING_FIELD_MAPPING);
-    mutable zero_root: |sr|::ContractClauseTerm = extent_in;
+    assert_true(|subjects_requirements|::remap_contract_clause_term(
+        |subjects_requirements|::BINDINGS_MEMBER_FIELDS,
+        missing_field,
+        @pub_fields[..],
+        @sup_fields[..]
+    ).status == |subjects_requirements|::REMAP_ERR_MISSING_FIELD_MAPPING);
+    mutable zero_root: |subjects_requirements|::ContractClauseTerm = extent_in;
     zero_root.root_place = 0u64;
-    assert_true(|sr|::remap_contract_clause_term(|sr|::BINDINGS_MEMBER_FIELDS, zero_root, @pub_fields[..], @sup_fields[..]).status == |sr|::REMAP_ERR_INVALID_PATH);
-    mutable bad_term: |sr|::ContractClauseTerm = extent_in;
+    assert_true(|subjects_requirements|::remap_contract_clause_term(
+        |subjects_requirements|::BINDINGS_MEMBER_FIELDS,
+        zero_root,
+        @pub_fields[..],
+        @sup_fields[..]
+    ).status == |subjects_requirements|::REMAP_ERR_INVALID_PATH);
+    mutable bad_term: |subjects_requirements|::ContractClauseTerm = extent_in;
     bad_term.term_kind = 99u8;
-    assert_true(|sr|::remap_contract_clause_term(|sr|::BINDINGS_MEMBER_FIELDS, bad_term, @pub_fields[..], @sup_fields[..]).status == |sr|::REMAP_ERR_INVALID_TERM_KIND);
-    assert_true(|sr|::remap_contract_clause_term(99u8, extent_in, @pub_fields[..], @sup_fields[..]).status == |sr|::REMAP_ERR_INVALID_BINDINGS_KIND);
-    assert_true(|sr|::validate_float_meaning_source(|sr|::CLAUSE_TERM_VIEW_EXTENT));
-    assert_true(!|sr|::validate_float_meaning_source(99u8));
+    assert_true(|subjects_requirements|::remap_contract_clause_term(|subjects_requirements|::BINDINGS_MEMBER_FIELDS, bad_term, @pub_fields[..], @sup_fields[..]).status == |subjects_requirements|::REMAP_ERR_INVALID_TERM_KIND);
+    assert_true(|subjects_requirements|::remap_contract_clause_term(99u8, extent_in, @pub_fields[..], @sup_fields[..]).status == |subjects_requirements|::REMAP_ERR_INVALID_BINDINGS_KIND);
+    assert_true(|subjects_requirements|::validate_float_meaning_source(|subjects_requirements|::CLAUSE_TERM_VIEW_EXTENT));
+    assert_true(!|subjects_requirements|::validate_float_meaning_source(99u8));
 }

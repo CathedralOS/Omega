@@ -14,7 +14,7 @@ fn sorted_insert(values: &mut Vec<BlockId>, value: BlockId) {
 }
 
 fn sorted_intersect(left: &[BlockId], right: &[BlockId]) -> Vec<BlockId> {
-    let mut out = Vec::with_capacity(left.len().min(right.len()));
+    let mut output_block_ids = Vec::with_capacity(left.len().min(right.len()));
     let mut i = 0;
     let mut j = 0;
     while i < left.len() && j < right.len() {
@@ -22,13 +22,13 @@ fn sorted_intersect(left: &[BlockId], right: &[BlockId]) -> Vec<BlockId> {
             std::cmp::Ordering::Less => i += 1,
             std::cmp::Ordering::Greater => j += 1,
             std::cmp::Ordering::Equal => {
-                out.push(left[i]);
+                output_block_ids.push(left[i]);
                 i += 1;
                 j += 1;
             }
         }
     }
-    out
+    output_block_ids
 }
 
 fn direct_sets(
@@ -194,13 +194,13 @@ fn three_word_192_block_diamond_loop_matches_dominance_invariants() {
     let blocks: Vec<_> = (0..count).map(block).collect();
     let packed = dominators(blocks[0], blocks.iter().copied(), |target| {
         let pos = blocks.binary_search(&target).ok()?;
-        let preds = match pos {
+        let predecessors = match pos {
             0 => Vec::new(),
             1 | 2 => vec![blocks[0]],
             3 => vec![blocks[1], blocks[2], blocks[191]],
             p => vec![blocks[p - 1]],
         };
-        Some(preds)
+        Some(predecessors)
     });
     assert_eq!(packed.word_count, 3);
     let merge = packed.get(&blocks[3]).unwrap();

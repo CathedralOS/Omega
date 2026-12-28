@@ -1,13 +1,13 @@
-use lowered_program.omg as ep;
+use lowered_program.omg;
 use lowered_program_ir.omg as lpir;
 use lowered_program_subpackages.omg as sub;
-use {lowered_program_contracts_and_math}/contracts_and_math.omg as lp_cm;
-use {lowered_program_width_inventory}/width_inventory.omg as lp_wi;
+use {lowered_program_contracts_and_math}/contracts_and_math.omg;
+use {lowered_program_width_inventory}/width_inventory.omg;
 use control_flow/edges.omg as lp_edges;
 use proofs/knowledge.omg as lp_know;
 use proofs/propositions.omg as lp_prop;
 use values/bindings.omg as lp_bind;
-use values/machine_values.omg as lp_mv;
+use values/machine_values.omg;
 use values/values.omg as lp_val;
 
 public trait LoweredProgramSubpackagesTests {
@@ -41,43 +41,43 @@ public machine test_lowered_program_wired_subpackages()
     // 2. values/width_inventory: dense 1-based catalog lookup, referent fallback, and missing refusal.
     let catalog: [u64; 3] = [1u64, 2u64, 3u64];
     let referents: [u64; 2] = [10u64, 20u64];
-    let hit_cat: |lp_wi|::CatalogLookup = |sub|::lp_lookup_width_type(2u64, @catalog[..], @referents[..]);
-    assert_true(hit_cat.kind == |lp_wi|::LOOKUP_CATALOG && hit_cat.index == 1u64);
-    let hit_ref: |lp_wi|::CatalogLookup = |sub|::lp_lookup_width_type(20u64, @catalog[..], @referents[..]);
-    assert_true(hit_ref.kind == |lp_wi|::LOOKUP_REFERENT && hit_ref.index == 1u64);
-    let miss: |lp_wi|::CatalogLookup = |sub|::lp_lookup_width_type(99u64, @catalog[..], @referents[..]);
-    assert_true(miss.kind == |lp_wi|::LOOKUP_MISSING);
+    let hit_cat: |width_inventory|::CatalogLookup = |sub|::lp_lookup_width_type(2u64, @catalog[..], @referents[..]);
+    assert_true(hit_cat.kind == |width_inventory|::LOOKUP_CATALOG && hit_cat.index == 1u64);
+    let hit_reference: |width_inventory|::CatalogLookup = |sub|::lp_lookup_width_type(20u64, @catalog[..], @referents[..]);
+    assert_true(hit_reference.kind == |width_inventory|::LOOKUP_REFERENT && hit_reference.index == 1u64);
+    let second_catalog_lookup: |width_inventory|::CatalogLookup = |sub|::lp_lookup_width_type(99u64, @catalog[..], @referents[..]);
+    assert_true(second_catalog_lookup.kind == |width_inventory|::LOOKUP_MISSING);
 
     // 3. proofs/contracts_and_math: formal columns, boundary formal lanes, and unique static record instance.
-    let s_runtime: |lp_cm|::FormalShape = |sub|::lp_classify_formal_scalar(true, false, false, 0u64);
-    let s_erased: |lp_cm|::FormalShape = |sub|::lp_classify_formal_scalar(false, true, true, 2u64);
-    let s_none: |lp_cm|::FormalShape = |sub|::lp_classify_formal_scalar(false, false, false, 0u64);
-    assert_true(s_runtime.kind == |lp_cm|::FORMAL_RUNTIME);
-    assert_true(s_erased.kind == |lp_cm|::FORMAL_ERASED && s_erased.erased_width == 2u64);
-    assert_true(s_none.kind == |lp_cm|::FORMAL_NONE);
+    let s_runtime: |contracts_and_math|::FormalShape = |sub|::lp_classify_formal_scalar(true, false, false, 0u64);
+    let s_erased: |contracts_and_math|::FormalShape = |sub|::lp_classify_formal_scalar(false, true, true, 2u64);
+    let s_none: |contracts_and_math|::FormalShape = |sub|::lp_classify_formal_scalar(false, false, false, 0u64);
+    assert_true(s_runtime.kind == |contracts_and_math|::FORMAL_RUNTIME);
+    assert_true(s_erased.kind == |contracts_and_math|::FORMAL_ERASED && s_erased.erased_width == 2u64);
+    assert_true(s_none.kind == |contracts_and_math|::FORMAL_NONE);
 
-    let shapes: [|lp_cm|::FormalShape; 3] = [s_runtime, s_erased, s_none];
+    let shapes: [|contracts_and_math|::FormalShape; 3] = [s_runtime, s_erased, s_none];
     mutable cols: [u64; 3] = [0u64, 0u64, 0u64];
     assert_true(|sub|::lp_assign_formal_value_columns(@shapes[..], true, @mutable cols[..]));
-    assert_true(cols[0u64] == 1u64 && cols[1u64] == 3u64 && cols[2u64] == |lp_cm|::NO_VALUE_ID);
+    assert_true(cols[0u64] == 1u64 && cols[1u64] == 3u64 && cols[2u64] == |contracts_and_math|::NO_VALUE_ID);
     mutable short_cols: [u64; 2] = [0u64, 0u64];
     assert_true(!|sub|::lp_assign_formal_value_columns(@shapes[..], true, @mutable short_cols[..]));
 
-    let b_rows: [|lp_cm|::BoundaryFormalRow; 1] = [|lp_cm|::BoundaryFormalRow { is_record: true, expected_structural: true }];
-    let b_borrowed: [|lp_cm|::BorrowedFormal; 0] = [];
-    let b_struct: [|lp_cm|::StructuralFormal; 1] = [|lp_cm|::StructuralFormal { position: 0u64, place_id: 1u64, access: |lp_cm|::ACCESS_OWNED }];
+    let b_rows: [|contracts_and_math|::BoundaryFormalRow; 1] = [|contracts_and_math|::BoundaryFormalRow { is_record: true, expected_structural: true }];
+    let b_borrowed: [|contracts_and_math|::BorrowedFormal; 0] = [];
+    let b_struct: [|contracts_and_math|::StructuralFormal; 1] = [|contracts_and_math|::StructuralFormal { position: 0u64, place_id: 1u64, access: |contracts_and_math|::ACCESS_OWNED }];
     assert_true(|sub|::lp_validate_boundary_formal_lanes(true, @b_rows[..], @b_borrowed[..], @b_struct[..]));
     assert_true(!|sub|::lp_validate_boundary_formal_lanes(false, @b_rows[..], @b_borrowed[..], @b_struct[..]));
 
-    let inst_rows: [|lp_cm|::RecordInstanceRow; 2] = [
-        |lp_cm|::RecordInstanceRow {
+    let instance_rows: [|contracts_and_math|::RecordInstanceRow; 2] = [
+        |contracts_and_math|::RecordInstanceRow {
             declaring_trait: 1u32,
             requirement: 2u32,
             signature: 3u32,
             arg_hash: 42u64,
             machine_id: 99u64
         },
-        |lp_cm|::RecordInstanceRow {
+        |contracts_and_math|::RecordInstanceRow {
             declaring_trait: 1u32,
             requirement: 2u32,
             signature: 3u32,
@@ -85,11 +85,23 @@ public machine test_lowered_program_wired_subpackages()
             machine_id: 100u64
         }
     ];
-    let hit_inst: |lp_cm|::RecordInstanceSelection = |sub|::lp_select_unique_static_record_instance(@inst_rows[..], 1u32, 2u32, 3u32, 42u64);
-    assert_true(hit_inst.found && hit_inst.machine_id == 99u64);
-    let dup_rows: [|lp_cm|::RecordInstanceRow; 2] = [inst_rows[0u64], inst_rows[0u64]];
-    let ambig_inst: |lp_cm|::RecordInstanceSelection = |sub|::lp_select_unique_static_record_instance(@dup_rows[..], 1u32, 2u32, 3u32, 42u64);
-    assert_true(!ambig_inst.found);
+    let hit_instruction: |contracts_and_math|::RecordInstanceSelection = |sub|::lp_select_unique_static_record_instance(
+        @instance_rows[..],
+        1u32,
+        2u32,
+        3u32,
+        42u64
+    );
+    assert_true(hit_instruction.found && hit_instruction.machine_id == 99u64);
+    let dup_rows: [|contracts_and_math|::RecordInstanceRow; 2] = [instance_rows[0u64], instance_rows[0u64]];
+    let ambiguous_instance: |contracts_and_math|::RecordInstanceSelection = |sub|::lp_select_unique_static_record_instance(
+        @dup_rows[..],
+        1u32,
+        2u32,
+        3u32,
+        42u64
+    );
+    assert_true(!ambiguous_instance.found);
 }
 
 public machine test_wired_all_lowered_program_modules()
@@ -98,14 +110,14 @@ public machine test_wired_all_lowered_program_modules()
 {
     // 1. control_flow/edges.omg
     mutable disps: [|lp_edges|::Disposition; 2];
-    let dest: |lp_edges|::Destination = |lp_edges|::Destination { kind: 0u8, block_id: 2u64 };
+    let destination: |lp_edges|::Destination = |lp_edges|::Destination { kind: 0u8, block_id: 2u64 };
     let pushed: |lp_edges|::PushSliceOutcome = |sub|::lp_edge_push_disposition_slice(
         @mutable disps[..],
         0u64,
         10u64,
         |lp_edges|::Fate { kind: |lp_edges|::FATE_CLEANED_UP, home: 0u64 }
     );
-    assert_true(pushed.ok && pushed.next_len == 1u64 && |sub|::lp_edge_dispositions_match_destination_slice(dest, @disps[..], 1u64));
+    assert_true(pushed.ok && pushed.next_len == 1u64 && |sub|::lp_edge_dispositions_match_destination_slice(destination, @disps[..], 1u64));
 
     // 2. control_flow/refusals.omg
     assert_true(!|sub|::lp_unproved_cause_is_incomplete(255u8));
@@ -118,24 +130,27 @@ public machine test_wired_all_lowered_program_modules()
     assert_true(!|sub|::lp_obligation_kind_is_conserved(255u8));
 
     // 5. proofs/propositions.omg
-    let ps: |lp_prop|::PropSpan = |sub|::lp_prop_span_empty();
-    assert_true(ps.len == 0u32);
+    let proposition_span: |lp_prop|::PropSpan = |sub|::lp_prop_span_empty();
+    assert_true(proposition_span.len == 0u32);
 
     // 6. proofs/propositions_arena.omg
     assert_true(|sub|::lp_prop_arena_hash_u64(1u64) != |sub|::lp_prop_arena_hash_u64(2u64));
 
     // 7. values/bindings.omg
-    let sa: |lp_bind|::PlaceSegment = |lp_bind|::PlaceSegment { kind: 0u8, value: 1u64 };
-    let sb: |lp_bind|::PlaceSegment = |lp_bind|::PlaceSegment { kind: 0u8, value: 2u64 };
-    assert_true(|sub|::lp_place_segment_cmp(sa, sa) == 1u8 && |sub|::lp_place_segment_cmp(sa, sb) == 0u8);
+    let first_place_segment: |lp_bind|::PlaceSegment = |lp_bind|::PlaceSegment { kind: 0u8, value: 1u64 };
+    let second_place_segment: |lp_bind|::PlaceSegment = |lp_bind|::PlaceSegment { kind: 0u8, value: 2u64 };
+    assert_true(|sub|::lp_place_segment_cmp(first_place_segment, first_place_segment) == 1u8 && |sub|::lp_place_segment_cmp(
+        first_place_segment,
+        second_place_segment
+    ) == 0u8);
 
     // 8. values/machine_values.omg
-    let mv_row: |lp_mv|::ValueRow = |lp_mv|::ValueRow { origin_kind: 0u8, .. };
+    let mv_row: |machine_values|::ValueRow = |machine_values|::ValueRow { origin_kind: 0u8, .. };
     assert_true(!|sub|::lp_machine_value_is_storage_observation(mv_row));
 
     // 9. values/values.omg
-    let vo: |lp_val|::ValueOrigin = |lp_val|::ValueOrigin { kind: 0u8, .. };
-    assert_true(!|sub|::lp_value_origin_is_storage_observation(vo));
+    let value_origin: |lp_val|::ValueOrigin = |lp_val|::ValueOrigin { kind: 0u8, .. };
+    assert_true(!|sub|::lp_value_origin_is_storage_observation(value_origin));
 }
 
 public machine test_wired_all_lowered_program_entrypoints()
@@ -145,11 +160,11 @@ public machine test_wired_all_lowered_program_entrypoints()
     // lowered_program_ir.omg through facade
     let exact_add: |lpir|::LoweredInst = |lpir|::LoweredInst { op: |lpir|::OP_ADD, imm_u64: 0u64, .. };
     let wrapped_add: |lpir|::LoweredInst = |lpir|::LoweredInst { op: |lpir|::OP_ADD, imm_u64: 1u64, .. };
-    assert_true(|ep|::needs_exact_arithmetic_proof(exact_add));
-    assert_true(!|ep|::needs_exact_arithmetic_proof(wrapped_add));
+    assert_true(|lowered_program|::needs_exact_arithmetic_proof(exact_add));
+    assert_true(!|lowered_program|::needs_exact_arithmetic_proof(wrapped_add));
 
     // lowered_program_subpackages.omg through facade
-    assert_true(|ep|::lp_call_closure_is_analyzable(false, false, false));
-    assert_true(!|ep|::lp_call_closure_is_analyzable(true, false, false));
-    assert_true(|ep|::lp_prop_arena_hash_u64(42u64) != 0u64);
+    assert_true(|lowered_program|::lp_call_closure_is_analyzable(false, false, false));
+    assert_true(!|lowered_program|::lp_call_closure_is_analyzable(true, false, false));
+    assert_true(|lowered_program|::lp_prop_arena_hash_u64(42u64) != 0u64);
 }

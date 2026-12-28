@@ -229,12 +229,13 @@ impl MachineNames {
         let iter = arguments.into_iter();
         self.call_args.reserve(iter.size_hint().0);
         let start = u32::try_from(self.call_args.len()).expect("call arg slab fits in u32");
-        for arg in iter {
-            let span = self.intern_text(arg.as_ref());
+        for argument in iter {
+            let span = self.intern_text(argument.as_ref());
             self.call_args.push(span);
         }
-        let len = u32::try_from(self.call_args.len()).expect("call arg slab fits in u32") - start;
-        self.calls.push((site, start, len));
+        let call_argument_count =
+            u32::try_from(self.call_args.len()).expect("call arg slab fits in u32") - start;
+        self.calls.push((site, start, call_argument_count));
     }
 
     pub fn push_callee(&mut self, site: SourceSpan, name: &str) {

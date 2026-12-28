@@ -18,12 +18,12 @@ fn canonical_witness_type_identity(identity: &str) -> std::sync::Arc<str> {
 }
 
 fn substitute_canonical_generic_arg(
-    arg: &crate::side_table_lowering::context::CanonicalGenericArg,
+    argument: &crate::side_table_lowering::context::CanonicalGenericArg,
     binders: &[StructuralTypeId],
     opened: &[StructuralTypeId],
 ) -> crate::side_table_lowering::context::CanonicalGenericArg {
     use crate::side_table_lowering::context::CanonicalGenericArg;
-    match arg {
+    match argument {
         CanonicalGenericArg::Witness(record) => {
             if let Some(position) = binders.iter().position(|binder| binder == record)
                 && let Some(&actual) = opened.get(position)
@@ -64,7 +64,7 @@ fn substitute_canonical_generic_arg(
         CanonicalGenericArg::ValueIndex
         | CanonicalGenericArg::Raw(_)
         | CanonicalGenericArg::ConstU64(_)
-        | CanonicalGenericArg::ConstBool(_) => arg.clone(),
+        | CanonicalGenericArg::ConstBool(_) => argument.clone(),
     }
 }
 
@@ -1100,7 +1100,7 @@ impl BodyLowerer<'_, '_> {
     pub(super) fn propagate_package_opening(
         &mut self,
         dest_slot: usize,
-        src_slot: usize,
+        source_slot: usize,
         record: StructuralTypeId,
     ) -> Checked<()> {
         let Some(binders) = self
@@ -1112,7 +1112,7 @@ impl BodyLowerer<'_, '_> {
         else {
             return Ok(());
         };
-        let opening = self.open_package(src_slot, &binders)?;
+        let opening = self.open_package(source_slot, &binders)?;
         if !self
             .scope
             .openings

@@ -144,9 +144,12 @@ impl Projection {
         {
             return None;
         }
-        let a = self.address.as_deref()?;
-        let b = other.address.as_deref()?;
-        let i = a.iter().zip(b).position(|(left, right)| left != right)?;
+        let left_address = self.address.as_deref()?;
+        let right_address = other.address.as_deref()?;
+        let divergence_index = left_address
+            .iter()
+            .zip(right_address)
+            .position(|(left, right)| left != right)?;
         let prefix_is_deterministic = |step: &AddressStep| match step {
             AddressStep::Path(segments, _) => segments.iter().all(|segment| {
                 matches!(
@@ -159,7 +162,10 @@ impl Projection {
             AddressStep::Window { repeated, .. } => !*repeated,
             AddressStep::ErasedElement { .. } | AddressStep::ErasedWindow { .. } => false,
         };
-        if !a[..i].iter().all(prefix_is_deterministic) {
+        if !left_address[..divergence_index]
+            .iter()
+            .all(prefix_is_deterministic)
+        {
             return None;
         }
         let (
@@ -175,7 +181,10 @@ impl Projection {
                 repeated: false,
                 ..
             },
-        ) = (&a[i], &b[i])
+        ) = (
+            &left_address[divergence_index],
+            &right_address[divergence_index],
+        )
         else {
             return None;
         };
@@ -187,7 +196,13 @@ impl Projection {
             | AddressStep::ErasedElement { .. }
             | AddressStep::ErasedWindow { .. } => true,
         };
-        if !a[i + 1..].iter().all(stays_inline) || !b[i + 1..].iter().all(stays_inline) {
+        if !left_address[divergence_index + 1..]
+            .iter()
+            .all(stays_inline)
+            || !right_address[divergence_index + 1..]
+                .iter()
+                .all(stays_inline)
+        {
             return None;
         }
         Some(((*left_start, *left_end), (*right_start, *right_end)))

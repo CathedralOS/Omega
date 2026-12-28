@@ -123,89 +123,90 @@ public machine id_table_validate_dense(
     outcome
 
     machine check_dense(
-        ids: @[u64],
+        identifiers: @[u64],
         first: u64,
         entry_index: u64
     ) -> IdTableCheckResult
-        requires entry_index <= ids.length
-        terminates by ids.length - entry_index
+        requires entry_index <= identifiers.length
+        terminates by identifiers.length - entry_index
     {
-        transition entry_index < ids.length {
-            true -> check_dense_advance(ids, first, entry_index),
-            _ -> IdTableCheckResult {
+        transition entry_index < identifiers.length {
+            true -> check_dense_advance(identifiers, first, entry_index),
+            _ ->
+                IdTableCheckResult {
                     status: IDTABLE_OK,
-                    range: IdTableRange { first: first, len: ids.length },
+                    range: IdTableRange { first: first, len: identifiers.length },
                     expected_or_prev: 0u64,
                     found_or_span: 0u64
                 }
         }
 
         machine check_dense_advance(
-            ids: @[u64],
+            identifiers: @[u64],
             first: u64,
             entry_index: u64
         ) -> IdTableCheckResult
-            requires entry_index <= ids.length
-            terminates by ids.length - entry_index
-            requires entry_index < ids.length
+            requires entry_index <= identifiers.length
+            terminates by identifiers.length - entry_index
+            requires entry_index < identifiers.length
         {
             transition entry_index <= 18446744073709551615u64 - first {
-                true -> check_dense_step_2(ids, first, entry_index),
-                _ -> check_dense_step_3(ids, first, entry_index)
+                true -> check_dense_step_2(identifiers, first, entry_index),
+                _ -> check_dense_step_3(identifiers, first, entry_index)
             }
 
             machine check_dense_step_2(
-                ids: @[u64],
+                identifiers: @[u64],
                 first: u64,
                 entry_index: u64
             ) -> IdTableCheckResult
-                requires entry_index <= ids.length
-                terminates by ids.length - entry_index
-                requires entry_index < ids.length
+                requires entry_index <= identifiers.length
+                terminates by identifiers.length - entry_index
+                requires entry_index < identifiers.length
                 requires entry_index <= 18446744073709551615u64 - first
             {
                 let expected: u64 = first + entry_index;
-                transition ids[entry_index] == expected {
-                    true -> check_dense(ids, first, entry_index + 1u64),
-                    _ -> check_dense_step_4(ids, first, entry_index, expected)
+                transition identifiers[entry_index] == expected {
+                    true -> check_dense(identifiers, first, entry_index + 1u64),
+                    _ -> check_dense_step_4(identifiers, first, entry_index, expected)
                 }
 
                 machine check_dense_step_4(
-                    ids: @[u64],
+                    identifiers: @[u64],
                     first: u64,
                     entry_index: u64,
                     expected: u64
                 ) -> IdTableCheckResult
-                    requires entry_index <= ids.length
-                    terminates by ids.length - entry_index
-                    requires entry_index < ids.length
+                    requires entry_index <= identifiers.length
+                    terminates by identifiers.length - entry_index
+                    requires entry_index < identifiers.length
                     requires entry_index <= 18446744073709551615u64 - first
-                    requires ids[entry_index] != expected
+                    requires identifiers[entry_index] != expected
                 {
                     IdTableCheckResult {
                         status: IDTABLE_ERR_NON_DENSE,
                         range: id_table_empty(),
                         expected_or_prev: expected,
-                        found_or_span: ids[entry_index]
+                        found_or_span: identifiers[entry_index]
                     }
                 }
             }
 
             machine check_dense_step_3(
-                ids: @[u64],
+                identifiers: @[u64],
                 first: u64,
                 entry_index: u64
             ) -> IdTableCheckResult
-                requires entry_index <= ids.length
-                terminates by ids.length - entry_index
-                requires entry_index < ids.length
+                requires entry_index <= identifiers.length
+                terminates by identifiers.length - entry_index
+                requires entry_index < identifiers.length
                 requires entry_index > 18446744073709551615u64 - first
             {
                 IdTableCheckResult {
                     status: IDTABLE_ERR_NON_DENSE,
                     range: id_table_empty(),
                     expected_or_prev: 18446744073709551615u64,
-                    found_or_span: ids[entry_index]
+                    found_or_span: identifiers[entry_index]
                 }
             }
         }
@@ -238,47 +239,47 @@ public machine id_table_validate_with_gaps(
     outcome
 
     machine check_gaps(
-        ids: @[u64],
+        identifiers: @[u64],
         first: u64,
         previous_id: u64,
         entry_index: u64,
-        max_span: u64
+        maximum_span: u64
     ) -> IdTableCheckResult
-        requires entry_index <= ids.length && previous_id >= first
-        terminates by ids.length - entry_index
+        requires entry_index <= identifiers.length && previous_id >= first
+        terminates by identifiers.length - entry_index
     {
-        transition entry_index < ids.length {
-            true -> check_gaps_advance(ids, first, previous_id, entry_index, max_span),
-            _ -> check_gaps_finish(ids, first, previous_id, entry_index)
+        transition entry_index < identifiers.length {
+            true -> check_gaps_advance(identifiers, first, previous_id, entry_index, maximum_span),
+            _ -> check_gaps_finish(identifiers, first, previous_id, entry_index)
         }
 
         machine check_gaps_advance(
-            ids: @[u64],
+            identifiers: @[u64],
             first: u64,
             previous_id: u64,
             entry_index: u64,
-            max_span: u64
+            maximum_span: u64
         ) -> IdTableCheckResult
-            requires entry_index <= ids.length && previous_id >= first
-            terminates by ids.length - entry_index
-            requires entry_index < ids.length
+            requires entry_index <= identifiers.length && previous_id >= first
+            terminates by identifiers.length - entry_index
+            requires entry_index < identifiers.length
         {
-            let raw: u64 = ids[entry_index];
+            let raw: u64 = identifiers[entry_index];
             transition raw <= previous_id || raw < first {
-                true -> check_gaps_step_2(ids, first, previous_id, entry_index, raw),
-                _ -> check_gaps_step_3(ids, first, previous_id, entry_index, max_span, raw)
+                true -> check_gaps_step_2(identifiers, first, previous_id, entry_index, raw),
+                _ -> check_gaps_step_3(identifiers, first, previous_id, entry_index, maximum_span, raw)
             }
 
             machine check_gaps_step_2(
-                ids: @[u64],
+                identifiers: @[u64],
                 first: u64,
                 previous_id: u64,
                 entry_index: u64,
                 raw: u64
             ) -> IdTableCheckResult
-                requires entry_index <= ids.length && previous_id >= first
-                terminates by ids.length - entry_index
-                requires entry_index < ids.length
+                requires entry_index <= identifiers.length && previous_id >= first
+                terminates by identifiers.length - entry_index
+                requires entry_index < identifiers.length
             {
                 IdTableCheckResult {
                     status: IDTABLE_ERR_REPEATED_OR_UNORDERED,
@@ -289,34 +290,34 @@ public machine id_table_validate_with_gaps(
             }
 
             machine check_gaps_step_3(
-                ids: @[u64],
+                identifiers: @[u64],
                 first: u64,
                 previous_id: u64,
                 entry_index: u64,
-                max_span: u64,
+                maximum_span: u64,
                 raw: u64
             ) -> IdTableCheckResult
-                requires entry_index <= ids.length && previous_id >= first
-                terminates by ids.length - entry_index
-                requires entry_index < ids.length && raw >= first
+                requires entry_index <= identifiers.length && previous_id >= first
+                terminates by identifiers.length - entry_index
+                requires entry_index < identifiers.length && raw >= first
             {
                 let diff: u64 = raw - first;
                 transition diff <= 18446744073709551614u64 {
-                    false -> check_gaps_step_4(ids, first, previous_id, entry_index, raw, diff),
-                    _ -> check_gaps_step_5(ids, first, previous_id, entry_index, max_span, raw, diff)
+                    false -> check_gaps_step_4(identifiers, first, previous_id, entry_index, raw, diff),
+                    _ -> check_gaps_step_5(identifiers, first, previous_id, entry_index, maximum_span, raw, diff)
                 }
 
                 machine check_gaps_step_4(
-                    ids: @[u64],
+                    identifiers: @[u64],
                     first: u64,
                     previous_id: u64,
                     entry_index: u64,
                     raw: u64,
                     diff: u64
                 ) -> IdTableCheckResult
-                    requires entry_index <= ids.length && previous_id >= first
-                    terminates by ids.length - entry_index
-                    requires entry_index < ids.length
+                    requires entry_index <= identifiers.length && previous_id >= first
+                    terminates by identifiers.length - entry_index
+                    requires entry_index < identifiers.length
                     requires diff > 18446744073709551614u64
                 {
                     IdTableCheckResult {
@@ -328,44 +329,44 @@ public machine id_table_validate_with_gaps(
                 }
 
                 machine check_gaps_step_5(
-                    ids: @[u64],
+                    identifiers: @[u64],
                     first: u64,
                     previous_id: u64,
                     entry_index: u64,
-                    max_span: u64,
+                    maximum_span: u64,
                     raw: u64,
                     diff: u64
                 ) -> IdTableCheckResult
-                    requires entry_index <= ids.length && previous_id >= first
-                    terminates by ids.length - entry_index
-                    requires entry_index < ids.length && raw >= first
+                    requires entry_index <= identifiers.length && previous_id >= first
+                    terminates by identifiers.length - entry_index
+                    requires entry_index < identifiers.length && raw >= first
                     requires diff <= 18446744073709551614u64
                 {
                     let span: u64 = diff + 1u64;
-                    transition span > max_span {
-                        true -> check_gaps_step_6(ids, first, previous_id, entry_index, max_span, diff, span),
-                        _ -> check_gaps(ids, first, raw, entry_index + 1u64, max_span)
+                    transition span > maximum_span {
+                        true -> check_gaps_step_6(identifiers, first, previous_id, entry_index, maximum_span, diff, span),
+                        _ -> check_gaps(identifiers, first, raw, entry_index + 1u64, maximum_span)
                     }
 
                     machine check_gaps_step_6(
-                        ids: @[u64],
+                        identifiers: @[u64],
                         first: u64,
                         previous_id: u64,
                         entry_index: u64,
-                        max_span: u64,
+                        maximum_span: u64,
                         diff: u64,
                         span: u64
                     ) -> IdTableCheckResult
-                        requires entry_index <= ids.length && previous_id >= first
-                        terminates by ids.length - entry_index
-                        requires entry_index < ids.length
+                        requires entry_index <= identifiers.length && previous_id >= first
+                        terminates by identifiers.length - entry_index
+                        requires entry_index < identifiers.length
                         requires diff <= 18446744073709551614u64
-                        requires span > max_span
+                        requires span > maximum_span
                     {
                         IdTableCheckResult {
                             status: IDTABLE_ERR_SPAN_LIMIT,
                             range: id_table_empty(),
-                            expected_or_prev: max_span,
+                            expected_or_prev: maximum_span,
                             found_or_span: span
                         }
                     }
@@ -374,14 +375,14 @@ public machine id_table_validate_with_gaps(
         }
 
         machine check_gaps_finish(
-            ids: @[u64],
+            identifiers: @[u64],
             first: u64,
             previous_id: u64,
             entry_index: u64
         ) -> IdTableCheckResult
-            requires entry_index <= ids.length && previous_id >= first
-            terminates by ids.length - entry_index
-            requires entry_index >= ids.length
+            requires entry_index <= identifiers.length && previous_id >= first
+            terminates by identifiers.length - entry_index
+            requires entry_index >= identifiers.length
         {
             let diff: u64 = previous_id - first;
             let outcome: IdTableCheckResult = match diff <= 18446744073709551614u64 {
@@ -427,81 +428,81 @@ machine overflow_find(
     machine bsearch(
         overflow: @[u64; 64],
         limit: u64,
-        lo: u64,
+        lower_bound: u64,
         span: u64,
         target: u64
     ) -> OverflowSearch
-        requires limit <= IDSET_OVERFLOW_CAP && lo <= limit && span <= limit - lo
+        requires limit <= IDSET_OVERFLOW_CAP && lower_bound <= limit && span <= limit - lower_bound
         ensures result.index <= limit
         terminates by span
     {
         transition span > 0u64 {
-            true -> bsearch_advance(overflow, limit, lo, span, target),
-            _ -> OverflowSearch { found: false, index: lo }
+            true -> bsearch_advance(overflow, limit, lower_bound, span, target),
+            _ -> OverflowSearch { found: false, index: lower_bound }
         }
 
         machine bsearch_advance(
             overflow: @[u64; 64],
             limit: u64,
-            lo: u64,
+            lower_bound: u64,
             span: u64,
             target: u64
         ) -> OverflowSearch
-            requires limit <= IDSET_OVERFLOW_CAP && lo <= limit && span <= limit - lo
+            requires limit <= IDSET_OVERFLOW_CAP && lower_bound <= limit && span <= limit - lower_bound
             ensures result.index <= limit
             terminates by span
             requires span > 0u64
         {
             let span_m1: u64 = span - 1u64;
             let half: u64 = span / 2u64;
-            transition half <= span_m1 && half < limit - lo {
-                true -> bsearch_step_2(overflow, limit, lo, span, target, half, span_m1),
-                _ -> OverflowSearch { found: false, index: lo }
+            transition half <= span_m1 && half < limit - lower_bound {
+                true -> bsearch_step_2(overflow, limit, lower_bound, span, target, half, span_m1),
+                _ -> OverflowSearch { found: false, index: lower_bound }
             }
 
             machine bsearch_step_2(
                 overflow: @[u64; 64],
                 limit: u64,
-                lo: u64,
+                lower_bound: u64,
                 span: u64,
                 target: u64,
                 half: u64,
                 span_m1: u64
             ) -> OverflowSearch
-                requires limit <= IDSET_OVERFLOW_CAP && lo <= limit && span <= limit - lo
+                requires limit <= IDSET_OVERFLOW_CAP && lower_bound <= limit && span <= limit - lower_bound
                 ensures result.index <= limit
                 terminates by span
                 requires span > 0u64 && span_m1 == span - 1u64
-                requires half <= span_m1 && half < limit - lo
+                requires half <= span_m1 && half < limit - lower_bound
             {
-                let mid: u64 = lo + half;
-                let value: u64 = overflow[mid];
+                let midpoint: u64 = lower_bound + half;
+                let value: u64 = overflow[midpoint];
                 transition value == target {
-                    true -> OverflowSearch { found: true, index: mid },
-                    _ -> bsearch_step_3(overflow, limit, lo, span, target, half, span_m1, value, mid)
+                    true -> OverflowSearch { found: true, index: midpoint },
+                    _ -> bsearch_step_3(overflow, limit, lower_bound, span, target, half, span_m1, value, midpoint)
                 }
 
                 machine bsearch_step_3(
                     overflow: @[u64; 64],
                     limit: u64,
-                    lo: u64,
+                    lower_bound: u64,
                     span: u64,
                     target: u64,
                     half: u64,
                     span_m1: u64,
                     value: u64,
-                    mid: u64
+                    midpoint: u64
                 ) -> OverflowSearch
-                    requires limit <= IDSET_OVERFLOW_CAP && lo <= limit && span <= limit - lo
+                    requires limit <= IDSET_OVERFLOW_CAP && lower_bound <= limit && span <= limit - lower_bound
                     ensures result.index <= limit
                     terminates by span
-                    requires span > 0u64 && span_m1 == span - 1u64 && mid == lo + half
-                    requires half <= span_m1 && half < limit - lo
+                    requires span > 0u64 && span_m1 == span - 1u64 && midpoint == lower_bound + half
+                    requires half <= span_m1 && half < limit - lower_bound
                     requires value != target
                 {
                     transition value < target {
-                        true -> bsearch(overflow, limit, mid + 1u64, span_m1 - half, target),
-                        _ -> bsearch(overflow, limit, lo, half, target)
+                        true -> bsearch(overflow, limit, midpoint + 1u64, span_m1 - half, target),
+                        _ -> bsearch(overflow, limit, lower_bound, half, target)
                     }
                 }
             }
@@ -565,98 +566,106 @@ machine overflow_shift_left(
 
 machine overflow_merge(
     left: @[u64; 64],
-    left_len: u64,
+    left_length: u64,
     right: @[u64; 64],
-    right_len: u64,
-    out: @mutable [u64; 64],
+    right_length: u64,
+    output: @mutable [u64; 64],
     li: u64,
     ri: u64,
     oi: u64,
     steps: u64
 ) -> OverflowMergeResult
-    requires left_len <= IDSET_OVERFLOW_CAP && right_len <= IDSET_OVERFLOW_CAP && li <= left_len && ri <= right_len && oi <= IDSET_OVERFLOW_CAP
+    requires left_length <= IDSET_OVERFLOW_CAP && right_length <= IDSET_OVERFLOW_CAP && li <= left_length && ri <= right_length && oi <= IDSET_OVERFLOW_CAP
     ensures result.len <= IDSET_OVERFLOW_CAP
     terminates by steps
 {
     transition steps > 0u64 {
-        true -> overflow_merge_advance(left, left_len, right, right_len, out, li, ri, oi, steps),
-        _ -> OverflowMergeResult { ok: li == left_len && ri == right_len, len: oi }
+        true -> overflow_merge_advance(left, left_length, right, right_length, output, li, ri, oi, steps),
+        _ -> OverflowMergeResult { ok: li == left_length && ri == right_length, len: oi }
     }
 
     machine overflow_merge_advance(
         left: @[u64; 64],
-        left_len: u64,
+        left_length: u64,
         right: @[u64; 64],
-        right_len: u64,
-        out: @mutable [u64; 64],
+        right_length: u64,
+        output: @mutable [u64; 64],
         li: u64,
         ri: u64,
         oi: u64,
         steps: u64
     ) -> OverflowMergeResult
-        requires left_len <= IDSET_OVERFLOW_CAP && right_len <= IDSET_OVERFLOW_CAP && li <= left_len && ri <= right_len && oi <= IDSET_OVERFLOW_CAP
+        requires left_length <= IDSET_OVERFLOW_CAP && right_length <= IDSET_OVERFLOW_CAP && li <= left_length && ri <= right_length && oi <= IDSET_OVERFLOW_CAP
         ensures result.len <= IDSET_OVERFLOW_CAP
         terminates by steps
         requires steps > 0u64
     {
-        transition li < left_len && ri < right_len {
-            true -> overflow_merge_step_2(left, left_len, right, right_len, out, li, ri, oi, steps),
-            _ -> overflow_merge_step_3(left, left_len, right, right_len, out, li, ri, oi, steps)
+        transition li < left_length && ri < right_length {
+            true -> overflow_merge_step_2(left, left_length, right, right_length, output, li, ri, oi, steps),
+            _ -> overflow_merge_step_3(left, left_length, right, right_length, output, li, ri, oi, steps)
         }
 
         machine overflow_merge_step_2(
             left: @[u64; 64],
-            left_len: u64,
+            left_length: u64,
             right: @[u64; 64],
-            right_len: u64,
-            out: @mutable [u64; 64],
+            right_length: u64,
+            output: @mutable [u64; 64],
             li: u64,
             ri: u64,
             oi: u64,
             steps: u64
         ) -> OverflowMergeResult
-            requires left_len <= IDSET_OVERFLOW_CAP && right_len <= IDSET_OVERFLOW_CAP && li <= left_len && ri <= right_len && oi <= IDSET_OVERFLOW_CAP
+            requires left_length <= IDSET_OVERFLOW_CAP
+                && right_length <= IDSET_OVERFLOW_CAP
+                && li <= left_length
+                && ri <= right_length
+                && oi <= IDSET_OVERFLOW_CAP
             ensures result.len <= IDSET_OVERFLOW_CAP
             terminates by steps
             requires steps > 0u64
-            requires li < left_len && ri < right_len
+            requires li < left_length && ri < right_length
         {
             transition oi < IDSET_OVERFLOW_CAP {
-                true -> overflow_merge_step_6(left, left_len, right, right_len, out, li, ri, oi, steps),
+                true -> overflow_merge_step_6(left, left_length, right, right_length, output, li, ri, oi, steps),
                 _ -> OverflowMergeResult { ok: false, len: oi }
             }
 
             machine overflow_merge_step_6(
                 left: @[u64; 64],
-                left_len: u64,
+                left_length: u64,
                 right: @[u64; 64],
-                right_len: u64,
-                out: @mutable [u64; 64],
+                right_length: u64,
+                output: @mutable [u64; 64],
                 li: u64,
                 ri: u64,
                 oi: u64,
                 steps: u64
             ) -> OverflowMergeResult
-                requires left_len <= IDSET_OVERFLOW_CAP && right_len <= IDSET_OVERFLOW_CAP && li <= left_len && ri <= right_len && oi <= IDSET_OVERFLOW_CAP
+                requires left_length <= IDSET_OVERFLOW_CAP
+                    && right_length <= IDSET_OVERFLOW_CAP
+                    && li <= left_length
+                    && ri <= right_length
+                    && oi <= IDSET_OVERFLOW_CAP
                 ensures result.len <= IDSET_OVERFLOW_CAP
                 terminates by steps
                 requires steps > 0u64
-                requires li < left_len && ri < right_len
+                requires li < left_length && ri < right_length
                 requires oi < IDSET_OVERFLOW_CAP
             {
                 let lv: u64 = left[li];
                 let rv: u64 = right[ri];
                 transition lv < rv {
-                    true -> overflow_merge_step_8(left, left_len, right, right_len, out, li, ri, oi, steps, rv, lv),
-                    _ -> overflow_merge_step_9(left, left_len, right, right_len, out, li, ri, oi, steps, rv, lv)
+                    true -> overflow_merge_step_8(left, left_length, right, right_length, output, li, ri, oi, steps, rv, lv),
+                    _ -> overflow_merge_step_9(left, left_length, right, right_length, output, li, ri, oi, steps, rv, lv)
                 }
 
                 machine overflow_merge_step_8(
                     left: @[u64; 64],
-                    left_len: u64,
+                    left_length: u64,
                     right: @[u64; 64],
-                    right_len: u64,
-                    out: @mutable [u64; 64],
+                    right_length: u64,
+                    output: @mutable [u64; 64],
                     li: u64,
                     ri: u64,
                     oi: u64,
@@ -664,24 +673,28 @@ machine overflow_merge(
                     rv: u64,
                     lv: u64
                 ) -> OverflowMergeResult
-                    requires left_len <= IDSET_OVERFLOW_CAP && right_len <= IDSET_OVERFLOW_CAP && li <= left_len && ri <= right_len && oi <= IDSET_OVERFLOW_CAP
+                    requires left_length <= IDSET_OVERFLOW_CAP
+                        && right_length <= IDSET_OVERFLOW_CAP
+                        && li <= left_length
+                        && ri <= right_length
+                        && oi <= IDSET_OVERFLOW_CAP
                     ensures result.len <= IDSET_OVERFLOW_CAP
                     terminates by steps
                     requires steps > 0u64
-                    requires li < left_len && ri < right_len
+                    requires li < left_length && ri < right_length
                     requires oi < IDSET_OVERFLOW_CAP
                     requires lv < rv
                 {
-                    out[oi] = lv;
-                    overflow_merge(left, left_len, right, right_len, out, li + 1u64, ri, oi + 1u64, steps - 1u64)
+                    output[oi] = lv;
+                    overflow_merge(left, left_length, right, right_length, output, li + 1u64, ri, oi + 1u64, steps - 1u64)
                 }
 
                 machine overflow_merge_step_9(
                     left: @[u64; 64],
-                    left_len: u64,
+                    left_length: u64,
                     right: @[u64; 64],
-                    right_len: u64,
-                    out: @mutable [u64; 64],
+                    right_length: u64,
+                    output: @mutable [u64; 64],
                     li: u64,
                     ri: u64,
                     oi: u64,
@@ -689,25 +702,29 @@ machine overflow_merge(
                     rv: u64,
                     lv: u64
                 ) -> OverflowMergeResult
-                    requires left_len <= IDSET_OVERFLOW_CAP && right_len <= IDSET_OVERFLOW_CAP && li <= left_len && ri <= right_len && oi <= IDSET_OVERFLOW_CAP
+                    requires left_length <= IDSET_OVERFLOW_CAP
+                        && right_length <= IDSET_OVERFLOW_CAP
+                        && li <= left_length
+                        && ri <= right_length
+                        && oi <= IDSET_OVERFLOW_CAP
                     ensures result.len <= IDSET_OVERFLOW_CAP
                     terminates by steps
                     requires steps > 0u64
-                    requires li < left_len && ri < right_len
+                    requires li < left_length && ri < right_length
                     requires oi < IDSET_OVERFLOW_CAP
                     requires lv >= rv
                 {
                     transition rv < lv {
-                        true -> overflow_merge_step_10(left, left_len, right, right_len, out, li, ri, oi, steps, rv, lv),
-                        _ -> overflow_merge_step_11(left, left_len, right, right_len, out, li, ri, oi, steps, rv, lv)
+                        true -> overflow_merge_step_10(left, left_length, right, right_length, output, li, ri, oi, steps, rv, lv),
+                        _ -> overflow_merge_step_11(left, left_length, right, right_length, output, li, ri, oi, steps, rv, lv)
                     }
 
                     machine overflow_merge_step_10(
                         left: @[u64; 64],
-                        left_len: u64,
+                        left_length: u64,
                         right: @[u64; 64],
-                        right_len: u64,
-                        out: @mutable [u64; 64],
+                        right_length: u64,
+                        output: @mutable [u64; 64],
                         li: u64,
                         ri: u64,
                         oi: u64,
@@ -715,29 +732,29 @@ machine overflow_merge(
                         rv: u64,
                         lv: u64
                     ) -> OverflowMergeResult
-                        requires left_len <= IDSET_OVERFLOW_CAP
-                            && right_len <= IDSET_OVERFLOW_CAP
-                            && li <= left_len
-                            && ri <= right_len
+                        requires left_length <= IDSET_OVERFLOW_CAP
+                            && right_length <= IDSET_OVERFLOW_CAP
+                            && li <= left_length
+                            && ri <= right_length
                             && oi <= IDSET_OVERFLOW_CAP
                         ensures result.len <= IDSET_OVERFLOW_CAP
                         terminates by steps
                         requires steps > 0u64
-                        requires li < left_len && ri < right_len
+                        requires li < left_length && ri < right_length
                         requires oi < IDSET_OVERFLOW_CAP
                         requires lv >= rv
                         requires rv < lv
                     {
-                        out[oi] = rv;
-                        overflow_merge(left, left_len, right, right_len, out, li, ri + 1u64, oi + 1u64, steps - 1u64)
+                        output[oi] = rv;
+                        overflow_merge(left, left_length, right, right_length, output, li, ri + 1u64, oi + 1u64, steps - 1u64)
                     }
 
                     machine overflow_merge_step_11(
                         left: @[u64; 64],
-                        left_len: u64,
+                        left_length: u64,
                         right: @[u64; 64],
-                        right_len: u64,
-                        out: @mutable [u64; 64],
+                        right_length: u64,
+                        output: @mutable [u64; 64],
                         li: u64,
                         ri: u64,
                         oi: u64,
@@ -745,21 +762,21 @@ machine overflow_merge(
                         rv: u64,
                         lv: u64
                     ) -> OverflowMergeResult
-                        requires left_len <= IDSET_OVERFLOW_CAP
-                            && right_len <= IDSET_OVERFLOW_CAP
-                            && li <= left_len
-                            && ri <= right_len
+                        requires left_length <= IDSET_OVERFLOW_CAP
+                            && right_length <= IDSET_OVERFLOW_CAP
+                            && li <= left_length
+                            && ri <= right_length
                             && oi <= IDSET_OVERFLOW_CAP
                         ensures result.len <= IDSET_OVERFLOW_CAP
                         terminates by steps
                         requires steps > 0u64
-                        requires li < left_len && ri < right_len
+                        requires li < left_length && ri < right_length
                         requires oi < IDSET_OVERFLOW_CAP
                         requires lv >= rv
                         requires rv >= lv
                     {
-                        out[oi] = lv;
-                        overflow_merge(left, left_len, right, right_len, out, li + 1u64, ri + 1u64, oi + 1u64, steps - 1u64)
+                        output[oi] = lv;
+                        overflow_merge(left, left_length, right, right_length, output, li + 1u64, ri + 1u64, oi + 1u64, steps - 1u64)
                     }
                 }
             }
@@ -767,146 +784,166 @@ machine overflow_merge(
 
         machine overflow_merge_step_3(
             left: @[u64; 64],
-            left_len: u64,
+            left_length: u64,
             right: @[u64; 64],
-            right_len: u64,
-            out: @mutable [u64; 64],
+            right_length: u64,
+            output: @mutable [u64; 64],
             li: u64,
             ri: u64,
             oi: u64,
             steps: u64
         ) -> OverflowMergeResult
-            requires left_len <= IDSET_OVERFLOW_CAP && right_len <= IDSET_OVERFLOW_CAP && li <= left_len && ri <= right_len && oi <= IDSET_OVERFLOW_CAP
+            requires left_length <= IDSET_OVERFLOW_CAP
+                && right_length <= IDSET_OVERFLOW_CAP
+                && li <= left_length
+                && ri <= right_length
+                && oi <= IDSET_OVERFLOW_CAP
             ensures result.len <= IDSET_OVERFLOW_CAP
             terminates by steps
             requires steps > 0u64
-            requires !(li < left_len && ri < right_len)
+            requires !(li < left_length && ri < right_length)
         {
-            transition li < left_len {
-                true -> overflow_merge_step_4(left, left_len, right, right_len, out, li, ri, oi, steps),
-                _ -> overflow_merge_step_5(left, left_len, right, right_len, out, li, ri, oi, steps)
+            transition li < left_length {
+                true -> overflow_merge_step_4(left, left_length, right, right_length, output, li, ri, oi, steps),
+                _ -> overflow_merge_step_5(left, left_length, right, right_length, output, li, ri, oi, steps)
             }
 
             machine overflow_merge_step_4(
                 left: @[u64; 64],
-                left_len: u64,
+                left_length: u64,
                 right: @[u64; 64],
-                right_len: u64,
-                out: @mutable [u64; 64],
+                right_length: u64,
+                output: @mutable [u64; 64],
                 li: u64,
                 ri: u64,
                 oi: u64,
                 steps: u64
             ) -> OverflowMergeResult
-                requires left_len <= IDSET_OVERFLOW_CAP && right_len <= IDSET_OVERFLOW_CAP && li <= left_len && ri <= right_len && oi <= IDSET_OVERFLOW_CAP
+                requires left_length <= IDSET_OVERFLOW_CAP
+                    && right_length <= IDSET_OVERFLOW_CAP
+                    && li <= left_length
+                    && ri <= right_length
+                    && oi <= IDSET_OVERFLOW_CAP
                 ensures result.len <= IDSET_OVERFLOW_CAP
                 terminates by steps
                 requires steps > 0u64
-                requires !(li < left_len && ri < right_len)
-                requires li < left_len
+                requires !(li < left_length && ri < right_length)
+                requires li < left_length
             {
                 transition oi < IDSET_OVERFLOW_CAP {
-                    true -> overflow_merge_step_7(left, left_len, right, right_len, out, li, ri, oi, steps),
+                    true -> overflow_merge_step_7(left, left_length, right, right_length, output, li, ri, oi, steps),
                     _ -> OverflowMergeResult { ok: false, len: oi }
                 }
 
                 machine overflow_merge_step_7(
                     left: @[u64; 64],
-                    left_len: u64,
+                    left_length: u64,
                     right: @[u64; 64],
-                    right_len: u64,
-                    out: @mutable [u64; 64],
+                    right_length: u64,
+                    output: @mutable [u64; 64],
                     li: u64,
                     ri: u64,
                     oi: u64,
                     steps: u64
                 ) -> OverflowMergeResult
-                    requires left_len <= IDSET_OVERFLOW_CAP && right_len <= IDSET_OVERFLOW_CAP && li <= left_len && ri <= right_len && oi <= IDSET_OVERFLOW_CAP
+                    requires left_length <= IDSET_OVERFLOW_CAP
+                        && right_length <= IDSET_OVERFLOW_CAP
+                        && li <= left_length
+                        && ri <= right_length
+                        && oi <= IDSET_OVERFLOW_CAP
                     ensures result.len <= IDSET_OVERFLOW_CAP
                     terminates by steps
                     requires steps > 0u64
-                    requires !(li < left_len && ri < right_len)
-                    requires li < left_len
+                    requires !(li < left_length && ri < right_length)
+                    requires li < left_length
                     requires oi < IDSET_OVERFLOW_CAP
                 {
-                    out[oi] = left[li];
-                    overflow_merge(left, left_len, right, right_len, out, li + 1u64, ri, oi + 1u64, steps - 1u64)
+                    output[oi] = left[li];
+                    overflow_merge(left, left_length, right, right_length, output, li + 1u64, ri, oi + 1u64, steps - 1u64)
                 }
             }
 
             machine overflow_merge_step_5(
                 left: @[u64; 64],
-                left_len: u64,
+                left_length: u64,
                 right: @[u64; 64],
-                right_len: u64,
-                out: @mutable [u64; 64],
+                right_length: u64,
+                output: @mutable [u64; 64],
                 li: u64,
                 ri: u64,
                 oi: u64,
                 steps: u64
             ) -> OverflowMergeResult
-                requires left_len <= IDSET_OVERFLOW_CAP && right_len <= IDSET_OVERFLOW_CAP && li <= left_len && ri <= right_len && oi <= IDSET_OVERFLOW_CAP
+                requires left_length <= IDSET_OVERFLOW_CAP
+                    && right_length <= IDSET_OVERFLOW_CAP
+                    && li <= left_length
+                    && ri <= right_length
+                    && oi <= IDSET_OVERFLOW_CAP
                 ensures result.len <= IDSET_OVERFLOW_CAP
                 terminates by steps
                 requires steps > 0u64
-                requires !(li < left_len && ri < right_len)
-                requires li >= left_len
+                requires !(li < left_length && ri < right_length)
+                requires li >= left_length
             {
-                transition ri < right_len {
-                    true -> overflow_merge_step_6(left, left_len, right, right_len, out, li, ri, oi, steps),
+                transition ri < right_length {
+                    true -> overflow_merge_step_6(left, left_length, right, right_length, output, li, ri, oi, steps),
                     _ -> OverflowMergeResult { ok: true, len: oi }
                 }
 
                 machine overflow_merge_step_6(
                     left: @[u64; 64],
-                    left_len: u64,
+                    left_length: u64,
                     right: @[u64; 64],
-                    right_len: u64,
-                    out: @mutable [u64; 64],
+                    right_length: u64,
+                    output: @mutable [u64; 64],
                     li: u64,
                     ri: u64,
                     oi: u64,
                     steps: u64
                 ) -> OverflowMergeResult
-                    requires left_len <= IDSET_OVERFLOW_CAP && right_len <= IDSET_OVERFLOW_CAP && li <= left_len && ri <= right_len && oi <= IDSET_OVERFLOW_CAP
+                    requires left_length <= IDSET_OVERFLOW_CAP
+                        && right_length <= IDSET_OVERFLOW_CAP
+                        && li <= left_length
+                        && ri <= right_length
+                        && oi <= IDSET_OVERFLOW_CAP
                     ensures result.len <= IDSET_OVERFLOW_CAP
                     terminates by steps
                     requires steps > 0u64
-                    requires !(li < left_len && ri < right_len)
-                    requires li >= left_len
-                    requires ri < right_len
+                    requires !(li < left_length && ri < right_length)
+                    requires li >= left_length
+                    requires ri < right_length
                 {
                     transition oi < IDSET_OVERFLOW_CAP {
-                        true -> overflow_merge_step_8(left, left_len, right, right_len, out, li, ri, oi, steps),
+                        true -> overflow_merge_step_8(left, left_length, right, right_length, output, li, ri, oi, steps),
                         _ -> OverflowMergeResult { ok: false, len: oi }
                     }
 
                     machine overflow_merge_step_8(
                         left: @[u64; 64],
-                        left_len: u64,
+                        left_length: u64,
                         right: @[u64; 64],
-                        right_len: u64,
-                        out: @mutable [u64; 64],
+                        right_length: u64,
+                        output: @mutable [u64; 64],
                         li: u64,
                         ri: u64,
                         oi: u64,
                         steps: u64
                     ) -> OverflowMergeResult
-                        requires left_len <= IDSET_OVERFLOW_CAP
-                            && right_len <= IDSET_OVERFLOW_CAP
-                            && li <= left_len
-                            && ri <= right_len
+                        requires left_length <= IDSET_OVERFLOW_CAP
+                            && right_length <= IDSET_OVERFLOW_CAP
+                            && li <= left_length
+                            && ri <= right_length
                             && oi <= IDSET_OVERFLOW_CAP
                         ensures result.len <= IDSET_OVERFLOW_CAP
                         terminates by steps
                         requires steps > 0u64
-                        requires !(li < left_len && ri < right_len)
-                        requires li >= left_len
-                        requires ri < right_len
+                        requires !(li < left_length && ri < right_length)
+                        requires li >= left_length
+                        requires ri < right_length
                         requires oi < IDSET_OVERFLOW_CAP
                     {
-                        out[oi] = right[ri];
-                        overflow_merge(left, left_len, right, right_len, out, li, ri + 1u64, oi + 1u64, steps - 1u64)
+                        output[oi] = right[ri];
+                        overflow_merge(left, left_length, right, right_length, output, li, ri + 1u64, oi + 1u64, steps - 1u64)
                     }
                 }
             }
@@ -1052,21 +1089,21 @@ public machine idset_union_with(
     destination: @mutable IdSet,
     other: @IdSet
 ) -> bool8 {
-    let left_len: u64 = destination.overflow_len;
-    let right_len: u64 = other.overflow_len;
-    let selected_outcome: bool8 = match left_len <= IDSET_OVERFLOW_CAP && right_len <= IDSET_OVERFLOW_CAP {
+    let left_length: u64 = destination.overflow_len;
+    let right_length: u64 = other.overflow_len;
+    let selected_outcome: bool8 = match left_length <= IDSET_OVERFLOW_CAP && right_length <= IDSET_OVERFLOW_CAP {
         true -> {
             mutable merged: [u64; 64];
             let outcome: OverflowMergeResult = overflow_merge(
                 @destination.overflow,
-                left_len,
+                left_length,
                 @other.overflow,
-                right_len,
+                right_length,
                 @mutable merged,
                 0u64,
                 0u64,
                 0u64,
-                left_len + right_len
+                left_length + right_length
             );
             match outcome.ok {
                 true -> {
@@ -1252,9 +1289,9 @@ public machine idset_eq(
     left: @IdSet,
     right: @IdSet
 ) -> bool8 {
-    let left_len: u64 = left.overflow_len;
-    let outcome: bool8 = match left_len == right.overflow_len && left_len <= IDSET_OVERFLOW_CAP {
-        true -> eq_words(left, right, 0u64) && eq_overflow(left, right, 0u64, left_len),
+    let left_length: u64 = left.overflow_len;
+    let outcome: bool8 = match left_length == right.overflow_len && left_length <= IDSET_OVERFLOW_CAP {
+        true -> eq_words(left, right, 0u64) && eq_overflow(left, right, 0u64, left_length),
         _ -> false
     };
     outcome

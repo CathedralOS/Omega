@@ -199,21 +199,21 @@ public machine plan_materialized_entry_slots_into(
     };
 
     machine walk_struct_params(
-        params: @[StructuralParamLayoutSpec],
-        param_index: u64,
-        cursor_ref: @mutable u64,
+        parameters: @[StructuralParamLayoutSpec],
+        parameter_index: u64,
+        cursor_reference: @mutable u64,
         slots: @mutable [MaterializedSlotRow],
         summary: @mutable MaterializedEntryFrameSummary
     )
         reaches none
-        requires param_index <= params.length
-        terminates by params.length - param_index
+        requires parameter_index <= parameters.length
+        terminates by parameters.length - parameter_index
     {
-        match param_index < params.length && summary.ok {
+        match parameter_index < parameters.length && summary.ok {
             false -> {},
             true -> {
-                let spec: StructuralParamLayoutSpec = params[param_index];
-                match spec.align_bytes > 4096u64 || spec.size_bytes > 1000000u64 || $cursor_ref > 500000000u64 {
+                let spec: StructuralParamLayoutSpec = parameters[parameter_index];
+                match spec.align_bytes > 4096u64 || spec.size_bytes > 1000000u64 || $cursor_reference > 500000000u64 {
                     true -> {
                         summary.ok = false;
                     },
@@ -227,7 +227,7 @@ public machine plan_materialized_entry_slots_into(
                             false -> spec.size_bytes
                         };
                         let aligned_size: u64 = align_up_8(effective_size);
-                        let slot_offset: u64 = align_up_bounded($cursor_ref, effective_align);
+                        let slot_offset: u64 = align_up_bounded($cursor_reference, effective_align);
                         match slot_offset > 600000000u64 || aligned_size > 2000000u64 || summary.slot_count >= slots.length {
                             true -> {
                                 summary.ok = false;
@@ -242,8 +242,8 @@ public machine plan_materialized_entry_slots_into(
                                     init_extent_base: is_extent
                                 };
                                 summary.slot_count = write_index + 1u64;
-                                $cursor_ref = slot_offset + aligned_size;
-                                walk_struct_params(params, param_index + 1u64, cursor_ref, slots, summary)
+                                $cursor_reference = slot_offset + aligned_size;
+                                walk_struct_params(parameters, parameter_index + 1u64, cursor_reference, slots, summary)
                             }
                         }
                     }
@@ -256,7 +256,7 @@ public machine plan_materialized_entry_slots_into(
         trailing_count: u64,
         raw_sret_size: u64,
         trailing_index: u64,
-        cursor_ref: @mutable u64,
+        cursor_reference: @mutable u64,
         slots: @mutable [MaterializedSlotRow],
         summary: @mutable MaterializedEntryFrameSummary
     )
@@ -269,12 +269,12 @@ public machine plan_materialized_entry_slots_into(
         match trailing_index < trailing_count && summary.ok {
             false -> {},
             true ->
-                match $cursor_ref > 500000000u64 || summary.slot_count >= slots.length {
+                match $cursor_reference > 500000000u64 || summary.slot_count >= slots.length {
                     true -> {
                         summary.ok = false;
                     },
                     false -> {
-                        let slot_offset: u64 = align_up_8($cursor_ref);
+                        let slot_offset: u64 = align_up_8($cursor_reference);
                         let base_size: u64 = match raw_sret_size < 8u64 {
                             true -> 8u64,
                             false -> raw_sret_size
@@ -292,8 +292,8 @@ public machine plan_materialized_entry_slots_into(
                                     init_extent_base: false
                                 };
                                 summary.slot_count = write_index + 1u64;
-                                $cursor_ref = slot_offset + aligned_size;
-                                walk_trailing_sret(trailing_count, raw_sret_size, trailing_index + 1u64, cursor_ref, slots, summary)
+                                $cursor_reference = slot_offset + aligned_size;
+                                walk_trailing_sret(trailing_count, raw_sret_size, trailing_index + 1u64, cursor_reference, slots, summary)
                             }
                         }
                     }
@@ -481,7 +481,7 @@ public machine toposort_wit_records_csr(
         record_index: u64,
         emitted_order: @mutable [u64],
         summary: @mutable WitRecordTopoSummary,
-        progressed_ref: @mutable bool8
+        progressed_reference: @mutable bool8
     )
         reaches none
         requires total_count <= ids.length
@@ -514,7 +514,7 @@ public machine toposort_wit_records_csr(
                                             true -> {
                                                 emitted_order[bounded_emitted] = record_id;
                                                 summary.emitted_count = bounded_emitted + 1u64;
-                                                $progressed_ref = true;
+                                                $progressed_reference = true;
                                             },
                                             false -> {}
                                         },
@@ -523,7 +523,7 @@ public machine toposort_wit_records_csr(
                         },
                     false -> {}
                 };
-                scan_one_round(ids, starts, counts, deps, total_count, record_index + 1u64, emitted_order, summary, progressed_ref)
+                scan_one_round(ids, starts, counts, deps, total_count, record_index + 1u64, emitted_order, summary, progressed_reference)
             }
         };
     }
@@ -694,15 +694,15 @@ public machine plan_canonical_abi_entry_signature(
                             match res_lower.status != CANON_ABI_OK {
                                 true -> canonical_abi_fail(res_lower.status),
                                 false -> {
-                                    let params_indirect: bool8 = accum.flat_slots > CANON_ABI_MAX_FLAT_PARAMS;
-                                    let base_params: u64 = match params_indirect {
+                                    let parameters_indirect: bool8 = accum.flat_slots > CANON_ABI_MAX_FLAT_PARAMS;
+                                    let base_parameters: u64 = match parameters_indirect {
                                         true -> 1u64,
                                         false -> accum.flat_slots
                                     };
                                     let results_indirect: bool8 = res_lower.flat_slots > CANON_ABI_MAX_FLAT_RESULTS;
-                                    let core_params: u64 = match results_indirect {
-                                        true -> base_params + 1u64,
-                                        false -> base_params
+                                    let core_parameters: u64 = match results_indirect {
+                                        true -> base_parameters + 1u64,
+                                        false -> base_parameters
                                     };
                                     let core_results: u64 = match results_indirect {
                                         true -> 0u64,
@@ -710,9 +710,9 @@ public machine plan_canonical_abi_entry_signature(
                                     };
                                     CanonicalAbiFlatPlan {
                                         status: CANON_ABI_OK,
-                                        core_param_count: core_params,
+                                        core_param_count: core_parameters,
                                         core_result_count: core_results,
-                                        params_indirect_ptr: params_indirect,
+                                        params_indirect_ptr: parameters_indirect,
                                         results_indirect_retptr: results_indirect,
                                         needs_cabi_realloc: accum.needs_realloc || res_lower.needs_realloc
                                     }

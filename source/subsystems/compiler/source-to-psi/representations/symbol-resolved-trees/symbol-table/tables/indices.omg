@@ -1,7 +1,7 @@
 // Module child CSR roster and single-pass file-import candidate selector, ported 1:1 from
 // `source-rust/subsystems/compiler/source-to-psi/representations/symbol-resolved-trees/symbol-table/source_symbols/table/{indices.rs,modules.rs}`.
 
-use tables/owner_rows.omg as osr;
+use tables/owner_rows.omg;
 
 public const MODULE_ORDER_BIT: u32 = 2147483648u32;
 
@@ -14,14 +14,14 @@ public const IMPORT_MATCH_ONE: u8 = 1u8;
 public const IMPORT_MATCH_MANY: u8 = 2u8;
 
 public data ModuleRun [copy] {
-    module_key: |osr|::OwnerKey;
+    module_key: |owner_rows|::OwnerKey;
     start: u64;
     end: u64;
 }
 
 public data ModuleMemberPair [copy] {
-    module_key: |osr|::OwnerKey;
-    member_key: |osr|::OwnerKey;
+    module_key: |owner_rows|::OwnerKey;
+    member_key: |owner_rows|::OwnerKey;
 }
 
 public data ImportCandidateFile [copy] {
@@ -58,7 +58,7 @@ machine mcr_is_sorted(
 {
     let outcome: bool8 = match index < limit {
         true -> {
-            match |osr|::owner_key_le(pairs[index - 1u64].module_key, pairs[index].module_key) {
+            match |owner_rows|::owner_key_le(pairs[index - 1u64].module_key, pairs[index].module_key) {
                 true -> mcr_is_sorted(pairs, index + 1u64, limit),
                 _ -> false
             }
@@ -121,7 +121,7 @@ machine mcr_merge_runs_scratch(
                         true -> {
                             let l_row: ModuleMemberPair = source[left_idx];
                             let r_row: ModuleMemberPair = source[right_idx];
-                            match |osr|::owner_key_lt(r_row.module_key, l_row.module_key) {
+                            match |owner_rows|::owner_key_lt(r_row.module_key, l_row.module_key) {
                                 true -> {
                                     destination[out_idx] = r_row;
                                     mcr_merge_runs_scratch(source, destination, left_idx, mid, right_idx + 1u64, hi, out_idx + 1u64, remaining - 1u64)
@@ -152,33 +152,33 @@ machine mcr_merge_pass_scratch(
         false -> {},
         true -> {
             let right_rem: u64 = remaining - width;
-            let mid: u64 = count - right_rem;
-            match lo < mid && mid < count {
+            let midpoint: u64 = count - right_rem;
+            match lo < midpoint && midpoint < count {
                 false -> {},
                 true ->
                     match width < right_rem {
                         true -> {
                             let tail_after: u64 = right_rem - width;
-                            let hi: u64 = count - tail_after;
-                            match lo < hi && mid < hi && hi <= count && count - hi < count - lo {
+                            let upper_bound: u64 = count - tail_after;
+                            match lo < upper_bound && midpoint < upper_bound && upper_bound <= count && count - upper_bound < count - lo {
                                 false -> {},
                                 true -> {
-                                    match |osr|::owner_key_lt(pairs[mid].module_key, pairs[mid - 1u64].module_key) {
+                                    match |owner_rows|::owner_key_lt(pairs[midpoint].module_key, pairs[midpoint - 1u64].module_key) {
                                         false -> {},
                                         true -> {
-                                            mcr_merge_runs_scratch(@pairs[..], scratch, lo, mid, mid, hi, lo, hi - lo);
-                                            mcr_copy_slice(pairs, @scratch[..], lo, hi);
+                                            mcr_merge_runs_scratch(@pairs[..], scratch, lo, midpoint, midpoint, upper_bound, lo, upper_bound - lo);
+                                            mcr_copy_slice(pairs, @scratch[..], lo, upper_bound);
                                         }
                                     };
-                                    mcr_merge_pass_scratch(pairs, scratch, count, width, hi)
+                                    mcr_merge_pass_scratch(pairs, scratch, count, width, upper_bound)
                                 }
                             }
                         },
                         false ->
-                            match |osr|::owner_key_lt(pairs[mid].module_key, pairs[mid - 1u64].module_key) {
+                            match |owner_rows|::owner_key_lt(pairs[midpoint].module_key, pairs[midpoint - 1u64].module_key) {
                                 false -> {},
                                 true -> {
-                                    mcr_merge_runs_scratch(@pairs[..], scratch, lo, mid, mid, count, lo, count - lo);
+                                    mcr_merge_runs_scratch(@pairs[..], scratch, lo, midpoint, midpoint, count, lo, count - lo);
                                     mcr_copy_slice(pairs, @scratch[..], lo, count);
                                 }
                             }
@@ -263,7 +263,7 @@ machine mcr_bound_lower(
     low_index: u64,
     upper_bound: u64,
     remaining_span: u64,
-    key: |osr|::OwnerKey
+    key: |owner_rows|::OwnerKey
 ) -> u64
     requires upper_bound <= pairs.length && low_index <= upper_bound && remaining_span <= upper_bound - low_index
     ensures result >= low_index && result <= upper_bound
@@ -276,10 +276,10 @@ machine mcr_bound_lower(
             match half_span < remaining_span && half_span < upper_bound - low_index {
                 false -> low_index,
                 true -> {
-                    let mid: u64 = low_index + half_span;
-                    match |osr|::owner_key_lt(pairs[mid].module_key, key) {
+                    let midpoint: u64 = low_index + half_span;
+                    match |owner_rows|::owner_key_lt(pairs[midpoint].module_key, key) {
                         true -> {
-                            let next_low: u64 = mid + 1u64;
+                            let next_low: u64 = midpoint + 1u64;
                             let next_span: u64 = remaining_span - half_span - 1u64;
                             match next_low <= upper_bound && next_span <= upper_bound - next_low && next_span < remaining_span {
                                 true -> mcr_bound_lower(pairs, next_low, upper_bound, next_span, key),
@@ -300,7 +300,7 @@ machine mcr_bound_upper(
     low_index: u64,
     upper_bound: u64,
     remaining_span: u64,
-    key: |osr|::OwnerKey
+    key: |owner_rows|::OwnerKey
 ) -> u64
     requires upper_bound <= pairs.length && low_index <= upper_bound && remaining_span <= upper_bound - low_index
     ensures result >= low_index && result <= upper_bound
@@ -313,11 +313,11 @@ machine mcr_bound_upper(
             match half_span < remaining_span && half_span < upper_bound - low_index {
                 false -> low_index,
                 true -> {
-                    let mid: u64 = low_index + half_span;
-                    match |osr|::owner_key_lt(key, pairs[mid].module_key) {
+                    let midpoint: u64 = low_index + half_span;
+                    match |owner_rows|::owner_key_lt(key, pairs[midpoint].module_key) {
                         true -> mcr_bound_upper(pairs, low_index, upper_bound, half_span, key),
                         false -> {
-                            let next_low: u64 = mid + 1u64;
+                            let next_low: u64 = midpoint + 1u64;
                             let next_span: u64 = remaining_span - half_span - 1u64;
                             match next_low <= upper_bound && next_span <= upper_bound - next_low && next_span < remaining_span {
                                 true -> mcr_bound_upper(pairs, next_low, upper_bound, next_span, key),
@@ -347,40 +347,40 @@ machine mcr_merge_in_place_step(
         false -> {},
         true -> {
             let top: u64 = sp - 1u64;
-            let lo: u64 = lo_stk[top];
+            let lower_bound: u64 = lo_stk[top];
             let mid: u64 = mid_stk[top];
-            let hi: u64 = hi_stk[top];
-            match lo < mid && mid < hi && hi <= pairs.length {
+            let upper_bound: u64 = hi_stk[top];
+            match lower_bound < mid && mid < upper_bound && upper_bound <= pairs.length {
                 false -> mcr_merge_in_place_step(pairs, lo_stk, mid_stk, hi_stk, top, fuel - 1u64),
                 true ->
-                    match |osr|::owner_key_lt(pairs[mid].module_key, pairs[mid - 1u64].module_key) {
+                    match |owner_rows|::owner_key_lt(pairs[mid].module_key, pairs[mid - 1u64].module_key) {
                         false -> mcr_merge_in_place_step(pairs, lo_stk, mid_stk, hi_stk, top, fuel - 1u64),
                         true -> {
-                            let left_len: u64 = mid - lo;
-                            let right_len: u64 = hi - mid;
-                            match left_len >= right_len {
+                            let left_length: u64 = mid - lower_bound;
+                            let right_length: u64 = upper_bound - mid;
+                            match left_length >= right_length {
                                 true -> {
-                                    let m1: u64 = lo + left_len / 2u64;
-                                    let pivot: |osr|::OwnerKey = pairs[m1].module_key;
-                                    let m2: u64 = mcr_bound_lower(@pairs[..], mid, hi, hi - mid, pivot);
+                                    let m1: u64 = lower_bound + left_length / 2u64;
+                                    let pivot: |owner_rows|::OwnerKey = pairs[m1].module_key;
+                                    let m2: u64 = mcr_bound_lower(@pairs[..], mid, upper_bound, upper_bound - mid, pivot);
                                     mcr_rotate_ranges(pairs, m1, mid, m2);
                                     let left_gap: u64 = mid - m1;
                                     match left_gap <= m2 {
                                         false -> mcr_merge_in_place_step(pairs, lo_stk, mid_stk, hi_stk, top, fuel - 1u64),
                                         true -> {
                                             let new_mid: u64 = m2 - left_gap;
-                                            let next_sp: u64 = match new_mid < hi && top < lo_stk.length {
+                                            let next_sp: u64 = match new_mid < upper_bound && top < lo_stk.length {
                                                 true -> {
                                                     lo_stk[top] = new_mid + 1u64;
                                                     mid_stk[top] = m2;
-                                                    hi_stk[top] = hi;
+                                                    hi_stk[top] = upper_bound;
                                                     top + 1u64
                                                 },
                                                 false -> top
                                             };
                                             let final_sp: u64 = match next_sp < lo_stk.length {
                                                 true -> {
-                                                    lo_stk[next_sp] = lo;
+                                                    lo_stk[next_sp] = lower_bound;
                                                     mid_stk[next_sp] = m1;
                                                     hi_stk[next_sp] = new_mid;
                                                     next_sp + 1u64
@@ -392,12 +392,12 @@ machine mcr_merge_in_place_step(
                                     }
                                 },
                                 false -> {
-                                    let m2: u64 = mid + right_len / 2u64;
-                                    match m2 < hi {
+                                    let m2: u64 = mid + right_length / 2u64;
+                                    match m2 < upper_bound {
                                         false -> mcr_merge_in_place_step(pairs, lo_stk, mid_stk, hi_stk, top, fuel - 1u64),
                                         true -> {
-                                            let pivot: |osr|::OwnerKey = pairs[m2].module_key;
-                                            let m1: u64 = mcr_bound_upper(@pairs[..], lo, mid, mid - lo, pivot);
+                                            let pivot: |owner_rows|::OwnerKey = pairs[m2].module_key;
+                                            let m1: u64 = mcr_bound_upper(@pairs[..], lower_bound, mid, mid - lower_bound, pivot);
                                             let m2_next: u64 = m2 + 1u64;
                                             mcr_rotate_ranges(pairs, m1, mid, m2_next);
                                             let left_gap: u64 = mid - m1;
@@ -405,18 +405,18 @@ machine mcr_merge_in_place_step(
                                                 false -> mcr_merge_in_place_step(pairs, lo_stk, mid_stk, hi_stk, top, fuel - 1u64),
                                                 true -> {
                                                     let new_mid: u64 = m2 - left_gap;
-                                                    let next_sp: u64 = match new_mid < hi && top < lo_stk.length {
+                                                    let next_sp: u64 = match new_mid < upper_bound && top < lo_stk.length {
                                                         true -> {
                                                             lo_stk[top] = new_mid + 1u64;
                                                             mid_stk[top] = m2_next;
-                                                            hi_stk[top] = hi;
+                                                            hi_stk[top] = upper_bound;
                                                             top + 1u64
                                                         },
                                                         false -> top
                                                     };
                                                     let final_sp: u64 = match next_sp < lo_stk.length {
                                                         true -> {
-                                                            lo_stk[next_sp] = lo;
+                                                            lo_stk[next_sp] = lower_bound;
                                                             mid_stk[next_sp] = m1;
                                                             hi_stk[next_sp] = new_mid;
                                                             next_sp + 1u64
@@ -468,23 +468,23 @@ machine mcr_merge_pass_in_place(
         false -> {},
         true -> {
             let right_rem: u64 = remaining - width;
-            let mid: u64 = count - right_rem;
-            match lo < mid && mid < count {
+            let midpoint: u64 = count - right_rem;
+            match lo < midpoint && midpoint < count {
                 false -> {},
                 true ->
                     match width < right_rem {
                         true -> {
                             let tail_after: u64 = right_rem - width;
-                            let hi: u64 = count - tail_after;
-                            match lo < hi && mid < hi && hi <= count && count - hi < count - lo {
+                            let upper_bound: u64 = count - tail_after;
+                            match lo < upper_bound && midpoint < upper_bound && upper_bound <= count && count - upper_bound < count - lo {
                                 false -> {},
                                 true -> {
-                                    mcr_merge_in_place(pairs, lo, mid, hi);
-                                    mcr_merge_pass_in_place(pairs, count, width, hi)
+                                    mcr_merge_in_place(pairs, lo, midpoint, upper_bound);
+                                    mcr_merge_pass_in_place(pairs, count, width, upper_bound)
                                 }
                             }
                         },
-                        false -> mcr_merge_in_place(pairs, lo, mid, count)
+                        false -> mcr_merge_in_place(pairs, lo, midpoint, count)
                     }
             }
         }
@@ -549,7 +549,7 @@ machine mcr_build_runs_into(
     limit: u64,
     modules_out: @mutable [ModuleRun],
     module_len: u64,
-    children_out: @mutable [|osr|::OwnerKey],
+    children_out: @mutable [|owner_rows|::OwnerKey],
     child_len: u64
 ) -> ModuleChildRosterCounts
     requires index <= limit && limit <= pairs.length
@@ -565,26 +565,30 @@ machine mcr_build_runs_into(
                 false -> ModuleChildRosterCounts { ok: false, module_len: module_len, child_len: child_len },
                 true -> {
                     children_out[child_len] = current.member_key;
-                    let next_child_len: u64 = child_len + 1u64;
+                    let next_child_length: u64 = child_len + 1u64;
                     let extend_last: bool8 = match module_len > 0u64 {
-                        true -> |osr|::owner_key_eq(modules_out[module_len - 1u64].module_key, current.module_key),
+                        true -> |owner_rows|::owner_key_eq(modules_out[module_len - 1u64].module_key, current.module_key),
                         false -> false
                     };
                     match extend_last && module_len > 0u64 {
                         true -> {
-                            modules_out[module_len - 1u64].end = next_child_len;
-                            mcr_build_runs_into(pairs, index + 1u64, limit, modules_out, module_len, children_out, next_child_len)
+                            modules_out[module_len - 1u64].end = next_child_length;
+                            mcr_build_runs_into(pairs, index + 1u64, limit, modules_out, module_len, children_out, next_child_length)
                         },
                         false ->
                             match module_len < modules_out.length {
-                                false -> ModuleChildRosterCounts { ok: false, module_len: module_len, child_len: next_child_len },
+                                false -> ModuleChildRosterCounts {
+                                        ok: false,
+                                        module_len: module_len,
+                                        child_len: next_child_length
+                                    },
                                 true -> {
                                     modules_out[module_len] = ModuleRun {
                                         module_key: current.module_key,
                                         start: child_len,
-                                        end: next_child_len
+                                        end: next_child_length
                                     };
-                                    mcr_build_runs_into(pairs, index + 1u64, limit, modules_out, module_len + 1u64, children_out, next_child_len)
+                                    mcr_build_runs_into(pairs, index + 1u64, limit, modules_out, module_len + 1u64, children_out, next_child_length)
                                 }
                             }
                     }
@@ -603,7 +607,7 @@ public machine mcr_from_members_into(
     pairs: @mutable [ModuleMemberPair],
     count: u64,
     modules_out: @mutable [ModuleRun],
-    children_out: @mutable [|osr|::OwnerKey],
+    children_out: @mutable [|owner_rows|::OwnerKey],
     sort_scratch: @mutable [ModuleMemberPair]
 ) -> ModuleChildRosterCounts
     ensures result.module_len <= modules_out.length && result.child_len <= children_out.length
@@ -622,23 +626,23 @@ machine mcr_bsearch_module_slice(
     modules: @[ModuleRun],
     low_index: u64,
     high_index: u64,
-    module_key: |osr|::OwnerKey
-) -> |osr|::OwnerRange
+    module_key: |owner_rows|::OwnerKey
+) -> |owner_rows|::OwnerRange
     requires low_index <= high_index && high_index <= modules.length
     terminates by high_index - low_index
 {
-    let outcome: |osr|::OwnerRange = match low_index < high_index {
-        false -> |osr|::OwnerRange { start: 0u64, end: 0u64 },
+    let outcome: |owner_rows|::OwnerRange = match low_index < high_index {
+        false -> |owner_rows|::OwnerRange { start: 0u64, end: 0u64 },
         true -> {
             let mid_index: u64 = low_index + (high_index - low_index) / 2u64;
             match mid_index >= low_index && mid_index < high_index {
-                false -> |osr|::OwnerRange { start: 0u64, end: 0u64 },
+                false -> |owner_rows|::OwnerRange { start: 0u64, end: 0u64 },
                 true -> {
                     let run: ModuleRun = modules[mid_index];
-                    match |osr|::owner_key_eq(run.module_key, module_key) {
-                        true -> |osr|::OwnerRange { start: run.start, end: run.end },
+                    match |owner_rows|::owner_key_eq(run.module_key, module_key) {
+                        true -> |owner_rows|::OwnerRange { start: run.start, end: run.end },
                         false ->
-                            match |osr|::owner_key_lt(run.module_key, module_key) {
+                            match |owner_rows|::owner_key_lt(run.module_key, module_key) {
                                 true -> mcr_bsearch_module_slice(modules, mid_index + 1u64, high_index, module_key),
                                 false -> mcr_bsearch_module_slice(modules, low_index, mid_index, module_key)
                             }
@@ -654,8 +658,8 @@ machine mcr_bsearch_module_slice(
 public machine mcr_members_range_slice(
     modules: @[ModuleRun],
     module_len: u64,
-    module_key: |osr|::OwnerKey
-) -> |osr|::OwnerRange {
+    module_key: |owner_rows|::OwnerKey
+) -> |owner_rows|::OwnerRange {
     let limit: u64 = match module_len <= modules.length {
         true -> module_len,
         false -> modules.length

@@ -1,18 +1,18 @@
-use {system}/virtual_memory/virtual_memory.omg as vm;
-use {system}/virtual_memory/dynamic_buffer.omg as dyn;
+use {system}/virtual_memory/virtual_memory.omg;
+use {system}/virtual_memory/dynamic_buffer.omg;
 // Mathematical types share ordinary type and expression handles with the
 // rest of the file. Application arguments index the expression handle page.
-use names/identifiers.omg as ids;
+use names/identifiers.omg;
 use storage/relocation.omg as spans;
 
 public data TypeNode [copy] {
     case Ordinary(reference: |spans|::PageHandle);
-    case Arrow(binder: |ids|::Identifier, domain: |spans|::PageHandle, codomain: |spans|::PageHandle);
+    case Arrow(binder: |identifiers|::Identifier, domain: |spans|::PageHandle, codomain: |spans|::PageHandle);
     case Application(callee: |spans|::PageHandle, arguments: |spans|::PageHandleSpan);
 }
 
 public data Parameter [copy] {
-    name: |ids|::Identifier;
+    name: |identifiers|::Identifier;
     erased: bool8;
     annotation: |spans|::PageHandle;
 }
@@ -24,7 +24,7 @@ public data Body [copy] {
 }
 
 public data Definition [copy] {
-    name: |ids|::Identifier;
+    name: |identifiers|::Identifier;
     is_public: bool8;
     type_parameters: |spans|::PageHandleSpan;
     parameters: |spans|::PageHandleSpan;
@@ -41,8 +41,8 @@ public data Page [linear]
     requires self.types.length <= 4294967294u64, self.parameters.length <= 4294967294u64
 {
     used: Counts;
-    types: |dyn|::DynamicBuffer<TypeNode>;
-    parameters: |dyn|::DynamicBuffer<Parameter>;
+    types: |dynamic_buffer|::DynamicBuffer<TypeNode>;
+    parameters: |dynamic_buffer|::DynamicBuffer<Parameter>;
 }
 
 // --- DynamicBuffer lifecycle & accessors (generated) ---
@@ -53,19 +53,19 @@ public data PageCreateOutcome {
 
 public machine math_page_create(
 ) -> PageCreateOutcome
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: PageCreateOutcome = match |dyn|::allocate_zeroed::<TypeNode>(512u64) {
-        |dyn|::CreateOutcome::Failed -> {
+    let outcome: PageCreateOutcome = match |dynamic_buffer|::allocate_zeroed::<TypeNode>(512u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> {
             PageCreateOutcome::Failed
         },
-        |dyn|::CreateOutcome::Ok { buffer as types } -> {
-            match |dyn|::allocate_zeroed::<Parameter>(256u64) {
-                |dyn|::CreateOutcome::Failed -> {
-                    |dyn|::release::<TypeNode>(move types);
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as types } -> {
+            match |dynamic_buffer|::allocate_zeroed::<Parameter>(256u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<TypeNode>(move types);
                     PageCreateOutcome::Failed
                 },
-                |dyn|::CreateOutcome::Ok { buffer as parameters } -> {
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as parameters } -> {
                     PageCreateOutcome::Ok {
                         value: Page { types: move types, parameters: move parameters, .. }
                     }
@@ -79,11 +79,11 @@ public machine math_page_create(
 public machine math_page_release(
     value: Page
 )
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let { types, parameters, .. } = move value;
-    |dyn|::release::<Parameter>(move parameters);
-    |dyn|::release::<TypeNode>(move types);
+    |dynamic_buffer|::release::<Parameter>(move parameters);
+    |dynamic_buffer|::release::<TypeNode>(move types);
 }
 
 public machine math_types_slice(
@@ -92,7 +92,7 @@ public machine math_types_slice(
     ensures result.length == page.types.length
     reaches none
 {
-    |dyn|::as_slice::<TypeNode>(@page.types)
+    |dynamic_buffer|::as_slice::<TypeNode>(@page.types)
 }
 
 public machine math_types_mut_slice(
@@ -101,7 +101,7 @@ public machine math_types_mut_slice(
     ensures result.length == page.types.length
     reaches none
 {
-    |dyn|::as_mut_slice::<TypeNode>(@mutable page.types)
+    |dynamic_buffer|::as_mut_slice::<TypeNode>(@mutable page.types)
 }
 
 public machine math_types_set(
@@ -112,7 +112,7 @@ public machine math_types_set(
     ensures page.types.length == old(page.types.length)
     reaches none
 {
-    let rows: @mutable [TypeNode] = |dyn|::as_mut_slice::<TypeNode>(@mutable page.types);
+    let rows: @mutable [TypeNode] = |dynamic_buffer|::as_mut_slice::<TypeNode>(@mutable page.types);
     match slot < rows.length {
         true -> {
             rows[slot] = value;
@@ -127,7 +127,7 @@ public machine math_types_get(
 ) -> TypeNode
     reaches none
 {
-    let rows: @[TypeNode] = |dyn|::as_slice::<TypeNode>(@page.types);
+    let rows: @[TypeNode] = |dynamic_buffer|::as_slice::<TypeNode>(@page.types);
     transition slot < rows.length {
         true -> rows[slot],
         false -> zero_value::<TypeNode>()
@@ -140,7 +140,7 @@ public machine math_parameters_slice(
     ensures result.length == page.parameters.length
     reaches none
 {
-    |dyn|::as_slice::<Parameter>(@page.parameters)
+    |dynamic_buffer|::as_slice::<Parameter>(@page.parameters)
 }
 
 public machine math_parameters_mut_slice(
@@ -149,7 +149,7 @@ public machine math_parameters_mut_slice(
     ensures result.length == page.parameters.length
     reaches none
 {
-    |dyn|::as_mut_slice::<Parameter>(@mutable page.parameters)
+    |dynamic_buffer|::as_mut_slice::<Parameter>(@mutable page.parameters)
 }
 
 public machine math_parameters_set(
@@ -160,7 +160,7 @@ public machine math_parameters_set(
     ensures page.parameters.length == old(page.parameters.length)
     reaches none
 {
-    let rows: @mutable [Parameter] = |dyn|::as_mut_slice::<Parameter>(@mutable page.parameters);
+    let rows: @mutable [Parameter] = |dynamic_buffer|::as_mut_slice::<Parameter>(@mutable page.parameters);
     match slot < rows.length {
         true -> {
             rows[slot] = value;
@@ -175,7 +175,7 @@ public machine math_parameters_get(
 ) -> Parameter
     reaches none
 {
-    let rows: @[Parameter] = |dyn|::as_slice::<Parameter>(@page.parameters);
+    let rows: @[Parameter] = |dynamic_buffer|::as_slice::<Parameter>(@page.parameters);
     transition slot < rows.length {
         true -> rows[slot],
         false -> zero_value::<Parameter>()

@@ -225,14 +225,15 @@ mod tests {
     #[test]
     fn restated_indexed_contract_renames_the_storage_and_the_selector() {
         use semantic_vocabulary::{PlaceId, ScalarReadProjection};
-        let ty = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
+        let integer_type =
+            ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
         let clause = |root, selector| {
-            let index = ScalarTerm::value(ValueId::new(selector).unwrap(), ty);
+            let index = ScalarTerm::value(ValueId::new(selector).unwrap(), integer_type);
             Proposition::Equal(
                 ScalarTerm::StructuralRead {
                     root: PlaceId::new(root).unwrap(),
                     path: vec![ScalarReadProjection::Index(Box::new(index.clone()))],
-                    scalar_type: ty,
+                    scalar_type: integer_type,
                 },
                 index,
             )
@@ -240,7 +241,7 @@ mod tests {
         let machine = MachineId::new(1).unwrap();
         let actuals = [ValueId::new(3).unwrap()];
         let places = [Some(FormalStorage::whole(PlaceId::new(4).unwrap()))];
-        let cells = values(ty);
+        let cells = values(integer_type);
         assert_eq!(
             substitute_parameters(&clause(1, 1), &actuals, &places, &cells, machine).unwrap(),
             canonical_clause(clause(4, 3), machine).unwrap(),

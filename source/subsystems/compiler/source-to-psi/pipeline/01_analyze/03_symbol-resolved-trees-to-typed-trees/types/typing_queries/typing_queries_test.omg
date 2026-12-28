@@ -1,4 +1,4 @@
-use {system}/virtual_memory/virtual_memory.omg as vm;
+use {system}/virtual_memory/virtual_memory.omg;
 use call_and_field_queries.omg;
 use projection_spine_and_fields.omg;
 use result_types.omg;
@@ -6,7 +6,7 @@ use typing_queries.omg as entry;
 
 public trait Stage03TypingQueriesTests {
     machine run()
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
         crashes? Trap;
 }
 
@@ -331,7 +331,7 @@ public machine test_result_type_routing_and_conformance_requirement_lookup()
     satisfies Stage03TypingQueriesTests::run
     crashes? Trap
 {
-    let len_member: |result_types|::ExprResultFlags = |result_types|::ExprResultFlags {
+    let length_member: |result_types|::ExprResultFlags = |result_types|::ExprResultFlags {
         expr_kind: |result_types|::EXPR_KIND_MEMBER,
         saved_has_pattern_head: false,
         saved_is_fields_component: false,
@@ -339,7 +339,7 @@ public machine test_result_type_routing_and_conformance_requirement_lookup()
         struct_has_type: false,
         call_is_layout_query: false
     };
-    assert_equal_u32(|result_types|::classify_expression_result_route(len_member), |result_types|::ROUTE_BUILTIN_U64);
+    assert_equal_u32(|result_types|::classify_expression_result_route(length_member), |result_types|::ROUTE_BUILTIN_U64);
 
     let call_normal: |result_types|::ExprResultFlags = |result_types|::ExprResultFlags {
         expr_kind: |result_types|::EXPR_KIND_CALL,
@@ -357,7 +357,7 @@ public machine test_result_type_routing_and_conformance_requirement_lookup()
     assert_equal_u32(|result_types|::classify_call_substitution_plan(2u64, 1u64, 3u64), |result_types|::SUBST_INFER_FROM_ARGS);
 
     // Trait 10 requires Trait 20. Unique requirement `step` (hash 77) on Trait 20 is found; duplicate `dup` (hash 88) rejects.
-    let reqs: [|result_types|::TraitRequirementRow; 3] = [
+    let requirements: [|result_types|::TraitRequirementRow; 3] = [
         |result_types|::TraitRequirementRow {
             trait_symbol: 20u32,
             name_hash: 77u64,
@@ -380,7 +380,7 @@ public machine test_result_type_routing_and_conformance_requirement_lookup()
     let edges: [|result_types|::TraitReqParentEdge; 1] = [|result_types|::TraitReqParentEdge { trait_symbol: 10u32, parent_trait_symbol: 20u32 }];
     mutable visited: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
     let unique: |result_types|::UniqueRequirementResult = |result_types|::select_unique_conformance_requirement(
-        @reqs[..],
+        @requirements[..],
         @edges[..],
         10u32,
         77u64,
@@ -391,7 +391,7 @@ public machine test_result_type_routing_and_conformance_requirement_lookup()
     assert_equal_u32(unique.return_type, 900u32);
 
     let ambig: |result_types|::UniqueRequirementResult = |result_types|::select_unique_conformance_requirement(
-        @reqs[..],
+        @requirements[..],
         @edges[..],
         10u32,
         88u64,
@@ -400,20 +400,20 @@ public machine test_result_type_routing_and_conformance_requirement_lookup()
     assert_equal_bool(ambig.found_unique, false);
 
     // Undersized visited scratch (1 slot cannot enqueue parent trait 20) must fail closed even when root 10 has a match.
-    let overflow_req: |result_types|::UniqueRequirementResult = |result_types|::select_unique_conformance_requirement(
-        @reqs[..],
+    let overflow_requirement: |result_types|::UniqueRequirementResult = |result_types|::select_unique_conformance_requirement(
+        @requirements[..],
         @edges[..],
         10u32,
         88u64,
         @mutable visited[0u64..1u64]
     );
-    assert_equal_bool(overflow_req.found_unique, false);
+    assert_equal_bool(overflow_requirement.found_unique, false);
 }
 
 // 6. Iterative declared type-argument inference peels constraints/references/generics with first-write-wins binding.
 public machine test_iterative_declared_type_argument_inference()
     satisfies Stage03TypingQueriesTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     // Node 0: Reference -> Node 1 (Generic base 500, args [2, 2])
@@ -478,20 +478,20 @@ public machine test_iterative_declared_type_argument_inference()
             arg_count: 0u32
         }
     ];
-    let child_args: [u32; 4] = [2u32, 2u32, 6u32, 7u32];
-    let params: [u32; 1] = [10u32];
+    let child_arguments: [u32; 4] = [2u32, 2u32, 6u32, 7u32];
+    let parameters: [u32; 1] = [10u32];
     mutable substs: [u32; 1] = [|result_types|::RESULT_ABSENT];
     mutable stack: [|result_types|::TypePairWork; 8];
-    let ok: bool8 = |result_types|::infer_declared_type_arguments_iterative(
+    let check_passed: bool8 = |result_types|::infer_declared_type_arguments_iterative(
         @nodes[..],
-        @child_args[..],
-        @params[..],
+        @child_arguments[..],
+        @parameters[..],
         0u32,
         3u32,
         @mutable substs[..],
         @mutable stack[..]
     );
-    assert_equal_bool(ok, true);
+    assert_equal_bool(check_passed, true);
     // The leftmost argument binds symbol 10 to node 6. The second occurrence cannot replace it.
     assert_equal_u32(substs[0u64], 6u32);
 
@@ -499,8 +499,8 @@ public machine test_iterative_declared_type_argument_inference()
     mutable substs2: [u32; 1] = [|result_types|::RESULT_ABSENT];
     let stack_oob: bool8 = |result_types|::infer_declared_type_arguments_iterative(
         @nodes[..],
-        @child_args[..],
-        @params[..],
+        @child_arguments[..],
+        @parameters[..],
         0u32,
         3u32,
         @mutable substs2[..],
@@ -597,8 +597,8 @@ machine fill_deep_infer_chain(
         true -> {},
         false -> {
             let formal_next: u32 = (index + 1u64) as u32;
-            let concrete_idx: u64 = 73u64 + index;
-            let concrete_next: u32 = (concrete_idx + 1u64) as u32;
+            let concrete_index: u64 = 73u64 + index;
+            let concrete_next: u32 = (concrete_index + 1u64) as u32;
             nodes[index] = |result_types|::InferTypeNode {
                 kind: |result_types|::TNODE_REFERENCE,
                 symbol: 0u32,
@@ -606,7 +606,7 @@ machine fill_deep_infer_chain(
                 arg_start: 0u32,
                 arg_count: 0u32
             };
-            nodes[concrete_idx] = |result_types|::InferTypeNode {
+            nodes[concrete_index] = |result_types|::InferTypeNode {
                 kind: |result_types|::TNODE_REFERENCE,
                 symbol: 0u32,
                 inner: concrete_next,
@@ -621,7 +621,7 @@ machine fill_deep_infer_chain(
 // 9. Scratch-backed type argument inference lifts the 64-pair seen-set cap while preserving cycle safety.
 public machine test_infer_declared_type_arguments_with_scratch_above_64_pairs()
     satisfies Stage03TypingQueriesTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     mutable nodes: [|result_types|::InferTypeNode; 146];
@@ -640,18 +640,18 @@ public machine test_infer_declared_type_arguments_with_scratch_above_64_pairs()
         arg_start: 0u32,
         arg_count: 0u32
     };
-    let child_args: [u32; 1] = [0u32];
-    let params: [u32; 1] = [10u32];
+    let child_arguments: [u32; 1] = [0u32];
+    let parameters: [u32; 1] = [10u32];
     mutable substs: [u32; 1] = [|result_types|::RESULT_ABSENT];
     mutable stack: [|result_types|::TypePairWork; 4];
     mutable seen_formal: [u32; 80];
     mutable seen_concrete: [u32; 80];
 
     // 73 distinct pairs succeed with caller-supplied 80-entry seen scratch.
-    let ok: bool8 = |entry|::typing_queries_infer_declared_type_arguments_with_scratch(
+    let check_passed: bool8 = |entry|::typing_queries_infer_declared_type_arguments_with_scratch(
         @nodes[..],
-        @child_args[..],
-        @params[..],
+        @child_arguments[..],
+        @parameters[..],
         0u32,
         73u32,
         @mutable substs[..],
@@ -659,15 +659,15 @@ public machine test_infer_declared_type_arguments_with_scratch_above_64_pairs()
         @mutable seen_formal[..],
         @mutable seen_concrete[..]
     );
-    assert_equal_bool(ok, true);
+    assert_equal_bool(check_passed, true);
     assert_equal_u32(substs[0u64], 145u32);
 
     // Negative twin: 64-entry seen scratch fails closed on the 73-pair tree.
     mutable substs_small: [u32; 1] = [|result_types|::RESULT_ABSENT];
     let too_small: bool8 = |entry|::typing_queries_infer_declared_type_arguments_with_scratch(
         @nodes[..],
-        @child_args[..],
-        @params[..],
+        @child_arguments[..],
+        @parameters[..],
         0u32,
         73u32,
         @mutable substs_small[..],
@@ -680,8 +680,8 @@ public machine test_infer_declared_type_arguments_with_scratch_above_64_pairs()
     // Negative twin: mismatched seen slice lengths fail closed.
     let mismatch: bool8 = |entry|::typing_queries_infer_declared_type_arguments_with_scratch(
         @nodes[..],
-        @child_args[..],
-        @params[..],
+        @child_arguments[..],
+        @parameters[..],
         0u32,
         73u32,
         @mutable substs_small[..],
@@ -709,8 +709,8 @@ public machine test_infer_declared_type_arguments_with_scratch_above_64_pairs()
     mutable substs_cycle: [u32; 1] = [|result_types|::RESULT_ABSENT];
     let cycle_ok: bool8 = |entry|::typing_queries_infer_declared_type_arguments_with_scratch(
         @nodes[..],
-        @child_args[..],
-        @params[..],
+        @child_arguments[..],
+        @parameters[..],
         0u32,
         73u32,
         @mutable substs_cycle[..],

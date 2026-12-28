@@ -772,7 +772,7 @@ mod receiver_validation_tests {
         let mut receiver_applications = Vec::with_capacity(app_count);
         for idx in 0..app_count {
             let app_id = identities.intern(&format!("BigService<T{idx:02}>"));
-            let arg_ids = if idx == 0 {
+            let argument_ids = if idx == 0 {
                 Vec::new()
             } else {
                 vec![identities.intern(&format!("T{idx:02}"))]
@@ -781,7 +781,7 @@ mod receiver_validation_tests {
                 application: app_id,
                 trait_name,
                 trait_package_identity: None,
-                argument_identities: arg_ids,
+                argument_identities: argument_ids,
                 lifetime_argument_identities: Vec::new(),
                 requirement_identities: req_ids.clone(),
             });

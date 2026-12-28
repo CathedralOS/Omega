@@ -384,7 +384,7 @@ machine tl_fields_match_slice(
     sem_start: u64,
     index: u64,
     byte_length: u64,
-    check_decl_id: bool8
+    check_declaration_id: bool8
 ) -> bool8
     requires rep_start <= fields.length
         && sem_start <= fields.length
@@ -398,12 +398,12 @@ machine tl_fields_match_slice(
         true -> {
             let rf: TlFieldDecl = fields[rep_start + index];
             let sf: TlFieldDecl = fields[sem_start + index];
-            let id_ok: bool8 = match check_decl_id {
+            let id_ok: bool8 = match check_declaration_id {
                 true -> rf.declaration_identity == sf.declaration_identity,
                 false -> true
             };
             match id_ok && rf.erased == sf.erased && rf.field_type_sig == sf.field_type_sig && rf.inline_carrier == sf.inline_carrier {
-                true -> tl_fields_match_slice(fields, rep_start, sem_start, index + 1u64, byte_length, check_decl_id),
+                true -> tl_fields_match_slice(fields, rep_start, sem_start, index + 1u64, byte_length, check_declaration_id),
                 false -> false
             }
         },
@@ -420,15 +420,15 @@ machine tl_collect_live_indices_slice(
     sem_start: u64,
     index: u64,
     byte_length: u64,
-    out_len: u64
+    output_length: u64
 ) -> TlCollectLiveResult
     requires rep_start <= fields.length
         && sem_start <= fields.length
         && byte_length <= fields.length - rep_start
         && byte_length <= fields.length - sem_start
         && index <= byte_length
-        && out_len <= live_rep.length
-        && out_len <= live_sem.length
+        && output_length <= live_rep.length
+        && output_length <= live_sem.length
     ensures result.len <= live_rep.length && result.len <= live_sem.length
     reaches none
     terminates by byte_length - index
@@ -436,20 +436,20 @@ machine tl_collect_live_indices_slice(
     let outcome: TlCollectLiveResult = match index < byte_length {
         true -> {
             match fields[rep_start + index].erased {
-                true -> tl_collect_live_indices_slice(fields, live_rep, live_sem, rep_start, sem_start, index + 1u64, byte_length, out_len),
+                true -> tl_collect_live_indices_slice(fields, live_rep, live_sem, rep_start, sem_start, index + 1u64, byte_length, output_length),
                 false -> {
-                    match out_len < live_rep.length && out_len < live_sem.length {
+                    match output_length < live_rep.length && output_length < live_sem.length {
                         true -> {
-                            live_rep[out_len] = rep_start + index;
-                            live_sem[out_len] = sem_start + index;
-                            tl_collect_live_indices_slice(fields, live_rep, live_sem, rep_start, sem_start, index + 1u64, byte_length, out_len + 1u64)
+                            live_rep[output_length] = rep_start + index;
+                            live_sem[output_length] = sem_start + index;
+                            tl_collect_live_indices_slice(fields, live_rep, live_sem, rep_start, sem_start, index + 1u64, byte_length, output_length + 1u64)
                         },
-                        false -> TlCollectLiveResult { ok: false, len: out_len }
+                        false -> TlCollectLiveResult { ok: false, len: output_length }
                     }
                 }
             }
         },
-        false -> TlCollectLiveResult { ok: true, len: out_len }
+        false -> TlCollectLiveResult { ok: true, len: output_length }
     };
     outcome
 }
@@ -458,8 +458,8 @@ machine tl_u64_strictly_inc(
     array: @[u64],
     index: u64,
     end: u64,
-    has_prev: bool8,
-    prev: u64
+    has_previous: bool8,
+    previous: u64
 ) -> bool8
     requires index <= end && end <= array.length
     reaches none
@@ -468,7 +468,7 @@ machine tl_u64_strictly_inc(
     let outcome: bool8 = match index < end {
         true -> {
             let current: u64 = array[index];
-            match has_prev && current <= prev {
+            match has_previous && current <= previous {
                 true -> false,
                 false -> tl_u64_strictly_inc(array, index + 1u64, end, true, current)
             }
@@ -482,8 +482,8 @@ machine tl_u32_strictly_inc(
     array: @[u32],
     index: u64,
     end: u64,
-    has_prev: bool8,
-    prev: u32
+    has_previous: bool8,
+    previous: u32
 ) -> bool8
     requires index <= end && end <= array.length
     reaches none
@@ -492,7 +492,7 @@ machine tl_u32_strictly_inc(
     let outcome: bool8 = match index < end {
         true -> {
             let current: u32 = array[index];
-            match has_prev && current <= prev {
+            match has_previous && current <= previous {
                 true -> false,
                 false -> tl_u32_strictly_inc(array, index + 1u64, end, true, current)
             }
@@ -549,8 +549,8 @@ machine tl_scope_check_numbered_order_slice(
     schema_fields: @[TlSchemaFieldInput],
     index: u64,
     end: u64,
-    has_prev: bool8,
-    prev: u64
+    has_previous: bool8,
+    previous: u64
 ) -> bool8
     requires index <= end && end <= schema_fields.length
     reaches none
@@ -559,7 +559,7 @@ machine tl_scope_check_numbered_order_slice(
     let outcome: bool8 = match index < end {
         true -> {
             let field: TlSchemaFieldInput = schema_fields[index];
-            match !field.has_identity || (has_prev && field.identity <= prev) {
+            match !field.has_identity || (has_previous && field.identity <= previous) {
                 true -> false,
                 false -> tl_scope_check_numbered_order_slice(schema_fields, index + 1u64, end, true, field.identity)
             }
@@ -598,28 +598,28 @@ machine tl_find_live_field_slice(
     fields: @[TlFieldDecl],
     live_rep: @[u64],
     index: u64,
-    live_len: u64,
+    live_length: u64,
     target_field: u32
 ) -> u64
-    requires live_len <= live_rep.length && index <= live_len
-    ensures result <= live_len
+    requires live_length <= live_rep.length && index <= live_length
+    ensures result <= live_length
     reaches none
-    terminates by live_len - index
+    terminates by live_length - index
 {
-    let outcome: u64 = match index < live_len {
+    let outcome: u64 = match index < live_length {
         true -> {
             let f_idx: u64 = live_rep[index];
             match f_idx < fields.length {
                 true -> {
                     match fields[f_idx].field_id == target_field {
                         true -> index,
-                        false -> tl_find_live_field_slice(fields, live_rep, index + 1u64, live_len, target_field)
+                        false -> tl_find_live_field_slice(fields, live_rep, index + 1u64, live_length, target_field)
                     }
                 },
-                false -> live_len
+                false -> live_length
             }
         },
-        false -> live_len
+        false -> live_length
     };
     outcome
 }
@@ -632,17 +632,17 @@ machine tl_validate_single_scope_field(
     live_rep: @[u64],
     live_sem: @[u64],
     captured: @mutable [bool8],
-    live_len: u64,
+    live_length: u64,
     numbered: bool8,
     ordinal: u64
 ) -> TlKeysResult
-    requires live_len <= live_rep.length && live_len <= live_sem.length && live_len <= captured.length && keys_len <= keys.length
+    requires live_length <= live_rep.length && live_length <= live_sem.length && live_length <= captured.length && keys_len <= keys.length
     ensures result.keys_len <= keys.length
     reaches none
 {
-    let position: u64 = tl_find_live_field_slice(fields, live_rep, 0u64, live_len, inp.record_field);
+    let position: u64 = tl_find_live_field_slice(fields, live_rep, 0u64, live_length, inp.record_field);
     let outcome: TlKeysResult = match {
-        position >= live_len -> TlKeysResult { status: TL_ERR_ABSENT_FIELD, keys_len: keys_len },
+        position >= live_length -> TlKeysResult { status: TL_ERR_ABSENT_FIELD, keys_len: keys_len },
         live_sem[position] >= fields.length -> TlKeysResult { status: TL_ERR_SPAN, keys_len: keys_len },
         _ -> {
             let source: TlFieldDecl = fields[live_sem[position]];
@@ -678,15 +678,15 @@ machine tl_validate_scope_fields_slice(
     captured: @mutable [bool8],
     in_start: u64,
     in_len: u64,
-    live_len: u64,
+    live_length: u64,
     numbered: bool8,
     ordinal: u64
 ) -> TlKeysResult
     requires in_start <= schema_fields.length
         && in_len <= schema_fields.length - in_start
-        && live_len <= live_rep.length
-        && live_len <= live_sem.length
-        && live_len <= captured.length
+        && live_length <= live_rep.length
+        && live_length <= live_sem.length
+        && live_length <= captured.length
         && ordinal <= in_len
         && keys_len <= keys.length
     ensures result.keys_len <= keys.length
@@ -704,7 +704,7 @@ machine tl_validate_scope_fields_slice(
                 live_rep,
                 live_sem,
                 captured,
-                live_len,
+                live_length,
                 numbered,
                 ordinal
             );
@@ -721,7 +721,7 @@ machine tl_validate_scope_fields_slice(
                         captured,
                         in_start,
                         in_len,
-                        live_len,
+                        live_length,
                         numbered,
                         ordinal + 1u64
                     )
@@ -742,7 +742,7 @@ machine tl_validate_scope_slice(
     captured: @mutable [bool8],
     rep_start: u64,
     sem_start: u64,
-    fields_len: u64,
+    fields_length: u64,
     in_start: u64,
     in_end: u64,
     ret_start: u64,
@@ -750,8 +750,8 @@ machine tl_validate_scope_slice(
 ) -> TlScopeResult
     requires rep_start <= fields.length
         && sem_start <= fields.length
-        && fields_len <= fields.length - rep_start
-        && fields_len <= fields.length - sem_start
+        && fields_length <= fields.length - rep_start
+        && fields_length <= fields.length - sem_start
         && in_start <= in_end
         && in_end <= schema_fields.length
         && ret_start <= ret_end
@@ -760,11 +760,11 @@ machine tl_validate_scope_slice(
     ensures result.keys_len <= keys.length && result.live_len <= live_rep.length && result.live_len <= live_sem.length
     reaches none
 {
-    let live_res: TlCollectLiveResult = tl_collect_live_indices_slice(fields, live_rep, live_sem, rep_start, sem_start, 0u64, fields_len, 0u64);
-    let outcome: TlScopeResult = match !live_res.ok {
+    let live_result: TlCollectLiveResult = tl_collect_live_indices_slice(fields, live_rep, live_sem, rep_start, sem_start, 0u64, fields_length, 0u64);
+    let outcome: TlScopeResult = match !live_result.ok {
         true -> TlScopeResult { status: TL_ERR_SPAN, keys_len: keys_len, live_len: 0u64 },
         false -> {
-            let live_len: u64 = live_res.len;
+            let live_len: u64 = live_result.len;
             let in_len: u64 = in_end - in_start;
             match in_len != live_len {
                 true -> TlScopeResult {
@@ -796,7 +796,7 @@ machine tl_validate_scope_slice(
                                             },
                                         false -> {
                                             tl_clear_bool_slice(captured, 0u64, live_len);
-                                            let f_res: TlKeysResult = tl_validate_scope_fields_slice(
+                                            let tl_keys_result: TlKeysResult = tl_validate_scope_fields_slice(
                                                 fields,
                                                 schema_fields,
                                                 keys,
@@ -811,8 +811,8 @@ machine tl_validate_scope_slice(
                                                 0u64
                                             );
                                             TlScopeResult {
-                                                status: f_res.status,
-                                                keys_len: f_res.keys_len,
+                                                status: tl_keys_result.status,
+                                                keys_len: tl_keys_result.keys_len,
                                                 live_len: live_len
                                             }
                                         }
@@ -834,19 +834,22 @@ machine tl_check_stored_match_live_slice(
     live_rep: @[u64],
     stored_start: u64,
     index: u64,
-    live_len: u64
+    live_length: u64
 ) -> bool8
-    requires stored_start <= stored_fields.length && live_len <= stored_fields.length - stored_start && live_len <= live_rep.length && index <= live_len
+    requires stored_start <= stored_fields.length
+        && live_length <= stored_fields.length - stored_start
+        && live_length <= live_rep.length
+        && index <= live_length
     reaches none
-    terminates by live_len - index
+    terminates by live_length - index
 {
-    let outcome: bool8 = match index < live_len {
+    let outcome: bool8 = match index < live_length {
         true -> {
             let f_idx: u64 = live_rep[index];
             match f_idx < fields.length {
                 true -> {
                     match stored_fields[stored_start + index] == fields[f_idx].field_id {
-                        true -> tl_check_stored_match_live_slice(fields, stored_fields, live_rep, stored_start, index + 1u64, live_len),
+                        true -> tl_check_stored_match_live_slice(fields, stored_fields, live_rep, stored_start, index + 1u64, live_length),
                         false -> false
                     }
                 },
@@ -883,8 +886,8 @@ machine tl_cases_check_numbered_order_slice(
     tagged_cases: @[TlTaggedCaseInput],
     index: u64,
     end: u64,
-    has_prev: bool8,
-    prev: u64
+    has_previous: bool8,
+    previous: u64
 ) -> bool8
     requires index <= end && end <= tagged_cases.length
     reaches none
@@ -893,7 +896,7 @@ machine tl_cases_check_numbered_order_slice(
     let outcome: bool8 = match index < end {
         true -> {
             let count: TlTaggedCaseInput = tagged_cases[index];
-            match !count.has_identity || (has_prev && count.identity <= prev) {
+            match !count.has_identity || (has_previous && count.identity <= previous) {
                 true -> false,
                 false -> tl_cases_check_numbered_order_slice(tagged_cases, index + 1u64, end, true, count.identity)
             }
@@ -916,7 +919,7 @@ machine tl_check_single_tagged_case(
     captured: @mutable [bool8],
     rep_cases_start: u64,
     sem_cases_start: u64,
-    cases_len: u64,
+    cases_length: u64,
     ret_start: u64,
     ret_end: u64,
     numbered: bool8,
@@ -924,8 +927,8 @@ machine tl_check_single_tagged_case(
 ) -> TlKeysResult
     requires rep_cases_start <= cases.length
         && sem_cases_start <= cases.length
-        && cases_len <= cases.length - rep_cases_start
-        && cases_len <= cases.length - sem_cases_start
+        && cases_length <= cases.length - rep_cases_start
+        && cases_length <= cases.length - sem_cases_start
         && ret_start <= ret_end
         && ret_end <= retired.length
         && keys_len <= keys.length
@@ -933,11 +936,11 @@ machine tl_check_single_tagged_case(
     reaches none
 {
     let ord: u64 = row.ordinal as u64;
-    let outcome: TlKeysResult = match ord >= cases_len {
+    let outcome: TlKeysResult = match ord >= cases_length {
         true -> TlKeysResult { status: TL_ERR_TAGGED_CASES, keys_len: keys_len },
         false -> {
-            let rep_cases: @[TlCaseDecl] = @cases[rep_cases_start..rep_cases_start + cases_len];
-            let sem_cases: @[TlCaseDecl] = @cases[sem_cases_start..sem_cases_start + cases_len];
+            let rep_cases: @[TlCaseDecl] = @cases[rep_cases_start..rep_cases_start + cases_length];
+            let sem_cases: @[TlCaseDecl] = @cases[sem_cases_start..sem_cases_start + cases_length];
             let rep_case: TlCaseDecl = rep_cases[ord];
             let sem_case: TlCaseDecl = sem_cases[ord];
             let retired_hit: bool8 = row.has_identity && tl_u64_slice_contains(retired, ret_start, ret_end, row.identity);
@@ -964,7 +967,7 @@ machine tl_check_single_tagged_case(
                         in_start > in_end || in_end > schema_fields.length || retired_start > retired_end || retired_end > retired.length ->
                             TlKeysResult { status: TL_ERR_SPAN, keys_len: keys_len + 1u64 },
                         _ -> {
-                            let scope_res: TlScopeResult = tl_validate_scope_slice(
+                            let scope_result: TlScopeResult = tl_validate_scope_slice(
                                 fields,
                                 schema_fields,
                                 retired,
@@ -981,7 +984,7 @@ machine tl_check_single_tagged_case(
                                 retired_start,
                                 retired_end
                             );
-                            TlKeysResult { status: scope_res.status, keys_len: scope_res.keys_len }
+                            TlKeysResult { status: scope_result.status, keys_len: scope_result.keys_len }
                         }
                     }
                 }
@@ -1004,7 +1007,7 @@ machine tl_check_tagged_cases_slice(
     captured: @mutable [bool8],
     rep_cases_start: u64,
     sem_cases_start: u64,
-    cases_len: u64,
+    cases_length: u64,
     tc_start: u64,
     ret_start: u64,
     ret_end: u64,
@@ -1014,18 +1017,18 @@ machine tl_check_tagged_cases_slice(
     requires rep_cases_start <= cases.length
         && sem_cases_start <= cases.length
         && tc_start <= tagged_cases.length
-        && cases_len <= cases.length - rep_cases_start
-        && cases_len <= cases.length - sem_cases_start
-        && cases_len <= tagged_cases.length - tc_start
+        && cases_length <= cases.length - rep_cases_start
+        && cases_length <= cases.length - sem_cases_start
+        && cases_length <= tagged_cases.length - tc_start
         && ret_start <= ret_end
         && ret_end <= retired.length
-        && position <= cases_len
+        && position <= cases_length
         && keys_len <= keys.length
     ensures result.keys_len <= keys.length
     reaches none
-    terminates by cases_len - position
+    terminates by cases_length - position
 {
-    let outcome: TlKeysResult = match position < cases_len {
+    let outcome: TlKeysResult = match position < cases_length {
         false -> TlKeysResult { status: TL_OK, keys_len: keys_len },
         true -> {
             let step: TlKeysResult = tl_check_single_tagged_case(
@@ -1041,7 +1044,7 @@ machine tl_check_tagged_cases_slice(
                 captured,
                 rep_cases_start,
                 sem_cases_start,
-                cases_len,
+                cases_length,
                 ret_start,
                 ret_end,
                 numbered,
@@ -1063,7 +1066,7 @@ machine tl_check_tagged_cases_slice(
                         captured,
                         rep_cases_start,
                         sem_cases_start,
-                        cases_len,
+                        cases_length,
                         tc_start,
                         ret_start,
                         ret_end,
@@ -1111,8 +1114,8 @@ machine tl_check_target_inputs_order_slice(
     target_inputs: @[TlTargetInput],
     index: u64,
     end: u64,
-    has_prev: bool8,
-    prev: u32
+    has_previous: bool8,
+    previous: u32
 ) -> bool8
     requires index <= end && end <= target_inputs.length
     reaches none
@@ -1121,7 +1124,7 @@ machine tl_check_target_inputs_order_slice(
     let outcome: bool8 = match index < end {
         true -> {
             let current: u32 = target_inputs[index].target_id;
-            match current == 0u32 || (has_prev && current <= prev) {
+            match current == 0u32 || (has_previous && current <= previous) {
                 true -> false,
                 false -> tl_check_target_inputs_order_slice(target_inputs, index + 1u64, end, true, current)
             }
@@ -1139,7 +1142,7 @@ machine tl_check_sum_realization(
     stored_fields: @[u32],
     tagged_cases: @[TlTaggedCaseInput],
     keys: @mutable [u64],
-    keys_len: u64,
+    keys_length: u64,
     live_rep: @mutable [u64],
     live_sem: @mutable [u64],
     captured: @mutable [bool8],
@@ -1151,7 +1154,7 @@ machine tl_check_sum_realization(
     ret_start: u64,
     ret_end: u64
 ) -> u8
-    requires st_start <= st_end && st_end <= stored_fields.length && ret_start <= ret_end && ret_end <= retired.length && keys_len <= keys.length
+    requires st_start <= st_end && st_end <= stored_fields.length && ret_start <= ret_end && ret_end <= retired.length && keys_length <= keys.length
     reaches none
 {
     let rc_start: u64 = record.cases_start as u64;
@@ -1179,7 +1182,7 @@ machine tl_check_sum_realization(
                         retired,
                         tagged_cases,
                         keys,
-                        keys_len,
+                        keys_length,
                         live_rep,
                         live_sem,
                         captured,
@@ -1292,9 +1295,9 @@ machine tl_check_single_realization(
             let carriers_ok: bool8 = re.target_id != 0u32 && re.pointer_size != 0u64 && re.pointer_alignment != 0u64 && tl_is_pow2(re.pointer_alignment)
                 && (re.pointer_size % re.pointer_alignment == 0u64) && re.case_tag_size != 0u64 && re.case_tag_alignment != 0u64 && tl_is_pow2(re.case_tag_alignment)
                 && (re.case_tag_size % re.case_tag_alignment == 0u64);
-            let live_len: u64 = st_scope.live_len;
-            let record_fields_ok: bool8 = is_sum || ((re.stored_fields_len as u64) == live_len && live_len <= stored_fields.length - st_start
-                && tl_check_stored_match_live_slice(fields, stored_fields, live_rep, st_start, 0u64, live_len));
+            let live_length: u64 = st_scope.live_len;
+            let record_fields_ok: bool8 = is_sum || ((re.stored_fields_len as u64) == live_length && live_length <= stored_fields.length - st_start
+                && tl_check_stored_match_live_slice(fields, stored_fields, live_rep, st_start, 0u64, live_length));
             match {
                 st_scope.status != TL_OK -> st_scope.status,
                 !carriers_ok || !record_fields_ok -> TL_ERR_REALIZATION_SHAPE,
@@ -1482,8 +1485,8 @@ machine tl_check_single_app(
     live_rep: @mutable [u64],
     live_sem: @mutable [u64],
     captured: @mutable [bool8],
-    has_prev: bool8,
-    prev_id: u32
+    has_previous: bool8,
+    previous_id: u32
 ) -> u8
     requires rlen <= records.length
     reaches none
@@ -1501,25 +1504,25 @@ machine tl_check_single_app(
         app.plan_identity
     ) || dup_rec;
     let outcome: u8 = match {
-        has_prev && app.app_id <= prev_id -> TL_ERR_APP_ORDER,
+        has_previous && app.app_id <= previous_id -> TL_ERR_APP_ORDER,
         bad_identity -> TL_ERR_APP_IDENTITY,
         rlen >= records.length || rpos > rlen -> TL_ERR_SPAN,
         _ -> {
             tl_u32_shift(records, rpos, rlen);
             records[rpos] = app.record_id;
-            let rec_idx: u64 = tl_find_type_slice(types, 0u64, app.record_id);
-            let sem_idx: u64 = tl_find_type_slice(types, 0u64, app.schema_id);
+            let rec_index: u64 = tl_find_type_slice(types, 0u64, app.record_id);
+            let semantic_index: u64 = tl_find_type_slice(types, 0u64, app.schema_id);
             match {
-                rec_idx >= types.length -> TL_ERR_NO_RECORD,
+                rec_index >= types.length -> TL_ERR_NO_RECORD,
                 _ -> {
-                    let record: TlTypeDecl = types[rec_idx];
+                    let record: TlTypeDecl = types[rec_index];
                     let is_trec: bool8 = record.shape_kind == TL_SHAPE_TARGET_RECORD;
                     let is_tsum: bool8 = record.shape_kind == TL_SHAPE_TARGET_SUM && record.cases_len > 0u32;
                     match {
                         (!is_trec && !is_tsum) || record.target_app_id != app.app_id -> TL_ERR_BAD_MARKER,
-                        sem_idx >= types.length -> TL_ERR_NO_SCHEMA,
+                        semantic_index >= types.length -> TL_ERR_NO_SCHEMA,
                         _ -> {
-                            let sem: TlTypeDecl = types[sem_idx];
+                            let sem: TlTypeDecl = types[semantic_index];
                             let shape_ok: bool8 = match is_tsum {
                                 true -> sem.shape_kind == TL_SHAPE_SUM || sem.shape_kind == TL_SHAPE_MIXED,
                                 false -> sem.shape_kind == TL_SHAPE_RECORD
@@ -1594,8 +1597,8 @@ machine tl_check_apps_slice(
     live_sem: @mutable [u64],
     captured: @mutable [bool8],
     app_index: u64,
-    has_prev: bool8,
-    prev_id: u32
+    has_previous: bool8,
+    previous_id: u32
 ) -> u8
     requires app_index <= apps.length && rlen <= records.length
     reaches none
@@ -1624,8 +1627,8 @@ machine tl_check_apps_slice(
                 live_rep,
                 live_sem,
                 captured,
-                has_prev,
-                prev_id
+                has_previous,
+                previous_id
             );
             match {
                 status != TL_OK -> status,
@@ -1681,7 +1684,7 @@ public machine tl_validate_module_slice(
 ) -> u8
     reaches none
 {
-    let st: u8 = tl_check_apps_slice(
+    let tl_check_apps_slice_status: u8 = tl_check_apps_slice(
         identities_valid,
         types,
         fields,
@@ -1704,8 +1707,8 @@ public machine tl_validate_module_slice(
         false,
         0u32
     );
-    transition st != TL_OK {
-        true -> st,
+    transition tl_check_apps_slice_status != TL_OK {
+        true -> tl_check_apps_slice_status,
         false -> tl_check_orphans_slice(types, apps, 0u64)
     }
 }

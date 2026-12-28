@@ -174,57 +174,57 @@ machine inc_u64_sat(
 }
 
 machine count_defs_uses_loop(
-    insts: @[SelectedInstRow],
+    instructions: @[SelectedInstRow],
     byte_length: u64,
     index: u64,
-    defs: @mutable [u64],
+    definitions: @mutable [u64],
     uses: @mutable [u64],
     pinned: @mutable [bool8]
 )
-    requires byte_length <= insts.length && index <= byte_length
+    requires byte_length <= instructions.length && index <= byte_length
     terminates by byte_length - index
 {
     match index >= byte_length {
         true -> {},
         false -> {
-            let inst: SelectedInstRow = insts[index];
-            match inst.has_op0 {
+            let instruction: SelectedInstRow = instructions[index];
+            match instruction.has_op0 {
                 true -> {
-                    inc_u64_sat(uses, inst.op0);
-                    match inst.has_implicit_or_fixed && inst.op0 < pinned.length {
+                    inc_u64_sat(uses, instruction.op0);
+                    match instruction.has_implicit_or_fixed && instruction.op0 < pinned.length {
                         true -> {
-                            pinned[inst.op0] = true;
+                            pinned[instruction.op0] = true;
                         },
                         false -> {}
                     }
                 },
                 false -> {}
             };
-            match inst.has_op1 {
+            match instruction.has_op1 {
                 true -> {
-                    inc_u64_sat(uses, inst.op1);
-                    match inst.has_implicit_or_fixed && inst.op1 < pinned.length {
+                    inc_u64_sat(uses, instruction.op1);
+                    match instruction.has_implicit_or_fixed && instruction.op1 < pinned.length {
                         true -> {
-                            pinned[inst.op1] = true;
+                            pinned[instruction.op1] = true;
                         },
                         false -> {}
                     }
                 },
                 false -> {}
             };
-            match inst.has_dst {
+            match instruction.has_dst {
                 true -> {
-                    inc_u64_sat(defs, inst.dst);
-                    match inst.has_implicit_or_fixed && inst.dst < pinned.length {
+                    inc_u64_sat(definitions, instruction.dst);
+                    match instruction.has_implicit_or_fixed && instruction.dst < pinned.length {
                         true -> {
-                            pinned[inst.dst] = true;
+                            pinned[instruction.dst] = true;
                         },
                         false -> {}
                     }
                 },
                 false -> {}
             };
-            count_defs_uses_loop(insts, byte_length, index + 1u64, defs, uses, pinned)
+            count_defs_uses_loop(instructions, byte_length, index + 1u64, definitions, uses, pinned)
         }
     };
 }
@@ -247,70 +247,70 @@ machine add_extra_uses_loop(
 }
 
 machine try_fuse_operand(
-    insts: @mutable [SelectedInstRow],
+    instructions: @mutable [SelectedInstRow],
     key: u64,
-    alu_op: u64,
-    sh_reg: u64,
-    other_reg: u64,
-    dst_reg: u64,
-    defs: @[u64],
+    alu_operation: u64,
+    sh_register: u64,
+    other_register: u64,
+    destination_register: u64,
+    definitions: @[u64],
     uses: @mutable [u64],
     pinned: @[bool8],
-    eligible_shift_pos: @mutable [u64],
-    last_write_pos: @[u64],
+    eligible_shift_position: @mutable [u64],
+    last_write_position: @[u64],
     last_barrier: u64,
     deleted: @mutable [bool8]
 ) -> bool8
-    requires key < insts.length && key < deleted.length
+    requires key < instructions.length && key < deleted.length
 {
-    let outcome: bool8 = match sh_reg < defs.length && sh_reg < uses.length && sh_reg < pinned.length && sh_reg < eligible_shift_pos.length {
+    let outcome: bool8 = match sh_register < definitions.length && sh_register < uses.length && sh_register < pinned.length && sh_register < eligible_shift_position.length {
         false -> false,
         true ->
-            match defs[sh_reg] != 1u64 || uses[sh_reg] != 1u64 || pinned[sh_reg] {
+            match definitions[sh_register] != 1u64 || uses[sh_register] != 1u64 || pinned[sh_register] {
                 true -> false,
                 false -> {
-                    let sh_pos: u64 = eligible_shift_pos[sh_reg];
-                    match sh_pos == NO_POS || sh_pos >= key || sh_pos >= insts.length || sh_pos >= deleted.length {
+                    let sh_position: u64 = eligible_shift_position[sh_register];
+                    match sh_position == NO_POS || sh_position >= key || sh_position >= instructions.length || sh_position >= deleted.length {
                         true -> false,
                         false ->
-                            match deleted[sh_pos] {
+                            match deleted[sh_position] {
                                 true -> false,
                                 false -> {
-                                    let sh_inst: SelectedInstRow = insts[sh_pos];
-                                    let src_reg: u64 = sh_inst.op0;
-                                    let src_clobbered: bool8 = match src_reg < last_write_pos.length {
-                                        true -> last_write_pos[src_reg] != NO_POS && last_write_pos[src_reg] > sh_pos,
+                                    let sh_instruction: SelectedInstRow = instructions[sh_position];
+                                    let source_register: u64 = sh_instruction.op0;
+                                    let source_clobbered: bool8 = match source_register < last_write_position.length {
+                                        true -> last_write_position[source_register] != NO_POS && last_write_position[source_register] > sh_position,
                                         false -> true
                                     };
-                                    let barrier_blocked: bool8 = sh_inst.has_work_or_obl && last_barrier != NO_POS && last_barrier > sh_pos;
-                                    match src_clobbered || barrier_blocked {
+                                    let barrier_blocked: bool8 = sh_instruction.has_work_or_obl && last_barrier != NO_POS && last_barrier > sh_position;
+                                    match source_clobbered || barrier_blocked {
                                         true -> false,
                                         false -> {
-                                            let sh_cls: ShiftClassification = classify_shift_kind(sh_inst.kind, sh_inst.shift_amount);
+                                            let sh_cls: ShiftClassification = classify_shift_kind(sh_instruction.kind, sh_instruction.shift_amount);
                                             match sh_cls.dir == SHIFT_NONE {
                                                 true -> false,
                                                 false -> {
-                                                    let current: SelectedInstRow = insts[key];
-                                                    insts[key] = SelectedInstRow {
+                                                    let current: SelectedInstRow = instructions[key];
+                                                    instructions[key] = SelectedInstRow {
                                                         kind: INST_SHIFTED_ALU_I64,
-                                                        alu_op: alu_op,
+                                                        alu_op: alu_operation,
                                                         shift_dir: sh_cls.dir,
                                                         shift_amount: sh_cls.amount,
-                                                        op0: other_reg,
-                                                        op1: src_reg,
-                                                        dst: dst_reg,
+                                                        op0: other_register,
+                                                        op1: source_register,
+                                                        dst: destination_register,
                                                         has_op0: true,
                                                         has_op1: true,
                                                         has_dst: true,
                                                         has_implicit_or_fixed: false,
                                                         is_mem_access: false,
                                                         has_edges: current.has_edges,
-                                                        has_work_or_obl: current.has_work_or_obl || sh_inst.has_work_or_obl,
+                                                        has_work_or_obl: current.has_work_or_obl || sh_instruction.has_work_or_obl,
                                                         expected_class: true
                                                     };
-                                                    deleted[sh_pos] = true;
-                                                    uses[sh_reg] = 0u64;
-                                                    eligible_shift_pos[sh_reg] = NO_POS;
+                                                    deleted[sh_position] = true;
+                                                    uses[sh_register] = 0u64;
+                                                    eligible_shift_position[sh_register] = NO_POS;
                                                     true
                                                 }
                                             }
@@ -326,25 +326,25 @@ machine try_fuse_operand(
 }
 
 machine fuse_block_loop(
-    insts: @mutable [SelectedInstRow],
+    instructions: @mutable [SelectedInstRow],
     byte_length: u64,
     key: u64,
-    defs: @[u64],
+    definitions: @[u64],
     uses: @mutable [u64],
     pinned: @[bool8],
-    eligible_shift_pos: @mutable [u64],
-    last_write_pos: @mutable [u64],
+    eligible_shift_position: @mutable [u64],
+    last_write_position: @mutable [u64],
     last_barrier: u64,
     deleted: @mutable [bool8],
     fused_count: u64
 ) -> u64
-    requires byte_length <= insts.length && byte_length <= deleted.length && key <= byte_length
+    requires byte_length <= instructions.length && byte_length <= deleted.length && key <= byte_length
     terminates by byte_length - key
 {
     let outcome: u64 = match key >= byte_length {
         true -> fused_count,
         false -> {
-            let current: SelectedInstRow = insts[key];
+            let current: SelectedInstRow = instructions[key];
             let alu: AluClassification = classify_alu_kind(current.kind);
             let can_alu: bool8 = alu.op != ALU_NONE && current.has_op0 && current.has_op1 && current.has_dst && !current.has_implicit_or_fixed
                 && !current.is_mem_access && current.expected_class;
@@ -352,17 +352,17 @@ machine fuse_block_loop(
                 false -> false,
                 true ->
                     match try_fuse_operand(
-                            insts,
+                            instructions,
                             key,
                             alu.op,
                             current.op1,
                             current.op0,
                             current.dst,
-                            defs,
+                            definitions,
                             uses,
                             pinned,
-                            eligible_shift_pos,
-                            last_write_pos,
+                            eligible_shift_position,
+                            last_write_position,
                             last_barrier,
                             deleted
                         ) {
@@ -372,17 +372,17 @@ machine fuse_block_loop(
                                 false -> false,
                                 true ->
                                     try_fuse_operand(
-                                        insts,
+                                        instructions,
                                         key,
                                         alu.op,
                                         current.op0,
                                         current.op1,
                                         current.dst,
-                                        defs,
+                                        definitions,
                                         uses,
                                         pinned,
-                                        eligible_shift_pos,
-                                        last_write_pos,
+                                        eligible_shift_position,
+                                        last_write_position,
                                         last_barrier,
                                         deleted
                                     )
@@ -396,15 +396,15 @@ machine fuse_block_loop(
             let sh_cls: ShiftClassification = classify_shift_kind(current.kind, current.shift_amount);
             let is_eligible_shift: bool8 = sh_cls.dir != SHIFT_NONE && current.has_op0 && !current.has_op1 && current.has_dst && !current.has_implicit_or_fixed
                 && !current.is_mem_access && !current.has_edges && current.expected_class;
-            match is_eligible_shift && current.dst < eligible_shift_pos.length {
+            match is_eligible_shift && current.dst < eligible_shift_position.length {
                 true -> {
-                    eligible_shift_pos[current.dst] = key;
+                    eligible_shift_position[current.dst] = key;
                 },
                 false -> {}
             };
-            match current.has_dst && current.dst < last_write_pos.length {
+            match current.has_dst && current.dst < last_write_position.length {
                 true -> {
-                    last_write_pos[current.dst] = key;
+                    last_write_position[current.dst] = key;
                 },
                 false -> {}
             };
@@ -412,7 +412,19 @@ machine fuse_block_loop(
                 true -> key,
                 false -> last_barrier
             };
-            fuse_block_loop(insts, byte_length, key + 1u64, defs, uses, pinned, eligible_shift_pos, last_write_pos, next_barrier, deleted, next_fused)
+            fuse_block_loop(
+                instructions,
+                byte_length,
+                key + 1u64,
+                definitions,
+                uses,
+                pinned,
+                eligible_shift_position,
+                last_write_position,
+                next_barrier,
+                deleted,
+                next_fused
+            )
         }
     };
     outcome
@@ -444,23 +456,23 @@ machine build_settlement_prefix_loop(
 }
 
 machine compact_insts_loop(
-    insts: @mutable [SelectedInstRow],
+    instructions: @mutable [SelectedInstRow],
     deleted: @[bool8],
     byte_length: u64,
-    read_idx: u64,
-    write_idx: u64
+    read_index: u64,
+    write_index: u64
 ) -> u64
-    requires byte_length <= insts.length && byte_length <= deleted.length && read_idx <= byte_length && write_idx <= read_idx
-    terminates by byte_length - read_idx
+    requires byte_length <= instructions.length && byte_length <= deleted.length && read_index <= byte_length && write_index <= read_index
+    terminates by byte_length - read_index
 {
-    let outcome: u64 = match read_idx >= byte_length {
-        true -> write_idx,
+    let outcome: u64 = match read_index >= byte_length {
+        true -> write_index,
         false ->
-            match deleted[read_idx] {
-                true -> compact_insts_loop(insts, deleted, byte_length, read_idx + 1u64, write_idx),
+            match deleted[read_index] {
+                true -> compact_insts_loop(instructions, deleted, byte_length, read_index + 1u64, write_index),
                 false -> {
-                    insts[write_idx] = insts[read_idx];
-                    compact_insts_loop(insts, deleted, byte_length, read_idx + 1u64, write_idx + 1u64)
+                    instructions[write_index] = instructions[read_index];
+                    compact_insts_loop(instructions, deleted, byte_length, read_index + 1u64, write_index + 1u64)
                 }
             }
     };
@@ -468,24 +480,24 @@ machine compact_insts_loop(
 }
 
 machine block_has_shift_before_alu_loop(
-    insts: @[SelectedInstRow],
+    instructions: @[SelectedInstRow],
     byte_length: u64,
     instruction_index: u64,
     seen_shift: bool8
 ) -> bool8
-    requires byte_length <= insts.length && instruction_index <= byte_length
+    requires byte_length <= instructions.length && instruction_index <= byte_length
     terminates by byte_length - instruction_index
 {
     let outcome: bool8 = match instruction_index < byte_length {
         true -> {
-            let row: SelectedInstRow = insts[instruction_index];
+            let row: SelectedInstRow = instructions[instruction_index];
             let alu: AluClassification = classify_alu_kind(row.kind);
             match seen_shift && alu.op != ALU_NONE {
                 true -> true,
                 false -> {
                     let shift: ShiftClassification = classify_shift_kind(row.kind, row.shift_amount);
                     let next_seen_shift: bool8 = seen_shift || shift.dir != SHIFT_NONE;
-                    block_has_shift_before_alu_loop(insts, byte_length, instruction_index + 1u64, next_seen_shift)
+                    block_has_shift_before_alu_loop(instructions, byte_length, instruction_index + 1u64, next_seen_shift)
                 }
             }
         },
@@ -510,19 +522,19 @@ public machine block_has_shift_before_alu(
 }
 
 machine seed_vreg_metadata_loop(
-    vregs: @[VregMeta],
+    virtual_registers: @[VregMeta],
     index: u64,
-    defs: @mutable [u64],
+    definitions: @mutable [u64],
     uses: @mutable [u64],
     pinned: @mutable [bool8]
 )
-    requires index <= vregs.length
-    terminates by vregs.length - index
+    requires index <= virtual_registers.length
+    terminates by virtual_registers.length - index
 {
-    match index >= vregs.length {
+    match index >= virtual_registers.length {
         true -> {},
         false -> {
-            let value: VregMeta = vregs[index];
+            let value: VregMeta = virtual_registers[index];
             match value.has_entry_fixed_view && value.id < pinned.length {
                 true -> {
                     pinned[value.id] = true;
@@ -531,7 +543,7 @@ machine seed_vreg_metadata_loop(
             };
             match value.is_entry_defined || value.has_entry_fixed_view {
                 true -> {
-                    inc_u64_sat(defs, value.id);
+                    inc_u64_sat(definitions, value.id);
                 },
                 false -> {}
             };
@@ -554,7 +566,7 @@ machine seed_vreg_metadata_loop(
                 },
                 false -> {}
             };
-            seed_vreg_metadata_loop(vregs, index + 1u64, defs, uses, pinned)
+            seed_vreg_metadata_loop(virtual_registers, index + 1u64, definitions, uses, pinned)
         }
     };
 }
@@ -593,8 +605,8 @@ public machine fuse_shifted_alu_block_with_vregs(
             add_extra_uses_loop(extra_uses, 0u64, uses);
             let fused: u64 = fuse_block_loop(insts, byte_length, 0u64, defs, uses, pinned, eligible_shift_pos, last_write_pos, NO_POS, deleted, 0u64);
             build_settlement_prefix_loop(deleted, byte_length, 0u64, 0u64, settlement_prefix);
-            let new_len: u64 = compact_insts_loop(insts, deleted, byte_length, 0u64, 0u64);
-            FusionSummary { new_len: new_len, fused_count: fused }
+            let new_length: u64 = compact_insts_loop(insts, deleted, byte_length, 0u64, 0u64);
+            FusionSummary { new_len: new_length, fused_count: fused }
         }
     };
     outcome
@@ -615,12 +627,12 @@ public machine fuse_shifted_alu_block(
 ) -> FusionSummary
     requires byte_length <= insts.length && byte_length <= deleted.length && byte_length < settlement_prefix.length
 {
-    let empty_vregs: [VregMeta; 0] = [];
+    let empty_virtual_registers: [VregMeta; 0] = [];
     fuse_shifted_alu_block_with_vregs(
         has_multiply_add_i64,
         insts,
         byte_length,
-        @empty_vregs[..],
+        @empty_virtual_registers[..],
         extra_uses,
         defs,
         uses,

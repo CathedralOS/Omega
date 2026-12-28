@@ -48,8 +48,8 @@ pub(crate) fn boundary_scratch(
         byte_size,
         SelectedMemoryAccessRole::AddressLocal { slot },
     )?;
-    let addr_provenance = builder.invocation_provenance(row.operation.into());
-    builder.emit_frame_address(FrameStorageSlotId::Local(slot), pointer, addr_provenance)?;
+    let address_provenance = builder.invocation_provenance(row.operation.into());
+    builder.emit_frame_address(FrameStorageSlotId::Local(slot), pointer, address_provenance)?;
     Ok((slot, pointer))
 }
 

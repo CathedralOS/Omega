@@ -30,28 +30,28 @@ fn peano(arena: &mut TermArena) -> (PlainData, Vec<Declaration>) {
     assert_eq!(PlainData::data_entry(0), PEANO);
     assert_eq!(data.constructor_entry(PEANO, 1), SUCC);
     assert_eq!(declarations.len() as u32, PLUS);
-    let ty = constant(arena, PEANO);
+    let type_term = constant(arena, PEANO);
     let plus_type = {
-        let inner = pi(arena, ty, ty);
-        pi(arena, ty, inner)
+        let inner = pi(arena, type_term, type_term);
+        pi(arena, type_term, inner)
     };
     let plus = {
-        let rest = pi(arena, ty, ty);
-        let motive = lambda(arena, ty, rest);
+        let rest = pi(arena, type_term, type_term);
+        let motive = lambda(arena, type_term, rest);
         let other = variable(arena, 0);
-        let zero = lambda(arena, ty, other);
+        let zero = lambda(arena, type_term, other);
         let hypothesis = data.hypothesis(arena, 1, 0, 1).unwrap();
         let other = variable(arena, 0);
         let smaller = apply(arena, hypothesis, other);
         let next = call(arena, SUCC, &[smaller]);
-        let body = lambda(arena, ty, next);
+        let body = lambda(arena, type_term, next);
         let successor = data.branch(arena, PEANO, motive, 1, body);
         let subject = variable(arena, 1);
         let recursion = data.induct(arena, PEANO, motive, &[zero, successor], subject);
         let other = variable(arena, 0);
         let body = apply(arena, recursion, other);
-        let inner = lambda(arena, ty, body);
-        lambda(arena, ty, inner)
+        let inner = lambda(arena, type_term, body);
+        lambda(arena, type_term, inner)
     };
     declarations.push(Declaration::definition(0, plus_type, plus));
     (data, declarations)
@@ -68,22 +68,32 @@ fn a_function_by_cases_computes_on_a_constructor_over_any_fields() {
     let mut arena = TermArena::new();
     let mut budget = Budget::default();
     let (_, declarations) = peano(&mut arena);
-    let ty = constant(&mut arena, PEANO);
+    let type_term = constant(&mut arena, PEANO);
     let context = checked(&mut arena, &declarations, &mut budget)
-        .extend(ty)
-        .extend(ty);
+        .extend(type_term)
+        .extend(type_term);
     let (m, b) = (variable(&mut arena, 1), variable(&mut arena, 0));
     let successor = call(&mut arena, SUCC, &[m]);
     let unfolded = call(&mut arena, PLUS, &[successor, b]);
     let smaller = call(&mut arena, PLUS, &[m, b]);
     let expected = call(&mut arena, SUCC, &[smaller]);
-    assert!(convertible(&mut arena, &context, unfolded, expected, ty, &mut budget).unwrap());
+    assert!(
+        convertible(
+            &mut arena,
+            &context,
+            unfolded,
+            expected,
+            type_term,
+            &mut budget
+        )
+        .unwrap()
+    );
     let zero = constant(&mut arena, ZERO);
     let from_zero = call(&mut arena, PLUS, &[zero, b]);
-    assert!(convertible(&mut arena, &context, from_zero, b, ty, &mut budget).unwrap());
-    assert!(!convertible(&mut arena, &context, from_zero, m, ty, &mut budget).unwrap());
+    assert!(convertible(&mut arena, &context, from_zero, b, type_term, &mut budget).unwrap());
+    assert!(!convertible(&mut arena, &context, from_zero, m, type_term, &mut budget).unwrap());
     let stuck = call(&mut arena, PLUS, &[m, zero]);
-    assert!(!convertible(&mut arena, &context, stuck, m, ty, &mut budget).unwrap());
+    assert!(!convertible(&mut arena, &context, stuck, m, type_term, &mut budget).unwrap());
 }
 
 /// `Seq<T> { Empty; Cons(head: T, tail: Seq<T>) }` at 0..4 and its
@@ -115,30 +125,30 @@ fn sequences(arena: &mut TermArena) -> (PlainData, Vec<Declaration>) {
     );
     assert_eq!(data.hypotheses(1), 1);
     // append(s, t): Empty -> t, Cons(h, rest) -> Cons(h, append(rest, t)).
-    let ty = constant(arena, 4);
+    let type_term = constant(arena, 4);
     let append_type = {
-        let inner = pi(arena, ty, ty);
-        pi(arena, ty, inner)
+        let inner = pi(arena, type_term, type_term);
+        pi(arena, type_term, inner)
     };
     let append = {
-        let rest = pi(arena, ty, ty);
-        let motive = lambda(arena, ty, rest);
+        let rest = pi(arena, type_term, type_term);
+        let motive = lambda(arena, type_term, rest);
         let other = variable(arena, 0);
-        let empty = lambda(arena, ty, other);
+        let empty = lambda(arena, type_term, other);
         let head = data.field(arena, 1, 0, 1);
         let hypothesis = data.hypothesis(arena, 1, 1, 1).unwrap();
         assert!(data.hypothesis(arena, 1, 0, 1).is_none());
         let other = variable(arena, 0);
         let appended = apply(arena, hypothesis, other);
         let next = call(arena, 6, &[head, appended]);
-        let body = lambda(arena, ty, next);
+        let body = lambda(arena, type_term, next);
         let cons = data.branch(arena, 4, motive, 1, body);
         let subject = variable(arena, 1);
         let recursion = data.induct(arena, 4, motive, &[empty, cons], subject);
         let other = variable(arena, 0);
         let body = apply(arena, recursion, other);
-        let inner = lambda(arena, ty, body);
-        lambda(arena, ty, inner)
+        let inner = lambda(arena, type_term, body);
+        lambda(arena, type_term, inner)
     };
     declarations.push(Declaration::definition(0, append_type, append));
     (data, declarations)
@@ -149,10 +159,10 @@ fn an_application_of_generic_data_computes_through_the_generic_block() {
     let mut arena = TermArena::new();
     let mut budget = Budget::default();
     let (_, declarations) = sequences(&mut arena);
-    let ty = constant(&mut arena, 4);
+    let type_term = constant(&mut arena, 4);
     let context = checked(&mut arena, &declarations, &mut budget)
-        .extend(ty)
-        .extend(ty);
+        .extend(type_term)
+        .extend(type_term);
     let (s, t) = (variable(&mut arena, 1), variable(&mut arena, 0));
     let zero = arena.insert(Term::TwoZero);
     let one = arena.insert(Term::TwoOne);
@@ -162,10 +172,30 @@ fn an_application_of_generic_data_computes_through_the_generic_block() {
     let unfolded = call(&mut arena, 8, &[consed, t]);
     let smaller = call(&mut arena, 8, &[s, t]);
     let expected = call(&mut arena, 6, &[zero, smaller]);
-    assert!(convertible(&mut arena, &context, unfolded, expected, ty, &mut budget).unwrap());
+    assert!(
+        convertible(
+            &mut arena,
+            &context,
+            unfolded,
+            expected,
+            type_term,
+            &mut budget
+        )
+        .unwrap()
+    );
     // The payload is kept: the head is not `1`.
     let wrong = call(&mut arena, 6, &[one, smaller]);
-    assert!(!convertible(&mut arena, &context, unfolded, wrong, ty, &mut budget).unwrap());
+    assert!(
+        !convertible(
+            &mut arena,
+            &context,
+            unfolded,
+            wrong,
+            type_term,
+            &mut budget
+        )
+        .unwrap()
+    );
     // The application's constructor is the generic one at `Two`.
     let generic_cons = {
         let head = arena.insert(Term::Constant {
@@ -176,10 +206,20 @@ fn an_application_of_generic_data_computes_through_the_generic_block() {
         let applied = apply(&mut arena, head, two);
         arena.apply_arguments(applied, &[zero, s])
     };
-    assert!(convertible(&mut arena, &context, consed, generic_cons, ty, &mut budget).unwrap());
+    assert!(
+        convertible(
+            &mut arena,
+            &context,
+            consed,
+            generic_cons,
+            type_term,
+            &mut budget
+        )
+        .unwrap()
+    );
     let empty = constant(&mut arena, 5);
     let from_empty = call(&mut arena, 8, &[empty, t]);
-    assert!(convertible(&mut arena, &context, from_empty, t, ty, &mut budget).unwrap());
+    assert!(convertible(&mut arena, &context, from_empty, t, type_term, &mut budget).unwrap());
 }
 
 /// `Peano` at 0..4, then the block `Even { Zero; Next(odd: Odd) }`,
@@ -212,8 +252,8 @@ fn parity(arena: &mut TermArena) -> (Vec<PlainData>, Vec<Declaration>) {
     declarations.extend(even.declarations(arena, 4));
     assert_eq!(declarations.len(), 11);
     let nat = constant(arena, 0);
-    let (even_ty, odd_ty) = (constant(arena, 4), constant(arena, 5));
-    let motives = [lambda(arena, even_ty, nat), lambda(arena, odd_ty, nat)];
+    let (even_type, odd_type) = (constant(arena, 4), constant(arena, 5));
+    let motives = [lambda(arena, even_type, nat), lambda(arena, odd_type, nat)];
     let zero = constant(arena, 1);
     let at_zero = even.branch_in(arena, 4, &motives, 0, zero);
     let hypothesis = even.hypothesis(arena, 1, 0, 0).unwrap();
@@ -230,8 +270,8 @@ fn parity(arena: &mut TermArena) -> (Vec<PlainData>, Vec<Declaration>) {
         &[at_zero, at_even_next, at_odd_next],
         subject,
     );
-    let half = lambda(arena, even_ty, half);
-    let half_type = pi(arena, even_ty, nat);
+    let half = lambda(arena, even_type, half);
+    let half_type = pi(arena, even_type, nat);
     declarations.push(Declaration::definition(0, half_type, half));
     (block, declarations)
 }
@@ -273,8 +313,8 @@ fn branching(arena: &mut TermArena) -> (PlainData, Vec<Declaration>) {
     .unwrap();
     assert!(tree.has_payload() && tree.is_set(arena, 4).is_none());
     declarations.extend(tree.declarations(arena, 4));
-    let tree_ty = constant(arena, 4);
-    let motive = lambda(arena, tree_ty, nat);
+    let tree_type = constant(arena, 4);
+    let motive = lambda(arena, tree_type, nat);
     let zero = constant(arena, 1);
     let at_leaf = tree.branch(arena, 4, motive, 0, zero);
     // The hypothesis is a function: the motive at every child.
@@ -284,8 +324,8 @@ fn branching(arena: &mut TermArena) -> (PlainData, Vec<Declaration>) {
     let at_node = tree.branch(arena, 4, motive, 1, successor);
     let subject = variable(arena, 0);
     let leftmost = tree.induct(arena, 4, motive, &[at_leaf, at_node], subject);
-    let leftmost = lambda(arena, tree_ty, leftmost);
-    let leftmost_type = pi(arena, tree_ty, nat);
+    let leftmost = lambda(arena, tree_type, leftmost);
+    let leftmost_type = pi(arena, tree_type, nat);
     declarations.push(Declaration::definition(0, leftmost_type, leftmost));
     (tree, declarations)
 }
@@ -319,8 +359,8 @@ fn data_with_a_function_from_itself_is_refused() {
     let peano = PlainData::recursive(vec![0, 1]).unwrap();
     let mut declarations = peano.declarations(&mut arena, 0);
     let nat = constant(&mut arena, 0);
-    let tree_ty = constant(&mut arena, 4);
-    let from_tree = pi(&mut arena, tree_ty, nat);
+    let tree_type = constant(&mut arena, 4);
+    let from_tree = pi(&mut arena, tree_type, nat);
     let tree = PlainData::new(vec![vec![], vec![PlainField::Payload(from_tree)]]).unwrap();
     declarations.extend(tree.declarations(&mut arena, 4));
     let refused = check_signature(&mut arena, &declarations, &mut Budget::default());
@@ -505,13 +545,13 @@ fn associativity(arena: &mut TermArena, tree: u32, left: u32, right: u32) -> Ter
         variable(arena, right),
     );
     let inner = call(arena, PLUS, &[tree, left]);
-    let lhs = call(arena, PLUS, &[inner, right]);
+    let left_term = call(arena, PLUS, &[inner, right]);
     let inner = call(arena, PLUS, &[left, right]);
-    let rhs = call(arena, PLUS, &[tree, inner]);
+    let right_term = call(arena, PLUS, &[tree, inner]);
     arena.insert(Term::Id {
         ty,
-        left: lhs,
-        right: rhs,
+        left: left_term,
+        right: right_term,
     })
 }
 
@@ -596,12 +636,12 @@ fn wider_declarations_form_and_select_each_field() {
     let data = PlainData::recursive(vec![0, 2, 3]).unwrap();
     let mut declarations = data.declarations(&mut arena, 0);
     let tree = PlainData::data_entry(0);
-    let ty = constant(&mut arena, tree);
+    let type_term = constant(&mut arena, tree);
     let (leaf, two, three) = (tree + 1, tree + 2, tree + 3);
     let pick = declarations.len() as u32;
-    let pick_type = pi(&mut arena, ty, ty);
+    let pick_type = pi(&mut arena, type_term, type_term);
     let body = {
-        let motive = lambda(&mut arena, ty, ty);
+        let motive = lambda(&mut arena, type_term, type_term);
         let leaf_branch = constant(&mut arena, leaf);
         let first = data.field(&mut arena, 1, 0, 0);
         let first = data.branch(&mut arena, tree, motive, 1, first);
@@ -615,23 +655,33 @@ fn wider_declarations_form_and_select_each_field() {
             &[leaf_branch, first, last],
             subject,
         );
-        lambda(&mut arena, ty, recursion)
+        lambda(&mut arena, type_term, recursion)
     };
     declarations.push(Declaration::definition(0, pick_type, body));
     let context = checked(&mut arena, &declarations, &mut budget)
-        .extend(ty)
-        .extend(ty);
+        .extend(type_term)
+        .extend(type_term);
     let (x, y) = (variable(&mut arena, 1), variable(&mut arena, 0));
     let pair = call(&mut arena, two, &[x, y]);
     let picked = call(&mut arena, pick, &[pair]);
-    assert!(convertible(&mut arena, &context, picked, x, ty, &mut budget).unwrap());
-    assert!(!convertible(&mut arena, &context, picked, y, ty, &mut budget).unwrap());
+    assert!(convertible(&mut arena, &context, picked, x, type_term, &mut budget).unwrap());
+    assert!(!convertible(&mut arena, &context, picked, y, type_term, &mut budget).unwrap());
     let triple = call(&mut arena, three, &[x, y, pair]);
     let picked = call(&mut arena, pick, &[triple]);
-    assert!(convertible(&mut arena, &context, picked, x, ty, &mut budget).unwrap());
+    assert!(convertible(&mut arena, &context, picked, x, type_term, &mut budget).unwrap());
     let leaf_value = constant(&mut arena, leaf);
     let picked = call(&mut arena, pick, &[leaf_value]);
-    assert!(convertible(&mut arena, &context, picked, leaf_value, ty, &mut budget).unwrap());
+    assert!(
+        convertible(
+            &mut arena,
+            &context,
+            picked,
+            leaf_value,
+            type_term,
+            &mut budget
+        )
+        .unwrap()
+    );
 }
 
 #[test]
@@ -676,19 +726,19 @@ fn plain_data_is_set_without_uip() {
         let mut arena = TermArena::new();
         let data = PlainData::recursive(arities.clone()).unwrap();
         let declarations = data.declarations(&mut arena, 0);
-        let ty = constant(&mut arena, 0);
+        let type_term = constant(&mut arena, 0);
         let v1 = variable(&mut arena, 1);
         let v0 = variable(&mut arena, 0);
-        let eq_xy = id_term(&mut arena, ty, v1, v0);
+        let eq_xy = id_term(&mut arena, type_term, v1, v0);
         let v3 = variable(&mut arena, 3);
         let v2 = variable(&mut arena, 2);
-        let eq_xy_2 = id_term(&mut arena, ty, v3, v2);
+        let eq_xy_2 = id_term(&mut arena, type_term, v3, v2);
         let goal = id_term(&mut arena, eq_xy_2, v1, v0);
-        let eq_xy_1 = shift(&mut arena, eq_xy, 0, 1);
-        let pi_q = pi(&mut arena, eq_xy_1, goal);
+        let shifted_term_1 = shift(&mut arena, eq_xy, 0, 1);
+        let pi_q = pi(&mut arena, shifted_term_1, goal);
         let pi_p = pi(&mut arena, eq_xy, pi_q);
-        let pi_y = pi(&mut arena, ty, pi_p);
-        let statement = pi(&mut arena, ty, pi_y);
+        let pi_y = pi(&mut arena, type_term, pi_p);
+        let statement = pi(&mut arena, type_term, pi_y);
 
         let proof = data.is_set(&mut arena, 0).unwrap();
         let mut budget = Budget::new(100_000);

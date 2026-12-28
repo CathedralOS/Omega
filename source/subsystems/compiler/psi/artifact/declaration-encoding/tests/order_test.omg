@@ -1,7 +1,7 @@
 use terms/proposition_table.omg as prop;
 use terms/proposition_reader.omg as tables;
 use error.omg as err;
-use wire.omg as w;
+use wire.omg;
 
 public trait OrderTests {
     machine run()
@@ -12,8 +12,9 @@ machine check(
     bytes: @[u8],
     status: u8
 )
-    crashes? Trap {
-    mutable reader: |w|::WireReader;
+    crashes? Trap
+{
+    mutable reader: |wire|::WireReader;
     let framed: |prop|::Statement = |tables|::read(@mutable reader, bytes, |tables|::Mode::Framed);
     let end: u64 = reader.offset;
     reader.offset = 0;
@@ -28,7 +29,8 @@ machine check(
 
 public machine test_order_uses_scalar_identity_bytes()
     satisfies OrderTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     check("\x01\0\0\0\x04\x01\0\0\0\x02\0\x01\0\0\0\x02\x01", |err|::CODEC_OK);
     check("\x01\0\0\0\x04\x01\0\0\0\x02\x01\x01\0\0\0\x02\0", |err|::CODEC_ERR_NON_CANONICAL_ORDER);
     check("\x01\0\0\0\x05\x01\0\0\0\x02\x01\x01\0\0\0\x02\0", |err|::CODEC_OK);
@@ -36,7 +38,8 @@ public machine test_order_uses_scalar_identity_bytes()
 
 public machine test_order_requires_flat_connectives()
     satisfies OrderTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     check("\x03\0\0\0\x01\x02\x07\x02\0\0\0\0\0\0\0\x01\0\0\0", |err|::CODEC_OK);
     check("\x03\0\0\0\x02\x01\x0a\x02\0\0\0\0\0\0\0\x01\0\0\0", |err|::CODEC_ERR_NON_CANONICAL_ORDER);
     check("\x03\0\0\0\x01\x07\x01\0\0\0\0\0\0\0\x07\x01\0\0\0\x01\0\0\0", |err|::CODEC_ERR_NESTED_CONJUNCTION);
@@ -45,7 +48,8 @@ public machine test_order_requires_flat_connectives()
 
 public machine test_order_rebases_child_handles()
     satisfies OrderTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Two wrappers use distinct absolute handles. Equal inner terms still repeat.
     check("\x05\0\0\0\x01\x18\0\0\0\0\x01\x18\x02\0\0\0\x07\x02\0\0\0\x01\0\0\0\x03\0\0\0", |err|::CODEC_ERR_NON_CANONICAL_ORDER);
     check("\x05\0\0\0\x01\x18\0\0\0\0\x01\x1a\x02\0\0\0\x07\x02\0\0\0\x01\0\0\0\x03\0\0\0", |err|::CODEC_OK);
@@ -55,7 +59,8 @@ public machine test_order_rebases_child_handles()
 
 public machine test_ieee_field_order_uses_identity_and_path_values()
     satisfies OrderTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Roots 255 and 256 sort numerically. The same applies to field identities.
     check("\x01\0\0\0\x0b\x01\x01\xff\0\0\0\0\0\0\0\x01\0\0\0\x04\0\x01\0\0\0\0\0\0\x01\0\0\0\x04", |err|::CODEC_OK);
     check("\x01\0\0\0\x0b\x01\x01\0\x01\0\0\0\0\0\0\x01\0\0\0\x04\xff\0\0\0\0\0\0\0\x01\0\0\0\x04", |err|::CODEC_ERR_NON_CANONICAL_ORDER);
@@ -74,10 +79,11 @@ public machine test_ieee_field_order_uses_identity_and_path_values()
 
 public machine test_framing_errors_precede_order_errors()
     satisfies OrderTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // A reversed Boolean equality is followed by a wrapper missing its handle.
     let bytes: @[u8] = "\x02\0\0\0\x04\x01\0\0\0\x02\x01\x01\0\0\0\x02\0\x18";
-    mutable reader: |w|::WireReader;
+    mutable reader: |wire|::WireReader;
     let statement: |prop|::Statement = |tables|::read(@mutable reader, bytes, |tables|::Mode::Canonical);
     match statement.status == |err|::CODEC_ERR_UNEXPECTED_END {
         true -> {},
@@ -89,17 +95,18 @@ public machine test_framing_errors_precede_order_errors()
 
 public machine test_list_checks_each_clause_in_authored_order()
     satisfies OrderTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Falsehood before truth is a valid list. Ordering inside a disjunction
     // is checked only when a canonical predicate is required.
     let list: @[u8] = "\x02\0\0\0\x01\0\0\0\x02\x01\0\0\0\x01";
     let reversed: @[u8] = "\x02\0\0\0\x01\0\0\0\x02\x03\0\0\0\x02\x01\x0a\x02\0\0\0\0\0\0\0\x01\0\0\0";
-    mutable reader: |w|::WireReader;
-    let pair: |w|::ReadU64Result = |tables|::read_list(@mutable reader, list, |tables|::ListKind::Clauses);
+    mutable reader: |wire|::WireReader;
+    let pair: |wire|::ReadU64Result = |tables|::read_list(@mutable reader, list, |tables|::ListKind::Clauses);
     reader.offset = 0;
-    let framed: |w|::ReadU64Result = |tables|::read_list(@mutable reader, reversed, |tables|::ListKind::Claims);
+    let framed: |wire|::ReadU64Result = |tables|::read_list(@mutable reader, reversed, |tables|::ListKind::Claims);
     reader.offset = 0;
-    let canonical: |w|::ReadU64Result = |tables|::read_list(@mutable reader, reversed, |tables|::ListKind::Clauses);
+    let canonical: |wire|::ReadU64Result = |tables|::read_list(@mutable reader, reversed, |tables|::ListKind::Clauses);
     match pair.status == |err|::CODEC_OK && pair.value == 2 && framed.status == |err|::CODEC_OK && framed.value == 2 && canonical.status == |err|::CODEC_ERR_NON_CANONICAL_ORDER
             && canonical.value == 0 && reader.offset == reversed.length {
         true -> {},
@@ -111,7 +118,8 @@ public machine test_list_checks_each_clause_in_authored_order()
 
 public machine test_contract_sets_use_strict_checking_identity()
     satisfies OrderTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     check_set("\x02\0\0\0\x01\0\0\0\x01\x01\0\0\0\x02", |err|::CODEC_OK);
     check_set("\x02\0\0\0\x01\0\0\0\x02\x01\0\0\0\x01", |err|::CODEC_ERR_NON_CANONICAL_ORDER);
     check_set("\x02\0\0\0\x01\0\0\0\x02\x01\0\0\0\x02", |err|::CODEC_ERR_NON_CANONICAL_ORDER);
@@ -124,9 +132,10 @@ public machine test_contract_sets_use_strict_checking_identity()
         bytes: @[u8],
         expected: u8
     )
-        crashes? Trap {
-        mutable reader: |w|::WireReader;
-        let result: |w|::ReadU64Result = |tables|::read_list(@mutable reader, bytes, |tables|::ListKind::Set);
+        crashes? Trap
+    {
+        mutable reader: |wire|::WireReader;
+        let result: |wire|::ReadU64Result = |tables|::read_list(@mutable reader, bytes, |tables|::ListKind::Set);
         match result.status == expected && reader.offset == bytes.length {
             true -> {},
             false -> {

@@ -2,10 +2,10 @@
 // eligibility for selected AArch64 forms.
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/targets/target-aarch64/src/form_effects/` 1:1.
 
-use {compiler_foundation}/language-core/machine/native_arch.omg as na;
-use {backend_target}/target_profile.omg as tp;
-use model/float_sizes.omg as fs;
-use model/saturating_forms.omg as sat;
+use {compiler_foundation}/language-core/machine/native_arch.omg as native_architecture;
+use {backend_target}/target_profile.omg;
+use model/float_sizes.omg;
+use model/saturating_forms.omg;
 
 // Canonical AArch64 physical register unit and view IDs (pinned by `physical_model.omg`).
 public const UNIT_X0: u16 = 0u16;
@@ -167,7 +167,7 @@ public data OptHighBit [copy] {
 public data TableLoc [copy] {
     is_register: bool8;
     is_indirect: bool8;
-    reg: |na|::MachineRegister;
+    reg: |native_architecture|::MachineRegister;
     byte_size: u16;
     value_byte_offset: u16;
 }
@@ -417,7 +417,7 @@ public machine crash_declaration(
     pc_uses: UnitList
 ) -> FormEffectDeclaration {
     mutable empty4: [u16; 4];
-    let eff: EncodedFormEffects = EncodedFormEffects {
+    let effects: EncodedFormEffects = EncodedFormEffects {
         read_count: 0u8,
         reads: empty4,
         write_count: 0u8,
@@ -439,7 +439,7 @@ public machine crash_declaration(
         trap_behavior: TRAP_EXPLICIT_CRASH,
         barrier: BARRIER_CONTROL_FLOW,
         size: exact_size(4u16),
-        effects: eff
+        effects: effects
     }
 }
 
@@ -536,7 +536,7 @@ public machine atomic_fence_declaration(
     constraint_key: u32
 ) -> FormEffectDeclaration {
     mutable empty4: [u16; 4];
-    let eff: EncodedFormEffects = EncodedFormEffects {
+    let effects: EncodedFormEffects = EncodedFormEffects {
         read_count: 0u8,
         reads: empty4,
         write_count: 0u8,
@@ -558,7 +558,7 @@ public machine atomic_fence_declaration(
         trap_behavior: TRAP_NEVER,
         barrier: BARRIER_EXTERNAL_EFFECT,
         size: exact_size(4u16),
-        effects: eff
+        effects: effects
     }
 }
 
@@ -566,7 +566,7 @@ public machine memory_fence_declaration(
     constraint_key: u32
 ) -> FormEffectDeclaration {
     mutable empty4: [u16; 4];
-    let eff: EncodedFormEffects = EncodedFormEffects {
+    let effects: EncodedFormEffects = EncodedFormEffects {
         read_count: 0u8,
         reads: empty4,
         write_count: 0u8,
@@ -588,7 +588,7 @@ public machine memory_fence_declaration(
         trap_behavior: TRAP_NEVER,
         barrier: BARRIER_EXTERNAL_EFFECT,
         size: exact_size(4u16),
-        effects: eff
+        effects: effects
     }
 }
 
@@ -682,7 +682,7 @@ public machine atomic_effects(
     let retry: bool8 = atomic_retries_until_commit(operation);
     let compares: bool8 = operation == ATOMIC_OP_COMPARE_EXCHANGE || operation == ATOMIC_OP_COMPARE_EXCHANGE_ONCE;
     let in_c: u8 = atomic_input_count(operation);
-    let out_c: u8 = atomic_output_count(operation);
+    let output_c: u8 = atomic_output_count(operation);
     let ctrl: u8 = match retry {
         true -> CTRL_ATOMIC_RETRY_UNTIL_COMMIT,
         false -> CTRL_FALL_THROUGH
@@ -691,8 +691,8 @@ public machine atomic_effects(
     EncodedFormEffects {
         read_count: in_c,
         reads: seq_u16_4(0u16, in_c),
-        write_count: out_c,
-        writes: seq_u16_4(in_c as u16, out_c),
+        write_count: output_c,
+        writes: seq_u16_4(in_c as u16, output_c),
         uses: unit_list_empty(),
         defs: unit_list_empty(),
         clobbers: clobbers,
@@ -755,11 +755,11 @@ public machine floating_control_effects(
     restore: bool8
 ) -> EncodedFormEffects {
     mutable empty4: [u16; 4];
-    let defs: UnitList = match restore {
+    let definitions: UnitList = match restore {
         true -> unit_list_1(UNIT_FPCR),
         false -> unit_list_empty()
     };
-    let mem_tag: u8 = match restore {
+    let memory_tag: u8 = match restore {
         true -> MEM_READ_FRAME_STORAGE,
         false -> MEM_WRITE_FRAME_STORAGE
     };
@@ -769,9 +769,9 @@ public machine floating_control_effects(
         write_count: 0u8,
         writes: empty4,
         uses: unit_list_2(UNIT_SP, UNIT_FPCR),
-        defs: defs,
+        defs: definitions,
         clobbers: floating_control_clobbers(),
-        memory_tag: mem_tag,
+        memory_tag: memory_tag,
         memory_sp_or_ptr: VIEW_SP,
         memory_bytes: 8u16,
         memory_atomic_ordinal: 0u8,
@@ -808,7 +808,7 @@ public machine floating_control_declaration(
 public machine float_result_policy_clobbers(
     policy: u8
 ) -> UnitList {
-    transition policy == |fs|::FLOAT_POLICY_TRAPPING {
+    transition policy == |float_sizes|::FLOAT_POLICY_TRAPPING {
         true -> unit_list_3(UNIT_Q16_LO, UNIT_Q16_HI, UNIT_NZCV),
         false -> unit_list_5(UNIT_Q16_LO, UNIT_Q16_HI, UNIT_Q17_LO, UNIT_Q17_HI, UNIT_NZCV)
     }
@@ -820,7 +820,7 @@ public machine float_result_policy_effects(
 ) -> EncodedFormEffects
     requires operand_count <= 4u8
 {
-    let trapping: bool8 = policy == |fs|::FLOAT_POLICY_TRAPPING;
+    let trapping: bool8 = policy == |float_sizes|::FLOAT_POLICY_TRAPPING;
     let trap: u8 = match trapping {
         true -> TRAP_TRAPPING_INTEGER,
         false -> TRAP_NEVER
@@ -853,7 +853,7 @@ public machine float_result_policy_declaration(
 ) -> FormEffectDeclaration
     requires operand_count <= 4u8
 {
-    let trapping: bool8 = policy == |fs|::FLOAT_POLICY_TRAPPING;
+    let trapping: bool8 = policy == |float_sizes|::FLOAT_POLICY_TRAPPING;
     let trap: u8 = match trapping {
         true -> TRAP_TRAPPING_INTEGER,
         false -> TRAP_NEVER
@@ -868,7 +868,7 @@ public machine float_result_policy_declaration(
         memory_effect: MEM_NONE,
         trap_behavior: trap,
         barrier: barrier,
-        size: exact_size(|fs|::float_result_policy_size(policy)),
+        size: exact_size(|float_sizes|::float_result_policy_size(policy)),
         effects: float_result_policy_effects(policy, operand_count)
     }
 }
@@ -889,7 +889,7 @@ public machine ieee_float_is_trapping(
     op_kind: u8,
     trunc_domain: u8
 ) -> bool8 {
-    op_kind == |fs|::FLOAT_OP_TRUNCATE_TO_INTEGER && trunc_domain == |fs|::TRUNC_DOMAIN_TRAPPING
+    op_kind == |float_sizes|::FLOAT_OP_TRUNCATE_TO_INTEGER && trunc_domain == |float_sizes|::TRUNC_DOMAIN_TRAPPING
 }
 
 public machine ieee_float_effects(
@@ -951,7 +951,7 @@ public machine ieee_float_declaration(
         memory_effect: MEM_NONE,
         trap_behavior: trap,
         barrier: barrier,
-        size: exact_size(|fs|::ieee_float_arithmetic_size(op_kind, format, int_carrier, trunc_domain, cmp_op)),
+        size: exact_size(|float_sizes|::ieee_float_arithmetic_size(op_kind, format, int_carrier, trunc_domain, cmp_op)),
         effects: ieee_float_effects(op_kind, trunc_domain, operand_count)
     }
 }
@@ -978,7 +978,7 @@ public machine carrier_bits(
 public machine carrier_is_narrow(
     carrier: u8
 ) -> bool8 {
-    carrier != |sat|::SAT_CARRIER_I64 && carrier != |sat|::SAT_CARRIER_U64
+    carrier != |saturating_forms|::SAT_CARRIER_I64 && carrier != |saturating_forms|::SAT_CARRIER_U64
 }
 
 public machine trapping_source_count(
@@ -1002,18 +1002,18 @@ public machine trapping_conversion_high_bit(
     source_signed: bool8,
     carrier: u8
 ) -> OptHighBit {
-    let dst_signed: bool8 = |sat|::carrier_is_signed(carrier);
-    let outcome: OptHighBit = match (source_signed && carrier == |sat|::SAT_CARRIER_I64) || (!source_signed && carrier == |sat|::SAT_CARRIER_U64) {
+    let destination_signed: bool8 = |saturating_forms|::carrier_is_signed(carrier);
+    let outcome: OptHighBit = match (source_signed && carrier == |saturating_forms|::SAT_CARRIER_I64) || (!source_signed && carrier == |saturating_forms|::SAT_CARRIER_U64) {
         true -> OptHighBit { some: false, bit: 0u8 },
         false -> {
-            match source_signed && dst_signed {
+            match source_signed && destination_signed {
                 true -> OptHighBit { some: false, bit: 0u8 },
                 false -> {
-                    match source_signed && carrier == |sat|::SAT_CARRIER_U64 {
+                    match source_signed && carrier == |saturating_forms|::SAT_CARRIER_U64 {
                         true -> OptHighBit { some: true, bit: 63u8 },
                         false -> {
                             let bits: u8 = carrier_bits(carrier);
-                            match dst_signed {
+                            match destination_signed {
                                 true -> OptHighBit { some: true, bit: bits - 1u8 },
                                 false -> OptHighBit { some: true, bit: bits }
                             }
@@ -1032,7 +1032,7 @@ public machine trapping_byte_size(
     carrier: u8
 ) -> u16 {
     let narrow: bool8 = carrier_is_narrow(carrier);
-    let signed: bool8 = |sat|::carrier_is_signed(carrier);
+    let signed: bool8 = |saturating_forms|::carrier_is_signed(carrier);
     let words: u16 = trapping_word_count(operation, source_signed, carrier, narrow, signed);
     words * 4u16
 
@@ -1050,7 +1050,7 @@ public machine trapping_byte_size(
                 let hb: OptHighBit = trapping_conversion_high_bit(source_signed, carrier);
                 match {
                     hb.some && hb.bit == 63u8 -> 3u16,
-                    hb.some || (source_signed && carrier != |sat|::SAT_CARRIER_I64) -> 4u16,
+                    hb.some || (source_signed && carrier != |saturating_forms|::SAT_CARRIER_I64) -> 4u16,
                     _ -> 1u16
                 }
             },
@@ -1067,7 +1067,7 @@ public machine trapping_byte_size(
                             operation == TRAP_OP_MULTIPLY && !narrow && signed -> 5u16,
                             operation == TRAP_OP_MULTIPLY -> 4u16,
                             operation == TRAP_OP_DIVIDE || operation == TRAP_OP_REMAINDER -> {
-                                let ovf: u16 = match carrier == |sat|::SAT_CARRIER_I64 {
+                                let ovf: u16 = match carrier == |saturating_forms|::SAT_CARRIER_I64 {
                                     true -> 4u16,
                                     false ->
                                         match signed && narrow {
@@ -1134,10 +1134,10 @@ public machine trapping_declaration(
 // --- Hosted process / byte I/O (`form_effects/hosted/*.rs`) ---
 
 public machine hosted_exit_process_effects(
-    target: |tp|::NativeTarget
+    target: |target_profile|::NativeTarget
 ) -> EncodedFormEffects {
     mutable empty4: [u16; 4];
-    let clobbers: UnitList = match |tp|::native_target_eq(target, |tp|::target_macos_arm64()) {
+    let clobbers: UnitList = match |target_profile|::native_target_eq(target, |target_profile|::target_macos_arm64()) {
         true -> unit_list_3(UNIT_X0, UNIT_X16, UNIT_NZCV),
         false -> unit_list_3(UNIT_X0, UNIT_X8, UNIT_NZCV)
     };
@@ -1159,7 +1159,7 @@ public machine hosted_exit_process_effects(
 }
 
 public machine hosted_exit_process_declaration(
-    target: |tp|::NativeTarget,
+    target: |target_profile|::NativeTarget,
     constraint_key: u32
 ) -> FormEffectDeclaration {
     FormEffectDeclaration {
@@ -1174,9 +1174,9 @@ public machine hosted_exit_process_declaration(
 }
 
 public machine hosted_write_byte_size(
-    target: |tp|::NativeTarget
+    target: |target_profile|::NativeTarget
 ) -> SizeKnowledge {
-    let short_bytes: u16 = match |tp|::native_target_eq(target, |tp|::target_macos_arm64()) {
+    let short_bytes: u16 = match |target_profile|::native_target_eq(target, |target_profile|::target_macos_arm64()) {
         true -> 40u16,
         false -> 36u16
     };
@@ -1189,10 +1189,10 @@ public machine hosted_write_byte_size(
 }
 
 public machine hosted_write_byte_effects(
-    target: |tp|::NativeTarget
+    target: |target_profile|::NativeTarget
 ) -> EncodedFormEffects {
     mutable empty4: [u16; 4];
-    let clobbers: UnitList = match |tp|::native_target_eq(target, |tp|::target_macos_arm64()) {
+    let clobbers: UnitList = match |target_profile|::native_target_eq(target, |target_profile|::target_macos_arm64()) {
         true -> unit_list_5(UNIT_X0, UNIT_X1, UNIT_X2, UNIT_X16, UNIT_NZCV),
         false -> unit_list_5(UNIT_X0, UNIT_X1, UNIT_X2, UNIT_X8, UNIT_NZCV)
     };
@@ -1214,7 +1214,7 @@ public machine hosted_write_byte_effects(
 }
 
 public machine hosted_write_byte_declaration(
-    target: |tp|::NativeTarget,
+    target: |target_profile|::NativeTarget,
     constraint_key: u32
 ) -> FormEffectDeclaration {
     FormEffectDeclaration {
@@ -1231,12 +1231,12 @@ public machine hosted_write_byte_declaration(
 // --- Table dispatch address eligibility (`form_effects/table_call.rs`) ---
 
 machine loc_uses_table_scratch(
-    loc: TableLoc,
+    location: TableLoc,
     dispatch_only: bool8
 ) -> bool8 {
-    let direct: bool8 = loc.is_register || loc.is_indirect;
-    let is_x17: bool8 = direct && loc.reg.wire_class == |na|::REG_CLASS_AARCH64_X && loc.reg.index == 17u8;
-    let is_x16: bool8 = dispatch_only && direct && loc.reg.wire_class == |na|::REG_CLASS_AARCH64_X && loc.reg.index == 16u8;
+    let direct: bool8 = location.is_register || location.is_indirect;
+    let is_x17: bool8 = direct && location.reg.wire_class == |native_architecture|::REG_CLASS_AARCH64_X && location.reg.index == 17u8;
+    let is_x16: bool8 = dispatch_only && direct && location.reg.wire_class == |native_architecture|::REG_CLASS_AARCH64_X && location.reg.index == 16u8;
     is_x17 || is_x16
 }
 
@@ -1259,14 +1259,14 @@ public machine table_call_address(
             match span.len != 1u64 || span.start >= operand_locs.length {
                 true -> OptTableAddress { some: false, register: 0u8, byte_offset: 0u32 },
                 false -> {
-                    let loc: TableLoc = operand_locs[span.start];
-                    let valid: bool8 = loc.is_register && !loc.is_indirect && loc.reg.wire_class == |na|::REG_CLASS_AARCH64_X && loc.byte_size == 8u16
-                        && loc.value_byte_offset == 0u16 && loc.reg.index <= 30u8 && loc.reg.index != 17u8;
+                    let location: TableLoc = operand_locs[span.start];
+                    let valid: bool8 = location.is_register && !location.is_indirect && location.reg.wire_class == |native_architecture|::REG_CLASS_AARCH64_X
+                        && location.byte_size == 8u16 && location.value_byte_offset == 0u16 && location.reg.index <= 30u8 && location.reg.index != 17u8;
                     match !valid || any_param_scratch(param_locs, dispatch_only, 0u64) || any_indirect_result_scratch(result_locs, dispatch_only, 0u64) {
                         true -> OptTableAddress { some: false, register: 0u8, byte_offset: 0u32 },
                         false -> OptTableAddress {
                                 some: true,
-                                register: loc.reg.index,
+                                register: location.reg.index,
                                 byte_offset: byte_offset
                             }
                     }
@@ -1277,18 +1277,18 @@ public machine table_call_address(
     outcome
 
     machine any_param_scratch(
-        locs: @[TableLoc],
+        locations: @[TableLoc],
         dispatch_only: bool8,
-        loc_index: u64
+        location_index: u64
     ) -> bool8
-        requires loc_index <= locs.length
-        terminates by locs.length - loc_index
+        requires location_index <= locations.length
+        terminates by locations.length - location_index
     {
-        let outcome: bool8 = match loc_index < locs.length {
+        let outcome: bool8 = match location_index < locations.length {
             true -> {
-                match loc_uses_table_scratch(locs[loc_index], dispatch_only) {
+                match loc_uses_table_scratch(locations[location_index], dispatch_only) {
                     true -> true,
-                    false -> any_param_scratch(locs, dispatch_only, loc_index + 1u64)
+                    false -> any_param_scratch(locations, dispatch_only, location_index + 1u64)
                 }
             },
             false -> false
@@ -1297,19 +1297,19 @@ public machine table_call_address(
     }
 
     machine any_indirect_result_scratch(
-        locs: @[TableLoc],
+        locations: @[TableLoc],
         dispatch_only: bool8,
-        loc_index: u64
+        location_index: u64
     ) -> bool8
-        requires loc_index <= locs.length
-        terminates by locs.length - loc_index
+        requires location_index <= locations.length
+        terminates by locations.length - location_index
     {
-        let outcome: bool8 = match loc_index < locs.length {
+        let outcome: bool8 = match location_index < locations.length {
             true -> {
-                let loc: TableLoc = locs[loc_index];
-                match loc.is_indirect && loc_uses_table_scratch(loc, dispatch_only) {
+                let location: TableLoc = locations[location_index];
+                match location.is_indirect && loc_uses_table_scratch(location, dispatch_only) {
                     true -> true,
-                    false -> any_indirect_result_scratch(locs, dispatch_only, loc_index + 1u64)
+                    false -> any_indirect_result_scratch(locations, dispatch_only, location_index + 1u64)
                 }
             },
             false -> false

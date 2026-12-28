@@ -4,11 +4,11 @@
 // pool state, mailbox, inline fetch-add, and `WorkerTask` range dispatch.
 
 use worker_host.omg as whost;
-use {omega}/language/core/authority/filesystem_authority.omg as fsauth;
+use {omega}/language/core/authority/filesystem_authority.omg;
 use {omega}/language/core/concurrency/wait_wake.omg as core_wait;
 use {system}/cpu_topology/cpu_topology.omg as sys_topo;
-use {system}/thread/thread.omg as sys_thread;
-use {system}/wait_wake/wait_wake.omg as sys_wait;
+use {system}/thread/thread.omg as system_thread;
+use {system}/wait_wake/wait_wake.omg as system_wait_wake;
 use {system}/worker_pool/worker_pool_state.omg as sys_pool_state;
 
 public trait WorkerHostPureTests {
@@ -20,7 +20,7 @@ public trait WorkerHostSystemTests {
     machine run()
         blocks?
         terminates?
-        reaches |core_wait|::WaitWake + |fsauth|::FilesystemContentRead
+        reaches |core_wait|::WaitWake + |filesystem_authority|::FilesystemContentRead
         crashes? Trap
         crashes? Abort;
 }
@@ -38,7 +38,7 @@ machine require_true(
     }
 }
 
-public DeterministicTestThreadHost satisfies |sys_thread|::ThreadHost {
+public DeterministicTestThreadHost satisfies |system_thread|::ThreadHost {
     machine logical_cpu_count(
     ) -> u64
         reaches |core_wait|::WaitWake
@@ -75,7 +75,7 @@ public DeterministicTestThreadHost satisfies |sys_thread|::ThreadHost {
 public DeterministicTestCpuTopologyHost satisfies |sys_topo|::CpuTopologyHost {
     machine query(
     ) -> |sys_topo|::CpuTopology
-        reaches |core_wait|::WaitWake + |fsauth|::FilesystemContentRead
+        reaches |core_wait|::WaitWake + |filesystem_authority|::FilesystemContentRead
     {
         |sys_topo|::CpuTopology {
             physical_cores: 6u64,
@@ -89,7 +89,7 @@ public DeterministicTestCpuTopologyHost satisfies |sys_topo|::CpuTopologyHost {
     }
 }
 
-public DeterministicTestAtomicWaitWake satisfies |sys_wait|::AtomicWaitWake {
+public DeterministicTestAtomicWaitWake satisfies |system_wait_wake|::AtomicWaitWake {
     machine wait(
         word: @AtomicU64,
         expected: u64
@@ -139,14 +139,14 @@ public TestRangeAccumulateTask satisfies |sys_pool_state|::WorkerTask {
         pool: @|sys_pool_state|::WorkerPoolState,
         worker_id: u64,
         ticket: u64,
-        task_arg: u64
+        task_argument: u64
     )
         reaches none
         terminates?
     {
         let range: |sys_pool_state|::WorkerRange = |sys_pool_state|::range_for_ticket(pool, ticket);
         let item_count: u64 = range.end - range.start;
-        let _prev: u64 = pool.shared_accumulator.fetch_add(item_count *% task_arg, ReceivePublish);
+        let _previous: u64 = pool.shared_accumulator.fetch_add(item_count *% task_argument, ReceivePublish);
         let _unused_worker: u64 = worker_id;
     }
 }
@@ -186,7 +186,7 @@ public machine test_host_topology_thread_probes_and_worker_pool_dispatch()
     satisfies WorkerHostSystemTests::run
     blocks?
     terminates?
-    reaches |core_wait|::WaitWake + |fsauth|::FilesystemContentRead
+    reaches |core_wait|::WaitWake + |filesystem_authority|::FilesystemContentRead
     crashes? Trap
     crashes? Abort
 {

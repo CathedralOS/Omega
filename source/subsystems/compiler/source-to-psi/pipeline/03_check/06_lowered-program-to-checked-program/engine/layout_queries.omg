@@ -1,6 +1,6 @@
 use proofs/bounds/arithmetic/branch_bounds.omg;
 use {lowered_program_names}/lowered_types.omg;
-use {lowered_program_names}/lowered_program_ir.omg as lpir;
+use {lowered_program_names}/lowered_program_ir.omg as lowered_program;
 use {checked_program}/checked_program_verdict.omg as cverdict;
 
 machine valid_layout_query_type(
@@ -47,21 +47,22 @@ data SymbolicLength [copy] {
 }
 
 machine resolve_window_length(
-    program: @|lpir|::LoweredProgram,
+    program: @|lowered_program|::LoweredProgram,
     verdict: @|cverdict|::CheckedProgramVerdict,
     value: u32,
     is_length: bool8,
     allow_scalar: bool8
 ) -> SymbolicLength {
     let unchanged: SymbolicLength = SymbolicLength { value: value, is_length: is_length };
-    let outcome: SymbolicLength = match !is_length || value == |lpir|::VALUE_NONE {
+    let outcome: SymbolicLength = match !is_length || value == |lowered_program|::VALUE_NONE {
         true -> unchanged,
         false -> {
             let win_id: u64 = |branch_bounds|::unique_immutable_init(program, value) as u64;
             match {
-                win_id == 0u64 || win_id > program.insts.length || |lpir|::insts_at(program, win_id - 1u64).op != |lpir|::OP_COLLECTION_WINDOW -> unchanged,
+                win_id == 0u64 || win_id > program.insts.length || |lowered_program|::insts_at(program, win_id - 1u64).op != |lowered_program|::OP_COLLECTION_WINDOW ->
+                    unchanged,
                 _ -> {
-                    let win: |lpir|::LoweredInst = |lpir|::insts_at(program, win_id - 1u64);
+                    let win: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, win_id - 1u64);
                     let start: u32 = win.arg_b;
                     let end: u64 = win.imm_u64;
                     let start_zero: bool8 = start == 0u32 || ((start as u64) <= |cverdict|::MAX_CHECKED_VALUES && |cverdict|::range_known_at(
@@ -73,12 +74,12 @@ machine resolve_window_length(
                     ).maximum == 0i128);
                     match {
                         // Full view `@col[..]` or `@col[0..]` preserves the source collection's length.
-                        end == 0u64 && start_zero && win.arg_a != |lpir|::VALUE_NONE -> SymbolicLength { value: win.arg_a, is_length: true },
+                        end == 0u64 && start_zero && win.arg_a != |lowered_program|::VALUE_NONE -> SymbolicLength { value: win.arg_a, is_length: true },
                         !allow_scalar || end == 0u64 || end > program.insts.length || end > 4294967295u64 || (win_id - 1u64) >= |cverdict|::MAX_CHECKED_VALUES || (|cverdict|::window_end_at(verdict, win_id - 1u64) as u64) != end ->
                             unchanged,
                         // Prefix `@col[..end]` or `@col[0..end]` has exact u64 length `end`.
                         start_zero ->
-                            match |lpir|::insts_at(program, end - 1u64).type_id == |lowered_types|::TYPE_U64 {
+                            match |lowered_program|::insts_at(program, end - 1u64).type_id == |lowered_types|::TYPE_U64 {
                                 true -> SymbolicLength { value: end as u32, is_length: false },
                                 false -> unchanged
                             },
@@ -89,40 +90,36 @@ machine resolve_window_length(
                             match {
                                 end_init == 0u64 || end_init > program.insts.length || (end_init - 1u64) >= |cverdict|::exact_arithmetic_proved_len(verdict) ->
                                     unchanged,
-                                !|cverdict|::exact_arithmetic_proved_at(verdict, end_init - 1u64) || |lpir|::insts_at(program, end_init - 1u64).op != |lpir|::OP_ADD || |lpir|::insts_at(program, end_init - 1u64).imm_u64 != 0u64 || |lpir|::insts_at(program, end_init - 1u64).type_id != |lowered_types|::TYPE_U64 ->
+                                !|cverdict|::exact_arithmetic_proved_at(verdict, end_init - 1u64) || |lowered_program|::insts_at(program, end_init - 1u64).op != |lowered_program|::OP_ADD || |lowered_program|::insts_at(program, end_init - 1u64).imm_u64 != 0u64 || |lowered_program|::insts_at(program, end_init - 1u64).type_id != |lowered_types|::TYPE_U64 ->
                                     unchanged,
                                 _ -> {
-                                    let lhs: u32 = |lpir|::insts_at(program, end_init - 1u64).arg_a;
-                                    let rhs: u32 = |lpir|::insts_at(program, end_init - 1u64).arg_b;
+                                    let left_operand: u32 = |lowered_program|::insts_at(program, end_init - 1u64).arg_a;
+                                    let right_operand: u32 = |lowered_program|::insts_at(program, end_init - 1u64).arg_b;
                                     let start_local: u32 = |branch_bounds|::stable_local(program, start);
-                                    let start_idx: u64 = start as u64;
-                                    let lhs_idx: u64 = lhs as u64;
-                                    let rhs_idx: u64 = rhs as u64;
-                                    let lhs_fixed: bool8 = start_idx > 0u64 && start_idx <= program.insts.length && lhs_idx > 0u64 && lhs_idx <= program.insts.length
-                                        && |branch_bounds|::fixed_field(
+                                    let start_index: u64 = start as u64;
+                                    let left_operand_index: u64 = left_operand as u64;
+                                    let right_operand_index: u64 = right_operand as u64;
+                                    let left_operand_fixed: bool8 = start_index > 0u64 && start_index <= program.insts.length && left_operand_index > 0u64
+                                        && left_operand_index <= program.insts.length && |branch_bounds|::fixed_field(
                                         program,
-                                        |lpir|::insts_at(program, start_idx - 1u64),
-                                        |lpir|::insts_at(program, lhs_idx - 1u64)
+                                        |lowered_program|::insts_at(program, start_index - 1u64),
+                                        |lowered_program|::insts_at(program, left_operand_index - 1u64)
                                     );
-                                    let rhs_fixed: bool8 = start_idx > 0u64 && start_idx <= program.insts.length && rhs_idx > 0u64 && rhs_idx <= program.insts.length
-                                        && |branch_bounds|::fixed_field(
+                                    let right_operand_fixed: bool8 = start_index > 0u64 && start_index <= program.insts.length && right_operand_index > 0u64
+                                        && right_operand_index <= program.insts.length && |branch_bounds|::fixed_field(
                                         program,
-                                        |lpir|::insts_at(program, start_idx - 1u64),
-                                        |lpir|::insts_at(program, rhs_idx - 1u64)
+                                        |lowered_program|::insts_at(program, start_index - 1u64),
+                                        |lowered_program|::insts_at(program, right_operand_index - 1u64)
                                     );
-                                    let lhs_matches: bool8 = lhs == start || lhs_fixed || (start_local != |lpir|::LOCAL_NONE && |branch_bounds|::stable_local(
-                                        program,
-                                        lhs
-                                    ) == start_local);
-                                    let rhs_matches: bool8 = rhs == start || rhs_fixed || (start_local != |lpir|::LOCAL_NONE && |branch_bounds|::stable_local(
-                                        program,
-                                        rhs
-                                    ) == start_local);
+                                    let left_operand_matches: bool8 = left_operand == start || left_operand_fixed || (start_local != |lowered_program|::LOCAL_NONE
+                                        && |branch_bounds|::stable_local(program, left_operand) == start_local);
+                                    let right_operand_matches: bool8 = right_operand == start || right_operand_fixed || (start_local != |lowered_program|::LOCAL_NONE
+                                        && |branch_bounds|::stable_local(program, right_operand) == start_local);
                                     match {
-                                        lhs_matches && rhs != |lpir|::VALUE_NONE && (rhs as u64) <= program.insts.length && |lpir|::insts_at(program, (rhs as u64) - 1u64).type_id == |lowered_types|::TYPE_U64 ->
-                                            SymbolicLength { value: rhs, is_length: false },
-                                        rhs_matches && lhs != |lpir|::VALUE_NONE && (lhs as u64) <= program.insts.length && |lpir|::insts_at(program, (lhs as u64) - 1u64).type_id == |lowered_types|::TYPE_U64 ->
-                                            SymbolicLength { value: lhs, is_length: false },
+                                        left_operand_matches && right_operand != |lowered_program|::VALUE_NONE && (right_operand as u64) <= program.insts.length && |lowered_program|::insts_at(program, (right_operand as u64) - 1u64).type_id == |lowered_types|::TYPE_U64 ->
+                                            SymbolicLength { value: right_operand, is_length: false },
+                                        right_operand_matches && left_operand != |lowered_program|::VALUE_NONE && (left_operand as u64) <= program.insts.length && |lowered_program|::insts_at(program, (left_operand as u64) - 1u64).type_id == |lowered_types|::TYPE_U64 ->
+                                            SymbolicLength { value: left_operand, is_length: false },
                                         _ -> unchanged
                                     }
                                 }
@@ -153,7 +150,7 @@ data LayoutFrame [copy] {
 }
 
 machine composite_geometry(
-    program: @|lpir|::LoweredProgram,
+    program: @|lowered_program|::LoweredProgram,
     pool: @|lowered_types|::TypePool,
     subject: u32
 ) -> |lowered_types|::PrimitiveGeometry {
@@ -161,7 +158,7 @@ machine composite_geometry(
     eval_type(program, pool, @mutable frames[..], subject, 0u64, 1024u64)
 
     machine eval_type(
-        program: @|lpir|::LoweredProgram,
+        program: @|lowered_program|::LoweredProgram,
         pool: @|lowered_types|::TypePool,
         frames: @mutable [LayoutFrame],
         ty: u32,
@@ -184,16 +181,16 @@ machine composite_geometry(
                                 let kind: u8 = |lowered_types|::type_kind(pool, ty);
                                 match {
                                     kind == |lowered_types|::TY_KIND_ARRAY -> {
-                                        let elem_ty: u32 = |lowered_types|::type_data_a(pool, ty);
+                                        let element_type: u32 = |lowered_types|::type_data_a(pool, ty);
                                         let length: u64 = |lowered_types|::type_data_b(pool, ty) as u64;
                                         let next_frame: LayoutFrame = LayoutFrame { kind: LAYOUT_FRAME_ARRAY, length: length, .. };
                                         frames[depth] = next_frame;
-                                        eval_type(program, pool, frames, elem_ty, depth + 1u64, fuel - 1u64)
+                                        eval_type(program, pool, frames, element_type, depth + 1u64, fuel - 1u64)
                                     },
                                     kind == |lowered_types|::TY_KIND_DATA -> {
                                         let owner: u32 = |lowered_types|::type_data_a(pool, ty);
-                                        match |lpir|::record_for(program, owner) {
-                                            |lpir|::SourceRecord::Fields { first, count } -> {
+                                        match |lowered_program|::record_for(program, owner) {
+                                            |lowered_program|::SourceRecord::Fields { first, count } -> {
                                                 let next_frame: LayoutFrame = LayoutFrame {
                                                     kind: LAYOUT_FRAME_RECORD,
                                                     field_index: first as u64,
@@ -204,7 +201,7 @@ machine composite_geometry(
                                                 frames[depth] = next_frame;
                                                 advance_frame(program, pool, frames, depth, fuel - 1u64)
                                             },
-                                            |lpir|::SourceRecord::Cases { first, count } -> {
+                                            |lowered_program|::SourceRecord::Cases { first, count } -> {
                                                 let case_start: u64 = first as u64;
                                                 let case_count: u64 = count as u64;
                                                 match case_count >= 2u64 && case_start <= program.cases.length && case_count <= program.cases.length - case_start {
@@ -227,8 +224,8 @@ machine composite_geometry(
                                                     }
                                                 }
                                             },
-                                            |lpir|::SourceRecord::Opaque -> |lowered_types|::PrimitiveGeometry::Unknown,
-                                            |lpir|::SourceRecord::Absent -> |lowered_types|::PrimitiveGeometry::Unknown
+                                            |lowered_program|::SourceRecord::Opaque -> |lowered_types|::PrimitiveGeometry::Unknown,
+                                            |lowered_program|::SourceRecord::Absent -> |lowered_types|::PrimitiveGeometry::Unknown
                                         }
                                     },
                                     _ -> |lowered_types|::PrimitiveGeometry::Unknown
@@ -243,7 +240,7 @@ machine composite_geometry(
     }
 
     machine advance_frame(
-        program: @|lpir|::LoweredProgram,
+        program: @|lowered_program|::LoweredProgram,
         pool: @|lowered_types|::TypePool,
         frames: @mutable [LayoutFrame],
         frame_idx: u64,
@@ -270,7 +267,7 @@ machine composite_geometry(
                                 match frame.field_index < program.fields.length && frame.field_index < program.field_count {
                                     false -> |lowered_types|::PrimitiveGeometry::Unknown,
                                     true -> {
-                                        let entry: |lpir|::SourceField = |lpir|::fields_at(program, frame.field_index);
+                                        let entry: |lowered_program|::SourceField = |lowered_program|::fields_at(program, frame.field_index);
                                         match entry.erased {
                                             true -> {
                                                 frames[frame_idx].field_index = frame.field_index + 1u64;
@@ -290,7 +287,7 @@ machine composite_geometry(
                                 match frame.field_index < program.fields.length && frame.field_index < program.field_count {
                                     false -> |lowered_types|::PrimitiveGeometry::Unknown,
                                     true -> {
-                                        let entry: |lpir|::SourceField = |lpir|::fields_at(program, frame.field_index);
+                                        let entry: |lowered_program|::SourceField = |lowered_program|::fields_at(program, frame.field_index);
                                         match entry.erased {
                                             true -> {
                                                 frames[frame_idx].field_index = frame.field_index + 1u64;
@@ -305,11 +302,11 @@ machine composite_geometry(
                             false -> {
                                 match frame.case_pos < frame.case_count {
                                     true -> {
-                                        let case_idx: u64 = frame.case_start +| frame.case_pos;
-                                        match case_idx < program.cases.length && case_idx < program.case_count {
+                                        let case_index: u64 = frame.case_start +| frame.case_pos;
+                                        match case_index < program.cases.length && case_index < program.case_count {
                                             false -> |lowered_types|::PrimitiveGeometry::Unknown,
                                             true -> {
-                                                let variant: |lpir|::SourceCase = |lpir|::cases_at(program, case_idx);
+                                                let variant: |lowered_program|::SourceCase = |lowered_program|::cases_at(program, case_index);
                                                 frames[frame_idx].in_case = true;
                                                 frames[frame_idx].field_index = variant.first as u64;
                                                 frames[frame_idx].field_rem = variant.count as u64;
@@ -349,7 +346,7 @@ machine composite_geometry(
                                 match frame.field_index < program.fields.length && frame.field_index < program.field_count {
                                     false -> |lowered_types|::PrimitiveGeometry::Unknown,
                                     true -> {
-                                        let entry: |lpir|::SourceField = |lpir|::fields_at(program, frame.field_index);
+                                        let entry: |lowered_program|::SourceField = |lowered_program|::fields_at(program, frame.field_index);
                                         match entry.erased {
                                             true -> {
                                                 frames[frame_idx].field_index = frame.field_index + 1u64;
@@ -368,11 +365,11 @@ machine composite_geometry(
                                 };
                                 match frame.case_pos < frame.case_count {
                                     true -> {
-                                        let case_idx: u64 = frame.case_start +| frame.case_pos;
-                                        match case_idx < program.cases.length && case_idx < program.case_count {
+                                        let case_index: u64 = frame.case_start +| frame.case_pos;
+                                        match case_index < program.cases.length && case_index < program.case_count {
                                             false -> |lowered_types|::PrimitiveGeometry::Unknown,
                                             true -> {
-                                                let variant: |lpir|::SourceCase = |lpir|::cases_at(program, case_idx);
+                                                let variant: |lowered_program|::SourceCase = |lowered_program|::cases_at(program, case_index);
                                                 frames[frame_idx].max_end = updated_max_end;
                                                 frames[frame_idx].offset = frame.payload_offset;
                                                 frames[frame_idx].in_case = true;
@@ -406,7 +403,7 @@ machine composite_geometry(
     }
 
     machine apply_result(
-        program: @|lpir|::LoweredProgram,
+        program: @|lowered_program|::LoweredProgram,
         pool: @|lowered_types|::TypePool,
         frames: @mutable [LayoutFrame],
         depth: u64,
@@ -488,12 +485,12 @@ machine composite_geometry(
 }
 
 machine layout_query_interval(
-    program: @|lpir|::LoweredProgram,
+    program: @|lowered_program|::LoweredProgram,
     pool: @|lowered_types|::TypePool,
     operation: u8,
     queried_ty: u32
 ) -> |cverdict|::Interval {
-    let alignment: bool8 = operation == |lpir|::OP_ALIGN_OF;
+    let alignment: bool8 = operation == |lowered_program|::OP_ALIGN_OF;
     let outcome: |cverdict|::Interval = match composite_geometry(program, pool, queried_ty) {
         |lowered_types|::PrimitiveGeometry::Known { size, align } -> {
             let bytes: u64 = match alignment {

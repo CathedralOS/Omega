@@ -405,7 +405,7 @@ public machine validate_writeback_buffer(
             match !length_ok {
                 true -> WRITEBACK_VALIDATE_ERR_LENGTH_MISMATCH,
                 false -> {
-                    let cap_check: WritebackCaptureResult = classify_writeback_capture(WritebackCaptureSpec {
+                    let capacity_check: WritebackCaptureResult = classify_writeback_capture(WritebackCaptureSpec {
                         binding_kind: spec.binding_kind,
                         scope: spec.binding_scope,
                         presented_referent_valid: spec.presented_referent_valid,
@@ -416,10 +416,10 @@ public machine validate_writeback_buffer(
                         representation_view_length: spec.representation_view_length
                     });
                     let rep_window_ok: bool8 = spec.binding_kind != BYTE_BINDING_REPRESENTATION_MUTABLE || spec.representation_window_valid;
-                    match cap_check.status != WRITEBACK_CAPTURE_OK || !rep_window_ok {
+                    match capacity_check.status != WRITEBACK_CAPTURE_OK || !rep_window_ok {
                         true -> WRITEBACK_VALIDATE_ERR_BACKING_INVALID,
                         false ->
-                            match cap_check.captured_capacity != spec.binding_capacity {
+                            match capacity_check.captured_capacity != spec.binding_capacity {
                                 true -> WRITEBACK_VALIDATE_ERR_CAPACITY_DRIFT,
                                 false -> WRITEBACK_VALIDATE_OK
                             }
@@ -1036,15 +1036,15 @@ public machine parse_structural_field_binding_frame(
                     match before_field > 0u64 {
                         false -> StructuralFieldFrameParse { ok: true, field_identity: last.identity, .. },
                         true -> {
-                            let prev: BytePathSegment = path[before_field - 1u64];
-                            match prev.kind == BYTE_PATH_SEG_CASE {
+                            let previous: BytePathSegment = path[before_field - 1u64];
+                            match previous.kind == BYTE_PATH_SEG_CASE {
                                 true ->
                                     StructuralFieldFrameParse {
                                         ok: true,
                                         prefix_len: before_field - 1u64,
                                         field_identity: last.identity,
                                         has_case: true,
-                                        case_id: prev.identity
+                                        case_id: previous.identity
                                     },
                                 false -> StructuralFieldFrameParse {
                                         ok: true,

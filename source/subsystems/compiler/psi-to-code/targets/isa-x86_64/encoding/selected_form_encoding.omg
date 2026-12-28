@@ -4,10 +4,10 @@
 // foreign-call template encoders.
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/targets/isa-x86_64/src/selected_form_encoding/{emit.rs,control/,system/,hosted/,float_forms/,calls/}`.
 
-use {wire}/codec_bytes.omg as cb;
-use {backend_target}/target_profile.omg as tp;
-use {backend_target_x86_64}/entry/hosted_kernel.omg as thk;
-use float/ieee_float.omg as ifl;
+use {wire}/codec_bytes.omg;
+use {backend_target}/target_profile.omg;
+use {backend_target_x86_64}/entry/hosted_kernel.omg;
+use float/ieee_float.omg;
 
 public const X86_64_BYTE_LITERAL_ADDRESS_FIELD_OFFSET: u16 = 3u16;
 public const CALLBACK_RELOC_OFFSET: u16 = 3u16;
@@ -130,7 +130,7 @@ machine i32_to_le(
         true -> value as u32,
         false -> (4294967296i64 + value) as u32
     };
-    |cb|::u32_to_le_bytes(raw)
+    |codec_bytes|::u32_to_le_bytes(raw)
 }
 
 machine i8_to_u8(
@@ -145,16 +145,16 @@ machine i8_to_u8(
 }
 
 machine push1(
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     position: u64,
     b0: u8
 ) -> AppendResult
-    requires position <= out.length
-    ensures result.next_len <= out.length
+    requires position <= output_bytes.length
+    ensures result.next_len <= output_bytes.length
 {
-    let outcome: AppendResult = match position < out.length {
+    let outcome: AppendResult = match position < output_bytes.length {
         true -> {
-            out[position] = b0;
+            output_bytes[position] = b0;
             AppendResult { ok: true, next_len: position + 1u64 }
         },
         false -> AppendResult { ok: false, next_len: position }
@@ -163,18 +163,18 @@ machine push1(
 }
 
 machine push2(
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     position: u64,
     b0: u8,
     b1: u8
 ) -> AppendResult
-    requires position <= out.length
-    ensures result.next_len <= out.length
+    requires position <= output_bytes.length
+    ensures result.next_len <= output_bytes.length
 {
-    let outcome: AppendResult = match out.length >= 2u64 && position <= out.length - 2u64 {
+    let outcome: AppendResult = match output_bytes.length >= 2u64 && position <= output_bytes.length - 2u64 {
         true -> {
-            out[position] = b0;
-            out[position + 1u64] = b1;
+            output_bytes[position] = b0;
+            output_bytes[position + 1u64] = b1;
             AppendResult { ok: true, next_len: position + 2u64 }
         },
         false -> AppendResult { ok: false, next_len: position }
@@ -183,20 +183,20 @@ machine push2(
 }
 
 machine push3(
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     position: u64,
     b0: u8,
     b1: u8,
     b2: u8
 ) -> AppendResult
-    requires position <= out.length
-    ensures result.next_len <= out.length
+    requires position <= output_bytes.length
+    ensures result.next_len <= output_bytes.length
 {
-    let outcome: AppendResult = match out.length >= 3u64 && position <= out.length - 3u64 {
+    let outcome: AppendResult = match output_bytes.length >= 3u64 && position <= output_bytes.length - 3u64 {
         true -> {
-            out[position] = b0;
-            out[position + 1u64] = b1;
-            out[position + 2u64] = b2;
+            output_bytes[position] = b0;
+            output_bytes[position + 1u64] = b1;
+            output_bytes[position + 2u64] = b2;
             AppendResult { ok: true, next_len: position + 3u64 }
         },
         false -> AppendResult { ok: false, next_len: position }
@@ -205,22 +205,22 @@ machine push3(
 }
 
 machine push4(
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     position: u64,
     b0: u8,
     b1: u8,
     b2: u8,
     b3: u8
 ) -> AppendResult
-    requires position <= out.length
-    ensures result.next_len <= out.length
+    requires position <= output_bytes.length
+    ensures result.next_len <= output_bytes.length
 {
-    let outcome: AppendResult = match out.length >= 4u64 && position <= out.length - 4u64 {
+    let outcome: AppendResult = match output_bytes.length >= 4u64 && position <= output_bytes.length - 4u64 {
         true -> {
-            out[position] = b0;
-            out[position + 1u64] = b1;
-            out[position + 2u64] = b2;
-            out[position + 3u64] = b3;
+            output_bytes[position] = b0;
+            output_bytes[position + 1u64] = b1;
+            output_bytes[position + 2u64] = b2;
+            output_bytes[position + 3u64] = b3;
             AppendResult { ok: true, next_len: position + 4u64 }
         },
         false -> AppendResult { ok: false, next_len: position }
@@ -229,27 +229,27 @@ machine push4(
 }
 
 machine push_u32_le(
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     position: u64,
     value: u32
 ) -> AppendResult
-    requires position <= out.length
-    ensures result.next_len <= out.length
+    requires position <= output_bytes.length
+    ensures result.next_len <= output_bytes.length
 {
-    let bytes: [u8; 4] = |cb|::u32_to_le_bytes(value);
-    push4(out, position, bytes[0u64], bytes[1u64], bytes[2u64], bytes[3u64])
+    let bytes: [u8; 4] = |codec_bytes|::u32_to_le_bytes(value);
+    push4(output_bytes, position, bytes[0u64], bytes[1u64], bytes[2u64], bytes[3u64])
 }
 
 machine push_i32_le(
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     position: u64,
     value: i64
 ) -> AppendResult
-    requires position <= out.length && value >= -2147483648i64 && value <= 2147483647i64
-    ensures result.next_len <= out.length
+    requires position <= output_bytes.length && value >= -2147483648i64 && value <= 2147483647i64
+    ensures result.next_len <= output_bytes.length
 {
     let bytes: [u8; 4] = i32_to_le(value);
-    push4(out, position, bytes[0u64], bytes[1u64], bytes[2u64], bytes[3u64])
+    push4(output_bytes, position, bytes[0u64], bytes[1u64], bytes[2u64], bytes[3u64])
 }
 
 // ---- Core x86-64 encoding primitives (`emit.rs`) ----
@@ -309,23 +309,23 @@ public machine append_base_displacement(
             }
         }
     };
-    let first_value: AppendResult = push1(out, position, modrm(mode, register, base));
-    let outcome: AppendResult = match !first_value.ok {
-        true -> first_value,
+    let after_modrm: AppendResult = push1(out, position, modrm(mode, register, base));
+    let outcome: AppendResult = match !after_modrm.ok {
+        true -> after_modrm,
         false -> {
-            let second_value: AppendResult = match (base & 7u8) == 4u8 {
-                true -> push1(out, first_value.next_len, 36u8),
-                false -> first_value
+            let after_optional_sib: AppendResult = match (base & 7u8) == 4u8 {
+                true -> push1(out, after_modrm.next_len, 36u8),
+                false -> after_modrm
             };
-            match !second_value.ok {
-                true -> second_value,
+            match !after_optional_sib.ok {
+                true -> after_optional_sib,
                 false -> {
                     match mode == 0u8 {
-                        true -> second_value,
+                        true -> after_optional_sib,
                         false -> {
                             match mode == 1u8 && depth >= -128i64 && depth <= 127i64 {
-                                true -> push1(out, second_value.next_len, i8_to_u8(depth)),
-                                false -> push_i32_le(out, second_value.next_len, depth)
+                                true -> push1(out, after_optional_sib.next_len, i8_to_u8(depth)),
+                                false -> push_i32_le(out, after_optional_sib.next_len, depth)
                             }
                         }
                     }
@@ -408,16 +408,16 @@ public machine append_indexed_displacement(
         }
     };
     let sib: u8 = ((index & 7u8) << 3u8) | (base & 7u8);
-    let first_value: AppendResult = push2(out, position, modrm(mode, register, 4u8), sib);
-    let outcome: AppendResult = match !first_value.ok {
-        true -> first_value,
+    let after_modrm_and_sib: AppendResult = push2(out, position, modrm(mode, register, 4u8), sib);
+    let outcome: AppendResult = match !after_modrm_and_sib.ok {
+        true -> after_modrm_and_sib,
         false -> {
             match mode == 0u8 {
-                true -> first_value,
+                true -> after_modrm_and_sib,
                 false -> {
                     match mode == 1u8 {
-                        true -> push1(out, first_value.next_len, (offset & 255u32) as u8),
-                        false -> push_u32_le(out, first_value.next_len, offset)
+                        true -> push1(out, after_modrm_and_sib.next_len, (offset & 255u32) as u8),
+                        false -> push_u32_le(out, after_modrm_and_sib.next_len, offset)
                     }
                 }
             }
@@ -438,13 +438,13 @@ public machine append_indexed_byte_load(
     ensures result.next_len <= out.length
 {
     let rb: u8 = rex(false, value, index, base);
-    let first_value: AppendResult = match rb != 64u8 {
+    let after_rex_prefix: AppendResult = match rb != 64u8 {
         true -> push3(out, position, rb, 15u8, 182u8),
         false -> push2(out, position, 15u8, 182u8)
     };
-    transition !first_value.ok {
-        true -> first_value,
-        false -> append_indexed_displacement(out, first_value.next_len, value, base, index, offset)
+    transition !after_rex_prefix.ok {
+        true -> after_rex_prefix,
+        false -> append_indexed_displacement(out, after_rex_prefix.next_len, value, base, index, offset)
     }
 }
 
@@ -457,17 +457,17 @@ public machine append_boolean(
     requires position <= out.length && destination < 16u8 && condition < 16u8
     ensures result.next_len <= out.length
 {
-    let first_value: AppendResult = match destination >= 4u8 {
+    let byte_append_0: AppendResult = match destination >= 4u8 {
         true -> push4(out, position, 64u8 | (destination >> 3u8), 15u8, 144u8 | condition, 192u8 | (destination & 7u8)),
         false -> push3(out, position, 15u8, 144u8 | condition, 192u8 | (destination & 7u8))
     };
-    let outcome: AppendResult = match !first_value.ok {
-        true -> first_value,
+    let outcome: AppendResult = match !byte_append_0.ok {
+        true -> byte_append_0,
         false -> {
             let mask: u8 = 192u8 | ((destination & 7u8) << 3u8) | (destination & 7u8);
             match destination >= 4u8 {
-                true -> push4(out, first_value.next_len, 64u8 | ((destination >> 3u8) << 2u8) | (destination >> 3u8), 15u8, 182u8, mask),
-                false -> push3(out, first_value.next_len, 15u8, 182u8, mask)
+                true -> push4(out, byte_append_0.next_len, 64u8 | ((destination >> 3u8) << 2u8) | (destination >> 3u8), 15u8, 182u8, mask),
+                false -> push3(out, byte_append_0.next_len, 15u8, 182u8, mask)
             }
         }
     };
@@ -528,8 +528,8 @@ public machine assemble_labeled_stream_into(
     }
 
     machine patch_loop(
-        out: @mutable [u8],
-        total_len: u64,
+        output_bytes: @mutable [u8],
+        total_length: u64,
         ids: @[u8],
         offs: @[u64],
         label_count: u64,
@@ -538,30 +538,30 @@ public machine assemble_labeled_stream_into(
         patch_count: u64,
         index: u64
     ) -> AppendResult
-        requires total_len <= out.length
+        requires total_length <= output_bytes.length
             && label_count <= ids.length
             && label_count <= offs.length
             && patch_count <= p_offs.length
             && patch_count <= p_targets.length
             && index <= patch_count
-        ensures result.next_len <= out.length
+        ensures result.next_len <= output_bytes.length
         terminates by patch_count - index
     {
         let outcome: AppendResult = match index < patch_count {
             true -> {
                 let p_off: u64 = p_offs[index];
                 let found: AppendResult = find_label(ids, offs, label_count, 0u64, p_targets[index]);
-                match found.ok && out.length >= 4u64 && p_off <= out.length - 4u64 && found.next_len <= 2147483647u64 && p_off <= 2147483643u64 {
+                match found.ok && output_bytes.length >= 4u64 && p_off <= output_bytes.length - 4u64 && found.next_len <= 2147483647u64 && p_off <= 2147483643u64 {
                     true -> {
                         let rel: i64 = (found.next_len as i64) - ((p_off + 4u64) as i64);
                         let le: [u8; 4] = i32_to_le(rel);
-                        let _p: AppendResult = push4(out, p_off, le[0u64], le[1u64], le[2u64], le[3u64]);
-                        patch_loop(out, total_len, ids, offs, label_count, p_offs, p_targets, patch_count, index + 1u64)
+                        let _p: AppendResult = push4(output_bytes, p_off, le[0u64], le[1u64], le[2u64], le[3u64]);
+                        patch_loop(output_bytes, total_length, ids, offs, label_count, p_offs, p_targets, patch_count, index + 1u64)
                     },
                     false -> AppendResult { ok: false, next_len: 0u64 }
                 }
             },
-            false -> AppendResult { ok: true, next_len: total_len }
+            false -> AppendResult { ok: true, next_len: total_length }
         };
         outcome
     }
@@ -569,7 +569,7 @@ public machine assemble_labeled_stream_into(
     machine emit_loop(
         steps: @[LabeledStep],
         index: u64,
-        out: @mutable [u8],
+        output_bytes: @mutable [u8],
         position: u64,
         ids: @mutable [u8],
         offs: @mutable [u64],
@@ -579,119 +579,159 @@ public machine assemble_labeled_stream_into(
         p_count: u64
     ) -> AppendResult
         requires index <= steps.length
-            && position <= out.length
+            && position <= output_bytes.length
             && l_count <= ids.length
             && l_count <= offs.length
             && p_count <= p_offs.length
             && p_count <= p_targets.length
-        ensures result.next_len <= out.length
+        ensures result.next_len <= output_bytes.length
         terminates by steps.length - index
     {
         let selected_outcome: AppendResult = match index < steps.length {
             true -> {
-                let st: LabeledStep = steps[index];
-                match st.has_label && (l_count >= ids.length || l_count >= offs.length) {
+                let current_step: LabeledStep = steps[index];
+                match current_step.has_label && (l_count >= ids.length || l_count >= offs.length) {
                     true -> AppendResult { ok: false, next_len: 0u64 },
                     false -> {
-                        let next_lc: u64 = match st.has_label {
+                        let next_lc: u64 = match current_step.has_label {
                             true -> {
-                                ids[l_count] = st.label;
+                                ids[l_count] = current_step.label;
                                 offs[l_count] = position;
                                 l_count + 1u64
                             },
                             false -> l_count
                         };
                         match {
-                            st.kind == STEP_SELF_CLEAR -> {
-                                match st.r0 >= 16u8 {
+                            current_step.kind == STEP_SELF_CLEAR -> {
+                                match current_step.r0 >= 16u8 {
                                     true -> AppendResult { ok: false, next_len: 0u64 },
                                     false -> {
-                                        let range_value: AppendResult = append_self_clear(out, position, st.r0);
+                                        let range_value: AppendResult = append_self_clear(output_bytes, position, current_step.r0);
                                         match range_value.ok {
-                                            true -> emit_loop(steps, index + 1u64, out, range_value.next_len, ids, offs, next_lc, p_offs, p_targets, p_count),
+                                            true ->
+                                                emit_loop(
+                                                    steps,
+                                                    index + 1u64,
+                                                    output_bytes,
+                                                    range_value.next_len,
+                                                    ids,
+                                                    offs,
+                                                    next_lc,
+                                                    p_offs,
+                                                    p_targets,
+                                                    p_count
+                                                ),
                                             false -> AppendResult { ok: false, next_len: 0u64 }
                                         }
                                     }
                                 }
                             },
-                            st.kind == STEP_INC -> {
-                                match st.r0 >= 16u8 {
+                            current_step.kind == STEP_INC -> {
+                                match current_step.r0 >= 16u8 {
                                     true -> AppendResult { ok: false, next_len: 0u64 },
                                     false -> {
-                                        let right_value: AppendResult = append_inc(out, position, st.r0);
+                                        let right_value: AppendResult = append_inc(output_bytes, position, current_step.r0);
                                         match right_value.ok {
-                                            true -> emit_loop(steps, index + 1u64, out, right_value.next_len, ids, offs, next_lc, p_offs, p_targets, p_count),
+                                            true ->
+                                                emit_loop(
+                                                    steps,
+                                                    index + 1u64,
+                                                    output_bytes,
+                                                    right_value.next_len,
+                                                    ids,
+                                                    offs,
+                                                    next_lc,
+                                                    p_offs,
+                                                    p_targets,
+                                                    p_count
+                                                ),
                                             false -> AppendResult { ok: false, next_len: 0u64 }
                                         }
                                     }
                                 }
                             },
-                            st.kind == STEP_SELF_TEST -> {
-                                match st.r0 >= 16u8 {
+                            current_step.kind == STEP_SELF_TEST -> {
+                                match current_step.r0 >= 16u8 {
                                     true -> AppendResult { ok: false, next_len: 0u64 },
                                     false -> {
-                                        let row: AppendResult = append_self_test(out, position, st.r0);
+                                        let row: AppendResult = append_self_test(output_bytes, position, current_step.r0);
                                         match row.ok {
-                                            true -> emit_loop(steps, index + 1u64, out, row.next_len, ids, offs, next_lc, p_offs, p_targets, p_count),
+                                            true -> emit_loop(steps, index + 1u64, output_bytes, row.next_len, ids, offs, next_lc, p_offs, p_targets, p_count),
                                             false -> AppendResult { ok: false, next_len: 0u64 }
                                         }
                                     }
                                 }
                             },
-                            st.kind == STEP_RR64 -> {
-                                match st.r0 >= 16u8 || st.r1 >= 16u8 || st.imm_or_cc > 255u32 {
+                            current_step.kind == STEP_RR64 -> {
+                                match current_step.r0 >= 16u8 || current_step.r1 >= 16u8 || current_step.imm_or_cc > 255u32 {
                                     true -> AppendResult { ok: false, next_len: 0u64 },
                                     false -> {
-                                        let remainder: AppendResult = append_rr64(out, position, st.imm_or_cc as u8, st.r0, st.r1);
+                                        let remainder: AppendResult = append_rr64(
+                                            output_bytes,
+                                            position,
+                                            current_step.imm_or_cc as u8,
+                                            current_step.r0,
+                                            current_step.r1
+                                        );
                                         match remainder.ok {
-                                            true -> emit_loop(steps, index + 1u64, out, remainder.next_len, ids, offs, next_lc, p_offs, p_targets, p_count),
+                                            true ->
+                                                emit_loop(steps, index + 1u64, output_bytes, remainder.next_len, ids, offs, next_lc, p_offs, p_targets, p_count),
                                             false -> AppendResult { ok: false, next_len: 0u64 }
                                         }
                                     }
                                 }
                             },
-                            st.kind == STEP_INDEXED_BYTE_LOAD -> {
-                                match st.r0 >= 16u8 || st.r1 >= 16u8 || st.r2 >= 16u8 {
+                            current_step.kind == STEP_INDEXED_BYTE_LOAD -> {
+                                match current_step.r0 >= 16u8 || current_step.r1 >= 16u8 || current_step.r2 >= 16u8 {
                                     true -> AppendResult { ok: false, next_len: 0u64 },
                                     false -> {
-                                        let outcome: AppendResult = append_indexed_byte_load(out, position, st.r0, st.r1, st.r2, st.imm_or_cc);
+                                        let outcome: AppendResult = append_indexed_byte_load(
+                                            output_bytes,
+                                            position,
+                                            current_step.r0,
+                                            current_step.r1,
+                                            current_step.r2,
+                                            current_step.imm_or_cc
+                                        );
                                         match outcome.ok {
-                                            true -> emit_loop(steps, index + 1u64, out, outcome.next_len, ids, offs, next_lc, p_offs, p_targets, p_count),
+                                            true ->
+                                                emit_loop(steps, index + 1u64, output_bytes, outcome.next_len, ids, offs, next_lc, p_offs, p_targets, p_count),
                                             false -> AppendResult { ok: false, next_len: 0u64 }
                                         }
                                     }
                                 }
                             },
-                            st.kind == STEP_BOOLEAN -> {
-                                match st.r0 >= 16u8 || st.imm_or_cc >= 16u32 {
+                            current_step.kind == STEP_BOOLEAN -> {
+                                match current_step.r0 >= 16u8 || current_step.imm_or_cc >= 16u32 {
                                     true -> AppendResult { ok: false, next_len: 0u64 },
                                     false -> {
-                                        let value_r: AppendResult = append_boolean(out, position, st.r0, st.imm_or_cc as u8);
+                                        let value_r: AppendResult = append_boolean(output_bytes, position, current_step.r0, current_step.imm_or_cc as u8);
                                         match value_r.ok {
-                                            true -> emit_loop(steps, index + 1u64, out, value_r.next_len, ids, offs, next_lc, p_offs, p_targets, p_count),
+                                            true ->
+                                                emit_loop(steps, index + 1u64, output_bytes, value_r.next_len, ids, offs, next_lc, p_offs, p_targets, p_count),
                                             false -> AppendResult { ok: false, next_len: 0u64 }
                                         }
                                     }
                                 }
                             },
-                            st.kind == STEP_JCC_REL32 -> {
-                                match p_count >= p_offs.length || p_count >= p_targets.length || st.imm_or_cc > 255u32 {
+                            current_step.kind == STEP_JCC_REL32 -> {
+                                match p_count >= p_offs.length || p_count >= p_targets.length || current_step.imm_or_cc > 255u32 {
                                     true -> AppendResult { ok: false, next_len: 0u64 },
                                     false -> {
-                                        let first_value: AppendResult = push2(out, position, 15u8, st.imm_or_cc as u8);
-                                        match !first_value.ok {
+                                        let after_st_immediate_or_cc: AppendResult = push2(output_bytes, position, 15u8, current_step.imm_or_cc as u8);
+                                        match !after_st_immediate_or_cc.ok {
                                             true -> AppendResult { ok: false, next_len: 0u64 },
                                             false -> {
-                                                p_offs[p_count] = first_value.next_len;
-                                                p_targets[p_count] = st.target_label;
-                                                let second_value: AppendResult = push4(out, first_value.next_len, 0u8, 0u8, 0u8, 0u8);
-                                                match second_value.ok {
+                                                p_offs[p_count] = after_st_immediate_or_cc.next_len;
+                                                p_targets[p_count] = current_step.target_label;
+                                                let appended_bytes_1: AppendResult = push4(output_bytes, after_st_immediate_or_cc.next_len, 0u8, 0u8, 0u8, 0u8);
+                                                match appended_bytes_1.ok {
                                                     true ->
                                                         emit_loop(
                                                             steps,
                                                             index + 1u64,
-                                                            out,
-                                                            second_value.next_len,
+                                                            output_bytes,
+                                                            appended_bytes_1.next_len,
                                                             ids,
                                                             offs,
                                                             next_lc,
@@ -706,23 +746,23 @@ public machine assemble_labeled_stream_into(
                                     }
                                 }
                             },
-                            st.kind == STEP_JMP_REL32 -> {
+                            current_step.kind == STEP_JMP_REL32 -> {
                                 match p_count >= p_offs.length || p_count >= p_targets.length {
                                     true -> AppendResult { ok: false, next_len: 0u64 },
                                     false -> {
-                                        let low_word: AppendResult = push1(out, position, 233u8);
+                                        let low_word: AppendResult = push1(output_bytes, position, 233u8);
                                         match !low_word.ok {
                                             true -> AppendResult { ok: false, next_len: 0u64 },
                                             false -> {
                                                 p_offs[p_count] = low_word.next_len;
-                                                p_targets[p_count] = st.target_label;
-                                                let high_word: AppendResult = push4(out, low_word.next_len, 0u8, 0u8, 0u8, 0u8);
+                                                p_targets[p_count] = current_step.target_label;
+                                                let high_word: AppendResult = push4(output_bytes, low_word.next_len, 0u8, 0u8, 0u8, 0u8);
                                                 match high_word.ok {
                                                     true ->
                                                         emit_loop(
                                                             steps,
                                                             index + 1u64,
-                                                            out,
+                                                            output_bytes,
                                                             high_word.next_len,
                                                             ids,
                                                             offs,
@@ -743,7 +783,7 @@ public machine assemble_labeled_stream_into(
                     }
                 }
             },
-            false -> patch_loop(out, position, ids, offs, l_count, p_offs, p_targets, p_count, 0u64)
+            false -> patch_loop(output_bytes, position, ids, offs, l_count, p_offs, p_targets, p_count, 0u64)
         };
         selected_outcome
     }
@@ -787,9 +827,9 @@ public machine validate_jump(
     displacement: i64,
     bytes: @[u8]
 ) -> bool8 {
-    let enc: SmallForm = encode_jump(displacement);
-    enc.ok && bytes.length == 5u64 && bytes[0u64] == enc.bytes[0u64] && bytes[1u64] == enc.bytes[1u64] && bytes[2u64] == enc.bytes[2u64] && bytes[3u64] == enc.bytes[3u64]
-        && bytes[4u64] == enc.bytes[4u64]
+    let encoded_form: SmallForm = encode_jump(displacement);
+    encoded_form.ok && bytes.length == 5u64 && bytes[0u64] == encoded_form.bytes[0u64] && bytes[1u64] == encoded_form.bytes[1u64] && bytes[2u64] == encoded_form.bytes[2u64]
+        && bytes[3u64] == encoded_form.bytes[3u64] && bytes[4u64] == encoded_form.bytes[4u64]
 }
 
 public machine encode_branch(
@@ -865,16 +905,17 @@ public machine validate_branch(
 ) -> u8
     requires cc < 16u8
 {
-    let enc: SmallForm = encode_branch(cc, near, displacement);
-    let outcome: u8 = match !enc.ok {
-        true -> enc.error,
+    let encoded_form: SmallForm = encode_branch(cc, near, displacement);
+    let outcome: u8 = match !encoded_form.ok {
+        true -> encoded_form.error,
         false -> {
             match near {
                 true -> {
-                    match bytes.length != 6u64 || bytes[0u64] != enc.bytes[0u64] || bytes[1u64] != enc.bytes[1u64] {
+                    match bytes.length != 6u64 || bytes[0u64] != encoded_form.bytes[0u64] || bytes[1u64] != encoded_form.bytes[1u64] {
                         true -> FORM_ERR_MALFORMED,
                         false -> {
-                            match bytes[2u64] == enc.bytes[2u64] && bytes[3u64] == enc.bytes[3u64] && bytes[4u64] == enc.bytes[4u64] && bytes[5u64] == enc.bytes[5u64] {
+                            match bytes[2u64] == encoded_form.bytes[2u64] && bytes[3u64] == encoded_form.bytes[3u64] && bytes[4u64] == encoded_form.bytes[4u64]
+                                    && bytes[5u64] == encoded_form.bytes[5u64] {
                                 true -> FORM_OK,
                                 false -> FORM_ERR_MISMATCH
                             }
@@ -882,10 +923,10 @@ public machine validate_branch(
                     }
                 },
                 false -> {
-                    match bytes.length != 2u64 || bytes[0u64] != enc.bytes[0u64] {
+                    match bytes.length != 2u64 || bytes[0u64] != encoded_form.bytes[0u64] {
                         true -> FORM_ERR_MALFORMED,
                         false -> {
-                            match bytes[1u64] == enc.bytes[1u64] {
+                            match bytes[1u64] == encoded_form.bytes[1u64] {
                                 true -> FORM_OK,
                                 false -> FORM_ERR_MISMATCH
                             }
@@ -932,25 +973,25 @@ public machine encode_memory_fence(
 }
 
 machine atomic_append_mem_modrm(
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     position: u64,
     register: u8,
     base: u8
 ) -> AppendResult
-    requires position <= out.length && register < 16u8 && base < 16u8
-    ensures result.next_len <= out.length
+    requires position <= output_bytes.length && register < 16u8 && base < 16u8
+    ensures result.next_len <= output_bytes.length
 {
-    let first_value: AppendResult = push1(out, position, modrm(2u8, register, base));
-    let outcome: AppendResult = match !first_value.ok {
-        true -> first_value,
+    let after_modrm: AppendResult = push1(output_bytes, position, modrm(2u8, register, base));
+    let outcome: AppendResult = match !after_modrm.ok {
+        true -> after_modrm,
         false -> {
-            let second_value: AppendResult = match (base & 7u8) == 4u8 {
-                true -> push1(out, first_value.next_len, 36u8),
-                false -> first_value
+            let after_optional_sib: AppendResult = match (base & 7u8) == 4u8 {
+                true -> push1(output_bytes, after_modrm.next_len, 36u8),
+                false -> after_modrm
             };
-            match !second_value.ok {
-                true -> second_value,
-                false -> push4(out, second_value.next_len, 0u8, 0u8, 0u8, 0u8)
+            match !after_optional_sib.ok {
+                true -> after_optional_sib,
+                false -> push4(output_bytes, after_optional_sib.next_len, 0u8, 0u8, 0u8, 0u8)
             }
         }
     };
@@ -958,7 +999,7 @@ machine atomic_append_mem_modrm(
 }
 
 machine atomic_append_prefixes(
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     position: u64,
     bits: u16,
     locked: bool8,
@@ -967,27 +1008,27 @@ machine atomic_append_prefixes(
     register: u8,
     base: u8
 ) -> AppendResult
-    requires position <= out.length && register < 16u8 && base < 16u8
-    ensures result.next_len <= out.length
+    requires position <= output_bytes.length && register < 16u8 && base < 16u8
+    ensures result.next_len <= output_bytes.length
 {
-    let first_value: AppendResult = match operand_sized && bits == 16u16 {
-        true -> push1(out, position, 102u8),
+    let byte_append_0: AppendResult = match operand_sized && bits == 16u16 {
+        true -> push1(output_bytes, position, 102u8),
         false -> AppendResult { ok: true, next_len: position }
     };
-    let outcome: AppendResult = match !first_value.ok {
-        true -> first_value,
+    let outcome: AppendResult = match !byte_append_0.ok {
+        true -> byte_append_0,
         false -> {
-            let second_value: AppendResult = match locked {
-                true -> push1(out, first_value.next_len, 240u8),
-                false -> first_value
+            let after_lock_prefix: AppendResult = match locked {
+                true -> push1(output_bytes, byte_append_0.next_len, 240u8),
+                false -> byte_append_0
             };
-            match !second_value.ok {
-                true -> second_value,
+            match !after_lock_prefix.ok {
+                true -> after_lock_prefix,
                 false -> {
                     let pointer: u8 = rex(wide, register, 0u8, base);
                     match pointer != 64u8 || bits == 8u16 {
-                        true -> push1(out, second_value.next_len, pointer),
-                        false -> second_value
+                        true -> push1(output_bytes, after_lock_prefix.next_len, pointer),
+                        false -> after_lock_prefix
                     }
                 }
             }
@@ -997,31 +1038,31 @@ machine atomic_append_prefixes(
 }
 
 machine atomic_append_load(
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     position: u64,
     bits: u16,
     destination: u8,
     base: u8
 ) -> AppendResult
-    requires position <= out.length && destination < 16u8 && base < 16u8
-    ensures result.next_len <= out.length
+    requires position <= output_bytes.length && destination < 16u8 && base < 16u8
+    ensures result.next_len <= output_bytes.length
 {
-    let first_value: AppendResult = atomic_append_prefixes(out, position, bits, false, false, bits != 32u16, destination, base);
-    let outcome: AppendResult = match !first_value.ok {
-        true -> first_value,
+    let after_atomic_append_prefixes: AppendResult = atomic_append_prefixes(output_bytes, position, bits, false, false, bits != 32u16, destination, base);
+    let outcome: AppendResult = match !after_atomic_append_prefixes.ok {
+        true -> after_atomic_append_prefixes,
         false -> {
-            let second_value: AppendResult = match bits == 8u16 {
-                true -> push2(out, first_value.next_len, 15u8, 182u8),
+            let byte_append_1: AppendResult = match bits == 8u16 {
+                true -> push2(output_bytes, after_atomic_append_prefixes.next_len, 15u8, 182u8),
                 false -> {
                     match bits == 16u16 {
-                        true -> push2(out, first_value.next_len, 15u8, 183u8),
-                        false -> push1(out, first_value.next_len, 139u8)
+                        true -> push2(output_bytes, after_atomic_append_prefixes.next_len, 15u8, 183u8),
+                        false -> push1(output_bytes, after_atomic_append_prefixes.next_len, 139u8)
                     }
                 }
             };
-            match !second_value.ok {
-                true -> second_value,
-                false -> atomic_append_mem_modrm(out, second_value.next_len, destination, base)
+            match !byte_append_1.ok {
+                true -> byte_append_1,
+                false -> atomic_append_mem_modrm(output_bytes, byte_append_1.next_len, destination, base)
             }
         }
     };
@@ -1409,17 +1450,17 @@ public machine encode_atomic(
 // ---- Hosted forms (`hosted/hosted_exit_process.rs`, `hosted/hosted_write_byte.rs`) ----
 
 public machine encode_hosted_exit_process(
-    target: |tp|::NativeTarget,
+    target: |target_profile|::NativeTarget,
     register: u8
 ) -> HostedExitEncoded {
-    let sys: |thk|::OptU32 = |thk|::hosted_exit_syscall_number(target);
+    let sys: |hosted_kernel|::OptU32 = |hosted_kernel|::hosted_exit_syscall_number(target);
     let outcome: HostedExitEncoded = match !sys.some || register >= 16u8 || register == 4u8 {
         true -> HostedExitEncoded {
                 ok: false,
                 bytes: [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8]
             },
         false -> {
-            let slice: [u8; 4] = |cb|::u32_to_le_bytes(sys.value);
+            let slice: [u8; 4] = |codec_bytes|::u32_to_le_bytes(sys.value);
             HostedExitEncoded {
                 ok: true,
                 bytes: [
@@ -1443,14 +1484,14 @@ public machine encode_hosted_exit_process(
 }
 
 public machine encode_hosted_write_byte(
-    target: |tp|::NativeTarget,
+    target: |target_profile|::NativeTarget,
     register: u8,
     displacement: i64,
     out: @mutable [u8]
 ) -> AppendResult
     ensures result.next_len <= out.length
 {
-    let key: |thk|::OptHostedKernel = |thk|::hosted_kernel(target);
+    let key: |hosted_kernel|::OptHostedKernel = |hosted_kernel|::hosted_kernel(target);
     let outcome: AppendResult = match !key.some || register >= 16u8 || register == 4u8 || displacement < 0i64 || displacement > 2147483647i64
             || out.length < 40u64 {
         true -> AppendResult { ok: false, next_len: 0u64 },
@@ -1458,8 +1499,8 @@ public machine encode_hosted_write_byte(
             match key.value.carry_reports_failure && out.length < 42u64 {
                 true -> AppendResult { ok: false, next_len: 0u64 },
                 false -> {
-                    let depth: [u8; 4] = |cb|::u32_to_le_bytes(displacement as u32);
-                    let width: [u8; 4] = |cb|::u32_to_le_bytes(key.value.write);
+                    let depth: [u8; 4] = |codec_bytes|::u32_to_le_bytes(displacement as u32);
+                    let width: [u8; 4] = |codec_bytes|::u32_to_le_bytes(key.value.write);
                     out[0u64] = 64u8 | ((register >> 3u8) << 2u8);
                     out[1u64] = 136u8;
                     out[2u64] = 132u8 | ((register & 7u8) << 3u8);
@@ -1585,21 +1626,21 @@ public machine validate_float_bits(
 ) -> u8
     requires float_reg < 16u8 && bits_reg < 16u8
 {
-    let enc: SmallForm = encode_float_bits(float_reg, bits_reg, to_bits, wide);
+    let encoded_form: SmallForm = encode_float_bits(float_reg, bits_reg, to_bits, wide);
     let outcome: u8 = match bytes.length == 0u64 || (bytes[0u64] != 196u8 && bytes[0u64] != 197u8) {
         true -> FORM_ERR_MALFORMED,
         false -> {
-            match enc.len == 4u8 {
+            match encoded_form.len == 4u8 {
                 true -> {
-                    match bytes.length == 4u64 && bytes[0u64] == enc.bytes[0u64] && bytes[1u64] == enc.bytes[1u64] && bytes[2u64] == enc.bytes[2u64]
-                            && bytes[3u64] == enc.bytes[3u64] {
+                    match bytes.length == 4u64 && bytes[0u64] == encoded_form.bytes[0u64] && bytes[1u64] == encoded_form.bytes[1u64] && bytes[2u64] == encoded_form.bytes[2u64]
+                            && bytes[3u64] == encoded_form.bytes[3u64] {
                         true -> FORM_OK,
                         false -> FORM_ERR_MISMATCH
                     }
                 },
                 false -> {
-                    match bytes.length == 5u64 && bytes[0u64] == enc.bytes[0u64] && bytes[1u64] == enc.bytes[1u64] && bytes[2u64] == enc.bytes[2u64]
-                            && bytes[3u64] == enc.bytes[3u64] && bytes[4u64] == enc.bytes[4u64] {
+                    match bytes.length == 5u64 && bytes[0u64] == encoded_form.bytes[0u64] && bytes[1u64] == encoded_form.bytes[1u64] && bytes[2u64] == encoded_form.bytes[2u64]
+                            && bytes[3u64] == encoded_form.bytes[3u64] && bytes[4u64] == encoded_form.bytes[4u64] {
                         true -> FORM_OK,
                         false -> FORM_ERR_MISMATCH
                     }
@@ -1613,9 +1654,9 @@ public machine validate_float_bits(
 public machine encode_floating_control(
     restore: bool8,
     displacement: i64
-) -> |ifl|::MxcsrEncoded {
-    let outcome: |ifl|::MxcsrEncoded = match displacement < 0i64 || displacement > 2147483647i64 || (displacement % 8i64) != 0i64 {
-        true -> |ifl|::MxcsrEncoded {
+) -> |ieee_float|::MxcsrEncoded {
+    let outcome: |ieee_float|::MxcsrEncoded = match displacement < 0i64 || displacement > 2147483647i64 || (displacement % 8i64) != 0i64 {
+        true -> |ieee_float|::MxcsrEncoded {
                 ok: false,
                 len: 0u8,
                 bytes: [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8]
@@ -1623,8 +1664,8 @@ public machine encode_floating_control(
         false -> {
             let offset: u32 = displacement as u32;
             match restore {
-                true -> |ifl|::encode_ldmxcsr_rsp_displacement(offset),
-                false -> |ifl|::encode_stmxcsr_rsp_displacement(offset)
+                true -> |ieee_float|::encode_ldmxcsr_rsp_displacement(offset),
+                false -> |ieee_float|::encode_stmxcsr_rsp_displacement(offset)
             }
         }
     };
@@ -1636,7 +1677,7 @@ public machine encode_floating_control(
 public machine encode_system_call(
     number: i64
 ) -> [u8; 12] {
-    let count: [u8; 8] = |cb|::i64_to_le_bytes(number);
+    let count: [u8; 8] = |codec_bytes|::i64_to_le_bytes(number);
     [
         72u8,
         184u8,
@@ -1675,36 +1716,36 @@ public machine encode_table_call(
 }
 
 machine cb_shift(
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     position: u64,
     register: u8,
     operation: u8,
     amount: u8
 ) -> AppendResult
-    requires position <= out.length && register < 16u8 && operation < 8u8
-    ensures result.next_len <= out.length
+    requires position <= output_bytes.length && register < 16u8 && operation < 8u8
+    ensures result.next_len <= output_bytes.length
 {
     transition amount == 0u8 {
         true -> AppendResult { ok: true, next_len: position },
-        false -> push4(out, position, 72u8 | (register >> 3u8), 193u8, 192u8 | (operation << 3u8) | (register & 7u8), amount)
+        false -> push4(output_bytes, position, 72u8 | (register >> 3u8), 193u8, 192u8 | (operation << 3u8) | (register & 7u8), amount)
     }
 }
 
 machine cb_reg_bin(
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     position: u64,
     opcode: u8,
     source: u8,
     destination: u8
 ) -> AppendResult
-    requires position <= out.length && source < 16u8 && destination < 16u8
-    ensures result.next_len <= out.length
+    requires position <= output_bytes.length && source < 16u8 && destination < 16u8
+    ensures result.next_len <= output_bytes.length
 {
-    push3(out, position, 72u8 | ((source >> 3u8) << 2u8) | (destination >> 3u8), opcode, 192u8 | ((source & 7u8) << 3u8) | (destination & 7u8))
+    push3(output_bytes, position, 72u8 | ((source >> 3u8) << 2u8) | (destination >> 3u8), opcode, 192u8 | ((source & 7u8) << 3u8) | (destination & 7u8))
 }
 
 machine cb_mem(
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     position: u64,
     two_byte: bool8,
     op0: u8,
@@ -1714,28 +1755,28 @@ machine cb_mem(
     root: u8,
     offset: u32
 ) -> AppendResult
-    requires position <= out.length && register < 16u8 && root < 16u8
-    ensures result.next_len <= out.length
+    requires position <= output_bytes.length && register < 16u8 && root < 16u8
+    ensures result.next_len <= output_bytes.length
 {
     let rex_b: u8 = rex(wide, register, 0u8, root);
-    let first_value: AppendResult = match two_byte {
-        true -> push3(out, position, rex_b, op0, op1),
-        false -> push2(out, position, rex_b, op0)
+    let byte_append_0: AppendResult = match two_byte {
+        true -> push3(output_bytes, position, rex_b, op0, op1),
+        false -> push2(output_bytes, position, rex_b, op0)
     };
-    let outcome: AppendResult = match !first_value.ok {
-        true -> first_value,
+    let outcome: AppendResult = match !byte_append_0.ok {
+        true -> byte_append_0,
         false -> {
-            let second_value: AppendResult = push1(out, first_value.next_len, 128u8 | ((register & 7u8) << 3u8) | (root & 7u8));
-            match !second_value.ok {
-                true -> second_value,
+            let appended_byte_1: AppendResult = push1(output_bytes, byte_append_0.next_len, 128u8 | ((register & 7u8) << 3u8) | (root & 7u8));
+            match !appended_byte_1.ok {
+                true -> appended_byte_1,
                 false -> {
-                    let r2: AppendResult = match (root & 7u8) == 4u8 {
-                        true -> push1(out, second_value.next_len, 36u8),
-                        false -> second_value
+                    let after_match: AppendResult = match (root & 7u8) == 4u8 {
+                        true -> push1(output_bytes, appended_byte_1.next_len, 36u8),
+                        false -> appended_byte_1
                     };
-                    match !r2.ok {
-                        true -> r2,
-                        false -> push_u32_le(out, r2.next_len, offset)
+                    match !after_match.ok {
+                        true -> after_match,
+                        false -> push_u32_le(output_bytes, after_match.next_len, offset)
                     }
                 }
             }
@@ -1772,33 +1813,48 @@ machine cb_load(
     outcome
 
     machine load_rev(
-        out: @mutable [u8],
+        output_bytes: @mutable [u8],
         position: u64,
-        res_reg: u8,
-        tmp_reg: u8,
+        result_register: u8,
+        temporary_register: u8,
         root: u8,
         offset: u32,
         remaining: u8
     ) -> AppendResult
-        requires position <= out.length && res_reg < 16u8 && tmp_reg < 16u8 && root < 16u8 && remaining <= 8u8 && offset <= 2147483639u32
-        ensures result.next_len <= out.length
+        requires position <= output_bytes.length
+            && result_register < 16u8
+            && temporary_register < 16u8
+            && root < 16u8
+            && remaining <= 8u8
+            && offset <= 2147483639u32
+        ensures result.next_len <= output_bytes.length
         terminates by remaining
     {
         let outcome: AppendResult = match remaining > 0u8 {
             true -> {
                 let index: u8 = remaining - 1u8;
-                let first_value: AppendResult = cb_shift(out, position, res_reg, 4u8, 8u8);
+                let first_value: AppendResult = cb_shift(output_bytes, position, result_register, 4u8, 8u8);
                 match !first_value.ok {
                     true -> first_value,
                     false -> {
-                        let second_value: AppendResult = cb_mem(out, first_value.next_len, true, 15u8, 182u8, true, tmp_reg, root, offset + (index as u32));
-                        match !second_value.ok {
-                            true -> second_value,
+                        let after_cb_memory: AppendResult = cb_mem(
+                            output_bytes,
+                            first_value.next_len,
+                            true,
+                            15u8,
+                            182u8,
+                            true,
+                            temporary_register,
+                            root,
+                            offset + (index as u32)
+                        );
+                        match !after_cb_memory.ok {
+                            true -> after_cb_memory,
                             false -> {
-                                let r2: AppendResult = cb_reg_bin(out, second_value.next_len, 9u8, tmp_reg, res_reg);
+                                let r2: AppendResult = cb_reg_bin(output_bytes, after_cb_memory.next_len, 9u8, temporary_register, result_register);
                                 match !r2.ok {
                                     true -> r2,
-                                    false -> load_rev(out, r2.next_len, res_reg, tmp_reg, root, offset, index)
+                                    false -> load_rev(output_bytes, r2.next_len, result_register, temporary_register, root, offset, index)
                                 }
                             }
                         }
@@ -1825,10 +1881,10 @@ machine cb_store(
     let outcome: AppendResult = match {
         count == 1u8 -> cb_mem(out, position, false, 136u8, 0u8, false, source, root, offset),
         count == 2u8 -> {
-            let first_value: AppendResult = push1(out, position, 102u8);
-            match !first_value.ok {
-                true -> first_value,
-                false -> cb_mem(out, first_value.next_len, false, 137u8, 0u8, false, source, root, offset)
+            let appended_byte_0: AppendResult = push1(out, position, 102u8);
+            match !appended_byte_0.ok {
+                true -> appended_byte_0,
+                false -> cb_mem(out, appended_byte_0.next_len, false, 137u8, 0u8, false, source, root, offset)
             }
         },
         count == 4u8 -> cb_mem(out, position, false, 137u8, 0u8, false, source, root, offset),
@@ -1838,7 +1894,7 @@ machine cb_store(
     outcome
 
     machine store_loop(
-        out: @mutable [u8],
+        output_bytes: @mutable [u8],
         position: u64,
         source: u8,
         root: u8,
@@ -1846,23 +1902,23 @@ machine cb_store(
         count: u8,
         index: u8
     ) -> AppendResult
-        requires position <= out.length && source < 16u8 && root < 16u8 && count <= 8u8 && index <= count && offset <= 2147483639u32
-        ensures result.next_len <= out.length
+        requires position <= output_bytes.length && source < 16u8 && root < 16u8 && count <= 8u8 && index <= count && offset <= 2147483639u32
+        ensures result.next_len <= output_bytes.length
         terminates by count - index
     {
         let outcome: AppendResult = match index < count {
             true -> {
-                let first_value: AppendResult = cb_mem(out, position, false, 136u8, 0u8, false, source, root, offset + (index as u32));
-                match !first_value.ok {
-                    true -> first_value,
+                let after_cb_memory: AppendResult = cb_mem(output_bytes, position, false, 136u8, 0u8, false, source, root, offset + (index as u32));
+                match !after_cb_memory.ok {
+                    true -> after_cb_memory,
                     false -> {
-                        let second_value: AppendResult = match index + 1u8 < count {
-                            true -> cb_shift(out, first_value.next_len, source, 5u8, 8u8),
-                            false -> first_value
+                        let byte_append_1: AppendResult = match index + 1u8 < count {
+                            true -> cb_shift(output_bytes, after_cb_memory.next_len, source, 5u8, 8u8),
+                            false -> after_cb_memory
                         };
-                        match !second_value.ok {
-                            true -> second_value,
-                            false -> store_loop(out, second_value.next_len, source, root, offset, count, index + 1u8)
+                        match !byte_append_1.ok {
+                            true -> byte_append_1,
+                            false -> store_loop(output_bytes, byte_append_1.next_len, source, root, offset, count, index + 1u8)
                         }
                     }
                 }
@@ -1884,26 +1940,26 @@ public machine append_callback_field_fragment(
 {
     // Fixed scratch roles matching callback_field.rs: source=r11(11), fragment=r10(10), container=rax(0).
     let source: u8 = 11u8;
-    let frag: u8 = 10u8;
+    let fragment: u8 = 10u8;
     let cont: u8 = 0u8;
-    let bad_regs: bool8 = root == source || root == frag || root == cont;
+    let bad_registers: bool8 = root == source || root == fragment || root == cont;
     let offset: u32 = placement.container_byte_offset;
     let cw: u16 = placement.container_width_bits;
     let bad_geom: bool8 = cw == 0u16 || (cw % 8u16) != 0u16 || cw > 64u16 || placement.width_bits == 0u8 || placement.width_bits > 64u8 || (placement.destination_lsb as u16) + (placement.width_bits as u16) > cw
         || (placement.source_lsb as u16) + (placement.width_bits as u16) > 64u16;
-    let outcome: AppendResult = match !bad_regs && !bad_geom && offset <= 2147483639u32 {
+    let outcome: AppendResult = match !bad_registers && !bad_geom && offset <= 2147483639u32 {
         true -> {
             let cbytes: u8 = ((cw / 8u16) & 15u16) as u8;
             match cbytes > 0u8 && cbytes <= 8u8 {
                 true -> {
                     let whole: bool8 = placement.destination_lsb == 0u8 && (placement.width_bits as u16) == cw;
-                    let first_value: AppendResult = match !whole {
+                    let byte_append_0: AppendResult = match !whole {
                         true -> {
-                            let l0: AppendResult = cb_load(out, position, cont, frag, root, offset, cbytes);
-                            match !l0.ok {
-                                true -> l0,
+                            let after_cb_load: AppendResult = cb_load(out, position, cont, fragment, root, offset, cbytes);
+                            match !after_cb_load.ok {
+                                true -> after_cb_load,
                                 false -> {
-                                    let l1: AppendResult = cb_shift(out, l0.next_len, cont, 1u8, placement.destination_lsb);
+                                    let l1: AppendResult = cb_shift(out, after_cb_load.next_len, cont, 1u8, placement.destination_lsb);
                                     match !l1.ok {
                                         true -> l1,
                                         false -> {
@@ -1911,10 +1967,10 @@ public machine append_callback_field_fragment(
                                             match !l2.ok {
                                                 true -> l2,
                                                 false -> {
-                                                    let l3: AppendResult = cb_shift(out, l2.next_len, cont, 4u8, placement.width_bits);
-                                                    match !l3.ok {
-                                                        true -> l3,
-                                                        false -> cb_shift(out, l3.next_len, cont, 0u8, placement.destination_lsb)
+                                                    let after_cb_shift_3: AppendResult = cb_shift(out, l2.next_len, cont, 4u8, placement.width_bits);
+                                                    match !after_cb_shift_3.ok {
+                                                        true -> after_cb_shift_3,
+                                                        false -> cb_shift(out, after_cb_shift_3.next_len, cont, 0u8, placement.destination_lsb)
                                                     }
                                                 }
                                             }
@@ -1925,42 +1981,48 @@ public machine append_callback_field_fragment(
                         },
                         false -> AppendResult { ok: true, next_len: position }
                     };
-                    match !first_value.ok {
-                        true -> first_value,
+                    match !byte_append_0.ok {
+                        true -> byte_append_0,
                         false -> {
-                            let second_value: AppendResult = cb_reg_bin(out, first_value.next_len, 137u8, source, frag);
-                            match !second_value.ok {
-                                true -> second_value,
+                            let after_cb_register_bin: AppendResult = cb_reg_bin(out, byte_append_0.next_len, 137u8, source, fragment);
+                            match !after_cb_register_bin.ok {
+                                true -> after_cb_register_bin,
                                 false -> {
-                                    let r2: AppendResult = cb_shift(out, second_value.next_len, frag, 5u8, placement.source_lsb);
+                                    let r2: AppendResult = cb_shift(out, after_cb_register_bin.next_len, fragment, 5u8, placement.source_lsb);
                                     match !r2.ok {
                                         true -> r2,
                                         false -> {
-                                            let r3: AppendResult = match placement.width_bits < 64u8 {
+                                            let byte_append_3: AppendResult = match placement.width_bits < 64u8 {
                                                 true -> {
                                                     let sh: u8 = 64u8 - placement.width_bits;
-                                                    let s0: AppendResult = cb_shift(out, r2.next_len, frag, 4u8, sh);
+                                                    let s0: AppendResult = cb_shift(out, r2.next_len, fragment, 4u8, sh);
                                                     match !s0.ok {
                                                         true -> s0,
-                                                        false -> cb_shift(out, s0.next_len, frag, 5u8, sh)
+                                                        false -> cb_shift(out, s0.next_len, fragment, 5u8, sh)
                                                     }
                                                 },
                                                 false -> r2
                                             };
-                                            match !r3.ok {
-                                                true -> r3,
+                                            match !byte_append_3.ok {
+                                                true -> byte_append_3,
                                                 false -> {
-                                                    let r4: AppendResult = cb_shift(out, r3.next_len, frag, 4u8, placement.destination_lsb);
+                                                    let r4: AppendResult = cb_shift(out, byte_append_3.next_len, fragment, 4u8, placement.destination_lsb);
                                                     match !r4.ok {
                                                         true -> r4,
                                                         false -> {
                                                             match whole {
-                                                                true -> cb_store(out, r4.next_len, frag, root, offset, cbytes),
+                                                                true -> cb_store(out, r4.next_len, fragment, root, offset, cbytes),
                                                                 false -> {
-                                                                    let r5: AppendResult = cb_reg_bin(out, r4.next_len, 9u8, frag, cont);
-                                                                    match !r5.ok {
-                                                                        true -> r5,
-                                                                        false -> cb_store(out, r5.next_len, cont, root, offset, cbytes)
+                                                                    let after_cb_register_bin_2: AppendResult = cb_reg_bin(
+                                                                        out,
+                                                                        r4.next_len,
+                                                                        9u8,
+                                                                        fragment,
+                                                                        cont
+                                                                    );
+                                                                    match !after_cb_register_bin_2.ok {
+                                                                        true -> after_cb_register_bin_2,
+                                                                        false -> cb_store(out, after_cb_register_bin_2.next_len, cont, root, offset, cbytes)
                                                                     }
                                                                 }
                                                             }
@@ -1986,49 +2048,49 @@ public machine append_callback_field_fragment(
 machine append_callback_group(
     out: @mutable [u8],
     position: u64,
-    dest: CallbackDest,
+    destination: CallbackDest,
     placements: @[CallbackFieldPlacement]
 ) -> AppendResult
     requires position <= out.length
     ensures result.next_len <= out.length
 {
     let outcome: AppendResult = match {
-        dest.kind == CB_DEST_REGISTER -> {
-            match dest.reg_code >= 16u8 {
+        destination.kind == CB_DEST_REGISTER -> {
+            match destination.reg_code >= 16u8 {
                 true -> AppendResult { ok: false, next_len: position },
                 false -> {
-                    let bytes: [u8; 7] = byte_literal_address_bytes(dest.reg_code);
-                    let first_value: AppendResult = push3(out, position, bytes[0u64], bytes[1u64], bytes[2u64]);
-                    match !first_value.ok {
-                        true -> first_value,
-                        false -> push4(out, first_value.next_len, 0u8, 0u8, 0u8, 0u8)
+                    let bytes: [u8; 7] = byte_literal_address_bytes(destination.reg_code);
+                    let after_bytes: AppendResult = push3(out, position, bytes[0u64], bytes[1u64], bytes[2u64]);
+                    match !after_bytes.ok {
+                        true -> after_bytes,
+                        false -> push4(out, after_bytes.next_len, 0u8, 0u8, 0u8, 0u8)
                     }
                 }
             }
         },
-        dest.kind == CB_DEST_OUTGOING_STACK -> {
-            match dest.stack_byte_offset > 2147483647u32 {
+        destination.kind == CB_DEST_OUTGOING_STACK -> {
+            match destination.stack_byte_offset > 2147483647u32 {
                 true -> AppendResult { ok: false, next_len: position },
                 false -> {
                     let low_word: AppendResult = push3(out, position, 76u8, 141u8, 29u8);
                     match !low_word.ok {
                         true -> low_word,
                         false -> {
-                            let second_value: AppendResult = push4(out, low_word.next_len, 0u8, 0u8, 0u8, 0u8);
-                            match !second_value.ok {
-                                true -> second_value,
+                            let appended_bytes_1: AppendResult = push4(out, low_word.next_len, 0u8, 0u8, 0u8, 0u8);
+                            match !appended_bytes_1.ok {
+                                true -> appended_bytes_1,
                                 false -> {
-                                    let r2: AppendResult = push2(out, second_value.next_len, 76u8, 137u8);
-                                    match !r2.ok {
-                                        true -> r2,
+                                    let appended_bytes_2: AppendResult = push2(out, appended_bytes_1.next_len, 76u8, 137u8);
+                                    match !appended_bytes_2.ok {
+                                        true -> appended_bytes_2,
                                         false -> {
-                                            match dest.stack_byte_offset <= 127u32 {
-                                                true -> push3(out, r2.next_len, 92u8, 36u8, dest.stack_byte_offset as u8),
+                                            match destination.stack_byte_offset <= 127u32 {
+                                                true -> push3(out, appended_bytes_2.next_len, 92u8, 36u8, destination.stack_byte_offset as u8),
                                                 false -> {
-                                                    let r3: AppendResult = push2(out, r2.next_len, 156u8, 36u8);
-                                                    match !r3.ok {
-                                                        true -> r3,
-                                                        false -> push_u32_le(out, r3.next_len, dest.stack_byte_offset)
+                                                    let appended_bytes_3: AppendResult = push2(out, appended_bytes_2.next_len, 156u8, 36u8);
+                                                    match !appended_bytes_3.ok {
+                                                        true -> appended_bytes_3,
+                                                        false -> push_u32_le(out, appended_bytes_3.next_len, destination.stack_byte_offset)
                                                     }
                                                 }
                                             }
@@ -2041,10 +2103,10 @@ machine append_callback_group(
                 }
             }
         },
-        dest.kind == CB_DEST_RECORD_FIELD -> {
-            let ps: u64 = dest.placement_start as u64;
-            let pc: u64 = dest.placement_count as u64;
-            match dest.reg_code >= 16u8 || pc == 0u64 || ps > placements.length || pc > placements.length - ps {
+        destination.kind == CB_DEST_RECORD_FIELD -> {
+            let ps: u64 = destination.placement_start as u64;
+            let pc: u64 = destination.placement_count as u64;
+            match destination.reg_code >= 16u8 || pc == 0u64 || ps > placements.length || pc > placements.length - ps {
                 true -> AppendResult { ok: false, next_len: position },
                 false -> {
                     let left_value: AppendResult = push3(out, position, 76u8, 141u8, 29u8);
@@ -2054,7 +2116,7 @@ machine append_callback_group(
                             let high_word: AppendResult = push4(out, left_value.next_len, 0u8, 0u8, 0u8, 0u8);
                             match !high_word.ok {
                                 true -> high_word,
-                                false -> field_loop(out, high_word.next_len, dest.reg_code, placements[ps..ps + pc], 0u64)
+                                false -> field_loop(out, high_word.next_len, destination.reg_code, placements[ps..ps + pc], 0u64)
                             }
                         }
                     }
@@ -2066,21 +2128,21 @@ machine append_callback_group(
     outcome
 
     machine field_loop(
-        out: @mutable [u8],
+        output_bytes: @mutable [u8],
         position: u64,
         root: u8,
         slice: @[CallbackFieldPlacement],
         index: u64
     ) -> AppendResult
-        requires position <= out.length && root < 16u8 && index <= slice.length
-        ensures result.next_len <= out.length
+        requires position <= output_bytes.length && root < 16u8 && index <= slice.length
+        ensures result.next_len <= output_bytes.length
         terminates by slice.length - index
     {
         let outcome: AppendResult = match index < slice.length {
             true -> {
-                let range_value: AppendResult = append_callback_field_fragment(out, position, root, slice[index]);
+                let range_value: AppendResult = append_callback_field_fragment(output_bytes, position, root, slice[index]);
                 match range_value.ok {
-                    true -> field_loop(out, range_value.next_len, root, slice, index + 1u64),
+                    true -> field_loop(output_bytes, range_value.next_len, root, slice, index + 1u64),
                     false -> range_value
                 }
             },
@@ -2099,7 +2161,7 @@ public machine encode_normalized_foreign_call_template(
 ) -> ForeignCallResult
     ensures result.next_len <= out.length && result.opcode_byte_offset <= 65530u16
 {
-    let fail_res: ForeignCallResult = ForeignCallResult {
+    let failure_result: ForeignCallResult = ForeignCallResult {
         ok: false,
         next_len: 0u64,
         opcode_byte_offset: 0u16,
@@ -2108,25 +2170,25 @@ public machine encode_normalized_foreign_call_template(
         callback_count: 0u64
     };
     transition (fixed && dests.length != 0u64) || dests.length > fixups.length {
-        true -> fail_res,
+        true -> failure_result,
         false -> dest_loop(dests, placements, out, fixups, 0u64, 0u64)
     }
 
     machine dest_loop(
         dests: @[CallbackDest],
         placements: @[CallbackFieldPlacement],
-        out: @mutable [u8],
+        output_bytes: @mutable [u8],
         fixups: @mutable [CallbackMatFixup],
         index: u64,
         position: u64
     ) -> ForeignCallResult
-        requires index <= dests.length && dests.length <= fixups.length && position <= out.length
-        ensures result.next_len <= out.length && result.opcode_byte_offset <= 65530u16
+        requires index <= dests.length && dests.length <= fixups.length && position <= output_bytes.length
+        ensures result.next_len <= output_bytes.length && result.opcode_byte_offset <= 65530u16
         terminates by dests.length - index
     {
         let outcome: ForeignCallResult = match index < dests.length {
             true -> {
-                let range_value: AppendResult = append_callback_group(out, position, dests[index], placements);
+                let range_value: AppendResult = append_callback_group(output_bytes, position, dests[index], placements);
                 match !range_value.ok || range_value.next_len < position || position > 65530u64 || range_value.next_len > 65530u64 {
                     true ->
                         ForeignCallResult {
@@ -2145,7 +2207,7 @@ public machine encode_normalized_foreign_call_template(
                             byte_count: count16,
                             relocation_byte_offset: off16 + CALLBACK_RELOC_OFFSET
                         };
-                        dest_loop(dests, placements, out, fixups, index + 1u64, range_value.next_len)
+                        dest_loop(dests, placements, output_bytes, fixups, index + 1u64, range_value.next_len)
                     }
                 }
             },
@@ -2161,8 +2223,8 @@ public machine encode_normalized_foreign_call_template(
                             callback_count: 0u64
                         },
                     false -> {
-                        let first_value: AppendResult = push1(out, position, 232u8);
-                        match !first_value.ok {
+                        let appended_byte_0: AppendResult = push1(output_bytes, position, 232u8);
+                        match !appended_byte_0.ok {
                             true ->
                                 ForeignCallResult {
                                     ok: false,
@@ -2173,8 +2235,8 @@ public machine encode_normalized_foreign_call_template(
                                     callback_count: 0u64
                                 },
                             false -> {
-                                let second_value: AppendResult = push4(out, first_value.next_len, 0u8, 0u8, 0u8, 0u8);
-                                match !second_value.ok {
+                                let appended_bytes_1: AppendResult = push4(output_bytes, appended_byte_0.next_len, 0u8, 0u8, 0u8, 0u8);
+                                match !appended_bytes_1.ok {
                                     true ->
                                         ForeignCallResult {
                                             ok: false,
@@ -2185,13 +2247,13 @@ public machine encode_normalized_foreign_call_template(
                                             callback_count: 0u64
                                         },
                                     false -> {
-                                        let op_off: u16 = position as u16;
+                                        let operation_offset: u16 = position as u16;
                                         ForeignCallResult {
                                             ok: true,
-                                            next_len: second_value.next_len,
-                                            opcode_byte_offset: op_off,
-                                            patch_byte_offset: op_off + 1u16,
-                                            reference_byte_offset: op_off + 5u16,
+                                            next_len: appended_bytes_1.next_len,
+                                            opcode_byte_offset: operation_offset,
+                                            patch_byte_offset: operation_offset + 1u16,
+                                            reference_byte_offset: operation_offset + 5u16,
                                             callback_count: dests.length
                                         }
                                     }

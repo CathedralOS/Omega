@@ -10,22 +10,23 @@
 // - `files/`: atomic file publication (`file_publication.omg`), lock files
 //   (`lock_file.omg`), and record file staging (`record_file.omg`)
 
-use capabilities/capability_and_custody.omg as cap;
-use capabilities/host_capability.omg as hc;
-use capabilities/windows_capability.omg as wc;
-use directories/bound_directory.omg as bd;
-use directories/directory_mappings.omg as dm;
-use directories/temporary_directory.omg as td;
-use files/file_publication.omg as fp;
-use files/lock_file.omg as lf;
-use files/record_file.omg as rf;
+use capabilities/capability_and_custody.omg;
+use capabilities/host_capability.omg;
+use capabilities/windows_capability.omg;
+use directories/bound_directory.omg;
+use directories/directory_mappings.omg;
+use directories/temporary_directory.omg;
+use files/file_publication.omg;
+use files/lock_file.omg;
+use files/record_file.omg;
 
 public machine plan_bound_parent(
     relative: @[u8],
     reject_colon: bool8
-) -> |bd|::ParentSplitResult
-    reaches none {
-    |bd|::plan_bound_parent(relative, reject_colon)
+) -> |bound_directory|::ParentSplitResult
+    reaches none
+{
+    |bound_directory|::plan_bound_parent(relative, reject_colon)
 }
 
 public machine classify_bound_directory_entry(
@@ -33,89 +34,108 @@ public machine classify_bound_directory_entry(
     is_symlink: bool8,
     is_dir: bool8,
     is_file: bool8
-) -> |bd|::StagedEntryDecision
-    reaches none {
-    |bd|::classify_bound_directory_entry(is_utf8_name, is_symlink, is_dir, is_file)
+) -> |bound_directory|::StagedEntryDecision
+    reaches none
+{
+    |bound_directory|::classify_bound_directory_entry(is_utf8_name, is_symlink, is_dir, is_file)
 }
 
 public machine plan_capability_relative_path(
     path_bytes: @[u8]
-) -> |cap|::CapabilityPathPlan {
-    |cap|::plan_capability_relative_path(path_bytes)
+) -> |capability_and_custody|::CapabilityPathPlan {
+    |capability_and_custody|::plan_capability_relative_path(path_bytes)
 }
 
 public machine default_open_options(
-) -> |cap|::OpenOptionsSpec {
-    |cap|::default_open_options()
+) -> |capability_and_custody|::OpenOptionsSpec {
+    |capability_and_custody|::default_open_options()
 }
 
 public machine valid_components(
     spelling: @[u8],
     reject_colon: bool8
 ) -> bool8
-    reaches none {
-    |dm|::valid_components(spelling, reject_colon)
+    reaches none
+{
+    |directory_mappings|::valid_components(spelling, reject_colon)
 }
 
 public machine mappings_insert_slice(
-    handle: @mutable |dm|::DirectoryMappingsHeader,
-    entries: @mutable [|dm|::MountEntry],
+    handle: @mutable |directory_mappings|::DirectoryMappingsHeader,
+    entries: @mutable [|directory_mappings|::MountEntry],
     pool: @mutable [u8],
     guest: @[u8],
     backing_id: u64,
     access: u8,
     reject_colon: bool8
 ) -> u8
-    reaches none {
-    |dm|::mappings_insert_slice(handle, entries, pool, guest, backing_id, access, reject_colon)
+    reaches none
+{
+    |directory_mappings|::mappings_insert_slice(handle, entries, pool, guest, backing_id, access, reject_colon)
 }
 
 public machine mappings_resolve_entry_slice(
-    handle: @|dm|::DirectoryMappingsHeader,
-    entries: @[|dm|::MountEntry],
+    handle: @|directory_mappings|::DirectoryMappingsHeader,
+    entries: @[|directory_mappings|::MountEntry],
     pool: @[u8],
     path: @[u8],
     reject_colon: bool8
-) -> |dm|::ResolveResult
-    reaches none {
-    |dm|::mappings_resolve_entry_slice(handle, entries, pool, path, reject_colon)
+) -> |directory_mappings|::ResolveResult
+    reaches none
+{
+    |directory_mappings|::mappings_resolve_entry_slice(handle, entries, pool, path, reject_colon)
 }
 
 public machine mappings_resolve_file_slice(
-    handle: @|dm|::DirectoryMappingsHeader,
-    entries: @[|dm|::MountEntry],
+    handle: @|directory_mappings|::DirectoryMappingsHeader,
+    entries: @[|directory_mappings|::MountEntry],
     pool: @[u8],
     path: @[u8],
     reject_colon: bool8
-) -> |dm|::ResolveResult
-    reaches none {
-    |dm|::mappings_resolve_file_slice(handle, entries, pool, path, reject_colon)
+) -> |directory_mappings|::ResolveResult
+    reaches none
+{
+    |directory_mappings|::mappings_resolve_file_slice(handle, entries, pool, path, reject_colon)
 }
 
 public machine mappings_remount_slice(
-    src_h: @|dm|::DirectoryMappingsHeader,
-    src_entries: @[|dm|::MountEntry],
+    src_h: @|directory_mappings|::DirectoryMappingsHeader,
+    src_entries: @[|directory_mappings|::MountEntry],
     src_pool: @[u8],
     from: @[u8],
     to: @[u8],
     access: u8,
     new_root_backing_id: u64,
     reject_colon: bool8,
-    dst_h: @mutable |dm|::DirectoryMappingsHeader,
-    dst_entries: @mutable [|dm|::MountEntry],
+    dst_h: @mutable |directory_mappings|::DirectoryMappingsHeader,
+    dst_entries: @mutable [|directory_mappings|::MountEntry],
     dst_pool: @mutable [u8],
     scratch_path: @mutable [u8]
 ) -> u8
-    reaches none {
-    |dm|::mappings_remount_slice(src_h, src_entries, src_pool, from, to, access, new_root_backing_id, reject_colon, dst_h, dst_entries, dst_pool, scratch_path)
+    reaches none
+{
+    |directory_mappings|::mappings_remount_slice(
+        src_h,
+        src_entries,
+        src_pool,
+        from,
+        to,
+        access,
+        new_root_backing_id,
+        reject_colon,
+        dst_h,
+        dst_entries,
+        dst_pool,
+        scratch_path
+    )
 }
 
 public machine format_staged_publication_name(
     file_name: @[u8],
     process_id: u64,
     output: @mutable [u8]
-) -> |rf|::FormatNameResult {
-    |fp|::format_staged_publication_name(file_name, process_id, output)
+) -> |record_file|::FormatNameResult {
+    |file_publication|::format_staged_publication_name(file_name, process_id, output)
 }
 
 public machine classify_extended_acl(
@@ -124,35 +144,36 @@ public machine classify_extended_acl(
     tags: @[i32],
     tag_count: u64
 ) -> u8 {
-    |fp|::classify_extended_acl(acl_present, path_exists, tags, tag_count)
+    |file_publication|::classify_extended_acl(acl_present, path_exists, tags, tag_count)
 }
 
 public machine resolve_confined_path(
-    root: @|hc|::CapabilityRoot,
+    root: @|host_capability|::CapabilityRoot,
     relative_path: @[u8]
-) -> |hc|::ResolvedHostPath {
-    |hc|::resolve_confined_path(root, relative_path)
+) -> |host_capability|::ResolvedHostPath {
+    |host_capability|::resolve_confined_path(root, relative_path)
 }
 
 public machine evaluate_open_or_create_lock_file(
     create_new_outcome: u8,
     existing_open_ok: bool8
-) -> |lf|::LockOpenDecision
-    reaches none {
-    |lf|::evaluate_open_or_create_lock_file(create_new_outcome, existing_open_ok)
+) -> |lock_file|::LockOpenDecision
+    reaches none
+{
+    |lock_file|::evaluate_open_or_create_lock_file(create_new_outcome, existing_open_ok)
 }
 
 public machine is_single_file_name(
     path: @[u8]
 ) -> bool8 {
-    |rf|::is_single_file_name(path)
+    |record_file|::is_single_file_name(path)
 }
 
 public machine enforce_record_byte_limit(
     actual: u64,
-    limits: |rf|::RecordFileLimits
+    limits: |record_file|::RecordFileLimits
 ) -> u8 {
-    |rf|::enforce_record_byte_limit(actual, limits)
+    |record_file|::enforce_record_byte_limit(actual, limits)
 }
 
 public machine format_temporary_directory_name(
@@ -160,19 +181,19 @@ public machine format_temporary_directory_name(
     process_id: u64,
     sequence_number: u64,
     output: @mutable [u8]
-) -> |rf|::FormatNameResult {
-    |td|::format_temporary_directory_name(purpose, process_id, sequence_number, output)
+) -> |record_file|::FormatNameResult {
+    |temporary_directory|::format_temporary_directory_name(purpose, process_id, sequence_number, output)
 }
 
 public machine validate_windows_wide_component(
     wide_units: @[u16]
 ) -> bool8 {
-    |wc|::validate_windows_wide_component(wide_units)
+    |windows_capability|::validate_windows_wide_component(wide_units)
 }
 
 public machine plan_windows_capability_open(
     is_dot_path: bool8,
-    options: @|cap|::OpenOptionsSpec
-) -> |wc|::WindowsOpenPlan {
-    |wc|::plan_windows_capability_open(is_dot_path, options)
+    options: @|capability_and_custody|::OpenOptionsSpec
+) -> |windows_capability|::WindowsOpenPlan {
+    |windows_capability|::plan_windows_capability_open(is_dot_path, options)
 }

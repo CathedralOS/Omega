@@ -367,15 +367,15 @@ impl ComparisonFacts<'_> {
             .contracts
             .and_then(|contracts| contracts.comparison_order(self.machine, left, right))
             .unwrap_or(ValueOrder::ANY);
-        let block_idx = block as usize;
-        if block == self.entry || self.loop_headers[block_idx] {
+        let block_index = block as usize;
+        if block == self.entry || self.loop_headers[block_index] {
             return entry_order;
         }
-        if block_idx + 1 >= self.incoming_offsets.len() {
+        if block_index + 1 >= self.incoming_offsets.len() {
             return entry_order;
         }
-        let start = self.incoming_offsets[block_idx] as usize;
-        let end = self.incoming_offsets[block_idx + 1] as usize;
+        let start = self.incoming_offsets[block_index] as usize;
+        let end = self.incoming_offsets[block_index + 1] as usize;
         let predecessors = &self.incoming_edges[start..end];
         if predecessors.is_empty() {
             return entry_order;

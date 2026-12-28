@@ -31,7 +31,7 @@ public machine active_rows_only()
     mutable rows: [|knowledge|::IndexedRow; 3];
     mutable goals: |goals|::Goals;
     mutable index: |knowledge|::SharedKnowledgeIndex;
-    let doms: [|knowledge|::DominanceInterval; 3] = [
+    let dominance_intervals: [|knowledge|::DominanceInterval; 3] = [
         |knowledge|::DominanceInterval { start: 1, end: 6, .. },
         |knowledge|::DominanceInterval { start: 2, end: 3, .. },
         |knowledge|::DominanceInterval { start: 4, end: 5, .. }
@@ -48,18 +48,18 @@ public machine active_rows_only()
     |knowledge|::register(@mutable index, @mutable rows[..], |knowledge|::IndexedRow { prop: first,.. });
     |knowledge|::register(@mutable index, @mutable rows[..], |knowledge|::IndexedRow { prop: second, block: 1, position: 7,.. });
     |knowledge|::register(@mutable index, @mutable rows[..], |knowledge|::IndexedRow { prop: unrelated,.. });
-    expect(|verification|::verify(goals, @mutable cells[..], index, @rows[..], point, @doms[..], goal));
+    expect(|verification|::verify(goals, @mutable cells[..], index, @rows[..], point, @dominance_intervals[..], goal));
     expect(!cells[6].premise);
     rows[1].position = 8;
-    expect(!|verification|::verify(goals, @mutable cells[..], index, @rows[..], point, @doms[..], goal));
+    expect(!|verification|::verify(goals, @mutable cells[..], index, @rows[..], point, @dominance_intervals[..], goal));
     rows[1].block = 2;
-    expect(!|verification|::verify(goals, @mutable cells[..], index, @rows[..], point, @doms[..], goal));
+    expect(!|verification|::verify(goals, @mutable cells[..], index, @rows[..], point, @dominance_intervals[..], goal));
     rows[1].block = 0;
     rows[1].flags = |knowledge|::ROW_INCOMPLETE;
-    expect(!|verification|::verify(goals, @mutable cells[..], index, @rows[..], point, @doms[..], goal));
+    expect(!|verification|::verify(goals, @mutable cells[..], index, @rows[..], point, @dominance_intervals[..], goal));
     rows[1].flags = 0;
     rows[1].prop = 9;
-    expect(!|verification|::verify(goals, @mutable cells[..], index, @rows[..], point, @doms[..], goal));
+    expect(!|verification|::verify(goals, @mutable cells[..], index, @rows[..], point, @dominance_intervals[..], goal));
 }
 
 machine extent(

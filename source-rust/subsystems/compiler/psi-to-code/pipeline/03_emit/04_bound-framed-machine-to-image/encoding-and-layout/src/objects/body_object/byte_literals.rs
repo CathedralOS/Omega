@@ -349,12 +349,18 @@ mod tests {
         )
         .unwrap();
         let function = &facts.functions()[0];
-        let l1 = super::quoted_literal(function, op1, place1).unwrap();
-        let l2 = super::quoted_literal(function, op2, place2).unwrap();
+        let first_literal = super::quoted_literal(function, op1, place1).unwrap();
+        let second_literal = super::quoted_literal(function, op2, place2).unwrap();
         let (pool, offsets) = pack_octets(
             &[
-                (l1.bytes.as_ref(), usize::from(l1.alignment)),
-                (l2.bytes.as_ref(), usize::from(l2.alignment)),
+                (
+                    first_literal.bytes.as_ref(),
+                    usize::from(first_literal.alignment),
+                ),
+                (
+                    second_literal.bytes.as_ref(),
+                    usize::from(second_literal.alignment),
+                ),
             ],
             16,
         )

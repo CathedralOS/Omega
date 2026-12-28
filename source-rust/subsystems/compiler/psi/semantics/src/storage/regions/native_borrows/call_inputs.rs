@@ -258,7 +258,11 @@ pub fn receives_expired_address(
         if !visited.insert((callee.id, formal)) {
             continue;
         }
-        let Some(ordinal) = callee.parameters.iter().position(|p| p.id == formal) else {
+        let Some(ordinal) = callee
+            .parameters
+            .iter()
+            .position(|parameter| parameter.id == formal)
+        else {
             continue;
         };
         let first = incoming.partition_point(|&(target, _, _, _)| target < callee.id);

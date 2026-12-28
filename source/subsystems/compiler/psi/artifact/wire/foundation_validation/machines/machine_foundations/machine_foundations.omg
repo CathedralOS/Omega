@@ -217,8 +217,8 @@ public machine validate_block_parameters(
             true -> ERR_OK,
             false -> {
                 let parameter: StructuralParamSpec = block_params[index];
-                let pos_u64: u64 = parameter.position as u64;
-                match pos_u64 != index {
+                let position_u64: u64 = parameter.position as u64;
+                match position_u64 != index {
                     true -> ERR_BLOCK_PARAM_DENSE_POS,
                     false ->
                         match has_matching_slot(slots, parameter.slot_id, block_id, parameter.position, 0u64) {
@@ -394,9 +394,9 @@ public machine validate_block_entry_claims(
         let outcome: bool8 = match index >= a_len || index >= b_len {
             true -> true,
             false -> {
-                let sa: CompletionStepSpec = steps[a_start + index];
+                let completion_step_spec: CompletionStepSpec = steps[a_start + index];
                 let sb: CompletionStepSpec = steps[b_start + index];
-                match sa.kind == sb.kind && sa.id == sb.id {
+                match completion_step_spec.kind == sb.kind && completion_step_spec.id == sb.id {
                     false -> false,
                     true -> steps_prefix_conflict(steps, a_start, a_len, b_start, b_len, index + 1u64)
                 }
@@ -419,20 +419,27 @@ public machine validate_block_entry_claims(
         let outcome: bool8 = match prev_idx >= limit {
             true -> true,
             false -> {
-                let prev: BlockEntryClaimSpec = claims[prev_idx];
-                match prev.input_slot != current.input_slot {
+                let previous_block_entry_claim_spec: BlockEntryClaimSpec = claims[prev_idx];
+                match previous_block_entry_claim_spec.input_slot != current.input_slot {
                     true -> check_prior(claims, steps, current, limit, prev_idx + 1u64),
                     false -> {
-                        let conflict: bool8 = match prev.step_start > steps.length || current.step_start > steps.length {
+                        let conflict: bool8 = match previous_block_entry_claim_spec.step_start > steps.length || current.step_start > steps.length {
                             true -> true,
                             false ->
-                                match prev.step_count > steps.length - prev.step_start {
+                                match previous_block_entry_claim_spec.step_count > steps.length - previous_block_entry_claim_spec.step_start {
                                     true -> true,
                                     false ->
                                         match current.step_count > steps.length - current.step_start {
                                             true -> true,
                                             false ->
-                                                steps_prefix_conflict(steps, prev.step_start, prev.step_count, current.step_start, current.step_count, 0u64)
+                                                steps_prefix_conflict(
+                                                    steps,
+                                                    previous_block_entry_claim_spec.step_start,
+                                                    previous_block_entry_claim_spec.step_count,
+                                                    current.step_start,
+                                                    current.step_count,
+                                                    0u64
+                                                )
                                         }
                                 }
                         };
@@ -460,9 +467,9 @@ public machine validate_block_entry_claims(
             true -> ERR_OK,
             false -> {
                 let count: BlockEntryClaimSpec = claims[index];
-                let param_res: u32 = find_param_mult_owned(block_params, count.input_slot, 0u64);
-                match param_res != ERR_OK {
-                    true -> param_res,
+                let parameter_result: u32 = find_param_mult_owned(block_params, count.input_slot, 0u64);
+                match parameter_result != ERR_OK {
+                    true -> parameter_result,
                     false ->
                         match !count.is_static_owned || count.step_start > steps.length || count.step_count > steps.length - count.step_start {
                             true -> ERR_BLOCK_CLAIM_NOT_STATIC,
@@ -619,12 +626,12 @@ public machine validate_operation_result_slots(
                         match needle == first {
                             true -> 0u64,
                             false -> {
-                                let last_idx: u64 = ops.length - 1u64;
-                                let last: u64 = ops[last_idx].op_id;
+                                let last_index: u64 = ops.length - 1u64;
+                                let last: u64 = ops[last_index].op_id;
                                 match needle > last {
                                     true -> ops.length,
                                     false ->
-                                        match last_idx == 1u64 {
+                                        match last_index == 1u64 {
                                             true -> 1u64,
                                             false -> lower_bound(ops, needle, 1u64, ops.length)
                                         }
@@ -762,11 +769,11 @@ public machine validate_partial_affine_discard_actions(
                 match left.kind != CLEANUP_DISCARD_RESIDUAL {
                     true -> walk(sig_params, block_params, actions, index + 1u64),
                     false -> {
-                        let sig_res: u32 = is_supported_param(sig_params, left.slot_id, 0u64);
-                        let supported: bool8 = match sig_res == 1u32 {
+                        let signature_result: u32 = is_supported_param(sig_params, left.slot_id, 0u64);
+                        let supported: bool8 = match signature_result == 1u32 {
                             true -> true,
                             false ->
-                                match sig_res == 2u32 {
+                                match signature_result == 2u32 {
                                     true -> false,
                                     false ->
                                         match left.is_owned_cleanup_op_result {

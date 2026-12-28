@@ -6,15 +6,15 @@ use publish_canonical_psiart_test.omg as fixtures;
 use {psi_artifact_codec}/publication/canonical_publish.omg as codec;
 use {psi_artifact_codec}/publication/declaration_tags.omg as tags;
 use {psi_wire_structural_type_wire}/structural_type_wire.omg as types;
-use {system}/virtual_memory/dynamic_buffer.omg as dyn;
-use {system}/virtual_memory/virtual_memory.omg as vm;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
 
 machine set_flow_entry(
     flow: @mutable |cleanup|::ParameterFlow,
     slot: u64,
     value: u32
 ) {
-    let entries: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable flow.entries);
+    let entries: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable flow.entries);
     match slot < entries.length {
         true -> {
             entries[slot] = value;
@@ -27,7 +27,7 @@ machine flow_entry_at(
     flow: @|cleanup|::ParameterFlow,
     slot: u64
 ) -> u32 {
-    let entries: @[u32] = |dyn|::as_slice::<u32>(@flow.entries);
+    let entries: @[u32] = |dynamic_buffer|::as_slice::<u32>(@flow.entries);
     transition slot < entries.length {
         true -> entries[slot],
         false -> 0u32
@@ -36,14 +36,15 @@ machine flow_entry_at(
 
 public trait CleanupTests {
     machine run()
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
         crashes? Trap;
 }
 
 public machine test_only_consuming_arguments_change_the_parameter_set_at_a_join()
     satisfies CleanupTests::run
-    reaches |vm|::OsPageMemory
-    crashes? Trap {
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
     mutable bufs: |fixtures|::CanonicalPsiartTestBufs;
     mutable ownership: |cleanup|::ParameterFlow = |handoff|::make_parameter_flow(8u64);
     let input: @mutable |codec|::CanonicalPublishInput = @mutable bufs.workspace.input;
@@ -73,8 +74,9 @@ public machine test_only_consuming_arguments_change_the_parameter_set_at_a_join(
 
 public machine test_return_transfers_one_root_and_settles_remaining_call_results()
     satisfies CleanupTests::run
-    reaches |vm|::OsPageMemory
-    crashes? Trap {
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
     mutable bufs: |fixtures|::CanonicalPsiartTestBufs;
     mutable flow: |cleanup|::ParameterFlow = |handoff|::make_parameter_flow(8u64);
     let empty_roots: |cleanup|::BlockRoots = |cleanup|::BlockRoots { .. };
@@ -116,8 +118,9 @@ public machine test_return_transfers_one_root_and_settles_remaining_call_results
 
 public machine test_short_circuit_carries_roots_only_along_continuing_edges()
     satisfies CleanupTests::run
-    reaches |vm|::OsPageMemory
-    crashes? Trap {
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
     mutable bufs: |fixtures|::CanonicalPsiartTestBufs;
     // The right-hand tests are allocated in reverse order. Both early
     // exits can be reached again after evaluating the last condition.
@@ -184,7 +187,7 @@ public machine test_short_circuit_carries_roots_only_along_continuing_edges()
     // A boolean value branches to two jumps that supply a common
     // block parameter. Neither jump can settle the roots prematurely.
     mutable diamond: |cleanup|::ParameterFlow = |handoff|::make_parameter_flow(8u64);
-    |fixtures|::require_ok(|dyn|::ensure_len_zeroed_in_place::<u32>(@mutable diamond.entries, 2));
+    |fixtures|::require_ok(|dynamic_buffer|::ensure_len_zeroed_in_place::<u32>(@mutable diamond.entries, 2));
     set_flow_entry(@mutable diamond, 0, flow_entry_at(@flow, last.inherited.start));
     set_flow_entry(@mutable diamond, 1, flow_entry_at(@flow, last.inherited.start +| 1));
     diamond.entry_used = 2;
@@ -200,7 +203,7 @@ public machine test_short_circuit_carries_roots_only_along_continuing_edges()
     |fixtures|::require_ok(!|cleanup|::carry(input, @entry, @mutable diamond, 4));
     mutable reversed: |cleanup|::BlockRoots = no;
     let rev_start: u64 = diamond.entry_used;
-    |fixtures|::require_ok(|dyn|::ensure_len_zeroed_in_place::<u32>(@mutable diamond.entries, rev_start +| 2));
+    |fixtures|::require_ok(|dynamic_buffer|::ensure_len_zeroed_in_place::<u32>(@mutable diamond.entries, rev_start +| 2));
     set_flow_entry(@mutable diamond, rev_start, 1);
     set_flow_entry(@mutable diamond, rev_start +| 1, 2);
     diamond.entry_used = rev_start +| 2;
@@ -232,8 +235,9 @@ public machine test_short_circuit_carries_roots_only_along_continuing_edges()
 
 public machine test_retained_sum_parameters_discard_only_live_owned_roots()
     satisfies CleanupTests::run
-    reaches |vm|::OsPageMemory
-    crashes? Trap {
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
     mutable bufs: |fixtures|::CanonicalPsiartTestBufs;
     mutable flow: |cleanup|::ParameterFlow = |handoff|::make_parameter_flow(8u64);
     let empty_roots: |cleanup|::BlockRoots = |cleanup|::BlockRoots { .. };

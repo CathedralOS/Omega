@@ -240,11 +240,14 @@ mod tests {
             None,
         )
         .unwrap();
-        let original_ptr = packed.cells().as_ptr();
+        let original_pointer = packed.cells().as_ptr();
         let mut arrays = ScalarArrayBindings::new(None);
         arrays.publish_packed(place, packed).unwrap();
         assert_eq!(arrays.len(), 1);
-        assert_eq!(arrays.get(&place).unwrap().cells().as_ptr(), original_ptr);
+        assert_eq!(
+            arrays.get(&place).unwrap().cells().as_ptr(),
+            original_pointer
+        );
         assert_eq!(
             arrays.get(&place).unwrap().element(0).unwrap(),
             Some(TerminalScalarValue::Boolean(true))

@@ -1,5 +1,5 @@
 // Provider value images use the reference-storage width and target byte order.
-use {interpreter_memory_materialization}/fragment_writes.omg as fw;
+use {interpreter_memory_materialization}/fragment_writes.omg;
 
 public const U64_MAX_VI: u64 = 18446744073709551615u64;
 
@@ -67,14 +67,14 @@ machine scalar_image(
     };
     transition little_endian {
         true -> ScalarImage {
-                order: |fw|::BYTE_ORDER_LITTLE,
+                order: |fragment_writes|::BYTE_ORDER_LITTLE,
                 low_length: low,
                 high_start: low,
                 high_length: high,
                 ..
             },
         false -> ScalarImage {
-                order: |fw|::BYTE_ORDER_BIG,
+                order: |fragment_writes|::BYTE_ORDER_BIG,
                 low_start: high,
                 low_length: low,
                 high_length: high,
@@ -94,9 +94,9 @@ public machine encode_scalar_bytes(
         false -> {
             let image: ScalarImage = scalar_image(width, little_endian);
             let low: u64 = (bits & (U64_MAX_VI as u128)) as u64;
-            |fw|::write_container(bytes, image.low_start, image.low_length, image.order, low);
+            |fragment_writes|::write_container(bytes, image.low_start, image.low_length, image.order, low);
             match (image.high_length != 0u64) {
-                true -> |fw|::write_container(bytes, image.high_start, image.high_length, image.order, (bits >> 64u128) as u64),
+                true -> |fragment_writes|::write_container(bytes, image.high_start, image.high_length, image.order, (bits >> 64u128) as u64),
                 false -> {}
             };
             true
@@ -114,10 +114,10 @@ public machine decode_scalar_bytes(
         true -> DecodedScalarBits { ok: false, bits: 0u128 },
         false -> {
             let image: ScalarImage = scalar_image(width, little_endian);
-            let low: u64 = |fw|::read_container(bytes, image.low_start, image.low_length, image.order);
+            let low: u64 = |fragment_writes|::read_container(bytes, image.low_start, image.low_length, image.order);
             let high: u64 = match (image.high_length == 0u64) {
                 true -> 0u64,
-                false -> |fw|::read_container(bytes, image.high_start, image.high_length, image.order)
+                false -> |fragment_writes|::read_container(bytes, image.high_start, image.high_length, image.order)
             };
             DecodedScalarBits { ok: true, bits: ((high as u128) <<% 64u128) | (low as u128) }
         }

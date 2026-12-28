@@ -85,10 +85,10 @@ fn cold_public_values_stays_within_deterministic_work_budgets() {
             .as_nanos()
     );
     let scratch = std::env::temp_dir().join(unique);
-    let cache_dir = scratch.join("cache");
-    let build_dir = scratch.join("build");
-    std::fs::create_dir_all(&cache_dir).expect("create temp cache dir");
-    std::fs::create_dir_all(&build_dir).expect("create temp build dir");
+    let cache_directory = scratch.join("cache");
+    let build_directory = scratch.join("build");
+    std::fs::create_dir_all(&cache_directory).expect("create temp cache dir");
+    std::fs::create_dir_all(&build_directory).expect("create temp build dir");
 
     let output = Command::new(env!("CARGO_BIN_EXE_omega"))
         .args([
@@ -98,9 +98,9 @@ fn cold_public_values_stays_within_deterministic_work_budgets() {
             "linux_x86_64",
             "--build-dir",
         ])
-        .arg(&build_dir)
+        .arg(&build_directory)
         .arg(&fixture)
-        .env("OMEGA_CACHE_DIR", &cache_dir)
+        .env("OMEGA_CACHE_DIR", &cache_directory)
         .stdin(Stdio::null())
         .output()
         .expect("launch omega build");

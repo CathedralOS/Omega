@@ -485,8 +485,8 @@ mod tests {
 
     #[test]
     fn overlay_group_handles_unsorted_members_and_rejects_duplicates() {
-        let f1 = StructuralFieldId::new(1).unwrap();
-        let f2 = StructuralFieldId::new(2).unwrap();
+        let structural_field_1 = StructuralFieldId::new(1).unwrap();
+        let structural_field_2 = StructuralFieldId::new(2).unwrap();
         let realization = TargetLayoutRealization {
             schema_argument: TargetLayoutSchemaArgument {
                 abi_version: 1,
@@ -507,32 +507,32 @@ mod tests {
             tagged: None,
             overlay_members: vec![
                 TargetOverlayMember {
-                    field: f2,
+                    field: structural_field_2,
                     group: 7,
                 },
                 TargetOverlayMember {
-                    field: f1,
+                    field: structural_field_1,
                     group: 3,
                 },
             ],
         };
-        assert_eq!(realization.overlay_group(f1), Some(3));
-        assert_eq!(realization.overlay_group(f2), Some(7));
+        assert_eq!(realization.overlay_group(structural_field_1), Some(3));
+        assert_eq!(realization.overlay_group(structural_field_2), Some(7));
 
         let mut dup = realization;
         dup.overlay_members.push(TargetOverlayMember {
-            field: f1,
+            field: structural_field_1,
             group: 9,
         });
-        assert_eq!(dup.overlay_group(f1), None);
+        assert_eq!(dup.overlay_group(structural_field_1), None);
     }
 
     #[test]
     fn overlapping_fields_and_sum_geometry_reject_duplicate_fields_and_cases() {
-        let f1 = StructuralFieldId::new(1).unwrap();
-        let f2 = StructuralFieldId::new(2).unwrap();
-        let c1 = StructuralCaseId::new(1).unwrap();
-        let c2 = StructuralCaseId::new(2).unwrap();
+        let structural_field_1 = StructuralFieldId::new(1).unwrap();
+        let structural_field_2 = StructuralFieldId::new(2).unwrap();
+        let structural_case_1 = StructuralCaseId::new(1).unwrap();
+        let structural_case_2 = StructuralCaseId::new(2).unwrap();
 
         let base_realization = TargetLayoutRealization {
             schema_argument: TargetLayoutSchemaArgument {
@@ -552,11 +552,11 @@ mod tests {
             },
             fields: vec![
                 TargetLayoutFieldStorage {
-                    field: f1,
+                    field: structural_field_1,
                     storage: AuthoredFieldStorage::Direct { byte_offset: 4 },
                 },
                 TargetLayoutFieldStorage {
-                    field: f2,
+                    field: structural_field_2,
                     storage: AuthoredFieldStorage::Direct { byte_offset: 8 },
                 },
             ],
@@ -565,8 +565,8 @@ mod tests {
                 tag_byte_size: 4,
                 cases: vec![
                     TargetSumCase {
-                        record_case: c1,
-                        schema_case: c1,
+                        record_case: structural_case_1,
+                        schema_case: structural_case_1,
                         key: 1,
                         identity: None,
                         ordinal: 0,
@@ -575,8 +575,8 @@ mod tests {
                         retired_payload_identities: Vec::new(),
                     },
                     TargetSumCase {
-                        record_case: c2,
-                        schema_case: c2,
+                        record_case: structural_case_2,
+                        schema_case: structural_case_2,
                         key: 2,
                         identity: None,
                         ordinal: 1,
@@ -587,7 +587,7 @@ mod tests {
                 ],
             }),
             overlay_members: vec![TargetOverlayMember {
-                field: f1,
+                field: structural_field_1,
                 group: 1,
             }],
         };
@@ -595,13 +595,13 @@ mod tests {
         let cases = vec![
             StructuralCaseDeclaration {
                 declaration_identity: TerminalIdentityIndex::ABSENT,
-                id: c1,
+                id: structural_case_1,
                 identity: TerminalIdentityIndex::ABSENT,
                 fields: Vec::new(),
             },
             StructuralCaseDeclaration {
                 declaration_identity: TerminalIdentityIndex::ABSENT,
-                id: c2,
+                id: structural_case_2,
                 identity: TerminalIdentityIndex::ABSENT,
                 fields: Vec::new(),
             },
@@ -621,7 +621,7 @@ mod tests {
         // Duplicate placement in `OverlappingFields::from_applications` must fail closed.
         let mut dup_placement = base_realization;
         dup_placement.fields.push(TargetLayoutFieldStorage {
-            field: f1,
+            field: structural_field_1,
             storage: AuthoredFieldStorage::Direct { byte_offset: 12 },
         });
         let app = TargetLayoutApplication {

@@ -201,8 +201,8 @@ machine collect_entries_loop(
                                 tag_bytes: tag_bytes
                             },
                         false -> {
-                            let loc_bytes: u64 = bits / 8u64;
-                            match has_tag_location && (tag_offset != loc_offset || tag_bytes != loc_bytes) {
+                            let local_bytes: u64 = bits / 8u64;
+                            match has_tag_location && (tag_offset != loc_offset || tag_bytes != local_bytes) {
                                 true ->
                                     CollectState {
                                         error: FIXED_TAGGED_ERR_MISMATCHED_TAG_LOCATION,
@@ -235,7 +235,7 @@ machine collect_entries_loop(
                                                 offset_count,
                                                 true,
                                                 loc_offset,
-                                                loc_bytes
+                                                local_bytes
                                             )
                                         }
                                     }
@@ -419,18 +419,18 @@ machine kv_binary_search(
     let outcome: LookupResult = match span == 0u64 {
         true -> LookupResult { found: false, slot: 0u64 },
         false -> {
-            let span_m1: u64 = span - 1u64;
+            let span_minus_one: u64 = span - 1u64;
             let half: u64 = span / 2u64;
-            match half <= span_m1 && half < array.length - lo {
+            match half <= span_minus_one && half < array.length - lo {
                 false -> LookupResult { found: false, slot: 0u64 },
                 true -> {
-                    let mid: u64 = lo + half;
-                    let mid_key: u64 = array[mid].key;
+                    let midpoint: u64 = lo + half;
+                    let mid_key: u64 = array[midpoint].key;
                     match mid_key == target {
-                        true -> LookupResult { found: true, slot: mid },
+                        true -> LookupResult { found: true, slot: midpoint },
                         false ->
                             match mid_key < target {
-                                true -> kv_binary_search(array, mid + 1u64, span_m1 - half, target),
+                                true -> kv_binary_search(array, midpoint + 1u64, span_minus_one - half, target),
                                 false -> kv_binary_search(array, lo, half, target)
                             }
                     }
@@ -489,15 +489,15 @@ machine field_order_lt(
     requires base <= fields.length
     reaches none
 {
-    let left_decl_pos: u64 = match left_rel < fields.length - base {
+    let left_declaration_position: u64 = match left_rel < fields.length - base {
         true -> fields[base + left_rel].declaration_position,
         false -> 0u64
     };
-    let right_decl_pos: u64 = match right_rel < fields.length - base {
+    let right_declaration_position: u64 = match right_rel < fields.length - base {
         true -> fields[base + right_rel].declaration_position,
         false -> 0u64
     };
-    left_decl_pos < right_decl_pos || (left_decl_pos == right_decl_pos && left_rel < right_rel)
+    left_declaration_position < right_declaration_position || (left_declaration_position == right_declaration_position && left_rel < right_rel)
 }
 
 machine sift_down_field_order(
@@ -632,16 +632,16 @@ machine resolve_ordered_fields_loop(
                 written: out_cursor
             },
         false -> {
-            let rel: u64 = order[index];
+            let relation: u64 = order[index];
             let window: @[SchemaFieldSpec] = @fields[base..];
-            match rel < byte_length && rel < window.length && out_cursor < out_regions.length {
+            match relation < byte_length && relation < window.length && out_cursor < out_regions.length {
                 false -> FieldsOutcome {
                         error: FIXED_TAGGED_ERR_CAPACITY,
                         offending_key: 0u64,
                         written: out_cursor
                     },
                 true -> {
-                    let field: SchemaFieldSpec = window[rel];
+                    let field: SchemaFieldSpec = window[relation];
                     let found: LookupResult = kv_binary_search(offsets, 0u64, offset_count, field.key);
                     match !found.found {
                         true -> FieldsOutcome {
@@ -843,14 +843,14 @@ machine resolve_single_case(
         false -> cases_err(FIXED_TAGGED_ERR_MISSING_CASE_KEY, case_spec.key, case_index, payload_cursor),
         true -> {
             used_tags[found_tag.slot] = true;
-            let tag_val: u64 = tags[found_tag.slot].value;
+            let tag_value: u64 = tags[found_tag.slot].value;
             match case_spec.payload_start <= case_payload_fields.length && case_spec.payload_len <= case_payload_fields.length - case_spec.payload_start
                     && case_spec.payload_len <= field_order.length {
                 false -> cases_err(FIXED_TAGGED_ERR_CAPACITY, case_spec.key, case_index, payload_cursor),
                 true -> {
                     init_order_loop(field_order, 0u64, case_spec.payload_len);
                     sort_field_order_heapsort(case_payload_fields, case_spec.payload_start, case_spec.payload_len, field_order);
-                    let pf: FieldsOutcome = resolve_ordered_fields_loop(
+                    let fields_outcome: FieldsOutcome = resolve_ordered_fields_loop(
                         case_payload_fields,
                         case_spec.payload_start,
                         @field_order[..],
@@ -862,15 +862,15 @@ machine resolve_single_case(
                         out_payloads,
                         payload_cursor
                     );
-                    match pf.error != FIXED_TAGGED_ERR_NONE {
-                        true -> cases_err(pf.error, pf.offending_key, case_index, payload_cursor),
+                    match fields_outcome.error != FIXED_TAGGED_ERR_NONE {
+                        true -> cases_err(fields_outcome.error, fields_outcome.offending_key, case_index, payload_cursor),
                         false -> {
-                            out_cases[case_index] = |tagged_geom|::case_layout_slice(tag_val, payload_cursor, case_spec.payload_len);
+                            out_cases[case_index] = |tagged_geom|::case_layout_slice(tag_value, payload_cursor, case_spec.payload_len);
                             CasesOutcome {
                                 error: FIXED_TAGGED_ERR_NONE,
                                 offending_key: 0u64,
                                 case_count: case_index + 1u64,
-                                payload_count: pf.written
+                                payload_count: fields_outcome.written
                             }
                         }
                     }
@@ -1009,10 +1009,10 @@ machine finalize_tagged_sum_layout(
         && payload_count <= out_payloads.length
 {
     let unused_tag: UnusedCheck = find_first_unused_loop(tags_scratch, used_tags_scratch, 0u64, collected.tag_count);
-    let unused_off: UnusedCheck = find_first_unused_loop(offsets_scratch, used_offsets_scratch, 0u64, collected.offset_count);
+    let unused_offset: UnusedCheck = find_first_unused_loop(offsets_scratch, used_offsets_scratch, 0u64, collected.offset_count);
     let outcome: TaggedSumOutcome = match {
         unused_tag.found -> fail_outcome(FIXED_TAGGED_ERR_UNKNOWN_TAG_KEY, unused_tag.unused_key),
-        unused_off.found -> fail_outcome(FIXED_TAGGED_ERR_UNKNOWN_FIELD_KEY, unused_off.unused_key),
+        unused_offset.found -> fail_outcome(FIXED_TAGGED_ERR_UNKNOWN_FIELD_KEY, unused_offset.unused_key),
         _ -> {
             let storage: |geom|::StorageGeometry = |geom|::storage_geometry(plan.size, plan.align);
             let tag_region: |tagged_geom|::FieldRegion = |tagged_geom|::field_region(collected.tag_offset, collected.tag_bytes, 1u64);
@@ -1075,7 +1075,7 @@ machine resolve_sorted_tagged_sum_layout(
 
     init_order_loop(field_order_scratch, 0u64, common_fields.length);
     sort_field_order_heapsort(common_fields, 0u64, common_fields.length, field_order_scratch);
-    let common_res: FieldsOutcome = resolve_ordered_fields_loop(
+    let common_result: FieldsOutcome = resolve_ordered_fields_loop(
         common_fields,
         0u64,
         @field_order_scratch[..],
@@ -1087,12 +1087,12 @@ machine resolve_sorted_tagged_sum_layout(
         out_common,
         0u64
     );
-    let outcome: TaggedSumOutcome = match common_res.error != FIXED_TAGGED_ERR_NONE {
-        true -> fail_outcome(common_res.error, common_res.offending_key),
+    let outcome: TaggedSumOutcome = match common_result.error != FIXED_TAGGED_ERR_NONE {
+        true -> fail_outcome(common_result.error, common_result.offending_key),
         false -> {
             init_order_loop(case_order_scratch, 0u64, cases.length);
             sort_case_order_heapsort(cases, cases.length, case_order_scratch);
-            let cases_res: CasesOutcome = resolve_cases_loop(
+            let cases_result: CasesOutcome = resolve_cases_loop(
                 cases,
                 @case_order_scratch[..],
                 cases.length,
@@ -1109,8 +1109,8 @@ machine resolve_sorted_tagged_sum_layout(
                 out_payloads,
                 0u64
             );
-            match cases_res.error != FIXED_TAGGED_ERR_NONE {
-                true -> fail_outcome(cases_res.error, cases_res.offending_key),
+            match cases_result.error != FIXED_TAGGED_ERR_NONE {
+                true -> fail_outcome(cases_result.error, cases_result.offending_key),
                 false ->
                     finalize_tagged_sum_layout(
                         plan,
@@ -1122,11 +1122,11 @@ machine resolve_sorted_tagged_sum_layout(
                         live_scratch,
                         tag_scratch,
                         @out_common[..],
-                        common_res.written,
+                        common_result.written,
                         @out_cases[..],
-                        cases_res.case_count,
+                        cases_result.case_count,
                         @out_payloads[..],
-                        cases_res.payload_count
+                        cases_result.payload_count
                     )
             }
         }
@@ -1170,10 +1170,10 @@ public machine resolve_tagged_sum_layout_slice(
                             sort_kv_heapsort(tags_scratch, collected.tag_count);
                             let dup_tag: DupCheck = find_duplicate_key_loop(@tags_scratch[..], 0u64, collected.tag_count);
                             sort_kv_heapsort(offsets_scratch, collected.offset_count);
-                            let dup_off: DupCheck = find_duplicate_key_loop(@offsets_scratch[..], 0u64, collected.offset_count);
+                            let duplicate_offset: DupCheck = find_duplicate_key_loop(@offsets_scratch[..], 0u64, collected.offset_count);
                             match {
                                 dup_tag.found -> fail_outcome(FIXED_TAGGED_ERR_DUPLICATE_CASE_TAG, dup_tag.dup_key),
-                                dup_off.found -> fail_outcome(FIXED_TAGGED_ERR_DUPLICATE_FIELD_KEY, dup_off.dup_key),
+                                duplicate_offset.found -> fail_outcome(FIXED_TAGGED_ERR_DUPLICATE_FIELD_KEY, duplicate_offset.dup_key),
                                 _ ->
                                     resolve_sorted_tagged_sum_layout(
                                         plan,

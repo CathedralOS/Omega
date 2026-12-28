@@ -81,7 +81,7 @@ pub(super) fn spawn_observed(
                     return;
                 }
             };
-            let child_pid = child.id();
+            let child_process_id = child.id();
 
             if let Err(setup_error) = assign_and_resume(&mut child, &job) {
                 terminate_and_reap_child(&mut child, &job);
@@ -93,7 +93,7 @@ pub(super) fn spawn_observed(
                 return;
             }
 
-            pump_debug_events(child_pid, &process_handle, &abnormal_flag);
+            pump_debug_events(child_process_id, &process_handle, &abnormal_flag);
         })?;
 
     match receiver.recv() {
@@ -119,7 +119,7 @@ pub(super) fn spawn_observed(
 }
 
 fn pump_debug_events(
-    child_pid: u32,
+    child_process_id: u32,
     process_handle: &OwnedHandle,
     abnormal_termination: &AtomicBool,
 ) {
@@ -195,13 +195,13 @@ fn pump_debug_events(
                 } else {
                     // A second-chance exception means the child did not handle
                     // the fault and the OS is about to terminate it.
-                    if event.dwProcessId == child_pid {
+                    if event.dwProcessId == child_process_id {
                         abnormal_termination.store(true, Ordering::Release);
                     }
                     continue_status = DBG_EXCEPTION_NOT_HANDLED;
                 }
             }
-            EXIT_PROCESS_DEBUG_EVENT if event.dwProcessId == child_pid => {
+            EXIT_PROCESS_DEBUG_EVENT if event.dwProcessId == child_process_id => {
                 exited = true;
             }
             _ => {}

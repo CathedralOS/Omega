@@ -1,5 +1,5 @@
 use selection/element_views.omg as views;
-use selection/memory.omg as mem;
+use selection/memory.omg;
 use tape.omg;
 
 public const ALPHA_SUM_TAGGED: u8 = 0u8;
@@ -17,7 +17,7 @@ public machine emit_structural_scalar_field_read(
     signed: bool8,
     dst_reg: u8
 ) -> bool8 {
-    let outcome: bool8 = match base_ptr_reg >= 32u8 || dst_reg >= 32u8 || |mem|::atomic_width_bits(width_bytes) == 0u16 {
+    let outcome: bool8 = match base_ptr_reg >= 32u8 || dst_reg >= 32u8 || |memory|::atomic_width_bits(width_bytes) == 0u16 {
         true -> false,
         false -> {
             |tape|::pair(table, out, |tape|::MOV, 12u8, base_ptr_reg);
@@ -28,7 +28,7 @@ public machine emit_structural_scalar_field_read(
                 },
                 false -> {}
             };
-            match |mem|::load_le_into_r11(table, out, 12u8, width_bytes, signed) {
+            match |memory|::load_le_into_r11(table, out, 12u8, width_bytes, signed) {
                 false -> false,
                 true -> {
                     |tape|::pair(table, out, |tape|::MOV, dst_reg, 11u8);
@@ -51,7 +51,7 @@ public machine emit_structural_scalar_field_store(
     value_reg: u8,
     width_bytes: u8
 ) -> bool8 {
-    let outcome: bool8 = match base_ptr_reg >= 32u8 || value_reg >= 32u8 || |mem|::atomic_width_bits(width_bytes) == 0u16 {
+    let outcome: bool8 = match base_ptr_reg >= 32u8 || value_reg >= 32u8 || |memory|::atomic_width_bits(width_bytes) == 0u16 {
         true -> false,
         false -> {
             |tape|::pair(table, out, |tape|::MOV, 13u8, value_reg);
@@ -63,7 +63,7 @@ public machine emit_structural_scalar_field_store(
                 },
                 false -> {}
             };
-            |mem|::store_le_from_reg(table, out, 12u8, 13u8, width_bytes)
+            |memory|::store_le_from_reg(table, out, 12u8, 13u8, width_bytes)
         }
     };
     outcome
@@ -90,14 +90,14 @@ public machine emit_sum_establish_tag(
         false -> {
             let tag_width_u64: u64 = tag_byte_size as u64;
             let tag_end: u64 = tag_byte_offset +| tag_width_u64;
-            let tag_bounds_ok: bool8 = |mem|::atomic_width_bits(tag_byte_size) != 0u16 && tag_byte_offset <= tag_end && tag_end <= total_byte_size
+            let tag_bounds_ok: bool8 = |memory|::atomic_width_bits(tag_byte_size) != 0u16 && tag_byte_offset <= tag_end && tag_end <= total_byte_size
                 && tag_end - tag_byte_offset == tag_width_u64;
             match discriminant_kind == ALPHA_SUM_TAGGED {
                 true -> {
                     match !tag_bounds_ok {
                         true -> false,
                         false -> {
-                            match |mem|::emit_zero_words(table, out, base_ptr_reg, total_byte_size) {
+                            match |memory|::emit_zero_words(table, out, base_ptr_reg, total_byte_size) {
                                 false -> false,
                                 true -> {
                                     |tape|::immediate(table, out, 13u8, case_selector);
@@ -111,7 +111,7 @@ public machine emit_sum_establish_tag(
                     // ALPHA_SUM_ZERO_SENTINEL: only ordinals 0 (zero sentinel) and 1 (non-zero payload) are valid.
                     match case_ordinal > 1u64 || !tag_bounds_ok {
                         true -> false,
-                        false -> |mem|::emit_zero_words(table, out, base_ptr_reg, total_byte_size)
+                        false -> |memory|::emit_zero_words(table, out, base_ptr_reg, total_byte_size)
                     }
                 }
             }
@@ -134,7 +134,7 @@ public machine emit_sum_case_membership(
     case_tag: u64,
     dst_reg: u8
 ) -> bool8 {
-    let outcome: bool8 = match base_ptr_reg >= 32u8 || dst_reg >= 32u8 || discriminant_kind > ALPHA_SUM_ZERO_SENTINEL || |mem|::atomic_width_bits(tag_byte_size) == 0u16 {
+    let outcome: bool8 = match base_ptr_reg >= 32u8 || dst_reg >= 32u8 || discriminant_kind > ALPHA_SUM_ZERO_SENTINEL || |memory|::atomic_width_bits(tag_byte_size) == 0u16 {
         true -> false,
         false -> {
             match discriminant_kind == ALPHA_SUM_ZERO_SENTINEL && case_tag > 1u64 {
@@ -221,7 +221,7 @@ machine validate_sum_case_arms_loop(
 
 machine emit_sum_case_arms_loop(
     table: @mutable |tape|::Tape,
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     discriminant_kind: u8,
     arms: @[AlphaCaseArm],
     cursor: u64
@@ -235,29 +235,29 @@ machine emit_sum_case_arms_loop(
             let arm: AlphaCaseArm = arms[cursor];
             match discriminant_kind == ALPHA_SUM_TAGGED {
                 true -> {
-                    |tape|::immediate(table, out, 3u8, arm.case_tag);
-                    |tape|::pair(table, out, |tape|::JEQ, 13u8, 3u8);
-                    |tape|::word(table, out, arm.target_offset);
+                    |tape|::immediate(table, output_bytes, 3u8, arm.case_tag);
+                    |tape|::pair(table, output_bytes, |tape|::JEQ, 13u8, 3u8);
+                    |tape|::word(table, output_bytes, arm.target_offset);
                 },
                 false -> {
                     match arm.case_tag == 0u64 {
                         true -> {
-                            |tape|::byte(table, out, |tape|::JZ);
-                            |tape|::byte(table, out, 13u8);
-                            |tape|::word(table, out, arm.target_offset);
+                            |tape|::byte(table, output_bytes, |tape|::JZ);
+                            |tape|::byte(table, output_bytes, 13u8);
+                            |tape|::word(table, output_bytes, arm.target_offset);
                         },
                         false -> {
-                            |tape|::byte(table, out, |tape|::JZ);
-                            |tape|::byte(table, out, 13u8);
-                            let skip_patch: u64 = |tape|::forward(table, out);
-                            |tape|::byte(table, out, |tape|::JMP);
-                            |tape|::word(table, out, arm.target_offset);
-                            |tape|::resolve(table, out, skip_patch);
+                            |tape|::byte(table, output_bytes, |tape|::JZ);
+                            |tape|::byte(table, output_bytes, 13u8);
+                            let skip_patch: u64 = |tape|::forward(table, output_bytes);
+                            |tape|::byte(table, output_bytes, |tape|::JMP);
+                            |tape|::word(table, output_bytes, arm.target_offset);
+                            |tape|::resolve(table, output_bytes, skip_patch);
                         }
                     };
                 }
             };
-            emit_sum_case_arms_loop(table, out, discriminant_kind, arms, cursor + 1u64)
+            emit_sum_case_arms_loop(table, output_bytes, discriminant_kind, arms, cursor + 1u64)
         }
     };
 }
@@ -276,7 +276,7 @@ public machine emit_sum_case_dispatch(
     tag_byte_size: u8,
     arms: @[AlphaCaseArm]
 ) -> bool8 {
-    let outcome: bool8 = match base_ptr_reg >= 32u8 || discriminant_kind > ALPHA_SUM_ZERO_SENTINEL || |mem|::atomic_width_bits(tag_byte_size) == 0u16 {
+    let outcome: bool8 = match base_ptr_reg >= 32u8 || discriminant_kind > ALPHA_SUM_ZERO_SENTINEL || |memory|::atomic_width_bits(tag_byte_size) == 0u16 {
         true -> false,
         false -> {
             match !validate_sum_case_arms_loop(discriminant_kind, arms, 0u64) {
@@ -340,11 +340,11 @@ machine validate_structural_bindings_loop(
     cursor: u64,
     owned_count: u64,
     scratch_bytes: u64,
-    staging_regs: u64
+    staging_registers: u64
 ) -> BindingValidationSummary
     requires cursor <= bindings.length
     requires owned_count <= 2u64
-    requires staging_regs <= 256u64
+    requires staging_registers <= 256u64
     terminates by bindings.length - cursor
 {
     let outcome: BindingValidationSummary = match cursor == bindings.length {
@@ -352,7 +352,7 @@ machine validate_structural_bindings_loop(
                 ok: true,
                 owned_count: owned_count,
                 required_scratch_bytes: scratch_bytes,
-                required_staging_regs: staging_regs
+                required_staging_regs: staging_registers
             },
         false -> {
             let binding: AlphaStructuralBinding = bindings[cursor];
@@ -371,7 +371,7 @@ machine validate_structural_bindings_loop(
                                 false -> 2u64
                             };
                             match binding.byte_size == 0u64 {
-                                true -> validate_structural_bindings_loop(bindings, cursor + 1u64, next_owned, scratch_bytes, staging_regs),
+                                true -> validate_structural_bindings_loop(bindings, cursor + 1u64, next_owned, scratch_bytes, staging_registers),
                                 false -> {
                                     let too_large: bool8 = binding.byte_size > 18446744073709551608u64;
                                     let aligned: u64 = match too_large {
@@ -386,32 +386,33 @@ machine validate_structural_bindings_loop(
                                                 required_scratch_bytes: 0u64,
                                                 required_staging_regs: 0u64
                                             },
-                                        false -> validate_structural_bindings_loop(bindings, cursor + 1u64, next_owned, scratch_bytes + aligned, staging_regs)
+                                        false ->
+                                            validate_structural_bindings_loop(bindings, cursor + 1u64, next_owned, scratch_bytes + aligned, staging_registers)
                                     }
                                 }
                             }
                         },
                         binding.binding_kind == ALPHA_BIND_BORROWED -> {
-                            match (binding.dst_requires_mutable && binding.src_is_readonly) || staging_regs >= 256u64 {
+                            match (binding.dst_requires_mutable && binding.src_is_readonly) || staging_registers >= 256u64 {
                                 true -> BindingValidationSummary {
                                         ok: false,
                                         owned_count: 0u64,
                                         required_scratch_bytes: 0u64,
                                         required_staging_regs: 0u64
                                     },
-                                false -> validate_structural_bindings_loop(bindings, cursor + 1u64, owned_count, scratch_bytes, staging_regs + 1u64)
+                                false -> validate_structural_bindings_loop(bindings, cursor + 1u64, owned_count, scratch_bytes, staging_registers + 1u64)
                             }
                         },
                         binding.binding_kind == ALPHA_BIND_BORROWED_SCALAR -> {
-                            let scalar_invalid: bool8 = !binding.src_is_scalar_descriptor && |mem|::atomic_width_bits(binding.scalar_width_bytes) == 0u16;
-                            match (binding.dst_requires_mutable && binding.src_is_readonly) || scalar_invalid || staging_regs > 254u64 {
+                            let scalar_invalid: bool8 = !binding.src_is_scalar_descriptor && |memory|::atomic_width_bits(binding.scalar_width_bytes) == 0u16;
+                            match (binding.dst_requires_mutable && binding.src_is_readonly) || scalar_invalid || staging_registers > 254u64 {
                                 true -> BindingValidationSummary {
                                         ok: false,
                                         owned_count: 0u64,
                                         required_scratch_bytes: 0u64,
                                         required_staging_regs: 0u64
                                     },
-                                false -> validate_structural_bindings_loop(bindings, cursor + 1u64, owned_count, scratch_bytes, staging_regs + 2u64)
+                                false -> validate_structural_bindings_loop(bindings, cursor + 1u64, owned_count, scratch_bytes, staging_registers + 2u64)
                             }
                         },
                         _ -> BindingValidationSummary {
@@ -430,7 +431,7 @@ machine validate_structural_bindings_loop(
 
 machine emit_stage_borrowed_bindings_loop(
     table: @mutable |tape|::Tape,
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     bindings: @[AlphaStructuralBinding],
     cursor: u64,
     next_staging: u64
@@ -447,9 +448,9 @@ machine emit_stage_borrowed_bindings_loop(
                     match next_staging >= 256u64 {
                         true -> false,
                         false -> {
-                            let stage_reg: u8 = next_staging as u8;
-                            |tape|::pair(table, out, |tape|::MOV, stage_reg, binding.src_ptr_reg);
-                            emit_stage_borrowed_bindings_loop(table, out, bindings, cursor + 1u64, next_staging + 1u64)
+                            let stage_register: u8 = next_staging as u8;
+                            |tape|::pair(table, output_bytes, |tape|::MOV, stage_register, binding.src_ptr_reg);
+                            emit_stage_borrowed_bindings_loop(table, output_bytes, bindings, cursor + 1u64, next_staging + 1u64)
                         }
                     }
                 },
@@ -457,27 +458,27 @@ machine emit_stage_borrowed_bindings_loop(
                     match next_staging > 254u64 {
                         true -> false,
                         false -> {
-                            let stage_addr: u8 = next_staging as u8;
+                            let stage_address: u8 = next_staging as u8;
                             let stage_codec: u8 = (next_staging + 1u64) as u8;
                             match binding.src_is_scalar_descriptor {
                                 true -> {
-                                    |tape|::pair(table, out, |tape|::MOV, 11u8, binding.src_ptr_reg);
-                                    |tape|::pair(table, out, |tape|::LOAD, stage_addr, 11u8);
-                                    |tape|::immediate(table, out, 4u8, 8u64);
-                                    |tape|::pair(table, out, |tape|::ADD, 11u8, 4u8);
-                                    |tape|::pair(table, out, |tape|::LOAD, stage_codec, 11u8);
+                                    |tape|::pair(table, output_bytes, |tape|::MOV, 11u8, binding.src_ptr_reg);
+                                    |tape|::pair(table, output_bytes, |tape|::LOAD, stage_address, 11u8);
+                                    |tape|::immediate(table, output_bytes, 4u8, 8u64);
+                                    |tape|::pair(table, output_bytes, |tape|::ADD, 11u8, 4u8);
+                                    |tape|::pair(table, output_bytes, |tape|::LOAD, stage_codec, 11u8);
                                 },
                                 false -> {
-                                    let codec_word: u64 = |mem|::encode_scalar_storage_codec(binding.scalar_width_bytes, binding.scalar_signed);
-                                    |tape|::pair(table, out, |tape|::MOV, stage_addr, binding.src_ptr_reg);
-                                    |tape|::immediate(table, out, stage_codec, codec_word);
+                                    let codec_word: u64 = |memory|::encode_scalar_storage_codec(binding.scalar_width_bytes, binding.scalar_signed);
+                                    |tape|::pair(table, output_bytes, |tape|::MOV, stage_address, binding.src_ptr_reg);
+                                    |tape|::immediate(table, output_bytes, stage_codec, codec_word);
                                 }
                             };
-                            emit_stage_borrowed_bindings_loop(table, out, bindings, cursor + 1u64, next_staging + 2u64)
+                            emit_stage_borrowed_bindings_loop(table, output_bytes, bindings, cursor + 1u64, next_staging + 2u64)
                         }
                     }
                 },
-                _ -> emit_stage_borrowed_bindings_loop(table, out, bindings, cursor + 1u64, next_staging)
+                _ -> emit_stage_borrowed_bindings_loop(table, output_bytes, bindings, cursor + 1u64, next_staging)
             }
         }
     };
@@ -486,7 +487,7 @@ machine emit_stage_borrowed_bindings_loop(
 
 machine emit_single_owned_binding_loop(
     table: @mutable |tape|::Tape,
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     bindings: @[AlphaStructuralBinding],
     cursor: u64
 ) -> bool8
@@ -498,10 +499,10 @@ machine emit_single_owned_binding_loop(
         false -> {
             let binding: AlphaStructuralBinding = bindings[cursor];
             match binding.binding_kind == ALPHA_BIND_OWNED {
-                false -> emit_single_owned_binding_loop(table, out, bindings, cursor + 1u64),
+                false -> emit_single_owned_binding_loop(table, output_bytes, bindings, cursor + 1u64),
                 true -> {
                     match binding.byte_size > 0u64 && binding.dst_slot_ptr_reg != binding.src_ptr_reg {
-                        true -> |mem|::emit_copy_ptr_bytes(table, out, binding.dst_slot_ptr_reg, binding.src_ptr_reg, binding.byte_size),
+                        true -> |memory|::emit_copy_ptr_bytes(table, output_bytes, binding.dst_slot_ptr_reg, binding.src_ptr_reg, binding.byte_size),
                         false -> true
                     }
                 }
@@ -513,16 +514,16 @@ machine emit_single_owned_binding_loop(
 
 machine emit_owned_scratch_pass_loop(
     table: @mutable |tape|::Tape,
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     bindings: @[AlphaStructuralBinding],
     cursor: u64,
-    scratch_ptr_reg: u8,
+    scratch_pointer_register: u8,
     scratch_cursor: u64,
     scratch_capacity: u64,
     copy_into_scratch: bool8
 ) -> bool8
     requires cursor <= bindings.length
-    requires scratch_ptr_reg < 32u8
+    requires scratch_pointer_register < 32u8
     requires scratch_cursor <= scratch_capacity
     terminates by bindings.length - cursor
 {
@@ -531,7 +532,17 @@ machine emit_owned_scratch_pass_loop(
         false -> {
             let binding: AlphaStructuralBinding = bindings[cursor];
             match binding.binding_kind != ALPHA_BIND_OWNED || binding.byte_size == 0u64 {
-                true -> emit_owned_scratch_pass_loop(table, out, bindings, cursor + 1u64, scratch_ptr_reg, scratch_cursor, scratch_capacity, copy_into_scratch),
+                true ->
+                    emit_owned_scratch_pass_loop(
+                        table,
+                        output_bytes,
+                        bindings,
+                        cursor + 1u64,
+                        scratch_pointer_register,
+                        scratch_cursor,
+                        scratch_capacity,
+                        copy_into_scratch
+                    ),
                 false -> {
                     match binding.byte_size > 18446744073709551608u64 {
                         true -> false,
@@ -540,27 +551,27 @@ machine emit_owned_scratch_pass_loop(
                             match aligned > scratch_capacity - scratch_cursor {
                                 true -> false,
                                 false -> {
-                                    |tape|::pair(table, out, |tape|::MOV, 14u8, scratch_ptr_reg);
+                                    |tape|::pair(table, output_bytes, |tape|::MOV, 14u8, scratch_pointer_register);
                                     match scratch_cursor != 0u64 {
                                         true -> {
-                                            |tape|::immediate(table, out, 3u8, scratch_cursor);
-                                            |tape|::pair(table, out, |tape|::ADD, 14u8, 3u8);
+                                            |tape|::immediate(table, output_bytes, 3u8, scratch_cursor);
+                                            |tape|::pair(table, output_bytes, |tape|::ADD, 14u8, 3u8);
                                         },
                                         false -> {}
                                     };
                                     let copied: bool8 = match copy_into_scratch {
-                                        true -> |mem|::emit_copy_ptr_bytes(table, out, 14u8, binding.src_ptr_reg, binding.byte_size),
-                                        false -> |mem|::emit_copy_ptr_bytes(table, out, binding.dst_slot_ptr_reg, 14u8, binding.byte_size)
+                                        true -> |memory|::emit_copy_ptr_bytes(table, output_bytes, 14u8, binding.src_ptr_reg, binding.byte_size),
+                                        false -> |memory|::emit_copy_ptr_bytes(table, output_bytes, binding.dst_slot_ptr_reg, 14u8, binding.byte_size)
                                     };
                                     match !copied {
                                         true -> false,
                                         false ->
                                             emit_owned_scratch_pass_loop(
                                                 table,
-                                                out,
+                                                output_bytes,
                                                 bindings,
                                                 cursor + 1u64,
-                                                scratch_ptr_reg,
+                                                scratch_pointer_register,
                                                 scratch_cursor + aligned,
                                                 scratch_capacity,
                                                 copy_into_scratch
@@ -579,7 +590,7 @@ machine emit_owned_scratch_pass_loop(
 
 machine emit_commit_borrowed_bindings_loop(
     table: @mutable |tape|::Tape,
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     bindings: @[AlphaStructuralBinding],
     cursor: u64,
     next_staging: u64
@@ -596,9 +607,9 @@ machine emit_commit_borrowed_bindings_loop(
                     match next_staging >= 256u64 {
                         true -> false,
                         false -> {
-                            let stage_reg: u8 = next_staging as u8;
-                            |tape|::pair(table, out, |tape|::STORE, binding.dst_slot_ptr_reg, stage_reg);
-                            emit_commit_borrowed_bindings_loop(table, out, bindings, cursor + 1u64, next_staging + 1u64)
+                            let stage_register: u8 = next_staging as u8;
+                            |tape|::pair(table, output_bytes, |tape|::STORE, binding.dst_slot_ptr_reg, stage_register);
+                            emit_commit_borrowed_bindings_loop(table, output_bytes, bindings, cursor + 1u64, next_staging + 1u64)
                         }
                     }
                 },
@@ -606,18 +617,18 @@ machine emit_commit_borrowed_bindings_loop(
                     match next_staging > 254u64 {
                         true -> false,
                         false -> {
-                            let stage_addr: u8 = next_staging as u8;
+                            let stage_address: u8 = next_staging as u8;
                             let stage_codec: u8 = (next_staging + 1u64) as u8;
-                            |tape|::pair(table, out, |tape|::MOV, 11u8, binding.dst_slot_ptr_reg);
-                            |tape|::pair(table, out, |tape|::STORE, 11u8, stage_addr);
-                            |tape|::immediate(table, out, 4u8, 8u64);
-                            |tape|::pair(table, out, |tape|::ADD, 11u8, 4u8);
-                            |tape|::pair(table, out, |tape|::STORE, 11u8, stage_codec);
-                            emit_commit_borrowed_bindings_loop(table, out, bindings, cursor + 1u64, next_staging + 2u64)
+                            |tape|::pair(table, output_bytes, |tape|::MOV, 11u8, binding.dst_slot_ptr_reg);
+                            |tape|::pair(table, output_bytes, |tape|::STORE, 11u8, stage_address);
+                            |tape|::immediate(table, output_bytes, 4u8, 8u64);
+                            |tape|::pair(table, output_bytes, |tape|::ADD, 11u8, 4u8);
+                            |tape|::pair(table, output_bytes, |tape|::STORE, 11u8, stage_codec);
+                            emit_commit_borrowed_bindings_loop(table, output_bytes, bindings, cursor + 1u64, next_staging + 2u64)
                         }
                     }
                 },
-                _ -> emit_commit_borrowed_bindings_loop(table, out, bindings, cursor + 1u64, next_staging)
+                _ -> emit_commit_borrowed_bindings_loop(table, output_bytes, bindings, cursor + 1u64, next_staging)
             }
         }
     };
@@ -696,14 +707,14 @@ public machine emit_structural_arg_stage(
                 false -> {
                     match byte_size > 8u64 {
                         true -> false,
-                        false -> |mem|::emit_load_packed_bytes(table, out, src_ptr_reg, byte_size as u8, dst_reg)
+                        false -> |memory|::emit_load_packed_bytes(table, out, src_ptr_reg, byte_size as u8, dst_reg)
                     }
                 },
                 true -> {
                     match caller_copy_ptr_reg >= 32u8 {
                         true -> false,
                         false -> {
-                            match |mem|::emit_copy_ptr_bytes(table, out, caller_copy_ptr_reg, src_ptr_reg, byte_size) {
+                            match |memory|::emit_copy_ptr_bytes(table, out, caller_copy_ptr_reg, src_ptr_reg, byte_size) {
                                 false -> false,
                                 true -> {
                                     |tape|::pair(table, out, |tape|::MOV, dst_reg, caller_copy_ptr_reg);
@@ -739,14 +750,14 @@ public machine emit_structural_return(
                 false -> {
                     match byte_size > 8u64 {
                         true -> false,
-                        false -> |mem|::emit_load_packed_bytes(table, out, src_ptr_reg, byte_size as u8, 0u8)
+                        false -> |memory|::emit_load_packed_bytes(table, out, src_ptr_reg, byte_size as u8, 0u8)
                     }
                 },
                 true -> {
                     match sret_ptr_reg >= 32u8 {
                         true -> false,
                         false -> {
-                            match |mem|::emit_copy_ptr_bytes(table, out, sret_ptr_reg, src_ptr_reg, byte_size) {
+                            match |memory|::emit_copy_ptr_bytes(table, out, sret_ptr_reg, src_ptr_reg, byte_size) {
                                 false -> false,
                                 true -> {
                                     |tape|::pair(table, out, |tape|::MOV, 0u8, sret_ptr_reg);
@@ -823,7 +834,7 @@ machine validate_case_pointer_slots_loop(
 
 machine emit_scale_case_indices_range(
     table: @mutable |tape|::Tape,
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     indices: @[AlphaRuntimeIndex],
     cursor: u64,
     end: u64
@@ -837,26 +848,26 @@ machine emit_scale_case_indices_range(
             let index: AlphaRuntimeIndex = indices[cursor];
             match index.stride != 0u64 {
                 true -> {
-                    |tape|::pair(table, out, |tape|::MOV, 4u8, index.index_reg);
+                    |tape|::pair(table, output_bytes, |tape|::MOV, 4u8, index.index_reg);
                     match index.stride != 1u64 {
                         true -> {
-                            |tape|::immediate(table, out, 5u8, index.stride);
-                            |tape|::pair(table, out, |tape|::MUL, 4u8, 5u8);
+                            |tape|::immediate(table, output_bytes, 5u8, index.stride);
+                            |tape|::pair(table, output_bytes, |tape|::MUL, 4u8, 5u8);
                         },
                         false -> {}
                     };
-                    |tape|::pair(table, out, |tape|::ADD, 11u8, 4u8);
+                    |tape|::pair(table, output_bytes, |tape|::ADD, 11u8, 4u8);
                 },
                 false -> {}
             };
-            emit_scale_case_indices_range(table, out, indices, cursor + 1u64, end)
+            emit_scale_case_indices_range(table, output_bytes, indices, cursor + 1u64, end)
         }
     };
 }
 
 machine emit_case_pointer_slots_loop(
     table: @mutable |tape|::Tape,
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     pointer_slots: @[AlphaCasePointerSlot],
     indices: @[AlphaRuntimeIndex],
     cursor: u64,
@@ -872,10 +883,10 @@ machine emit_case_pointer_slots_loop(
             let slot: AlphaCasePointerSlot = pointer_slots[cursor];
             match slot.index_start <= slot.index_end && slot.index_end <= indices.length {
                 true -> {
-                    emit_scale_case_indices_range(table, out, indices, slot.index_start, slot.index_end);
-                    |views|::emit_flush_static_offset(table, out, 11u8, slot.byte_offset);
-                    |tape|::pair(table, out, |tape|::LOAD, 11u8, 11u8);
-                    emit_case_pointer_slots_loop(table, out, pointer_slots, indices, cursor + 1u64, slot.index_end)
+                    emit_scale_case_indices_range(table, output_bytes, indices, slot.index_start, slot.index_end);
+                    |views|::emit_flush_static_offset(table, output_bytes, 11u8, slot.byte_offset);
+                    |tape|::pair(table, output_bytes, |tape|::LOAD, 11u8, 11u8);
+                    emit_case_pointer_slots_loop(table, output_bytes, pointer_slots, indices, cursor + 1u64, slot.index_end)
                 },
                 false -> leaf_index
             }
@@ -932,7 +943,7 @@ public machine emit_sum_case_membership_projected(
     case_tag: u64,
     dst_reg: u8
 ) -> bool8 {
-    let outcome: bool8 = match base_ptr_reg >= 32u8 || dst_reg >= 32u8 || discriminant_kind > ALPHA_SUM_ZERO_SENTINEL || |mem|::atomic_width_bits(tag_byte_size) == 0u16 {
+    let outcome: bool8 = match base_ptr_reg >= 32u8 || dst_reg >= 32u8 || discriminant_kind > ALPHA_SUM_ZERO_SENTINEL || |memory|::atomic_width_bits(tag_byte_size) == 0u16 {
         true -> false,
         false -> {
             match discriminant_kind == ALPHA_SUM_ZERO_SENTINEL && case_tag > 1u64 {
@@ -965,7 +976,7 @@ public machine emit_sum_case_dispatch_projected(
     tag_byte_size: u8,
     arms: @[AlphaCaseArm]
 ) -> bool8 {
-    let outcome: bool8 = match base_ptr_reg >= 32u8 || discriminant_kind > ALPHA_SUM_ZERO_SENTINEL || |mem|::atomic_width_bits(tag_byte_size) == 0u16 {
+    let outcome: bool8 = match base_ptr_reg >= 32u8 || discriminant_kind > ALPHA_SUM_ZERO_SENTINEL || |memory|::atomic_width_bits(tag_byte_size) == 0u16 {
         true -> false,
         false -> {
             match !validate_sum_case_arms_loop(discriminant_kind, arms, 0u64) {
@@ -999,7 +1010,7 @@ public machine emit_copy_projected_bytes(
         false -> {
             match |views|::emit_projected_path(table, out, src_base_ptr_reg, src_steps, 15u8) {
                 false -> false,
-                true -> |mem|::emit_copy_ptr_bytes(table, out, dst_ptr_reg, 15u8, byte_size)
+                true -> |memory|::emit_copy_ptr_bytes(table, out, dst_ptr_reg, 15u8, byte_size)
             }
         }
     };

@@ -452,13 +452,13 @@ impl<'a> Permissions<'_, 'a> {
         boundary_id: semantic_vocabulary::BoundaryMachineId,
     ) -> Option<terminal_psi::StructuralAccess> {
         let boundary = self.module.boundary_machine(boundary_id)?;
-        let decl = boundary.declaration.as_ref()?;
-        if decl.execution != terminal_psi::CheckedBoundaryExecution::AccessView {
+        let declaration = boundary.declaration.as_ref()?;
+        if declaration.execution != terminal_psi::CheckedBoundaryExecution::AccessView {
             return None;
         }
         let param0 = boundary.structural_parameters.first()?;
-        let ty = self.analysis.type_index().find(param0.structural_type)?;
-        let ident = self.module.identities.text(ty.declaration_identity);
+        let value_type = self.analysis.type_index().find(param0.structural_type)?;
+        let ident = self.module.identities.text(value_type.declaration_identity);
         (matches!(ident, Some("toolchain::Extent" | "toolchain::BackedRange"))
             || crate::references::resident_references::backing_range_region_field(
                 self.module,

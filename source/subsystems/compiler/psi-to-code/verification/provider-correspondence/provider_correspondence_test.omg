@@ -6,15 +6,15 @@ use {compiler_foundation}/graphs/reach.omg;
 use {backend_direct_boundaries}/scoped_selection.omg as db_scoped;
 use {backend_direct_boundaries}/bindings.omg as db_bindings;
 use {backend_direct_boundaries}/schemas.omg as db_schemas;
-use bodies.omg as bd;
-use boundary.omg as bnd;
-use callbacks/callback_roots.omg as cbr;
-use provider_correspondence.omg as pce;
-use selection/external_providers.omg as ep;
-use selection/installation_reach.omg as ir;
+use bodies.omg;
+use boundary.omg;
+use callbacks/callback_roots.omg;
+use provider_correspondence.omg;
+use selection/external_providers.omg;
+use selection/installation_reach.omg;
 use selection/intrinsic_selection.omg as isel;
-use selection/provider_grants.omg as pg;
-use selection/scoped_selection.omg as ss;
+use selection/provider_grants.omg;
+use selection/scoped_selection.omg;
 
 public data CorrespondenceBufs {
     row_fixed_start: [u32; 80];
@@ -47,16 +47,16 @@ public data CorrespondenceTestFn = machine(bufs: @mutable CorrespondenceBufs) cr
 public machine with_correspondence_bufs<const Test: CorrespondenceTestFn>()
     crashes? Trap
 {
-    mutable bufs: CorrespondenceBufs;
-    Test(@mutable bufs);
+    mutable buffers: CorrespondenceBufs;
+    Test(@mutable buffers);
 }
 
 machine require_true(
-    cond: bool8
+    condition: bool8
 )
     crashes? Trap
 {
-    transition cond {
+    transition condition {
         true -> ok(),
         _ -> fail()
     }
@@ -82,47 +82,47 @@ public machine test_scoped_nominees_and_provider_grants(
     // Exact match cases from `scoped_selection::tests`
     let mask: [bool8; 4] = [false, true, false, true];
     let ok_noms: [u64; 2] = [1, 3];
-    require_true(|ss|::check_nominees(@ok_noms[..], @mask[..]) == |ss|::NOMINEE_OK);
+    require_true(|scoped_selection|::check_nominees(@ok_noms[..], @mask[..]) == |scoped_selection|::NOMINEE_OK);
 
     let all_false: [bool8; 2] = [false, false];
-    require_true(|ss|::check_nominees(@ok_noms[0..0], @all_false[..]) == |ss|::NOMINEE_OK);
+    require_true(|scoped_selection|::check_nominees(@ok_noms[0..0], @all_false[..]) == |scoped_selection|::NOMINEE_OK);
 
     // Omitted, extra, duplicate, reversed, out-of-range all rejected
     let n_short: [u64; 1] = [1];
-    require_true(|ss|::check_nominees(@n_short[..], @mask[..]) == |ss|::NOMINEE_SCOPED_MISMATCH);
+    require_true(|scoped_selection|::check_nominees(@n_short[..], @mask[..]) == |scoped_selection|::NOMINEE_SCOPED_MISMATCH);
     let n_extra: [u64; 3] = [1, 2, 3];
-    require_true(|ss|::check_nominees(@n_extra[..], @mask[..]) == |ss|::NOMINEE_SCOPED_MISMATCH);
+    require_true(|scoped_selection|::check_nominees(@n_extra[..], @mask[..]) == |scoped_selection|::NOMINEE_SCOPED_MISMATCH);
     let n_dup: [u64; 3] = [1, 1, 3];
-    require_true(|ss|::check_nominees(@n_dup[..], @mask[..]) == |ss|::NOMINEE_SCOPED_MISMATCH);
+    require_true(|scoped_selection|::check_nominees(@n_dup[..], @mask[..]) == |scoped_selection|::NOMINEE_SCOPED_MISMATCH);
     let n_rev: [u64; 2] = [3, 1];
-    require_true(|ss|::check_nominees(@n_rev[..], @mask[..]) == |ss|::NOMINEE_SCOPED_MISMATCH);
+    require_true(|scoped_selection|::check_nominees(@n_rev[..], @mask[..]) == |scoped_selection|::NOMINEE_SCOPED_MISMATCH);
     let n_over: [u64; 3] = [1, 3, 4];
-    require_true(|ss|::check_nominees(@n_over[..], @mask[..]) == |ss|::NOMINEE_EXCEEDS_OR_REPEATS);
+    require_true(|scoped_selection|::check_nominees(@n_over[..], @mask[..]) == |scoped_selection|::NOMINEE_EXCEEDS_OR_REPEATS);
 
     // Provider grants sorted table: (type=10, app=100, pkg=7), (type=20, app=20, pkg=9), (type=30, app=0, pkg=1) x2
-    let plans: [|pg|::SelectedPlanKey; 4] = [
-        |pg|::SelectedPlanKey {
+    let plans: [|provider_grants|::SelectedPlanKey; 4] = [
+        |provider_grants|::SelectedPlanKey {
             original_index: 5,
             provider_type_id: 10u32,
             application_id: 100u32,
             has_package: true,
             package_id: 7u32
         },
-        |pg|::SelectedPlanKey {
+        |provider_grants|::SelectedPlanKey {
             original_index: 2,
             provider_type_id: 20u32,
             application_id: 20u32,
             has_package: true,
             package_id: 9u32
         },
-        |pg|::SelectedPlanKey {
+        |provider_grants|::SelectedPlanKey {
             original_index: 0,
             provider_type_id: 30u32,
             application_id: 0u32,
             has_package: true,
             package_id: 1u32
         },
-        |pg|::SelectedPlanKey {
+        |provider_grants|::SelectedPlanKey {
             original_index: 1,
             provider_type_id: 30u32,
             application_id: 0u32,
@@ -130,38 +130,101 @@ public machine test_scoped_nominees_and_provider_grants(
             package_id: 1u32
         }
     ];
-    let g1: |pg|::GrantMatchResult = |pg|::match_provider_grant(@plans[..], 10u32, true, 100u32, false, false, true, 7u32);
-    require_true(g1.status == |pg|::GRANT_OK && g1.plan_index == 5);
+    let grant_match_result_1: |provider_grants|::GrantMatchResult = |provider_grants|::match_provider_grant(
+        @plans[..],
+        10u32,
+        true,
+        100u32,
+        false,
+        false,
+        true,
+        7u32
+    );
+    require_true(grant_match_result_1.status == |provider_grants|::GRANT_OK && grant_match_result_1.plan_index == 5);
     // A self-named application still requires its own declaration.
-    let g2: |pg|::GrantMatchResult = |pg|::match_provider_grant(@plans[..], 99u32, true, 20u32, false, false, true, 9u32);
-    require_true(g2.status == |pg|::GRANT_NOT_UNIQUE && g2.match_count == 0);
-    let same: |pg|::GrantMatchResult = |pg|::match_provider_grant(@plans[..], 20u32, true, 20u32, false, false, true, 9u32);
-    require_true(same.status == |pg|::GRANT_OK && same.plan_index == 2);
+    let grant_match_result_2: |provider_grants|::GrantMatchResult = |provider_grants|::match_provider_grant(
+        @plans[..],
+        99u32,
+        true,
+        20u32,
+        false,
+        false,
+        true,
+        9u32
+    );
+    require_true(grant_match_result_2.status == |provider_grants|::GRANT_NOT_UNIQUE && grant_match_result_2.match_count == 0);
+    let same: |provider_grants|::GrantMatchResult = |provider_grants|::match_provider_grant(@plans[..], 20u32, true, 20u32, false, false, true, 9u32);
+    require_true(same.status == |provider_grants|::GRANT_OK && same.plan_index == 2);
     // Package mismatch rejected
-    let g3: |pg|::GrantMatchResult = |pg|::match_provider_grant(@plans[..], 10u32, true, 100u32, false, false, true, 8u32);
-    require_true(g3.status == |pg|::GRANT_PACKAGE_MISMATCH);
+    let grant_match_result_3: |provider_grants|::GrantMatchResult = |provider_grants|::match_provider_grant(
+        @plans[..],
+        10u32,
+        true,
+        100u32,
+        false,
+        false,
+        true,
+        8u32
+    );
+    require_true(grant_match_result_3.status == |provider_grants|::GRANT_PACKAGE_MISMATCH);
     // Duplicate plans rejected
-    let g4: |pg|::GrantMatchResult = |pg|::match_provider_grant(@plans[..], 30u32, false, 0u32, false, false, true, 1u32);
-    require_true(g4.status == |pg|::GRANT_NOT_UNIQUE && g4.match_count == 2);
+    let grant_match_result_4: |provider_grants|::GrantMatchResult = |provider_grants|::match_provider_grant(
+        @plans[..],
+        30u32,
+        false,
+        0u32,
+        false,
+        false,
+        true,
+        1u32
+    );
+    require_true(grant_match_result_4.status == |provider_grants|::GRANT_NOT_UNIQUE && grant_match_result_4.match_count == 2);
     // Unmatched grant skipped when target filter does not include active target
-    let g5: |pg|::GrantMatchResult = |pg|::match_provider_grant(@plans[..], 77u32, false, 0u32, true, false, true, 1u32);
-    require_true(g5.status == |pg|::GRANT_SKIPPED_TARGET);
+    let grant_match_result_5: |provider_grants|::GrantMatchResult = |provider_grants|::match_provider_grant(
+        @plans[..],
+        77u32,
+        false,
+        0u32,
+        true,
+        false,
+        true,
+        1u32
+    );
+    require_true(grant_match_result_5.status == |provider_grants|::GRANT_SKIPPED_TARGET);
     // Unsorted plans with non-adjacent duplicates rejected; unsorted unique plan still found.
-    let unsorted_dup_plans: [|pg|::SelectedPlanKey; 3] = [plans[2], plans[0], plans[3]];
-    let g6: |pg|::GrantMatchResult = |pg|::match_provider_grant(@unsorted_dup_plans[..], 30u32, false, 0u32, false, false, true, 1u32);
-    require_true(g6.status == |pg|::GRANT_NOT_UNIQUE && g6.match_count == 2);
-    let unsorted_ok_plans: [|pg|::SelectedPlanKey; 2] = [plans[1], plans[0]];
-    let g7: |pg|::GrantMatchResult = |pg|::match_provider_grant(@unsorted_ok_plans[..], 10u32, true, 100u32, false, false, true, 7u32);
-    require_true(g7.status == |pg|::GRANT_OK && g7.plan_index == 5);
+    let unsorted_dup_plans: [|provider_grants|::SelectedPlanKey; 3] = [plans[2], plans[0], plans[3]];
+    let grant_match_result_6: |provider_grants|::GrantMatchResult = |provider_grants|::match_provider_grant(
+        @unsorted_dup_plans[..],
+        30u32,
+        false,
+        0u32,
+        false,
+        false,
+        true,
+        1u32
+    );
+    require_true(grant_match_result_6.status == |provider_grants|::GRANT_NOT_UNIQUE && grant_match_result_6.match_count == 2);
+    let unsorted_ok_plans: [|provider_grants|::SelectedPlanKey; 2] = [plans[1], plans[0]];
+    let grant_match_result_7: |provider_grants|::GrantMatchResult = |provider_grants|::match_provider_grant(
+        @unsorted_ok_plans[..],
+        10u32,
+        true,
+        100u32,
+        false,
+        false,
+        true,
+        7u32
+    );
+    require_true(grant_match_result_7.status == |provider_grants|::GRANT_OK && grant_match_result_7.plan_index == 5);
 }
 
 machine run_install_reach(
     buffers: @mutable CorrespondenceBufs,
-    rows: @[|ir|::InstallationRowSpec],
+    rows: @[|installation_reach|::InstallationRowSpec],
     services: @[u32],
     requirements: @[u32]
 ) -> |reach|::ReachCsrResult {
-    |ir|::resolve_installation_reach(
+    |installation_reach|::resolve_installation_reach(
         rows,
         services,
         requirements,
@@ -191,7 +254,7 @@ public machine test_installation_reach_publisher_rules(
 {
     let services: [u32; 2] = [10u32, 20u32];
     let requirements: [u32; 2] = [2u32, 99u32];
-    mutable rows: [|ir|::InstallationRowSpec; 3] = [
+    mutable rows: [|installation_reach|::InstallationRowSpec; 3] = [
         installation_row(1u32, 1, 0, 0, 1),
         installation_row(2u32, 1, 0, 1, 0),
         installation_row(2u32, 2, 1, 1, 0)
@@ -218,8 +281,8 @@ machine installation_row(
     fixed_start: u64,
     fixed_count: u64,
     dependency_count: u64
-) -> |ir|::InstallationRowSpec {
-    |ir|::InstallationRowSpec {
+) -> |installation_reach|::InstallationRowSpec {
+    |installation_reach|::InstallationRowSpec {
         requirement_id: requirement,
         plan_id: plan,
         fixed_start: fixed_start,
@@ -252,7 +315,7 @@ public machine test_full_publisher_index_resolves_last_input_row(
     crashes? Trap
 {
     // 80 rows exceed the retired 64-row / 64-publisher fixed cap.
-    mutable rows: [|ir|::InstallationRowSpec; 80];
+    mutable rows: [|installation_reach|::InstallationRowSpec; 80];
     fill_rows(@mutable rows[..], 0);
     rows[0] = installation_row(80u32, 1, 0, 0, 1);
     rows[79] = installation_row(1u32, 2, 0, 1, 0);
@@ -263,7 +326,7 @@ public machine test_full_publisher_index_resolves_last_input_row(
     check_single_service(buffers, 0u64, 10u32);
 
     machine fill_rows(
-        rows: @mutable [|ir|::InstallationRowSpec],
+        rows: @mutable [|installation_reach|::InstallationRowSpec],
         position: u64
     )
         requires position <= rows.length && rows.length <= 4294967295u64
@@ -287,7 +350,7 @@ public machine test_duplicate_publishers_keep_first_row_for_own_and_foreign_plan
 {
     let services: [u32; 2] = [10u32, 20u32];
     let dependencies: [u32; 1] = [2u32];
-    let rows: [|ir|::InstallationRowSpec; 4] = [
+    let rows: [|installation_reach|::InstallationRowSpec; 4] = [
         installation_row(2u32, 0, 0, 1, 0),
         installation_row(1u32, 0, 0, 0, 1),
         installation_row(2u32, 0, 1, 1, 0),
@@ -307,7 +370,7 @@ public machine test_later_owner_wins_but_third_plan_cannot_choose_between_publis
 {
     let services: [u32; 2] = [10u32, 20u32];
     let dependencies: [u32; 1] = [2u32];
-    mutable rows: [|ir|::InstallationRowSpec; 3] = [
+    mutable rows: [|installation_reach|::InstallationRowSpec; 3] = [
         installation_row(2u32, 3, 0, 1, 0),
         installation_row(2u32, 1, 1, 1, 0),
         installation_row(1u32, 3, 0, 0, 1)
@@ -338,7 +401,7 @@ public machine test_direct_boundaries_selection_and_terminal_binding(
     mutable empty_leaves: [|db_bindings|::DirectBoundaryLeafSpec; 1];
 
     // Positive: matching receipt tags attach cleanly (`SCOPED_OK`).
-    let ok_outcome: |ss|::DirectSelectionOutcome = |ss|::verify_and_attach_direct_provider_selection(
+    let ok_outcome: |scoped_selection|::DirectSelectionOutcome = |scoped_selection|::verify_and_attach_direct_provider_selection(
         10u64,
         20u64,
         30u64,
@@ -368,7 +431,7 @@ public machine test_direct_boundaries_selection_and_terminal_binding(
     require_true(ok_outcome.status == |db_scoped|::SCOPED_OK && ok_outcome.attachment_status == |db_scoped|::SCOPED_OK && ok_outcome.receipt.selected_direct_count == 0u64);
 
     // Negative 1: mismatched module/source/leaves/reach attachment tags fail closed (`SCOPED_ERR_ATTACHMENT_MISMATCH`).
-    let bad_attach: |ss|::DirectSelectionOutcome = |ss|::verify_and_attach_direct_provider_selection(
+    let bad_attach: |scoped_selection|::DirectSelectionOutcome = |scoped_selection|::verify_and_attach_direct_provider_selection(
         10u64,
         20u64,
         30u64,
@@ -399,7 +462,7 @@ public machine test_direct_boundaries_selection_and_terminal_binding(
 
     // Negative 2: extra nominee over zero leaves fails closed (`SCOPED_ERR_NOMINEES_EXTRA`).
     let extra_nom: [u64; 1] = [0u64];
-    let extra_outcome: |ss|::DirectSelectionOutcome = |ss|::verify_and_attach_direct_provider_selection(
+    let extra_outcome: |scoped_selection|::DirectSelectionOutcome = |scoped_selection|::verify_and_attach_direct_provider_selection(
         10u64,
         20u64,
         30u64,
@@ -430,7 +493,7 @@ public machine test_direct_boundaries_selection_and_terminal_binding(
 
     // Direct terminal binding: absent receiving declaration returns `DB_OK` with `bound == false`.
     mutable leaf: |db_bindings|::DirectBoundaryLeafSpec;
-    let unbound: |db_bindings|::BindToTerminalResult = |ss|::bind_direct_boundary_leaf(
+    let unbound: |db_bindings|::BindToTerminalResult = |scoped_selection|::bind_direct_boundary_leaf(
         @mutable leaf,
         @empty_b[0u64..0u64],
         @empty_s[0u64..0u64],
@@ -456,64 +519,70 @@ public machine test_wired_all_provider_correspondence_entrypoints(
     crashes? Trap
 {
     // 1. direct-boundaries facade wiring
-    require_true(|pce|::pc_direct_binding_source_from_execution(|db_schemas|::EXEC_PROVIDER) == |db_bindings|::SOURCE_PROVIDER);
-    require_true(|pce|::pc_direct_binding_source_from_execution(255u8) == |db_bindings|::SOURCE_ERR_COMPILER_OWNED);
-    require_true(|pce|::pc_empty_projected_schema().requirement_boundary_id == 0u64);
+    require_true(|provider_correspondence|::pc_direct_binding_source_from_execution(|db_schemas|::EXEC_PROVIDER) == |db_bindings|::SOURCE_PROVIDER);
+    require_true(|provider_correspondence|::pc_direct_binding_source_from_execution(255u8) == |db_bindings|::SOURCE_ERR_COMPILER_OWNED);
+    require_true(|provider_correspondence|::pc_empty_projected_schema().requirement_boundary_id == 0u64);
 
     // 2. bodies (empty candidate set fails closed)
-    let empty_cands: [|bd|::BoundaryApplicationCandidate; 0] = [];
-    let empty_plan: |ep|::PlanSummary = |ep|::PlanSummary { .. };
-    let empty_row: |ep|::PlanRowSummary = |ep|::PlanRowSummary { .. };
-    let body_res: |bd|::CheckedBodySelectionOutcome = |pce|::pc_select_terminal_checked_body(@empty_cands[..], 1u32, 1u32, empty_plan, empty_row);
-    require_true(body_res.status != |bd|::BODY_OK);
+    let empty_candidates: [|bodies|::BoundaryApplicationCandidate; 0] = [];
+    let empty_plan: |external_providers|::PlanSummary = |external_providers|::PlanSummary { .. };
+    let empty_row: |external_providers|::PlanRowSummary = |external_providers|::PlanRowSummary { .. };
+    let body_result: |bodies|::CheckedBodySelectionOutcome = |provider_correspondence|::pc_select_terminal_checked_body(
+        @empty_candidates[..],
+        1u32,
+        1u32,
+        empty_plan,
+        empty_row
+    );
+    require_true(body_result.status != |bodies|::BODY_OK);
 
     // 3. boundary
-    let empty_plans: [|ep|::PlanSummary; 0] = [];
-    let empty_prov: [|bnd|::PlanProvenanceEntry; 0] = [];
-    let empty_rows: [|bnd|::FlatSelectedRow; 0] = [];
-    let empty_ext: [|ep|::ExternalProviderRecord; 0] = [];
-    let empty_dem: [|bnd|::BoundaryApplicationDemand; 0] = [];
-    mutable empty_real: [|bnd|::BoundaryApplicationRealization; 0] = [];
-    let bnd_res: |bnd|::SelectBoundaryOutcome = |pce|::pc_select_boundary_applications(
+    let empty_plans: [|external_providers|::PlanSummary; 0] = [];
+    let empty_prov: [|boundary|::PlanProvenanceEntry; 0] = [];
+    let empty_rows: [|boundary|::FlatSelectedRow; 0] = [];
+    let empty_ext: [|external_providers|::ExternalProviderRecord; 0] = [];
+    let empty_dem: [|boundary|::BoundaryApplicationDemand; 0] = [];
+    mutable empty_real: [|boundary|::BoundaryApplicationRealization; 0] = [];
+    let bnd_result: |boundary|::SelectBoundaryOutcome = |provider_correspondence|::pc_select_boundary_applications(
         @empty_plans[..],
         @empty_prov[..],
         @empty_rows[..],
         @empty_ext[..],
-        @empty_cands[..],
+        @empty_candidates[..],
         @empty_dem[..],
         @mutable empty_real[..]
     );
-    require_true(bnd_res.written == 0u64);
+    require_true(bnd_result.written == 0u64);
 
     // 4. callback_roots
-    let empty_uses: [|cbr|::CallbackUseRecord; 0] = [];
+    let empty_uses: [|callback_roots|::CallbackUseRecord; 0] = [];
     let empty_u32: [u32; 0] = [];
-    let empty_prep: [|cbr|::PreparedCallbackProviderRow; 0] = [];
-    mutable out_roots: [u32; 0] = [];
-    mutable out_diags: [u32; 0] = [];
-    let cb_sel: |cbr|::SelectCallbacksOutcome = |pce|::pc_select_callback_declarations(
+    let empty_prep: [|callback_roots|::PreparedCallbackProviderRow; 0] = [];
+    mutable output_roots: [u32; 0] = [];
+    mutable output_diags: [u32; 0] = [];
+    let cb_sel: |callback_roots|::SelectCallbacksOutcome = |provider_correspondence|::pc_select_callback_declarations(
         @empty_uses[..],
         @empty_u32[..],
         true,
         @empty_prep[..],
-        @mutable out_roots[..],
-        @mutable out_diags[..]
+        @mutable output_roots[..],
+        @mutable output_diags[..]
     );
     require_true(cb_sel.roots_len == 0u64);
 
     // 5. callbacks
-    let tid0: u64 = |pce|::pc_expected_callback_thunk_identity(10u64, 0u64);
-    let tid1: u64 = |pce|::pc_expected_callback_thunk_identity(10u64, 1u64);
+    let tid0: u64 = |provider_correspondence|::pc_expected_callback_thunk_identity(10u64, 0u64);
+    let tid1: u64 = |provider_correspondence|::pc_expected_callback_thunk_identity(10u64, 1u64);
     require_true(tid0 != tid1);
 
     // 6. external_providers
-    require_true(|pce|::pc_execution_is_numeric(|ep|::EXEC_NUMERIC_BASE));
-    require_true(!|pce|::pc_execution_is_numeric(0u32));
+    require_true(|provider_correspondence|::pc_execution_is_numeric(|external_providers|::EXEC_NUMERIC_BASE));
+    require_true(!|provider_correspondence|::pc_execution_is_numeric(0u32));
 
     // 7. installation_reach
-    let empty_inst_rows: [|ir|::InstallationRowSpec; 0] = [];
-    let r_res: |reach|::ReachCsrResult = |pce|::pc_resolve_installation_reach(
-        @empty_inst_rows[..],
+    let empty_instruction_rows: [|installation_reach|::InstallationRowSpec; 0] = [];
+    let r_res: |reach|::ReachCsrResult = |provider_correspondence|::pc_resolve_installation_reach(
+        @empty_instruction_rows[..],
         @empty_u32[..],
         @empty_u32[..],
         @mutable bufs.row_fixed_start[..],
@@ -539,32 +608,32 @@ public machine test_wired_all_provider_correspondence_entrypoints(
     let empty_dq: [|isel|::DemandedBoundaryQuery; 0] = [];
     let empty_tb: [|isel|::TerminalBoundaryDeclaration; 0] = [];
     mutable empty_vis: [|isel|::MatchedIntrinsicVisit; 0] = [];
-    let vis_res: |isel|::VisitIntrinsicsOutcome = |pce|::pc_visit_selected_intrinsics(
+    let vis_result: |isel|::VisitIntrinsicsOutcome = |provider_correspondence|::pc_visit_selected_intrinsics(
         @empty_plans[..],
         @empty_prov[..],
         @empty_intr[..],
         @empty_dq[..],
         @empty_tb[..],
         @mutable empty_vis[..],
-        @mutable out_diags[..]
+        @mutable output_diags[..]
     );
-    require_true(vis_res.visits_len == 0u64);
+    require_true(vis_result.visits_len == 0u64);
 
     // 9. provider_grants
-    let empty_pkeys: [|pg|::SelectedPlanKey; 0] = [];
-    let prange: |pg|::PlanRange = |pce|::pc_lookup_plan_range(@empty_pkeys[..], 1u32, 1u32);
+    let empty_pkeys: [|provider_grants|::SelectedPlanKey; 0] = [];
+    let prange: |provider_grants|::PlanRange = |provider_correspondence|::pc_lookup_plan_range(@empty_pkeys[..], 1u32, 1u32);
     require_true(prange.start == 0u64 && prange.end == 0u64);
 
     // 10. scoped_selection
     let one_nom: [u64; 1] = [0u64];
     let ok_m: [bool8; 1] = [true];
     let bad_m: [bool8; 1] = [false];
-    require_true(|pce|::pc_check_nominees(@one_nom[..], @ok_m[..]) == |db_scoped|::SCOPED_OK);
-    require_true(|pce|::pc_check_nominees(@one_nom[..], @bad_m[..]) != |db_scoped|::SCOPED_OK);
+    require_true(|provider_correspondence|::pc_check_nominees(@one_nom[..], @ok_m[..]) == |db_scoped|::SCOPED_OK);
+    require_true(|provider_correspondence|::pc_check_nominees(@one_nom[..], @bad_m[..]) != |db_scoped|::SCOPED_OK);
 }
 
 machine fill_plans_48(
-    plans: @mutable [|pg|::SelectedPlanKey],
+    plans: @mutable [|provider_grants|::SelectedPlanKey],
     index: u64,
     reversed: bool8
 )
@@ -582,7 +651,7 @@ machine fill_plans_48(
                 _ -> 100u32 + key
             };
             let aid: u32 = 1000u32 + key;
-            plans[index] = |pg|::SelectedPlanKey {
+            plans[index] = |provider_grants|::SelectedPlanKey {
                 original_index: index,
                 provider_type_id: tid,
                 application_id: aid,
@@ -601,23 +670,23 @@ public machine test_provider_grants_48_unsorted_and_range_lookup(
     satisfies ProviderCorrespondenceTests::run
     crashes? Trap
 {
-    mutable rev_plans: [|pg|::SelectedPlanKey; 48];
+    mutable rev_plans: [|provider_grants|::SelectedPlanKey; 48];
     fill_plans_48(@mutable rev_plans[..], 0u64, true);
 
     // Primary match on unsorted 48 plans (k=12 sits at index 35).
-    let g_pri: |pg|::GrantMatchResult = |pg|::match_provider_grant(@rev_plans[..], 112u32, true, 1012u32, false, false, true, 55u32);
-    require_true(g_pri.status == |pg|::GRANT_OK);
+    let g_pri: |provider_grants|::GrantMatchResult = |provider_grants|::match_provider_grant(@rev_plans[..], 112u32, true, 1012u32, false, false, true, 55u32);
+    require_true(g_pri.status == |provider_grants|::GRANT_OK);
     require_true(g_pri.plan_index == 35u64);
 
-    let wrong: |pg|::GrantMatchResult = |pg|::match_provider_grant(@rev_plans[..], 999u32, true, 1017u32, false, false, true, 55u32);
-    require_true(wrong.status == |pg|::GRANT_NOT_UNIQUE && wrong.match_count == 0u64);
-    let exact: |pg|::GrantMatchResult = |pg|::match_provider_grant(@rev_plans[..], 1017u32, true, 1017u32, false, false, true, 55u32);
-    require_true(exact.status == |pg|::GRANT_OK && exact.plan_index == 30u64);
+    let wrong: |provider_grants|::GrantMatchResult = |provider_grants|::match_provider_grant(@rev_plans[..], 999u32, true, 1017u32, false, false, true, 55u32);
+    require_true(wrong.status == |provider_grants|::GRANT_NOT_UNIQUE && wrong.match_count == 0u64);
+    let exact: |provider_grants|::GrantMatchResult = |provider_grants|::match_provider_grant(@rev_plans[..], 1017u32, true, 1017u32, false, false, true, 55u32);
+    require_true(exact.status == |provider_grants|::GRANT_OK && exact.plan_index == 30u64);
 
-    mutable sorted_plans: [|pg|::SelectedPlanKey; 48];
+    mutable sorted_plans: [|provider_grants|::SelectedPlanKey; 48];
     fill_plans_48(@mutable sorted_plans[..], 0u64, false);
     sorted_plans[17u64].provider_type_id = 117u32;
-    let range_value: |pg|::PlanRange = |pg|::lookup_plan_range(@sorted_plans[..], 130u32, 1030u32);
+    let range_value: |provider_grants|::PlanRange = |provider_grants|::lookup_plan_range(@sorted_plans[..], 130u32, 1030u32);
     require_true(range_value.start == 30u64 && range_value.end == 31u64);
     let _touch: u64 = bufs.in_deps.length;
 }

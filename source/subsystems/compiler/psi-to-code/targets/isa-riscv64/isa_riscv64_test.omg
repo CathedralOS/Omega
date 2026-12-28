@@ -1,5 +1,5 @@
-use encoding.omg as enc;
-use binding.omg as bnd;
+use encoding.omg;
+use binding.omg;
 use program.omg as prog;
 use selection/float.omg as fsel;
 use selection/call.omg as csel;
@@ -25,11 +25,11 @@ public machine run_isa_riscv64_test<const Test: IsaRiscv64TestFn>()
 }
 
 machine require_true(
-    cond: bool8
+    condition: bool8
 )
     crashes? Trap
 {
-    transition cond {
+    transition condition {
         true -> {},
         _ -> {
             crash Trap;
@@ -42,47 +42,47 @@ public machine test_rv64im_and_rv64fd_instruction_encodings()
     crashes? Trap
 {
     // RV64IM ALU words (rd=a0=10, rs1=a1=11, rs2=a2=12).
-    require_true(|entry|::riscv64_binary_word(|enc|::ALU_ADD, |enc|::RV_A0, 11u8, 12u8) == 12944691u32);
-    require_true(|entry|::riscv64_binary_word(|enc|::ALU_SUB, |enc|::RV_A0, 11u8, 12u8) == 1086686515u32);
-    require_true(|entry|::riscv64_binary_word(|enc|::ALU_MUL, |enc|::RV_A0, 11u8, 12u8) == 46499123u32);
-    require_true(|entry|::riscv64_binary_word(|enc|::ALU_DIV, |enc|::RV_A0, 11u8, 12u8) == 46515507u32);
-    require_true(|entry|::riscv64_binary_word(|enc|::ALU_DIVU, |enc|::RV_A0, 11u8, 12u8) == 46519603u32);
-    require_true(|entry|::riscv64_binary_word(|enc|::ALU_REM, |enc|::RV_A0, 11u8, 12u8) == 46523699u32);
-    require_true(|entry|::riscv64_binary_word(|enc|::ALU_REMU, |enc|::RV_A0, 11u8, 12u8) == 46527795u32);
-    require_true(|entry|::riscv64_binary_word(|enc|::ALU_SRA, |enc|::RV_A0, 11u8, 12u8) == 1086706995u32);
-    require_true(|entry|::riscv64_binary_word(|enc|::ALU_SLL, |enc|::RV_A0, 11u8, 12u8) == 12948787u32);
-    require_true(|entry|::riscv64_binary_word(|enc|::ALU_XOR, |enc|::RV_A0, 11u8, 12u8) == 12961075u32);
-    require_true(|entry|::riscv64_binary_word(|enc|::ALU_OR, |enc|::RV_A0, 11u8, 12u8) == 12969267u32);
-    require_true(|entry|::riscv64_binary_word(|enc|::ALU_AND, |enc|::RV_A0, 11u8, 12u8) == 12973363u32);
+    require_true(|entry|::riscv64_binary_word(|encoding|::ALU_ADD, |encoding|::RV_A0, 11u8, 12u8) == 12944691u32);
+    require_true(|entry|::riscv64_binary_word(|encoding|::ALU_SUB, |encoding|::RV_A0, 11u8, 12u8) == 1086686515u32);
+    require_true(|entry|::riscv64_binary_word(|encoding|::ALU_MUL, |encoding|::RV_A0, 11u8, 12u8) == 46499123u32);
+    require_true(|entry|::riscv64_binary_word(|encoding|::ALU_DIV, |encoding|::RV_A0, 11u8, 12u8) == 46515507u32);
+    require_true(|entry|::riscv64_binary_word(|encoding|::ALU_DIVU, |encoding|::RV_A0, 11u8, 12u8) == 46519603u32);
+    require_true(|entry|::riscv64_binary_word(|encoding|::ALU_REM, |encoding|::RV_A0, 11u8, 12u8) == 46523699u32);
+    require_true(|entry|::riscv64_binary_word(|encoding|::ALU_REMU, |encoding|::RV_A0, 11u8, 12u8) == 46527795u32);
+    require_true(|entry|::riscv64_binary_word(|encoding|::ALU_SRA, |encoding|::RV_A0, 11u8, 12u8) == 1086706995u32);
+    require_true(|entry|::riscv64_binary_word(|encoding|::ALU_SLL, |encoding|::RV_A0, 11u8, 12u8) == 12948787u32);
+    require_true(|entry|::riscv64_binary_word(|encoding|::ALU_XOR, |encoding|::RV_A0, 11u8, 12u8) == 12961075u32);
+    require_true(|entry|::riscv64_binary_word(|encoding|::ALU_OR, |encoding|::RV_A0, 11u8, 12u8) == 12969267u32);
+    require_true(|entry|::riscv64_binary_word(|encoding|::ALU_AND, |encoding|::RV_A0, 11u8, 12u8) == 12973363u32);
 
     // Load/store/control words.
-    require_true(|enc|::rv_load(|enc|::ACCESS_DOUBLE, |enc|::RV_A0, |enc|::RV_SP, -8i64) == 4286657795u32);
-    require_true(|enc|::rv_store(|enc|::ACCESS_DOUBLE, |enc|::RV_SP, |enc|::RV_A0, -8i64) == 4271979555u32);
-    require_true(|enc|::rv_load(|enc|::ACCESS_BYTE, |enc|::RV_A0, |enc|::RV_SP, 0i64) == 83203u32);
-    require_true(|enc|::rv_store(|enc|::ACCESS_BYTE, |enc|::RV_SP, |enc|::RV_A0, 0i64) == 10551331u32);
-    require_true(|enc|::rv_return_word() == 32871u32);
-    require_true(|enc|::rv_ecall_word() == 115u32);
+    require_true(|encoding|::rv_load(|encoding|::ACCESS_DOUBLE, |encoding|::RV_A0, |encoding|::RV_SP, -8i64) == 4286657795u32);
+    require_true(|encoding|::rv_store(|encoding|::ACCESS_DOUBLE, |encoding|::RV_SP, |encoding|::RV_A0, -8i64) == 4271979555u32);
+    require_true(|encoding|::rv_load(|encoding|::ACCESS_BYTE, |encoding|::RV_A0, |encoding|::RV_SP, 0i64) == 83203u32);
+    require_true(|encoding|::rv_store(|encoding|::ACCESS_BYTE, |encoding|::RV_SP, |encoding|::RV_A0, 0i64) == 10551331u32);
+    require_true(|encoding|::rv_return_word() == 32871u32);
+    require_true(|encoding|::rv_ecall_word() == 115u32);
 
     // RV64FD float encodings.
-    require_true(|entry|::riscv64_float_binary_word(|enc|::FP_SINGLE, |enc|::FP_BIN_ADD, |enc|::RM_NEAREST_EVEN, |enc|::RV_FA0, 11u8, 12u8) == 12944723u32);
-    require_true(|entry|::riscv64_float_binary_word(|enc|::FP_DOUBLE, |enc|::FP_BIN_ADD, |enc|::RM_NEAREST_EVEN, |enc|::RV_FA0, 11u8, 12u8) == 46499155u32);
-    require_true(|entry|::riscv64_float_binary_word(|enc|::FP_DOUBLE, |enc|::FP_BIN_SUB, |enc|::RM_NEAREST_EVEN, |enc|::RV_FA0, 11u8, 12u8) == 180716883u32);
-    require_true(|entry|::riscv64_float_binary_word(|enc|::FP_DOUBLE, |enc|::FP_BIN_MUL, |enc|::RM_NEAREST_EVEN, |enc|::RV_FA0, 11u8, 12u8) == 314934611u32);
-    require_true(|entry|::riscv64_float_binary_word(|enc|::FP_DOUBLE, |enc|::FP_BIN_DIV, |enc|::RM_NEAREST_EVEN, |enc|::RV_FA0, 11u8, 12u8) == 449152339u32);
-    require_true(|enc|::rv_float_sqrt(|enc|::FP_DOUBLE, |enc|::RM_NEAREST_EVEN, |enc|::RV_FA0, 11u8) == 1510311251u32);
-    require_true(|enc|::rv_float_fma(|enc|::FP_DOUBLE, |enc|::RM_NEAREST_EVEN, |enc|::RV_FA0, 11u8, 12u8, 13u8) == 1791329603u32);
-    require_true(|enc|::rv_float_compare(|enc|::FP_DOUBLE, |enc|::FP_CMP_EQ, |enc|::RV_A0, 11u8, 12u8) == 2730861907u32);
-    require_true(|enc|::rv_float_compare(|enc|::FP_DOUBLE, |enc|::FP_CMP_LT, |enc|::RV_A0, 11u8, 12u8) == 2730857811u32);
-    require_true(|enc|::rv_float_compare(|enc|::FP_DOUBLE, |enc|::FP_CMP_LE, |enc|::RV_A0, 11u8, 12u8) == 2730853715u32);
-    require_true(|enc|::rv_float_classify(|enc|::FP_DOUBLE, |enc|::RV_A0, 11u8) == 3792016723u32);
-    require_true(|enc|::rv_float_move(|enc|::FP_MV_X_D, |enc|::RV_A0, 11u8) == 3792012627u32);
-    require_true(|enc|::rv_float_move(|enc|::FP_MV_D_X, |enc|::RV_FA0, 11u8) == 4060448083u32);
-    require_true(|enc|::rv_float_convert(|enc|::FP_CVT_D_S, |enc|::RM_NEAREST_EVEN, |enc|::RV_FA0, 11u8) == 1107658067u32);
-    require_true(|enc|::rv_float_convert(|enc|::FP_CVT_L_D, |enc|::RM_TOWARD_ZERO, |enc|::RV_A0, 11u8) == 3257242963u32);
-    require_true(|enc|::rv_float_load(|enc|::FP_SINGLE, |enc|::RV_FA0, |enc|::RV_SP, 4i64) == 4269319u32);
-    require_true(|enc|::rv_float_load(|enc|::FP_DOUBLE, |enc|::RV_FA0, |enc|::RV_SP, -8i64) == 4286657799u32);
-    require_true(|enc|::rv_float_store(|enc|::FP_SINGLE, |enc|::RV_SP, |enc|::RV_FA0, 4i64) == 10560039u32);
-    require_true(|enc|::rv_float_store(|enc|::FP_DOUBLE, |enc|::RV_SP, |enc|::RV_FA0, -8i64) == 4271979559u32);
+    require_true(|entry|::riscv64_float_binary_word(|encoding|::FP_SINGLE, |encoding|::FP_BIN_ADD, |encoding|::RM_NEAREST_EVEN, |encoding|::RV_FA0, 11u8, 12u8) == 12944723u32);
+    require_true(|entry|::riscv64_float_binary_word(|encoding|::FP_DOUBLE, |encoding|::FP_BIN_ADD, |encoding|::RM_NEAREST_EVEN, |encoding|::RV_FA0, 11u8, 12u8) == 46499155u32);
+    require_true(|entry|::riscv64_float_binary_word(|encoding|::FP_DOUBLE, |encoding|::FP_BIN_SUB, |encoding|::RM_NEAREST_EVEN, |encoding|::RV_FA0, 11u8, 12u8) == 180716883u32);
+    require_true(|entry|::riscv64_float_binary_word(|encoding|::FP_DOUBLE, |encoding|::FP_BIN_MUL, |encoding|::RM_NEAREST_EVEN, |encoding|::RV_FA0, 11u8, 12u8) == 314934611u32);
+    require_true(|entry|::riscv64_float_binary_word(|encoding|::FP_DOUBLE, |encoding|::FP_BIN_DIV, |encoding|::RM_NEAREST_EVEN, |encoding|::RV_FA0, 11u8, 12u8) == 449152339u32);
+    require_true(|encoding|::rv_float_sqrt(|encoding|::FP_DOUBLE, |encoding|::RM_NEAREST_EVEN, |encoding|::RV_FA0, 11u8) == 1510311251u32);
+    require_true(|encoding|::rv_float_fma(|encoding|::FP_DOUBLE, |encoding|::RM_NEAREST_EVEN, |encoding|::RV_FA0, 11u8, 12u8, 13u8) == 1791329603u32);
+    require_true(|encoding|::rv_float_compare(|encoding|::FP_DOUBLE, |encoding|::FP_CMP_EQ, |encoding|::RV_A0, 11u8, 12u8) == 2730861907u32);
+    require_true(|encoding|::rv_float_compare(|encoding|::FP_DOUBLE, |encoding|::FP_CMP_LT, |encoding|::RV_A0, 11u8, 12u8) == 2730857811u32);
+    require_true(|encoding|::rv_float_compare(|encoding|::FP_DOUBLE, |encoding|::FP_CMP_LE, |encoding|::RV_A0, 11u8, 12u8) == 2730853715u32);
+    require_true(|encoding|::rv_float_classify(|encoding|::FP_DOUBLE, |encoding|::RV_A0, 11u8) == 3792016723u32);
+    require_true(|encoding|::rv_float_move(|encoding|::FP_MV_X_D, |encoding|::RV_A0, 11u8) == 3792012627u32);
+    require_true(|encoding|::rv_float_move(|encoding|::FP_MV_D_X, |encoding|::RV_FA0, 11u8) == 4060448083u32);
+    require_true(|encoding|::rv_float_convert(|encoding|::FP_CVT_D_S, |encoding|::RM_NEAREST_EVEN, |encoding|::RV_FA0, 11u8) == 1107658067u32);
+    require_true(|encoding|::rv_float_convert(|encoding|::FP_CVT_L_D, |encoding|::RM_TOWARD_ZERO, |encoding|::RV_A0, 11u8) == 3257242963u32);
+    require_true(|encoding|::rv_float_load(|encoding|::FP_SINGLE, |encoding|::RV_FA0, |encoding|::RV_SP, 4i64) == 4269319u32);
+    require_true(|encoding|::rv_float_load(|encoding|::FP_DOUBLE, |encoding|::RV_FA0, |encoding|::RV_SP, -8i64) == 4286657799u32);
+    require_true(|encoding|::rv_float_store(|encoding|::FP_SINGLE, |encoding|::RV_SP, |encoding|::RV_FA0, 4i64) == 10560039u32);
+    require_true(|encoding|::rv_float_store(|encoding|::FP_DOUBLE, |encoding|::RV_SP, |encoding|::RV_FA0, -8i64) == 4271979559u32);
 }
 
 machine decode_imm12_sext(
@@ -109,12 +109,12 @@ machine wrap_add_i64(
     left: i64,
     right: i64
 ) -> i64 {
-    let au: u64 = |enc|::rv_i64_to_bits(left);
-    let bu: u64 = |enc|::rv_i64_to_bits(right);
+    let au: u64 = |encoding|::rv_i64_to_bits(left);
+    let bu: u64 = |encoding|::rv_i64_to_bits(right);
     let remaining: u64 = 18446744073709551615u64 - au;
     transition bu > remaining {
-        true -> |enc|::rv_bits_to_i64(bu - remaining - 1u64),
-        _ -> |enc|::rv_bits_to_i64(au + bu)
+        true -> |encoding|::rv_bits_to_i64(bu - remaining - 1u64),
+        _ -> |encoding|::rv_bits_to_i64(au + bu)
     }
 }
 
@@ -122,12 +122,12 @@ machine wrap_shl_i64(
     left: i64,
     shift_raw: i64
 ) -> i64 {
-    let shift: u64 = |enc|::rv_i64_to_bits(shift_raw) & 63u64;
-    let bits: u64 = |enc|::rv_i64_to_bits(left);
+    let shift: u64 = |encoding|::rv_i64_to_bits(shift_raw) & 63u64;
+    let bits: u64 = |encoding|::rv_i64_to_bits(left);
     let outcome: i64 = match shift == 12u64 {
         true -> {
             let low52: u64 = bits & 4503599627370495u64;
-            |enc|::rv_bits_to_i64(low52 * 4096u64)
+            |encoding|::rv_bits_to_i64(low52 * 4096u64)
         },
         _ -> left
     };
@@ -139,14 +139,14 @@ machine step_constant_word(
     accumulator: i64
 ) -> i64 {
     let operation: u32 = word & 127u32;
-    let imm: i64 = decode_imm12_sext(word);
+    let immediate_value: i64 = decode_imm12_sext(word);
     let outcome: i64 = match operation {
         55u32 -> sext32((word & 4294963200u32) as u64),
-        27u32 -> sext32(|enc|::rv_i64_to_bits(wrap_add_i64(accumulator, imm))),
+        27u32 -> sext32(|encoding|::rv_i64_to_bits(wrap_add_i64(accumulator, immediate_value))),
         19u32 ->
             match (word & 28672u32) == 4096u32 {
-                true -> wrap_shl_i64(accumulator, imm),
-                false -> wrap_add_i64(accumulator, imm)
+                true -> wrap_shl_i64(accumulator, immediate_value),
+                false -> wrap_add_i64(accumulator, immediate_value)
             },
         _ -> accumulator
     };
@@ -175,7 +175,7 @@ machine check_constant_value(
     crashes? Trap
 {
     mutable words: [u32; 8] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
-    let count: u64 = |entry|::riscv64_constant_into(@mutable words[..], 0u64, |enc|::RV_A0, expected);
+    let count: u64 = |entry|::riscv64_constant_into(@mutable words[..], 0u64, |encoding|::RV_A0, expected);
     require_true(count >= 1u64 && count <= 8u64);
     let actual: i64 = sim_constant_words_loop(@words[..], count, 0u64, 0i64);
     require_true(actual == expected);
@@ -186,34 +186,34 @@ public machine test_rv64_branches_relocations_and_constants()
     crashes? Trap
 {
     // Scattered B-type branches (-4 bytes) and boundaries.
-    require_true(|entry|::riscv64_branch_word(|enc|::COND_EQ, |enc|::RV_A0, 11u8, -4i64).word == 4273278691u32);
-    require_true(|entry|::riscv64_branch_word(|enc|::COND_NE, |enc|::RV_A0, 11u8, -4i64).word == 4273282787u32);
-    require_true(|entry|::riscv64_branch_word(|enc|::COND_LT, |enc|::RV_A0, 11u8, -4i64).word == 4273295075u32);
-    require_true(|entry|::riscv64_branch_word(|enc|::COND_GE, |enc|::RV_A0, 11u8, -4i64).word == 4273299171u32);
-    require_true(|entry|::riscv64_branch_word(|enc|::COND_LTU, |enc|::RV_A0, 11u8, -4i64).word == 4273303267u32);
-    require_true(|entry|::riscv64_branch_word(|enc|::COND_GEU, |enc|::RV_A0, 11u8, -4i64).word == 4273307363u32);
-    require_true(|entry|::riscv64_branch_word(|enc|::COND_EQ, 0u8, 0u8, -4096i64).word == 2147483747u32);
-    require_true(|entry|::riscv64_branch_word(|enc|::COND_EQ, 0u8, 0u8, 4094i64).word == 2113933283u32);
-    require_true(!|entry|::riscv64_branch_word(|enc|::COND_EQ, 0u8, 0u8, -4098i64).ok);
-    require_true(!|entry|::riscv64_branch_word(|enc|::COND_EQ, 0u8, 0u8, 1i64).ok);
-    require_true(!|entry|::riscv64_branch_word(|enc|::COND_EQ, 0u8, 0u8, 4096i64).ok);
+    require_true(|entry|::riscv64_branch_word(|encoding|::COND_EQ, |encoding|::RV_A0, 11u8, -4i64).word == 4273278691u32);
+    require_true(|entry|::riscv64_branch_word(|encoding|::COND_NE, |encoding|::RV_A0, 11u8, -4i64).word == 4273282787u32);
+    require_true(|entry|::riscv64_branch_word(|encoding|::COND_LT, |encoding|::RV_A0, 11u8, -4i64).word == 4273295075u32);
+    require_true(|entry|::riscv64_branch_word(|encoding|::COND_GE, |encoding|::RV_A0, 11u8, -4i64).word == 4273299171u32);
+    require_true(|entry|::riscv64_branch_word(|encoding|::COND_LTU, |encoding|::RV_A0, 11u8, -4i64).word == 4273303267u32);
+    require_true(|entry|::riscv64_branch_word(|encoding|::COND_GEU, |encoding|::RV_A0, 11u8, -4i64).word == 4273307363u32);
+    require_true(|entry|::riscv64_branch_word(|encoding|::COND_EQ, 0u8, 0u8, -4096i64).word == 2147483747u32);
+    require_true(|entry|::riscv64_branch_word(|encoding|::COND_EQ, 0u8, 0u8, 4094i64).word == 2113933283u32);
+    require_true(!|entry|::riscv64_branch_word(|encoding|::COND_EQ, 0u8, 0u8, -4098i64).ok);
+    require_true(!|entry|::riscv64_branch_word(|encoding|::COND_EQ, 0u8, 0u8, 1i64).ok);
+    require_true(!|entry|::riscv64_branch_word(|encoding|::COND_EQ, 0u8, 0u8, 4096i64).ok);
 
     // Scattered J-type JAL and boundaries.
-    require_true(|entry|::riscv64_jal_word(|enc|::RV_RA, -4i64).word == 4292866287u32);
-    require_true(|entry|::riscv64_jal_word(|enc|::RV_ZERO, -1048576i64).word == 2147483759u32);
-    require_true(|entry|::riscv64_jal_word(|enc|::RV_ZERO, 1048574i64).word == 2147479663u32);
-    require_true(!|entry|::riscv64_jal_word(|enc|::RV_RA, -1048578i64).ok);
-    require_true(!|entry|::riscv64_jal_word(|enc|::RV_RA, 1i64).ok);
-    require_true(!|entry|::riscv64_jal_word(|enc|::RV_RA, 1048576i64).ok);
+    require_true(|entry|::riscv64_jal_word(|encoding|::RV_RA, -4i64).word == 4292866287u32);
+    require_true(|entry|::riscv64_jal_word(|encoding|::RV_ZERO, -1048576i64).word == 2147483759u32);
+    require_true(|entry|::riscv64_jal_word(|encoding|::RV_ZERO, 1048574i64).word == 2147479663u32);
+    require_true(!|entry|::riscv64_jal_word(|encoding|::RV_RA, -1048578i64).ok);
+    require_true(!|entry|::riscv64_jal_word(|encoding|::RV_RA, 1i64).ok);
+    require_true(!|entry|::riscv64_jal_word(|encoding|::RV_RA, 1048576i64).ok);
 
     // AUIPC+JALR call boundary at +2048 bytes (signed low rounds high word up by 0x1000).
-    let call_pair: |enc|::EncodePairResult = |entry|::riscv64_patch_call_pair(2048i64);
+    let call_pair: |encoding|::EncodePairResult = |entry|::riscv64_patch_call_pair(2048i64);
     require_true(call_pair.ok && call_pair.word0 == 4247u32 && call_pair.word1 == 2147516647u32);
     // AUIPC+ADDI rodata pair at +16 bytes and 8-byte rodata alignment.
-    require_true(|enc|::rv_align_up_8(12u64) == 16u64);
-    let data_pair: |enc|::EncodePairResult = |entry|::riscv64_patch_data_address_pair(|enc|::RV_A0, 16i64);
-    require_true(data_pair.ok && data_pair.word0 == |enc|::rv_fields(23u32, 0u32, |enc|::RV_A0, 0u8, 0u8));
-    require_true(data_pair.word1 == |enc|::rv_immediate(|enc|::rv_fields(19u32, 0u32, |enc|::RV_A0, |enc|::RV_A0, 0u8), 16i64));
+    require_true(|encoding|::rv_align_up_8(12u64) == 16u64);
+    let data_pair: |encoding|::EncodePairResult = |entry|::riscv64_patch_data_address_pair(|encoding|::RV_A0, 16i64);
+    require_true(data_pair.ok && data_pair.word0 == |encoding|::rv_fields(23u32, 0u32, |encoding|::RV_A0, 0u8, 0u8));
+    require_true(data_pair.word1 == |encoding|::rv_immediate(|encoding|::rv_fields(19u32, 0u32, |encoding|::RV_A0, |encoding|::RV_A0, 0u8), 16i64));
 
     // Constant materialization across signed-low carries and XLEN extremes.
     check_constant_value(-9223372036854775807i64 - 1i64);
@@ -241,7 +241,7 @@ public machine test_rv64_binding_mask_noops_offsets_and_frame()
     require_true(rcount == 3u64 && registers[0u64] == 9u8 && registers[1u64] == 18u8 && registers[2u64] == 27u8);
 
     // 2. No-op elision and large-offset expansion into x31 (t6).
-    let blank: |bnd|::RvBoundInst = |bnd|::RvBoundInst {
+    let blank: |binding|::RvBoundInst = |binding|::RvBoundInst {
         imm: 0i64,
         op: 0u8,
         aux0: 0u8,
@@ -252,93 +252,105 @@ public machine test_rv64_binding_mask_noops_offsets_and_frame()
         right: 0u8,
         third: 0u8
     };
-    mutable code: [|bnd|::RvBoundInst; 8] = [blank, blank, blank, blank, blank, blank, blank, blank];
+    mutable code: [|binding|::RvBoundInst; 8] = [blank, blank, blank, blank, blank, blank, blank, blank];
     let c0: u64 = |entry|::riscv64_emit_bound_into(
         @mutable code[..],
         0u64,
-        |bnd|::RvBoundInst {
+        |binding|::RvBoundInst {
             imm: 0i64,
-            op: |bnd|::OP_ADD_IMM,
+            op: |binding|::OP_ADD_IMM,
             aux0: 0u8,
             aux1: 0u8,
             aux2: 0u8,
-            dest: |enc|::RV_A0,
-            left: |enc|::RV_A0,
-            right: |enc|::RV_ZERO,
-            third: |enc|::RV_ZERO
+            dest: |encoding|::RV_A0,
+            left: |encoding|::RV_A0,
+            right: |encoding|::RV_ZERO,
+            third: |encoding|::RV_ZERO
         }
     );
     let c1: u64 = |entry|::riscv64_emit_bound_into(
         @mutable code[..],
         c0,
-        |bnd|::RvBoundInst {
+        |binding|::RvBoundInst {
             imm: 0i64,
-            op: |bnd|::OP_FLOAT_BINARY,
-            aux0: |enc|::FP_DOUBLE,
-            aux1: |enc|::FP_BIN_SGNJ,
-            aux2: |enc|::RM_NEAREST_EVEN,
-            dest: |enc|::RV_FA0,
-            left: |enc|::RV_FA0,
-            right: |enc|::RV_FA0,
-            third: |enc|::RV_ZERO
+            op: |binding|::OP_FLOAT_BINARY,
+            aux0: |encoding|::FP_DOUBLE,
+            aux1: |encoding|::FP_BIN_SGNJ,
+            aux2: |encoding|::RM_NEAREST_EVEN,
+            dest: |encoding|::RV_FA0,
+            left: |encoding|::RV_FA0,
+            right: |encoding|::RV_FA0,
+            third: |encoding|::RV_ZERO
         }
     );
     require_true(c0 == 0u64 && c1 == 0u64);
 
-    let small_addr: |bnd|::RvAddressResult = |entry|::riscv64_bind_address_into(@mutable code[..], 0u64, |enc|::RV_FP, -16i64);
-    require_true(small_addr.base == |enc|::RV_FP && small_addr.offset == -16i64 && small_addr.emitted_count == 0u64);
-    let big_addr: |bnd|::RvAddressResult = |entry|::riscv64_bind_address_into(@mutable code[..], 0u64, |enc|::RV_FP, 4096i64);
-    require_true(big_addr.base == |enc|::RV_T6 && big_addr.offset == 0i64 && big_addr.emitted_count == 2u64);
-    require_true(code[0u64].op == |bnd|::OP_CONSTANT && code[0u64].imm == 4096i64 && code[0u64].dest == |enc|::RV_T6);
-    require_true(code[1u64].op == |bnd|::OP_BINARY_ADD && code[1u64].left == |enc|::RV_FP && code[1u64].right == |enc|::RV_T6);
-    require_true(|entry|::riscv64_bind_adjust_into(@mutable code[..], 0u64, |enc|::RV_SP, |enc|::RV_SP, -16i64) == 1u64 && code[0u64].op == |bnd|::OP_ADD_IMM);
-    require_true(|entry|::riscv64_bind_adjust_into(@mutable code[..], 0u64, |enc|::RV_SP, |enc|::RV_SP, 4096i64) == 3u64 && code[0u64].op == |bnd|::OP_CONSTANT
-        && code[2u64].op == |bnd|::OP_ADD_IMM);
-    require_true(|entry|::riscv64_bind_stack_int_into(@mutable code[..], 0u64, true, |enc|::RV_A0, |enc|::RV_FP, -8i64) == 1u64);
-    require_true(|entry|::riscv64_bind_stack_int_into(@mutable code[..], 0u64, false, |enc|::RV_A0, |enc|::RV_FP, 4096i64) == 3u64);
-    require_true(|entry|::riscv64_bind_stack_float_into(@mutable code[..], 0u64, true, |enc|::RV_FA0, |enc|::RV_FP, -8i64) == 1u64);
-    require_true(|entry|::riscv64_bind_stack_float_into(@mutable code[..], 0u64, false, |enc|::RV_FA0, |enc|::RV_FP, 4096i64) == 3u64);
+    let small_addr: |binding|::RvAddressResult = |entry|::riscv64_bind_address_into(@mutable code[..], 0u64, |encoding|::RV_FP, -16i64);
+    require_true(small_addr.base == |encoding|::RV_FP && small_addr.offset == -16i64 && small_addr.emitted_count == 0u64);
+    let big_addr: |binding|::RvAddressResult = |entry|::riscv64_bind_address_into(@mutable code[..], 0u64, |encoding|::RV_FP, 4096i64);
+    require_true(big_addr.base == |encoding|::RV_T6 && big_addr.offset == 0i64 && big_addr.emitted_count == 2u64);
+    require_true(code[0u64].op == |binding|::OP_CONSTANT && code[0u64].imm == 4096i64 && code[0u64].dest == |encoding|::RV_T6);
+    require_true(code[1u64].op == |binding|::OP_BINARY_ADD && code[1u64].left == |encoding|::RV_FP && code[1u64].right == |encoding|::RV_T6);
+    require_true(|entry|::riscv64_bind_adjust_into(@mutable code[..], 0u64, |encoding|::RV_SP, |encoding|::RV_SP, -16i64) == 1u64 && code[0u64].op == |binding|::OP_ADD_IMM);
+    require_true(|entry|::riscv64_bind_adjust_into(@mutable code[..], 0u64, |encoding|::RV_SP, |encoding|::RV_SP, 4096i64) == 3u64 && code[0u64].op == |binding|::OP_CONSTANT
+        && code[2u64].op == |binding|::OP_ADD_IMM);
+    require_true(|entry|::riscv64_bind_stack_int_into(@mutable code[..], 0u64, true, |encoding|::RV_A0, |encoding|::RV_FP, -8i64) == 1u64);
+    require_true(|entry|::riscv64_bind_stack_int_into(@mutable code[..], 0u64, false, |encoding|::RV_A0, |encoding|::RV_FP, 4096i64) == 3u64);
+    require_true(|entry|::riscv64_bind_stack_float_into(@mutable code[..], 0u64, true, |encoding|::RV_FA0, |encoding|::RV_FP, -8i64) == 1u64);
+    require_true(|entry|::riscv64_bind_stack_float_into(@mutable code[..], 0u64, false, |encoding|::RV_FA0, |encoding|::RV_FP, 4096i64) == 3u64);
 
     // 3. Binary-searched home lookup + frame Enter/Leave prologue/epilogue expansion.
-    let homes: [|bnd|::RvHomeEntry; 2] = [
-        |bnd|::RvHomeEntry {
+    let homes: [|binding|::RvHomeEntry; 2] = [
+        |binding|::RvHomeEntry {
             value_id: 4u64,
-            location: |bnd|::RvLocation { slot_index: 0u64, kind: |bnd|::LOC_INT_REG, reg_num: 9u8 }
+            location: |binding|::RvLocation { slot_index: 0u64, kind: |binding|::LOC_INT_REG, reg_num: 9u8 }
         },
-        |bnd|::RvHomeEntry {
+        |binding|::RvHomeEntry {
             value_id: 9u64,
-            location: |bnd|::RvLocation { slot_index: 2u64, kind: |bnd|::LOC_FLOAT_SPILL, reg_num: 0u8 }
+            location: |binding|::RvLocation {
+                slot_index: 2u64,
+                kind: |binding|::LOC_FLOAT_SPILL,
+                reg_num: 0u8
+            }
         }
     ];
-    let found9: |bnd|::RvHomeLookup = |bnd|::rv_lookup_home(@homes[..], 2u64, |bnd|::RvRegSpec { value_id: 9u64, kind: |bnd|::REG_VALUE, reg_num: 0u8 });
-    require_true(found9.found && found9.location.kind == |bnd|::LOC_FLOAT_SPILL && found9.location.slot_index == 2u64);
-    let miss7: |bnd|::RvHomeLookup = |bnd|::rv_lookup_home(@homes[..], 2u64, |bnd|::RvRegSpec { value_id: 7u64, kind: |bnd|::REG_VALUE, reg_num: 0u8 });
+    let found9: |binding|::RvHomeLookup = |binding|::rv_lookup_home(
+        @homes[..],
+        2u64,
+        |binding|::RvRegSpec { value_id: 9u64, kind: |binding|::REG_VALUE, reg_num: 0u8 }
+    );
+    require_true(found9.found && found9.location.kind == |binding|::LOC_FLOAT_SPILL && found9.location.slot_index == 2u64);
+    let miss7: |binding|::RvHomeLookup = |binding|::rv_lookup_home(
+        @homes[..],
+        2u64,
+        |binding|::RvRegSpec { value_id: 7u64, kind: |binding|::REG_VALUE, reg_num: 0u8 }
+    );
     require_true(!miss7.found);
 
-    let saved_int: [|bnd|::RvSavedSlot; 2] = [
-        |bnd|::RvSavedSlot { offset: 24i64, reg_num: |enc|::RV_RA },
-        |bnd|::RvSavedSlot { offset: 16i64, reg_num: |enc|::RV_FP }
+    let saved_int: [|binding|::RvSavedSlot; 2] = [
+        |binding|::RvSavedSlot { offset: 24i64, reg_num: |encoding|::RV_RA },
+        |binding|::RvSavedSlot { offset: 16i64, reg_num: |encoding|::RV_FP }
     ];
-    let saved_float: [|bnd|::RvSavedSlot; 1] = [|bnd|::RvSavedSlot { offset: 8i64, reg_num: 8u8 }];
+    let saved_float: [|binding|::RvSavedSlot; 1] = [|binding|::RvSavedSlot { offset: 8i64, reg_num: 8u8 }];
     let enter_len: u64 = |entry|::riscv64_bind_enter_leave_into(@mutable code[..], 0u64, true, 32i64, @saved_int[..], @saved_float[..]);
-    require_true(enter_len == 5u64 && code[0u64].op == |bnd|::OP_ADD_IMM && code[0u64].imm == -32i64);
-    require_true(code[1u64].op == |bnd|::OP_STORE && code[3u64].op == |bnd|::OP_FLOAT_STORE);
-    require_true(code[4u64].op == |bnd|::OP_ADD_IMM && code[4u64].dest == |enc|::RV_FP && code[4u64].imm == 32i64);
+    require_true(enter_len == 5u64 && code[0u64].op == |binding|::OP_ADD_IMM && code[0u64].imm == -32i64);
+    require_true(code[1u64].op == |binding|::OP_STORE && code[3u64].op == |binding|::OP_FLOAT_STORE);
+    require_true(code[4u64].op == |binding|::OP_ADD_IMM && code[4u64].dest == |encoding|::RV_FP && code[4u64].imm == 32i64);
 }
 
 public machine test_rv64_program_optimize_and_selection_helpers()
     satisfies IsaRiscv64Tests::run
     crashes? Trap
 {
-    let zero: |bnd|::RvRegSpec = |bnd|::RvRegSpec {
+    let zero: |binding|::RvRegSpec = |binding|::RvRegSpec {
         value_id: 0u64,
-        kind: |bnd|::REG_FIXED_INT,
-        reg_num: |enc|::RV_ZERO
+        kind: |binding|::REG_FIXED_INT,
+        reg_num: |encoding|::RV_ZERO
     };
-    let second_value: |bnd|::RvRegSpec = |bnd|::RvRegSpec { value_id: 1u64, kind: |bnd|::REG_VALUE, reg_num: 0u8 };
-    let third_value: |bnd|::RvRegSpec = |bnd|::RvRegSpec { value_id: 2u64, kind: |bnd|::REG_VALUE, reg_num: 0u8 };
-    let v3: |bnd|::RvRegSpec = |bnd|::RvRegSpec { value_id: 3u64, kind: |bnd|::REG_VALUE, reg_num: 0u8 };
-    let blank: |bnd|::RvSelectedInst = |bnd|::RvSelectedInst {
+    let value_register_1: |binding|::RvRegSpec = |binding|::RvRegSpec { value_id: 1u64, kind: |binding|::REG_VALUE, reg_num: 0u8 };
+    let value_register_2: |binding|::RvRegSpec = |binding|::RvRegSpec { value_id: 2u64, kind: |binding|::REG_VALUE, reg_num: 0u8 };
+    let value_register_3: |binding|::RvRegSpec = |binding|::RvRegSpec { value_id: 3u64, kind: |binding|::REG_VALUE, reg_num: 0u8 };
+    let blank: |binding|::RvSelectedInst = |binding|::RvSelectedInst {
         imm: 0i64,
         slot_index: 0u64,
         dest: zero,
@@ -352,20 +364,20 @@ public machine test_rv64_program_optimize_and_selection_helpers()
     };
 
     // 1. Fallthrough jump elision & single-pass count (mirrors `mod.rs::Program::optimize` test).
-    mutable prog_code: [|bnd|::RvSelectedInst; 6] = [blank, blank, blank, blank, blank, blank];
-    prog_code[0u64] = |bnd|::RvSelectedInst {
+    mutable prog_code: [|binding|::RvSelectedInst; 6] = [blank, blank, blank, blank, blank, blank];
+    prog_code[0u64] = |binding|::RvSelectedInst {
         imm: 1i64,
         slot_index: 0u64,
         dest: zero,
         left: zero,
         right: zero,
         third: zero,
-        op: |bnd|::OP_CONSTANT,
+        op: |binding|::OP_CONSTANT,
         aux0: 0u8,
         aux1: 0u8,
         aux2: 0u8
     };
-    prog_code[1u64] = |bnd|::RvSelectedInst {
+    prog_code[1u64] = |binding|::RvSelectedInst {
         imm: 7i64,
         slot_index: 1u64,
         dest: zero,
@@ -377,19 +389,19 @@ public machine test_rv64_program_optimize_and_selection_helpers()
         aux1: 0u8,
         aux2: 0u8
     };
-    prog_code[2u64] = |bnd|::RvSelectedInst {
+    prog_code[2u64] = |binding|::RvSelectedInst {
         imm: 2i64,
         slot_index: 0u64,
         dest: zero,
         left: zero,
         right: zero,
         third: zero,
-        op: |bnd|::OP_CONSTANT,
+        op: |binding|::OP_CONSTANT,
         aux0: 0u8,
         aux1: 0u8,
         aux2: 0u8
     };
-    prog_code[3u64] = |bnd|::RvSelectedInst {
+    prog_code[3u64] = |binding|::RvSelectedInst {
         imm: 7i64,
         slot_index: 0u64,
         dest: zero,
@@ -401,26 +413,26 @@ public machine test_rv64_program_optimize_and_selection_helpers()
         aux1: 0u8,
         aux2: 0u8
     };
-    prog_code[4u64] = |bnd|::RvSelectedInst {
+    prog_code[4u64] = |binding|::RvSelectedInst {
         imm: 0i64,
         slot_index: 0u64,
         dest: zero,
         left: zero,
         right: zero,
         third: zero,
-        op: |bnd|::OP_LEAVE,
+        op: |binding|::OP_LEAVE,
         aux0: 0u8,
         aux1: 0u8,
         aux2: 0u8
     };
-    prog_code[5u64] = |bnd|::RvSelectedInst {
+    prog_code[5u64] = |binding|::RvSelectedInst {
         imm: 0i64,
         slot_index: 0u64,
         dest: zero,
         left: zero,
         right: zero,
         third: zero,
-        op: |bnd|::OP_RETURN,
+        op: |binding|::OP_RETURN,
         aux0: 0u8,
         aux1: 0u8,
         aux2: 0u8
@@ -445,29 +457,45 @@ public machine test_rv64_program_optimize_and_selection_helpers()
     require_true(!|entry|::riscv64_carrier_bounds(99u8).valid);
 
     // 3. Sub-64-bit integer normalization vs 64-bit copy.
-    mutable sel: [|bnd|::RvSelectedInst; 8] = [blank, blank, blank, blank, blank, blank, blank, blank];
-    let n1: u64 = |entry|::riscv64_select_normalize_into(@mutable sel[..], 0u64, third_value, second_value, 16u8, true);
+    mutable sel: [|binding|::RvSelectedInst; 8] = [blank, blank, blank, blank, blank, blank, blank, blank];
+    let n1: u64 = |entry|::riscv64_select_normalize_into(@mutable sel[..], 0u64, value_register_2, value_register_1, 16u8, true);
     require_true(n1 == 2u64);
     require_true(sel[0u64].op == |prog|::OP_SHIFT_LEFT && sel[0u64].aux0 == 48u8 && sel[0u64].dest.reg_num == |prog|::RV_SELECT_TEMP);
     require_true(sel[1u64].op == |prog|::OP_SHIFT_RIGHT && sel[1u64].aux0 == 48u8 && sel[1u64].aux1 == 1u8 && sel[1u64].dest.value_id == 2u64);
 
-    let n2: u64 = |entry|::riscv64_select_normalize_into(@mutable sel[..], 0u64, third_value, second_value, 64u8, false);
-    require_true(n2 == 1u64 && sel[0u64].op == |bnd|::OP_ADD_IMM && sel[0u64].imm == 0i64);
+    let n2: u64 = |entry|::riscv64_select_normalize_into(@mutable sel[..], 0u64, value_register_2, value_register_1, 64u8, false);
+    require_true(n2 == 1u64 && sel[0u64].op == |binding|::OP_ADD_IMM && sel[0u64].imm == 0i64);
 
     // 4. Float copy, constant, and comparisons (Ne -> feq + xori 1; Gt -> flt with swapped operands).
-    let fc: u64 = |entry|::riscv64_select_float_copy_into(@mutable sel[..], 0u64, third_value, second_value);
-    require_true(fc == 1u64 && sel[0u64].op == |bnd|::OP_FLOAT_BINARY && sel[0u64].aux0 == |enc|::FP_DOUBLE && sel[0u64].aux1 == |enc|::FP_BIN_SGNJ);
+    let fc: u64 = |entry|::riscv64_select_float_copy_into(@mutable sel[..], 0u64, value_register_2, value_register_1);
+    require_true(fc == 1u64 && sel[0u64].op == |binding|::OP_FLOAT_BINARY && sel[0u64].aux0 == |encoding|::FP_DOUBLE && sel[0u64].aux1 == |encoding|::FP_BIN_SGNJ);
 
-    let fconst: u64 = |entry|::riscv64_select_float_constant_into(@mutable sel[..], 0u64, third_value, |enc|::FP_SINGLE, 1065353216i64);
-    require_true(fconst == 2u64 && sel[0u64].op == |bnd|::OP_CONSTANT && sel[0u64].imm == 1065353216i64 && sel[1u64].op == |prog|::OP_FLOAT_MOVE
-        && sel[1u64].aux0 == |enc|::FP_MV_W_X);
+    let fconst: u64 = |entry|::riscv64_select_float_constant_into(@mutable sel[..], 0u64, value_register_2, |encoding|::FP_SINGLE, 1065353216i64);
+    require_true(fconst == 2u64 && sel[0u64].op == |binding|::OP_CONSTANT && sel[0u64].imm == 1065353216i64 && sel[1u64].op == |prog|::OP_FLOAT_MOVE
+        && sel[1u64].aux0 == |encoding|::FP_MV_W_X);
 
-    let fne: u64 = |entry|::riscv64_select_float_compare_into(@mutable sel[..], 0u64, v3, |enc|::FP_DOUBLE, |prog|::FCMP_NE, second_value, third_value);
-    require_true(fne == 2u64 && sel[0u64].op == |prog|::OP_FLOAT_COMPARE && sel[0u64].aux1 == |enc|::FP_CMP_EQ && sel[1u64].op == |prog|::OP_XOR_IMM
+    let fne: u64 = |entry|::riscv64_select_float_compare_into(
+        @mutable sel[..],
+        0u64,
+        value_register_3,
+        |encoding|::FP_DOUBLE,
+        |prog|::FCMP_NE,
+        value_register_1,
+        value_register_2
+    );
+    require_true(fne == 2u64 && sel[0u64].op == |prog|::OP_FLOAT_COMPARE && sel[0u64].aux1 == |encoding|::FP_CMP_EQ && sel[1u64].op == |prog|::OP_XOR_IMM
         && sel[1u64].imm == 1i64);
 
-    let fgt: u64 = |entry|::riscv64_select_float_compare_into(@mutable sel[..], 0u64, v3, |enc|::FP_DOUBLE, |prog|::FCMP_GT, second_value, third_value);
-    require_true(fgt == 1u64 && sel[0u64].op == |prog|::OP_FLOAT_COMPARE && sel[0u64].aux1 == |enc|::FP_CMP_LT && sel[0u64].left.value_id == 2u64
+    let fgt: u64 = |entry|::riscv64_select_float_compare_into(
+        @mutable sel[..],
+        0u64,
+        value_register_3,
+        |encoding|::FP_DOUBLE,
+        |prog|::FCMP_GT,
+        value_register_1,
+        value_register_2
+    );
+    require_true(fgt == 1u64 && sel[0u64].op == |prog|::OP_FLOAT_COMPARE && sel[0u64].aux1 == |encoding|::FP_CMP_LT && sel[0u64].left.value_id == 2u64
         && sel[0u64].right.value_id == 1u64);
 }
 
@@ -483,31 +511,31 @@ public machine test_rv64_float_selection_tables_and_emitters()
     require_true(|entry|::riscv64_float_predicate_mask(|fsel|::FPRED_IS_SUBNORMAL) == 36i64);
     require_true(|entry|::riscv64_float_predicate_mask(99u8) == 0i64);
 
-    require_true(|fsel|::rv_float_from_int_convert_op(|enc|::FP_SINGLE, true) == |enc|::FP_CVT_S_L);
-    require_true(|fsel|::rv_float_from_int_convert_op(|enc|::FP_DOUBLE, false) == |enc|::FP_CVT_D_LU);
-    require_true(|fsel|::rv_float_to_int_convert_op(|enc|::FP_SINGLE, false) == |enc|::FP_CVT_LU_S);
-    require_true(|fsel|::rv_float_to_int_convert_op(|enc|::FP_DOUBLE, true) == |enc|::FP_CVT_L_D);
+    require_true(|fsel|::rv_float_from_int_convert_op(|encoding|::FP_SINGLE, true) == |encoding|::FP_CVT_S_L);
+    require_true(|fsel|::rv_float_from_int_convert_op(|encoding|::FP_DOUBLE, false) == |encoding|::FP_CVT_D_LU);
+    require_true(|fsel|::rv_float_to_int_convert_op(|encoding|::FP_SINGLE, false) == |encoding|::FP_CVT_LU_S);
+    require_true(|fsel|::rv_float_to_int_convert_op(|encoding|::FP_DOUBLE, true) == |encoding|::FP_CVT_L_D);
 
     // 2. Exact IEEE-754 trapping float-to-integer range bounds.
-    let f32_i32: |fsel|::RvFloatRangeBounds = |entry|::riscv64_trapping_float_to_int_bounds(|enc|::FP_SINGLE, true, 32u8);
+    let f32_i32: |fsel|::RvFloatRangeBounds = |entry|::riscv64_trapping_float_to_int_bounds(|encoding|::FP_SINGLE, true, 32u8);
     require_true(f32_i32.valid && !f32_i32.lower_strict && f32_i32.lower_bits == -822083584i64 && f32_i32.upper_bits == 1325400064i64);
-    let f64_i32: |fsel|::RvFloatRangeBounds = |entry|::riscv64_trapping_float_to_int_bounds(|enc|::FP_DOUBLE, true, 32u8);
+    let f64_i32: |fsel|::RvFloatRangeBounds = |entry|::riscv64_trapping_float_to_int_bounds(|encoding|::FP_DOUBLE, true, 32u8);
     require_true(f64_i32.valid && f64_i32.lower_strict && f64_i32.lower_bits == -4476578029604175872i64 && f64_i32.upper_bits == 4746794007248502784i64);
-    let f64_u64: |fsel|::RvFloatRangeBounds = |entry|::riscv64_trapping_float_to_int_bounds(|enc|::FP_DOUBLE, false, 64u8);
+    let f64_u64: |fsel|::RvFloatRangeBounds = |entry|::riscv64_trapping_float_to_int_bounds(|encoding|::FP_DOUBLE, false, 64u8);
     require_true(f64_u64.valid && f64_u64.lower_strict && f64_u64.lower_bits == -4616189618054758400i64 && f64_u64.upper_bits == 4895412794951729152i64);
-    require_true(!|entry|::riscv64_trapping_float_to_int_bounds(|enc|::FP_DOUBLE, true, 12u8).valid);
+    require_true(!|entry|::riscv64_trapping_float_to_int_bounds(|encoding|::FP_DOUBLE, true, 12u8).valid);
 
     // 3. Branchless 4-instruction float predicate lowering (fclass, andi, sub x0, srli 63).
-    let zero: |bnd|::RvRegSpec = |bnd|::RvRegSpec {
+    let zero: |binding|::RvRegSpec = |binding|::RvRegSpec {
         value_id: 0u64,
-        kind: |bnd|::REG_FIXED_INT,
-        reg_num: |enc|::RV_ZERO
+        kind: |binding|::REG_FIXED_INT,
+        reg_num: |encoding|::RV_ZERO
     };
-    let second_value: |bnd|::RvRegSpec = |bnd|::RvRegSpec { value_id: 1u64, kind: |bnd|::REG_VALUE, reg_num: 0u8 };
-    let third_value: |bnd|::RvRegSpec = |bnd|::RvRegSpec { value_id: 2u64, kind: |bnd|::REG_VALUE, reg_num: 0u8 };
-    let v3: |bnd|::RvRegSpec = |bnd|::RvRegSpec { value_id: 3u64, kind: |bnd|::REG_VALUE, reg_num: 0u8 };
-    let v4: |bnd|::RvRegSpec = |bnd|::RvRegSpec { value_id: 4u64, kind: |bnd|::REG_VALUE, reg_num: 0u8 };
-    let blank: |bnd|::RvSelectedInst = |bnd|::RvSelectedInst {
+    let value_register_1: |binding|::RvRegSpec = |binding|::RvRegSpec { value_id: 1u64, kind: |binding|::REG_VALUE, reg_num: 0u8 };
+    let value_register_2: |binding|::RvRegSpec = |binding|::RvRegSpec { value_id: 2u64, kind: |binding|::REG_VALUE, reg_num: 0u8 };
+    let value_register_3: |binding|::RvRegSpec = |binding|::RvRegSpec { value_id: 3u64, kind: |binding|::REG_VALUE, reg_num: 0u8 };
+    let value_register_4: |binding|::RvRegSpec = |binding|::RvRegSpec { value_id: 4u64, kind: |binding|::REG_VALUE, reg_num: 0u8 };
+    let blank: |binding|::RvSelectedInst = |binding|::RvSelectedInst {
         imm: 0i64,
         slot_index: 0u64,
         dest: zero,
@@ -519,53 +547,60 @@ public machine test_rv64_float_selection_tables_and_emitters()
         aux1: 0u8,
         aux2: 0u8
     };
-    mutable sel: [|bnd|::RvSelectedInst; 8] = [blank, blank, blank, blank, blank, blank, blank, blank];
-    let p_len: u64 = |entry|::riscv64_select_float_predicate_into(@mutable sel[..], 0u64, third_value, second_value, |enc|::FP_DOUBLE, |fsel|::FPRED_IS_NAN);
+    mutable sel: [|binding|::RvSelectedInst; 8] = [blank, blank, blank, blank, blank, blank, blank, blank];
+    let p_len: u64 = |entry|::riscv64_select_float_predicate_into(
+        @mutable sel[..],
+        0u64,
+        value_register_2,
+        value_register_1,
+        |encoding|::FP_DOUBLE,
+        |fsel|::FPRED_IS_NAN
+    );
     require_true(p_len == 4u64);
-    require_true(sel[0u64].op == |fsel|::OP_FLOAT_CLASSIFY && sel[0u64].aux0 == |enc|::FP_DOUBLE);
+    require_true(sel[0u64].op == |fsel|::OP_FLOAT_CLASSIFY && sel[0u64].aux0 == |encoding|::FP_DOUBLE);
     require_true(sel[1u64].op == |fsel|::OP_AND_IMM && sel[1u64].imm == 768i64);
-    require_true(sel[2u64].op == |isel|::OP_BINARY && sel[2u64].aux0 == |enc|::ALU_SUB);
+    require_true(sel[2u64].op == |isel|::OP_BINARY && sel[2u64].aux0 == |encoding|::ALU_SUB);
     require_true(sel[3u64].op == |prog|::OP_SHIFT_RIGHT && sel[3u64].aux0 == 63u8 && sel[3u64].dest.value_id == 2u64);
 
     // 4. Nearest/directed float arithmetic emitters (FMA, MultiplyThenAdd, Negate, ConvertFormat, FromInt).
-    let fma_len: u64 = |entry|::riscv64_select_float_nearest_op_into(
+    let fma_length: u64 = |entry|::riscv64_select_float_nearest_op_into(
         @mutable sel[..],
         0u64,
         |fsel|::FARITH_FMA,
-        |enc|::FP_DOUBLE,
-        |enc|::RM_TOWARD_ZERO,
-        v4,
-        second_value,
-        third_value,
-        v3
+        |encoding|::FP_DOUBLE,
+        |encoding|::RM_TOWARD_ZERO,
+        value_register_4,
+        value_register_1,
+        value_register_2,
+        value_register_3
     );
-    require_true(fma_len == 1u64 && sel[0u64].op == |fsel|::OP_FLOAT_FMA && sel[0u64].aux1 == |enc|::RM_TOWARD_ZERO && sel[0u64].third.value_id == 3u64);
+    require_true(fma_length == 1u64 && sel[0u64].op == |fsel|::OP_FLOAT_FMA && sel[0u64].aux1 == |encoding|::RM_TOWARD_ZERO && sel[0u64].third.value_id == 3u64);
 
-    let mta_len: u64 = |entry|::riscv64_select_float_nearest_op_into(
+    let mta_length: u64 = |entry|::riscv64_select_float_nearest_op_into(
         @mutable sel[..],
         0u64,
         |fsel|::FARITH_MUL_THEN_ADD,
-        |enc|::FP_SINGLE,
-        |enc|::RM_NEAREST_EVEN,
-        v4,
-        second_value,
-        third_value,
-        v3
+        |encoding|::FP_SINGLE,
+        |encoding|::RM_NEAREST_EVEN,
+        value_register_4,
+        value_register_1,
+        value_register_2,
+        value_register_3
     );
-    require_true(mta_len == 2u64 && sel[0u64].aux1 == |enc|::FP_BIN_MUL && sel[1u64].aux1 == |enc|::FP_BIN_ADD);
+    require_true(mta_length == 2u64 && sel[0u64].aux1 == |encoding|::FP_BIN_MUL && sel[1u64].aux1 == |encoding|::FP_BIN_ADD);
 
-    let cvt_len: u64 = |entry|::riscv64_select_float_nearest_op_into(
+    let cvt_length: u64 = |entry|::riscv64_select_float_nearest_op_into(
         @mutable sel[..],
         0u64,
         |fsel|::FARITH_CONVERT_FORMAT,
-        |enc|::FP_DOUBLE,
-        |enc|::RM_NEAREST_EVEN,
-        third_value,
-        second_value,
+        |encoding|::FP_DOUBLE,
+        |encoding|::RM_NEAREST_EVEN,
+        value_register_2,
+        value_register_1,
         zero,
         zero
     );
-    require_true(cvt_len == 1u64 && sel[0u64].op == |fsel|::OP_FLOAT_CONVERT && sel[0u64].aux0 == |enc|::FP_CVT_D_S);
+    require_true(cvt_length == 1u64 && sel[0u64].op == |fsel|::OP_FLOAT_CONVERT && sel[0u64].aux0 == |encoding|::FP_CVT_D_S);
 }
 
 public machine test_rv64_call_selection_abi_and_chunks()
@@ -573,24 +608,24 @@ public machine test_rv64_call_selection_abi_and_chunks()
     crashes? Trap
 {
     // 1. LP64D scalar location validation.
-    let loc_int: |csel|::RvScalarLocation = |entry|::riscv64_scalar_location(|csel|::ABI_LOC_INT_REG, 13u8, 0u32, 0u32);
-    require_true(loc_int.kind == |csel|::SCALAR_LOC_INT_REG && loc_int.reg_num == 13u8);
-    let loc_flt: |csel|::RvScalarLocation = |entry|::riscv64_scalar_location(|csel|::ABI_LOC_FLOAT_REG, 17u8, 0u32, 0u32);
-    require_true(loc_flt.kind == |csel|::SCALAR_LOC_FLOAT_REG && loc_flt.reg_num == 17u8);
-    let loc_stk: |csel|::RvScalarLocation = |entry|::riscv64_scalar_location(|csel|::ABI_LOC_STACK, 0u8, 16u32, 0u32);
-    require_true(loc_stk.kind == |csel|::SCALAR_LOC_STACK && loc_stk.stack_offset == 16i64);
+    let location_integer: |csel|::RvScalarLocation = |entry|::riscv64_scalar_location(|csel|::ABI_LOC_INT_REG, 13u8, 0u32, 0u32);
+    require_true(location_integer.kind == |csel|::SCALAR_LOC_INT_REG && location_integer.reg_num == 13u8);
+    let location_flt: |csel|::RvScalarLocation = |entry|::riscv64_scalar_location(|csel|::ABI_LOC_FLOAT_REG, 17u8, 0u32, 0u32);
+    require_true(location_flt.kind == |csel|::SCALAR_LOC_FLOAT_REG && location_flt.reg_num == 17u8);
+    let location_stack: |csel|::RvScalarLocation = |entry|::riscv64_scalar_location(|csel|::ABI_LOC_STACK, 0u8, 16u32, 0u32);
+    require_true(location_stack.kind == |csel|::SCALAR_LOC_STACK && location_stack.stack_offset == 16i64);
     require_true(|entry|::riscv64_scalar_location(|csel|::ABI_LOC_STACK, 0u8, 12u32, 0u32).kind == |csel|::SCALAR_LOC_INVALID);
     require_true(|entry|::riscv64_scalar_location(|csel|::ABI_LOC_INT_REG, 18u8, 0u32, 0u32).kind == |csel|::SCALAR_LOC_INVALID);
 
     // 2. Outgoing stack area calculation (single 16-byte roundup) and syscall arity.
-    let abi_locs: [|csel|::RvAbiLocation; 3] = [
+    let abi_locations: [|csel|::RvAbiLocation; 3] = [
         |csel|::RvAbiLocation {
             stack_byte_offset: 0u32,
             value_byte_offset: 0u32,
             byte_size: 8u32,
             copy_stack_byte_offset: 0u32,
             kind: |csel|::ABI_LOC_INT_REG,
-            reg_num: |enc|::RV_A0,
+            reg_num: |encoding|::RV_A0,
             indirect_pointer_on_stack: false,
             has_copy_stack_offset: false
         },
@@ -616,30 +651,30 @@ public machine test_rv64_call_selection_abi_and_chunks()
         }
     ];
     // Max end is 24 + 20 = 44 -> aligned up to 48.
-    require_true(|entry|::riscv64_outgoing_stack_area_bytes(@abi_locs[..], 3u64) == 48i64);
-    require_true(|entry|::riscv64_outgoing_stack_area_bytes(@abi_locs[..], 1u64) == 0i64);
+    require_true(|entry|::riscv64_outgoing_stack_area_bytes(@abi_locations[..], 3u64) == 48i64);
+    require_true(|entry|::riscv64_outgoing_stack_area_bytes(@abi_locations[..], 1u64) == 0i64);
     require_true(|entry|::riscv64_syscall_expected_arguments(64i64) == 3u8);
     require_true(|entry|::riscv64_syscall_expected_arguments(93i64) == 1u8);
     require_true(|entry|::riscv64_syscall_expected_arguments(63i64) == 0u8);
 
     // 3. Outgoing scalar u32 sign-extension vs normal copy.
-    let zero: |bnd|::RvRegSpec = |bnd|::RvRegSpec {
+    let zero: |binding|::RvRegSpec = |binding|::RvRegSpec {
         value_id: 0u64,
-        kind: |bnd|::REG_FIXED_INT,
-        reg_num: |enc|::RV_ZERO
+        kind: |binding|::REG_FIXED_INT,
+        reg_num: |encoding|::RV_ZERO
     };
-    let first_arg: |bnd|::RvRegSpec = |bnd|::RvRegSpec {
+    let first_rv_register_specification: |binding|::RvRegSpec = |binding|::RvRegSpec {
         value_id: 0u64,
-        kind: |bnd|::REG_FIXED_INT,
-        reg_num: |enc|::RV_A0
+        kind: |binding|::REG_FIXED_INT,
+        reg_num: |encoding|::RV_A0
     };
-    let second: |bnd|::RvRegSpec = |bnd|::RvRegSpec {
+    let second: |binding|::RvRegSpec = |binding|::RvRegSpec {
         value_id: 0u64,
-        kind: |bnd|::REG_FIXED_INT,
+        kind: |binding|::REG_FIXED_INT,
         reg_num: |csel|::RV_SELECT_SECOND
     };
-    let second_value: |bnd|::RvRegSpec = |bnd|::RvRegSpec { value_id: 1u64, kind: |bnd|::REG_VALUE, reg_num: 0u8 };
-    let blank: |bnd|::RvSelectedInst = |bnd|::RvSelectedInst {
+    let value_register_1: |binding|::RvRegSpec = |binding|::RvRegSpec { value_id: 1u64, kind: |binding|::REG_VALUE, reg_num: 0u8 };
+    let blank: |binding|::RvSelectedInst = |binding|::RvSelectedInst {
         imm: 0i64,
         slot_index: 0u64,
         dest: zero,
@@ -651,7 +686,7 @@ public machine test_rv64_call_selection_abi_and_chunks()
         aux1: 0u8,
         aux2: 0u8
     };
-    mutable sel: [|bnd|::RvSelectedInst; 16] = [
+    mutable sel: [|binding|::RvSelectedInst; 16] = [
         blank,
         blank,
         blank,
@@ -670,28 +705,28 @@ public machine test_rv64_call_selection_abi_and_chunks()
         blank
     ];
 
-    let out_u32: u64 = |entry|::riscv64_select_outgoing_scalar_into(@mutable sel[..], 0u64, first_arg, second_value, 32u8, false);
-    require_true(out_u32 == 2u64 && sel[0u64].op == |prog|::OP_SHIFT_LEFT && sel[0u64].aux0 == 32u8);
+    let output_u32: u64 = |entry|::riscv64_select_outgoing_scalar_into(@mutable sel[..], 0u64, first_rv_register_specification, value_register_1, 32u8, false);
+    require_true(output_u32 == 2u64 && sel[0u64].op == |prog|::OP_SHIFT_LEFT && sel[0u64].aux0 == 32u8);
     require_true(sel[1u64].op == |prog|::OP_SHIFT_RIGHT && sel[1u64].aux0 == 32u8 && sel[1u64].aux1 == 1u8);
 
     // 4. Chunk store & load (power-of-two direct + 3-byte fragment lowering).
-    let st3: u64 = |entry|::riscv64_select_store_chunk_from_int_into(@mutable sel[..], 0u64, second, 8i64, first_arg, 3u32);
+    let st3: u64 = |entry|::riscv64_select_store_chunk_from_int_into(@mutable sel[..], 0u64, second, 8i64, first_rv_register_specification, 3u32);
     // copy + 3 byte stores + 2 right shifts = 6 instructions.
-    require_true(st3 == 6u64 && sel[0u64].op == |bnd|::OP_ADD_IMM && sel[1u64].op == |bnd|::OP_STORE && sel[1u64].imm == 8i64);
+    require_true(st3 == 6u64 && sel[0u64].op == |binding|::OP_ADD_IMM && sel[1u64].op == |binding|::OP_STORE && sel[1u64].imm == 8i64);
     require_true(sel[2u64].op == |prog|::OP_SHIFT_RIGHT && sel[2u64].aux0 == 8u8 && sel[5u64].imm == 10i64);
 
-    let ld3: u64 = |entry|::riscv64_select_load_chunk_to_int_into(@mutable sel[..], 0u64, first_arg, second, 8i64, 3u32);
+    let ld3: u64 = |entry|::riscv64_select_load_chunk_to_int_into(@mutable sel[..], 0u64, first_rv_register_specification, second, 8i64, 3u32);
     // Direct high-byte load into a0 + 2*(slli+load+or) = 7 instructions (no `li 0` or first `or`).
-    require_true(ld3 == 7u64 && sel[0u64].op == |bnd|::OP_LOAD && sel[0u64].imm == 10i64 && sel[0u64].dest.reg_num == |enc|::RV_A0);
+    require_true(ld3 == 7u64 && sel[0u64].op == |binding|::OP_LOAD && sel[0u64].imm == 10i64 && sel[0u64].dest.reg_num == |encoding|::RV_A0);
     require_true(sel[1u64].op == |prog|::OP_SHIFT_LEFT && sel[2u64].imm == 9i64 && sel[3u64].op == |csel|::OP_BINARY_OR && sel[5u64].imm == 8i64);
 
     // 5. Scalar parameter lowering (float-in-int-reg soft/varargs transfer & stack-loaded int normalize).
-    let pf: u64 = |entry|::riscv64_select_scalar_parameter_into(@mutable sel[..], 0u64, 9u64, true, |enc|::FP_SINGLE, 0u8, false, loc_int);
-    require_true(pf == 1u64 && sel[0u64].op == |prog|::OP_FLOAT_MOVE && sel[0u64].aux0 == |enc|::FP_MV_W_X && sel[0u64].left.reg_num == 13u8);
+    let pf: u64 = |entry|::riscv64_select_scalar_parameter_into(@mutable sel[..], 0u64, 9u64, true, |encoding|::FP_SINGLE, 0u8, false, location_integer);
+    require_true(pf == 1u64 && sel[0u64].op == |prog|::OP_FLOAT_MOVE && sel[0u64].aux0 == |encoding|::FP_MV_W_X && sel[0u64].left.reg_num == 13u8);
 
-    let pi: u64 = |entry|::riscv64_select_scalar_parameter_into(@mutable sel[..], 0u64, 10u64, false, 0u8, 16u8, true, loc_stk);
+    let pi: u64 = |entry|::riscv64_select_scalar_parameter_into(@mutable sel[..], 0u64, 10u64, false, 0u8, 16u8, true, location_stack);
     // Load double from FP+16 into TEMP, then slli 48 + srai 48 into value 10.
-    require_true(pi == 3u64 && sel[0u64].op == |bnd|::OP_LOAD && sel[0u64].imm == 16i64 && sel[1u64].op == |prog|::OP_SHIFT_LEFT && sel[2u64].dest.value_id == 10u64);
+    require_true(pi == 3u64 && sel[0u64].op == |binding|::OP_LOAD && sel[0u64].imm == 16i64 && sel[1u64].op == |prog|::OP_SHIFT_LEFT && sel[2u64].dest.value_id == 10u64);
 }
 
 public machine test_rv64_integer_selection_and_trapping_convert()
@@ -699,16 +734,16 @@ public machine test_rv64_integer_selection_and_trapping_convert()
     crashes? Trap
 {
     // 1. ALU, shift, and comparison branch tables.
-    require_true(|entry|::riscv64_integer_alu_op(|isel|::INTOP_DIV, true) == |enc|::ALU_DIV);
-    require_true(|entry|::riscv64_integer_alu_op(|isel|::INTOP_DIV, false) == |enc|::ALU_DIVU);
-    require_true(|entry|::riscv64_integer_alu_op(|isel|::INTOP_REM, true) == |enc|::ALU_REM);
-    require_true(|entry|::riscv64_integer_alu_op(|isel|::INTOP_REM, false) == |enc|::ALU_REMU);
-    require_true(|entry|::riscv64_shift_alu_op(true, true) == |enc|::ALU_SLL);
-    require_true(|entry|::riscv64_shift_alu_op(false, true) == |enc|::ALU_SRA);
-    require_true(|entry|::riscv64_shift_alu_op(false, false) == |enc|::ALU_SRL);
+    require_true(|entry|::riscv64_integer_alu_op(|isel|::INTOP_DIV, true) == |encoding|::ALU_DIV);
+    require_true(|entry|::riscv64_integer_alu_op(|isel|::INTOP_DIV, false) == |encoding|::ALU_DIVU);
+    require_true(|entry|::riscv64_integer_alu_op(|isel|::INTOP_REM, true) == |encoding|::ALU_REM);
+    require_true(|entry|::riscv64_integer_alu_op(|isel|::INTOP_REM, false) == |encoding|::ALU_REMU);
+    require_true(|entry|::riscv64_shift_alu_op(true, true) == |encoding|::ALU_SLL);
+    require_true(|entry|::riscv64_shift_alu_op(false, true) == |encoding|::ALU_SRA);
+    require_true(|entry|::riscv64_shift_alu_op(false, false) == |encoding|::ALU_SRL);
 
     let le_u: |isel|::RvCompareReject = |entry|::riscv64_compare_reject_branch(|isel|::ICMP_LE, false);
-    require_true(le_u.condition == |enc|::COND_LTU && le_u.swap_operands);
+    require_true(le_u.condition == |encoding|::COND_LTU && le_u.swap_operands);
 
     // 2. Trapping conversion check planning (widening elides redundant checks).
     let w_ii: |isel|::RvTrappingConvertChecks = |entry|::riscv64_trapping_convert_checks(|prog|::CARRIER_I8, |prog|::CARRIER_I16);
@@ -722,15 +757,15 @@ public machine test_rv64_integer_selection_and_trapping_convert()
     let n_ii: |isel|::RvTrappingConvertChecks = |entry|::riscv64_trapping_convert_checks(|prog|::CARRIER_I32, |prog|::CARRIER_I16);
     require_true(n_ii.valid && n_ii.check_signed_narrow && !n_ii.check_non_negative && !n_ii.check_unsigned_max);
 
-    let zero: |bnd|::RvRegSpec = |bnd|::RvRegSpec {
+    let zero: |binding|::RvRegSpec = |binding|::RvRegSpec {
         value_id: 0u64,
-        kind: |bnd|::REG_FIXED_INT,
-        reg_num: |enc|::RV_ZERO
+        kind: |binding|::REG_FIXED_INT,
+        reg_num: |encoding|::RV_ZERO
     };
-    let second_value: |bnd|::RvRegSpec = |bnd|::RvRegSpec { value_id: 1u64, kind: |bnd|::REG_VALUE, reg_num: 0u8 };
-    let third_value: |bnd|::RvRegSpec = |bnd|::RvRegSpec { value_id: 2u64, kind: |bnd|::REG_VALUE, reg_num: 0u8 };
-    let v3: |bnd|::RvRegSpec = |bnd|::RvRegSpec { value_id: 3u64, kind: |bnd|::REG_VALUE, reg_num: 0u8 };
-    let blank: |bnd|::RvSelectedInst = |bnd|::RvSelectedInst {
+    let value_register_1: |binding|::RvRegSpec = |binding|::RvRegSpec { value_id: 1u64, kind: |binding|::REG_VALUE, reg_num: 0u8 };
+    let value_register_2: |binding|::RvRegSpec = |binding|::RvRegSpec { value_id: 2u64, kind: |binding|::REG_VALUE, reg_num: 0u8 };
+    let value_register_3: |binding|::RvRegSpec = |binding|::RvRegSpec { value_id: 3u64, kind: |binding|::REG_VALUE, reg_num: 0u8 };
+    let blank: |binding|::RvSelectedInst = |binding|::RvSelectedInst {
         imm: 0i64,
         slot_index: 0u64,
         dest: zero,
@@ -742,7 +777,7 @@ public machine test_rv64_integer_selection_and_trapping_convert()
         aux1: 0u8,
         aux2: 0u8
     };
-    mutable sel: [|bnd|::RvSelectedInst; 16] = [
+    mutable sel: [|binding|::RvSelectedInst; 16] = [
         blank,
         blank,
         blank,
@@ -762,20 +797,48 @@ public machine test_rv64_integer_selection_and_trapping_convert()
     ];
 
     // 3. Direct-destination 64-bit ALU (1 inst) vs narrow 16-bit ALU + normalize (3 insts).
-    let bin64: u64 = |entry|::riscv64_select_binary_integer_into(@mutable sel[..], 0u64, |enc|::ALU_ADD, v3, second_value, third_value, 64u8, true);
+    let bin64: u64 = |entry|::riscv64_select_binary_integer_into(
+        @mutable sel[..],
+        0u64,
+        |encoding|::ALU_ADD,
+        value_register_3,
+        value_register_1,
+        value_register_2,
+        64u8,
+        true
+    );
     require_true(bin64 == 1u64 && sel[0u64].op == |isel|::OP_BINARY && sel[0u64].dest.value_id == 3u64);
-    let bin16: u64 = |entry|::riscv64_select_binary_integer_into(@mutable sel[..], 0u64, |enc|::ALU_ADD, v3, second_value, third_value, 16u8, true);
+    let bin16: u64 = |entry|::riscv64_select_binary_integer_into(
+        @mutable sel[..],
+        0u64,
+        |encoding|::ALU_ADD,
+        value_register_3,
+        value_register_1,
+        value_register_2,
+        16u8,
+        true
+    );
     require_true(bin16 == 3u64 && sel[0u64].dest.reg_num == |prog|::RV_SELECT_TEMP && sel[2u64].dest.value_id == 3u64);
 
     // 4. Mixed-sign integer comparison (7 insts: neg const + blt + const 0 + reject branch + const 1 + label + copy).
-    let cmp_len: u64 = |entry|::riscv64_select_integer_compare_into(@mutable sel[..], 0u64, v3, |isel|::ICMP_LT, true, false, second_value, third_value, 77u64);
-    require_true(cmp_len == 7u64 && sel[0u64].imm == 1i64 && sel[1u64].op == |fsel|::OP_BRANCH && sel[1u64].aux0 == |enc|::COND_LT);
-    require_true(sel[3u64].aux0 == |enc|::COND_GEU && sel[5u64].op == |fsel|::OP_LABEL && sel[5u64].slot_index == 77u64);
+    let cmp_length: u64 = |entry|::riscv64_select_integer_compare_into(
+        @mutable sel[..],
+        0u64,
+        value_register_3,
+        |isel|::ICMP_LT,
+        true,
+        false,
+        value_register_1,
+        value_register_2,
+        77u64
+    );
+    require_true(cmp_length == 7u64 && sel[0u64].imm == 1i64 && sel[1u64].op == |fsel|::OP_BRANCH && sel[1u64].aux0 == |encoding|::COND_LT);
+    require_true(sel[3u64].aux0 == |encoding|::COND_GEU && sel[5u64].op == |fsel|::OP_LABEL && sel[5u64].slot_index == 77u64);
 
     // 5. Optimized SwapBytes (8-bit = 1 copy; 16-bit = 8 insts with direct byte-0 mask).
-    let sw8: u64 = |entry|::riscv64_select_swap_bytes_into(@mutable sel[..], 0u64, third_value, second_value, 8u8, false);
-    require_true(sw8 == 1u64 && sel[0u64].op == |bnd|::OP_ADD_IMM && sel[0u64].dest.value_id == 2u64);
-    let sw16: u64 = |entry|::riscv64_select_swap_bytes_into(@mutable sel[..], 0u64, third_value, second_value, 16u8, false);
+    let sw8: u64 = |entry|::riscv64_select_swap_bytes_into(@mutable sel[..], 0u64, value_register_2, value_register_1, 8u8, false);
+    require_true(sw8 == 1u64 && sel[0u64].op == |binding|::OP_ADD_IMM && sel[0u64].dest.value_id == 2u64);
+    let sw16: u64 = |entry|::riscv64_select_swap_bytes_into(@mutable sel[..], 0u64, value_register_2, value_register_1, 16u8, false);
     // copy temp + andi 0xff + srli 8 + slli 8 + andi 0xff + or + 2-inst normalize = 8 insts.
     require_true(sw16 == 8u64 && sel[1u64].op == |fsel|::OP_AND_IMM && sel[1u64].dest.reg_num == |csel|::RV_SELECT_SECOND);
 
@@ -783,18 +846,18 @@ public machine test_rv64_integer_selection_and_trapping_convert()
     let tc_widen: u64 = |entry|::riscv64_select_trapping_convert_into(
         @mutable sel[..],
         0u64,
-        third_value,
-        second_value,
+        value_register_2,
+        value_register_1,
         |prog|::CARRIER_I8,
         |prog|::CARRIER_I16,
         100u64
     );
-    require_true(tc_widen == 1u64 && sel[0u64].op == |bnd|::OP_ADD_IMM);
+    require_true(tc_widen == 1u64 && sel[0u64].op == |binding|::OP_ADD_IMM);
     let tc_narrow: u64 = |entry|::riscv64_select_trapping_convert_into(
         @mutable sel[..],
         0u64,
-        third_value,
-        second_value,
+        value_register_2,
+        value_register_1,
         |prog|::CARRIER_I32,
         |prog|::CARRIER_U8,
         100u64
@@ -803,18 +866,18 @@ public machine test_rv64_integer_selection_and_trapping_convert()
     let tc_u64_i64: u64 = |entry|::riscv64_select_trapping_convert_into(
         @mutable sel[..],
         0u64,
-        third_value,
-        second_value,
+        value_register_2,
+        value_register_1,
         |prog|::CARRIER_U64,
         |prog|::CARRIER_I64,
         110u64
     );
-    require_true(tc_u64_i64 == 4u64 && sel[0u64].op == |fsel|::OP_BRANCH && sel[0u64].aux0 == |enc|::COND_GE && sel[1u64].op == |csel|::OP_TRAP);
+    require_true(tc_u64_i64 == 4u64 && sel[0u64].op == |fsel|::OP_BRANCH && sel[0u64].aux0 == |encoding|::COND_GE && sel[1u64].op == |csel|::OP_TRAP);
     let tc_i32_i16: u64 = |entry|::riscv64_select_trapping_convert_into(
         @mutable sel[..],
         0u64,
-        third_value,
-        second_value,
+        value_register_2,
+        value_register_1,
         |prog|::CARRIER_I32,
         |prog|::CARRIER_I16,
         120u64
@@ -828,37 +891,37 @@ public machine test_rv64_structural_selection_copy_zero_and_predicates()
     crashes? Trap
 {
     // 1. Access width tables.
-    require_true(|entry|::riscv64_scalar_load_access(8u16, true) == |enc|::ACCESS_BYTE_SIGNED);
-    require_true(|entry|::riscv64_scalar_load_access(16u16, false) == |enc|::ACCESS_HALF);
-    require_true(|entry|::riscv64_scalar_load_access(32u16, true) == |enc|::ACCESS_WORD_SIGNED);
-    require_true(|entry|::riscv64_scalar_load_access(64u16, false) == |enc|::ACCESS_DOUBLE);
-    require_true(|entry|::riscv64_scalar_store_access(16u16) == |enc|::ACCESS_HALF);
-    require_true(|entry|::riscv64_tag_access_for_bytes(4u32) == |enc|::ACCESS_WORD);
+    require_true(|entry|::riscv64_scalar_load_access(8u16, true) == |encoding|::ACCESS_BYTE_SIGNED);
+    require_true(|entry|::riscv64_scalar_load_access(16u16, false) == |encoding|::ACCESS_HALF);
+    require_true(|entry|::riscv64_scalar_load_access(32u16, true) == |encoding|::ACCESS_WORD_SIGNED);
+    require_true(|entry|::riscv64_scalar_load_access(64u16, false) == |encoding|::ACCESS_DOUBLE);
+    require_true(|entry|::riscv64_scalar_store_access(16u16) == |encoding|::ACCESS_HALF);
+    require_true(|entry|::riscv64_tag_access_for_bytes(4u32) == |encoding|::ACCESS_WORD);
     require_true(|entry|::riscv64_tag_access_for_bytes(3u32) == |ssel|::ACCESS_INVALID);
 
-    let zero: |bnd|::RvRegSpec = |bnd|::RvRegSpec {
+    let zero: |binding|::RvRegSpec = |binding|::RvRegSpec {
         value_id: 0u64,
-        kind: |bnd|::REG_FIXED_INT,
-        reg_num: |enc|::RV_ZERO
+        kind: |binding|::REG_FIXED_INT,
+        reg_num: |encoding|::RV_ZERO
     };
-    let first_arg: |bnd|::RvRegSpec = |bnd|::RvRegSpec {
+    let first_rv_register_specification: |binding|::RvRegSpec = |binding|::RvRegSpec {
         value_id: 0u64,
-        kind: |bnd|::REG_FIXED_INT,
-        reg_num: |enc|::RV_A0
+        kind: |binding|::REG_FIXED_INT,
+        reg_num: |encoding|::RV_A0
     };
-    let second: |bnd|::RvRegSpec = |bnd|::RvRegSpec {
+    let second: |binding|::RvRegSpec = |binding|::RvRegSpec {
         value_id: 0u64,
-        kind: |bnd|::REG_FIXED_INT,
+        kind: |binding|::REG_FIXED_INT,
         reg_num: |csel|::RV_SELECT_SECOND
     };
-    let aux: |bnd|::RvRegSpec = |bnd|::RvRegSpec {
+    let aux: |binding|::RvRegSpec = |binding|::RvRegSpec {
         value_id: 0u64,
-        kind: |bnd|::REG_FIXED_INT,
+        kind: |binding|::REG_FIXED_INT,
         reg_num: |ssel|::RV_SELECT_AUX
     };
-    let second_value: |bnd|::RvRegSpec = |bnd|::RvRegSpec { value_id: 1u64, kind: |bnd|::REG_VALUE, reg_num: 0u8 };
-    let third_value: |bnd|::RvRegSpec = |bnd|::RvRegSpec { value_id: 2u64, kind: |bnd|::REG_VALUE, reg_num: 0u8 };
-    let blank: |bnd|::RvSelectedInst = |bnd|::RvSelectedInst {
+    let value_register_1: |binding|::RvRegSpec = |binding|::RvRegSpec { value_id: 1u64, kind: |binding|::REG_VALUE, reg_num: 0u8 };
+    let value_register_2: |binding|::RvRegSpec = |binding|::RvRegSpec { value_id: 2u64, kind: |binding|::REG_VALUE, reg_num: 0u8 };
+    let blank: |binding|::RvSelectedInst = |binding|::RvSelectedInst {
         imm: 0i64,
         slot_index: 0u64,
         dest: zero,
@@ -870,7 +933,7 @@ public machine test_rv64_structural_selection_copy_zero_and_predicates()
         aux1: 0u8,
         aux2: 0u8
     };
-    mutable sel: [|bnd|::RvSelectedInst; 24] = [
+    mutable sel: [|binding|::RvSelectedInst; 24] = [
         blank,
         blank,
         blank,
@@ -898,42 +961,42 @@ public machine test_rv64_structural_selection_copy_zero_and_predicates()
     ];
 
     // 2. Inline copy_bytes for 15 bytes: 8 + 4 + 2 + 1 = 4 pairs = 8 instructions (vs 16 byte-by-byte).
-    let cp15: u64 = |entry|::riscv64_select_copy_bytes_into(@mutable sel[..], 0u64, first_arg, second, 15u32, 10u64);
-    require_true(cp15 == 8u64 && sel[0u64].aux0 == |enc|::ACCESS_DOUBLE && sel[2u64].aux0 == |enc|::ACCESS_WORD);
-    require_true(sel[4u64].aux0 == |enc|::ACCESS_HALF && sel[6u64].aux0 == |enc|::ACCESS_BYTE && sel[6u64].imm == 14i64);
+    let cp15: u64 = |entry|::riscv64_select_copy_bytes_into(@mutable sel[..], 0u64, first_rv_register_specification, second, 15u32, 10u64);
+    require_true(cp15 == 8u64 && sel[0u64].aux0 == |encoding|::ACCESS_DOUBLE && sel[2u64].aux0 == |encoding|::ACCESS_WORD);
+    require_true(sel[4u64].aux0 == |encoding|::ACCESS_HALF && sel[6u64].aux0 == |encoding|::ACCESS_BYTE && sel[6u64].imm == 14i64);
 
     // 3. Large zero_bytes for 75 bytes: 7-inst bottom-tested word loop (72 bytes) + 2-byte + 1-byte inline tail = 9 insts.
-    let zr75: u64 = |entry|::riscv64_select_zero_bytes_into(@mutable sel[..], 0u64, first_arg, 75u32, 20u64);
-    require_true(zr75 == 9u64 && sel[1u64].imm == 72i64 && sel[3u64].aux0 == |enc|::ACCESS_DOUBLE);
-    require_true(sel[6u64].op == |fsel|::OP_BRANCH && sel[6u64].aux0 == |enc|::COND_NE && sel[6u64].slot_index == 20u64);
-    require_true(sel[7u64].aux0 == |enc|::ACCESS_HALF && sel[8u64].aux0 == |enc|::ACCESS_BYTE && sel[8u64].imm == 2i64);
+    let zr75: u64 = |entry|::riscv64_select_zero_bytes_into(@mutable sel[..], 0u64, first_rv_register_specification, 75u32, 20u64);
+    require_true(zr75 == 9u64 && sel[1u64].imm == 72i64 && sel[3u64].aux0 == |encoding|::ACCESS_DOUBLE);
+    require_true(sel[6u64].op == |fsel|::OP_BRANCH && sel[6u64].aux0 == |encoding|::COND_NE && sel[6u64].slot_index == 20u64);
+    require_true(sel[7u64].aux0 == |encoding|::ACCESS_HALF && sel[8u64].aux0 == |encoding|::ACCESS_BYTE && sel[8u64].imm == 2i64);
 
     // 4. Single-branch case membership: tag 0 compares directly against ZERO (6 insts, 0 jumps).
-    let cm0: u64 = |entry|::riscv64_select_case_membership_into(@mutable sel[..], 0u64, third_value, second, 0i64, 1u32, false, 0i64, 55u64);
-    require_true(cm0 == 6u64 && sel[0u64].op == |bnd|::OP_LOAD && sel[2u64].op == |fsel|::OP_BRANCH && sel[2u64].right.reg_num == |enc|::RV_ZERO);
+    let cm0: u64 = |entry|::riscv64_select_case_membership_into(@mutable sel[..], 0u64, value_register_2, second, 0i64, 1u32, false, 0i64, 55u64);
+    require_true(cm0 == 6u64 && sel[0u64].op == |binding|::OP_LOAD && sel[2u64].op == |fsel|::OP_BRANCH && sel[2u64].right.reg_num == |encoding|::RV_ZERO);
 
     // 5. Byte-sequence predicates: NonEmpty (5 insts, 1 label) and AsciiOnly (hoisted 128 before loop_head).
-    let ne_len: u64 = |entry|::riscv64_select_byte_sequence_predicate_into(
+    let ne_length: u64 = |entry|::riscv64_select_byte_sequence_predicate_into(
         @mutable sel[..],
         0u64,
-        third_value,
+        value_register_2,
         aux,
-        second_value,
+        value_register_1,
         |ssel|::BSPRED_NON_EMPTY,
         60u64
     );
-    require_true(ne_len == 5u64 && sel[1u64].op == |fsel|::OP_BRANCH && sel[1u64].aux0 == |enc|::COND_EQ);
+    require_true(ne_length == 5u64 && sel[1u64].op == |fsel|::OP_BRANCH && sel[1u64].aux0 == |encoding|::COND_EQ);
 
-    let asc_len: u64 = |entry|::riscv64_select_byte_sequence_predicate_into(
+    let asc_length: u64 = |entry|::riscv64_select_byte_sequence_predicate_into(
         @mutable sel[..],
         0u64,
-        third_value,
+        value_register_2,
         aux,
-        second_value,
+        value_register_1,
         |ssel|::BSPRED_ASCII_ONLY,
         70u64
     );
-    require_true(asc_len == 16u64 && sel[1u64].op == |bnd|::OP_CONSTANT && sel[1u64].imm == 128i64 && sel[2u64].op == |fsel|::OP_LABEL);
+    require_true(asc_length == 16u64 && sel[1u64].op == |binding|::OP_CONSTANT && sel[1u64].imm == 128i64 && sel[2u64].op == |fsel|::OP_LABEL);
 }
 
 public machine test_rv64_block_edge_and_conditional_selection()
@@ -941,20 +1004,20 @@ public machine test_rv64_block_edge_and_conditional_selection()
     crashes? Trap
 {
     // 1. Owned local slot layout.
-    let s0: |bsel|::RvSlotLayout = |entry|::riscv64_owned_local_slot_layout(0u32, 1u32);
-    require_true(s0.byte_size == 0u64 && s0.alignment == 8u64);
-    let s4: |bsel|::RvSlotLayout = |entry|::riscv64_owned_local_slot_layout(4u32, 4u32);
-    require_true(s4.byte_size == 8u64 && s4.alignment == 8u64);
-    let s24: |bsel|::RvSlotLayout = |entry|::riscv64_owned_local_slot_layout(24u32, 16u32);
-    require_true(s24.byte_size == 24u64 && s24.alignment == 16u64);
+    let rv_slot_layout_0: |bsel|::RvSlotLayout = |entry|::riscv64_owned_local_slot_layout(0u32, 1u32);
+    require_true(rv_slot_layout_0.byte_size == 0u64 && rv_slot_layout_0.alignment == 8u64);
+    let rv_slot_layout_4: |bsel|::RvSlotLayout = |entry|::riscv64_owned_local_slot_layout(4u32, 4u32);
+    require_true(rv_slot_layout_4.byte_size == 8u64 && rv_slot_layout_4.alignment == 8u64);
+    let rv_slot_layout_24: |bsel|::RvSlotLayout = |entry|::riscv64_owned_local_slot_layout(24u32, 16u32);
+    require_true(rv_slot_layout_24.byte_size == 24u64 && rv_slot_layout_24.alignment == 16u64);
 
-    let zero: |bnd|::RvRegSpec = |bnd|::RvRegSpec {
+    let zero: |binding|::RvRegSpec = |binding|::RvRegSpec {
         value_id: 0u64,
-        kind: |bnd|::REG_FIXED_INT,
-        reg_num: |enc|::RV_ZERO
+        kind: |binding|::REG_FIXED_INT,
+        reg_num: |encoding|::RV_ZERO
     };
-    let second_value: |bnd|::RvRegSpec = |bnd|::RvRegSpec { value_id: 1u64, kind: |bnd|::REG_VALUE, reg_num: 0u8 };
-    let blank: |bnd|::RvSelectedInst = |bnd|::RvSelectedInst {
+    let value_register_1: |binding|::RvRegSpec = |binding|::RvRegSpec { value_id: 1u64, kind: |binding|::REG_VALUE, reg_num: 0u8 };
+    let blank: |binding|::RvSelectedInst = |binding|::RvSelectedInst {
         imm: 0i64,
         slot_index: 0u64,
         dest: zero,
@@ -966,7 +1029,7 @@ public machine test_rv64_block_edge_and_conditional_selection()
         aux1: 0u8,
         aux2: 0u8
     };
-    mutable sel: [|bnd|::RvSelectedInst; 16] = [
+    mutable sel: [|binding|::RvSelectedInst; 16] = [
         blank,
         blank,
         blank,
@@ -992,7 +1055,7 @@ public machine test_rv64_block_edge_and_conditional_selection()
     ];
     let r_single: |bsel|::RvEdgeEmitResult = |entry|::riscv64_select_scalar_edge_into(@mutable sel[..], 0u64, 3i64, 7u64, @single_bindings[..], 2u64, 0u64);
     require_true(r_single.emitted_count == 2u64 && r_single.stage_slots_used == 0u64);
-    require_true(sel[0u64].op == |bnd|::OP_ADD_IMM && sel[0u64].dest.kind == |bsel|::REG_PARAMETER && sel[0u64].dest.value_id == 10u64);
+    require_true(sel[0u64].op == |binding|::OP_ADD_IMM && sel[0u64].dest.kind == |bsel|::REG_PARAMETER && sel[0u64].dest.value_id == 10u64);
     require_true(sel[1u64].op == |prog|::OP_JUMP && sel[1u64].slot_index == 7u64);
 
     // 3. Permuted 2-binding backedge -> 2 stores + 2 loads + jump, 2 stage slots.
@@ -1002,16 +1065,16 @@ public machine test_rv64_block_edge_and_conditional_selection()
     ];
     let r_swap: |bsel|::RvEdgeEmitResult = |entry|::riscv64_select_scalar_edge_into(@mutable sel[..], 0u64, 3i64, 7u64, @swap_bindings[..], 2u64, 4u64);
     require_true(r_swap.emitted_count == 5u64 && r_swap.stage_slots_used == 2u64);
-    require_true(sel[0u64].op == |bnd|::OP_STORE_LOCAL && sel[0u64].slot_index == 4u64);
-    require_true(sel[1u64].op == |bnd|::OP_STORE_FLOAT_LOCAL && sel[1u64].slot_index == 5u64);
-    require_true(sel[3u64].op == |bnd|::OP_LOAD_FLOAT_LOCAL && sel[3u64].dest.value_id == 11u64);
+    require_true(sel[0u64].op == |binding|::OP_STORE_LOCAL && sel[0u64].slot_index == 4u64);
+    require_true(sel[1u64].op == |binding|::OP_STORE_FLOAT_LOCAL && sel[1u64].slot_index == 5u64);
+    require_true(sel[3u64].op == |binding|::OP_LOAD_FLOAT_LOCAL && sel[3u64].dest.value_id == 11u64);
 
     // 4. Conditional with trivial false edge branches directly to Block(false_target) without `otherwise` label.
     let r_cond: |bsel|::RvEdgeEmitResult = |entry|::riscv64_select_conditional_into(
         @mutable sel[..],
         0u64,
         3i64,
-        second_value,
+        value_register_1,
         8u64,
         @single_bindings[..],
         2u64,
@@ -1022,13 +1085,13 @@ public machine test_rv64_block_edge_and_conditional_selection()
         50u64
     );
     require_true(r_cond.emitted_count == 3u64 && r_cond.stage_slots_used == 0u64);
-    require_true(sel[0u64].op == |fsel|::OP_BRANCH && sel[0u64].aux0 == |enc|::COND_EQ && sel[0u64].aux1 == |prog|::LABEL_BLOCK && sel[0u64].slot_index == 9u64);
+    require_true(sel[0u64].op == |fsel|::OP_BRANCH && sel[0u64].aux0 == |encoding|::COND_EQ && sel[0u64].aux1 == |prog|::LABEL_BLOCK && sel[0u64].slot_index == 9u64);
 
     // 5. Hosted write byte (8 insts, syscall 64) & hosted exit (4 insts, syscall 94).
-    let wr_len: u64 = |entry|::riscv64_select_hosted_write_byte_into(@mutable sel[..], 0u64, second_value);
-    require_true(wr_len == 8u64 && sel[5u64].imm == 64i64 && sel[6u64].op == |csel|::OP_ECALL);
-    let ex_len: u64 = |entry|::riscv64_select_hosted_exit_into(@mutable sel[..], 0u64, second_value);
-    require_true(ex_len == 4u64 && sel[1u64].imm == 94i64 && sel[2u64].op == |csel|::OP_ECALL && sel[3u64].op == |csel|::OP_TRAP);
+    let wr_length: u64 = |entry|::riscv64_select_hosted_write_byte_into(@mutable sel[..], 0u64, value_register_1);
+    require_true(wr_length == 8u64 && sel[5u64].imm == 64i64 && sel[6u64].op == |csel|::OP_ECALL);
+    let ex_length: u64 = |entry|::riscv64_select_hosted_exit_into(@mutable sel[..], 0u64, value_register_1);
+    require_true(ex_length == 4u64 && sel[1u64].imm == 94i64 && sel[2u64].op == |csel|::OP_ECALL && sel[3u64].op == |csel|::OP_TRAP);
 }
 
 public machine test_rvv10_vector_encodings_fusion_and_loop_selection()
@@ -1036,33 +1099,33 @@ public machine test_rvv10_vector_encodings_fusion_and_loop_selection()
     crashes? Trap
 {
     // 1. RVV 1.0 bit-exact instruction encodings matching `encoding.rs::rvv10_vector_encodings_match_the_isa`.
-    require_true(|entry|::riscv64_vector_set_length_word(|enc|::VEC_WIDTH_E32, |enc|::VEC_TAIL_AGNOSTIC, 5u8, |enc|::RV_A0) == 0x0d0572d7u32);
-    require_true(|entry|::riscv64_vector_set_length_word(|enc|::VEC_WIDTH_E32, |enc|::VEC_TAIL_UNDISTURBED, 6u8, |enc|::RV_ZERO) == 0x09007357u32);
-    require_true(|entry|::riscv64_vector_set_length_word(|enc|::VEC_WIDTH_E8, |enc|::VEC_TAIL_AGNOSTIC, 5u8, |enc|::RV_A0) == 0x0c0572d7u32);
-    require_true(|entry|::riscv64_vector_set_length_word(|enc|::VEC_WIDTH_E16, |enc|::VEC_TAIL_AGNOSTIC, 5u8, |enc|::RV_A0) == 0x0c8572d7u32);
-    require_true(|entry|::riscv64_vector_load_word(|enc|::VEC_WIDTH_E8, 1u8, |enc|::RV_A0) == 0x02050087u32);
-    require_true(|entry|::riscv64_vector_load_word(|enc|::VEC_WIDTH_E16, 1u8, |enc|::RV_A0) == 0x02055087u32);
-    require_true(|entry|::riscv64_vector_load_word(|enc|::VEC_WIDTH_E32, 1u8, |enc|::RV_A0) == 0x02056087u32);
-    require_true(|entry|::riscv64_vector_store_word(|enc|::VEC_WIDTH_E32, |enc|::RV_A0, 1u8) == 0x020560a7u32);
-    require_true(|entry|::riscv64_vector_binary_word(|enc|::VEC_BIN_ADD, 3u8, 1u8, 2u8) == 0x021101d7u32);
-    require_true(|entry|::riscv64_vector_binary_word(|enc|::VEC_BIN_SUB, 3u8, 1u8, 2u8) == 0x0a1101d7u32);
-    require_true(|entry|::riscv64_vector_binary_word(|enc|::VEC_BIN_MUL, 3u8, 1u8, 2u8) == 0x961121d7u32);
-    require_true(|entry|::riscv64_vector_binary_word(|enc|::VEC_BIN_MACC, 3u8, 1u8, 2u8) == 0xb620a1d7u32);
-    require_true(|entry|::riscv64_vector_binary_word(|enc|::VEC_BIN_REDSUM, 3u8, 1u8, 2u8) == 0x021121d7u32);
-    require_true(|entry|::riscv64_vector_binary_word(|enc|::VEC_BIN_FADD, 3u8, 1u8, 2u8) == 0x021111d7u32);
-    require_true(|entry|::riscv64_vector_binary_word(|enc|::VEC_BIN_FSUB, 3u8, 1u8, 2u8) == 0x0a1111d7u32);
-    require_true(|entry|::riscv64_vector_binary_word(|enc|::VEC_BIN_FMUL, 3u8, 1u8, 2u8) == 0x921111d7u32);
-    require_true(|entry|::riscv64_vector_broadcast_int_word(1u8, |enc|::RV_A0) == 0x5e0540d7u32);
-    require_true(|entry|::riscv64_vector_broadcast_float_word(1u8, |enc|::RV_FA0) == 0x5e0550d7u32);
-    require_true(|entry|::riscv64_vector_move_from_scalar_word(1u8, |enc|::RV_A0) == 0x420560d7u32);
-    require_true(|entry|::riscv64_vector_move_to_scalar_word(|enc|::RV_A0, 1u8) == 0x42102557u32);
+    require_true(|entry|::riscv64_vector_set_length_word(|encoding|::VEC_WIDTH_E32, |encoding|::VEC_TAIL_AGNOSTIC, 5u8, |encoding|::RV_A0) == 0x0d0572d7u32);
+    require_true(|entry|::riscv64_vector_set_length_word(|encoding|::VEC_WIDTH_E32, |encoding|::VEC_TAIL_UNDISTURBED, 6u8, |encoding|::RV_ZERO) == 0x09007357u32);
+    require_true(|entry|::riscv64_vector_set_length_word(|encoding|::VEC_WIDTH_E8, |encoding|::VEC_TAIL_AGNOSTIC, 5u8, |encoding|::RV_A0) == 0x0c0572d7u32);
+    require_true(|entry|::riscv64_vector_set_length_word(|encoding|::VEC_WIDTH_E16, |encoding|::VEC_TAIL_AGNOSTIC, 5u8, |encoding|::RV_A0) == 0x0c8572d7u32);
+    require_true(|entry|::riscv64_vector_load_word(|encoding|::VEC_WIDTH_E8, 1u8, |encoding|::RV_A0) == 0x02050087u32);
+    require_true(|entry|::riscv64_vector_load_word(|encoding|::VEC_WIDTH_E16, 1u8, |encoding|::RV_A0) == 0x02055087u32);
+    require_true(|entry|::riscv64_vector_load_word(|encoding|::VEC_WIDTH_E32, 1u8, |encoding|::RV_A0) == 0x02056087u32);
+    require_true(|entry|::riscv64_vector_store_word(|encoding|::VEC_WIDTH_E32, |encoding|::RV_A0, 1u8) == 0x020560a7u32);
+    require_true(|entry|::riscv64_vector_binary_word(|encoding|::VEC_BIN_ADD, 3u8, 1u8, 2u8) == 0x021101d7u32);
+    require_true(|entry|::riscv64_vector_binary_word(|encoding|::VEC_BIN_SUB, 3u8, 1u8, 2u8) == 0x0a1101d7u32);
+    require_true(|entry|::riscv64_vector_binary_word(|encoding|::VEC_BIN_MUL, 3u8, 1u8, 2u8) == 0x961121d7u32);
+    require_true(|entry|::riscv64_vector_binary_word(|encoding|::VEC_BIN_MACC, 3u8, 1u8, 2u8) == 0xb620a1d7u32);
+    require_true(|entry|::riscv64_vector_binary_word(|encoding|::VEC_BIN_REDSUM, 3u8, 1u8, 2u8) == 0x021121d7u32);
+    require_true(|entry|::riscv64_vector_binary_word(|encoding|::VEC_BIN_FADD, 3u8, 1u8, 2u8) == 0x021111d7u32);
+    require_true(|entry|::riscv64_vector_binary_word(|encoding|::VEC_BIN_FSUB, 3u8, 1u8, 2u8) == 0x0a1111d7u32);
+    require_true(|entry|::riscv64_vector_binary_word(|encoding|::VEC_BIN_FMUL, 3u8, 1u8, 2u8) == 0x921111d7u32);
+    require_true(|entry|::riscv64_vector_broadcast_int_word(1u8, |encoding|::RV_A0) == 0x5e0540d7u32);
+    require_true(|entry|::riscv64_vector_broadcast_float_word(1u8, |encoding|::RV_FA0) == 0x5e0550d7u32);
+    require_true(|entry|::riscv64_vector_move_from_scalar_word(1u8, |encoding|::RV_A0) == 0x420560d7u32);
+    require_true(|entry|::riscv64_vector_move_to_scalar_word(|encoding|::RV_A0, 1u8) == 0x42102557u32);
 
     // 2. Scalar width mapping & place-alias resolution.
     let w32f: |vsel|::RvVecElementWidthResult = |entry|::riscv64_vec_element_width_for_scalar(true, 32u16);
     let w64f: |vsel|::RvVecElementWidthResult = |entry|::riscv64_vec_element_width_for_scalar(true, 64u16);
     let w8i: |vsel|::RvVecElementWidthResult = |entry|::riscv64_vec_element_width_for_scalar(false, 8u16);
-    require_true(w32f.valid && w32f.is_float && w32f.width == |enc|::VEC_WIDTH_E32);
-    require_true(!w64f.valid && w8i.valid && !w8i.is_float && w8i.width == |enc|::VEC_WIDTH_E8);
+    require_true(w32f.valid && w32f.is_float && w32f.width == |encoding|::VEC_WIDTH_E32);
+    require_true(!w64f.valid && w8i.valid && !w8i.is_float && w8i.width == |encoding|::VEC_WIDTH_E8);
     let aliases: [|vsel|::RvPlaceAlias; 2] = [
         |vsel|::RvPlaceAlias { from_place: 10u64, to_place: 20u64 },
         |vsel|::RvPlaceAlias { from_place: 20u64, to_place: 30u64 }
@@ -1070,7 +1133,7 @@ public machine test_rvv10_vector_encodings_fusion_and_loop_selection()
     require_true(|entry|::riscv64_resolve_place_alias(@aliases[..], 2u64, 10u64) == 30u64);
 
     // 3. `fuse_map_vmacc`: `load(0) + (load(1) * bcast(0))` fuses to `EXPR_MACC`, while broadcast acc stays unfused.
-    mutable map_exprs: [|vsel|::RvVecExpr; 5] = [
+    mutable map_expressions: [|vsel|::RvVecExpr; 5] = [
         |vsel|::RvVecExpr {
             index0: 0u64,
             index1: 0u64,
@@ -1097,21 +1160,21 @@ public machine test_rvv10_vector_encodings_fusion_and_loop_selection()
             index1: 2u64,
             index2: 0u64,
             kind: |vsel|::EXPR_BINARY,
-            op: |enc|::VEC_BIN_MUL
+            op: |encoding|::VEC_BIN_MUL
         },
         |vsel|::RvVecExpr {
             index0: 0u64,
             index1: 3u64,
             index2: 0u64,
             kind: |vsel|::EXPR_BINARY,
-            op: |enc|::VEC_BIN_ADD
+            op: |encoding|::VEC_BIN_ADD
         }
     ];
-    let fused: u64 = |entry|::riscv64_fuse_map_vmacc(@mutable map_exprs[..], 5u64);
-    require_true(fused == 1u64 && map_exprs[4u64].kind == |vsel|::EXPR_MACC && map_exprs[4u64].index0 == 0u64 && map_exprs[4u64].index1 == 1u64
-        && map_exprs[4u64].index2 == 2u64);
+    let fused: u64 = |entry|::riscv64_fuse_map_vmacc(@mutable map_expressions[..], 5u64);
+    require_true(fused == 1u64 && map_expressions[4u64].kind == |vsel|::EXPR_MACC && map_expressions[4u64].index0 == 0u64 && map_expressions[4u64].index1 == 1u64
+        && map_expressions[4u64].index2 == 2u64);
 
-    mutable bcast_acc_exprs: [|vsel|::RvVecExpr; 4] = [
+    mutable bcast_acc_expressions: [|vsel|::RvVecExpr; 4] = [
         |vsel|::RvVecExpr {
             index0: 0u64,
             index1: 0u64,
@@ -1131,25 +1194,25 @@ public machine test_rvv10_vector_encodings_fusion_and_loop_selection()
             index1: 0u64,
             index2: 0u64,
             kind: |vsel|::EXPR_BINARY,
-            op: |enc|::VEC_BIN_MUL
+            op: |encoding|::VEC_BIN_MUL
         },
         |vsel|::RvVecExpr {
             index0: 1u64,
             index1: 2u64,
             index2: 0u64,
             kind: |vsel|::EXPR_BINARY,
-            op: |enc|::VEC_BIN_ADD
+            op: |encoding|::VEC_BIN_ADD
         }
     ];
-    require_true(|entry|::riscv64_fuse_map_vmacc(@mutable bcast_acc_exprs[..], 4u64) == 0u64);
+    require_true(|entry|::riscv64_fuse_map_vmacc(@mutable bcast_acc_expressions[..], 4u64) == 0u64);
 
     // 4. `rv_select_rvv_loop_into`: E8 map loop with IntConstant(0) broadcast elides both `addi t2, x0, 0` and inner-loop `mv t2, t1`.
-    let zero: |bnd|::RvRegSpec = |bnd|::RvRegSpec {
+    let zero: |binding|::RvRegSpec = |binding|::RvRegSpec {
         value_id: 0u64,
-        kind: |bnd|::REG_FIXED_INT,
-        reg_num: |enc|::RV_ZERO
+        kind: |binding|::REG_FIXED_INT,
+        reg_num: |encoding|::RV_ZERO
     };
-    let blank: |bnd|::RvSelectedInst = |bnd|::RvSelectedInst {
+    let blank: |binding|::RvSelectedInst = |binding|::RvSelectedInst {
         imm: 0i64,
         slot_index: 0u64,
         dest: zero,
@@ -1161,7 +1224,7 @@ public machine test_rvv10_vector_encodings_fusion_and_loop_selection()
         aux1: 0u8,
         aux2: 0u8
     };
-    mutable out: [|bnd|::RvSelectedInst; 48] = [
+    mutable output: [|binding|::RvSelectedInst; 48] = [
         blank,
         blank,
         blank,
@@ -1234,21 +1297,31 @@ public machine test_rvv10_vector_encodings_fusion_and_loop_selection()
         root_or_addend_expr: 4u64,
         macc_left: 0u64,
         macc_right: 0u64,
-        width: |enc|::VEC_WIDTH_E8,
+        width: |encoding|::VEC_WIDTH_E8,
         output_kind: |vsel|::OUT_MAP,
         acc_bits: 0u8,
         iv_signed: false,
         acc_signed: false
     };
-    let n_e8: u64 = |entry|::riscv64_select_rvv_loop_into(@mutable out[..], 0u64, e8_plan, @e8_places[..], 2u64, @e8_bcasts[..], 1u64, @map_exprs[..], 5u64);
+    let n_e8: u64 = |entry|::riscv64_select_rvv_loop_into(
+        @mutable output[..],
+        0u64,
+        e8_plan,
+        @e8_places[..],
+        2u64,
+        @e8_bcasts[..],
+        1u64,
+        @map_expressions[..],
+        5u64
+    );
     // Guard(1) + sub/mv(2) + place0(3) + place1(2) + vsetvli/vmv.v.x x0(2) + label/vsetvli(2) + load0/load1/vmacc(3) + vse(1) + 2*add(t1)(2) + sub/bne(2) + mv/exit(2) = 22.
     require_true(n_e8 == 22u64);
-    require_true(out[9u64].op == |vsel|::OP_VEC_BROADCAST_INT && out[9u64].left.reg_num == |enc|::RV_ZERO);
-    require_true(out[14u64].op == |vsel|::OP_VEC_BINARY && out[14u64].aux0 == |enc|::VEC_BIN_MACC);
-    require_true(out[16u64].op == |isel|::OP_BINARY && out[16u64].right.reg_num == |enc|::RV_T1);
+    require_true(output[9u64].op == |vsel|::OP_VEC_BROADCAST_INT && output[9u64].left.reg_num == |encoding|::RV_ZERO);
+    require_true(output[14u64].op == |vsel|::OP_VEC_BINARY && output[14u64].aux0 == |encoding|::VEC_BIN_MACC);
+    require_true(output[16u64].op == |isel|::OP_BINARY && output[16u64].right.reg_num == |encoding|::RV_T1);
 
     // 5. E32 dot-product reduction (`OUT_REDUCE_MACC`) emits `vmacc.vv v0, v1, v2` + `vredsum.vs v1, v0, v1` + 32-bit normalize.
-    let dot_exprs: [|vsel|::RvVecExpr; 3] = [
+    let dot_expressions: [|vsel|::RvVecExpr; 3] = [
         |vsel|::RvVecExpr {
             index0: 0u64,
             index1: 0u64,
@@ -1268,7 +1341,7 @@ public machine test_rvv10_vector_encodings_fusion_and_loop_selection()
             index1: 1u64,
             index2: 0u64,
             kind: |vsel|::EXPR_BINARY,
-            op: |enc|::VEC_BIN_MUL
+            op: |encoding|::VEC_BIN_MUL
         }
     ];
     let dot_plan: |vsel|::RvLoopPlanHeader = |vsel|::RvLoopPlanHeader {
@@ -1281,38 +1354,48 @@ public machine test_rvv10_vector_encodings_fusion_and_loop_selection()
         root_or_addend_expr: 2u64,
         macc_left: 0u64,
         macc_right: 1u64,
-        width: |enc|::VEC_WIDTH_E32,
+        width: |encoding|::VEC_WIDTH_E32,
         output_kind: |vsel|::OUT_REDUCE_MACC,
         acc_bits: 32u8,
         iv_signed: true,
         acc_signed: true
     };
-    let n_dot: u64 = |entry|::riscv64_select_rvv_loop_into(@mutable out[..], 0u64, dot_plan, @e8_places[..], 2u64, @e8_bcasts[..], 0u64, @dot_exprs[..], 3u64);
+    let n_dot: u64 = |entry|::riscv64_select_rvv_loop_into(
+        @mutable output[..],
+        0u64,
+        dot_plan,
+        @e8_places[..],
+        2u64,
+        @e8_bcasts[..],
+        0u64,
+        @dot_expressions[..],
+        3u64
+    );
     // Guard(1) + sub/slli(2) + place0(3) + place1(2) + vsetvli/v0=0(2) + label/vsetvli(2) + load0/load1(2) + vmacc v0(1) + slli+2*add(3) + sub/bne(2) + epilogue(4+2norm=6) + mv/exit(2) = 28.
     require_true(n_dot == 28u64);
-    require_true(out[14u64].op == |vsel|::OP_VEC_BINARY && out[14u64].aux0 == |enc|::VEC_BIN_MACC && out[14u64].dest.reg_num == 0u8);
-    require_true(out[22u64].op == |vsel|::OP_VEC_BINARY && out[22u64].aux0 == |enc|::VEC_BIN_REDSUM);
-    require_true(out[24u64].op == |prog|::OP_SHIFT_LEFT && out[24u64].aux0 == 32u8);
+    require_true(output[14u64].op == |vsel|::OP_VEC_BINARY && output[14u64].aux0 == |encoding|::VEC_BIN_MACC && output[14u64].dest.reg_num == 0u8);
+    require_true(output[22u64].op == |vsel|::OP_VEC_BINARY && output[22u64].aux0 == |encoding|::VEC_BIN_REDSUM);
+    require_true(output[24u64].op == |prog|::OP_SHIFT_LEFT && output[24u64].aux0 == 32u8);
 }
 
 public machine test_rv64_structural_paths_stride_views_and_scalar_mem()
     satisfies IsaRiscv64Tests::run
     crashes? Trap
 {
-    let zero: |bnd|::RvRegSpec = |bnd|::RvRegSpec {
+    let zero: |binding|::RvRegSpec = |binding|::RvRegSpec {
         value_id: 0u64,
-        kind: |bnd|::REG_FIXED_INT,
-        reg_num: |enc|::RV_ZERO
+        kind: |binding|::REG_FIXED_INT,
+        reg_num: |encoding|::RV_ZERO
     };
-    let second: |bnd|::RvRegSpec = |bnd|::RvRegSpec {
+    let second: |binding|::RvRegSpec = |binding|::RvRegSpec {
         value_id: 0u64,
-        kind: |bnd|::REG_FIXED_INT,
+        kind: |binding|::REG_FIXED_INT,
         reg_num: |csel|::RV_SELECT_SECOND
     };
-    let second_value: |bnd|::RvRegSpec = |bnd|::RvRegSpec { value_id: 1u64, kind: |bnd|::REG_VALUE, reg_num: 0u8 };
-    let third_value: |bnd|::RvRegSpec = |bnd|::RvRegSpec { value_id: 2u64, kind: |bnd|::REG_VALUE, reg_num: 0u8 };
-    let v3: |bnd|::RvRegSpec = |bnd|::RvRegSpec { value_id: 3u64, kind: |bnd|::REG_VALUE, reg_num: 0u8 };
-    let blank: |bnd|::RvSelectedInst = |bnd|::RvSelectedInst {
+    let value_register_1: |binding|::RvRegSpec = |binding|::RvRegSpec { value_id: 1u64, kind: |binding|::REG_VALUE, reg_num: 0u8 };
+    let value_register_2: |binding|::RvRegSpec = |binding|::RvRegSpec { value_id: 2u64, kind: |binding|::REG_VALUE, reg_num: 0u8 };
+    let value_register_3: |binding|::RvRegSpec = |binding|::RvRegSpec { value_id: 3u64, kind: |binding|::REG_VALUE, reg_num: 0u8 };
+    let blank: |binding|::RvSelectedInst = |binding|::RvSelectedInst {
         imm: 0i64,
         slot_index: 0u64,
         dest: zero,
@@ -1324,7 +1407,7 @@ public machine test_rv64_structural_paths_stride_views_and_scalar_mem()
         aux1: 0u8,
         aux2: 0u8
     };
-    mutable out: [|bnd|::RvSelectedInst; 24] = [
+    mutable output: [|binding|::RvSelectedInst; 24] = [
         blank,
         blank,
         blank,
@@ -1352,20 +1435,20 @@ public machine test_rv64_structural_paths_stride_views_and_scalar_mem()
     ];
 
     // 1. Strength-reduced stride scaling: 0 -> 0 ops, 1 -> 1 add, 8 -> slli 3 + add, 12 -> const+mul+add.
-    require_true(|entry|::riscv64_select_add_scaled_index_into(@mutable out[..], 0u64, second, second_value, 0u32) == 0u64);
-    let s1: u64 = |entry|::riscv64_select_add_scaled_index_into(@mutable out[..], 0u64, second, second_value, 1u32);
-    require_true(s1 == 1u64 && out[0u64].op == |isel|::OP_BINARY && out[0u64].aux0 == |enc|::ALU_ADD);
-    let s8: u64 = |entry|::riscv64_select_add_scaled_index_into(@mutable out[..], 0u64, second, second_value, 8u32);
-    require_true(s8 == 2u64 && out[0u64].op == |prog|::OP_SHIFT_LEFT && out[0u64].aux0 == 3u8 && out[1u64].aux0 == |enc|::ALU_ADD);
-    let s12: u64 = |entry|::riscv64_select_add_scaled_index_into(@mutable out[..], 0u64, second, second_value, 12u32);
-    require_true(s12 == 3u64 && out[0u64].op == |bnd|::OP_CONSTANT && out[0u64].imm == 12i64 && out[1u64].aux0 == |enc|::ALU_MUL);
+    require_true(|entry|::riscv64_select_add_scaled_index_into(@mutable output[..], 0u64, second, value_register_1, 0u32) == 0u64);
+    let s1: u64 = |entry|::riscv64_select_add_scaled_index_into(@mutable output[..], 0u64, second, value_register_1, 1u32);
+    require_true(s1 == 1u64 && output[0u64].op == |isel|::OP_BINARY && output[0u64].aux0 == |encoding|::ALU_ADD);
+    let s8: u64 = |entry|::riscv64_select_add_scaled_index_into(@mutable output[..], 0u64, second, value_register_1, 8u32);
+    require_true(s8 == 2u64 && output[0u64].op == |prog|::OP_SHIFT_LEFT && output[0u64].aux0 == 3u8 && output[1u64].aux0 == |encoding|::ALU_ADD);
+    let s12: u64 = |entry|::riscv64_select_add_scaled_index_into(@mutable output[..], 0u64, second, value_register_1, 12u32);
+    require_true(s12 == 3u64 && output[0u64].op == |binding|::OP_CONSTANT && output[0u64].imm == 12i64 && output[1u64].aux0 == |encoding|::ALU_MUL);
 
     // 2. Strength-reduced unsigned stride division: 1 -> 0 ops, 8 -> srli 3, 12 -> const+divu.
-    require_true(|entry|::riscv64_select_div_unsigned_stride_into(@mutable out[..], 0u64, second, 1u32) == 0u64);
-    let d8: u64 = |entry|::riscv64_select_div_unsigned_stride_into(@mutable out[..], 0u64, second, 8u32);
-    require_true(d8 == 1u64 && out[0u64].op == |prog|::OP_SHIFT_RIGHT && out[0u64].aux0 == 3u8 && out[0u64].aux1 == 0u8);
-    let d12: u64 = |entry|::riscv64_select_div_unsigned_stride_into(@mutable out[..], 0u64, second, 12u32);
-    require_true(d12 == 2u64 && out[1u64].op == |isel|::OP_BINARY && out[1u64].aux0 == |enc|::ALU_DIVU);
+    require_true(|entry|::riscv64_select_div_unsigned_stride_into(@mutable output[..], 0u64, second, 1u32) == 0u64);
+    let d8: u64 = |entry|::riscv64_select_div_unsigned_stride_into(@mutable output[..], 0u64, second, 8u32);
+    require_true(d8 == 1u64 && output[0u64].op == |prog|::OP_SHIFT_RIGHT && output[0u64].aux0 == 3u8 && output[0u64].aux1 == 0u8);
+    let d12: u64 = |entry|::riscv64_select_div_unsigned_stride_into(@mutable output[..], 0u64, second, 12u32);
+    require_true(d12 == 2u64 && output[1u64].op == |isel|::OP_BINARY && output[1u64].aux0 == |encoding|::ALU_DIVU);
 
     // 3. Coalesced path projection: Field(+8) + FixedIndex(+16) -> single AddImm(24), then Deref, then RuntimeIndex(stride=4 -> slli 2 + add).
     let steps: [|ssel|::RvPathStep; 4] = [
@@ -1392,42 +1475,59 @@ public machine test_rv64_structural_paths_stride_views_and_scalar_mem()
         },
         |ssel|::RvPathStep {
             offset: 0i64,
-            index_reg: second_value,
+            index_reg: value_register_1,
             stride: 4u32,
             kind: |ssel|::PATH_RUNTIME_INDEX,
             deref_before: false
         }
     ];
-    let p_len: u64 = |entry|::riscv64_select_path_steps_into(@mutable out[..], 0u64, second, @steps[..], 4u64);
-    require_true(p_len == 4u64 && out[0u64].op == |bnd|::OP_ADD_IMM && out[0u64].imm == 24i64);
-    require_true(out[1u64].op == |bnd|::OP_LOAD && out[2u64].op == |prog|::OP_SHIFT_LEFT && out[2u64].aux0 == 2u8 && out[3u64].aux0 == |enc|::ALU_ADD);
+    let p_len: u64 = |entry|::riscv64_select_path_steps_into(@mutable output[..], 0u64, second, @steps[..], 4u64);
+    require_true(p_len == 4u64 && output[0u64].op == |binding|::OP_ADD_IMM && output[0u64].imm == 24i64);
+    require_true(output[1u64].op == |binding|::OP_LOAD && output[2u64].op == |prog|::OP_SHIFT_LEFT && output[2u64].aux0 == 2u8 && output[3u64].aux0 == |encoding|::ALU_ADD);
 
     // 4. Scalar load/store (sub-word 12-bit signed normalize = 3 insts; f64 store = 1 inst).
-    let l12: u64 = |entry|::riscv64_select_load_scalar_from_addr_into(@mutable out[..], 0u64, second_value, second, 4i64, |ssel|::SCALAR_INT, 12u16, true);
-    require_true(l12 == 3u64 && out[0u64].op == |bnd|::OP_LOAD && out[1u64].op == |prog|::OP_SHIFT_LEFT && out[1u64].aux0 == 52u8 && out[2u64].aux1 == 1u8);
-    let sf64: u64 = |entry|::riscv64_select_store_scalar_to_addr_into(@mutable out[..], 0u64, second, 8i64, third_value, |ssel|::SCALAR_FLOAT64, 64u16);
-    require_true(sf64 == 1u64 && out[0u64].op == |bnd|::OP_FLOAT_STORE && out[0u64].aux0 == |enc|::FP_DOUBLE);
+    let l12: u64 = |entry|::riscv64_select_load_scalar_from_addr_into(
+        @mutable output[..],
+        0u64,
+        value_register_1,
+        second,
+        4i64,
+        |ssel|::SCALAR_INT,
+        12u16,
+        true
+    );
+    require_true(l12 == 3u64 && output[0u64].op == |binding|::OP_LOAD && output[1u64].op == |prog|::OP_SHIFT_LEFT && output[1u64].aux0 == 52u8
+        && output[2u64].aux1 == 1u8);
+    let sf64: u64 = |entry|::riscv64_select_store_scalar_to_addr_into(@mutable output[..], 0u64, second, 8i64, value_register_2, |ssel|::SCALAR_FLOAT64, 64u16);
+    require_true(sf64 == 1u64 && output[0u64].op == |binding|::OP_FLOAT_STORE && output[0u64].aux0 == |encoding|::FP_DOUBLE);
 
     // 5. ElementViewSubslice (stride=4 -> 7 insts with shift) and ByteSequenceEqual (18 insts).
-    let sub4: u64 = |entry|::riscv64_select_element_view_subslice_into(@mutable out[..], 0u64, 3u64, second_value, third_value, 4u32);
-    require_true(sub4 == 7u64 && out[1u64].op == |prog|::OP_SHIFT_LEFT && out[1u64].aux0 == 2u8 && out[6u64].imm == 8i64);
-    let eq_len: u64 = |entry|::riscv64_select_byte_sequence_equal_into(@mutable out[..], 0u64, v3, second_value, third_value, 90u64);
-    require_true(eq_len == 18u64 && out[0u64].op == |fsel|::OP_BRANCH && out[0u64].aux0 == |enc|::COND_NE && out[17u64].op == |bnd|::OP_ADD_IMM);
+    let sub4: u64 = |entry|::riscv64_select_element_view_subslice_into(@mutable output[..], 0u64, 3u64, value_register_1, value_register_2, 4u32);
+    require_true(sub4 == 7u64 && output[1u64].op == |prog|::OP_SHIFT_LEFT && output[1u64].aux0 == 2u8 && output[6u64].imm == 8i64);
+    let eq_length: u64 = |entry|::riscv64_select_byte_sequence_equal_into(
+        @mutable output[..],
+        0u64,
+        value_register_3,
+        value_register_1,
+        value_register_2,
+        90u64
+    );
+    require_true(eq_length == 18u64 && output[0u64].op == |fsel|::OP_BRANCH && output[0u64].aux0 == |encoding|::COND_NE && output[17u64].op == |binding|::OP_ADD_IMM);
 }
 
 public machine test_rv64_saturating_trapping_and_log_bit_ops()
     satisfies IsaRiscv64Tests::run
     crashes? Trap
 {
-    let zero: |bnd|::RvRegSpec = |bnd|::RvRegSpec {
+    let zero: |binding|::RvRegSpec = |binding|::RvRegSpec {
         value_id: 0u64,
-        kind: |bnd|::REG_FIXED_INT,
-        reg_num: |enc|::RV_ZERO
+        kind: |binding|::REG_FIXED_INT,
+        reg_num: |encoding|::RV_ZERO
     };
-    let second_value: |bnd|::RvRegSpec = |bnd|::RvRegSpec { value_id: 1u64, kind: |bnd|::REG_VALUE, reg_num: 0u8 };
-    let third_value: |bnd|::RvRegSpec = |bnd|::RvRegSpec { value_id: 2u64, kind: |bnd|::REG_VALUE, reg_num: 0u8 };
-    let v3: |bnd|::RvRegSpec = |bnd|::RvRegSpec { value_id: 3u64, kind: |bnd|::REG_VALUE, reg_num: 0u8 };
-    let blank: |bnd|::RvSelectedInst = |bnd|::RvSelectedInst {
+    let value_register_1: |binding|::RvRegSpec = |binding|::RvRegSpec { value_id: 1u64, kind: |binding|::REG_VALUE, reg_num: 0u8 };
+    let value_register_2: |binding|::RvRegSpec = |binding|::RvRegSpec { value_id: 2u64, kind: |binding|::REG_VALUE, reg_num: 0u8 };
+    let value_register_3: |binding|::RvRegSpec = |binding|::RvRegSpec { value_id: 3u64, kind: |binding|::REG_VALUE, reg_num: 0u8 };
+    let blank: |binding|::RvSelectedInst = |binding|::RvSelectedInst {
         imm: 0i64,
         slot_index: 0u64,
         dest: zero,
@@ -1439,7 +1539,7 @@ public machine test_rv64_saturating_trapping_and_log_bit_ops()
         aux1: 0u8,
         aux2: 0u8
     };
-    mutable out: [|bnd|::RvSelectedInst; 48] = [
+    mutable output: [|binding|::RvSelectedInst; 48] = [
         blank,
         blank,
         blank,
@@ -1492,98 +1592,100 @@ public machine test_rv64_saturating_trapping_and_log_bit_ops()
 
     // 1. Saturating binary: u64 add (5 insts), i8 add with narrow clamp (11 insts), u64 div (1 inst).
     let sat_u64_add: u64 = |entry|::riscv64_select_saturating_binary_into(
-        @mutable out[..],
+        @mutable output[..],
         0u64,
-        v3,
+        value_register_3,
         |prog|::CARRIER_U64,
         |isel|::SAT_ADD,
-        second_value,
-        third_value,
+        value_register_1,
+        value_register_2,
         10u64
     );
-    require_true(sat_u64_add == 5u64 && out[1u64].aux0 == |enc|::COND_GEU && out[2u64].imm == -1i64);
+    require_true(sat_u64_add == 5u64 && output[1u64].aux0 == |encoding|::COND_GEU && output[2u64].imm == -1i64);
     let sat_i8_add: u64 = |entry|::riscv64_select_saturating_binary_into(
-        @mutable out[..],
+        @mutable output[..],
         0u64,
-        v3,
+        value_register_3,
         |prog|::CARRIER_I8,
         |isel|::SAT_ADD,
-        second_value,
-        third_value,
+        value_register_1,
+        value_register_2,
         20u64
     );
-    require_true(sat_i8_add == 11u64 && out[1u64].imm == -128i64 && out[6u64].imm == 127i64);
+    require_true(sat_i8_add == 11u64 && output[1u64].imm == -128i64 && output[6u64].imm == 127i64);
     let sat_u64_div: u64 = |entry|::riscv64_select_saturating_binary_into(
-        @mutable out[..],
+        @mutable output[..],
         0u64,
-        v3,
+        value_register_3,
         |prog|::CARRIER_U64,
         |isel|::SAT_DIV,
-        second_value,
-        third_value,
+        value_register_1,
+        value_register_2,
         30u64
     );
-    require_true(sat_u64_div == 1u64 && out[0u64].aux0 == |enc|::ALU_DIVU);
+    require_true(sat_u64_div == 1u64 && output[0u64].aux0 == |encoding|::ALU_DIVU);
 
     // 2. Trapping binary: i16 add uses 5-inst shift-based signed narrow trap (total 7 insts); u32 add uses 4-inst srli trap (total 6 insts).
     let trap_i16_add: u64 = |entry|::riscv64_select_trapping_binary_into(
-        @mutable out[..],
+        @mutable output[..],
         0u64,
-        v3,
+        value_register_3,
         |prog|::CARRIER_I16,
         |isel|::TRAP_ADD,
-        second_value,
-        third_value,
+        value_register_1,
+        value_register_2,
         40u64
     );
-    require_true(trap_i16_add == 7u64 && out[1u64].op == |prog|::OP_SHIFT_LEFT && out[1u64].aux0 == 48u8 && out[4u64].op == |csel|::OP_TRAP);
+    require_true(trap_i16_add == 7u64 && output[1u64].op == |prog|::OP_SHIFT_LEFT && output[1u64].aux0 == 48u8 && output[4u64].op == |csel|::OP_TRAP);
     let trap_u32_add: u64 = |entry|::riscv64_select_trapping_binary_into(
-        @mutable out[..],
+        @mutable output[..],
         0u64,
-        v3,
+        value_register_3,
         |prog|::CARRIER_U32,
         |isel|::TRAP_ADD,
-        second_value,
-        third_value,
+        value_register_1,
+        value_register_2,
         50u64
     );
-    require_true(trap_u32_add == 6u64 && out[1u64].op == |prog|::OP_SHIFT_RIGHT && out[1u64].aux0 == 32u8 && out[3u64].op == |csel|::OP_TRAP);
+    require_true(trap_u32_add == 6u64 && output[1u64].op == |prog|::OP_SHIFT_RIGHT && output[1u64].aux0 == 32u8 && output[3u64].op == |csel|::OP_TRAP);
 
     // 3. O(log W) LeadingZeros & TrailingZeros: u8 skips 32/16/8 steps; u64 uses all 5 steps + final bit.
-    let clz8: u64 = |entry|::riscv64_select_leading_zeros_into(@mutable out[..], 0u64, third_value, second_value, 8u8, 60u64);
-    require_true(clz8 == 18u64 && out[0u64].op == |prog|::OP_SHIFT_LEFT && out[0u64].aux0 == 56u8 && out[1u64].imm == 8i64);
-    let clz64: u64 = |entry|::riscv64_select_leading_zeros_into(@mutable out[..], 0u64, third_value, second_value, 64u8, 70u64);
-    require_true(clz64 == 33u64 && out[4u64].op == |prog|::OP_SHIFT_RIGHT && out[4u64].aux0 == 32u8);
-    let ctz8: u64 = |entry|::riscv64_select_trailing_zeros_into(@mutable out[..], 0u64, third_value, second_value, 8u8, 80u64);
-    require_true(ctz8 == 20u64 && out[0u64].op == |prog|::OP_SHIFT_LEFT && out[1u64].op == |prog|::OP_SHIFT_RIGHT && out[1u64].aux0 == 56u8);
+    let clz8: u64 = |entry|::riscv64_select_leading_zeros_into(@mutable output[..], 0u64, value_register_2, value_register_1, 8u8, 60u64);
+    require_true(clz8 == 18u64 && output[0u64].op == |prog|::OP_SHIFT_LEFT && output[0u64].aux0 == 56u8 && output[1u64].imm == 8i64);
+    let clz64: u64 = |entry|::riscv64_select_leading_zeros_into(@mutable output[..], 0u64, value_register_2, value_register_1, 64u8, 70u64);
+    require_true(clz64 == 33u64 && output[4u64].op == |prog|::OP_SHIFT_RIGHT && output[4u64].aux0 == 32u8);
+    let ctz8: u64 = |entry|::riscv64_select_trailing_zeros_into(@mutable output[..], 0u64, value_register_2, value_register_1, 8u8, 80u64);
+    require_true(ctz8 == 20u64 && output[0u64].op == |prog|::OP_SHIFT_LEFT && output[1u64].op == |prog|::OP_SHIFT_RIGHT && output[1u64].aux0 == 56u8);
 
     // 4. CountOnes (popcnt): u8 masks via slli+srli by 56 (11 insts); u32 masks by 32 (11 insts); u64 copies directly (10 insts).
-    let pop8: u64 = |entry|::riscv64_select_count_ones_into(@mutable out[..], 0u64, third_value, second_value, 8u8, 90u64);
-    require_true(pop8 == 11u64 && out[0u64].op == |prog|::OP_SHIFT_LEFT && out[0u64].aux0 == 56u8 && out[1u64].op == |prog|::OP_SHIFT_RIGHT && out[1u64].aux0 == 56u8);
-    require_true(out[2u64].op == |bnd|::OP_CONSTANT && out[2u64].imm == 0i64 && out[3u64].op == |fsel|::OP_LABEL && out[3u64].slot_index == 90u64);
-    require_true(out[4u64].op == |fsel|::OP_BRANCH && out[4u64].slot_index == 91u64 && out[4u64].aux0 == |enc|::COND_EQ);
-    require_true(out[5u64].op == |bnd|::OP_ADD_IMM && out[5u64].imm == -1i64 && out[6u64].op == |isel|::OP_BINARY && out[6u64].aux0 == |enc|::ALU_AND);
-    require_true(out[7u64].op == |bnd|::OP_ADD_IMM && out[7u64].imm == 1i64 && out[8u64].op == |prog|::OP_JUMP && out[8u64].slot_index == 90u64);
-    require_true(out[9u64].op == |fsel|::OP_LABEL && out[9u64].slot_index == 91u64 && out[10u64].op == |bnd|::OP_ADD_IMM && out[10u64].dest.value_id == 2u64);
-    let pop32: u64 = |entry|::riscv64_select_count_ones_into(@mutable out[..], 0u64, third_value, second_value, 32u8, 100u64);
-    require_true(pop32 == 11u64 && out[0u64].op == |prog|::OP_SHIFT_LEFT && out[0u64].aux0 == 32u8 && out[1u64].aux0 == 32u8);
-    let pop64: u64 = |entry|::riscv64_select_count_ones_into(@mutable out[..], 0u64, third_value, second_value, 64u8, 110u64);
-    require_true(pop64 == 10u64 && out[0u64].op == |bnd|::OP_ADD_IMM && out[0u64].imm == 0i64 && out[5u64].op == |isel|::OP_BINARY && out[5u64].aux0 == |enc|::ALU_AND);
+    let pop8: u64 = |entry|::riscv64_select_count_ones_into(@mutable output[..], 0u64, value_register_2, value_register_1, 8u8, 90u64);
+    require_true(pop8 == 11u64 && output[0u64].op == |prog|::OP_SHIFT_LEFT && output[0u64].aux0 == 56u8 && output[1u64].op == |prog|::OP_SHIFT_RIGHT
+        && output[1u64].aux0 == 56u8);
+    require_true(output[2u64].op == |binding|::OP_CONSTANT && output[2u64].imm == 0i64 && output[3u64].op == |fsel|::OP_LABEL && output[3u64].slot_index == 90u64);
+    require_true(output[4u64].op == |fsel|::OP_BRANCH && output[4u64].slot_index == 91u64 && output[4u64].aux0 == |encoding|::COND_EQ);
+    require_true(output[5u64].op == |binding|::OP_ADD_IMM && output[5u64].imm == -1i64 && output[6u64].op == |isel|::OP_BINARY && output[6u64].aux0 == |encoding|::ALU_AND);
+    require_true(output[7u64].op == |binding|::OP_ADD_IMM && output[7u64].imm == 1i64 && output[8u64].op == |prog|::OP_JUMP && output[8u64].slot_index == 90u64);
+    require_true(output[9u64].op == |fsel|::OP_LABEL && output[9u64].slot_index == 91u64 && output[10u64].op == |binding|::OP_ADD_IMM && output[10u64].dest.value_id == 2u64);
+    let pop32: u64 = |entry|::riscv64_select_count_ones_into(@mutable output[..], 0u64, value_register_2, value_register_1, 32u8, 100u64);
+    require_true(pop32 == 11u64 && output[0u64].op == |prog|::OP_SHIFT_LEFT && output[0u64].aux0 == 32u8 && output[1u64].aux0 == 32u8);
+    let pop64: u64 = |entry|::riscv64_select_count_ones_into(@mutable output[..], 0u64, value_register_2, value_register_1, 64u8, 110u64);
+    require_true(pop64 == 10u64 && output[0u64].op == |binding|::OP_ADD_IMM && output[0u64].imm == 0i64 && output[5u64].op == |isel|::OP_BINARY
+        && output[5u64].aux0 == |encoding|::ALU_AND);
 }
 
 public machine test_rv64_float_classify_policy_minmax_and_truncate()
     satisfies IsaRiscv64Tests::run
     crashes? Trap
 {
-    let zero: |bnd|::RvRegSpec = |bnd|::RvRegSpec {
+    let zero: |binding|::RvRegSpec = |binding|::RvRegSpec {
         value_id: 0u64,
-        kind: |bnd|::REG_FIXED_INT,
-        reg_num: |enc|::RV_ZERO
+        kind: |binding|::REG_FIXED_INT,
+        reg_num: |encoding|::RV_ZERO
     };
-    let second_value: |bnd|::RvRegSpec = |bnd|::RvRegSpec { value_id: 1u64, kind: |bnd|::REG_VALUE, reg_num: 0u8 };
-    let third_value: |bnd|::RvRegSpec = |bnd|::RvRegSpec { value_id: 2u64, kind: |bnd|::REG_VALUE, reg_num: 0u8 };
-    let v3: |bnd|::RvRegSpec = |bnd|::RvRegSpec { value_id: 3u64, kind: |bnd|::REG_VALUE, reg_num: 0u8 };
-    let blank: |bnd|::RvSelectedInst = |bnd|::RvSelectedInst {
+    let value_register_1: |binding|::RvRegSpec = |binding|::RvRegSpec { value_id: 1u64, kind: |binding|::REG_VALUE, reg_num: 0u8 };
+    let value_register_2: |binding|::RvRegSpec = |binding|::RvRegSpec { value_id: 2u64, kind: |binding|::REG_VALUE, reg_num: 0u8 };
+    let value_register_3: |binding|::RvRegSpec = |binding|::RvRegSpec { value_id: 3u64, kind: |binding|::REG_VALUE, reg_num: 0u8 };
+    let blank: |binding|::RvSelectedInst = |binding|::RvSelectedInst {
         imm: 0i64,
         slot_index: 0u64,
         dest: zero,
@@ -1595,7 +1697,7 @@ public machine test_rv64_float_classify_policy_minmax_and_truncate()
         aux1: 0u8,
         aux2: 0u8
     };
-    mutable out: [|bnd|::RvSelectedInst; 24] = [
+    mutable output: [|binding|::RvSelectedInst; 24] = [
         blank,
         blank,
         blank,
@@ -1623,110 +1725,128 @@ public machine test_rv64_float_classify_policy_minmax_and_truncate()
     ];
 
     // 1. Branchless 19-instruction float classify word (0 branches, 0 jumps, 0 labels).
-    let cls_len: u64 = |entry|::riscv64_select_float_classify_word_into(@mutable out[..], 0u64, |enc|::FP_DOUBLE, second_value, third_value);
-    require_true(cls_len == 19u64);
-    require_true(out[0u64].op == |fsel|::OP_FLOAT_CLASSIFY && out[0u64].aux0 == |enc|::FP_DOUBLE);
-    require_true(out[1u64].op == |fsel|::OP_AND_IMM && out[1u64].imm == 24i64);
-    require_true(out[4u64].op == |fsel|::OP_AND_IMM && out[4u64].imm == 102i64);
-    require_true(out[9u64].op == |fsel|::OP_AND_IMM && out[9u64].imm == 165i64);
-    require_true(out[14u64].op == |fsel|::OP_AND_IMM && out[14u64].imm == 15i64);
-    require_true(out[17u64].op == |prog|::OP_SHIFT_LEFT && out[17u64].aux0 == 32u8);
-    require_true(out[18u64].op == |isel|::OP_BINARY && out[18u64].aux0 == |enc|::ALU_OR && out[18u64].dest.value_id == 2u64);
+    let cls_length: u64 = |entry|::riscv64_select_float_classify_word_into(@mutable output[..], 0u64, |encoding|::FP_DOUBLE, value_register_1, value_register_2);
+    require_true(cls_length == 19u64);
+    require_true(output[0u64].op == |fsel|::OP_FLOAT_CLASSIFY && output[0u64].aux0 == |encoding|::FP_DOUBLE);
+    require_true(output[1u64].op == |fsel|::OP_AND_IMM && output[1u64].imm == 24i64);
+    require_true(output[4u64].op == |fsel|::OP_AND_IMM && output[4u64].imm == 102i64);
+    require_true(output[9u64].op == |fsel|::OP_AND_IMM && output[9u64].imm == 165i64);
+    require_true(output[14u64].op == |fsel|::OP_AND_IMM && output[14u64].imm == 15i64);
+    require_true(output[17u64].op == |prog|::OP_SHIFT_LEFT && output[17u64].aux0 == 32u8);
+    require_true(output[18u64].op == |isel|::OP_BINARY && output[18u64].aux0 == |encoding|::ALU_OR && output[18u64].dest.value_id == 2u64);
 
     // 2. FloatResultPolicy: Trapping (6 insts, 0x07e = 126) and Saturating (10 insts, 0x081 = 129, -1 ulp).
     let trap_pol: u64 = |entry|::riscv64_select_float_result_policy_into(
-        @mutable out[..],
+        @mutable output[..],
         0u64,
-        |enc|::FP_DOUBLE,
+        |encoding|::FP_DOUBLE,
         |fsel|::FPOLICY_TRAPPING,
-        second_value,
-        third_value,
-        v3,
+        value_register_1,
+        value_register_2,
+        value_register_3,
         10u64
     );
-    require_true(trap_pol == 6u64 && out[1u64].imm == 126i64 && out[3u64].op == |csel|::OP_TRAP && out[5u64].dest.value_id == 3u64);
+    require_true(trap_pol == 6u64 && output[1u64].imm == 126i64 && output[3u64].op == |csel|::OP_TRAP && output[5u64].dest.value_id == 3u64);
 
     let sat_pol: u64 = |entry|::riscv64_select_float_result_policy_into(
-        @mutable out[..],
+        @mutable output[..],
         0u64,
-        |enc|::FP_SINGLE,
+        |encoding|::FP_SINGLE,
         |fsel|::FPOLICY_SATURATING,
-        second_value,
-        third_value,
-        v3,
+        value_register_1,
+        value_register_2,
+        value_register_3,
         11u64
     );
-    require_true(sat_pol == 10u64 && out[3u64].imm == 129i64 && out[5u64].aux0 == |enc|::FP_MV_X_W && out[6u64].imm == -1i64 && out[7u64].aux0 == |enc|::FP_MV_W_X);
+    require_true(sat_pol == 10u64 && output[3u64].imm == 129i64 && output[5u64].aux0 == |encoding|::FP_MV_X_W && output[6u64].imm == -1i64 && output[7u64].aux0 == |encoding|::FP_MV_W_X);
 
     // 3. Jump-free Minimum/Maximum (6 insts, 1 branch, 0 jumps).
-    let min_len: u64 = |entry|::riscv64_select_float_minmax_into(@mutable out[..], 0u64, true, |enc|::FP_DOUBLE, v3, second_value, third_value, 20u64);
-    require_true(min_len == 6u64 && out[0u64].op == |prog|::OP_FLOAT_COMPARE && out[0u64].left.value_id == 1u64 && out[0u64].right.value_id == 2u64);
-    require_true(out[2u64].op == |fsel|::OP_BRANCH && out[2u64].aux0 == |enc|::COND_EQ && out[5u64].dest.value_id == 3u64);
-    let max_len: u64 = |entry|::riscv64_select_float_minmax_into(@mutable out[..], 0u64, false, |enc|::FP_DOUBLE, v3, second_value, third_value, 21u64);
-    require_true(max_len == 6u64 && out[0u64].left.value_id == 2u64 && out[0u64].right.value_id == 1u64);
+    let min_length: u64 = |entry|::riscv64_select_float_minmax_into(
+        @mutable output[..],
+        0u64,
+        true,
+        |encoding|::FP_DOUBLE,
+        value_register_3,
+        value_register_1,
+        value_register_2,
+        20u64
+    );
+    require_true(min_length == 6u64 && output[0u64].op == |prog|::OP_FLOAT_COMPARE && output[0u64].left.value_id == 1u64 && output[0u64].right.value_id == 2u64);
+    require_true(output[2u64].op == |fsel|::OP_BRANCH && output[2u64].aux0 == |encoding|::COND_EQ && output[5u64].dest.value_id == 3u64);
+    let max_length: u64 = |entry|::riscv64_select_float_minmax_into(
+        @mutable output[..],
+        0u64,
+        false,
+        |encoding|::FP_DOUBLE,
+        value_register_3,
+        value_register_1,
+        value_register_2,
+        21u64
+    );
+    require_true(max_length == 6u64 && output[0u64].left.value_id == 2u64 && output[0u64].right.value_id == 1u64);
 
     // 4. Truncate float-to-integer: Exact (f64->i16: 3 insts), Saturating (f64->u64: 5 insts jump-free; f64->i8: 14 insts), Trapping (f64->i8: 11 insts, 1 trap, 0 fclass).
     let exact_i16: u64 = |entry|::riscv64_select_truncate_float_to_integer_into(
-        @mutable out[..],
+        @mutable output[..],
         0u64,
-        third_value,
-        |enc|::FP_DOUBLE,
+        value_register_2,
+        |encoding|::FP_DOUBLE,
         |prog|::CARRIER_I16,
         |fsel|::FTRUNC_EXACT,
-        second_value,
+        value_register_1,
         30u64
     );
-    require_true(exact_i16 == 3u64 && out[0u64].op == |fsel|::OP_FLOAT_CONVERT && out[1u64].op == |prog|::OP_SHIFT_LEFT && out[2u64].op == |prog|::OP_SHIFT_RIGHT);
+    require_true(exact_i16 == 3u64 && output[0u64].op == |fsel|::OP_FLOAT_CONVERT && output[1u64].op == |prog|::OP_SHIFT_LEFT && output[2u64].op == |prog|::OP_SHIFT_RIGHT);
 
     let sat_u64: u64 = |entry|::riscv64_select_truncate_float_to_integer_into(
-        @mutable out[..],
+        @mutable output[..],
         0u64,
-        third_value,
-        |enc|::FP_DOUBLE,
+        value_register_2,
+        |encoding|::FP_DOUBLE,
         |prog|::CARRIER_U64,
         |fsel|::FTRUNC_SATURATING,
-        second_value,
+        value_register_1,
         40u64
     );
-    require_true(sat_u64 == 5u64 && out[0u64].op == |prog|::OP_FLOAT_COMPARE && out[1u64].aux0 == |enc|::COND_EQ && out[2u64].op == |fsel|::OP_FLOAT_CONVERT);
+    require_true(sat_u64 == 5u64 && output[0u64].op == |prog|::OP_FLOAT_COMPARE && output[1u64].aux0 == |encoding|::COND_EQ && output[2u64].op == |fsel|::OP_FLOAT_CONVERT);
 
     let sat_i8: u64 = |entry|::riscv64_select_truncate_float_to_integer_into(
-        @mutable out[..],
+        @mutable output[..],
         0u64,
-        third_value,
-        |enc|::FP_DOUBLE,
+        value_register_2,
+        |encoding|::FP_DOUBLE,
         |prog|::CARRIER_I8,
         |fsel|::FTRUNC_SATURATING,
-        second_value,
+        value_register_1,
         50u64
     );
-    require_true(sat_i8 == 14u64 && out[3u64].imm == -128i64 && out[8u64].imm == 127i64);
+    require_true(sat_i8 == 14u64 && output[3u64].imm == -128i64 && output[8u64].imm == 127i64);
 
     let trap_i8: u64 = |entry|::riscv64_select_truncate_float_to_integer_into(
-        @mutable out[..],
+        @mutable output[..],
         0u64,
-        third_value,
-        |enc|::FP_DOUBLE,
+        value_register_2,
+        |encoding|::FP_DOUBLE,
         |prog|::CARRIER_I8,
         |fsel|::FTRUNC_TRAPPING,
-        second_value,
+        value_register_1,
         60u64
     );
-    require_true(trap_i8 == 11u64 && out[2u64].op == |prog|::OP_FLOAT_COMPARE && out[2u64].aux1 == |enc|::FP_CMP_LT);
-    require_true(out[6u64].op == |isel|::OP_BINARY && out[6u64].aux0 == |enc|::ALU_AND);
-    require_true(out[8u64].op == |csel|::OP_TRAP && out[10u64].op == |fsel|::OP_FLOAT_CONVERT && out[10u64].dest.value_id == 2u64);
+    require_true(trap_i8 == 11u64 && output[2u64].op == |prog|::OP_FLOAT_COMPARE && output[2u64].aux1 == |encoding|::FP_CMP_LT);
+    require_true(output[6u64].op == |isel|::OP_BINARY && output[6u64].aux0 == |encoding|::ALU_AND);
+    require_true(output[8u64].op == |csel|::OP_TRAP && output[10u64].op == |fsel|::OP_FLOAT_CONVERT && output[10u64].dest.value_id == 2u64);
 }
 
 public machine test_rv64_structural_params_calls_returns_and_syscalls()
     satisfies IsaRiscv64Tests::run
     crashes? Trap
 {
-    let zero: |bnd|::RvRegSpec = |bnd|::RvRegSpec {
+    let zero: |binding|::RvRegSpec = |binding|::RvRegSpec {
         value_id: 0u64,
-        kind: |bnd|::REG_FIXED_INT,
-        reg_num: |enc|::RV_ZERO
+        kind: |binding|::REG_FIXED_INT,
+        reg_num: |encoding|::RV_ZERO
     };
-    let blank: |bnd|::RvSelectedInst = |bnd|::RvSelectedInst {
+    let blank: |binding|::RvSelectedInst = |binding|::RvSelectedInst {
         imm: 0i64,
         slot_index: 0u64,
         dest: zero,
@@ -1738,7 +1858,7 @@ public machine test_rv64_structural_params_calls_returns_and_syscalls()
         aux1: 0u8,
         aux2: 0u8
     };
-    mutable out: [|bnd|::RvSelectedInst; 16] = [
+    mutable output: [|binding|::RvSelectedInst; 16] = [
         blank,
         blank,
         blank,
@@ -1758,18 +1878,18 @@ public machine test_rv64_structural_params_calls_returns_and_syscalls()
     ];
 
     // 1. Structural parameter (indirect reg -> StoreLocal; mixed int+float reg -> AddressLocal + Store + FloatStore).
-    let ind_reg: [|csel|::RvAbiLocation; 1] = [|csel|::RvAbiLocation { stack_byte_offset: 0u32, value_byte_offset: 0u32, byte_size: 24u32, copy_stack_byte_offset: 0u32, kind: |csel|::ABI_LOC_INDIRECT, reg_num: |enc|::RV_A0 + 1u8, indirect_pointer_on_stack: false, has_copy_stack_offset: false }];
-    let sp_ind: u64 = |entry|::riscv64_select_structural_parameter_into(@mutable out[..], 0u64, 2u64, @ind_reg[..], 1u64);
-    require_true(sp_ind == 1u64 && out[0u64].op == |bnd|::OP_STORE_LOCAL && out[0u64].slot_index == 2u64 && out[0u64].right.reg_num == 11u8);
+    let ind_register: [|csel|::RvAbiLocation; 1] = [|csel|::RvAbiLocation { stack_byte_offset: 0u32, value_byte_offset: 0u32, byte_size: 24u32, copy_stack_byte_offset: 0u32, kind: |csel|::ABI_LOC_INDIRECT, reg_num: |encoding|::RV_A0 + 1u8, indirect_pointer_on_stack: false, has_copy_stack_offset: false }];
+    let sp_ind: u64 = |entry|::riscv64_select_structural_parameter_into(@mutable output[..], 0u64, 2u64, @ind_register[..], 1u64);
+    require_true(sp_ind == 1u64 && output[0u64].op == |binding|::OP_STORE_LOCAL && output[0u64].slot_index == 2u64 && output[0u64].right.reg_num == 11u8);
 
-    let pair_locs: [|csel|::RvAbiLocation; 2] = [
+    let pair_locations: [|csel|::RvAbiLocation; 2] = [
         |csel|::RvAbiLocation {
             stack_byte_offset: 0u32,
             value_byte_offset: 0u32,
             byte_size: 8u32,
             copy_stack_byte_offset: 0u32,
             kind: |csel|::ABI_LOC_INT_REG,
-            reg_num: |enc|::RV_A0,
+            reg_num: |encoding|::RV_A0,
             indirect_pointer_on_stack: false,
             has_copy_stack_offset: false
         },
@@ -1779,47 +1899,48 @@ public machine test_rv64_structural_params_calls_returns_and_syscalls()
             byte_size: 4u32,
             copy_stack_byte_offset: 0u32,
             kind: |csel|::ABI_LOC_FLOAT_REG,
-            reg_num: |enc|::RV_FA0,
+            reg_num: |encoding|::RV_FA0,
             indirect_pointer_on_stack: false,
             has_copy_stack_offset: false
         }
     ];
-    let sp_pair: u64 = |entry|::riscv64_select_structural_parameter_into(@mutable out[..], 0u64, 3u64, @pair_locs[..], 2u64);
-    require_true(sp_pair == 3u64 && out[0u64].op == |bnd|::OP_ADDRESS_LOCAL && out[1u64].op == |bnd|::OP_STORE && out[2u64].op == |bnd|::OP_FLOAT_STORE
-        && out[2u64].aux0 == |enc|::FP_SINGLE);
+    let sp_pair: u64 = |entry|::riscv64_select_structural_parameter_into(@mutable output[..], 0u64, 3u64, @pair_locations[..], 2u64);
+    require_true(sp_pair == 3u64 && output[0u64].op == |binding|::OP_ADDRESS_LOCAL && output[1u64].op == |binding|::OP_STORE && output[2u64].op == |binding|::OP_FLOAT_STORE
+        && output[2u64].aux0 == |encoding|::FP_SINGLE);
 
     // 2. Return scalar (Unit -> a0=0, Float -> fa0) and indirect sret structural return (single LoadLocal into a0 + inline copy).
-    let ret_unit: u64 = |entry|::riscv64_select_return_scalar_into(@mutable out[..], 0u64, |csel|::RET_UNIT, 0u64, 0u8, false);
-    require_true(ret_unit == 1u64 && out[0u64].op == |bnd|::OP_CONSTANT && out[0u64].dest.reg_num == |enc|::RV_A0 && out[0u64].imm == 0i64);
-    let ret_sret: u64 = |entry|::riscv64_select_return_structural_into(@mutable out[..], 0u64, 1u64, @ind_reg[..], 1u64);
+    let ret_unit: u64 = |entry|::riscv64_select_return_scalar_into(@mutable output[..], 0u64, |csel|::RET_UNIT, 0u64, 0u8, false);
+    require_true(ret_unit == 1u64 && output[0u64].op == |binding|::OP_CONSTANT && output[0u64].dest.reg_num == |encoding|::RV_A0 && output[0u64].imm == 0i64);
+    let ret_sret: u64 = |entry|::riscv64_select_return_structural_into(@mutable output[..], 0u64, 1u64, @ind_register[..], 1u64);
     // 1 LoadLocal(a0) + 3*(ld+sd) for 24 bytes = 7 instructions.
-    require_true(ret_sret == 7u64 && out[0u64].op == |bnd|::OP_LOAD_LOCAL && out[0u64].dest.reg_num == |enc|::RV_A0);
+    require_true(ret_sret == 7u64 && output[0u64].op == |binding|::OP_LOAD_LOCAL && output[0u64].dest.reg_num == |encoding|::RV_A0);
 
     // 3. Call scalar stack arg: direct store for i64 (1 inst) vs u32 sign-extend + store (3 insts).
-    let stk_loc: |csel|::RvScalarLocation = |csel|::RvScalarLocation {
+    let stack_location: |csel|::RvScalarLocation = |csel|::RvScalarLocation {
         stack_offset: 16i64,
         kind: |csel|::SCALAR_LOC_STACK,
         reg_num: 0u8
     };
-    let arg_i64: u64 = |entry|::riscv64_select_call_scalar_arg_into(@mutable out[..], 0u64, 5u64, false, 0u8, 64u8, true, stk_loc);
-    require_true(arg_i64 == 1u64 && out[0u64].op == |bnd|::OP_STORE && out[0u64].right.value_id == 5u64 && out[0u64].imm == 16i64);
-    let arg_u32: u64 = |entry|::riscv64_select_call_scalar_arg_into(@mutable out[..], 0u64, 5u64, false, 0u8, 32u8, false, stk_loc);
-    require_true(arg_u32 == 3u64 && out[0u64].op == |prog|::OP_SHIFT_LEFT && out[2u64].op == |bnd|::OP_STORE);
+    let argument_i64: u64 = |entry|::riscv64_select_call_scalar_arg_into(@mutable output[..], 0u64, 5u64, false, 0u8, 64u8, true, stack_location);
+    require_true(argument_i64 == 1u64 && output[0u64].op == |binding|::OP_STORE && output[0u64].right.value_id == 5u64 && output[0u64].imm == 16i64);
+    let argument_u32: u64 = |entry|::riscv64_select_call_scalar_arg_into(@mutable output[..], 0u64, 5u64, false, 0u8, 32u8, false, stack_location);
+    require_true(argument_u32 == 3u64 && output[0u64].op == |prog|::OP_SHIFT_LEFT && output[2u64].op == |binding|::OP_STORE);
 
     // 4. Inline indirect structural arg copy computes `SP + 16` directly into `a1` once + 3*(ld+sd) = 7 insts.
-    let ind_copy: [|csel|::RvAbiLocation; 1] = [|csel|::RvAbiLocation { stack_byte_offset: 0u32, value_byte_offset: 0u32, byte_size: 24u32, copy_stack_byte_offset: 16u32, kind: |csel|::ABI_LOC_INDIRECT, reg_num: |enc|::RV_A0 + 1u8, indirect_pointer_on_stack: false, has_copy_stack_offset: true }];
-    let marg: u64 = |entry|::riscv64_select_marshal_structural_arg_into(@mutable out[..], 0u64, @ind_copy[..], 1u64);
-    require_true(marg == 7u64 && out[0u64].op == |bnd|::OP_ADD_IMM && out[0u64].dest.reg_num == 11u8 && out[0u64].imm == 16i64);
+    let ind_copy: [|csel|::RvAbiLocation; 1] = [|csel|::RvAbiLocation { stack_byte_offset: 0u32, value_byte_offset: 0u32, byte_size: 24u32, copy_stack_byte_offset: 16u32, kind: |csel|::ABI_LOC_INDIRECT, reg_num: |encoding|::RV_A0 + 1u8, indirect_pointer_on_stack: false, has_copy_stack_offset: true }];
+    let marg: u64 = |entry|::riscv64_select_marshal_structural_arg_into(@mutable output[..], 0u64, @ind_copy[..], 1u64);
+    require_true(marg == 7u64 && output[0u64].op == |binding|::OP_ADD_IMM && output[0u64].dest.reg_num == 11u8 && output[0u64].imm == 16i64);
 
     // 5. Call site (SP-=32, AddressLocal sret -> a0, Call 7, SP+=32) & call result reception.
-    let csite: u64 = |entry|::riscv64_select_call_site_into(@mutable out[..], 0u64, 7u64, 32i64, true, 4u64);
-    require_true(csite == 4u64 && out[0u64].imm == -32i64 && out[1u64].op == |bnd|::OP_ADDRESS_LOCAL && out[2u64].op == |csel|::OP_CALL && out[3u64].imm == 32i64);
-    let cres: u64 = |entry|::riscv64_select_call_result_into(@mutable out[..], 0u64, |csel|::RET_UNIT, 0u64, 0u8, false, 4u64, @pair_locs[..], 2u64);
-    require_true(cres == 3u64 && out[0u64].op == |bnd|::OP_ADDRESS_LOCAL && out[2u64].op == |bnd|::OP_FLOAT_STORE);
+    let csite: u64 = |entry|::riscv64_select_call_site_into(@mutable output[..], 0u64, 7u64, 32i64, true, 4u64);
+    require_true(csite == 4u64 && output[0u64].imm == -32i64 && output[1u64].op == |binding|::OP_ADDRESS_LOCAL && output[2u64].op == |csel|::OP_CALL
+        && output[3u64].imm == 32i64);
+    let cres: u64 = |entry|::riscv64_select_call_result_into(@mutable output[..], 0u64, |csel|::RET_UNIT, 0u64, 0u8, false, 4u64, @pair_locations[..], 2u64);
+    require_true(cres == 3u64 && output[0u64].op == |binding|::OP_ADDRESS_LOCAL && output[2u64].op == |binding|::OP_FLOAT_STORE);
 
     // 6. Linux syscalls: write(64) with view descriptor (10 insts with result normalize) and exit_group(94) (4 insts with trailing Trap).
     let sys_write: u64 = |entry|::riscv64_select_syscall_into(
-        @mutable out[..],
+        @mutable output[..],
         0u64,
         64i64,
         1u64,
@@ -1833,11 +1954,11 @@ public machine test_rv64_structural_params_calls_returns_and_syscalls()
         true,
         90u64
     );
-    require_true(sys_write == 10u64 && out[2u64].op == |bnd|::OP_LOAD && out[3u64].imm == 8i64 && out[5u64].op == |csel|::OP_TRAP && out[7u64].imm == 64i64
-        && out[8u64].op == |csel|::OP_ECALL);
+    require_true(sys_write == 10u64 && output[2u64].op == |binding|::OP_LOAD && output[3u64].imm == 8i64 && output[5u64].op == |csel|::OP_TRAP
+        && output[7u64].imm == 64i64 && output[8u64].op == |csel|::OP_ECALL);
 
-    let sys_exit: u64 = |entry|::riscv64_select_syscall_into(@mutable out[..], 0u64, 94i64, 1u64, 0u8, 0i64, 0i64, 0u64, false, 0u64, 0u8, false, 91u64);
-    require_true(sys_exit == 4u64 && out[1u64].imm == 94i64 && out[2u64].op == |csel|::OP_ECALL && out[3u64].op == |csel|::OP_TRAP);
+    let sys_exit: u64 = |entry|::riscv64_select_syscall_into(@mutable output[..], 0u64, 94i64, 1u64, 0u8, 0i64, 0i64, 0u64, false, 0u64, 0u8, false, 91u64);
+    require_true(sys_exit == 4u64 && output[1u64].imm == 94i64 && output[2u64].op == |csel|::OP_ECALL && output[3u64].op == |csel|::OP_TRAP);
 
     // 7. CoreResident and AlphaConsole operations fail closed in integer, structural, and vector selection.
     require_true(!|entry|::riscv64_integer_select_handles_op(|isel|::RV_INT_OP_CORE_RESIDENT_STORE));
@@ -1871,20 +1992,20 @@ public machine test_rv64_floating_control_fence_and_bulk_ops()
     //   fscsr t0 (x5) -> csrrw x0, fcsr(0x003), x5 -> 0x00329073
     //   fence rw, rw  -> 0x0330000f
     //   fence iorw, iorw -> 0x0ff0000f
-    require_true(|entry|::riscv64_save_floating_control_word(|enc|::RV_T0) == 0x003022f3u32);
-    require_true(|entry|::riscv64_restore_floating_control_word(|enc|::RV_T0) == 0x00329073u32);
-    require_true(|entry|::riscv64_fence_word(|enc|::RV_FENCE_RW, |enc|::RV_FENCE_RW) == 0x0330000fu32);
-    require_true(|entry|::riscv64_fence_word(|enc|::RV_FENCE_IORW, |enc|::RV_FENCE_IORW) == 0x0ff0000fu32);
+    require_true(|entry|::riscv64_save_floating_control_word(|encoding|::RV_T0) == 0x003022f3u32);
+    require_true(|entry|::riscv64_restore_floating_control_word(|encoding|::RV_T0) == 0x00329073u32);
+    require_true(|entry|::riscv64_fence_word(|encoding|::RV_FENCE_RW, |encoding|::RV_FENCE_RW) == 0x0330000fu32);
+    require_true(|entry|::riscv64_fence_word(|encoding|::RV_FENCE_IORW, |encoding|::RV_FENCE_IORW) == 0x0ff0000fu32);
     require_true(|entry|::riscv64_interruption_fence_is_noop());
 
     mutable words: [u32; 2];
-    require_true(|entry|::riscv64_select_save_floating_control_into(|enc|::RV_T0, @mutable words[..]) == 1u64 && words[0u64] == 0x003022f3u32);
-    require_true(|entry|::riscv64_select_restore_floating_control_into(|enc|::RV_T0, @mutable words[..]) == 1u64 && words[0u64] == 0x00329073u32);
+    require_true(|entry|::riscv64_select_save_floating_control_into(|encoding|::RV_T0, @mutable words[..]) == 1u64 && words[0u64] == 0x003022f3u32);
+    require_true(|entry|::riscv64_select_restore_floating_control_into(|encoding|::RV_T0, @mutable words[..]) == 1u64 && words[0u64] == 0x00329073u32);
     // Negative twins: invalid register indices and empty buffer fail closed (0 emitted).
     mutable empty_words: [u32; 0];
     require_true(|entry|::riscv64_select_save_floating_control_into(32u8, @mutable words[..]) == 0u64);
     require_true(|entry|::riscv64_select_restore_floating_control_into(32u8, @mutable words[..]) == 0u64);
-    require_true(|entry|::riscv64_select_save_floating_control_into(|enc|::RV_T0, @mutable empty_words[..]) == 0u64);
+    require_true(|entry|::riscv64_select_save_floating_control_into(|encoding|::RV_T0, @mutable empty_words[..]) == 0u64);
 }
 
 machine fill_nop_words(
@@ -1908,113 +2029,113 @@ public machine test_rv_conditional_branch_relaxation_and_cascade()
     crashes? Trap
 {
     // Invert condition covers all 6 B-type conditions and fails closed on unknown tags.
-    require_true(|enc|::rv_invert_condition(0u8) == 1u8);
-    require_true(|enc|::rv_invert_condition(1u8) == 0u8);
-    require_true(|enc|::rv_invert_condition(2u8) == 3u8);
-    require_true(|enc|::rv_invert_condition(3u8) == 2u8);
-    require_true(|enc|::rv_invert_condition(4u8) == 5u8);
-    require_true(|enc|::rv_invert_condition(5u8) == 4u8);
-    require_true(|enc|::rv_invert_condition(9u8) == 255u8);
+    require_true(|encoding|::rv_invert_condition(0u8) == 1u8);
+    require_true(|encoding|::rv_invert_condition(1u8) == 0u8);
+    require_true(|encoding|::rv_invert_condition(2u8) == 3u8);
+    require_true(|encoding|::rv_invert_condition(3u8) == 2u8);
+    require_true(|encoding|::rv_invert_condition(4u8) == 5u8);
+    require_true(|encoding|::rv_invert_condition(5u8) == 4u8);
+    require_true(|encoding|::rv_invert_condition(9u8) == 255u8);
 
     // Mirrors `encoding.rs::conditional_branches_relax_past_b_type_range_and_cascade_cleanly`:
     // 1101 original words, 3 conditional branches (borderline +4092 pushed to +4096,
     // far forward > +4096, far backward < -4096) -> 1104 relaxed words.
     mutable in_words: [u32; 1101];
     fill_nop_words(@mutable in_words[..], 0u64);
-    let label_defs: [u64; 3] = [0u64, 1023u64, 1100u64];
-    let data_lens: [u64; 1] = [5u64];
-    let relocs: [|enc|::RvTextReloc; 3] = [
-        |enc|::RvTextReloc {
-            kind: |enc|::RV_RELOC_BRANCH,
+    let label_definitions: [u64; 3] = [0u64, 1023u64, 1100u64];
+    let data_lengths: [u64; 1] = [5u64];
+    let relocations: [|encoding|::RvTextReloc; 3] = [
+        |encoding|::RvTextReloc {
+            kind: |encoding|::RV_RELOC_BRANCH,
             orig_site: 0u64,
             target_label_idx: 1u64,
             is_data_label: false,
             condition: 2u8,
-            left_reg: |enc|::RV_A0,
+            left_reg: |encoding|::RV_A0,
             right_reg: 11u8,
             dest_reg: 0u8
         },
-        |enc|::RvTextReloc {
-            kind: |enc|::RV_RELOC_BRANCH,
+        |encoding|::RvTextReloc {
+            kind: |encoding|::RV_RELOC_BRANCH,
             orig_site: 1u64,
             target_label_idx: 2u64,
             is_data_label: false,
             condition: 0u8,
-            left_reg: |enc|::RV_A0,
-            right_reg: |enc|::RV_ZERO,
+            left_reg: |encoding|::RV_A0,
+            right_reg: |encoding|::RV_ZERO,
             dest_reg: 0u8
         },
-        |enc|::RvTextReloc {
-            kind: |enc|::RV_RELOC_BRANCH,
+        |encoding|::RvTextReloc {
+            kind: |encoding|::RV_RELOC_BRANCH,
             orig_site: 1100u64,
             target_label_idx: 0u64,
             is_data_label: false,
             condition: 1u8,
-            left_reg: |enc|::RV_A0,
-            right_reg: |enc|::RV_ZERO,
+            left_reg: |encoding|::RV_A0,
+            right_reg: |encoding|::RV_ZERO,
             dest_reg: 0u8
         }
     ];
     mutable expanded: [bool8; 1101];
     mutable data_offs: [u64; 1];
-    mutable out_words: [u32; 1104];
-    let res: |enc|::RvRelaxResult = |enc|::rv_relax_and_patch_text(
+    mutable output_words: [u32; 1104];
+    let rv_relax_result: |encoding|::RvRelaxResult = |encoding|::rv_relax_and_patch_text(
         @in_words[..],
-        @label_defs[..],
-        @data_lens[..],
-        @relocs[..],
+        @label_definitions[..],
+        @data_lengths[..],
+        @relocations[..],
         @mutable expanded[..],
         @mutable data_offs[..],
-        @mutable out_words[..]
+        @mutable output_words[..]
     );
-    require_true(res.ok && res.out_word_count == 1104u64 && res.expanded_count == 3u64);
+    require_true(rv_relax_result.ok && rv_relax_result.out_word_count == 1104u64 && rv_relax_result.expanded_count == 3u64);
     require_true(data_offs[0u64] == 1104u64 * 4u64);
 
     // First branch (orig 0 -> shifted 0): bge a0, a1, +8; jal x0, target(1025)
-    let skip0: |enc|::EncodeWordResult = |enc|::rv_branch(3u8, |enc|::RV_A0, 11u8, 8i64);
-    let jal0: |enc|::EncodeWordResult = |enc|::rv_jal(|enc|::RV_ZERO, (1025i64 - 1i64) * 4i64);
-    require_true(skip0.ok && jal0.ok && out_words[0u64] == skip0.word && out_words[1u64] == jal0.word);
+    let skip0: |encoding|::EncodeWordResult = |encoding|::rv_branch(3u8, |encoding|::RV_A0, 11u8, 8i64);
+    let jal0: |encoding|::EncodeWordResult = |encoding|::rv_jal(|encoding|::RV_ZERO, (1025i64 - 1i64) * 4i64);
+    require_true(skip0.ok && jal0.ok && output_words[0u64] == skip0.word && output_words[1u64] == jal0.word);
 
     // Second branch (orig 1 -> shifted 2): bne a0, x0, +8; jal x0, target(1102)
-    let skip1: |enc|::EncodeWordResult = |enc|::rv_branch(1u8, |enc|::RV_A0, |enc|::RV_ZERO, 8i64);
-    let jal1: |enc|::EncodeWordResult = |enc|::rv_jal(|enc|::RV_ZERO, (1102i64 - 3i64) * 4i64);
-    require_true(skip1.ok && jal1.ok && out_words[2u64] == skip1.word && out_words[3u64] == jal1.word);
+    let skip1: |encoding|::EncodeWordResult = |encoding|::rv_branch(1u8, |encoding|::RV_A0, |encoding|::RV_ZERO, 8i64);
+    let jal1: |encoding|::EncodeWordResult = |encoding|::rv_jal(|encoding|::RV_ZERO, (1102i64 - 3i64) * 4i64);
+    require_true(skip1.ok && jal1.ok && output_words[2u64] == skip1.word && output_words[3u64] == jal1.word);
 
     // Backward branch (orig 1100 -> shifted 1102): beq a0, x0, +8; jal x0, top(0)
-    let skip2: |enc|::EncodeWordResult = |enc|::rv_branch(0u8, |enc|::RV_A0, |enc|::RV_ZERO, 8i64);
-    let jal2: |enc|::EncodeWordResult = |enc|::rv_jal(|enc|::RV_ZERO, -(1103i64 * 4i64));
-    require_true(skip2.ok && jal2.ok && out_words[1102u64] == skip2.word && out_words[1103u64] == jal2.word);
+    let skip2: |encoding|::EncodeWordResult = |encoding|::rv_branch(0u8, |encoding|::RV_A0, |encoding|::RV_ZERO, 8i64);
+    let jal2: |encoding|::EncodeWordResult = |encoding|::rv_jal(|encoding|::RV_ZERO, -(1103i64 * 4i64));
+    require_true(skip2.ok && jal2.ok && output_words[1102u64] == skip2.word && output_words[1103u64] == jal2.word);
 
     // Negative controls: branch targeting data label, unknown condition tag, and undersized buffer fail closed.
-    let bad_data_reloc: [|enc|::RvTextReloc; 1] = [|enc|::RvTextReloc { kind: |enc|::RV_RELOC_BRANCH, orig_site: 0u64, target_label_idx: 0u64, is_data_label: true, condition: 0u8, left_reg: |enc|::RV_A0, right_reg: |enc|::RV_ZERO, dest_reg: 0u8 }];
-    require_true(!|enc|::rv_relax_and_patch_text(
+    let bad_data_relocation: [|encoding|::RvTextReloc; 1] = [|encoding|::RvTextReloc { kind: |encoding|::RV_RELOC_BRANCH, orig_site: 0u64, target_label_idx: 0u64, is_data_label: true, condition: 0u8, left_reg: |encoding|::RV_A0, right_reg: |encoding|::RV_ZERO, dest_reg: 0u8 }];
+    require_true(!|encoding|::rv_relax_and_patch_text(
         @in_words[..],
-        @label_defs[..],
-        @data_lens[..],
-        @bad_data_reloc[..],
+        @label_definitions[..],
+        @data_lengths[..],
+        @bad_data_relocation[..],
         @mutable expanded[..],
         @mutable data_offs[..],
-        @mutable out_words[..]
+        @mutable output_words[..]
     ).ok);
-    let bad_cond_reloc: [|enc|::RvTextReloc; 1] = [|enc|::RvTextReloc { kind: |enc|::RV_RELOC_BRANCH, orig_site: 0u64, target_label_idx: 1u64, is_data_label: false, condition: 6u8, left_reg: |enc|::RV_A0, right_reg: |enc|::RV_ZERO, dest_reg: 0u8 }];
-    require_true(!|enc|::rv_relax_and_patch_text(
+    let bad_condition_relocation: [|encoding|::RvTextReloc; 1] = [|encoding|::RvTextReloc { kind: |encoding|::RV_RELOC_BRANCH, orig_site: 0u64, target_label_idx: 1u64, is_data_label: false, condition: 6u8, left_reg: |encoding|::RV_A0, right_reg: |encoding|::RV_ZERO, dest_reg: 0u8 }];
+    require_true(!|encoding|::rv_relax_and_patch_text(
         @in_words[..],
-        @label_defs[..],
-        @data_lens[..],
-        @bad_cond_reloc[..],
+        @label_definitions[..],
+        @data_lengths[..],
+        @bad_condition_relocation[..],
         @mutable expanded[..],
         @mutable data_offs[..],
-        @mutable out_words[..]
+        @mutable output_words[..]
     ).ok);
-    mutable small_out: [u32; 1102];
-    require_true(!|enc|::rv_relax_and_patch_text(
+    mutable small_output: [u32; 1102];
+    require_true(!|encoding|::rv_relax_and_patch_text(
         @in_words[..],
-        @label_defs[..],
-        @data_lens[..],
-        @relocs[..],
+        @label_definitions[..],
+        @data_lengths[..],
+        @relocations[..],
         @mutable expanded[..],
         @mutable data_offs[..],
-        @mutable small_out[..]
+        @mutable small_output[..]
     ).ok);
 }
 
@@ -2198,10 +2319,10 @@ public machine test_structural_lowering_paths_bindings_and_cases()
     require_true(|slsel|::rv_resolve_field_offset_and_type(@types[..], @fields[..], 7u64, true, 2u64, 20u64).byte_offset == 8u32);
 
     // Canonical path: Referent + Field emits AddressLocal, Load, AddImmediate(8).
-    mutable out: [|bnd|::RvSelectedInst; 64];
-    let dst: |bnd|::RvRegSpec = |bnd|::RvRegSpec {
+    mutable output: [|binding|::RvSelectedInst; 64];
+    let destination: |binding|::RvRegSpec = |binding|::RvRegSpec {
         value_id: 0u64,
-        kind: |bnd|::REG_FIXED_INT,
+        kind: |binding|::REG_FIXED_INT,
         reg_num: |csel|::RV_SELECT_SECOND
     };
     let path: [|slsel|::RvCanonicalSegment; 2] = [
@@ -2209,70 +2330,71 @@ public machine test_structural_lowering_paths_bindings_and_cases()
         |slsel|::RvCanonicalSegment { kind: |slsel|::CANON_SEG_FIELD, target_id: 10u64 }
     ];
     let p_res: |slsel|::RvPathEmitResult = |slsel|::rv_select_canonical_path_into(
-        @mutable out[..],
+        @mutable output[..],
         0u64,
         @slots[..],
         @types[..],
         @fields[..],
         1u64,
         @path[..],
-        dst
+        destination
     );
     require_true(p_res.status == |slsel|::RV_STRUCT_OK && p_res.emitted_count == 3u64);
-    require_true(out[0u64].op == |bnd|::OP_ADDRESS_LOCAL && out[1u64].op == |bnd|::OP_LOAD && out[2u64].op == |bnd|::OP_ADD_IMM && out[2u64].imm == 8i64);
+    require_true(output[0u64].op == |binding|::OP_ADDRESS_LOCAL && output[1u64].op == |binding|::OP_LOAD && output[2u64].op == |binding|::OP_ADD_IMM
+        && output[2u64].imm == 8i64);
 
     // Negative path segment fails closed.
     let bad_path: [|slsel|::RvCanonicalSegment; 1] = [|slsel|::RvCanonicalSegment { kind: 99u8, target_id: 0u64 }];
-    require_true(|slsel|::rv_select_canonical_path_into(@mutable out[..], 0u64, @slots[..], @types[..], @fields[..], 1u64, @bad_path[..], dst).status == |slsel|::RV_STRUCT_ERR_INVALID_SEGMENT);
+    require_true(|slsel|::rv_select_canonical_path_into(@mutable output[..], 0u64, @slots[..], @types[..], @fields[..], 1u64, @bad_path[..], destination).status == |slsel|::RV_STRUCT_ERR_INVALID_SEGMENT);
 
     // Byte-sequence data ptr: BoundedOwned adds 8; BorrowedView loads pointer at 0.
     let empty_path: [|slsel|::RvCanonicalSegment; 1] = [|slsel|::RvCanonicalSegment { kind: |slsel|::CANON_SEG_FIELD, target_id: 10u64 }];
     let owned_bs: |slsel|::RvEmitCountResult = |slsel|::rv_select_byte_sequence_data_ptr_into(
-        @mutable out[..],
+        @mutable output[..],
         0u64,
         @slots[..],
         @types[..],
         @fields[..],
         2u64,
         @empty_path[0u64..0u64],
-        dst
+        destination
     );
-    require_true(owned_bs.status == |slsel|::RV_STRUCT_OK && out[1u64].op == |bnd|::OP_ADD_IMM && out[1u64].imm == 8i64);
+    require_true(owned_bs.status == |slsel|::RV_STRUCT_OK && output[1u64].op == |binding|::OP_ADD_IMM && output[1u64].imm == 8i64);
     let view_bs: |slsel|::RvEmitCountResult = |slsel|::rv_select_byte_sequence_data_ptr_into(
-        @mutable out[..],
+        @mutable output[..],
         0u64,
         @slots[..],
         @types[..],
         @fields[..],
         3u64,
         @empty_path[0u64..0u64],
-        dst
+        destination
     );
-    require_true(view_bs.status == |slsel|::RV_STRUCT_OK && out[1u64].op == |bnd|::OP_LOAD && out[1u64].aux0 == |enc|::ACCESS_DOUBLE);
+    require_true(view_bs.status == |slsel|::RV_STRUCT_OK && output[1u64].op == |binding|::OP_LOAD && output[1u64].aux0 == |encoding|::ACCESS_DOUBLE);
 
     // Record field init (scalar + skipped uninitialized).
     let inits: [|slsel|::RvFieldInitializer; 1] = [|slsel|::RvFieldInitializer { field_id: 10u64, value_kind: |slsel|::FIELD_INIT_SCALAR, scalar_value_id: 55u64, scalar_kind: |ssel|::SCALAR_INT, scalar_bits: 64u16, source_place_id: 0u64, path_start: 0u64, path_len: 0u64 }];
-    let init_res: |slsel|::RvEmitCountResult = |slsel|::rv_select_init_record_fields_into(
-        @mutable out[..],
+    let init_result: |slsel|::RvEmitCountResult = |slsel|::rv_select_init_record_fields_into(
+        @mutable output[..],
         0u64,
         @slots[..],
         @types[..],
         @fields[..],
         @empty_path[0u64..0u64],
-        dst,
+        destination,
         1u64,
         false,
         0u64,
         @inits[..],
         100u64
     );
-    require_true(init_res.status == |slsel|::RV_STRUCT_OK && init_res.emitted_count == 1u64 && out[0u64].op == |bnd|::OP_STORE);
+    require_true(init_result.status == |slsel|::RV_STRUCT_OK && init_result.emitted_count == 1u64 && output[0u64].op == |binding|::OP_STORE);
 
     // Staged structural bindings and ZeroSentinel sum case dispatch (plus bad tag width refusal).
     let binds: [|slsel|::RvStructuralBindingDesc; 1] = [|slsel|::RvStructuralBindingDesc { parameter_place_id: 3u64, argument_place_id: 2u64, path_start: 0u64, path_len: 0u64 }];
     mutable staged: [|slsel|::RvStagedBindingRecord; 2];
-    let bind_res: |slsel|::RvEmitCountResult = |slsel|::rv_select_apply_structural_bindings_into(
-        @mutable out[..],
+    let bind_result: |slsel|::RvEmitCountResult = |slsel|::rv_select_apply_structural_bindings_into(
+        @mutable output[..],
         0u64,
         @slots[..],
         @types[..],
@@ -2283,7 +2405,7 @@ public machine test_structural_lowering_paths_bindings_and_cases()
         @mutable staged[..],
         200u64
     );
-    require_true(bind_res.status == |slsel|::RV_STRUCT_OK && bind_res.emitted_count == 4u64);
+    require_true(bind_result.status == |slsel|::RV_STRUCT_OK && bind_result.emitted_count == 4u64);
 
     let payloads: [|slsel|::RvCasePayloadDesc; 1] = [|slsel|::RvCasePayloadDesc { parameter_value_id: 77u64, field_byte_offset: 8u32, scalar_kind: |ssel|::SCALAR_INT, scalar_bits: 64u16, is_signed: true }];
     let arms: [|slsel|::RvCaseArmDesc; 2] = [
@@ -2316,8 +2438,8 @@ public machine test_structural_lowering_paths_bindings_and_cases()
         discriminant_kind: |slsel|::SUM_DISC_ZERO_SENTINEL,
         label_base: 500u64
     };
-    let case_res: |slsel|::RvEmitCountResult = |slsel|::rv_select_structural_case_into(
-        @mutable out[..],
+    let case_result: |slsel|::RvEmitCountResult = |slsel|::rv_select_structural_case_into(
+        @mutable output[..],
         0u64,
         @slots[..],
         @types[..],
@@ -2330,11 +2452,11 @@ public machine test_structural_lowering_paths_bindings_and_cases()
         12u64,
         @mutable staged[..]
     );
-    let last_op: u8 = match case_res.emitted_count > 0u64 {
-        true -> out[case_res.emitted_count - 1u64].op,
+    let last_operation: u8 = match case_result.emitted_count > 0u64 {
+        true -> output[case_result.emitted_count - 1u64].op,
         false -> 255u8
     };
-    require_true(case_res.status == |slsel|::RV_STRUCT_OK && last_op == |csel|::OP_TRAP);
+    require_true(case_result.status == |slsel|::RV_STRUCT_OK && last_operation == |csel|::OP_TRAP);
     let bad_spec: |slsel|::RvSumCaseSpec = |slsel|::RvSumCaseSpec {
         machine_id: 1i64,
         source_place_id: 4u64,
@@ -2348,7 +2470,7 @@ public machine test_structural_lowering_paths_bindings_and_cases()
         label_base: 500u64
     };
     require_true(|slsel|::rv_select_structural_case_into(
-        @mutable out[..],
+        @mutable output[..],
         0u64,
         @slots[..],
         @types[..],
@@ -2456,7 +2578,7 @@ public machine test_rvv_loop_detector_positive_and_negative()
             case_target_len: 0u64
         }
     ];
-    let ok_insts: [|vdet|::RvRvvCfgInst; 3] = [
+    let ok_instructions: [|vdet|::RvRvvCfgInst; 3] = [
         |vdet|::RvRvvCfgInst {
             kind: |vdet|::RVV_INST_COMPARE_LT,
             has_result: true,
@@ -2503,20 +2625,20 @@ public machine test_rvv_loop_detector_positive_and_negative()
     let empty_cases: [u64; 1] = [0u64];
     mutable preds: [|vdet|::RvRvvPredCount; 4];
     mutable body_ids: [u64; 8];
-    mutable body_defs: [u64; 16];
+    mutable body_definitions: [u64; 16];
     mutable loops: [|vdet|::RvRvvDetectedLoop; 4];
     let det_ok: |vdet|::RvRvvDetectResult = |vdet|::rv_rvv_detect_loops(
         @ok_blocks[..],
-        @ok_insts[..],
+        @ok_instructions[..],
         @empty_cases[0u64..0u64],
         0u64,
         @mutable preds[..],
         @mutable body_ids[..],
-        @mutable body_defs[..],
+        @mutable body_definitions[..],
         @mutable loops[..]
     );
     require_true(det_ok.status == |vdet|::RVV_DETECT_OK && det_ok.loop_count == 1u64);
-    require_true(loops[0u64].header_block_id == 1u64 && loops[0u64].body_block_count == 1u64 && loops[0u64].element_is_float && loops[0u64].element_width == |enc|::VEC_WIDTH_E32);
+    require_true(loops[0u64].header_block_id == 1u64 && loops[0u64].body_block_count == 1u64 && loops[0u64].element_is_float && loops[0u64].element_width == |encoding|::VEC_WIDTH_E32);
 
     // Negative twin 1: body def escapes into Exit(3).
     let esc_blocks: [|vdet|::RvRvvCfgBlock; 4] = [
@@ -2539,10 +2661,10 @@ public machine test_rvv_loop_detector_positive_and_negative()
             case_target_len: 0u64
         }
     ];
-    let esc_insts: [|vdet|::RvRvvCfgInst; 4] = [
-        ok_insts[0u64],
-        ok_insts[1u64],
-        ok_insts[2u64],
+    let esc_instructions: [|vdet|::RvRvvCfgInst; 4] = [
+        ok_instructions[0u64],
+        ok_instructions[1u64],
+        ok_instructions[2u64],
         |vdet|::RvRvvCfgInst {
             kind: |vdet|::RVV_INST_IMPURE_OR_CALL,
             has_result: false,
@@ -2560,18 +2682,18 @@ public machine test_rvv_loop_detector_positive_and_negative()
     ];
     require_true(|vdet|::rv_rvv_detect_loops(
         @esc_blocks[..],
-        @esc_insts[..],
+        @esc_instructions[..],
         @empty_cases[0u64..0u64],
         0u64,
         @mutable preds[..],
         @mutable body_ids[..],
-        @mutable body_defs[..],
+        @mutable body_definitions[..],
         @mutable loops[..]
     ).loop_count == 0u64);
 
     // Negative twin 2: impure instruction inside loop body.
-    let bad_body_insts: [|vdet|::RvRvvCfgInst; 3] = [
-        ok_insts[0u64],
+    let bad_body_instructions: [|vdet|::RvRvvCfgInst; 3] = [
+        ok_instructions[0u64],
         |vdet|::RvRvvCfgInst {
             kind: |vdet|::RVV_INST_IMPURE_OR_CALL,
             has_result: false,
@@ -2586,16 +2708,16 @@ public machine test_rvv_loop_detector_positive_and_negative()
             operand_is_float: false,
             place_id: 0u64
         },
-        ok_insts[2u64]
+        ok_instructions[2u64]
     ];
     require_true(|vdet|::rv_rvv_detect_loops(
         @ok_blocks[..],
-        @bad_body_insts[..],
+        @bad_body_instructions[..],
         @empty_cases[0u64..0u64],
         0u64,
         @mutable preds[..],
         @mutable body_ids[..],
-        @mutable body_defs[..],
+        @mutable body_definitions[..],
         @mutable loops[..]
     ).loop_count == 0u64);
 }

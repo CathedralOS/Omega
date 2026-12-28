@@ -98,10 +98,10 @@ public machine inst_clobbers_mask(
 }
 
 machine is_pure_copy_inst(
-    inst: InstEntry
+    instruction: InstEntry
 ) -> bool8 {
-    is_pure_copy_kind(inst.kind) && inst.has_src && inst.has_dst && inst.src_fixed_view == NO_VIEW && inst.dst_fixed_view == NO_VIEW && inst.clobber_mask == 0u64
-        && !inst.has_tied_or_early
+    is_pure_copy_kind(instruction.kind) && instruction.has_src && instruction.has_dst && instruction.src_fixed_view == NO_VIEW && instruction.dst_fixed_view == NO_VIEW
+        && instruction.clobber_mask == 0u64 && !instruction.has_tied_or_early
 }
 
 machine clear_sources_loop(
@@ -217,7 +217,7 @@ machine insert_source_loop(
 machine has_conflicting_alias_loop(
     aliases: @[FixedAliasEntry],
     index: u64,
-    source_reg: u64,
+    source_register: u64,
     view: u64,
     mask: u64
 ) -> bool8
@@ -228,9 +228,9 @@ machine has_conflicting_alias_loop(
         true -> false,
         false -> {
             let left: FixedAliasEntry = aliases[index];
-            match left.active && (left.source_reg == source_reg || views_conflict(left.fixed_view, left.view_mask, view, mask)) {
+            match left.active && (left.source_reg == source_register || views_conflict(left.fixed_view, left.view_mask, view, mask)) {
                 true -> true,
-                false -> has_conflicting_alias_loop(aliases, index + 1u64, source_reg, view, mask)
+                false -> has_conflicting_alias_loop(aliases, index + 1u64, source_register, view, mask)
             }
         }
     };
@@ -279,7 +279,7 @@ machine find_source_by_reg_loop(
 machine find_alias_by_copy_reg_loop(
     aliases: @[FixedAliasEntry],
     index: u64,
-    copy_reg: u64
+    copy_register: u64
 ) -> u64
     requires index <= aliases.length
     terminates by aliases.length - index
@@ -287,36 +287,36 @@ machine find_alias_by_copy_reg_loop(
     let outcome: u64 = match index >= aliases.length {
         true -> NO_IDX,
         false ->
-            match aliases[index].active && aliases[index].copy_reg == copy_reg {
+            match aliases[index].active && aliases[index].copy_reg == copy_register {
                 true -> index,
-                false -> find_alias_by_copy_reg_loop(aliases, index + 1u64, copy_reg)
+                false -> find_alias_by_copy_reg_loop(aliases, index + 1u64, copy_register)
             }
     };
     outcome
 }
 
 machine path_clear_loop(
-    insts: @[InstEntry],
-    vregs: @[VregInfo],
-    cur_idx: u64,
+    instructions: @[InstEntry],
+    virtual_registers: @[VregInfo],
+    current_index: u64,
     limit: u64,
     view: u64,
     view_mask: u64
 ) -> bool8
-    requires limit <= insts.length && cur_idx <= limit
-    terminates by limit - cur_idx
+    requires limit <= instructions.length && current_index <= limit
+    terminates by limit - current_index
 {
-    let outcome: bool8 = match cur_idx >= limit {
+    let outcome: bool8 = match current_index >= limit {
         true -> true,
         false -> {
-            let mid: InstEntry = insts[cur_idx];
+            let mid: InstEntry = instructions[current_index];
             let clob: bool8 = inst_clobbers_mask(mid, view_mask);
-            let src_conflict: bool8 = mid.src_fixed_view != NO_VIEW && views_conflict(mid.src_fixed_view, mid.src_view_mask, view, view_mask);
-            let dst_conflict: bool8 = mid.dst_fixed_view != NO_VIEW && views_conflict(mid.dst_fixed_view, mid.dst_view_mask, view, view_mask);
-            let def_vreg_conflict: bool8 = mid.has_dst && (mid.dst_reg >= vregs.length || (vregs[mid.dst_reg].fixed_view_mask & view_mask) != 0u64);
-            match clob || src_conflict || dst_conflict || def_vreg_conflict {
+            let source_conflict: bool8 = mid.src_fixed_view != NO_VIEW && views_conflict(mid.src_fixed_view, mid.src_view_mask, view, view_mask);
+            let destination_conflict: bool8 = mid.dst_fixed_view != NO_VIEW && views_conflict(mid.dst_fixed_view, mid.dst_view_mask, view, view_mask);
+            let definition_virtual_register_conflict: bool8 = mid.has_dst && (mid.dst_reg >= virtual_registers.length || (virtual_registers[mid.dst_reg].fixed_view_mask & view_mask) != 0u64);
+            match clob || source_conflict || destination_conflict || definition_virtual_register_conflict {
                 true -> false,
-                false -> path_clear_loop(insts, vregs, cur_idx + 1u64, limit, view, view_mask)
+                false -> path_clear_loop(instructions, virtual_registers, current_index + 1u64, limit, view, view_mask)
             }
         }
     };
@@ -387,7 +387,7 @@ machine invalidate_by_def_reg_loop(
     sources: @mutable [FixedSourceEntry],
     aliases: @mutable [FixedAliasEntry],
     index: u64,
-    def_reg: u64
+    definition_register: u64
 )
     requires index <= sources.length && sources.length == aliases.length
     terminates by sources.length - index
@@ -395,7 +395,7 @@ machine invalidate_by_def_reg_loop(
     match index >= sources.length {
         true -> {},
         false -> {
-            match sources[index].active && sources[index].reg == def_reg {
+            match sources[index].active && sources[index].reg == definition_register {
                 true -> {
                     sources[index] = FixedSourceEntry {
                         active: false,
@@ -406,7 +406,7 @@ machine invalidate_by_def_reg_loop(
                 },
                 false -> {}
             };
-            match aliases[index].active && (aliases[index].copy_reg == def_reg || aliases[index].source_reg == def_reg) {
+            match aliases[index].active && (aliases[index].copy_reg == definition_register || aliases[index].source_reg == definition_register) {
                 true -> {
                     aliases[index] = FixedAliasEntry {
                         active: false,
@@ -419,23 +419,23 @@ machine invalidate_by_def_reg_loop(
                 },
                 false -> {}
             };
-            invalidate_by_def_reg_loop(sources, aliases, index + 1u64, def_reg)
+            invalidate_by_def_reg_loop(sources, aliases, index + 1u64, definition_register)
         }
     };
 }
 
 machine seed_entry_sources_loop(
-    vregs: @[VregInfo],
+    virtual_registers: @[VregInfo],
     index: u64,
     sources: @mutable [FixedSourceEntry]
 )
-    requires index <= vregs.length
-    terminates by vregs.length - index
+    requires index <= virtual_registers.length
+    terminates by virtual_registers.length - index
 {
-    match index >= vregs.length {
+    match index >= virtual_registers.length {
         true -> {},
         false -> {
-            let value: VregInfo = vregs[index];
+            let value: VregInfo = virtual_registers[index];
             match value.entry_fixed_view != NO_VIEW && value.entry_view_mask != 0u64 && value.total_defs == 0u64 && value.single_block && !value.used_in_term
                     && !has_conflicting_source_loop(sources, 0u64, index, value.entry_fixed_view, value.entry_view_mask) {
                 true -> {
@@ -443,23 +443,23 @@ machine seed_entry_sources_loop(
                 },
                 false -> {}
             };
-            seed_entry_sources_loop(vregs, index + 1u64, sources)
+            seed_entry_sources_loop(virtual_registers, index + 1u64, sources)
         }
     };
 }
 
 machine dec_uses_sat(
-    vregs: @mutable [VregInfo],
+    virtual_registers: @mutable [VregInfo],
     index: u64
 )
-    requires index < vregs.length
+    requires index < virtual_registers.length
 {
-    let value: VregInfo = vregs[index];
+    let value: VregInfo = virtual_registers[index];
     let next_uses: u64 = match value.total_uses > 0u64 {
         true -> value.total_uses - 1u64,
         false -> 0u64
     };
-    vregs[index] = VregInfo {
+    virtual_registers[index] = VregInfo {
         class_id: value.class_id,
         scalar_type: value.scalar_type,
         is_entry_defined: value.is_entry_defined,
@@ -478,22 +478,22 @@ machine dec_uses_sat(
 }
 
 machine bump_source_use(
-    vregs: @mutable [VregInfo],
+    virtual_registers: @mutable [VregInfo],
     index: u64,
-    use_pos: u64
+    use_position: u64
 )
-    requires index < vregs.length
+    requires index < virtual_registers.length
 {
-    let value: VregInfo = vregs[index];
+    let value: VregInfo = virtual_registers[index];
     let next_uses: u64 = match value.total_uses < 18446744073709551615u64 {
         true -> value.total_uses + 1u64,
         false -> value.total_uses
     };
-    let next_max_use: u64 = match value.max_non_term_use_idx == NO_IDX || use_pos > value.max_non_term_use_idx {
-        true -> use_pos,
+    let next_max_use: u64 = match value.max_non_term_use_idx == NO_IDX || use_position > value.max_non_term_use_idx {
+        true -> use_position,
         false -> value.max_non_term_use_idx
     };
-    vregs[index] = VregInfo {
+    virtual_registers[index] = VregInfo {
         class_id: value.class_id,
         scalar_type: value.scalar_type,
         is_entry_defined: value.is_entry_defined,
@@ -512,40 +512,40 @@ machine bump_source_use(
 }
 
 machine forward_step_loop(
-    insts: @mutable [InstEntry],
+    instructions: @mutable [InstEntry],
     byte_length: u64,
     index: u64,
-    vregs: @mutable [VregInfo],
+    virtual_registers: @mutable [VregInfo],
     sources: @mutable [FixedSourceEntry],
     aliases: @mutable [FixedAliasEntry],
     dead_copies: @mutable [bool8],
     rewritten: u64
 ) -> u64
-    requires byte_length <= insts.length && byte_length <= dead_copies.length && index <= byte_length && sources.length == aliases.length
+    requires byte_length <= instructions.length && byte_length <= dead_copies.length && index <= byte_length && sources.length == aliases.length
     terminates by byte_length - index
 {
     let outcome: u64 = match index >= byte_length {
         true -> rewritten,
         false -> {
-            let inst: InstEntry = insts[index];
+            let instruction: InstEntry = instructions[index];
             mutable forwarded_view_mask: u64 = 0u64;
             mutable has_recorded_copy: bool8 = false;
-            mutable recorded_copy_reg: u64 = 0u64;
+            mutable recorded_copy_register: u64 = 0u64;
             mutable next_rewritten: u64 = rewritten;
-            match is_pure_copy_inst(inst) && inst.src_reg < vregs.length && inst.dst_reg < vregs.length {
+            match is_pure_copy_inst(instruction) && instruction.src_reg < virtual_registers.length && instruction.dst_reg < virtual_registers.length {
                 false -> {},
                 true -> {
-                    let source: u64 = inst.src_reg;
-                    let destination: u64 = inst.dst_reg;
-                    let src_v: VregInfo = vregs[source];
-                    let dst_v: VregInfo = vregs[destination];
-                    let src_pos: u64 = find_source_by_reg_loop(sources, 0u64, source);
-                    match src_pos != NO_IDX && src_pos < sources.length {
+                    let source: u64 = instruction.src_reg;
+                    let destination: u64 = instruction.dst_reg;
+                    let source_v: VregInfo = virtual_registers[source];
+                    let destination_v: VregInfo = virtual_registers[destination];
+                    let source_position: u64 = find_source_by_reg_loop(sources, 0u64, source);
+                    match source_position != NO_IDX && source_position < sources.length {
                         true -> {
-                            let state: FixedSourceEntry = sources[src_pos];
-                            let already_same: bool8 = !dst_v.use_ambiguous && dst_v.single_use_view == state.fixed_view;
-                            match !already_same && dst_v.entry_fixed_view == NO_VIEW && src_v.class_id == dst_v.class_id && src_v.scalar_type == dst_v.scalar_type
-                                    && src_v.single_block && !src_v.used_in_term && !has_conflicting_alias_loop(
+                            let state: FixedSourceEntry = sources[source_position];
+                            let already_same: bool8 = !destination_v.use_ambiguous && destination_v.single_use_view == state.fixed_view;
+                            match !already_same && destination_v.entry_fixed_view == NO_VIEW && source_v.class_id == destination_v.class_id && source_v.scalar_type == destination_v.scalar_type
+                                    && source_v.single_block && !source_v.used_in_term && !has_conflicting_alias_loop(
                                     aliases,
                                     0u64,
                                     source,
@@ -566,57 +566,66 @@ machine forward_step_loop(
                                         }
                                     );
                                     has_recorded_copy = true;
-                                    recorded_copy_reg = destination;
+                                    recorded_copy_register = destination;
                                 },
                                 false -> {}
                             }
                         },
                         false -> {
-                            let alias_pos: u64 = find_alias_by_copy_reg_loop(aliases, 0u64, source);
-                            match alias_pos != NO_IDX && alias_pos < aliases.length {
+                            let alias_position: u64 = find_alias_by_copy_reg_loop(aliases, 0u64, source);
+                            match alias_position != NO_IDX && alias_position < aliases.length {
                                 false -> {},
                                 true -> {
-                                    let left: FixedAliasEntry = aliases[alias_pos];
-                                    match left.source_reg < vregs.length {
+                                    let left: FixedAliasEntry = aliases[alias_position];
+                                    match left.source_reg < virtual_registers.length {
                                         false -> {},
                                         true -> {
-                                            let orig_v: VregInfo = vregs[left.source_reg];
+                                            let original_v: VregInfo = virtual_registers[left.source_reg];
                                             let dist_ok: bool8 = index >= left.copy_inst_idx && index - left.copy_inst_idx <= MAX_FORWARD_WINDOW;
-                                            let max_use_ok: bool8 = orig_v.max_non_term_use_idx == NO_IDX || orig_v.max_non_term_use_idx < index;
-                                            let use_limit: u64 = dst_v.single_use_idx;
-                                            match dst_v.total_uses == 1u64 && dst_v.single_block && !dst_v.use_ambiguous && dst_v.single_use_idx > index
-                                                    && dst_v.single_use_idx < byte_length && dst_v.single_use_view == left.fixed_view && dist_ok
-                                                    && orig_v.class_id == dst_v.class_id && orig_v.scalar_type == dst_v.scalar_type && orig_v.single_block
-                                                    && !orig_v.used_in_term && max_use_ok && use_limit <= insts.length && index + 1u64 <= use_limit {
+                                            let max_use_ok: bool8 = original_v.max_non_term_use_idx == NO_IDX || original_v.max_non_term_use_idx < index;
+                                            let use_limit: u64 = destination_v.single_use_idx;
+                                            match destination_v.total_uses == 1u64 && destination_v.single_block && !destination_v.use_ambiguous
+                                                    && destination_v.single_use_idx > index && destination_v.single_use_idx < byte_length && destination_v.single_use_view == left.fixed_view
+                                                    && dist_ok && original_v.class_id == destination_v.class_id && original_v.scalar_type == destination_v.scalar_type
+                                                    && original_v.single_block && !original_v.used_in_term && max_use_ok && use_limit <= instructions.length
+                                                    && index + 1u64 <= use_limit {
                                                 false -> {},
                                                 true ->
-                                                    match path_clear_loop(insts, vregs, index + 1u64, use_limit, left.fixed_view, left.view_mask) {
+                                                    match path_clear_loop(
+                                                            instructions,
+                                                            virtual_registers,
+                                                            index + 1u64,
+                                                            use_limit,
+                                                            left.fixed_view,
+                                                            left.view_mask
+                                                        ) {
                                                         false -> {},
                                                         true -> {
-                                                            insts[index] = InstEntry {
-                                                                kind: inst.kind,
+                                                            instructions[index] = InstEntry {
+                                                                kind: instruction.kind,
                                                                 src_reg: left.source_reg,
-                                                                dst_reg: inst.dst_reg,
-                                                                has_src: inst.has_src,
-                                                                has_dst: inst.has_dst,
-                                                                src_fixed_view: inst.src_fixed_view,
-                                                                src_view_mask: inst.src_view_mask,
-                                                                dst_fixed_view: inst.dst_fixed_view,
-                                                                dst_view_mask: inst.dst_view_mask,
-                                                                clobber_mask: inst.clobber_mask,
-                                                                has_tied_or_early: inst.has_tied_or_early,
-                                                                has_work_obl_edge_mem: inst.has_work_obl_edge_mem
+                                                                dst_reg: instruction.dst_reg,
+                                                                has_src: instruction.has_src,
+                                                                has_dst: instruction.has_dst,
+                                                                src_fixed_view: instruction.src_fixed_view,
+                                                                src_view_mask: instruction.src_view_mask,
+                                                                dst_fixed_view: instruction.dst_fixed_view,
+                                                                dst_view_mask: instruction.dst_view_mask,
+                                                                clobber_mask: instruction.clobber_mask,
+                                                                has_tied_or_early: instruction.has_tied_or_early,
+                                                                has_work_obl_edge_mem: instruction.has_work_obl_edge_mem
                                                             };
-                                                            dec_uses_sat(vregs, source);
-                                                            bump_source_use(vregs, left.source_reg, index);
-                                                            match vregs[source].total_uses == 0u64 && vregs[source].total_defs == 1u64 && !vregs[source].is_entry_defined
-                                                                    && left.copy_inst_idx < byte_length && !insts[left.copy_inst_idx].has_work_obl_edge_mem {
+                                                            dec_uses_sat(virtual_registers, source);
+                                                            bump_source_use(virtual_registers, left.source_reg, index);
+                                                            match virtual_registers[source].total_uses == 0u64 && virtual_registers[source].total_defs == 1u64
+                                                                    && !virtual_registers[source].is_entry_defined && left.copy_inst_idx < byte_length
+                                                                    && !instructions[left.copy_inst_idx].has_work_obl_edge_mem {
                                                                 true -> {
                                                                     dead_copies[left.copy_inst_idx] = true;
                                                                 },
                                                                 false -> {}
                                                             };
-                                                            aliases[alias_pos] = FixedAliasEntry {
+                                                            aliases[alias_position] = FixedAliasEntry {
                                                                 active: false,
                                                                 copy_reg: 0u64,
                                                                 source_reg: 0u64,
@@ -645,44 +654,44 @@ machine forward_step_loop(
             };
 
             // Invalidate aliases and fixed sources touched or clobbered by `inst`.
-            match is_call_kind(inst.kind) {
+            match is_call_kind(instruction.kind) {
                 true -> {
                     clear_aliases_loop(aliases, 0u64);
                     clear_sources_loop(sources, 0u64);
                 },
                 false -> {
-                    match inst.clobber_mask != 0u64 {
+                    match instruction.clobber_mask != 0u64 {
                         true -> {
-                            invalidate_aliases_by_mask_loop(aliases, 0u64, NO_VIEW, inst.clobber_mask);
-                            invalidate_sources_by_mask_loop(sources, 0u64, NO_VIEW, inst.clobber_mask);
+                            invalidate_aliases_by_mask_loop(aliases, 0u64, NO_VIEW, instruction.clobber_mask);
+                            invalidate_sources_by_mask_loop(sources, 0u64, NO_VIEW, instruction.clobber_mask);
                         },
                         false -> {}
                     };
-                    match inst.src_fixed_view != NO_VIEW {
+                    match instruction.src_fixed_view != NO_VIEW {
                         true -> {
-                            invalidate_aliases_by_mask_loop(aliases, 0u64, inst.src_fixed_view, inst.src_view_mask);
-                            invalidate_sources_by_mask_loop(sources, 0u64, inst.src_fixed_view, inst.src_view_mask);
+                            invalidate_aliases_by_mask_loop(aliases, 0u64, instruction.src_fixed_view, instruction.src_view_mask);
+                            invalidate_sources_by_mask_loop(sources, 0u64, instruction.src_fixed_view, instruction.src_view_mask);
                         },
                         false -> {}
                     };
-                    match inst.dst_fixed_view != NO_VIEW {
+                    match instruction.dst_fixed_view != NO_VIEW {
                         true -> {
-                            invalidate_aliases_by_mask_loop(aliases, 0u64, inst.dst_fixed_view, inst.dst_view_mask);
-                            invalidate_sources_by_mask_loop(sources, 0u64, inst.dst_fixed_view, inst.dst_view_mask);
+                            invalidate_aliases_by_mask_loop(aliases, 0u64, instruction.dst_fixed_view, instruction.dst_view_mask);
+                            invalidate_sources_by_mask_loop(sources, 0u64, instruction.dst_fixed_view, instruction.dst_view_mask);
                         },
                         false -> {}
                     };
-                    match inst.has_dst {
+                    match instruction.has_dst {
                         true -> {
-                            match !has_recorded_copy || recorded_copy_reg != inst.dst_reg {
+                            match !has_recorded_copy || recorded_copy_register != instruction.dst_reg {
                                 true -> {
-                                    invalidate_by_def_reg_loop(sources, aliases, 0u64, inst.dst_reg);
+                                    invalidate_by_def_reg_loop(sources, aliases, 0u64, instruction.dst_reg);
                                 },
                                 false -> {}
                             };
-                            match inst.dst_reg < vregs.length {
+                            match instruction.dst_reg < virtual_registers.length {
                                 true -> {
-                                    let other_mask: u64 = vregs[inst.dst_reg].fixed_view_mask & (forwarded_view_mask ^ 18446744073709551615u64);
+                                    let other_mask: u64 = virtual_registers[instruction.dst_reg].fixed_view_mask & (forwarded_view_mask ^ 18446744073709551615u64);
                                     match other_mask != 0u64 {
                                         true -> {
                                             invalidate_aliases_by_mask_loop(aliases, 0u64, NO_VIEW, other_mask);
@@ -703,14 +712,14 @@ machine forward_step_loop(
             };
 
             // Record fixed-view Def results (skipping NormalizedForeignCall).
-            match inst.kind != INST_NORMALIZED_FOREIGN_CALL && inst.has_dst && !inst.has_tied_or_early && inst.dst_fixed_view != NO_VIEW && inst.dst_view_mask != 0u64
-                    && inst.dst_reg < vregs.length {
+            match instruction.kind != INST_NORMALIZED_FOREIGN_CALL && instruction.has_dst && !instruction.has_tied_or_early && instruction.dst_fixed_view != NO_VIEW
+                    && instruction.dst_view_mask != 0u64 && instruction.dst_reg < virtual_registers.length {
                 true -> {
-                    let dv: VregInfo = vregs[inst.dst_reg];
+                    let dv: VregInfo = virtual_registers[instruction.dst_reg];
                     match dv.total_defs == 1u64 && !dv.is_entry_defined && dv.entry_fixed_view == NO_VIEW && dv.single_block && !dv.used_in_term
-                            && !has_conflicting_source_loop(sources, 0u64, inst.dst_reg, inst.dst_fixed_view, inst.dst_view_mask) {
+                            && !has_conflicting_source_loop(sources, 0u64, instruction.dst_reg, instruction.dst_fixed_view, instruction.dst_view_mask) {
                         true -> {
-                            insert_source_loop(sources, 0u64, inst.dst_reg, inst.dst_fixed_view, inst.dst_view_mask);
+                            insert_source_loop(sources, 0u64, instruction.dst_reg, instruction.dst_fixed_view, instruction.dst_view_mask);
                         },
                         false -> {}
                     }
@@ -718,7 +727,7 @@ machine forward_step_loop(
                 false -> {}
             };
 
-            forward_step_loop(insts, byte_length, index + 1u64, vregs, sources, aliases, dead_copies, next_rewritten)
+            forward_step_loop(instructions, byte_length, index + 1u64, virtual_registers, sources, aliases, dead_copies, next_rewritten)
         }
     };
     outcome
@@ -750,23 +759,23 @@ machine build_prefix_loop(
 }
 
 machine compact_block_loop(
-    insts: @mutable [InstEntry],
+    instructions: @mutable [InstEntry],
     dead_copies: @[bool8],
     byte_length: u64,
-    read_idx: u64,
-    write_idx: u64
+    read_index: u64,
+    write_index: u64
 ) -> u64
-    requires byte_length <= insts.length && byte_length <= dead_copies.length && read_idx <= byte_length && write_idx <= read_idx
-    terminates by byte_length - read_idx
+    requires byte_length <= instructions.length && byte_length <= dead_copies.length && read_index <= byte_length && write_index <= read_index
+    terminates by byte_length - read_index
 {
-    let outcome: u64 = match read_idx >= byte_length {
-        true -> write_idx,
+    let outcome: u64 = match read_index >= byte_length {
+        true -> write_index,
         false ->
-            match dead_copies[read_idx] {
-                true -> compact_block_loop(insts, dead_copies, byte_length, read_idx + 1u64, write_idx),
+            match dead_copies[read_index] {
+                true -> compact_block_loop(instructions, dead_copies, byte_length, read_index + 1u64, write_index),
                 false -> {
-                    insts[write_idx] = insts[read_idx];
-                    compact_block_loop(insts, dead_copies, byte_length, read_idx + 1u64, write_idx + 1u64)
+                    instructions[write_index] = instructions[read_index];
+                    compact_block_loop(instructions, dead_copies, byte_length, read_index + 1u64, write_index + 1u64)
                 }
             }
     };
@@ -802,15 +811,15 @@ public machine forward_fixed_views_block(
             };
             let rewritten: u64 = forward_step_loop(insts, byte_length, 0u64, vregs, sources, aliases, dead_copies, 0u64);
             build_prefix_loop(dead_copies, byte_length, 0u64, 0u64, settlement_prefix);
-            let new_len: u64 = compact_block_loop(insts, dead_copies, byte_length, 0u64, 0u64);
-            let removed: u64 = match new_len <= byte_length {
-                true -> byte_length - new_len,
+            let new_length: u64 = compact_block_loop(insts, dead_copies, byte_length, 0u64, 0u64);
+            let removed: u64 = match new_length <= byte_length {
+                true -> byte_length - new_length,
                 false -> 0u64
             };
             ForwardSummary {
                 rewritten: rewritten,
                 removed_copies: removed,
-                new_len: new_len
+                new_len: new_length
             }
         }
     };

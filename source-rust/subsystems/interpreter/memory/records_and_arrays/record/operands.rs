@@ -640,10 +640,12 @@ mod claim_binding_tests {
 
     #[test]
     fn inactive_case_bindings_cannot_hide_a_transported_claim() {
-        let case_field = |c, f| {
+        let case_field = |case_id, field_index| {
             vec![
-                StructuralPathSegment::Case(semantic_vocabulary::StructuralCaseId::new(c).unwrap()),
-                StructuralPathSegment::Field(TerminalIdentityIndex(f)),
+                StructuralPathSegment::Case(
+                    semantic_vocabulary::StructuralCaseId::new(case_id).unwrap(),
+                ),
+                StructuralPathSegment::Field(TerminalIdentityIndex(field_index)),
             ]
         };
         let (first, second) = (case_field(1, 1), case_field(2, 2));

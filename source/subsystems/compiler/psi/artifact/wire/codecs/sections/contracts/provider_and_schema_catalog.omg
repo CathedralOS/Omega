@@ -422,11 +422,11 @@ machine copy_digest_32(
         true ->
             match byte_index == 0u64 {
                 true -> {
-                    let dst_slice: @mutable [u8] = @mutable destination[..];
-                    |byte_obs|::store_u64_le(dst_slice, 0u64, |byte_obs|::load_u64_le(source, 0u64));
-                    |byte_obs|::store_u64_le(dst_slice, 8u64, |byte_obs|::load_u64_le(source, 8u64));
-                    |byte_obs|::store_u64_le(dst_slice, 16u64, |byte_obs|::load_u64_le(source, 16u64));
-                    |byte_obs|::store_u64_le(dst_slice, 24u64, |byte_obs|::load_u64_le(source, 24u64));
+                    let destination_slice: @mutable [u8] = @mutable destination[..];
+                    |byte_obs|::store_u64_le(destination_slice, 0u64, |byte_obs|::load_u64_le(source, 0u64));
+                    |byte_obs|::store_u64_le(destination_slice, 8u64, |byte_obs|::load_u64_le(source, 8u64));
+                    |byte_obs|::store_u64_le(destination_slice, 16u64, |byte_obs|::load_u64_le(source, 16u64));
+                    |byte_obs|::store_u64_le(destination_slice, 24u64, |byte_obs|::load_u64_le(source, 24u64));
                 },
                 false -> {
                     destination[byte_index] = source[byte_index];

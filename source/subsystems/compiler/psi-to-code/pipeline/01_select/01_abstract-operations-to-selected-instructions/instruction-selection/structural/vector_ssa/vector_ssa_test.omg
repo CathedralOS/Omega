@@ -2,10 +2,10 @@
 // `vector_ssa.omg`, and `residency_verifier.omg`), including `7cef984b` (`MemoryLeafLoad`)
 // and `d1cfb987` (per-chunk staged scalar lane-read cap).
 
-use admission.omg as adm;
-use emission.omg as emi;
+use admission.omg;
+use emission.omg;
 use vector_ssa.omg as vssa;
-use residency_verifier.omg as rv;
+use residency_verifier.omg;
 
 public data Trap {}
 
@@ -28,8 +28,8 @@ machine require_true(
 }
 
 machine full_caps(
-) -> |adm|::VectorConstraintCaps {
-    |adm|::VectorConstraintCaps {
+) -> |admission|::VectorConstraintCaps {
+    |admission|::VectorConstraintCaps {
         allow_vector128_copy: true,
         has_packed_load_128: true,
         has_packed_store_128: true,
@@ -57,8 +57,8 @@ machine full_caps(
 }
 
 machine empty_lane_query(
-) -> |adm|::ScalarLaneReadQuery {
-    |adm|::ScalarLaneReadQuery {
+) -> |admission|::ScalarLaneReadQuery {
+    |admission|::ScalarLaneReadQuery {
         is_scalar_field_or_prim_read: false,
         read_place: 0u64,
         byte_offset: 0u32,
@@ -73,55 +73,55 @@ machine empty_lane_query(
 }
 
 machine is_memory_reason_eq(
-    decision: |adm|::VectorResidencyDecision,
+    decision: |admission|::VectorResidencyDecision,
     expected_tag: u8
 ) -> bool8 {
     let outcome: bool8 = match decision {
-        |adm|::VectorResidencyDecision::RegisterSsa { spec as _ } -> false,
-        |adm|::VectorResidencyDecision::MemoryRequired { reason } ->
+        |admission|::VectorResidencyDecision::RegisterSsa { spec as _ } -> false,
+        |admission|::VectorResidencyDecision::MemoryRequired { reason } ->
             match reason {
-                |adm|::VectorMemoryReason::MemoryBackedSourceRequired -> expected_tag == 1u8,
-                |adm|::VectorMemoryReason::UnsupportedScalarLaneRead -> expected_tag == 2u8,
-                |adm|::VectorMemoryReason::DuplicateCandidateDefinition -> expected_tag == 3u8,
-                |adm|::VectorMemoryReason::TargetLacksVectorSupport -> false,
-                |adm|::VectorMemoryReason::AddressEscaped -> false,
-                |adm|::VectorMemoryReason::NotSimdParticipating -> false,
-                |adm|::VectorMemoryReason::EntryParameterNotVector128Register -> false,
-                |adm|::VectorMemoryReason::AddressJoinedBlockParameter -> false,
-                |adm|::VectorMemoryReason::ViewDescriptorBacking -> false,
-                |adm|::VectorMemoryReason::RestrictedClaimsOrQualifications -> false,
-                |adm|::VectorMemoryReason::UnsupportedVectorByteWidth -> false,
-                |adm|::VectorMemoryReason::UnsupportedBlockVectorFeature -> false,
-                |adm|::VectorMemoryReason::ByteLiteralOrAliasedByteSlice -> false,
-                |adm|::VectorMemoryReason::DeferredOrDirectZeroStoreElided -> false,
-                |adm|::VectorMemoryReason::NonVectorProducerInstruction -> false,
-                |adm|::VectorMemoryReason::IncompatibleSourceSpec -> false,
-                |adm|::VectorMemoryReason::FragmentScalarizedSource -> false,
-                |adm|::VectorMemoryReason::UnsupportedIncomingBlockEdge -> false,
-                |adm|::VectorMemoryReason::UnsupportedTerminatorConsumer -> false,
-                |adm|::VectorMemoryReason::UnsupportedConsumerInstruction -> false,
-                |adm|::VectorMemoryReason::UnsupportedPackedOperation -> false
+                |admission|::VectorMemoryReason::MemoryBackedSourceRequired -> expected_tag == 1u8,
+                |admission|::VectorMemoryReason::UnsupportedScalarLaneRead -> expected_tag == 2u8,
+                |admission|::VectorMemoryReason::DuplicateCandidateDefinition -> expected_tag == 3u8,
+                |admission|::VectorMemoryReason::TargetLacksVectorSupport -> false,
+                |admission|::VectorMemoryReason::AddressEscaped -> false,
+                |admission|::VectorMemoryReason::NotSimdParticipating -> false,
+                |admission|::VectorMemoryReason::EntryParameterNotVector128Register -> false,
+                |admission|::VectorMemoryReason::AddressJoinedBlockParameter -> false,
+                |admission|::VectorMemoryReason::ViewDescriptorBacking -> false,
+                |admission|::VectorMemoryReason::RestrictedClaimsOrQualifications -> false,
+                |admission|::VectorMemoryReason::UnsupportedVectorByteWidth -> false,
+                |admission|::VectorMemoryReason::UnsupportedBlockVectorFeature -> false,
+                |admission|::VectorMemoryReason::ByteLiteralOrAliasedByteSlice -> false,
+                |admission|::VectorMemoryReason::DeferredOrDirectZeroStoreElided -> false,
+                |admission|::VectorMemoryReason::NonVectorProducerInstruction -> false,
+                |admission|::VectorMemoryReason::IncompatibleSourceSpec -> false,
+                |admission|::VectorMemoryReason::FragmentScalarizedSource -> false,
+                |admission|::VectorMemoryReason::UnsupportedIncomingBlockEdge -> false,
+                |admission|::VectorMemoryReason::UnsupportedTerminatorConsumer -> false,
+                |admission|::VectorMemoryReason::UnsupportedConsumerInstruction -> false,
+                |admission|::VectorMemoryReason::UnsupportedPackedOperation -> false
             }
     };
     outcome
 }
 
 machine is_res_err_eq(
-    actual: |rv|::ResidencyError,
+    actual: |residency_verifier|::ResidencyError,
     expected_tag: u8
 ) -> bool8 {
     transition actual {
-        |rv|::ResidencyError::Ok -> expected_tag == 0u8,
-        |rv|::ResidencyError::UnclassifiedVectorPlace -> expected_tag == 1u8,
-        |rv|::ResidencyError::SlotReasonMismatch -> expected_tag == 2u8,
-        |rv|::ResidencyError::RegisterSsaVectorStackSlot -> expected_tag == 3u8,
-        |rv|::ResidencyError::NonEscapingFloatStackSlot -> expected_tag == 4u8,
-        |rv|::ResidencyError::VectorStackSlotWithoutMemoryRequired -> expected_tag == 5u8,
-        |rv|::ResidencyError::RegisterSsaBlockParamStackHome -> expected_tag == 6u8,
-        |rv|::ResidencyError::MissingVirtualRegister -> expected_tag == 7u8,
-        |rv|::ResidencyError::VirtualRegisterClassMismatch -> expected_tag == 8u8,
-        |rv|::ResidencyError::ConstraintOperandClassMismatch -> expected_tag == 9u8,
-        |rv|::ResidencyError::MissingInstructionConstraint -> expected_tag == 10u8
+        |residency_verifier|::ResidencyError::Ok -> expected_tag == 0u8,
+        |residency_verifier|::ResidencyError::UnclassifiedVectorPlace -> expected_tag == 1u8,
+        |residency_verifier|::ResidencyError::SlotReasonMismatch -> expected_tag == 2u8,
+        |residency_verifier|::ResidencyError::RegisterSsaVectorStackSlot -> expected_tag == 3u8,
+        |residency_verifier|::ResidencyError::NonEscapingFloatStackSlot -> expected_tag == 4u8,
+        |residency_verifier|::ResidencyError::VectorStackSlotWithoutMemoryRequired -> expected_tag == 5u8,
+        |residency_verifier|::ResidencyError::RegisterSsaBlockParamStackHome -> expected_tag == 6u8,
+        |residency_verifier|::ResidencyError::MissingVirtualRegister -> expected_tag == 7u8,
+        |residency_verifier|::ResidencyError::VirtualRegisterClassMismatch -> expected_tag == 8u8,
+        |residency_verifier|::ResidencyError::ConstraintOperandClassMismatch -> expected_tag == 9u8,
+        |residency_verifier|::ResidencyError::MissingInstructionConstraint -> expected_tag == 10u8
     }
 }
 
@@ -129,18 +129,18 @@ public machine test_vector_ssa_spec_selection_and_memory_leaf_load()
     satisfies VectorSsaTests::run
     crashes? Trap
 {
-    let caps: |adm|::VectorConstraintCaps = full_caps();
+    let caps: |admission|::VectorConstraintCaps = full_caps();
     // 48B is vector-sized only on AArch64; 64B picks ZMM when preferred and AVX-512F admitted.
-    require_true(|vssa|::is_vector_byte_size(|adm|::ARCH_AARCH64, 48u32));
-    require_true(!|vssa|::is_vector_byte_size(|adm|::ARCH_X86_64, 48u32));
-    let zmm: |vssa|::SpecChoice = |vssa|::choose_spec(|adm|::ARCH_X86_64, 64u32, true, true, true, true);
+    require_true(|vssa|::is_vector_byte_size(|admission|::ARCH_AARCH64, 48u32));
+    require_true(!|vssa|::is_vector_byte_size(|admission|::ARCH_X86_64, 48u32));
+    let zmm: |vssa|::SpecChoice = |vssa|::choose_spec(|admission|::ARCH_X86_64, 64u32, true, true, true, true);
     require_true(zmm.found && zmm.spec.chunk_bytes == 64u32);
-    let ymm_pair: |vssa|::SpecChoice = |vssa|::choose_spec(|adm|::ARCH_X86_64, 64u32, false, true, true, true);
+    let ymm_pair: |vssa|::SpecChoice = |vssa|::choose_spec(|admission|::ARCH_X86_64, 64u32, false, true, true, true);
     require_true(ymm_pair.found && ymm_pair.spec.chunk_bytes == 32u32);
 
     // 7cef984b: MemoryLeafLoad on place 20 reading from active RegisterSsa source place 10 fails closed.
-    let spec16: |adm|::VectorSsaSpec = |adm|::VectorSsaSpec { total_bytes: 16u32, chunk_bytes: 16u32 };
-    let block_feats: [u32; 1] = [|adm|::X86_BIT_AVX | |adm|::X86_BIT_AVX2];
+    let spec16: |admission|::VectorSsaSpec = |admission|::VectorSsaSpec { total_bytes: 16u32, chunk_bytes: 16u32 };
+    let block_feats: [u32; 1] = [|admission|::X86_BIT_AVX | |admission|::X86_BIT_AVX2];
     let facts: [|vssa|::PlaceFactRow; 2] = [
         |vssa|::PlaceFactRow {
             place: 10u64,
@@ -155,40 +155,40 @@ public machine test_vector_ssa_spec_selection_and_memory_leaf_load()
             is_vector: true
         }
     ];
-    let frags: [u64; 0] = [];
+    let fragments: [u64; 0] = [];
     let cands: [|vssa|::VectorCandidate; 2] = [
         |vssa|::VectorCandidate {
             place: 10u64,
             spec: spec16,
-            kind: |adm|::CandidateKind::PackedOp { def_block: 0u64, def_op: 1u64 }
+            kind: |admission|::CandidateKind::PackedOp { def_block: 0u64, def_op: 1u64 }
         },
         |vssa|::VectorCandidate {
             place: 20u64,
             spec: spec16,
-            kind: |adm|::CandidateKind::MemoryLeafLoad { def_block: 0u64, def_op: 2u64, source_place: 10u64 }
+            kind: |admission|::CandidateKind::MemoryLeafLoad { def_block: 0u64, def_op: 2u64, source_place: 10u64 }
         }
     ];
     let mentions: [|vssa|::VectorMentionRow; 0] = [];
     let incoming: [|vssa|::IncomingBlockEdgeRow; 0] = [];
-    let default_reason: |adm|::VectorMemoryReason = |adm|::VectorMemoryReason::NonVectorProducerInstruction;
+    let default_reason: |admission|::VectorMemoryReason = |admission|::VectorMemoryReason::NonVectorProducerInstruction;
     let default_prom: |vssa|::VectorPromotedRow = |vssa|::VectorPromotedRow { place: 0u64, spec: spec16, slice_offset: 0u32 };
     let default_dec: |vssa|::VectorPlaceDecisionRow = |vssa|::VectorPlaceDecisionRow {
         place: 0u64,
-        decision: |adm|::VectorResidencyDecision::MemoryRequired { reason: default_reason }
+        decision: |admission|::VectorResidencyDecision::MemoryRequired { reason: default_reason }
     };
     mutable rejected: [bool8; 2] = [false, false];
-    mutable reasons: [|adm|::VectorMemoryReason; 2] = [default_reason, default_reason];
+    mutable reasons: [|admission|::VectorMemoryReason; 2] = [default_reason, default_reason];
     mutable promoted: [|vssa|::VectorPromotedRow; 2] = [default_prom, default_prom];
     mutable decisions: [|vssa|::VectorPlaceDecisionRow; 2] = [default_dec, default_dec];
 
     let summary: |vssa|::VectorPlanSummary = |vssa|::analyze_vector_ssa_plan(
-        |adm|::ARCH_X86_64,
+        |admission|::ARCH_X86_64,
         @caps,
         @block_feats[..],
         1u64,
         @facts[..],
         2u64,
-        @frags[..],
+        @fragments[..],
         0u64,
         @cands[..],
         2u64,
@@ -205,17 +205,17 @@ public machine test_vector_ssa_spec_selection_and_memory_leaf_load()
     require_true(is_memory_reason_eq(decisions[1u64].decision, 1u8));
 
     // Positive: MemoryLeafLoad reading from memory-backed place 99 succeeds.
-    let mem_cands: [|vssa|::VectorCandidate; 1] = [|vssa|::VectorCandidate { place: 20u64, spec: spec16, kind: |adm|::CandidateKind::MemoryLeafLoad { def_block: 0u64, def_op: 2u64, source_place: 99u64 } }];
-    let ok_mem: |vssa|::VectorPlanSummary = |vssa|::analyze_vector_ssa_plan(
-        |adm|::ARCH_X86_64,
+    let memory_candidates: [|vssa|::VectorCandidate; 1] = [|vssa|::VectorCandidate { place: 20u64, spec: spec16, kind: |admission|::CandidateKind::MemoryLeafLoad { def_block: 0u64, def_op: 2u64, source_place: 99u64 } }];
+    let ok_memory: |vssa|::VectorPlanSummary = |vssa|::analyze_vector_ssa_plan(
+        |admission|::ARCH_X86_64,
         @caps,
         @block_feats[..],
         1u64,
         @facts[..],
         2u64,
-        @frags[..],
+        @fragments[..],
         0u64,
-        @mem_cands[..],
+        @memory_candidates[..],
         1u64,
         @mentions[..],
         0u64,
@@ -226,19 +226,19 @@ public machine test_vector_ssa_spec_selection_and_memory_leaf_load()
         @mutable promoted[..],
         @mutable decisions[..]
     );
-    require_true(ok_mem.ok && ok_mem.promoted_count == 1u64 && promoted[0u64].place == 20u64);
+    require_true(ok_memory.ok && ok_memory.promoted_count == 1u64 && promoted[0u64].place == 20u64);
 }
 
 public machine test_staged_scalar_lane_read_cap_and_emission_chunks()
     satisfies VectorSsaTests::run
     crashes? Trap
 {
-    let caps: |adm|::VectorConstraintCaps = full_caps();
-    let spec16: |adm|::VectorSsaSpec = |adm|::VectorSsaSpec { total_bytes: 16u32, chunk_bytes: 16u32 };
+    let caps: |admission|::VectorConstraintCaps = full_caps();
+    let spec16: |admission|::VectorSsaSpec = |admission|::VectorSsaSpec { total_bytes: 16u32, chunk_bytes: 16u32 };
 
     // d1cfb987: 64-bit integer lane reads at offset 0 and 8 on x86-64 are direct (not staged);
     // 32-bit lane reads on x86-64 are staged -> two on chunk 0 reject with UnsupportedScalarLaneRead.
-    let direct_u64_q: |adm|::ScalarLaneReadQuery = |adm|::ScalarLaneReadQuery {
+    let direct_u64_q: |admission|::ScalarLaneReadQuery = |admission|::ScalarLaneReadQuery {
         is_scalar_field_or_prim_read: true,
         read_place: 10u64,
         byte_offset: 8u32,
@@ -250,10 +250,16 @@ public machine test_staged_scalar_lane_read_cap_and_emission_chunks()
         is_callable_scalar: false,
         has_load_transfer_key: true
     };
-    let direct_res: |adm|::StagedLaneReadResult = |adm|::staged_scalar_lane_read_chunk(|adm|::ARCH_X86_64, @direct_u64_q, 10u64, spec16, @caps);
-    require_true(!direct_res.staged);
+    let direct_result: |admission|::StagedLaneReadResult = |admission|::staged_scalar_lane_read_chunk(
+        |admission|::ARCH_X86_64,
+        @direct_u64_q,
+        10u64,
+        spec16,
+        @caps
+    );
+    require_true(!direct_result.staged);
 
-    let staged_u32_q: |adm|::ScalarLaneReadQuery = |adm|::ScalarLaneReadQuery {
+    let staged_u32_q: |admission|::ScalarLaneReadQuery = |admission|::ScalarLaneReadQuery {
         is_scalar_field_or_prim_read: true,
         read_place: 10u64,
         byte_offset: 4u32,
@@ -265,16 +271,28 @@ public machine test_staged_scalar_lane_read_cap_and_emission_chunks()
         is_callable_scalar: false,
         has_load_transfer_key: true
     };
-    let staged_x86: |adm|::StagedLaneReadResult = |adm|::staged_scalar_lane_read_chunk(|adm|::ARCH_X86_64, @staged_u32_q, 10u64, spec16, @caps);
-    let staged_arm: |adm|::StagedLaneReadResult = |adm|::staged_scalar_lane_read_chunk(|adm|::ARCH_AARCH64, @staged_u32_q, 10u64, spec16, @caps);
+    let staged_x86: |admission|::StagedLaneReadResult = |admission|::staged_scalar_lane_read_chunk(
+        |admission|::ARCH_X86_64,
+        @staged_u32_q,
+        10u64,
+        spec16,
+        @caps
+    );
+    let staged_arm: |admission|::StagedLaneReadResult = |admission|::staged_scalar_lane_read_chunk(
+        |admission|::ARCH_AARCH64,
+        @staged_u32_q,
+        10u64,
+        spec16,
+        @caps
+    );
     require_true(staged_x86.staged && staged_x86.chunk_index == 0u64);
     require_true(!staged_arm.staged);
 
-    let block_feats: [u32; 1] = [|adm|::X86_BIT_AVX];
+    let block_feats: [u32; 1] = [|admission|::X86_BIT_AVX];
     let facts: [|vssa|::PlaceFactRow; 1] = [|vssa|::PlaceFactRow { place: 10u64, escapes_address: false, is_float: false, is_vector: true }];
-    let frags: [u64; 0] = [];
-    let cands: [|vssa|::VectorCandidate; 1] = [|vssa|::VectorCandidate { place: 10u64, spec: spec16, kind: |adm|::CandidateKind::PackedOp { def_block: 0u64, def_op: 1u64 } }];
-    let ok_reason: |adm|::VectorMemoryReason = |adm|::VectorMemoryReason::NonVectorProducerInstruction;
+    let fragments: [u64; 0] = [];
+    let cands: [|vssa|::VectorCandidate; 1] = [|vssa|::VectorCandidate { place: 10u64, spec: spec16, kind: |admission|::CandidateKind::PackedOp { def_block: 0u64, def_op: 1u64 } }];
+    let ok_reason: |admission|::VectorMemoryReason = |admission|::VectorMemoryReason::NonVectorProducerInstruction;
     let two_staged: [|vssa|::VectorMentionRow; 2] = [
         |vssa|::VectorMentionRow {
             place: 10u64,
@@ -303,21 +321,21 @@ public machine test_staged_scalar_lane_read_cap_and_emission_chunks()
     let default_prom: |vssa|::VectorPromotedRow = |vssa|::VectorPromotedRow { place: 0u64, spec: spec16, slice_offset: 0u32 };
     let default_dec: |vssa|::VectorPlaceDecisionRow = |vssa|::VectorPlaceDecisionRow {
         place: 0u64,
-        decision: |adm|::VectorResidencyDecision::MemoryRequired { reason: ok_reason }
+        decision: |admission|::VectorResidencyDecision::MemoryRequired { reason: ok_reason }
     };
     mutable rejected: [bool8; 1] = [false];
-    mutable reasons: [|adm|::VectorMemoryReason; 1] = [ok_reason];
+    mutable reasons: [|admission|::VectorMemoryReason; 1] = [ok_reason];
     mutable promoted: [|vssa|::VectorPromotedRow; 1] = [default_prom];
     mutable decisions: [|vssa|::VectorPlaceDecisionRow; 1] = [default_dec];
 
     let one_res: |vssa|::VectorPlanSummary = |vssa|::analyze_vector_ssa_plan(
-        |adm|::ARCH_X86_64,
+        |admission|::ARCH_X86_64,
         @caps,
         @block_feats[..],
         1u64,
         @facts[..],
         1u64,
-        @frags[..],
+        @fragments[..],
         0u64,
         @cands[..],
         1u64,
@@ -333,13 +351,13 @@ public machine test_staged_scalar_lane_read_cap_and_emission_chunks()
     require_true(one_res.ok && one_res.promoted_count == 1u64);
 
     let two_res: |vssa|::VectorPlanSummary = |vssa|::analyze_vector_ssa_plan(
-        |adm|::ARCH_X86_64,
+        |admission|::ARCH_X86_64,
         @caps,
         @block_feats[..],
         1u64,
         @facts[..],
         1u64,
-        @frags[..],
+        @fragments[..],
         0u64,
         @cands[..],
         1u64,
@@ -355,30 +373,30 @@ public machine test_staged_scalar_lane_read_cap_and_emission_chunks()
     require_true(two_res.ok && two_res.promoted_count == 0u64 && is_memory_reason_eq(decisions[0u64].decision, 2u8));
 
     // Emission chunk store sorting & contiguous coverage validation (positive + gap rejection).
-    let chunks_ok: [|emi|::PackedVectorChunk; 2] = [
-        |emi|::PackedVectorChunk {
+    let chunks_ok: [|emission|::PackedVectorChunk; 2] = [
+        |emission|::PackedVectorChunk {
             place: 10u64,
             byte_offset: 16u32,
             byte_width: 16u32,
             register_id: 2u32
         },
-        |emi|::PackedVectorChunk {
+        |emission|::PackedVectorChunk {
             place: 10u64,
             byte_offset: 0u32,
             byte_width: 16u32,
             register_id: 1u32
         }
     ];
-    let zero_chunk: |emi|::PackedVectorChunk = |emi|::PackedVectorChunk {
+    let zero_chunk: |emission|::PackedVectorChunk = |emission|::PackedVectorChunk {
         place: 0u64,
         byte_offset: 0u32,
         byte_width: 0u32,
         register_id: 0u32
     };
-    let zero_op: |emi|::PlannedVectorOp = |emi|::PlannedVectorOp::MaterializeZero { width_bits: 128u16 };
-    mutable scratch: [|emi|::PackedVectorChunk; 4] = [zero_chunk, zero_chunk, zero_chunk, zero_chunk];
-    mutable ops: [|emi|::PlannedVectorOp; 4] = [zero_op, zero_op, zero_op, zero_op];
-    let store_ok: |emi|::EmissionPlanResult = |emi|::plan_store_from_packed_vectors(
+    let zero_operation: |emission|::PlannedVectorOp = |emission|::PlannedVectorOp::MaterializeZero { width_bits: 128u16 };
+    mutable scratch: [|emission|::PackedVectorChunk; 4] = [zero_chunk, zero_chunk, zero_chunk, zero_chunk];
+    mutable operations: [|emission|::PlannedVectorOp; 4] = [zero_operation, zero_operation, zero_operation, zero_operation];
+    let store_ok: |emission|::EmissionPlanResult = |emission|::plan_store_from_packed_vectors(
         @chunks_ok[..],
         2u64,
         10u64,
@@ -387,10 +405,10 @@ public machine test_staged_scalar_lane_read_cap_and_emission_chunks()
         256u32,
         @caps,
         @mutable scratch[..],
-        @mutable ops[..]
+        @mutable operations[..]
     );
     require_true(store_ok.ok && store_ok.op_count == 2u64);
-    let store_gap: |emi|::EmissionPlanResult = |emi|::plan_store_from_packed_vectors(
+    let store_gap: |emission|::EmissionPlanResult = |emission|::plan_store_from_packed_vectors(
         @chunks_ok[..],
         2u64,
         10u64,
@@ -399,40 +417,40 @@ public machine test_staged_scalar_lane_read_cap_and_emission_chunks()
         256u32,
         @caps,
         @mutable scratch[..],
-        @mutable ops[..]
+        @mutable operations[..]
     );
     require_true(!store_gap.ok);
 
     // avx2_packed_input_chunk_bytes for MovemaskU8x32 and WidenU8x8ToI32x8.
-    require_true(|adm|::avx2_packed_input_chunk_bytes(|adm|::PackedOpClass::MovemaskU8x32, true) == 32u32);
-    require_true(|adm|::avx2_packed_input_chunk_bytes(|adm|::PackedOpClass::MovemaskU8x32, false) == 16u32);
-    require_true(|adm|::avx2_packed_input_chunk_bytes(|adm|::PackedOpClass::WidenU8x8ToI32x8, true) == 0u32);
-    let _unused: |adm|::ScalarLaneReadQuery = empty_lane_query();
+    require_true(|admission|::avx2_packed_input_chunk_bytes(|admission|::PackedOpClass::MovemaskU8x32, true) == 32u32);
+    require_true(|admission|::avx2_packed_input_chunk_bytes(|admission|::PackedOpClass::MovemaskU8x32, false) == 16u32);
+    require_true(|admission|::avx2_packed_input_chunk_bytes(|admission|::PackedOpClass::WidenU8x8ToI32x8, true) == 0u32);
+    let _unused: |admission|::ScalarLaneReadQuery = empty_lane_query();
 }
 
 public machine test_residency_verifier_float_vector_and_operand_classes()
     satisfies VectorSsaTests::run
     crashes? Trap
 {
-    let spec16: |adm|::VectorSsaSpec = |adm|::VectorSsaSpec { total_bytes: 16u32, chunk_bytes: 16u32 };
+    let spec16: |admission|::VectorSsaSpec = |admission|::VectorSsaSpec { total_bytes: 16u32, chunk_bytes: 16u32 };
     let empty_dec: [|vssa|::VectorPlaceDecisionRow; 0] = [];
-    let empty_vregs: [|rv|::VregClassRow; 0] = [];
-    let empty_ops: [|rv|::OperandCheckRow; 0] = [];
+    let empty_virtual_registers: [|residency_verifier|::VregClassRow; 0] = [];
+    let empty_operands: [|residency_verifier|::OperandCheckRow; 0] = [];
 
     // 1. Non-escaping float place with NonRegisterAggregate slot rejected; escaped accepted.
     let float_fact: [|vssa|::PlaceFactRow; 1] = [|vssa|::PlaceFactRow { place: 7u64, escapes_address: false, is_float: true, is_vector: false }];
-    let float_slot: [|rv|::StorageSlotRow; 1] = [|rv|::StorageSlotRow { id: |rv|::LocalStorageSlotId::Structural { operation: 1u64, place: 7u64 }, reason: |rv|::StackSlotReason::NonRegisterAggregate { place: 7u64 } }];
+    let float_slot: [|residency_verifier|::StorageSlotRow; 1] = [|residency_verifier|::StorageSlotRow { id: |residency_verifier|::LocalStorageSlotId::Structural { operation: 1u64, place: 7u64 }, reason: |residency_verifier|::StackSlotReason::NonRegisterAggregate { place: 7u64 } }];
     require_true(is_res_err_eq(
-        |rv|::verify_stage01_register_residency(
+        |residency_verifier|::verify_stage01_register_residency(
             @float_fact[..],
             1u64,
             @empty_dec[..],
             0u64,
             @float_slot[..],
             1u64,
-            @empty_vregs[..],
+            @empty_virtual_registers[..],
             0u64,
-            @empty_ops[..],
+            @empty_operands[..],
             0u64,
             true
         ),
@@ -440,18 +458,18 @@ public machine test_residency_verifier_float_vector_and_operand_classes()
     ));
 
     let esc_fact: [|vssa|::PlaceFactRow; 1] = [|vssa|::PlaceFactRow { place: 7u64, escapes_address: true, is_float: true, is_vector: false }];
-    let esc_slot: [|rv|::StorageSlotRow; 1] = [|rv|::StorageSlotRow { id: |rv|::LocalStorageSlotId::Structural { operation: 1u64, place: 7u64 }, reason: |rv|::StackSlotReason::EscapedAddress { place: 7u64 } }];
+    let esc_slot: [|residency_verifier|::StorageSlotRow; 1] = [|residency_verifier|::StorageSlotRow { id: |residency_verifier|::LocalStorageSlotId::Structural { operation: 1u64, place: 7u64 }, reason: |residency_verifier|::StackSlotReason::EscapedAddress { place: 7u64 } }];
     require_true(is_res_err_eq(
-        |rv|::verify_stage01_register_residency(
+        |residency_verifier|::verify_stage01_register_residency(
             @esc_fact[..],
             1u64,
             @empty_dec[..],
             0u64,
             @esc_slot[..],
             1u64,
-            @empty_vregs[..],
+            @empty_virtual_registers[..],
             0u64,
-            @empty_ops[..],
+            @empty_operands[..],
             0u64,
             true
         ),
@@ -460,20 +478,20 @@ public machine test_residency_verifier_float_vector_and_operand_classes()
 
     // 2. Vector vreg entering GPR operand rejected.
     let empty_facts: [|vssa|::PlaceFactRow; 0] = [];
-    let empty_slots: [|rv|::StorageSlotRow; 0] = [];
-    let bad_vregs: [|rv|::VregClassRow; 1] = [|rv|::VregClassRow { register_id: 0u32, reg_class: 2u16 }];
-    let bad_ops: [|rv|::OperandCheckRow; 1] = [|rv|::OperandCheckRow { vreg_id: 0u32, operand_class: 0u16, constraint_found: true, expected_class: 0u16 }];
+    let empty_slots: [|residency_verifier|::StorageSlotRow; 0] = [];
+    let bad_virtual_registers: [|residency_verifier|::VregClassRow; 1] = [|residency_verifier|::VregClassRow { register_id: 0u32, reg_class: 2u16 }];
+    let bad_operands: [|residency_verifier|::OperandCheckRow; 1] = [|residency_verifier|::OperandCheckRow { vreg_id: 0u32, operand_class: 0u16, constraint_found: true, expected_class: 0u16 }];
     require_true(is_res_err_eq(
-        |rv|::verify_stage01_register_residency(
+        |residency_verifier|::verify_stage01_register_residency(
             @empty_facts[..],
             0u64,
             @empty_dec[..],
             0u64,
             @empty_slots[..],
             0u64,
-            @bad_vregs[..],
+            @bad_virtual_registers[..],
             1u64,
-            @bad_ops[..],
+            @bad_operands[..],
             1u64,
             true
         ),
@@ -483,59 +501,71 @@ public machine test_residency_verifier_float_vector_and_operand_classes()
     // 3. Unclassified vector, RegisterSsa stack slot, RegisterSsa block-param home rejected; MemoryRequired accepted.
     let vec_fact: [|vssa|::PlaceFactRow; 1] = [|vssa|::PlaceFactRow { place: 19u64, escapes_address: false, is_float: false, is_vector: true }];
     require_true(is_res_err_eq(
-        |rv|::verify_stage01_register_residency(
+        |residency_verifier|::verify_stage01_register_residency(
             @vec_fact[..],
             1u64,
             @empty_dec[..],
             0u64,
             @empty_slots[..],
             0u64,
-            @empty_vregs[..],
+            @empty_virtual_registers[..],
             0u64,
-            @empty_ops[..],
+            @empty_operands[..],
             0u64,
             true
         ),
         1u8
     ));
 
-    let reg_dec: [|vssa|::VectorPlaceDecisionRow; 1] = [|vssa|::VectorPlaceDecisionRow { place: 19u64, decision: |adm|::VectorResidencyDecision::RegisterSsa { spec: spec16 } }];
-    let vec_slot: [|rv|::StorageSlotRow; 1] = [|rv|::StorageSlotRow { id: |rv|::LocalStorageSlotId::Structural { operation: 5u64, place: 19u64 }, reason: |rv|::StackSlotReason::NonRegisterAggregate { place: 19u64 } }];
+    let register_dec: [|vssa|::VectorPlaceDecisionRow; 1] = [|vssa|::VectorPlaceDecisionRow { place: 19u64, decision: |admission|::VectorResidencyDecision::RegisterSsa { spec: spec16 } }];
+    let vec_slot: [|residency_verifier|::StorageSlotRow; 1] = [|residency_verifier|::StorageSlotRow { id: |residency_verifier|::LocalStorageSlotId::Structural { operation: 5u64, place: 19u64 }, reason: |residency_verifier|::StackSlotReason::NonRegisterAggregate { place: 19u64 } }];
     require_true(is_res_err_eq(
-        |rv|::verify_stage01_register_residency(
+        |residency_verifier|::verify_stage01_register_residency(
             @vec_fact[..],
             1u64,
-            @reg_dec[..],
+            @register_dec[..],
             1u64,
             @vec_slot[..],
             1u64,
-            @empty_vregs[..],
+            @empty_virtual_registers[..],
             0u64,
-            @empty_ops[..],
+            @empty_operands[..],
             0u64,
             true
         ),
         3u8
     ));
 
-    let bp_slot: [|rv|::StorageSlotRow; 1] = [|rv|::StorageSlotRow { id: |rv|::LocalStorageSlotId::StructuralBlockParameter { block: 1u64, place: 19u64 }, reason: |rv|::StackSlotReason::StructuralBlockParameterHome { place: 19u64 } }];
+    let bp_slot: [|residency_verifier|::StorageSlotRow; 1] = [|residency_verifier|::StorageSlotRow { id: |residency_verifier|::LocalStorageSlotId::StructuralBlockParameter { block: 1u64, place: 19u64 }, reason: |residency_verifier|::StackSlotReason::StructuralBlockParameterHome { place: 19u64 } }];
     require_true(is_res_err_eq(
-        |rv|::verify_stage01_register_residency(@vec_fact[..], 1u64, @reg_dec[..], 1u64, @bp_slot[..], 1u64, @empty_vregs[..], 0u64, @empty_ops[..], 0u64, true),
+        |residency_verifier|::verify_stage01_register_residency(
+            @vec_fact[..],
+            1u64,
+            @register_dec[..],
+            1u64,
+            @bp_slot[..],
+            1u64,
+            @empty_virtual_registers[..],
+            0u64,
+            @empty_operands[..],
+            0u64,
+            true
+        ),
         6u8
     ));
 
-    let mem_dec: [|vssa|::VectorPlaceDecisionRow; 1] = [|vssa|::VectorPlaceDecisionRow { place: 19u64, decision: |adm|::VectorResidencyDecision::MemoryRequired { reason: |adm|::VectorMemoryReason::UnsupportedConsumerInstruction } }];
+    let memory_dec: [|vssa|::VectorPlaceDecisionRow; 1] = [|vssa|::VectorPlaceDecisionRow { place: 19u64, decision: |admission|::VectorResidencyDecision::MemoryRequired { reason: |admission|::VectorMemoryReason::UnsupportedConsumerInstruction } }];
     require_true(is_res_err_eq(
-        |rv|::verify_stage01_register_residency(
+        |residency_verifier|::verify_stage01_register_residency(
             @vec_fact[..],
             1u64,
-            @mem_dec[..],
+            @memory_dec[..],
             1u64,
             @vec_slot[..],
             1u64,
-            @empty_vregs[..],
+            @empty_virtual_registers[..],
             0u64,
-            @empty_ops[..],
+            @empty_operands[..],
             0u64,
             true
         ),
@@ -543,18 +573,18 @@ public machine test_residency_verifier_float_vector_and_operand_classes()
     ));
 
     // 4. Inlined slot always rejected.
-    let inlined_slot: [|rv|::StorageSlotRow; 1] = [|rv|::StorageSlotRow { id: |rv|::LocalStorageSlotId::Inlined, reason: |rv|::StackSlotReason::WideIntegerHome }];
+    let inlined_slot: [|residency_verifier|::StorageSlotRow; 1] = [|residency_verifier|::StorageSlotRow { id: |residency_verifier|::LocalStorageSlotId::Inlined, reason: |residency_verifier|::StackSlotReason::WideIntegerHome }];
     require_true(is_res_err_eq(
-        |rv|::verify_stage01_register_residency(
+        |residency_verifier|::verify_stage01_register_residency(
             @empty_facts[..],
             0u64,
             @empty_dec[..],
             0u64,
             @inlined_slot[..],
             1u64,
-            @empty_vregs[..],
+            @empty_virtual_registers[..],
             0u64,
-            @empty_ops[..],
+            @empty_operands[..],
             0u64,
             true
         ),
@@ -566,17 +596,29 @@ public machine test_block_vector_features_and_memory_backed_record_fields()
     satisfies VectorSsaTests::run
     crashes? Trap
 {
-    let caps: |adm|::VectorConstraintCaps = full_caps();
-    let spec16: |adm|::VectorSsaSpec = |adm|::VectorSsaSpec { total_bytes: 16u32, chunk_bytes: 16u32 };
-    let spec32: |adm|::VectorSsaSpec = |adm|::VectorSsaSpec { total_bytes: 32u32, chunk_bytes: 32u32 };
+    let caps: |admission|::VectorConstraintCaps = full_caps();
+    let spec16: |admission|::VectorSsaSpec = |admission|::VectorSsaSpec { total_bytes: 16u32, chunk_bytes: 16u32 };
+    let spec32: |admission|::VectorSsaSpec = |admission|::VectorSsaSpec { total_bytes: 32u32, chunk_bytes: 32u32 };
 
     // BlockVectorFeatures splits chunk heuristic from strictly proved features.
-    let split_feats: |adm|::BlockVectorFeatures = |adm|::BlockVectorFeatures { chunk: |adm|::X86_BIT_AVX512F, proved: 0u32 };
-    require_true(!|adm|::packed_op_admits_vector_input(true, false, |adm|::PackedOpClass::Int512F, true, true, true, true, true, spec32, split_feats, @caps));
-    let non_wide_ok: bool8 = |adm|::packed_op_admits_vector_input(
+    let split_feats: |admission|::BlockVectorFeatures = |admission|::BlockVectorFeatures { chunk: |admission|::X86_BIT_AVX512F, proved: 0u32 };
+    require_true(!|admission|::packed_op_admits_vector_input(
+        true,
+        false,
+        |admission|::PackedOpClass::Int512F,
+        true,
+        true,
+        true,
+        true,
+        true,
+        spec32,
+        split_feats,
+        @caps
+    ));
+    let non_wide_ok: bool8 = |admission|::packed_op_admits_vector_input(
         false,
         false,
-        |adm|::PackedOpClass::Other128Or256,
+        |admission|::PackedOpClass::Other128Or256,
         true,
         true,
         true,
@@ -589,31 +631,31 @@ public machine test_block_vector_features_and_memory_backed_record_fields()
     require_true(non_wide_ok);
 
     // Whole-shape coverage skips redundant zero-init when unprojected packed vector matches field size.
-    require_true(|adm|::structural_operand_writes_whole_shape_vector(true, true, 16u32, true, 16u32));
-    require_true(!|adm|::structural_operand_writes_whole_shape_vector(false, true, 16u32, true, 16u32));
-    require_true(!|adm|::structural_operand_writes_whole_shape_vector(true, true, 16u32, true, 32u32));
+    require_true(|admission|::structural_operand_writes_whole_shape_vector(true, true, 16u32, true, 16u32));
+    require_true(!|admission|::structural_operand_writes_whole_shape_vector(false, true, 16u32, true, 16u32));
+    require_true(!|admission|::structural_operand_writes_whole_shape_vector(true, true, 16u32, true, 32u32));
 
     // Memory-backed EstablishRecord admits owned unprojected vector-SSA fields of matching size.
-    let mem_fields: [|adm|::EstablishRecordFieldInit; 2] = [
-        |adm|::EstablishRecordFieldInit {
+    let memory_fields: [|admission|::EstablishRecordFieldInit; 2] = [
+        |admission|::EstablishRecordFieldInit {
             is_structural: true,
             place: 10u64,
             is_owned: true,
             path_empty: true
         },
-        |adm|::EstablishRecordFieldInit {
+        |admission|::EstablishRecordFieldInit {
             is_structural: true,
             place: 11u64,
             is_owned: true,
             path_empty: true
         }
     ];
-    let mem_shapes: [|adm|::EstablishRecordFieldShape; 2] = [
-        |adm|::EstablishRecordFieldShape { byte_offset: 0u32, byte_size: 16u32 },
-        |adm|::EstablishRecordFieldShape { byte_offset: 16u32, byte_size: 16u32 }
+    let memory_shapes: [|admission|::EstablishRecordFieldShape; 2] = [
+        |admission|::EstablishRecordFieldShape { byte_offset: 0u32, byte_size: 16u32 },
+        |admission|::EstablishRecordFieldShape { byte_offset: 16u32, byte_size: 16u32 }
     ];
-    let dummy_kind: |adm|::CandidateKind = |adm|::CandidateKind::EntryVector128;
-    let admitted_mem: |adm|::AdmissionDecision = |adm|::establish_record_admits_vector_field(
+    let dummy_kind: |admission|::CandidateKind = |admission|::CandidateKind::EntryVector128;
+    let admitted_memory: |admission|::AdmissionDecision = |admission|::establish_record_admits_vector_field(
         10u64,
         spec16,
         99u64,
@@ -621,22 +663,22 @@ public machine test_block_vector_features_and_memory_backed_record_fields()
         false,
         spec32,
         dummy_kind,
-        @mem_fields[..],
-        @mem_shapes[..]
+        @memory_fields[..],
+        @memory_shapes[..]
     );
-    require_true(admitted_mem.admitted);
+    require_true(admitted_memory.admitted);
 
     // Negative twin: projected (path_empty == false) or mismatched field size refuses.
-    let bad_fields: [|adm|::EstablishRecordFieldInit; 2] = [
-        |adm|::EstablishRecordFieldInit {
+    let bad_fields: [|admission|::EstablishRecordFieldInit; 2] = [
+        |admission|::EstablishRecordFieldInit {
             is_structural: true,
             place: 10u64,
             is_owned: true,
             path_empty: false
         },
-        mem_fields[1u64]
+        memory_fields[1u64]
     ];
-    let rej_proj: |adm|::AdmissionDecision = |adm|::establish_record_admits_vector_field(
+    let rej_proj: |admission|::AdmissionDecision = |admission|::establish_record_admits_vector_field(
         10u64,
         spec16,
         99u64,
@@ -645,7 +687,7 @@ public machine test_block_vector_features_and_memory_backed_record_fields()
         spec32,
         dummy_kind,
         @bad_fields[..],
-        @mem_shapes[..]
+        @memory_shapes[..]
     );
     require_true(!rej_proj.admitted);
 }

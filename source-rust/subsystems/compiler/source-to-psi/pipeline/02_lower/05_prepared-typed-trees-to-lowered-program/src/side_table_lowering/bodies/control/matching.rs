@@ -256,7 +256,11 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         source,
                     )?,
                 };
-                Ok(conjoin_optional_expr(combined, Some(predicate), source))
+                Ok(conjoin_optional_conditions(
+                    combined,
+                    Some(predicate),
+                    source,
+                ))
             });
             self.self_substitution = previous_self;
             self.active_domains.pop();
@@ -369,7 +373,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
 
     pub(super) fn constant_specialization_boolean(
         &self,
-        syntax_expr: ExpressionHandle,
+        syntax_expression: ExpressionHandle,
         lowered: &Expression,
     ) -> Option<bool> {
         if self.spec_type_args.is_empty() {
@@ -378,7 +382,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         if let ExpressionKind::Boolean(value) = lowered.kind {
             return Some(value);
         }
-        if !self.syntax_expr_mentions_machine_generic(syntax_expr) {
+        if !self.syntax_expr_mentions_machine_generic(syntax_expression) {
             return None;
         }
         eval_pure_constant_boolean(lowered)
@@ -391,19 +395,19 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         let Some(machine_decl) = self.context.machine_decl(self.source) else {
             return false;
         };
-        let params = self
+        let parameters = self
             .context
             .syntax
             .items
             .type_parameters(machine_decl.type_parameters);
-        if params.is_empty() {
+        if parameters.is_empty() {
             return false;
         }
-        let param_names: Vec<&str> = params
+        let parameter_names: Vec<&str> = parameters
             .iter()
             .map(|parameter| parameter.name.as_str(self.context.syntax))
             .collect();
-        expr_mentions_any_name(self.context.syntax, handle, &param_names)
+        expr_mentions_any_name(self.context.syntax, handle, &parameter_names)
     }
 
     pub(super) fn complementary_boolean_patterns(
@@ -736,7 +740,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                             let pattern_val = self.lower_expression(pattern_expr)?;
                             if arm.guard.is_valid() {
                                 let guard_expr = self.lower_expression(arm.guard)?;
-                                let eq_expr = Expression::new(
+                                let equality_expression = Expression::new(
                                     ExpressionKind::Strict {
                                         operation: Strict::Equal,
                                         policy: None,
@@ -749,7 +753,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                                 let combined = Expression::new(
                                     ExpressionKind::ShortCircuit {
                                         conjunction: true,
-                                        left: std::sync::Arc::new(eq_expr),
+                                        left: std::sync::Arc::new(equality_expression),
                                         right: std::sync::Arc::new(guard_expr),
                                     },
                                     Some(ValueType::plain(ScalarType::Boolean)),
@@ -999,7 +1003,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         arm_origin,
                     )?;
                     arm_bindings.extend(bindings);
-                    arm_cond = conjoin_optional_expr(arm_cond, pat_cond, arm_origin);
+                    arm_cond = conjoin_optional_conditions(arm_cond, pat_cond, arm_origin);
                 }
                 arm_cond = self.combine_optional_guards(arm_cond, arm.guard, arm_origin)?;
                 let raw_arm_value = lower_arm(self, arm.value)?;
@@ -1164,7 +1168,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
     pub(super) fn sum_case_exclusion(
         &self,
         record_id: semantic_vocabulary::StructuralTypeId,
-        subject_expr: &Expression,
+        subject_expression: &Expression,
         case_index: usize,
     ) -> SumCaseExclusion {
         let Some(record) = self.context.records.get(record_id) else {
@@ -1182,15 +1186,15 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         {
             return SumCaseExclusion::DefaultDomain;
         }
-        if let ExpressionKind::Slot(slot) = subject_expr.kind
+        if let ExpressionKind::Slot(slot) = subject_expression.kind
             && let Some(sig) = self.signatures.get(self.machine_id)
             && slot < sig.parameters.len()
         {
             let mut structural_lane = 0u64;
-            for (param_index, param_ty) in sig.parameters.iter().enumerate() {
-                if matches!(param_ty, ValueType::Record(..)) {
+            for (parameter_index, parameter_type) in sig.parameters.iter().enumerate() {
+                if matches!(parameter_type, ValueType::Record(..)) {
                     structural_lane += 1;
-                    if param_index == slot {
+                    if parameter_index == slot {
                         if let Some(param_place) =
                             semantic_vocabulary::PlaceId::new(structural_lane)
                             && terminal_semantics::inhabitation::predicates_exclude_case(
@@ -1213,7 +1217,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         &mut self,
         record_id: semantic_vocabulary::StructuralTypeId,
         case_index: usize,
-        subject_expr: &Expression,
+        subject_expression: &Expression,
         destructure: TableDestructurePattern,
         arm_origin: SourceOrigin,
         emit_bindings: bool,
@@ -1272,15 +1276,15 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 ordinal
             };
             let field_type = field_types.get(field_index).copied();
-            let payload_expr = Expression::new(
+            let payload_expression = Expression::new(
                 if is_record {
                     ExpressionKind::Field {
-                        base: std::sync::Arc::new(subject_expr.clone()),
+                        base: std::sync::Arc::new(subject_expression.clone()),
                         field: field_index,
                     }
                 } else {
                     ExpressionKind::Payload {
-                        base: std::sync::Arc::new(subject_expr.clone()),
+                        base: std::sync::Arc::new(subject_expression.clone()),
                         case: case_index,
                         field: field_index,
                     }
@@ -1301,29 +1305,29 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         let slot = self.scope.push_local(value_type, None, binding_name);
                         bindings.push(Statement::Bind {
                             slot,
-                            value: payload_expr,
+                            value: payload_expression,
                         });
                     }
                 }
                 MatchFieldAction::Equal(eq_handle) => {
-                    let rhs = self.lower_expression(*eq_handle)?;
-                    let eq_expr = Expression::new(
+                    let right_operand = self.lower_expression(*eq_handle)?;
+                    let equality_expression = Expression::new(
                         ExpressionKind::Strict {
                             operation: Strict::Equal,
                             policy: None,
-                            left: std::sync::Arc::new(payload_expr),
-                            right: std::sync::Arc::new(rhs),
+                            left: std::sync::Arc::new(payload_expression),
+                            right: std::sync::Arc::new(right_operand),
                         },
                         Some(ValueType::plain(ScalarType::Boolean)),
                         arm_origin,
                     );
                     condition = Some(match condition {
-                        None => eq_expr,
+                        None => equality_expression,
                         Some(existing) => Expression::new(
                             ExpressionKind::ShortCircuit {
                                 conjunction: true,
                                 left: std::sync::Arc::new(existing),
-                                right: std::sync::Arc::new(eq_expr),
+                                right: std::sync::Arc::new(equality_expression),
                             },
                             Some(ValueType::plain(ScalarType::Boolean)),
                             arm_origin,
@@ -1353,15 +1357,15 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         if bound_names.is_empty() {
             return false;
         }
-        let mut expr_stack: Vec<ExpressionHandle> = Vec::new();
+        let mut expression_stack: Vec<ExpressionHandle> = Vec::new();
         for root in [arm_value, arm_guard, destructure.guard] {
             if root.is_valid() {
-                expr_stack.push(root);
+                expression_stack.push(root);
             }
         }
         let mut stmt_stack: Vec<StatementHandle> = Vec::new();
-        while !expr_stack.is_empty() || !stmt_stack.is_empty() {
-            if let Some(expr) = expr_stack.pop() {
+        while !expression_stack.is_empty() || !stmt_stack.is_empty() {
+            if let Some(expr) = expression_stack.pop() {
                 if !expr.is_valid() {
                     continue;
                 }
@@ -1379,61 +1383,60 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                             return true;
                         }
                     }
-                    ExpressionNode::Borrow(borrow) => expr_stack.push(borrow.target),
+                    ExpressionNode::Borrow(borrow) => expression_stack.push(borrow.target),
                     ExpressionNode::Binary(bin) => {
-                        expr_stack.push(bin.left);
-                        expr_stack.push(bin.right);
+                        expression_stack.push(bin.left);
+                        expression_stack.push(bin.right);
                     }
-                    ExpressionNode::Unary(unary) => expr_stack.push(unary.operand),
+                    ExpressionNode::Unary(unary) => expression_stack.push(unary.operand),
                     ExpressionNode::Cast(cast_handle) => {
-                        expr_stack.push(syntax.expressions.cast(*cast_handle).value)
+                        expression_stack.push(syntax.expressions.cast(*cast_handle).value)
                     }
                     ExpressionNode::Call(call) => {
-                        expr_stack.push(call.receiver);
-                        expr_stack.push(call.callee);
-                        expr_stack.extend_from_slice(
+                        expression_stack.push(call.receiver);
+                        expression_stack.push(call.callee);
+                        expression_stack.extend_from_slice(
                             syntax.expressions.expression_handles(call.arguments),
                         );
                     }
                     ExpressionNode::Member(member_handle) => {
-                        expr_stack.push(syntax.expressions.member(*member_handle).receiver)
+                        expression_stack.push(syntax.expressions.member(*member_handle).receiver)
                     }
                     ExpressionNode::Indexed(indexed) => {
-                        expr_stack.push(indexed.collection);
-                        expr_stack.push(indexed.index);
+                        expression_stack.push(indexed.collection);
+                        expression_stack.push(indexed.index);
                     }
                     ExpressionNode::ArrayLiteral(elements) => {
-                        expr_stack
+                        expression_stack
                             .extend_from_slice(syntax.expressions.expression_handles(*elements));
                     }
                     ExpressionNode::StructLiteral(lit_handle) => {
-                        let lit = syntax.expressions.struct_literal(*lit_handle);
-                        for field in syntax.expressions.struct_fields(lit.fields) {
-                            expr_stack.push(field.value);
+                        let literal = syntax.expressions.struct_literal(*lit_handle);
+                        for field in syntax.expressions.struct_fields(literal.fields) {
+                            expression_stack.push(field.value);
                         }
                     }
                     ExpressionNode::Block(block) => {
                         stmt_stack.extend_from_slice(
                             syntax.statements.block_statements(block.statements),
                         );
-                        expr_stack.push(block.tail);
+                        expression_stack.push(block.tail);
                     }
                     ExpressionNode::Match(match_expr) => {
                         for &capture_handle in syntax.expressions.match_captures(*match_expr) {
-                            expr_stack
+                            expression_stack
                                 .push(syntax.expressions.match_subject(capture_handle).subject);
                         }
                         for nested_arm in syntax.expressions.match_arms(match_expr.arms) {
-                            expr_stack.push(nested_arm.guard);
-                            expr_stack.push(nested_arm.value);
+                            expression_stack.push(nested_arm.guard);
+                            expression_stack.push(nested_arm.value);
                         }
                     }
-                    ExpressionNode::Membership(membership_handle) => {
-                        expr_stack.push(syntax.expressions.membership(*membership_handle).value)
-                    }
+                    ExpressionNode::Membership(membership_handle) => expression_stack
+                        .push(syntax.expressions.membership(*membership_handle).value),
                     ExpressionNode::Range(range) => {
-                        expr_stack.push(range.start);
-                        expr_stack.push(range.end);
+                        expression_stack.push(range.start);
+                        expression_stack.push(range.end);
                     }
                     _ => {}
                 }
@@ -1442,22 +1445,21 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     continue;
                 }
                 match syntax.statements.statement(stmt) {
-                    StatementNode::LocalData(local_handle) => {
-                        expr_stack.push(syntax.statements.local_data(*local_handle).initial_value)
-                    }
+                    StatementNode::LocalData(local_handle) => expression_stack
+                        .push(syntax.statements.local_data(*local_handle).initial_value),
                     StatementNode::Assignment(assign) => {
-                        expr_stack.push(assign.target);
-                        expr_stack.push(assign.value);
+                        expression_stack.push(assign.target);
+                        expression_stack.push(assign.value);
                     }
-                    StatementNode::Call(call) => expr_stack.push(call.expression),
+                    StatementNode::Call(call) => expression_stack.push(call.expression),
                     StatementNode::ProofOutputBindingStatement(proof_stmt) => {
-                        expr_stack.push(proof_stmt.call);
+                        expression_stack.push(proof_stmt.call);
                     }
-                    StatementNode::Expression(expr) => expr_stack.push(*expr),
+                    StatementNode::Expression(expr) => expression_stack.push(*expr),
                     StatementNode::Transition(transition_handle) => {
                         let transition = syntax.statements.transition(*transition_handle);
                         if let TransitionGuardNode::When(expr) = transition.guard {
-                            expr_stack.push(expr);
+                            expression_stack.push(expr);
                         }
                         if transition.target.is_valid()
                             && let Some(expr) = syntax
@@ -1465,23 +1467,23 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                                 .transition_target(transition.target)
                                 .expression()
                         {
-                            expr_stack.push(expr);
+                            expression_stack.push(expr);
                         }
                     }
                     StatementNode::Dispatch(dispatch_handle) => {
                         let dispatch = syntax.statements.dispatch(*dispatch_handle);
-                        expr_stack.extend_from_slice(
+                        expression_stack.extend_from_slice(
                             syntax.statements.expression_handles(dispatch.subjects),
                         );
                         for arm in dispatch.arms.iter() {
                             if let TransitionGuardNode::When(expr) = arm.guard {
-                                expr_stack.push(expr);
+                                expression_stack.push(expr);
                             }
                             if arm.target.is_valid()
                                 && let Some(expr) =
                                     syntax.statements.transition_target(arm.target).expression()
                             {
-                                expr_stack.push(expr);
+                                expression_stack.push(expr);
                             }
                         }
                     }
@@ -1494,13 +1496,13 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
 
     pub(super) fn lower_subject_pattern_check(
         &mut self,
-        subject_expr: &Expression,
+        subject_expression: &Expression,
         pattern: MatchPattern,
         arm_value: ExpressionHandle,
         arm_guard: ExpressionHandle,
         arm_origin: SourceOrigin,
     ) -> Checked<(Vec<Statement>, Option<Expression>)> {
-        let sum_record_id = match subject_expr.result {
+        let sum_record_id = match subject_expression.result {
             Some(ValueType::Record(record_id, _, _))
                 if self
                     .context
@@ -1520,7 +1522,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         Vec::new(),
                         Some(Expression::new(
                             ExpressionKind::IsCase {
-                                subject: std::sync::Arc::new(subject_expr.clone()),
+                                subject: std::sync::Arc::new(subject_expression.clone()),
                                 case: case_index,
                             },
                             Some(ValueType::plain(ScalarType::Boolean)),
@@ -1528,15 +1530,15 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         )),
                     ))
                 } else {
-                    let rhs = self.lower_expression(pattern_expr)?;
+                    let right_operand = self.lower_expression(pattern_expr)?;
                     Ok((
                         Vec::new(),
                         Some(Expression::new(
                             ExpressionKind::Strict {
                                 operation: Strict::Equal,
                                 policy: None,
-                                left: std::sync::Arc::new(subject_expr.clone()),
-                                right: std::sync::Arc::new(rhs),
+                                left: std::sync::Arc::new(subject_expression.clone()),
+                                right: std::sync::Arc::new(right_operand),
                             },
                             Some(ValueType::plain(ScalarType::Boolean)),
                             arm_origin,
@@ -1548,7 +1550,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 if !destructure.head.is_valid() && destructure.subject_binding.is_valid() =>
             {
                 let binding_stmt =
-                    self.bind_irrefutable_subject(destructure.subject_binding, subject_expr)?;
+                    self.bind_irrefutable_subject(destructure.subject_binding, subject_expression)?;
                 let combined = self.combine_optional_guards(None, destructure.guard, arm_origin)?;
                 let combined = self.combine_optional_guards(combined, arm_guard, arm_origin)?;
                 Ok((binding_stmt.into_iter().collect(), combined))
@@ -1563,7 +1565,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 let case_index = self.resolve_case_index(record_id, destructure.head)?;
                 let is_case = Expression::new(
                     ExpressionKind::IsCase {
-                        subject: std::sync::Arc::new(subject_expr.clone()),
+                        subject: std::sync::Arc::new(subject_expression.clone()),
                         case: case_index,
                     },
                     Some(ValueType::plain(ScalarType::Boolean)),
@@ -1574,12 +1576,13 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 let (bindings, field_cond) = self.lower_destructure_fields(
                     record_id,
                     case_index,
-                    subject_expr,
+                    subject_expression,
                     destructure,
                     arm_origin,
                     emit_bindings,
                 )?;
-                let with_fields = conjoin_optional_expr(Some(is_case), field_cond, arm_origin);
+                let with_fields =
+                    conjoin_optional_conditions(Some(is_case), field_cond, arm_origin);
                 let combined =
                     self.combine_optional_guards(with_fields, destructure.guard, arm_origin)?;
                 Ok((bindings, combined))
@@ -1614,11 +1617,16 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
     pub(super) fn resolve_case_index(
         &self,
         record_id: semantic_vocabulary::StructuralTypeId,
-        pattern_expr: ExpressionHandle,
+        pattern_expression: ExpressionHandle,
     ) -> Checked<usize> {
         let pattern_refusal = |detail| {
             let mut error = Unserved::Transition(detail).at_machine(self.machine_id);
-            error.source_span = Some(self.context.syntax.expressions.source_span(pattern_expr));
+            error.source_span = Some(
+                self.context
+                    .syntax
+                    .expressions
+                    .source_span(pattern_expression),
+            );
             error
         };
         let metadata = self
@@ -1628,7 +1636,11 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         if let ExpressionNode::Name {
             members,
             application,
-        } = self.context.syntax.expressions.expression(pattern_expr)
+        } = self
+            .context
+            .syntax
+            .expressions
+            .expression(pattern_expression)
         {
             let path = self
                 .context
@@ -1653,7 +1665,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             if let Some(last) = path.last() {
                 if let Some((owner, ordinal)) = self
                     .context
-                    .effective_expression_symbol(self.active_spec, pattern_expr)
+                    .effective_expression_symbol(self.active_spec, pattern_expression)
                     .and_then(|symbol| self.context.resolved.variant_owner(symbol))
                 {
                     let owner_matches = metadata.owner == Some(owner)
@@ -1696,7 +1708,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
     pub(super) fn bind_irrefutable_subject(
         &mut self,
         subject_binding: ExpressionHandle,
-        subject_expr: &Expression,
+        subject_expression: &Expression,
     ) -> Checked<Option<Statement>> {
         let ExpressionNode::Name { members, .. } =
             self.context.syntax.expressions.expression(subject_binding)
@@ -1722,7 +1734,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         if binding_name == "_" {
             return Ok(None);
         }
-        let Some(value_type) = subject_expr.result else {
+        let Some(value_type) = subject_expression.result else {
             return Err(
                 Unserved::Transition("irrefutable subject binding missing subject type")
                     .at_machine(self.machine_id),
@@ -1739,13 +1751,13 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         if matches!(value_type, ValueType::Record(..)) {
             return Ok(Some(Statement::Observe {
                 slot,
-                value: subject_expr.clone(),
+                value: subject_expression.clone(),
                 home: None,
             }));
         }
         Ok(Some(Statement::Bind {
             slot,
-            value: subject_expr.clone(),
+            value: subject_expression.clone(),
         }))
     }
 }
@@ -1808,8 +1820,8 @@ fn expr_mentions_any_name(
     }
 }
 
-fn eval_pure_constant_int(expr: &Expression) -> Option<i128> {
-    match &expr.kind {
+fn eval_pure_constant_int(expression: &Expression) -> Option<i128> {
+    match &expression.kind {
         ExpressionKind::Integer(IntegerValue::Unsigned(unsigned_value)) => {
             i128::try_from(*unsigned_value).ok()
         }
@@ -1818,8 +1830,8 @@ fn eval_pure_constant_int(expr: &Expression) -> Option<i128> {
     }
 }
 
-fn eval_pure_constant_boolean(expr: &Expression) -> Option<bool> {
-    match &expr.kind {
+fn eval_pure_constant_boolean(expression: &Expression) -> Option<bool> {
+    match &expression.kind {
         ExpressionKind::Boolean(value) => Some(*value),
         ExpressionKind::Not(inner) => {
             eval_pure_constant_boolean(inner).map(|boolean_value| !boolean_value)
@@ -1829,14 +1841,14 @@ fn eval_pure_constant_boolean(expr: &Expression) -> Option<bool> {
             left,
             right,
         } => {
-            let lhs = eval_pure_constant_boolean(left)?;
+            let left_operand = eval_pure_constant_boolean(left)?;
             if *conjunction {
-                if !lhs {
+                if !left_operand {
                     Some(false)
                 } else {
                     eval_pure_constant_boolean(right)
                 }
-            } else if lhs {
+            } else if left_operand {
                 Some(true)
             } else {
                 eval_pure_constant_boolean(right)
@@ -1875,4 +1887,33 @@ fn eval_pure_constant_boolean(expr: &Expression) -> Option<bool> {
         }
         _ => None,
     }
+}
+
+pub(super) fn conjoin_optional_conditions(
+    left: Option<Expression>,
+    right: Option<Expression>,
+    origin: SourceOrigin,
+) -> Option<Expression> {
+    match (left, right) {
+        (None, other) | (other, None) => other,
+        (Some(left_condition), Some(right_condition)) => Some(Expression::new(
+            ExpressionKind::ShortCircuit {
+                conjunction: true,
+                left: std::sync::Arc::new(left_condition),
+                right: std::sync::Arc::new(right_condition),
+            },
+            Some(ValueType::plain(ScalarType::Boolean)),
+            origin,
+        )),
+    }
+}
+
+// Guards and bindings read the exact subject evaluated by the match, even
+// when evaluating the source expression again would select another place.
+pub(super) fn saved_match_subject(operand: &MatchOperand) -> Expression {
+    Expression::new(
+        ExpressionKind::SavedSubject(operand.capture),
+        operand.value.result,
+        operand.value.source,
+    )
 }

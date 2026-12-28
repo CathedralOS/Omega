@@ -256,9 +256,9 @@ public machine require_lowering_context(
     header: @LoweringContext,
     rules: @[u8]
 ) -> u16 {
-    let rule_err: u16 = check_target_opt_rules_slice_loop(header.target_arch, rules, 0u64);
-    let outcome: u16 = match rule_err != LERR_OK {
-        true -> rule_err,
+    let rule_error: u16 = check_target_opt_rules_slice_loop(header.target_arch, rules, 0u64);
+    let outcome: u16 = match rule_error != LERR_OK {
+        true -> rule_error,
         false ->
             match !header.facts_context_ok || !header.runtime_evidence_ok {
                 true -> LERR_FOREIGN_LOWERING_FACTS,
@@ -304,13 +304,13 @@ machine binary_search_u64_exact(
             match half <= span_minus_one && half <= sorted.length - low {
                 false -> false,
                 true -> {
-                    let mid: u64 = low + half;
-                    let current: u64 = sorted[mid];
+                    let midpoint: u64 = low + half;
+                    let current: u64 = sorted[midpoint];
                     match current == needle {
                         true -> true,
                         false ->
                             match current < needle {
-                                true -> binary_search_u64_exact(sorted, mid + 1u64, span_minus_one - half, needle),
+                                true -> binary_search_u64_exact(sorted, midpoint + 1u64, span_minus_one - half, needle),
                                 false -> binary_search_u64_exact(sorted, low, half, needle)
                             }
                     }
@@ -440,28 +440,28 @@ machine sort_and_dedup_u64_prefix(
 
 machine collect_private_refs_slice_loop(
     raw: @[u64],
-    out_ids: @mutable [u64],
+    output_ids: @mutable [u64],
     accumulator: PrivateRefIngestState,
     index: u64
 ) -> PrivateRefIngestState
-    requires accumulator.count <= out_ids.length && index <= raw.length
-    ensures result.count <= out_ids.length
+    requires accumulator.count <= output_ids.length && index <= raw.length
+    ensures result.count <= output_ids.length
     terminates by raw.length - index
 {
     let outcome: PrivateRefIngestState = match index < raw.length {
         false -> accumulator,
         true -> {
             let value: u64 = raw[index];
-            match accumulator.count < out_ids.length {
+            match accumulator.count < output_ids.length {
                 true -> {
                     let next_sorted: bool8 = match accumulator.count == 0u64 {
                         true -> true,
-                        false -> accumulator.strictly_sorted && out_ids[accumulator.count - 1u64] < value
+                        false -> accumulator.strictly_sorted && output_ids[accumulator.count - 1u64] < value
                     };
-                    out_ids[accumulator.count] = value;
+                    output_ids[accumulator.count] = value;
                     collect_private_refs_slice_loop(
                         raw,
-                        out_ids,
+                        output_ids,
                         PrivateRefIngestState {
                             count: accumulator.count + 1u64,
                             overflowed: accumulator.overflowed,
@@ -473,14 +473,14 @@ machine collect_private_refs_slice_loop(
                 false -> {
                     let compacted_count: u64 = match accumulator.strictly_sorted {
                         true -> accumulator.count,
-                        false -> sort_and_dedup_u64_prefix(out_ids, accumulator.count)
+                        false -> sort_and_dedup_u64_prefix(output_ids, accumulator.count)
                     };
-                    let already_present: bool8 = binary_search_u64_exact(@out_ids[..], 0u64, compacted_count, value);
+                    let already_present: bool8 = binary_search_u64_exact(@output_ids[..], 0u64, compacted_count, value);
                     match already_present {
                         true ->
                             collect_private_refs_slice_loop(
                                 raw,
-                                out_ids,
+                                output_ids,
                                 PrivateRefIngestState {
                                     count: compacted_count,
                                     overflowed: accumulator.overflowed,
@@ -489,16 +489,16 @@ machine collect_private_refs_slice_loop(
                                 index + 1u64
                             ),
                         false -> {
-                            match compacted_count < out_ids.length {
+                            match compacted_count < output_ids.length {
                                 true -> {
                                     let next_sorted: bool8 = match compacted_count == 0u64 {
                                         true -> true,
-                                        false -> out_ids[compacted_count - 1u64] < value
+                                        false -> output_ids[compacted_count - 1u64] < value
                                     };
-                                    out_ids[compacted_count] = value;
+                                    output_ids[compacted_count] = value;
                                     collect_private_refs_slice_loop(
                                         raw,
-                                        out_ids,
+                                        output_ids,
                                         PrivateRefIngestState {
                                             count: compacted_count + 1u64,
                                             overflowed: accumulator.overflowed,
@@ -510,7 +510,7 @@ machine collect_private_refs_slice_loop(
                                 false ->
                                     collect_private_refs_slice_loop(
                                         raw,
-                                        out_ids,
+                                        output_ids,
                                         PrivateRefIngestState {
                                             count: compacted_count,
                                             overflowed: true,
@@ -591,46 +591,46 @@ data MinFmaOut [copy] {
 }
 
 machine find_entry_machine_slice_loop(
-    funcs: @[CoordinationFuncSpec],
+    functions: @[CoordinationFuncSpec],
     entry_machine: u64,
     index: u64
 ) -> bool8
-    requires index <= funcs.length
-    terminates by funcs.length - index
+    requires index <= functions.length
+    terminates by functions.length - index
 {
-    let outcome: bool8 = match index < funcs.length {
+    let outcome: bool8 = match index < functions.length {
         false -> false,
         true ->
-            match funcs[index].machine_id == entry_machine {
+            match functions[index].machine_id == entry_machine {
                 true -> true,
-                false -> find_entry_machine_slice_loop(funcs, entry_machine, index + 1u64)
+                false -> find_entry_machine_slice_loop(functions, entry_machine, index + 1u64)
             }
     };
     outcome
 }
 
 machine find_min_fma_slice_loop(
-    funcs: @[CoordinationFuncSpec],
+    functions: @[CoordinationFuncSpec],
     found: bool8,
     best: u64,
     index: u64
 ) -> MinFmaOut
-    requires index <= funcs.length
-    terminates by funcs.length - index
+    requires index <= functions.length
+    terminates by functions.length - index
 {
-    let outcome: MinFmaOut = match index < funcs.length {
+    let outcome: MinFmaOut = match index < functions.length {
         false -> MinFmaOut { min_op_id: best, found: found },
         true -> {
-            let function: CoordinationFuncSpec = funcs[index];
+            let function: CoordinationFuncSpec = functions[index];
             match function.has_fma_op {
                 true -> {
                     let next_best: u64 = match !found || function.min_fma_op_id < best {
                         true -> function.min_fma_op_id,
                         false -> best
                     };
-                    find_min_fma_slice_loop(funcs, true, next_best, index + 1u64)
+                    find_min_fma_slice_loop(functions, true, next_best, index + 1u64)
                 },
-                false -> find_min_fma_slice_loop(funcs, found, best, index + 1u64)
+                false -> find_min_fma_slice_loop(functions, found, best, index + 1u64)
             }
         }
     };
@@ -638,21 +638,21 @@ machine find_min_fma_slice_loop(
 }
 
 machine lower_functions_slice_loop(
-    funcs: @[CoordinationFuncSpec],
+    functions: @[CoordinationFuncSpec],
     index: u64
 ) -> CoordinationOut
-    requires index <= funcs.length
-    terminates by funcs.length - index
+    requires index <= functions.length
+    terminates by functions.length - index
 {
-    let outcome: CoordinationOut = match index < funcs.length {
+    let outcome: CoordinationOut = match index < functions.length {
         false -> CoordinationOut {
                 err: LERR_OK,
                 failing_machine: 0u64,
                 failing_op_id: 0u64,
-                lowered_func_count: funcs.length
+                lowered_func_count: functions.length
             },
         true -> {
-            let function: CoordinationFuncSpec = funcs[index];
+            let function: CoordinationFuncSpec = functions[index];
             match function.machine_id != function.unit_machine_id {
                 true -> CoordinationOut {
                         err: LERR_FUNCTION_CONTRACT,
@@ -678,7 +678,7 @@ machine lower_functions_slice_loop(
                                         failing_op_id: 0u64,
                                         lowered_func_count: index
                                     },
-                                false -> lower_functions_slice_loop(funcs, index + 1u64)
+                                false -> lower_functions_slice_loop(functions, index + 1u64)
                             }
                     }
             }
@@ -838,7 +838,7 @@ machine project_emission_ops_slice_loop(
                 true -> accumulator.boundary_site_count + 1u64,
                 false -> accumulator.boundary_site_count
             };
-            let next_desc: u64 = match key == EF_OP_BYTE_SUBSLICE || key == EF_OP_ELEMENT_VIEW || key == EF_OP_BYTE_LITERAL {
+            let next_descriptor: u64 = match key == EF_OP_BYTE_SUBSLICE || key == EF_OP_ELEMENT_VIEW || key == EF_OP_BYTE_LITERAL {
                 true -> accumulator.descriptor_count + 1u64,
                 false -> accumulator.descriptor_count
             };
@@ -857,7 +857,7 @@ machine project_emission_ops_slice_loop(
             let next_acc: EmissionFactsSummary = EmissionFactsSummary {
                 occurrence_count: accumulator.occurrence_count + 1u64,
                 boundary_site_count: next_boundary,
-                descriptor_count: next_desc,
+                descriptor_count: next_descriptor,
                 primitive_local_count: next_prim,
                 scalar_call_result_count: next_scalar,
                 ram_obligation_count: next_ram
@@ -958,28 +958,29 @@ public machine lower_abstract_body_pipeline(
                 lowered_func_count: 0u64
             },
         false -> {
-            let ctx_err: u16 = require_lowering_context(@header.context_header, rules);
-            match ctx_err != LERR_OK {
+            let ctx_error: u16 = require_lowering_context(@header.context_header, rules);
+            match ctx_error != LERR_OK {
                 true -> AbstractBodyPipelineOut {
-                        err: ctx_err,
+                        err: ctx_error,
                         retained_replay: false,
                         lowered_func_count: 0u64
                     },
                 false -> {
-                    let bind_out: ProviderBindingOut = bind_provider_executions(settlements);
-                    match bind_out.err != LERR_OK {
+                    let bind_output: ProviderBindingOut = bind_provider_executions(settlements);
+                    match bind_output.err != LERR_OK {
                         true -> AbstractBodyPipelineOut {
-                                err: bind_out.err,
+                                err: bind_output.err,
                                 retained_replay: false,
                                 lowered_func_count: 0u64
                             },
                         false -> {
-                            let coord_out: CoordinationOut = coordinate_target_lowering(@header.coord_header, funcs);
-                            match coord_out.err != LERR_OK {
-                                true -> AbstractBodyPipelineOut {
-                                        err: coord_out.err,
+                            let coord_output: CoordinationOut = coordinate_target_lowering(@header.coord_header, funcs);
+                            match coord_output.err != LERR_OK {
+                                true ->
+                                    AbstractBodyPipelineOut {
+                                        err: coord_output.err,
                                         retained_replay: false,
-                                        lowered_func_count: coord_out.lowered_func_count
+                                        lowered_func_count: coord_output.lowered_func_count
                                     },
                                 false ->
                                     match !header.prepare_plan_ok {
@@ -987,24 +988,24 @@ public machine lower_abstract_body_pipeline(
                                             AbstractBodyPipelineOut {
                                                 err: LERR_PREPARATION,
                                                 retained_replay: false,
-                                                lowered_func_count: coord_out.lowered_func_count
+                                                lowered_func_count: coord_output.lowered_func_count
                                             },
                                         false ->
                                             match header.retain_original {
                                                 true -> {
-                                                    let rep_err: u16 = validate_retain_target_operations(@header.replay_spec);
-                                                    match rep_err != LERR_OK {
+                                                    let rep_error: u16 = validate_retain_target_operations(@header.replay_spec);
+                                                    match rep_error != LERR_OK {
                                                         true ->
                                                             AbstractBodyPipelineOut {
                                                                 err: LERR_PUBLICATION,
                                                                 retained_replay: false,
-                                                                lowered_func_count: coord_out.lowered_func_count
+                                                                lowered_func_count: coord_output.lowered_func_count
                                                             },
                                                         false ->
                                                             AbstractBodyPipelineOut {
                                                                 err: LERR_OK,
                                                                 retained_replay: true,
-                                                                lowered_func_count: coord_out.lowered_func_count
+                                                                lowered_func_count: coord_output.lowered_func_count
                                                             }
                                                     }
                                                 },
@@ -1012,7 +1013,7 @@ public machine lower_abstract_body_pipeline(
                                                     AbstractBodyPipelineOut {
                                                         err: LERR_OK,
                                                         retained_replay: false,
-                                                        lowered_func_count: coord_out.lowered_func_count
+                                                        lowered_func_count: coord_output.lowered_func_count
                                                     }
                                             }
                                     }
@@ -1096,18 +1097,18 @@ machine project_roster_rows_slice_loop(
 }
 
 machine check_scalar_params_slice_loop(
-    param_types_valid: @[bool8],
+    parameter_types_valid: @[bool8],
     index: u64
 ) -> bool8
-    requires index <= param_types_valid.length
-    terminates by param_types_valid.length - index
+    requires index <= parameter_types_valid.length
+    terminates by parameter_types_valid.length - index
 {
-    let outcome: bool8 = match index < param_types_valid.length {
+    let outcome: bool8 = match index < parameter_types_valid.length {
         false -> true,
         true ->
-            match !param_types_valid[index] {
+            match !parameter_types_valid[index] {
                 true -> false,
-                false -> check_scalar_params_slice_loop(param_types_valid, index + 1u64)
+                false -> check_scalar_params_slice_loop(parameter_types_valid, index + 1u64)
             }
     };
     outcome

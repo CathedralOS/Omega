@@ -2,7 +2,7 @@
 // physical dependency reads.
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/representations/post-allocation-machine/src/operands.rs` 1:1.
 
-use {backend_register_model}/register_vocabulary.omg as rv;
+use {backend_register_model}/register_vocabulary.omg;
 
 public data QualifiedPhysicalRead [copy] {
     source_instruction: u32;
@@ -10,7 +10,7 @@ public data QualifiedPhysicalRead [copy] {
     virtual_register: u32;
     class_id: u16;
     view_id: u16;
-    units: |rv|::RegisterUnitList6;
+    units: |register_vocabulary|::RegisterUnitList6;
 }
 
 public data PhysicalOperandFootprint [copy] {
@@ -19,9 +19,9 @@ public data PhysicalOperandFootprint [copy] {
     class_id: u16;
     view_id: u16;
     access: u8;
-    storage_units: |rv|::RegisterUnitList6;
-    read_units: |rv|::RegisterUnitList6;
-    write_units: |rv|::RegisterUnitList6;
+    storage_units: |register_vocabulary|::RegisterUnitList6;
+    read_units: |register_vocabulary|::RegisterUnitList6;
+    write_units: |register_vocabulary|::RegisterUnitList6;
     has_write_semantics: bool8;
     write_semantics: u8;
 }

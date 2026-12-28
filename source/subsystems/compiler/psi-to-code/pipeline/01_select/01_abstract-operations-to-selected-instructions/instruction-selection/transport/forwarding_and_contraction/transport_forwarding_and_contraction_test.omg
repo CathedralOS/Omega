@@ -1,4 +1,4 @@
-use transport_forwarding_and_contraction.omg as tfc;
+use transport_forwarding_and_contraction.omg;
 
 public trait TransportForwardingAndContractionTests {
     machine run()
@@ -14,11 +14,11 @@ public machine run_transport_forwarding_and_contraction_test<const Test: Transpo
 }
 
 machine assert_true(
-    cond: bool8
+    condition: bool8
 )
     crashes? Trap
 {
-    transition cond {
+    transition condition {
         true -> {},
         false -> {
             crash Trap;
@@ -30,86 +30,118 @@ public machine test_local_slot_forwarding_and_dead_view_cleanup()
     satisfies TransportForwardingAndContractionTests::run
     crashes? Trap
 {
-    assert_true(|tfc|::zero_extended_width_for_constant(false, 0u64) == 1u64);
-    assert_true(|tfc|::zero_extended_width_for_constant(false, 255u64) == 1u64);
-    assert_true(|tfc|::zero_extended_width_for_constant(false, 256u64) == 2u64);
-    assert_true(|tfc|::zero_extended_width_for_constant(false, 70000u64) == 4u64);
-    assert_true(|tfc|::zero_extended_width_for_constant(false, 5000000000u64) == 8u64);
-    assert_true(|tfc|::zero_extended_width_for_constant(true, 1u64) == 8u64);
+    assert_true(|transport_forwarding_and_contraction|::zero_extended_width_for_constant(false, 0u64) == 1u64);
+    assert_true(|transport_forwarding_and_contraction|::zero_extended_width_for_constant(false, 255u64) == 1u64);
+    assert_true(|transport_forwarding_and_contraction|::zero_extended_width_for_constant(false, 256u64) == 2u64);
+    assert_true(|transport_forwarding_and_contraction|::zero_extended_width_for_constant(false, 70000u64) == 4u64);
+    assert_true(|transport_forwarding_and_contraction|::zero_extended_width_for_constant(false, 5000000000u64) == 8u64);
+    assert_true(|transport_forwarding_and_contraction|::zero_extended_width_for_constant(true, 1u64) == 8u64);
 
-    assert_true(|tfc|::can_forward_local_slot_load(2u64, 2u64, false, 1u64));
-    assert_true(!|tfc|::can_forward_local_slot_load(2u64, 2u64, false, 8u64));
-    assert_true(!|tfc|::can_forward_local_slot_load(2u64, 2u64, false, 0u64));
-    assert_true(!|tfc|::can_forward_local_slot_load(0u64, 0u64, true, 1u64));
-    assert_true(|tfc|::can_forward_local_slot_load(2u64, 2u64, true, 8u64));
-    assert_true(!|tfc|::can_forward_local_slot_load(4u64, 2u64, true, 1u64));
+    assert_true(|transport_forwarding_and_contraction|::can_forward_local_slot_load(2u64, 2u64, false, 1u64));
+    assert_true(!|transport_forwarding_and_contraction|::can_forward_local_slot_load(2u64, 2u64, false, 8u64));
+    assert_true(!|transport_forwarding_and_contraction|::can_forward_local_slot_load(2u64, 2u64, false, 0u64));
+    assert_true(!|transport_forwarding_and_contraction|::can_forward_local_slot_load(0u64, 0u64, true, 1u64));
+    assert_true(|transport_forwarding_and_contraction|::can_forward_local_slot_load(2u64, 2u64, true, 8u64));
+    assert_true(!|transport_forwarding_and_contraction|::can_forward_local_slot_load(4u64, 2u64, true, 1u64));
 
-    assert_true(|tfc|::ranges_intersect(8u64, 8u64, 12u64, 4u64));
-    assert_true(!|tfc|::ranges_intersect(0u64, 8u64, 8u64, 8u64));
-    assert_true(!|tfc|::ranges_intersect(8u64, 0u64, 8u64, 4u64));
-    assert_true(!|tfc|::ranges_intersect(8u64, 4u64, 8u64, 0u64));
-    assert_true(|tfc|::ranges_intersect(18446744073709551600u64, 16u64, 18446744073709551610u64, 8u64));
-    assert_true(!|tfc|::ranges_intersect(18446744073709551600u64, 8u64, 18446744073709551608u64, 8u64));
+    assert_true(|transport_forwarding_and_contraction|::ranges_intersect(8u64, 8u64, 12u64, 4u64));
+    assert_true(!|transport_forwarding_and_contraction|::ranges_intersect(0u64, 8u64, 8u64, 8u64));
+    assert_true(!|transport_forwarding_and_contraction|::ranges_intersect(8u64, 0u64, 8u64, 4u64));
+    assert_true(!|transport_forwarding_and_contraction|::ranges_intersect(8u64, 4u64, 8u64, 0u64));
+    assert_true(|transport_forwarding_and_contraction|::ranges_intersect(18446744073709551600u64, 16u64, 18446744073709551610u64, 8u64));
+    assert_true(!|transport_forwarding_and_contraction|::ranges_intersect(18446744073709551600u64, 8u64, 18446744073709551608u64, 8u64));
 
-    assert_true(|tfc|::can_take_return_fixed_use(|tfc|::VregOriginKind::ValueDef));
-    assert_true(!|tfc|::can_take_return_fixed_use(|tfc|::VregOriginKind::InstructionScratch));
-    assert_true(!|tfc|::can_take_return_fixed_use(|tfc|::VregOriginKind::ActivationOwner));
+    assert_true(|transport_forwarding_and_contraction|::can_take_return_fixed_use(|transport_forwarding_and_contraction|::VregOriginKind::ValueDef));
+    assert_true(!|transport_forwarding_and_contraction|::can_take_return_fixed_use(|transport_forwarding_and_contraction|::VregOriginKind::InstructionScratch));
+    assert_true(!|transport_forwarding_and_contraction|::can_take_return_fixed_use(|transport_forwarding_and_contraction|::VregOriginKind::ActivationOwner));
 
-    assert_true(|tfc|::callee_saved_fp_registers(|tfc|::TargetAbiKind::X86_64Coff) == 10u64);
-    assert_true(|tfc|::callee_saved_fp_registers(|tfc|::TargetAbiKind::Aarch64) == 8u64);
-    assert_true(|tfc|::callee_saved_fp_registers(|tfc|::TargetAbiKind::X86_64SysV) == 0u64);
+    assert_true(|transport_forwarding_and_contraction|::callee_saved_fp_registers(|transport_forwarding_and_contraction|::TargetAbiKind::X86_64Coff) == 10u64);
+    assert_true(|transport_forwarding_and_contraction|::callee_saved_fp_registers(|transport_forwarding_and_contraction|::TargetAbiKind::Aarch64) == 8u64);
+    assert_true(|transport_forwarding_and_contraction|::callee_saved_fp_registers(|transport_forwarding_and_contraction|::TargetAbiKind::X86_64SysV) == 0u64);
 
-    assert_true(|tfc|::can_delete_dead_view_or_copy(|tfc|::DeadInstKind::Load64Word0Or8, 0u64, false, false, false, true, true));
-    assert_true(!|tfc|::can_delete_dead_view_or_copy(|tfc|::DeadInstKind::Load64Word0Or8, 0u64, false, false, true, true, false));
-    assert_true(|tfc|::can_delete_dead_view_or_copy(|tfc|::DeadInstKind::CopyI64, 0u64, false, false, false, false, false));
-    assert_true(!|tfc|::can_delete_dead_view_or_copy(|tfc|::DeadInstKind::CopyI64, 0u64, false, false, false, false, true));
+    assert_true(|transport_forwarding_and_contraction|::can_delete_dead_view_or_copy(
+        |transport_forwarding_and_contraction|::DeadInstKind::Load64Word0Or8,
+        0u64,
+        false,
+        false,
+        false,
+        true,
+        true
+    ));
+    assert_true(!|transport_forwarding_and_contraction|::can_delete_dead_view_or_copy(
+        |transport_forwarding_and_contraction|::DeadInstKind::Load64Word0Or8,
+        0u64,
+        false,
+        false,
+        true,
+        true,
+        false
+    ));
+    assert_true(|transport_forwarding_and_contraction|::can_delete_dead_view_or_copy(
+        |transport_forwarding_and_contraction|::DeadInstKind::CopyI64,
+        0u64,
+        false,
+        false,
+        false,
+        false,
+        false
+    ));
+    assert_true(!|transport_forwarding_and_contraction|::can_delete_dead_view_or_copy(
+        |transport_forwarding_and_contraction|::DeadInstKind::CopyI64,
+        0u64,
+        false,
+        false,
+        false,
+        false,
+        true
+    ));
 }
 
 public machine test_dominator_intersection_and_jump_contraction()
     satisfies TransportForwardingAndContractionTests::run
     crashes? Trap
 {
-    let c_gpr: |tfc|::CopyKind = |tfc|::select_copy_kind(1u64, 1u64, true, 2u64, true, 3u64);
+    let c_gpr: |transport_forwarding_and_contraction|::CopyKind = |transport_forwarding_and_contraction|::select_copy_kind(1u64, 1u64, true, 2u64, true, 3u64);
     match c_gpr {
-        |tfc|::CopyKind::CopyI64 -> {},
+        |transport_forwarding_and_contraction|::CopyKind::CopyI64 -> {},
         _ -> {
             crash Trap;
         }
     };
-    let c_fp: |tfc|::CopyKind = |tfc|::select_copy_kind(2u64, 1u64, true, 2u64, true, 3u64);
+    let c_fp: |transport_forwarding_and_contraction|::CopyKind = |transport_forwarding_and_contraction|::select_copy_kind(2u64, 1u64, true, 2u64, true, 3u64);
     match c_fp {
-        |tfc|::CopyKind::CopyFloat64 -> {},
+        |transport_forwarding_and_contraction|::CopyKind::CopyFloat64 -> {},
         _ -> {
             crash Trap;
         }
     };
-    let c_vec: |tfc|::CopyKind = |tfc|::select_copy_kind(3u64, 1u64, true, 2u64, true, 3u64);
+    let c_vec: |transport_forwarding_and_contraction|::CopyKind = |transport_forwarding_and_contraction|::select_copy_kind(3u64, 1u64, true, 2u64, true, 3u64);
     match c_vec {
-        |tfc|::CopyKind::PackedCopy128Reg -> {},
+        |transport_forwarding_and_contraction|::CopyKind::PackedCopy128Reg -> {},
         _ -> {
             crash Trap;
         }
     };
-    let c_bad: |tfc|::CopyKind = |tfc|::select_copy_kind(9u64, 1u64, true, 2u64, true, 3u64);
+    let c_bad: |transport_forwarding_and_contraction|::CopyKind = |transport_forwarding_and_contraction|::select_copy_kind(9u64, 1u64, true, 2u64, true, 3u64);
     match c_bad {
-        |tfc|::CopyKind::Unsupported -> {},
+        |transport_forwarding_and_contraction|::CopyKind::Unsupported -> {},
         _ -> {
             crash Trap;
         }
     };
 
-    assert_true(|tfc|::can_contract_jump_target(false, false, 1u64, false, false, true, false));
-    assert_true(!|tfc|::can_contract_jump_target(false, false, 2u64, false, false, true, false));
-    assert_true(!|tfc|::can_contract_jump_target(true, false, 1u64, false, false, true, false));
+    assert_true(|transport_forwarding_and_contraction|::can_contract_jump_target(false, false, 1u64, false, false, true, false));
+    assert_true(!|transport_forwarding_and_contraction|::can_contract_jump_target(false, false, 2u64, false, false, true, false));
+    assert_true(!|transport_forwarding_and_contraction|::can_contract_jump_target(true, false, 1u64, false, false, true, false));
 
     // Diamond CFG: 0 -> {1, 2} -> 3; idom = [0, 0, 0, 0], rpo = [0, 1, 2, 3]; plus 1 -> 4 (idom[4]=1).
     let idom: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 1u64];
     let rpo: [u64; 5] = [0u64, 1u64, 2u64, 3u64, 4u64];
-    assert_true(|tfc|::dominates_in_tree(@idom[..], 0u64, 0u64, 4u64));
-    assert_true(|tfc|::dominates_in_tree(@idom[..], 0u64, 1u64, 4u64));
-    assert_true(!|tfc|::dominates_in_tree(@idom[..], 0u64, 2u64, 4u64));
-    assert_true(|tfc|::chk_intersect(@idom[..], @rpo[..], 4u64, 2u64) == 0u64);
-    assert_true(|tfc|::chk_intersect(@idom[..], @rpo[..], 4u64, 1u64) == 1u64);
+    assert_true(|transport_forwarding_and_contraction|::dominates_in_tree(@idom[..], 0u64, 0u64, 4u64));
+    assert_true(|transport_forwarding_and_contraction|::dominates_in_tree(@idom[..], 0u64, 1u64, 4u64));
+    assert_true(!|transport_forwarding_and_contraction|::dominates_in_tree(@idom[..], 0u64, 2u64, 4u64));
+    assert_true(|transport_forwarding_and_contraction|::chk_intersect(@idom[..], @rpo[..], 4u64, 2u64) == 0u64);
+    assert_true(|transport_forwarding_and_contraction|::chk_intersect(@idom[..], @rpo[..], 4u64, 1u64) == 1u64);
 }
 
 public machine test_csr_width_and_local_addr_propagation()
@@ -125,12 +157,26 @@ public machine test_csr_width_and_local_addr_propagation()
     mutable in_worklist: [bool8; 4] = [false, false, false, false];
     mutable worklist: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
 
-    |tfc|::propagate_zero_ext_widths_csr(4u64, @copy_offsets[..], @copy_targets[..], @mutable widths[..], @mutable in_worklist[..], @mutable worklist[..]);
+    |transport_forwarding_and_contraction|::propagate_zero_ext_widths_csr(
+        4u64,
+        @copy_offsets[..],
+        @copy_targets[..],
+        @mutable widths[..],
+        @mutable in_worklist[..],
+        @mutable worklist[..]
+    );
     assert_true(widths[0u64] == 1u64 && widths[1u64] == 2u64 && widths[2u64] == 1u64 && widths[3u64] == 1u64);
 
     // Zero (unknown) width must NOT propagate to narrow downstream vregs.
     mutable zero_widths: [u64; 4] = [0u64, 2u64, 8u64, 8u64];
-    |tfc|::propagate_zero_ext_widths_csr(4u64, @copy_offsets[..], @copy_targets[..], @mutable zero_widths[..], @mutable in_worklist[..], @mutable worklist[..]);
+    |transport_forwarding_and_contraction|::propagate_zero_ext_widths_csr(
+        4u64,
+        @copy_offsets[..],
+        @copy_targets[..],
+        @mutable zero_widths[..],
+        @mutable in_worklist[..],
+        @mutable worklist[..]
+    );
     assert_true(zero_widths[2u64] == 2u64 && zero_widths[3u64] == 2u64);
 
     // 2. Local address offset CSR BFS over 5 vregs and 2 slots:
@@ -138,32 +184,36 @@ public machine test_csr_width_and_local_addr_propagation()
     //    v1 = (slot 1, off 0) --+16-> v4 (non-SSA -> marks slot 1 escaped)
     //    v0 also conflicts with v1 if both feed a shared dst (tested next).
     let is_ssa: [bool8; 5] = [true, true, true, true, false];
-    let addr_offsets: [u64; 6] = [0u64, 1u64, 2u64, 3u64, 3u64, 3u64];
-    let addr_edges: [|tfc|::AddrEdge; 3] = [
-        |tfc|::AddrEdge { dst_vreg: 2u64, byte_delta: 8u64 },
-        |tfc|::AddrEdge { dst_vreg: 4u64, byte_delta: 16u64 },
-        |tfc|::AddrEdge { dst_vreg: 3u64, byte_delta: 4u64 }
+    let address_offsets: [u64; 6] = [0u64, 1u64, 2u64, 3u64, 3u64, 3u64];
+    let address_edges: [|transport_forwarding_and_contraction|::AddrEdge; 3] = [
+        |transport_forwarding_and_contraction|::AddrEdge { dst_vreg: 2u64, byte_delta: 8u64 },
+        |transport_forwarding_and_contraction|::AddrEdge { dst_vreg: 4u64, byte_delta: 16u64 },
+        |transport_forwarding_and_contraction|::AddrEdge { dst_vreg: 3u64, byte_delta: 4u64 }
     ];
-    let empty_addr: |tfc|::LocalAddrState = |tfc|::LocalAddrState { valid: false, slot_index: 0u64, byte_offset: 0u64 };
-    mutable local_addrs: [|tfc|::LocalAddrState; 5] = [
-        |tfc|::LocalAddrState { valid: true, slot_index: 0u64, byte_offset: 0u64 },
-        |tfc|::LocalAddrState { valid: true, slot_index: 1u64, byte_offset: 0u64 },
-        empty_addr,
-        empty_addr,
-        empty_addr
+    let empty_address: |transport_forwarding_and_contraction|::LocalAddrState = |transport_forwarding_and_contraction|::LocalAddrState {
+        valid: false,
+        slot_index: 0u64,
+        byte_offset: 0u64
+    };
+    mutable local_addrs: [|transport_forwarding_and_contraction|::LocalAddrState; 5] = [
+        |transport_forwarding_and_contraction|::LocalAddrState { valid: true, slot_index: 0u64, byte_offset: 0u64 },
+        |transport_forwarding_and_contraction|::LocalAddrState { valid: true, slot_index: 1u64, byte_offset: 0u64 },
+        empty_address,
+        empty_address,
+        empty_address
     ];
     mutable escaped: [bool8; 2] = [false, false];
-    mutable addr_worklist: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable address_worklist: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
 
-    |tfc|::propagate_local_addr_offsets_csr(
+    |transport_forwarding_and_contraction|::propagate_local_addr_offsets_csr(
         5u64,
         2u64,
         @is_ssa[..],
-        @addr_offsets[..],
-        @addr_edges[..],
+        @address_offsets[..],
+        @address_edges[..],
         @mutable local_addrs[..],
         @mutable escaped[..],
-        @mutable addr_worklist[..]
+        @mutable address_worklist[..]
     );
     assert_true(local_addrs[2u64].valid && local_addrs[2u64].slot_index == 0u64 && local_addrs[2u64].byte_offset == 8u64);
     assert_true(local_addrs[3u64].valid && local_addrs[3u64].slot_index == 0u64 && local_addrs[3u64].byte_offset == 12u64);
@@ -172,18 +222,18 @@ public machine test_csr_width_and_local_addr_propagation()
     // 3. Conflicting merges from slot 0 and slot 1 into v2 mark BOTH slots escaped.
     let ssa_all: [bool8; 3] = [true, true, true];
     let conf_offsets: [u64; 4] = [0u64, 1u64, 2u64, 2u64];
-    let conf_edges: [|tfc|::AddrEdge; 2] = [
-        |tfc|::AddrEdge { dst_vreg: 2u64, byte_delta: 0u64 },
-        |tfc|::AddrEdge { dst_vreg: 2u64, byte_delta: 0u64 }
+    let conf_edges: [|transport_forwarding_and_contraction|::AddrEdge; 2] = [
+        |transport_forwarding_and_contraction|::AddrEdge { dst_vreg: 2u64, byte_delta: 0u64 },
+        |transport_forwarding_and_contraction|::AddrEdge { dst_vreg: 2u64, byte_delta: 0u64 }
     ];
-    mutable conf_addrs: [|tfc|::LocalAddrState; 3] = [
-        |tfc|::LocalAddrState { valid: true, slot_index: 0u64, byte_offset: 0u64 },
-        |tfc|::LocalAddrState { valid: true, slot_index: 1u64, byte_offset: 0u64 },
-        empty_addr
+    mutable conf_addrs: [|transport_forwarding_and_contraction|::LocalAddrState; 3] = [
+        |transport_forwarding_and_contraction|::LocalAddrState { valid: true, slot_index: 0u64, byte_offset: 0u64 },
+        |transport_forwarding_and_contraction|::LocalAddrState { valid: true, slot_index: 1u64, byte_offset: 0u64 },
+        empty_address
     ];
     mutable conf_escaped: [bool8; 2] = [false, false];
     mutable conf_worklist: [u64; 3] = [0u64, 0u64, 0u64];
-    |tfc|::propagate_local_addr_offsets_csr(
+    |transport_forwarding_and_contraction|::propagate_local_addr_offsets_csr(
         3u64,
         2u64,
         @ssa_all[..],
@@ -197,14 +247,14 @@ public machine test_csr_width_and_local_addr_propagation()
 
     // 4. Malformed CSR span (edge_end > addr_edges.length) fails closed by marking slot escaped.
     let bad_offsets: [u64; 4] = [0u64, 9u64, 9u64, 9u64];
-    mutable bad_addrs: [|tfc|::LocalAddrState; 3] = [
-        |tfc|::LocalAddrState { valid: true, slot_index: 0u64, byte_offset: 0u64 },
-        empty_addr,
-        empty_addr
+    mutable bad_addrs: [|transport_forwarding_and_contraction|::LocalAddrState; 3] = [
+        |transport_forwarding_and_contraction|::LocalAddrState { valid: true, slot_index: 0u64, byte_offset: 0u64 },
+        empty_address,
+        empty_address
     ];
     mutable bad_escaped: [bool8; 2] = [false, false];
     mutable bad_worklist: [u64; 3] = [0u64, 0u64, 0u64];
-    |tfc|::propagate_local_addr_offsets_csr(
+    |transport_forwarding_and_contraction|::propagate_local_addr_offsets_csr(
         3u64,
         2u64,
         @ssa_all[..],

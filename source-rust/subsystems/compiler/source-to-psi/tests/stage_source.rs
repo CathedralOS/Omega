@@ -1044,7 +1044,7 @@ fn a_nominal_callback_uses_the_values_of_its_closed_trait_indices() {
         let errors = check("const N: u64", supplied, required, seven)
             .expect_err("unequal values cannot match");
         assert!(
-            errors.iter().any(|e| e
+            errors.iter().any(|diagnostic| diagnostic
                 .message
                 .contains("must satisfy the exact requirement of `Step`")),
             "{errors:?}"
@@ -1055,7 +1055,7 @@ fn a_nominal_callback_uses_the_values_of_its_closed_trait_indices() {
     let errors = check("T", "Key<8u64>", "Key<size()>", seven)
         .expect_err("a nested argument must match its value");
     assert!(
-        errors.iter().any(|e| e
+        errors.iter().any(|diagnostic| diagnostic
             .message
             .contains("must satisfy the exact requirement of `Step`")),
         "{errors:?}"
@@ -1068,7 +1068,9 @@ fn a_nominal_callback_uses_the_values_of_its_closed_trait_indices() {
     )
     .expect_err("matching spellings must still evaluate both arguments");
     assert!(
-        errors.iter().any(|e| e.message.contains("Trap")),
+        errors
+            .iter()
+            .any(|diagnostic| diagnostic.message.contains("Trap")),
         "{errors:?}"
     );
 }

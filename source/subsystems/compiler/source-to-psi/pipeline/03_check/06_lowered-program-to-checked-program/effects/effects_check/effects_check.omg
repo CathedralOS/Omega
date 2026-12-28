@@ -1,49 +1,49 @@
 // Unified entrypoints for all 4 `stage06_effects_check` modules:
 // `ceilings_and_crashes`, `fx_control`, `gs_regime`, and `operational`.
 
-use ceilings.omg as cc;
-use fx_control.omg as fx;
-use gs_regime.omg as gs;
-use operational.omg as op;
+use ceilings.omg;
+use fx_control.omg;
+use gs_regime.omg;
+use operational.omg;
 
 // 1. ceilings.omg
 public machine ec_make_ok_refusal(
-) -> |cc|::CeilingRefusal {
-    |cc|::make_ok_refusal()
+) -> |ceilings|::CeilingRefusal {
+    |ceilings|::make_ok_refusal()
 }
 
 // 2. fx_control.omg
 public machine ec_empty_fx_state(
-) -> |fx|::FxState {
-    |fx|::empty_fx_state()
+) -> |fx_control|::FxState {
+    |fx_control|::empty_fx_state()
 }
 
 public machine ec_join_fx_state(
-    existing: |fx|::FxState,
-    incoming: |fx|::FxState
-) -> |fx|::FxJoinResult {
-    |fx|::join_fx_state(existing, incoming)
+    existing: |fx_control|::FxState,
+    incoming: |fx_control|::FxState
+) -> |fx_control|::FxJoinResult {
+    |fx_control|::join_fx_state(existing, incoming)
 }
 
 // 3. gs_regime.omg
 public machine ec_toggle_gs(
     regime: u8
 ) -> u8 {
-    |gs|::toggle_gs(regime)
+    |gs_regime|::toggle_gs(regime)
 }
 
 public machine ec_join_gs(
     existing: u8,
     incoming: u8
 ) -> u8 {
-    |gs|::join_gs(existing, incoming)
+    |gs_regime|::join_gs(existing, incoming)
 }
 
 // 4. operational.omg
 public machine ec_has_reachable_normal_return(
     block_count: u64,
     entry_idx: u64,
-    blocks: @[|op|::OpEffectBlock],
+    blocks: @[|operational|::OpEffectBlock],
     succs: @[u32],
     reachable: @mutable [bool8],
     stack: @mutable [u32]
@@ -51,6 +51,7 @@ public machine ec_has_reachable_normal_return(
     requires block_count <=
     blocks.length
     requires block_count <= reachable.length
-    requires stack.length > 0u64 {
-    |op|::has_reachable_normal_return(block_count, entry_idx, blocks, succs, reachable, stack)
+    requires stack.length > 0u64
+{
+    |operational|::has_reachable_normal_return(block_count, entry_idx, blocks, succs, reachable, stack)
 }

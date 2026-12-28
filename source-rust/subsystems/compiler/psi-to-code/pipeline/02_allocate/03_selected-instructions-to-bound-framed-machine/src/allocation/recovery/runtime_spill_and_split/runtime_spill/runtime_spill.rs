@@ -98,13 +98,13 @@ pub(crate) enum VictimLineage {
 /// refused.
 pub(crate) fn is_scalar_float_scratch_def(
     function: &SelectedFunction,
-    inst: &selected_instructions::SelectedInstruction,
+    instruction: &selected_instructions::SelectedInstruction,
 ) -> bool {
     #[allow(
         clippy::wildcard_enum_match_arm,
         reason = "subset dispatch over full 595+ variant SelectedInstructionKind ISA catalog"
     )]
-    match inst.kind {
+    match instruction.kind {
         SelectedInstructionKind::ScalarFloatBinaryReg { .. }
         | SelectedInstructionKind::ScalarFloatUnaryReg { .. }
         | SelectedInstructionKind::NearestIeeeFloatArithmetic { .. }
@@ -128,7 +128,7 @@ pub(crate) fn is_scalar_float_scratch_def(
         | SelectedInstructionKind::Load32 { .. }
         | SelectedInstructionKind::CallScalar { .. }
         | SelectedInstructionKind::NormalizedForeignCall { .. } => true,
-        SelectedInstructionKind::PackedCopy128Reg => inst
+        SelectedInstructionKind::PackedCopy128Reg => instruction
             .operands
             .first()
             .and_then(|operand| function.virtual_register(operand.virtual_register))

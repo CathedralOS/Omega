@@ -2,7 +2,7 @@
 // Classifies structural token owners, aggregate token carriage, bundled core
 // synchronization operations, task lifecycle boundaries, and token ordering.
 
-use {sync_model}/token_wait.omg as tw;
+use {sync_model}/token_wait.omg;
 
 // Canonical owner tags for bundled Core synchronization and task declarations.
 public const OWNER_NONE: u8 = 0u8;
@@ -97,17 +97,17 @@ public machine token_kinds_for_owner(
     owner_tag: u8
 ) -> TokenKindList {
     transition {
-        owner_tag == OWNER_GUARD || owner_tag == OWNER_RELEASE_SEAL -> single_token_kind(|tw|::GUARD),
-        owner_tag == OWNER_OBLIGATION || owner_tag == OWNER_COMPLETION || owner_tag == OWNER_FULFILLMENT_SEAL -> single_token_kind(|tw|::OBLIGATION),
-        owner_tag == OWNER_CHANNEL_SENDER || owner_tag == OWNER_CLOSE_SEAL -> single_token_kind(|tw|::CHANNEL_SENDER),
-        owner_tag == OWNER_CHANNEL_RECEIVER || owner_tag == OWNER_RECEIVER_CLOSE_SEAL -> single_token_kind(|tw|::CHANNEL_RECEIVER),
+        owner_tag == OWNER_GUARD || owner_tag == OWNER_RELEASE_SEAL -> single_token_kind(|token_wait|::GUARD),
+        owner_tag == OWNER_OBLIGATION || owner_tag == OWNER_COMPLETION || owner_tag == OWNER_FULFILLMENT_SEAL -> single_token_kind(|token_wait|::OBLIGATION),
+        owner_tag == OWNER_CHANNEL_SENDER || owner_tag == OWNER_CLOSE_SEAL -> single_token_kind(|token_wait|::CHANNEL_SENDER),
+        owner_tag == OWNER_CHANNEL_RECEIVER || owner_tag == OWNER_RECEIVER_CLOSE_SEAL -> single_token_kind(|token_wait|::CHANNEL_RECEIVER),
         owner_tag == OWNER_CHANNEL -> TokenKindList {
                 count: 2u8,
-                first: |tw|::CHANNEL_SENDER,
-                second: |tw|::CHANNEL_RECEIVER
+                first: |token_wait|::CHANNEL_SENDER,
+                second: |token_wait|::CHANNEL_RECEIVER
             },
-        owner_tag == OWNER_PERMIT || owner_tag == OWNER_CAPACITY_SEAL -> single_token_kind(|tw|::PERMIT),
-        owner_tag == OWNER_INTERRUPT_MASK_GUARD -> single_token_kind(|tw|::INTERRUPT_MASK_GUARD),
+        owner_tag == OWNER_PERMIT || owner_tag == OWNER_CAPACITY_SEAL -> single_token_kind(|token_wait|::PERMIT),
+        owner_tag == OWNER_INTERRUPT_MASK_GUARD -> single_token_kind(|token_wait|::INTERRUPT_MASK_GUARD),
         _ -> empty_token_kinds()
     }
 }
@@ -135,14 +135,14 @@ public machine kind_rank(
     kind: u64
 ) -> u8 {
     transition {
-        kind == |tw|::GUARD -> 0u8,
-        kind == |tw|::OBLIGATION -> 1u8,
-        kind == |tw|::CHANNEL_SENDER -> 2u8,
-        kind == |tw|::CHANNEL_RECEIVER -> 3u8,
-        kind == |tw|::PERMIT -> 4u8,
-        kind == |tw|::INTERRUPT_MASK_GUARD -> 5u8,
-        kind == |tw|::TASK_COMPLETION -> 6u8,
-        kind == |tw|::WORKER_CAPACITY -> 7u8,
+        kind == |token_wait|::GUARD -> 0u8,
+        kind == |token_wait|::OBLIGATION -> 1u8,
+        kind == |token_wait|::CHANNEL_SENDER -> 2u8,
+        kind == |token_wait|::CHANNEL_RECEIVER -> 3u8,
+        kind == |token_wait|::PERMIT -> 4u8,
+        kind == |token_wait|::INTERRUPT_MASK_GUARD -> 5u8,
+        kind == |token_wait|::TASK_COMPLETION -> 6u8,
+        kind == |token_wait|::WORKER_CAPACITY -> 7u8,
         _ -> 255u8
     }
 }

@@ -200,11 +200,11 @@ public machine published_exclusion_span_eq(
 public machine publish_behavior_exclusions_span_batch(
     pool: @[u8],
     authored: @[AuthoredBehaviorExclusionSpan],
-    out: @mutable [PublishedBehaviorExclusionSpan]
+    output: @mutable [PublishedBehaviorExclusionSpan]
 ) -> PublishBatchResult {
-    let outcome: PublishBatchResult = match authored.length > out.length || !validate_span_loop(pool, authored, 0u64) {
+    let outcome: PublishBatchResult = match authored.length > output.length || !validate_span_loop(pool, authored, 0u64) {
         true -> PublishBatchResult { ok: false, count: 0u64 },
-        false -> copy_span_loop(pool, authored, out, 0u64)
+        false -> copy_span_loop(pool, authored, output, 0u64)
     };
     outcome
 
@@ -361,11 +361,11 @@ machine copy_published_exclusions_loop(
 machine union_incoming_exclusions_loop(
     pool: @[u8],
     incoming: @[PublishedBehaviorExclusionSpan],
-    out: @mutable [PublishedBehaviorExclusionSpan],
+    output: @mutable [PublishedBehaviorExclusionSpan],
     index: u64,
     written: u64
 ) -> PublishBatchResult
-    requires index <= incoming.length && written <= out.length
+    requires index <= incoming.length && written <= output.length
     terminates by incoming.length - index
 {
     let outcome: PublishBatchResult = match index < incoming.length {
@@ -381,14 +381,14 @@ machine union_incoming_exclusions_loop(
             match !valid_tag || !valid_service {
                 true -> PublishBatchResult { ok: false, count: 0u64 },
                 false ->
-                    match exclusion_present_in_slice(pool, @out[0u64..written], written, @item, 0u64) {
-                        true -> union_incoming_exclusions_loop(pool, incoming, out, index + 1u64, written),
+                    match exclusion_present_in_slice(pool, @output[0u64..written], written, @item, 0u64) {
+                        true -> union_incoming_exclusions_loop(pool, incoming, output, index + 1u64, written),
                         false ->
-                            match written < out.length {
+                            match written < output.length {
                                 false -> PublishBatchResult { ok: false, count: 0u64 },
                                 true -> {
-                                    out[written] = item;
-                                    union_incoming_exclusions_loop(pool, incoming, out, index + 1u64, written + 1u64)
+                                    output[written] = item;
+                                    union_incoming_exclusions_loop(pool, incoming, output, index + 1u64, written + 1u64)
                                 }
                             }
                     }
@@ -406,15 +406,15 @@ public machine merge_behavior_exclusions_union(
     existing: @[PublishedBehaviorExclusionSpan],
     existing_count: u64,
     incoming: @[PublishedBehaviorExclusionSpan],
-    out: @mutable [PublishedBehaviorExclusionSpan]
+    output: @mutable [PublishedBehaviorExclusionSpan]
 ) -> PublishBatchResult
     requires existing_count <= existing.length
 {
-    let selected_outcome: PublishBatchResult = match existing_count > out.length {
+    let selected_outcome: PublishBatchResult = match existing_count > output.length {
         true -> PublishBatchResult { ok: false, count: 0u64 },
         false -> {
-            copy_published_exclusions_loop(existing, out, existing_count, 0u64);
-            let outcome: PublishBatchResult = union_incoming_exclusions_loop(pool, incoming, out, 0u64, existing_count);
+            copy_published_exclusions_loop(existing, output, existing_count, 0u64);
+            let outcome: PublishBatchResult = union_incoming_exclusions_loop(pool, incoming, output, 0u64, existing_count);
             outcome
         }
     };

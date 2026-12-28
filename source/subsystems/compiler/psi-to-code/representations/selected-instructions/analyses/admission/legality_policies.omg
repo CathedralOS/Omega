@@ -113,20 +113,20 @@ machine all_units_in_caller_saved(
     offset: u64,
     bits: UnitBitset128,
     sorted_caller_saved: @[u16],
-    cs_len: u64
+    cs_length: u64
 ) -> bool8
     requires offset <= byte_length
     terminates by byte_length - offset
 {
-    let outcome: bool8 = match (start > all_units.length || byte_length > all_units.length - start || cs_len > sorted_caller_saved.length) {
+    let outcome: bool8 = match (start > all_units.length || byte_length > all_units.length - start || cs_length > sorted_caller_saved.length) {
         true -> false,
         false -> {
             match (offset >= byte_length) {
                 true -> true,
                 false -> {
-                    match (!unit_in_bitset128(bits, sorted_caller_saved, cs_len, all_units[start + offset])) {
+                    match (!unit_in_bitset128(bits, sorted_caller_saved, cs_length, all_units[start + offset])) {
                         true -> false,
-                        false -> all_units_in_caller_saved(all_units, start, byte_length, offset + 1u64, bits, sorted_caller_saved, cs_len)
+                        false -> all_units_in_caller_saved(all_units, start, byte_length, offset + 1u64, bits, sorted_caller_saved, cs_length)
                     }
                 }
             }
@@ -173,20 +173,20 @@ public machine select_frameless_leaf_caller_saved_views(
 
 machine select_caller_saved_loop(
     views: @[|avail|::RegisterViewDesc],
-    view_len: u64,
+    view_length: u64,
     index: u64,
     all_units: @[u16],
     bits: UnitBitset128,
     sorted_caller_saved: @[u16],
-    cs_len: u64,
-    out_views: @mutable [u16],
-    out_len: u64
+    cs_length: u64,
+    output_views: @mutable [u16],
+    output_length: u64
 ) -> PolicyViewsResult
-    requires index <= view_len && view_len <= views.length
-    terminates by view_len - index
+    requires index <= view_length && view_length <= views.length
+    terminates by view_length - index
 {
-    let outcome: PolicyViewsResult = match (index >= view_len) {
-        true -> PolicyViewsResult { ok: true, count: out_len },
+    let outcome: PolicyViewsResult = match (index >= view_length) {
+        true -> PolicyViewsResult { ok: true, count: output_length },
         false -> {
             let value: |avail|::RegisterViewDesc = views[index];
             let keep: bool8 = value.allocatable && all_units_in_caller_saved(
@@ -196,19 +196,30 @@ machine select_caller_saved_loop(
                 0u64,
                 bits,
                 sorted_caller_saved,
-                cs_len
-            ) && all_units_in_caller_saved(all_units, value.write_units_start, value.write_units_len, 0u64, bits, sorted_caller_saved, cs_len);
+                cs_length
+            ) && all_units_in_caller_saved(all_units, value.write_units_start, value.write_units_len, 0u64, bits, sorted_caller_saved, cs_length);
             match (keep) {
                 true -> {
-                    match (out_len >= out_views.length) {
+                    match (output_length >= output_views.length) {
                         true -> PolicyViewsResult { ok: false, count: 0u64 },
                         false -> {
-                            out_views[out_len] = value.id;
-                            select_caller_saved_loop(views, view_len, index + 1u64, all_units, bits, sorted_caller_saved, cs_len, out_views, out_len + 1u64)
+                            output_views[output_length] = value.id;
+                            select_caller_saved_loop(
+                                views,
+                                view_length,
+                                index + 1u64,
+                                all_units,
+                                bits,
+                                sorted_caller_saved,
+                                cs_length,
+                                output_views,
+                                output_length + 1u64
+                            )
                         }
                     }
                 },
-                false -> select_caller_saved_loop(views, view_len, index + 1u64, all_units, bits, sorted_caller_saved, cs_len, out_views, out_len)
+                false ->
+                    select_caller_saved_loop(views, view_length, index + 1u64, all_units, bits, sorted_caller_saved, cs_length, output_views, output_length)
             }
         }
     };
@@ -248,26 +259,26 @@ machine units_disjoint_from_reserved_and_owner(
     byte_length: u64,
     offset: u64,
     reserved: @[u16],
-    reserved_len: u64,
+    reserved_length: u64,
     owner_units: @[u16],
     owner_u_start: u64,
-    owner_u_len: u64
+    owner_u_length: u64
 ) -> bool8
     requires offset <= byte_length
     terminates by byte_length - offset
 {
-    let outcome: bool8 = match (start > all_units.length || byte_length > all_units.length - start || reserved_len > reserved.length || owner_u_start > owner_units.length
-            || owner_u_len > owner_units.length - owner_u_start) {
+    let outcome: bool8 = match (start > all_units.length || byte_length > all_units.length - start || reserved_length > reserved.length || owner_u_start > owner_units.length
+            || owner_u_length > owner_units.length - owner_u_start) {
         true -> false,
         false -> {
             match (offset >= byte_length) {
                 true -> true,
                 false -> {
                     let unit_value: u16 = all_units[start + offset];
-                    match (|avail|::binary_search_u16(reserved, reserved_len, unit_value) || slice_contains_u16(
+                    match (|avail|::binary_search_u16(reserved, reserved_length, unit_value) || slice_contains_u16(
                             owner_units,
                             owner_u_start,
-                            owner_u_len,
+                            owner_u_length,
                             0u64,
                             unit_value
                         )) {
@@ -279,10 +290,10 @@ machine units_disjoint_from_reserved_and_owner(
                                 byte_length,
                                 offset + 1u64,
                                 reserved,
-                                reserved_len,
+                                reserved_length,
                                 owner_units,
                                 owner_u_start,
-                                owner_u_len
+                                owner_u_length
                             )
                     }
                 }
@@ -338,21 +349,21 @@ public machine select_views_withholding_owner(
 
 machine select_withholding_owner_loop(
     views: @[|avail|::RegisterViewDesc],
-    view_len: u64,
+    view_length: u64,
     index: u64,
     all_units: @[u16],
     reserved: @[u16],
-    reserved_len: u64,
+    reserved_length: u64,
     owner_u_start: u64,
-    owner_u_len: u64,
-    out_views: @mutable [u16],
-    out_len: u64
+    owner_u_length: u64,
+    output_views: @mutable [u16],
+    output_length: u64
 ) -> PolicyViewsResult
-    requires index <= view_len && view_len <= views.length
-    terminates by view_len - index
+    requires index <= view_length && view_length <= views.length
+    terminates by view_length - index
 {
-    let outcome: PolicyViewsResult = match (index >= view_len) {
-        true -> PolicyViewsResult { ok: true, count: out_len },
+    let outcome: PolicyViewsResult = match (index >= view_length) {
+        true -> PolicyViewsResult { ok: true, count: output_length },
         false -> {
             let value: |avail|::RegisterViewDesc = views[index];
             let keep: bool8 = value.allocatable && units_disjoint_from_reserved_and_owner(
@@ -361,38 +372,38 @@ machine select_withholding_owner_loop(
                 value.units_len,
                 0u64,
                 reserved,
-                reserved_len,
+                reserved_length,
                 all_units,
                 owner_u_start,
-                owner_u_len
+                owner_u_length
             ) && units_disjoint_from_reserved_and_owner(
                 all_units,
                 value.write_units_start,
                 value.write_units_len,
                 0u64,
                 reserved,
-                reserved_len,
+                reserved_length,
                 all_units,
                 owner_u_start,
-                owner_u_len
+                owner_u_length
             );
             match (keep) {
                 true -> {
-                    match (out_len >= out_views.length) {
+                    match (output_length >= output_views.length) {
                         true -> PolicyViewsResult { ok: false, count: 0u64 },
                         false -> {
-                            out_views[out_len] = value.id;
+                            output_views[output_length] = value.id;
                             select_withholding_owner_loop(
                                 views,
-                                view_len,
+                                view_length,
                                 index + 1u64,
                                 all_units,
                                 reserved,
-                                reserved_len,
+                                reserved_length,
                                 owner_u_start,
-                                owner_u_len,
-                                out_views,
-                                out_len + 1u64
+                                owner_u_length,
+                                output_views,
+                                output_length + 1u64
                             )
                         }
                     }
@@ -400,15 +411,15 @@ machine select_withholding_owner_loop(
                 false ->
                     select_withholding_owner_loop(
                         views,
-                        view_len,
+                        view_length,
                         index + 1u64,
                         all_units,
                         reserved,
-                        reserved_len,
+                        reserved_length,
                         owner_u_start,
-                        owner_u_len,
-                        out_views,
-                        out_len
+                        owner_u_length,
+                        output_views,
+                        output_length
                     )
             }
         }

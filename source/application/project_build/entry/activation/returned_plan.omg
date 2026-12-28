@@ -1,7 +1,7 @@
 // Commit the executed product and settings before the caller reuses its
 // activation buffers. Keep the source selection and any registered rows.
 // Only the planner can validate the resulting manifest for a target.
-use {system}/virtual_memory/virtual_memory.omg as os_vm;
+use {system}/virtual_memory/virtual_memory.omg;
 use activation/receiver_inputs.omg as receiver;
 use activation/returned_product.omg as product;
 use activation/returned_settings.omg as settings_read;
@@ -15,7 +15,7 @@ public machine apply(
     manifest: @mutable |planner|::ParsedBuildManifest,
     manifest_buffers: @mutable |planner|::DynamicManifestBuffers
 ) -> bool8
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let outcome: bool8 = match result {
         |receiver|::Invocation::Completed { receiver_type, root_id, destination, proof, tests_disabled, optimization_slots, settings as read_settings } -> {
@@ -55,7 +55,7 @@ machine retain_settings(
     manifest: @mutable |planner|::ParsedBuildManifest,
     manifest_buffers: @mutable |planner|::DynamicManifestBuffers
 ) -> bool8
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let x86_ok: bool8 = match read_settings.has_x86_claim {
         false -> true,
@@ -155,7 +155,7 @@ machine retain_settings(
         manifest: @mutable |planner|::ParsedBuildManifest,
         manifest_buffers: @mutable |planner|::DynamicManifestBuffers
     ) -> |planner|::TextAppendResult
-        reaches |os_vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
     {
         transition span.length == 0u64 || span.offset > source_text.length || span.length > source_text.length - span.offset {
             true -> |planner|::TextAppendResult { .. },
@@ -187,7 +187,7 @@ machine retain_product(
     manifest: @mutable |planner|::ParsedBuildManifest,
     manifest_buffers: @mutable |planner|::DynamicManifestBuffers
 ) -> bool8
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let kind: u8 = product_kind(destination);
     let size: u64 = match destination {

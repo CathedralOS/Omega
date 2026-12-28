@@ -1,5 +1,5 @@
 // Ported from:
-use {omega}/language/core/collections/byte_observation.omg as byte_obs;
+use {omega}/language/core/collections/byte_observation.omg;
 //   - source-rust/subsystems/interpreter/host/src/execution/host_imports/topology.rs
 //   - source-rust/subsystems/interpreter/host/src/execution/host_imports/wasm/intrinsics.rs
 //
@@ -181,29 +181,29 @@ public data LinuxTopologyReadResult [copy] {
 
 machine bytes_match_at_loop(
     haystack: @[u8],
-    hay_pos: u64,
+    hay_position: u64,
     needle: @[u8],
-    needle_pos: u64
+    needle_position: u64
 ) -> bool8
-    requires hay_pos <= haystack.length
-    requires needle_pos <= needle.length
-    terminates by needle.length - needle_pos
+    requires hay_position <= haystack.length
+    requires needle_position <= needle.length
+    terminates by needle.length - needle_position
 {
     let outcome: bool8 = match {
-        needle_pos >= needle.length -> true,
-        needle.length - needle_pos >= 8u64 && haystack.length - hay_pos >= 8u64 ->
-            match |byte_obs|::load_u64_le(haystack, hay_pos) == |byte_obs|::load_u64_le(needle, needle_pos) {
-                true -> bytes_match_at_loop(haystack, hay_pos + 8u64, needle, needle_pos + 8u64),
+        needle_position >= needle.length -> true,
+        needle.length - needle_position >= 8u64 && haystack.length - hay_position >= 8u64 ->
+            match |byte_observation|::load_u64_le(haystack, hay_position) == |byte_observation|::load_u64_le(needle, needle_position) {
+                true -> bytes_match_at_loop(haystack, hay_position + 8u64, needle, needle_position + 8u64),
                 false -> false
             },
-        needle.length - needle_pos >= 4u64 && haystack.length - hay_pos >= 4u64 ->
-            match |byte_obs|::load_u32_le(haystack, hay_pos) == |byte_obs|::load_u32_le(needle, needle_pos) {
-                true -> bytes_match_at_loop(haystack, hay_pos + 4u64, needle, needle_pos + 4u64),
+        needle.length - needle_position >= 4u64 && haystack.length - hay_position >= 4u64 ->
+            match |byte_observation|::load_u32_le(haystack, hay_position) == |byte_observation|::load_u32_le(needle, needle_position) {
+                true -> bytes_match_at_loop(haystack, hay_position + 4u64, needle, needle_position + 4u64),
                 false -> false
             },
-        hay_pos >= haystack.length -> false,
-        haystack[hay_pos] != needle[needle_pos] -> false,
-        _ -> bytes_match_at_loop(haystack, hay_pos + 1u64, needle, needle_pos + 1u64)
+        hay_position >= haystack.length -> false,
+        haystack[hay_position] != needle[needle_position] -> false,
+        _ -> bytes_match_at_loop(haystack, hay_position + 1u64, needle, needle_position + 1u64)
     };
     outcome
 }
@@ -221,18 +221,18 @@ machine bytes_eq(
 machine all_ascii_digits_range_loop(
     bytes: @[u8],
     cursor: u64,
-    end_pos: u64
+    end_position: u64
 ) -> bool8
-    requires end_pos <= bytes.length
-    requires cursor <= end_pos
-    terminates by end_pos - cursor
+    requires end_position <= bytes.length
+    requires cursor <= end_position
+    terminates by end_position - cursor
 {
-    let outcome: bool8 = match cursor >= end_pos {
+    let outcome: bool8 = match cursor >= end_position {
         true -> true,
         false -> {
             let byte: u8 = bytes[cursor];
             match byte >= 48u8 && byte <= 57u8 {
-                true -> all_ascii_digits_range_loop(bytes, cursor + 1u64, end_pos),
+                true -> all_ascii_digits_range_loop(bytes, cursor + 1u64, end_position),
                 false -> false
             }
         }
@@ -510,8 +510,8 @@ public machine identity_contains_substring(
             match (needle.length > haystack.length) {
                 true -> false,
                 false -> {
-                    let max_start: u64 = haystack.length - needle.length;
-                    let limit: u64 = max_start + 1u64;
+                    let maximum_start: u64 = haystack.length - needle.length;
+                    let limit: u64 = maximum_start + 1u64;
                     contains_substring_loop(haystack, needle, 0u64, limit)
                 }
             }
@@ -627,15 +627,22 @@ public machine admit_topology_import(
     structural_accesses: @[u8],
     param_order: @[u8]
 ) -> TopologyAdmitResult {
-    let op_entry: u8 = select_topology_operation(input.target_profile, input.locator_kind, library_or_object, symbol_or_export, elf_version, decl_identity);
-    let outcome: TopologyAdmitResult = match (op_entry == TOPO_OP_NONE) {
+    let operation_entry: u8 = select_topology_operation(
+        input.target_profile,
+        input.locator_kind,
+        library_or_object,
+        symbol_or_export,
+        elf_version,
+        decl_identity
+    );
+    let outcome: TopologyAdmitResult = match (operation_entry == TOPO_OP_NONE) {
         true -> TopologyAdmitResult {
                 status: TOPO_ADMIT_NOT_APPLICABLE,
                 operation: TOPO_OP_NONE,
                 ..
             },
         false -> {
-            let contract_ok: bool8 = match op_entry == TOPO_OP_DARWIN_SYSCTL_BY_NAME {
+            let contract_ok: bool8 = match operation_entry == TOPO_OP_DARWIN_SYSCTL_BY_NAME {
                 true ->
                     input.result_kind == TOPO_RESULT_I32 && scalar_params.length == 2u64 && scalar_params[0u64] == TOPO_SCALAR_U64 && scalar_params[1u64] == TOPO_SCALAR_U64
                         && structural_accesses.length == 3u64 && structural_accesses[0u64] == TOPO_ACCESS_SHARED_BORROW && structural_accesses[1u64] == TOPO_ACCESS_MUTABLE_BORROW
@@ -643,37 +650,37 @@ public machine admit_topology_import(
                         && param_order[1u64] == TOPO_PARAM_STRUCTURAL && param_order[2u64] == TOPO_PARAM_STRUCTURAL && param_order[3u64] == TOPO_PARAM_SCALAR
                         && param_order[4u64] == TOPO_PARAM_SCALAR && input.has_primary_layout && input.primary_layout_bytes >= 1u64,
                 false ->
-                    match op_entry == TOPO_OP_DARWIN_SYSCONF || op_entry == TOPO_OP_LINUX_SYSCONF {
+                    match operation_entry == TOPO_OP_DARWIN_SYSCONF || operation_entry == TOPO_OP_LINUX_SYSCONF {
                         true ->
                             input.result_kind == TOPO_RESULT_I64 && scalar_params.length == 1u64 && scalar_params[0u64] == TOPO_SCALAR_I32 && structural_accesses.length == 0u64
                                 && param_order.length == 1u64 && param_order[0u64] == TOPO_PARAM_SCALAR,
                         false ->
-                            match op_entry == TOPO_OP_LINUX_TOPOLOGY_OPEN {
+                            match operation_entry == TOPO_OP_LINUX_TOPOLOGY_OPEN {
                                 true ->
                                     input.result_kind == TOPO_RESULT_I32 && scalar_params.length == 1u64 && scalar_params[0u64] == TOPO_SCALAR_I32
                                         && structural_accesses.length == 1u64 && structural_accesses[0u64] == TOPO_ACCESS_SHARED_BORROW && param_order.length == 2u64
                                         && param_order[0u64] == TOPO_PARAM_STRUCTURAL && param_order[1u64] == TOPO_PARAM_SCALAR && input.has_primary_layout
                                         && input.primary_layout_bytes == LINUX_TOPOLOGY_PATH_BYTES,
                                 false ->
-                                    match op_entry == TOPO_OP_LINUX_TOPOLOGY_READ {
+                                    match operation_entry == TOPO_OP_LINUX_TOPOLOGY_READ {
                                         true ->
                                             input.result_kind == TOPO_RESULT_I64 && scalar_params.length == 2u64 && scalar_params[0u64] == TOPO_SCALAR_I32
                                                 && scalar_params[1u64] == TOPO_SCALAR_U64 && structural_accesses.length == 1u64 && structural_accesses[0u64] == TOPO_ACCESS_MUTABLE_BORROW
                                                 && param_order.length == 3u64 && param_order[0u64] == TOPO_PARAM_SCALAR && param_order[1u64] == TOPO_PARAM_STRUCTURAL
                                                 && param_order[2u64] == TOPO_PARAM_SCALAR && input.has_primary_layout && input.primary_layout_bytes == LINUX_TOPOLOGY_READ_BYTES,
                                         false ->
-                                            match op_entry == TOPO_OP_LINUX_TOPOLOGY_CLOSE {
+                                            match operation_entry == TOPO_OP_LINUX_TOPOLOGY_CLOSE {
                                                 true ->
                                                     input.result_kind == TOPO_RESULT_I32 && scalar_params.length == 1u64 && scalar_params[0u64] == TOPO_SCALAR_I32
                                                         && structural_accesses.length == 0u64 && param_order.length == 1u64 && param_order[0u64] == TOPO_PARAM_SCALAR,
                                                 false ->
-                                                    match op_entry == TOPO_OP_DARWIN_SET_QOS_CLASS_SELF {
+                                                    match operation_entry == TOPO_OP_DARWIN_SET_QOS_CLASS_SELF {
                                                         true ->
                                                             input.result_kind == TOPO_RESULT_I32 && scalar_params.length == 2u64 && scalar_params[0u64] == TOPO_SCALAR_U32
                                                                 && scalar_params[1u64] == TOPO_SCALAR_I32 && structural_accesses.length == 0u64
                                                                 && param_order.length == 2u64 && param_order[0u64] == TOPO_PARAM_SCALAR && param_order[1u64] == TOPO_PARAM_SCALAR,
                                                         false ->
-                                                            match op_entry == TOPO_OP_WINDOWS_GET_SYSTEM_INFO {
+                                                            match operation_entry == TOPO_OP_WINDOWS_GET_SYSTEM_INFO {
                                                                 true ->
                                                                     input.result_kind == TOPO_RESULT_UNIT && scalar_params.length == 0u64 && structural_accesses.length == 1u64
                                                                         && structural_accesses[0u64] == TOPO_ACCESS_MUTABLE_BORROW && param_order.length == 1u64
@@ -693,12 +700,17 @@ public machine admit_topology_import(
                     }
             };
             match (contract_ok && input.exact_foreign_call_valid) {
-                true -> TopologyAdmitResult {
+                true ->
+                    TopologyAdmitResult {
                         status: TOPO_ADMIT_OK,
-                        operation: op_entry,
-                        needs_storage_arg0: topology_storage_needs_arg0(op_entry)
+                        operation: operation_entry,
+                        needs_storage_arg0: topology_storage_needs_arg0(operation_entry)
                     },
-                false -> TopologyAdmitResult { status: TOPO_ADMIT_ERR_CONTRACT, operation: op_entry, .. }
+                false -> TopologyAdmitResult {
+                        status: TOPO_ADMIT_ERR_CONTRACT,
+                        operation: operation_entry,
+                        ..
+                    }
             }
         }
     };
@@ -794,35 +806,35 @@ public machine query_darwin_sysctl_fallback(
 
 machine topo_write_le_u64_loop(
     value: u64,
-    out: @mutable [u8],
+    output_buffer: @mutable [u8],
     offset: u64,
     remaining: u64
 )
     terminates by remaining
 {
-    match (remaining == 0u64 || offset >= out.length) {
+    match (remaining == 0u64 || offset >= output_buffer.length) {
         true -> {},
         false -> {
-            out[offset] = (value % 256u64) as u8;
-            topo_write_le_u64_loop(value / 256u64, out, offset + 1u64, remaining - 1u64)
+            output_buffer[offset] = (value % 256u64) as u8;
+            topo_write_le_u64_loop(value / 256u64, output_buffer, offset + 1u64, remaining - 1u64)
         }
     };
 }
 
 machine topo_read_le_u64_loop(
     bytes: @[u8],
-    end_pos: u64,
+    end_position: u64,
     remaining: u64,
     accumulator: u64
 ) -> u64
     terminates by remaining
 {
-    let outcome: u64 = match (remaining == 0u64 || end_pos == 0u64 || end_pos > bytes.length || accumulator > 72057594037927935u64) {
+    let outcome: u64 = match (remaining == 0u64 || end_position == 0u64 || end_position > bytes.length || accumulator > 72057594037927935u64) {
         true -> accumulator,
         false -> {
-            let prev: u64 = end_pos - 1u64;
-            let right: u64 = bytes[prev] as u64;
-            topo_read_le_u64_loop(bytes, prev, remaining - 1u64, accumulator * 256u64 + right)
+            let previous: u64 = end_position - 1u64;
+            let right: u64 = bytes[previous] as u64;
+            topo_read_le_u64_loop(bytes, previous, remaining - 1u64, accumulator * 256u64 + right)
         }
     };
     outcome

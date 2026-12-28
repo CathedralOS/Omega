@@ -3,15 +3,15 @@ use {bootstrap_common}/byte_buffer.omg as shared_buffer;
 use {bootstrap_host_process}/host_process.omg as shared_process;
 use {compiler_cases}/alpha_seed.omg;
 use {compiler_cases}/buffer.omg as byte_buffer;
-use {compiler_cases}/sources.omg as source_lib;
-use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
-use {omega}/language/core/authority/process_authority.omg as proc_auth;
-use {omega}/language/core/process/program_launch.omg as launch_auth;
-use {system}/console/console.omg as stdout_svc;
-use {system}/console/stderr.omg as stderr_svc;
+use {compiler_cases}/sources.omg;
+use {omega}/language/core/authority/filesystem_authority.omg;
+use {omega}/language/core/authority/process_authority.omg;
+use {omega}/language/core/process/program_launch.omg;
+use {system}/console/console.omg;
+use {system}/console/stderr.omg;
 use {system}/time/time_host.omg;
 use {system}/virtual_memory/pages.omg;
-use {system}/virtual_memory/virtual_memory.omg as vm;
+use {system}/virtual_memory/virtual_memory.omg;
 
 // Subprocess watchdog execution, environment helpers, `xtask source-closure`
 // packing, and Beta/Gamma shell reconstruction helpers.
@@ -67,12 +67,12 @@ machine from_shared_buffer(
 
 machine from_shared_read(
     outcome: |shared_buffer|::ReadFileOutcome
-) -> |source_lib|::ReadFileOutcome
+) -> |sources|::ReadFileOutcome
     reaches none
 {
-    let converted: |source_lib|::ReadFileOutcome = match outcome {
-        |shared_buffer|::ReadFileOutcome::Ok { buffer } -> |source_lib|::ReadFileOutcome::Ok { buffer: from_shared_buffer(move buffer) },
-        |shared_buffer|::ReadFileOutcome::Failed { buffer } -> |source_lib|::ReadFileOutcome::Failed { buffer: from_shared_buffer(move buffer) }
+    let converted: |sources|::ReadFileOutcome = match outcome {
+        |shared_buffer|::ReadFileOutcome::Ok { buffer } -> |sources|::ReadFileOutcome::Ok { buffer: from_shared_buffer(move buffer) },
+        |shared_buffer|::ReadFileOutcome::Failed { buffer } -> |sources|::ReadFileOutcome::Failed { buffer: from_shared_buffer(move buffer) }
     };
     converted
 }
@@ -92,24 +92,24 @@ machine from_shared_read_as_grow(
 public machine write_stdout_slice(
     message: @[u8]
 )
-    reaches |proc_auth|::StandardOutput
+    reaches |process_authority|::StandardOutput
 {
-    _ = |stdout_svc|::Console::write_stdout_bytes(message);
+    _ = |console|::Console::write_stdout_bytes(message);
 }
 
 public machine write_stderr_slice(
     message: @[u8]
 )
-    reaches |proc_auth|::StandardError
+    reaches |process_authority|::StandardError
 {
-    _ = |stderr_svc|::ErrorConsole::write_stderr_bytes(message);
+    _ = |stderr|::ErrorConsole::write_stderr_bytes(message);
 }
 
 machine write_refusal_field(
     label: @[u8],
     value: u64
 )
-    reaches |proc_auth|::StandardError
+    reaches |process_authority|::StandardError
 {
     mutable digits: [u8; 24];
     let count: u64 = |byte_buffer|::encode_decimal(value, @mutable digits);
@@ -120,7 +120,7 @@ machine write_refusal_field(
 public machine report_refusal(
     detail: |wire_frames|::CompilerRefusal
 )
-    reaches |proc_auth|::StandardError
+    reaches |process_authority|::StandardError
 {
     match detail.ok {
         false -> {},
@@ -150,7 +150,7 @@ public machine report_refusal(
 machine write_stdout_u64(
     value: u64
 )
-    reaches |vm|::OsPageMemory + |proc_auth|::StandardOutput
+    reaches |virtual_memory|::OsPageMemory + |process_authority|::StandardOutput
     crashes? Trap
     crashes? Abort
 {
@@ -175,7 +175,7 @@ machine write_stdout_u64(
 
 machine open_empty_buffer(
 ) -> |byte_buffer|::ByteBuffer
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort
 {
@@ -206,15 +206,15 @@ public machine page_round_up_4k(
 
 public machine open_sized_host_file(
     path: @[u8]
-) -> |source_lib|::ReadFileOutcome
+) -> |sources|::ReadFileOutcome
     blocks?
     terminates?
-    reaches |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+    reaches |virtual_memory|::OsPageMemory + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
     crashes? Trap
     crashes? Abort
 {
-    let outcome: |source_lib|::ReadFileOutcome = match |shared_buffer|::buffer_open(4096u64) {
-        |shared_buffer|::BufferOpenOutcome::Failed -> |source_lib|::ReadFileOutcome::Failed { buffer: open_empty_buffer() },
+    let outcome: |sources|::ReadFileOutcome = match |shared_buffer|::buffer_open(4096u64) {
+        |shared_buffer|::BufferOpenOutcome::Failed -> |sources|::ReadFileOutcome::Failed { buffer: open_empty_buffer() },
         |shared_buffer|::BufferOpenOutcome::Ok { buffer as initial_buffer } -> {
             let shared_outcome: |shared_buffer|::ReadFileOutcome = blocks? |shared_buffer|::read_host_file_exact(path, move initial_buffer);
             from_shared_read(move shared_outcome)
@@ -226,10 +226,10 @@ public machine open_sized_host_file(
 public machine read_sized_host_file(
     path: @[u8],
     output: |byte_buffer|::ByteBuffer
-) -> |source_lib|::ReadFileOutcome
+) -> |sources|::ReadFileOutcome
     blocks?
     terminates?
-    reaches |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+    reaches |virtual_memory|::OsPageMemory + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
     crashes? Trap
     crashes? Abort
 {
@@ -242,7 +242,7 @@ public machine read_argument_into(
     output: |byte_buffer|::ByteBuffer
 ) -> ArgumentOutcome
     terminates?
-    reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments
+    reaches |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments
     crashes? Trap
     crashes? Abort
 {
@@ -259,7 +259,7 @@ public machine env_var(
     output: |byte_buffer|::ByteBuffer
 ) -> EnvVarOutcome
     terminates?
-    reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments
+    reaches |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments
     crashes? Trap
     crashes? Abort
 {
@@ -279,7 +279,7 @@ public machine env_seconds(
     default_seconds: u64
 ) -> EnvSecondsOutcome
     terminates?
-    reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |proc_auth|::StandardError
+    reaches |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |process_authority|::StandardError
     crashes? Trap
     crashes? Abort
 {
@@ -339,7 +339,7 @@ public machine run_process(
 ) -> ProcessRunOutcome
     blocks?
     terminates?
-    reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+    reaches |virtual_memory|::OsPageMemory + |program_launch|::ProgramLaunch + |time_host|::TimeHost
     crashes? Trap
     crashes? Abort
 {
@@ -375,7 +375,7 @@ public machine run_process(
 
 machine failed_launch(
 ) -> ProcessRunOutcome
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort
 {
@@ -399,7 +399,7 @@ public machine run_alpha(
 ) -> ProcessRunOutcome
     blocks?
     terminates?
-    reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+    reaches |virtual_memory|::OsPageMemory + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |process_authority|::ProcessArguments + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
     crashes? Trap
     crashes? Abort
 {
@@ -442,7 +442,7 @@ public machine run_artifact(
 ) -> ProcessRunOutcome
     blocks?
     terminates?
-    reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+    reaches |virtual_memory|::OsPageMemory + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |process_authority|::ProcessArguments + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
     crashes? Trap
     crashes? Abort
 {
@@ -461,11 +461,11 @@ public machine run_artifact(
                 },
                 EnvVarOutcome::Present { buffer as root } -> {
                     let result: ProcessRunOutcome = match blocks? read_sized_host_file(executable, open_empty_buffer()) {
-                        |source_lib|::ReadFileOutcome::Failed { buffer } -> {
+                        |sources|::ReadFileOutcome::Failed { buffer } -> {
                             |byte_buffer|::buffer_close(move buffer);
                             failed_launch()
                         },
-                        |source_lib|::ReadFileOutcome::Ok { buffer as program } -> {
+                        |sources|::ReadFileOutcome::Ok { buffer as program } -> {
                             let dir: @[u8] = |pages|::as_slice::<u8>(@root.run);
                             let tape: @[u8] = |pages|::as_slice::<u8>(@program.run);
                             let run: ProcessRunOutcome = match root.length <= dir.length && program.length <= tape.length {
@@ -496,7 +496,7 @@ public machine run_watched(
 ) -> ProcessRunOutcome
     blocks?
     terminates?
-    reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+    reaches |virtual_memory|::OsPageMemory + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |process_authority|::StandardOutput + |process_authority|::StandardError + |process_authority|::ProcessArguments + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
     crashes? Trap
     crashes? Abort
 {
@@ -568,14 +568,14 @@ public machine evaluate_with_watchdog(
 ) -> ProcessRunOutcome
     blocks?
     terminates?
-    reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+    reaches |virtual_memory|::OsPageMemory + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |process_authority|::StandardOutput + |process_authority|::StandardError + |process_authority|::ProcessArguments + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
     crashes? Trap
     crashes? Abort
 {
     let selected_outcome: ProcessRunOutcome = match |byte_buffer|::buffer_open(directory.length +| 32u64) {
         |byte_buffer|::BufferOpenOutcome::Failed -> blocks? fail_watchdog_blocking(),
         |byte_buffer|::BufferOpenOutcome::Ok { buffer as path_init } ->
-            match |source_lib|::join_path(directory, "gamma.tape", move path_init) {
+            match |sources|::join_path(directory, "gamma.tape", move path_init) {
                 |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> {
                     |byte_buffer|::buffer_close(move kept_buffer);
                     blocks? fail_watchdog_blocking()
@@ -630,7 +630,7 @@ public machine evaluate_with_watchdog(
     machine fail_watchdog_blocking(
     ) -> ProcessRunOutcome
         blocks?
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort
     {
@@ -653,7 +653,7 @@ public machine resolve_xtask_binary(
 ) -> |byte_buffer|::BufferGrowOutcome
     blocks?
     terminates?
-    reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |fs_auth|::FilesystemMetadataQuery
+    reaches |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |filesystem_authority|::FilesystemMetadataQuery
     crashes? Trap
     crashes? Abort
 {
@@ -672,7 +672,7 @@ public machine find_sh_executable(
 ) -> |byte_buffer|::BufferGrowOutcome
     blocks?
     terminates?
-    reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |fs_auth|::FilesystemMetadataQuery
+    reaches |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |filesystem_authority|::FilesystemMetadataQuery
     crashes? Trap
     crashes? Abort
 {
@@ -680,10 +680,10 @@ public machine find_sh_executable(
     let outcome: |byte_buffer|::BufferGrowOutcome = match is_windows {
         false -> blocks? push_sh_blocking(move output, "/bin/sh"),
         true ->
-            match blocks? |source_lib|::host_path_exists("C:\\Program Files\\Git\\bin\\sh.exe") {
+            match blocks? |sources|::host_path_exists("C:\\Program Files\\Git\\bin\\sh.exe") {
                 true -> blocks? push_sh_blocking(move output, "C:\\Program Files\\Git\\bin\\sh.exe"),
                 false ->
-                    match blocks? |source_lib|::host_path_exists("C:\\Program Files\\Git\\usr\\bin\\sh.exe") {
+                    match blocks? |sources|::host_path_exists("C:\\Program Files\\Git\\usr\\bin\\sh.exe") {
                         true -> blocks? push_sh_blocking(move output, "C:\\Program Files\\Git\\usr\\bin\\sh.exe"),
                         false -> blocks? push_sh_blocking(move output, "sh.exe")
                     }
@@ -696,7 +696,7 @@ public machine find_sh_executable(
         text: @[u8]
     ) -> |byte_buffer|::BufferGrowOutcome
         blocks?
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort
     {
@@ -713,7 +713,7 @@ public machine pack_source_closure(
 ) -> |byte_buffer|::BufferGrowOutcome
     blocks?
     terminates?
-    reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+    reaches |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
     crashes? Trap
     crashes? Abort
 {
@@ -738,7 +738,7 @@ machine push_repo_env_entry(
 ) -> |byte_buffer|::BufferGrowOutcome
     blocks?
     terminates?
-    reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |fs_auth|::FilesystemMetadataQuery
+    reaches |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |filesystem_authority|::FilesystemMetadataQuery
     crashes? Trap
     crashes? Abort
 {
@@ -817,7 +817,7 @@ public machine run_shell_script(
 ) -> bool8
     blocks?
     terminates?
-    reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |proc_auth|::ProcessArguments + |fs_auth|::FilesystemMetadataQuery
+    reaches |virtual_memory|::OsPageMemory + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |process_authority|::ProcessArguments + |filesystem_authority|::FilesystemMetadataQuery
     crashes? Trap
     crashes? Abort
 {
@@ -910,7 +910,7 @@ public machine run_shell_script(
     machine finish_shell_outcome(
         outcome: ProcessRunOutcome
     ) -> bool8
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort
     {
@@ -927,7 +927,7 @@ public machine run_shell_script(
     ) -> |byte_buffer|::BufferGrowOutcome
         requires position <= arg.length
         terminates by arg.length - position
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort
     {
@@ -943,7 +943,7 @@ public machine run_shell_script(
         ) -> |byte_buffer|::BufferGrowOutcome
             requires position <= arg.length
             terminates by arg.length - position
-            reaches |vm|::OsPageMemory
+            reaches |virtual_memory|::OsPageMemory
             crashes? Trap
             crashes? Abort
             requires position < arg.length
@@ -962,7 +962,7 @@ public machine run_shell_script(
             ) -> |byte_buffer|::BufferGrowOutcome
                 requires position <= arg.length
                 terminates by arg.length - position
-                reaches |vm|::OsPageMemory
+                reaches |virtual_memory|::OsPageMemory
                 crashes? Trap
                 crashes? Abort
                 requires position < arg.length
@@ -987,7 +987,7 @@ public machine run_shell_script(
     ) -> |byte_buffer|::BufferGrowOutcome
         requires arg_index <= extra_args.length
         terminates by extra_args.length - arg_index
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort
     {
@@ -1003,7 +1003,7 @@ public machine run_shell_script(
         ) -> |byte_buffer|::BufferGrowOutcome
             requires arg_index <= extra_args.length
             terminates by extra_args.length - arg_index
-            reaches |vm|::OsPageMemory
+            reaches |virtual_memory|::OsPageMemory
             crashes? Trap
             crashes? Abort
             requires arg_index < extra_args.length
@@ -1021,7 +1021,7 @@ public machine run_shell_script(
             ) -> |byte_buffer|::BufferGrowOutcome
                 requires arg_index <= extra_args.length
                 terminates by extra_args.length - arg_index
-                reaches |vm|::OsPageMemory
+                reaches |virtual_memory|::OsPageMemory
                 crashes? Trap
                 crashes? Abort
                 requires arg_index < extra_args.length
@@ -1040,7 +1040,7 @@ public machine run_shell_script(
         extra_args: @[@[u8]],
         buffer: |byte_buffer|::ByteBuffer
     ) -> |byte_buffer|::BufferGrowOutcome
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort
     {
@@ -1073,7 +1073,7 @@ public machine reconstruct_beta_and_gamma(
 ) -> bool8
     blocks?
     terminates?
-    reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |proc_auth|::ProcessArguments + |fs_auth|::FilesystemMetadataQuery + |proc_auth|::StandardOutput
+    reaches |virtual_memory|::OsPageMemory + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |process_authority|::ProcessArguments + |filesystem_authority|::FilesystemMetadataQuery + |process_authority|::StandardOutput
     crashes? Trap
     crashes? Abort
 {
@@ -1119,7 +1119,7 @@ public machine host_remove_file(
     path: @[u8]
 ) -> bool8
     blocks?
-    reaches |fs_auth|::FilesystemNamespaceMutation
+    reaches |filesystem_authority|::FilesystemNamespaceMutation
 {
     blocks? |shared_process|::remove_file_path(path)
 }
@@ -1129,7 +1129,7 @@ public machine host_remove_dir_all(
 ) -> bool8
     blocks?
     terminates?
-    reaches |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery
+    reaches |virtual_memory|::OsPageMemory + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataQuery
 {
     blocks? |shared_process|::remove_dir_all_path(path)
 }
@@ -1139,7 +1139,7 @@ public machine host_rename(
     to_path: @[u8]
 ) -> bool8
     blocks?
-    reaches |fs_auth|::FilesystemNamespaceMutation
+    reaches |filesystem_authority|::FilesystemNamespaceMutation
 {
     blocks? |shared_process|::rename_host_path(from_path, to_path)
 }
@@ -1151,14 +1151,14 @@ public machine write_host_file_atomic(
 ) -> bool8
     blocks?
     terminates?
-    reaches |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+    reaches |virtual_memory|::OsPageMemory + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
     crashes? Trap
     crashes? Abort
 {
     let outcome: bool8 = match |byte_buffer|::buffer_open(directory.length +| file_name.length +| 32u64) {
         |byte_buffer|::BufferOpenOutcome::Failed -> false,
         |byte_buffer|::BufferOpenOutcome::Ok { buffer as target_init } ->
-            match |source_lib|::join_path(directory, file_name, move target_init) {
+            match |sources|::join_path(directory, file_name, move target_init) {
                 |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> {
                     |byte_buffer|::buffer_close(move kept);
                     false
@@ -1184,7 +1184,7 @@ public machine write_host_file_atomic(
                                         true -> {
                                             let pending_slice: @[u8] = @pending_raw[0..pending_path.length];
                                             let target_slice: @[u8] = @target_raw[0..target_path.length];
-                                            match blocks? |source_lib|::write_host_file(pending_slice, bytes) {
+                                            match blocks? |sources|::write_host_file(pending_slice, bytes) {
                                                 false -> false,
                                                 true ->
                                                     match blocks? host_rename(pending_slice, target_slice) {
@@ -1211,7 +1211,7 @@ public machine write_host_file_atomic(
         target_path: @|byte_buffer|::ByteBuffer,
         output: |byte_buffer|::ByteBuffer
     ) -> |byte_buffer|::BufferGrowOutcome
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort
     {
@@ -1233,14 +1233,14 @@ public machine pack_source_closure_in_dir(
 ) -> |byte_buffer|::BufferGrowOutcome
     blocks?
     terminates?
-    reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+    reaches |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
     crashes? Trap
     crashes? Abort
 {
     let outcome: |byte_buffer|::BufferGrowOutcome = match |byte_buffer|::buffer_open(work_dir.length +| leaf_name.length +| 16u64) {
         |byte_buffer|::BufferOpenOutcome::Failed -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output },
         |byte_buffer|::BufferOpenOutcome::Ok { buffer as path_init } ->
-            match |source_lib|::join_path(work_dir, leaf_name, move path_init) {
+            match |sources|::join_path(work_dir, leaf_name, move path_init) {
                 |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_path } -> {
                     |byte_buffer|::buffer_close(move kept_path);
                     |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output }

@@ -20,14 +20,14 @@ machine build(builder: @mutable BuildPlan) {
 }
 ";
 
-fn stage(name: &str, main: &str) -> TemporaryDirectory {
-    project::stage(name, &[("build.omg", BUILD), ("main.omg", main)])
+fn stage(name: &str, main_source: &str) -> TemporaryDirectory {
+    project::stage(name, &[("build.omg", BUILD), ("main.omg", main_source)])
 }
 
 #[test]
 fn fixed_array_extents_keep_the_selected_constant_and_generic_parameter_distinct() {
     for (width, accepted) in [(2, true), (2048, false)] {
-        let main = format!(
+        let main_source = format!(
             r#"
 use unrelated.omg;
 use vector.omg;
@@ -40,7 +40,7 @@ machine main() {{
         let scratch = project::stage(
             "array-extent-owner",
             &[
-                ("main.omg", main.as_str()),
+                ("main.omg", main_source.as_str()),
                 ("unrelated.omg", "public const N: u64 = 2048;"),
                 (
                     "vector.omg",
@@ -66,7 +66,7 @@ public machine pair() -> Vector<u8, 2> {
 /// element of the backing array on both Psi and native execution.
 #[test]
 fn explicit_fixed_array_views_establish_length_and_write_backing_across_positions() {
-    let main = r#"
+    let main_source = r#"
 data SharedHolder<'a> { view: @'a [u8]; }
 data MutHolder<'a> { view: @'a mutable [u8]; }
 data Packet { bytes: [u8; 38]; }
@@ -192,7 +192,10 @@ public machine main() crashes? Trap {
     machine wrong() crashes Trap { crash Trap; }
 }
 "#;
-    observations::assert_silent_return(|| stage("array-views-positions", main), &["build.omg"]);
+    observations::assert_silent_return(
+        || stage("array-views-positions", main_source),
+        &["build.omg"],
+    );
 }
 
 /// Symbolic const-generic extents (`const N: u64`) establish `view.length == N`
@@ -255,7 +258,7 @@ public machine main() crashes? Trap {
 
     // Negative twins: out-of-bounds `view[N]` on concrete and const-generic views,
     // and subrange `bytes[..37]` against `requires buffer.length == 38`.
-    for (name, main, expected_error) in [
+    for (name, main_source, expected_error) in [
         (
             "concrete-oob",
             "public machine main() { mutable bytes: [u8; 38]; let view: @[u8] = @bytes[..]; let _x: u8 = view[38]; }",
@@ -295,7 +298,7 @@ public machine main() {
             "cannot prove",
         ),
     ] {
-        let scratch = stage(name, main);
+        let scratch = stage(name, main_source);
         let (output, report) = observations::run(&scratch, &["run"], &["build.omg"]);
         assert!(!output.status.success(), "{name}: {report}");
         assert!(
@@ -331,7 +334,7 @@ public machine main() crashes? Trap {
         &["build.omg"],
     );
 
-    for (name, main, expected_error) in [
+    for (name, main_source, expected_error) in [
         (
             "zero-length-index",
             "public machine main() { let empty: [u8; 0] = []; let view: @[u8] = @empty[..]; let _x: u8 = view[0]; }",
@@ -350,7 +353,7 @@ public machine main() { _ = escape(); }",
             "Storage for `bytes` does not outlive the call",
         ),
     ] {
-        let scratch = stage(name, main);
+        let scratch = stage(name, main_source);
         let (output, report) = observations::run(&scratch, &["run"], &["build.omg"]);
         assert!(!output.status.success(), "{name}: {report}");
         assert!(
@@ -365,7 +368,7 @@ public machine main() { _ = escape(); }",
 /// `length(@bytes)` does not infer a slice element type from an array borrow.
 #[test]
 fn generic_slice_call_infers_element_type_from_explicit_array_view() {
-    let main = r#"
+    let main_source = r#"
 machine length<T>(items: @[T]) -> u64 {
     items.length
 }
@@ -386,7 +389,10 @@ public machine main() crashes? Trap {
     machine wrong() crashes Trap { crash Trap; }
 }
 "#;
-    observations::assert_silent_return(|| stage("array-views-generic-infer", main), &["build.omg"]);
+    observations::assert_silent_return(
+        || stage("array-views-generic-infer", main_source),
+        &["build.omg"],
+    );
 
     let negative = r#"
 machine length<T>(items: @[T]) -> u64 { items.length }
@@ -504,8 +510,8 @@ public machine main() { mutable bytes: [u8; 4] = [1u8, 2u8, 3u8, 4u8]; _ = bad(@
         ),
     ];
 
-    for (name, main, expected_hint) in cases {
-        let scratch = stage(name, main);
+    for (name, main_source, expected_hint) in cases {
+        let scratch = stage(name, main_source);
         let (output, report) = observations::run(&scratch, &["run"], &["build.omg"]);
         assert!(!output.status.success(), "{name}: {report}");
         assert!(
@@ -519,7 +525,7 @@ public machine main() { mutable bytes: [u8; 4] = [1u8, 2u8, 3u8, 4u8]; _ = bad(@
 /// mutable view cannot be formed through a shared ancestor.
 #[test]
 fn fixed_array_view_access_discipline_rejects_mutable_upgrades() {
-    for (name, main, expected_error) in [
+    for (name, main_source, expected_error) in [
         (
             "bare-range-to-mut-param",
             "machine take(items: @mutable [u8]) {}
@@ -545,7 +551,7 @@ public machine main() { let bytes: [u8; 4] = [1u8, 2u8, 3u8, 4u8]; take(@mutable
             "a mutable array view requires exclusive access to writable backing",
         ),
     ] {
-        let scratch = stage(name, main);
+        let scratch = stage(name, main_source);
         let (output, report) = observations::run(&scratch, &["run"], &["build.omg"]);
         assert!(!output.status.success(), "{name}: {report}");
         assert!(
@@ -557,7 +563,7 @@ public machine main() { let bytes: [u8; 4] = [1u8, 2u8, 3u8, 4u8]; take(@mutable
 
 #[test]
 fn indexed_field_view_reborrows_after_selecting_a_helper_result_or_fallback() {
-    let main = r#"
+    let main_source = r#"
 data Name { bytes: [u8; 4]; length: u64; }
 data Row { key: Name; }
 data Table { rows: [Row; 2]; count: u64; }
@@ -596,11 +602,11 @@ public machine main() crashes? Trap {
 }
 "#;
     observations::assert_silent_return(
-        || stage("selected-indexed-field-view", main),
+        || stage("selected-indexed-field-view", main_source),
         &["build.omg"],
     );
 
-    let full = main
+    let full = main_source
         .replace(
             r#"machine name(key: @Name) -> @[u8] {
     transition key.length <= 4 {
@@ -621,7 +627,7 @@ public machine main() crashes? Trap {
         &["build.omg"],
     );
 
-    for source in [main, full.as_str()] {
+    for source in [main_source, full.as_str()] {
         let disjoint = source
             .replace("table: @Table", "table: @mutable Table")
             .replace("show(@table,", "show(@mutable table,")
@@ -643,7 +649,7 @@ public machine main() crashes? Trap {
 
 #[test]
 fn returned_window_keeps_the_indexed_outer_field_across_an_erased_inner_index() {
-    let main = r#"
+    let main_source = r#"
 data Label { bytes: [u8; 2]; length: u64; }
 data Labels { entries: [Label; 2]; selected: u64; }
 data Row { labels: Labels; }
@@ -696,11 +702,11 @@ public machine main()
 }
 "#;
     observations::assert_silent_return(
-        || stage("nested-indexed-field-window", main),
+        || stage("nested-indexed-field-window", main_source),
         &["build.omg"],
     );
 
-    let held = main
+    let held = main_source
         .replace("rows: @[Row]", "rows: @mutable [Row]")
         .replace("first(@rows", "first(@mutable rows")
         .replace(
@@ -731,7 +737,7 @@ public machine main()
 fn mutable_view_reborrows_as_shared_after_recursive_transfer() {
     // The back edge carries the mutable view into another block. Each read
     // lends that same backing to a shared parameter, then mutation continues.
-    let main = r#"
+    let main_source = r#"
 machine head(input: @[u16]) -> u16 {
     transition input.length > 0 { true -> (input[0]), false -> 0 }
 }
@@ -755,7 +761,7 @@ machine main() crashes? Trap {
 }
 "#;
     observations::assert_silent_return(
-        || stage("array-view-reborrow-after-transfer", main),
+        || stage("array-view-reborrow-after-transfer", main_source),
         &["build.omg"],
     );
 }

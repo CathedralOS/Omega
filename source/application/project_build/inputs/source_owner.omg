@@ -11,17 +11,17 @@ use {compiler_build_inputs_anonymous_owner}/selected_files.omg as selected;
 use {build_input_trees}/staged_output_tree.omg as tree;
 use {pm_bundled_build_store}/member.omg;
 use {source_admission}/custody.omg;
-use {omega_source}/source.omg as src;
-use {wire}/hashes/digest_encoder.omg as dde;
-use {omega}/language/core/authority/filesystem_authority.omg as auth;
+use {omega_source}/source.omg as source_tools;
+use {wire}/hashes/digest_encoder.omg;
+use {omega}/language/core/authority/filesystem_authority.omg;
 use {omega}/language/core/authority/process_authority.omg as process;
 use commands/packages/toolchain_snapshot.omg;
-use {system}/virtual_memory/dynamic_buffer.omg as db;
-use {system}/virtual_memory/virtual_memory.omg as vm;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
 
 public data Workspace {
     snapshot: |selected|::Selection;
-    encoder: |dde|::DomainDigestEncoder;
+    encoder: |digest_encoder|::DomainDigestEncoder;
 }
 
 // The installed inventory is sorted by relative path. Removing the same
@@ -74,7 +74,7 @@ machine default_build(
     rows: @[|tree|::TreeEntryRef],
     revision_rows: @mutable [[u8; 32]],
     revision_count: @mutable u64,
-    encoder: @mutable |dde|::DomainDigestEncoder,
+    encoder: @mutable |digest_encoder|::DomainDigestEncoder,
     buffer: @mutable [u8]
 ) -> bool8 {
     let slot: |tree|::LookupResult = |tree|::lookup_entry(rows, bytes, "defaults/build.omg");
@@ -84,11 +84,11 @@ machine default_build(
             let entry: |tree|::TreeEntryRef = rows[slot.index];
             let start: u64 = entry.payload_start;
             let size: u64 = entry.payload_len;
-            let offset: u64 = |src|::append_bytes(buffer, 0, @|custody|::DEFAULT_BUILD_PATH[..]);
+            let offset: u64 = |source_tools|::append_bytes(buffer, 0, @|custody|::DEFAULT_BUILD_PATH[..]);
             match {
                 entry.kind != |tree|::ENTRY_FILE || start > bytes.length || size > bytes.length - start -> false,
                 offset != |custody|::DEFAULT_BUILD_PATH.length || offset > buffer.length || size > buffer.length - offset -> false,
-                |src|::append_bytes(buffer, offset, @bytes[start..start + size]) != offset + size -> false,
+                |source_tools|::append_bytes(buffer, offset, @bytes[start..start + size]) != offset + size -> false,
                 _ -> {
                     mutable encoded: [u8; 128];
                     mutable starts: [u64; 1];
@@ -121,9 +121,9 @@ machine run_default_build_with_scratch(
     core: |owner|::OwnerDigestResult,
     revision_rows: @mutable [[u8; 32]],
     revision_count: @mutable u64,
-    encoder: @mutable |dde|::DomainDigestEncoder
+    encoder: @mutable |digest_encoder|::DomainDigestEncoder
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let outcome: bool8 = match core.status == |owner|::ANON_OWNER_OK && |owner|::retain_revision_in_slice(revision_rows, revision_count, core.digest) {
         false -> false,
@@ -137,22 +137,29 @@ machine run_default_build_allocated(
     rows: @[|tree|::TreeEntryRef],
     revision_rows: @mutable [[u8; 32]],
     revision_count: @mutable u64,
-    encoder: @mutable |dde|::DomainDigestEncoder
+    encoder: @mutable |digest_encoder|::DomainDigestEncoder
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: bool8 = match |db|::allocate::<u8>(1048576u64) {
-        |db|::CreateOutcome::Failed -> false,
-        |db|::CreateOutcome::Ok { buffer } ->
-            match |db|::resize_zeroed::<u8>(move buffer, 1048576u64) {
-                |db|::GrowOutcome::Failed { buffer as unchanged } -> {
-                    |db|::release::<u8>(move unchanged);
+    let outcome: bool8 = match |dynamic_buffer|::allocate::<u8>(1048576u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> false,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer } ->
+            match |dynamic_buffer|::resize_zeroed::<u8>(move buffer, 1048576u64) {
+                |dynamic_buffer|::GrowOutcome::Failed { buffer as unchanged } -> {
+                    |dynamic_buffer|::release::<u8>(move unchanged);
                     false
                 },
-                |db|::GrowOutcome::Ok { buffer as sized } -> {
-                    mutable scratch_bytes: |db|::DynamicBuffer<u8> = move sized;
-                    let saved: bool8 = default_build(bytes, rows, revision_rows, revision_count, encoder, |db|::as_mut_slice::<u8>(@mutable scratch_bytes));
-                    |db|::release::<u8>(move scratch_bytes);
+                |dynamic_buffer|::GrowOutcome::Ok { buffer as sized } -> {
+                    mutable scratch_bytes: |dynamic_buffer|::DynamicBuffer<u8> = move sized;
+                    let saved: bool8 = default_build(
+                        bytes,
+                        rows,
+                        revision_rows,
+                        revision_count,
+                        encoder,
+                        |dynamic_buffer|::as_mut_slice::<u8>(@mutable scratch_bytes)
+                    );
+                    |dynamic_buffer|::release::<u8>(move scratch_bytes);
                     saved
                 }
             }
@@ -163,12 +170,12 @@ machine run_default_build_allocated(
 machine begin(
     library: @mutable |bundled|::Workspace,
     library_buffers: @mutable |bundled|::WorkspaceBuffers,
-    library_bytes: @mutable |db|::DynamicBuffer<u8>,
+    library_bytes: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
     workspace: @mutable Workspace,
     revision_rows: @mutable [[u8; 32]],
     revision_count: @mutable u64
 ) -> bool8
-    reaches |vm|::OsPageMemory + |process|::ProcessArguments + |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration
+    reaches |virtual_memory|::OsPageMemory + |process|::ProcessArguments + |process|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration
     blocks?
     terminates?
 {
@@ -183,20 +190,20 @@ machine begin(
     );
     let outcome: bool8 = match opened {
         |toolchain_snapshot|::Snapshot::Verified { count, used,.. } -> {
-            let records_view: @[|member|::Entry] = |db|::as_slice::<|member|::Entry>(@library_buffers.audit.records);
+            let records_view: @[|member|::Entry] = |dynamic_buffer|::as_slice::<|member|::Entry>(@library_buffers.audit.records);
             match {
                 used > library_bytes.length || count > records_view.length -> false,
-                !core_entries(@|db|::as_slice::<u8>(@$library_bytes)[..used], @records_view[..count], @mutable workspace.snapshot, 0) -> false,
+                !core_entries(@|dynamic_buffer|::as_slice::<u8>(@$library_bytes)[..used], @records_view[..count], @mutable workspace.snapshot, 0) -> false,
                 workspace.snapshot.count > workspace.snapshot.rows.length -> false,
                 _ -> {
                     let rows: @[|tree|::TreeEntryRef] = @workspace.snapshot.rows[..workspace.snapshot.count];
                     let core: |owner|::OwnerDigestResult = |owner|::core_snapshot_identity(
                         @mutable workspace.encoder,
-                        @|db|::as_slice::<u8>(@$library_bytes)[..used],
+                        @|dynamic_buffer|::as_slice::<u8>(@$library_bytes)[..used],
                         rows
                     );
                     let saved: bool8 = run_default_build_with_scratch(
-                        @|db|::as_slice::<u8>(@$library_bytes)[..used],
+                        @|dynamic_buffer|::as_slice::<u8>(@$library_bytes)[..used],
                         rows,
                         core,
                         revision_rows,
@@ -292,7 +299,7 @@ public machine direct(
     workspace: @mutable Workspace,
     verbose: bool8
 ) -> Capture
-    reaches |vm|::OsPageMemory + |process|::ProcessArguments + |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration
+    reaches |virtual_memory|::OsPageMemory + |process|::ProcessArguments + |process|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration
     blocks?
     terminates?
 {
@@ -316,16 +323,16 @@ machine direct_with_library_bytes(
     workspace: @mutable Workspace,
     used: u64
 ) -> Capture
-    reaches |vm|::OsPageMemory + |process|::ProcessArguments + |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration
+    reaches |virtual_memory|::OsPageMemory + |process|::ProcessArguments + |process|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration
     blocks?
     terminates?
 {
-    let outcome: Capture = match |db|::allocate_zeroed::<u8>(0u64) {
-        |db|::CreateOutcome::Failed -> Capture::Refused,
-        |db|::CreateOutcome::Ok { buffer } -> {
-            mutable library_bytes: |db|::DynamicBuffer<u8> = move buffer;
+    let outcome: Capture = match |dynamic_buffer|::allocate_zeroed::<u8>(0u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> Capture::Refused,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer } -> {
+            mutable library_bytes: |dynamic_buffer|::DynamicBuffer<u8> = move buffer;
             let captured: Capture = blocks? direct_with_slice(executable, inputs, inputs_pool, library, @mutable library_bytes, workspace, used);
-            |db|::release::<u8>(move library_bytes);
+            |dynamic_buffer|::release::<u8>(move library_bytes);
             captured
         }
     };
@@ -337,11 +344,11 @@ machine direct_with_slice(
     inputs: |sources|::ProductView,
     inputs_pool: @[u8],
     library: @mutable |bundled|::Workspace,
-    library_bytes: @mutable |db|::DynamicBuffer<u8>,
+    library_bytes: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
     workspace: @mutable Workspace,
     used: u64
 ) -> Capture
-    reaches |vm|::OsPageMemory + |process|::ProcessArguments + |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration
+    reaches |virtual_memory|::OsPageMemory + |process|::ProcessArguments + |process|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration
     blocks?
     terminates?
 {
@@ -356,11 +363,11 @@ machine direct_with_revisions(
     inputs: |sources|::ProductView,
     inputs_pool: @[u8],
     library: @mutable |bundled|::Workspace,
-    library_bytes: @mutable |db|::DynamicBuffer<u8>,
+    library_bytes: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
     workspace: @mutable Workspace,
     used: u64
 ) -> Capture
-    reaches |vm|::OsPageMemory + |process|::ProcessArguments + |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration
+    reaches |virtual_memory|::OsPageMemory + |process|::ProcessArguments + |process|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration
     blocks?
     terminates?
 {

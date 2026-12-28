@@ -2184,9 +2184,9 @@ mod intern_index_tests {
         assert_eq!(pool.intern(TypeKind::Int, 0, 64, 0), TypeId::U64);
 
         let mut data_ids = Vec::new();
-        for sym in 1..=150u32 {
-            let id = pool.intern_data(sym);
-            assert_eq!(pool.intern_data(sym), id);
+        for symbol in 1..=150u32 {
+            let id = pool.intern_data(symbol);
+            assert_eq!(pool.intern_data(symbol), id);
             data_ids.push(id);
         }
         for (i, &id) in data_ids.iter().enumerate() {
@@ -2194,10 +2194,10 @@ mod intern_index_tests {
         }
 
         let tuple_a = pool.intern_tuple(&[TypeId::U64, data_ids[0], TypeId::BOOL]);
-        let arg_len_after_first = pool.arguments.len();
+        let argument_length_after_first = pool.arguments.len();
         let tuple_b = pool.intern_tuple(&[TypeId::U64, data_ids[0], TypeId::BOOL]);
         assert_eq!(tuple_a, tuple_b);
-        assert_eq!(pool.arguments.len(), arg_len_after_first);
+        assert_eq!(pool.arguments.len(), argument_length_after_first);
 
         let machine_a = pool.intern_machine(&[data_ids[1], TypeId::U32], TypeId::U64);
         let machine_b = pool.intern_machine(&[data_ids[1], TypeId::U32], TypeId::U64);
@@ -2358,15 +2358,16 @@ mod intern_index_tests {
     fn type_pool_slice_backed_interning_avoids_argument_growth_on_hits_and_matches_rebuild() {
         let mut pool = TypePool::new();
         let tuple = pool.intern_tuple(&[TypeId::U32, TypeId::BOOL, TypeId::STR]);
-        let generic_inst = pool.intern_generic_instance(77, &[TypeId::U64.raw(), tuple.raw()]);
-        let mach = pool.intern_machine(&[generic_inst, TypeId::I32], TypeId::BOOL);
+        let generic_instance_type =
+            pool.intern_generic_instance(77, &[TypeId::U64.raw(), tuple.raw()]);
+        let mach = pool.intern_machine(&[generic_instance_type, TypeId::I32], TypeId::BOOL);
         let empty_tuple = pool.intern_tuple(&[]);
         let empty_mach = pool.intern_machine(&[], TypeId::UNIT);
-        let arg_len = pool.arguments.len();
+        let argument_length = pool.arguments.len();
 
         // Repeated hits must not touch `arguments` even across bucket grows.
-        for sym in 1..=200u32 {
-            let _ = pool.intern_data(sym);
+        for symbol in 1..=200u32 {
+            let _ = pool.intern_data(symbol);
         }
         assert_eq!(
             pool.intern_tuple(&[TypeId::U32, TypeId::BOOL, TypeId::STR]),
@@ -2374,15 +2375,15 @@ mod intern_index_tests {
         );
         assert_eq!(
             pool.intern_generic_instance(77, &[TypeId::U64.raw(), tuple.raw()]),
-            generic_inst
+            generic_instance_type
         );
         assert_eq!(
-            pool.intern_machine(&[generic_inst, TypeId::I32], TypeId::BOOL),
+            pool.intern_machine(&[generic_instance_type, TypeId::I32], TypeId::BOOL),
             mach
         );
         assert_eq!(pool.intern_tuple(&[]), empty_tuple);
         assert_eq!(pool.intern_machine(&[], TypeId::UNIT), empty_mach);
-        assert_eq!(pool.arguments.len(), arg_len);
+        assert_eq!(pool.arguments.len(), argument_length);
 
         // Rebuilt index from decoded rows must match hashes identically.
         let mut decoded = TypePool {
@@ -2398,15 +2399,15 @@ mod intern_index_tests {
         );
         assert_eq!(
             decoded.intern_generic_instance(77, &[TypeId::U64.raw(), tuple.raw()]),
-            generic_inst
+            generic_instance_type
         );
         assert_eq!(
-            decoded.intern_machine(&[generic_inst, TypeId::I32], TypeId::BOOL),
+            decoded.intern_machine(&[generic_instance_type, TypeId::I32], TypeId::BOOL),
             mach
         );
         assert_eq!(decoded.intern_tuple(&[]), empty_tuple);
         assert_eq!(decoded.intern_machine(&[], TypeId::UNIT), empty_mach);
-        assert_eq!(decoded.arguments.len(), arg_len);
+        assert_eq!(decoded.arguments.len(), argument_length);
     }
 
     #[test]

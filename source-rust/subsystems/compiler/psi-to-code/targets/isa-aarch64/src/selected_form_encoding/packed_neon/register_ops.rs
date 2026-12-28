@@ -14,15 +14,15 @@ const NO_SCRATCH: ScratchRegisters = ScratchRegisters::vectors(0, 0);
 fn finish_reg_bytes(
     bytes: Vec<u8>,
     operands: &[RegisterViewId],
-    read_idx: Vec<u16>,
-    write_idx: Vec<u16>,
+    read_index: Vec<u16>,
+    write_index: Vec<u16>,
     scratch: ScratchRegisters,
 ) -> Encoded {
     make_encoded_bytes(
         bytes,
         operands,
-        read_idx,
-        write_idx,
+        read_index,
+        write_index,
         scratch,
         MemEff::NoneV1,
         Trap::NeverV1,
@@ -32,15 +32,15 @@ fn finish_reg_bytes(
 fn finish_reg(
     words: &[u32],
     operands: &[RegisterViewId],
-    read_idx: Vec<u16>,
-    write_idx: Vec<u16>,
+    read_index: Vec<u16>,
+    write_index: Vec<u16>,
     scratch: ScratchRegisters,
 ) -> Encoded {
     make_encoded(
         words,
         operands,
-        read_idx,
-        write_idx,
+        read_index,
+        write_index,
         scratch,
         MemEff::NoneV1,
         Trap::NeverV1,
@@ -54,11 +54,11 @@ fn resolve_exact_vecs<const N: usize>(
     if operands.len() != N {
         return Err(Error::OperandCountMismatch);
     }
-    let mut out = [0u8; N];
-    for (slot, &id) in out.iter_mut().zip(operands.iter()) {
+    let mut output_bytes = [0u8; N];
+    for (slot, &id) in output_bytes.iter_mut().zip(operands.iter()) {
         *slot = resolve_vec(physical, id)?;
     }
-    Ok(out)
+    Ok(output_bytes)
 }
 
 fn fpcr_units(physical: &ValidatedPhysicalRegisterModel) -> Result<Vec<RegisterUnitId>, Error> {
@@ -202,7 +202,7 @@ fn encode_pair_narrow_form(
     hi_op: u32,
 ) -> Result<Encoded, Error> {
     check_alt(physical, alternative, family)?;
-    let imm = if let Some((count, width, max_count)) = shift_bounds {
+    let immediate = if let Some((count, width, max_count)) = shift_bounds {
         if count == 0 || count > max_count {
             return Err(Error::EncodedFormMismatch);
         }
@@ -211,7 +211,13 @@ fn encode_pair_narrow_form(
         0
     };
     let [left, right, destination] = resolve_exact_vecs::<3>(physical, operands)?;
-    let words = encode_pair_narrow_reg(left, right, destination, lo_op | imm, hi_op | imm);
+    let words = encode_pair_narrow_reg(
+        left,
+        right,
+        destination,
+        lo_op | immediate,
+        hi_op | immediate,
+    );
     Ok(finish_reg_bytes(
         words.into_bytes(),
         operands,
@@ -282,13 +288,13 @@ fn encode_movemask_reg(
 fn mem_load_store_effects(
     is_load: bool,
     base_reads: Vec<u16>,
-    dst_ops: Vec<u16>,
+    destination_ops: Vec<u16>,
     byte_count: u16,
 ) -> (Vec<u16>, Vec<u16>, MemEff) {
     if is_load {
         (
             base_reads,
-            dst_ops,
+            destination_ops,
             MemEff::PackedVectorLoadBytesV1 {
                 pointer_operand: 0,
                 byte_count,
@@ -296,7 +302,7 @@ fn mem_load_store_effects(
         )
     } else {
         let mut reads = base_reads;
-        reads.extend(dst_ops);
+        reads.extend(destination_ops);
         (
             reads,
             Vec::new(),
@@ -1816,12 +1822,12 @@ fn try_other_op(
             }
             let mut words = [0u32; 8];
             for (dst_lane, &src_lane) in lanes.iter().enumerate() {
-                let src_reg = u32::from(if src_lane >= 8 { in1 } else { in0 });
-                let src_idx = u32::from(src_lane & 7);
+                let source_register = u32::from(if src_lane >= 8 { in1 } else { in0 });
+                let source_index = u32::from(src_lane & 7);
                 words[dst_lane] = 0x6e02_0400
                     | ((dst_lane as u32) << 18)
-                    | (src_idx << 12)
-                    | (src_reg << 5)
+                    | (source_index << 12)
+                    | (source_register << 5)
                     | u32::from(destination);
             }
             Ok(finish_reg(
@@ -1935,8 +1941,8 @@ fn try_other_op(
             if consecutive {
                 words.push(opcode | (u32::from(base) << 5) | u32::from(current[0]));
             } else {
-                let dst_buf = [28_u8, 29, 30, 31];
-                emit_parallel_vec_moves(&mut words, current, &dst_buf[..count], 27)?;
+                let destination_buffer = [28_u8, 29, 30, 31];
+                emit_parallel_vec_moves(&mut words, current, &destination_buffer[..count], 27)?;
                 words.push(opcode | (u32::from(base) << 5) | 28);
             }
             Ok(make_encoded_bytes(

@@ -1,20 +1,21 @@
 // Shared control execution, refusal-frame verification, and JSON reporting
 // for `epsilon_omega_compiled_test`.
 
-use {epsilon_bootstrap_common}/bytes.omg as bytes_mod;
-use {epsilon_bootstrap_common}/json_helpers.omg as json_mod;
-use {epsilon_bootstrap_common}/process.omg as process_mod;
-use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
+use {epsilon_bootstrap_common}/bytes.omg;
+use {epsilon_bootstrap_common}/json_helpers.omg;
+use {epsilon_bootstrap_common}/process.omg;
+use {omega}/language/core/authority/filesystem_authority.omg;
 use {system}/virtual_memory/pages.omg;
-use {omega}/language/core/process/program_launch.omg as launch_auth;
+use {omega}/language/core/process/program_launch.omg;
 use {system}/time/time_host.omg;
-use {system}/virtual_memory/virtual_memory.omg as vm;
+use {system}/virtual_memory/virtual_memory.omg;
 
 public machine check_refusal_bytes(
     observation: @[u8],
     require_nonempty: bool8
 ) -> bool8
-    reaches none {
+    reaches none
+{
     let outcome: bool8 = match observation.length >= 5u64 {
         false -> false,
         true -> {
@@ -29,7 +30,7 @@ public machine check_refusal_bytes(
                         true -> !require_nonempty,
                         false -> {
                             let magic: [u8; 8] = [255u8, 79u8, 67u8, 79u8, 85u8, 84u8, 1u8, 0u8];
-                            match frame.length >= 10u64 && |bytes_mod|::bytes_starts_with(frame, @magic[..]) && frame[8] == status_byte {
+                            match frame.length >= 10u64 && |bytes|::bytes_starts_with(frame, @magic[..]) && frame[8] == status_byte {
                                 false -> false,
                                 true -> {
                                     let expected_length: u64 = match frame[9] == 4u8 {
@@ -55,12 +56,13 @@ machine check_control_refusal(
     request_length: u64,
     observation: @[u8]
 ) -> bool8
-    reaches none {
+    reaches none
+{
     let outcome: bool8 = match {
-        |bytes_mod|::bytes_equal(label, "bad-commitment-tail") -> request_length >= 32u64 && check_reject(observation, 1u8, 1u32, request_length - 1u64),
-        |bytes_mod|::bytes_equal(label, "refuse-local-build-no-alpha") || |bytes_mod|::bytes_equal(label, "refuse-local-build-anonymous-no-alpha") || |bytes_mod|::bytes_equal(label, "refuse-local-build-unexecuted") ->
+        |bytes|::bytes_equal(label, "bad-commitment-tail") -> request_length >= 32u64 && check_reject(observation, 1u8, 1u32, request_length - 1u64),
+        |bytes|::bytes_equal(label, "refuse-local-build-no-alpha") || |bytes|::bytes_equal(label, "refuse-local-build-anonymous-no-alpha") || |bytes|::bytes_equal(label, "refuse-local-build-unexecuted") ->
             check_reject(observation, 0u8, 11u32, 0u64),
-        _ -> check_refusal_bytes(observation, |bytes_mod|::bytes_starts_with(label, "refuse-local-build-"))
+        _ -> check_refusal_bytes(observation, |bytes|::bytes_starts_with(label, "refuse-local-build-"))
     };
     outcome
 }
@@ -71,10 +73,11 @@ machine check_reject(
     code: u32,
     coordinate: u64
 ) -> bool8
-    reaches none {
+    reaches none
+{
     observation.length == 45u64 && check_refusal_bytes(observation, true) && observation[13] == 1u8 && observation[14] == space && observation[15] == 0u8
-        && observation[16] == 0u8 && |bytes_mod|::read_u32_le(observation, 17u64) == code && |bytes_mod|::read_u64_le(observation, 21u64) == coordinate
-        && |bytes_mod|::read_u64_le(observation, 29u64) == 0u64 && |bytes_mod|::read_u64_le(observation, 37u64) == 0u64
+        && observation[16] == 0u8 && |bytes|::read_u32_le(observation, 17u64) == code && |bytes|::read_u64_le(observation, 21u64) == coordinate
+        && |bytes|::read_u64_le(observation, 29u64) == 0u64 && |bytes|::read_u64_le(observation, 37u64) == 0u64
 }
 
 public machine write_artifact_in_dir(
@@ -84,22 +87,23 @@ public machine write_artifact_in_dir(
 ) -> bool8
     blocks?
     terminates?
-    reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+    reaches |virtual_memory|::OsPageMemory + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
     crashes? Trap
-    crashes? Abort {
-    let outcome: bool8 = match |bytes_mod|::buffer_open(4096u64) {
-        |bytes_mod|::BufferOpenOutcome::Failed -> false,
-        |bytes_mod|::BufferOpenOutcome::Ok { buffer as path_init } ->
-            match |bytes_mod|::join_path(directory, name, move path_init) {
-                |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> {
-                    |bytes_mod|::buffer_close(move kept);
+    crashes? Abort
+{
+    let outcome: bool8 = match |bytes|::buffer_open(4096u64) {
+        |bytes|::BufferOpenOutcome::Failed -> false,
+        |bytes|::BufferOpenOutcome::Ok { buffer as path_init } ->
+            match |bytes|::join_path(directory, name, move path_init) {
+                |bytes|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                    |bytes|::buffer_close(move kept);
                     false
                 },
-                |bytes_mod|::BufferGrowOutcome::Ok { buffer as ready } -> {
+                |bytes|::BufferGrowOutcome::Ok { buffer as ready } -> {
                     let path_raw: @[u8] = |pages|::as_slice::<u8>(@ready.run);
-                    let path_limit: u64 = |bytes_mod|::min_u64(ready.length, path_raw.length);
-                    let wrote: bool8 = blocks? |bytes_mod|::write_file_exact(@path_raw[0..path_limit], contents);
-                    |bytes_mod|::buffer_close(move ready);
+                    let path_limit: u64 = |bytes|::min_u64(ready.length, path_raw.length);
+                    let wrote: bool8 = blocks? |bytes|::write_file_exact(@path_raw[0..path_limit], contents);
+                    |bytes|::buffer_close(move ready);
                     wrote
                 }
             }
@@ -108,16 +112,17 @@ public machine write_artifact_in_dir(
 }
 
 public machine append_fixed4_field(
-    buffer: |bytes_mod|::ByteBuffer,
+    buffer: |bytes|::ByteBuffer,
     depth: u64,
     key: @[u8],
     ticks_delta: u64,
     ticks_per_second: u64,
     trailing_comma: bool8
-) -> |bytes_mod|::BufferGrowOutcome
-    reaches |vm|::OsPageMemory
+) -> |bytes|::BufferGrowOutcome
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let whole_seconds: u64 = match ticks_per_second == 0u64 {
         true -> 0u64,
         false -> ticks_delta / ticks_per_second
@@ -126,7 +131,7 @@ public machine append_fixed4_field(
         true -> 0u64,
         false -> ticks_delta % ticks_per_second
     };
-    let frac_10000: u64 = match ticks_per_second == 0u64 || ticks_per_second > 1844674407370955u64 {
+    let ten_thousandths: u64 = match ticks_per_second == 0u64 || ticks_per_second > 1844674407370955u64 {
         true -> 0u64,
         false -> {
             let scaled_rem: u64 = rem_ticks *| 10000u64;
@@ -137,20 +142,26 @@ public machine append_fixed4_field(
             }
         }
     };
-    let d3: u8 = (48u64 +| ((frac_10000 / 1000u64) % 10u64)) as u8;
-    let d2: u8 = (48u64 +| ((frac_10000 / 100u64) % 10u64)) as u8;
-    let d1: u8 = (48u64 +| ((frac_10000 / 10u64) % 10u64)) as u8;
-    let d0: u8 = (48u64 +| (frac_10000 % 10u64)) as u8;
-    let frac_bytes: [u8; 5] = [46u8, d3, d2, d1, d0];
-    let outcome: |bytes_mod|::BufferGrowOutcome = match |json_mod|::append_json_key_prefix(move buffer, depth, key) {
-        |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> |bytes_mod|::BufferGrowOutcome::Failed { buffer: move kept },
-        |bytes_mod|::BufferGrowOutcome::Ok { buffer as keyed_buffer } ->
-            match |bytes_mod|::buffer_push_u64_decimal(move keyed_buffer, whole_seconds) {
-                |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> |bytes_mod|::BufferGrowOutcome::Failed { buffer: move kept },
-                |bytes_mod|::BufferGrowOutcome::Ok { buffer as whole_buffer } ->
-                    match |bytes_mod|::buffer_push_slice(move whole_buffer, @frac_bytes[..]) {
-                        |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> |bytes_mod|::BufferGrowOutcome::Failed { buffer: move kept },
-                        |bytes_mod|::BufferGrowOutcome::Ok { buffer as done } -> |json_mod|::append_json_field_end(move done, trailing_comma)
+    let tenths_digit: u8 = (48u64 +| ((ten_thousandths / 1000u64) % 10u64)) as u8;
+    let hundredths_digit: u8 = (48u64 +| ((ten_thousandths / 100u64) % 10u64)) as u8;
+    let thousandths_digit: u8 = (48u64 +| ((ten_thousandths / 10u64) % 10u64)) as u8;
+    let ten_thousandths_digit: u8 = (48u64 +| (ten_thousandths % 10u64)) as u8;
+    let frac_bytes: [u8; 5] = [
+        46u8,
+        tenths_digit,
+        hundredths_digit,
+        thousandths_digit,
+        ten_thousandths_digit
+    ];
+    let outcome: |bytes|::BufferGrowOutcome = match |json_helpers|::append_json_key_prefix(move buffer, depth, key) {
+        |bytes|::BufferGrowOutcome::Failed { buffer as kept } -> |bytes|::BufferGrowOutcome::Failed { buffer: move kept },
+        |bytes|::BufferGrowOutcome::Ok { buffer as keyed_buffer } ->
+            match |bytes|::buffer_push_u64_decimal(move keyed_buffer, whole_seconds) {
+                |bytes|::BufferGrowOutcome::Failed { buffer as kept } -> |bytes|::BufferGrowOutcome::Failed { buffer: move kept },
+                |bytes|::BufferGrowOutcome::Ok { buffer as whole_buffer } ->
+                    match |bytes|::buffer_push_slice(move whole_buffer, @frac_bytes[..]) {
+                        |bytes|::BufferGrowOutcome::Failed { buffer as kept } -> |bytes|::BufferGrowOutcome::Failed { buffer: move kept },
+                        |bytes|::BufferGrowOutcome::Ok { buffer as done } -> |json_helpers|::append_json_field_end(move done, trailing_comma)
                     }
             }
     };
@@ -162,19 +173,20 @@ machine append_control_entry_json(
     ticks_delta: u64,
     ticks_per_second: u64,
     observation: @[u8],
-    reports_json: |bytes_mod|::ByteBuffer,
+    reports_json: |bytes|::ByteBuffer,
     case_counter: @mutable u64
-) -> |bytes_mod|::BufferGrowOutcome
-    reaches |vm|::OsPageMemory
+) -> |bytes|::BufferGrowOutcome
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let existing_count: u64 = $case_counter;
     $case_counter = existing_count +| 1u64;
-    let outcome: |bytes_mod|::BufferGrowOutcome = match existing_count > 0u64 {
+    let outcome: |bytes|::BufferGrowOutcome = match existing_count > 0u64 {
         true ->
-            match |bytes_mod|::buffer_push_slice(move reports_json, ",\n") {
-                |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> |bytes_mod|::BufferGrowOutcome::Failed { buffer: move kept },
-                |bytes_mod|::BufferGrowOutcome::Ok { buffer as b0 } -> append_entry_body(label, ticks_delta, ticks_per_second, observation, move b0)
+            match |bytes|::buffer_push_slice(move reports_json, ",\n") {
+                |bytes|::BufferGrowOutcome::Failed { buffer as kept } -> |bytes|::BufferGrowOutcome::Failed { buffer: move kept },
+                |bytes|::BufferGrowOutcome::Ok { buffer as b0 } -> append_entry_body(label, ticks_delta, ticks_per_second, observation, move b0)
             },
         false -> append_entry_body(label, ticks_delta, ticks_per_second, observation, move reports_json)
     };
@@ -185,31 +197,31 @@ machine append_control_entry_json(
         ticks_delta: u64,
         ticks_per_second: u64,
         observation: @[u8],
-        buffer: |bytes_mod|::ByteBuffer
-    ) -> |bytes_mod|::BufferGrowOutcome
-        reaches |vm|::OsPageMemory
+        buffer: |bytes|::ByteBuffer
+    ) -> |bytes|::BufferGrowOutcome
+        reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
-        let outcome: |bytes_mod|::BufferGrowOutcome = match |json_mod|::append_indent(move buffer, 2u64) {
-            |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> |bytes_mod|::BufferGrowOutcome::Failed { buffer: move kept },
-            |bytes_mod|::BufferGrowOutcome::Ok { buffer as b1 } ->
-                match |bytes_mod|::buffer_push_slice(move b1, "{\n") {
-                    |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> |bytes_mod|::BufferGrowOutcome::Failed { buffer: move kept },
-                    |bytes_mod|::BufferGrowOutcome::Ok { buffer as b2 } ->
-                        match |json_mod|::append_json_string_field(move b2, 3u64, "name", label, true) {
-                            |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> |bytes_mod|::BufferGrowOutcome::Failed { buffer: move kept },
-                            |bytes_mod|::BufferGrowOutcome::Ok { buffer as b3 } ->
+        crashes? Abort
+    {
+        let outcome: |bytes|::BufferGrowOutcome = match |json_helpers|::append_indent(move buffer, 2u64) {
+            |bytes|::BufferGrowOutcome::Failed { buffer as kept } -> |bytes|::BufferGrowOutcome::Failed { buffer: move kept },
+            |bytes|::BufferGrowOutcome::Ok { buffer as b1 } ->
+                match |bytes|::buffer_push_slice(move b1, "{\n") {
+                    |bytes|::BufferGrowOutcome::Failed { buffer as kept } -> |bytes|::BufferGrowOutcome::Failed { buffer: move kept },
+                    |bytes|::BufferGrowOutcome::Ok { buffer as b2 } ->
+                        match |json_helpers|::append_json_string_field(move b2, 3u64, "name", label, true) {
+                            |bytes|::BufferGrowOutcome::Failed { buffer as kept } -> |bytes|::BufferGrowOutcome::Failed { buffer: move kept },
+                            |bytes|::BufferGrowOutcome::Ok { buffer as b3 } ->
                                 match append_fixed4_field(move b3, 3u64, "elapsed_seconds", ticks_delta, ticks_per_second, true) {
-                                    |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> |bytes_mod|::BufferGrowOutcome::Failed { buffer: move kept },
-                                    |bytes_mod|::BufferGrowOutcome::Ok { buffer as b4 } ->
-                                        match |json_mod|::append_json_identity_field(move b4, 3u64, "output", observation, false) {
-                                            |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } ->
-                                                |bytes_mod|::BufferGrowOutcome::Failed { buffer: move kept },
-                                            |bytes_mod|::BufferGrowOutcome::Ok { buffer as b5 } ->
-                                                match |json_mod|::append_indent(move b5, 2u64) {
-                                                    |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } ->
-                                                        |bytes_mod|::BufferGrowOutcome::Failed { buffer: move kept },
-                                                    |bytes_mod|::BufferGrowOutcome::Ok { buffer as b6 } -> |bytes_mod|::buffer_push_byte(move b6, 125u8)
+                                    |bytes|::BufferGrowOutcome::Failed { buffer as kept } -> |bytes|::BufferGrowOutcome::Failed { buffer: move kept },
+                                    |bytes|::BufferGrowOutcome::Ok { buffer as b4 } ->
+                                        match |json_helpers|::append_json_identity_field(move b4, 3u64, "output", observation, false) {
+                                            |bytes|::BufferGrowOutcome::Failed { buffer as kept } -> |bytes|::BufferGrowOutcome::Failed { buffer: move kept },
+                                            |bytes|::BufferGrowOutcome::Ok { buffer as b5 } ->
+                                                match |json_helpers|::append_indent(move b5, 2u64) {
+                                                    |bytes|::BufferGrowOutcome::Failed { buffer as kept } ->
+                                                        |bytes|::BufferGrowOutcome::Failed { buffer: move kept },
+                                                    |bytes|::BufferGrowOutcome::Ok { buffer as b6 } -> |bytes|::buffer_push_byte(move b6, 125u8)
                                                 }
                                         }
                                 }
@@ -230,28 +242,29 @@ public machine verify_alpha_tape(
 ) -> bool8
     blocks?
     terminates?
-    reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+    reaches |virtual_memory|::OsPageMemory + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
     crashes? Trap
-    crashes? Abort {
-    let outcome: bool8 = match |bytes_mod|::buffer_open(256u64) {
-        |bytes_mod|::BufferOpenOutcome::Failed -> false,
-        |bytes_mod|::BufferOpenOutcome::Ok { buffer as t_init } ->
+    crashes? Abort
+{
+    let outcome: bool8 = match |bytes|::buffer_open(256u64) {
+        |bytes|::BufferOpenOutcome::Failed -> false,
+        |bytes|::BufferOpenOutcome::Ok { buffer as t_init } ->
             match build_control_name("control-", label, ".tape", move t_init) {
-                |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> {
-                    |bytes_mod|::buffer_close(move kept);
+                |bytes|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                    |bytes|::buffer_close(move kept);
                     false
                 },
-                |bytes_mod|::BufferGrowOutcome::Ok { buffer as tape_name } -> {
+                |bytes|::BufferGrowOutcome::Ok { buffer as tape_name } -> {
                     let tn_raw: @[u8] = |pages|::as_slice::<u8>(@tape_name.run);
-                    let tn_limit: u64 = |bytes_mod|::min_u64(tape_name.length, tn_raw.length);
+                    let tn_limit: u64 = |bytes|::min_u64(tape_name.length, tn_raw.length);
                     let wrote: bool8 = blocks? write_artifact_in_dir(work_dir, @tn_raw[0..tn_limit], tape_bytes);
-                    |bytes_mod|::buffer_close(move tape_name);
+                    |bytes|::buffer_close(move tape_name);
                     match wrote {
                         false -> false,
                         true -> {
-                            let result: |process_mod|::ProcessResult = blocks? |process_mod|::execute_alpha(repo_root, host_kind, tape_bytes, "", 0u64);
+                            let result: |process|::ProcessResult = blocks? |process|::execute_alpha(repo_root, host_kind, tape_bytes, "", 0u64);
                             let matched: bool8 = result.ok && result.exit_code == expected_guest_exit && result.stdout.length == 0u64;
-                            |process_mod|::release_process_result(move result);
+                            |process|::release_process_result(move result);
                             matched
                         }
                     }
@@ -264,17 +277,18 @@ public machine verify_alpha_tape(
         prefix: @[u8],
         label: @[u8],
         suffix: @[u8],
-        output: |bytes_mod|::ByteBuffer
-    ) -> |bytes_mod|::BufferGrowOutcome
-        reaches |vm|::OsPageMemory
+        output: |bytes|::ByteBuffer
+    ) -> |bytes|::BufferGrowOutcome
+        reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
-        let outcome: |bytes_mod|::BufferGrowOutcome = match |bytes_mod|::buffer_push_slice(move output, prefix) {
-            |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> |bytes_mod|::BufferGrowOutcome::Failed { buffer: move kept },
-            |bytes_mod|::BufferGrowOutcome::Ok { buffer as s0 } ->
-                match |bytes_mod|::buffer_push_slice(move s0, label) {
-                    |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> |bytes_mod|::BufferGrowOutcome::Failed { buffer: move kept },
-                    |bytes_mod|::BufferGrowOutcome::Ok { buffer as s1 } -> |bytes_mod|::buffer_push_slice(move s1, suffix)
+        crashes? Abort
+    {
+        let outcome: |bytes|::BufferGrowOutcome = match |bytes|::buffer_push_slice(move output, prefix) {
+            |bytes|::BufferGrowOutcome::Failed { buffer as kept } -> |bytes|::BufferGrowOutcome::Failed { buffer: move kept },
+            |bytes|::BufferGrowOutcome::Ok { buffer as s0 } ->
+                match |bytes|::buffer_push_slice(move s0, label) {
+                    |bytes|::BufferGrowOutcome::Failed { buffer as kept } -> |bytes|::BufferGrowOutcome::Failed { buffer: move kept },
+                    |bytes|::BufferGrowOutcome::Ok { buffer as s1 } -> |bytes|::buffer_push_slice(move s1, suffix)
                 }
         };
         outcome
@@ -282,8 +296,8 @@ public machine verify_alpha_tape(
 }
 
 public data ControlEvalOutcome {
-    case Ok(reports_json: |bytes_mod|::ByteBuffer);
-    case Failed(reports_json: |bytes_mod|::ByteBuffer);
+    case Ok(reports_json: |bytes|::ByteBuffer);
+    case Failed(reports_json: |bytes|::ByteBuffer);
 }
 
 public machine evaluate_control_case(
@@ -295,17 +309,18 @@ public machine evaluate_control_case(
     has_expected_exit: bool8,
     expected_guest_exit: u32,
     host_kind: u8,
-    reports_json: |bytes_mod|::ByteBuffer,
+    reports_json: |bytes|::ByteBuffer,
     case_counter: @mutable u64
 ) -> ControlEvalOutcome
     blocks?
     terminates?
-    reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+    reaches |virtual_memory|::OsPageMemory + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let start_ticks: u64 = blocks? |time_host|::TimeHost::monotonic_ticks();
     let no_args: [@[u8]; 0] = [];
-    let proc_res: |process_mod|::ProcessResult = blocks? |process_mod|::execute_process(executable, @no_args[..], payload, 0u64);
+    let proc_res: |process|::ProcessResult = blocks? |process|::execute_process(executable, @no_args[..], payload, 0u64);
     let end_ticks: u64 = blocks? |time_host|::TimeHost::monotonic_ticks();
     let ticks_per_sec: u64 = blocks? |time_host|::TimeHost::monotonic_ticks_per_second();
     let ticks_delta: u64 = match end_ticks >= start_ticks {
@@ -314,24 +329,24 @@ public machine evaluate_control_case(
     };
     let outcome: ControlEvalOutcome = match proc_res.ok && proc_res.exit_code == 0u32 {
         false -> {
-            |process_mod|::release_process_result(move proc_res);
+            |process|::release_process_result(move proc_res);
             ControlEvalOutcome::Failed { reports_json: move reports_json }
         },
         true -> {
             let obs_raw: @[u8] = |pages|::as_slice::<u8>(@proc_res.stdout.run);
-            let obs_limit: u64 = |bytes_mod|::min_u64(proc_res.stdout.length, obs_raw.length);
+            let obs_limit: u64 = |bytes|::min_u64(proc_res.stdout.length, obs_raw.length);
             let obs: @[u8] = @obs_raw[0..obs_limit];
             match has_expected_exit {
                 true ->
                     match obs.length > 5u64 && obs[0] == 0u8 && obs[1] == 0u8 && obs[2] == 0u8 && obs[3] == 0u8 && obs[4] == 0u8 {
                         false -> {
-                            |process_mod|::release_process_result(move proc_res);
+                            |process|::release_process_result(move proc_res);
                             ControlEvalOutcome::Failed { reports_json: move reports_json }
                         },
                         true ->
                             match blocks? verify_alpha_tape(repo_root, work_dir, label, @obs[5..obs.length], expected_guest_exit, host_kind) {
                                 false -> {
-                                    |process_mod|::release_process_result(move proc_res);
+                                    |process|::release_process_result(move proc_res);
                                     ControlEvalOutcome::Failed { reports_json: move reports_json }
                                 },
                                 true -> finish_control_report(move proc_res, label, ticks_delta, ticks_per_sec, move reports_json, case_counter)
@@ -340,7 +355,7 @@ public machine evaluate_control_case(
                 false -> {
                     match check_control_refusal(label, payload.length, obs) {
                         false -> {
-                            |process_mod|::release_process_result(move proc_res);
+                            |process|::release_process_result(move proc_res);
                             ControlEvalOutcome::Failed { reports_json: move reports_json }
                         },
                         true -> finish_control_report(move proc_res, label, ticks_delta, ticks_per_sec, move reports_json, case_counter)
@@ -352,19 +367,20 @@ public machine evaluate_control_case(
     outcome
 
     machine finish_control_report(
-        proc_res: |process_mod|::ProcessResult,
+        proc_res: |process|::ProcessResult,
         label: @[u8],
         ticks_delta: u64,
         ticks_per_sec: u64,
-        reports_json: |bytes_mod|::ByteBuffer,
+        reports_json: |bytes|::ByteBuffer,
         case_counter: @mutable u64
     ) -> ControlEvalOutcome
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let obs_raw: @[u8] = |pages|::as_slice::<u8>(@proc_res.stdout.run);
-        let obs_limit: u64 = |bytes_mod|::min_u64(proc_res.stdout.length, obs_raw.length);
-        let outcome: |bytes_mod|::BufferGrowOutcome = append_control_entry_json(
+        let obs_limit: u64 = |bytes|::min_u64(proc_res.stdout.length, obs_raw.length);
+        let outcome: |bytes|::BufferGrowOutcome = append_control_entry_json(
             label,
             ticks_delta,
             ticks_per_sec,
@@ -372,10 +388,10 @@ public machine evaluate_control_case(
             move reports_json,
             case_counter
         );
-        |process_mod|::release_process_result(move proc_res);
+        |process|::release_process_result(move proc_res);
         transition outcome {
-            |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> ControlEvalOutcome::Failed { reports_json: move kept },
-            |bytes_mod|::BufferGrowOutcome::Ok { buffer as next_json } -> ControlEvalOutcome::Ok { reports_json: move next_json }
+            |bytes|::BufferGrowOutcome::Failed { buffer as kept } -> ControlEvalOutcome::Failed { reports_json: move kept },
+            |bytes|::BufferGrowOutcome::Ok { buffer as next_json } -> ControlEvalOutcome::Ok { reports_json: move next_json }
         }
     }
 }

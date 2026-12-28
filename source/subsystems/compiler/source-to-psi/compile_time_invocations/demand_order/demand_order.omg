@@ -198,8 +198,8 @@ machine dedup_holders_loop(
         true -> write_idx,
         false -> {
             let current: HolderEntry = held[read_idx];
-            let prev: HolderEntry = held[write_idx - 1u64];
-            match holder_entry_eq(current, prev) {
+            let previous: HolderEntry = held[write_idx - 1u64];
+            match holder_entry_eq(current, previous) {
                 true -> dedup_holders_loop(held, read_idx + 1u64, write_idx, byte_length),
                 false ->
                     match write_idx < byte_length {
@@ -298,14 +298,14 @@ machine held_lower_bound(
     let outcome: u64 = match span == 0u64 {
         true -> lo,
         false -> {
-            let span_m1: u64 = span - 1u64;
+            let span_minus_one: u64 = span - 1u64;
             let half: u64 = span / 2u64;
-            match half <= span_m1 && half < held.length - lo {
+            match half <= span_minus_one && half < held.length - lo {
                 false -> lo,
                 true -> {
-                    let mid: u64 = lo + half;
-                    match sym_key_lt(held[mid].key, target) {
-                        true -> held_lower_bound(held, mid + 1u64, span_m1 - half, target),
+                    let midpoint: u64 = lo + half;
+                    match sym_key_lt(held[midpoint].key, target) {
+                        true -> held_lower_bound(held, midpoint + 1u64, span_minus_one - half, target),
                         false -> held_lower_bound(held, lo, half, target)
                     }
                 }
@@ -426,8 +426,8 @@ machine dedup_u32_range_loop(
         true -> write_idx,
         false -> {
             let current: u32 = array[read_idx];
-            let prev: u32 = array[write_idx - 1u64];
-            match current == prev {
+            let previous: u32 = array[write_idx - 1u64];
+            match current == previous {
                 true -> dedup_u32_range_loop(array, read_idx + 1u64, write_idx, end),
                 false ->
                     match write_idx < end {
@@ -506,19 +506,19 @@ machine scan_reader_reads_loop(
     let outcome: BuildLenResult = match offset == byte_length {
         true -> BuildLenResult { ok: true, len: needs_len },
         false -> {
-            let cur_idx: u64 = start + offset;
-            let sym: SymbolKey = read_syms[cur_idx];
+            let current_index: u64 = start + offset;
+            let symbol_id: SymbolKey = read_syms[current_index];
             let is_dup: bool8 = match offset > 0u64 {
-                true -> sym_key_eq(read_syms[cur_idx - 1u64], sym),
+                true -> sym_key_eq(read_syms[current_index - 1u64], symbol_id),
                 false -> false
             };
             match is_dup {
                 true -> scan_reader_reads_loop(read_syms, start, byte_length, offset + 1u64, held, held_len, reader, waits_self, needs, needs_len),
                 false -> {
-                    let lb: u64 = held_lower_bound(held, 0u64, held_len, sym);
+                    let lb: u64 = held_lower_bound(held, 0u64, held_len, symbol_id);
                     match lb <= held_len {
                         true -> {
-                            let step: BuildLenResult = append_matching_holders_loop(held, held_len, lb, sym, reader, waits_self, needs, needs_len);
+                            let step: BuildLenResult = append_matching_holders_loop(held, held_len, lb, symbol_id, reader, waits_self, needs, needs_len);
                             match step.ok {
                                 false -> step,
                                 true ->
@@ -780,15 +780,16 @@ machine fill_waiting_and_readers_loop(
         false -> {
             let state: u64 = need_starts[value] as u64;
             let entry: u64 = need_starts[value + 1u64] as u64;
-            let deg: u32 = match state <= entry && entry <= needs.length && entry - state <= MAX_CSR_EDGES {
+            let degree: u32 = match
+            state <= entry && entry <= needs.length && entry - state <= MAX_CSR_EDGES {
                 true -> {
                     scatter_readers_for_value_loop(needs, state, entry, value as u32, count, next_cursor, readers);
                     (entry - state) as u32
-                },
-                false -> 0u32
-            };
-            waiting_for[value] = deg;
-            match deg == 0u32 && ready_len < ready.length {
+                }, false -> 0u32
+            }
+            ;
+            waiting_for[value] = degree;
+            match degree == 0u32 && ready_len < ready.length {
                 true -> {
                     ready[ready_len] = value as u32;
                     fill_waiting_and_readers_loop(value + 1u64, count, need_starts, needs, waiting_for, next_cursor, readers, ready, ready_len + 1u64)
@@ -873,25 +874,25 @@ public machine demand_order_build(
             header.readers_len = 0u64;
             header.ready_len = 0u64;
 
-            let held_res: BuildLenResult = collect_all_holders_loop(holder_spans, holder_syms, 0u64, count, held_scratch, 0u64);
-            match held_res.ok {
+            let held_result: BuildLenResult = collect_all_holders_loop(holder_spans, holder_syms, 0u64, count, held_scratch, 0u64);
+            match held_result.ok {
                 false -> false,
                 true -> {
-                    let raw_held_len: u64 = held_res.len;
-                    let held_len: u64 = match raw_held_len > 1u64 {
+                    let raw_held_length: u64 = held_result.len;
+                    let held_length: u64 = match raw_held_length > 1u64 {
                         true -> {
-                            sort_holders_heapsort(held_scratch, raw_held_len);
-                            dedup_holders_loop(held_scratch, 1u64, 1u64, raw_held_len)
+                            sort_holders_heapsort(held_scratch, raw_held_length);
+                            dedup_holders_loop(held_scratch, 1u64, 1u64, raw_held_length)
                         },
-                        false -> raw_held_len
+                        false -> raw_held_length
                     };
 
-                    let needs_res: BuildLenResult = build_needs_rows_loop(
+                    let needs_result: BuildLenResult = build_needs_rows_loop(
                         read_spans,
                         read_syms,
                         waits_for_itself,
                         @held_scratch[..],
-                        held_len,
+                        held_length,
                         0u64,
                         count,
                         need_starts,
@@ -899,10 +900,10 @@ public machine demand_order_build(
                         0u64,
                         reader_counts_scratch
                     );
-                    match needs_res.ok {
+                    match needs_result.ok {
                         false -> false,
                         true -> {
-                            header.needs_len = needs_res.len;
+                            header.needs_len = needs_result.len;
 
                             let rlen: u64 = prefix_sum_readers_loop(@reader_counts_scratch[..], 0u64, count, 0u32, reader_starts, next_cursor_scratch);
                             match rlen > readers.length {
@@ -1045,9 +1046,9 @@ machine walk_circle_loop(
                             step[current] = walk_len;
                             walk[walk_len] = current as u32;
                             let ns: u64 = need_starts[current] as u64;
-                            let ne: u64 = need_starts[current + 1u64] as u64;
-                            let nxt: u64 = match ns <= ne && ne <= needs.length {
-                                true -> find_unsettled_need_loop(needs, settled, ns, ne, current, false),
+                            let not_equal: u64 = need_starts[current + 1u64] as u64;
+                            let nxt: u64 = match ns <= not_equal && not_equal <= needs.length {
+                                true -> find_unsettled_need_loop(needs, settled, ns, not_equal, current, false),
                                 false -> UNVISITED_STEP
                             };
                             match nxt >= count {
@@ -1106,8 +1107,8 @@ machine copy_rotated_loop(
     match index == cycle_len {
         true -> {},
         false -> {
-            let src_off: u64 = (rot + index) % cycle_len;
-            out[index] = walk[start + src_off];
+            let source_offset: u64 = (rot + index) % cycle_len;
+            out[index] = walk[start + source_offset];
             copy_rotated_loop(walk, start, cycle_len, rot, index + 1u64, out)
         }
     };
@@ -1154,8 +1155,8 @@ public machine demand_order_next_round(
                     match count > MAX_CSR_VALUES || count >= need_starts.length || count > settled.length || count > step_scratch.length || count > walk_scratch.length {
                         true -> Round::InsufficientStorage,
                         false -> {
-                            let start_val: u64 = find_first_unsettled_loop(settled, 0u64, count);
-                            match start_val >= count {
+                            let start_value: u64 = find_first_unsettled_loop(settled, 0u64, count);
+                            match start_value >= count {
                                 true -> Round::InsufficientStorage,
                                 false -> {
                                     init_steps_loop(step_scratch, 0u64, count);
@@ -1164,7 +1165,7 @@ public machine demand_order_next_round(
                                         needs,
                                         settled,
                                         count,
-                                        start_val,
+                                        start_value,
                                         step_scratch,
                                         walk_scratch,
                                         0u64
@@ -1172,8 +1173,8 @@ public machine demand_order_next_round(
                                     match outcome.cycle_start < outcome.walk_len && outcome.walk_len <= count && outcome.walk_len - outcome.cycle_start <= out_items.length {
                                         false -> Round::InsufficientStorage,
                                         true -> {
-                                            let cycle_len: u64 = outcome.walk_len - outcome.cycle_start;
-                                            let min_off: u64 = find_min_pos_loop(
+                                            let cycle_length: u64 = outcome.walk_len - outcome.cycle_start;
+                                            let minimum_offset: u64 = find_min_pos_loop(
                                                 @walk_scratch[..],
                                                 outcome.cycle_start,
                                                 outcome.cycle_start + 1u64,
@@ -1181,15 +1182,15 @@ public machine demand_order_next_round(
                                                 0u64,
                                                 walk_scratch[outcome.cycle_start]
                                             );
-                                            let rot: u64 = match min_off < cycle_len {
-                                                true -> min_off,
+                                            let rot: u64 = match minimum_offset < cycle_length {
+                                                true -> minimum_offset,
                                                 false -> 0u64
                                             };
-                                            match outcome.cycle_start <= walk_scratch.length && cycle_len <= walk_scratch.length - outcome.cycle_start {
+                                            match outcome.cycle_start <= walk_scratch.length && cycle_length <= walk_scratch.length - outcome.cycle_start {
                                                 false -> Round::InsufficientStorage,
                                                 true -> {
-                                                    copy_rotated_loop(@walk_scratch[..], outcome.cycle_start, cycle_len, rot, 0u64, out_items);
-                                                    Round::Cycle { count: cycle_len }
+                                                    copy_rotated_loop(@walk_scratch[..], outcome.cycle_start, cycle_length, rot, 0u64, out_items);
+                                                    Round::Cycle { count: cycle_length }
                                                 }
                                             }
                                         }
@@ -1244,7 +1245,7 @@ machine release_readers_loop(
         true -> ready_len,
         false -> {
             let reader: u64 = readers[index] as u64;
-            let next_ready_len: u64 = match reader < count && waiting_for[reader] > 0u32 {
+            let next_ready_length: u64 = match reader < count && waiting_for[reader] > 0u32 {
                 true -> {
                     let remaining: u32 = waiting_for[reader] - 1u32;
                     waiting_for[reader] = remaining;
@@ -1258,7 +1259,7 @@ machine release_readers_loop(
                 },
                 false -> ready_len
             };
-            release_readers_loop(readers, waiting_for, ready, count, index + 1u64, end, next_ready_len)
+            release_readers_loop(readers, waiting_for, ready, count, index + 1u64, end, next_ready_length)
         }
     };
     outcome

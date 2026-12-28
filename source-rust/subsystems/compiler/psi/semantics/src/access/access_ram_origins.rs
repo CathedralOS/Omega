@@ -727,23 +727,23 @@ mod tests {
 
     #[test]
     fn callee_caller_range_returns_exact_contiguous_slice() {
-        let m1 = MachineId::new(1).unwrap();
-        let m2 = MachineId::new(2).unwrap();
-        let m3 = MachineId::new(3).unwrap();
-        let m9 = MachineId::new(9).unwrap();
+        let machine_1 = MachineId::new(1).unwrap();
+        let machine_2 = MachineId::new(2).unwrap();
+        let machine_3 = MachineId::new(3).unwrap();
+        let machine_9 = MachineId::new(9).unwrap();
         let pos = (BlockId::new(1).unwrap(), 0u32);
         let owner = DescriptorInvocationOwner::Operation(OperationId::new(1).unwrap());
         let mut edges = vec![
-            (m3, m1, pos, owner),
-            (m2, m1, pos, owner),
-            (m2, m3, pos, owner),
-            (m1, m3, pos, owner),
+            (machine_3, machine_1, pos, owner),
+            (machine_2, machine_1, pos, owner),
+            (machine_2, machine_3, pos, owner),
+            (machine_1, machine_3, pos, owner),
         ];
         edges.sort_unstable_by_key(|&(callee, _, _, _)| callee);
-        assert_eq!(callee_caller_range(&edges, m1), (0, 1));
-        assert_eq!(callee_caller_range(&edges, m2), (1, 3));
-        assert_eq!(callee_caller_range(&edges, m3), (3, 4));
-        assert_eq!(callee_caller_range(&edges, m9), (4, 4));
+        assert_eq!(callee_caller_range(&edges, machine_1), (0, 1));
+        assert_eq!(callee_caller_range(&edges, machine_2), (1, 3));
+        assert_eq!(callee_caller_range(&edges, machine_3), (3, 4));
+        assert_eq!(callee_caller_range(&edges, machine_9), (4, 4));
     }
 
     #[test]

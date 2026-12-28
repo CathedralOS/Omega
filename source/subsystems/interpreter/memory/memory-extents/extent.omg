@@ -283,11 +283,11 @@ public machine extent_partition_owned(
                         false -> {
                             match (offset == 0u64) {
                                 true -> {
-                                    let sp: SplitResult = extent_split_at(ext, length);
-                                    match (sp.status != EXT_OK) {
+                                    let split_result: SplitResult = extent_split_at(ext, length);
+                                    match (split_result.status != EXT_OK) {
                                         true ->
                                             PartitionResult {
-                                                status: sp.status,
+                                                status: split_result.status,
                                                 has_before: false,
                                                 before: empty_extent(),
                                                 selected: ext,
@@ -299,9 +299,9 @@ public machine extent_partition_owned(
                                                 status: EXT_OK,
                                                 has_before: false,
                                                 before: empty_extent(),
-                                                selected: sp.lower,
+                                                selected: split_result.lower,
                                                 has_after: true,
-                                                after: sp.upper
+                                                after: split_result.upper
                                             }
                                     }
                                 },

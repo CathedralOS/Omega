@@ -187,8 +187,8 @@ public machine kb_merge(
     let all: u64 = all_bits_u64(current.width);
     let mask: u64 = incoming.mask & all;
     let value: u64 = incoming.value & mask;
-    let diff: u64 = kb_differing_bits(current, incoming) & all;
-    let outcome: MergeBitsResult = match diff != 0u64 {
+    let difference: u64 = kb_differing_bits(current, incoming) & all;
+    let outcome: MergeBitsResult = match difference != 0u64 {
         true -> MergeBitsResult { ok: false, changed: false, bits: current },
         false -> {
             let new_mask: u64 = current.mask | mask;
@@ -277,11 +277,11 @@ public machine kb_shr(
     let outcome: KnownBits = match left.width == 0u32 {
         true -> kb_unknown(0u32),
         false -> {
-            let sign_pos: u32 = match left.width <= 64u32 {
+            let sign_position: u32 = match left.width <= 64u32 {
                 true -> left.width - 1u32,
                 false -> 63u32
             };
-            let sign_bit: u64 = 1u64 << (sign_pos as u64);
+            let sign_bit: u64 = 1u64 << (sign_position as u64);
             match shift >= left.width || shift >= 64u32 {
                 true ->
                     match !signed {
@@ -438,14 +438,14 @@ public machine eval_all_nodes(
                         true -> kb_constant(count.width, wrap_add_u64(left_bound.value, range_value.value)),
                         false -> {
                             let both_zero: u64 = kb_known_zeros(left_bound) & kb_known_zeros(range_value) & all;
-                            let carry_free_len: u32 = trailing_zeros_u64(bit_not_u64(both_zero));
-                            let clamped_len: u32 = match carry_free_len < count.width {
-                                true -> carry_free_len,
+                            let carry_free_length: u32 = trailing_zeros_u64(bit_not_u64(both_zero));
+                            let clamped_length: u32 = match carry_free_length < count.width {
+                                true -> carry_free_length,
                                 false -> count.width
                             };
-                            let zero_mask: u64 = all_bits_u64(clamped_len);
-                            let edge_bit: u64 = match carry_free_len < count.width && carry_free_len < 64u32 {
-                                true -> 1u64 << (carry_free_len as u64),
+                            let zero_mask: u64 = all_bits_u64(clamped_length);
+                            let edge_bit: u64 = match carry_free_length < count.width && carry_free_length < 64u32 {
+                                true -> 1u64 << (carry_free_length as u64),
                                 false -> 0u64
                             };
                             let edge_known: bool8 = edge_bit != 0u64 && (left_bound.mask & range_value.mask & edge_bit) != 0u64;
@@ -547,9 +547,9 @@ public machine conflicting_bit(
                 required_bit: false
             },
         false -> {
-            let lb: KnownBits = node_bits[goal.left_node];
-            let rb: KnownBits = node_bits[goal.right_node];
-            match lb.width != rb.width {
+            let first_known_bits: KnownBits = node_bits[goal.left_node];
+            let second_known_bits: KnownBits = node_bits[goal.right_node];
+            match first_known_bits.width != second_known_bits.width {
                 true -> BitConflict {
                         found: false,
                         bit_index: 0u32,
@@ -557,8 +557,8 @@ public machine conflicting_bit(
                         required_bit: false
                     },
                 false -> {
-                    let diff: u64 = kb_differing_bits(lb, rb);
-                    match diff == 0u64 {
+                    let difference: u64 = kb_differing_bits(first_known_bits, second_known_bits);
+                    match difference == 0u64 {
                         true -> BitConflict {
                                 found: false,
                                 bit_index: 0u32,
@@ -566,7 +566,7 @@ public machine conflicting_bit(
                                 required_bit: false
                             },
                         false -> {
-                            let index: u32 = trailing_zeros_u64(diff);
+                            let index: u32 = trailing_zeros_u64(difference);
                             let bit_mask: u64 = match index < 64u32 {
                                 true -> 1u64 << (index as u64),
                                 false -> 0u64
@@ -574,19 +574,21 @@ public machine conflicting_bit(
                             let l_is_const: bool8 = nodes[goal.left_node].kind == TERM_CONST;
                             let r_is_const: bool8 = nodes[goal.right_node].kind == TERM_CONST;
                             match l_is_const && !r_is_const {
-                                true -> BitConflict {
+                                true ->
+                                    BitConflict {
                                         found: true,
                                         bit_index: index,
                                         has_required: true,
-                                        required_bit: (lb.value & bit_mask) != 0u64
+                                        required_bit: (first_known_bits.value & bit_mask) != 0u64
                                     },
                                 false ->
                                     match !l_is_const && r_is_const {
-                                        true -> BitConflict {
+                                        true ->
+                                            BitConflict {
                                                 found: true,
                                                 bit_index: index,
                                                 has_required: true,
-                                                required_bit: (rb.value & bit_mask) != 0u64
+                                                required_bit: (second_known_bits.value & bit_mask) != 0u64
                                             },
                                         false -> BitConflict {
                                                 found: true,
@@ -740,7 +742,7 @@ machine backward_step_watch_value(
                             match w_start <= w_end && w_end <= watch_equalities.length {
                                 false -> WatchWorklistStep { ok: true, queue_len: queue_len },
                                 true -> {
-                                    let next_len: u64 = enqueue_value_watchers(
+                                    let next_length: u64 = enqueue_value_watchers(
                                         w_start,
                                         w_end,
                                         eq_count,
@@ -751,7 +753,7 @@ machine backward_step_watch_value(
                                         queue_head,
                                         queue_len
                                     );
-                                    WatchWorklistStep { ok: next_len <= worklist.length, queue_len: next_len }
+                                    WatchWorklistStep { ok: next_length <= worklist.length, queue_len: next_length }
                                 }
                             }
                         }
@@ -948,9 +950,9 @@ machine backward_pass_watch_nodes(
             let step: WatchWorklistStep = match {
                 target.mask == 0u64 -> WatchWorklistStep { ok: true, queue_len: queue_len },
                 node.kind == TERM_CONST -> {
-                    let lit: KnownBits = kb_constant(node.width, node.const_val);
+                    let literal: KnownBits = kb_constant(node.width, node.const_val);
                     WatchWorklistStep {
-                        ok: kb_differing_bits(lit, target) == 0u64,
+                        ok: kb_differing_bits(literal, target) == 0u64,
                         queue_len: queue_len
                     }
                 },
@@ -1063,22 +1065,22 @@ machine step_eq_worklist_item(
         true -> WatchWorklistStep { ok: true, queue_len: after_pop_len },
         false -> {
             eval_counts[eq_index] = eval_counts[eq_index] + 1u64;
-            let eq: BitEquality = eqs[eq_index];
-            match eq.left_node < node_count && eq.right_node < node_count {
+            let bit_equality: BitEquality = eqs[eq_index];
+            match bit_equality.left_node < node_count && bit_equality.right_node < node_count {
                 false -> WatchWorklistStep { ok: true, queue_len: after_pop_len },
                 true -> {
-                    let max_node: u64 = match eq.left_node >= eq.right_node {
-                        true -> eq.left_node,
-                        false -> eq.right_node
+                    let max_node: u64 = match bit_equality.left_node >= bit_equality.right_node {
+                        true -> bit_equality.left_node,
+                        false -> bit_equality.right_node
                     };
                     let sub_count: u64 = max_node + 1u64;
                     eval_all_nodes(0u64, sub_count, nodes, values, node_bits);
                     clear_node_targets(0u64, sub_count, nodes, node_targets);
-                    let lb: KnownBits = node_bits[eq.left_node];
-                    let rb: KnownBits = node_bits[eq.right_node];
-                    let ok_l: bool8 = merge_target_slot(eq.left_node, rb, node_targets);
+                    let first_known_bits: KnownBits = node_bits[bit_equality.left_node];
+                    let second_known_bits: KnownBits = node_bits[bit_equality.right_node];
+                    let ok_l: bool8 = merge_target_slot(bit_equality.left_node, second_known_bits, node_targets);
                     let ok_r: bool8 = match ok_l {
-                        true -> merge_target_slot(eq.right_node, lb, node_targets),
+                        true -> merge_target_slot(bit_equality.right_node, first_known_bits, node_targets),
                         false -> false
                     };
                     match ok_r {
@@ -1145,9 +1147,9 @@ machine drain_eq_worklist(
                 true -> queue_head + 1u64,
                 false -> 0u64
             };
-            let after_pop_len: u64 = queue_len - 1u64;
+            let after_pop_length: u64 = queue_len - 1u64;
             let step: WatchWorklistStep = match eq_index < eq_count {
-                false -> WatchWorklistStep { ok: true, queue_len: after_pop_len },
+                false -> WatchWorklistStep { ok: true, queue_len: after_pop_length },
                 true ->
                     step_eq_worklist_item(
                         eq_index,
@@ -1164,7 +1166,7 @@ machine drain_eq_worklist(
                         in_worklist,
                         worklist,
                         next_head,
-                        after_pop_len
+                        after_pop_length
                     )
             };
             match step.ok && step.queue_len <= worklist.length {

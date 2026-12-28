@@ -741,15 +741,15 @@ impl<T: Ord> FlatIdSet<T> {
         if self.0.len() > other.0.len() {
             return false;
         }
-        let mut other_idx = 0usize;
+        let mut other_index = 0usize;
         for item in &self.0 {
-            while other_idx < other.0.len() && &other.0[other_idx] < item {
-                other_idx += 1;
+            while other_index < other.0.len() && &other.0[other_index] < item {
+                other_index += 1;
             }
-            if other_idx >= other.0.len() || &other.0[other_idx] != item {
+            if other_index >= other.0.len() || &other.0[other_index] != item {
                 return false;
             }
-            other_idx += 1;
+            other_index += 1;
         }
         true
     }
@@ -936,13 +936,13 @@ impl<K: Ord, V> FlatIdSlices<K, V> {
     fn append_values(&mut self, items: impl IntoIterator<Item = V>) -> (u32, u32) {
         let start = self.values.len();
         self.values.extend(items);
-        let len = self.values.len() - start;
-        if len == 0 {
+        let value_count = self.values.len() - start;
+        if value_count == 0 {
             (0, 0)
         } else {
             (
                 u32::try_from(start).expect("FlatIdSlices start fits in u32"),
-                u32::try_from(len).expect("FlatIdSlices len fits in u32"),
+                u32::try_from(value_count).expect("FlatIdSlices len fits in u32"),
             )
         }
     }
@@ -1690,11 +1690,11 @@ impl DescriptorMachine {
         StructuralTypeId,
         &'graph DescriptorFlowStep,
     )> {
-        let ty = *self.place_types.get(&root)?;
+        let value_type = *self.place_types.get(&root)?;
         let StructuralTypeShape::ElementView {
             element,
             access: None | Some(StructuralAccess::SharedBorrow),
-        } = find_type(ty)?.shape
+        } = find_type(value_type)?.shape
         else {
             return None;
         };

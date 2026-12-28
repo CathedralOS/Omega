@@ -20,12 +20,12 @@ machine write_services(
         _ -> {
             mutable writer: |decl_wire|::WireWriter = |decl_wire|::writer_new();
             writer.offset = offset;
-            let s0: u8 = |decl_wire|::write_len(@mutable writer, semantic_out, input.service_count);
-            let s1: u8 = match s0 == |decl_err|::CODEC_OK {
+            let service_count_write_status: u8 = |decl_wire|::write_len(@mutable writer, semantic_out, input.service_count);
+            let walk_services_output_status: u8 = match service_count_write_status == |decl_err|::CODEC_OK {
                 true -> walk_services_out(input, scratch, semantic_out, @mutable writer, 0u64),
-                false -> s0
+                false -> service_count_write_status
             };
-            match s1 == |decl_err|::CODEC_OK {
+            match walk_services_output_status == |decl_err|::CODEC_OK {
                 true -> |codec_bytes|::WriteResult { ok: true, next_pos: writer.offset },
                 false -> |codec_bytes|::WriteResult { ok: false, next_pos: offset }
             }
@@ -81,17 +81,17 @@ machine write_root_service_reach(
         _ -> {
             mutable writer: |decl_wire|::WireWriter = |decl_wire|::writer_new();
             writer.offset = offset;
-            let s0: u8 = |sreach|::encode_root_service_reach_with_deps(
+            let root_reach_dependency_count_write_status: u8 = |sreach|::encode_root_service_reach_with_deps(
                 @mutable writer,
                 semantic_out,
                 @input.root_service_reach_concrete[0u64..input.root_service_reach_concrete_count],
                 input.root_reach_dep_count
             );
-            let s1: u8 = match s0 == |decl_err|::CODEC_OK {
+            let walk_reach_dependencies_output_status: u8 = match root_reach_dependency_count_write_status == |decl_err|::CODEC_OK {
                 true -> walk_reach_deps_out(input, scratch, semantic_out, @mutable writer, 0u64),
-                false -> s0
+                false -> root_reach_dependency_count_write_status
             };
-            match s1 == |decl_err|::CODEC_OK {
+            match walk_reach_dependencies_output_status == |decl_err|::CODEC_OK {
                 true -> |codec_bytes|::WriteResult { ok: true, next_pos: writer.offset },
                 false -> |codec_bytes|::WriteResult { ok: false, next_pos: offset }
             }
@@ -116,15 +116,15 @@ machine write_root_service_reach(
                 match dep.first_bound <= input.root_reach_dep_bound_count && dep.bound_count <= input.root_reach_dep_bound_count - dep.first_bound {
                     false -> |decl_err|::CODEC_ERR_MALFORMED_STRUCTURAL,
                     _ -> {
-                        let st: u8 = |sreach|::encode_reach_dependency(
+                        let root_reach_dependency_bounds_write_status: u8 = |sreach|::encode_reach_dependency(
                             writer,
                             semantic_out,
                             scratch.root_reach_dep_id_idx[dep_index],
                             @input.root_reach_dep_bounds[dep.first_bound..dep.first_bound + dep.bound_count]
                         );
-                        match st == |decl_err|::CODEC_OK {
+                        match root_reach_dependency_bounds_write_status == |decl_err|::CODEC_OK {
                             true -> walk_reach_deps_out(input, scratch, semantic_out, writer, dep_index + 1u64),
-                            false -> st
+                            false -> root_reach_dependency_bounds_write_status
                         }
                     }
                 }
@@ -139,23 +139,23 @@ machine collect_boundary_struct_params(
     first: u64,
     count: u64,
     offset: u64,
-    out: @mutable [|acall|::BoundaryStructuralParamWire]
+    output: @mutable [|acall|::BoundaryStructuralParamWire]
 )
-    requires offset <= count, count <= out.length, first <= input.boundary_struct_param_count, count <= input.boundary_struct_param_count - first, input.boundary_struct_param_count <= |canon|::CANONICAL_MAX_BOUNDARY_STRUCT_PARAMS
+    requires offset <= count, count <= output.length, first <= input.boundary_struct_param_count, count <= input.boundary_struct_param_count - first, input.boundary_struct_param_count <= |canon|::CANONICAL_MAX_BOUNDARY_STRUCT_PARAMS
     terminates by count - offset
 {
     match offset == count {
         true -> {},
         _ -> {
             let parameter: |canon|::PublishedBoundaryStructuralParam = input.boundary_struct_params[first + offset];
-            out[offset] = |acall|::BoundaryStructuralParamWire {
+            output[offset] = |acall|::BoundaryStructuralParamWire {
                 place_id: parameter.place_id,
                 position: parameter.position,
                 structural_type: parameter.structural_type,
                 multiplicity: parameter.multiplicity,
                 access: parameter.access
             };
-            collect_boundary_struct_params(input, first, count, offset + 1u64, out)
+            collect_boundary_struct_params(input, first, count, offset + 1u64, output)
         }
     };
 }
@@ -165,20 +165,20 @@ machine collect_boundary_requires(
     first: u64,
     count: u64,
     offset: u64,
-    out: @mutable [|acall|::BoundaryDomainReqWire]
+    output: @mutable [|acall|::BoundaryDomainReqWire]
 )
-    requires offset <= count, count <= out.length, first <= input.boundary_require_count, count <= input.boundary_require_count - first, input.boundary_require_count <= |canon|::CANONICAL_MAX_BOUNDARY_REQUIRES
+    requires offset <= count, count <= output.length, first <= input.boundary_require_count, count <= input.boundary_require_count - first, input.boundary_require_count <= |canon|::CANONICAL_MAX_BOUNDARY_REQUIRES
     terminates by count - offset
 {
     match offset == count {
         true -> {},
         _ -> {
             let range_value: |canon|::PublishedBoundaryDomainReq = input.boundary_requires[first + offset];
-            out[offset] = |acall|::BoundaryDomainReqWire {
+            output[offset] = |acall|::BoundaryDomainReqWire {
                 argument_index: range_value.argument_index,
                 domain: range_value.domain
             };
-            collect_boundary_requires(input, first, count, offset + 1u64, out)
+            collect_boundary_requires(input, first, count, offset + 1u64, output)
         }
     };
 }
@@ -346,7 +346,7 @@ machine dispatch_candidate_write(
 {
     let outcome: bool8 = match count == 0u64 {
         true -> {
-            mutable empty_params: [|acall|::BoundaryStructuralParamWire; 0] = [];
+            mutable empty_parameters: [|acall|::BoundaryStructuralParamWire; 0] = [];
             dispatch_candidate_domains(
                 input,
                 semantic_out,
@@ -360,7 +360,7 @@ machine dispatch_candidate_write(
                 mask,
                 state,
                 key,
-                @mutable empty_params[..]
+                @mutable empty_parameters[..]
             )
         },
         false -> {
@@ -472,12 +472,12 @@ machine write_boundary_machines(
                 _ -> {
                     mutable writer: |decl_wire|::WireWriter = |decl_wire|::writer_new();
                     writer.offset = offset;
-                    let s0: u8 = |decl_wire|::write_len(@mutable writer, semantic_out, input.boundary_machine_count);
-                    let s1: u8 = match s0 == |decl_err|::CODEC_OK {
+                    let boundary_machine_count_write_status: u8 = |decl_wire|::write_len(@mutable writer, semantic_out, input.boundary_machine_count);
+                    let walk_boundary_machines_output_status: u8 = match boundary_machine_count_write_status == |decl_err|::CODEC_OK {
                         true -> walk_boundary_machines_out(input, scratch, semantic_out, @mutable writer, 0u64),
-                        false -> s0
+                        false -> boundary_machine_count_write_status
                     };
-                    match s1 == |decl_err|::CODEC_OK {
+                    match walk_boundary_machines_output_status == |decl_err|::CODEC_OK {
                         true -> |codec_bytes|::WriteResult { ok: true, next_pos: writer.offset },
                         false -> |codec_bytes|::WriteResult { ok: false, next_pos: offset }
                     }
@@ -549,7 +549,7 @@ machine write_boundary_machines(
                                         };
                                         let srf: u64 = spec.scalar_require_first as u64;
                                         let source: u64 = spec.scalar_require_count as u64;
-                                        let st: u8 = dispatch_boundary_structs(
+                                        let dispatch_boundary_structs_status: u8 = dispatch_boundary_structs(
                                             input,
                                             scratch,
                                             semantic_out,
@@ -573,9 +573,9 @@ machine write_boundary_machines(
                                             fsy,
                                             syc
                                         );
-                                        match st == |decl_err|::CODEC_OK {
+                                        match dispatch_boundary_structs_status == |decl_err|::CODEC_OK {
                                             true -> walk_boundary_machines_out(input, scratch, semantic_out, writer, bm_index + 1u64),
-                                            false -> st
+                                            false -> dispatch_boundary_structs_status
                                         }
                                     }
                                 }
@@ -627,7 +627,7 @@ machine write_boundary_machines(
         collect_boundary_requires(input, frq, rqc, 0u64, wire_reqs);
         let outcome: u8 = match source == 0u64 {
             true -> {
-                let empty_req_bytes: [u8; 0] = [];
+                let empty_requires_bytes: [u8; 0] = [];
                 |acall|::encode_boundary_machine_with_scalar_requires(
                     writer,
                     semantic_out,
@@ -638,7 +638,7 @@ machine write_boundary_machines(
                     @input.boundary_scalar_params[fsc..fsc + scc],
                     @wire_structs[0u64..stc],
                     @wire_reqs[0u64..rqc],
-                    @empty_req_bytes[..],
+                    @empty_requires_bytes[..],
                     @input.boundary_service_ids[ffr..ffr + frc],
                     @input.boundary_service_ids[fcl..fcl + clc],
                     @input.boundary_service_ids[fsy..fsy + syc]
@@ -646,12 +646,12 @@ machine write_boundary_machines(
             },
             false -> {
                 mutable scalar_req_buf: [u8; 4096];
-                let sr_res: |codec_bytes|::WriteResult = match srf <= input.contract_require_count && source <= input.contract_require_count - srf
+                let contract_requires_write_result: |codec_bytes|::WriteResult = match srf <= input.contract_require_count && source <= input.contract_require_count - srf
                         && srf + source <= input.contract_requires.length {
                     true -> |evidence|::write_contract_requires_list(@mutable scalar_req_buf[..], 0u64, @input.contract_requires[srf..srf + source]),
                     false -> |codec_bytes|::WriteResult { ok: false, next_pos: 0u64 }
                 };
-                match sr_res.ok && sr_res.next_pos <= scalar_req_buf.length {
+                match contract_requires_write_result.ok && contract_requires_write_result.next_pos <= scalar_req_buf.length {
                     false -> |decl_err|::CODEC_ERR_MALFORMED_STRUCTURAL,
                     true ->
                         |acall|::encode_boundary_machine_with_scalar_requires(
@@ -664,7 +664,7 @@ machine write_boundary_machines(
                             @input.boundary_scalar_params[fsc..fsc + scc],
                             @wire_structs[0u64..stc],
                             @wire_reqs[0u64..rqc],
-                            @scalar_req_buf[..sr_res.next_pos],
+                            @scalar_req_buf[..contract_requires_write_result.next_pos],
                             @input.boundary_service_ids[ffr..ffr + frc],
                             @input.boundary_service_ids[fcl..fcl + clc],
                             @input.boundary_service_ids[fsy..fsy + syc]

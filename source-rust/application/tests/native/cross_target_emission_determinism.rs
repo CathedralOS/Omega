@@ -397,8 +397,8 @@ fn validate_target_binary_header(program_name: &str, target: &str, bytes: &[u8])
                     section_id <= if target == "wasm32_wasi_p2" { 11 } else { 12 },
                     "{program_name} ({target}): invalid Wasm section id {section_id}"
                 );
-                let section_size = read_uleb128_u32(bytes, &mut cursor).unwrap_or_else(|err| {
-                    panic!("{program_name} ({target}): malformed Wasm section length: {err}")
+                let section_size = read_uleb128_u32(bytes, &mut cursor).unwrap_or_else(|error| {
+                    panic!("{program_name} ({target}): malformed Wasm section length: {error}")
                 }) as usize;
                 assert!(
                     cursor + section_size <= bytes.len(),
@@ -436,8 +436,8 @@ fn validate_target_binary_header(program_name: &str, target: &str, bytes: &[u8])
 }
 
 fn compile_all_targets_once(
-    project_dir: &Path,
-    output_dir: &Path,
+    project_directory: &Path,
+    output_directory: &Path,
     report_path: &Path,
     program_name: &str,
 ) {
@@ -448,11 +448,11 @@ fn compile_all_targets_once(
     }
     command
         .arg("--build-dir")
-        .arg(output_dir)
+        .arg(output_directory)
         .arg("--report-file")
         .arg(report_path)
         .arg("build.omg")
-        .current_dir(project_dir)
+        .current_dir(project_directory)
         .stdin(Stdio::null());
 
     let output = command.output().expect("omega build executes");
@@ -507,40 +507,50 @@ fn compile_all_targets_once(
 
 fn verify_program_across_all_nine_targets(program: &TortureProgram) -> Result<(), String> {
     let scratch = TemporaryDirectory::create(&format!("cross-emit-{}", program.name), false)
-        .map_err(|err| format!("{}: failed to create temp dir: {err}", program.name))?;
-    let project_dir = scratch.path().join("project");
-    let out_first = scratch.path().join("out_first");
-    let out_second = scratch.path().join("out_second");
+        .map_err(|error| format!("{}: failed to create temp dir: {error}", program.name))?;
+    let project_directory = scratch.path().join("project");
+    let output_first = scratch.path().join("out_first");
+    let output_second = scratch.path().join("out_second");
     let report_first = scratch.path().join("report_first.txt");
     let report_second = scratch.path().join("report_second.txt");
 
-    std::fs::create_dir_all(&project_dir).unwrap();
+    std::fs::create_dir_all(&project_directory).unwrap();
     std::fs::write(
-        project_dir.join("build.omg"),
+        project_directory.join("build.omg"),
         build_plan_for(program.name, program.enable_inlining),
     )
     .unwrap();
-    std::fs::write(project_dir.join("main.omg"), program.source).unwrap();
+    std::fs::write(project_directory.join("main.omg"), program.source).unwrap();
 
     let result = std::panic::catch_unwind(|| {
-        compile_all_targets_once(&project_dir, &out_first, &report_first, program.name);
-        compile_all_targets_once(&project_dir, &out_second, &report_second, program.name);
+        compile_all_targets_once(
+            &project_directory,
+            &output_first,
+            &report_first,
+            program.name,
+        );
+        compile_all_targets_once(
+            &project_directory,
+            &output_second,
+            &report_second,
+            program.name,
+        );
 
         for target in ALL_TARGETS {
             let filename = artifact_filename(target, program.name);
-            let first_path = out_first.join(target).join(&filename);
-            let second_path = out_second.join(target).join(&filename);
+            let first_path = output_first.join(target).join(&filename);
+            let second_path = output_second.join(target).join(&filename);
 
-            let first_bytes = std::fs::read(&first_path).unwrap_or_else(|err| {
+            let first_bytes = std::fs::read(&first_path).unwrap_or_else(|error| {
                 panic!(
-                    "{} ({target}): failed to read {}: {err}",
+                    "{} ({target}): failed to read {}: {error}",
                     program.name,
                     first_path.display()
                 )
             });
-            let second_bytes = std::fs::read(&second_path).unwrap_or_else(|err| {
+            let second_bytes = std::fs::read(&second_path).unwrap_or_else(|error| {
                 panic!(
-                    "{} ({target}): failed to read {}: {err}",
+                    "{} ({target}): failed to read {}: {error}",
                     program.name,
                     second_path.display()
                 )
@@ -1462,13 +1472,13 @@ fn all_sixteen_programs_emit_valid_deterministic_binaries_across_all_nine_target
     for program in TORTURE_PROGRAMS {
         match verify_program_across_all_nine_targets(program) {
             Ok(()) => eprintln!("[PASS] {} (9/9 targets, byte-identical)", program.name),
-            Err(err) => {
+            Err(error) => {
                 eprintln!(
                     "[FAIL] {}: {}",
                     program.name,
-                    err.lines().next().unwrap_or("")
+                    error.lines().next().unwrap_or("")
                 );
-                failures.push(err);
+                failures.push(error);
             }
         }
     }

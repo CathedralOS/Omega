@@ -154,14 +154,14 @@ fn evaluates_dependent_constants_and_refuses_cycles_and_div_by_zero() {
     // const B = A * 7;
     let ref_a = name_reference(&mut syntax);
     let lit_seven = integer(&mut syntax, 7);
-    let mul_expr = exact_binary(&mut syntax, ref_a, BinaryOperator::Multiply, lit_seven);
-    let const_b_item = push_constant(&mut syntax, "B", mul_expr);
+    let mul_expression = exact_binary(&mut syntax, ref_a, BinaryOperator::Multiply, lit_seven);
+    let const_b_item = push_constant(&mut syntax, "B", mul_expression);
 
     // const DIV_ZERO = 10 / 0;
     let lit_ten = integer(&mut syntax, 10);
     let lit_zero = integer(&mut syntax, 0);
-    let div_expr = exact_binary(&mut syntax, lit_ten, BinaryOperator::Divide, lit_zero);
-    let const_div_item = push_constant(&mut syntax, "DIV_ZERO", div_expr);
+    let div_expression = exact_binary(&mut syntax, lit_ten, BinaryOperator::Divide, lit_zero);
+    let const_div_item = push_constant(&mut syntax, "DIV_ZERO", div_expression);
 
     // const CYCLE = CYCLE;
     let ref_cycle = name_reference(&mut syntax);
@@ -171,15 +171,15 @@ fn evaluates_dependent_constants_and_refuses_cycles_and_div_by_zero() {
     let mut resolved = ResolvedSideTable::from_dense_index(&dense_index);
     let sym_a = SymbolId::from_zero_based(10);
     let sym_b = SymbolId::from_zero_based(11);
-    let sym_div = SymbolId::from_zero_based(12);
-    let sym_cycle = SymbolId::from_zero_based(13);
+    let symbol_div = SymbolId::from_zero_based(12);
+    let symbol_cycle = SymbolId::from_zero_based(13);
 
     resolved.bind_item_symbol(&dense_index, const_a_item, sym_a);
     resolved.bind_item_symbol(&dense_index, const_b_item, sym_b);
-    resolved.bind_item_symbol(&dense_index, const_div_item, sym_div);
-    resolved.bind_item_symbol(&dense_index, const_cycle_item, sym_cycle);
+    resolved.bind_item_symbol(&dense_index, const_div_item, symbol_div);
+    resolved.bind_item_symbol(&dense_index, const_cycle_item, symbol_cycle);
     resolved.bind_expression_symbol(&dense_index, ref_a, sym_a);
-    resolved.bind_expression_symbol(&dense_index, ref_cycle, sym_cycle);
+    resolved.bind_expression_symbol(&dense_index, ref_cycle, symbol_cycle);
 
     let typed = build_typed_side_table(&syntax, 20);
     let prepared = prepare_syntax_side_table(&syntax, &dense_index, &resolved, &typed);
@@ -196,8 +196,8 @@ fn evaluates_dependent_constants_and_refuses_cycles_and_div_by_zero() {
         prepared.const_eval_state(sym_b.raw()),
         ConstEvalState::Evaluated
     );
-    assert_eq!(prepared.symbol_const_value(sym_div.raw()), None);
-    assert_eq!(prepared.symbol_const_value(sym_cycle.raw()), None);
+    assert_eq!(prepared.symbol_const_value(symbol_div.raw()), None);
+    assert_eq!(prepared.symbol_const_value(symbol_cycle.raw()), None);
     assert!(!prepared.is_ok());
     assert!(
         prepared
@@ -224,8 +224,8 @@ fn specializes_generic_machine_without_cloning_syntax_trees_and_closes_calls() {
         ..Default::default()
     });
     let generic_param_span = HandleSpan::from_parts(generic_param_handle, 1);
-    let template_body_expr = name_reference(&mut syntax);
-    let template_states = expression_body(&mut syntax, "entry", template_body_expr);
+    let template_body_expression = name_reference(&mut syntax);
+    let template_states = expression_body(&mut syntax, "entry", template_body_expression);
     let template_item = syntax.push_root_item(Item::Machine(Machine {
         name: Identifier::generated("identity"),
         type_parameters: generic_param_span,
@@ -299,16 +299,16 @@ fn specializes_generic_machine_without_cloning_syntax_trees_and_closes_calls() {
 
     let dense_index = syntax.dense_index();
     let mut resolved = ResolvedSideTable::from_dense_index(&dense_index);
-    let sym_template = SymbolId::from_zero_based(20);
-    let sym_main = SymbolId::from_zero_based(22);
-    let sym_clock = SymbolId::from_zero_based(23);
+    let symbol_template = SymbolId::from_zero_based(20);
+    let symbol_main = SymbolId::from_zero_based(22);
+    let symbol_clock = SymbolId::from_zero_based(23);
 
-    resolved.bind_item_symbol(&dense_index, template_item, sym_template);
-    resolved.bind_item_symbol(&dense_index, main_item, sym_main);
-    resolved.bind_item_symbol(&dense_index, capability_item, sym_clock);
-    resolved.bind_expression_symbol(&dense_index, call_u32, sym_template);
-    resolved.bind_expression_symbol(&dense_index, call_u64, sym_template);
-    resolved.bind_expression_symbol(&dense_index, call_provider, sym_clock);
+    resolved.bind_item_symbol(&dense_index, template_item, symbol_template);
+    resolved.bind_item_symbol(&dense_index, main_item, symbol_main);
+    resolved.bind_item_symbol(&dense_index, capability_item, symbol_clock);
+    resolved.bind_expression_symbol(&dense_index, call_u32, symbol_template);
+    resolved.bind_expression_symbol(&dense_index, call_u64, symbol_template);
+    resolved.bind_expression_symbol(&dense_index, call_provider, symbol_clock);
     resolved.record_call_route(
         &dense_index,
         call_selection,
@@ -320,7 +320,9 @@ fn specializes_generic_machine_without_cloning_syntax_trees_and_closes_calls() {
 
     let mut typed = build_typed_side_table(&syntax, 30);
     let generic_param_type = typed.type_pool.intern(TypeKind::GenericParam, 1, 0, 0);
-    let template_body_slot = dense_index.expression_slot(template_body_expr).unwrap();
+    let template_body_slot = dense_index
+        .expression_slot(template_body_expression)
+        .unwrap();
     typed.bind_expression_type(template_body_slot, generic_param_type);
     typed.record_coercion(CoercionEntry {
         expression_slot: template_body_slot,
@@ -348,13 +350,13 @@ fn specializes_generic_machine_without_cloning_syntax_trees_and_closes_calls() {
     assert!(prepared.is_ok());
 
     let main_spec = prepared
-        .find_monomorphic_specialization(sym_main.raw())
+        .find_monomorphic_specialization(symbol_main.raw())
         .expect("monomorphic main registered");
     let spec_u32 = prepared
-        .find_specialization(sym_template.raw(), &[TypeId::U32.raw()])
+        .find_specialization(symbol_template.raw(), &[TypeId::U32.raw()])
         .expect("identity<u32> specialized");
     let spec_u64 = prepared
-        .find_specialization(sym_template.raw(), &[TypeId::U64.raw()])
+        .find_specialization(symbol_template.raw(), &[TypeId::U64.raw()])
         .expect("identity<u64> specialized");
     assert!(
         spec_u32.raw() < spec_u64.raw(),
@@ -422,7 +424,7 @@ fn specializes_generic_machine_without_cloning_syntax_trees_and_closes_calls() {
     );
     assert_eq!(
         prepared
-            .provider_binding(sym_clock.raw(), None)
+            .provider_binding(symbol_clock.raw(), None)
             .map(|entry| entry.kind),
         Some(ProviderBindingKind::Capability)
     );
@@ -444,8 +446,8 @@ fn explicit_specialization_request_refuses_static_arity_mismatch() {
 
     let dense_index = syntax.dense_index();
     let mut resolved = ResolvedSideTable::from_dense_index(&dense_index);
-    let sym_machine = SymbolId::from_zero_based(5);
-    resolved.bind_item_symbol(&dense_index, machine_item, sym_machine);
+    let symbol_machine = SymbolId::from_zero_based(5);
+    resolved.bind_item_symbol(&dense_index, machine_item, symbol_machine);
     let typed = build_typed_side_table(&syntax, 10);
 
     let prepared = prepare_syntax_side_table_with_options(
@@ -455,7 +457,7 @@ fn explicit_specialization_request_refuses_static_arity_mismatch() {
         &typed,
         PreparationOptions {
             specialization_requests: &[SpecializationRequest {
-                declaration_symbol_id: sym_machine.raw(),
+                declaration_symbol_id: symbol_machine.raw(),
                 type_args: vec![TypeId::U32.raw(), TypeId::U64.raw()],
             }],
             ..Default::default()
@@ -564,13 +566,13 @@ fn folds_arithmetic_policies_projections_blocks_zero_values_and_narrowing_casts(
     let const_struct_proj = push_constant(&mut syntax, "STRUCT_PROJ", member_proj);
 
     // const BLOCK_VAL = { 250 } == 250
-    let block_expr = syntax
+    let block_expression = syntax
         .expressions
         .insert(ExpressionNode::Block(TableBlockExpression {
             statements: HandleSpan::empty(),
             tail: lit_250,
         }));
-    let const_block = push_constant(&mut syntax, "BLOCK_VAL", block_expr);
+    let const_block = push_constant(&mut syntax, "BLOCK_VAL", block_expression);
 
     // const ZERO_BOOL: bool = zero(bool) == false
     let bool_type_ref = syntax.type_references.insert_unit();
@@ -598,23 +600,23 @@ fn folds_arithmetic_policies_projections_blocks_zero_values_and_narrowing_casts(
 
     let dense_index = syntax.dense_index();
     let mut resolved = ResolvedSideTable::from_dense_index(&dense_index);
-    let sym_wrap = SymbolId::from_zero_based(1);
-    let sym_sat = SymbolId::from_zero_based(2);
-    let sym_neg = SymbolId::from_zero_based(3);
-    let sym_arr = SymbolId::from_zero_based(4);
-    let sym_struct = SymbolId::from_zero_based(5);
-    let sym_block = SymbolId::from_zero_based(6);
-    let sym_zero = SymbolId::from_zero_based(7);
-    let sym_bad_cast = SymbolId::from_zero_based(8);
+    let symbol_wrap = SymbolId::from_zero_based(1);
+    let symbol_sat = SymbolId::from_zero_based(2);
+    let symbol_neg = SymbolId::from_zero_based(3);
+    let array_projection_symbol = SymbolId::from_zero_based(4);
+    let symbol_struct = SymbolId::from_zero_based(5);
+    let symbol_block = SymbolId::from_zero_based(6);
+    let symbol_zero = SymbolId::from_zero_based(7);
+    let symbol_bad_cast = SymbolId::from_zero_based(8);
 
-    resolved.bind_item_symbol(&dense_index, const_wrap, sym_wrap);
-    resolved.bind_item_symbol(&dense_index, const_sat, sym_sat);
-    resolved.bind_item_symbol(&dense_index, const_neg_cmp, sym_neg);
-    resolved.bind_item_symbol(&dense_index, const_arr_proj, sym_arr);
-    resolved.bind_item_symbol(&dense_index, const_struct_proj, sym_struct);
-    resolved.bind_item_symbol(&dense_index, const_block, sym_block);
-    resolved.bind_item_symbol(&dense_index, const_zero, sym_zero);
-    resolved.bind_item_symbol(&dense_index, const_bad_cast, sym_bad_cast);
+    resolved.bind_item_symbol(&dense_index, const_wrap, symbol_wrap);
+    resolved.bind_item_symbol(&dense_index, const_sat, symbol_sat);
+    resolved.bind_item_symbol(&dense_index, const_neg_cmp, symbol_neg);
+    resolved.bind_item_symbol(&dense_index, const_arr_proj, array_projection_symbol);
+    resolved.bind_item_symbol(&dense_index, const_struct_proj, symbol_struct);
+    resolved.bind_item_symbol(&dense_index, const_block, symbol_block);
+    resolved.bind_item_symbol(&dense_index, const_zero, symbol_zero);
+    resolved.bind_item_symbol(&dense_index, const_bad_cast, symbol_bad_cast);
 
     let mut typed = build_typed_side_table(&syntax, 16);
     typed.bind_expression_type(dense_index.expression_slot(wrap_add).unwrap(), TypeId::U8);
@@ -631,41 +633,41 @@ fn folds_arithmetic_policies_projections_blocks_zero_values_and_narrowing_casts(
     let prepared = prepare_syntax_side_table(&syntax, &dense_index, &resolved, &typed);
 
     assert_eq!(
-        prepared.symbol_const_value(sym_wrap.raw()),
+        prepared.symbol_const_value(symbol_wrap.raw()),
         Some(PreparedConstValue::Uint(4))
     );
     assert_eq!(
-        prepared.symbol_const_value(sym_sat.raw()),
+        prepared.symbol_const_value(symbol_sat.raw()),
         Some(PreparedConstValue::Uint(255))
     );
     assert_eq!(
-        prepared.symbol_const_value(sym_neg.raw()),
+        prepared.symbol_const_value(symbol_neg.raw()),
         Some(PreparedConstValue::Bool(false))
     );
     assert_eq!(
-        prepared.symbol_const_value(sym_arr.raw()),
+        prepared.symbol_const_value(array_projection_symbol.raw()),
         Some(PreparedConstValue::Uint(250))
     );
     assert_eq!(
-        prepared.symbol_const_value(sym_struct.raw()),
+        prepared.symbol_const_value(symbol_struct.raw()),
         Some(PreparedConstValue::Uint(250))
     );
     assert_eq!(
-        prepared.symbol_const_value(sym_block.raw()),
+        prepared.symbol_const_value(symbol_block.raw()),
         Some(PreparedConstValue::Uint(250))
     );
     assert_eq!(
-        prepared.symbol_const_value(sym_zero.raw()),
+        prepared.symbol_const_value(symbol_zero.raw()),
         Some(PreparedConstValue::Bool(false))
     );
     assert_eq!(prepared.metrics.projection_folded_count, 2);
-    assert_eq!(prepared.symbol_const_value(sym_bad_cast.raw()), None);
+    assert_eq!(prepared.symbol_const_value(symbol_bad_cast.raw()), None);
     assert!(
         prepared
             .refusals()
             .iter()
             .any(|refusal| refusal.kind == PrepareRefusalKind::ConstOverflow
-                && refusal.related_symbol_id == sym_bad_cast.raw())
+                && refusal.related_symbol_id == symbol_bad_cast.raw())
     );
 }
 
@@ -679,8 +681,8 @@ fn explicit_provider_binding_closes_provider_machine_and_substitutes_compound_re
         ..Default::default()
     });
     let generic_param_span = HandleSpan::from_parts(generic_param_handle, 1);
-    let impl_body_expr = name_reference(&mut syntax);
-    let impl_states = expression_body(&mut syntax, "entry", impl_body_expr);
+    let impl_body_expression = name_reference(&mut syntax);
+    let impl_states = expression_body(&mut syntax, "entry", impl_body_expression);
     let impl_item = syntax.push_root_item(Item::Machine(Machine {
         name: Identifier::generated("impl_op"),
         type_parameters: generic_param_span,
@@ -709,19 +711,19 @@ fn explicit_provider_binding_closes_provider_machine_and_substitutes_compound_re
 
     let dense_index = syntax.dense_index();
     let mut resolved = ResolvedSideTable::from_dense_index(&dense_index);
-    let sym_impl = SymbolId::from_zero_based(30);
-    let sym_main = SymbolId::from_zero_based(31);
-    let sym_req = SymbolId::from_zero_based(32);
+    let symbol_impl = SymbolId::from_zero_based(30);
+    let symbol_main = SymbolId::from_zero_based(31);
+    let symbol_req = SymbolId::from_zero_based(32);
 
-    resolved.bind_item_symbol(&dense_index, impl_item, sym_impl);
-    resolved.bind_item_symbol(&dense_index, main_item, sym_main);
-    resolved.bind_expression_symbol(&dense_index, call_req, sym_req);
+    resolved.bind_item_symbol(&dense_index, impl_item, symbol_impl);
+    resolved.bind_item_symbol(&dense_index, main_item, symbol_main);
+    resolved.bind_expression_symbol(&dense_index, call_req, symbol_req);
 
     let mut typed = build_typed_side_table(&syntax, 40);
     let generic_t = typed.type_pool.intern(TypeKind::GenericParam, 1, 0, 0);
     let ref_generic_t = typed.type_pool.intern_reference(generic_t, 0);
     let ref_u32 = typed.type_pool.intern_reference(TypeId::U32, 0);
-    let impl_body_slot = dense_index.expression_slot(impl_body_expr).unwrap();
+    let impl_body_slot = dense_index.expression_slot(impl_body_expression).unwrap();
     typed.bind_expression_type(impl_body_slot, ref_generic_t);
     typed.bind_type_reference_type(
         dense_index.type_reference_slot(arg_u32_ref).unwrap(),
@@ -736,8 +738,8 @@ fn explicit_provider_binding_closes_provider_machine_and_substitutes_compound_re
         PreparationOptions {
             specialization_requests: &[],
             explicit_provider_bindings: &[ExplicitProviderBinding {
-                requirement_symbol_id: sym_req.raw(),
-                provider_symbol_id: sym_impl.raw(),
+                requirement_symbol_id: symbol_req.raw(),
+                provider_symbol_id: symbol_impl.raw(),
                 kind: ProviderBindingKind::HostService,
             }],
             ..Default::default()
@@ -746,7 +748,7 @@ fn explicit_provider_binding_closes_provider_machine_and_substitutes_compound_re
 
     assert!(prepared.is_ok());
     let main_spec = prepared
-        .find_monomorphic_specialization(sym_main.raw())
+        .find_monomorphic_specialization(symbol_main.raw())
         .expect("main registered");
     let call_local = prepared
         .local_expression_index(main_spec, dense_index.expression_slot(call_req).unwrap())
@@ -757,7 +759,7 @@ fn explicit_provider_binding_closes_provider_machine_and_substitutes_compound_re
     );
     // Provider realization `impl_op::<u32>` was automatically closed and its `@T` substituted to `@u32`!
     let impl_spec = prepared
-        .find_specialization(sym_impl.raw(), &[TypeId::U32.raw()])
+        .find_specialization(symbol_impl.raw(), &[TypeId::U32.raw()])
         .expect("provider realization closed");
     let impl_local = prepared
         .local_expression_index(impl_spec, impl_body_slot)
@@ -785,23 +787,23 @@ fn indexes_conformance_methods_dispatches_by_receiver_and_prepares_domain_predic
             ..Default::default()
         }));
     let u32_arg_ref = syntax.type_references.insert_unit();
-    let trait_args = syntax
+    let trait_arguments = syntax
         .type_references
         .insert_type_reference_handles([u32_arg_ref]);
     let conformance_item = syntax.push_root_item(Item::Conformance(ConformanceItem {
         is_public: true,
         trait_name: Identifier::generated("Scorable"),
-        trait_arguments: trait_args,
+        trait_arguments,
         members: HandleSpan::from_parts(conformance_member, 1),
         ..Default::default()
     }));
 
     // Caller `main` calls `receiver.score()` where `receiver: u32`.
-    let receiver_expr = name_reference(&mut syntax);
+    let receiver_expression = name_reference(&mut syntax);
     let method_call = insert_call(
         &mut syntax,
         TableCallExpression {
-            receiver: receiver_expr,
+            receiver: receiver_expression,
             ..bare_call(Identifier::generated("score"))
         },
     );
@@ -831,15 +833,15 @@ fn indexes_conformance_methods_dispatches_by_receiver_and_prepares_domain_predic
 
     let dense_index = syntax.dense_index();
     let mut resolved = ResolvedSideTable::from_dense_index(&dense_index);
-    let sym_conformance = SymbolId::from_zero_based(40);
-    let sym_main = SymbolId::from_zero_based(41);
-    let sym_req = SymbolId::from_zero_based(42);
-    let sym_domain = SymbolId::from_zero_based(43);
+    let symbol_conformance = SymbolId::from_zero_based(40);
+    let symbol_main = SymbolId::from_zero_based(41);
+    let symbol_req = SymbolId::from_zero_based(42);
+    let symbol_domain = SymbolId::from_zero_based(43);
 
-    resolved.bind_item_symbol(&dense_index, conformance_item, sym_conformance);
-    resolved.bind_item_symbol(&dense_index, main_item, sym_main);
-    resolved.bind_item_symbol(&dense_index, domain_item, sym_domain);
-    resolved.bind_expression_symbol(&dense_index, method_call, sym_req);
+    resolved.bind_item_symbol(&dense_index, conformance_item, symbol_conformance);
+    resolved.bind_item_symbol(&dense_index, main_item, symbol_main);
+    resolved.bind_item_symbol(&dense_index, domain_item, symbol_domain);
+    resolved.bind_expression_symbol(&dense_index, method_call, symbol_req);
 
     let mut typed = build_typed_side_table(&syntax, 50);
     typed.bind_type_reference_type(
@@ -851,7 +853,7 @@ fn indexes_conformance_methods_dispatches_by_receiver_and_prepares_domain_predic
         TypeId::U32,
     );
     typed.bind_expression_type(
-        dense_index.expression_slot(receiver_expr).unwrap(),
+        dense_index.expression_slot(receiver_expression).unwrap(),
         TypeId::U32,
     );
 
@@ -861,7 +863,7 @@ fn indexes_conformance_methods_dispatches_by_receiver_and_prepares_domain_predic
     // 1. Conformance method call closed to the synthesized conformance machine specialization
     //    and its body expression `10 + 5` folded to 15.
     let main_spec = prepared
-        .find_monomorphic_specialization(sym_main.raw())
+        .find_monomorphic_specialization(symbol_main.raw())
         .expect("main registered");
     let call_local = prepared
         .local_expression_index(main_spec, dense_index.expression_slot(method_call).unwrap())
@@ -904,21 +906,21 @@ fn check_forwarded_type(argument: &str) {
     let mut syntax = SyntaxTrees::new(SourceId(1));
 
     // machine same<T>() -> bool { false }
-    let same_type_param = syntax.items.append_type_parameter(TypeParameter {
+    let same_type_parameter = syntax.items.append_type_parameter(TypeParameter {
         name: Identifier::generated("T"),
         ..Default::default()
     });
-    let same_body_expr = syntax.expressions.insert(ExpressionNode::Boolean(false));
-    let same_states = expression_body(&mut syntax, "entry", same_body_expr);
+    let same_body_expression = syntax.expressions.insert(ExpressionNode::Boolean(false));
+    let same_states = expression_body(&mut syntax, "entry", same_body_expression);
     let same_item = syntax.push_root_item(Item::Machine(Machine {
         name: Identifier::generated("same"),
-        type_parameters: HandleSpan::from_parts(same_type_param, 1),
+        type_parameters: HandleSpan::from_parts(same_type_parameter, 1),
         states: same_states,
         ..Default::default()
     }));
 
     // machine compare<T>() -> bool { same::<T>() }
-    let compare_type_param = syntax.items.append_type_parameter(TypeParameter {
+    let compare_type_parameter = syntax.items.append_type_parameter(TypeParameter {
         name: argument_identifier("T"),
         ..Default::default()
     });
@@ -932,7 +934,7 @@ fn check_forwarded_type(argument: &str) {
     let compare_states = expression_body(&mut syntax, "entry", call_same);
     let compare_item = syntax.push_root_item(Item::Machine(Machine {
         name: Identifier::generated("compare"),
-        type_parameters: HandleSpan::from_parts(compare_type_param, 1),
+        type_parameters: HandleSpan::from_parts(compare_type_parameter, 1),
         states: compare_states,
         ..Default::default()
     }));
@@ -973,14 +975,14 @@ fn check_forwarded_type(argument: &str) {
     let selected_record = syntax.push_root_item(record());
     let dense_index = syntax.dense_index();
     let mut resolved = ResolvedSideTable::from_dense_index(&dense_index);
-    let sym_same = SymbolId::from_zero_based(1);
-    let sym_compare = SymbolId::from_zero_based(2);
-    let sym_main = SymbolId::from_zero_based(3);
-    resolved.bind_item_symbol(&dense_index, same_item, sym_same);
-    resolved.bind_item_symbol(&dense_index, compare_item, sym_compare);
-    resolved.bind_item_symbol(&dense_index, main_item, sym_main);
-    resolved.bind_expression_symbol(&dense_index, call_same, sym_same);
-    resolved.bind_expression_symbol(&dense_index, call_compare, sym_compare);
+    let symbol_same = SymbolId::from_zero_based(1);
+    let symbol_compare = SymbolId::from_zero_based(2);
+    let symbol_main = SymbolId::from_zero_based(3);
+    resolved.bind_item_symbol(&dense_index, same_item, symbol_same);
+    resolved.bind_item_symbol(&dense_index, compare_item, symbol_compare);
+    resolved.bind_item_symbol(&dense_index, main_item, symbol_main);
+    resolved.bind_expression_symbol(&dense_index, call_same, symbol_same);
+    resolved.bind_expression_symbol(&dense_index, call_compare, symbol_compare);
     let parameter = SymbolId::from_zero_based(4);
     let occurrence = argument_identifier("T").source_span();
     resolved.parameter_symbols.push((occurrence, parameter));
@@ -1017,7 +1019,7 @@ fn check_forwarded_type(argument: &str) {
     );
 
     let main_spec = prepared
-        .find_monomorphic_specialization(sym_main.raw())
+        .find_monomorphic_specialization(symbol_main.raw())
         .expect("main registered");
     let compare_call_local = prepared
         .local_expression_index(
@@ -1143,16 +1145,16 @@ fn folds_compound_struct_and_array_constants_and_const_symbol_projections() {
 
     let dense_index = syntax.dense_index();
     let mut resolved = ResolvedSideTable::from_dense_index(&dense_index);
-    let sym_outer = SymbolId::from_zero_based(1);
-    let sym_count = SymbolId::from_zero_based(2);
-    let sym_items = SymbolId::from_zero_based(3);
-    let sym_second = SymbolId::from_zero_based(4);
-    resolved.bind_item_symbol(&dense_index, const_outer, sym_outer);
-    resolved.bind_item_symbol(&dense_index, const_count, sym_count);
-    resolved.bind_item_symbol(&dense_index, const_items, sym_items);
-    resolved.bind_item_symbol(&dense_index, const_second, sym_second);
-    resolved.bind_expression_symbol(&dense_index, ref_outer, sym_outer);
-    resolved.bind_expression_symbol(&dense_index, ref_items, sym_items);
+    let symbol_outer = SymbolId::from_zero_based(1);
+    let symbol_count = SymbolId::from_zero_based(2);
+    let symbol_items = SymbolId::from_zero_based(3);
+    let symbol_second = SymbolId::from_zero_based(4);
+    resolved.bind_item_symbol(&dense_index, const_outer, symbol_outer);
+    resolved.bind_item_symbol(&dense_index, const_count, symbol_count);
+    resolved.bind_item_symbol(&dense_index, const_items, symbol_items);
+    resolved.bind_item_symbol(&dense_index, const_second, symbol_second);
+    resolved.bind_expression_symbol(&dense_index, ref_outer, symbol_outer);
+    resolved.bind_expression_symbol(&dense_index, ref_items, symbol_items);
 
     let typed = build_typed_side_table(&syntax, 10);
     let prepared = prepare_syntax_side_table(&syntax, &dense_index, &resolved, &typed);
@@ -1162,19 +1164,19 @@ fn folds_compound_struct_and_array_constants_and_const_symbol_projections() {
         prepared.refusals()
     );
     assert!(matches!(
-        prepared.symbol_const_value(sym_outer.raw()),
+        prepared.symbol_const_value(symbol_outer.raw()),
         Some(PreparedConstValue::EvaluatedRef { .. })
     ));
     assert!(matches!(
-        prepared.symbol_const_value(sym_items.raw()),
+        prepared.symbol_const_value(symbol_items.raw()),
         Some(PreparedConstValue::EvaluatedRef { .. })
     ));
     assert_eq!(
-        prepared.symbol_const_value(sym_count.raw()),
+        prepared.symbol_const_value(symbol_count.raw()),
         Some(PreparedConstValue::Uint(24))
     );
     assert_eq!(
-        prepared.symbol_const_value(sym_second.raw()),
+        prepared.symbol_const_value(symbol_second.raw()),
         Some(PreparedConstValue::Uint(20))
     );
 }
@@ -1204,9 +1206,9 @@ fn closes_builtin_atomic_method_calls_and_refuses_unknown_methods() {
     let dense_index = syntax.dense_index();
     let mut resolved = ResolvedSideTable::from_dense_index(&dense_index);
     let sym_atomic_u32 = SymbolId::from_zero_based(1);
-    let sym_good = SymbolId::from_zero_based(2);
+    let symbol_good = SymbolId::from_zero_based(2);
     resolved.bind_type_symbol(&dense_index, atomic_type_ref, sym_atomic_u32);
-    resolved.bind_item_symbol(&dense_index, good_machine, sym_good);
+    resolved.bind_item_symbol(&dense_index, good_machine, symbol_good);
 
     let mut typed = build_typed_side_table(&syntax, 10);
     let atomic_data_type = typed
@@ -1227,7 +1229,7 @@ fn closes_builtin_atomic_method_calls_and_refuses_unknown_methods() {
         prepared.refusals()
     );
     let good_spec = prepared
-        .find_monomorphic_specialization(sym_good.raw())
+        .find_monomorphic_specialization(symbol_good.raw())
         .expect("good_atomic registered");
     let call_local = prepared
         .local_expression_index(good_spec, dense_index.expression_slot(good_call).unwrap())
@@ -1259,14 +1261,14 @@ fn closes_builtin_atomic_method_calls_and_refuses_unknown_methods() {
     let bad_dense = bad_syntax.dense_index();
     let mut bad_resolved = ResolvedSideTable::from_dense_index(&bad_dense);
     bad_resolved.bind_type_symbol(&bad_dense, bad_atomic_ref, sym_atomic_u32);
-    bad_resolved.bind_item_symbol(&bad_dense, bad_machine, sym_good);
+    bad_resolved.bind_item_symbol(&bad_dense, bad_machine, symbol_good);
     let mut bad_typed = build_typed_side_table(&bad_syntax, 10);
-    let bad_atomic_ty = bad_typed
+    let bad_atomic_type = bad_typed
         .type_pool
         .intern(TypeKind::Data, sym_atomic_u32.raw(), 0, 0);
     bad_typed.bind_expression_type(
         bad_dense.expression_slot(receiver_bad).unwrap(),
-        bad_atomic_ty,
+        bad_atomic_type,
     );
     let bad_prepared =
         prepare_syntax_side_table(&bad_syntax, &bad_dense, &bad_resolved, &bad_typed);
@@ -1325,19 +1327,25 @@ fn float_constant_rounds_the_anonymous_expression_once() {
 fn side_table_const_division_accepts_exact_untyped_quotient_and_refuses_fractional_intermediate() {
     let build_const_div = |numerator: i64, denominator: i64| {
         let mut syntax = SyntaxTrees::new(SourceId(0));
-        let lhs = integer(&mut syntax, numerator);
-        let rhs = integer(&mut syntax, denominator);
-        let div_expr = exact_binary(&mut syntax, lhs, BinaryOperator::Divide, rhs);
+        let left_operand = integer(&mut syntax, numerator);
+        let right_operand = integer(&mut syntax, denominator);
+        let div_expression = exact_binary(
+            &mut syntax,
+            left_operand,
+            BinaryOperator::Divide,
+            right_operand,
+        );
         let two = integer(&mut syntax, 2);
-        let mul_expr = exact_binary(&mut syntax, div_expr, BinaryOperator::Multiply, two);
-        let const_item = push_constant(&mut syntax, "X", mul_expr);
+        let mul_expression =
+            exact_binary(&mut syntax, div_expression, BinaryOperator::Multiply, two);
+        let const_item = push_constant(&mut syntax, "X", mul_expression);
         let dense = syntax.dense_index();
         let mut resolved = ResolvedSideTable::from_dense_index(&dense);
         let sym_x = SymbolId::from_zero_based(1);
         resolved.bind_item_symbol(&dense, const_item, sym_x);
         let typed = build_typed_side_table(&syntax, 4);
         let prepared = prepare_syntax_side_table(&syntax, &dense, &resolved, &typed);
-        let mul_slot = dense.expression_slot(mul_expr).unwrap();
+        let mul_slot = dense.expression_slot(mul_expression).unwrap();
         let folded = prepared
             .expression_const_id(mul_slot)
             .and_then(|id| prepared.const_value(id));
@@ -1446,15 +1454,15 @@ fn side_table_closes_atomic_once_callable_fields_evidence_args_and_partial_gener
     //    non-callable expression fails closed with UnresolvedCallTarget.
     let build_indirect_call = |callee_is_callable: bool| {
         let mut syntax = SyntaxTrees::new(SourceId(0));
-        let callee_expr = name_reference(&mut syntax);
-        let call_expr = insert_call(
+        let callee_expression = name_reference(&mut syntax);
+        let call_expression = insert_call(
             &mut syntax,
             TableCallExpression {
-                callee: callee_expr,
+                callee: callee_expression,
                 ..bare_call(Default::default())
             },
         );
-        let states = expression_body(&mut syntax, "entry", call_expr);
+        let states = expression_body(&mut syntax, "entry", call_expression);
         let main_item = syntax.push_root_item(Item::Machine(Machine {
             name: Identifier::generated("main"),
             states,
@@ -1464,12 +1472,15 @@ fn side_table_closes_atomic_once_callable_fields_evidence_args_and_partial_gener
         let mut resolved = ResolvedSideTable::from_dense_index(&dense);
         resolved.bind_item_symbol(&dense, main_item, SymbolId::from_zero_based(1));
         let mut typed = build_typed_side_table(&syntax, 4);
-        let callee_ty = if callee_is_callable {
+        let callee_type = if callee_is_callable {
             typed.type_pool.intern(TypeKind::Machine, 0, 0, 0)
         } else {
             TypeId::U32
         };
-        typed.bind_expression_type(dense.expression_slot(callee_expr).unwrap(), callee_ty);
+        typed.bind_expression_type(
+            dense.expression_slot(callee_expression).unwrap(),
+            callee_type,
+        );
         prepare_syntax_side_table(&syntax, &dense, &resolved, &typed)
     };
     assert!(
@@ -1497,15 +1508,15 @@ fn side_table_closes_atomic_once_callable_fields_evidence_args_and_partial_gener
             name: Identifier::generated("Context"),
             ..Default::default()
         });
-        let param_count = if use_evidence_projection { 1 } else { 2 };
+        let parameter_count = if use_evidence_projection { 1 } else { 2 };
         let callee_item = syntax.push_root_item(Item::Machine(Machine {
             name: Identifier::generated("helper"),
-            type_parameters: HandleSpan::from_parts(param_a, param_count),
+            type_parameters: HandleSpan::from_parts(param_a, parameter_count),
             ..Default::default()
         }));
-        let callee_expr = name_reference(&mut syntax);
-        let value_arg = integer(&mut syntax, 1);
-        let value_arg_ref = syntax.expressions.append_expression_handle(value_arg);
+        let callee_expression = name_reference(&mut syntax);
+        let value_argument = integer(&mut syntax, 1);
+        let value_arg_ref = syntax.expressions.append_expression_handle(value_argument);
         let args_span = HandleSpan::from_parts(value_arg_ref, 1);
         let machine_arguments: Vec<StaticMachineArgument> = if use_evidence_projection {
             vec![StaticMachineArgument {
@@ -1529,16 +1540,16 @@ fn side_table_closes_atomic_once_callable_fields_evidence_args_and_partial_gener
                 })
                 .collect()
         };
-        let call_expr = insert_call(
+        let call_expression = insert_call(
             &mut syntax,
             TableCallExpression {
-                callee: callee_expr,
+                callee: callee_expression,
                 machine_arguments: machine_arguments.into(),
                 arguments: args_span,
                 ..bare_call(Default::default())
             },
         );
-        let states = expression_body(&mut syntax, "entry", call_expr);
+        let states = expression_body(&mut syntax, "entry", call_expression);
         let main_item = syntax.push_root_item(Item::Machine(Machine {
             name: Identifier::generated("main"),
             states,
@@ -1546,11 +1557,11 @@ fn side_table_closes_atomic_once_callable_fields_evidence_args_and_partial_gener
         }));
         let dense = syntax.dense_index();
         let mut resolved = ResolvedSideTable::from_dense_index(&dense);
-        let sym_helper = SymbolId::from_zero_based(1);
-        let sym_main = SymbolId::from_zero_based(2);
-        resolved.bind_item_symbol(&dense, callee_item, sym_helper);
-        resolved.bind_item_symbol(&dense, main_item, sym_main);
-        resolved.bind_expression_symbol(&dense, callee_expr, sym_helper);
+        let symbol_helper = SymbolId::from_zero_based(1);
+        let symbol_main = SymbolId::from_zero_based(2);
+        resolved.bind_item_symbol(&dense, callee_item, symbol_helper);
+        resolved.bind_item_symbol(&dense, main_item, symbol_main);
+        resolved.bind_expression_symbol(&dense, callee_expression, symbol_helper);
         let mut typed = build_typed_side_table(&syntax, 4);
         typed.set_builtin_operands(vec![(
             Identifier::generated("u32").source_span(),
@@ -1594,15 +1605,15 @@ fn prepares_build_facet_method_calls_and_refuses_unknown_build_facet_method() {
                 requires_facts: Default::default(),
                 members: Default::default(),
             }));
-        let receiver_expr = name_reference(&mut syntax);
-        let call_expr = insert_call(
+        let receiver_expression = name_reference(&mut syntax);
+        let call_expression = insert_call(
             &mut syntax,
             TableCallExpression {
-                receiver: receiver_expr,
+                receiver: receiver_expression,
                 ..bare_call(Identifier::generated(method_name))
             },
         );
-        let states = expression_body(&mut syntax, "build", call_expr);
+        let states = expression_body(&mut syntax, "build", call_expression);
         let main_item = syntax.push_root_item(Item::Machine(Machine {
             name: Identifier::generated("build"),
             states,
@@ -1611,25 +1622,25 @@ fn prepares_build_facet_method_calls_and_refuses_unknown_build_facet_method() {
 
         let dense = syntax.dense_index();
         let mut resolved = ResolvedSideTable::from_dense_index(&dense);
-        let sym_facet = SymbolId::from_zero_based(1);
-        let sym_main = SymbolId::from_zero_based(2);
-        resolved.bind_item_symbol(&dense, facet_data_item, sym_facet);
-        resolved.bind_item_symbol(&dense, main_item, sym_main);
+        let symbol_facet = SymbolId::from_zero_based(1);
+        let symbol_main = SymbolId::from_zero_based(2);
+        resolved.bind_item_symbol(&dense, facet_data_item, symbol_facet);
+        resolved.bind_item_symbol(&dense, main_item, symbol_main);
 
         let mut typed = build_typed_side_table(&syntax, 4);
         let facet_type = typed.type_pool.intern(
             TypeKind::Data,
-            sym_facet.raw(),
+            symbol_facet.raw(),
             0,
             typed_trees::side_table::TypeId::NONE,
         );
-        let receiver_slot = dense.expression_slot(receiver_expr).unwrap();
+        let receiver_slot = dense.expression_slot(receiver_expression).unwrap();
         typed.bind_expression_type(receiver_slot, facet_type);
         if installed
             && let Some(method) = language_core::build_operations::BuildFacet::installed(facet_name)
                 .and_then(|facet| facet.method(method_name))
         {
-            typed.record_build_method(dense.expression_slot(call_expr).unwrap(), method);
+            typed.record_build_method(dense.expression_slot(call_expression).unwrap(), method);
         }
 
         prepare_syntax_side_table(&syntax, &dense, &resolved, &typed)
@@ -1702,8 +1713,9 @@ fn preparation_requires_a_layout_route_and_one_type_operand() {
     let ExpressionNode::Call(mut duplicate) = syntax.expressions.expression(direct).clone() else {
         unreachable!()
     };
-    let arg = duplicate.machine_arguments[0].clone();
-    duplicate.update(|call| call.machine_arguments = std::sync::Arc::from([arg.clone(), arg]));
+    let argument = duplicate.machine_arguments[0].clone();
+    duplicate
+        .update(|call| call.machine_arguments = std::sync::Arc::from([argument.clone(), argument]));
     let extra = syntax
         .expressions
         .insert_spanned(ExpressionNode::Call(duplicate), Default::default());
@@ -1791,7 +1803,7 @@ fn layout_queries_distinguish_extent_from_alignment_for_named_and_typed_operands
                 resolved.bind_item_symbol(&dense, item, symbol);
             }
             let mut typed = build_typed_side_table(&syntax, 3);
-            let ty = if bits == 0 {
+            let value_type = if bits == 0 {
                 TypeId::UNIT
             } else if name.starts_with("bool") {
                 typed.type_pool.intern_boolean(u64::from(bits)).unwrap()
@@ -1803,8 +1815,15 @@ fn layout_queries_distinguish_extent_from_alignment_for_named_and_typed_operands
                     TypeId::NONE,
                 )
             };
-            typed.record_applied_call_argument(dense.expression_slot(queries[0]).unwrap(), 0, ty);
-            typed.bind_type_reference_type(dense.type_reference_slot(reference).unwrap(), ty);
+            typed.record_applied_call_argument(
+                dense.expression_slot(queries[0]).unwrap(),
+                0,
+                value_type,
+            );
+            typed.bind_type_reference_type(
+                dense.type_reference_slot(reference).unwrap(),
+                value_type,
+            );
             let prepared = prepare_syntax_side_table(&syntax, &dense, &resolved, &typed);
             for symbol in symbols {
                 let id = prepared.symbol_const_id(symbol.raw()).unwrap();
@@ -1871,7 +1890,7 @@ fn evaluates_const_layout_queries_and_refuses_non_const_runtime_call() {
     let dense = syntax.dense_index();
     let mut resolved = ResolvedSideTable::from_dense_index(&dense);
     let sym_u8 = SymbolId::from_zero_based(1);
-    let sym_main = SymbolId::from_zero_based(2);
+    let symbol_main = SymbolId::from_zero_based(2);
     for initializer in [size_u8_call, size_main_call] {
         resolved.record_call_route(
             &dense,
@@ -1883,7 +1902,7 @@ fn evaluates_const_layout_queries_and_refuses_non_const_runtime_call() {
         );
     }
     resolved.bind_item_symbol(&dense, const_u8_item, sym_u8);
-    resolved.bind_item_symbol(&dense, const_main_item, sym_main);
+    resolved.bind_item_symbol(&dense, const_main_item, symbol_main);
     let mut typed = build_typed_side_table(&syntax, 4);
     typed.record_applied_call_argument(dense.expression_slot(size_u8_call).unwrap(), 0, TypeId::U8);
 
@@ -1898,7 +1917,7 @@ fn evaluates_const_layout_queries_and_refuses_non_const_runtime_call() {
         prepared.const_value(u8_const_id),
         Some(PreparedConstValue::Uint(2))
     );
-    assert!(prepared.symbol_const_id(sym_main.raw()).is_some());
+    assert!(prepared.symbol_const_id(symbol_main.raw()).is_some());
 
     // Negative twin: ordinary runtime call in const initializer must still fail closed.
     let mut bad_syntax = SyntaxTrees::new(SourceId(1));
@@ -1975,7 +1994,7 @@ fn validates_conformance_implementation_binder_bounds() {
                 ..Default::default()
             }));
         // trait Carrier<Mark, const Reader: Reading, Tag> {}
-        let mark_param = syntax.items.append_type_parameter(TypeParameter {
+        let mark_parameter = syntax.items.append_type_parameter(TypeParameter {
             name: Identifier::generated("Mark"),
             kind: syntax_trees::item::TypeParameterKind::Type,
             bounds: Default::default(),
@@ -1990,14 +2009,14 @@ fn validates_conformance_implementation_binder_bounds() {
             kind: syntax_trees::item::TypeParameterKind::Type,
             bounds: Default::default(),
         });
-        let carrier_params = HandleSpan::from_parts(mark_param, 3);
+        let carrier_parameters = HandleSpan::from_parts(mark_parameter, 3);
         let carrier_trait =
             syntax.push_root_item(Item::Trait(syntax_trees::item::TraitDefinition {
                 is_boundary: false,
                 is_public: false,
                 name: Identifier::generated("Carrier"),
                 lifetime_parameters: Vec::new(),
-                type_parameters: carrier_params,
+                type_parameters: carrier_parameters,
                 conformance_bounds: vec![syntax_trees::item::GenericConformanceBound {
                     binder: Identifier::generated("Reader"),
                     trait_name: Identifier::generated("Reading"),
@@ -2013,30 +2032,33 @@ fn validates_conformance_implementation_binder_bounds() {
                 refinement_clauses: Vec::new(),
             }));
         // Chosen satisfies Carrier<u64, <supplied_reader_alias>, i32> {}
-        let mark_arg =
+        let mark_argument =
             syntax
                 .type_references
                 .insert(syntax_trees::types::TypeReferenceNode::Named(
                     Identifier::generated("u64"),
                 ));
-        let reader_arg =
+        let reader_argument =
             syntax
                 .type_references
                 .insert(syntax_trees::types::TypeReferenceNode::Named(
                     Identifier::generated(supplied_reader_alias),
                 ));
-        let tag_arg = syntax
-            .type_references
-            .insert(syntax_trees::types::TypeReferenceNode::Named(
-                Identifier::generated("i32"),
-            ));
-        let trait_args = syntax
-            .type_references
-            .insert_type_reference_handles([mark_arg, reader_arg, tag_arg]);
+        let tag_argument =
+            syntax
+                .type_references
+                .insert(syntax_trees::types::TypeReferenceNode::Named(
+                    Identifier::generated("i32"),
+                ));
+        let trait_arguments = syntax.type_references.insert_type_reference_handles([
+            mark_argument,
+            reader_argument,
+            tag_argument,
+        ]);
         let chosen_conf =
             syntax.push_root_item(Item::Conformance(syntax_trees::item::ConformanceItem {
                 trait_name: Identifier::generated("Carrier"),
-                trait_arguments: trait_args,
+                trait_arguments,
                 alias: Some(Identifier::generated("Chosen")),
                 ..Default::default()
             }));
@@ -2072,7 +2094,7 @@ fn validates_conformance_implementation_binder_bounds() {
         resolved.parameter_bounds.push((reader, reading));
         resolved.bind_type_symbol(
             &dense,
-            reader_arg,
+            reader_argument,
             match supplied_reader_alias {
                 "Seven" => seven,
                 "Other" => other,
@@ -2165,22 +2187,22 @@ fn validates_nominal_machine_parameter_satisfies_contract() {
             },
             bounds: Default::default(),
         });
-        let walk_params = HandleSpan::from_parts(walk_param_handle, 1);
+        let walk_parameters = HandleSpan::from_parts(walk_param_handle, 1);
         let walk_item = syntax.push_root_item(Item::Machine(Machine {
             name: Identifier::generated("walk"),
-            type_parameters: walk_params,
+            type_parameters: walk_parameters,
             ..Default::default()
         }));
 
         // machine main() { walk::<supplied_callback>(); }
-        let call_expr = insert_call(
+        let call_expression = insert_call(
             &mut syntax,
             TableCallExpression {
                 machine_arguments: std::sync::Arc::from([static_argument(supplied_callback)]),
                 ..bare_call(Identifier::generated("walk"))
             },
         );
-        let states = expression_body(&mut syntax, "main", call_expr);
+        let states = expression_body(&mut syntax, "main", call_expression);
         let main_item = syntax.push_root_item(Item::Machine(Machine {
             name: Identifier::generated("main"),
             states,
@@ -2189,10 +2211,10 @@ fn validates_nominal_machine_parameter_satisfies_contract() {
 
         let dense = syntax.dense_index();
         let mut resolved = ResolvedSideTable::from_dense_index(&dense);
-        let sym_bump = SymbolId::from_zero_based(1);
-        let sym_noise = SymbolId::from_zero_based(2);
-        let sym_walk = SymbolId::from_zero_based(3);
-        let sym_main = SymbolId::from_zero_based(4);
+        let symbol_bump = SymbolId::from_zero_based(1);
+        let symbol_noise = SymbolId::from_zero_based(2);
+        let symbol_walk = SymbolId::from_zero_based(3);
+        let symbol_main = SymbolId::from_zero_based(4);
         let contract = SymbolId::from_zero_based(5);
         let member = SymbolId::from_zero_based(6);
         let parameter = SymbolId::from_zero_based(7);
@@ -2208,14 +2230,14 @@ fn validates_nominal_machine_parameter_satisfies_contract() {
                 .source_span(),
             contract,
         ));
-        resolved.bind_item_symbol(&dense, bump_item, sym_bump);
-        resolved.bind_item_symbol(&dense, noise_item, sym_noise);
-        resolved.bind_item_symbol(&dense, walk_item, sym_walk);
-        resolved.bind_item_symbol(&dense, main_item, sym_main);
-        resolved.bind_expression_symbol(&dense, call_expr, sym_walk);
+        resolved.bind_item_symbol(&dense, bump_item, symbol_bump);
+        resolved.bind_item_symbol(&dense, noise_item, symbol_noise);
+        resolved.bind_item_symbol(&dense, walk_item, symbol_walk);
+        resolved.bind_item_symbol(&dense, main_item, symbol_main);
+        resolved.bind_expression_symbol(&dense, call_expression, symbol_walk);
         let callback = match supplied_callback {
-            "bump" => sym_bump,
-            "noise" => sym_noise,
+            "bump" => symbol_bump,
+            "noise" => symbol_noise,
             _ => unreachable!(),
         };
         assert!(resolved.bind_static_descriptor(
@@ -2302,7 +2324,7 @@ fn infers_trailing_borrowed_context_type_argument_and_refuses_arity_overflow() {
         let ctx_ref = syntax
             .type_references
             .insert_reference(ctx_inner, language_core::ReferenceAccess::Mutable);
-        let param_handle =
+        let parameter_handle =
             syntax
                 .items
                 .insert_state_parameter_node(syntax_trees::item::StateParameterNode {
@@ -2312,10 +2334,10 @@ fn infers_trailing_borrowed_context_type_argument_and_refuses_arity_overflow() {
                     is_mutable: false,
                     relevance: Default::default(),
                 });
-        let param_list = syntax.items.append_state_parameter_handle(param_handle);
+        let parameter_list = syntax.items.append_state_parameter_handle(parameter_handle);
         let inspect_state = syntax.items.insert_state(&State {
             name: Identifier::generated("inspect_record_fields"),
-            parameters: HandleSpan::from_parts(param_list, 1),
+            parameters: HandleSpan::from_parts(parameter_list, 1),
             ..Default::default()
         });
         let inspect_state_list = syntax.items.append_state_handle(inspect_state);
@@ -2327,22 +2349,24 @@ fn infers_trailing_borrowed_context_type_argument_and_refuses_arity_overflow() {
         }));
 
         // machine main() { inspect_record_fields::<Subject, describe>(ctx_ref_arg); }
-        let arg_expr = name_reference(&mut syntax);
-        let arg_list = syntax.expressions.append_expression_handle(arg_expr);
-        let mut static_args = vec![static_argument("Subject"), static_argument("describe")];
+        let argument_expression = name_reference(&mut syntax);
+        let argument_list = syntax
+            .expressions
+            .append_expression_handle(argument_expression);
+        let mut static_arguments = vec![static_argument("Subject"), static_argument("describe")];
         if extra_static_arg {
-            static_args.push(static_argument("Counts"));
-            static_args.push(static_argument("Counts"));
+            static_arguments.push(static_argument("Counts"));
+            static_arguments.push(static_argument("Counts"));
         }
-        let call_expr = insert_call(
+        let call_expression = insert_call(
             &mut syntax,
             TableCallExpression {
-                machine_arguments: static_args.into(),
-                arguments: HandleSpan::from_parts(arg_list, 1),
+                machine_arguments: static_arguments.into(),
+                arguments: HandleSpan::from_parts(argument_list, 1),
                 ..bare_call(Identifier::generated("inspect_record_fields"))
             },
         );
-        let main_states = expression_body(&mut syntax, "main", call_expr);
+        let main_states = expression_body(&mut syntax, "main", call_expression);
         let main_item = syntax.push_root_item(Item::Machine(Machine {
             name: Identifier::generated("main"),
             states: main_states,
@@ -2355,53 +2379,63 @@ fn infers_trailing_borrowed_context_type_argument_and_refuses_arity_overflow() {
         }));
         let dense = syntax.dense_index();
         let mut resolved = ResolvedSideTable::from_dense_index(&dense);
-        let sym_subject = SymbolId::from_zero_based(1);
-        let sym_counts = SymbolId::from_zero_based(2);
-        let sym_inspect = SymbolId::from_zero_based(3);
-        let sym_main = SymbolId::from_zero_based(4);
-        resolved.bind_item_symbol(&dense, subject_item, sym_subject);
+        let symbol_subject = SymbolId::from_zero_based(1);
+        let symbol_counts = SymbolId::from_zero_based(2);
+        let symbol_inspect = SymbolId::from_zero_based(3);
+        let symbol_main = SymbolId::from_zero_based(4);
+        resolved.bind_item_symbol(&dense, subject_item, symbol_subject);
         assert!(resolved.bind_static_descriptor(
             argument_identifier("Subject").source_span(),
-            StaticDescriptor::Data(sym_subject)
+            StaticDescriptor::Data(symbol_subject)
         ));
         assert!(resolved.bind_static_descriptor(
             argument_identifier("Counts").source_span(),
-            StaticDescriptor::Data(sym_counts)
+            StaticDescriptor::Data(symbol_counts)
         ));
-        resolved.bind_item_symbol(&dense, counts_item, sym_counts);
-        resolved.bind_item_symbol(&dense, inspect_item, sym_inspect);
+        resolved.bind_item_symbol(&dense, counts_item, symbol_counts);
+        resolved.bind_item_symbol(&dense, inspect_item, symbol_inspect);
         resolved.intrinsics.push((
-            sym_inspect,
+            symbol_inspect,
             symbol_resolved_trees::side_table::IntrinsicDeclaration::InspectRecordFields,
         ));
-        resolved.bind_item_symbol(&dense, main_item, sym_main);
-        resolved.bind_expression_symbol(&dense, call_expr, sym_inspect);
-        let sym_describe = SymbolId::from_zero_based(5);
-        resolved.bind_item_symbol(&dense, describe_item, sym_describe);
+        resolved.bind_item_symbol(&dense, main_item, symbol_main);
+        resolved.bind_expression_symbol(&dense, call_expression, symbol_inspect);
+        let symbol_describe = SymbolId::from_zero_based(5);
+        resolved.bind_item_symbol(&dense, describe_item, symbol_describe);
         assert!(resolved.bind_static_descriptor(
             argument_identifier("describe").source_span(),
-            StaticDescriptor::Machine(sym_describe)
+            StaticDescriptor::Machine(symbol_describe)
         ));
 
         let mut typed = build_typed_side_table(&syntax, 8);
-        let subject_ty = typed
+        let subject_type = typed
             .type_pool
-            .intern(TypeKind::Data, sym_subject.raw(), 0, 0);
-        let counts_ty = typed
+            .intern(TypeKind::Data, symbol_subject.raw(), 0, 0);
+        let counts_type = typed
             .type_pool
-            .intern(TypeKind::Data, sym_counts.raw(), 0, 0);
-        let ref_counts_ty = typed
+            .intern(TypeKind::Data, symbol_counts.raw(), 0, 0);
+        let ref_counts_type = typed
             .type_pool
-            .intern(TypeKind::Reference, counts_ty.raw(), 1, 0);
-        typed.bind_item_type(dense.item_slot(subject_item).unwrap(), subject_ty);
-        typed.bind_item_type(dense.item_slot(counts_item).unwrap(), counts_ty);
-        typed.bind_expression_type(dense.expression_slot(arg_expr).unwrap(), ref_counts_ty);
+            .intern(TypeKind::Reference, counts_type.raw(), 1, 0);
+        typed.bind_item_type(dense.item_slot(subject_item).unwrap(), subject_type);
+        typed.bind_item_type(dense.item_slot(counts_item).unwrap(), counts_type);
+        typed.bind_expression_type(
+            dense.expression_slot(argument_expression).unwrap(),
+            ref_counts_type,
+        );
 
         let prepared = prepare_syntax_side_table(&syntax, &dense, &resolved, &typed);
-        (prepared, sym_inspect, subject_ty, counts_ty, ref_counts_ty)
+        (
+            prepared,
+            symbol_inspect,
+            subject_type,
+            counts_type,
+            ref_counts_type,
+        )
     };
 
-    let (positive, sym_inspect, subject_ty, counts_ty, ref_counts_ty) = build_and_prepare(false);
+    let (positive, symbol_inspect, subject_type, counts_type, ref_counts_type) =
+        build_and_prepare(false);
     assert!(
         positive.is_ok(),
         "trailing `Context` inference from `@mutable Counts` must prepare cleanly, got: {:?}",
@@ -2411,17 +2445,17 @@ fn infers_trailing_borrowed_context_type_argument_and_refuses_arity_overflow() {
         .specs
         .iter()
         .enumerate()
-        .find(|(_, entry)| entry.declaration_symbol_id == sym_inspect.raw())
+        .find(|(_, entry)| entry.declaration_symbol_id == symbol_inspect.raw())
         .map(|(slot, _)| prepared_source::side_table::SpecId::from_zero_based(slot))
         .expect("specialized inspect_record_fields");
-    let spec_args = positive.specialization_type_args(inspect_spec);
-    assert_eq!(spec_args.len(), 3);
-    assert_eq!(spec_args[0], subject_ty.raw());
+    let spec_arguments = positive.specialization_type_args(inspect_spec);
+    assert_eq!(spec_arguments.len(), 3);
+    assert_eq!(spec_arguments[0], subject_type.raw());
     assert_eq!(
-        spec_args[2],
-        counts_ty.raw(),
+        spec_arguments[2],
+        counts_type.raw(),
         "inferred `Context` must peel `@mutable` to `Counts` (not `@mutable Counts` = {})",
-        ref_counts_ty.raw()
+        ref_counts_type.raw()
     );
 
     let (negative, _, _, _, _) = build_and_prepare(true);
@@ -2500,7 +2534,7 @@ fn reflection_visitor_requires_clause_admits_matching_fields_and_refuses_exclude
             application: None,
         });
         let eq_u64 = exact_binary(&mut syntax, kind_expr0, BinaryOperator::Equal, u64_expr);
-        let req_expr = if allow_bool_field {
+        let req_expression = if allow_bool_field {
             let kind_m1 = syntax
                 .expressions
                 .append_identifier_path_member(Identifier::generated("Kind"));
@@ -2511,18 +2545,23 @@ fn reflection_visitor_requires_clause_admits_matching_fields_and_refuses_exclude
                 members: HandleSpan::from_parts(kind_m1, 1),
                 application: None,
             });
-            let bool_expr = syntax.expressions.insert(ExpressionNode::Name {
+            let bool_expression = syntax.expressions.insert(ExpressionNode::Name {
                 members: HandleSpan::from_parts(bool_m1, 1),
                 application: None,
             });
-            let eq_bool = exact_binary(&mut syntax, kind_expr1, BinaryOperator::Equal, bool_expr);
+            let eq_bool = exact_binary(
+                &mut syntax,
+                kind_expr1,
+                BinaryOperator::Equal,
+                bool_expression,
+            );
             exact_binary(&mut syntax, eq_u64, BinaryOperator::Or, eq_bool)
         } else {
             eq_u64
         };
         let fact_h = syntax
             .items
-            .append_proof_fact(ProofFact::Expression(req_expr));
+            .append_proof_fact(ProofFact::Expression(req_expression));
         let contract_h =
             syntax
                 .items
@@ -2583,20 +2622,22 @@ fn reflection_visitor_requires_clause_admits_matching_fields_and_refuses_exclude
             ..Default::default()
         }));
 
-        let arg_expr = name_reference(&mut syntax);
-        let arg_list = syntax.expressions.append_expression_handle(arg_expr);
-        let call_expr = insert_call(
+        let argument_expression = name_reference(&mut syntax);
+        let argument_list = syntax
+            .expressions
+            .append_expression_handle(argument_expression);
+        let call_expression = insert_call(
             &mut syntax,
             TableCallExpression {
                 machine_arguments: std::sync::Arc::from([
                     static_argument("Subject"),
                     static_argument("describe"),
                 ]),
-                arguments: HandleSpan::from_parts(arg_list, 1),
+                arguments: HandleSpan::from_parts(argument_list, 1),
                 ..bare_call(Identifier::generated("inspect_record_fields"))
             },
         );
-        let main_states = expression_body(&mut syntax, "main", call_expr);
+        let main_states = expression_body(&mut syntax, "main", call_expression);
         let main_item = syntax.push_root_item(Item::Machine(Machine {
             name: Identifier::generated("main"),
             states: main_states,
@@ -2605,37 +2646,37 @@ fn reflection_visitor_requires_clause_admits_matching_fields_and_refuses_exclude
 
         let dense = syntax.dense_index();
         let mut resolved = ResolvedSideTable::from_dense_index(&dense);
-        let sym_subject = SymbolId::from_zero_based(1);
-        let sym_describe = SymbolId::from_zero_based(2);
-        let sym_inspect = SymbolId::from_zero_based(3);
-        let sym_main = SymbolId::from_zero_based(4);
-        resolved.bind_item_symbol(&dense, subject_item, sym_subject);
+        let symbol_subject = SymbolId::from_zero_based(1);
+        let symbol_describe = SymbolId::from_zero_based(2);
+        let symbol_inspect = SymbolId::from_zero_based(3);
+        let symbol_main = SymbolId::from_zero_based(4);
+        resolved.bind_item_symbol(&dense, subject_item, symbol_subject);
         assert!(resolved.bind_static_descriptor(
             argument_identifier("Subject").source_span(),
-            StaticDescriptor::Data(sym_subject)
+            StaticDescriptor::Data(symbol_subject)
         ));
-        resolved.bind_item_symbol(&dense, describe_item, sym_describe);
-        resolved.bind_item_symbol(&dense, inspect_item, sym_inspect);
+        resolved.bind_item_symbol(&dense, describe_item, symbol_describe);
+        resolved.bind_item_symbol(&dense, inspect_item, symbol_inspect);
         resolved.intrinsics.push((
-            sym_inspect,
+            symbol_inspect,
             symbol_resolved_trees::side_table::IntrinsicDeclaration::InspectRecordFields,
         ));
-        resolved.bind_item_symbol(&dense, main_item, sym_main);
-        resolved.bind_expression_symbol(&dense, call_expr, sym_inspect);
+        resolved.bind_item_symbol(&dense, main_item, symbol_main);
+        resolved.bind_expression_symbol(&dense, call_expression, symbol_inspect);
         assert!(resolved.bind_static_descriptor(
             argument_identifier("describe").source_span(),
-            StaticDescriptor::Machine(sym_describe)
+            StaticDescriptor::Machine(symbol_describe)
         ));
 
         let mut typed = build_typed_side_table(&syntax, 8);
-        let subject_ty = typed
+        let subject_type = typed
             .type_pool
-            .intern(TypeKind::Data, sym_subject.raw(), 0, 0);
+            .intern(TypeKind::Data, symbol_subject.raw(), 0, 0);
         let ref_u64 = typed
             .type_pool
             .intern(TypeKind::Reference, TypeId::U64.raw(), 1, 0);
-        typed.bind_item_type(dense.item_slot(subject_item).unwrap(), subject_ty);
-        typed.bind_expression_type(dense.expression_slot(arg_expr).unwrap(), ref_u64);
+        typed.bind_item_type(dense.item_slot(subject_item).unwrap(), subject_type);
+        typed.bind_expression_type(dense.expression_slot(argument_expression).unwrap(), ref_u64);
 
         prepare_syntax_side_table(&syntax, &dense, &resolved, &typed)
     };
@@ -2705,13 +2746,13 @@ fn encodes_composite_array_and_record_const_spec_args_and_refuses_conformance_mi
             let setting_ref = syntax
                 .type_references
                 .insert_named(Identifier::generated("Setting"));
-            let conf_trait_arg = syntax
+            let conf_trait_argument = syntax
                 .type_references
                 .append_type_reference_handle(setting_ref);
             let conf_item = syntax.push_root_item(Item::Conformance(ConformanceItem {
                 alias: Some(Identifier::generated("Selected")),
                 trait_name: Identifier::generated("Reading"),
-                trait_arguments: HandleSpan::from_parts(conf_trait_arg, 1),
+                trait_arguments: HandleSpan::from_parts(conf_trait_argument, 1),
                 type_parameters: HandleSpan::from_parts(conf_tp, 1),
                 ..Default::default()
             }));
@@ -2762,14 +2803,14 @@ fn encodes_composite_array_and_record_const_spec_args_and_refuses_conformance_mi
             let lit7_a = integer(&mut syntax, 7);
             let arr_a0 = syntax.expressions.append_expression_handle(lit3_a);
             let _arr_a1 = syntax.expressions.append_expression_handle(lit7_a);
-            let arr_req_expr =
+            let required_array_expression =
                 syntax
                     .expressions
                     .insert(ExpressionNode::ArrayLiteral(HandleSpan::from_parts(
                         arr_a0, 2,
                     )));
-            let arr_req_tref = syntax.type_references.insert(
-                syntax_trees::types::TypeReferenceNode::ConstExpression(arr_req_expr),
+            let required_array_type_reference = syntax.type_references.insert(
+                syntax_trees::types::TypeReferenceNode::ConstExpression(required_array_expression),
             );
 
             let lit3_b = integer(&mut syntax, 3);
@@ -2778,22 +2819,22 @@ fn encodes_composite_array_and_record_const_spec_args_and_refuses_conformance_mi
             let add_b = exact_binary(&mut syntax, lit3_b2, BinaryOperator::Add, lit_off);
             let arr_b0 = syntax.expressions.append_expression_handle(lit3_b);
             let _arr_b1 = syntax.expressions.append_expression_handle(add_b);
-            let arr_sup_expr =
+            let supplied_array_expression =
                 syntax
                     .expressions
                     .insert(ExpressionNode::ArrayLiteral(HandleSpan::from_parts(
                         arr_b0, 2,
                     )));
-            let arr_sup_tref = syntax.type_references.insert(
-                syntax_trees::types::TypeReferenceNode::ConstExpression(arr_sup_expr),
+            let supplied_array_type_reference = syntax.type_references.insert(
+                syntax_trees::types::TypeReferenceNode::ConstExpression(supplied_array_expression),
             );
 
-            let call_expr = insert_call(
+            let call_expression = insert_call(
                 &mut syntax,
                 TableCallExpression {
                     machine_arguments: std::sync::Arc::from([
                         StaticMachineArgument {
-                            type_reference: arr_req_tref,
+                            type_reference: required_array_type_reference,
                             path: std::sync::Arc::from([]),
                             application: None,
                             const_literal: None,
@@ -2807,7 +2848,7 @@ fn encodes_composite_array_and_record_const_spec_args_and_refuses_conformance_mi
                                     member: Default::default(),
                                     lifetime_arguments: std::sync::Arc::from([]),
                                     arguments: std::sync::Arc::from([StaticMachineArgument {
-                                        type_reference: arr_sup_tref,
+                                        type_reference: supplied_array_type_reference,
                                         path: std::sync::Arc::from([]),
                                         application: None,
                                         const_literal: None,
@@ -2822,7 +2863,7 @@ fn encodes_composite_array_and_record_const_spec_args_and_refuses_conformance_mi
                     ..bare_call(Identifier::generated("selected"))
                 },
             );
-            let main_states = expression_body(&mut syntax, "main", call_expr);
+            let main_states = expression_body(&mut syntax, "main", call_expression);
             let main_item = syntax.push_root_item(Item::Machine(Machine {
                 name: Identifier::generated("main"),
                 states: main_states,
@@ -2831,37 +2872,39 @@ fn encodes_composite_array_and_record_const_spec_args_and_refuses_conformance_mi
 
             let dense = syntax.dense_index();
             let mut resolved = ResolvedSideTable::from_dense_index(&dense);
-            let sym_trait = SymbolId::from_zero_based(1);
-            let sym_conf = SymbolId::from_zero_based(2);
-            let sym_selected = SymbolId::from_zero_based(3);
-            let sym_main = SymbolId::from_zero_based(4);
-            resolved.bind_item_symbol(&dense, trait_item, sym_trait);
-            resolved.bind_item_symbol(&dense, conf_item, sym_conf);
-            resolved.bind_item_symbol(&dense, selected_item, sym_selected);
-            resolved.bind_item_symbol(&dense, main_item, sym_main);
-            resolved.bind_expression_symbol(&dense, call_expr, sym_selected);
+            let symbol_trait = SymbolId::from_zero_based(1);
+            let symbol_conf = SymbolId::from_zero_based(2);
+            let symbol_selected = SymbolId::from_zero_based(3);
+            let symbol_main = SymbolId::from_zero_based(4);
+            resolved.bind_item_symbol(&dense, trait_item, symbol_trait);
+            resolved.bind_item_symbol(&dense, conf_item, symbol_conf);
+            resolved.bind_item_symbol(&dense, selected_item, symbol_selected);
+            resolved.bind_item_symbol(&dense, main_item, symbol_main);
+            resolved.bind_expression_symbol(&dense, call_expression, symbol_selected);
             assert!(resolved.bind_static_descriptor(
                 argument_identifier("Selected").source_span(),
                 StaticDescriptor::Conformance {
-                    symbol: sym_conf,
-                    implemented_trait: Some(sym_trait)
+                    symbol: symbol_conf,
+                    implemented_trait: Some(symbol_trait)
                 }
             ));
-            resolved.conformance_traits.push((sym_conf, sym_trait));
-            resolved.bind_type_symbol(&dense, reading_req, sym_trait);
+            resolved
+                .conformance_traits
+                .push((symbol_conf, symbol_trait));
+            resolved.bind_type_symbol(&dense, reading_req, symbol_trait);
             resolved.parameter_symbols.push((
                 argument_identifier("Implementation").source_span(),
                 SymbolId::from_zero_based(5),
             ));
 
             let mut typed = build_typed_side_table(&syntax, 8);
-            let descriptor = typed.type_pool.intern_data(sym_conf.raw());
-            assert!(typed.bind_symbol_type(sym_conf.zero_based_index() as u32, descriptor));
+            let descriptor = typed.type_pool.intern_data(symbol_conf.raw());
+            assert!(typed.bind_symbol_type(symbol_conf.zero_based_index() as u32, descriptor));
             let prepared = prepare_syntax_side_table(&syntax, &dense, &resolved, &typed);
-            (prepared, sym_selected)
+            (prepared, symbol_selected)
         };
 
-    let (positive, sym_selected) = run_case(4);
+    let (positive, symbol_selected) = run_case(4);
     assert!(
         positive.is_ok(),
         "matching composite array const arg [3, 7] must prepare cleanly, got: {:?}",
@@ -2871,11 +2914,11 @@ fn encodes_composite_array_and_record_const_spec_args_and_refuses_conformance_mi
         .specs
         .iter()
         .enumerate()
-        .find(|(_, entry)| entry.declaration_symbol_id == sym_selected.raw())
+        .find(|(_, entry)| entry.declaration_symbol_id == symbol_selected.raw())
         .map(|(slot, _)| prepared_source::side_table::SpecId::from_zero_based(slot))
         .expect("specialized selected");
-    let spec_args = positive.specialization_type_args(sel_spec);
-    let const_id = decode_spec_const_value(spec_args[0]).expect("encoded ConstValueId");
+    let spec_arguments = positive.specialization_type_args(sel_spec);
+    let const_id = decode_spec_const_value(spec_arguments[0]).expect("encoded ConstValueId");
     assert_eq!(
         positive.const_array_element(const_id, 0),
         Some(PreparedConstValue::Uint(3))
@@ -2917,8 +2960,8 @@ fn nested_machines_inside_generic_parent_inherit_enclosing_specialization_args()
         }));
 
         // Nested machine `place` (inside `push_heap<T>`), calls sibling nested `up()`.
-        let call_up_expr = insert_call(&mut syntax, bare_call(Identifier::generated("up")));
-        let place_states = expression_body(&mut syntax, "place", call_up_expr);
+        let call_up_expression = insert_call(&mut syntax, bare_call(Identifier::generated("up")));
+        let place_states = expression_body(&mut syntax, "place", call_up_expression);
         let place_item = syntax.items.append_item(Item::Machine(Machine {
             name: Identifier::generated("place"),
             states: place_states,
@@ -2926,8 +2969,9 @@ fn nested_machines_inside_generic_parent_inherit_enclosing_specialization_args()
         }));
 
         // Generic parent `push_heap<T>` calling nested `place()`.
-        let call_place_expr = insert_call(&mut syntax, bare_call(Identifier::generated("place")));
-        let push_states = expression_body(&mut syntax, "push_heap", call_place_expr);
+        let call_place_expression =
+            insert_call(&mut syntax, bare_call(Identifier::generated("place")));
+        let push_states = expression_body(&mut syntax, "push_heap", call_place_expression);
         let t_param_handle = syntax.items.append_type_parameter(TypeParameter {
             name: Identifier::generated("T"),
             ..Default::default()
@@ -2946,19 +2990,19 @@ fn nested_machines_inside_generic_parent_inherit_enclosing_specialization_args()
             path: std::sync::Arc::from([Identifier::generated("u64")]),
             ..Default::default()
         };
-        let static_args = if pass_wrong_arity {
+        let static_arguments = if pass_wrong_arity {
             std::sync::Arc::from([u64_arg.clone(), u64_arg])
         } else {
             std::sync::Arc::from([u64_arg])
         };
-        let call_push_expr = insert_call(
+        let call_push_expression = insert_call(
             &mut syntax,
             TableCallExpression {
-                machine_arguments: static_args,
+                machine_arguments: static_arguments,
                 ..bare_call(Identifier::generated("push_heap"))
             },
         );
-        let main_states = expression_body(&mut syntax, "main", call_push_expr);
+        let main_states = expression_body(&mut syntax, "main", call_push_expression);
         let main_item = syntax.push_root_item(Item::Machine(Machine {
             name: Identifier::generated("main"),
             states: main_states,
@@ -2968,16 +3012,16 @@ fn nested_machines_inside_generic_parent_inherit_enclosing_specialization_args()
         let dense = syntax.dense_index();
         let mut resolved = ResolvedSideTable::from_dense_index(&dense);
         let sym_up = SymbolId::from_zero_based(1);
-        let sym_place = SymbolId::from_zero_based(2);
-        let sym_push = SymbolId::from_zero_based(3);
-        let sym_main = SymbolId::from_zero_based(4);
+        let symbol_place = SymbolId::from_zero_based(2);
+        let symbol_push = SymbolId::from_zero_based(3);
+        let symbol_main = SymbolId::from_zero_based(4);
         resolved.bind_item_symbol(&dense, up_item, sym_up);
-        resolved.bind_item_symbol(&dense, place_item, sym_place);
-        resolved.bind_item_symbol(&dense, push_item, sym_push);
-        resolved.bind_item_symbol(&dense, main_item, sym_main);
-        resolved.bind_expression_symbol(&dense, call_up_expr, sym_up);
-        resolved.bind_expression_symbol(&dense, call_place_expr, sym_place);
-        resolved.bind_expression_symbol(&dense, call_push_expr, sym_push);
+        resolved.bind_item_symbol(&dense, place_item, symbol_place);
+        resolved.bind_item_symbol(&dense, push_item, symbol_push);
+        resolved.bind_item_symbol(&dense, main_item, symbol_main);
+        resolved.bind_expression_symbol(&dense, call_up_expression, sym_up);
+        resolved.bind_expression_symbol(&dense, call_place_expression, symbol_place);
+        resolved.bind_expression_symbol(&dense, call_push_expression, symbol_push);
 
         let mut typed = build_typed_side_table(&syntax, 8);
         typed.set_builtin_operands(vec![(
@@ -2985,10 +3029,10 @@ fn nested_machines_inside_generic_parent_inherit_enclosing_specialization_args()
             TypeId::U64,
         )]);
         let prepared = prepare_syntax_side_table(&syntax, &dense, &resolved, &typed);
-        (prepared, sym_place, sym_up)
+        (prepared, symbol_place, sym_up)
     };
 
-    let (prepared, sym_place, sym_up) = build_program(false);
+    let (prepared, symbol_place, sym_up) = build_program(false);
     assert!(
         prepared.is_ok(),
         "nested machines inside generic parent must specialize cleanly, got: {:?}",
@@ -2996,7 +3040,7 @@ fn nested_machines_inside_generic_parent_inherit_enclosing_specialization_args()
     );
     assert!(
         prepared
-            .find_monomorphic_specialization(sym_place.raw())
+            .find_monomorphic_specialization(symbol_place.raw())
             .is_none(),
         "nested machine inside generic parent must not be seeded as monomorphic"
     );
@@ -3004,7 +3048,7 @@ fn nested_machines_inside_generic_parent_inherit_enclosing_specialization_args()
         .specs
         .iter()
         .enumerate()
-        .find(|(_, entry)| entry.declaration_symbol_id == sym_place.raw())
+        .find(|(_, entry)| entry.declaration_symbol_id == symbol_place.raw())
         .map(|(slot, _)| prepared_source::side_table::SpecId::from_zero_based(slot))
         .expect("nested `place` must receive a specialization inheriting `[u64]`");
     assert_eq!(
@@ -3060,15 +3104,16 @@ fn pure_machine_const_init_defers_while_effectful_machine_refuses_fail_closed() 
             states: arena::HandleSpan::from_parts(state_h, 1),
             ..Default::default()
         }));
-        let call_expr = insert_call(&mut syntax, bare_call(Identifier::generated("make_entry")));
-        let const_item = push_constant(&mut syntax, "ENTRY", call_expr);
+        let call_expression =
+            insert_call(&mut syntax, bare_call(Identifier::generated("make_entry")));
+        let const_item = push_constant(&mut syntax, "ENTRY", call_expression);
         let dense = syntax.dense_index();
         let mut resolved = ResolvedSideTable::from_dense_index(&dense);
-        let sym_machine = SymbolId::from_zero_based(1);
-        let sym_const = SymbolId::from_zero_based(2);
-        resolved.bind_item_symbol(&dense, machine_item, sym_machine);
-        resolved.bind_item_symbol(&dense, const_item, sym_const);
-        resolved.bind_expression_symbol(&dense, call_expr, sym_machine);
+        let symbol_machine = SymbolId::from_zero_based(1);
+        let symbol_const = SymbolId::from_zero_based(2);
+        resolved.bind_item_symbol(&dense, machine_item, symbol_machine);
+        resolved.bind_item_symbol(&dense, const_item, symbol_const);
+        resolved.bind_expression_symbol(&dense, call_expression, symbol_machine);
         let typed = build_typed_side_table(&syntax, 4);
         prepare_syntax_side_table(&syntax, &dense, &resolved, &typed)
     };
@@ -3121,7 +3166,7 @@ fn const_literal_static_arg_encodes_via_spec_const_value_without_type_id_collisi
     }));
 
     // Call `kernel::<5>()` where raw `5` would collide with `TypeId::U8` if not encoded.
-    let call_expr = insert_call(
+    let call_expression = insert_call(
         &mut syntax,
         TableCallExpression {
             machine_arguments: std::sync::Arc::from([StaticMachineArgument {
@@ -3131,7 +3176,7 @@ fn const_literal_static_arg_encodes_via_spec_const_value_without_type_id_collisi
             ..bare_call(Identifier::generated("kernel"))
         },
     );
-    let main_states = expression_body(&mut syntax, "main", call_expr);
+    let main_states = expression_body(&mut syntax, "main", call_expression);
     let main_item = syntax.push_root_item(Item::Machine(Machine {
         name: Identifier::generated("main"),
         states: main_states,
@@ -3140,11 +3185,11 @@ fn const_literal_static_arg_encodes_via_spec_const_value_without_type_id_collisi
 
     let dense = syntax.dense_index();
     let mut resolved = ResolvedSideTable::from_dense_index(&dense);
-    let sym_kernel = SymbolId::from_zero_based(1);
-    let sym_main = SymbolId::from_zero_based(2);
-    resolved.bind_item_symbol(&dense, kernel_item, sym_kernel);
-    resolved.bind_item_symbol(&dense, main_item, sym_main);
-    resolved.bind_expression_symbol(&dense, call_expr, sym_kernel);
+    let symbol_kernel = SymbolId::from_zero_based(1);
+    let symbol_main = SymbolId::from_zero_based(2);
+    resolved.bind_item_symbol(&dense, kernel_item, symbol_kernel);
+    resolved.bind_item_symbol(&dense, main_item, symbol_main);
+    resolved.bind_expression_symbol(&dense, call_expression, symbol_kernel);
 
     let typed = build_typed_side_table(&syntax, 4);
     let prepared = prepare_syntax_side_table(&syntax, &dense, &resolved, &typed);
@@ -3157,11 +3202,11 @@ fn const_literal_static_arg_encodes_via_spec_const_value_without_type_id_collisi
         .specs
         .iter()
         .enumerate()
-        .find(|(_, entry)| entry.declaration_symbol_id == sym_kernel.raw())
+        .find(|(_, entry)| entry.declaration_symbol_id == symbol_kernel.raw())
         .map(|(slot, _)| prepared_source::side_table::SpecId::from_zero_based(slot))
         .expect("specialized kernel");
-    let spec_args = prepared.specialization_type_args(kernel_spec);
-    let const_id = prepared_source::side_table::decode_spec_const_value(spec_args[0])
+    let spec_arguments = prepared.specialization_type_args(kernel_spec);
+    let const_id = prepared_source::side_table::decode_spec_const_value(spec_arguments[0])
         .expect("const literal `5` must encode via encode_spec_const_value, not raw TypeId");
     assert_eq!(
         prepared.const_value(const_id),
@@ -3218,12 +3263,12 @@ fn inferred_fixed_array_const_extent_encodes_as_spec_const_value() {
     let element_ref = syntax
         .type_references
         .insert(TypeReferenceNode::Named(Identifier::generated("u8")));
-    let param_ident = Identifier::generated("N");
+    let parameter_ident = Identifier::generated("N");
     let array_ref = syntax
         .type_references
         .insert(TypeReferenceNode::FixedArray {
             element_type: element_ref,
-            length: FixedArrayLength::ConstParameter(param_ident),
+            length: FixedArrayLength::ConstParameter(parameter_ident),
         });
     let mut typed = TypedSideTable::from_counts(TypedSideTableCounts::default());
     let actual_array = typed
@@ -3300,9 +3345,9 @@ fn exact_unsigned_overflow_preserves_the_mathematical_result_and_carrier() {
 #[test]
 fn build_spec_const_env_ignores_untagged_type_ids() {
     let syntax = SyntaxTrees::default();
-    let param_name = argument_identifier("Base");
-    let param = TypeParameter {
-        name: param_name,
+    let parameter_name = argument_identifier("Base");
+    let parameter = TypeParameter {
+        name: parameter_name,
         kind: syntax_trees::item::TypeParameterKind::Const {
             type_reference: Default::default(),
         },
@@ -3310,22 +3355,22 @@ fn build_spec_const_env_ignores_untagged_type_ids() {
     };
     let dense = syntax.dense_index();
     let mut resolved = ResolvedSideTable::from_dense_index(&dense);
-    let param_symbol = SymbolId::from_zero_based(7);
+    let parameter_symbol = SymbolId::from_zero_based(7);
     resolved
         .parameter_symbols
-        .push((param.name.source_span(), param_symbol));
+        .push((parameter.name.source_span(), parameter_symbol));
     let mut typed = TypedSideTable::from_counts(TypedSideTableCounts::default());
     let generic_param_type = typed.type_pool.intern(TypeKind::GenericParam, 0, 0, 0);
     let mut prepared = prepared_source::side_table::PreparedSideTable::new();
     let mut env = Vec::new();
-    let params = [param];
+    let parameters = [parameter];
     super::static_arguments::build_spec_const_env(
         &mut env,
         &resolved,
         &typed,
         &mut prepared,
         &[],
-        &params,
+        &parameters,
         &[TypeId::U64.raw()],
     );
     assert!(
@@ -3338,7 +3383,7 @@ fn build_spec_const_env_ignores_untagged_type_ids() {
         &typed,
         &mut prepared,
         &[],
-        &params,
+        &parameters,
         &[generic_param_type.raw()],
     );
     assert!(
@@ -3381,7 +3426,7 @@ fn applied_generic_conformance_static_call_uses_receiver_type_arguments() {
         .insert(syntax_trees::types::TypeReferenceNode::Named(
             Identifier::generated("u32"),
         ));
-    let recv_args = syntax
+    let receiver_arguments = syntax
         .type_references
         .insert_type_reference_handles([u32_arg_ref]);
     let recv_type_ref =
@@ -3390,23 +3435,25 @@ fn applied_generic_conformance_static_call_uses_receiver_type_arguments() {
             .insert(syntax_trees::types::TypeReferenceNode::Generic {
                 base_name: Identifier::generated("Policy"),
                 lifetime_arguments: Vec::new(),
-                arguments: recv_args,
+                arguments: receiver_arguments,
             });
-    let receiver_expr = syntax
+    let receiver_expression = syntax
         .expressions
         .insert(ExpressionNode::TypeExpression(recv_type_ref));
-    let arg_expr = integer(&mut syntax, 9);
-    let call_args = syntax.expressions.insert_expression_handles([arg_expr]);
-    let call_expr = insert_call(
+    let argument_expression = integer(&mut syntax, 9);
+    let call_arguments = syntax
+        .expressions
+        .insert_expression_handles([argument_expression]);
+    let call_expression = insert_call(
         &mut syntax,
         TableCallExpression {
-            receiver: receiver_expr,
+            receiver: receiver_expression,
             target_is_static: true,
-            arguments: call_args,
+            arguments: call_arguments,
             ..bare_call(Identifier::generated("plan"))
         },
     );
-    let wrapper_states = expression_body(&mut syntax, "entry", call_expr);
+    let wrapper_states = expression_body(&mut syntax, "entry", call_expression);
     let wrapper_item = syntax.push_root_item(Item::Machine(Machine {
         name: Identifier::generated("wrapper"),
         states: wrapper_states,
@@ -3420,14 +3467,14 @@ fn applied_generic_conformance_static_call_uses_receiver_type_arguments() {
     let expected_plan_sym = super::synthesized_conformance_method_symbol(policy_sym.raw(), 0);
     resolved.bind_item_symbol(&dense_index, conformance_item, policy_sym);
     resolved.bind_item_symbol(&dense_index, wrapper_item, wrapper_sym);
-    resolved.bind_expression_symbol(&dense_index, receiver_expr, policy_sym);
+    resolved.bind_expression_symbol(&dense_index, receiver_expression, policy_sym);
     // Leave `call_expr` unresolved on the call node to verify fallback to `receiver_expr`.
 
     let mut typed = build_typed_side_table(&syntax, 20);
     let u32_slot = dense_index.type_reference_slot(u32_arg_ref).unwrap();
     typed.bind_type_reference_type(u32_slot, TypeId::U32);
-    let arg_slot = dense_index.expression_slot(arg_expr).unwrap();
-    typed.bind_expression_type(arg_slot, TypeId::U64);
+    let argument_slot = dense_index.expression_slot(argument_expression).unwrap();
+    typed.bind_expression_type(argument_slot, TypeId::U64);
 
     let prepared = prepare_syntax_side_table(&syntax, &dense_index, &resolved, &typed);
     assert!(
@@ -3438,16 +3485,16 @@ fn applied_generic_conformance_static_call_uses_receiver_type_arguments() {
     let wrapper_spec = prepared
         .find_monomorphic_specialization(wrapper_sym.raw())
         .expect("wrapper monomorphic specialization");
-    let call_slot = dense_index.expression_slot(call_expr).unwrap();
-    let local_idx = prepared
+    let call_slot = dense_index.expression_slot(call_expression).unwrap();
+    let local_index = prepared
         .local_expression_index(wrapper_spec, call_slot)
         .expect("call expression in wrapper body");
     let Some(PreparedCallTarget::Machine { spec_id }) =
-        prepared.closed_call_target(wrapper_spec, local_idx)
+        prepared.closed_call_target(wrapper_spec, local_index)
     else {
         panic!(
             "expected closed Machine target, got {:?}",
-            prepared.closed_call_target(wrapper_spec, local_idx)
+            prepared.closed_call_target(wrapper_spec, local_index)
         );
     };
     let callee_spec = prepared

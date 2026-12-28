@@ -338,10 +338,11 @@ pub(crate) fn adjacency(function: &SelectedFunction) -> BlockAdjacency {
 
     let mut pred_targets = vec![0usize; pred_cursor];
     let mut write_cursors = pred_offsets[..block_count].to_vec();
-    for source_idx in 0..block_count {
-        for &target_idx in &succ_targets[succ_offsets[source_idx]..succ_offsets[source_idx + 1]] {
+    for source_index in 0..block_count {
+        for &target_idx in &succ_targets[succ_offsets[source_index]..succ_offsets[source_index + 1]]
+        {
             let slot = write_cursors[target_idx];
-            pred_targets[slot] = source_idx;
+            pred_targets[slot] = source_index;
             write_cursors[target_idx] = slot + 1;
         }
     }
@@ -565,19 +566,19 @@ pub(crate) fn reaching_events(
 
     while let Some(current) = pending.pop_front() {
         in_queue[current] = false;
-        let succs = graph.succs(current);
+        let successors = graph.succs(current);
         let writer_bit = block_writer_bit[current];
         if writer_bit != 0 {
-            work.charge_state(1 + succs.len())?;
+            work.charge_state(1 + successors.len())?;
             let word = (writer_bit as usize) >> 6;
             let mask = 1u64 << ((writer_bit as usize) & 63);
-            for &successor in succs {
+            for &successor in successors {
                 if !cone[successor] {
                     continue;
                 }
-                let dst_word = &mut entry_bits[successor * word_count + word];
-                if (*dst_word & mask) == 0 {
-                    *dst_word |= mask;
+                let destination_word = &mut entry_bits[successor * word_count + word];
+                if (*destination_word & mask) == 0 {
+                    *destination_word |= mask;
                     if !in_queue[successor] {
                         in_queue[successor] = true;
                         pending.push_back(successor);
@@ -586,32 +587,32 @@ pub(crate) fn reaching_events(
             }
             continue;
         }
-        let step_cost = succs
+        let step_cost = successors
             .len()
             .checked_mul(word_count)
             .and_then(|edge_work| edge_work.checked_add(1))
             .ok_or(ConditionStateError::Overflow)?;
         work.charge_state(step_cost)?;
-        let src_row = current * word_count;
-        if entry_bits[src_row..src_row + word_count]
+        let source_row = current * word_count;
+        if entry_bits[source_row..source_row + word_count]
             .iter()
             .all(|&word| word == 0)
         {
             continue;
         }
-        for &successor in succs {
+        for &successor in successors {
             if !cone[successor] || successor == current {
                 continue;
             }
-            let dst_row = successor * word_count;
+            let destination_row = successor * word_count;
             let mut changed = false;
             for word in 0..word_count {
-                let src_bits = entry_bits[src_row + word];
+                let src_bits = entry_bits[source_row + word];
                 if src_bits != 0 {
-                    let dst_word = &mut entry_bits[dst_row + word];
-                    let merged = *dst_word | src_bits;
-                    if merged != *dst_word {
-                        *dst_word = merged;
+                    let destination_word = &mut entry_bits[destination_row + word];
+                    let merged = *destination_word | src_bits;
+                    if merged != *destination_word {
+                        *destination_word = merged;
                         changed = true;
                     }
                 }
@@ -667,7 +668,7 @@ mod tests {
             baseline_target_register_environment(target::NativeTarget::linux_x64()).unwrap();
         let keys = environment.selected_keys();
         let mut base_fn = caller_and_callee(&environment).caller;
-        let arg = VirtualRegisterId(0);
+        let argument = VirtualRegisterId(0);
         let value = VirtualRegisterId(1);
         let mat_id = SelectedInstructionId(0);
         base_fn.virtual_registers[1].origin = VirtualRegisterOrigin::InstructionResult {
@@ -723,14 +724,14 @@ mod tests {
 
         // Negative twin 4: CFG edge value binding defines `value` as parameter.
         let mut edge_binding_fn = base_fn.clone();
-        let jump_inst = instruction(
+        let jump_instruction = instruction(
             SelectedInstructionId(1),
             SelectedInstructionKind::Jump,
             environment.constraint(keys.jump).unwrap(),
             &[],
         );
         edge_binding_fn.blocks[0].terminator = SelectedTerminator::Jump {
-            instruction: jump_inst.clone(),
+            instruction: jump_instruction.clone(),
             successor: SelectedSuccessor {
                 block: SelectedBlockId(0),
                 psi_edge: Some(EdgeId::new(1).unwrap()),
@@ -743,7 +744,7 @@ mod tests {
                         scalar_type: base_fn.virtual_registers[1].scalar_type,
                     },
                     transport: SelectedValueTransport::Registers {
-                        argument: arg,
+                        argument,
                         parameter: value,
                     },
                 }],
@@ -757,7 +758,7 @@ mod tests {
         // Negative twin 5: CFG structural-case payload defines `value` as parameter.
         let mut case_payload_fn = base_fn.clone();
         case_payload_fn.blocks[0].terminator = SelectedTerminator::Jump {
-            instruction: jump_inst,
+            instruction: jump_instruction,
             successor: SelectedSuccessor {
                 block: SelectedBlockId(0),
                 psi_edge: Some(EdgeId::new(1).unwrap()),
@@ -768,7 +769,7 @@ mod tests {
                 structural_case: Some(SelectedStructuralCaseEdge {
                     source: SelectedCaseDispatchSource::Borrowed {
                         place: PlaceId::new(1).unwrap(),
-                        pointer: arg,
+                        pointer: argument,
                         byte_size: 8,
                     },
                     case: StructuralCaseId::new(1).unwrap(),

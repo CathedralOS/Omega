@@ -1,24 +1,47 @@
-use {omega}/language/core/authority/filesystem_authority.omg as auth;
+use {omega}/language/core/authority/filesystem_authority.omg;
 
 // Only the host owns these descriptors. Guest descriptor numbers are
 // allocated separately and must never be used as native descriptors.
 public boundary trait DirectoryHost {
-    machine anchor(path: @[u8]) -> i32
+    machine anchor(
+        path: @[u8]
+    ) -> i32
         blocks?
-        reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemMetadataQuery;
-    machine open(root: i32, relative: @[u8], flags: u32, mode: u32) -> i32
+        reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery;
+
+    machine open(
+        root: i32,
+        relative: @[u8],
+        flags: u32,
+        mode: u32
+    ) -> i32
         blocks?
-        reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemMetadataQuery;
-    machine inspect(root: i32, relative: @[u8]) -> i32
+        reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery;
+
+    machine inspect(
+        root: i32,
+        relative: @[u8]
+    ) -> i32
         blocks?
-        reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemMetadataQuery;
-    machine read(fd: i32, bytes: @mutable [u8]) -> i64
+        reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery;
+
+    machine read(
+        fd: i32,
+        bytes: @mutable [u8]
+    ) -> i64
         blocks?
-        reaches |auth|::FilesystemContentRead;
-    machine write(fd: i32, bytes: @[u8]) -> i64
+        reaches |filesystem_authority|::FilesystemContentRead;
+
+    machine write(
+        fd: i32,
+        bytes: @[u8]
+    ) -> i64
         blocks?
-        reaches |auth|::FilesystemContentWrite;
-    machine close(fd: i32) -> i32
+        reaches |filesystem_authority|::FilesystemContentWrite;
+
+    machine close(
+        fd: i32
+    ) -> i32
         reaches none;
 
     machine create_directory(
@@ -27,7 +50,7 @@ public boundary trait DirectoryHost {
         mode: i32
     ) -> i32
         blocks?
-        reaches |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation;
+        reaches |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation;
 
     machine rename_entry(
         source: i32,
@@ -36,7 +59,7 @@ public boundary trait DirectoryHost {
         to: @[u8; 4096]
     ) -> i32
         blocks?
-        reaches |auth|::FilesystemNamespaceMutation;
+        reaches |filesystem_authority|::FilesystemNamespaceMutation;
 
     machine remove_entry(
         parent: i32,
@@ -44,7 +67,7 @@ public boundary trait DirectoryHost {
         flags: i32
     ) -> i32
         blocks?
-        reaches |auth|::FilesystemNamespaceMutation;
+        reaches |filesystem_authority|::FilesystemNamespaceMutation;
 
     machine seek(
         fd: i32,
@@ -59,21 +82,22 @@ public boundary trait DirectoryHost {
         mode: u32
     ) -> i32
         blocks?
-        reaches |auth|::FilesystemMetadataMutation;
+        reaches |filesystem_authority|::FilesystemMetadataMutation;
 
     machine enumerate(
         fd: i32,
         out: @mutable [u8]
     ) -> i64
         blocks?
-        reaches |auth|::DirectoryEnumeration;
+        reaches |filesystem_authority|::DirectoryEnumeration;
 
     machine same_directory(
         held: i32,
         current: i32
     ) -> bool8
         blocks?
-        reaches |auth|::FilesystemMetadataQuery;
+        reaches |filesystem_authority|::FilesystemMetadataQuery;
+
     machine metadata_size(
     ) -> u64
         reaches none;
@@ -83,7 +107,7 @@ public boundary trait DirectoryHost {
         out: @mutable [u8; 144]
     ) -> i32
         blocks?
-        reaches |auth|::FilesystemMetadataQuery;
+        reaches |filesystem_authority|::FilesystemMetadataQuery;
 
     machine metadata_at(
         root: i32,
@@ -92,38 +116,67 @@ public boundary trait DirectoryHost {
         out: @mutable [u8; 144]
     ) -> i32
         blocks?
-        reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemMetadataQuery;
+        reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery;
 }
 
 // Refuse installation on targets without a confined resolution primitive.
 public Unavailable satisfies DirectoryHost {
-    machine anchor(path: @[u8]) -> i32
+    machine anchor(
+        path: @[u8]
+    ) -> i32
         blocks?
-        reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemMetadataQuery {
+        reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery
+    {
         (-95)
     }
-    machine open(root: i32, relative: @[u8], flags: u32, mode: u32) -> i32
+
+    machine open(
+        root: i32,
+        relative: @[u8],
+        flags: u32,
+        mode: u32
+    ) -> i32
         blocks?
-        reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemMetadataQuery {
+        reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery
+    {
         (-95)
     }
-    machine inspect(root: i32, relative: @[u8]) -> i32
+
+    machine inspect(
+        root: i32,
+        relative: @[u8]
+    ) -> i32
         blocks?
-        reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemMetadataQuery {
+        reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery
+    {
         (-95)
     }
-    machine read(fd: i32, bytes: @mutable [u8]) -> i64
+
+    machine read(
+        fd: i32,
+        bytes: @mutable [u8]
+    ) -> i64
         blocks?
-        reaches |auth|::FilesystemContentRead {
+        reaches |filesystem_authority|::FilesystemContentRead
+    {
         (-95)
     }
-    machine write(fd: i32, bytes: @[u8]) -> i64
+
+    machine write(
+        fd: i32,
+        bytes: @[u8]
+    ) -> i64
         blocks?
-        reaches |auth|::FilesystemContentWrite {
+        reaches |filesystem_authority|::FilesystemContentWrite
+    {
         (-95)
     }
-    machine close(fd: i32) -> i32
-        reaches none {
+
+    machine close(
+        fd: i32
+    ) -> i32
+        reaches none
+    {
         (-95)
     }
 
@@ -133,7 +186,8 @@ public Unavailable satisfies DirectoryHost {
         mode: i32
     ) -> i32
         blocks?
-        reaches |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation {
+        reaches |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
+    {
         (-95)
     }
 
@@ -144,7 +198,8 @@ public Unavailable satisfies DirectoryHost {
         to: @[u8; 4096]
     ) -> i32
         blocks?
-        reaches |auth|::FilesystemNamespaceMutation {
+        reaches |filesystem_authority|::FilesystemNamespaceMutation
+    {
         (-95)
     }
 
@@ -154,7 +209,8 @@ public Unavailable satisfies DirectoryHost {
         flags: i32
     ) -> i32
         blocks?
-        reaches |auth|::FilesystemNamespaceMutation {
+        reaches |filesystem_authority|::FilesystemNamespaceMutation
+    {
         (-95)
     }
 
@@ -164,7 +220,8 @@ public Unavailable satisfies DirectoryHost {
         whence: i32
     ) -> i64
         blocks?
-        reaches none {
+        reaches none
+    {
         (-95)
     }
 
@@ -173,7 +230,8 @@ public Unavailable satisfies DirectoryHost {
         mode: u32
     ) -> i32
         blocks?
-        reaches |auth|::FilesystemMetadataMutation {
+        reaches |filesystem_authority|::FilesystemMetadataMutation
+    {
         (-95)
     }
 
@@ -182,7 +240,8 @@ public Unavailable satisfies DirectoryHost {
         out: @mutable [u8]
     ) -> i64
         blocks?
-        reaches |auth|::DirectoryEnumeration {
+        reaches |filesystem_authority|::DirectoryEnumeration
+    {
         (-95)
     }
 
@@ -191,12 +250,15 @@ public Unavailable satisfies DirectoryHost {
         current: i32
     ) -> bool8
         blocks?
-        reaches |auth|::FilesystemMetadataQuery {
+        reaches |filesystem_authority|::FilesystemMetadataQuery
+    {
         false
     }
+
     machine metadata_size(
     ) -> u64
-        reaches none {
+        reaches none
+    {
         0
     }
 
@@ -205,7 +267,8 @@ public Unavailable satisfies DirectoryHost {
         out: @mutable [u8; 144]
     ) -> i32
         blocks?
-        reaches |auth|::FilesystemMetadataQuery {
+        reaches |filesystem_authority|::FilesystemMetadataQuery
+    {
         (-95)
     }
 
@@ -216,7 +279,8 @@ public Unavailable satisfies DirectoryHost {
         out: @mutable [u8; 144]
     ) -> i32
         blocks?
-        reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemMetadataQuery {
+        reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery
+    {
         (-95)
     }
 }

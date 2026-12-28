@@ -523,12 +523,12 @@ machine assemble_x86_64_environment(
                                                     match assembled.error != |register_environment|::ENV_OK || assembled.reserved_unit_count > 64u64 {
                                                         true -> fail_register_env_plan(|refusals|::ABI_DRIVER_ERR_REGISTER_ENV_INVALID, assembled.error),
                                                         false -> {
-                                                            let pointer_disp_ok: bool8 = |register_environment|::admits_pointer_displacement(
+                                                            let pointer_displacement_ok: bool8 = |register_environment|::admits_pointer_displacement(
                                                                 native_target,
                                                                 16u32,
                                                                 8u32
                                                             );
-                                                            let vector_disp_ok: bool8 = |register_environment|::admits_packed_vector_displacement(
+                                                            let vector_displacement_ok: bool8 = |register_environment|::admits_packed_vector_displacement(
                                                                 native_target,
                                                                 32u32,
                                                                 16u32
@@ -537,7 +537,7 @@ machine assemble_x86_64_environment(
                                                                 native_target,
                                                                 4096u64
                                                             );
-                                                            match !pointer_disp_ok || !vector_disp_ok || !immediate_ok {
+                                                            match !pointer_displacement_ok || !vector_displacement_ok || !immediate_ok {
                                                                 true -> fail_register_env_plan(|refusals|::ABI_DRIVER_ERR_REGISTER_ENV_INVALID, 2u8),
                                                                 false -> {
                                                                     RegisterEnvironmentPlan {
@@ -710,21 +710,21 @@ machine assemble_aarch64_environment(
                                                     match assembled.error != |register_environment|::ENV_OK || assembled.reserved_unit_count > 64u64 {
                                                         true -> fail_register_env_plan(|refusals|::ABI_DRIVER_ERR_REGISTER_ENV_INVALID, assembled.error),
                                                         false -> {
-                                                            let pointer_disp_ok: bool8 = |register_environment|::admits_pointer_displacement(
+                                                            let pointer_displacement_ok: bool8 = |register_environment|::admits_pointer_displacement(
                                                                 native_target,
                                                                 16u32,
                                                                 8u32
                                                             );
-                                                            let unaligned_disp_rejected: bool8 = !|register_environment|::admits_pointer_displacement(
+                                                            let unaligned_displacement_rejected: bool8 = !|register_environment|::admits_pointer_displacement(
                                                                 native_target,
                                                                 3u32,
                                                                 8u32
                                                             );
-                                                            let shifted_imm_ok: bool8 = |register_environment|::admits_scalar_unsigned_immediate(
+                                                            let shifted_immediate_ok: bool8 = |register_environment|::admits_scalar_unsigned_immediate(
                                                                 native_target,
                                                                 4096u64
                                                             );
-                                                            match !pointer_disp_ok || !unaligned_disp_rejected || !shifted_imm_ok {
+                                                            match !pointer_displacement_ok || !unaligned_displacement_rejected || !shifted_immediate_ok {
                                                                 true -> fail_register_env_plan(|refusals|::ABI_DRIVER_ERR_REGISTER_ENV_INVALID, 4u8),
                                                                 false -> {
                                                                     RegisterEnvironmentPlan {
@@ -1026,23 +1026,23 @@ public machine plan_and_verify_boundary_call(
     let outcome: BoundaryCallPlanReport = match |calling_vocabulary|::policy_architecture(calling_policy) != native_target.architecture || rv64_mismatch {
         true -> fail_boundary_call_report(|refusals|::ABI_DRIVER_ERR_ARCH_ABI_MISMATCH, calling_policy),
         false -> {
-            let param_shapes: [|calling_vocabulary|::ValueShape; 3] = [
+            let parameter_shapes: [|calling_vocabulary|::ValueShape; 3] = [
                 |calling_vocabulary|::shape_integer(8u32, 8u16),
                 |calling_vocabulary|::shape_float(8u16),
                 |calling_vocabulary|::shape_borrowed_scalar_reference()
             ];
             let result_shape: |calling_vocabulary|::ValueShape = |calling_vocabulary|::shape_integer(8u32, 8u16);
-            mutable param_placements: [|plan_identity|::PlacementRef; 8];
+            mutable parameter_placements: [|plan_identity|::PlacementRef; 8];
             mutable location_pool: [|calling_vocabulary|::ValueLocation; 16];
             mutable clobbers: [|native_arch|::MachineRegister; 48];
             mutable scratch_ranges: [|call_plan_evaluation|::ByteInterval; 16];
             mutable scratch_stack: [|call_plan_evaluation|::ByteInterval; 16];
             let entry: |calling_plans|::BoundaryEntryResult = |calling_plans|::evaluate_ordinary_boundary_entry_plan(
                 calling_policy,
-                @param_shapes[..],
+                @parameter_shapes[..],
                 true,
                 result_shape,
-                @mutable param_placements[..],
+                @mutable parameter_placements[..],
                 @mutable location_pool[..],
                 @mutable clobbers[..],
                 @mutable scratch_ranges[..],
@@ -1065,7 +1065,7 @@ public machine plan_and_verify_boundary_call(
                                 plan_hasher,
                                 entry.call,
                                 entry.state,
-                                @param_placements[0u64..entry.call.param_count],
+                                @parameter_placements[0u64..entry.call.param_count],
                                 @location_pool[0u64..entry.call.loc_count],
                                 @clobbers[0u64..entry.call.clobber_count],
                                 @empty_callbacks[..],
@@ -1075,7 +1075,7 @@ public machine plan_and_verify_boundary_call(
                                 plan_hasher,
                                 entry.call,
                                 entry.state,
-                                @param_placements[0u64..entry.call.param_count],
+                                @parameter_placements[0u64..entry.call.param_count],
                                 @location_pool[0u64..entry.call.loc_count],
                                 @clobbers[0u64..entry.call.clobber_count],
                                 @empty_callbacks[..],

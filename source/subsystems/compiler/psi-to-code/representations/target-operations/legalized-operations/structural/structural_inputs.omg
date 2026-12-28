@@ -92,12 +92,13 @@ public machine stack_pointer_offset(
     let outcome: OptU32 = match place.loc_len != 1u64 || place.loc_start >= locs.length {
         true -> OptU32 { some: false, value: 0u32 },
         false -> {
-            let loc: |callv|::ValueLocationDesc = locs[place.loc_start];
-            match loc.kind == |callv|::VLOC_STACK && loc.value_byte_offset == 0u32 && loc.byte_size == 8u32 && loc.alignment == 8u16 {
-                true -> OptU32 { some: true, value: loc.stack_byte_offset },
+            let location: |callv|::ValueLocationDesc = locs[place.loc_start];
+            match location.kind == |callv|::VLOC_STACK && location.value_byte_offset == 0u32 && location.byte_size == 8u32 && location.alignment == 8u16 {
+                true -> OptU32 { some: true, value: location.stack_byte_offset },
                 false -> {
-                    match loc.kind == |callv|::VLOC_INDIRECT_STACK && !loc.has_copy_stack_offset && loc.byte_size == place.shape.byte_size && loc.alignment == place.shape.alignment {
-                        true -> OptU32 { some: true, value: loc.stack_byte_offset },
+                    match location.kind == |callv|::VLOC_INDIRECT_STACK && !location.has_copy_stack_offset && location.byte_size == place.shape.byte_size
+                            && location.alignment == place.shape.alignment {
+                        true -> OptU32 { some: true, value: location.stack_byte_offset },
                         false -> OptU32 { some: false, value: 0u32 }
                     }
                 }
@@ -117,9 +118,9 @@ public machine owned_indirect_pointer_valid(
             || place.loc_len != 1u64 || place.loc_start >= locs.length {
         true -> false,
         false -> {
-            let loc: |callv|::ValueLocationDesc = locs[place.loc_start];
-            (loc.kind == |callv|::VLOC_INDIRECT_REG || loc.kind == |callv|::VLOC_INDIRECT_STACK) && loc.has_copy_stack_offset && loc.byte_size == place.shape.byte_size
-                && loc.alignment == place.shape.alignment
+            let location: |callv|::ValueLocationDesc = locs[place.loc_start];
+            (location.kind == |callv|::VLOC_INDIRECT_REG || location.kind == |callv|::VLOC_INDIRECT_STACK) && location.has_copy_stack_offset && location.byte_size == place.shape.byte_size
+                && location.alignment == place.shape.alignment
         }
     };
     outcome
@@ -173,31 +174,31 @@ public machine checked_mul_u64(
     loop (left, right, 0u64, 64u64)
 
     machine loop(
-        cur_a: u64,
-        cur_b: u64,
+        current_a: u64,
+        current_b: u64,
         accumulator: u64,
         remaining: u64
     ) -> MulU64Res
         terminates by remaining
     {
-        let outcome: MulU64Res = match cur_b == 0u64 || remaining == 0u64 {
+        let outcome: MulU64Res = match current_b == 0u64 || remaining == 0u64 {
             true -> MulU64Res { ok: true, value: accumulator },
             false -> {
-                let odd: bool8 = (cur_b & 1u64) != 0u64;
-                match odd && cur_a > 18446744073709551615u64 - accumulator {
+                let odd: bool8 = (current_b & 1u64) != 0u64;
+                match odd && current_a > 18446744073709551615u64 - accumulator {
                     true -> MulU64Res { ok: false, value: 0u64 },
                     false -> {
                         let next_acc: u64 = match odd {
-                            true -> accumulator + cur_a,
+                            true -> accumulator + current_a,
                             false -> accumulator
                         };
-                        let next_b: u64 = cur_b >> 1u64;
+                        let next_b: u64 = current_b >> 1u64;
                         match next_b == 0u64 {
                             true -> MulU64Res { ok: true, value: next_acc },
                             false -> {
-                                match cur_a > 9223372036854775807u64 {
+                                match current_a > 9223372036854775807u64 {
                                     true -> MulU64Res { ok: false, value: 0u64 },
-                                    false -> loop (cur_a + cur_a, next_b, next_acc, remaining - 1u64)
+                                    false -> loop (current_a + current_a, next_b, next_acc, remaining - 1u64)
                                 }
                             }
                         }
@@ -353,55 +354,55 @@ public machine is_primitive_array_shape(
     walk(root_id, decls, false, 0u64)
 
     machine find_unique_decl(
-        decls: @[StructuralDeclNode],
+        declarations: @[StructuralDeclNode],
         id: u64,
         index: u64,
         seen: bool8,
-        found_idx: u64
+        found_index: u64
     ) -> u64
-        requires index <= decls.length && found_idx <= decls.length
-        ensures result <= decls.length
-        terminates by decls.length - index
+        requires index <= declarations.length && found_index <= declarations.length
+        ensures result <= declarations.length
+        terminates by declarations.length - index
     {
-        let outcome: u64 = match index < decls.length {
+        let outcome: u64 = match index < declarations.length {
             true -> {
-                match decls[index].id == id {
+                match declarations[index].id == id {
                     true -> {
                         match seen {
-                            true -> decls.length,
-                            false -> find_unique_decl(decls, id, index + 1u64, true, index)
+                            true -> declarations.length,
+                            false -> find_unique_decl(declarations, id, index + 1u64, true, index)
                         }
                     },
-                    false -> find_unique_decl(decls, id, index + 1u64, seen, found_idx)
+                    false -> find_unique_decl(declarations, id, index + 1u64, seen, found_index)
                 }
             },
             false ->
                 match seen {
-                    true -> found_idx,
-                    false -> decls.length
+                    true -> found_index,
+                    false -> declarations.length
                 }
         };
         outcome
     }
 
     machine walk(
-        cur_id: u64,
-        decls: @[StructuralDeclNode],
+        current_id: u64,
+        declarations: @[StructuralDeclNode],
         saw_array: bool8,
         steps: u64
     ) -> bool8
-        requires steps <= decls.length
-        terminates by decls.length - steps
+        requires steps <= declarations.length
+        terminates by declarations.length - steps
     {
-        let outcome: bool8 = match steps < decls.length {
+        let outcome: bool8 = match steps < declarations.length {
             true -> {
-                let index: u64 = find_unique_decl(decls, cur_id, 0u64, false, decls.length);
-                match index >= decls.length {
+                let index: u64 = find_unique_decl(declarations, current_id, 0u64, false, declarations.length);
+                match index >= declarations.length {
                     true -> false,
                     false -> {
-                        let node: StructuralDeclNode = decls[index];
+                        let node: StructuralDeclNode = declarations[index];
                         match node.shape_kind == SHAPE_FIXED_ARRAY_LITERAL {
-                            true -> walk(node.element_id, decls, true, steps + 1u64),
+                            true -> walk(node.element_id, declarations, true, steps + 1u64),
                             false -> {
                                 match node.shape_kind == SHAPE_PRIMITIVE_SCALAR && saw_array {
                                     true ->

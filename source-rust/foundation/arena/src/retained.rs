@@ -108,7 +108,7 @@ pub struct RetainedArenaSplitHeader<T> {
     start: usize,
 }
 
-fn write_option_ref<T: record_storage::Record>(
+fn write_optional_reference<T: record_storage::Record>(
     value: Option<&T>,
     output: &mut record_storage::RecordWriter,
 ) -> Result<(), record_storage::RecordError> {
@@ -142,7 +142,7 @@ impl<T: Default + record_storage::Record> RetainedArena<T> {
                     let view = page.rows.storage_view();
                     page.start.write(output)?;
                     view.dummy.write(output)?;
-                    write_option_ref(view.slots, output)?;
+                    write_optional_reference(view.slots, output)?;
                     view.fresh_generation.write(output)?;
                     view.fresh.write(output)?;
                     view.items.len().write(output)?;
@@ -151,7 +151,7 @@ impl<T: Default + record_storage::Record> RetainedArena<T> {
             })?;
             let view = self.appended.storage_view();
             view.dummy.write(output)?;
-            write_option_ref(view.slots, output)?;
+            write_optional_reference(view.slots, output)?;
             view.fresh_generation.write(output)?;
             view.fresh.write(output)?;
             view.items.len().write(output)?;
@@ -229,34 +229,34 @@ impl<T: Default + record_storage::Record> RetainedArena<T> {
         let mut expected = 0usize;
         let mut append_only = true;
         let mut retired = 0usize;
-        let (dummy, slots, fresh_gen, fresh, appended_len) = header.appended;
+        let (dummy, slots, fresh_generation, fresh, appended_length) = header.appended;
         let appended_items = if header.pages.is_empty() {
             items
         } else {
             let mut drain = items.drain(..);
-            for (start, dummy, slots, fresh_gen, fresh, len) in header.pages {
-                if start != expected || len == 0 {
+            for (start, dummy, slots, fresh_generation, fresh, page_length) in header.pages {
+                if start != expected || page_length == 0 {
                     return Err("retained arena pages have invalid slot ranges");
                 }
-                let page_items: Vec<T> = drain.by_ref().take(len).collect();
-                let arena = Arena::from_storage(dummy, page_items, slots, fresh_gen, fresh)?;
+                let page_items: Vec<T> = drain.by_ref().take(page_length).collect();
+                let arena = Arena::from_storage(dummy, page_items, slots, fresh_generation, fresh)?;
                 append_only &= arena.append_epoch().is_some();
                 retired += arena.storage_slice().len() - arena.len();
                 expected = expected
-                    .checked_add(len)
+                    .checked_add(page_length)
                     .ok_or("retained arena slot overflow")?;
                 pages.push(RetainedPage {
                     start,
                     rows: Arc::new(arena),
                 });
             }
-            drain.by_ref().take(appended_len).collect()
+            drain.by_ref().take(appended_length).collect()
         };
         let appended = Arc::new(Arena::from_storage(
             dummy,
             appended_items,
             slots,
-            fresh_gen,
+            fresh_generation,
             fresh,
         )?);
         let start = header.start;
@@ -921,14 +921,14 @@ impl<T: Default + record_storage::Record + 'static> record_storage::Record for R
             let mut append_only = appended.append_epoch().is_some();
             let mut retired = appended.storage_slice().len() - appended.len();
             for page in &pages {
-                let page_len = page.rows.storage_slice().len();
-                if page.start != expected || page_len == 0 {
+                let page_length = page.rows.storage_slice().len();
+                if page.start != expected || page_length == 0 {
                     return Err(input.error("retained arena pages have invalid slot ranges"));
                 }
                 append_only &= page.rows.append_epoch().is_some();
-                retired += page_len - page.rows.len();
+                retired += page_length - page.rows.len();
                 expected = expected
-                    .checked_add(page_len)
+                    .checked_add(page_length)
                     .ok_or_else(|| input.error("retained arena slot overflow"))?;
             }
             if start != expected

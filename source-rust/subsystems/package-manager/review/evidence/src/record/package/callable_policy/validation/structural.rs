@@ -345,7 +345,7 @@ mod tests {
     fn integer_binary_requirements_retain_their_operand_and_result_types() {
         let byte = Primitive::U8;
         let count = Primitive::U64;
-        let addr = Primitive::Addr;
+        let address = Primitive::Addr;
         let float = Primitive::F32;
         let wide = Primitive::Integer(numerics::integer_carrier::FixedInteger::signed(257));
         let parameter = |position, primitive_type| {
@@ -357,13 +357,13 @@ mod tests {
         for (expected, kind, result, left, right) in [
             (true, Binary::WrappingAdd, byte, byte, byte),
             (true, Binary::WrappingAdd, wide, wide, wide),
-            (true, Binary::ExactAdd, addr, addr, count),
-            (true, Binary::ExactSubtract, count, addr, addr),
+            (true, Binary::ExactAdd, address, address, count),
+            (true, Binary::ExactSubtract, count, address, address),
             (true, Binary::ExactShiftLeft, count, count, byte),
             (false, Binary::WrappingAdd, float, float, float),
             (false, Binary::WrappingAdd, count, float, count),
             (false, Binary::WrappingAdd, count, byte, count),
-            (false, Binary::ExactAdd, addr, addr, addr),
+            (false, Binary::ExactAdd, address, address, address),
         ] {
             let value = Scalar::IntegerBinary {
                 kind,

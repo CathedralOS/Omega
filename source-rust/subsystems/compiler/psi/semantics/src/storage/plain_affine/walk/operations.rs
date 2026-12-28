@@ -1087,10 +1087,10 @@ impl<'a> Analysis<'a> {
     /// with its refusal as a limit of the check.
     pub(super) fn holds_live_linear(
         &self,
-        ty: StructuralTypeId,
+        type_id: StructuralTypeId,
         region: RegionHandle,
     ) -> Result<bool, Error> {
-        let declaration = &self.types[index(ty.get())?];
+        let declaration = &self.types[index(type_id.get())?];
         if self.regions.is_empty_vacant(region) {
             return Ok(false);
         }
@@ -1131,7 +1131,7 @@ impl<'a> Analysis<'a> {
     /// the join's `joined` region has vacant.
     pub(super) fn loses_live_linear(
         &self,
-        ty: StructuralTypeId,
+        type_id: StructuralTypeId,
         held: RegionHandle,
         joined: RegionHandle,
     ) -> Result<bool, Error> {
@@ -1139,9 +1139,10 @@ impl<'a> Analysis<'a> {
             .regions
             .try_visit_vacancies(joined, &mut Vec::new(), &mut |path| {
                 let tip = if path.is_empty() {
-                    Some(ty)
+                    Some(type_id)
                 } else {
-                    affine_path_tip(self.type_index, ty, path).map(|declaration| declaration.id)
+                    affine_path_tip(self.type_index, type_id, path)
+                        .map(|declaration| declaration.id)
                 };
                 if let Some(tip) = tip
                     && self.holds_live_linear(tip, self.regions.view_affine(held, path))?
@@ -1787,9 +1788,9 @@ impl<'a> Analysis<'a> {
         Ok(false)
     }
 
-    pub(super) fn can_dispose(&self, ty: StructuralTypeId) -> Result<bool, Error> {
+    pub(super) fn can_dispose(&self, type_id: StructuralTypeId) -> Result<bool, Error> {
         self.dispositions
-            .get(index(ty.get())?)
+            .get(index(type_id.get())?)
             .ok_or(Error::malformed("disposition type was not prepared"))
     }
 }

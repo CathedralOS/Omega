@@ -237,22 +237,22 @@ public machine execute(
     let function_count: u64 = functions.length;
     let effect_function_count: u64 = effect_functions.length;
     let rule_count: u64 = rules.length;
-    mutable run_out: OptimizationRun;
-    run_out.status = OPT_STATUS_OK;
-    run_out.usage.iterations = 1u64;
+    mutable run_output: OptimizationRun;
+    run_output.status = OPT_STATUS_OK;
+    run_output.usage.iterations = 1u64;
     let outcome: OptimizationRun = match rule_count == 0u64 {
-        true -> run_out,
+        true -> run_output,
         false ->
             match function_count != effect_function_count {
                 true -> {
-                    run_out.status = OPT_ERR_ROSTER_MISMATCH;
-                    run_out
+                    run_output.status = OPT_ERR_ROSTER_MISMATCH;
+                    run_output
                 },
                 false ->
                     match rule_count > executions_out.length || instructions.length > working_instructions_scratch.length {
                         true -> {
-                            run_out.status = OPT_ERR_CAPACITY_EXCEEDED;
-                            run_out
+                            run_output.status = OPT_ERR_CAPACITY_EXCEEDED;
+                            run_output
                         },
                         false -> {
                             copy_post_alloc_instructions_loop(@instructions[..], working_instructions_scratch, instructions.length, 0u64);
@@ -284,22 +284,22 @@ public machine execute(
                                 executions_out,
                                 actions_out,
                                 0u64,
-                                @mutable run_out
+                                @mutable run_output
                             );
-                            match run_out.status != OPT_STATUS_OK {
-                                true -> run_out,
+                            match run_output.status != OPT_STATUS_OK {
+                                true -> run_output,
                                 false -> {
-                                    let extent_res: InstructionCountResult = count_plan_instructions_loop(functions, blocks, function_count, 0u64, 0u64);
-                                    match !extent_res.ok {
+                                    let extent_result: InstructionCountResult = count_plan_instructions_loop(functions, blocks, function_count, 0u64, 0u64);
+                                    match !extent_result.ok {
                                         true -> {
-                                            run_out.status = OPT_ERR_COUNT_OVERFLOW;
-                                            run_out
+                                            run_output.status = OPT_ERR_COUNT_OVERFLOW;
+                                            run_output
                                         },
                                         false ->
-                                            match !usage_within_budget(run_out.usage, budget, extent_res.total) {
+                                            match !usage_within_budget(run_output.usage, budget, extent_result.total) {
                                                 true -> {
-                                                    run_out.status = OPT_ERR_BUDGET_EXHAUSTED;
-                                                    run_out
+                                                    run_output.status = OPT_ERR_BUDGET_EXHAUSTED;
+                                                    run_output
                                                 },
                                                 false -> {
                                                     copy_post_alloc_instructions_loop(
@@ -308,7 +308,7 @@ public machine execute(
                                                         instructions.length,
                                                         0u64
                                                     );
-                                                    run_out
+                                                    run_output
                                                 }
                                             }
                                     }
@@ -435,29 +435,29 @@ machine copy_post_alloc_instructions_loop(
 
 machine pack_block_inst_descs_loop(
     instructions: @[PostAllocationInstruction],
-    src_start: u64,
-    dst_start: u64,
+    source_start: u64,
+    destination_start: u64,
     count: u64,
     index: u64,
-    descs_out: @mutable [|unit_liveness|::InstUnitDesc]
+    descriptors_output: @mutable [|unit_liveness|::InstUnitDesc]
 )
-    requires src_start <= instructions.length
-        && count <= instructions.length - src_start
-        && dst_start <= descs_out.length
-        && count <= descs_out.length - dst_start
+    requires source_start <= instructions.length
+        && count <= instructions.length - source_start
+        && destination_start <= descriptors_output.length
+        && count <= descriptors_output.length - destination_start
         && index <= count
     terminates by count - index
 {
     match index < count {
         true -> {
-            let inst: PostAllocationInstruction = instructions[src_start + index];
-            descs_out[dst_start + index] = |unit_liveness|::InstUnitDesc {
-                unit_uses_mask: inst.unit_uses_mask | inst.implicit_unit_uses_mask,
-                unit_defs_mask: inst.unit_defs_mask | inst.implicit_unit_defs_mask,
-                unit_clobbers_mask: inst.unit_clobbers_mask | inst.implicit_unit_clobbers_mask,
-                may_preserve_clobbers: may_preserve_clobbers_family(inst.alternative_family)
+            let instruction: PostAllocationInstruction = instructions[source_start + index];
+            descriptors_output[destination_start + index] = |unit_liveness|::InstUnitDesc {
+                unit_uses_mask: instruction.unit_uses_mask | instruction.implicit_unit_uses_mask,
+                unit_defs_mask: instruction.unit_defs_mask | instruction.implicit_unit_defs_mask,
+                unit_clobbers_mask: instruction.unit_clobbers_mask | instruction.implicit_unit_clobbers_mask,
+                may_preserve_clobbers: may_preserve_clobbers_family(instruction.alternative_family)
             };
-            pack_block_inst_descs_loop(instructions, src_start, dst_start, count, index + 1u64, descs_out)
+            pack_block_inst_descs_loop(instructions, source_start, destination_start, count, index + 1u64, descriptors_output)
         },
         false -> {}
     };
@@ -465,23 +465,23 @@ machine pack_block_inst_descs_loop(
 
 machine copy_u32_range_loop(
     source: @[u32],
-    src_start: u64,
+    source_start: u64,
     destination: @mutable [u32],
-    dst_start: u64,
+    destination_start: u64,
     count: u64,
     index: u64
 )
-    requires src_start <= source.length
-        && count <= source.length - src_start
-        && dst_start <= destination.length
-        && count <= destination.length - dst_start
+    requires source_start <= source.length
+        && count <= source.length - source_start
+        && destination_start <= destination.length
+        && count <= destination.length - destination_start
         && index <= count
     terminates by count - index
 {
     match index < count {
         true -> {
-            destination[dst_start + index] = source[src_start + index];
-            copy_u32_range_loop(source, src_start, destination, dst_start, count, index + 1u64)
+            destination[destination_start + index] = source[source_start + index];
+            copy_u32_range_loop(source, source_start, destination, destination_start, count, index + 1u64)
         },
         false -> {}
     };
@@ -494,47 +494,51 @@ machine pack_function_csr_loop(
     block_index: u64,
     instructions: @[PostAllocationInstruction],
     succ_targets: @[u32],
-    inst_cursor: u64,
+    instruction_cursor: u64,
     edge_cursor: u64,
-    inst_descs_scratch: @mutable [|unit_liveness|::InstUnitDesc],
-    block_inst_offsets_scratch: @mutable [u32],
-    suffix_effects_len: u64,
+    instruction_descriptors_scratch: @mutable [|unit_liveness|::InstUnitDesc],
+    block_instruction_offsets_scratch: @mutable [u32],
+    suffix_effects_length: u64,
     succ_offsets_scratch: @mutable [u32],
     succ_targets_scratch: @mutable [u32],
-    pred_blocks_len: u64
+    pred_blocks_length: u64
 ) -> PackCsrOutcome
     requires block_start <=
     blocks.length && block_count <=
     blocks.length - block_start
         && block_index <= block_count
-        && block_count < block_inst_offsets_scratch.length
+        && block_count < block_instruction_offsets_scratch.length
         && block_count < succ_offsets_scratch.length
-        && inst_cursor <= inst_descs_scratch.length
-        && inst_cursor <= suffix_effects_len
-        && inst_cursor <= 4294967295u64
+        && instruction_cursor <= instruction_descriptors_scratch.length
+        && instruction_cursor <= suffix_effects_length
+        && instruction_cursor <= 4294967295u64
         && edge_cursor <= succ_targets_scratch.length
-        && edge_cursor <= pred_blocks_len
+        && edge_cursor <= pred_blocks_length
         && edge_cursor <= 4294967295u64
     ensures result.inst_count <= 4294967295u64 && result.edge_count <= 4294967295u64
     terminates by block_count - block_index
 {
     let outcome: PackCsrOutcome = match block_index < block_count {
         false -> {
-            block_inst_offsets_scratch[block_count] = inst_cursor as u32;
+            block_instruction_offsets_scratch[block_count] = instruction_cursor as u32;
             succ_offsets_scratch[block_count] = edge_cursor as u32;
-            PackCsrOutcome { inst_count: inst_cursor, edge_count: edge_cursor, ok: true }
+            PackCsrOutcome {
+                inst_count: instruction_cursor,
+                edge_count: edge_cursor,
+                ok: true
+            }
         },
         true -> {
             let block: PostAllocationBlock = blocks[block_start + block_index];
-            block_inst_offsets_scratch[block_index] = inst_cursor as u32;
+            block_instruction_offsets_scratch[block_index] = instruction_cursor as u32;
             succ_offsets_scratch[block_index] = edge_cursor as u32;
-            match block.inst_start <= instructions.length && block.inst_count <= instructions.length - block.inst_start && block.inst_count <= inst_descs_scratch.length - inst_cursor
-                    && block.inst_count <= suffix_effects_len - inst_cursor && block.inst_count <= 4294967295u64 - inst_cursor && block.succ_start <= succ_targets.length
-                    && block.succ_count <= succ_targets.length - block.succ_start && block.succ_count <= succ_targets_scratch.length - edge_cursor
-                    && block.succ_count <= pred_blocks_len - edge_cursor && block.succ_count <= 4294967295u64 - edge_cursor {
+            match block.inst_start <= instructions.length && block.inst_count <= instructions.length - block.inst_start && block.inst_count <= instruction_descriptors_scratch.length - instruction_cursor
+                    && block.inst_count <= suffix_effects_length - instruction_cursor && block.inst_count <= 4294967295u64 - instruction_cursor
+                    && block.succ_start <= succ_targets.length && block.succ_count <= succ_targets.length - block.succ_start && block.succ_count <= succ_targets_scratch.length - edge_cursor
+                    && block.succ_count <= pred_blocks_length - edge_cursor && block.succ_count <= 4294967295u64 - edge_cursor {
                 false -> PackCsrOutcome { inst_count: 0u64, edge_count: 0u64, ok: false },
                 true -> {
-                    pack_block_inst_descs_loop(instructions, block.inst_start, inst_cursor, block.inst_count, 0u64, inst_descs_scratch);
+                    pack_block_inst_descs_loop(instructions, block.inst_start, instruction_cursor, block.inst_count, 0u64, instruction_descriptors_scratch);
                     copy_u32_range_loop(succ_targets, block.succ_start, succ_targets_scratch, edge_cursor, block.succ_count, 0u64);
                     pack_function_csr_loop(
                         blocks,
@@ -543,14 +547,14 @@ machine pack_function_csr_loop(
                         block_index + 1u64,
                         instructions,
                         succ_targets,
-                        inst_cursor + block.inst_count,
+                        instruction_cursor + block.inst_count,
                         edge_cursor + block.succ_count,
-                        inst_descs_scratch,
-                        block_inst_offsets_scratch,
-                        suffix_effects_len,
+                        instruction_descriptors_scratch,
+                        block_instruction_offsets_scratch,
+                        suffix_effects_length,
                         succ_offsets_scratch,
                         succ_targets_scratch,
-                        pred_blocks_len
+                        pred_blocks_length
                     )
                 }
             }
@@ -567,8 +571,8 @@ machine build_function_liveness_csr(
     succ_targets: @[u32],
     units_mask: u64,
     liveness_state: @mutable LivenessState,
-    inst_descs_scratch: @mutable [|unit_liveness|::InstUnitDesc],
-    block_inst_offsets_scratch: @mutable [u32],
+    instruction_descriptors_scratch: @mutable [|unit_liveness|::InstUnitDesc],
+    block_instruction_offsets_scratch: @mutable [u32],
     block_effects_scratch: @mutable [u8],
     suffix_effects_scratch: @mutable [u8],
     succ_offsets_scratch: @mutable [u32],
@@ -583,7 +587,7 @@ machine build_function_liveness_csr(
     blocks.length && block_count <=
     blocks.length - block_start
 {
-    let outcome: bool8 = match block_count <= 4294967294u64 && block_count < block_inst_offsets_scratch.length && block_count <= block_effects_scratch.length
+    let outcome: bool8 = match block_count <= 4294967294u64 && block_count < block_instruction_offsets_scratch.length && block_count <= block_effects_scratch.length
             && block_count < succ_offsets_scratch.length && block_count <= live_in_scratch.length && block_count < pred_offsets_scratch.length
             && block_count <= pred_counts_scratch.length && block_count <= worklist_scratch.length {
         false -> false,
@@ -597,19 +601,20 @@ machine build_function_liveness_csr(
                 succ_targets,
                 0u64,
                 0u64,
-                inst_descs_scratch,
-                block_inst_offsets_scratch,
+                instruction_descriptors_scratch,
+                block_instruction_offsets_scratch,
                 suffix_effects_scratch.length,
                 succ_offsets_scratch,
                 succ_targets_scratch,
                 pred_blocks_scratch.length
             );
-            match packed.ok && packed.inst_count <= inst_descs_scratch.length && packed.inst_count <= suffix_effects_scratch.length && packed.edge_count <= succ_targets_scratch.length {
+            match packed.ok && packed.inst_count <= instruction_descriptors_scratch.length && packed.inst_count <= suffix_effects_scratch.length
+                    && packed.edge_count <= succ_targets_scratch.length {
                 false -> false,
                 true -> {
                     let suffix_ok: bool8 = |unit_liveness|::compute_function_suffix_effects_csr(
-                        @block_inst_offsets_scratch[0u64..block_count + 1u64],
-                        @inst_descs_scratch[0u64..packed.inst_count],
+                        @block_instruction_offsets_scratch[0u64..block_count + 1u64],
+                        @instruction_descriptors_scratch[0u64..packed.inst_count],
                         units_mask,
                         @mutable block_effects_scratch[0u64..block_count],
                         @mutable suffix_effects_scratch[0u64..packed.inst_count]
@@ -643,24 +648,32 @@ machine build_function_liveness_csr(
 
 machine validate_block_instruction_ids_loop(
     instructions: @[PostAllocationInstruction],
-    inst_start: u64,
+    instruction_start: u64,
     effect_instructions: @[InstructionEffectsRow],
-    eff_inst_start: u64,
-    inst_count: u64,
-    inst_index: u64
+    eff_instruction_start: u64,
+    instruction_count: u64,
+    instruction_index: u64
 ) -> bool8
-    requires inst_start <= instructions.length
-        && inst_count <= instructions.length - inst_start
-        && eff_inst_start <= effect_instructions.length
-        && inst_count <= effect_instructions.length - eff_inst_start
-        && inst_index <= inst_count
-    terminates by inst_count - inst_index
+    requires instruction_start <= instructions.length
+        && instruction_count <= instructions.length - instruction_start
+        && eff_instruction_start <= effect_instructions.length
+        && instruction_count <= effect_instructions.length - eff_instruction_start
+        && instruction_index <= instruction_count
+    terminates by instruction_count - instruction_index
 {
-    let outcome: bool8 = match inst_index < inst_count {
+    let outcome: bool8 = match instruction_index < instruction_count {
         false -> true,
         true ->
-            match instructions[inst_start + inst_index].instruction_id == effect_instructions[eff_inst_start + inst_index].instruction_id {
-                true -> validate_block_instruction_ids_loop(instructions, inst_start, effect_instructions, eff_inst_start, inst_count, inst_index + 1u64),
+            match instructions[instruction_start + instruction_index].instruction_id == effect_instructions[eff_instruction_start + instruction_index].instruction_id {
+                true ->
+                    validate_block_instruction_ids_loop(
+                        instructions,
+                        instruction_start,
+                        effect_instructions,
+                        eff_instruction_start,
+                        instruction_count,
+                        instruction_index + 1u64
+                    ),
                 false -> false
             }
     };
@@ -690,10 +703,10 @@ machine validate_function_blocks_loop(
         false -> block_count,
         true -> {
             let block: PostAllocationBlock = blocks[block_start + block_index];
-            let eff_blk: BlockEffectsRow = effect_blocks[eff_block_start + block_index];
-            match block.block_id == eff_blk.block_id && block.inst_count == eff_blk.inst_count && block.inst_start <= instructions.length && block.inst_count <= instructions.length - block.inst_start
-                    && block.succ_start <= succ_targets.length && block.succ_count <= succ_targets.length - block.succ_start && eff_blk.inst_start <= effect_instructions.length
-                    && block.inst_count <= effect_instructions.length - eff_blk.inst_start {
+            let eff_block: BlockEffectsRow = effect_blocks[eff_block_start + block_index];
+            match block.block_id == eff_block.block_id && block.inst_count == eff_block.inst_count && block.inst_start <= instructions.length
+                    && block.inst_count <= instructions.length - block.inst_start && block.succ_start <= succ_targets.length && block.succ_count <= succ_targets.length - block.succ_start
+                    && eff_block.inst_start <= effect_instructions.length && block.inst_count <= effect_instructions.length - eff_block.inst_start {
                 false -> block_index,
                 true ->
                     match |unit_liveness|::valid_successors(block_count, @succ_targets[block.succ_start..block.succ_start + block.succ_count])
@@ -701,7 +714,7 @@ machine validate_function_blocks_loop(
                             instructions,
                             block.inst_start,
                             effect_instructions,
-                            eff_blk.inst_start,
+                            eff_block.inst_start,
                             block.inst_count,
                             0u64
                         ) {
@@ -731,8 +744,8 @@ machine rewrite_block_instructions_loop(
     block_start: u64,
     block_count: u64,
     block_index: u64,
-    inst_start: u64,
-    eff_inst_start: u64,
+    instruction_start: u64,
+    eff_instruction_start: u64,
     instruction_count: u64,
     instruction_index: u64,
     blocks: @[PostAllocationBlock],
@@ -741,8 +754,8 @@ machine rewrite_block_instructions_loop(
     effect_instructions: @[InstructionEffectsRow],
     alternatives: @[AlternativeFormDesc],
     liveness_state: @mutable LivenessState,
-    inst_descs_scratch: @mutable [|unit_liveness|::InstUnitDesc],
-    block_inst_offsets_scratch: @mutable [u32],
+    instruction_descriptors_scratch: @mutable [|unit_liveness|::InstUnitDesc],
+    block_instruction_offsets_scratch: @mutable [u32],
     block_effects_scratch: @mutable [u8],
     suffix_effects_scratch: @mutable [u8],
     succ_offsets_scratch: @mutable [u32],
@@ -752,7 +765,7 @@ machine rewrite_block_instructions_loop(
     pred_counts_scratch: @mutable [u32],
     pred_blocks_scratch: @mutable [u32],
     worklist_scratch: @mutable [u32],
-    actions_out: @mutable [PostAllocationAction],
+    actions_output: @mutable [PostAllocationAction],
     candidates: u64,
     action_count: u64,
     usage: OptimizationWorkUsage,
@@ -762,13 +775,13 @@ machine rewrite_block_instructions_loop(
     blocks.length && block_count <=
     blocks.length - block_start
         && block_index < block_count
-        && inst_start <= instructions.length
-        && instruction_count <= instructions.length - inst_start
-        && eff_inst_start <= effect_instructions.length
-        && instruction_count <= effect_instructions.length - eff_inst_start
+        && instruction_start <= instructions.length
+        && instruction_count <= instructions.length - instruction_start
+        && eff_instruction_start <= effect_instructions.length
+        && instruction_count <= effect_instructions.length - eff_instruction_start
         && instruction_index <= instruction_count
-        && action_count <= actions_out.length
-    ensures result.action_count <= actions_out.length
+        && action_count <= actions_output.length
+    ensures result.action_count <= actions_output.length
     terminates by instruction_count - instruction_index
 {
     let outcome: InstructionLoopOutcome = match instruction_index < instruction_count {
@@ -782,7 +795,7 @@ machine rewrite_block_instructions_loop(
                 liveness_table_builds: liveness_table_builds
             },
         true -> {
-            let effect_row: InstructionEffectsRow = effect_instructions[eff_inst_start + instruction_index];
+            let effect_row: InstructionEffectsRow = effect_instructions[eff_instruction_start + instruction_index];
             match materializes_exact_zero(effect_row.kind_tag, effect_row.immediate_value) {
                 false ->
                     rewrite_block_instructions_loop(
@@ -791,8 +804,8 @@ machine rewrite_block_instructions_loop(
                         block_start,
                         block_count,
                         block_index,
-                        inst_start,
-                        eff_inst_start,
+                        instruction_start,
+                        eff_instruction_start,
                         instruction_count,
                         instruction_index + 1u64,
                         blocks,
@@ -801,8 +814,8 @@ machine rewrite_block_instructions_loop(
                         effect_instructions,
                         alternatives,
                         liveness_state,
-                        inst_descs_scratch,
-                        block_inst_offsets_scratch,
+                        instruction_descriptors_scratch,
+                        block_instruction_offsets_scratch,
                         block_effects_scratch,
                         suffix_effects_scratch,
                         succ_offsets_scratch,
@@ -812,7 +825,7 @@ machine rewrite_block_instructions_loop(
                         pred_counts_scratch,
                         pred_blocks_scratch,
                         worklist_scratch,
-                        actions_out,
+                        actions_output,
                         candidates,
                         action_count,
                         usage,
@@ -855,9 +868,9 @@ machine rewrite_block_instructions_loop(
                                     },
                                 true -> {
                                     let form: AlternativeFormDesc = form_lookup.form;
-                                    let flat_inst_idx: u64 = inst_start + instruction_index;
-                                    let inst_snapshot: PostAllocationInstruction = instructions[flat_inst_idx];
-                                    match inst_snapshot.alternative_family == form.family && inst_snapshot.alternative_variant == form.variant {
+                                    let flat_instruction_index: u64 = instruction_start + instruction_index;
+                                    let instruction_snapshot: PostAllocationInstruction = instructions[flat_instruction_index];
+                                    match instruction_snapshot.alternative_family == form.family && instruction_snapshot.alternative_variant == form.variant {
                                         true ->
                                             rewrite_block_instructions_loop(
                                                 optimization,
@@ -865,8 +878,8 @@ machine rewrite_block_instructions_loop(
                                                 block_start,
                                                 block_count,
                                                 block_index,
-                                                inst_start,
-                                                eff_inst_start,
+                                                instruction_start,
+                                                eff_instruction_start,
                                                 instruction_count,
                                                 instruction_index + 1u64,
                                                 blocks,
@@ -875,8 +888,8 @@ machine rewrite_block_instructions_loop(
                                                 effect_instructions,
                                                 alternatives,
                                                 liveness_state,
-                                                inst_descs_scratch,
-                                                block_inst_offsets_scratch,
+                                                instruction_descriptors_scratch,
+                                                block_instruction_offsets_scratch,
                                                 block_effects_scratch,
                                                 suffix_effects_scratch,
                                                 succ_offsets_scratch,
@@ -886,7 +899,7 @@ machine rewrite_block_instructions_loop(
                                                 pred_counts_scratch,
                                                 pred_blocks_scratch,
                                                 worklist_scratch,
-                                                actions_out,
+                                                actions_output,
                                                 next_candidates,
                                                 action_count,
                                                 next_usage,
@@ -894,7 +907,7 @@ machine rewrite_block_instructions_loop(
                                             ),
                                         false -> {
                                             let extra_mask: u64 = |unit_liveness|::extra_units_mask(
-                                                inst_snapshot.unit_defs_mask | inst_snapshot.unit_clobbers_mask,
+                                                instruction_snapshot.unit_defs_mask | instruction_snapshot.unit_clobbers_mask,
                                                 form.implicit_unit_defs_mask | form.implicit_unit_clobbers_mask
                                             );
                                             let scanned: u64 = instruction_count - (instruction_index + 1u64);
@@ -915,8 +928,8 @@ machine rewrite_block_instructions_loop(
                                                         succ_targets,
                                                         extra_mask,
                                                         liveness_state,
-                                                        inst_descs_scratch,
-                                                        block_inst_offsets_scratch,
+                                                        instruction_descriptors_scratch,
+                                                        block_instruction_offsets_scratch,
                                                         block_effects_scratch,
                                                         suffix_effects_scratch,
                                                         succ_offsets_scratch,
@@ -940,7 +953,7 @@ machine rewrite_block_instructions_loop(
                                                 true ->
                                                     InstructionLoopOutcome {
                                                         status: OPT_ERR_CAPACITY_EXCEEDED,
-                                                        error_instruction_id: inst_snapshot.instruction_id,
+                                                        error_instruction_id: instruction_snapshot.instruction_id,
                                                         candidates: next_candidates,
                                                         action_count: action_count,
                                                         usage: next_usage,
@@ -950,17 +963,17 @@ machine rewrite_block_instructions_loop(
                                                     let is_live: bool8 = match extra_mask == 0u64 {
                                                         true -> false,
                                                         false -> {
-                                                            let li_insts: u64 = liveness_state.inst_count;
+                                                            let li_instructions: u64 = liveness_state.inst_count;
                                                             let li_edges: u64 = liveness_state.edge_count;
-                                                            match block_count < block_inst_offsets_scratch.length && block_count < succ_offsets_scratch.length
-                                                                    && block_count <= live_in_scratch.length && li_insts <= suffix_effects_scratch.length
+                                                            match block_count < block_instruction_offsets_scratch.length && block_count < succ_offsets_scratch.length
+                                                                    && block_count <= live_in_scratch.length && li_instructions <= suffix_effects_scratch.length
                                                                     && li_edges <= succ_targets_scratch.length {
                                                                 true ->
                                                                     |unit_liveness|::is_live_after_instruction_csr(
                                                                         block_index,
                                                                         instruction_index,
-                                                                        @block_inst_offsets_scratch[0u64..block_count + 1u64],
-                                                                        @suffix_effects_scratch[0u64..li_insts],
+                                                                        @block_instruction_offsets_scratch[0u64..block_count + 1u64],
+                                                                        @suffix_effects_scratch[0u64..li_instructions],
                                                                         @succ_offsets_scratch[0u64..block_count + 1u64],
                                                                         @succ_targets_scratch[0u64..li_edges],
                                                                         @live_in_scratch[0u64..block_count]
@@ -977,8 +990,8 @@ machine rewrite_block_instructions_loop(
                                                                 block_start,
                                                                 block_count,
                                                                 block_index,
-                                                                inst_start,
-                                                                eff_inst_start,
+                                                                instruction_start,
+                                                                eff_instruction_start,
                                                                 instruction_count,
                                                                 instruction_index + 1u64,
                                                                 blocks,
@@ -987,8 +1000,8 @@ machine rewrite_block_instructions_loop(
                                                                 effect_instructions,
                                                                 alternatives,
                                                                 liveness_state,
-                                                                inst_descs_scratch,
-                                                                block_inst_offsets_scratch,
+                                                                instruction_descriptors_scratch,
+                                                                block_instruction_offsets_scratch,
                                                                 block_effects_scratch,
                                                                 suffix_effects_scratch,
                                                                 succ_offsets_scratch,
@@ -998,35 +1011,35 @@ machine rewrite_block_instructions_loop(
                                                                 pred_counts_scratch,
                                                                 pred_blocks_scratch,
                                                                 worklist_scratch,
-                                                                actions_out,
+                                                                actions_output,
                                                                 next_candidates,
                                                                 action_count,
                                                                 next_usage,
                                                                 next_builds
                                                             ),
                                                         false -> {
-                                                            match action_count < actions_out.length {
+                                                            match action_count < actions_output.length {
                                                                 false ->
                                                                     InstructionLoopOutcome {
                                                                         status: OPT_ERR_CAPACITY_EXCEEDED,
-                                                                        error_instruction_id: inst_snapshot.instruction_id,
+                                                                        error_instruction_id: instruction_snapshot.instruction_id,
                                                                         candidates: next_candidates,
                                                                         action_count: action_count,
                                                                         usage: next_usage,
                                                                         liveness_table_builds: next_builds
                                                                     },
                                                                 true -> {
-                                                                    actions_out[action_count] = PostAllocationAction {
+                                                                    actions_output[action_count] = PostAllocationAction {
                                                                         function_index: function_index,
                                                                         block_index: block_index,
-                                                                        instruction_id: inst_snapshot.instruction_id,
-                                                                        baseline_family: inst_snapshot.alternative_family,
-                                                                        baseline_variant: inst_snapshot.alternative_variant,
+                                                                        instruction_id: instruction_snapshot.instruction_id,
+                                                                        baseline_family: instruction_snapshot.alternative_family,
+                                                                        baseline_variant: instruction_snapshot.alternative_variant,
                                                                         selected_family: form.family,
                                                                         selected_variant: form.variant
                                                                     };
-                                                                    apply_declared_form(@mutable instructions[flat_inst_idx], form);
-                                                                    match form.implicit_unit_uses_mask != 0u64 || may_preserve_clobbers_family(inst_snapshot.alternative_family) != may_preserve_clobbers_family(form.family) {
+                                                                    apply_declared_form(@mutable instructions[flat_instruction_index], form);
+                                                                    match form.implicit_unit_uses_mask != 0u64 || may_preserve_clobbers_family(instruction_snapshot.alternative_family) != may_preserve_clobbers_family(form.family) {
                                                                         true -> {
                                                                             liveness_state.valid = false;
                                                                         },
@@ -1042,8 +1055,8 @@ machine rewrite_block_instructions_loop(
                                                                         block_start,
                                                                         block_count,
                                                                         block_index,
-                                                                        inst_start,
-                                                                        eff_inst_start,
+                                                                        instruction_start,
+                                                                        eff_instruction_start,
                                                                         instruction_count,
                                                                         instruction_index + 1u64,
                                                                         blocks,
@@ -1052,8 +1065,8 @@ machine rewrite_block_instructions_loop(
                                                                         effect_instructions,
                                                                         alternatives,
                                                                         liveness_state,
-                                                                        inst_descs_scratch,
-                                                                        block_inst_offsets_scratch,
+                                                                        instruction_descriptors_scratch,
+                                                                        block_instruction_offsets_scratch,
                                                                         block_effects_scratch,
                                                                         suffix_effects_scratch,
                                                                         succ_offsets_scratch,
@@ -1063,7 +1076,7 @@ machine rewrite_block_instructions_loop(
                                                                         pred_counts_scratch,
                                                                         pred_blocks_scratch,
                                                                         worklist_scratch,
-                                                                        actions_out,
+                                                                        actions_output,
                                                                         next_candidates,
                                                                         action_count + 1u64,
                                                                         next_usage,
@@ -1102,8 +1115,8 @@ machine rewrite_function_blocks_loop(
     effect_instructions: @[InstructionEffectsRow],
     alternatives: @[AlternativeFormDesc],
     liveness_state: @mutable LivenessState,
-    inst_descs_scratch: @mutable [|unit_liveness|::InstUnitDesc],
-    block_inst_offsets_scratch: @mutable [u32],
+    instruction_descriptors_scratch: @mutable [|unit_liveness|::InstUnitDesc],
+    block_instruction_offsets_scratch: @mutable [u32],
     block_effects_scratch: @mutable [u8],
     suffix_effects_scratch: @mutable [u8],
     succ_offsets_scratch: @mutable [u32],
@@ -1113,7 +1126,7 @@ machine rewrite_function_blocks_loop(
     pred_counts_scratch: @mutable [u32],
     pred_blocks_scratch: @mutable [u32],
     worklist_scratch: @mutable [u32],
-    actions_out: @mutable [PostAllocationAction],
+    actions_output: @mutable [PostAllocationAction],
     candidates: u64,
     action_count: u64,
     usage: OptimizationWorkUsage,
@@ -1125,8 +1138,8 @@ machine rewrite_function_blocks_loop(
         && eff_block_start <= effect_blocks.length
         && block_count <= effect_blocks.length - eff_block_start
         && block_index <= block_count
-        && action_count <= actions_out.length
-    ensures result.action_count <= actions_out.length
+        && action_count <= actions_output.length
+    ensures result.action_count <= actions_output.length
     terminates by block_count - block_index
 {
     let outcome: BlockLoopOutcome = match block_index < block_count {
@@ -1142,9 +1155,9 @@ machine rewrite_function_blocks_loop(
             },
         true -> {
             let block: PostAllocationBlock = blocks[block_start + block_index];
-            let eff_blk: BlockEffectsRow = effect_blocks[eff_block_start + block_index];
-            match block.block_id == eff_blk.block_id && block.inst_count == eff_blk.inst_count && block.inst_start <= instructions.length && block.inst_count <= instructions.length - block.inst_start
-                    && eff_blk.inst_start <= effect_instructions.length && block.inst_count <= effect_instructions.length - eff_blk.inst_start {
+            let eff_block: BlockEffectsRow = effect_blocks[eff_block_start + block_index];
+            match block.block_id == eff_block.block_id && block.inst_count == eff_block.inst_count && block.inst_start <= instructions.length
+                    && block.inst_count <= instructions.length - block.inst_start && eff_block.inst_start <= effect_instructions.length && block.inst_count <= effect_instructions.length - eff_block.inst_start {
                 false ->
                     BlockLoopOutcome {
                         status: OPT_ERR_ROSTER_MISMATCH,
@@ -1156,14 +1169,14 @@ machine rewrite_function_blocks_loop(
                         liveness_table_builds: liveness_table_builds
                     },
                 true -> {
-                    let inst_outcome: InstructionLoopOutcome = rewrite_block_instructions_loop(
+                    let instruction_outcome: InstructionLoopOutcome = rewrite_block_instructions_loop(
                         optimization,
                         function_index,
                         block_start,
                         block_count,
                         block_index,
                         block.inst_start,
-                        eff_blk.inst_start,
+                        eff_block.inst_start,
                         block.inst_count,
                         0u64,
                         blocks,
@@ -1172,8 +1185,8 @@ machine rewrite_function_blocks_loop(
                         effect_instructions,
                         alternatives,
                         liveness_state,
-                        inst_descs_scratch,
-                        block_inst_offsets_scratch,
+                        instruction_descriptors_scratch,
+                        block_instruction_offsets_scratch,
                         block_effects_scratch,
                         suffix_effects_scratch,
                         succ_offsets_scratch,
@@ -1183,22 +1196,22 @@ machine rewrite_function_blocks_loop(
                         pred_counts_scratch,
                         pred_blocks_scratch,
                         worklist_scratch,
-                        actions_out,
+                        actions_output,
                         candidates,
                         action_count,
                         usage,
                         liveness_table_builds
                     );
-                    match inst_outcome.status != OPT_STATUS_OK {
+                    match instruction_outcome.status != OPT_STATUS_OK {
                         true ->
                             BlockLoopOutcome {
-                                status: inst_outcome.status,
+                                status: instruction_outcome.status,
                                 error_block_index: block_index,
-                                error_instruction_id: inst_outcome.error_instruction_id,
-                                candidates: inst_outcome.candidates,
-                                action_count: inst_outcome.action_count,
-                                usage: inst_outcome.usage,
-                                liveness_table_builds: inst_outcome.liveness_table_builds
+                                error_instruction_id: instruction_outcome.error_instruction_id,
+                                candidates: instruction_outcome.candidates,
+                                action_count: instruction_outcome.action_count,
+                                usage: instruction_outcome.usage,
+                                liveness_table_builds: instruction_outcome.liveness_table_builds
                             },
                         false ->
                             rewrite_function_blocks_loop(
@@ -1215,8 +1228,8 @@ machine rewrite_function_blocks_loop(
                                 effect_instructions,
                                 alternatives,
                                 liveness_state,
-                                inst_descs_scratch,
-                                block_inst_offsets_scratch,
+                                instruction_descriptors_scratch,
+                                block_instruction_offsets_scratch,
                                 block_effects_scratch,
                                 suffix_effects_scratch,
                                 succ_offsets_scratch,
@@ -1226,11 +1239,11 @@ machine rewrite_function_blocks_loop(
                                 pred_counts_scratch,
                                 pred_blocks_scratch,
                                 worklist_scratch,
-                                actions_out,
-                                inst_outcome.candidates,
-                                inst_outcome.action_count,
-                                inst_outcome.usage,
-                                inst_outcome.liveness_table_builds
+                                actions_output,
+                                instruction_outcome.candidates,
+                                instruction_outcome.action_count,
+                                instruction_outcome.usage,
+                                instruction_outcome.liveness_table_builds
                             )
                     }
                 }
@@ -1252,8 +1265,8 @@ machine rewrite_plan_functions_loop(
     effect_blocks: @[BlockEffectsRow],
     effect_instructions: @[InstructionEffectsRow],
     alternatives: @[AlternativeFormDesc],
-    inst_descs_scratch: @mutable [|unit_liveness|::InstUnitDesc],
-    block_inst_offsets_scratch: @mutable [u32],
+    instruction_descriptors_scratch: @mutable [|unit_liveness|::InstUnitDesc],
+    block_instruction_offsets_scratch: @mutable [u32],
     block_effects_scratch: @mutable [u8],
     suffix_effects_scratch: @mutable [u8],
     succ_offsets_scratch: @mutable [u32],
@@ -1263,7 +1276,7 @@ machine rewrite_plan_functions_loop(
     pred_counts_scratch: @mutable [u32],
     pred_blocks_scratch: @mutable [u32],
     worklist_scratch: @mutable [u32],
-    actions_out: @mutable [PostAllocationAction],
+    actions_output: @mutable [PostAllocationAction],
     candidates: u64,
     action_count: u64,
     usage: OptimizationWorkUsage,
@@ -1272,8 +1285,8 @@ machine rewrite_plan_functions_loop(
     requires function_count <= functions.length
         && function_count <= effect_functions.length
         && function_index <= function_count
-        && action_count <= actions_out.length
-    ensures result.action_count <= actions_out.length
+        && action_count <= actions_output.length
+    ensures result.action_count <= actions_output.length
     terminates by function_count - function_index
 {
     let outcome: FunctionLoopOutcome = match function_index < function_count {
@@ -1289,10 +1302,11 @@ machine rewrite_plan_functions_loop(
                 liveness_table_builds: liveness_table_builds
             },
         true -> {
-            let fn_desc: PostAllocationFunction = functions[function_index];
-            let eff_fn: FunctionEffectsRow = effect_functions[function_index];
-            match fn_desc.machine_id == eff_fn.machine_id && fn_desc.block_count == eff_fn.block_count && fn_desc.block_start <= blocks.length
-                    && fn_desc.block_count <= blocks.length - fn_desc.block_start && eff_fn.block_start <= effect_blocks.length && fn_desc.block_count <= effect_blocks.length - eff_fn.block_start {
+            let function_descriptor: PostAllocationFunction = functions[function_index];
+            let eff_function: FunctionEffectsRow = effect_functions[function_index];
+            match function_descriptor.machine_id == eff_function.machine_id && function_descriptor.block_count == eff_function.block_count && function_descriptor.block_start <= blocks.length
+                    && function_descriptor.block_count <= blocks.length - function_descriptor.block_start && eff_function.block_start <= effect_blocks.length
+                    && function_descriptor.block_count <= effect_blocks.length - eff_function.block_start {
                 false ->
                     FunctionLoopOutcome {
                         status: OPT_ERR_ROSTER_MISMATCH,
@@ -1307,16 +1321,16 @@ machine rewrite_plan_functions_loop(
                 true -> {
                     let bad_block: u64 = validate_function_blocks_loop(
                         blocks,
-                        fn_desc.block_start,
+                        function_descriptor.block_start,
                         @instructions[..],
                         succ_targets,
                         effect_blocks,
-                        eff_fn.block_start,
+                        eff_function.block_start,
                         effect_instructions,
-                        fn_desc.block_count,
+                        function_descriptor.block_count,
                         0u64
                     );
-                    match bad_block < fn_desc.block_count {
+                    match bad_block < function_descriptor.block_count {
                         true ->
                             FunctionLoopOutcome {
                                 status: OPT_ERR_ROSTER_MISMATCH,
@@ -1338,9 +1352,9 @@ machine rewrite_plan_functions_loop(
                             let block_outcome: BlockLoopOutcome = rewrite_function_blocks_loop(
                                 optimization,
                                 function_index,
-                                fn_desc.block_start,
-                                eff_fn.block_start,
-                                fn_desc.block_count,
+                                function_descriptor.block_start,
+                                eff_function.block_start,
+                                function_descriptor.block_count,
                                 0u64,
                                 blocks,
                                 instructions,
@@ -1349,8 +1363,8 @@ machine rewrite_plan_functions_loop(
                                 effect_instructions,
                                 alternatives,
                                 @mutable liveness_state,
-                                inst_descs_scratch,
-                                block_inst_offsets_scratch,
+                                instruction_descriptors_scratch,
+                                block_instruction_offsets_scratch,
                                 block_effects_scratch,
                                 suffix_effects_scratch,
                                 succ_offsets_scratch,
@@ -1360,7 +1374,7 @@ machine rewrite_plan_functions_loop(
                                 pred_counts_scratch,
                                 pred_blocks_scratch,
                                 worklist_scratch,
-                                actions_out,
+                                actions_output,
                                 candidates,
                                 action_count,
                                 usage,
@@ -1391,8 +1405,8 @@ machine rewrite_plan_functions_loop(
                                         effect_blocks,
                                         effect_instructions,
                                         alternatives,
-                                        inst_descs_scratch,
-                                        block_inst_offsets_scratch,
+                                        instruction_descriptors_scratch,
+                                        block_instruction_offsets_scratch,
                                         block_effects_scratch,
                                         suffix_effects_scratch,
                                         succ_offsets_scratch,
@@ -1402,7 +1416,7 @@ machine rewrite_plan_functions_loop(
                                         pred_counts_scratch,
                                         pred_blocks_scratch,
                                         worklist_scratch,
-                                        actions_out,
+                                        actions_output,
                                         block_outcome.candidates,
                                         block_outcome.action_count,
                                         block_outcome.usage,
@@ -1432,10 +1446,10 @@ machine count_function_instructions_loop(
 {
     let outcome: InstructionCountResult = match block_index < block_count {
         true -> {
-            let block_len: u64 = blocks[block_start + block_index].inst_count;
+            let block_length: u64 = blocks[block_start + block_index].inst_count;
             let headroom: u64 = 18446744073709551615u64 - running_total;
-            match block_len <= headroom {
-                true -> count_function_instructions_loop(blocks, block_start, block_count, block_index + 1u64, running_total + block_len),
+            match block_length <= headroom {
+                true -> count_function_instructions_loop(blocks, block_start, block_count, block_index + 1u64, running_total + block_length),
                 false -> InstructionCountResult { ok: false, total: 0u64 }
             }
         },
@@ -1456,11 +1470,17 @@ machine count_plan_instructions_loop(
 {
     let outcome: InstructionCountResult = match function_index < function_count {
         true -> {
-            let fn_desc: PostAllocationFunction = functions[function_index];
-            match fn_desc.block_start <= blocks.length && fn_desc.block_count <= blocks.length - fn_desc.block_start {
+            let function_descriptor: PostAllocationFunction = functions[function_index];
+            match function_descriptor.block_start <= blocks.length && function_descriptor.block_count <= blocks.length - function_descriptor.block_start {
                 false -> InstructionCountResult { ok: false, total: 0u64 },
                 true -> {
-                    let fn_cnt: InstructionCountResult = count_function_instructions_loop(blocks, fn_desc.block_start, fn_desc.block_count, 0u64, running_total);
+                    let fn_cnt: InstructionCountResult = count_function_instructions_loop(
+                        blocks,
+                        function_descriptor.block_start,
+                        function_descriptor.block_count,
+                        0u64,
+                        running_total
+                    );
                     match fn_cnt.ok {
                         true -> count_plan_instructions_loop(functions, blocks, function_count, function_index + 1u64, fn_cnt.total),
                         false -> fn_cnt
@@ -1487,8 +1507,8 @@ machine execute_rules_loop(
     effect_blocks: @[BlockEffectsRow],
     effect_instructions: @[InstructionEffectsRow],
     alternatives: @[AlternativeFormDesc],
-    inst_descs_scratch: @mutable [|unit_liveness|::InstUnitDesc],
-    block_inst_offsets_scratch: @mutable [u32],
+    instruction_descriptors_scratch: @mutable [|unit_liveness|::InstUnitDesc],
+    block_instruction_offsets_scratch: @mutable [u32],
     block_effects_scratch: @mutable [u8],
     suffix_effects_scratch: @mutable [u8],
     succ_offsets_scratch: @mutable [u32],
@@ -1498,17 +1518,17 @@ machine execute_rules_loop(
     pred_counts_scratch: @mutable [u32],
     pred_blocks_scratch: @mutable [u32],
     worklist_scratch: @mutable [u32],
-    executions_out: @mutable [RuleExecution],
-    actions_out: @mutable [PostAllocationAction],
+    executions_output: @mutable [RuleExecution],
+    actions_output: @mutable [PostAllocationAction],
     action_cursor: u64,
-    run_out: @mutable OptimizationRun
+    run_output: @mutable OptimizationRun
 )
     requires rule_count <= rules.length
-        && rule_count <= executions_out.length
+        && rule_count <= executions_output.length
         && rule_index <= rule_count
         && function_count <= functions.length
         && function_count <= effect_functions.length
-        && action_cursor <= actions_out.length
+        && action_cursor <= actions_output.length
     terminates by rule_count - rule_index
 {
     match rule_index < rule_count {
@@ -1518,23 +1538,23 @@ machine execute_rules_loop(
             let executor: RuleExecutorLookup = lookup_rule_executor(optimization);
             match !executor.found {
                 true -> {
-                    run_out.status = OPT_ERR_NO_EXECUTOR;
-                    run_out.error_optimization = optimization;
+                    run_output.status = OPT_ERR_NO_EXECUTOR;
+                    run_output.error_optimization = optimization;
                 },
                 false ->
                     match target_architecture != executor.required_architecture {
                         true -> {
-                            run_out.status = OPT_ERR_TARGET_MISMATCH;
-                            run_out.error_optimization = optimization;
-                            run_out.error_required_architecture = executor.required_architecture;
-                            run_out.error_actual_architecture = target_architecture;
+                            run_output.status = OPT_ERR_TARGET_MISMATCH;
+                            run_output.error_optimization = optimization;
+                            run_output.error_required_architecture = executor.required_architecture;
+                            run_output.error_actual_architecture = target_architecture;
                         },
                         false -> {
-                            run_out.usage.rule_evaluations = match run_out.usage.rule_evaluations < 18446744073709551615u64 {
-                                true -> run_out.usage.rule_evaluations + 1u64,
-                                false -> run_out.usage.rule_evaluations
+                            run_output.usage.rule_evaluations = match run_output.usage.rule_evaluations < 18446744073709551615u64 {
+                                true -> run_output.usage.rule_evaluations + 1u64,
+                                false -> run_output.usage.rule_evaluations
                             };
-                            let fn_outcome: FunctionLoopOutcome = rewrite_plan_functions_loop(
+                            let function_outcome: FunctionLoopOutcome = rewrite_plan_functions_loop(
                                 optimization,
                                 function_count,
                                 0u64,
@@ -1546,8 +1566,8 @@ machine execute_rules_loop(
                                 effect_blocks,
                                 effect_instructions,
                                 alternatives,
-                                inst_descs_scratch,
-                                block_inst_offsets_scratch,
+                                instruction_descriptors_scratch,
+                                block_instruction_offsets_scratch,
                                 block_effects_scratch,
                                 suffix_effects_scratch,
                                 succ_offsets_scratch,
@@ -1557,35 +1577,35 @@ machine execute_rules_loop(
                                 pred_counts_scratch,
                                 pred_blocks_scratch,
                                 worklist_scratch,
-                                actions_out,
+                                actions_output,
                                 0u64,
                                 action_cursor,
-                                run_out.usage,
-                                run_out.liveness_table_builds
+                                run_output.usage,
+                                run_output.liveness_table_builds
                             );
-                            run_out.usage = fn_outcome.usage;
-                            run_out.liveness_table_builds = fn_outcome.liveness_table_builds;
-                            match fn_outcome.status != OPT_STATUS_OK {
+                            run_output.usage = function_outcome.usage;
+                            run_output.liveness_table_builds = function_outcome.liveness_table_builds;
+                            match function_outcome.status != OPT_STATUS_OK {
                                 true -> {
-                                    run_out.status = fn_outcome.status;
-                                    run_out.error_optimization = optimization;
-                                    run_out.error_function_index = fn_outcome.error_function_index;
-                                    run_out.error_block_index = fn_outcome.error_block_index;
-                                    run_out.error_instruction_id = fn_outcome.error_instruction_id;
+                                    run_output.status = function_outcome.status;
+                                    run_output.error_optimization = optimization;
+                                    run_output.error_function_index = function_outcome.error_function_index;
+                                    run_output.error_block_index = function_outcome.error_block_index;
+                                    run_output.error_instruction_id = function_outcome.error_instruction_id;
                                 },
                                 false -> {
-                                    let added_actions: u64 = match fn_outcome.action_count >= action_cursor {
-                                        true -> fn_outcome.action_count - action_cursor,
+                                    let added_actions: u64 = match function_outcome.action_count >= action_cursor {
+                                        true -> function_outcome.action_count - action_cursor,
                                         false -> 0u64
                                     };
-                                    executions_out[rule_index] = RuleExecution {
-                                        candidates: fn_outcome.candidates,
+                                    executions_output[rule_index] = RuleExecution {
+                                        candidates: function_outcome.candidates,
                                         action_start: action_cursor,
                                         action_count: added_actions,
                                         optimization: optimization
                                     };
-                                    run_out.execution_count = rule_index + 1u64;
-                                    run_out.total_action_count = fn_outcome.action_count;
+                                    run_output.execution_count = rule_index + 1u64;
+                                    run_output.total_action_count = function_outcome.action_count;
                                     execute_rules_loop(
                                         target_architecture,
                                         rules,
@@ -1600,8 +1620,8 @@ machine execute_rules_loop(
                                         effect_blocks,
                                         effect_instructions,
                                         alternatives,
-                                        inst_descs_scratch,
-                                        block_inst_offsets_scratch,
+                                        instruction_descriptors_scratch,
+                                        block_instruction_offsets_scratch,
                                         block_effects_scratch,
                                         suffix_effects_scratch,
                                         succ_offsets_scratch,
@@ -1611,10 +1631,10 @@ machine execute_rules_loop(
                                         pred_counts_scratch,
                                         pred_blocks_scratch,
                                         worklist_scratch,
-                                        executions_out,
-                                        actions_out,
-                                        fn_outcome.action_count,
-                                        run_out
+                                        executions_output,
+                                        actions_output,
+                                        function_outcome.action_count,
+                                        run_output
                                     )
                                 }
                             }

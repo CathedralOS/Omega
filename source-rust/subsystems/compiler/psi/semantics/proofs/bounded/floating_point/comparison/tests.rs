@@ -361,12 +361,12 @@ fn ordered_proof_evidence_keep_actual_premises_and_reject_changed_subjects() {
 
 #[test]
 fn unordered_formats_and_storage_versions_cannot_supply_order_edges() {
-    let f = IeeeFloatFormat::Binary64;
+    let float_format = IeeeFloatFormat::Binary64;
     let zero = ScalarTerm::IeeeFloatLiteral(IeeeFloatValue::Binary64(0));
     let nan = ScalarTerm::IeeeFloatLiteral(IeeeFloatValue::Binary64(0x7ff8_0000_0000_0042));
     let complement = relation(
         IeeeFloatComparisonKind::NotLessThan,
-        f,
+        float_format,
         nan.clone(),
         zero.clone(),
     );
@@ -376,11 +376,16 @@ fn unordered_formats_and_storage_versions_cannot_supply_order_edges() {
         PrimitiveJudgment::ClosedIeeeFloatRelation,
     )
     .unwrap();
-    let false_order = relation(IeeeFloatComparisonKind::LessOrEqual, f, nan, zero.clone());
+    let false_order = relation(
+        IeeeFloatComparisonKind::LessOrEqual,
+        float_format,
+        nan,
+        zero.clone(),
+    );
     assert!(check_chain(&false_order, [&complement]).is_err());
     let mixed = relation(
         IeeeFloatComparisonKind::LessOrEqual,
-        f,
+        float_format,
         ScalarTerm::IeeeFloatLiteral(IeeeFloatValue::Binary32(0)),
         zero.clone(),
     );
@@ -393,12 +398,12 @@ fn unordered_formats_and_storage_versions_cannot_supply_order_edges() {
         .is_err()
     );
     let root = PlaceId::new(1).unwrap();
-    let current = ScalarTerm::ieee_float_field_path(root, Vec::new(), f);
+    let current = ScalarTerm::ieee_float_field_path(root, Vec::new(), float_format);
     let entry = ScalarTerm::IeeeFloatField {
         version: ContentPlaceVersion::Entry,
         root,
         path: Vec::new(),
-        format: f,
+        format: float_format,
     };
     let context = PropositionContext::from_value_types_and_places(
         [],
@@ -407,18 +412,23 @@ fn unordered_formats_and_storage_versions_cannot_supply_order_edges() {
     .unwrap();
     let goal = relation(
         IeeeFloatComparisonKind::LessOrEqual,
-        f,
+        float_format,
         zero.clone(),
         zero.clone(),
     );
     let premises = [
         relation(
             IeeeFloatComparisonKind::LessOrEqual,
-            f,
+            float_format,
             zero.clone(),
             current,
         ),
-        relation(IeeeFloatComparisonKind::LessOrEqual, f, entry, zero),
+        relation(
+            IeeeFloatComparisonKind::LessOrEqual,
+            float_format,
+            entry,
+            zero,
+        ),
     ];
     assert!(
         accept_proof_evidence(
@@ -438,12 +448,12 @@ fn ieee_equality_supplies_bidirectional_nonstrict_edges_on_all_small_model_tripl
     for embedding in [model::Format::F32, model::Format::F64] {
         let declared = format(embedding);
         for (a_idx, a_val) in model.values.iter().enumerate() {
-            let a = literal(*a_val, embedding);
+            let first_literal = literal(*a_val, embedding);
             for (b_idx, b_val) in model.values.iter().enumerate() {
-                let b = literal(*b_val, embedding);
+                let second_literal = literal(*b_val, embedding);
                 let ab = model.pairs[a_idx][b_idx];
                 for (c_idx, c_val) in model.values.iter().enumerate() {
-                    let c = literal(*c_val, embedding);
+                    let third_literal = literal(*c_val, embedding);
                     let bc = model.pairs[b_idx][c_idx];
                     let ac = model.pairs[a_idx][c_idx];
                     // `a == b && b < c => a < c` and `a == b && b <= c => a <= c`
@@ -454,21 +464,21 @@ fn ieee_equality_supplies_bidirectional_nonstrict_edges_on_all_small_model_tripl
                                 relation(
                                     IeeeFloatComparisonKind::Equal,
                                     declared,
-                                    a.clone(),
-                                    b.clone(),
+                                    first_literal.clone(),
+                                    second_literal.clone(),
                                 ),
                                 relation(
                                     IeeeFloatComparisonKind::LessThan,
                                     declared,
-                                    b.clone(),
-                                    c.clone(),
+                                    second_literal.clone(),
+                                    third_literal.clone(),
                                 ),
                             ];
                             let goal = relation(
                                 IeeeFloatComparisonKind::LessThan,
                                 declared,
-                                a.clone(),
-                                c.clone(),
+                                first_literal.clone(),
+                                third_literal.clone(),
                             );
                             check_chain(&goal, &premises).unwrap();
                         }
@@ -478,21 +488,21 @@ fn ieee_equality_supplies_bidirectional_nonstrict_edges_on_all_small_model_tripl
                                 relation(
                                     IeeeFloatComparisonKind::Equal,
                                     declared,
-                                    b.clone(),
-                                    a.clone(),
+                                    second_literal.clone(),
+                                    first_literal.clone(),
                                 ),
                                 relation(
                                     IeeeFloatComparisonKind::LessOrEqual,
                                     declared,
-                                    b.clone(),
-                                    c.clone(),
+                                    second_literal.clone(),
+                                    third_literal.clone(),
                                 ),
                             ];
                             let goal = relation(
                                 IeeeFloatComparisonKind::LessOrEqual,
                                 declared,
-                                a.clone(),
-                                c.clone(),
+                                first_literal.clone(),
+                                third_literal.clone(),
                             );
                             check_chain(&goal, &premises).unwrap();
                         }
@@ -504,21 +514,21 @@ fn ieee_equality_supplies_bidirectional_nonstrict_edges_on_all_small_model_tripl
                             relation(
                                 IeeeFloatComparisonKind::Equal,
                                 declared,
-                                a.clone(),
-                                b.clone(),
+                                first_literal.clone(),
+                                second_literal.clone(),
                             ),
                             relation(
                                 IeeeFloatComparisonKind::Equal,
                                 declared,
-                                c.clone(),
-                                b.clone(),
+                                third_literal.clone(),
+                                second_literal.clone(),
                             ),
                         ];
                         let goal = relation(
                             IeeeFloatComparisonKind::Equal,
                             declared,
-                            a.clone(),
-                            c.clone(),
+                            first_literal.clone(),
+                            third_literal.clone(),
                         );
                         check_chain(&goal, &premises).unwrap();
                     }
@@ -529,21 +539,21 @@ fn ieee_equality_supplies_bidirectional_nonstrict_edges_on_all_small_model_tripl
                             relation(
                                 IeeeFloatComparisonKind::LessThan,
                                 declared,
-                                a.clone(),
-                                b.clone(),
+                                first_literal.clone(),
+                                second_literal.clone(),
                             ),
                             relation(
                                 IeeeFloatComparisonKind::Equal,
                                 declared,
-                                c.clone(),
-                                b.clone(),
+                                third_literal.clone(),
+                                second_literal.clone(),
                             ),
                         ];
                         let goal = relation(
                             IeeeFloatComparisonKind::LessThan,
                             declared,
-                            a.clone(),
-                            c.clone(),
+                            first_literal.clone(),
+                            third_literal.clone(),
                         );
                         check_chain(&goal, &premises).unwrap();
                     }
@@ -553,23 +563,33 @@ fn ieee_equality_supplies_bidirectional_nonstrict_edges_on_all_small_model_tripl
     }
     // Negative controls: `Equal` alone never justifies strict `<`, and an
     // `Equal` conclusion needs equalities alone, never order premises.
-    let f = IeeeFloatFormat::Binary64;
-    let scalar = ScalarType::IeeeFloat(f);
-    let a = ScalarTerm::value(ValueId::new(1).unwrap(), scalar);
-    let b = ScalarTerm::value(ValueId::new(2).unwrap(), scalar);
-    let eq = relation(IeeeFloatComparisonKind::Equal, f, a.clone(), b.clone());
-    let lt = relation(IeeeFloatComparisonKind::LessThan, f, a.clone(), b.clone());
+    let float_format = IeeeFloatFormat::Binary64;
+    let scalar = ScalarType::IeeeFloat(float_format);
+    let first_variable = ScalarTerm::value(ValueId::new(1).unwrap(), scalar);
+    let second_variable = ScalarTerm::value(ValueId::new(2).unwrap(), scalar);
+    let eq = relation(
+        IeeeFloatComparisonKind::Equal,
+        float_format,
+        first_variable.clone(),
+        second_variable.clone(),
+    );
+    let lt = relation(
+        IeeeFloatComparisonKind::LessThan,
+        float_format,
+        first_variable.clone(),
+        second_variable.clone(),
+    );
     let le = relation(
         IeeeFloatComparisonKind::LessOrEqual,
-        f,
-        a.clone(),
-        b.clone(),
+        float_format,
+        first_variable.clone(),
+        second_variable.clone(),
     );
     let ge = relation(
         IeeeFloatComparisonKind::LessOrEqual,
-        f,
-        b.clone(),
-        a.clone(),
+        float_format,
+        second_variable.clone(),
+        first_variable.clone(),
     );
     assert!(check_chain(&lt, [&eq]).is_err());
     check_chain(&eq, [&eq]).unwrap();

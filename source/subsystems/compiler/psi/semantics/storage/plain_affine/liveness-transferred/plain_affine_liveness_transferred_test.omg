@@ -31,7 +31,7 @@ public machine test_transferred_input_second_move()
 {
     // 3 blocks: 0 dominates 1 and 2; 1 and 2 are disjoint siblings.
     let dom3: [bool8; 9] = [true, true, true, false, true, false, false, false, true];
-    let def_param: |palt|::PlaceDefInfo = |palt|::PlaceDefInfo {
+    let def_parameter: |palt|::PlaceDefInfo = |palt|::PlaceDefInfo {
         kind: |palt|::DEF_OWNED_PARAM,
         producer_op: 0u64,
         param_block: 0u64
@@ -76,14 +76,14 @@ public machine test_transferred_input_second_move()
             path_len: 2u64
         }
     ];
-    let hit: |palt|::SecondMoveResult = |palt|::find_second_transferred_move(@dom3[..], 3u64, def_param, @ops_clean[..], false, @moves_dup[..], @paths[..]);
+    let hit: |palt|::SecondMoveResult = |palt|::find_second_transferred_move(@dom3[..], 3u64, def_parameter, @ops_clean[..], false, @moves_dup[..], @paths[..]);
     require_true(hit.found && hit.operation_id == 20u64 && hit.root_place == 5u64);
 
     // If terminator borrows root, stays_moved is false -> no proven second move.
     let hit_borrow: |palt|::SecondMoveResult = |palt|::find_second_transferred_move(
         @dom3[..],
         3u64,
-        def_param,
+        def_parameter,
         @ops_clean[..],
         true,
         @moves_dup[..],
@@ -113,7 +113,7 @@ public machine test_transferred_input_second_move()
     let miss_disjoint: |palt|::SecondMoveResult = |palt|::find_second_transferred_move(
         @dom3[..],
         3u64,
-        def_param,
+        def_parameter,
         @ops_clean[..],
         false,
         @moves_disjoint[..],
@@ -140,7 +140,15 @@ public machine test_transferred_input_second_move()
             path_len: 1u64
         }
     ];
-    let miss_sib: |palt|::SecondMoveResult = |palt|::find_second_transferred_move(@dom3[..], 3u64, def_param, @ops_clean[..], false, @moves_sib[..], @paths[..]);
+    let miss_sib: |palt|::SecondMoveResult = |palt|::find_second_transferred_move(
+        @dom3[..],
+        3u64,
+        def_parameter,
+        @ops_clean[..],
+        false,
+        @moves_sib[..],
+        @paths[..]
+    );
     require_true(!miss_sib.found);
 }
 
@@ -326,7 +334,7 @@ public machine test_move_buckets_intrusive_chain_and_fail_closed()
     mutable out_indices: [u32; 6] = zero_value::<[u32; 6]>();
 
     // Zero moves fast path succeeds with multi_count == 0 without touching heads.
-    let third_value: |palt|::MoveBucketsOutcome = |palt|::build_move_buckets(
+    let build_move_buckets_result: |palt|::MoveBucketsOutcome = |palt|::build_move_buckets(
         @move_slots[..],
         0u64,
         6u64,
@@ -335,7 +343,7 @@ public machine test_move_buckets_intrusive_chain_and_fail_closed()
         @mutable next_links[..],
         @mutable multi_slots[..]
     );
-    require_true(third_value.ok && third_value.multi_count == 0u64);
+    require_true(build_move_buckets_result.ok && build_move_buckets_result.multi_count == 0u64);
 
     // 6 moves across slots {4, 1, 4, 1, 4, 3}: multi_slots == [4, 1] in first-second-move order.
     let outcome: |palt|::MoveBucketsOutcome = |palt|::build_move_buckets(
@@ -351,18 +359,18 @@ public machine test_move_buckets_intrusive_chain_and_fail_closed()
     require_true(multi_slots[0u64] == 4u32 && multi_slots[1u64] == 1u32);
 
     // Forward insertion order preserved per slot.
-    let n4: u64 = |palt|::collect_move_bucket_indices(@heads[..], @next_links[..], 6u64, 4u64, @mutable out_indices[..]);
-    require_true(n4 == 3u64 && out_indices[0u64] == 0u32 && out_indices[1u64] == 2u32 && out_indices[2u64] == 4u32);
-    let n1: u64 = |palt|::collect_move_bucket_indices(@heads[..], @next_links[..], 6u64, 1u64, @mutable out_indices[..]);
-    require_true(n1 == 2u64 && out_indices[0u64] == 1u32 && out_indices[1u64] == 3u32);
-    let n3: u64 = |palt|::collect_move_bucket_indices(@heads[..], @next_links[..], 6u64, 3u64, @mutable out_indices[..]);
-    require_true(n3 == 1u64 && out_indices[0u64] == 5u32);
-    let n0: u64 = |palt|::collect_move_bucket_indices(@heads[..], @next_links[..], 6u64, 0u64, @mutable out_indices[..]);
-    require_true(n0 == 0u64);
+    let collect_move_bucket_indices_result: u64 = |palt|::collect_move_bucket_indices(@heads[..], @next_links[..], 6u64, 4u64, @mutable out_indices[..]);
+    require_true(collect_move_bucket_indices_result == 3u64 && out_indices[0u64] == 0u32 && out_indices[1u64] == 2u32 && out_indices[2u64] == 4u32);
+    let collect_move_bucket_indices_result_2: u64 = |palt|::collect_move_bucket_indices(@heads[..], @next_links[..], 6u64, 1u64, @mutable out_indices[..]);
+    require_true(collect_move_bucket_indices_result_2 == 2u64 && out_indices[0u64] == 1u32 && out_indices[1u64] == 3u32);
+    let collect_move_bucket_indices_result_3: u64 = |palt|::collect_move_bucket_indices(@heads[..], @next_links[..], 6u64, 3u64, @mutable out_indices[..]);
+    require_true(collect_move_bucket_indices_result_3 == 1u64 && out_indices[0u64] == 5u32);
+    let collect_move_bucket_indices_result_4: u64 = |palt|::collect_move_bucket_indices(@heads[..], @next_links[..], 6u64, 0u64, @mutable out_indices[..]);
+    require_true(collect_move_bucket_indices_result_4 == 0u64);
 
     // Fail-closed twins: OOB move slot and undersized heads buffer.
     let bad_slots: [u32; 2] = [1u32, 9u32];
-    let bad_slot_res: |palt|::MoveBucketsOutcome = |palt|::build_move_buckets(
+    let bad_slot_result: |palt|::MoveBucketsOutcome = |palt|::build_move_buckets(
         @bad_slots[..],
         2u64,
         6u64,
@@ -371,8 +379,8 @@ public machine test_move_buckets_intrusive_chain_and_fail_closed()
         @mutable next_links[..],
         @mutable multi_slots[..]
     );
-    require_true(!bad_slot_res.ok && bad_slot_res.multi_count == 0u64);
-    let bad_cap_res: |palt|::MoveBucketsOutcome = |palt|::build_move_buckets(
+    require_true(!bad_slot_result.ok && bad_slot_result.multi_count == 0u64);
+    let bad_capacity_result: |palt|::MoveBucketsOutcome = |palt|::build_move_buckets(
         @move_slots[..],
         6u64,
         6u64,
@@ -381,7 +389,7 @@ public machine test_move_buckets_intrusive_chain_and_fail_closed()
         @mutable next_links[..],
         @mutable multi_slots[..]
     );
-    require_true(!bad_cap_res.ok);
+    require_true(!bad_capacity_result.ok);
 }
 
 data LargeLivenessScratch {

@@ -227,9 +227,9 @@ machine collect_operand_licenses_step(
                                 false -> {
                                     let existing_slot: u64 = match grant.operation < op_slots.length {
                                         true -> {
-                                            let dense_idx: u64 = op_slots[grant.operation];
-                                            match dense_idx < lic_len {
-                                                true -> dense_idx,
+                                            let dense_index: u64 = op_slots[grant.operation];
+                                            match dense_index < lic_len {
+                                                true -> dense_index,
                                                 false -> NONE_SLOT
                                             }
                                         },
@@ -242,7 +242,7 @@ machine collect_operand_licenses_step(
                                                 true -> true,
                                                 false -> current.has_commutes
                                             };
-                                            let next_commutes_stmt: u64 = match grant.law_kind == OPERAND_LAW_COMMUTES && !current.has_commutes {
+                                            let next_commutes_statement: u64 = match grant.law_kind == OPERAND_LAW_COMMUTES && !current.has_commutes {
                                                 true -> grant.statement,
                                                 false -> current.commutes_stmt
                                             };
@@ -250,7 +250,7 @@ machine collect_operand_licenses_step(
                                                 true -> true,
                                                 false -> current.has_associates
                                             };
-                                            let next_associates_stmt: u64 = match grant.law_kind == OPERAND_LAW_ASSOCIATES && !current.has_associates {
+                                            let next_associates_statement: u64 = match grant.law_kind == OPERAND_LAW_ASSOCIATES && !current.has_associates {
                                                 true -> grant.statement,
                                                 false -> current.associates_stmt
                                             };
@@ -262,9 +262,9 @@ machine collect_operand_licenses_step(
                                                 operation: current.operation,
                                                 carrier_decl: current.carrier_decl,
                                                 has_commutes: next_has_commutes,
-                                                commutes_stmt: next_commutes_stmt,
+                                                commutes_stmt: next_commutes_statement,
                                                 has_associates: next_has_associates,
-                                                associates_stmt: next_associates_stmt,
+                                                associates_stmt: next_associates_statement,
                                                 left_nested_first: next_left_nested
                                             };
                                             collect_operand_licenses_step(
@@ -571,8 +571,8 @@ machine run_waiting_round_step(
                 descent_budget_kind: descent_budget_kind
             },
         true -> {
-            let cit_idx: u64 = waiting[scan_pos];
-            match cit_idx < citations.length {
+            let cit_index: u64 = waiting[scan_pos];
+            match cit_index < citations.length {
                 false ->
                     RoundState {
                         kernel_error: true,
@@ -587,7 +587,7 @@ machine run_waiting_round_step(
                         descent_budget_kind: descent_budget_kind
                     },
                 true -> {
-                    let cit: CitationSpec = citations[cit_idx];
+                    let cit: CitationSpec = citations[cit_index];
                     let status: u8 = match cit.premise_start <= premises.length && cit.premise_len <= premises.length - cit.premise_start {
                         true -> check_citation_premises_step(premises, cit.premise_start, cit.premise_start + cit.premise_len, cit.premise_start, evidence_mask),
                         false -> PROVE_KERNEL_ERR
@@ -646,7 +646,7 @@ machine run_waiting_round_step(
                                             }
                                     },
                                 false -> {
-                                    waiting[write_pos] = cit_idx;
+                                    waiting[write_pos] = cit_index;
                                     let spent_kind: u8 = budget_kind_from_prove_status(status);
                                     let spent_budget: bool8 = spent_kind != |judg|::BUDGET_NONE;
                                     let next_has_exhausted: bool8 = match has_exhausted {
@@ -833,9 +833,28 @@ public machine schedule_citations(
     waiting_scratch: @mutable [u64],
     evidence_out: @mutable [u64]
 ) -> CitationScheduleResult {
-    let init: InitCitationsState = init_citations_step(citations, 0u64, has_fuel_hypothesis, evidence_out, 0u64, initial_evidence_mask, waiting_scratch, 0u64);
-    transition !init.overflow && init.waiting_count <= waiting_scratch.length && init.evidence_count <= evidence_out.length {
-        true -> schedule_rounds_step(citations, premises, waiting_scratch, init.waiting_count, evidence_out, init.evidence_count, init.evidence_mask, 0u64),
+    let initializer_citations_state: InitCitationsState = init_citations_step(
+        citations,
+        0u64,
+        has_fuel_hypothesis,
+        evidence_out,
+        0u64,
+        initial_evidence_mask,
+        waiting_scratch,
+        0u64
+    );
+    transition !initializer_citations_state.overflow && initializer_citations_state.waiting_count <= waiting_scratch.length && initializer_citations_state.evidence_count <= evidence_out.length {
+        true ->
+            schedule_rounds_step(
+                citations,
+                premises,
+                waiting_scratch,
+                initializer_citations_state.waiting_count,
+                evidence_out,
+                initializer_citations_state.evidence_count,
+                initializer_citations_state.evidence_mask,
+                0u64
+            ),
         false ->
             CitationScheduleResult {
                 status: SCHED_KERNEL,

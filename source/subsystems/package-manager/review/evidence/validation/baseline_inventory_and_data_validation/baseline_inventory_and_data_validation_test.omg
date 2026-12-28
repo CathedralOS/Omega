@@ -42,12 +42,12 @@ public machine test_unbound_params_and_omitted_callback_ordinals()
     require_ok(|bidv|::validate_unused_generic_unbound_params(@pool[..], @unsorted[..]) == |bidv|::BIDV_OK);
 
     // Duplicate: "a", "b", "a" -> BIDV_ERR_DUPLICATE.
-    let dup: [|bidv|::NameSpan; 3] = [
+    let duplicate: [|bidv|::NameSpan; 3] = [
         |bidv|::NameSpan { offset: 0u64, length: 1u64 },
         |bidv|::NameSpan { offset: 1u64, length: 1u64 },
         |bidv|::NameSpan { offset: 3u64, length: 1u64 }
     ];
-    require_ok(|bidv|::validate_unused_generic_unbound_params(@pool[..], @dup[..]) == |bidv|::BIDV_ERR_DUPLICATE);
+    require_ok(|bidv|::validate_unused_generic_unbound_params(@pool[..], @duplicate[..]) == |bidv|::BIDV_ERR_DUPLICATE);
 
     // Empty name -> BIDV_ERR_EMPTY.
     let empty_name: [|bidv|::NameSpan; 2] = [
@@ -59,8 +59,9 @@ public machine test_unbound_params_and_omitted_callback_ordinals()
     // Caller-owned slice collection for omitted callback ordinals.
     let binders: [u32; 3] = [2u32, 5u32, 9u32];
     mutable ord_buf: [u64; 3];
-    let ord: |bidv|::OmittedOrdinalsSliceResult = |bidv|::collect_omitted_callback_ordinals_into(@binders[..], @mutable ord_buf[..]);
-    require_ok(ord.status == |bidv|::BIDV_OK && ord.count == 3u64 && ord_buf[0u64] == 2u64 && ord_buf[1u64] == 5u64 && ord_buf[2u64] == 9u64);
+    let omitted_ordinals_slice_result: |bidv|::OmittedOrdinalsSliceResult = |bidv|::collect_omitted_callback_ordinals_into(@binders[..], @mutable ord_buf[..]);
+    require_ok(omitted_ordinals_slice_result.status == |bidv|::BIDV_OK && omitted_ordinals_slice_result.count == 3u64 && ord_buf[0u64] == 2u64
+        && ord_buf[1u64] == 5u64 && ord_buf[2u64] == 9u64);
 }
 
 public machine test_data_coordinates_and_provider_plan_lookup()
@@ -180,11 +181,11 @@ public machine test_unbounded_slice_ordinals_and_nlogn_duplicate_validators_48()
     mutable binders: [u32; 48];
     fill_u32_ordinals_loop(@mutable binders[..], 0u64);
     mutable out_ords: [u64; 48];
-    let ord_ok: |bidv|::OmittedOrdinalsSliceResult = |bidv|::collect_omitted_callback_ordinals_into(@binders[..], @mutable out_ords[..]);
-    require_ok(ord_ok.status == |bidv|::BIDV_OK && ord_ok.count == 48u64);
+    let ordinal_ok: |bidv|::OmittedOrdinalsSliceResult = |bidv|::collect_omitted_callback_ordinals_into(@binders[..], @mutable out_ords[..]);
+    require_ok(ordinal_ok.status == |bidv|::BIDV_OK && ordinal_ok.count == 48u64);
     require_ok(out_ords[0u64] == 1u64 && out_ords[47u64] == 142u64);
-    let ord_small: |bidv|::OmittedOrdinalsSliceResult = |bidv|::collect_omitted_callback_ordinals_into(@binders[..], @mutable out_ords[0u64..47u64]);
-    require_ok(ord_small.status == |bidv|::BIDV_ERR_CAPACITY && ord_small.count == 0u64);
+    let ordinal_small: |bidv|::OmittedOrdinalsSliceResult = |bidv|::collect_omitted_callback_ordinals_into(@binders[..], @mutable out_ords[0u64..47u64]);
+    require_ok(ordinal_small.status == |bidv|::BIDV_ERR_CAPACITY && ordinal_small.count == 0u64);
 
     // 48 reverse-sorted unique unbound param names via O(N log N) scratch heapsort
     mutable pool: [u8; 192];

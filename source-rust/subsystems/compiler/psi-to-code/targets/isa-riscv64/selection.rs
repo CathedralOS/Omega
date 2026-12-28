@@ -111,8 +111,8 @@ pub(super) fn validate(plan: &legalized_operations::LegalizedOperationPlan) -> R
     Ok(())
 }
 
-fn is_float_type(ty: ClosedScalarType) -> bool {
-    matches!(ty, ClosedScalarType::IeeeFloat(_))
+fn is_float_type(value_type: ClosedScalarType) -> bool {
+    matches!(value_type, ClosedScalarType::IeeeFloat(_))
 }
 
 const fn owned_local_slot_layout(byte_size: u32, alignment: u32) -> (u64, u64) {
@@ -153,13 +153,13 @@ impl<'a> Selector<'a> {
 
         let (resolver, layouts) = match function.structural.as_ref() {
             Some(contract) => {
-                let decls = contract.structural_types.as_slice();
+                let declarations = contract.structural_types.as_slice();
                 let inputs = contract.structural_types.storage_inputs();
-                let resolver = StructuralLayoutResolver::with_storage_inputs(decls, inputs)
+                let resolver = StructuralLayoutResolver::with_storage_inputs(declarations, inputs)
                     .map_err(|error| {
                         format!("invalid RISC-V structural type catalog: {error:?}")
                     })?;
-                let layouts = StructuralLayouts::with_storage_inputs(decls, inputs)
+                let layouts = StructuralLayouts::with_storage_inputs(declarations, inputs)
                     .map_err(|error| format!("invalid RISC-V structural layouts: {error:?}"))?;
                 (Some(resolver), Some(layouts))
             }

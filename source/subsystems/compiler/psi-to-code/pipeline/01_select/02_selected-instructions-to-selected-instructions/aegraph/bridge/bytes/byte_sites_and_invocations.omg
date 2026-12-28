@@ -437,7 +437,7 @@ machine find_entry_copy_ordinal_loop(
     instructions: @[EntryInstructionRecord],
     start_offset: u64,
     copy_end: u64,
-    source_vreg: u32,
+    source_virtual_register: u32,
     formal_value_id: u64,
     cursor_index: u64
 ) -> u64
@@ -448,11 +448,11 @@ machine find_entry_copy_ordinal_loop(
         false -> copy_end - start_offset,
         true -> {
             let row: EntryInstructionRecord = instructions[cursor_index];
-            let matches_source: bool8 = row.defined_vreg_count == 1u8 && row.defined_vreg == source_vreg && row.operation_provenance_count == 0u8
+            let matches_source: bool8 = row.defined_vreg_count == 1u8 && row.defined_vreg == source_virtual_register && row.operation_provenance_count == 0u8
                 && row.value_provenance_count == 1u8 && row.single_value_id == formal_value_id;
             match matches_source {
                 true -> cursor_index - start_offset,
-                false -> find_entry_copy_ordinal_loop(instructions, start_offset, copy_end, source_vreg, formal_value_id, cursor_index + 1u64)
+                false -> find_entry_copy_ordinal_loop(instructions, start_offset, copy_end, source_virtual_register, formal_value_id, cursor_index + 1u64)
             }
         }
     };
@@ -561,19 +561,19 @@ machine find_caller_parameter_position_loop(
     start_offset: u64,
     parameter_count: u64,
     actual_value_id: u64,
-    param_index: u64
+    parameter_index: u64
 ) -> u64
     requires start_offset <= parameter_entries.length
     requires parameter_count <= parameter_entries.length - start_offset
-    requires param_index <= parameter_count
-    terminates by parameter_count - param_index
+    requires parameter_index <= parameter_count
+    terminates by parameter_count - parameter_index
 {
-    let outcome: u64 = match param_index < parameter_count {
+    let outcome: u64 = match parameter_index < parameter_count {
         false -> parameter_count,
         true ->
-            match parameter_entries[start_offset + param_index].value_id == actual_value_id {
-                true -> param_index,
-                false -> find_caller_parameter_position_loop(parameter_entries, start_offset, parameter_count, actual_value_id, param_index + 1u64)
+            match parameter_entries[start_offset + parameter_index].value_id == actual_value_id {
+                true -> parameter_index,
+                false -> find_caller_parameter_position_loop(parameter_entries, start_offset, parameter_count, actual_value_id, parameter_index + 1u64)
             }
     };
     outcome
@@ -605,17 +605,17 @@ machine collect_invocation_slots_loop(
         true -> {
             let actual_value_id: u64 = scalar_arguments[invocation.scalar_arguments_start + slot_index];
             let formal_entry: ParameterAbiEntry = parameter_entries[invocation.callee_params_start + slot_index];
-            let caller_param_index: u64 = find_caller_parameter_position_loop(
+            let caller_parameter_index: u64 = find_caller_parameter_position_loop(
                 parameter_entries,
                 invocation.caller_params_start,
                 invocation.caller_params_len,
                 actual_value_id,
                 0u64
             );
-            match caller_param_index < invocation.caller_params_len {
+            match caller_parameter_index < invocation.caller_params_len {
                 false -> {},
                 true -> {
-                    let caller_entry: ParameterAbiEntry = parameter_entries[invocation.caller_params_start + caller_param_index];
+                    let caller_entry: ParameterAbiEntry = parameter_entries[invocation.caller_params_start + caller_parameter_index];
                     match caller_entry.scalar_type_tag == formal_entry.scalar_type_tag {
                         false -> {},
                         true -> {
@@ -634,16 +634,16 @@ machine collect_invocation_slots_loop(
                                         false -> ANCHOR_NESTED
                                     }
                             };
-                            let out_index: u64 = $forwarded_count;
-                            match out_index < forwarded_rows.length {
+                            let output_index: u64 = $forwarded_count;
+                            match output_index < forwarded_rows.length {
                                 true -> {
-                                    forwarded_rows[out_index] = ForwardedArgumentRow {
+                                    forwarded_rows[output_index] = ForwardedArgumentRow {
                                         caller_machine_id: invocation.caller_machine_id,
                                         operation_id: invocation.operation_id,
                                         target_machine_id: invocation.target_machine_id,
                                         callee_slot_index: slot_index,
                                         formal_value_id: formal_entry.value_id,
-                                        caller_parameter_index: caller_param_index,
+                                        caller_parameter_index: caller_parameter_index,
                                         actual_value_id: actual_value_id,
                                         scalar_type_tag: formal_entry.scalar_type_tag,
                                         anchor_kind: anchor_kind,
@@ -660,7 +660,7 @@ machine collect_invocation_slots_loop(
                                             false -> OPCODE_OTHER
                                         }
                                     };
-                                    $forwarded_count = out_index + 1u64;
+                                    $forwarded_count = output_index + 1u64;
                                 },
                                 false -> {
                                     $truncated_flag = true;
@@ -705,12 +705,12 @@ machine collect_forwarded_arguments_loop(
         false -> invocation_index,
         true -> {
             let call: CallableInvocationInput = invocations[invocation_index];
-            let scalar_args_valid: bool8 = call.scalar_arguments_start <= scalar_arguments.length && call.scalar_arguments_len <= scalar_arguments.length - call.scalar_arguments_start;
-            match scalar_args_valid {
+            let scalar_arguments_valid: bool8 = call.scalar_arguments_start <= scalar_arguments.length && call.scalar_arguments_len <= scalar_arguments.length - call.scalar_arguments_start;
+            match scalar_arguments_valid {
                 true -> {
-                    let prev_total: u64 = $total_arguments;
-                    $total_arguments = match call.scalar_arguments_len <= 18446744073709551615u64 - prev_total {
-                        true -> prev_total + call.scalar_arguments_len,
+                    let previous_total: u64 = $total_arguments;
+                    $total_arguments = match call.scalar_arguments_len <= 18446744073709551615u64 - previous_total {
+                        true -> previous_total + call.scalar_arguments_len,
                         false -> 18446744073709551615u64
                     };
                 },
@@ -718,7 +718,7 @@ machine collect_forwarded_arguments_loop(
                     $truncated_flag = true;
                 }
             };
-            let bounds_valid: bool8 = scalar_args_valid && call.callee_params_start <= parameter_entries.length && call.callee_params_len <= parameter_entries.length - call.callee_params_start
+            let bounds_valid: bool8 = scalar_arguments_valid && call.callee_params_start <= parameter_entries.length && call.callee_params_len <= parameter_entries.length - call.callee_params_start
                 && call.caller_params_start <= parameter_entries.length && call.caller_params_len <= parameter_entries.length - call.caller_params_start;
             let eligible_call: bool8 = bounds_valid && call.has_operation && call.operation_registered && call.target_is_direct_machine && call.selected_machine_count == 1u64
                 && call.first_selected_machine_id == call.target_machine_id && call.scalar_arguments_len == call.callee_params_len;
@@ -811,32 +811,32 @@ machine hex_nibble_ascii(
 machine encode_hex_range_loop(
     payload_bytes: @[u8],
     chunk_start: u64,
-    chunk_byte_len: u64,
+    chunk_byte_length: u64,
     byte_offset: u64,
     hex_output: @mutable [u8]
 ) -> u64
     requires chunk_start <= payload_bytes.length
-    requires chunk_byte_len <= payload_bytes.length - chunk_start
-    requires chunk_byte_len <= SEALED_CHUNK_BYTE_LIMIT
-    requires byte_offset <= chunk_byte_len
-    terminates by chunk_byte_len - byte_offset
+    requires chunk_byte_length <= payload_bytes.length - chunk_start
+    requires chunk_byte_length <= SEALED_CHUNK_BYTE_LIMIT
+    requires byte_offset <= chunk_byte_length
+    terminates by chunk_byte_length - byte_offset
 {
-    let outcome: u64 = match byte_offset < chunk_byte_len {
+    let outcome: u64 = match byte_offset < chunk_byte_length {
         false -> byte_offset,
         true -> {
             let value_byte: u8 = payload_bytes[chunk_start + byte_offset];
             let high_nibble: u8 = value_byte >> 4u8;
             let low_nibble: u8 = value_byte & 15u8;
-            let out_pos: u64 = byte_offset + byte_offset;
-            let next_pos: u64 = out_pos + 1u64;
-            match out_pos < hex_output.length && next_pos < hex_output.length {
+            let output_position: u64 = byte_offset + byte_offset;
+            let next_position: u64 = output_position + 1u64;
+            match output_position < hex_output.length && next_position < hex_output.length {
                 true -> {
-                    hex_output[out_pos] = hex_nibble_ascii(high_nibble);
-                    hex_output[next_pos] = hex_nibble_ascii(low_nibble);
+                    hex_output[output_position] = hex_nibble_ascii(high_nibble);
+                    hex_output[next_position] = hex_nibble_ascii(low_nibble);
                 },
                 false -> {}
             };
-            encode_hex_range_loop(payload_bytes, chunk_start, chunk_byte_len, byte_offset + 1u64, hex_output)
+            encode_hex_range_loop(payload_bytes, chunk_start, chunk_byte_length, byte_offset + 1u64, hex_output)
         }
     };
     outcome
@@ -856,16 +856,16 @@ public machine encode_sealed_hex_chunk(
                 false -> 0u64,
                 true -> {
                     let remaining_bytes: u64 = payload_bytes.length - chunk_start;
-                    let chunk_len: u64 = match remaining_bytes < SEALED_CHUNK_BYTE_LIMIT {
+                    let chunk_length: u64 = match remaining_bytes < SEALED_CHUNK_BYTE_LIMIT {
                         true -> remaining_bytes,
                         false -> SEALED_CHUNK_BYTE_LIMIT
                     };
-                    let hex_len: u64 = chunk_len + chunk_len;
-                    match hex_len <= hex_output.length {
+                    let hex_length: u64 = chunk_length + chunk_length;
+                    match hex_length <= hex_output.length {
                         false -> 0u64,
                         true -> {
-                            _ = encode_hex_range_loop(payload_bytes, chunk_start, chunk_len, 0u64, hex_output);
-                            hex_len
+                            _ = encode_hex_range_loop(payload_bytes, chunk_start, chunk_length, 0u64, hex_output);
+                            hex_length
                         }
                     }
                 }
@@ -968,8 +968,8 @@ machine call_instruction_exists_loop(
     let outcome: bool8 = match scan_index < instructions.length {
         false -> false,
         true -> {
-            let inst: CallInstructionRecord = instructions[scan_index];
-            match inst.is_call && inst.instruction_id == target_instruction_id {
+            let instruction: CallInstructionRecord = instructions[scan_index];
+            match instruction.is_call && instruction.instruction_id == target_instruction_id {
                 true -> true,
                 false -> call_instruction_exists_loop(instructions, target_instruction_id, scan_index + 1u64)
             }
@@ -1014,11 +1014,11 @@ machine tally_call_instructions_loop(
     let outcome: u64 = match instruction_index < instructions.length {
         false -> instruction_index,
         true -> {
-            let inst: CallInstructionRecord = instructions[instruction_index];
-            match inst.is_call {
+            let instruction: CallInstructionRecord = instructions[instruction_index];
+            match instruction.is_call {
                 true -> {
                     $call_count = $call_count +% 1u64;
-                    let loc: u8 = classify_call_location(inst.is_terminator, inst.terminator_kind);
+                    let loc: u8 = classify_call_location(instruction.is_terminator, instruction.terminator_kind);
                     match loc == CALL_LOCATION_BODY {
                         true -> {
                             $body_count = $body_count +% 1u64;

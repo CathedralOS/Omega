@@ -312,17 +312,17 @@ machine matches_origin(
 machine publish(
     active: @[Claim],
     slot: u64,
-    out: @mutable [BoundClaim],
+    output: @mutable [BoundClaim],
     index: u64
 )
-    requires index <= active.length && active.length <= out.length
+    requires index <= active.length && active.length <= output.length
     terminates by active.length - index
 {
     match (index == active.length) {
         true -> {},
         false -> {
-            out[index] = BoundClaim { claim: active[index], result_slot: slot };
-            publish(active, slot, out, index + 1u64)
+            output[index] = BoundClaim { claim: active[index], result_slot: slot };
+            publish(active, slot, output, index + 1u64)
         }
     };
 }

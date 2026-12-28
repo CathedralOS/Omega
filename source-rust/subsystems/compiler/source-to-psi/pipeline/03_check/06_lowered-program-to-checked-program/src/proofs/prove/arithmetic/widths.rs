@@ -253,11 +253,11 @@ impl Prover<'_> {
         &mut self,
         left: &IntegerMathTerm,
         right: &IntegerMathTerm,
-        expr: WidthExpression<'_>,
+        expression: WidthExpression<'_>,
         direction: Direction,
         endpoint: &IntegerMathTerm,
     ) -> Option<ProofNode> {
-        let totals: Vec<ProofNode> = match expr {
+        let totals: Vec<ProofNode> = match expression {
             WidthExpression::Leaf(operand) => self.operand_bounds(operand, direction),
             WidthExpression::Add(first, second) => {
                 let first_bounds = self.operand_bounds(first, direction);

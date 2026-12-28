@@ -41,7 +41,7 @@ public machine validate_immutable_seq_header(
 
 machine validate_elements_slice_loop(
     shape_kind: u64,
-    dest_place: u64,
+    destination_place: u64,
     expected_element_type: u64,
     required_whole_mask: u64,
     required_proj_mask: u64,
@@ -65,7 +65,7 @@ machine validate_elements_slice_loop(
         false -> {
             let element: ArrayElementInput = elements[element_index];
             let whole_ok: bool8 = (required_whole_mask & element.whole_qual_mask) == required_whole_mask;
-            match (!element.is_owned || element.place_id == dest_place || element.element_type != expected_element_type || !whole_ok) {
+            match (!element.is_owned || element.place_id == destination_place || element.element_type != expected_element_type || !whole_ok) {
                 true -> ArrayEstablishOutcome {
                         status: ARR_MALFORMED,
                         kind: shape_kind,
@@ -78,7 +78,7 @@ machine validate_elements_slice_loop(
                         true ->
                             validate_elements_slice_loop(
                                 shape_kind,
-                                dest_place,
+                                destination_place,
                                 expected_element_type,
                                 required_whole_mask,
                                 required_proj_mask,
@@ -101,7 +101,7 @@ machine validate_elements_slice_loop(
                                 false ->
                                     validate_elements_slice_loop(
                                         shape_kind,
-                                        dest_place,
+                                        destination_place,
                                         expected_element_type,
                                         required_whole_mask,
                                         required_proj_mask,

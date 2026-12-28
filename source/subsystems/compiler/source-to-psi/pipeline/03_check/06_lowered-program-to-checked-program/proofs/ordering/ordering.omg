@@ -6,30 +6,30 @@
 // - `premise_order.omg`: checked arithmetic, carrier bounds, and premise ordering checks.
 // - `ordering_test.omg`: Psi + native verification suite.
 
-use counterexample.omg as ce;
-use premise_order.omg as po;
+use counterexample.omg;
+use premise_order.omg;
 
 public machine ordering_checked_add_i64(
     left: i64,
     right: i64
-) -> |po|::OptI64 {
-    |po|::checked_add_i64(left, right)
+) -> |premise_order|::OptI64 {
+    |premise_order|::checked_add_i64(left, right)
 }
 
 public machine ordering_carrier_min_i64(
     carrier: u64
-) -> |po|::OptI64 {
-    |ce|::carrier_min_i64(carrier)
+) -> |premise_order|::OptI64 {
+    |counterexample|::carrier_min_i64(carrier)
 }
 
 public machine ordering_carrier_max_i64(
     carrier: u64
-) -> |po|::OptI64 {
-    |ce|::carrier_max_i64(carrier)
+) -> |premise_order|::OptI64 {
+    |counterexample|::carrier_max_i64(carrier)
 }
 
 public machine ordering_solve_spfa_csr(
-    edges: @[|ce|::DiffEdge],
+    edges: @[|counterexample|::DiffEdge],
     edge_count: u64,
     node_count: u64,
     out_offsets: @mutable [u64],
@@ -47,12 +47,13 @@ public machine ordering_solve_spfa_csr(
     requires node_count <= path_lengths.length
     requires node_count <= in_queue.length
     requires node_count <= worklist.length
-    requires node_count <= dist.length {
-    |ce|::solve_spfa_csr(edges, edge_count, node_count, out_offsets, out_edge_indices, path_lengths, in_queue, worklist, dist)
+    requires node_count <= dist.length
+{
+    |counterexample|::solve_spfa_csr(edges, edge_count, node_count, out_offsets, out_edge_indices, path_lengths, in_queue, worklist, dist)
 }
 
 public machine ordering_lower_endpoint_spfa_csr(
-    edges: @[|ce|::DiffEdge],
+    edges: @[|counterexample|::DiffEdge],
     edge_count: u64,
     carriers: @[u64],
     node_count: u64,
@@ -63,7 +64,7 @@ public machine ordering_lower_endpoint_spfa_csr(
     in_queue: @mutable [bool8],
     worklist: @mutable [u64],
     lower: @mutable [i64]
-) -> |po|::OptI64
+) -> |premise_order|::OptI64
     requires node_count >= 1u64
     requires node_count <= 256u64
     requires edge_count <= edges.length
@@ -73,23 +74,37 @@ public machine ordering_lower_endpoint_spfa_csr(
     requires node_count <= path_lengths.length
     requires node_count <= in_queue.length
     requires node_count <= worklist.length
-    requires node_count <= lower.length {
-    |ce|::lower_endpoint_spfa_csr(edges, edge_count, carriers, node_count, target_node, in_offsets, in_edge_indices, path_lengths, in_queue, worklist, lower)
+    requires node_count <= lower.length
+{
+    |counterexample|::lower_endpoint_spfa_csr(
+        edges,
+        edge_count,
+        carriers,
+        node_count,
+        target_node,
+        in_offsets,
+        in_edge_indices,
+        path_lengths,
+        in_queue,
+        worklist,
+        lower
+    )
 }
 
 public machine ordering_build_overflow_dir_edges_csr_with_scratch(
-    rows: @mutable [|po|::OverflowDirEdgeRow],
+    rows: @mutable [|premise_order|::OverflowDirEdgeRow],
     row_count: u64,
-    scratch: @mutable [|po|::OverflowDirEdgeRow],
+    scratch: @mutable [|premise_order|::OverflowDirEdgeRow],
     overflow_keys: @mutable [u64],
     overflow_offsets: @mutable [u64],
-    overflow_edges: @mutable [|po|::DirEdge]
-) -> |po|::OverflowDirEdgeSummary
+    overflow_edges: @mutable [|premise_order|::DirEdge]
+) -> |premise_order|::OverflowDirEdgeSummary
     requires row_count <= rows.length
     requires row_count <= scratch.length
     requires overflow_offsets.length > 0u64
     ensures result.key_count <= overflow_keys.length
     ensures result.key_count < overflow_offsets.length
-    ensures result.edge_count <= overflow_edges.length {
-    |po|::build_overflow_dir_edges_csr_with_scratch(rows, row_count, scratch, overflow_keys, overflow_offsets, overflow_edges)
+    ensures result.edge_count <= overflow_edges.length
+{
+    |premise_order|::build_overflow_dir_edges_csr_with_scratch(rows, row_count, scratch, overflow_keys, overflow_offsets, overflow_edges)
 }

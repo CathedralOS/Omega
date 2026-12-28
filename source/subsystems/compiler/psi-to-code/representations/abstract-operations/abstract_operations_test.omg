@@ -1,29 +1,29 @@
-use {backend_verified_optimization_input}/borrowed_storage.omg as vbs;
-use {backend_verified_optimization_input}/emission_admission.omg as vea;
-use {backend_verified_optimization_input}/private_entries.omg as vpe;
-use {backend_verified_optimization_input}/verified_optimization_input.omg as voi;
-use {function_identity}/function_identity.omg as fi;
-use {native_optimization_unit}/graph/graph_queries.omg as ogq;
-use {native_optimization_unit}/identity/identity_and_unoptimized.omg as oiu;
+use {backend_verified_optimization_input}/borrowed_storage.omg;
+use {backend_verified_optimization_input}/emission_admission.omg;
+use {backend_verified_optimization_input}/private_entries.omg;
+use {backend_verified_optimization_input}/verified_optimization_input.omg;
+use {function_identity}/function_identity.omg;
+use {native_optimization_unit}/graph/graph_queries.omg;
+use {native_optimization_unit}/identity/identity_and_unoptimized.omg;
 use {native_optimization_unit}/identity/operation_and_unit_identity.omg as ooui;
-use {native_optimization_unit}/graph/proof_and_graph.omg as opg;
-use {native_optimization_unit}/identity/proposition_identity.omg as opi;
+use {native_optimization_unit}/graph/proof_and_graph.omg;
+use {native_optimization_unit}/identity/proposition_identity.omg;
 use {native_optimization_unit}/graph/seed_construction.omg as oseed;
 use {native_optimization_unit_semantics}/results_and_case_conditions.omg as ores;
 use {native_optimization_unit_semantics}/storage_and_access.omg as osto;
-use {native_optimization_unit_semantics}/unit_flow_operations_and_calls.omg as ous;
-use abstract_operation_program.omg as ir;
-use abstract_operations.omg as aoe;
+use {native_optimization_unit_semantics}/unit_flow_operations_and_calls.omg;
+use abstract_operation_program.omg;
+use abstract_operations.omg;
 use operations/calls.omg;
-use operations/control_flow.omg as cf;
-use semantics/atomic_coherence.omg as ac;
+use operations/control_flow.omg;
+use semantics/atomic_coherence.omg;
 use semantics/quotients.omg as quot;
-use semantics/storage_mutations.omg as sm;
+use semantics/storage_mutations.omg;
 
 public data AoTestBufs {
     visited_block: [bool8; 16];
     pending_block: [u64; 17];
-    reached: [|ac|::ReachingWrite; 32];
+    reached: [|atomic_coherence|::ReachingWrite; 32];
     covered: [u8; 32];
 }
 
@@ -32,8 +32,8 @@ public data AoTestFn = machine(bufs: @mutable AoTestBufs) crashes? Trap;
 public machine with_ao_bufs<const Test: AoTestFn>()
     crashes? Trap
 {
-    mutable bufs: AoTestBufs;
-    Test(@mutable bufs);
+    mutable buffers: AoTestBufs;
+    Test(@mutable buffers);
 }
 
 public trait AbstractOperationsTests {
@@ -44,11 +44,11 @@ public trait AbstractOperationsTests {
 }
 
 machine require_ok(
-    cond: bool8
+    condition: bool8
 )
     crashes? Trap
 {
-    transition cond {
+    transition condition {
         true -> {},
         _ -> {
             crash Trap;
@@ -66,9 +66,9 @@ public machine test_linear_write_read_and_overwritten_refusal(
     //   [0] Atomic write op=10 on loc=1
     //   [1] Atomic write op=11 on loc=1 (overwrites op=10)
     //   [2] Atomic load  op=12 on loc=1
-    let blocks: [|ac|::BlockSpan; 1] = [|ac|::BlockSpan { op_start: 0u64, op_count: 3u64, pred_start: 0u64, pred_count: 0u64 }];
-    let ops: [|ac|::AtomicOpRow; 3] = [
-        |ac|::AtomicOpRow {
+    let blocks: [|atomic_coherence|::BlockSpan; 1] = [|atomic_coherence|::BlockSpan { op_start: 0u64, op_count: 3u64, pred_start: 0u64, pred_count: 0u64 }];
+    let operations: [|atomic_coherence|::AtomicOpRow; 3] = [
+        |atomic_coherence|::AtomicOpRow {
             psi_operation: 10u32,
             is_atomic_event: true,
             observes_resident: false,
@@ -76,7 +76,7 @@ public machine test_linear_write_read_and_overwritten_refusal(
             location_id: 1u32,
             invalidates_location: false
         },
-        |ac|::AtomicOpRow {
+        |atomic_coherence|::AtomicOpRow {
             psi_operation: 11u32,
             is_atomic_event: true,
             observes_resident: false,
@@ -84,7 +84,7 @@ public machine test_linear_write_read_and_overwritten_refusal(
             location_id: 1u32,
             invalidates_location: false
         },
-        |ac|::AtomicOpRow {
+        |atomic_coherence|::AtomicOpRow {
             psi_operation: 12u32,
             is_atomic_event: true,
             observes_resident: true,
@@ -94,22 +94,22 @@ public machine test_linear_write_read_and_overwritten_refusal(
         }
     ];
     let preds: [u64; 0] = [];
-    let events: [|ac|::AtomicEventInfo; 3] = [
-        |ac|::AtomicEventInfo {
+    let events: [|atomic_coherence|::AtomicEventInfo; 3] = [
+        |atomic_coherence|::AtomicEventInfo {
             psi_operation: 10u32,
             block_idx: 0u32,
             position: 0u32,
             location_id: 1u32,
             joins_modification_order: true
         },
-        |ac|::AtomicEventInfo {
+        |atomic_coherence|::AtomicEventInfo {
             psi_operation: 11u32,
             block_idx: 0u32,
             position: 1u32,
             location_id: 1u32,
             joins_modification_order: true
         },
-        |ac|::AtomicEventInfo {
+        |atomic_coherence|::AtomicEventInfo {
             psi_operation: 12u32,
             block_idx: 0u32,
             position: 2u32,
@@ -118,11 +118,11 @@ public machine test_linear_write_read_and_overwritten_refusal(
         }
     ];
     let dom: [bool8; 1] = [true];
-    let alts: [|ac|::AtomicResidencySource; 0] = [];
+    let alts: [|atomic_coherence|::AtomicResidencySource; 0] = [];
 
-    let reached_out: |ac|::ReachingWritesOutcome = |ac|::compute_reaching_writes_with_scratch(
+    let reached_output: |atomic_coherence|::ReachingWritesOutcome = |atomic_coherence|::compute_reaching_writes_with_scratch(
         @blocks[..],
-        @ops[..],
+        @operations[..],
         @preds[..],
         0u64,
         0u64,
@@ -132,19 +132,19 @@ public machine test_linear_write_read_and_overwritten_refusal(
         @mutable bufs.pending_block[..],
         @mutable bufs.reached[..]
     );
-    require_ok(!reached_out.capacity_exceeded && reached_out.count == 1u64);
-    let reached_len: u64 = reached_out.count;
-    require_ok(bufs.reached[0u64].kind == |ac|::WRITE_ATOMIC);
+    require_ok(!reached_output.capacity_exceeded && reached_output.count == 1u64);
+    let reached_length: u64 = reached_output.count;
+    require_ok(bufs.reached[0u64].kind == |atomic_coherence|::WRITE_ATOMIC);
     require_ok(bufs.reached[0u64].position == 1u32);
 
     // Claiming write op=11 passes.
-    let edge_ok: |ac|::AtomicResidencyEdge = |ac|::AtomicResidencyEdge {
-        kind: |ac|::EDGE_WRITE,
+    let edge_ok: |atomic_coherence|::AtomicResidencyEdge = |atomic_coherence|::AtomicResidencyEdge {
+        kind: |atomic_coherence|::EDGE_WRITE,
         operation: 11u32,
         alt_start: 0u64,
         alt_count: 0u64
     };
-    require_ok(|ac|::residency_edge_violation_with_scratch(
+    require_ok(|atomic_coherence|::residency_edge_violation_with_scratch(
         true,
         0u32,
         2u32,
@@ -155,13 +155,13 @@ public machine test_linear_write_read_and_overwritten_refusal(
         @dom[..],
         1u64,
         @bufs.reached[..],
-        reached_len,
+        reached_length,
         false,
         @mutable bufs.covered[..]
-    ) == |ac|::VIOL_NONE);
-    let missing_id: |ac|::AtomicResidencyEdge = |ac|::AtomicResidencyEdge { kind: |ac|::EDGE_WRITE, .. };
-    let invalid: [|ac|::AtomicEventInfo; 1] = [|ac|::AtomicEventInfo { position: 1u32, location_id: 1u32, joins_modification_order: true,.. }];
-    require_ok(|ac|::residency_edge_violation_with_scratch(
+    ) == |atomic_coherence|::VIOL_NONE);
+    let missing_id: |atomic_coherence|::AtomicResidencyEdge = |atomic_coherence|::AtomicResidencyEdge { kind: |atomic_coherence|::EDGE_WRITE, .. };
+    let invalid: [|atomic_coherence|::AtomicEventInfo; 1] = [|atomic_coherence|::AtomicEventInfo { position: 1u32, location_id: 1u32, joins_modification_order: true,.. }];
+    require_ok(|atomic_coherence|::residency_edge_violation_with_scratch(
         true,
         0u32,
         2u32,
@@ -172,19 +172,19 @@ public machine test_linear_write_read_and_overwritten_refusal(
         @dom[..],
         1u64,
         @bufs.reached[..],
-        reached_len,
+        reached_length,
         false,
         @mutable bufs.covered[..]
-    ) == |ac|::VIOL_UNRESOLVED);
+    ) == |atomic_coherence|::VIOL_UNRESOLVED);
 
     // Claiming overwritten write op=10 fails with VIOL_OVERWRITTEN.
-    let edge_stale: |ac|::AtomicResidencyEdge = |ac|::AtomicResidencyEdge {
-        kind: |ac|::EDGE_WRITE,
+    let edge_stale: |atomic_coherence|::AtomicResidencyEdge = |atomic_coherence|::AtomicResidencyEdge {
+        kind: |atomic_coherence|::EDGE_WRITE,
         operation: 10u32,
         alt_start: 0u64,
         alt_count: 0u64
     };
-    require_ok(|ac|::residency_edge_violation_with_scratch(
+    require_ok(|atomic_coherence|::residency_edge_violation_with_scratch(
         true,
         0u32,
         2u32,
@@ -195,19 +195,19 @@ public machine test_linear_write_read_and_overwritten_refusal(
         @dom[..],
         1u64,
         @bufs.reached[..],
-        reached_len,
+        reached_length,
         false,
         @mutable bufs.covered[..]
-    ) == |ac|::VIOL_OVERWRITTEN);
+    ) == |atomic_coherence|::VIOL_OVERWRITTEN);
 
     // Claiming InitialResidency after a write fails with VIOL_INITIAL_AFTER_WRITE.
-    let edge_init: |ac|::AtomicResidencyEdge = |ac|::AtomicResidencyEdge {
-        kind: |ac|::EDGE_INITIAL_RESIDENCY,
+    let edge_init: |atomic_coherence|::AtomicResidencyEdge = |atomic_coherence|::AtomicResidencyEdge {
+        kind: |atomic_coherence|::EDGE_INITIAL_RESIDENCY,
         operation: 0u32,
         alt_start: 0u64,
         alt_count: 0u64
     };
-    require_ok(|ac|::residency_edge_violation_with_scratch(
+    require_ok(|atomic_coherence|::residency_edge_violation_with_scratch(
         true,
         0u32,
         2u32,
@@ -218,10 +218,10 @@ public machine test_linear_write_read_and_overwritten_refusal(
         @dom[..],
         1u64,
         @bufs.reached[..],
-        reached_len,
+        reached_length,
         false,
         @mutable bufs.covered[..]
-    ) == |ac|::VIOL_INITIAL_AFTER_WRITE);
+    ) == |atomic_coherence|::VIOL_INITIAL_AFTER_WRITE);
 }
 
 public machine test_diamond_path_alternatives_and_incomplete_frontier(
@@ -235,34 +235,34 @@ public machine test_diamond_path_alternatives_and_incomplete_frontier(
     //   block 1 (pred 0): atomic write op=20 on loc=1
     //   block 2 (pred 0): empty (passes through Initial residency)
     //   block 3 (preds 1, 2): atomic load op=30 on loc=1
-    let blocks: [|ac|::BlockSpan; 4] = [
-        |ac|::BlockSpan {
+    let blocks: [|atomic_coherence|::BlockSpan; 4] = [
+        |atomic_coherence|::BlockSpan {
             op_start: 0u64,
             op_count: 0u64,
             pred_start: 0u64,
             pred_count: 0u64
         },
-        |ac|::BlockSpan {
+        |atomic_coherence|::BlockSpan {
             op_start: 0u64,
             op_count: 1u64,
             pred_start: 0u64,
             pred_count: 1u64
         },
-        |ac|::BlockSpan {
+        |atomic_coherence|::BlockSpan {
             op_start: 1u64,
             op_count: 0u64,
             pred_start: 1u64,
             pred_count: 1u64
         },
-        |ac|::BlockSpan {
+        |atomic_coherence|::BlockSpan {
             op_start: 1u64,
             op_count: 1u64,
             pred_start: 2u64,
             pred_count: 2u64
         }
     ];
-    let ops: [|ac|::AtomicOpRow; 2] = [
-        |ac|::AtomicOpRow {
+    let operations: [|atomic_coherence|::AtomicOpRow; 2] = [
+        |atomic_coherence|::AtomicOpRow {
             psi_operation: 20u32,
             is_atomic_event: true,
             observes_resident: false,
@@ -270,7 +270,7 @@ public machine test_diamond_path_alternatives_and_incomplete_frontier(
             location_id: 1u32,
             invalidates_location: false
         },
-        |ac|::AtomicOpRow {
+        |atomic_coherence|::AtomicOpRow {
             psi_operation: 30u32,
             is_atomic_event: true,
             observes_resident: true,
@@ -280,15 +280,15 @@ public machine test_diamond_path_alternatives_and_incomplete_frontier(
         }
     ];
     let preds: [u64; 4] = [0u64, 0u64, 1u64, 2u64];
-    let events: [|ac|::AtomicEventInfo; 2] = [
-        |ac|::AtomicEventInfo {
+    let events: [|atomic_coherence|::AtomicEventInfo; 2] = [
+        |atomic_coherence|::AtomicEventInfo {
             psi_operation: 20u32,
             block_idx: 1u32,
             position: 0u32,
             location_id: 1u32,
             joins_modification_order: true
         },
-        |ac|::AtomicEventInfo {
+        |atomic_coherence|::AtomicEventInfo {
             psi_operation: 30u32,
             block_idx: 3u32,
             position: 0u32,
@@ -301,9 +301,9 @@ public machine test_diamond_path_alternatives_and_incomplete_frontier(
         true, true, true, true, false, true, false, false, false, false, true, false, false, false, false, true
     ];
 
-    let reached_out: |ac|::ReachingWritesOutcome = |ac|::compute_reaching_writes_with_scratch(
+    let reached_output: |atomic_coherence|::ReachingWritesOutcome = |atomic_coherence|::compute_reaching_writes_with_scratch(
         @blocks[..],
-        @ops[..],
+        @operations[..],
         @preds[..],
         0u64,
         3u64,
@@ -313,21 +313,21 @@ public machine test_diamond_path_alternatives_and_incomplete_frontier(
         @mutable bufs.pending_block[..],
         @mutable bufs.reached[..]
     );
-    require_ok(!reached_out.capacity_exceeded && reached_out.count == 2u64);
-    let reached_len: u64 = reached_out.count;
+    require_ok(!reached_output.capacity_exceeded && reached_output.count == 2u64);
+    let reached_length: u64 = reached_output.count;
 
     // Exact PathAlternatives([Initial, Write(20)]) passes.
-    let alts_ok: [|ac|::AtomicResidencySource; 2] = [
-        |ac|::AtomicResidencySource { kind: |ac|::SOURCE_INITIAL, operation: 0u32 },
-        |ac|::AtomicResidencySource { kind: |ac|::SOURCE_WRITE, operation: 20u32 }
+    let alts_ok: [|atomic_coherence|::AtomicResidencySource; 2] = [
+        |atomic_coherence|::AtomicResidencySource { kind: |atomic_coherence|::SOURCE_INITIAL, operation: 0u32 },
+        |atomic_coherence|::AtomicResidencySource { kind: |atomic_coherence|::SOURCE_WRITE, operation: 20u32 }
     ];
-    let edge_alt: |ac|::AtomicResidencyEdge = |ac|::AtomicResidencyEdge {
-        kind: |ac|::EDGE_PATH_ALTERNATIVES,
+    let edge_alt: |atomic_coherence|::AtomicResidencyEdge = |atomic_coherence|::AtomicResidencyEdge {
+        kind: |atomic_coherence|::EDGE_PATH_ALTERNATIVES,
         operation: 0u32,
         alt_start: 0u64,
         alt_count: 2u64
     };
-    require_ok(|ac|::residency_edge_violation_with_scratch(
+    require_ok(|atomic_coherence|::residency_edge_violation_with_scratch(
         true,
         3u32,
         0u32,
@@ -338,19 +338,19 @@ public machine test_diamond_path_alternatives_and_incomplete_frontier(
         @dom[..],
         4u64,
         @bufs.reached[..],
-        reached_len,
+        reached_length,
         false,
         @mutable bufs.covered[..]
-    ) == |ac|::VIOL_NONE);
+    ) == |atomic_coherence|::VIOL_NONE);
 
     // Claiming direct Write(20) from non-dominating block 1 fails with VIOL_NOT_HAPPENS_BEFORE.
-    let edge_direct: |ac|::AtomicResidencyEdge = |ac|::AtomicResidencyEdge {
-        kind: |ac|::EDGE_WRITE,
+    let edge_direct: |atomic_coherence|::AtomicResidencyEdge = |atomic_coherence|::AtomicResidencyEdge {
+        kind: |atomic_coherence|::EDGE_WRITE,
         operation: 20u32,
         alt_start: 0u64,
         alt_count: 0u64
     };
-    require_ok(|ac|::residency_edge_violation_with_scratch(
+    require_ok(|atomic_coherence|::residency_edge_violation_with_scratch(
         true,
         3u32,
         0u32,
@@ -361,10 +361,10 @@ public machine test_diamond_path_alternatives_and_incomplete_frontier(
         @dom[..],
         4u64,
         @bufs.reached[..],
-        reached_len,
+        reached_length,
         false,
         @mutable bufs.covered[..]
-    ) == |ac|::VIOL_NOT_HAPPENS_BEFORE);
+    ) == |atomic_coherence|::VIOL_NOT_HAPPENS_BEFORE);
 }
 
 public machine test_residency_claim_order_and_exact_coverage(
@@ -373,102 +373,137 @@ public machine test_residency_claim_order_and_exact_coverage(
     satisfies AbstractOperationsTests::run
     crashes? Trap
 {
-    let events: [|ac|::AtomicEventInfo; 1] = [|ac|::AtomicEventInfo { psi_operation: 2u32, block_idx: 0u32, position: 0u32, location_id: 1u32, joins_modification_order: true }];
-    buffers.reached[0] = |ac|::ReachingWrite { kind: |ac|::WRITE_ATOMIC, block_or_op: 0u32, position: 0u32 };
-    buffers.reached[1] = |ac|::ReachingWrite { kind: |ac|::WRITE_EFFECT, block_or_op: 1u32, position: 0u32 };
-    let writer: |ac|::AtomicResidencySource = |ac|::AtomicResidencySource { kind: |ac|::SOURCE_WRITE, operation: 2u32 };
-    let effect: |ac|::AtomicResidencySource = |ac|::AtomicResidencySource { kind: |ac|::SOURCE_AFTER_EFFECT, operation: 1u32 };
-    let mixed: [|ac|::AtomicResidencySource; 3] = [effect, writer, effect];
-    require_ok(check(@buffers.reached[..], @mutable buffers.covered[..], 2u64, @events[..], @mixed[1..3]) == |ac|::VIOL_NONE);
-    require_ok(check(@buffers.reached[..], @mutable buffers.covered[..], 2u64, @events[..], @mixed[0..2]) == |ac|::VIOL_INVALID_PATH_ALTERNATIVES);
-    let duplicate: [|ac|::AtomicResidencySource; 3] = [writer, writer, effect];
-    require_ok(check(@buffers.reached[..], @mutable buffers.covered[..], 2u64, @events[..], @duplicate[..]) == |ac|::VIOL_INVALID_PATH_ALTERNATIVES);
-    let malformed: [|ac|::AtomicResidencySource; 2] = [
+    let events: [|atomic_coherence|::AtomicEventInfo; 1] = [|atomic_coherence|::AtomicEventInfo { psi_operation: 2u32, block_idx: 0u32, position: 0u32, location_id: 1u32, joins_modification_order: true }];
+    buffers.reached[0] = |atomic_coherence|::ReachingWrite {
+        kind: |atomic_coherence|::WRITE_ATOMIC,
+        block_or_op: 0u32,
+        position: 0u32
+    };
+    buffers.reached[1] = |atomic_coherence|::ReachingWrite {
+        kind: |atomic_coherence|::WRITE_EFFECT,
+        block_or_op: 1u32,
+        position: 0u32
+    };
+    let writer: |atomic_coherence|::AtomicResidencySource = |atomic_coherence|::AtomicResidencySource {
+        kind: |atomic_coherence|::SOURCE_WRITE,
+        operation: 2u32
+    };
+    let effect: |atomic_coherence|::AtomicResidencySource = |atomic_coherence|::AtomicResidencySource {
+        kind: |atomic_coherence|::SOURCE_AFTER_EFFECT,
+        operation: 1u32
+    };
+    let mixed: [|atomic_coherence|::AtomicResidencySource; 3] = [effect, writer, effect];
+    require_ok(check(@buffers.reached[..], @mutable buffers.covered[..], 2u64, @events[..], @mixed[1..3]) == |atomic_coherence|::VIOL_NONE);
+    require_ok(check(@buffers.reached[..], @mutable buffers.covered[..], 2u64, @events[..], @mixed[0..2]) == |atomic_coherence|::VIOL_INVALID_PATH_ALTERNATIVES);
+    let duplicate: [|atomic_coherence|::AtomicResidencySource; 3] = [writer, writer, effect];
+    require_ok(check(@buffers.reached[..], @mutable buffers.covered[..], 2u64, @events[..], @duplicate[..]) == |atomic_coherence|::VIOL_INVALID_PATH_ALTERNATIVES);
+    let malformed: [|atomic_coherence|::AtomicResidencySource; 2] = [
         effect,
-        |ac|::AtomicResidencySource { kind: 3u8, operation: 2u32 }
+        |atomic_coherence|::AtomicResidencySource { kind: 3u8, operation: 2u32 }
     ];
-    require_ok(check(@buffers.reached[..], @mutable buffers.covered[..], 2u64, @events[..], @malformed[..]) == |ac|::VIOL_INVALID_PATH_ALTERNATIVES);
-    let unresolved: [|ac|::AtomicResidencySource; 2] = [
-        |ac|::AtomicResidencySource { kind: |ac|::SOURCE_INITIAL, operation: 0u32 },
-        |ac|::AtomicResidencySource { kind: |ac|::SOURCE_WRITE, operation: 99u32 }
+    require_ok(check(@buffers.reached[..], @mutable buffers.covered[..], 2u64, @events[..], @malformed[..]) == |atomic_coherence|::VIOL_INVALID_PATH_ALTERNATIVES);
+    let unresolved: [|atomic_coherence|::AtomicResidencySource; 2] = [
+        |atomic_coherence|::AtomicResidencySource { kind: |atomic_coherence|::SOURCE_INITIAL, operation: 0u32 },
+        |atomic_coherence|::AtomicResidencySource { kind: |atomic_coherence|::SOURCE_WRITE, operation: 99u32 }
     ];
-    require_ok(check(@buffers.reached[..], @mutable buffers.covered[..], 2u64, @events[..], @unresolved[..]) == |ac|::VIOL_UNRESOLVED);
+    require_ok(check(@buffers.reached[..], @mutable buffers.covered[..], 2u64, @events[..], @unresolved[..]) == |atomic_coherence|::VIOL_UNRESOLVED);
 
     // Claims increase by operation ID even when writer positions run backwards.
-    buffers.reached[1] = |ac|::ReachingWrite { kind: |ac|::WRITE_ATOMIC, block_or_op: 0u32, position: 1u32 };
-    let first: |ac|::AtomicEventInfo = |ac|::AtomicEventInfo {
+    buffers.reached[1] = |atomic_coherence|::ReachingWrite {
+        kind: |atomic_coherence|::WRITE_ATOMIC,
+        block_or_op: 0u32,
+        position: 1u32
+    };
+    let first: |atomic_coherence|::AtomicEventInfo = |atomic_coherence|::AtomicEventInfo {
         psi_operation: 2u32,
         position: 1u32,
         location_id: 1u32,
         joins_modification_order: true,
         ..
     };
-    let middle: |ac|::AtomicEventInfo = |ac|::AtomicEventInfo { psi_operation: 3u32, .. };
-    let last: |ac|::AtomicEventInfo = |ac|::AtomicEventInfo {
+    let middle: |atomic_coherence|::AtomicEventInfo = |atomic_coherence|::AtomicEventInfo { psi_operation: 3u32, .. };
+    let last: |atomic_coherence|::AtomicEventInfo = |atomic_coherence|::AtomicEventInfo {
         psi_operation: 4u32,
         location_id: 1u32,
         joins_modification_order: true,
         ..
     };
-    let claims: [|ac|::AtomicResidencySource; 2] = [
+    let claims: [|atomic_coherence|::AtomicResidencySource; 2] = [
         writer,
-        |ac|::AtomicResidencySource { kind: |ac|::SOURCE_WRITE, operation: 4u32 }
+        |atomic_coherence|::AtomicResidencySource { kind: |atomic_coherence|::SOURCE_WRITE, operation: 4u32 }
     ];
-    let ordered: [|ac|::AtomicEventInfo; 6] = [first, first, middle, middle, last, last];
-    require_ok(check(@buffers.reached[..], @mutable buffers.covered[..], 2u64, @ordered[1..5], @claims[..]) == |ac|::VIOL_NONE);
-    require_ok(check(@buffers.reached[..], @mutable buffers.covered[..], 2u64, @ordered[0..5], @claims[..]) == |ac|::VIOL_UNRESOLVED);
-    require_ok(check(@buffers.reached[..], @mutable buffers.covered[..], 2u64, @ordered[1..6], @claims[..]) == |ac|::VIOL_UNRESOLVED);
-    require_ok(check(@buffers.reached[..], @mutable buffers.covered[..], 2u64, @ordered[2..5], @claims[..]) == |ac|::VIOL_UNRESOLVED);
-    require_ok(check(@buffers.reached[..], @mutable buffers.covered[..], 2u64, @ordered[1..4], @claims[..]) == |ac|::VIOL_UNRESOLVED);
-    let beyond: |ac|::AtomicEventInfo = |ac|::AtomicEventInfo { psi_operation: 5u32, .. };
-    let gap: [|ac|::AtomicEventInfo; 2] = [first, beyond];
-    require_ok(check(@buffers.reached[..], @mutable buffers.covered[..], 2u64, @gap[..], @claims[..]) == |ac|::VIOL_UNRESOLVED);
-    let interior: [|ac|::AtomicEventInfo; 3] = [first, last, beyond];
-    require_ok(check(@buffers.reached[..], @mutable buffers.covered[..], 2u64, @interior[..], @claims[..]) == |ac|::VIOL_NONE);
-    let unordered: [|ac|::AtomicEventInfo; 4] = [last, middle, first, last];
-    require_ok(check(@buffers.reached[..], @mutable buffers.covered[..], 2u64, @unordered[0..3], @claims[..]) == |ac|::VIOL_NONE);
-    require_ok(check(@buffers.reached[..], @mutable buffers.covered[..], 2u64, @unordered[..], @claims[..]) == |ac|::VIOL_UNRESOLVED);
+    let ordered: [|atomic_coherence|::AtomicEventInfo; 6] = [first, first, middle, middle, last, last];
+    require_ok(check(@buffers.reached[..], @mutable buffers.covered[..], 2u64, @ordered[1..5], @claims[..]) == |atomic_coherence|::VIOL_NONE);
+    require_ok(check(@buffers.reached[..], @mutable buffers.covered[..], 2u64, @ordered[0..5], @claims[..]) == |atomic_coherence|::VIOL_UNRESOLVED);
+    require_ok(check(@buffers.reached[..], @mutable buffers.covered[..], 2u64, @ordered[1..6], @claims[..]) == |atomic_coherence|::VIOL_UNRESOLVED);
+    require_ok(check(@buffers.reached[..], @mutable buffers.covered[..], 2u64, @ordered[2..5], @claims[..]) == |atomic_coherence|::VIOL_UNRESOLVED);
+    require_ok(check(@buffers.reached[..], @mutable buffers.covered[..], 2u64, @ordered[1..4], @claims[..]) == |atomic_coherence|::VIOL_UNRESOLVED);
+    let beyond: |atomic_coherence|::AtomicEventInfo = |atomic_coherence|::AtomicEventInfo { psi_operation: 5u32, .. };
+    let gap: [|atomic_coherence|::AtomicEventInfo; 2] = [first, beyond];
+    require_ok(check(@buffers.reached[..], @mutable buffers.covered[..], 2u64, @gap[..], @claims[..]) == |atomic_coherence|::VIOL_UNRESOLVED);
+    let interior: [|atomic_coherence|::AtomicEventInfo; 3] = [first, last, beyond];
+    require_ok(check(@buffers.reached[..], @mutable buffers.covered[..], 2u64, @interior[..], @claims[..]) == |atomic_coherence|::VIOL_NONE);
+    let unordered: [|atomic_coherence|::AtomicEventInfo; 4] = [last, middle, first, last];
+    require_ok(check(@buffers.reached[..], @mutable buffers.covered[..], 2u64, @unordered[0..3], @claims[..]) == |atomic_coherence|::VIOL_NONE);
+    require_ok(check(@buffers.reached[..], @mutable buffers.covered[..], 2u64, @unordered[..], @claims[..]) == |atomic_coherence|::VIOL_UNRESOLVED);
 
     // A 33rd distinct claim must remain visible even when all 32 slots match.
-    mutable effects: [|ac|::AtomicResidencySource; 33];
+    mutable effects: [|atomic_coherence|::AtomicResidencySource; 33];
     fill_effects(@mutable buffers.reached[..], @mutable effects[..], 0u64);
-    require_ok(check(@buffers.reached[..], @mutable buffers.covered[..], 32u64, @events[..], @effects[0..32]) == |ac|::VIOL_NONE);
-    require_ok(check(@buffers.reached[..], @mutable buffers.covered[..], 32u64, @events[..], @effects[0..31]) == |ac|::VIOL_INVALID_PATH_ALTERNATIVES);
-    require_ok(check(@buffers.reached[..], @mutable buffers.covered[..], 32u64, @events[..], @effects[..]) == |ac|::VIOL_INVALID_PATH_ALTERNATIVES);
-    require_ok(check(@buffers.reached[..], @mutable buffers.covered[..], 32u64, @events[..], @effects[1..33]) == |ac|::VIOL_INVALID_PATH_ALTERNATIVES);
+    require_ok(check(@buffers.reached[..], @mutable buffers.covered[..], 32u64, @events[..], @effects[0..32]) == |atomic_coherence|::VIOL_NONE);
+    require_ok(check(@buffers.reached[..], @mutable buffers.covered[..], 32u64, @events[..], @effects[0..31]) == |atomic_coherence|::VIOL_INVALID_PATH_ALTERNATIVES);
+    require_ok(check(@buffers.reached[..], @mutable buffers.covered[..], 32u64, @events[..], @effects[..]) == |atomic_coherence|::VIOL_INVALID_PATH_ALTERNATIVES);
+    require_ok(check(@buffers.reached[..], @mutable buffers.covered[..], 32u64, @events[..], @effects[1..33]) == |atomic_coherence|::VIOL_INVALID_PATH_ALTERNATIVES);
 
     machine check(
-        reached: @[|ac|::ReachingWrite],
+        reached: @[|atomic_coherence|::ReachingWrite],
         covered: @mutable [u8],
         reached_count: u64,
-        events: @[|ac|::AtomicEventInfo],
-        sources: @[|ac|::AtomicResidencySource]
+        events: @[|atomic_coherence|::AtomicEventInfo],
+        sources: @[|atomic_coherence|::AtomicResidencySource]
     ) -> u32
         requires reached_count <= reached.length
     {
-        let edge: |ac|::AtomicResidencyEdge = |ac|::AtomicResidencyEdge {
-            kind: |ac|::EDGE_PATH_ALTERNATIVES,
+        let edge: |atomic_coherence|::AtomicResidencyEdge = |atomic_coherence|::AtomicResidencyEdge {
+            kind: |atomic_coherence|::EDGE_PATH_ALTERNATIVES,
             alt_count: sources.length,
             ..
         };
         let dominance: [bool8; 1] = [true];
-        |ac|::residency_edge_violation_with_scratch(true, 0u32, 1u32, 1u32, edge, events, sources, @dominance[..], 1u64, reached, reached_count, false, covered)
+        |atomic_coherence|::residency_edge_violation_with_scratch(
+            true,
+            0u32,
+            1u32,
+            1u32,
+            edge,
+            events,
+            sources,
+            @dominance[..],
+            1u64,
+            reached,
+            reached_count,
+            false,
+            covered
+        )
     }
 
     machine fill_effects(
-        reached: @mutable [|ac|::ReachingWrite],
-        sources: @mutable [|ac|::AtomicResidencySource],
+        reached: @mutable [|atomic_coherence|::ReachingWrite],
+        sources: @mutable [|atomic_coherence|::AtomicResidencySource],
         index: u64
     )
         requires index <= 32u64 && 32u64 <= reached.length && 33u64 <= sources.length
         terminates by 32u64 - index
     {
         let operation: u32 = (index + 1u64) as u32;
-        sources[index] = |ac|::AtomicResidencySource { kind: |ac|::SOURCE_AFTER_EFFECT, operation: operation };
+        sources[index] = |atomic_coherence|::AtomicResidencySource {
+            kind: |atomic_coherence|::SOURCE_AFTER_EFFECT,
+            operation: operation
+        };
         match index < 32u64 {
             true -> {
-                reached[index] = |ac|::ReachingWrite {
-                    kind: |ac|::WRITE_EFFECT,
+                reached[index] = |atomic_coherence|::ReachingWrite {
+                    kind: |atomic_coherence|::WRITE_EFFECT,
                     block_or_op: operation,
                     position: 0u32
                 };
@@ -485,16 +520,16 @@ public machine test_reaching_writes_preserve_unknown_predecessors_and_loop_write
     satisfies AbstractOperationsTests::run
     crashes? Trap
 {
-    let blocks: [|ac|::BlockSpan; 2] = [
-        |ac|::BlockSpan { .. },
-        |ac|::BlockSpan { op_count: 1u64, pred_count: 2u64, .. }
+    let blocks: [|atomic_coherence|::BlockSpan; 2] = [
+        |atomic_coherence|::BlockSpan { .. },
+        |atomic_coherence|::BlockSpan { op_count: 1u64, pred_count: 2u64, .. }
     ];
-    let operations: [|ac|::AtomicOpRow; 1] = [|ac|::AtomicOpRow { psi_operation: 1u32, is_atomic_event: true, observes_resident: true, joins_modification_order: true, location_id: 1u32, invalidates_location: false }];
+    let operations: [|atomic_coherence|::AtomicOpRow; 1] = [|atomic_coherence|::AtomicOpRow { psi_operation: 1u32, is_atomic_event: true, observes_resident: true, joins_modification_order: true, location_id: 1u32, invalidates_location: false }];
 
     // A missing predecessor must neither mask the entry nor allow a
     // singleton InitialResidency claim to pass.
     let missing: [u64; 2] = [2u64, 0u64];
-    let partial: |ac|::ReachingWritesOutcome = |ac|::compute_reaching_writes_with_scratch(
+    let partial: |atomic_coherence|::ReachingWritesOutcome = |atomic_coherence|::compute_reaching_writes_with_scratch(
         @blocks[..],
         @operations[..],
         @missing[..],
@@ -507,12 +542,12 @@ public machine test_reaching_writes_preserve_unknown_predecessors_and_loop_write
         @mutable buffers.reached[..]
     );
     require_ok(!partial.capacity_exceeded && partial.count == 2u64);
-    require_ok(buffers.reached[0].kind == |ac|::WRITE_INITIAL && buffers.reached[1].kind == |ac|::WRITE_UNKNOWN);
-    let initial: |ac|::AtomicResidencyEdge = |ac|::AtomicResidencyEdge { kind: |ac|::EDGE_INITIAL_RESIDENCY, .. };
-    let events: [|ac|::AtomicEventInfo; 0] = [];
-    let alternatives: [|ac|::AtomicResidencySource; 0] = [];
+    require_ok(buffers.reached[0].kind == |atomic_coherence|::WRITE_INITIAL && buffers.reached[1].kind == |atomic_coherence|::WRITE_UNKNOWN);
+    let initial: |atomic_coherence|::AtomicResidencyEdge = |atomic_coherence|::AtomicResidencyEdge { kind: |atomic_coherence|::EDGE_INITIAL_RESIDENCY, .. };
+    let events: [|atomic_coherence|::AtomicEventInfo; 0] = [];
+    let alternatives: [|atomic_coherence|::AtomicResidencySource; 0] = [];
     let dominance: [bool8; 4] = [true, true, false, true];
-    require_ok(|ac|::residency_edge_violation_with_scratch(
+    require_ok(|atomic_coherence|::residency_edge_violation_with_scratch(
         true,
         1u32,
         0u32,
@@ -526,10 +561,10 @@ public machine test_reaching_writes_preserve_unknown_predecessors_and_loop_write
         partial.count,
         false,
         @mutable buffers.covered[..]
-    ) == |ac|::VIOL_INITIAL_AFTER_WRITE);
+    ) == |atomic_coherence|::VIOL_INITIAL_AFTER_WRITE);
 
     let incoming: [u64; 2] = [0u64, 1u64];
-    let truncated: |ac|::ReachingWritesOutcome = |ac|::compute_reaching_writes_with_scratch(
+    let truncated: |atomic_coherence|::ReachingWritesOutcome = |atomic_coherence|::compute_reaching_writes_with_scratch(
         @blocks[..],
         @operations[..],
         @incoming[0..1],
@@ -541,11 +576,11 @@ public machine test_reaching_writes_preserve_unknown_predecessors_and_loop_write
         @mutable buffers.pending_block[..],
         @mutable buffers.reached[..]
     );
-    require_ok(!truncated.capacity_exceeded && truncated.count == 2u64 && buffers.reached[0].kind == |ac|::WRITE_INITIAL && buffers.reached[1].kind == |ac|::WRITE_UNKNOWN);
+    require_ok(!truncated.capacity_exceeded && truncated.count == 2u64 && buffers.reached[0].kind == |atomic_coherence|::WRITE_INITIAL && buffers.reached[1].kind == |atomic_coherence|::WRITE_UNKNOWN);
 
     // Reusing the workspace must clear the missing edge. Only the backedge
     // scans the whole reader block and sees the previous iteration's write.
-    let complete: |ac|::ReachingWritesOutcome = |ac|::compute_reaching_writes_with_scratch(
+    let complete: |atomic_coherence|::ReachingWritesOutcome = |atomic_coherence|::compute_reaching_writes_with_scratch(
         @blocks[..],
         @operations[..],
         @incoming[..],
@@ -557,12 +592,12 @@ public machine test_reaching_writes_preserve_unknown_predecessors_and_loop_write
         @mutable buffers.pending_block[..],
         @mutable buffers.reached[..]
     );
-    require_ok(!complete.capacity_exceeded && complete.count == 2u64 && buffers.reached[0].kind == |ac|::WRITE_INITIAL && buffers.reached[1].kind == |ac|::WRITE_ATOMIC);
+    require_ok(!complete.capacity_exceeded && complete.count == 2u64 && buffers.reached[0].kind == |atomic_coherence|::WRITE_INITIAL && buffers.reached[1].kind == |atomic_coherence|::WRITE_ATOMIC);
     require_ok(buffers.reached[1].block_or_op == 1u32 && buffers.reached[1].position == 0u32);
 
     // A cycle with no entry or writer for the requested location is unresolved.
     let cycle: [u64; 2] = [1u64, 1u64];
-    let closed: |ac|::ReachingWritesOutcome = |ac|::compute_reaching_writes_with_scratch(
+    let closed: |atomic_coherence|::ReachingWritesOutcome = |atomic_coherence|::compute_reaching_writes_with_scratch(
         @blocks[..],
         @operations[..],
         @cycle[..],
@@ -574,10 +609,10 @@ public machine test_reaching_writes_preserve_unknown_predecessors_and_loop_write
         @mutable buffers.pending_block[..],
         @mutable buffers.reached[..]
     );
-    require_ok(!closed.capacity_exceeded && closed.count == 1u64 && buffers.reached[0].kind == |ac|::WRITE_UNKNOWN);
+    require_ok(!closed.capacity_exceeded && closed.count == 1u64 && buffers.reached[0].kind == |atomic_coherence|::WRITE_UNKNOWN);
 
     // The empty entry block cannot read an operation from its neighbor.
-    let past_end: |ac|::ReachingWritesOutcome = |ac|::compute_reaching_writes_with_scratch(
+    let past_end: |atomic_coherence|::ReachingWritesOutcome = |atomic_coherence|::compute_reaching_writes_with_scratch(
         @blocks[..],
         @operations[..],
         @incoming[..],
@@ -589,13 +624,13 @@ public machine test_reaching_writes_preserve_unknown_predecessors_and_loop_write
         @mutable buffers.pending_block[..],
         @mutable buffers.reached[..]
     );
-    require_ok(!past_end.capacity_exceeded && past_end.count == 1u64 && buffers.reached[0].kind == |ac|::WRITE_UNKNOWN);
+    require_ok(!past_end.capacity_exceeded && past_end.count == 1u64 && buffers.reached[0].kind == |atomic_coherence|::WRITE_UNKNOWN);
 
     // The initial prefix plus all 16 full blocks must fit. The only writer
     // is on the last backedge, after all 15 paths from the entry.
-    let through_entry: |ac|::BlockSpan = |ac|::BlockSpan { pred_count: 1u64, .. };
-    let full: [|ac|::BlockSpan; 16] = [
-        |ac|::BlockSpan { .. },
+    let through_entry: |atomic_coherence|::BlockSpan = |atomic_coherence|::BlockSpan { pred_count: 1u64, .. };
+    let full: [|atomic_coherence|::BlockSpan; 16] = [
+        |atomic_coherence|::BlockSpan { .. },
         through_entry,
         through_entry,
         through_entry,
@@ -610,12 +645,12 @@ public machine test_reaching_writes_preserve_unknown_predecessors_and_loop_write
         through_entry,
         through_entry,
         through_entry,
-        |ac|::BlockSpan { op_count: 1u64, pred_count: 16u64, .. }
+        |atomic_coherence|::BlockSpan { op_count: 1u64, pred_count: 16u64, .. }
     ];
     let all_blocks: [u64; 16] = [
         0u64, 1u64, 2u64, 3u64, 4u64, 5u64, 6u64, 7u64, 8u64, 9u64, 10u64, 11u64, 12u64, 13u64, 14u64, 15u64
     ];
-    let at_capacity: |ac|::ReachingWritesOutcome = |ac|::compute_reaching_writes_with_scratch(
+    let at_capacity: |atomic_coherence|::ReachingWritesOutcome = |atomic_coherence|::compute_reaching_writes_with_scratch(
         @full[..],
         @operations[..],
         @all_blocks[..],
@@ -627,8 +662,8 @@ public machine test_reaching_writes_preserve_unknown_predecessors_and_loop_write
         @mutable buffers.pending_block[..],
         @mutable buffers.reached[..]
     );
-    require_ok(!at_capacity.capacity_exceeded && at_capacity.count == 2u64 && buffers.reached[0].kind == |ac|::WRITE_INITIAL);
-    require_ok(buffers.reached[1].kind == |ac|::WRITE_ATOMIC && buffers.reached[1].block_or_op == 15u32);
+    require_ok(!at_capacity.capacity_exceeded && at_capacity.count == 2u64 && buffers.reached[0].kind == |atomic_coherence|::WRITE_INITIAL);
+    require_ok(buffers.reached[1].kind == |atomic_coherence|::WRITE_ATOMIC && buffers.reached[1].block_or_op == 15u32);
 }
 
 public machine test_after_effect_and_membership_refusals(
@@ -638,9 +673,9 @@ public machine test_after_effect_and_membership_refusals(
     crashes? Trap
 {
     // Block 0: [0] invalidating effect op=77 on loc=2; [1] atomic load op=78 on loc=2.
-    let blocks: [|ac|::BlockSpan; 1] = [|ac|::BlockSpan { op_start: 0u64, op_count: 2u64, pred_start: 0u64, pred_count: 0u64 }];
-    let ops: [|ac|::AtomicOpRow; 2] = [
-        |ac|::AtomicOpRow {
+    let blocks: [|atomic_coherence|::BlockSpan; 1] = [|atomic_coherence|::BlockSpan { op_start: 0u64, op_count: 2u64, pred_start: 0u64, pred_count: 0u64 }];
+    let operations: [|atomic_coherence|::AtomicOpRow; 2] = [
+        |atomic_coherence|::AtomicOpRow {
             psi_operation: 77u32,
             is_atomic_event: false,
             observes_resident: false,
@@ -648,7 +683,7 @@ public machine test_after_effect_and_membership_refusals(
             location_id: 2u32,
             invalidates_location: true
         },
-        |ac|::AtomicOpRow {
+        |atomic_coherence|::AtomicOpRow {
             psi_operation: 78u32,
             is_atomic_event: true,
             observes_resident: true,
@@ -658,13 +693,13 @@ public machine test_after_effect_and_membership_refusals(
         }
     ];
     let preds: [u64; 0] = [];
-    let events: [|ac|::AtomicEventInfo; 0] = [];
-    let alts: [|ac|::AtomicResidencySource; 0] = [];
+    let events: [|atomic_coherence|::AtomicEventInfo; 0] = [];
+    let alts: [|atomic_coherence|::AtomicResidencySource; 0] = [];
     let dom: [bool8; 1] = [true];
 
-    let reached_out: |ac|::ReachingWritesOutcome = |ac|::compute_reaching_writes_with_scratch(
+    let reached_output: |atomic_coherence|::ReachingWritesOutcome = |atomic_coherence|::compute_reaching_writes_with_scratch(
         @blocks[..],
-        @ops[..],
+        @operations[..],
         @preds[..],
         0u64,
         0u64,
@@ -674,18 +709,18 @@ public machine test_after_effect_and_membership_refusals(
         @mutable bufs.pending_block[..],
         @mutable bufs.reached[..]
     );
-    require_ok(!reached_out.capacity_exceeded && reached_out.count == 1u64);
-    let reached_len: u64 = reached_out.count;
-    require_ok(bufs.reached[0u64].kind == |ac|::WRITE_EFFECT);
+    require_ok(!reached_output.capacity_exceeded && reached_output.count == 1u64);
+    let reached_length: u64 = reached_output.count;
+    require_ok(bufs.reached[0u64].kind == |atomic_coherence|::WRITE_EFFECT);
     require_ok(bufs.reached[0u64].block_or_op == 77u32);
 
-    let edge_eff: |ac|::AtomicResidencyEdge = |ac|::AtomicResidencyEdge {
-        kind: |ac|::EDGE_AFTER_EFFECT,
+    let edge_eff: |atomic_coherence|::AtomicResidencyEdge = |atomic_coherence|::AtomicResidencyEdge {
+        kind: |atomic_coherence|::EDGE_AFTER_EFFECT,
         operation: 77u32,
         alt_start: 0u64,
         alt_count: 0u64
     };
-    require_ok(|ac|::residency_edge_violation_with_scratch(
+    require_ok(|atomic_coherence|::residency_edge_violation_with_scratch(
         true,
         0u32,
         1u32,
@@ -696,13 +731,13 @@ public machine test_after_effect_and_membership_refusals(
         @dom[..],
         1u64,
         @bufs.reached[..],
-        reached_len,
+        reached_length,
         false,
         @mutable bufs.covered[..]
-    ) == |ac|::VIOL_NONE);
+    ) == |atomic_coherence|::VIOL_NONE);
 
     // Non-member with an edge fails with VIOL_NON_MEMBER_EDGE; member without edge fails with VIOL_MISSING_EDGE.
-    require_ok(|ac|::residency_edge_violation_with_scratch(
+    require_ok(|atomic_coherence|::residency_edge_violation_with_scratch(
         false,
         0u32,
         1u32,
@@ -713,17 +748,17 @@ public machine test_after_effect_and_membership_refusals(
         @dom[..],
         1u64,
         @bufs.reached[..],
-        reached_len,
+        reached_length,
         false,
         @mutable bufs.covered[..]
-    ) == |ac|::VIOL_NON_MEMBER_EDGE);
-    let edge_none: |ac|::AtomicResidencyEdge = |ac|::AtomicResidencyEdge {
-        kind: |ac|::EDGE_NONE,
+    ) == |atomic_coherence|::VIOL_NON_MEMBER_EDGE);
+    let edge_none: |atomic_coherence|::AtomicResidencyEdge = |atomic_coherence|::AtomicResidencyEdge {
+        kind: |atomic_coherence|::EDGE_NONE,
         operation: 0u32,
         alt_start: 0u64,
         alt_count: 0u64
     };
-    require_ok(|ac|::residency_edge_violation_with_scratch(
+    require_ok(|atomic_coherence|::residency_edge_violation_with_scratch(
         true,
         0u32,
         1u32,
@@ -734,10 +769,10 @@ public machine test_after_effect_and_membership_refusals(
         @dom[..],
         1u64,
         @bufs.reached[..],
-        reached_len,
+        reached_length,
         false,
         @mutable bufs.covered[..]
-    ) == |ac|::VIOL_MISSING_EDGE);
+    ) == |atomic_coherence|::VIOL_MISSING_EDGE);
 }
 
 public machine test_calls_and_control_flow(
@@ -747,21 +782,21 @@ public machine test_calls_and_control_flow(
     crashes? Trap
 {
     // AbstractBoundaryResult and AbstractCallSignature.
-    let unit_res: |calls|::AbstractBoundaryResult = |calls|::AbstractBoundaryResult {
+    let unit_result: |calls|::AbstractBoundaryResult = |calls|::AbstractBoundaryResult {
         kind: |calls|::RESULT_UNIT,
         scalar: |calls|::AbstractResult { value_id: 0u64, scalar_type_tag: 0u8 },
         structural_place: 0u64,
         structural_type: 0u64
     };
-    let scalar_res: |calls|::AbstractBoundaryResult = |calls|::AbstractBoundaryResult {
+    let scalar_result: |calls|::AbstractBoundaryResult = |calls|::AbstractBoundaryResult {
         kind: |calls|::RESULT_SCALAR,
         scalar: |calls|::AbstractResult { value_id: 9u64, scalar_type_tag: 1u8 },
         structural_place: 0u64,
         structural_type: 0u64
     };
-    require_ok(|calls|::boundary_result_is_unit(unit_res));
-    require_ok(!|calls|::boundary_result_scalar(unit_res).some);
-    require_ok(|calls|::boundary_result_scalar(scalar_res).some && |calls|::boundary_result_scalar(scalar_res).result.value_id == 9u64);
+    require_ok(|calls|::boundary_result_is_unit(unit_result));
+    require_ok(!|calls|::boundary_result_scalar(unit_result).some);
+    require_ok(|calls|::boundary_result_scalar(scalar_result).some && |calls|::boundary_result_scalar(scalar_result).result.value_id == 9u64);
 
     let sig_types: [u8; 2] = [1u8, 2u8];
     let sig: |calls|::AbstractCallSignature = |calls|::AbstractCallSignature {
@@ -800,104 +835,111 @@ public machine test_calls_and_control_flow(
         |calls|::StructuralArgSpan { place: 100u64, path_start: 0u64, path_len: 1u64, access: 1u8 },
         |calls|::StructuralArgSpan { place: 200u64, path_start: 1u64, path_len: 2u64, access: 2u8 }
     ];
-    let arg_paths: [u64; 3] = [7u64, 8u64, 9u64];
+    let argument_paths: [u64; 3] = [7u64, 8u64, 9u64];
     let formal_paths: [u64; 2] = [11u64, 12u64];
     let formal: |calls|::StructuralArgSpan = |calls|::StructuralArgSpan { place: 20u64, path_start: 0u64, path_len: 2u64, access: 3u8 };
-    mutable out_path: [u64; 8];
-    let cs: |calls|::CallSourceResult = |calls|::call_source(@sparams[..], @sargs[..], @arg_paths[..], formal, @formal_paths[..], @mutable out_path[..]);
+    mutable output_path: [u64; 8];
+    let cs: |calls|::CallSourceResult = |calls|::call_source(@sparams[..], @sargs[..], @argument_paths[..], formal, @formal_paths[..], @mutable output_path[..]);
     require_ok(cs.valid && cs.place == 200u64 && cs.path_len == 4u64 && cs.access == 3u8);
-    require_ok(out_path[0u64] == 8u64 && out_path[1u64] == 9u64 && out_path[2u64] == 11u64 && out_path[3u64] == 12u64);
+    require_ok(output_path[0u64] == 8u64 && output_path[1u64] == 9u64 && output_path[2u64] == 11u64 && output_path[3u64] == 12u64);
 
     // With one parameter, a failed lookup must not select the surplus second argument.
-    out_path[0u64] = 99u64;
+    output_path[0u64] = 99u64;
     let missing: |calls|::CallSourceResult = |calls|::call_source(
         @sparams[0u64..1u64],
         @sargs[..],
-        @arg_paths[..],
+        @argument_paths[..],
         formal,
         @formal_paths[..],
-        @mutable out_path[..]
+        @mutable output_path[..]
     );
-    require_ok(!missing.valid && missing.place == 0u64 && out_path[0u64] == 99u64);
+    require_ok(!missing.valid && missing.place == 0u64 && output_path[0u64] == 99u64);
     let absent: |calls|::CallSourceResult = |calls|::call_source(
         @sparams[..],
         @sargs[0u64..1u64],
-        @arg_paths[..],
+        @argument_paths[..],
         formal,
         @formal_paths[..],
-        @mutable out_path[..]
+        @mutable output_path[..]
     );
-    require_ok(!absent.valid && out_path[0u64] == 99u64);
+    require_ok(!absent.valid && output_path[0u64] == 99u64);
     let short: |calls|::CallSourceResult = |calls|::call_source(
         @sparams[..],
         @sargs[..],
-        @arg_paths[..],
+        @argument_paths[..],
         formal,
         @formal_paths[..],
-        @mutable out_path[0u64..3u64]
+        @mutable output_path[0u64..3u64]
     );
-    require_ok(!short.valid && out_path[0u64] == 99u64);
+    require_ok(!short.valid && output_path[0u64] == 99u64);
     let truncated: |calls|::CallSourceResult = |calls|::call_source(
         @sparams[..],
         @sargs[..],
-        @arg_paths[0u64..2u64],
+        @argument_paths[0u64..2u64],
         formal,
         @formal_paths[..],
-        @mutable out_path[..]
+        @mutable output_path[..]
     );
-    require_ok(!truncated.valid && out_path[0u64] == 99u64);
+    require_ok(!truncated.valid && output_path[0u64] == 99u64);
     let invalid_place: [|calls|::StructuralArgSpan; 1] = [|calls|::StructuralArgSpan { .. }];
     let invalid: |calls|::CallSourceResult = |calls|::call_source(
         @sparams[1u64..],
         @invalid_place[..],
-        @arg_paths[..],
+        @argument_paths[..],
         formal,
         @formal_paths[..],
-        @mutable out_path[..]
+        @mutable output_path[..]
     );
-    require_ok(!invalid.valid && invalid.place == 0u64 && out_path[0u64] == 99u64);
+    require_ok(!invalid.valid && invalid.place == 0u64 && output_path[0u64] == 99u64);
 
     let whole: |calls|::StructuralArgSpan = |calls|::StructuralArgSpan { place: 10u64, path_start: 0u64, path_len: 0u64, access: 1u8 };
-    let first: |calls|::CallSourceResult = |calls|::call_source(@sparams[..], @sargs[..], @arg_paths[..], whole, @formal_paths[..], @mutable out_path[..]);
-    require_ok(first.valid && first.place == 100u64 && first.path_len == 1u64 && first.access == 1u8 && out_path[0u64] == 7u64);
+    let first: |calls|::CallSourceResult = |calls|::call_source(
+        @sparams[..],
+        @sargs[..],
+        @argument_paths[..],
+        whole,
+        @formal_paths[..],
+        @mutable output_path[..]
+    );
+    require_ok(first.valid && first.place == 100u64 && first.path_len == 1u64 && first.access == 1u8 && output_path[0u64] == 7u64);
 
     // Dense + fallback lookups on IDs, functions, blocks, and operation count.
-    let ids: [|cf|::IdRow; 3] = [
-        |cf|::IdRow { id: 1u64 },
-        |cf|::IdRow { id: 2u64 },
-        |cf|::IdRow { id: 5u64 }
+    let ids: [|control_flow|::IdRow; 3] = [
+        |control_flow|::IdRow { id: 1u64 },
+        |control_flow|::IdRow { id: 2u64 },
+        |control_flow|::IdRow { id: 5u64 }
     ];
-    require_ok(|cf|::find_id_row_dense(@ids[..], 2u64).found && |cf|::find_id_row_dense(@ids[..], 2u64).index == 1u64);
-    require_ok(|cf|::find_id_row_dense(@ids[..], 5u64).found && |cf|::find_id_row_dense(@ids[..], 5u64).index == 2u64);
-    require_ok(!|cf|::find_id_row_dense(@ids[..], 3u64).found);
+    require_ok(|control_flow|::find_id_row_dense(@ids[..], 2u64).found && |control_flow|::find_id_row_dense(@ids[..], 2u64).index == 1u64);
+    require_ok(|control_flow|::find_id_row_dense(@ids[..], 5u64).found && |control_flow|::find_id_row_dense(@ids[..], 5u64).index == 2u64);
+    require_ok(!|control_flow|::find_id_row_dense(@ids[..], 3u64).found);
 
-    let blocks: [|cf|::AbstractBlockRow; 3] = [
-        |cf|::AbstractBlockRow {
+    let blocks: [|control_flow|::AbstractBlockRow; 3] = [
+        |control_flow|::AbstractBlockRow {
             block_id: 1u32,
             struct_params_start: 0u32,
             struct_params_len: 0u32,
             op_count: 4u32
         },
-        |cf|::AbstractBlockRow {
+        |control_flow|::AbstractBlockRow {
             block_id: 2u32,
             struct_params_start: 2u32,
             struct_params_len: 1u32,
             op_count: 3u32
         },
-        |cf|::AbstractBlockRow {
+        |control_flow|::AbstractBlockRow {
             block_id: 5u32,
             struct_params_start: 3u32,
             struct_params_len: 1u32,
             op_count: 2u32
         }
     ];
-    require_ok(|cf|::find_block_dense(@blocks[..], 1u64).found && |cf|::find_block_dense(@blocks[..], 1u64).index == 0u64);
-    require_ok(|cf|::find_block_dense(@blocks[..], 5u64).found && |cf|::find_block_dense(@blocks[..], 5u64).index == 2u64);
-    require_ok(!|cf|::find_block_dense(@blocks[..], 4u64).found);
-    require_ok(|cf|::plan_operation_count(@blocks[..]) == 9u64);
+    require_ok(|control_flow|::find_block_dense(@blocks[..], 1u64).found && |control_flow|::find_block_dense(@blocks[..], 1u64).index == 0u64);
+    require_ok(|control_flow|::find_block_dense(@blocks[..], 5u64).found && |control_flow|::find_block_dense(@blocks[..], 5u64).index == 2u64);
+    require_ok(!|control_flow|::find_block_dense(@blocks[..], 4u64).found);
+    require_ok(|control_flow|::plan_operation_count(@blocks[..]) == 9u64);
 
     // Arrival parameter resolution: function params, non-entry block params, duplicate/misordered refusals.
-    let all_params: [|calls|::StructuralParamRow; 4] = [
+    let all_parameters: [|calls|::StructuralParamRow; 4] = [
         |calls|::StructuralParamRow {
             place: 10u64,
             position: 0u32,
@@ -927,7 +969,7 @@ public machine test_calls_and_control_flow(
             access: 1u8
         }
     ];
-    let func: |cf|::AbstractFunctionRow = |cf|::AbstractFunctionRow {
+    let function: |control_flow|::AbstractFunctionRow = |control_flow|::AbstractFunctionRow {
         machine_id: 1u64,
         entry_block_id: 1u32,
         struct_params_start: 0u32,
@@ -935,22 +977,22 @@ public machine test_calls_and_control_flow(
         blocks_start: 0u32,
         blocks_len: 3u32
     };
-    let entrance: |cf|::OptIndex = |cf|::arrival_parameter(func, @all_params[..], @blocks[..], 20u64);
+    let entrance: |control_flow|::OptIndex = |control_flow|::arrival_parameter(function, @all_parameters[..], @blocks[..], 20u64);
     require_ok(entrance.found && entrance.index == 1u64);
-    let arrival: |cf|::OptIndex = |cf|::arrival_parameter(func, @all_params[..], @blocks[..], 30u64);
+    let arrival: |control_flow|::OptIndex = |control_flow|::arrival_parameter(function, @all_parameters[..], @blocks[..], 30u64);
     require_ok(arrival.found && arrival.index == 2u64);
     // Block 5 has place=40 at slice index 0, but row.position=1 -> must fail closed!
-    require_ok(!|cf|::arrival_parameter(func, @all_params[..], @blocks[..], 40u64).found);
+    require_ok(!|control_flow|::arrival_parameter(function, @all_parameters[..], @blocks[..], 40u64).found);
 
-    let funcs: [|cf|::AbstractFunctionRow; 1] = [func];
-    require_ok(|cf|::find_function_dense(@funcs[..], 1u64).found);
-    require_ok(!|cf|::find_function_dense(@funcs[..], 2u64).found);
+    let functions: [|control_flow|::AbstractFunctionRow; 1] = [function];
+    require_ok(|control_flow|::find_function_dense(@functions[..], 1u64).found);
+    require_ok(!|control_flow|::find_function_dense(@functions[..], 2u64).found);
 
-    let bindings: [|cf|::StructuralBindingRow; 2] = [
-        |cf|::StructuralBindingRow { parameter_place: 30u64, argument_place: 10u64 },
-        |cf|::StructuralBindingRow { parameter_place: 40u64, argument_place: 20u64 }
+    let bindings: [|control_flow|::StructuralBindingRow; 2] = [
+        |control_flow|::StructuralBindingRow { parameter_place: 30u64, argument_place: 10u64 },
+        |control_flow|::StructuralBindingRow { parameter_place: 40u64, argument_place: 20u64 }
     ];
-    let binding: |cf|::OptIndex = |cf|::structural_binding(@bindings[..], 40u64);
+    let binding: |control_flow|::OptIndex = |control_flow|::structural_binding(@bindings[..], 40u64);
     require_ok(binding.found && binding.index == 1u64);
 }
 
@@ -973,28 +1015,28 @@ public machine test_arrival_parameter_ownership_and_invalid_places(
         |calls|::StructuralParamRow { place: 50u64, position: 1u32, .. },
         empty
     ];
-    mutable blocks: [|cf|::AbstractBlockRow; 4] = [
-        |cf|::AbstractBlockRow { .. },
-        |cf|::AbstractBlockRow {
+    mutable blocks: [|control_flow|::AbstractBlockRow; 4] = [
+        |control_flow|::AbstractBlockRow { .. },
+        |control_flow|::AbstractBlockRow {
             block_id: 1u32,
             struct_params_start: 2u32,
             struct_params_len: 1u32,
             ..
         },
-        |cf|::AbstractBlockRow {
+        |control_flow|::AbstractBlockRow {
             block_id: 2u32,
             struct_params_start: 3u32,
             struct_params_len: 2u32,
             ..
         },
-        |cf|::AbstractBlockRow {
+        |control_flow|::AbstractBlockRow {
             block_id: 5u32,
             struct_params_start: 5u32,
             struct_params_len: 1u32,
             ..
         }
     ];
-    mutable function: |cf|::AbstractFunctionRow = |cf|::AbstractFunctionRow {
+    mutable function: |control_flow|::AbstractFunctionRow = |control_flow|::AbstractFunctionRow {
         machine_id: 1u64,
         entry_block_id: 1u32,
         struct_params_start: 1u32,
@@ -1002,42 +1044,42 @@ public machine test_arrival_parameter_ownership_and_invalid_places(
         blocks_start: 1u32,
         blocks_len: 3u32
     };
-    let parameter: |cf|::OptIndex = |cf|::arrival_parameter(function, @parameters[..], @blocks[..], 40u64);
+    let parameter: |control_flow|::OptIndex = |control_flow|::arrival_parameter(function, @parameters[..], @blocks[..], 40u64);
     require_ok(parameter.found && parameter.index == 4u64);
-    require_ok(!|cf|::arrival_parameter(function, @parameters[..], @blocks[..], 20u64).found);
-    require_ok(!|cf|::arrival_parameter(function, @parameters[..], @blocks[..], 50u64).found);
-    require_ok(!|cf|::arrival_parameter(function, @parameters[..], @blocks[..], 60u64).found);
+    require_ok(!|control_flow|::arrival_parameter(function, @parameters[..], @blocks[..], 20u64).found);
+    require_ok(!|control_flow|::arrival_parameter(function, @parameters[..], @blocks[..], 50u64).found);
+    require_ok(!|control_flow|::arrival_parameter(function, @parameters[..], @blocks[..], 60u64).found);
 
     // A second owner, a repeated place within a span, and a truncated
     // final span must all invalidate an earlier match.
     parameters[5] = first;
-    require_ok(!|cf|::arrival_parameter(function, @parameters[..], @blocks[..], 30u64).found);
+    require_ok(!|control_flow|::arrival_parameter(function, @parameters[..], @blocks[..], 30u64).found);
     parameters[5] = entrance;
-    require_ok(!|cf|::arrival_parameter(function, @parameters[..], @blocks[..], 10u64).found);
+    require_ok(!|control_flow|::arrival_parameter(function, @parameters[..], @blocks[..], 10u64).found);
     parameters[5] = empty;
     parameters[0] = entrance;
     function.struct_params_start = 0u32;
     function.struct_params_len = 2u32;
-    require_ok(!|cf|::arrival_parameter(function, @parameters[..], @blocks[..], 10u64).found);
+    require_ok(!|control_flow|::arrival_parameter(function, @parameters[..], @blocks[..], 10u64).found);
     function.struct_params_len = 1u32;
-    let at_start: |cf|::OptIndex = |cf|::arrival_parameter(function, @parameters[..], @blocks[..], 10u64);
+    let at_start: |control_flow|::OptIndex = |control_flow|::arrival_parameter(function, @parameters[..], @blocks[..], 10u64);
     require_ok(at_start.found && at_start.index == 0u64);
-    require_ok(!|cf|::arrival_parameter(function, @parameters[..], @blocks[..], 0u64).found);
+    require_ok(!|control_flow|::arrival_parameter(function, @parameters[..], @blocks[..], 0u64).found);
     require_ok(|calls|::structural_parameter_position(@parameters[..], 0u64) == 7u64);
     blocks[3].struct_params_len = 3u32;
-    require_ok(!|cf|::arrival_parameter(function, @parameters[..], @blocks[..], 10u64).found);
+    require_ok(!|control_flow|::arrival_parameter(function, @parameters[..], @blocks[..], 10u64).found);
     blocks[3].struct_params_len = 1u32;
     blocks[3].block_id = 0u32;
-    require_ok(!|cf|::arrival_parameter(function, @parameters[..], @blocks[..], 10u64).found);
+    require_ok(!|control_flow|::arrival_parameter(function, @parameters[..], @blocks[..], 10u64).found);
     function.blocks_len = 0u32;
     function.entry_block_id = 0u32;
-    require_ok(!|cf|::arrival_parameter(function, @parameters[..], @blocks[..], 10u64).found);
-    let invalid_bindings: [|cf|::StructuralBindingRow; 2] = [
-        |cf|::StructuralBindingRow { argument_place: 10u64, .. },
-        |cf|::StructuralBindingRow { parameter_place: 30u64, .. }
+    require_ok(!|control_flow|::arrival_parameter(function, @parameters[..], @blocks[..], 10u64).found);
+    let invalid_bindings: [|control_flow|::StructuralBindingRow; 2] = [
+        |control_flow|::StructuralBindingRow { argument_place: 10u64, .. },
+        |control_flow|::StructuralBindingRow { parameter_place: 30u64, .. }
     ];
-    require_ok(!|cf|::structural_binding(@invalid_bindings[..], 0u64).found);
-    require_ok(!|cf|::structural_binding(@invalid_bindings[..], 30u64).found);
+    require_ok(!|control_flow|::structural_binding(@invalid_bindings[..], 0u64).found);
+    require_ok(!|control_flow|::structural_binding(@invalid_bindings[..], 30u64).found);
 }
 
 public machine test_quotients(
@@ -1087,8 +1129,8 @@ public machine test_quotients(
             license_position: 0u32
         }
     ];
-    let call_args: [|quot|::CallArgRow; 1] = [|quot|::CallArgRow { place: 4u64, path_len: 0u64 }];
-    let call_ops: [|quot|::CallOpRow; 1] = [|quot|::CallOpRow { psi_operation: 50u64, is_call_structural: true, has_callee_machine: true, callee_machine: 2u64, args_start: 0u64, args_len: 1u64, has_structural_result: true, structural_result_place: 5u64 }];
+    let call_arguments: [|quot|::CallArgRow; 1] = [|quot|::CallArgRow { place: 4u64, path_len: 0u64 }];
+    let call_operations: [|quot|::CallOpRow; 1] = [|quot|::CallOpRow { psi_operation: 50u64, is_call_structural: true, has_callee_machine: true, callee_machine: 2u64, args_start: 0u64, args_len: 1u64, has_structural_result: true, structural_result_place: 5u64 }];
     let res_mint: |quot|::QuotientResultSummary = |quot|::QuotientResultSummary {
         place: 2u64,
         structural_type: 20u64,
@@ -1107,7 +1149,7 @@ public machine test_quotients(
         projected_qualification_count: 0u32,
         qualification_establishment_count: 0u32
     };
-    let res_out: |quot|::QuotientResultSummary = |quot|::QuotientResultSummary {
+    let quotient_result: |quot|::QuotientResultSummary = |quot|::QuotientResultSummary {
         place: 6u64,
         structural_type: 20u64,
         multiplicity: |quot|::MULT_UNRESTRICTED,
@@ -1126,10 +1168,10 @@ public machine test_quotients(
         qualification_establishment_count: 0u32
     };
 
-    require_ok(|quot|::licensed_copy(@adapts[..], @reps[..], @qops[..], 1u64, 100u64, 1u64, 10u64, res_mint, @call_ops[..], @call_args[..]));
-    require_ok(|quot|::licensed_copy(@adapts[..], @reps[..], @qops[..], 1u64, 101u64, 3u64, 20u64, res_in, @call_ops[..], @call_args[..]));
-    require_ok(|quot|::licensed_copy(@adapts[..], @reps[..], @qops[..], 1u64, 102u64, 5u64, 10u64, res_out, @call_ops[..], @call_args[..]));
-    require_ok(!|quot|::licensed_copy(@adapts[..], @reps[..], @qops[..], 1u64, 100u64, 1u64, 10u64, res_affine, @call_ops[..], @call_args[..]));
+    require_ok(|quot|::licensed_copy(@adapts[..], @reps[..], @qops[..], 1u64, 100u64, 1u64, 10u64, res_mint, @call_operations[..], @call_arguments[..]));
+    require_ok(|quot|::licensed_copy(@adapts[..], @reps[..], @qops[..], 1u64, 101u64, 3u64, 20u64, res_in, @call_operations[..], @call_arguments[..]));
+    require_ok(|quot|::licensed_copy(@adapts[..], @reps[..], @qops[..], 1u64, 102u64, 5u64, 10u64, quotient_result, @call_operations[..], @call_arguments[..]));
+    require_ok(!|quot|::licensed_copy(@adapts[..], @reps[..], @qops[..], 1u64, 100u64, 1u64, 10u64, res_affine, @call_operations[..], @call_arguments[..]));
 }
 
 public machine test_publication_synchronizes_with_rmw_chain_fences_and_cycles(
@@ -1145,75 +1187,75 @@ public machine test_publication_synchronizes_with_rmw_chain_fences_and_cycles(
     //   op 40: NoOrdering store reading from 20 (breaks sequence)
     //   op 50: NoOrdering load reading from 40 with receive fence -> does NOT sync with 10, DOES NOT sync with 40 (no publish fence)
     //   op 60 & 61: cycle of NoOrdering RMWs -> terminates cleanly with false!
-    let trace: [|ac|::PublicationTraceRow; 7] = [
-        |ac|::PublicationTraceRow {
+    let trace: [|atomic_coherence|::PublicationTraceRow; 7] = [
+        |atomic_coherence|::PublicationTraceRow {
             operation_id: 10u32,
-            event_kind: |ac|::PUB_EVENT_STORE,
-            ordering: |ac|::ORDER_NO_ORDERING,
+            event_kind: |atomic_coherence|::PUB_EVENT_STORE,
+            ordering: |atomic_coherence|::ORDER_NO_ORDERING,
             location_id: 1u32,
             reads_from: 0u32,
             preceded_by_publish_fence: true,
             followed_by_receive_fence: false
         },
-        |ac|::PublicationTraceRow {
+        |atomic_coherence|::PublicationTraceRow {
             operation_id: 20u32,
-            event_kind: |ac|::PUB_EVENT_RMW,
-            ordering: |ac|::ORDER_NO_ORDERING,
+            event_kind: |atomic_coherence|::PUB_EVENT_RMW,
+            ordering: |atomic_coherence|::ORDER_NO_ORDERING,
             location_id: 1u32,
             reads_from: 10u32,
             preceded_by_publish_fence: false,
             followed_by_receive_fence: false
         },
-        |ac|::PublicationTraceRow {
+        |atomic_coherence|::PublicationTraceRow {
             operation_id: 30u32,
-            event_kind: |ac|::PUB_EVENT_LOAD,
-            ordering: |ac|::ORDER_RECEIVE,
+            event_kind: |atomic_coherence|::PUB_EVENT_LOAD,
+            ordering: |atomic_coherence|::ORDER_RECEIVE,
             location_id: 1u32,
             reads_from: 20u32,
             preceded_by_publish_fence: false,
             followed_by_receive_fence: false
         },
-        |ac|::PublicationTraceRow {
+        |atomic_coherence|::PublicationTraceRow {
             operation_id: 40u32,
-            event_kind: |ac|::PUB_EVENT_STORE,
-            ordering: |ac|::ORDER_NO_ORDERING,
+            event_kind: |atomic_coherence|::PUB_EVENT_STORE,
+            ordering: |atomic_coherence|::ORDER_NO_ORDERING,
             location_id: 1u32,
             reads_from: 20u32,
             preceded_by_publish_fence: false,
             followed_by_receive_fence: false
         },
-        |ac|::PublicationTraceRow {
+        |atomic_coherence|::PublicationTraceRow {
             operation_id: 50u32,
-            event_kind: |ac|::PUB_EVENT_LOAD,
-            ordering: |ac|::ORDER_NO_ORDERING,
+            event_kind: |atomic_coherence|::PUB_EVENT_LOAD,
+            ordering: |atomic_coherence|::ORDER_NO_ORDERING,
             location_id: 1u32,
             reads_from: 40u32,
             preceded_by_publish_fence: false,
             followed_by_receive_fence: true
         },
-        |ac|::PublicationTraceRow {
+        |atomic_coherence|::PublicationTraceRow {
             operation_id: 60u32,
-            event_kind: |ac|::PUB_EVENT_RMW,
-            ordering: |ac|::ORDER_NO_ORDERING,
+            event_kind: |atomic_coherence|::PUB_EVENT_RMW,
+            ordering: |atomic_coherence|::ORDER_NO_ORDERING,
             location_id: 1u32,
             reads_from: 61u32,
             preceded_by_publish_fence: false,
             followed_by_receive_fence: false
         },
-        |ac|::PublicationTraceRow {
+        |atomic_coherence|::PublicationTraceRow {
             operation_id: 61u32,
-            event_kind: |ac|::PUB_EVENT_RMW,
-            ordering: |ac|::ORDER_RECEIVE,
+            event_kind: |atomic_coherence|::PUB_EVENT_RMW,
+            ordering: |atomic_coherence|::ORDER_RECEIVE,
             location_id: 1u32,
             reads_from: 60u32,
             preceded_by_publish_fence: false,
             followed_by_receive_fence: false
         }
     ];
-    require_ok(|ac|::publication_synchronizes_with(@trace[..], 7u64, 10u32, 30u32));
-    require_ok(!|ac|::publication_synchronizes_with(@trace[..], 7u64, 10u32, 50u32));
-    require_ok(!|ac|::publication_synchronizes_with(@trace[..], 7u64, 40u32, 50u32));
-    require_ok(!|ac|::publication_synchronizes_with(@trace[..], 7u64, 10u32, 61u32));
+    require_ok(|atomic_coherence|::publication_synchronizes_with(@trace[..], 7u64, 10u32, 30u32));
+    require_ok(!|atomic_coherence|::publication_synchronizes_with(@trace[..], 7u64, 10u32, 50u32));
+    require_ok(!|atomic_coherence|::publication_synchronizes_with(@trace[..], 7u64, 40u32, 50u32));
+    require_ok(!|atomic_coherence|::publication_synchronizes_with(@trace[..], 7u64, 10u32, 61u32));
 }
 
 public machine test_publication_synchronizes_with_long_traces(
@@ -1222,43 +1264,43 @@ public machine test_publication_synchronizes_with_long_traces(
     satisfies AbstractOperationsTests::run
     crashes? Trap
 {
-    mutable trace: [|ac|::PublicationTraceRow; 140];
+    mutable trace: [|atomic_coherence|::PublicationTraceRow; 140];
     fill_trace(@mutable trace[..], 0u64);
-    require_ok(|ac|::publication_synchronizes_with(@trace[..], 140u64, 130u32, 140u32));
-    require_ok(!|ac|::publication_synchronizes_with(@trace[..], 140u64, 1u32, 140u32));
-    trace[129].event_kind = |ac|::PUB_EVENT_RMW;
-    trace[129].ordering = |ac|::ORDER_NO_ORDERING;
+    require_ok(|atomic_coherence|::publication_synchronizes_with(@trace[..], 140u64, 130u32, 140u32));
+    require_ok(!|atomic_coherence|::publication_synchronizes_with(@trace[..], 140u64, 1u32, 140u32));
+    trace[129].event_kind = |atomic_coherence|::PUB_EVENT_RMW;
+    trace[129].ordering = |atomic_coherence|::ORDER_NO_ORDERING;
     trace[129].reads_from = 129u32;
-    require_ok(|ac|::publication_synchronizes_with(@trace[..], 140u64, 1u32, 140u32));
-    require_ok(!|ac|::publication_synchronizes_with(@trace[..], 139u64, 1u32, 140u32));
+    require_ok(|atomic_coherence|::publication_synchronizes_with(@trace[..], 140u64, 1u32, 140u32));
+    require_ok(!|atomic_coherence|::publication_synchronizes_with(@trace[..], 139u64, 1u32, 140u32));
     trace[134].reads_from = 136u32;
-    require_ok(!|ac|::publication_synchronizes_with(@trace[..], 140u64, 1u32, 140u32));
+    require_ok(!|atomic_coherence|::publication_synchronizes_with(@trace[..], 140u64, 1u32, 140u32));
     trace[134].reads_from = 134u32;
-    let first: |ac|::PublicationTraceRow = trace[0];
+    let first: |atomic_coherence|::PublicationTraceRow = trace[0];
     trace[0] = trace[139];
     trace[139] = first;
-    require_ok(|ac|::publication_synchronizes_with(@trace[..], 140u64, 1u32, 140u32));
+    require_ok(|atomic_coherence|::publication_synchronizes_with(@trace[..], 140u64, 1u32, 140u32));
     trace[138].reads_from = 139u32;
-    require_ok(!|ac|::publication_synchronizes_with(@trace[..], 140u64, 1u32, 140u32));
+    require_ok(!|atomic_coherence|::publication_synchronizes_with(@trace[..], 140u64, 1u32, 140u32));
 
-    let duplicate: |ac|::PublicationTraceRow = |ac|::PublicationTraceRow {
+    let duplicate: |atomic_coherence|::PublicationTraceRow = |atomic_coherence|::PublicationTraceRow {
         operation_id: 1u32,
         location_id: 1u32,
-        event_kind: |ac|::PUB_EVENT_RMW,
+        event_kind: |atomic_coherence|::PUB_EVENT_RMW,
         ..
     };
     trace[0].reads_from = 1u32;
-    let sorted: [|ac|::PublicationTraceRow; 3] = [first, duplicate, trace[0]];
-    let unordered: [|ac|::PublicationTraceRow; 3] = [trace[0], first, duplicate];
-    let reversed: [|ac|::PublicationTraceRow; 3] = [trace[0], duplicate, first];
-    require_ok(|ac|::publication_synchronizes_with(@sorted[..], 3u64, 1u32, 140u32));
-    require_ok(|ac|::publication_synchronizes_with(@unordered[..], 3u64, 1u32, 140u32));
-    require_ok(!|ac|::publication_synchronizes_with(@reversed[..], 3u64, 1u32, 140u32));
-    require_ok(!|ac|::publication_synchronizes_with(@sorted[..], 3u64, 0u32, 140u32));
-    require_ok(!|ac|::publication_synchronizes_with(@sorted[..], 3u64, 1u32, 0u32));
+    let sorted: [|atomic_coherence|::PublicationTraceRow; 3] = [first, duplicate, trace[0]];
+    let unordered: [|atomic_coherence|::PublicationTraceRow; 3] = [trace[0], first, duplicate];
+    let reversed: [|atomic_coherence|::PublicationTraceRow; 3] = [trace[0], duplicate, first];
+    require_ok(|atomic_coherence|::publication_synchronizes_with(@sorted[..], 3u64, 1u32, 140u32));
+    require_ok(|atomic_coherence|::publication_synchronizes_with(@unordered[..], 3u64, 1u32, 140u32));
+    require_ok(!|atomic_coherence|::publication_synchronizes_with(@reversed[..], 3u64, 1u32, 140u32));
+    require_ok(!|atomic_coherence|::publication_synchronizes_with(@sorted[..], 3u64, 0u32, 140u32));
+    require_ok(!|atomic_coherence|::publication_synchronizes_with(@sorted[..], 3u64, 1u32, 0u32));
 
     machine fill_trace(
-        trace: @mutable [|ac|::PublicationTraceRow],
+        trace: @mutable [|atomic_coherence|::PublicationTraceRow],
         index: u64
     )
         requires index <= 140u64 && 140u64 <= trace.length
@@ -1269,23 +1311,23 @@ public machine test_publication_synchronizes_with_long_traces(
                 let operation: u32 = (index + 1u64) as u32;
                 trace[index] = match index == 0u64 || index == 129u64 {
                     true ->
-                        |ac|::PublicationTraceRow {
+                        |atomic_coherence|::PublicationTraceRow {
                             operation_id: operation,
-                            event_kind: |ac|::PUB_EVENT_STORE,
-                            ordering: |ac|::ORDER_PUBLISH,
+                            event_kind: |atomic_coherence|::PUB_EVENT_STORE,
+                            ordering: |atomic_coherence|::ORDER_PUBLISH,
                             location_id: 1u32,
                             ..
                         },
                     _ ->
-                        |ac|::PublicationTraceRow {
+                        |atomic_coherence|::PublicationTraceRow {
                             operation_id: operation,
                             event_kind: match index == 139u64 {
-                                true -> |ac|::PUB_EVENT_LOAD,
-                                _ -> |ac|::PUB_EVENT_RMW
+                                true -> |atomic_coherence|::PUB_EVENT_LOAD,
+                                _ -> |atomic_coherence|::PUB_EVENT_RMW
                             },
                             ordering: match index == 139u64 {
-                                true -> |ac|::ORDER_RECEIVE,
-                                _ -> |ac|::ORDER_NO_ORDERING
+                                true -> |atomic_coherence|::ORDER_RECEIVE,
+                                _ -> |atomic_coherence|::ORDER_NO_ORDERING
                             },
                             location_id: 1u32,
                             reads_from: index as u32,
@@ -1306,12 +1348,12 @@ public machine test_sort_dedup_reaching_writes_heapsort(
     crashes? Trap
 {
     fill_unsorted_writes(@mutable bufs.reached[..], 0u64);
-    let unique_count: u64 = |ac|::sort_dedup_writes(@mutable bufs.reached[..], 32u64);
+    let unique_count: u64 = |atomic_coherence|::sort_dedup_writes(@mutable bufs.reached[..], 32u64);
     require_ok(unique_count == 8u64);
     verify_sorted_writes(@bufs.reached[..], 0u64, 8u64);
 
     machine fill_unsorted_writes(
-        buffer: @mutable [|ac|::ReachingWrite],
+        buffer: @mutable [|atomic_coherence|::ReachingWrite],
         slot_index: u64
     )
         requires slot_index <= 32u64 && 32u64 <= buffer.length
@@ -1321,8 +1363,8 @@ public machine test_sort_dedup_reaching_writes_heapsort(
             false -> {},
             true -> {
                 let rev_id: u32 = (7u64 - (slot_index & 7u64)) as u32;
-                buffer[slot_index] = |ac|::ReachingWrite {
-                    kind: |ac|::WRITE_ATOMIC,
+                buffer[slot_index] = |atomic_coherence|::ReachingWrite {
+                    kind: |atomic_coherence|::WRITE_ATOMIC,
                     block_or_op: rev_id,
                     position: rev_id * 2u32
                 };
@@ -1332,7 +1374,7 @@ public machine test_sort_dedup_reaching_writes_heapsort(
     }
 
     machine verify_sorted_writes(
-        buffer: @[|ac|::ReachingWrite],
+        buffer: @[|atomic_coherence|::ReachingWrite],
         slot_index: u64,
         limit: u64
     )
@@ -1344,8 +1386,8 @@ public machine test_sort_dedup_reaching_writes_heapsort(
             false -> {},
             true -> {
                 let expected_id: u32 = slot_index as u32;
-                let row: |ac|::ReachingWrite = buffer[slot_index];
-                require_ok(row.kind == |ac|::WRITE_ATOMIC && row.block_or_op == expected_id && row.position == expected_id * 2u32);
+                let row: |atomic_coherence|::ReachingWrite = buffer[slot_index];
+                require_ok(row.kind == |atomic_coherence|::WRITE_ATOMIC && row.block_or_op == expected_id && row.position == expected_id * 2u32);
                 verify_sorted_writes(buffer, slot_index + 1u64, limit)
             }
         };
@@ -1353,7 +1395,7 @@ public machine test_sort_dedup_reaching_writes_heapsort(
 }
 
 machine check_single_mutation(
-    operation: |sm|::MutationOperationDescriptor,
+    operation: |storage_mutations|::MutationOperationDescriptor,
     expected_place: u64,
     expected_start: u64,
     expected_count: u64,
@@ -1361,12 +1403,12 @@ machine check_single_mutation(
 )
     crashes? Trap
 {
-    let empty_args: [|sm|::StructuralArgumentDescriptor; 0] = [];
-    let mutation: |sm|::StorageMutation = |sm|::next_storage_mutation(@operation, @empty_args[..], 0u64);
+    let empty_arguments: [|storage_mutations|::StructuralArgumentDescriptor; 0] = [];
+    let mutation: |storage_mutations|::StorageMutation = |storage_mutations|::next_storage_mutation(@operation, @empty_arguments[..], 0u64);
     require_ok(mutation.place_id == expected_place && mutation.field_id == expected_field);
     require_ok(mutation.segment_start == expected_start && mutation.segment_count == expected_count);
     require_ok((mutation.resume_at != 0u64) == (expected_place != 0u64));
-    let end: |sm|::StorageMutation = |sm|::next_storage_mutation(@operation, @empty_args[..], mutation.resume_at);
+    let end: |storage_mutations|::StorageMutation = |storage_mutations|::next_storage_mutation(@operation, @empty_arguments[..], mutation.resume_at);
     require_ok(end.resume_at == 0u64 && end.place_id == 0u64);
 }
 
@@ -1376,8 +1418,8 @@ public machine test_storage_mutations_inventory_and_carrier_conflicts(
     satisfies AbstractOperationsTests::run
     crashes? Trap
 {
-    mutable atomic: |sm|::MutationOperationDescriptor = |sm|::MutationOperationDescriptor {
-        op_kind: |sm|::OP_ATOMIC_EVENT,
+    mutable atomic: |storage_mutations|::MutationOperationDescriptor = |storage_mutations|::MutationOperationDescriptor {
+        op_kind: |storage_mutations|::OP_ATOMIC_EVENT,
         joins_modification_order: true,
         primary_place_id: 10u64,
         primary_segment_count: 2u64,
@@ -1390,21 +1432,21 @@ public machine test_storage_mutations_inventory_and_carrier_conflicts(
     atomic.primary_place_id = 0u64;
     check_single_mutation(atomic, 0u64, 0u64, 0u64, 0u64);
 
-    mutable reference: |sm|::MutationOperationDescriptor = |sm|::MutationOperationDescriptor {
-        op_kind: |sm|::OP_ESTABLISH_REFERENCE,
+    mutable reference: |storage_mutations|::MutationOperationDescriptor = |storage_mutations|::MutationOperationDescriptor {
+        op_kind: |storage_mutations|::OP_ESTABLISH_REFERENCE,
         primary_place_id: 12u64,
-        primary_access: |sm|::ACCESS_SHARED_BORROW,
+        primary_access: |storage_mutations|::ACCESS_SHARED_BORROW,
         primary_segment_start: 1u64,
         primary_segment_count: 1u64,
         ..
     };
     check_single_mutation(reference, 0u64, 0u64, 0u64, 0u64);
-    reference.op_kind = |sm|::OP_ESTABLISH_ACCESS_REFERENCE;
-    reference.primary_access = |sm|::ACCESS_WRITE_ONLY_BORROW;
+    reference.op_kind = |storage_mutations|::OP_ESTABLISH_ACCESS_REFERENCE;
+    reference.primary_access = |storage_mutations|::ACCESS_WRITE_ONLY_BORROW;
     check_single_mutation(reference, 12u64, 1u64, 1u64, 0u64);
 
-    mutable store: |sm|::MutationOperationDescriptor = |sm|::MutationOperationDescriptor {
-        op_kind: |sm|::OP_STRUCTURAL_SCALAR_FIELD_STORE,
+    mutable store: |storage_mutations|::MutationOperationDescriptor = |storage_mutations|::MutationOperationDescriptor {
+        op_kind: |storage_mutations|::OP_STRUCTURAL_SCALAR_FIELD_STORE,
         primary_place_id: 15u64,
         primary_segment_start: 2u64,
         primary_segment_count: 1u64,
@@ -1412,53 +1454,56 @@ public machine test_storage_mutations_inventory_and_carrier_conflicts(
         ..
     };
     check_single_mutation(store, 15u64, 2u64, 1u64, 42u64);
-    store.op_kind = |sm|::OP_PRIMITIVE_LOCAL_STORE;
+    store.op_kind = |storage_mutations|::OP_PRIMITIVE_LOCAL_STORE;
     check_single_mutation(store, 15u64, 0u64, 0u64, 0u64);
-    store.op_kind = |sm|::OP_MOVE_STRUCTURAL_FIELD;
+    store.op_kind = |storage_mutations|::OP_MOVE_STRUCTURAL_FIELD;
     check_single_mutation(store, 15u64, 2u64, 1u64, 42u64);
     store.field_id = 0u64;
     check_single_mutation(store, 15u64, 2u64, 1u64, 0u64);
 
-    let call_args: [|sm|::StructuralArgumentDescriptor; 4] = [
-        |sm|::StructuralArgumentDescriptor {
+    let call_arguments: [|storage_mutations|::StructuralArgumentDescriptor; 4] = [
+        |storage_mutations|::StructuralArgumentDescriptor {
             place_id: 1u64,
-            access: |sm|::ACCESS_OWNED,
+            access: |storage_mutations|::ACCESS_OWNED,
             segment_start: 0u64,
             segment_count: 0u64
         },
-        |sm|::StructuralArgumentDescriptor {
+        |storage_mutations|::StructuralArgumentDescriptor {
             place_id: 2u64,
-            access: |sm|::ACCESS_MUTABLE_BORROW,
+            access: |storage_mutations|::ACCESS_MUTABLE_BORROW,
             segment_start: 0u64,
             segment_count: 1u64
         },
-        |sm|::StructuralArgumentDescriptor {
+        |storage_mutations|::StructuralArgumentDescriptor {
             place_id: 3u64,
-            access: |sm|::ACCESS_SHARED_BORROW,
+            access: |storage_mutations|::ACCESS_SHARED_BORROW,
             segment_start: 0u64,
             segment_count: 0u64
         },
-        |sm|::StructuralArgumentDescriptor {
+        |storage_mutations|::StructuralArgumentDescriptor {
             place_id: 4u64,
-            access: |sm|::ACCESS_WRITE_ONLY_BORROW,
+            access: |storage_mutations|::ACCESS_WRITE_ONLY_BORROW,
             segment_start: 2u64,
             segment_count: 1u64
         }
     ];
-    let call_op: |sm|::MutationOperationDescriptor = |sm|::MutationOperationDescriptor { op_kind: |sm|::OP_INVOCATION_OTHER, .. };
-    let first: |sm|::StorageMutation = |sm|::next_storage_mutation(@call_op, @call_args[..], 0u64);
+    let call_operation: |storage_mutations|::MutationOperationDescriptor = |storage_mutations|::MutationOperationDescriptor {
+        op_kind: |storage_mutations|::OP_INVOCATION_OTHER,
+        ..
+    };
+    let first: |storage_mutations|::StorageMutation = |storage_mutations|::next_storage_mutation(@call_operation, @call_arguments[..], 0u64);
     require_ok(first.place_id == 2u64 && first.segment_start == 0u64 && first.segment_count == 1u64 && first.field_id == 0u64);
     require_ok(first.resume_at == 2u64);
-    let last: |sm|::StorageMutation = |sm|::next_storage_mutation(@call_op, @call_args[..], first.resume_at);
+    let last: |storage_mutations|::StorageMutation = |storage_mutations|::next_storage_mutation(@call_operation, @call_arguments[..], first.resume_at);
     require_ok(last.place_id == 4u64 && last.segment_start == 2u64 && last.segment_count == 1u64 && last.field_id == 0u64);
     require_ok(last.resume_at == 4u64);
-    let end: |sm|::StorageMutation = |sm|::next_storage_mutation(@call_op, @call_args[..], last.resume_at);
+    let end: |storage_mutations|::StorageMutation = |storage_mutations|::next_storage_mutation(@call_operation, @call_arguments[..], last.resume_at);
     require_ok(end.resume_at == 0u64 && end.place_id == 0u64);
 
     // The neighboring write-only borrow belongs to a different invocation.
-    let only: |sm|::StorageMutation = |sm|::next_storage_mutation(@call_op, @call_args[1..3], 0u64);
+    let only: |storage_mutations|::StorageMutation = |storage_mutations|::next_storage_mutation(@call_operation, @call_arguments[1..3], 0u64);
     require_ok(only.place_id == 2u64);
-    let exhausted: |sm|::StorageMutation = |sm|::next_storage_mutation(@call_op, @call_args[1..3], only.resume_at);
+    let exhausted: |storage_mutations|::StorageMutation = |storage_mutations|::next_storage_mutation(@call_operation, @call_arguments[1..3], only.resume_at);
     require_ok(exhausted.resume_at == 0u64 && exhausted.place_id == 0u64);
 
     // Distinct sibling fields or fixed indices are disjoint. A runtime
@@ -1470,42 +1515,78 @@ public machine test_storage_mutations_inventory_and_carrier_conflicts(
     //   [6..8]: Field(1), RuntimeIndex(0)
     //   [8..10]: Field(1), Referent
     //   [10..12]: RuntimeIndex(0), Field(2)
-    let segments: [|sm|::CarrierSegment; 12] = [
-        |sm|::CarrierSegment { kind: |sm|::SEGMENT_FIELD, payload: 1u64 },
-        |sm|::CarrierSegment { kind: |sm|::SEGMENT_FIXED_INDEX, payload: 0u64 },
-        |sm|::CarrierSegment { kind: |sm|::SEGMENT_FIELD, payload: 2u64 },
-        |sm|::CarrierSegment { kind: |sm|::SEGMENT_FIXED_INDEX, payload: 0u64 },
-        |sm|::CarrierSegment { kind: |sm|::SEGMENT_FIELD, payload: 1u64 },
-        |sm|::CarrierSegment { kind: |sm|::SEGMENT_FIXED_INDEX, payload: 1u64 },
-        |sm|::CarrierSegment { kind: |sm|::SEGMENT_FIELD, payload: 1u64 },
-        |sm|::CarrierSegment { kind: |sm|::SEGMENT_RUNTIME_INDEX, payload: 0u64 },
-        |sm|::CarrierSegment { kind: |sm|::SEGMENT_FIELD, payload: 1u64 },
-        |sm|::CarrierSegment { kind: |sm|::SEGMENT_REFERENT, payload: 0u64 },
-        |sm|::CarrierSegment { kind: |sm|::SEGMENT_RUNTIME_INDEX, payload: 0u64 },
-        |sm|::CarrierSegment { kind: |sm|::SEGMENT_FIELD, payload: 2u64 }
+    let segments: [|storage_mutations|::CarrierSegment; 12] = [
+        |storage_mutations|::CarrierSegment { kind: |storage_mutations|::SEGMENT_FIELD, payload: 1u64 },
+        |storage_mutations|::CarrierSegment {
+            kind: |storage_mutations|::SEGMENT_FIXED_INDEX,
+            payload: 0u64
+        },
+        |storage_mutations|::CarrierSegment { kind: |storage_mutations|::SEGMENT_FIELD, payload: 2u64 },
+        |storage_mutations|::CarrierSegment {
+            kind: |storage_mutations|::SEGMENT_FIXED_INDEX,
+            payload: 0u64
+        },
+        |storage_mutations|::CarrierSegment { kind: |storage_mutations|::SEGMENT_FIELD, payload: 1u64 },
+        |storage_mutations|::CarrierSegment {
+            kind: |storage_mutations|::SEGMENT_FIXED_INDEX,
+            payload: 1u64
+        },
+        |storage_mutations|::CarrierSegment { kind: |storage_mutations|::SEGMENT_FIELD, payload: 1u64 },
+        |storage_mutations|::CarrierSegment {
+            kind: |storage_mutations|::SEGMENT_RUNTIME_INDEX,
+            payload: 0u64
+        },
+        |storage_mutations|::CarrierSegment { kind: |storage_mutations|::SEGMENT_FIELD, payload: 1u64 },
+        |storage_mutations|::CarrierSegment { kind: |storage_mutations|::SEGMENT_REFERENT, payload: 0u64 },
+        |storage_mutations|::CarrierSegment {
+            kind: |storage_mutations|::SEGMENT_RUNTIME_INDEX,
+            payload: 0u64
+        },
+        |storage_mutations|::CarrierSegment { kind: |storage_mutations|::SEGMENT_FIELD, payload: 2u64 }
     ];
     // Distinct fields: disjoint for StructuralScalarFieldStore, conservative true for ByteSequenceWrite.
-    require_ok(!|sm|::same_root_mutation_invalidates_location(|sm|::OP_STRUCTURAL_SCALAR_FIELD_STORE, @segments[..], 0u64, 2u64, 2u64, 2u64));
-    require_ok(|sm|::same_root_mutation_invalidates_location(|sm|::OP_BYTE_SEQUENCE_WRITE, @segments[..], 0u64, 2u64, 2u64, 2u64));
+    require_ok(!|storage_mutations|::same_root_mutation_invalidates_location(
+        |storage_mutations|::OP_STRUCTURAL_SCALAR_FIELD_STORE,
+        @segments[..],
+        0u64,
+        2u64,
+        2u64,
+        2u64
+    ));
+    require_ok(|storage_mutations|::same_root_mutation_invalidates_location(|storage_mutations|::OP_BYTE_SEQUENCE_WRITE, @segments[..], 0u64, 2u64, 2u64, 2u64));
     // Same field, distinct fixed indices: disjoint.
-    require_ok(!|sm|::same_root_mutation_invalidates_location(|sm|::OP_ATOMIC_EVENT, @segments[..], 0u64, 2u64, 4u64, 2u64));
+    require_ok(!|storage_mutations|::same_root_mutation_invalidates_location(|storage_mutations|::OP_ATOMIC_EVENT, @segments[..], 0u64, 2u64, 4u64, 2u64));
     // Same field, fixed index vs runtime index: conflicts.
-    require_ok(|sm|::same_root_mutation_invalidates_location(|sm|::OP_STRUCTURAL_SCALAR_FIELD_STORE, @segments[..], 0u64, 2u64, 6u64, 2u64));
+    require_ok(|storage_mutations|::same_root_mutation_invalidates_location(
+        |storage_mutations|::OP_STRUCTURAL_SCALAR_FIELD_STORE,
+        @segments[..],
+        0u64,
+        2u64,
+        6u64,
+        2u64
+    ));
     // Referent segment always conflicts even if sibling field differs.
-    require_ok(|sm|::same_root_mutation_invalidates_location(|sm|::OP_STRUCTURAL_SCALAR_FIELD_STORE, @segments[..], 2u64, 2u64, 8u64, 2u64));
+    require_ok(|storage_mutations|::same_root_mutation_invalidates_location(
+        |storage_mutations|::OP_STRUCTURAL_SCALAR_FIELD_STORE,
+        @segments[..],
+        2u64,
+        2u64,
+        8u64,
+        2u64
+    ));
     // A fixed/runtime pair allows a later field to separate the paths.
     // Extending either path through a referent restores possible overlap.
-    require_ok(!|sm|::same_root_mutation_invalidates_location(|sm|::OP_ATOMIC_EVENT, @segments[..], 1u64, 2u64, 7u64, 2u64));
-    require_ok(!|sm|::same_root_mutation_invalidates_location(|sm|::OP_ATOMIC_EVENT, @segments[..], 7u64, 2u64, 1u64, 2u64));
-    require_ok(|sm|::same_root_mutation_invalidates_location(|sm|::OP_ATOMIC_EVENT, @segments[..], 1u64, 2u64, 7u64, 3u64));
-    require_ok(|sm|::same_root_mutation_invalidates_location(|sm|::OP_ATOMIC_EVENT, @segments[..], 7u64, 3u64, 1u64, 2u64));
+    require_ok(!|storage_mutations|::same_root_mutation_invalidates_location(|storage_mutations|::OP_ATOMIC_EVENT, @segments[..], 1u64, 2u64, 7u64, 2u64));
+    require_ok(!|storage_mutations|::same_root_mutation_invalidates_location(|storage_mutations|::OP_ATOMIC_EVENT, @segments[..], 7u64, 2u64, 1u64, 2u64));
+    require_ok(|storage_mutations|::same_root_mutation_invalidates_location(|storage_mutations|::OP_ATOMIC_EVENT, @segments[..], 1u64, 2u64, 7u64, 3u64));
+    require_ok(|storage_mutations|::same_root_mutation_invalidates_location(|storage_mutations|::OP_ATOMIC_EVENT, @segments[..], 7u64, 3u64, 1u64, 2u64));
     // Two runtime indices, a proper prefix, or an empty path cannot prove separation.
-    require_ok(|sm|::same_root_mutation_invalidates_location(|sm|::OP_ATOMIC_EVENT, @segments[..], 10u64, 2u64, 7u64, 2u64));
-    require_ok(|sm|::same_root_mutation_invalidates_location(|sm|::OP_ATOMIC_EVENT, @segments[..], 1u64, 2u64, 1u64, 1u64));
-    require_ok(|sm|::same_root_mutation_invalidates_location(|sm|::OP_ATOMIC_EVENT, @segments[..], 1u64, 2u64, 12u64, 0u64));
+    require_ok(|storage_mutations|::same_root_mutation_invalidates_location(|storage_mutations|::OP_ATOMIC_EVENT, @segments[..], 10u64, 2u64, 7u64, 2u64));
+    require_ok(|storage_mutations|::same_root_mutation_invalidates_location(|storage_mutations|::OP_ATOMIC_EVENT, @segments[..], 1u64, 2u64, 1u64, 1u64));
+    require_ok(|storage_mutations|::same_root_mutation_invalidates_location(|storage_mutations|::OP_ATOMIC_EVENT, @segments[..], 1u64, 2u64, 12u64, 0u64));
     // Invalid spans conservatively invalidate the location.
-    require_ok(|sm|::same_root_mutation_invalidates_location(|sm|::OP_ATOMIC_EVENT, @segments[..], 13u64, 0u64, 0u64, 2u64));
-    require_ok(|sm|::same_root_mutation_invalidates_location(|sm|::OP_ATOMIC_EVENT, @segments[..], 0u64, 2u64, 11u64, 2u64));
+    require_ok(|storage_mutations|::same_root_mutation_invalidates_location(|storage_mutations|::OP_ATOMIC_EVENT, @segments[..], 13u64, 0u64, 0u64, 2u64));
+    require_ok(|storage_mutations|::same_root_mutation_invalidates_location(|storage_mutations|::OP_ATOMIC_EVENT, @segments[..], 0u64, 2u64, 11u64, 2u64));
     bufs.visited_block[0u64] = false;
 }
 
@@ -1515,13 +1596,28 @@ public machine test_integer_result_types(
     satisfies AbstractOperationsTests::run
     crashes? Trap
 {
-    require_ok(!|ir|::is_integer(|ir|::SCALAR_TYPE_UNIT) && !|ir|::is_integer(|ir|::SCALAR_TYPE_BOOL));
-    require_ok(!|ir|::is_integer(|ir|::integer_type(0, true)) && !|ir|::is_integer(|ir|::integer_type(65, false)));
-    require_ok(!|ir|::signed_integer(|ir|::SCALAR_TYPE_INVALID) && |ir|::integer_bits(130) == 0);
-    require_ok(|ir|::integer_type(8, true) == |ir|::SCALAR_TYPE_I8 && |ir|::integer_type(8, false) == |ir|::SCALAR_TYPE_U8);
-    require_ok(|ir|::integer_type(16, true) == |ir|::SCALAR_TYPE_I16 && |ir|::integer_type(16, false) == |ir|::SCALAR_TYPE_U16);
-    require_ok(|ir|::integer_type(32, true) == |ir|::SCALAR_TYPE_I32 && |ir|::integer_type(32, false) == |ir|::SCALAR_TYPE_U32);
-    require_ok(|ir|::integer_type(64, true) == |ir|::SCALAR_TYPE_I64 && |ir|::integer_type(64, false) == |ir|::SCALAR_TYPE_U64);
+    require_ok(!|abstract_operation_program|::is_integer(|abstract_operation_program|::SCALAR_TYPE_UNIT) && !|abstract_operation_program|::is_integer(|abstract_operation_program|::SCALAR_TYPE_BOOL));
+    require_ok(!|abstract_operation_program|::is_integer(|abstract_operation_program|::integer_type(0, true)) && !|abstract_operation_program|::is_integer(|abstract_operation_program|::integer_type(
+        65,
+        false
+    )));
+    require_ok(!|abstract_operation_program|::signed_integer(|abstract_operation_program|::SCALAR_TYPE_INVALID) && |abstract_operation_program|::integer_bits(130) == 0);
+    require_ok(|abstract_operation_program|::integer_type(8, true) == |abstract_operation_program|::SCALAR_TYPE_I8 && |abstract_operation_program|::integer_type(
+        8,
+        false
+    ) == |abstract_operation_program|::SCALAR_TYPE_U8);
+    require_ok(|abstract_operation_program|::integer_type(16, true) == |abstract_operation_program|::SCALAR_TYPE_I16 && |abstract_operation_program|::integer_type(
+        16,
+        false
+    ) == |abstract_operation_program|::SCALAR_TYPE_U16);
+    require_ok(|abstract_operation_program|::integer_type(32, true) == |abstract_operation_program|::SCALAR_TYPE_I32 && |abstract_operation_program|::integer_type(
+        32,
+        false
+    ) == |abstract_operation_program|::SCALAR_TYPE_U32);
+    require_ok(|abstract_operation_program|::integer_type(64, true) == |abstract_operation_program|::SCALAR_TYPE_I64 && |abstract_operation_program|::integer_type(
+        64,
+        false
+    ) == |abstract_operation_program|::SCALAR_TYPE_U64);
     check(64);
 
     machine check(
@@ -1531,14 +1627,17 @@ public machine test_integer_result_types(
         requires bits > 0 && bits <= 64
         terminates by bits
     {
-        let index: u8 = |ir|::integer_type(bits, true);
-        let unit_value: u8 = |ir|::integer_type(bits, false);
-        require_ok(|ir|::integer_bits(index) == bits && |ir|::signed_integer(index));
-        require_ok(|ir|::integer_bits(unit_value) == bits && !|ir|::signed_integer(unit_value));
-        let add: |ir|::TrappingInteger = |ir|::TrappingInteger { primitive: |ir|::TRAPPING_ADD, operand_type: index };
-        require_ok(|ir|::valid_trapping_integer(1, add, index, 2));
-        require_ok(!|ir|::valid_trapping_integer(0, add, index, 2));
-        require_ok(!|ir|::valid_trapping_integer(1, add, unit_value, 2));
+        let index: u8 = |abstract_operation_program|::integer_type(bits, true);
+        let unit_value: u8 = |abstract_operation_program|::integer_type(bits, false);
+        require_ok(|abstract_operation_program|::integer_bits(index) == bits && |abstract_operation_program|::signed_integer(index));
+        require_ok(|abstract_operation_program|::integer_bits(unit_value) == bits && !|abstract_operation_program|::signed_integer(unit_value));
+        let add: |abstract_operation_program|::TrappingInteger = |abstract_operation_program|::TrappingInteger {
+            primitive: |abstract_operation_program|::TRAPPING_ADD,
+            operand_type: index
+        };
+        require_ok(|abstract_operation_program|::valid_trapping_integer(1, add, index, 2));
+        require_ok(!|abstract_operation_program|::valid_trapping_integer(0, add, index, 2));
+        require_ok(!|abstract_operation_program|::valid_trapping_integer(1, add, unit_value, 2));
         transition bits == 1 {
             true -> {},
             false -> check(bits - 1)
@@ -1554,19 +1653,19 @@ public machine test_wired_semantics_and_verified_input_entrypoints(
 {
     require_ok(bufs.reached.length == 32u64);
     // Positive + fail-closed negative twin for optimization-unit-semantics slot kinds.
-    require_ok(|aoe|::slot_kind_tracks_views_or_references(|ous|::SLOT_KIND_VIEWS));
-    require_ok(|aoe|::slot_kind_tracks_views_or_references(|ous|::SLOT_KIND_REFERENCES));
-    require_ok(|aoe|::slot_kind_tracks_views_or_references(|ous|::SLOT_KIND_BORROWED_STORAGE));
-    require_ok(!|aoe|::slot_kind_tracks_views_or_references(|ous|::SLOT_KIND_ACCESS_ORIGINS));
-    require_ok(!|aoe|::slot_kind_tracks_views_or_references(99u8));
+    require_ok(|abstract_operations|::slot_kind_tracks_views_or_references(|unit_flow_operations_and_calls|::SLOT_KIND_VIEWS));
+    require_ok(|abstract_operations|::slot_kind_tracks_views_or_references(|unit_flow_operations_and_calls|::SLOT_KIND_REFERENCES));
+    require_ok(|abstract_operations|::slot_kind_tracks_views_or_references(|unit_flow_operations_and_calls|::SLOT_KIND_BORROWED_STORAGE));
+    require_ok(!|abstract_operations|::slot_kind_tracks_views_or_references(|unit_flow_operations_and_calls|::SLOT_KIND_ACCESS_ORIGINS));
+    require_ok(!|abstract_operations|::slot_kind_tracks_views_or_references(99u8));
 
-    mutable view_row: |ous|::StructuralTypeMetadataRow;
+    mutable view_row: |unit_flow_operations_and_calls|::StructuralTypeMetadataRow;
     view_row.is_view_descriptor = true;
-    require_ok(|aoe|::slot_kind_accepts_type_row(|ous|::SLOT_KIND_VIEWS, view_row));
-    require_ok(!|aoe|::slot_kind_accepts_type_row(|ous|::SLOT_KIND_REFERENCES, view_row));
+    require_ok(|abstract_operations|::slot_kind_accepts_type_row(|unit_flow_operations_and_calls|::SLOT_KIND_VIEWS, view_row));
+    require_ok(!|abstract_operations|::slot_kind_accepts_type_row(|unit_flow_operations_and_calls|::SLOT_KIND_REFERENCES, view_row));
 
     // Positive + fail-closed negative twin for verified-optimization-input lowering context and exclusion scope.
-    mutable state: |voi|::VerifiedOptInputState;
+    mutable state: |verified_optimization_input|::VerifiedOptInputState;
     state.plan_psi_digest = 111u64;
     state.plan_entry_id = 7u64;
     state.has_target_context = true;
@@ -1576,11 +1675,11 @@ public machine test_wired_semantics_and_verified_input_entrypoints(
     state.scope_provider_closure_digest = 999u64;
     state.scope_target_id = 42u64;
 
-    require_ok(|aoe|::verified_input_lowering_context_status(state, 111u64, 7u64, 111u64, 42u64) == |voi|::VOI_OK);
-    require_ok(|aoe|::verified_input_lowering_context_status(state, 111u64, 7u64, 111u64, 43u64) == |voi|::VOI_ERR_TARGET_DRIFT);
-    require_ok(|aoe|::verified_input_lowering_context_status(state, 112u64, 7u64, 111u64, 42u64) == |voi|::VOI_ERR_LOWERING_CONTEXT_MISMATCH);
-    require_ok(|aoe|::verified_input_exclusions_scope_status(state, true, 999u64, 42u64) == |voi|::VOI_OK);
-    require_ok(|aoe|::verified_input_exclusions_scope_status(state, true, 998u64, 42u64) == |voi|::VOI_ERR_EXCLUSION_SCOPE_MISMATCH);
+    require_ok(|abstract_operations|::verified_input_lowering_context_status(state, 111u64, 7u64, 111u64, 42u64) == |verified_optimization_input|::VOI_OK);
+    require_ok(|abstract_operations|::verified_input_lowering_context_status(state, 111u64, 7u64, 111u64, 43u64) == |verified_optimization_input|::VOI_ERR_TARGET_DRIFT);
+    require_ok(|abstract_operations|::verified_input_lowering_context_status(state, 112u64, 7u64, 111u64, 42u64) == |verified_optimization_input|::VOI_ERR_LOWERING_CONTEXT_MISMATCH);
+    require_ok(|abstract_operations|::verified_input_exclusions_scope_status(state, true, 999u64, 42u64) == |verified_optimization_input|::VOI_OK);
+    require_ok(|abstract_operations|::verified_input_exclusions_scope_status(state, true, 998u64, 42u64) == |verified_optimization_input|::VOI_ERR_EXCLUSION_SCOPE_MISMATCH);
 }
 
 public machine test_wired_all_abstract_operations_subpackage_entrypoints(
@@ -1593,9 +1692,9 @@ public machine test_wired_all_abstract_operations_subpackage_entrypoints(
     let dom_blocks: [u64; 4] = [1u64, 2u64, 3u64, 4u64];
     let inc_offsets: [u32; 5] = [0u32, 0u32, 1u32, 2u32, 4u32];
     let inc_sources: [u32; 4] = [0u32, 0u32, 1u32, 2u32];
-    mutable dom_out_offsets: [u32; 5];
-    mutable dom_out_cursor: [u32; 4];
-    mutable dom_out_targets: [u32; 4];
+    mutable dom_output_offsets: [u32; 5];
+    mutable dom_output_cursor: [u32; 4];
+    mutable dom_output_targets: [u32; 4];
     mutable dom_order: [u32; 4];
     mutable dom_seen: [bool8; 4];
     mutable dom_stack_node: [u32; 4];
@@ -1603,14 +1702,14 @@ public machine test_wired_all_abstract_operations_subpackage_entrypoints(
     mutable dom_dirty: [bool8; 4];
     mutable dom_next_row: [u64; 1];
     mutable dom_rows: [u64; 4];
-    require_ok(|aoe|::solve_optimization_unit_dominance(
+    require_ok(|abstract_operations|::solve_optimization_unit_dominance(
         @dom_blocks[..],
         1u64,
         @inc_offsets[..],
         @inc_sources[..],
-        @mutable dom_out_offsets[..],
-        @mutable dom_out_cursor[..],
-        @mutable dom_out_targets[..],
+        @mutable dom_output_offsets[..],
+        @mutable dom_output_cursor[..],
+        @mutable dom_output_targets[..],
         @mutable dom_order[..],
         @mutable dom_seen[..],
         @mutable dom_stack_node[..],
@@ -1621,14 +1720,14 @@ public machine test_wired_all_abstract_operations_subpackage_entrypoints(
         4u64,
         1u64
     ));
-    require_ok(!|aoe|::solve_optimization_unit_dominance(
+    require_ok(!|abstract_operations|::solve_optimization_unit_dominance(
         @dom_blocks[..],
         1u64,
         @inc_offsets[..],
         @inc_sources[..],
-        @mutable dom_out_offsets[..],
-        @mutable dom_out_cursor[..],
-        @mutable dom_out_targets[..],
+        @mutable dom_output_offsets[..],
+        @mutable dom_output_cursor[..],
+        @mutable dom_output_targets[..],
         @mutable dom_order[..],
         @mutable dom_seen[..],
         @mutable dom_stack_node[..],
@@ -1641,62 +1740,77 @@ public machine test_wired_all_abstract_operations_subpackage_entrypoints(
     ));
 
     // 2. optimization_unit/{graph_queries, seed_construction}
-    let fn_rows: [|ogq|::FunctionIndexRow; 2] = [
-        |ogq|::FunctionIndexRow { machine_id: 1u64, entry_block_id: 10u64 },
-        |ogq|::FunctionIndexRow { machine_id: 2u64, entry_block_id: 20u64 }
+    let function_rows: [|graph_queries|::FunctionIndexRow; 2] = [
+        |graph_queries|::FunctionIndexRow { machine_id: 1u64, entry_block_id: 10u64 },
+        |graph_queries|::FunctionIndexRow { machine_id: 2u64, entry_block_id: 20u64 }
     ];
     let sorted_mids: [u64; 2] = [1u64, 2u64];
     let bad_mids: [u64; 2] = [2u64, 1u64];
-    let fs_ok: |aoe|::UnitFunctionAndSeedSummary = |aoe|::lookup_unit_function_and_seed_order(@fn_rows[..], @sorted_mids[..], 2u64);
+    let fs_ok: |abstract_operations|::UnitFunctionAndSeedSummary = |abstract_operations|::lookup_unit_function_and_seed_order(
+        @function_rows[..],
+        @sorted_mids[..],
+        2u64
+    );
     require_ok(fs_ok.function_found && fs_ok.function_index == 1u64 && fs_ok.seed_order_status == |oseed|::SEED_OK);
-    let fs_bad: |aoe|::UnitFunctionAndSeedSummary = |aoe|::lookup_unit_function_and_seed_order(@fn_rows[..], @bad_mids[..], 9u64);
+    let fs_bad: |abstract_operations|::UnitFunctionAndSeedSummary = |abstract_operations|::lookup_unit_function_and_seed_order(
+        @function_rows[..],
+        @bad_mids[..],
+        9u64
+    );
     require_ok(!fs_bad.function_found && fs_bad.seed_order_status == |oseed|::SEED_ERR_UNORDERED_MACHINE);
 
     // 3. optimization_unit/{identity_and_unoptimized, proposition_identity, operation_and_unit_identity}
     let domain: [u8; 4] = [97u8, 111u8, 101u8, 0u8];
-    let int_u64: |opi|::WireIntType = |opi|::WireIntType { carrier: |oiu|::CARRIER_FIXED, is_signed: false, bits: 64u16 };
-    let sc_u64: |opi|::WireScalarType = |opi|::WireScalarType {
-        kind: |opi|::SCALAR_INTEGER,
-        int_type: int_u64,
+    let integer_u64: |proposition_identity|::WireIntType = |proposition_identity|::WireIntType {
+        carrier: |identity_and_unoptimized|::CARRIER_FIXED,
+        is_signed: false,
+        bits: 64u16
+    };
+    let sc_u64: |proposition_identity|::WireScalarType = |proposition_identity|::WireScalarType {
+        kind: |proposition_identity|::SCALAR_INTEGER,
+        int_type: integer_u64,
         float_fmt: 0u8,
         callable_contract: 0u64
     };
-    let res1: |ooui|::WireAbstractResult = |ooui|::WireAbstractResult { value_id: 11u64, scalar_type: sc_u64 };
-    let res2: |ooui|::WireAbstractResult = |ooui|::WireAbstractResult { value_id: 12u64, scalar_type: sc_u64 };
-    let dig1: |aoe|::UnitIdentityDigestResult = |aoe|::digest_optimization_unit_identity_envelope(
+    let wire_abstract_result_1: |ooui|::WireAbstractResult = |ooui|::WireAbstractResult { value_id: 11u64, scalar_type: sc_u64 };
+    let wire_abstract_result_2: |ooui|::WireAbstractResult = |ooui|::WireAbstractResult { value_id: 12u64, scalar_type: sc_u64 };
+    let dig1: |abstract_operations|::UnitIdentityDigestResult = |abstract_operations|::digest_optimization_unit_identity_envelope(
         @domain[..],
-        |oiu|::CARRIER_FIXED,
+        |identity_and_unoptimized|::CARRIER_FIXED,
         false,
-        int_u64,
+        integer_u64,
         |ooui|::MEM_ORD_NONE,
-        res1
+        wire_abstract_result_1
     );
-    let dig2: |aoe|::UnitIdentityDigestResult = |aoe|::digest_optimization_unit_identity_envelope(
+    let dig2: |abstract_operations|::UnitIdentityDigestResult = |abstract_operations|::digest_optimization_unit_identity_envelope(
         @domain[..],
-        |oiu|::CARRIER_FIXED,
+        |identity_and_unoptimized|::CARRIER_FIXED,
         false,
-        int_u64,
+        integer_u64,
         |ooui|::MEM_ORD_NONE,
-        res1
+        wire_abstract_result_1
     );
-    let dig3: |aoe|::UnitIdentityDigestResult = |aoe|::digest_optimization_unit_identity_envelope(
+    let dig3: |abstract_operations|::UnitIdentityDigestResult = |abstract_operations|::digest_optimization_unit_identity_envelope(
         @domain[..],
-        |oiu|::CARRIER_FIXED,
+        |identity_and_unoptimized|::CARRIER_FIXED,
         false,
-        int_u64,
+        integer_u64,
         |ooui|::MEM_ORD_NONE,
-        res2
+        wire_abstract_result_2
     );
-    require_ok(dig1.ok && dig2.ok && dig3.ok && |opg|::bytes32_eq(dig1.digest, dig2.digest) && !|opg|::bytes32_eq(dig1.digest, dig3.digest));
+    require_ok(dig1.ok && dig2.ok && dig3.ok && |proof_and_graph|::bytes32_eq(dig1.digest, dig2.digest) && !|proof_and_graph|::bytes32_eq(
+        dig1.digest,
+        dig3.digest
+    ));
 
     // 4. optimization_unit/proof_and_graph
     let zero_fp: [u8; 32] = [
         0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
         0u8, 0u8
     ];
-    let psi_id: |fi|::TerminalPsiIdentity = |fi|::TerminalPsiIdentity { vocabulary_marker: 1u16, program_fingerprint: zero_fp };
-    require_ok(|aoe|::verify_retained_obligation_fact(psi_id, zero_fp, 1u64, 10u64, 5u64, 5u64));
-    require_ok(!|aoe|::verify_retained_obligation_fact(psi_id, zero_fp, 1u64, 10u64, 5u64, 6u64));
+    let psi_id: |function_identity|::TerminalPsiIdentity = |function_identity|::TerminalPsiIdentity { vocabulary_marker: 1u16, program_fingerprint: zero_fp };
+    require_ok(|abstract_operations|::verify_retained_obligation_fact(psi_id, zero_fp, 1u64, 10u64, 5u64, 5u64));
+    require_ok(!|abstract_operations|::verify_retained_obligation_fact(psi_id, zero_fp, 1u64, 10u64, 5u64, 6u64));
 
     // 5. optimization_unit_semantics/{cleanup_and_callable_contracts, results_and_case_conditions, storage_and_access, unit_flow_adapter}
     let alts_agree: [|ores|::OptU64; 2] = [
@@ -1707,8 +1821,8 @@ public machine test_wired_all_abstract_operations_subpackage_entrypoints(
         |ores|::OptU64 { some: true, value: 42u64 },
         |ores|::OptU64 { some: true, value: 99u64 }
     ];
-    let no_nodes: [|ous|::UnitNodeInputRow; 0] = [];
-    let sem_ok: |aoe|::UnitSemanticsContractsSummary = |aoe|::verify_unit_semantics_contracts(
+    let no_nodes: [|unit_flow_operations_and_calls|::UnitNodeInputRow; 0] = [];
+    let sem_ok: |abstract_operations|::UnitSemanticsContractsSummary = |abstract_operations|::verify_unit_semantics_contracts(
         true,
         false,
         @alts_agree[..],
@@ -1717,7 +1831,7 @@ public machine test_wired_all_abstract_operations_subpackage_entrypoints(
         @no_nodes[..]
     );
     require_ok(sem_ok.agreed_interp_some && sem_ok.agreed_interp_value == 42u64 && sem_ok.access_supplies && !sem_ok.tracks_native_addr_effects);
-    let sem_bad: |aoe|::UnitSemanticsContractsSummary = |aoe|::verify_unit_semantics_contracts(
+    let sem_bad: |abstract_operations|::UnitSemanticsContractsSummary = |abstract_operations|::verify_unit_semantics_contracts(
         false,
         false,
         @alts_conflict[..],
@@ -1728,9 +1842,9 @@ public machine test_wired_all_abstract_operations_subpackage_entrypoints(
     require_ok(!sem_bad.agreed_interp_some && !sem_bad.access_supplies);
 
     // 6. verified_optimization_input/{borrowed_storage, emission_admission, private_entries}
-    let bs_types: [|vbs|::StructuralTypeEntry; 1] = [|vbs|::StructuralTypeEntry { id: 1u64, shape_kind: |vbs|::SHAPE_NON_REF, referent_type_id: 0u64, has_native_layout: true, layout_digest: 777u64 }];
+    let bs_types: [|borrowed_storage|::StructuralTypeEntry; 1] = [|borrowed_storage|::StructuralTypeEntry { id: 1u64, shape_kind: |borrowed_storage|::SHAPE_NON_REF, referent_type_id: 0u64, has_native_layout: true, layout_digest: 777u64 }];
     let bs_roots: [u64; 1] = [1u64];
-    let owner: |vea|::EmissionOwnerInput = |vea|::EmissionOwnerInput {
+    let owner: |emission_admission|::EmissionOwnerInput = |emission_admission|::EmissionOwnerInput {
         terminal_digest: 11u64,
         entry_machine_id: 1u64,
         original_entry_id: 1u64,
@@ -1749,16 +1863,20 @@ public machine test_wired_all_abstract_operations_subpackage_entrypoints(
         native_callbacks_digest: 0u64,
         installed_interrupts_digest: 0u64
     };
-    let bse: |aoe|::BorrowedStorageAndEmissionSummary = |aoe|::verify_borrowed_storage_and_emission_admission(@bs_types[..], @bs_roots[..], owner);
-    require_ok(bse.borrowed_status == |vbs|::BS_OK && bse.borrowed_root_count == 1u64 && bse.sealed_layout_count == 1u64 && bse.owner_matches_admission);
+    let bse: |abstract_operations|::BorrowedStorageAndEmissionSummary = |abstract_operations|::verify_borrowed_storage_and_emission_admission(
+        @bs_types[..],
+        @bs_roots[..],
+        owner
+    );
+    require_ok(bse.borrowed_status == |borrowed_storage|::BS_OK && bse.borrowed_root_count == 1u64 && bse.sealed_layout_count == 1u64 && bse.owner_matches_admission);
 
-    let mods: [|vpe|::ModuleMachineEntry; 2] = [
-        |vpe|::ModuleMachineEntry {
+    let mods: [|private_entries|::ModuleMachineEntry; 2] = [
+        |private_entries|::ModuleMachineEntry {
             machine_id: 10u64,
             boundary_calls_start: 0u64,
             boundary_calls_len: 0u64
         },
-        |vpe|::ModuleMachineEntry {
+        |private_entries|::ModuleMachineEntry {
             machine_id: 20u64,
             boundary_calls_start: 0u64,
             boundary_calls_len: 0u64
@@ -1766,12 +1884,24 @@ public machine test_wired_all_abstract_operations_subpackage_entrypoints(
     ];
     let req_ok: [u64; 1] = [20u64];
     let req_miss: [u64; 1] = [99u64];
-    mutable out_ids: [u64; 2] = [0u64, 0u64];
-    mutable out_indices: [u64; 2] = [0u64, 0u64];
-    mutable out_count: u64 = 0u64;
-    require_ok(|aoe|::select_verified_private_entry_roots(@mods[..], @req_ok[..], @mutable out_ids[..], @mutable out_indices[..], @mutable out_count) == |vpe|::PE_OK);
-    require_ok(out_count == 1u64 && out_ids[0u64] == 20u64 && out_indices[0u64] == 1u64);
-    require_ok(|aoe|::select_verified_private_entry_roots(@mods[..], @req_miss[..], @mutable out_ids[..], @mutable out_indices[..], @mutable out_count) == |vpe|::PE_ERR_ABSENT_CALLER);
+    mutable output_ids: [u64; 2] = [0u64, 0u64];
+    mutable output_indices: [u64; 2] = [0u64, 0u64];
+    mutable output_count: u64 = 0u64;
+    require_ok(|abstract_operations|::select_verified_private_entry_roots(
+        @mods[..],
+        @req_ok[..],
+        @mutable output_ids[..],
+        @mutable output_indices[..],
+        @mutable output_count
+    ) == |private_entries|::PE_OK);
+    require_ok(output_count == 1u64 && output_ids[0u64] == 20u64 && output_indices[0u64] == 1u64);
+    require_ok(|abstract_operations|::select_verified_private_entry_roots(
+        @mods[..],
+        @req_miss[..],
+        @mutable output_ids[..],
+        @mutable output_indices[..],
+        @mutable output_count
+    ) == |private_entries|::PE_ERR_ABSENT_CALLER);
 }
 
 public machine test_wired_abstract_operations_direct_modules(
@@ -1780,16 +1910,24 @@ public machine test_wired_abstract_operations_direct_modules(
     satisfies AbstractOperationsTests::run
     crashes? Trap
 {
-    mutable writes: [|ac|::ReachingWrite; 2] = [
-        |ac|::ReachingWrite { kind: |ac|::WRITE_ATOMIC, block_or_op: 2u32, position: 0u32 },
-        |ac|::ReachingWrite { kind: |ac|::WRITE_ATOMIC, block_or_op: 2u32, position: 0u32 }
+    mutable writes: [|atomic_coherence|::ReachingWrite; 2] = [
+        |atomic_coherence|::ReachingWrite {
+            kind: |atomic_coherence|::WRITE_ATOMIC,
+            block_or_op: 2u32,
+            position: 0u32
+        },
+        |atomic_coherence|::ReachingWrite {
+            kind: |atomic_coherence|::WRITE_ATOMIC,
+            block_or_op: 2u32,
+            position: 0u32
+        }
     ];
-    require_ok(|aoe|::sort_dedup_atomic_writes(@mutable writes[..], 2u64) == 1u64);
+    require_ok(|abstract_operations|::sort_dedup_atomic_writes(@mutable writes[..], 2u64) == 1u64);
     let empty_ad: [|quot|::QuotientAdaptationRow; 0] = [];
     let empty_rep: [|quot|::QuotientRepresentationRow; 0] = [];
     let empty_qop: [|quot|::QuotientOperationRow; 0] = [];
     let empty_cop: [|quot|::CallOpRow; 0] = [];
-    let empty_arg: [|quot|::CallArgRow; 0] = [];
+    let empty_argument: [|quot|::CallArgRow; 0] = [];
     let qres: |quot|::QuotientResultSummary = |quot|::QuotientResultSummary {
         place: 1u64,
         structural_type: 1u64,
@@ -1799,7 +1937,18 @@ public machine test_wired_abstract_operations_direct_modules(
         projected_qualification_count: 0u32,
         qualification_establishment_count: 0u32
     };
-    require_ok(!|aoe|::check_quotient_licensed_copy(@empty_ad[..], @empty_rep[..], @empty_qop[..], 1u64, 1u64, 1u64, 1u64, qres, @empty_cop[..], @empty_arg[..]));
+    require_ok(!|abstract_operations|::check_quotient_licensed_copy(
+        @empty_ad[..],
+        @empty_rep[..],
+        @empty_qop[..],
+        1u64,
+        1u64,
+        1u64,
+        1u64,
+        qres,
+        @empty_cop[..],
+        @empty_argument[..]
+    ));
 }
 
 public machine test_wired_all_direct_abstract_operations_entrypoints(
@@ -1809,41 +1958,41 @@ public machine test_wired_all_direct_abstract_operations_entrypoints(
     crashes? Trap
 {
     // 1. abstract_operation_program.omg (positive integer type vs fail-closed non-integer tag)
-    let ty_i64: u8 = |aoe|::ao_integer_type(64u16, true);
-    require_ok(|aoe|::ao_is_integer(ty_i64));
-    require_ok(!|aoe|::ao_is_integer(255u8));
+    let type_i64: u8 = |abstract_operations|::ao_integer_type(64u16, true);
+    require_ok(|abstract_operations|::ao_is_integer(type_i64));
+    require_ok(!|abstract_operations|::ao_is_integer(255u8));
 
     // 2. calls.omg (unit vs non-unit boundary result)
-    mutable unit_res: |calls|::AbstractBoundaryResult;
-    unit_res.kind = |calls|::RESULT_UNIT;
-    mutable scalar_res: |calls|::AbstractBoundaryResult;
-    scalar_res.kind = |calls|::RESULT_SCALAR;
-    require_ok(|aoe|::ao_boundary_result_is_unit(unit_res));
-    require_ok(!|aoe|::ao_boundary_result_is_unit(scalar_res));
+    mutable unit_result: |calls|::AbstractBoundaryResult;
+    unit_result.kind = |calls|::RESULT_UNIT;
+    mutable scalar_result: |calls|::AbstractBoundaryResult;
+    scalar_result.kind = |calls|::RESULT_SCALAR;
+    require_ok(|abstract_operations|::ao_boundary_result_is_unit(unit_result));
+    require_ok(!|abstract_operations|::ao_boundary_result_is_unit(scalar_result));
 
     // 3. control_flow.omg (fail-closed absent lookup on empty rows)
-    let empty_rows: [|cf|::IdRow; 0] = [];
-    let miss: |cf|::OptIndex = |aoe|::ao_find_id_row_dense(@empty_rows[..], 42u64);
+    let empty_rows: [|control_flow|::IdRow; 0] = [];
+    let miss: |control_flow|::OptIndex = |abstract_operations|::ao_find_id_row_dense(@empty_rows[..], 42u64);
     require_ok(!miss.found);
 
     // 4. storage_mutations.omg (exclusive mutable borrow vs shared borrow)
-    require_ok(|aoe|::ao_access_is_exclusive_borrow(|sm|::ACCESS_MUTABLE_BORROW));
-    require_ok(!|aoe|::ao_access_is_exclusive_borrow(|sm|::ACCESS_SHARED_BORROW));
+    require_ok(|abstract_operations|::ao_access_is_exclusive_borrow(|storage_mutations|::ACCESS_MUTABLE_BORROW));
+    require_ok(!|abstract_operations|::ao_access_is_exclusive_borrow(|storage_mutations|::ACCESS_SHARED_BORROW));
     require_ok(bufs.reached.length > 0u64);
 }
 
 machine fill_atomic_fan_in_graph(
     index: u64,
     writer_count: u64,
-    blocks: @mutable [|ac|::BlockSpan],
-    ops: @mutable [|ac|::AtomicOpRow],
+    blocks: @mutable [|atomic_coherence|::BlockSpan],
+    operations: @mutable [|atomic_coherence|::AtomicOpRow],
     preds: @mutable [u64],
-    events: @mutable [|ac|::AtomicEventInfo],
-    alts: @mutable [|ac|::AtomicResidencySource]
+    events: @mutable [|atomic_coherence|::AtomicEventInfo],
+    alts: @mutable [|atomic_coherence|::AtomicResidencySource]
 )
     requires index <= writer_count && writer_count + 2u64 <=
     blocks.length
-        && writer_count + 1u64 <= ops.length
+        && writer_count + 1u64 <= operations.length
         && writer_count + writer_count <= preds.length
         && writer_count <= events.length
         && writer_count <= alts.length
@@ -1852,16 +2001,16 @@ machine fill_atomic_fan_in_graph(
 {
     match index < writer_count {
         true -> {
-            let block_idx: u64 = index + 1u64;
-            let op_id: u32 = (index as u32) + 100u32;
-            blocks[block_idx] = |ac|::BlockSpan {
+            let block_index: u64 = index + 1u64;
+            let operation_id: u32 = (index as u32) + 100u32;
+            blocks[block_index] = |atomic_coherence|::BlockSpan {
                 op_start: index,
                 op_count: 1u64,
                 pred_start: index,
                 pred_count: 1u64
             };
-            ops[index] = |ac|::AtomicOpRow {
-                psi_operation: op_id,
+            operations[index] = |atomic_coherence|::AtomicOpRow {
+                psi_operation: operation_id,
                 is_atomic_event: true,
                 observes_resident: false,
                 joins_modification_order: true,
@@ -1871,16 +2020,19 @@ machine fill_atomic_fan_in_graph(
             // Each writer block has entry block 0 as its predecessor.
             preds[index] = 0u64;
             // Join block (block_idx = writer_count + 1) has all writer blocks as predecessors.
-            preds[writer_count + index] = block_idx;
-            events[index] = |ac|::AtomicEventInfo {
-                psi_operation: op_id,
-                block_idx: block_idx as u32,
+            preds[writer_count + index] = block_index;
+            events[index] = |atomic_coherence|::AtomicEventInfo {
+                psi_operation: operation_id,
+                block_idx: block_index as u32,
                 position: 0u32,
                 location_id: 7u32,
                 joins_modification_order: true
             };
-            alts[index] = |ac|::AtomicResidencySource { kind: |ac|::SOURCE_WRITE, operation: op_id };
-            fill_atomic_fan_in_graph(index + 1u64, writer_count, blocks, ops, preds, events, alts)
+            alts[index] = |atomic_coherence|::AtomicResidencySource {
+                kind: |atomic_coherence|::SOURCE_WRITE,
+                operation: operation_id
+            };
+            fill_atomic_fan_in_graph(index + 1u64, writer_count, blocks, operations, preds, events, alts)
         },
         false -> {}
     };
@@ -1895,31 +2047,31 @@ public machine test_atomic_coherence_unbounded_72_blocks_and_70_alternatives(
     // 72 blocks (0 = entry, 1..70 = 70 distinct atomic writer blocks, 71 = join reader block).
     // Exceeds legacy MAX_BLOCKS (16), MAX_REACHED (32), and the 64-bit bitmask ceiling simultaneously.
     require_ok(bufs.reached.length == 32u64);
-    mutable blocks: [|ac|::BlockSpan; 72];
-    mutable ops: [|ac|::AtomicOpRow; 71];
+    mutable blocks: [|atomic_coherence|::BlockSpan; 72];
+    mutable operations: [|atomic_coherence|::AtomicOpRow; 71];
     mutable preds: [u64; 140];
-    mutable events: [|ac|::AtomicEventInfo; 70];
-    mutable alts: [|ac|::AtomicResidencySource; 70];
+    mutable events: [|atomic_coherence|::AtomicEventInfo; 70];
+    mutable alts: [|atomic_coherence|::AtomicResidencySource; 70];
     mutable visited: [bool8; 72];
     mutable pending: [u64; 73];
-    mutable reached: [|ac|::ReachingWrite; 70];
+    mutable reached: [|atomic_coherence|::ReachingWrite; 70];
     mutable covered: [u8; 70];
     let empty_dom: [bool8; 0] = [];
 
-    blocks[0u64] = |ac|::BlockSpan {
+    blocks[0u64] = |atomic_coherence|::BlockSpan {
         op_start: 0u64,
         op_count: 0u64,
         pred_start: 0u64,
         pred_count: 0u64
     };
-    fill_atomic_fan_in_graph(0u64, 70u64, @mutable blocks[..], @mutable ops[..], @mutable preds[..], @mutable events[..], @mutable alts[..]);
-    blocks[71u64] = |ac|::BlockSpan {
+    fill_atomic_fan_in_graph(0u64, 70u64, @mutable blocks[..], @mutable operations[..], @mutable preds[..], @mutable events[..], @mutable alts[..]);
+    blocks[71u64] = |atomic_coherence|::BlockSpan {
         op_start: 70u64,
         op_count: 1u64,
         pred_start: 70u64,
         pred_count: 70u64
     };
-    ops[70u64] = |ac|::AtomicOpRow {
+    operations[70u64] = |atomic_coherence|::AtomicOpRow {
         psi_operation: 999u32,
         is_atomic_event: true,
         observes_resident: true,
@@ -1929,9 +2081,9 @@ public machine test_atomic_coherence_unbounded_72_blocks_and_70_alternatives(
     };
 
     // Positive: compute all 70 distinct reaching writes across 72 blocks.
-    let outcome: |ac|::ReachingWritesOutcome = |aoe|::compute_atomic_reaching_writes_with_scratch(
+    let outcome: |atomic_coherence|::ReachingWritesOutcome = |abstract_operations|::compute_atomic_reaching_writes_with_scratch(
         @blocks[..],
-        @ops[..],
+        @operations[..],
         @preds[..],
         0u64,
         71u64,
@@ -1942,17 +2094,17 @@ public machine test_atomic_coherence_unbounded_72_blocks_and_70_alternatives(
         @mutable reached[..]
     );
     require_ok(!outcome.capacity_exceeded && outcome.count == 70u64);
-    require_ok(reached[0u64].kind == |ac|::WRITE_ATOMIC && reached[0u64].block_or_op == 1u32);
-    require_ok(reached[69u64].kind == |ac|::WRITE_ATOMIC && reached[69u64].block_or_op == 70u32);
+    require_ok(reached[0u64].kind == |atomic_coherence|::WRITE_ATOMIC && reached[0u64].block_or_op == 1u32);
+    require_ok(reached[69u64].kind == |atomic_coherence|::WRITE_ATOMIC && reached[69u64].block_or_op == 70u32);
 
     // Positive: PathAlternatives covering all 70 reaching writes (> 64-bit mask) passes.
-    let edge_all: |ac|::AtomicResidencyEdge = |ac|::AtomicResidencyEdge {
-        kind: |ac|::EDGE_PATH_ALTERNATIVES,
+    let edge_all: |atomic_coherence|::AtomicResidencyEdge = |atomic_coherence|::AtomicResidencyEdge {
+        kind: |atomic_coherence|::EDGE_PATH_ALTERNATIVES,
         operation: 0u32,
         alt_start: 0u64,
         alt_count: 70u64
     };
-    let viol_ok: u32 = |aoe|::check_atomic_residency_edge_with_scratch(
+    let viol_ok: u32 = |abstract_operations|::check_atomic_residency_edge_with_scratch(
         true,
         71u32,
         0u32,
@@ -1967,16 +2119,16 @@ public machine test_atomic_coherence_unbounded_72_blocks_and_70_alternatives(
         outcome.capacity_exceeded,
         @mutable covered[..]
     );
-    require_ok(viol_ok == |ac|::VIOL_NONE);
+    require_ok(viol_ok == |atomic_coherence|::VIOL_NONE);
 
     // Negative twin 1: omitting the 70th reaching write fails closed.
-    let edge_missing_one: |ac|::AtomicResidencyEdge = |ac|::AtomicResidencyEdge {
-        kind: |ac|::EDGE_PATH_ALTERNATIVES,
+    let edge_missing_one: |atomic_coherence|::AtomicResidencyEdge = |atomic_coherence|::AtomicResidencyEdge {
+        kind: |atomic_coherence|::EDGE_PATH_ALTERNATIVES,
         operation: 0u32,
         alt_start: 0u64,
         alt_count: 69u64
     };
-    let viol_missing: u32 = |aoe|::check_atomic_residency_edge_with_scratch(
+    let viol_missing: u32 = |abstract_operations|::check_atomic_residency_edge_with_scratch(
         true,
         71u32,
         0u32,
@@ -1991,14 +2143,14 @@ public machine test_atomic_coherence_unbounded_72_blocks_and_70_alternatives(
         outcome.capacity_exceeded,
         @mutable covered[..]
     );
-    require_ok(viol_missing == |ac|::VIOL_INVALID_PATH_ALTERNATIVES);
+    require_ok(viol_missing == |atomic_coherence|::VIOL_INVALID_PATH_ALTERNATIVES);
 
     // Negative twin 2: undersized reached_out (64 < 70) flags capacity_exceeded instead of
     // silently dropping writes, and residency verification fails closed.
-    mutable small_reached: [|ac|::ReachingWrite; 64];
-    let res_overflow: |ac|::ReachingWritesOutcome = |aoe|::compute_atomic_reaching_writes_with_scratch(
+    mutable small_reached: [|atomic_coherence|::ReachingWrite; 64];
+    let res_overflow: |atomic_coherence|::ReachingWritesOutcome = |abstract_operations|::compute_atomic_reaching_writes_with_scratch(
         @blocks[..],
-        @ops[..],
+        @operations[..],
         @preds[..],
         0u64,
         71u64,
@@ -2009,7 +2161,7 @@ public machine test_atomic_coherence_unbounded_72_blocks_and_70_alternatives(
         @mutable small_reached[..]
     );
     require_ok(res_overflow.capacity_exceeded);
-    let viol_overflow: u32 = |aoe|::check_atomic_residency_edge_with_scratch(
+    let viol_overflow: u32 = |abstract_operations|::check_atomic_residency_edge_with_scratch(
         true,
         71u32,
         0u32,
@@ -2024,10 +2176,10 @@ public machine test_atomic_coherence_unbounded_72_blocks_and_70_alternatives(
         res_overflow.capacity_exceeded,
         @mutable covered[..]
     );
-    require_ok(viol_overflow == |ac|::VIOL_INVALID_PATH_ALTERNATIVES);
+    require_ok(viol_overflow == |atomic_coherence|::VIOL_INVALID_PATH_ALTERNATIVES);
 
     // Negative twin 3: undersized covered_scratch fails closed.
-    let viol_small_cov: u32 = |aoe|::check_atomic_residency_edge_with_scratch(
+    let viol_small_cov: u32 = |abstract_operations|::check_atomic_residency_edge_with_scratch(
         true,
         71u32,
         0u32,
@@ -2042,5 +2194,5 @@ public machine test_atomic_coherence_unbounded_72_blocks_and_70_alternatives(
         outcome.capacity_exceeded,
         @mutable covered[0u64..64u64]
     );
-    require_ok(viol_small_cov == |ac|::VIOL_INVALID_PATH_ALTERNATIVES);
+    require_ok(viol_small_cov == |atomic_coherence|::VIOL_INVALID_PATH_ALTERNATIVES);
 }

@@ -7,8 +7,8 @@
 // `provisions_and_fragments.omg` (`validate_component_product_body`) with
 // zero heap allocations and provably terminating loops (zero `terminates?`).
 
-use publication/package_wasm_and_dynamic_elf.omg as pwd;
-use publication/publication_and_identities.omg as pi;
+use publication/package_wasm_and_dynamic_elf.omg;
+use publication/publication_and_identities.omg;
 use {native_artifact_provisions_and_fragments}/provisions_and_fragments.omg as prov_frag;
 
 // ---------------------------------------------------------------------------
@@ -773,8 +773,8 @@ machine dedup_obligations_loop(
             let dup: bool8 = match width > 0u64 {
                 false -> false,
                 true -> {
-                    let prev: InstallationObligationRow = buffer[width - 1u64];
-                    cmp_obligation(@prev, @current) == CMP_EQ
+                    let previous: InstallationObligationRow = buffer[width - 1u64];
+                    cmp_obligation(@previous, @current) == CMP_EQ
                 }
             };
             match dup {
@@ -803,21 +803,21 @@ machine filter_plan_reqs_loop(
     called_requirements: @[u64],
     candidates: @[ProviderCandidateRow],
     provider_type_id: u64,
-    src_start: u64,
+    source_start: u64,
     slot: u64,
     count: u64,
-    out_req_ids: @mutable [u64],
-    dst_base: u64,
+    output_req_ids: @mutable [u64],
+    destination_base: u64,
     written: u64
 ) -> FilterReqsState
-    requires src_start <= plan_req_ids.length && count <= plan_req_ids.length - src_start && slot <= count
-    requires dst_base <= out_req_ids.length && written <= out_req_ids.length - dst_base
+    requires source_start <= plan_req_ids.length && count <= plan_req_ids.length - source_start && slot <= count
+    requires destination_base <= output_req_ids.length && written <= output_req_ids.length - destination_base
     terminates by count - slot
 {
     let outcome: FilterReqsState = match slot < count {
         false -> FilterReqsState { status: CD_OK, written: written },
         true -> {
-            let req_id: u64 = plan_req_ids[src_start + slot];
+            let req_id: u64 = plan_req_ids[source_start + slot];
             match !component_references_requirement(called_requirements, candidates, provider_type_id, req_id) {
                 true ->
                     filter_plan_reqs_loop(
@@ -825,20 +825,20 @@ machine filter_plan_reqs_loop(
                         called_requirements,
                         candidates,
                         provider_type_id,
-                        src_start,
+                        source_start,
                         slot + 1u64,
                         count,
-                        out_req_ids,
-                        dst_base,
+                        output_req_ids,
+                        destination_base,
                         written
                     ),
                 false ->
-                    match written < out_req_ids.length - dst_base {
+                    match written < output_req_ids.length - destination_base {
                         false -> FilterReqsState { status: CD_ERR_SCRATCH_CAPACITY, written: written },
                         true -> {
-                            out_req_ids[dst_base + written] = req_id;
+                            output_req_ids[destination_base + written] = req_id;
                             let next_written: u64 = written + 1u64;
-                            match next_written <= out_req_ids.length - dst_base {
+                            match next_written <= output_req_ids.length - destination_base {
                                 false -> FilterReqsState { status: CD_ERR_SCRATCH_CAPACITY, written: written },
                                 true ->
                                     filter_plan_reqs_loop(
@@ -846,11 +846,11 @@ machine filter_plan_reqs_loop(
                                         called_requirements,
                                         candidates,
                                         provider_type_id,
-                                        src_start,
+                                        source_start,
                                         slot + 1u64,
                                         count,
-                                        out_req_ids,
-                                        dst_base,
+                                        output_req_ids,
+                                        destination_base,
                                         next_written
                                     )
                             }
@@ -870,15 +870,15 @@ data RetainProvidersState [copy] {
 }
 
 machine append_seals_for_provider_loop(
-    out_req_ids: @[u64],
+    output_req_ids: @[u64],
     base: u64,
     slot: u64,
     count: u64,
     plan_digest: [u8; 32],
-    seal_entries: @mutable [|pi|::SealedProviderEntry],
+    seal_entries: @mutable [|publication_and_identities|::SealedProviderEntry],
     seal_cursor: u64
 ) -> FilterReqsState
-    requires base <= out_req_ids.length && count <= out_req_ids.length - base && slot <= count
+    requires base <= output_req_ids.length && count <= output_req_ids.length - base && slot <= count
     requires seal_cursor <= seal_entries.length
     terminates by count - slot
 {
@@ -888,8 +888,11 @@ machine append_seals_for_provider_loop(
             match seal_cursor < seal_entries.length {
                 false -> FilterReqsState { status: CD_ERR_SEALED_TABLE_CAPACITY, written: seal_cursor },
                 true -> {
-                    seal_entries[seal_cursor] = |pi|::SealedProviderEntry { req_hash: out_req_ids[base + slot], plan_digest: plan_digest };
-                    append_seals_for_provider_loop(out_req_ids, base, slot + 1u64, count, plan_digest, seal_entries, seal_cursor + 1u64)
+                    seal_entries[seal_cursor] = |publication_and_identities|::SealedProviderEntry {
+                        req_hash: output_req_ids[base + slot],
+                        plan_digest: plan_digest
+                    };
+                    append_seals_for_provider_loop(output_req_ids, base, slot + 1u64, count, plan_digest, seal_entries, seal_cursor + 1u64)
                 }
             }
     };
@@ -919,18 +922,18 @@ machine retain_single_provider_step(
     plan_req_ids: @[u64],
     called_requirements: @[u64],
     candidates: @[ProviderCandidateRow],
-    out_providers: @mutable [RetainedProviderSummary],
-    out_req_ids: @mutable [u64],
-    seal_entries: @mutable [|pi|::SealedProviderEntry],
+    output_providers: @mutable [RetainedProviderSummary],
+    output_req_ids: @mutable [u64],
+    seal_entries: @mutable [|publication_and_identities|::SealedProviderEntry],
     prov_cursor: u64,
     req_cursor: u64,
     seal_cursor: u64
 ) -> RetainProvidersState
-    requires prov_cursor <= out_providers.length
-    requires req_cursor <= out_req_ids.length
+    requires prov_cursor <= output_providers.length
+    requires req_cursor <= output_req_ids.length
     requires seal_cursor <= seal_entries.length
-    ensures result.provider_count <= out_providers.length
-    ensures result.req_cursor <= out_req_ids.length
+    ensures result.provider_count <= output_providers.length
+    ensures result.req_cursor <= output_req_ids.length
     ensures result.seal_count <= seal_entries.length
 {
     let req_start: u64 = plan.req_start;
@@ -947,33 +950,33 @@ machine retain_single_provider_step(
                 req_start,
                 0u64,
                 req_count,
-                out_req_ids,
+                output_req_ids,
                 req_cursor,
                 0u64
             );
             match {
-                filtered.status != CD_OK || filtered.written > out_req_ids.length - req_cursor ->
+                filtered.status != CD_OK || filtered.written > output_req_ids.length - req_cursor ->
                     retain_providers_state(filtered.status, prov_cursor, req_cursor, seal_cursor),
                 filtered.written == 0u64 -> retain_providers_state(CD_OK, prov_cursor, req_cursor, seal_cursor),
                 _ -> {
                     let dedup_count: u64 = match filtered.written > 1u64 {
                         false -> filtered.written,
                         true -> {
-                            heapsort_u64_range(out_req_ids, req_cursor, filtered.written);
-                            dedup_u64_range_loop(out_req_ids, req_cursor, 0u64, 0u64, filtered.written)
+                            heapsort_u64_range(output_req_ids, req_cursor, filtered.written);
+                            dedup_u64_range_loop(output_req_ids, req_cursor, 0u64, 0u64, filtered.written)
                         }
                     };
-                    match prov_cursor >= out_providers.length || dedup_count > out_req_ids.length - req_cursor {
+                    match prov_cursor >= output_providers.length || dedup_count > output_req_ids.length - req_cursor {
                         true -> retain_providers_state(CD_ERR_SCRATCH_CAPACITY, prov_cursor, req_cursor, seal_cursor),
                         false -> {
-                            out_providers[prov_cursor] = RetainedProviderSummary {
+                            output_providers[prov_cursor] = RetainedProviderSummary {
                                 report_identity: plan.report_identity,
                                 plan_digest: plan.plan_digest,
                                 req_start: req_cursor,
                                 req_count: dedup_count
                             };
                             let seals_state: FilterReqsState = append_seals_for_provider_loop(
-                                @out_req_ids[..],
+                                @output_req_ids[..],
                                 req_cursor,
                                 0u64,
                                 dedup_count,
@@ -999,16 +1002,16 @@ machine retain_providers_loop(
     plan_req_ids: @[u64],
     called_requirements: @[u64],
     candidates: @[ProviderCandidateRow],
-    out_providers: @mutable [RetainedProviderSummary],
-    out_req_ids: @mutable [u64],
-    seal_entries: @mutable [|pi|::SealedProviderEntry],
+    output_providers: @mutable [RetainedProviderSummary],
+    output_req_ids: @mutable [u64],
+    seal_entries: @mutable [|publication_and_identities|::SealedProviderEntry],
     index: u64,
     prov_cursor: u64,
     req_cursor: u64,
     seal_cursor: u64
 ) -> RetainProvidersState
-    requires index <= selected_plans.length && prov_cursor <= out_providers.length
-    requires req_cursor <= out_req_ids.length && seal_cursor <= seal_entries.length
+    requires index <= selected_plans.length && prov_cursor <= output_providers.length
+    requires req_cursor <= output_req_ids.length && seal_cursor <= seal_entries.length
     terminates by selected_plans.length - index
 {
     let outcome: RetainProvidersState = match index < selected_plans.length {
@@ -1019,8 +1022,8 @@ machine retain_providers_loop(
                 plan_req_ids,
                 called_requirements,
                 candidates,
-                out_providers,
-                out_req_ids,
+                output_providers,
+                output_req_ids,
                 seal_entries,
                 prov_cursor,
                 req_cursor,
@@ -1034,8 +1037,8 @@ machine retain_providers_loop(
                         plan_req_ids,
                         called_requirements,
                         candidates,
-                        out_providers,
-                        out_req_ids,
+                        output_providers,
+                        output_req_ids,
                         seal_entries,
                         index + 1u64,
                         step.provider_count,
@@ -1061,38 +1064,42 @@ data DeriveCursor [copy] {
 
 machine derive_called_requirements_loop(
     called_requirements: @[u64],
-    sealed_entries: @[|pi|::SealedProviderEntry],
+    sealed_entries: @[|publication_and_identities|::SealedProviderEntry],
     sealed_count: u64,
-    out_imports: @mutable [ImportSlotRow],
-    out_outgoing: @mutable [OutgoingAuthorityRow],
+    output_imports: @mutable [ImportSlotRow],
+    outgoing_authority_rows: @mutable [OutgoingAuthorityRow],
     index: u64,
     imp_cursor: u64,
-    out_cursor: u64
+    output_cursor: u64
 ) -> DeriveCursor
-    requires index <= called_requirements.length && imp_cursor <= out_imports.length && out_cursor <= out_outgoing.length
+    requires index <= called_requirements.length && imp_cursor <= output_imports.length && output_cursor <= outgoing_authority_rows.length
     terminates by called_requirements.length - index
 {
     let outcome: DeriveCursor = match index < called_requirements.length {
         false -> DeriveCursor {
                 status: CD_OK,
                 import_count: imp_cursor,
-                outgoing_count: out_cursor,
+                outgoing_count: output_cursor,
                 assumption_count: 0u64
             },
         true ->
-            match out_cursor < out_outgoing.length {
+            match output_cursor < outgoing_authority_rows.length {
                 false -> DeriveCursor {
                         status: CD_ERR_SCRATCH_CAPACITY,
                         import_count: imp_cursor,
-                        outgoing_count: out_cursor,
+                        outgoing_count: output_cursor,
                         assumption_count: 0u64
                     },
                 true -> {
                     let req_id: u64 = called_requirements[index];
-                    let seal: |pi|::SealLookup = |pi|::lookup_sealed_provider_slice(sealed_entries, sealed_count, req_id);
+                    let seal: |publication_and_identities|::SealLookup = |publication_and_identities|::lookup_sealed_provider_slice(
+                        sealed_entries,
+                        sealed_count,
+                        req_id
+                    );
                     match seal.found {
                         true -> {
-                            out_outgoing[out_cursor] = OutgoingAuthorityRow {
+                            outgoing_authority_rows[output_cursor] = OutgoingAuthorityRow {
                                 class_kind: OUTGOING_BOUNDARY_REQUIREMENT,
                                 identity_id: req_id,
                                 evidence_kind: EVIDENCE_PROVIDER_SEALED,
@@ -1103,24 +1110,24 @@ machine derive_called_requirements_loop(
                                 called_requirements,
                                 sealed_entries,
                                 sealed_count,
-                                out_imports,
-                                out_outgoing,
+                                output_imports,
+                                outgoing_authority_rows,
                                 index + 1u64,
                                 imp_cursor,
-                                out_cursor + 1u64
+                                output_cursor + 1u64
                             )
                         },
                         false ->
-                            match imp_cursor < out_imports.length {
+                            match imp_cursor < output_imports.length {
                                 false ->
                                     DeriveCursor {
                                         status: CD_ERR_SCRATCH_CAPACITY,
                                         import_count: imp_cursor,
-                                        outgoing_count: out_cursor,
+                                        outgoing_count: output_cursor,
                                         assumption_count: 0u64
                                     },
                                 true -> {
-                                    out_outgoing[out_cursor] = OutgoingAuthorityRow {
+                                    outgoing_authority_rows[output_cursor] = OutgoingAuthorityRow {
                                         class_kind: OUTGOING_BOUNDARY_REQUIREMENT,
                                         identity_id: req_id,
                                         evidence_kind: EVIDENCE_MODULE_DERIVED,
@@ -1131,16 +1138,16 @@ machine derive_called_requirements_loop(
                                         true -> imp_cursor as u32,
                                         false -> 4294967295u32
                                     };
-                                    out_imports[imp_cursor] = ImportSlotRow { slot: slot_u32, requirement_id: req_id };
+                                    output_imports[imp_cursor] = ImportSlotRow { slot: slot_u32, requirement_id: req_id };
                                     derive_called_requirements_loop(
                                         called_requirements,
                                         sealed_entries,
                                         sealed_count,
-                                        out_imports,
-                                        out_outgoing,
+                                        output_imports,
+                                        outgoing_authority_rows,
                                         index + 1u64,
                                         imp_cursor + 1u64,
-                                        out_cursor + 1u64
+                                        output_cursor + 1u64
                                     )
                                 }
                             }
@@ -1153,41 +1160,41 @@ machine derive_called_requirements_loop(
 
 machine derive_port_writes_loop(
     port_writes: @[PortWriteInventoryRow],
-    out_outgoing: @mutable [OutgoingAuthorityRow],
-    out_assumptions: @mutable [u64],
+    outgoing_authority_rows: @mutable [OutgoingAuthorityRow],
+    output_assumptions: @mutable [u64],
     index: u64,
-    out_cursor: u64,
+    output_cursor: u64,
     assump_cursor: u64
 ) -> DeriveCursor
-    requires index <= port_writes.length && out_cursor <= out_outgoing.length && assump_cursor <= out_assumptions.length
+    requires index <= port_writes.length && output_cursor <= outgoing_authority_rows.length && assump_cursor <= output_assumptions.length
     terminates by port_writes.length - index
 {
     let outcome: DeriveCursor = match index < port_writes.length {
         false -> DeriveCursor {
                 status: CD_OK,
                 import_count: 0u64,
-                outgoing_count: out_cursor,
+                outgoing_count: output_cursor,
                 assumption_count: assump_cursor
             },
         true ->
-            match out_cursor < out_outgoing.length && assump_cursor < out_assumptions.length {
+            match output_cursor < outgoing_authority_rows.length && assump_cursor < output_assumptions.length {
                 false -> DeriveCursor {
                         status: CD_ERR_SCRATCH_CAPACITY,
                         import_count: 0u64,
-                        outgoing_count: out_cursor,
+                        outgoing_count: output_cursor,
                         assumption_count: assump_cursor
                     },
                 true -> {
                     let pw: PortWriteInventoryRow = port_writes[index];
-                    out_assumptions[assump_cursor] = pw.assumption_id;
-                    out_outgoing[out_cursor] = OutgoingAuthorityRow {
+                    output_assumptions[assump_cursor] = pw.assumption_id;
+                    outgoing_authority_rows[output_cursor] = OutgoingAuthorityRow {
                         class_kind: OUTGOING_PORT_SPACE_WRITE,
                         identity_id: pw.service_id,
                         evidence_kind: EVIDENCE_PHYSICAL_MECHANISM,
                         evidence_digest: zero_digest32(),
                         evidence_assumption_id: pw.assumption_id
                     };
-                    derive_port_writes_loop(port_writes, out_outgoing, out_assumptions, index + 1u64, out_cursor + 1u64, assump_cursor + 1u64)
+                    derive_port_writes_loop(port_writes, outgoing_authority_rows, output_assumptions, index + 1u64, output_cursor + 1u64, assump_cursor + 1u64)
                 }
             }
     };
@@ -1195,42 +1202,49 @@ machine derive_port_writes_loop(
 }
 
 machine derive_register_accesses_loop(
-    reg_accesses: @[RegisterAccessInventoryRow],
-    out_outgoing: @mutable [OutgoingAuthorityRow],
-    out_assumptions: @mutable [u64],
+    register_accesses: @[RegisterAccessInventoryRow],
+    outgoing_authority_rows: @mutable [OutgoingAuthorityRow],
+    output_assumptions: @mutable [u64],
     index: u64,
-    out_cursor: u64,
+    output_cursor: u64,
     assump_cursor: u64
 ) -> DeriveCursor
-    requires index <= reg_accesses.length && out_cursor <= out_outgoing.length && assump_cursor <= out_assumptions.length
-    terminates by reg_accesses.length - index
+    requires index <= register_accesses.length && output_cursor <= outgoing_authority_rows.length && assump_cursor <= output_assumptions.length
+    terminates by register_accesses.length - index
 {
-    let outcome: DeriveCursor = match index < reg_accesses.length {
+    let outcome: DeriveCursor = match index < register_accesses.length {
         false -> DeriveCursor {
                 status: CD_OK,
                 import_count: 0u64,
-                outgoing_count: out_cursor,
+                outgoing_count: output_cursor,
                 assumption_count: assump_cursor
             },
         true ->
-            match out_cursor < out_outgoing.length && assump_cursor < out_assumptions.length {
+            match output_cursor < outgoing_authority_rows.length && assump_cursor < output_assumptions.length {
                 false -> DeriveCursor {
                         status: CD_ERR_SCRATCH_CAPACITY,
                         import_count: 0u64,
-                        outgoing_count: out_cursor,
+                        outgoing_count: output_cursor,
                         assumption_count: assump_cursor
                     },
                 true -> {
-                    let ra: RegisterAccessInventoryRow = reg_accesses[index];
-                    out_assumptions[assump_cursor] = ra.assumption_id;
-                    out_outgoing[out_cursor] = OutgoingAuthorityRow {
+                    let ra: RegisterAccessInventoryRow = register_accesses[index];
+                    output_assumptions[assump_cursor] = ra.assumption_id;
+                    outgoing_authority_rows[output_cursor] = OutgoingAuthorityRow {
                         class_kind: OUTGOING_REGISTER_ACCESS,
                         identity_id: ra.service_id,
                         evidence_kind: EVIDENCE_PHYSICAL_MECHANISM,
                         evidence_digest: zero_digest32(),
                         evidence_assumption_id: ra.assumption_id
                     };
-                    derive_register_accesses_loop(reg_accesses, out_outgoing, out_assumptions, index + 1u64, out_cursor + 1u64, assump_cursor + 1u64)
+                    derive_register_accesses_loop(
+                        register_accesses,
+                        outgoing_authority_rows,
+                        output_assumptions,
+                        index + 1u64,
+                        output_cursor + 1u64,
+                        assump_cursor + 1u64
+                    )
                 }
             }
     };
@@ -1239,27 +1253,27 @@ machine derive_register_accesses_loop(
 
 machine derive_service_ceilings_loop(
     service_reach: @[u64],
-    out_outgoing: @mutable [OutgoingAuthorityRow],
+    outgoing_authority_rows: @mutable [OutgoingAuthorityRow],
     index: u64,
-    out_cursor: u64
+    output_cursor: u64
 ) -> FilterReqsState
-    requires index <= service_reach.length && out_cursor <= out_outgoing.length
+    requires index <= service_reach.length && output_cursor <= outgoing_authority_rows.length
     terminates by service_reach.length - index
 {
     let outcome: FilterReqsState = match index < service_reach.length {
-        false -> FilterReqsState { status: CD_OK, written: out_cursor },
+        false -> FilterReqsState { status: CD_OK, written: output_cursor },
         true ->
-            match out_cursor < out_outgoing.length {
-                false -> FilterReqsState { status: CD_ERR_SCRATCH_CAPACITY, written: out_cursor },
+            match output_cursor < outgoing_authority_rows.length {
+                false -> FilterReqsState { status: CD_ERR_SCRATCH_CAPACITY, written: output_cursor },
                 true -> {
-                    out_outgoing[out_cursor] = OutgoingAuthorityRow {
+                    outgoing_authority_rows[output_cursor] = OutgoingAuthorityRow {
                         class_kind: OUTGOING_SERVICE_CEILING,
                         identity_id: service_reach[index],
                         evidence_kind: EVIDENCE_MODULE_DERIVED,
                         evidence_digest: zero_digest32(),
                         evidence_assumption_id: 0u64
                     };
-                    derive_service_ceilings_loop(service_reach, out_outgoing, index + 1u64, out_cursor + 1u64)
+                    derive_service_ceilings_loop(service_reach, outgoing_authority_rows, index + 1u64, output_cursor + 1u64)
                 }
             }
     };
@@ -1268,27 +1282,27 @@ machine derive_service_ceilings_loop(
 
 machine emit_import_obligations_loop(
     imports: @[ImportSlotRow],
-    out_obligations: @mutable [InstallationObligationRow],
+    output_obligations: @mutable [InstallationObligationRow],
     index: u64,
     count: u64,
     ob_cursor: u64
 ) -> FilterReqsState
-    requires index <= count && count <= imports.length && ob_cursor <= out_obligations.length
+    requires index <= count && count <= imports.length && ob_cursor <= output_obligations.length
     terminates by count - index
 {
     let outcome: FilterReqsState = match index < count {
         false -> FilterReqsState { status: CD_OK, written: ob_cursor },
         true ->
-            match ob_cursor < out_obligations.length {
+            match ob_cursor < output_obligations.length {
                 false -> FilterReqsState { status: CD_ERR_SCRATCH_CAPACITY, written: ob_cursor },
                 true -> {
-                    out_obligations[ob_cursor] = InstallationObligationRow {
+                    output_obligations[ob_cursor] = InstallationObligationRow {
                         kind: OBLIGATION_IMPORT_BINDING,
                         identity_id: imports[index].requirement_id,
                         provider_digest: zero_digest32(),
                         has_hosted_headroom: false
                     };
-                    emit_import_obligations_loop(imports, out_obligations, index + 1u64, count, ob_cursor + 1u64)
+                    emit_import_obligations_loop(imports, output_obligations, index + 1u64, count, ob_cursor + 1u64)
                 }
             }
     };
@@ -1297,27 +1311,27 @@ machine emit_import_obligations_loop(
 
 machine emit_provider_obligations_loop(
     providers: @[RetainedProviderSummary],
-    out_obligations: @mutable [InstallationObligationRow],
+    output_obligations: @mutable [InstallationObligationRow],
     index: u64,
     count: u64,
     ob_cursor: u64
 ) -> FilterReqsState
-    requires index <= count && count <= providers.length && ob_cursor <= out_obligations.length
+    requires index <= count && count <= providers.length && ob_cursor <= output_obligations.length
     terminates by count - index
 {
     let outcome: FilterReqsState = match index < count {
         false -> FilterReqsState { status: CD_OK, written: ob_cursor },
         true ->
-            match ob_cursor < out_obligations.length {
+            match ob_cursor < output_obligations.length {
                 false -> FilterReqsState { status: CD_ERR_SCRATCH_CAPACITY, written: ob_cursor },
                 true -> {
-                    out_obligations[ob_cursor] = InstallationObligationRow {
+                    output_obligations[ob_cursor] = InstallationObligationRow {
                         kind: OBLIGATION_PROVIDER_OCCURRENCE,
                         identity_id: providers[index].report_identity,
                         provider_digest: providers[index].plan_digest,
                         has_hosted_headroom: false
                     };
-                    emit_provider_obligations_loop(providers, out_obligations, index + 1u64, count, ob_cursor + 1u64)
+                    emit_provider_obligations_loop(providers, output_obligations, index + 1u64, count, ob_cursor + 1u64)
                 }
             }
     };
@@ -1326,11 +1340,11 @@ machine emit_provider_obligations_loop(
 
 machine emit_custody_obligations_loop(
     custody: @[CustodyInventoryRow],
-    out_obligations: @mutable [InstallationObligationRow],
+    output_obligations: @mutable [InstallationObligationRow],
     index: u64,
     ob_cursor: u64
 ) -> FilterReqsState
-    requires index <= custody.length && ob_cursor <= out_obligations.length
+    requires index <= custody.length && ob_cursor <= output_obligations.length
     terminates by custody.length - index
 {
     let outcome: FilterReqsState = match index < custody.length {
@@ -1338,18 +1352,18 @@ machine emit_custody_obligations_loop(
         true -> {
             let row: CustodyInventoryRow = custody[index];
             match row.kind != CUSTODY_PROGRAM_LOCAL_ROOT_INTRODUCTION {
-                true -> emit_custody_obligations_loop(custody, out_obligations, index + 1u64, ob_cursor),
+                true -> emit_custody_obligations_loop(custody, output_obligations, index + 1u64, ob_cursor),
                 false ->
-                    match ob_cursor < out_obligations.length {
+                    match ob_cursor < output_obligations.length {
                         false -> FilterReqsState { status: CD_ERR_SCRATCH_CAPACITY, written: ob_cursor },
                         true -> {
-                            out_obligations[ob_cursor] = InstallationObligationRow {
+                            output_obligations[ob_cursor] = InstallationObligationRow {
                                 kind: OBLIGATION_RESOURCE_ADMISSION,
                                 identity_id: row.identity_id,
                                 provider_digest: zero_digest32(),
                                 has_hosted_headroom: false
                             };
-                            emit_custody_obligations_loop(custody, out_obligations, index + 1u64, ob_cursor + 1u64)
+                            emit_custody_obligations_loop(custody, output_obligations, index + 1u64, ob_cursor + 1u64)
                         }
                     }
             }
@@ -1396,53 +1410,62 @@ machine derive_cursor_err(
 
 machine derive_component_authorities(
     called_requirements: @[u64],
-    sealed_entries: @[|pi|::SealedProviderEntry],
+    sealed_entries: @[|publication_and_identities|::SealedProviderEntry],
     sealed_count: u64,
     port_writes: @[PortWriteInventoryRow],
     register_accesses: @[RegisterAccessInventoryRow],
     concrete_service_reach: @[u64],
-    out_imports: @mutable [ImportSlotRow],
-    out_outgoing: @mutable [OutgoingAuthorityRow],
-    out_assumptions: @mutable [u64]
+    output_imports: @mutable [ImportSlotRow],
+    outgoing_authority_rows: @mutable [OutgoingAuthorityRow],
+    output_assumptions: @mutable [u64]
 ) -> DeriveCursor
     requires sealed_count <= sealed_entries.length
-    ensures result.import_count <= out_imports.length
-    ensures result.outgoing_count <= out_outgoing.length
-    ensures result.assumption_count <= out_assumptions.length
+    ensures result.import_count <= output_imports.length
+    ensures result.outgoing_count <= outgoing_authority_rows.length
+    ensures result.assumption_count <= output_assumptions.length
 {
-    let called: DeriveCursor = derive_called_requirements_loop(called_requirements, sealed_entries, sealed_count, out_imports, out_outgoing, 0u64, 0u64, 0u64);
-    let outcome: DeriveCursor = match called.status != CD_OK || called.import_count > out_imports.length || called.outgoing_count > out_outgoing.length {
+    let called: DeriveCursor = derive_called_requirements_loop(
+        called_requirements,
+        sealed_entries,
+        sealed_count,
+        output_imports,
+        outgoing_authority_rows,
+        0u64,
+        0u64,
+        0u64
+    );
+    let outcome: DeriveCursor = match called.status != CD_OK || called.import_count > output_imports.length || called.outgoing_count > outgoing_authority_rows.length {
         true -> derive_cursor_err(called.status),
         false -> {
-            let port_cursor: DeriveCursor = derive_port_writes_loop(port_writes, out_outgoing, out_assumptions, 0u64, called.outgoing_count, 0u64);
-            match port_cursor.status != CD_OK || port_cursor.outgoing_count > out_outgoing.length || port_cursor.assumption_count > out_assumptions.length {
+            let port_cursor: DeriveCursor = derive_port_writes_loop(port_writes, outgoing_authority_rows, output_assumptions, 0u64, called.outgoing_count, 0u64);
+            match port_cursor.status != CD_OK || port_cursor.outgoing_count > outgoing_authority_rows.length || port_cursor.assumption_count > output_assumptions.length {
                 true -> derive_cursor_err(port_cursor.status),
                 false -> {
-                    let reg_cursor: DeriveCursor = derive_register_accesses_loop(
+                    let register_cursor: DeriveCursor = derive_register_accesses_loop(
                         register_accesses,
-                        out_outgoing,
-                        out_assumptions,
+                        outgoing_authority_rows,
+                        output_assumptions,
                         0u64,
                         port_cursor.outgoing_count,
                         port_cursor.assumption_count
                     );
-                    match reg_cursor.status != CD_OK || reg_cursor.outgoing_count > out_outgoing.length || reg_cursor.assumption_count > out_assumptions.length {
-                        true -> derive_cursor_err(reg_cursor.status),
+                    match register_cursor.status != CD_OK || register_cursor.outgoing_count > outgoing_authority_rows.length || register_cursor.assumption_count > output_assumptions.length {
+                        true -> derive_cursor_err(register_cursor.status),
                         false -> {
                             let service_cursor: FilterReqsState = derive_service_ceilings_loop(
                                 concrete_service_reach,
-                                out_outgoing,
+                                outgoing_authority_rows,
                                 0u64,
-                                reg_cursor.outgoing_count
+                                register_cursor.outgoing_count
                             );
-                            match service_cursor.status != CD_OK || service_cursor.written > out_outgoing.length {
+                            match service_cursor.status != CD_OK || service_cursor.written > outgoing_authority_rows.length {
                                 true -> derive_cursor_err(service_cursor.status),
                                 false ->
                                     DeriveCursor {
                                         status: CD_OK,
                                         import_count: called.import_count,
                                         outgoing_count: service_cursor.written,
-                                        assumption_count: reg_cursor.assumption_count
+                                        assumption_count: register_cursor.assumption_count
                                     }
                             }
                         }
@@ -1457,22 +1480,22 @@ machine derive_component_authorities(
 machine emit_component_obligations(
     has_stack_demand: bool8,
     stack_demand: StackDemandFacts,
-    out_imports: @[ImportSlotRow],
+    output_imports: @[ImportSlotRow],
     import_count: u64,
-    out_providers: @[RetainedProviderSummary],
+    output_providers: @[RetainedProviderSummary],
     provider_count: u64,
     custody: @[CustodyInventoryRow],
-    out_obligations: @mutable [InstallationObligationRow]
+    output_obligations: @mutable [InstallationObligationRow]
 ) -> FilterReqsState
-    requires import_count <= out_imports.length
-    requires provider_count <= out_providers.length
-    ensures result.written <= out_obligations.length
+    requires import_count <= output_imports.length
+    requires provider_count <= output_providers.length
+    ensures result.written <= output_obligations.length
 {
     let ob_after_stack: FilterReqsState = match {
         !has_stack_demand -> FilterReqsState { status: CD_OK, written: 0u64 },
-        out_obligations.length == 0u64 -> FilterReqsState { status: CD_ERR_SCRATCH_CAPACITY, written: 0u64 },
+        output_obligations.length == 0u64 -> FilterReqsState { status: CD_ERR_SCRATCH_CAPACITY, written: 0u64 },
         _ -> {
-            out_obligations[0u64] = InstallationObligationRow {
+            output_obligations[0u64] = InstallationObligationRow {
                 kind: OBLIGATION_STACK_PROVISION,
                 identity_id: stack_demand.entry_machine_id,
                 provider_digest: zero_digest32(),
@@ -1481,19 +1504,19 @@ machine emit_component_obligations(
             FilterReqsState { status: CD_OK, written: 1u64 }
         }
     };
-    let outcome: FilterReqsState = match ob_after_stack.status != CD_OK || ob_after_stack.written > out_obligations.length {
+    let outcome: FilterReqsState = match ob_after_stack.status != CD_OK || ob_after_stack.written > output_obligations.length {
         true -> FilterReqsState { status: ob_after_stack.status, written: 0u64 },
         false -> {
-            let ob_imp: FilterReqsState = emit_import_obligations_loop(out_imports, out_obligations, 0u64, import_count, ob_after_stack.written);
-            match ob_imp.status != CD_OK || ob_imp.written > out_obligations.length {
+            let ob_imp: FilterReqsState = emit_import_obligations_loop(output_imports, output_obligations, 0u64, import_count, ob_after_stack.written);
+            match ob_imp.status != CD_OK || ob_imp.written > output_obligations.length {
                 true -> FilterReqsState { status: ob_imp.status, written: 0u64 },
                 false -> {
-                    let ob_prov: FilterReqsState = emit_provider_obligations_loop(out_providers, out_obligations, 0u64, provider_count, ob_imp.written);
-                    match ob_prov.status != CD_OK || ob_prov.written > out_obligations.length {
+                    let ob_prov: FilterReqsState = emit_provider_obligations_loop(output_providers, output_obligations, 0u64, provider_count, ob_imp.written);
+                    match ob_prov.status != CD_OK || ob_prov.written > output_obligations.length {
                         true -> FilterReqsState { status: ob_prov.status, written: 0u64 },
                         false -> {
-                            let ob_cust: FilterReqsState = emit_custody_obligations_loop(custody, out_obligations, 0u64, ob_prov.written);
-                            match ob_cust.status != CD_OK || ob_cust.written > out_obligations.length {
+                            let ob_cust: FilterReqsState = emit_custody_obligations_loop(custody, output_obligations, 0u64, ob_prov.written);
+                            match ob_cust.status != CD_OK || ob_cust.written > output_obligations.length {
                                 true -> FilterReqsState { status: ob_cust.status, written: 0u64 },
                                 false -> ob_cust
                             }
@@ -1513,43 +1536,43 @@ machine finalize_component_description(
     outgoing_count: u64,
     obligation_count: u64,
     assumption_count: u64,
-    stack_identity_len: u64,
+    stack_identity_length: u64,
     has_realization_identity: bool8,
     realization_identity: [u8; 32],
-    out_imports: @mutable [ImportSlotRow],
-    out_outgoing: @mutable [OutgoingAuthorityRow],
-    out_obligations: @mutable [InstallationObligationRow],
-    out_assumptions: @mutable [u64]
+    output_imports: @mutable [ImportSlotRow],
+    outgoing_authority_rows: @mutable [OutgoingAuthorityRow],
+    output_obligations: @mutable [InstallationObligationRow],
+    output_assumptions: @mutable [u64]
 ) -> ComponentDescriptionResult
-    requires import_count <= out_imports.length
-    requires outgoing_count <= out_outgoing.length
-    requires obligation_count <= out_obligations.length
-    requires assumption_count <= out_assumptions.length
+    requires import_count <= output_imports.length
+    requires outgoing_count <= outgoing_authority_rows.length
+    requires obligation_count <= output_obligations.length
+    requires assumption_count <= output_assumptions.length
 {
     let final_assumptions: u64 = match assumption_count > 1u64 {
         false -> assumption_count,
         true -> {
-            heapsort_u64_range(out_assumptions, 0u64, assumption_count);
-            dedup_u64_range_loop(out_assumptions, 0u64, 0u64, 0u64, assumption_count)
+            heapsort_u64_range(output_assumptions, 0u64, assumption_count);
+            dedup_u64_range_loop(output_assumptions, 0u64, 0u64, 0u64, assumption_count)
         }
     };
     match import_count > 1u64 {
         true -> {
-            heapsort_imports_prefix(out_imports, import_count);
+            heapsort_imports_prefix(output_imports, import_count);
         },
         false -> {}
     };
     match outgoing_count > 1u64 {
         true -> {
-            heapsort_outgoing_prefix(out_outgoing, outgoing_count);
+            heapsort_outgoing_prefix(outgoing_authority_rows, outgoing_count);
         },
         false -> {}
     };
     let final_obligations: u64 = match obligation_count > 1u64 {
         false -> obligation_count,
         true -> {
-            heapsort_obligations_prefix(out_obligations, obligation_count);
-            dedup_obligations_loop(out_obligations, 0u64, 0u64, obligation_count)
+            heapsort_obligations_prefix(output_obligations, obligation_count);
+            dedup_obligations_loop(output_obligations, 0u64, 0u64, obligation_count)
         }
     };
     ComponentDescriptionResult {
@@ -1560,7 +1583,7 @@ machine finalize_component_description(
         outgoing_count: outgoing_count,
         obligation_count: final_obligations,
         assumption_count: final_assumptions,
-        stack_identity_len: stack_identity_len,
+        stack_identity_len: stack_identity_length,
         has_realization_identity: has_realization_identity,
         realization_identity: realization_identity
     }
@@ -1574,27 +1597,27 @@ machine emit_and_finalize_component_description(
     retained: RetainProvidersState,
     authorities: DeriveCursor,
     custody: @[CustodyInventoryRow],
-    out_providers: @[RetainedProviderSummary],
-    out_imports: @mutable [ImportSlotRow],
-    out_outgoing: @mutable [OutgoingAuthorityRow],
-    out_obligations: @mutable [InstallationObligationRow],
-    out_assumptions: @mutable [u64],
-    stack_id_buf: @mutable [u8]
+    output_providers: @[RetainedProviderSummary],
+    output_imports: @mutable [ImportSlotRow],
+    outgoing_authority_rows: @mutable [OutgoingAuthorityRow],
+    output_obligations: @mutable [InstallationObligationRow],
+    output_assumptions: @mutable [u64],
+    stack_id_buffer: @mutable [u8]
 ) -> ComponentDescriptionResult
-    requires retained.provider_count <= out_providers.length
-    requires authorities.import_count <= out_imports.length
-    requires authorities.outgoing_count <= out_outgoing.length
-    requires authorities.assumption_count <= out_assumptions.length
+    requires retained.provider_count <= output_providers.length
+    requires authorities.import_count <= output_imports.length
+    requires authorities.outgoing_count <= outgoing_authority_rows.length
+    requires authorities.assumption_count <= output_assumptions.length
 {
-    let stack_fmt: |pi|::EncodeResult = match has_stack_demand {
-        false -> |pi|::EncodeResult { ok: true, len: 0u64 },
+    let stack_fmt: |publication_and_identities|::EncodeResult = match has_stack_demand {
+        false -> |publication_and_identities|::EncodeResult { ok: true, len: 0u64 },
         true ->
-            |pwd|::format_stack_provision_identity(
+            |package_wasm_and_dynamic_elf|::format_stack_provision_identity(
                 stack_demand.entry_machine_id,
                 stack_demand.ceiling_bytes,
                 stack_demand.stack_alignment,
                 stack_demand.hosted_foreign_frames,
-                stack_id_buf
+                stack_id_buffer
             )
     };
     let outcome: ComponentDescriptionResult = match !stack_fmt.ok {
@@ -1603,12 +1626,12 @@ machine emit_and_finalize_component_description(
             let obligations: FilterReqsState = emit_component_obligations(
                 has_stack_demand,
                 stack_demand,
-                @out_imports[..],
+                @output_imports[..],
                 authorities.import_count,
-                out_providers,
+                output_providers,
                 retained.provider_count,
                 custody,
-                out_obligations
+                output_obligations
             );
             match obligations.status != CD_OK {
                 true -> cd_error_result(obligations.status),
@@ -1623,10 +1646,10 @@ machine emit_and_finalize_component_description(
                         stack_fmt.len,
                         has_realization_identity,
                         realization_identity,
-                        out_imports,
-                        out_outgoing,
-                        out_obligations,
-                        out_assumptions
+                        output_imports,
+                        outgoing_authority_rows,
+                        output_obligations,
+                        output_assumptions
                     )
             }
         }
@@ -1648,8 +1671,8 @@ public machine describe_component_facts(
     register_accesses: @[RegisterAccessInventoryRow],
     concrete_service_reach: @[u64],
     custody: @[CustodyInventoryRow],
-    sealed_table_buf: @mutable [|pi|::SealedProviderEntry],
-    seal_entries_scratch: @mutable [|pi|::SealedProviderEntry],
+    sealed_table_buf: @mutable [|publication_and_identities|::SealedProviderEntry],
+    seal_entries_scratch: @mutable [|publication_and_identities|::SealedProviderEntry],
     seal_order_scratch: @mutable [u64],
     out_providers: @mutable [RetainedProviderSummary],
     out_retained_reqs: @mutable [u64],
@@ -1678,7 +1701,7 @@ public machine describe_component_facts(
             match retained.status != CD_OK || retained.seal_count > seal_entries_scratch.length || retained.provider_count > out_providers.length {
                 true -> cd_error_result(retained.status),
                 false -> {
-                    let built: |pi|::SealedTableBuildResult = |pi|::build_sealed_provider_table_slice_with_scratch(
+                    let built: |publication_and_identities|::SealedTableBuildResult = |publication_and_identities|::build_sealed_provider_table_slice_with_scratch(
                         @seal_entries_scratch[0u64..retained.seal_count],
                         sealed_table_buf,
                         seal_order_scratch
@@ -1740,8 +1763,8 @@ public machine admit_native_component_product(
     register_accesses: @[RegisterAccessInventoryRow],
     concrete_service_reach: @[u64],
     custody: @[CustodyInventoryRow],
-    sealed_table_buf: @mutable [|pi|::SealedProviderEntry],
-    seal_entries_scratch: @mutable [|pi|::SealedProviderEntry],
+    sealed_table_buf: @mutable [|publication_and_identities|::SealedProviderEntry],
+    seal_entries_scratch: @mutable [|publication_and_identities|::SealedProviderEntry],
     seal_order_scratch: @mutable [u64],
     out_providers: @mutable [RetainedProviderSummary],
     out_retained_reqs: @mutable [u64],
@@ -1817,7 +1840,7 @@ public machine verify_component_publication_receipt(
     let outcome: u8 = match !bytes_eq(actual_filename, expected_filename) {
         true -> CD_ERR_RECEIPT_FILENAME_MISMATCH,
         false ->
-            match !|pi|::bytes32_eq(recomputed_locator_digest, expected_locator_digest) {
+            match !|publication_and_identities|::bytes32_eq(recomputed_locator_digest, expected_locator_digest) {
                 true -> CD_ERR_RECEIPT_CONTENTS_MISMATCH,
                 false -> CD_OK
             }

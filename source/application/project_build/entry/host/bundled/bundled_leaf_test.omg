@@ -1,6 +1,6 @@
-use {compiler_build_inputs_build_value}/optimization.omg as build_opt;
-use {system}/virtual_memory/virtual_memory.omg as os_vm;
-use {system}/virtual_memory/dynamic_buffer.omg as db;
+use {compiler_build_inputs_build_value}/optimization.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+use {system}/virtual_memory/dynamic_buffer.omg;
 use host/bundled/leaf_application.omg as graph;
 use host/bundled/supplied_leaf.omg as supplied;
 use host/successor/successor_plan.omg as successor;
@@ -39,7 +39,7 @@ machine check(
     ok: bool8
 )
     ensures ok
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     transition ok {
@@ -54,14 +54,14 @@ public machine test_bundled_leaf_requires_the_original_marker_member_and_profile
     buffers: @mutable |staged|::Buffers
 )
     satisfies BundledLeafTests::run
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     buffers.host.receiver_type = 8;
     buffers.host.registrations.owner.activation_id = 7;
-    check(|db|::ensure_len_zeroed_in_place::<|registrations|::Registration>(@mutable buffers.host_bufs.issued, 1u64));
-    check(|db|::ensure_len_zeroed_in_place::<|requests|::Dependency>(@mutable buffers.host_bufs.dependencies, 1u64));
-    check(|db|::ensure_len_zeroed_in_place::<u8>(@mutable buffers.host_bufs.text, 16u64));
+    check(|dynamic_buffer|::ensure_len_zeroed_in_place::<|registrations|::Registration>(@mutable buffers.host_bufs.issued, 1u64));
+    check(|dynamic_buffer|::ensure_len_zeroed_in_place::<|requests|::Dependency>(@mutable buffers.host_bufs.dependencies, 1u64));
+    check(|dynamic_buffer|::ensure_len_zeroed_in_place::<u8>(@mutable buffers.host_bufs.text, 16u64));
     _ = |registrations|::issue(
         @mutable buffers.host.registrations,
         |requests|::issued_mut_slice(@mutable buffers.host_bufs),
@@ -71,9 +71,9 @@ public machine test_bundled_leaf_requires_the_original_marker_member_and_profile
     check(buffers.host.registrations.count == 1);
     check(|codec|::patch_bytes(|requests|::text_mut_slice(@mutable buffers.host_bufs), 0, "system"));
     buffers.host.used = 6;
-    let deps_mut_u1: @mutable [|requests|::Dependency] = |requests|::dependencies_mut_slice(@mutable buffers.host_bufs);
-    check(deps_mut_u1.length >= 1u64);
-    deps_mut_u1[0] = |requests|::Dependency {
+    let bundled_dependencies: @mutable [|requests|::Dependency] = |requests|::dependencies_mut_slice(@mutable buffers.host_bufs);
+    check(bundled_dependencies.length >= 1u64);
+    bundled_dependencies[0] = |requests|::Dependency {
         source: |requests|::Source::Bundled,
         locator: |views|::FieldSpan { offset: 0, length: 6 },
         ..
@@ -85,7 +85,7 @@ public machine test_bundled_leaf_requires_the_original_marker_member_and_profile
     let result: |receiver|::Invocation = |receiver|::Invocation::Completed {
         root_id: 2,
         receiver_type: 9,
-        optimization_slots: |build_opt|::initial_optimization_slots(),
+        optimization_slots: |optimization|::initial_optimization_slots(),
         tests_disabled: false,
         proof: |receiver|::ProofLimit::Absent,
         destination: |product|::Destination::Named { variant: |project|::PRODUCT_VARIANT_PACKAGE, length: 6 },
@@ -273,7 +273,7 @@ public machine test_bundled_leaf_requires_the_original_marker_member_and_profile
             let parent: |receiver|::Invocation = |receiver|::Invocation::Completed {
                 root_id: 3,
                 receiver_type: 8,
-                optimization_slots: |build_opt|::initial_optimization_slots(),
+                optimization_slots: |optimization|::initial_optimization_slots(),
                 tests_disabled: false,
                 proof: |receiver|::ProofLimit::Absent,
                 destination: |product|::Destination::Successor { length: 11 },
@@ -557,7 +557,7 @@ public machine test_separate_leaf_excludes_an_embedded_main_and_request_effects(
     buffers: @mutable |staged|::Buffers
 )
     satisfies BundledLeafTests::run
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     mutable roots: |planner|::EntryDeclarations;
@@ -567,7 +567,7 @@ public machine test_separate_leaf_excludes_an_embedded_main_and_request_effects(
     roots.free_main_machine_count = 1;
     check(!|leaf|::separate(roots));
     mutable session: |installed|::Session;
-    mutable session_bufs: |installed|::SessionBuffers = match |installed|::allocate_session_buffers() {
+    mutable session_buffers: |installed|::SessionBuffers = match |installed|::allocate_session_buffers() {
         |installed|::SessionBuffersOutcome::Ok { buffers as sb } -> move sb,
         |installed|::SessionBuffersOutcome::Failed -> {
             crash Trap;
@@ -588,30 +588,30 @@ public machine test_separate_leaf_excludes_an_embedded_main_and_request_effects(
     session.host.registrations.count = 0;
     session.call_count = 2;
     session.query_variant = |project|::PRODUCT_VARIANT_PACKAGE;
-    check(!|leaf|::settled(@session, @session_bufs, 2));
+    check(!|leaf|::settled(@session, @session_buffers, 2));
     session.query_length = 6;
-    check(|leaf|::settled(@session, @session_bufs, 2));
-    check(!|leaf|::settled(@session, @session_bufs, 1) && !|leaf|::settled(@session, @session_bufs, 0));
+    check(|leaf|::settled(@session, @session_buffers, 2));
+    check(!|leaf|::settled(@session, @session_buffers, 1) && !|leaf|::settled(@session, @session_buffers, 0));
     session.query_serial = 1;
-    check(!|leaf|::settled(@session, @session_bufs, 2));
+    check(!|leaf|::settled(@session, @session_buffers, 2));
     session.query_serial = 0;
     session.host.site_count = 1;
-    check(!|leaf|::settled(@session, @session_bufs, 2));
+    check(!|leaf|::settled(@session, @session_buffers, 2));
     session.host.site_count = 0;
     session.host.roots.service_count = 1;
-    check(!|leaf|::settled(@session, @session_bufs, 2));
+    check(!|leaf|::settled(@session, @session_buffers, 2));
     session.host.roots.service_count = 0;
     session.query_variant = |project|::PRODUCT_VARIANT_APPLICATION;
-    check(!|leaf|::settled(@session, @session_bufs, 2));
-    |installed|::release_session_buffers(move session_bufs);
+    check(!|leaf|::settled(@session, @session_buffers, 2));
+    |installed|::release_session_buffers(move session_buffers);
 }
 
 machine set_plan_dep_service_count(
-    pb: @mutable |planner|::DynamicPlanBuffers,
+    plan_buffers: @mutable |planner|::DynamicPlanBuffers,
     slot: u64,
     value: u64
 ) {
-    let rows: @mutable [|planner|::ResolvedDependencyPlan] = |planner|::plan_deps_mut(pb);
+    let rows: @mutable [|planner|::ResolvedDependencyPlan] = |planner|::plan_deps_mut(plan_buffers);
     match slot < rows.length {
         true -> {
             rows[slot].service_count = value;
@@ -621,11 +621,11 @@ machine set_plan_dep_service_count(
 }
 
 machine set_plan_dep_alias_len(
-    pb: @mutable |planner|::DynamicPlanBuffers,
+    plan_buffers: @mutable |planner|::DynamicPlanBuffers,
     slot: u64,
     value: u64
 ) {
-    let rows: @mutable [|planner|::ResolvedDependencyPlan] = |planner|::plan_deps_mut(pb);
+    let rows: @mutable [|planner|::ResolvedDependencyPlan] = |planner|::plan_deps_mut(plan_buffers);
     match slot < rows.length {
         true -> {
             rows[slot].alias.length = value;

@@ -1,5 +1,5 @@
 use host/queries/query_results.omg as results;
-use {compiler_foundation}/language-core/build_ops.omg as ops;
+use {compiler_foundation}/language-core/build_ops.omg as build_operations;
 use {compiler_foundation}/semantic-records/source/source_records.omg as records;
 use {build_evaluation_host_product_queries}/description_contents.omg as contents;
 use {omega_interpreter}/record_requests.omg as requests;
@@ -156,7 +156,7 @@ public machine test_checked_query_preserves_declared_field_ids_and_exact_scalars
 {
     mutable field_value: Fixture;
     fixture(@mutable field_value, |places|::INT_WIRE_UNSIGNED);
-    check(project(@mutable field_value, |ops|::BUILD_OP_PARAMETER_DESCRIPTION));
+    check(project(@mutable field_value, |build_operations|::BUILD_OP_PARAMETER_DESCRIPTION));
     check(field_value.result.serial == 15 && field_value.result.structural_type == 12 && field_value.result.count == 6);
     check(field_value.result.fields[0].id == 90 && field_value.result.fields[1].id == 91);
     check(
@@ -172,7 +172,7 @@ public machine test_checked_query_preserves_declared_field_ids_and_exact_scalars
         }
     );
     fixture(@mutable field_value, |places|::INT_WIRE_SIGNED);
-    check(!project(@mutable field_value, |ops|::BUILD_OP_PARAMETER_DESCRIPTION));
+    check(!project(@mutable field_value, |build_operations|::BUILD_OP_PARAMETER_DESCRIPTION));
     check(field_value.result.count == 0 && field_value.result.structural_type == 0);
 }
 
@@ -182,22 +182,22 @@ public machine test_no_query_result_survives_another_call_or_a_damaged_row()
 {
     mutable field_value: Fixture;
     fixture(@mutable field_value, |places|::INT_WIRE_UNSIGNED);
-    check(project(@mutable field_value, |ops|::BUILD_OP_PARAMETER_DESCRIPTION));
-    check(!project(@mutable field_value, |ops|::BUILD_OP_FIELD_DESCRIPTION));
+    check(project(@mutable field_value, |build_operations|::BUILD_OP_PARAMETER_DESCRIPTION));
+    check(!project(@mutable field_value, |build_operations|::BUILD_OP_FIELD_DESCRIPTION));
     check(field_value.result.count == 0 && field_value.result.structural_type == 0);
     field_value.call.aggregate = false;
-    check(!project(@mutable field_value, |ops|::BUILD_OP_PARAMETER_DESCRIPTION));
+    check(!project(@mutable field_value, |build_operations|::BUILD_OP_PARAMETER_DESCRIPTION));
     check(field_value.result.serial == 0);
     field_value.call.aggregate = true;
     field_value.call.result_type = 9;
-    check(!project(@mutable field_value, |ops|::BUILD_OP_PARAMETER_DESCRIPTION));
+    check(!project(@mutable field_value, |build_operations|::BUILD_OP_PARAMETER_DESCRIPTION));
     field_value.call.result_type = 12;
     field_value.call.structural_count = 1;
-    check(!project(@mutable field_value, |ops|::BUILD_OP_PARAMETER_DESCRIPTION));
+    check(!project(@mutable field_value, |build_operations|::BUILD_OP_PARAMETER_DESCRIPTION));
     field_value.call.structural_count = 0;
     field_value.names[6] = field_value.names[1];
-    check(!project(@mutable field_value, |ops|::BUILD_OP_PARAMETER_DESCRIPTION));
+    check(!project(@mutable field_value, |build_operations|::BUILD_OP_PARAMETER_DESCRIPTION));
     fixture(@mutable field_value, |places|::INT_WIRE_UNSIGNED);
     field_value.rows[1].payload_end = field_value.rows[1].payload_end -| 1;
-    check(!project(@mutable field_value, |ops|::BUILD_OP_PARAMETER_DESCRIPTION));
+    check(!project(@mutable field_value, |build_operations|::BUILD_OP_PARAMETER_DESCRIPTION));
 }

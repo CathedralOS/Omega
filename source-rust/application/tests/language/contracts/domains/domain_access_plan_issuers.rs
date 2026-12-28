@@ -263,11 +263,11 @@ machine read_it(ticket: @Ticket in Stamped) -> u64 { ticket.number }
 "#;
 
     // 1. Building a plan without the issuance argument does not compile.
-    let missing_arg = format!(
+    let missing_argument = format!(
         "{}\nmachine main() {{}}\n",
         header.replace("PLAN_BODY", "|plans|::new_plan(@schema)")
     );
-    std::fs::write(project.path().join("main.omg"), &missing_arg).unwrap();
+    std::fs::write(project.path().join("main.omg"), &missing_argument).unwrap();
     let (succeeded, report) = invoke(&["--check"], project.path(), &arguments);
     assert!(!succeeded, "missing issuance argument must fail: {report}");
 
@@ -561,15 +561,15 @@ machine main() crashes? Trap {
         "inline-domain-writer",
         &[("build.omg", build), ("main.omg", source)],
     );
-    let args = ["--target", "linux_x86_64", "build.omg"];
-    let (runs, report) = invoke(&["run"], project.path(), &args);
+    let arguments = ["--target", "linux_x86_64", "build.omg"];
+    let (runs, report) = invoke(&["run"], project.path(), &arguments);
     assert!(runs, "{report}");
     let forbidden = source.replace(
         "@write Cell = dst as -Issued",
         "@write Cell in Other = dst as -Issued +Other",
     );
     project::write(project.path(), &[("main.omg", &forbidden)]);
-    let (accepted, report) = invoke(&["--check"], project.path(), &args);
+    let (accepted, report) = invoke(&["--check"], project.path(), &arguments);
     assert!(
         !accepted
             && report.contains("this cast adds `Cell::Other`")
@@ -588,8 +588,8 @@ fn a_write_only_reference_field_cannot_issue_its_own_domain() {
         "reference-field-issuer",
         &[("build.omg", &build), ("main.omg", &program)],
     );
-    let args = ["--target", "linux_x86_64", "build.omg"];
-    let (runs, report) = invoke(&["run"], project.path(), &args);
+    let arguments = ["--target", "linux_x86_64", "build.omg"];
+    let (runs, report) = invoke(&["run"], project.path(), &arguments);
     assert!(runs, "{report}");
 
     // The archived field control has two independent errors. First keep its
@@ -598,7 +598,7 @@ fn a_write_only_reference_field_cannot_issue_its_own_domain() {
     let unauthorized = format!("{program}\ndomain Storage::Reissued access |layout|::IssuedBy<|reflect|::callable(issue)>;\n")
         .replace("storage as - Issued", "storage as - Issued +Reissued");
     project::write(project.path(), &[("main.omg", &unauthorized)]);
-    let (accepted, report) = invoke(&["--check"], project.path(), &args);
+    let (accepted, report) = invoke(&["--check"], project.path(), &arguments);
     assert!(
         !accepted
             && report.contains(
@@ -612,7 +612,7 @@ fn a_write_only_reference_field_cannot_issue_its_own_domain() {
         "storage: @'view write Storage in Reissued;",
     );
     project::write(project.path(), &[("main.omg", &matched)]);
-    let (accepted, report) = invoke(&["--check"], project.path(), &args);
+    let (accepted, report) = invoke(&["--check"], project.path(), &arguments);
     assert!(
         !accepted
             && report.contains("this cast adds `Storage::Reissued`")
@@ -625,6 +625,6 @@ fn a_write_only_reference_field_cannot_issue_its_own_domain() {
         "Storage::Reissued access |layout|::IssuedBy<|reflect|::callable(write)>",
     );
     project::write(project.path(), &[("main.omg", &authorized)]);
-    let (runs, report) = invoke(&["run"], project.path(), &args);
+    let (runs, report) = invoke(&["run"], project.path(), &arguments);
     assert!(runs, "{report}");
 }

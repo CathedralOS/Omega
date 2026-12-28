@@ -177,11 +177,11 @@ impl TerminalExecution<'_> {
             .local_structural_identities
             .exposure_namespace
             .ok_or_else(exhausted)?;
-        let addr = self
+        let address = self
             .guest_address_table
             .alloc_machine(machine)
             .ok_or_else(exhausted)?;
-        let value = IntegerValue::Unsigned(u128::from(addr));
+        let value = IntegerValue::Unsigned(u128::from(address));
         if !scalar_type.admits(value) {
             return Err(exhausted());
         }

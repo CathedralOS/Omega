@@ -87,7 +87,7 @@ pub(super) fn emit_split_signed_laws(
                 (call mul_laws.int_mul_nonneg_nat, (var a), dy));
             let e4 = (cong int_type, int_type, (decl core.int_double), (call core.int_mul, ny, na), (call core.int_mul, na, ny),
                 (call mul_laws.int_mul_comm, ny, na));
-            let e5 = (cong int_type, int_type, (decl core.int_double), (call core.int_mul, na, ny),
+            let congruence_proof_5 = (cong int_type, int_type, (decl core.int_double), (call core.int_mul, na, ny),
                 (call core.int_nonneg, (call core.nat_mul, (var a), (var y))),
                 (call mul_laws.int_mul_nonneg_nat, (var a), (var y)));
             (call int_nonneg_inj, lhs_n, rhs_n,
@@ -95,7 +95,7 @@ pub(super) fn emit_split_signed_laws(
                     [(call core.int_mul, ndy, na), (call mul_laws.int_mul_comm, na, ndy)],
                     [(call core.int_double, (call core.int_mul, ny, na)), (call mul_laws.int_double_mul, ny, na)],
                     [(call core.int_double, (call core.int_mul, na, ny)), e4],
-                    [(call core.int_nonneg, rhs_n), e5]))
+                    [(call core.int_nonneg, rhs_n), congruence_proof_5]))
         }
     }?;
 
@@ -209,19 +209,19 @@ pub(super) fn emit_split_signed_laws(
                 let motive = (lam [k: nat_type] {
                     let op1 = (shift operation, 0, 1);
                     (pi [ah: nat_type, al: nat_type, bh: nat_type, bl: nat_type] {
-                        let op5 = (shift op1, 0, 4);
+                        let shifted_term_5 = (shift op1, 0, 4);
                         let pk = (call nat_pow2_nat, (var k));
                         let npk = (call core.int_nonneg, pk);
                         let a_full = (call core.nat_add, (call core.nat_mul, (var ah), pk), (var al));
                         let b_full = (call core.nat_add, (call core.nat_mul, (var bh), pk), (var bl));
                         let rhs = (call core.nat_add,
                             (call core.nat_mul,
-                                (call bitwise_ops.nat_bit_op, op5, (call core.nat_add, (var ah), (var bh)), (var ah), (var bh)),
+                                (call bitwise_ops.nat_bit_op, shifted_term_5, (call core.nat_add, (var ah), (var bh)), (var ah), (var bh)),
                                 pk),
-                            (call bitwise_ops.nat_bit_op, op5, (call core.nat_add, (var al), (var bl)), (var al), (var bl)));
+                            (call bitwise_ops.nat_bit_op, shifted_term_5, (call core.nat_add, (var al), (var bl)), (var al), (var bl)));
                         (arrow (call core.int_le, (call core.int_nonneg, (call core.nat_succ, (var al))), npk),
                             (call core.int_le, (call core.int_nonneg, (call core.nat_succ, (var bl))), npk),
-                            (id nat_type, (call bitwise_ops.nat_bit_op, op5, (call core.nat_add, a_full, b_full), a_full, b_full), rhs))
+                            (id nat_type, (call bitwise_ops.nat_bit_op, shifted_term_5, (call core.nat_add, a_full, b_full), a_full, b_full), rhs))
                     })
                 });
                 let z_case = (lam [ah: nat_type, al: nat_type, bh: nat_type, bl: nat_type] {
@@ -305,12 +305,12 @@ pub(super) fn emit_split_signed_laws(
                     bh: nat_type,
                     bl: nat_type,
                 ] {
-                    let hal_ty = (call core.int_le, (call core.int_nonneg, (call core.nat_succ, (var al))),
+                    let hal_type = (call core.int_le, (call core.int_nonneg, (call core.nat_succ, (var al))),
                         (call core.int_nonneg, (call core.nat_double, (call nat_pow2_nat, (var k)))));
-                    (lam [hal: hal_ty] {
-                        let hbl_ty = (call core.int_le, (call core.int_nonneg, (call core.nat_succ, (var bl))),
+                    (lam [hal: hal_type] {
+                        let hbl_type = (call core.int_le, (call core.int_nonneg, (call core.nat_succ, (var bl))),
                             (call core.int_nonneg, (call core.nat_double, (call nat_pow2_nat, (var k)))));
-                        (lam [hbl: hbl_ty] {
+                        (lam [hbl: hbl_type] {
                             let operation = (var op);
                             let ah = (var ah);
                             let al = (var al);
@@ -335,9 +335,9 @@ pub(super) fn emit_split_signed_laws(
                                                                 let mul_dpk = kernel_term!(builder, (call core.nat_mul, hi_v, dpk));
                                                                 let d_mul_pk = kernel_term!(builder, (call core.nat_double, (call core.nat_mul, hi_v, pk)));
                                                                 let full = kernel_term!(builder, (call core.nat_add, mul_dpk, lo_v));
-                                                                let m1 = kernel_term!(builder, (call core.nat_add, d_mul_pk, lo_v));
+                                                                let natural_sum_1 = kernel_term!(builder, (call core.nat_add, d_mul_pk, lo_v));
                                                                 let recon = kernel_term!(builder, (call bitwise_ops.nat_bit_cons, l_v, h_v));
-                                                                let m2 = kernel_term!(builder, (call core.nat_add, d_mul_pk, recon));
+                                                                let natural_sum_2 = kernel_term!(builder, (call core.nat_add, d_mul_pk, recon));
                                                                 let sum_term = kernel_term!(builder, (call core.nat_add, (call core.nat_mul, hi_v, pk), h_v));
                                                                 let end = kernel_term!(builder, (call bitwise_ops.nat_bit_cons, l_v, sum_term));
                                                                 let e1 = kernel_term!(builder, (cong nat_type, nat_type, (lam [t: nat_type] (call core.nat_add, (var t), (shift lo_v, 0, 1))), mul_dpk,
@@ -345,8 +345,8 @@ pub(super) fn emit_split_signed_laws(
                                                                 let e2 = kernel_term!(builder, (cong nat_type, nat_type, (lam [t: nat_type] (call core.nat_add, (shift d_mul_pk, 0, 1), (var t))), lo_v, recon,
     (sym nat_type, recon, lo_v, (call nat_reconstruct, lo_v))));
                                                                 let e3 = kernel_term!(builder, (call nat_add_double_bit_cons, (call core.nat_mul, hi_v, pk), l_v, h_v));
-                                                                let e12 = kernel_term!(builder, (trans nat_type, full, m1, m2, e1, e2));
-                                                                kernel_term!(builder, (trans nat_type, full, m2, end, e12, e3))
+                                                                let e12 = kernel_term!(builder, (trans nat_type, full, natural_sum_1, natural_sum_2, e1, e2));
+                                                                kernel_term!(builder, (trans nat_type, full, natural_sum_2, end, e12, e3))
                                                             });
                             let e_a = (expr decompose(ah, al, lal, hal_n));
                             let e_b = (expr decompose(bh, bl, lbl, hbl_n));
@@ -356,10 +356,10 @@ pub(super) fn emit_split_signed_laws(
                             let lo_half_op = (call bitwise_ops.nat_bit_op, operation, (call core.nat_add, hal_n, hbl_n), hal_n, hbl_n);
                             let lo_op = (call bitwise_ops.nat_bit_op, operation, (call core.nat_add, al, bl), al, bl);
                             let q_split = (call core.nat_add, (call core.nat_mul, hi_op, pk), lo_half_op);
-                            let s4 = (call bitwise_ops.nat_bit_cons, bit, q_split);
+                            let natural_bit_cons_application_4 = (call bitwise_ops.nat_bit_cons, bit, q_split);
                             let d_hi_pk = (call core.nat_double, (call core.nat_mul, hi_op, pk));
                             let bit_lo_half = (call bitwise_ops.nat_bit_cons, bit, lo_half_op);
-                            let s5 = (call core.nat_add, d_hi_pk, bit_lo_half);
+                            let natural_sum_5 = (call core.nat_add, d_hi_pk, bit_lo_half);
                             let hi_dpk = (call core.nat_mul, hi_op, dpk);
                             let p1 = (cong nat_type, nat_type,
                                 (lam [t: nat_type] {
@@ -377,9 +377,9 @@ pub(super) fn emit_split_signed_laws(
                                 (call nat_half_lt_of_lt_double, bl, pk, (var hbl)));
                             let p4 = (cong nat_type, nat_type, (lam [t: nat_type] (call bitwise_ops.nat_bit_cons, (shift bit, 0, 1), (var t))), op_q,
                                 q_split, ih_eq);
-                            let p6 = (cong nat_type, nat_type, (lam [t: nat_type] (call core.nat_add, (var t), (shift bit_lo_half, 0, 1))), d_hi_pk,
+                            let congruence_proof_6 = (cong nat_type, nat_type, (lam [t: nat_type] (call core.nat_add, (var t), (shift bit_lo_half, 0, 1))), d_hi_pk,
                                 hi_dpk, (sym nat_type, hi_dpk, d_hi_pk, (call nat_mul_double_right, hi_op, pk)));
-                            let p7 = (cong nat_type, nat_type, (lam [t: nat_type] (call core.nat_add, (shift hi_dpk, 0, 1), (var t))), bit_lo_half,
+                            let congruence_proof_7 = (cong nat_type, nat_type, (lam [t: nat_type] (call core.nat_add, (shift hi_dpk, 0, 1), (var t))), bit_lo_half,
                                 lo_op,
                                 (sym nat_type, lo_op, bit_lo_half, (call nat_bit_op_unfold, operation, (var h00), al, bl)));
                             (trans_chain nat_type,
@@ -387,10 +387,10 @@ pub(super) fn emit_split_signed_laws(
                                 [(call bitwise_ops.nat_bit_op, operation, (call core.nat_add, ca, b_full), ca, b_full), p1],
                                 [(call bitwise_ops.nat_bit_op, operation, (call core.nat_add, ca, cb), ca, cb), p2],
                                 [(call bitwise_ops.nat_bit_cons, bit, op_q), (call nat_bit_op_step_cons, operation, (var h00), lal, lbl, qa, qb)],
-                                [s4, p4],
-                                [s5, (sym nat_type, s5, s4, (call nat_add_double_bit_cons, (call core.nat_mul, hi_op, pk), bit, lo_half_op))],
-                                [(call core.nat_add, hi_dpk, bit_lo_half), p6],
-                                [(call core.nat_add, hi_dpk, lo_op), p7])
+                                [natural_bit_cons_application_4, p4],
+                                [natural_sum_5, (sym nat_type, natural_sum_5, natural_bit_cons_application_4, (call nat_add_double_bit_cons, (call core.nat_mul, hi_op, pk), bit, lo_half_op))],
+                                [(call core.nat_add, hi_dpk, bit_lo_half), congruence_proof_6],
+                                [(call core.nat_add, hi_dpk, lo_op), congruence_proof_7])
                         })
                     })
                 });
@@ -489,7 +489,7 @@ pub(super) fn emit_split_signed_laws(
                                                                     let b_nat = kernel_term!(builder, (call core.nat_add, (call core.nat_mul, kbh, pk_n), kbl));
                                                                     let hi_nat = kernel_term!(builder, (call nat_op, kah, kbh));
                                                                     let lo_nat = kernel_term!(builder, (call nat_op, kal, kbl));
-                                                                    let rhs_nat = kernel_term!(builder, (call core.nat_add, (call core.nat_mul, hi_nat, pk_n), lo_nat));
+                                                                    let right_nat = kernel_term!(builder, (call core.nat_add, (call core.nat_mul, hi_nat, pk_n), lo_nat));
 
                                                                     // Bridge int_add (int_mul (NonNeg x) npk) (NonNeg y) = NonNeg (nat_add (nat_mul x pk_n) y)
                                                                     let bridge = |value_term: TermHandle, right_term: TermHandle| {
@@ -514,14 +514,14 @@ pub(super) fn emit_split_signed_laws(
                                                                     let c2 = kernel_term!(builder, (cong int_type, int_type,
             (lam [t: int_type] (call int_op, (shift (call core.int_nonneg, a_nat), 0, 1), (var t))), b_i_npk,
             (call core.int_nonneg, b_nat), br_b));
-                                                                    let c3 = kernel_term!(builder, (cong nat_type, int_type, (decl core.int_nonneg), (call nat_op, a_nat, b_nat), rhs_nat, nat_eq));
-                                                                    let c4 = kernel_term!(builder, (sym int_type, r_i_npk, (call core.int_nonneg, rhs_nat), br_r));
-                                                                    let p12 = kernel_term!(builder, (trans int_type, (call int_op, a_i_npk, b_i_npk), (call int_op, (call core.int_nonneg, a_nat), b_i_npk),
+                                                                    let congruence_proof_3 = kernel_term!(builder, (cong nat_type, int_type, (decl core.int_nonneg), (call nat_op, a_nat, b_nat), right_nat, nat_eq));
+                                                                    let symmetry_proof_4 = kernel_term!(builder, (sym int_type, r_i_npk, (call core.int_nonneg, right_nat), br_r));
+                                                                    let transitivity_proof_12 = kernel_term!(builder, (trans int_type, (call int_op, a_i_npk, b_i_npk), (call int_op, (call core.int_nonneg, a_nat), b_i_npk),
             (call int_op, (call core.int_nonneg, a_nat), (call core.int_nonneg, b_nat)), c1, c2));
-                                                                    let p123 = kernel_term!(builder, (trans int_type, (call int_op, a_i_npk, b_i_npk),
-            (call int_op, (call core.int_nonneg, a_nat), (call core.int_nonneg, b_nat)), (call core.int_nonneg, rhs_nat),
-            p12, c3));
-                                                                    let base_npk = kernel_term!(builder, (trans int_type, (call int_op, a_i_npk, b_i_npk), (call core.int_nonneg, rhs_nat), r_i_npk, p123, c4));
+                                                                    let transitivity_proof_123 = kernel_term!(builder, (trans int_type, (call int_op, a_i_npk, b_i_npk),
+            (call int_op, (call core.int_nonneg, a_nat), (call core.int_nonneg, b_nat)), (call core.int_nonneg, right_nat),
+            transitivity_proof_12, congruence_proof_3));
+                                                                    let base_npk = kernel_term!(builder, (trans int_type, (call int_op, a_i_npk, b_i_npk), (call core.int_nonneg, right_nat), r_i_npk, transitivity_proof_123, symmetry_proof_4));
                                                                     // Transport npk -> pk, n_ah -> ah, n_al -> al, n_bh -> bh, n_bl -> bl
                                                                     let mk_goal = |builder: &Builder<'_>,
                                                                                    p_t: TermHandle,
@@ -667,11 +667,11 @@ pub(super) fn emit_split_signed_laws(
                     let cm_a = (lam [tx: two]
                         (call core.int_le, (call core.int_nonneg, (call core.nat_double, (shift high_bits, 0, 1))),
                             (call core.int_nonneg, (call bitwise_ops.nat_bit_cons, (var tx), (shift ha, 0, 1)))));
-                    let a1_le = (call order_laws.int_le_trans, (call core.int_nonneg, (call core.nat_double, high_bits)),
+                    let multi_argument_application_1 = (call order_laws.int_le_trans, (call core.int_nonneg, (call core.nat_double, high_bits)),
                         (call core.int_nonneg, (call core.nat_double, ha)),
                         (call core.int_nonneg, (call core.nat_succ, (call core.nat_double, ha))), h_dbl,
                         (call nat_le_succ_self, (call core.nat_double, ha)));
-                    (case_two cm_a, h_dbl, a1_le, la)
+                    (case_two cm_a, h_dbl, multi_argument_application_1, la)
                 };
                 let eq_a = (cong nat_type, int_type, (decl core.int_nonneg), (call bitwise_ops.nat_bit_cons, la, ha), (var a),
                     (call nat_reconstruct, (var a)));
@@ -825,7 +825,7 @@ pub(super) fn emit_split_signed_laws(
     let int_or_neg_le_neg_one = define_theorem! { arena, declarations,
         let int_type = (decl core.int);
         let zero_int = (decl core.int_zero);
-        let neg1 = (call core.int_neg, (decl core.int_one));
+        let integer_negation_1 = (call core.int_neg, (decl core.int_one));
         let nat_type = (decl core.nat);
         let nz = (decl core.nat_zero);
         let irec = (decl_level core.int_rec, 0);
@@ -835,20 +835,20 @@ pub(super) fn emit_split_signed_laws(
             ha: (call core.int_lt, (var a), zero_int),
             hy: (call core.int_le, zero_int, (var y)),
         ]
-        => (call core.int_le, (call bitwise_ops.int_or, (var a), (var y)), neg1)
+        => (call core.int_le, (call bitwise_ops.int_or, (var a), (var y)), integer_negation_1)
         := {
             let left_term = (var a);
             let ky = (fst (var hy));
             let nky = (call core.int_nonneg, ky);
             let motive = (lam [t: int_type]
                 (arrow (call core.int_lt, (var t), zero_int),
-                    (call core.int_le, (call bitwise_ops.int_or, (var t), (shift nky, 0, 1)), neg1)));
+                    (call core.int_le, (call bitwise_ops.int_or, (var t), (shift nky, 0, 1)), integer_negation_1)));
             let b_nn = (lam [na: nat_type, hlt: (call core.int_lt, (call core.int_nonneg, (var na)), zero_int)] {
-                let nna1 = (call core.int_nonneg, (var na));
-                let z_lt_z = (call order_laws.int_le_lt_trans, zero_int, nna1, zero_int,
-                    (ascribe (call core.int_le, zero_int, nna1), (pair (var na), (call order_laws.int_add_zero_left, nna1))),
+                let integer_nonneg_application_1 = (call core.int_nonneg, (var na));
+                let z_lt_z = (call order_laws.int_le_lt_trans, zero_int, integer_nonneg_application_1, zero_int,
+                    (ascribe (call core.int_le, zero_int, integer_nonneg_application_1), (pair (var na), (call order_laws.int_add_zero_left, integer_nonneg_application_1))),
                     (var hlt));
-                (empty_elim (call core.int_le, (call bitwise_ops.int_or, nna1, (shift nky, 0, 2)), neg1),
+                (empty_elim (call core.int_le, (call bitwise_ops.int_or, integer_nonneg_application_1, (shift nky, 0, 2)), integer_negation_1),
                     (call order_laws.int_lt_irrefl, zero_int, z_lt_z))
             });
             let b_ns = (lam [na: nat_type, _hlt: (call core.int_lt, (call core.int_negsucc, (var na)), zero_int)] {
@@ -859,7 +859,7 @@ pub(super) fn emit_split_signed_laws(
             });
             (transport int_type,
                 (lam [t: int_type]
-                    (call core.int_le, (call bitwise_ops.int_or, (shift left_term, 0, 1), (var t)), neg1)),
+                    (call core.int_le, (call bitwise_ops.int_or, (shift left_term, 0, 1), (var t)), integer_negation_1)),
                 nky, (var y),
                 (trans int_type, nky, (call core.int_add, zero_int, nky), (var y),
                     (sym int_type, (call core.int_add, zero_int, nky), nky, (call order_laws.int_add_zero_left, nky)),
@@ -881,7 +881,7 @@ pub(super) fn emit_split_signed_laws(
                 (call core.int_lt, (call bitwise_ops.int_or, (var a), (var y)), pk))
         })
         := {
-            let neg1 = (call core.int_neg, one);
+            let integer_negation_1 = (call core.int_neg, one);
             let irec = (decl_level core.int_rec, 0);
             (lam [
                 k: nat_type,
@@ -905,30 +905,30 @@ pub(super) fn emit_split_signed_laws(
                     na: nat_type,
                     hlta: (call core.int_lt, (call core.int_nonneg, (var na)), (shift pk, 0, 1)),
                 ] {
-                    let nna1 = (call core.int_nonneg, (var na));
-                    (call int_or_lt_pow2, (shift exponent_term, 0, 2), nna1, (shift right_term, 0, 2),
-                        (ascribe (call core.int_le, zero_int, nna1), (pair (var na), (call order_laws.int_add_zero_left, nna1))),
+                    let integer_nonneg_application_1 = (call core.int_nonneg, (var na));
+                    (call int_or_lt_pow2, (shift exponent_term, 0, 2), integer_nonneg_application_1, (shift right_term, 0, 2),
+                        (ascribe (call core.int_le, zero_int, integer_nonneg_application_1), (pair (var na), (call order_laws.int_add_zero_left, integer_nonneg_application_1))),
                         (var hlta), (shift hy, 0, 2), (shift lty, 0, 2))
                 });
                 let b_ns = (lam [
                     na: nat_type,
                     _hlta: (call core.int_lt, (call core.int_negsucc, (var na)), (shift pk, 0, 1)),
                 ] {
-                    let nsa1 = (call core.int_negsucc, (var na));
+                    let negative_successor_1 = (call core.int_negsucc, (var na));
                     let y2 = (shift right_term, 0, 2);
                     let nsna = (call core.int_nonneg, (call core.nat_succ, (var na)));
                     let z_lt_sna = (ascribe (call core.int_lt, zero_int, nsna),
                         (pair (var na), (call order_laws.int_add_comm, one, (call core.int_nonneg, (var na)))));
-                    let nsa_lt_z = (call order_laws.int_lt_subst_right, nsa1, (call core.int_neg, zero_int), zero_int,
+                    let nsa_lt_z = (call order_laws.int_lt_subst_right, negative_successor_1, (call core.int_neg, zero_int), zero_int,
                         (decl order_laws.int_negate_zero),
                         (call order_laws.int_negate_order, zero_int, nsna, z_lt_sna));
                     let raw_neg1 = (call order_laws.int_negate_order, zero_int, one,
                         (ascribe (call core.int_lt, zero_int, one), (pair (decl core.nat_zero), (refl int_type, one))));
-                    let neg1_lt_z = (call order_laws.int_lt_subst_right, neg1, (call core.int_neg, zero_int), zero_int,
+                    let neg1_lt_z = (call order_laws.int_lt_subst_right, integer_negation_1, (call core.int_neg, zero_int), zero_int,
                         (decl order_laws.int_negate_zero), raw_neg1);
-                    let or_t = (call bitwise_ops.int_or, nsa1, y2);
-                    let or_lt_z = (call order_laws.int_le_lt_trans, or_t, neg1, zero_int,
-                        (call int_or_neg_le_neg_one, nsa1, y2, nsa_lt_z, (shift hy, 0, 2)), neg1_lt_z);
+                    let or_t = (call bitwise_ops.int_or, negative_successor_1, y2);
+                    let or_lt_z = (call order_laws.int_le_lt_trans, or_t, integer_negation_1, zero_int,
+                        (call int_or_neg_le_neg_one, negative_successor_1, y2, nsa_lt_z, (shift hy, 0, 2)), neg1_lt_z);
                     (call order_laws.int_lt_le_trans, or_t, zero_int, (shift pk, 0, 2), or_lt_z,
                         (call pow2_laws.nat_pow2_nonneg, (shift exponent_term, 0, 2)))
                 });

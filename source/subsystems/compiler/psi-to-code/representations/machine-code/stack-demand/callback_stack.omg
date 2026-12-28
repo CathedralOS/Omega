@@ -3,7 +3,7 @@
 // inside that program are relative to the span. Callback IDs remain in call
 // order, including repeats at distinct call sites.
 use stack_demand.omg as demand;
-use model/physical_stack.omg as ps;
+use model/physical_stack.omg;
 
 public data Span [copy] {
     start: u64;
@@ -40,7 +40,7 @@ public data Visit [copy] {
     frame_body: u64;
     frame_next: u64;
     state: u8;
-    completed: |ps|::PrivateDemandEntry;
+    completed: |physical_stack|::PrivateDemandEntry;
 }
 
 const UNSEEN: u8 = 0;
@@ -203,17 +203,17 @@ machine find(
                 false -> find(bodies, index, mode, identity, lo + 1, hi)
             },
         _ -> {
-            let mid: u64 = lo + (hi - lo) / 2;
+            let midpoint: u64 = lo + (hi - lo) / 2;
             match {
-                mid < lo || mid >= hi -> 0,
+                midpoint < lo || midpoint >= hi -> 0,
                 _ -> {
                     let key: u64 = match mode == INDEXED {
-                        true -> index[mid].identity,
-                        false -> bodies[mid].identity
+                        true -> index[midpoint].identity,
+                        false -> bodies[midpoint].identity
                     };
                     match key < identity {
-                        true -> find(bodies, index, mode, identity, mid + 1, hi),
-                        false -> find(bodies, index, mode, identity, lo, mid)
+                        true -> find(bodies, index, mode, identity, midpoint + 1, hi),
+                        false -> find(bodies, index, mode, identity, lo, midpoint)
                     }
                 }
             }
@@ -275,7 +275,7 @@ machine collect_children(
 machine project(
     keys: @[Key],
     visits: @[Visit],
-    rows: @mutable [|ps|::PrivateDemandEntry],
+    rows: @mutable [|physical_stack|::PrivateDemandEntry],
     index: u64,
     used: u64
 ) -> u64
@@ -302,14 +302,14 @@ machine project(
 machine measure(
     bodies: @[Body],
     root: |demand|::StackEntry,
-    functions: @[|ps|::PhysicalStackFunction],
-    calls: @[|ps|::PhysicalStackCall],
-    foreign_calls: @[|ps|::PhysicalForeignStackCall],
+    functions: @[|physical_stack|::PhysicalStackFunction],
+    calls: @[|physical_stack|::PhysicalStackCall],
+    foreign_calls: @[|physical_stack|::PhysicalForeignStackCall],
     callbacks: @[u64],
     visits: @mutable [Visit],
     index: @[Key],
     children: @mutable [Key],
-    rows: @mutable [|ps|::PrivateDemandEntry],
+    rows: @mutable [|physical_stack|::PrivateDemandEntry],
     nodes: @mutable [|demand|::VisitNode],
     stack: @mutable [|demand|::DfsFrame],
     peak_path: @mutable [u64],
@@ -380,14 +380,14 @@ machine measure(
 machine walk(
     bodies: @[Body],
     root: |demand|::StackEntry,
-    functions: @[|ps|::PhysicalStackFunction],
-    calls: @[|ps|::PhysicalStackCall],
-    foreign_calls: @[|ps|::PhysicalForeignStackCall],
+    functions: @[|physical_stack|::PhysicalStackFunction],
+    calls: @[|physical_stack|::PhysicalStackCall],
+    foreign_calls: @[|physical_stack|::PhysicalForeignStackCall],
     callbacks: @[u64],
     visits: @mutable [Visit],
     index: @[Key],
     children: @mutable [Key],
-    rows: @mutable [|ps|::PrivateDemandEntry],
+    rows: @mutable [|physical_stack|::PrivateDemandEntry],
     nodes: @mutable [|demand|::VisitNode],
     stack: @mutable [|demand|::DfsFrame],
     peak_path: @mutable [u64],
@@ -491,7 +491,7 @@ machine walk(
                                     match {
                                         depth == 0 -> result,
                                         _ -> {
-                                            visits[node].completed = |ps|::PrivateDemandEntry {
+                                            visits[node].completed = |physical_stack|::PrivateDemandEntry {
                                                 identity_id: body.identity,
                                                 ceiling_bytes: value.known_stack_bytes,
                                                 has_hosted_bindings: value.has_hosted_bindings,
@@ -539,14 +539,14 @@ machine walk(
 public machine derive(
     bodies: @[Body],
     root: |demand|::StackEntry,
-    functions: @[|ps|::PhysicalStackFunction],
-    calls: @[|ps|::PhysicalStackCall],
-    foreign_calls: @[|ps|::PhysicalForeignStackCall],
+    functions: @[|physical_stack|::PhysicalStackFunction],
+    calls: @[|physical_stack|::PhysicalStackCall],
+    foreign_calls: @[|physical_stack|::PhysicalForeignStackCall],
     callbacks: @[u64],
     visits: @mutable [Visit],
     index: @mutable [Key],
     children: @mutable [Key],
-    rows: @mutable [|ps|::PrivateDemandEntry],
+    rows: @mutable [|physical_stack|::PrivateDemandEntry],
     nodes: @mutable [|demand|::VisitNode],
     stack: @mutable [|demand|::DfsFrame],
     peak_path: @mutable [u64],

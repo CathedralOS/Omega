@@ -70,15 +70,15 @@ public data FrontierEntryCheck [copy] {
 machine bytes_equal(
     pool: @[u8],
     a_start: u64,
-    a_len: u64,
+    left_length: u64,
     b_start: u64,
-    b_len: u64
+    right_length: u64
 ) -> bool8 {
-    let outcome: bool8 = match a_len != b_len {
+    let outcome: bool8 = match left_length != right_length {
         true -> false,
         false -> {
-            match a_start <= pool.length && a_len <= pool.length - a_start && b_start <= pool.length && b_len <= pool.length - b_start {
-                true -> walk(pool, a_start, b_start, a_len, 0u64),
+            match a_start <= pool.length && left_length <= pool.length - a_start && b_start <= pool.length && right_length <= pool.length - b_start {
+                true -> walk(pool, a_start, b_start, left_length, 0u64),
                 false -> false
             }
         }
@@ -138,8 +138,8 @@ machine has_duplicate_alias_before(
         let outcome: bool8 = match index == position {
             true -> false,
             false -> {
-                let prev: QueryDependencyRow = deps[index];
-                match bytes_equal(pool, prev.alias_start, prev.alias_len, alias_start, alias_len) {
+                let previous_query_dependency_row: QueryDependencyRow = deps[index];
+                match bytes_equal(pool, previous_query_dependency_row.alias_start, previous_query_dependency_row.alias_len, alias_start, alias_len) {
                     true -> true,
                     false -> walk(pool, deps, position, alias_start, alias_len, index + 1u64)
                 }
@@ -221,15 +221,15 @@ public machine validate_query_dependencies(
             false -> {
                 let dep: QueryDependencyRow = deps[index];
                 let a_start: u64 = dep.alias_start;
-                let a_len: u64 = dep.alias_len;
-                let span_ok: bool8 = a_len > 0u64 && a_start <= pool.length && a_len <= pool.length - a_start;
-                match !span_ok || has_duplicate_alias_before(pool, deps, index, a_start, a_len) {
+                let alias_length: u64 = dep.alias_len;
+                let span_ok: bool8 = alias_length > 0u64 && a_start <= pool.length && alias_length <= pool.length - a_start;
+                match !span_ok || has_duplicate_alias_before(pool, deps, index, a_start, alias_length) {
                     true -> QUERY_ERR_ALIAS_EMPTY_OR_DUP,
                     false -> {
                         match dep.root_role != ROLE_PACKAGE {
                             true -> QUERY_ERR_NOT_PACKAGE,
                             false -> {
-                                match has_original && !original_target_matches(pool, original_grants, purpose, a_start, a_len, dep.root_package) {
+                                match has_original && !original_target_matches(pool, original_grants, purpose, a_start, alias_length, dep.root_package) {
                                     true -> QUERY_ERR_ADMITTED_ALIAS_MISMATCH,
                                     false -> walk(pool, has_original, original_grants, purpose, deps, index + 1u64)
                                 }

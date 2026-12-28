@@ -2,7 +2,7 @@
 // Darwin extended ACL classification.
 // Mirrors `source-rust/foundation/filesystem/{file_publication.rs, filesystem.rs}` 1:1.
 
-use files/record_file.omg as rf;
+use files/record_file.omg;
 
 public const PUB_OK: u8 = 0u8;
 public const PUB_ERR_INVALID_NAME: u8 = 1u8;
@@ -36,7 +36,7 @@ machine write_staged_name_checked(
     process_id: u64,
     digit_count: u64,
     output: @mutable [u8]
-) -> |rf|::FormatNameResult
+) -> |record_file|::FormatNameResult
     requires file_name.length <= 1048576u64
     requires digit_count >= 1u64 && digit_count <= 20u64
 {
@@ -44,17 +44,17 @@ machine write_staged_name_checked(
     let process_id_start: u64 = after_name_offset + 1u64;
     let process_id_end: u64 = process_id_start + digit_count;
     let total_length: u64 = process_id_end + 4u64;
-    let outcome: |rf|::FormatNameResult = match total_length <= output.length {
-        false -> |rf|::FormatNameResult { status: PUB_ERR_CAPACITY, len: 0u64 },
+    let outcome: |record_file|::FormatNameResult = match total_length <= output.length {
+        false -> |record_file|::FormatNameResult { status: PUB_ERR_CAPACITY, len: 0u64 },
         true -> {
             output[0u64] = 46u8;
-            |rf|::copy_slice_bytes(@mutable output[1u64..after_name_offset], file_name, 0u64);
+            |record_file|::copy_slice_bytes(@mutable output[1u64..after_name_offset], file_name, 0u64);
             let dot: [u8; 1] = ".";
-            |rf|::copy_slice_bytes(@mutable output[after_name_offset..process_id_start], @dot[..], 0u64);
-            |rf|::write_u64_digits_reverse(@mutable output[process_id_start..process_id_end], process_id, digit_count - 1u64);
+            |record_file|::copy_slice_bytes(@mutable output[after_name_offset..process_id_start], @dot[..], 0u64);
+            |record_file|::write_u64_digits_reverse(@mutable output[process_id_start..process_id_end], process_id, digit_count - 1u64);
             let suffix: [u8; 4] = ".tmp";
-            |rf|::copy_slice_bytes(@mutable output[process_id_end..total_length], @suffix[..], 0u64);
-            |rf|::FormatNameResult { status: PUB_OK, len: total_length }
+            |record_file|::copy_slice_bytes(@mutable output[process_id_end..total_length], @suffix[..], 0u64);
+            |record_file|::FormatNameResult { status: PUB_OK, len: total_length }
         }
     };
     outcome
@@ -65,13 +65,13 @@ public machine format_staged_publication_name(
     file_name: @[u8],
     process_id: u64,
     output: @mutable [u8]
-) -> |rf|::FormatNameResult {
-    let outcome: |rf|::FormatNameResult = match |rf|::is_single_file_name(file_name) {
-        false -> |rf|::FormatNameResult { status: PUB_ERR_INVALID_NAME, len: 0u64 },
+) -> |record_file|::FormatNameResult {
+    let outcome: |record_file|::FormatNameResult = match |record_file|::is_single_file_name(file_name) {
+        false -> |record_file|::FormatNameResult { status: PUB_ERR_INVALID_NAME, len: 0u64 },
         true -> {
-            let digit_count: u64 = |rf|::count_u64_digits(process_id, 1u64);
+            let digit_count: u64 = |record_file|::count_u64_digits(process_id, 1u64);
             match file_name.length <= 1048576u64 {
-                false -> |rf|::FormatNameResult { status: PUB_ERR_CAPACITY, len: 0u64 },
+                false -> |record_file|::FormatNameResult { status: PUB_ERR_CAPACITY, len: 0u64 },
                 true -> write_staged_name_checked(file_name, process_id, digit_count, output)
             }
         }

@@ -210,13 +210,13 @@ mod tests {
         let u64_t = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
         let i32_t = IntegerType::new(IntegerSign::Signed, 32).unwrap();
         let boundary = BoundaryMachineId::new(1).unwrap();
-        let req_ty = StructuralTypeId::new(1).unwrap();
+        let req_type = StructuralTypeId::new(1).unwrap();
         let result = BoundaryMachineResult::Scalar(ScalarType::Integer(i32_t).into());
         let signature = TerminalImportSignature {
             completion: BoundaryCompletion::NormalReturn,
             scalar_parameters: vec![ScalarType::Integer(u64_t)],
             structural_parameters: vec![TerminalImportStructuralParameter {
-                structural_type: req_ty,
+                structural_type: req_type,
                 access: StructuralAccess::SharedBorrow,
                 multiplicity: StructuralMultiplicity::Unrestricted,
                 qualifications: Vec::new(),
@@ -227,7 +227,7 @@ mod tests {
             result_lifetimes: None,
             normal_qualifications: Vec::new(),
         };
-        let layout = NativeBorrowedStorageLayout::new(req_ty, 16, 8, [], [], []);
+        let layout = NativeBorrowedStorageLayout::new(req_type, 16, 8, [], [], []);
         let clock = Arc::new(Mutex::new(TerminalClockEnvironment::Snapshot(
             TerminalClockSnapshot {
                 monotonic_nanoseconds: 0,
@@ -251,7 +251,7 @@ mod tests {
                 scalar_type: u64_t,
                 value: IntegerValue::Unsigned(0x1000),
             }],
-            structural_arguments: vec![TerminalStructuralValue::minted(1, req_ty, Vec::new())],
+            structural_arguments: vec![TerminalStructuralValue::minted(1, req_type, Vec::new())],
             byte_sequence_arguments: vec![None],
             completion_receipts: Vec::new(),
             result,

@@ -1,5 +1,5 @@
 // Fixed-width little-endian encoding, count fields, and versioned wire headers.
-use {omega}/language/core/collections/byte_observation.omg as byte_obs;
+use {omega}/language/core/collections/byte_observation.omg;
 // Mirrors `source-rust/foundation/wire/src/codec_bytes.rs` 1:1 in the self-host
 // Omega subset without heap allocation.
 
@@ -61,9 +61,9 @@ public machine u64_from_le_bytes(
     b6: u8,
     b7: u8
 ) -> u64 {
-    let lo: u64 = u32_from_le_bytes(b0, b1, b2, b3) as u64;
-    let hi: u64 = u32_from_le_bytes(b4, b5, b6, b7) as u64;
-    lo | (hi << 32)
+    let low: u64 = u32_from_le_bytes(b0, b1, b2, b3) as u64;
+    let high: u64 = u32_from_le_bytes(b4, b5, b6, b7) as u64;
+    low | (high << 32)
 }
 
 public machine i32_from_u32_bits(
@@ -215,7 +215,7 @@ public machine write_bytes(
             terminates by source.length - byte_index
             requires source.length - byte_index >= 8u64
         {
-            |byte_obs|::store_u64_le(destination, byte_index, |byte_obs|::load_u64_le(source, byte_index));
+            |byte_observation|::store_u64_le(destination, byte_index, |byte_observation|::load_u64_le(source, byte_index));
             copy_loop(destination, source, byte_index + 8u64)
         }
 
@@ -228,7 +228,7 @@ public machine write_bytes(
             terminates by source.length - byte_index
             requires source.length - byte_index >= 4u64
         {
-            |byte_obs|::store_u32_le(destination, byte_index, |byte_obs|::load_u32_le(source, byte_index));
+            |byte_observation|::store_u32_le(destination, byte_index, |byte_observation|::load_u32_le(source, byte_index));
             copy_loop(destination, source, byte_index + 4u64)
         }
 
@@ -270,7 +270,7 @@ public machine write_u32(
 ) -> WriteResult {
     let outcome: WriteResult = match out.length >= 4u64 && position <= out.length - 4u64 {
         true -> {
-            |byte_obs|::store_u32_le(out, position, value);
+            |byte_observation|::store_u32_le(out, position, value);
             WriteResult { ok: true, next_pos: position + 4u64 }
         },
         _ -> WriteResult { ok: false, next_pos: position }
@@ -285,7 +285,7 @@ public machine write_u64(
 ) -> WriteResult {
     let outcome: WriteResult = match out.length >= 8u64 && position <= out.length - 8u64 {
         true -> {
-            |byte_obs|::store_u64_le(out, position, value);
+            |byte_observation|::store_u64_le(out, position, value);
             WriteResult { ok: true, next_pos: position + 8u64 }
         },
         _ -> WriteResult { ok: false, next_pos: position }
@@ -301,8 +301,8 @@ public machine write_u128(
 ) -> WriteResult {
     let outcome: WriteResult = match out.length >= 16u64 && position <= out.length - 16u64 {
         true -> {
-            |byte_obs|::store_u64_le(out, position, lo);
-            |byte_obs|::store_u64_le(out, position + 8u64, hi);
+            |byte_observation|::store_u64_le(out, position, lo);
+            |byte_observation|::store_u64_le(out, position + 8u64, hi);
             WriteResult { ok: true, next_pos: position + 16u64 }
         },
         _ -> WriteResult { ok: false, next_pos: position }
@@ -316,11 +316,11 @@ public machine write_i128(
     lo: u64,
     hi: i64
 ) -> WriteResult {
-    let hi_bits: u64 = match hi >= 0i64 {
+    let high_bits: u64 = match hi >= 0i64 {
         true -> hi as u64,
         _ -> ((hi + 9223372036854775807i64 + 1i64) as u64) + 9223372036854775808u64
     };
-    write_u128(out, position, lo, hi_bits)
+    write_u128(out, position, lo, high_bits)
 }
 
 public machine patch_bytes(
@@ -370,7 +370,10 @@ public machine u32_at(
     offset: u64
 ) -> OptU32 {
     let outcome: OptU32 = match bytes.length >= 4u64 && offset <= bytes.length - 4u64 {
-        true -> OptU32 { some: true, value: |byte_obs|::load_u32_le(bytes, offset) },
+        true -> OptU32 {
+                some: true,
+                value: |byte_observation|::load_u32_le(bytes, offset)
+            },
         _ -> OptU32 { some: false, value: 0u32 }
     };
     outcome
@@ -381,7 +384,10 @@ public machine u64_at(
     offset: u64
 ) -> OptU64 {
     let outcome: OptU64 = match bytes.length >= 8u64 && offset <= bytes.length - 8u64 {
-        true -> OptU64 { some: true, value: |byte_obs|::load_u64_le(bytes, offset) },
+        true -> OptU64 {
+                some: true,
+                value: |byte_observation|::load_u64_le(bytes, offset)
+            },
         _ -> OptU64 { some: false, value: 0u64 }
     };
     outcome
@@ -394,8 +400,8 @@ public machine u128_at(
     let outcome: OptU128 = match bytes.length >= 16u64 && offset <= bytes.length - 16u64 {
         true -> OptU128 {
                 some: true,
-                lo: |byte_obs|::load_u64_le(bytes, offset),
-                hi: |byte_obs|::load_u64_le(bytes, offset + 8u64)
+                lo: |byte_observation|::load_u64_le(bytes, offset),
+                hi: |byte_observation|::load_u64_le(bytes, offset + 8u64)
             },
         _ -> OptU128 { some: false, lo: 0u64, hi: 0u64 }
     };
@@ -426,7 +432,7 @@ public machine encode_option_u64(
             match out.length >= 9u64 && position <= out.length - 9u64 {
                 true -> {
                     out[position] = 1u8;
-                    |byte_obs|::store_u64_le(out, position + 1u64, value);
+                    |byte_observation|::store_u64_le(out, position + 1u64, value);
                     WriteResult { ok: true, next_pos: position + 9u64 }
                 },
                 _ -> WriteResult { ok: false, next_pos: position }
@@ -444,8 +450,8 @@ public machine encode_header(
 ) -> WriteResult {
     let outcome: WriteResult = match out.length >= 12u64 && position <= out.length - 12u64 {
         true -> {
-            |byte_obs|::store_u64_le(out, position, |byte_obs|::load_u64_le(@magic[..], 0u64));
-            |byte_obs|::store_u32_le(out, position + 8u64, version);
+            |byte_observation|::store_u64_le(out, position, |byte_observation|::load_u64_le(@magic[..], 0u64));
+            |byte_observation|::store_u32_le(out, position + 8u64, version);
             WriteResult { ok: true, next_pos: position + 12u64 }
         },
         _ -> WriteResult { ok: false, next_pos: position }

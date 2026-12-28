@@ -101,13 +101,12 @@ public machine check_owned_shape_with_scratch(
     root_id: u64,
     shared_byte_slots: bool8,
     state: @mutable [u8],
-    stack_idx: @mutable [u64],
-    stack_cur: @mutable [u64]
+    stack_index: @mutable [u64],
+    stack_current: @mutable [u64]
 ) -> bool8 {
-    let outcome: bool8 = match types.length == 0u64 || types.length > 100000000u64 || state.length < types.length || stack_idx.length < types.length
-            || stack_cur.length < types.length {
-        true -> false,
-        false -> {
+    let outcome: bool8 = match types.length == 0u64 || types.length > 100000000u64 ||
+    state.length < types.length || stack_index.length < types.length || stack_current.length < types.length {
+        true -> false, false -> {
             let ridx: u64 = find_shape_type(types, root_id, 0u64);
             match ridx >= types.length {
                 true -> false,
@@ -117,16 +116,27 @@ public machine check_owned_shape_with_scratch(
                         false -> false,
                         true -> {
                             clear_u8_prefix(state, types.length, 0u64);
-                            state[ridx] = 1u8;
-                            stack_idx[0u64] = ridx;
-                            stack_cur[0u64] = 0u64;
-                            owned_shape_dfs(types, fields_pool, shared_byte_slots, state, stack_idx, stack_cur, 1u64, types.length - 1u64, edges_out.total)
+                            state [ridx] = 1u8;
+                            stack_index[0u64] = ridx;
+                            stack_current[0u64] = 0u64;
+                            owned_shape_dfs(
+                                types,
+                                fields_pool,
+                                shared_byte_slots,
+                                state,
+                                stack_index,
+                                stack_current,
+                                1u64,
+                                types.length - 1u64,
+                                edges_out.total
+                            )
                         }
                     }
                 }
             }
         }
-    };
+    }
+    ;
     outcome
 }
 
@@ -139,16 +149,15 @@ public machine check_owned_plain_referent_shape_with_scratch(
     fields_pool: @[ShapeField],
     root_id: u64,
     state: @mutable [u8],
-    stack_idx: @mutable [u64],
-    stack_cur: @mutable [u64],
+    stack_index: @mutable [u64],
+    stack_current: @mutable [u64],
     owned_state: @mutable [u8],
-    owned_stack_idx: @mutable [u64],
-    owned_stack_cur: @mutable [u64]
+    owned_stack_index: @mutable [u64],
+    owned_stack_current: @mutable [u64]
 ) -> bool8 {
-    let outcome: bool8 = match types.length == 0u64 || types.length > 100000000u64 || state.length < types.length || stack_idx.length < types.length
-            || stack_cur.length < types.length || owned_state.length < types.length || owned_stack_idx.length < types.length || owned_stack_cur.length < types.length {
-        true -> false,
-        false -> {
+    let outcome: bool8 = match types.length == 0u64 || types.length > 100000000u64 ||
+    state.length < types.length || stack_index.length < types.length || stack_current.length < types.length || owned_state.length < types.length || owned_stack_index.length < types.length || owned_stack_current.length < types.length {
+        true -> false, false -> {
             let ridx: u64 = find_shape_type(types, root_id, 0u64);
             match ridx >= types.length {
                 true -> false,
@@ -158,18 +167,18 @@ public machine check_owned_plain_referent_shape_with_scratch(
                         false -> false,
                         true -> {
                             clear_u8_prefix(state, types.length, 0u64);
-                            state[ridx] = 1u8;
-                            stack_idx[0u64] = ridx;
-                            stack_cur[0u64] = 0u64;
+                            state [ridx] = 1u8;
+                            stack_index[0u64] = ridx;
+                            stack_current[0u64] = 0u64;
                             plain_referent_dfs(
                                 types,
                                 fields_pool,
                                 state,
-                                stack_idx,
-                                stack_cur,
+                                stack_index,
+                                stack_current,
                                 owned_state,
-                                owned_stack_idx,
-                                owned_stack_cur,
+                                owned_stack_index,
+                                owned_stack_current,
                                 1u64,
                                 types.length - 1u64,
                                 edges_out.total
@@ -179,7 +188,8 @@ public machine check_owned_plain_referent_shape_with_scratch(
                 }
             }
         }
-    };
+    }
+    ;
     outcome
 }
 
@@ -188,7 +198,7 @@ public machine check_owned_plain_referent_shape_with_scratch(
 /// Fails closed with `GAP_CAPACITY_OVERFLOW` if any closure or output slice overflows.
 public machine classify_transfer_membership_gap_with_scratch(
     domains: @[DomainInfo],
-    req_edges: @[DomainReqEdge],
+    requirement_edges: @[DomainReqEdge],
     claimed_domains: @[u64],
     supplied_domains: @[u64],
     supplied_closure_scratch: @mutable [u64],
@@ -199,13 +209,13 @@ public machine classify_transfer_membership_gap_with_scratch(
     let outcome: TransferGapOut = match seeded.ok {
         false -> TransferGapOut { status: GAP_CAPACITY_OVERFLOW, routed_count: 0u64 },
         true -> {
-            let expanded: ClosureOut = expand_domain_closure(req_edges, supplied_closure_scratch, 0u64, seeded.len);
+            let expanded: ClosureOut = expand_domain_closure(requirement_edges, supplied_closure_scratch, 0u64, seeded.len);
             match expanded.ok {
                 false -> TransferGapOut { status: GAP_CAPACITY_OVERFLOW, routed_count: 0u64 },
                 true ->
                     claim_loop(
                         domains,
-                        req_edges,
+                        requirement_edges,
                         claimed_domains,
                         @supplied_closure_scratch[0u64..expanded.len],
                         claim_closure_scratch,
@@ -221,7 +231,7 @@ public machine classify_transfer_membership_gap_with_scratch(
 
 machine count_shape_edges(
     types: @[ShapeType],
-    fields_pool_len: u64,
+    fields_pool_length: u64,
     index: u64,
     accumulator: u64
 ) -> EdgeCountOut
@@ -236,14 +246,14 @@ machine count_shape_edges(
             let edges: u64 = match type_entry.shape == SHAPE_FIXED_ARRAY || type_entry.shape == SHAPE_REFERENCE || type_entry.shape == SHAPE_ELEMENT_VIEW {
                 true -> 1u64,
                 false ->
-                    match type_entry.fields_len <= fields_pool_len {
+                    match type_entry.fields_len <= fields_pool_length {
                         true -> type_entry.fields_len,
-                        false -> fields_pool_len
+                        false -> fields_pool_length
                     }
             };
             match edges <= EDGE_BUDGET_CAP - accumulator {
                 false -> EdgeCountOut { ok: false, total: EDGE_BUDGET_CAP },
-                true -> count_shape_edges(types, fields_pool_len, index + 1u64, accumulator + edges)
+                true -> count_shape_edges(types, fields_pool_length, index + 1u64, accumulator + edges)
             }
         }
     };
@@ -258,26 +268,26 @@ machine push_shape_child(
     types: @[ShapeType],
     target_type: u64,
     state: @mutable [u8],
-    stack_idx: @mutable [u64],
-    stack_cur: @mutable [u64],
+    stack_index: @mutable [u64],
+    stack_current: @mutable [u64],
     sp: u64,
-    rem_white: u64
+    remaining_white: u64
 ) -> u8
     requires types.length <= 100000000u64
         && sp <= types.length
-        && rem_white <= types.length
+        && remaining_white <= types.length
         && state.length >= types.length
-        && stack_idx.length >= types.length
-        && stack_cur.length >= types.length
+        && stack_index.length >= types.length
+        && stack_current.length >= types.length
 {
     let cidx: u64 = find_shape_type(types, target_type, 0u64);
     let outcome: u8 = match {
-        cidx >= types.length || state[cidx] == 1u8 -> SHAPE_PUSH_REJECT,
-        state[cidx] == 2u8 -> SHAPE_PUSH_VISITED,
-        sp < types.length && rem_white > 0u64 -> {
-            state[cidx] = 1u8;
-            stack_idx[sp] = cidx;
-            stack_cur[sp] = 0u64;
+        cidx >= types.length || state [cidx] == 1u8 -> SHAPE_PUSH_REJECT,
+        state [cidx] == 2u8 -> SHAPE_PUSH_VISITED,
+        sp < types.length && remaining_white > 0u64 -> {
+            state [cidx] = 1u8;
+            stack_index[sp] = cidx;
+            stack_current[sp] = 0u64;
             SHAPE_PUSH_PUSHED
         },
         _ -> SHAPE_PUSH_REJECT
@@ -290,26 +300,26 @@ machine owned_shape_dfs(
     fields_pool: @[ShapeField],
     shared_byte_slots: bool8,
     state: @mutable [u8],
-    stack_idx: @mutable [u64],
-    stack_cur: @mutable [u64],
+    stack_index: @mutable [u64],
+    stack_current: @mutable [u64],
     sp: u64,
-    rem_white: u64,
-    rem_edges: u64
+    remaining_white: u64,
+    remaining_edges: u64
 ) -> bool8
     requires types.length <= 100000000u64
         && sp <= types.length
-        && rem_white <= types.length
-        && rem_edges <= EDGE_BUDGET_CAP
+        && remaining_white <= types.length
+        && remaining_edges <= EDGE_BUDGET_CAP
         && state.length >= types.length
-        && stack_idx.length >= types.length
-        && stack_cur.length >= types.length
-    terminates by 2u64 * rem_white + rem_edges + sp
+        && stack_index.length >= types.length
+        && stack_current.length >= types.length
+    terminates by 2u64 * remaining_white + remaining_edges + sp
 {
     let outcome: bool8 = match sp == 0u64 {
         true -> true,
         false -> {
-            let tidx: u64 = stack_idx[sp - 1u64];
-            let current: u64 = stack_cur[sp - 1u64];
+            let tidx: u64 = stack_index[sp - 1u64];
+            let current: u64 = stack_current[sp - 1u64];
             match tidx >= types.length {
                 true -> false,
                 false -> {
@@ -322,60 +332,110 @@ machine owned_shape_dfs(
                         (current == 0u64 && type_entry.has_erased_lifetimes && !shared_byte_slots) || rejected_shape -> false,
                         type_entry.shape == SHAPE_BYTES_SHARED_VIEW && !shared_byte_slots -> false,
                         leaf_ok || (type_entry.shape == SHAPE_FIXED_ARRAY && current > 0u64) || (type_entry.shape != SHAPE_FIXED_ARRAY && current >= type_entry.fields_len) -> {
-                            state[tidx] = 2u8;
-                            owned_shape_dfs(types, fields_pool, shared_byte_slots, state, stack_idx, stack_cur, sp - 1u64, rem_white, rem_edges)
+                            state [tidx] = 2u8;
+                            owned_shape_dfs(
+                                types,
+                                fields_pool,
+                                shared_byte_slots,
+                                state,
+                                stack_index,
+                                stack_current,
+                                sp - 1u64,
+                                remaining_white,
+                                remaining_edges
+                            )
                         },
-                        rem_edges == 0u64 -> false,
+                        remaining_edges == 0u64 -> false,
                         type_entry.shape == SHAPE_FIXED_ARRAY -> {
-                            stack_cur[sp - 1u64] = 1u64;
-                            let step: u8 = push_shape_child(types, type_entry.child_type, state, stack_idx, stack_cur, sp, rem_white);
+                            stack_current[sp - 1u64] = 1u64;
+                            let step: u8 = push_shape_child(types, type_entry.child_type, state, stack_index, stack_current, sp, remaining_white);
                             match {
                                 step == SHAPE_PUSH_VISITED ->
-                                    owned_shape_dfs(types, fields_pool, shared_byte_slots, state, stack_idx, stack_cur, sp, rem_white, rem_edges - 1u64),
-                                step == SHAPE_PUSH_PUSHED && sp < types.length && rem_white > 0u64 ->
                                     owned_shape_dfs(
                                         types,
                                         fields_pool,
                                         shared_byte_slots,
                                         state,
-                                        stack_idx,
-                                        stack_cur,
+                                        stack_index,
+                                        stack_current,
+                                        sp,
+                                        remaining_white,
+                                        remaining_edges - 1u64
+                                    ),
+                                step == SHAPE_PUSH_PUSHED && sp < types.length && remaining_white > 0u64 ->
+                                    owned_shape_dfs(
+                                        types,
+                                        fields_pool,
+                                        shared_byte_slots,
+                                        state,
+                                        stack_index,
+                                        stack_current,
                                         sp + 1u64,
-                                        rem_white - 1u64,
-                                        rem_edges - 1u64
+                                        remaining_white - 1u64,
+                                        remaining_edges - 1u64
                                     ),
                                 _ -> false
                             }
                         },
                         type_entry.fields_start > fields_pool.length || current >= fields_pool.length - type_entry.fields_start -> false,
                         _ -> {
-                            stack_cur[sp - 1u64] = current + 1u64;
+                            stack_current[sp - 1u64] = current + 1u64;
                             let field: ShapeField = fields_pool[type_entry.fields_start + current];
                             let leaf_field_ok: bool8 = field.kind == FIELD_SCALAR || field.kind == FIELD_BYTES_OWNED || (field.kind == FIELD_BYTES_SHARED_VIEW
                                 && shared_byte_slots);
                             match {
                                 field.is_erased_relevance && field.kind == FIELD_ERASED ->
-                                    owned_shape_dfs(types, fields_pool, shared_byte_slots, state, stack_idx, stack_cur, sp, rem_white, rem_edges - 1u64),
+                                    owned_shape_dfs(
+                                        types,
+                                        fields_pool,
+                                        shared_byte_slots,
+                                        state,
+                                        stack_index,
+                                        stack_current,
+                                        sp,
+                                        remaining_white,
+                                        remaining_edges - 1u64
+                                    ),
                                 field.is_erased_relevance -> false,
                                 leaf_field_ok ->
-                                    owned_shape_dfs(types, fields_pool, shared_byte_slots, state, stack_idx, stack_cur, sp, rem_white, rem_edges - 1u64),
+                                    owned_shape_dfs(
+                                        types,
+                                        fields_pool,
+                                        shared_byte_slots,
+                                        state,
+                                        stack_index,
+                                        stack_current,
+                                        sp,
+                                        remaining_white,
+                                        remaining_edges - 1u64
+                                    ),
                                 field.kind != FIELD_STRUCTURAL -> false,
                                 _ -> {
-                                    let step: u8 = push_shape_child(types, field.target_type, state, stack_idx, stack_cur, sp, rem_white);
+                                    let step: u8 = push_shape_child(types, field.target_type, state, stack_index, stack_current, sp, remaining_white);
                                     match {
                                         step == SHAPE_PUSH_VISITED ->
-                                            owned_shape_dfs(types, fields_pool, shared_byte_slots, state, stack_idx, stack_cur, sp, rem_white, rem_edges - 1u64),
-                                        step == SHAPE_PUSH_PUSHED && sp < types.length && rem_white > 0u64 ->
                                             owned_shape_dfs(
                                                 types,
                                                 fields_pool,
                                                 shared_byte_slots,
                                                 state,
-                                                stack_idx,
-                                                stack_cur,
+                                                stack_index,
+                                                stack_current,
+                                                sp,
+                                                remaining_white,
+                                                remaining_edges - 1u64
+                                            ),
+                                        step == SHAPE_PUSH_PUSHED && sp < types.length && remaining_white > 0u64 ->
+                                            owned_shape_dfs(
+                                                types,
+                                                fields_pool,
+                                                shared_byte_slots,
+                                                state,
+                                                stack_index,
+                                                stack_current,
                                                 sp + 1u64,
-                                                rem_white - 1u64,
-                                                rem_edges - 1u64
+                                                remaining_white - 1u64,
+                                                remaining_edges - 1u64
                                             ),
                                         _ -> false
                                     }
@@ -394,32 +454,32 @@ machine plain_referent_dfs(
     types: @[ShapeType],
     fields_pool: @[ShapeField],
     state: @mutable [u8],
-    stack_idx: @mutable [u64],
-    stack_cur: @mutable [u64],
+    stack_index: @mutable [u64],
+    stack_current: @mutable [u64],
     owned_state: @mutable [u8],
-    owned_stack_idx: @mutable [u64],
-    owned_stack_cur: @mutable [u64],
+    owned_stack_index: @mutable [u64],
+    owned_stack_current: @mutable [u64],
     sp: u64,
-    rem_white: u64,
-    rem_edges: u64
+    remaining_white: u64,
+    remaining_edges: u64
 ) -> bool8
     requires types.length <= 100000000u64
         && sp <= types.length
-        && rem_white <= types.length
-        && rem_edges <= EDGE_BUDGET_CAP
+        && remaining_white <= types.length
+        && remaining_edges <= EDGE_BUDGET_CAP
         && state.length >= types.length
-        && stack_idx.length >= types.length
-        && stack_cur.length >= types.length
+        && stack_index.length >= types.length
+        && stack_current.length >= types.length
         && owned_state.length >= types.length
-        && owned_stack_idx.length >= types.length
-        && owned_stack_cur.length >= types.length
-    terminates by 2u64 * rem_white + rem_edges + sp
+        && owned_stack_index.length >= types.length
+        && owned_stack_current.length >= types.length
+    terminates by 2u64 * remaining_white + remaining_edges + sp
 {
     let outcome: bool8 = match sp == 0u64 {
         true -> true,
         false -> {
-            let tidx: u64 = stack_idx[sp - 1u64];
-            let current: u64 = stack_cur[sp - 1u64];
+            let tidx: u64 = stack_index[sp - 1u64];
+            let current: u64 = stack_current[sp - 1u64];
             match tidx >= types.length {
                 true -> false,
                 false -> {
@@ -432,81 +492,81 @@ machine plain_referent_dfs(
                         type_entry.shape == SHAPE_TYPE_PARAM || type_entry.shape == SHAPE_BORROWING_OPAQUE || (type_entry.shape == SHAPE_OPAQUE && type_entry.has_erased_lifetimes) ->
                             false,
                         leaf_ok || (is_single_child && current > 0u64) || (!is_single_child && current >= type_entry.fields_len) -> {
-                            state[tidx] = 2u8;
+                            state [tidx] = 2u8;
                             plain_referent_dfs(
                                 types,
                                 fields_pool,
                                 state,
-                                stack_idx,
-                                stack_cur,
+                                stack_index,
+                                stack_current,
                                 owned_state,
-                                owned_stack_idx,
-                                owned_stack_cur,
+                                owned_stack_index,
+                                owned_stack_current,
                                 sp - 1u64,
-                                rem_white,
-                                rem_edges
+                                remaining_white,
+                                remaining_edges
                             )
                         },
-                        rem_edges == 0u64 -> false,
+                        remaining_edges == 0u64 -> false,
                         (is_ref_or_view && type_entry.access == ACCESS_SHARED) || type_entry.shape == SHAPE_FIXED_ARRAY -> {
-                            stack_cur[sp - 1u64] = 1u64;
-                            let step: u8 = push_shape_child(types, type_entry.child_type, state, stack_idx, stack_cur, sp, rem_white);
+                            stack_current[sp - 1u64] = 1u64;
+                            let step: u8 = push_shape_child(types, type_entry.child_type, state, stack_index, stack_current, sp, remaining_white);
                             match {
                                 step == SHAPE_PUSH_VISITED ->
                                     plain_referent_dfs(
                                         types,
                                         fields_pool,
                                         state,
-                                        stack_idx,
-                                        stack_cur,
+                                        stack_index,
+                                        stack_current,
                                         owned_state,
-                                        owned_stack_idx,
-                                        owned_stack_cur,
+                                        owned_stack_index,
+                                        owned_stack_current,
                                         sp,
-                                        rem_white,
-                                        rem_edges - 1u64
+                                        remaining_white,
+                                        remaining_edges - 1u64
                                     ),
-                                step == SHAPE_PUSH_PUSHED && sp < types.length && rem_white > 0u64 ->
+                                step == SHAPE_PUSH_PUSHED && sp < types.length && remaining_white > 0u64 ->
                                     plain_referent_dfs(
                                         types,
                                         fields_pool,
                                         state,
-                                        stack_idx,
-                                        stack_cur,
+                                        stack_index,
+                                        stack_current,
                                         owned_state,
-                                        owned_stack_idx,
-                                        owned_stack_cur,
+                                        owned_stack_index,
+                                        owned_stack_current,
                                         sp + 1u64,
-                                        rem_white - 1u64,
-                                        rem_edges - 1u64
+                                        remaining_white - 1u64,
+                                        remaining_edges - 1u64
                                     ),
                                 _ -> false
                             }
                         },
                         is_ref_or_view && (type_entry.access == ACCESS_MUTABLE || type_entry.access == ACCESS_WRITE_ONLY) -> {
-                            stack_cur[sp - 1u64] = 1u64;
+                            stack_current[sp - 1u64] = 1u64;
                             match check_owned_shape_with_scratch(
                                     types,
                                     fields_pool,
                                     type_entry.child_type,
                                     false,
                                     owned_state,
-                                    owned_stack_idx,
-                                    owned_stack_cur
+                                    owned_stack_index,
+                                    owned_stack_current
                                 ) {
                                 true ->
                                     plain_referent_dfs(
                                         types,
                                         fields_pool,
                                         state,
-                                        stack_idx,
-                                        stack_cur,
+                                        stack_index,
+                                        stack_current,
                                         owned_state,
-                                        owned_stack_idx,
-                                        owned_stack_cur,
+                                        owned_stack_index,
+                                        owned_stack_current,
                                         sp,
-                                        rem_white,
-                                        rem_edges - 1u64
+                                        remaining_white,
+                                        remaining_edges - 1u64
                                     ),
                                 false -> false
                             }
@@ -514,7 +574,7 @@ machine plain_referent_dfs(
                         is_ref_or_view -> false,
                         type_entry.fields_start > fields_pool.length || current >= fields_pool.length - type_entry.fields_start -> false,
                         _ -> {
-                            stack_cur[sp - 1u64] = current + 1u64;
+                            stack_current[sp - 1u64] = current + 1u64;
                             let field: ShapeField = fields_pool[type_entry.fields_start + current];
                             let leaf_field_ok: bool8 = field.kind == FIELD_SCALAR || field.kind == FIELD_BYTES_OWNED || field.kind == FIELD_BYTES_SHARED_VIEW
                                 || field.kind == FIELD_BYTES_MUT_VIEW;
@@ -524,14 +584,14 @@ machine plain_referent_dfs(
                                         types,
                                         fields_pool,
                                         state,
-                                        stack_idx,
-                                        stack_cur,
+                                        stack_index,
+                                        stack_current,
                                         owned_state,
-                                        owned_stack_idx,
-                                        owned_stack_cur,
+                                        owned_stack_index,
+                                        owned_stack_current,
                                         sp,
-                                        rem_white,
-                                        rem_edges - 1u64
+                                        remaining_white,
+                                        remaining_edges - 1u64
                                     ),
                                 field.is_erased_relevance -> false,
                                 leaf_field_ok ->
@@ -539,46 +599,46 @@ machine plain_referent_dfs(
                                         types,
                                         fields_pool,
                                         state,
-                                        stack_idx,
-                                        stack_cur,
+                                        stack_index,
+                                        stack_current,
                                         owned_state,
-                                        owned_stack_idx,
-                                        owned_stack_cur,
+                                        owned_stack_index,
+                                        owned_stack_current,
                                         sp,
-                                        rem_white,
-                                        rem_edges - 1u64
+                                        remaining_white,
+                                        remaining_edges - 1u64
                                     ),
                                 field.kind != FIELD_STRUCTURAL -> false,
                                 _ -> {
-                                    let step: u8 = push_shape_child(types, field.target_type, state, stack_idx, stack_cur, sp, rem_white);
+                                    let step: u8 = push_shape_child(types, field.target_type, state, stack_index, stack_current, sp, remaining_white);
                                     match {
                                         step == SHAPE_PUSH_VISITED ->
                                             plain_referent_dfs(
                                                 types,
                                                 fields_pool,
                                                 state,
-                                                stack_idx,
-                                                stack_cur,
+                                                stack_index,
+                                                stack_current,
                                                 owned_state,
-                                                owned_stack_idx,
-                                                owned_stack_cur,
+                                                owned_stack_index,
+                                                owned_stack_current,
                                                 sp,
-                                                rem_white,
-                                                rem_edges - 1u64
+                                                remaining_white,
+                                                remaining_edges - 1u64
                                             ),
-                                        step == SHAPE_PUSH_PUSHED && sp < types.length && rem_white > 0u64 ->
+                                        step == SHAPE_PUSH_PUSHED && sp < types.length && remaining_white > 0u64 ->
                                             plain_referent_dfs(
                                                 types,
                                                 fields_pool,
                                                 state,
-                                                stack_idx,
-                                                stack_cur,
+                                                stack_index,
+                                                stack_current,
                                                 owned_state,
-                                                owned_stack_idx,
-                                                owned_stack_cur,
+                                                owned_stack_index,
+                                                owned_stack_current,
                                                 sp + 1u64,
-                                                rem_white - 1u64,
-                                                rem_edges - 1u64
+                                                remaining_white - 1u64,
+                                                remaining_edges - 1u64
                                             ),
                                         _ -> false
                                     }
@@ -630,7 +690,7 @@ machine seed_supplied_domains(
 
 machine claim_loop(
     domains: @[DomainInfo],
-    req_edges: @[DomainReqEdge],
+    requirement_edges: @[DomainReqEdge],
     claimed: @[u64],
     supplied_closure: @[u64],
     claim_closure: @mutable [u64],
@@ -659,7 +719,7 @@ machine claim_loop(
                         true -> TransferGapOut { status: GAP_CAPACITY_OVERFLOW, routed_count: 0u64 },
                         false -> {
                             claim_closure[0u64] = dom_id;
-                            let expanded: ClosureOut = expand_domain_closure(req_edges, claim_closure, 0u64, 1u64);
+                            let expanded: ClosureOut = expand_domain_closure(requirement_edges, claim_closure, 0u64, 1u64);
                             match expanded.ok {
                                 false -> TransferGapOut { status: GAP_CAPACITY_OVERFLOW, routed_count: 0u64 },
                                 true -> {
@@ -673,7 +733,17 @@ machine claim_loop(
                                     );
                                     match emitted.ok {
                                         false -> TransferGapOut { status: GAP_CAPACITY_OVERFLOW, routed_count: 0u64 },
-                                        true -> claim_loop(domains, req_edges, claimed, supplied_closure, claim_closure, out_routed, index + 1u64, emitted.len)
+                                        true ->
+                                            claim_loop(
+                                                domains,
+                                                requirement_edges,
+                                                claimed,
+                                                supplied_closure,
+                                                claim_closure,
+                                                out_routed,
+                                                index + 1u64,
+                                                emitted.len
+                                            )
                                     }
                                 }
                             }
@@ -753,28 +823,31 @@ machine domain_has_routes(
 
 machine collect_missing_routed(
     domains: @[DomainInfo],
-    req_closure: @[u64],
+    required_closure: @[u64],
     supplied_closure: @[u64],
     out_routed: @mutable [u64],
     index: u64,
     rc: u64
 ) -> ClosureOut
-    requires index <= req_closure.length && rc <= out_routed.length
+    requires index <= required_closure.length && rc <= out_routed.length
     ensures result.len <= out_routed.length
-    terminates by req_closure.length - index
+    terminates by required_closure.length - index
 {
-    let outcome: ClosureOut = match index < req_closure.length {
+    let outcome: ClosureOut = match index < required_closure.length {
         false -> ClosureOut { ok: true, len: rc },
         true -> {
-            let req_id: u64 = req_closure[index];
-            let needs_emit: bool8 = !contains_u64(supplied_closure, supplied_closure.length, req_id, 0u64) && domain_has_routes(domains, req_id);
-            match needs_emit && !contains_u64(@out_routed[..], rc, req_id, 0u64) {
-                false -> collect_missing_routed(domains, req_closure, supplied_closure, out_routed, index + 1u64, rc),
+            let required_domain_id: u64 = required_closure[index];
+            let needs_emit: bool8 = !contains_u64(supplied_closure, supplied_closure.length, required_domain_id, 0u64) && domain_has_routes(
+                domains,
+                required_domain_id
+            );
+            match needs_emit && !contains_u64(@out_routed[..], rc, required_domain_id, 0u64) {
+                false -> collect_missing_routed(domains, required_closure, supplied_closure, out_routed, index + 1u64, rc),
                 true ->
                     match rc < out_routed.length {
                         true -> {
-                            out_routed[rc] = req_id;
-                            collect_missing_routed(domains, req_closure, supplied_closure, out_routed, index + 1u64, rc + 1u64)
+                            out_routed[rc] = required_domain_id;
+                            collect_missing_routed(domains, required_closure, supplied_closure, out_routed, index + 1u64, rc + 1u64)
                         },
                         false -> ClosureOut { ok: false, len: rc }
                     }

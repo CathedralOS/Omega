@@ -495,7 +495,7 @@ pub fn verify_macho64_image(bytes: &[u8]) -> Result<VerifiedImageSummary, ImageV
         if cursor + 8 > commands_end {
             return Err(ImageVerificationError::OutOfBoundsRegion);
         }
-        let cmd = read_u32_le(bytes, cursor)?;
+        let command = read_u32_le(bytes, cursor)?;
         let cmdsize = read_u32_le(bytes, cursor + 4)? as usize;
         if cmdsize < 8 || (cmdsize & 7) != 0 {
             return Err(ImageVerificationError::InvalidHeaderLayout);
@@ -507,7 +507,7 @@ pub fn verify_macho64_image(bytes: &[u8]) -> Result<VerifiedImageSummary, ImageV
             return Err(ImageVerificationError::OutOfBoundsRegion);
         }
 
-        match cmd {
+        match command {
             // LC_SEGMENT_64
             0x19 => {
                 if cmdsize < 72 {
@@ -551,14 +551,14 @@ pub fn verify_macho64_image(bytes: &[u8]) -> Result<VerifiedImageSummary, ImageV
                 }
                 for sect_index in 0..nsects {
                     let sect = cursor + 72 + sect_index * 80;
-                    let sect_addr = read_u64_le(bytes, sect + 32)?;
+                    let sect_address = read_u64_le(bytes, sect + 32)?;
                     let sect_size = read_u64_le(bytes, sect + 40)?;
                     let sect_offset = u64::from(read_u32_le(bytes, sect + 48)?);
                     let sect_flags = read_u32_le(bytes, sect + 64)?;
                     // `S_ZEROFILL == 1` sections occupy no file bytes.
                     let is_zerofill = (sect_flags & 0xff) == 1;
-                    if sect_addr < vmaddr
-                        || sect_addr
+                    if sect_address < vmaddr
+                        || sect_address
                             .checked_add(sect_size)
                             .is_none_or(|end| end > vmaddr + vmsize)
                     {
@@ -664,9 +664,9 @@ pub fn verify_macho64_image(bytes: &[u8]) -> Result<VerifiedImageSummary, ImageV
         let mut entry_covered = false;
         let mut seg_cursor = 32usize;
         for _ in 0..command_count {
-            let cmd = read_u32_le(bytes, seg_cursor)?;
+            let command = read_u32_le(bytes, seg_cursor)?;
             let cmdsize = read_u32_le(bytes, seg_cursor + 4)? as usize;
-            if cmd == 0x19 {
+            if command == 0x19 {
                 let fileoff = read_u64_le(bytes, seg_cursor + 40)?;
                 let filesize = read_u64_le(bytes, seg_cursor + 48)?;
                 let initprot = read_u32_le(bytes, seg_cursor + 60)?;
@@ -705,20 +705,20 @@ mod tests {
     };
     use target::Architecture;
 
-    fn write_u16_le(buf: &mut [u8], off: usize, val: u16) {
-        buf[off..off + 2].copy_from_slice(&val.to_le_bytes());
+    fn write_u16_le(byte_buffer: &mut [u8], off: usize, value: u16) {
+        byte_buffer[off..off + 2].copy_from_slice(&value.to_le_bytes());
     }
 
-    fn write_u32_le(buf: &mut [u8], off: usize, val: u32) {
-        buf[off..off + 4].copy_from_slice(&val.to_le_bytes());
+    fn write_u32_le(byte_buffer: &mut [u8], off: usize, value: u32) {
+        byte_buffer[off..off + 4].copy_from_slice(&value.to_le_bytes());
     }
 
-    fn write_u32_be(buf: &mut [u8], off: usize, val: u32) {
-        buf[off..off + 4].copy_from_slice(&val.to_be_bytes());
+    fn write_u32_be(byte_buffer: &mut [u8], off: usize, value: u32) {
+        byte_buffer[off..off + 4].copy_from_slice(&value.to_be_bytes());
     }
 
-    fn write_u64_le(buf: &mut [u8], off: usize, val: u64) {
-        buf[off..off + 8].copy_from_slice(&val.to_le_bytes());
+    fn write_u64_le(byte_buffer: &mut [u8], off: usize, value: u64) {
+        byte_buffer[off..off + 8].copy_from_slice(&value.to_le_bytes());
     }
 
     fn minimal_elf64_x64() -> Vec<u8> {

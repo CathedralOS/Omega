@@ -73,7 +73,7 @@ pub(super) fn trait_shape(
         .type_references
         .type_reference_handles(definition.parents)
     {
-        let arg_refs = match syntax.type_references.type_reference(parent_ref) {
+        let argument_refs = match syntax.type_references.type_reference(parent_ref) {
             TypeReferenceNode::Generic {
                 lifetime_arguments,
                 arguments,
@@ -135,8 +135,8 @@ pub(super) fn trait_shape(
             &parent_path,
             files.toolchain_source_identities().map_err(unavailable)?,
         )?;
-        let mut arguments = Vec::with_capacity(arg_refs.len());
-        for &arg_ref in arg_refs {
+        let mut arguments = Vec::with_capacity(argument_refs.len());
+        for &arg_ref in argument_refs {
             let canonical =
                 callables::declared_type(declarations, files, arg_ref, Some(&identity.path))?;
             arguments.push(PackageReviewTypeIdentity { canonical });
@@ -296,7 +296,7 @@ pub(crate) fn project_static_type_parameter(
                     trait_arguments, ..
                 }),
         } => {
-            let param_sym = resolved_syntax
+            let parameter_symbol = resolved_syntax
                 .resolved
                 .parameter_symbol(parameter.name.source_span())
                 .ok_or_else(incomplete)?;
@@ -304,7 +304,7 @@ pub(crate) fn project_static_type_parameter(
                 .resolved
                 .nominal_contracts
                 .iter()
-                .find_map(|&(param, req)| (param == param_sym).then_some(req))
+                .find_map(|&(param, req)| (param == parameter_symbol).then_some(req))
                 .ok_or_else(incomplete)?;
             let (owner_trait_sym, method_ordinal) = resolved_syntax
                 .resolved
@@ -698,7 +698,7 @@ pub(super) struct TraitMemberTypeContext<'a> {
 }
 
 pub(super) fn trait_member_type(
-    ctx: TraitMemberTypeContext<'_>,
+    context: TraitMemberTypeContext<'_>,
     reference: TypeReferenceHandle,
     regions: &mut TraitRegions<'_>,
     result: bool,
@@ -710,7 +710,7 @@ pub(super) fn trait_member_type(
         owner_parameters,
         signature_parameters,
         owner_path,
-    } = ctx;
+    } = context;
     if depth > 64 {
         return Err(unavailable("a bounded trait requirement type"));
     }
@@ -757,7 +757,7 @@ pub(super) fn trait_member_type(
             Ok(compound(
                 form,
                 [
-                    trait_member_type(ctx, *referee, regions, result, depth + 1)?,
+                    trait_member_type(context, *referee, regions, result, depth + 1)?,
                     schema_region(ordinal),
                 ],
             ))
@@ -765,7 +765,7 @@ pub(super) fn trait_member_type(
         TypeReferenceNode::Slice { element_type } => Ok(compound(
             TypeForm::Slice,
             [trait_member_type(
-                ctx,
+                context,
                 *element_type,
                 regions,
                 result,
@@ -778,7 +778,7 @@ pub(super) fn trait_member_type(
         } => Ok(compound(
             TypeForm::Array,
             [
-                trait_member_type(ctx, *element_type, regions, result, depth + 1)?,
+                trait_member_type(context, *element_type, regions, result, depth + 1)?,
                 atom(ArrayLengthForm::Literal, &length.to_string()),
             ],
         )),
@@ -788,7 +788,7 @@ pub(super) fn trait_member_type(
         } if is_param(name.as_str(syntax)) => Ok(compound(
             TypeForm::Array,
             [
-                trait_member_type(ctx, *element_type, regions, result, depth + 1)?,
+                trait_member_type(context, *element_type, regions, result, depth + 1)?,
                 atom(ArrayLengthForm::ConstParameter, name.as_str(syntax)),
             ],
         )),
@@ -809,7 +809,7 @@ pub(super) fn trait_member_type(
             Ok(compound(
                 TypeForm::Array,
                 [
-                    trait_member_type(ctx, *element_type, regions, result, depth + 1)?,
+                    trait_member_type(context, *element_type, regions, result, depth + 1)?,
                     compound(ArrayLengthForm::ConstExpression, [encoded]),
                 ],
             ))

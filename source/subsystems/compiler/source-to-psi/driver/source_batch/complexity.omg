@@ -7,8 +7,8 @@ use {source_complexity}/inputs_and_estimate.omg as complexity_ie;
 use {source_complexity}/lengths_and_summaries.omg as complexity_sum;
 use {source_complexity}/paths.omg as complexity_paths;
 use {source_complexity}/report.omg as complexity_rep;
-use {system}/virtual_memory/dynamic_buffer.omg as dyn;
-use {system}/virtual_memory/virtual_memory.omg as vm;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
 
 // Compatibility storage for callers which still borrow the inline arrays.
 // Both entry points run the same extraction over caller-owned slices.
@@ -48,7 +48,7 @@ machine lower_inst_to_path_op(
 ) -> |complexity_paths|::PathOperation
     requires inst_index < 18446744073709551615u64
 {
-    let op_kind: u8 = match inst.op {
+    let operation_kind: u8 = match inst.op {
         |lowered_ir|::OP_CONST_UINT -> |complexity_ie|::OP_INT_CONST,
         |lowered_ir|::OP_COLLECTION_LENGTH -> |complexity_ie|::OP_SEQ_LEN,
         |lowered_ir|::OP_ADD -> |complexity_ie|::OP_EXACT_ADD,
@@ -68,7 +68,7 @@ machine lower_inst_to_path_op(
         _ -> 0u64
     };
     let result_id: u64 = inst_index + 1u64;
-    let block_op: |complexity_ie|::BlockOp = |complexity_ie|::BlockOp {
+    let block_operation: |complexity_ie|::BlockOp = |complexity_ie|::BlockOp {
         op_id: result_id,
         result_id: result_id,
         left_id: inst.arg_a as u64,
@@ -76,14 +76,14 @@ machine lower_inst_to_path_op(
         const_value: inst.imm_u64,
         seq_slot_id: inst.arg_a as u64,
         seq_capacity: 0u64,
-        kind: op_kind,
+        kind: operation_kind,
         has_unsigned_result: true,
         seq_path_empty: true,
         seq_access: |complexity_sum|::ACCESS_SHARED_BORROW,
         seq_shape: |complexity_ie|::SEQ_SHAPE_UNBOUNDED
     };
     |complexity_paths|::PathOperation {
-        block_op: block_op,
+        block_op: block_operation,
         work_units: 1u64,
         has_scalar_result: true,
         call_kind: call_kind,
@@ -194,7 +194,7 @@ machine extract_machine_blocks_loop(
                         (block_row.inst_start as u64) + (block_row.inst_count as u64) > program.inst_count as u64 -> cursor,
                         (block_row.inst_start as u64) + (block_row.inst_count as u64) > program.insts.length -> cursor,
                         _ -> {
-                            let next_op_count: u64 = extract_block_ops_loop(
+                            let next_operation_count: u64 = extract_block_ops_loop(
                                 program,
                                 block_row.inst_start as u64,
                                 0u64,
@@ -202,7 +202,7 @@ machine extract_machine_blocks_loop(
                                 operations,
                                 ops_start
                             );
-                            let ops_written: u64 = next_op_count -| ops_start;
+                            let ops_written: u64 = next_operation_count -| ops_start;
                             let edges_start: u64 = cursor.edge_count;
                             let next_edge_count: u64 = edges_start + edge_space;
                             blocks[cursor.block_count] = |complexity_paths|::PathBlock {
@@ -231,7 +231,7 @@ machine extract_machine_blocks_loop(
                             };
                             let next_cursor: ExtractCursor = ExtractCursor {
                                 block_count: cursor.block_count + 1u64,
-                                op_count: next_op_count,
+                                op_count: next_operation_count,
                                 edge_count: next_edge_count,
                                 cycle_count: cursor.cycle_count
                             };
@@ -279,7 +279,7 @@ machine extract_all_machines_loop(
             let cycle_start: u64 = after_blocks.cycle_count;
             let detected_cycles: u64 = match blocks_start <= blocks.length && blocks_written <= blocks.length - blocks_start && cycle_start <= cycle_blocks.length {
                 true -> {
-                    let cycle_res: |complexity_rep|::CycleDetectOutcome = |src|::detect_complexity_control_cycle(
+                    let cycle_result: |complexity_rep|::CycleDetectOutcome = |src|::detect_complexity_control_cycle(
                         @blocks[..],
                         blocks_start,
                         blocks_written,
@@ -293,8 +293,8 @@ machine extract_all_machines_loop(
                         @mutable cycle_blocks[..],
                         cycle_start
                     );
-                    match cycle_res.status == |complexity_rep|::CYCLE_OK && cycle_res.cycle_count <= cycle_blocks.length - cycle_start {
-                        true -> cycle_res.cycle_count,
+                    match cycle_result.status == |complexity_rep|::CYCLE_OK && cycle_result.cycle_count <= cycle_blocks.length - cycle_start {
+                        true -> cycle_result.cycle_count,
                         false -> 18446744073709551615u64
                     }
                 },
@@ -399,23 +399,23 @@ public machine extract(
 // are exposed to the graph walk, even after a larger previous program.
 public machine extract_growing(
     checked: @|frontend|::Stage06Workspace,
-    machines: @mutable |dyn|::DynamicBuffer<|complexity_paths|::PathMachine>,
-    blocks: @mutable |dyn|::DynamicBuffer<|complexity_paths|::PathBlock>,
-    operations: @mutable |dyn|::DynamicBuffer<|complexity_paths|::PathOperation>,
-    edges: @mutable |dyn|::DynamicBuffer<|complexity_paths|::PathEdge>,
-    cycle_blocks: @mutable |dyn|::DynamicBuffer<u64>,
-    cycle_disc_index: @mutable |dyn|::DynamicBuffer<u64>,
-    cycle_lowlink: @mutable |dyn|::DynamicBuffer<u64>,
-    cycle_flags: @mutable |dyn|::DynamicBuffer<u8>,
-    cycle_tarjan_stack: @mutable |dyn|::DynamicBuffer<u64>,
-    cycle_dfs_node: @mutable |dyn|::DynamicBuffer<u64>,
-    cycle_dfs_edge_cursor: @mutable |dyn|::DynamicBuffer<u64>,
-    machine_ids: @mutable |dyn|::DynamicBuffer<u64>,
-    name_bytes: @mutable |dyn|::DynamicBuffer<u8>,
-    name_starts: @mutable |dyn|::DynamicBuffer<u64>,
-    name_lengths: @mutable |dyn|::DynamicBuffer<u64>
+    machines: @mutable |dynamic_buffer|::DynamicBuffer<|complexity_paths|::PathMachine>,
+    blocks: @mutable |dynamic_buffer|::DynamicBuffer<|complexity_paths|::PathBlock>,
+    operations: @mutable |dynamic_buffer|::DynamicBuffer<|complexity_paths|::PathOperation>,
+    edges: @mutable |dynamic_buffer|::DynamicBuffer<|complexity_paths|::PathEdge>,
+    cycle_blocks: @mutable |dynamic_buffer|::DynamicBuffer<u64>,
+    cycle_disc_index: @mutable |dynamic_buffer|::DynamicBuffer<u64>,
+    cycle_lowlink: @mutable |dynamic_buffer|::DynamicBuffer<u64>,
+    cycle_flags: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
+    cycle_tarjan_stack: @mutable |dynamic_buffer|::DynamicBuffer<u64>,
+    cycle_dfs_node: @mutable |dynamic_buffer|::DynamicBuffer<u64>,
+    cycle_dfs_edge_cursor: @mutable |dynamic_buffer|::DynamicBuffer<u64>,
+    machine_ids: @mutable |dynamic_buffer|::DynamicBuffer<u64>,
+    name_bytes: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
+    name_starts: @mutable |dynamic_buffer|::DynamicBuffer<u64>,
+    name_lengths: @mutable |dynamic_buffer|::DynamicBuffer<u64>
 ) -> Extraction
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let count: u64 = checked.lowered.machine_count as u64;
     let block_count: u64 = checked.lowered.block_count as u64;
@@ -424,18 +424,18 @@ public machine extract_growing(
         !|frontend|::admitted(checked) -> Extraction::Invalid,
         count > checked.lowered.machines.length || block_count > checked.lowered.blocks.length || operation_count > checked.lowered.insts.length ->
             Extraction::Invalid,
-        !|dyn|::resize_zeroed_in_place::<|complexity_paths|::PathMachine>(machines, count) -> Extraction::Capacity,
-        !|dyn|::resize_zeroed_in_place::<|complexity_paths|::PathBlock>(blocks, block_count) -> Extraction::Capacity,
-        !|dyn|::resize_zeroed_in_place::<|complexity_paths|::PathOperation>(operations, operation_count) -> Extraction::Capacity,
-        !|dyn|::resize_zeroed_in_place::<|complexity_paths|::PathEdge>(edges, block_count + block_count) -> Extraction::Capacity,
-        !|dyn|::resize_zeroed_in_place::<u64>(cycle_blocks, block_count) -> Extraction::Capacity,
-        !|dyn|::resize_zeroed_in_place::<u64>(cycle_disc_index, block_count) -> Extraction::Capacity,
-        !|dyn|::resize_zeroed_in_place::<u64>(cycle_lowlink, block_count) -> Extraction::Capacity,
-        !|dyn|::resize_zeroed_in_place::<u8>(cycle_flags, block_count) -> Extraction::Capacity,
-        !|dyn|::resize_zeroed_in_place::<u64>(cycle_tarjan_stack, block_count) -> Extraction::Capacity,
-        !|dyn|::resize_zeroed_in_place::<u64>(cycle_dfs_node, block_count) -> Extraction::Capacity,
-        !|dyn|::resize_zeroed_in_place::<u64>(cycle_dfs_edge_cursor, block_count) -> Extraction::Capacity,
-        !|dyn|::resize_zeroed_in_place::<u64>(machine_ids, count) -> Extraction::Capacity,
+        !|dynamic_buffer|::resize_zeroed_in_place::<|complexity_paths|::PathMachine>(machines, count) -> Extraction::Capacity,
+        !|dynamic_buffer|::resize_zeroed_in_place::<|complexity_paths|::PathBlock>(blocks, block_count) -> Extraction::Capacity,
+        !|dynamic_buffer|::resize_zeroed_in_place::<|complexity_paths|::PathOperation>(operations, operation_count) -> Extraction::Capacity,
+        !|dynamic_buffer|::resize_zeroed_in_place::<|complexity_paths|::PathEdge>(edges, block_count + block_count) -> Extraction::Capacity,
+        !|dynamic_buffer|::resize_zeroed_in_place::<u64>(cycle_blocks, block_count) -> Extraction::Capacity,
+        !|dynamic_buffer|::resize_zeroed_in_place::<u64>(cycle_disc_index, block_count) -> Extraction::Capacity,
+        !|dynamic_buffer|::resize_zeroed_in_place::<u64>(cycle_lowlink, block_count) -> Extraction::Capacity,
+        !|dynamic_buffer|::resize_zeroed_in_place::<u8>(cycle_flags, block_count) -> Extraction::Capacity,
+        !|dynamic_buffer|::resize_zeroed_in_place::<u64>(cycle_tarjan_stack, block_count) -> Extraction::Capacity,
+        !|dynamic_buffer|::resize_zeroed_in_place::<u64>(cycle_dfs_node, block_count) -> Extraction::Capacity,
+        !|dynamic_buffer|::resize_zeroed_in_place::<u64>(cycle_dfs_edge_cursor, block_count) -> Extraction::Capacity,
+        !|dynamic_buffer|::resize_zeroed_in_place::<u64>(machine_ids, count) -> Extraction::Capacity,
         count > machines.length || count > machine_ids.length -> Extraction::Capacity,
         !|inspection|::pack_display_names_growing(checked, name_bytes, name_starts, name_lengths) -> Extraction::Names,
         _ -> {
@@ -444,18 +444,18 @@ public machine extract_growing(
                     @checked.lowered,
                     0,
                     count,
-                    |dyn|::as_mut_slice::<|complexity_paths|::PathMachine>(machines),
-                    |dyn|::as_mut_slice::<|complexity_paths|::PathBlock>(blocks),
-                    |dyn|::as_mut_slice::<|complexity_paths|::PathOperation>(operations),
-                    |dyn|::as_mut_slice::<|complexity_paths|::PathEdge>(edges),
-                    |dyn|::as_mut_slice::<u64>(cycle_blocks),
-                    |dyn|::as_mut_slice::<u64>(cycle_disc_index),
-                    |dyn|::as_mut_slice::<u64>(cycle_lowlink),
-                    |dyn|::as_mut_slice::<u8>(cycle_flags),
-                    |dyn|::as_mut_slice::<u64>(cycle_tarjan_stack),
-                    |dyn|::as_mut_slice::<u64>(cycle_dfs_node),
-                    |dyn|::as_mut_slice::<u64>(cycle_dfs_edge_cursor),
-                    |dyn|::as_mut_slice::<u64>(machine_ids),
+                    |dynamic_buffer|::as_mut_slice::<|complexity_paths|::PathMachine>(machines),
+                    |dynamic_buffer|::as_mut_slice::<|complexity_paths|::PathBlock>(blocks),
+                    |dynamic_buffer|::as_mut_slice::<|complexity_paths|::PathOperation>(operations),
+                    |dynamic_buffer|::as_mut_slice::<|complexity_paths|::PathEdge>(edges),
+                    |dynamic_buffer|::as_mut_slice::<u64>(cycle_blocks),
+                    |dynamic_buffer|::as_mut_slice::<u64>(cycle_disc_index),
+                    |dynamic_buffer|::as_mut_slice::<u64>(cycle_lowlink),
+                    |dynamic_buffer|::as_mut_slice::<u8>(cycle_flags),
+                    |dynamic_buffer|::as_mut_slice::<u64>(cycle_tarjan_stack),
+                    |dynamic_buffer|::as_mut_slice::<u64>(cycle_dfs_node),
+                    |dynamic_buffer|::as_mut_slice::<u64>(cycle_dfs_edge_cursor),
+                    |dynamic_buffer|::as_mut_slice::<u64>(machine_ids),
                     empty
                 ) {
                 true -> Extraction::Ready { count: count },

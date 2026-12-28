@@ -79,13 +79,13 @@ machine format_dec_loop(
 {
     let outcome: u64 = match (cursor > 0u64) {
         true -> {
-            let next_cur: u64 = cursor - 1u64;
+            let next_current: u64 = cursor - 1u64;
             let depth: u64 = value % 10u64;
-            buffer[next_cur] = digit_ascii(depth);
+            buffer[next_current] = digit_ascii(depth);
             let quotient: u64 = value / 10u64;
             match (quotient == 0u64) {
-                true -> next_cur,
-                false -> format_dec_loop(buffer, next_cur, quotient)
+                true -> next_current,
+                false -> format_dec_loop(buffer, next_current, quotient)
             }
         },
         false -> cursor
@@ -178,18 +178,18 @@ public machine git_object_algorithm_slice(
 
 machine decode_pairs_slice_loop(
     oid: @[u8],
-    out: @mutable [u8; 32],
-    pair_idx: u64,
+    output_bytes: @mutable [u8; 32],
+    pair_index: u64,
     end_pairs: u64
 ) -> bool8
     requires end_pairs <= 32u64
-    requires pair_idx <= end_pairs
-    terminates by end_pairs - pair_idx
+    requires pair_index <= end_pairs
+    terminates by end_pairs - pair_index
 {
-    let outcome: bool8 = match (pair_idx >= end_pairs) {
+    let outcome: bool8 = match (pair_index >= end_pairs) {
         true -> true,
         false -> {
-            let hi_pos: u64 = pair_idx * 2u64;
+            let hi_pos: u64 = pair_index * 2u64;
             let lo_pos: u64 = hi_pos + 1u64;
             match (hi_pos < oid.length && lo_pos < oid.length) {
                 false -> false,
@@ -198,8 +198,8 @@ machine decode_pairs_slice_loop(
                     let lo: u8 = hex_val(oid[lo_pos]);
                     match (hi < 16u8 && lo < 16u8) {
                         true -> {
-                            out[pair_idx] = ((hi & 15u8) * 16u8) | (lo & 15u8);
-                            decode_pairs_slice_loop(oid, out, pair_idx + 1u64, end_pairs)
+                            output_bytes[pair_index] = ((hi & 15u8) * 16u8) | (lo & 15u8);
+                            decode_pairs_slice_loop(oid, output_bytes, pair_index + 1u64, end_pairs)
                         },
                         false -> false
                     }
@@ -276,9 +276,14 @@ public machine decode_git_object_id_slice(
                     }
                 },
                 false -> {
-                    mutable out: [u8; 32] = zero32();
-                    match (decode_pairs_slice_loop(oid, @mutable out, 0u64, want_bytes)) {
-                        true -> DecodeOidResult { err: OID_OK, bytes: out, byte_len: want_bytes, passes: 1u64 },
+                    mutable output_bytes: [u8; 32] = zero32();
+                    match (decode_pairs_slice_loop(oid, @mutable output_bytes, 0u64, want_bytes)) {
+                        true -> DecodeOidResult {
+                                err: OID_OK,
+                                bytes: output_bytes,
+                                byte_len: want_bytes,
+                                passes: 1u64
+                            },
                         false -> DecodeOidResult {
                                 err: ERR_INVALID_SPELLING,
                                 bytes: zero32(),
@@ -316,7 +321,7 @@ machine bytes_eq_slice_loop(
 public machine verify_git_object_identity_slice(
     expected_oid: @[u8],
     computed_oid: @[u8],
-    payload_len: u64,
+    payload_length: u64,
     algorithm: u64,
     sha1_collision: bool8
 ) -> VerifyObjectResult {
@@ -335,19 +340,23 @@ public machine verify_git_object_identity_slice(
                         heap_allocs: 0u64
                     },
                 false -> {
-                    let dec: Decimal20 = format_decimal_u64(payload_len);
+                    let decimal20: Decimal20 = format_decimal_u64(payload_length);
                     match (algorithm == ALG_SHA1 && sha1_collision) {
                         true -> VerifyObjectResult {
                                 err: ERR_SHA1_COLLISION,
-                                header_len_digits: dec.len,
+                                header_len_digits: decimal20.len,
                                 heap_allocs: 0u64
                             },
                         false -> {
                             match (expected_oid.length == computed_oid.length && bytes_eq_slice_loop(expected_oid, computed_oid, 0u64)) {
-                                true -> VerifyObjectResult { err: OID_OK, header_len_digits: dec.len, heap_allocs: 0u64 },
+                                true -> VerifyObjectResult {
+                                        err: OID_OK,
+                                        header_len_digits: decimal20.len,
+                                        heap_allocs: 0u64
+                                    },
                                 false -> VerifyObjectResult {
                                         err: ERR_DIGEST_MISMATCH,
-                                        header_len_digits: dec.len,
+                                        header_len_digits: decimal20.len,
                                         heap_allocs: 0u64
                                     }
                             }
@@ -361,14 +370,14 @@ public machine verify_git_object_identity_slice(
 }
 
 public machine compute_git_cache_metadata_layout(
-    url_len: u64,
-    rev_len: u64,
-    transport_tag_len: u64
+    url_length: u64,
+    revision_length: u64,
+    transport_tag_length: u64
 ) -> CacheMetaResult {
-    let outcome: CacheMetaResult = match (url_len <= 1000000u64 && rev_len <= 1000000u64 && transport_tag_len <= 1000000u64) {
+    let outcome: CacheMetaResult = match (url_length <= 1000000u64 && revision_length <= 1000000u64 && transport_tag_length <= 1000000u64) {
         true -> {
             // policy + 3 * u64 framed lengths (24) + url + rev + transport_tag
-            let exact: u64 = CACHE_POLICY_LEN + 24u64 + url_len + rev_len + transport_tag_len;
+            let exact: u64 = CACHE_POLICY_LEN + 24u64 + url_length + revision_length + transport_tag_length;
             CacheMetaResult { exact_bytes: exact, reallocs: 0u64, framed_fields: 3u64 }
         },
         false -> CacheMetaResult { exact_bytes: 0u64, reallocs: 0u64, framed_fields: 0u64 }

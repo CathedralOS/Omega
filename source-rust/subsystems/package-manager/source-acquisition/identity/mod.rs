@@ -113,12 +113,13 @@ pub(crate) fn hex_value(byte: u8) -> Option<u8> {
 pub(super) fn encode_hex_into<'a>(bytes: &[u8], buffer: &'a mut [u8; 64]) -> &'a str {
     const HEX: &[u8; 16] = b"0123456789abcdef";
     debug_assert!(bytes.len() <= 32);
-    let len = bytes.len() * 2;
+    let hex_digit_count = bytes.len() * 2;
     for (index, &byte) in bytes.iter().enumerate() {
         buffer[index * 2] = HEX[(byte >> 4) as usize];
         buffer[index * 2 + 1] = HEX[(byte & 0x0f) as usize];
     }
-    std::str::from_utf8(&buffer[..len]).expect("lowercase ASCII hex digits are valid UTF-8")
+    std::str::from_utf8(&buffer[..hex_digit_count])
+        .expect("lowercase ASCII hex digits are valid UTF-8")
 }
 
 pub(super) fn encode_hex(bytes: &[u8]) -> String {

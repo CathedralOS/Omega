@@ -167,13 +167,21 @@ pub fn evaluate<Observation>(
                             let product = left_low.mul(&right_low);
                             (product.clone(), product)
                         } else if left_is_point {
-                            let p0 = left_low.mul(&right_low);
-                            let p1 = left_low.mul(&right_high);
-                            if p0 <= p1 { (p0, p1) } else { (p1, p0) }
+                            let lower_endpoint_product = left_low.mul(&right_low);
+                            let upper_endpoint_product = left_low.mul(&right_high);
+                            if lower_endpoint_product <= upper_endpoint_product {
+                                (lower_endpoint_product, upper_endpoint_product)
+                            } else {
+                                (upper_endpoint_product, lower_endpoint_product)
+                            }
                         } else if right_is_point {
-                            let p0 = left_low.mul(&right_low);
-                            let p1 = left_high.mul(&right_low);
-                            if p0 <= p1 { (p0, p1) } else { (p1, p0) }
+                            let lower_endpoint_product = left_low.mul(&right_low);
+                            let upper_endpoint_product = left_high.mul(&right_low);
+                            if lower_endpoint_product <= upper_endpoint_product {
+                                (lower_endpoint_product, upper_endpoint_product)
+                            } else {
+                                (upper_endpoint_product, lower_endpoint_product)
+                            }
                         } else {
                             let [c0, c1, c2, c3] = [
                                 left_low.mul(&right_low),

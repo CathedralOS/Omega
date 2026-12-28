@@ -414,22 +414,22 @@ mod tests {
 
     #[test]
     fn forwarded_rank_inputs_require_one_exact_formal() {
-        let ty = ValueType::plain(ScalarType::Boolean);
+        let value_type = ValueType::plain(ScalarType::Boolean);
         let slot = |slot| Expression {
             call_context: None,
             kind: ExpressionKind::Slot(slot),
-            result: Some(ty),
+            result: Some(value_type),
             source: crate::SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent),
         };
         let ambiguous = forwarded_inputs(
-            &signature(&[ty]),
-            &signature(&[ty, ty]),
+            &signature(&[value_type]),
+            &signature(&[value_type, value_type]),
             &[slot(0), slot(0)],
         );
         assert!(ambiguous[0].1.is_none());
         let permuted = forwarded_inputs(
-            &signature(&[ty, ty]),
-            &signature(&[ty, ty]),
+            &signature(&[value_type, value_type]),
+            &signature(&[value_type, value_type]),
             &[slot(1), slot(0)],
         );
         assert!(matches!(
@@ -445,7 +445,12 @@ mod tests {
                 .unwrap(),
         ));
         assert!(
-            forwarded_inputs(&signature(&[ty]), &signature(&[different]), &[slot(0)]).is_empty()
+            forwarded_inputs(
+                &signature(&[value_type]),
+                &signature(&[different]),
+                &[slot(0)]
+            )
+            .is_empty()
         );
     }
 

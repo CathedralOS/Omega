@@ -15,7 +15,7 @@ fn fold_x86_scalar_memory_alu_respects_cross_block_flags_spills_and_settlements(
     let env = baseline_target_register_environment(NativeTarget::linux_x64()).unwrap();
     let keys = env.selected_keys();
     let gpr = env.constraint(keys.materialize_i64).unwrap().operands[0].class;
-    let ty = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
+    let integer_type = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
     let flags_units = env
         .physical()
         .model()
@@ -30,7 +30,7 @@ fn fold_x86_scalar_memory_alu_respects_cross_block_flags_spills_and_settlements(
                 id: SelectedInstructionId(10),
                 kind: SelectedInstructionKind::MaterializeBooleanI64LessThan,
                 constraint: keys.materialize_boolean,
-                operands: (vec![plain_op(
+                operands: (vec![plain_register_operand(
                     0,
                     VirtualRegisterId(2),
                     RegisterOperandAccess::Def,
@@ -85,25 +85,50 @@ fn fold_x86_scalar_memory_alu_respects_cross_block_flags_spills_and_settlements(
                 ..empty_contracts(
                     MachineId::new(1).unwrap(),
                     vec![
-                        plain_vreg(VirtualRegisterId(0), gpr, ty, entry_origin(0, 1)),
-                        plain_vreg(VirtualRegisterId(1), gpr, ty, scratch_origin(1, 1)),
-                        plain_vreg(VirtualRegisterId(2), gpr, ty, scratch_origin(10, 0)),
+                        plain_virtual_register(
+                            VirtualRegisterId(0),
+                            gpr,
+                            integer_type,
+                            entry_origin(0, 1),
+                        ),
+                        plain_virtual_register(
+                            VirtualRegisterId(1),
+                            gpr,
+                            integer_type,
+                            scratch_origin(1, 1),
+                        ),
+                        plain_virtual_register(
+                            VirtualRegisterId(2),
+                            gpr,
+                            integer_type,
+                            scratch_origin(10, 0),
+                        ),
                     ],
                 )
             }),
             entry_block: SelectedBlockId(0),
             blocks: vec![
-                blk(
+                block_from_raw_ids(
                     0,
                     1,
                     vec![
-                        plain_inst(
+                        plain_instruction(
                             SelectedInstructionId(1),
                             SelectedInstructionKind::Load8 { byte_offset: 0 },
                             keys.load8.unwrap(),
                             (vec![
-                                plain_op(0, VirtualRegisterId(0), RegisterOperandAccess::Use, gpr),
-                                plain_op(1, VirtualRegisterId(1), RegisterOperandAccess::Def, gpr),
+                                plain_register_operand(
+                                    0,
+                                    VirtualRegisterId(0),
+                                    RegisterOperandAccess::Use,
+                                    gpr,
+                                ),
+                                plain_register_operand(
+                                    1,
+                                    VirtualRegisterId(1),
+                                    RegisterOperandAccess::Def,
+                                    gpr,
+                                ),
                             ])
                             .into(),
                         ),
@@ -113,7 +138,7 @@ fn fold_x86_scalar_memory_alu_respects_cross_block_flags_spills_and_settlements(
                                 immediate: IntegerValue::Unsigned(5),
                             },
                             constraint: keys.compare_i64_immediate,
-                            operands: (vec![plain_op(
+                            operands: (vec![plain_register_operand(
                                 0,
                                 VirtualRegisterId(1),
                                 RegisterOperandAccess::Use,
@@ -137,12 +162,22 @@ fn fold_x86_scalar_memory_alu_respects_cross_block_flags_spills_and_settlements(
                             clobbers: Default::default(),
                             provenance: SelectedInstructionProvenance::default(),
                         },
-                        when_zero: succ(1, 2, 1),
-                        when_nonzero: succ(2, 3, 2),
+                        when_zero: successor_from_raw_ids(1, 2, 1),
+                        when_nonzero: successor_from_raw_ids(2, 3, 2),
                     },
                 ),
-                blk(1, 2, succ_insts, ret_unit(11, keys.return_unit, 3)),
-                blk(2, 3, vec![], ret_unit(12, keys.return_unit, 4)),
+                block_from_raw_ids(
+                    1,
+                    2,
+                    succ_insts,
+                    return_unit_terminator(11, keys.return_unit, 3),
+                ),
+                block_from_raw_ids(
+                    2,
+                    3,
+                    vec![],
+                    return_unit_terminator(12, keys.return_unit, 4),
+                ),
             ]
             .into(),
         }
@@ -193,7 +228,7 @@ fn fold_load_store_addressing_modes_respects_cross_block_live_flags_and_protecte
     let env = baseline_target_register_environment(NativeTarget::linux_x64()).unwrap();
     let keys = env.selected_keys();
     let gpr = env.constraint(keys.materialize_i64).unwrap().operands[0].class;
-    let ty = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
+    let integer_type = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
     let flags_units = env
         .constraint(keys.compare_i64)
         .unwrap()
@@ -211,7 +246,7 @@ fn fold_load_store_addressing_modes_respects_cross_block_live_flags_and_protecte
         let v_ptr = VirtualRegisterId(1);
         let v_loaded = VirtualRegisterId(2);
         let v_bool = VirtualRegisterId(3);
-        let b0 = blk(
+        let b0 = block_from_raw_ids(
             0,
             1,
             vec![
@@ -253,7 +288,7 @@ fn fold_load_store_addressing_modes_respects_cross_block_live_flags_and_protecte
                     clobbers: Default::default(),
                     provenance: SelectedInstructionProvenance::default(),
                 },
-                plain_inst(
+                plain_instruction(
                     SelectedInstructionId(3),
                     SelectedInstructionKind::Load64 { byte_offset: 0 },
                     load64_key,
@@ -280,7 +315,12 @@ fn fold_load_store_addressing_modes_respects_cross_block_live_flags_and_protecte
         } else {
             vec![]
         };
-        let b1 = blk(1, 2, b1_insts, ret_unit(6, keys.return_unit, 2));
+        let b1 = block_from_raw_ids(
+            1,
+            2,
+            b1_insts,
+            return_unit_terminator(6, keys.return_unit, 2),
+        );
         SelectedFunction {
             contracts: std::sync::Arc::new(SelectedFunctionContracts {
                 local_storage_slots: vec![SelectedLocalStorageSlot {
@@ -292,10 +332,10 @@ fn fold_load_store_addressing_modes_respects_cross_block_live_flags_and_protecte
                 ..empty_contracts(
                     MachineId::new(1).unwrap(),
                     vec![
-                        plain_vreg(v_arg, gpr, ty, entry_origin(0, 1)),
-                        plain_vreg(v_ptr, gpr, ty, scratch_origin(1, 0)),
-                        plain_vreg(v_loaded, gpr, ty, scratch_origin(3, 1)),
-                        plain_vreg(v_bool, gpr, ty, scratch_origin(5, 0)),
+                        plain_virtual_register(v_arg, gpr, integer_type, entry_origin(0, 1)),
+                        plain_virtual_register(v_ptr, gpr, integer_type, scratch_origin(1, 0)),
+                        plain_virtual_register(v_loaded, gpr, integer_type, scratch_origin(3, 1)),
+                        plain_virtual_register(v_bool, gpr, integer_type, scratch_origin(5, 0)),
                     ],
                 )
             }),
@@ -376,18 +416,18 @@ fn fold_load_store_addressing_modes_respects_cross_block_live_flags_and_protecte
             contracts: std::sync::Arc::new(empty_contracts(
                 MachineId::new(1).unwrap(),
                 vec![
-                    plain_vreg(v_base, gpr, ty, entry_origin(0, 1)),
-                    plain_vreg(v_idx, gpr, ty, entry_origin(1, 3)),
-                    plain_vreg(v_raw, gpr, ty, raw_origin),
-                    plain_vreg(v_sext, gpr, ty, scratch_origin(2, 1)),
+                    plain_virtual_register(v_base, gpr, integer_type, entry_origin(0, 1)),
+                    plain_virtual_register(v_idx, gpr, integer_type, entry_origin(1, 3)),
+                    plain_virtual_register(v_raw, gpr, integer_type, raw_origin),
+                    plain_virtual_register(v_sext, gpr, integer_type, scratch_origin(2, 1)),
                 ],
             )),
             entry_block: SelectedBlockId(0),
-            blocks: vec![blk(
+            blocks: vec![block_from_raw_ids(
                 0,
                 1,
                 vec![
-                    plain_inst(
+                    plain_instruction(
                         SelectedInstructionId(1),
                         SelectedInstructionKind::Load8Indexed,
                         load8_indexed_key,
@@ -417,7 +457,7 @@ fn fold_load_store_addressing_modes_respects_cross_block_live_flags_and_protecte
                         provenance: SelectedInstructionProvenance::default(),
                     },
                 ],
-                ret_unit(3, keys.return_unit, 1),
+                return_unit_terminator(3, keys.return_unit, 1),
             )]
             .into(),
         }
@@ -464,7 +504,7 @@ fn fold_x86_scalar_memory_alu_guards_inlined_obligations_edges_and_unclaimed_wor
     let add_row = env.constraint(keys.add_i64).unwrap();
     let cmp_row = env.constraint(keys.compare_i64).unwrap();
     let gpr = load64_row.operands[0].class;
-    let ty = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
+    let integer_type = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
 
     let op1 = OperationId::new(1).unwrap();
     let op2 = OperationId::new(2).unwrap();
@@ -490,10 +530,10 @@ fn fold_x86_scalar_memory_alu_guards_inlined_obligations_edges_and_unclaimed_wor
                 MachineId::new(1).unwrap(),
                 (0..4)
                     .map(|id| {
-                        plain_vreg(
+                        plain_virtual_register(
                             VirtualRegisterId(id),
                             gpr,
-                            ty,
+                            integer_type,
                             if id < 2 {
                                 VirtualRegisterOrigin::EntryParameter {
                                     source_value: ValueId::new(u64::from(id) + 1).unwrap(),
@@ -510,13 +550,13 @@ fn fold_x86_scalar_memory_alu_guards_inlined_obligations_edges_and_unclaimed_wor
                     .collect(),
             )),
             entry_block: SelectedBlockId(0),
-            blocks: vec![blk(
+            blocks: vec![block_from_raw_ids(
                 0,
                 1,
                 vec![
                     SelectedInstruction {
                         provenance: load_prov,
-                        ..row_inst(
+                        ..instruction_from_constraint_row(
                             SelectedInstructionId(1),
                             SelectedInstructionKind::Load64 { byte_offset: 0 },
                             load64_key,
@@ -530,7 +570,7 @@ fn fold_x86_scalar_memory_alu_guards_inlined_obligations_edges_and_unclaimed_wor
                     },
                     SelectedInstruction {
                         provenance: mid_prov,
-                        ..row_inst(
+                        ..instruction_from_constraint_row(
                             SelectedInstructionId(2),
                             SelectedInstructionKind::WrappingAddI64,
                             keys.add_i64,
@@ -546,7 +586,7 @@ fn fold_x86_scalar_memory_alu_guards_inlined_obligations_edges_and_unclaimed_wor
                             add_row,
                         )
                     },
-                    row_inst(
+                    instruction_from_constraint_row(
                         SelectedInstructionId(3),
                         SelectedInstructionKind::CompareI64,
                         keys.compare_i64,
@@ -555,7 +595,7 @@ fn fold_x86_scalar_memory_alu_guards_inlined_obligations_edges_and_unclaimed_wor
                         cmp_row,
                     ),
                 ],
-                ret_unit(4, keys.return_unit, 1),
+                return_unit_terminator(4, keys.return_unit, 1),
             )]
             .into(),
         }

@@ -95,9 +95,9 @@ mod tests {
         assert!(budget.charge(0).is_ok());
         assert_eq!(budget.observed(), 10);
         // Any non-zero charge past ceiling fails closed without modifying observed.
-        let err = budget.charge(1).unwrap_err();
-        assert_eq!(err.ceiling(), 10);
-        assert_eq!(err.attempted(), 11);
+        let error = budget.charge(1).unwrap_err();
+        assert_eq!(error.ceiling(), 10);
+        assert_eq!(error.attempted(), 11);
         assert_eq!(budget.observed(), 10);
     }
 }

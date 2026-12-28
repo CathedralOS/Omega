@@ -1,4 +1,4 @@
-use fixed_layouts_inventory.omg as fl;
+use fixed_layouts_inventory.omg;
 
 public trait CompileTimeFixedLayoutsInventoryTests {
     machine run()
@@ -51,36 +51,36 @@ public machine test_domains_scopes_and_invariant_policy()
     crashes? Trap
 {
     // Constrained wrapper chain reaching an access-policy domain.
-    let nodes: [|fl|::ConstrainedTypeNode; 3] = [
-        |fl|::ConstrainedTypeNode {
+    let nodes: [|fixed_layouts_inventory|::ConstrainedTypeNode; 3] = [
+        |fixed_layouts_inventory|::ConstrainedTypeNode {
             is_constrained: true,
             has_access_policy: false,
             has_base: true,
             base_index: 1u64
         },
-        |fl|::ConstrainedTypeNode {
+        |fixed_layouts_inventory|::ConstrainedTypeNode {
             is_constrained: true,
             has_access_policy: true,
             has_base: true,
             base_index: 2u64
         },
-        |fl|::ConstrainedTypeNode {
+        |fixed_layouts_inventory|::ConstrainedTypeNode {
             is_constrained: false,
             has_access_policy: false,
             has_base: false,
             base_index: 0u64
         }
     ];
-    assert_true(|fl|::has_access_policy_domain(@nodes[..], 0u64));
-    assert_true(!|fl|::has_access_policy_domain(@nodes[..], 2u64));
+    assert_true(|fixed_layouts_inventory|::has_access_policy_domain(@nodes[..], 0u64));
+    assert_true(!|fixed_layouts_inventory|::has_access_policy_domain(@nodes[..], 2u64));
 
     // Single-scope fast path and multi-scope disagreement / profile mismatch.
-    let single_ok: [|fl|::TargetScopeRow; 1] = [|fl|::TargetScopeRow { target_id: 10u32, has_facts: true, facts_valid: true, facts_profile_id: 10u32, facts_hash: 999u64, checks_subject: false, entry_count: 1u64, provider_count: 0u64 }];
-    assert_eq_u8(|fl|::validate_scope_facts(@single_ok[..]), |fl|::SCOPE_OK);
-    assert_true(|fl|::any_scope_requests_geometry(@single_ok[..]));
+    let single_ok: [|fixed_layouts_inventory|::TargetScopeRow; 1] = [|fixed_layouts_inventory|::TargetScopeRow { target_id: 10u32, has_facts: true, facts_valid: true, facts_profile_id: 10u32, facts_hash: 999u64, checks_subject: false, entry_count: 1u64, provider_count: 0u64 }];
+    assert_eq_u8(|fixed_layouts_inventory|::validate_scope_facts(@single_ok[..]), |fixed_layouts_inventory|::SCOPE_OK);
+    assert_true(|fixed_layouts_inventory|::any_scope_requests_geometry(@single_ok[..]));
 
-    let disagree: [|fl|::TargetScopeRow; 2] = [
-        |fl|::TargetScopeRow {
+    let disagree: [|fixed_layouts_inventory|::TargetScopeRow; 2] = [
+        |fixed_layouts_inventory|::TargetScopeRow {
             target_id: 10u32,
             has_facts: true,
             facts_valid: true,
@@ -90,7 +90,7 @@ public machine test_domains_scopes_and_invariant_policy()
             entry_count: 0u64,
             provider_count: 0u64
         },
-        |fl|::TargetScopeRow {
+        |fixed_layouts_inventory|::TargetScopeRow {
             target_id: 10u32,
             has_facts: true,
             facts_valid: true,
@@ -101,11 +101,11 @@ public machine test_domains_scopes_and_invariant_policy()
             provider_count: 0u64
         }
     ];
-    assert_eq_u8(|fl|::validate_scope_facts(@disagree[..]), |fl|::SCOPE_ERR_DISAGREE_FACTS);
-    assert_true(!|fl|::any_scope_requests_geometry(@disagree[..]));
+    assert_eq_u8(|fixed_layouts_inventory|::validate_scope_facts(@disagree[..]), |fixed_layouts_inventory|::SCOPE_ERR_DISAGREE_FACTS);
+    assert_true(!|fixed_layouts_inventory|::any_scope_requests_geometry(@disagree[..]));
 
     // Invariant const policy check: passes when const integer params are unreferenced.
-    let summary: |fl|::InvariantPolicySummary = |fl|::InvariantPolicySummary {
+    let summary: |fixed_layouts_inventory|::InvariantPolicySummary = |fixed_layouts_inventory|::InvariantPolicySummary {
         semantic_type_closed: true,
         policy_is_generic: true,
         has_lifetime_args: false,
@@ -116,21 +116,21 @@ public machine test_domains_scopes_and_invariant_policy()
         plan_row_count: 1u64,
         plan_machine_found: true
     };
-    let params_ok: [|fl|::PolicyParamDesc; 2] = [
-        |fl|::PolicyParamDesc { symbol: 50u32, is_const: true, is_landed_int: true },
-        |fl|::PolicyParamDesc { symbol: 51u32, is_const: true, is_landed_int: true }
+    let parameters_valid: [|fixed_layouts_inventory|::PolicyParamDesc; 2] = [
+        |fixed_layouts_inventory|::PolicyParamDesc { symbol: 50u32, is_const: true, is_landed_int: true },
+        |fixed_layouts_inventory|::PolicyParamDesc { symbol: 51u32, is_const: true, is_landed_int: true }
     ];
     let refs_clean: [u32; 2] = [10u32, 20u32];
     let refs_hit: [u32; 2] = [10u32, 51u32];
     let deps_clean: [u32; 1] = [30u32];
-    assert_true(|fl|::is_invariant_const_policy(summary, @params_ok[..], @refs_clean[..], @deps_clean[..]));
-    assert_true(!|fl|::is_invariant_const_policy(summary, @params_ok[..], @refs_hit[..], @deps_clean[..]));
+    assert_true(|fixed_layouts_inventory|::is_invariant_const_policy(summary, @parameters_valid[..], @refs_clean[..], @deps_clean[..]));
+    assert_true(!|fixed_layouts_inventory|::is_invariant_const_policy(summary, @parameters_valid[..], @refs_hit[..], @deps_clean[..]));
 
-    let params_non_int: [|fl|::PolicyParamDesc; 2] = [
-        |fl|::PolicyParamDesc { symbol: 50u32, is_const: true, is_landed_int: true },
-        |fl|::PolicyParamDesc { symbol: 51u32, is_const: false, is_landed_int: false }
+    let parameters_non_integer: [|fixed_layouts_inventory|::PolicyParamDesc; 2] = [
+        |fixed_layouts_inventory|::PolicyParamDesc { symbol: 50u32, is_const: true, is_landed_int: true },
+        |fixed_layouts_inventory|::PolicyParamDesc { symbol: 51u32, is_const: false, is_landed_int: false }
     ];
-    assert_true(!|fl|::is_invariant_const_policy(summary, @params_non_int[..], @refs_clean[..], @deps_clean[..]));
+    assert_true(!|fixed_layouts_inventory|::is_invariant_const_policy(summary, @parameters_non_integer[..], @refs_clean[..], @deps_clean[..]));
 }
 
 public machine test_holder_partition_precompile_deps_and_install()
@@ -138,26 +138,26 @@ public machine test_holder_partition_precompile_deps_and_install()
     crashes? Trap
 {
     // Sorted written holders partition point lookup.
-    let written: [|fl|::WrittenHolderRow; 5] = [
-        |fl|::WrittenHolderRow { identity: 10u64, holder: 1u32 },
-        |fl|::WrittenHolderRow { identity: 20u64, holder: 2u32 },
-        |fl|::WrittenHolderRow { identity: 20u64, holder: 5u32 },
-        |fl|::WrittenHolderRow { identity: 20u64, holder: 8u32 },
-        |fl|::WrittenHolderRow { identity: 35u64, holder: 9u32 }
+    let written: [|fixed_layouts_inventory|::WrittenHolderRow; 5] = [
+        |fixed_layouts_inventory|::WrittenHolderRow { identity: 10u64, holder: 1u32 },
+        |fixed_layouts_inventory|::WrittenHolderRow { identity: 20u64, holder: 2u32 },
+        |fixed_layouts_inventory|::WrittenHolderRow { identity: 20u64, holder: 5u32 },
+        |fixed_layouts_inventory|::WrittenHolderRow { identity: 20u64, holder: 8u32 },
+        |fixed_layouts_inventory|::WrittenHolderRow { identity: 35u64, holder: 9u32 }
     ];
-    let r20: |fl|::HolderRange = |fl|::partition_written_holders(@written[..], 5u64, 20u64);
-    assert_eq_u64(r20.start, 1u64);
-    assert_eq_u64(r20.end, 4u64);
+    let first_holder_range: |fixed_layouts_inventory|::HolderRange = |fixed_layouts_inventory|::partition_written_holders(@written[..], 5u64, 20u64);
+    assert_eq_u64(first_holder_range.start, 1u64);
+    assert_eq_u64(first_holder_range.end, 4u64);
 
-    let r25: |fl|::HolderRange = |fl|::partition_written_holders(@written[..], 5u64, 25u64);
-    assert_eq_u64(r25.start, 4u64);
-    assert_eq_u64(r25.end, 4u64);
+    let second_holder_range: |fixed_layouts_inventory|::HolderRange = |fixed_layouts_inventory|::partition_written_holders(@written[..], 5u64, 25u64);
+    assert_eq_u64(second_holder_range.start, 4u64);
+    assert_eq_u64(second_holder_range.end, 4u64);
 
     // Precompile non-layout dependency reachability (0 -> 1 -> 2, and cycle 1 -> 0).
-    let dep_nodes: [|fl|::DepNodeEdges; 3] = [
-        |fl|::DepNodeEdges { edge_start: 0u64, edge_end: 1u64 },
-        |fl|::DepNodeEdges { edge_start: 1u64, edge_end: 3u64 },
-        |fl|::DepNodeEdges { edge_start: 3u64, edge_end: 3u64 }
+    let dep_nodes: [|fixed_layouts_inventory|::DepNodeEdges; 3] = [
+        |fixed_layouts_inventory|::DepNodeEdges { edge_start: 0u64, edge_end: 1u64 },
+        |fixed_layouts_inventory|::DepNodeEdges { edge_start: 1u64, edge_end: 3u64 },
+        |fixed_layouts_inventory|::DepNodeEdges { edge_start: 3u64, edge_end: 3u64 }
     ];
     let dep_edges: [u32; 3] = [1u32, 0u32, 2u32];
     let roots: [u32; 1] = [0u32];
@@ -165,7 +165,7 @@ public machine test_holder_partition_precompile_deps_and_install()
     let holders_miss: [u32; 1] = [9u32];
     mutable stack: [u32; 64];
     mutable visited: [u8; 64];
-    assert_true(|fl|::policy_depends_on_non_layout_with_scratch(
+    assert_true(|fixed_layouts_inventory|::policy_depends_on_non_layout_with_scratch(
         @roots[..],
         @dep_nodes[..],
         @dep_edges[..],
@@ -173,7 +173,7 @@ public machine test_holder_partition_precompile_deps_and_install()
         @mutable stack[..],
         @mutable visited[..]
     ));
-    assert_true(!|fl|::policy_depends_on_non_layout_with_scratch(
+    assert_true(!|fixed_layouts_inventory|::policy_depends_on_non_layout_with_scratch(
         @roots[..],
         @dep_nodes[..],
         @dep_edges[..],
@@ -183,14 +183,14 @@ public machine test_holder_partition_precompile_deps_and_install()
     ));
 
     // Target-layout installation decisions.
-    let existing: [|fl|::ExistingLayoutRow; 2] = [
-        |fl|::ExistingLayoutRow {
+    let existing: [|fixed_layouts_inventory|::ExistingLayoutRow; 2] = [
+        |fixed_layouts_inventory|::ExistingLayoutRow {
             identity: 100u64,
             is_invariant: false,
             target_start: 0u64,
             target_end: 2u64
         },
-        |fl|::ExistingLayoutRow {
+        |fixed_layouts_inventory|::ExistingLayoutRow {
             identity: 200u64,
             is_invariant: true,
             target_start: 2u64,
@@ -198,18 +198,18 @@ public machine test_holder_partition_precompile_deps_and_install()
         }
     ];
     let targets: [u32; 2] = [1u32, 2u32];
-    let d_new: |fl|::InstallDecision = |fl|::select_target_layout_install(@existing[..], @targets[..], 300u64, 1u32);
-    assert_eq_u8(d_new.status, |fl|::INSTALL_NEW);
+    let d_new: |fixed_layouts_inventory|::InstallDecision = |fixed_layouts_inventory|::select_target_layout_install(@existing[..], @targets[..], 300u64, 1u32);
+    assert_eq_u8(d_new.status, |fixed_layouts_inventory|::INSTALL_NEW);
 
-    let d_ext: |fl|::InstallDecision = |fl|::select_target_layout_install(@existing[..], @targets[..], 100u64, 3u32);
-    assert_eq_u8(d_ext.status, |fl|::INSTALL_EXTEND);
+    let d_ext: |fixed_layouts_inventory|::InstallDecision = |fixed_layouts_inventory|::select_target_layout_install(@existing[..], @targets[..], 100u64, 3u32);
+    assert_eq_u8(d_ext.status, |fixed_layouts_inventory|::INSTALL_EXTEND);
     assert_eq_u64(d_ext.layout_index, 0u64);
 
-    let d_dup: |fl|::InstallDecision = |fl|::select_target_layout_install(@existing[..], @targets[..], 100u64, 2u32);
-    assert_eq_u8(d_dup.status, |fl|::INSTALL_ERR_DUPLICATE_TARGET);
+    let d_dup: |fixed_layouts_inventory|::InstallDecision = |fixed_layouts_inventory|::select_target_layout_install(@existing[..], @targets[..], 100u64, 2u32);
+    assert_eq_u8(d_dup.status, |fixed_layouts_inventory|::INSTALL_ERR_DUPLICATE_TARGET);
 
-    let d_inv: |fl|::InstallDecision = |fl|::select_target_layout_install(@existing[..], @targets[..], 200u64, 1u32);
-    assert_eq_u8(d_inv.status, |fl|::INSTALL_ERR_INVARIANT);
+    let d_inv: |fixed_layouts_inventory|::InstallDecision = |fixed_layouts_inventory|::select_target_layout_install(@existing[..], @targets[..], 200u64, 1u32);
+    assert_eq_u8(d_inv.status, |fixed_layouts_inventory|::INSTALL_ERR_INVARIANT);
 }
 
 public machine test_policy_depends_on_non_layout_beyond_64_nodes_and_fail_closed()
@@ -217,7 +217,7 @@ public machine test_policy_depends_on_non_layout_beyond_64_nodes_and_fail_closed
     crashes? Trap
 {
     // 72-node dependency chain (> 64-node cap): 0 -> 1 -> ... -> 71 -> external 500.
-    mutable nodes: [|fl|::DepNodeEdges; 72];
+    mutable nodes: [|fixed_layouts_inventory|::DepNodeEdges; 72];
     mutable edges: [u32; 72];
     mutable stack: [u32; 72];
     mutable visited: [u8; 72];
@@ -231,7 +231,7 @@ public machine test_policy_depends_on_non_layout_beyond_64_nodes_and_fail_closed
     let empty_holders: [u32; 0] = [];
 
     // Positive 1: holder at node 71 (> 64) is detected.
-    assert_true(|fl|::policy_depends_on_non_layout_with_scratch(
+    assert_true(|fixed_layouts_inventory|::policy_depends_on_non_layout_with_scratch(
         @roots[..],
         @nodes[..],
         @edges[..],
@@ -241,15 +241,29 @@ public machine test_policy_depends_on_non_layout_beyond_64_nodes_and_fail_closed
     ));
 
     // Positive 2: external holder symbol 500 (>= nodes.length) is detected.
-    assert_true(|fl|::policy_depends_on_non_layout_with_scratch(@roots[..], @nodes[..], @edges[..], @hit_external[..], @mutable stack[..], @mutable visited[..]));
+    assert_true(|fixed_layouts_inventory|::policy_depends_on_non_layout_with_scratch(
+        @roots[..],
+        @nodes[..],
+        @edges[..],
+        @hit_external[..],
+        @mutable stack[..],
+        @mutable visited[..]
+    ));
 
     // Positive 3: absent holder 999 returns false across all 72 nodes.
-    assert_true(!|fl|::policy_depends_on_non_layout_with_scratch(@roots[..], @nodes[..], @edges[..], @miss_holder[..], @mutable stack[..], @mutable visited[..]));
+    assert_true(!|fixed_layouts_inventory|::policy_depends_on_non_layout_with_scratch(
+        @roots[..],
+        @nodes[..],
+        @edges[..],
+        @miss_holder[..],
+        @mutable stack[..],
+        @mutable visited[..]
+    ));
 
     // Positive 4: empty holders fast-exits false even with undersized scratch.
     mutable short_stack: [u32; 64];
     mutable short_visited: [u8; 64];
-    assert_true(!|fl|::policy_depends_on_non_layout_with_scratch(
+    assert_true(!|fixed_layouts_inventory|::policy_depends_on_non_layout_with_scratch(
         @roots[..],
         @nodes[..],
         @edges[..],
@@ -260,7 +274,7 @@ public machine test_policy_depends_on_non_layout_beyond_64_nodes_and_fail_closed
 
     // Negative twin 1: unsorted holders slice fails closed (true).
     let unsorted_holders: [u32; 2] = [999u32, 888u32];
-    assert_true(|fl|::policy_depends_on_non_layout_with_scratch(
+    assert_true(|fixed_layouts_inventory|::policy_depends_on_non_layout_with_scratch(
         @roots[..],
         @nodes[..],
         @edges[..],
@@ -270,12 +284,19 @@ public machine test_policy_depends_on_non_layout_beyond_64_nodes_and_fail_closed
     ));
 
     // Negative twin 2: malformed edge span (start > end) on node 70 fails closed (true).
-    nodes[70u64] = |fl|::DepNodeEdges { edge_start: 10u64, edge_end: 5u64 };
-    assert_true(|fl|::policy_depends_on_non_layout_with_scratch(@roots[..], @nodes[..], @edges[..], @miss_holder[..], @mutable stack[..], @mutable visited[..]));
-    nodes[70u64] = |fl|::DepNodeEdges { edge_start: 70u64, edge_end: 71u64 };
+    nodes[70u64] = |fixed_layouts_inventory|::DepNodeEdges { edge_start: 10u64, edge_end: 5u64 };
+    assert_true(|fixed_layouts_inventory|::policy_depends_on_non_layout_with_scratch(
+        @roots[..],
+        @nodes[..],
+        @edges[..],
+        @miss_holder[..],
+        @mutable stack[..],
+        @mutable visited[..]
+    ));
+    nodes[70u64] = |fixed_layouts_inventory|::DepNodeEdges { edge_start: 70u64, edge_end: 71u64 };
 
     // Negative twin 3: undersized scratch (64 < 72) fails closed (true).
-    assert_true(|fl|::policy_depends_on_non_layout_with_scratch(
+    assert_true(|fixed_layouts_inventory|::policy_depends_on_non_layout_with_scratch(
         @roots[..],
         @nodes[..],
         @edges[..],
@@ -285,7 +306,7 @@ public machine test_policy_depends_on_non_layout_beyond_64_nodes_and_fail_closed
     ));
 
     machine init_chain(
-        nodes: @mutable [|fl|::DepNodeEdges],
+        nodes: @mutable [|fixed_layouts_inventory|::DepNodeEdges],
         edges: @mutable [u32],
         index: u64
     )
@@ -295,7 +316,7 @@ public machine test_policy_depends_on_non_layout_beyond_64_nodes_and_fail_closed
         match index < 72u64 {
             false -> {},
             true -> {
-                nodes[index] = |fl|::DepNodeEdges { edge_start: index, edge_end: index + 1u64 };
+                nodes[index] = |fixed_layouts_inventory|::DepNodeEdges { edge_start: index, edge_end: index + 1u64 };
                 edges[index] = (index + 1u64) as u32;
                 init_chain(nodes, edges, index + 1u64)
             }

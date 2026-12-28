@@ -34,13 +34,13 @@ fn multiply(left: IntegerMathTerm, right: IntegerMathTerm) -> IntegerMathTerm {
 
 #[test]
 fn accumulator_recurrence_normalizes_to_zero_difference() {
-    let acc = atom(1);
+    let accumulator = atom(1);
     let remaining = atom(2);
     let updated = add(
-        add(acc.clone(), integer(1)),
+        add(accumulator.clone(), integer(1)),
         subtract(remaining.clone(), integer(1)),
     );
-    let conserved = add(acc, remaining);
+    let conserved = add(accumulator, remaining);
     assert_eq!(
         constant_difference_ordering(&updated, &conserved),
         Ok(Some(Ordering::Equal))

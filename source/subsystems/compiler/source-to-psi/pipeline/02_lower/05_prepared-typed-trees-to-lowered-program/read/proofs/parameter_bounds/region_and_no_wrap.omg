@@ -1,4 +1,4 @@
-use {system}/virtual_memory/virtual_memory.omg as vm;
+use {system}/virtual_memory/virtual_memory.omg;
 // Region-measure identities, split-region no-wrap, and mathematical no-wrap guard retention.
 
 use {syntax_trees_text}/storage/string_pool.omg as spelling_pool;
@@ -6,27 +6,27 @@ use {compiler_foundation}/declaration-identity/builtin.omg;
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use {syntax_trees_text}/expressions/values.omg as exprs;
 use {syntax_trees_text}/names/machine_declarations.omg as machines;
-use {syntax_trees_text}/storage/relocation.omg as rel;
+use {syntax_trees_text}/storage/relocation.omg;
 use {syntax_trees_text}/syntax_trees.omg as trees;
-use {symbol_table}/resolved_syntax_side_table.omg as rside;
-use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as tside;
-use {prepared_source}/prepared_syntax_side_table.omg as pside;
-use {lowered_program_names}/lowered_program_ir.omg as ir;
-use read/proofs/parameter_bounds/result_bounds.omg as pb_res;
-use read/proofs/parameter_bounds/ensures_and_linear.omg as pb_lin;
+use {symbol_table}/resolved_syntax_side_table.omg;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg;
+use {prepared_source}/prepared_syntax_side_table.omg;
+use {lowered_program_names}/lowered_program_ir.omg as lowered_program;
+use read/proofs/parameter_bounds/result_bounds.omg;
+use read/proofs/parameter_bounds/ensures_and_linear.omg;
 use read/proofs/parameter_bounds.omg as pb_root;
 
 public machine visit_region_measure_clause(
     source: @|spelling_pool|::StringPool,
     tables: @|trees|::SyntaxTreeTables,
-    resolved: @|rside|::ResolvedSyntaxSideTable,
-    typed: @|tside|::TypedSyntaxSideTable,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
     page: @|machines|::ClausePage,
     offset: u64,
     remaining: u64,
     machine_index: u64,
-    target: |ir|::LoweredMachine,
-    program: @mutable |ir|::LoweredProgram
+    target: |lowered_program|::LoweredMachine,
+    program: @mutable |lowered_program|::LoweredProgram
 ) -> bool8
     terminates by remaining
 {
@@ -36,8 +36,8 @@ public machine visit_region_measure_clause(
         _ ->
             match |machines|::clause_facts_get(page, offset) {
                 |machines|::ProofFact::Expression { value } -> {
-                    let id: u64 = value.arena_index as u64;
-                    let ok: bool8 = id > 0 && (retain_region_measure_identity(
+                    let value_index: u64 = value.arena_index as u64;
+                    let check_passed: bool8 = value_index > 0 && (retain_region_measure_identity(
                         source,
                         tables,
                         resolved,
@@ -45,10 +45,10 @@ public machine visit_region_measure_clause(
                         machine_index,
                         target,
                         value.generation,
-                        id - 1,
+                        value_index - 1,
                         program
-                    ) || retain_split_region_no_wrap(tables, resolved, typed, machine_index, target, value.generation, id - 1, program));
-                    match ok {
+                    ) || retain_split_region_no_wrap(tables, resolved, typed, machine_index, target, value.generation, value_index - 1, program));
+                    match check_passed {
                         true -> visit_region_measure_clause(source, tables, resolved, typed, page, offset + 1, remaining - 1, machine_index, target, program),
                         false -> false
                     }
@@ -67,36 +67,36 @@ public machine visit_region_measure_clause(
 
 machine retain_split_region_no_wrap(
     tables: @|trees|::SyntaxTreeTables,
-    resolved: @|rside|::ResolvedSyntaxSideTable,
-    typed: @|tside|::TypedSyntaxSideTable,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
     machine_index: u64,
-    target: |ir|::LoweredMachine,
+    target: |lowered_program|::LoweredMachine,
     generation: u32,
     slot: u64,
-    program: @mutable |ir|::LoweredProgram
+    program: @mutable |lowered_program|::LoweredProgram
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    let machine_id: u32 = match machine_index < |ir|::MAX_ROW_COUNT {
+    let machine_id: u32 = match machine_index < |lowered_program|::MAX_ROW_COUNT {
         true -> (machine_index + 1u64) as u32,
         false -> 0u32
     };
-    let no_wrap_name: u32 = |rside|::lookup_name_id(@resolved.names, "no_wrap");
-    let region_name: u32 = |rside|::lookup_name_id(@resolved.names, "Region");
+    let no_wrap_name: u32 = |resolved_syntax_side_table|::lookup_name_id(@resolved.names, "no_wrap");
+    let region_name: u32 = |resolved_syntax_side_table|::lookup_name_id(@resolved.names, "Region");
     let outcome: bool8 = match machine_id == 0u32 || no_wrap_name == 0 || region_name == 0 || generation != tables.text.sources[0].generation
             || slot >= tables.expressions.nodes.length || slot >= resolved.expr_syms.length {
         true -> false,
         false -> {
-            let direct_callee: u32 = |rside|::expr_syms_get(resolved, slot);
+            let direct_callee: u32 = |resolved_syntax_side_table|::expr_syms_get(resolved, slot);
             let callee_u32: u32 = match direct_callee != 0u32 {
                 true -> direct_callee,
                 false ->
                     match |exprs|::expr_nodes_get(@tables.expressions, slot) {
                         |exprs|::ExpressionNode::Call { slot as call_slot } if (call_slot as u64) < tables.expressions.call_expressions.length -> {
                             let value: |exprs|::TableCallExpression = |exprs|::expr_call_expressions_get(@tables.expressions, call_slot as u64);
-                            let cid: u64 = value.callee.arena_index as u64;
-                            match value.callee.generation == generation && cid > 0u64 && cid <= resolved.expr_syms.length {
-                                true -> |rside|::expr_syms_get(resolved, cid - 1u64),
+                            let callee_index: u64 = value.callee.arena_index as u64;
+                            match value.callee.generation == generation && callee_index > 0u64 && callee_index <= resolved.expr_syms.length {
+                                true -> |resolved_syntax_side_table|::expr_syms_get(resolved, callee_index - 1u64),
                                 false -> 0u32
                             }
                         },
@@ -104,15 +104,15 @@ machine retain_split_region_no_wrap(
                     }
             };
             let callee: u64 = callee_u32 as u64;
-            let callee_ok: bool8 = callee > 0 && callee <= resolved.symbol_name.length && callee <= resolved.symbol_parent.length && |rside|::symbol_name_get(
+            let callee_ok: bool8 = callee > 0 && callee <= resolved.symbol_name.length && callee <= resolved.symbol_parent.length && |resolved_syntax_side_table|::symbol_name_get(
                 resolved,
                 callee - 1
-            ) == no_wrap_name && |rside|::find_child_by_name_and_kind(
+            ) == no_wrap_name && |resolved_syntax_side_table|::find_child_by_name_and_kind(
                 resolved,
-                |rside|::symbol_parent_get(resolved, callee - 1),
+                |resolved_syntax_side_table|::symbol_parent_get(resolved, callee - 1),
                 region_name,
-                |rside|::KIND_DATA
-            ) != |rside|::SYMBOL_NONE;
+                |resolved_syntax_side_table|::KIND_DATA
+            ) != |resolved_syntax_side_table|::SYMBOL_NONE;
             match !callee_ok {
                 true -> false,
                 false ->
@@ -124,27 +124,27 @@ machine retain_split_region_no_wrap(
                                     || first_a == 0 || first_a >= (tables.expressions.handle_count as u64) || first_a >= tables.expressions.expression_handles.length {
                                 true -> false,
                                 false -> {
-                                    let a_h: |rel|::PageHandle = |exprs|::expr_expression_handles_get(@tables.expressions, first_a - 1);
-                                    let b_h: |rel|::PageHandle = |exprs|::expr_expression_handles_get(@tables.expressions, first_a);
+                                    let a_h: |relocation|::PageHandle = |exprs|::expr_expression_handles_get(@tables.expressions, first_a - 1);
+                                    let b_h: |relocation|::PageHandle = |exprs|::expr_expression_handles_get(@tables.expressions, first_a);
                                     let a_id: u64 = a_h.arena_index as u64;
                                     let b_id: u64 = b_h.arena_index as u64;
                                     match a_h.generation != generation || b_h.generation != generation || a_id == 0 || b_id == 0 || a_id > resolved.expr_syms.length
                                             || b_id > resolved.expr_syms.length {
                                         true -> false,
                                         false -> {
-                                            let base_local: u32 = |ir|::find_local_by_sym(
+                                            let base_local: u32 = |lowered_program|::find_local_by_sym(
                                                 program,
                                                 target.param_start,
                                                 target.param_count,
-                                                |rside|::expr_syms_get(resolved, a_id - 1)
+                                                |resolved_syntax_side_table|::expr_syms_get(resolved, a_id - 1)
                                             );
-                                            let len_local: u32 = |ir|::find_local_by_sym(
+                                            let length_local: u32 = |lowered_program|::find_local_by_sym(
                                                 program,
                                                 target.param_start,
                                                 target.param_count,
-                                                |rside|::expr_syms_get(resolved, b_id - 1)
+                                                |resolved_syntax_side_table|::expr_syms_get(resolved, b_id - 1)
                                             );
-                                            base_local != 0u32 && len_local != 0u32 && emit_split_no_wrap(program, machine_id, base_local, len_local)
+                                            base_local != 0u32 && length_local != 0u32 && emit_split_no_wrap(program, machine_id, base_local, length_local)
                                         }
                                     }
                                 }
@@ -158,21 +158,21 @@ machine retain_split_region_no_wrap(
     outcome
 
     machine emit_split_no_wrap(
-        program: @mutable |ir|::LoweredProgram,
+        program: @mutable |lowered_program|::LoweredProgram,
         machine_id: u32,
         base_local: u32,
         len_local: u32
     ) -> bool8
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
     {
-        |ir|::append_ensures_guard(
+        |lowered_program|::append_ensures_guard(
             program,
-            |ir|::EntryGuard {
+            |lowered_program|::EntryGuard {
                 machine_id: machine_id,
                 carrier: 0u32,
-                predicate: |ir|::ScalarGuard::NoWrap {
-                    base: |ir|::GuardSubject { local: base_local, field: 0u32, is_length: false },
-                    length: |ir|::GuardSubject { local: len_local, field: 0u32, is_length: false },
+                predicate: |lowered_program|::ScalarGuard::NoWrap {
+                    base: |lowered_program|::GuardSubject { local: base_local, field: 0u32, is_length: false },
+                    length: |lowered_program|::GuardSubject { local: len_local, field: 0u32, is_length: false },
                     strict_u64: false
                 }
             },
@@ -184,13 +184,13 @@ machine retain_split_region_no_wrap(
 machine retain_region_measure_identity(
     source: @|spelling_pool|::StringPool,
     tables: @|trees|::SyntaxTreeTables,
-    resolved: @|rside|::ResolvedSyntaxSideTable,
-    typed: @|tside|::TypedSyntaxSideTable,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
     machine_index: u64,
-    target: |ir|::LoweredMachine,
+    target: |lowered_program|::LoweredMachine,
     generation: u32,
     slot: u64,
-    program: @|ir|::LoweredProgram
+    program: @|lowered_program|::LoweredProgram
 ) -> bool8 {
     let identity: |builtin|::OrdinalResult = |builtin|::core_decl_ordinal(|builtin|::CORE_IDENTITY);
     let first: u64 = resolved.first_fixed_core as u64;
@@ -200,15 +200,16 @@ machine retain_region_measure_identity(
         generation != tables.text.sources[0].generation || slot >= tables.expressions.count || slot >= tables.expressions.nodes.length || slot >= resolved.expr_syms.length || slot >= typed.expr_types.length || slot >= typed.call_targets.length ->
             false,
         first == 0 || !identity.found || !mathematical_declaration(resolved, symbol) || !mathematical_declaration(resolved, universe) -> false,
-        (|rside|::expr_syms_get(resolved, slot) as u64) != symbol -> false,
-        |tside|::call_targets_get(typed, slot) != 0 && |tside|::call_targets_get(typed, slot) != |rside|::expr_syms_get(resolved, slot) -> false,
+        (|resolved_syntax_side_table|::expr_syms_get(resolved, slot) as u64) != symbol -> false,
+        |typed_syntax_side_table|::call_targets_get(typed, slot) != 0 && |typed_syntax_side_table|::call_targets_get(typed, slot) != |resolved_syntax_side_table|::expr_syms_get(resolved, slot) ->
+            false,
         _ -> {
-            let sort: u32 = |tside|::expr_types_get(typed, slot);
-            let sort_ok: bool8 = sort == |tside|::TYPE_NONE || |tside|::is_boolean_type(@typed.pool, sort) || (|tside|::type_kind(@typed.pool, sort) == |tside|::TY_KIND_MATHEMATICAL_SORT
-                && (|tside|::type_data_a(@typed.pool, sort) as u64) == universe && |tside|::type_data_b(@typed.pool, sort) == 0 && |tside|::type_data_c(
+            let sort: u32 = |typed_syntax_side_table|::expr_types_get(typed, slot);
+            let sort_ok: bool8 = sort == |typed_syntax_side_table|::TYPE_NONE || |typed_syntax_side_table|::is_boolean_type(@typed.pool, sort)
+                || (|typed_syntax_side_table|::type_kind(@typed.pool, sort) == |typed_syntax_side_table|::TY_KIND_MATHEMATICAL_SORT && (|typed_syntax_side_table|::type_data_a(
                 @typed.pool,
                 sort
-            ) == 0);
+            ) as u64) == universe && |typed_syntax_side_table|::type_data_b(@typed.pool, sort) == 0 && |typed_syntax_side_table|::type_data_c(@typed.pool, sort) == 0);
             match sort_ok {
                 false -> false,
                 true ->
@@ -234,22 +235,22 @@ machine retain_region_measure_identity(
 
     machine call_symbol(
         tables: @|trees|::SyntaxTreeTables,
-        resolved: @|rside|::ResolvedSyntaxSideTable,
-        typed: @|tside|::TypedSyntaxSideTable,
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
         generation: u32,
         expr_slot: u64
     ) -> u32 {
         let outcome: u32 = match {
             expr_slot >= typed.call_targets.length || expr_slot >= resolved.expr_syms.length || expr_slot >= tables.expressions.nodes.length -> 0,
-            |tside|::call_targets_get(typed, expr_slot) != 0 -> |tside|::call_targets_get(typed, expr_slot),
-            |rside|::expr_syms_get(resolved, expr_slot) != 0 -> |rside|::expr_syms_get(resolved, expr_slot),
+            |typed_syntax_side_table|::call_targets_get(typed, expr_slot) != 0 -> |typed_syntax_side_table|::call_targets_get(typed, expr_slot),
+            |resolved_syntax_side_table|::expr_syms_get(resolved, expr_slot) != 0 -> |resolved_syntax_side_table|::expr_syms_get(resolved, expr_slot),
             _ ->
                 match |exprs|::expr_nodes_get(@tables.expressions, expr_slot) {
                     |exprs|::ExpressionNode::Call { slot as call_slot } if (call_slot as u64) < tables.expressions.call_expressions.length -> {
                         let value: |exprs|::TableCallExpression = |exprs|::expr_call_expressions_get(@tables.expressions, call_slot as u64);
-                        let cid: u64 = value.callee.arena_index as u64;
-                        match value.callee.generation == generation && cid > 0 && cid <= resolved.expr_syms.length {
-                            true -> |rside|::expr_syms_get(resolved, cid - 1),
+                        let callee_index: u64 = value.callee.arena_index as u64;
+                        match value.callee.generation == generation && callee_index > 0 && callee_index <= resolved.expr_syms.length {
+                            true -> |resolved_syntax_side_table|::expr_syms_get(resolved, callee_index - 1),
                             false -> 0
                         }
                     },
@@ -262,28 +263,29 @@ machine retain_region_measure_identity(
     machine check_measure_pair(
         source: @|spelling_pool|::StringPool,
         tables: @|trees|::SyntaxTreeTables,
-        resolved: @|rside|::ResolvedSyntaxSideTable,
-        typed: @|tside|::TypedSyntaxSideTable,
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
         machine_index: u64,
-        target: |ir|::LoweredMachine,
+        target: |lowered_program|::LoweredMachine,
         generation: u32,
         call: |exprs|::TableCallExpression,
-        program: @|ir|::LoweredProgram
+        program: @|lowered_program|::LoweredProgram
     ) -> bool8 {
-        let first_arg: u64 = call.arguments.start.arena_index as u64;
+        let first_argument: u64 = call.arguments.start.arena_index as u64;
         let outcome: bool8 = match {
             call.receiver.arena_index != 0 || call.arguments.count != 2 || call.arguments.start.generation != generation -> false,
-            first_arg == 0 || first_arg >= (tables.expressions.handle_count as u64) || first_arg >= tables.expressions.expression_handles.length -> false,
+            first_argument == 0 || first_argument >= (tables.expressions.handle_count as u64) || first_argument >= tables.expressions.expression_handles.length ->
+                false,
             _ -> {
-                let lhs_h: |rel|::PageHandle = |exprs|::expr_expression_handles_get(@tables.expressions, first_arg - 1);
-                let rhs_h: |rel|::PageHandle = |exprs|::expr_expression_handles_get(@tables.expressions, first_arg);
-                let lhs: u64 = lhs_h.arena_index as u64;
-                let rhs: u64 = rhs_h.arena_index as u64;
+                let lhs_h: |relocation|::PageHandle = |exprs|::expr_expression_handles_get(@tables.expressions, first_argument - 1);
+                let rhs_h: |relocation|::PageHandle = |exprs|::expr_expression_handles_get(@tables.expressions, first_argument);
+                let left_operand: u64 = lhs_h.arena_index as u64;
+                let right_operand: u64 = rhs_h.arena_index as u64;
                 match {
-                    lhs_h.generation != generation || rhs_h.generation != generation || lhs == 0 || rhs == 0 -> false,
-                    lhs > tables.expressions.nodes.length || rhs > tables.expressions.nodes.length -> false,
+                    lhs_h.generation != generation || rhs_h.generation != generation || left_operand == 0 || right_operand == 0 -> false,
+                    left_operand > tables.expressions.nodes.length || right_operand > tables.expressions.nodes.length -> false,
                     _ ->
-                        check_measure_calls(tables, resolved, typed, target, generation, lhs, rhs, program) || check_split_measure_calls(
+                        check_measure_calls(tables, resolved, typed, target, generation, left_operand, right_operand, program) || check_split_measure_calls(
                             source,
                             tables,
                             resolved,
@@ -291,10 +293,10 @@ machine retain_region_measure_identity(
                             machine_index,
                             target,
                             generation,
-                            lhs,
-                            rhs,
+                            left_operand,
+                            right_operand,
                             program
-                        ) || check_merge_measure_calls(tables, resolved, typed, machine_index, target, generation, lhs, rhs, program)
+                        ) || check_merge_measure_calls(tables, resolved, typed, machine_index, target, generation, left_operand, right_operand, program)
                 }
             }
         };
@@ -303,47 +305,59 @@ machine retain_region_measure_identity(
 
     machine check_measure_calls(
         tables: @|trees|::SyntaxTreeTables,
-        resolved: @|rside|::ResolvedSyntaxSideTable,
-        typed: @|tside|::TypedSyntaxSideTable,
-        target: |ir|::LoweredMachine,
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+        target: |lowered_program|::LoweredMachine,
         generation: u32,
         lhs: u64,
         rhs: u64,
-        program: @|ir|::LoweredProgram
+        program: @|lowered_program|::LoweredProgram
     ) -> bool8
         requires lhs > 0 && rhs > 0
     {
-        let lhs_sym: u32 = call_symbol(tables, resolved, typed, generation, lhs - 1);
-        let rhs_sym: u32 = call_symbol(tables, resolved, typed, generation, rhs - 1);
-        let outcome: bool8 = match lhs_sym != 0 && lhs_sym == rhs_sym && is_region_measure(resolved, lhs_sym) {
+        let left_operand_symbol: u32 = call_symbol(tables, resolved, typed, generation, lhs - 1);
+        let right_operand_symbol: u32 = call_symbol(tables, resolved, typed, generation, rhs - 1);
+        let outcome: bool8 = match left_operand_symbol != 0 && left_operand_symbol == right_operand_symbol && is_region_measure(resolved, left_operand_symbol) {
             false -> false,
             true -> {
-                let lhs_inner: u64 = single_call_arg(tables, generation, lhs - 1);
-                let rhs_inner: u64 = single_call_arg(tables, generation, rhs - 1);
-                let old_inner: u64 = unwrap_old_call(tables, resolved, generation, lhs_inner);
-                let lhs_param: u32 = unwrap_borrow_param(tables, resolved, generation, old_inner, target, program);
-                let rhs_is_result: bool8 = unwrap_borrow_result(tables, resolved, generation, rhs_inner, target.sym_id);
-                lhs_param != 0 && rhs_is_result && same_region_interval(resolved, typed, program, lhs_param, target.return_type)
+                let left_operand_inner: u64 = single_call_arg(tables, generation, lhs - 1);
+                let right_operand_inner: u64 = single_call_arg(tables, generation, rhs - 1);
+                let old_inner: u64 = unwrap_old_call(tables, resolved, generation, left_operand_inner);
+                let left_operand_parameter: u32 = unwrap_borrow_param(tables, resolved, generation, old_inner, target, program);
+                let right_operand_is_result: bool8 = unwrap_borrow_result(tables, resolved, generation, right_operand_inner, target.sym_id);
+                left_operand_parameter != 0 && right_operand_is_result && same_region_interval(
+                    resolved,
+                    typed,
+                    program,
+                    left_operand_parameter,
+                    target.return_type
+                )
             }
         };
         outcome
     }
 
     machine is_region_measure(
-        resolved: @|rside|::ResolvedSyntaxSideTable,
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
         callee: u32
     ) -> bool8 {
-        let id: u64 = callee as u64;
-        let backed_measure: u32 = |rside|::lookup_name_id(@resolved.names, "Backed::measure");
-        let vacant_measure: u32 = |rside|::lookup_name_id(@resolved.names, "Vacant::measure");
-        let region_name: u32 = |rside|::lookup_name_id(@resolved.names, "Region");
+        let wide_callee_id: u64 = callee as u64;
+        let backed_measure: u32 = |resolved_syntax_side_table|::lookup_name_id(@resolved.names, "Backed::measure");
+        let vacant_measure: u32 = |resolved_syntax_side_table|::lookup_name_id(@resolved.names, "Vacant::measure");
+        let region_name: u32 = |resolved_syntax_side_table|::lookup_name_id(@resolved.names, "Region");
         let outcome: bool8 = match {
-            id == 0 || id > resolved.symbol_name.length || id > resolved.symbol_parent.length || id > resolved.symbol_kind.length || region_name == 0 -> false,
-            |rside|::symbol_kind_get(resolved, id - 1) != |rside|::KIND_MACHINE -> false,
+            wide_callee_id == 0 || wide_callee_id > resolved.symbol_name.length || wide_callee_id > resolved.symbol_parent.length || wide_callee_id > resolved.symbol_kind.length || region_name == 0 ->
+                false,
+            |resolved_syntax_side_table|::symbol_kind_get(resolved, wide_callee_id - 1) != |resolved_syntax_side_table|::KIND_MACHINE -> false,
             _ -> {
-                let name: u32 = |rside|::symbol_name_get(resolved, id - 1);
+                let name: u32 = |resolved_syntax_side_table|::symbol_name_get(resolved, wide_callee_id - 1);
                 let matching_name: bool8 = (backed_measure != 0 && name == backed_measure) || (vacant_measure != 0 && name == vacant_measure);
-                matching_name && |rside|::find_child_by_name_and_kind(resolved, |rside|::symbol_parent_get(resolved, id - 1), region_name, |rside|::KIND_DATA) != |rside|::SYMBOL_NONE
+                matching_name && |resolved_syntax_side_table|::find_child_by_name_and_kind(
+                    resolved,
+                    |resolved_syntax_side_table|::symbol_parent_get(resolved, wide_callee_id - 1),
+                    region_name,
+                    |resolved_syntax_side_table|::KIND_DATA
+                ) != |resolved_syntax_side_table|::SYMBOL_NONE
             }
         };
         outcome
@@ -365,7 +379,7 @@ machine retain_region_measure_identity(
                                 && first_a <= tables.expressions.expression_handles.length {
                             false -> 0,
                             true -> {
-                                let handle: |rel|::PageHandle = |exprs|::expr_expression_handles_get(@tables.expressions, first_a - 1);
+                                let handle: |relocation|::PageHandle = |exprs|::expr_expression_handles_get(@tables.expressions, first_a - 1);
                                 match handle.generation == generation {
                                     true -> handle.arena_index as u64,
                                     false -> 0
@@ -381,7 +395,7 @@ machine retain_region_measure_identity(
 
     machine unwrap_old_call(
         tables: @|trees|::SyntaxTreeTables,
-        resolved: @|rside|::ResolvedSyntaxSideTable,
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
         generation: u32,
         expr_id: u64
     ) -> u64 {
@@ -392,13 +406,17 @@ machine retain_region_measure_identity(
                     |exprs|::ExpressionNode::Call { slot as call_slot } if (call_slot as u64) < tables.expressions.call_expressions.length -> {
                         let value: |exprs|::TableCallExpression = |exprs|::expr_call_expressions_get(@tables.expressions, call_slot as u64);
                         let callee_id: u64 = value.callee.arena_index as u64;
-                        let direct_old: bool8 = expr_id <= resolved.expr_syms.length && |rside|::root_builtin_named(
+                        let direct_old: bool8 = expr_id <= resolved.expr_syms.length && |resolved_syntax_side_table|::root_builtin_named(
                             resolved,
-                            |rside|::expr_syms_get(resolved, expr_id - 1),
+                            |resolved_syntax_side_table|::expr_syms_get(resolved, expr_id - 1),
                             "old"
                         );
                         let callee_old: bool8 = value.callee.generation == generation && callee_id > 0 && callee_id <= resolved.expr_syms.length
-                            && |rside|::root_builtin_named(resolved, |rside|::expr_syms_get(resolved, callee_id - 1), "old");
+                            && |resolved_syntax_side_table|::root_builtin_named(
+                            resolved,
+                            |resolved_syntax_side_table|::expr_syms_get(resolved, callee_id - 1),
+                            "old"
+                        );
                         let is_old: bool8 = direct_old || callee_old;
                         match is_old {
                             true -> single_call_arg(tables, generation, expr_id - 1),
@@ -433,11 +451,11 @@ machine retain_region_measure_identity(
 
     machine unwrap_borrow_param(
         tables: @|trees|::SyntaxTreeTables,
-        resolved: @|rside|::ResolvedSyntaxSideTable,
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
         generation: u32,
         expr_id: u64,
-        target: |ir|::LoweredMachine,
-        program: @|ir|::LoweredProgram
+        target: |lowered_program|::LoweredMachine,
+        program: @|lowered_program|::LoweredProgram
     ) -> u32 {
         let inner: u64 = unwrap_borrow_target(tables, generation, expr_id);
         let outcome: u32 = match inner == 0 || inner > tables.expressions.nodes.length || inner > resolved.expr_syms.length {
@@ -445,7 +463,12 @@ machine retain_region_measure_identity(
             false ->
                 match |exprs|::expr_nodes_get(@tables.expressions, inner - 1) {
                     |exprs|::ExpressionNode::Name { .. } ->
-                        |ir|::find_local_by_sym(program, target.param_start, target.param_count, |rside|::expr_syms_get(resolved, inner - 1)),
+                        |lowered_program|::find_local_by_sym(
+                            program,
+                            target.param_start,
+                            target.param_count,
+                            |resolved_syntax_side_table|::expr_syms_get(resolved, inner - 1)
+                        ),
                     _ -> 0
                 }
         };
@@ -454,43 +477,45 @@ machine retain_region_measure_identity(
 
     machine unwrap_borrow_result(
         tables: @|trees|::SyntaxTreeTables,
-        resolved: @|rside|::ResolvedSyntaxSideTable,
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
         generation: u32,
         expr_id: u64,
         owner_sym: u32
     ) -> bool8 {
         let inner: u64 = unwrap_borrow_target(tables, generation, expr_id);
-        inner != 0 && inner <= resolved.result_owner.length && owner_sym != 0 && |rside|::result_owner_get(resolved, inner - 1) == owner_sym
+        inner != 0 && inner <= resolved.result_owner.length && owner_sym != 0 && |resolved_syntax_side_table|::result_owner_get(resolved, inner - 1) == owner_sym
     }
 
     machine same_region_interval(
-        resolved: @|rside|::ResolvedSyntaxSideTable,
-        typed: @|tside|::TypedSyntaxSideTable,
-        program: @|ir|::LoweredProgram,
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+        program: @|lowered_program|::LoweredProgram,
         param_local: u32,
         return_type: u32
     ) -> bool8 {
-        let pid: u64 = param_local as u64;
-        let region_name: u32 = |rside|::lookup_name_id(@resolved.names, "Region");
-        let outcome: bool8 = match pid == 0 || pid > program.locals.length || pid >(program.local_count as u64) || region_name == 0 {
+        let parameter_local_id: u64 = param_local as u64;
+        let region_name: u32 = |resolved_syntax_side_table|::lookup_name_id(@resolved.names, "Region");
+        let outcome: bool8 = match parameter_local_id == 0 || parameter_local_id > program.locals.length || parameter_local_id >(program.local_count as u64)
+                || region_name == 0 {
             true -> false,
             false -> {
-                let p_ty: u32 = |ir|::locals_at(program, pid - 1).type_id as u32;
-                let p_sym: u64 = |tside|::type_data_a(@typed.pool, p_ty) as u64;
-                let r_sym: u64 = |tside|::type_data_a(@typed.pool, return_type) as u64;
-                let p_start: u64 = |tside|::type_data_b(@typed.pool, p_ty) as u64;
-                let r_start: u64 = |tside|::type_data_b(@typed.pool, return_type) as u64;
-                let p_count: u64 = |tside|::type_data_c(@typed.pool, p_ty) as u64;
-                let r_count: u64 = |tside|::type_data_c(@typed.pool, return_type) as u64;
-                let pool_args: @[u32] = |tside|::pool_args_slice(@typed.pool);
+                let p_ty: u32 = |lowered_program|::locals_at(program, parameter_local_id - 1).type_id as u32;
+                let p_sym: u64 = |typed_syntax_side_table|::type_data_a(@typed.pool, p_ty) as u64;
+                let r_sym: u64 = |typed_syntax_side_table|::type_data_a(@typed.pool, return_type) as u64;
+                let p_start: u64 = |typed_syntax_side_table|::type_data_b(@typed.pool, p_ty) as u64;
+                let r_start: u64 = |typed_syntax_side_table|::type_data_b(@typed.pool, return_type) as u64;
+                let p_count: u64 = |typed_syntax_side_table|::type_data_c(@typed.pool, p_ty) as u64;
+                let r_count: u64 = |typed_syntax_side_table|::type_data_c(@typed.pool, return_type) as u64;
+                let pool_arguments: @[u32] = |typed_syntax_side_table|::pool_args_slice(@typed.pool);
                 match {
-                    |tside|::type_kind(@typed.pool, p_ty) != |tside|::TY_KIND_GENERIC_INSTANCE || |tside|::type_kind(@typed.pool, return_type) != |tside|::TY_KIND_GENERIC_INSTANCE ->
+                    |typed_syntax_side_table|::type_kind(@typed.pool, p_ty) != |typed_syntax_side_table|::TY_KIND_GENERIC_INSTANCE || |typed_syntax_side_table|::type_kind(@typed.pool, return_type) != |typed_syntax_side_table|::TY_KIND_GENERIC_INSTANCE ->
                         false,
-                    p_sym == 0 || p_sym != r_sym || p_sym > resolved.symbol_name.length || |rside|::symbol_name_get(resolved, p_sym - 1) != region_name -> false,
-                    p_count < 3 || p_count != r_count || p_start >= pool_args.length || r_start >= pool_args.length -> false,
-                    p_count > pool_args.length - p_start || p_count > pool_args.length - r_start -> false,
-                    pool_args[p_start] != pool_args[r_start] -> false,
-                    _ -> same_tail_args(pool_args, p_start, r_start, 3u64, p_count)
+                    p_sym == 0 || p_sym != r_sym || p_sym > resolved.symbol_name.length || |resolved_syntax_side_table|::symbol_name_get(resolved, p_sym - 1) != region_name ->
+                        false,
+                    p_count < 3 || p_count != r_count || p_start >= pool_arguments.length || r_start >= pool_arguments.length -> false,
+                    p_count > pool_arguments.length - p_start || p_count > pool_arguments.length - r_start -> false,
+                    pool_arguments[p_start] != pool_arguments[r_start] -> false,
+                    _ -> same_tail_args(pool_arguments, p_start, r_start, 3u64, p_count)
                 }
             }
         };
@@ -498,30 +523,30 @@ machine retain_region_measure_identity(
     }
 
     machine machine_has_embed_rel(
-        program: @|ir|::LoweredProgram,
+        program: @|lowered_program|::LoweredProgram,
         machine_id: u32,
         relation: u8
     ) -> bool8 {
-        let limit: u64 = match program.embed_equation_count <= |ir|::MAX_EMBED_EQUATIONS {
+        let limit: u64 = match program.embed_equation_count <= |lowered_program|::MAX_EMBED_EQUATIONS {
             true -> program.embed_equation_count,
-            false -> |ir|::MAX_EMBED_EQUATIONS
+            false -> |lowered_program|::MAX_EMBED_EQUATIONS
         };
         scan(program, machine_id, relation, 0u64, limit)
 
         machine scan(
-            program: @|ir|::LoweredProgram,
+            program: @|lowered_program|::LoweredProgram,
             machine_id: u32,
             relation: u8,
             index: u64,
             limit: u64
         ) -> bool8
-            requires index <= limit && limit <= |ir|::MAX_EMBED_EQUATIONS
+            requires index <= limit && limit <= |lowered_program|::MAX_EMBED_EQUATIONS
             terminates by limit - index
         {
             let outcome: bool8 = match index >= limit {
                 true -> false,
                 false -> {
-                    let row: |ir|::EmbedEquation = |ir|::embed_equations_at(program, index);
+                    let row: |lowered_program|::EmbedEquation = |lowered_program|::embed_equations_at(program, index);
                     match row.machine_id == machine_id && !row.is_ensures && row.relation == relation {
                         true -> true,
                         false -> scan(program, machine_id, relation, index + 1u64, limit)
@@ -534,24 +559,27 @@ machine retain_region_measure_identity(
 
     machine is_separate_call(
         tables: @|trees|::SyntaxTreeTables,
-        resolved: @|rside|::ResolvedSyntaxSideTable,
-        typed: @|tside|::TypedSyntaxSideTable,
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
         generation: u32,
         expr_slot: u64
     ) -> bool8 {
-        let sym: u32 = call_symbol(tables, resolved, typed, generation, expr_slot);
-        let id: u64 = sym as u64;
-        let sep_name: u32 = |rside|::lookup_name_id(@resolved.names, "separate");
-        let by_builtin: bool8 = |rside|::root_builtin_named(resolved, sym, "separate");
-        let by_name: bool8 = sep_name != 0 && id > 0 && id <= resolved.symbol_name.length && |rside|::symbol_name_get(resolved, id - 1) == sep_name;
+        let first_symbol_id: u32 = call_symbol(tables, resolved, typed, generation, expr_slot);
+        let second_symbol_id: u64 = first_symbol_id as u64;
+        let sep_name: u32 = |resolved_syntax_side_table|::lookup_name_id(@resolved.names, "separate");
+        let by_builtin: bool8 = |resolved_syntax_side_table|::root_builtin_named(resolved, first_symbol_id, "separate");
+        let by_name: bool8 = sep_name != 0 && second_symbol_id > 0 && second_symbol_id <= resolved.symbol_name.length && |resolved_syntax_side_table|::symbol_name_get(
+            resolved,
+            second_symbol_id - 1
+        ) == sep_name;
         by_builtin || by_name
     }
 
     machine unwrap_borrow_result_field(
         source: @|spelling_pool|::StringPool,
         tables: @|trees|::SyntaxTreeTables,
-        resolved: @|rside|::ResolvedSyntaxSideTable,
-        typed: @|tside|::TypedSyntaxSideTable,
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
         generation: u32,
         expr_id: u64,
         owner_sym: u32,
@@ -565,15 +593,18 @@ machine retain_region_measure_identity(
                     |exprs|::ExpressionNode::Member { slot as member_slot } if (member_slot as u64) < tables.expressions.member_expressions.length -> {
                         let value: |exprs|::TableMemberExpression = |exprs|::expr_member_expressions_get(@tables.expressions, member_slot as u64);
                         let base_id: u64 = value.receiver.arena_index as u64;
-                        let field_id: u64 = |tside|::member_fields_get(typed, inner - 1) as u64;
-                        let by_typed: bool8 = field_id > 0 && field_id <= resolved.symbol_name.length && |rside|::symbol_name_get(resolved, field_id - 1) == expected_field;
+                        let field_id: u64 = |typed_syntax_side_table|::member_fields_get(typed, inner - 1) as u64;
+                        let by_typed: bool8 = field_id > 0 && field_id <= resolved.symbol_name.length && |resolved_syntax_side_table|::symbol_name_get(
+                            resolved,
+                            field_id - 1
+                        ) == expected_field;
                         let s_start: u64 = value.member.source_span.span.start as u64;
                         let s_end: u64 = value.member.source_span.span.end as u64;
-                        let by_source: bool8 = s_start < s_end && s_end <= source.length && |rside|::lookup_name_id(
+                        let by_source: bool8 = s_start < s_end && s_end <= source.length && |resolved_syntax_side_table|::lookup_name_id(
                             @resolved.names,
                             |spelling_pool|::spelling(source, s_start, s_end)
                         ) == expected_field;
-                        value.receiver.generation == generation && base_id > 0 && base_id <= resolved.result_owner.length && owner_sym != 0 && |rside|::result_owner_get(
+                        value.receiver.generation == generation && base_id > 0 && base_id <= resolved.result_owner.length && owner_sym != 0 && |resolved_syntax_side_table|::result_owner_get(
                             resolved,
                             base_id - 1
                         ) == owner_sym && (by_typed || by_source)
@@ -585,17 +616,20 @@ machine retain_region_measure_identity(
     }
 
     machine region_address_space(
-        resolved: @|rside|::ResolvedSyntaxSideTable,
-        typed: @|tside|::TypedSyntaxSideTable,
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
         ty: u32,
         expected_name: u32
     ) -> u32 {
-        let sym: u64 = |tside|::type_data_a(@typed.pool, ty) as u64;
-        let start: u64 = |tside|::type_data_b(@typed.pool, ty) as u64;
-        let count: u64 = |tside|::type_data_c(@typed.pool, ty) as u64;
-        let outcome: u32 = match |tside|::type_kind(@typed.pool, ty) == |tside|::TY_KIND_GENERIC_INSTANCE && expected_name != 0 && sym > 0 && sym <= resolved.symbol_name.length
-                && |rside|::symbol_name_get(resolved, sym - 1) == expected_name && count >= 3 && start < typed.pool.args.length {
-            true -> |tside|::pool_args_get(@typed.pool, start),
+        let third_symbol_id: u64 = |typed_syntax_side_table|::type_data_a(@typed.pool, ty) as u64;
+        let start: u64 = |typed_syntax_side_table|::type_data_b(@typed.pool, ty) as u64;
+        let count: u64 = |typed_syntax_side_table|::type_data_c(@typed.pool, ty) as u64;
+        let outcome: u32 = match |typed_syntax_side_table|::type_kind(@typed.pool, ty) == |typed_syntax_side_table|::TY_KIND_GENERIC_INSTANCE
+                && expected_name != 0 && third_symbol_id > 0 && third_symbol_id <= resolved.symbol_name.length && |resolved_syntax_side_table|::symbol_name_get(
+                resolved,
+                third_symbol_id - 1
+            ) == expected_name && count >= 3 && start < typed.pool.args.length {
+            true -> |typed_syntax_side_table|::pool_args_get(@typed.pool, start),
             false -> 0u32
         };
         outcome
@@ -604,29 +638,28 @@ machine retain_region_measure_identity(
     machine check_split_measure_calls(
         source: @|spelling_pool|::StringPool,
         tables: @|trees|::SyntaxTreeTables,
-        resolved: @|rside|::ResolvedSyntaxSideTable,
-        typed: @|tside|::TypedSyntaxSideTable,
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
         machine_index: u64,
-        target: |ir|::LoweredMachine,
+        target: |lowered_program|::LoweredMachine,
         generation: u32,
         lhs: u64,
         rhs: u64,
-        program: @|ir|::LoweredProgram
+        program: @|lowered_program|::LoweredProgram
     ) -> bool8
         requires lhs > 0 && rhs > 0
     {
-        let machine_id: u32 = match machine_index < |ir|::MAX_ROW_COUNT {
+        let machine_id: u32 = match machine_index < |lowered_program|::MAX_ROW_COUNT {
             true -> (machine_index + 1u64) as u32,
             false -> 0u32
         };
-        let lhs_sym: u32 = call_symbol(tables, resolved, typed, generation, lhs - 1);
-        let outcome: bool8 = match machine_id == 0u32 || rhs > tables.expressions.nodes.length || !is_region_measure(resolved, lhs_sym) || !is_separate_call(
-                tables,
-                resolved,
-                typed,
-                generation,
-                rhs - 1
-            ) || !machine_has_embed_rel(program, machine_id, |ir|::EMBED_REL_SPLIT_ADJ) || !machine_has_embed_rel(program, machine_id, |ir|::EMBED_REL_EQ) {
+        let left_operand_symbol: u32 = call_symbol(tables, resolved, typed, generation, lhs - 1);
+        let outcome: bool8 = match machine_id == 0u32 || rhs > tables.expressions.nodes.length || !is_region_measure(resolved, left_operand_symbol)
+                || !is_separate_call(tables, resolved, typed, generation, rhs - 1) || !machine_has_embed_rel(
+                program,
+                machine_id,
+                |lowered_program|::EMBED_REL_SPLIT_ADJ
+            ) || !machine_has_embed_rel(program, machine_id, |lowered_program|::EMBED_REL_EQ) {
             true -> false,
             false ->
                 match |exprs|::expr_nodes_get(@tables.expressions, rhs - 1) {
@@ -637,8 +670,8 @@ machine retain_region_measure_identity(
                                 || first_a >= tables.expressions.expression_handles.length {
                             true -> false,
                             false -> {
-                                let a_h: |rel|::PageHandle = |exprs|::expr_expression_handles_get(@tables.expressions, first_a - 1);
-                                let b_h: |rel|::PageHandle = |exprs|::expr_expression_handles_get(@tables.expressions, first_a);
+                                let a_h: |relocation|::PageHandle = |exprs|::expr_expression_handles_get(@tables.expressions, first_a - 1);
+                                let b_h: |relocation|::PageHandle = |exprs|::expr_expression_handles_get(@tables.expressions, first_a);
                                 let a_id: u64 = a_h.arena_index as u64;
                                 let b_id: u64 = b_h.arena_index as u64;
                                 match a_h.generation != generation || b_h.generation != generation || a_id == 0 || b_id == 0 {
@@ -646,7 +679,7 @@ machine retain_region_measure_identity(
                                     false -> {
                                         let a_sym: u32 = call_symbol(tables, resolved, typed, generation, a_id - 1);
                                         let b_sym: u32 = call_symbol(tables, resolved, typed, generation, b_id - 1);
-                                        let lhs_param: u32 = unwrap_borrow_param(
+                                        let left_operand_parameter: u32 = unwrap_borrow_param(
                                             tables,
                                             resolved,
                                             generation,
@@ -654,17 +687,24 @@ machine retain_region_measure_identity(
                                             target,
                                             program
                                         );
-                                        let left_name: u32 = |rside|::lookup_name_id(@resolved.names, "left");
-                                        let right_name: u32 = |rside|::lookup_name_id(@resolved.names, "right");
-                                        let region_name: u32 = |rside|::lookup_name_id(@resolved.names, "Region");
-                                        let parts_name: u32 = |rside|::lookup_name_id(@resolved.names, "VacantRegionParts");
-                                        let pid: u64 = lhs_param as u64;
-                                        let p_space: u32 = match pid > 0 && pid <= program.locals.length {
-                                            true -> region_address_space(resolved, typed, |ir|::locals_at(program, pid - 1).type_id as u32, region_name),
+                                        let left_name: u32 = |resolved_syntax_side_table|::lookup_name_id(@resolved.names, "left");
+                                        let right_name: u32 = |resolved_syntax_side_table|::lookup_name_id(@resolved.names, "right");
+                                        let region_name: u32 = |resolved_syntax_side_table|::lookup_name_id(@resolved.names, "Region");
+                                        let parts_name: u32 = |resolved_syntax_side_table|::lookup_name_id(@resolved.names, "VacantRegionParts");
+                                        let left_operand_parameter_id: u64 = left_operand_parameter as u64;
+                                        let p_space: u32 = match left_operand_parameter_id > 0 && left_operand_parameter_id <= program.locals.length {
+                                            true ->
+                                                region_address_space(
+                                                    resolved,
+                                                    typed,
+                                                    |lowered_program|::locals_at(program, left_operand_parameter_id - 1).type_id as u32,
+                                                    region_name
+                                                ),
                                             false -> 0u32
                                         };
                                         let r_space: u32 = region_address_space(resolved, typed, target.return_type, parts_name);
-                                        a_sym == lhs_sym && b_sym == lhs_sym && p_space != 0u32 && p_space == r_space && unwrap_borrow_result_field(
+                                        a_sym == left_operand_symbol && b_sym == left_operand_symbol && p_space != 0u32 && p_space == r_space
+                                            && unwrap_borrow_result_field(
                                             source,
                                             tables,
                                             resolved,
@@ -696,29 +736,28 @@ machine retain_region_measure_identity(
 
     machine check_merge_measure_calls(
         tables: @|trees|::SyntaxTreeTables,
-        resolved: @|rside|::ResolvedSyntaxSideTable,
-        typed: @|tside|::TypedSyntaxSideTable,
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
         machine_index: u64,
-        target: |ir|::LoweredMachine,
+        target: |lowered_program|::LoweredMachine,
         generation: u32,
         lhs: u64,
         rhs: u64,
-        program: @|ir|::LoweredProgram
+        program: @|lowered_program|::LoweredProgram
     ) -> bool8
         requires lhs > 0 && rhs > 0
     {
-        let machine_id: u32 = match machine_index < |ir|::MAX_ROW_COUNT {
+        let machine_id: u32 = match machine_index < |lowered_program|::MAX_ROW_COUNT {
             true -> (machine_index + 1u64) as u32,
             false -> 0u32
         };
-        let rhs_sym: u32 = call_symbol(tables, resolved, typed, generation, rhs - 1);
-        let outcome: bool8 = match machine_id == 0u32 || lhs > tables.expressions.nodes.length || !is_region_measure(resolved, rhs_sym) || !is_separate_call(
-                tables,
-                resolved,
-                typed,
-                generation,
-                lhs - 1
-            ) || !machine_has_embed_rel(program, machine_id, |ir|::EMBED_REL_MERGE_ADJ) || !machine_has_embed_rel(program, machine_id, |ir|::EMBED_REL_EQ) {
+        let right_operand_symbol: u32 = call_symbol(tables, resolved, typed, generation, rhs - 1);
+        let outcome: bool8 = match machine_id == 0u32 || lhs > tables.expressions.nodes.length || !is_region_measure(resolved, right_operand_symbol)
+                || !is_separate_call(tables, resolved, typed, generation, lhs - 1) || !machine_has_embed_rel(
+                program,
+                machine_id,
+                |lowered_program|::EMBED_REL_MERGE_ADJ
+            ) || !machine_has_embed_rel(program, machine_id, |lowered_program|::EMBED_REL_EQ) {
             true -> false,
             false ->
                 match |exprs|::expr_nodes_get(@tables.expressions, lhs - 1) {
@@ -729,8 +768,8 @@ machine retain_region_measure_identity(
                                 || first_a >= tables.expressions.expression_handles.length {
                             true -> false,
                             false -> {
-                                let a_h: |rel|::PageHandle = |exprs|::expr_expression_handles_get(@tables.expressions, first_a - 1);
-                                let b_h: |rel|::PageHandle = |exprs|::expr_expression_handles_get(@tables.expressions, first_a);
+                                let a_h: |relocation|::PageHandle = |exprs|::expr_expression_handles_get(@tables.expressions, first_a - 1);
+                                let b_h: |relocation|::PageHandle = |exprs|::expr_expression_handles_get(@tables.expressions, first_a);
                                 let a_id: u64 = a_h.arena_index as u64;
                                 let b_id: u64 = b_h.arena_index as u64;
                                 match a_h.generation != generation || b_h.generation != generation || a_id == 0 || b_id == 0 {
@@ -738,7 +777,7 @@ machine retain_region_measure_identity(
                                     false -> {
                                         let a_sym: u32 = call_symbol(tables, resolved, typed, generation, a_id - 1);
                                         let b_sym: u32 = call_symbol(tables, resolved, typed, generation, b_id - 1);
-                                        let second_param: u32 = unwrap_borrow_param(
+                                        let second_parameter: u32 = unwrap_borrow_param(
                                             tables,
                                             resolved,
                                             generation,
@@ -754,20 +793,32 @@ machine retain_region_measure_identity(
                                             target,
                                             program
                                         );
-                                        let region_name: u32 = |rside|::lookup_name_id(@resolved.names, "Region");
-                                        let p1_id: u64 = second_param as u64;
+                                        let region_name: u32 = |resolved_syntax_side_table|::lookup_name_id(@resolved.names, "Region");
+                                        let p1_id: u64 = second_parameter as u64;
                                         let p2_id: u64 = p2 as u64;
                                         let s1: u32 = match p1_id > 0 && p1_id <= program.locals.length {
-                                            true -> region_address_space(resolved, typed, |ir|::locals_at(program, p1_id - 1).type_id as u32, region_name),
+                                            true ->
+                                                region_address_space(
+                                                    resolved,
+                                                    typed,
+                                                    |lowered_program|::locals_at(program, p1_id - 1).type_id as u32,
+                                                    region_name
+                                                ),
                                             false -> 0u32
                                         };
                                         let s2: u32 = match p2_id > 0 && p2_id <= program.locals.length {
-                                            true -> region_address_space(resolved, typed, |ir|::locals_at(program, p2_id - 1).type_id as u32, region_name),
+                                            true ->
+                                                region_address_space(
+                                                    resolved,
+                                                    typed,
+                                                    |lowered_program|::locals_at(program, p2_id - 1).type_id as u32,
+                                                    region_name
+                                                ),
                                             false -> 0u32
                                         };
                                         let r_space: u32 = region_address_space(resolved, typed, target.return_type, region_name);
-                                        a_sym == rhs_sym && b_sym == rhs_sym && second_param != 0 && p2 != 0 && second_param != p2 && s1 != 0u32
-                                            && s1 == s2 && s1 == r_space && unwrap_borrow_result(
+                                        a_sym == right_operand_symbol && b_sym == right_operand_symbol && second_parameter != 0 && p2 != 0 && second_parameter != p2
+                                            && s1 != 0u32 && s1 == s2 && s1 == r_space && unwrap_borrow_result(
                                             tables,
                                             resolved,
                                             generation,
@@ -806,15 +857,15 @@ machine retain_region_measure_identity(
 public machine retain_math_predicate(
     source: @|spelling_pool|::StringPool,
     tables: @|trees|::SyntaxTreeTables,
-    resolved: @|rside|::ResolvedSyntaxSideTable,
-    typed: @|tside|::TypedSyntaxSideTable,
-    prepared: @|pside|::PreparedSyntaxSideTable,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+    prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
     owner: |pb_root|::Target,
     generation: u32,
     slot: u64,
-    program: @mutable |ir|::LoweredProgram
+    program: @mutable |lowered_program|::LoweredProgram
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let outcome: bool8 = match retain_no_wrap(tables, resolved, typed, prepared, owner, generation, slot, program) {
         true -> true,
@@ -823,7 +874,7 @@ public machine retain_math_predicate(
                 |pb_root|::Target::Machine { machine_index, postcondition } ->
                     match machine_index < (program.machine_count as u64) && machine_index < program.machines.length {
                         true -> {
-                            let target: |ir|::LoweredMachine = |ir|::machines_at(program, machine_index);
+                            let target: |lowered_program|::LoweredMachine = |lowered_program|::machines_at(program, machine_index);
                             match postcondition {
                                 false -> |pb_root|::retain_identity(tables, resolved, typed, prepared, target, machine_index, generation, slot, program),
                                 true -> retain_region_measure_identity(source, tables, resolved, typed, machine_index, target, generation, slot, program)
@@ -838,24 +889,24 @@ public machine retain_math_predicate(
 }
 
 machine is_unsigned_or_address_64(
-    pool: @|tside|::TypePool,
+    pool: @|typed_syntax_side_table|::TypePool,
     carrier: u32
 ) -> bool8 {
-    carrier == |tside|::TYPE_ADDRESS || (|tside|::type_kind(pool, carrier) == |tside|::TY_KIND_INT && |tside|::type_data_a(pool, carrier) == 0u32
-        && |tside|::type_data_b(pool, carrier) <= 64u32)
+    carrier == |typed_syntax_side_table|::TYPE_ADDRESS || (|typed_syntax_side_table|::type_kind(pool, carrier) == |typed_syntax_side_table|::TY_KIND_INT
+        && |typed_syntax_side_table|::type_data_a(pool, carrier) == 0u32 && |typed_syntax_side_table|::type_data_b(pool, carrier) <= 64u32)
 }
 
 machine retain_no_wrap(
     tables: @|trees|::SyntaxTreeTables,
-    resolved: @|rside|::ResolvedSyntaxSideTable,
-    typed: @|tside|::TypedSyntaxSideTable,
-    prepared: @|pside|::PreparedSyntaxSideTable,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+    prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
     owner: |pb_root|::Target,
     generation: u32,
     slot: u64,
-    program: @mutable |ir|::LoweredProgram
+    program: @mutable |lowered_program|::LoweredProgram
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let outcome: bool8 = match {
         generation != tables.text.sources[0].generation || slot >= tables.expressions.count || slot >= tables.expressions.nodes.length -> false,
@@ -881,28 +932,28 @@ machine retain_no_wrap(
 
 machine retain_no_wrap_call(
     tables: @|trees|::SyntaxTreeTables,
-    resolved: @|rside|::ResolvedSyntaxSideTable,
-    typed: @|tside|::TypedSyntaxSideTable,
-    prepared: @|pside|::PreparedSyntaxSideTable,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+    prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
     owner: |pb_root|::Target,
     generation: u32,
     call: |exprs|::TableCallExpression,
-    program: @mutable |ir|::LoweredProgram
+    program: @mutable |lowered_program|::LoweredProgram
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let head: u64 = call.callee.arena_index as u64;
     let first: u64 = call.arguments.start.arena_index as u64;
-    let no_wrap_name: u32 = |rside|::lookup_name_id(@resolved.names, "no_wrap");
+    let no_wrap_name: u32 = |resolved_syntax_side_table|::lookup_name_id(@resolved.names, "no_wrap");
     let callee: u32 = match head > 0 && head <= resolved.expr_syms.length {
-        true -> |rside|::expr_syms_get(resolved, head - 1),
+        true -> |resolved_syntax_side_table|::expr_syms_get(resolved, head - 1),
         false -> 0u32
     };
     let callee_slot: u64 = (callee as u64) -| 1u64;
     let named_no_wrap: bool8 = no_wrap_name != 0u32 && callee != 0u32 && callee_slot < resolved.symbol_name.length && mathematical_declaration(
         resolved,
         callee as u64
-    ) && |rside|::symbol_name_get(resolved, callee_slot) == no_wrap_name;
+    ) && |resolved_syntax_side_table|::symbol_name_get(resolved, callee_slot) == no_wrap_name;
     let outcome: bool8 = match {
         !named_no_wrap || call.callee.generation != generation || call.receiver.arena_index != 0 || call.arguments.count != 2 -> false,
         first == 0 || first >= (tables.expressions.handle_count as u64) || first >= tables.expressions.expression_handles.length || call.arguments.start.generation != generation ->
@@ -925,32 +976,48 @@ machine retain_no_wrap_call(
 
 machine retain_no_wrap_args(
     tables: @|trees|::SyntaxTreeTables,
-    resolved: @|rside|::ResolvedSyntaxSideTable,
-    typed: @|tside|::TypedSyntaxSideTable,
-    prepared: @|pside|::PreparedSyntaxSideTable,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+    prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
     owner: |pb_root|::Target,
     generation: u32,
-    base_handle: |rel|::PageHandle,
-    len_handle: |rel|::PageHandle,
-    program: @mutable |ir|::LoweredProgram
+    base_handle: |relocation|::PageHandle,
+    len_handle: |relocation|::PageHandle,
+    program: @mutable |lowered_program|::LoweredProgram
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    let base_idx: u64 = base_handle.arena_index as u64;
-    let len_idx: u64 = len_handle.arena_index as u64;
+    let base_index: u64 = base_handle.arena_index as u64;
+    let length_index: u64 = len_handle.arena_index as u64;
     let outcome: bool8 = match {
         base_handle.generation != generation || len_handle.generation != generation -> false,
-        base_idx == 0 || len_idx == 0 || base_idx > typed.expr_types.length || len_idx > typed.expr_types.length -> false,
-        !is_unsigned_or_address_64(@typed.pool, |tside|::expr_types_get(typed, base_idx - 1)) || !is_unsigned_or_address_64(@typed.pool, |tside|::expr_types_get(typed, len_idx - 1)) ->
+        base_index == 0 || length_index == 0 || base_index > typed.expr_types.length || length_index > typed.expr_types.length -> false,
+        !is_unsigned_or_address_64(@typed.pool, |typed_syntax_side_table|::expr_types_get(typed, base_index - 1)) || !is_unsigned_or_address_64(@typed.pool, |typed_syntax_side_table|::expr_types_get(typed, length_index - 1)) ->
             false,
         _ -> {
-            let param_owner: |pb_root|::Target = match owner {
+            let parameter_owner: |pb_root|::Target = match owner {
                 |pb_root|::Target::Machine { machine_index,.. } -> |pb_root|::Target::Machine { machine_index: machine_index, postcondition: false },
                 _ -> owner
             };
-            let base_subj: |ir|::GuardSubject = |pb_lin|::subject(tables, resolved, typed, prepared, program, param_owner, base_idx - 1);
-            let len_subj: |ir|::GuardSubject = |pb_lin|::subject(tables, resolved, typed, prepared, program, param_owner, len_idx - 1);
-            let record_ok: bool8 = owner in |pb_root|::Target::Record && base_subj.field != 0u32 && len_subj.field != 0u32;
+            let base_subj: |lowered_program|::GuardSubject = |ensures_and_linear|::subject(
+                tables,
+                resolved,
+                typed,
+                prepared,
+                program,
+                parameter_owner,
+                base_index - 1
+            );
+            let length_subject: |lowered_program|::GuardSubject = |ensures_and_linear|::subject(
+                tables,
+                resolved,
+                typed,
+                prepared,
+                program,
+                parameter_owner,
+                length_index - 1
+            );
+            let record_ok: bool8 = owner in |pb_root|::Target::Record && base_subj.field != 0u32 && length_subject.field != 0u32;
             let is_machine_requires: bool8 = match owner {
                 |pb_root|::Target::Machine { postcondition,.. } -> !postcondition,
                 |pb_root|::Target::Record { .. } -> false,
@@ -958,30 +1025,27 @@ machine retain_no_wrap_args(
                 |pb_root|::Target::Domain { .. } -> false
             };
             let base_field_ok: bool8 = !base_subj.is_length && (base_subj.field == 0u32 || (is_machine_requires && base_subj.field < 65536u32
-                && |pb_lin|::record_parameter_or_ref(program, typed, base_subj)));
-            let len_field_ok: bool8 = !len_subj.is_length && (len_subj.field == 0u32 || (is_machine_requires && len_subj.field < 65536u32 && |pb_lin|::record_parameter_or_ref(
-                program,
-                typed,
-                len_subj
-            )));
-            let machine_ok: bool8 = !(owner in |pb_root|::Target::Record) && base_subj.local != 0u32 && len_subj.local != 0u32 && base_field_ok
-                && len_field_ok;
-            (record_ok || machine_ok) && retain_no_wrap_guard(program, owner, base_subj, len_subj, false)
+                && |ensures_and_linear|::record_parameter_or_ref(program, typed, base_subj)));
+            let length_field_valid: bool8 = !length_subject.is_length && (length_subject.field == 0u32 || (is_machine_requires && length_subject.field < 65536u32
+                && |ensures_and_linear|::record_parameter_or_ref(program, typed, length_subject)));
+            let machine_ok: bool8 = !(owner in |pb_root|::Target::Record) && base_subj.local != 0u32 && length_subject.local != 0u32 && base_field_ok
+                && length_field_valid;
+            (record_ok || machine_ok) && retain_no_wrap_guard(program, owner, base_subj, length_subject, false)
         }
     };
     outcome
 }
 
 machine retain_no_wrap_guard(
-    program: @mutable |ir|::LoweredProgram,
+    program: @mutable |lowered_program|::LoweredProgram,
     owner: |pb_root|::Target,
-    base_subject: |ir|::GuardSubject,
-    length_subject: |ir|::GuardSubject,
+    base_subject: |lowered_program|::GuardSubject,
+    length_subject: |lowered_program|::GuardSubject,
     strict_u64: bool8
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    let predicate: |ir|::ScalarGuard = |ir|::ScalarGuard::NoWrap {
+    let predicate: |lowered_program|::ScalarGuard = |lowered_program|::ScalarGuard::NoWrap {
         base: base_subject,
         length: length_subject,
         strict_u64: strict_u64
@@ -989,17 +1053,17 @@ machine retain_no_wrap_guard(
     let outcome: bool8 = match owner {
         |pb_root|::Target::Machine { machine_index, postcondition } ->
             match postcondition {
-                false -> |pb_lin|::retain_guard(program, owner, |tside|::TYPE_U64, predicate),
+                false -> |ensures_and_linear|::retain_guard(program, owner, |typed_syntax_side_table|::TYPE_U64, predicate),
                 true ->
-                    match machine_index < |ir|::MAX_ROW_COUNT {
+                    match machine_index < |lowered_program|::MAX_ROW_COUNT {
                         false -> false,
                         true -> {
                             let machine_id: u32 = (machine_index + 1u64) as u32;
-                            |ir|::append_ensures_guard(
+                            |lowered_program|::append_ensures_guard(
                                 program,
-                                |ir|::EntryGuard {
+                                |lowered_program|::EntryGuard {
                                     machine_id: machine_id,
-                                    carrier: |tside|::TYPE_U64,
+                                    carrier: |typed_syntax_side_table|::TYPE_U64,
                                     predicate: predicate
                                 },
                                 machine_id
@@ -1007,7 +1071,7 @@ machine retain_no_wrap_guard(
                         }
                     }
             },
-        |pb_root|::Target::Record { .. } -> |pb_lin|::retain_guard(program, owner, |tside|::TYPE_U64, predicate),
+        |pb_root|::Target::Record { .. } -> |ensures_and_linear|::retain_guard(program, owner, |typed_syntax_side_table|::TYPE_U64, predicate),
         |pb_root|::Target::Domain { .. } -> false,
         |pb_root|::Target::Boundary { .. } -> false
     };
@@ -1016,36 +1080,43 @@ machine retain_no_wrap_guard(
 
 machine is_address_bound_expr(
     tables: @|trees|::SyntaxTreeTables,
-    resolved: @|rside|::ResolvedSyntaxSideTable,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
     slot: u64
 ) -> bool8 {
-    let address_sym: u32 = |rside|::lookup_lexical(resolved, |rside|::ROOT_SYMBOL, |rside|::lookup_name_id(@resolved.names, "address"), |rside|::NS_TYPE);
-    let bound_sym: u32 = |rside|::find_direct_child_in_namespace(
+    let address_symbol: u32 = |resolved_syntax_side_table|::lookup_lexical(
         resolved,
-        address_sym,
-        |rside|::lookup_name_id(@resolved.names, "Bound"),
-        |rside|::NS_MATHEMATICAL
+        |resolved_syntax_side_table|::ROOT_SYMBOL,
+        |resolved_syntax_side_table|::lookup_name_id(@resolved.names, "address"),
+        |resolved_syntax_side_table|::NS_TYPE
     );
-    bound_sym != 0u32 && slot < tables.expressions.nodes.length && slot < resolved.expr_syms.length && |rside|::expr_syms_get(resolved, slot) == bound_sym
-        && (|exprs|::expr_nodes_get(@tables.expressions, slot) in |exprs|::ExpressionNode::Name)
+    let bound_symbol: u32 = |resolved_syntax_side_table|::find_direct_child_in_namespace(
+        resolved,
+        address_symbol,
+        |resolved_syntax_side_table|::lookup_name_id(@resolved.names, "Bound"),
+        |resolved_syntax_side_table|::NS_MATHEMATICAL
+    );
+    bound_symbol != 0u32 && slot < tables.expressions.nodes.length && slot < resolved.expr_syms.length && |resolved_syntax_side_table|::expr_syms_get(
+        resolved,
+        slot
+    ) == bound_symbol && (|exprs|::expr_nodes_get(@tables.expressions, slot) in |exprs|::ExpressionNode::Name)
 }
 
 machine embedded_u64_subject(
     tables: @|trees|::SyntaxTreeTables,
-    resolved: @|rside|::ResolvedSyntaxSideTable,
-    typed: @|tside|::TypedSyntaxSideTable,
-    prepared: @|pside|::PreparedSyntaxSideTable,
-    program: @|ir|::LoweredProgram,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+    prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
+    program: @|lowered_program|::LoweredProgram,
     owner: |pb_root|::Target,
     generation: u32,
     embed_symbol: u32,
     slot: u64
-) -> |ir|::GuardSubject {
-    let empty: |ir|::GuardSubject = |ir|::GuardSubject { .. };
-    let outcome: |ir|::GuardSubject = match {
+) -> |lowered_program|::GuardSubject {
+    let empty: |lowered_program|::GuardSubject = |lowered_program|::GuardSubject { .. };
+    let outcome: |lowered_program|::GuardSubject = match {
         embed_symbol == 0u32 || slot >= tables.expressions.nodes.length || slot >= resolved.expr_syms.length || slot >= typed.call_targets.length || slot >= typed.expr_types.length ->
             empty,
-        |rside|::expr_syms_get(resolved, slot) != embed_symbol || (|tside|::call_targets_get(typed, slot) != 0u32 && |tside|::call_targets_get(typed, slot) != embed_symbol) || |tside|::type_kind(@typed.pool, |tside|::expr_types_get(typed, slot)) != |tside|::TY_KIND_MATHEMATICAL_INTEGER ->
+        |resolved_syntax_side_table|::expr_syms_get(resolved, slot) != embed_symbol || (|typed_syntax_side_table|::call_targets_get(typed, slot) != 0u32 && |typed_syntax_side_table|::call_targets_get(typed, slot) != embed_symbol) || |typed_syntax_side_table|::type_kind(@typed.pool, |typed_syntax_side_table|::expr_types_get(typed, slot)) != |typed_syntax_side_table|::TY_KIND_MATHEMATICAL_INTEGER ->
             empty,
         _ ->
             match |exprs|::expr_nodes_get(@tables.expressions, slot) {
@@ -1058,18 +1129,18 @@ machine embedded_u64_subject(
                         value.arguments.count != 1 || value.arguments.start.generation != generation || first == 0 || first >(tables.expressions.handle_count as u64) || first > tables.expressions.expression_handles.length ->
                             empty,
                         _ -> {
-                            let arg_handle: |rel|::PageHandle = |exprs|::expr_expression_handles_get(@tables.expressions, first - 1u64);
-                            let arg_idx: u64 = arg_handle.arena_index as u64;
-                            match arg_handle.generation == generation && arg_idx > 0u64 && arg_idx <= slot && arg_idx <= typed.expr_types.length
-                                    && is_unsigned_or_address_64(@typed.pool, |tside|::expr_types_get(typed, arg_idx - 1u64)) {
+                            let argument_handle: |relocation|::PageHandle = |exprs|::expr_expression_handles_get(@tables.expressions, first - 1u64);
+                            let argument_index: u64 = argument_handle.arena_index as u64;
+                            match argument_handle.generation == generation && argument_index > 0u64 && argument_index <= slot && argument_index <= typed.expr_types.length
+                                    && is_unsigned_or_address_64(@typed.pool, |typed_syntax_side_table|::expr_types_get(typed, argument_index - 1u64)) {
                                 false -> empty,
                                 true -> {
-                                    let param_owner: |pb_root|::Target = match owner {
+                                    let parameter_owner: |pb_root|::Target = match owner {
                                         |pb_root|::Target::Machine { machine_index,.. } ->
                                             |pb_root|::Target::Machine { machine_index: machine_index, postcondition: false },
                                         _ -> owner
                                     };
-                                    |pb_lin|::subject(tables, resolved, typed, prepared, program, param_owner, arg_idx - 1u64)
+                                    |ensures_and_linear|::subject(tables, resolved, typed, prepared, program, parameter_owner, argument_index - 1u64)
                                 }
                             }
                         }
@@ -1088,17 +1159,17 @@ machine embedded_u64_subject(
 // (plus reversed `>` / `>=` forms) into `ScalarGuard::NoWrap`.
 public machine retain_embedded_no_wrap(
     tables: @|trees|::SyntaxTreeTables,
-    resolved: @|rside|::ResolvedSyntaxSideTable,
-    typed: @|tside|::TypedSyntaxSideTable,
-    prepared: @|pside|::PreparedSyntaxSideTable,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+    prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
     owner: |pb_root|::Target,
     generation: u32,
     operator: |exprs|::BinaryOperator,
     left_slot: u64,
     right_slot: u64,
-    program: @mutable |ir|::LoweredProgram
+    program: @mutable |lowered_program|::LoweredProgram
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let is_lt: bool8 = operator in |exprs|::BinaryOperator::Less;
     let is_le: bool8 = operator in |exprs|::BinaryOperator::LessOrEqual;
@@ -1115,25 +1186,45 @@ public machine retain_embedded_no_wrap(
                 true -> left_slot,
                 false -> right_slot
             };
-            let strict_cmp: bool8 = is_lt || is_gt;
+            let strict_comparison: bool8 = is_lt || is_gt;
             let bound_is_addr: bool8 = is_address_bound_expr(tables, resolved, bound_slot);
-            let bound_nat: i128 = |pb_lin|::natural(prepared, bound_slot);
-            let valid_bound: bool8 = bound_is_addr || (!strict_cmp && bound_nat == 18446744073709551615i128);
-            let strict_u64: bool8 = strict_cmp || (!bound_is_addr && bound_nat == 18446744073709551615i128);
-            let sum: |pb_lin|::Pair = |pb_lin|::binary_pair(tables, typed, sum_slot);
+            let bound_nat: i128 = |ensures_and_linear|::natural(prepared, bound_slot);
+            let valid_bound: bool8 = bound_is_addr || (!strict_comparison && bound_nat == 18446744073709551615i128);
+            let strict_u64: bool8 = strict_comparison || (!bound_is_addr && bound_nat == 18446744073709551615i128);
+            let sum: |ensures_and_linear|::Pair = |ensures_and_linear|::binary_pair(tables, typed, sum_slot);
             match !valid_bound || !sum.valid || !(sum.operator in |exprs|::BinaryOperator::Add) || sum.suffix != 0u64 {
                 true -> false,
                 false -> {
-                    let embed_sym: u32 = |rside|::find_direct_child_in_namespace(
+                    let embed_symbol: u32 = |resolved_syntax_side_table|::find_direct_child_in_namespace(
                         resolved,
-                        |rside|::ROOT_SYMBOL,
-                        |rside|::lookup_name_id(@resolved.names, "embed"),
-                        |rside|::NS_BUILTIN_FUNCTION
+                        |resolved_syntax_side_table|::ROOT_SYMBOL,
+                        |resolved_syntax_side_table|::lookup_name_id(@resolved.names, "embed"),
+                        |resolved_syntax_side_table|::NS_BUILTIN_FUNCTION
                     );
-                    let base_subj: |ir|::GuardSubject = embedded_u64_subject(tables, resolved, typed, prepared, program, owner, generation, embed_sym, sum.left);
-                    let len_subj: |ir|::GuardSubject = embedded_u64_subject(tables, resolved, typed, prepared, program, owner, generation, embed_sym, sum.right);
-                    let record_ok: bool8 = owner in |pb_root|::Target::Record && base_subj.field != 0u32 && len_subj.field != 0u32 && !base_subj.is_length
-                        && !len_subj.is_length;
+                    let base_subj: |lowered_program|::GuardSubject = embedded_u64_subject(
+                        tables,
+                        resolved,
+                        typed,
+                        prepared,
+                        program,
+                        owner,
+                        generation,
+                        embed_symbol,
+                        sum.left
+                    );
+                    let length_subject: |lowered_program|::GuardSubject = embedded_u64_subject(
+                        tables,
+                        resolved,
+                        typed,
+                        prepared,
+                        program,
+                        owner,
+                        generation,
+                        embed_symbol,
+                        sum.right
+                    );
+                    let record_ok: bool8 = owner in |pb_root|::Target::Record && base_subj.field != 0u32 && length_subject.field != 0u32 && !base_subj.is_length
+                        && !length_subject.is_length;
                     let is_machine_requires: bool8 = match owner {
                         |pb_root|::Target::Machine { postcondition,.. } -> !postcondition,
                         _ -> false
@@ -1142,9 +1233,9 @@ public machine retain_embedded_no_wrap(
                         |pb_root|::Target::Machine { postcondition,.. } -> postcondition,
                         _ -> false
                     };
-                    let machine_ok: bool8 = (is_machine_requires || (is_machine_ensures && base_subj.field == 0u32 && len_subj.field == 0u32))
-                        && base_subj.local != 0u32 && len_subj.local != 0u32 && !base_subj.is_length && !len_subj.is_length;
-                    (record_ok || machine_ok) && retain_no_wrap_guard(program, owner, base_subj, len_subj, strict_u64)
+                    let machine_ok: bool8 = (is_machine_requires || (is_machine_ensures && base_subj.field == 0u32 && length_subject.field == 0u32))
+                        && base_subj.local != 0u32 && length_subject.local != 0u32 && !base_subj.is_length && !length_subject.is_length;
+                    (record_ok || machine_ok) && retain_no_wrap_guard(program, owner, base_subj, length_subject, strict_u64)
                 }
             }
         }
@@ -1153,7 +1244,7 @@ public machine retain_embedded_no_wrap(
 }
 
 public machine mathematical_declaration(
-    resolved: @|rside|::ResolvedSyntaxSideTable,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
     symbol: u64
 ) -> bool8 {
     let outcome: bool8 = match symbol == 0 {
@@ -1161,7 +1252,7 @@ public machine mathematical_declaration(
         false -> {
             let slot: u64 = symbol - 1;
             match slot < resolved.symbol_kind.length && slot < (resolved.symbol_count as u64) {
-                true -> |rside|::symbol_kind_get(resolved, slot) == |rside|::KIND_MATHEMATICAL_DEFINITION,
+                true -> |resolved_syntax_side_table|::symbol_kind_get(resolved, slot) == |resolved_syntax_side_table|::KIND_MATHEMATICAL_DEFINITION,
                 false -> false
             }
         }
@@ -1171,17 +1262,17 @@ public machine mathematical_declaration(
 
 public machine retain_pair(
     tables: @|trees|::SyntaxTreeTables,
-    resolved: @|rside|::ResolvedSyntaxSideTable,
-    typed: @|tside|::TypedSyntaxSideTable,
-    prepared: @|pside|::PreparedSyntaxSideTable,
-    target: |ir|::LoweredMachine,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+    prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
+    target: |lowered_program|::LoweredMachine,
     owner: u64,
     generation: u32,
     symbol: u64,
     call: |exprs|::TableCallExpression,
-    program: @mutable |ir|::LoweredProgram
+    program: @mutable |lowered_program|::LoweredProgram
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let head: u64 = call.callee.arena_index as u64;
     let argument: u64 = call.machine_arguments.start.arena_index as u64;
@@ -1190,7 +1281,7 @@ public machine retain_pair(
         !call.target_is_static || |semantics|::ack_has_waiting_acknowledgement(call.operational_acknowledgement) -> false,
         call.callee.generation != generation || head == 0 || head > tables.expressions.count || head > tables.expressions.nodes.length || head > resolved.expr_syms.length ->
             false,
-        (|rside|::expr_syms_get(resolved, head - 1) as u64) != symbol || !(|exprs|::expr_nodes_get(@tables.expressions, head - 1) in |exprs|::ExpressionNode::Name) ->
+        (|resolved_syntax_side_table|::expr_syms_get(resolved, head - 1) as u64) != symbol || !(|exprs|::expr_nodes_get(@tables.expressions, head - 1) in |exprs|::ExpressionNode::Name) ->
             false,
         call.machine_arguments.count != 1 || call.arguments.count != 2 || call.receiver.arena_index != 0 || call.lifetime_arguments.count != 0 || call.evidence_arguments.count != 0 ->
             false,
@@ -1199,7 +1290,7 @@ public machine retain_pair(
         first == 0 || first >= (tables.expressions.handle_count as u64) || first >= tables.expressions.expression_handles.length || call.arguments.start.generation != generation ->
             false,
         _ -> {
-            |pb_res|::retain_parameters(
+            |result_bounds|::retain_parameters(
                 tables,
                 resolved,
                 typed,
@@ -1207,7 +1298,7 @@ public machine retain_pair(
                 target,
                 owner,
                 generation,
-                |tside|::static_types_get(typed, argument - 1),
+                |typed_syntax_side_table|::static_types_get(typed, argument - 1),
                 |exprs|::BinaryOperator::Equal,
                 |exprs|::expr_expression_handles_get(@tables.expressions, first - 1),
                 |exprs|::expr_expression_handles_get(@tables.expressions, first),
@@ -1223,41 +1314,59 @@ public machine retain_pair(
 // Non-strict <= / >= only so the lowered NoWrap { strict_u64: true } is an exact equivalence.
 public machine retain_u64_no_wrap(
     tables: @|trees|::SyntaxTreeTables,
-    resolved: @|rside|::ResolvedSyntaxSideTable,
-    typed: @|tside|::TypedSyntaxSideTable,
-    prepared: @|pside|::PreparedSyntaxSideTable,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+    prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
     owner: |pb_root|::Target,
     generation: u32,
     operator: |exprs|::BinaryOperator,
     left_slot: u64,
     right_slot: u64,
-    program: @mutable |ir|::LoweredProgram
+    program: @mutable |lowered_program|::LoweredProgram
 ) -> bool8 {
     let is_le: bool8 = operator in |exprs|::BinaryOperator::LessOrEqual;
     let is_ge: bool8 = operator in |exprs|::BinaryOperator::GreaterOrEqual;
     let outcome: bool8 = match !is_le && !is_ge {
         true -> false,
         false -> {
-            let lhs_slot: u64 = match is_ge {
+            let left_operand_slot: u64 = match is_ge {
                 true -> right_slot,
                 false -> left_slot
             };
-            let rhs_slot: u64 = match is_ge {
+            let right_operand_slot: u64 = match is_ge {
                 true -> left_slot,
                 false -> right_slot
             };
-            let sub_pair: |pb_lin|::Pair = |pb_lin|::binary_pair(tables, typed, rhs_slot);
-            let max_ok: bool8 = sub_pair.valid && sub_pair.suffix == 0u64 && (sub_pair.operator in |exprs|::BinaryOperator::Subtract) && |pb_lin|::natural(
+            let sub_pair: |ensures_and_linear|::Pair = |ensures_and_linear|::binary_pair(tables, typed, right_operand_slot);
+            let max_ok: bool8 = sub_pair.valid && sub_pair.suffix == 0u64 && (sub_pair.operator in |exprs|::BinaryOperator::Subtract) && |ensures_and_linear|::natural(
                 prepared,
                 sub_pair.left
             ) == 18446744073709551615i128;
             match !max_ok {
                 true -> false,
                 false -> {
-                    let base_subj: |ir|::GuardSubject = unwrap_u64_addr_subject(tables, resolved, typed, prepared, program, owner, generation, lhs_slot);
-                    let len_subj: |ir|::GuardSubject = unwrap_u64_addr_subject(tables, resolved, typed, prepared, program, owner, generation, sub_pair.right);
-                    let record_ok: bool8 = owner in |pb_root|::Target::Record && base_subj.field != 0u32 && len_subj.field != 0u32 && !base_subj.is_length
-                        && !len_subj.is_length;
+                    let base_subj: |lowered_program|::GuardSubject = unwrap_u64_addr_subject(
+                        tables,
+                        resolved,
+                        typed,
+                        prepared,
+                        program,
+                        owner,
+                        generation,
+                        left_operand_slot
+                    );
+                    let length_subject: |lowered_program|::GuardSubject = unwrap_u64_addr_subject(
+                        tables,
+                        resolved,
+                        typed,
+                        prepared,
+                        program,
+                        owner,
+                        generation,
+                        sub_pair.right
+                    );
+                    let record_ok: bool8 = owner in |pb_root|::Target::Record && base_subj.field != 0u32 && length_subject.field != 0u32 && !base_subj.is_length
+                        && !length_subject.is_length;
                     let is_machine_requires: bool8 = match owner {
                         |pb_root|::Target::Machine { postcondition,.. } -> !postcondition,
                         _ -> false
@@ -1266,9 +1375,9 @@ public machine retain_u64_no_wrap(
                         |pb_root|::Target::Machine { postcondition,.. } -> postcondition,
                         _ -> false
                     };
-                    let machine_ok: bool8 = (is_machine_requires || (is_machine_ensures && base_subj.field == 0u32 && len_subj.field == 0u32))
-                        && base_subj.local != 0u32 && len_subj.local != 0u32 && !base_subj.is_length && !len_subj.is_length;
-                    (record_ok || machine_ok) && retain_no_wrap_guard(program, owner, base_subj, len_subj, true)
+                    let machine_ok: bool8 = (is_machine_requires || (is_machine_ensures && base_subj.field == 0u32 && length_subject.field == 0u32))
+                        && base_subj.local != 0u32 && length_subject.local != 0u32 && !base_subj.is_length && !length_subject.is_length;
+                    (record_ok || machine_ok) && retain_no_wrap_guard(program, owner, base_subj, length_subject, true)
                 }
             }
         }
@@ -1277,38 +1386,41 @@ public machine retain_u64_no_wrap(
 
     machine unwrap_u64_addr_subject(
         tables: @|trees|::SyntaxTreeTables,
-        resolved: @|rside|::ResolvedSyntaxSideTable,
-        typed: @|tside|::TypedSyntaxSideTable,
-        prepared: @|pside|::PreparedSyntaxSideTable,
-        program: @|ir|::LoweredProgram,
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+        prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
+        program: @|lowered_program|::LoweredProgram,
         owner: |pb_root|::Target,
         generation: u32,
         slot: u64
-    ) -> |ir|::GuardSubject {
-        let empty: |ir|::GuardSubject = |ir|::GuardSubject { .. };
-        let outcome: |ir|::GuardSubject = match slot >= tables.expressions.nodes.length || slot >= typed.expr_types.length {
+    ) -> |lowered_program|::GuardSubject {
+        let empty: |lowered_program|::GuardSubject = |lowered_program|::GuardSubject { .. };
+        let outcome: |lowered_program|::GuardSubject = match slot >= tables.expressions.nodes.length || slot >= typed.expr_types.length {
             true -> empty,
             false -> {
                 let inner_slot: u64 = match |exprs|::expr_nodes_get(@tables.expressions, slot) {
                     |exprs|::ExpressionNode::Cast { slot as cast_slot } if (cast_slot as u64) < tables.expressions.cast_expressions.length -> {
-                        let cast_expr: |exprs|::TableCastExpression = |exprs|::expr_cast_expressions_get(@tables.expressions, cast_slot as u64);
-                        let src_idx: u64 = cast_expr.value.arena_index as u64;
-                        match cast_expr.value.generation == generation && src_idx > 0u64 && src_idx <= slot {
-                            true -> src_idx - 1u64,
+                        let cast_expression: |exprs|::TableCastExpression = |exprs|::expr_cast_expressions_get(@tables.expressions, cast_slot as u64);
+                        let source_index: u64 = cast_expression.value.arena_index as u64;
+                        match cast_expression.value.generation == generation && source_index > 0u64 && source_index <= slot {
+                            true -> source_index - 1u64,
                             false -> slot
                         }
                     },
                     _ -> slot
                 };
-                let ok_ty: bool8 = inner_slot < typed.expr_types.length && is_unsigned_or_address_64(@typed.pool, |tside|::expr_types_get(typed, inner_slot));
-                match !ok_ty {
+                let valid_type: bool8 = inner_slot < typed.expr_types.length && is_unsigned_or_address_64(
+                    @typed.pool,
+                    |typed_syntax_side_table|::expr_types_get(typed, inner_slot)
+                );
+                match !valid_type {
                     true -> empty,
                     false -> {
-                        let param_owner: |pb_root|::Target = match owner {
+                        let parameter_owner: |pb_root|::Target = match owner {
                             |pb_root|::Target::Machine { machine_index,.. } -> |pb_root|::Target::Machine { machine_index: machine_index, postcondition: false },
                             _ -> owner
                         };
-                        |pb_lin|::subject(tables, resolved, typed, prepared, program, param_owner, inner_slot)
+                        |ensures_and_linear|::subject(tables, resolved, typed, prepared, program, parameter_owner, inner_slot)
                     }
                 }
             }

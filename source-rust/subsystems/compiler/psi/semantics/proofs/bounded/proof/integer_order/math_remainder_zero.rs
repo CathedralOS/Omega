@@ -226,8 +226,12 @@ pub(crate) fn resolve_divisor_from_premises(
 
 fn combine_polynomials(left: Polynomial, right: Polynomial, subtract: bool) -> Option<Polynomial> {
     let mut out = left;
-    for (monomial, coeff) in right {
-        let adjusted = if subtract { coeff.negate() } else { coeff };
+    for (monomial, coefficient) in right {
+        let adjusted = if subtract {
+            coefficient.negate()
+        } else {
+            coefficient
+        };
         if adjusted.is_zero() {
             continue;
         }
@@ -240,13 +244,13 @@ fn combine_polynomials(left: Polynomial, right: Polynomial, subtract: bool) -> O
             out.push((monomial, adjusted));
         }
     }
-    out.retain(|(_, coeff)| !coeff.is_zero());
+    out.retain(|(_, coefficient)| !coefficient.is_zero());
     out.sort_by(|(left_entry, _), (right_entry, _)| left_entry.cmp(right_entry));
     Some(out)
 }
 
 fn multiply_polynomials(left: &Polynomial, right: &Polynomial) -> Option<Polynomial> {
-    let mut out: Polynomial = Vec::new();
+    let mut output_polynomial: Polynomial = Vec::new();
     for (lm, lc) in left {
         for (rm, rc) in right {
             let prod_c = lc.mul(rc);
@@ -257,19 +261,22 @@ fn multiply_polynomials(left: &Polynomial, right: &Polynomial) -> Option<Polynom
             merged.extend_from_slice(lm);
             merged.extend_from_slice(rm);
             merged.sort_unstable();
-            if let Some(slot) = out.iter_mut().find(|(existing, _)| *existing == merged) {
+            if let Some(slot) = output_polynomial
+                .iter_mut()
+                .find(|(existing, _)| *existing == merged)
+            {
                 slot.1 = slot.1.add(&prod_c);
             } else {
-                if out.len() >= MAXIMUM_MONOMIALS {
+                if output_polynomial.len() >= MAXIMUM_MONOMIALS {
                     return None;
                 }
-                out.push((merged, prod_c));
+                output_polynomial.push((merged, prod_c));
             }
         }
     }
-    out.retain(|(_, coeff)| !coeff.is_zero());
-    out.sort_by(|(left_entry, _), (right_entry, _)| left_entry.cmp(right_entry));
-    Some(out)
+    output_polynomial.retain(|(_, coeff)| !coeff.is_zero());
+    output_polynomial.sort_by(|(left_entry, _), (right_entry, _)| left_entry.cmp(right_entry));
+    Some(output_polynomial)
 }
 
 fn constant_poly(value: BigInt) -> Polynomial {
@@ -295,12 +302,17 @@ impl<'a> Expander<'a> {
         }
     }
 
-    fn expand_var(&mut self, ty: IntegerType, id: ValueId, depth: usize) -> Option<Polynomial> {
+    fn expand_var(
+        &mut self,
+        value_type: IntegerType,
+        id: ValueId,
+        depth: usize,
+    ) -> Option<Polynomial> {
         let math_var = IntegerMathTerm::MathValue {
-            source_type: ty,
+            source_type: value_type,
             value: id,
         };
-        let scalar_var = ScalarTerm::value(id, ScalarType::Integer(ty));
+        let scalar_var = ScalarTerm::value(id, ScalarType::Integer(value_type));
         for (slot, prop) in self.premises.iter().enumerate() {
             if self.active[slot] {
                 continue;
@@ -363,7 +375,7 @@ impl<'a> Expander<'a> {
                 | Proposition::ModelSpecificWritten { .. } => {}
             }
         }
-        Some(vec![(vec![(ty, id)], BigInt::from_u64(1))])
+        Some(vec![(vec![(value_type, id)], BigInt::from_u64(1))])
     }
 
     fn expand_math(&mut self, term: &IntegerMathTerm, depth: usize) -> Option<Polynomial> {
@@ -554,8 +566,8 @@ pub fn check<'a>(
             "integer math remainder zero polynomial",
         ));
     };
-    for (factors, coeff) in &poly {
-        if coeff
+    for (factors, coefficient) in &poly {
+        if coefficient
             .div_rem(&divisor_big)
             .is_some_and(|(_, remainder)| remainder.is_zero())
         {

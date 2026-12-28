@@ -19,8 +19,8 @@ impl Deref for BoundParentDir<'_> {
     #[inline]
     fn deref(&self) -> &Dir {
         match self {
-            Self::Root(dir) => dir,
-            Self::Owned(dir) => dir,
+            Self::Root(directory) => directory,
+            Self::Owned(directory) => directory,
         }
     }
 }
@@ -28,8 +28,8 @@ impl Deref for BoundParentDir<'_> {
 impl BoundParentDir<'_> {
     fn into_owned(self) -> io::Result<Dir> {
         match self {
-            Self::Root(dir) => dir.try_clone(),
-            Self::Owned(dir) => Ok(dir),
+            Self::Root(directory) => directory.try_clone(),
+            Self::Owned(directory) => Ok(directory),
         }
     }
 }
@@ -321,14 +321,14 @@ mod tests {
 
     #[test]
     fn creation_uses_the_bound_directory_when_its_host_name_is_replaced() {
-        let temp = crate::temporary_directory::TemporaryDirectory::create(
+        let temporary_directory = crate::temporary_directory::TemporaryDirectory::create(
             "bound-staging-directory",
             false,
         )
         .unwrap();
-        let named = temp.path().join("staging");
-        let original = temp.path().join("original");
-        let outside = temp.path().join("outside");
+        let named = temporary_directory.path().join("staging");
+        let original = temporary_directory.path().join("original");
+        let outside = temporary_directory.path().join("outside");
         fs::create_dir(&named).unwrap();
         fs::create_dir(&outside).unwrap();
         let bound = BoundDirectory::bind(&named).unwrap();
@@ -348,10 +348,10 @@ mod tests {
 
     #[test]
     fn single_and_nested_reads_writes_and_subtrees_avoid_root_cloning() {
-        let temp =
+        let temporary_directory =
             crate::temporary_directory::TemporaryDirectory::create("bound-nested-ops", false)
                 .unwrap();
-        let bound = BoundDirectory::bind(temp.path()).unwrap();
+        let bound = BoundDirectory::bind(temporary_directory.path()).unwrap();
         bound.create_dir(b"a").unwrap();
         bound.create_dir(b"a/b").unwrap();
 
@@ -380,17 +380,17 @@ mod tests {
         use std::ffi::CString;
         use std::os::unix::ffi::OsStrExt;
 
-        let temp =
+        let temporary_directory =
             crate::temporary_directory::TemporaryDirectory::create("bound-resolve-nofollow", false)
                 .unwrap();
-        let target = temp.path().join("real.txt");
+        let target = temporary_directory.path().join("real.txt");
         fs::write(&target, b"real").unwrap();
-        symlink(&target, temp.path().join("link.txt")).unwrap();
-        let fifo = temp.path().join("pipe");
-        let c_fifo = CString::new(fifo.as_os_str().as_bytes()).unwrap();
-        assert_eq!(unsafe { libc::mkfifo(c_fifo.as_ptr(), 0o600) }, 0);
+        symlink(&target, temporary_directory.path().join("link.txt")).unwrap();
+        let fifo = temporary_directory.path().join("pipe");
+        let fifo_c_string = CString::new(fifo.as_os_str().as_bytes()).unwrap();
+        assert_eq!(unsafe { libc::mkfifo(fifo_c_string.as_ptr(), 0o600) }, 0);
 
-        let bound = BoundDirectory::bind(temp.path()).unwrap();
+        let bound = BoundDirectory::bind(temporary_directory.path()).unwrap();
         assert!(bound.resolve_regular_file_path(b"link.txt").is_err());
         assert!(bound.resolve_regular_file_path(b"pipe").is_err());
         let (mut file, canonical) = bound.resolve_regular_file_path(b"real.txt").unwrap();

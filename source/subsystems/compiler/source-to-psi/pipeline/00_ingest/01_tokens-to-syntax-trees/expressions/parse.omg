@@ -15,14 +15,14 @@ use {psi_tokens}/punctuation.omg;
 use {syntax_trees_text}/expressions/values.omg;
 use {syntax_trees_text}/names/identifiers.omg;
 use {syntax_trees_text}/types/types.omg;
-use {syntax_trees_text}/storage/relocation.omg as rel;
+use {syntax_trees_text}/storage/relocation.omg;
 use parse/state.omg as st;
 use parse/match_expr.omg as mexpr;
 use parse/primary_and_struct.omg as prim;
-use parse/suffixes_and_calls.omg as suf;
-use parse/fast_operands.omg as fop;
-use parse/fast_frames.omg as ffr;
-use {system}/virtual_memory/dynamic_buffer.omg as dyn;
+use parse/suffixes_and_calls.omg;
+use parse/fast_operands.omg;
+use parse/fast_frames.omg;
+use {system}/virtual_memory/dynamic_buffer.omg;
 
 const PLAIN_IDENT_NEXT_OK: [u8; 256] = [
     0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
@@ -63,7 +63,7 @@ public machine parse_expr_fast(
     };
     stack.fast_cursor = cursor;
     stack.fast_cursor.end = (limit) as u32;
-    let start_pos: u64 = match cursor.pos <= limit {
+    let start_position: u64 = match cursor.pos <= limit {
         true -> (cursor.pos as u64),
         false -> limit
     };
@@ -84,7 +84,7 @@ public machine parse_expr_fast(
                 table,
                 types,
                 stack,
-                start_pos,
+                start_position,
                 depth,
                 8u64 * |tokens|::COMPACT_MAX_TOKENS + 2u64
             )
@@ -113,7 +113,7 @@ machine fast_dispatch_step(
         false -> {
             match stack.handoff {
                 |st|::Step::Operand { cursor, depth } -> {
-                    let next_pos: u64 = match cursor.pos <= limit {
+                    let next_position: u64 = match cursor.pos <= limit {
                         true -> (cursor.pos as u64),
                         false -> limit
                     };
@@ -129,7 +129,7 @@ machine fast_dispatch_step(
                         table,
                         types,
                         stack,
-                        next_pos,
+                        next_position,
                         depth,
                         remaining - 1u64
                     )
@@ -137,7 +137,7 @@ machine fast_dispatch_step(
                 |st|::Step::Value { result as value_result, depth } -> {
                     match value_result {
                         |st|::ExpressionResult::Parsed { handle, rest } -> {
-                            let next_pos: u64 = match rest.pos <= limit {
+                            let next_position: u64 = match rest.pos <= limit {
                                 true -> (rest.pos as u64),
                                 false -> limit
                             };
@@ -154,7 +154,7 @@ machine fast_dispatch_step(
                                 types,
                                 stack,
                                 handle,
-                                next_pos,
+                                next_position,
                                 depth,
                                 remaining - 1u64
                             )
@@ -250,7 +250,7 @@ machine fast_dispatch_step(
                                     match |operators|::is_arithmetic(next.infix) {
                                         true -> |st|::FAST_INCOMPLETE,
                                         false -> {
-                                            stack.handoff = |suf|::chain_operand(source, stream, generation, table, stack, depth, value, rest);
+                                            stack.handoff = |suffixes_and_calls|::chain_operand(source, stream, generation, table, stack, depth, value, rest);
                                             fast_dispatch_step(
                                                 source,
                                                 stream,
@@ -310,11 +310,11 @@ machine fast_operand(
         true -> |st|::FAST_INCOMPLETE,
         false -> {
             let in_bounds: bool8 = position < limit;
-            let tok_start_u32: u32 = match in_bounds {
+            let token_start_u32: u32 = match in_bounds {
                 true -> starts[position],
                 false -> stream.source_len
             };
-            let tok_end_u32: u32 = match in_bounds {
+            let token_end_u32: u32 = match in_bounds {
                 true -> starts[position + 1u64],
                 false -> stream.source_len
             };
@@ -328,22 +328,22 @@ machine fast_operand(
                 // (`move`/`block`/`blocks`/`suspend`/`suspends`) or start `::`/`<`/`{`/pattern,
                 // emit `ExpressionNode::Name` inline without loading `source[start_offset]` or calling `m57`.
                 true -> {
-                    let id_next_pos: u64 = |st|::fast_next_pos_slice(kinds, position, limit);
-                    let id_next_code: u8 = match id_next_pos < limit {
-                        true -> kinds[id_next_pos],
+                    let id_next_position: u64 = |st|::fast_next_pos_slice(kinds, position, limit);
+                    let id_next_code: u8 = match id_next_position < limit {
+                        true -> kinds[id_next_position],
                         false -> |tokens|::TAG_INVALID
                     };
                     match PLAIN_IDENT_NEXT_OK[id_next_code as u64] != 0u8 {
                         true -> {
                             let path_slot: u32 = table.path_count;
-                            let expr_slot: u64 = table.count;
-                            match path_slot < 4294967295u32 && |values|::ensure_path_slot(table, path_slot) && expr_slot < |values|::EXPRESSION_SLOT_LIMIT
-                                    && |values|::ensure_expression_slot(table, expr_slot) {
+                            let expression_slot: u64 = table.count;
+                            match path_slot < 4294967295u32 && |values|::ensure_path_slot(table, path_slot) && expression_slot < |values|::EXPRESSION_SLOT_LIMIT
+                                    && |values|::ensure_expression_slot(table, expression_slot) {
                                 false -> |st|::FAST_INCOMPLETE,
                                 true -> {
-                                    let location: |rel|::SyntaxSourceSpan = |rel|::SyntaxSourceSpan {
+                                    let location: |relocation|::SyntaxSourceSpan = |relocation|::SyntaxSourceSpan {
                                         source_id: source_id as u32,
-                                        span: |rel|::SyntaxSpan { start: tok_start_u32, end: tok_end_u32 }
+                                        span: |relocation|::SyntaxSpan { start: token_start_u32, end: token_end_u32 }
                                     };
                                     |values|::expr_path_members_set(
                                         table,
@@ -358,34 +358,34 @@ machine fast_operand(
                                     table.path_count = path_slot + 1u32;
                                     |values|::expr_nodes_set(
                                         table,
-                                        expr_slot,
+                                        expression_slot,
                                         |values|::ExpressionNode::Name {
-                                            members: |rel|::PageHandleSpan {
-                                                start: |rel|::PageHandle { arena_index: path_slot + 1u32, generation: generation },
+                                            members: |relocation|::PageHandleSpan {
+                                                start: |relocation|::PageHandle { arena_index: path_slot + 1u32, generation: generation },
                                                 count: 1u32
                                             },
                                             extra: 0u32
                                         }
                                     );
-                                    |values|::expr_spans_set(table, expr_slot, location);
-                                    table.count = expr_slot + 1u64;
-                                    let emitted_handle: |rel|::PageHandle = |rel|::PageHandle {
-                                        arena_index: (expr_slot + 1u64) as u32,
+                                    |values|::expr_spans_set(table, expression_slot, location);
+                                    table.count = expression_slot + 1u64;
+                                    let emitted_handle: |relocation|::PageHandle = |relocation|::PageHandle {
+                                        arena_index: (expression_slot + 1u64) as u32,
                                         generation: generation
                                     };
                                     match depth == stack.base && remaining > 1u64 && stack.matches.bound == 0u64 && |operators|::DELIMITER_BY_CODE[id_next_code as u64] != 0u8 {
                                         true -> {
                                             stack.fast_handle = emitted_handle;
-                                            stack.fast_pos = id_next_pos;
+                                            stack.fast_pos = id_next_position;
                                             |st|::FAST_PARSED
                                         },
                                         false -> {
                                             match |st|::ensure_start_slot(stack, depth) {
                                                 true -> {
-                                                    let stack_starts: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable stack.starts);
+                                                    let stack_starts: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable stack.starts);
                                                     match depth < stack_starts.length {
                                                         true -> {
-                                                            stack_starts[depth] = tok_start_u32;
+                                                            stack_starts[depth] = token_start_u32;
                                                         },
                                                         false -> {}
                                                     };
@@ -405,7 +405,7 @@ machine fast_operand(
                                                 types,
                                                 stack,
                                                 emitted_handle,
-                                                id_next_pos,
+                                                id_next_position,
                                                 depth,
                                                 remaining - 1u64
                                             )
@@ -417,18 +417,18 @@ machine fast_operand(
                         false -> {
                             match |st|::ensure_start_slot(stack, depth) {
                                 true -> {
-                                    let stack_starts: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable stack.starts);
+                                    let stack_starts: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable stack.starts);
                                     match depth < stack_starts.length {
                                         true -> {
-                                            stack_starts[depth] = tok_start_u32;
+                                            stack_starts[depth] = token_start_u32;
                                         },
                                         false -> {}
                                     };
                                 },
                                 false -> {}
                             };
-                            let start_offset: u64 = tok_start_u32 as u64;
-                            let end_offset: u64 = tok_end_u32 as u64;
+                            let start_offset: u64 = token_start_u32 as u64;
+                            let end_offset: u64 = token_end_u32 as u64;
                             let maybe_unary_word: bool8 = match end_offset > start_offset && end_offset <= source.length {
                                 false -> false,
                                 true -> {
@@ -445,9 +445,9 @@ machine fast_operand(
                                 }
                             };
                             let id_status: u8 = match maybe_unary_word {
-                                true -> |fop|::fast_unary_word_leaf(source, stream, kinds, starts, limit, stack, position, depth),
+                                true -> |fast_operands|::fast_unary_word_leaf(source, stream, kinds, starts, limit, stack, position, depth),
                                 false ->
-                                    |fop|::fast_plain_identifier_leaf(
+                                    |fast_operands|::fast_plain_identifier_leaf(
                                         stream,
                                         kinds,
                                         starts,
@@ -457,8 +457,8 @@ machine fast_operand(
                                         table,
                                         stack,
                                         position,
-                                        tok_start_u32,
-                                        tok_end_u32,
+                                        token_start_u32,
+                                        token_end_u32,
                                         depth
                                     )
                             };
@@ -481,7 +481,7 @@ machine fast_operand(
                                         depth,
                                         remaining - 1u64
                                     ),
-                                id_status == |st|::FAST_LEAF_OPERAND && stack.fast_pos <= limit && depth < |dyn|::len::<|st|::Frame>(@stack.frames) ->
+                                id_status == |st|::FAST_LEAF_OPERAND && stack.fast_pos <= limit && depth < |dynamic_buffer|::len::<|st|::Frame>(@stack.frames) ->
                                     fast_operand(
                                         source,
                                         stream,
@@ -526,10 +526,10 @@ machine fast_operand(
                 false -> {
                     match |st|::ensure_start_slot(stack, depth) {
                         true -> {
-                            let stack_starts: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable stack.starts);
+                            let stack_starts: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable stack.starts);
                             match depth < stack_starts.length {
                                 true -> {
-                                    stack_starts[depth] = tok_start_u32;
+                                    stack_starts[depth] = token_start_u32;
                                 },
                                 false -> {}
                             };
@@ -549,25 +549,25 @@ machine fast_operand(
                                 true -> {
                                     let qual_slot: u64 = table.qualifier_count;
                                     let path_slot: u32 = table.path_count;
-                                    let expr_slot: u64 = table.count;
+                                    let expression_slot: u64 = table.count;
                                     match |values|::ensure_qualifier_slot(table, qual_slot) && path_slot < 4294967295u32 && |values|::ensure_path_slot(
                                             table,
                                             path_slot
-                                        ) && expr_slot < |values|::EXPRESSION_SLOT_LIMIT && |values|::ensure_expression_slot(table, expr_slot) {
+                                        ) && expression_slot < |values|::EXPRESSION_SLOT_LIMIT && |values|::ensure_expression_slot(table, expression_slot) {
                                         false -> |st|::FAST_INCOMPLETE,
                                         true -> {
                                             let alias_start: u32 = starts[position + 1u64];
                                             let alias_end: u32 = starts[position + 2u64];
                                             let item_end: u32 = starts[position + 5u64];
-                                            let ql_view: @mutable [|values|::ExpressionQualifier] = |dyn|::as_mut_slice::<|values|::ExpressionQualifier>(@mutable table.qualifiers);
+                                            let ql_view: @mutable [|values|::ExpressionQualifier] = |dynamic_buffer|::as_mut_slice::<|values|::ExpressionQualifier>(@mutable table.qualifiers);
                                             ql_view[qual_slot] = |values|::ExpressionQualifier {
-                                                offset: tok_start_u32 as u64,
-                                                alias: |rel|::SyntaxSpan { start: alias_start, end: alias_end }
+                                                offset: token_start_u32 as u64,
+                                                alias: |relocation|::SyntaxSpan { start: alias_start, end: alias_end }
                                             };
                                             table.qualifier_count = qual_slot + 1u64;
-                                            let full_loc: |rel|::SyntaxSourceSpan = |rel|::SyntaxSourceSpan {
+                                            let full_span: |relocation|::SyntaxSourceSpan = |relocation|::SyntaxSourceSpan {
                                                 source_id: source_id as u32,
-                                                span: |rel|::SyntaxSpan { start: tok_start_u32, end: item_end }
+                                                span: |relocation|::SyntaxSpan { start: token_start_u32, end: item_end }
                                             };
                                             |values|::expr_path_members_set(
                                                 table,
@@ -575,24 +575,24 @@ machine fast_operand(
                                                 |identifiers|::Identifier {
                                                     kind: |identifiers|::IDENT_KIND_SOURCE_BACKED,
                                                     source_gen: generation,
-                                                    source_span: full_loc,
+                                                    source_span: full_span,
                                                     ..
                                                 }
                                             );
                                             table.path_count = path_slot + 1u32;
                                             |values|::expr_nodes_set(
                                                 table,
-                                                expr_slot,
+                                                expression_slot,
                                                 |values|::ExpressionNode::Name {
-                                                    members: |rel|::PageHandleSpan {
-                                                        start: |rel|::PageHandle { arena_index: path_slot + 1u32, generation: generation },
+                                                    members: |relocation|::PageHandleSpan {
+                                                        start: |relocation|::PageHandle { arena_index: path_slot + 1u32, generation: generation },
                                                         count: 1u32
                                                     },
                                                     extra: 0u32
                                                 }
                                             );
-                                            |values|::expr_spans_set(table, expr_slot, full_loc);
-                                            table.count = expr_slot + 1u64;
+                                            |values|::expr_spans_set(table, expression_slot, full_span);
+                                            table.count = expression_slot + 1u64;
                                             fast_value(
                                                 source,
                                                 stream,
@@ -605,8 +605,8 @@ machine fast_operand(
                                                 table,
                                                 types,
                                                 stack,
-                                                |rel|::PageHandle {
-                                                    arena_index: (expr_slot + 1u64) as u32,
+                                                |relocation|::PageHandle {
+                                                    arena_index: (expression_slot + 1u64) as u32,
                                                     generation: generation
                                                 },
                                                 after_item,
@@ -617,7 +617,7 @@ machine fast_operand(
                                     }
                                 },
                                 false -> {
-                                    let q_status: u8 = |fop|::fast_qualified_path_leaf(
+                                    let q_status: u8 = |fast_operands|::fast_qualified_path_leaf(
                                         stream,
                                         kinds,
                                         starts,
@@ -627,7 +627,7 @@ machine fast_operand(
                                         table,
                                         stack,
                                         position,
-                                        tok_start_u32,
+                                        token_start_u32,
                                         depth
                                     );
                                     match {
@@ -649,7 +649,7 @@ machine fast_operand(
                                                 depth,
                                                 remaining - 1u64
                                             ),
-                                        q_status == |st|::FAST_LEAF_OPERAND && stack.fast_pos <= limit && depth < |dyn|::len::<|st|::Frame>(@stack.frames) ->
+                                        q_status == |st|::FAST_LEAF_OPERAND && stack.fast_pos <= limit && depth < |dynamic_buffer|::len::<|st|::Frame>(@stack.frames) ->
                                             fast_operand(
                                                 source,
                                                 stream,
@@ -692,7 +692,7 @@ machine fast_operand(
                         },
                         // Fast path 3: integer literal (inline common decimal + u64/u32/u8/i64/i32).
                         code >= |tokens|::INT_BASE && code < |tokens|::FLOAT_BASE -> {
-                            let int_status: u8 = |fop|::fast_integer_operand_leaf(
+                            let int_status: u8 = |fast_operands|::fast_integer_operand_leaf(
                                 source,
                                 stream,
                                 kinds,
@@ -704,8 +704,8 @@ machine fast_operand(
                                 stack,
                                 code,
                                 position,
-                                tok_start_u32,
-                                tok_end_u32
+                                token_start_u32,
+                                token_end_u32
                             );
                             match {
                                 int_status == |st|::FAST_LEAF_VALUE && stack.fast_pos <= limit ->
@@ -732,26 +732,26 @@ machine fast_operand(
                         },
                         // Fast path 4: boolean literal (`true` / `false`).
                         code == |tokens|::KEYWORD_BASE + |keywords|::KW_TRUE || code == |tokens|::KEYWORD_BASE + |keywords|::KW_FALSE -> {
-                            let expr_slot: u64 = table.count;
-                            match expr_slot < |values|::EXPRESSION_SLOT_LIMIT && |values|::ensure_expression_slot(table, expr_slot) {
+                            let expression_slot: u64 = table.count;
+                            match expression_slot < |values|::EXPRESSION_SLOT_LIMIT && |values|::ensure_expression_slot(table, expression_slot) {
                                 false -> |st|::FAST_INCOMPLETE,
                                 true -> {
                                     |values|::expr_nodes_set(
                                         table,
-                                        expr_slot,
+                                        expression_slot,
                                         |values|::ExpressionNode::Boolean { value: code == |tokens|::KEYWORD_BASE + |keywords|::KW_TRUE }
                                     );
                                     |values|::expr_spans_set(
                                         table,
-                                        expr_slot,
-                                        |rel|::SyntaxSourceSpan {
+                                        expression_slot,
+                                        |relocation|::SyntaxSourceSpan {
                                             source_id: source_id as u32,
-                                            span: |rel|::SyntaxSpan { start: tok_start_u32 as u32, end: tok_end_u32 as u32 }
+                                            span: |relocation|::SyntaxSpan { start: token_start_u32 as u32, end: token_end_u32 as u32 }
                                         }
                                     );
-                                    table.count = expr_slot + 1u64;
-                                    let handle: |rel|::PageHandle = |rel|::PageHandle {
-                                        arena_index: (expr_slot + 1u64) as u32,
+                                    table.count = expression_slot + 1u64;
+                                    let handle: |relocation|::PageHandle = |relocation|::PageHandle {
+                                        arena_index: (expression_slot + 1u64) as u32,
                                         generation: generation
                                     };
                                     fast_value(
@@ -776,7 +776,7 @@ machine fast_operand(
                         },
                         // Fast path 5: unary prefix punctuation (`@`, `!`, `~`, `$`, `-`).
                         code == |st|::FAST_AT -> {
-                            let at_status: u8 = |fop|::fast_at_operand_leaf(
+                            let at_status: u8 = |fast_operands|::fast_at_operand_leaf(
                                 source,
                                 stream,
                                 kinds,
@@ -785,12 +785,12 @@ machine fast_operand(
                                 source_id,
                                 stack,
                                 position,
-                                tok_start_u32,
-                                tok_end_u32,
+                                token_start_u32,
+                                token_end_u32,
                                 depth
                             );
                             match {
-                                at_status == |st|::FAST_LEAF_OPERAND && stack.fast_pos <= limit && depth < |dyn|::len::<|st|::Frame>(@stack.frames) ->
+                                at_status == |st|::FAST_LEAF_OPERAND && stack.fast_pos <= limit && depth < |dynamic_buffer|::len::<|st|::Frame>(@stack.frames) ->
                                     fast_operand(
                                         source,
                                         stream,
@@ -840,12 +840,12 @@ machine fast_operand(
                                         code == |st|::FAST_DOLLAR -> 5u8,
                                         _ -> 6u8
                                     };
-                                    let fv: @mutable [|st|::Frame] = |dyn|::as_mut_slice::<|st|::Frame>(@mutable stack.frames);
+                                    let fv: @mutable [|st|::Frame] = |dynamic_buffer|::as_mut_slice::<|st|::Frame>(@mutable stack.frames);
                                     fv[depth] = |st|::Frame::SimplePrefix {
                                         tag: simple_tag,
                                         source_id: source_id,
-                                        span_start: tok_start_u32,
-                                        span_end: tok_end_u32
+                                        span_start: token_start_u32,
+                                        span_end: token_end_u32
                                     };
                                     fast_operand(
                                         source,
@@ -871,7 +871,7 @@ machine fast_operand(
                             match !|st|::ensure_frame_slot(stack, depth) {
                                 true -> |st|::FAST_INCOMPLETE,
                                 false -> {
-                                    let fv: @mutable [|st|::Frame] = |dyn|::as_mut_slice::<|st|::Frame>(@mutable stack.frames);
+                                    let fv: @mutable [|st|::Frame] = |dynamic_buffer|::as_mut_slice::<|st|::Frame>(@mutable stack.frames);
                                     fv[depth] = |st|::Frame::Group;
                                     fast_operand(
                                         source,
@@ -899,29 +899,29 @@ machine fast_operand(
                             match |input|::take_string_bytes(stream, cursor) {
                                 |input|::StringResult::Refused { .. } -> |st|::FAST_INCOMPLETE,
                                 |input|::StringResult::Taken { byte_start, byte_end, rest } -> {
-                                    let expr_slot: u64 = table.count;
-                                    match expr_slot < |values|::EXPRESSION_SLOT_LIMIT && |values|::ensure_expression_slot(table, expr_slot) {
+                                    let expression_slot: u64 = table.count;
+                                    match expression_slot < |values|::EXPRESSION_SLOT_LIMIT && |values|::ensure_expression_slot(table, expression_slot) {
                                         false -> |st|::FAST_INCOMPLETE,
                                         true -> {
                                             |values|::expr_nodes_set(
                                                 table,
-                                                expr_slot,
+                                                expression_slot,
                                                 |values|::ExpressionNode::String { byte_start: byte_start, byte_end: byte_end }
                                             );
                                             |values|::expr_spans_set(
                                                 table,
-                                                expr_slot,
-                                                |rel|::SyntaxSourceSpan {
+                                                expression_slot,
+                                                |relocation|::SyntaxSourceSpan {
                                                     source_id: source_id as u32,
-                                                    span: |rel|::SyntaxSpan { start: tok_start_u32 as u32, end: tok_end_u32 as u32 }
+                                                    span: |relocation|::SyntaxSpan { start: token_start_u32 as u32, end: token_end_u32 as u32 }
                                                 }
                                             );
-                                            table.count = expr_slot + 1u64;
-                                            let handle: |rel|::PageHandle = |rel|::PageHandle {
-                                                arena_index: (expr_slot + 1u64) as u32,
+                                            table.count = expression_slot + 1u64;
+                                            let handle: |relocation|::PageHandle = |relocation|::PageHandle {
+                                                arena_index: (expression_slot + 1u64) as u32,
                                                 generation: generation
                                             };
-                                            let next_pos: u64 = match rest.pos <= limit {
+                                            let next_position: u64 = match rest.pos <= limit {
                                                 true -> (rest.pos as u64),
                                                 false -> limit
                                             };
@@ -938,7 +938,7 @@ machine fast_operand(
                                                 types,
                                                 stack,
                                                 handle,
-                                                next_pos,
+                                                next_position,
                                                 depth,
                                                 remaining - 1u64
                                             )
@@ -949,13 +949,13 @@ machine fast_operand(
                         },
                         // Fast path 8: `match` and `[...]` heads.
                         code == |tokens|::KEYWORD_BASE + |keywords|::KW_MATCH -> {
-                            let first_pos: u64 = |st|::fast_next_pos_slice(kinds, position, limit);
-                            let first_code: u8 = match first_pos < limit {
-                                true -> kinds[first_pos],
+                            let first_position: u64 = |st|::fast_next_pos_slice(kinds, position, limit);
+                            let first_code: u8 = match first_position < limit {
+                                true -> kinds[first_position],
                                 false -> |tokens|::TAG_INVALID
                             };
-                            match first_pos < limit && first_code != |input|::PUNCT_LEFT_PAREN && first_code != |input|::PUNCT_LEFT_BRACE && depth < 18446744073709551615u64
-                                    && |st|::ensure_match_slot(stack, depth) {
+                            match first_position < limit && first_code != |input|::PUNCT_LEFT_PAREN && first_code != |input|::PUNCT_LEFT_BRACE
+                                    && depth < 18446744073709551615u64 && |st|::ensure_match_slot(stack, depth) {
                                 true -> {
                                     match |st|::set_match_frame(
                                             @mutable stack.match_frames,
@@ -982,7 +982,7 @@ machine fast_operand(
                                                 table,
                                                 types,
                                                 stack,
-                                                first_pos,
+                                                first_position,
                                                 depth + 1u64,
                                                 remaining - 1u64
                                             )
@@ -1081,7 +1081,7 @@ machine fast_value(
     table: @mutable |values|::ExpressionTable,
     types: @mutable |types|::TypeReferenceTable,
     stack: @mutable |st|::ExpressionStack,
-    handle: |rel|::PageHandle,
+    handle: |relocation|::PageHandle,
     position: u64,
     depth: u64,
     remaining: u64
@@ -1106,58 +1106,60 @@ machine fast_value(
                         },
                         false -> {}
                     };
-                    let member_pos: u64 = |st|::fast_next_pos_slice(kinds, position, limit);
-                    let member_code: u8 = match member_pos < limit {
-                        true -> kinds[member_pos],
+                    let member_position: u64 = |st|::fast_next_pos_slice(kinds, position, limit);
+                    let member_code: u8 = match member_position < limit {
+                        true -> kinds[member_position],
                         false -> |tokens|::TAG_INVALID
                     };
-                    match member_pos < limit && member_code == |tokens|::KIND_IDENTIFIER && position < limit {
+                    match member_position < limit && member_code == |tokens|::KIND_IDENTIFIER && position < limit {
                         true -> {
-                            let after_member: u64 = |st|::fast_next_pos_slice(kinds, member_pos, limit);
+                            let after_member: u64 = |st|::fast_next_pos_slice(kinds, member_position, limit);
                             let after_code: u8 = match after_member < limit {
                                 true -> kinds[after_member],
                                 false -> |tokens|::TAG_INVALID
                             };
                             match after_code != |input|::PUNCT_COLON_COLON {
                                 true -> {
-                                    let expr_slot: u64 = table.count;
+                                    let expression_slot: u64 = table.count;
                                     let member_slot: u32 = table.member_count;
-                                    match expr_slot < |values|::EXPRESSION_SLOT_LIMIT && |values|::ensure_expression_slot(table, expr_slot) && table.member_expressions.length <= 4294967294u64
-                                            && |page_growth|::ensure_slot::<|values|::TableMemberExpression>(@mutable table.member_expressions, member_slot)
-                                            && member_slot < 4294967295u32 && expr_slot < 4294967295u64 {
+                                    match expression_slot < |values|::EXPRESSION_SLOT_LIMIT && |values|::ensure_expression_slot(table, expression_slot)
+                                            && table.member_expressions.length <= 4294967294u64 && |page_growth|::ensure_slot::<|values|::TableMemberExpression>(
+                                            @mutable table.member_expressions,
+                                            member_slot
+                                        ) && member_slot < 4294967295u32 && expression_slot < 4294967295u64 {
                                         false -> |st|::FAST_INCOMPLETE,
                                         true -> {
                                             let dot_start: u32 = starts[position];
-                                            let m_start: u32 = starts[member_pos];
-                                            let m_end: u32 = starts[member_pos + 1u64];
-                                            let member_loc: |rel|::SyntaxSourceSpan = |rel|::SyntaxSourceSpan {
+                                            let m_start: u32 = starts[member_position];
+                                            let m_end: u32 = starts[member_position + 1u64];
+                                            let member_span: |relocation|::SyntaxSourceSpan = |relocation|::SyntaxSourceSpan {
                                                 source_id: source_id as u32,
-                                                span: |rel|::SyntaxSpan { start: m_start, end: m_end }
+                                                span: |relocation|::SyntaxSpan { start: m_start, end: m_end }
                                             };
-                                            let mem_view: @mutable [|values|::TableMemberExpression] = |dyn|::as_mut_slice::<|values|::TableMemberExpression>(@mutable table.member_expressions);
-                                            match (member_slot as u64) < mem_view.length && expr_slot < |values|::EXPRESSION_SLOT_LIMIT {
+                                            let mem_view: @mutable [|values|::TableMemberExpression] = |dynamic_buffer|::as_mut_slice::<|values|::TableMemberExpression>(@mutable table.member_expressions);
+                                            match (member_slot as u64) < mem_view.length && expression_slot < |values|::EXPRESSION_SLOT_LIMIT {
                                                 false -> |st|::FAST_INCOMPLETE,
                                                 true -> {
                                                     mem_view[member_slot as u64] = |values|::TableMemberExpression {
                                                         receiver: handle,
-                                                        access_source_span: |rel|::SyntaxSourceSpan {
+                                                        access_source_span: |relocation|::SyntaxSourceSpan {
                                                             source_id: source_id as u32,
-                                                            span: |rel|::SyntaxSpan { start: dot_start, end: m_end }
+                                                            span: |relocation|::SyntaxSpan { start: dot_start, end: m_end }
                                                         },
                                                         member: |identifiers|::Identifier {
                                                             kind: |identifiers|::IDENT_KIND_SOURCE_BACKED,
                                                             source_gen: handle.generation,
-                                                            source_span: member_loc,
+                                                            source_span: member_span,
                                                             ..
                                                         },
                                                         ..
                                                     };
                                                     table.member_count = member_slot + 1u32;
-                                                    |values|::expr_nodes_set(table, expr_slot, |values|::ExpressionNode::Member { slot: member_slot });
-                                                    |values|::expr_spans_set(table, expr_slot, member_loc);
-                                                    table.count = expr_slot + 1u64;
-                                                    let member_handle: |rel|::PageHandle = |rel|::PageHandle {
-                                                        arena_index: (expr_slot + 1u64) as u32,
+                                                    |values|::expr_nodes_set(table, expression_slot, |values|::ExpressionNode::Member { slot: member_slot });
+                                                    |values|::expr_spans_set(table, expression_slot, member_span);
+                                                    table.count = expression_slot + 1u64;
+                                                    let member_handle: |relocation|::PageHandle = |relocation|::PageHandle {
+                                                        arena_index: (expression_slot + 1u64) as u32,
                                                         generation: handle.generation
                                                     };
                                                     match depth == stack.base && remaining > 1u64 && stack.matches.bound == 0u64 && |operators|::DELIMITER_BY_CODE[after_code as u64] != 0u8 {
@@ -1191,7 +1193,18 @@ machine fast_value(
                                     }
                                 },
                                 false -> {
-                                    let m_status: u8 = |fop|::fast_member_leaf(source, stream, kinds, starts, limit, source_id, table, stack, handle, position);
+                                    let m_status: u8 = |fast_operands|::fast_member_leaf(
+                                        source,
+                                        stream,
+                                        kinds,
+                                        starts,
+                                        limit,
+                                        source_id,
+                                        table,
+                                        stack,
+                                        handle,
+                                        position
+                                    );
                                     match {
                                         m_status == |st|::FAST_LEAF_VALUE && stack.fast_pos <= limit ->
                                             fast_value(
@@ -1219,7 +1232,18 @@ machine fast_value(
                             }
                         },
                         false -> {
-                            let m_status: u8 = |fop|::fast_member_leaf(source, stream, kinds, starts, limit, source_id, table, stack, handle, position);
+                            let m_status: u8 = |fast_operands|::fast_member_leaf(
+                                source,
+                                stream,
+                                kinds,
+                                starts,
+                                limit,
+                                source_id,
+                                table,
+                                stack,
+                                handle,
+                                position
+                            );
                             match {
                                 m_status == |st|::FAST_LEAF_VALUE && stack.fast_pos <= limit ->
                                     fast_value(
@@ -1248,10 +1272,10 @@ machine fast_value(
                 },
                 // Fast path B: call arguments `callee(...)`.
                 code == |input|::PUNCT_LEFT_PAREN -> {
-                    let arg_base: u64 = stack.lists.pending_count;
-                    let first_arg: u64 = |st|::fast_next_pos_slice(kinds, position, limit);
-                    let first_code: u8 = match first_arg < limit {
-                        true -> kinds[first_arg],
+                    let argument_base: u64 = stack.lists.pending_count;
+                    let first_argument: u64 = |st|::fast_next_pos_slice(kinds, position, limit);
+                    let first_code: u8 = match first_argument < limit {
+                        true -> kinds[first_argument],
                         false -> |tokens|::TAG_INVALID
                     };
                     match {
@@ -1259,8 +1283,8 @@ machine fast_value(
                             match !|st|::ensure_frame_slot(stack, depth) {
                                 true -> |st|::FAST_INCOMPLETE,
                                 false -> {
-                                    let fv: @mutable [|st|::Frame] = |dyn|::as_mut_slice::<|st|::Frame>(@mutable stack.frames);
-                                    fv[depth] = |st|::Frame::SimpleCall { callee: handle, value_base: arg_base };
+                                    let fv: @mutable [|st|::Frame] = |dynamic_buffer|::as_mut_slice::<|st|::Frame>(@mutable stack.frames);
+                                    fv[depth] = |st|::Frame::SimpleCall { callee: handle, value_base: argument_base };
                                     fast_operand(
                                         source,
                                         stream,
@@ -1273,28 +1297,34 @@ machine fast_value(
                                         table,
                                         types,
                                         stack,
-                                        first_arg,
+                                        first_argument,
                                         depth + 1u64,
                                         remaining - 1u64
                                     )
                                 }
                             }
                         },
-                        first_code == |input|::PUNCT_RIGHT_PAREN && depth < |dyn|::len::<u32>(@stack.starts) && first_arg < limit -> {
-                            let stack_starts: @[u32] = |dyn|::as_slice::<u32>(@stack.starts);
+                        first_code == |input|::PUNCT_RIGHT_PAREN && depth < |dynamic_buffer|::len::<u32>(@stack.starts) && first_argument < limit -> {
+                            let stack_starts: @[u32] = |dynamic_buffer|::as_slice::<u32>(@stack.starts);
                             let call_start: u32 = stack_starts[depth];
-                            let call_location: |rel|::SyntaxSourceSpan = |rel|::SyntaxSourceSpan {
+                            let call_location: |relocation|::SyntaxSourceSpan = |relocation|::SyntaxSourceSpan {
                                 source_id: source_id as u32,
-                                span: |rel|::SyntaxSpan { start: call_start, end: starts[first_arg + 1u64] }
+                                span: |relocation|::SyntaxSpan { start: call_start, end: starts[first_argument + 1u64] }
                             };
-                            let built: |rel|::PageHandle = |st|::fast_emit_plain_call(source, table, handle, |rel|::PageHandleSpan { .. }, call_location);
+                            let built: |relocation|::PageHandle = |st|::fast_emit_plain_call(
+                                source,
+                                table,
+                                handle,
+                                |relocation|::PageHandleSpan { .. },
+                                call_location
+                            );
                             match {
                                 built.arena_index == 0u32 && |calls|::is_applied_name(table, handle) -> {
                                     stack.fast_error = |st|::ExpressionError::NonCallableDescription {
                                         start: call_location.span.start,
                                         end: call_location.span.end
                                     };
-                                    stack.fast_pos = first_arg;
+                                    stack.fast_pos = first_argument;
                                     |st|::FAST_REFUSED
                                 },
                                 built.arena_index == 0u32 -> |st|::FAST_INCOMPLETE,
@@ -1318,7 +1348,7 @@ machine fast_value(
                                         types,
                                         stack,
                                         built,
-                                        |st|::fast_next_pos_slice(kinds, first_arg, limit),
+                                        |st|::fast_next_pos_slice(kinds, first_argument, limit),
                                         depth,
                                         remaining - 1u64
                                     )
@@ -1326,9 +1356,9 @@ machine fast_value(
                             }
                         },
                         _ -> {
-                            mutable arg_cursor: |input|::ParserCursor = stack.fast_cursor;
-                            arg_cursor.pos = (first_arg) as u32;
-                            stack.handoff = |suf|::finish_arguments(
+                            mutable argument_cursor: |input|::ParserCursor = stack.fast_cursor;
+                            argument_cursor.pos = (first_argument) as u32;
+                            stack.handoff = |suffixes_and_calls|::finish_arguments(
                                 source,
                                 stream,
                                 table,
@@ -1336,8 +1366,8 @@ machine fast_value(
                                 depth,
                                 |st|::ArgumentsPurpose::Call { callee: handle },
                                 |generic|::StaticCallArguments { .. },
-                                arg_base,
-                                arg_cursor
+                                argument_base,
+                                argument_cursor
                             );
                             fast_dispatch_step(
                                 source,
@@ -1374,7 +1404,7 @@ machine fast_value(
                             match position < limit && depth < 18446744073709551615u64 && |st|::ensure_frame_slot(stack, depth) {
                                 false -> |st|::FAST_INCOMPLETE,
                                 true -> {
-                                    let fv: @mutable [|st|::Frame] = |dyn|::as_mut_slice::<|st|::Frame>(@mutable stack.frames);
+                                    let fv: @mutable [|st|::Frame] = |dynamic_buffer|::as_mut_slice::<|st|::Frame>(@mutable stack.frames);
                                     match depth < fv.length {
                                         false -> |st|::FAST_INCOMPLETE,
                                         true -> {
@@ -1410,7 +1440,7 @@ machine fast_value(
                         false -> {
                             mutable open_cursor: |input|::ParserCursor = stack.fast_cursor;
                             open_cursor.pos = (position) as u32;
-                            stack.handoff = |suf|::begin_index(stream, table, stack, depth, handle, open_cursor);
+                            stack.handoff = |suffixes_and_calls|::begin_index(stream, table, stack, depth, handle, open_cursor);
                             fast_dispatch_step(
                                 source,
                                 stream,
@@ -1436,7 +1466,20 @@ machine fast_value(
                         },
                         false -> {}
                     };
-                    let c_status: u8 = |fop|::fast_cast_leaf(source, stream, kinds, starts, limit, source_id, table, types, stack, handle, position, depth);
+                    let c_status: u8 = |fast_operands|::fast_cast_leaf(
+                        source,
+                        stream,
+                        kinds,
+                        starts,
+                        limit,
+                        source_id,
+                        table,
+                        types,
+                        stack,
+                        handle,
+                        position,
+                        depth
+                    );
                     match {
                         c_status == |st|::FAST_LEAF_VALUE && stack.fast_pos <= limit ->
                             fast_value(
@@ -1488,7 +1531,7 @@ machine fast_value(
                         }
                     },
                 code == |input|::PUNCT_COLON_COLON && position < limit && fast_has_generic_arguments(stream, kinds, starts, position, limit) -> {
-                    let g_status: u8 = |fop|::fast_single_type_arg_call_leaf(
+                    let g_status: u8 = |fast_operands|::fast_single_type_arg_call_leaf(
                         source,
                         kinds,
                         starts,
@@ -1532,7 +1575,7 @@ machine fast_value(
                                 table,
                                 handle
                             );
-                            stack.handoff = |suf|::finish_static_arguments(
+                            stack.handoff = |suffixes_and_calls|::finish_static_arguments(
                                 source,
                                 stream,
                                 generation,
@@ -1565,7 +1608,7 @@ machine fast_value(
                 _ -> {
                     match stack.matches.bound > 0u64 && !(stack.goal in |st|::Goal::ConstInteger) {
                         true -> {
-                            let frames_view: @[|st|::Frame] = |dyn|::as_slice::<|st|::Frame>(@stack.frames);
+                            let frames_view: @[|st|::Frame] = |dynamic_buffer|::as_slice::<|st|::Frame>(@stack.frames);
                             let grouped: bool8 = code == |input|::PUNCT_RIGHT_PAREN && depth > stack.base && depth <= frames_view.length && (frames_view[depth - 1u64] in |st|::Frame::Group);
                             match !grouped {
                                 true -> {
@@ -1589,9 +1632,13 @@ machine fast_value(
                             let next_infix: |operators|::Infix = |operators|::infix_for_code(code);
                             match next_infix.policy != |domain|::ARITH_EXACT && constant_position {
                                 true -> {
-                                    let op_start: u32 = starts[position];
-                                    let op_end: u32 = starts[position + 1u64];
-                                    stack.fast_error = |st|::ExpressionError::ConstantPolicy { start: op_start, end: op_end, spelling_end: op_end };
+                                    let operator_start: u32 = starts[position];
+                                    let operator_end: u32 = starts[position + 1u64];
+                                    stack.fast_error = |st|::ExpressionError::ConstantPolicy {
+                                        start: operator_start,
+                                        end: operator_end,
+                                        spelling_end: operator_end
+                                    };
                                     stack.fast_pos = position;
                                     |st|::FAST_REFUSED
                                 },
@@ -1599,7 +1646,7 @@ machine fast_value(
                                     match position < limit && depth < 18446744073709551615u64 && |st|::ensure_frame_slot(stack, depth) {
                                         false -> |st|::FAST_INCOMPLETE,
                                         true -> {
-                                            let fv: @mutable [|st|::Frame] = |dyn|::as_mut_slice::<|st|::Frame>(@mutable stack.frames);
+                                            let fv: @mutable [|st|::Frame] = |dynamic_buffer|::as_mut_slice::<|st|::Frame>(@mutable stack.frames);
                                             match depth < fv.length {
                                                 false -> |st|::FAST_INCOMPLETE,
                                                 true -> {
@@ -1633,8 +1680,8 @@ machine fast_value(
                                 }
                             }
                         },
-                        depth > stack.base && depth <= |dyn|::len::<|st|::Frame>(@stack.frames) -> {
-                            let enc_status: u8 = |ffr|::fast_enclosed_frame_leaf(
+                        depth > stack.base && depth <= |dynamic_buffer|::len::<|st|::Frame>(@stack.frames) -> {
+                            let enc_status: u8 = |fast_frames|::fast_enclosed_frame_leaf(
                                 source,
                                 stream,
                                 kinds,
@@ -1670,7 +1717,7 @@ machine fast_value(
                                         depth - 1u64,
                                         remaining - 1u64
                                     ),
-                                enc_status == |st|::FAST_LEAF_OPERAND && stack.fast_pos <= limit && depth < |dyn|::len::<|st|::Frame>(@stack.frames) ->
+                                enc_status == |st|::FAST_LEAF_OPERAND && stack.fast_pos <= limit && depth < |dynamic_buffer|::len::<|st|::Frame>(@stack.frames) ->
                                     fast_operand(
                                         source,
                                         stream,
@@ -1710,13 +1757,13 @@ machine fast_value(
                                 enc_status == |st|::FAST_LEAF_FALLBACK_ARGS -> {
                                     mutable after_cursor: |input|::ParserCursor = stack.fast_cursor;
                                     after_cursor.pos = |input|::bounded_pos(stack.fast_pos);
-                                    let fb_step: |st|::Step = match depth <= |dyn|::len::<|st|::Frame>(@stack.frames) {
+                                    let fb_step: |st|::Step = match depth <= |dynamic_buffer|::len::<|st|::Frame>(@stack.frames) {
                                         false -> |st|::Step::Stop { result: |st|::ExpressionResult::Incomplete },
                                         true -> {
-                                            let frame_copy: |st|::Frame = |dyn|::as_slice::<|st|::Frame>(@stack.frames)[depth - 1u64];
+                                            let frame_copy: |st|::Frame = |dynamic_buffer|::as_slice::<|st|::Frame>(@stack.frames)[depth - 1u64];
                                             match frame_copy {
                                                 |st|::Frame::SimpleCall { callee, value_base } ->
-                                                    |suf|::finish_arguments(
+                                                    |suffixes_and_calls|::finish_arguments(
                                                         source,
                                                         stream,
                                                         table,
@@ -1728,11 +1775,11 @@ machine fast_value(
                                                         after_cursor
                                                     ),
                                                 _ ->
-                                                    match depth <= |dyn|::len::<|st|::CallFrame>(@stack.call_frames) {
+                                                    match depth <= |dynamic_buffer|::len::<|st|::CallFrame>(@stack.call_frames) {
                                                         false -> |st|::Step::Stop { result: |st|::ExpressionResult::Incomplete },
                                                         true -> {
-                                                            let call_frame: |st|::CallFrame = |dyn|::as_slice::<|st|::CallFrame>(@stack.call_frames)[depth - 1u64];
-                                                            |suf|::finish_arguments(
+                                                            let call_frame: |st|::CallFrame = |dynamic_buffer|::as_slice::<|st|::CallFrame>(@stack.call_frames)[depth - 1u64];
+                                                            |suffixes_and_calls|::finish_arguments(
                                                                 source,
                                                                 stream,
                                                                 table,
@@ -1765,7 +1812,7 @@ machine fast_value(
                                     )
                                 },
                                 enc_status == |st|::FAST_LEAF_FALLBACK_STRUCT -> {
-                                    let sfs_view: @[|constructors|::StructLiteralFrame] = |dyn|::as_slice::<|constructors|::StructLiteralFrame>(@stack.struct_frames);
+                                    let sfs_view: @[|constructors|::StructLiteralFrame] = |dynamic_buffer|::as_slice::<|constructors|::StructLiteralFrame>(@stack.struct_frames);
                                     match depth <= sfs_view.length {
                                         false -> |st|::FAST_INCOMPLETE,
                                         true -> {
@@ -1800,7 +1847,7 @@ machine fast_value(
                                     }
                                 },
                                 enc_status == |st|::FAST_LEAF_FALLBACK_MATCH -> {
-                                    let mfs_view: @[|arms|::Frame] = |dyn|::as_slice::<|arms|::Frame>(@stack.match_frames);
+                                    let mfs_view: @[|arms|::Frame] = |dynamic_buffer|::as_slice::<|arms|::Frame>(@stack.match_frames);
                                     match depth <= mfs_view.length {
                                         false -> |st|::FAST_INCOMPLETE,
                                         true -> {
@@ -1837,7 +1884,7 @@ machine fast_value(
                                 _ -> {
                                     mutable rest_cursor: |input|::ParserCursor = stack.fast_cursor;
                                     rest_cursor.pos = (position) as u32;
-                                    stack.handoff = |suf|::chain_operand(source, stream, generation, table, stack, depth, handle, rest_cursor);
+                                    stack.handoff = |suffixes_and_calls|::chain_operand(source, stream, generation, table, stack, depth, handle, rest_cursor);
                                     fast_dispatch_step(
                                         source,
                                         stream,
@@ -1858,7 +1905,7 @@ machine fast_value(
                         _ -> {
                             mutable rest_cursor: |input|::ParserCursor = stack.fast_cursor;
                             rest_cursor.pos = (position) as u32;
-                            stack.handoff = |suf|::chain_operand(source, stream, generation, table, stack, depth, handle, rest_cursor);
+                            stack.handoff = |suffixes_and_calls|::chain_operand(source, stream, generation, table, stack, depth, handle, rest_cursor);
                             fast_dispatch_step(
                                 source,
                                 stream,
@@ -1913,7 +1960,7 @@ public machine run_until_handoff(
                     };
                     stack.fast_cursor = cursor;
                     stack.fast_cursor.end = (limit) as u32;
-                    let start_pos: u64 = match cursor.pos <= limit {
+                    let start_position: u64 = match cursor.pos <= limit {
                         true -> (cursor.pos as u64),
                         false -> limit
                     };
@@ -1934,7 +1981,7 @@ public machine run_until_handoff(
                                 table,
                                 types,
                                 stack,
-                                start_pos,
+                                start_position,
                                 depth,
                                 remaining - 1u64
                             )
@@ -1959,7 +2006,7 @@ public machine run_until_handoff(
                             };
                             stack.fast_cursor = rest;
                             stack.fast_cursor.end = (limit) as u32;
-                            let start_pos: u64 = match rest.pos <= limit {
+                            let start_position: u64 = match rest.pos <= limit {
                                 true -> (rest.pos as u64),
                                 false -> limit
                             };
@@ -1981,7 +2028,7 @@ public machine run_until_handoff(
                                         types,
                                         stack,
                                         handle,
-                                        start_pos,
+                                        start_position,
                                         depth,
                                         remaining - 1u64
                                     )
@@ -2025,7 +2072,7 @@ public machine run_until_handoff(
                                                 table,
                                                 types,
                                                 stack,
-                                                |suf|::chain_operand(source, stream, generation, table, stack, depth, value, rest),
+                                                |suffixes_and_calls|::chain_operand(source, stream, generation, table, stack, depth, value, rest),
                                                 remaining - 1u64
                                             )
                                     }
@@ -2080,7 +2127,7 @@ public machine advance(
                     let next: |operators|::Operator = |operators|::next_operator(stream, rest);
                     match |operators|::is_arithmetic(next.infix) {
                         true -> |st|::Step::Stop { result: |st|::ExpressionResult::Incomplete },
-                        false -> |suf|::chain_operand(source, stream, generation, table, stack, depth, value, rest)
+                        false -> |suffixes_and_calls|::chain_operand(source, stream, generation, table, stack, depth, value, rest)
                     }
                 },
                 |membership|::Action::Full -> |st|::Step::Stop { result: |st|::ExpressionResult::Incomplete },
@@ -2096,7 +2143,7 @@ public machine advance(
             let depth: u64 = operand_depth;
             match |st|::ensure_start_slot(stack, depth) {
                 true -> {
-                    let stack_starts: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable stack.starts);
+                    let stack_starts: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable stack.starts);
                     match depth < stack_starts.length {
                         true -> {
                             stack_starts[depth] = |tokens|::stream_span(stream, (cursor.pos as u64)).start as u32;
@@ -2131,7 +2178,7 @@ public machine advance(
                     // name. An enclosing group will return the operand again.
                     match stack.matches.bound > 0 && !pattern && !has_arguments && code != |input|::PUNCT_LEFT_PAREN && !(stack.goal in |st|::Goal::ConstInteger) {
                         true -> {
-                            let frames_view: @[|st|::Frame] = |dyn|::as_slice::<|st|::Frame>(@stack.frames);
+                            let frames_view: @[|st|::Frame] = |dynamic_buffer|::as_slice::<|st|::Frame>(@stack.frames);
                             let grouped: bool8 = code == |input|::PUNCT_RIGHT_PAREN && depth > stack.base && depth <= frames_view.length && (frames_view[depth - 1] in |st|::Frame::Group);
                             match !grouped {
                                 true -> {
@@ -2155,7 +2202,7 @@ public machine advance(
                                 table,
                                 handle
                             );
-                            |suf|::finish_static_arguments(
+                            |suffixes_and_calls|::finish_static_arguments(
                                 source,
                                 stream,
                                 generation,
@@ -2169,7 +2216,7 @@ public machine advance(
                             )
                         },
                         code == |input|::PUNCT_LEFT_PAREN ->
-                            |suf|::begin_arguments(
+                            |suffixes_and_calls|::begin_arguments(
                                 source,
                                 stream,
                                 table,
@@ -2179,7 +2226,7 @@ public machine advance(
                                 |generic|::StaticCallArguments { .. },
                                 rest
                             ),
-                        code == |input|::PUNCT_LEFT_BRACKET -> |suf|::begin_index(stream, table, stack, depth, handle, rest),
+                        code == |input|::PUNCT_LEFT_BRACKET -> |suffixes_and_calls|::begin_index(stream, table, stack, depth, handle, rest),
                         code == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_DOT ->
                             |st|::Step::Value {
                                 result: |st|::member(source, stream, table, handle, rest),
@@ -2187,7 +2234,7 @@ public machine advance(
                             },
                         code == |tokens|::KEYWORD_BASE + |keywords|::KW_AS && |st|::prefixes_complete(stack, depth) ->
                             |st|::Step::Cast { value: handle, cursor: rest, depth: depth },
-                        _ -> |suf|::chain_operand(source, stream, generation, table, stack, depth, handle, rest)
+                        _ -> |suffixes_and_calls|::chain_operand(source, stream, generation, table, stack, depth, handle, rest)
                     };
                     next
                 },
@@ -2208,19 +2255,19 @@ public machine resume_match_fast(
     types: @mutable |types|::TypeReferenceTable,
     stack: @mutable |st|::ExpressionStack,
     root: u64,
-    block: |rel|::PageHandle,
+    block: |relocation|::PageHandle,
     rest: |input|::ParserCursor
 ) -> u8 {
     let depth: u64 = stack.base;
-    let is_match: bool8 = match root < depth && depth <= |dyn|::len::<|st|::Frame>(@stack.frames) {
+    let is_match: bool8 = match root < depth && depth <= |dynamic_buffer|::len::<|st|::Frame>(@stack.frames) {
         false -> false,
-        true -> |dyn|::as_slice::<|st|::Frame>(@stack.frames)[depth - 1u64] in |st|::Frame::Match
+        true -> |dynamic_buffer|::as_slice::<|st|::Frame>(@stack.frames)[depth - 1u64] in |st|::Frame::Match
     };
-    let outcome: u8 = match is_match && depth <= |dyn|::len::<|arms|::Frame>(@stack.match_frames) && depth <= |dyn|::len::<|values|::TableDestructurePattern>(@stack.match_decompositions) {
+    let outcome: u8 = match is_match && depth <= |dynamic_buffer|::len::<|arms|::Frame>(@stack.match_frames) && depth <= |dynamic_buffer|::len::<|values|::TableDestructurePattern>(@stack.match_decompositions) {
         false -> |st|::FAST_INCOMPLETE,
         true -> {
-            let m_frame: |arms|::Frame = |dyn|::as_slice::<|arms|::Frame>(@stack.match_frames)[depth - 1u64];
-            let decomp: |values|::TableDestructurePattern = |dyn|::as_slice::<|values|::TableDestructurePattern>(@stack.match_decompositions)[depth - 1u64];
+            let m_frame: |arms|::Frame = |dynamic_buffer|::as_slice::<|arms|::Frame>(@stack.match_frames)[depth - 1u64];
+            let decomp: |values|::TableDestructurePattern = |dynamic_buffer|::as_slice::<|values|::TableDestructurePattern>(@stack.match_decompositions)[depth - 1u64];
             stack.base = root;
             let limit: u64 = match stream.token_len <= |tokens|::COMPACT_MAX_TOKENS {
                 true ->
@@ -2236,7 +2283,7 @@ public machine resume_match_fast(
             };
             stack.fast_cursor = rest;
             stack.fast_cursor.end = (limit) as u32;
-            let start_pos: u64 = match rest.pos <= limit {
+            let start_position: u64 = match rest.pos <= limit {
                 true -> (rest.pos as u64),
                 false -> limit
             };
@@ -2245,61 +2292,64 @@ public machine resume_match_fast(
             match limit <= kinds.length && limit < starts.length {
                 false -> |st|::FAST_INCOMPLETE,
                 true -> {
-                    let code: u8 = match start_pos < limit {
-                        true -> kinds[start_pos],
+                    let code: u8 = match start_position < limit {
+                        true -> kinds[start_position],
                         false -> |tokens|::TAG_INVALID
                     };
                     match m_frame.phase in |arms|::Phase::Value {
                         true -> {
-                            let after_pos: u64 = match code == |input|::PUNCT_COMMA {
-                                true -> |st|::fast_next_pos_slice(kinds, start_pos, limit),
-                                false -> start_pos
+                            let after_position: u64 = match code == |input|::PUNCT_COMMA {
+                                true -> |st|::fast_next_pos_slice(kinds, start_position, limit),
+                                false -> start_position
                             };
-                            let after_code: u8 = match after_pos < limit {
-                                true -> kinds[after_pos],
+                            let after_code: u8 = match after_position < limit {
+                                true -> kinds[after_position],
                                 false -> |tokens|::TAG_INVALID
                             };
                             match {
                                 code != |input|::PUNCT_COMMA && code != |input|::PUNCT_RIGHT_BRACE -> {
                                     stack.fast_error = |st|::ExpressionError::ArmComma;
-                                    stack.fast_pos = start_pos;
+                                    stack.fast_pos = start_position;
                                     |st|::FAST_REFUSED
                                 },
                                 after_code == |input|::PUNCT_COMMA -> {
                                     stack.fast_error = |st|::ExpressionError::ExtraArmComma;
-                                    stack.fast_pos = after_pos;
+                                    stack.fast_pos = after_position;
                                     |st|::FAST_REFUSED
                                 },
                                 !|arms|::push(stream, table, @mutable stack.matches, @m_frame, @decomp, block, rest) -> |st|::FAST_INCOMPLETE,
-                                after_code == |input|::PUNCT_RIGHT_BRACE && after_pos < limit && m_frame.arm_base != table.pending_arms -> {
-                                    let rows: |rel|::PageHandleSpan = |arms|::publish(table, m_frame.arm_base, generation);
-                                    let expr_slot: u64 = table.count;
-                                    match rows.count > 0u32 && expr_slot < |values|::EXPRESSION_SLOT_LIMIT && |values|::ensure_expression_slot(table, expr_slot) {
+                                after_code == |input|::PUNCT_RIGHT_BRACE && after_position < limit && m_frame.arm_base != table.pending_arms -> {
+                                    let rows: |relocation|::PageHandleSpan = |arms|::publish(table, m_frame.arm_base, generation);
+                                    let expression_slot: u64 = table.count;
+                                    match rows.count > 0u32 && expression_slot < |values|::EXPRESSION_SLOT_LIMIT && |values|::ensure_expression_slot(
+                                            table,
+                                            expression_slot
+                                        ) {
                                         false -> |st|::FAST_INCOMPLETE,
                                         true -> {
                                             let open_start: u64 = match m_frame.match_start_token < limit {
                                                 true -> starts[m_frame.match_start_token] as u64,
                                                 false -> 0u64
                                             };
-                                            let close_end: u64 = starts[after_pos + 1u64] as u64;
+                                            let close_end: u64 = starts[after_position + 1u64] as u64;
                                             |values|::expr_nodes_set(
                                                 table,
-                                                expr_slot,
+                                                expression_slot,
                                                 |values|::ExpressionNode::Match {
                                                     value: |values|::TableMatchExpression { subjects: m_frame.subjects, arms: rows }
                                                 }
                                             );
                                             |values|::expr_spans_set(
                                                 table,
-                                                expr_slot,
-                                                |rel|::SyntaxSourceSpan {
+                                                expression_slot,
+                                                |relocation|::SyntaxSourceSpan {
                                                     source_id: rest.source_id as u32,
-                                                    span: |rel|::SyntaxSpan { start: open_start as u32, end: close_end as u32 }
+                                                    span: |relocation|::SyntaxSpan { start: open_start as u32, end: close_end as u32 }
                                                 }
                                             );
-                                            table.count = expr_slot + 1u64;
-                                            let match_handle: |rel|::PageHandle = |rel|::PageHandle {
-                                                arena_index: (expr_slot + 1u64) as u32,
+                                            table.count = expression_slot + 1u64;
+                                            let match_handle: |relocation|::PageHandle = |relocation|::PageHandle {
+                                                arena_index: (expression_slot + 1u64) as u32,
                                                 generation: generation
                                             };
                                             fast_value(
@@ -2315,7 +2365,7 @@ public machine resume_match_fast(
                                                 types,
                                                 stack,
                                                 match_handle,
-                                                |st|::fast_next_pos_slice(kinds, after_pos, limit),
+                                                |st|::fast_next_pos_slice(kinds, after_position, limit),
                                                 depth - 1u64,
                                                 8u64 * |tokens|::COMPACT_MAX_TOKENS + 2u64
                                             )
@@ -2323,7 +2373,7 @@ public machine resume_match_fast(
                                     }
                                 },
                                 _ -> {
-                                    let arm_status: u8 = |fop|::fast_match_start_arm_leaf(
+                                    let arm_status: u8 = |fast_operands|::fast_match_start_arm_leaf(
                                         source,
                                         stream,
                                         kinds,
@@ -2334,7 +2384,7 @@ public machine resume_match_fast(
                                         table,
                                         stack,
                                         depth - 1u64,
-                                        after_pos
+                                        after_position
                                     );
                                     match {
                                         arm_status == |st|::FAST_LEAF_HANDOFF -> |st|::FAST_HANDOFF,
@@ -2358,7 +2408,7 @@ public machine resume_match_fast(
                                             ),
                                         _ -> {
                                             mutable next_arm_cursor: |input|::ParserCursor = stack.fast_cursor;
-                                            next_arm_cursor.pos = (after_pos) as u32;
+                                            next_arm_cursor.pos = (after_position) as u32;
                                             stack.handoff = |mexpr|::match_arms(
                                                 source,
                                                 stream,
@@ -2420,18 +2470,18 @@ public machine resume_match(
     table: @mutable |values|::ExpressionTable,
     stack: @mutable |st|::ExpressionStack,
     root: u64,
-    block: |rel|::PageHandle,
+    block: |relocation|::PageHandle,
     rest: |input|::ParserCursor
 ) -> |st|::Step {
     let depth: u64 = stack.base;
-    let is_match: bool8 = match root < depth && depth <= |dyn|::len::<|st|::Frame>(@stack.frames) {
+    let is_match: bool8 = match root < depth && depth <= |dynamic_buffer|::len::<|st|::Frame>(@stack.frames) {
         false -> false,
-        true -> |dyn|::as_slice::<|st|::Frame>(@stack.frames)[depth - 1] in |st|::Frame::Match
+        true -> |dynamic_buffer|::as_slice::<|st|::Frame>(@stack.frames)[depth - 1] in |st|::Frame::Match
     };
-    let outcome: |st|::Step = match is_match && depth <= |dyn|::len::<|arms|::Frame>(@stack.match_frames) {
+    let outcome: |st|::Step = match is_match && depth <= |dynamic_buffer|::len::<|arms|::Frame>(@stack.match_frames) {
         false -> |st|::Step::Stop { result: |st|::ExpressionResult::Incomplete },
         true -> {
-            let m_frame: |arms|::Frame = |dyn|::as_slice::<|arms|::Frame>(@stack.match_frames)[depth - 1];
+            let m_frame: |arms|::Frame = |dynamic_buffer|::as_slice::<|arms|::Frame>(@stack.match_frames)[depth - 1];
             stack.base = root;
             |mexpr|::match_value(source, stream, generation, table, stack, depth - 1, m_frame, block, rest)
         }

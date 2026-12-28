@@ -119,7 +119,7 @@ machine span_eq_loop(
     start: u64,
     expected: @[u8],
     index: u64,
-    lowercase_src: bool8
+    lowercase_source: bool8
 ) -> bool8
     requires start <= source.length
     requires expected.length <= source.length - start
@@ -128,9 +128,9 @@ machine span_eq_loop(
 {
     let outcome: bool8 = match (index < expected.length) {
         true -> {
-            let actual: u8 = maybe_lower(source[start + index], lowercase_src);
+            let actual: u8 = maybe_lower(source[start + index], lowercase_source);
             match (actual == expected[index]) {
-                true -> span_eq_loop(source, start, expected, index + 1u64, lowercase_src),
+                true -> span_eq_loop(source, start, expected, index + 1u64, lowercase_source),
                 false -> false
             }
         },
@@ -240,17 +240,17 @@ machine find_scheme_sep_slice_loop(
     let outcome: u64 = match (index < source.length) {
         false -> POS_NOT_FOUND,
         true -> {
-            let second_param: u64 = index + 1u64;
-            match (second_param < source.length) {
+            let second_parameter: u64 = index + 1u64;
+            match (second_parameter < source.length) {
                 false -> POS_NOT_FOUND,
                 true -> {
-                    let p2: u64 = second_param + 1u64;
+                    let p2: u64 = second_parameter + 1u64;
                     match (p2 < source.length) {
                         false -> POS_NOT_FOUND,
                         true -> {
-                            match (source[index] == 58u8 && source[second_param] == 47u8 && source[p2] == 47u8) {
+                            match (source[index] == 58u8 && source[second_parameter] == 47u8 && source[p2] == 47u8) {
                                 true -> index,
-                                false -> find_scheme_sep_slice_loop(source, second_param)
+                                false -> find_scheme_sep_slice_loop(source, second_parameter)
                             }
                         }
                     }
@@ -263,9 +263,9 @@ machine find_scheme_sep_slice_loop(
 
 machine is_https_scheme_slice(
     source: @[u8],
-    scheme_len: u64
+    scheme_length: u64
 ) -> bool8 {
-    let outcome: bool8 = match (scheme_len == 5u64 && source.length >= 5u64) {
+    let outcome: bool8 = match (scheme_length == 5u64 && source.length >= 5u64) {
         true -> {
             to_ascii_lower(source[0u64]) == 104u8 && to_ascii_lower(source[1u64]) == 116u8 && to_ascii_lower(source[2u64]) == 116u8 && to_ascii_lower(source[3u64]) == 112u8
                 && to_ascii_lower(source[4u64]) == 115u8
@@ -277,9 +277,9 @@ machine is_https_scheme_slice(
 
 machine is_ssh_scheme_slice(
     source: @[u8],
-    scheme_len: u64
+    scheme_length: u64
 ) -> bool8 {
-    let outcome: bool8 = match (scheme_len == 3u64 && source.length >= 3u64) {
+    let outcome: bool8 = match (scheme_length == 3u64 && source.length >= 3u64) {
         true -> {
             to_ascii_lower(source[0u64]) == 115u8 && to_ascii_lower(source[1u64]) == 115u8 && to_ascii_lower(source[2u64]) == 104u8
         },
@@ -345,23 +345,23 @@ machine validate_host_slice_loop(
     source: @[u8],
     index: u64,
     end: u64,
-    label_len: u64,
-    prev_dash: bool8
+    label_length: u64,
+    previous_dash: bool8
 ) -> bool8
     requires end <= source.length
     requires index <= end
-    requires label_len <= index
+    requires label_length <= index
     terminates by end - index
 {
     let outcome: bool8 = match (index >= end) {
         true -> {
-            label_len > 0u64 && !prev_dash
+            label_length > 0u64 && !previous_dash
         },
         false -> {
             let byte: u8 = source[index];
             match (byte == 46u8) {
                 true -> {
-                    match (label_len == 0u64 || prev_dash) {
+                    match (label_length == 0u64 || previous_dash) {
                         true -> false,
                         false -> validate_host_slice_loop(source, index + 1u64, end, 0u64, false)
                     }
@@ -369,14 +369,14 @@ machine validate_host_slice_loop(
                 false -> {
                     match (byte == 45u8) {
                         true -> {
-                            match (label_len == 0u64) {
+                            match (label_length == 0u64) {
                                 true -> false,
-                                false -> validate_host_slice_loop(source, index + 1u64, end, label_len + 1u64, true)
+                                false -> validate_host_slice_loop(source, index + 1u64, end, label_length + 1u64, true)
                             }
                         },
                         false -> {
                             match (is_ascii_alnum(byte)) {
-                                true -> validate_host_slice_loop(source, index + 1u64, end, label_len + 1u64, false),
+                                true -> validate_host_slice_loop(source, index + 1u64, end, label_length + 1u64, false),
                                 false -> false
                             }
                         }
@@ -447,24 +447,24 @@ machine validate_repo_path_slice_loop(
     source: @[u8],
     index: u64,
     end: u64,
-    seg_len: u64,
+    segment_length: u64,
     seg_dots: u64
 ) -> bool8
     requires end <= source.length
     requires index <= end
-    requires seg_len <= index
-    requires seg_dots <= seg_len
+    requires segment_length <= index
+    requires seg_dots <= segment_length
     terminates by end - index
 {
     let outcome: bool8 = match (index >= end) {
         true -> {
-            seg_len > 0u64 && !(seg_len == seg_dots && seg_len <= 2u64)
+            segment_length > 0u64 && !(segment_length == seg_dots && segment_length <= 2u64)
         },
         false -> {
             let byte: u8 = source[index];
             match (byte == 47u8) {
                 true -> {
-                    match (seg_len == 0u64 || (seg_len == seg_dots && seg_len <= 2u64)) {
+                    match (segment_length == 0u64 || (segment_length == seg_dots && segment_length <= 2u64)) {
                         true -> false,
                         false -> validate_repo_path_slice_loop(source, index + 1u64, end, 0u64, 0u64)
                     }
@@ -473,8 +473,8 @@ machine validate_repo_path_slice_loop(
                     match (is_repo_path_byte(byte)) {
                         true -> {
                             match (byte == 46u8) {
-                                true -> validate_repo_path_slice_loop(source, index + 1u64, end, seg_len + 1u64, seg_dots + 1u64),
-                                false -> validate_repo_path_slice_loop(source, index + 1u64, end, seg_len + 1u64, seg_dots)
+                                true -> validate_repo_path_slice_loop(source, index + 1u64, end, segment_length + 1u64, seg_dots + 1u64),
+                                false -> validate_repo_path_slice_loop(source, index + 1u64, end, segment_length + 1u64, seg_dots)
                             }
                         },
                         false -> false
@@ -601,14 +601,14 @@ machine parse_url_host_port_path_slice(
 machine parse_url_slice(
     source: @[u8],
     transport: u64,
-    rem_start: u64
+    remaining_start: u64
 ) -> ParsedGitLocatorSpan {
     let byte_length: u64 = source.length;
-    let outcome: ParsedGitLocatorSpan = match (rem_start >= byte_length) {
+    let outcome: ParsedGitLocatorSpan = match (remaining_start >= byte_length) {
         true -> locator_span_err(ERR_MALFORMED_LOCATOR),
         false -> {
-            let slash: u64 = find_byte_slice_loop(source, 47u8, rem_start, byte_length);
-            match (slash != POS_NOT_FOUND && slash > rem_start && slash < byte_length) {
+            let slash: u64 = find_byte_slice_loop(source, 47u8, remaining_start, byte_length);
+            match (slash != POS_NOT_FOUND && slash > remaining_start && slash < byte_length) {
                 false -> locator_span_err(ERR_MALFORMED_LOCATOR),
                 true -> {
                     let path_start: u64 = slash + 1u64;
@@ -618,7 +618,7 @@ machine parse_url_slice(
                             match (source[path_start] == 47u8) {
                                 true -> locator_span_err(ERR_MALFORMED_LOCATOR),
                                 false -> {
-                                    let at_pos: u64 = rfind_byte_slice_loop(source, 64u8, slash, rem_start);
+                                    let at_pos: u64 = rfind_byte_slice_loop(source, 64u8, slash, remaining_start);
                                     match (at_pos == POS_NOT_FOUND) {
                                         true -> {
                                             match (transport == TRANSPORT_SSH_URL) {
@@ -629,7 +629,7 @@ machine parse_url_slice(
                                                         transport,
                                                         false,
                                                         empty_byte_span(),
-                                                        rem_start,
+                                                        remaining_start,
                                                         slash,
                                                         path_start,
                                                         byte_length
@@ -637,21 +637,21 @@ machine parse_url_slice(
                                             }
                                         },
                                         false -> {
-                                            match (at_pos > rem_start && at_pos < slash) {
+                                            match (at_pos > remaining_start && at_pos < slash) {
                                                 true -> {
-                                                    let u_colon: u64 = find_byte_slice_loop(source, 58u8, rem_start, at_pos);
-                                                    let u_at: u64 = find_byte_slice_loop(source, 64u8, rem_start, at_pos);
+                                                    let u_colon: u64 = find_byte_slice_loop(source, 58u8, remaining_start, at_pos);
+                                                    let u_at: u64 = find_byte_slice_loop(source, 64u8, remaining_start, at_pos);
                                                     match (u_colon != POS_NOT_FOUND || u_at != POS_NOT_FOUND || transport == TRANSPORT_HTTPS) {
                                                         true -> locator_span_err(ERR_CREDENTIALS_NOT_ALLOWED),
                                                         false -> {
-                                                            match (!validate_ssh_user_slice(source, rem_start, at_pos)) {
+                                                            match (!validate_ssh_user_slice(source, remaining_start, at_pos)) {
                                                                 true -> locator_span_err(ERR_MALFORMED_LOCATOR),
                                                                 false ->
                                                                     parse_url_host_port_path_slice(
                                                                         source,
                                                                         transport,
                                                                         true,
-                                                                        ByteSpan { start: rem_start, len: at_pos - rem_start },
+                                                                        ByteSpan { start: remaining_start, len: at_pos - remaining_start },
                                                                         at_pos + 1u64,
                                                                         slash,
                                                                         path_start,

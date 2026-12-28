@@ -2,7 +2,7 @@ use {omega}/language/core/authority/filesystem_authority.omg;
 use {omega}/language/core/authority/process_authority.omg;
 use {omega}/language/core/process/process_exit.omg;
 use {system}/console/console.omg;
-use {system}/filesystem/filesystem.omg as fs;
+use {system}/filesystem/filesystem.omg;
 use {system}/filesystem/filesystem_host.omg;
 use {window}/platforms/darwin/appkit.omg;
 // A persistent software-rendered image viewer. RIGHT/LEFT arrows load
@@ -113,7 +113,8 @@ data Main
         && self.r <= 255
         && self.pumped >= 0
         && self.pumped <= 16
-        && self.title[12] == 0 {
+        && self.title[12] == 0
+{
     cls: [u8; 7];
     title: [u8; 13];
     message: [u64; 6];
@@ -125,9 +126,9 @@ data Main
     // The decoded top-down 32bpp framebuffer.
     pixels: [i32; 4096];
     info: [i32; 11];
-    opened: |fs|::OpenResult;
-    transferred: |fs|::IoResult;
-    closed_result: |fs|::UnitResult;
+    opened: |filesystem|::OpenResult;
+    transferred: |filesystem|::IoResult;
+    closed_result: |filesystem|::UnitResult;
     read_ok: bool8;
     received: u64;
     hwnd: u64;
@@ -158,7 +159,8 @@ machine run_viewer(
 )
     reaches NativeImageLoad + ForeignCodeExecution + WindowManagement + SurfacePresentation + WindowEventObservation + WindowEventDispatch + GlobalInputObservation + ClockObservation + ExecutionDelay + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemNamespaceMutation + |process_authority|::StandardInput + |process_authority|::StandardOutput + |process_exit|::ProcessExit + Clock + Gui + Input
     blocks?
-    terminates? {
+    terminates?
+{
     // "#32770\0" -- the predefined dialog class (draggable top-level window).
     main.cls[0] = 35;
     main.cls[1] = 51;
@@ -202,7 +204,8 @@ machine run_viewer(
         window: |appkit|::Window
     )
         blocks?
-        terminates? {
+        terminates?
+    {
         transition main.current == 0 {
             true -> blocks? open0(main, window),
             _ -> blocks? load1(main, window)
@@ -214,7 +217,8 @@ machine run_viewer(
         window: |appkit|::Window
     )
         blocks?
-        terminates? {
+        terminates?
+    {
         transition main.current == 1 {
             true -> blocks? open1(main, window),
             _ -> blocks? open2(main, window)
@@ -228,10 +232,11 @@ machine run_viewer(
         window: |appkit|::Window
     )
         blocks?
-        terminates? {
-        main.opened = blocks? |fs|::Filesystem::open("img0.bmp" as + |filesystem_host|::Path);
+        terminates?
+    {
+        main.opened = blocks? |filesystem|::Filesystem::open("img0.bmp" as + |filesystem_host|::Path);
         transition main.opened {
-            |fs|::OpenResult::Ok { file } -> blocks? read_go(main, window, file),
+            |filesystem|::OpenResult::Ok { file } -> blocks? read_go(main, window, file),
             _ -> blocks? open0_up(main, window)
         }
     }
@@ -241,10 +246,11 @@ machine run_viewer(
         window: |appkit|::Window
     )
         blocks?
-        terminates? {
-        main.opened = blocks? |fs|::Filesystem::open("../img0.bmp" as + |filesystem_host|::Path);
+        terminates?
+    {
+        main.opened = blocks? |filesystem|::Filesystem::open("../img0.bmp" as + |filesystem_host|::Path);
         transition main.opened {
-            |fs|::OpenResult::Ok { file } -> blocks? read_go(main, window, file),
+            |filesystem|::OpenResult::Ok { file } -> blocks? read_go(main, window, file),
             _ -> load_failed(main, window)
         }
     }
@@ -254,10 +260,11 @@ machine run_viewer(
         window: |appkit|::Window
     )
         blocks?
-        terminates? {
-        main.opened = blocks? |fs|::Filesystem::open("img1.bmp" as + |filesystem_host|::Path);
+        terminates?
+    {
+        main.opened = blocks? |filesystem|::Filesystem::open("img1.bmp" as + |filesystem_host|::Path);
         transition main.opened {
-            |fs|::OpenResult::Ok { file } -> blocks? read_go(main, window, file),
+            |filesystem|::OpenResult::Ok { file } -> blocks? read_go(main, window, file),
             _ -> blocks? open1_up(main, window)
         }
     }
@@ -267,10 +274,11 @@ machine run_viewer(
         window: |appkit|::Window
     )
         blocks?
-        terminates? {
-        main.opened = blocks? |fs|::Filesystem::open("../img1.bmp" as + |filesystem_host|::Path);
+        terminates?
+    {
+        main.opened = blocks? |filesystem|::Filesystem::open("../img1.bmp" as + |filesystem_host|::Path);
         transition main.opened {
-            |fs|::OpenResult::Ok { file } -> blocks? read_go(main, window, file),
+            |filesystem|::OpenResult::Ok { file } -> blocks? read_go(main, window, file),
             _ -> load_failed(main, window)
         }
     }
@@ -280,10 +288,11 @@ machine run_viewer(
         window: |appkit|::Window
     )
         blocks?
-        terminates? {
-        main.opened = blocks? |fs|::Filesystem::open("img2.bmp" as + |filesystem_host|::Path);
+        terminates?
+    {
+        main.opened = blocks? |filesystem|::Filesystem::open("img2.bmp" as + |filesystem_host|::Path);
         transition main.opened {
-            |fs|::OpenResult::Ok { file } -> blocks? read_go(main, window, file),
+            |filesystem|::OpenResult::Ok { file } -> blocks? read_go(main, window, file),
             _ -> blocks? open2_up(main, window)
         }
     }
@@ -293,10 +302,11 @@ machine run_viewer(
         window: |appkit|::Window
     )
         blocks?
-        terminates? {
-        main.opened = blocks? |fs|::Filesystem::open("../img2.bmp" as + |filesystem_host|::Path);
+        terminates?
+    {
+        main.opened = blocks? |filesystem|::Filesystem::open("../img2.bmp" as + |filesystem_host|::Path);
         transition main.opened {
-            |fs|::OpenResult::Ok { file } -> blocks? read_go(main, window, file),
+            |filesystem|::OpenResult::Ok { file } -> blocks? read_go(main, window, file),
             _ -> load_failed(main, window)
         }
     }
@@ -304,10 +314,11 @@ machine run_viewer(
     machine read_go(
         main: @mutable Main,
         window: |appkit|::Window,
-        file: |fs|::File
+        file: |filesystem|::File
     )
         blocks?
-        terminates? {
+        terminates?
+    {
         main.received = 0;
         main.read_ok = true;
         transition {
@@ -320,10 +331,11 @@ machine run_viewer(
     machine read_more(
         main: @mutable Main,
         window: |appkit|::Window,
-        file: |fs|::File
+        file: |filesystem|::File
     )
         blocks?
-        terminates? {
+        terminates?
+    {
         transition main.received < 16384 {
             true -> blocks? read_chunk(main, window, file),
             _ -> blocks? read_close(main, window, file)
@@ -333,14 +345,15 @@ machine run_viewer(
     machine read_chunk(
         main: @mutable Main,
         window: |appkit|::Window,
-        file: |fs|::File
+        file: |filesystem|::File
     )
         blocks?
         terminates?
-        requires main.received < 16384 {
-        main.transferred = blocks? |fs|::Filesystem::read(file, @mutable main.buffer[main.received..16384], 16384 - main.received);
+        requires main.received < 16384
+    {
+        main.transferred = blocks? |filesystem|::Filesystem::read(file, @mutable main.buffer[main.received..16384], 16384 - main.received);
         transition main.transferred {
-            |fs|::IoResult::Ok { count } -> blocks? read_count(main, window, file, count),
+            |filesystem|::IoResult::Ok { count } -> blocks? read_count(main, window, file, count),
             _ -> blocks? read_error(main, window, file)
         }
     }
@@ -348,12 +361,13 @@ machine run_viewer(
     machine read_count(
         main: @mutable Main,
         window: |appkit|::Window,
-        file: |fs|::File,
+        file: |filesystem|::File,
         count: u64
     )
         blocks?
         terminates?
-        requires main.received < 16384 {
+        requires main.received < 16384
+    {
         transition count == 0 {
             true -> blocks? read_close(main, window, file),
             false -> blocks? read_check_bound(main, window, file, count)
@@ -363,12 +377,13 @@ machine run_viewer(
     machine read_check_bound(
         main: @mutable Main,
         window: |appkit|::Window,
-        file: |fs|::File,
+        file: |filesystem|::File,
         count: u64
     )
         blocks?
         terminates?
-        requires main.received < 16384 && count > 0 {
+        requires main.received < 16384 && count > 0
+    {
         transition count <= 16384 - main.received {
             true -> blocks? read_advance(main, window, file, count),
             false -> blocks? read_error(main, window, file)
@@ -378,12 +393,13 @@ machine run_viewer(
     machine read_advance(
         main: @mutable Main,
         window: |appkit|::Window,
-        file: |fs|::File,
+        file: |filesystem|::File,
         count: u64
     )
         blocks?
         terminates?
-        requires main.received < 16384 && count > 0 && count <= 16384 - main.received {
+        requires main.received < 16384 && count > 0 && count <= 16384 - main.received
+    {
         main.received = main.received + count;
         transition {
             _ -> blocks? read_more(main, window, file)
@@ -393,10 +409,11 @@ machine run_viewer(
     machine read_error(
         main: @mutable Main,
         window: |appkit|::Window,
-        file: |fs|::File
+        file: |filesystem|::File
     )
         blocks?
-        terminates? {
+        terminates?
+    {
         main.read_ok = false;
         transition {
             _ -> blocks? read_close(main, window, file)
@@ -406,13 +423,14 @@ machine run_viewer(
     machine read_close(
         main: @mutable Main,
         window: |appkit|::Window,
-        file: |fs|::File
+        file: |filesystem|::File
     )
         blocks?
-        terminates? {
-        main.closed_result = blocks? |fs|::Filesystem::close(file);
+        terminates?
+    {
+        main.closed_result = blocks? |filesystem|::Filesystem::close(file);
         transition main.closed_result {
-            |fs|::UnitResult::Ok -> blocks? read_verify(main, window),
+            |filesystem|::UnitResult::Ok -> blocks? read_verify(main, window),
             _ -> load_failed(main, window)
         }
     }
@@ -422,7 +440,8 @@ machine run_viewer(
         window: |appkit|::Window
     )
         blocks?
-        terminates? {
+        terminates?
+    {
         transition main.read_ok && main.received == 12342 {
             true -> blocks? decode_init(main, window),
             _ -> load_failed(main, window)
@@ -438,7 +457,8 @@ machine run_viewer(
         window: |appkit|::Window
     )
         blocks?
-        terminates? {
+        terminates?
+    {
         main.src = 54;
         main.dst = 4032;
         main.col = 0;
@@ -452,7 +472,8 @@ machine run_viewer(
         window: |appkit|::Window
     )
         blocks?
-        terminates? {
+        terminates?
+    {
         transition main.src < 16384 {
             true -> blocks? px_b_go(main, window),
             _ -> load_failed(main, window)
@@ -465,7 +486,8 @@ machine run_viewer(
     )
         blocks?
         terminates?
-        requires main.src < 16384 {
+        requires main.src < 16384
+    {
         main.b = main.buffer[main.src] as i32;
         main.src = main.src + 1;
         transition main.src < 16384 {
@@ -480,7 +502,8 @@ machine run_viewer(
     )
         blocks?
         terminates?
-        requires main.src < 16384 {
+        requires main.src < 16384
+    {
         main.g = main.buffer[main.src] as i32;
         main.src = main.src + 1;
         transition main.src < 16384 {
@@ -495,7 +518,8 @@ machine run_viewer(
     )
         blocks?
         terminates?
-        requires main.src < 16384 {
+        requires main.src < 16384
+    {
         main.r = main.buffer[main.src] as i32;
         main.px = (main.r << 16) | (main.g << 8) | main.b;
         transition {
@@ -509,7 +533,8 @@ machine run_viewer(
     )
         blocks?
         terminates?
-        requires main.src < 16384 {
+        requires main.src < 16384
+    {
         main.src = main.src + 1;
         transition main.dst < 4096 {
             true -> blocks? px_put(main, window),
@@ -523,7 +548,8 @@ machine run_viewer(
     )
         blocks?
         terminates?
-        requires main.dst < 4096 {
+        requires main.dst < 4096
+    {
         main.pixels[main.dst] = main.px;
         main.dst = main.dst + 1;
         transition main.col < 63 {
@@ -538,7 +564,8 @@ machine run_viewer(
     )
         blocks?
         terminates?
-        requires main.col < 63 {
+        requires main.col < 63
+    {
         main.col = main.col + 1;
         transition {
             _ -> blocks? px_b(main, window)
@@ -550,7 +577,8 @@ machine run_viewer(
         window: |appkit|::Window
     )
         blocks?
-        terminates? {
+        terminates?
+    {
         main.col = 0;
         // dst sits one past the finished visual row's end. The bottom-up walk
         // is complete exactly when that row was the visual TOP row (dst == 64);
@@ -568,7 +596,8 @@ machine run_viewer(
     )
         blocks?
         terminates?
-        requires main.dst >= 128 {
+        requires main.dst >= 128
+    {
         main.dst = main.dst - 128;
         transition {
             _ -> blocks? px_b(main, window)
@@ -581,7 +610,8 @@ machine run_viewer(
         window: |appkit|::Window
     )
         blocks?
-        terminates? {
+        terminates?
+    {
         |console|::Console::write_line("loaded BMP: 64x64 (12342 bytes)");
         transition {
             _ -> blocks? present(main, window)
@@ -593,7 +623,8 @@ machine run_viewer(
         window: |appkit|::Window
     )
         blocks?
-        terminates? {
+        terminates?
+    {
         main.hdc = Gui::get_dc(@window, main.hwnd);
         transition main.hdc > 0 {
             true -> blocks? load(main, window),
@@ -613,7 +644,8 @@ machine run_viewer(
         window: |appkit|::Window
     )
         blocks?
-        terminates? {
+        terminates?
+    {
         main.pumped = 0;
         transition {
             _ -> blocks? pump_loop(main, window)
@@ -625,7 +657,8 @@ machine run_viewer(
         window: |appkit|::Window
     )
         blocks?
-        terminates? {
+        terminates?
+    {
         mutable updated_window: |appkit|::Window = window;
         let have: u32 = Gui::msg_peek(@mutable updated_window, @mutable main.message);
         main.have = have;
@@ -640,7 +673,8 @@ machine run_viewer(
         window: |appkit|::Window
     )
         blocks?
-        terminates? {
+        terminates?
+    {
         main.msg_code = main.message[1] % 65536;
         transition main.msg_code == 16 {
             true -> quit_self(main, window),
@@ -653,7 +687,8 @@ machine run_viewer(
         window: |appkit|::Window
     )
         blocks?
-        terminates? {
+        terminates?
+    {
         transition main.msg_code == 161 {
             true -> blocks? pump_check_xhit(main, window),
             _ -> blocks? pump_check_syscommand(main, window)
@@ -665,7 +700,8 @@ machine run_viewer(
         window: |appkit|::Window
     )
         blocks?
-        terminates? {
+        terminates?
+    {
         // Only the close button's hit-test code quits; any other non-client
         // press (caption drag, resize borders) dispatches normally.
         transition main.message[2] == 20 {
@@ -679,7 +715,8 @@ machine run_viewer(
         window: |appkit|::Window
     )
         blocks?
-        terminates? {
+        terminates?
+    {
         transition main.msg_code == 274 {
             true -> blocks? pump_check_sysclose(main, window),
             _ -> blocks? pump_handle(main, window)
@@ -691,7 +728,8 @@ machine run_viewer(
         window: |appkit|::Window
     )
         blocks?
-        terminates? {
+        terminates?
+    {
         transition main.message[2] >= 61536 && main.message[2] < 61552 {
             true -> quit_self(main, window),
             _ -> blocks? pump_handle(main, window)
@@ -703,7 +741,8 @@ machine run_viewer(
         window: |appkit|::Window
     )
         blocks?
-        terminates? {
+        terminates?
+    {
         main.translated = Gui::msg_translate(@window, main.message);
         main.dispatched = Gui::msg_dispatch(@window, main.message);
         transition main.pumped < 16 {
@@ -718,7 +757,8 @@ machine run_viewer(
     )
         blocks?
         terminates?
-        requires main.pumped < 16 {
+        requires main.pumped < 16
+    {
         main.pumped = main.pumped + 1;
         transition {
             _ -> blocks? pump_loop(main, window)
@@ -731,7 +771,8 @@ machine run_viewer(
         window: |appkit|::Window
     )
         blocks?
-        terminates? {
+        terminates?
+    {
         main.alive = Gui::is_window(@window, main.hwnd);
         transition main.alive > 0 {
             true -> blocks? focus_check(main, window),
@@ -747,7 +788,8 @@ machine run_viewer(
     )
         requires true
         blocks?
-        terminates? {
+        terminates?
+    {
         main.fw = Gui::foreground_window(@window);
         transition main.fw == main.hwnd {
             true -> blocks? esc_check(main, window),
@@ -760,7 +802,8 @@ machine run_viewer(
         window: |appkit|::Window
     )
         blocks?
-        terminates? {
+        terminates?
+    {
         main.escape = Input::key_state(27);
         transition main.escape > 0 {
             true -> quit_self(main, window),
@@ -784,7 +827,8 @@ machine run_viewer(
         window: |appkit|::Window
     )
         blocks?
-        terminates? {
+        terminates?
+    {
         main.next_key = Input::key_state(39);
         transition main.next_key > 0 && main.next_held == 0 {
             true -> blocks? next_edge(main, window),
@@ -797,7 +841,8 @@ machine run_viewer(
         window: |appkit|::Window
     )
         blocks?
-        terminates? {
+        terminates?
+    {
         main.next_held = 1;
         transition main.current < 2 {
             true -> blocks? next_up(main, window),
@@ -811,7 +856,8 @@ machine run_viewer(
     )
         blocks?
         terminates?
-        requires main.current < 2 {
+        requires main.current < 2
+    {
         main.current = main.current + 1;
         transition {
             _ -> blocks? load(main, window)
@@ -823,7 +869,8 @@ machine run_viewer(
         window: |appkit|::Window
     )
         blocks?
-        terminates? {
+        terminates?
+    {
         main.current = 0;
         transition {
             _ -> blocks? load(main, window)
@@ -835,7 +882,8 @@ machine run_viewer(
         window: |appkit|::Window
     )
         blocks?
-        terminates? {
+        terminates?
+    {
         transition main.next_key > 0 {
             true -> blocks? prev_check(main, window),
             _ -> blocks? next_release(main, window)
@@ -847,7 +895,8 @@ machine run_viewer(
         window: |appkit|::Window
     )
         blocks?
-        terminates? {
+        terminates?
+    {
         main.next_held = 0;
         transition {
             _ -> blocks? prev_check(main, window)
@@ -859,7 +908,8 @@ machine run_viewer(
         window: |appkit|::Window
     )
         blocks?
-        terminates? {
+        terminates?
+    {
         main.prev_key = Input::key_state(37);
         transition main.prev_key > 0 && main.prev_held == 0 {
             true -> blocks? prev_edge(main, window),
@@ -873,7 +923,8 @@ machine run_viewer(
     )
         requires true
         blocks?
-        terminates? {
+        terminates?
+    {
         main.prev_held = 1;
         transition main.current > 0 {
             true -> blocks? prev_down(main, window),
@@ -887,7 +938,8 @@ machine run_viewer(
     )
         blocks?
         terminates?
-        requires main.current > 0 {
+        requires main.current > 0
+    {
         main.current = main.current - 1;
         transition {
             _ -> blocks? load(main, window)
@@ -899,7 +951,8 @@ machine run_viewer(
         window: |appkit|::Window
     )
         blocks?
-        terminates? {
+        terminates?
+    {
         main.current = 2;
         transition {
             _ -> blocks? load(main, window)
@@ -912,7 +965,8 @@ machine run_viewer(
     )
         requires true
         blocks?
-        terminates? {
+        terminates?
+    {
         transition main.prev_key > 0 {
             true -> blocks? present(main, window),
             _ -> blocks? prev_release(main, window)
@@ -924,7 +978,8 @@ machine run_viewer(
         window: |appkit|::Window
     )
         blocks?
-        terminates? {
+        terminates?
+    {
         main.prev_held = 0;
         transition {
             _ -> blocks? present(main, window)
@@ -937,7 +992,8 @@ machine run_viewer(
         window: |appkit|::Window
     )
         blocks?
-        terminates? {
+        terminates?
+    {
         main.copied = Gui::blit(@window, main.hdc, 512, 512, 64, 64, main.pixels, main.info);
         transition main.copied == 64 {
             true -> blocks? pace(main, window),
@@ -963,7 +1019,8 @@ machine run_viewer(
         window: |appkit|::Window
     )
         blocks?
-        terminates? {
+        terminates?
+    {
         blocks? Clock::sleep(15);
         transition {
             _ -> blocks? pump_init(main, window)
@@ -1002,7 +1059,8 @@ machine run_viewer(
 machine entry_start()
     reaches NativeImageLoad + ForeignCodeExecution + WindowManagement + SurfacePresentation + WindowEventObservation + WindowEventDispatch + GlobalInputObservation + ClockObservation + ExecutionDelay + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemNamespaceMutation + |process_authority|::StandardInput + |process_authority|::StandardOutput + |process_exit|::ProcessExit + Clock + Gui + Input
     blocks?
-    terminates? {
+    terminates?
+{
     mutable entry_storage: Main;
     blocks? run_viewer(@mutable entry_storage);
 }

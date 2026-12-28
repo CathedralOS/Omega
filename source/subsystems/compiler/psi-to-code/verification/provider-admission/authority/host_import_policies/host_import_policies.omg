@@ -478,10 +478,10 @@ machine binary_search_reviewed_import(
     target: u64,
     locator_hi: u64,
     locator_lo: u64,
-    lo: u64,
+    lower_bound: u64,
     span: u64
 ) -> u64
-    requires lo <= rows.length && span <= rows.length - lo
+    requires lower_bound <= rows.length && span <= rows.length - lower_bound
     ensures result <= rows.length
     terminates by span
 {
@@ -489,18 +489,18 @@ machine binary_search_reviewed_import(
         true -> rows.length,
         false -> {
             let half: u64 = span / 2u64;
-            match half < span && half <= rows.length - lo {
+            match half < span && half <= rows.length - lower_bound {
                 false -> rows.length,
                 true -> {
-                    let mid: u64 = lo + half;
-                    let row: ReviewedImportRow = rows[mid];
+                    let midpoint: u64 = lower_bound + half;
+                    let row: ReviewedImportRow = rows[midpoint];
                     let cmp: i8 = compare_reviewed_import_key(row.target, row.locator_hi, row.locator_lo, target, locator_hi, locator_lo);
                     match cmp == 0i8 {
-                        true -> mid,
+                        true -> midpoint,
                         false ->
                             match cmp < 0i8 {
                                 true -> {
-                                    let next_lo: u64 = mid + 1u64;
+                                    let next_lo: u64 = midpoint + 1u64;
                                     let step: u64 = half + 1u64;
                                     let rem_span: u64 = span - step;
                                     match next_lo <= rows.length && rem_span <= rows.length - next_lo {
@@ -508,7 +508,7 @@ machine binary_search_reviewed_import(
                                         false -> rows.length
                                     }
                                 },
-                                false -> binary_search_reviewed_import(rows, target, locator_hi, locator_lo, lo, half)
+                                false -> binary_search_reviewed_import(rows, target, locator_hi, locator_lo, lower_bound, half)
                             }
                     }
                 }

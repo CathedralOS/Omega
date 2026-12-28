@@ -75,12 +75,12 @@ machine partition_adapters(
 {
     let outcome: u64 = match lo < hi {
         true -> {
-            let mid: u64 = lo + (hi - lo) / 2;
-            match mid >= lo && mid < hi && hi - (mid + 1) < hi - lo && mid - lo < hi - lo {
+            let midpoint: u64 = lo + (hi - lo) / 2;
+            match midpoint >= lo && midpoint < hi && hi - (midpoint + 1) < hi - lo && midpoint - lo < hi - lo {
                 true ->
-                    match array[mid].requirement_id < req || (inclusive && array[mid].requirement_id == req) {
-                        true -> partition_adapters(array, mid + 1, hi, req, inclusive),
-                        false -> partition_adapters(array, lo, mid, req, inclusive)
+                    match array[midpoint].requirement_id < req || (inclusive && array[midpoint].requirement_id == req) {
+                        true -> partition_adapters(array, midpoint + 1, hi, req, inclusive),
+                        false -> partition_adapters(array, lo, midpoint, req, inclusive)
                     },
                 false -> lo
             }
@@ -130,17 +130,17 @@ machine selected_range_matches_cand(
     sel: @[SelectedAdapterRow],
     inner_index: u64,
     end: u64,
-    cand: CandidateRow
+    candidate: CandidateRow
 ) -> bool8
     requires inner_index <= end && end <= sel.length
     terminates by end - inner_index
 {
     let outcome: bool8 = match inner_index < end {
         true ->
-            match sel[inner_index].provider_declaration == cand.provider_declaration && sel[inner_index].provider_identity == cand.provider_identity
-                    && sel[inner_index].machine_identity == cand.candidate_identity {
+            match sel[inner_index].provider_declaration == candidate.provider_declaration && sel[inner_index].provider_identity == candidate.provider_identity
+                    && sel[inner_index].machine_identity == candidate.candidate_identity {
                 true -> true,
-                false -> selected_range_matches_cand(sel, inner_index + 1, end, cand)
+                false -> selected_range_matches_cand(sel, inner_index + 1, end, candidate)
             },
         false -> false
     };

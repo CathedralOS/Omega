@@ -6,40 +6,44 @@
 // - `plan.omg`: edit planning and span conflict resolution
 // - `transaction.omg`: transactional rewrite manifest and application
 
-use plan.omg as pl;
-use rules.omg as rl;
+use plan.omg;
+use rules.omg;
 use tokens.omg as tok;
-use transaction.omg as txn;
+use transaction.omg;
 
 public machine rewrite_line_col_at_offset(
     source: @[u8],
     byte_offset: u64
-) -> |pl|::LineColumn
-    reaches none {
-    |pl|::line_col_at_offset(source, byte_offset)
+) -> |plan|::LineColumn
+    reaches none
+{
+    |plan|::line_col_at_offset(source, byte_offset)
 }
 
 public machine rewrite_rule_is_valid(
     rule: u8
 ) -> bool8
-    reaches none {
-    |rl|::rewrite_rule_is_valid(rule)
+    reaches none
+{
+    |rules|::rewrite_rule_is_valid(rule)
 }
 
 public machine rewrite_scan_code_tokens_slice(
     source: @[u8],
     out_tokens: @mutable [|tok|::CodeToken]
 ) -> |tok|::CodeTokenScanResult
-    reaches none {
+    reaches none
+{
     |tok|::scan_code_tokens_slice(source, out_tokens)
 }
 
 public machine rewrite_compute_line_starts_slice(
     source: @[u8],
     out_starts: @mutable [u64]
-) -> |pl|::LineStartsResult
-    reaches none {
-    |pl|::compute_line_starts_slice(source, out_starts)
+) -> |plan|::LineStartsResult
+    reaches none
+{
+    |plan|::compute_line_starts_slice(source, out_starts)
 }
 
 public machine rewrite_line_col_from_starts_slice(
@@ -47,42 +51,47 @@ public machine rewrite_line_col_from_starts_slice(
     line_count: u64,
     source_length: u64,
     byte_offset: u64
-) -> |pl|::LineColumn
-    reaches none {
-    |pl|::line_col_from_starts_slice(starts, line_count, source_length, byte_offset)
+) -> |plan|::LineColumn
+    reaches none
+{
+    |plan|::line_col_from_starts_slice(starts, line_count, source_length, byte_offset)
 }
 
 public machine rewrite_plan_file_edits_slices(
     source: @[u8],
     tokens: @[|tok|::CodeToken],
-    candidates: @[|pl|::RewriteCandidateRow],
+    candidates: @[|plan|::RewriteCandidateRow],
     line_starts_scratch: @mutable [u64],
-    out_edits: @mutable [|pl|::PlannedEditRow]
-) -> |pl|::PlannedEditsSliceResult
-    reaches none {
-    |pl|::plan_file_edits_slices(source, tokens, candidates, line_starts_scratch, out_edits)
+    out_edits: @mutable [|plan|::PlannedEditRow]
+) -> |plan|::PlannedEditsSliceResult
+    reaches none
+{
+    |plan|::plan_file_edits_slices(source, tokens, candidates, line_starts_scratch, out_edits)
 }
 
 public machine rewrite_apply_deletion_edits_slice(
     source: @[u8],
-    edits: @[|pl|::PlannedEditRow],
+    edits: @[|plan|::PlannedEditRow],
     output_buffer: @mutable [u8]
-) -> |pl|::ApplyEditsResult
-    reaches none {
-    |pl|::apply_deletion_edits_slice(source, edits, output_buffer)
+) -> |plan|::ApplyEditsResult
+    reaches none
+{
+    |plan|::apply_deletion_edits_slice(source, edits, output_buffer)
 }
 
 public machine rewrite_is_control_or_delimiter_byte(
     byte: u8
 ) -> bool8
-    reaches none {
-    |txn|::is_control_or_delimiter_byte(byte)
+    reaches none
+{
+    |transaction|::is_control_or_delimiter_byte(byte)
 }
 
 public machine rewrite_parse_manifest_entries_slice(
     manifest_bytes: @[u8],
-    out_entries: @mutable [|txn|::ManifestEntryRow]
-) -> |txn|::ManifestParseSliceResult
-    reaches none {
-    |txn|::parse_manifest_entries_slice(manifest_bytes, out_entries)
+    out_entries: @mutable [|transaction|::ManifestEntryRow]
+) -> |transaction|::ManifestParseSliceResult
+    reaches none
+{
+    |transaction|::parse_manifest_entries_slice(manifest_bytes, out_entries)
 }

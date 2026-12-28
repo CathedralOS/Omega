@@ -282,10 +282,10 @@ machine find_machine_param_range_loop(
                     match target_machine < machine_count && machines[target_machine].machine_symbol == target_machine {
                         true -> target_machine,
                         false -> {
-                            let first_sym: u64 = machines[0u64].machine_symbol;
-                            match target_machine >= first_sym {
+                            let first_symbol: u64 = machines[0u64].machine_symbol;
+                            match target_machine >= first_symbol {
                                 true -> {
-                                    let delta: u64 = target_machine - first_sym;
+                                    let delta: u64 = target_machine - first_symbol;
                                     match delta < machine_count && machines[delta].machine_symbol == target_machine {
                                         true -> delta,
                                         false -> scan(machines, machine_count, 0u64, target_machine)

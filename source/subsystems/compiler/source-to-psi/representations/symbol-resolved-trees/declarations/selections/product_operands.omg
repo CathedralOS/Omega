@@ -2,19 +2,19 @@
 // file qualifier extraction, authored operand extent, and source span remapping.
 // Mirrors `source-rust/subsystems/compiler/source-to-psi/representations/symbol-resolved-trees/declarations/declaration_selection/product_operands.rs` 1:1.
 
-use {omega_source_text}/source_text.omg as st;
-use {compiler_foundation}/declaration-identity/builtin.omg as bi;
-use {source_admission}/custody.omg as cu;
+use {omega_source_text}/source_text.omg;
+use {compiler_foundation}/declaration-identity/builtin.omg;
+use {source_admission}/custody.omg;
 
 const MAX_TEXT_POOL: u64 = 1048576u64;
 
 public data ProductOperandName [copy] {
-    text: |cu|::TextSpan;
-    source_span: |st|::SourceSpan;
+    text: |custody|::TextSpan;
+    source_span: |source_text|::SourceSpan;
     has_declaration: bool8;
-    declaration: |st|::SourceSpan;
+    declaration: |source_text|::SourceSpan;
     has_builtin_type: bool8;
-    builtin_type: |bi|::BuiltinTypeAtom;
+    builtin_type: |builtin|::BuiltinTypeAtom;
     has_builtin_function: bool8;
     builtin_function: u8;
     authored_selection: u32;
@@ -27,26 +27,26 @@ public data ProductStaticOperand [copy] {
     application: u32;
     structural_type: u32;
     has_declaration: bool8;
-    declaration: |st|::SourceSpan;
+    declaration: |source_text|::SourceSpan;
 }
 
 public data FileQualifierHit [copy] {
-    source_span: |st|::SourceSpan;
-    alias: |cu|::TextSpan;
+    source_span: |source_text|::SourceSpan;
+    alias: |custody|::TextSpan;
 }
 
 public machine product_operand_name_default(
 ) -> ProductOperandName
     reaches none
 {
-    let zero_span: |st|::SourceSpan = |st|::source_span_new(|st|::source_id_new(0u64), |st|::span_new(0u64, 0u64));
+    let zero_span: |source_text|::SourceSpan = |source_text|::source_span_new(|source_text|::source_id_new(0u64), |source_text|::span_new(0u64, 0u64));
     ProductOperandName {
-        text: |cu|::TextSpan { start: 0u64, len: 0u64 },
+        text: |custody|::TextSpan { start: 0u64, len: 0u64 },
         source_span: zero_span,
         has_declaration: false,
         declaration: zero_span,
         has_builtin_type: false,
-        builtin_type: |bi|::atom_simple(|bi|::ATOM_BOOL),
+        builtin_type: |builtin|::atom_simple(|builtin|::ATOM_BOOL),
         has_builtin_function: false,
         builtin_function: 0u8,
         authored_selection: 0xffffffffu32
@@ -57,7 +57,7 @@ public machine product_static_operand_default(
 ) -> ProductStaticOperand
     reaches none
 {
-    let zero_span: |st|::SourceSpan = |st|::source_span_new(|st|::source_id_new(0u64), |st|::span_new(0u64, 0u64));
+    let zero_span: |source_text|::SourceSpan = |source_text|::source_span_new(|source_text|::source_id_new(0u64), |source_text|::span_new(0u64, 0u64));
     ProductStaticOperand {
         authored_selection: 0xffffffffu32,
         path_start: 0u64,
@@ -73,25 +73,25 @@ public machine product_static_operand_default(
 // Returns `{ start: 1, len: alias_len }` on match, or `{ start: 0, len: 0 }` otherwise.
 public machine parse_file_qualifier_alias(
     text: @[u8]
-) -> |cu|::TextSpan
+) -> |custody|::TextSpan
     ensures result.start <= 1u64 && result.len <= text.length
     reaches none
 {
     transition text.length >= 3u64 && text[0] == 124u8 {
         true -> find_close(text, 1u64),
-        _ -> |cu|::TextSpan { start: 0u64, len: 0u64 }
+        _ -> |custody|::TextSpan { start: 0u64, len: 0u64 }
     }
 
     machine find_close(
         text: @[u8],
         index: u64
-    ) -> |cu|::TextSpan
+    ) -> |custody|::TextSpan
         requires index >= 1u64 && index <= text.length
         ensures result.start <= 1u64 && result.len <= text.length
         reaches none
         terminates by text.length - index
     {
-        let outcome: |cu|::TextSpan = match index < text.length {
+        let outcome: |custody|::TextSpan = match index < text.length {
             true ->
                 match text[index] == 124u8 {
                     true ->
@@ -106,15 +106,15 @@ public machine parse_file_qualifier_alias(
                                     }
                                 };
                                 match valid_suffix {
-                                    true -> |cu|::TextSpan { start: 1u64, len: index - 1u64 },
-                                    _ -> |cu|::TextSpan { start: 0u64, len: 0u64 }
+                                    true -> |custody|::TextSpan { start: 1u64, len: index - 1u64 },
+                                    _ -> |custody|::TextSpan { start: 0u64, len: 0u64 }
                                 }
                             },
-                            _ -> |cu|::TextSpan { start: 0u64, len: 0u64 }
+                            _ -> |custody|::TextSpan { start: 0u64, len: 0u64 }
                         },
                     _ -> find_close(text, index + 1u64)
                 },
-            _ -> |cu|::TextSpan { start: 0u64, len: 0u64 }
+            _ -> |custody|::TextSpan { start: 0u64, len: 0u64 }
         };
         outcome
     }
@@ -122,8 +122,8 @@ public machine parse_file_qualifier_alias(
 
 machine span_bytes_eq(
     pool: @[u8],
-    left: |cu|::TextSpan,
-    right: |cu|::TextSpan
+    left: |custody|::TextSpan,
+    right: |custody|::TextSpan
 ) -> bool8
     reaches none
 {
@@ -176,7 +176,7 @@ public machine collect_file_qualifiers(
     machine fnv1a_alias(
         pool: @[u8],
         source_id: u64,
-        alias: |cu|::TextSpan
+        alias: |custody|::TextSpan
     ) -> u64 {
         let initial: u64 = (14695981039346656037u64 ^ source_id) *% 1099511628211u64;
         transition alias.start <= pool.length && alias.len <= pool.length - alias.start {
@@ -206,7 +206,7 @@ public machine collect_file_qualifiers(
         pool: @[u8],
         slots: @[u32],
         source_id: u64,
-        alias: |cu|::TextSpan,
+        alias: |custody|::TextSpan,
         probe: u64,
         remaining: u64
     ) -> bool8
@@ -220,8 +220,12 @@ public machine collect_file_qualifiers(
                 match raw == 0u32 {
                     true -> false,
                     false -> {
-                        let idx: u64 = (raw - 1u32) as u64;
-                        match idx < count && out[idx].source_span.source_id.index == source_id && span_bytes_eq(pool, out[idx].alias, alias) {
+                        let wide_entry_index: u64 = (raw - 1u32) as u64;
+                        match wide_entry_index < count && out[wide_entry_index].source_span.source_id.index == source_id && span_bytes_eq(
+                                pool,
+                                out[wide_entry_index].alias,
+                                alias
+                            ) {
                             true -> true,
                             false -> hash_lookup(out, count, pool, slots, source_id, alias, (probe +% 1u64) & QUALIFIER_HASH_MASK, remaining - 1u64)
                         }
@@ -268,8 +272,8 @@ public machine collect_file_qualifiers(
         match index < count && index < 4294967295u64 {
             false -> {},
             true -> {
-                let hit: FileQualifierHit = out[index];
-                let probe: u64 = fnv1a_alias(pool, hit.source_span.source_id.index, hit.alias);
+                let first_file_qualifier_hit: FileQualifierHit = out[index];
+                let probe: u64 = fnv1a_alias(pool, first_file_qualifier_hit.source_span.source_id.index, first_file_qualifier_hit.alias);
                 hash_insert(slots, (index + 1u64) as u32, probe, QUALIFIER_HASH_SLOTS);
                 seed_hash(out, count, pool, slots, index + 1u64)
             }
@@ -281,7 +285,7 @@ public machine collect_file_qualifiers(
         count: u64,
         pool: @[u8],
         source_id: u64,
-        alias: |cu|::TextSpan,
+        alias: |custody|::TextSpan,
         position: u64
     ) -> bool8
         requires count <= out.length && position <= count
@@ -289,8 +293,8 @@ public machine collect_file_qualifiers(
     {
         let outcome: bool8 = match position < count {
             true -> {
-                let hit: FileQualifierHit = out[position];
-                match hit.source_span.source_id.index == source_id && span_bytes_eq(pool, hit.alias, alias) {
+                let second_file_qualifier_hit: FileQualifierHit = out[position];
+                match second_file_qualifier_hit.source_span.source_id.index == source_id && span_bytes_eq(pool, second_file_qualifier_hit.alias, alias) {
                     true -> true,
                     false -> already_seen(out, count, pool, source_id, alias, position + 1u64)
                 }
@@ -321,11 +325,11 @@ public machine collect_file_qualifiers(
                     false -> scan(names, pool, out, slots, hash_active, entry_index + 1u64, written),
                     true -> {
                         let end: u64 = name.text.start + name.text.len;
-                        let rel: |cu|::TextSpan = parse_file_qualifier_alias(@pool[name.text.start..end]);
-                        match rel.len > 0u64 {
+                        let relation: |custody|::TextSpan = parse_file_qualifier_alias(@pool[name.text.start..end]);
+                        match relation.len > 0u64 {
                             false -> scan(names, pool, out, slots, hash_active, entry_index + 1u64, written),
                             true -> {
-                                let abs_alias: |cu|::TextSpan = |cu|::TextSpan { start: name.text.start + rel.start, len: rel.len };
+                                let abs_alias: |custody|::TextSpan = |custody|::TextSpan { start: name.text.start + relation.start, len: relation.len };
                                 let source_id: u64 = name.source_span.source_id.index;
                                 let use_hash: bool8 = hash_active && written <= QUALIFIER_HASH_LOAD_LIMIT;
                                 let duplicate: bool8 = match use_hash {
@@ -368,7 +372,7 @@ public machine collect_file_qualifiers(
         written: u64,
         next_written: u64,
         source_id: u64,
-        abs_alias: |cu|::TextSpan
+        abs_alias: |custody|::TextSpan
     ) -> bool8
         requires next_written <= out.length && slots.length == QUALIFIER_HASH_SLOTS
     {
@@ -390,21 +394,21 @@ public machine collect_file_qualifiers(
 // Computes the authored operand span starting at `leading` and extending to the
 // furthest same-source span at or after `leading.span.start` across names, expressions, and match arms.
 public machine authored_operand_span(
-    leading: |st|::SourceSpan,
+    leading: |source_text|::SourceSpan,
     names: @[ProductOperandName],
-    expression_spans: @[|st|::SourceSpan],
-    match_arm_spans: @[|st|::SourceSpan]
-) -> |st|::SourceSpan
+    expression_spans: @[|source_text|::SourceSpan],
+    match_arm_spans: @[|source_text|::SourceSpan]
+) -> |source_text|::SourceSpan
     reaches none
 {
     let end1: u64 = scan_names(leading, names, 0u64, leading.span.end);
     let end2: u64 = scan_spans(leading, expression_spans, 0u64, end1);
     let end3: u64 = scan_spans(leading, match_arm_spans, 0u64, end2);
-    |st|::source_span_new(leading.source_id, |st|::span_new(leading.span.start, end3))
+    |source_text|::source_span_new(leading.source_id, |source_text|::span_new(leading.span.start, end3))
 
     machine extend_end(
-        leading: |st|::SourceSpan,
-        span: |st|::SourceSpan,
+        leading: |source_text|::SourceSpan,
+        span: |source_text|::SourceSpan,
         cur_end: u64
     ) -> u64
         reaches none
@@ -416,7 +420,7 @@ public machine authored_operand_span(
     }
 
     machine scan_names(
-        leading: |st|::SourceSpan,
+        leading: |source_text|::SourceSpan,
         names: @[ProductOperandName],
         index: u64,
         cur_end: u64
@@ -433,8 +437,8 @@ public machine authored_operand_span(
     }
 
     machine scan_spans(
-        leading: |st|::SourceSpan,
-        spans: @[|st|::SourceSpan],
+        leading: |source_text|::SourceSpan,
+        spans: @[|source_text|::SourceSpan],
         index: u64,
         cur_end: u64
     ) -> u64

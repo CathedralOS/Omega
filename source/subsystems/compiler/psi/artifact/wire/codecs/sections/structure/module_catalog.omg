@@ -762,15 +762,15 @@ machine decode_module_tail_stages(
     };
     tables.value_slots_dirty = true;
     // Stage 11: declaration_contracts (line 233)
-    let decl_contracts_result: |callable_contract|::DeclarationContractsResult = |callable_contract|::decode_declaration_contracts(
+    let declaration_contracts_result: |callable_contract|::DeclarationContractsResult = |callable_contract|::decode_declaration_contracts(
         bytes,
         section_offset,
         declaration_contracts
     );
-    let outcome: ModuleCatalogResult = match decl_contracts_result.status != |codec|::CODEC_OK {
-        true -> failed_module_catalog(decl_contracts_result.status, SECTION_DECLARATION_CONTRACTS, section_offset, origin_offset),
+    let outcome: ModuleCatalogResult = match declaration_contracts_result.status != |codec|::CODEC_OK {
+        true -> failed_module_catalog(declaration_contracts_result.status, SECTION_DECLARATION_CONTRACTS, section_offset, origin_offset),
         false -> {
-            counts.declaration_contract_count = decl_contracts_result.contract_count;
+            counts.declaration_contract_count = declaration_contracts_result.contract_count;
             let machines_offset: u64 = tables.expanded.layout.machines;
             // Stage 12: machines (line 234)
             let machines_result: MachinesCatalogResult = decode_machines_catalog_with_values(
@@ -795,7 +795,7 @@ machine decode_module_tail_stages(
             decode_module_layout_and_tail_stages(
                 bytes,
                 origin_offset,
-                decl_contracts_result.next,
+                declaration_contracts_result.next,
                 tables,
                 structural_types,
                 native_layouts,
@@ -830,15 +830,15 @@ machine decode_module_tail_stages_in_tables(
     };
     tables.value_slots_dirty = true;
     // Stage 11: declaration_contracts (line 233)
-    let decl_contracts_result: |callable_contract|::DeclarationContractsResult = |callable_contract|::decode_declaration_contracts(
+    let declaration_contracts_result: |callable_contract|::DeclarationContractsResult = |callable_contract|::decode_declaration_contracts(
         bytes,
         section_offset,
         declaration_contracts
     );
-    let outcome: ModuleCatalogResult = match decl_contracts_result.status != |codec|::CODEC_OK {
-        true -> failed_module_catalog(decl_contracts_result.status, SECTION_DECLARATION_CONTRACTS, section_offset, origin_offset),
+    let outcome: ModuleCatalogResult = match declaration_contracts_result.status != |codec|::CODEC_OK {
+        true -> failed_module_catalog(declaration_contracts_result.status, SECTION_DECLARATION_CONTRACTS, section_offset, origin_offset),
         false -> {
-            counts.declaration_contract_count = decl_contracts_result.contract_count;
+            counts.declaration_contract_count = declaration_contracts_result.contract_count;
             let machines_offset: u64 = tables.expanded.layout.machines;
             // Stage 12: machines (line 234)
             let machines_result: MachinesCatalogResult = decode_machines_catalog_with_values(
@@ -863,7 +863,7 @@ machine decode_module_tail_stages_in_tables(
             decode_module_layout_and_tail_stages(
                 bytes,
                 origin_offset,
-                decl_contracts_result.next,
+                declaration_contracts_result.next,
                 tables,
                 structural_types,
                 native_layouts,
@@ -1357,20 +1357,20 @@ machine clear_scalar_invariant_prefix(
 
 machine sift_down_u64(
     values: @mutable [u64],
-    heap_len: u64,
+    heap_length: u64,
     root_index: u64
 )
-    requires heap_len <= values.length && root_index < heap_len
-    terminates by heap_len - root_index
+    requires heap_length <= values.length && root_index < heap_length
+    terminates by heap_length - root_index
 {
-    let tail_count: u64 = heap_len - root_index;
+    let tail_count: u64 = heap_length - root_index;
     match tail_count > root_index + 1u64 {
         true -> {
-            let rem_after_left: u64 = tail_count - (root_index + 1u64);
-            let left_child: u64 = heap_len - rem_after_left;
-            let largest_child: u64 = match rem_after_left > 1u64 {
+            let remaining_after_left: u64 = tail_count - (root_index + 1u64);
+            let left_child: u64 = heap_length - remaining_after_left;
+            let largest_child: u64 = match remaining_after_left > 1u64 {
                 true -> {
-                    let right_child: u64 = heap_len - (rem_after_left - 1u64);
+                    let right_child: u64 = heap_length - (remaining_after_left - 1u64);
                     match values[right_child] > values[left_child] {
                         true -> right_child,
                         false -> left_child
@@ -1378,12 +1378,12 @@ machine sift_down_u64(
                 },
                 false -> left_child
             };
-            match largest_child > root_index && heap_len - largest_child < heap_len - root_index && values[largest_child] > values[root_index] {
+            match largest_child > root_index && heap_length - largest_child < heap_length - root_index && values[largest_child] > values[root_index] {
                 true -> {
                     let saved: u64 = values[root_index];
                     values[root_index] = values[largest_child];
                     values[largest_child] = saved;
-                    sift_down_u64(values, heap_len, largest_child)
+                    sift_down_u64(values, heap_length, largest_child)
                 },
                 false -> {}
             }
@@ -1412,15 +1412,15 @@ machine build_u64_heap(
 
 machine extract_u64_heap(
     values: @mutable [u64],
-    heap_len: u64
+    heap_length: u64
 )
-    requires heap_len <= values.length
-    terminates by heap_len
+    requires heap_length <= values.length
+    terminates by heap_length
 {
-    match heap_len <= 1u64 {
+    match heap_length <= 1u64 {
         true -> {},
         false -> {
-            let last: u64 = heap_len - 1u64;
+            let last: u64 = heap_length - 1u64;
             let saved: u64 = values[0u64];
             values[0u64] = values[last];
             values[last] = saved;

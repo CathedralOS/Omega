@@ -26,7 +26,7 @@ fn fixture() -> PathBuf {
 
 /// A copy of the kept program whose Build keeps every kit default, with `main`
 /// as its entry source.
-fn default_only(name: &str, main: &str) -> TemporaryDirectory {
+fn default_only(name: &str, main_source: &str) -> TemporaryDirectory {
     let kit = repository()
         .join("source-rust/application/tests/fixtures/packages/layout-default-kit")
         .canonicalize()
@@ -45,7 +45,7 @@ fn default_only(name: &str, main: &str) -> TemporaryDirectory {
         .collect::<Vec<_>>()
         .join("\n");
     assert_ne!(defaults, build);
-    project::stage(name, &[("build.omg", &defaults), ("main.omg", main)])
+    project::stage(name, &[("build.omg", &defaults), ("main.omg", main_source)])
 }
 
 fn assert_runs_when_interpreted_and_built(root: &std::path::Path) {
@@ -76,8 +76,8 @@ fn an_unchosen_dependency_default_is_never_laid_out() {
 
 #[test]
 fn a_chosen_dependency_default_with_an_invalid_layout_is_refused() {
-    let main = std::fs::read_to_string(fixture().join("main.omg")).expect("kept program");
-    let root = default_only("reached", &main);
+    let main_source = std::fs::read_to_string(fixture().join("main.omg")).expect("kept program");
+    let root = default_only("reached", &main_source);
     // The authored Windows row must be valid even when the requested output is Linux.
     let (accepted, diagnostic) = project::status(&project::omega(
         root.path(),
@@ -96,7 +96,7 @@ fn a_chosen_dependency_default_with_an_invalid_layout_is_refused() {
 fn an_inspected_helper_proves_the_target_providers_storage_recast() {
     // The Linux implementation decodes stat through a borrowed layout view.
     // The empty entry never calls metadata, but the helper still needs proof.
-    let main = r#"use {system}/filesystem/filesystem.omg as fs;
+    let main_source = r#"use {system}/filesystem/filesystem.omg as fs;
 use {omega}/language/core/authority/filesystem_authority.omg as auth;
 machine entry_start() {}
 machine unused() blocks? reaches |auth|::FilesystemMetadataQuery {
@@ -130,7 +130,7 @@ machine build(builder: @mutable BuildPlan) {{
         );
         let root = project::stage(
             "inspected-provider-recast",
-            &[("build.omg", &build), ("main.omg", main)],
+            &[("build.omg", &build), ("main.omg", main_source)],
         );
         let (accepted, report) = project::status(&project::omega(
             root.path(),
@@ -141,7 +141,7 @@ machine build(builder: @mutable BuildPlan) {{
         // close shares the dependency provider with metadata. Its body
         // never decodes stat, so the deferred view must stay out of Psi.
         if product == "Package" {
-            let close = main.replace("Filesystem::metadata", "Filesystem::close");
+            let close = main_source.replace("Filesystem::metadata", "Filesystem::close");
             std::fs::write(root.path().join("main.omg"), close).unwrap();
             let (accepted, report) = project::status(&project::omega(
                 root.path(),

@@ -11,7 +11,8 @@ public machine analyze(
     table: @mutable |model|::Table,
     logrank: @mutable |model|::Logrank
 )
-    terminates? {
+    terminates?
+{
     table.numerator = [
         1 as + |numeric_policy|::Wrapping,
         0 as + |numeric_policy|::Wrapping,
@@ -40,7 +41,8 @@ public machine analyze(
         survival: f64,
         greenwood: f64
     )
-        terminates? {
+        terminates?
+    {
         transition {
             _ -> search(records, group, table, logrank, previous, survival, greenwood, 0 as + |numeric_policy|::Wrapping, 1000001.0)
         }
@@ -57,7 +59,8 @@ public machine analyze(
         index: i32 in |numeric_policy|::Wrapping,
         candidate: f64
     )
-        terminates? {
+        terminates?
+    {
         transition index >= 0 && index < 32 && index < records.count {
             true -> inspect(records, group, table, logrank, previous, survival, greenwood, index, candidate),
             false -> found(records, group, table, logrank, survival, greenwood, candidate)
@@ -76,7 +79,8 @@ public machine analyze(
         candidate: f64
     )
         requires index >= 0 && index < 32
-        terminates? {
+        terminates?
+    {
         transition (group == -1 || records.group[index as - |numeric_policy|::Wrapping] == group as - |numeric_policy|::Wrapping) && records.time[index as - |numeric_policy|::Wrapping] > previous
                 && records.time[index as - |numeric_policy|::Wrapping] < candidate {
             true -> search(records, group, table, logrank, previous, survival, greenwood, index + 1, records.time[index as - |numeric_policy|::Wrapping]),
@@ -93,7 +97,8 @@ public machine analyze(
         greenwood: f64,
         time: f64
     )
-        terminates? {
+        terminates?
+    {
         transition time <= 1000000.0 {
             true ->
                 tally(
@@ -130,7 +135,8 @@ public machine analyze(
         risk0: i32 in |numeric_policy|::Wrapping,
         event0: i32 in |numeric_policy|::Wrapping
     )
-        terminates? {
+        terminates?
+    {
         transition index >= 0 && index < 32 && index < records.count {
             true -> count(records, group, table, logrank, survival, greenwood, time, index, risk, event, censor, risk0, event0),
             false -> update(records, group, table, logrank, survival, greenwood, time, risk, event, censor, risk0, event0)
@@ -153,7 +159,8 @@ public machine analyze(
         event0: i32 in |numeric_policy|::Wrapping
     )
         requires (index as - |numeric_policy|::Wrapping) >= 0 && (index as - |numeric_policy|::Wrapping) < 32
-        terminates? {
+        terminates?
+    {
         let entry_index: i32 = index as - |numeric_policy|::Wrapping;
         let selected: bool8 = group == -1 || records.group[entry_index] == group as - |numeric_policy|::Wrapping;
         let at_risk: bool8 = selected && records.time[entry_index] >= time;
@@ -188,7 +195,8 @@ public machine analyze(
         risk0: i32 in |numeric_policy|::Wrapping,
         event0: i32 in |numeric_policy|::Wrapping
     )
-        terminates? {
+        terminates?
+    {
         // A found time belongs to a selected record, hence risk is positive.
         // Every distinct-time factor is <=32 and strictly decreases thereafter.
         product(
@@ -200,9 +208,9 @@ public machine analyze(
             |numeric_conversion|::narrow_i32_to_u64_wrapping(risk as - |numeric_policy|::Wrapping) as u64 + |numeric_policy|::Wrapping
         );
         let total_count: f64 = |float_operations|::F64::from_i32(risk as - |numeric_policy|::Wrapping);
-        let depth: f64 = |float_operations|::F64::from_i32(event as - |numeric_policy|::Wrapping);
-        let next_survival: f64 = survival * (total_count - depth) / total_count;
-        let next_greenwood: f64 = greenwood_step(greenwood, total_count, depth);
+        let event_count: f64 = |float_operations|::F64::from_i32(event as - |numeric_policy|::Wrapping);
+        let next_survival: f64 = survival * (total_count - event_count) / total_count;
+        let next_greenwood: f64 = greenwood_step(greenwood, total_count, event_count);
         accumulate(logrank, group, risk, risk0, event, event0);
         let position: i32 in |numeric_policy|::Wrapping = table.count;
         transition position >= 0 && position < 32 {
@@ -225,7 +233,8 @@ public machine analyze(
         index: i32 in |numeric_policy|::Wrapping
     )
         requires index >= 0 && index < 32
-        terminates? {
+        terminates?
+    {
         table.time[index as - |numeric_policy|::Wrapping] = time;
         table.risk[index as - |numeric_policy|::Wrapping] = risk as - |numeric_policy|::Wrapping;
         table.event[index as - |numeric_policy|::Wrapping] = event as - |numeric_policy|::Wrapping;
@@ -251,7 +260,8 @@ public machine analyze(
         survival: f64,
         greenwood: f64
     )
-        terminates? {
+        terminates?
+    {
         table.median = time;
         table.median_status = 1;
         transition {
@@ -262,7 +272,8 @@ public machine analyze(
     machine finish(
         logrank: @mutable |model|::Logrank
     )
-        terminates? {
+        terminates?
+    {
         logrank.status = 0;
         logrank.statistic = 0.0;
         transition logrank.variance > 0.0 {
@@ -274,7 +285,8 @@ public machine analyze(
     machine statistic(
         logrank: @mutable |model|::Logrank
     )
-        terminates? {
+        terminates?
+    {
         let difference: f64 = logrank.observed - logrank.expected;
         logrank.statistic = difference * difference / logrank.variance;
         logrank.status = 1;
@@ -295,7 +307,8 @@ machine greenwood_step(
     risk: f64,
     event: f64
 ) -> f64
-    terminates? {
+    terminates?
+{
     transition event < risk {
         true -> (greenwood + event / (risk * (risk - event))),
         false -> greenwood
@@ -310,7 +323,8 @@ machine accumulate(
     event: i32 in |numeric_policy|::Wrapping,
     event0: i32 in |numeric_policy|::Wrapping
 )
-    terminates? {
+    terminates?
+{
     transition group == -1 {
         true -> moments(logrank, risk, risk0, event, event0),
         false -> {}
@@ -323,14 +337,15 @@ machine accumulate(
         event: i32 in |numeric_policy|::Wrapping,
         event0: i32 in |numeric_policy|::Wrapping
     )
-        terminates? {
+        terminates?
+    {
         let total_count: f64 = |float_operations|::F64::from_i32(risk as - |numeric_policy|::Wrapping);
-        let n0: f64 = |float_operations|::F64::from_i32(risk0 as - |numeric_policy|::Wrapping);
-        let depth: f64 = |float_operations|::F64::from_i32(event as - |numeric_policy|::Wrapping);
+        let group_zero_at_risk: f64 = |float_operations|::F64::from_i32(risk0 as - |numeric_policy|::Wrapping);
+        let event_count: f64 = |float_operations|::F64::from_i32(event as - |numeric_policy|::Wrapping);
         logrank.observed = logrank.observed + |float_operations|::F64::from_i32(event0 as - |numeric_policy|::Wrapping);
-        logrank.expected = logrank.expected + depth * n0 / total_count;
+        logrank.expected = logrank.expected + event_count * group_zero_at_risk / total_count;
         transition risk > 1 {
-            true -> variance(logrank, total_count, n0, depth),
+            true -> variance(logrank, total_count, group_zero_at_risk, event_count),
             false -> {}
         }
     }
@@ -341,7 +356,8 @@ machine accumulate(
         risk0: f64,
         event: f64
     )
-        terminates? {
+        terminates?
+    {
         logrank.variance = logrank.variance + risk0 * (risk - risk0) * event * (risk - event) / (risk * risk * (risk - 1.0));
     }
 }
@@ -353,7 +369,8 @@ machine product(
     limbs: @mutable [u64 in |numeric_policy|::Wrapping; 4],
     factor: u64 in |numeric_policy|::Wrapping
 )
-    terminates? {
+    terminates?
+{
     transition {
         _ -> position(limbs, factor, 0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping)
     }
@@ -364,7 +381,8 @@ machine product(
         index: i32 in |numeric_policy|::Wrapping,
         carry: u64 in |numeric_policy|::Wrapping
     )
-        terminates? {
+        terminates?
+    {
         transition index >= 0 && index < 4 {
             true -> multiply(limbs, factor, index, carry),
             false -> {}
@@ -378,7 +396,8 @@ machine product(
         carry: u64 in |numeric_policy|::Wrapping
     )
         requires index >= 0 && index < 4
-        terminates? {
+        terminates?
+    {
         let value: u64 in |numeric_policy|::Wrapping = limbs[index as - |numeric_policy|::Wrapping] * factor + carry;
         limbs[index as - |numeric_policy|::Wrapping] = value % 1000000000;
         transition {
@@ -390,7 +409,8 @@ machine product(
 machine half(
     table: @|model|::Table
 ) -> bool8
-    terminates? {
+    terminates?
+{
     mutable twice: [u64 in |numeric_policy|::Wrapping; 4] = table.numerator;
     product(@mutable twice, 2 as + |numeric_policy|::Wrapping);
     transition twice[3] != table.denominator[3] {
@@ -402,7 +422,8 @@ machine half(
         table: @|model|::Table,
         twice: @[u64 in |numeric_policy|::Wrapping; 4]
     ) -> bool8
-        terminates? {
+        terminates?
+    {
         transition twice[2] != table.denominator[2] {
             true -> (twice[2] < table.denominator[2]),
             false -> limb1(table, twice)
@@ -413,7 +434,8 @@ machine half(
         table: @|model|::Table,
         twice: @[u64 in |numeric_policy|::Wrapping; 4]
     ) -> bool8
-        terminates? {
+        terminates?
+    {
         transition twice[1] != table.denominator[1] {
             true -> (twice[1] < table.denominator[1]),
             false -> (twice[0] <= table.denominator[0])

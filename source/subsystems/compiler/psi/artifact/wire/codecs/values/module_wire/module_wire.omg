@@ -224,10 +224,10 @@ public machine encode_assembly_linear_disposal(
     let outcome: WireCursor = match row.machine_id == 0u64 || row.parameter_id == 0u64 {
         true -> WireCursor { code: ERR_ZERO_IDENTITY, offset: offset },
         false -> {
-            let first_value: WireCursor = write_u64_le(buffer, offset, row.machine_id);
-            match first_value.code == OK {
-                false -> first_value,
-                true -> write_u64_le(buffer, first_value.offset, row.parameter_id)
+            let after_machine_id: WireCursor = write_u64_le(buffer, offset, row.machine_id);
+            match after_machine_id.code == OK {
+                false -> after_machine_id,
+                true -> write_u64_le(buffer, after_machine_id.offset, row.parameter_id)
             }
         }
     };
@@ -239,26 +239,30 @@ public machine decode_assembly_linear_disposal(
     offset: u64
 ) -> DecodeAssemblyLinearDisposal {
     let fallback: AssemblyLinearDisposalRow = AssemblyLinearDisposalRow { machine_id: 0u64, parameter_id: 0u64 };
-    let first_value: ReadU64 = read_u64_le(buffer, offset);
-    let outcome: DecodeAssemblyLinearDisposal = match first_value.code == OK {
-        false -> DecodeAssemblyLinearDisposal { code: first_value.code, offset: offset, value: fallback },
+    let machine_id_read: ReadU64 = read_u64_le(buffer, offset);
+    let outcome: DecodeAssemblyLinearDisposal = match machine_id_read.code == OK {
+        false -> DecodeAssemblyLinearDisposal { code: machine_id_read.code, offset: offset, value: fallback },
         true ->
-            match first_value.value == 0u64 {
+            match machine_id_read.value == 0u64 {
                 true -> DecodeAssemblyLinearDisposal { code: ERR_ZERO_IDENTITY, offset: offset, value: fallback },
                 false -> {
-                    let second_value: ReadU64 = read_u64_le(buffer, first_value.offset);
-                    match second_value.code == OK {
-                        false -> DecodeAssemblyLinearDisposal { code: second_value.code, offset: offset, value: fallback },
+                    let parameter_id_read: ReadU64 = read_u64_le(buffer, machine_id_read.offset);
+                    match parameter_id_read.code == OK {
+                        false -> DecodeAssemblyLinearDisposal {
+                                code: parameter_id_read.code,
+                                offset: offset,
+                                value: fallback
+                            },
                         true ->
-                            match second_value.value == 0u64 {
+                            match parameter_id_read.value == 0u64 {
                                 true -> DecodeAssemblyLinearDisposal { code: ERR_ZERO_IDENTITY, offset: offset, value: fallback },
                                 false ->
                                     DecodeAssemblyLinearDisposal {
                                         code: OK,
-                                        offset: second_value.offset,
+                                        offset: parameter_id_read.offset,
                                         value: AssemblyLinearDisposalRow {
-                                            machine_id: first_value.value,
-                                            parameter_id: second_value.value
+                                            machine_id: machine_id_read.value,
+                                            parameter_id: parameter_id_read.value
                                         }
                                     }
                             }
@@ -311,10 +315,10 @@ public machine validate_indexed_theorem_root(
 public machine validate_mathematical_carrier(
     type_identity: u32,
     level_arity: u32,
-    context_len: u32,
+    context_length: u32,
     term_equals_expected: bool8
 ) -> u32 {
-    transition type_identity == 0u32 || level_arity != 0u32 || context_len != 0u32 || !term_equals_expected {
+    transition type_identity == 0u32 || level_arity != 0u32 || context_length != 0u32 || !term_equals_expected {
         true -> ERR_INVALID_MATHEMATICAL_CARRIER,
         false -> OK
     }
@@ -355,20 +359,20 @@ public machine decode_mathematical_carrier_header(
 public machine encode_identity_formation_header(
     buffer: @mutable [u8],
     offset: u64,
-    hdr: IdentityFormationHeader
+    identity_formation_header: IdentityFormationHeader
 ) -> WireCursor {
-    let first_value: WireCursor = write_u32_le(buffer, offset, hdr.source_owner);
-    let outcome: WireCursor = match first_value.code == OK {
-        false -> first_value,
+    let after_source_owner: WireCursor = write_u32_le(buffer, offset, identity_formation_header.source_owner);
+    let outcome: WireCursor = match after_source_owner.code == OK {
+        false -> after_source_owner,
         true -> {
-            let second_value: WireCursor = write_u32_le(buffer, first_value.offset, hdr.source_carrier);
-            match second_value.code == OK {
-                false -> second_value,
+            let after_source_carrier: WireCursor = write_u32_le(buffer, after_source_owner.offset, identity_formation_header.source_carrier);
+            match after_source_carrier.code == OK {
+                false -> after_source_carrier,
                 true -> {
-                    let r2: WireCursor = write_u32_le(buffer, second_value.offset, hdr.declaration);
-                    match r2.code == OK {
-                        false -> r2,
-                        true -> write_u32_le(buffer, r2.offset, hdr.subject_origin_count)
+                    let after_declaration: WireCursor = write_u32_le(buffer, after_source_carrier.offset, identity_formation_header.declaration);
+                    match after_declaration.code == OK {
+                        false -> after_declaration,
+                        true -> write_u32_le(buffer, after_declaration.offset, identity_formation_header.subject_origin_count)
                     }
                 }
             }
@@ -387,30 +391,42 @@ public machine decode_identity_formation_header(
         declaration: 0u32,
         subject_origin_count: 0u32
     };
-    let first_value: ReadU32 = read_u32_le(buffer, offset);
-    let outcome: DecodeIdentityFormationHeader = match first_value.code == OK {
-        false -> DecodeIdentityFormationHeader { code: first_value.code, offset: offset, value: fallback },
+    let source_owner_read: ReadU32 = read_u32_le(buffer, offset);
+    let outcome: DecodeIdentityFormationHeader = match source_owner_read.code == OK {
+        false -> DecodeIdentityFormationHeader {
+                code: source_owner_read.code,
+                offset: offset,
+                value: fallback
+            },
         true -> {
-            let second_value: ReadU32 = read_u32_le(buffer, first_value.offset);
-            match second_value.code == OK {
-                false -> DecodeIdentityFormationHeader { code: second_value.code, offset: offset, value: fallback },
+            let source_carrier_read: ReadU32 = read_u32_le(buffer, source_owner_read.offset);
+            match source_carrier_read.code == OK {
+                false -> DecodeIdentityFormationHeader {
+                        code: source_carrier_read.code,
+                        offset: offset,
+                        value: fallback
+                    },
                 true -> {
-                    let r2: ReadU32 = read_u32_le(buffer, second_value.offset);
-                    match r2.code == OK {
-                        false -> DecodeIdentityFormationHeader { code: r2.code, offset: offset, value: fallback },
+                    let declaration_read: ReadU32 = read_u32_le(buffer, source_carrier_read.offset);
+                    match declaration_read.code == OK {
+                        false -> DecodeIdentityFormationHeader { code: declaration_read.code, offset: offset, value: fallback },
                         true -> {
-                            let r3: ReadU32 = read_bounded_count(buffer, r2.offset, SUBJECT_ORIGIN_PAIR_BYTES);
-                            match r3.code == OK {
-                                false -> DecodeIdentityFormationHeader { code: r3.code, offset: offset, value: fallback },
+                            let subject_origin_count_read: ReadU32 = read_bounded_count(buffer, declaration_read.offset, SUBJECT_ORIGIN_PAIR_BYTES);
+                            match subject_origin_count_read.code == OK {
+                                false -> DecodeIdentityFormationHeader {
+                                        code: subject_origin_count_read.code,
+                                        offset: offset,
+                                        value: fallback
+                                    },
                                 true ->
                                     DecodeIdentityFormationHeader {
                                         code: OK,
-                                        offset: r3.offset,
+                                        offset: subject_origin_count_read.offset,
                                         value: IdentityFormationHeader {
-                                            source_owner: first_value.value,
-                                            source_carrier: second_value.value,
-                                            declaration: r2.value,
-                                            subject_origin_count: r3.value
+                                            source_owner: source_owner_read.value,
+                                            source_carrier: source_carrier_read.value,
+                                            declaration: declaration_read.value,
+                                            subject_origin_count: subject_origin_count_read.value
                                         }
                                     }
                             }

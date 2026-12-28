@@ -1,4 +1,4 @@
-use {system}/virtual_memory/virtual_memory.omg as os_vm;
+use {system}/virtual_memory/virtual_memory.omg;
 use {checked_program_to_psi}/production/root_bindings.omg as companion_names;
 // Merge the source pair into the interpreter's single ordered list. Keep
 // the original row order for registration occurrences in the activation.
@@ -113,16 +113,16 @@ machine install(
     group_name_count: u32,
     summary: @|inspection|::ModuleSummary,
     tables: @|catalog|::ModuleCatalogTables,
-    catalog_bufs: @|storage|::CatalogBuffers,
+    catalog_buffers: @|storage|::CatalogBuffers,
     semantic: @[u8],
     names: @[|prefix|::IdentitySlot]
 ) -> bool8
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let types: u64 = summary.counts.structural_type_count;
     let declarations: u64 = summary.counts.boundary_machine_count;
-    let st_rows: @[|storage|::CatalogStructuralRow] = |storage|::catalog_structural_types(catalog_bufs);
-    let bm_rows: @[|storage|::CatalogBoundaryRow] = |storage|::catalog_boundary_machines(catalog_bufs);
+    let st_rows: @[|storage|::CatalogStructuralRow] = |storage|::catalog_structural_types(catalog_buffers);
+    let bm_rows: @[|storage|::CatalogBoundaryRow] = |storage|::catalog_boundary_machines(catalog_buffers);
     transition {
         companion.groups.count == 0 -> true,
         types > st_rows.length || declarations > bm_rows.length -> false,

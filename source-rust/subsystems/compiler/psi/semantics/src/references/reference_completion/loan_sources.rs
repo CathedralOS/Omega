@@ -743,8 +743,9 @@ fn transported_input_reference(
 )> {
     use crate::descriptor_results::{DescriptorCallOrigin, DescriptorSourceOrigin};
     let carrier = machine.structural_place_type(descriptor.root)?;
-    let ty = type_index.descriptor_location_type(carrier, &descriptor.path)?;
-    let StructuralTypeShape::Reference { referent, access } = type_index.find(ty)?.shape else {
+    let value_type = type_index.descriptor_location_type(carrier, &descriptor.path)?;
+    let StructuralTypeShape::Reference { referent, access } = type_index.find(value_type)?.shape
+    else {
         return None;
     };
     let mut family = Vec::with_capacity(origins.len());

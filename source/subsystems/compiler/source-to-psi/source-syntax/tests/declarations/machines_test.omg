@@ -1,10 +1,10 @@
 use {syntax_trees_text}/types/types.omg;
-use {omega_source_text}/source_text.omg as src;
+use {omega_source_text}/source_text.omg;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/errors/expected.omg;
 use {psi_tokens}/keywords.omg;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
 use source-syntax/source_syntax.omg as syntax;
-use {syntax_trees_text}/names/identifiers.omg as ids;
+use {syntax_trees_text}/names/identifiers.omg;
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use {syntax_trees_text}/names/machine_declarations.omg as declarations;
 use {syntax_trees_text}/statements/control_flow.omg as flow;
@@ -50,10 +50,10 @@ public machine test_machine_paths_visibility_and_body_presence()
                 |parser|::Root::Machine { declaration } -> {
                     check(declaration.is_public && !declaration.bodyless);
                     check(declaration.path.count == 2 && declaration.path.start.arena_index == 2);
-                    let entry: |ids|::Identifier = |declarations|::entry_name(declaration.path, |parser|::root_members_slice(@text.roots));
-                    check(entry.kind == |ids|::IDENT_KIND_SOURCE_BACKED);
+                    let entry: |identifiers|::Identifier = |declarations|::entry_name(declaration.path, |parser|::root_members_slice(@text.roots));
+                    check(entry.kind == |identifiers|::IDENT_KIND_SOURCE_BACKED);
                     check(entry.source_span.span.start == 33 && entry.source_span.span.end == 36);
-                    check(|declarations|::entry_name(declaration.path, @|parser|::root_members_slice(@text.roots)[0..2]).kind == |ids|::IDENT_KIND_MISSING);
+                    check(|declarations|::entry_name(declaration.path, @|parser|::root_members_slice(@text.roots)[0..2]).kind == |identifiers|::IDENT_KIND_MISSING);
                     check(declaration.span.span.start == 28 && declaration.span.span.end == 54);
                 },
                 _ -> {
@@ -64,7 +64,7 @@ public machine test_machine_paths_visibility_and_body_presence()
                 |parser|::Root::Machine { declaration } -> {
                     check(!declaration.is_public && declaration.bodyless);
                     check(declaration.path.count == 1 && declaration.path.start.arena_index == 4);
-                    check(|declarations|::entry_name(declaration.path, |parser|::root_members_slice(@text.roots)).kind == |ids|::IDENT_KIND_MISSING);
+                    check(|declarations|::entry_name(declaration.path, |parser|::root_members_slice(@text.roots)).kind == |identifiers|::IDENT_KIND_MISSING);
                 },
                 _ -> {
                     crash Trap;
@@ -231,9 +231,9 @@ public machine test_parameter_ranges_and_shared_type_table()
                     crash Trap;
                 }
             };
-            let first_value: |declarations|::StateParameterNode = |declarations|::param_items_get(@text.roots.parameters, 0);
-            check(first_value.is_const && first_value.is_erased && !first_value.is_mutable && first_value.type_reference.arena_index == 2);
-            check(first_value.name.source_span.span.start == 35 && first_value.name.source_span.span.end == 36);
+            let first_state_parameter_node: |declarations|::StateParameterNode = |declarations|::param_items_get(@text.roots.parameters, 0);
+            check(first_state_parameter_node.is_const && first_state_parameter_node.is_erased && !first_state_parameter_node.is_mutable && first_state_parameter_node.type_reference.arena_index == 2);
+            check(first_state_parameter_node.name.source_span.span.start == 35 && first_state_parameter_node.name.source_span.span.end == 36);
             let right: |declarations|::StateParameterNode = |declarations|::param_items_get(@text.roots.parameters, 1);
             check(!right.is_const && !right.is_erased && right.is_mutable && right.type_reference.arena_index == 5);
             match |parser|::root_items_get(@text.roots, 2) {
@@ -456,7 +456,7 @@ public machine test_machine_operator_spelling_and_boundary()
                     check(declaration.boundary && declaration.is_public && declaration.bodyless);
                     check(declaration.spelling.found && declaration.spelling.op == |semantics|::OP_RANGE);
                     check(declaration.span.span.start == 24 && declaration.span.span.end == 63);
-                    let entry: |ids|::Identifier = |declarations|::entry_name(declaration.path, |parser|::root_members_slice(@text.roots));
+                    let entry: |identifiers|::Identifier = |declarations|::entry_name(declaration.path, |parser|::root_members_slice(@text.roots));
                     check(declaration.path.count == 2 && entry.source_span.span.start == 44);
                     check(declaration.parameters.count == 1 && declaration.return_type.arena_index != 0);
                 },
@@ -506,9 +506,9 @@ machine check_parse_error(
     match |syntax|::parse_text(source, text) {
         |syntax|::ParseResult::Parse { error } -> {
             check(error.start == start && error.end == end);
-            mutable out: [u8; 256];
-            let count: u64 = |expected|::error_message(source, error, @mutable out[..]);
-            check(count <= out.length && |keywords|::lexeme_equals(@out[0..count], message));
+            mutable output_buffer: [u8; 256];
+            let count: u64 = |expected|::error_message(source, error, @mutable output_buffer[..]);
+            check(count <= output_buffer.length && |keywords|::lexeme_equals(@output_buffer[0..count], message));
         },
         _ -> {
             crash Trap;
@@ -578,7 +578,7 @@ public machine test_machine_qualifiers_belong_only_to_complete_paths()
                 |parser|::Root::Machine { declaration } -> {
                     check(declaration.path.start.arena_index == 1 && declaration.path.count == 3);
                     check(|parser|::root_members_get(@text.roots, 0).source_span.span.start == 29 && |parser|::root_members_get(@text.roots, 1).source_span.span.start == 38);
-                    let entry: |ids|::Identifier = |declarations|::entry_name(declaration.path, |parser|::root_members_slice(@text.roots));
+                    let entry: |identifiers|::Identifier = |declarations|::entry_name(declaration.path, |parser|::root_members_slice(@text.roots));
                     check(entry.source_span.span.start == 48 && entry.source_span.span.end == 54);
                 },
                 _ -> check(false)
@@ -605,10 +605,10 @@ public machine test_attached_machine_path_and_missing_member()
             check(|syntax|::parse_text("machine Type::Domain::encode() {}", @mutable text) in |syntax|::ParseResult::Complete);
             match |parser|::root_items_get(@text.roots, 0) {
                 |parser|::Root::Machine { declaration } -> {
-                    check(!declaration.spelling.found && declaration.file_qualifier.kind == |ids|::IDENT_KIND_MISSING);
+                    check(!declaration.spelling.found && declaration.file_qualifier.kind == |identifiers|::IDENT_KIND_MISSING);
                     check(declaration.path.count == 3 && declaration.path.start.arena_index == 1);
                     check(|parser|::root_members_get(@text.roots, 1).source_span.span.start == 14 && |parser|::root_members_get(@text.roots, 1).source_span.span.end == 20);
-                    let entry: |ids|::Identifier = |declarations|::entry_name(declaration.path, |parser|::root_members_slice(@text.roots));
+                    let entry: |identifiers|::Identifier = |declarations|::entry_name(declaration.path, |parser|::root_members_slice(@text.roots));
                     check(entry.source_span.span.start == 22 && entry.source_span.span.end == 28);
                 },
                 _ -> {
@@ -620,7 +620,7 @@ public machine test_attached_machine_path_and_missing_member()
                 |parser|::Root::Machine { declaration } -> {
                     check(declaration.path.count == 4 && declaration.qualifier_offset == 8);
                     check(|parser|::root_members_get(@text.roots, 2).source_span.span.start == 45 && |parser|::root_members_get(@text.roots, 2).source_span.span.end == 51);
-                    let entry: |ids|::Identifier = |declarations|::entry_name(declaration.path, |parser|::root_members_slice(@text.roots));
+                    let entry: |identifiers|::Identifier = |declarations|::entry_name(declaration.path, |parser|::root_members_slice(@text.roots));
                     check(entry.source_span.span.start == 53 && entry.source_span.span.end == 56);
                 },
                 _ -> {
@@ -648,11 +648,11 @@ public machine test_file_qualified_machine_and_bit_or_use_different_heads()
             match |parser|::root_items_get(@text.roots, 0) {
                 |parser|::Root::Machine { declaration } -> {
                     check(!declaration.spelling.found && declaration.qualifier_offset == 8);
-                    check(declaration.file_qualifier.kind == |ids|::IDENT_KIND_SOURCE_BACKED);
+                    check(declaration.file_qualifier.kind == |identifiers|::IDENT_KIND_SOURCE_BACKED);
                     check(declaration.file_qualifier.source_span.span.start == 9 && declaration.file_qualifier.source_span.span.end == 12);
                     check(declaration.path.count == 2 && declaration.path.start.arena_index == 1);
                     check(|parser|::root_members_get(@text.roots, 0).source_span.span.start == 15 && |parser|::root_members_get(@text.roots, 0).source_span.span.end == 19);
-                    let entry: |ids|::Identifier = |declarations|::entry_name(declaration.path, |parser|::root_members_slice(@text.roots));
+                    let entry: |identifiers|::Identifier = |declarations|::entry_name(declaration.path, |parser|::root_members_slice(@text.roots));
                     check(entry.source_span.span.start == 21 && entry.source_span.span.end == 24);
                 },
                 _ -> {
@@ -662,7 +662,7 @@ public machine test_file_qualified_machine_and_bit_or_use_different_heads()
             match |parser|::root_items_get(@text.roots, 1) {
                 |parser|::Root::Machine { declaration } -> {
                     check(declaration.spelling.found && declaration.spelling.op == |semantics|::OP_BIT_OR);
-                    check(declaration.file_qualifier.kind == |ids|::IDENT_KIND_MISSING);
+                    check(declaration.file_qualifier.kind == |identifiers|::IDENT_KIND_MISSING);
                 },
                 _ -> {
                     crash Trap;
@@ -707,9 +707,9 @@ public machine test_utf16_arrays_use_disjoint_handle_spans()
             // Leave exactly one handle for the surrogate pair. Failure on the low
             // surrogate must rewind both tables, even when the file page grows.
             mutable overflow: [u8; |values|::EXPRESSION_HANDLE_CAPACITY + 26];
-            let start: u64 = |src|::append_bytes(@mutable overflow[..], 0, "machine f() { utf16\"");
+            let start: u64 = |source_text|::append_bytes(@mutable overflow[..], 0, "machine f() { utf16\"");
             let end: u64 = fill_ascii(@mutable overflow[..], start, |values|::EXPRESSION_HANDLE_CAPACITY - 1);
-            check(|src|::append_bytes(@mutable overflow[..], end, "\xF0\x9F\x98\x80\" }") == overflow.length);
+            check(|source_text|::append_bytes(@mutable overflow[..], end, "\xF0\x9F\x98\x80\" }") == overflow.length);
             check(|syntax|::parse_text(@overflow[..], @mutable file) in |syntax|::ParseResult::Incomplete);
             check(file.roots.tables.expressions.count == 0 && file.roots.tables.expressions.handle_count == 0);
             check(|syntax|::parse_text("machine f() { utf16\"Z\" }", @mutable file) in |syntax|::ParseResult::Complete);
@@ -915,10 +915,10 @@ public machine test_expression_paths_keep_joined_text_and_members()
             check(file.roots.tables.expressions.count == 2 && file.roots.tables.expressions.path_count == 2);
             match |values|::expr_nodes_get(@file.roots.tables.expressions, 0) {
                 |values|::ExpressionNode::Name { members, extra } -> {
-                    let name: |ids|::Identifier = |values|::name_identifier(@file.roots.tables.expressions, members, extra);
+                    let name: |identifiers|::Identifier = |values|::name_identifier(@file.roots.tables.expressions, members, extra);
                     check(members.start.arena_index == 1 && members.start.generation == 1 && members.count == 2);
                     check(name.source_span.span.start == 14 && name.source_span.span.end == 41);
-                    check(name.kind == |ids|::IDENT_KIND_OWNED && name.owned_start == 0 && name.owned_len == 15);
+                    check(name.kind == |identifiers|::IDENT_KIND_OWNED && name.owned_start == 0 && name.owned_len == 15);
                     check(file.roots.tables.expressions.path_text.owned_len == 15);
                     check(|keywords|::lexeme_equals(@file.roots.tables.expressions.path_text.owned_bytes[0..15], "|lib|::T::value"));
                 },
@@ -926,21 +926,21 @@ public machine test_expression_paths_keep_joined_text_and_members()
                     crash Trap;
                 }
             };
-            let head: |ids|::Identifier = |values|::expr_path_members_get(@file.roots.tables.expressions, 0);
+            let head: |identifiers|::Identifier = |values|::expr_path_members_get(@file.roots.tables.expressions, 0);
             check(head.source_span.span.start == 14 && head.source_span.span.end == 26);
-            check(head.kind == |ids|::IDENT_KIND_OWNED && head.owned_start == 0 && head.owned_len == 8);
+            check(head.kind == |identifiers|::IDENT_KIND_OWNED && head.owned_start == 0 && head.owned_len == 8);
             check(|keywords|::lexeme_equals(@file.roots.tables.expressions.path_text.owned_bytes[0..8], "|lib|::T"));
-            let part: |ids|::Identifier = |values|::expr_path_members_get(@file.roots.tables.expressions, 1);
+            let part: |identifiers|::Identifier = |values|::expr_path_members_get(@file.roots.tables.expressions, 1);
             check(part.source_span.span.start == 36 && part.source_span.span.end == 41);
-            check(part.kind == |ids|::IDENT_KIND_SOURCE_BACKED && part.source_gen == 1);
+            check(part.kind == |identifiers|::IDENT_KIND_SOURCE_BACKED && part.source_gen == 1);
             check(|values|::expr_nodes_get(@file.roots.tables.expressions, 1) in |values|::ExpressionNode::Member);
             check(|syntax|::parse_text("machine f() { x = A::B::C; }", @mutable file) in |syntax|::ParseResult::Complete);
             check(file.roots.tables.expressions.path_count == 4 && file.roots.tables.expressions.path_text.owned_len == 0);
             match |values|::expr_nodes_get(@file.roots.tables.expressions, 1) {
                 |values|::ExpressionNode::Name { members, extra } -> {
-                    let name: |ids|::Identifier = |values|::name_identifier(@file.roots.tables.expressions, members, extra);
+                    let name: |identifiers|::Identifier = |values|::name_identifier(@file.roots.tables.expressions, members, extra);
                     check(members.start.arena_index == 2 && members.count == 3);
-                    check(name.kind == |ids|::IDENT_KIND_SOURCE_BACKED && name.source_span.span.start == 18 && name.source_span.span.end == 25);
+                    check(name.kind == |identifiers|::IDENT_KIND_SOURCE_BACKED && name.source_span.span.start == 18 && name.source_span.span.end == 25);
                 },
                 _ -> {
                     crash Trap;

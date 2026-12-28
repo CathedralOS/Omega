@@ -51,10 +51,10 @@ machine emit_byte_array(
         terminates by data_bytes.length - index
     {
         let operation: u64 = output.op_count;
-        let arg: u64 = output.struct_id_count;
+        let argument_value: u64 = output.struct_id_count;
         let outcome: bool8 = match {
             index == data_bytes.length -> true,
-            operation >= output.ops.length || arg >= output.struct_ids.length -> false,
+            operation >= output.ops.length || argument_value >= output.struct_ids.length -> false,
             _ -> {
                 let byte: u64 = data_bytes[index] as u64;
                 match byte < constants.length {
@@ -73,8 +73,8 @@ machine emit_byte_array(
                             },
                             false -> {}
                         };
-                        output.struct_ids[arg] = constants[byte];
-                        output.struct_id_count = arg + 1;
+                        output.struct_ids[argument_value] = constants[byte];
+                        output.struct_id_count = argument_value + 1;
                         append_bytes(data_bytes, index + 1, base, output, constants, start)
                     }
                 }

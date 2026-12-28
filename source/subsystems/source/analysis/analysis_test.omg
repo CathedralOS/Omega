@@ -2049,11 +2049,11 @@ public machine test_allocation_eligibility_library_lifetime_visits_and_claims()
         }
     ];
     let entry_edges: [|visits|::EntryEdge; 1] = [|visits|::EntryEdge { source_block_id: 1u64, target_block_id: 2u64, scalar_args_count: 1u64,.. }];
-    let edge_args: [u64; 1] = [9u64];
-    let block_param_ranges: [|visits|::BlockParamRange; 1] = [|visits|::BlockParamRange { block_id: 2u64, params_count: 1u64,.. }];
-    let block_param_ids: [u64; 1] = [30u64];
+    let edge_arguments: [u64; 1] = [9u64];
+    let block_parameter_ranges: [|visits|::BlockParamRange; 1] = [|visits|::BlockParamRange { block_id: 2u64, params_count: 1u64,.. }];
+    let block_parameter_ids: [u64; 1] = [30u64];
     let literals: [|visits|::ScalarLiteral; 1] = [|visits|::ScalarLiteral { value_id: 99u64, unsigned_value: 16u64 }];
-    let machine_params: [u64; 1] = [9u64];
+    let machine_parameters: [u64; 1] = [9u64];
     let requires_limits: [|visits|::FormalRequiresLimit; 2] = [
         |visits|::FormalRequiresLimit { parameter_value_id: 9u64, upper_limit: 50u64 },
         |visits|::FormalRequiresLimit { parameter_value_id: 9u64, upper_limit: 12u64 }
@@ -2068,13 +2068,13 @@ public machine test_allocation_eligibility_library_lifetime_visits_and_claims()
         2u64,
         @entry_edges[..],
         1u64,
-        @edge_args[..],
-        @block_param_ranges[..],
+        @edge_arguments[..],
+        @block_parameter_ranges[..],
         1u64,
-        @block_param_ids[..],
+        @block_parameter_ids[..],
         @literals[..],
         1u64,
-        @machine_params[..],
+        @machine_parameters[..],
         1u64,
         @requires_limits[..],
         2u64
@@ -2090,13 +2090,13 @@ public machine test_allocation_eligibility_library_lifetime_visits_and_claims()
         2u64,
         @entry_edges[..],
         1u64,
-        @edge_args[..],
-        @block_param_ranges[..],
+        @edge_arguments[..],
+        @block_parameter_ranges[..],
         1u64,
-        @block_param_ids[..],
+        @block_parameter_ids[..],
         @literals[..],
         1u64,
-        @machine_params[..],
+        @machine_parameters[..],
         1u64,
         @requires_limits[..],
         2u64

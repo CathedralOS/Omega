@@ -107,8 +107,11 @@ mod tests {
         assert_eq!(encode_one(&[]), Err(EncodeError::InstructionCount));
         assert_eq!(encode_one(&[Acquire(1)]), Err(EncodeError::MissingReturn));
         assert_eq!(encode_one(&[Return, Return]), Err(EncodeError::EarlyReturn));
-        for op in [Acquire(0), Release(16), Complete(0), Wait(16)] {
-            assert_eq!(encode_one(&[op, Return]), Err(EncodeError::ResourceId));
+        for synchronization_operation in [Acquire(0), Release(16), Complete(0), Wait(16)] {
+            assert_eq!(
+                encode_one(&[synchronization_operation, Return]),
+                Err(EncodeError::ResourceId)
+            );
         }
     }
 

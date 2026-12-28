@@ -3,12 +3,17 @@
 use super::super::emit::append_base_displacement;
 use super::*;
 
-fn cmp_imm32(bytes: &mut Vec<u8>, reg: u8, imm: i32) {
-    if let Ok(imm8) = i8::try_from(imm) {
-        bytes.extend([rex64(0, 0, reg), 0x83, modrm(3, 7, reg), imm8 as u8]);
+fn cmp_imm32(bytes: &mut Vec<u8>, register: u8, immediate: i32) {
+    if let Ok(imm8) = i8::try_from(immediate) {
+        bytes.extend([
+            rex64(0, 0, register),
+            0x83,
+            modrm(3, 7, register),
+            imm8 as u8,
+        ]);
     } else {
-        bytes.extend([rex64(0, 0, reg), 0x81, modrm(3, 7, reg)]);
-        bytes.extend(imm.to_le_bytes());
+        bytes.extend([rex64(0, 0, register), 0x81, modrm(3, 7, register)]);
+        bytes.extend(immediate.to_le_bytes());
     }
 }
 
@@ -90,7 +95,7 @@ fn append_load_fast(bytes: &mut Vec<u8>, address: u8, result: u8, opcode_kind: u
 
 fn assemble_with_fast_path(
     load: bool,
-    regs: [u8; 6],
+    registers: [u8; 6],
     slow_plan: &[Step],
 ) -> Result<Vec<u8>, Error> {
     let slow_bytes = assemble(slow_plan)?;
@@ -102,7 +107,7 @@ fn assemble_with_fast_path(
         bytes.extend([0_u8; 4]);
     };
     if load {
-        let [address, codec, scratch, _, _, result] = regs;
+        let [address, codec, scratch, _, _, result] = registers;
         // Fast paths for canonical little-endian 8-byte (u64/i64), u32, i32, u16, and u8 loads.
         // Masking with `!0x100` (`-0x101`) clears the signedness bit so signed and unsigned 8-byte
         // loads share the same 64-bit `mov`.
@@ -125,7 +130,7 @@ fn assemble_with_fast_path(
             bytes[jnz_pos + 1] = (bytes.len() - (jnz_pos + 2)) as u8;
         }
     } else {
-        let [address, codec, value, scratch, _, _] = regs;
+        let [address, codec, value, scratch, _, _] = registers;
         // Fast paths for canonical little-endian signed/unsigned 8, 4, 2, and 1-byte stores.
         // Signed and unsigned stores write identical low bytes, so we clear bit 8 (`!0x100`) first.
         rr64(&mut bytes, 0x89, codec, scratch);
@@ -297,11 +302,11 @@ pub(in super::super) fn encode(
     alternative: MachineAlternativeKey,
     operands: &[RegisterViewId],
 ) -> Result<ValidatedX86_64SelectedFormEncoding, Error> {
-    let (load, regs) = request(physical, kind, alternative, operands)?;
+    let (load, registers) = request(physical, kind, alternative, operands)?;
     let bytes = assemble_with_fast_path(
         load,
-        regs,
-        &encoded_scalar_plan(load, regs, Step::Zero(regs[2])),
+        registers,
+        &encoded_scalar_plan(load, registers, Step::Zero(registers[2])),
     )?;
     finish(physical, load, operands, bytes)
 }
@@ -313,11 +318,11 @@ pub(in super::super) fn validate(
     operands: &[RegisterViewId],
     bytes: &[u8],
 ) -> Result<ValidatedX86_64SelectedFormEncoding, Error> {
-    let (load, regs) = request(physical, kind, alternative, operands)?;
+    let (load, registers) = request(physical, kind, alternative, operands)?;
     let expected = assemble_with_fast_path(
         load,
-        regs,
-        &encoded_scalar_plan(load, regs, Step::Zero(regs[2])),
+        registers,
+        &encoded_scalar_plan(load, registers, Step::Zero(registers[2])),
     )?;
     check_canonical(&expected, bytes)?;
     finish(physical, load, operands, bytes.to_vec())

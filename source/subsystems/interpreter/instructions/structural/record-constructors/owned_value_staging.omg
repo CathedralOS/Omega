@@ -88,16 +88,16 @@ machine lower_bound_owned_place_slice(
 machine scan_place_overlap_slice(
     frontier: @[OwnedFrontierRow],
     row_index: u64,
-    frontier_len: u64,
+    frontier_length: u64,
     source_place: u64,
     multiplicity: u64,
     inspected_count: u64
 ) -> StageOwnedOutcome
-    requires frontier_len <= frontier.length
-    requires row_index <= frontier_len
-    terminates by frontier_len - row_index
+    requires frontier_length <= frontier.length
+    requires row_index <= frontier_length
+    terminates by frontier_length - row_index
 {
-    let outcome: StageOwnedOutcome = match (row_index >= frontier_len) {
+    let outcome: StageOwnedOutcome = match (row_index >= frontier_length) {
         true -> finalize_custody(multiplicity, false, inspected_count),
         false -> {
             let row: OwnedFrontierRow = frontier[row_index];
@@ -110,7 +110,7 @@ machine scan_place_overlap_slice(
                 false -> {
                     match (row.overlaps_source) {
                         true -> finalize_custody(multiplicity, true, next_inspected),
-                        false -> scan_place_overlap_slice(frontier, row_index + 1u64, frontier_len, source_place, multiplicity, next_inspected)
+                        false -> scan_place_overlap_slice(frontier, row_index + 1u64, frontier_length, source_place, multiplicity, next_inspected)
                     }
                 }
             }

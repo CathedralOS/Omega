@@ -2,7 +2,7 @@
 // candidate binding proposal derivation.
 // Mirrors `source-rust/subsystems/package-manager/review/candidate/semantic_bindings.rs` 1:1.
 
-use records/review_set.omg as rs;
+use records/review_set.omg;
 
 public const BIND_OK: u8 = 0u8;
 public const BIND_ERR_CONSUMER_ABSENT: u8 = 1u8;
@@ -16,8 +16,8 @@ const BINDING_ROLE_COUNT: u64 = 4u64;
 
 public data ConsumerScopedSemanticBindingReviewInput [copy] {
     consumer: u32;
-    checked_context: |rs|::PackageCheckedContext;
-    binding: |rs|::SemanticBindingEntry;
+    checked_context: |review_set|::PackageCheckedContext;
+    binding: |review_set|::SemanticBindingEntry;
 }
 
 public data OccurrenceRosterEntry [copy] {
@@ -29,7 +29,7 @@ public data ConsumerBindingGroup [copy] {
     consumer: u32;
     purpose: u8;
     binding_count: u64;
-    bindings: [|rs|::SemanticBindingEntry; 4];
+    bindings: [|review_set|::SemanticBindingEntry; 4];
 }
 
 public data SemanticBindingsSliceResult [copy] {
@@ -87,9 +87,9 @@ machine consumer_key_cmp(
     b_consumer: u32,
     b_purpose: u8
 ) -> i8 {
-    let c0: i8 = cmp_u32(a_consumer, b_consumer);
-    transition c0 != 0i8 {
-        true -> c0,
+    let comparison_u32_result: i8 = cmp_u32(a_consumer, b_consumer);
+    transition comparison_u32_result != 0i8 {
+        true -> comparison_u32_result,
         _ -> cmp_u8(a_purpose, b_purpose)
     }
 }
@@ -251,7 +251,7 @@ machine insert_consumer_group_slice(
 // agreement, and role uniqueness per `(consumer, purpose)`, grouping admitted
 // bindings in canonical `(consumer, purpose)` order into caller-owned `out_groups`.
 public machine semantic_bindings_by_consumer_into(
-    custody_entries: @[|rs|::SourceCustodyEntry],
+    custody_entries: @[|review_set|::SourceCustodyEntry],
     custody_count: u64,
     target_profile_id: u32,
     has_execution_profile: bool8,
@@ -293,7 +293,7 @@ public machine semantic_bindings_by_consumer_into(
     outcome
 
     machine process_loop(
-        custody_entries: @[|rs|::SourceCustodyEntry],
+        custody_entries: @[|review_set|::SourceCustodyEntry],
         custody_count: u64,
         target_profile_id: u32,
         has_execution_profile: bool8,
@@ -312,7 +312,7 @@ public machine semantic_bindings_by_consumer_into(
                 let inp: ConsumerScopedSemanticBindingReviewInput = inputs[index];
                 let consumer: u32 = inp.consumer;
                 let role: u8 = inp.binding.role;
-                match role > |rs|::ROLE_TIME_HOST_SERVICE {
+                match role > |review_set|::ROLE_TIME_HOST_SERVICE {
                     true -> SemanticBindingsSliceResult {
                             status: BIND_ERR_INVALID_CANDIDATE,
                             consumer: consumer,
@@ -320,7 +320,7 @@ public machine semantic_bindings_by_consumer_into(
                             group_count: 0u64
                         },
                     false -> {
-                        let custody_hit: |rs|::OptReviewIndex = |rs|::custody_entries_find(custody_entries, custody_count, consumer);
+                        let custody_hit: |review_set|::OptReviewIndex = |review_set|::custody_entries_find(custody_entries, custody_count, consumer);
                         match custody_hit.found {
                             false -> SemanticBindingsSliceResult {
                                     status: BIND_ERR_CONSUMER_ABSENT,
@@ -329,11 +329,11 @@ public machine semantic_bindings_by_consumer_into(
                                     group_count: 0u64
                                 },
                             _ -> {
-                                let context: |rs|::PackageCheckedContext = inp.checked_context;
-                                let valid_purpose: bool8 = context.purpose == |rs|::PURPOSE_PRODUCT || context.purpose == |rs|::PURPOSE_BUILD;
-                                let target_matches: bool8 = match context.purpose == |rs|::PURPOSE_PRODUCT {
+                                let context: |review_set|::PackageCheckedContext = inp.checked_context;
+                                let valid_purpose: bool8 = context.purpose == |review_set|::PURPOSE_PRODUCT || context.purpose == |review_set|::PURPOSE_BUILD;
+                                let target_matches: bool8 = match context.purpose == |review_set|::PURPOSE_PRODUCT {
                                     true -> context.target_id == target_profile_id,
-                                    _ -> context.purpose == |rs|::PURPOSE_BUILD && has_execution_profile && context.target_id == execution_profile_id
+                                    _ -> context.purpose == |review_set|::PURPOSE_BUILD && has_execution_profile && context.target_id == execution_profile_id
                                 };
                                 let exec_matches: bool8 = context.has_build_execution_profile == has_execution_profile && (!has_execution_profile
                                     || context.build_execution_profile_id == execution_profile_id);
@@ -450,8 +450,8 @@ public machine semantic_bindings_by_consumer_into(
 // cohort candidates). Non-root or Build occurrences have proposed terminal-
 // authority permissions cleared before recompilation.
 public machine candidate_semantic_binding_inputs_slice(
-    reviews: @[|rs|::CompilerIssuedPackageReview],
-    candidates: @[|rs|::SemanticBindingReviewCandidate],
+    reviews: @[|review_set|::CompilerIssuedPackageReview],
+    candidates: @[|review_set|::SemanticBindingReviewCandidate],
     review_count: u64,
     root_package_id: u32,
     out: @mutable [ConsumerScopedSemanticBindingReviewInput]
@@ -467,8 +467,8 @@ public machine candidate_semantic_binding_inputs_slice(
     }
 
     machine review_loop(
-        reviews: @[|rs|::CompilerIssuedPackageReview],
-        candidates: @[|rs|::SemanticBindingReviewCandidate],
+        reviews: @[|review_set|::CompilerIssuedPackageReview],
+        candidates: @[|review_set|::SemanticBindingReviewCandidate],
         review_limit: u64,
         root_package_id: u32,
         out: @mutable [ConsumerScopedSemanticBindingReviewInput],
@@ -480,7 +480,7 @@ public machine candidate_semantic_binding_inputs_slice(
     {
         let outcome: CandidateInputsResult = match r_idx < review_limit {
             true -> {
-                let rev: |rs|::CompilerIssuedPackageReview = reviews[r_idx];
+                let rev: |review_set|::CompilerIssuedPackageReview = reviews[r_idx];
                 match rev.candidate_start > candidates.length || rev.candidate_count > candidates.length - rev.candidate_start {
                     true -> CandidateInputsResult {
                             status: BIND_ERR_CAPACITY,
@@ -511,8 +511,8 @@ public machine candidate_semantic_binding_inputs_slice(
     }
 
     machine candidate_loop(
-        rev: |rs|::CompilerIssuedPackageReview,
-        candidates: @[|rs|::SemanticBindingReviewCandidate],
+        rev: |review_set|::CompilerIssuedPackageReview,
+        candidates: @[|review_set|::SemanticBindingReviewCandidate],
         cand_limit: u64,
         root_package_id: u32,
         out: @mutable [ConsumerScopedSemanticBindingReviewInput],
@@ -525,12 +525,12 @@ public machine candidate_semantic_binding_inputs_slice(
     {
         let outcome: CandidateInputsResult = match c_idx < cand_limit {
             true -> {
-                let cand: |rs|::SemanticBindingReviewCandidate = candidates[c_idx];
+                let cand: |review_set|::SemanticBindingReviewCandidate = candidates[c_idx];
                 let role: u8 = cand.binding.role;
-                let valid_purpose: bool8 = rev.context.purpose == |rs|::PURPOSE_PRODUCT || rev.context.purpose == |rs|::PURPOSE_BUILD;
-                let valid_role: bool8 = role <= |rs|::ROLE_TIME_HOST_SERVICE;
-                let is_root_product: bool8 = rev.package_id == root_package_id && rev.context.purpose == |rs|::PURPOSE_PRODUCT;
-                let is_cohort_role: bool8 = role == |rs|::ROLE_FILESYSTEM_HOST_SERVICE || role == |rs|::ROLE_TIME_HOST_SERVICE;
+                let valid_purpose: bool8 = rev.context.purpose == |review_set|::PURPOSE_PRODUCT || rev.context.purpose == |review_set|::PURPOSE_BUILD;
+                let valid_role: bool8 = role <= |review_set|::ROLE_TIME_HOST_SERVICE;
+                let is_root_product: bool8 = rev.package_id == root_package_id && rev.context.purpose == |review_set|::PURPOSE_PRODUCT;
+                let is_cohort_role: bool8 = role == |review_set|::ROLE_FILESYSTEM_HOST_SERVICE || role == |review_set|::ROLE_TIME_HOST_SERVICE;
                 match !valid_purpose || !valid_role || (is_root_product && is_cohort_role && !cand.has_settled_permissions) {
                     true -> CandidateInputsResult {
                             status: BIND_ERR_INVALID_CANDIDATE,
@@ -547,11 +547,11 @@ public machine candidate_semantic_binding_inputs_slice(
                                     count: 0u64
                                 },
                             _ -> {
-                                let resolved_binding: |rs|::SemanticBindingEntry = match is_root_product {
+                                let resolved_binding: |review_set|::SemanticBindingEntry = match is_root_product {
                                     true ->
                                         match is_cohort_role {
                                             true ->
-                                                |rs|::SemanticBindingEntry {
+                                                |review_set|::SemanticBindingEntry {
                                                     role: role,
                                                     provider_id: cand.binding.provider_id,
                                                     permission_count: cand.settled_permission_count,
@@ -560,7 +560,7 @@ public machine candidate_semantic_binding_inputs_slice(
                                             _ -> cand.binding
                                         },
                                     _ ->
-                                        |rs|::SemanticBindingEntry {
+                                        |review_set|::SemanticBindingEntry {
                                             role: role,
                                             provider_id: cand.binding.provider_id,
                                             permission_count: 0u32,

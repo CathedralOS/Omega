@@ -58,14 +58,14 @@ impl TerminalExecution<'_> {
         use crate::storage::element_views::{
             ElementView, immutable_sequence::ImmutableStructuralSequence,
         };
-        let element_decl = self.structural_declaration(element)?;
+        let element_declaration = self.structural_declaration(element)?;
         if !result.qualifications.is_empty()
             || !result.claims.is_empty()
             || !result.qualification_establishments.is_empty()
             || self.result_place_in_use(result.place)
-            || element_decl.owns_linear_claim
-            || !element_decl.no_code_affine_cleanup
-            || !element_decl.descriptor_cleanup
+            || element_declaration.owns_linear_claim
+            || !element_declaration.no_code_affine_cleanup
+            || !element_declaration.descriptor_cleanup
         {
             return Err(malformed());
         }

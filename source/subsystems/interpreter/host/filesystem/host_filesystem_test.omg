@@ -1,12 +1,12 @@
 use posix/imports.omg;
-use model.omg as fs_core;
+use model.omg as filesystem_model;
 use guest_descriptors.omg as descriptors;
 use posix/linux.omg as fs_linux;
-use posix/private_posix.omg as fs_priv;
-use posix/darwin_mapped.omg as fs_darwin;
+use posix/private_posix.omg;
+use posix/darwin_mapped.omg;
 use windows/windows_contracts.omg as win_contracts;
 use windows/windows_mapped.omg as win_mapped;
-use filesystem.omg as fs_ep;
+use filesystem.omg;
 
 public trait InterpreterHostFilesystemTests {
     machine run()
@@ -31,37 +31,55 @@ public machine test_filesystem_context_policy_and_services()
     satisfies InterpreterHostFilesystemTests::run
     crashes? Trap
 {
-    let unprovided: |fs_core|::FilesystemContextPolicy = |fs_core|::new_filesystem_context_policy(|fs_core|::DELEGATION_UNPROVIDED, false);
-    require_true(!unprovided.supplied && !|fs_core|::is_context_confined(unprovided));
-    require_true(|fs_core|::check_process_namespace(unprovided) == |fs_core|::NAMESPACE_STATUS_UNSUPPLIED);
+    let unprovided: |filesystem_model|::FilesystemContextPolicy = |filesystem_model|::new_filesystem_context_policy(
+        |filesystem_model|::DELEGATION_UNPROVIDED,
+        false
+    );
+    require_true(!unprovided.supplied && !|filesystem_model|::is_context_confined(unprovided));
+    require_true(|filesystem_model|::check_process_namespace(unprovided) == |filesystem_model|::NAMESPACE_STATUS_UNSUPPLIED);
 
-    let streams_only: |fs_core|::FilesystemContextPolicy = |fs_core|::new_filesystem_context_policy(|fs_core|::DELEGATION_STANDARD_STREAMS_ONLY, false);
-    require_true(!streams_only.supplied && |fs_core|::is_context_confined(streams_only));
-    require_true(|fs_core|::check_process_namespace(streams_only) == |fs_core|::NAMESPACE_STATUS_UNSUPPLIED);
+    let streams_only: |filesystem_model|::FilesystemContextPolicy = |filesystem_model|::new_filesystem_context_policy(
+        |filesystem_model|::DELEGATION_STANDARD_STREAMS_ONLY,
+        false
+    );
+    require_true(!streams_only.supplied && |filesystem_model|::is_context_confined(streams_only));
+    require_true(|filesystem_model|::check_process_namespace(streams_only) == |filesystem_model|::NAMESPACE_STATUS_UNSUPPLIED);
 
-    let mapped: |fs_core|::FilesystemContextPolicy = |fs_core|::new_filesystem_context_policy(|fs_core|::DELEGATION_MAPPED, false);
-    require_true(mapped.supplied && |fs_core|::is_context_mapped(mapped) && |fs_core|::is_context_confined(mapped));
-    require_true(|fs_core|::check_process_namespace(mapped) == |fs_core|::NAMESPACE_STATUS_OK);
+    let mapped: |filesystem_model|::FilesystemContextPolicy = |filesystem_model|::new_filesystem_context_policy(|filesystem_model|::DELEGATION_MAPPED, false);
+    require_true(mapped.supplied && |filesystem_model|::is_context_mapped(mapped) && |filesystem_model|::is_context_confined(mapped));
+    require_true(|filesystem_model|::check_process_namespace(mapped) == |filesystem_model|::NAMESPACE_STATUS_OK);
 
-    let priv_policy: |fs_core|::FilesystemContextPolicy = |fs_core|::new_filesystem_context_policy(|fs_core|::DELEGATION_PRIVATE, false);
-    require_true(priv_policy.supplied && priv_policy.is_private && |fs_core|::is_context_confined(priv_policy));
+    let priv_policy: |filesystem_model|::FilesystemContextPolicy = |filesystem_model|::new_filesystem_context_policy(
+        |filesystem_model|::DELEGATION_PRIVATE,
+        false
+    );
+    require_true(priv_policy.supplied && priv_policy.is_private && |filesystem_model|::is_context_confined(priv_policy));
 
-    let host_ns: |fs_core|::FilesystemContextPolicy = |fs_core|::new_filesystem_context_policy(|fs_core|::DELEGATION_HOST_NAMESPACE, false);
-    require_true(host_ns.supplied && !|fs_core|::is_context_confined(host_ns));
-    require_true(|fs_core|::check_process_namespace(host_ns) == |fs_core|::NAMESPACE_STATUS_OK);
+    let host_ns: |filesystem_model|::FilesystemContextPolicy = |filesystem_model|::new_filesystem_context_policy(
+        |filesystem_model|::DELEGATION_HOST_NAMESPACE,
+        false
+    );
+    require_true(host_ns.supplied && !|filesystem_model|::is_context_confined(host_ns));
+    require_true(|filesystem_model|::check_process_namespace(host_ns) == |filesystem_model|::NAMESPACE_STATUS_OK);
 
-    let bad_root: |fs_core|::FilesystemContextPolicy = |fs_core|::new_filesystem_context_policy(|fs_core|::DELEGATION_HOST_DIRECTORY, false);
+    let bad_root: |filesystem_model|::FilesystemContextPolicy = |filesystem_model|::new_filesystem_context_policy(
+        |filesystem_model|::DELEGATION_HOST_DIRECTORY,
+        false
+    );
     require_true(!bad_root.supplied && bad_root.rooted);
-    require_true(|fs_core|::check_process_namespace(bad_root) == |fs_core|::NAMESPACE_STATUS_ROOT_UNOPENABLE);
+    require_true(|filesystem_model|::check_process_namespace(bad_root) == |filesystem_model|::NAMESPACE_STATUS_ROOT_UNOPENABLE);
 
-    let good_root: |fs_core|::FilesystemContextPolicy = |fs_core|::new_filesystem_context_policy(|fs_core|::DELEGATION_HOST_DIRECTORY, true);
-    require_true(good_root.supplied && good_root.rooted && |fs_core|::check_process_namespace(good_root) == |fs_core|::NAMESPACE_STATUS_OK);
+    let good_root: |filesystem_model|::FilesystemContextPolicy = |filesystem_model|::new_filesystem_context_policy(
+        |filesystem_model|::DELEGATION_HOST_DIRECTORY,
+        true
+    );
+    require_true(good_root.supplied && good_root.rooted && |filesystem_model|::check_process_namespace(good_root) == |filesystem_model|::NAMESPACE_STATUS_OK);
 
     // Core filesystem service admission: all canonical vs one non-canonical.
     let all_canonical: [bool8; 6] = [true, true, true, true, true, true];
-    require_true(|fs_core|::admit_core_filesystem_services(@all_canonical[..]) == |fs_core|::NAMESPACE_STATUS_OK);
+    require_true(|filesystem_model|::admit_core_filesystem_services(@all_canonical[..]) == |filesystem_model|::NAMESPACE_STATUS_OK);
     let one_foreign: [bool8; 3] = [true, false, true];
-    require_true(|fs_core|::admit_core_filesystem_services(@one_foreign[..]) == |fs_core|::NAMESPACE_STATUS_UNPROVIDED_SERVICE);
+    require_true(|filesystem_model|::admit_core_filesystem_services(@one_foreign[..]) == |filesystem_model|::NAMESPACE_STATUS_UNPROVIDED_SERVICE);
 }
 
 public machine test_guest_descriptor_capacity_and_close_order()
@@ -96,38 +114,83 @@ public machine test_libc_descriptor_completion()
     satisfies InterpreterHostFilesystemTests::run
     crashes? Trap
 {
-    mutable call: |fs_core|::LibcFilesystemCallState = |fs_core|::LibcFilesystemCallState {
-        route: |fs_core|::PROCESS,
-        admit_status: |fs_core|::LIBC_ADMIT_OK,
-        call_kind: |fs_core|::LIBC_CALL_OPEN,
-        descriptor_effect: |fs_core|::DESCRIPTOR_EFFECT_ACQUIRE,
+    mutable call: |filesystem_model|::LibcFilesystemCallState = |filesystem_model|::LibcFilesystemCallState {
+        route: |filesystem_model|::PROCESS,
+        admit_status: |filesystem_model|::LIBC_ADMIT_OK,
+        call_kind: |filesystem_model|::LIBC_CALL_OPEN,
+        descriptor_effect: |filesystem_model|::DESCRIPTOR_EFFECT_ACQUIRE,
         descriptor_scalar_index: 0u64,
         allows_current_directory: false,
-        namespace_admission_status: |fs_core|::NAMESPACE_STATUS_OK,
+        namespace_admission_status: |filesystem_model|::NAMESPACE_STATUS_OK,
         path_argument_mask: 0u64,
-        flags_without_mode_index: |fs_core|::NO_FLAGS_WITHOUT_MODE,
+        flags_without_mode_index: |filesystem_model|::NO_FLAGS_WITHOUT_MODE,
         ..
     };
     mutable slots: [|descriptors|::GuestDescriptorSlot; 1];
     let empty: |descriptors|::GuestDescriptorTableState = |descriptors|::GuestDescriptorTableState { active_length: 0u64, first_free_slot: 0u64 };
-    let wrong_type: |fs_core|::LibcResultTranslation = |fs_core|::translate_libc_result(call, @mutable slots[..], empty, false, 0i64, true, 0i64, 17u64);
-    require_true(wrong_type.status == |fs_core|::LIBC_RESULT_ERR_BAD_RESULT_TYPE && wrong_type.table_state.active_length == 0u64);
-    let failed: |fs_core|::LibcResultTranslation = |fs_core|::translate_libc_result(call, @mutable slots[..], empty, false, 0i64, false, -1i64, 0u64);
-    require_true(failed.status == |fs_core|::LIBC_RESULT_OK && failed.signed_result == -1i64 && failed.table_state.active_length == 0u64);
-    let oversized: |fs_core|::LibcResultTranslation = |fs_core|::translate_libc_result(call, @mutable slots[..], empty, false, 0i64, false, 2147483648i64, 0u64);
-    require_true(oversized.status == |fs_core|::LIBC_RESULT_ERR_BAD_RESULT_TYPE && oversized.table_state.active_length == 0u64);
-    let opened: |fs_core|::LibcResultTranslation = |fs_core|::translate_libc_result(call, @mutable slots[..], empty, false, 0i64, false, 5i64, 0u64);
-    require_true(opened.status == |fs_core|::LIBC_RESULT_OK && opened.signed_result == 3i64 && opened.table_state.active_length == 1u64);
-    let full: |fs_core|::LibcResultTranslation = |fs_core|::translate_libc_result(call, @mutable slots[..], opened.table_state, false, 0i64, false, 6i64, 0u64);
-    require_true(full.status == |fs_core|::LIBC_RESULT_ERR_EXHAUSTED && full.signed_result == -1i64 && slots[0u64].native_descriptor == 5i32);
+    let wrong_type: |filesystem_model|::LibcResultTranslation = |filesystem_model|::translate_libc_result(
+        call,
+        @mutable slots[..],
+        empty,
+        false,
+        0i64,
+        true,
+        0i64,
+        17u64
+    );
+    require_true(wrong_type.status == |filesystem_model|::LIBC_RESULT_ERR_BAD_RESULT_TYPE && wrong_type.table_state.active_length == 0u64);
+    let failed: |filesystem_model|::LibcResultTranslation = |filesystem_model|::translate_libc_result(
+        call,
+        @mutable slots[..],
+        empty,
+        false,
+        0i64,
+        false,
+        -1i64,
+        0u64
+    );
+    require_true(failed.status == |filesystem_model|::LIBC_RESULT_OK && failed.signed_result == -1i64 && failed.table_state.active_length == 0u64);
+    let oversized: |filesystem_model|::LibcResultTranslation = |filesystem_model|::translate_libc_result(
+        call,
+        @mutable slots[..],
+        empty,
+        false,
+        0i64,
+        false,
+        2147483648i64,
+        0u64
+    );
+    require_true(oversized.status == |filesystem_model|::LIBC_RESULT_ERR_BAD_RESULT_TYPE && oversized.table_state.active_length == 0u64);
+    let opened: |filesystem_model|::LibcResultTranslation = |filesystem_model|::translate_libc_result(
+        call,
+        @mutable slots[..],
+        empty,
+        false,
+        0i64,
+        false,
+        5i64,
+        0u64
+    );
+    require_true(opened.status == |filesystem_model|::LIBC_RESULT_OK && opened.signed_result == 3i64 && opened.table_state.active_length == 1u64);
+    let full: |filesystem_model|::LibcResultTranslation = |filesystem_model|::translate_libc_result(
+        call,
+        @mutable slots[..],
+        opened.table_state,
+        false,
+        0i64,
+        false,
+        6i64,
+        0u64
+    );
+    require_true(full.status == |filesystem_model|::LIBC_RESULT_ERR_EXHAUSTED && full.signed_result == -1i64 && slots[0u64].native_descriptor == 5i32);
 
     call.descriptor_effect = 99u8;
     let arguments: [i64; 1] = [3i64];
-    require_true(|fs_core|::translate_libc_arguments(call, @slots[..], 1u64, @arguments[..]).status == |fs_core|::LIBC_ARG_ERR_BAD_DESCRIPTOR);
-    require_true(|fs_core|::translate_libc_result(call, @mutable slots[..], opened.table_state, false, 0i64, false, 0i64, 0u64).status == |fs_core|::LIBC_RESULT_ERR_BAD_RESULT_TYPE);
-    call.call_kind = |fs_core|::LIBC_CALL_CLOSE;
-    call.descriptor_effect = |fs_core|::DESCRIPTOR_EFFECT_CLOSE;
-    let missing: |fs_core|::LibcResultTranslation = |fs_core|::translate_libc_result(
+    require_true(|filesystem_model|::translate_libc_arguments(call, @slots[..], 1u64, @arguments[..]).status == |filesystem_model|::LIBC_ARG_ERR_BAD_DESCRIPTOR);
+    require_true(|filesystem_model|::translate_libc_result(call, @mutable slots[..], opened.table_state, false, 0i64, false, 0i64, 0u64).status == |filesystem_model|::LIBC_RESULT_ERR_BAD_RESULT_TYPE);
+    call.call_kind = |filesystem_model|::LIBC_CALL_CLOSE;
+    call.descriptor_effect = |filesystem_model|::DESCRIPTOR_EFFECT_CLOSE;
+    let missing: |filesystem_model|::LibcResultTranslation = |filesystem_model|::translate_libc_result(
         call,
         @mutable slots[..],
         opened.table_state,
@@ -137,12 +200,21 @@ public machine test_libc_descriptor_completion()
         0i64,
         0u64
     );
-    require_true(missing.status == |fs_core|::LIBC_RESULT_ERR_MISSING_CLOSED_GUEST && slots[0u64].state == |descriptors|::DESCRIPTOR_SLOT_OPEN);
-    let closed: |fs_core|::LibcResultTranslation = |fs_core|::translate_libc_result(call, @mutable slots[..], opened.table_state, true, 3i64, false, 0i64, 0u64);
-    require_true(closed.status == |fs_core|::LIBC_RESULT_OK && closed.table_state.first_free_slot == 0u64 && slots[0u64].state == |descriptors|::DESCRIPTOR_SLOT_EMPTY);
-    call.call_kind = |fs_core|::LIBC_CALL_REALPATH;
-    call.descriptor_effect = |fs_core|::DESCRIPTOR_EFFECT_NONE;
-    let pointer: |fs_core|::LibcResultTranslation = |fs_core|::translate_libc_result(
+    require_true(missing.status == |filesystem_model|::LIBC_RESULT_ERR_MISSING_CLOSED_GUEST && slots[0u64].state == |descriptors|::DESCRIPTOR_SLOT_OPEN);
+    let closed: |filesystem_model|::LibcResultTranslation = |filesystem_model|::translate_libc_result(
+        call,
+        @mutable slots[..],
+        opened.table_state,
+        true,
+        3i64,
+        false,
+        0i64,
+        0u64
+    );
+    require_true(closed.status == |filesystem_model|::LIBC_RESULT_OK && closed.table_state.first_free_slot == 0u64 && slots[0u64].state == |descriptors|::DESCRIPTOR_SLOT_EMPTY);
+    call.call_kind = |filesystem_model|::LIBC_CALL_REALPATH;
+    call.descriptor_effect = |filesystem_model|::DESCRIPTOR_EFFECT_NONE;
+    let pointer: |filesystem_model|::LibcResultTranslation = |filesystem_model|::translate_libc_result(
         call,
         @mutable slots[..],
         closed.table_state,
@@ -152,7 +224,7 @@ public machine test_libc_descriptor_completion()
         0i64,
         17u64
     );
-    require_true(pointer.status == |fs_core|::LIBC_RESULT_OK && pointer.result_is_unsigned && pointer.unsigned_result == 17u64);
+    require_true(pointer.status == |filesystem_model|::LIBC_RESULT_OK && pointer.result_is_unsigned && pointer.unsigned_result == 17u64);
     require_true(pointer.table_state.first_free_slot == 0u64 && slots[0u64].state == |descriptors|::DESCRIPTOR_SLOT_EMPTY);
 }
 
@@ -184,154 +256,185 @@ public machine test_guest_descriptor_table_and_libc_translation()
     require_true(look_3.state == |descriptors|::DESCRIPTOR_SLOT_OPEN && look_3.native_descriptor == 55i32);
 
     // Libc selection & argument/result translation.
-    let host_policy: |fs_core|::FilesystemContextPolicy = |fs_core|::new_filesystem_context_policy(|fs_core|::DELEGATION_HOST_NAMESPACE, false);
+    let host_policy: |filesystem_model|::FilesystemContextPolicy = |filesystem_model|::new_filesystem_context_policy(
+        |filesystem_model|::DELEGATION_HOST_NAMESPACE,
+        false
+    );
     let libc_name: [u8; 9] = "libc.so.6";
-    let sym_realpath: [u8; 8] = "realpath";
+    let symbol_realpath: [u8; 8] = "realpath";
     let glibc_23: [u8; 9] = "GLIBC_2.3";
     let glibc_217: [u8; 10] = "GLIBC_2.17";
     let empty_ver: [u8; 0] = [];
     let linux_rp: |imports|::Selection = |imports|::select(
         host_policy,
-        |fs_core|::TARGET_LINUX_X64,
-        |fs_core|::TARGET_LINUX_X64,
+        |filesystem_model|::TARGET_LINUX_X64,
+        |filesystem_model|::TARGET_LINUX_X64,
         @libc_name[..],
-        @sym_realpath[..],
+        @symbol_realpath[..],
         @glibc_23[..]
     );
-    let resolved: |fs_core|::LibcFilesystemCallState = bind_realpath(linux_rp);
-    require_true(resolved.admit_status == |fs_core|::LIBC_ADMIT_OK && resolved.call_kind == |fs_core|::LIBC_CALL_REALPATH && resolved.path_argument_mask == 1);
-    require_true(|imports|::select(host_policy, |fs_core|::TARGET_LINUX_ARM64, |fs_core|::TARGET_LINUX_ARM64, @libc_name[..], @sym_realpath[..], @glibc_217[..]).route == |fs_core|::PROCESS);
-    require_true(|imports|::select(host_policy, |fs_core|::TARGET_LINUX_ARM64, |fs_core|::TARGET_LINUX_ARM64, @libc_name[..], @sym_realpath[..], @glibc_23[..]).route == |fs_core|::NO_ROUTE);
+    let resolved: |filesystem_model|::LibcFilesystemCallState = bind_realpath(linux_rp);
+    require_true(resolved.admit_status == |filesystem_model|::LIBC_ADMIT_OK && resolved.call_kind == |filesystem_model|::LIBC_CALL_REALPATH && resolved.path_argument_mask == 1);
+    require_true(|imports|::select(
+        host_policy,
+        |filesystem_model|::TARGET_LINUX_ARM64,
+        |filesystem_model|::TARGET_LINUX_ARM64,
+        @libc_name[..],
+        @symbol_realpath[..],
+        @glibc_217[..]
+    ).route == |filesystem_model|::PROCESS);
+    require_true(|imports|::select(
+        host_policy,
+        |filesystem_model|::TARGET_LINUX_ARM64,
+        |filesystem_model|::TARGET_LINUX_ARM64,
+        @libc_name[..],
+        @symbol_realpath[..],
+        @glibc_23[..]
+    ).route == |filesystem_model|::NO_ROUTE);
 
     let libsys: [u8; 26] = "/usr/lib/libSystem.B.dylib";
-    let sym_open: [u8; 5] = "_open";
-    let sym_openat: [u8; 7] = "_openat";
-    let sym_pread: [u8; 6] = "_pread";
-    let sym_close: [u8; 6] = "_close";
+    let symbol_open: [u8; 5] = "_open";
+    let symbol_openat: [u8; 7] = "_openat";
+    let symbol_pread: [u8; 6] = "_pread";
+    let symbol_close: [u8; 6] = "_close";
     let darwin_open: |imports|::Selection = |imports|::select(
         host_policy,
-        |fs_core|::TARGET_MACOS_ARM64,
-        |fs_core|::TARGET_MACOS_ARM64,
+        |filesystem_model|::TARGET_MACOS_ARM64,
+        |filesystem_model|::TARGET_MACOS_ARM64,
         @libsys[..],
-        @sym_open[..],
+        @symbol_open[..],
         @empty_ver[..]
     );
-    let scalar: u8 = |fs_core|::PARAM_KIND_SCALAR;
-    let structural: u8 = |fs_core|::PARAM_KIND_STRUCTURAL;
-    let path: [|fs_core|::StructuralParameterInfo; 1] = [buffer(4096, |fs_core|::ACCESS_SHARED_BORROW)];
-    let args: [|fs_core|::ScalarParameterInfo; 2] = [
-        integer(|fs_core|::SIGN_SIGNED, 32),
-        integer(|fs_core|::SIGN_SIGNED, 32)
+    let scalar: u8 = |filesystem_model|::PARAM_KIND_SCALAR;
+    let structural: u8 = |filesystem_model|::PARAM_KIND_STRUCTURAL;
+    let path: [|filesystem_model|::StructuralParameterInfo; 1] = [buffer(4096, |filesystem_model|::ACCESS_SHARED_BORROW)];
+    let arguments: [|filesystem_model|::ScalarParameterInfo; 2] = [
+        integer(|filesystem_model|::SIGN_SIGNED, 32),
+        integer(|filesystem_model|::SIGN_SIGNED, 32)
     ];
     let order: [u8; 3] = [scalar, structural, scalar];
-    let open_state: |fs_core|::LibcFilesystemCallState = |imports|::admit(
+    let open_state: |filesystem_model|::LibcFilesystemCallState = |imports|::admit(
         darwin_open,
         @order[1..],
-        @args[..1],
+        @arguments[..1],
         @path[..],
         signed_result(32),
-        |fs_core|::NAMESPACE_STATUS_OK
+        |filesystem_model|::NAMESPACE_STATUS_OK
     );
     require_true(open_state.flags_without_mode_index == 0 && open_state.path_argument_mask == 1);
-    require_true(|imports|::admit(darwin_open, @order[..2], @args[..1], @path[..], signed_result(32), 0).admit_status == |fs_core|::LIBC_ADMIT_ERR_SIGNATURE);
+    require_true(|imports|::admit(darwin_open, @order[..2], @arguments[..1], @path[..], signed_result(32), 0).admit_status == |filesystem_model|::LIBC_ADMIT_ERR_SIGNATURE);
 
-    require_true(open_state.admit_status == |fs_core|::LIBC_ADMIT_OK);
+    require_true(open_state.admit_status == |filesystem_model|::LIBC_ADMIT_OK);
     // O_CREAT without mode rejected; non-O_CREAT accepted.
-    let creat_flags: [i64; 1] = [|fs_core|::DARWIN_O_CREAT_FLAG];
+    let creat_flags: [i64; 1] = [|filesystem_model|::DARWIN_O_CREAT_FLAG];
     let rdonly_flags: [i64; 1] = [0i64];
-    require_true(|fs_core|::translate_libc_arguments(open_state, @slots[..], acq_4.table_state.active_length, @creat_flags[..]).status == |fs_core|::LIBC_ARG_ERR_CREAT_WITHOUT_MODE);
-    require_true(|fs_core|::translate_libc_arguments(open_state, @slots[..], acq_4.table_state.active_length, @rdonly_flags[..]).status == |fs_core|::LIBC_ARG_OK);
+    require_true(|filesystem_model|::translate_libc_arguments(open_state, @slots[..], acq_4.table_state.active_length, @creat_flags[..]).status == |filesystem_model|::LIBC_ARG_ERR_CREAT_WITHOUT_MODE);
+    require_true(|filesystem_model|::translate_libc_arguments(open_state, @slots[..], acq_4.table_state.active_length, @rdonly_flags[..]).status == |filesystem_model|::LIBC_ARG_OK);
 
     // Path NUL termination check.
     let good_path: [u8; 4] = [97u8, 98u8, 0u8, 99u8];
     let bad_path: [u8; 3] = [97u8, 98u8, 99u8];
-    require_true(|fs_core|::validate_libc_path(open_state, 0u64, @good_path[..]));
-    require_true(!|fs_core|::validate_libc_path(open_state, 0u64, @bad_path[..]));
-    require_true(|fs_core|::validate_libc_path(open_state, 1u64, @bad_path[..]));
+    require_true(|filesystem_model|::validate_libc_path(open_state, 0u64, @good_path[..]));
+    require_true(!|filesystem_model|::validate_libc_path(open_state, 0u64, @bad_path[..]));
+    require_true(|filesystem_model|::validate_libc_path(open_state, 1u64, @bad_path[..]));
 
     // openat allows AT_FDCWD (-2), translates guest 3 -> 55, rejects std stream 0..2 & uncertain 4.
     let darwin_openat: |imports|::Selection = |imports|::select(
         host_policy,
-        |fs_core|::TARGET_MACOS_ARM64,
-        |fs_core|::TARGET_MACOS_ARM64,
+        |filesystem_model|::TARGET_MACOS_ARM64,
+        |filesystem_model|::TARGET_MACOS_ARM64,
         @libsys[..],
-        @sym_openat[..],
+        @symbol_openat[..],
         @empty_ver[..]
     );
-    let openat_state: |fs_core|::LibcFilesystemCallState = |imports|::admit(darwin_openat, @order[..], @args[..], @path[..], signed_result(32), 0);
-    require_true(openat_state.admit_status == |fs_core|::LIBC_ADMIT_OK);
+    let openat_state: |filesystem_model|::LibcFilesystemCallState = |imports|::admit(darwin_openat, @order[..], @arguments[..], @path[..], signed_result(32), 0);
+    require_true(openat_state.admit_status == |filesystem_model|::LIBC_ADMIT_OK);
 
-    let cwd_args: [i64; 2] = [|fs_core|::DARWIN_AT_FDCWD, 0i64];
-    let cwd_tx: |fs_core|::LibcArgumentTranslation = |fs_core|::translate_libc_arguments(
+    let cwd_arguments: [i64; 2] = [|filesystem_model|::DARWIN_AT_FDCWD, 0i64];
+    let cwd_tx: |filesystem_model|::LibcArgumentTranslation = |filesystem_model|::translate_libc_arguments(
         openat_state,
         @slots[..],
         acq_4.table_state.active_length,
-        @cwd_args[..]
+        @cwd_arguments[..]
     );
-    require_true(cwd_tx.status == |fs_core|::LIBC_ARG_OK && cwd_tx.translated_descriptor == |fs_core|::DARWIN_AT_FDCWD);
+    require_true(cwd_tx.status == |filesystem_model|::LIBC_ARG_OK && cwd_tx.translated_descriptor == |filesystem_model|::DARWIN_AT_FDCWD);
 
-    let guest3_args: [i64; 2] = [3i64, 0i64];
-    let g3_tx: |fs_core|::LibcArgumentTranslation = |fs_core|::translate_libc_arguments(
+    let guest3_arguments: [i64; 2] = [3i64, 0i64];
+    let g3_tx: |filesystem_model|::LibcArgumentTranslation = |filesystem_model|::translate_libc_arguments(
         openat_state,
         @slots[..],
         acq_4.table_state.active_length,
-        @guest3_args[..]
+        @guest3_arguments[..]
     );
-    require_true(g3_tx.status == |fs_core|::LIBC_ARG_OK && g3_tx.translated_descriptor == 55i64);
+    require_true(g3_tx.status == |filesystem_model|::LIBC_ARG_OK && g3_tx.translated_descriptor == 55i64);
 
-    let std_args: [i64; 2] = [1i64, 0i64];
-    require_true(|fs_core|::translate_libc_arguments(openat_state, @slots[..], acq_4.table_state.active_length, @std_args[..]).status == |fs_core|::LIBC_ARG_ERR_STANDARD_STREAM);
+    let std_arguments: [i64; 2] = [1i64, 0i64];
+    require_true(|filesystem_model|::translate_libc_arguments(openat_state, @slots[..], acq_4.table_state.active_length, @std_arguments[..]).status == |filesystem_model|::LIBC_ARG_ERR_STANDARD_STREAM);
 
-    let unc_args: [i64; 2] = [4i64, 0i64];
-    require_true(|fs_core|::translate_libc_arguments(openat_state, @slots[..], acq_4.table_state.active_length, @unc_args[..]).status == |fs_core|::LIBC_ARG_ERR_UNCERTAIN_DESCRIPTOR);
+    let unc_arguments: [i64; 2] = [4i64, 0i64];
+    require_true(|filesystem_model|::translate_libc_arguments(openat_state, @slots[..], acq_4.table_state.active_length, @unc_arguments[..]).status == |filesystem_model|::LIBC_ARG_ERR_UNCERTAIN_DESCRIPTOR);
 
-    let unknown_args: [i64; 2] = [999i64, 0i64];
-    let unk_tx: |fs_core|::LibcArgumentTranslation = |fs_core|::translate_libc_arguments(
+    let unknown_arguments: [i64; 2] = [999i64, 0i64];
+    let unk_tx: |filesystem_model|::LibcArgumentTranslation = |filesystem_model|::translate_libc_arguments(
         openat_state,
         @slots[..],
         acq_4.table_state.active_length,
-        @unknown_args[..]
+        @unknown_arguments[..]
     );
-    require_true(unk_tx.status == |fs_core|::LIBC_ARG_OK && unk_tx.translated_descriptor == -1i64);
+    require_true(unk_tx.status == |filesystem_model|::LIBC_ARG_OK && unk_tx.translated_descriptor == -1i64);
 
     // pread & close result translation.
     let darwin_pread: |imports|::Selection = |imports|::select(
         host_policy,
-        |fs_core|::TARGET_MACOS_ARM64,
-        |fs_core|::TARGET_MACOS_ARM64,
+        |filesystem_model|::TARGET_MACOS_ARM64,
+        |filesystem_model|::TARGET_MACOS_ARM64,
         @libsys[..],
-        @sym_pread[..],
+        @symbol_pread[..],
         @empty_ver[..]
     );
-    let offsets: [|fs_core|::ScalarParameterInfo; 2] = [args[0], integer(|fs_core|::SIGN_SIGNED, 64)];
-    let views: [|fs_core|::StructuralParameterInfo; 1] = [|fs_core|::StructuralParameterInfo { shape: |fs_core|::STRUCTURAL_SHAPE_BYTE_VIEW, access: |fs_core|::ACCESS_MUTABLE_BORROW,.. }];
-    let pread_state: |fs_core|::LibcFilesystemCallState = |imports|::admit(darwin_pread, @order[..], @offsets[..], @views[..], signed_result(64), 0);
-    require_true(|imports|::admit(darwin_pread, @order[..], @offsets[..], @views[..], signed_result(64), |fs_core|::NAMESPACE_STATUS_UNPROVIDED_SERVICE).admit_status == |fs_core|::LIBC_ADMIT_ERR_SERVICES);
+    let offsets: [|filesystem_model|::ScalarParameterInfo; 2] = [arguments[0], integer(|filesystem_model|::SIGN_SIGNED, 64)];
+    let views: [|filesystem_model|::StructuralParameterInfo; 1] = [|filesystem_model|::StructuralParameterInfo { shape: |filesystem_model|::STRUCTURAL_SHAPE_BYTE_VIEW, access: |filesystem_model|::ACCESS_MUTABLE_BORROW,.. }];
+    let pread_state: |filesystem_model|::LibcFilesystemCallState = |imports|::admit(darwin_pread, @order[..], @offsets[..], @views[..], signed_result(64), 0);
+    require_true(|imports|::admit(
+        darwin_pread,
+        @order[..],
+        @offsets[..],
+        @views[..],
+        signed_result(64),
+        |filesystem_model|::NAMESPACE_STATUS_UNPROVIDED_SERVICE
+    ).admit_status == |filesystem_model|::LIBC_ADMIT_ERR_SERVICES);
 
-    require_true(pread_state.admit_status == |fs_core|::LIBC_ADMIT_OK && !|fs_core|::is_libc_modeled_stream(pread_state, true, 1i64));
+    require_true(pread_state.admit_status == |filesystem_model|::LIBC_ADMIT_OK && !|filesystem_model|::is_libc_modeled_stream(pread_state, true, 1i64));
 
     let darwin_close: |imports|::Selection = |imports|::select(
         host_policy,
-        |fs_core|::TARGET_MACOS_ARM64,
-        |fs_core|::TARGET_MACOS_ARM64,
+        |filesystem_model|::TARGET_MACOS_ARM64,
+        |filesystem_model|::TARGET_MACOS_ARM64,
         @libsys[..],
-        @sym_close[..],
+        @symbol_close[..],
         @empty_ver[..]
     );
-    let close_state: |fs_core|::LibcFilesystemCallState = |imports|::admit(darwin_close, @order[..1], @args[..1], @path[..0], signed_result(32), 0);
+    let close_state: |filesystem_model|::LibcFilesystemCallState = |imports|::admit(
+        darwin_close,
+        @order[..1],
+        @arguments[..1],
+        @path[..0],
+        signed_result(32),
+        0
+    );
 
-    let disallowed_cwd: |fs_core|::LibcArgumentTranslation = |fs_core|::translate_libc_arguments(
+    let disallowed_cwd: |filesystem_model|::LibcArgumentTranslation = |filesystem_model|::translate_libc_arguments(
         close_state,
         @slots[..],
         acq_4.table_state.active_length,
-        @cwd_args[..]
+        @cwd_arguments[..]
     );
-    require_true(disallowed_cwd.status == |fs_core|::LIBC_ARG_OK && disallowed_cwd.has_translation && disallowed_cwd.translated_descriptor == -1i64);
+    require_true(disallowed_cwd.status == |filesystem_model|::LIBC_ARG_OK && disallowed_cwd.has_translation && disallowed_cwd.translated_descriptor == -1i64);
     let stdin: [i64; 1] = [0i64];
     let stderr: [i64; 1] = [2i64];
-    require_true(|fs_core|::translate_libc_arguments(close_state, @slots[..], acq_4.table_state.active_length, @stdin[..]).status == |fs_core|::LIBC_ARG_ERR_STANDARD_STREAM);
-    require_true(|fs_core|::translate_libc_arguments(close_state, @slots[..], acq_4.table_state.active_length, @stderr[..]).status == |fs_core|::LIBC_ARG_ERR_STANDARD_STREAM);
-    let failed_close: |fs_core|::LibcResultTranslation = |fs_core|::translate_libc_result(
+    require_true(|filesystem_model|::translate_libc_arguments(close_state, @slots[..], acq_4.table_state.active_length, @stdin[..]).status == |filesystem_model|::LIBC_ARG_ERR_STANDARD_STREAM);
+    require_true(|filesystem_model|::translate_libc_arguments(close_state, @slots[..], acq_4.table_state.active_length, @stderr[..]).status == |filesystem_model|::LIBC_ARG_ERR_STANDARD_STREAM);
+    let failed_close: |filesystem_model|::LibcResultTranslation = |filesystem_model|::translate_libc_result(
         close_state,
         @mutable slots[..],
         acq_4.table_state,
@@ -341,122 +444,122 @@ public machine test_guest_descriptor_table_and_libc_translation()
         -1i64,
         0u64
     );
-    require_true(failed_close.status == |fs_core|::LIBC_RESULT_OK && failed_close.signed_result == -1i64);
+    require_true(failed_close.status == |filesystem_model|::LIBC_RESULT_OK && failed_close.signed_result == -1i64);
     let look_6: |descriptors|::GuestDescriptorSlot = |descriptors|::lookup_guest_descriptor(@slots[..], failed_close.table_state.active_length, 6i64);
     require_true(look_6.state == |descriptors|::DESCRIPTOR_SLOT_UNCERTAIN);
 
     // Modeled stream guard on DescriptorEffect::Io with denied namespace services.
-    let sym_read: [u8; 5] = "_read";
-    let io_sel: |imports|::Selection = |imports|::select(
+    let symbol_read: [u8; 5] = "_read";
+    let io_selected: |imports|::Selection = |imports|::select(
         host_policy,
-        |fs_core|::TARGET_MACOS_ARM64,
-        |fs_core|::TARGET_MACOS_ARM64,
+        |filesystem_model|::TARGET_MACOS_ARM64,
+        |filesystem_model|::TARGET_MACOS_ARM64,
         @libsys[..],
-        @sym_read[..],
+        @symbol_read[..],
         @empty_ver[..]
     );
-    let io_denied: |fs_core|::LibcFilesystemCallState = |imports|::admit(
-        io_sel,
+    let io_denied: |filesystem_model|::LibcFilesystemCallState = |imports|::admit(
+        io_selected,
         @order[..0],
-        @args[..0],
+        @arguments[..0],
         @path[..0],
         signed_result(64),
-        |fs_core|::NAMESPACE_STATUS_UNPROVIDED_SERVICE
+        |filesystem_model|::NAMESPACE_STATUS_UNPROVIDED_SERVICE
     );
 
-    require_true(io_denied.admit_status == |fs_core|::LIBC_ADMIT_OK && |fs_core|::is_libc_descriptor_io(io_denied));
-    require_true(|fs_core|::is_libc_modeled_stream(io_denied, true, 0i64) && |fs_core|::is_libc_modeled_stream(io_denied, true, 2i64));
-    require_true(!|fs_core|::is_libc_modeled_stream(io_denied, true, 3i64));
-    let io_arg_3: [i64; 1] = [3i64];
-    require_true(|fs_core|::translate_libc_arguments(io_denied, @slots[..], failed_close.table_state.active_length, @io_arg_3[..]).status == |fs_core|::LIBC_ARG_ERR_NAMESPACE);
+    require_true(io_denied.admit_status == |filesystem_model|::LIBC_ADMIT_OK && |filesystem_model|::is_libc_descriptor_io(io_denied));
+    require_true(|filesystem_model|::is_libc_modeled_stream(io_denied, true, 0i64) && |filesystem_model|::is_libc_modeled_stream(io_denied, true, 2i64));
+    require_true(!|filesystem_model|::is_libc_modeled_stream(io_denied, true, 3i64));
+    let io_argument_3: [i64; 1] = [3i64];
+    require_true(|filesystem_model|::translate_libc_arguments(io_denied, @slots[..], failed_close.table_state.active_length, @io_argument_3[..]).status == |filesystem_model|::LIBC_ARG_ERR_NAMESPACE);
 }
 
 public machine test_formal_signature_matching_and_mask()
     satisfies InterpreterHostFilesystemTests::run
     crashes? Trap
 {
-    let signed_i32: |fs_core|::ScalarParameterInfo = |fs_core|::ScalarParameterInfo {
+    let signed_i32: |filesystem_model|::ScalarParameterInfo = |filesystem_model|::ScalarParameterInfo {
         is_integer: true,
         has_known_width: true,
-        sign: |fs_core|::SIGN_SIGNED,
+        sign: |filesystem_model|::SIGN_SIGNED,
         bits: 32u16
     };
-    let parameterized_i32: |fs_core|::ScalarParameterInfo = |fs_core|::ScalarParameterInfo {
+    let parameterized_i32: |filesystem_model|::ScalarParameterInfo = |filesystem_model|::ScalarParameterInfo {
         is_integer: true,
         has_known_width: false,
-        sign: |fs_core|::SIGN_SIGNED,
+        sign: |filesystem_model|::SIGN_SIGNED,
         bits: 32u16
     };
-    let formal_s32: |fs_core|::FormalParameter = |fs_core|::FormalParameter {
-        kind: |fs_core|::FORMAL_KIND_SIGNED,
-        sign: |fs_core|::SIGN_SIGNED,
+    let formal_s32: |filesystem_model|::FormalParameter = |filesystem_model|::FormalParameter {
+        kind: |filesystem_model|::FORMAL_KIND_SIGNED,
+        sign: |filesystem_model|::SIGN_SIGNED,
         bits: 32u16,
         count_or_minimum: 0u64,
-        access: |fs_core|::ACCESS_OWNED,
+        access: |filesystem_model|::ACCESS_OWNED,
         words: 0u64,
         alignment: 4u16
     };
-    let formal_u32: |fs_core|::FormalParameter = |fs_core|::FormalParameter {
-        kind: |fs_core|::FORMAL_KIND_UNSIGNED,
-        sign: |fs_core|::SIGN_UNSIGNED,
+    let formal_u32: |filesystem_model|::FormalParameter = |filesystem_model|::FormalParameter {
+        kind: |filesystem_model|::FORMAL_KIND_UNSIGNED,
+        sign: |filesystem_model|::SIGN_UNSIGNED,
         bits: 32u16,
         count_or_minimum: 0u64,
-        access: |fs_core|::ACCESS_OWNED,
+        access: |filesystem_model|::ACCESS_OWNED,
         words: 0u64,
         alignment: 4u16
     };
-    let formal_s64: |fs_core|::FormalParameter = |fs_core|::FormalParameter {
-        kind: |fs_core|::FORMAL_KIND_SIGNED,
-        sign: |fs_core|::SIGN_SIGNED,
+    let formal_s64: |filesystem_model|::FormalParameter = |filesystem_model|::FormalParameter {
+        kind: |filesystem_model|::FORMAL_KIND_SIGNED,
+        sign: |filesystem_model|::SIGN_SIGNED,
         bits: 64u16,
         count_or_minimum: 0u64,
-        access: |fs_core|::ACCESS_OWNED,
+        access: |filesystem_model|::ACCESS_OWNED,
         words: 0u64,
         alignment: 8u16
     };
-    require_true(|fs_core|::scalar_matches_formal(signed_i32, formal_s32));
-    require_true(!|fs_core|::scalar_matches_formal(signed_i32, formal_u32));
-    require_true(!|fs_core|::scalar_matches_formal(signed_i32, formal_s64));
-    require_true(!|fs_core|::scalar_matches_formal(parameterized_i32, formal_s32));
+    require_true(|filesystem_model|::scalar_matches_formal(signed_i32, formal_s32));
+    require_true(!|filesystem_model|::scalar_matches_formal(signed_i32, formal_u32));
+    require_true(!|filesystem_model|::scalar_matches_formal(signed_i32, formal_s64));
+    require_true(!|filesystem_model|::scalar_matches_formal(parameterized_i32, formal_s32));
 
-    let formal_path: |fs_core|::FormalParameter = |fs_core|::FormalParameter {
-        kind: |fs_core|::FORMAL_KIND_UNSIGNED_ARRAY,
-        sign: |fs_core|::SIGN_UNSIGNED,
+    let formal_path: |filesystem_model|::FormalParameter = |filesystem_model|::FormalParameter {
+        kind: |filesystem_model|::FORMAL_KIND_UNSIGNED_ARRAY,
+        sign: |filesystem_model|::SIGN_UNSIGNED,
         bits: 8u16,
         count_or_minimum: 4096u64,
-        access: |fs_core|::ACCESS_SHARED_BORROW,
+        access: |filesystem_model|::ACCESS_SHARED_BORROW,
         words: 0u64,
         alignment: 1u16
     };
-    let formal_out_path: |fs_core|::FormalParameter = |fs_core|::FormalParameter {
-        kind: |fs_core|::FORMAL_KIND_UNSIGNED_ARRAY,
-        sign: |fs_core|::SIGN_UNSIGNED,
+    let formal_output_path: |filesystem_model|::FormalParameter = |filesystem_model|::FormalParameter {
+        kind: |filesystem_model|::FORMAL_KIND_UNSIGNED_ARRAY,
+        sign: |filesystem_model|::SIGN_UNSIGNED,
         bits: 8u16,
         count_or_minimum: 4096u64,
-        access: |fs_core|::ACCESS_MUTABLE_BORROW,
+        access: |filesystem_model|::ACCESS_MUTABLE_BORROW,
         words: 0u64,
         alignment: 1u16
     };
-    let rename_formals: [|fs_core|::FormalParameter; 2] = [formal_path, formal_path];
-    let realpath_formals: [|fs_core|::FormalParameter; 2] = [formal_path, formal_out_path];
+    let rename_formals: [|filesystem_model|::FormalParameter; 2] = [formal_path, formal_path];
+    let realpath_formals: [|filesystem_model|::FormalParameter; 2] = [formal_path, formal_output_path];
     let order: [u8; 2] = [
-        |fs_core|::PARAM_KIND_STRUCTURAL,
-        |fs_core|::PARAM_KIND_STRUCTURAL
+        |filesystem_model|::PARAM_KIND_STRUCTURAL,
+        |filesystem_model|::PARAM_KIND_STRUCTURAL
     ];
-    let scalars: [|fs_core|::ScalarParameterInfo; 0] = [];
-    mutable paths: [|fs_core|::StructuralParameterInfo; 2] = [
-        buffer(4096, |fs_core|::ACCESS_SHARED_BORROW),
-        buffer(4096, |fs_core|::ACCESS_SHARED_BORROW)
+    let scalars: [|filesystem_model|::ScalarParameterInfo; 0] = [];
+    mutable paths: [|filesystem_model|::StructuralParameterInfo; 2] = [
+        buffer(4096, |filesystem_model|::ACCESS_SHARED_BORROW),
+        buffer(4096, |filesystem_model|::ACCESS_SHARED_BORROW)
     ];
-    require_true(|fs_core|::plan_arguments(@order[..], @scalars[..], @paths[..], @rename_formals[..]).paths == 3);
-    require_true(!|fs_core|::plan_arguments(@order[..], @scalars[..], @paths[..], @realpath_formals[..]).valid);
-    paths[1].access = |fs_core|::ACCESS_MUTABLE_BORROW;
-    require_true(|fs_core|::plan_arguments(@order[..], @scalars[..], @paths[..], @realpath_formals[..]).paths == 1);
+    require_true(|filesystem_model|::plan_arguments(@order[..], @scalars[..], @paths[..], @rename_formals[..]).paths == 3);
+    require_true(!|filesystem_model|::plan_arguments(@order[..], @scalars[..], @paths[..], @realpath_formals[..]).valid);
+    paths[1].access = |filesystem_model|::ACCESS_MUTABLE_BORROW;
+    require_true(|filesystem_model|::plan_arguments(@order[..], @scalars[..], @paths[..], @realpath_formals[..]).paths == 1);
     paths[1].has_literal_length = false;
-    require_true(!|fs_core|::plan_arguments(@order[..], @scalars[..], @paths[..], @realpath_formals[..]).valid);
+    require_true(!|filesystem_model|::plan_arguments(@order[..], @scalars[..], @paths[..], @realpath_formals[..]).valid);
     paths[1].has_literal_length = true;
     paths[1].layout_matches = false;
-    require_true(!|fs_core|::plan_arguments(@order[..], @scalars[..], @paths[..], @realpath_formals[..]).valid);
+    require_true(!|filesystem_model|::plan_arguments(@order[..], @scalars[..], @paths[..], @realpath_formals[..]).valid);
 }
 
 public machine test_linux_syscalls_and_import_admission()
@@ -464,33 +567,39 @@ public machine test_linux_syscalls_and_import_admission()
     crashes? Trap
 {
     // Verify x64 and arm64 syscall tables match 1:1.
-    require_true(|fs_linux|::resolve_linux_filesystem_syscall(|fs_core|::TARGET_LINUX_X64, 257i64) == |fs_linux|::LINUX_FS_OP_OPENAT);
-    require_true(|fs_linux|::resolve_linux_filesystem_syscall(|fs_core|::TARGET_LINUX_ARM64, 56i64) == |fs_linux|::LINUX_FS_OP_OPENAT);
-    require_true(|fs_linux|::resolve_linux_filesystem_syscall(|fs_core|::TARGET_LINUX_X64, 280i64) == |fs_linux|::LINUX_FS_OP_UTIMENSAT);
-    require_true(|fs_linux|::resolve_linux_filesystem_syscall(|fs_core|::TARGET_LINUX_ARM64, 88i64) == |fs_linux|::LINUX_FS_OP_UTIMENSAT);
-    require_true(|fs_linux|::resolve_linux_filesystem_syscall(|fs_core|::TARGET_LINUX_X64, 93i64) == |fs_linux|::LINUX_FS_OP_FCHOWN);
-    require_true(|fs_linux|::resolve_linux_filesystem_syscall(|fs_core|::TARGET_LINUX_ARM64, 55i64) == |fs_linux|::LINUX_FS_OP_FCHOWN);
-    require_true(|fs_linux|::resolve_linux_filesystem_syscall(|fs_core|::TARGET_MACOS_ARM64, 56i64) == |fs_linux|::LINUX_FS_OP_NONE);
+    require_true(|fs_linux|::resolve_linux_filesystem_syscall(|filesystem_model|::TARGET_LINUX_X64, 257i64) == |fs_linux|::LINUX_FS_OP_OPENAT);
+    require_true(|fs_linux|::resolve_linux_filesystem_syscall(|filesystem_model|::TARGET_LINUX_ARM64, 56i64) == |fs_linux|::LINUX_FS_OP_OPENAT);
+    require_true(|fs_linux|::resolve_linux_filesystem_syscall(|filesystem_model|::TARGET_LINUX_X64, 280i64) == |fs_linux|::LINUX_FS_OP_UTIMENSAT);
+    require_true(|fs_linux|::resolve_linux_filesystem_syscall(|filesystem_model|::TARGET_LINUX_ARM64, 88i64) == |fs_linux|::LINUX_FS_OP_UTIMENSAT);
+    require_true(|fs_linux|::resolve_linux_filesystem_syscall(|filesystem_model|::TARGET_LINUX_X64, 93i64) == |fs_linux|::LINUX_FS_OP_FCHOWN);
+    require_true(|fs_linux|::resolve_linux_filesystem_syscall(|filesystem_model|::TARGET_LINUX_ARM64, 55i64) == |fs_linux|::LINUX_FS_OP_FCHOWN);
+    require_true(|fs_linux|::resolve_linux_filesystem_syscall(|filesystem_model|::TARGET_MACOS_ARM64, 56i64) == |fs_linux|::LINUX_FS_OP_NONE);
 
     let utimens_spec: |fs_linux|::LinuxKernelCallSpec = |fs_linux|::describe_linux_kernel_call(|fs_linux|::LINUX_FS_OP_UTIMENSAT);
     require_true(utimens_spec.operand_count == 4u64 && utimens_spec.operand_1 == |fs_linux|::LINUX_OPERAND_NULL_ADDRESS && |fs_linux|::count_linux_captured_operands(utimens_spec) == 1u64);
 
-    let fstat_x64_meta: |fs_core|::FormalParameter = |fs_linux|::linux_operand_formal(|fs_linux|::LINUX_OPERAND_METADATA, false);
-    let fstat_arm_meta: |fs_core|::FormalParameter = |fs_linux|::linux_operand_formal(|fs_linux|::LINUX_OPERAND_METADATA, true);
-    require_true(fstat_x64_meta.count_or_minimum == 144u64 && fstat_arm_meta.count_or_minimum == 128u64);
+    let fstat_x64_metadata: |filesystem_model|::FormalParameter = |fs_linux|::linux_operand_formal(|fs_linux|::LINUX_OPERAND_METADATA, false);
+    let fstat_arm_metadata: |filesystem_model|::FormalParameter = |fs_linux|::linux_operand_formal(|fs_linux|::LINUX_OPERAND_METADATA, true);
+    require_true(fstat_x64_metadata.count_or_minimum == 144u64 && fstat_arm_metadata.count_or_minimum == 128u64);
 
     // Private namespace answers Linux syscalls on any host (e.g. macOS host).
-    let priv_policy: |fs_core|::FilesystemContextPolicy = |fs_core|::new_filesystem_context_policy(|fs_core|::DELEGATION_PRIVATE, false);
-    let host_policy: |fs_core|::FilesystemContextPolicy = |fs_core|::new_filesystem_context_policy(|fs_core|::DELEGATION_HOST_NAMESPACE, false);
-    require_true(|fs_linux|::matching_linux_kernel_host(priv_policy, true, |fs_core|::TARGET_LINUX_ARM64, |fs_core|::TARGET_MACOS_ARM64));
-    require_true(!|fs_linux|::matching_linux_kernel_host(host_policy, true, |fs_core|::TARGET_LINUX_ARM64, |fs_core|::TARGET_LINUX_X64));
+    let priv_policy: |filesystem_model|::FilesystemContextPolicy = |filesystem_model|::new_filesystem_context_policy(
+        |filesystem_model|::DELEGATION_PRIVATE,
+        false
+    );
+    let host_policy: |filesystem_model|::FilesystemContextPolicy = |filesystem_model|::new_filesystem_context_policy(
+        |filesystem_model|::DELEGATION_HOST_NAMESPACE,
+        false
+    );
+    require_true(|fs_linux|::matching_linux_kernel_host(priv_policy, true, |filesystem_model|::TARGET_LINUX_ARM64, |filesystem_model|::TARGET_MACOS_ARM64));
+    require_true(!|fs_linux|::matching_linux_kernel_host(host_policy, true, |filesystem_model|::TARGET_LINUX_ARM64, |filesystem_model|::TARGET_LINUX_X64));
 
     // Status-only call may discard Unit result; count call (pread64) may not.
     let close_unit: |fs_linux|::LinuxImportAdmissionResult = |fs_linux|::admit_linux_filesystem_import(
         priv_policy,
         true,
-        |fs_core|::TARGET_LINUX_X64,
-        |fs_core|::TARGET_LINUX_X64,
+        |filesystem_model|::TARGET_LINUX_X64,
+        |filesystem_model|::TARGET_LINUX_X64,
         3i64,
         true,
         true,
@@ -498,15 +607,15 @@ public machine test_linux_syscalls_and_import_admission()
         0u16,
         true,
         true,
-        |fs_core|::NAMESPACE_STATUS_OK
+        |filesystem_model|::NAMESPACE_STATUS_OK
     );
     require_true(close_unit.status == |fs_linux|::LINUX_ADMIT_OK && close_unit.effect == |fs_linux|::LINUX_EFFECT_CLOSE && close_unit.confined);
 
     let pread_unit: |fs_linux|::LinuxImportAdmissionResult = |fs_linux|::admit_linux_filesystem_import(
         priv_policy,
         true,
-        |fs_core|::TARGET_LINUX_X64,
-        |fs_core|::TARGET_LINUX_X64,
+        |filesystem_model|::TARGET_LINUX_X64,
+        |filesystem_model|::TARGET_LINUX_X64,
         17i64,
         true,
         true,
@@ -514,7 +623,7 @@ public machine test_linux_syscalls_and_import_admission()
         0u16,
         true,
         true,
-        |fs_core|::NAMESPACE_STATUS_OK
+        |filesystem_model|::NAMESPACE_STATUS_OK
     );
     require_true(pread_unit.status == |fs_linux|::LINUX_ADMIT_ERR_SHAPE);
 
@@ -524,18 +633,21 @@ public machine test_linux_syscalls_and_import_admission()
     require_true(|fs_linux|::validate_linux_scalar_operand(|fs_linux|::LINUX_OPERAND_DESCRIPTOR, 3000000000i64) == |fs_linux|::LINUX_INVOKE_ERR_DESCRIPTOR_RANGE);
 
     // Standard-streams-only LinuxFilesystemWrite returns EBADF (-9).
-    let streams_policy: |fs_core|::FilesystemContextPolicy = |fs_core|::new_filesystem_context_policy(|fs_core|::DELEGATION_STANDARD_STREAMS_ONLY, false);
-    let write_cfg: |fs_linux|::LinuxFilesystemWriteConfig = |fs_linux|::admit_linux_filesystem_write(
+    let streams_policy: |filesystem_model|::FilesystemContextPolicy = |filesystem_model|::new_filesystem_context_policy(
+        |filesystem_model|::DELEGATION_STANDARD_STREAMS_ONLY,
+        false
+    );
+    let write_configuration: |fs_linux|::LinuxFilesystemWriteConfig = |fs_linux|::admit_linux_filesystem_write(
         streams_policy,
         false,
         true,
         false,
-        |fs_core|::TARGET_LINUX_X64,
-        |fs_core|::TARGET_LINUX_X64,
-        |fs_core|::NAMESPACE_STATUS_OK
+        |filesystem_model|::TARGET_LINUX_X64,
+        |filesystem_model|::TARGET_LINUX_X64,
+        |filesystem_model|::NAMESPACE_STATUS_OK
     );
-    require_true(write_cfg.admitted && write_cfg.confined);
-    let write_decision: |fs_linux|::LinuxIoDispatchDecision = |fs_linux|::evaluate_linux_io_dispatch(write_cfg);
+    require_true(write_configuration.admitted && write_configuration.confined);
+    let write_decision: |fs_linux|::LinuxIoDispatchDecision = |fs_linux|::evaluate_linux_io_dispatch(write_configuration);
     require_true(write_decision.route == |fs_linux|::LINUX_IO_ROUTE_EBADF_STANDARD_ONLY && write_decision.immediate_status == -9i64);
 }
 
@@ -543,107 +655,120 @@ public machine test_private_posix_and_darwin_mapped()
     satisfies InterpreterHostFilesystemTests::run
     crashes? Trap
 {
-    let priv_policy: |fs_core|::FilesystemContextPolicy = |fs_core|::new_filesystem_context_policy(|fs_core|::DELEGATION_PRIVATE, false);
+    let priv_policy: |filesystem_model|::FilesystemContextPolicy = |filesystem_model|::new_filesystem_context_policy(
+        |filesystem_model|::DELEGATION_PRIVATE,
+        false
+    );
     let libc_name: [u8; 9] = "libc.so.6";
-    let sym_errno_loc: [u8; 16] = "__errno_location";
+    let symbol_errno_loc: [u8; 16] = "__errno_location";
     let ver_225: [u8; 11] = "GLIBC_2.2.5";
     let ver_217: [u8; 10] = "GLIBC_2.17";
-    let linux_errno_sel: |imports|::Selection = |imports|::select(
+    let linux_errno_selected: |imports|::Selection = |imports|::select(
         priv_policy,
-        |fs_core|::TARGET_LINUX_X64,
-        |fs_core|::TARGET_OTHER,
+        |filesystem_model|::TARGET_LINUX_X64,
+        |filesystem_model|::TARGET_OTHER,
         @libc_name[..],
-        @sym_errno_loc[..],
+        @symbol_errno_loc[..],
         @ver_225[..]
     );
-    require_true(linux_errno_sel.route == |fs_core|::CONFINED && linux_errno_sel.call_kind == |fs_core|::LIBC_CALL_ERRNO);
-    require_true(|imports|::select(priv_policy, |fs_core|::TARGET_LINUX_ARM64, |fs_core|::TARGET_OTHER, @libc_name[..], @sym_errno_loc[..], @ver_217[..]).call_kind == |fs_core|::LIBC_CALL_ERRNO);
+    require_true(linux_errno_selected.route == |filesystem_model|::CONFINED && linux_errno_selected.call_kind == |filesystem_model|::LIBC_CALL_ERRNO);
+    require_true(|imports|::select(
+        priv_policy,
+        |filesystem_model|::TARGET_LINUX_ARM64,
+        |filesystem_model|::TARGET_OTHER,
+        @libc_name[..],
+        @symbol_errno_loc[..],
+        @ver_217[..]
+    ).call_kind == |filesystem_model|::LIBC_CALL_ERRNO);
     let order: [u8; 4] = [
-        |fs_core|::PARAM_KIND_SCALAR,
-        |fs_core|::PARAM_KIND_STRUCTURAL,
-        |fs_core|::PARAM_KIND_STRUCTURAL,
-        |fs_core|::PARAM_KIND_SCALAR
+        |filesystem_model|::PARAM_KIND_SCALAR,
+        |filesystem_model|::PARAM_KIND_STRUCTURAL,
+        |filesystem_model|::PARAM_KIND_STRUCTURAL,
+        |filesystem_model|::PARAM_KIND_SCALAR
     ];
-    let args: [|fs_core|::ScalarParameterInfo; 2] = [
-        integer(|fs_core|::SIGN_SIGNED, 32),
-        integer(|fs_core|::SIGN_SIGNED, 32)
+    let arguments: [|filesystem_model|::ScalarParameterInfo; 2] = [
+        integer(|filesystem_model|::SIGN_SIGNED, 32),
+        integer(|filesystem_model|::SIGN_SIGNED, 32)
     ];
-    let paths: [|fs_core|::StructuralParameterInfo; 2] = [
-        buffer(4096, |fs_core|::ACCESS_SHARED_BORROW),
-        buffer(144, |fs_core|::ACCESS_MUTABLE_BORROW)
+    let paths: [|filesystem_model|::StructuralParameterInfo; 2] = [
+        buffer(4096, |filesystem_model|::ACCESS_SHARED_BORROW),
+        buffer(144, |filesystem_model|::ACCESS_MUTABLE_BORROW)
     ];
-    let reference: |imports|::ResultType = |imports|::ResultType { access: |fs_core|::ACCESS_SHARED_BORROW, integer: args[0] };
-    require_true(|imports|::admit(linux_errno_sel, @order[..0], @args[..0], @paths[..0], reference, 0).admit_status == |fs_core|::LIBC_ADMIT_OK);
-    require_true(|imports|::admit(linux_errno_sel, @order[..1], @args[..1], @paths[..0], reference, 0).admit_status == |fs_core|::LIBC_ADMIT_ERR_SIGNATURE);
-    require_true(|imports|::admit(linux_errno_sel, @order[..0], @args[..0], @paths[..0], signed_result(32), 0).admit_status == |fs_core|::LIBC_ADMIT_ERR_SIGNATURE);
+    let reference: |imports|::ResultType = |imports|::ResultType {
+        access: |filesystem_model|::ACCESS_SHARED_BORROW,
+        integer: arguments[0]
+    };
+    require_true(|imports|::admit(linux_errno_selected, @order[..0], @arguments[..0], @paths[..0], reference, 0).admit_status == |filesystem_model|::LIBC_ADMIT_OK);
+    require_true(|imports|::admit(linux_errno_selected, @order[..1], @arguments[..1], @paths[..0], reference, 0).admit_status == |filesystem_model|::LIBC_ADMIT_ERR_SIGNATURE);
+    require_true(|imports|::admit(linux_errno_selected, @order[..0], @arguments[..0], @paths[..0], signed_result(32), 0).admit_status == |filesystem_model|::LIBC_ADMIT_ERR_SIGNATURE);
 
     // Darwin private flags, AT_FDCWD, AT_* flags, errno translation, and realpath sizing.
-    require_true(|fs_priv|::translate_darwin_at_fd(-2i32) == -100i32);
-    require_true(|fs_priv|::translate_darwin_at_fd(5i32) == 5i32);
-    require_true(|fs_priv|::translate_darwin_open_flags(1i32 | 512i32 | 1024i32) == (1i64 | |fs_priv|::LINUX_O_CREAT | |fs_priv|::LINUX_O_TRUNC));
-    require_true(|fs_priv|::translate_darwin_at_flags(32i32 | 128i32) == (|fs_priv|::LINUX_AT_SYMLINK_NOFOLLOW | |fs_priv|::LINUX_AT_REMOVEDIR));
-    require_true(|fs_priv|::translate_linux_errno_to_darwin(|fs_priv|::LINUX_ERRNO_ENAMETOOLONG) == 63i32);
-    require_true(|fs_priv|::translate_linux_errno_to_darwin(|fs_priv|::LINUX_ERRNO_ENOTEMPTY) == 66i32);
+    require_true(|private_posix|::translate_darwin_at_fd(-2i32) == -100i32);
+    require_true(|private_posix|::translate_darwin_at_fd(5i32) == 5i32);
+    require_true(|private_posix|::translate_darwin_open_flags(1i32 | 512i32 | 1024i32) == (1i64 | |private_posix|::LINUX_O_CREAT | |private_posix|::LINUX_O_TRUNC));
+    require_true(|private_posix|::translate_darwin_at_flags(32i32 | 128i32) == (|private_posix|::LINUX_AT_SYMLINK_NOFOLLOW | |private_posix|::LINUX_AT_REMOVEDIR));
+    require_true(|private_posix|::translate_linux_errno_to_darwin(|private_posix|::LINUX_ERRNO_ENAMETOOLONG) == 63i32);
+    require_true(|private_posix|::translate_linux_errno_to_darwin(|private_posix|::LINUX_ERRNO_ENOTEMPTY) == 66i32);
 
-    let darwin_err: |fs_priv|::PrivatePosixDarwinResult = |fs_priv|::translate_private_darwin_result(-39i64);
-    require_true(darwin_err.returned_status == -1i64 && darwin_err.updated_errno && darwin_err.darwin_errno == 66i32);
+    let darwin_error: |private_posix|::PrivatePosixDarwinResult = |private_posix|::translate_private_darwin_result(-39i64);
+    require_true(darwin_error.returned_status == -1i64 && darwin_error.updated_errno && darwin_error.darwin_errno == 66i32);
 
-    let rp_fit: |fs_priv|::PrivatePosixRealpathResult = |fs_priv|::evaluate_private_realpath_result(true, true, 12u64, 4096u64, 0i64);
+    let rp_fit: |private_posix|::PrivatePosixRealpathResult = |private_posix|::evaluate_private_realpath_result(true, true, 12u64, 4096u64, 0i64);
     require_true(rp_fit.returned_pointer_flag == 1u64 && rp_fit.staged_byte_count == 13u64 && !rp_fit.updated_errno);
-    let rp_overflow_darwin: |fs_priv|::PrivatePosixRealpathResult = |fs_priv|::evaluate_private_realpath_result(true, true, 16u64, 16u64, 0i64);
+    let rp_overflow_darwin: |private_posix|::PrivatePosixRealpathResult = |private_posix|::evaluate_private_realpath_result(true, true, 16u64, 16u64, 0i64);
     require_true(rp_overflow_darwin.returned_pointer_flag == 0u64 && rp_overflow_darwin.updated_errno && rp_overflow_darwin.errno_value == 63i32);
-    let rp_overflow_linux: |fs_priv|::PrivatePosixRealpathResult = |fs_priv|::evaluate_private_realpath_result(false, true, 16u64, 16u64, 0i64);
+    let rp_overflow_linux: |private_posix|::PrivatePosixRealpathResult = |private_posix|::evaluate_private_realpath_result(false, true, 16u64, 16u64, 0i64);
     require_true(rp_overflow_linux.returned_pointer_flag == 0u64 && rp_overflow_linux.errno_value == 36i32);
 
     // Darwin mapped selection ($INODE64 alias & host-match gate).
     let libsys: [u8; 26] = "/usr/lib/libSystem.B.dylib";
-    let sym_fstatat64: [u8; 16] = "_fstatat$INODE64";
-    let sym_error: [u8; 8] = "___error";
-    let mapped: |fs_core|::FilesystemContextPolicy = |fs_core|::new_filesystem_context_policy(|fs_core|::DELEGATION_MAPPED, false);
+    let symbol_fstatat64: [u8; 16] = "_fstatat$INODE64";
+    let symbol_error: [u8; 8] = "___error";
+    let mapped: |filesystem_model|::FilesystemContextPolicy = |filesystem_model|::new_filesystem_context_policy(|filesystem_model|::DELEGATION_MAPPED, false);
     let empty_ver: [u8; 0] = [];
-    let dm_sel: |imports|::Selection = |imports|::select(
+    let dm_selected: |imports|::Selection = |imports|::select(
         mapped,
-        |fs_core|::TARGET_MACOS_ARM64,
-        |fs_core|::TARGET_MACOS_ARM64,
+        |filesystem_model|::TARGET_MACOS_ARM64,
+        |filesystem_model|::TARGET_MACOS_ARM64,
         @libsys[..],
-        @sym_fstatat64[..],
+        @symbol_fstatat64[..],
         @empty_ver[..]
     );
-    let stat: |fs_core|::LibcFilesystemCallState = |imports|::admit(dm_sel, @order[..], @args[..], @paths[..], signed_result(32), 0);
-    require_true(stat.route == |fs_core|::MAPPED_DARWIN && stat.admit_status == |fs_core|::LIBC_ADMIT_OK && stat.call_kind == |fs_core|::LIBC_CALL_FSTATAT
+    let stat: |filesystem_model|::LibcFilesystemCallState = |imports|::admit(dm_selected, @order[..], @arguments[..], @paths[..], signed_result(32), 0);
+    require_true(stat.route == |filesystem_model|::MAPPED_DARWIN && stat.admit_status == |filesystem_model|::LIBC_ADMIT_OK && stat.call_kind == |filesystem_model|::LIBC_CALL_FSTATAT
         && stat.captured_count == 2);
     let wrong_host: |imports|::Selection = |imports|::select(
         mapped,
-        |fs_core|::TARGET_MACOS_ARM64,
-        |fs_core|::TARGET_MACOS_X64,
+        |filesystem_model|::TARGET_MACOS_ARM64,
+        |filesystem_model|::TARGET_MACOS_X64,
         @libsys[..],
-        @sym_fstatat64[..],
+        @symbol_fstatat64[..],
         @empty_ver[..]
     );
-    require_true(wrong_host.route == |fs_core|::NO_ROUTE);
+    require_true(wrong_host.route == |filesystem_model|::NO_ROUTE);
     let private_alias: |imports|::Selection = |imports|::select(
         priv_policy,
-        |fs_core|::TARGET_MACOS_ARM64,
-        |fs_core|::TARGET_MACOS_ARM64,
+        |filesystem_model|::TARGET_MACOS_ARM64,
+        |filesystem_model|::TARGET_MACOS_ARM64,
         @libsys[..],
-        @sym_fstatat64[..],
+        @symbol_fstatat64[..],
         @empty_ver[..]
     );
-    require_true(private_alias.route == |fs_core|::NO_ROUTE);
-    let dm_err_sel: |imports|::Selection = |imports|::select(
+    require_true(private_alias.route == |filesystem_model|::NO_ROUTE);
+    let dm_error_selected: |imports|::Selection = |imports|::select(
         mapped,
-        |fs_core|::TARGET_MACOS_ARM64,
-        |fs_core|::TARGET_MACOS_ARM64,
+        |filesystem_model|::TARGET_MACOS_ARM64,
+        |filesystem_model|::TARGET_MACOS_ARM64,
         @libsys[..],
-        @sym_error[..],
+        @symbol_error[..],
         @empty_ver[..]
     );
-    require_true(|imports|::admit(dm_err_sel, @order[..0], @args[..0], @paths[..0], reference, 0).admit_status == |fs_core|::LIBC_ADMIT_OK);
+    require_true(|imports|::admit(dm_error_selected, @order[..0], @arguments[..0], @paths[..0], reference, 0).admit_status == |filesystem_model|::LIBC_ADMIT_OK);
 
-    let dir_ok: |fs_darwin|::DarwinMappedGetdirentriesOutcome = |fs_darwin|::evaluate_darwin_mapped_getdirentries64(true, 96i64, 128i64, 0i32);
-    require_true(dir_ok.returned_status == 96i64 && dir_ok.updated_position && dir_ok.next_position == 128i64 && !dir_ok.updated_errno);
-    let dir_fail: |fs_darwin|::DarwinMappedGetdirentriesOutcome = |fs_darwin|::evaluate_darwin_mapped_getdirentries64(false, 0i64, 0i64, 9i32);
-    require_true(dir_fail.returned_status == -1i64 && !dir_fail.updated_position && dir_fail.updated_errno && dir_fail.errno_value == 9i32);
+    let directory_ok: |darwin_mapped|::DarwinMappedGetdirentriesOutcome = |darwin_mapped|::evaluate_darwin_mapped_getdirentries64(true, 96i64, 128i64, 0i32);
+    require_true(directory_ok.returned_status == 96i64 && directory_ok.updated_position && directory_ok.next_position == 128i64 && !directory_ok.updated_errno);
+    let directory_fail: |darwin_mapped|::DarwinMappedGetdirentriesOutcome = |darwin_mapped|::evaluate_darwin_mapped_getdirentries64(false, 0i64, 0i64, 9i32);
+    require_true(directory_fail.returned_status == -1i64 && !directory_fail.updated_position && directory_fail.updated_errno && directory_fail.errno_value == 9i32);
 }
 
 public machine test_windows_contracts_handles_and_mapped()
@@ -651,27 +776,27 @@ public machine test_windows_contracts_handles_and_mapped()
     crashes? Trap
 {
     // Direct Windows host matching (positive & negative twins from windows.rs tests).
-    require_true(|win_contracts|::matching_windows_host(|fs_core|::TARGET_WINDOWS_X64, |fs_core|::TARGET_WINDOWS_X64));
-    require_true(|win_contracts|::matching_windows_host(|fs_core|::TARGET_WINDOWS_ARM64, |fs_core|::TARGET_WINDOWS_ARM64));
-    require_true(!|win_contracts|::matching_windows_host(|fs_core|::TARGET_WINDOWS_ARM64, |fs_core|::TARGET_WINDOWS_X64));
-    require_true(!|win_contracts|::matching_windows_host(|fs_core|::TARGET_WINDOWS_X64, |fs_core|::TARGET_LINUX_X64));
+    require_true(|win_contracts|::matching_windows_host(|filesystem_model|::TARGET_WINDOWS_X64, |filesystem_model|::TARGET_WINDOWS_X64));
+    require_true(|win_contracts|::matching_windows_host(|filesystem_model|::TARGET_WINDOWS_ARM64, |filesystem_model|::TARGET_WINDOWS_ARM64));
+    require_true(!|win_contracts|::matching_windows_host(|filesystem_model|::TARGET_WINDOWS_ARM64, |filesystem_model|::TARGET_WINDOWS_X64));
+    require_true(!|win_contracts|::matching_windows_host(|filesystem_model|::TARGET_WINDOWS_X64, |filesystem_model|::TARGET_LINUX_X64));
 
     let k32: [u8; 12] = "kernel32.dll";
     let ntdll: [u8; 9] = "ntdll.dll";
-    let sym_final: [u8; 25] = "GetFinalPathNameByHandleW";
-    let sym_pipe: [u8; 10] = "CreatePipe";
-    let sym_open: [u8; 10] = "NtOpenFile";
-    let sym_dir: [u8; 20] = "NtQueryDirectoryFile";
-    let sym_lock: [u8; 10] = "LockFileEx";
+    let symbol_final: [u8; 25] = "GetFinalPathNameByHandleW";
+    let symbol_pipe: [u8; 10] = "CreatePipe";
+    let symbol_open: [u8; 10] = "NtOpenFile";
+    let symbol_directory: [u8; 20] = "NtQueryDirectoryFile";
+    let symbol_lock: [u8; 10] = "LockFileEx";
 
     // Confined helper gating: LockFileEx requires include_confined_helpers=true.
-    let lock_hidden: |win_contracts|::WindowsContractMatch = |win_contracts|::select_windows_filesystem_contract(@k32[..], @sym_lock[..], 0u32, false);
+    let lock_hidden: |win_contracts|::WindowsContractMatch = |win_contracts|::select_windows_filesystem_contract(@k32[..], @symbol_lock[..], 0u32, false);
     require_true(lock_hidden.status == |win_contracts|::WIN_CONTRACT_NONE);
-    let lock_shown: |win_contracts|::WindowsContractMatch = |win_contracts|::select_windows_filesystem_contract(@k32[..], @sym_lock[..], 0u32, true);
+    let lock_shown: |win_contracts|::WindowsContractMatch = |win_contracts|::select_windows_filesystem_contract(@k32[..], @symbol_lock[..], 0u32, true);
     require_true(lock_shown.status == |win_contracts|::WIN_CONTRACT_OK && lock_shown.effect == |win_contracts|::WIN_EFFECT_LOCK);
 
     // FinalPath capacity bounds check (mirrors windows.rs unit test).
-    let final_contract: |win_contracts|::WindowsContractMatch = |win_contracts|::select_windows_filesystem_contract(@k32[..], @sym_final[..], 8192u32, false);
+    let final_contract: |win_contracts|::WindowsContractMatch = |win_contracts|::select_windows_filesystem_contract(@k32[..], @symbol_final[..], 8192u32, false);
     require_true(final_contract.status == |win_contracts|::WIN_CONTRACT_OK && final_contract.info_bytes_or_units == 4096u32);
     let fp_ok: [|win_contracts|::WindowsScalarArg; 3] = [
         |win_contracts|::WindowsScalarArg { is_unsigned: false, signed_value: 3i64, unsigned_value: 0u64 },
@@ -715,27 +840,27 @@ public machine test_windows_contracts_handles_and_mapped()
     require_true(h_tx.status == |win_mapped|::HANDLE_TRANSLATE_OK && h_tx.native_handle == 777i64);
 
     // NtOpenFile attribute buffer root handle translation (guest 3 -> native 777).
-    mutable unicode_buf: [u8; 16];
-    unicode_buf[0u64] = 10u8;
-    unicode_buf[1u64] = 0u8;
-    unicode_buf[2u64] = 0u8;
-    unicode_buf[3u64] = 32u8; // 8192 LE
-    mutable attrs_buf: [u8; 48];
-    attrs_buf[0u64] = 48u8;
-    attrs_buf[8u64] = 3u8; // guest handle 3
-    attrs_buf[24u64] = 0u8;
-    attrs_buf[25u64] = 16u8; // 4096 LE
+    mutable unicode_buffer: [u8; 16];
+    unicode_buffer[0u64] = 10u8;
+    unicode_buffer[1u64] = 0u8;
+    unicode_buffer[2u64] = 0u8;
+    unicode_buffer[3u64] = 32u8; // 8192 LE
+    mutable attrs_buffer: [u8; 48];
+    attrs_buffer[0u64] = 48u8;
+    attrs_buffer[8u64] = 3u8; // guest handle 3
+    attrs_buffer[24u64] = 0u8;
+    attrs_buffer[25u64] = 16u8; // 4096 LE
     require_true(|win_mapped|::translate_open_relative_attributes_buffer(
-        @unicode_buf[..],
+        @unicode_buffer[..],
         8192u64,
-        @mutable attrs_buf[..],
+        @mutable attrs_buffer[..],
         @handle_slots[..],
         h_acq.table_state.active_length
     ));
-    require_true(attrs_buf[8u64] == 9u8 && attrs_buf[9u64] == 3u8); // 777 == 3*256 + 9
+    require_true(attrs_buffer[8u64] == 9u8 && attrs_buffer[9u64] == 3u8); // 777 == 3*256 + 9
 
     // Output scalar acquisition on OpenRelative & CloseHandle uncertain tombstone.
-    let out_acq: |win_mapped|::WindowsOutputScalarResult = |win_mapped|::translate_windows_output_scalar(
+    let output_acq: |win_mapped|::WindowsOutputScalarResult = |win_mapped|::translate_windows_output_scalar(
         |win_contracts|::WIN_EFFECT_OPEN_RELATIVE,
         0u64,
         999i64,
@@ -743,46 +868,54 @@ public machine test_windows_contracts_handles_and_mapped()
         @mutable handle_slots[..],
         h_acq.table_state
     );
-    require_true(out_acq.status == |win_mapped|::WIN_CALL_OK && out_acq.replaced && out_acq.guest_handle == 4i64);
+    require_true(output_acq.status == |win_mapped|::WIN_CALL_OK && output_acq.replaced && output_acq.guest_handle == 4i64);
     let close_fail: |win_mapped|::WindowsCallResultOutcome = |win_mapped|::translate_windows_call_result(
         |win_contracts|::WIN_EFFECT_CLOSE,
         @mutable handle_slots[..],
-        out_acq.table_state,
+        output_acq.table_state,
         4i64,
         0i64
     );
     require_true(close_fail.status == |win_mapped|::WIN_CALL_OK);
     require_true(|win_mapped|::translate_windows_guest_handle(@handle_slots[..], close_fail.table_state.active_length, 4i64).status == |win_mapped|::HANDLE_TRANSLATE_UNCERTAIN);
 
-    let mapped_policy: |fs_core|::FilesystemContextPolicy = |fs_core|::new_filesystem_context_policy(|fs_core|::DELEGATION_MAPPED, false);
-    let pipe_contract: |win_contracts|::WindowsContractMatch = |win_contracts|::select_windows_filesystem_contract(@k32[..], @sym_pipe[..], 0u32, true);
+    let mapped_policy: |filesystem_model|::FilesystemContextPolicy = |filesystem_model|::new_filesystem_context_policy(
+        |filesystem_model|::DELEGATION_MAPPED,
+        false
+    );
+    let pipe_contract: |win_contracts|::WindowsContractMatch = |win_contracts|::select_windows_filesystem_contract(@k32[..], @symbol_pipe[..], 0u32, true);
     let pipe_admit: |win_mapped|::WindowsMappedAdmissionResult = |win_mapped|::admit_windows_mapped_import(
         mapped_policy,
-        |fs_core|::TARGET_WINDOWS_X64,
-        |fs_core|::TARGET_WINDOWS_X64,
+        |filesystem_model|::TARGET_WINDOWS_X64,
+        |filesystem_model|::TARGET_WINDOWS_X64,
         pipe_contract,
-        |fs_core|::NAMESPACE_STATUS_OK,
+        |filesystem_model|::NAMESPACE_STATUS_OK,
         true,
         true
     );
     require_true(pipe_admit.status == |win_mapped|::WIN_MAPPED_ADMIT_ERR_PIPE_FORBIDDEN);
 
-    let open_rel_contract: |win_contracts|::WindowsContractMatch = |win_contracts|::select_windows_filesystem_contract(@ntdll[..], @sym_open[..], 0u32, true);
+    let open_rel_contract: |win_contracts|::WindowsContractMatch = |win_contracts|::select_windows_filesystem_contract(@ntdll[..], @symbol_open[..], 0u32, true);
     let open_rel_admit: |win_mapped|::WindowsMappedAdmissionResult = |win_mapped|::admit_windows_mapped_import(
         mapped_policy,
-        |fs_core|::TARGET_WINDOWS_X64,
-        |fs_core|::TARGET_WINDOWS_X64,
+        |filesystem_model|::TARGET_WINDOWS_X64,
+        |filesystem_model|::TARGET_WINDOWS_X64,
         open_rel_contract,
-        |fs_core|::NAMESPACE_STATUS_OK,
+        |filesystem_model|::NAMESPACE_STATUS_OK,
         true,
         true
     );
     require_true(open_rel_admit.status == |win_mapped|::WIN_MAPPED_ADMIT_OK && open_rel_admit.requires_original_storage && open_rel_admit.confined);
 
-    let dir_class_12: |win_contracts|::WindowsContractMatch = |win_contracts|::select_windows_filesystem_contract(@ntdll[..], @sym_dir[..], 8208u32, true);
-    require_true(dir_class_12.status == |win_contracts|::WIN_CONTRACT_OK && |win_mapped|::windows_directory_staged_bytes(
-        dir_class_12.info_class,
-        dir_class_12.info_bytes_or_units
+    let directory_class_12: |win_contracts|::WindowsContractMatch = |win_contracts|::select_windows_filesystem_contract(
+        @ntdll[..],
+        @symbol_directory[..],
+        8208u32,
+        true
+    );
+    require_true(directory_class_12.status == |win_contracts|::WIN_CONTRACT_OK && |win_mapped|::windows_directory_staged_bytes(
+        directory_class_12.info_class,
+        directory_class_12.info_bytes_or_units
     ) == 8204u64);
     require_true(|win_mapped|::windows_directory_staged_bytes(1u32, 8256u32) == 8256u64);
 
@@ -818,30 +951,34 @@ public machine test_windows_contracts_handles_and_mapped()
     require_true(extracted_units[0u64] == 97u16 && extracted_units[2u64] == 99u16);
 
     // Negative twin: unknown guest descriptor slot state fails closed as uncertain in filesystem.omg.
-    mutable bad_fd_slots: [|descriptors|::GuestDescriptorSlot; 2];
-    bad_fd_slots[0u64] = |descriptors|::GuestDescriptorSlot { state: 99u8, native_descriptor: 77i32, .. };
-    let close_call: |fs_core|::LibcFilesystemCallState = |fs_core|::LibcFilesystemCallState {
-        route: |fs_core|::PROCESS,
-        admit_status: |fs_core|::LIBC_ADMIT_OK,
-        call_kind: |fs_core|::LIBC_CALL_CLOSE,
-        descriptor_effect: |fs_core|::DESCRIPTOR_EFFECT_CLOSE,
+    mutable bad_file_descriptor_slots: [|descriptors|::GuestDescriptorSlot; 2];
+    bad_file_descriptor_slots[0u64] = |descriptors|::GuestDescriptorSlot { state: 99u8, native_descriptor: 77i32, .. };
+    let close_call: |filesystem_model|::LibcFilesystemCallState = |filesystem_model|::LibcFilesystemCallState {
+        route: |filesystem_model|::PROCESS,
+        admit_status: |filesystem_model|::LIBC_ADMIT_OK,
+        call_kind: |filesystem_model|::LIBC_CALL_CLOSE,
+        descriptor_effect: |filesystem_model|::DESCRIPTOR_EFFECT_CLOSE,
         descriptor_scalar_index: 0u64,
         allows_current_directory: false,
-        namespace_admission_status: |fs_core|::NAMESPACE_STATUS_OK,
+        namespace_admission_status: |filesystem_model|::NAMESPACE_STATUS_OK,
         path_argument_mask: 0u64,
-        flags_without_mode_index: |fs_core|::NO_FLAGS_WITHOUT_MODE,
+        flags_without_mode_index: |filesystem_model|::NO_FLAGS_WITHOUT_MODE,
         ..
     };
     let close_fd3: [i64; 1] = [3i64];
-    require_true(|fs_core|::translate_libc_arguments(close_call, @bad_fd_slots[..], 1u64, @close_fd3[..]).status == |fs_core|::LIBC_ARG_ERR_UNCERTAIN_DESCRIPTOR);
+    require_true(|filesystem_model|::translate_libc_arguments(close_call, @bad_file_descriptor_slots[..], 1u64, @close_fd3[..]).status == |filesystem_model|::LIBC_ARG_ERR_UNCERTAIN_DESCRIPTOR);
 
     // Bit-31 Darwin open flags preserved without masking; unknown open_variant rejected.
     let bit31_flags: i64 = 2147483648i64 | 2i64;
-    let d_two: |fs_darwin|::DarwinMappedOpenRequest = |fs_darwin|::build_darwin_mapped_open_request(|fs_darwin|::DARWIN_OPEN_MODE_TWO_ARG, bit31_flags, 0i64);
+    let d_two: |darwin_mapped|::DarwinMappedOpenRequest = |darwin_mapped|::build_darwin_mapped_open_request(
+        |darwin_mapped|::DARWIN_OPEN_MODE_TWO_ARG,
+        bit31_flags,
+        0i64
+    );
     require_true(d_two.valid && !d_two.is_create_only && d_two.open_flags == (-2147483647i32 + 1i32) && d_two.open_mode == 0u16);
-    let d_bad: |fs_darwin|::DarwinMappedOpenRequest = |fs_darwin|::build_darwin_mapped_open_request(99u8, 0i64, 0i64);
+    let d_bad: |darwin_mapped|::DarwinMappedOpenRequest = |darwin_mapped|::build_darwin_mapped_open_request(99u8, 0i64, 0i64);
     require_true(!d_bad.valid);
-    let priv_open: |fs_priv|::PrivatePosixOpenArgs = |fs_priv|::translate_darwin_open_call(false, false, bit31_flags, 0i64);
+    let priv_open: |private_posix|::PrivatePosixOpenArgs = |private_posix|::translate_darwin_open_call(false, false, bit31_flags, 0i64);
     require_true((priv_open.linux_flags & 3i64) == 2i64);
 
     // Full Windows handle table cannot silently drop an uncertain-close tombstone.
@@ -863,136 +1000,193 @@ public machine test_confined_mapped_posix_admission_and_errno_cell()
     satisfies InterpreterHostFilesystemTests::run
     crashes? Trap
 {
-    let priv_policy: |fs_core|::FilesystemContextPolicy = |fs_core|::new_filesystem_context_policy(|fs_core|::DELEGATION_PRIVATE, false);
-    let mapped_policy: |fs_core|::FilesystemContextPolicy = |fs_core|::new_filesystem_context_policy(|fs_core|::DELEGATION_MAPPED, false);
-    let unprovided_policy: |fs_core|::FilesystemContextPolicy = |fs_core|::new_filesystem_context_policy(|fs_core|::DELEGATION_UNPROVIDED, false);
-    let streams_policy: |fs_core|::FilesystemContextPolicy = |fs_core|::new_filesystem_context_policy(|fs_core|::DELEGATION_STANDARD_STREAMS_ONLY, false);
-    let host_ns_policy: |fs_core|::FilesystemContextPolicy = |fs_core|::new_filesystem_context_policy(|fs_core|::DELEGATION_HOST_NAMESPACE, false);
-    let host_dir_policy: |fs_core|::FilesystemContextPolicy = |fs_core|::new_filesystem_context_policy(|fs_core|::DELEGATION_HOST_DIRECTORY, true);
+    let priv_policy: |filesystem_model|::FilesystemContextPolicy = |filesystem_model|::new_filesystem_context_policy(
+        |filesystem_model|::DELEGATION_PRIVATE,
+        false
+    );
+    let mapped_policy: |filesystem_model|::FilesystemContextPolicy = |filesystem_model|::new_filesystem_context_policy(
+        |filesystem_model|::DELEGATION_MAPPED,
+        false
+    );
+    let unprovided_policy: |filesystem_model|::FilesystemContextPolicy = |filesystem_model|::new_filesystem_context_policy(
+        |filesystem_model|::DELEGATION_UNPROVIDED,
+        false
+    );
+    let streams_policy: |filesystem_model|::FilesystemContextPolicy = |filesystem_model|::new_filesystem_context_policy(
+        |filesystem_model|::DELEGATION_STANDARD_STREAMS_ONLY,
+        false
+    );
+    let host_ns_policy: |filesystem_model|::FilesystemContextPolicy = |filesystem_model|::new_filesystem_context_policy(
+        |filesystem_model|::DELEGATION_HOST_NAMESPACE,
+        false
+    );
+    let host_directory_policy: |filesystem_model|::FilesystemContextPolicy = |filesystem_model|::new_filesystem_context_policy(
+        |filesystem_model|::DELEGATION_HOST_DIRECTORY,
+        true
+    );
 
     // Invocation-scoped posix_errno cell availability across policies and host profiles.
-    require_true(|fs_core|::has_posix_errno_cell(priv_policy, |fs_core|::TARGET_LINUX_X64));
-    require_true(|fs_core|::has_posix_errno_cell(priv_policy, |fs_core|::TARGET_WINDOWS_X64));
-    require_true(|fs_core|::has_posix_errno_cell(mapped_policy, |fs_core|::TARGET_LINUX_X64));
-    require_true(|fs_core|::has_posix_errno_cell(mapped_policy, |fs_core|::TARGET_LINUX_ARM64));
-    require_true(|fs_core|::has_posix_errno_cell(mapped_policy, |fs_core|::TARGET_MACOS_ARM64));
-    require_true(|fs_core|::has_posix_errno_cell(mapped_policy, |fs_core|::TARGET_MACOS_X64));
-    require_true(!|fs_core|::has_posix_errno_cell(mapped_policy, |fs_core|::TARGET_WINDOWS_X64));
-    require_true(!|fs_core|::has_posix_errno_cell(mapped_policy, |fs_core|::TARGET_OTHER));
-    require_true(!|fs_core|::has_posix_errno_cell(unprovided_policy, |fs_core|::TARGET_LINUX_X64));
-    require_true(!|fs_core|::has_posix_errno_cell(streams_policy, |fs_core|::TARGET_LINUX_X64));
-    require_true(!|fs_core|::has_posix_errno_cell(host_ns_policy, |fs_core|::TARGET_LINUX_X64));
-    require_true(!|fs_core|::has_posix_errno_cell(host_dir_policy, |fs_core|::TARGET_LINUX_X64));
+    require_true(|filesystem_model|::has_posix_errno_cell(priv_policy, |filesystem_model|::TARGET_LINUX_X64));
+    require_true(|filesystem_model|::has_posix_errno_cell(priv_policy, |filesystem_model|::TARGET_WINDOWS_X64));
+    require_true(|filesystem_model|::has_posix_errno_cell(mapped_policy, |filesystem_model|::TARGET_LINUX_X64));
+    require_true(|filesystem_model|::has_posix_errno_cell(mapped_policy, |filesystem_model|::TARGET_LINUX_ARM64));
+    require_true(|filesystem_model|::has_posix_errno_cell(mapped_policy, |filesystem_model|::TARGET_MACOS_ARM64));
+    require_true(|filesystem_model|::has_posix_errno_cell(mapped_policy, |filesystem_model|::TARGET_MACOS_X64));
+    require_true(!|filesystem_model|::has_posix_errno_cell(mapped_policy, |filesystem_model|::TARGET_WINDOWS_X64));
+    require_true(!|filesystem_model|::has_posix_errno_cell(mapped_policy, |filesystem_model|::TARGET_OTHER));
+    require_true(!|filesystem_model|::has_posix_errno_cell(unprovided_policy, |filesystem_model|::TARGET_LINUX_X64));
+    require_true(!|filesystem_model|::has_posix_errno_cell(streams_policy, |filesystem_model|::TARGET_LINUX_X64));
+    require_true(!|filesystem_model|::has_posix_errno_cell(host_ns_policy, |filesystem_model|::TARGET_LINUX_X64));
+    require_true(!|filesystem_model|::has_posix_errno_cell(host_directory_policy, |filesystem_model|::TARGET_LINUX_X64));
 
     let libc_name: [u8; 9] = "libc.so.6";
-    let sym_realpath: [u8; 8] = "realpath";
-    let sym_errno_loc: [u8; 16] = "__errno_location";
+    let symbol_realpath: [u8; 8] = "realpath";
+    let symbol_errno_loc: [u8; 16] = "__errno_location";
     let ver_23: [u8; 9] = "GLIBC_2.3";
     let ver_225: [u8; 11] = "GLIBC_2.2.5";
     let ver_217: [u8; 10] = "GLIBC_2.17";
     let libsys: [u8; 26] = "/usr/lib/libSystem.B.dylib";
-    let sym_darwin_err: [u8; 8] = "___error";
-    let sym_darwin_rp: [u8; 9] = "_realpath";
+    let symbol_darwin_error: [u8; 8] = "___error";
+    let symbol_darwin_rp: [u8; 9] = "_realpath";
     let empty_ver: [u8; 0] = [];
 
     // Positive twins: matching-host mapped Linux x64 and arm64 admit versioned realpath and __errno_location.
     let mapped_x64_rp: |imports|::Selection = |imports|::select(
         mapped_policy,
-        |fs_core|::TARGET_LINUX_X64,
-        |fs_core|::TARGET_LINUX_X64,
+        |filesystem_model|::TARGET_LINUX_X64,
+        |filesystem_model|::TARGET_LINUX_X64,
         @libc_name[..],
-        @sym_realpath[..],
+        @symbol_realpath[..],
         @ver_23[..]
     );
-    require_true(mapped_x64_rp.route == |fs_core|::CONFINED && mapped_x64_rp.call_kind == |fs_core|::LIBC_CALL_REALPATH);
+    require_true(mapped_x64_rp.route == |filesystem_model|::CONFINED && mapped_x64_rp.call_kind == |filesystem_model|::LIBC_CALL_REALPATH);
 
-    let mapped_x64_err: |imports|::Selection = |imports|::select(
+    let mapped_x64_error: |imports|::Selection = |imports|::select(
         mapped_policy,
-        |fs_core|::TARGET_LINUX_X64,
-        |fs_core|::TARGET_LINUX_X64,
+        |filesystem_model|::TARGET_LINUX_X64,
+        |filesystem_model|::TARGET_LINUX_X64,
         @libc_name[..],
-        @sym_errno_loc[..],
+        @symbol_errno_loc[..],
         @ver_225[..]
     );
-    require_true(mapped_x64_err.route == |fs_core|::CONFINED && mapped_x64_err.call_kind == |fs_core|::LIBC_CALL_ERRNO);
+    require_true(mapped_x64_error.route == |filesystem_model|::CONFINED && mapped_x64_error.call_kind == |filesystem_model|::LIBC_CALL_ERRNO);
 
     let mapped_arm_rp: |imports|::Selection = |imports|::select(
         mapped_policy,
-        |fs_core|::TARGET_LINUX_ARM64,
-        |fs_core|::TARGET_LINUX_ARM64,
+        |filesystem_model|::TARGET_LINUX_ARM64,
+        |filesystem_model|::TARGET_LINUX_ARM64,
         @libc_name[..],
-        @sym_realpath[..],
+        @symbol_realpath[..],
         @ver_217[..]
     );
-    require_true(mapped_arm_rp.route == |fs_core|::CONFINED && mapped_arm_rp.call_kind == |fs_core|::LIBC_CALL_REALPATH);
+    require_true(mapped_arm_rp.route == |filesystem_model|::CONFINED && mapped_arm_rp.call_kind == |filesystem_model|::LIBC_CALL_REALPATH);
 
-    let mapped_arm_err: |imports|::Selection = |imports|::select(
+    let mapped_arm_error: |imports|::Selection = |imports|::select(
         mapped_policy,
-        |fs_core|::TARGET_LINUX_ARM64,
-        |fs_core|::TARGET_LINUX_ARM64,
+        |filesystem_model|::TARGET_LINUX_ARM64,
+        |filesystem_model|::TARGET_LINUX_ARM64,
         @libc_name[..],
-        @sym_errno_loc[..],
+        @symbol_errno_loc[..],
         @ver_217[..]
     );
-    require_true(mapped_arm_err.route == |fs_core|::CONFINED && mapped_arm_err.call_kind == |fs_core|::LIBC_CALL_ERRNO);
+    require_true(mapped_arm_error.route == |filesystem_model|::CONFINED && mapped_arm_error.call_kind == |filesystem_model|::LIBC_CALL_ERRNO);
 
-    let mapped_rp_admit: |fs_core|::LibcFilesystemCallState = bind_realpath(mapped_x64_rp);
-    require_true(mapped_rp_admit.admit_status == |fs_core|::LIBC_ADMIT_OK && mapped_rp_admit.captured_count == 2);
+    let mapped_rp_admit: |filesystem_model|::LibcFilesystemCallState = bind_realpath(mapped_x64_rp);
+    require_true(mapped_rp_admit.admit_status == |filesystem_model|::LIBC_ADMIT_OK && mapped_rp_admit.captured_count == 2);
     let slots: [|descriptors|::GuestDescriptorSlot; 0] = [];
     let empty_arguments: [i64; 0] = [];
-    require_true(|fs_core|::translate_libc_arguments(mapped_rp_admit, @slots[..], 0, @empty_arguments[..]).status == |fs_core|::LIBC_ARG_ERR_NAMESPACE);
-
-    require_true(|imports|::select(mapped_policy, |fs_core|::TARGET_LINUX_X64, |fs_core|::TARGET_LINUX_ARM64, @libc_name[..], @sym_realpath[..], @ver_23[..]).route == |fs_core|::NO_ROUTE);
-
-    require_true(|imports|::select(mapped_policy, |fs_core|::TARGET_LINUX_X64, |fs_core|::TARGET_MACOS_ARM64, @libc_name[..], @sym_errno_loc[..], @ver_225[..]).route == |fs_core|::NO_ROUTE);
+    require_true(|filesystem_model|::translate_libc_arguments(mapped_rp_admit, @slots[..], 0, @empty_arguments[..]).status == |filesystem_model|::LIBC_ARG_ERR_NAMESPACE);
 
     require_true(|imports|::select(
         mapped_policy,
-        |fs_core|::TARGET_MACOS_ARM64,
-        |fs_core|::TARGET_MACOS_ARM64,
+        |filesystem_model|::TARGET_LINUX_X64,
+        |filesystem_model|::TARGET_LINUX_ARM64,
+        @libc_name[..],
+        @symbol_realpath[..],
+        @ver_23[..]
+    ).route == |filesystem_model|::NO_ROUTE);
+
+    require_true(|imports|::select(
+        mapped_policy,
+        |filesystem_model|::TARGET_LINUX_X64,
+        |filesystem_model|::TARGET_MACOS_ARM64,
+        @libc_name[..],
+        @symbol_errno_loc[..],
+        @ver_225[..]
+    ).route == |filesystem_model|::NO_ROUTE);
+
+    require_true(|imports|::select(
+        mapped_policy,
+        |filesystem_model|::TARGET_MACOS_ARM64,
+        |filesystem_model|::TARGET_MACOS_ARM64,
         @libsys[..],
-        @sym_darwin_err[..],
+        @symbol_darwin_error[..],
         @empty_ver[..]
-    ).route == |fs_core|::MAPPED_DARWIN);
+    ).route == |filesystem_model|::MAPPED_DARWIN);
 
-    require_true(|imports|::select(mapped_policy, |fs_core|::TARGET_MACOS_ARM64, |fs_core|::TARGET_MACOS_ARM64, @libsys[..], @sym_darwin_rp[..], @empty_ver[..]).route == |fs_core|::MAPPED_DARWIN);
+    require_true(|imports|::select(
+        mapped_policy,
+        |filesystem_model|::TARGET_MACOS_ARM64,
+        |filesystem_model|::TARGET_MACOS_ARM64,
+        @libsys[..],
+        @symbol_darwin_rp[..],
+        @empty_ver[..]
+    ).route == |filesystem_model|::MAPPED_DARWIN);
 
-    require_true(|imports|::select(host_ns_policy, |fs_core|::TARGET_LINUX_X64, |fs_core|::TARGET_LINUX_X64, @libc_name[..], @sym_realpath[..], @ver_23[..]).route == |fs_core|::PROCESS);
+    require_true(|imports|::select(
+        host_ns_policy,
+        |filesystem_model|::TARGET_LINUX_X64,
+        |filesystem_model|::TARGET_LINUX_X64,
+        @libc_name[..],
+        @symbol_realpath[..],
+        @ver_23[..]
+    ).route == |filesystem_model|::PROCESS);
 
-    require_true(|imports|::select(mapped_policy, |fs_core|::TARGET_LINUX_X64, |fs_core|::TARGET_LINUX_X64, @libc_name[..], @sym_realpath[..], @ver_217[..]).route == |fs_core|::NO_ROUTE);
+    require_true(|imports|::select(
+        mapped_policy,
+        |filesystem_model|::TARGET_LINUX_X64,
+        |filesystem_model|::TARGET_LINUX_X64,
+        @libc_name[..],
+        @symbol_realpath[..],
+        @ver_217[..]
+    ).route == |filesystem_model|::NO_ROUTE);
 
     // Private namespace still admits Darwin symbols regardless of host profile.
     let priv_darwin_rp: |imports|::Selection = |imports|::select(
         priv_policy,
-        |fs_core|::TARGET_MACOS_ARM64,
-        |fs_core|::TARGET_LINUX_X64,
+        |filesystem_model|::TARGET_MACOS_ARM64,
+        |filesystem_model|::TARGET_LINUX_X64,
         @libsys[..],
-        @sym_darwin_rp[..],
+        @symbol_darwin_rp[..],
         @empty_ver[..]
     );
-    require_true(priv_darwin_rp.route == |fs_core|::CONFINED && priv_darwin_rp.call_kind == |fs_core|::LIBC_CALL_REALPATH);
+    require_true(priv_darwin_rp.route == |filesystem_model|::CONFINED && priv_darwin_rp.call_kind == |filesystem_model|::LIBC_CALL_REALPATH);
 
-    require_true(priv_darwin_rp.target == |fs_core|::TARGET_MACOS_ARM64);
+    require_true(priv_darwin_rp.target == |filesystem_model|::TARGET_MACOS_ARM64);
 }
 
 public machine test_wired_all_filesystem_entrypoints()
     satisfies InterpreterHostFilesystemTests::run
     crashes? Trap
 {
-    let policy: |fs_core|::FilesystemContextPolicy = |fs_ep|::fs_new_context_policy(|fs_core|::DELEGATION_MAPPED, true);
-    require_true(|fs_ep|::fs_is_context_confined(policy));
-    let darwin_ok: |fs_darwin|::DarwinMappedOutcome = |fs_ep|::fs_finish_darwin_mapped_result(true, 7i64, 0i32);
+    let policy: |filesystem_model|::FilesystemContextPolicy = |filesystem|::fs_new_context_policy(|filesystem_model|::DELEGATION_MAPPED, true);
+    require_true(|filesystem|::fs_is_context_confined(policy));
+    let darwin_ok: |darwin_mapped|::DarwinMappedOutcome = |filesystem|::fs_finish_darwin_mapped_result(true, 7i64, 0i32);
     require_true(darwin_ok.returned_status == 7i64 && !darwin_ok.updated_errno);
-    require_true(|fs_ep|::fs_resolve_linux_syscall(|fs_core|::TARGET_LINUX_X64, 257i64) == |fs_linux|::LINUX_FS_OP_OPENAT);
-    require_true(|fs_ep|::fs_resolve_linux_syscall(|fs_core|::TARGET_MACOS_ARM64, 257i64) == |fs_linux|::LINUX_FS_OP_NONE);
-    require_true(|fs_core|::has_posix_errno_cell(policy, |fs_core|::TARGET_LINUX_X64));
-    require_true(|fs_ep|::fs_matching_windows_host(|fs_core|::TARGET_WINDOWS_X64, |fs_core|::TARGET_WINDOWS_X64));
-    require_true(!|fs_ep|::fs_matching_windows_host(|fs_core|::TARGET_WINDOWS_X64, |fs_core|::TARGET_LINUX_X64));
+    require_true(|filesystem|::fs_resolve_linux_syscall(|filesystem_model|::TARGET_LINUX_X64, 257i64) == |fs_linux|::LINUX_FS_OP_OPENAT);
+    require_true(|filesystem|::fs_resolve_linux_syscall(|filesystem_model|::TARGET_MACOS_ARM64, 257i64) == |fs_linux|::LINUX_FS_OP_NONE);
+    require_true(|filesystem_model|::has_posix_errno_cell(policy, |filesystem_model|::TARGET_LINUX_X64));
+    require_true(|filesystem|::fs_matching_windows_host(|filesystem_model|::TARGET_WINDOWS_X64, |filesystem_model|::TARGET_WINDOWS_X64));
+    require_true(!|filesystem|::fs_matching_windows_host(|filesystem_model|::TARGET_WINDOWS_X64, |filesystem_model|::TARGET_LINUX_X64));
     let slots: [|win_mapped|::WindowsHandleSlot; 2] = [
         |win_mapped|::WindowsHandleSlot { state: |win_mapped|::HANDLE_SLOT_OPEN, native_handle: 42i64 },
         |win_mapped|::WindowsHandleSlot { state: |win_mapped|::HANDLE_SLOT_EMPTY, native_handle: 0i64 }
     ];
-    let tr: |win_mapped|::WindowsHandleTranslateResult = |fs_ep|::fs_translate_windows_guest_handle(@slots[..], 1u64, |win_mapped|::FIRST_GUEST_WINDOWS_HANDLE);
+    let tr: |win_mapped|::WindowsHandleTranslateResult = |filesystem|::fs_translate_windows_guest_handle(
+        @slots[..],
+        1u64,
+        |win_mapped|::FIRST_GUEST_WINDOWS_HANDLE
+    );
     require_true(tr.status == |win_mapped|::HANDLE_TRANSLATE_OK);
 }
 
@@ -1002,37 +1196,60 @@ public machine test_hardened_tombstones_corrupt_slots_atomic_utf16_and_errno()
 {
     // 1. Guest descriptor table: reject invalid native descriptors, preserve uncertain tombstones,
     //    and normalize corrupt open/unknown slots to uncertain on lookup.
-    mutable fd_slots: [|descriptors|::GuestDescriptorSlot; 4];
-    let empty_fd_state: |descriptors|::GuestDescriptorTableState = |descriptors|::GuestDescriptorTableState { active_length: 0u64, first_free_slot: 0u64 };
-    let bad_neg_acq: |descriptors|::GuestDescriptorAcquireResult = |descriptors|::acquire_guest_descriptor(@mutable fd_slots[..], empty_fd_state, -1i64);
+    mutable file_descriptor_slots: [|descriptors|::GuestDescriptorSlot; 4];
+    let empty_file_descriptor_state: |descriptors|::GuestDescriptorTableState = |descriptors|::GuestDescriptorTableState {
+        active_length: 0u64,
+        first_free_slot: 0u64
+    };
+    let bad_neg_acq: |descriptors|::GuestDescriptorAcquireResult = |descriptors|::acquire_guest_descriptor(
+        @mutable file_descriptor_slots[..],
+        empty_file_descriptor_state,
+        -1i64
+    );
     require_true(!bad_neg_acq.succeeded && bad_neg_acq.guest_descriptor == -1i64 && bad_neg_acq.table_state.active_length == 0u64);
-    let bad_hi_acq: |descriptors|::GuestDescriptorAcquireResult = |descriptors|::acquire_guest_descriptor(@mutable fd_slots[..], empty_fd_state, 2147483648i64);
-    require_true(!bad_hi_acq.succeeded && bad_hi_acq.guest_descriptor == -1i64 && bad_hi_acq.table_state.active_length == 0u64);
+    let bad_high_acq: |descriptors|::GuestDescriptorAcquireResult = |descriptors|::acquire_guest_descriptor(
+        @mutable file_descriptor_slots[..],
+        empty_file_descriptor_state,
+        2147483648i64
+    );
+    require_true(!bad_high_acq.succeeded && bad_high_acq.guest_descriptor == -1i64 && bad_high_acq.table_state.active_length == 0u64);
 
-    let ok_acq: |descriptors|::GuestDescriptorAcquireResult = |descriptors|::acquire_guest_descriptor(@mutable fd_slots[..], empty_fd_state, 19i64);
+    let ok_acq: |descriptors|::GuestDescriptorAcquireResult = |descriptors|::acquire_guest_descriptor(
+        @mutable file_descriptor_slots[..],
+        empty_file_descriptor_state,
+        19i64
+    );
     require_true(ok_acq.succeeded && ok_acq.guest_descriptor == 3i64 && ok_acq.table_state.active_length == 1u64);
-    |descriptors|::mark_guest_descriptor_uncertain(@mutable fd_slots[..], ok_acq.table_state.active_length, 3i64);
+    |descriptors|::mark_guest_descriptor_uncertain(@mutable file_descriptor_slots[..], ok_acq.table_state.active_length, 3i64);
     let after_tombstone_close: |descriptors|::GuestDescriptorTableState = |descriptors|::close_guest_descriptor_succeeded(
-        @mutable fd_slots[..],
+        @mutable file_descriptor_slots[..],
         ok_acq.table_state,
         3i64
     );
     require_true(after_tombstone_close.first_free_slot == ok_acq.table_state.first_free_slot);
-    let tombstone_lookup: |descriptors|::GuestDescriptorSlot = |descriptors|::lookup_guest_descriptor(@fd_slots[..], after_tombstone_close.active_length, 3i64);
+    let tombstone_lookup: |descriptors|::GuestDescriptorSlot = |descriptors|::lookup_guest_descriptor(
+        @file_descriptor_slots[..],
+        after_tombstone_close.active_length,
+        3i64
+    );
     require_true(tombstone_lookup.state == |descriptors|::DESCRIPTOR_SLOT_UNCERTAIN);
-    let next_acq: |descriptors|::GuestDescriptorAcquireResult = |descriptors|::acquire_guest_descriptor(@mutable fd_slots[..], after_tombstone_close, 23i64);
+    let next_acq: |descriptors|::GuestDescriptorAcquireResult = |descriptors|::acquire_guest_descriptor(
+        @mutable file_descriptor_slots[..],
+        after_tombstone_close,
+        23i64
+    );
     require_true(next_acq.succeeded && next_acq.guest_descriptor == 4i64);
 
     // Corrupt open slot with negative native descriptor and corrupt unknown state tag both normalize to uncertain.
-    fd_slots[2u64] = |descriptors|::GuestDescriptorSlot {
+    file_descriptor_slots[2u64] = |descriptors|::GuestDescriptorSlot {
         state: |descriptors|::DESCRIPTOR_SLOT_OPEN,
         native_descriptor: -7i32,
         ..
     };
-    fd_slots[3u64] = |descriptors|::GuestDescriptorSlot { state: 77u8, native_descriptor: 5i32, .. };
-    let bad_open_lookup: |descriptors|::GuestDescriptorSlot = |descriptors|::lookup_guest_descriptor(@fd_slots[..], 4u64, 5i64);
+    file_descriptor_slots[3u64] = |descriptors|::GuestDescriptorSlot { state: 77u8, native_descriptor: 5i32, .. };
+    let bad_open_lookup: |descriptors|::GuestDescriptorSlot = |descriptors|::lookup_guest_descriptor(@file_descriptor_slots[..], 4u64, 5i64);
     require_true(bad_open_lookup.state == |descriptors|::DESCRIPTOR_SLOT_UNCERTAIN && bad_open_lookup.native_descriptor == -1i32);
-    let bad_tag_lookup: |descriptors|::GuestDescriptorSlot = |descriptors|::lookup_guest_descriptor(@fd_slots[..], 4u64, 6i64);
+    let bad_tag_lookup: |descriptors|::GuestDescriptorSlot = |descriptors|::lookup_guest_descriptor(@file_descriptor_slots[..], 4u64, 6i64);
     require_true(bad_tag_lookup.state == |descriptors|::DESCRIPTOR_SLOT_UNCERTAIN && bad_tag_lookup.native_descriptor == -1i32);
 
     // 2. Windows handle table: preserve uncertain tombstones on close_succeeded and reject sentinel/corrupt slots.
@@ -1079,22 +1296,22 @@ public machine test_hardened_tombstones_corrupt_slots_atomic_utf16_and_errno()
     require_true(preserved_units[0u64] == 900u16 && preserved_units[1u64] == 901u16 && preserved_units[2u64] == 902u16);
 
     // 4. Non-positive errno fails closed to EINVAL (22) on both Darwin and Linux realpath paths.
-    require_true(|fs_priv|::translate_linux_errno_to_darwin(0i64) == 22i32);
-    require_true(|fs_priv|::translate_linux_errno_to_darwin(-5i64) == 22i32);
-    require_true(|fs_priv|::translate_linux_errno_to_darwin(2i64) == 2i32);
-    let rp_zero_linux: |fs_priv|::PrivatePosixRealpathResult = |fs_priv|::evaluate_private_realpath_result(false, false, 0u64, 64u64, 0i64);
+    require_true(|private_posix|::translate_linux_errno_to_darwin(0i64) == 22i32);
+    require_true(|private_posix|::translate_linux_errno_to_darwin(-5i64) == 22i32);
+    require_true(|private_posix|::translate_linux_errno_to_darwin(2i64) == 2i32);
+    let rp_zero_linux: |private_posix|::PrivatePosixRealpathResult = |private_posix|::evaluate_private_realpath_result(false, false, 0u64, 64u64, 0i64);
     require_true(rp_zero_linux.updated_errno && rp_zero_linux.errno_value == 22i32);
-    let rp_neg_linux: |fs_priv|::PrivatePosixRealpathResult = |fs_priv|::evaluate_private_realpath_result(false, false, 0u64, 64u64, -13i64);
+    let rp_neg_linux: |private_posix|::PrivatePosixRealpathResult = |private_posix|::evaluate_private_realpath_result(false, false, 0u64, 64u64, -13i64);
     require_true(rp_neg_linux.updated_errno && rp_neg_linux.errno_value == 22i32);
-    let rp_pos_linux: |fs_priv|::PrivatePosixRealpathResult = |fs_priv|::evaluate_private_realpath_result(false, false, 0u64, 64u64, 13i64);
-    require_true(rp_pos_linux.updated_errno && rp_pos_linux.errno_value == 13i32);
+    let rp_position_linux: |private_posix|::PrivatePosixRealpathResult = |private_posix|::evaluate_private_realpath_result(false, false, 0u64, 64u64, 13i64);
+    require_true(rp_position_linux.updated_errno && rp_position_linux.errno_value == 13i32);
 }
 
 machine integer(
     sign: u8,
     bits: u16
-) -> |fs_core|::ScalarParameterInfo {
-    |fs_core|::ScalarParameterInfo {
+) -> |filesystem_model|::ScalarParameterInfo {
+    |filesystem_model|::ScalarParameterInfo {
         is_integer: true,
         has_known_width: true,
         sign: sign,
@@ -1106,19 +1323,19 @@ machine signed_result(
     bits: u16
 ) -> |imports|::ResultType {
     |imports|::ResultType {
-        access: |fs_core|::ACCESS_OWNED,
-        integer: integer(|fs_core|::SIGN_SIGNED, bits)
+        access: |filesystem_model|::ACCESS_OWNED,
+        integer: integer(|filesystem_model|::SIGN_SIGNED, bits)
     }
 }
 
 machine buffer(
     count: u64,
     access: u8
-) -> |fs_core|::StructuralParameterInfo {
-    |fs_core|::StructuralParameterInfo {
-        shape: |fs_core|::STRUCTURAL_SHAPE_FIXED_ARRAY,
+) -> |filesystem_model|::StructuralParameterInfo {
+    |filesystem_model|::StructuralParameterInfo {
+        shape: |filesystem_model|::STRUCTURAL_SHAPE_FIXED_ARRAY,
         access: access,
-        element_sign: |fs_core|::SIGN_UNSIGNED,
+        element_sign: |filesystem_model|::SIGN_UNSIGNED,
         element_bits: 8,
         element_count: count,
         has_literal_length: true,
@@ -1129,90 +1346,96 @@ machine buffer(
 
 machine bind_realpath(
     selection: |imports|::Selection
-) -> |fs_core|::LibcFilesystemCallState {
+) -> |filesystem_model|::LibcFilesystemCallState {
     let order: [u8; 2] = [
-        |fs_core|::PARAM_KIND_STRUCTURAL,
-        |fs_core|::PARAM_KIND_STRUCTURAL
+        |filesystem_model|::PARAM_KIND_STRUCTURAL,
+        |filesystem_model|::PARAM_KIND_STRUCTURAL
     ];
-    let scalars: [|fs_core|::ScalarParameterInfo; 0] = [];
-    let buffers: [|fs_core|::StructuralParameterInfo; 2] = [
-        buffer(4096, |fs_core|::ACCESS_SHARED_BORROW),
-        buffer(4096, |fs_core|::ACCESS_MUTABLE_BORROW)
+    let scalars: [|filesystem_model|::ScalarParameterInfo; 0] = [];
+    let buffers: [|filesystem_model|::StructuralParameterInfo; 2] = [
+        buffer(4096, |filesystem_model|::ACCESS_SHARED_BORROW),
+        buffer(4096, |filesystem_model|::ACCESS_MUTABLE_BORROW)
     ];
     let pointer: |imports|::ResultType = |imports|::ResultType {
-        access: |fs_core|::ACCESS_OWNED,
-        integer: integer(|fs_core|::SIGN_UNSIGNED, 64)
+        access: |filesystem_model|::ACCESS_OWNED,
+        integer: integer(|filesystem_model|::SIGN_UNSIGNED, 64)
     };
-    |imports|::admit(selection, @order[..], @scalars[..], @buffers[..], pointer, |fs_core|::NAMESPACE_STATUS_OK)
+    |imports|::admit(selection, @order[..], @scalars[..], @buffers[..], pointer, |filesystem_model|::NAMESPACE_STATUS_OK)
 }
 
 public machine test_confined_posix_buffer_and_position_contract()
     satisfies InterpreterHostFilesystemTests::run
     crashes? Trap
 {
-    let mapped: |fs_core|::FilesystemContextPolicy = |fs_core|::new_filesystem_context_policy(|fs_core|::DELEGATION_MAPPED, false);
+    let mapped: |filesystem_model|::FilesystemContextPolicy = |filesystem_model|::new_filesystem_context_policy(|filesystem_model|::DELEGATION_MAPPED, false);
     let library: [u8; 26] = "/usr/lib/libSystem.B.dylib";
     let entries: [u8; 18] = "___getdirentries64";
     let version: [u8; 0] = [];
-    let target: u8 = |fs_core|::TARGET_MACOS_ARM64;
+    let target: u8 = |filesystem_model|::TARGET_MACOS_ARM64;
     let selection: |imports|::Selection = |imports|::select(mapped, target, target, @library [..], @entries[..], @version[..]);
     let order: [u8; 3] = [
-        |fs_core|::PARAM_KIND_SCALAR,
-        |fs_core|::PARAM_KIND_STRUCTURAL,
-        |fs_core|::PARAM_KIND_STRUCTURAL
+        |filesystem_model|::PARAM_KIND_SCALAR,
+        |filesystem_model|::PARAM_KIND_STRUCTURAL,
+        |filesystem_model|::PARAM_KIND_STRUCTURAL
     ];
-    let scalars: [|fs_core|::ScalarParameterInfo; 1] = [integer(|fs_core|::SIGN_SIGNED, 32)];
-    mutable structurals: [|fs_core|::StructuralParameterInfo; 2] = [
-        |fs_core|::StructuralParameterInfo {
-            shape: |fs_core|::STRUCTURAL_SHAPE_BYTE_VIEW,
-            access: |fs_core|::ACCESS_MUTABLE_BORROW,
+    let scalars: [|filesystem_model|::ScalarParameterInfo; 1] = [integer(|filesystem_model|::SIGN_SIGNED, 32)];
+    mutable structurals: [|filesystem_model|::StructuralParameterInfo; 2] = [
+        |filesystem_model|::StructuralParameterInfo {
+            shape: |filesystem_model|::STRUCTURAL_SHAPE_BYTE_VIEW,
+            access: |filesystem_model|::ACCESS_MUTABLE_BORROW,
             ..
         },
-        |fs_core|::StructuralParameterInfo {
-            shape: |fs_core|::STRUCTURAL_SHAPE_INTEGER_REF,
-            access: |fs_core|::ACCESS_MUTABLE_BORROW,
-            element_sign: |fs_core|::SIGN_SIGNED,
+        |filesystem_model|::StructuralParameterInfo {
+            shape: |filesystem_model|::STRUCTURAL_SHAPE_INTEGER_REF,
+            access: |filesystem_model|::ACCESS_MUTABLE_BORROW,
+            element_sign: |filesystem_model|::SIGN_SIGNED,
             element_bits: 64,
             layout_matches: true,
             ..
         }
     ];
-    let admitted: |fs_core|::LibcFilesystemCallState = |imports|::admit(
+    let admitted: |filesystem_model|::LibcFilesystemCallState = |imports|::admit(
         selection,
         @order[..],
         @scalars[..],
         @structurals[..],
         signed_result(64),
-        |fs_core|::NAMESPACE_STATUS_UNPROVIDED_SERVICE
+        |filesystem_model|::NAMESPACE_STATUS_UNPROVIDED_SERVICE
     );
-    require_true(admitted.admit_status == |fs_core|::LIBC_ADMIT_OK && admitted.namespace_admission_status == |fs_core|::NAMESPACE_STATUS_UNPROVIDED_SERVICE);
+    require_true(admitted.admit_status == |filesystem_model|::LIBC_ADMIT_OK && admitted.namespace_admission_status == |filesystem_model|::NAMESPACE_STATUS_UNPROVIDED_SERVICE);
     require_true(admitted.captured_count == 1 && admitted.path_argument_mask == 0);
-    require_true(|imports|::admit(selection, @order[..], @scalars[..], @structurals[..], signed_result(32), 0).admit_status == |fs_core|::LIBC_ADMIT_ERR_SIGNATURE);
-    structurals[1].element_sign = |fs_core|::SIGN_UNSIGNED;
-    require_true(|imports|::admit(selection, @order[..], @scalars[..], @structurals[..], signed_result(64), 0).admit_status == |fs_core|::LIBC_ADMIT_ERR_SIGNATURE);
-    structurals[1].element_sign = |fs_core|::SIGN_SIGNED;
-    structurals[0].access = |fs_core|::ACCESS_SHARED_BORROW;
-    require_true(|imports|::admit(selection, @order[..], @scalars[..], @structurals[..], signed_result(64), 0).admit_status == |fs_core|::LIBC_ADMIT_ERR_SIGNATURE);
+    require_true(|imports|::admit(selection, @order[..], @scalars[..], @structurals[..], signed_result(32), 0).admit_status == |filesystem_model|::LIBC_ADMIT_ERR_SIGNATURE);
+    structurals[1].element_sign = |filesystem_model|::SIGN_UNSIGNED;
+    require_true(|imports|::admit(selection, @order[..], @scalars[..], @structurals[..], signed_result(64), 0).admit_status == |filesystem_model|::LIBC_ADMIT_ERR_SIGNATURE);
+    structurals[1].element_sign = |filesystem_model|::SIGN_SIGNED;
+    structurals[0].access = |filesystem_model|::ACCESS_SHARED_BORROW;
+    require_true(|imports|::admit(selection, @order[..], @scalars[..], @structurals[..], signed_result(64), 0).admit_status == |filesystem_model|::LIBC_ADMIT_ERR_SIGNATURE);
 }
 
 public machine test_posix_descriptor_locator_is_exact()
     satisfies InterpreterHostFilesystemTests::run
     crashes? Trap
 {
-    let host: |fs_core|::FilesystemContextPolicy = |fs_core|::new_filesystem_context_policy(|fs_core|::DELEGATION_HOST_NAMESPACE, false);
-    let private_policy: |fs_core|::FilesystemContextPolicy = |fs_core|::new_filesystem_context_policy(|fs_core|::DELEGATION_PRIVATE, false);
+    let host: |filesystem_model|::FilesystemContextPolicy = |filesystem_model|::new_filesystem_context_policy(
+        |filesystem_model|::DELEGATION_HOST_NAMESPACE,
+        false
+    );
+    let private_policy: |filesystem_model|::FilesystemContextPolicy = |filesystem_model|::new_filesystem_context_policy(
+        |filesystem_model|::DELEGATION_PRIVATE,
+        false
+    );
     let library: [u8; 26] = "/usr/lib/libSystem.B.dylib";
     let write_symbol: [u8; 6] = "_write";
     let pwrite: [u8; 7] = "_pwrite";
     let readlink: [u8; 9] = "_readlink";
-    let target: u8 = |fs_core|::TARGET_MACOS_X64;
+    let target: u8 = |filesystem_model|::TARGET_MACOS_X64;
     let empty: [u8; 0] = [];
-    require_true(|imports|::select(host, target, target, @library [..], @write_symbol[..], @empty[..]).call_kind == |fs_core|::LIBC_CALL_DESCRIPTOR_IO);
-    require_true(|imports|::select(host, target, target, @library [..], @pwrite[..], @empty[..]).call_kind == |fs_core|::LIBC_CALL_PWRITE);
-    require_true(|imports|::select(host, target, target, @library [..], @write_symbol[1..], @empty[..]).route == |fs_core|::NO_ROUTE);
-    require_true(|imports|::select(host, target, target, @library [1..], @write_symbol[..], @empty[..]).route == |fs_core|::NO_ROUTE);
-    require_true(|imports|::select(host, target, target, @library [..], @write_symbol[..], @write_symbol[..1]).route == |fs_core|::NO_ROUTE);
-    require_true(|imports|::select(private_policy, target, target, @library [..], @write_symbol[..], @empty[..]).route == |fs_core|::NO_ROUTE);
-    require_true(|imports|::select(host, target, target, @library [..], @readlink[..], @empty[..]).route == |fs_core|::NO_ROUTE);
-    require_true(|imports|::select(private_policy, target, target, @library [..], @readlink[..], @empty[..]).call_kind == |fs_core|::LIBC_CALL_READLINK);
+    require_true(|imports|::select(host, target, target, @library [..], @write_symbol[..], @empty[..]).call_kind == |filesystem_model|::LIBC_CALL_DESCRIPTOR_IO);
+    require_true(|imports|::select(host, target, target, @library [..], @pwrite[..], @empty[..]).call_kind == |filesystem_model|::LIBC_CALL_PWRITE);
+    require_true(|imports|::select(host, target, target, @library [..], @write_symbol[1..], @empty[..]).route == |filesystem_model|::NO_ROUTE);
+    require_true(|imports|::select(host, target, target, @library [1..], @write_symbol[..], @empty[..]).route == |filesystem_model|::NO_ROUTE);
+    require_true(|imports|::select(host, target, target, @library [..], @write_symbol[..], @write_symbol[..1]).route == |filesystem_model|::NO_ROUTE);
+    require_true(|imports|::select(private_policy, target, target, @library [..], @write_symbol[..], @empty[..]).route == |filesystem_model|::NO_ROUTE);
+    require_true(|imports|::select(host, target, target, @library [..], @readlink[..], @empty[..]).route == |filesystem_model|::NO_ROUTE);
+    require_true(|imports|::select(private_policy, target, target, @library [..], @readlink[..], @empty[..]).call_kind == |filesystem_model|::LIBC_CALL_READLINK);
 }

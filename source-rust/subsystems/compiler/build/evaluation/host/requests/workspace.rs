@@ -24,7 +24,7 @@ impl WorkspaceCatalogs {
         &self,
         prior: &TerminalStructuralValue,
         path: &[u8],
-        ty: StructuralTypeId,
+        type_id: StructuralTypeId,
         account: Option<&EvaluationInvocationAccount>,
     ) -> Result<TerminalStructuralValue, TerminalEffectRejection> {
         let refuse = TerminalEffectRejection::new;
@@ -59,7 +59,7 @@ impl WorkspaceCatalogs {
             .try_reserve_exact(path.len())
             .map_err(|_| refuse("cannot retain workspace member path"))?;
         owned.extend_from_slice(path);
-        let marker = TerminalStructuralValue::minted(FIRST_SNAPSHOT + ordinal, ty, Vec::new());
+        let marker = TerminalStructuralValue::minted(FIRST_SNAPSHOT + ordinal, type_id, Vec::new());
         members
             .try_reserve(1)
             .map_err(|_| refuse("cannot retain workspace member"))?;
@@ -147,18 +147,25 @@ mod tests {
     #[test]
     fn workspace_extend_rejects_unrecognized_markers_across_all_host_bands() {
         let catalogs = WorkspaceCatalogs::default();
-        let ty = StructuralTypeId::new(11).unwrap();
-        let guest_empty = TerminalStructuralValue::minted(0, ty, Vec::new());
+        let structural_type_id = StructuralTypeId::new(11).unwrap();
+        let guest_empty = TerminalStructuralValue::minted(0, structural_type_id, Vec::new());
         let first = catalogs
-            .extend(&guest_empty, b"member_a", ty, None)
+            .extend(&guest_empty, b"member_a", structural_type_id, None)
             .unwrap();
-        let second = catalogs.extend(&first, b"member_b", ty, None).unwrap();
+        let second = catalogs
+            .extend(&first, b"member_b", structural_type_id, None)
+            .unwrap();
         let paths = catalogs.paths(&second).unwrap();
         assert_eq!(paths.len(), 2);
 
         for foreign_identity in [FIRST_SNAPSHOT + 99, 1 << 60, 1 << 61, 1 << 62, u64::MAX - 1] {
-            let foreign = TerminalStructuralValue::minted(foreign_identity, ty, Vec::new());
-            assert!(catalogs.extend(&foreign, b"member_c", ty, None).is_err());
+            let foreign =
+                TerminalStructuralValue::minted(foreign_identity, structural_type_id, Vec::new());
+            assert!(
+                catalogs
+                    .extend(&foreign, b"member_c", structural_type_id, None)
+                    .is_err()
+            );
         }
     }
 }

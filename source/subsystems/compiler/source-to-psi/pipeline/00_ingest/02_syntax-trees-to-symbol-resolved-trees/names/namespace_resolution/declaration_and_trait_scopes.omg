@@ -167,8 +167,8 @@ machine scope_hash_pair(
     owner_symbol: u32,
     name_hash: u64
 ) -> u64 {
-    let h0: u64 = scope_hash_mix(14695981039346656037u64, owner_symbol as u64);
-    scope_hash_mix(h0, name_hash)
+    let hash_state: u64 = scope_hash_mix(14695981039346656037u64, owner_symbol as u64);
+    scope_hash_mix(hash_state, name_hash)
 }
 
 // O(L + O) open-addressed declaration type-scope merge supporting arbitrary/prime

@@ -38,9 +38,9 @@ fn lookup_reg(
     regs_identity: bool,
     register_count: usize,
     register_index: &[u32],
-    reg: VirtualRegisterId,
+    virtual_register_id: VirtualRegisterId,
 ) -> Option<usize> {
-    let id = reg.0 as usize;
+    let id = virtual_register_id.0 as usize;
     if regs_identity {
         (id < register_count).then_some(id)
     } else {
@@ -272,7 +272,7 @@ impl FromFlowScratch {
             },
         );
 
-        let entry_block_idx = selected
+        let entry_block_index = selected
             .block_index(selected.entry_block)
             .or_else(|| {
                 selected
@@ -332,7 +332,7 @@ impl FromFlowScratch {
             };
             if register_position == canonical_idx
                 && let Some(view) = register.entry_fixed_view
-                && flow.virtual_entry_contains(entry_block_idx, register.id)
+                && flow.virtual_entry_contains(entry_block_index, register.id)
             {
                 fixed_events.push((
                     canonical_idx as u32,
@@ -370,11 +370,11 @@ impl FromFlowScratch {
                     } else {
                         false
                     };
-                for (inst_idx, instruction) in block_instructions(block).enumerate() {
-                    let pos_raw = first_pos + inst_idx as u32;
+                for (instruction_index, instruction) in block_instructions(block).enumerate() {
+                    let pos_raw = first_pos + instruction_index as u32;
                     let position = LivenessPosition(pos_raw);
                     let before_raw = pos_raw * 2;
-                    if inst_idx < body_len {
+                    if instruction_index < body_len {
                         super::copy_affinities::push_consecutive_tuple(
                             instruction,
                             &mut consecutive_tuples,
@@ -634,15 +634,16 @@ impl FromFlowScratch {
                 if register_position == canonical_idx {
                     let slice = virtual_rows[canonical_idx].fixed_constraints;
                     fixed_slab.extend_from_slice(&canonical_fixed[slice.as_range()]);
-                    let len = fixed_slab.len() - start;
-                    virtual_rows[register_position].fixed_constraints = if len == 0 {
-                        LiveRangeSlice::EMPTY
-                    } else {
-                        LiveRangeSlice::from_parts(start, len)
-                    };
+                    let fixed_constraint_count = fixed_slab.len() - start;
+                    virtual_rows[register_position].fixed_constraints =
+                        if fixed_constraint_count == 0 {
+                            LiveRangeSlice::EMPTY
+                        } else {
+                            LiveRangeSlice::from_parts(start, fixed_constraint_count)
+                        };
                 } else {
                     if let Some(view) = register.entry_fixed_view
-                        && flow.virtual_entry_contains(entry_block_idx, register.id)
+                        && flow.virtual_entry_contains(entry_block_index, register.id)
                     {
                         fixed_slab.push(VirtualFixedConstraint {
                             site: VirtualFixedConstraintSite::Entry,
@@ -656,16 +657,16 @@ impl FromFlowScratch {
                             fixed_slab.push(item);
                         }
                     }
-                    let len = fixed_slab.len() - start;
+                    let fixed_constraint_count = fixed_slab.len() - start;
                     let occ_slice = virtual_rows[canonical_idx].occurrences;
                     let edge_slice = virtual_rows[canonical_idx].edge_connectors;
                     let row = &mut virtual_rows[register_position];
                     row.occurrences = occ_slice;
                     row.edge_connectors = edge_slice;
-                    row.fixed_constraints = if len == 0 {
+                    row.fixed_constraints = if fixed_constraint_count == 0 {
                         LiveRangeSlice::EMPTY
                     } else {
-                        LiveRangeSlice::from_parts(start, len)
+                        LiveRangeSlice::from_parts(start, fixed_constraint_count)
                     };
                 }
             }
@@ -934,25 +935,25 @@ impl FromFlowScratch {
         let word_count = flow.word_count();
         frag_word_scratch.clear();
         frag_word_scratch.resize(word_count * 2, 0u64);
-        let (scratch_exit, scratch_param) = frag_word_scratch.split_at_mut(word_count);
+        let (scratch_exit, scratch_parameter) = frag_word_scratch.split_at_mut(word_count);
         for (block_index, block) in selected.blocks.iter().enumerate() {
             let block_start = block_domains[block_index].start.0;
             let block_end = block_domains[block_index].end.0;
             let first_pos = block_first_pos[block_index];
             let block_frag_start = frag_events.len();
-            flow.for_each_virtual_exit(block_index, scratch_exit, scratch_param, |register| {
+            flow.for_each_virtual_exit(block_index, scratch_exit, scratch_parameter, |register| {
                 if let Some(canonical_index) = lookup_reg(register) {
                     open_end[canonical_index] = block_end;
                 }
             });
             let term = terminator_instruction(&block.terminator);
-            let term_idx = block.instructions.len();
+            let terminator_index = block.instructions.len();
             let mut visit_inst = |inst_idx: usize, instruction: &SelectedInstruction| {
                 // `block_domains` already validated `after_point` and `end` (`after + 1`) for every block.
                 let after = (first_pos + inst_idx as u32) * 2 + 1;
                 let after_end = after + 1;
-                let ops = instruction.operands.as_slice();
-                for (op_idx, operand) in ops.iter().enumerate() {
+                let operands = instruction.operands.as_slice();
+                for (op_idx, operand) in operands.iter().enumerate() {
                     if !matches!(
                         operand.access,
                         RegisterOperandAccess::Def | RegisterOperandAccess::UseDef
@@ -961,7 +962,7 @@ impl FromFlowScratch {
                     }
                     let register = operand.virtual_register;
                     if op_idx > 0
-                        && ops[..op_idx].iter().any(|prev| {
+                        && operands[..op_idx].iter().any(|prev| {
                             prev.virtual_register == register
                                 && matches!(
                                     prev.access,
@@ -976,8 +977,8 @@ impl FromFlowScratch {
                             open_end[canonical_index] = after_end;
                         }
                         let also_used = operand.access == RegisterOperandAccess::UseDef
-                            || (ops.len() > 1
-                                && ops.iter().any(|other| {
+                            || (operands.len() > 1
+                                && operands.iter().any(|other| {
                                     other.virtual_register == register
                                         && matches!(
                                             other.access,
@@ -998,7 +999,7 @@ impl FromFlowScratch {
                         }
                     }
                 }
-                for operand in ops {
+                for operand in operands {
                     if matches!(
                         operand.access,
                         RegisterOperandAccess::Use | RegisterOperandAccess::UseDef
@@ -1009,7 +1010,7 @@ impl FromFlowScratch {
                     }
                 }
             };
-            visit_inst(term_idx, term);
+            visit_inst(terminator_index, term);
             for (inst_idx, instruction) in block.instructions.iter().enumerate().rev() {
                 visit_inst(inst_idx, instruction);
             }

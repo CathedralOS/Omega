@@ -1,7 +1,7 @@
 use driver/source_batch/tests/page_rows.omg;
 use driver/source_batch/support/packed_syntax.omg as packed;
 use {syntax_trees_text}/expressions/values.omg as expressions;
-use {syntax_trees_text}/storage/relocation.omg as rel;
+use {syntax_trees_text}/storage/relocation.omg;
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use driver/source_batch/stages/type_source_batch.omg as type_batch;
 use source-syntax/source_syntax.omg as syntax;
@@ -445,8 +445,8 @@ public machine test_typed_pages_copy_only_known_syntax_rows()
         |types|::static_types_set(typed, slot, value);
         |types|::type_ref_types_set(typed, slot, value);
         |types|::fact_targets_set(typed, slot, value);
-        |types|::fact_indices_set(typed, slot, |rel|::PageHandleSpan { count: value,.. });
-        |types|::fact_values_set(typed, slot, |rel|::PageHandle { arena_index: value,.. });
+        |types|::fact_indices_set(typed, slot, |relocation|::PageHandleSpan { count: value,.. });
+        |types|::fact_values_set(typed, slot, |relocation|::PageHandle { arena_index: value,.. });
     }
 
     machine check_bound(
@@ -938,20 +938,20 @@ public machine test_named_arithmetic_array_length_uses_the_defining_scope()
     satisfies TypeSourceBatchTests::run
     crashes? Trap
 {
-    let f0: @[u8] = "const TOTAL: u64 = ALL; data Selection { values: [u8; TOTAL - BASE]; }";
-    let f1: @[u8] = "const HEAD: u64 = 4; const BASE: u64 = HEAD + 2u64; const ALL: u64 = BASE + BODY; const BODY: u64 = 7;";
+    let first_file_source: @[u8] = "const TOTAL: u64 = ALL; data Selection { values: [u8; TOTAL - BASE]; }";
+    let second_file_source: @[u8] = "const HEAD: u64 = 4; const BASE: u64 = HEAD + 2u64; const ALL: u64 = BASE + BODY; const BODY: u64 = 7;";
     let bytes: @[u8] = "const TOTAL: u64 = ALL; data Selection { values: [u8; TOTAL - BASE]; }const HEAD: u64 = 4; const BASE: u64 = HEAD + 2u64; const ALL: u64 = BASE + BODY; const BODY: u64 = 7;";
-    check_selection_extent(f0, f1, bytes, |types|::IndexValue::Literal { value: 7 });
+    check_selection_extent(first_file_source, second_file_source, bytes, |types|::IndexValue::Literal { value: 7 });
 }
 
 public machine test_named_array_extent_keeps_a_narrow_unsigned_constant()
     satisfies TypeSourceBatchTests::run
     crashes? Trap
 {
-    let f0: @[u8] = "data Selection { values: [u64; COUNT]; }";
-    let f1: @[u8] = "const COUNT: u8 = 19u8;";
+    let first_file_source: @[u8] = "data Selection { values: [u64; COUNT]; }";
+    let second_file_source: @[u8] = "const COUNT: u8 = 19u8;";
     let bytes: @[u8] = "data Selection { values: [u64; COUNT]; }const COUNT: u8 = 19u8;";
-    check_selection_extent(f0, f1, bytes, |types|::IndexValue::Literal { value: 19 });
+    check_selection_extent(first_file_source, second_file_source, bytes, |types|::IndexValue::Literal { value: 19 });
 }
 
 public machine test_cross_module_unsigned_constant_widening()
@@ -960,70 +960,70 @@ public machine test_cross_module_unsigned_constant_widening()
 {
     // The widening chain is longer than the number of files. Resolve
     // the defining widths before the importing page freezes the array.
-    let f0: @[u8] = "const COUNT: u64 = WIDE; data Selection { values: [u8; COUNT]; }";
-    let f1: @[u8] = "const LAST: u8 = 14u8; const MID: u16 = LAST as u16; const WIDE: u64 = MID as u64;";
+    let first_file_source: @[u8] = "const COUNT: u64 = WIDE; data Selection { values: [u8; COUNT]; }";
+    let second_file_source: @[u8] = "const LAST: u8 = 14u8; const MID: u16 = LAST as u16; const WIDE: u64 = MID as u64;";
     let bytes: @[u8] = "const COUNT: u64 = WIDE; data Selection { values: [u8; COUNT]; }const LAST: u8 = 14u8; const MID: u16 = LAST as u16; const WIDE: u64 = MID as u64;";
-    check_selection_extent(f0, f1, bytes, |types|::IndexValue::Literal { value: 14 });
+    check_selection_extent(first_file_source, second_file_source, bytes, |types|::IndexValue::Literal { value: 14 });
 }
 
 public machine test_array_extent_follows_shifted_word_count()
     satisfies TypeSourceBatchTests::run
     crashes? Trap
 {
-    let f0: @[u8] = "data Selection { values: [u8; WORDS]; }";
-    let f1: @[u8] = "const LIMIT: u64 = 2049u64; const COUNT: u64 = LIMIT - 1u64; const WORDS: u64 = (COUNT + 63u64) >> 6u64;";
+    let first_file_source: @[u8] = "data Selection { values: [u8; WORDS]; }";
+    let second_file_source: @[u8] = "const LIMIT: u64 = 2049u64; const COUNT: u64 = LIMIT - 1u64; const WORDS: u64 = (COUNT + 63u64) >> 6u64;";
     let bytes: @[u8] = "data Selection { values: [u8; WORDS]; }const LIMIT: u64 = 2049u64; const COUNT: u64 = LIMIT - 1u64; const WORDS: u64 = (COUNT + 63u64) >> 6u64;";
-    check_selection_extent(f0, f1, bytes, |types|::IndexValue::Literal { value: 32 });
+    check_selection_extent(first_file_source, second_file_source, bytes, |types|::IndexValue::Literal { value: 32 });
 }
 
 public machine test_array_extent_keeps_zero_count_and_high_bit()
     satisfies TypeSourceBatchTests::run
     crashes? Trap
 {
-    let f0: @[u8] = "data Selection { values: [u8; ((N << 63u64) >> 63u64) << 0u64]; }";
-    let f1: @[u8] = "const N: u64 = 1u64;";
+    let first_file_source: @[u8] = "data Selection { values: [u8; ((N << 63u64) >> 63u64) << 0u64]; }";
+    let second_file_source: @[u8] = "const N: u64 = 1u64;";
     let bytes: @[u8] = "data Selection { values: [u8; ((N << 63u64) >> 63u64) << 0u64]; }const N: u64 = 1u64;";
-    check_selection_extent(f0, f1, bytes, |types|::IndexValue::Literal { value: 1 });
+    check_selection_extent(first_file_source, second_file_source, bytes, |types|::IndexValue::Literal { value: 1 });
 }
 
 public machine test_array_extent_rejects_left_shift_overflow()
     satisfies TypeSourceBatchTests::run
     crashes? Trap
 {
-    let f0: @[u8] = "data Selection { values: [u8; (N << 63u64) + 1u64]; }";
-    let f1: @[u8] = "const N: u64 = 2u64;";
+    let first_file_source: @[u8] = "data Selection { values: [u8; (N << 63u64) + 1u64]; }";
+    let second_file_source: @[u8] = "const N: u64 = 2u64;";
     let bytes: @[u8] = "data Selection { values: [u8; (N << 63u64) + 1u64]; }const N: u64 = 2u64;";
-    check_selection_extent(f0, f1, bytes, |types|::IndexValue::Unknown);
+    check_selection_extent(first_file_source, second_file_source, bytes, |types|::IndexValue::Unknown);
 }
 
 public machine test_array_extent_rejects_masked_shift_count()
     satisfies TypeSourceBatchTests::run
     crashes? Trap
 {
-    let f0: @[u8] = "data Selection { values: [u8; N >> 64u64]; }";
-    let f1: @[u8] = "const N: u64 = 17u64;";
+    let first_file_source: @[u8] = "data Selection { values: [u8; N >> 64u64]; }";
+    let second_file_source: @[u8] = "const N: u64 = 17u64;";
     let bytes: @[u8] = "data Selection { values: [u8; N >> 64u64]; }const N: u64 = 17u64;";
-    check_selection_extent(f0, f1, bytes, |types|::IndexValue::Unknown);
+    check_selection_extent(first_file_source, second_file_source, bytes, |types|::IndexValue::Unknown);
 }
 
 public machine test_array_extent_division_keeps_a_typed_operand()
     satisfies TypeSourceBatchTests::run
     crashes? Trap
 {
-    let f0: @[u8] = "data Selection { values: [u8; (N / 2) * 2]; }";
-    let f1: @[u8] = "const N: u64 = 5;";
+    let first_file_source: @[u8] = "data Selection { values: [u8; (N / 2) * 2]; }";
+    let second_file_source: @[u8] = "const N: u64 = 5;";
     let bytes: @[u8] = "data Selection { values: [u8; (N / 2) * 2]; }const N: u64 = 5;";
-    check_selection_extent(f0, f1, bytes, |types|::IndexValue::Literal { value: 4 });
+    check_selection_extent(first_file_source, second_file_source, bytes, |types|::IndexValue::Literal { value: 4 });
 }
 
 public machine test_array_extent_does_not_truncate_an_anonymous_subtree()
     satisfies TypeSourceBatchTests::run
     crashes? Trap
 {
-    let f0: @[u8] = "data Selection { values: [u8; N + (5 / 2) * 2]; }";
-    let f1: @[u8] = "const N: u64 = 5;";
+    let first_file_source: @[u8] = "data Selection { values: [u8; N + (5 / 2) * 2]; }";
+    let second_file_source: @[u8] = "const N: u64 = 5;";
     let bytes: @[u8] = "data Selection { values: [u8; N + (5 / 2) * 2]; }const N: u64 = 5;";
-    check_selection_extent(f0, f1, bytes, |types|::IndexValue::Unknown);
+    check_selection_extent(first_file_source, second_file_source, bytes, |types|::IndexValue::Unknown);
 }
 
 machine check_selection_extent(
@@ -1128,10 +1128,13 @@ public machine test_cross_module_const_array_extent_aliases()
 {
     // File 0 references a u64 constant declared later in file 1 (reverse order)
     // and uses it as the extent of an array copied from file 1.
-    let f0: @[u8] = "const COUNT_ALIAS: u64 = COUNT_SRC; const TAGS_ALIAS: [u8; COUNT_ALIAS] = TAGS_SRC;";
-    let f1: @[u8] = "const COUNT_SRC: u64 = 3u64; const TAGS_SRC: [u8; COUNT_SRC] = [1u8, 2u8, 3u8];";
+    let first_file_source: @[u8] = "const COUNT_ALIAS: u64 = COUNT_SRC; const TAGS_ALIAS: [u8; COUNT_ALIAS] = TAGS_SRC;";
+    let second_file_source: @[u8] = "const COUNT_SRC: u64 = 3u64; const TAGS_SRC: [u8; COUNT_SRC] = [1u8, 2u8, 3u8];";
     let bytes: @[u8] = "const COUNT_ALIAS: u64 = COUNT_SRC; const TAGS_ALIAS: [u8; COUNT_ALIAS] = TAGS_SRC;const COUNT_SRC: u64 = 3u64; const TAGS_SRC: [u8; COUNT_SRC] = [1u8, 2u8, 3u8];";
-    let files: [|custody|::SourceFile; 2] = [file(0, 0, f0.length), file(1, f0.length, f1.length)];
+    let files: [|custody|::SourceFile; 2] = [
+        file(0, 0, first_file_source.length),
+        file(1, first_file_source.length, second_file_source.length)
+    ];
     let all: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_ALL, .. };
     match |packed|::block_create() {
         |packed|::BlockCreateOutcome::Failed -> {
@@ -1169,7 +1172,7 @@ public machine test_cross_module_const_array_extent_aliases()
                                     check(|packed|::read(|packed|::view(@pages), 0, @mutable pages_entry));
                                     check(|resolve_batch|::resolve_module_pages(bytes, |packed|::view(@pages), @mutable bindings[..], @mutable symbols) in |resolve_batch|::ModuleResult::Complete);
                                     check(|type_batch|::type_with_entry(
-                                        @bytes[..f0.length],
+                                        @bytes[..first_file_source.length],
                                         @pages_entry.roots,
                                         @bindings[0],
                                         bytes,
@@ -1181,9 +1184,9 @@ public machine test_cross_module_const_array_extent_aliases()
                                     ) in |type_batch|::ModuleResult::Complete);
 
                                     // Negative twin: a mismatched constant extent alias (2u64 vs 3u64) fails closed.
-                                    let bad_f1: @[u8] = "const COUNT_SRC: u64 = 2u64; const TAGS_SRC: [u8; COUNT_SRC] = [1u8, 2u8];";
+                                    let invalid_f1: @[u8] = "const COUNT_SRC: u64 = 2u64; const TAGS_SRC: [u8; COUNT_SRC] = [1u8, 2u8];";
                                     let bad_bytes: @[u8] = "const COUNT_ALIAS: u64 = 3u64; const TAGS_ALIAS: [u8; COUNT_ALIAS] = TAGS_SRC;const COUNT_SRC: u64 = 2u64; const TAGS_SRC: [u8; COUNT_SRC] = [1u8, 2u8];";
-                                    let bad_files: [|custody|::SourceFile; 2] = [file(0, 0, 78), file(1, 78, bad_f1.length)];
+                                    let bad_files: [|custody|::SourceFile; 2] = [file(0, 0, 78), file(1, 78, invalid_f1.length)];
                                     check(|batch|::parse_selected(@bad_files[..], bad_bytes, @all, 5u32, @mutable pages) in |batch|::BatchResult::Complete);
                                     check(|packed|::read(|packed|::view(@pages), 0, @mutable pages_entry));
                                     check(|resolve_batch|::resolve_module_pages(bad_bytes, |packed|::view(@pages), @mutable bindings[..], @mutable symbols) in |resolve_batch|::ModuleResult::Complete);
@@ -1960,10 +1963,10 @@ public machine test_duplicate_signatures_reuse_parameter_storage()
     ) -> u32
         crashes? Trap
     {
-        let id: u64 = |side|::find_child_by_decl_and_kind(@work.resolved, |side|::ROOT_SYMBOL, root, |side|::KIND_MACHINE) as u64;
-        check(id > 0);
-        check(id <= work.typed.sym_types.length);
-        |types|::sym_types_get(@work.typed, id - 1)
+        let symbol_id: u64 = |side|::find_child_by_decl_and_kind(@work.resolved, |side|::ROOT_SYMBOL, root, |side|::KIND_MACHINE) as u64;
+        check(symbol_id > 0);
+        check(symbol_id <= work.typed.sym_types.length);
+        |types|::sym_types_get(@work.typed, symbol_id - 1)
     }
 
     machine argument(
@@ -2877,11 +2880,11 @@ public machine test_fixed_integer_spellings_share_literal_types()
     {
         run_case(source, parsed, resolved, typed);
         check(|types|::is_ok(typed));
-        let id: u32 = |types|::type_ref_types_get(typed, 0);
-        check(|types|::type_kind(@typed.pool, id) == |types|::TY_KIND_INT);
-        check(|types|::type_data_a(@typed.pool, id) == sign);
-        check(|types|::type_data_b(@typed.pool, id) == width);
-        check(|types|::expr_types_get(typed, 0) == id);
+        let type_id: u32 = |types|::type_ref_types_get(typed, 0);
+        check(|types|::type_kind(@typed.pool, type_id) == |types|::TY_KIND_INT);
+        check(|types|::type_data_a(@typed.pool, type_id) == sign);
+        check(|types|::type_data_b(@typed.pool, type_id) == width);
+        check(|types|::expr_types_get(typed, 0) == type_id);
     }
 }
 
@@ -3662,10 +3665,10 @@ public machine test_integer_array_literals_check_each_receiving_element()
         match at < expressions.expression_handles.length {
             false -> check(false),
             true -> {
-                let id: u64 = |expressions|::expr_expression_handles_get(expressions, at).arena_index as u64;
-                check(id > 0);
-                check(id <= typed.expr_types.length);
-                check(|types|::expr_types_get(typed, id - 1) == element);
+                let arena_index: u64 = |expressions|::expr_expression_handles_get(expressions, at).arena_index as u64;
+                check(arena_index > 0);
+                check(arena_index <= typed.expr_types.length);
+                check(|types|::expr_types_get(typed, arena_index - 1) == element);
             }
         };
     }

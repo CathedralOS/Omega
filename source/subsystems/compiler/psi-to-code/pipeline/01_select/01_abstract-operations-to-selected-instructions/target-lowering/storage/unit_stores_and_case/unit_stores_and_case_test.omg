@@ -1,5 +1,5 @@
-use storage_operations_lowering.omg as sol;
-use unit_stores_and_case.omg as usc;
+use storage_operations_lowering.omg;
+use unit_stores_and_case.omg;
 
 public trait UnitStoresAndCaseTests {
     machine run()
@@ -17,12 +17,12 @@ public machine run_unit_stores_and_case_test<const Test: UnitStoresAndCaseTestFn
 }
 
 machine require_true(
-    cond: bool8
+    condition: bool8
 )
     crashes? Trap
     reaches none
 {
-    transition cond {
+    transition condition {
         true -> pass(),
         _ -> fail()
     }
@@ -45,70 +45,70 @@ public machine test_argument_roots_and_projected_results()
     crashes? Trap
     reaches none
 {
-    mutable params: [|usc|::ParamDecl; 1];
-    mutable homes: [|usc|::HomeEntry; 2];
-    mutable blocks: [|usc|::BlockParamEntry; 3];
-    params[0u64] = |usc|::ParamDecl {
+    mutable parameters: [|unit_stores_and_case|::ParamDecl; 1];
+    mutable homes: [|unit_stores_and_case|::HomeEntry; 2];
+    mutable blocks: [|unit_stores_and_case|::BlockParamEntry; 3];
+    parameters[0u64] = |unit_stores_and_case|::ParamDecl {
         place: 10u64,
         structural_type: 100u64,
-        access: |usc|::ACCESS_MUTABLE_BORROW,
-        multiplicity: |usc|::MULT_AFFINE,
+        access: |unit_stores_and_case|::ACCESS_MUTABLE_BORROW,
+        multiplicity: |unit_stores_and_case|::MULT_AFFINE,
         placement_id: 77u64,
         backing_size: 24u64,
         is_address_join_type: false
     };
 
-    homes[0u64] = |usc|::HomeEntry {
+    homes[0u64] = |unit_stores_and_case|::HomeEntry {
         place: 20u64,
         is_block_param: false,
         owner_block: 0u64,
         producer_op: 55u64,
         structural_type: 200u64,
-        access: |usc|::ACCESS_OWNED,
-        multiplicity: |usc|::MULT_AFFINE,
+        access: |unit_stores_and_case|::ACCESS_OWNED,
+        multiplicity: |unit_stores_and_case|::MULT_AFFINE,
         has_claims: true,
         backing_size: 32u64
     };
-    homes[1u64] = |usc|::HomeEntry {
+    homes[1u64] = |unit_stores_and_case|::HomeEntry {
         place: 21u64,
         is_block_param: true,
         owner_block: 3u64,
         producer_op: 0u64,
         structural_type: 201u64,
-        access: |usc|::ACCESS_OWNED,
-        multiplicity: |usc|::MULT_UNRESTRICTED,
+        access: |unit_stores_and_case|::ACCESS_OWNED,
+        multiplicity: |unit_stores_and_case|::MULT_UNRESTRICTED,
         has_claims: false,
         backing_size: 16u64
     };
 
-    blocks[0u64] = |usc|::BlockParamEntry {
+    blocks[0u64] = |unit_stores_and_case|::BlockParamEntry {
         block: 4u64,
         place: 30u64,
         structural_type: 300u64,
-        access: |usc|::ACCESS_SHARED_BORROW,
-        multiplicity: |usc|::MULT_AFFINE,
+        access: |unit_stores_and_case|::ACCESS_SHARED_BORROW,
+        multiplicity: |unit_stores_and_case|::MULT_AFFINE,
         backing_size: 8u64,
         is_address_join_type: true,
         in_address_joins: true,
         in_block_views: false
     };
-    blocks[1u64] = |usc|::BlockParamEntry {
+    blocks[1u64] = |unit_stores_and_case|::BlockParamEntry {
         block: 5u64,
         place: 31u64,
         structural_type: 301u64,
-        access: |usc|::ACCESS_SHARED_BORROW,
-        multiplicity: |usc|::MULT_AFFINE,
+        access: |unit_stores_and_case|::ACCESS_SHARED_BORROW,
+        multiplicity: |unit_stores_and_case|::MULT_AFFINE,
         backing_size: 8u64,
         is_address_join_type: false,
         in_address_joins: true,
         in_block_views: false
     };
-    blocks[2u64] = |usc|::BlockParamEntry {
+    blocks[2u64] = |unit_stores_and_case|::BlockParamEntry {
         block: 6u64,
         place: 32u64,
         structural_type: 302u64,
-        access: |usc|::ACCESS_MUTABLE_BORROW,
-        multiplicity: |usc|::MULT_AFFINE,
+        access: |unit_stores_and_case|::ACCESS_MUTABLE_BORROW,
+        multiplicity: |unit_stores_and_case|::MULT_AFFINE,
         backing_size: 16u64,
         is_address_join_type: false,
         in_address_joins: false,
@@ -116,73 +116,122 @@ public machine test_argument_roots_and_projected_results()
     };
 
     // Function parameter match + mismatch
-    let r_param: |usc|::ResolvedRoot = |usc|::resolve_argument_root(@params[..], @homes[..], @blocks[..], 10u64, 100u64, |usc|::ACCESS_MUTABLE_BORROW);
-    require_true(r_param.error == |usc|::ERR_OK);
-    require_true(r_param.source_kind == |usc|::SRC_PLACEMENT);
+    let r_param: |unit_stores_and_case|::ResolvedRoot = |unit_stores_and_case|::resolve_argument_root(
+        @parameters[..],
+        @homes[..],
+        @blocks[..],
+        10u64,
+        100u64,
+        |unit_stores_and_case|::ACCESS_MUTABLE_BORROW
+    );
+    require_true(r_param.error == |unit_stores_and_case|::ERR_OK);
+    require_true(r_param.source_kind == |unit_stores_and_case|::SRC_PLACEMENT);
     require_true(r_param.source_id == 77u64);
 
-    let r_param_bad: |usc|::ResolvedRoot = |usc|::resolve_argument_root(@params[..], @homes[..], @blocks[..], 10u64, 100u64, |usc|::ACCESS_SHARED_BORROW);
-    require_true(r_param_bad.error == |usc|::ERR_UNKNOWN_PLACE);
+    let r_parameter_bad: |unit_stores_and_case|::ResolvedRoot = |unit_stores_and_case|::resolve_argument_root(
+        @parameters[..],
+        @homes[..],
+        @blocks[..],
+        10u64,
+        100u64,
+        |unit_stores_and_case|::ACCESS_SHARED_BORROW
+    );
+    require_true(r_parameter_bad.error == |unit_stores_and_case|::ERR_UNKNOWN_PLACE);
 
     // Structural home (op result + block param)
-    let r_home: |usc|::ResolvedRoot = |usc|::resolve_argument_root(@params[..], @homes[..], @blocks[..], 20u64, 200u64, |usc|::ACCESS_OWNED);
-    require_true(r_home.error == |usc|::ERR_OK);
-    require_true(r_home.source_kind == |usc|::SRC_STRUCTURAL_HOME);
+    let r_home: |unit_stores_and_case|::ResolvedRoot = |unit_stores_and_case|::resolve_argument_root(
+        @parameters[..],
+        @homes[..],
+        @blocks[..],
+        20u64,
+        200u64,
+        |unit_stores_and_case|::ACCESS_OWNED
+    );
+    require_true(r_home.error == |unit_stores_and_case|::ERR_OK);
+    require_true(r_home.source_kind == |unit_stores_and_case|::SRC_STRUCTURAL_HOME);
     require_true(r_home.source_id == 55u64);
 
-    let r_bhome: |usc|::ResolvedRoot = |usc|::resolve_argument_root(@params[..], @homes[..], @blocks[..], 21u64, 201u64, |usc|::ACCESS_OWNED);
-    require_true(r_bhome.error == |usc|::ERR_OK);
-    require_true(r_bhome.source_kind == |usc|::SRC_BLOCK_PARAM);
+    let r_bhome: |unit_stores_and_case|::ResolvedRoot = |unit_stores_and_case|::resolve_argument_root(
+        @parameters[..],
+        @homes[..],
+        @blocks[..],
+        21u64,
+        201u64,
+        |unit_stores_and_case|::ACCESS_OWNED
+    );
+    require_true(r_bhome.error == |unit_stores_and_case|::ERR_OK);
+    require_true(r_bhome.source_kind == |unit_stores_and_case|::SRC_BLOCK_PARAM);
     require_true(r_bhome.source_block == 3u64);
 
     // Owned block home helper
-    require_true(|usc|::match_owned_block_home(@homes[..], 3u64, 21u64, 201u64, |usc|::ACCESS_OWNED) == 1u64);
-    require_true(|usc|::match_owned_block_home(@homes[..], 9u64, 21u64, 201u64, |usc|::ACCESS_OWNED) == homes.length);
+    require_true(|unit_stores_and_case|::match_owned_block_home(@homes[..], 3u64, 21u64, 201u64, |unit_stores_and_case|::ACCESS_OWNED) == 1u64);
+    require_true(|unit_stores_and_case|::match_owned_block_home(@homes[..], 9u64, 21u64, 201u64, |unit_stores_and_case|::ACCESS_OWNED) == homes.length);
 
     // Address join valid vs invalid join type vs block view
-    let r_join: |usc|::ResolvedRoot = |usc|::resolve_argument_root(@params[..], @homes[..], @blocks[..], 30u64, 300u64, |usc|::ACCESS_SHARED_BORROW);
-    require_true(r_join.error == |usc|::ERR_OK);
+    let r_join: |unit_stores_and_case|::ResolvedRoot = |unit_stores_and_case|::resolve_argument_root(
+        @parameters[..],
+        @homes[..],
+        @blocks[..],
+        30u64,
+        300u64,
+        |unit_stores_and_case|::ACCESS_SHARED_BORROW
+    );
+    require_true(r_join.error == |unit_stores_and_case|::ERR_OK);
     require_true(r_join.source_block == 4u64);
 
-    let r_join_bad: |usc|::ResolvedRoot = |usc|::resolve_argument_root(@params[..], @homes[..], @blocks[..], 31u64, 301u64, |usc|::ACCESS_SHARED_BORROW);
-    require_true(r_join_bad.error == |usc|::ERR_UNKNOWN_PLACE);
+    let r_join_bad: |unit_stores_and_case|::ResolvedRoot = |unit_stores_and_case|::resolve_argument_root(
+        @parameters[..],
+        @homes[..],
+        @blocks[..],
+        31u64,
+        301u64,
+        |unit_stores_and_case|::ACCESS_SHARED_BORROW
+    );
+    require_true(r_join_bad.error == |unit_stores_and_case|::ERR_UNKNOWN_PLACE);
 
-    let r_view: |usc|::ResolvedRoot = |usc|::resolve_argument_root(@params[..], @homes[..], @blocks[..], 32u64, 302u64, |usc|::ACCESS_MUTABLE_BORROW);
-    require_true(r_view.error == |usc|::ERR_OK);
+    let r_view: |unit_stores_and_case|::ResolvedRoot = |unit_stores_and_case|::resolve_argument_root(
+        @parameters[..],
+        @homes[..],
+        @blocks[..],
+        32u64,
+        302u64,
+        |unit_stores_and_case|::ACCESS_MUTABLE_BORROW
+    );
+    require_true(r_view.error == |unit_stores_and_case|::ERR_OK);
     require_true(r_view.source_block == 6u64);
 
-    let view_case: |usc|::CaseSourceResolution = |usc|::resolve_structural_case_source(
-        @params[..],
+    let view_case: |unit_stores_and_case|::CaseSourceResolution = |unit_stores_and_case|::resolve_structural_case_source(
+        @parameters[..],
         @homes[..],
         @blocks[..],
         32u64,
-        |usc|::ACCESS_MUTABLE_BORROW,
-        |usc|::MULT_AFFINE,
+        |unit_stores_and_case|::ACCESS_MUTABLE_BORROW,
+        |unit_stores_and_case|::MULT_AFFINE,
         302u64,
         true,
         true
     );
-    require_true(view_case.error == |usc|::ERR_OK);
-    require_true(view_case.source_kind == |usc|::CASE_SOURCE_BORROWED_BLOCK_PARAMETER);
+    require_true(view_case.error == |unit_stores_and_case|::ERR_OK);
+    require_true(view_case.source_kind == |unit_stores_and_case|::CASE_SOURCE_BORROWED_BLOCK_PARAMETER);
     require_true(view_case.structural_type == 302u64 && view_case.backing_size == 16u64);
 
-    blocks[2u64].access = |usc|::ACCESS_WRITE_ONLY_BORROW;
-    let unreadable_case: |usc|::CaseSourceResolution = |usc|::resolve_structural_case_source(
-        @params[..],
+    blocks[2u64].access = |unit_stores_and_case|::ACCESS_WRITE_ONLY_BORROW;
+    let unreadable_case: |unit_stores_and_case|::CaseSourceResolution = |unit_stores_and_case|::resolve_structural_case_source(
+        @parameters[..],
         @homes[..],
         @blocks[..],
         32u64,
-        |usc|::ACCESS_WRITE_ONLY_BORROW,
-        |usc|::MULT_AFFINE,
+        |unit_stores_and_case|::ACCESS_WRITE_ONLY_BORROW,
+        |unit_stores_and_case|::MULT_AFFINE,
         302u64,
         true,
         true
     );
-    require_true(unreadable_case.error == |usc|::ERR_ACCESS_MISMATCH);
+    require_true(unreadable_case.error == |unit_stores_and_case|::ERR_ACCESS_MISMATCH);
 
     // Projected call-result store fragments (supports >16 rows via slice)
-    mutable calls: [|usc|::CallResultRow; 18];
-    mutable locs: [|usc|::PlacementLocation; 4];
+    mutable calls: [|unit_stores_and_case|::CallResultRow; 18];
+    mutable locations: [|unit_stores_and_case|::PlacementLocation; 4];
     calls[0u64].psi_operation = 41u64;
     calls[0u64].place = 90u64;
     calls[0u64].home_producer = 41u64;
@@ -190,39 +239,39 @@ public machine test_argument_roots_and_projected_results()
     calls[0u64].shape_byte_size = 12u64;
     calls[0u64].placement_byte_size = 12u64;
     calls[0u64].is_integer_class = true;
-    calls[0u64].multiplicity = |usc|::MULT_AFFINE;
+    calls[0u64].multiplicity = |unit_stores_and_case|::MULT_AFFINE;
     calls[0u64].has_qualifications = false;
     calls[0u64].has_claims = false;
-    locs[0u64] = |usc|::PlacementLocation { is_register: true, value_byte_offset: 0u64, byte_size: 8u64 };
-    locs[1u64] = |usc|::PlacementLocation { is_register: true, value_byte_offset: 8u64, byte_size: 4u64 };
+    locations[0u64] = |unit_stores_and_case|::PlacementLocation { is_register: true, value_byte_offset: 0u64, byte_size: 8u64 };
+    locations[1u64] = |unit_stores_and_case|::PlacementLocation { is_register: true, value_byte_offset: 8u64, byte_size: 4u64 };
     calls[0u64].loc_count = 2u64;
 
     // Non-contiguous gap rejected
     calls[1u64] = calls[0u64];
     calls[1u64].place = 91u64;
     calls[1u64].loc_start = 2u64;
-    locs[2u64] = locs[0u64];
-    locs[3u64] = locs[1u64];
-    locs[3u64].value_byte_offset = 9u64;
+    locations[2u64] = locations[0u64];
+    locations[3u64] = locations[1u64];
+    locations[3u64].value_byte_offset = 9u64;
 
-    require_true(|usc|::has_store_fragments(@calls[0u64], @locs[..]));
-    require_true(!|usc|::has_store_fragments(@calls[1u64], @locs[..]));
-    require_true(|usc|::find_unique_projected_result_source(@calls[0u64..2u64], @locs[..], 90u64) == 0u64);
-    require_true(|usc|::find_unique_projected_result_source(@calls[0u64..2u64], @locs[..], 91u64) == 2u64);
+    require_true(|unit_stores_and_case|::has_store_fragments(@calls[0u64], @locations[..]));
+    require_true(!|unit_stores_and_case|::has_store_fragments(@calls[1u64], @locations[..]));
+    require_true(|unit_stores_and_case|::find_unique_projected_result_source(@calls[0u64..2u64], @locations[..], 90u64) == 0u64);
+    require_true(|unit_stores_and_case|::find_unique_projected_result_source(@calls[0u64..2u64], @locations[..], 91u64) == 2u64);
 
     // Unique match at index 17 succeeds across 18-row slice.
     calls[17u64] = calls[0u64];
     calls[17u64].place = 99u64;
-    require_true(|usc|::find_unique_projected_result_source(@calls[..], @locs[..], 99u64) == 17u64);
+    require_true(|unit_stores_and_case|::find_unique_projected_result_source(@calls[..], @locations[..], 99u64) == 17u64);
 
     // Duplicate producer for same place must fail closed
     calls[2u64] = calls[0u64];
-    require_true(|usc|::find_unique_projected_result_source(@calls[0u64..3u64], @locs[..], 90u64) == 3u64);
+    require_true(|unit_stores_and_case|::find_unique_projected_result_source(@calls[0u64..3u64], @locations[..], 90u64) == 3u64);
 
     // A truncated location range invalidates the whole lookup.
     calls[2u64].place = 92u64;
     calls[2u64].loc_count = 99u64;
-    require_true(|usc|::find_unique_projected_result_source(@calls[0u64..3u64], @locs[..], 90u64) == 3u64);
+    require_true(|unit_stores_and_case|::find_unique_projected_result_source(@calls[0u64..3u64], @locations[..], 90u64) == 3u64);
 }
 
 public machine test_stores_case_and_borrowed_arrivals()
@@ -230,35 +279,35 @@ public machine test_stores_case_and_borrowed_arrivals()
     crashes? Trap
     reaches none
 {
-    mutable params: [|usc|::ParamDecl; 3];
-    mutable homes: [|usc|::HomeEntry; 1];
-    mutable blocks: [|usc|::BlockParamEntry; 2];
-    params[0u64] = |usc|::ParamDecl {
+    mutable parameters: [|unit_stores_and_case|::ParamDecl; 3];
+    mutable homes: [|unit_stores_and_case|::HomeEntry; 1];
+    mutable blocks: [|unit_stores_and_case|::BlockParamEntry; 2];
+    parameters[0u64] = |unit_stores_and_case|::ParamDecl {
         place: 10u64,
         structural_type: 100u64,
-        access: |usc|::ACCESS_OWNED,
-        multiplicity: |usc|::MULT_AFFINE,
+        access: |unit_stores_and_case|::ACCESS_OWNED,
+        multiplicity: |unit_stores_and_case|::MULT_AFFINE,
         placement_id: 70u64,
         backing_size: 16u64,
         is_address_join_type: false
     };
-    homes[0u64] = |usc|::HomeEntry {
+    homes[0u64] = |unit_stores_and_case|::HomeEntry {
         place: 20u64,
         is_block_param: false,
         owner_block: 0u64,
         producer_op: 55u64,
         structural_type: 200u64,
-        access: |usc|::ACCESS_OWNED,
-        multiplicity: |usc|::MULT_AFFINE,
+        access: |unit_stores_and_case|::ACCESS_OWNED,
+        multiplicity: |unit_stores_and_case|::MULT_AFFINE,
         has_claims: true,
         backing_size: 24u64
     };
-    blocks[0u64] = |usc|::BlockParamEntry {
+    blocks[0u64] = |unit_stores_and_case|::BlockParamEntry {
         block: 2u64,
         place: 11u64,
         structural_type: 101u64,
-        access: |usc|::ACCESS_WRITE_ONLY_BORROW,
-        multiplicity: |usc|::MULT_AFFINE,
+        access: |unit_stores_and_case|::ACCESS_WRITE_ONLY_BORROW,
+        multiplicity: |unit_stores_and_case|::MULT_AFFINE,
         backing_size: 8u64,
         is_address_join_type: false,
         in_address_joins: false,
@@ -266,14 +315,14 @@ public machine test_stores_case_and_borrowed_arrivals()
     };
 
     // Scalar field store valid + out-of-bounds + view allows past nominal shape
-    let req_ok: |usc|::FieldStoreRequest = |usc|::FieldStoreRequest {
-        dest_kind: |usc|::DEST_PARAMETER,
+    let req_ok: |unit_stores_and_case|::FieldStoreRequest = |unit_stores_and_case|::FieldStoreRequest {
+        dest_kind: |unit_stores_and_case|::DEST_PARAMETER,
         place: 10u64,
         producer_op: 0u64,
         owner_block: 0u64,
         structural_type: 100u64,
-        access: |usc|::ACCESS_OWNED,
-        multiplicity: |usc|::MULT_AFFINE,
+        access: |unit_stores_and_case|::ACCESS_OWNED,
+        multiplicity: |unit_stores_and_case|::MULT_AFFINE,
         has_ref_dest: false,
         ref_carrier_type: 0u64,
         dest_is_view: false,
@@ -283,81 +332,86 @@ public machine test_stores_case_and_borrowed_arrivals()
         field_byte_size: 4u64,
         source_matches_exact: true
     };
-    let s_ok: |usc|::FieldStoreResult = |usc|::validate_scalar_field_store(@params[..1u64], @homes[..], @blocks[..1u64], @req_ok);
-    require_true(s_ok.error == |usc|::ERR_OK);
+    let s_ok: |unit_stores_and_case|::FieldStoreResult = |unit_stores_and_case|::validate_scalar_field_store(
+        @parameters[..1u64],
+        @homes[..],
+        @blocks[..1u64],
+        @req_ok
+    );
+    require_true(s_ok.error == |unit_stores_and_case|::ERR_OK);
     require_true(s_ok.field_byte_offset == 12u64);
 
-    mutable req_oob: |usc|::FieldStoreRequest = req_ok;
+    mutable req_oob: |unit_stores_and_case|::FieldStoreRequest = req_ok;
     req_oob.field_byte_size = 8u64;
-    require_true(|usc|::validate_scalar_field_store(@params[..1u64], @homes[..], @blocks[..1u64], @req_oob).error == |usc|::ERR_PATH_OVERFLOW_OR_OOB);
+    require_true(|unit_stores_and_case|::validate_scalar_field_store(@parameters[..1u64], @homes[..], @blocks[..1u64], @req_oob).error == |unit_stores_and_case|::ERR_PATH_OVERFLOW_OR_OOB);
 
     req_oob.dest_is_view = true;
-    require_true(|usc|::validate_scalar_field_store(@params[..1u64], @homes[..], @blocks[..1u64], @req_oob).error == |usc|::ERR_OK);
+    require_true(|unit_stores_and_case|::validate_scalar_field_store(@parameters[..1u64], @homes[..], @blocks[..1u64], @req_oob).error == |unit_stores_and_case|::ERR_OK);
 
     // Unknown dest_kind and u32 offset sum overflow must fail closed (even on view stores).
-    mutable req_bad_kind: |usc|::FieldStoreRequest = req_ok;
+    mutable req_bad_kind: |unit_stores_and_case|::FieldStoreRequest = req_ok;
     req_bad_kind.dest_kind = 99u8;
-    require_true(|usc|::validate_scalar_field_store(@params[..1u64], @homes[..], @blocks[..1u64], @req_bad_kind).error == |usc|::ERR_NO_HOME);
-    mutable req_u32_ovf: |usc|::FieldStoreRequest = req_oob;
-    req_u32_ovf.carrier_byte_offset = |usc|::U32_MAX;
+    require_true(|unit_stores_and_case|::validate_scalar_field_store(@parameters[..1u64], @homes[..], @blocks[..1u64], @req_bad_kind).error == |unit_stores_and_case|::ERR_NO_HOME);
+    mutable req_u32_ovf: |unit_stores_and_case|::FieldStoreRequest = req_oob;
+    req_u32_ovf.carrier_byte_offset = |unit_stores_and_case|::U32_MAX;
     req_u32_ovf.scalar_byte_offset = 1u64;
-    require_true(|usc|::validate_scalar_field_store(@params[..1u64], @homes[..], @blocks[..1u64], @req_u32_ovf).error == |usc|::ERR_PATH_OVERFLOW_OR_OOB);
+    require_true(|unit_stores_and_case|::validate_scalar_field_store(@parameters[..1u64], @homes[..], @blocks[..1u64], @req_u32_ovf).error == |unit_stores_and_case|::ERR_PATH_OVERFLOW_OR_OOB);
 
     // Write-only primitive store: Owned hits parameter directly, WriteOnlyBorrow hits block param,
     // and claimed home whole-root store fails closed with custody violation.
-    let w_owned: |usc|::ResolvedRoot = |usc|::validate_write_only_primitive_dest(
-        @params[..1u64],
+    let w_owned: |unit_stores_and_case|::ResolvedRoot = |unit_stores_and_case|::validate_write_only_primitive_dest(
+        @parameters[..1u64],
         @homes[..],
         @blocks[..1u64],
-        |usc|::DEST_PARAMETER,
+        |unit_stores_and_case|::DEST_PARAMETER,
         10u64,
         0u64,
         0u64,
         100u64,
-        |usc|::ACCESS_OWNED,
-        |usc|::MULT_AFFINE,
+        |unit_stores_and_case|::ACCESS_OWNED,
+        |unit_stores_and_case|::MULT_AFFINE,
         16u64,
         true
     );
-    require_true(w_owned.error == |usc|::ERR_OK);
-    require_true(w_owned.source_kind == |usc|::SRC_PLACEMENT);
+    require_true(w_owned.error == |unit_stores_and_case|::ERR_OK);
+    require_true(w_owned.source_kind == |unit_stores_and_case|::SRC_PLACEMENT);
 
-    let w_blk: |usc|::ResolvedRoot = |usc|::validate_write_only_primitive_dest(
-        @params[..1u64],
+    let w_blk: |unit_stores_and_case|::ResolvedRoot = |unit_stores_and_case|::validate_write_only_primitive_dest(
+        @parameters[..1u64],
         @homes[..],
         @blocks[..1u64],
-        |usc|::DEST_PARAMETER,
+        |unit_stores_and_case|::DEST_PARAMETER,
         11u64,
         0u64,
         0u64,
         101u64,
-        |usc|::ACCESS_WRITE_ONLY_BORROW,
-        |usc|::MULT_AFFINE,
+        |unit_stores_and_case|::ACCESS_WRITE_ONLY_BORROW,
+        |unit_stores_and_case|::MULT_AFFINE,
         8u64,
         true
     );
-    require_true(w_blk.error == |usc|::ERR_OK);
-    require_true(w_blk.source_kind == |usc|::SRC_BLOCK_PARAM);
+    require_true(w_blk.error == |unit_stores_and_case|::ERR_OK);
+    require_true(w_blk.source_kind == |unit_stores_and_case|::SRC_BLOCK_PARAM);
     require_true(w_blk.source_block == 2u64);
 
-    let w_custody: |usc|::ResolvedRoot = |usc|::validate_write_only_primitive_dest(
-        @params[..1u64],
+    let w_custody: |unit_stores_and_case|::ResolvedRoot = |unit_stores_and_case|::validate_write_only_primitive_dest(
+        @parameters[..1u64],
         @homes[..],
         @blocks[..1u64],
-        |usc|::DEST_OWNED_RESULT,
+        |unit_stores_and_case|::DEST_OWNED_RESULT,
         20u64,
         55u64,
         0u64,
         200u64,
-        |usc|::ACCESS_OWNED,
-        |usc|::MULT_AFFINE,
+        |unit_stores_and_case|::ACCESS_OWNED,
+        |unit_stores_and_case|::MULT_AFFINE,
         24u64,
         true
     );
-    require_true(w_custody.error == |usc|::ERR_CUSTODY_VIOLATION);
+    require_true(w_custody.error == |unit_stores_and_case|::ERR_CUSTODY_VIOLATION);
 
-    let w_bad_kind: |usc|::ResolvedRoot = |usc|::validate_write_only_primitive_dest(
-        @params[..1u64],
+    let w_bad_kind: |unit_stores_and_case|::ResolvedRoot = |unit_stores_and_case|::validate_write_only_primitive_dest(
+        @parameters[..1u64],
         @homes[..],
         @blocks[..1u64],
         99u8,
@@ -365,55 +419,55 @@ public machine test_stores_case_and_borrowed_arrivals()
         55u64,
         0u64,
         200u64,
-        |usc|::ACCESS_OWNED,
-        |usc|::MULT_AFFINE,
+        |unit_stores_and_case|::ACCESS_OWNED,
+        |unit_stores_and_case|::MULT_AFFINE,
         24u64,
         true
     );
-    require_true(w_bad_kind.error == |usc|::ERR_NO_HOME);
+    require_true(w_bad_kind.error == |unit_stores_and_case|::ERR_NO_HOME);
 
     // Pointer slots preparation (including >16 slots via prepare_pointer_slots_into)
-    mutable raw_slots: [|usc|::RawPointerSlot; 18];
-    raw_slots[0u64] = |usc|::RawPointerSlot {
+    mutable raw_slots: [|unit_stores_and_case|::RawPointerSlot; 18];
+    raw_slots[0u64] = |unit_stores_and_case|::RawPointerSlot {
         byte_offset: 0u64,
         index_count: 2u64,
         scalar_descriptor: false
     };
-    raw_slots[1u64] = |usc|::RawPointerSlot {
+    raw_slots[1u64] = |unit_stores_and_case|::RawPointerSlot {
         byte_offset: 16u64,
         index_count: 3u64,
         scalar_descriptor: false
     };
-    raw_slots[17u64] = |usc|::RawPointerSlot {
+    raw_slots[17u64] = |unit_stores_and_case|::RawPointerSlot {
         byte_offset: 136u64,
         index_count: 4u64,
         scalar_descriptor: false
     };
-    mutable wide_out: [|usc|::PreparedPointerSlot; 18];
-    let sp: u8 = |usc|::prepare_pointer_slots(true, @raw_slots[..2u64], @mutable wide_out[..]);
-    require_true(sp == |usc|::ERR_OK);
-    require_true(wide_out[0u64].index_start == 0u64);
-    require_true(wide_out[0u64].index_end == 2u64);
-    require_true(wide_out[1u64].index_start == 2u64);
-    require_true(wide_out[1u64].index_end == 5u64);
+    mutable wide_output: [|unit_stores_and_case|::PreparedPointerSlot; 18];
+    let sp: u8 = |unit_stores_and_case|::prepare_pointer_slots(true, @raw_slots[..2u64], @mutable wide_output[..]);
+    require_true(sp == |unit_stores_and_case|::ERR_OK);
+    require_true(wide_output[0u64].index_start == 0u64);
+    require_true(wide_output[0u64].index_end == 2u64);
+    require_true(wide_output[1u64].index_start == 2u64);
+    require_true(wide_output[1u64].index_end == 5u64);
 
-    require_true(|usc|::prepare_pointer_slots(true, @raw_slots[..], @mutable wide_out[..]) == |usc|::ERR_OK);
-    require_true(wide_out[17u64].index_start == 5u64 && wide_out[17u64].index_end == 9u64);
-    require_true(|usc|::prepare_pointer_slots(true, @raw_slots[..], @mutable wide_out[0u64..17u64]) == |usc|::ERR_PATH_OVERFLOW_OR_OOB);
+    require_true(|unit_stores_and_case|::prepare_pointer_slots(true, @raw_slots[..], @mutable wide_output[..]) == |unit_stores_and_case|::ERR_OK);
+    require_true(wide_output[17u64].index_start == 5u64 && wide_output[17u64].index_end == 9u64);
+    require_true(|unit_stores_and_case|::prepare_pointer_slots(true, @raw_slots[..], @mutable wide_output[0u64..17u64]) == |unit_stores_and_case|::ERR_PATH_OVERFLOW_OR_OOB);
 
     raw_slots[1u64].scalar_descriptor = true;
-    require_true(|usc|::prepare_pointer_slots(true, @raw_slots[..2u64], @mutable wide_out[..]) == |usc|::ERR_UNREADABLE_OR_SCALAR_DESC);
+    require_true(|unit_stores_and_case|::prepare_pointer_slots(true, @raw_slots[..2u64], @mutable wide_output[..]) == |unit_stores_and_case|::ERR_UNREADABLE_OR_SCALAR_DESC);
 
     // Structural case terminator lowering: 1 arm with empty bindings/cleanup (fast path),
     // 1 arm with erased + payload field, plus >16 arms via slice and payload u32 overflow check.
-    mutable arms: [|usc|::CaseArmSpec; 18];
-    mutable declared: [|usc|::DeclaredCaseField; 3];
-    mutable layouts: [|usc|::LayoutCaseField; 1];
-    mutable bindings: [|usc|::CasePayloadBinding; 1];
+    mutable arms: [|unit_stores_and_case|::CaseArmSpec; 18];
+    mutable declared: [|unit_stores_and_case|::DeclaredCaseField; 3];
+    mutable layouts: [|unit_stores_and_case|::LayoutCaseField; 1];
+    mutable bindings: [|unit_stores_and_case|::CasePayloadBinding; 1];
     arms[1u64].declared_field_start = 1u64;
     arms[0u64].case_id = 1u64;
     arms[0u64].declared_case_id = 1u64;
-    declared[0u64] = |usc|::DeclaredCaseField { field_id: 1u64, is_erased: true, scalar_type: 0u64 };
+    declared[0u64] = |unit_stores_and_case|::DeclaredCaseField { field_id: 1u64, is_erased: true, scalar_type: 0u64 };
     arms[0u64].declared_field_count = 1u64;
     arms[0u64].layout_field_count = 0u64;
 
@@ -422,12 +476,12 @@ public machine test_stores_case_and_borrowed_arrivals()
     arms[1u64].target_structural_params = 1u64;
     arms[1u64].structural_bindings = 1u64;
     arms[1u64].target_scalar_params = 1u64;
-    declared[1u64] = |usc|::DeclaredCaseField { field_id: 10u64, is_erased: true, scalar_type: 0u64 };
-    declared[2u64] = |usc|::DeclaredCaseField { field_id: 11u64, is_erased: false, scalar_type: 64u64 };
+    declared[1u64] = |unit_stores_and_case|::DeclaredCaseField { field_id: 10u64, is_erased: true, scalar_type: 0u64 };
+    declared[2u64] = |unit_stores_and_case|::DeclaredCaseField { field_id: 11u64, is_erased: false, scalar_type: 64u64 };
     arms[1u64].declared_field_count = 2u64;
-    layouts[0u64] = |usc|::LayoutCaseField { byte_offset: 8u64, shape_size: 8u64 };
+    layouts[0u64] = |unit_stores_and_case|::LayoutCaseField { byte_offset: 8u64, shape_size: 8u64 };
     arms[1u64].layout_field_count = 1u64;
-    bindings[0u64] = |usc|::CasePayloadBinding {
+    bindings[0u64] = |unit_stores_and_case|::CasePayloadBinding {
         field_id: 11u64,
         scalar_type: 64u64,
         shape_size: 8u64,
@@ -436,7 +490,7 @@ public machine test_stores_case_and_borrowed_arrivals()
     };
     arms[1u64].payload_count = 1u64;
 
-    let csum: |usc|::CaseLoweringSummary = |usc|::validate_structural_case_terminator(
+    let csum: |unit_stores_and_case|::CaseLoweringSummary = |unit_stores_and_case|::validate_structural_case_terminator(
         16u64,
         24u64,
         64u64,
@@ -447,14 +501,14 @@ public machine test_stores_case_and_borrowed_arrivals()
         @layouts[..],
         @bindings[..]
     );
-    require_true(csum.error == |usc|::ERR_OK);
+    require_true(csum.error == |unit_stores_and_case|::ERR_OK);
     require_true(csum.edge_clones_skipped == 1u64);
     require_true(!csum.all_edges_trivial);
     require_true(csum.total_payloads == 1u64);
     require_true(csum.payload_offset_checksum == 24u64);
 
     // All eighteen arms share the declaration and payload tables.
-    let wide_csum: |usc|::CaseLoweringSummary = |usc|::validate_structural_case_terminator(
+    let wide_csum: |unit_stores_and_case|::CaseLoweringSummary = |unit_stores_and_case|::validate_structural_case_terminator(
         16u64,
         24u64,
         64u64,
@@ -465,14 +519,14 @@ public machine test_stores_case_and_borrowed_arrivals()
         @layouts[..],
         @bindings[..]
     );
-    require_true(wide_csum.error == |usc|::ERR_OK);
+    require_true(wide_csum.error == |unit_stores_and_case|::ERR_OK);
     require_true(wide_csum.edge_clones_skipped == 17u64);
     require_true(wide_csum.total_payloads == 1u64);
 
     // Payload base_offset + lf.byte_offset exceeding U32_MAX fails closed.
-    mutable ovf_layouts: [|usc|::LayoutCaseField; 1] = layouts;
-    ovf_layouts[0u64].byte_offset = |usc|::U32_MAX - 8u64;
-    let c_ovf: |usc|::CaseLoweringSummary = |usc|::validate_structural_case_terminator(
+    mutable ovf_layouts: [|unit_stores_and_case|::LayoutCaseField; 1] = layouts;
+    ovf_layouts[0u64].byte_offset = |unit_stores_and_case|::U32_MAX - 8u64;
+    let c_ovf: |unit_stores_and_case|::CaseLoweringSummary = |unit_stores_and_case|::validate_structural_case_terminator(
         16u64,
         24u64,
         64u64,
@@ -483,13 +537,13 @@ public machine test_stores_case_and_borrowed_arrivals()
         @ovf_layouts[..],
         @bindings[..]
     );
-    require_true(c_ovf.error == |usc|::ERR_PAYLOAD_MISMATCH);
+    require_true(c_ovf.error == |unit_stores_and_case|::ERR_PAYLOAD_MISMATCH);
 
     // When all arms have zero bindings and zero cleanup, skip reference_exits entirely
-    mutable trivial_arms: [|usc|::CaseArmSpec; 2] = [arms[0u64], arms[1u64]];
+    mutable trivial_arms: [|unit_stores_and_case|::CaseArmSpec; 2] = [arms[0u64], arms[1u64]];
     trivial_arms[1u64].target_structural_params = 0u64;
     trivial_arms[1u64].structural_bindings = 0u64;
-    let trivial_summary: |usc|::CaseLoweringSummary = |usc|::validate_structural_case_terminator(
+    let trivial_summary: |unit_stores_and_case|::CaseLoweringSummary = |unit_stores_and_case|::validate_structural_case_terminator(
         16u64,
         24u64,
         64u64,
@@ -500,138 +554,138 @@ public machine test_stores_case_and_borrowed_arrivals()
         @layouts[..],
         @bindings[..]
     );
-    require_true(trivial_summary.error == |usc|::ERR_OK);
+    require_true(trivial_summary.error == |unit_stores_and_case|::ERR_OK);
     require_true(trivial_summary.edge_clones_skipped == 2u64);
     require_true(trivial_summary.all_edges_trivial);
 
     // Structural case source resolution across home, borrowed block param, borrowed param, owned param, and rejections
-    params[1u64] = |usc|::ParamDecl {
+    parameters[1u64] = |unit_stores_and_case|::ParamDecl {
         place: 12u64,
         structural_type: 102u64,
-        access: |usc|::ACCESS_SHARED_BORROW,
-        multiplicity: |usc|::MULT_AFFINE,
+        access: |unit_stores_and_case|::ACCESS_SHARED_BORROW,
+        multiplicity: |unit_stores_and_case|::MULT_AFFINE,
         placement_id: 71u64,
         backing_size: 8u64,
         is_address_join_type: false
     };
-    params[2u64] = |usc|::ParamDecl {
+    parameters[2u64] = |unit_stores_and_case|::ParamDecl {
         place: 13u64,
         structural_type: 103u64,
-        access: |usc|::ACCESS_WRITE_ONLY_BORROW,
-        multiplicity: |usc|::MULT_AFFINE,
+        access: |unit_stores_and_case|::ACCESS_WRITE_ONLY_BORROW,
+        multiplicity: |unit_stores_and_case|::MULT_AFFINE,
         placement_id: 72u64,
         backing_size: 8u64,
         is_address_join_type: false
     };
-    blocks[1u64] = |usc|::BlockParamEntry {
+    blocks[1u64] = |unit_stores_and_case|::BlockParamEntry {
         block: 3u64,
         place: 14u64,
         structural_type: 104u64,
-        access: |usc|::ACCESS_SHARED_BORROW,
-        multiplicity: |usc|::MULT_AFFINE,
+        access: |unit_stores_and_case|::ACCESS_SHARED_BORROW,
+        multiplicity: |unit_stores_and_case|::MULT_AFFINE,
         backing_size: 16u64,
         is_address_join_type: true,
         in_address_joins: true,
         in_block_views: false
     };
 
-    let home_resolution: |usc|::CaseSourceResolution = |usc|::resolve_structural_case_source(
-        @params[..],
+    let home_resolution: |unit_stores_and_case|::CaseSourceResolution = |unit_stores_and_case|::resolve_structural_case_source(
+        @parameters[..],
         @homes[..],
         @blocks[..],
         20u64,
-        |usc|::ACCESS_OWNED,
-        |usc|::MULT_AFFINE,
+        |unit_stores_and_case|::ACCESS_OWNED,
+        |unit_stores_and_case|::MULT_AFFINE,
         200u64,
         false,
         true
     );
-    require_true(home_resolution.error == |usc|::ERR_OK);
-    require_true(home_resolution.source_kind == |usc|::CASE_SOURCE_HOME);
+    require_true(home_resolution.error == |unit_stores_and_case|::ERR_OK);
+    require_true(home_resolution.source_kind == |unit_stores_and_case|::CASE_SOURCE_HOME);
 
-    let block_borrow_resolution: |usc|::CaseSourceResolution = |usc|::resolve_structural_case_source(
-        @params[..],
+    let block_borrow_resolution: |unit_stores_and_case|::CaseSourceResolution = |unit_stores_and_case|::resolve_structural_case_source(
+        @parameters[..],
         @homes[..],
         @blocks[..],
         14u64,
-        |usc|::ACCESS_SHARED_BORROW,
-        |usc|::MULT_AFFINE,
+        |unit_stores_and_case|::ACCESS_SHARED_BORROW,
+        |unit_stores_and_case|::MULT_AFFINE,
         104u64,
         true,
         true
     );
-    require_true(block_borrow_resolution.error == |usc|::ERR_OK);
-    require_true(block_borrow_resolution.source_kind == |usc|::CASE_SOURCE_BORROWED_BLOCK_PARAMETER);
+    require_true(block_borrow_resolution.error == |unit_stores_and_case|::ERR_OK);
+    require_true(block_borrow_resolution.source_kind == |unit_stores_and_case|::CASE_SOURCE_BORROWED_BLOCK_PARAMETER);
 
-    let borrowed_param_resolution: |usc|::CaseSourceResolution = |usc|::resolve_structural_case_source(
-        @params[..],
+    let borrowed_parameter_resolution: |unit_stores_and_case|::CaseSourceResolution = |unit_stores_and_case|::resolve_structural_case_source(
+        @parameters[..],
         @homes[..],
         @blocks[..],
         12u64,
-        |usc|::ACCESS_SHARED_BORROW,
-        |usc|::MULT_AFFINE,
+        |unit_stores_and_case|::ACCESS_SHARED_BORROW,
+        |unit_stores_and_case|::MULT_AFFINE,
         102u64,
         true,
         true
     );
-    require_true(borrowed_param_resolution.error == |usc|::ERR_OK);
-    require_true(borrowed_param_resolution.source_kind == |usc|::CASE_SOURCE_BORROWED_PARAMETER);
+    require_true(borrowed_parameter_resolution.error == |unit_stores_and_case|::ERR_OK);
+    require_true(borrowed_parameter_resolution.source_kind == |unit_stores_and_case|::CASE_SOURCE_BORROWED_PARAMETER);
 
-    let bad_borrow_class: |usc|::CaseSourceResolution = |usc|::resolve_structural_case_source(
-        @params[..],
+    let bad_borrow_class: |unit_stores_and_case|::CaseSourceResolution = |unit_stores_and_case|::resolve_structural_case_source(
+        @parameters[..],
         @homes[..],
         @blocks[..],
         12u64,
-        |usc|::ACCESS_SHARED_BORROW,
-        |usc|::MULT_AFFINE,
+        |unit_stores_and_case|::ACCESS_SHARED_BORROW,
+        |unit_stores_and_case|::MULT_AFFINE,
         102u64,
         false,
         true
     );
-    require_true(bad_borrow_class.error == |usc|::ERR_SHAPE_MISMATCH);
+    require_true(bad_borrow_class.error == |unit_stores_and_case|::ERR_SHAPE_MISMATCH);
 
-    let owned_param_resolution: |usc|::CaseSourceResolution = |usc|::resolve_structural_case_source(
-        @params[..],
+    let owned_parameter_resolution: |unit_stores_and_case|::CaseSourceResolution = |unit_stores_and_case|::resolve_structural_case_source(
+        @parameters[..],
         @homes[..],
         @blocks[..],
         10u64,
-        |usc|::ACCESS_OWNED,
-        |usc|::MULT_AFFINE,
+        |unit_stores_and_case|::ACCESS_OWNED,
+        |unit_stores_and_case|::MULT_AFFINE,
         100u64,
         false,
         true
     );
-    require_true(owned_param_resolution.error == |usc|::ERR_OK);
-    require_true(owned_param_resolution.source_kind == |usc|::CASE_SOURCE_OWNED_PARAMETER);
+    require_true(owned_parameter_resolution.error == |unit_stores_and_case|::ERR_OK);
+    require_true(owned_parameter_resolution.source_kind == |unit_stores_and_case|::CASE_SOURCE_OWNED_PARAMETER);
 
-    let bad_owned_shape: |usc|::CaseSourceResolution = |usc|::resolve_structural_case_source(
-        @params[..],
+    let bad_owned_shape: |unit_stores_and_case|::CaseSourceResolution = |unit_stores_and_case|::resolve_structural_case_source(
+        @parameters[..],
         @homes[..],
         @blocks[..],
         10u64,
-        |usc|::ACCESS_OWNED,
-        |usc|::MULT_AFFINE,
+        |unit_stores_and_case|::ACCESS_OWNED,
+        |unit_stores_and_case|::MULT_AFFINE,
         100u64,
         false,
         false
     );
-    require_true(bad_owned_shape.error == |usc|::ERR_SHAPE_MISMATCH);
+    require_true(bad_owned_shape.error == |unit_stores_and_case|::ERR_SHAPE_MISMATCH);
 
-    let write_only_rejected: |usc|::CaseSourceResolution = |usc|::resolve_structural_case_source(
-        @params[..],
+    let write_only_rejected: |unit_stores_and_case|::CaseSourceResolution = |unit_stores_and_case|::resolve_structural_case_source(
+        @parameters[..],
         @homes[..],
         @blocks[..],
         13u64,
-        |usc|::ACCESS_WRITE_ONLY_BORROW,
-        |usc|::MULT_AFFINE,
+        |unit_stores_and_case|::ACCESS_WRITE_ONLY_BORROW,
+        |unit_stores_and_case|::MULT_AFFINE,
         103u64,
         true,
         true
     );
-    require_true(write_only_rejected.error == |usc|::ERR_ACCESS_MISMATCH);
+    require_true(write_only_rejected.error == |unit_stores_and_case|::ERR_ACCESS_MISMATCH);
 
     // Region bounds violation fails closed
-    let cbad: |usc|::CaseLoweringSummary = |usc|::validate_structural_case_terminator(
+    let cbad: |unit_stores_and_case|::CaseLoweringSummary = |unit_stores_and_case|::validate_structural_case_terminator(
         48u64,
         24u64,
         64u64,
@@ -642,45 +696,51 @@ public machine test_stores_case_and_borrowed_arrivals()
         @layouts[..],
         @bindings[..]
     );
-    require_true(cbad.error == |usc|::ERR_REGION_BOUNDS);
+    require_true(cbad.error == |unit_stores_and_case|::ERR_REGION_BOUNDS);
 
     // A missing destination on one path drops the corresponding origins.
-    let left: [|usc|::BorrowedArrivalSlot; 2] = [
-        |usc|::BorrowedArrivalSlot {
+    let left: [|unit_stores_and_case|::BorrowedArrivalSlot; 2] = [
+        |unit_stores_and_case|::BorrowedArrivalSlot {
             place: 100u64,
             source_start: 0u64,
             source_count: 1u64,
             has_sources: true
         },
-        |usc|::BorrowedArrivalSlot {
+        |unit_stores_and_case|::BorrowedArrivalSlot {
             place: 101u64,
             source_start: 1u64,
             source_count: 1u64,
             has_sources: true
         }
     ];
-    let sources: [|usc|::BorrowedOrigin; 2] = [
-        |usc|::BorrowedOrigin { root_id: 9u64, access: |usc|::ACCESS_SHARED_BORROW },
-        |usc|::BorrowedOrigin { root_id: 5u64, access: |usc|::ACCESS_SHARED_BORROW }
+    let sources: [|unit_stores_and_case|::BorrowedOrigin; 2] = [
+        |unit_stores_and_case|::BorrowedOrigin {
+            root_id: 9u64,
+            access: |unit_stores_and_case|::ACCESS_SHARED_BORROW
+        },
+        |unit_stores_and_case|::BorrowedOrigin {
+            root_id: 5u64,
+            access: |unit_stores_and_case|::ACCESS_SHARED_BORROW
+        }
     ];
-    mutable out: [|usc|::BorrowedArrivalSlot; 2];
-    mutable merged: [|usc|::BorrowedOrigin; 2];
-    let cleared: |usc|::ArrivalMergeResult = |usc|::merge_borrowed_arrivals(
+    mutable output: [|unit_stores_and_case|::BorrowedArrivalSlot; 2];
+    mutable merged: [|unit_stores_and_case|::BorrowedOrigin; 2];
+    let cleared: |unit_stores_and_case|::ArrivalMergeResult = |unit_stores_and_case|::merge_borrowed_arrivals(
         @left[..],
         @sources[..],
         @left[..1u64],
         @sources[..],
-        @mutable out[..],
+        @mutable output[..],
         @mutable merged[..]
     );
-    require_true(cleared.ok && cleared.merged && cleared.merged_source_count == 1u64 && !out[1u64].has_sources);
-    require_true(merged[0u64].root_id == 9u64 && out[0u64].has_sources);
-    let invalid: |usc|::ArrivalMergeResult = |usc|::merge_borrowed_arrivals(
+    require_true(cleared.ok && cleared.merged && cleared.merged_source_count == 1u64 && !output[1u64].has_sources);
+    require_true(merged[0u64].root_id == 9u64 && output[0u64].has_sources);
+    let invalid: |unit_stores_and_case|::ArrivalMergeResult = |unit_stores_and_case|::merge_borrowed_arrivals(
         @left[..],
         @sources[..],
         @left[..],
         @sources[..1u64],
-        @mutable out[..],
+        @mutable output[..],
         @mutable merged[..]
     );
     require_true(!invalid.ok);
@@ -691,183 +751,232 @@ public machine test_aggregate_results_primitive_storage_and_records()
     crashes? Trap
     reaches none
 {
-    mutable live: |sol|::LiveStorageCounts = |sol|::live_storage_counts_init();
-    mutable homes: [|sol|::HomeRequirement; 6];
-    mutable views: [|sol|::LiveViewEntry; 1];
-    mutable refs: [|sol|::LiveRefEntry; 1];
-    let sh8: |sol|::ValueShapeKey = |sol|::ValueShapeKey { valid: true, byte_size: 8u64, alignment: 8u64 };
-    let sh16: |sol|::ValueShapeKey = |sol|::ValueShapeKey { valid: true, byte_size: 16u64, alignment: 8u64 };
+    mutable live: |storage_operations_lowering|::LiveStorageCounts = |storage_operations_lowering|::live_storage_counts_init();
+    mutable homes: [|storage_operations_lowering|::HomeRequirement; 6];
+    mutable views: [|storage_operations_lowering|::LiveViewEntry; 1];
+    mutable refs: [|storage_operations_lowering|::LiveRefEntry; 1];
+    let value_shape_key_8: |storage_operations_lowering|::ValueShapeKey = |storage_operations_lowering|::ValueShapeKey {
+        valid: true,
+        byte_size: 8u64,
+        alignment: 8u64
+    };
+    let value_shape_key_16: |storage_operations_lowering|::ValueShapeKey = |storage_operations_lowering|::ValueShapeKey {
+        valid: true,
+        byte_size: 16u64,
+        alignment: 8u64
+    };
 
     // 1. aggregate_results: publish_established_home + build_block_home + resolve_value_input
-    mutable sum_layout: |sol|::HomeLayoutSpec;
+    mutable sum_layout: |storage_operations_lowering|::HomeLayoutSpec;
     sum_layout.type_known = true;
     sum_layout.structural_type = 100u64;
-    sum_layout.shape_kind = |sol|::SHAPE_SUM;
+    sum_layout.shape_kind = |storage_operations_lowering|::SHAPE_SUM;
     sum_layout.sum_layout_ok = true;
-    sum_layout.sum_shape = sh16;
-    let bh_ok: |sol|::StorageLoweringOut = |sol|::build_block_home(7u64, 1u64, |usc|::MULT_AFFINE, true, sum_layout);
-    require_true(bh_ok.err == |sol|::SOL_OK && bh_ok.home_layout_kind == |sol|::HOME_LAYOUT_SUM);
+    sum_layout.sum_shape = value_shape_key_16;
+    let bh_ok: |storage_operations_lowering|::StorageLoweringOut = |storage_operations_lowering|::build_block_home(
+        7u64,
+        1u64,
+        |unit_stores_and_case|::MULT_AFFINE,
+        true,
+        sum_layout
+    );
+    require_true(bh_ok.err == |storage_operations_lowering|::SOL_OK && bh_ok.home_layout_kind == |storage_operations_lowering|::HOME_LAYOUT_SUM);
     // Negative twin: non-owned block param fails closed
-    require_true(|sol|::build_block_home(7u64, 1u64, |usc|::MULT_AFFINE, false, sum_layout).err == |sol|::SOL_ERR_UNSUPPORTED_STRUCTURAL_SUM);
+    require_true(|storage_operations_lowering|::build_block_home(7u64, 1u64, |unit_stores_and_case|::MULT_AFFINE, false, sum_layout).err == |storage_operations_lowering|::SOL_ERR_UNSUPPORTED_STRUCTURAL_SUM);
 
     // Zeroed establishment requires a free home.
-    mutable zeroed_counts: |sol|::LiveStorageCounts;
-    mutable zeroed_homes: [|sol|::HomeRequirement; 1];
-    let z_ok: |sol|::StorageLoweringOut = |sol|::lower_establish_zeroed_structural(
+    mutable zeroed_counts: |storage_operations_lowering|::LiveStorageCounts;
+    mutable zeroed_homes: [|storage_operations_lowering|::HomeRequirement; 1];
+    let z_ok: |storage_operations_lowering|::StorageLoweringOut = |storage_operations_lowering|::lower_establish_zeroed_structural(
         @mutable zeroed_counts,
         @mutable zeroed_homes[..],
         8u64,
         2u64,
-        |usc|::MULT_AFFINE,
+        |unit_stores_and_case|::MULT_AFFINE,
         false,
         true,
         true,
         sum_layout
     );
-    require_true(z_ok.err == |sol|::SOL_OK && zeroed_counts.home_count == 1u64);
-    let z_full: |sol|::StorageLoweringOut = |sol|::lower_establish_zeroed_structural(
+    require_true(z_ok.err == |storage_operations_lowering|::SOL_OK && zeroed_counts.home_count == 1u64);
+    let z_full: |storage_operations_lowering|::StorageLoweringOut = |storage_operations_lowering|::lower_establish_zeroed_structural(
         @mutable zeroed_counts,
         @mutable zeroed_homes[..],
         9u64,
         3u64,
-        |usc|::MULT_AFFINE,
+        |unit_stores_and_case|::MULT_AFFINE,
         false,
         true,
         true,
         sum_layout
     );
-    require_true(z_full.err != |sol|::SOL_OK && zeroed_counts.home_count == 1u64);
+    require_true(z_full.err != |storage_operations_lowering|::SOL_OK && zeroed_counts.home_count == 1u64);
 
     // Establish primitive local (place 10) + duplicate home rejection + primitive store
-    mutable pl: |sol|::PrimitiveLocalSpec;
+    mutable pl: |storage_operations_lowering|::PrimitiveLocalSpec;
     pl.op_id = 11u64;
     pl.place = 10u64;
     pl.structural_type = 200u64;
-    pl.multiplicity = |usc|::MULT_UNRESTRICTED;
+    pl.multiplicity = |unit_stores_and_case|::MULT_UNRESTRICTED;
     pl.proj_quals_empty = true;
     pl.claims_empty = true;
     pl.qual_estabs_empty = true;
-    pl.value_scalar_kind = |sol|::SCALAR_U64;
+    pl.value_scalar_kind = |storage_operations_lowering|::SCALAR_U64;
     pl.type_matches_scalar = true;
     pl.source_scalar_matches = true;
-    let pl_ok: |sol|::StorageLoweringOut = |sol|::lower_establish_primitive_local(@mutable live, @mutable homes[..], pl);
-    require_true(pl_ok.err == |sol|::SOL_OK && pl_ok.shape.byte_size == 8u64);
+    let pl_ok: |storage_operations_lowering|::StorageLoweringOut = |storage_operations_lowering|::lower_establish_primitive_local(
+        @mutable live,
+        @mutable homes[..],
+        pl
+    );
+    require_true(pl_ok.err == |storage_operations_lowering|::SOL_OK && pl_ok.shape.byte_size == 8u64);
     // Duplicate place fails closed
-    require_true(|sol|::lower_establish_primitive_local(@mutable live, @mutable homes[..], pl).err == |sol|::SOL_ERR_UNSUPPORTED_CONTROL_FLOW);
+    require_true(|storage_operations_lowering|::lower_establish_primitive_local(@mutable live, @mutable homes[..], pl).err == |storage_operations_lowering|::SOL_ERR_UNSUPPORTED_CONTROL_FLOW);
     // Primitive local store succeeds on live home, fails on unknown destination
-    require_true(|sol|::lower_primitive_local_store(@live, @homes[..], 12u64, 10u64, true, true).err == |sol|::SOL_OK);
-    require_true(|sol|::lower_primitive_local_store(@live, @homes[..], 12u64, 99u64, true, true).err == |sol|::SOL_ERR_UNSUPPORTED_CONTROL_FLOW);
+    require_true(|storage_operations_lowering|::lower_primitive_local_store(@live, @homes[..], 12u64, 10u64, true, true).err == |storage_operations_lowering|::SOL_OK);
+    require_true(|storage_operations_lowering|::lower_primitive_local_store(@live, @homes[..], 12u64, 99u64, true, true).err == |storage_operations_lowering|::SOL_ERR_UNSUPPORTED_CONTROL_FLOW);
 
     // 2. primitive_storage: byte sequence field length & contents read + write-only borrow rejection
-    mutable bf: |sol|::ByteFieldOpSpec;
+    mutable bf: |storage_operations_lowering|::ByteFieldOpSpec;
     bf.op_id = 13u64;
     bf.result_value = 500u64;
-    bf.result_scalar_kind = |sol|::SCALAR_U64;
-    bf.observation_kind = |sol|::OBS_LENGTH;
+    bf.result_scalar_kind = |storage_operations_lowering|::SCALAR_U64;
+    bf.observation_kind = |storage_operations_lowering|::OBS_LENGTH;
     bf.root_spec.place = 10u64;
     bf.projected_field_ok = true;
     bf.field_allows_observation = true;
     bf.indices_ok = true;
-    let bfl_ok: |sol|::StorageLoweringOut = |sol|::lower_byte_sequence_field_op(@mutable live, @homes[..], @views[..], bf);
-    require_true(bfl_ok.err == |sol|::SOL_OK && live.retained_scalar_count == 1u64);
+    let bfl_ok: |storage_operations_lowering|::StorageLoweringOut = |storage_operations_lowering|::lower_byte_sequence_field_op(
+        @mutable live,
+        @homes[..],
+        @views[..],
+        bf
+    );
+    require_true(bfl_ok.err == |storage_operations_lowering|::SOL_OK && live.retained_scalar_count == 1u64);
 
     // Contents read on WriteOnlyBorrow arrival fails closed
-    bf.observation_kind = |sol|::OBS_CONTENTS;
-    bf.result_scalar_kind = |sol|::SCALAR_U8;
+    bf.observation_kind = |storage_operations_lowering|::OBS_CONTENTS;
+    bf.result_scalar_kind = |storage_operations_lowering|::SCALAR_U8;
     bf.root_spec.place = 15u64;
     bf.root_spec.has_arrival_param = true;
     bf.root_spec.arrival_type = 205u64;
-    bf.root_spec.arrival_access = |usc|::ACCESS_WRITE_ONLY_BORROW;
+    bf.root_spec.arrival_access = |unit_stores_and_case|::ACCESS_WRITE_ONLY_BORROW;
     bf.has_matching_length_op = true;
     bf.index_is_live_u64 = true;
     bf.length_is_live_u64 = true;
-    require_true(|sol|::lower_byte_sequence_field_op(@mutable live, @homes[..], @views[..], bf).err == |sol|::SOL_ERR_UNSUPPORTED_CONTROL_FLOW);
-    bf.root_spec.arrival_access = |usc|::ACCESS_SHARED_BORROW;
-    require_true(|sol|::lower_byte_sequence_field_op(@mutable live, @homes[..], @views[..], bf).err == |sol|::SOL_OK);
+    require_true(|storage_operations_lowering|::lower_byte_sequence_field_op(@mutable live, @homes[..], @views[..], bf).err == |storage_operations_lowering|::SOL_ERR_UNSUPPORTED_CONTROL_FLOW);
+    bf.root_spec.arrival_access = |unit_stores_and_case|::ACCESS_SHARED_BORROW;
+    require_true(|storage_operations_lowering|::lower_byte_sequence_field_op(@mutable live, @homes[..], @views[..], bf).err == |storage_operations_lowering|::SOL_OK);
 
     // Structural scalar field read through live reference + atomic read requires mutating access
-    mutable ref_home: |sol|::HomeLayoutSpec;
-    ref_home.type_known = true;
-    ref_home.structural_type = 300u64;
-    ref_home.shape_kind = |sol|::SHAPE_REFERENCE;
-    ref_home.aggregate_shape = sh8;
-    require_true(|sol|::publish_established_home(@mutable live, @mutable homes[..], 20u64, 20u64, |usc|::MULT_AFFINE, false, true, true, ref_home).err == |sol|::SOL_OK);
-    mutable trivials: [|sol|::LiveTrivialEntry; 1];
-    refs[0u64] = |sol|::LiveRefEntry {
+    mutable reference_home: |storage_operations_lowering|::HomeLayoutSpec;
+    reference_home.type_known = true;
+    reference_home.structural_type = 300u64;
+    reference_home.shape_kind = |storage_operations_lowering|::SHAPE_REFERENCE;
+    reference_home.aggregate_shape = value_shape_key_8;
+    require_true(|storage_operations_lowering|::publish_established_home(
+        @mutable live,
+        @mutable homes[..],
+        20u64,
+        20u64,
+        |unit_stores_and_case|::MULT_AFFINE,
+        false,
+        true,
+        true,
+        reference_home
+    ).err == |storage_operations_lowering|::SOL_OK);
+    mutable trivials: [|storage_operations_lowering|::LiveTrivialEntry; 1];
+    refs[0u64] = |storage_operations_lowering|::LiveRefEntry {
         active: true,
         carrier_place: 20u64,
         path_offset: 0u64,
         path_len: 0u64,
         carrier_type: 300u64,
         referent_type: 301u64,
-        referent_access: |usc|::ACCESS_MUTABLE_BORROW
+        referent_access: |unit_stores_and_case|::ACCESS_MUTABLE_BORROW
     };
     live.ref_count = 1u64;
 
-    mutable sfr: |sol|::ScalarFieldReadSpec;
+    mutable sfr: |storage_operations_lowering|::ScalarFieldReadSpec;
     sfr.op_id = 21u64;
     sfr.result_value = 501u64;
-    sfr.result_scalar_kind = |sol|::SCALAR_U32;
+    sfr.result_scalar_kind = |storage_operations_lowering|::SCALAR_U32;
     sfr.place = 20u64;
     sfr.backing_access_ok = true;
-    sfr.backing_access = |usc|::ACCESS_MUTABLE_BORROW;
+    sfr.backing_access = |unit_stores_and_case|::ACCESS_MUTABLE_BORROW;
     sfr.field_declared = true;
     sfr.field_is_atomic = true;
-    sfr.field_scalar_kind = |sol|::SCALAR_U32;
+    sfr.field_scalar_kind = |storage_operations_lowering|::SCALAR_U32;
     sfr.storage_path_ok = true;
-    let sfr_ok: |sol|::StorageLoweringOut = |sol|::lower_structural_scalar_field_read(@mutable live, @homes[..], @views[..], @refs[..], sfr);
-    require_true(sfr_ok.err == |sol|::SOL_OK && sfr_ok.through_reference && sfr_ok.selected_type == 301u64);
+    let sfr_ok: |storage_operations_lowering|::StorageLoweringOut = |storage_operations_lowering|::lower_structural_scalar_field_read(
+        @mutable live,
+        @homes[..],
+        @views[..],
+        @refs[..],
+        sfr
+    );
+    require_true(sfr_ok.err == |storage_operations_lowering|::SOL_OK && sfr_ok.through_reference && sfr_ok.selected_type == 301u64);
     // Negative twin: atomic read with SharedBorrow fails closed
-    sfr.backing_access = |usc|::ACCESS_SHARED_BORROW;
-    require_true(|sol|::lower_structural_scalar_field_read(@mutable live, @homes[..], @views[..], @refs[..], sfr).err == |sol|::SOL_ERR_UNSUPPORTED_CONTROL_FLOW);
+    sfr.backing_access = |unit_stores_and_case|::ACCESS_SHARED_BORROW;
+    require_true(|storage_operations_lowering|::lower_structural_scalar_field_read(@mutable live, @homes[..], @views[..], @refs[..], sfr).err == |storage_operations_lowering|::SOL_ERR_UNSUPPORTED_CONTROL_FLOW);
 
     // 3. records: establish record consuming affine home, rejecting double-consume overlap, plus trivial affine & descriptor local
-    mutable aff_layout: |sol|::HomeLayoutSpec;
+    mutable aff_layout: |storage_operations_lowering|::HomeLayoutSpec;
     aff_layout.type_known = true;
     aff_layout.structural_type = 400u64;
-    aff_layout.shape_kind = |sol|::SHAPE_RECORD;
-    aff_layout.aggregate_shape = sh8;
-    require_true(|sol|::publish_established_home(@mutable live, @mutable homes[..], 30u64, 30u64, |usc|::MULT_AFFINE, false, true, true, aff_layout).err == |sol|::SOL_OK);
+    aff_layout.shape_kind = |storage_operations_lowering|::SHAPE_RECORD;
+    aff_layout.aggregate_shape = value_shape_key_8;
+    require_true(|storage_operations_lowering|::publish_established_home(
+        @mutable live,
+        @mutable homes[..],
+        30u64,
+        30u64,
+        |unit_stores_and_case|::MULT_AFFINE,
+        false,
+        true,
+        true,
+        aff_layout
+    ).err == |storage_operations_lowering|::SOL_OK);
 
-    mutable record: |sol|::EstablishStructuralHeader;
-    mutable operands: [|sol|::RecordOperandSpec; 2];
-    mutable paths: [|sol|::PathSegment; 0];
-    mutable consumed: [|sol|::ConsumedPlace; 2];
+    mutable record: |storage_operations_lowering|::EstablishStructuralHeader;
+    mutable operands: [|storage_operations_lowering|::RecordOperandSpec; 2];
+    mutable paths: [|storage_operations_lowering|::PathSegment; 0];
+    mutable consumed: [|storage_operations_lowering|::ConsumedPlace; 2];
     record.op_id = 31u64;
-    record.est_kind = |sol|::EST_RECORD;
+    record.est_kind = |storage_operations_lowering|::EST_RECORD;
     record.result_place = 31u64;
     record.result_type = 401u64;
-    record.result_multiplicity = |usc|::MULT_AFFINE;
+    record.result_multiplicity = |unit_stores_and_case|::MULT_AFFINE;
     record.result_quals_empty = true;
     record.result_proj_quals_empty = true;
     record.layout_spec.type_known = true;
     record.layout_spec.structural_type = 401u64;
-    record.layout_spec.shape_kind = |sol|::SHAPE_RECORD;
-    record.layout_spec.aggregate_shape = sh16;
-    record.shape_kind = |sol|::SHAPE_RECORD;
+    record.layout_spec.shape_kind = |storage_operations_lowering|::SHAPE_RECORD;
+    record.layout_spec.aggregate_shape = value_shape_key_16;
+    record.shape_kind = |storage_operations_lowering|::SHAPE_RECORD;
     record.declared_field_count = 2u64;
     record.provided_field_count = 2u64;
-    operands[0u64].kind = |sol|::OPVAL_SCALAR;
+    operands[0u64].kind = |storage_operations_lowering|::OPVAL_SCALAR;
     operands[0u64].field_id_matches = true;
-    operands[0u64].field_scalar_kind = |sol|::SCALAR_U64;
-    operands[0u64].source_scalar_kind = |sol|::SCALAR_U64;
-    operands[1u64].kind = |sol|::OPVAL_STRUCTURAL;
+    operands[0u64].field_scalar_kind = |storage_operations_lowering|::SCALAR_U64;
+    operands[0u64].source_scalar_kind = |storage_operations_lowering|::SCALAR_U64;
+    operands[1u64].kind = |storage_operations_lowering|::OPVAL_STRUCTURAL;
     operands[1u64].field_id_matches = true;
-    operands[1u64].field_category = |sol|::FIELD_CAT_STRUCTURAL;
+    operands[1u64].field_category = |storage_operations_lowering|::FIELD_CAT_STRUCTURAL;
     operands[1u64].expected_nested_type = 400u64;
     operands[1u64].carrier_matches = true;
     operands[1u64].arg_place = 30u64;
-    operands[1u64].arg_access = |usc|::ACCESS_OWNED;
+    operands[1u64].arg_access = |unit_stores_and_case|::ACCESS_OWNED;
     operands[1u64].val_input.place = 30u64;
-    operands[1u64].val_input.access = |usc|::ACCESS_OWNED;
+    operands[1u64].val_input.access = |unit_stores_and_case|::ACCESS_OWNED;
     operands[1u64].val_input.path_empty = true;
     operands[1u64].val_input.projection_ok = true;
     operands[1u64].val_input.projected_type = 400u64;
 
     // Negative twin: duplicate affine consume of place 30 in two fields fails closed
-    mutable dup_operands: [|sol|::RecordOperandSpec; 2] = operands;
+    mutable dup_operands: [|storage_operations_lowering|::RecordOperandSpec; 2] = operands;
     dup_operands[0u64] = operands[1u64];
-    require_true(|sol|::lower_establish_structural(
+    require_true(|storage_operations_lowering|::lower_establish_structural(
         @mutable live,
         @mutable homes[..],
         @views[..],
@@ -876,10 +985,10 @@ public machine test_aggregate_results_primitive_storage_and_records()
         @dup_operands[..],
         @paths[..],
         @mutable consumed[..]
-    ).err == |sol|::SOL_ERR_UNSUPPORTED_CONTROL_FLOW);
+    ).err == |storage_operations_lowering|::SOL_ERR_UNSUPPORTED_CONTROL_FLOW);
 
     // Positive twin: single consume succeeds and removes place 30 from live homes
-    let rec_ok: |sol|::StorageLoweringOut = |sol|::lower_establish_structural(
+    let rec_ok: |storage_operations_lowering|::StorageLoweringOut = |storage_operations_lowering|::lower_establish_structural(
         @mutable live,
         @mutable homes[..],
         @views[..],
@@ -889,25 +998,43 @@ public machine test_aggregate_results_primitive_storage_and_records()
         @paths[..],
         @mutable consumed[..]
     );
-    require_true(rec_ok.err == |sol|::SOL_OK && rec_ok.consumed_count == 1u64);
-    require_true(|sol|::resolve_value_input(@live, @homes[..], @views[..], operands[1u64].val_input).err == |sol|::SOL_ERR_INVALID_STRUCTURAL_VALUE_INPUT);
+    require_true(rec_ok.err == |storage_operations_lowering|::SOL_OK && rec_ok.consumed_count == 1u64);
+    require_true(|storage_operations_lowering|::resolve_value_input(@live, @homes[..], @views[..], operands[1u64].val_input).err == |storage_operations_lowering|::SOL_ERR_INVALID_STRUCTURAL_VALUE_INPUT);
 
     // Trivial affine local + descriptor structural local
-    require_true(|sol|::lower_establish_trivial_affine_local(@mutable live, @homes[..], @mutable trivials[..], 40u64, 40u64, 410u64, true, true).err == |sol|::SOL_OK);
-    require_true(|sol|::lower_establish_trivial_affine_local(@mutable live, @homes[..], @mutable trivials[..], 41u64, 40u64, 410u64, true, true).err == |sol|::SOL_ERR_UNSUPPORTED_CONTROL_FLOW);
-    require_true(|sol|::lower_establish_structural_local(
+    require_true(|storage_operations_lowering|::lower_establish_trivial_affine_local(
+        @mutable live,
+        @homes[..],
+        @mutable trivials[..],
+        40u64,
+        40u64,
+        410u64,
+        true,
+        true
+    ).err == |storage_operations_lowering|::SOL_OK);
+    require_true(|storage_operations_lowering|::lower_establish_trivial_affine_local(
+        @mutable live,
+        @homes[..],
+        @mutable trivials[..],
+        41u64,
+        40u64,
+        410u64,
+        true,
+        true
+    ).err == |storage_operations_lowering|::SOL_ERR_UNSUPPORTED_CONTROL_FLOW);
+    require_true(|storage_operations_lowering|::lower_establish_structural_local(
         @mutable live,
         @mutable homes[..],
         @mutable views[..],
         42u64,
         42u64,
-        |usc|::MULT_UNRESTRICTED,
+        |unit_stores_and_case|::MULT_UNRESTRICTED,
         false,
         true,
         true,
         true,
-        ref_home
-    ).err == |sol|::SOL_OK);
+        reference_home
+    ).err == |storage_operations_lowering|::SOL_OK);
 }
 
 public machine test_borrowed_windows_and_leaf_copy_lowering()
@@ -915,45 +1042,73 @@ public machine test_borrowed_windows_and_leaf_copy_lowering()
     crashes? Trap
     reaches none
 {
-    mutable live: |sol|::LiveStorageCounts = |sol|::live_storage_counts_init();
-    mutable homes: [|sol|::HomeRequirement; 6];
-    mutable views: [|sol|::LiveViewEntry; 1];
-    mutable refs: [|sol|::LiveRefEntry; 1];
-    let sh8: |sol|::ValueShapeKey = |sol|::ValueShapeKey { valid: true, byte_size: 8u64, alignment: 8u64 };
-    let sh16: |sol|::ValueShapeKey = |sol|::ValueShapeKey { valid: true, byte_size: 16u64, alignment: 8u64 };
+    mutable live: |storage_operations_lowering|::LiveStorageCounts = |storage_operations_lowering|::live_storage_counts_init();
+    mutable homes: [|storage_operations_lowering|::HomeRequirement; 6];
+    mutable views: [|storage_operations_lowering|::LiveViewEntry; 1];
+    mutable refs: [|storage_operations_lowering|::LiveRefEntry; 1];
+    let value_shape_key_8: |storage_operations_lowering|::ValueShapeKey = |storage_operations_lowering|::ValueShapeKey {
+        valid: true,
+        byte_size: 8u64,
+        alignment: 8u64
+    };
+    let value_shape_key_16: |storage_operations_lowering|::ValueShapeKey = |storage_operations_lowering|::ValueShapeKey {
+        valid: true,
+        byte_size: 16u64,
+        alignment: 8u64
+    };
 
     // Publish owned destination home (place 50) and owned value input home (place 51)
-    mutable h_dest: |sol|::HomeLayoutSpec;
+    mutable h_dest: |storage_operations_lowering|::HomeLayoutSpec;
     h_dest.type_known = true;
     h_dest.structural_type = 500u64;
-    h_dest.shape_kind = |sol|::SHAPE_RECORD;
-    h_dest.aggregate_shape = sh16;
-    require_true(|sol|::publish_established_home(@mutable live, @mutable homes[..], 50u64, 50u64, |usc|::MULT_AFFINE, false, true, true, h_dest).err == |sol|::SOL_OK);
+    h_dest.shape_kind = |storage_operations_lowering|::SHAPE_RECORD;
+    h_dest.aggregate_shape = value_shape_key_16;
+    require_true(|storage_operations_lowering|::publish_established_home(
+        @mutable live,
+        @mutable homes[..],
+        50u64,
+        50u64,
+        |unit_stores_and_case|::MULT_AFFINE,
+        false,
+        true,
+        true,
+        h_dest
+    ).err == |storage_operations_lowering|::SOL_OK);
 
-    mutable h_val: |sol|::HomeLayoutSpec;
+    mutable h_val: |storage_operations_lowering|::HomeLayoutSpec;
     h_val.type_known = true;
     h_val.structural_type = 501u64;
-    h_val.shape_kind = |sol|::SHAPE_RECORD;
-    h_val.aggregate_shape = sh8;
-    require_true(|sol|::publish_established_home(@mutable live, @mutable homes[..], 51u64, 51u64, |usc|::MULT_UNRESTRICTED, false, true, true, h_val).err == |sol|::SOL_OK);
+    h_val.shape_kind = |storage_operations_lowering|::SHAPE_RECORD;
+    h_val.aggregate_shape = value_shape_key_8;
+    require_true(|storage_operations_lowering|::publish_established_home(
+        @mutable live,
+        @mutable homes[..],
+        51u64,
+        51u64,
+        |unit_stores_and_case|::MULT_UNRESTRICTED,
+        false,
+        true,
+        true,
+        h_val
+    ).err == |storage_operations_lowering|::SOL_OK);
 
     // Register a live reference under place 50 field 1 so we test ReplaceDiscardable vs FillVacancy
     refs[0u64].active = true;
     refs[0u64].carrier_place = 50u64;
-    let paths: [|sol|::PathSegment; 1] = [|sol|::PathSegment { kind: |sol|::SEG_FIELD, id: 1u64 }];
-    let origins: [|sol|::WindowOriginSpec; 0] = [];
+    let paths: [|storage_operations_lowering|::PathSegment; 1] = [|storage_operations_lowering|::PathSegment { kind: |storage_operations_lowering|::SEG_FIELD, id: 1u64 }];
+    let origins: [|storage_operations_lowering|::WindowOriginSpec; 0] = [];
     live.path_seg_count = paths.length;
     refs[0u64].path_len = 1u64;
     refs[0u64].carrier_type = 500u64;
     refs[0u64].referent_type = 501u64;
-    refs[0u64].referent_access = |usc|::ACCESS_SHARED_BORROW;
+    refs[0u64].referent_access = |unit_stores_and_case|::ACCESS_SHARED_BORROW;
     live.ref_count = 1u64;
 
     // 1. borrowed_windows::store_field
-    mutable sf: |sol|::StoreStructuralFieldHeader;
+    mutable sf: |storage_operations_lowering|::StoreStructuralFieldHeader;
     sf.op_id = 60u64;
-    sf.disposition = |sol|::DISP_FILL_VACANCY;
-    sf.destination.root_kind = |sol|::WROOT_OWNED_RESULT;
+    sf.disposition = |storage_operations_lowering|::DISP_FILL_VACANCY;
+    sf.destination.root_kind = |storage_operations_lowering|::WROOT_OWNED_RESULT;
     sf.destination.place = 50u64;
     sf.destination.structural_type = 500u64;
     sf.destination.block_or_producer_id = 50u64;
@@ -961,20 +1116,20 @@ public machine test_borrowed_windows_and_leaf_copy_lowering()
     sf.selects_child = true;
     sf.field_path_ok = true;
     sf.field_type = 501u64;
-    sf.field_shape = sh8;
+    sf.field_shape = value_shape_key_8;
     sf.byte_offset = 8u64;
     sf.indices_ok = true;
-    sf.value_access = |usc|::ACCESS_OWNED;
+    sf.value_access = |unit_stores_and_case|::ACCESS_OWNED;
     sf.value_path_empty = true;
     sf.val_input.place = 51u64;
-    sf.val_input.access = |usc|::ACCESS_OWNED;
+    sf.val_input.access = |unit_stores_and_case|::ACCESS_OWNED;
     sf.val_input.path_empty = true;
     sf.val_input.projection_ok = true;
     sf.val_input.projected_type = 501u64;
-    sf.value_home_shape = sh8;
+    sf.value_home_shape = value_shape_key_8;
 
     // Negative twin: FillVacancy fails closed when an existing reference occupies custody_path
-    require_true(|sol|::lower_store_structural_field(
+    require_true(|storage_operations_lowering|::lower_store_structural_field(
         @live,
         @homes[..],
         @views[..],
@@ -984,11 +1139,11 @@ public machine test_borrowed_windows_and_leaf_copy_lowering()
         @paths[..0u64],
         @origins[..],
         @paths[..]
-    ).err == |sol|::SOL_ERR_UNSUPPORTED_CONTROL_FLOW);
+    ).err == |storage_operations_lowering|::SOL_ERR_UNSUPPORTED_CONTROL_FLOW);
 
     // Positive twin: ReplaceDiscardable discards the old subtree reference and succeeds
-    sf.disposition = |sol|::DISP_REPLACE_DISCARDABLE;
-    let sf_ok: |sol|::StorageLoweringOut = |sol|::lower_store_structural_field(
+    sf.disposition = |storage_operations_lowering|::DISP_REPLACE_DISCARDABLE;
+    let sf_ok: |storage_operations_lowering|::StorageLoweringOut = |storage_operations_lowering|::lower_store_structural_field(
         @live,
         @homes[..],
         @views[..],
@@ -999,12 +1154,12 @@ public machine test_borrowed_windows_and_leaf_copy_lowering()
         @origins[..],
         @paths[..]
     );
-    require_true(sf_ok.err == |sol|::SOL_OK && sf_ok.byte_offset == 8u64 && !refs[0u64].active);
+    require_true(sf_ok.err == |storage_operations_lowering|::SOL_OK && sf_ok.byte_offset == 8u64 && !refs[0u64].active);
 
     // Native window store consumes without registering Omega storage
     sf.field_contains_reference = true;
     sf.is_native_window = true;
-    let sf_nat: |sol|::StorageLoweringOut = |sol|::lower_store_structural_field(
+    let sf_nat: |storage_operations_lowering|::StorageLoweringOut = |storage_operations_lowering|::lower_store_structural_field(
         @live,
         @homes[..],
         @views[..],
@@ -1015,49 +1170,75 @@ public machine test_borrowed_windows_and_leaf_copy_lowering()
         @origins[..],
         @paths[..]
     );
-    require_true(sf_nat.err == |sol|::SOL_OK && sf_nat.native_window_consumed);
+    require_true(sf_nat.err == |storage_operations_lowering|::SOL_OK && sf_nat.native_window_consumed);
 
     // Native backing origin in root_window_loan requires ReplaceDiscardable + native_discardable
-    mutable nat_origins: [|sol|::WindowOriginSpec; 16];
-    nat_origins[0u64] = |sol|::WindowOriginSpec {
+    mutable nat_origins: [|storage_operations_lowering|::WindowOriginSpec; 16];
+    nat_origins[0u64] = |storage_operations_lowering|::WindowOriginSpec {
         is_native_address: true,
         omega_root_place: 0u64,
         omega_origin_admitted: false,
         native_discardable: true
     };
-    require_true(|sol|::validate_root_window_loan(false, false, true, false, true, @nat_origins[..1u64], |sol|::DISP_REPLACE_DISCARDABLE));
-    require_true(!|sol|::validate_root_window_loan(false, false, true, false, true, @nat_origins[..1u64], |sol|::DISP_FILL_VACANCY));
+    require_true(|storage_operations_lowering|::validate_root_window_loan(
+        false,
+        false,
+        true,
+        false,
+        true,
+        @nat_origins[..1u64],
+        |storage_operations_lowering|::DISP_REPLACE_DISCARDABLE
+    ));
+    require_true(!|storage_operations_lowering|::validate_root_window_loan(
+        false,
+        false,
+        true,
+        false,
+        true,
+        @nat_origins[..1u64],
+        |storage_operations_lowering|::DISP_FILL_VACANCY
+    ));
 
     // 2. leaf_copy: byte_carrier_leaf_copy_fits + lower_leaf_transport (claim overlap rejection + byte carrier override)
-    require_true(|sol|::byte_carrier_leaf_copy_fits(|sol|::COPY_PATH_ORDINARY, true, 12u64, true, 16u64, 4u64));
-    require_true(!|sol|::byte_carrier_leaf_copy_fits(|sol|::COPY_PATH_ORDINARY, true, 14u64, true, 16u64, 4u64));
+    require_true(|storage_operations_lowering|::byte_carrier_leaf_copy_fits(|storage_operations_lowering|::COPY_PATH_ORDINARY, true, 12u64, true, 16u64, 4u64));
+    require_true(!|storage_operations_lowering|::byte_carrier_leaf_copy_fits(|storage_operations_lowering|::COPY_PATH_ORDINARY, true, 14u64, true, 16u64, 4u64));
 
-    mutable claimed_home: |sol|::HomeLayoutSpec;
+    mutable claimed_home: |storage_operations_lowering|::HomeLayoutSpec;
     claimed_home.type_known = true;
     claimed_home.structural_type = 600u64;
-    claimed_home.shape_kind = |sol|::SHAPE_FIXED_ARRAY;
-    claimed_home.aggregate_shape = sh16;
-    require_true(|sol|::publish_established_home(@mutable live, @mutable homes[..], 70u64, 70u64, |usc|::MULT_AFFINE, true, true, true, claimed_home).err == |sol|::SOL_OK);
+    claimed_home.shape_kind = |storage_operations_lowering|::SHAPE_FIXED_ARRAY;
+    claimed_home.aggregate_shape = value_shape_key_16;
+    require_true(|storage_operations_lowering|::publish_established_home(
+        @mutable live,
+        @mutable homes[..],
+        70u64,
+        70u64,
+        |unit_stores_and_case|::MULT_AFFINE,
+        true,
+        true,
+        true,
+        claimed_home
+    ).err == |storage_operations_lowering|::SOL_OK);
 
-    mutable lt: |sol|::LeafTransportSpec;
-    lt.transport_kind = |sol|::TRANSPORT_LEAF_COPY;
+    mutable lt: |storage_operations_lowering|::LeafTransportSpec;
+    lt.transport_kind = |storage_operations_lowering|::TRANSPORT_LEAF_COPY;
     lt.root_type_found = true;
     lt.source_claim_overlaps = true;
     lt.leaves_ok = true;
     lt.copy_spec.op_id = 71u64;
     lt.copy_spec.result_place = 71u64;
     lt.copy_spec.result_type = 601u64;
-    lt.copy_spec.result_multiplicity = |usc|::MULT_UNRESTRICTED;
+    lt.copy_spec.result_multiplicity = |unit_stores_and_case|::MULT_UNRESTRICTED;
     lt.copy_spec.result_quals_empty = true;
     lt.copy_spec.result_proj_quals_empty = true;
     lt.copy_spec.result_layout.type_known = true;
     lt.copy_spec.result_layout.structural_type = 601u64;
-    lt.copy_spec.result_layout.shape_kind = |sol|::SHAPE_PRIMITIVE_SCALAR;
-    lt.copy_spec.result_layout.aggregate_shape = sh8;
+    lt.copy_spec.result_layout.shape_kind = |storage_operations_lowering|::SHAPE_PRIMITIVE_SCALAR;
+    lt.copy_spec.result_layout.aggregate_shape = value_shape_key_8;
     lt.copy_spec.source_place = 70u64;
-    lt.copy_spec.copy_path_kind = |sol|::COPY_PATH_ORDINARY;
+    lt.copy_spec.copy_path_kind = |storage_operations_lowering|::COPY_PATH_ORDINARY;
     lt.copy_spec.endpoint_type = 602u64;
-    lt.copy_spec.endpoint_shape = |sol|::ValueShapeKey { valid: true, byte_size: 1u64, alignment: 1u64 };
+    lt.copy_spec.endpoint_shape = |storage_operations_lowering|::ValueShapeKey { valid: true, byte_size: 1u64, alignment: 1u64 };
     lt.copy_spec.byte_offset = 8u64;
     lt.copy_spec.indices_ok = true;
     lt.copy_spec.ends_with_fixed_index = true;
@@ -1065,18 +1246,18 @@ public machine test_borrowed_windows_and_leaf_copy_lowering()
     lt.copy_spec.parent_is_u8_fixed_array = true;
     lt.copy_spec.array_literal_len = 16u64;
     lt.copy_spec.byte_carrier_scalar_size = 8u64;
-    lt.copy_spec.byte_carrier_result_shape = sh8;
+    lt.copy_spec.byte_carrier_result_shape = value_shape_key_8;
 
     // Negative twin: overlapping claim on source blocks StructuralLeafCopy
-    require_true(|sol|::lower_leaf_transport(@mutable live, @mutable homes[..], @lt).err == |sol|::SOL_ERR_UNSUPPORTED_CONTROL_FLOW);
+    require_true(|storage_operations_lowering|::lower_leaf_transport(@mutable live, @mutable homes[..], @lt).err == |storage_operations_lowering|::SOL_ERR_UNSUPPORTED_CONTROL_FLOW);
 
     // Positive twin: non-overlapping claim succeeds via byte_carrier_leaf_copy override (8B u64 out of 16B u8 array)
     lt.source_claim_overlaps = false;
-    let lt_ok: |sol|::StorageLoweringOut = |sol|::lower_leaf_transport(@mutable live, @mutable homes[..], @lt);
-    require_true(lt_ok.err == |sol|::SOL_OK && lt_ok.byte_offset == 8u64 && lt_ok.shape.byte_size == 8u64);
+    let lt_ok: |storage_operations_lowering|::StorageLoweringOut = |storage_operations_lowering|::lower_leaf_transport(@mutable live, @mutable homes[..], @lt);
+    require_true(lt_ok.err == |storage_operations_lowering|::SOL_OK && lt_ok.byte_offset == 8u64 && lt_ok.shape.byte_size == 8u64);
 
     // 3. borrowed_windows::move_field succeeds into fresh result place 72
-    mutable mf: |sol|::MoveStructuralFieldHeader;
+    mutable mf: |storage_operations_lowering|::MoveStructuralFieldHeader;
     mf.source = sf.destination;
     mf.selects_child = true;
     mf.field_path_ok = true;
@@ -1085,9 +1266,16 @@ public machine test_borrowed_windows_and_leaf_copy_lowering()
     mf.copy_spec.op_id = 72u64;
     mf.copy_spec.result_place = 72u64;
     mf.copy_spec.endpoint_type = 601u64;
-    mf.copy_spec.endpoint_shape = sh8;
-    let mf_ok: |sol|::StorageLoweringOut = |sol|::lower_move_structural_field(@mutable live, @mutable homes[..], @refs[..], @mf, @paths[..0u64], @origins[..]);
-    require_true(mf_ok.err == |sol|::SOL_OK && mf_ok.result_place == 72u64);
+    mf.copy_spec.endpoint_shape = value_shape_key_8;
+    let mf_ok: |storage_operations_lowering|::StorageLoweringOut = |storage_operations_lowering|::lower_move_structural_field(
+        @mutable live,
+        @mutable homes[..],
+        @refs[..],
+        @mf,
+        @paths[..0u64],
+        @origins[..]
+    );
+    require_true(mf_ok.err == |storage_operations_lowering|::SOL_OK && mf_ok.result_place == 72u64);
 }
 
 public machine test_empty_fragments_and_scalar_shapes()
@@ -1095,12 +1283,12 @@ public machine test_empty_fragments_and_scalar_shapes()
     crashes? Trap
     reaches none
 {
-    mutable locs: [|usc|::PlacementLocation; 1];
-    require_true(!|usc|::covers_placement(false, 8u64, @locs[..]));
-    require_true(!|usc|::covers_placement(true, 0u64, @locs[..]));
-    let s8: |sol|::ValueShapeKey = |sol|::native_scalar_shape(|sol|::SCALAR_U8);
-    let sbad: |sol|::ValueShapeKey = |sol|::native_scalar_shape(255u8);
-    require_true(s8.valid && s8.byte_size == 1u64);
+    mutable locations: [|unit_stores_and_case|::PlacementLocation; 1];
+    require_true(!|unit_stores_and_case|::covers_placement(false, 8u64, @locations[..]));
+    require_true(!|unit_stores_and_case|::covers_placement(true, 0u64, @locations[..]));
+    let value_shape_key_8: |storage_operations_lowering|::ValueShapeKey = |storage_operations_lowering|::native_scalar_shape(|storage_operations_lowering|::SCALAR_U8);
+    let sbad: |storage_operations_lowering|::ValueShapeKey = |storage_operations_lowering|::native_scalar_shape(255u8);
+    require_true(value_shape_key_8.valid && value_shape_key_8.byte_size == 1u64);
     require_true(!sbad.valid);
 }
 
@@ -1111,34 +1299,55 @@ public machine test_unbounded_unit_stores_and_case_beyond_all_caps()
 {
     // 1. Argument roots, owned block homes, scalar/write-only stores, and case source
     //    using 24 rows per table.
-    mutable params: [|usc|::ParamDecl; 24];
-    mutable homes: [|usc|::HomeEntry; 24];
-    mutable block_params: [|usc|::BlockParamEntry; 24];
-    init_roots(@mutable params[..], @mutable homes[..], @mutable block_params[..], 0u64);
+    mutable parameters: [|unit_stores_and_case|::ParamDecl; 24];
+    mutable homes: [|unit_stores_and_case|::HomeEntry; 24];
+    mutable block_parameters: [|unit_stores_and_case|::BlockParamEntry; 24];
+    init_roots(@mutable parameters[..], @mutable homes[..], @mutable block_parameters[..], 0u64);
 
-    let root_p: |usc|::ResolvedRoot = |usc|::resolve_argument_root(@params[..], @homes[..], @block_params[..], 123u64, 700u64, |usc|::ACCESS_MUTABLE_BORROW);
-    require_true(root_p.error == |usc|::ERR_OK && root_p.source_kind == |usc|::SRC_PLACEMENT && root_p.source_id == 923u64);
+    let root_p: |unit_stores_and_case|::ResolvedRoot = |unit_stores_and_case|::resolve_argument_root(
+        @parameters[..],
+        @homes[..],
+        @block_parameters[..],
+        123u64,
+        700u64,
+        |unit_stores_and_case|::ACCESS_MUTABLE_BORROW
+    );
+    require_true(root_p.error == |unit_stores_and_case|::ERR_OK && root_p.source_kind == |unit_stores_and_case|::SRC_PLACEMENT && root_p.source_id == 923u64);
 
-    let root_h: |usc|::ResolvedRoot = |usc|::resolve_argument_root(@params[..], @homes[..], @block_params[..], 223u64, 701u64, |usc|::ACCESS_OWNED);
-    require_true(root_h.error == |usc|::ERR_OK && root_h.source_kind == |usc|::SRC_BLOCK_PARAM && root_h.source_block == 523u64);
+    let root_h: |unit_stores_and_case|::ResolvedRoot = |unit_stores_and_case|::resolve_argument_root(
+        @parameters[..],
+        @homes[..],
+        @block_parameters[..],
+        223u64,
+        701u64,
+        |unit_stores_and_case|::ACCESS_OWNED
+    );
+    require_true(root_h.error == |unit_stores_and_case|::ERR_OK && root_h.source_kind == |unit_stores_and_case|::SRC_BLOCK_PARAM && root_h.source_block == 523u64);
 
-    let root_bp: |usc|::ResolvedRoot = |usc|::resolve_argument_root(@params[..], @homes[..], @block_params[..], 323u64, 702u64, |usc|::ACCESS_SHARED_BORROW);
-    require_true(root_bp.error == |usc|::ERR_OK && root_bp.source_kind == |usc|::SRC_BLOCK_PARAM && root_bp.source_block == 623u64);
+    let root_bp: |unit_stores_and_case|::ResolvedRoot = |unit_stores_and_case|::resolve_argument_root(
+        @parameters[..],
+        @homes[..],
+        @block_parameters[..],
+        323u64,
+        702u64,
+        |unit_stores_and_case|::ACCESS_SHARED_BORROW
+    );
+    require_true(root_bp.error == |unit_stores_and_case|::ERR_OK && root_bp.source_kind == |unit_stores_and_case|::SRC_BLOCK_PARAM && root_bp.source_block == 623u64);
 
     // Owned block home at index 23.
-    require_true(|usc|::match_owned_block_home(@homes[..], 523u64, 223u64, 701u64, |usc|::ACCESS_OWNED) == 23u64);
+    require_true(|unit_stores_and_case|::match_owned_block_home(@homes[..], 523u64, 223u64, 701u64, |unit_stores_and_case|::ACCESS_OWNED) == 23u64);
     // Negative twin: non-owned access fails closed to homes.length.
-    require_true(|usc|::match_owned_block_home(@homes[..], 523u64, 223u64, 701u64, |usc|::ACCESS_MUTABLE_BORROW) == 24u64);
+    require_true(|unit_stores_and_case|::match_owned_block_home(@homes[..], 523u64, 223u64, 701u64, |unit_stores_and_case|::ACCESS_MUTABLE_BORROW) == 24u64);
 
     // Scalar field store against parameter at index 23.
-    let store_req: |usc|::FieldStoreRequest = |usc|::FieldStoreRequest {
-        dest_kind: |usc|::DEST_PARAMETER,
+    let store_req: |unit_stores_and_case|::FieldStoreRequest = |unit_stores_and_case|::FieldStoreRequest {
+        dest_kind: |unit_stores_and_case|::DEST_PARAMETER,
         place: 123u64,
         producer_op: 0u64,
         owner_block: 0u64,
         structural_type: 700u64,
-        access: |usc|::ACCESS_MUTABLE_BORROW,
-        multiplicity: |usc|::MULT_AFFINE,
+        access: |unit_stores_and_case|::ACCESS_MUTABLE_BORROW,
+        multiplicity: |unit_stores_and_case|::MULT_AFFINE,
         has_ref_dest: false,
         ref_carrier_type: 0u64,
         dest_is_view: false,
@@ -1148,134 +1357,139 @@ public machine test_unbounded_unit_stores_and_case_beyond_all_caps()
         field_byte_size: 8u64,
         source_matches_exact: true
     };
-    let store_ok: |usc|::FieldStoreResult = |usc|::validate_scalar_field_store(@params[..], @homes[..], @block_params[..], @store_req);
-    require_true(store_ok.error == |usc|::ERR_OK && store_ok.dest_storage_id == 923u64 && store_ok.field_byte_offset == 16u64);
+    let store_ok: |unit_stores_and_case|::FieldStoreResult = |unit_stores_and_case|::validate_scalar_field_store(
+        @parameters[..],
+        @homes[..],
+        @block_parameters[..],
+        @store_req
+    );
+    require_true(store_ok.error == |unit_stores_and_case|::ERR_OK && store_ok.dest_storage_id == 923u64 && store_ok.field_byte_offset == 16u64);
 
     // Write-only primitive store against owned block home at index 23.
-    let wo_ok: |usc|::ResolvedRoot = |usc|::validate_write_only_primitive_dest(
-        @params[..],
+    let wo_ok: |unit_stores_and_case|::ResolvedRoot = |unit_stores_and_case|::validate_write_only_primitive_dest(
+        @parameters[..],
         @homes[..],
-        @block_params[..],
-        |usc|::DEST_OWNED_BLOCK_PARAM,
+        @block_parameters[..],
+        |unit_stores_and_case|::DEST_OWNED_BLOCK_PARAM,
         223u64,
         0u64,
         523u64,
         701u64,
-        |usc|::ACCESS_OWNED,
-        |usc|::MULT_AFFINE,
+        |unit_stores_and_case|::ACCESS_OWNED,
+        |unit_stores_and_case|::MULT_AFFINE,
         32u64,
         false
     );
-    require_true(wo_ok.error == |usc|::ERR_OK && wo_ok.source_kind == |usc|::SRC_BLOCK_PARAM && wo_ok.source_block == 523u64);
+    require_true(wo_ok.error == |unit_stores_and_case|::ERR_OK && wo_ok.source_kind == |unit_stores_and_case|::SRC_BLOCK_PARAM && wo_ok.source_block == 523u64);
 
     // Structural case source against borrowed block parameter at index 23.
-    let case_src: |usc|::CaseSourceResolution = |usc|::resolve_structural_case_source(
-        @params[..],
+    let case_source: |unit_stores_and_case|::CaseSourceResolution = |unit_stores_and_case|::resolve_structural_case_source(
+        @parameters[..],
         @homes[..],
-        @block_params[..],
+        @block_parameters[..],
         323u64,
-        |usc|::ACCESS_SHARED_BORROW,
-        |usc|::MULT_UNRESTRICTED,
+        |unit_stores_and_case|::ACCESS_SHARED_BORROW,
+        |unit_stores_and_case|::MULT_UNRESTRICTED,
         702u64,
         true,
         true
     );
-    require_true(case_src.error == |usc|::ERR_OK && case_src.source_kind == |usc|::CASE_SOURCE_BORROWED_BLOCK_PARAMETER);
+    require_true(case_source.error == |unit_stores_and_case|::ERR_OK && case_source.source_kind == |unit_stores_and_case|::CASE_SOURCE_BORROWED_BLOCK_PARAMETER);
 
     // 2. Project twelve fragments from the last of twenty calls.
-    mutable flat_calls: [|usc|::CallResultRow; 20];
-    mutable flat_locs: [|usc|::PlacementLocation; 12];
+    mutable flat_calls: [|unit_stores_and_case|::CallResultRow; 20];
+    mutable flat_locations: [|unit_stores_and_case|::PlacementLocation; 12];
     init_flat_calls(@mutable flat_calls[..], 0u64);
-    init_flat_locs(@mutable flat_locs[..], 0u64);
-    require_true(|usc|::find_unique_projected_result_source(@flat_calls[..], @flat_locs[..], 419u64) == 19u64);
+    init_flat_locs(@mutable flat_locations[..], 0u64);
+    require_true(|unit_stores_and_case|::find_unique_projected_result_source(@flat_calls[..], @flat_locations[..], 419u64) == 19u64);
     // Negative twin: OOB loc_start/loc_count fails closed to rows.length (20).
     flat_calls[0u64].loc_start = 10u64;
     flat_calls[0u64].loc_count = 5u64;
-    require_true(|usc|::find_unique_projected_result_source(@flat_calls[..], @flat_locs[..], 419u64) == 20u64);
+    require_true(|unit_stores_and_case|::find_unique_projected_result_source(@flat_calls[..], @flat_locations[..], 419u64) == 20u64);
 
     // 3. Check twenty arms with eighteen payloads.
-    mutable flat_arms: [|usc|::CaseArmSpec; 20];
-    mutable decl_fields: [|usc|::DeclaredCaseField; 20];
-    mutable layout_fields: [|usc|::LayoutCaseField; 18];
-    mutable payloads: [|usc|::CasePayloadBinding; 18];
-    init_flat_cases(@mutable flat_arms[..], @mutable decl_fields[..], @mutable layout_fields[..], @mutable payloads[..], 0u64);
+    mutable flat_arms: [|unit_stores_and_case|::CaseArmSpec; 20];
+    mutable declaration_fields: [|unit_stores_and_case|::DeclaredCaseField; 20];
+    mutable layout_fields: [|unit_stores_and_case|::LayoutCaseField; 18];
+    mutable payloads: [|unit_stores_and_case|::CasePayloadBinding; 18];
+    init_flat_cases(@mutable flat_arms[..], @mutable declaration_fields[..], @mutable layout_fields[..], @mutable payloads[..], 0u64);
 
-    let case_ok: |usc|::CaseLoweringSummary = |usc|::validate_structural_case_terminator(
+    let case_ok: |unit_stores_and_case|::CaseLoweringSummary = |unit_stores_and_case|::validate_structural_case_terminator(
         16u64,
         256u64,
         512u64,
         20u64,
         20u64,
         @flat_arms[..],
-        @decl_fields[..],
+        @declaration_fields[..],
         @layout_fields[..],
         @payloads[..]
     );
-    require_true(case_ok.error == |usc|::ERR_OK && case_ok.edge_clones_skipped == 20u64 && case_ok.all_edges_trivial && case_ok.total_payloads == 18u64);
+    require_true(case_ok.error == |unit_stores_and_case|::ERR_OK && case_ok.edge_clones_skipped == 20u64 && case_ok.all_edges_trivial && case_ok.total_payloads == 18u64);
     // Negative twin: OOB payload_start fails closed with ERR_CASE_DECL_MISMATCH.
     flat_arms[19u64].payload_start = 10u64;
-    let case_bad: |usc|::CaseLoweringSummary = |usc|::validate_structural_case_terminator(
+    let case_bad: |unit_stores_and_case|::CaseLoweringSummary = |unit_stores_and_case|::validate_structural_case_terminator(
         16u64,
         256u64,
         512u64,
         20u64,
         20u64,
         @flat_arms[..],
-        @decl_fields[..],
+        @declaration_fields[..],
         @layout_fields[..],
         @payloads[..]
     );
-    require_true(case_bad.error == |usc|::ERR_CASE_DECL_MISMATCH);
+    require_true(case_bad.error == |unit_stores_and_case|::ERR_CASE_DECL_MISMATCH);
 
     // 4. Merge twenty places and retain twelve distinct origins at the last place.
-    mutable left_slots: [|usc|::BorrowedArrivalSlot; 20];
-    mutable right_slots: [|usc|::BorrowedArrivalSlot; 20];
-    mutable left_srcs: [|usc|::BorrowedOrigin; 25];
-    mutable right_srcs: [|usc|::BorrowedOrigin; 27];
-    mutable out_slots: [|usc|::BorrowedArrivalSlot; 20];
-    mutable out_srcs: [|usc|::BorrowedOrigin; 64];
+    mutable left_slots: [|unit_stores_and_case|::BorrowedArrivalSlot; 20];
+    mutable right_slots: [|unit_stores_and_case|::BorrowedArrivalSlot; 20];
+    mutable left_srcs: [|unit_stores_and_case|::BorrowedOrigin; 25];
+    mutable right_srcs: [|unit_stores_and_case|::BorrowedOrigin; 27];
+    mutable output_slots: [|unit_stores_and_case|::BorrowedArrivalSlot; 20];
+    mutable output_srcs: [|unit_stores_and_case|::BorrowedOrigin; 64];
     init_flat_arrivals(@mutable left_slots[..], @mutable right_slots[..], @mutable left_srcs[..], @mutable right_srcs[..], 0u64);
 
     // Reusing the same origins requires no output storage.
-    let same_res: |usc|::ArrivalMergeResult = |usc|::merge_borrowed_arrivals(
+    let same_result: |unit_stores_and_case|::ArrivalMergeResult = |unit_stores_and_case|::merge_borrowed_arrivals(
         @left_slots[..],
         @left_srcs[..],
         @left_slots[..],
         @left_srcs[..],
-        @mutable out_slots[..0u64],
-        @mutable out_srcs[..0u64]
+        @mutable output_slots[..0u64],
+        @mutable output_srcs[..0u64]
     );
-    require_true(same_res.ok && !same_res.merged && same_res.merged_source_count == 0u64);
+    require_true(same_result.ok && !same_result.merged && same_result.merged_source_count == 0u64);
 
     // Negative twin: undersized out_sources (8 < 31 total merged origins) fails closed (`ok == false`).
-    mutable tiny_out_srcs: [|usc|::BorrowedOrigin; 8];
-    let bad_merge: |usc|::ArrivalMergeResult = |usc|::merge_borrowed_arrivals(
+    mutable tiny_output_srcs: [|unit_stores_and_case|::BorrowedOrigin; 8];
+    let bad_merge: |unit_stores_and_case|::ArrivalMergeResult = |unit_stores_and_case|::merge_borrowed_arrivals(
         @left_slots[..],
         @left_srcs[..],
         @right_slots[..],
         @right_srcs[..],
-        @mutable out_slots[..],
-        @mutable tiny_out_srcs[..]
+        @mutable output_slots[..],
+        @mutable tiny_output_srcs[..]
     );
     require_true(!bad_merge.ok);
 
     // Positive: 19 keys with 1 merged source each + key 19 merging 6 left + 8 right (2 shared) -> 12 sorted unique sources = 31 total!
-    let ok_merge: |usc|::ArrivalMergeResult = |usc|::merge_borrowed_arrivals(
+    let ok_merge: |unit_stores_and_case|::ArrivalMergeResult = |unit_stores_and_case|::merge_borrowed_arrivals(
         @left_slots[..],
         @left_srcs[..],
         @right_slots[..],
         @right_srcs[..],
-        @mutable out_slots[..],
-        @mutable out_srcs[..]
+        @mutable output_slots[..],
+        @mutable output_srcs[..]
     );
     require_true(ok_merge.ok && ok_merge.merged && ok_merge.merged_source_count == 31u64);
-    require_true(out_slots[19u64].has_sources && out_slots[19u64].source_start == 19u64 && out_slots[19u64].source_count == 12u64);
-    require_true(out_srcs[19u64].root_id == 100u64 && out_srcs[30u64].root_id == 111u64);
+    require_true(output_slots[19u64].has_sources && output_slots[19u64].source_start == 19u64 && output_slots[19u64].source_count == 12u64);
+    require_true(output_srcs[19u64].root_id == 100u64 && output_srcs[30u64].root_id == 111u64);
 
     machine init_roots(
-        ps: @mutable [|usc|::ParamDecl],
-        hs: @mutable [|usc|::HomeEntry],
-        bps: @mutable [|usc|::BlockParamEntry],
+        ps: @mutable [|unit_stores_and_case|::ParamDecl],
+        hs: @mutable [|unit_stores_and_case|::HomeEntry],
+        bps: @mutable [|unit_stores_and_case|::BlockParamEntry],
         index: u64
     )
         requires ps.length == 24u64 && hs.length == 24u64 && bps.length == 24u64 && index <= 24u64
@@ -1283,32 +1497,32 @@ public machine test_unbounded_unit_stores_and_case_beyond_all_caps()
     {
         match index < 24u64 {
             true -> {
-                ps[index] = |usc|::ParamDecl {
+                ps[index] = |unit_stores_and_case|::ParamDecl {
                     place: 100u64 + index,
                     structural_type: 700u64,
-                    access: |usc|::ACCESS_MUTABLE_BORROW,
-                    multiplicity: |usc|::MULT_AFFINE,
+                    access: |unit_stores_and_case|::ACCESS_MUTABLE_BORROW,
+                    multiplicity: |unit_stores_and_case|::MULT_AFFINE,
                     placement_id: 900u64 + index,
                     backing_size: 32u64,
                     is_address_join_type: false
                 };
-                hs[index] = |usc|::HomeEntry {
+                hs[index] = |unit_stores_and_case|::HomeEntry {
                     place: 200u64 + index,
                     is_block_param: true,
                     owner_block: 500u64 + index,
                     producer_op: 0u64,
                     structural_type: 701u64,
-                    access: |usc|::ACCESS_OWNED,
-                    multiplicity: |usc|::MULT_AFFINE,
+                    access: |unit_stores_and_case|::ACCESS_OWNED,
+                    multiplicity: |unit_stores_and_case|::MULT_AFFINE,
                     has_claims: false,
                     backing_size: 32u64
                 };
-                bps[index] = |usc|::BlockParamEntry {
+                bps[index] = |unit_stores_and_case|::BlockParamEntry {
                     block: 600u64 + index,
                     place: 300u64 + index,
                     structural_type: 702u64,
-                    access: |usc|::ACCESS_SHARED_BORROW,
-                    multiplicity: |usc|::MULT_UNRESTRICTED,
+                    access: |unit_stores_and_case|::ACCESS_SHARED_BORROW,
+                    multiplicity: |unit_stores_and_case|::MULT_UNRESTRICTED,
                     backing_size: 32u64,
                     is_address_join_type: true,
                     in_address_joins: true,
@@ -1321,7 +1535,7 @@ public machine test_unbounded_unit_stores_and_case_beyond_all_caps()
     }
 
     machine init_flat_calls(
-        rows: @mutable [|usc|::CallResultRow],
+        rows: @mutable [|unit_stores_and_case|::CallResultRow],
         index: u64
     )
         requires rows.length == 20u64 && index <= 20u64
@@ -1333,7 +1547,7 @@ public machine test_unbounded_unit_stores_and_case_beyond_all_caps()
                     true -> 12u64,
                     false -> 0u64
                 };
-                rows[index] = |usc|::CallResultRow {
+                rows[index] = |unit_stores_and_case|::CallResultRow {
                     psi_operation: 800u64 + index,
                     place: 400u64 + index,
                     home_producer: 800u64 + index,
@@ -1341,7 +1555,7 @@ public machine test_unbounded_unit_stores_and_case_beyond_all_caps()
                     placement_byte_size: 96u64,
                     loc_start: 0u64,
                     loc_count: lc,
-                    multiplicity: |usc|::MULT_AFFINE,
+                    multiplicity: |unit_stores_and_case|::MULT_AFFINE,
                     is_aggregate: true,
                     is_integer_class: true,
                     has_qualifications: false,
@@ -1354,30 +1568,30 @@ public machine test_unbounded_unit_stores_and_case_beyond_all_caps()
     }
 
     machine init_flat_locs(
-        locs: @mutable [|usc|::PlacementLocation],
+        locations: @mutable [|unit_stores_and_case|::PlacementLocation],
         index: u64
     )
-        requires locs.length == 12u64 && index <= 12u64
+        requires locations.length == 12u64 && index <= 12u64
         terminates by 12u64 - index
     {
         match index < 12u64 {
             true -> {
-                locs[index] = |usc|::PlacementLocation {
+                locations[index] = |unit_stores_and_case|::PlacementLocation {
                     is_register: true,
                     value_byte_offset: index * 8u64,
                     byte_size: 8u64
                 };
-                init_flat_locs(locs, index + 1u64)
+                init_flat_locs(locations, index + 1u64)
             },
             _ -> {}
         };
     }
 
     machine init_flat_cases(
-        arms: @mutable [|usc|::CaseArmSpec],
-        dfields: @mutable [|usc|::DeclaredCaseField],
-        lfields: @mutable [|usc|::LayoutCaseField],
-        pays: @mutable [|usc|::CasePayloadBinding],
+        arms: @mutable [|unit_stores_and_case|::CaseArmSpec],
+        dfields: @mutable [|unit_stores_and_case|::DeclaredCaseField],
+        lfields: @mutable [|unit_stores_and_case|::LayoutCaseField],
+        pays: @mutable [|unit_stores_and_case|::CasePayloadBinding],
         index: u64
     )
         requires arms.length == 20u64 && dfields.length == 20u64 && lfields.length == 18u64 && pays.length == 18u64 && index <= 20u64
@@ -1386,13 +1600,13 @@ public machine test_unbounded_unit_stores_and_case_beyond_all_caps()
         match index < 20u64 {
             true -> {
                 let is_erased: bool8 = index == 3u64 || index == 11u64;
-                dfields[index] = |usc|::DeclaredCaseField {
+                dfields[index] = |unit_stores_and_case|::DeclaredCaseField {
                     field_id: 1000u64 + index,
                     is_erased: is_erased,
                     scalar_type: 1u64
                 };
                 let is_last: bool8 = index == 19u64;
-                arms[index] = |usc|::CaseArmSpec {
+                arms[index] = |unit_stores_and_case|::CaseArmSpec {
                     case_id: index,
                     declared_case_id: index,
                     target_structural_params: 0u64,
@@ -1421,7 +1635,7 @@ public machine test_unbounded_unit_stores_and_case_beyond_all_caps()
                 match index < 18u64 {
                     true -> {
                         // Map non-erased ordinals 0..17 to declared field IDs skipping erased 3 and 11.
-                        let fid_off: u64 = match index < 3u64 {
+                        let fid_offset: u64 = match index < 3u64 {
                             true -> index,
                             false ->
                                 match index < 10u64 {
@@ -1429,9 +1643,9 @@ public machine test_unbounded_unit_stores_and_case_beyond_all_caps()
                                     false -> index + 2u64
                                 }
                         };
-                        lfields[index] = |usc|::LayoutCaseField { byte_offset: index * 8u64, shape_size: 8u64 };
-                        pays[index] = |usc|::CasePayloadBinding {
-                            field_id: 1000u64 + fid_off,
+                        lfields[index] = |unit_stores_and_case|::LayoutCaseField { byte_offset: index * 8u64, shape_size: 8u64 };
+                        pays[index] = |unit_stores_and_case|::CasePayloadBinding {
+                            field_id: 1000u64 + fid_offset,
                             scalar_type: 1u64,
                             shape_size: 8u64,
                             param_value: 2000u64 + index,
@@ -1447,10 +1661,10 @@ public machine test_unbounded_unit_stores_and_case_beyond_all_caps()
     }
 
     machine init_flat_arrivals(
-        ls: @mutable [|usc|::BorrowedArrivalSlot],
-        rs: @mutable [|usc|::BorrowedArrivalSlot],
-        lsrc: @mutable [|usc|::BorrowedOrigin],
-        rsrc: @mutable [|usc|::BorrowedOrigin],
+        ls: @mutable [|unit_stores_and_case|::BorrowedArrivalSlot],
+        rs: @mutable [|unit_stores_and_case|::BorrowedArrivalSlot],
+        lsrc: @mutable [|unit_stores_and_case|::BorrowedOrigin],
+        rsrc: @mutable [|unit_stores_and_case|::BorrowedOrigin],
         index: u64
     )
         requires ls.length == 20u64 && rs.length == 20u64 && lsrc.length == 25u64 && rsrc.length == 27u64 && index <= 20u64
@@ -1460,30 +1674,36 @@ public machine test_unbounded_unit_stores_and_case_beyond_all_caps()
             true -> {
                 match index < 19u64 {
                     true -> {
-                        ls[index] = |usc|::BorrowedArrivalSlot {
+                        ls[index] = |unit_stores_and_case|::BorrowedArrivalSlot {
                             place: 10u64 + index,
                             source_start: index,
                             source_count: 1u64,
                             has_sources: true
                         };
-                        rs[index] = |usc|::BorrowedArrivalSlot {
+                        rs[index] = |unit_stores_and_case|::BorrowedArrivalSlot {
                             place: 10u64 + index,
                             source_start: index,
                             source_count: 1u64,
                             has_sources: true
                         };
-                        lsrc[index] = |usc|::BorrowedOrigin { root_id: 10u64 + index, access: |usc|::ACCESS_SHARED_BORROW };
-                        rsrc[index] = |usc|::BorrowedOrigin { root_id: 10u64 + index, access: |usc|::ACCESS_SHARED_BORROW };
+                        lsrc[index] = |unit_stores_and_case|::BorrowedOrigin {
+                            root_id: 10u64 + index,
+                            access: |unit_stores_and_case|::ACCESS_SHARED_BORROW
+                        };
+                        rsrc[index] = |unit_stores_and_case|::BorrowedOrigin {
+                            root_id: 10u64 + index,
+                            access: |unit_stores_and_case|::ACCESS_SHARED_BORROW
+                        };
                     },
                     false -> {
                         // Key 19: 6 left sources (105..100 reversed) + 8 right sources (111..104 reversed) -> 12 sorted unique (100..111).
-                        ls[19u64] = |usc|::BorrowedArrivalSlot {
+                        ls[19u64] = |unit_stores_and_case|::BorrowedArrivalSlot {
                             place: 29u64,
                             source_start: 19u64,
                             source_count: 6u64,
                             has_sources: true
                         };
-                        rs[19u64] = |usc|::BorrowedArrivalSlot {
+                        rs[19u64] = |unit_stores_and_case|::BorrowedArrivalSlot {
                             place: 29u64,
                             source_start: 19u64,
                             source_count: 8u64,
@@ -1500,7 +1720,7 @@ public machine test_unbounded_unit_stores_and_case_beyond_all_caps()
     }
 
     machine fill_rev_origins(
-        destination: @mutable [|usc|::BorrowedOrigin],
+        destination: @mutable [|unit_stores_and_case|::BorrowedOrigin],
         start: u64,
         count: u64,
         top_root: u64,
@@ -1511,9 +1731,9 @@ public machine test_unbounded_unit_stores_and_case_beyond_all_caps()
     {
         match index < count {
             true -> {
-                destination[start + index] = |usc|::BorrowedOrigin {
+                destination[start + index] = |unit_stores_and_case|::BorrowedOrigin {
                     root_id: top_root - index,
-                    access: |usc|::ACCESS_SHARED_BORROW
+                    access: |unit_stores_and_case|::ACCESS_SHARED_BORROW
                 };
                 fill_rev_origins(destination, start, count, top_root, index + 1u64)
             },
@@ -1528,92 +1748,105 @@ public machine test_unbounded_storage_operations_lowering()
     reaches none
 {
     // 1. Deep 12-segment paths.
-    mutable deep_path: [|sol|::PathSegment; 12];
+    mutable deep_path: [|storage_operations_lowering|::PathSegment; 12];
     init_deep_segs(@mutable deep_path[..], 0u64);
-    require_true(|sol|::path_starts_with(@deep_path[..], @deep_path[0u64..10u64]));
-    require_true(|sol|::paths_overlap(@deep_path[0u64..10u64], @deep_path[..]));
-    require_true(!|sol|::path_contains_referent(@deep_path[..]));
-    require_true(|sol|::path_has_non_referent_suffix_under(@deep_path[..], @deep_path[0u64..10u64]));
+    require_true(|storage_operations_lowering|::path_starts_with(@deep_path[..], @deep_path[0u64..10u64]));
+    require_true(|storage_operations_lowering|::paths_overlap(@deep_path[0u64..10u64], @deep_path[..]));
+    require_true(!|storage_operations_lowering|::path_contains_referent(@deep_path[..]));
+    require_true(|storage_operations_lowering|::path_has_non_referent_suffix_under(@deep_path[..], @deep_path[0u64..10u64]));
     // Negative twin: referent segment at index 11 (> 8) sets contains_referent and clears non_referent_suffix_under.
-    deep_path[11u64] = |sol|::PathSegment { kind: |sol|::SEG_REFERENT, id: 0u64 };
-    require_true(|sol|::path_contains_referent(@deep_path[..]));
-    require_true(!|sol|::path_has_non_referent_suffix_under(@deep_path[..], @deep_path[0u64..10u64]));
+    deep_path[11u64] = |storage_operations_lowering|::PathSegment { kind: |storage_operations_lowering|::SEG_REFERENT, id: 0u64 };
+    require_true(|storage_operations_lowering|::path_contains_referent(@deep_path[..]));
+    require_true(!|storage_operations_lowering|::path_has_non_referent_suffix_under(@deep_path[..], @deep_path[0u64..10u64]));
 
     // 2. Twenty homes, views and trivial locals.
-    mutable counts: |sol|::LiveStorageCounts = |sol|::live_storage_counts_init();
-    mutable homes: [|sol|::HomeRequirement; 24];
-    mutable views: [|sol|::LiveViewEntry; 20];
-    mutable trivials: [|sol|::LiveTrivialEntry; 20];
-    let sh8: |sol|::ValueShapeKey = |sol|::ValueShapeKey { valid: true, byte_size: 8u64, alignment: 8u64 };
-    let rec_layout: |sol|::HomeLayoutSpec = |sol|::HomeLayoutSpec {
+    mutable counts: |storage_operations_lowering|::LiveStorageCounts = |storage_operations_lowering|::live_storage_counts_init();
+    mutable homes: [|storage_operations_lowering|::HomeRequirement; 24];
+    mutable views: [|storage_operations_lowering|::LiveViewEntry; 20];
+    mutable trivials: [|storage_operations_lowering|::LiveTrivialEntry; 20];
+    let value_shape_key_8: |storage_operations_lowering|::ValueShapeKey = |storage_operations_lowering|::ValueShapeKey {
+        valid: true,
+        byte_size: 8u64,
+        alignment: 8u64
+    };
+    let rec_layout: |storage_operations_lowering|::HomeLayoutSpec = |storage_operations_lowering|::HomeLayoutSpec {
         type_known: true,
         structural_type: 500u64,
-        shape_kind: |sol|::SHAPE_RECORD,
+        shape_kind: |storage_operations_lowering|::SHAPE_RECORD,
         sum_layout_ok: false,
-        sum_shape: |sol|::ValueShapeKey { valid: false, byte_size: 0u64, alignment: 0u64 },
-        aggregate_shape: sh8
+        sum_shape: |storage_operations_lowering|::ValueShapeKey { valid: false, byte_size: 0u64, alignment: 0u64 },
+        aggregate_shape: value_shape_key_8
     };
     require_true(establish_20_descriptor_locals(@mutable counts, @mutable homes[..], @mutable views[..], rec_layout, 0u64));
     require_true(counts.home_count == 20u64 && counts.view_count == 20u64);
 
     // Negative twin: 21st descriptor local fails atomically on view capacity (20/20) without mutating home_count.
-    let overflow_loc: |sol|::StorageLoweringOut = |sol|::lower_establish_structural_local(
+    let overflow_location: |storage_operations_lowering|::StorageLoweringOut = |storage_operations_lowering|::lower_establish_structural_local(
         @mutable counts,
         @mutable homes[..],
         @mutable views[..],
         999u64,
         999u64,
-        |usc|::MULT_AFFINE,
+        |unit_stores_and_case|::MULT_AFFINE,
         false,
         true,
         true,
         true,
         rec_layout
     );
-    require_true(overflow_loc.err == |sol|::SOL_ERR_UNSUPPORTED_CONTROL_FLOW && counts.home_count == 20u64 && counts.view_count == 20u64);
+    require_true(overflow_location.err == |storage_operations_lowering|::SOL_ERR_UNSUPPORTED_CONTROL_FLOW && counts.home_count == 20u64 && counts.view_count == 20u64);
 
     // 20 trivial affine locals (> 16), plus negative twin on capacity exhaustion (21st).
     require_true(establish_20_trivials(@mutable counts, @homes[..], @mutable trivials[..], 0u64));
     require_true(counts.trivial_count == 20u64);
-    require_true(|sol|::lower_establish_trivial_affine_local(@mutable counts, @homes[..], @mutable trivials[..], 777u64, 777u64, 600u64, true, true).err == |sol|::SOL_ERR_UNSUPPORTED_CONTROL_FLOW);
+    require_true(|storage_operations_lowering|::lower_establish_trivial_affine_local(
+        @mutable counts,
+        @homes[..],
+        @mutable trivials[..],
+        777u64,
+        777u64,
+        600u64,
+        true,
+        true
+    ).err == |storage_operations_lowering|::SOL_ERR_UNSUPPORTED_CONTROL_FLOW);
 
     // Primitive store, observe, and scalar read against the 20th home (place 19 > 16).
-    require_true(|sol|::lower_primitive_local_store(@counts, @homes[..], 300u64, 19u64, true, true).err == |sol|::SOL_OK);
-    let obs_ok: |sol|::StorageLoweringOut = |sol|::lower_observe_storage_location(
+    require_true(|storage_operations_lowering|::lower_primitive_local_store(@counts, @homes[..], 300u64, 19u64, true, true).err == |storage_operations_lowering|::SOL_OK);
+    let obs_ok: |storage_operations_lowering|::StorageLoweringOut = |storage_operations_lowering|::lower_observe_storage_location(
         @mutable counts,
         @homes[..],
         @views[..],
         301u64,
         401u64,
-        |sol|::SCALAR_U64,
+        |storage_operations_lowering|::SCALAR_U64,
         19u64,
         false,
         0u64,
         true
     );
-    require_true(obs_ok.err == |sol|::SOL_OK && obs_ok.selected_type == 500u64 && counts.retained_scalar_count == 1u64);
-    let psr_ok: |sol|::StorageLoweringOut = |sol|::lower_primitive_scalar_read(
+    require_true(obs_ok.err == |storage_operations_lowering|::SOL_OK && obs_ok.selected_type == 500u64 && counts.retained_scalar_count == 1u64);
+    let psr_ok: |storage_operations_lowering|::StorageLoweringOut = |storage_operations_lowering|::lower_primitive_scalar_read(
         @mutable counts,
         @homes[..],
         302u64,
         402u64,
-        |sol|::SCALAR_U64,
-        |sol|::SCALAR_U64,
+        |storage_operations_lowering|::SCALAR_U64,
+        |storage_operations_lowering|::SCALAR_U64,
         19u64,
         false,
         0u64,
         0u8,
         true,
-        |sol|::SCALAR_U64,
+        |storage_operations_lowering|::SCALAR_U64,
         true
     );
-    require_true(psr_ok.err == |sol|::SOL_OK && counts.retained_scalar_count == 2u64);
+    require_true(psr_ok.err == |storage_operations_lowering|::SOL_OK && counts.retained_scalar_count == 2u64);
 
     // 3. Establish structural record with 20 operands with 12-segment paths, consuming all 20 affine homes.
-    mutable operands: [|sol|::RecordOperandSpec; 20];
+    mutable operands: [|storage_operations_lowering|::RecordOperandSpec; 20];
     init_20_operands(@mutable operands[..], 0u64);
-    mutable consumed_scratch: [|sol|::ConsumedPlace; 20];
-    let est_hdr: |sol|::EstablishStructuralHeader = |sol|::EstablishStructuralHeader {
+    mutable consumed_scratch: [|storage_operations_lowering|::ConsumedPlace; 20];
+    let est_header: |storage_operations_lowering|::EstablishStructuralHeader = |storage_operations_lowering|::EstablishStructuralHeader {
         op_id: 500u64,
         result_place: 500u64,
         result_type: 500u64,
@@ -1623,9 +1856,9 @@ public machine test_unbounded_storage_operations_lowering()
         fixed_array_len: 0u64,
         elem_view_capacity: 0u64,
         layout_spec: rec_layout,
-        est_kind: |sol|::EST_RECORD,
-        result_multiplicity: |usc|::MULT_AFFINE,
-        shape_kind: |sol|::SHAPE_RECORD,
+        est_kind: |storage_operations_lowering|::EST_RECORD,
+        result_multiplicity: |unit_stores_and_case|::MULT_AFFINE,
+        shape_kind: |storage_operations_lowering|::SHAPE_RECORD,
         result_has_claims: false,
         result_quals_empty: true,
         result_proj_quals_empty: true,
@@ -1633,90 +1866,106 @@ public machine test_unbounded_storage_operations_lowering()
         case_found: false,
         elem_view_is_owned: false
     };
-    mutable refs: [|sol|::LiveRefEntry; 20];
-    mutable ref_segs: [|sol|::PathSegment; 240];
+    mutable refs: [|storage_operations_lowering|::LiveRefEntry; 20];
+    mutable reference_segments: [|storage_operations_lowering|::PathSegment; 240];
     // Negative twin 1: undersized consumed_scratch (19 < 20) rejects 20th operand atomically without deactivating homes.
-    let est_small: |sol|::StorageLoweringOut = |sol|::lower_establish_structural(
+    let est_small: |storage_operations_lowering|::StorageLoweringOut = |storage_operations_lowering|::lower_establish_structural(
         @mutable counts,
         @mutable homes[..],
         @views[..],
         @refs[..],
-        @est_hdr,
+        @est_header,
         @operands[..],
         @deep_path[..],
         @mutable consumed_scratch[0u64..19u64]
     );
-    require_true(est_small.err == |sol|::SOL_ERR_UNSUPPORTED_CONTROL_FLOW && counts.home_count == 20u64 && homes[19u64].active);
+    require_true(est_small.err == |storage_operations_lowering|::SOL_ERR_UNSUPPORTED_CONTROL_FLOW && counts.home_count == 20u64 && homes[19u64].active);
     // Negative twin 2: duplicate move of place 0 at operand 19 with overlapping 12-segment path fails closed.
     operands[19u64].arg_place = 0u64;
-    let est_dup: |sol|::StorageLoweringOut = |sol|::lower_establish_structural(
+    let est_dup: |storage_operations_lowering|::StorageLoweringOut = |storage_operations_lowering|::lower_establish_structural(
         @mutable counts,
         @mutable homes[..],
         @views[..],
         @refs[..],
-        @est_hdr,
+        @est_header,
         @operands[..],
         @deep_path[..],
         @mutable consumed_scratch[..]
     );
-    require_true(est_dup.err == |sol|::SOL_ERR_UNSUPPORTED_CONTROL_FLOW && counts.home_count == 20u64);
+    require_true(est_dup.err == |storage_operations_lowering|::SOL_ERR_UNSUPPORTED_CONTROL_FLOW && counts.home_count == 20u64);
     operands[19u64].arg_place = 19u64;
 
     // Positive: 20 operands with 0-length paths consume all 20 affine homes and publish home 21 (place 500).
-    let est_ok: |sol|::StorageLoweringOut = |sol|::lower_establish_structural(
+    let est_ok: |storage_operations_lowering|::StorageLoweringOut = |storage_operations_lowering|::lower_establish_structural(
         @mutable counts,
         @mutable homes[..],
         @views[..],
         @refs[..],
-        @est_hdr,
+        @est_header,
         @operands[..],
         @deep_path[..],
         @mutable consumed_scratch[..]
     );
-    require_true(est_ok.err == |sol|::SOL_OK && est_ok.consumed_count == 20u64 && est_ok.relocated_count == 20u64 && counts.home_count == 21u64);
+    require_true(est_ok.err == |storage_operations_lowering|::SOL_OK && est_ok.consumed_count == 20u64 && est_ok.relocated_count == 20u64 && counts.home_count == 21u64);
     require_true(!homes[19u64].active && homes[20u64].active && homes[20u64].place == 500u64);
 
     // 4. 20 WindowOrigins + 20 LiveRefEntry with 12-segment paths.
-    mutable origins: [|sol|::WindowOriginSpec; 20];
+    mutable origins: [|storage_operations_lowering|::WindowOriginSpec; 20];
     init_20_origins(@mutable origins[..], 0u64);
-    require_true(|sol|::validate_root_window_loan(false, false, true, false, true, @origins[..], |sol|::DISP_REPLACE_DISCARDABLE));
+    require_true(|storage_operations_lowering|::validate_root_window_loan(
+        false,
+        false,
+        true,
+        false,
+        true,
+        @origins[..],
+        |storage_operations_lowering|::DISP_REPLACE_DISCARDABLE
+    ));
     // Negative twin: 20th origin unadmitted fails closed.
     origins[19u64].omega_origin_admitted = false;
-    require_true(!|sol|::validate_root_window_loan(false, false, true, false, true, @origins[..], |sol|::DISP_REPLACE_DISCARDABLE));
+    require_true(!|storage_operations_lowering|::validate_root_window_loan(
+        false,
+        false,
+        true,
+        false,
+        true,
+        @origins[..],
+        |storage_operations_lowering|::DISP_REPLACE_DISCARDABLE
+    ));
     origins[19u64].omega_origin_admitted = true;
 
     // Populate 20 active LiveRefEntry with non-referent 12-segment paths (240 segments > 128).
-    deep_path[11u64] = |sol|::PathSegment { kind: |sol|::SEG_FIELD, id: 11u64 };
-    init_20_flat_refs(@mutable refs[..], @mutable ref_segs[..], @deep_path[..], 0u64);
+    deep_path[11u64] = |storage_operations_lowering|::PathSegment { kind: |storage_operations_lowering|::SEG_FIELD, id: 11u64 };
+    init_20_flat_refs(@mutable refs[..], @mutable reference_segments[..], @deep_path[..], 0u64);
     counts.ref_count = 20u64;
     counts.path_seg_count = 240u64;
 
     // Store structural field with 12-segment referent path and 20 origins:
     // DISP_FILL_VACANCY fails closed because ref[19] lies under custody_path (deep_path[0..10]).
-    mutable store_path: [|sol|::PathSegment; 12];
+    mutable store_path: [|storage_operations_lowering|::PathSegment; 12];
     init_deep_segs(@mutable store_path[..], 0u64);
-    store_path[11u64] = |sol|::PathSegment { kind: |sol|::SEG_REFERENT, id: 0u64 };
-    mutable store_hdr: |sol|::StoreStructuralFieldHeader = |sol|::StoreStructuralFieldHeader {
+    store_path[11u64] = |storage_operations_lowering|::PathSegment { kind: |storage_operations_lowering|::SEG_REFERENT, id: 0u64 };
+    mutable store_header: |storage_operations_lowering|::StoreStructuralFieldHeader = |storage_operations_lowering|::StoreStructuralFieldHeader {
         op_id: 600u64,
         referent_carrier_type: 500u64,
         field_type: 500u64,
         byte_offset: 16u64,
         opened_value_type: 0u64,
         storage_place: 800u64,
-        destination: |sol|::WindowRootSpec {
-            root_kind: |sol|::WROOT_OWNED_RESULT,
+        destination: |storage_operations_lowering|::WindowRootSpec {
+            root_kind: |storage_operations_lowering|::WROOT_OWNED_RESULT,
             place: 500u64,
             structural_type: 500u64,
-            access: |usc|::ACCESS_OWNED,
+            access: |unit_stores_and_case|::ACCESS_OWNED,
             block_or_producer_id: 500u64,
             in_prepared_params_matching: false,
             is_address_param_matching: false,
             in_block_views_matching: false
         },
-        field_shape: sh8,
-        val_input: |sol|::ValueInputSpec {
+        field_shape: value_shape_key_8,
+        val_input: |storage_operations_lowering|::ValueInputSpec {
             place: 500u64,
-            access: |usc|::ACCESS_OWNED,
+            access: |unit_stores_and_case|::ACCESS_OWNED,
             path_empty: true,
             has_arrival_param: false,
             arrival_access: 0u8,
@@ -1727,9 +1976,9 @@ public machine test_unbounded_storage_operations_lowering()
             projection_ok: true,
             projected_type: 500u64
         },
-        value_home_shape: sh8,
-        disposition: |sol|::DISP_FILL_VACANCY,
-        value_access: |usc|::ACCESS_OWNED,
+        value_home_shape: value_shape_key_8,
+        disposition: |storage_operations_lowering|::DISP_FILL_VACANCY,
+        value_access: |unit_stores_and_case|::ACCESS_OWNED,
         has_field: true,
         selects_child: false,
         referent_proj_ok: true,
@@ -1742,78 +1991,84 @@ public machine test_unbounded_storage_operations_lowering()
         field_contains_reference: true,
         is_native_window: false
     };
-    let store_blocked: |sol|::StorageLoweringOut = |sol|::lower_store_structural_field(
+    let store_blocked: |storage_operations_lowering|::StorageLoweringOut = |storage_operations_lowering|::lower_store_structural_field(
         @counts,
         @homes[..],
         @views[..],
         @mutable refs[..],
-        @ref_segs[..],
-        @store_hdr,
+        @reference_segments[..],
+        @store_header,
         @store_path[..],
         @origins[..],
         @deep_path[0u64..10u64]
     );
-    require_true(store_blocked.err == |sol|::SOL_ERR_UNSUPPORTED_CONTROL_FLOW && refs[19u64].active);
+    require_true(store_blocked.err == |storage_operations_lowering|::SOL_ERR_UNSUPPORTED_CONTROL_FLOW && refs[19u64].active);
 
     // Positive: DISP_REPLACE_DISCARDABLE discards all 20 active refs under custody_path and succeeds.
-    store_hdr.disposition = |sol|::DISP_REPLACE_DISCARDABLE;
-    let store_ok: |sol|::StorageLoweringOut = |sol|::lower_store_structural_field(
+    store_header.disposition = |storage_operations_lowering|::DISP_REPLACE_DISCARDABLE;
+    let store_ok: |storage_operations_lowering|::StorageLoweringOut = |storage_operations_lowering|::lower_store_structural_field(
         @counts,
         @homes[..],
         @views[..],
         @mutable refs[..],
-        @ref_segs[..],
-        @store_hdr,
+        @reference_segments[..],
+        @store_header,
         @store_path[..],
         @origins[..],
         @deep_path[0u64..10u64]
     );
-    require_true(store_ok.err == |sol|::SOL_OK && store_ok.through_reference && !refs[0u64].active && !refs[19u64].active);
+    require_true(store_ok.err == |storage_operations_lowering|::SOL_OK && store_ok.through_reference && !refs[0u64].active && !refs[19u64].active);
 
     // 5. Move structural field with 12-segment referent path & 20 origins, plus scalar read through 20th root reading ref.
-    refs[19u64] = |sol|::LiveRefEntry {
+    refs[19u64] = |storage_operations_lowering|::LiveRefEntry {
         carrier_place: 500u64,
         path_offset: 0u64,
         path_len: 0u64,
         carrier_type: 500u64,
         referent_type: 501u64,
-        referent_access: |usc|::ACCESS_SHARED_BORROW,
+        referent_access: |unit_stores_and_case|::ACCESS_SHARED_BORROW,
         active: true
     };
-    let sfr_spec: |sol|::ScalarFieldReadSpec = |sol|::ScalarFieldReadSpec {
+    let sfr_spec: |storage_operations_lowering|::ScalarFieldReadSpec = |storage_operations_lowering|::ScalarFieldReadSpec {
         op_id: 610u64,
         result_value: 611u64,
-        result_scalar_kind: |sol|::SCALAR_U32,
+        result_scalar_kind: |storage_operations_lowering|::SCALAR_U32,
         place: 500u64,
         has_param_or_join: false,
         param_type: 0u64,
         param_access: 0u8,
         backing_access_ok: true,
-        backing_access: |usc|::ACCESS_SHARED_BORROW,
+        backing_access: |unit_stores_and_case|::ACCESS_SHARED_BORROW,
         field_declared: true,
         field_is_atomic: false,
-        field_scalar_kind: |sol|::SCALAR_U32,
+        field_scalar_kind: |storage_operations_lowering|::SCALAR_U32,
         storage_path_ok: true,
         has_trailing_case: false,
         trailing_case_id: 0u64
     };
-    let sfr_ok: |sol|::StorageLoweringOut = |sol|::lower_structural_scalar_field_read(@mutable counts, @homes[..], @views[..], @refs[..], sfr_spec);
-    require_true(sfr_ok.err == |sol|::SOL_OK && sfr_ok.through_reference && sfr_ok.selected_type == 501u64);
+    let sfr_ok: |storage_operations_lowering|::StorageLoweringOut = |storage_operations_lowering|::lower_structural_scalar_field_read(
+        @mutable counts,
+        @homes[..],
+        @views[..],
+        @refs[..],
+        sfr_spec
+    );
+    require_true(sfr_ok.err == |storage_operations_lowering|::SOL_OK && sfr_ok.through_reference && sfr_ok.selected_type == 501u64);
 
-    let copy_spec: |sol|::CopyExtentSpec = |sol|::CopyExtentSpec {
+    let copy_spec: |storage_operations_lowering|::CopyExtentSpec = |storage_operations_lowering|::CopyExtentSpec {
         op_id: 620u64,
         result_place: 700u64,
         result_type: 500u64,
-        result_multiplicity: |usc|::MULT_AFFINE,
+        result_multiplicity: |unit_stores_and_case|::MULT_AFFINE,
         result_has_claims: false,
         result_quals_empty: true,
         result_proj_quals_empty: true,
         result_layout: rec_layout,
         source_place: 500u64,
-        copy_path_kind: |sol|::COPY_PATH_ORDINARY,
+        copy_path_kind: |storage_operations_lowering|::COPY_PATH_ORDINARY,
         path_empty: false,
         endpoint_type: 500u64,
-        endpoint_shape: sh8,
+        endpoint_shape: value_shape_key_8,
         byte_offset: 0u64,
         indices_ok: true,
         has_package_storage_type: false,
@@ -1823,13 +2078,13 @@ public machine test_unbounded_storage_operations_lowering()
         parent_is_u8_fixed_array: false,
         array_literal_len: 0u64,
         byte_carrier_scalar_size: 0u64,
-        byte_carrier_result_shape: sh8,
+        byte_carrier_result_shape: value_shape_key_8,
         quotient_licensed: false,
         shared_descriptor_copy_ok: false
     };
-    mutable move_hdr: |sol|::MoveStructuralFieldHeader = |sol|::MoveStructuralFieldHeader {
+    mutable move_header: |storage_operations_lowering|::MoveStructuralFieldHeader = |storage_operations_lowering|::MoveStructuralFieldHeader {
         referent_carrier_type: 500u64,
-        source: store_hdr.destination,
+        source: store_header.destination,
         copy_spec: copy_spec,
         selects_child: false,
         referent_proj_ok: true,
@@ -1837,21 +2092,28 @@ public machine test_unbounded_storage_operations_lowering()
         descriptors_ok: true,
         subtree_leaves_ok: true
     };
-    let move_ok: |sol|::StorageLoweringOut = |sol|::lower_move_structural_field(
+    let move_ok: |storage_operations_lowering|::StorageLoweringOut = |storage_operations_lowering|::lower_move_structural_field(
         @mutable counts,
         @mutable homes[..],
         @refs[..],
-        @move_hdr,
+        @move_header,
         @store_path[..],
         @origins[..]
     );
-    require_true(move_ok.err == |sol|::SOL_OK && counts.home_count == 22u64);
+    require_true(move_ok.err == |storage_operations_lowering|::SOL_OK && counts.home_count == 22u64);
     // Negative twin: moving into place 500 (which has active ref[19]) fails closed.
-    move_hdr.copy_spec.result_place = 500u64;
-    require_true(|sol|::lower_move_structural_field(@mutable counts, @mutable homes[..], @refs[..], @move_hdr, @store_path[..], @origins[..]).err == |sol|::SOL_ERR_UNSUPPORTED_CONTROL_FLOW);
+    move_header.copy_spec.result_place = 500u64;
+    require_true(|storage_operations_lowering|::lower_move_structural_field(
+        @mutable counts,
+        @mutable homes[..],
+        @refs[..],
+        @move_header,
+        @store_path[..],
+        @origins[..]
+    ).err == |storage_operations_lowering|::SOL_ERR_UNSUPPORTED_CONTROL_FLOW);
 
     machine init_deep_segs(
-        array: @mutable [|sol|::PathSegment],
+        array: @mutable [|storage_operations_lowering|::PathSegment],
         index: u64
     )
         requires array.length == 12u64 && index <= 12u64
@@ -1860,17 +2122,17 @@ public machine test_unbounded_storage_operations_lowering()
         match index < 12u64 {
             false -> {},
             true -> {
-                array[index] = |sol|::PathSegment { kind: |sol|::SEG_FIELD, id: index };
+                array[index] = |storage_operations_lowering|::PathSegment { kind: |storage_operations_lowering|::SEG_FIELD, id: index };
                 init_deep_segs(array, index + 1u64)
             }
         };
     }
 
     machine establish_20_descriptor_locals(
-        count: @mutable |sol|::LiveStorageCounts,
-        hm: @mutable [|sol|::HomeRequirement],
-        vw: @mutable [|sol|::LiveViewEntry],
-        layout: |sol|::HomeLayoutSpec,
+        count: @mutable |storage_operations_lowering|::LiveStorageCounts,
+        hm: @mutable [|storage_operations_lowering|::HomeRequirement],
+        vw: @mutable [|storage_operations_lowering|::LiveViewEntry],
+        layout: |storage_operations_lowering|::HomeLayoutSpec,
         index: u64
     ) -> bool8
         requires index <= 20u64
@@ -1879,20 +2141,20 @@ public machine test_unbounded_storage_operations_lowering()
         let outcome: bool8 = match index < 20u64 {
             false -> true,
             true -> {
-                let out: |sol|::StorageLoweringOut = |sol|::lower_establish_structural_local(
+                let output: |storage_operations_lowering|::StorageLoweringOut = |storage_operations_lowering|::lower_establish_structural_local(
                     count,
                     hm,
                     vw,
                     100u64 + index,
                     index,
-                    |usc|::MULT_AFFINE,
+                    |unit_stores_and_case|::MULT_AFFINE,
                     false,
                     true,
                     true,
                     true,
                     layout
                 );
-                match out.err == |sol|::SOL_OK {
+                match output.err == |storage_operations_lowering|::SOL_OK {
                     false -> false,
                     true -> establish_20_descriptor_locals(count, hm, vw, layout, index + 1u64)
                 }
@@ -1902,9 +2164,9 @@ public machine test_unbounded_storage_operations_lowering()
     }
 
     machine establish_20_trivials(
-        count: @mutable |sol|::LiveStorageCounts,
-        hm: @[|sol|::HomeRequirement],
-        tr: @mutable [|sol|::LiveTrivialEntry],
+        count: @mutable |storage_operations_lowering|::LiveStorageCounts,
+        hm: @[|storage_operations_lowering|::HomeRequirement],
+        tr: @mutable [|storage_operations_lowering|::LiveTrivialEntry],
         index: u64
     ) -> bool8
         requires index <= 20u64
@@ -1913,7 +2175,7 @@ public machine test_unbounded_storage_operations_lowering()
         let outcome: bool8 = match index < 20u64 {
             false -> true,
             true -> {
-                let out: |sol|::StorageLoweringOut = |sol|::lower_establish_trivial_affine_local(
+                let output: |storage_operations_lowering|::StorageLoweringOut = |storage_operations_lowering|::lower_establish_trivial_affine_local(
                     count,
                     hm,
                     tr,
@@ -1923,7 +2185,7 @@ public machine test_unbounded_storage_operations_lowering()
                     true,
                     true
                 );
-                match out.err == |sol|::SOL_OK {
+                match output.err == |storage_operations_lowering|::SOL_OK {
                     false -> false,
                     true -> establish_20_trivials(count, hm, tr, index + 1u64)
                 }
@@ -1933,7 +2195,7 @@ public machine test_unbounded_storage_operations_lowering()
     }
 
     machine init_20_operands(
-        array: @mutable [|sol|::RecordOperandSpec],
+        array: @mutable [|storage_operations_lowering|::RecordOperandSpec],
         index: u64
     )
         requires array.length == 20u64 && index <= 20u64
@@ -1942,14 +2204,14 @@ public machine test_unbounded_storage_operations_lowering()
         match index < 20u64 {
             false -> {},
             true -> {
-                array[index] = |sol|::RecordOperandSpec {
+                array[index] = |storage_operations_lowering|::RecordOperandSpec {
                     expected_nested_type: 500u64,
                     arg_place: index,
                     arg_path_offset: 0u64,
                     arg_path_len: 0u64,
-                    val_input: |sol|::ValueInputSpec {
+                    val_input: |storage_operations_lowering|::ValueInputSpec {
                         place: index,
-                        access: |usc|::ACCESS_OWNED,
+                        access: |unit_stores_and_case|::ACCESS_OWNED,
                         path_empty: true,
                         has_arrival_param: false,
                         arrival_access: 0u8,
@@ -1960,11 +2222,11 @@ public machine test_unbounded_storage_operations_lowering()
                         projection_ok: true,
                         projected_type: 500u64
                     },
-                    kind: |sol|::OPVAL_STRUCTURAL,
+                    kind: |storage_operations_lowering|::OPVAL_STRUCTURAL,
                     field_scalar_kind: 0u8,
                     source_scalar_kind: 0u8,
-                    field_category: |sol|::FIELD_CAT_STRUCTURAL,
-                    arg_access: |usc|::ACCESS_OWNED,
+                    field_category: |storage_operations_lowering|::FIELD_CAT_STRUCTURAL,
+                    arg_access: |unit_stores_and_case|::ACCESS_OWNED,
                     field_id_matches: true,
                     field_is_erased: false,
                     field_requires_evidence: false,
@@ -1979,7 +2241,7 @@ public machine test_unbounded_storage_operations_lowering()
     }
 
     machine init_20_origins(
-        array: @mutable [|sol|::WindowOriginSpec],
+        array: @mutable [|storage_operations_lowering|::WindowOriginSpec],
         index: u64
     )
         requires array.length == 20u64 && index <= 20u64
@@ -1988,7 +2250,7 @@ public machine test_unbounded_storage_operations_lowering()
         match index < 20u64 {
             false -> {},
             true -> {
-                array[index] = |sol|::WindowOriginSpec {
+                array[index] = |storage_operations_lowering|::WindowOriginSpec {
                     is_native_address: false,
                     omega_root_place: 1000u64 + index,
                     omega_origin_admitted: true,
@@ -2000,8 +2262,8 @@ public machine test_unbounded_storage_operations_lowering()
     }
 
     machine copy_12_segs(
-        source: @[|sol|::PathSegment],
-        destination: @mutable [|sol|::PathSegment],
+        source: @[|storage_operations_lowering|::PathSegment],
+        destination: @mutable [|storage_operations_lowering|::PathSegment],
         inner_index: u64
     )
         requires source.length == 12u64 && destination.length == 12u64 && inner_index <= 12u64
@@ -2017,36 +2279,36 @@ public machine test_unbounded_storage_operations_lowering()
     }
 
     machine init_20_flat_refs(
-        rf: @mutable [|sol|::LiveRefEntry],
-        segs: @mutable [|sol|::PathSegment],
-        tmpl: @[|sol|::PathSegment],
+        rf: @mutable [|storage_operations_lowering|::LiveRefEntry],
+        segments: @mutable [|storage_operations_lowering|::PathSegment],
+        tmpl: @[|storage_operations_lowering|::PathSegment],
         index: u64
     )
-        requires rf.length == 20u64 && segs.length == 240u64 && tmpl.length == 12u64 && index <= 20u64
+        requires rf.length == 20u64 && segments.length == 240u64 && tmpl.length == 12u64 && index <= 20u64
         terminates by 20u64 - index
     {
         match index < 20u64 {
             false -> {},
             true -> {
                 let offset: u64 = index * 12u64;
-                copy_12_segs(tmpl, @mutable segs[offset..offset + 12u64], 0u64);
-                rf[index] = |sol|::LiveRefEntry {
+                copy_12_segs(tmpl, @mutable segments[offset..offset + 12u64], 0u64);
+                rf[index] = |storage_operations_lowering|::LiveRefEntry {
                     carrier_place: 800u64,
                     path_offset: offset,
                     path_len: 12u64,
                     carrier_type: 500u64,
                     referent_type: 501u64,
-                    referent_access: |usc|::ACCESS_SHARED_BORROW,
+                    referent_access: |unit_stores_and_case|::ACCESS_SHARED_BORROW,
                     active: true
                 };
-                init_20_flat_refs(rf, segs, tmpl, index + 1u64)
+                init_20_flat_refs(rf, segments, tmpl, index + 1u64)
             }
         };
     }
 }
 
 machine fill_descending_origins(
-    destination: @mutable [|usc|::BorrowedOrigin],
+    destination: @mutable [|unit_stores_and_case|::BorrowedOrigin],
     start_root: u64,
     index: u64
 )
@@ -2058,17 +2320,17 @@ machine fill_descending_origins(
         true -> {
             let root: u64 = start_root + (19u64 - index);
             let accumulator: u8 = match (index % 2u64) == 0u64 {
-                true -> |usc|::ACCESS_MUTABLE_BORROW,
-                false -> |usc|::ACCESS_SHARED_BORROW
+                true -> |unit_stores_and_case|::ACCESS_MUTABLE_BORROW,
+                false -> |unit_stores_and_case|::ACCESS_SHARED_BORROW
             };
-            destination[index] = |usc|::BorrowedOrigin { root_id: root, access: accumulator };
+            destination[index] = |unit_stores_and_case|::BorrowedOrigin { root_id: root, access: accumulator };
             fill_descending_origins(destination, start_root, index + 1u64)
         }
     };
 }
 
 machine check_strictly_ascending_origins(
-    array: @[|usc|::BorrowedOrigin],
+    array: @[|unit_stores_and_case|::BorrowedOrigin],
     count: u64,
     index: u64
 ) -> bool8
@@ -2082,8 +2344,8 @@ machine check_strictly_ascending_origins(
             match next < count {
                 false -> true,
                 true -> {
-                    let left: |usc|::BorrowedOrigin = array[index];
-                    let right: |usc|::BorrowedOrigin = array[next];
+                    let left: |unit_stores_and_case|::BorrowedOrigin = array[index];
+                    let right: |unit_stores_and_case|::BorrowedOrigin = array[next];
                     let lt: bool8 = left.root_id < right.root_id || (left.root_id == right.root_id && left.access < right.access);
                     match lt {
                         false -> false,
@@ -2103,33 +2365,33 @@ public machine test_borrowed_arrivals_heapsort_and_steady_state_merge()
 {
     // 1. Merge 20 + 20 descending origins (> 24 heapsort threshold) with 4 overlapping roots:
     //    produces 36 strictly sorted unique origins via heapsort.
-    mutable left_src: [|usc|::BorrowedOrigin; 20];
-    mutable right_src: [|usc|::BorrowedOrigin; 20];
-    fill_descending_origins(@mutable left_src[..], 10u64, 0u64);
-    fill_descending_origins(@mutable right_src[..], 26u64, 0u64);
+    mutable left_source: [|unit_stores_and_case|::BorrowedOrigin; 20];
+    mutable right_source: [|unit_stores_and_case|::BorrowedOrigin; 20];
+    fill_descending_origins(@mutable left_source[..], 10u64, 0u64);
+    fill_descending_origins(@mutable right_source[..], 26u64, 0u64);
 
-    mutable left_slots: [|usc|::BorrowedArrivalSlot; 2] = [
-        |usc|::BorrowedArrivalSlot {
+    mutable left_slots: [|unit_stores_and_case|::BorrowedArrivalSlot; 2] = [
+        |unit_stores_and_case|::BorrowedArrivalSlot {
             place: 1u64,
             source_start: 0u64,
             source_count: 20u64,
             has_sources: true
         },
-        |usc|::BorrowedArrivalSlot {
+        |unit_stores_and_case|::BorrowedArrivalSlot {
             place: 2u64,
             source_start: 0u64,
             source_count: 0u64,
             has_sources: false
         }
     ];
-    let right_slots: [|usc|::BorrowedArrivalSlot; 2] = [
-        |usc|::BorrowedArrivalSlot {
+    let right_slots: [|unit_stores_and_case|::BorrowedArrivalSlot; 2] = [
+        |unit_stores_and_case|::BorrowedArrivalSlot {
             place: 1u64,
             source_start: 0u64,
             source_count: 20u64,
             has_sources: true
         },
-        |usc|::BorrowedArrivalSlot {
+        |unit_stores_and_case|::BorrowedArrivalSlot {
             place: 2u64,
             source_start: 0u64,
             source_count: 20u64,
@@ -2137,40 +2399,40 @@ public machine test_borrowed_arrivals_heapsort_and_steady_state_merge()
         }
     ];
 
-    mutable out_slots: [|usc|::BorrowedArrivalSlot; 2];
-    mutable out_src: [|usc|::BorrowedOrigin; 40];
-    let outcome: |usc|::ArrivalMergeResult = |usc|::merge_borrowed_arrivals(
+    mutable output_slots: [|unit_stores_and_case|::BorrowedArrivalSlot; 2];
+    mutable output_source: [|unit_stores_and_case|::BorrowedOrigin; 40];
+    let outcome: |unit_stores_and_case|::ArrivalMergeResult = |unit_stores_and_case|::merge_borrowed_arrivals(
         @left_slots[..],
-        @left_src[..],
+        @left_source[..],
         @right_slots[..],
-        @right_src[..],
-        @mutable out_slots[..],
-        @mutable out_src[..]
+        @right_source[..],
+        @mutable output_slots[..],
+        @mutable output_source[..]
     );
     // Overlapping roots 26..29 have matching (root_id, access) since 26 - 10 = 16 (even parity shift) -> 4 duplicates removed, 36 unique.
     require_true(outcome.ok && outcome.merged && outcome.merged_source_count == 36u64);
-    require_true(out_slots[0u64].has_sources && out_slots[0u64].source_count == 36u64 && !out_slots[1u64].has_sources);
-    require_true(check_strictly_ascending_origins(@out_src[..], 36u64, 0u64));
-    require_true(out_src[0u64].root_id == 10u64 && out_src[35u64].root_id == 45u64);
+    require_true(output_slots[0u64].has_sources && output_slots[0u64].source_count == 36u64 && !output_slots[1u64].has_sources);
+    require_true(check_strictly_ascending_origins(@output_source[..], 36u64, 0u64));
+    require_true(output_source[0u64].root_id == 10u64 && output_source[35u64].root_id == 45u64);
 
     // A subset contributes nothing even when backed by different storage.
-    let unchanged: |usc|::ArrivalMergeResult = |usc|::merge_borrowed_arrivals(
-        @out_slots[..],
-        @out_src[..],
+    let unchanged: |unit_stores_and_case|::ArrivalMergeResult = |unit_stores_and_case|::merge_borrowed_arrivals(
+        @output_slots[..],
+        @output_source[..],
         @right_slots[..],
-        @right_src[..],
+        @right_source[..],
         @mutable left_slots[..0u64],
-        @mutable left_src[..0u64]
+        @mutable left_source[..0u64]
     );
     require_true(unchanged.ok && !unchanged.merged);
-    let clearing: [|usc|::BorrowedArrivalSlot; 1] = [|usc|::BorrowedArrivalSlot { place: 1u64, has_sources: false,.. }];
-    let cleared: |usc|::ArrivalMergeResult = |usc|::merge_borrowed_arrivals(
-        @out_slots[..],
-        @out_src[..],
+    let clearing: [|unit_stores_and_case|::BorrowedArrivalSlot; 1] = [|unit_stores_and_case|::BorrowedArrivalSlot { place: 1u64, has_sources: false,.. }];
+    let cleared: |unit_stores_and_case|::ArrivalMergeResult = |unit_stores_and_case|::merge_borrowed_arrivals(
+        @output_slots[..],
+        @output_source[..],
         @clearing[..],
-        @right_src[..],
+        @right_source[..],
         @mutable left_slots[..],
-        @mutable left_src[..]
+        @mutable left_source[..]
     );
     require_true(cleared.ok && cleared.merged && cleared.merged_source_count == 0u64);
     require_true(!left_slots[0u64].has_sources && !left_slots[1u64].has_sources);
@@ -2181,8 +2443,8 @@ public machine test_select_copy_extent_uses_formal_shape()
     crashes? Trap
     reaches none
 {
-    require_true(|sol|::select_copy_extent_uses_formal_shape(true, true));
-    require_true(!|sol|::select_copy_extent_uses_formal_shape(false, true));
-    require_true(!|sol|::select_copy_extent_uses_formal_shape(true, false));
-    require_true(!|sol|::select_copy_extent_uses_formal_shape(false, false));
+    require_true(|storage_operations_lowering|::select_copy_extent_uses_formal_shape(true, true));
+    require_true(!|storage_operations_lowering|::select_copy_extent_uses_formal_shape(false, true));
+    require_true(!|storage_operations_lowering|::select_copy_extent_uses_formal_shape(true, false));
+    require_true(!|storage_operations_lowering|::select_copy_extent_uses_formal_shape(false, false));
 }

@@ -8,11 +8,11 @@ fn root(id: u64) -> DescriptorLocation {
 }
 
 fn field(id: u64, f: u64) -> DescriptorLocation {
-    let mut loc = root(id);
-    loc.path.push(DescriptorPathSegment::Field(
+    let mut location = root(id);
+    location.path.push(DescriptorPathSegment::Field(
         StructuralFieldId::new(f).unwrap(),
     ));
-    loc
+    location
 }
 
 fn blocks<Value>(map: &LocationMap<Value>) -> &[Arc<[ValueId]>] {
@@ -414,8 +414,8 @@ fn extend_sorted_matches_sequential_insert_and_preserves_history() {
         (field(9, 2), 92),
     ];
     let mut expected = saved.clone();
-    for (loc, val) in &updates {
-        expected.insert(loc.clone(), *val);
+    for (location, value) in &updates {
+        expected.insert(location.clone(), *value);
     }
     base.extend(updates);
     assert_eq!(base, expected);
@@ -425,9 +425,9 @@ fn extend_sorted_matches_sequential_insert_and_preserves_history() {
 #[test]
 fn replace_subtrees_sorted_matches_sequential_replace_subtree() {
     let indexed = |r: u64, f: u64, idx: u64| {
-        let mut loc = field(r, f);
-        loc.path.push(DescriptorPathSegment::FixedIndex(idx));
-        loc
+        let mut location = field(r, f);
+        location.path.push(DescriptorPathSegment::FixedIndex(idx));
+        location
     };
     let mut base = LocationMap::new();
     for r in [1u64, 5] {
@@ -449,8 +449,8 @@ fn replace_subtrees_sorted_matches_sequential_replace_subtree() {
         (field(9, 1), 991),
     ];
     let mut expected = saved.clone();
-    for (loc, val) in &replacements {
-        expected.replace_subtree(loc.clone(), *val);
+    for (location, value) in &replacements {
+        expected.replace_subtree(location.clone(), *value);
     }
     base.replace_subtrees_sorted(replacements);
     assert_eq!(base, expected);
@@ -475,29 +475,29 @@ fn retain_for_roots_matches_retain_and_preserves_untouched_roots() {
     let saved = map.clone();
     let target_roots = [PlaceId::new(2).unwrap(), PlaceId::new(9).unwrap()];
     let mut expected = saved.clone();
-    expected.retain(|loc, val| !target_roots.contains(&loc.root) || *val % 2 == 0);
-    map.retain_for_roots(&target_roots, |_, val| *val % 2 == 0);
+    expected.retain(|location, value| !target_roots.contains(&location.root) || *value % 2 == 0);
+    map.retain_for_roots(&target_roots, |_, value| *value % 2 == 0);
     assert_eq!(map, expected);
     assert_eq!(map.get(&root(5)), saved.get(&root(5)));
 
-    let p1 = PlaceId::new(1).unwrap();
-    let p2 = PlaceId::new(2).unwrap();
-    let p3 = PlaceId::new(3).unwrap();
+    let place_1 = PlaceId::new(1).unwrap();
+    let place_2 = PlaceId::new(2).unwrap();
+    let place_3 = PlaceId::new(3).unwrap();
     let large_projected: Vec<_> = (1..=200u64).map(|f| (field(2, f), f)).collect();
     let mut chunked = LocationMap::from_iter(
         [
-            (DescriptorLocation::whole(p1), 10),
-            (DescriptorLocation::whole(p2), 20),
-            (DescriptorLocation::whole(p3), 30),
+            (DescriptorLocation::whole(place_1), 10),
+            (DescriptorLocation::whole(place_2), 20),
+            (DescriptorLocation::whole(place_3), 30),
         ]
         .into_iter()
         .chain(large_projected),
     );
-    assert_eq!(chunked.rows_for_root(p2).count(), 201);
+    assert_eq!(chunked.rows_for_root(place_2).count(), 201);
     let chunked_saved = chunked.clone();
     let mut chunked_expected = chunked_saved.clone();
-    chunked_expected.retain(|loc, val| loc.root != p1 || *val % 2 != 0);
-    chunked.retain_for_roots(&[p1], |_, val| *val % 2 != 0);
+    chunked_expected.retain(|location, value| location.root != place_1 || *value % 2 != 0);
+    chunked.retain_for_roots(&[place_1], |_, value| *value % 2 != 0);
     assert_eq!(chunked, chunked_expected);
     assert!(Arc::ptr_eq(
         &blocks(&chunked)[1],
@@ -512,15 +512,15 @@ fn chunked_large_aggregate_isolates_neighbor_and_single_slot_writes() {
         value: v,
         copies: Arc::clone(&copies),
     };
-    let p1 = PlaceId::new(1).unwrap();
-    let p2 = PlaceId::new(2).unwrap();
-    let p3 = PlaceId::new(3).unwrap();
+    let place_1 = PlaceId::new(1).unwrap();
+    let place_2 = PlaceId::new(2).unwrap();
+    let place_3 = PlaceId::new(3).unwrap();
     let large_projected: Vec<_> = (1..=200u64).map(|f| (field(2, f), make(f))).collect();
     let before = LocationMap::from_iter(
         [
-            (DescriptorLocation::whole(p1), make(10)),
-            (DescriptorLocation::whole(p2), make(20)),
-            (DescriptorLocation::whole(p3), make(30)),
+            (DescriptorLocation::whole(place_1), make(10)),
+            (DescriptorLocation::whole(place_2), make(20)),
+            (DescriptorLocation::whole(place_3), make(30)),
         ]
         .into_iter()
         .chain(large_projected),
@@ -530,7 +530,7 @@ fn chunked_large_aggregate_isolates_neighbor_and_single_slot_writes() {
     let mut after_neighbor = before.clone();
     after_neighbor.insert(root(1), make(11));
     assert_eq!(copies.load(Ordering::Relaxed), 0);
-    assert_eq!(after_neighbor.get_whole(p1).unwrap().value, 11);
+    assert_eq!(after_neighbor.get_whole(place_1).unwrap().value, 11);
     assert_eq!(after_neighbor.get(&field(2, 150)).unwrap().value, 150);
 
     copies.store(0, Ordering::Relaxed);
@@ -549,11 +549,11 @@ fn chunked_large_aggregate_isolates_neighbor_and_single_slot_writes() {
 
     // `projected_rows`, `projected_rows_starting_with`, and `descendants`
     // traverse chunk boundaries in order.
-    assert_eq!(before.projected_rows(p2).count(), 200);
+    assert_eq!(before.projected_rows(place_2).count(), 200);
     assert_eq!(
         before
             .projected_rows_starting_with(
-                p2,
+                place_2,
                 Some(DescriptorPathSegment::Field(
                     StructuralFieldId::new(123).unwrap()
                 ))
@@ -562,7 +562,7 @@ fn chunked_large_aggregate_isolates_neighbor_and_single_slot_writes() {
         1
     );
     assert_eq!(before.descendants(root(2)).count(), 201);
-    assert_eq!(before.projected_rows(p1).count(), 0);
+    assert_eq!(before.projected_rows(place_1).count(), 0);
 }
 
 #[test]
@@ -613,9 +613,9 @@ fn subtree_coverage_crosses_chunks_and_expires_at_siblings_and_new_roots() {
 #[test]
 fn chunked_replace_subtree_and_batch_ops_agree_with_reference_map() {
     let indexed = |r: u64, f: u64, idx: u64| {
-        let mut loc = field(r, f);
-        loc.path.push(DescriptorPathSegment::FixedIndex(idx));
-        loc
+        let mut location = field(r, f);
+        location.path.push(DescriptorPathSegment::FixedIndex(idx));
+        location
     };
     let mut map = LocationMap::new();
     let mut reference = std::collections::BTreeMap::new();
@@ -739,10 +739,10 @@ fn chunked_batch_extend_and_replace_match_oracle_for_unique_and_shared_pages() {
     let mut oracle = std::collections::BTreeMap::new();
     for f in 1..=8u64 {
         for idx in 0..24u64 {
-            let loc = indexed(1, f, idx);
-            let val = (f * 100 + idx) as usize;
-            base.insert(loc.clone(), val);
-            oracle.insert(loc, val);
+            let location = indexed(1, f, idx);
+            let value = (f * 100 + idx) as usize;
+            base.insert(location.clone(), value);
+            oracle.insert(location, value);
         }
     }
     for batch in [

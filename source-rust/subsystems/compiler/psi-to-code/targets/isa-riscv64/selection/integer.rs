@@ -9,12 +9,12 @@ use legalized_operations::{
 use semantic_vocabulary::{IeeeFloatFormat, IntegerValue, ScalarBitOperation};
 use target_vocabulary::{SaturatingCarrier, TrappingForm, TrappingOperation};
 
-const fn signed(ty: ClosedScalarType) -> bool {
-    matches!(ty, ClosedScalarType::Integer(integer) if matches!(integer.sign(), IntegerSign::Signed))
+const fn signed(value_type: ClosedScalarType) -> bool {
+    matches!(value_type, ClosedScalarType::Integer(integer) if matches!(integer.sign(), IntegerSign::Signed))
 }
 
-fn needs_narrow_normalization(ty: ClosedScalarType) -> bool {
-    matches!(ty, ClosedScalarType::Integer(integer) if integer.bits() < 64)
+fn needs_narrow_normalization(value_type: ClosedScalarType) -> bool {
+    matches!(value_type, ClosedScalarType::Integer(integer) if integer.bits() < 64)
 }
 
 const fn integer_alu_op(operator: Operator, is_signed: bool) -> Alu {
@@ -86,14 +86,18 @@ impl Selector<'_> {
         &mut self,
         destination: Register,
         source: Register,
-        ty: ClosedScalarType,
+        value_type: ClosedScalarType,
     ) {
-        if let ClosedScalarType::Integer(integer) = ty
+        if let ClosedScalarType::Integer(integer) = value_type
             && integer.bits() < 64
         {
             let shift = 64 - integer.bits() as u8;
             self.unary(Operation::ShiftLeft(shift), TEMP, source);
-            self.unary(Operation::ShiftRight(shift, signed(ty)), destination, TEMP);
+            self.unary(
+                Operation::ShiftRight(shift, signed(value_type)),
+                destination,
+                TEMP,
+            );
         } else {
             self.copy(destination, source);
         }
@@ -104,9 +108,9 @@ impl Selector<'_> {
         kind: &Kind,
         result: LegalizedValueDefinition,
     ) -> Result<(), String> {
-        let ty = result.scalar_type;
+        let value_type = result.scalar_type;
         let destination = Value(result.value);
-        let is_signed = signed(ty);
+        let is_signed = signed(value_type);
         let (operator, left, right) = match kind {
             Kind::Constant(value) => {
                 let bits = match *value {
@@ -114,7 +118,7 @@ impl Selector<'_> {
                     IntegerValue::Unsigned(value) => u64::try_from(value).map(|value| value as i64),
                 }
                 .map_err(|_| "linux_riscv64 constant exceeds XLEN")?;
-                match ty {
+                match value_type {
                     ClosedScalarType::IeeeFloat(format) => {
                         self.float_constant(destination, format, bits);
                     }
@@ -129,23 +133,23 @@ impl Selector<'_> {
                 return Ok(());
             }
             Kind::BitwiseNot { operand } => {
-                if needs_narrow_normalization(ty) {
+                if needs_narrow_normalization(value_type) {
                     self.unary(Operation::XorImmediate(-1), TEMP, Value(*operand));
-                    self.normalize(destination, TEMP, ty);
+                    self.normalize(destination, TEMP, value_type);
                 } else {
                     self.unary(Operation::XorImmediate(-1), destination, Value(*operand));
                 }
                 return Ok(());
             }
             Kind::IntegerWiden { operand, .. } | Kind::IntegerExactCast { operand, .. } => {
-                self.normalize(destination, Value(*operand), ty);
+                self.normalize(destination, Value(*operand), value_type);
                 return Ok(());
             }
             Kind::ScalarRepresentationView {
                 operand,
                 source_type,
             } => {
-                match (*source_type, ty) {
+                match (*source_type, value_type) {
                     (
                         ClosedScalarType::IeeeFloat(src_fmt),
                         ClosedScalarType::IeeeFloat(dst_fmt),
@@ -163,9 +167,9 @@ impl Selector<'_> {
                             IeeeFloatFormat::Binary32 => FloatMoveOp::IntFromSingle,
                             IeeeFloatFormat::Binary64 => FloatMoveOp::IntFromDouble,
                         };
-                        if needs_narrow_normalization(ty) {
+                        if needs_narrow_normalization(value_type) {
                             self.unary(Operation::FloatMove(move_op), TEMP, Value(*operand));
-                            self.normalize(destination, TEMP, ty);
+                            self.normalize(destination, TEMP, value_type);
                         } else {
                             self.unary(Operation::FloatMove(move_op), destination, Value(*operand));
                         }
@@ -178,7 +182,7 @@ impl Selector<'_> {
                         self.unary(Operation::FloatMove(move_op), destination, Value(*operand));
                     }
                     _ => {
-                        self.normalize(destination, Value(*operand), ty);
+                        self.normalize(destination, Value(*operand), value_type);
                     }
                 }
                 return Ok(());
@@ -204,7 +208,13 @@ impl Selector<'_> {
                 left,
                 right,
             } => {
-                self.saturating_binary(destination, ty, *operator, Value(*left), Value(*right))?;
+                self.saturating_binary(
+                    destination,
+                    value_type,
+                    *operator,
+                    Value(*left),
+                    Value(*right),
+                )?;
                 return Ok(());
             }
             Kind::TrappingBinary { form, left, right } => {
@@ -220,7 +230,7 @@ impl Selector<'_> {
                 return Ok(());
             }
             Kind::BitOp { operation, operand } => {
-                self.bit_op(destination, ty, *operation, Value(*operand))?;
+                self.bit_op(destination, value_type, *operation, Value(*operand))?;
                 return Ok(());
             }
             Kind::ExactBinary {
@@ -245,7 +255,7 @@ impl Selector<'_> {
             | Kind::ExactShiftRight { value, count, .. }
             | Kind::WrappingShiftLeft { value, count }
             | Kind::WrappingShiftRight { value, count } => {
-                let ClosedScalarType::Integer(integer) = ty else {
+                let ClosedScalarType::Integer(integer) = value_type else {
                     return Err("RISC-V shift requires an integer".into());
                 };
                 let shift = shift_alu_op(
@@ -269,9 +279,9 @@ impl Selector<'_> {
                         SECOND,
                         Value(*count),
                     );
-                    if needs_narrow_normalization(ty) {
+                    if needs_narrow_normalization(value_type) {
                         self.emit(Operation::Binary(shift), TEMP, Value(*value), SECOND);
-                        self.normalize(destination, TEMP, ty);
+                        self.normalize(destination, TEMP, value_type);
                     } else {
                         self.emit(Operation::Binary(shift), destination, Value(*value), SECOND);
                     }
@@ -368,14 +378,14 @@ impl Selector<'_> {
                 ));
             }
         };
-        if needs_narrow_normalization(ty) {
+        if needs_narrow_normalization(value_type) {
             self.emit(
                 Operation::Binary(operator),
                 TEMP,
                 Value(*left),
                 Value(*right),
             );
-            self.normalize(destination, TEMP, ty);
+            self.normalize(destination, TEMP, value_type);
         } else {
             self.emit(
                 Operation::Binary(operator),
@@ -390,12 +400,12 @@ impl Selector<'_> {
     fn saturating_binary(
         &mut self,
         destination: Register,
-        ty: ClosedScalarType,
+        value_type: ClosedScalarType,
         operator: SaturatingOp,
         left: Register,
         right: Register,
     ) -> Result<(), String> {
-        let ClosedScalarType::Integer(integer) = ty else {
+        let ClosedScalarType::Integer(integer) = value_type else {
             return Err("RISC-V saturating op requires integer carrier".into());
         };
         let carrier = SaturatingCarrier::from_integer(integer.into())
@@ -525,12 +535,12 @@ impl Selector<'_> {
                     self.simple(Operation::Jump(done));
                     self.simple(Operation::Label(normal));
                     self.emit(Operation::Binary(Alu::Div), TEMP, left, right);
-                    self.normalize(THIRD, TEMP, ty);
+                    self.normalize(THIRD, TEMP, value_type);
                     self.simple(Operation::Label(done));
                     self.copy(destination, THIRD);
-                } else if needs_narrow_normalization(ty) {
+                } else if needs_narrow_normalization(value_type) {
                     self.emit(Operation::Binary(Alu::Divu), TEMP, left, right);
-                    self.normalize(destination, TEMP, ty);
+                    self.normalize(destination, TEMP, value_type);
                 } else {
                     self.emit(Operation::Binary(Alu::Divu), destination, left, right);
                 }
@@ -558,12 +568,12 @@ impl Selector<'_> {
                     self.simple(Operation::Jump(done));
                     self.simple(Operation::Label(normal));
                     self.emit(Operation::Binary(Alu::Rem), TEMP, left, right);
-                    self.normalize(THIRD, TEMP, ty);
+                    self.normalize(THIRD, TEMP, value_type);
                     self.simple(Operation::Label(done));
                     self.copy(destination, THIRD);
-                } else if needs_narrow_normalization(ty) {
+                } else if needs_narrow_normalization(value_type) {
                     self.emit(Operation::Binary(Alu::Remu), TEMP, left, right);
-                    self.normalize(destination, TEMP, ty);
+                    self.normalize(destination, TEMP, value_type);
                 } else {
                     self.emit(Operation::Binary(Alu::Remu), destination, left, right);
                 }
@@ -572,11 +582,17 @@ impl Selector<'_> {
         Ok(())
     }
 
-    fn clamp_narrow(&mut self, value: Register, is_signed: bool, min_val: i64, max_val: i64) {
+    fn clamp_narrow(
+        &mut self,
+        value: Register,
+        is_signed: bool,
+        minimum_value: i64,
+        maximum_value: i64,
+    ) {
         if is_signed {
             let check_max = self.label();
             let done = self.label();
-            self.constant(SECOND, min_val);
+            self.constant(SECOND, minimum_value);
             self.emit(
                 Operation::Branch(Condition::GreaterEqual, check_max),
                 NONE,
@@ -586,7 +602,7 @@ impl Selector<'_> {
             self.copy(value, SECOND);
             self.simple(Operation::Jump(done));
             self.simple(Operation::Label(check_max));
-            self.constant(SECOND, max_val);
+            self.constant(SECOND, maximum_value);
             self.emit(
                 Operation::Branch(Condition::GreaterEqual, done),
                 NONE,
@@ -608,7 +624,7 @@ impl Selector<'_> {
             self.constant(value, 0);
             self.simple(Operation::Jump(done));
             self.simple(Operation::Label(non_neg));
-            self.constant(SECOND, max_val);
+            self.constant(SECOND, maximum_value);
             self.emit(
                 Operation::Branch(Condition::GreaterEqualUnsigned, done),
                 NONE,
@@ -847,11 +863,11 @@ impl Selector<'_> {
     fn bit_op(
         &mut self,
         destination: Register,
-        ty: ClosedScalarType,
+        value_type: ClosedScalarType,
         operation: ScalarBitOperation,
         operand: Register,
     ) -> Result<(), String> {
-        let ClosedScalarType::Integer(integer) = ty else {
+        let ClosedScalarType::Integer(integer) = value_type else {
             return Err("RISC-V BitOp requires integer carrier".into());
         };
         let bits = integer.bits();
@@ -975,7 +991,7 @@ impl Selector<'_> {
                         self.unary(Operation::ShiftRight(8, false), TEMP, TEMP);
                     }
                 }
-                self.normalize(destination, SECOND, ty);
+                self.normalize(destination, SECOND, value_type);
             }
         }
         Ok(())
@@ -1104,7 +1120,7 @@ mod tests {
         };
         let mut pc = 0usize;
         while pc < code.len() {
-            let inst = code[pc];
+            let instruction = code[pc];
             let mut next_pc = pc + 1;
             let write = |register: Register, value: i64, regs: &mut [i64; 32], v_dst: &mut i64| {
                 match register {
@@ -1116,36 +1132,36 @@ mod tests {
                     }
                 }
             };
-            match inst.operation {
+            match instruction.operation {
                 Operation::Label(_) => {}
                 Operation::Trap => return Err("trap"),
                 Operation::Constant(constant) => {
-                    write(inst.destination, constant, &mut regs, &mut v_dst)
+                    write(instruction.destination, constant, &mut regs, &mut v_dst)
                 }
                 Operation::AddImmediate(imm) => {
-                    let value = read(inst.left, &regs, v_dst).wrapping_add(imm);
-                    write(inst.destination, value, &mut regs, &mut v_dst);
+                    let value = read(instruction.left, &regs, v_dst).wrapping_add(imm);
+                    write(instruction.destination, value, &mut regs, &mut v_dst);
                 }
                 Operation::AndImmediate(imm) => {
-                    let value = read(inst.left, &regs, v_dst) & i64::from(imm);
-                    write(inst.destination, value, &mut regs, &mut v_dst);
+                    let value = read(instruction.left, &regs, v_dst) & i64::from(imm);
+                    write(instruction.destination, value, &mut regs, &mut v_dst);
                 }
                 Operation::ShiftLeft(sh) => {
-                    let value = ((read(inst.left, &regs, v_dst) as u64) << sh) as i64;
-                    write(inst.destination, value, &mut regs, &mut v_dst);
+                    let value = ((read(instruction.left, &regs, v_dst) as u64) << sh) as i64;
+                    write(instruction.destination, value, &mut regs, &mut v_dst);
                 }
                 Operation::ShiftRight(sh, signed) => {
-                    let left = read(inst.left, &regs, v_dst);
+                    let left = read(instruction.left, &regs, v_dst);
                     let value = if signed {
                         left >> sh
                     } else {
                         ((left as u64) >> sh) as i64
                     };
-                    write(inst.destination, value, &mut regs, &mut v_dst);
+                    write(instruction.destination, value, &mut regs, &mut v_dst);
                 }
                 Operation::Branch(cond, label) => {
-                    let left = read(inst.left, &regs, v_dst);
-                    let right = read(inst.right, &regs, v_dst);
+                    let left = read(instruction.left, &regs, v_dst);
+                    let right = read(instruction.right, &regs, v_dst);
                     let take = match cond {
                         Condition::Equal => left == right,
                         Condition::NotEqual => left != right,
@@ -1157,7 +1173,9 @@ mod tests {
                     if take {
                         next_pc = code
                             .iter()
-                            .position(|inst| inst.operation == Operation::Label(label))
+                            .position(|instruction| {
+                                instruction.operation == Operation::Label(label)
+                            })
                             .expect("branch target");
                     }
                 }

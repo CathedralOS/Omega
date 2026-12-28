@@ -289,16 +289,21 @@ fn reference_referent_compatible_enforces_scalar_invariants_directionally() {
     .expect("bounded u32");
 
     let plain = primitive(1, u32_scalar);
-    let mut bounded_decl = primitive(2, u32_scalar);
-    bounded_decl.scalar_restriction = Some(StructuralFieldType::BoundedInteger(
+    let mut bounded_declaration = primitive(2, u32_scalar);
+    bounded_declaration.scalar_restriction = Some(StructuralFieldType::BoundedInteger(
         std::sync::Arc::new(bounded),
     ));
-    let mut requires_decl = primitive(3, u32_scalar);
-    requires_decl.requires.push(Proposition::Truth);
-    let mut linear_decl = primitive(4, u32_scalar);
-    linear_decl.owns_linear_claim = true;
+    let mut requires_declaration = primitive(3, u32_scalar);
+    requires_declaration.requires.push(Proposition::Truth);
+    let mut linear_declaration = primitive(4, u32_scalar);
+    linear_declaration.owns_linear_claim = true;
 
-    let types = vec![plain, bounded_decl, requires_decl, linear_decl];
+    let types = vec![
+        plain,
+        bounded_declaration,
+        requires_declaration,
+        linear_declaration,
+    ];
     let index = crate::descriptors::descriptor_lifetimes::StructuralTypeIndex::new(&types);
 
     // Same type identity always stays compatible.

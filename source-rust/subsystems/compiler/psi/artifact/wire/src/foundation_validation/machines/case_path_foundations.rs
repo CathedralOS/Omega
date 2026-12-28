@@ -225,13 +225,13 @@ mod tests {
 
     fn module() -> TerminalModule {
         let mut module = TerminalModule::declarations();
-        let ty = StructuralTypeId::new(1).unwrap();
+        let structural_type_id = StructuralTypeId::new(1).unwrap();
         module
             .types
             .structural_types
             .push(StructuralTypeDeclaration {
                 declaration_identity: Default::default(),
-                id: ty,
+                id: structural_type_id,
                 identity: TerminalIdentityIndex::ABSENT,
                 quotient_carrier: None,
                 owns_linear_claim: false,
@@ -259,7 +259,7 @@ mod tests {
             .push(StructuralParameterDeclaration {
                 place,
                 position: 0,
-                structural_type: ty,
+                structural_type: structural_type_id,
                 multiplicity: StructuralMultiplicity::Unrestricted,
                 access: StructuralAccess::Owned,
                 qualifications: Vec::new(),

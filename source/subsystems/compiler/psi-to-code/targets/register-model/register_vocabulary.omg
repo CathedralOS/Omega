@@ -368,10 +368,10 @@ public machine sort_dedup_u16(
     {
         match shift_index > 0u64 {
             true -> {
-                let prev: u16 = vals[shift_index - 1u64];
-                match prev > key {
+                let previous: u16 = vals[shift_index - 1u64];
+                match previous > key {
                     true -> {
-                        vals[shift_index] = prev;
+                        vals[shift_index] = previous;
                         sort_shift(vals, key, shift_index - 1u64)
                     },
                     false -> {
@@ -388,19 +388,19 @@ public machine sort_dedup_u16(
     machine sift_down_u16(
         vals: @mutable [u16],
         root: u64,
-        heap_len: u64
+        heap_length: u64
     )
-        requires heap_len <= vals.length && root < heap_len
-        terminates by heap_len - root
+        requires heap_length <= vals.length && root < heap_length
+        terminates by heap_length - root
     {
-        let tail_count: u64 = heap_len - root;
+        let tail_count: u64 = heap_length - root;
         match tail_count > root + 1u64 {
             true -> {
                 let rem_after_left: u64 = tail_count - (root + 1u64);
-                let left: u64 = heap_len - rem_after_left;
+                let left: u64 = heap_length - rem_after_left;
                 let largest: u64 = match rem_after_left > 1u64 {
                     true -> {
-                        let right: u64 = heap_len - (rem_after_left - 1u64);
+                        let right: u64 = heap_length - (rem_after_left - 1u64);
                         match vals[right] > vals[left] {
                             true -> right,
                             false -> left
@@ -408,12 +408,12 @@ public machine sort_dedup_u16(
                     },
                     false -> left
                 };
-                match largest > root && heap_len - largest < heap_len - root && vals[largest] > vals[root] {
+                match largest > root && heap_length - largest < heap_length - root && vals[largest] > vals[root] {
                     true -> {
                         let saved: u16 = vals[root];
                         vals[root] = vals[largest];
                         vals[largest] = saved;
-                        sift_down_u16(vals, largest, heap_len)
+                        sift_down_u16(vals, largest, heap_length)
                     },
                     false -> {}
                 }
@@ -450,9 +450,9 @@ public machine sort_dedup_u16(
         match end > 1u64 {
             true -> {
                 let last: u64 = end - 1u64;
-                let max_val: u16 = vals[0u64];
+                let max_value: u16 = vals[0u64];
                 vals[0u64] = vals[last];
-                vals[last] = max_val;
+                vals[last] = max_value;
                 sift_down_u16(vals, 0u64, last);
                 extract_u16(vals, last)
             },

@@ -1,7 +1,7 @@
 // 1:1 port of `storage/plain_affine/regions/index_relations.rs` (`IndexBounds`
 // closure + comparison) and `storage/plain_affine/transferred_inputs.rs`.
 
-use claims_state_and_bindings.omg as csb;
+use claims_state_and_bindings.omg;
 
 // Atom encoding:
 //   is_literal == true => integer literal `val`
@@ -127,17 +127,17 @@ machine representative_slice_loop(
     eqs: @[AtomPair],
     byte_length: u64,
     current: Atom,
-    rem_edges: u64
+    remaining_edges: u64
 ) -> Atom
     requires byte_length <= eqs.length
-    terminates by rem_edges
+    terminates by remaining_edges
 {
-    let outcome: Atom = match (rem_edges == 0u64) {
+    let outcome: Atom = match (remaining_edges == 0u64) {
         true -> current,
         false -> {
             let hit: u64 = find_eq_next_loop(eqs, byte_length, current, 0u64);
             match (hit < byte_length) {
-                true -> representative_slice_loop(eqs, byte_length, eqs[hit].right, rem_edges - 1u64),
+                true -> representative_slice_loop(eqs, byte_length, eqs[hit].right, remaining_edges - 1u64),
                 false -> current
             }
         }
@@ -355,20 +355,20 @@ machine atoms_strictly_sorted(
 machine atom_heap_sift_down(
     items: @mutable [Atom],
     root_index: u64,
-    heap_len: u64
+    heap_length: u64
 )
-    requires heap_len <= items.length && root_index < heap_len
-    terminates by heap_len - root_index
+    requires heap_length <= items.length && root_index < heap_length
+    terminates by heap_length - root_index
 {
-    let tail_count: u64 = heap_len - root_index;
+    let tail_count: u64 = heap_length - root_index;
     match tail_count > root_index + 1u64 {
         false -> {},
         true -> {
-            let rem_after_left: u64 = tail_count - (root_index + 1u64);
-            let left_child: u64 = heap_len - rem_after_left;
-            let best_child: u64 = match rem_after_left > 1u64 {
+            let remaining_after_left: u64 = tail_count - (root_index + 1u64);
+            let left_child: u64 = heap_length - remaining_after_left;
+            let best_child: u64 = match remaining_after_left > 1u64 {
                 true -> {
-                    let right_child: u64 = heap_len - (rem_after_left - 1u64);
+                    let right_child: u64 = heap_length - (remaining_after_left - 1u64);
                     match atom_cmp(items[left_child], items[right_child]) < 0i64 {
                         true -> right_child,
                         false -> left_child
@@ -376,12 +376,12 @@ machine atom_heap_sift_down(
                 },
                 false -> left_child
             };
-            match best_child > root_index && heap_len - best_child < heap_len - root_index && atom_cmp(items[root_index], items[best_child]) < 0i64 {
+            match best_child > root_index && heap_length - best_child < heap_length - root_index && atom_cmp(items[root_index], items[best_child]) < 0i64 {
                 true -> {
                     let temporary: Atom = items[root_index];
                     items[root_index] = items[best_child];
                     items[best_child] = temporary;
-                    atom_heap_sift_down(items, best_child, heap_len)
+                    atom_heap_sift_down(items, best_child, heap_length)
                 },
                 false -> {}
             }
@@ -409,15 +409,15 @@ machine atom_heap_build(
 
 machine atom_heap_extract(
     items: @mutable [Atom],
-    heap_len: u64
+    heap_length: u64
 )
-    requires heap_len <= items.length
-    terminates by heap_len
+    requires heap_length <= items.length
+    terminates by heap_length
 {
-    match heap_len <= 1u64 {
+    match heap_length <= 1u64 {
         true -> {},
         false -> {
-            let last_index: u64 = heap_len - 1u64;
+            let last_index: u64 = heap_length - 1u64;
             let max_atom: Atom = items[0u64];
             items[0u64] = items[last_index];
             items[last_index] = max_atom;
@@ -578,20 +578,20 @@ machine term_pairs_strictly_sorted(
 machine term_pair_heap_sift_down(
     items: @mutable [TermPair],
     root_index: u64,
-    heap_len: u64
+    heap_length: u64
 )
-    requires heap_len <= items.length && root_index < heap_len
-    terminates by heap_len - root_index
+    requires heap_length <= items.length && root_index < heap_length
+    terminates by heap_length - root_index
 {
-    let tail_count: u64 = heap_len - root_index;
+    let tail_count: u64 = heap_length - root_index;
     match tail_count > root_index + 1u64 {
         false -> {},
         true -> {
-            let rem_after_left: u64 = tail_count - (root_index + 1u64);
-            let left_child: u64 = heap_len - rem_after_left;
-            let best_child: u64 = match rem_after_left > 1u64 {
+            let remaining_after_left: u64 = tail_count - (root_index + 1u64);
+            let left_child: u64 = heap_length - remaining_after_left;
+            let best_child: u64 = match remaining_after_left > 1u64 {
                 true -> {
-                    let right_child: u64 = heap_len - (rem_after_left - 1u64);
+                    let right_child: u64 = heap_length - (remaining_after_left - 1u64);
                     match term_pair_cmp(items[left_child], items[right_child]) < 0i64 {
                         true -> right_child,
                         false -> left_child
@@ -599,12 +599,12 @@ machine term_pair_heap_sift_down(
                 },
                 false -> left_child
             };
-            match best_child > root_index && heap_len - best_child < heap_len - root_index && term_pair_cmp(items[root_index], items[best_child]) < 0i64 {
+            match best_child > root_index && heap_length - best_child < heap_length - root_index && term_pair_cmp(items[root_index], items[best_child]) < 0i64 {
                 true -> {
                     let temporary: TermPair = items[root_index];
                     items[root_index] = items[best_child];
                     items[best_child] = temporary;
-                    term_pair_heap_sift_down(items, best_child, heap_len)
+                    term_pair_heap_sift_down(items, best_child, heap_length)
                 },
                 false -> {}
             }
@@ -632,15 +632,15 @@ machine term_pair_heap_build(
 
 machine term_pair_heap_extract(
     items: @mutable [TermPair],
-    heap_len: u64
+    heap_length: u64
 )
-    requires heap_len <= items.length
-    terminates by heap_len
+    requires heap_length <= items.length
+    terminates by heap_length
 {
-    match heap_len <= 1u64 {
+    match heap_length <= 1u64 {
         true -> {},
         false -> {
-            let last_index: u64 = heap_len - 1u64;
+            let last_index: u64 = heap_length - 1u64;
             let max_pair: TermPair = items[0u64];
             items[0u64] = items[last_index];
             items[last_index] = max_pair;
@@ -729,19 +729,19 @@ machine append_term_pair_compacting(
 
 machine encode_atom_pairs_sorted(
     source_pairs: @[AtomPair],
-    source_len: u64,
+    source_length: u64,
     atoms: @[Atom],
     term_count: u64,
     encoded_out: @mutable [TermPair]
 ) -> u64
-    requires source_len <= source_pairs.length
-    requires source_len <= encoded_out.length && source_len <= 4294967295u64
+    requires source_length <= source_pairs.length
+    requires source_length <= encoded_out.length && source_length <= 4294967295u64
     requires term_count <= atoms.length
     requires term_count <= 4294967295u64
-    ensures result <= source_len && result <= encoded_out.length
+    ensures result <= source_length && result <= encoded_out.length
 {
-    encode_loop(source_pairs, source_len, 0u64, atoms, term_count, encoded_out);
-    sort_dedup_term_pairs(encoded_out, source_len)
+    encode_loop(source_pairs, source_length, 0u64, atoms, term_count, encoded_out);
+    sort_dedup_term_pairs(encoded_out, source_length)
 
     machine encode_loop(
         source: @[AtomPair],
@@ -790,17 +790,17 @@ machine zero_u64_slice(
 
 machine build_out_offsets(
     pairs: @[TermPair],
-    pair_len: u64,
+    pair_length: u64,
     term_count: u64,
     offsets: @mutable [u64]
 )
-    requires pair_len <= pairs.length
-    requires pair_len <= 4294967295u64
+    requires pair_length <= pairs.length
+    requires pair_length <= 4294967295u64
     requires term_count < offsets.length
 {
     zero_u64_slice(offsets, term_count + 1u64, 0u64);
-    count_out_degrees(pairs, pair_len, term_count, offsets, 0u64);
-    prefix_sum_offsets(offsets, term_count, pair_len, 0u64);
+    count_out_degrees(pairs, pair_length, term_count, offsets, 0u64);
+    prefix_sum_offsets(offsets, term_count, pair_length, 0u64);
 
     machine count_out_degrees(
         edges: @[TermPair],
@@ -850,11 +850,11 @@ machine build_out_offsets(
         match (node_index == nodes) {
             true -> {},
             false -> {
-                let prev: u64 = out_offsets[node_index];
+                let previous: u64 = out_offsets[node_index];
                 let current: u64 = out_offsets[node_index + 1u64];
-                match (prev <= max_total && current <= max_total - prev) {
+                match (previous <= max_total && current <= max_total - previous) {
                     true -> {
-                        out_offsets[node_index + 1u64] = prev + current;
+                        out_offsets[node_index + 1u64] = previous + current;
                         prefix_sum_offsets(out_offsets, nodes, max_total, node_index + 1u64)
                     },
                     false -> prefix_sum_offsets(out_offsets, nodes, max_total, node_index + 1u64)
@@ -866,22 +866,22 @@ machine build_out_offsets(
 
 machine build_in_csr(
     pairs: @[TermPair],
-    pair_len: u64,
+    pair_length: u64,
     term_count: u64,
     in_offsets: @mutable [u64],
     in_sources: @mutable [u32],
     write_cursor: @mutable [u64]
 )
-    requires pair_len <= pairs.length
-    requires pair_len <= 4294967295u64
+    requires pair_length <= pairs.length
+    requires pair_length <= 4294967295u64
     requires term_count < in_offsets.length
     requires term_count <= write_cursor.length
 {
     zero_u64_slice(in_offsets, term_count + 1u64, 0u64);
-    count_in_degrees(pairs, pair_len, term_count, in_offsets, 0u64);
-    prefix_sum_in(in_offsets, term_count, pair_len, 0u64);
+    count_in_degrees(pairs, pair_length, term_count, in_offsets, 0u64);
+    prefix_sum_in(in_offsets, term_count, pair_length, 0u64);
     copy_cursors(@in_offsets[..], write_cursor, term_count, 0u64);
-    scatter_in_sources(pairs, pair_len, write_cursor, in_sources, 0u64);
+    scatter_in_sources(pairs, pair_length, write_cursor, in_sources, 0u64);
 
     machine count_in_degrees(
         edges: @[TermPair],
@@ -931,11 +931,11 @@ machine build_in_csr(
         match (node_index == nodes) {
             true -> {},
             false -> {
-                let prev: u64 = offsets[node_index];
+                let previous: u64 = offsets[node_index];
                 let current: u64 = offsets[node_index + 1u64];
-                match (prev <= max_total && current <= max_total - prev) {
+                match (previous <= max_total && current <= max_total - previous) {
                     true -> {
-                        offsets[node_index + 1u64] = prev + current;
+                        offsets[node_index + 1u64] = previous + current;
                         prefix_sum_in(offsets, nodes, max_total, node_index + 1u64)
                     },
                     false -> prefix_sum_in(offsets, nodes, max_total, node_index + 1u64)
@@ -1000,13 +1000,13 @@ machine build_in_csr(
 
 machine csr_contains(
     pairs: @[TermPair],
-    pair_len: u64,
+    pair_length: u64,
     out_offsets: @[u64],
     term_count: u64,
     source_id: u32,
     target_id: u32
 ) -> bool8
-    requires pair_len <= pairs.length
+    requires pair_length <= pairs.length
     requires term_count < out_offsets.length
 {
     let source: u64 = source_id as u64;
@@ -1068,59 +1068,59 @@ machine csr_contains(
 
 machine collect_weak_transitivity_for_edge(
     weak_pairs: @[TermPair],
-    weak_len: u64,
+    weak_length: u64,
     weak_out_offsets: @[u64],
     term_count: u64,
     left_id: u32,
     scan_index: u64,
     scan_end: u64,
     pending_weak: @mutable [TermPair],
-    pending_len: u64
+    pending_length: u64
 ) -> u64
-    requires weak_len <= weak_pairs.length
+    requires weak_length <= weak_pairs.length
     requires term_count < weak_out_offsets.length
-    requires scan_end <= weak_len
+    requires scan_end <= weak_length
     requires scan_index <= scan_end
     requires pending_weak.length <= 4294967295u64
-    requires pending_len <= pending_weak.length
+    requires pending_length <= pending_weak.length
     ensures result <= pending_weak.length
     terminates by scan_end - scan_index
 {
     let outcome: u64 = match (scan_index == scan_end) {
-        true -> pending_len,
+        true -> pending_length,
         false -> {
             let target_id: u32 = weak_pairs[scan_index].right_id;
-            match (left_id != target_id && !csr_contains(weak_pairs, weak_len, weak_out_offsets, term_count, left_id, target_id)) {
+            match (left_id != target_id && !csr_contains(weak_pairs, weak_length, weak_out_offsets, term_count, left_id, target_id)) {
                 true -> {
-                    let next_len: u64 = append_term_pair_compacting(
+                    let next_length: u64 = append_term_pair_compacting(
                         pending_weak,
-                        pending_len,
+                        pending_length,
                         pending_weak.length,
                         TermPair { left_id: left_id, right_id: target_id }
                     );
                     collect_weak_transitivity_for_edge(
                         weak_pairs,
-                        weak_len,
+                        weak_length,
                         weak_out_offsets,
                         term_count,
                         left_id,
                         scan_index + 1u64,
                         scan_end,
                         pending_weak,
-                        next_len
+                        next_length
                     )
                 },
                 false ->
                     collect_weak_transitivity_for_edge(
                         weak_pairs,
-                        weak_len,
+                        weak_length,
                         weak_out_offsets,
                         term_count,
                         left_id,
                         scan_index + 1u64,
                         scan_end,
                         pending_weak,
-                        pending_len
+                        pending_length
                     )
             }
         }
@@ -1135,39 +1135,39 @@ data WeakScanOutcome [copy] {
 
 machine step_weak_edge(
     weak_pairs: @[TermPair],
-    weak_len: u64,
+    weak_length: u64,
     weak_out_offsets: @[u64],
     term_count: u64,
     left_id: u32,
     right_slot: u64,
     pending_weak: @mutable [TermPair],
-    pending_len: u64
+    pending_length: u64
 ) -> u64
-    requires weak_len <= weak_pairs.length
+    requires weak_length <= weak_pairs.length
     requires term_count < weak_out_offsets.length
     requires pending_weak.length <= 4294967295u64
-    requires pending_len <= pending_weak.length
+    requires pending_length <= pending_weak.length
     ensures result <= pending_weak.length
 {
     let outcome: u64 = match (right_slot < term_count) {
-        false -> pending_len,
+        false -> pending_length,
         true -> {
             let mid_start: u64 = weak_out_offsets[right_slot];
             let mid_end: u64 = weak_out_offsets[right_slot + 1u64];
-            match (mid_start <= mid_end && mid_end <= weak_len) {
+            match (mid_start <= mid_end && mid_end <= weak_length) {
                 true ->
                     collect_weak_transitivity_for_edge(
                         weak_pairs,
-                        weak_len,
+                        weak_length,
                         weak_out_offsets,
                         term_count,
                         left_id,
                         mid_start,
                         mid_end,
                         pending_weak,
-                        pending_len
+                        pending_length
                     ),
-                false -> pending_len
+                false -> pending_length
             }
         }
     };
@@ -1180,7 +1180,7 @@ machine scan_weak_round(
     atoms: @[Atom],
     term_count: u64,
     weak_pairs: @[TermPair],
-    weak_len: u64,
+    weak_length: u64,
     weak_out_offsets: @[u64],
     edge_index: u64,
     pending_weak: @mutable [TermPair],
@@ -1189,23 +1189,23 @@ machine scan_weak_round(
 ) -> WeakScanOutcome
     requires term_count <= atoms.length
     requires term_count < weak_out_offsets.length
-    requires weak_len <= weak_pairs.length
-    requires edge_index <= weak_len
+    requires weak_length <= weak_pairs.length
+    requires edge_index <= weak_length
     requires pending_weak.length <= 4294967295u64
     requires pending_len <= pending_weak.length
     ensures result.pending_len <= pending_weak.length
-    terminates by weak_len - edge_index
+    terminates by weak_length - edge_index
 {
-    let outcome: WeakScanOutcome = match (edge_index == weak_len) {
+    let outcome: WeakScanOutcome = match (edge_index == weak_length) {
         true -> WeakScanOutcome { pending_len: pending_len, eq_added: eq_added },
         false -> {
             let edge: TermPair = weak_pairs[edge_index];
             let left_slot: u64 = edge.left_id as u64;
             let right_slot: u64 = edge.right_id as u64;
-            let prev_eq_len: u64 = counts.eq_len;
+            let previous_eq_length: u64 = counts.eq_len;
             match left_slot < term_count && right_slot < term_count && csr_contains(
                     weak_pairs,
-                    weak_len,
+                    weak_length,
                     weak_out_offsets,
                     term_count,
                     edge.right_id,
@@ -1216,15 +1216,15 @@ machine scan_weak_round(
                 },
                 false -> {}
             };
-            let next_eq_added: bool8 = eq_added || counts.eq_len != prev_eq_len;
-            let next_pending: u64 = step_weak_edge(weak_pairs, weak_len, weak_out_offsets, term_count, edge.left_id, right_slot, pending_weak, pending_len);
+            let next_eq_added: bool8 = eq_added || counts.eq_len != previous_eq_length;
+            let next_pending: u64 = step_weak_edge(weak_pairs, weak_length, weak_out_offsets, term_count, edge.left_id, right_slot, pending_weak, pending_len);
             scan_weak_round(
                 eqs,
                 counts,
                 atoms,
                 term_count,
                 weak_pairs,
-                weak_len,
+                weak_length,
                 weak_out_offsets,
                 edge_index + 1u64,
                 pending_weak,
@@ -1238,66 +1238,66 @@ machine scan_weak_round(
 
 machine collect_strict_right_weak(
     weak_pairs: @[TermPair],
-    weak_len: u64,
+    weak_length: u64,
     strict_pairs: @[TermPair],
-    strict_len: u64,
+    strict_length: u64,
     strict_out_offsets: @[u64],
     term_count: u64,
     left_id: u32,
     scan_index: u64,
     scan_end: u64,
     pending_strict: @mutable [TermPair],
-    pending_len: u64
+    pending_length: u64
 ) -> u64
-    requires weak_len <= weak_pairs.length
-    requires strict_len <= strict_pairs.length
+    requires weak_length <= weak_pairs.length
+    requires strict_length <= strict_pairs.length
     requires term_count < strict_out_offsets.length
-    requires scan_end <= weak_len
+    requires scan_end <= weak_length
     requires scan_index <= scan_end
     requires pending_strict.length <= 4294967295u64
-    requires pending_len <= pending_strict.length
+    requires pending_length <= pending_strict.length
     ensures result <= pending_strict.length
     terminates by scan_end - scan_index
 {
     let outcome: u64 = match (scan_index == scan_end) {
-        true -> pending_len,
+        true -> pending_length,
         false -> {
             let target_id: u32 = weak_pairs[scan_index].right_id;
-            match (!csr_contains(strict_pairs, strict_len, strict_out_offsets, term_count, left_id, target_id)) {
+            match (!csr_contains(strict_pairs, strict_length, strict_out_offsets, term_count, left_id, target_id)) {
                 true -> {
-                    let next_len: u64 = append_term_pair_compacting(
+                    let next_length: u64 = append_term_pair_compacting(
                         pending_strict,
-                        pending_len,
+                        pending_length,
                         pending_strict.length,
                         TermPair { left_id: left_id, right_id: target_id }
                     );
                     collect_strict_right_weak(
                         weak_pairs,
-                        weak_len,
+                        weak_length,
                         strict_pairs,
-                        strict_len,
+                        strict_length,
                         strict_out_offsets,
                         term_count,
                         left_id,
                         scan_index + 1u64,
                         scan_end,
                         pending_strict,
-                        next_len
+                        next_length
                     )
                 },
                 false ->
                     collect_strict_right_weak(
                         weak_pairs,
-                        weak_len,
+                        weak_length,
                         strict_pairs,
-                        strict_len,
+                        strict_length,
                         strict_out_offsets,
                         term_count,
                         left_id,
                         scan_index + 1u64,
                         scan_end,
                         pending_strict,
-                        pending_len
+                        pending_length
                     )
             }
         }
@@ -1308,61 +1308,61 @@ machine collect_strict_right_weak(
 machine collect_strict_left_weak(
     weak_in_sources: @[u32],
     strict_pairs: @[TermPair],
-    strict_len: u64,
+    strict_length: u64,
     strict_out_offsets: @[u64],
     term_count: u64,
     right_id: u32,
     scan_index: u64,
     scan_end: u64,
     pending_strict: @mutable [TermPair],
-    pending_len: u64
+    pending_length: u64
 ) -> u64
-    requires strict_len <= strict_pairs.length
+    requires strict_length <= strict_pairs.length
     requires term_count < strict_out_offsets.length
     requires scan_end <= weak_in_sources.length
     requires scan_index <= scan_end
     requires pending_strict.length <= 4294967295u64
-    requires pending_len <= pending_strict.length
+    requires pending_length <= pending_strict.length
     ensures result <= pending_strict.length
     terminates by scan_end - scan_index
 {
     let outcome: u64 = match (scan_index == scan_end) {
-        true -> pending_len,
+        true -> pending_length,
         false -> {
             let source_id: u32 = weak_in_sources[scan_index];
-            match (!csr_contains(strict_pairs, strict_len, strict_out_offsets, term_count, source_id, right_id)) {
+            match (!csr_contains(strict_pairs, strict_length, strict_out_offsets, term_count, source_id, right_id)) {
                 true -> {
-                    let next_len: u64 = append_term_pair_compacting(
+                    let next_length: u64 = append_term_pair_compacting(
                         pending_strict,
-                        pending_len,
+                        pending_length,
                         pending_strict.length,
                         TermPair { left_id: source_id, right_id: right_id }
                     );
                     collect_strict_left_weak(
                         weak_in_sources,
                         strict_pairs,
-                        strict_len,
+                        strict_length,
                         strict_out_offsets,
                         term_count,
                         right_id,
                         scan_index + 1u64,
                         scan_end,
                         pending_strict,
-                        next_len
+                        next_length
                     )
                 },
                 false ->
                     collect_strict_left_weak(
                         weak_in_sources,
                         strict_pairs,
-                        strict_len,
+                        strict_length,
                         strict_out_offsets,
                         term_count,
                         right_id,
                         scan_index + 1u64,
                         scan_end,
                         pending_strict,
-                        pending_len
+                        pending_length
                     )
             }
         }
@@ -1372,46 +1372,46 @@ machine collect_strict_left_weak(
 
 machine step_strict_right(
     weak_pairs: @[TermPair],
-    weak_len: u64,
+    weak_length: u64,
     weak_out_offsets: @[u64],
     strict_pairs: @[TermPair],
-    strict_len: u64,
+    strict_length: u64,
     strict_out_offsets: @[u64],
     term_count: u64,
     left_id: u32,
     right_slot: u64,
     pending_strict: @mutable [TermPair],
-    pending_len: u64
+    pending_length: u64
 ) -> u64
-    requires weak_len <= weak_pairs.length
-    requires strict_len <= strict_pairs.length
+    requires weak_length <= weak_pairs.length
+    requires strict_length <= strict_pairs.length
     requires term_count < weak_out_offsets.length
     requires term_count < strict_out_offsets.length
     requires pending_strict.length <= 4294967295u64
-    requires pending_len <= pending_strict.length
+    requires pending_length <= pending_strict.length
     ensures result <= pending_strict.length
 {
     let outcome: u64 = match (right_slot < term_count) {
-        false -> pending_len,
+        false -> pending_length,
         true -> {
             let r_start: u64 = weak_out_offsets[right_slot];
             let r_end: u64 = weak_out_offsets[right_slot + 1u64];
-            match (r_start <= r_end && r_end <= weak_len) {
+            match (r_start <= r_end && r_end <= weak_length) {
                 true ->
                     collect_strict_right_weak(
                         weak_pairs,
-                        weak_len,
+                        weak_length,
                         strict_pairs,
-                        strict_len,
+                        strict_length,
                         strict_out_offsets,
                         term_count,
                         left_id,
                         r_start,
                         r_end,
                         pending_strict,
-                        pending_len
+                        pending_length
                     ),
-                false -> pending_len
+                false -> pending_length
             }
         }
     };
@@ -1422,23 +1422,23 @@ machine step_strict_left(
     weak_in_offsets: @[u64],
     weak_in_sources: @[u32],
     strict_pairs: @[TermPair],
-    strict_len: u64,
+    strict_length: u64,
     strict_out_offsets: @[u64],
     term_count: u64,
     right_id: u32,
     left_slot: u64,
     pending_strict: @mutable [TermPair],
-    pending_len: u64
+    pending_length: u64
 ) -> u64
-    requires strict_len <= strict_pairs.length
+    requires strict_length <= strict_pairs.length
     requires term_count < weak_in_offsets.length
     requires term_count < strict_out_offsets.length
     requires pending_strict.length <= 4294967295u64
-    requires pending_len <= pending_strict.length
+    requires pending_length <= pending_strict.length
     ensures result <= pending_strict.length
 {
     let outcome: u64 = match (left_slot < term_count) {
-        false -> pending_len,
+        false -> pending_length,
         true -> {
             let l_start: u64 = weak_in_offsets[left_slot];
             let l_end: u64 = weak_in_offsets[left_slot + 1u64];
@@ -1447,16 +1447,16 @@ machine step_strict_left(
                     collect_strict_left_weak(
                         weak_in_sources,
                         strict_pairs,
-                        strict_len,
+                        strict_length,
                         strict_out_offsets,
                         term_count,
                         right_id,
                         l_start,
                         l_end,
                         pending_strict,
-                        pending_len
+                        pending_length
                     ),
-                false -> pending_len
+                false -> pending_length
             }
         }
     };
@@ -1465,53 +1465,53 @@ machine step_strict_left(
 
 machine scan_strict_round(
     weak_pairs: @[TermPair],
-    weak_len: u64,
+    weak_length: u64,
     weak_out_offsets: @[u64],
     weak_in_offsets: @[u64],
     weak_in_sources: @[u32],
     strict_pairs: @[TermPair],
-    strict_len: u64,
+    strict_length: u64,
     strict_out_offsets: @[u64],
     term_count: u64,
     edge_index: u64,
     pending_strict: @mutable [TermPair],
-    pending_len: u64
+    pending_length: u64
 ) -> u64
-    requires weak_len <= weak_pairs.length
-    requires strict_len <= strict_pairs.length
+    requires weak_length <= weak_pairs.length
+    requires strict_length <= strict_pairs.length
     requires term_count < weak_out_offsets.length
     requires term_count < weak_in_offsets.length
     requires term_count < strict_out_offsets.length
-    requires edge_index <= strict_len
+    requires edge_index <= strict_length
     requires pending_strict.length <= 4294967295u64
-    requires pending_len <= pending_strict.length
+    requires pending_length <= pending_strict.length
     ensures result <= pending_strict.length
-    terminates by strict_len - edge_index
+    terminates by strict_length - edge_index
 {
-    let outcome: u64 = match (edge_index == strict_len) {
-        true -> pending_len,
+    let outcome: u64 = match (edge_index == strict_length) {
+        true -> pending_length,
         false -> {
             let edge: TermPair = strict_pairs[edge_index];
             let left_slot: u64 = edge.left_id as u64;
             let right_slot: u64 = edge.right_id as u64;
             let after_right: u64 = step_strict_right(
                 weak_pairs,
-                weak_len,
+                weak_length,
                 weak_out_offsets,
                 strict_pairs,
-                strict_len,
+                strict_length,
                 strict_out_offsets,
                 term_count,
                 edge.left_id,
                 right_slot,
                 pending_strict,
-                pending_len
+                pending_length
             );
             let after_left: u64 = step_strict_left(
                 weak_in_offsets,
                 weak_in_sources,
                 strict_pairs,
-                strict_len,
+                strict_length,
                 strict_out_offsets,
                 term_count,
                 edge.right_id,
@@ -1521,12 +1521,12 @@ machine scan_strict_round(
             );
             scan_strict_round(
                 weak_pairs,
-                weak_len,
+                weak_length,
                 weak_out_offsets,
                 weak_in_offsets,
                 weak_in_sources,
                 strict_pairs,
-                strict_len,
+                strict_length,
                 strict_out_offsets,
                 term_count,
                 edge_index + 1u64,
@@ -1539,25 +1539,25 @@ machine scan_strict_round(
 }
 
 machine merge_pending_pairs(
-    dest: @mutable [TermPair],
-    dest_len: u64,
-    dest_cap: u64,
+    destination: @mutable [TermPair],
+    destination_length: u64,
+    destination_capacity: u64,
     pending: @[TermPair],
-    pending_len: u64,
+    pending_length: u64,
     pending_index: u64
 ) -> u64
-    requires dest_cap <= dest.length && dest_cap <= 4294967295u64
-    requires dest_len <= dest_cap
-    requires pending_len <= pending.length
-    requires pending_index <= pending_len
-    ensures result <= dest_cap
-    terminates by pending_len - pending_index
+    requires destination_capacity <= destination.length && destination_capacity <= 4294967295u64
+    requires destination_length <= destination_capacity
+    requires pending_length <= pending.length
+    requires pending_index <= pending_length
+    ensures result <= destination_capacity
+    terminates by pending_length - pending_index
 {
-    let outcome: u64 = match (pending_index == pending_len) {
-        true -> sort_dedup_term_pairs(dest, dest_len),
+    let outcome: u64 = match (pending_index == pending_length) {
+        true -> sort_dedup_term_pairs(destination, destination_length),
         false -> {
-            let next_len: u64 = append_term_pair_compacting(dest, dest_len, dest_cap, pending[pending_index]);
-            merge_pending_pairs(dest, next_len, dest_cap, pending, pending_len, pending_index + 1u64)
+            let next_length: u64 = append_term_pair_compacting(destination, destination_length, destination_capacity, pending[pending_index]);
+            merge_pending_pairs(destination, next_length, destination_capacity, pending, pending_length, pending_index + 1u64)
         }
     };
     outcome
@@ -1569,15 +1569,15 @@ machine record_strict_ne_pairs_into(
     atoms: @[Atom],
     term_count: u64,
     pending: @[TermPair],
-    pending_len: u64,
+    pending_length: u64,
     pending_index: u64
 )
     requires term_count <= atoms.length
-    requires pending_len <= pending.length
-    requires pending_index <= pending_len
-    terminates by pending_len - pending_index
+    requires pending_length <= pending.length
+    requires pending_index <= pending_length
+    terminates by pending_length - pending_index
 {
-    match (pending_index == pending_len) {
+    match (pending_index == pending_length) {
         true -> {},
         false -> {
             let edge: TermPair = pending[pending_index];
@@ -1590,7 +1590,7 @@ machine record_strict_ne_pairs_into(
                 },
                 false -> {}
             };
-            record_strict_ne_pairs_into(ne, counts, atoms, term_count, pending, pending_len, pending_index + 1u64)
+            record_strict_ne_pairs_into(ne, counts, atoms, term_count, pending, pending_length, pending_index + 1u64)
         }
     };
 }
@@ -1600,11 +1600,11 @@ machine decode_term_pairs(
     byte_length: u64,
     atoms: @[Atom],
     term_count: u64,
-    out_arr: @mutable [AtomPair],
+    output_array: @mutable [AtomPair],
     pair_index: u64
 )
     requires byte_length <= encoded.length
-    requires byte_length <= out_arr.length
+    requires byte_length <= output_array.length
     requires term_count <= atoms.length
     requires pair_index <= byte_length
     terminates by byte_length - pair_index
@@ -1617,10 +1617,10 @@ machine decode_term_pairs(
             let right_slot: u64 = edge.right_id as u64;
             match (left_slot < term_count && right_slot < term_count) {
                 true -> {
-                    out_arr[pair_index] = AtomPair { left: atoms[left_slot], right: atoms[right_slot] };
-                    decode_term_pairs(encoded, byte_length, atoms, term_count, out_arr, pair_index + 1u64)
+                    output_array[pair_index] = AtomPair { left: atoms[left_slot], right: atoms[right_slot] };
+                    decode_term_pairs(encoded, byte_length, atoms, term_count, output_array, pair_index + 1u64)
                 },
-                false -> decode_term_pairs(encoded, byte_length, atoms, term_count, out_arr, pair_index + 1u64)
+                false -> decode_term_pairs(encoded, byte_length, atoms, term_count, output_array, pair_index + 1u64)
             }
         }
     };
@@ -1678,7 +1678,8 @@ machine close_csr_rounds(
                 0u64,
                 false
             );
-            let pending_strict_len: u64 = match state.strict_len > 0u64 {
+            let pending_strict_length: u64 = match
+            state.strict_len > 0u64 {
                 true -> {
                     build_in_csr(@weak_pairs[..], state.weak_len, term_count, weak_in_offsets, weak_in_sources, weak_in_cursor);
                     build_out_offsets(@strict_pairs[..], state.strict_len, term_count, strict_out_offsets);
@@ -1696,13 +1697,13 @@ machine close_csr_rounds(
                         pending_strict,
                         0u64
                     )
-                },
-                false -> 0u64
-            };
+                }, false -> 0u64
+            }
+            ;
             let weak_after_weak: u64 = merge_pending_pairs(weak_pairs, state.weak_len, weak_cap, @pending_weak[..], weak_outcome.pending_len, 0u64);
-            let strict_after: u64 = merge_pending_pairs(strict_pairs, state.strict_len, strict_cap, @pending_strict[..], pending_strict_len, 0u64);
-            let weak_after_strict: u64 = merge_pending_pairs(weak_pairs, weak_after_weak, weak_cap, @pending_strict[..], pending_strict_len, 0u64);
-            record_strict_ne_pairs_into(ne, counts, atoms, term_count, @pending_strict[..], pending_strict_len, 0u64);
+            let strict_after: u64 = merge_pending_pairs(strict_pairs, state.strict_len, strict_cap, @pending_strict[..], pending_strict_length, 0u64);
+            let weak_after_strict: u64 = merge_pending_pairs(weak_pairs, weak_after_weak, weak_cap, @pending_strict[..], pending_strict_length, 0u64);
+            record_strict_ne_pairs_into(ne, counts, atoms, term_count, @pending_strict[..], pending_strict_length, 0u64);
             let any_changed: bool8 = weak_outcome.eq_added || weak_after_strict != state.weak_len || strict_after != state.strict_len;
             close_csr_rounds(
                 eqs,
@@ -1897,7 +1898,7 @@ public data MoveSiteRow [copy] {
     block_id: u64;
     op_pos: u64;
     place: u64;
-    path: |csb|::InlinePath;
+    path: |claims_state_and_bindings|::InlinePath;
     stays_moved_after: bool8;
 }
 
@@ -1954,7 +1955,8 @@ machine has_earlier_conflicting_move_loop(
         true -> false,
         false -> {
             let first: MoveSiteRow = moves[move_index];
-            match (first.place == later.place && |csb|::path_overlaps(first.path, later.path) && move_before(doms, first, later) && first.stays_moved_after) {
+            match (first.place == later.place && |claims_state_and_bindings|::path_overlaps(first.path, later.path) && move_before(doms, first, later)
+                    && first.stays_moved_after) {
                 true -> true,
                 false -> has_earlier_conflicting_move_loop(moves, doms, later, move_index + 1u64)
             }
@@ -2185,9 +2187,9 @@ public machine atom_rep_map_new(
 machine hash_value_key(
     value_id: u64
 ) -> u64 {
-    let lo: u64 = value_id & 4294967295u64;
-    let hi: u64 = (value_id >> 32u64) & 4294967295u64;
-    let combined: u64 = (lo * 2654435761u64) ^ (hi * 2246822519u64);
+    let low_part: u64 = value_id & 4294967295u64;
+    let high_part: u64 = (value_id >> 32u64) & 4294967295u64;
+    let combined: u64 = (low_part * 2654435761u64) ^ (high_part * 2246822519u64);
     combined ^ (combined >> 16u64) ^ (combined >> 32u64)
 }
 
@@ -2198,9 +2200,9 @@ machine hash_atom_key(
         true -> 1u64,
         false -> 2u64
     };
-    let lo: u64 = atom.val & 4294967295u64;
-    let hi: u64 = (atom.val >> 32u64) & 4294967295u64;
-    let combined: u64 = (tag * 3266489917u64) ^ (lo * 2654435761u64) ^ (hi * 2246822519u64);
+    let low_part: u64 = atom.val & 4294967295u64;
+    let high_part: u64 = (atom.val >> 32u64) & 4294967295u64;
+    let combined: u64 = (tag * 3266489917u64) ^ (low_part * 2654435761u64) ^ (high_part * 2246822519u64);
     combined ^ (combined >> 16u64) ^ (combined >> 32u64)
 }
 

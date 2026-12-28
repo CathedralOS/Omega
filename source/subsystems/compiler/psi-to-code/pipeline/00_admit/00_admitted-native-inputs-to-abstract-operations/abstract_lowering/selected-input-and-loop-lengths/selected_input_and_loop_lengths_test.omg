@@ -369,7 +369,7 @@ public machine test_native_scalar_closure_and_scope_evidence_admission()
             address_model_commitment_matches: true
         }
     ];
-    let bad_addr_inputs: [|selected_input_and_loop_lengths|::ClosureTargetInputRow; 1] = [|selected_input_and_loop_lengths|::ClosureTargetInputRow { has_deployment_target: true, target_profile_valid: true, carrier_layout_matches_target: true, has_address_model: true, target_has_address_model: true, address_model_target_matches: true, address_model_carrier_matches: true, address_model_version_matches: true, address_model_commitment_matches: false }];
+    let bad_address_inputs: [|selected_input_and_loop_lengths|::ClosureTargetInputRow; 1] = [|selected_input_and_loop_lengths|::ClosureTargetInputRow { has_deployment_target: true, target_profile_valid: true, carrier_layout_matches_target: true, has_address_model: true, target_has_address_model: true, address_model_target_matches: true, address_model_carrier_matches: true, address_model_version_matches: true, address_model_commitment_matches: false }];
     let scalar_providers: [u64; 2] = [10u64, 20u64];
     let full_adapters: [u64; 3] = [10u64, 20u64, 30u64];
     let short_adapters: [u64; 1] = [10u64];
@@ -398,7 +398,7 @@ public machine test_native_scalar_closure_and_scope_evidence_admission()
     assert_true(|selected_input_and_loop_lengths|::bind_native_scalar_applications(
         ok_header,
         @ok_machines[..],
-        @bad_addr_inputs[..],
+        @bad_address_inputs[..],
         @scalar_providers[..],
         @full_adapters[..],
         @scalar_demand[..],

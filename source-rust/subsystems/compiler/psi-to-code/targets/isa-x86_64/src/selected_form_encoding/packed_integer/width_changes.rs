@@ -4,7 +4,7 @@
 use super::super::request_validation::byte_loop_registers;
 use super::*;
 
-pub(super) fn saturating_f32x4_to_i32x4_insns(dst_xmm: u8) -> Vec<Insn> {
+pub(super) fn saturating_f32x4_to_i32x4_insns(destination_xmm: u8) -> Vec<Insn> {
     vec![
         xmm2!(Vcvttps2dq, 1, 0),
         xmm3!(Vcmpps, 2, 0, 0, predicate = 0),
@@ -14,7 +14,7 @@ pub(super) fn saturating_f32x4_to_i32x4_insns(dst_xmm: u8) -> Vec<Insn> {
         // lanes to INT_MAX, leaving negative overflow and exact INT_MIN alone.
         xmm3!(Vpandn, 2, 0, 1),
         xmm2!(VpsradImm, 2, 2, count = 31),
-        xmm3!(Vpxor, dst_xmm, 1, 2),
+        xmm3!(Vpxor, destination_xmm, 1, 2),
     ]
 }
 
@@ -419,7 +419,7 @@ pub(super) fn unary_reg_spec(
     );
     // Subset dispatch over the 600+ variant ISA instruction/alternative catalog.
     #[allow(clippy::wildcard_enum_match_arm)]
-    let insn = match kind {
+    let instruction = match kind {
         Kind::PackedAbsI16x8Reg => xmm2!(Vpabsw, destination, source),
         Kind::PackedAbsI8x16Reg => xmm2!(Vpabsb, destination, source),
         Kind::PackedAbsI32x4Reg => xmm2!(Vpabsd, destination, source),
@@ -478,12 +478,12 @@ pub(super) fn unary_reg_spec(
     // last use to the result, the shift is already in place.
     let instructions = if source != destination
         && matches!(
-            insn,
+            instruction,
             Insn::ShiftLeftDoublewords { .. } | Insn::ShiftRightArithmeticDoublewords { .. }
         ) {
-        vec![xmm2!(CopyPacked, destination, source), insn]
+        vec![xmm2!(CopyPacked, destination, source), instruction]
     } else {
-        vec![insn]
+        vec![instruction]
     };
     Ok(pure_spec(instructions, operands, 1))
 }

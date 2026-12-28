@@ -141,17 +141,17 @@ machine is_disjoint_from_ptr_access(
 }
 
 machine inst_writes_vreg(
-    inst: PairInst,
-    vreg: u32
+    instruction: PairInst,
+    virtual_register: u32
 ) -> bool8 {
-    (inst.writes_val_or_dst && inst.val_or_dst == vreg) || inst.writes_vreg == vreg
+    (instruction.writes_val_or_dst && instruction.val_or_dst == virtual_register) || instruction.writes_vreg == virtual_register
 }
 
 machine inst_touches_vreg(
-    inst: PairInst,
-    vreg: u32
+    instruction: PairInst,
+    virtual_register: u32
 ) -> bool8 {
-    inst.base == vreg || inst.val_or_dst == vreg || inst.touches_vreg == vreg || inst.writes_vreg == vreg
+    instruction.base == virtual_register || instruction.val_or_dst == virtual_register || instruction.touches_vreg == virtual_register || instruction.writes_vreg == virtual_register
 }
 
 machine check_window_safe(
@@ -177,7 +177,7 @@ machine check_window_safe(
     outcome
 
     machine walk(
-        insts: @[PairInst],
+        instructions: @[PairInst],
         removed: @[bool8],
         key: u64,
         i2: u64,
@@ -186,16 +186,16 @@ machine check_window_safe(
         stride: u32,
         is_load: bool8
     ) -> bool8
-        requires key <= i2 && i2 <= insts.length && i2 <= removed.length
+        requires key <= i2 && i2 <= instructions.length && i2 <= removed.length
         terminates by i2 - key
     {
         let outcome: bool8 = match key < i2 {
             false -> true,
             true ->
                 match removed[key] {
-                    true -> walk(insts, removed, key + 1u64, i2, c1, c2, stride, is_load),
+                    true -> walk(instructions, removed, key + 1u64, i2, c1, c2, stride, is_load),
                     false -> {
-                        let mid: PairInst = insts[key];
+                        let mid: PairInst = instructions[key];
                         let base_broken: bool8 = is_barrier_or_unknown_kind(mid.kind) || inst_writes_vreg(mid, c1.base);
                         match base_broken {
                             true -> false,
@@ -203,23 +203,23 @@ machine check_window_safe(
                                 match is_load {
                                     true -> {
                                         let v_clash: bool8 = inst_touches_vreg(mid, c2.val_or_dst);
-                                        let mem_clash: bool8 = mid.writes_mem && !is_disjoint_from_ptr_access(mid, c2.base, c2.byte_offset, stride);
-                                        match v_clash || mem_clash {
+                                        let memory_clash: bool8 = mid.writes_mem && !is_disjoint_from_ptr_access(mid, c2.base, c2.byte_offset, stride);
+                                        match v_clash || memory_clash {
                                             true -> false,
-                                            false -> walk(insts, removed, key + 1u64, i2, c1, c2, stride, is_load)
+                                            false -> walk(instructions, removed, key + 1u64, i2, c1, c2, stride, is_load)
                                         }
                                     },
                                     false -> {
                                         let v_clash: bool8 = inst_writes_vreg(mid, c1.val_or_dst);
-                                        let mem_clash: bool8 = (mid.reads_mem || mid.writes_mem) && !is_disjoint_from_ptr_access(
+                                        let memory_clash: bool8 = (mid.reads_mem || mid.writes_mem) && !is_disjoint_from_ptr_access(
                                             mid,
                                             c1.base,
                                             c1.byte_offset,
                                             stride
                                         );
-                                        match v_clash || mem_clash {
+                                        match v_clash || memory_clash {
                                             true -> false,
-                                            false -> walk(insts, removed, key + 1u64, i2, c1, c2, stride, is_load)
+                                            false -> walk(instructions, removed, key + 1u64, i2, c1, c2, stride, is_load)
                                         }
                                     }
                                 }
@@ -250,14 +250,14 @@ machine find_pair_partner(
     walk(insts, removed, i1, i1 + 1u64, limit, c1, stride, max_off, is_load)
 
     machine walk(
-        insts: @[PairInst],
+        instructions: @[PairInst],
         removed: @[bool8],
         i1: u64,
         i2: u64,
         limit: u64,
         c1: PairInst,
         stride: u32,
-        max_off: u32,
+        max_offset: u32,
         is_load: bool8
     ) -> MatchResult
         requires i2 <= limit
@@ -271,21 +271,21 @@ machine find_pair_partner(
             rt2: 0u32,
             first_is_low: false
         };
-        let outcome: MatchResult = match i2 < limit && i2 < insts.length && i2 < removed.length {
+        let outcome: MatchResult = match i2 < limit && i2 < instructions.length && i2 < removed.length {
             false -> none,
             true ->
                 match removed[i2] {
-                    true -> walk(insts, removed, i1, i2 + 1u64, limit, c1, stride, max_off, is_load),
+                    true -> walk(instructions, removed, i1, i2 + 1u64, limit, c1, stride, max_offset, is_load),
                     false -> {
-                        let c2: PairInst = insts[i2];
-                        let cand_match: bool8 = !c2.protected && c2.kind == c1.kind && c2.base == c1.base;
+                        let c2: PairInst = instructions[i2];
+                        let candidate_match: bool8 = !c2.protected && c2.kind == c1.kind && c2.base == c1.base;
                         let c1_off64: u64 = c1.byte_offset as u64;
                         let c2_off64: u64 = c2.byte_offset as u64;
                         let stride64: u64 = stride as u64;
-                        let asc: bool8 = cand_match && c2_off64 == c1_off64 + stride64;
-                        let desc: bool8 = cand_match && c1_off64 == c2_off64 + stride64;
+                        let asc: bool8 = candidate_match && c2_off64 == c1_off64 + stride64;
+                        let desc: bool8 = candidate_match && c1_off64 == c2_off64 + stride64;
                         let adj_ok: bool8 = asc || desc;
-                        let low_off: u32 = match asc {
+                        let low_offset: u32 = match asc {
                             true -> c1.byte_offset,
                             false -> c2.byte_offset
                         };
@@ -298,31 +298,31 @@ machine find_pair_partner(
                             false -> c1.val_or_dst
                         };
                         let aligned_ok: bool8 = match stride > 0u32 {
-                            true -> low_off <= max_off && (low_off % stride) == 0u32,
+                            true -> low_offset <= max_offset && (low_offset % stride) == 0u32,
                             false -> false
                         };
-                        let reg_ok: bool8 = !is_load || rt1 != rt2;
-                        match adj_ok && aligned_ok && reg_ok && check_window_safe(insts, removed, i1, i2, c1, c2, stride) {
+                        let register_ok: bool8 = !is_load || rt1 != rt2;
+                        match adj_ok && aligned_ok && register_ok && check_window_safe(instructions, removed, i1, i2, c1, c2, stride) {
                             true -> MatchResult {
                                     found: true,
                                     i2: i2,
-                                    low_off: low_off,
+                                    low_off: low_offset,
                                     rt1: rt1,
                                     rt2: rt2,
                                     first_is_low: asc
                                 },
                             false -> {
                                 let stop_base: bool8 = is_barrier_or_unknown_kind(c2.kind) || inst_writes_vreg(c2, c1.base);
-                                let stop_val: bool8 = !is_load && inst_writes_vreg(c2, c1.val_or_dst);
-                                let stop_mem: bool8 = !is_load && (c2.reads_mem || c2.writes_mem) && !is_disjoint_from_ptr_access(
+                                let stop_value: bool8 = !is_load && inst_writes_vreg(c2, c1.val_or_dst);
+                                let stop_memory: bool8 = !is_load && (c2.reads_mem || c2.writes_mem) && !is_disjoint_from_ptr_access(
                                     c2,
                                     c1.base,
                                     c1.byte_offset,
                                     stride
                                 );
-                                match stop_base || stop_val || stop_mem {
+                                match stop_base || stop_value || stop_memory {
                                     true -> none,
-                                    false -> walk(insts, removed, i1, i2 + 1u64, limit, c1, stride, max_off, is_load)
+                                    false -> walk(instructions, removed, i1, i2 + 1u64, limit, c1, stride, max_offset, is_load)
                                 }
                             }
                         }
@@ -346,44 +346,44 @@ public machine pair_adjacent_block_instructions(
     }
 
     machine walk(
-        insts: @mutable [PairInst],
+        instructions: @mutable [PairInst],
         removed: @mutable [bool8],
         origin_remaps: @mutable [OriginRemap],
-        mem_remaps: @mutable [MemRemap],
+        memory_remaps: @mutable [MemRemap],
         i1: u64,
         paired_count: u64
     ) -> PairOutcome
-        requires i1 <= insts.length && paired_count <= i1
-        terminates by insts.length - i1
+        requires i1 <= instructions.length && paired_count <= i1
+        terminates by instructions.length - i1
     {
-        let outcome: PairOutcome = match i1 < insts.length && i1 < removed.length {
+        let outcome: PairOutcome = match i1 < instructions.length && i1 < removed.length {
             false -> PairOutcome { paired_count: paired_count, changed: paired_count > 0u64 },
             true ->
                 match removed[i1] {
-                    true -> walk(insts, removed, origin_remaps, mem_remaps, i1 + 1u64, paired_count),
+                    true -> walk(instructions, removed, origin_remaps, memory_remaps, i1 + 1u64, paired_count),
                     false -> {
-                        let c1: PairInst = insts[i1];
+                        let c1: PairInst = instructions[i1];
                         let is_load: bool8 = pair_kind_is_load(c1.kind);
                         let eligible: bool8 = !c1.protected && is_pair_candidate_kind(c1.kind) && (!is_load || c1.val_or_dst != c1.base);
                         match eligible {
-                            false -> walk(insts, removed, origin_remaps, mem_remaps, i1 + 1u64, paired_count),
+                            false -> walk(instructions, removed, origin_remaps, memory_remaps, i1 + 1u64, paired_count),
                             true -> {
                                 let stride: u32 = pair_kind_stride(c1.kind);
-                                let max_off: u32 = pair_kind_max_offset(c1.kind);
-                                let found: MatchResult = find_pair_partner(@insts[..], @removed[..], i1, c1, stride, max_off);
-                                match found.found && found.i2 < insts.length && found.i2 < removed.length {
-                                    false -> walk(insts, removed, origin_remaps, mem_remaps, i1 + 1u64, paired_count),
+                                let max_offset: u32 = pair_kind_max_offset(c1.kind);
+                                let found: MatchResult = find_pair_partner(@instructions[..], @removed[..], i1, c1, stride, max_offset);
+                                match found.found && found.i2 < instructions.length && found.i2 < removed.length {
+                                    false -> walk(instructions, removed, origin_remaps, memory_remaps, i1 + 1u64, paired_count),
                                     true -> {
                                         let i2: u64 = found.i2;
-                                        let c2: PairInst = insts[i2];
+                                        let c2: PairInst = instructions[i2];
                                         let deleted_id: u32 = match is_load {
                                             true -> c2.id,
                                             false -> c1.id
                                         };
-                                        let del_idx: u64 = deleted_id as u64;
-                                        match c1.id != c2.id && del_idx < origin_remaps.length && del_idx < mem_remaps.length && !origin_remaps[del_idx].active
-                                                && !mem_remaps[del_idx].active {
-                                            false -> walk(insts, removed, origin_remaps, mem_remaps, i1 + 1u64, paired_count),
+                                        let del_index: u64 = deleted_id as u64;
+                                        match c1.id != c2.id && del_index < origin_remaps.length && del_index < memory_remaps.length && !origin_remaps[del_index].active
+                                                && !memory_remaps[del_index].active {
+                                            false -> walk(instructions, removed, origin_remaps, memory_remaps, i1 + 1u64, paired_count),
                                             true -> {
                                                 let new_kind: u8 = paired_result_kind(c1.kind);
                                                 let new_bytes: u32 = match stride <= 16u32 {
@@ -393,11 +393,11 @@ public machine pair_adjacent_block_instructions(
                                                 match is_load {
                                                     true -> {
                                                         let surviving_id: u32 = c1.id;
-                                                        let deleted_op: u32 = match found.first_is_low {
+                                                        let deleted_operand: u32 = match found.first_is_low {
                                                             true -> 2u32,
                                                             false -> 1u32
                                                         };
-                                                        insts[i1] = PairInst {
+                                                        instructions[i1] = PairInst {
                                                             id: surviving_id,
                                                             kind: new_kind,
                                                             base: c1.base,
@@ -412,13 +412,13 @@ public machine pair_adjacent_block_instructions(
                                                             writes_vreg: found.rt2
                                                         };
                                                         removed[i2] = true;
-                                                        origin_remaps[del_idx] = OriginRemap {
+                                                        origin_remaps[del_index] = OriginRemap {
                                                             active: true,
                                                             to_inst: surviving_id,
                                                             moved_vreg: c2.val_or_dst,
-                                                            new_operand: deleted_op
+                                                            new_operand: deleted_operand
                                                         };
-                                                        mem_remaps[del_idx] = MemRemap {
+                                                        memory_remaps[del_index] = MemRemap {
                                                             active: true,
                                                             target_is_read: true,
                                                             surviving_inst: surviving_id
@@ -426,11 +426,11 @@ public machine pair_adjacent_block_instructions(
                                                     },
                                                     false -> {
                                                         let surviving_id: u32 = c2.id;
-                                                        let deleted_op: u32 = match found.first_is_low {
+                                                        let deleted_operand: u32 = match found.first_is_low {
                                                             true -> 1u32,
                                                             false -> 2u32
                                                         };
-                                                        insts[i2] = PairInst {
+                                                        instructions[i2] = PairInst {
                                                             id: surviving_id,
                                                             kind: new_kind,
                                                             base: c1.base,
@@ -445,20 +445,20 @@ public machine pair_adjacent_block_instructions(
                                                             writes_vreg: 0u32
                                                         };
                                                         removed[i1] = true;
-                                                        origin_remaps[del_idx] = OriginRemap {
+                                                        origin_remaps[del_index] = OriginRemap {
                                                             active: true,
                                                             to_inst: surviving_id,
                                                             moved_vreg: c1.val_or_dst,
-                                                            new_operand: deleted_op
+                                                            new_operand: deleted_operand
                                                         };
-                                                        mem_remaps[del_idx] = MemRemap {
+                                                        memory_remaps[del_index] = MemRemap {
                                                             active: true,
                                                             target_is_read: false,
                                                             surviving_inst: surviving_id
                                                         };
                                                     }
                                                 };
-                                                walk(insts, removed, origin_remaps, mem_remaps, i1 + 1u64, paired_count + 1u64)
+                                                walk(instructions, removed, origin_remaps, memory_remaps, i1 + 1u64, paired_count + 1u64)
                                             }
                                         }
                                     }
@@ -480,32 +480,32 @@ public machine apply_mem_remaps(
     walk(access_insts, access_is_write, mem_remaps, 0u64, 0u64)
 
     machine walk(
-        access_insts: @mutable [u32],
+        access_instructions: @mutable [u32],
         access_is_write: @[bool8],
-        mem_remaps: @[MemRemap],
+        memory_remaps: @[MemRemap],
         index: u64,
         updated: u64
     ) -> u64
-        requires index <= access_insts.length && updated <= index
-        terminates by access_insts.length - index
+        requires index <= access_instructions.length && updated <= index
+        terminates by access_instructions.length - index
     {
-        let outcome: u64 = match index < access_insts.length && index < access_is_write.length {
+        let outcome: u64 = match index < access_instructions.length && index < access_is_write.length {
             false -> updated,
             true -> {
-                let inst_id: u64 = access_insts[index] as u64;
+                let instruction_id: u64 = access_instructions[index] as u64;
                 let is_write: bool8 = access_is_write[index];
-                match inst_id < mem_remaps.length {
+                match instruction_id < memory_remaps.length {
                     true -> {
-                        let remap: MemRemap = mem_remaps[inst_id];
+                        let remap: MemRemap = memory_remaps[instruction_id];
                         match remap.active && remap.target_is_read != is_write {
                             true -> {
-                                access_insts[index] = remap.surviving_inst;
-                                walk(access_insts, access_is_write, mem_remaps, index + 1u64, updated + 1u64)
+                                access_instructions[index] = remap.surviving_inst;
+                                walk(access_instructions, access_is_write, memory_remaps, index + 1u64, updated + 1u64)
                             },
-                            false -> walk(access_insts, access_is_write, mem_remaps, index + 1u64, updated)
+                            false -> walk(access_instructions, access_is_write, memory_remaps, index + 1u64, updated)
                         }
                     },
-                    false -> walk(access_insts, access_is_write, mem_remaps, index + 1u64, updated)
+                    false -> walk(access_instructions, access_is_write, memory_remaps, index + 1u64, updated)
                 }
             }
         };

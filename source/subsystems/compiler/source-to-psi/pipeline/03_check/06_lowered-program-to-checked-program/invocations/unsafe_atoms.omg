@@ -8,7 +8,7 @@
 // machine slots while transitive callers receive the least fixed-point union
 // over direct calls, checked indirect/provider calls, and selected providers.
 use {compiler_foundation}/language-core/core_vocabulary.omg as vocabulary;
-use {lowered_program_names}/lowered_program_ir.omg as lpir;
+use {lowered_program_names}/lowered_program_ir.omg as lowered_program;
 use {lowered_program_names}/lowered_types.omg;
 use {lowered_program_names}/publication_facts.omg as publication;
 use {checked_program}/checked_program_verdict.omg as cverdict;
@@ -38,7 +38,7 @@ machine decode_unsafe_atom_bit(
 }
 
 public machine machine_reach_unsafe_atoms(
-    program: @|lpir|::LoweredProgram,
+    program: @|lowered_program|::LoweredProgram,
     facts: @|lowered_types|::LoweredTypes,
     machine_id: u32,
     verdict: @mutable |cverdict|::CheckedProgramVerdict
@@ -51,7 +51,7 @@ public machine machine_reach_unsafe_atoms(
 
 machine collect_service_row_atoms(
     facts: @|lowered_types|::LoweredTypes,
-    rows: @|lpir|::ServiceRows,
+    rows: @|lowered_program|::ServiceRows,
     row_slot: u64,
     machine_id: u32,
     verdict: @mutable |cverdict|::CheckedProgramVerdict
@@ -59,15 +59,15 @@ machine collect_service_row_atoms(
     let outcome: u8 = match row_slot < rows.rows.length {
         false -> 0u8,
         true -> {
-            let service_count: u64 = |lpir|::service_row_count(rows, row_slot);
+            let service_count: u64 = |lowered_program|::service_row_count(rows, row_slot);
             match {
                 service_count == 0u64 -> 0u8,
-                service_count > |lpir|::MAX_SERVICE_REACH -> {
+                service_count > |lowered_program|::MAX_SERVICE_REACH -> {
                     |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_CAPACITY, machine_id, 0u32, 0u32, 0u32);
                     0u8
                 },
                 _ -> {
-                    let base: u64 = |lpir|::service_row_base(rows, row_slot);
+                    let base: u64 = |lowered_program|::service_row_base(rows, row_slot);
                     match base < rows.symbols.length && service_count <= rows.symbols.length - base {
                         false -> {
                             |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_CAPACITY, machine_id, 0u32, 0u32, 0u32);
@@ -83,7 +83,7 @@ machine collect_service_row_atoms(
 
     machine scan_row(
         facts: @|lowered_types|::LoweredTypes,
-        rows: @|lpir|::ServiceRows,
+        rows: @|lowered_program|::ServiceRows,
         base: u64,
         symbol_index: u64,
         service_count: u64,
@@ -97,8 +97,8 @@ machine collect_service_row_atoms(
         let outcome: u8 = match symbol_index < service_count && |cverdict|::is_ok(verdict) {
             false -> accumulated,
             true -> {
-                let row_syms: @[u64] = |lpir|::service_row_symbols_slice(rows);
-                let raw_symbol: u64 = row_syms[base + symbol_index];
+                let row_symbols: @[u64] = |lowered_program|::service_row_symbols_slice(rows);
+                let raw_symbol: u64 = row_symbols[base + symbol_index];
                 let atom_bit: u8 = match raw_symbol > 0u64 && raw_symbol <= 4294967295u64 {
                     true -> decode_unsafe_atom_bit(facts, raw_symbol as u32, machine_id, verdict),
                     false -> 0u8
@@ -111,7 +111,7 @@ machine collect_service_row_atoms(
 }
 
 machine boundary_application_atoms(
-    program: @|lpir|::LoweredProgram,
+    program: @|lowered_program|::LoweredProgram,
     facts: @|lowered_types|::LoweredTypes,
     application_id: u32,
     machine_id: u32,
@@ -122,9 +122,9 @@ machine boundary_application_atoms(
         false -> 0u8,
         true -> {
             let member: u32 = |lowered_types|::boundary_application_at(facts, app_index - 1u64).symbol;
-            let req_id: u64 = |lpir|::requirement_id(program, member);
-            match req_id > 0u64 {
-                true -> collect_service_row_atoms(facts, @program.requirement_reach, req_id - 1u64, machine_id, verdict),
+            let requirement_id: u64 = |lowered_program|::requirement_id(program, member);
+            match requirement_id > 0u64 {
+                true -> collect_service_row_atoms(facts, @program.requirement_reach, requirement_id - 1u64, machine_id, verdict),
                 false -> 0u8
             }
         }
@@ -133,14 +133,14 @@ machine boundary_application_atoms(
 }
 
 machine collect_machine_boundary_atoms(
-    program: @|lpir|::LoweredProgram,
+    program: @|lowered_program|::LoweredProgram,
     facts: @|lowered_types|::LoweredTypes,
     machine_slot: u64,
     verdict: @mutable |cverdict|::CheckedProgramVerdict
 ) -> u8
-    requires machine_slot < |lpir|::MAX_LOWERED_MACHINES
+    requires machine_slot < |lowered_program|::MAX_LOWERED_MACHINES
 {
-    let lowered_machine: |lpir|::LoweredMachine = |lpir|::machines_at(program, machine_slot);
+    let lowered_machine: |lowered_program|::LoweredMachine = |lowered_program|::machines_at(program, machine_slot);
     let block_start: u64 = lowered_machine.block_start as u64;
     let block_count: u64 = lowered_machine.block_count as u64;
     let machine_id: u32 = (machine_slot + 1u64) as u32;
@@ -150,7 +150,7 @@ machine collect_machine_boundary_atoms(
     }
 
     machine scan_blocks(
-        program: @|lpir|::LoweredProgram,
+        program: @|lowered_program|::LoweredProgram,
         facts: @|lowered_types|::LoweredTypes,
         block_index: u64,
         block_end: u64,
@@ -165,11 +165,11 @@ machine collect_machine_boundary_atoms(
         let outcome: u8 = match block_index < block_end && |cverdict|::is_ok(verdict) {
             false -> accumulated,
             true -> {
-                let block: |lpir|::LoweredBlock = |lpir|::blocks_at(program, block_index);
-                let inst_start: u64 = block.inst_start as u64;
-                let inst_count: u64 = block.inst_count as u64;
-                let block_bits: u8 = match inst_start <= program.insts.length && inst_count <= program.insts.length - inst_start {
-                    true -> scan_insts(program, facts, inst_start, inst_start + inst_count, machine_id, accumulated, verdict),
+                let block: |lowered_program|::LoweredBlock = |lowered_program|::blocks_at(program, block_index);
+                let instruction_start: u64 = block.inst_start as u64;
+                let instruction_count: u64 = block.inst_count as u64;
+                let block_bits: u8 = match instruction_start <= program.insts.length && instruction_count <= program.insts.length - instruction_start {
+                    true -> scan_insts(program, facts, instruction_start, instruction_start + instruction_count, machine_id, accumulated, verdict),
                     false -> accumulated
                 };
                 scan_blocks(program, facts, block_index + 1u64, block_end, machine_id, block_bits, verdict)
@@ -179,7 +179,7 @@ machine collect_machine_boundary_atoms(
     }
 
     machine scan_insts(
-        program: @|lpir|::LoweredProgram,
+        program: @|lowered_program|::LoweredProgram,
         facts: @|lowered_types|::LoweredTypes,
         inst_index: u64,
         inst_end: u64,
@@ -193,18 +193,19 @@ machine collect_machine_boundary_atoms(
         let outcome: u8 = match inst_index < inst_end && |cverdict|::is_ok(verdict) {
             false -> accumulated,
             true -> {
-                let inst: |lpir|::LoweredInst = |lpir|::insts_at(program, inst_index);
+                let instruction: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, inst_index);
                 let next_bits: u8 = match {
-                    inst.op == |lpir|::OP_BOUNDARY_CALL -> accumulated | boundary_application_atoms(program, facts, inst.arg_a, machine_id, verdict),
-                    inst.op == |lpir|::OP_BORROW_AT ->
-                        match |lowered_types|::type_kind(@facts.pool, inst.type_id as u32) == |lowered_types|::TY_KIND_REFERENCE && |lowered_types|::type_data_b(
+                    instruction.op == |lowered_program|::OP_BOUNDARY_CALL ->
+                        accumulated | boundary_application_atoms(program, facts, instruction.arg_a, machine_id, verdict),
+                    instruction.op == |lowered_program|::OP_BORROW_AT ->
+                        match |lowered_types|::type_kind(@facts.pool, instruction.type_id as u32) == |lowered_types|::TY_KIND_REFERENCE && |lowered_types|::type_data_b(
                                 @facts.pool,
-                                inst.type_id as u32
+                                instruction.type_id as u32
                             ) == |lowered_types|::REF_ACCESS_MUTABLE {
                             true -> accumulated | |cverdict|::UNSAFE_ATOM_BIT_RAW_MEMORY_READ | |cverdict|::UNSAFE_ATOM_BIT_RAW_MEMORY_WRITE,
                             false -> accumulated | |cverdict|::UNSAFE_ATOM_BIT_RAW_MEMORY_READ
                         },
-                    inst.op == |lpir|::OP_UPGRADE_MUTABILITY -> accumulated | |cverdict|::UNSAFE_ATOM_BIT_BORROW_MUTABILITY_UPGRADE,
+                    instruction.op == |lowered_program|::OP_UPGRADE_MUTABILITY -> accumulated | |cverdict|::UNSAFE_ATOM_BIT_BORROW_MUTABILITY_UPGRADE,
                     _ -> accumulated
                 };
                 scan_insts(program, facts, inst_index + 1u64, inst_end, machine_id, next_bits, verdict)
@@ -215,14 +216,14 @@ machine collect_machine_boundary_atoms(
 }
 
 machine collect_all_direct_atoms(
-    program: @|lpir|::LoweredProgram,
+    program: @|lowered_program|::LoweredProgram,
     facts: @|lowered_types|::LoweredTypes,
     machine_slot: u64,
     machine_count: u64,
     any_nonzero: bool8,
     verdict: @mutable |cverdict|::CheckedProgramVerdict
 ) -> bool8
-    requires machine_count <= |lpir|::MAX_LOWERED_MACHINES && machine_count <= |cverdict|::MAX_CHECKED_MACHINES && machine_slot <= machine_count
+    requires machine_count <= |lowered_program|::MAX_LOWERED_MACHINES && machine_count <= |cverdict|::MAX_CHECKED_MACHINES && machine_slot <= machine_count
     terminates by machine_count - machine_slot
 {
     let outcome: bool8 = match machine_slot < machine_count && |cverdict|::is_ok(verdict) {
@@ -285,7 +286,7 @@ machine propagate_checked_calls_pass(
 }
 
 machine propagate_boundary_providers(
-    program: @|lpir|::LoweredProgram,
+    program: @|lowered_program|::LoweredProgram,
     member: u32,
     receiver: u32,
     caller_slot: u64,
@@ -302,7 +303,7 @@ machine propagate_boundary_providers(
     let outcome: bool8 = match provider_index < provider_limit {
         false -> changed,
         true -> {
-            let row: |lpir|::BoundaryProviderSelection = |lpir|::boundary_provider_selections_at(program, provider_index);
+            let row: |lowered_program|::BoundaryProviderSelection = |lowered_program|::boundary_provider_selections_at(program, provider_index);
             let callee_id: u64 = row.provider_machine as u64;
             let matches: bool8 = row.requirement_member == member && row.receiver == receiver && callee_id > 0u64 && callee_id <= machine_count;
             let updated: bool8 = match matches {
@@ -341,20 +342,20 @@ machine propagate_boundary_providers(
 }
 
 machine propagate_program_calls_pass(
-    program: @|lpir|::LoweredProgram,
+    program: @|lowered_program|::LoweredProgram,
     facts: @|lowered_types|::LoweredTypes,
     machine_slot: u64,
     machine_count: u64,
     changed: bool8,
     verdict: @mutable |cverdict|::CheckedProgramVerdict
 ) -> bool8
-    requires machine_count <= |lpir|::MAX_LOWERED_MACHINES && machine_count <= |cverdict|::MAX_CHECKED_MACHINES && machine_slot <= machine_count
+    requires machine_count <= |lowered_program|::MAX_LOWERED_MACHINES && machine_count <= |cverdict|::MAX_CHECKED_MACHINES && machine_slot <= machine_count
     terminates by machine_count - machine_slot
 {
     let outcome: bool8 = match machine_slot < machine_count {
         false -> changed,
         true -> {
-            let lowered_machine: |lpir|::LoweredMachine = |lpir|::machines_at(program, machine_slot);
+            let lowered_machine: |lowered_program|::LoweredMachine = |lowered_program|::machines_at(program, machine_slot);
             let block_start: u64 = lowered_machine.block_start as u64;
             let block_count: u64 = lowered_machine.block_count as u64;
             let machine_changed: bool8 = match block_start <= program.blocks.length && block_count <= program.blocks.length - block_start {
@@ -367,7 +368,7 @@ machine propagate_program_calls_pass(
     outcome
 
     machine scan_blocks(
-        program: @|lpir|::LoweredProgram,
+        program: @|lowered_program|::LoweredProgram,
         facts: @|lowered_types|::LoweredTypes,
         caller_slot: u64,
         machine_count: u64,
@@ -384,11 +385,11 @@ machine propagate_program_calls_pass(
         let outcome: bool8 = match block_index < block_end {
             false -> changed,
             true -> {
-                let block: |lpir|::LoweredBlock = |lpir|::blocks_at(program, block_index);
-                let inst_start: u64 = block.inst_start as u64;
-                let inst_count: u64 = block.inst_count as u64;
-                let next_changed: bool8 = match inst_start <= program.insts.length && inst_count <= program.insts.length - inst_start {
-                    true -> scan_insts(program, facts, caller_slot, machine_count, inst_start, inst_start + inst_count, changed, verdict),
+                let block: |lowered_program|::LoweredBlock = |lowered_program|::blocks_at(program, block_index);
+                let instruction_start: u64 = block.inst_start as u64;
+                let instruction_count: u64 = block.inst_count as u64;
+                let next_changed: bool8 = match instruction_start <= program.insts.length && instruction_count <= program.insts.length - instruction_start {
+                    true -> scan_insts(program, facts, caller_slot, machine_count, instruction_start, instruction_start + instruction_count, changed, verdict),
                     false -> changed
                 };
                 scan_blocks(program, facts, caller_slot, machine_count, block_index + 1u64, block_end, next_changed, verdict)
@@ -398,7 +399,7 @@ machine propagate_program_calls_pass(
     }
 
     machine scan_insts(
-        program: @|lpir|::LoweredProgram,
+        program: @|lowered_program|::LoweredProgram,
         facts: @|lowered_types|::LoweredTypes,
         caller_slot: u64,
         machine_count: u64,
@@ -414,10 +415,10 @@ machine propagate_program_calls_pass(
         let outcome: bool8 = match inst_index < inst_end {
             false -> changed,
             true -> {
-                let inst: |lpir|::LoweredInst = |lpir|::insts_at(program, inst_index);
+                let instruction: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, inst_index);
                 let step_changed: bool8 = match {
-                    inst.op == |lpir|::OP_CALL -> {
-                        let callee_id: u64 = inst.arg_a as u64;
+                    instruction.op == |lowered_program|::OP_CALL -> {
+                        let callee_id: u64 = instruction.arg_a as u64;
                         match callee_id > 0u64 && callee_id <= machine_count {
                             true -> {
                                 let current: u8 = |cverdict|::machine_unsafe_atoms_raw(verdict, caller_slot);
@@ -438,16 +439,16 @@ machine propagate_program_calls_pass(
                             false -> false
                         }
                     },
-                    inst.op == |lpir|::OP_BOUNDARY_CALL -> {
-                        let app_id: u64 = inst.arg_a as u64;
+                    instruction.op == |lowered_program|::OP_BOUNDARY_CALL -> {
+                        let app_id: u64 = instruction.arg_a as u64;
                         let provider_limit: u64 = program.boundary_provider_selection_count;
                         match app_id > 0u64 && app_id - 1u64 < facts.boundary_applications.length && provider_limit <= program.boundary_provider_selections.length {
                             true -> {
-                                let app: |lowered_types|::BoundaryApplication = |lowered_types|::boundary_application_at(facts, app_id - 1u64);
+                                let boundary_application: |lowered_types|::BoundaryApplication = |lowered_types|::boundary_application_at(facts, app_id - 1u64);
                                 propagate_boundary_providers(
                                     program,
-                                    app.symbol,
-                                    app.receiver,
+                                    boundary_application.symbol,
+                                    boundary_application.receiver,
                                     caller_slot,
                                     machine_count,
                                     0u64,
@@ -469,14 +470,14 @@ machine propagate_program_calls_pass(
 }
 
 machine propagate_fixed_point(
-    program: @|lpir|::LoweredProgram,
+    program: @|lowered_program|::LoweredProgram,
     facts: @|lowered_types|::LoweredTypes,
     machine_count: u64,
     include_program_calls: bool8,
     remaining_passes: u64,
     verdict: @mutable |cverdict|::CheckedProgramVerdict
 )
-    requires machine_count <= |lpir|::MAX_LOWERED_MACHINES && machine_count <= |cverdict|::MAX_CHECKED_MACHINES
+    requires machine_count <= |lowered_program|::MAX_LOWERED_MACHINES && machine_count <= |cverdict|::MAX_CHECKED_MACHINES
     terminates by remaining_passes
 {
     match remaining_passes == 0u64 {
@@ -500,13 +501,13 @@ machine propagate_fixed_point(
 }
 
 public machine export_machine_unsafe_atoms(
-    program: @|lpir|::LoweredProgram,
+    program: @|lowered_program|::LoweredProgram,
     facts: @|lowered_types|::LoweredTypes,
     machine_count: u64,
     include_program_calls: bool8,
     verdict: @mutable |cverdict|::CheckedProgramVerdict
 )
-    requires machine_count <= |lpir|::MAX_LOWERED_MACHINES
+    requires machine_count <= |lowered_program|::MAX_LOWERED_MACHINES
 {
     match !|cverdict|::is_ok(verdict) {
         true -> {},

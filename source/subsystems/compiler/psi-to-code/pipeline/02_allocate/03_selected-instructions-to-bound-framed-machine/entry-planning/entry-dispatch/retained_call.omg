@@ -1,7 +1,7 @@
-use {backend_calling_conventions}/vocabulary.omg as cc;
-use {backend_target}/target_profile.omg as tp;
-use {backend_calling_conventions}/plans/call_plan_evaluation.omg as cp;
-use {backend_calling_conventions}/plans/plan_identity.omg as pi;
+use {backend_calling_conventions}/vocabulary.omg;
+use {backend_target}/target_profile.omg;
+use {backend_calling_conventions}/plans/call_plan_evaluation.omg;
+use {backend_calling_conventions}/plans/plan_identity.omg;
 // Stage 03 returning-job inline call homes and bridge planning.
 // 1:1 port of source-rust/.../entry-planning/src/retained_call.rs.
 
@@ -43,12 +43,12 @@ machine is_pow2_u16(
 }
 
 machine max_u16(
-    lhs: u16,
-    rhs: u16
+    left_operand: u16,
+    right_operand: u16
 ) -> u16 {
-    transition lhs >= rhs {
-        true -> lhs,
-        false -> rhs
+    transition left_operand >= right_operand {
+        true -> left_operand,
+        false -> right_operand
     }
 }
 
@@ -62,7 +62,7 @@ data AddHomeStepResult [copy] {
 machine add_returning_home(
     end: u32,
     current_align: u16,
-    spec: |cc|::OptValueShape
+    spec: |vocabulary|::OptValueShape
 ) -> AddHomeStepResult {
     let outcome: AddHomeStepResult = match spec.some {
         false -> AddHomeStepResult {
@@ -72,7 +72,7 @@ machine add_returning_home(
                 next_align: current_align
             },
         true -> {
-            let class_ok: bool8 = spec.shape.class_kind == |cc|::VAL_CLASS_INTEGER || spec.shape.class_kind == |cc|::VAL_CLASS_FLOAT;
+            let class_ok: bool8 = spec.shape.class_kind == |vocabulary|::VAL_CLASS_INTEGER || spec.shape.class_kind == |vocabulary|::VAL_CLASS_FLOAT;
             match class_ok && is_pow2_u16(spec.shape.alignment) && (spec.shape.byte_size as u64) != 0u64 {
                 false -> AddHomeStepResult {
                         status: RC_STATUS_UNSUPPORTED_TRANSPORT,
@@ -136,24 +136,27 @@ machine add_returning_home(
 // Packs the backing-length header (8 bytes) plus optional scalar argument and
 // result homes for a returning-job inline adapter.
 machine pack_returning_job_homes(
-    argument: |cc|::OptValueShape,
-    result: |cc|::OptValueShape
+    argument: |vocabulary|::OptValueShape,
+    result: |vocabulary|::OptValueShape
 ) -> PackReturningHomesResult {
-    let arg_res: AddHomeStepResult = add_returning_home(8u32, 8u16, argument);
-    let outcome: PackReturningHomesResult = match arg_res.status == RC_STATUS_OK {
-        false -> PackReturningHomesResult { status: arg_res.status, homes: empty_returning_homes() },
+    let argument_result: AddHomeStepResult = add_returning_home(8u32, 8u16, argument);
+    let outcome: PackReturningHomesResult = match argument_result.status == RC_STATUS_OK {
+        false -> PackReturningHomesResult {
+                status: argument_result.status,
+                homes: empty_returning_homes()
+            },
         true -> {
-            let ret_res: AddHomeStepResult = add_returning_home(arg_res.next_end, arg_res.next_align, result);
-            match ret_res.status == RC_STATUS_OK {
-                false -> PackReturningHomesResult { status: ret_res.status, homes: empty_returning_homes() },
+            let ret_result: AddHomeStepResult = add_returning_home(argument_result.next_end, argument_result.next_align, result);
+            match ret_result.status == RC_STATUS_OK {
+                false -> PackReturningHomesResult { status: ret_result.status, homes: empty_returning_homes() },
                 true ->
                     PackReturningHomesResult {
                         status: RC_STATUS_OK,
                         homes: ReturningJobHomes {
-                            argument: arg_res.offset,
-                            result: ret_res.offset,
-                            bytes: ret_res.next_end,
-                            alignment: ret_res.next_align
+                            argument: argument_result.offset,
+                            result: ret_result.offset,
+                            bytes: ret_result.next_end,
+                            alignment: ret_result.next_align
                         }
                     }
             }
@@ -181,23 +184,24 @@ public machine returning_job_fits(
 // A returning job receives either no argument or one scalar job. The native
 // placements and scalar presence flags must describe the same parameter list.
 public machine plan_returning_job_bridge(
-    target: |tp|::NativeTarget,
-    call: |cp|::CallPlanSummary,
-    parameters: @[|pi|::PlacementRef],
+    target: |target_profile|::NativeTarget,
+    call: |call_plan_evaluation|::CallPlanSummary,
+    parameters: @[|plan_identity|::PlacementRef],
     has_scalar: @[bool8]
 ) -> PackReturningHomesResult {
-    let outcome: PackReturningHomesResult = match target.pointer_size != 8 || target.pointer_alignment != 8 || call.error != |cp|::PLAN_OK || call.param_count != parameters.length {
+    let outcome: PackReturningHomesResult = match target.pointer_size != 8 || target.pointer_alignment != 8 || call.error != |call_plan_evaluation|::PLAN_OK
+            || call.param_count != parameters.length {
         true -> PackReturningHomesResult {
                 status: RC_STATUS_INCOMPATIBLE_PLAN,
                 homes: empty_returning_homes()
             },
         false -> {
-            let output: |cc|::OptValueShape = |cc|::OptValueShape { some: call.has_result, shape: call.result.shape };
+            let output: |vocabulary|::OptValueShape = |vocabulary|::OptValueShape { some: call.has_result, shape: call.result.shape };
             match parameters.length == 0 && has_scalar.length == 0 {
-                true -> pack_returning_job_homes(|cc|::OptValueShape { some: false,.. }, output),
+                true -> pack_returning_job_homes(|vocabulary|::OptValueShape { some: false,.. }, output),
                 false ->
                     match parameters.length == 1 && has_scalar.length == 1 && has_scalar[0] {
-                        true -> pack_returning_job_homes(|cc|::OptValueShape { some: true, shape: parameters[0].shape }, output),
+                        true -> pack_returning_job_homes(|vocabulary|::OptValueShape { some: true, shape: parameters[0].shape }, output),
                         false -> PackReturningHomesResult {
                                 status: RC_STATUS_UNSUPPORTED_TRANSPORT,
                                 homes: empty_returning_homes()

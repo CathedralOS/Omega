@@ -64,15 +64,16 @@ machine build(plan: @mutable BuildPlan) {
         ],
     );
     let check = || project::status(&project::omega(scratch.path(), &["--check", "build.omg"]));
-    let (ok, report) = check();
-    assert!(ok, "{report}");
+    let (command_succeeded, report) = check();
+    assert!(command_succeeded, "{report}");
     project::write(
         scratch.path(),
         &[("build.omg", &prepare.replace("\"kit\"", "\"other\""))],
     );
-    let (ok, report) = check();
+    let (command_succeeded, report) = check();
     assert!(
-        !ok && report.contains("Build import `{kit}/value.omg as settings` has no supplied source"),
+        !command_succeeded
+            && report.contains("Build import `{kit}/value.omg as settings` has no supplied source"),
         "{report}"
     );
 }
@@ -82,7 +83,7 @@ fn a_returned_build_requires_the_filename_even_when_the_namespace_exists() {
     let prepare = r#"machine build(plan: @mutable BuildPlan) {
         plan.product = BuildProduct::InterpretedBuild { entry: "stage.omg" };
     }"#;
-    let helper = "public machine enabled() -> bool8 { true }";
+    let helper_source = "public machine enabled() -> bool8 { true }";
     let stage = r#"use helpers/board.omg;
 machine build(plan: @mutable BuildPlan) {
     match |board|::enabled() {
@@ -101,7 +102,7 @@ machine build(plan: @mutable BuildPlan) {
             &[
                 ("build.omg", prepare),
                 ("stage.omg", source),
-                ("helpers/board.omg", helper),
+                ("helpers/board.omg", helper_source),
             ],
             &["--check"],
         )
@@ -888,8 +889,8 @@ use {{omega}}/language/core/memory/unsafe.omg as native;
             Some("requires a specific Unsafe atom declared by core"),
         ),
     ];
-    for (opt_in, refusal) in cases {
-        let source = build.replace("OPT_IN", &opt_in);
+    for (unsafe_permission, refusal) in cases {
+        let source = build.replace("OPT_IN", &unsafe_permission);
         let (status, report) = invoke(
             &[("build.omg", &source), ("main.omg", program)],
             &["--check", "--target", name],
@@ -977,16 +978,20 @@ machine main() crashes? Trap {
     );
 
     // 1. Standalone board build without firmware knowing about layout.
-    let (ok, report) = project::status(&project::omega(
+    let (command_succeeded, report) = project::status(&project::omega(
         &scratch.path().join("board"),
         &["build", "build.omg"],
     ));
-    assert!(ok, "standalone board build failed: {report}");
+    assert!(command_succeeded, "standalone board build failed: {report}");
 
     // 2. Nested firmware build: both Psi interpretation and native execution agree.
     let firmware = scratch.path().join("firmware");
-    let (ok, report) = project::status(&project::omega(&firmware, &["run", "build.omg"]));
-    assert!(ok, "nested firmware Psi run failed: {report}");
+    let (command_succeeded, report) =
+        project::status(&project::omega(&firmware, &["run", "build.omg"]));
+    assert!(
+        command_succeeded,
+        "nested firmware Psi run failed: {report}"
+    );
 
     let native = project::build_and_run(&firmware, &["build.omg"]);
     assert!(
@@ -1005,12 +1010,12 @@ machine main() crashes? Trap {
 machine main() { _ = |layout|::offset(); }"#,
         )],
     );
-    let (ok, report) = project::status(&project::omega(
+    let (command_succeeded, report) = project::status(&project::omega(
         &firmware,
         &["--check", "--target", host, "build.omg"],
     ));
     assert!(
-        !ok && report.contains("layout"),
+        !command_succeeded && report.contains("layout"),
         "firmware must not inherit board's layout alias: {report}"
     );
 }
@@ -1093,12 +1098,12 @@ crashes? Abort { crash Abort; }"#,
 
     // 1. Positive: designated contract succeeds alongside a same-named `system` dependency,
     // with no version 4 lock, binding rows, or plugin-approval rows.
-    let out_dir = scratch.path().join("uefi-out");
+    let output_directory = scratch.path().join("uefi-out");
     let build = Command::new(env!("CARGO_BIN_EXE_omega"))
         .env("OMEGA_LIBRARY_ROOT", &library)
         .current_dir(&firmware)
         .args(["build", "--target", "uefi_x86_64", "--build-dir"])
-        .arg(&out_dir)
+        .arg(&output_directory)
         .arg("build.omg")
         .stdin(Stdio::null())
         .output()
@@ -1109,10 +1114,17 @@ crashes? Abort { crash Abort; }"#,
         String::from_utf8_lossy(&build.stdout),
         String::from_utf8_lossy(&build.stderr),
     );
-    let image = std::fs::read(out_dir.join("firmware.exe")).unwrap();
-    let pe = u32::from_le_bytes(image[0x3c..0x40].try_into().unwrap()) as usize;
-    assert_eq!(&image[pe..pe + 6], b"PE\0\0\x64\x86");
-    let subsystem = u16::from_le_bytes(image[pe + 24 + 68..pe + 24 + 70].try_into().unwrap());
+    let image = std::fs::read(output_directory.join("firmware.exe")).unwrap();
+    let pe_header_offset = u32::from_le_bytes(image[0x3c..0x40].try_into().unwrap()) as usize;
+    assert_eq!(
+        &image[pe_header_offset..pe_header_offset + 6],
+        b"PE\0\0\x64\x86"
+    );
+    let subsystem = u16::from_le_bytes(
+        image[pe_header_offset + 24 + 68..pe_header_offset + 24 + 70]
+            .try_into()
+            .unwrap(),
+    );
     assert_eq!(subsystem, 10, "expected IMAGE_SUBSYSTEM_EFI_APPLICATION");
 
     // 2. Negative: a same-named dependency's UefiPhysicalEntry cannot fill the designated role.
@@ -1147,12 +1159,12 @@ crashes? Abort { crash Abort; }"#,
             ),
         ],
     );
-    let spoof_out = scratch.path().join("spoof-out");
+    let spoof_output = scratch.path().join("spoof-out");
     let spoof_build = Command::new(env!("CARGO_BIN_EXE_omega"))
         .env("OMEGA_LIBRARY_ROOT", &library)
         .current_dir(&spoof)
         .args(["build", "--target", "uefi_x86_64", "--build-dir"])
-        .arg(&spoof_out)
+        .arg(&spoof_output)
         .arg("build.omg")
         .stdin(Stdio::null())
         .output()
@@ -1163,14 +1175,14 @@ crashes? Abort { crash Abort; }"#,
     );
 
     // 3. Negative: missing designated contract rejects.
-    let missing_lib = scratch.path().join("missing-library");
-    std::fs::create_dir_all(missing_lib.join("system")).unwrap();
-    let missing_out = scratch.path().join("missing-out");
+    let missing_library = scratch.path().join("missing-library");
+    std::fs::create_dir_all(missing_library.join("system")).unwrap();
+    let missing_output = scratch.path().join("missing-out");
     let missing_build = Command::new(env!("CARGO_BIN_EXE_omega"))
-        .env("OMEGA_LIBRARY_ROOT", &missing_lib)
+        .env("OMEGA_LIBRARY_ROOT", &missing_library)
         .current_dir(&firmware)
         .args(["build", "--target", "uefi_x86_64", "--build-dir"])
-        .arg(&missing_out)
+        .arg(&missing_output)
         .arg("build.omg")
         .stdin(Stdio::null())
         .output()

@@ -1,4 +1,4 @@
-use policy_rows_encoding.omg as pre;
+use policy_rows_encoding.omg;
 
 public trait PolicyRowsEncodingTests {
     machine run()
@@ -23,18 +23,18 @@ public machine test_single_schema_version_and_row_counts()
     crashes? Trap
 {
     // 1. Single current schema version (81) accepted; previous (80) and future (82) rejected.
-    assert_true(|pre|::PACKAGE_POLICY_BASELINE_VERSION == 81u16 && |pre|::PACKAGE_POLICY_ROW_VERSION == 81u16);
-    assert_true(|pre|::is_current_schema_version(81u16));
-    assert_true(!|pre|::is_current_schema_version(80u16));
-    assert_true(!|pre|::is_current_schema_version(82u16));
+    assert_true(|policy_rows_encoding|::PACKAGE_POLICY_BASELINE_VERSION == 81u16 && |policy_rows_encoding|::PACKAGE_POLICY_ROW_VERSION == 81u16);
+    assert_true(|policy_rows_encoding|::is_current_schema_version(81u16));
+    assert_true(!|policy_rows_encoding|::is_current_schema_version(80u16));
+    assert_true(!|policy_rows_encoding|::is_current_schema_version(82u16));
 
     // 2. Acceptance retention predicate keeps initial rows and domain issuance rows.
-    assert_true(|pre|::retained_in_acceptance(|pre|::KIND_DOMAIN_ISSUANCE, false));
-    assert_true(!|pre|::retained_in_acceptance(|pre|::KIND_PUBLIC_TRAIT, false));
-    assert_true(|pre|::retained_in_acceptance(|pre|::KIND_PUBLIC_TRAIT, true));
+    assert_true(|policy_rows_encoding|::retained_in_acceptance(|policy_rows_encoding|::KIND_DOMAIN_ISSUANCE, false));
+    assert_true(!|policy_rows_encoding|::retained_in_acceptance(|policy_rows_encoding|::KIND_PUBLIC_TRAIT, false));
+    assert_true(|policy_rows_encoding|::retained_in_acceptance(|policy_rows_encoding|::KIND_PUBLIC_TRAIT, true));
 
     // 3. Canonical vs acceptance row counts.
-    let counts: |pre|::BaselineCounts = |pre|::BaselineCounts {
+    let counts: |policy_rows_encoding|::BaselineCounts = |policy_rows_encoding|::BaselineCounts {
         traits: 2u64,
         conformances: 1u64,
         domains: 3u64,
@@ -63,10 +63,10 @@ public machine test_single_schema_version_and_row_counts()
         service_audits: 1u64,
         component_assumptions: 2u64
     };
-    let canonical: |pre|::CountResult = |pre|::count_canonical_rows(counts);
+    let canonical: |policy_rows_encoding|::CountResult = |policy_rows_encoding|::count_canonical_rows(counts);
     assert_true(canonical.ok && canonical.total == 47u64);
 
-    let acceptance: |pre|::CountResult = |pre|::count_acceptance_rows(counts);
+    let acceptance: |policy_rows_encoding|::CountResult = |policy_rows_encoding|::count_acceptance_rows(counts);
     assert_true(acceptance.ok && acceptance.total == 14u64);
 }
 
@@ -74,7 +74,7 @@ public machine test_builder_budget_acceptance_filter_and_sort()
     satisfies PolicyRowsEncodingTests::run
     crashes? Trap
 {
-    let limits: |pre|::RowLimits = |pre|::RowLimits {
+    let limits: |policy_rows_encoding|::RowLimits = |policy_rows_encoding|::RowLimits {
         maximum_rows: 8u64,
         maximum_owned_bytes: 2048u64,
         maximum_sequence_elements: 100u64,
@@ -82,14 +82,14 @@ public machine test_builder_budget_acceptance_filter_and_sort()
     };
 
     // 1. Acceptance-only filtering keeps only initial=true or DomainIssuance, sorts out-of-order rows, and charges exact budgets.
-    mutable rows: [|pre|::ProjectedRow; 3];
-    mutable builder: |pre|::RowSliceBuilder;
-    assert_true(|pre|::row_slice_builder_init(limits, 3u64, true, rows.length, @mutable builder) == |pre|::ERR_OK);
+    mutable rows: [|policy_rows_encoding|::ProjectedRow; 3];
+    mutable builder: |policy_rows_encoding|::RowSliceBuilder;
+    assert_true(|policy_rows_encoding|::row_slice_builder_init(limits, 3u64, true, rows.length, @mutable builder) == |policy_rows_encoding|::ERR_OK);
     // Skipped non-acceptance row does not advance row_count or charge bytes.
-    assert_true(|pre|::row_slice_builder_push(
+    assert_true(|policy_rows_encoding|::row_slice_builder_push(
         @mutable builder,
         @mutable rows[..],
-        |pre|::KIND_PUBLIC_TRAIT,
+        |policy_rows_encoding|::KIND_PUBLIC_TRAIT,
         false,
         false,
         10u64,
@@ -99,14 +99,14 @@ public machine test_builder_budget_acceptance_filter_and_sort()
         32u64,
         32u64,
         5u64
-    ) == |pre|::ERR_OK);
+    ) == |policy_rows_encoding|::ERR_OK);
     assert_true(builder.row_count == 0u64 && builder.owned_bytes == 192u64);
 
     // Retained rows pushed out of order: DomainIssuance (27), TerminalPermission (11, key 5), TerminalPermission (11, key 2).
-    assert_true(|pre|::row_slice_builder_push(
+    assert_true(|policy_rows_encoding|::row_slice_builder_push(
         @mutable builder,
         @mutable rows[..],
-        |pre|::KIND_DOMAIN_ISSUANCE,
+        |policy_rows_encoding|::KIND_DOMAIN_ISSUANCE,
         false,
         false,
         1u64,
@@ -116,11 +116,11 @@ public machine test_builder_budget_acceptance_filter_and_sort()
         20u64,
         20u64,
         3u64
-    ) == |pre|::ERR_OK);
-    assert_true(|pre|::row_slice_builder_push(
+    ) == |policy_rows_encoding|::ERR_OK);
+    assert_true(|policy_rows_encoding|::row_slice_builder_push(
         @mutable builder,
         @mutable rows[..],
-        |pre|::KIND_TERMINAL_PERMISSION,
+        |policy_rows_encoding|::KIND_TERMINAL_PERMISSION,
         true,
         false,
         5u64,
@@ -130,11 +130,11 @@ public machine test_builder_budget_acceptance_filter_and_sort()
         20u64,
         20u64,
         4u64
-    ) == |pre|::ERR_OK);
-    assert_true(|pre|::row_slice_builder_push(
+    ) == |policy_rows_encoding|::ERR_OK);
+    assert_true(|policy_rows_encoding|::row_slice_builder_push(
         @mutable builder,
         @mutable rows[..],
-        |pre|::KIND_TERMINAL_PERMISSION,
+        |policy_rows_encoding|::KIND_TERMINAL_PERMISSION,
         true,
         false,
         2u64,
@@ -144,34 +144,72 @@ public machine test_builder_budget_acceptance_filter_and_sort()
         20u64,
         20u64,
         2u64
-    ) == |pre|::ERR_OK);
-    assert_true(|pre|::row_slice_builder_finish(@mutable builder, @mutable rows[..]) == |pre|::ERR_OK);
-    assert_true(rows[0u64].kind == |pre|::KIND_TERMINAL_PERMISSION && rows[0u64].key_id == 2u64 && rows[0u64].schema == |pre|::PACKAGE_POLICY_BASELINE_VERSION);
-    assert_true(rows[1u64].kind == |pre|::KIND_TERMINAL_PERMISSION && rows[1u64].key_id == 5u64 && rows[1u64].schema == |pre|::PACKAGE_POLICY_BASELINE_VERSION);
-    assert_true(rows[2u64].kind == |pre|::KIND_DOMAIN_ISSUANCE && rows[2u64].key_id == 1u64 && rows[2u64].schema == |pre|::PACKAGE_POLICY_BASELINE_VERSION);
+    ) == |policy_rows_encoding|::ERR_OK);
+    assert_true(|policy_rows_encoding|::row_slice_builder_finish(@mutable builder, @mutable rows[..]) == |policy_rows_encoding|::ERR_OK);
+    assert_true(rows[0u64].kind == |policy_rows_encoding|::KIND_TERMINAL_PERMISSION && rows[0u64].key_id == 2u64 && rows[0u64].schema == |policy_rows_encoding|::PACKAGE_POLICY_BASELINE_VERSION);
+    assert_true(rows[1u64].kind == |policy_rows_encoding|::KIND_TERMINAL_PERMISSION && rows[1u64].key_id == 5u64 && rows[1u64].schema == |policy_rows_encoding|::PACKAGE_POLICY_BASELINE_VERSION);
+    assert_true(rows[2u64].kind == |policy_rows_encoding|::KIND_DOMAIN_ISSUANCE && rows[2u64].key_id == 1u64 && rows[2u64].schema == |policy_rows_encoding|::PACKAGE_POLICY_BASELINE_VERSION);
     assert_true(builder.sequence_elements == 9u64 && builder.owned_bytes == 192u64 + 204u64);
 
     // 2. Duplicate semantic coordinates fail closed on finish().
-    mutable dup: |pre|::RowSliceBuilder;
-    assert_true(|pre|::row_slice_builder_init(limits, 2u64, false, rows.length, @mutable dup) == |pre|::ERR_OK);
-    assert_true(|pre|::row_slice_builder_push(@mutable dup, @mutable rows[..], |pre|::KIND_CALLABLE, true, false, 7u64, 4u64, 10u64, 10u64, 10u64, 10u64, 1u64) == |pre|::ERR_OK);
-    assert_true(|pre|::row_slice_builder_push(@mutable dup, @mutable rows[..], |pre|::KIND_CALLABLE, true, false, 7u64, 4u64, 10u64, 10u64, 10u64, 10u64, 1u64) == |pre|::ERR_OK);
-    assert_true(|pre|::row_slice_builder_finish(@mutable dup, @mutable rows[..]) == |pre|::ERR_DUPLICATE_COORDINATE);
+    mutable dup: |policy_rows_encoding|::RowSliceBuilder;
+    assert_true(|policy_rows_encoding|::row_slice_builder_init(limits, 2u64, false, rows.length, @mutable dup) == |policy_rows_encoding|::ERR_OK);
+    assert_true(|policy_rows_encoding|::row_slice_builder_push(
+        @mutable dup,
+        @mutable rows[..],
+        |policy_rows_encoding|::KIND_CALLABLE,
+        true,
+        false,
+        7u64,
+        4u64,
+        10u64,
+        10u64,
+        10u64,
+        10u64,
+        1u64
+    ) == |policy_rows_encoding|::ERR_OK);
+    assert_true(|policy_rows_encoding|::row_slice_builder_push(
+        @mutable dup,
+        @mutable rows[..],
+        |policy_rows_encoding|::KIND_CALLABLE,
+        true,
+        false,
+        7u64,
+        4u64,
+        10u64,
+        10u64,
+        10u64,
+        10u64,
+        1u64
+    ) == |policy_rows_encoding|::ERR_OK);
+    assert_true(|policy_rows_encoding|::row_slice_builder_finish(@mutable dup, @mutable rows[..]) == |policy_rows_encoding|::ERR_DUPLICATE_COORDINATE);
 
     // 3. Measure/emit size mismatch fails closed.
-    mutable bad: |pre|::RowSliceBuilder;
-    assert_true(|pre|::row_slice_builder_init(limits, 1u64, false, rows.length, @mutable bad) == |pre|::ERR_OK);
-    assert_true(|pre|::row_slice_builder_push(@mutable bad, @mutable rows[..], |pre|::KIND_HEADER, false, false, 0u64, 0u64, 32u64, 33u64, 16u64, 16u64, 1u64) == |pre|::ERR_SIZE_MISMATCH);
+    mutable bad: |policy_rows_encoding|::RowSliceBuilder;
+    assert_true(|policy_rows_encoding|::row_slice_builder_init(limits, 1u64, false, rows.length, @mutable bad) == |policy_rows_encoding|::ERR_OK);
+    assert_true(|policy_rows_encoding|::row_slice_builder_push(
+        @mutable bad,
+        @mutable rows[..],
+        |policy_rows_encoding|::KIND_HEADER,
+        false,
+        false,
+        0u64,
+        0u64,
+        32u64,
+        33u64,
+        16u64,
+        16u64,
+        1u64
+    ) == |policy_rows_encoding|::ERR_SIZE_MISMATCH);
 
     // 4. Unknown row kind fails closed in retained_in_acceptance, builder_push (even when acceptance_only), and builder_finish.
-    assert_true(!|pre|::retained_in_acceptance(29u8, true));
-    mutable acc_bad: |pre|::RowSliceBuilder;
-    assert_true(|pre|::row_slice_builder_init(limits, 1u64, true, rows.length, @mutable acc_bad) == |pre|::ERR_OK);
-    assert_true(|pre|::row_slice_builder_push(@mutable acc_bad, @mutable rows[..], 29u8, false, false, 1u64, 4u64, 10u64, 10u64, 10u64, 10u64, 1u64) == |pre|::ERR_UNKNOWN_KIND);
-    assert_true(|pre|::row_slice_builder_push(
+    assert_true(!|policy_rows_encoding|::retained_in_acceptance(29u8, true));
+    mutable acc_bad: |policy_rows_encoding|::RowSliceBuilder;
+    assert_true(|policy_rows_encoding|::row_slice_builder_init(limits, 1u64, true, rows.length, @mutable acc_bad) == |policy_rows_encoding|::ERR_OK);
+    assert_true(|policy_rows_encoding|::row_slice_builder_push(
         @mutable acc_bad,
         @mutable rows[..],
-        |pre|::KIND_DOMAIN_ISSUANCE,
+        29u8,
         false,
         false,
         1u64,
@@ -181,22 +219,36 @@ public machine test_builder_budget_acceptance_filter_and_sort()
         10u64,
         10u64,
         1u64
-    ) == |pre|::ERR_OK);
+    ) == |policy_rows_encoding|::ERR_UNKNOWN_KIND);
+    assert_true(|policy_rows_encoding|::row_slice_builder_push(
+        @mutable acc_bad,
+        @mutable rows[..],
+        |policy_rows_encoding|::KIND_DOMAIN_ISSUANCE,
+        false,
+        false,
+        1u64,
+        4u64,
+        10u64,
+        10u64,
+        10u64,
+        10u64,
+        1u64
+    ) == |policy_rows_encoding|::ERR_OK);
     rows[0u64].kind = 29u8;
-    assert_true(|pre|::row_slice_builder_finish(@mutable acc_bad, @mutable rows[..]) == |pre|::ERR_UNKNOWN_KIND);
-    rows[0u64].kind = |pre|::KIND_DOMAIN_ISSUANCE;
+    assert_true(|policy_rows_encoding|::row_slice_builder_finish(@mutable acc_bad, @mutable rows[..]) == |policy_rows_encoding|::ERR_UNKNOWN_KIND);
+    rows[0u64].kind = |policy_rows_encoding|::KIND_DOMAIN_ISSUANCE;
     rows[0u64].schema = 79u16;
-    assert_true(|pre|::row_slice_builder_finish(@mutable acc_bad, @mutable rows[..]) == |pre|::ERR_INVALID_SCHEMA);
+    assert_true(|policy_rows_encoding|::row_slice_builder_finish(@mutable acc_bad, @mutable rows[..]) == |policy_rows_encoding|::ERR_INVALID_SCHEMA);
 
     // 5. Failed builder_init leaves clean empty defaults rather than invalid expected_count.
-    mutable init_fail: |pre|::RowSliceBuilder;
-    assert_true(|pre|::row_slice_builder_init(limits, 99u64, true, rows.length, @mutable init_fail) == |pre|::ERR_ROW_COUNT_CEILING);
+    mutable init_fail: |policy_rows_encoding|::RowSliceBuilder;
+    assert_true(|policy_rows_encoding|::row_slice_builder_init(limits, 99u64, true, rows.length, @mutable init_fail) == |policy_rows_encoding|::ERR_ROW_COUNT_CEILING);
     assert_true(init_fail.expected_count == 0u64 && init_fail.row_count == 0u64 && init_fail.owned_bytes == 0u64);
 }
 
 machine push_reverse_rows(
-    builder: @mutable |pre|::RowSliceBuilder,
-    rows: @mutable [|pre|::ProjectedRow],
+    builder: @mutable |policy_rows_encoding|::RowSliceBuilder,
+    rows: @mutable [|policy_rows_encoding|::ProjectedRow],
     index: u64
 ) -> u8
     requires rows.length == 40u64 && builder.row_count <= rows.length && index <= 40u64
@@ -204,13 +256,13 @@ machine push_reverse_rows(
     terminates by 40u64 - index
 {
     let outcome: u8 = match index < 40u64 {
-        false -> |pre|::ERR_OK,
+        false -> |policy_rows_encoding|::ERR_OK,
         true -> {
             let rev_key: u64 = 39u64 - index;
-            let error: u8 = |pre|::row_slice_builder_push(
+            let error: u8 = |policy_rows_encoding|::row_slice_builder_push(
                 builder,
                 rows,
-                |pre|::KIND_TERMINAL_PERMISSION,
+                |policy_rows_encoding|::KIND_TERMINAL_PERMISSION,
                 true,
                 false,
                 rev_key,
@@ -221,7 +273,7 @@ machine push_reverse_rows(
                 10u64,
                 2u64
             );
-            match error != |pre|::ERR_OK {
+            match error != |policy_rows_encoding|::ERR_OK {
                 true -> error,
                 false -> push_reverse_rows(builder, rows, index + 1u64)
             }
@@ -231,7 +283,7 @@ machine push_reverse_rows(
 }
 
 machine check_sorted_40_rows(
-    rows: @[|pre|::ProjectedRow],
+    rows: @[|policy_rows_encoding|::ProjectedRow],
     index: u64
 ) -> bool8
     requires rows.length == 40u64 && index <= 40u64
@@ -240,7 +292,7 @@ machine check_sorted_40_rows(
     let outcome: bool8 = match index < 40u64 {
         false -> true,
         true ->
-            match rows[index].kind == |pre|::KIND_TERMINAL_PERMISSION && rows[index].key_id == index && rows[index].schema == |pre|::PACKAGE_POLICY_BASELINE_VERSION {
+            match rows[index].kind == |policy_rows_encoding|::KIND_TERMINAL_PERMISSION && rows[index].key_id == index && rows[index].schema == |policy_rows_encoding|::PACKAGE_POLICY_BASELINE_VERSION {
                 true -> check_sorted_40_rows(rows, index + 1u64),
                 false -> false
             }
@@ -252,7 +304,7 @@ public machine test_unbounded_policy_row_slice_builder()
     satisfies PolicyRowsEncodingTests::run
     crashes? Trap
 {
-    let limits: |pre|::RowLimits = |pre|::RowLimits {
+    let limits: |policy_rows_encoding|::RowLimits = |policy_rows_encoding|::RowLimits {
         maximum_rows: 64u64,
         maximum_owned_bytes: 16384u64,
         maximum_sequence_elements: 500u64,
@@ -261,13 +313,13 @@ public machine test_unbounded_policy_row_slice_builder()
 
     // 1. 40 rows (> MAX_ROWS = 16) pushed in reverse order, skipping a non-acceptance row,
     // then sorted and verified on finish().
-    mutable sb: |pre|::RowSliceBuilder;
-    mutable rows40: [|pre|::ProjectedRow; 40];
-    assert_true(|pre|::row_slice_builder_init(limits, 40u64, true, 40u64, @mutable sb) == |pre|::ERR_OK);
-    assert_true(|pre|::row_slice_builder_push(
+    mutable sb: |policy_rows_encoding|::RowSliceBuilder;
+    mutable rows40: [|policy_rows_encoding|::ProjectedRow; 40];
+    assert_true(|policy_rows_encoding|::row_slice_builder_init(limits, 40u64, true, 40u64, @mutable sb) == |policy_rows_encoding|::ERR_OK);
+    assert_true(|policy_rows_encoding|::row_slice_builder_push(
         @mutable sb,
         @mutable rows40[..],
-        |pre|::KIND_PUBLIC_TRAIT,
+        |policy_rows_encoding|::KIND_PUBLIC_TRAIT,
         false,
         false,
         999u64,
@@ -277,30 +329,30 @@ public machine test_unbounded_policy_row_slice_builder()
         10u64,
         10u64,
         2u64
-    ) == |pre|::ERR_OK);
+    ) == |policy_rows_encoding|::ERR_OK);
     assert_true(sb.row_count == 0u64);
-    assert_true(push_reverse_rows(@mutable sb, @mutable rows40[..], 0u64) == |pre|::ERR_OK);
+    assert_true(push_reverse_rows(@mutable sb, @mutable rows40[..], 0u64) == |policy_rows_encoding|::ERR_OK);
     assert_true(sb.row_count == 40u64 && sb.sequence_elements == 80u64 && sb.owned_bytes == 40u64 * 64u64 + 40u64 * 38u64);
-    assert_true(|pre|::row_slice_builder_finish(@mutable sb, @mutable rows40[..]) == |pre|::ERR_OK);
+    assert_true(|policy_rows_encoding|::row_slice_builder_finish(@mutable sb, @mutable rows40[..]) == |policy_rows_encoding|::ERR_OK);
     assert_true(check_sorted_40_rows(@rows40[..], 0u64));
 
     // Negative twin 1: undersized rows_capacity (39 < 40) fails closed at init.
-    mutable sb_small: |pre|::RowSliceBuilder;
-    assert_true(|pre|::row_slice_builder_init(limits, 40u64, false, 39u64, @mutable sb_small) == |pre|::ERR_ROW_COUNT_CEILING);
+    mutable sb_small: |policy_rows_encoding|::RowSliceBuilder;
+    assert_true(|policy_rows_encoding|::row_slice_builder_init(limits, 40u64, false, 39u64, @mutable sb_small) == |policy_rows_encoding|::ERR_ROW_COUNT_CEILING);
 
     // Negative twin 2: duplicate coordinate at index 39 (past fixed-16 cap) fails closed on finish.
     rows40[39u64].key_id = 0u64;
-    assert_true(|pre|::row_slice_builder_finish(@mutable sb, @mutable rows40[..]) == |pre|::ERR_DUPLICATE_COORDINATE);
+    assert_true(|policy_rows_encoding|::row_slice_builder_finish(@mutable sb, @mutable rows40[..]) == |policy_rows_encoding|::ERR_DUPLICATE_COORDINATE);
     rows40[39u64].key_id = 39u64;
 
     // Negative twin 3: invalid schema at index 39 fails closed on finish.
     rows40[39u64].schema = 79u16;
-    assert_true(|pre|::row_slice_builder_finish(@mutable sb, @mutable rows40[..]) == |pre|::ERR_INVALID_SCHEMA);
+    assert_true(|policy_rows_encoding|::row_slice_builder_finish(@mutable sb, @mutable rows40[..]) == |policy_rows_encoding|::ERR_INVALID_SCHEMA);
 }
 
 machine push_256_reverse_rows_loop(
-    sb: @mutable |pre|::RowSliceBuilder,
-    rows: @mutable [|pre|::ProjectedRow],
+    sb: @mutable |policy_rows_encoding|::RowSliceBuilder,
+    rows: @mutable [|policy_rows_encoding|::ProjectedRow],
     index: u64
 ) -> u8
     requires rows.length == 256u64 && index <= 256u64 && sb.row_count <= rows.length
@@ -308,15 +360,15 @@ machine push_256_reverse_rows_loop(
     terminates by 256u64 - index
 {
     let outcome: u8 = match index < 256u64 {
-        false -> |pre|::ERR_OK,
+        false -> |policy_rows_encoding|::ERR_OK,
         true -> {
             let rev_key: u64 = 255u64 - index;
             let kind: u8 = match (rev_key % 2u64) == 0u64 {
-                true -> |pre|::KIND_PUBLIC_TRAIT,
-                false -> |pre|::KIND_PUBLIC_DATA
+                true -> |policy_rows_encoding|::KIND_PUBLIC_TRAIT,
+                false -> |policy_rows_encoding|::KIND_PUBLIC_DATA
             };
-            let error: u8 = |pre|::row_slice_builder_push(sb, rows, kind, true, false, rev_key, 4u64, 16u64, 16u64, 8u64, 8u64, 1u64);
-            match error != |pre|::ERR_OK {
+            let error: u8 = |policy_rows_encoding|::row_slice_builder_push(sb, rows, kind, true, false, rev_key, 4u64, 16u64, 16u64, 8u64, 8u64, 1u64);
+            match error != |policy_rows_encoding|::ERR_OK {
                 true -> error,
                 false -> push_256_reverse_rows_loop(sb, rows, index + 1u64)
             }
@@ -326,7 +378,7 @@ machine push_256_reverse_rows_loop(
 }
 
 machine verify_256_sorted_rows_loop(
-    rows: @[|pre|::ProjectedRow],
+    rows: @[|policy_rows_encoding|::ProjectedRow],
     index: u64
 ) -> bool8
     requires rows.length == 256u64 && index >= 1u64 && index <= 256u64
@@ -335,8 +387,8 @@ machine verify_256_sorted_rows_loop(
     let outcome: bool8 = match index < 256u64 {
         false -> true,
         true -> {
-            let left: |pre|::ProjectedRow = rows[index - 1u64];
-            let right: |pre|::ProjectedRow = rows[index];
+            let left: |policy_rows_encoding|::ProjectedRow = rows[index - 1u64];
+            let right: |policy_rows_encoding|::ProjectedRow = rows[index];
             match left.kind < right.kind || (left.kind == right.kind && left.key_id < right.key_id) {
                 false -> false,
                 true -> verify_256_sorted_rows_loop(rows, index + 1u64)
@@ -350,18 +402,18 @@ public machine test_row_slice_builder_heapsort_256_reverse_rows()
     satisfies PolicyRowsEncodingTests::run
     crashes? Trap
 {
-    let limits: |pre|::RowLimits = |pre|::RowLimits {
+    let limits: |policy_rows_encoding|::RowLimits = |policy_rows_encoding|::RowLimits {
         maximum_rows: 256u64,
         maximum_owned_bytes: 262144u64,
         maximum_sequence_elements: 1024u64,
         row_slot_bytes: 64u64
     };
-    mutable sb: |pre|::RowSliceBuilder;
-    mutable rows256: [|pre|::ProjectedRow; 256];
-    assert_true(|pre|::row_slice_builder_init(limits, 256u64, false, 256u64, @mutable sb) == |pre|::ERR_OK);
-    assert_true(push_256_reverse_rows_loop(@mutable sb, @mutable rows256[..], 0u64) == |pre|::ERR_OK);
-    assert_true(|pre|::row_slice_builder_finish(@mutable sb, @mutable rows256[..]) == |pre|::ERR_OK);
+    mutable sb: |policy_rows_encoding|::RowSliceBuilder;
+    mutable rows256: [|policy_rows_encoding|::ProjectedRow; 256];
+    assert_true(|policy_rows_encoding|::row_slice_builder_init(limits, 256u64, false, 256u64, @mutable sb) == |policy_rows_encoding|::ERR_OK);
+    assert_true(push_256_reverse_rows_loop(@mutable sb, @mutable rows256[..], 0u64) == |policy_rows_encoding|::ERR_OK);
+    assert_true(|policy_rows_encoding|::row_slice_builder_finish(@mutable sb, @mutable rows256[..]) == |policy_rows_encoding|::ERR_OK);
     assert_true(verify_256_sorted_rows_loop(@rows256[..], 1u64));
     // Re-running finish hits the strictly-sorted fast path.
-    assert_true(|pre|::row_slice_builder_finish(@mutable sb, @mutable rows256[..]) == |pre|::ERR_OK);
+    assert_true(|policy_rows_encoding|::row_slice_builder_finish(@mutable sb, @mutable rows256[..]) == |policy_rows_encoding|::ERR_OK);
 }

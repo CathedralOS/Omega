@@ -4,18 +4,18 @@ use planning/adapter_plan_test.omg as adapters;
 use reporting/engine_results_test.omg as verdicts;
 use reporting/stream_expectations_test.omg as streams;
 use planning/preflight_test.omg as engines;
-use planning/private_fs_host_test.omg as private_fs_tests;
+use planning/private_fs_host_test.omg;
 use reporting/comparison_diagnostic_test.omg as comparison;
 use reporting/counts_test.omg as counts;
 use {omega}/build/dependency.omg;
-use {system}/virtual_memory/virtual_memory.omg as vmem;
+use {system}/virtual_memory/virtual_memory.omg;
 use admission/admission_test.omg as tests;
 
 machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "application_test_groups" };
-    let memory_services: [BoundaryServiceReference; 1] = [Build::service::<|vmem|::OsPageMemory>(builder)];
+    let memory_services: [BoundaryServiceReference; 1] = [Build::service::<|virtual_memory|::OsPageMemory>(builder)];
     _ = |dependency|::add(builder, |dependency|::from_source(Source::Bundled { name: "system" }), @memory_services[..]);
     _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../entry" }), @memory_services[..]);
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/facade/test_support" }));
@@ -94,6 +94,6 @@ machine build(
     _ = builder.tests.group::<|adapters|::AdapterPlanTests::run>();
     _ = builder.tests.group::<|reports|::ReportTests::run>();
     _ = builder.tests.group::<|engines|::EnginePolicyTests::run>();
-    _ = builder.tests.group::<|private_fs_tests|::PrivateFsHostTests::run>();
+    _ = builder.tests.group::<|private_fs_host_test|::PrivateFsHostTests::run>();
     _ = builder.tests.group::<|verdicts|::EngineResultTests::run>();
 }

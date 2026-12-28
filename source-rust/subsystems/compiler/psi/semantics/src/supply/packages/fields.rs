@@ -7,7 +7,7 @@ use super::*;
 pub(super) fn nominal_uses(
     module: &TerminalModule,
     type_index: &StructuralTypeIndex<'_>,
-    ty: StructuralTypeId,
+    type_id: StructuralTypeId,
     witness: StructuralTypeId,
 ) -> bool {
     let identity = |id| {
@@ -15,7 +15,7 @@ pub(super) fn nominal_uses(
             .find(id)
             .and_then(|row| module.identities.text(row.identity))
     };
-    identity(ty)
+    identity(type_id)
         .zip(identity(witness))
         .is_some_and(|(carrier, witness)| {
             application_identity::type_identity::package_applications::uses(carrier, witness)

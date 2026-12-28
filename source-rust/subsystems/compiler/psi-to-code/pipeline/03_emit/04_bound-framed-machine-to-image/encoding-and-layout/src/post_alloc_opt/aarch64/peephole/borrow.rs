@@ -797,7 +797,7 @@ fn diamond(
         last[first_source] = usize::MAX;
         last[second_source] = usize::MAX;
     }
-    let mut regs: Vec<u32> = (0..32).collect();
+    let mut registers: Vec<u32> = (0..32).collect();
     let mut free = pool;
     for (destination_register, &end) in last[..31].iter().enumerate() {
         if end > 0 {
@@ -810,7 +810,7 @@ fn diamond(
     {
         for value_index in [first_source, second_source] {
             if last[value_index] == operation_index + 1 {
-                free |= pool & (1 << regs[value_index]);
+                free |= pool & (1 << registers[value_index]);
             }
         }
         if free == 0 {
@@ -818,12 +818,12 @@ fn diamond(
         }
         let destination_register = free.trailing_zeros();
         let mut rewritten_word =
-            (instruction_word & !0x3ff) | (regs[first_source] << 5) | destination_register;
+            (instruction_word & !0x3ff) | (registers[first_source] << 5) | destination_register;
         if binary(instruction_word) {
-            rewritten_word = (rewritten_word & !(31 << 16)) | (regs[second_source] << 16);
+            rewritten_word = (rewritten_word & !(31 << 16)) | (registers[second_source] << 16);
         }
         code.push(rewritten_word);
-        regs.push(destination_register);
+        registers.push(destination_register);
         if last[32 + operation_index] != 0 {
             free &= !(1 << destination_register);
         }
@@ -834,8 +834,8 @@ fn diamond(
                 !outputs.iter().enumerate().any(
                     |(other_index, &(_, first_source, second_source))| {
                         candidate_index != other_index
-                            && (regs[first_source] == destination_register
-                                || regs[second_source] == destination_register)
+                            && (registers[first_source] == destination_register
+                                || registers[second_source] == destination_register)
                     },
                 )
             },
@@ -843,8 +843,8 @@ fn diamond(
         let (destination_register, first_source, second_source) = outputs.remove(output_index);
         code.push(
             0x9a80_0000
-                | (regs[second_source] << 16)
-                | (regs[first_source] << 5)
+                | (registers[second_source] << 16)
+                | (registers[first_source] << 5)
                 | destination_register,
         );
     }
@@ -925,11 +925,11 @@ mod tests {
             // b[2] (fall): 2 pure ALU ops + B taken_target
             // b[3] (taken): 2 pure ALU ops + B taken_target
             // b[4] (join): RET
-            let mut next_inst = 0u32;
+            let mut next_instruction = 0u32;
             let mut row = |bytes: Vec<u8>, branch: Option<Branch>, control: Control| {
-                let mut r = make_row(next_inst, 0, bytes, control);
+                let mut r = make_row(next_instruction, 0, bytes, control);
                 r.branch = branch.map(std::sync::Arc::new);
-                next_inst += 1;
+                next_instruction += 1;
                 r
             };
             let b_eq = 0x5400_0000u32.to_le_bytes().to_vec();

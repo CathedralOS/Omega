@@ -6,20 +6,20 @@
 // - `packed/`: NEON SIMD, register, and memory operations
 // - `system/`: EL1 CPU features (`el1_cpu_features.omg`), FPCR control (`floating_control.omg`), and hosted syscalls (`hosted_sequences.omg`)
 
-use {psi_layouts_geometry}/scalar_fragments.omg as sf;
+use {psi_layouts_geometry}/scalar_fragments.omg;
 use system/el1_cpu_features.omg as el1;
-use system/floating_control.omg as fc;
-use system/hosted_sequences.omg as hs;
-use encoding/selected_form_encoding.omg as sfe;
-use encoding/callback_field_encoding.omg as cfe;
-use encoding/calls_jumps_and_memory_forms.omg as cjm;
+use system/floating_control.omg;
+use system/hosted_sequences.omg;
+use encoding/selected_form_encoding.omg;
+use encoding/callback_field_encoding.omg;
+use encoding/calls_jumps_and_memory_forms.omg;
 use encoding/cpu_features_encoding.omg as cpu;
-use encoding/immediate_offset.omg as io;
-use encoding/scalar_float_and_system_forms.omg as sfs;
-use memory/byte_loops_and_ieee_float.omg as blf;
-use memory/frame_protocol.omg as fp;
-use memory/operations_memory.omg as opm;
-use packed/packed_neon.omg as pn;
+use encoding/immediate_offset.omg;
+use encoding/scalar_float_and_system_forms.omg;
+use memory/byte_loops_and_ieee_float.omg;
+use memory/frame_protocol.omg;
+use memory/operations_memory.omg;
+use packed/packed_neon.omg;
 use packed/packed_neon_memory_ops.omg as pnmo;
 use packed/packed_neon_register_ops.omg as pnro;
 
@@ -27,32 +27,35 @@ public machine aarch64_encode_el1_cpu_feature(
     feature: u8,
     destination: u8,
     output: @mutable [u8]
-) -> |io|::AppendBytesResult
-    ensures result.next_len <= output.length {
+) -> |immediate_offset|::AppendBytesResult
+    ensures result.next_len <= output.length
+{
     |el1|::encode_el1_cpu_feature(feature, destination, output)
 }
 
 public machine aarch64_encode_save_fpcr_to_sp_displacement(
     byte_offset: u32,
     out: @mutable [u8]
-) -> |io|::AppendBytesResult
-    ensures result.next_len <= out.length {
-    |fc|::encode_save_fpcr_to_sp_displacement(byte_offset, out)
+) -> |immediate_offset|::AppendBytesResult
+    ensures result.next_len <= out.length
+{
+    |floating_control|::encode_save_fpcr_to_sp_displacement(byte_offset, out)
 }
 
 public machine aarch64_encode_linux_write_line_literal(
     literal: @[u8],
     out: @mutable [u8]
-) -> |hs|::WriteLineEncoded {
-    |hs|::encode_linux_write_line_literal(literal, out)
+) -> |hosted_sequences|::WriteLineEncoded {
+    |hosted_sequences|::encode_linux_write_line_literal(literal, out)
 }
 
 public machine aarch64_word_mov(
     rd: u8,
     rm: u8
 ) -> u32
-    requires rd < 32u8 && rm < 32u8 {
-    |sfe|::word_mov(rd, rm)
+    requires rd < 32u8 && rm < 32u8
+{
+    |selected_form_encoding|::word_mov(rd, rm)
 }
 
 public machine aarch64_append_callback_field_fragment(
@@ -62,19 +65,29 @@ public machine aarch64_append_callback_field_fragment(
     root_register: u8,
     fragment_register: u8,
     container_register: u8,
-    placement: |sf|::LayoutPlacementReport
-) -> |io|::AppendBytesResult
+    placement: |scalar_fragments|::LayoutPlacementReport
+) -> |immediate_offset|::AppendBytesResult
     requires position <= output.length
-    ensures result.next_len <= output.length {
-    |cfe|::append_aarch64_callback_field_fragment(output, position, source_register, root_register, fragment_register, container_register, placement)
+    ensures result.next_len <= output.length
+{
+    |callback_field_encoding|::append_aarch64_callback_field_fragment(
+        output,
+        position,
+        source_register,
+        root_register,
+        fragment_register,
+        container_register,
+        placement
+    )
 }
 
 public machine aarch64_encode_direct_call_template(
     is_tail: bool8,
     out: @mutable [u8]
-) -> |io|::AppendBytesResult
-    ensures result.next_len <= out.length {
-    |cjm|::encode_direct_call_template(is_tail, out)
+) -> |immediate_offset|::AppendBytesResult
+    ensures result.next_len <= out.length
+{
+    |calls_jumps_and_memory_forms|::encode_direct_call_template(is_tail, out)
 }
 
 public machine aarch64_macho_sysctl_name_for_feature(
@@ -86,8 +99,9 @@ public machine aarch64_macho_sysctl_name_for_feature(
 public machine aarch64_address_word_count(
     amount: u64
 ) -> u64
-    ensures result <= 4503599627370497u64 {
-    |io|::address_word_count(amount)
+    ensures result <= 4503599627370497u64
+{
+    |immediate_offset|::address_word_count(amount)
 }
 
 public machine aarch64_word_rr(
@@ -95,8 +109,9 @@ public machine aarch64_word_rr(
     rd: u8,
     rn: u8
 ) -> u32
-    requires rd < 32u8 && rn < 32u8 {
-    |sfs|::word_rr(operation, rd, rn)
+    requires rd < 32u8 && rn < 32u8
+{
+    |scalar_float_and_system_forms|::word_rr(operation, rd, rn)
 }
 
 public machine aarch64_word_fmadd(
@@ -106,8 +121,9 @@ public machine aarch64_word_fmadd(
     vm: u8,
     va: u8
 ) -> u32
-    requires vd < 32u8 && vn < 32u8 && vm < 32u8 && va < 32u8 {
-    |blf|::word_fmadd(double, vd, vn, vm, va)
+    requires vd < 32u8 && vn < 32u8 && vm < 32u8 && va < 32u8
+{
+    |byte_loops_and_ieee_float|::word_fmadd(double, vd, vn, vm, va)
 }
 
 public machine aarch64_pairable_registers(
@@ -116,17 +132,17 @@ public machine aarch64_pairable_registers(
     second_kind: u8,
     second_num: u8
 ) -> bool8 {
-    |fp|::pairable_registers(first_kind, first_num, second_kind, second_num)
+    |frame_protocol|::pairable_registers(first_kind, first_num, second_kind, second_num)
 }
 
 public machine aarch64_frame_slot_policy_valid(
     frame_kind: u8,
-    slot_class: |opm|::FrameSlotClass,
+    slot_class: |operations_memory|::FrameSlotClass,
     displacement: u32,
     alignment_bytes: u16,
     byte_offset: u32
 ) -> bool8 {
-    |opm|::frame_slot_policy_valid(frame_kind, slot_class, displacement, alignment_bytes, byte_offset)
+    |operations_memory|::frame_slot_policy_valid(frame_kind, slot_class, displacement, alignment_bytes, byte_offset)
 }
 
 public machine aarch64_word_neon_rrr(
@@ -135,8 +151,9 @@ public machine aarch64_word_neon_rrr(
     vn: u8,
     vm: u8
 ) -> u32
-    requires vd < 32u8 && vn < 32u8 && vm < 32u8 {
-    |pn|::word_neon_rrr(base, vd, vn, vm)
+    requires vd < 32u8 && vn < 32u8 && vm < 32u8
+{
+    |packed_neon|::word_neon_rrr(base, vd, vn, vm)
 }
 
 public machine aarch64_encode_packed_mem_align_right_bytes(
@@ -145,8 +162,9 @@ public machine aarch64_encode_packed_mem_align_right_bytes(
     right_pointer: u8,
     destination_pointer: u8,
     output: @mutable [u8]
-) -> |io|::AppendBytesResult
-    ensures result.next_len <= output.length {
+) -> |immediate_offset|::AppendBytesResult
+    ensures result.next_len <= output.length
+{
     |pnmo|::encode_packed_mem_align_right_bytes(byte_count, left_pointer, right_pointer, destination_pointer, output)
 }
 
@@ -155,8 +173,9 @@ public machine aarch64_encode_table_lookup_raw_u8x16_reg(
     indices_vec: u8,
     destination_vec: u8,
     output: @mutable [u8]
-) -> |io|::AppendBytesResult
-    ensures result.next_len <= output.length {
+) -> |immediate_offset|::AppendBytesResult
+    ensures result.next_len <= output.length
+{
     |pnro|::encode_table_lookup_raw_u8x16_reg(table_vec, indices_vec, destination_vec, output)
 }
 
@@ -165,27 +184,30 @@ public machine aarch64_encode_fused_cbnz(
     position: u64,
     register: u8,
     byte_displacement: i64
-) -> |io|::AppendBytesResult
+) -> |immediate_offset|::AppendBytesResult
     requires position <= output.length
-    ensures result.next_len <= output.length {
-    |sfe|::encode_fused_compare_i64_zero_branch_nonzero_to_cbnz(output, position, register, byte_displacement)
+    ensures result.next_len <= output.length
+{
+    |selected_form_encoding|::encode_fused_compare_i64_zero_branch_nonzero_to_cbnz(output, position, register, byte_displacement)
 }
 
 public machine aarch64_assemble_plan_words(
-    plan: @[|sfe|::PlanStep],
+    plan: @[|selected_form_encoding|::PlanStep],
     output: @mutable [u8]
-) -> |io|::AppendBytesResult
-    ensures result.next_len <= output.length {
-    |sfe|::assemble_plan_words(plan, output)
+) -> |immediate_offset|::AppendBytesResult
+    ensures result.next_len <= output.length
+{
+    |selected_form_encoding|::assemble_plan_words(plan, output)
 }
 
 public machine aarch64_encode_prefetch_read(
     base_register: u8,
     streaming: bool8,
     output: @mutable [u8]
-) -> |io|::AppendBytesResult
-    ensures result.next_len <= output.length {
-    |sfs|::encode_prefetch_read(base_register, streaming, output)
+) -> |immediate_offset|::AppendBytesResult
+    ensures result.next_len <= output.length
+{
+    |scalar_float_and_system_forms|::encode_prefetch_read(base_register, streaming, output)
 }
 
 public machine aarch64_encode_materialize_scalar_float_immediate(
@@ -193,8 +215,9 @@ public machine aarch64_encode_materialize_scalar_float_immediate(
     bits: u64,
     destination_vec: u8,
     output: @mutable [u8]
-) -> |io|::AppendBytesResult
-    ensures result.next_len <= output.length {
+) -> |immediate_offset|::AppendBytesResult
+    ensures result.next_len <= output.length
+{
     |pnro|::encode_materialize_scalar_float_immediate(is_binary64, bits, destination_vec, output)
 }
 
@@ -203,8 +226,9 @@ public machine aarch64_encode_packed_from_gpr64_pair(
     high_gpr: u8,
     destination_vec: u8,
     output: @mutable [u8]
-) -> |io|::AppendBytesResult
-    ensures result.next_len <= output.length {
+) -> |immediate_offset|::AppendBytesResult
+    ensures result.next_len <= output.length
+{
     |pnro|::encode_packed_from_gpr64_pair(low_gpr, high_gpr, destination_vec, output)
 }
 
@@ -213,8 +237,9 @@ public machine aarch64_encode_count_ones(
     source_gpr: u8,
     destination_gpr: u8,
     output: @mutable [u8]
-) -> |io|::AppendBytesResult
-    ensures result.next_len <= output.length {
+) -> |immediate_offset|::AppendBytesResult
+    ensures result.next_len <= output.length
+{
     |pnro|::encode_count_ones_neon(is_64, source_gpr, destination_gpr, output)
 }
 
@@ -227,9 +252,19 @@ public machine aarch64_encode_wide_compare_exchange(
     observed_low: u8,
     observed_high: u8,
     output: @mutable [u8]
-) -> |io|::AppendBytesResult
-    ensures result.next_len <= output.length {
-    |sfs|::encode_wide_compare_exchange_form(address, expected_low, expected_high, replacement_low, replacement_high, observed_low, observed_high, output)
+) -> |immediate_offset|::AppendBytesResult
+    ensures result.next_len <= output.length
+{
+    |scalar_float_and_system_forms|::encode_wide_compare_exchange_form(
+        address,
+        expected_low,
+        expected_high,
+        replacement_low,
+        replacement_high,
+        observed_low,
+        observed_high,
+        output
+    )
 }
 
 public machine aarch64_encode_streaming_copy_bytes(
@@ -239,9 +274,10 @@ public machine aarch64_encode_streaming_copy_bytes(
     current: u8,
     byte: u8,
     output: @mutable [u8]
-) -> |io|::AppendBytesResult
-    ensures result.next_len <= output.length {
-    |blf|::encode_streaming_copy_bytes_a64(source, destination, count, current, byte, output)
+) -> |immediate_offset|::AppendBytesResult
+    ensures result.next_len <= output.length
+{
+    |byte_loops_and_ieee_float|::encode_streaming_copy_bytes_a64(source, destination, count, current, byte, output)
 }
 
 public machine aarch64_encode_vector_copy_bytes(
@@ -251,9 +287,10 @@ public machine aarch64_encode_vector_copy_bytes(
     cursor: u8,
     scratch: u8,
     output: @mutable [u8]
-) -> |io|::AppendBytesResult
-    ensures result.next_len <= output.length {
-    |blf|::encode_vector_copy_bytes_a64(source, destination, count, cursor, scratch, output)
+) -> |immediate_offset|::AppendBytesResult
+    ensures result.next_len <= output.length
+{
+    |byte_loops_and_ieee_float|::encode_vector_copy_bytes_a64(source, destination, count, cursor, scratch, output)
 }
 
 public machine aarch64_encode_const_vector_copy_bytes_exact(
@@ -264,9 +301,10 @@ public machine aarch64_encode_const_vector_copy_bytes_exact(
     scratch: u8,
     byte_count: u64,
     output: @mutable [u8]
-) -> |io|::AppendBytesResult
-    ensures result.next_len <= output.length {
-    |blf|::encode_const_vector_copy_bytes_exact_a64(source, destination, count, cursor, scratch, byte_count, output)
+) -> |immediate_offset|::AppendBytesResult
+    ensures result.next_len <= output.length
+{
+    |byte_loops_and_ieee_float|::encode_const_vector_copy_bytes_exact_a64(source, destination, count, cursor, scratch, byte_count, output)
 }
 
 public machine aarch64_encode_const_zero_bytes_exact(
@@ -275,9 +313,10 @@ public machine aarch64_encode_const_zero_bytes_exact(
     cursor: u8,
     byte_count: u64,
     output: @mutable [u8]
-) -> |io|::AppendBytesResult
-    ensures result.next_len <= output.length {
-    |blf|::encode_const_zero_bytes_exact_a64(destination, count, cursor, byte_count, output)
+) -> |immediate_offset|::AppendBytesResult
+    ensures result.next_len <= output.length
+{
+    |byte_loops_and_ieee_float|::encode_const_zero_bytes_exact_a64(destination, count, cursor, byte_count, output)
 }
 
 public machine aarch64_specialize_vector_byte_loop(
@@ -287,20 +326,22 @@ public machine aarch64_specialize_vector_byte_loop(
     const_valid: @[bool8],
     const_values: @[u64],
     output: @mutable [u8]
-) -> |blf|::Aarch64ByteLoopSpecResult
-    ensures result.changed == false || result.next_len <= output.length {
-    |blf|::specialize_aarch64_vector_byte_loop(family, variant, input_bytes, const_valid, const_values, output)
+) -> |byte_loops_and_ieee_float|::Aarch64ByteLoopSpecResult
+    ensures result.changed == false || result.next_len <= output.length
+{
+    |byte_loops_and_ieee_float|::specialize_aarch64_vector_byte_loop(family, variant, input_bytes, const_valid, const_values, output)
 }
 
 public machine aarch64_encode_normalized_foreign_call_bytes_and_fixups(
     fixed_activation: bool8,
-    destinations: @[|sfe|::CallbackDest],
-    placements: @[|sf|::LayoutPlacementReport],
+    destinations: @[|selected_form_encoding|::CallbackDest],
+    placements: @[|scalar_fragments|::LayoutPlacementReport],
     output: @mutable [u8],
-    fixups: @mutable [|sfe|::CallbackMatFixup]
-) -> |sfe|::ForeignCallResult
-    ensures result.next_len <= output.length {
-    |sfe|::encode_normalized_foreign_call_bytes_and_fixups(fixed_activation, destinations, placements, output, fixups)
+    fixups: @mutable [|selected_form_encoding|::CallbackMatFixup]
+) -> |selected_form_encoding|::ForeignCallResult
+    ensures result.next_len <= output.length
+{
+    |selected_form_encoding|::encode_normalized_foreign_call_bytes_and_fixups(fixed_activation, destinations, placements, output, fixups)
 }
 
 public machine aarch64_encode_packed_difference_reg(
@@ -309,8 +350,9 @@ public machine aarch64_encode_packed_difference_reg(
     right_vec: u8,
     destination_vec: u8,
     output: @mutable [u8]
-) -> |io|::AppendBytesResult
-    ensures result.next_len <= output.length {
+) -> |immediate_offset|::AppendBytesResult
+    ensures result.next_len <= output.length
+{
     |pnro|::encode_packed_difference_reg(kind, left_vec, right_vec, destination_vec, output)
 }
 
@@ -320,8 +362,9 @@ public machine aarch64_encode_packed_usdot_add_reg(
     accumulator_vec: u8,
     destination_vec: u8,
     output: @mutable [u8]
-) -> |io|::AppendBytesResult
-    ensures result.next_len <= output.length {
+) -> |immediate_offset|::AppendBytesResult
+    ensures result.next_len <= output.length
+{
     |pnro|::encode_packed_usdot_add_reg(left_vec, right_vec, accumulator_vec, destination_vec, output)
 }
 
@@ -330,8 +373,9 @@ public machine aarch64_encode_packed_udot_u8x16_reg(
     right_vec: u8,
     destination_vec: u8,
     output: @mutable [u8]
-) -> |io|::AppendBytesResult
-    ensures result.next_len <= output.length {
+) -> |immediate_offset|::AppendBytesResult
+    ensures result.next_len <= output.length
+{
     |pnro|::encode_packed_udot_u8x16_reg(left_vec, right_vec, destination_vec, output)
 }
 
@@ -339,8 +383,9 @@ public machine aarch64_encode_packed_widen_dup_u8x4_reg(
     source_vec: u8,
     destination_vec: u8,
     output: @mutable [u8]
-) -> |io|::AppendBytesResult
-    ensures result.next_len <= output.length {
+) -> |immediate_offset|::AppendBytesResult
+    ensures result.next_len <= output.length
+{
     |pnro|::encode_packed_widen_dup_u8x4_reg(source_vec, destination_vec, output)
 }
 
@@ -352,9 +397,10 @@ public machine aarch64_encode_packed_vector_indexed_mem_64(
     index: u8,
     vector: u8,
     output: @mutable [u8]
-) -> |io|::AppendBytesResult
-    ensures result.next_len <= output.length {
-    |pn|::encode_packed_vector_indexed_mem_64(is_load, scale, byte_offset, base, index, vector, output)
+) -> |immediate_offset|::AppendBytesResult
+    ensures result.next_len <= output.length
+{
+    |packed_neon|::encode_packed_vector_indexed_mem_64(is_load, scale, byte_offset, base, index, vector, output)
 }
 
 public machine aarch64_encode_packed_128_pair_streaming(
@@ -363,9 +409,10 @@ public machine aarch64_encode_packed_128_pair_streaming(
     vec2: u8,
     byte_offset: u32,
     output: @mutable [u8]
-) -> |io|::AppendBytesResult
-    ensures result.next_len <= output.length {
-    |pn|::encode_packed_128_pair_streaming(base, vec1, vec2, byte_offset, output)
+) -> |immediate_offset|::AppendBytesResult
+    ensures result.next_len <= output.length
+{
+    |packed_neon|::encode_packed_128_pair_streaming(base, vec1, vec2, byte_offset, output)
 }
 
 public machine aarch64_encode_packed_align_right_bytes_reg(
@@ -374,8 +421,9 @@ public machine aarch64_encode_packed_align_right_bytes_reg(
     right_vec: u8,
     destination_vec: u8,
     output: @mutable [u8]
-) -> |io|::AppendBytesResult
-    ensures result.next_len <= output.length {
+) -> |immediate_offset|::AppendBytesResult
+    ensures result.next_len <= output.length
+{
     |pnro|::encode_packed_align_right_bytes_reg(count, left_vec, right_vec, destination_vec, output)
 }
 
@@ -385,8 +433,9 @@ public machine aarch64_encode_packed_binary_neon_reg(
     right_vec: u8,
     destination_vec: u8,
     output: @mutable [u8]
-) -> |io|::AppendBytesResult
-    ensures result.next_len <= output.length {
+) -> |immediate_offset|::AppendBytesResult
+    ensures result.next_len <= output.length
+{
     |pnro|::encode_packed_binary_neon_reg(operation, left_vec, right_vec, destination_vec, output)
 }
 
@@ -395,8 +444,9 @@ public machine aarch64_encode_packed_mul_high_i16x8_mem(
     right_pointer: u8,
     destination_pointer: u8,
     output: @mutable [u8]
-) -> |io|::AppendBytesResult
-    ensures result.next_len <= output.length {
+) -> |immediate_offset|::AppendBytesResult
+    ensures result.next_len <= output.length
+{
     |pnmo|::encode_packed_mul_high_i16x8_mem(left_pointer, right_pointer, destination_pointer, output)
 }
 
@@ -405,8 +455,9 @@ public machine aarch64_encode_packed_mul_high_u16x8_mem(
     right_pointer: u8,
     destination_pointer: u8,
     output: @mutable [u8]
-) -> |io|::AppendBytesResult
-    ensures result.next_len <= output.length {
+) -> |immediate_offset|::AppendBytesResult
+    ensures result.next_len <= output.length
+{
     |pnmo|::encode_packed_mul_high_u16x8_mem(left_pointer, right_pointer, destination_pointer, output)
 }
 
@@ -415,8 +466,9 @@ public machine aarch64_encode_packed_mul_add_words_to_i32x4_mem(
     right_pointer: u8,
     destination_pointer: u8,
     output: @mutable [u8]
-) -> |io|::AppendBytesResult
-    ensures result.next_len <= output.length {
+) -> |immediate_offset|::AppendBytesResult
+    ensures result.next_len <= output.length
+{
     |pnmo|::encode_packed_mul_add_words_to_i32x4_mem(left_pointer, right_pointer, destination_pointer, output)
 }
 
@@ -425,7 +477,8 @@ public machine aarch64_encode_packed_mul_add_bytes_u8_i8_sat_to_i16x8_mem(
     right_pointer: u8,
     destination_pointer: u8,
     output: @mutable [u8]
-) -> |io|::AppendBytesResult
-    ensures result.next_len <= output.length {
+) -> |immediate_offset|::AppendBytesResult
+    ensures result.next_len <= output.length
+{
     |pnmo|::encode_packed_mul_add_bytes_u8_i8_sat_to_i16x8_mem(left_pointer, right_pointer, destination_pointer, output)
 }

@@ -1,6 +1,6 @@
-use places.omg as pl;
-use signatures.omg as sig;
-use opaque_storage.omg as opq;
+use places.omg;
+use signatures.omg;
+use opaque_storage.omg;
 use values.omg as entry;
 
 public trait PsiTypesValuesTests {
@@ -23,7 +23,7 @@ machine require_true(
 }
 
 machine check_ordering_inner(
-    items: @[|pl|::ResolvedSegment],
+    items: @[|places|::ResolvedSegment],
     left_index: u64,
     right_index: u64,
     item_count: u64
@@ -44,8 +44,8 @@ machine check_ordering_inner(
                         false -> 0i8
                     }
             };
-            let actual: i8 = |pl|::resolved_segment_cmp(items[left_index], items[right_index]);
-            let eq_ok: bool8 = |pl|::resolved_segment_eq(items[left_index], items[right_index]) == (expected == 0i8);
+            let actual: i8 = |places|::resolved_segment_cmp(items[left_index], items[right_index]);
+            let eq_ok: bool8 = |places|::resolved_segment_eq(items[left_index], items[right_index]) == (expected == 0i8);
             match actual == expected && eq_ok {
                 false -> false,
                 true -> check_ordering_inner(items, left_index, right_index + 1u64, item_count)
@@ -56,7 +56,7 @@ machine check_ordering_inner(
 }
 
 machine check_ordering_outer(
-    items: @[|pl|::ResolvedSegment],
+    items: @[|places|::ResolvedSegment],
     left_index: u64,
     item_count: u64
 ) -> bool8
@@ -81,36 +81,81 @@ public machine resolved_segment_ordering_test()
     satisfies PsiTypesValuesTests::run
     crashes? Trap
 {
-    mutable ordered: [|pl|::ResolvedSegment; 18];
-    ordered[0u64] = |pl|::ResolvedSegment { kind: |pl|::RSEG_FIELD, a: 1u64, b: 0u64, has_b: false };
-    ordered[1u64] = |pl|::ResolvedSegment { kind: |pl|::RSEG_FIELD, a: 2u64, b: 0u64, has_b: false };
-    ordered[2u64] = |pl|::ResolvedSegment { kind: |pl|::RSEG_CASE, a: 1u64, b: 0u64, has_b: false };
-    ordered[3u64] = |pl|::ResolvedSegment { kind: |pl|::RSEG_CASE, a: 2u64, b: 0u64, has_b: false };
-    ordered[4u64] = |pl|::ResolvedSegment { kind: |pl|::RSEG_FIXED_INDEX, a: 0u64, b: 0u64, has_b: false };
-    ordered[5u64] = |pl|::ResolvedSegment { kind: |pl|::RSEG_FIXED_INDEX, a: 7u64, b: 0u64, has_b: false };
-    ordered[6u64] = |pl|::ResolvedSegment { kind: |pl|::RSEG_FIXED_RANGE, a: 0u64, b: 4u64, has_b: true };
-    ordered[7u64] = |pl|::ResolvedSegment { kind: |pl|::RSEG_FIXED_RANGE, a: 0u64, b: 8u64, has_b: true };
-    ordered[8u64] = |pl|::ResolvedSegment { kind: |pl|::RSEG_FIXED_RANGE, a: 2u64, b: 4u64, has_b: true };
-    ordered[9u64] = |pl|::ResolvedSegment {
-        kind: |pl|::RSEG_RUNTIME_INDEX,
+    mutable ordered: [|places|::ResolvedSegment; 18];
+    ordered[0u64] = |places|::ResolvedSegment { kind: |places|::RSEG_FIELD, a: 1u64, b: 0u64, has_b: false };
+    ordered[1u64] = |places|::ResolvedSegment { kind: |places|::RSEG_FIELD, a: 2u64, b: 0u64, has_b: false };
+    ordered[2u64] = |places|::ResolvedSegment { kind: |places|::RSEG_CASE, a: 1u64, b: 0u64, has_b: false };
+    ordered[3u64] = |places|::ResolvedSegment { kind: |places|::RSEG_CASE, a: 2u64, b: 0u64, has_b: false };
+    ordered[4u64] = |places|::ResolvedSegment {
+        kind: |places|::RSEG_FIXED_INDEX,
+        a: 0u64,
+        b: 0u64,
+        has_b: false
+    };
+    ordered[5u64] = |places|::ResolvedSegment {
+        kind: |places|::RSEG_FIXED_INDEX,
+        a: 7u64,
+        b: 0u64,
+        has_b: false
+    };
+    ordered[6u64] = |places|::ResolvedSegment {
+        kind: |places|::RSEG_FIXED_RANGE,
+        a: 0u64,
+        b: 4u64,
+        has_b: true
+    };
+    ordered[7u64] = |places|::ResolvedSegment {
+        kind: |places|::RSEG_FIXED_RANGE,
+        a: 0u64,
+        b: 8u64,
+        has_b: true
+    };
+    ordered[8u64] = |places|::ResolvedSegment {
+        kind: |places|::RSEG_FIXED_RANGE,
+        a: 2u64,
+        b: 4u64,
+        has_b: true
+    };
+    ordered[9u64] = |places|::ResolvedSegment {
+        kind: |places|::RSEG_RUNTIME_INDEX,
         a: 1u64,
         b: 0u64,
         has_b: false
     };
-    ordered[10u64] = |pl|::ResolvedSegment {
-        kind: |pl|::RSEG_RUNTIME_INDEX,
+    ordered[10u64] = |places|::ResolvedSegment {
+        kind: |places|::RSEG_RUNTIME_INDEX,
         a: 2u64,
         b: 0u64,
         has_b: false
     };
-    ordered[11u64] = |pl|::ResolvedSegment { kind: |pl|::RSEG_EXTENT, a: 0u64, b: 0u64, has_b: false };
-    ordered[12u64] = |pl|::ResolvedSegment { kind: |pl|::RSEG_REP_VIEW, a: 1u64, b: 0u64, has_b: false };
-    ordered[13u64] = |pl|::ResolvedSegment { kind: |pl|::RSEG_REP_VIEW, a: 1u64, b: 1u64, has_b: true };
-    ordered[14u64] = |pl|::ResolvedSegment { kind: |pl|::RSEG_REP_VIEW, a: 2u64, b: 0u64, has_b: false };
-    ordered[15u64] = |pl|::ResolvedSegment { kind: |pl|::RSEG_REFERENT, a: 0u64, b: 0u64, has_b: false };
-    ordered[16u64] = |pl|::ResolvedSegment { kind: |pl|::RSEG_ANY_ELEMENT, a: 0u64, b: 0u64, has_b: false };
-    ordered[17u64] = |pl|::ResolvedSegment {
-        kind: |pl|::RSEG_UNKNOWN_CONTENTS,
+    ordered[11u64] = |places|::ResolvedSegment { kind: |places|::RSEG_EXTENT, a: 0u64, b: 0u64, has_b: false };
+    ordered[12u64] = |places|::ResolvedSegment {
+        kind: |places|::RSEG_REP_VIEW,
+        a: 1u64,
+        b: 0u64,
+        has_b: false
+    };
+    ordered[13u64] = |places|::ResolvedSegment { kind: |places|::RSEG_REP_VIEW, a: 1u64, b: 1u64, has_b: true };
+    ordered[14u64] = |places|::ResolvedSegment {
+        kind: |places|::RSEG_REP_VIEW,
+        a: 2u64,
+        b: 0u64,
+        has_b: false
+    };
+    ordered[15u64] = |places|::ResolvedSegment {
+        kind: |places|::RSEG_REFERENT,
+        a: 0u64,
+        b: 0u64,
+        has_b: false
+    };
+    ordered[16u64] = |places|::ResolvedSegment {
+        kind: |places|::RSEG_ANY_ELEMENT,
+        a: 0u64,
+        b: 0u64,
+        has_b: false
+    };
+    ordered[17u64] = |places|::ResolvedSegment {
+        kind: |places|::RSEG_UNKNOWN_CONTENTS,
         a: 0u64,
         b: 0u64,
         has_b: false
@@ -125,83 +170,82 @@ public machine path_predicates_and_runtime_indexes_test()
     satisfies PsiTypesValuesTests::run
     crashes? Trap
 {
-    mutable p_static: [|pl|::StructuralPathSeg; 3];
-    p_static[0u64] = |pl|::StructuralPathSeg { kind: |pl|::PSEG_FIELD, a: 1u64, b: 0u64 };
-    p_static[1u64] = |pl|::StructuralPathSeg { kind: |pl|::PSEG_FIXED_INDEX, a: 2u64, b: 0u64 };
-    p_static[2u64] = |pl|::StructuralPathSeg { kind: |pl|::PSEG_CASE, a: 3u64, b: 0u64 };
+    mutable p_static: [|places|::StructuralPathSeg; 3];
+    p_static[0u64] = |places|::StructuralPathSeg { kind: |places|::PSEG_FIELD, a: 1u64, b: 0u64 };
+    p_static[1u64] = |places|::StructuralPathSeg { kind: |places|::PSEG_FIXED_INDEX, a: 2u64, b: 0u64 };
+    p_static[2u64] = |places|::StructuralPathSeg { kind: |places|::PSEG_CASE, a: 3u64, b: 0u64 };
 
-    mutable p_runtime: [|pl|::StructuralPathSeg; 3];
-    p_runtime[0u64] = |pl|::StructuralPathSeg { kind: |pl|::PSEG_FIELD, a: 1u64, b: 0u64 };
-    p_runtime[1u64] = |pl|::StructuralPathSeg { kind: |pl|::PSEG_RUNTIME_INDEX, a: 7u64, b: 9u64 };
-    p_runtime[2u64] = |pl|::StructuralPathSeg { kind: |pl|::PSEG_FIELD, a: 2u64, b: 0u64 };
+    mutable p_runtime: [|places|::StructuralPathSeg; 3];
+    p_runtime[0u64] = |places|::StructuralPathSeg { kind: |places|::PSEG_FIELD, a: 1u64, b: 0u64 };
+    p_runtime[1u64] = |places|::StructuralPathSeg { kind: |places|::PSEG_RUNTIME_INDEX, a: 7u64, b: 9u64 };
+    p_runtime[2u64] = |places|::StructuralPathSeg { kind: |places|::PSEG_FIELD, a: 2u64, b: 0u64 };
 
-    mutable p_absent_field: [|pl|::StructuralPathSeg; 1];
-    p_absent_field[0u64] = |pl|::StructuralPathSeg { kind: |pl|::PSEG_FIELD, a: 0u64, b: 0u64 };
+    mutable p_absent_field: [|places|::StructuralPathSeg; 1];
+    p_absent_field[0u64] = |places|::StructuralPathSeg { kind: |places|::PSEG_FIELD, a: 0u64, b: 0u64 };
 
-    mutable rt_out: [|pl|::RuntimeIndexEntry; 4];
-    let rt_count: u64 = |pl|::extract_runtime_indexes(@p_runtime[..], 3u64, @mutable rt_out[..]);
+    mutable rt_out: [|places|::RuntimeIndexEntry; 4];
+    let rt_count: u64 = |places|::extract_runtime_indexes(@p_runtime[..], 3u64, @mutable rt_out[..]);
 
-    require_true(|pl|::declared_lifetime_path_is_static(@p_static[..], 3u64) && !|pl|::declared_lifetime_path_is_static(@p_runtime[..], 3u64)
-        && |pl|::is_static_structural_path(@p_static[..], 3u64) && !|pl|::is_static_structural_path(@p_runtime[..], 3u64) && |pl|::is_structural_scalar_store_path(
+    require_true(|places|::declared_lifetime_path_is_static(@p_static[..], 3u64) && !|places|::declared_lifetime_path_is_static(@p_runtime[..], 3u64)
+        && |places|::is_static_structural_path(@p_static[..], 3u64) && !|places|::is_static_structural_path(@p_runtime[..], 3u64) && |places|::is_structural_scalar_store_path(
         @p_static[..],
         3u64
-    ) && |pl|::is_structural_scalar_store_path(@p_runtime[..], 3u64) && |pl|::is_static_structural_scalar_store_path(@p_static[..], 3u64) && !|pl|::is_static_structural_scalar_store_path(
-        @p_runtime[..],
-        3u64
-    ) && !|pl|::is_structural_scalar_store_path(@p_absent_field[..], 1u64) && rt_count == 1u64 && rt_out[0u64].index_value == 7u64 && rt_out[0u64].obligation == 9u64);
+    ) && |places|::is_structural_scalar_store_path(@p_runtime[..], 3u64) && |places|::is_static_structural_scalar_store_path(@p_static[..], 3u64)
+        && !|places|::is_static_structural_scalar_store_path(@p_runtime[..], 3u64) && !|places|::is_structural_scalar_store_path(@p_absent_field[..], 1u64)
+        && rt_count == 1u64 && rt_out[0u64].index_value == 7u64 && rt_out[0u64].obligation == 9u64);
 }
 
 public machine signatures_and_opaque_storage_roundtrip_test()
     satisfies PsiTypesValuesTests::run
     crashes? Trap
 {
-    mutable params: [|sig|::StructuralParamDecl; 2];
-    params[0u64] = |sig|::StructuralParamDecl {
+    mutable params: [|signatures|::StructuralParamDecl; 2];
+    params[0u64] = |signatures|::StructuralParamDecl {
         place: 10u64,
         position: 0u32,
         structural_type: 1u64,
-        multiplicity: |sig|::MULT_AFFINE,
-        access: |sig|::ACCESS_OWNED,
+        multiplicity: |signatures|::MULT_AFFINE,
+        access: |signatures|::ACCESS_OWNED,
         quals_len: 0u64,
         projected_quals_len: 0u64
     };
-    params[1u64] = |sig|::StructuralParamDecl {
+    params[1u64] = |signatures|::StructuralParamDecl {
         place: 20u64,
         position: 1u32,
         structural_type: 2u64,
-        multiplicity: |sig|::MULT_LINEAR,
-        access: |sig|::ACCESS_OWNED,
+        multiplicity: |signatures|::MULT_LINEAR,
+        access: |signatures|::ACCESS_OWNED,
         quals_len: 0u64,
         projected_quals_len: 0u64
     };
 
-    let up: |sig|::StructuralRefOrigin = |sig|::StructuralRefOrigin {
-        kind: |sig|::ORIGIN_UPGRADED_PARAMETER,
+    let up: |signatures|::StructuralRefOrigin = |signatures|::StructuralRefOrigin {
+        kind: |signatures|::ORIGIN_UPGRADED_PARAMETER,
         place_or_carrier: 10u64,
-        access: |sig|::ACCESS_SHARED,
+        access: |signatures|::ACCESS_SHARED,
         extent_kind: 0u8
     };
 
-    mutable types: [|opq|::StructuralTypeRow; 3];
-    types[0u64] = |opq|::StructuralTypeRow {
+    mutable types: [|opaque_storage|::StructuralTypeRow; 3];
+    types[0u64] = |opaque_storage|::StructuralTypeRow {
         id: 1u64,
-        shape_kind: |opq|::SHAPE_RECORD,
+        shape_kind: |opaque_storage|::SHAPE_RECORD,
         has_scalar_restriction: true,
         restriction_tag: 5u32,
         requires_len: 0u64,
         has_quotient_carrier: false
     };
-    types[1u64] = |opq|::StructuralTypeRow {
+    types[1u64] = |opaque_storage|::StructuralTypeRow {
         id: 2u64,
-        shape_kind: |opq|::SHAPE_SCALAR,
+        shape_kind: |opaque_storage|::SHAPE_SCALAR,
         has_scalar_restriction: false,
         restriction_tag: 0u32,
         requires_len: 0u64,
         has_quotient_carrier: false
     };
-    types[2u64] = |opq|::StructuralTypeRow {
+    types[2u64] = |opaque_storage|::StructuralTypeRow {
         id: 3u64,
-        shape_kind: |opq|::SHAPE_RECORD,
+        shape_kind: |opaque_storage|::SHAPE_RECORD,
         has_scalar_restriction: false,
         restriction_tag: 0u32,
         requires_len: 1u64,
@@ -209,29 +253,47 @@ public machine signatures_and_opaque_storage_roundtrip_test()
     };
 
     mutable opq_ids: [u64; 2];
-    mutable saved_buf: [|opq|::SavedOpaqueShape; 4];
+    mutable saved_buf: [|opaque_storage|::SavedOpaqueShape; 4];
     mutable seen_buf: [bool8; 4];
     opq_ids[0u64] = 1u64;
     opq_ids[1u64] = 2u64;
-    let saved: |opq|::SavedOpaqueShapesHeader = |opq|::take_opaque_storage_shapes_into(@mutable types[..], 3u64, @opq_ids[..], 2u64, @mutable saved_buf[..]);
-    let hidden_ok: bool8 = saved.status == |opq|::OPAQUE_OK && types[0u64].shape_kind == |opq|::SHAPE_OPAQUE && !types[0u64].has_scalar_restriction
-        && types[1u64].shape_kind == |opq|::SHAPE_OPAQUE;
+    let saved: |opaque_storage|::SavedOpaqueShapesHeader = |opaque_storage|::take_opaque_storage_shapes_into(
+        @mutable types[..],
+        3u64,
+        @opq_ids[..],
+        2u64,
+        @mutable saved_buf[..]
+    );
+    let hidden_ok: bool8 = saved.status == |opaque_storage|::OPAQUE_OK && types[0u64].shape_kind == |opaque_storage|::SHAPE_OPAQUE && !types[0u64].has_scalar_restriction
+        && types[1u64].shape_kind == |opaque_storage|::SHAPE_OPAQUE;
 
-    let restored_status: u8 = |opq|::restore_opaque_storage_shapes_into(saved, @saved_buf[..], @mutable types[..], 3u64, @mutable seen_buf[..]);
-    let restored_ok: bool8 = restored_status == |opq|::OPAQUE_OK && types[0u64].shape_kind == |opq|::SHAPE_RECORD && types[0u64].has_scalar_restriction
-        && types[0u64].restriction_tag == 5u32 && types[1u64].shape_kind == |opq|::SHAPE_SCALAR;
+    let restored_status: u8 = |opaque_storage|::restore_opaque_storage_shapes_into(saved, @saved_buf[..], @mutable types[..], 3u64, @mutable seen_buf[..]);
+    let restored_ok: bool8 = restored_status == |opaque_storage|::OPAQUE_OK && types[0u64].shape_kind == |opaque_storage|::SHAPE_RECORD && types[0u64].has_scalar_restriction
+        && types[0u64].restriction_tag == 5u32 && types[1u64].shape_kind == |opaque_storage|::SHAPE_SCALAR;
 
     // Reject opaque with authored requires
     opq_ids[0u64] = 3u64;
-    let bad_req: |opq|::SavedOpaqueShapesHeader = |opq|::take_opaque_storage_shapes_into(@mutable types[..], 3u64, @opq_ids[..], 1u64, @mutable saved_buf[..]);
+    let authored_requires_result: |opaque_storage|::SavedOpaqueShapesHeader = |opaque_storage|::take_opaque_storage_shapes_into(
+        @mutable types[..],
+        3u64,
+        @opq_ids[..],
+        1u64,
+        @mutable saved_buf[..]
+    );
 
     // Reject reordered opaque list [2, 1]
     opq_ids[0u64] = 2u64;
     opq_ids[1u64] = 1u64;
-    let bad_order: |opq|::SavedOpaqueShapesHeader = |opq|::take_opaque_storage_shapes_into(@mutable types[..], 3u64, @opq_ids[..], 2u64, @mutable saved_buf[..]);
+    let bad_order: |opaque_storage|::SavedOpaqueShapesHeader = |opaque_storage|::take_opaque_storage_shapes_into(
+        @mutable types[..],
+        3u64,
+        @opq_ids[..],
+        2u64,
+        @mutable saved_buf[..]
+    );
 
     // Reject missing opaque declaration (out-of-range high and interior gap on sparse ids)
-    mutable sparse_types: [|opq|::StructuralTypeRow; 3];
+    mutable sparse_types: [|opaque_storage|::StructuralTypeRow; 3];
     sparse_types[0u64] = types[0u64];
     sparse_types[0u64].id = 10u64;
     sparse_types[1u64] = types[1u64];
@@ -240,16 +302,22 @@ public machine signatures_and_opaque_storage_roundtrip_test()
     sparse_types[2u64].id = 30u64;
     opq_ids[0u64] = 10u64;
     opq_ids[1u64] = 20u64;
-    let sparse_ok: |opq|::SavedOpaqueShapesHeader = |opq|::take_opaque_storage_shapes_into(
+    let sparse_ok: |opaque_storage|::SavedOpaqueShapesHeader = |opaque_storage|::take_opaque_storage_shapes_into(
         @mutable sparse_types[..],
         3u64,
         @opq_ids[..],
         2u64,
         @mutable saved_buf[..]
     );
-    let sparse_restored: u8 = |opq|::restore_opaque_storage_shapes_into(sparse_ok, @saved_buf[..], @mutable sparse_types[..], 3u64, @mutable seen_buf[..]);
+    let sparse_restored: u8 = |opaque_storage|::restore_opaque_storage_shapes_into(
+        sparse_ok,
+        @saved_buf[..],
+        @mutable sparse_types[..],
+        3u64,
+        @mutable seen_buf[..]
+    );
     opq_ids[0u64] = 25u64;
-    let bad_missing: |opq|::SavedOpaqueShapesHeader = |opq|::take_opaque_storage_shapes_into(
+    let bad_missing: |opaque_storage|::SavedOpaqueShapesHeader = |opaque_storage|::take_opaque_storage_shapes_into(
         @mutable sparse_types[..],
         3u64,
         @opq_ids[..],
@@ -257,32 +325,33 @@ public machine signatures_and_opaque_storage_roundtrip_test()
         @mutable saved_buf[..]
     );
 
-    require_true(|sig|::find_param_by_place(@params[..], 2u64, 20u64) == 1u64 && |sig|::param_is_unqualified_root(params[0u64]) && !|sig|::param_is_unqualified_root(params[1u64])
-        && |sig|::ref_origin_has_parameter(up) && |sig|::ref_origin_access(up) == |sig|::ACCESS_MUTABLE && hidden_ok && restored_ok && bad_req.status == |opq|::OPAQUE_ERR_VISIBLE_CARRIER_OR_PRED
-        && bad_order.status == |opq|::OPAQUE_ERR_REORDERED && sparse_ok.status == |opq|::OPAQUE_OK && sparse_restored == |opq|::OPAQUE_OK && bad_missing.status == |opq|::OPAQUE_ERR_MISSING_DECL);
+    require_true(|signatures|::find_param_by_place(@params[..], 2u64, 20u64) == 1u64 && |signatures|::param_is_unqualified_root(params[0u64])
+        && !|signatures|::param_is_unqualified_root(params[1u64]) && |signatures|::ref_origin_has_parameter(up) && |signatures|::ref_origin_access(up) == |signatures|::ACCESS_MUTABLE
+        && hidden_ok && restored_ok && authored_requires_result.status == |opaque_storage|::OPAQUE_ERR_VISIBLE_CARRIER_OR_PRED && bad_order.status == |opaque_storage|::OPAQUE_ERR_REORDERED
+        && sparse_ok.status == |opaque_storage|::OPAQUE_OK && sparse_restored == |opaque_storage|::OPAQUE_OK && bad_missing.status == |opaque_storage|::OPAQUE_ERR_MISSING_DECL);
 
     // Reject unsorted, duplicate, and zero-id type tables without mutating types.
-    mutable unsorted_types: [|opq|::StructuralTypeRow; 2];
+    mutable unsorted_types: [|opaque_storage|::StructuralTypeRow; 2];
     unsorted_types[0u64] = types[1u64];
     unsorted_types[0u64].id = 20u64;
     unsorted_types[1u64] = types[0u64];
     unsorted_types[1u64].id = 10u64;
     opq_ids[0u64] = 10u64;
-    let bad_unsorted: |opq|::SavedOpaqueShapesHeader = |opq|::take_opaque_storage_shapes_into(
+    let bad_unsorted: |opaque_storage|::SavedOpaqueShapesHeader = |opaque_storage|::take_opaque_storage_shapes_into(
         @mutable unsorted_types[..],
         2u64,
         @opq_ids[..],
         1u64,
         @mutable saved_buf[..]
     );
-    let unsorted_untouched: bool8 = unsorted_types[0u64].shape_kind == |opq|::SHAPE_SCALAR && unsorted_types[1u64].shape_kind == |opq|::SHAPE_RECORD;
+    let unsorted_untouched: bool8 = unsorted_types[0u64].shape_kind == |opaque_storage|::SHAPE_SCALAR && unsorted_types[1u64].shape_kind == |opaque_storage|::SHAPE_RECORD;
 
-    mutable dup_types: [|opq|::StructuralTypeRow; 2];
+    mutable dup_types: [|opaque_storage|::StructuralTypeRow; 2];
     dup_types[0u64] = types[0u64];
     dup_types[0u64].id = 10u64;
     dup_types[1u64] = types[1u64];
     dup_types[1u64].id = 10u64;
-    let bad_dup_types: |opq|::SavedOpaqueShapesHeader = |opq|::take_opaque_storage_shapes_into(
+    let bad_dup_types: |opaque_storage|::SavedOpaqueShapesHeader = |opaque_storage|::take_opaque_storage_shapes_into(
         @mutable dup_types[..],
         2u64,
         @opq_ids[..],
@@ -290,12 +359,12 @@ public machine signatures_and_opaque_storage_roundtrip_test()
         @mutable saved_buf[..]
     );
 
-    mutable zero_types: [|opq|::StructuralTypeRow; 2];
+    mutable zero_types: [|opaque_storage|::StructuralTypeRow; 2];
     zero_types[0u64] = types[0u64];
     zero_types[0u64].id = 0u64;
     zero_types[1u64] = types[1u64];
     zero_types[1u64].id = 10u64;
-    let bad_zero_types: |opq|::SavedOpaqueShapesHeader = |opq|::take_opaque_storage_shapes_into(
+    let bad_zero_types: |opaque_storage|::SavedOpaqueShapesHeader = |opaque_storage|::take_opaque_storage_shapes_into(
         @mutable zero_types[..],
         2u64,
         @opq_ids[..],
@@ -306,60 +375,78 @@ public machine signatures_and_opaque_storage_roundtrip_test()
     // Reject non-OK saved status, duplicate saved indices, and unknown saved shape kinds without mutating types.
     opq_ids[0u64] = 1u64;
     opq_ids[1u64] = 2u64;
-    let hidden_again: |opq|::SavedOpaqueShapesHeader = |opq|::take_opaque_storage_shapes_into(
+    let hidden_again: |opaque_storage|::SavedOpaqueShapesHeader = |opaque_storage|::take_opaque_storage_shapes_into(
         @mutable types[..],
         3u64,
         @opq_ids[..],
         2u64,
         @mutable saved_buf[..]
     );
-    mutable bad_status_hdr: |opq|::SavedOpaqueShapesHeader = hidden_again;
-    bad_status_hdr.status = |opq|::OPAQUE_ERR_REORDERED;
-    let restore_bad_status: u8 = |opq|::restore_opaque_storage_shapes_into(bad_status_hdr, @saved_buf[..], @mutable types[..], 3u64, @mutable seen_buf[..]);
+    mutable bad_status_header: |opaque_storage|::SavedOpaqueShapesHeader = hidden_again;
+    bad_status_header.status = |opaque_storage|::OPAQUE_ERR_REORDERED;
+    let restore_bad_status: u8 = |opaque_storage|::restore_opaque_storage_shapes_into(
+        bad_status_header,
+        @saved_buf[..],
+        @mutable types[..],
+        3u64,
+        @mutable seen_buf[..]
+    );
 
-    mutable dup_idx_buf: [|opq|::SavedOpaqueShape; 4] = saved_buf;
-    dup_idx_buf[1u64] = dup_idx_buf[0u64];
-    let restore_dup_idx: u8 = |opq|::restore_opaque_storage_shapes_into(hidden_again, @dup_idx_buf[..], @mutable types[..], 3u64, @mutable seen_buf[..]);
+    mutable duplicate_index_buffer: [|opaque_storage|::SavedOpaqueShape; 4] = saved_buf;
+    duplicate_index_buffer[1u64] = duplicate_index_buffer[0u64];
+    let restore_duplicate_index: u8 = |opaque_storage|::restore_opaque_storage_shapes_into(
+        hidden_again,
+        @duplicate_index_buffer[..],
+        @mutable types[..],
+        3u64,
+        @mutable seen_buf[..]
+    );
 
-    mutable bad_shape_buf: [|opq|::SavedOpaqueShape; 4] = saved_buf;
-    bad_shape_buf[1u64].shape_kind = 9u8;
-    let restore_bad_shape: u8 = |opq|::restore_opaque_storage_shapes_into(hidden_again, @bad_shape_buf[..], @mutable types[..], 3u64, @mutable seen_buf[..]);
-    let still_hidden: bool8 = types[0u64].shape_kind == |opq|::SHAPE_OPAQUE && types[1u64].shape_kind == |opq|::SHAPE_OPAQUE;
+    mutable bad_shape_buffer: [|opaque_storage|::SavedOpaqueShape; 4] = saved_buf;
+    bad_shape_buffer[1u64].shape_kind = 9u8;
+    let restore_bad_shape: u8 = |opaque_storage|::restore_opaque_storage_shapes_into(
+        hidden_again,
+        @bad_shape_buffer[..],
+        @mutable types[..],
+        3u64,
+        @mutable seen_buf[..]
+    );
+    let still_hidden: bool8 = types[0u64].shape_kind == |opaque_storage|::SHAPE_OPAQUE && types[1u64].shape_kind == |opaque_storage|::SHAPE_OPAQUE;
 
-    let clean_restore: u8 = |opq|::restore_opaque_storage_shapes_into(hidden_again, @saved_buf[..], @mutable types[..], 3u64, @mutable seen_buf[..]);
+    let clean_restore: u8 = |opaque_storage|::restore_opaque_storage_shapes_into(hidden_again, @saved_buf[..], @mutable types[..], 3u64, @mutable seen_buf[..]);
 
-    require_true(bad_unsorted.status == |opq|::OPAQUE_ERR_REORDERED && unsorted_untouched && bad_dup_types.status == |opq|::OPAQUE_ERR_REORDERED
-        && bad_zero_types.status == |opq|::OPAQUE_ERR_REORDERED && hidden_again.status == |opq|::OPAQUE_OK && restore_bad_status == |opq|::OPAQUE_ERR_CHANGED_DURING_CHECK
-        && restore_dup_idx == |opq|::OPAQUE_ERR_CHANGED_DURING_CHECK && restore_bad_shape == |opq|::OPAQUE_ERR_CHANGED_DURING_CHECK && still_hidden
-        && clean_restore == |opq|::OPAQUE_OK);
+    require_true(bad_unsorted.status == |opaque_storage|::OPAQUE_ERR_REORDERED && unsorted_untouched && bad_dup_types.status == |opaque_storage|::OPAQUE_ERR_REORDERED
+        && bad_zero_types.status == |opaque_storage|::OPAQUE_ERR_REORDERED && hidden_again.status == |opaque_storage|::OPAQUE_OK && restore_bad_status == |opaque_storage|::OPAQUE_ERR_CHANGED_DURING_CHECK
+        && restore_duplicate_index == |opaque_storage|::OPAQUE_ERR_CHANGED_DURING_CHECK && restore_bad_shape == |opaque_storage|::OPAQUE_ERR_CHANGED_DURING_CHECK
+        && still_hidden && clean_restore == |opaque_storage|::OPAQUE_OK);
 }
 
 public machine test_wired_all_values_entrypoints()
     satisfies PsiTypesValuesTests::run
     crashes? Trap
 {
-    mutable no_types: [|opq|::StructuralTypeRow; 0] = [];
+    mutable no_types: [|opaque_storage|::StructuralTypeRow; 0] = [];
     let no_ids: [u64; 0] = [];
-    mutable no_saved: [|opq|::SavedOpaqueShape; 0] = [];
-    let saved: |opq|::SavedOpaqueShapesHeader = |entry|::psi_types_values_take_opaque_storage_shapes_into(
+    mutable no_saved: [|opaque_storage|::SavedOpaqueShape; 0] = [];
+    let saved: |opaque_storage|::SavedOpaqueShapesHeader = |entry|::psi_types_values_take_opaque_storage_shapes_into(
         @mutable no_types[..],
         0u64,
         @no_ids[..],
         0u64,
         @mutable no_saved[..]
     );
-    require_true(saved.status == |opq|::OPAQUE_OK && saved.len == 0u64);
+    require_true(saved.status == |opaque_storage|::OPAQUE_OK && saved.len == 0u64);
 
-    mutable seg: |pl|::ResolvedSegment;
+    mutable seg: |places|::ResolvedSegment;
     require_true(|entry|::psi_types_values_resolved_segment_eq(seg, seg));
 
-    mutable param: |sig|::StructuralParamDecl;
-    param.multiplicity = |sig|::MULT_UNRESTRICTED;
+    mutable param: |signatures|::StructuralParamDecl;
+    param.multiplicity = |signatures|::MULT_UNRESTRICTED;
     require_true(|entry|::psi_types_values_param_is_unqualified_root(param));
 }
 
 machine fill_opaque_fixture(
-    types: @mutable [|opq|::StructuralTypeRow],
+    types: @mutable [|opaque_storage|::StructuralTypeRow],
     ids: @mutable [u64],
     index: u64,
     count: u64
@@ -373,11 +460,11 @@ machine fill_opaque_fixture(
         true -> {},
         false -> {
             let is_even: bool8 = (index % 2u64) == 0u64;
-            types[index] = |opq|::StructuralTypeRow {
+            types[index] = |opaque_storage|::StructuralTypeRow {
                 id: index + 1u64,
                 shape_kind: match is_even {
-                    true -> |opq|::SHAPE_RECORD,
-                    false -> |opq|::SHAPE_SCALAR
+                    true -> |opaque_storage|::SHAPE_RECORD,
+                    false -> |opaque_storage|::SHAPE_SCALAR
                 },
                 has_scalar_restriction: is_even,
                 restriction_tag: match is_even {
@@ -412,7 +499,7 @@ machine fill_bool_true(
 }
 
 machine all_types_opaque(
-    types: @[|opq|::StructuralTypeRow],
+    types: @[|opaque_storage|::StructuralTypeRow],
     index: u64,
     count: u64
 ) -> bool8
@@ -423,7 +510,7 @@ machine all_types_opaque(
     let outcome: bool8 = match index == count {
         true -> true,
         false -> {
-            match types[index].shape_kind == |opq|::SHAPE_OPAQUE && !types[index].has_scalar_restriction {
+            match types[index].shape_kind == |opaque_storage|::SHAPE_OPAQUE && !types[index].has_scalar_restriction {
                 false -> false,
                 true -> all_types_opaque(types, index + 1u64, count)
             }
@@ -433,7 +520,7 @@ machine all_types_opaque(
 }
 
 machine all_types_restored(
-    types: @[|opq|::StructuralTypeRow],
+    types: @[|opaque_storage|::StructuralTypeRow],
     index: u64,
     count: u64
 ) -> bool8
@@ -446,8 +533,8 @@ machine all_types_restored(
         false -> {
             let is_even: bool8 = (index % 2u64) == 0u64;
             let expected_shape: u8 = match is_even {
-                true -> |opq|::SHAPE_RECORD,
-                false -> |opq|::SHAPE_SCALAR
+                true -> |opaque_storage|::SHAPE_RECORD,
+                false -> |opaque_storage|::SHAPE_SCALAR
             };
             let expected_tag: u32 = match is_even {
                 true -> 5u32,
@@ -466,48 +553,54 @@ public machine opaque_storage_into_beyond_16_and_linear_restore_test()
     satisfies PsiTypesValuesTests::run
     crashes? Trap
 {
-    mutable types_24: [|opq|::StructuralTypeRow; 24];
+    mutable types_24: [|opaque_storage|::StructuralTypeRow; 24];
     mutable ids_24: [u64; 24];
     fill_opaque_fixture(@mutable types_24[..], @mutable ids_24[..], 0u64, 24u64);
 
     // Negative twin 1: undersized out_items (16 < 24) fails closed without hiding types.
-    mutable saved_16: [|opq|::SavedOpaqueShape; 16];
-    let bad_take: |opq|::SavedOpaqueShapesHeader = |opq|::take_opaque_storage_shapes_into(
+    mutable saved_16: [|opaque_storage|::SavedOpaqueShape; 16];
+    let bad_take: |opaque_storage|::SavedOpaqueShapesHeader = |opaque_storage|::take_opaque_storage_shapes_into(
         @mutable types_24[..],
         24u64,
         @ids_24[..],
         24u64,
         @mutable saved_16[..]
     );
-    require_true(bad_take.status == |opq|::OPAQUE_ERR_BUFFER_TOO_SMALL && bad_take.len == 0u64 && all_types_restored(@types_24[..], 0u64, 24u64));
+    require_true(bad_take.status == |opaque_storage|::OPAQUE_ERR_BUFFER_TOO_SMALL && bad_take.len == 0u64 && all_types_restored(@types_24[..], 0u64, 24u64));
 
     // Positive twin: hide all 24 types (>16 legacy cap) into caller slice.
-    mutable saved_24: [|opq|::SavedOpaqueShape; 24];
-    let hdr_ok: |opq|::SavedOpaqueShapesHeader = |entry|::psi_types_values_take_opaque_storage_shapes_into(
+    mutable saved_24: [|opaque_storage|::SavedOpaqueShape; 24];
+    let header_ok: |opaque_storage|::SavedOpaqueShapesHeader = |entry|::psi_types_values_take_opaque_storage_shapes_into(
         @mutable types_24[..],
         24u64,
         @ids_24[..],
         24u64,
         @mutable saved_24[..]
     );
-    require_true(hdr_ok.status == |opq|::OPAQUE_OK && hdr_ok.len == 24u64 && all_types_opaque(@types_24[..], 0u64, 24u64));
+    require_true(header_ok.status == |opaque_storage|::OPAQUE_OK && header_ok.len == 24u64 && all_types_opaque(@types_24[..], 0u64, 24u64));
 
     // Negative twin 2: undersized seen_slots (16 < 24) fails closed without mutating types.
     mutable seen_16: [bool8; 16];
-    let bad_seen: u8 = |opq|::restore_opaque_storage_shapes_into(hdr_ok, @saved_24[..], @mutable types_24[..], 24u64, @mutable seen_16[..]);
-    require_true(bad_seen == |opq|::OPAQUE_ERR_BUFFER_TOO_SMALL && all_types_opaque(@types_24[..], 0u64, 24u64));
+    let bad_seen: u8 = |opaque_storage|::restore_opaque_storage_shapes_into(header_ok, @saved_24[..], @mutable types_24[..], 24u64, @mutable seen_16[..]);
+    require_true(bad_seen == |opaque_storage|::OPAQUE_ERR_BUFFER_TOO_SMALL && all_types_opaque(@types_24[..], 0u64, 24u64));
 
     // Negative twin 3: duplicate slot in saved_24 is caught in O(1) via seen_slots.
     mutable seen_24: [bool8; 24];
     fill_bool_true(@mutable seen_24[..], 0u64, 24u64);
-    let saved_last: |opq|::SavedOpaqueShape = saved_24[23u64];
+    let saved_last: |opaque_storage|::SavedOpaqueShape = saved_24[23u64];
     saved_24[23u64] = saved_24[0u64];
-    let bad_dup: u8 = |opq|::restore_opaque_storage_shapes_into(hdr_ok, @saved_24[..], @mutable types_24[..], 24u64, @mutable seen_24[..]);
-    require_true(bad_dup == |opq|::OPAQUE_ERR_CHANGED_DURING_CHECK && all_types_opaque(@types_24[..], 0u64, 24u64));
+    let bad_dup: u8 = |opaque_storage|::restore_opaque_storage_shapes_into(header_ok, @saved_24[..], @mutable types_24[..], 24u64, @mutable seen_24[..]);
+    require_true(bad_dup == |opaque_storage|::OPAQUE_ERR_CHANGED_DURING_CHECK && all_types_opaque(@types_24[..], 0u64, 24u64));
     saved_24[23u64] = saved_last;
 
     // Positive twin: dirty seen_slots (all true) is zeroed on entry and all 24 types restore cleanly.
     fill_bool_true(@mutable seen_24[..], 0u64, 24u64);
-    let restore_ok: u8 = |entry|::psi_types_values_restore_opaque_storage_shapes_into(hdr_ok, @saved_24[..], @mutable types_24[..], 24u64, @mutable seen_24[..]);
-    require_true(restore_ok == |opq|::OPAQUE_OK && all_types_restored(@types_24[..], 0u64, 24u64));
+    let restore_ok: u8 = |entry|::psi_types_values_restore_opaque_storage_shapes_into(
+        header_ok,
+        @saved_24[..],
+        @mutable types_24[..],
+        24u64,
+        @mutable seen_24[..]
+    );
+    require_true(restore_ok == |opaque_storage|::OPAQUE_OK && all_types_restored(@types_24[..], 0u64, 24u64));
 }

@@ -1,5 +1,5 @@
-use graph.omg as gr;
-use constant_inputs.omg as ci;
+use graph.omg;
+use constant_inputs.omg;
 use components.omg as comp_ep;
 
 public trait Stage05LoweringComponentsTests {
@@ -53,20 +53,34 @@ machine verify_three_node_graph(
     let edge_count: u64 = fill_edges(edges, @mutable call_offsets[..], @mutable call_callees[..], 0u64, 0u64);
 
     mutable caller_offsets: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
-    let rc0: |gr|::ReverseCallSite = |gr|::empty_reverse_call();
-    mutable callers: [|gr|::ReverseCallSite; 9] = [rc0, rc0, rc0, rc0, rc0, rc0, rc0, rc0, rc0];
+    let reverse_call_site: |graph|::ReverseCallSite = |graph|::empty_reverse_call();
+    mutable callers: [|graph|::ReverseCallSite; 9] = [
+        reverse_call_site,
+        reverse_call_site,
+        reverse_call_site,
+        reverse_call_site,
+        reverse_call_site,
+        reverse_call_site,
+        reverse_call_site,
+        reverse_call_site,
+        reverse_call_site
+    ];
     mutable machine_components: [u32; 3] = [0u32, 0u32, 0u32];
-    let cm0: |gr|::ComponentMeta = |gr|::empty_component_meta();
-    mutable components: [|gr|::ComponentMeta; 3] = [cm0, cm0, cm0];
+    let first_component_metadata: |graph|::ComponentMeta = |graph|::empty_component_meta();
+    mutable components: [|graph|::ComponentMeta; 3] = [
+        first_component_metadata,
+        first_component_metadata,
+        first_component_metadata
+    ];
     mutable members: [u32; 3] = [0u32, 0u32, 0u32];
     mutable visited: [bool8; 3] = [false, false, false];
     mutable finished: [u32; 3] = [0u32, 0u32, 0u32];
-    let df0: |gr|::DfsFrame = |gr|::empty_dfs_frame();
-    mutable dfs_stack: [|gr|::DfsFrame; 3] = [df0, df0, df0];
+    let dfs_frame: |graph|::DfsFrame = |graph|::empty_dfs_frame();
+    mutable dfs_stack: [|graph|::DfsFrame; 3] = [dfs_frame, dfs_frame, dfs_frame];
     mutable work_stack: [u32; 3] = [0u32, 0u32, 0u32];
     mutable scratch_slots: [u32; 3] = [0u32, 0u32, 0u32];
 
-    let summary: |gr|::DiscoverySummary = |gr|::discover_components(
+    let summary: |graph|::DiscoverySummary = |graph|::discover_components(
         3u64,
         edge_count,
         @call_offsets[..],
@@ -84,8 +98,8 @@ machine verify_three_node_graph(
     );
     require_true(summary.ok && (summary.component_count as u64) <= 3u64);
 
-    mutable witnessed: [|gr|::RankInput; 3];
-    require_true(|gr|::rank_components(
+    mutable witnessed: [|graph|::RankInput; 3];
+    require_true(|graph|::rank_components(
         @call_offsets[..],
         @call_callees[..],
         @machine_components[..],
@@ -151,7 +165,7 @@ machine verify_three_node_graph(
     machine check_node(
         edges: u64,
         machine_components: @[u32],
-        components: @[|gr|::ComponentMeta],
+        components: @[|graph|::ComponentMeta],
         unit_value: u64
     )
         requires unit_value < 3u64 && machine_components.length >= 3u64 && components.length >= 3u64
@@ -159,12 +173,12 @@ machine verify_three_node_graph(
     {
         let comp: u64 = machine_components[unit_value] as u64;
         require_true(comp < 3u64 && comp < components.length);
-        let meta: |gr|::ComponentMeta = components[comp];
+        let metadata: |graph|::ComponentMeta = components[comp];
         let expected_cyclic: bool8 = reaches_3(edges, unit_value, unit_value);
-        require_true(meta.cyclic == expected_cyclic);
+        require_true(metadata.cyclic == expected_cyclic);
         let expected_reaches_cycle: bool8 = (reaches_3(edges, unit_value, 0u64) && reaches_3(edges, 0u64, 0u64)) || (reaches_3(edges, unit_value, 1u64)
             && reaches_3(edges, 1u64, 1u64)) || (reaches_3(edges, unit_value, 2u64) && reaches_3(edges, 2u64, 2u64));
-        require_true(meta.reaches_unranked_cycle == expected_reaches_cycle);
+        require_true(metadata.reaches_unranked_cycle == expected_reaches_cycle);
         // Same-SCC agreement with mutual reachability for all v.
         let s0: bool8 = (unit_value == 0u64) || (reaches_3(edges, unit_value, 0u64) && reaches_3(edges, 0u64, unit_value));
         let s1: bool8 = (unit_value == 1u64) || (reaches_3(edges, unit_value, 1u64) && reaches_3(edges, 1u64, unit_value));
@@ -208,20 +222,46 @@ public machine test_missing_rankings_propagation_and_unranked_witness()
     let call_callees: [u32; 9] = [1u32, 2u32, 3u32, 3u32, 4u32, 3u32, 5u32, 4u32, 6u32];
 
     mutable caller_offsets: [u32; 8] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
-    let rc0: |gr|::ReverseCallSite = |gr|::empty_reverse_call();
-    mutable callers: [|gr|::ReverseCallSite; 9] = [rc0, rc0, rc0, rc0, rc0, rc0, rc0, rc0, rc0];
+    let reverse_call_site: |graph|::ReverseCallSite = |graph|::empty_reverse_call();
+    mutable callers: [|graph|::ReverseCallSite; 9] = [
+        reverse_call_site,
+        reverse_call_site,
+        reverse_call_site,
+        reverse_call_site,
+        reverse_call_site,
+        reverse_call_site,
+        reverse_call_site,
+        reverse_call_site,
+        reverse_call_site
+    ];
     mutable machine_components: [u32; 7] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
-    let cm0: |gr|::ComponentMeta = |gr|::empty_component_meta();
-    mutable components: [|gr|::ComponentMeta; 7] = [cm0, cm0, cm0, cm0, cm0, cm0, cm0];
+    let component_metadata: |graph|::ComponentMeta = |graph|::empty_component_meta();
+    mutable components: [|graph|::ComponentMeta; 7] = [
+        component_metadata,
+        component_metadata,
+        component_metadata,
+        component_metadata,
+        component_metadata,
+        component_metadata,
+        component_metadata
+    ];
     mutable members: [u32; 7] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
     mutable visited: [bool8; 7] = [false, false, false, false, false, false, false];
     mutable finished: [u32; 7] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
-    let df0: |gr|::DfsFrame = |gr|::empty_dfs_frame();
-    mutable dfs_stack: [|gr|::DfsFrame; 7] = [df0, df0, df0, df0, df0, df0, df0];
+    let dfs_frame: |graph|::DfsFrame = |graph|::empty_dfs_frame();
+    mutable dfs_stack: [|graph|::DfsFrame; 7] = [
+        dfs_frame,
+        dfs_frame,
+        dfs_frame,
+        dfs_frame,
+        dfs_frame,
+        dfs_frame,
+        dfs_frame
+    ];
     mutable work_stack: [u32; 7] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
     mutable scratch_slots: [u32; 7] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
 
-    let summary: |gr|::DiscoverySummary = |gr|::discover_components(
+    let summary: |graph|::DiscoverySummary = |graph|::discover_components(
         7u64,
         9u64,
         @call_offsets[..],
@@ -241,14 +281,21 @@ public machine test_missing_rankings_propagation_and_unranked_witness()
     require_true(machine_components[4] == machine_components[5]);
 
     // Case 1: 3 and 6 unranked -> 0,1,2,3,6 reach unranked cycle; 4,5 do not.
-    mutable w1: [|gr|::RankInput; 7];
-    w1[0].witnessed = true;
-    w1[1].witnessed = true;
-    w1[2].witnessed = true;
-    w1[4].witnessed = true;
-    w1[5].witnessed = true;
-    w1[5].open_contract = true;
-    require_true(|gr|::rank_components(@call_offsets[..], @call_callees[..], @machine_components[..], @members[..], @w1[..], @mutable components[0u64..6u64]));
+    mutable first_rank_input_buffer: [|graph|::RankInput; 7];
+    first_rank_input_buffer[0].witnessed = true;
+    first_rank_input_buffer[1].witnessed = true;
+    first_rank_input_buffer[2].witnessed = true;
+    first_rank_input_buffer[4].witnessed = true;
+    first_rank_input_buffer[5].witnessed = true;
+    first_rank_input_buffer[5].open_contract = true;
+    require_true(|graph|::rank_components(
+        @call_offsets[..],
+        @call_callees[..],
+        @machine_components[..],
+        @members[..],
+        @first_rank_input_buffer[..],
+        @mutable components[0u64..6u64]
+    ));
     let c0: u64 = machine_components[0] as u64;
     let c1: u64 = machine_components[1] as u64;
     let c2: u64 = machine_components[2] as u64;
@@ -262,7 +309,7 @@ public machine test_missing_rankings_propagation_and_unranked_witness()
     require_true(components[c3].reaches_unranked_cycle);
     require_true(!components[c4].reaches_unranked_cycle);
     require_true(components[c4].reaches_open_contract);
-    require_true(|gr|::unranked_cycle_member(
+    require_true(|graph|::unranked_cycle_member(
         7u64,
         9u64,
         6u64,
@@ -272,9 +319,9 @@ public machine test_missing_rankings_propagation_and_unranked_witness()
         @members[..],
         @components[..],
         4u64
-    ) == |gr|::INVALID_COMPONENT);
+    ) == |graph|::INVALID_COMPONENT);
     require_true(components[c6].reaches_unranked_cycle);
-    let witness_for_0: u32 = |gr|::unranked_cycle_member(
+    let witness_for_0: u32 = |graph|::unranked_cycle_member(
         7u64,
         9u64,
         6u64,
@@ -288,20 +335,27 @@ public machine test_missing_rankings_propagation_and_unranked_witness()
     require_true(witness_for_0 == 3u32);
 
     // Case 2: 5 and 6 unranked -> 0,2,4,5,6 reach unranked cycle; 1,3 do not.
-    mutable w2: [|gr|::RankInput; 7];
-    w2[0].witnessed = true;
-    w2[1].witnessed = true;
-    w2[2].witnessed = true;
-    w2[3].witnessed = true;
-    w2[4].witnessed = true;
-    require_true(|gr|::rank_components(@call_offsets[..], @call_callees[..], @machine_components[..], @members[..], @w2[..], @mutable components[0u64..6u64]));
+    mutable second_rank_input_buffer: [|graph|::RankInput; 7];
+    second_rank_input_buffer[0].witnessed = true;
+    second_rank_input_buffer[1].witnessed = true;
+    second_rank_input_buffer[2].witnessed = true;
+    second_rank_input_buffer[3].witnessed = true;
+    second_rank_input_buffer[4].witnessed = true;
+    require_true(|graph|::rank_components(
+        @call_offsets[..],
+        @call_callees[..],
+        @machine_components[..],
+        @members[..],
+        @second_rank_input_buffer[..],
+        @mutable components[0u64..6u64]
+    ));
     require_true(components[c0].reaches_unranked_cycle);
     require_true(!components[c1].reaches_unranked_cycle);
     require_true(components[c2].reaches_unranked_cycle);
     require_true(!components[c3].reaches_unranked_cycle);
     require_true(components[c4].reaches_unranked_cycle);
     require_true(components[c6].reaches_unranked_cycle);
-    let witness_for_0_case2: u32 = |gr|::unranked_cycle_member(
+    let witness_for_0_case2: u32 = |graph|::unranked_cycle_member(
         7u64,
         9u64,
         6u64,
@@ -316,9 +370,9 @@ public machine test_missing_rankings_propagation_and_unranked_witness()
     require_true(!components[c4].reaches_open_contract);
 
     // Entry classification helpers.
-    require_true(|gr|::can_forward_entry(|gr|::ENTRY_LOOP_HEAD));
-    require_true(|gr|::retains_full_loop_entry(|gr|::retain_loop_entry(|gr|::ENTRY_LOOP_HEAD)));
-    require_true(|gr|::forward_entry(|gr|::ENTRY_LOOP_HEAD) == |gr|::ENTRY_FORWARD);
+    require_true(|graph|::can_forward_entry(|graph|::ENTRY_LOOP_HEAD));
+    require_true(|graph|::retains_full_loop_entry(|graph|::retain_loop_entry(|graph|::ENTRY_LOOP_HEAD)));
+    require_true(|graph|::forward_entry(|graph|::ENTRY_LOOP_HEAD) == |graph|::ENTRY_FORWARD);
 }
 
 public machine test_cycle_invariant_const_inputs()
@@ -330,26 +384,26 @@ public machine test_cycle_invariant_const_inputs()
     let machine_components: [u32; 2] = [0u32, 0u32];
     // Reverse CSR: callers of 0 = [(1, site 1)], callers of 1 = [(0, site 0)].
     let caller_offsets: [u32; 3] = [0u32, 1u32, 2u32];
-    let callers: [|gr|::ReverseCallSite; 2] = [
-        |gr|::ReverseCallSite { caller: 1u32, site_index: 1u32 },
-        |gr|::ReverseCallSite { caller: 0u32, site_index: 0u32 }
+    let callers: [|graph|::ReverseCallSite; 2] = [
+        |graph|::ReverseCallSite { caller: 1u32, site_index: 1u32 },
+        |graph|::ReverseCallSite { caller: 0u32, site_index: 0u32 }
     ];
-    let site_arg_offsets: [u32; 3] = [0u32, 2u32, 4u32];
+    let site_argument_offsets: [u32; 3] = [0u32, 2u32, 4u32];
     // Site 0 (0 -> 1): passes [slot 1, slot 0]; Site 1 (1 -> 0): passes [slot 1, slot 0].
-    let args_good: [|ci|::CallSiteArg; 4] = [
-        |ci|::CallSiteArg { is_slot: true, source_slot: 1u32, type_matches: true },
-        |ci|::CallSiteArg { is_slot: true, source_slot: 0u32, type_matches: true },
-        |ci|::CallSiteArg { is_slot: true, source_slot: 1u32, type_matches: true },
-        |ci|::CallSiteArg { is_slot: true, source_slot: 0u32, type_matches: true }
+    let arguments_good: [|constant_inputs|::CallSiteArg; 4] = [
+        |constant_inputs|::CallSiteArg { is_slot: true, source_slot: 1u32, type_matches: true },
+        |constant_inputs|::CallSiteArg { is_slot: true, source_slot: 0u32, type_matches: true },
+        |constant_inputs|::CallSiteArg { is_slot: true, source_slot: 1u32, type_matches: true },
+        |constant_inputs|::CallSiteArg { is_slot: true, source_slot: 0u32, type_matches: true }
     ];
     // Machine 0 has slot 0 static, machine 1 has slot 1 static.
     let static_slot_offsets: [u32; 3] = [0u32, 1u32, 2u32];
     let static_slot_pool: [u32; 2] = [0u32, 1u32];
     mutable selected: [u32; 2] = [0u32, 0u32];
-    let first_param: |ci|::PendingSlot = |ci|::empty_pending_slot();
-    mutable worklist: [|ci|::PendingSlot; 2] = [first_param, first_param];
+    let first_pending_slot: |constant_inputs|::PendingSlot = |constant_inputs|::empty_pending_slot();
+    mutable worklist: [|constant_inputs|::PendingSlot; 2] = [first_pending_slot, first_pending_slot];
 
-    let preserved: bool8 = |ci|::verify_cycle_invariant_const_csr(
+    let preserved: bool8 = |constant_inputs|::verify_cycle_invariant_const_csr(
         2u64,
         2u64,
         0u64,
@@ -360,8 +414,8 @@ public machine test_cycle_invariant_const_inputs()
         @machine_components[..],
         @caller_offsets[..],
         @callers[..],
-        @site_arg_offsets[..],
-        @args_good[..],
+        @site_argument_offsets[..],
+        @arguments_good[..],
         @static_slot_offsets[..],
         @static_slot_pool[..],
         @mutable selected[..],
@@ -370,13 +424,13 @@ public machine test_cycle_invariant_const_inputs()
     require_true(preserved && selected[0] == 0u32 && selected[1] == 1u32);
 
     // Non-slot argument breaks invariance.
-    let args_bad: [|ci|::CallSiteArg; 4] = [
-        |ci|::CallSiteArg { is_slot: true, source_slot: 1u32, type_matches: true },
-        |ci|::CallSiteArg { is_slot: false, source_slot: 0u32, type_matches: true },
-        |ci|::CallSiteArg { is_slot: true, source_slot: 1u32, type_matches: true },
-        |ci|::CallSiteArg { is_slot: true, source_slot: 0u32, type_matches: true }
+    let arguments_invalid: [|constant_inputs|::CallSiteArg; 4] = [
+        |constant_inputs|::CallSiteArg { is_slot: true, source_slot: 1u32, type_matches: true },
+        |constant_inputs|::CallSiteArg { is_slot: false, source_slot: 0u32, type_matches: true },
+        |constant_inputs|::CallSiteArg { is_slot: true, source_slot: 1u32, type_matches: true },
+        |constant_inputs|::CallSiteArg { is_slot: true, source_slot: 0u32, type_matches: true }
     ];
-    let broken: bool8 = |ci|::verify_cycle_invariant_const_csr(
+    let broken: bool8 = |constant_inputs|::verify_cycle_invariant_const_csr(
         2u64,
         2u64,
         0u64,
@@ -387,8 +441,8 @@ public machine test_cycle_invariant_const_inputs()
         @machine_components[..],
         @caller_offsets[..],
         @callers[..],
-        @site_arg_offsets[..],
-        @args_bad[..],
+        @site_argument_offsets[..],
+        @arguments_invalid[..],
         @static_slot_offsets[..],
         @static_slot_pool[..],
         @mutable selected[..],
@@ -396,10 +450,10 @@ public machine test_cycle_invariant_const_inputs()
     );
     require_true(!broken);
 
-    require_true(!|ci|::should_run_cycle_const_discovery(false, false));
-    require_true(!|ci|::should_run_cycle_const_discovery(true, false));
-    require_true(!|ci|::should_run_cycle_const_discovery(false, true));
-    require_true(|ci|::should_run_cycle_const_discovery(true, true));
+    require_true(!|constant_inputs|::should_run_cycle_const_discovery(false, false));
+    require_true(!|constant_inputs|::should_run_cycle_const_discovery(true, false));
+    require_true(!|constant_inputs|::should_run_cycle_const_discovery(false, true));
+    require_true(|constant_inputs|::should_run_cycle_const_discovery(true, true));
 }
 
 public machine test_intrusive_rev_edge_dedup_and_backward_reachability()
@@ -408,16 +462,16 @@ public machine test_intrusive_rev_edge_dedup_and_backward_reachability()
 {
     // Reverse graph: 2 <- 1 <- 0, and 3 isolated. Duplicate push (2 <- 1) is deduped at head.
     mutable rev_heads: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
-    let empty_edge: |gr|::IntrusiveRevEdge = |gr|::IntrusiveRevEdge { predecessor: 0u32, next_handle: 0u32 };
-    mutable rev_nodes: [|gr|::IntrusiveRevEdge; 4] = [empty_edge, empty_edge, empty_edge, empty_edge];
-    let c1: u64 = |gr|::push_intrusive_rev_edge_dedup(@mutable rev_heads[..], @mutable rev_nodes[..], 0u64, 2u64, 1u32);
-    let c2: u64 = |gr|::push_intrusive_rev_edge_dedup(@mutable rev_heads[..], @mutable rev_nodes[..], c1, 2u64, 1u32);
-    let c3: u64 = |gr|::push_intrusive_rev_edge_dedup(@mutable rev_heads[..], @mutable rev_nodes[..], c2, 1u64, 0u32);
+    let empty_edge: |graph|::IntrusiveRevEdge = |graph|::IntrusiveRevEdge { predecessor: 0u32, next_handle: 0u32 };
+    mutable rev_nodes: [|graph|::IntrusiveRevEdge; 4] = [empty_edge, empty_edge, empty_edge, empty_edge];
+    let c1: u64 = |graph|::push_intrusive_rev_edge_dedup(@mutable rev_heads[..], @mutable rev_nodes[..], 0u64, 2u64, 1u32);
+    let c2: u64 = |graph|::push_intrusive_rev_edge_dedup(@mutable rev_heads[..], @mutable rev_nodes[..], c1, 2u64, 1u32);
+    let c3: u64 = |graph|::push_intrusive_rev_edge_dedup(@mutable rev_heads[..], @mutable rev_nodes[..], c2, 1u64, 0u32);
     require_true(c1 == 1u64 && c2 == 1u64 && c3 == 2u64);
 
     mutable reaches: [bool8; 4] = [false, false, false, false];
     mutable worklist: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
-    |gr|::mark_backward_reachable_intrusive(@rev_heads[..], @rev_nodes[..], 2u64, @mutable reaches [..], @mutable worklist[..]);
+    |graph|::mark_backward_reachable_intrusive(@rev_heads[..], @rev_nodes[..], 2u64, @mutable reaches [..], @mutable worklist[..]);
     require_true(reaches [0u64] && reaches [1u64] && reaches [2u64] && !reaches [3u64]);
 }
 
@@ -455,12 +509,12 @@ public machine test_wired_components_sibling_modules()
     require_true(!|comp_ep|::components_should_run_cycle_const_discovery(true, false));
 
     // graph.omg
-    require_true(|comp_ep|::components_can_forward_entry(|gr|::ENTRY_LOOP_HEAD));
-    require_true(!|comp_ep|::components_can_forward_entry(|gr|::ENTRY_SEPARATE));
+    require_true(|comp_ep|::components_can_forward_entry(|graph|::ENTRY_LOOP_HEAD));
+    require_true(!|comp_ep|::components_can_forward_entry(|graph|::ENTRY_SEPARATE));
 }
 
 machine init_empty_args_loop(
-    args: @mutable [|ci|::CallSiteArg],
+    args: @mutable [|constant_inputs|::CallSiteArg],
     limit: u64,
     index: u64
 )
@@ -470,7 +524,7 @@ machine init_empty_args_loop(
     match index < limit {
         false -> {},
         true -> {
-            args[index] = |ci|::empty_call_site_arg();
+            args[index] = |constant_inputs|::empty_call_site_arg();
             init_empty_args_loop(args, limit, index + 1u64)
         }
     };
@@ -486,24 +540,24 @@ public machine test_cycle_invariant_const_inputs_csr_past_64_slots()
     let caller_offsets: [u32; 3] = [0u32, 1u32, 2u32];
     // Site 0: 0 -> 1 (callee 1 has 81 args, arg 80 passes caller 0's slot 70).
     // Site 1: 1 -> 0 (callee 0 has 71 args, arg 70 passes caller 1's slot 80).
-    let callers: [|gr|::ReverseCallSite; 2] = [
-        |gr|::ReverseCallSite { caller: 1u32, site_index: 1u32 },
-        |gr|::ReverseCallSite { caller: 0u32, site_index: 0u32 }
+    let callers: [|graph|::ReverseCallSite; 2] = [
+        |graph|::ReverseCallSite { caller: 1u32, site_index: 1u32 },
+        |graph|::ReverseCallSite { caller: 0u32, site_index: 0u32 }
     ];
-    let site_arg_offsets: [u32; 3] = [0u32, 81u32, 152u32];
-    mutable site_args: [|ci|::CallSiteArg; 152];
-    init_empty_args_loop(@mutable site_args[..], 152u64, 0u64);
-    site_args[80u64] = |ci|::CallSiteArg { is_slot: true, source_slot: 70u32, type_matches: true };
-    site_args[151u64] = |ci|::CallSiteArg { is_slot: true, source_slot: 80u32, type_matches: true };
+    let site_argument_offsets: [u32; 3] = [0u32, 81u32, 152u32];
+    mutable site_arguments: [|constant_inputs|::CallSiteArg; 152];
+    init_empty_args_loop(@mutable site_arguments[..], 152u64, 0u64);
+    site_arguments[80u64] = |constant_inputs|::CallSiteArg { is_slot: true, source_slot: 70u32, type_matches: true };
+    site_arguments[151u64] = |constant_inputs|::CallSiteArg { is_slot: true, source_slot: 80u32, type_matches: true };
 
     // Sorted CSR static slot pools: machine 0 -> [2, 70], machine 1 -> [5, 80, 95].
     let static_slot_offsets: [u32; 3] = [0u32, 2u32, 5u32];
     let static_slot_pool: [u32; 5] = [2u32, 70u32, 5u32, 80u32, 95u32];
     mutable selected: [u32; 2] = [0u32, 0u32];
-    let first_param: |ci|::PendingSlot = |ci|::empty_pending_slot();
-    mutable worklist: [|ci|::PendingSlot; 2] = [first_param, first_param];
+    let first_pending_slot: |constant_inputs|::PendingSlot = |constant_inputs|::empty_pending_slot();
+    mutable worklist: [|constant_inputs|::PendingSlot; 2] = [first_pending_slot, first_pending_slot];
 
-    let ok: bool8 = |comp_ep|::components_verify_cycle_invariant_const_csr(
+    let check_passed: bool8 = |comp_ep|::components_verify_cycle_invariant_const_csr(
         2u64,
         2u64,
         0u64,
@@ -514,17 +568,17 @@ public machine test_cycle_invariant_const_inputs_csr_past_64_slots()
         @machine_components[..],
         @caller_offsets[..],
         @callers[..],
-        @site_arg_offsets[..],
-        @site_args[..],
+        @site_argument_offsets[..],
+        @site_arguments[..],
         @static_slot_offsets[..],
         @static_slot_pool[..],
         @mutable selected[..],
         @mutable worklist[..]
     );
-    require_true(ok && selected[0u64] == 70u32 && selected[1u64] == 80u32);
+    require_true(check_passed && selected[0u64] == 70u32 && selected[1u64] == 80u32);
 
     // Passing a non-static slot (slot 79, absent from machine 1's CSR pool) must fail closed.
-    site_args[151u64] = |ci|::CallSiteArg { is_slot: true, source_slot: 79u32, type_matches: true };
+    site_arguments[151u64] = |constant_inputs|::CallSiteArg { is_slot: true, source_slot: 79u32, type_matches: true };
     let missing_static: bool8 = |comp_ep|::components_verify_cycle_invariant_const_csr(
         2u64,
         2u64,
@@ -536,8 +590,8 @@ public machine test_cycle_invariant_const_inputs_csr_past_64_slots()
         @machine_components[..],
         @caller_offsets[..],
         @callers[..],
-        @site_arg_offsets[..],
-        @site_args[..],
+        @site_argument_offsets[..],
+        @site_arguments[..],
         @static_slot_offsets[..],
         @static_slot_pool[..],
         @mutable selected[..],
@@ -558,17 +612,17 @@ public machine test_components_1100_nodes_unbounded_scc_rank_and_const()
     call_offsets[1100u64] = 1100u32;
 
     mutable caller_offsets: [u32; 1101];
-    mutable callers: [|gr|::ReverseCallSite; 1100];
+    mutable callers: [|graph|::ReverseCallSite; 1100];
     mutable machine_components: [u32; 1100];
-    mutable components: [|gr|::ComponentMeta; 1100];
+    mutable components: [|graph|::ComponentMeta; 1100];
     mutable members: [u32; 1100];
     mutable visited: [bool8; 1100];
     mutable finished: [u32; 1100];
-    mutable dfs_stack: [|gr|::DfsFrame; 1100];
+    mutable dfs_stack: [|graph|::DfsFrame; 1100];
     mutable work_stack: [u32; 1100];
     mutable scratch_slots: [u32; 1100];
 
-    let summary: |gr|::DiscoverySummary = |gr|::discover_components(
+    let summary: |graph|::DiscoverySummary = |graph|::discover_components(
         1100u64,
         1100u64,
         @call_offsets[..],
@@ -592,8 +646,8 @@ public machine test_components_1100_nodes_unbounded_scc_rank_and_const()
     require_true(!components[head_comp].cyclic && components[head_comp].member_len == 1u32);
 
     // Ranking with no witnesses marks the 2-node cycle unranked and propagates backward to node 0.
-    mutable witnessed: [|gr|::RankInput; 1100];
-    require_true(|gr|::rank_components(
+    mutable witnessed: [|graph|::RankInput; 1100];
+    require_true(|graph|::rank_components(
         @call_offsets[..],
         @call_callees[..],
         @machine_components[..],
@@ -603,7 +657,7 @@ public machine test_components_1100_nodes_unbounded_scc_rank_and_const()
     ));
     require_true(components[cyc_comp].unranked && components[cyc_comp].reaches_unranked_cycle);
     require_true(!components[head_comp].unranked && components[head_comp].reaches_unranked_cycle);
-    let witness_member: u32 = |gr|::unranked_cycle_member(
+    let witness_member: u32 = |graph|::unranked_cycle_member(
         1100u64,
         1100u64,
         1099u64,
@@ -619,7 +673,7 @@ public machine test_components_1100_nodes_unbounded_scc_rank_and_const()
     // Witnessing both cycle members clears unranked status and returns INVALID_COMPONENT.
     witnessed[1098u64].witnessed = true;
     witnessed[1099u64].witnessed = true;
-    require_true(|gr|::rank_components(
+    require_true(|graph|::rank_components(
         @call_offsets[..],
         @call_callees[..],
         @machine_components[..],
@@ -628,7 +682,7 @@ public machine test_components_1100_nodes_unbounded_scc_rank_and_const()
         @mutable components[0u64..1099u64]
     ));
     require_true(!components[cyc_comp].unranked && !components[head_comp].reaches_unranked_cycle);
-    let no_unranked: u32 = |gr|::unranked_cycle_member(
+    let no_unranked: u32 = |graph|::unranked_cycle_member(
         1100u64,
         1100u64,
         1099u64,
@@ -639,42 +693,42 @@ public machine test_components_1100_nodes_unbounded_scc_rank_and_const()
         @components[..],
         0u64
     );
-    require_true(no_unranked == |gr|::INVALID_COMPONENT);
+    require_true(no_unranked == |graph|::INVALID_COMPONENT);
 
     // Cycle-invariant const verification over the 1,100-node graph's {1098, 1099} cycle (slots 70 <-> 80).
-    mutable site_arg_offsets: [u32; 1101];
-    mutable site_args: [|ci|::CallSiteArg; 162];
+    mutable site_argument_offsets: [u32; 1101];
+    mutable site_arguments: [|constant_inputs|::CallSiteArg; 162];
     mutable static_slot_offsets: [u32; 1101];
     mutable static_slot_pool: [u32; 2];
     mutable selected: [u32; 1100];
-    mutable worklist: [|ci|::PendingSlot; 1100];
-    init_1100_const_csr(@mutable site_arg_offsets[..], @mutable site_args[..], @mutable static_slot_offsets[..], 0u64);
-    site_arg_offsets[1098u64] = 0u32;
-    site_arg_offsets[1099u64] = 81u32;
-    site_arg_offsets[1100u64] = 162u32;
-    site_args[80u64] = |ci|::CallSiteArg { is_slot: true, source_slot: 70u32, type_matches: true };
-    site_args[151u64] = |ci|::CallSiteArg { is_slot: true, source_slot: 80u32, type_matches: true };
+    mutable worklist: [|constant_inputs|::PendingSlot; 1100];
+    init_1100_const_csr(@mutable site_argument_offsets[..], @mutable site_arguments[..], @mutable static_slot_offsets[..], 0u64);
+    site_argument_offsets[1098u64] = 0u32;
+    site_argument_offsets[1099u64] = 81u32;
+    site_argument_offsets[1100u64] = 162u32;
+    site_arguments[80u64] = |constant_inputs|::CallSiteArg { is_slot: true, source_slot: 70u32, type_matches: true };
+    site_arguments[151u64] = |constant_inputs|::CallSiteArg { is_slot: true, source_slot: 80u32, type_matches: true };
     static_slot_offsets[1099u64] = 1u32;
     static_slot_offsets[1100u64] = 2u32;
     static_slot_pool[0u64] = 70u32;
     static_slot_pool[1u64] = 80u32;
 
     let cyc_start: u64 = components[cyc_comp].member_start as u64;
-    let cyc_len: u64 = components[cyc_comp].member_len as u64;
-    require_true(cyc_start <= 1100u64 && cyc_len == 2u64 && cyc_start + cyc_len <= members.length);
+    let cycle_length: u64 = components[cyc_comp].member_len as u64;
+    require_true(cyc_start <= 1100u64 && cycle_length == 2u64 && cyc_start + cycle_length <= members.length);
     let const_ok: bool8 = |comp_ep|::components_verify_cycle_invariant_const_csr(
         1100u64,
         1100u64,
         1098u64,
         70u32,
         cyc_start,
-        cyc_len,
+        cycle_length,
         @members[..],
         @machine_components[..],
         @caller_offsets[..],
         @callers[..],
-        @site_arg_offsets[..],
-        @site_args[..],
+        @site_argument_offsets[..],
+        @site_arguments[..],
         @static_slot_offsets[..],
         @static_slot_pool[..],
         @mutable selected[..],
@@ -684,7 +738,7 @@ public machine test_components_1100_nodes_unbounded_scc_rank_and_const()
 
     // Negative twin: build_reverse_csr fails closed on out-of-bounds callee in 1,100-node graph.
     call_callees[1099u64] = 1100u32;
-    let bad_rev: bool8 = |gr|::build_reverse_csr(
+    let bad_rev: bool8 = |graph|::build_reverse_csr(
         1100u64,
         1100u64,
         @call_offsets[..],
@@ -720,7 +774,7 @@ public machine test_components_1100_nodes_unbounded_scc_rank_and_const()
 
     machine init_1100_const_csr(
         site_offs: @mutable [u32],
-        s_args: @mutable [|ci|::CallSiteArg],
+        s_args: @mutable [|constant_inputs|::CallSiteArg],
         stat_offs: @mutable [u32],
         index: u64
     )
@@ -737,7 +791,7 @@ public machine test_components_1100_nodes_unbounded_scc_rank_and_const()
                 stat_offs[index] = 0u32;
                 match index < 162u64 {
                     true -> {
-                        s_args[index] = |ci|::empty_call_site_arg();
+                        s_args[index] = |constant_inputs|::empty_call_site_arg();
                     },
                     false -> {}
                 };

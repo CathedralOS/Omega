@@ -158,8 +158,10 @@ impl PreparedConsecutiveTuples {
                         all_ok = false;
                         continue;
                     };
-                    let other_reg = tuple.registers[other_slot];
-                    if let Some(other_home) = homes.get(other_reg.0 as usize).copied().flatten() {
+                    let other_register = tuple.registers[other_slot];
+                    if let Some(other_home) =
+                        homes.get(other_register.0 as usize).copied().flatten()
+                    {
                         if other_home == target_view {
                             tuple_matched += 1;
                         } else {
@@ -227,8 +229,8 @@ impl PreparedConsecutiveTuples {
                     all_ok = false;
                     continue;
                 };
-                let other_reg = tuple.registers[other_slot];
-                if let Some(other_home) = homes.get(other_reg.0 as usize).copied().flatten() {
+                let other_register = tuple.registers[other_slot];
+                if let Some(other_home) = homes.get(other_register.0 as usize).copied().flatten() {
                     if other_home == target_view {
                         tuple_matched += 1;
                     } else {

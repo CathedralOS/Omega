@@ -425,7 +425,7 @@ mod tests {
             .push(super::super::empty_machine(machine_id));
         let mut tables = CheckTables::default();
         let mut sources = IdTable::default();
-        let err = match install(
+        let error = match install(
             &module,
             &[],
             &[],
@@ -440,11 +440,11 @@ mod tests {
             },
         ) {
             Ok(_) => panic!("missing machine tables must be refused"),
-            Err(err) => err,
+            Err(error) => error,
         };
-        assert_eq!(err.reason, RefusalReason::ForeignIdentity);
+        assert_eq!(error.reason, RefusalReason::ForeignIdentity);
         assert_eq!(
-            err.detail.as_ref(),
+            error.detail.as_ref(),
             "default restoration lost its check tables"
         );
     }

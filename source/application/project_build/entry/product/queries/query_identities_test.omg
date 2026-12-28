@@ -1,4 +1,4 @@
-use {system}/virtual_memory/virtual_memory.omg as os_vm;
+use {system}/virtual_memory/virtual_memory.omg;
 use {checked_program_to_psi}/production/root_bindings.omg as companion_names;
 use {lowered_program_names}/publication_facts.omg as published;
 use product/queries/query_identities.omg as identities;
@@ -6,12 +6,12 @@ use product/queries/query_answers.omg as answers;
 use {build_evaluation_host_product_queries}/description_contents.omg as contents;
 use {build_inputs}/package_construction.omg as bytes;
 use {checked_program_to_psi}/production/product_queries.omg as queries;
-use {compiler_foundation}/language-core/build_ops.omg as ops;
+use {compiler_foundation}/language-core/build_ops.omg as build_operations;
 use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
 use {compiler_foundation}/semantic-records/source/source_records.omg as records;
 use {source_admission}/custody.omg;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
-use {syntax_trees_text}/declarations.omg as decl;
+use {syntax_trees_text}/declarations.omg;
 use {syntax_trees_text}/names/identifiers.omg as ids;
 use {syntax_trees_text}/storage/owner.omg as retained;
 use {syntax_trees_text}/storage/relocation.omg as syntax;
@@ -24,13 +24,13 @@ public trait QueryIdentityTests {
     machine run(
         product: @mutable |symbols|::ResolvedSyntaxSideTable
     )
-        reaches |os_vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
         crashes? Trap;
 }
 
 machine create_tables(
 ) -> |trees|::SyntaxTreeTables
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     let outcome: |trees|::SyntaxTreeTables = match |trees|::syntax_tree_tables_create() {
@@ -44,7 +44,7 @@ machine create_tables(
 
 machine create_typed(
 ) -> |typing|::TypedSyntaxSideTable
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     let outcome: |typing|::TypedSyntaxSideTable = match |typing|::typed_syntax_side_table_create() {
@@ -105,7 +105,7 @@ public machine test_typed_data_answers_use_the_declaring_package_and_file(
     product: @mutable |symbols|::ResolvedSyntaxSideTable
 )
     satisfies QueryIdentityTests::run
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     let pool: @[u8] = "/p/tables.omgmachine build(b: @mutable BuildPlan) { _ = |reflect|::field(|t|::Services::allocate_pages); }public data Result { case Ok; } public data Services { allocate_pages: address; }";
@@ -126,13 +126,13 @@ public machine test_typed_data_answers_use_the_declaring_package_and_file(
         start: |syntax|::PageHandle { arena_index: 1, generation: 7 },
         count: 1
     };
-    mutable definition: |decl|::DataDefinition = |decl|::DataDefinition { is_public: true, name: name(44, 52), members: first, .. };
+    mutable definition: |declarations|::DataDefinition = |declarations|::DataDefinition { is_public: true, name: name(44, 52), members: first, .. };
     definition.members.start.arena_index = 2;
     tables.data_member_count = 2;
     |trees|::tables_data_members_set(
         @mutable tables,
         0,
-        |decl|::DataMember::Variant {
+        |declarations|::DataMember::Variant {
             name: name(26, 28),
             identity: |numbers|::OptU64 { .. },
             payload: |syntax|::PageHandleSpan { .. },
@@ -149,8 +149,8 @@ public machine test_typed_data_answers_use_the_declaring_package_and_file(
     |trees|::tables_data_members_set(
         @mutable tables,
         1,
-        |decl|::DataMember::Field {
-            value: |decl|::DataField { name: name(55, 69), type_reference: reference, .. }
+        |declarations|::DataMember::Field {
+            value: |declarations|::DataField { name: name(55, 69), type_reference: reference, .. }
         }
     );
 
@@ -192,7 +192,7 @@ public machine test_typed_data_answers_use_the_declaring_package_and_file(
             crash Trap;
         }
     };
-    query.operation = |ops|::BUILD_OP_FIELD_DESCRIPTION;
+    query.operation = |build_operations|::BUILD_OP_FIELD_DESCRIPTION;
     query.occurrence = 1;
     query.result_type = 77;
     query.selecting_machine = |published|::Origin { source_id: 3, span: |published|::Range { start: 8, end: 13 } };
@@ -273,7 +273,7 @@ public machine test_field_type_uses_the_imported_record_declaration(
     product: @mutable |symbols|::ResolvedSyntaxSideTable
 )
     satisfies QueryIdentityTests::run
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     let pool: @[u8] = "/p/packet.omguse types/header.omg as doc; public data Packet { header: |doc|::Header; }";
@@ -294,7 +294,7 @@ public machine test_field_type_uses_the_imported_record_declaration(
         start: |syntax|::PageHandle { arena_index: 1, generation: 7 },
         count: 1
     };
-    let definition: |decl|::DataDefinition = |decl|::DataDefinition { is_public: true, name: name(41, 47), members: first, .. };
+    let definition: |declarations|::DataDefinition = |declarations|::DataDefinition { is_public: true, name: name(41, 47), members: first, .. };
     |types|::tref_names_set(@mutable tables.type_references, 0, name(65, 71));
     tables.type_references.used = 1;
     let reference: |syntax|::PageHandle = |types|::insert(
@@ -308,8 +308,8 @@ public machine test_field_type_uses_the_imported_record_declaration(
     |trees|::tables_data_members_set(
         @mutable tables,
         0,
-        |decl|::DataMember::Field {
-            value: |decl|::DataField { name: name(50, 56), type_reference: reference, .. }
+        |declarations|::DataMember::Field {
+            value: |declarations|::DataField { name: name(50, 56), type_reference: reference, .. }
         }
     );
 
@@ -386,7 +386,7 @@ public machine test_case_field_uses_its_own_payload_and_typed_identity(
     product: @mutable |symbols|::ResolvedSyntaxSideTable
 )
     satisfies QueryIdentityTests::run
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     let pool: @[u8] = "/p/tables.omgpublic data Result { case Empty; case Ok(seed: address, value: address); }";
@@ -407,7 +407,7 @@ public machine test_case_field_uses_its_own_payload_and_typed_identity(
         start: |syntax|::PageHandle { arena_index: 1, generation: 7 },
         count: 1
     };
-    mutable definition: |decl|::DataDefinition = |decl|::DataDefinition { is_public: true, name: name(12, 18), members: first, .. };
+    mutable definition: |declarations|::DataDefinition = |declarations|::DataDefinition { is_public: true, name: name(12, 18), members: first, .. };
     definition.members.count = 2;
     mutable payload: |syntax|::PageHandleSpan = definition.members;
     payload.start.arena_index = 2;
@@ -415,7 +415,7 @@ public machine test_case_field_uses_its_own_payload_and_typed_identity(
     |trees|::tables_data_members_set(
         @mutable tables,
         0,
-        |decl|::DataMember::Variant {
+        |declarations|::DataMember::Variant {
             name: name(26, 31),
             identity: |numbers|::OptU64 { .. },
             payload: |syntax|::PageHandleSpan { .. },
@@ -425,7 +425,7 @@ public machine test_case_field_uses_its_own_payload_and_typed_identity(
     |trees|::tables_data_members_set(
         @mutable tables,
         1,
-        |decl|::DataMember::Variant {
+        |declarations|::DataMember::Variant {
             name: name(38, 40),
             identity: |numbers|::OptU64 { .. },
             payload: payload,
@@ -440,8 +440,8 @@ public machine test_case_field_uses_its_own_payload_and_typed_identity(
         |types|::TypeReferenceNode::Named { name: |types|::StaticName { path: first,.. } }
     );
     tables.payload_field_count = 3;
-    |trees|::tables_payload_fields_set(@mutable tables, 1, |decl|::DataField { name: name(41, 45), type_reference: reference,.. });
-    |trees|::tables_payload_fields_set(@mutable tables, 2, |decl|::DataField { name: name(56, 61), type_reference: reference,.. });
+    |trees|::tables_payload_fields_set(@mutable tables, 1, |declarations|::DataField { name: name(41, 45), type_reference: reference,.. });
+    |trees|::tables_payload_fields_set(@mutable tables, 2, |declarations|::DataField { name: name(56, 61), type_reference: reference,.. });
     let owner: u32 = insert(product, "Result", |symbols|::ROOT_SYMBOL, |symbols|::KIND_DATA, 0, 12);
     let variant: u32 = insert(product, "Ok", owner, |symbols|::KIND_VARIANT, 1, 38);
     let field: u32 = insert(product, "value", variant, |symbols|::KIND_FIELD, 2, 56);
@@ -497,7 +497,7 @@ public machine test_case_field_uses_its_own_payload_and_typed_identity(
     |trees|::tables_data_members_set(
         @mutable tables,
         1,
-        |decl|::DataMember::Variant {
+        |declarations|::DataMember::Variant {
             name: name(38, 40),
             identity: |numbers|::OptU64 { .. },
             payload: payload,

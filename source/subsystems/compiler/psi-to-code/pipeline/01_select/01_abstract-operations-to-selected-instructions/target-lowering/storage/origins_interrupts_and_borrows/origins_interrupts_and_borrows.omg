@@ -89,54 +89,54 @@ public data UniqueDeclLookup [copy] {
 }
 
 machine find_unique_decl_loop(
-    decls: @[BoundaryDeclRow],
+    declarations: @[BoundaryDeclRow],
     id: u64,
     index: u64,
-    matched_idx: u64,
+    matched_index: u64,
     found_one: bool8
 ) -> UniqueDeclLookup
-    requires index <= decls.length
-    terminates by decls.length - index
+    requires index <= declarations.length
+    terminates by declarations.length - index
 {
-    let outcome: UniqueDeclLookup = match index < decls.length {
-        false -> UniqueDeclLookup { found_unique: found_one, idx: matched_idx },
+    let outcome: UniqueDeclLookup = match index < declarations.length {
+        false -> UniqueDeclLookup { found_unique: found_one, idx: matched_index },
         true ->
-            match decls[index].boundary_id == id {
+            match declarations[index].boundary_id == id {
                 true ->
                     match found_one {
-                        false -> find_unique_decl_loop(decls, id, index + 1u64, index, true),
+                        false -> find_unique_decl_loop(declarations, id, index + 1u64, index, true),
                         true -> UniqueDeclLookup { found_unique: false, idx: 0u64 }
                     },
-                _ -> find_unique_decl_loop(decls, id, index + 1u64, matched_idx, found_one)
+                _ -> find_unique_decl_loop(declarations, id, index + 1u64, matched_index, found_one)
             }
     };
     outcome
 }
 
 machine validate_float_ops_loop(
-    ops: @[FloatOpRow],
-    decls: @[BoundaryDeclRow],
+    operations: @[FloatOpRow],
+    declarations: @[BoundaryDeclRow],
     index: u64
 ) -> u8
-    requires index <= ops.length
-    terminates by ops.length - index
+    requires index <= operations.length
+    terminates by operations.length - index
 {
-    let outcome: u8 = match index < ops.length {
+    let outcome: u8 = match index < operations.length {
         false -> ERR_OK,
         true -> {
-            let operation: FloatOpRow = ops[index];
-            let lk: UniqueDeclLookup = find_unique_decl_loop(decls, operation.boundary_id, 0u64, 0u64, false);
-            match !lk.found_unique || lk.idx >= decls.length {
+            let operation: FloatOpRow = operations[index];
+            let lk: UniqueDeclLookup = find_unique_decl_loop(declarations, operation.boundary_id, 0u64, 0u64, false);
+            match !lk.found_unique || lk.idx >= declarations.length {
                 true -> ERR_CUSTODY,
                 _ -> {
-                    let declaration: BoundaryDeclRow = decls[lk.idx];
+                    let declaration: BoundaryDeclRow = declarations[lk.idx];
                     match declaration.is_qualified_scalar {
                         true ->
                             match operation.realization_op == declaration.expected_exec_op && operation.execution_op == declaration.expected_exec_op {
-                                true -> validate_float_ops_loop(ops, decls, index + 1u64),
+                                true -> validate_float_ops_loop(operations, declarations, index + 1u64),
                                 _ -> ERR_CUSTODY
                             },
-                        _ -> validate_float_ops_loop(ops, decls, index + 1u64)
+                        _ -> validate_float_ops_loop(operations, declarations, index + 1u64)
                     }
                 }
             }
@@ -146,21 +146,21 @@ machine validate_float_ops_loop(
 }
 
 machine decls_nondecreasing_loop(
-    decls: @[BoundaryDeclRow],
+    declarations: @[BoundaryDeclRow],
     index: u64
 ) -> bool8
-    requires index <= decls.length
-    terminates by decls.length - index
+    requires index <= declarations.length
+    terminates by declarations.length - index
 {
-    let outcome: bool8 = match index < decls.length {
+    let outcome: bool8 = match index < declarations.length {
         false -> true,
         true ->
             match index == 0u64 {
-                true -> decls_nondecreasing_loop(decls, index + 1u64),
+                true -> decls_nondecreasing_loop(declarations, index + 1u64),
                 false ->
-                    match decls[index].boundary_id < decls[index - 1u64].boundary_id {
+                    match declarations[index].boundary_id < declarations[index - 1u64].boundary_id {
                         true -> false,
-                        false -> decls_nondecreasing_loop(decls, index + 1u64)
+                        false -> decls_nondecreasing_loop(declarations, index + 1u64)
                     }
             }
     };
@@ -168,25 +168,25 @@ machine decls_nondecreasing_loop(
 }
 
 machine bsearch_decl_lower_bound(
-    decls: @[BoundaryDeclRow],
+    declarations: @[BoundaryDeclRow],
     id: u64,
-    lo: u64,
+    lower_bound: u64,
     byte_length: u64
 ) -> u64
-    requires lo <= decls.length && byte_length <= decls.length - lo
+    requires lower_bound <= declarations.length && byte_length <= declarations.length - lower_bound
     terminates by byte_length
 {
     let outcome: u64 = match byte_length == 0u64 {
-        true -> lo,
+        true -> lower_bound,
         false -> {
             let half: u64 = byte_length / 2u64;
-            match half < byte_length && half <= decls.length - lo {
-                false -> lo,
+            match half < byte_length && half <= declarations.length - lower_bound {
+                false -> lower_bound,
                 true -> {
-                    let mid: u64 = lo + half;
-                    match decls[mid].boundary_id < id {
-                        true -> bsearch_decl_lower_bound(decls, id, mid + 1u64, byte_length - half - 1u64),
-                        false -> bsearch_decl_lower_bound(decls, id, lo, half)
+                    let midpoint: u64 = lower_bound + half;
+                    match declarations[midpoint].boundary_id < id {
+                        true -> bsearch_decl_lower_bound(declarations, id, midpoint + 1u64, byte_length - half - 1u64),
+                        false -> bsearch_decl_lower_bound(declarations, id, lower_bound, half)
                     }
                 }
             }
@@ -196,18 +196,18 @@ machine bsearch_decl_lower_bound(
 }
 
 machine bsearch_unique_decl(
-    decls: @[BoundaryDeclRow],
+    declarations: @[BoundaryDeclRow],
     id: u64
 ) -> UniqueDeclLookup {
-    let position: u64 = bsearch_decl_lower_bound(decls, id, 0u64, decls.length);
-    let outcome: UniqueDeclLookup = match position < decls.length {
+    let position: u64 = bsearch_decl_lower_bound(declarations, id, 0u64, declarations.length);
+    let outcome: UniqueDeclLookup = match position < declarations.length {
         false -> UniqueDeclLookup { found_unique: false, idx: 0u64 },
         true ->
-            match decls[position].boundary_id == id {
+            match declarations[position].boundary_id == id {
                 false -> UniqueDeclLookup { found_unique: false, idx: 0u64 },
                 true -> {
-                    let has_dup: bool8 = match position < decls.length - 1u64 {
-                        true -> decls[position + 1u64].boundary_id == id,
+                    let has_dup: bool8 = match position < declarations.length - 1u64 {
+                        true -> declarations[position + 1u64].boundary_id == id,
                         false -> false
                     };
                     match has_dup {
@@ -221,29 +221,29 @@ machine bsearch_unique_decl(
 }
 
 machine validate_float_ops_presorted_loop(
-    ops: @[FloatOpRow],
-    decls: @[BoundaryDeclRow],
+    operations: @[FloatOpRow],
+    declarations: @[BoundaryDeclRow],
     index: u64
 ) -> u8
-    requires index <= ops.length
-    terminates by ops.length - index
+    requires index <= operations.length
+    terminates by operations.length - index
 {
-    let outcome: u8 = match index < ops.length {
+    let outcome: u8 = match index < operations.length {
         false -> ERR_OK,
         true -> {
-            let operation: FloatOpRow = ops[index];
-            let lk: UniqueDeclLookup = bsearch_unique_decl(decls, operation.boundary_id);
-            match !lk.found_unique || lk.idx >= decls.length {
+            let operation: FloatOpRow = operations[index];
+            let lk: UniqueDeclLookup = bsearch_unique_decl(declarations, operation.boundary_id);
+            match !lk.found_unique || lk.idx >= declarations.length {
                 true -> ERR_CUSTODY,
                 _ -> {
-                    let declaration: BoundaryDeclRow = decls[lk.idx];
+                    let declaration: BoundaryDeclRow = declarations[lk.idx];
                     match declaration.is_qualified_scalar {
                         true ->
                             match operation.realization_op == declaration.expected_exec_op && operation.execution_op == declaration.expected_exec_op {
-                                true -> validate_float_ops_presorted_loop(ops, decls, index + 1u64),
+                                true -> validate_float_ops_presorted_loop(operations, declarations, index + 1u64),
                                 _ -> ERR_CUSTODY
                             },
-                        _ -> validate_float_ops_presorted_loop(ops, decls, index + 1u64)
+                        _ -> validate_float_ops_presorted_loop(operations, declarations, index + 1u64)
                     }
                 }
             }
@@ -362,24 +362,24 @@ machine find_unique_scope_loop(
     scopes: @[AdmittedScopeRow],
     remaining: u64,
     machine: u64,
-    op_entry: u64,
-    matched_idx: u64,
+    operation_entry: u64,
+    matched_index: u64,
     found_one: bool8
 ) -> UniqueDeclLookup
     requires remaining <= scopes.length
     terminates by remaining
 {
     let outcome: UniqueDeclLookup = match remaining == 0u64 {
-        true -> UniqueDeclLookup { found_unique: found_one, idx: matched_idx },
+        true -> UniqueDeclLookup { found_unique: found_one, idx: matched_index },
         false -> {
             let index: u64 = remaining - 1u64;
-            match scopes[index].machine == machine && scopes[index].operation == op_entry {
+            match scopes[index].machine == machine && scopes[index].operation == operation_entry {
                 true ->
                     match found_one {
-                        false -> find_unique_scope_loop(scopes, index, machine, op_entry, index, true),
+                        false -> find_unique_scope_loop(scopes, index, machine, operation_entry, index, true),
                         true -> UniqueDeclLookup { found_unique: false, idx: 0u64 }
                     },
-                _ -> find_unique_scope_loop(scopes, index, machine, op_entry, matched_idx, found_one)
+                _ -> find_unique_scope_loop(scopes, index, machine, operation_entry, matched_index, found_one)
             }
         }
     };
@@ -387,22 +387,22 @@ machine find_unique_scope_loop(
 }
 
 machine authorize_interrupt_ops_loop(
-    ops: @[InterruptOpRow],
+    operations: @[InterruptOpRow],
     scopes: @[AdmittedScopeRow],
     index: u64
 ) -> u8
-    requires index <= ops.length
-    terminates by ops.length - index
+    requires index <= operations.length
+    terminates by operations.length - index
 {
-    let outcome: u8 = match index < ops.length {
+    let outcome: u8 = match index < operations.length {
         false -> ERR_OK,
         true -> {
-            let row: InterruptOpRow = ops[index];
+            let row: InterruptOpRow = operations[index];
             match row.op_kind {
-                0u8 -> authorize_interrupt_ops_loop(ops, scopes, index + 1u64),
+                0u8 -> authorize_interrupt_ops_loop(operations, scopes, index + 1u64),
                 1u8 ->
                     match row.helper_valid {
-                        true -> authorize_interrupt_ops_loop(ops, scopes, index + 1u64),
+                        true -> authorize_interrupt_ops_loop(operations, scopes, index + 1u64),
                         _ -> ERR_INTERRUPT_HELPER_INVALID
                     },
                 2u8 -> {
@@ -413,7 +413,7 @@ machine authorize_interrupt_ops_loop(
                             let state: AdmittedScopeRow = scopes[lk.idx];
                             match (state.boundary_id == row.boundary_id && row.args_match_scope && row.call0_role == ROLE_VALIDATE && row.call0_callee == state.validator_callee
                                     && row.call1_role == ROLE_WORK && row.call1_callee == state.work_callee && row.decl_is_install) {
-                                true -> authorize_interrupt_ops_loop(ops, scopes, index + 1u64),
+                                true -> authorize_interrupt_ops_loop(operations, scopes, index + 1u64),
                                 _ -> ERR_INTERRUPT_ROLES_MISMATCH
                             }
                         }
@@ -456,24 +456,24 @@ machine scopes_nondecreasing_loop(
 machine bsearch_scope_lower_bound(
     scopes: @[AdmittedScopeRow],
     machine_id: u64,
-    op_id: u64,
-    lo: u64,
+    operation_id: u64,
+    lower_bound: u64,
     byte_length: u64
 ) -> u64
-    requires lo <= scopes.length && byte_length <= scopes.length - lo
+    requires lower_bound <= scopes.length && byte_length <= scopes.length - lower_bound
     terminates by byte_length
 {
     let outcome: u64 = match byte_length == 0u64 {
-        true -> lo,
+        true -> lower_bound,
         false -> {
             let half: u64 = byte_length / 2u64;
-            match half < byte_length && half <= scopes.length - lo {
-                false -> lo,
+            match half < byte_length && half <= scopes.length - lower_bound {
+                false -> lower_bound,
                 true -> {
-                    let mid: u64 = lo + half;
-                    match scope_key_lt(scopes[mid].machine, scopes[mid].operation, machine_id, op_id) {
-                        true -> bsearch_scope_lower_bound(scopes, machine_id, op_id, mid + 1u64, byte_length - half - 1u64),
-                        false -> bsearch_scope_lower_bound(scopes, machine_id, op_id, lo, half)
+                    let midpoint: u64 = lower_bound + half;
+                    match scope_key_lt(scopes[midpoint].machine, scopes[midpoint].operation, machine_id, operation_id) {
+                        true -> bsearch_scope_lower_bound(scopes, machine_id, operation_id, midpoint + 1u64, byte_length - half - 1u64),
+                        false -> bsearch_scope_lower_bound(scopes, machine_id, operation_id, lower_bound, half)
                     }
                 }
             }
@@ -485,17 +485,17 @@ machine bsearch_scope_lower_bound(
 machine bsearch_unique_scope(
     scopes: @[AdmittedScopeRow],
     machine_id: u64,
-    op_id: u64
+    operation_id: u64
 ) -> UniqueDeclLookup {
-    let position: u64 = bsearch_scope_lower_bound(scopes, machine_id, op_id, 0u64, scopes.length);
+    let position: u64 = bsearch_scope_lower_bound(scopes, machine_id, operation_id, 0u64, scopes.length);
     let outcome: UniqueDeclLookup = match position < scopes.length {
         false -> UniqueDeclLookup { found_unique: false, idx: 0u64 },
         true ->
-            match scopes[position].machine == machine_id && scopes[position].operation == op_id {
+            match scopes[position].machine == machine_id && scopes[position].operation == operation_id {
                 false -> UniqueDeclLookup { found_unique: false, idx: 0u64 },
                 true -> {
                     let has_dup: bool8 = match position < scopes.length - 1u64 {
-                        true -> scopes[position + 1u64].machine == machine_id && scopes[position + 1u64].operation == op_id,
+                        true -> scopes[position + 1u64].machine == machine_id && scopes[position + 1u64].operation == operation_id,
                         false -> false
                     };
                     match has_dup {
@@ -509,22 +509,22 @@ machine bsearch_unique_scope(
 }
 
 machine authorize_interrupt_ops_presorted_loop(
-    ops: @[InterruptOpRow],
+    operations: @[InterruptOpRow],
     scopes: @[AdmittedScopeRow],
     index: u64
 ) -> u8
-    requires index <= ops.length
-    terminates by ops.length - index
+    requires index <= operations.length
+    terminates by operations.length - index
 {
-    let outcome: u8 = match index < ops.length {
+    let outcome: u8 = match index < operations.length {
         false -> ERR_OK,
         true -> {
-            let row: InterruptOpRow = ops[index];
+            let row: InterruptOpRow = operations[index];
             match row.op_kind {
-                0u8 -> authorize_interrupt_ops_presorted_loop(ops, scopes, index + 1u64),
+                0u8 -> authorize_interrupt_ops_presorted_loop(operations, scopes, index + 1u64),
                 1u8 ->
                     match row.helper_valid {
-                        true -> authorize_interrupt_ops_presorted_loop(ops, scopes, index + 1u64),
+                        true -> authorize_interrupt_ops_presorted_loop(operations, scopes, index + 1u64),
                         _ -> ERR_INTERRUPT_HELPER_INVALID
                     },
                 2u8 -> {
@@ -535,7 +535,7 @@ machine authorize_interrupt_ops_presorted_loop(
                             let state: AdmittedScopeRow = scopes[lk.idx];
                             match (state.boundary_id == row.boundary_id && row.args_match_scope && row.call0_role == ROLE_VALIDATE && row.call0_callee == state.validator_callee
                                     && row.call1_role == ROLE_WORK && row.call1_callee == state.work_callee && row.decl_is_install) {
-                                true -> authorize_interrupt_ops_presorted_loop(ops, scopes, index + 1u64),
+                                true -> authorize_interrupt_ops_presorted_loop(operations, scopes, index + 1u64),
                                 _ -> ERR_INTERRUPT_ROLES_MISMATCH
                             }
                         }

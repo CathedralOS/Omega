@@ -1,4 +1,4 @@
-use code_and_entry_layout.omg as cel;
+use code_and_entry_layout.omg;
 
 public trait CodeAndEntryLayoutTests {
     machine run()
@@ -14,11 +14,11 @@ public machine run_code_and_entry_layout_test<const Test: CodeAndEntryLayoutTest
 }
 
 machine assert_true(
-    cond: bool8
+    condition: bool8
 )
     crashes? Trap
 {
-    transition cond {
+    transition condition {
         true -> {},
         false -> {
             crash Trap;
@@ -31,67 +31,73 @@ public machine test_canonical_regions_and_fragment_spans()
     crashes? Trap
 {
     // Mirrors attributed_spans_preserve_gaps_and_allow_shared_overlap
-    mutable regions: [|cel|::NativeCodeRegion; 4] = [
-        |cel|::NativeCodeRegion { section_offset: 40u64, length: 3u64 },
-        |cel|::NativeCodeRegion { section_offset: 10u64, length: 2u64 },
-        |cel|::NativeCodeRegion { section_offset: 12u64, length: 4u64 },
-        |cel|::NativeCodeRegion { section_offset: 11u64, length: 3u64 }
+    mutable regions: [|code_and_entry_layout|::NativeCodeRegion; 4] = [
+        |code_and_entry_layout|::NativeCodeRegion { section_offset: 40u64, length: 3u64 },
+        |code_and_entry_layout|::NativeCodeRegion { section_offset: 10u64, length: 2u64 },
+        |code_and_entry_layout|::NativeCodeRegion { section_offset: 12u64, length: 4u64 },
+        |code_and_entry_layout|::NativeCodeRegion { section_offset: 11u64, length: 3u64 }
     ];
-    let outcome: |cel|::CanonicalRegionsResult = |cel|::canonical_regions(@mutable regions[..], 4u64);
+    let outcome: |code_and_entry_layout|::CanonicalRegionsResult = |code_and_entry_layout|::canonical_regions(@mutable regions[..], 4u64);
     assert_true(outcome.ok && outcome.count == 2u64);
     assert_true(regions[0u64].section_offset == 10u64 && regions[0u64].length == 6u64);
     assert_true(regions[1u64].section_offset == 40u64 && regions[1u64].length == 3u64);
-    assert_true(|cel|::has_entry_instruction(@regions[..], outcome.count, 10u64));
-    assert_true(!|cel|::has_entry_instruction(@regions[..], outcome.count, 16u64));
+    assert_true(|code_and_entry_layout|::has_entry_instruction(@regions[..], outcome.count, 10u64));
+    assert_true(!|code_and_entry_layout|::has_entry_instruction(@regions[..], outcome.count, 16u64));
 
     // Mirrors frame_instructions_join_final_rows_without_filling_unattributed_bytes
-    let spans: [|cel|::AttributedSpan; 6] = [
-        |cel|::AttributedSpan {
+    let spans: [|code_and_entry_layout|::AttributedSpan; 6] = [
+        |code_and_entry_layout|::AttributedSpan {
             function_offset: 2u64,
             section_offset: 102u64,
             byte_count: 3u64
         },
-        |cel|::AttributedSpan {
+        |code_and_entry_layout|::AttributedSpan {
             function_offset: 7u64,
             section_offset: 107u64,
             byte_count: 1u64
         },
-        |cel|::AttributedSpan {
+        |code_and_entry_layout|::AttributedSpan {
             function_offset: 20u64,
             section_offset: 120u64,
             byte_count: 2u64
         },
-        |cel|::AttributedSpan {
+        |code_and_entry_layout|::AttributedSpan {
             function_offset: 0u64,
             section_offset: 100u64,
             byte_count: 2u64
         },
-        |cel|::AttributedSpan {
+        |code_and_entry_layout|::AttributedSpan {
             function_offset: 5u64,
             section_offset: 105u64,
             byte_count: 2u64
         },
-        |cel|::AttributedSpan {
+        |code_and_entry_layout|::AttributedSpan {
             function_offset: 18u64,
             section_offset: 118u64,
             byte_count: 2u64
         }
     ];
-    mutable collected: [|cel|::NativeCodeRegion; 8];
-    let third: |cel|::CanonicalRegionsResult = |cel|::validate_and_collect_fragment_spans(100u64, 22u64, 122u64, @spans[..], @mutable collected[..]);
+    mutable collected: [|code_and_entry_layout|::NativeCodeRegion; 8];
+    let third: |code_and_entry_layout|::CanonicalRegionsResult = |code_and_entry_layout|::validate_and_collect_fragment_spans(
+        100u64,
+        22u64,
+        122u64,
+        @spans[..],
+        @mutable collected[..]
+    );
     assert_true(third.ok && third.count == 6u64);
-    let canon: |cel|::CanonicalRegionsResult = |cel|::canonical_regions(@mutable collected[..], third.count);
+    let canon: |code_and_entry_layout|::CanonicalRegionsResult = |code_and_entry_layout|::canonical_regions(@mutable collected[..], third.count);
     assert_true(canon.ok && canon.count == 2u64);
     assert_true(collected[0u64].section_offset == 100u64 && collected[0u64].length == 8u64);
     assert_true(collected[1u64].section_offset == 118u64 && collected[1u64].length == 4u64);
 
     // Coordinate mismatch rejects.
-    let bad_span: [|cel|::AttributedSpan; 1] = [|cel|::AttributedSpan { function_offset: 2u64, section_offset: 103u64, byte_count: 3u64 }];
-    assert_true(!|cel|::validate_and_collect_fragment_spans(100u64, 22u64, 122u64, @bad_span[..], @mutable collected[..]).ok);
+    let bad_span: [|code_and_entry_layout|::AttributedSpan; 1] = [|code_and_entry_layout|::AttributedSpan { function_offset: 2u64, section_offset: 103u64, byte_count: 3u64 }];
+    assert_true(!|code_and_entry_layout|::validate_and_collect_fragment_spans(100u64, 22u64, 122u64, @bad_span[..], @mutable collected[..]).ok);
 
     // Overflowing span rejects.
-    mutable overflow: [|cel|::NativeCodeRegion; 1] = [|cel|::NativeCodeRegion { section_offset: |cel|::MAX_U64, length: 1u64 }];
-    assert_true(!|cel|::canonical_regions(@mutable overflow[..], 1u64).ok);
+    mutable overflow: [|code_and_entry_layout|::NativeCodeRegion; 1] = [|code_and_entry_layout|::NativeCodeRegion { section_offset: |code_and_entry_layout|::MAX_U64, length: 1u64 }];
+    assert_true(!|code_and_entry_layout|::canonical_regions(@mutable overflow[..], 1u64).ok);
 }
 
 public machine test_entry_fixups_and_unresolved_call_fields()
@@ -102,51 +108,59 @@ public machine test_entry_fixups_and_unresolved_call_fields()
     let arm_bytes: [u8; 12] = [
         0x09u8, 0x00u8, 0x00u8, 0x90u8, 0x29u8, 0x01u8, 0x00u8, 0x91u8, 0x00u8, 0x00u8, 0x00u8, 0x94u8
     ];
-    let arm_fixups: [|cel|::HostedFixup; 3] = [
-        |cel|::HostedFixup {
+    let arm_fixups: [|code_and_entry_layout|::HostedFixup; 3] = [
+        |code_and_entry_layout|::HostedFixup {
             offset: 0u64,
-            kind: |cel|::FIXUP_AARCH64_PAGE21,
+            kind: |code_and_entry_layout|::FIXUP_AARCH64_PAGE21,
             is_import: false,
             import_index: 0u64
         },
-        |cel|::HostedFixup {
+        |code_and_entry_layout|::HostedFixup {
             offset: 4u64,
-            kind: |cel|::FIXUP_AARCH64_PAGEOFF12,
+            kind: |code_and_entry_layout|::FIXUP_AARCH64_PAGEOFF12,
             is_import: false,
             import_index: 0u64
         },
-        |cel|::HostedFixup {
+        |code_and_entry_layout|::HostedFixup {
             offset: 8u64,
-            kind: |cel|::FIXUP_AARCH64_BRANCH26,
+            kind: |code_and_entry_layout|::FIXUP_AARCH64_BRANCH26,
             is_import: true,
             import_index: 0u64
         }
     ];
-    assert_true(|cel|::validate_hosted_entry_fixups(|cel|::ARCH_AARCH64, @arm_bytes[..], @arm_fixups[..], 1u64));
-    assert_true(!|cel|::validate_hosted_entry_fixups(|cel|::ARCH_AARCH64, @arm_bytes[..], @arm_fixups[..], 0u64));
+    assert_true(|code_and_entry_layout|::validate_hosted_entry_fixups(|code_and_entry_layout|::ARCH_AARCH64, @arm_bytes[..], @arm_fixups[..], 1u64));
+    assert_true(!|code_and_entry_layout|::validate_hosted_entry_fixups(|code_and_entry_layout|::ARCH_AARCH64, @arm_bytes[..], @arm_fixups[..], 0u64));
 
     // Physical switch fixups
     let sw_bytes: [u8; 12] = [
         0x48u8, 0x89u8, 0x25u8, 0u8, 0u8, 0u8, 0u8, 0xe8u8, 0u8, 0u8, 0u8, 0u8
     ];
     let sw_offs: [u64; 2] = [3u64, 8u64];
-    assert_true(|cel|::validate_physical_switch_fixups(@sw_bytes[..], @sw_offs[..]));
+    assert_true(|code_and_entry_layout|::validate_physical_switch_fixups(@sw_bytes[..], @sw_offs[..]));
     let sw_overlap: [u64; 2] = [3u64, 5u64];
-    assert_true(!|cel|::validate_physical_switch_fixups(@sw_bytes[..], @sw_overlap[..]));
+    assert_true(!|code_and_entry_layout|::validate_physical_switch_fixups(@sw_bytes[..], @sw_overlap[..]));
 
     // Mirrors closed_call_fields_check_offsets_alignment_and_unresolved_operands
     let x86_code: [u8; 7] = [0x90u8, 0xe8u8, 0u8, 0u8, 0u8, 0u8, 0xc3u8];
-    let x86_ok: |cel|::AdapterCallFieldResult = |cel|::unresolved_call_field(|cel|::ARCH_X86_64, @x86_code[..], 2u64);
-    assert_true(x86_ok.ok && x86_ok.kind == |cel|::ADAPTER_CALL_X86_REL32 && x86_ok.offset == 2u64);
-    assert_true(!|cel|::unresolved_call_field(|cel|::ARCH_X86_64, @x86_code[..], 0u64).ok);
-    assert_true(!|cel|::unresolved_call_field(|cel|::ARCH_X86_64, @x86_code[..], 1u64).ok);
-    assert_true(!|cel|::unresolved_call_field(|cel|::ARCH_X86_64, @x86_code[..], 3u64).ok);
+    let x86_ok: |code_and_entry_layout|::AdapterCallFieldResult = |code_and_entry_layout|::unresolved_call_field(
+        |code_and_entry_layout|::ARCH_X86_64,
+        @x86_code[..],
+        2u64
+    );
+    assert_true(x86_ok.ok && x86_ok.kind == |code_and_entry_layout|::ADAPTER_CALL_X86_REL32 && x86_ok.offset == 2u64);
+    assert_true(!|code_and_entry_layout|::unresolved_call_field(|code_and_entry_layout|::ARCH_X86_64, @x86_code[..], 0u64).ok);
+    assert_true(!|code_and_entry_layout|::unresolved_call_field(|code_and_entry_layout|::ARCH_X86_64, @x86_code[..], 1u64).ok);
+    assert_true(!|code_and_entry_layout|::unresolved_call_field(|code_and_entry_layout|::ARCH_X86_64, @x86_code[..], 3u64).ok);
 
     let arm_code: [u8; 8] = [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0x94u8];
-    let arm_ok: |cel|::AdapterCallFieldResult = |cel|::unresolved_call_field(|cel|::ARCH_AARCH64, @arm_code[..], 4u64);
-    assert_true(arm_ok.ok && arm_ok.kind == |cel|::ADAPTER_CALL_AARCH64_BRANCH26 && arm_ok.offset == 4u64);
-    assert_true(!|cel|::unresolved_call_field(|cel|::ARCH_AARCH64, @arm_code[..], 3u64).ok);
-    assert_true(!|cel|::unresolved_call_field(|cel|::ARCH_WASM32, @arm_code[..], 4u64).ok);
+    let arm_ok: |code_and_entry_layout|::AdapterCallFieldResult = |code_and_entry_layout|::unresolved_call_field(
+        |code_and_entry_layout|::ARCH_AARCH64,
+        @arm_code[..],
+        4u64
+    );
+    assert_true(arm_ok.ok && arm_ok.kind == |code_and_entry_layout|::ADAPTER_CALL_AARCH64_BRANCH26 && arm_ok.offset == 4u64);
+    assert_true(!|code_and_entry_layout|::unresolved_call_field(|code_and_entry_layout|::ARCH_AARCH64, @arm_code[..], 3u64).ok);
+    assert_true(!|code_and_entry_layout|::unresolved_call_field(|code_and_entry_layout|::ARCH_WASM32, @arm_code[..], 4u64).ok);
 }
 
 public machine test_loop_header_detection_identity_and_sparse()
@@ -154,19 +168,19 @@ public machine test_loop_header_detection_identity_and_sparse()
     crashes? Trap
 {
     // Verify O(log N) binary-search has_entry_instruction across multiple disjoint sorted regions.
-    let disjoint: [|cel|::NativeCodeRegion; 3] = [
-        |cel|::NativeCodeRegion { section_offset: 16u64, length: 12u64 },
-        |cel|::NativeCodeRegion { section_offset: 40u64, length: 8u64 },
-        |cel|::NativeCodeRegion { section_offset: 64u64, length: 4u64 }
+    let disjoint: [|code_and_entry_layout|::NativeCodeRegion; 3] = [
+        |code_and_entry_layout|::NativeCodeRegion { section_offset: 16u64, length: 12u64 },
+        |code_and_entry_layout|::NativeCodeRegion { section_offset: 40u64, length: 8u64 },
+        |code_and_entry_layout|::NativeCodeRegion { section_offset: 64u64, length: 4u64 }
     ];
-    assert_true(!|cel|::has_entry_instruction(@disjoint[..], 3u64, 15u64));
-    assert_true(|cel|::has_entry_instruction(@disjoint[..], 3u64, 16u64));
-    assert_true(|cel|::has_entry_instruction(@disjoint[..], 3u64, 27u64));
-    assert_true(!|cel|::has_entry_instruction(@disjoint[..], 3u64, 28u64));
-    assert_true(!|cel|::has_entry_instruction(@disjoint[..], 3u64, 39u64));
-    assert_true(|cel|::has_entry_instruction(@disjoint[..], 3u64, 40u64));
-    assert_true(|cel|::has_entry_instruction(@disjoint[..], 3u64, 67u64));
-    assert_true(!|cel|::has_entry_instruction(@disjoint[..], 3u64, 68u64));
+    assert_true(!|code_and_entry_layout|::has_entry_instruction(@disjoint[..], 3u64, 15u64));
+    assert_true(|code_and_entry_layout|::has_entry_instruction(@disjoint[..], 3u64, 16u64));
+    assert_true(|code_and_entry_layout|::has_entry_instruction(@disjoint[..], 3u64, 27u64));
+    assert_true(!|code_and_entry_layout|::has_entry_instruction(@disjoint[..], 3u64, 28u64));
+    assert_true(!|code_and_entry_layout|::has_entry_instruction(@disjoint[..], 3u64, 39u64));
+    assert_true(|code_and_entry_layout|::has_entry_instruction(@disjoint[..], 3u64, 40u64));
+    assert_true(|code_and_entry_layout|::has_entry_instruction(@disjoint[..], 3u64, 67u64));
+    assert_true(!|code_and_entry_layout|::has_entry_instruction(@disjoint[..], 3u64, 68u64));
 
     // Identity-indexed blocks [0, 1, 2, 3]: backedge 3 -> 1 marks headers[1], backedge to entry 0 ignored.
     mutable ids: [u64; 16];
@@ -174,11 +188,18 @@ public machine test_loop_header_detection_identity_and_sparse()
     ids[1u64] = 1u64;
     ids[2u64] = 2u64;
     ids[3u64] = 3u64;
-    mutable edges: [|cel|::BranchEdge; 16];
-    edges[0u64] = |cel|::BranchEdge { src_index: 3u64, target_block_id: 1u64 };
-    edges[1u64] = |cel|::BranchEdge { src_index: 2u64, target_block_id: 0u64 };
+    mutable edges: [|code_and_entry_layout|::BranchEdge; 16];
+    edges[0u64] = |code_and_entry_layout|::BranchEdge { src_index: 3u64, target_block_id: 1u64 };
+    edges[1u64] = |code_and_entry_layout|::BranchEdge { src_index: 2u64, target_block_id: 0u64 };
     mutable headers: [bool8; 4];
-    let fast_ident: bool8 = |cel|::detect_x86_64_loop_headers_into(|cel|::ARCH_X86_64, @ids[..], 4u64, @edges[..], 2u64, @mutable headers[..]);
+    let fast_ident: bool8 = |code_and_entry_layout|::detect_x86_64_loop_headers_into(
+        |code_and_entry_layout|::ARCH_X86_64,
+        @ids[..],
+        4u64,
+        @edges[..],
+        2u64,
+        @mutable headers[..]
+    );
     assert_true(fast_ident);
     assert_true(!headers[0u64] && headers[1u64] && !headers[2u64] && !headers[3u64]);
 
@@ -187,24 +208,45 @@ public machine test_loop_header_detection_identity_and_sparse()
     sparse_ids[0u64] = 10u64;
     sparse_ids[1u64] = 20u64;
     sparse_ids[2u64] = 30u64;
-    mutable sparse_edges: [|cel|::BranchEdge; 16];
-    sparse_edges[0u64] = |cel|::BranchEdge { src_index: 2u64, target_block_id: 20u64 };
-    let slow_ident: bool8 = |cel|::detect_x86_64_loop_headers_into(|cel|::ARCH_X86_64, @sparse_ids[..], 3u64, @sparse_edges[..], 1u64, @mutable headers[..]);
+    mutable sparse_edges: [|code_and_entry_layout|::BranchEdge; 16];
+    sparse_edges[0u64] = |code_and_entry_layout|::BranchEdge { src_index: 2u64, target_block_id: 20u64 };
+    let slow_ident: bool8 = |code_and_entry_layout|::detect_x86_64_loop_headers_into(
+        |code_and_entry_layout|::ARCH_X86_64,
+        @sparse_ids[..],
+        3u64,
+        @sparse_edges[..],
+        1u64,
+        @mutable headers[..]
+    );
     assert_true(!slow_ident && headers[1u64] && !headers[0u64]);
 
     // Non-x86_64 architectures short-circuit immediately.
-    let arm_ident: bool8 = |cel|::detect_x86_64_loop_headers_into(|cel|::ARCH_AARCH64, @ids[..], 4u64, @edges[..], 2u64, @mutable headers[..]);
+    let arm_ident: bool8 = |code_and_entry_layout|::detect_x86_64_loop_headers_into(
+        |code_and_entry_layout|::ARCH_AARCH64,
+        @ids[..],
+        4u64,
+        @edges[..],
+        2u64,
+        @mutable headers[..]
+    );
     assert_true(!arm_ident && !headers[1u64]);
 
     // Slice-backed `detect_x86_64_loop_headers_into` handles >16 blocks and clears dirty scratch.
     let big_ids: [u64; 20] = [
         0u64, 1u64, 2u64, 3u64, 4u64, 5u64, 6u64, 7u64, 8u64, 9u64, 10u64, 11u64, 12u64, 13u64, 14u64, 15u64, 16u64, 17u64, 18u64, 19u64
     ];
-    let big_edges: [|cel|::BranchEdge; 1] = [|cel|::BranchEdge { src_index: 19u64, target_block_id: 17u64 }];
+    let big_edges: [|code_and_entry_layout|::BranchEdge; 1] = [|code_and_entry_layout|::BranchEdge { src_index: 19u64, target_block_id: 17u64 }];
     mutable big_headers: [bool8; 20] = [
         true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true
     ];
-    let big_fast: bool8 = |cel|::detect_x86_64_loop_headers_into(|cel|::ARCH_X86_64, @big_ids[..], 20u64, @big_edges[..], 1u64, @mutable big_headers[..]);
+    let big_fast: bool8 = |code_and_entry_layout|::detect_x86_64_loop_headers_into(
+        |code_and_entry_layout|::ARCH_X86_64,
+        @big_ids[..],
+        20u64,
+        @big_edges[..],
+        1u64,
+        @mutable big_headers[..]
+    );
     assert_true(big_fast && !big_headers[0u64] && !big_headers[16u64] && big_headers[17u64] && !big_headers[19u64]);
 
     // Compact loop entry clears alignment only when the adjacent physical predecessor ends
@@ -213,55 +255,112 @@ public machine test_loop_header_detection_identity_and_sparse()
     let elided_flags: [bool8; 4] = [true, false, true, false];
     let elided_targets: [u64; 4] = [20u64, 30u64, 99u64, 0u64];
     mutable compact_headers: [bool8; 4] = [false, true, true, true];
-    |cel|::clear_elided_fallthrough_loop_headers(@compact_ids[..], @elided_flags[..], @elided_targets[..], @mutable compact_headers[..]);
+    |code_and_entry_layout|::clear_elided_fallthrough_loop_headers(@compact_ids[..], @elided_flags[..], @elided_targets[..], @mutable compact_headers[..]);
     assert_true(!compact_headers[0u64]);
     assert_true(!compact_headers[1u64]);
     assert_true(compact_headers[2u64]);
     assert_true(compact_headers[3u64]);
 
     // Sorted unique machine index lookup & deduplication (mirrors code_layout.rs).
-    let index_rows: [|cel|::MachineIndexEntry; 4] = [
-        |cel|::MachineIndexEntry { machine_id: 2u64, entry_index: 10u64 },
-        |cel|::MachineIndexEntry { machine_id: 5u64, entry_index: 20u64 },
-        |cel|::MachineIndexEntry { machine_id: 5u64, entry_index: 21u64 },
-        |cel|::MachineIndexEntry { machine_id: 9u64, entry_index: 30u64 }
+    let index_rows: [|code_and_entry_layout|::MachineIndexEntry; 4] = [
+        |code_and_entry_layout|::MachineIndexEntry { machine_id: 2u64, entry_index: 10u64 },
+        |code_and_entry_layout|::MachineIndexEntry { machine_id: 5u64, entry_index: 20u64 },
+        |code_and_entry_layout|::MachineIndexEntry { machine_id: 5u64, entry_index: 21u64 },
+        |code_and_entry_layout|::MachineIndexEntry { machine_id: 9u64, entry_index: 30u64 }
     ];
-    let hit_2: |cel|::UniqueLookupResult = |cel|::lookup_unique_machine_sorted(@index_rows[..], 4u64, 2u64);
-    let hit_5: |cel|::UniqueLookupResult = |cel|::lookup_unique_machine_sorted(@index_rows[..], 4u64, 5u64);
-    let hit_9: |cel|::UniqueLookupResult = |cel|::lookup_unique_machine_sorted(@index_rows[..], 4u64, 9u64);
-    let miss_7: |cel|::UniqueLookupResult = |cel|::lookup_unique_machine_sorted(@index_rows[..], 4u64, 7u64);
-    assert_true(hit_2.status == |cel|::UNIQUE_LOOKUP_OK && hit_2.entry_index == 10u64);
-    assert_true(hit_5.status == |cel|::UNIQUE_LOOKUP_AMBIGUOUS);
-    assert_true(hit_9.status == |cel|::UNIQUE_LOOKUP_OK && hit_9.entry_index == 30u64);
-    assert_true(miss_7.status == |cel|::UNIQUE_LOOKUP_MISSING);
+    let hit_2: |code_and_entry_layout|::UniqueLookupResult = |code_and_entry_layout|::lookup_unique_machine_sorted(@index_rows[..], 4u64, 2u64);
+    let hit_5: |code_and_entry_layout|::UniqueLookupResult = |code_and_entry_layout|::lookup_unique_machine_sorted(@index_rows[..], 4u64, 5u64);
+    let hit_9: |code_and_entry_layout|::UniqueLookupResult = |code_and_entry_layout|::lookup_unique_machine_sorted(@index_rows[..], 4u64, 9u64);
+    let miss_7: |code_and_entry_layout|::UniqueLookupResult = |code_and_entry_layout|::lookup_unique_machine_sorted(@index_rows[..], 4u64, 7u64);
+    assert_true(hit_2.status == |code_and_entry_layout|::UNIQUE_LOOKUP_OK && hit_2.entry_index == 10u64);
+    assert_true(hit_5.status == |code_and_entry_layout|::UNIQUE_LOOKUP_AMBIGUOUS);
+    assert_true(hit_9.status == |code_and_entry_layout|::UNIQUE_LOOKUP_OK && hit_9.entry_index == 30u64);
+    assert_true(miss_7.status == |code_and_entry_layout|::UNIQUE_LOOKUP_MISSING);
 
     // Bitset + open-addressed overflow machine deduplication (mirrors code_layout.rs SeenMachineSet).
-    mutable seen_set: |cel|::SeenMachineBitset = |cel|::seen_machine_bitset_new();
+    mutable seen_set: |code_and_entry_layout|::SeenMachineBitset = |code_and_entry_layout|::seen_machine_bitset_new();
     mutable overflow_slots: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
-    let s1: |cel|::SeenMachineInsertResult = |cel|::seen_machine_insert(@mutable seen_set, @mutable overflow_slots[..], 9u64);
-    let s2: |cel|::SeenMachineInsertResult = |cel|::seen_machine_insert(@mutable seen_set, @mutable overflow_slots[..], 255u64);
-    let s3: |cel|::SeenMachineInsertResult = |cel|::seen_machine_insert(@mutable seen_set, @mutable overflow_slots[..], 9u64);
-    let s4: |cel|::SeenMachineInsertResult = |cel|::seen_machine_insert(@mutable seen_set, @mutable overflow_slots[..], 128u64);
-    let s5: |cel|::SeenMachineInsertResult = |cel|::seen_machine_insert(@mutable seen_set, @mutable overflow_slots[..], 10000u64);
-    let s6: |cel|::SeenMachineInsertResult = |cel|::seen_machine_insert(@mutable seen_set, @mutable overflow_slots[..], 10007u64);
-    let s7: |cel|::SeenMachineInsertResult = |cel|::seen_machine_insert(@mutable seen_set, @mutable overflow_slots[..], 10000u64);
-    let s8: |cel|::SeenMachineInsertResult = |cel|::seen_machine_insert(@mutable seen_set, @mutable overflow_slots[..], 20000u64);
-    assert_true(s1.inserted && !s1.overflow && s2.inserted && !s2.overflow && !s3.inserted && !s3.overflow && s4.inserted && !s4.overflow && s4.seen_count == 3u64);
-    assert_true(s5.inserted && !s5.overflow && s6.inserted && !s6.overflow && !s7.inserted && !s7.overflow && s8.inserted && !s8.overflow && s8.seen_count == 6u64);
+    let seen_machine_insert_result_1: |code_and_entry_layout|::SeenMachineInsertResult = |code_and_entry_layout|::seen_machine_insert(
+        @mutable seen_set,
+        @mutable overflow_slots[..],
+        9u64
+    );
+    let seen_machine_insert_result_2: |code_and_entry_layout|::SeenMachineInsertResult = |code_and_entry_layout|::seen_machine_insert(
+        @mutable seen_set,
+        @mutable overflow_slots[..],
+        255u64
+    );
+    let seen_machine_insert_result_3: |code_and_entry_layout|::SeenMachineInsertResult = |code_and_entry_layout|::seen_machine_insert(
+        @mutable seen_set,
+        @mutable overflow_slots[..],
+        9u64
+    );
+    let seen_machine_insert_result_4: |code_and_entry_layout|::SeenMachineInsertResult = |code_and_entry_layout|::seen_machine_insert(
+        @mutable seen_set,
+        @mutable overflow_slots[..],
+        128u64
+    );
+    let seen_machine_insert_result_5: |code_and_entry_layout|::SeenMachineInsertResult = |code_and_entry_layout|::seen_machine_insert(
+        @mutable seen_set,
+        @mutable overflow_slots[..],
+        10000u64
+    );
+    let seen_machine_insert_result_6: |code_and_entry_layout|::SeenMachineInsertResult = |code_and_entry_layout|::seen_machine_insert(
+        @mutable seen_set,
+        @mutable overflow_slots[..],
+        10007u64
+    );
+    let seen_machine_insert_result_7: |code_and_entry_layout|::SeenMachineInsertResult = |code_and_entry_layout|::seen_machine_insert(
+        @mutable seen_set,
+        @mutable overflow_slots[..],
+        10000u64
+    );
+    let seen_machine_insert_result_8: |code_and_entry_layout|::SeenMachineInsertResult = |code_and_entry_layout|::seen_machine_insert(
+        @mutable seen_set,
+        @mutable overflow_slots[..],
+        20000u64
+    );
+    assert_true(seen_machine_insert_result_1.inserted && !seen_machine_insert_result_1.overflow && seen_machine_insert_result_2.inserted && !seen_machine_insert_result_2.overflow
+        && !seen_machine_insert_result_3.inserted && !seen_machine_insert_result_3.overflow && seen_machine_insert_result_4.inserted && !seen_machine_insert_result_4.overflow
+        && seen_machine_insert_result_4.seen_count == 3u64);
+    assert_true(seen_machine_insert_result_5.inserted && !seen_machine_insert_result_5.overflow && seen_machine_insert_result_6.inserted && !seen_machine_insert_result_6.overflow
+        && !seen_machine_insert_result_7.inserted && !seen_machine_insert_result_7.overflow && seen_machine_insert_result_8.inserted && !seen_machine_insert_result_8.overflow
+        && seen_machine_insert_result_8.seen_count == 6u64);
 
     // Sparse machine IDs (>= 256) with no overflow capacity or a full overflow table must report overflow instead of looking like a duplicate.
-    mutable empty_set: |cel|::SeenMachineBitset = |cel|::seen_machine_bitset_new();
+    mutable empty_set: |code_and_entry_layout|::SeenMachineBitset = |code_and_entry_layout|::seen_machine_bitset_new();
     mutable no_slots: [u64; 0] = [];
-    let no_cap: |cel|::SeenMachineInsertResult = |cel|::seen_machine_insert(@mutable empty_set, @mutable no_slots[..], 300u64);
-    assert_true(!no_cap.inserted && no_cap.overflow && no_cap.seen_count == 0u64);
+    let no_capacity: |code_and_entry_layout|::SeenMachineInsertResult = |code_and_entry_layout|::seen_machine_insert(
+        @mutable empty_set,
+        @mutable no_slots[..],
+        300u64
+    );
+    assert_true(!no_capacity.inserted && no_capacity.overflow && no_capacity.seen_count == 0u64);
 
-    mutable small_set: |cel|::SeenMachineBitset = |cel|::seen_machine_bitset_new();
+    mutable small_set: |code_and_entry_layout|::SeenMachineBitset = |code_and_entry_layout|::seen_machine_bitset_new();
     mutable two_slots: [u64; 2] = [0u64, 0u64];
-    let t1: |cel|::SeenMachineInsertResult = |cel|::seen_machine_insert(@mutable small_set, @mutable two_slots[..], 300u64);
-    let t2: |cel|::SeenMachineInsertResult = |cel|::seen_machine_insert(@mutable small_set, @mutable two_slots[..], 301u64);
-    let t_dup: |cel|::SeenMachineInsertResult = |cel|::seen_machine_insert(@mutable small_set, @mutable two_slots[..], 300u64);
-    let t_full: |cel|::SeenMachineInsertResult = |cel|::seen_machine_insert(@mutable small_set, @mutable two_slots[..], 302u64);
-    assert_true(t1.inserted && !t1.overflow && t2.inserted && !t2.overflow);
+    let seen_machine_insert_result_1_2: |code_and_entry_layout|::SeenMachineInsertResult = |code_and_entry_layout|::seen_machine_insert(
+        @mutable small_set,
+        @mutable two_slots[..],
+        300u64
+    );
+    let seen_machine_insert_result_2_2: |code_and_entry_layout|::SeenMachineInsertResult = |code_and_entry_layout|::seen_machine_insert(
+        @mutable small_set,
+        @mutable two_slots[..],
+        301u64
+    );
+    let t_dup: |code_and_entry_layout|::SeenMachineInsertResult = |code_and_entry_layout|::seen_machine_insert(
+        @mutable small_set,
+        @mutable two_slots[..],
+        300u64
+    );
+    let t_full: |code_and_entry_layout|::SeenMachineInsertResult = |code_and_entry_layout|::seen_machine_insert(
+        @mutable small_set,
+        @mutable two_slots[..],
+        302u64
+    );
+    assert_true(seen_machine_insert_result_1_2.inserted && !seen_machine_insert_result_1_2.overflow && seen_machine_insert_result_2_2.inserted
+        && !seen_machine_insert_result_2_2.overflow);
     assert_true(!t_dup.inserted && !t_dup.overflow && t_dup.seen_count == 2u64);
     assert_true(!t_full.inserted && t_full.overflow && t_full.seen_count == 2u64);
 }
@@ -271,27 +370,27 @@ public machine test_sorted_regions_fast_path_and_sparse_loop_headers()
     crashes? Trap
 {
     // Already-sorted overlapping and disjoint spans coalesce without needing heapsort.
-    mutable presorted: [|cel|::NativeCodeRegion; 4] = [
-        |cel|::NativeCodeRegion { section_offset: 10u64, length: 4u64 },
-        |cel|::NativeCodeRegion { section_offset: 12u64, length: 6u64 },
-        |cel|::NativeCodeRegion { section_offset: 30u64, length: 5u64 },
-        |cel|::NativeCodeRegion { section_offset: 35u64, length: 3u64 }
+    mutable presorted: [|code_and_entry_layout|::NativeCodeRegion; 4] = [
+        |code_and_entry_layout|::NativeCodeRegion { section_offset: 10u64, length: 4u64 },
+        |code_and_entry_layout|::NativeCodeRegion { section_offset: 12u64, length: 6u64 },
+        |code_and_entry_layout|::NativeCodeRegion { section_offset: 30u64, length: 5u64 },
+        |code_and_entry_layout|::NativeCodeRegion { section_offset: 35u64, length: 3u64 }
     ];
-    assert_true(|cel|::regions_sorted_by_offset(@presorted[..], 4u64));
-    let presorted_res: |cel|::CanonicalRegionsResult = |cel|::canonical_regions(@mutable presorted[..], 4u64);
-    assert_true(presorted_res.ok && presorted_res.count == 2u64);
+    assert_true(|code_and_entry_layout|::regions_sorted_by_offset(@presorted[..], 4u64));
+    let presorted_result: |code_and_entry_layout|::CanonicalRegionsResult = |code_and_entry_layout|::canonical_regions(@mutable presorted[..], 4u64);
+    assert_true(presorted_result.ok && presorted_result.count == 2u64);
     assert_true(presorted[0u64].section_offset == 10u64 && presorted[0u64].length == 8u64);
     assert_true(presorted[1u64].section_offset == 30u64 && presorted[1u64].length == 8u64);
 
     // Unsorted spans return false from regions_sorted_by_offset and still sort+coalesce identically.
-    mutable unsorted_regions: [|cel|::NativeCodeRegion; 3] = [
-        |cel|::NativeCodeRegion { section_offset: 30u64, length: 5u64 },
-        |cel|::NativeCodeRegion { section_offset: 10u64, length: 4u64 },
-        |cel|::NativeCodeRegion { section_offset: 14u64, length: 4u64 }
+    mutable unsorted_regions: [|code_and_entry_layout|::NativeCodeRegion; 3] = [
+        |code_and_entry_layout|::NativeCodeRegion { section_offset: 30u64, length: 5u64 },
+        |code_and_entry_layout|::NativeCodeRegion { section_offset: 10u64, length: 4u64 },
+        |code_and_entry_layout|::NativeCodeRegion { section_offset: 14u64, length: 4u64 }
     ];
-    assert_true(!|cel|::regions_sorted_by_offset(@unsorted_regions[..], 3u64));
-    let unsorted_res: |cel|::CanonicalRegionsResult = |cel|::canonical_regions(@mutable unsorted_regions[..], 3u64);
-    assert_true(unsorted_res.ok && unsorted_res.count == 2u64);
+    assert_true(!|code_and_entry_layout|::regions_sorted_by_offset(@unsorted_regions[..], 3u64));
+    let unsorted_result: |code_and_entry_layout|::CanonicalRegionsResult = |code_and_entry_layout|::canonical_regions(@mutable unsorted_regions[..], 3u64);
+    assert_true(unsorted_result.ok && unsorted_result.count == 2u64);
     assert_true(unsorted_regions[0u64].section_offset == 10u64 && unsorted_regions[0u64].length == 8u64);
     assert_true(unsorted_regions[1u64].section_offset == 30u64 && unsorted_regions[1u64].length == 5u64);
 
@@ -299,18 +398,18 @@ public machine test_sorted_regions_fast_path_and_sparse_loop_headers()
     let sparse_sorted_ids: [u64; 6] = [100u64, 200u64, 300u64, 400u64, 500u64, 600u64];
     let unsorted_ids: [u64; 6] = [400u64, 200u64, 600u64, 100u64, 500u64, 300u64];
     let dup_ids: [u64; 3] = [10u64, 10u64, 20u64];
-    assert_true(|cel|::block_ids_strictly_sorted(@sparse_sorted_ids[..], 6u64));
-    assert_true(!|cel|::block_ids_strictly_sorted(@unsorted_ids[..], 6u64));
-    assert_true(!|cel|::block_ids_strictly_sorted(@dup_ids[..], 3u64));
+    assert_true(|code_and_entry_layout|::block_ids_strictly_sorted(@sparse_sorted_ids[..], 6u64));
+    assert_true(!|code_and_entry_layout|::block_ids_strictly_sorted(@unsorted_ids[..], 6u64));
+    assert_true(!|code_and_entry_layout|::block_ids_strictly_sorted(@dup_ids[..], 3u64));
 
-    let sparse_edges: [|cel|::BranchEdge; 3] = [
-        |cel|::BranchEdge { src_index: 5u64, target_block_id: 200u64 },
-        |cel|::BranchEdge { src_index: 4u64, target_block_id: 400u64 },
-        |cel|::BranchEdge { src_index: 3u64, target_block_id: 999u64 }
+    let sparse_edges: [|code_and_entry_layout|::BranchEdge; 3] = [
+        |code_and_entry_layout|::BranchEdge { src_index: 5u64, target_block_id: 200u64 },
+        |code_and_entry_layout|::BranchEdge { src_index: 4u64, target_block_id: 400u64 },
+        |code_and_entry_layout|::BranchEdge { src_index: 3u64, target_block_id: 999u64 }
     ];
     mutable headers_sorted: [bool8; 6];
-    let used_identity_sorted: bool8 = |cel|::detect_x86_64_loop_headers_into(
-        |cel|::ARCH_X86_64,
+    let used_identity_sorted: bool8 = |code_and_entry_layout|::detect_x86_64_loop_headers_into(
+        |code_and_entry_layout|::ARCH_X86_64,
         @sparse_sorted_ids[..],
         6u64,
         @sparse_edges[..],
@@ -320,13 +419,13 @@ public machine test_sorted_regions_fast_path_and_sparse_loop_headers()
     assert_true(!used_identity_sorted);
     assert_true(!headers_sorted[0u64] && headers_sorted[1u64] && !headers_sorted[2u64] && headers_sorted[3u64] && !headers_sorted[4u64] && !headers_sorted[5u64]);
 
-    let unsorted_edges: [|cel|::BranchEdge; 2] = [
-        |cel|::BranchEdge { src_index: 5u64, target_block_id: 200u64 },
-        |cel|::BranchEdge { src_index: 4u64, target_block_id: 100u64 }
+    let unsorted_edges: [|code_and_entry_layout|::BranchEdge; 2] = [
+        |code_and_entry_layout|::BranchEdge { src_index: 5u64, target_block_id: 200u64 },
+        |code_and_entry_layout|::BranchEdge { src_index: 4u64, target_block_id: 100u64 }
     ];
     mutable headers_unsorted: [bool8; 6];
-    let used_identity_unsorted: bool8 = |cel|::detect_x86_64_loop_headers_into(
-        |cel|::ARCH_X86_64,
+    let used_identity_unsorted: bool8 = |code_and_entry_layout|::detect_x86_64_loop_headers_into(
+        |code_and_entry_layout|::ARCH_X86_64,
         @unsorted_ids[..],
         6u64,
         @unsorted_edges[..],

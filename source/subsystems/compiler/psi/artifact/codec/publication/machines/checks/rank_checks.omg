@@ -129,15 +129,15 @@ machine block_has_cfg_edge(
     blocks.count <= |scalar|::MAX_BLOCKS
     requires input.block_ext_count <= |canon|::CANONICAL_MAX_BLOCK_EXTS, input.case_succ_count <= |canon|::CANONICAL_MAX_CASE_SUCCS
 {
-    let src_slot: u64 = find_machine_block_by_id(input, spec.first_block, spec.block_count, source_block, 0u64);
-    let outcome: bool8 = match src_slot < spec.block_count {
+    let source_slot: u64 = find_machine_block_by_id(input, spec.first_block, spec.block_count, source_block, 0u64);
+    let outcome: bool8 = match source_slot < spec.block_count {
         false -> false,
         true -> {
-            let bslot: u64 = spec.first_block + src_slot;
-            let ext_idx: u64 = |machine_graph|::find_block_ext_for_slot(input, spec, bslot);
-            match ext_idx < input.block_ext_count && input.block_exts[ext_idx].term_kind != 0u8 {
+            let bslot: u64 = spec.first_block + source_slot;
+            let block_extension_index: u64 = |machine_graph|::find_block_ext_for_slot(input, spec, bslot);
+            match block_extension_index < input.block_ext_count && input.block_exts[block_extension_index].term_kind != 0u8 {
                 true -> {
-                    let ext: |canon|::PublishedBlockExt = input.block_exts[ext_idx];
+                    let ext: |canon|::PublishedBlockExt = input.block_exts[block_extension_index];
                     match ext.term_kind == |twire|::TAG_STRUCTURAL_CASE {
                         false -> false,
                         true -> {

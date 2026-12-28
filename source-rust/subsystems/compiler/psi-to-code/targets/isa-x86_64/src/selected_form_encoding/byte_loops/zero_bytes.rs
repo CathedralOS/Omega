@@ -245,11 +245,11 @@ pub(in super::super) fn encode(
     if !matches!(family, Family::ZeroBytes | Family::VectorZeroBytes) {
         return Err(Error::AlternativeMismatch);
     }
-    let regs = byte_loop_registers::<3>(physical, alternative, family, operands, 2)?;
+    let registers = byte_loop_registers::<3>(physical, alternative, family, operands, 2)?;
     if family == Family::VectorZeroBytes {
-        finish(physical, operands, &encode_bytes(regs), true)
+        finish(physical, operands, &encode_bytes(registers), true)
     } else {
-        finish(physical, operands, &encode_scalar_bytes(regs), false)
+        finish(physical, operands, &encode_scalar_bytes(registers), false)
     }
 }
 

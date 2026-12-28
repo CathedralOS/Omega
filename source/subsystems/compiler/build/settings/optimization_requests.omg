@@ -272,9 +272,9 @@ public machine format_disabled_default_warning(
         disabled.mask == default_enabled.mask -> append_bytes(output, 0u64, "warning: all default optimizations disabled"),
         _ -> {
             let prefix: @[u8] = "warning: default optimizations disabled: ";
-            let names_len: u64 = measure_selections(disabled.mask, 1u8, false, 0u64);
-            let total_len: u64 = prefix.length + names_len;
-            match total_len > output.length {
+            let names_length: u64 = measure_selections(disabled.mask, 1u8, false, 0u64);
+            let total_length: u64 = prefix.length + names_length;
+            match total_length > output.length {
                 true -> DisplayFormatResult { ok: false, len: 0u64 },
                 false -> {
                     let after_prefix: DisplayFormatResult = append_bytes(output, 0u64, prefix);
@@ -297,11 +297,11 @@ public machine rollback_receipt_format_display(
     let outcome: DisplayFormatResult = match !valid_masks {
         true -> DisplayFormatResult { ok: false, len: 0u64 },
         false -> {
-            let req_len: u64 = measure_selections(receipt.requested_disabled.mask, 1u8, false, 0u64);
-            let app_len: u64 = measure_selections(receipt.actually_disabled.mask, 1u8, false, 0u64);
-            let eff_len: u64 = measure_selections(receipt.effective.mask, 1u8, false, 0u64);
-            let total_len: u64 = 38u64 + req_len + app_len + eff_len;
-            match total_len > output.length {
+            let request_length: u64 = measure_selections(receipt.requested_disabled.mask, 1u8, false, 0u64);
+            let actually_disabled_length: u64 = measure_selections(receipt.actually_disabled.mask, 1u8, false, 0u64);
+            let effective_length: u64 = measure_selections(receipt.effective.mask, 1u8, false, 0u64);
+            let total_length: u64 = 38u64 + request_length + actually_disabled_length + effective_length;
+            match total_length > output.length {
                 true -> DisplayFormatResult { ok: false, len: 0u64 },
                 false -> {
                     let after_requested_prefix: DisplayFormatResult = append_bytes(output, 0u64, "requested=[");
@@ -332,13 +332,13 @@ machine measure_selections(
         true -> {
             match (mask & |cat|::opt_bit(tag)) != 0u128 {
                 true -> {
-                    let sep_len: u64 = match emitted {
+                    let separator_length: u64 = match emitted {
                         true -> 2u64,
                         false -> 0u64
                     };
-                    let name_len: u64 = |cat|::opt_name_len(tag);
-                    match name_len <= 1024u64 && accumulator + sep_len + name_len <= 1000000u64 {
-                        true -> measure_selections(mask, tag + 1u8, true, accumulator + sep_len + name_len),
+                    let name_length: u64 = |cat|::opt_name_len(tag);
+                    match name_length <= 1024u64 && accumulator + separator_length + name_length <= 1000000u64 {
+                        true -> measure_selections(mask, tag + 1u8, true, accumulator + separator_length + name_length),
                         false -> 1000000u64
                     }
                 },

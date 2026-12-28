@@ -213,7 +213,7 @@ pub(super) fn lower_open_carrier_family_forms(
                                 })
                                 .flatten()
                         });
-                    sym.and_then(|s| root_by_symbol.get(s.raw()).copied())
+                    sym.and_then(|symbol| root_by_symbol.get(symbol.raw()).copied())
                         .is_some_and(|item| {
                             matches!(input.syntax.items.item(item), Item::Machine(m)
                             if m.name.source_span().source_id != owner_source_id
@@ -372,7 +372,7 @@ pub(super) fn lower_open_carrier_family_forms(
             let symbol_idx = input
                 .resolved
                 .item_symbol(input.dense_index, handle)
-                .map_or(idx as u32 + 1, |s| s.raw());
+                .map_or(idx as u32 + 1, |symbol| symbol.raw());
             forms.push(terminal_check_tables::compilation::GenericForms {
                 template: symbols::SymbolHandle::from_arena_index(symbol_idx),
                 name: Box::from(machine_def.name.as_str(input.syntax)),

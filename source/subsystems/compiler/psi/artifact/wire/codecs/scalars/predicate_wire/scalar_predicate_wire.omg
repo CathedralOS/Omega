@@ -113,12 +113,12 @@ machine write_u64_le(
     offset: u64,
     value: u64
 ) -> WireCursor {
-    let lo: u32 = (value & 4294967295u64) as u32;
-    let hi: u32 = ((value >> 32u64) & 4294967295u64) as u32;
-    let c1: WireCursor = write_u32_le(buffer, offset, lo);
-    transition c1.code == OK {
-        false -> c1,
-        true -> write_u32_le(buffer, c1.offset, hi)
+    let low_word: u32 = (value & 4294967295u64) as u32;
+    let high_word: u32 = ((value >> 32u64) & 4294967295u64) as u32;
+    let after_low_word: WireCursor = write_u32_le(buffer, offset, low_word);
+    transition after_low_word.code == OK {
+        false -> after_low_word,
+        true -> write_u32_le(buffer, after_low_word.offset, high_word)
     }
 }
 
@@ -147,17 +147,18 @@ machine read_u64_le(
     buffer: @[u8],
     offset: u64
 ) -> DecodeU64 {
-    let first_value: DecodeU32 = read_u32_le(buffer, offset);
-    let outcome: DecodeU64 = match first_value.code == OK {
-        false -> DecodeU64 { code: first_value.code, value: 0u64, offset: offset },
+    let u32_le_decoding: DecodeU32 = read_u32_le(buffer, offset);
+    let outcome: DecodeU64 = match u32_le_decoding.code == OK {
+        false -> DecodeU64 { code: u32_le_decoding.code, value: 0u64, offset: offset },
         true -> {
-            let second_value: DecodeU32 = read_u32_le(buffer, first_value.offset);
-            match second_value.code == OK {
-                false -> DecodeU64 { code: second_value.code, value: 0u64, offset: offset },
-                true -> DecodeU64 {
+            let u32_le_decoding_2: DecodeU32 = read_u32_le(buffer, u32_le_decoding.offset);
+            match u32_le_decoding_2.code == OK {
+                false -> DecodeU64 { code: u32_le_decoding_2.code, value: 0u64, offset: offset },
+                true ->
+                    DecodeU64 {
                         code: OK,
-                        value: (first_value.value as u64) | ((second_value.value as u64) << 32u64),
-                        offset: second_value.offset
+                        value: (u32_le_decoding.value as u64) | ((u32_le_decoding_2.value as u64) << 32u64),
+                        offset: u32_le_decoding_2.offset
                     }
             }
         }
@@ -315,7 +316,7 @@ public machine encode_predicate_graph(
     buffer: @mutable [u8],
     offset: u64,
     nodes: @[PredicateNodeRec],
-    root_idx: u32
+    root_index: u32
 ) -> WireCursor {
     let outcome: WireCursor = match nodes.length > 4294967295u64 {
         true -> WireCursor { code: ERR_BUFFER_FULL, offset: offset },
@@ -328,9 +329,9 @@ public machine encode_predicate_graph(
                     match nodes_cursor.code == OK {
                         false -> nodes_cursor,
                         true ->
-                            match check_preceding_ref(root_idx, nodes.length) == OK {
+                            match check_preceding_ref(root_index, nodes.length) == OK {
                                 false -> WireCursor { code: ERR_LOST_PRECEDING_CHILD, offset: nodes_cursor.offset },
-                                true -> write_u32_le(buffer, nodes_cursor.offset, root_idx)
+                                true -> write_u32_le(buffer, nodes_cursor.offset, root_index)
                             }
                     }
                 }

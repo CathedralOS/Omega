@@ -2,10 +2,10 @@
 // against their exact selected `TargetProfile`, computing domain-separated BLAKE3 identity digests.
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/targets/target/src/image/foreign_locator.rs` 1:1.
 
-use {wire}/codec_bytes.omg as cb;
-use {wire}/hashes/digest_encoder.omg as dde;
-use target_profile.omg as tp;
-use features/aarch64_features.omg as af;
+use {wire}/codec_bytes.omg;
+use {wire}/hashes/digest_encoder.omg;
+use target_profile.omg;
+use features/aarch64_features.omg;
 
 // ForeignLocatorCandidate tags (1..=5 matching wire/hash tags).
 public const FOREIGN_LOC_PE_BY_NAME: u8 = 1u8;
@@ -50,18 +50,18 @@ public data Digest32Result [copy] {
 
 // Computes the BLAKE3 identity digest for an evaluated syscall binding.
 public machine evaluated_syscall_identity_digest(
-    enc: @mutable |dde|::DomainDigestEncoder,
+    enc: @mutable |digest_encoder|::DomainDigestEncoder,
     target: u8,
     number: u32
 ) -> Digest32Result {
-    let outcome: Digest32Result = match !|tp|::profile_is_valid(target) {
-        true -> Digest32Result { ok: false, digest: |af|::digest32_zero() },
+    let outcome: Digest32Result = match !|target_profile|::profile_is_valid(target) {
+        true -> Digest32Result { ok: false, digest: |aarch64_features|::digest32_zero() },
         false -> {
             let domain: [u8; 42] = "omega.evaluated-syscall-binding.blake3.v1\0";
-            |dde|::dde_init(enc, @domain[..]);
-            |dde|::dde_bytes(enc, |tp|::profile_target_name(target));
-            |dde|::dde_u32(enc, number);
-            Digest32Result { ok: true, digest: |dde|::dde_finish(enc) }
+            |digest_encoder|::dde_init(enc, @domain[..]);
+            |digest_encoder|::dde_bytes(enc, |target_profile|::profile_target_name(target));
+            |digest_encoder|::dde_u32(enc, number);
+            Digest32Result { ok: true, digest: |digest_encoder|::dde_finish(enc) }
         }
     };
     outcome
@@ -134,12 +134,12 @@ public machine is_valid_utf8(
     {
         let outcome: bool8 = match byte_index < bytes.length {
             true -> {
-                let b0: u8 = bytes[byte_index];
+                let input_byte_0: u8 = bytes[byte_index];
                 let index1: u64 = byte_index + 1u64;
-                match b0 < 128u8 {
+                match input_byte_0 < 128u8 {
                     true -> walk(bytes, index1),
                     false -> {
-                        match b0 >= 194u8 && b0 <= 223u8 {
+                        match input_byte_0 >= 194u8 && input_byte_0 <= 223u8 {
                             true -> {
                                 match index1 < bytes.length {
                                     true -> {
@@ -152,14 +152,14 @@ public machine is_valid_utf8(
                                 }
                             },
                             false -> {
-                                match b0 >= 224u8 && b0 <= 239u8 {
+                                match input_byte_0 >= 224u8 && input_byte_0 <= 239u8 {
                                     true -> {
                                         match index1 < bytes.length {
                                             true -> {
                                                 let index2: u64 = index1 + 1u64;
                                                 match index2 < bytes.length {
                                                     true -> {
-                                                        match valid_3byte_tail(b0, bytes[index1], bytes[index2]) {
+                                                        match valid_3byte_tail(input_byte_0, bytes[index1], bytes[index2]) {
                                                             true -> walk(bytes, index2 + 1u64),
                                                             false -> false
                                                         }
@@ -171,7 +171,7 @@ public machine is_valid_utf8(
                                         }
                                     },
                                     false -> {
-                                        match b0 >= 240u8 && b0 <= 244u8 {
+                                        match input_byte_0 >= 240u8 && input_byte_0 <= 244u8 {
                                             true -> {
                                                 match index1 < bytes.length {
                                                     true -> {
@@ -181,7 +181,7 @@ public machine is_valid_utf8(
                                                                 let index3: u64 = index2 + 1u64;
                                                                 match index3 < bytes.length {
                                                                     true -> {
-                                                                        match valid_4byte_tail(b0, bytes[index1], bytes[index2], bytes[index3]) {
+                                                                        match valid_4byte_tail(input_byte_0, bytes[index1], bytes[index2], bytes[index3]) {
                                                                             true -> walk(bytes, index3 + 1u64),
                                                                             false -> false
                                                                         }
@@ -224,7 +224,7 @@ machine err_locator(
         kind: kind,
         target: target,
         ordinal: 0u16,
-        identity_digest: |af|::digest32_zero()
+        identity_digest: |aarch64_features|::digest32_zero()
     }
 }
 
@@ -233,18 +233,18 @@ machine target_supports_kind(
     target: u8
 ) -> bool8 {
     let outcome: bool8 = match kind {
-        1u8 -> |tp|::profile_imports_through_pe(target),
-        2u8 -> |tp|::profile_imports_through_pe(target),
-        3u8 -> target == |tp|::PROFILE_LINUX_ARM64 || target == |tp|::PROFILE_LINUX_X64,
-        4u8 -> target == |tp|::PROFILE_MACOS_ARM64 || target == |tp|::PROFILE_MACOS_X64 || |tp|::profile_is_ios(target),
-        5u8 -> |tp|::profile_is_wasm(target),
+        1u8 -> |target_profile|::profile_imports_through_pe(target),
+        2u8 -> |target_profile|::profile_imports_through_pe(target),
+        3u8 -> target == |target_profile|::PROFILE_LINUX_ARM64 || target == |target_profile|::PROFILE_LINUX_X64,
+        4u8 -> target == |target_profile|::PROFILE_MACOS_ARM64 || target == |target_profile|::PROFILE_MACOS_X64 || |target_profile|::profile_is_ios(target),
+        5u8 -> |target_profile|::profile_is_wasm(target),
         _ -> false
     };
     outcome
 }
 
 public machine normalize_pe_by_name(
-    enc: @mutable |dde|::DomainDigestEncoder,
+    enc: @mutable |digest_encoder|::DomainDigestEncoder,
     target: u8,
     library: @[u8],
     export_name: @[u8]
@@ -266,15 +266,15 @@ public machine normalize_pe_by_name(
                                     match exp_nul < export_name.length {
                                         true -> err_locator(FOREIGN_LOC_ERR_FORBIDDEN_NUL, COORD_EXPORT, exp_nul, FOREIGN_LOC_PE_BY_NAME, target),
                                         false -> {
-                                            let tname: @[u8] = |tp|::profile_target_name(target);
+                                            let tname: @[u8] = |target_profile|::profile_target_name(target);
 
                                             let domain: [u8; 32] = "omega.foreign-locator.blake3.v1\0";
-                                            |dde|::dde_init(enc, @domain[..]);
-                                            |dde|::dde_bytes(enc, tname);
-                                            |dde|::dde_byte(enc, 1u8);
-                                            |dde|::dde_bytes(enc, library);
-                                            |dde|::dde_bytes(enc, export_name);
-                                            let dig: [u8; 32] = |dde|::dde_finish(enc);
+                                            |digest_encoder|::dde_init(enc, @domain[..]);
+                                            |digest_encoder|::dde_bytes(enc, tname);
+                                            |digest_encoder|::dde_byte(enc, 1u8);
+                                            |digest_encoder|::dde_bytes(enc, library);
+                                            |digest_encoder|::dde_bytes(enc, export_name);
+                                            let dig: [u8; 32] = |digest_encoder|::dde_finish(enc);
 
                                             NormalizedForeignLocator {
                                                 error: FOREIGN_LOC_OK,
@@ -299,7 +299,7 @@ public machine normalize_pe_by_name(
 }
 
 public machine normalize_pe_by_ordinal(
-    enc: @mutable |dde|::DomainDigestEncoder,
+    enc: @mutable |digest_encoder|::DomainDigestEncoder,
     target: u8,
     library: @[u8],
     ordinal: u16
@@ -317,16 +317,16 @@ public machine normalize_pe_by_ordinal(
                             match ordinal == 0u16 {
                                 true -> err_locator(FOREIGN_LOC_ERR_ZERO_PE_ORDINAL, COORD_NONE, 0u64, FOREIGN_LOC_PE_BY_ORDINAL, target),
                                 false -> {
-                                    let tname: @[u8] = |tp|::profile_target_name(target);
-                                    let ord_bytes: [u8; 2] = |cb|::u16_to_le_bytes(ordinal);
+                                    let tname: @[u8] = |target_profile|::profile_target_name(target);
+                                    let ord_bytes: [u8; 2] = |codec_bytes|::u16_to_le_bytes(ordinal);
 
                                     let domain: [u8; 32] = "omega.foreign-locator.blake3.v1\0";
-                                    |dde|::dde_init(enc, @domain[..]);
-                                    |dde|::dde_bytes(enc, tname);
-                                    |dde|::dde_byte(enc, 2u8);
-                                    |dde|::dde_bytes(enc, library);
-                                    |dde|::dde_bytes(enc, @ord_bytes[..]);
-                                    let dig: [u8; 32] = |dde|::dde_finish(enc);
+                                    |digest_encoder|::dde_init(enc, @domain[..]);
+                                    |digest_encoder|::dde_bytes(enc, tname);
+                                    |digest_encoder|::dde_byte(enc, 2u8);
+                                    |digest_encoder|::dde_bytes(enc, library);
+                                    |digest_encoder|::dde_bytes(enc, @ord_bytes[..]);
+                                    let dig: [u8; 32] = |digest_encoder|::dde_finish(enc);
 
                                     NormalizedForeignLocator {
                                         error: FOREIGN_LOC_OK,
@@ -349,7 +349,7 @@ public machine normalize_pe_by_ordinal(
 }
 
 public machine normalize_elf_versioned(
-    enc: @mutable |dde|::DomainDigestEncoder,
+    enc: @mutable |digest_encoder|::DomainDigestEncoder,
     target: u8,
     object: @[u8],
     symbol: @[u8],
@@ -368,9 +368,9 @@ public machine normalize_elf_versioned(
                             match symbol.length == 0u64 {
                                 true -> err_locator(FOREIGN_LOC_ERR_EMPTY_COORDINATE, COORD_SYMBOL, 0u64, FOREIGN_LOC_ELF_VERSIONED, target),
                                 false -> {
-                                    let sym_nul: u64 = find_nul(symbol, 0u64);
-                                    match sym_nul < symbol.length {
-                                        true -> err_locator(FOREIGN_LOC_ERR_FORBIDDEN_NUL, COORD_SYMBOL, sym_nul, FOREIGN_LOC_ELF_VERSIONED, target),
+                                    let symbol_nul: u64 = find_nul(symbol, 0u64);
+                                    match symbol_nul < symbol.length {
+                                        true -> err_locator(FOREIGN_LOC_ERR_FORBIDDEN_NUL, COORD_SYMBOL, symbol_nul, FOREIGN_LOC_ELF_VERSIONED, target),
                                         false -> {
                                             match version.length == 0u64 {
                                                 true -> err_locator(FOREIGN_LOC_ERR_EMPTY_COORDINATE, COORD_VERSION, 0u64, FOREIGN_LOC_ELF_VERSIONED, target),
@@ -386,16 +386,16 @@ public machine normalize_elf_versioned(
                                                                 target
                                                             ),
                                                         false -> {
-                                                            let tname: @[u8] = |tp|::profile_target_name(target);
+                                                            let tname: @[u8] = |target_profile|::profile_target_name(target);
 
                                                             let domain: [u8; 32] = "omega.foreign-locator.blake3.v1\0";
-                                                            |dde|::dde_init(enc, @domain[..]);
-                                                            |dde|::dde_bytes(enc, tname);
-                                                            |dde|::dde_byte(enc, 3u8);
-                                                            |dde|::dde_bytes(enc, object);
-                                                            |dde|::dde_bytes(enc, symbol);
-                                                            |dde|::dde_bytes(enc, version);
-                                                            let dig: [u8; 32] = |dde|::dde_finish(enc);
+                                                            |digest_encoder|::dde_init(enc, @domain[..]);
+                                                            |digest_encoder|::dde_bytes(enc, tname);
+                                                            |digest_encoder|::dde_byte(enc, 3u8);
+                                                            |digest_encoder|::dde_bytes(enc, object);
+                                                            |digest_encoder|::dde_bytes(enc, symbol);
+                                                            |digest_encoder|::dde_bytes(enc, version);
+                                                            let dig: [u8; 32] = |digest_encoder|::dde_finish(enc);
 
                                                             NormalizedForeignLocator {
                                                                 error: FOREIGN_LOC_OK,
@@ -424,7 +424,7 @@ public machine normalize_elf_versioned(
 }
 
 public machine normalize_macho_dylib_symbol(
-    enc: @mutable |dde|::DomainDigestEncoder,
+    enc: @mutable |digest_encoder|::DomainDigestEncoder,
     target: u8,
     install_name: @[u8],
     symbol: @[u8]
@@ -435,26 +435,26 @@ public machine normalize_macho_dylib_symbol(
             match install_name.length == 0u64 {
                 true -> err_locator(FOREIGN_LOC_ERR_EMPTY_COORDINATE, COORD_INSTALL_NAME, 0u64, FOREIGN_LOC_MACHO_DYLIB_SYMBOL, target),
                 false -> {
-                    let inst_nul: u64 = find_nul(install_name, 0u64);
-                    match inst_nul < install_name.length {
-                        true -> err_locator(FOREIGN_LOC_ERR_FORBIDDEN_NUL, COORD_INSTALL_NAME, inst_nul, FOREIGN_LOC_MACHO_DYLIB_SYMBOL, target),
+                    let instruction_nul: u64 = find_nul(install_name, 0u64);
+                    match instruction_nul < install_name.length {
+                        true -> err_locator(FOREIGN_LOC_ERR_FORBIDDEN_NUL, COORD_INSTALL_NAME, instruction_nul, FOREIGN_LOC_MACHO_DYLIB_SYMBOL, target),
                         false -> {
                             match symbol.length == 0u64 {
                                 true -> err_locator(FOREIGN_LOC_ERR_EMPTY_COORDINATE, COORD_SYMBOL, 0u64, FOREIGN_LOC_MACHO_DYLIB_SYMBOL, target),
                                 false -> {
-                                    let sym_nul: u64 = find_nul(symbol, 0u64);
-                                    match sym_nul < symbol.length {
-                                        true -> err_locator(FOREIGN_LOC_ERR_FORBIDDEN_NUL, COORD_SYMBOL, sym_nul, FOREIGN_LOC_MACHO_DYLIB_SYMBOL, target),
+                                    let symbol_nul: u64 = find_nul(symbol, 0u64);
+                                    match symbol_nul < symbol.length {
+                                        true -> err_locator(FOREIGN_LOC_ERR_FORBIDDEN_NUL, COORD_SYMBOL, symbol_nul, FOREIGN_LOC_MACHO_DYLIB_SYMBOL, target),
                                         false -> {
-                                            let tname: @[u8] = |tp|::profile_target_name(target);
+                                            let tname: @[u8] = |target_profile|::profile_target_name(target);
 
                                             let domain: [u8; 32] = "omega.foreign-locator.blake3.v1\0";
-                                            |dde|::dde_init(enc, @domain[..]);
-                                            |dde|::dde_bytes(enc, tname);
-                                            |dde|::dde_byte(enc, 4u8);
-                                            |dde|::dde_bytes(enc, install_name);
-                                            |dde|::dde_bytes(enc, symbol);
-                                            let dig: [u8; 32] = |dde|::dde_finish(enc);
+                                            |digest_encoder|::dde_init(enc, @domain[..]);
+                                            |digest_encoder|::dde_bytes(enc, tname);
+                                            |digest_encoder|::dde_byte(enc, 4u8);
+                                            |digest_encoder|::dde_bytes(enc, install_name);
+                                            |digest_encoder|::dde_bytes(enc, symbol);
+                                            let dig: [u8; 32] = |digest_encoder|::dde_finish(enc);
 
                                             NormalizedForeignLocator {
                                                 error: FOREIGN_LOC_OK,
@@ -479,7 +479,7 @@ public machine normalize_macho_dylib_symbol(
 }
 
 public machine normalize_wasm_import(
-    enc: @mutable |dde|::DomainDigestEncoder,
+    enc: @mutable |digest_encoder|::DomainDigestEncoder,
     target: u8,
     module_name: @[u8],
     import_name: @[u8]
@@ -507,15 +507,15 @@ public machine normalize_wasm_import(
                                                     match !is_valid_utf8(import_name) {
                                                         true -> err_locator(FOREIGN_LOC_ERR_INVALID_UTF8, COORD_NAME, 0u64, FOREIGN_LOC_WASM_IMPORT, target),
                                                         false -> {
-                                                            let tname: @[u8] = |tp|::profile_target_name(target);
+                                                            let tname: @[u8] = |target_profile|::profile_target_name(target);
 
                                                             let domain: [u8; 32] = "omega.foreign-locator.blake3.v1\0";
-                                                            |dde|::dde_init(enc, @domain[..]);
-                                                            |dde|::dde_bytes(enc, tname);
-                                                            |dde|::dde_byte(enc, 5u8);
-                                                            |dde|::dde_bytes(enc, module_name);
-                                                            |dde|::dde_bytes(enc, import_name);
-                                                            let dig: [u8; 32] = |dde|::dde_finish(enc);
+                                                            |digest_encoder|::dde_init(enc, @domain[..]);
+                                                            |digest_encoder|::dde_bytes(enc, tname);
+                                                            |digest_encoder|::dde_byte(enc, 5u8);
+                                                            |digest_encoder|::dde_bytes(enc, module_name);
+                                                            |digest_encoder|::dde_bytes(enc, import_name);
+                                                            let dig: [u8; 32] = |digest_encoder|::dde_finish(enc);
 
                                                             NormalizedForeignLocator {
                                                                 error: FOREIGN_LOC_OK,

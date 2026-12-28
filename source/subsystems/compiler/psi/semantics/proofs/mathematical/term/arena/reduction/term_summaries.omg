@@ -1,6 +1,6 @@
 // Compute the initialized prefix of summary rows in term arena order.
-use core/levels.omg as lv;
-use reduction/terms_and_whnf.omg as tw;
+use core/levels.omg;
+use reduction/terms_and_whnf.omg as term_reduction;
 
 machine u32_max(
     left: u32,
@@ -13,19 +13,19 @@ machine u32_max(
 }
 
 machine unknown(
-) -> |tw|::TermSummary {
-    |tw|::TermSummary {
-        req_bind: |lv|::U32_MAX,
-        levels: |lv|::LevelGraph { status: |lv|::LEVEL_ERR_INVALID_HANDLE, .. },
-        required_declarations: (|lv|::U32_MAX as u64) + 1
+) -> |term_reduction|::TermSummary {
+    |term_reduction|::TermSummary {
+        req_bind: |levels|::U32_MAX,
+        levels: |levels|::LevelGraph { status: |levels|::LEVEL_ERR_INVALID_HANDLE, .. },
+        required_declarations: (|levels|::U32_MAX as u64) + 1
     }
 }
 
 machine child_summary_at(
-    summaries: @[|tw|::TermSummary],
+    summaries: @[|term_reduction|::TermSummary],
     handle: u32,
     built_len: u64
-) -> |tw|::TermSummary
+) -> |term_reduction|::TermSummary
     requires built_len <= summaries.length
 {
     let index: u64 = handle as u64;
@@ -38,38 +38,38 @@ machine child_summary_at(
 }
 
 machine combine(
-    left: |lv|::LevelGraph,
-    right: |lv|::LevelGraph
-) -> |lv|::LevelGraph {
+    left: |levels|::LevelGraph,
+    right: |levels|::LevelGraph
+) -> |levels|::LevelGraph {
     transition {
-        left.status != |lv|::LEVEL_OK -> left,
-        right.status != |lv|::LEVEL_OK || right.arity > left.arity -> right,
+        left.status != |levels|::LEVEL_OK -> left,
+        right.status != |levels|::LEVEL_OK || right.arity > left.arity -> right,
         _ -> left
     }
 }
 
 // A retained definition quantifies over the union of its type and body.
 public machine universe_parameter_arity(
-    summaries: @[|tw|::TermSummary],
+    summaries: @[|term_reduction|::TermSummary],
     roots: @[u32]
-) -> |lv|::LevelGraph {
-    collect(summaries, roots, 0, |lv|::LevelGraph { status: |lv|::LEVEL_OK,.. })
+) -> |levels|::LevelGraph {
+    collect(summaries, roots, 0, |levels|::LevelGraph { status: |levels|::LEVEL_OK,.. })
 
     machine collect(
-        summaries: @[|tw|::TermSummary],
+        summaries: @[|term_reduction|::TermSummary],
         roots: @[u32],
         entry_index: u64,
-        answer: |lv|::LevelGraph
-    ) -> |lv|::LevelGraph
+        answer: |levels|::LevelGraph
+    ) -> |levels|::LevelGraph
         requires entry_index <= roots.length
         terminates by roots.length - entry_index
     {
-        let outcome: |lv|::LevelGraph = match {
-            entry_index == roots.length || answer.status != |lv|::LEVEL_OK -> answer,
+        let outcome: |levels|::LevelGraph = match {
+            entry_index == roots.length || answer.status != |levels|::LEVEL_OK -> answer,
             _ -> {
                 let index: u64 = roots[entry_index] as u64;
                 match index < summaries.length {
-                    false -> |lv|::LevelGraph { status: |lv|::LEVEL_ERR_INVALID_HANDLE, .. },
+                    false -> |levels|::LevelGraph { status: |levels|::LEVEL_ERR_INVALID_HANDLE, .. },
                     true -> collect(summaries, roots, entry_index + 1, combine(answer, summaries[index].levels))
                 }
             }
@@ -79,70 +79,70 @@ public machine universe_parameter_arity(
 }
 
 machine term_summary_compute_node(
-    node: |tw|::TermNode,
-    summaries: @[|tw|::TermSummary],
+    node: |term_reduction|::TermNode,
+    summaries: @[|term_reduction|::TermSummary],
     built_len: u64,
-    levels: @[|lv|::LevelVisit],
+    levels: @[|levels|::LevelVisit],
     level_len: u32,
     index_status: u8
-) -> |tw|::TermSummary
+) -> |term_reduction|::TermSummary
     requires built_len <= summaries.length
 {
-    let outcome: |tw|::TermSummary = match node.tag {
-        |tw|::TERM_DUMMY -> unknown(),
-        |tw|::TERM_VARIABLE -> {
-            let needed: u32 = match node.payload < |lv|::U32_MAX {
+    let outcome: |term_reduction|::TermSummary = match node.tag {
+        |term_reduction|::TERM_DUMMY -> unknown(),
+        |term_reduction|::TERM_VARIABLE -> {
+            let needed: u32 = match node.payload < |levels|::U32_MAX {
                 true -> node.payload + 1u32,
-                false -> |lv|::U32_MAX
+                false -> |levels|::U32_MAX
             };
-            |tw|::TermSummary {
+            |term_reduction|::TermSummary {
                 req_bind: needed,
-                levels: |lv|::LevelGraph { status: |lv|::LEVEL_OK, .. },
+                levels: |levels|::LevelGraph { status: |levels|::LEVEL_OK, .. },
                 required_declarations: 0
             }
         },
-        |tw|::TERM_SORT ->
-            |tw|::TermSummary {
+        |term_reduction|::TERM_SORT ->
+            |term_reduction|::TermSummary {
                 req_bind: 0u32,
-                levels: |lv|::indexed_arity(levels, level_len, index_status, |lv|::Arguments { first: node.c0, count: 1 }),
+                levels: |levels|::indexed_arity(levels, level_len, index_status, |levels|::Arguments { first: node.c0, count: 1 }),
                 required_declarations: 0
             },
-        |tw|::TERM_CONSTANT ->
-            |tw|::TermSummary {
+        |term_reduction|::TERM_CONSTANT ->
+            |term_reduction|::TermSummary {
                 req_bind: 0u32,
-                levels: |lv|::indexed_arity(levels, level_len, index_status, |tw|::constant_arguments(node)),
+                levels: |levels|::indexed_arity(levels, level_len, index_status, |term_reduction|::constant_arguments(node)),
                 required_declarations: (node.payload as u64) + 1
             },
         _ -> {
-            let arity: u64 = |tw|::term_child_count(node.tag);
-            match node.tag > |tw|::TERM_CONSTANT {
+            let arity: u64 = |term_reduction|::term_child_count(node.tag);
+            match node.tag > |term_reduction|::TERM_CONSTANT {
                 true -> unknown(),
-                false -> combine_children(node, summaries, built_len, arity, 0u64, 0u32, |lv|::LevelGraph { status: |lv|::LEVEL_OK,.. }, 0)
+                false -> combine_children(node, summaries, built_len, arity, 0u64, 0u32, |levels|::LevelGraph { status: |levels|::LEVEL_OK,.. }, 0)
             }
         }
     };
     outcome
 
     machine combine_children(
-        node: |tw|::TermNode,
-        summaries: @[|tw|::TermSummary],
+        node: |term_reduction|::TermNode,
+        summaries: @[|term_reduction|::TermSummary],
         built_len: u64,
         arity: u64,
         slot: u64,
         acc_bind: u32,
-        needed: |lv|::LevelGraph,
+        needed: |levels|::LevelGraph,
         required: u64
-    ) -> |tw|::TermSummary
+    ) -> |term_reduction|::TermSummary
         requires built_len <= summaries.length && arity <= 4u64 && slot <= arity
         terminates by arity - slot
     {
-        let outcome: |tw|::TermSummary = match slot < arity {
+        let outcome: |term_reduction|::TermSummary = match slot < arity {
             true -> {
-                let child_handle: u32 = |tw|::term_child_at(node, slot);
-                let child_sum: |tw|::TermSummary = child_summary_at(summaries, child_handle, built_len);
-                let binders: u32 = |tw|::term_child_binders(node.tag, slot);
-                let adjusted_bind: u32 = match child_sum.req_bind == |lv|::U32_MAX {
-                    true -> |lv|::U32_MAX,
+                let child_handle: u32 = |term_reduction|::term_child_at(node, slot);
+                let child_sum: |term_reduction|::TermSummary = child_summary_at(summaries, child_handle, built_len);
+                let binders: u32 = |term_reduction|::term_child_binders(node.tag, slot);
+                let adjusted_bind: u32 = match child_sum.req_bind == |levels|::U32_MAX {
+                    true -> |levels|::U32_MAX,
                     false -> child_sum.req_bind -| binders
                 };
                 combine_children(
@@ -159,7 +159,7 @@ machine term_summary_compute_node(
                     }
                 )
             },
-            false -> |tw|::TermSummary {
+            false -> |term_reduction|::TermSummary {
                     req_bind: acc_bind,
                     levels: needed,
                     required_declarations: required
@@ -189,25 +189,25 @@ public machine summary_count(
 }
 
 public machine term_summaries_build(
-    nodes: @[|tw|::TermNode],
+    nodes: @[|term_reduction|::TermNode],
     term_len: u32,
-    levels: @[|lv|::LevelNode],
+    levels: @[|levels|::LevelNode],
     level_len: u32,
-    visits: @mutable [|lv|::LevelVisit],
-    summaries: @mutable [|tw|::TermSummary]
+    visits: @mutable [|levels|::LevelVisit],
+    summaries: @mutable [|term_reduction|::TermSummary]
 ) -> u64
     ensures result <= summaries.length
 {
     let eff_len: u64 = summary_count(term_len, nodes.length, summaries.length);
-    let status: u8 = |lv|::index_arities(levels, level_len, visits);
+    let status: u8 = |levels|::index_arities(levels, level_len, visits);
     fill(nodes, summaries, eff_len, 0u64, @visits[..], level_len, status)
 
     machine fill(
-        nodes: @[|tw|::TermNode],
-        summaries: @mutable [|tw|::TermSummary],
+        nodes: @[|term_reduction|::TermNode],
+        summaries: @mutable [|term_reduction|::TermSummary],
         eff_len: u64,
         node_index: u64,
-        visits: @[|lv|::LevelVisit],
+        visits: @[|levels|::LevelVisit],
         level_len: u32,
         status: u8
     ) -> u64
@@ -217,7 +217,7 @@ public machine term_summaries_build(
     {
         let outcome: u64 = match node_index < eff_len {
             true -> {
-                let summary: |tw|::TermSummary = term_summary_compute_node(nodes[node_index], summaries, node_index, visits, level_len, status);
+                let summary: |term_reduction|::TermSummary = term_summary_compute_node(nodes[node_index], summaries, node_index, visits, level_len, status);
                 summaries[node_index] = summary;
                 fill(nodes, summaries, eff_len, node_index + 1u64, visits, level_len, status)
             },
@@ -229,7 +229,7 @@ public machine term_summaries_build(
 
 // A definition may only close over the preceding declaration prefix.
 public machine closed_in(
-    summaries: @[|tw|::TermSummary],
+    summaries: @[|term_reduction|::TermSummary],
     term: u32,
     prefix: u64
 ) -> bool8 {

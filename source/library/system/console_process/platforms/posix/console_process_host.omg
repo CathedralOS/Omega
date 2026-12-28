@@ -5,7 +5,7 @@
 //   as `fd + 1` in portable handles so `0` remains the absent sentinel).
 // - Negative returns carry negated POSIX `errno`.
 
-use console_process/console_process.omg as cp;
+use console_process/console_process.omg;
 use {omega}/language/core/process/program_launch.omg as authority;
 
 // Raw spawn result: `pid > 0` on success, `pid < 0` carries negated `errno`.
@@ -96,30 +96,31 @@ public boundary trait PosixConsoleProcessHost {
 public boundary trait PosixConsoleProcessTarget {
     machine error_kind(
         neg_errno: i32
-    ) -> |cp|::ProcessErrorKind
+    ) -> |console_process|::ProcessErrorKind
         reaches none;
 }
 
 public machine posix_process_errno_to_kind(
     neg_errno: i32
-) -> |cp|::ProcessErrorKind
-    reaches none {
+) -> |console_process|::ProcessErrorKind
+    reaches none
+{
     transition neg_errno {
-        -1 -> |cp|::ProcessErrorKind::PermissionDenied,
-        -2 -> |cp|::ProcessErrorKind::NotFound,
-        -4 -> |cp|::ProcessErrorKind::Interrupted,
-        -9 -> |cp|::ProcessErrorKind::Closed,
-        -11 -> |cp|::ProcessErrorKind::ResourceExhausted,
-        -12 -> |cp|::ProcessErrorKind::ResourceExhausted,
-        -13 -> |cp|::ProcessErrorKind::PermissionDenied,
-        -20 -> |cp|::ProcessErrorKind::NotFound,
-        -22 -> |cp|::ProcessErrorKind::InvalidInput,
-        -23 -> |cp|::ProcessErrorKind::ResourceExhausted,
-        -24 -> |cp|::ProcessErrorKind::ResourceExhausted,
-        -32 -> |cp|::ProcessErrorKind::BrokenPipe,
-        -36 -> |cp|::ProcessErrorKind::InvalidInput,
-        -95 -> |cp|::ProcessErrorKind::Unsupported,
-        _ -> |cp|::ProcessErrorKind::Other
+        -1 -> |console_process|::ProcessErrorKind::PermissionDenied,
+        -2 -> |console_process|::ProcessErrorKind::NotFound,
+        -4 -> |console_process|::ProcessErrorKind::Interrupted,
+        -9 -> |console_process|::ProcessErrorKind::Closed,
+        -11 -> |console_process|::ProcessErrorKind::ResourceExhausted,
+        -12 -> |console_process|::ProcessErrorKind::ResourceExhausted,
+        -13 -> |console_process|::ProcessErrorKind::PermissionDenied,
+        -20 -> |console_process|::ProcessErrorKind::NotFound,
+        -22 -> |console_process|::ProcessErrorKind::InvalidInput,
+        -23 -> |console_process|::ProcessErrorKind::ResourceExhausted,
+        -24 -> |console_process|::ProcessErrorKind::ResourceExhausted,
+        -32 -> |console_process|::ProcessErrorKind::BrokenPipe,
+        -36 -> |console_process|::ProcessErrorKind::InvalidInput,
+        -95 -> |console_process|::ProcessErrorKind::Unsupported,
+        _ -> |console_process|::ProcessErrorKind::Other
     }
 }
 

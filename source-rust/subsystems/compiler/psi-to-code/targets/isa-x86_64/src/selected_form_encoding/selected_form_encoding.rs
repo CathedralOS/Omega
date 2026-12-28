@@ -860,10 +860,15 @@ pub fn encode_x86_64_selected_form_into(
         return Ok(());
     }
     request_validation::validate_request(physical, kind, alternative, operands)?;
-    let regs = request_validation::resolve_scalar_registers(physical, kind, operands)?;
-    request_validation::validate_return_home(kind, &regs)?;
-    request_validation::validate_alias_partition(kind, alternative, &regs)?;
-    scalar_forms::encode_unchecked_into(kind, alternative, &regs, &mut scratch.encoding.bytes)?;
+    let registers = request_validation::resolve_scalar_registers(physical, kind, operands)?;
+    request_validation::validate_return_home(kind, &registers)?;
+    request_validation::validate_alias_partition(kind, alternative, &registers)?;
+    scalar_forms::encode_unchecked_into(
+        kind,
+        alternative,
+        &registers,
+        &mut scratch.encoding.bytes,
+    )?;
     scalar_forms::fill_footprint(kind, alternative, operands, scratch);
     Ok(())
 }
@@ -878,10 +883,10 @@ pub fn encode_x86_64_selected_form(
         return Ok(encoding);
     }
     request_validation::validate_request(physical, kind, alternative, operands)?;
-    let regs = request_validation::resolve_scalar_registers(physical, kind, operands)?;
-    request_validation::validate_return_home(kind, &regs)?;
-    request_validation::validate_alias_partition(kind, alternative, &regs)?;
-    let bytes = scalar_forms::encode_unchecked(kind, alternative, &regs)?;
+    let registers = request_validation::resolve_scalar_registers(physical, kind, operands)?;
+    request_validation::validate_return_home(kind, &registers)?;
+    request_validation::validate_alias_partition(kind, alternative, &registers)?;
+    let bytes = scalar_forms::encode_unchecked(kind, alternative, &registers)?;
     Ok(ValidatedX86_64SelectedFormEncoding {
         bytes,
         footprint: scalar_forms::footprint(kind, alternative, operands),
@@ -964,10 +969,10 @@ pub fn validate_x86_64_selected_form_encoding(
         return float_result_policy::validate(physical, form, alternative, operands, bytes);
     }
     request_validation::validate_request(physical, kind, alternative, operands)?;
-    let regs = request_validation::resolve_scalar_registers(physical, kind, operands)?;
-    request_validation::validate_return_home(kind, &regs)?;
-    request_validation::validate_alias_partition(kind, alternative, &regs)?;
-    let canonical = scalar_forms::encode_unchecked(kind, alternative, &regs)?;
+    let registers = request_validation::resolve_scalar_registers(physical, kind, operands)?;
+    request_validation::validate_return_home(kind, &registers)?;
+    request_validation::validate_alias_partition(kind, alternative, &registers)?;
+    let canonical = scalar_forms::encode_unchecked(kind, alternative, &registers)?;
     // Only a same-register copy encodes to no bytes.
     if bytes.is_empty() && !canonical.is_empty() {
         return Err(X86_64SelectedFormEncodingError::MalformedEncoding);

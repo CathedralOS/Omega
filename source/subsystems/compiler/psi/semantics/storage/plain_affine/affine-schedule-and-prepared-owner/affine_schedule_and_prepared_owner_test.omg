@@ -1,5 +1,5 @@
 use affine_schedule_and_transfers.omg as ast;
-use prepared_owner_invocation.omg as poi;
+use prepared_owner_invocation.omg;
 use affine_schedule_and_prepared_owner.omg as entrypoints;
 
 public trait AffineScheduleAndPreparedOwnerTests {
@@ -10,7 +10,8 @@ public trait AffineScheduleAndPreparedOwnerTests {
 machine assert_true(
     cond: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition (cond) {
         true -> {},
         false -> {
@@ -32,8 +33,9 @@ machine empty_action(
 
 public machine test_affine_schedule_verification_and_claim_routing()
     satisfies AffineScheduleAndPreparedOwnerTests::run
-    crashes? Trap {
-    let first_arg: |ast|::CleanupActionRow = empty_action();
+    crashes? Trap
+{
+    let cleanup_action_row: |ast|::CleanupActionRow = empty_action();
     // Places 0..4:
     // - place 0: copyable owned root (unscheduled RetireHome allowed)
     // - place 1: affine + scheduled root (InvokeOwned ignores aux_tag difference)
@@ -64,19 +66,19 @@ public machine test_affine_schedule_verification_and_claim_routing()
             cleanup_machine: 0u64,
             aux_tag: 7u64
         },
-        first_arg,
-        first_arg,
-        first_arg,
-        first_arg,
-        first_arg,
-        first_arg,
-        first_arg,
-        first_arg,
-        first_arg,
-        first_arg,
-        first_arg,
-        first_arg,
-        first_arg
+        cleanup_action_row,
+        cleanup_action_row,
+        cleanup_action_row,
+        cleanup_action_row,
+        cleanup_action_row,
+        cleanup_action_row,
+        cleanup_action_row,
+        cleanup_action_row,
+        cleanup_action_row,
+        cleanup_action_row,
+        cleanup_action_row,
+        cleanup_action_row,
+        cleanup_action_row
     ];
     let expected: [|ast|::CleanupActionRow; 16] = [
         |ast|::CleanupActionRow {
@@ -93,20 +95,20 @@ public machine test_affine_schedule_verification_and_claim_routing()
             cleanup_machine: 0u64,
             aux_tag: 7u64
         },
-        first_arg,
-        first_arg,
-        first_arg,
-        first_arg,
-        first_arg,
-        first_arg,
-        first_arg,
-        first_arg,
-        first_arg,
-        first_arg,
-        first_arg,
-        first_arg,
-        first_arg,
-        first_arg
+        cleanup_action_row,
+        cleanup_action_row,
+        cleanup_action_row,
+        cleanup_action_row,
+        cleanup_action_row,
+        cleanup_action_row,
+        cleanup_action_row,
+        cleanup_action_row,
+        cleanup_action_row,
+        cleanup_action_row,
+        cleanup_action_row,
+        cleanup_action_row,
+        cleanup_action_row,
+        cleanup_action_row
     ];
     assert_true(|ast|::verify_edge_schedule(@actions[..], 3u64, @expected[..], 2u64, 4u64, affine_mask, copyable_mask, scheduled_mask) == |ast|::SCHED_OK);
     // Neither an extra action nor a missing action matches the schedule.
@@ -148,7 +150,8 @@ public machine test_affine_schedule_verification_and_claim_routing()
 
 public machine test_transfer_source_membership_validation()
     satisfies AffineScheduleAndPreparedOwnerTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Leaf copy with 0 result domains passes immediately even if carrier differs
     let copy_empty: |ast|::TransferSpec = |ast|::TransferSpec {
         op_kind: |ast|::OP_LEAF_COPY,
@@ -226,42 +229,59 @@ public machine test_transfer_source_membership_validation()
 
 public machine test_prepared_owner_invocation_planning()
     satisfies AffineScheduleAndPreparedOwnerTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Prepare with worker result inventory -> PrepareWorker target, hidden len 3, retains all debts {0, 1}
-    let p_prep: |poi|::PreparedOwnerPlan = |poi|::plan_prepared_owner_invocation(|poi|::ACT_PREPARE, 2u64, false, true);
-    assert_true(p_prep.valid && p_prep.transfer_kind == |poi|::XFER_PREPARE);
-    assert_true(p_prep.hidden_path_len == 3u64 && p_prep.target_kind == |poi|::TARGET_PREPARE_WORKER);
-    assert_true(p_prep.access_kind == |poi|::ACC_PREPARE_COMPOUND_MUT_LAST && p_prep.retained_debt_mask == 3u64);
+    let p_prep: |prepared_owner_invocation|::PreparedOwnerPlan = |prepared_owner_invocation|::plan_prepared_owner_invocation(
+        |prepared_owner_invocation|::ACT_PREPARE,
+        2u64,
+        false,
+        true
+    );
+    assert_true(p_prep.valid && p_prep.transfer_kind == |prepared_owner_invocation|::XFER_PREPARE);
+    assert_true(p_prep.hidden_path_len == 3u64 && p_prep.target_kind == |prepared_owner_invocation|::TARGET_PREPARE_WORKER);
+    assert_true(p_prep.access_kind == |prepared_owner_invocation|::ACC_PREPARE_COMPOUND_MUT_LAST && p_prep.retained_debt_mask == 3u64);
 
     // Resume (3 formals) consumes permit at position 1 -> retained_debt_mask = {0, 2} = 5
-    let p_res: |poi|::PreparedOwnerPlan = |poi|::plan_prepared_owner_invocation(|poi|::ACT_RESUME, 3u64, false, true);
-    assert_true(p_res.valid && p_res.transfer_kind == |poi|::XFER_RESUME);
-    assert_true(p_res.target_kind == |poi|::TARGET_PUBLIC && p_res.access_kind == |poi|::ACC_RESUME_READ_ANCHOR_ARG1);
-    assert_true(p_res.retained_debt_mask == 5u64);
+    let prepared_owner_plan: |prepared_owner_invocation|::PreparedOwnerPlan = |prepared_owner_invocation|::plan_prepared_owner_invocation(
+        |prepared_owner_invocation|::ACT_RESUME,
+        3u64,
+        false,
+        true
+    );
+    assert_true(prepared_owner_plan.valid && prepared_owner_plan.transfer_kind == |prepared_owner_invocation|::XFER_RESUME);
+    assert_true(prepared_owner_plan.target_kind == |prepared_owner_invocation|::TARGET_PUBLIC && prepared_owner_plan.access_kind == |prepared_owner_invocation|::ACC_RESUME_READ_ANCHOR_ARG1);
+    assert_true(prepared_owner_plan.retained_debt_mask == 5u64);
 
     // ResumeLease -> hidden_path_len = 1 (UnknownContents only), retains all debts {0, 1} = 3
-    let p_rl: |poi|::PreparedOwnerPlan = |poi|::plan_prepared_owner_invocation(|poi|::ACT_RESUME_LEASE, 2u64, false, false);
+    let p_rl: |prepared_owner_invocation|::PreparedOwnerPlan = |prepared_owner_invocation|::plan_prepared_owner_invocation(
+        |prepared_owner_invocation|::ACT_RESUME_LEASE,
+        2u64,
+        false,
+        false
+    );
     assert_true(p_rl.valid && p_rl.hidden_path_len == 1u64 && p_rl.retained_debt_mask == 3u64);
 
     // Park / LeaseGet is not an owner transfer
-    assert_true(!|poi|::plan_prepared_owner_invocation(|poi|::ACT_PARK_OR_LEASE_GET, 1u64, false, false).valid);
+    assert_true(!|prepared_owner_invocation|::plan_prepared_owner_invocation(|prepared_owner_invocation|::ACT_PARK_OR_LEASE_GET, 1u64, false, false).valid);
 
     // Forwarding targets
-    assert_true(|poi|::forward_target_for_arg(|poi|::XFER_PREPARE, 0u64, false) == |poi|::FWD_PREPARE_ARGS);
-    assert_true(|poi|::forward_target_for_arg(|poi|::XFER_PREPARE, 1u64, false) == |poi|::FWD_PREPARE_RETAINED);
-    assert_true(|poi|::forward_target_for_arg(|poi|::XFER_STEP, 0u64, true) == |poi|::FWD_STEP_REJECTED_OWNER);
-    assert_true(|poi|::forward_target_for_arg(|poi|::XFER_STEP, 0u64, false) == |poi|::FWD_SKIP);
-    assert_true(|poi|::forward_target_for_arg(|poi|::XFER_STEP, 1u64, true) == |poi|::FWD_SKIP);
-    assert_true(|poi|::forward_target_for_arg(|poi|::XFER_STEP, 1u64, false) == |poi|::FWD_REJECT);
-    assert_true(|poi|::forward_target_for_arg(|poi|::XFER_OPEN_LEASE, 1u64, false) == |poi|::FWD_OPEN_LEASE_PERMIT);
+    assert_true(|prepared_owner_invocation|::forward_target_for_arg(|prepared_owner_invocation|::XFER_PREPARE, 0u64, false) == |prepared_owner_invocation|::FWD_PREPARE_ARGS);
+    assert_true(|prepared_owner_invocation|::forward_target_for_arg(|prepared_owner_invocation|::XFER_PREPARE, 1u64, false) == |prepared_owner_invocation|::FWD_PREPARE_RETAINED);
+    assert_true(|prepared_owner_invocation|::forward_target_for_arg(|prepared_owner_invocation|::XFER_STEP, 0u64, true) == |prepared_owner_invocation|::FWD_STEP_REJECTED_OWNER);
+    assert_true(|prepared_owner_invocation|::forward_target_for_arg(|prepared_owner_invocation|::XFER_STEP, 0u64, false) == |prepared_owner_invocation|::FWD_SKIP);
+    assert_true(|prepared_owner_invocation|::forward_target_for_arg(|prepared_owner_invocation|::XFER_STEP, 1u64, true) == |prepared_owner_invocation|::FWD_SKIP);
+    assert_true(|prepared_owner_invocation|::forward_target_for_arg(|prepared_owner_invocation|::XFER_STEP, 1u64, false) == |prepared_owner_invocation|::FWD_REJECT);
+    assert_true(|prepared_owner_invocation|::forward_target_for_arg(|prepared_owner_invocation|::XFER_OPEN_LEASE, 1u64, false) == |prepared_owner_invocation|::FWD_OPEN_LEASE_PERMIT);
 }
 
 public machine test_wired_all_affine_schedule_and_prepared_owner_entrypoints()
     satisfies AffineScheduleAndPreparedOwnerTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let outcome: |ast|::VerifyClaimsOutcome = |entrypoints|::affine_schedule_route_verify_with_claims(true, true, true, false, true, false);
     assert_true(outcome.plan_ok && outcome.claims_ok);
 
-    assert_true(|entrypoints|::affine_schedule_classify_activation_transfer(|poi|::ACT_PREPARE) == |poi|::XFER_PREPARE);
-    assert_true(|entrypoints|::affine_schedule_forward_target_for_arg(|poi|::XFER_PREPARE, 0u64, false) == |poi|::FWD_PREPARE_ARGS);
+    assert_true(|entrypoints|::affine_schedule_classify_activation_transfer(|prepared_owner_invocation|::ACT_PREPARE) == |prepared_owner_invocation|::XFER_PREPARE);
+    assert_true(|entrypoints|::affine_schedule_forward_target_for_arg(|prepared_owner_invocation|::XFER_PREPARE, 0u64, false) == |prepared_owner_invocation|::FWD_PREPARE_ARGS);
 }

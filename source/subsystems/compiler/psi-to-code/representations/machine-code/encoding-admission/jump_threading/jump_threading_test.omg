@@ -1,4 +1,4 @@
-use jump_threading.omg as jt;
+use jump_threading.omg;
 
 public trait JumpThreadingTests {
     machine run()
@@ -14,11 +14,11 @@ public machine run_jump_threading_test<const Test: JumpThreadingTestFn>()
 }
 
 machine assert_true(
-    cond: bool8
+    condition: bool8
 )
     crashes? Trap
 {
-    transition cond {
+    transition condition {
         true -> {},
         false -> {
             crash Trap;
@@ -36,32 +36,32 @@ public machine test_trampoline_chain_compression_and_cycle_rejection()
     //   b30 (off 10) -> real body (terminal exit)
     //   b40 (off 24) -> trampoline to b50 (cycle)
     //   b50 (off 29) -> trampoline to b40 (cycle)
-    let blocks: [|jt|::BlockTrampolineRow; 5] = [
-        |jt|::BlockTrampolineRow {
+    let blocks: [|jump_threading|::BlockTrampolineRow; 5] = [
+        |jump_threading|::BlockTrampolineRow {
             block_id: 10u32,
             offset: 0u64,
             is_trampoline: true,
             trampoline_target_block: 20u32
         },
-        |jt|::BlockTrampolineRow {
+        |jump_threading|::BlockTrampolineRow {
             block_id: 20u32,
             offset: 5u64,
             is_trampoline: true,
             trampoline_target_block: 30u32
         },
-        |jt|::BlockTrampolineRow {
+        |jump_threading|::BlockTrampolineRow {
             block_id: 30u32,
             offset: 10u64,
             is_trampoline: false,
             trampoline_target_block: 0u32
         },
-        |jt|::BlockTrampolineRow {
+        |jump_threading|::BlockTrampolineRow {
             block_id: 40u32,
             offset: 24u64,
             is_trampoline: true,
             trampoline_target_block: 50u32
         },
-        |jt|::BlockTrampolineRow {
+        |jump_threading|::BlockTrampolineRow {
             block_id: 50u32,
             offset: 29u64,
             is_trampoline: true,
@@ -73,9 +73,9 @@ public machine test_trampoline_chain_compression_and_cycle_rejection()
     mutable exit_block: [u32; 8];
     mutable exit_offset: [u64; 8];
     mutable trail: [u64; 8];
-    mutable exits: [|jt|::TrampolineExit; 8];
+    mutable exits: [|jump_threading|::TrampolineExit; 8];
 
-    let rc: u32 = |jt|::resolve_trampoline_exits(
+    let rc: u32 = |jump_threading|::resolve_trampoline_exits(
         @blocks[..],
         @mutable state_kind[..],
         @mutable state_next[..],
@@ -84,7 +84,7 @@ public machine test_trampoline_chain_compression_and_cycle_rejection()
         @mutable trail[..],
         @mutable exits[..]
     );
-    assert_true(rc == |jt|::OK);
+    assert_true(rc == |jump_threading|::OK);
     // b10 and b20 both compress to b30 @ 10.
     assert_true(exits[0].has_exit && exits[0].block_id == 30u32 && exits[0].offset == 10u64);
     assert_true(exits[1].has_exit && exits[1].block_id == 30u32 && exits[1].offset == 10u64);
@@ -94,14 +94,14 @@ public machine test_trampoline_chain_compression_and_cycle_rejection()
     assert_true(!exits[4].has_exit);
 
     // Validate a redirected conditional branch from b10 -> b30 (offset 10, source offset 0, ref_offset 2 => disp = 8).
-    let before: [|jt|::BranchRow; 2] = [
-        |jt|::BranchRow {
+    let before: [|jump_threading|::BranchRow; 2] = [
+        |jump_threading|::BranchRow {
             instruction_id: 1u32,
             alternative_key: 0u32,
             offset: 0u64,
             byte_len: 2u64,
             reference_offset: 2u64,
-            branch_kind: |jt|::BRANCH_CONDITIONAL,
+            branch_kind: |jump_threading|::BRANCH_CONDITIONAL,
             source_block: 1u32,
             target_block: 10u32,
             target_offset: 0u64,
@@ -111,13 +111,13 @@ public machine test_trampoline_chain_compression_and_cycle_rejection()
             decoded_target_offset: 0u64,
             reaches_rel8: true
         },
-        |jt|::BranchRow {
+        |jump_threading|::BranchRow {
             instruction_id: 2u32,
             alternative_key: 0u32,
             offset: 2u64,
             byte_len: 5u64,
             reference_offset: 5u64,
-            branch_kind: |jt|::BRANCH_JUMP,
+            branch_kind: |jump_threading|::BRANCH_JUMP,
             source_block: 2u32,
             target_block: 40u32,
             target_offset: 24u64,
@@ -128,14 +128,14 @@ public machine test_trampoline_chain_compression_and_cycle_rejection()
             reaches_rel8: true
         }
     ];
-    let after: [|jt|::BranchRow; 2] = [
-        |jt|::BranchRow {
+    let after: [|jump_threading|::BranchRow; 2] = [
+        |jump_threading|::BranchRow {
             instruction_id: 1u32,
             alternative_key: 0u32,
             offset: 0u64,
             byte_len: 2u64,
             reference_offset: 2u64,
-            branch_kind: |jt|::BRANCH_CONDITIONAL,
+            branch_kind: |jump_threading|::BRANCH_CONDITIONAL,
             source_block: 1u32,
             target_block: 30u32,
             target_offset: 10u64,
@@ -148,8 +148,8 @@ public machine test_trampoline_chain_compression_and_cycle_rejection()
         // Branch into cycle b40 stays unchanged.
         before[1]
     ];
-    let vr: |jt|::ValidateThreadingResult = |jt|::validate_jump_threading(@blocks[..], @exits[..], @before[..], @after[..]);
-    assert_true(vr.code == |jt|::OK);
+    let vr: |jump_threading|::ValidateThreadingResult = |jump_threading|::validate_jump_threading(@blocks[..], @exits[..], @before[..], @after[..]);
+    assert_true(vr.code == |jump_threading|::OK);
     assert_true(vr.usage.iterations == 1u64);
     assert_true(vr.usage.rule_evaluations == 2u64);
     assert_true(vr.usage.candidates == 1u64);
@@ -161,14 +161,14 @@ public machine test_zero_trampoline_fast_path_and_mismatch_refusal()
     satisfies JumpThreadingTests::run
     crashes? Trap
 {
-    let blocks: [|jt|::BlockTrampolineRow; 2] = [
-        |jt|::BlockTrampolineRow {
+    let blocks: [|jump_threading|::BlockTrampolineRow; 2] = [
+        |jump_threading|::BlockTrampolineRow {
             block_id: 1u32,
             offset: 0u64,
             is_trampoline: false,
             trampoline_target_block: 0u32
         },
-        |jt|::BlockTrampolineRow {
+        |jump_threading|::BlockTrampolineRow {
             block_id: 2u32,
             offset: 16u64,
             is_trampoline: false,
@@ -180,10 +180,10 @@ public machine test_zero_trampoline_fast_path_and_mismatch_refusal()
     mutable exit_block: [u32; 4];
     mutable exit_offset: [u64; 4];
     mutable trail: [u64; 4];
-    mutable exits: [|jt|::TrampolineExit; 4];
+    mutable exits: [|jump_threading|::TrampolineExit; 4];
 
-    assert_true(!|jt|::has_any_trampoline(@blocks[..], 0u64));
-    let rc: u32 = |jt|::resolve_trampoline_exits(
+    assert_true(!|jump_threading|::has_any_trampoline(@blocks[..], 0u64));
+    let rc: u32 = |jump_threading|::resolve_trampoline_exits(
         @blocks[..],
         @mutable state_kind[..],
         @mutable state_next[..],
@@ -192,18 +192,18 @@ public machine test_zero_trampoline_fast_path_and_mismatch_refusal()
         @mutable trail[..],
         @mutable exits[..]
     );
-    assert_true(rc == |jt|::OK);
+    assert_true(rc == |jump_threading|::OK);
     assert_true(exits[0].has_exit && exits[0].block_id == 1u32);
     assert_true(exits[1].has_exit && exits[1].block_id == 2u32);
 
     // Wrong decoded displacement on redirected row refused.
-    let source: |jt|::BranchRow = |jt|::BranchRow {
+    let source: |jump_threading|::BranchRow = |jump_threading|::BranchRow {
         instruction_id: 1u32,
         alternative_key: 0u32,
         offset: 0u64,
         byte_len: 5u64,
         reference_offset: 5u64,
-        branch_kind: |jt|::BRANCH_JUMP,
+        branch_kind: |jump_threading|::BRANCH_JUMP,
         source_block: 1u32,
         target_block: 2u32,
         target_offset: 16u64,
@@ -213,13 +213,13 @@ public machine test_zero_trampoline_fast_path_and_mismatch_refusal()
         decoded_target_offset: 16u64,
         reaches_rel8: true
     };
-    let bad_dst: |jt|::BranchRow = |jt|::BranchRow {
+    let bad_destination: |jump_threading|::BranchRow = |jump_threading|::BranchRow {
         instruction_id: 1u32,
         alternative_key: 0u32,
         offset: 0u64,
         byte_len: 5u64,
         reference_offset: 5u64,
-        branch_kind: |jt|::BRANCH_JUMP,
+        branch_kind: |jump_threading|::BRANCH_JUMP,
         source_block: 1u32,
         target_block: 3u32,
         target_offset: 32u64,
@@ -229,20 +229,20 @@ public machine test_zero_trampoline_fast_path_and_mismatch_refusal()
         decoded_target_offset: 32u64,
         reaches_rel8: true
     };
-    assert_true(|jt|::check_redirected_row(source, bad_dst, 3u32, 32u64) == |jt|::ERR_ARTIFACT_MISMATCH);
+    assert_true(|jump_threading|::check_redirected_row(source, bad_destination, 3u32, 32u64) == |jump_threading|::ERR_ARTIFACT_MISMATCH);
 
     // Unknown branch_kind and mutated reference_offset must fail closed.
-    mutable bad_kind_row: |jt|::BranchRow = source;
+    mutable bad_kind_row: |jump_threading|::BranchRow = source;
     bad_kind_row.branch_kind = 9u8;
-    let bad_before: [|jt|::BranchRow; 1] = [bad_kind_row];
-    let bad_after: [|jt|::BranchRow; 1] = [bad_kind_row];
-    assert_true(|jt|::validate_jump_threading(@blocks[..], @exits[..], @bad_before[..], @bad_after[..]).code == |jt|::ERR_ARTIFACT_MISMATCH);
+    let bad_before: [|jump_threading|::BranchRow; 1] = [bad_kind_row];
+    let bad_after: [|jump_threading|::BranchRow; 1] = [bad_kind_row];
+    assert_true(|jump_threading|::validate_jump_threading(@blocks[..], @exits[..], @bad_before[..], @bad_after[..]).code == |jump_threading|::ERR_ARTIFACT_MISMATCH);
 
-    mutable bad_ref_row: |jt|::BranchRow = source;
-    bad_ref_row.reference_offset = 6u64;
-    let ok_before: [|jt|::BranchRow; 1] = [source];
-    let bad_ref_after: [|jt|::BranchRow; 1] = [bad_ref_row];
-    assert_true(|jt|::validate_jump_threading(@blocks[..], @exits[..], @ok_before[..], @bad_ref_after[..]).code == |jt|::ERR_ARTIFACT_MISMATCH);
+    mutable bad_reference_row: |jump_threading|::BranchRow = source;
+    bad_reference_row.reference_offset = 6u64;
+    let ok_before: [|jump_threading|::BranchRow; 1] = [source];
+    let bad_reference_after: [|jump_threading|::BranchRow; 1] = [bad_reference_row];
+    assert_true(|jump_threading|::validate_jump_threading(@blocks[..], @exits[..], @ok_before[..], @bad_reference_after[..]).code == |jump_threading|::ERR_ARTIFACT_MISMATCH);
 }
 
 public machine test_elided_fallthrough_jump_into_relay()
@@ -250,20 +250,20 @@ public machine test_elided_fallthrough_jump_into_relay()
     crashes? Trap
 {
     // Entry block 0 falls straight into relay block 10 (at offset 0), which jumps to terminal block 30 (at offset 16).
-    let blocks: [|jt|::BlockTrampolineRow; 3] = [
-        |jt|::BlockTrampolineRow {
+    let blocks: [|jump_threading|::BlockTrampolineRow; 3] = [
+        |jump_threading|::BlockTrampolineRow {
             block_id: 0u32,
             offset: 0u64,
             is_trampoline: false,
             trampoline_target_block: 0u32
         },
-        |jt|::BlockTrampolineRow {
+        |jump_threading|::BlockTrampolineRow {
             block_id: 10u32,
             offset: 0u64,
             is_trampoline: true,
             trampoline_target_block: 30u32
         },
-        |jt|::BlockTrampolineRow {
+        |jump_threading|::BlockTrampolineRow {
             block_id: 30u32,
             offset: 16u64,
             is_trampoline: false,
@@ -275,8 +275,8 @@ public machine test_elided_fallthrough_jump_into_relay()
     mutable exit_block: [u32; 4];
     mutable exit_offset: [u64; 4];
     mutable trail: [u64; 4];
-    mutable exits: [|jt|::TrampolineExit; 4];
-    let rc: u32 = |jt|::resolve_trampoline_exits(
+    mutable exits: [|jump_threading|::TrampolineExit; 4];
+    let rc: u32 = |jump_threading|::resolve_trampoline_exits(
         @blocks[..],
         @mutable state_kind[..],
         @mutable state_next[..],
@@ -285,15 +285,15 @@ public machine test_elided_fallthrough_jump_into_relay()
         @mutable trail[..],
         @mutable exits[..]
     );
-    assert_true(rc == |jt|::OK);
+    assert_true(rc == |jump_threading|::OK);
 
-    let elided_entry: |jt|::BranchRow = |jt|::BranchRow {
+    let elided_entry: |jump_threading|::BranchRow = |jump_threading|::BranchRow {
         instruction_id: 1u32,
         alternative_key: 0u32,
         offset: 0u64,
         byte_len: 0u64,
         reference_offset: 0u64,
-        branch_kind: |jt|::BRANCH_JUMP,
+        branch_kind: |jump_threading|::BRANCH_JUMP,
         source_block: 0u32,
         target_block: 10u32,
         target_offset: 0u64,
@@ -303,13 +303,13 @@ public machine test_elided_fallthrough_jump_into_relay()
         decoded_target_offset: 0u64,
         reaches_rel8: true
     };
-    let cond_before: |jt|::BranchRow = |jt|::BranchRow {
+    let condition_before: |jump_threading|::BranchRow = |jump_threading|::BranchRow {
         instruction_id: 2u32,
         alternative_key: 0u32,
         offset: 8u64,
         byte_len: 2u64,
         reference_offset: 2u64,
-        branch_kind: |jt|::BRANCH_CONDITIONAL,
+        branch_kind: |jump_threading|::BRANCH_CONDITIONAL,
         source_block: 0u32,
         target_block: 10u32,
         target_offset: 0u64,
@@ -319,13 +319,13 @@ public machine test_elided_fallthrough_jump_into_relay()
         decoded_target_offset: 0u64,
         reaches_rel8: true
     };
-    let cond_after: |jt|::BranchRow = |jt|::BranchRow {
+    let condition_after: |jump_threading|::BranchRow = |jump_threading|::BranchRow {
         instruction_id: 2u32,
         alternative_key: 0u32,
         offset: 8u64,
         byte_len: 2u64,
         reference_offset: 2u64,
-        branch_kind: |jt|::BRANCH_CONDITIONAL,
+        branch_kind: |jump_threading|::BRANCH_CONDITIONAL,
         source_block: 0u32,
         target_block: 30u32,
         target_offset: 16u64,
@@ -337,32 +337,32 @@ public machine test_elided_fallthrough_jump_into_relay()
     };
 
     // Positive: elided entry jump stays unchanged; encoded conditional redirects (1 commit).
-    let before: [|jt|::BranchRow; 2] = [elided_entry, cond_before];
-    let after: [|jt|::BranchRow; 2] = [elided_entry, cond_after];
-    let vr: |jt|::ValidateThreadingResult = |jt|::validate_jump_threading(@blocks[..], @exits[..], @before[..], @after[..]);
-    assert_true(vr.code == |jt|::OK);
+    let before: [|jump_threading|::BranchRow; 2] = [elided_entry, condition_before];
+    let after: [|jump_threading|::BranchRow; 2] = [elided_entry, condition_after];
+    let vr: |jump_threading|::ValidateThreadingResult = |jump_threading|::validate_jump_threading(@blocks[..], @exits[..], @before[..], @after[..]);
+    assert_true(vr.code == |jump_threading|::OK);
     assert_true(vr.usage.rule_evaluations == 2u64);
     assert_true(vr.usage.commits == 1u64);
 
     // Negative 1: adding a byte (byte_len = 1) to the elided entry fails validation.
-    mutable forged_after: |jt|::BranchRow = elided_entry;
+    mutable forged_after: |jump_threading|::BranchRow = elided_entry;
     forged_after.byte_len = 1u64;
-    let bad_after_1: [|jt|::BranchRow; 2] = [forged_after, cond_after];
-    assert_true(|jt|::validate_jump_threading(@blocks[..], @exits[..], @before[..], @bad_after_1[..]).code == |jt|::ERR_ARTIFACT_MISMATCH);
+    let bad_after_1: [|jump_threading|::BranchRow; 2] = [forged_after, condition_after];
+    assert_true(|jump_threading|::validate_jump_threading(@blocks[..], @exits[..], @before[..], @bad_after_1[..]).code == |jump_threading|::ERR_ARTIFACT_MISMATCH);
 
     // Negative 2: nonzero displacement on an elided jump fails validation.
-    mutable bad_disp: |jt|::BranchRow = elided_entry;
-    bad_disp.byte_displacement = 5i64;
-    let bad_before_2: [|jt|::BranchRow; 1] = [bad_disp];
-    let bad_after_2: [|jt|::BranchRow; 1] = [bad_disp];
-    assert_true(|jt|::validate_jump_threading(@blocks[..], @exits[..], @bad_before_2[..], @bad_after_2[..]).code == |jt|::ERR_ARTIFACT_MISMATCH);
+    mutable bad_displacement: |jump_threading|::BranchRow = elided_entry;
+    bad_displacement.byte_displacement = 5i64;
+    let bad_before_2: [|jump_threading|::BranchRow; 1] = [bad_displacement];
+    let bad_after_2: [|jump_threading|::BranchRow; 1] = [bad_displacement];
+    assert_true(|jump_threading|::validate_jump_threading(@blocks[..], @exits[..], @bad_before_2[..], @bad_after_2[..]).code == |jump_threading|::ERR_ARTIFACT_MISMATCH);
 
     // Negative 3: zero-byte conditional branch targeting a relay must fail closed.
-    mutable bad_cond: |jt|::BranchRow = cond_before;
-    bad_cond.byte_len = 0u64;
-    let bad_before_3: [|jt|::BranchRow; 1] = [bad_cond];
-    let bad_after_3: [|jt|::BranchRow; 1] = [bad_cond];
-    assert_true(|jt|::validate_jump_threading(@blocks[..], @exits[..], @bad_before_3[..], @bad_after_3[..]).code == |jt|::ERR_ARTIFACT_MISMATCH);
+    mutable bad_condition: |jump_threading|::BranchRow = condition_before;
+    bad_condition.byte_len = 0u64;
+    let bad_before_3: [|jump_threading|::BranchRow; 1] = [bad_condition];
+    let bad_after_3: [|jump_threading|::BranchRow; 1] = [bad_condition];
+    assert_true(|jump_threading|::validate_jump_threading(@blocks[..], @exits[..], @bad_before_3[..], @bad_after_3[..]).code == |jump_threading|::ERR_ARTIFACT_MISMATCH);
 }
 
 public machine test_sorted_binary_lookup_and_unsorted_fallback()
@@ -373,59 +373,59 @@ public machine test_sorted_binary_lookup_and_unsorted_fallback()
     //   100 -> 300 -> 500 -> 700 (terminal @ 64)
     //   200 -> 600 -> 200 (cycle)
     //   400 -> 999 (missing target -> no exit)
-    let sorted_blocks: [|jt|::BlockTrampolineRow; 7] = [
-        |jt|::BlockTrampolineRow {
+    let sorted_blocks: [|jump_threading|::BlockTrampolineRow; 7] = [
+        |jump_threading|::BlockTrampolineRow {
             block_id: 100u32,
             offset: 0u64,
             is_trampoline: true,
             trampoline_target_block: 300u32
         },
-        |jt|::BlockTrampolineRow {
+        |jump_threading|::BlockTrampolineRow {
             block_id: 200u32,
             offset: 5u64,
             is_trampoline: true,
             trampoline_target_block: 600u32
         },
-        |jt|::BlockTrampolineRow {
+        |jump_threading|::BlockTrampolineRow {
             block_id: 300u32,
             offset: 10u64,
             is_trampoline: true,
             trampoline_target_block: 500u32
         },
-        |jt|::BlockTrampolineRow {
+        |jump_threading|::BlockTrampolineRow {
             block_id: 400u32,
             offset: 15u64,
             is_trampoline: true,
             trampoline_target_block: 999u32
         },
-        |jt|::BlockTrampolineRow {
+        |jump_threading|::BlockTrampolineRow {
             block_id: 500u32,
             offset: 20u64,
             is_trampoline: true,
             trampoline_target_block: 700u32
         },
-        |jt|::BlockTrampolineRow {
+        |jump_threading|::BlockTrampolineRow {
             block_id: 600u32,
             offset: 25u64,
             is_trampoline: true,
             trampoline_target_block: 200u32
         },
-        |jt|::BlockTrampolineRow {
+        |jump_threading|::BlockTrampolineRow {
             block_id: 700u32,
             offset: 64u64,
             is_trampoline: false,
             trampoline_target_block: 0u32
         }
     ];
-    assert_true(|jt|::blocks_sorted_by_id(@sorted_blocks[..], 0u64));
+    assert_true(|jump_threading|::blocks_sorted_by_id(@sorted_blocks[..], 0u64));
 
     mutable state_kind: [u8; 8];
     mutable state_next: [u64; 8];
     mutable exit_block: [u32; 8];
     mutable exit_offset: [u64; 8];
     mutable trail: [u64; 8];
-    mutable exits: [|jt|::TrampolineExit; 8];
-    assert_true(|jt|::resolve_trampoline_exits(
+    mutable exits: [|jump_threading|::TrampolineExit; 8];
+    assert_true(|jump_threading|::resolve_trampoline_exits(
         @sorted_blocks[..],
         @mutable state_kind[..],
         @mutable state_next[..],
@@ -433,7 +433,7 @@ public machine test_sorted_binary_lookup_and_unsorted_fallback()
         @mutable exit_offset[..],
         @mutable trail[..],
         @mutable exits[..]
-    ) == |jt|::OK);
+    ) == |jump_threading|::OK);
     assert_true(exits[0].has_exit && exits[0].block_id == 700u32 && exits[0].offset == 64u64);
     assert_true(!exits[1].has_exit);
     assert_true(exits[2].has_exit && exits[2].block_id == 700u32 && exits[2].offset == 64u64);
@@ -443,34 +443,34 @@ public machine test_sorted_binary_lookup_and_unsorted_fallback()
     assert_true(exits[6].has_exit && exits[6].block_id == 700u32 && exits[6].offset == 64u64);
 
     // Unsorted permutation must trigger linear fallback and produce identical exits.
-    let unsorted_blocks: [|jt|::BlockTrampolineRow; 4] = [
-        |jt|::BlockTrampolineRow {
+    let unsorted_blocks: [|jump_threading|::BlockTrampolineRow; 4] = [
+        |jump_threading|::BlockTrampolineRow {
             block_id: 500u32,
             offset: 20u64,
             is_trampoline: true,
             trampoline_target_block: 700u32
         },
-        |jt|::BlockTrampolineRow {
+        |jump_threading|::BlockTrampolineRow {
             block_id: 100u32,
             offset: 0u64,
             is_trampoline: true,
             trampoline_target_block: 500u32
         },
-        |jt|::BlockTrampolineRow {
+        |jump_threading|::BlockTrampolineRow {
             block_id: 700u32,
             offset: 64u64,
             is_trampoline: false,
             trampoline_target_block: 0u32
         },
-        |jt|::BlockTrampolineRow {
+        |jump_threading|::BlockTrampolineRow {
             block_id: 300u32,
             offset: 10u64,
             is_trampoline: true,
             trampoline_target_block: 100u32
         }
     ];
-    assert_true(!|jt|::blocks_sorted_by_id(@unsorted_blocks[..], 0u64));
-    assert_true(|jt|::resolve_trampoline_exits(
+    assert_true(!|jump_threading|::blocks_sorted_by_id(@unsorted_blocks[..], 0u64));
+    assert_true(|jump_threading|::resolve_trampoline_exits(
         @unsorted_blocks[..],
         @mutable state_kind[..],
         @mutable state_next[..],
@@ -478,33 +478,33 @@ public machine test_sorted_binary_lookup_and_unsorted_fallback()
         @mutable exit_offset[..],
         @mutable trail[..],
         @mutable exits[..]
-    ) == |jt|::OK);
+    ) == |jump_threading|::OK);
     assert_true(exits[0].has_exit && exits[0].block_id == 700u32 && exits[0].offset == 64u64);
     assert_true(exits[1].has_exit && exits[1].block_id == 700u32 && exits[1].offset == 64u64);
     assert_true(exits[2].has_exit && exits[2].block_id == 700u32 && exits[2].offset == 64u64);
     assert_true(exits[3].has_exit && exits[3].block_id == 700u32 && exits[3].offset == 64u64);
 
     // Duplicate IDs fail the strict sorted check so linear fallback preserves first-match order.
-    let dup_blocks: [|jt|::BlockTrampolineRow; 2] = [
-        |jt|::BlockTrampolineRow {
+    let dup_blocks: [|jump_threading|::BlockTrampolineRow; 2] = [
+        |jump_threading|::BlockTrampolineRow {
             block_id: 10u32,
             offset: 0u64,
             is_trampoline: false,
             trampoline_target_block: 0u32
         },
-        |jt|::BlockTrampolineRow {
+        |jump_threading|::BlockTrampolineRow {
             block_id: 10u32,
             offset: 8u64,
             is_trampoline: false,
             trampoline_target_block: 0u32
         }
     ];
-    assert_true(!|jt|::blocks_sorted_by_id(@dup_blocks[..], 0u64));
+    assert_true(!|jump_threading|::blocks_sorted_by_id(@dup_blocks[..], 0u64));
 
     // Validate redirected branch against the unsorted table too.
-    let before: [|jt|::BranchRow; 1] = [|jt|::BranchRow { instruction_id: 7u32, alternative_key: 0u32, offset: 10u64, byte_len: 5u64, reference_offset: 5u64, branch_kind: |jt|::BRANCH_JUMP, source_block: 300u32, target_block: 100u32, target_offset: 0u64, fallthrough_block: 0u32, fallthrough_offset: 0u64, byte_displacement: -15i64, decoded_target_offset: 0u64, reaches_rel8: true }];
-    let after: [|jt|::BranchRow; 1] = [|jt|::BranchRow { instruction_id: 7u32, alternative_key: 0u32, offset: 10u64, byte_len: 5u64, reference_offset: 5u64, branch_kind: |jt|::BRANCH_JUMP, source_block: 300u32, target_block: 700u32, target_offset: 64u64, fallthrough_block: 0u32, fallthrough_offset: 0u64, byte_displacement: 49i64, decoded_target_offset: 64u64, reaches_rel8: true }];
-    let vr: |jt|::ValidateThreadingResult = |jt|::validate_jump_threading(@unsorted_blocks[..], @exits[..], @before[..], @after[..]);
-    assert_true(vr.code == |jt|::OK);
+    let before: [|jump_threading|::BranchRow; 1] = [|jump_threading|::BranchRow { instruction_id: 7u32, alternative_key: 0u32, offset: 10u64, byte_len: 5u64, reference_offset: 5u64, branch_kind: |jump_threading|::BRANCH_JUMP, source_block: 300u32, target_block: 100u32, target_offset: 0u64, fallthrough_block: 0u32, fallthrough_offset: 0u64, byte_displacement: -15i64, decoded_target_offset: 0u64, reaches_rel8: true }];
+    let after: [|jump_threading|::BranchRow; 1] = [|jump_threading|::BranchRow { instruction_id: 7u32, alternative_key: 0u32, offset: 10u64, byte_len: 5u64, reference_offset: 5u64, branch_kind: |jump_threading|::BRANCH_JUMP, source_block: 300u32, target_block: 700u32, target_offset: 64u64, fallthrough_block: 0u32, fallthrough_offset: 0u64, byte_displacement: 49i64, decoded_target_offset: 64u64, reaches_rel8: true }];
+    let vr: |jump_threading|::ValidateThreadingResult = |jump_threading|::validate_jump_threading(@unsorted_blocks[..], @exits[..], @before[..], @after[..]);
+    assert_true(vr.code == |jump_threading|::OK);
     assert_true(vr.usage.commits == 1u64);
 }

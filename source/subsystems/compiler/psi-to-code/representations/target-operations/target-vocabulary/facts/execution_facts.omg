@@ -1,8 +1,8 @@
 // Callable reach and preparation roots used after the working program is gone.
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/representations/target-operations/target-vocabulary/src/facts/execution_facts.rs` 1:1.
 
-use {wire}/hashes/digest_encoder.omg as de;
-use {function_identity}/function_identity.omg as fi;
+use {wire}/hashes/digest_encoder.omg;
+use {function_identity}/function_identity.omg;
 
 // Domain tag: "omega.native-execution-facts.v2\0" (32 bytes including trailing NUL).
 public const NATIVE_EXECUTION_FACTS_DOMAIN: [u8; 32] = [
@@ -20,7 +20,7 @@ public const EXEC_FACTS_ERR_FOREIGN_CALLER_OR_TARGETS: u8 = 5u8;
 public const EXEC_FACTS_ERR_WORK_SCHEDULE_OVERFLOW: u8 = 6u8;
 
 public data NativeExecutionRoots [copy] {
-    psi: |fi|::TerminalPsiIdentity;
+    psi: |function_identity|::TerminalPsiIdentity;
     optimization_unit: [u8; 32];
     work_schedule_marker: u64;
     selection: [u8; 32];
@@ -98,14 +98,14 @@ public machine contains_sorted_u64(
                 match half_span < remaining_span && half_span < rows.length - low_index {
                     false -> false,
                     true -> {
-                        let mid: u64 = low_index + half_span;
-                        let value: u64 = rows[mid];
+                        let midpoint: u64 = low_index + half_span;
+                        let value: u64 = rows[midpoint];
                         match value == target {
                             true -> true,
                             false -> {
                                 match value < target {
                                     true -> {
-                                        let next_low: u64 = mid + 1u64;
+                                        let next_low: u64 = midpoint + 1u64;
                                         let next_span: u64 = remaining_span - half_span - 1u64;
                                         match next_low <= rows.length && next_span <= rows.length - next_low && next_span < remaining_span {
                                             true -> search(rows, next_low, next_span, target),
@@ -266,14 +266,14 @@ public machine find_entry_summary(
                 match half_span < remaining_span && half_span < entries.length - low_index {
                     false -> entries.length,
                     true -> {
-                        let mid: u64 = low_index + half_span;
-                        let value: u64 = entries[mid].entry;
+                        let midpoint: u64 = low_index + half_span;
+                        let value: u64 = entries[midpoint].entry;
                         match value == target {
-                            true -> mid,
+                            true -> midpoint,
                             false -> {
                                 match value < target {
                                     true -> {
-                                        let next_low: u64 = mid + 1u64;
+                                        let next_low: u64 = midpoint + 1u64;
                                         let next_span: u64 = remaining_span - half_span - 1u64;
                                         match next_low <= entries.length && next_span <= entries.length - next_low && next_span < remaining_span {
                                             true -> search(entries, next_low, next_span, target),
@@ -311,7 +311,7 @@ public machine encoded_execution_facts_len(
 
 // Validate execution facts invariants and compute exact v2 BLAKE3 identity.
 public machine seal_execution_facts(
-    enc: @mutable |de|::DomainDigestEncoder,
+    enc: @mutable |digest_encoder|::DomainDigestEncoder,
     roots: NativeExecutionRoots,
     main_roots: @[u64],
     main_reached: @[u64],
@@ -338,9 +338,9 @@ public machine seal_execution_facts(
                             match !entry_roster_matches(main_roots, roots.entry, entries) {
                                 true -> ExecutionFactsSealResult { error: EXEC_FACTS_ERR_ENTRY_ROSTER_MISMATCH, identity: zero },
                                 false -> {
-                                    let entries_err: u8 = validate_entries(entries, entry_roots_pool, entry_reached_pool, entry_bytes_pool, 0u64);
-                                    match entries_err != EXEC_FACTS_OK {
-                                        true -> ExecutionFactsSealResult { error: entries_err, identity: zero },
+                                    let entries_error: u8 = validate_entries(entries, entry_roots_pool, entry_reached_pool, entry_bytes_pool, 0u64);
+                                    match entries_error != EXEC_FACTS_OK {
+                                        true -> ExecutionFactsSealResult { error: entries_error, identity: zero },
                                         false -> {
                                             let dig: [u8; 32] = hash_facts(enc, roots, main_bytes, entries, entry_bytes_pool);
                                             ExecutionFactsSealResult { error: EXEC_FACTS_OK, identity: dig }
@@ -396,7 +396,7 @@ public machine seal_execution_facts(
     }
 
     machine hash_facts(
-        enc: @mutable |de|::DomainDigestEncoder,
+        enc: @mutable |digest_encoder|::DomainDigestEncoder,
         roots: NativeExecutionRoots,
         main_bytes: @[u8],
         entries: @[EntrySummarySpan],
@@ -405,26 +405,26 @@ public machine seal_execution_facts(
         requires roots.work_schedule_marker <= 4294967295u64
     {
         let dom: [u8; 32] = NATIVE_EXECUTION_FACTS_DOMAIN;
-        |de|::dde_init(enc, @dom[..]);
-        |de|::dde_raw(enc, @roots.psi.program_fingerprint[..]);
-        |de|::dde_u16(enc, roots.psi.vocabulary_marker);
-        |de|::dde_raw(enc, @roots.optimization_unit[..]);
-        |de|::dde_u32(enc, roots.work_schedule_marker as u32);
-        |de|::dde_raw(enc, @roots.selection[..]);
-        |de|::dde_u64(enc, roots.budget_per_pass[0u64]);
-        |de|::dde_u64(enc, roots.budget_per_pass[1u64]);
-        |de|::dde_u64(enc, roots.budget_per_pass[2u64]);
-        |de|::dde_u64(enc, roots.budget_per_pass[3u64]);
-        |de|::dde_u64(enc, roots.budget_per_pass[4u64]);
-        |de|::dde_u64(enc, roots.entry);
-        |de|::dde_bytes(enc, main_bytes);
-        |de|::dde_u64(enc, entries.length);
+        |digest_encoder|::dde_init(enc, @dom[..]);
+        |digest_encoder|::dde_raw(enc, @roots.psi.program_fingerprint[..]);
+        |digest_encoder|::dde_u16(enc, roots.psi.vocabulary_marker);
+        |digest_encoder|::dde_raw(enc, @roots.optimization_unit[..]);
+        |digest_encoder|::dde_u32(enc, roots.work_schedule_marker as u32);
+        |digest_encoder|::dde_raw(enc, @roots.selection[..]);
+        |digest_encoder|::dde_u64(enc, roots.budget_per_pass[0u64]);
+        |digest_encoder|::dde_u64(enc, roots.budget_per_pass[1u64]);
+        |digest_encoder|::dde_u64(enc, roots.budget_per_pass[2u64]);
+        |digest_encoder|::dde_u64(enc, roots.budget_per_pass[3u64]);
+        |digest_encoder|::dde_u64(enc, roots.budget_per_pass[4u64]);
+        |digest_encoder|::dde_u64(enc, roots.entry);
+        |digest_encoder|::dde_bytes(enc, main_bytes);
+        |digest_encoder|::dde_u64(enc, entries.length);
         hash_entries(enc, entries, bytes_pool, 0u64);
-        |de|::dde_finish(enc)
+        |digest_encoder|::dde_finish(enc)
     }
 
     machine hash_entries(
-        enc: @mutable |de|::DomainDigestEncoder,
+        digest_encoder: @mutable |digest_encoder|::DomainDigestEncoder,
         entries: @[EntrySummarySpan],
         bytes_pool: @[u8],
         index: u64
@@ -437,9 +437,9 @@ public machine seal_execution_facts(
                 let current_entry: EntrySummarySpan = entries[index];
                 match current_entry.bytes_start <= bytes_pool.length && current_entry.bytes_len <= bytes_pool.length - current_entry.bytes_start {
                     true -> {
-                        |de|::dde_u64(enc, current_entry.entry);
-                        |de|::dde_bytes(enc, bytes_pool[current_entry.bytes_start..current_entry.bytes_start + current_entry.bytes_len]);
-                        hash_entries(enc, entries, bytes_pool, index + 1u64)
+                        |digest_encoder|::dde_u64(digest_encoder, current_entry.entry);
+                        |digest_encoder|::dde_bytes(digest_encoder, bytes_pool[current_entry.bytes_start..current_entry.bytes_start + current_entry.bytes_len]);
+                        hash_entries(digest_encoder, entries, bytes_pool, index + 1u64)
                     },
                     false -> done()
                 }

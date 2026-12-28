@@ -90,10 +90,10 @@ machine check_predicate_scope(
     let outcome: bool8 = match index >= count {
         true -> true,
         false -> {
-            let val_id: u64 = predicate_values[index];
-            let ok: bool8 = match val_id > 0u64 && val_id - 1u64 < value_origins.length {
+            let value_id: u64 = predicate_values[index];
+            let check_passed: bool8 = match value_id > 0u64 && value_id - 1u64 < value_origins.length {
                 true -> {
-                    let origin: ValueOriginRow = value_origins[val_id - 1u64];
+                    let origin: ValueOriginRow = value_origins[value_id - 1u64];
                     match origin.kind {
                         0u8 -> true,
                         1u8 -> {
@@ -104,7 +104,7 @@ machine check_predicate_scope(
                 },
                 false -> false
             };
-            match ok {
+            match check_passed {
                 true -> check_predicate_scope(index + 1u64, count, header_block, predicate_values, value_origins),
                 false -> false
             }
@@ -388,13 +388,13 @@ machine check_arrival_bindings(
                 },
                 false -> false
             };
-            let dest_ok: bool8 = match array.edge_id > 0u64 && array.edge_id - 1u64 < edge_dest_blocks.length {
+            let destination_valid: bool8 = match array.edge_id > 0u64 && array.edge_id - 1u64 < edge_dest_blocks.length {
                 true -> {
                     edge_dest_blocks[array.edge_id - 1u64] == header_block
                 },
                 false -> false
             };
-            match obl_ok && dest_ok {
+            match obl_ok && destination_valid {
                 true -> check_arrival_bindings(index + 1u64, arrival_count, header_block, arrivals, obligations, edge_dest_blocks),
                 false -> false
             }

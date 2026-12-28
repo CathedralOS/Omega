@@ -2050,32 +2050,32 @@ public machine test_registered_subjects_defer_only_implicit_test_demands()
         subjects[1].symbol,
         subjects[6].symbol
     ];
-    mutable out: TestClosureScratch = TestClosureScratch { .. };
+    mutable test_closure_scratch: TestClosureScratch = TestClosureScratch { .. };
     let normal: |demand_types|::DeclarationSelectionOutcome = select_product(
         @subjects[..],
         @edges[..0],
         @slots[..],
         @edges[..],
-        @mutable out.selected_output[..]
+        @mutable test_closure_scratch.selected_output[..]
     );
     assert_true(|demand_types|::demand_refusal_is_none(normal.refusal) && normal.selected_count == 4);
-    assert_true(out.selected_output[0].arena_index == 1 && out.selected_output[1].arena_index == 4);
-    assert_true(out.selected_output[2].arena_index == 5 && out.selected_output[3].arena_index == 8);
+    assert_true(test_closure_scratch.selected_output[0].arena_index == 1 && test_closure_scratch.selected_output[1].arena_index == 4);
+    assert_true(test_closure_scratch.selected_output[2].arena_index == 5 && test_closure_scratch.selected_output[3].arena_index == 8);
     let selected: |demand_types|::DeclarationSelectionOutcome = select_product(
         @subjects[..],
         @edges[4..5],
         @slots[..],
         @edges[..],
-        @mutable out.selected_output[..]
+        @mutable test_closure_scratch.selected_output[..]
     );
     assert_true(|demand_types|::demand_refusal_is_none(selected.refusal) && selected.selected_count == 6);
-    assert_true(out.selected_output[1].arena_index == 2 && out.selected_output[2].arena_index == 3);
+    assert_true(test_closure_scratch.selected_output[1].arena_index == 2 && test_closure_scratch.selected_output[2].arena_index == 3);
     let short: |demand_types|::DeclarationSelectionOutcome = select_product(
         @subjects[..],
         @edges[..0],
         @slots[..],
         @edges[..],
-        @mutable out.selected_output[..2]
+        @mutable test_closure_scratch.selected_output[..2]
     );
     assert_true(short.refusal in |demand_types|::DemandRefusal::CapacityExceeded);
     subjects[1].is_valid = false;
@@ -2084,7 +2084,7 @@ public machine test_registered_subjects_defer_only_implicit_test_demands()
         @edges[..0],
         @slots[..],
         @edges[..],
-        @mutable out.selected_output[..]
+        @mutable test_closure_scratch.selected_output[..]
     );
     assert_true(invalid.refusal in |demand_types|::DemandRefusal::InvalidSubjectDeclaration);
 }
@@ -2093,8 +2093,8 @@ public machine test_symbol_and_frontier_status()
     satisfies DemandsAndFrontierTests::run
     crashes? Trap
 {
-    let valid_sym: |demand_types|::SymbolKey = |demand_types|::SymbolKey { arena_index: 1u32, generation: 1u32 };
-    assert_true(|demand_types|::symbol_key_is_valid(valid_sym));
+    let valid_symbol: |demand_types|::SymbolKey = |demand_types|::SymbolKey { arena_index: 1u32, generation: 1u32 };
+    assert_true(|demand_types|::symbol_key_is_valid(valid_symbol));
     assert_true(!|demand_types|::symbol_key_is_valid(|demand_types|::NO_SYMBOL_KEY));
 
     let fok: |frontier_engine|::FrontierError = |frontier_engine|::frontier_ok();
@@ -2115,11 +2115,11 @@ machine fill_20_scopes_and_base_entries(
         false -> {},
         true -> {
             // Scope 19 contains the registration operation symbol (900, 1); all others hold unique symbols.
-            let sym: |demand_types|::SymbolKey = match index == 19u64 {
+            let symbol_id: |demand_types|::SymbolKey = match index == 19u64 {
                 true -> make_symbol(900u32, 1u32),
                 false -> make_symbol((index + 1u64) as u32, 1u32)
             };
-            base_entries[index] = sym;
+            base_entries[index] = symbol_id;
             base_scopes[index] = |demand_types|::TargetLayoutScopeRecord {
                 target_id: index + 1u64,
                 checks_subject: false,
@@ -2169,7 +2169,7 @@ public machine test_scope_propagation_across_twenty_targets()
     let empty_providers: [|demand_types|::ProviderSelectionRecord; 0] = [];
     let empty_operands: [|scopes|::ProductOperandRecord; 0] = [];
     let empty_captures: [|scopes|::CapturedMachineApplicationRecord; 0] = [];
-    let empty_syms: [|demand_types|::SymbolKey; 0] = [];
+    let empty_symbols: [|demand_types|::SymbolKey; 0] = [];
     mutable scope_hdr: |scopes|::SpecializedScopeHeader = |scopes|::specialized_scope_header_empty(40u64);
     mutable out_scopes: [|demand_types|::TargetLayoutScopeRecord; 20];
     mutable out_counts: [u64; 20];
@@ -2183,7 +2183,7 @@ public machine test_scope_propagation_across_twenty_targets()
         @entry_apps[..],
         @empty_operands[..],
         @empty_captures[..],
-        @empty_syms[..],
+        @empty_symbols[..],
         40u64,
         @mutable scope_hdr,
         @mutable out_scopes[..],
@@ -2212,7 +2212,7 @@ public machine test_scope_propagation_across_twenty_targets()
         @entry_apps[..],
         @empty_operands[..],
         @empty_captures[..],
-        @empty_syms[..],
+        @empty_symbols[..],
         40u64,
         @mutable scope_hdr,
         @mutable out_scopes[0u64..16u64],
@@ -2255,10 +2255,10 @@ machine fill_200_materialized_expressions(
     match index < 200u64 {
         false -> {},
         true -> {
-            let owner_sym: |demand_types|::SymbolKey = make_symbol((4000u64 + index) as u32, 1u32);
-            owners[index] = owner_sym;
+            let owner_symbol: |demand_types|::SymbolKey = make_symbol((4000u64 + index) as u32, 1u32);
+            owners[index] = owner_symbol;
             spans[index] = |frontier_engine|::SymbolSpanRow {
-                symbol: owner_sym,
+                symbol: owner_symbol,
                 span: make_span(1u64, index, index + 1u64)
             };
             expressions[index] = |frontier_engine|::ExpressionCandidateRow {
@@ -2338,10 +2338,10 @@ public machine test_frontier_unbounded_200_deferred_rows_160_constants_and_80_pa
     assert_true(short_const_use.status == |frontier_engine|::FRONTIER_STATUS_CAPACITY_EXCEEDED);
 
     // 2. 200 deferred materialized-expression rows (> legacy DEFERRED_REFUSAL_MAX_ROWS = 128).
-    mutable exprs200: [|frontier_engine|::ExpressionCandidateRow; 200];
+    mutable expression_candidate_row_buffer: [|frontier_engine|::ExpressionCandidateRow; 200];
     mutable owners200: [|demand_types|::SymbolKey; 200];
-    mutable spans200: [|frontier_engine|::SymbolSpanRow; 200];
-    fill_200_materialized_expressions(@mutable exprs200[..], @mutable owners200[..], @mutable spans200[..], 0u64);
+    mutable symbol_span_row_buffer: [|frontier_engine|::SymbolSpanRow; 200];
+    fill_200_materialized_expressions(@mutable expression_candidate_row_buffer[..], @mutable owners200[..], @mutable symbol_span_row_buffer[..], 0u64);
 
     let empty_consts: [|frontier_engine|::ConstDeclarationRow; 0] = [];
     let empty_sites: [|frontier_engine|::ConstantUseSite; 0] = [];
@@ -2349,14 +2349,14 @@ public machine test_frontier_unbounded_200_deferred_rows_160_constants_and_80_pa
     let empty_u64: [u64; 0] = [];
     let empty_trefs: [|demand_types|::TypeReferenceIndexRow; 0] = [];
     let empty_tcands: [|frontier_engine|::TypeReferenceCandidateRow; 0] = [];
-    let empty_syms: [|demand_types|::SymbolKey; 0] = [];
+    let empty_symbols: [|demand_types|::SymbolKey; 0] = [];
     let empty_refusals: [|demand_types|::RefusalOwnerRow; 0] = [];
 
     mutable def_hdr: |frontier_engine|::DeferredRefusalHeader = |frontier_engine|::deferred_refusal_header_empty();
     mutable def_rows: [|frontier_engine|::DeferredRefusalRow; 200];
-    mutable expr_cands: [|frontier_engine|::CandidateJobTag; 200];
+    mutable expression_candidates: [|frontier_engine|::CandidateJobTag; 200];
     mutable type_cands: [|frontier_engine|::CandidateJobTag; 16];
-    mutable jobs200: [|frontier_engine|::SourceJobRow; 200];
+    mutable source_job_row_buffer: [|frontier_engine|::SourceJobRow; 200];
     mutable written200: [|frontier_engine|::SourceJobRow; 200];
 
     let deferred_ok: |frontier_engine|::FrontierError = |frontier_engine|::defer_declared_requests_slices(
@@ -2366,25 +2366,25 @@ public machine test_frontier_unbounded_200_deferred_rows_160_constants_and_80_pa
         @empty_consts[..],
         @empty_sites[..],
         @empty_desig[..],
-        @exprs200[..],
+        @expression_candidate_row_buffer[..],
         @empty_u64[..],
         @empty_trefs[..],
         @empty_tcands[..],
-        @empty_syms[..],
+        @empty_symbols[..],
         0u64,
-        @empty_syms[..],
+        @empty_symbols[..],
         0u64,
-        @empty_syms[..],
+        @empty_symbols[..],
         0u64,
         @owners200[..],
-        @empty_syms[..],
+        @empty_symbols[..],
         @empty_refusals[..],
-        @spans200[..],
+        @symbol_span_row_buffer[..],
         @mutable uneval_s[..],
         @mutable owned_s[..],
-        @mutable expr_cands[..],
+        @mutable expression_candidates[..],
         @mutable type_cands[..],
-        @mutable jobs200[..]
+        @mutable source_job_row_buffer[..]
     );
     assert_true(deferred_ok.status == |frontier_engine|::FRONTIER_STATUS_OK && def_hdr.row_count == 200u64);
     assert_true(|frontier_engine|::deferred_refusal_table_contains_slices(
@@ -2394,58 +2394,58 @@ public machine test_frontier_unbounded_200_deferred_rows_160_constants_and_80_pa
         |frontier_engine|::DEFERRED_REQUEST_MATERIALIZED_EXPRESSION
     ));
 
-    let req_ok: |frontier_engine|::FrontierError = |frontier_engine|::require_recorded_requests_slices(
+    let requirement_valid: |frontier_engine|::FrontierError = |frontier_engine|::require_recorded_requests_slices(
         @def_hdr,
         @def_rows[..],
         |frontier_engine|::recorded_work_summary_empty(),
         @empty_consts[..],
         @empty_sites[..],
         @empty_desig[..],
-        @exprs200[..],
+        @expression_candidate_row_buffer[..],
         @empty_u64[..],
         @empty_trefs[..],
         @empty_tcands[..],
-        @empty_syms[..],
+        @empty_symbols[..],
         0u64,
-        @empty_syms[..],
+        @empty_symbols[..],
         0u64,
-        @empty_syms[..],
+        @empty_symbols[..],
         0u64,
         @owners200[..],
-        @empty_syms[..],
+        @empty_symbols[..],
         @empty_refusals[..],
         @mutable uneval_s[..],
         @mutable owned_s[..],
-        @mutable expr_cands[..],
+        @mutable expression_candidates[..],
         @mutable type_cands[..],
-        @mutable jobs200[..]
+        @mutable source_job_row_buffer[..]
     );
-    assert_true(req_ok.status == |frontier_engine|::FRONTIER_STATUS_OK);
+    assert_true(requirement_valid.status == |frontier_engine|::FRONTIER_STATUS_OK);
 
     // Refresh preserves all 200 non-written, non-layout materialized-expression rows.
-    let ref_ok: |frontier_engine|::FrontierError = |frontier_engine|::refresh_evaluated_requests_slices(
+    let reference_valid: |frontier_engine|::FrontierError = |frontier_engine|::refresh_evaluated_requests_slices(
         @mutable def_hdr,
         @mutable def_rows[..],
-        @exprs200[..],
+        @expression_candidate_row_buffer[..],
         @empty_u64[..],
         @empty_trefs[..],
         @empty_tcands[..],
-        @empty_syms[..],
+        @empty_symbols[..],
         0u64,
-        @empty_syms[..],
+        @empty_symbols[..],
         0u64,
-        @empty_syms[..],
+        @empty_symbols[..],
         0u64,
         @owners200[..],
-        @empty_syms[..],
+        @empty_symbols[..],
         @empty_refusals[..],
-        @spans200[..],
-        @mutable expr_cands[..],
+        @symbol_span_row_buffer[..],
+        @mutable expression_candidates[..],
         @mutable type_cands[..],
-        @mutable jobs200[..],
+        @mutable source_job_row_buffer[..],
         @mutable written200[..]
     );
-    assert_true(ref_ok.status == |frontier_engine|::FRONTIER_STATUS_OK && def_hdr.row_count == 200u64);
+    assert_true(reference_valid.status == |frontier_engine|::FRONTIER_STATUS_OK && def_hdr.row_count == 200u64);
 
     // Negative twin: undersized deferred rows slice (128 < 200) fails closed with CAPACITY_EXCEEDED.
     mutable short_hdr: |frontier_engine|::DeferredRefusalHeader = |frontier_engine|::deferred_refusal_header_empty();
@@ -2456,34 +2456,40 @@ public machine test_frontier_unbounded_200_deferred_rows_160_constants_and_80_pa
         @empty_consts[..],
         @empty_sites[..],
         @empty_desig[..],
-        @exprs200[..],
+        @expression_candidate_row_buffer[..],
         @empty_u64[..],
         @empty_trefs[..],
         @empty_tcands[..],
-        @empty_syms[..],
+        @empty_symbols[..],
         0u64,
-        @empty_syms[..],
+        @empty_symbols[..],
         0u64,
-        @empty_syms[..],
+        @empty_symbols[..],
         0u64,
         @owners200[..],
-        @empty_syms[..],
+        @empty_symbols[..],
         @empty_refusals[..],
-        @spans200[..],
+        @symbol_span_row_buffer[..],
         @mutable uneval_s[..],
         @mutable owned_s[..],
-        @mutable expr_cands[..],
+        @mutable expression_candidates[..],
         @mutable type_cands[..],
-        @mutable jobs200[..]
+        @mutable source_job_row_buffer[..]
     );
     assert_true(deferred_short.status == |frontier_engine|::FRONTIER_STATUS_CAPACITY_EXCEEDED);
 
     // 3. 80 authority packages (> legacy 64-bit allow_mask cap) with cross-package grant & rejoin checks.
-    mutable prev_scope: |frontier_engine|::AuthorityScopeHeader = |frontier_engine|::authority_scope_header_empty();
-    mutable prev_pkgs: [u64; 80];
-    mutable prev_grants: [|frontier_engine|::AuthorityGrantEdge; 82];
-    assert_true(populate_80_authority_packages(@mutable prev_scope, @mutable prev_pkgs[..], @mutable prev_grants[..], 0u64));
-    assert_true(|frontier_engine|::authority_scope_grant_edge_slices(@mutable prev_scope, @prev_pkgs[..], @mutable prev_grants[..], 179u64, 100u64));
+    mutable previous_scope: |frontier_engine|::AuthorityScopeHeader = |frontier_engine|::authority_scope_header_empty();
+    mutable previous_packages: [u64; 80];
+    mutable previous_grants: [|frontier_engine|::AuthorityGrantEdge; 82];
+    assert_true(populate_80_authority_packages(@mutable previous_scope, @mutable previous_packages[..], @mutable previous_grants[..], 0u64));
+    assert_true(|frontier_engine|::authority_scope_grant_edge_slices(
+        @mutable previous_scope,
+        @previous_packages[..],
+        @mutable previous_grants[..],
+        179u64,
+        100u64
+    ));
 
     mutable cur_scope: |frontier_engine|::AuthorityScopeHeader = |frontier_engine|::authority_scope_header_empty();
     mutable cur_pkgs: [u64; 80];
@@ -2492,22 +2498,29 @@ public machine test_frontier_unbounded_200_deferred_rows_160_constants_and_80_pa
     assert_true(|frontier_engine|::authority_scope_grant_edge_slices(@mutable cur_scope, @cur_pkgs[..], @mutable cur_grants[..], 179u64, 100u64));
     assert_true(|frontier_engine|::authority_scope_allows_grant_slices(@cur_scope, @cur_grants[..], 179u64, 100u64));
     assert_true(!|frontier_engine|::authority_scope_allows_grant_slices(@cur_scope, @cur_grants[..], 100u64, 179u64));
-    assert_true(|frontier_engine|::authority_scope_equals_slices(@prev_scope, @prev_pkgs[..], @prev_grants[..], @cur_scope, @cur_pkgs[..], @cur_grants[..]));
+    assert_true(|frontier_engine|::authority_scope_equals_slices(
+        @previous_scope,
+        @previous_packages[..],
+        @previous_grants[..],
+        @cur_scope,
+        @cur_pkgs[..],
+        @cur_grants[..]
+    ));
     assert_true(!|frontier_engine|::authority_scope_equals_slices(
-        @prev_scope,
-        @prev_pkgs[0u64..79u64],
-        @prev_grants[..],
+        @previous_scope,
+        @previous_packages[0u64..79u64],
+        @previous_grants[..],
         @cur_scope,
         @cur_pkgs[..],
         @cur_grants[..]
     ));
 
     let retained: [|frontier_engine|::RetainedSourceFile; 1] = [|frontier_engine|::RetainedSourceFile { is_toolchain: false, has_package_identity: true, package_identity: 179u64 }];
-    mutable auth_state: |frontier_engine|::PreCheckAuthorityHeader = |frontier_engine|::pre_check_authority_new(true, prev_scope);
+    mutable auth_state: |frontier_engine|::PreCheckAuthorityHeader = |frontier_engine|::pre_check_authority_new(true, previous_scope);
     let rejoin_ok: u8 = |frontier_engine|::pre_check_rejoin_source_authority_slices(
         @mutable auth_state,
-        @mutable prev_pkgs[..],
-        @mutable prev_grants[..],
+        @mutable previous_packages[..],
+        @mutable previous_grants[..],
         @retained[..],
         true,
         cur_scope,
@@ -2518,8 +2531,8 @@ public machine test_frontier_unbounded_200_deferred_rows_160_constants_and_80_pa
     let peer_state: |frontier_engine|::PreCheckAuthorityHeader = |frontier_engine|::pre_check_authority_new(true, cur_scope);
     assert_true(|frontier_engine|::pre_check_same_pending_work_slices(
         @auth_state,
-        @prev_pkgs[..],
-        @prev_grants[..],
+        @previous_packages[..],
+        @previous_grants[..],
         @peer_state,
         @cur_pkgs[..],
         @cur_grants[..]
@@ -2534,17 +2547,17 @@ public machine test_frontier_unbounded_200_deferred_rows_160_constants_and_80_pa
     assert_true(populate_80_authority_packages(@mutable narrowed_scope, @mutable narrowed_pkgs[..], @mutable narrowed_grants[..], 0u64));
     assert_true(!|frontier_engine|::authority_scope_allows_grant_slices(@narrowed_scope, @narrowed_grants[..], 179u64, 100u64));
     assert_true(!|frontier_engine|::authority_scope_equals_slices(
-        @prev_scope,
-        @prev_pkgs[..],
-        @prev_grants[..],
+        @previous_scope,
+        @previous_packages[..],
+        @previous_grants[..],
         @narrowed_scope,
         @narrowed_pkgs[..],
         @narrowed_grants[..]
     ));
     let rejoin_lost: u8 = |frontier_engine|::pre_check_rejoin_source_authority_slices(
         @mutable auth_state,
-        @mutable prev_pkgs[..],
-        @mutable prev_grants[..],
+        @mutable previous_packages[..],
+        @mutable previous_grants[..],
         @retained[..],
         true,
         narrowed_scope,
@@ -2558,8 +2571,8 @@ public machine test_frontier_unbounded_200_deferred_rows_160_constants_and_80_pa
     // Negative twin 2: undersized state_packages slice (64 < 80) fails closed with CAPACITY_EXCEEDED.
     let rejoin_short: u8 = |frontier_engine|::pre_check_rejoin_source_authority_slices(
         @mutable auth_state,
-        @mutable prev_pkgs[0u64..64u64],
-        @mutable prev_grants[..],
+        @mutable previous_packages[0u64..64u64],
+        @mutable previous_grants[..],
         @retained[..],
         true,
         cur_scope,

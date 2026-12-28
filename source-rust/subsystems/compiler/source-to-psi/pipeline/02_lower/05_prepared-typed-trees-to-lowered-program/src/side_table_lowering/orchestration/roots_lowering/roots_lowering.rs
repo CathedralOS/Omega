@@ -133,19 +133,19 @@ pub(in crate::side_table_lowering) fn resolve_side_table_numeric_intrinsic(
 // type crosses the boundary. Keep all width bits in the compiler atom.
 pub(in crate::side_table_lowering) fn boundary_boolean_identity(
     pool: &typed_trees::side_table::TypePool,
-    ty: typed_trees::side_table::TypeId,
+    type_id: typed_trees::side_table::TypeId,
 ) -> Option<String> {
-    if pool.kind(ty)? != typed_trees::side_table::TypeKind::Bool {
+    if pool.kind(type_id)? != typed_trees::side_table::TypeKind::Bool {
         return None;
     }
     Some(application_identity::type_identity::compiler_type_identity(
-        &pool.scalar_name(ty)?,
+        &pool.scalar_name(type_id)?,
     ))
 }
 
 pub(in crate::side_table_lowering) fn boundary_method_operands(
     pool: &typed_trees::side_table::TypePool,
-    type_args: &[u32],
+    type_arguments: &[u32],
     const_overrides: &[(usize, u64)],
 ) -> Option<Vec<(semantic_vocabulary::CallingOperandKind, String)>> {
     use application_identity::type_identity::{
@@ -156,7 +156,7 @@ pub(in crate::side_table_lowering) fn boundary_method_operands(
     use semantic_vocabulary::CallingOperandKind;
     use typed_trees::side_table::TypeId;
 
-    let total = type_args.len().max(
+    let total = type_arguments.len().max(
         const_overrides
             .iter()
             .map(|&(slot, _)| slot + 1)
@@ -168,7 +168,7 @@ pub(in crate::side_table_lowering) fn boundary_method_operands(
     }
     let mut operands = Vec::with_capacity(total);
     for slot in 0..total {
-        let ty = type_args.get(slot).copied().and_then(TypeId::new);
+        let ty = type_arguments.get(slot).copied().and_then(TypeId::new);
         let constant = const_overrides
             .iter()
             .find_map(|&(index, value)| (index == slot).then_some(value))
@@ -560,23 +560,23 @@ pub(in crate::side_table_lowering) fn lower_from_side_tables_internal(
         {
             continue;
         }
-        let type_params = input
+        let type_parameters = input
             .syntax
             .items
             .type_parameters(domain_def.type_parameters);
-        if type_params.len() != 1
+        if type_parameters.len() != 1
             || !matches!(
-                type_params[0].kind,
+                type_parameters[0].kind,
                 syntax_trees::item::TypeParameterKind::Type
             )
         {
             continue;
         }
-        let param_name = type_params[0].name.as_str(input.syntax);
+        let parameter_name = type_parameters[0].name.as_str(input.syntax);
         let is_carrier_generic = matches!(
             input.syntax.type_references.type_reference(domain_def.target_type),
             syntax_trees::types::TypeReferenceNode::Named(ident)
-                if ident.as_str(input.syntax) == param_name
+                if ident.as_str(input.syntax) == parameter_name
         );
         if !is_carrier_generic {
             continue;

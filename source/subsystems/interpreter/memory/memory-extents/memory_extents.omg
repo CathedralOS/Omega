@@ -5,41 +5,42 @@
 // - `loans_and_claims.omg`: activation claims, external loans, and ordering events.
 // - `mapping.omg`: address-space mapping lifecycle transitions.
 
-use extent.omg as ext;
-use loans_and_claims.omg as lc;
+use extent.omg;
+use loans_and_claims.omg;
 use mapping.omg as map;
 
 public machine empty_split_path(
-) -> |ext|::SplitPath {
-    |ext|::empty_split_path()
+) -> |extent|::SplitPath {
+    |extent|::empty_split_path()
 }
 
 public machine split_path_push(
-    path: |ext|::SplitPath,
+    path: |extent|::SplitPath,
     branch: u64
-) -> |ext|::SplitPath {
-    |ext|::split_path_push(path, branch)
+) -> |extent|::SplitPath {
+    |extent|::split_path_push(path, branch)
 }
 
 public machine split_path_last(
-    path: |ext|::SplitPath
+    path: |extent|::SplitPath
 ) -> u64 {
-    |ext|::split_path_last(path)
+    |extent|::split_path_last(path)
 }
 
 public machine is_power_of_two_u64(
     first_value: u64
 ) -> bool8 {
-    |lc|::is_power_of_two_u64(first_value)
+    |loans_and_claims|::is_power_of_two_u64(first_value)
 }
 
 public machine ledger_find_claim(
-    live: @[|lc|::ActivationClaim],
+    live: @[|loans_and_claims|::ActivationClaim],
     live_len: u64,
     id: u64
-) -> |lc|::ClaimLookupResult
-    requires live_len <= live.length {
-    |lc|::ledger_find_claim(live, live_len, id)
+) -> |loans_and_claims|::ClaimLookupResult
+    requires live_len <= live.length
+{
+    |loans_and_claims|::ledger_find_claim(live, live_len, id)
 }
 
 public machine begin_mapping(
@@ -48,7 +49,7 @@ public machine begin_mapping(
     source_length: u64,
     source_space: u64,
     source_rights: u64,
-    destination: |ext|::Extent,
+    destination: |extent|::Extent,
     identity: u64,
     grant: |map|::MappingGrant
 ) -> |map|::MapStartResult {

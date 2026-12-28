@@ -302,9 +302,9 @@ let index = -1, timer = 0, playing = false, pace = 1;
 
 const SPRING = (() => {
   if (!(window.CSS && CSS.supports("animation-timing-function", "linear(0, 1)"))) return "cubic-bezier(.3,.7,0,1)";
-  const n = 28, stops = [];
-  for (let i = 0; i <= n; i++) { const t = i / n; stops.push(Math.min(1.12, 1 - Math.exp(-6 * t) * Math.cos(10 * t)).toFixed(3)); }
-  stops[n] = "1";
+  const sampleCount = 28, stops = [];
+  for (let sampleIndex = 0; sampleIndex <= sampleCount; sampleIndex++) { const progress = sampleIndex / sampleCount; stops.push(Math.min(1.12, 1 - Math.exp(-6 * progress) * Math.cos(10 * progress)).toFixed(3)); }
+  stops[sampleCount] = "1";
   return `linear(${stops.join(", ")})`;
 })();
 const HAS_MOTION_PATH = !!(window.CSS && CSS.supports("offset-path", 'path("M0 0 L1 1")'));
@@ -313,10 +313,10 @@ const cssVar = (name) => getComputedStyle(document.documentElement).getPropertyV
 function tokens() {
   const keywords = new Set(["use", "machine", "reaches", "transition", "state", "let", "block", "as", "in"]);
   const out = [];
-  for (const m of SOURCE.matchAll(/[A-Za-z_][A-Za-z_0-9]*|\d+|::|->|[{}();:,+|./]/g)) {
-    const t = m[0];
-    const kind = keywords.has(t) ? "kw" : /^\d/.test(t) ? "num" : /^[A-Za-z_]/.test(t) ? "id" : "op";
-    out.push(`<span class="tok ${kind}">${esc(t)}</span>`);
+  for (const tokenMatch of SOURCE.matchAll(/[A-Za-z_][A-Za-z_0-9]*|\d+|::|->|[{}();:,+|./]/g)) {
+    const tokenText = tokenMatch[0];
+    const kind = keywords.has(tokenText) ? "kw" : /^\d/.test(tokenText) ? "num" : /^[A-Za-z_]/.test(tokenText) ? "id" : "op";
+    out.push(`<span class="tok ${kind}">${esc(tokenText)}</span>`);
   }
   return out.join("");
 }
@@ -463,28 +463,28 @@ function paintGraph(step, from) {
   if (step.key === "coverage" && forward && !reduced) pulse(edgeEls[EDGES.length - 1]);
   $("lock").textContent = step.key === "published" ? "published · the portable boundary" : step.lane === "omega" ? "published · Omega realizes it for one target" : step.lane === "run" ? "published · only these paths can run" : "";
   if (step.lane === "run") {
-    const r = RUN[step.runIndex];
-    edgeEls.forEach((el, i) => { if (EDGES[i] === r.edge) el.setAttribute("class", "edge taken"); });
-    $("n-" + r.state).setAttribute("class", "node active");
-    moveToken(r.edge, forward);
+    const runStep = RUN[step.runIndex];
+    edgeEls.forEach((edgeElement, edgeIndex) => { if (EDGES[edgeIndex] === runStep.edge) edgeElement.setAttribute("class", "edge taken"); });
+    $("n-" + runStep.state).setAttribute("class", "node active");
+    moveToken(runStep.edge, forward);
   }
 }
 
 function paintSide(step) {
   // source highlight
   const lines = new Set(), soft = new Set();
-  const range = ([a, b]) => { for (let l = a; l <= b; l++) soft.add(l); };
-  if (step.key === "source" || step.key === "syntax") for (let l = 1; l <= SOURCE.split("\n").length; l++) soft.add(l);
-  if (step.key === "names") [7, 12, 13, 14, 20].forEach((l) => lines.add(l));
-  if (step.key === "types") [9, 18, 23].forEach((l) => lines.add(l));
-  if (step.key === "check") EDGE_LINE[EDGES[step.edgeIndex]].forEach((l) => lines.add(l));
-  if (step.key === "coverage") [11, 12, 13, 14, 15].forEach((l) => lines.add(l));
-  if (step.lane === "run") { const r = RUN[step.runIndex]; range(STATE_LINES[r.state] || [25, 25]); EDGE_LINE[r.edge].forEach((l) => lines.add(l)); }
-  document.querySelectorAll("#src .ln").forEach((el) => {
-    const l = Number(el.dataset.l);
-    el.classList.toggle("hl", lines.has(l));
-    el.classList.toggle("run", lines.has(l) && step.lane === "run");
-    el.classList.toggle("soft", !lines.has(l) && soft.has(l));
+  const range = ([firstLine, lastLine]) => { for (let lineNumber = firstLine; lineNumber <= lastLine; lineNumber++) soft.add(lineNumber); };
+  if (step.key === "source" || step.key === "syntax") for (let lineNumber = 1; lineNumber <= SOURCE.split("\n").length; lineNumber++) soft.add(lineNumber);
+  if (step.key === "names") [7, 12, 13, 14, 20].forEach((lineNumber) => lines.add(lineNumber));
+  if (step.key === "types") [9, 18, 23].forEach((lineNumber) => lines.add(lineNumber));
+  if (step.key === "check") EDGE_LINE[EDGES[step.edgeIndex]].forEach((lineNumber) => lines.add(lineNumber));
+  if (step.key === "coverage") [11, 12, 13, 14, 15].forEach((lineNumber) => lines.add(lineNumber));
+  if (step.lane === "run") { const runStep = RUN[step.runIndex]; range(STATE_LINES[runStep.state] || [25, 25]); EDGE_LINE[runStep.edge].forEach((lineNumber) => lines.add(lineNumber)); }
+  document.querySelectorAll("#src .ln").forEach((lineElement) => {
+    const lineNumber = Number(lineElement.dataset.l);
+    lineElement.classList.toggle("hl", lines.has(lineNumber));
+    lineElement.classList.toggle("run", lines.has(lineNumber) && step.lane === "run");
+    lineElement.classList.toggle("soft", !lines.has(lineNumber) && soft.has(lineNumber));
   });
   if (lines.size) { const first = document.querySelector(`#src .ln[data-l="${Math.min(...lines)}"]`); first?.scrollIntoView({ block: "nearest", behavior: reduced ? "auto" : "smooth" }); }
 

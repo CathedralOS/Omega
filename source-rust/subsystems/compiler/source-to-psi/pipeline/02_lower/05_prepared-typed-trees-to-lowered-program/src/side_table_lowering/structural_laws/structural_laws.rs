@@ -538,7 +538,7 @@ fn declare_record_fields(
     if fields.is_empty() {
         return None;
     }
-    let ty = signature.arena.product_type(&fields)?;
+    let value_type = signature.arena.product_type(&fields)?;
     let universe = signature
         .arena
         .insert(Term::Sort(Sort::Type(Level::Constant(0))));
@@ -556,7 +556,7 @@ fn declare_record_fields(
     });
     signature
         .declarations
-        .push(Declaration::definition(0, universe, ty));
+        .push(Declaration::definition(0, universe, value_type));
     Some(position)
 }
 
@@ -566,11 +566,11 @@ fn type_decl_for_ref(
     signature: &mut MathematicalSignature,
     reference: TypeReferenceHandle,
 ) -> Option<u32> {
-    let sym = data_symbol(context, reference)?;
-    if sym == carrier.symbol {
+    let symbol = data_symbol(context, reference)?;
+    if symbol == carrier.symbol {
         return Some(carrier.data);
     }
-    declare_record(context, carrier, signature, sym)
+    declare_record(context, carrier, signature, symbol)
 }
 
 fn is_recursive(context: &SideTableContext<'_>, symbol: u32) -> bool {
@@ -579,25 +579,25 @@ fn is_recursive(context: &SideTableContext<'_>, symbol: u32) -> bool {
 
 fn callable_const_param_arity(
     context: &SideTableContext<'_>,
-    param: &syntax_trees::item::TypeParameter,
+    parameter: &syntax_trees::item::TypeParameter,
     carrier_symbol: u32,
 ) -> Option<usize> {
-    let syntax_trees::item::TypeParameterKind::Const { type_reference } = param.kind else {
+    let syntax_trees::item::TypeParameterKind::Const { type_reference } = parameter.kind else {
         return None;
     };
     let type_id = context.type_reference_type(type_reference)?;
-    let sig_handle = context.callable_signature_for_type(type_id)?;
-    let sig = context.syntax.items.state_signature(sig_handle);
-    if !sig.type_parameters.is_empty()
-        || !sig.service_reaches.is_empty()
-        || !sig.invokes.is_empty()
-        || data_symbol(context, sig.return_type) != Some(carrier_symbol)
+    let signature_handle = context.callable_signature_for_type(type_id)?;
+    let signature = context.syntax.items.state_signature(signature_handle);
+    if !signature.type_parameters.is_empty()
+        || !signature.service_reaches.is_empty()
+        || !signature.invokes.is_empty()
+        || data_symbol(context, signature.return_type) != Some(carrier_symbol)
     {
         return None;
     }
-    let params = context.syntax.items.state_parameters(sig.parameters);
-    if params.is_empty()
-        || !params.iter().all(|&handle| {
+    let parameters = context.syntax.items.state_parameters(signature.parameters);
+    if parameters.is_empty()
+        || !parameters.iter().all(|&handle| {
             let formal = context.syntax.items.state_parameter(handle);
             !formal.is_mutable
                 && data_symbol(context, formal.type_reference) == Some(carrier_symbol)
@@ -605,7 +605,7 @@ fn callable_const_param_arity(
     {
         return None;
     }
-    Some(params.len())
+    Some(parameters.len())
 }
 
 pub(super) fn is_callable_generic_proof_machine(
@@ -732,15 +732,15 @@ pub(super) fn is_direct_proof_citation(context: &SideTableContext<'_>, machine: 
     if call.receiver.is_valid() || !call.machine_arguments.is_empty() {
         return false;
     }
-    let args = syntax.expressions.expression_handles(call.arguments);
-    if args.is_empty()
-        || !args
+    let arguments = syntax.expressions.expression_handles(call.arguments);
+    if arguments.is_empty()
+        || !arguments
             .iter()
             .all(|&arg| match syntax.expressions.expression(arg) {
                 ExpressionNode::Name { .. } => true,
                 ExpressionNode::StructLiteral(lit_handle) => {
-                    let lit = syntax.expressions.struct_literal(*lit_handle);
-                    lit.fields.is_empty()
+                    let literal = syntax.expressions.struct_literal(*lit_handle);
+                    literal.fields.is_empty()
                         && context
                             .effective_expression_type(None, arg)
                             .and_then(|ty| context.typed.type_pool.row(ty))
@@ -895,18 +895,18 @@ fn stored_quotient_equivalence_carrier(
     if !returns_unit {
         return None;
     }
-    let params = syntax.items.state_parameters(state.parameters);
-    if params.is_empty() {
+    let parameters = syntax.items.state_parameters(state.parameters);
+    if parameters.is_empty() {
         return None;
     }
     let first_carrier = data_symbol(
         context,
-        syntax.items.state_parameter(params[0]).type_reference,
+        syntax.items.state_parameter(parameters[0]).type_reference,
     )?;
     if !is_stored_integer_quotient_carrier(context, first_carrier) {
         return None;
     }
-    if !params.iter().all(|&handle| {
+    if !parameters.iter().all(|&handle| {
         data_symbol(context, syntax.items.state_parameter(handle).type_reference)
             == Some(first_carrier)
     }) {
@@ -999,7 +999,7 @@ fn quotient_lift_call<'syntax>(
     {
         return None;
     }
-    let static_args = if !call.machine_arguments.is_empty() {
+    let static_arguments = if !call.machine_arguments.is_empty() {
         &call.machine_arguments[..]
     } else if call.callee.is_valid()
         && let ExpressionNode::Name {
@@ -1013,10 +1013,10 @@ fn quotient_lift_call<'syntax>(
     };
     let operation = context
         .resolved
-        .static_argument_symbol(context.dense_index, static_args.first()?)?;
+        .static_argument_symbol(context.dense_index, static_arguments.first()?)?;
     let respects = context
         .resolved
-        .static_argument_symbol(context.dense_index, static_args.get(1)?)?;
+        .static_argument_symbol(context.dense_index, static_arguments.get(1)?)?;
     Some((operation.raw(), respects.raw()))
 }
 
@@ -1024,14 +1024,14 @@ fn quotient_recursive_carrier<'syntax>(
     context: &SideTableContext<'syntax>,
     reference: TypeReferenceHandle,
 ) -> Option<(u32, u32)> {
-    let sym = data_symbol(context, reference)?;
-    let item_h = context.item_for_symbol(sym)?;
+    let symbol = data_symbol(context, reference)?;
+    let item_h = context.item_for_symbol(symbol)?;
     let Item::Data(data) = context.syntax.items.item(item_h) else {
         return None;
     };
     let quotient = data.quotient.as_ref()?;
     let carrier_sym = data_symbol(context, quotient.carrier)?;
-    is_recursive(context, carrier_sym).then_some((sym, carrier_sym))
+    is_recursive(context, carrier_sym).then_some((symbol, carrier_sym))
 }
 
 pub(super) fn lower<'syntax>(
@@ -1072,14 +1072,14 @@ pub(super) fn lower<'syntax>(
             && !machine.boundary
             && let Some(state) = entry(context.syntax, machine)
             && (machine.nested_machines.is_empty() || {
-                let params: Vec<_> = context
+                let parameters: Vec<_> = context
                     .syntax
                     .items
                     .state_parameters(state.parameters)
                     .iter()
                     .map(|&param_handle| context.syntax.items.state_parameter(param_handle))
                     .collect();
-                ranking_formal_index(context.syntax, machine, &params).is_some()
+                ranking_formal_index(context.syntax, machine, &parameters).is_some()
             })
             && let Some(symbol) = recursive_result(context, machine).or_else(|| {
                 data_symbol(context, state.return_type).and_then(|sym| record_carrier(context, sym))
@@ -1113,12 +1113,12 @@ pub(super) fn append(
                 || is_stored_integer_quotient_carrier(context, carrier.raw())
         });
     if has_quotient && signature.declarations.is_empty() {
-        for decl in quotient_scheme(&mut signature.arena) {
+        for declaration in quotient_scheme(&mut signature.arena) {
             signature.entries.push(SignatureEntry {
                 kind: SignatureEntryKind::Scheme,
                 name: Box::from(""),
             });
-            signature.declarations.push(decl);
+            signature.declarations.push(declaration);
         }
     }
     let mut fuel_ctx = FuelContext::default();
@@ -1161,14 +1161,14 @@ pub(super) fn has_mathematical_obligation(
         && !machine.boundary
         && let Some(state) = entry(context.syntax, machine)
         && (machine.nested_machines.is_empty() || {
-            let params: Vec<_> = context
+            let parameters: Vec<_> = context
                 .syntax
                 .items
                 .state_parameters(state.parameters)
                 .iter()
                 .map(|&param_handle| context.syntax.items.state_parameter(param_handle))
                 .collect();
-            ranking_formal_index(context.syntax, machine, &params).is_some()
+            ranking_formal_index(context.syntax, machine, &parameters).is_some()
         })
         && recursive_result(context, machine)
             .or_else(|| {

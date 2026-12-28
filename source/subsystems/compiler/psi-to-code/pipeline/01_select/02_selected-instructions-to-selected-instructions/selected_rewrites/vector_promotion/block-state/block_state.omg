@@ -217,13 +217,18 @@ public machine partition_pending_overlap(
         w_start: u64,
         w_end: u64,
         drop_fully_covered: bool8,
-        kept_out: @mutable [PendingVecWrite],
-        flush_out: @mutable [PendingVecWrite],
+        kept_output: @mutable [PendingVecWrite],
+        flush_output: @mutable [PendingVecWrite],
         index: u64,
         key: u64,
         field_value: u64
     ) -> PartitionCounts
-        requires count <= entries.length && count <= kept_out.length && count <= flush_out.length && index <= count && key <= index && field_value <= index
+        requires count <= entries.length
+            && count <= kept_output.length
+            && count <= flush_output.length
+            && index <= count
+            && key <= index
+            && field_value <= index
         terminates by count - index
     {
         let outcome: PartitionCounts = match index < count {
@@ -234,17 +239,17 @@ public machine partition_pending_overlap(
                 let overlaps: bool8 = e_start < w_end && w_start < e_end;
                 match !overlaps {
                     true -> {
-                        kept_out[key] = entry;
-                        step(entries, count, w_start, w_end, drop_fully_covered, kept_out, flush_out, index + 1u64, key + 1u64, field_value)
+                        kept_output[key] = entry;
+                        step(entries, count, w_start, w_end, drop_fully_covered, kept_output, flush_output, index + 1u64, key + 1u64, field_value)
                     },
                     _ -> {
                         let covered: bool8 = drop_fully_covered && w_start <= e_start && e_end <= w_end;
                         match !covered {
                             true -> {
-                                flush_out[field_value] = entry;
-                                step(entries, count, w_start, w_end, drop_fully_covered, kept_out, flush_out, index + 1u64, key, field_value + 1u64)
+                                flush_output[field_value] = entry;
+                                step(entries, count, w_start, w_end, drop_fully_covered, kept_output, flush_output, index + 1u64, key, field_value + 1u64)
                             },
-                            _ -> step(entries, count, w_start, w_end, drop_fully_covered, kept_out, flush_out, index + 1u64, key, field_value)
+                            _ -> step(entries, count, w_start, w_end, drop_fully_covered, kept_output, flush_output, index + 1u64, key, field_value)
                         }
                     }
                 }
@@ -390,11 +395,11 @@ public machine max_u32_value(
     let outcome: U32Bound = match upper_zero {
         false -> U32Bound { valid: false, max_val: 0u32 },
         _ -> {
-            let b0: u32 = max_byte(bytes[0u64]) as u32;
-            let b1: u32 = max_byte(bytes[1u64]) as u32;
-            let b2: u32 = max_byte(bytes[2u64]) as u32;
-            let b3: u32 = max_byte(bytes[3u64]) as u32;
-            let item_value: u32 = b0 | (b1 << 8u32) | (b2 << 16u32) | (b3 << 24u32);
+            let input_byte_0: u32 = max_byte(bytes[0u64]) as u32;
+            let input_byte_1: u32 = max_byte(bytes[1u64]) as u32;
+            let input_byte_2: u32 = max_byte(bytes[2u64]) as u32;
+            let input_byte_3: u32 = max_byte(bytes[3u64]) as u32;
+            let item_value: u32 = input_byte_0 | (input_byte_1 << 8u32) | (input_byte_2 << 16u32) | (input_byte_3 << 24u32);
             U32Bound { valid: true, max_val: item_value }
         }
     };
@@ -415,8 +420,8 @@ public machine u32_sum_fits_u32(
     max_lhs: u32,
     max_rhs: u64
 ) -> bool8 {
-    let lhs_u64: u64 = max_lhs as u64;
-    transition max_rhs <= MAX_U32_U64 && lhs_u64 <= MAX_U32_U64 - max_rhs {
+    let left_operand_u64: u64 = max_lhs as u64;
+    transition max_rhs <= MAX_U32_U64 && left_operand_u64 <= MAX_U32_U64 - max_rhs {
         true -> true,
         _ -> false
     }
@@ -446,7 +451,7 @@ public machine match_fpr_bytes(
         slice: @[SymByte],
         start: u64,
         byte_length: u64,
-        vreg: u64,
+        virtual_register: u64,
         index: u64
     ) -> u64
         requires start <= slice.length && byte_length <= slice.length - start && byte_length <= 16u64 && index <= byte_length
@@ -455,12 +460,12 @@ public machine match_fpr_bytes(
         let outcome: u64 = match index < byte_length {
             true -> {
                 let right: SymByte = slice[start + index];
-                match right.kind == SYM_FPR_BYTE && right.vreg == vreg && (right.byte_index as u64) == index {
-                    true -> check(slice, start, byte_length, vreg, index + 1u64),
+                match right.kind == SYM_FPR_BYTE && right.vreg == virtual_register && (right.byte_index as u64) == index {
+                    true -> check(slice, start, byte_length, virtual_register, index + 1u64),
                     _ -> NO_VREG
                 }
             },
-            _ -> vreg
+            _ -> virtual_register
         };
         outcome
     }
@@ -516,7 +521,7 @@ public machine match_gpr_bytes(
         slice: @[SymByte],
         start: u64,
         byte_length: u64,
-        vreg: u64,
+        virtual_register: u64,
         index: u64
     ) -> u64
         requires start <= slice.length && byte_length <= slice.length - start && byte_length <= 16u64 && index <= byte_length
@@ -525,12 +530,12 @@ public machine match_gpr_bytes(
         let outcome: u64 = match index < byte_length {
             true -> {
                 let right: SymByte = slice[start + index];
-                match right.kind == SYM_GPR_BYTE && right.vreg == vreg && (right.byte_index as u64) == index {
-                    true -> check(slice, start, byte_length, vreg, index + 1u64),
+                match right.kind == SYM_GPR_BYTE && right.vreg == virtual_register && (right.byte_index as u64) == index {
+                    true -> check(slice, start, byte_length, virtual_register, index + 1u64),
                     _ -> NO_VREG
                 }
             },
-            _ -> vreg
+            _ -> virtual_register
         };
         outcome
     }
@@ -559,8 +564,8 @@ public machine match_direct_gpr_splat(
     {
         let outcome: bool8 = match position < byte_length {
             true -> {
-                let idx_in_lane: u64 = position % lane_bytes;
-                match sym_byte_eq(slice[position], slice[idx_in_lane]) {
+                let index_in_lane: u64 = position % lane_bytes;
+                match sym_byte_eq(slice[position], slice[index_in_lane]) {
                     true -> chunks_equal(slice, byte_length, lane_bytes, position + 1u64),
                     _ -> false
                 }
@@ -606,13 +611,13 @@ public machine record_vreg_use_block(
 )
     requires vreg < use_blocks.length && block_idx < MULTI_BLOCK
 {
-    let prev: u64 = use_blocks[vreg];
-    match prev == NO_BLOCK {
+    let previous: u64 = use_blocks[vreg];
+    match previous == NO_BLOCK {
         true -> {
             use_blocks[vreg] = block_idx;
         },
         false ->
-            match prev != block_idx {
+            match previous != block_idx {
                 true -> {
                     use_blocks[vreg] = MULTI_BLOCK;
                 },
@@ -695,22 +700,22 @@ public machine match_vec16_chunk(
 
     machine verify(
         bytes: @[SymByte],
-        chunk_off: u64,
-        vreg: u64,
+        chunk_offset: u64,
+        virtual_register: u64,
         lane: u64
     ) -> u64
-        requires chunk_off < bytes.length && bytes.length - chunk_off >= 16u64 && chunk_off <= 1000000000000u64 && lane <= 16u64
+        requires chunk_offset < bytes.length && bytes.length - chunk_offset >= 16u64 && chunk_offset <= 1000000000000u64 && lane <= 16u64
         terminates by 16u64 - lane
     {
         let outcome: u64 = match lane < 16u64 {
             true -> {
-                let right: SymByte = bytes[chunk_off + lane];
-                match right.kind == SYM_VEC_LANE && right.vreg == vreg && (right.byte_index as u64) == lane {
-                    true -> verify(bytes, chunk_off, vreg, lane + 1u64),
+                let right: SymByte = bytes[chunk_offset + lane];
+                match right.kind == SYM_VEC_LANE && right.vreg == virtual_register && (right.byte_index as u64) == lane {
+                    true -> verify(bytes, chunk_offset, virtual_register, lane + 1u64),
                     _ -> NO_VREG
                 }
             },
-            _ -> vreg
+            _ -> virtual_register
         };
         outcome
     }
@@ -753,9 +758,9 @@ machine flat_cache_is_strictly_sorted(
         let outcome: bool8 = match index < byte_length {
             false -> true,
             true -> {
-                let prev: FlatCacheEntry = entries[index - 1u64];
+                let previous: FlatCacheEntry = entries[index - 1u64];
                 let current: FlatCacheEntry = entries[index];
-                match flat_key_lt(prev.key_lo, prev.key_hi, current.key_lo, current.key_hi) {
+                match flat_key_lt(previous.key_lo, previous.key_hi, current.key_lo, current.key_hi) {
                     false -> false,
                     true -> check(entries, byte_length, index + 1u64)
                 }
@@ -782,12 +787,12 @@ public machine flat_cache_get(
 
     machine search(
         entries: @[FlatCacheEntry],
-        lo: u64,
+        lower_bound: u64,
         span: u64,
         key_lo: u64,
         key_hi: u64
     ) -> u64
-        requires lo <= entries.length && span <= entries.length - lo
+        requires lower_bound <= entries.length && span <= entries.length - lower_bound
         terminates by span
     {
         let outcome: u64 = match span == 0u64 {
@@ -795,17 +800,17 @@ public machine flat_cache_get(
             _ -> {
                 let span_m1: u64 = span - 1u64;
                 let half: u64 = span / 2u64;
-                match half <= span_m1 && half < entries.length - lo {
+                match half <= span_m1 && half < entries.length - lower_bound {
                     false -> NO_VREG,
                     true -> {
-                        let mid: u64 = lo + half;
-                        let current: FlatCacheEntry = entries[mid];
+                        let midpoint: u64 = lower_bound + half;
+                        let current: FlatCacheEntry = entries[midpoint];
                         match current.key_lo == key_lo && current.key_hi == key_hi {
                             true -> current.value,
                             _ ->
                                 match flat_key_lt(current.key_lo, current.key_hi, key_lo, key_hi) {
-                                    true -> search(entries, mid + 1u64, span_m1 - half, key_lo, key_hi),
-                                    _ -> search(entries, lo, half, key_lo, key_hi)
+                                    true -> search(entries, midpoint + 1u64, span_m1 - half, key_lo, key_hi),
+                                    _ -> search(entries, lower_bound, half, key_lo, key_hi)
                                 }
                         }
                     }

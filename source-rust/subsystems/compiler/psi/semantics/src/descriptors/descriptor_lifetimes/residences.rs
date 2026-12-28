@@ -379,10 +379,10 @@ pub(crate) fn descriptor_residence_live_positions(
                 for destination in destinations.drain(..) {
                     let (next_id, _) =
                         occurrences.intern((edge.target, destination), pred_head, visited);
-                    let edge_idx = pred_src.len() as u32;
+                    let predecessor_edge_index = pred_src.len() as u32;
                     pred_src.push(occ_id as u32);
                     pred_next.push(pred_head[next_id]);
-                    pred_head[next_id] = edge_idx;
+                    pred_head[next_id] = predecessor_edge_index;
                     if !visited[next_id] {
                         pending.push(next_id);
                     }
@@ -400,13 +400,13 @@ pub(crate) fn descriptor_residence_live_positions(
         if !observed[occ_id] {
             observed[occ_id] = true;
             live.push(occurrences.entries.as_slice()[occ_id].0);
-            let mut edge_idx = pred_head[occ_id];
-            while edge_idx != u32::MAX {
-                let source_occurrence = pred_src[edge_idx as usize] as usize;
+            let mut predecessor_edge_index = pred_head[occ_id];
+            while predecessor_edge_index != u32::MAX {
+                let source_occurrence = pred_src[predecessor_edge_index as usize] as usize;
                 if !observed[source_occurrence] {
                     observations.push(source_occurrence);
                 }
-                edge_idx = pred_next[edge_idx as usize];
+                predecessor_edge_index = pred_next[predecessor_edge_index as usize];
             }
         }
     }

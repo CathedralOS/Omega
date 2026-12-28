@@ -19,10 +19,10 @@ pub(super) fn eliminate_scalar(
     eliminated: &mut Vec<InvariantScalarParameter>,
 ) {
     // Exclude any scalar block parameter bound by a StructuralCase payload.
-    let mut case_payload_params = DenseIdSet::new();
+    let mut case_payload_parameters = DenseIdSet::new();
     let mut has_case_predecessor = vec![false; function.blocks.len()];
-    for (pred_idx, block) in function.blocks.iter().enumerate() {
-        if !dominance.reachable[pred_idx] {
+    for (pred_index, block) in function.blocks.iter().enumerate() {
+        if !dominance.reachable[pred_index] {
             continue;
         }
         if let Terminator::StructuralCase { cases, .. } = &block.terminator {
@@ -31,23 +31,23 @@ pub(super) fn eliminate_scalar(
                     has_case_predecessor[target_idx] = true;
                 }
                 for payload in case.payloads.iter() {
-                    case_payload_params.insert(payload.parameter.value);
+                    case_payload_parameters.insert(payload.parameter.value);
                 }
             }
         }
     }
 
     let mut candidates: DenseIdMap<ValueId, (usize, ClosedScalarType)> = DenseIdMap::new();
-    for (block_idx, block) in function.blocks.iter().enumerate() {
-        if block_idx == dominance.entry_idx
-            || !dominance.reachable[block_idx]
-            || has_case_predecessor[block_idx]
+    for (block_index, block) in function.blocks.iter().enumerate() {
+        if block_index == dominance.entry_idx
+            || !dominance.reachable[block_index]
+            || has_case_predecessor[block_index]
         {
             continue;
         }
         for param in &block.parameters {
-            if !case_payload_params.contains(&param.value) {
-                candidates.insert(param.value, (block_idx, param.scalar_type));
+            if !case_payload_parameters.contains(&param.value) {
+                candidates.insert(param.value, (block_index, param.scalar_type));
             }
         }
     }
@@ -61,8 +61,8 @@ pub(super) fn eliminate_scalar(
         .map(|value_id| (value_id, Some(Vec::new())))
         .collect();
 
-    for (pred_idx, block) in function.blocks.iter().enumerate() {
-        if !dominance.reachable[pred_idx] {
+    for (pred_index, block) in function.blocks.iter().enumerate() {
+        if !dominance.reachable[pred_index] {
             continue;
         }
         let mut visit_edge = |succ: &LegalizedScalarSuccessor| {
@@ -174,7 +174,7 @@ pub(super) fn eliminate_scalar(
     }
     let pass2_keys: Vec<ValueId> = pass2.keys().collect();
     solve_flat_lattice_worklist(&pass2_keys, &incoming, &mut pass2, |value, pass2| {
-        let Some(&(block_idx, scalar_type)) = candidates.get(&value) else {
+        let Some(&(block_index, scalar_type)) = candidates.get(&value) else {
             return Lattice::Bottom;
         };
         let Some(Some(sources)) = incoming.get(&value) else {
@@ -188,7 +188,7 @@ pub(super) fn eliminate_scalar(
             let contrib = if let Some(&(src_block_idx, src_ty)) = candidates.get(&source) {
                 if src_ty != scalar_type {
                     Lattice::Bottom
-                } else if dominance.strictly_dominates(src_block_idx, block_idx)
+                } else if dominance.strictly_dominates(src_block_idx, block_index)
                     && state.get(&source).copied() == Some(Lattice::Bottom)
                 {
                     Lattice::Candidate(source)
@@ -223,22 +223,22 @@ pub(super) fn eliminate_scalar(
     for param in &function.parameters {
         value_defs.insert(param.value, (dominance.entry_idx, param.scalar_type));
     }
-    for (block_idx, block) in function.blocks.iter().enumerate() {
-        if !dominance.reachable[block_idx] {
+    for (block_index, block) in function.blocks.iter().enumerate() {
+        if !dominance.reachable[block_index] {
             continue;
         }
         for param in &block.parameters {
-            value_defs.insert(param.value, (block_idx, param.scalar_type));
+            value_defs.insert(param.value, (block_index, param.scalar_type));
         }
-        for instr in &block.instructions {
-            if let Some(result) = &instr.result {
-                value_defs.insert(result.value, (block_idx, result.scalar_type));
+        for instruction in &block.instructions {
+            if let Some(result) = &instruction.result {
+                value_defs.insert(result.value, (block_index, result.scalar_type));
             }
         }
     }
 
     let mut resolved: DenseIdMap<ValueId, ValueId> = DenseIdMap::new();
-    for (value, &(block_idx, scalar_type)) in &candidates {
+    for (value, &(block_index, scalar_type)) in &candidates {
         let root_val = match state.get(&value).copied().unwrap_or(Lattice::Bottom) {
             Lattice::Candidate(root) => Some(root),
             Lattice::Bottom => match pass2.get(&value).copied() {
@@ -256,7 +256,7 @@ pub(super) fn eliminate_scalar(
         let Some(&(root_block_idx, root_type)) = value_defs.get(&root_val) else {
             continue;
         };
-        if root_type != scalar_type || !dominance.strictly_dominates(root_block_idx, block_idx) {
+        if root_type != scalar_type || !dominance.strictly_dominates(root_block_idx, block_index) {
             continue;
         }
         resolved.insert(value, root_val);
@@ -283,22 +283,22 @@ pub(super) fn eliminate_scalar(
     // Fail closed if any candidate appears in an unsupported value position or in an
     // unreachable/non-dominated block.
     let mut rejected = DenseIdSet::new();
-    for (use_block_idx, block) in function.blocks.iter().enumerate() {
+    for (use_block_index, block) in function.blocks.iter().enumerate() {
         let check_dom = |value_id: ValueId, rejected: &mut DenseIdSet<ValueId>| {
             if let Some(&root) = resolved.get(&value_id)
                 && let Some(&(root_block_idx, _)) = value_defs.get(&root)
-                && !dominance.dominates(root_block_idx, use_block_idx)
+                && !dominance.dominates(root_block_idx, use_block_index)
             {
                 rejected.insert(value_id);
             }
         };
-        for instr in &block.instructions {
-            instr.visit_scalar_operands(|value_id| check_dom(value_id, &mut rejected));
-            audit_unsupported_scalar_uses(instr, &resolved, &mut rejected);
+        for instruction in &block.instructions {
+            instruction.visit_scalar_operands(|value_id| check_dom(value_id, &mut rejected));
+            audit_unsupported_scalar_uses(instruction, &resolved, &mut rejected);
         }
         audit_terminator_scalar_uses(
             &block.terminator,
-            use_block_idx,
+            use_block_index,
             dominance,
             &value_defs,
             &resolved,
@@ -313,8 +313,8 @@ pub(super) fn eliminate_scalar(
     }
 
     // Remove eliminated scalar block parameters and renumber remaining positions.
-    for (block_idx, block) in function.blocks.iter_mut().enumerate() {
-        if block_idx == dominance.entry_idx || block.parameters.is_empty() {
+    for (block_index, block) in function.blocks.iter_mut().enumerate() {
+        if block_index == dominance.entry_idx || block.parameters.is_empty() {
             continue;
         }
         if !block
@@ -327,10 +327,10 @@ pub(super) fn eliminate_scalar(
         block
             .parameters
             .retain(|parameter| !resolved.contains_key(&parameter.value));
-        for (param_index, param) in block.parameters.iter_mut().enumerate() {
+        for (parameter_index, param) in block.parameters.iter_mut().enumerate() {
             param.definition_site = ValueDefinitionSite::BlockParameter {
                 block: block.id,
-                position: param_index as u32,
+                position: parameter_index as u32,
             };
         }
     }
@@ -358,12 +358,12 @@ fn audit_call_unsupported_scalars(
     resolved: &DenseIdMap<ValueId, ValueId>,
     rejected: &mut DenseIdSet<ValueId>,
 ) {
-    for arg in call.arguments.iter() {
+    for argument in call.arguments.iter() {
         if let LegalizedScalarArgument::Structural {
             semantic,
             target,
             indices,
-        } = arg
+        } = argument
         {
             for seg in semantic.path.iter().chain(target.path.iter()) {
                 if let StructuralPathSegment::RuntimeIndex { index, .. } = seg
@@ -388,7 +388,7 @@ fn audit_call_unsupported_scalars(
 }
 
 pub(super) fn audit_unsupported_scalar_uses(
-    instr: &LegalizedScalarInstruction,
+    instruction: &LegalizedScalarInstruction,
     resolved: &DenseIdMap<ValueId, ValueId>,
     rejected: &mut DenseIdSet<ValueId>,
 ) {
@@ -404,19 +404,19 @@ pub(super) fn audit_unsupported_scalar_uses(
             }
         }
     };
-    match &instr.kind {
+    match &instruction.kind {
         Kind::Call(call) => audit_call_unsupported_scalars(call, resolved, rejected),
         Kind::NormalizedForeignCall(call) => {
-            for arg in call.scalar_arguments.iter() {
-                reject(arg.source.source_value(), rejected);
+            for argument in call.scalar_arguments.iter() {
+                reject(argument.source.source_value(), rejected);
             }
             for idxs in call.structural_indices.iter() {
                 for runtime_index in idxs.iter() {
                     reject(runtime_index.operand.value, rejected);
                 }
             }
-            for arg in call.structural_arguments.iter() {
-                reject_path(&arg.path, rejected);
+            for argument in call.structural_arguments.iter() {
+                reject_path(&argument.path, rejected);
             }
         }
         Kind::RegisterAccess { event, .. } => {
@@ -444,8 +444,8 @@ pub(super) fn audit_unsupported_scalar_uses(
             calls,
             ..
         } => {
-            for arg in arguments.iter() {
-                reject_path(&arg.path, rejected);
+            for argument in arguments.iter() {
+                reject_path(&argument.path, rejected);
             }
             for runtime_index in indices.iter().flat_map(|items| items.iter()) {
                 reject(runtime_index.operand.value, rejected);
@@ -455,8 +455,8 @@ pub(super) fn audit_unsupported_scalar_uses(
                 if let Some(sel) = call.target.selector() {
                     reject(sel, rejected);
                 }
-                for arg in call.arguments.iter() {
-                    if let LegalizedScalarArgument::Scalar { source, .. } = arg {
+                for argument in call.arguments.iter() {
+                    if let LegalizedScalarArgument::Scalar { source, .. } = argument {
                         reject(source.value, rejected);
                     }
                 }
@@ -471,8 +471,8 @@ pub(super) fn audit_unsupported_scalar_uses(
         Kind::AccessLifecycle {
             operands, indices, ..
         } => {
-            for arg in operands.arguments() {
-                reject_path(&arg.path, rejected);
+            for argument in operands.arguments() {
+                reject_path(&argument.path, rejected);
             }
             for runtime_index in indices.iter() {
                 reject(runtime_index.operand.value, rejected);
@@ -485,8 +485,8 @@ pub(super) fn audit_unsupported_scalar_uses(
             indices,
             ..
         } => {
-            for arg in [gdt, task_state, scratch] {
-                reject_path(&arg.path, rejected);
+            for argument in [gdt, task_state, scratch] {
+                reject_path(&argument.path, rejected);
             }
             for runtime_index in indices.iter().flat_map(|items| items.iter()) {
                 reject(runtime_index.operand.value, rejected);
@@ -498,8 +498,8 @@ pub(super) fn audit_unsupported_scalar_uses(
             indices,
             ..
         } => {
-            for arg in [gdt, scratch] {
-                reject_path(&arg.path, rejected);
+            for argument in [gdt, scratch] {
+                reject_path(&argument.path, rejected);
             }
             for runtime_index in indices.iter().flat_map(|items| items.iter()) {
                 reject(runtime_index.operand.value, rejected);
@@ -516,11 +516,11 @@ pub(super) fn audit_unsupported_scalar_uses(
                 reject(runtime_index.operand.value, rejected);
             }
             if let target_vocabulary::storage::AccessorTransfer::Structural {
-                replacement: Some((arg, sels)),
+                replacement: Some((argument, sels)),
                 ..
             } = transfer
             {
-                reject_path(&arg.path, rejected);
+                reject_path(&argument.path, rejected);
                 for runtime_index in sels {
                     reject(runtime_index.operand.value, rejected);
                 }
@@ -567,8 +567,8 @@ pub(super) fn audit_unsupported_scalar_uses(
             reject_path(&third_operand.path, rejected);
         }
         Kind::EstablishStructuralArray { elements, .. } => {
-            for arg in elements.iter() {
-                reject_path(&arg.path, rejected);
+            for argument in elements.iter() {
+                reject_path(&argument.path, rejected);
             }
         }
         Kind::ReleaseActivationClaim { source, .. }
@@ -610,8 +610,8 @@ pub(super) fn audit_unsupported_scalar_uses(
             reject_path(path, rejected);
         }
         Kind::BoundarySettlement(settlement) => {
-            for arg in settlement.arguments.iter() {
-                reject_path(&arg.path, rejected);
+            for argument in settlement.arguments.iter() {
+                reject_path(&argument.path, rejected);
             }
         }
         Kind::ByteSequencePredicate { operand, .. } => {
@@ -708,7 +708,7 @@ pub(super) fn audit_unsupported_scalar_uses(
 
 pub(super) fn audit_terminator_scalar_uses(
     terminator: &Terminator,
-    use_block_idx: usize,
+    use_block_index: usize,
     dominance: &CfgDominance,
     value_defs: &DenseIdMap<ValueId, (usize, ClosedScalarType)>,
     resolved: &DenseIdMap<ValueId, ValueId>,
@@ -717,7 +717,7 @@ pub(super) fn audit_terminator_scalar_uses(
     let check_dom = |value_id: ValueId, rejected: &mut DenseIdSet<ValueId>| {
         if let Some(&root) = resolved.get(&value_id)
             && let Some(&(root_block_idx, _)) = value_defs.get(&root)
-            && !dominance.dominates(root_block_idx, use_block_idx)
+            && !dominance.dominates(root_block_idx, use_block_index)
         {
             rejected.insert(value_id);
         }
@@ -733,8 +733,8 @@ pub(super) fn audit_terminator_scalar_uses(
             if let Some(sel) = call.target.selector() {
                 check_dom(sel, rejected);
             }
-            for arg in call.arguments.iter() {
-                if let LegalizedScalarArgument::Scalar { source, .. } = arg {
+            for argument in call.arguments.iter() {
+                if let LegalizedScalarArgument::Scalar { source, .. } = argument {
                     check_dom(source.value, rejected);
                 }
             }
@@ -781,8 +781,8 @@ pub(super) fn audit_terminator_scalar_uses(
                 if let Some(sel) = call.target.selector() {
                     check_dom(sel, rejected);
                 }
-                for arg in call.arguments.iter() {
-                    if let LegalizedScalarArgument::Scalar { source, .. } = arg {
+                for argument in call.arguments.iter() {
+                    if let LegalizedScalarArgument::Scalar { source, .. } = argument {
                         check_dom(source.value, rejected);
                     }
                 }
@@ -793,8 +793,8 @@ pub(super) fn audit_terminator_scalar_uses(
             if let Some(sel) = call.target.selector() {
                 check_dom(sel, rejected);
             }
-            for arg in call.arguments.iter() {
-                if let LegalizedScalarArgument::Scalar { source, .. } = arg {
+            for argument in call.arguments.iter() {
+                if let LegalizedScalarArgument::Scalar { source, .. } = argument {
                     check_dom(source.value, rejected);
                 }
             }
@@ -804,11 +804,11 @@ pub(super) fn audit_terminator_scalar_uses(
             structural_arguments,
             ..
         } => {
-            for arg in arguments.iter() {
-                reject(arg.source.source_value(), rejected);
+            for argument in arguments.iter() {
+                reject(argument.source.source_value(), rejected);
             }
-            for arg in structural_arguments.iter() {
-                for seg in &arg.path {
+            for argument in structural_arguments.iter() {
+                for seg in &argument.path {
                     if let StructuralPathSegment::RuntimeIndex { index, .. } = seg {
                         reject(*index, rejected);
                     }
@@ -842,8 +842,8 @@ pub(super) fn audit_terminator_scalar_uses(
                     if let Some(sel) = call.target.selector() {
                         check_dom(sel, rejected);
                     }
-                    for arg in call.arguments.iter() {
-                        if let LegalizedScalarArgument::Scalar { source, .. } = arg {
+                    for argument in call.arguments.iter() {
+                        if let LegalizedScalarArgument::Scalar { source, .. } = argument {
                             check_dom(source.value, rejected);
                         }
                     }
@@ -938,8 +938,8 @@ fn remap_call_scalars(call: &mut LegalizedScalarCall, map: &DenseIdMap<ValueId, 
         remap_val(callee, map);
     }
     mutate_arc_slice(&mut call.arguments, |arguments| {
-        for arg in arguments {
-            if let LegalizedScalarArgument::Scalar { source, .. } = arg {
+        for argument in arguments {
+            if let LegalizedScalarArgument::Scalar { source, .. } = argument {
                 remap_val(&mut source.value, map);
             }
         }

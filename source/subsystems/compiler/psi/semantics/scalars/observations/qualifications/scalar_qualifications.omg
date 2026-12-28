@@ -276,11 +276,11 @@ public machine u64_contains_sorted(
                     false -> false,
                     true -> {
                         let mid_index: u64 = low_index + half_span;
-                        let mid_val: u64 = items[mid_index];
-                        match mid_val == target {
+                        let midpoint_value: u64 = items[mid_index];
+                        match midpoint_value == target {
                             true -> true,
                             false ->
-                                match mid_val < target {
+                                match midpoint_value < target {
                                     true -> {
                                         let next_low: u64 = mid_index + 1u64;
                                         let next_span: u64 = remaining_span - half_span - 1u64;
@@ -372,23 +372,23 @@ public machine u64_slices_equal_loop(
 }
 
 public machine any_erased_loop(
-    src_doms: @[u64],
-    src_start: u64,
-    src_len: u64,
-    dst_doms: @[u64],
-    dst_start: u64,
-    dst_len: u64,
+    source_doms: @[u64],
+    source_start: u64,
+    source_length: u64,
+    destination_doms: @[u64],
+    destination_start: u64,
+    destination_length: u64,
     index: u64
 ) -> bool8
-    requires index <= src_len
-    terminates by src_len - index
+    requires index <= source_length
+    terminates by source_length - index
 {
-    let outcome: bool8 = match (index >= src_len || src_start >= src_doms.length || src_len > src_doms.length - src_start) {
+    let outcome: bool8 = match (index >= source_length || source_start >= source_doms.length || source_length > source_doms.length - source_start) {
         true -> false,
         false -> {
-            match (!u64_contains_sorted(dst_doms, dst_start, dst_len, src_doms[src_start + index])) {
+            match (!u64_contains_sorted(destination_doms, destination_start, destination_length, source_doms[source_start + index])) {
                 true -> true,
-                false -> any_erased_loop(src_doms, src_start, src_len, dst_doms, dst_start, dst_len, index + 1u64)
+                false -> any_erased_loop(source_doms, source_start, source_length, destination_doms, destination_start, destination_length, index + 1u64)
             }
         }
     };
@@ -398,30 +398,52 @@ public machine any_erased_loop(
 public machine any_erased_access_rules_loop(
     domains: @[ScalarDomainRow],
     domain_count: u64,
-    src_doms: @[u64],
-    src_start: u64,
-    src_len: u64,
-    dst_doms: @[u64],
-    dst_start: u64,
-    dst_len: u64,
+    source_doms: @[u64],
+    source_start: u64,
+    source_length: u64,
+    destination_doms: @[u64],
+    destination_start: u64,
+    destination_length: u64,
     index: u64
 ) -> bool8
-    requires index <= src_len
-    terminates by src_len - index
+    requires index <= source_length
+    terminates by source_length - index
 {
-    let outcome: bool8 = match (index >= src_len || src_start >= src_doms.length || src_len > src_doms.length - src_start) {
+    let outcome: bool8 = match (index >= source_length || source_start >= source_doms.length || source_length > source_doms.length - source_start) {
         true -> false,
         false -> {
-            let dom_id: u64 = src_doms[src_start + index];
-            match (!u64_contains_sorted(dst_doms, dst_start, dst_len, dom_id)) {
+            let dom_id: u64 = source_doms[source_start + index];
+            match (!u64_contains_sorted(destination_doms, destination_start, destination_length, dom_id)) {
                 true -> {
                     let position: u64 = find_domain_idx_sorted(domains, domain_count, dom_id);
                     match (position < domain_count && position < domains.length && domains[position].has_access_rules) {
                         true -> true,
-                        false -> any_erased_access_rules_loop(domains, domain_count, src_doms, src_start, src_len, dst_doms, dst_start, dst_len, index + 1u64)
+                        false ->
+                            any_erased_access_rules_loop(
+                                domains,
+                                domain_count,
+                                source_doms,
+                                source_start,
+                                source_length,
+                                destination_doms,
+                                destination_start,
+                                destination_length,
+                                index + 1u64
+                            )
                     }
                 },
-                false -> any_erased_access_rules_loop(domains, domain_count, src_doms, src_start, src_len, dst_doms, dst_start, dst_len, index + 1u64)
+                false ->
+                    any_erased_access_rules_loop(
+                        domains,
+                        domain_count,
+                        source_doms,
+                        source_start,
+                        source_length,
+                        destination_doms,
+                        destination_start,
+                        destination_length,
+                        index + 1u64
+                    )
             }
         }
     };
@@ -431,12 +453,12 @@ public machine any_erased_access_rules_loop(
 public machine validate_added_coercion_domains_loop(
     domains: @[ScalarDomainRow],
     domain_count: u64,
-    src_doms: @[u64],
-    src_start: u64,
-    src_len: u64,
-    dst_doms: @[u64],
-    dst_start: u64,
-    dst_len: u64,
+    source_doms: @[u64],
+    source_start: u64,
+    source_length: u64,
+    destination_doms: @[u64],
+    destination_start: u64,
+    destination_length: u64,
     erases: bool8,
     invariant_domains: @[u64],
     invariant_count: u64,
@@ -444,28 +466,28 @@ public machine validate_added_coercion_domains_loop(
     completion_count: u64,
     index: u64
 ) -> u8
-    requires index <= dst_len
-    terminates by dst_len - index
+    requires index <= destination_length
+    terminates by destination_length - index
 {
-    let outcome: u8 = match (index >= dst_len || dst_start >= dst_doms.length || dst_len > dst_doms.length - dst_start) {
+    let outcome: u8 = match (index >= destination_length || destination_start >= destination_doms.length || destination_length > destination_doms.length - destination_start) {
         true -> COERCION_OK,
         false -> {
-            let dom_id: u64 = dst_doms[dst_start + index];
+            let dom_id: u64 = destination_doms[destination_start + index];
             let position: u64 = find_domain_idx_sorted(domains, domain_count, dom_id);
             match (position >= domain_count || position >= domains.length) {
                 true -> COERCION_MISSING_DOMAIN,
                 false -> {
-                    match (u64_contains_sorted(src_doms, src_start, src_len, dom_id)) {
+                    match (u64_contains_sorted(source_doms, source_start, source_length, dom_id)) {
                         true ->
                             validate_added_coercion_domains_loop(
                                 domains,
                                 domain_count,
-                                src_doms,
-                                src_start,
-                                src_len,
-                                dst_doms,
-                                dst_start,
-                                dst_len,
+                                source_doms,
+                                source_start,
+                                source_length,
+                                destination_doms,
+                                destination_start,
+                                destination_length,
                                 erases,
                                 invariant_domains,
                                 invariant_count,
@@ -474,25 +496,25 @@ public machine validate_added_coercion_domains_loop(
                                 index + 1u64
                             ),
                         false -> {
-                            let decl: ScalarDomainRow = domains[position];
-                            match (decl.has_predicate && !u64_contains_loop(invariant_domains, 0u64, invariant_count, dom_id, 0u64)) {
+                            let scalar_domain_row: ScalarDomainRow = domains[position];
+                            match (scalar_domain_row.has_predicate && !u64_contains_loop(invariant_domains, 0u64, invariant_count, dom_id, 0u64)) {
                                 true -> COERCION_MISSING_PREDICATE_ARRIVAL,
                                 false -> {
                                     // Unrestricted leaf tag can be added directly when not erasing.
-                                    let unrestricted_leaf: bool8 = !erases && !decl.has_establishment_routes && !decl.has_predicate && decl.has_required_memberships
-                                        && decl.required_count == 0u64;
+                                    let unrestricted_leaf: bool8 = !erases && !scalar_domain_row.has_establishment_routes && !scalar_domain_row.has_predicate
+                                        && scalar_domain_row.has_required_memberships && scalar_domain_row.required_count == 0u64;
                                     match unrestricted_leaf || u64_contains_loop(completion_domains, 0u64, completion_count, dom_id, 0u64) {
                                         false -> COERCION_MISSING_COMPLETION,
                                         true ->
                                             validate_added_coercion_domains_loop(
                                                 domains,
                                                 domain_count,
-                                                src_doms,
-                                                src_start,
-                                                src_len,
-                                                dst_doms,
-                                                dst_start,
-                                                dst_len,
+                                                source_doms,
+                                                source_start,
+                                                source_length,
+                                                destination_doms,
+                                                destination_start,
+                                                destination_length,
                                                 erases,
                                                 invariant_domains,
                                                 invariant_count,
@@ -518,34 +540,51 @@ public machine validate_scalar_coercion(
     domain_count: u64,
     source: ValueDeclRow,
     destination: ValueDeclRow,
-    src_doms: @[u64],
-    src_start: u64,
-    src_len: u64,
-    dst_doms: @[u64],
-    dst_start: u64,
-    dst_len: u64,
+    source_doms: @[u64],
+    source_start: u64,
+    source_length: u64,
+    destination_doms: @[u64],
+    destination_start: u64,
+    destination_length: u64,
     invariant_domains: @[u64],
     invariant_count: u64,
     completion_domains: @[u64],
     completion_count: u64
 ) -> u8 {
-    let same_doms: bool8 = src_len == dst_len && u64_slices_equal_loop(src_doms, src_start, dst_doms, dst_start, src_len, 0u64);
+    let same_doms: bool8 = source_length == destination_length && u64_slices_equal_loop(
+        source_doms,
+        source_start,
+        destination_doms,
+        destination_start,
+        source_length,
+        0u64
+    );
     let outcome: u8 = match (!scalar_type_eq(source.scalar_type, destination.scalar_type) || source.id == destination.id || same_doms) {
         true -> COERCION_CARRIER_OR_NOOP,
         false -> {
-            match (any_erased_access_rules_loop(domains, domain_count, src_doms, src_start, src_len, dst_doms, dst_start, dst_len, 0u64)) {
+            match (any_erased_access_rules_loop(
+                    domains,
+                    domain_count,
+                    source_doms,
+                    source_start,
+                    source_length,
+                    destination_doms,
+                    destination_start,
+                    destination_length,
+                    0u64
+                )) {
                 true -> COERCION_ERASES_ACCESS_RULES,
                 false -> {
-                    let erases: bool8 = any_erased_loop(src_doms, src_start, src_len, dst_doms, dst_start, dst_len, 0u64);
+                    let erases: bool8 = any_erased_loop(source_doms, source_start, source_length, destination_doms, destination_start, destination_length, 0u64);
                     validate_added_coercion_domains_loop(
                         domains,
                         domain_count,
-                        src_doms,
-                        src_start,
-                        src_len,
-                        dst_doms,
-                        dst_start,
-                        dst_len,
+                        source_doms,
+                        source_start,
+                        source_length,
+                        destination_doms,
+                        destination_start,
+                        destination_length,
                         erases,
                         invariant_domains,
                         invariant_count,
@@ -750,11 +789,11 @@ machine machine_id_exists(
 machine check_coercions_selected(
     machine_ids: @[u64],
     selected_sorted: @[u64],
-    selected_len: u64,
+    selected_length: u64,
     coercions: @[CoercionBodyCheck],
     index: u64
 ) -> u8
-    requires index <= coercions.length && selected_len <= selected_sorted.length
+    requires index <= coercions.length && selected_length <= selected_sorted.length
     terminates by coercions.length - index
 {
     let outcome: u8 = match index >= coercions.length {
@@ -764,11 +803,11 @@ machine check_coercions_selected(
             match machine_id_exists(machine_ids, row.machine_id, 0u64) {
                 false -> BODY_ERR_MISSING_MACHINE,
                 true ->
-                    match u64_contains_sorted(selected_sorted, 0u64, selected_len, row.machine_id) {
-                        false -> check_coercions_selected(machine_ids, selected_sorted, selected_len, coercions, index + 1u64),
+                    match u64_contains_sorted(selected_sorted, 0u64, selected_length, row.machine_id) {
+                        false -> check_coercions_selected(machine_ids, selected_sorted, selected_length, coercions, index + 1u64),
                         true ->
                             match row.coercion_valid {
-                                true -> check_coercions_selected(machine_ids, selected_sorted, selected_len, coercions, index + 1u64),
+                                true -> check_coercions_selected(machine_ids, selected_sorted, selected_length, coercions, index + 1u64),
                                 false -> BODY_ERR_INVALID_COERCION
                             }
                     }
@@ -781,11 +820,11 @@ machine check_coercions_selected(
 machine check_returns_selected(
     machine_ids: @[u64],
     selected_sorted: @[u64],
-    selected_len: u64,
+    selected_length: u64,
     returns: @[ReturnBodyCheck],
     index: u64
 ) -> u8
-    requires index <= returns.length && selected_len <= selected_sorted.length
+    requires index <= returns.length && selected_length <= selected_sorted.length
     terminates by returns.length - index
 {
     let outcome: u8 = match index >= returns.length {
@@ -795,8 +834,8 @@ machine check_returns_selected(
             match machine_id_exists(machine_ids, row.machine_id, 0u64) {
                 false -> BODY_ERR_MISSING_MACHINE,
                 true ->
-                    match u64_contains_sorted(selected_sorted, 0u64, selected_len, row.machine_id) {
-                        false -> check_returns_selected(machine_ids, selected_sorted, selected_len, returns, index + 1u64),
+                    match u64_contains_sorted(selected_sorted, 0u64, selected_length, row.machine_id) {
+                        false -> check_returns_selected(machine_ids, selected_sorted, selected_length, returns, index + 1u64),
                         true -> {
                             let ok: bool8 = scalar_return_origin_authorized(
                                 row.origin,
@@ -807,7 +846,7 @@ machine check_returns_selected(
                                 row.route_authorized
                             );
                             match ok {
-                                true -> check_returns_selected(machine_ids, selected_sorted, selected_len, returns, index + 1u64),
+                                true -> check_returns_selected(machine_ids, selected_sorted, selected_length, returns, index + 1u64),
                                 false -> BODY_ERR_INVALID_RETURN
                             }
                         }
@@ -820,22 +859,22 @@ machine check_returns_selected(
 
 machine check_edges_selected(
     selected_sorted: @[u64],
-    selected_len: u64,
+    selected_length: u64,
     machine_edges: @[MachineEdgeBodyCheck],
     index: u64
 ) -> u8
-    requires index <= machine_edges.length && selected_len <= selected_sorted.length
+    requires index <= machine_edges.length && selected_length <= selected_sorted.length
     terminates by machine_edges.length - index
 {
     let outcome: u8 = match index >= machine_edges.length {
         true -> BODY_VALIDATE_OK,
         false -> {
             let row: MachineEdgeBodyCheck = machine_edges[index];
-            match u64_contains_sorted(selected_sorted, 0u64, selected_len, row.machine_id) {
-                false -> check_edges_selected(selected_sorted, selected_len, machine_edges, index + 1u64),
+            match u64_contains_sorted(selected_sorted, 0u64, selected_length, row.machine_id) {
+                false -> check_edges_selected(selected_sorted, selected_length, machine_edges, index + 1u64),
                 true ->
                     match row.edges_valid {
-                        true -> check_edges_selected(selected_sorted, selected_len, machine_edges, index + 1u64),
+                        true -> check_edges_selected(selected_sorted, selected_length, machine_edges, index + 1u64),
                         false -> BODY_ERR_INVALID_EDGE
                     }
             }
@@ -861,8 +900,8 @@ public machine validate_bodies_selected(
             match bodies.length > sorted_scratch.length {
                 true -> BODY_ERR_SCRATCH_TOO_SMALL,
                 false -> {
-                    let unique_len: u64 = sort_dedup_into(bodies, sorted_scratch, 0u64, 0u64);
-                    run_checks(machine_ids, @sorted_scratch[..], unique_len, coercions, returns, machine_edges)
+                    let unique_length: u64 = sort_dedup_into(bodies, sorted_scratch, 0u64, 0u64);
+                    run_checks(machine_ids, @sorted_scratch[..], unique_length, coercions, returns, machine_edges)
                 }
             }
     };

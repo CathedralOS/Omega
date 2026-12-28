@@ -329,7 +329,7 @@ impl Denotation {
 
     fn compare_branch_hypothesis(
         &mut self,
-        decl: u32,
+        declaration: u32,
         left: TermHandle,
         right: TermHandle,
         is_one: bool,
@@ -339,7 +339,7 @@ impl Denotation {
         let int = self.constant(core.int);
         let lt_fn = self.constant(core.int_lt);
         let le_fn = self.constant(core.int_le);
-        let (rel_ty, lemma) = if decl == ops.int_eq_bool {
+        let (rel_type, lemma) = if declaration == ops.int_eq_bool {
             if is_one {
                 (self.id(int, left, right), ops.int_eq_bool_true_to_eq)
             } else {
@@ -347,7 +347,7 @@ impl Denotation {
                 let lt_rl = self.arena.apply_binary(lt_fn, right, left);
                 (self.tagged_sum(lt_lr, lt_rl), cmp.int_eq_bool_false_to_ne)
             }
-        } else if decl == ops.int_lt_bool {
+        } else if declaration == ops.int_lt_bool {
             if is_one {
                 (
                     self.arena.apply_binary(lt_fn, left, right),
@@ -359,7 +359,7 @@ impl Denotation {
                     cmp.int_lt_bool_false_to_le,
                 )
             }
-        } else if decl == ops.int_le_bool {
+        } else if declaration == ops.int_le_bool {
             if is_one {
                 (
                     self.arena.apply_binary(le_fn, left, right),
@@ -376,7 +376,7 @@ impl Denotation {
         };
         let head = self.constant(lemma);
         let rel_ev = self.arena.apply_arguments(head, &[left, right, eq_ev]);
-        Ok(Some((rel_ty, rel_ev)))
+        Ok(Some((rel_type, rel_ev)))
     }
 
     fn match_leaf_hyp(
@@ -686,12 +686,12 @@ impl Denotation {
         pr: TermHandle,
         goal: TermHandle,
         atom: TermHandle,
-        lit: TermHandle,
+        literal: TermHandle,
         allow_convoy: bool,
         hyps: &[(TermHandle, TermHandle)],
         rem: &mut u64,
     ) -> Result<Option<TermHandle>, BoundedDenotationError> {
-        let rw = AtomRewrite::Literal(lit);
+        let rw = AtomRewrite::Literal(literal);
         let (Some(pl), Some(pr), Some(goal)) = (
             self.rewrite_atom(pl, atom, 0, rw, rem),
             self.rewrite_atom(pr, atom, 0, rw, rem),
@@ -822,14 +822,14 @@ impl Denotation {
         }) else {
             return false;
         };
-        let mut ty = declaration.ty;
+        let mut value_type = declaration.ty;
         for _ in 0..apps {
-            let Term::Pi { codomain, .. } = *self.arena.get_ref(ty) else {
+            let Term::Pi { codomain, .. } = *self.arena.get_ref(value_type) else {
                 return false;
             };
-            ty = codomain;
+            value_type = codomain;
         }
-        self.arena.structurally_equal(ty, self.two)
+        self.arena.structurally_equal(value_type, self.two)
     }
 
     pub(super) fn two_identity_discriminant(
@@ -1114,39 +1114,41 @@ impl Denotation {
         kind: TermRebuildKind,
         orig_children: [TermHandle; 4],
         orig_h: TermHandle,
-        c: [TermHandle; 4],
+        term_handle: [TermHandle; 4],
     ) -> TermHandle {
-        if c == orig_children {
+        if term_handle == orig_children {
             return orig_h;
         }
         let built = match kind {
-            TermRebuildKind::Fst => Term::Fst { pair: c[0] },
+            TermRebuildKind::Fst => Term::Fst {
+                pair: term_handle[0],
+            },
             TermRebuildKind::Apply => Term::Apply {
-                function: c[0],
-                argument: c[1],
+                function: term_handle[0],
+                argument: term_handle[1],
             },
             TermRebuildKind::Id => Term::Id {
-                ty: c[0],
-                left: c[1],
-                right: c[2],
+                ty: term_handle[0],
+                left: term_handle[1],
+                right: term_handle[2],
             },
             TermRebuildKind::Pi => Term::Pi {
-                domain: c[0],
-                codomain: c[1],
+                domain: term_handle[0],
+                codomain: term_handle[1],
             },
             TermRebuildKind::Sigma => Term::Sigma {
-                domain: c[0],
-                codomain: c[1],
+                domain: term_handle[0],
+                codomain: term_handle[1],
             },
             TermRebuildKind::Lambda => Term::Lambda {
-                domain: c[0],
-                body: c[1],
+                domain: term_handle[0],
+                body: term_handle[1],
             },
             TermRebuildKind::CaseTwo => Term::CaseTwo {
-                motive: c[0],
-                zero_branch: c[1],
-                one_branch: c[2],
-                scrutinee: c[3],
+                motive: term_handle[0],
+                zero_branch: term_handle[1],
+                one_branch: term_handle[2],
+                scrutinee: term_handle[3],
             },
         };
         self.arena.insert(built)

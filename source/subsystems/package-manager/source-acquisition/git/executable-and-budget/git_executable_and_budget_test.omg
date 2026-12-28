@@ -1,4 +1,4 @@
-use git_executable_and_budget.omg as geb;
+use git_executable_and_budget.omg;
 
 public trait GitExecutableAndBudgetTests {
     machine run()
@@ -23,58 +23,70 @@ public machine test_git_command_deadline_and_error_projection()
     crashes? Trap
 {
     // Remaining > GIT_COMMAND_TIMEOUT_MS (120s): capped to 120s, does NOT project to resolution timeout
-    let plenty: |geb|::GitCommandDeadline = |geb|::git_command_deadline_new(300000u64, 600000u64);
-    assert_true(plenty.timeout_ms == |geb|::GIT_COMMAND_TIMEOUT_MS);
+    let plenty: |git_executable_and_budget|::GitCommandDeadline = |git_executable_and_budget|::git_command_deadline_new(300000u64, 600000u64);
+    assert_true(plenty.timeout_ms == |git_executable_and_budget|::GIT_COMMAND_TIMEOUT_MS);
     assert_true(!plenty.has_resolution_timeout);
-    let p_err: |geb|::ProjectedError = |geb|::project_deadline_error(plenty, |geb|::ERR_GIT_TIMED_OUT, 120000u64);
-    assert_true(p_err.err == |geb|::ERR_GIT_TIMED_OUT);
+    let p_err: |git_executable_and_budget|::ProjectedError = |git_executable_and_budget|::project_deadline_error(
+        plenty,
+        |git_executable_and_budget|::ERR_GIT_TIMED_OUT,
+        120000u64
+    );
+    assert_true(p_err.err == |git_executable_and_budget|::ERR_GIT_TIMED_OUT);
 
     // Remaining <= 120s: capped to remaining, projects GitTimedOut -> GitResolutionTimedOut
-    let tight: |geb|::GitCommandDeadline = |geb|::git_command_deadline_new(45000u64, 600000u64);
+    let tight: |git_executable_and_budget|::GitCommandDeadline = |git_executable_and_budget|::git_command_deadline_new(45000u64, 600000u64);
     assert_true(tight.timeout_ms == 45000u64);
     assert_true(tight.has_resolution_timeout);
-    let t_err: |geb|::ProjectedError = |geb|::project_deadline_error(tight, |geb|::ERR_GIT_TIMED_OUT, 45000u64);
-    assert_true(t_err.err == |geb|::ERR_GIT_RESOLUTION_TIMED_OUT);
+    let t_err: |git_executable_and_budget|::ProjectedError = |git_executable_and_budget|::project_deadline_error(
+        tight,
+        |git_executable_and_budget|::ERR_GIT_TIMED_OUT,
+        45000u64
+    );
+    assert_true(t_err.err == |git_executable_and_budget|::ERR_GIT_RESOLUTION_TIMED_OUT);
     assert_true(t_err.timeout_ms == 600000u64);
 
     // Non-timeout error passes through unchanged
-    let other: |geb|::ProjectedError = |geb|::project_deadline_error(tight, |geb|::ERR_GIT_OTHER, 0u64);
-    assert_true(other.err == |geb|::ERR_GIT_OTHER);
+    let other: |git_executable_and_budget|::ProjectedError = |git_executable_and_budget|::project_deadline_error(
+        tight,
+        |git_executable_and_budget|::ERR_GIT_OTHER,
+        0u64
+    );
+    assert_true(other.err == |git_executable_and_budget|::ERR_GIT_OTHER);
 }
 
 public machine test_git_executor_begin_launch_single_clock_and_output_ceiling()
     satisfies GitExecutableAndBudgetTests::run
     crashes? Trap
 {
-    mutable budget: |geb|::GitExecutorBudget = |geb|::GitExecutorBudget {
+    mutable budget: |git_executable_and_budget|::GitExecutorBudget = |git_executable_and_budget|::GitExecutorBudget {
         timeout_ms: 100000u64,
         launches: 0u64,
         maximum_launches: 2u64
     };
 
-    let l1: |geb|::LaunchOutcome = |geb|::begin_launch(@mutable budget, 10000u64);
-    assert_true(l1.err == |geb|::ERR_OK);
-    assert_true(l1.clock_reads == 1u64);
-    assert_true(l1.deadline.timeout_ms == 90000u64);
+    let launch_outcome: |git_executable_and_budget|::LaunchOutcome = |git_executable_and_budget|::begin_launch(@mutable budget, 10000u64);
+    assert_true(launch_outcome.err == |git_executable_and_budget|::ERR_OK);
+    assert_true(launch_outcome.clock_reads == 1u64);
+    assert_true(launch_outcome.deadline.timeout_ms == 90000u64);
     assert_true(budget.launches == 1u64);
 
-    let l2: |geb|::LaunchOutcome = |geb|::begin_launch(@mutable budget, 20000u64);
-    assert_true(l2.err == |geb|::ERR_OK);
+    let launch_outcome_2: |git_executable_and_budget|::LaunchOutcome = |git_executable_and_budget|::begin_launch(@mutable budget, 20000u64);
+    assert_true(launch_outcome_2.err == |git_executable_and_budget|::ERR_OK);
     assert_true(budget.launches == 2u64);
 
     // Launch limit reached while wall-clock still open -> ERR_GIT_COMMAND_LIMIT
-    let l3: |geb|::LaunchOutcome = |geb|::begin_launch(@mutable budget, 30000u64);
-    assert_true(l3.err == |geb|::ERR_GIT_COMMAND_LIMIT);
-    assert_true(l3.clock_reads == 1u64);
+    let launch_outcome_3: |git_executable_and_budget|::LaunchOutcome = |git_executable_and_budget|::begin_launch(@mutable budget, 30000u64);
+    assert_true(launch_outcome_3.err == |git_executable_and_budget|::ERR_GIT_COMMAND_LIMIT);
+    assert_true(launch_outcome_3.clock_reads == 1u64);
 
     // Wall-clock expiry outranks launch limit
-    let expired: |geb|::LaunchOutcome = |geb|::begin_launch(@mutable budget, 100000u64);
-    assert_true(expired.err == |geb|::ERR_GIT_RESOLUTION_TIMED_OUT);
+    let expired: |git_executable_and_budget|::LaunchOutcome = |git_executable_and_budget|::begin_launch(@mutable budget, 100000u64);
+    assert_true(expired.err == |git_executable_and_budget|::ERR_GIT_RESOLUTION_TIMED_OUT);
     assert_true(expired.clock_reads == 1u64);
 
     // Captured output ceiling: 256 MiB + 64 MiB = 320 MiB; clamped at 576 MiB
-    assert_true(|geb|::git_resolution_captured_output_ceiling(268435456u64) == 335544320u64);
-    assert_true(|geb|::git_resolution_captured_output_ceiling(536870912u64) == |geb|::GIT_CAPTURED_OUTPUT_ABSOLUTE_LIMIT);
+    assert_true(|git_executable_and_budget|::git_resolution_captured_output_ceiling(268435456u64) == 335544320u64);
+    assert_true(|git_executable_and_budget|::git_resolution_captured_output_ceiling(536870912u64) == |git_executable_and_budget|::GIT_CAPTURED_OUTPUT_ABSOLUTE_LIMIT);
 }
 
 public machine test_primary_git_launchability_and_windows_git_exe()
@@ -82,47 +94,101 @@ public machine test_primary_git_launchability_and_windows_git_exe()
     crashes? Trap
 {
     // "GiT.ExE" (7 bytes) accepted on Windows; "GiT.cmd" rejected
-    let win_ok: |geb|::ExplicitSelectionOutcome = |geb|::verify_explicit_git_selection_slice(true, false, false, true, true, true, 0u64, "GiT.ExE");
-    assert_true(win_ok.err == |geb|::EXEC_OK);
+    let win_ok: |git_executable_and_budget|::ExplicitSelectionOutcome = |git_executable_and_budget|::verify_explicit_git_selection_slice(
+        true,
+        false,
+        false,
+        true,
+        true,
+        true,
+        0u64,
+        "GiT.ExE"
+    );
+    assert_true(win_ok.err == |git_executable_and_budget|::EXEC_OK);
     assert_true(win_ok.stat_calls == 1u64);
     assert_true(win_ok.deduped_canonical_root);
 
-    let win_cmd: |geb|::ExplicitSelectionOutcome = |geb|::verify_explicit_git_selection_slice(true, false, false, true, true, true, 0u64, "GiT.cmd");
-    assert_true(win_cmd.err == |geb|::EXEC_NOT_DIRECT_WINDOWS_EXE);
+    let win_cmd: |git_executable_and_budget|::ExplicitSelectionOutcome = |git_executable_and_budget|::verify_explicit_git_selection_slice(
+        true,
+        false,
+        false,
+        true,
+        true,
+        true,
+        0u64,
+        "GiT.cmd"
+    );
+    assert_true(win_cmd.err == |git_executable_and_budget|::EXEC_NOT_DIRECT_WINDOWS_EXE);
     assert_true(win_cmd.stat_calls == 1u64);
 
     // Unix mode 0o755 (493) accepted with 1 stat call; 0o644 (420) rejected
-    let unix_ok: |geb|::ExplicitSelectionOutcome = |geb|::verify_explicit_git_selection_slice(true, false, false, true, true, false, 493u64, "git");
-    assert_true(unix_ok.err == |geb|::EXEC_OK);
+    let unix_ok: |git_executable_and_budget|::ExplicitSelectionOutcome = |git_executable_and_budget|::verify_explicit_git_selection_slice(
+        true,
+        false,
+        false,
+        true,
+        true,
+        false,
+        493u64,
+        "git"
+    );
+    assert_true(unix_ok.err == |git_executable_and_budget|::EXEC_OK);
     assert_true(unix_ok.stat_calls == 1u64);
 
-    let unix_noexec: |geb|::ExplicitSelectionOutcome = |geb|::verify_explicit_git_selection_slice(true, false, false, true, true, false, 420u64, "git");
-    assert_true(unix_noexec.err == |geb|::EXEC_NOT_EXECUTABLE);
+    let unix_noexec: |git_executable_and_budget|::ExplicitSelectionOutcome = |git_executable_and_budget|::verify_explicit_git_selection_slice(
+        true,
+        false,
+        false,
+        true,
+        true,
+        false,
+        420u64,
+        "git"
+    );
+    assert_true(unix_noexec.err == |git_executable_and_budget|::EXEC_NOT_EXECUTABLE);
 
     // Excluded root rejected with 0 stat calls
-    let excluded: |geb|::ExplicitSelectionOutcome = |geb|::verify_explicit_git_selection_slice(true, false, true, true, true, false, 493u64, "git");
-    assert_true(excluded.err == |geb|::EXEC_INSIDE_EXCLUDED_ROOT);
+    let excluded: |git_executable_and_budget|::ExplicitSelectionOutcome = |git_executable_and_budget|::verify_explicit_git_selection_slice(
+        true,
+        false,
+        true,
+        true,
+        true,
+        false,
+        493u64,
+        "git"
+    );
+    assert_true(excluded.err == |git_executable_and_budget|::EXEC_INSIDE_EXCLUDED_ROOT);
     assert_true(excluded.stat_calls == 0u64);
 
     // Unix empty basename fails closed with EXEC_NOT_EXECUTABLE.
-    let unix_empty: |geb|::ExplicitSelectionOutcome = |geb|::verify_explicit_git_selection_slice(true, false, false, true, true, false, 493u64, "");
-    assert_true(unix_empty.err == |geb|::EXEC_NOT_EXECUTABLE);
+    let unix_empty: |git_executable_and_budget|::ExplicitSelectionOutcome = |git_executable_and_budget|::verify_explicit_git_selection_slice(
+        true,
+        false,
+        false,
+        true,
+        true,
+        false,
+        493u64,
+        ""
+    );
+    assert_true(unix_empty.err == |git_executable_and_budget|::EXEC_NOT_EXECUTABLE);
 
     // Launches crossing 2^20 must increment monotonically without 20-bit wraparound.
-    mutable big_budget: |geb|::GitExecutorBudget = |geb|::GitExecutorBudget {
+    mutable big_budget: |git_executable_and_budget|::GitExecutorBudget = |git_executable_and_budget|::GitExecutorBudget {
         timeout_ms: 100000u64,
         launches: 1048576u64,
         maximum_launches: 1048577u64
     };
-    let big_ok: |geb|::LaunchOutcome = |geb|::begin_launch(@mutable big_budget, 1000u64);
-    assert_true(big_ok.err == |geb|::ERR_OK && big_budget.launches == 1048577u64);
-    let big_cap: |geb|::LaunchOutcome = |geb|::begin_launch(@mutable big_budget, 2000u64);
-    assert_true(big_cap.err == |geb|::ERR_GIT_COMMAND_LIMIT);
+    let big_ok: |git_executable_and_budget|::LaunchOutcome = |git_executable_and_budget|::begin_launch(@mutable big_budget, 1000u64);
+    assert_true(big_ok.err == |git_executable_and_budget|::ERR_OK && big_budget.launches == 1048577u64);
+    let big_cap: |git_executable_and_budget|::LaunchOutcome = |git_executable_and_budget|::begin_launch(@mutable big_budget, 2000u64);
+    assert_true(big_cap.err == |git_executable_and_budget|::ERR_GIT_COMMAND_LIMIT);
 
     // Unknown error code normalizes to ERR_GIT_OTHER.
-    let dl: |geb|::GitCommandDeadline = |geb|::git_command_deadline_new(45000u64, 600000u64);
-    let unk_proj: |geb|::ProjectedError = |geb|::project_deadline_error(dl, 99u64, 123u64);
-    assert_true(unk_proj.err == |geb|::ERR_GIT_OTHER);
+    let dl: |git_executable_and_budget|::GitCommandDeadline = |git_executable_and_budget|::git_command_deadline_new(45000u64, 600000u64);
+    let unk_proj: |git_executable_and_budget|::ProjectedError = |git_executable_and_budget|::project_deadline_error(dl, 99u64, 123u64);
+    assert_true(unk_proj.err == |git_executable_and_budget|::ERR_GIT_OTHER);
 }
 
 machine fill_long_unix_basename_24_loop(
@@ -148,11 +214,20 @@ public machine test_unbounded_slice_executable_selection_24()
     // 24-byte Unix executable basename (>16-byte fixed array cap) succeeds via slice entrypoint.
     mutable unix_name: [u8; 24];
     fill_long_unix_basename_24_loop(@mutable unix_name[..], 0u64);
-    let unix_ok: |geb|::ExplicitSelectionOutcome = |geb|::verify_explicit_git_selection_slice(true, false, false, true, true, false, 493u64, @unix_name[..]);
-    assert_true(unix_ok.err == |geb|::EXEC_OK && unix_ok.stat_calls == 1u64);
+    let unix_ok: |git_executable_and_budget|::ExplicitSelectionOutcome = |git_executable_and_budget|::verify_explicit_git_selection_slice(
+        true,
+        false,
+        false,
+        true,
+        true,
+        false,
+        493u64,
+        @unix_name[..]
+    );
+    assert_true(unix_ok.err == |git_executable_and_budget|::EXEC_OK && unix_ok.stat_calls == 1u64);
 
     // Empty basename on Unix fails closed with EXEC_NOT_EXECUTABLE.
-    let unix_empty: |geb|::ExplicitSelectionOutcome = |geb|::verify_explicit_git_selection_slice(
+    let unix_empty: |git_executable_and_budget|::ExplicitSelectionOutcome = |git_executable_and_budget|::verify_explicit_git_selection_slice(
         true,
         false,
         false,
@@ -162,34 +237,64 @@ public machine test_unbounded_slice_executable_selection_24()
         493u64,
         @unix_name[0u64..0u64]
     );
-    assert_true(unix_empty.err == |geb|::EXEC_NOT_EXECUTABLE);
+    assert_true(unix_empty.err == |git_executable_and_budget|::EXEC_NOT_EXECUTABLE);
 
     // Windows direct check accepts case-insensitive "GIT.EXE" and rejects 24-byte non-git.exe.
     let win_git: [u8; 7] = [71u8, 73u8, 84u8, 46u8, 69u8, 88u8, 69u8];
-    assert_true(|geb|::is_direct_windows_git_executable_slice(@win_git[..]));
-    assert_true(!|geb|::is_direct_windows_git_executable_slice(@unix_name[..]));
-    let win_ok: |geb|::ExplicitSelectionOutcome = |geb|::verify_explicit_git_selection_slice(true, false, false, true, true, true, 0u64, @win_git[..]);
-    assert_true(win_ok.err == |geb|::EXEC_OK);
-    let win_bad: |geb|::ExplicitSelectionOutcome = |geb|::verify_explicit_git_selection_slice(true, false, false, true, true, true, 0u64, @unix_name[..]);
-    assert_true(win_bad.err == |geb|::EXEC_NOT_DIRECT_WINDOWS_EXE);
+    assert_true(|git_executable_and_budget|::is_direct_windows_git_executable_slice(@win_git[..]));
+    assert_true(!|git_executable_and_budget|::is_direct_windows_git_executable_slice(@unix_name[..]));
+    let win_ok: |git_executable_and_budget|::ExplicitSelectionOutcome = |git_executable_and_budget|::verify_explicit_git_selection_slice(
+        true,
+        false,
+        false,
+        true,
+        true,
+        true,
+        0u64,
+        @win_git[..]
+    );
+    assert_true(win_ok.err == |git_executable_and_budget|::EXEC_OK);
+    let win_bad: |git_executable_and_budget|::ExplicitSelectionOutcome = |git_executable_and_budget|::verify_explicit_git_selection_slice(
+        true,
+        false,
+        false,
+        true,
+        true,
+        true,
+        0u64,
+        @unix_name[..]
+    );
+    assert_true(win_bad.err == |git_executable_and_budget|::EXEC_NOT_DIRECT_WINDOWS_EXE);
 }
 
 public machine test_frozen_path_snapshot_validation()
     satisfies GitExecutableAndBudgetTests::run
     crashes? Trap
 {
-    assert_true(|geb|::verify_frozen_path_entry_slice("/usr/bin", false, false) == |geb|::PATH_OK);
-    assert_true(|geb|::verify_frozen_path_entry_slice("", false, false) == |geb|::PATH_ERR_EMPTY);
-    assert_true(|geb|::verify_frozen_path_entry_slice("bin", false, false) == |geb|::PATH_ERR_NOT_ABSOLUTE);
-    assert_true(|geb|::verify_frozen_path_entry_slice("/usr/../bin", false, false) == |geb|::PATH_ERR_DOT_COMPONENT);
-    assert_true(|geb|::verify_frozen_path_entry_slice("/usr/./bin", false, false) == |geb|::PATH_ERR_DOT_COMPONENT);
-    assert_true(|geb|::verify_frozen_path_entry_slice("/usr/bin", false, true) == |geb|::PATH_ERR_EXCLUDED_ROOT);
-    let ok_unix: |geb|::FrozenPathOutcome = |geb|::verify_frozen_path_snapshot_slice("/usr/bin:/opt/homebrew/bin", 58u8, false);
-    assert_true(ok_unix.err == |geb|::PATH_OK && ok_unix.entry_count == 2u64);
-    let bad_empty: |geb|::FrozenPathOutcome = |geb|::verify_frozen_path_snapshot_slice("/usr/bin::/bin", 58u8, false);
-    assert_true(bad_empty.err == |geb|::PATH_ERR_EMPTY);
-    let ok_win: |geb|::FrozenPathOutcome = |geb|::verify_frozen_path_snapshot_slice("C:\\Git\\cmd;C:\\Windows\\System32", 59u8, true);
-    assert_true(ok_win.err == |geb|::PATH_OK && ok_win.entry_count == 2u64);
-    let bad_win: |geb|::FrozenPathOutcome = |geb|::verify_frozen_path_snapshot_slice("Git\\cmd", 59u8, true);
-    assert_true(bad_win.err == |geb|::PATH_ERR_NOT_ABSOLUTE);
+    assert_true(|git_executable_and_budget|::verify_frozen_path_entry_slice("/usr/bin", false, false) == |git_executable_and_budget|::PATH_OK);
+    assert_true(|git_executable_and_budget|::verify_frozen_path_entry_slice("", false, false) == |git_executable_and_budget|::PATH_ERR_EMPTY);
+    assert_true(|git_executable_and_budget|::verify_frozen_path_entry_slice("bin", false, false) == |git_executable_and_budget|::PATH_ERR_NOT_ABSOLUTE);
+    assert_true(|git_executable_and_budget|::verify_frozen_path_entry_slice("/usr/../bin", false, false) == |git_executable_and_budget|::PATH_ERR_DOT_COMPONENT);
+    assert_true(|git_executable_and_budget|::verify_frozen_path_entry_slice("/usr/./bin", false, false) == |git_executable_and_budget|::PATH_ERR_DOT_COMPONENT);
+    assert_true(|git_executable_and_budget|::verify_frozen_path_entry_slice("/usr/bin", false, true) == |git_executable_and_budget|::PATH_ERR_EXCLUDED_ROOT);
+    let ok_unix: |git_executable_and_budget|::FrozenPathOutcome = |git_executable_and_budget|::verify_frozen_path_snapshot_slice(
+        "/usr/bin:/opt/homebrew/bin",
+        58u8,
+        false
+    );
+    assert_true(ok_unix.err == |git_executable_and_budget|::PATH_OK && ok_unix.entry_count == 2u64);
+    let bad_empty: |git_executable_and_budget|::FrozenPathOutcome = |git_executable_and_budget|::verify_frozen_path_snapshot_slice(
+        "/usr/bin::/bin",
+        58u8,
+        false
+    );
+    assert_true(bad_empty.err == |git_executable_and_budget|::PATH_ERR_EMPTY);
+    let ok_win: |git_executable_and_budget|::FrozenPathOutcome = |git_executable_and_budget|::verify_frozen_path_snapshot_slice(
+        "C:\\Git\\cmd;C:\\Windows\\System32",
+        59u8,
+        true
+    );
+    assert_true(ok_win.err == |git_executable_and_budget|::PATH_OK && ok_win.entry_count == 2u64);
+    let bad_win: |git_executable_and_budget|::FrozenPathOutcome = |git_executable_and_budget|::verify_frozen_path_snapshot_slice("Git\\cmd", 59u8, true);
+    assert_true(bad_win.err == |git_executable_and_budget|::PATH_ERR_NOT_ABSOLUTE);
 }

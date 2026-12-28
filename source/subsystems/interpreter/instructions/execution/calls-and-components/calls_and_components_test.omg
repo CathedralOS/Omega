@@ -1,8 +1,8 @@
-use boundary_completion.omg as bc;
-use call_dispatch.omg as cd;
+use boundary_completion.omg;
+use call_dispatch.omg;
 use component_arguments.omg as carg;
-use component_contents_and_scalars.omg as ccs;
-use component_dispatch.omg as comp;
+use component_contents_and_scalars.omg;
+use component_dispatch.omg;
 use calls_and_components.omg as cc_ep;
 
 public trait CallsAndComponentsTests {
@@ -27,19 +27,18 @@ public machine test_direct_call_roles_and_provider_partition()
     satisfies CallsAndComponentsTests::run
     crashes? Trap
 {
-    let role_ok: bool8 = |cd|::direct_call_role_matches(|cd|::ROLE_UNIT, |cd|::ROLE_UNIT) == |cd|::ROLE_OK && |cd|::direct_call_role_matches(
-        |cd|::ROLE_STRUCTURAL,
-        |cd|::ROLE_UNIT
-    ) == |cd|::ROLE_MISSING_STRUCTURAL_RESULT && |cd|::direct_call_role_matches(|cd|::ROLE_SCALAR, |cd|::ROLE_UNIT) == |cd|::ROLE_MALFORMED;
+    let role_ok: bool8 = |call_dispatch|::direct_call_role_matches(|call_dispatch|::ROLE_UNIT, |call_dispatch|::ROLE_UNIT) == |call_dispatch|::ROLE_OK
+        && |call_dispatch|::direct_call_role_matches(|call_dispatch|::ROLE_STRUCTURAL, |call_dispatch|::ROLE_UNIT) == |call_dispatch|::ROLE_MISSING_STRUCTURAL_RESULT
+        && |call_dispatch|::direct_call_role_matches(|call_dispatch|::ROLE_SCALAR, |call_dispatch|::ROLE_UNIT) == |call_dispatch|::ROLE_MALFORMED;
 
-    let owned_arr: |cd|::ProviderParamSpec = |cd|::ProviderParamSpec { is_owned: true, is_scalar_array: true };
-    let shared_arr: |cd|::ProviderParamSpec = |cd|::ProviderParamSpec { is_owned: false, is_scalar_array: true };
-    let owned_rec: |cd|::ProviderParamSpec = |cd|::ProviderParamSpec { is_owned: true, is_scalar_array: false };
-    let specs: [|cd|::ProviderParamSpec; 4] = [owned_rec, owned_arr, shared_arr, owned_arr];
+    let owned_arr: |call_dispatch|::ProviderParamSpec = |call_dispatch|::ProviderParamSpec { is_owned: true, is_scalar_array: true };
+    let shared_arr: |call_dispatch|::ProviderParamSpec = |call_dispatch|::ProviderParamSpec { is_owned: false, is_scalar_array: true };
+    let owned_record: |call_dispatch|::ProviderParamSpec = |call_dispatch|::ProviderParamSpec { is_owned: true, is_scalar_array: false };
+    let specs: [|call_dispatch|::ProviderParamSpec; 4] = [owned_record, owned_arr, shared_arr, owned_arr];
     mutable owned_positions: [u64; 4];
     mutable opaque_positions: [u64; 4];
 
-    let part: |cd|::ProviderPartitionSliceResult = |cd|::partition_provider_parameters_into(
+    let part: |call_dispatch|::ProviderPartitionSliceResult = |call_dispatch|::partition_provider_parameters_into(
         @specs[..],
         @mutable owned_positions[..],
         @mutable opaque_positions[..]
@@ -53,9 +52,9 @@ public machine test_boundary_wait_suspension_and_park_reuse()
     satisfies CallsAndComponentsTests::run
     crashes? Trap
 {
-    let no_crossing: |cd|::BoundaryWaitResult = |cd|::boundary_wait_decision(false, false, false, false, 0u64, 5u64);
-    let fresh_park: |cd|::BoundaryWaitResult = |cd|::boundary_wait_decision(false, false, true, false, 0u64, 5u64);
-    let reuse_park: |cd|::BoundaryWaitResult = |cd|::boundary_wait_decision(
+    let no_crossing: |call_dispatch|::BoundaryWaitResult = |call_dispatch|::boundary_wait_decision(false, false, false, false, 0u64, 5u64);
+    let fresh_park: |call_dispatch|::BoundaryWaitResult = |call_dispatch|::boundary_wait_decision(false, false, true, false, 0u64, 5u64);
+    let reuse_park: |call_dispatch|::BoundaryWaitResult = |call_dispatch|::boundary_wait_decision(
         false,
         false,
         true,
@@ -63,23 +62,23 @@ public machine test_boundary_wait_suspension_and_park_reuse()
         fresh_park.park_id,
         fresh_park.next_park_cursor
     );
-    let pending_host: |cd|::BoundaryWaitResult = |cd|::boundary_wait_decision(true, false, true, true, 6u64, 6u64);
-    let ready_done: |cd|::BoundaryWaitResult = |cd|::boundary_wait_decision(true, true, true, true, 6u64, 6u64);
+    let pending_host: |call_dispatch|::BoundaryWaitResult = |call_dispatch|::boundary_wait_decision(true, false, true, true, 6u64, 6u64);
+    let ready_done: |call_dispatch|::BoundaryWaitResult = |call_dispatch|::boundary_wait_decision(true, true, true, true, 6u64, 6u64);
 
-    assert_true(no_crossing.status == |cd|::WAIT_REJECTED_NO_CROSSING && fresh_park.status == |cd|::WAIT_AWAITING_EFFECT && fresh_park.has_park
-        && fresh_park.park_id == 6u64 && fresh_park.next_park_cursor == 6u64 && reuse_park.status == |cd|::WAIT_AWAITING_EFFECT && reuse_park.park_id == 6u64
-        && reuse_park.next_park_cursor == 6u64 && pending_host.status == |cd|::WAIT_HOST_PENDING && !pending_host.has_park && ready_done.status == |cd|::WAIT_ADVANCE
-        && !ready_done.has_park);
+    assert_true(no_crossing.status == |call_dispatch|::WAIT_REJECTED_NO_CROSSING && fresh_park.status == |call_dispatch|::WAIT_AWAITING_EFFECT
+        && fresh_park.has_park && fresh_park.park_id == 6u64 && fresh_park.next_park_cursor == 6u64 && reuse_park.status == |call_dispatch|::WAIT_AWAITING_EFFECT
+        && reuse_park.park_id == 6u64 && reuse_park.next_park_cursor == 6u64 && pending_host.status == |call_dispatch|::WAIT_HOST_PENDING && !pending_host.has_park
+        && ready_done.status == |call_dispatch|::WAIT_ADVANCE && !ready_done.has_park);
 
-    let high_park: |cd|::BoundaryWaitResult = |cd|::boundary_wait_decision(false, false, true, false, 0u64, 18446744073709551614u64);
-    assert_true(high_park.status == |cd|::WAIT_AWAITING_EFFECT && high_park.park_id == 18446744073709551615u64 && high_park.next_park_cursor == 18446744073709551615u64);
+    let high_park: |call_dispatch|::BoundaryWaitResult = |call_dispatch|::boundary_wait_decision(false, false, true, false, 0u64, 18446744073709551614u64);
+    assert_true(high_park.status == |call_dispatch|::WAIT_AWAITING_EFFECT && high_park.park_id == 18446744073709551615u64 && high_park.next_park_cursor == 18446744073709551615u64);
 }
 
 public machine test_component_result_custody_and_empty_argument()
     satisfies CallsAndComponentsTests::run
     crashes? Trap
 {
-    let linear_ok: |comp|::ComponentResultInput = |comp|::ComponentResultInput {
+    let linear_ok: |component_dispatch|::ComponentResultInput = |component_dispatch|::ComponentResultInput {
         provider_matches: true,
         candidate_matches: true,
         same_instance_namespace: false,
@@ -97,7 +96,7 @@ public machine test_component_result_custody_and_empty_argument()
         op_result_claim_count: 1u64,
         op_result_claim_is_whole: true
     };
-    let same_ns_bad: |comp|::ComponentResultInput = |comp|::ComponentResultInput {
+    let same_ns_bad: |component_dispatch|::ComponentResultInput = |component_dispatch|::ComponentResultInput {
         provider_matches: true,
         candidate_matches: true,
         same_instance_namespace: true,
@@ -115,7 +114,7 @@ public machine test_component_result_custody_and_empty_argument()
         op_result_claim_count: 1u64,
         op_result_claim_is_whole: true
     };
-    let busy_frontier: |comp|::ComponentResultInput = |comp|::ComponentResultInput {
+    let busy_frontier: |component_dispatch|::ComponentResultInput = |component_dispatch|::ComponentResultInput {
         provider_matches: true,
         candidate_matches: true,
         same_instance_namespace: false,
@@ -134,28 +133,32 @@ public machine test_component_result_custody_and_empty_argument()
         op_result_claim_is_whole: false
     };
 
-    assert_true(|comp|::component_result_custody_check(linear_ok) == |comp|::COMP_OK && |comp|::component_result_custody_check(same_ns_bad) == |comp|::COMP_ISOLATION_REJECT
-        && |comp|::component_result_custody_check(busy_frontier) == |comp|::COMP_PLACE_BUSY_REJECT && |comp|::shared_empty_argument_prepare(true, false, false) == |comp|::EMPTY_ARG_SKIP
-        && |comp|::shared_empty_argument_prepare(true, true, false) == |comp|::EMPTY_ARG_OK && |comp|::shared_empty_argument_establish(
+    assert_true(|component_dispatch|::component_result_custody_check(linear_ok) == |component_dispatch|::COMP_OK && |component_dispatch|::component_result_custody_check(same_ns_bad) == |component_dispatch|::COMP_ISOLATION_REJECT
+        && |component_dispatch|::component_result_custody_check(busy_frontier) == |component_dispatch|::COMP_PLACE_BUSY_REJECT && |component_dispatch|::shared_empty_argument_prepare(
+        true,
+        false,
+        false
+    ) == |component_dispatch|::EMPTY_ARG_SKIP && |component_dispatch|::shared_empty_argument_prepare(true, true, false) == |component_dispatch|::EMPTY_ARG_OK
+        && |component_dispatch|::shared_empty_argument_establish(true, true, true, 42u64, 42u64) == |component_dispatch|::EMPTY_ARG_OK && |component_dispatch|::shared_empty_argument_establish(
         true,
         true,
         true,
         42u64,
-        42u64
-    ) == |comp|::EMPTY_ARG_OK && |comp|::shared_empty_argument_establish(true, true, true, 42u64, 99u64) == |comp|::EMPTY_ARG_CONFLICT);
+        99u64
+    ) == |component_dispatch|::EMPTY_ARG_CONFLICT);
 }
 
 public machine test_component_contents_rehome_and_scalar_loans()
     satisfies CallsAndComponentsTests::run
     crashes? Trap
 {
-    assert_true(|ccs|::component_contents_leaves_capturable(false, false, false, false));
-    assert_true(!|ccs|::component_contents_leaves_capturable(true, false, false, false));
-    assert_true(!|ccs|::component_contents_leaves_capturable(false, true, false, false));
+    assert_true(|component_contents_and_scalars|::component_contents_leaves_capturable(false, false, false, false));
+    assert_true(!|component_contents_and_scalars|::component_contents_leaves_capturable(true, false, false, false));
+    assert_true(!|component_contents_and_scalars|::component_contents_leaves_capturable(false, true, false, false));
 
-    let case_then_scalar_field: [|ccs|::RehomeSegmentStep; 2] = [
-        |ccs|::RehomeSegmentStep {
-            segment_kind: |ccs|::SEGMENT_CASE,
+    let case_then_scalar_field: [|component_contents_and_scalars|::RehomeSegmentStep; 2] = [
+        |component_contents_and_scalars|::RehomeSegmentStep {
+            segment_kind: |component_contents_and_scalars|::SEGMENT_CASE,
             type_identities_match: true,
             owner_identities_match: true,
             member_is_erased: false,
@@ -165,8 +168,8 @@ public machine test_component_contents_rehome_and_scalar_loans()
             element_index: 0u64,
             array_length: 0u64
         },
-        |ccs|::RehomeSegmentStep {
-            segment_kind: |ccs|::SEGMENT_FIELD,
+        |component_contents_and_scalars|::RehomeSegmentStep {
+            segment_kind: |component_contents_and_scalars|::SEGMENT_FIELD,
             type_identities_match: true,
             owner_identities_match: true,
             member_is_erased: false,
@@ -177,45 +180,64 @@ public machine test_component_contents_rehome_and_scalar_loans()
             array_length: 0u64
         }
     ];
-    let dangling_case: [|ccs|::RehomeSegmentStep; 1] = [case_then_scalar_field[0u64]];
-    let referent_step: [|ccs|::RehomeSegmentStep; 1] = [|ccs|::RehomeSegmentStep { segment_kind: |ccs|::SEGMENT_REFERENT, type_identities_match: true, owner_identities_match: true, member_is_erased: false, source_field_is_structural: false, destination_field_is_structural: false, array_lengths_match: false, element_index: 0u64, array_length: 0u64 }];
-    assert_true(|ccs|::validate_component_rehome_path(true, true, @case_then_scalar_field[..]) == |ccs|::REHOME_OK);
-    assert_true(|ccs|::validate_component_rehome_path(true, true, @dangling_case[..]) == |ccs|::REHOME_MALFORMED);
-    assert_true(|ccs|::validate_component_rehome_path(true, true, @referent_step[..]) == |ccs|::REHOME_UNSUPPORTED_REFERENCE);
+    let dangling_case: [|component_contents_and_scalars|::RehomeSegmentStep; 1] = [case_then_scalar_field[0u64]];
+    let referent_step: [|component_contents_and_scalars|::RehomeSegmentStep; 1] = [|component_contents_and_scalars|::RehomeSegmentStep { segment_kind: |component_contents_and_scalars|::SEGMENT_REFERENT, type_identities_match: true, owner_identities_match: true, member_is_erased: false, source_field_is_structural: false, destination_field_is_structural: false, array_lengths_match: false, element_index: 0u64, array_length: 0u64 }];
+    assert_true(|component_contents_and_scalars|::validate_component_rehome_path(true, true, @case_then_scalar_field[..]) == |component_contents_and_scalars|::REHOME_OK);
+    assert_true(|component_contents_and_scalars|::validate_component_rehome_path(true, true, @dangling_case[..]) == |component_contents_and_scalars|::REHOME_MALFORMED);
+    assert_true(|component_contents_and_scalars|::validate_component_rehome_path(true, true, @referent_step[..]) == |component_contents_and_scalars|::REHOME_UNSUPPORTED_REFERENCE);
 
-    let plain_cells: [|ccs|::ScalarCellLoanInfo; 2] = [
-        |ccs|::ScalarCellLoanInfo {
+    let plain_cells: [|component_contents_and_scalars|::ScalarCellLoanInfo; 2] = [
+        |component_contents_and_scalars|::ScalarCellLoanInfo {
             is_atomic_cell: false,
             scalar_type_matches: true,
             stored_scalar_matches: true,
             restriction_matches: true
         },
-        |ccs|::ScalarCellLoanInfo {
+        |component_contents_and_scalars|::ScalarCellLoanInfo {
             is_atomic_cell: false,
             scalar_type_matches: true,
             stored_scalar_matches: true,
             restriction_matches: true
         }
     ];
-    let atomic_cells: [|ccs|::ScalarCellLoanInfo; 2] = [
+    let atomic_cells: [|component_contents_and_scalars|::ScalarCellLoanInfo; 2] = [
         plain_cells[0u64],
-        |ccs|::ScalarCellLoanInfo {
+        |component_contents_and_scalars|::ScalarCellLoanInfo {
             is_atomic_cell: true,
             scalar_type_matches: true,
             stored_scalar_matches: true,
             restriction_matches: true
         }
     ];
-    assert_true(!|ccs|::component_scalar_argument_may_mutate(|ccs|::SCALAR_ACCESS_SHARED, @plain_cells[..]));
-    assert_true(|ccs|::component_scalar_argument_may_mutate(|ccs|::SCALAR_ACCESS_SHARED, @atomic_cells[..]));
-    assert_true(|ccs|::component_scalar_argument_may_mutate(|ccs|::SCALAR_ACCESS_MUTABLE, @plain_cells[..]));
+    assert_true(!|component_contents_and_scalars|::component_scalar_argument_may_mutate(
+        |component_contents_and_scalars|::SCALAR_ACCESS_SHARED,
+        @plain_cells[..]
+    ));
+    assert_true(|component_contents_and_scalars|::component_scalar_argument_may_mutate(
+        |component_contents_and_scalars|::SCALAR_ACCESS_SHARED,
+        @atomic_cells[..]
+    ));
+    assert_true(|component_contents_and_scalars|::component_scalar_argument_may_mutate(
+        |component_contents_and_scalars|::SCALAR_ACCESS_MUTABLE,
+        @plain_cells[..]
+    ));
 
-    assert_true(|ccs|::component_scalar_loans_may_alias(|ccs|::SCALAR_ACCESS_SHARED, false, |ccs|::SCALAR_ACCESS_SHARED, false));
-    assert_true(!|ccs|::component_scalar_loans_may_alias(|ccs|::SCALAR_ACCESS_MUTABLE, false, |ccs|::SCALAR_ACCESS_SHARED, false));
+    assert_true(|component_contents_and_scalars|::component_scalar_loans_may_alias(
+        |component_contents_and_scalars|::SCALAR_ACCESS_SHARED,
+        false,
+        |component_contents_and_scalars|::SCALAR_ACCESS_SHARED,
+        false
+    ));
+    assert_true(!|component_contents_and_scalars|::component_scalar_loans_may_alias(
+        |component_contents_and_scalars|::SCALAR_ACCESS_MUTABLE,
+        false,
+        |component_contents_and_scalars|::SCALAR_ACCESS_SHARED,
+        false
+    ));
 
-    let establish_shared_ok: |ccs|::EstablishCellCheck = |ccs|::EstablishCellCheck {
-        parameter_access: |ccs|::SCALAR_ACCESS_SHARED,
-        loan_access: |ccs|::SCALAR_ACCESS_SHARED,
+    let establish_shared_ok: |component_contents_and_scalars|::EstablishCellCheck = |component_contents_and_scalars|::EstablishCellCheck {
+        parameter_access: |component_contents_and_scalars|::SCALAR_ACCESS_SHARED,
+        loan_access: |component_contents_and_scalars|::SCALAR_ACCESS_SHARED,
         has_existing_binding: true,
         existing_binding_matches: true,
         has_existing_address: true,
@@ -223,9 +245,9 @@ public machine test_component_contents_rehome_and_scalar_loans()
         parent_root_matches: true,
         parent_depth_matches: true
     };
-    let establish_mut_conflict: |ccs|::EstablishCellCheck = |ccs|::EstablishCellCheck {
-        parameter_access: |ccs|::SCALAR_ACCESS_MUTABLE,
-        loan_access: |ccs|::SCALAR_ACCESS_MUTABLE,
+    let establish_mut_conflict: |component_contents_and_scalars|::EstablishCellCheck = |component_contents_and_scalars|::EstablishCellCheck {
+        parameter_access: |component_contents_and_scalars|::SCALAR_ACCESS_MUTABLE,
+        loan_access: |component_contents_and_scalars|::SCALAR_ACCESS_MUTABLE,
         has_existing_binding: true,
         existing_binding_matches: true,
         has_existing_address: false,
@@ -233,84 +255,96 @@ public machine test_component_contents_rehome_and_scalar_loans()
         parent_root_matches: true,
         parent_depth_matches: true
     };
-    assert_true(|ccs|::validate_component_scalar_establish_cell(plain_cells[0u64], establish_shared_ok) == |ccs|::ESTABLISH_OK);
-    assert_true(|ccs|::validate_component_scalar_establish_cell(plain_cells[0u64], establish_mut_conflict) == |ccs|::ESTABLISH_MALFORMED);
+    assert_true(|component_contents_and_scalars|::validate_component_scalar_establish_cell(plain_cells[0u64], establish_shared_ok) == |component_contents_and_scalars|::ESTABLISH_OK);
+    assert_true(|component_contents_and_scalars|::validate_component_scalar_establish_cell(plain_cells[0u64], establish_mut_conflict) == |component_contents_and_scalars|::ESTABLISH_MALFORMED);
 }
 
 public machine test_boundary_completion_and_component_invoke_flow()
     satisfies CallsAndComponentsTests::run
     crashes? Trap
 {
-    assert_true(|bc|::select_boundary_effect_dispatch(true, true) == |bc|::EFFECT_DISPATCH_LAYOUT_SNAPSHOT);
-    assert_true(|bc|::select_boundary_effect_dispatch(false, true) == |bc|::EFFECT_DISPATCH_WASM_GUEST_MEMORY);
-    assert_true(|bc|::select_boundary_effect_dispatch(false, false) == |bc|::EFFECT_DISPATCH_HOST_BUFFERS);
-    assert_true(!|bc|::should_record_boundary_effect(true));
-    assert_true(|bc|::should_record_boundary_effect(false));
+    assert_true(|boundary_completion|::select_boundary_effect_dispatch(true, true) == |boundary_completion|::EFFECT_DISPATCH_LAYOUT_SNAPSHOT);
+    assert_true(|boundary_completion|::select_boundary_effect_dispatch(false, true) == |boundary_completion|::EFFECT_DISPATCH_WASM_GUEST_MEMORY);
+    assert_true(|boundary_completion|::select_boundary_effect_dispatch(false, false) == |boundary_completion|::EFFECT_DISPATCH_HOST_BUFFERS);
+    assert_true(!|boundary_completion|::should_record_boundary_effect(true));
+    assert_true(|boundary_completion|::should_record_boundary_effect(false));
 
-    let crash_completion: |bc|::BoundaryCompletionInput = |bc|::BoundaryCompletionInput {
-        returned_kind: |bc|::RETURNED_EFFECT_CRASH,
+    let crash_completion: |boundary_completion|::BoundaryCompletionInput = |boundary_completion|::BoundaryCompletionInput {
+        returned_kind: |boundary_completion|::RETURNED_EFFECT_CRASH,
         is_provider_reference: false,
         has_invocation_owned_region: false,
         has_capture_candidate: true,
         reference_result_expected: true
     };
-    let unowned_ref_completion: |bc|::BoundaryCompletionInput = |bc|::BoundaryCompletionInput {
-        returned_kind: |bc|::RETURNED_EFFECT_REFERENCE,
+    let unowned_ref_completion: |boundary_completion|::BoundaryCompletionInput = |boundary_completion|::BoundaryCompletionInput {
+        returned_kind: |boundary_completion|::RETURNED_EFFECT_REFERENCE,
         is_provider_reference: false,
         has_invocation_owned_region: false,
         has_capture_candidate: false,
         reference_result_expected: false
     };
-    let missing_captured_ref: |bc|::BoundaryCompletionInput = |bc|::BoundaryCompletionInput {
-        returned_kind: |bc|::RETURNED_EFFECT_NORMAL,
+    let missing_captured_ref: |boundary_completion|::BoundaryCompletionInput = |boundary_completion|::BoundaryCompletionInput {
+        returned_kind: |boundary_completion|::RETURNED_EFFECT_NORMAL,
         is_provider_reference: false,
         has_invocation_owned_region: false,
         has_capture_candidate: true,
         reference_result_expected: true
     };
-    let captured_ref_ok: |bc|::BoundaryCompletionInput = |bc|::BoundaryCompletionInput {
-        returned_kind: |bc|::RETURNED_EFFECT_CAPTURED_REFERENCE,
+    let captured_ref_ok: |boundary_completion|::BoundaryCompletionInput = |boundary_completion|::BoundaryCompletionInput {
+        returned_kind: |boundary_completion|::RETURNED_EFFECT_CAPTURED_REFERENCE,
         is_provider_reference: false,
         has_invocation_owned_region: false,
         has_capture_candidate: true,
         reference_result_expected: true
     };
-    let captured_ref_unexpected: |bc|::BoundaryCompletionInput = |bc|::BoundaryCompletionInput {
-        returned_kind: |bc|::RETURNED_EFFECT_CAPTURED_REFERENCE,
+    let captured_ref_unexpected: |boundary_completion|::BoundaryCompletionInput = |boundary_completion|::BoundaryCompletionInput {
+        returned_kind: |boundary_completion|::RETURNED_EFFECT_CAPTURED_REFERENCE,
         is_provider_reference: false,
         has_invocation_owned_region: false,
         has_capture_candidate: false,
         reference_result_expected: false
     };
-    assert_true(|bc|::classify_boundary_effect_completion(crash_completion) == |bc|::COMPLETION_ACTION_YIELD_CRASH);
-    assert_true(|bc|::classify_boundary_effect_completion(unowned_ref_completion) == |bc|::COMPLETION_ACTION_REJECT_UNSUPPORTED);
-    assert_true(|bc|::classify_boundary_effect_completion(missing_captured_ref) == |bc|::COMPLETION_ACTION_REJECT_UNSUPPORTED);
-    assert_true(|bc|::classify_boundary_effect_completion(captured_ref_ok) == |bc|::COMPLETION_ACTION_COMMIT_CAPTURED_REFERENCE);
-    assert_true(|bc|::classify_boundary_effect_completion(captured_ref_unexpected) == |bc|::COMPLETION_ACTION_MALFORMED);
+    assert_true(|boundary_completion|::classify_boundary_effect_completion(crash_completion) == |boundary_completion|::COMPLETION_ACTION_YIELD_CRASH);
+    assert_true(|boundary_completion|::classify_boundary_effect_completion(unowned_ref_completion) == |boundary_completion|::COMPLETION_ACTION_REJECT_UNSUPPORTED);
+    assert_true(|boundary_completion|::classify_boundary_effect_completion(missing_captured_ref) == |boundary_completion|::COMPLETION_ACTION_REJECT_UNSUPPORTED);
+    assert_true(|boundary_completion|::classify_boundary_effect_completion(captured_ref_ok) == |boundary_completion|::COMPLETION_ACTION_COMMIT_CAPTURED_REFERENCE);
+    assert_true(|boundary_completion|::classify_boundary_effect_completion(captured_ref_unexpected) == |boundary_completion|::COMPLETION_ACTION_MALFORMED);
 
-    assert_true(|bc|::classify_component_invoke_flow(|bc|::COMPONENT_INVOKE_COMPLETED, false) == |bc|::COMPONENT_FLOW_CONTINUE);
-    assert_true(|bc|::classify_component_invoke_flow(|bc|::COMPONENT_INVOKE_SPONSOR_EXHAUSTED, false) == |bc|::COMPONENT_FLOW_YIELD);
-    assert_true(|bc|::classify_component_invoke_flow(|bc|::COMPONENT_INVOKE_AWAITING_EFFECT, true) == |bc|::COMPONENT_FLOW_YIELD);
-    assert_true(|bc|::classify_component_invoke_flow(|bc|::COMPONENT_INVOKE_AWAITING_EFFECT, false) == |bc|::COMPONENT_FLOW_REJECT);
+    assert_true(|boundary_completion|::classify_component_invoke_flow(|boundary_completion|::COMPONENT_INVOKE_COMPLETED, false) == |boundary_completion|::COMPONENT_FLOW_CONTINUE);
+    assert_true(|boundary_completion|::classify_component_invoke_flow(|boundary_completion|::COMPONENT_INVOKE_SPONSOR_EXHAUSTED, false) == |boundary_completion|::COMPONENT_FLOW_YIELD);
+    assert_true(|boundary_completion|::classify_component_invoke_flow(|boundary_completion|::COMPONENT_INVOKE_AWAITING_EFFECT, true) == |boundary_completion|::COMPONENT_FLOW_YIELD);
+    assert_true(|boundary_completion|::classify_component_invoke_flow(|boundary_completion|::COMPONENT_INVOKE_AWAITING_EFFECT, false) == |boundary_completion|::COMPONENT_FLOW_REJECT);
 
-    assert_true(|bc|::should_retire_boundary_root_argument(true, |bc|::RETIRE_ACCESS_OWNED, |bc|::RETIRE_MULT_AFFINE));
-    assert_true(!|bc|::should_retire_boundary_root_argument(true, |bc|::RETIRE_ACCESS_OWNED, |bc|::RETIRE_MULT_UNRESTRICTED));
-    assert_true(!|bc|::should_retire_boundary_root_argument(false, |bc|::RETIRE_ACCESS_OWNED, |bc|::RETIRE_MULT_LINEAR));
+    assert_true(|boundary_completion|::should_retire_boundary_root_argument(
+        true,
+        |boundary_completion|::RETIRE_ACCESS_OWNED,
+        |boundary_completion|::RETIRE_MULT_AFFINE
+    ));
+    assert_true(!|boundary_completion|::should_retire_boundary_root_argument(
+        true,
+        |boundary_completion|::RETIRE_ACCESS_OWNED,
+        |boundary_completion|::RETIRE_MULT_UNRESTRICTED
+    ));
+    assert_true(!|boundary_completion|::should_retire_boundary_root_argument(
+        false,
+        |boundary_completion|::RETIRE_ACCESS_OWNED,
+        |boundary_completion|::RETIRE_MULT_LINEAR
+    ));
 
-    let pure_ok: |bc|::PureScalarCalleeCheck = |bc|::PureScalarCalleeCheck {
+    let pure_ok: |boundary_completion|::PureScalarCalleeCheck = |boundary_completion|::PureScalarCalleeCheck {
         structural_parameter_count: 0u64,
         entry_claim_count: 0u64,
         content_entry_claim_count: 0u64,
         result_is_scalar: true
     };
-    let pure_with_claims: |bc|::PureScalarCalleeCheck = |bc|::PureScalarCalleeCheck {
+    let pure_with_claims: |boundary_completion|::PureScalarCalleeCheck = |boundary_completion|::PureScalarCalleeCheck {
         structural_parameter_count: 0u64,
         entry_claim_count: 1u64,
         content_entry_claim_count: 0u64,
         result_is_scalar: true
     };
-    assert_true(|bc|::pure_scalar_callee_admitted(pure_ok));
-    assert_true(!|bc|::pure_scalar_callee_admitted(pure_with_claims));
+    assert_true(|boundary_completion|::pure_scalar_callee_admitted(pure_ok));
+    assert_true(!|boundary_completion|::pure_scalar_callee_admitted(pure_with_claims));
 }
 
 // Shared inputs for the mixed, linear and byte-view custody cases.
@@ -384,7 +418,7 @@ public machine test_component_arguments_custody_overlaps_and_lent_inputs()
     mutable request: ArgumentFixture;
     mutable rows: StagedRows;
 
-    let shared_byte_param: |carg|::ComponentParameterSpec = |carg|::ComponentParameterSpec {
+    let shared_byte_parameter: |carg|::ComponentParameterSpec = |carg|::ComponentParameterSpec {
         place_id: 10u64,
         structural_type_id: 1u64,
         identity_hash: 0u64,
@@ -397,7 +431,7 @@ public machine test_component_arguments_custody_overlaps_and_lent_inputs()
         byte_view_has_access: true,
         byte_view_access: |carg|::ACCESS_SHARED_BORROW
     };
-    let mutable_byte_param: |carg|::ComponentParameterSpec = |carg|::ComponentParameterSpec {
+    let mutable_byte_parameter: |carg|::ComponentParameterSpec = |carg|::ComponentParameterSpec {
         place_id: 11u64,
         structural_type_id: 2u64,
         identity_hash: 0u64,
@@ -410,7 +444,7 @@ public machine test_component_arguments_custody_overlaps_and_lent_inputs()
         byte_view_has_access: true,
         byte_view_access: |carg|::ACCESS_MUTABLE_BORROW
     };
-    let linear_param: |carg|::ComponentParameterSpec = |carg|::ComponentParameterSpec {
+    let linear_parameter: |carg|::ComponentParameterSpec = |carg|::ComponentParameterSpec {
         place_id: 12u64,
         structural_type_id: 3u64,
         identity_hash: 777u64,
@@ -423,7 +457,7 @@ public machine test_component_arguments_custody_overlaps_and_lent_inputs()
         byte_view_has_access: false,
         byte_view_access: 0u8
     };
-    let opaque_param: |carg|::ComponentParameterSpec = |carg|::ComponentParameterSpec {
+    let opaque_parameter: |carg|::ComponentParameterSpec = |carg|::ComponentParameterSpec {
         place_id: 13u64,
         structural_type_id: 4u64,
         identity_hash: 888u64,
@@ -437,58 +471,58 @@ public machine test_component_arguments_custody_overlaps_and_lent_inputs()
         byte_view_access: 0u8
     };
 
-    request.receiver_parameters[0u64] = shared_byte_param;
-    request.receiver_parameters[1u64] = mutable_byte_param;
-    request.receiver_parameters[2u64] = linear_param;
-    request.receiver_parameters[3u64] = opaque_param;
-    request.supplied_parameters[0u64] = shared_byte_param;
-    request.supplied_parameters[1u64] = mutable_byte_param;
-    request.supplied_parameters[2u64] = linear_param;
-    request.supplied_parameters[3u64] = opaque_param;
-    request.entry_parameters[0u64] = shared_byte_param;
-    request.entry_parameters[1u64] = mutable_byte_param;
-    request.entry_parameters[2u64] = linear_param;
-    request.entry_parameters[3u64] = opaque_param;
+    request.receiver_parameters[0u64] = shared_byte_parameter;
+    request.receiver_parameters[1u64] = mutable_byte_parameter;
+    request.receiver_parameters[2u64] = linear_parameter;
+    request.receiver_parameters[3u64] = opaque_parameter;
+    request.supplied_parameters[0u64] = shared_byte_parameter;
+    request.supplied_parameters[1u64] = mutable_byte_parameter;
+    request.supplied_parameters[2u64] = linear_parameter;
+    request.supplied_parameters[3u64] = opaque_parameter;
+    request.entry_parameters[0u64] = shared_byte_parameter;
+    request.entry_parameters[1u64] = mutable_byte_parameter;
+    request.entry_parameters[2u64] = linear_parameter;
+    request.entry_parameters[3u64] = opaque_parameter;
 
-    mutable arg_shared_bytes: |carg|::ComponentArgumentInput;
-    arg_shared_bytes.place_id = 100u64;
-    arg_shared_bytes.access = |carg|::ACCESS_SHARED_BORROW;
-    arg_shared_bytes.has_byte_view = true;
-    arg_shared_bytes.byte_view_access = |carg|::ACCESS_SHARED_BORROW;
-    arg_shared_bytes.byte_view_has_address = true;
-    arg_shared_bytes.byte_view_namespace = 1u64;
-    arg_shared_bytes.byte_view_root = 50u64;
-    arg_shared_bytes.byte_view_offset = 0u64;
-    arg_shared_bytes.byte_view_length = 8u64;
+    mutable argument_shared_bytes: |carg|::ComponentArgumentInput;
+    argument_shared_bytes.place_id = 100u64;
+    argument_shared_bytes.access = |carg|::ACCESS_SHARED_BORROW;
+    argument_shared_bytes.has_byte_view = true;
+    argument_shared_bytes.byte_view_access = |carg|::ACCESS_SHARED_BORROW;
+    argument_shared_bytes.byte_view_has_address = true;
+    argument_shared_bytes.byte_view_namespace = 1u64;
+    argument_shared_bytes.byte_view_root = 50u64;
+    argument_shared_bytes.byte_view_offset = 0u64;
+    argument_shared_bytes.byte_view_length = 8u64;
 
-    mutable arg_mutable_bytes: |carg|::ComponentArgumentInput;
-    arg_mutable_bytes.place_id = 101u64;
-    arg_mutable_bytes.access = |carg|::ACCESS_MUTABLE_BORROW;
-    arg_mutable_bytes.has_byte_view = true;
-    arg_mutable_bytes.byte_view_access = |carg|::ACCESS_MUTABLE_BORROW;
-    arg_mutable_bytes.byte_view_has_address = true;
-    arg_mutable_bytes.byte_view_namespace = 1u64;
-    arg_mutable_bytes.byte_view_root = 50u64;
-    arg_mutable_bytes.byte_view_offset = 8u64;
-    arg_mutable_bytes.byte_view_length = 8u64;
+    mutable argument_mutable_bytes: |carg|::ComponentArgumentInput;
+    argument_mutable_bytes.place_id = 101u64;
+    argument_mutable_bytes.access = |carg|::ACCESS_MUTABLE_BORROW;
+    argument_mutable_bytes.has_byte_view = true;
+    argument_mutable_bytes.byte_view_access = |carg|::ACCESS_MUTABLE_BORROW;
+    argument_mutable_bytes.byte_view_has_address = true;
+    argument_mutable_bytes.byte_view_namespace = 1u64;
+    argument_mutable_bytes.byte_view_root = 50u64;
+    argument_mutable_bytes.byte_view_offset = 8u64;
+    argument_mutable_bytes.byte_view_length = 8u64;
 
-    mutable arg_linear: |carg|::ComponentArgumentInput;
-    arg_linear.place_id = 102u64;
-    arg_linear.access = |carg|::ACCESS_OWNED;
-    arg_linear.qualification_count = 2u64;
+    mutable argument_linear: |carg|::ComponentArgumentInput;
+    argument_linear.place_id = 102u64;
+    argument_linear.access = |carg|::ACCESS_OWNED;
+    argument_linear.qualification_count = 2u64;
     request.qualifications[0u64] = 90u64;
     request.qualifications[1u64] = 10u64;
 
-    mutable arg_opaque: |carg|::ComponentArgumentInput;
-    arg_opaque.place_id = 103u64;
-    arg_opaque.opaque_identity = 555u64;
-    arg_opaque.access = |carg|::ACCESS_SHARED_BORROW;
-    arg_opaque.has_host_atom = true;
+    mutable argument_opaque: |carg|::ComponentArgumentInput;
+    argument_opaque.place_id = 103u64;
+    argument_opaque.opaque_identity = 555u64;
+    argument_opaque.access = |carg|::ACCESS_SHARED_BORROW;
+    argument_opaque.has_host_atom = true;
 
-    request.arguments[0u64] = arg_shared_bytes;
-    request.arguments[1u64] = arg_mutable_bytes;
-    request.arguments[2u64] = arg_linear;
-    request.arguments[3u64] = arg_opaque;
+    request.arguments[0u64] = argument_shared_bytes;
+    request.arguments[1u64] = argument_mutable_bytes;
+    request.arguments[2u64] = argument_linear;
+    request.arguments[3u64] = argument_opaque;
 
     request.entry_claims[0u64] = |carg|::EntryClaimRecord { input_place: 12u64, path_is_empty: true, active: true };
     request.completion_receipts[0u64] = |carg|::CompletionReceiptRecord {
@@ -574,9 +608,9 @@ public machine test_component_arguments_custody_overlaps_and_lent_inputs()
     ).status == |carg|::ARG_PREP_MALFORMED);
 
     // 2. Overlapping exclusive byte window rejected ([0..8) overlaps [4..12)).
-    mutable overlap_req: ArgumentFixture = request;
-    overlap_req.arguments[1u64].byte_view_offset = 4u64;
-    let failed: |carg|::PreparedComponentArguments = stage_fixture(@overlap_req, 4u64, 1u64, @mutable rows);
+    mutable overlap_request: ArgumentFixture = request;
+    overlap_request.arguments[1u64].byte_view_offset = 4u64;
+    let failed: |carg|::PreparedComponentArguments = stage_fixture(@overlap_request, 4u64, 1u64, @mutable rows);
     assert_true(failed.status == |carg|::ARG_PREP_OVERLAPPING_EXCLUSIVE_BYTE_WINDOW);
     assert_true(|carg|::establish_lent_inputs(
         @failed,
@@ -591,65 +625,65 @@ public machine test_component_arguments_custody_overlaps_and_lent_inputs()
     ).status == |carg|::ARG_PREP_OVERLAPPING_EXCLUSIVE_BYTE_WINDOW);
 
     // 3. Owned input with live loan rejected.
-    mutable loan_req: ArgumentFixture = request;
-    loan_req.arguments[2u64].has_live_loan = true;
-    assert_true(stage_fixture(@loan_req, 4u64, 1u64, @mutable rows).status == |carg|::ARG_PREP_OWNED_LIVE_LOAN);
+    mutable loan_request: ArgumentFixture = request;
+    loan_request.arguments[2u64].has_live_loan = true;
+    assert_true(stage_fixture(@loan_request, 4u64, 1u64, @mutable rows).status == |carg|::ARG_PREP_OWNED_LIVE_LOAN);
 
     // 4. Closed identity mismatch rejected.
-    mutable id_req: ArgumentFixture = request;
-    id_req.supplied_parameters[3u64].identity_hash = 999u64;
-    assert_true(stage_fixture(@id_req, 4u64, 1u64, @mutable rows).status == |carg|::ARG_PREP_CLOSED_IDENTITY_MISMATCH);
+    mutable id_request: ArgumentFixture = request;
+    id_request.supplied_parameters[3u64].identity_hash = 999u64;
+    assert_true(stage_fixture(@id_request, 4u64, 1u64, @mutable rows).status == |carg|::ARG_PREP_CLOSED_IDENTITY_MISMATCH);
 
     // 5. Borrowed materialized carrier and unsupported loan carrier rejected.
-    mutable mat_req: ArgumentFixture = request;
-    mat_req.arguments[3u64].has_materialized_carrier = true;
-    assert_true(stage_fixture(@mat_req, 4u64, 1u64, @mutable rows).status == |carg|::ARG_PREP_BORROWED_MATERIALIZED_CARRIER);
+    mutable mat_request: ArgumentFixture = request;
+    mat_request.arguments[3u64].has_materialized_carrier = true;
+    assert_true(stage_fixture(@mat_request, 4u64, 1u64, @mutable rows).status == |carg|::ARG_PREP_BORROWED_MATERIALIZED_CARRIER);
 
-    mutable carrier_req: ArgumentFixture = request;
-    carrier_req.arguments[2u64].has_unsupported_loan_carrier = true;
-    assert_true(stage_fixture(@carrier_req, 4u64, 1u64, @mutable rows).status == |carg|::ARG_PREP_UNSUPPORTED_LOAN_CARRIER);
+    mutable carrier_request: ArgumentFixture = request;
+    carrier_request.arguments[2u64].has_unsupported_loan_carrier = true;
+    assert_true(stage_fixture(@carrier_request, 4u64, 1u64, @mutable rows).status == |carg|::ARG_PREP_UNSUPPORTED_LOAN_CARRIER);
 
     // 6. Byte-view offset + length overflow fails closed instead of bypassing overlap rejection.
-    mutable ovf_byte_req: ArgumentFixture = request;
-    ovf_byte_req.arguments[1u64].byte_view_offset = 18446744073709551610u64;
-    ovf_byte_req.arguments[1u64].byte_view_length = 16u64;
-    assert_true(stage_fixture(@ovf_byte_req, 4u64, 1u64, @mutable rows).status == |carg|::ARG_PREP_OVERLAPPING_EXCLUSIVE_BYTE_WINDOW);
+    mutable ovf_byte_request: ArgumentFixture = request;
+    ovf_byte_request.arguments[1u64].byte_view_offset = 18446744073709551610u64;
+    ovf_byte_request.arguments[1u64].byte_view_length = 16u64;
+    assert_true(stage_fixture(@ovf_byte_request, 4u64, 1u64, @mutable rows).status == |carg|::ARG_PREP_OVERLAPPING_EXCLUSIVE_BYTE_WINDOW);
 
     // 7. Missing entry claim, truncated qualification slice, and unknown multiplicity.
     assert_true(stage_fixture(@request, 4u64, 0u64, @mutable rows).status == |carg|::ARG_PREP_MALFORMED);
-    mutable oob_qual_req: ArgumentFixture = request;
-    oob_qual_req.arguments[2u64].qualification_count = 3u64;
-    assert_true(stage_fixture(@oob_qual_req, 4u64, 1u64, @mutable rows).status == |carg|::ARG_PREP_UNADMITTED_QUALIFICATION);
+    mutable oob_qualification_request: ArgumentFixture = request;
+    oob_qualification_request.arguments[2u64].qualification_count = 3u64;
+    assert_true(stage_fixture(@oob_qualification_request, 4u64, 1u64, @mutable rows).status == |carg|::ARG_PREP_UNADMITTED_QUALIFICATION);
 
-    mutable bad_mult_req: ArgumentFixture = request;
-    bad_mult_req.receiver_parameters[3u64].multiplicity = 99u8;
-    bad_mult_req.supplied_parameters[3u64].multiplicity = 99u8;
-    bad_mult_req.entry_parameters[3u64].multiplicity = 99u8;
-    assert_true(stage_fixture(@bad_mult_req, 4u64, 1u64, @mutable rows).status == |carg|::ARG_PREP_MULTIPLICITY_MISMATCH);
+    mutable bad_mult_request: ArgumentFixture = request;
+    bad_mult_request.receiver_parameters[3u64].multiplicity = 99u8;
+    bad_mult_request.supplied_parameters[3u64].multiplicity = 99u8;
+    bad_mult_request.entry_parameters[3u64].multiplicity = 99u8;
+    assert_true(stage_fixture(@bad_mult_request, 4u64, 1u64, @mutable rows).status == |carg|::ARG_PREP_MULTIPLICITY_MISMATCH);
 
     // 8. Duplicate remapped destination qualifications are deduplicated.
-    mutable dup_qual_req: ArgumentFixture = request;
-    dup_qual_req.membership_maps[1u64].destination_domain = 300u64;
-    let dup_qual_prep: |carg|::PreparedComponentArguments = stage_fixture(@dup_qual_req, 4u64, 1u64, @mutable rows);
-    assert_true(dup_qual_prep.status == |carg|::ARG_PREP_OK && rows.arguments[2u64].qualification_count == 1u64 && rows.qualifications[0u64] == 300u64);
+    mutable dup_qualification_request: ArgumentFixture = request;
+    dup_qualification_request.membership_maps[1u64].destination_domain = 300u64;
+    let dup_qualification_prep: |carg|::PreparedComponentArguments = stage_fixture(@dup_qualification_request, 4u64, 1u64, @mutable rows);
+    assert_true(dup_qualification_prep.status == |carg|::ARG_PREP_OK && rows.arguments[2u64].qualification_count == 1u64 && rows.qualifications[0u64] == 300u64);
 
     // 9. Unknown tags in direct_call_role_matches, classify_boundary_effect_completion, and validate_component_scalar_establish_cell fail closed.
-    assert_true(|cd|::direct_call_role_matches(99u64, 99u64) == |cd|::ROLE_MALFORMED);
-    let bad_ret: |bc|::BoundaryCompletionInput = |bc|::BoundaryCompletionInput {
+    assert_true(|call_dispatch|::direct_call_role_matches(99u64, 99u64) == |call_dispatch|::ROLE_MALFORMED);
+    let bad_return: |boundary_completion|::BoundaryCompletionInput = |boundary_completion|::BoundaryCompletionInput {
         returned_kind: 99u8,
         is_provider_reference: false,
         has_invocation_owned_region: false,
         has_capture_candidate: false,
         reference_result_expected: false
     };
-    assert_true(|bc|::classify_boundary_effect_completion(bad_ret) == |bc|::COMPLETION_ACTION_MALFORMED);
-    let cell_ok: |ccs|::ScalarCellLoanInfo = |ccs|::ScalarCellLoanInfo {
+    assert_true(|boundary_completion|::classify_boundary_effect_completion(bad_return) == |boundary_completion|::COMPLETION_ACTION_MALFORMED);
+    let cell_ok: |component_contents_and_scalars|::ScalarCellLoanInfo = |component_contents_and_scalars|::ScalarCellLoanInfo {
         is_atomic_cell: false,
         scalar_type_matches: true,
         stored_scalar_matches: true,
         restriction_matches: true
     };
-    let bad_cell_access: |ccs|::EstablishCellCheck = |ccs|::EstablishCellCheck {
+    let bad_cell_access: |component_contents_and_scalars|::EstablishCellCheck = |component_contents_and_scalars|::EstablishCellCheck {
         parameter_access: 99u8,
         loan_access: 99u8,
         has_existing_binding: false,
@@ -659,7 +693,7 @@ public machine test_component_arguments_custody_overlaps_and_lent_inputs()
         parent_root_matches: true,
         parent_depth_matches: true
     };
-    assert_true(|ccs|::validate_component_scalar_establish_cell(cell_ok, bad_cell_access) == |ccs|::ESTABLISH_MALFORMED);
+    assert_true(|component_contents_and_scalars|::validate_component_scalar_establish_cell(cell_ok, bad_cell_access) == |component_contents_and_scalars|::ESTABLISH_MALFORMED);
 }
 
 public machine test_wired_all_calls_and_components_entrypoints()
@@ -667,46 +701,46 @@ public machine test_wired_all_calls_and_components_entrypoints()
     crashes? Trap
 {
     // 1. boundary_completion
-    assert_true(|cc_ep|::cc_select_boundary_effect_dispatch(true, false) == |bc|::EFFECT_DISPATCH_LAYOUT_SNAPSHOT);
-    assert_true(|cc_ep|::cc_select_boundary_effect_dispatch(false, true) == |bc|::EFFECT_DISPATCH_WASM_GUEST_MEMORY);
-    assert_true(|cc_ep|::cc_select_boundary_effect_dispatch(false, false) == |bc|::EFFECT_DISPATCH_HOST_BUFFERS);
+    assert_true(|cc_ep|::cc_select_boundary_effect_dispatch(true, false) == |boundary_completion|::EFFECT_DISPATCH_LAYOUT_SNAPSHOT);
+    assert_true(|cc_ep|::cc_select_boundary_effect_dispatch(false, true) == |boundary_completion|::EFFECT_DISPATCH_WASM_GUEST_MEMORY);
+    assert_true(|cc_ep|::cc_select_boundary_effect_dispatch(false, false) == |boundary_completion|::EFFECT_DISPATCH_HOST_BUFFERS);
 
     // 2. call_dispatch
-    assert_true(|cc_ep|::cc_direct_call_role_matches(|cd|::ROLE_UNIT, |cd|::ROLE_UNIT) == |cd|::ROLE_OK);
-    assert_true(|cc_ep|::cc_direct_call_role_matches(|cd|::ROLE_STRUCTURAL, |cd|::ROLE_UNIT) != |cd|::ROLE_OK);
+    assert_true(|cc_ep|::cc_direct_call_role_matches(|call_dispatch|::ROLE_UNIT, |call_dispatch|::ROLE_UNIT) == |call_dispatch|::ROLE_OK);
+    assert_true(|cc_ep|::cc_direct_call_role_matches(|call_dispatch|::ROLE_STRUCTURAL, |call_dispatch|::ROLE_UNIT) != |call_dispatch|::ROLE_OK);
 
     // 3. component_contents_and_scalars
     assert_true(|cc_ep|::cc_component_contents_leaves_capturable(false, false, false, false));
     assert_true(!|cc_ep|::cc_component_contents_leaves_capturable(false, true, false, false));
 
     // 4. component_dispatch
-    assert_true(|cc_ep|::cc_shared_empty_argument_prepare(true, true, false) == |comp|::EMPTY_ARG_OK);
-    assert_true(|cc_ep|::cc_shared_empty_argument_prepare(false, false, false) == |comp|::EMPTY_ARG_SKIP);
+    assert_true(|cc_ep|::cc_shared_empty_argument_prepare(true, true, false) == |component_dispatch|::EMPTY_ARG_OK);
+    assert_true(|cc_ep|::cc_shared_empty_argument_prepare(false, false, false) == |component_dispatch|::EMPTY_ARG_SKIP);
 }
 
 machine fill_twelve_byte_view_args(
-    params: @mutable [|carg|::ComponentParameterSpec],
-    args: @mutable [|carg|::ComponentArgumentInput],
-    arg_index: u64,
-    total_args: u64
+    parameters: @mutable [|carg|::ComponentParameterSpec],
+    arguments: @mutable [|carg|::ComponentArgumentInput],
+    argument_index: u64,
+    total_arguments: u64
 )
-    requires arg_index <= total_args
-    requires total_args <= 32u64
-    requires total_args <= params.length
-    requires total_args <= args.length
-    terminates by total_args - arg_index
+    requires argument_index <= total_arguments
+    requires total_arguments <= 32u64
+    requires total_arguments <= parameters.length
+    requires total_arguments <= arguments.length
+    terminates by total_arguments - argument_index
 {
-    match arg_index < total_args {
+    match argument_index < total_arguments {
         false -> {},
         true -> {
-            let is_mutable: bool8 = (arg_index % 2u64) == 1u64;
+            let is_mutable: bool8 = (argument_index % 2u64) == 1u64;
             let access_mode: u8 = match is_mutable {
                 true -> |carg|::ACCESS_MUTABLE_BORROW,
                 false -> |carg|::ACCESS_SHARED_BORROW
             };
-            params[arg_index] = |carg|::ComponentParameterSpec {
-                place_id: 100u64 + arg_index,
-                structural_type_id: 10u64 + arg_index,
+            parameters[argument_index] = |carg|::ComponentParameterSpec {
+                place_id: 100u64 + argument_index,
+                structural_type_id: 10u64 + argument_index,
                 identity_hash: 0u64,
                 access: access_mode,
                 multiplicity: |carg|::MULTIPLICITY_AFFINE,
@@ -717,18 +751,18 @@ machine fill_twelve_byte_view_args(
                 byte_view_has_access: true,
                 byte_view_access: access_mode
             };
-            mutable arg: |carg|::ComponentArgumentInput;
-            arg.place_id = 500u64 + arg_index;
-            arg.access = access_mode;
-            arg.has_byte_view = true;
-            arg.byte_view_access = access_mode;
-            arg.byte_view_has_address = true;
-            arg.byte_view_namespace = 1u64;
-            arg.byte_view_root = 77u64;
-            arg.byte_view_offset = arg_index * 16u64;
-            arg.byte_view_length = 16u64;
-            args[arg_index] = arg;
-            fill_twelve_byte_view_args(params, args, arg_index + 1u64, total_args)
+            mutable argument: |carg|::ComponentArgumentInput;
+            argument.place_id = 500u64 + argument_index;
+            argument.access = access_mode;
+            argument.has_byte_view = true;
+            argument.byte_view_access = access_mode;
+            argument.byte_view_has_address = true;
+            argument.byte_view_namespace = 1u64;
+            argument.byte_view_root = 77u64;
+            argument.byte_view_offset = argument_index * 16u64;
+            argument.byte_view_length = 16u64;
+            arguments[argument_index] = argument;
+            fill_twelve_byte_view_args(parameters, arguments, argument_index + 1u64, total_arguments)
         }
     };
 }
@@ -753,30 +787,30 @@ machine fill_twenty_affine_places(
 }
 
 machine fill_twenty_quals_and_maps(
-    source_quals: @mutable [u64],
+    source_qualifications: @mutable [u64],
     maps: @mutable [|carg|::QualificationMembershipMap],
-    target_arg_index: u64,
-    qual_index: u64,
-    total_quals: u64
+    target_argument_index: u64,
+    qualification_index: u64,
+    total_qualifications: u64
 )
-    requires qual_index <= total_quals
-    requires total_quals <= 64u64
-    requires total_quals <= source_quals.length
-    requires total_quals <= maps.length
-    terminates by total_quals - qual_index
+    requires qualification_index <= total_qualifications
+    requires total_qualifications <= 64u64
+    requires total_qualifications <= source_qualifications.length
+    requires total_qualifications <= maps.length
+    terminates by total_qualifications - qualification_index
 {
-    match qual_index < total_quals {
+    match qualification_index < total_qualifications {
         false -> {},
         true -> {
-            let reverse_rank: u64 = total_quals - 1u64 - qual_index;
-            source_quals[qual_index] = 50u64 + qual_index;
-            maps[qual_index] = |carg|::QualificationMembershipMap {
-                argument_index: target_arg_index,
-                source_domain: 50u64 + qual_index,
+            let reverse_rank: u64 = total_qualifications - 1u64 - qualification_index;
+            source_qualifications[qualification_index] = 50u64 + qualification_index;
+            maps[qualification_index] = |carg|::QualificationMembershipMap {
+                argument_index: target_argument_index,
+                source_domain: 50u64 + qualification_index,
                 destination_domain: 2000u64 + reverse_rank * 10u64,
                 active: true
             };
-            fill_twenty_quals_and_maps(source_quals, maps, target_arg_index, qual_index + 1u64, total_quals)
+            fill_twenty_quals_and_maps(source_qualifications, maps, target_argument_index, qualification_index + 1u64, total_qualifications)
         }
     };
 }
@@ -789,12 +823,12 @@ public machine test_component_arguments_large_call()
     //    args 0..10: disjoint alternating Shared/Mutable byte views
     //    arg 10: Owned Affine argument with 20 qualifications and 20 membership maps, retiring place 1019 from a 20-entry affine frontier
     //    arg 11: SharedBorrow opaque host atom
-    mutable params_12: [|carg|::ComponentParameterSpec; 12];
-    mutable args_12: [|carg|::ComponentArgumentInput; 12];
-    fill_twelve_byte_view_args(@mutable params_12[..], @mutable args_12[..], 0u64, 12u64);
+    mutable parameters_12: [|carg|::ComponentParameterSpec; 12];
+    mutable arguments_12: [|carg|::ComponentArgumentInput; 12];
+    fill_twelve_byte_view_args(@mutable parameters_12[..], @mutable arguments_12[..], 0u64, 12u64);
 
     // Override arg 10 -> Owned Affine with 20 qualifications (reverse-mapped to verify sorting).
-    params_12[10u64] = |carg|::ComponentParameterSpec {
+    parameters_12[10u64] = |carg|::ComponentParameterSpec {
         place_id: 110u64,
         structural_type_id: 300u64,
         identity_hash: 999u64,
@@ -807,15 +841,15 @@ public machine test_component_arguments_large_call()
         byte_view_has_access: false,
         byte_view_access: 0u8
     };
-    mutable owned_arg: |carg|::ComponentArgumentInput;
-    owned_arg.place_id = 1019u64;
-    owned_arg.access = |carg|::ACCESS_OWNED;
-    owned_arg.qualification_start = 0u64;
-    owned_arg.qualification_count = 20u64;
-    args_12[10u64] = owned_arg;
+    mutable owned_argument: |carg|::ComponentArgumentInput;
+    owned_argument.place_id = 1019u64;
+    owned_argument.access = |carg|::ACCESS_OWNED;
+    owned_argument.qualification_start = 0u64;
+    owned_argument.qualification_count = 20u64;
+    arguments_12[10u64] = owned_argument;
 
     // Override arg 11 -> SharedBorrow opaque host atom.
-    params_12[11u64] = |carg|::ComponentParameterSpec {
+    parameters_12[11u64] = |carg|::ComponentParameterSpec {
         place_id: 111u64,
         structural_type_id: 301u64,
         identity_hash: 888u64,
@@ -828,16 +862,16 @@ public machine test_component_arguments_large_call()
         byte_view_has_access: false,
         byte_view_access: 0u8
     };
-    mutable opaque_arg: |carg|::ComponentArgumentInput;
-    opaque_arg.place_id = 611u64;
-    opaque_arg.opaque_identity = 4242u64;
-    opaque_arg.access = |carg|::ACCESS_SHARED_BORROW;
-    opaque_arg.has_host_atom = true;
-    args_12[11u64] = opaque_arg;
+    mutable opaque_argument: |carg|::ComponentArgumentInput;
+    opaque_argument.place_id = 611u64;
+    opaque_argument.opaque_identity = 4242u64;
+    opaque_argument.access = |carg|::ACCESS_SHARED_BORROW;
+    opaque_argument.has_host_atom = true;
+    arguments_12[11u64] = opaque_argument;
 
-    mutable source_quals_20: [u64; 20];
+    mutable source_qualifications_20: [u64; 20];
     mutable maps_20: [|carg|::QualificationMembershipMap; 20];
-    fill_twenty_quals_and_maps(@mutable source_quals_20[..], @mutable maps_20[..], 10u64, 0u64, 20u64);
+    fill_twenty_quals_and_maps(@mutable source_qualifications_20[..], @mutable maps_20[..], 10u64, 0u64, 20u64);
 
     mutable affine_places_20: [u64; 20];
     fill_twenty_affine_places(@mutable affine_places_20[..], 0u64, 20u64);
@@ -846,43 +880,43 @@ public machine test_component_arguments_large_call()
     mutable empty_receipts: [|carg|::CompletionReceiptRecord; 1];
     mutable empty_live_claims: [|carg|::LiveClaimRecord; 1];
 
-    mutable out_prepared_12: [|carg|::PreparedComponentArgument; 12];
-    mutable out_quals_20: [u64; 20];
-    mutable out_byte_inputs_12: [|carg|::ComponentByteInputRecord; 12];
-    mutable out_opaque_12: [u64; 12];
-    mutable out_scalar_12: [u64; 12];
-    mutable out_empty_12: [u64; 12];
-    mutable out_content_12: [u64; 12];
-    mutable out_mutations_12: [u64; 12];
-    mutable out_affine_20: [u64; 20];
+    mutable output_prepared_12: [|carg|::PreparedComponentArgument; 12];
+    mutable output_qualifications_20: [u64; 20];
+    mutable output_byte_inputs_12: [|carg|::ComponentByteInputRecord; 12];
+    mutable output_opaque_12: [u64; 12];
+    mutable output_scalar_12: [u64; 12];
+    mutable output_empty_12: [u64; 12];
+    mutable output_content_12: [u64; 12];
+    mutable output_mutations_12: [u64; 12];
+    mutable output_affine_20: [u64; 20];
 
     let summary: |carg|::PreparedComponentArguments = |carg|::prepare_component_arguments(
-        @params_12[..],
-        @params_12[..],
-        @params_12[..],
-        @args_12[..],
-        @source_quals_20[..],
+        @parameters_12[..],
+        @parameters_12[..],
+        @parameters_12[..],
+        @arguments_12[..],
+        @source_qualifications_20[..],
         0u64,
         @empty_entry_claims[..0u64],
         @empty_receipts[..0u64],
         @empty_live_claims[..0u64],
         @maps_20[..],
         @affine_places_20[..],
-        @mutable out_prepared_12[..],
-        @mutable out_quals_20[..],
-        @mutable out_byte_inputs_12[..],
-        @mutable out_opaque_12[..],
-        @mutable out_scalar_12[..],
-        @mutable out_empty_12[..],
-        @mutable out_content_12[..],
-        @mutable out_mutations_12[..],
-        @mutable out_affine_20[..]
+        @mutable output_prepared_12[..],
+        @mutable output_qualifications_20[..],
+        @mutable output_byte_inputs_12[..],
+        @mutable output_opaque_12[..],
+        @mutable output_scalar_12[..],
+        @mutable output_empty_12[..],
+        @mutable output_content_12[..],
+        @mutable output_mutations_12[..],
+        @mutable output_affine_20[..]
     );
     assert_true(summary.status == |carg|::ARG_PREP_OK && summary.lending && summary.needs_scalar_scope);
     assert_true(summary.prepared_count == 12u64 && summary.byte_input_count == 10u64 && summary.content_argument_count == 1u64 && summary.opaque_argument_count == 1u64);
     assert_true(summary.borrowed_mutation_count == 5u64 && summary.remaining_affine_count == 19u64);
-    assert_true(summary.qualification_used_count == 20u64 && out_prepared_12[10u64].qualification_count == 20u64);
-    assert_true(out_quals_20[0u64] == 2000u64 && out_quals_20[19u64] == 2190u64);
+    assert_true(summary.qualification_used_count == 20u64 && output_prepared_12[10u64].qualification_count == 20u64);
+    assert_true(output_qualifications_20[0u64] == 2000u64 && output_qualifications_20[19u64] == 2190u64);
 
     // 2. Establish 10 byte bindings + 1 opaque host atom into unbounded child slices.
     mutable bound_byte_places_12: [u64; 12];
@@ -891,10 +925,10 @@ public machine test_component_arguments_large_call()
     mutable lent_atom_ids_12: [u64; 12];
     let child_summary: |carg|::ChildComponentBindings = |carg|::establish_lent_inputs(
         @summary,
-        @out_prepared_12[..],
-        @out_byte_inputs_12[..],
-        @out_opaque_12[..],
-        @params_12[..],
+        @output_prepared_12[..],
+        @output_byte_inputs_12[..],
+        @output_opaque_12[..],
+        @parameters_12[..],
         @mutable bound_byte_places_12[..],
         @mutable bound_byte_mutable_12[..],
         @mutable lent_atom_places_12[..],
@@ -905,86 +939,86 @@ public machine test_component_arguments_large_call()
     assert_true(lent_atom_places_12[0u64] == 111u64 && lent_atom_ids_12[0u64] == 4242u64);
 
     // 3. Negative twin: overlapping exclusive byte window at arg 9 fails closed.
-    mutable overlap_args: [|carg|::ComponentArgumentInput; 12] = args_12;
-    overlap_args[9u64].byte_view_offset = 128u64;
+    mutable overlap_arguments: [|carg|::ComponentArgumentInput; 12] = arguments_12;
+    overlap_arguments[9u64].byte_view_offset = 128u64;
     let overlap_summary: |carg|::PreparedComponentArguments = |carg|::prepare_component_arguments(
-        @params_12[..],
-        @params_12[..],
-        @params_12[..],
-        @overlap_args[..],
-        @source_quals_20[..],
+        @parameters_12[..],
+        @parameters_12[..],
+        @parameters_12[..],
+        @overlap_arguments[..],
+        @source_qualifications_20[..],
         0u64,
         @empty_entry_claims[..0u64],
         @empty_receipts[..0u64],
         @empty_live_claims[..0u64],
         @maps_20[..],
         @affine_places_20[..],
-        @mutable out_prepared_12[..],
-        @mutable out_quals_20[..],
-        @mutable out_byte_inputs_12[..],
-        @mutable out_opaque_12[..],
-        @mutable out_scalar_12[..],
-        @mutable out_empty_12[..],
-        @mutable out_content_12[..],
-        @mutable out_mutations_12[..],
-        @mutable out_affine_20[..]
+        @mutable output_prepared_12[..],
+        @mutable output_qualifications_20[..],
+        @mutable output_byte_inputs_12[..],
+        @mutable output_opaque_12[..],
+        @mutable output_scalar_12[..],
+        @mutable output_empty_12[..],
+        @mutable output_content_12[..],
+        @mutable output_mutations_12[..],
+        @mutable output_affine_20[..]
     );
     assert_true(overlap_summary.status == |carg|::ARG_PREP_OVERLAPPING_EXCLUSIVE_BYTE_WINDOW);
 
     // An exhausted route must not count the partial row.
     let short: |carg|::PreparedComponentArguments = |carg|::prepare_component_arguments(
-        @params_12[..],
-        @params_12[..],
-        @params_12[..],
-        @args_12[..],
-        @source_quals_20[..],
+        @parameters_12[..],
+        @parameters_12[..],
+        @parameters_12[..],
+        @arguments_12[..],
+        @source_qualifications_20[..],
         0u64,
         @empty_entry_claims[..0u64],
         @empty_receipts[..0u64],
         @empty_live_claims[..0u64],
         @maps_20[..],
         @affine_places_20[..],
-        @mutable out_prepared_12[..],
-        @mutable out_quals_20[..],
-        @mutable out_byte_inputs_12[..],
-        @mutable out_opaque_12[..0u64],
-        @mutable out_scalar_12[..],
-        @mutable out_empty_12[..],
-        @mutable out_content_12[..],
-        @mutable out_mutations_12[..],
-        @mutable out_affine_20[..]
+        @mutable output_prepared_12[..],
+        @mutable output_qualifications_20[..],
+        @mutable output_byte_inputs_12[..],
+        @mutable output_opaque_12[..0u64],
+        @mutable output_scalar_12[..],
+        @mutable output_empty_12[..],
+        @mutable output_content_12[..],
+        @mutable output_mutations_12[..],
+        @mutable output_affine_20[..]
     );
     assert_true(short.status == |carg|::ARG_PREP_CAPACITY_EXCEEDED && short.failing_argument_index == 11u64);
     assert_true(short.prepared_count == 11u64 && short.opaque_argument_count == 0u64);
 
     // A short qualification buffer fails on the owned argument.
-    let cap_summary: |carg|::PreparedComponentArguments = |carg|::prepare_component_arguments(
-        @params_12[..],
-        @params_12[..],
-        @params_12[..],
-        @args_12[..],
-        @source_quals_20[..],
+    let capacity_summary: |carg|::PreparedComponentArguments = |carg|::prepare_component_arguments(
+        @parameters_12[..],
+        @parameters_12[..],
+        @parameters_12[..],
+        @arguments_12[..],
+        @source_qualifications_20[..],
         0u64,
         @empty_entry_claims[..0u64],
         @empty_receipts[..0u64],
         @empty_live_claims[..0u64],
         @maps_20[..],
         @affine_places_20[..],
-        @mutable out_prepared_12[..],
-        @mutable out_quals_20[0u64..8u64],
-        @mutable out_byte_inputs_12[..],
-        @mutable out_opaque_12[..],
-        @mutable out_scalar_12[..],
-        @mutable out_empty_12[..],
-        @mutable out_content_12[..],
-        @mutable out_mutations_12[..],
-        @mutable out_affine_20[..]
+        @mutable output_prepared_12[..],
+        @mutable output_qualifications_20[0u64..8u64],
+        @mutable output_byte_inputs_12[..],
+        @mutable output_opaque_12[..],
+        @mutable output_scalar_12[..],
+        @mutable output_empty_12[..],
+        @mutable output_content_12[..],
+        @mutable output_mutations_12[..],
+        @mutable output_affine_20[..]
     );
-    assert_true(cap_summary.status == |carg|::ARG_PREP_CAPACITY_EXCEEDED && cap_summary.failing_argument_index == 10u64);
+    assert_true(capacity_summary.status == |carg|::ARG_PREP_CAPACITY_EXCEEDED && capacity_summary.failing_argument_index == 10u64);
 }
 
 machine fill_provider_param_specs_24_loop(
-    specs: @mutable [|cd|::ProviderParamSpec],
+    specs: @mutable [|call_dispatch|::ProviderParamSpec],
     index: u64
 )
     requires specs.length == 24u64 && index <= 24u64
@@ -993,7 +1027,7 @@ machine fill_provider_param_specs_24_loop(
     match (index >= 24u64) {
         true -> {},
         false -> {
-            specs[index] = |cd|::ProviderParamSpec {
+            specs[index] = |call_dispatch|::ProviderParamSpec {
                 is_owned: (index % 2u64) == 0u64,
                 is_scalar_array: (index % 3u64) == 0u64
             };
@@ -1007,25 +1041,25 @@ public machine test_partition_provider_parameters_unbounded_slice_24()
     crashes? Trap
 {
     // 24 provider parameter specs: indices 0, 6, 12, 18 are owned scalar arrays (4), rest opaque (20)
-    mutable specs: [|cd|::ProviderParamSpec; 24];
+    mutable specs: [|call_dispatch|::ProviderParamSpec; 24];
     fill_provider_param_specs_24_loop(@mutable specs[..], 0u64);
-    mutable owned_out: [u64; 24];
-    mutable opaque_out: [u64; 24];
-    let outcome: |cd|::ProviderPartitionSliceResult = |cc_ep|::cc_partition_provider_parameters_into(
+    mutable owned_output: [u64; 24];
+    mutable opaque_output: [u64; 24];
+    let outcome: |call_dispatch|::ProviderPartitionSliceResult = |cc_ep|::cc_partition_provider_parameters_into(
         @specs[..],
-        @mutable owned_out[..],
-        @mutable opaque_out[..]
+        @mutable owned_output[..],
+        @mutable opaque_output[..]
     );
     assert_true(outcome.ok && outcome.owned_array_count == 4u64 && outcome.opaque_count == 20u64);
-    assert_true(owned_out[0u64] == 0u64 && owned_out[3u64] == 18u64);
-    assert_true(opaque_out[0u64] == 1u64 && opaque_out[19u64] == 23u64);
+    assert_true(owned_output[0u64] == 0u64 && owned_output[3u64] == 18u64);
+    assert_true(opaque_output[0u64] == 1u64 && opaque_output[19u64] == 23u64);
 
     // Negative twin: undersized opaque output slice fails closed atomically without mutating either slice
     mutable guard_owned: [u64; 24];
     guard_owned[0u64] = 9999u64;
     mutable guard_opaque: [u64; 10];
     guard_opaque[0u64] = 8888u64;
-    let short_res: |cd|::ProviderPartitionSliceResult = |cc_ep|::cc_partition_provider_parameters_into(
+    let short_res: |call_dispatch|::ProviderPartitionSliceResult = |cc_ep|::cc_partition_provider_parameters_into(
         @specs[..],
         @mutable guard_owned[..],
         @mutable guard_opaque[..]
@@ -1039,18 +1073,22 @@ public machine test_calls_and_components_hardening_tags_claims_and_atomicity()
     crashes? Trap
 {
     // 1. Unknown multiplicity fails closed in should_retire_boundary_root_argument; linear owned root retires.
-    assert_true(|bc|::should_retire_boundary_root_argument(true, |bc|::RETIRE_ACCESS_OWNED, |bc|::RETIRE_MULT_LINEAR));
-    assert_true(!|bc|::should_retire_boundary_root_argument(true, |bc|::RETIRE_ACCESS_OWNED, 99u8));
+    assert_true(|boundary_completion|::should_retire_boundary_root_argument(
+        true,
+        |boundary_completion|::RETIRE_ACCESS_OWNED,
+        |boundary_completion|::RETIRE_MULT_LINEAR
+    ));
+    assert_true(!|boundary_completion|::should_retire_boundary_root_argument(true, |boundary_completion|::RETIRE_ACCESS_OWNED, 99u8));
 
     // 2. Unknown scalar access fails closed (conservative true) on non-empty plain cells.
-    let plain_cells: [|ccs|::ScalarCellLoanInfo; 1] = [|ccs|::ScalarCellLoanInfo { is_atomic_cell: false, scalar_type_matches: true, stored_scalar_matches: true, restriction_matches: true }];
-    assert_true(|ccs|::component_scalar_argument_may_mutate(99u8, @plain_cells[..]));
-    assert_true(!|ccs|::component_scalar_argument_may_mutate(99u8, @plain_cells[0u64..0u64]));
+    let plain_cells: [|component_contents_and_scalars|::ScalarCellLoanInfo; 1] = [|component_contents_and_scalars|::ScalarCellLoanInfo { is_atomic_cell: false, scalar_type_matches: true, stored_scalar_matches: true, restriction_matches: true }];
+    assert_true(|component_contents_and_scalars|::component_scalar_argument_may_mutate(99u8, @plain_cells[..]));
+    assert_true(!|component_contents_and_scalars|::component_scalar_argument_may_mutate(99u8, @plain_cells[0u64..0u64]));
 
     // 3. Owned argument with has_byte_view == true fails closed with ARG_PREP_BYTE_LOAN_INCOMPATIBLE.
-    mutable owned_byte_req: ArgumentFixture;
+    mutable owned_byte_request: ArgumentFixture;
     mutable rows: StagedRows;
-    let owned_byte_param: |carg|::ComponentParameterSpec = |carg|::ComponentParameterSpec {
+    let owned_byte_parameter: |carg|::ComponentParameterSpec = |carg|::ComponentParameterSpec {
         place_id: 20u64,
         structural_type_id: 5u64,
         identity_hash: 111u64,
@@ -1063,20 +1101,20 @@ public machine test_calls_and_components_hardening_tags_claims_and_atomicity()
         byte_view_has_access: true,
         byte_view_access: |carg|::ACCESS_OWNED
     };
-    owned_byte_req.receiver_parameters[0u64] = owned_byte_param;
-    owned_byte_req.supplied_parameters[0u64] = owned_byte_param;
-    owned_byte_req.entry_parameters[0u64] = owned_byte_param;
-    mutable owned_byte_arg: |carg|::ComponentArgumentInput;
-    owned_byte_arg.place_id = 200u64;
-    owned_byte_arg.access = |carg|::ACCESS_OWNED;
-    owned_byte_arg.has_byte_view = true;
-    owned_byte_arg.byte_view_access = |carg|::ACCESS_OWNED;
-    owned_byte_req.arguments[0u64] = owned_byte_arg;
-    assert_true(stage_fixture(@owned_byte_req, 1u64, 0u64, @mutable rows).status == |carg|::ARG_PREP_BYTE_LOAN_INCOMPATIBLE);
+    owned_byte_request.receiver_parameters[0u64] = owned_byte_parameter;
+    owned_byte_request.supplied_parameters[0u64] = owned_byte_parameter;
+    owned_byte_request.entry_parameters[0u64] = owned_byte_parameter;
+    mutable owned_byte_argument: |carg|::ComponentArgumentInput;
+    owned_byte_argument.place_id = 200u64;
+    owned_byte_argument.access = |carg|::ACCESS_OWNED;
+    owned_byte_argument.has_byte_view = true;
+    owned_byte_argument.byte_view_access = |carg|::ACCESS_OWNED;
+    owned_byte_request.arguments[0u64] = owned_byte_argument;
+    assert_true(stage_fixture(@owned_byte_request, 1u64, 0u64, @mutable rows).status == |carg|::ARG_PREP_BYTE_LOAN_INCOMPATIBLE);
 
     // 4. Duplicate linear claim consumption across two linear arguments fails closed with ARG_PREP_LINEAR_CLAIM_INVALID.
-    mutable dup_claim_req: ArgumentFixture;
-    let lin_param_0: |carg|::ComponentParameterSpec = |carg|::ComponentParameterSpec {
+    mutable dup_claim_request: ArgumentFixture;
+    let lin_parameter_0: |carg|::ComponentParameterSpec = |carg|::ComponentParameterSpec {
         place_id: 30u64,
         structural_type_id: 6u64,
         identity_hash: 222u64,
@@ -1089,7 +1127,7 @@ public machine test_calls_and_components_hardening_tags_claims_and_atomicity()
         byte_view_has_access: false,
         byte_view_access: 0u8
     };
-    let lin_param_1: |carg|::ComponentParameterSpec = |carg|::ComponentParameterSpec {
+    let lin_parameter_1: |carg|::ComponentParameterSpec = |carg|::ComponentParameterSpec {
         place_id: 31u64,
         structural_type_id: 6u64,
         identity_hash: 222u64,
@@ -1102,45 +1140,45 @@ public machine test_calls_and_components_hardening_tags_claims_and_atomicity()
         byte_view_has_access: false,
         byte_view_access: 0u8
     };
-    dup_claim_req.receiver_parameters[0u64] = lin_param_0;
-    dup_claim_req.receiver_parameters[1u64] = lin_param_1;
-    dup_claim_req.supplied_parameters[0u64] = lin_param_0;
-    dup_claim_req.supplied_parameters[1u64] = lin_param_1;
-    dup_claim_req.entry_parameters[0u64] = lin_param_0;
-    dup_claim_req.entry_parameters[1u64] = lin_param_1;
-    mutable lin_arg: |carg|::ComponentArgumentInput;
-    lin_arg.place_id = 300u64;
-    lin_arg.access = |carg|::ACCESS_OWNED;
-    dup_claim_req.arguments[0u64] = lin_arg;
-    dup_claim_req.arguments[1u64] = lin_arg;
-    dup_claim_req.entry_claims[0u64] = |carg|::EntryClaimRecord { input_place: 30u64, path_is_empty: true, active: true };
-    dup_claim_req.entry_claims[1u64] = |carg|::EntryClaimRecord { input_place: 31u64, path_is_empty: true, active: true };
-    dup_claim_req.completion_receipts[0u64] = |carg|::CompletionReceiptRecord {
+    dup_claim_request.receiver_parameters[0u64] = lin_parameter_0;
+    dup_claim_request.receiver_parameters[1u64] = lin_parameter_1;
+    dup_claim_request.supplied_parameters[0u64] = lin_parameter_0;
+    dup_claim_request.supplied_parameters[1u64] = lin_parameter_1;
+    dup_claim_request.entry_parameters[0u64] = lin_parameter_0;
+    dup_claim_request.entry_parameters[1u64] = lin_parameter_1;
+    mutable lin_argument: |carg|::ComponentArgumentInput;
+    lin_argument.place_id = 300u64;
+    lin_argument.access = |carg|::ACCESS_OWNED;
+    dup_claim_request.arguments[0u64] = lin_argument;
+    dup_claim_request.arguments[1u64] = lin_argument;
+    dup_claim_request.entry_claims[0u64] = |carg|::EntryClaimRecord { input_place: 30u64, path_is_empty: true, active: true };
+    dup_claim_request.entry_claims[1u64] = |carg|::EntryClaimRecord { input_place: 31u64, path_is_empty: true, active: true };
+    dup_claim_request.completion_receipts[0u64] = |carg|::CompletionReceiptRecord {
         argument_index: 0u64,
         claim_id: 77u64,
         path_is_empty: true,
         active: true
     };
-    dup_claim_req.completion_receipts[1u64] = |carg|::CompletionReceiptRecord {
+    dup_claim_request.completion_receipts[1u64] = |carg|::CompletionReceiptRecord {
         argument_index: 1u64,
         claim_id: 77u64,
         path_is_empty: true,
         active: true
     };
-    dup_claim_req.live_claims[0u64] = |carg|::LiveClaimRecord {
+    dup_claim_request.live_claims[0u64] = |carg|::LiveClaimRecord {
         claim_id: 77u64,
         place_id: 300u64,
         path_hash: 0u64,
         multiplicity: |carg|::MULTIPLICITY_LINEAR,
         active: true
     };
-    let dup_claim_prep: |carg|::PreparedComponentArguments = stage_fixture(@dup_claim_req, 2u64, 2u64, @mutable rows);
+    let dup_claim_prep: |carg|::PreparedComponentArguments = stage_fixture(@dup_claim_request, 2u64, 2u64, @mutable rows);
     assert_true(dup_claim_prep.status == |carg|::ARG_PREP_LINEAR_CLAIM_INVALID && dup_claim_prep.failing_argument_index == 1u64);
 
     // 5. Inactive entry claim fails closed with ARG_PREP_MALFORMED.
-    mutable inactive_ec_req: ArgumentFixture = dup_claim_req;
-    inactive_ec_req.entry_claims[1u64].active = false;
-    assert_true(stage_fixture(@inactive_ec_req, 2u64, 2u64, @mutable rows).status == |carg|::ARG_PREP_MALFORMED);
+    mutable inactive_ec_request: ArgumentFixture = dup_claim_request;
+    inactive_ec_request.entry_claims[1u64].active = false;
+    assert_true(stage_fixture(@inactive_ec_request, 2u64, 2u64, @mutable rows).status == |carg|::ARG_PREP_MALFORMED);
 
     // 6. establish_lent_inputs rejects forged non-lending summary with non-zero opaque count,
     //    unknown byte input_kind, non-borrowed byte entry param, and stays atomic on late opaque error.
@@ -1152,8 +1190,8 @@ public machine test_calls_and_components_hardening_tags_claims_and_atomicity()
     mutable dummy_prep: [|carg|::PreparedComponentArgument; 2];
     mutable dummy_bytes: [|carg|::ComponentByteInputRecord; 2];
     mutable dummy_opaque: [u64; 2] = [0u64, 1u64];
-    mutable dummy_params: [|carg|::ComponentParameterSpec; 2];
-    dummy_params[0u64] = |carg|::ComponentParameterSpec {
+    mutable dummy_parameters: [|carg|::ComponentParameterSpec; 2];
+    dummy_parameters[0u64] = |carg|::ComponentParameterSpec {
         place_id: 40u64,
         structural_type_id: 1u64,
         identity_hash: 1u64,
@@ -1166,7 +1204,7 @@ public machine test_calls_and_components_hardening_tags_claims_and_atomicity()
         byte_view_has_access: true,
         byte_view_access: |carg|::ACCESS_SHARED_BORROW
     };
-    dummy_params[1u64] = |carg|::ComponentParameterSpec {
+    dummy_parameters[1u64] = |carg|::ComponentParameterSpec {
         place_id: 41u64,
         structural_type_id: 2u64,
         identity_hash: 2u64,
@@ -1179,22 +1217,22 @@ public machine test_calls_and_components_hardening_tags_claims_and_atomicity()
         byte_view_has_access: false,
         byte_view_access: 0u8
     };
-    mutable out_bp: [u64; 2] = [777u64, 778u64];
-    mutable out_bm: [bool8; 2] = [true, true];
-    mutable out_lp: [u64; 2] = [888u64, 889u64];
-    mutable out_li: [u64; 2] = [999u64, 1000u64];
+    mutable output_bp: [u64; 2] = [777u64, 778u64];
+    mutable output_bm: [bool8; 2] = [true, true];
+    mutable output_lp: [u64; 2] = [888u64, 889u64];
+    mutable output_li: [u64; 2] = [999u64, 1000u64];
     let forged_res: |carg|::ChildComponentBindings = |carg|::establish_lent_inputs(
         @forged_summary,
         @dummy_prep[..],
         @dummy_bytes[..],
         @dummy_opaque[..],
-        @dummy_params[..1u64],
-        @mutable out_bp[..],
-        @mutable out_bm[..],
-        @mutable out_lp[..],
-        @mutable out_li[..]
+        @dummy_parameters[..1u64],
+        @mutable output_bp[..],
+        @mutable output_bm[..],
+        @mutable output_lp[..],
+        @mutable output_li[..]
     );
-    assert_true(forged_res.status == |carg|::ARG_PREP_MALFORMED && out_bp[0u64] == 777u64 && out_lp[0u64] == 888u64);
+    assert_true(forged_res.status == |carg|::ARG_PREP_MALFORMED && output_bp[0u64] == 777u64 && output_lp[0u64] == 888u64);
 
     // Unknown byte input_kind rejected atomically.
     mutable bad_kind_summary: |carg|::PreparedComponentArguments;
@@ -1216,13 +1254,13 @@ public machine test_calls_and_components_hardening_tags_claims_and_atomicity()
         @dummy_prep[..],
         @dummy_bytes[..],
         @dummy_opaque[..],
-        @dummy_params[..],
-        @mutable out_bp[..],
-        @mutable out_bm[..],
-        @mutable out_lp[..],
-        @mutable out_li[..]
+        @dummy_parameters[..],
+        @mutable output_bp[..],
+        @mutable output_bm[..],
+        @mutable output_lp[..],
+        @mutable output_li[..]
     );
-    assert_true(bad_kind_res.status == |carg|::ARG_PREP_MALFORMED && out_bp[0u64] == 777u64);
+    assert_true(bad_kind_res.status == |carg|::ARG_PREP_MALFORMED && output_bp[0u64] == 777u64);
 
     // Valid byte input #0 + invalid opaque input #1 (entry param 1 is ACCESS_OWNED) fails atomically without mutating byte outputs.
     dummy_bytes[0u64].input_kind = |carg|::BYTE_INPUT_SHARED;
@@ -1240,41 +1278,41 @@ public machine test_calls_and_components_hardening_tags_claims_and_atomicity()
         @dummy_prep[..],
         @dummy_bytes[..],
         @dummy_opaque[..],
-        @dummy_params[..],
-        @mutable out_bp[..],
-        @mutable out_bm[..],
-        @mutable out_lp[..],
-        @mutable out_li[..]
+        @dummy_parameters[..],
+        @mutable output_bp[..],
+        @mutable output_bm[..],
+        @mutable output_lp[..],
+        @mutable output_li[..]
     );
     assert_true(atomic_res.status == |carg|::ARG_PREP_MALFORMED && atomic_res.bound_byte_count == 0u64 && atomic_res.lent_host_atom_count == 0u64);
-    assert_true(out_bp[0u64] == 777u64 && out_bm[0u64] && out_lp[0u64] == 888u64 && out_li[0u64] == 999u64);
+    assert_true(output_bp[0u64] == 777u64 && output_bm[0u64] && output_lp[0u64] == 888u64 && output_li[0u64] == 999u64);
 
     // Even two individually well-formed projections must not bind the same place.
-    dummy_params[1u64].access = |carg|::ACCESS_SHARED_BORROW;
-    dummy_params[1u64].place_id = dummy_params[0u64].place_id;
+    dummy_parameters[1u64].access = |carg|::ACCESS_SHARED_BORROW;
+    dummy_parameters[1u64].place_id = dummy_parameters[0u64].place_id;
     let collision: |carg|::ChildComponentBindings = |carg|::establish_lent_inputs(
         @atomic_summary,
         @dummy_prep[..],
         @dummy_bytes[..],
         @dummy_opaque[..],
-        @dummy_params[..],
-        @mutable out_bp[..],
-        @mutable out_bm[..],
-        @mutable out_lp[..],
-        @mutable out_li[..]
+        @dummy_parameters[..],
+        @mutable output_bp[..],
+        @mutable output_bm[..],
+        @mutable output_lp[..],
+        @mutable output_li[..]
     );
-    assert_true(collision.status == |carg|::ARG_PREP_MALFORMED && out_bp[0u64] == 777u64 && out_lp[0u64] == 888u64);
-    dummy_params[1u64].place_id = 41u64;
+    assert_true(collision.status == |carg|::ARG_PREP_MALFORMED && output_bp[0u64] == 777u64 && output_lp[0u64] == 888u64);
+    dummy_parameters[1u64].place_id = 41u64;
     let distinct: |carg|::ChildComponentBindings = |carg|::establish_lent_inputs(
         @atomic_summary,
         @dummy_prep[..],
         @dummy_bytes[..],
         @dummy_opaque[..],
-        @dummy_params[..],
-        @mutable out_bp[..],
-        @mutable out_bm[..],
-        @mutable out_lp[..],
-        @mutable out_li[..]
+        @dummy_parameters[..],
+        @mutable output_bp[..],
+        @mutable output_bm[..],
+        @mutable output_lp[..],
+        @mutable output_li[..]
     );
-    assert_true(distinct.status == |carg|::ARG_PREP_OK && out_bp[0u64] == 40u64 && out_lp[0u64] == 41u64);
+    assert_true(distinct.status == |carg|::ARG_PREP_OK && output_bp[0u64] == 40u64 && output_lp[0u64] == 41u64);
 }

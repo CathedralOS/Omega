@@ -3,8 +3,8 @@
 
 use {omega}/language/core/collections/byte_observation.omg as byte_obs;
 use {omega}/language/core/collections/slice.omg as slice_ops;
-use {wire}/codec_bytes.omg as cb;
-use {wire}/hashes/digest_encoder.omg as dde;
+use {wire}/codec_bytes.omg;
+use {wire}/hashes/digest_encoder.omg;
 
 public const DEP_SCOPE_PRODUCT: u8 = 0u8;
 public const DEP_SCOPE_BUILD: u8 = 1u8;
@@ -110,8 +110,8 @@ public machine canonical_component_valid(
     {
         let outcome: bool8 = match byte_index < component_bytes.length {
             true -> {
-                let byte_val: u8 = component_bytes[byte_index];
-                match byte_val == 47u8 || byte_val == 92u8 {
+                let byte_value: u8 = component_bytes[byte_index];
+                match byte_value == 47u8 || byte_value == 92u8 {
                     true -> false,
                     false -> no_separators(component_bytes, byte_index + 1u64)
                 }
@@ -126,7 +126,7 @@ public machine validate_consumed_unit(
     kind: u8,
     has_package: bool8,
     has_namespace: bool8,
-    namespace_len: u64,
+    namespace_length: u64,
     comp_lens: @[u64]
 ) -> u8 {
     let coords_status: u8 = match kind {
@@ -146,12 +146,12 @@ public machine validate_consumed_unit(
                 false -> UNIT_ERR_COORDINATE_MISMATCH
             },
         3u8 ->
-            match !has_package && has_namespace && namespace_len > 0u64 {
+            match !has_package && has_namespace && namespace_length > 0u64 {
                 true -> UNIT_OK,
                 false -> UNIT_ERR_COORDINATE_MISMATCH
             },
         5u8 ->
-            match !has_package && has_namespace && namespace_len > 0u64 {
+            match !has_package && has_namespace && namespace_length > 0u64 {
                 true -> UNIT_OK,
                 false -> UNIT_ERR_COORDINATE_MISMATCH
             },
@@ -192,20 +192,20 @@ public machine validate_consumed_unit(
 }
 
 machine write_field(
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     position: u64,
     source: @[u8]
-) -> |cb|::WriteResult {
-    let second_value: |cb|::WriteResult = |cb|::write_u64(out, position, source.length);
-    transition second_value.ok {
-        true -> |cb|::write_bytes(out, second_value.next_pos, source),
-        false -> second_value
+) -> |codec_bytes|::WriteResult {
+    let source_length_write_result: |codec_bytes|::WriteResult = |codec_bytes|::write_u64(output_bytes, position, source.length);
+    transition source_length_write_result.ok {
+        true -> |codec_bytes|::write_bytes(output_bytes, source_length_write_result.next_pos, source),
+        false -> source_length_write_result
     }
 }
 
 public machine append_canonical_consumed_unit(
     out: @mutable [u8],
-    start_pos: u64,
+    start_position: u64,
     kind: u8,
     has_package: bool8,
     package: PackageKeyIdentity,
@@ -217,43 +217,62 @@ public machine append_canonical_consumed_unit(
     byte_count: u64,
     content_digest: [u8; 32]
 ) -> ConsumedUnitEncodeResult
-    requires start_pos <= out.length
+    requires start_position <= out.length
     requires comp_starts.length == comp_lens.length
 {
     let valid: u8 = validate_consumed_unit(kind, has_package, has_namespace, namespace.length, comp_lens);
     let outcome: ConsumedUnitEncodeResult = match valid != UNIT_OK {
         true -> ConsumedUnitEncodeResult { status: valid, written: 0u64 },
         false -> {
-            let first_value: |cb|::WriteResult = |cb|::write_byte(out, start_pos, kind);
-            match !first_value.ok {
+            let kind_write_result: |codec_bytes|::WriteResult = |codec_bytes|::write_byte(out, start_position, kind);
+            match !kind_write_result.ok {
                 true -> ConsumedUnitEncodeResult { status: UNIT_ERR_BUFFER_TOO_SMALL, written: 0u64 },
                 false -> {
-                    let second_value: |cb|::WriteResult = write_opt_pkg(out, first_value.next_pos, has_package, package);
+                    let second_value: |codec_bytes|::WriteResult = write_opt_pkg(out, kind_write_result.next_pos, has_package, package);
                     match !second_value.ok {
                         true -> ConsumedUnitEncodeResult { status: UNIT_ERR_BUFFER_TOO_SMALL, written: 0u64 },
                         false -> {
-                            let r2: |cb|::WriteResult = write_opt_ns(out, second_value.next_pos, has_namespace, namespace);
-                            match !r2.ok {
+                            let namespace_write_result: |codec_bytes|::WriteResult = write_opt_ns(out, second_value.next_pos, has_namespace, namespace);
+                            match !namespace_write_result.ok {
                                 true -> ConsumedUnitEncodeResult { status: UNIT_ERR_BUFFER_TOO_SMALL, written: 0u64 },
                                 false -> {
-                                    let r3: |cb|::WriteResult = |cb|::write_u64(out, r2.next_pos, comp_lens.length);
-                                    match !r3.ok {
+                                    let component_length_count_write_result: |codec_bytes|::WriteResult = |codec_bytes|::write_u64(
+                                        out,
+                                        namespace_write_result.next_pos,
+                                        comp_lens.length
+                                    );
+                                    match !component_length_count_write_result.ok {
                                         true -> ConsumedUnitEncodeResult { status: UNIT_ERR_BUFFER_TOO_SMALL, written: 0u64 },
                                         false -> {
-                                            let r4: |cb|::WriteResult = write_comps(out, r3.next_pos, path_pool, comp_starts, comp_lens, 0u64);
-                                            match !r4.ok {
+                                            let comps_write_result: |codec_bytes|::WriteResult = write_comps(
+                                                out,
+                                                component_length_count_write_result.next_pos,
+                                                path_pool,
+                                                comp_starts,
+                                                comp_lens,
+                                                0u64
+                                            );
+                                            match !comps_write_result.ok {
                                                 true -> ConsumedUnitEncodeResult { status: UNIT_ERR_BUFFER_TOO_SMALL, written: 0u64 },
                                                 false -> {
-                                                    let r5: |cb|::WriteResult = |cb|::write_u64(out, r4.next_pos, byte_count);
-                                                    match !r5.ok {
+                                                    let byte_count_write_result: |codec_bytes|::WriteResult = |codec_bytes|::write_u64(
+                                                        out,
+                                                        comps_write_result.next_pos,
+                                                        byte_count
+                                                    );
+                                                    match !byte_count_write_result.ok {
                                                         true -> ConsumedUnitEncodeResult { status: UNIT_ERR_BUFFER_TOO_SMALL, written: 0u64 },
                                                         false -> {
-                                                            let r6: |cb|::WriteResult = write_field(out, r5.next_pos, @content_digest[..]);
-                                                            match !r6.ok {
+                                                            let content_digest_write_result: |codec_bytes|::WriteResult = write_field(
+                                                                out,
+                                                                byte_count_write_result.next_pos,
+                                                                @content_digest[..]
+                                                            );
+                                                            match !content_digest_write_result.ok {
                                                                 true -> ConsumedUnitEncodeResult { status: UNIT_ERR_BUFFER_TOO_SMALL, written: 0u64 },
                                                                 false -> {
-                                                                    let written: u64 = match r6.next_pos >= start_pos {
-                                                                        true -> r6.next_pos - start_pos,
+                                                                    let written: u64 = match content_digest_write_result.next_pos >= start_position {
+                                                                        true -> content_digest_write_result.next_pos - start_position,
                                                                         false -> 0u64
                                                                     };
                                                                     ConsumedUnitEncodeResult { status: UNIT_OK, written: written }
@@ -280,16 +299,16 @@ public machine append_canonical_consumed_unit(
         position: u64,
         has_pkg: bool8,
         pkg: PackageKeyIdentity
-    ) -> |cb|::WriteResult {
-        let outcome: |cb|::WriteResult = match has_pkg {
+    ) -> |codec_bytes|::WriteResult {
+        let outcome: |codec_bytes|::WriteResult = match has_pkg {
             true -> {
-                let second_value: |cb|::WriteResult = |cb|::write_byte(out, position, 1u8);
+                let second_value: |codec_bytes|::WriteResult = |codec_bytes|::write_byte(out, position, 1u8);
                 match second_value.ok {
                     true -> write_field(out, second_value.next_pos, @pkg.digest[..]),
                     false -> second_value
                 }
             },
-            false -> |cb|::write_byte(out, position, 0u8)
+            false -> |codec_bytes|::write_byte(out, position, 0u8)
         };
         outcome
     }
@@ -299,16 +318,16 @@ public machine append_canonical_consumed_unit(
         position: u64,
         has_ns: bool8,
         ns: @[u8]
-    ) -> |cb|::WriteResult {
-        let outcome: |cb|::WriteResult = match has_ns {
+    ) -> |codec_bytes|::WriteResult {
+        let outcome: |codec_bytes|::WriteResult = match has_ns {
             true -> {
-                let second_value: |cb|::WriteResult = |cb|::write_byte(out, position, 1u8);
+                let second_value: |codec_bytes|::WriteResult = |codec_bytes|::write_byte(out, position, 1u8);
                 match second_value.ok {
                     true -> write_field(out, second_value.next_pos, ns),
                     false -> second_value
                 }
             },
-            false -> |cb|::write_byte(out, position, 0u8)
+            false -> |codec_bytes|::write_byte(out, position, 0u8)
         };
         outcome
     }
@@ -320,27 +339,27 @@ public machine append_canonical_consumed_unit(
         starts: @[u64],
         lens: @[u64],
         component_index: u64
-    ) -> |cb|::WriteResult
+    ) -> |codec_bytes|::WriteResult
         requires component_index <= starts.length && starts.length == lens.length
         terminates by starts.length - component_index
     {
-        let outcome: |cb|::WriteResult = match component_index < starts.length {
+        let outcome: |codec_bytes|::WriteResult = match component_index < starts.length {
             true -> {
                 let comp_start: u64 = starts[component_index];
-                let comp_len: u64 = lens[component_index];
-                match comp_start <= 1048576u64 && comp_len <= 1048576u64 && comp_start + comp_len <= pool.length {
+                let component_length: u64 = lens[component_index];
+                match comp_start <= 1048576u64 && component_length <= 1048576u64 && comp_start + component_length <= pool.length {
                     true -> {
-                        let comp_end: u64 = comp_start + comp_len;
-                        let wr: |cb|::WriteResult = write_field(out, position, @pool[comp_start..comp_end]);
+                        let comp_end: u64 = comp_start + component_length;
+                        let wr: |codec_bytes|::WriteResult = write_field(out, position, @pool[comp_start..comp_end]);
                         match wr.ok {
                             true -> write_comps(out, wr.next_pos, pool, starts, lens, component_index + 1u64),
                             false -> wr
                         }
                     },
-                    false -> |cb|::WriteResult { ok: false, next_pos: position }
+                    false -> |codec_bytes|::WriteResult { ok: false, next_pos: position }
                 }
             },
-            false -> |cb|::WriteResult { ok: true, next_pos: position }
+            false -> |codec_bytes|::WriteResult { ok: true, next_pos: position }
         };
         outcome
     }
@@ -351,23 +370,23 @@ public machine append_canonical_consumed_unit(
 public machine canonical_consumed_unit_len(
     has_package: bool8,
     has_namespace: bool8,
-    namespace_len: u64,
+    namespace_length: u64,
     comp_lens: @[u64]
 ) -> u64 {
-    let outcome: u64 = match comp_lens.length == 0u64 || (has_namespace && namespace_len > 1048576u64) {
+    let outcome: u64 = match comp_lens.length == 0u64 || (has_namespace && namespace_length > 1048576u64) {
         true -> 0u64,
         false -> {
-            let pkg_bytes: u64 = match has_package {
+            let package_bytes: u64 = match has_package {
                 true -> 40u64,
                 false -> 0u64
             };
             let ns_bytes: u64 = match has_namespace {
-                true -> 8u64 + namespace_len,
+                true -> 8u64 + namespace_length,
                 false -> 0u64
             };
             // 1 (kind) + 1 (pkg tag) + 1 (ns tag) + 8 (comp count) + 8 (byte_count) + 8 (digest len) + 32 (digest) = 59
-            let base_len: u64 = 59u64 + pkg_bytes + ns_bytes;
-            sum_comp_lens(comp_lens, 0u64, base_len)
+            let base_length: u64 = 59u64 + package_bytes + ns_bytes;
+            sum_comp_lens(comp_lens, 0u64, base_length)
         }
     };
     outcome
@@ -382,9 +401,9 @@ public machine canonical_consumed_unit_len(
     {
         let outcome: u64 = match component_index < lens.length {
             true -> {
-                let comp_len: u64 = lens[component_index];
-                match comp_len > 0u64 && comp_len <= 1048576u64 && accumulator + 8u64 + comp_len <= 4194304u64 {
-                    true -> sum_comp_lens(lens, component_index + 1u64, accumulator + 8u64 + comp_len),
+                let component_length: u64 = lens[component_index];
+                match component_length > 0u64 && component_length <= 1048576u64 && accumulator + 8u64 + component_length <= 4194304u64 {
+                    true -> sum_comp_lens(lens, component_index + 1u64, accumulator + 8u64 + component_length),
                     false -> 0u64
                 }
             },
@@ -399,7 +418,7 @@ public machine canonical_consumed_unit_len(
 // `dde_bytes(enc, canonical_consumed_unit_bytes(unit))` byte-for-byte.
 // Returns `UNIT_OK` on success, or an error status without mutating `enc`.
 public machine hash_canonical_consumed_unit(
-    enc: @mutable |dde|::DomainDigestEncoder,
+    enc: @mutable |digest_encoder|::DomainDigestEncoder,
     kind: u8,
     has_package: bool8,
     package: PackageKeyIdentity,
@@ -417,18 +436,18 @@ public machine hash_canonical_consumed_unit(
     let outcome: u8 = match valid != UNIT_OK {
         true -> valid,
         false -> {
-            let total_len: u64 = canonical_consumed_unit_len(has_package, has_namespace, namespace.length, comp_lens);
-            match total_len == 0u64 || !comps_in_bounds(path_pool, comp_starts, comp_lens, 0u64) {
+            let total_length: u64 = canonical_consumed_unit_len(has_package, has_namespace, namespace.length, comp_lens);
+            match total_length == 0u64 || !comps_in_bounds(path_pool, comp_starts, comp_lens, 0u64) {
                 true -> UNIT_ERR_NONCANONICAL_PATH,
                 false -> {
-                    |dde|::dde_u64(enc, total_len);
-                    |dde|::dde_byte(enc, kind);
+                    |digest_encoder|::dde_u64(enc, total_length);
+                    |digest_encoder|::dde_byte(enc, kind);
                     hash_opt_pkg(enc, has_package, package);
                     hash_opt_ns(enc, has_namespace, namespace);
-                    |dde|::dde_u64(enc, comp_lens.length);
+                    |digest_encoder|::dde_u64(enc, comp_lens.length);
                     stream_comps(enc, path_pool, comp_starts, comp_lens, 0u64);
-                    |dde|::dde_u64(enc, byte_count);
-                    |dde|::dde_bytes(enc, @content_digest[..]);
+                    |digest_encoder|::dde_u64(enc, byte_count);
+                    |digest_encoder|::dde_bytes(enc, @content_digest[..]);
                     UNIT_OK
                 }
             }
@@ -437,30 +456,30 @@ public machine hash_canonical_consumed_unit(
     outcome
 
     machine hash_opt_pkg(
-        enc: @mutable |dde|::DomainDigestEncoder,
+        enc: @mutable |digest_encoder|::DomainDigestEncoder,
         has_pkg: bool8,
         pkg: PackageKeyIdentity
     ) {
         match has_pkg {
             true -> {
-                |dde|::dde_byte(enc, 1u8);
-                |dde|::dde_bytes(enc, @pkg.digest[..]);
+                |digest_encoder|::dde_byte(enc, 1u8);
+                |digest_encoder|::dde_bytes(enc, @pkg.digest[..]);
             },
-            false -> |dde|::dde_byte(enc, 0u8)
+            false -> |digest_encoder|::dde_byte(enc, 0u8)
         };
     }
 
     machine hash_opt_ns(
-        enc: @mutable |dde|::DomainDigestEncoder,
+        enc: @mutable |digest_encoder|::DomainDigestEncoder,
         has_ns: bool8,
         ns: @[u8]
     ) {
         match has_ns {
             true -> {
-                |dde|::dde_byte(enc, 1u8);
-                |dde|::dde_bytes(enc, ns);
+                |digest_encoder|::dde_byte(enc, 1u8);
+                |digest_encoder|::dde_bytes(enc, ns);
             },
-            false -> |dde|::dde_byte(enc, 0u8)
+            false -> |digest_encoder|::dde_byte(enc, 0u8)
         };
     }
 
@@ -488,7 +507,7 @@ public machine hash_canonical_consumed_unit(
     }
 
     machine stream_comps(
-        enc: @mutable |dde|::DomainDigestEncoder,
+        enc: @mutable |digest_encoder|::DomainDigestEncoder,
         pool: @[u8],
         starts: @[u64],
         lens: @[u64],
@@ -504,7 +523,7 @@ public machine hash_canonical_consumed_unit(
                 match comp_start <= 1048576u64 && comp_len <= 1048576u64 && comp_start + comp_len <= pool.length {
                     true -> {
                         let comp_end: u64 = comp_start + comp_len;
-                        |dde|::dde_bytes(enc, @pool[comp_start..comp_end]);
+                        |digest_encoder|::dde_bytes(enc, @pool[comp_start..comp_end]);
                         stream_comps(enc, pool, starts, lens, component_index + 1u64)
                     },
                     false -> {}
@@ -516,21 +535,21 @@ public machine hash_canonical_consumed_unit(
 }
 
 public machine source_content_digest(
-    enc: @mutable |dde|::DomainDigestEncoder,
+    domain_digest_encoder: @mutable |digest_encoder|::DomainDigestEncoder,
     source: @[u8]
 ) -> [u8; 32] {
-    |dde|::dde_content(enc, @SOURCE_CONTENT_DOMAIN[..], source)
+    |digest_encoder|::dde_content(domain_digest_encoder, @SOURCE_CONTENT_DOMAIN[..], source)
 }
 
 public machine toolchain_source_revision_digest(
-    enc: @mutable |dde|::DomainDigestEncoder,
+    domain_digest_encoder: @mutable |digest_encoder|::DomainDigestEncoder,
     custody_entry: @[u8]
 ) -> [u8; 32] {
-    |dde|::dde_content(enc, @TOOLCHAIN_REVISION_DOMAIN[..], custody_entry)
+    |digest_encoder|::dde_content(domain_digest_encoder, @TOOLCHAIN_REVISION_DOMAIN[..], custody_entry)
 }
 
 public machine toolchain_owned_identity_digest(
-    enc: @mutable |dde|::DomainDigestEncoder,
+    enc: @mutable |digest_encoder|::DomainDigestEncoder,
     namespace: @[u8],
     path_pool: @[u8],
     comp_starts: @[u64],
@@ -550,18 +569,18 @@ public machine toolchain_owned_identity_digest(
                     let fixed_overhead: u64 = 67u64; // 1+1+1+8+8+8+8+32
                     match namespace.length <= 1048576u64 && comps_bytes <= 1048576u64 {
                         true -> {
-                            let entry_len: u64 = fixed_overhead + namespace.length + comps_bytes;
-                            |dde|::dde_init(enc, @TOOLCHAIN_REVISION_DOMAIN[..]);
-                            |dde|::dde_u64(enc, entry_len);
-                            |dde|::dde_byte(enc, UNIT_KIND_TOOLCHAIN_OWNED);
-                            |dde|::dde_byte(enc, 0u8);
-                            |dde|::dde_byte(enc, 1u8);
-                            |dde|::dde_bytes(enc, namespace);
-                            |dde|::dde_u64(enc, comp_lens.length);
+                            let entry_length: u64 = fixed_overhead + namespace.length + comps_bytes;
+                            |digest_encoder|::dde_init(enc, @TOOLCHAIN_REVISION_DOMAIN[..]);
+                            |digest_encoder|::dde_u64(enc, entry_length);
+                            |digest_encoder|::dde_byte(enc, UNIT_KIND_TOOLCHAIN_OWNED);
+                            |digest_encoder|::dde_byte(enc, 0u8);
+                            |digest_encoder|::dde_byte(enc, 1u8);
+                            |digest_encoder|::dde_bytes(enc, namespace);
+                            |digest_encoder|::dde_u64(enc, comp_lens.length);
                             hash_comps(enc, path_pool, comp_starts, comp_lens, 0u64);
-                            |dde|::dde_u64(enc, source.length);
-                            |dde|::dde_bytes(enc, @content_digest[..]);
-                            DigestResult { ok: true, digest: |dde|::dde_finish(enc) }
+                            |digest_encoder|::dde_u64(enc, source.length);
+                            |digest_encoder|::dde_bytes(enc, @content_digest[..]);
+                            DigestResult { ok: true, digest: |digest_encoder|::dde_finish(enc) }
                         },
                         false -> DigestResult { ok: false, digest: zero_digest() }
                     }
@@ -603,7 +622,7 @@ public machine toolchain_owned_identity_digest(
     }
 
     machine hash_comps(
-        enc: @mutable |dde|::DomainDigestEncoder,
+        enc: @mutable |digest_encoder|::DomainDigestEncoder,
         pool: @[u8],
         starts: @[u64],
         lens: @[u64],
@@ -619,7 +638,7 @@ public machine toolchain_owned_identity_digest(
                 match comp_start <= 1048576u64 && comp_len <= 65536u64 && comp_start + comp_len <= pool.length {
                     true -> {
                         let comp_end: u64 = comp_start + comp_len;
-                        |dde|::dde_bytes(enc, @pool[comp_start..comp_end]);
+                        |digest_encoder|::dde_bytes(enc, @pool[comp_start..comp_end]);
                         hash_comps(enc, pool, starts, lens, component_index + 1u64)
                     },
                     false -> {}
@@ -631,16 +650,16 @@ public machine toolchain_owned_identity_digest(
 }
 
 public machine entry_contract_digest(
-    enc: @mutable |dde|::DomainDigestEncoder,
+    domain_digest_encoder: @mutable |digest_encoder|::DomainDigestEncoder,
     manifest: @[u8],
     relative_source: @[u8],
     source: @[u8]
 ) -> [u8; 32] {
     let empty_domain: [u8; 0] = [];
-    |dde|::dde_init(enc, @empty_domain[..]);
-    |dde|::dde_bytes(enc, @ENTRY_CONTRACT_DOMAIN[..]);
-    |dde|::dde_bytes(enc, manifest);
-    |dde|::dde_bytes(enc, relative_source);
-    |dde|::dde_bytes(enc, source);
-    |dde|::dde_finish(enc)
+    |digest_encoder|::dde_init(domain_digest_encoder, @empty_domain[..]);
+    |digest_encoder|::dde_bytes(domain_digest_encoder, @ENTRY_CONTRACT_DOMAIN[..]);
+    |digest_encoder|::dde_bytes(domain_digest_encoder, manifest);
+    |digest_encoder|::dde_bytes(domain_digest_encoder, relative_source);
+    |digest_encoder|::dde_bytes(domain_digest_encoder, source);
+    |digest_encoder|::dde_finish(domain_digest_encoder)
 }

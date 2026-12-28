@@ -9,47 +9,47 @@
 // - `trapping_integer.omg` — trapping integer operation descriptors
 // - `primitives_test.omg` — package tests
 
-use atomic.omg as at;
-use float_result_policy.omg as fp;
-use register_access.omg as ra;
-use trapping_integer.omg as ti;
+use atomic.omg;
+use float_result_policy.omg;
+use register_access.omg;
+use trapping_integer.omg;
 
 // 1. atomic.omg
 public machine mp_ordering_valid_for_load(
     ordering: u8
 ) -> bool8 {
-    |at|::ordering_valid_for_load(ordering)
+    |atomic|::ordering_valid_for_load(ordering)
 }
 
 public machine mp_ordering_valid_for_store(
     ordering: u8
 ) -> bool8 {
-    |at|::ordering_valid_for_store(ordering)
+    |atomic|::ordering_valid_for_store(ordering)
 }
 
 // 2. float_result_policy.omg
 public machine mp_float_policy_can_trap(
-    policy: |fp|::FloatResultPolicy
+    policy: |float_result_policy|::FloatResultPolicy
 ) -> bool8 {
-    |fp|::float_policy_can_trap(policy)
+    |float_result_policy|::float_policy_can_trap(policy)
 }
 
 // 3. register_access.omg
 public machine mp_register_kind_is_valid(
     kind: u8
 ) -> bool8 {
-    |ra|::register_kind_is_valid(kind)
+    |register_access|::register_kind_is_valid(kind)
 }
 
 public machine mp_register_input_count(
     kind: u8
 ) -> u64 {
-    |ra|::register_input_count(kind)
+    |register_access|::register_input_count(kind)
 }
 
 // 4. trapping_integer.omg
 public machine mp_trapping_int_is_arith_set(
-    operation: |ti|::TrappingIntegerOperation
+    operation: |trapping_integer|::TrappingIntegerOperation
 ) -> bool8 {
-    |ti|::trapping_int_is_arith_set(operation)
+    |trapping_integer|::trapping_int_is_arith_set(operation)
 }

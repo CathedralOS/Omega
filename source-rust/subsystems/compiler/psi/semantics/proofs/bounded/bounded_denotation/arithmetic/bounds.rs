@@ -127,23 +127,27 @@ impl Denotation {
                 self.carrier_bound(op, lower, ity).map(Some)
             }
             Proposition::Equal(left_term, right_term) => {
-                let lit = if left_term == op {
+                let literal = if left_term == op {
                     right_term
                 } else if right_term == op {
                     left_term
                 } else {
                     return Ok(None);
                 };
-                if !matches!(lit.integer_big(), Some((operand_term, _)) if operand_term == *ity) {
+                if !matches!(literal.integer_big(), Some((operand_term, _)) if operand_term == *ity)
+                {
                     return Ok(None);
                 }
-                let (ot, lt) = (self.fixed_scalar_term(op)?, self.fixed_scalar_term(lit)?);
+                let (ot, lt) = (
+                    self.fixed_scalar_term(op)?,
+                    self.fixed_scalar_term(literal)?,
+                );
                 let (wf, wt) = if lower { (lt, ot) } else { (ot, lt) };
                 let Some(eq) = self.directed_prop_eq(prop, ev, wf, wt)? else {
                     return Ok(None);
                 };
                 self.le_of_eq(wf, wt, eq)
-                    .map(|order_proof| Some((lit.clone(), order_proof)))
+                    .map(|order_proof| Some((literal.clone(), order_proof)))
             }
             Proposition::LessOrEqual(left_term, right_term) if left_term != right_term => {
                 let bd = if right_term == op && lower {
@@ -230,28 +234,28 @@ impl Denotation {
         &mut self,
         spec: &BinaryBoundSpec,
         lower: bool,
-        c: &BinaryBoundChain,
+        binary_bound_chain: &BinaryBoundChain,
     ) -> Result<TermHandle, BoundedDenotationError> {
-        let args = if lower {
+        let arguments = if lower {
             [
-                c.left_ep_t,
-                c.left_t,
-                c.right_ep_t,
-                c.right_t,
-                c.left_ord,
-                c.right_ord,
+                binary_bound_chain.left_ep_t,
+                binary_bound_chain.left_t,
+                binary_bound_chain.right_ep_t,
+                binary_bound_chain.right_t,
+                binary_bound_chain.left_ord,
+                binary_bound_chain.right_ord,
             ]
         } else {
             [
-                c.left_t,
-                c.left_ep_t,
-                c.right_t,
-                c.right_ep_t,
-                c.left_ord,
-                c.right_ord,
+                binary_bound_chain.left_t,
+                binary_bound_chain.left_ep_t,
+                binary_bound_chain.right_t,
+                binary_bound_chain.right_ep_t,
+                binary_bound_chain.left_ord,
+                binary_bound_chain.right_ord,
             ]
         };
-        self.law(spec.monotone_law, &args)
+        self.law(spec.monotone_law, &arguments)
     }
 
     pub(super) fn direct_binary_bound_evidence(
@@ -259,7 +263,7 @@ impl Denotation {
         spec: &BinaryBoundSpec,
         prem: &Proposition,
         ev: TermHandle,
-        w: &IntegerAffineWitness,
+        integer_affine_witness: &IntegerAffineWitness,
         concl: &Proposition,
     ) -> Result<Option<TermHandle>, BoundedDenotationError> {
         let Proposition::Conjunction(bs) = prem else {
@@ -268,13 +272,14 @@ impl Denotation {
         let [lb, rb] = bs.as_slice() else {
             return Ok(None);
         };
-        let Some((ty, left_term, right_term)) = (spec.target)(&w.target) else {
+        let Some((ty, left_term, right_term)) = (spec.target)(&integer_affine_witness.target)
+        else {
             return Ok(None);
         };
         if !ty.is_computational()
-            || w.root != *left_term
-            || !w.definition_axioms.is_empty()
-            || !w.literal_axioms.is_empty()
+            || integer_affine_witness.root != *left_term
+            || !integer_affine_witness.definition_axioms.is_empty()
+            || !integer_affine_witness.literal_axioms.is_empty()
         {
             return Ok(None);
         }
@@ -322,21 +327,21 @@ impl Denotation {
     /// without unfolding unary `Nat` recursion.
     pub(super) fn clamp_nonneg_numeral_eq(
         &mut self,
-        x: &BigInt,
+        big_int: &BigInt,
     ) -> Result<Option<(BigInt, TermHandle, TermHandle)>, BoundedDenotationError> {
         let (_, _, clamp) = self.integer_clamp_laws()?;
-        let x_t = self.math_literal(x.clone())?;
+        let x_t = self.math_literal(big_int.clone())?;
         let zero = BigInt::zero();
-        if !x.is_negative() {
-            let Some(bound_proof) = self.big_le_numeral(&zero, x)? else {
+        if !big_int.is_negative() {
+            let Some(bound_proof) = self.big_le_numeral(&zero, big_int)? else {
                 return Ok(None);
             };
             let head = self.constant(clamp.int_clamp_nonneg_of_nonneg);
             let eq = self.arena.apply_arguments(head, &[x_t, bound_proof]);
-            Ok(Some((x.clone(), x_t, eq)))
+            Ok(Some((big_int.clone(), x_t, eq)))
         } else {
             let z_t = self.binary_term(false, 0)?;
-            let Some(bound_proof) = self.big_le_numeral(x, &zero)? else {
+            let Some(bound_proof) = self.big_le_numeral(big_int, &zero)? else {
                 return Ok(None);
             };
             let head = self.constant(clamp.int_clamp_nonneg_of_le_zero);
@@ -350,24 +355,24 @@ impl Denotation {
         &mut self,
         lo: &BigInt,
         hi: &BigInt,
-        x: &BigInt,
+        big_int: &BigInt,
     ) -> Result<Option<(BigInt, TermHandle, TermHandle)>, BoundedDenotationError> {
         let (core, _, clamp) = self.integer_clamp_laws()?;
         let lo_t = self.math_literal(lo.clone())?;
         let hi_t = self.math_literal(hi.clone())?;
-        let x_t = self.math_literal(x.clone())?;
-        if x >= lo && x <= hi {
-            let Some(lo_le_x) = self.big_le_numeral(lo, x)? else {
+        let x_t = self.math_literal(big_int.clone())?;
+        if big_int >= lo && big_int <= hi {
+            let Some(lo_le_x) = self.big_le_numeral(lo, big_int)? else {
                 return Ok(None);
             };
-            let Some(x_le_hi) = self.big_le_numeral(x, hi)? else {
+            let Some(x_le_hi) = self.big_le_numeral(big_int, hi)? else {
                 return Ok(None);
             };
             let id_fn = self.constant(clamp.int_clamp_range_id);
             let eq = self
                 .arena
                 .apply_arguments(id_fn, &[lo_t, hi_t, x_t, lo_le_x, x_le_hi]);
-            return Ok(Some((x.clone(), x_t, eq)));
+            return Ok(Some((big_int.clone(), x_t, eq)));
         }
         let int = self.constant(core.int);
         let add_fn = self.constant(core.int_add);
@@ -375,10 +380,10 @@ impl Denotation {
         let clamp_fn = self.constant(clamp.int_clamp_nonneg);
 
         // Step 1: x - lo == d1
-        let d1 = x.sub(lo);
+        let d1 = big_int.sub(lo);
         let d1_t = self.math_literal(d1.clone())?;
         let x_sub_lo = self.binary_terms(BinaryOp::Sub, x_t, lo_t)?;
-        let eq1 = self.rem_eval_sub_big(x, lo)?;
+        let eq1 = self.rem_eval_sub_big(big_int, lo)?;
 
         // Step 2: int_clamp_nonneg (x - lo) == m1
         let Some((m1, m1_t, eq2_raw)) = self.clamp_nonneg_numeral_eq(&d1)? else {
@@ -454,7 +459,7 @@ impl Denotation {
         &mut self,
         prem: &Proposition,
         ev: TermHandle,
-        w: &IntegerAffineWitness,
+        integer_affine_witness: &IntegerAffineWitness,
         concl: &Proposition,
     ) -> Result<Option<TermHandle>, BoundedDenotationError> {
         let Proposition::Conjunction(bs) = prem else {
@@ -463,82 +468,83 @@ impl Denotation {
         let [lb, rb] = bs.as_slice() else {
             return Ok(None);
         };
-        let (spec, ty, left_term, right_term, is_unsigned_sub) = match &w.target {
-            ScalarTerm::SaturatingIntegerAdd {
-                scalar_type,
-                left,
-                right,
-            } => (
-                &BINARY_BOUND_SPECS[0],
-                *scalar_type,
-                left.as_ref(),
-                right.as_ref(),
-                false,
-            ),
-            ScalarTerm::SaturatingIntegerSubtract {
-                scalar_type,
-                left,
-                right,
-            } => (
-                &BINARY_BOUND_SPECS[1],
-                *scalar_type,
-                left.as_ref(),
-                right.as_ref(),
-                scalar_type.sign() == IntegerSign::Unsigned,
-            ),
-            ScalarTerm::DeclarationApplication { .. }
-            | ScalarTerm::Application { .. }
-            | ScalarTerm::StructuralRead { .. }
-            | ScalarTerm::IeeeFloatLiteral(_)
-            | ScalarTerm::Value { .. }
-            | ScalarTerm::BooleanField { .. }
-            | ScalarTerm::IntegerField { .. }
-            | ScalarTerm::IeeeFloatField { .. }
-            | ScalarTerm::ViewExtent { .. }
-            | ScalarTerm::Boolean(_)
-            | ScalarTerm::BooleanNot { .. }
-            | ScalarTerm::BooleanEqual { .. }
-            | ScalarTerm::IntegerEqual { .. }
-            | ScalarTerm::IntegerLessThan { .. }
-            | ScalarTerm::IntegerLessOrEqual { .. }
-            | ScalarTerm::IntegerBitwiseAnd { .. }
-            | ScalarTerm::IntegerBitwiseNot { .. }
-            | ScalarTerm::IntegerWiden { .. }
-            | ScalarTerm::IntegerExactCast { .. }
-            | ScalarTerm::IntegerBitwiseOr { .. }
-            | ScalarTerm::IntegerBitwiseXor { .. }
-            | ScalarTerm::WrappingIntegerShiftLeft { .. }
-            | ScalarTerm::WrappingIntegerShiftRight { .. }
-            | ScalarTerm::ExactIntegerShiftLeft { .. }
-            | ScalarTerm::ExactIntegerShiftRight { .. }
-            | ScalarTerm::ExactIntegerAdd { .. }
-            | ScalarTerm::ExactIntegerSubtract { .. }
-            | ScalarTerm::ExactIntegerMultiply { .. }
-            | ScalarTerm::ExactIntegerDivide { .. }
-            | ScalarTerm::ExactIntegerRemainder { .. }
-            | ScalarTerm::WrappingIntegerDivide { .. }
-            | ScalarTerm::WrappingIntegerRemainder { .. }
-            | ScalarTerm::SaturatingIntegerDivide { .. }
-            | ScalarTerm::SaturatingIntegerRemainder { .. }
-            | ScalarTerm::Integer { .. }
-            | ScalarTerm::WrappingIntegerAdd { .. }
-            | ScalarTerm::WrappingIntegerSubtract { .. }
-            | ScalarTerm::WrappingIntegerMultiply { .. }
-            | ScalarTerm::SaturatingIntegerMultiply { .. }
-            | ScalarTerm::ByteSequencePredicate { .. }
-            | ScalarTerm::WideInteger { .. }
-            | ScalarTerm::IeeeFloatBits { .. } => return Ok(None),
-        };
+        let (spec, ty, left_term, right_term, is_unsigned_sub) =
+            match &integer_affine_witness.target {
+                ScalarTerm::SaturatingIntegerAdd {
+                    scalar_type,
+                    left,
+                    right,
+                } => (
+                    &BINARY_BOUND_SPECS[0],
+                    *scalar_type,
+                    left.as_ref(),
+                    right.as_ref(),
+                    false,
+                ),
+                ScalarTerm::SaturatingIntegerSubtract {
+                    scalar_type,
+                    left,
+                    right,
+                } => (
+                    &BINARY_BOUND_SPECS[1],
+                    *scalar_type,
+                    left.as_ref(),
+                    right.as_ref(),
+                    scalar_type.sign() == IntegerSign::Unsigned,
+                ),
+                ScalarTerm::DeclarationApplication { .. }
+                | ScalarTerm::Application { .. }
+                | ScalarTerm::StructuralRead { .. }
+                | ScalarTerm::IeeeFloatLiteral(_)
+                | ScalarTerm::Value { .. }
+                | ScalarTerm::BooleanField { .. }
+                | ScalarTerm::IntegerField { .. }
+                | ScalarTerm::IeeeFloatField { .. }
+                | ScalarTerm::ViewExtent { .. }
+                | ScalarTerm::Boolean(_)
+                | ScalarTerm::BooleanNot { .. }
+                | ScalarTerm::BooleanEqual { .. }
+                | ScalarTerm::IntegerEqual { .. }
+                | ScalarTerm::IntegerLessThan { .. }
+                | ScalarTerm::IntegerLessOrEqual { .. }
+                | ScalarTerm::IntegerBitwiseAnd { .. }
+                | ScalarTerm::IntegerBitwiseNot { .. }
+                | ScalarTerm::IntegerWiden { .. }
+                | ScalarTerm::IntegerExactCast { .. }
+                | ScalarTerm::IntegerBitwiseOr { .. }
+                | ScalarTerm::IntegerBitwiseXor { .. }
+                | ScalarTerm::WrappingIntegerShiftLeft { .. }
+                | ScalarTerm::WrappingIntegerShiftRight { .. }
+                | ScalarTerm::ExactIntegerShiftLeft { .. }
+                | ScalarTerm::ExactIntegerShiftRight { .. }
+                | ScalarTerm::ExactIntegerAdd { .. }
+                | ScalarTerm::ExactIntegerSubtract { .. }
+                | ScalarTerm::ExactIntegerMultiply { .. }
+                | ScalarTerm::ExactIntegerDivide { .. }
+                | ScalarTerm::ExactIntegerRemainder { .. }
+                | ScalarTerm::WrappingIntegerDivide { .. }
+                | ScalarTerm::WrappingIntegerRemainder { .. }
+                | ScalarTerm::SaturatingIntegerDivide { .. }
+                | ScalarTerm::SaturatingIntegerRemainder { .. }
+                | ScalarTerm::Integer { .. }
+                | ScalarTerm::WrappingIntegerAdd { .. }
+                | ScalarTerm::WrappingIntegerSubtract { .. }
+                | ScalarTerm::WrappingIntegerMultiply { .. }
+                | ScalarTerm::SaturatingIntegerMultiply { .. }
+                | ScalarTerm::ByteSequencePredicate { .. }
+                | ScalarTerm::WideInteger { .. }
+                | ScalarTerm::IeeeFloatBits { .. } => return Ok(None),
+            };
         if !ty.is_computational()
             || ty.bits().is_none()
-            || w.root != *left_term
-            || !w.definition_axioms.is_empty()
-            || !w.literal_axioms.is_empty()
+            || integer_affine_witness.root != *left_term
+            || !integer_affine_witness.definition_axioms.is_empty()
+            || !integer_affine_witness.literal_axioms.is_empty()
         {
             return Ok(None);
         }
         let (lower, g_val, g_t) = match concl {
-            Proposition::LessOrEqual(lhs, rhs) if rhs == &w.target => {
+            Proposition::LessOrEqual(lhs, rhs) if rhs == &integer_affine_witness.target => {
                 let Some((actual, literal_value)) = lhs.integer_big() else {
                     return Ok(None);
                 };
@@ -547,7 +553,7 @@ impl Denotation {
                 }
                 (true, literal_value, self.fixed_scalar_term(lhs)?)
             }
-            Proposition::LessOrEqual(lhs, rhs) if lhs == &w.target => {
+            Proposition::LessOrEqual(lhs, rhs) if lhs == &integer_affine_witness.target => {
                 let Some((actual, literal_value)) = rhs.integer_big() else {
                     return Ok(None);
                 };
@@ -714,19 +720,21 @@ impl Denotation {
     /// and `raw_le_max : raw <= max_t` keep `raw` strictly within `[lo, lo + modulus)`.
     fn wrap_range_identity(
         &mut self,
-        ty: IntegerType,
+        value_type: IntegerType,
         raw: TermHandle,
-        min_val: &BigInt,
+        minimum_value: &BigInt,
         min_t: TermHandle,
         min_le_raw: TermHandle,
-        max_val: &BigInt,
+        maximum_value: &BigInt,
         max_t: TermHandle,
         raw_le_max: TermHandle,
     ) -> Result<Option<(TermHandle, TermHandle)>, BoundedDenotationError> {
-        let (Some(min_bound), Some(max_bound)) = (ty.minimum_big(), ty.maximum_big()) else {
+        let (Some(min_bound), Some(max_bound)) =
+            (value_type.minimum_big(), value_type.maximum_big())
+        else {
             return Ok(None);
         };
-        if min_val < &min_bound || max_val > &max_bound {
+        if minimum_value < &min_bound || maximum_value > &max_bound {
             return Ok(None);
         }
         let modulus = max_bound.sub(&min_bound).add(&BigInt::from(1u64));
@@ -738,17 +746,25 @@ impl Denotation {
         let (core, order, wrap_laws) = self.integer_wrap_laws()?;
         let int = self.constant(core.int);
 
-        let Some(lo_le_min) = self.big_le_numeral(&min_bound, min_val)? else {
+        let Some(lo_le_min) = self.big_le_numeral(&min_bound, minimum_value)? else {
             return Ok(None);
         };
         let lo_le_raw = self.ord_trans(false, false, lo_t, min_t, raw, lo_le_min, min_le_raw)?;
 
-        let Some(max_lt_hi1) = self.big_lt_numeral(max_val, &hi_plus_1)? else {
+        let Some(max_lt_hi1) = self.big_lt_numeral(maximum_value, &hi_plus_1)? else {
             return Ok(None);
         };
         let lom_eq = self.rem_eval_add_big(&min_bound, &modulus)?;
-        let sym_lom = self.symmetry(int, lom_t, hi1_t, lom_eq);
-        let max_lt_lom = self.ord_subst(true, false, hi1_t, lom_t, max_t, sym_lom, max_lt_hi1)?;
+        let reversed_lower_bound_plus_modulus = self.symmetry(int, lom_t, hi1_t, lom_eq);
+        let max_lt_lom = self.ord_subst(
+            true,
+            false,
+            hi1_t,
+            lom_t,
+            max_t,
+            reversed_lower_bound_plus_modulus,
+            max_lt_hi1,
+        )?;
         let le_lt_trans = self.constant(order.int_le_lt_trans);
         let raw_lt_lom = self
             .arena
@@ -788,8 +804,16 @@ impl Denotation {
             let hi1_t = self.math_literal(hi_plus_1)?;
             let lom_t = self.binary_terms(BinaryOp::Add, lo_t, mod_t)?;
             let lom_eq = self.rem_eval_add_big(lo, modulus)?;
-            let sym_lom = self.symmetry(int, lom_t, hi1_t, lom_eq);
-            let x_lt_lom = self.ord_subst(true, false, hi1_t, lom_t, x_t, sym_lom, x_lt_hi1)?;
+            let reversed_lower_bound_plus_modulus = self.symmetry(int, lom_t, hi1_t, lom_eq);
+            let x_lt_lom = self.ord_subst(
+                true,
+                false,
+                hi1_t,
+                lom_t,
+                x_t,
+                reversed_lower_bound_plus_modulus,
+                x_lt_hi1,
+            )?;
             let id_head = self.constant(wrap_laws.int_wrap_range_id);
             let eq = self
                 .arena
@@ -844,10 +868,10 @@ impl Denotation {
             let pi_inner = self.pi(int, eq_ty);
             let pi_mid = self.pi(int, pi_inner);
             let pi_outer = self.pi(int, pi_mid);
-            let decl_pos = self.position()?;
+            let declaration_position = self.position()?;
             self.declarations
                 .push(Declaration::definition(0, pi_outer, outer));
-            let head = self.constant(decl_pos);
+            let head = self.constant(declaration_position);
             self.arena.apply_arguments(head, &[lo_t, mod_t, x_t])
         };
         // Transport `int_sub x lo = diff` into `int_rem (_) mod_t` and compose with `rem_eq`.
@@ -855,8 +879,8 @@ impl Denotation {
             let shifted_lhs = shift(&mut self.arena, rem_sub_t, 0, 2);
             let shifted_mod = shift(&mut self.arena, mod_t, 0, 2);
             let v1 = self.var(1);
-            let rhs = self.arena.apply_binary(rem_fn, v1, shifted_mod);
-            let body = self.id(int, shifted_lhs, rhs);
+            let right_operand = self.arena.apply_binary(rem_fn, v1, shifted_mod);
+            let body = self.id(int, shifted_lhs, right_operand);
             let base = self.refl(int, rem_sub_t);
             self.id_elim(int, sub_t, diff_t, sub_eq, base, body)
         };
@@ -872,8 +896,8 @@ impl Denotation {
             let shifted_mod = shift(&mut self.arena, mod_t, 0, 2);
             let v1 = self.var(1);
             let adj_v1 = self.arena.apply_binary(adj_fn, v1, shifted_mod);
-            let rhs = self.arena.apply_binary(add_fn, shifted_lo, adj_v1);
-            let body = self.id(int, shifted_wrap, rhs);
+            let right_operand = self.arena.apply_binary(add_fn, shifted_lo, adj_v1);
+            let body = self.id(int, shifted_wrap, right_operand);
             self.id_elim(int, rem_sub_t, rem_t, full_rem_eq, wrap_def_eq, body)
         };
         let (adjusted_rem, r_t, adj_eq) = if !rem_trunc.is_negative() {
@@ -922,8 +946,8 @@ impl Denotation {
                     let add_x = self.arena.apply_binary(add_fn, index_var, mv);
                     let eq_x = self.id(int, adj_x, add_x);
                     let eq_x_shifted = shift(&mut self.arena, eq_x, 0, 1);
-                    let arrow_ty = self.pi(lt_x_0, eq_x_shifted);
-                    self.lam(int, arrow_ty)
+                    let arrow_type = self.pi(lt_x_0, eq_x_shifted);
+                    self.lam(int, arrow_type)
                 };
                 // nonneg : λk. λh : int_lt (NonNeg k) 0. empty_elim target (int_lt_irrefl 0 (int_le_lt_trans 0 (NonNeg k) 0 (k, int_add_zero_left (NonNeg k)) h))
                 let nonneg_branch = {
@@ -967,7 +991,7 @@ impl Denotation {
                 let lam_mv = self.lam(int, applied_rec);
                 let lam_r = self.lam(int, lam_mv);
                 // Type: Π(r mv : Int). int_lt r 0 -> Id Int (int_euc_mod_adjust r mv) (int_add r mv)
-                let ty = {
+                let value_type = {
                     let r_v = self.var(1);
                     let mv_v = self.var(0);
                     let lt_r_0 = self.arena.apply_binary(lt_fn, r_v, zero);
@@ -975,14 +999,14 @@ impl Denotation {
                     let add_r = self.arena.apply_binary(add_fn, r_v, mv_v);
                     let eq_r = self.id(int, adj_r, add_r);
                     let eq_r_shifted = shift(&mut self.arena, eq_r, 0, 1);
-                    let arrow_ty = self.pi(lt_r_0, eq_r_shifted);
-                    let pi_mv = self.pi(int, arrow_ty);
+                    let arrow_type = self.pi(lt_r_0, eq_r_shifted);
+                    let pi_mv = self.pi(int, arrow_type);
                     self.pi(int, pi_mv)
                 };
-                let decl_pos = self.position()?;
+                let declaration_position = self.position()?;
                 self.declarations
-                    .push(Declaration::definition(0, ty, lam_r));
-                let head = self.constant(decl_pos);
+                    .push(Declaration::definition(0, value_type, lam_r));
+                let head = self.constant(declaration_position);
                 self.arena
                     .apply_arguments(head, &[rem_t, mod_t, rem_lt_zero])
             };
@@ -996,8 +1020,8 @@ impl Denotation {
             let shifted_lhs = shift(&mut self.arena, add_adj_t, 0, 2);
             let shifted_lo = shift(&mut self.arena, lo_t, 0, 2);
             let v1 = self.var(1);
-            let rhs = self.arena.apply_binary(add_fn, shifted_lo, v1);
-            let body = self.id(int, shifted_lhs, rhs);
+            let right_operand = self.arena.apply_binary(add_fn, shifted_lo, v1);
+            let body = self.id(int, shifted_lhs, right_operand);
             let base = self.refl(int, add_adj_t);
             self.id_elim(int, adj_rem_t, r_t, adj_eq, base, body)
         };
@@ -1191,7 +1215,7 @@ impl Denotation {
         else {
             return Ok(None);
         };
-        let (min_val, max_val) = if subtract {
+        let (minimum_value, maximum_value) = if subtract {
             (left_lo.sub(&right_hi), left_hi.sub(&right_lo))
         } else {
             (left_lo.add(&right_lo), left_hi.add(&right_hi))
@@ -1199,10 +1223,10 @@ impl Denotation {
         let (Some(min_bound), Some(max_bound)) = (ty.minimum_big(), ty.maximum_big()) else {
             return Ok(None);
         };
-        if min_val < min_bound || max_val > max_bound {
+        if minimum_value < min_bound || maximum_value > max_bound {
             return Ok(None);
         }
-        if (lower && min_val != g_val) || (!lower && max_val != g_val) {
+        if (lower && minimum_value != g_val) || (!lower && maximum_value != g_val) {
             return Ok(None);
         }
         let (core, order) = self.ensure_integer_order_laws()?;
@@ -1212,7 +1236,7 @@ impl Denotation {
         let (raw, min_t, min_le_raw, max_t, raw_le_max) = if subtract {
             let raw = self.binary_terms(BinaryOp::Sub, left_term, right_term)?;
             let mono = self.constant(order.int_sub_monotone_antitone);
-            let min_t = self.math_literal(min_val.clone())?;
+            let min_t = self.math_literal(minimum_value.clone())?;
             let min_op = self.binary_terms(BinaryOp::Sub, left_lo_t, right_hi_t)?;
             let min_ord = self.arena.apply_arguments(
                 mono,
@@ -1228,7 +1252,7 @@ impl Denotation {
             let min_eq = self.rem_eval_sub_big(&left_lo, &right_hi)?;
             let min_le_raw = self.ord_subst(false, true, min_op, min_t, raw, min_eq, min_ord)?;
 
-            let max_t = self.math_literal(max_val.clone())?;
+            let max_t = self.math_literal(maximum_value.clone())?;
             let max_op = self.binary_terms(BinaryOp::Sub, left_hi_t, right_lo_t)?;
             let max_ord = self.arena.apply_arguments(
                 mono,
@@ -1247,7 +1271,7 @@ impl Denotation {
         } else {
             let raw = self.binary_terms(BinaryOp::Add, left_term, right_term)?;
             let mono = self.constant(order.int_add_monotone_both);
-            let min_t = self.math_literal(min_val.clone())?;
+            let min_t = self.math_literal(minimum_value.clone())?;
             let min_op = self.binary_terms(BinaryOp::Add, left_lo_t, right_lo_t)?;
             let min_ord = self.arena.apply_arguments(
                 mono,
@@ -1263,7 +1287,7 @@ impl Denotation {
             let min_eq = self.rem_eval_add_big(&left_lo, &right_lo)?;
             let min_le_raw = self.ord_subst(false, true, min_op, min_t, raw, min_eq, min_ord)?;
 
-            let max_t = self.math_literal(max_val.clone())?;
+            let max_t = self.math_literal(maximum_value.clone())?;
             let max_op = self.binary_terms(BinaryOp::Add, left_hi_t, right_hi_t)?;
             let max_ord = self.arena.apply_arguments(
                 mono,
@@ -1281,7 +1305,14 @@ impl Denotation {
             (raw, min_t, min_le_raw, max_t, raw_le_max)
         };
         let Some((wrapped, wrap_eq)) = self.wrap_range_identity(
-            ty, raw, &min_val, min_t, min_le_raw, &max_val, max_t, raw_le_max,
+            ty,
+            raw,
+            &minimum_value,
+            min_t,
+            min_le_raw,
+            &maximum_value,
+            max_t,
+            raw_le_max,
         )?
         else {
             return Ok(None);
@@ -1289,19 +1320,35 @@ impl Denotation {
         if !self.arena.structurally_equal(goal_wrap_t, wrapped) {
             return Ok(None);
         }
-        let sym_wrap = self.symmetry(int, wrapped, raw, wrap_eq);
+        let reversed_wrap_equality = self.symmetry(int, wrapped, raw, wrap_eq);
         if lower {
             if !self.arena.structurally_equal(min_t, g_t) {
                 return Ok(None);
             }
-            self.ord_subst(false, false, raw, wrapped, g_t, sym_wrap, min_le_raw)
-                .map(Some)
+            self.ord_subst(
+                false,
+                false,
+                raw,
+                wrapped,
+                g_t,
+                reversed_wrap_equality,
+                min_le_raw,
+            )
+            .map(Some)
         } else {
             if !self.arena.structurally_equal(max_t, g_t) {
                 return Ok(None);
             }
-            self.ord_subst(false, true, raw, wrapped, g_t, sym_wrap, raw_le_max)
-                .map(Some)
+            self.ord_subst(
+                false,
+                true,
+                raw,
+                wrapped,
+                g_t,
+                reversed_wrap_equality,
+                raw_le_max,
+            )
+            .map(Some)
         }
     }
 

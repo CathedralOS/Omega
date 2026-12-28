@@ -9,24 +9,24 @@
 // - `package_construction_and_cohort.omg`: package construction and cohort rules.
 // - `constructor_applications_test.omg`: Psi + native verification suite.
 
-use call_selection.omg as ca_cs;
-use construction_destinations.omg as ca_cd;
-use constructor_inference.omg as ca_ci;
-use operand_unification_and_inference.omg as ca_oui;
-use package_construction_and_cohort.omg as ca_pcc;
+use call_selection.omg;
+use construction_destinations.omg;
+use constructor_inference.omg;
+use operand_unification_and_inference.omg;
+use package_construction_and_cohort.omg;
 
 public machine ca_classify_unreceived_call_carrier(
-    candidates: @[|ca_cs|::UnreceivedCarrierCandidate],
+    candidates: @[|call_selection|::UnreceivedCarrierCandidate],
     argument_count: u32
-) -> |ca_cs|::UnreceivedCarrierResult {
-    |ca_cs|::classify_unreceived_call_carrier(candidates, argument_count)
+) -> |call_selection|::UnreceivedCarrierResult {
+    |call_selection|::classify_unreceived_call_carrier(candidates, argument_count)
 }
 
 public machine ca_resolve_array_literal_destination(
-    types: @[|ca_cd|::DestTypeNode],
+    types: @[|construction_destinations|::DestTypeNode],
     destination_index: u32
-) -> |ca_cd|::ArrayDestinationResult {
-    |ca_cd|::resolve_array_literal_destination(types, destination_index)
+) -> |construction_destinations|::ArrayDestinationResult {
+    |construction_destinations|::resolve_array_literal_destination(types, destination_index)
 }
 
 public machine ca_infer_array_literal_carrier(
@@ -35,20 +35,20 @@ public machine ca_infer_array_literal_carrier(
     receiving_valid: bool8,
     receiving_is_slice: bool8,
     receiving_element_type: u32
-) -> |ca_ci|::ArrayCarrierResult {
-    |ca_ci|::infer_array_literal_carrier(element_types, has_destination, receiving_valid, receiving_is_slice, receiving_element_type)
+) -> |constructor_inference|::ArrayCarrierResult {
+    |constructor_inference|::infer_array_literal_carrier(element_types, has_destination, receiving_valid, receiving_is_slice, receiving_element_type)
 }
 
 public machine ca_infer_direct_expression_type_node(
-    row: |ca_oui|::InferredExpressionRow
+    row: |operand_unification_and_inference|::InferredExpressionRow
 ) -> u32 {
-    |ca_oui|::infer_direct_expression_type_node(row)
+    |operand_unification_and_inference|::infer_direct_expression_type_node(row)
 }
 
 public machine ca_peel_recast_storage_root(
-    expressions: @[|ca_pcc|::CohortExpressionRow],
+    expressions: @[|package_construction_and_cohort|::CohortExpressionRow],
     root_expression: u32,
     remaining_steps: u32
 ) -> u32 {
-    |ca_pcc|::peel_recast_storage_root(expressions, root_expression, remaining_steps)
+    |package_construction_and_cohort|::peel_recast_storage_root(expressions, root_expression, remaining_steps)
 }

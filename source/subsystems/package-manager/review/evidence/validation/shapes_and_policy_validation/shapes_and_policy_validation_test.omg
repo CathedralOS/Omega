@@ -1,6 +1,6 @@
-use boundary_shape_graph.omg as bsg;
-use policy_validation_helpers.omg as pvh;
-use shapes_and_policy_validation.omg as ep;
+use boundary_shape_graph.omg;
+use policy_validation_helpers.omg;
+use shapes_and_policy_validation.omg;
 
 public trait ShapesAndPolicyValidationTests {
     machine run()
@@ -25,10 +25,10 @@ public machine test_boundary_shape_graph_dag_cycles_and_reordered_fields()
     satisfies ShapesAndPolicyValidationTests::run
     crashes? Trap
 {
-    let empty_f: |bsg|::ShapeFrame = |bsg|::ShapeFrame { shape_idx: 0u64, child_pos: 0u64 };
-    let empty_r: |bsg|::ByteRange = |bsg|::ByteRange { start: 0u32, end: 0u32 };
+    let empty_f: |boundary_shape_graph|::ShapeFrame = |boundary_shape_graph|::ShapeFrame { shape_idx: 0u64, child_pos: 0u64 };
+    let empty_r: |boundary_shape_graph|::ByteRange = |boundary_shape_graph|::ByteRange { start: 0u32, end: 0u32 };
     mutable colors: [u8; 8] = [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
-    mutable frames: [|bsg|::ShapeFrame; 8] = [
+    mutable frames: [|boundary_shape_graph|::ShapeFrame; 8] = [
         empty_f,
         empty_f,
         empty_f,
@@ -38,7 +38,7 @@ public machine test_boundary_shape_graph_dag_cycles_and_reordered_fields()
         empty_f,
         empty_f
     ];
-    mutable occupied: [|bsg|::ByteRange; 8] = [
+    mutable occupied: [|boundary_shape_graph|::ByteRange; 8] = [
         empty_r,
         empty_r,
         empty_r,
@@ -51,22 +51,22 @@ public machine test_boundary_shape_graph_dag_cycles_and_reordered_fields()
     let roots: [u64; 1] = [0u64];
 
     // 1. Valid record with reordered fields at offsets [8, 0, 4] of 4-byte integer (shape 1) + zero-length array (shape 2).
-    let shapes_ok: [|bsg|::BoundaryShape; 3] = [
-        |bsg|::BoundaryShape {
+    let shapes_ok: [|boundary_shape_graph|::BoundaryShape; 3] = [
+        |boundary_shape_graph|::BoundaryShape {
             class_tag: 4u8,
             byte_size: 16u32,
             alignment: 4u32,
             elem_or_first_field: 0u64,
             len_or_field_count: 3u64
         },
-        |bsg|::BoundaryShape {
+        |boundary_shape_graph|::BoundaryShape {
             class_tag: 0u8,
             byte_size: 4u32,
             alignment: 4u32,
             elem_or_first_field: 0u64,
             len_or_field_count: 0u64
         },
-        |bsg|::BoundaryShape {
+        |boundary_shape_graph|::BoundaryShape {
             class_tag: 3u8,
             byte_size: 0u32,
             alignment: 4u32,
@@ -74,12 +74,12 @@ public machine test_boundary_shape_graph_dag_cycles_and_reordered_fields()
             len_or_field_count: 0u64
         }
     ];
-    let fields_ok: [|bsg|::BoundaryField; 3] = [
-        |bsg|::BoundaryField { shape_idx: 1u64, byte_offset: 8u32 },
-        |bsg|::BoundaryField { shape_idx: 1u64, byte_offset: 0u32 },
-        |bsg|::BoundaryField { shape_idx: 1u64, byte_offset: 4u32 }
+    let fields_ok: [|boundary_shape_graph|::BoundaryField; 3] = [
+        |boundary_shape_graph|::BoundaryField { shape_idx: 1u64, byte_offset: 8u32 },
+        |boundary_shape_graph|::BoundaryField { shape_idx: 1u64, byte_offset: 0u32 },
+        |boundary_shape_graph|::BoundaryField { shape_idx: 1u64, byte_offset: 4u32 }
     ];
-    require_true(|bsg|::validate_boundary_shape_graph(
+    require_true(|boundary_shape_graph|::validate_boundary_shape_graph(
         @shapes_ok[..],
         @fields_ok[..],
         @roots[..],
@@ -89,12 +89,12 @@ public machine test_boundary_shape_graph_dag_cycles_and_reordered_fields()
     ) == 0u8);
 
     // Zero-length array sharing offset 8 with sibling is allowed.
-    let fields_zst: [|bsg|::BoundaryField; 3] = [
-        |bsg|::BoundaryField { shape_idx: 1u64, byte_offset: 8u32 },
-        |bsg|::BoundaryField { shape_idx: 1u64, byte_offset: 0u32 },
-        |bsg|::BoundaryField { shape_idx: 2u64, byte_offset: 8u32 }
+    let fields_zst: [|boundary_shape_graph|::BoundaryField; 3] = [
+        |boundary_shape_graph|::BoundaryField { shape_idx: 1u64, byte_offset: 8u32 },
+        |boundary_shape_graph|::BoundaryField { shape_idx: 1u64, byte_offset: 0u32 },
+        |boundary_shape_graph|::BoundaryField { shape_idx: 2u64, byte_offset: 8u32 }
     ];
-    require_true(|bsg|::validate_boundary_shape_graph(
+    require_true(|boundary_shape_graph|::validate_boundary_shape_graph(
         @shapes_ok[..],
         @fields_zst[..],
         @roots[..],
@@ -104,12 +104,12 @@ public machine test_boundary_shape_graph_dag_cycles_and_reordered_fields()
     ) == 0u8);
 
     // Overlapping sibling at offset 1 fails with status 7 (FieldsOverlap).
-    let fields_ovl: [|bsg|::BoundaryField; 3] = [
-        |bsg|::BoundaryField { shape_idx: 1u64, byte_offset: 8u32 },
-        |bsg|::BoundaryField { shape_idx: 1u64, byte_offset: 0u32 },
-        |bsg|::BoundaryField { shape_idx: 1u64, byte_offset: 1u32 }
+    let fields_ovl: [|boundary_shape_graph|::BoundaryField; 3] = [
+        |boundary_shape_graph|::BoundaryField { shape_idx: 1u64, byte_offset: 8u32 },
+        |boundary_shape_graph|::BoundaryField { shape_idx: 1u64, byte_offset: 0u32 },
+        |boundary_shape_graph|::BoundaryField { shape_idx: 1u64, byte_offset: 1u32 }
     ];
-    require_true(|bsg|::validate_boundary_shape_graph(
+    require_true(|boundary_shape_graph|::validate_boundary_shape_graph(
         @shapes_ok[..],
         @fields_ovl[..],
         @roots[..],
@@ -119,8 +119,8 @@ public machine test_boundary_shape_graph_dag_cycles_and_reordered_fields()
     ) == 7u8);
 
     // Direct array cycle fails with status 3 (Cycle).
-    let shapes_cyc: [|bsg|::BoundaryShape; 1] = [|bsg|::BoundaryShape { class_tag: 3u8, byte_size: 4u32, alignment: 4u32, elem_or_first_field: 0u64, len_or_field_count: 1u64 }];
-    require_true(|bsg|::validate_boundary_shape_graph(
+    let shapes_cyc: [|boundary_shape_graph|::BoundaryShape; 1] = [|boundary_shape_graph|::BoundaryShape { class_tag: 3u8, byte_size: 4u32, alignment: 4u32, elem_or_first_field: 0u64, len_or_field_count: 1u64 }];
+    require_true(|boundary_shape_graph|::validate_boundary_shape_graph(
         @shapes_cyc[..],
         @fields_ok[..],
         @roots[..],
@@ -130,8 +130,8 @@ public machine test_boundary_shape_graph_dag_cycles_and_reordered_fields()
     ) == 3u8);
 
     // Non-power-of-two alignment fails with status 4 (InvalidAlignment).
-    let shapes_align: [|bsg|::BoundaryShape; 1] = [|bsg|::BoundaryShape { class_tag: 0u8, byte_size: 4u32, alignment: 3u32, elem_or_first_field: 0u64, len_or_field_count: 0u64 }];
-    require_true(|bsg|::validate_boundary_shape_graph(
+    let shapes_align: [|boundary_shape_graph|::BoundaryShape; 1] = [|boundary_shape_graph|::BoundaryShape { class_tag: 0u8, byte_size: 4u32, alignment: 3u32, elem_or_first_field: 0u64, len_or_field_count: 0u64 }];
+    require_true(|boundary_shape_graph|::validate_boundary_shape_graph(
         @shapes_align[..],
         @fields_ok[..],
         @roots[..],
@@ -141,8 +141,8 @@ public machine test_boundary_shape_graph_dag_cycles_and_reordered_fields()
     ) == 4u8);
 
     // Unknown class_tag >= 5 must fail closed with status 2 (OutOfBounds).
-    let shapes_bad_tag: [|bsg|::BoundaryShape; 1] = [|bsg|::BoundaryShape { class_tag: 5u8, byte_size: 4u32, alignment: 4u32, elem_or_first_field: 0u64, len_or_field_count: 0u64 }];
-    require_true(|bsg|::validate_boundary_shape_graph(
+    let shapes_bad_tag: [|boundary_shape_graph|::BoundaryShape; 1] = [|boundary_shape_graph|::BoundaryShape { class_tag: 5u8, byte_size: 4u32, alignment: 4u32, elem_or_first_field: 0u64, len_or_field_count: 0u64 }];
+    require_true(|boundary_shape_graph|::validate_boundary_shape_graph(
         @shapes_bad_tag[..],
         @fields_ok[..],
         @roots[..],
@@ -159,32 +159,32 @@ public machine test_normalized_lifetime_partition_and_sorted_subset()
     let p_ok: [u32; 5] = [0u32, 1u32, 0u32, 2u32, 1u32];
     let p_bad_start: [u32; 2] = [1u32, 0u32];
     let p_bad_gap: [u32; 2] = [0u32, 2u32];
-    require_true(|pvh|::is_normalized_lifetime_partition(@p_ok[..]));
-    require_true(!|pvh|::is_normalized_lifetime_partition(@p_bad_start[..]));
-    require_true(!|pvh|::is_normalized_lifetime_partition(@p_bad_gap[..]));
+    require_true(|policy_validation_helpers|::is_normalized_lifetime_partition(@p_ok[..]));
+    require_true(!|policy_validation_helpers|::is_normalized_lifetime_partition(@p_bad_start[..]));
+    require_true(!|policy_validation_helpers|::is_normalized_lifetime_partition(@p_bad_gap[..]));
 
     let sup: [u32; 6] = [1u32, 2u32, 4u32, 5u32, 7u32, 9u32];
     let sub_ok: [u32; 3] = [2u32, 5u32, 9u32];
     let sub_bad: [u32; 2] = [2u32, 6u32];
-    require_true(|pvh|::sorted_subset_u32(@sub_ok[..], @sup[..]));
-    require_true(!|pvh|::sorted_subset_u32(@sub_bad[..], @sup[..]));
+    require_true(|policy_validation_helpers|::sorted_subset_u32(@sub_ok[..], @sup[..]));
+    require_true(!|policy_validation_helpers|::sorted_subset_u32(@sub_bad[..], @sup[..]));
 
     // Unsorted or duplicate slices must fail closed in sorted_subset_u32.
     let sub_unsorted: [u32; 2] = [5u32, 2u32];
     let sup_unsorted: [u32; 3] = [9u32, 2u32, 5u32];
     let sub_dup: [u32; 2] = [2u32, 2u32];
     let sup_dup: [u32; 3] = [2u32, 2u32, 5u32];
-    require_true(!|pvh|::sorted_subset_u32(@sub_unsorted[..], @sup[..]));
-    require_true(!|pvh|::sorted_subset_u32(@sub_ok[0u64..2u64], @sup_unsorted[..]));
-    require_true(!|pvh|::sorted_subset_u32(@sub_dup[..], @sup_dup[..]));
+    require_true(!|policy_validation_helpers|::sorted_subset_u32(@sub_unsorted[..], @sup[..]));
+    require_true(!|policy_validation_helpers|::sorted_subset_u32(@sub_ok[0u64..2u64], @sup_unsorted[..]));
+    require_true(!|policy_validation_helpers|::sorted_subset_u32(@sub_dup[..], @sup_dup[..]));
 
     let c_ok: [u32; 2] = [7u32, 7u32];
     let c_bad: [u32; 2] = [7u32, 8u32];
     let o_ok: [u32; 2] = [10u32, 20u32];
     let o_bad: [u32; 2] = [10u32, 99u32];
-    require_true(|pvh|::validate_demand_group(@c_ok[..], @o_ok[..], @o_ok[..]) == 0u8);
-    require_true(|pvh|::validate_demand_group(@c_bad[..], @o_ok[..], @o_ok[..]) == 2u8);
-    require_true(|pvh|::validate_demand_group(@c_ok[..], @o_bad[..], @o_ok[..]) == 3u8);
+    require_true(|policy_validation_helpers|::validate_demand_group(@c_ok[..], @o_ok[..], @o_ok[..]) == 0u8);
+    require_true(|policy_validation_helpers|::validate_demand_group(@c_bad[..], @o_ok[..], @o_ok[..]) == 2u8);
+    require_true(|policy_validation_helpers|::validate_demand_group(@c_ok[..], @o_bad[..], @o_ok[..]) == 3u8);
 }
 
 public machine test_wired_shapes_and_policy_validation_entrypoints()
@@ -193,24 +193,24 @@ public machine test_wired_shapes_and_policy_validation_entrypoints()
 {
     let ok_part: [u32; 3] = [0u32, 1u32, 0u32];
     let bad_part: [u32; 2] = [1u32, 0u32];
-    require_true(|ep|::shapes_is_normalized_lifetime_partition(@ok_part[..]));
-    require_true(!|ep|::shapes_is_normalized_lifetime_partition(@bad_part[..]));
+    require_true(|shapes_and_policy_validation|::shapes_is_normalized_lifetime_partition(@ok_part[..]));
+    require_true(!|shapes_and_policy_validation|::shapes_is_normalized_lifetime_partition(@bad_part[..]));
 
-    mutable shapes: [|bsg|::BoundaryShape; 1];
-    shapes[0u64] = |bsg|::BoundaryShape {
+    mutable shapes: [|boundary_shape_graph|::BoundaryShape; 1];
+    shapes[0u64] = |boundary_shape_graph|::BoundaryShape {
         class_tag: 0u8,
         byte_size: 4u32,
         alignment: 4u32,
         elem_or_first_field: 0u64,
         len_or_field_count: 0u64
     };
-    mutable fields: [|bsg|::BoundaryField; 1];
+    mutable fields: [|boundary_shape_graph|::BoundaryField; 1];
     let ok_roots: [u64; 1] = [0u64];
     let bad_roots: [u64; 1] = [9u64];
     mutable colors: [u8; 1];
-    mutable frames: [|bsg|::ShapeFrame; 4];
-    mutable occupied: [|bsg|::ByteRange; 4];
-    require_true(|ep|::shapes_validate_boundary_shape_graph(
+    mutable frames: [|boundary_shape_graph|::ShapeFrame; 4];
+    mutable occupied: [|boundary_shape_graph|::ByteRange; 4];
+    require_true(|shapes_and_policy_validation|::shapes_validate_boundary_shape_graph(
         @shapes[..],
         @fields[0u64..0u64],
         @ok_roots[..],
@@ -218,7 +218,7 @@ public machine test_wired_shapes_and_policy_validation_entrypoints()
         @mutable frames[..],
         @mutable occupied[..]
     ) == 0u8);
-    require_true(|ep|::shapes_validate_boundary_shape_graph(
+    require_true(|shapes_and_policy_validation|::shapes_validate_boundary_shape_graph(
         @shapes[..],
         @fields[0u64..0u64],
         @bad_roots[..],
@@ -229,8 +229,8 @@ public machine test_wired_shapes_and_policy_validation_entrypoints()
 }
 
 machine init_300_shapes_and_299_reverse_fields(
-    shapes: @mutable [|bsg|::BoundaryShape],
-    fields: @mutable [|bsg|::BoundaryField],
+    shapes: @mutable [|boundary_shape_graph|::BoundaryShape],
+    fields: @mutable [|boundary_shape_graph|::BoundaryField],
     index: u64
 )
     requires shapes.length == 300u64
@@ -240,7 +240,7 @@ machine init_300_shapes_and_299_reverse_fields(
 {
     match index >= 299u64 {
         true -> {
-            shapes[299u64] = |bsg|::BoundaryShape {
+            shapes[299u64] = |boundary_shape_graph|::BoundaryShape {
                 class_tag: 4u8,
                 byte_size: 1196u32,
                 alignment: 4u32,
@@ -249,7 +249,7 @@ machine init_300_shapes_and_299_reverse_fields(
             };
         },
         false -> {
-            shapes[index] = |bsg|::BoundaryShape {
+            shapes[index] = |boundary_shape_graph|::BoundaryShape {
                 class_tag: 0u8,
                 byte_size: 4u32,
                 alignment: 4u32,
@@ -257,7 +257,7 @@ machine init_300_shapes_and_299_reverse_fields(
                 len_or_field_count: 0u64
             };
             let rev_slot: u64 = 298u64 - index;
-            fields[index] = |bsg|::BoundaryField { shape_idx: index, byte_offset: (rev_slot * 4u64) as u32 };
+            fields[index] = |boundary_shape_graph|::BoundaryField { shape_idx: index, byte_offset: (rev_slot * 4u64) as u32 };
             init_300_shapes_and_299_reverse_fields(shapes, fields, index + 1u64)
         }
     };
@@ -268,15 +268,15 @@ public machine test_unbounded_boundary_shape_graph_and_heapsort_disjointness()
     crashes? Trap
 {
     // 300 shapes + 299 reverse-ordered record fields (> 256 legacy caps) exercise O(N log N) heapsort.
-    mutable shapes: [|bsg|::BoundaryShape; 300];
-    mutable fields: [|bsg|::BoundaryField; 299];
+    mutable shapes: [|boundary_shape_graph|::BoundaryShape; 300];
+    mutable fields: [|boundary_shape_graph|::BoundaryField; 299];
     init_300_shapes_and_299_reverse_fields(@mutable shapes[..], @mutable fields[..], 0u64);
     let roots: [u64; 1] = [299u64];
     mutable colors: [u8; 300];
-    mutable frames: [|bsg|::ShapeFrame; 300];
-    mutable occupied: [|bsg|::ByteRange; 299];
+    mutable frames: [|boundary_shape_graph|::ShapeFrame; 300];
+    mutable occupied: [|boundary_shape_graph|::ByteRange; 299];
 
-    require_true(|ep|::shapes_validate_boundary_shape_graph(
+    require_true(|shapes_and_policy_validation|::shapes_validate_boundary_shape_graph(
         @shapes[..],
         @fields[..],
         @roots[..],
@@ -288,7 +288,7 @@ public machine test_unbounded_boundary_shape_graph_and_heapsort_disjointness()
     // Negative twin 1: overlapping reverse-ordered fields rejected with status 7 (FieldsOverlap).
     let saved_off: u32 = fields[140u64].byte_offset;
     fields[140u64].byte_offset = 630u32;
-    require_true(|ep|::shapes_validate_boundary_shape_graph(
+    require_true(|shapes_and_policy_validation|::shapes_validate_boundary_shape_graph(
         @shapes[..],
         @fields[..],
         @roots[..],
@@ -299,15 +299,15 @@ public machine test_unbounded_boundary_shape_graph_and_heapsort_disjointness()
     fields[140u64].byte_offset = saved_off;
 
     // Negative twin 2: cycle back to record root 299 rejected with status 3 (Cycle).
-    let saved_shape0: |bsg|::BoundaryShape = shapes[0u64];
-    shapes[0u64] = |bsg|::BoundaryShape {
+    let saved_shape0: |boundary_shape_graph|::BoundaryShape = shapes[0u64];
+    shapes[0u64] = |boundary_shape_graph|::BoundaryShape {
         class_tag: 3u8,
         byte_size: 1196u32,
         alignment: 4u32,
         elem_or_first_field: 299u64,
         len_or_field_count: 1u64
     };
-    require_true(|ep|::shapes_validate_boundary_shape_graph(
+    require_true(|shapes_and_policy_validation|::shapes_validate_boundary_shape_graph(
         @shapes[..],
         @fields[..],
         @roots[..],
@@ -318,8 +318,8 @@ public machine test_unbounded_boundary_shape_graph_and_heapsort_disjointness()
     shapes[0u64] = saved_shape0;
 
     // Negative twin 3: undersized occupied scratch (298 < 299) fails closed with status 1 (CapacityExceeded).
-    mutable short_occupied: [|bsg|::ByteRange; 298];
-    require_true(|ep|::shapes_validate_boundary_shape_graph(
+    mutable short_occupied: [|boundary_shape_graph|::ByteRange; 298];
+    require_true(|shapes_and_policy_validation|::shapes_validate_boundary_shape_graph(
         @shapes[..],
         @fields[..],
         @roots[..],

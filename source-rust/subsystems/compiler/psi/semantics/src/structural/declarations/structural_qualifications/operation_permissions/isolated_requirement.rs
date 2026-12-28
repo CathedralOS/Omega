@@ -400,7 +400,7 @@ pub(super) fn sites(
                         .terminator
                         .storage_uses()
                         .into_iter()
-                        .any(|p| !inputs.separate(p.root, p.path))
+                        .any(|storage_use| !inputs.separate(storage_use.root, storage_use.path))
             };
             exposure.expose_successors(slot, may_expose)?;
         }

@@ -272,11 +272,11 @@ pub fn vectorize_scalar_loops(
     let mut cfg_index: Option<LoopCfgIndex> = None;
     let mut place_index: Option<MemoryPlaceIndex> = None;
     let mut candidates = Vec::new();
-    for block_idx in 0..initial_block_count {
+    for block_index in 0..initial_block_count {
         if let Ok(candidate) = analyze_loop_at_header(
             function,
             structural,
-            block_idx,
+            block_index,
             constraints,
             &mut cfg_index,
             &mut place_index,

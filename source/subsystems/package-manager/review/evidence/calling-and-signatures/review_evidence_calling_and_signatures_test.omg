@@ -23,31 +23,31 @@ public machine test_lifetime_partition_and_unique_key_scan()
     crashes? Trap
 {
     // Valid normalized lifetime partition: [10, 20, 10, 30, 20] -> [0, 1, 0, 2, 1]
-    let args: [u32; 5] = [10u32, 20u32, 10u32, 30u32, 20u32];
+    let arguments: [u32; 5] = [10u32, 20u32, 10u32, 30u32, 20u32];
     let good_part: [u32; 5] = [0u32, 1u32, 0u32, 2u32, 1u32];
-    assert_true(|recas|::matches_normalized_lifetime_partition(@args[..], @good_part[..]));
+    assert_true(|recas|::matches_normalized_lifetime_partition(@arguments[..], @good_part[..]));
 
     // Fresh class reusing an already seen argument fails closed
     let dup_fresh_part: [u32; 5] = [0u32, 1u32, 2u32, 3u32, 1u32];
-    assert_true(!|recas|::matches_normalized_lifetime_partition(@args[..], @dup_fresh_part[..]));
+    assert_true(!|recas|::matches_normalized_lifetime_partition(@arguments[..], @dup_fresh_part[..]));
 
     // Skipping class index fails closed
     let skipped_part: [u32; 5] = [0u32, 2u32, 0u32, 1u32, 2u32];
-    assert_true(!|recas|::matches_normalized_lifetime_partition(@args[..], @skipped_part[..]));
+    assert_true(!|recas|::matches_normalized_lifetime_partition(@arguments[..], @skipped_part[..]));
 
     // Strictly ascending keys report unique + strictly_ascending
     let asc: [u64; 4] = [1u64, 3u64, 7u64, 12u64];
-    let asc_res: |recas|::UniqueKeyScanResult = |recas|::keys_are_unique_u64(@asc[..]);
-    assert_true(asc_res.unique && asc_res.strictly_ascending);
+    let asc_result: |recas|::UniqueKeyScanResult = |recas|::keys_are_unique_u64(@asc[..]);
+    assert_true(asc_result.unique && asc_result.strictly_ascending);
 
     // Unsorted unique keys report unique + !strictly_ascending
     let unsorted: [u64; 4] = [7u64, 1u64, 12u64, 3u64];
-    let unsorted_res: |recas|::UniqueKeyScanResult = |recas|::keys_are_unique_u64(@unsorted[..]);
-    assert_true(unsorted_res.unique && !unsorted_res.strictly_ascending);
+    let unsorted_result: |recas|::UniqueKeyScanResult = |recas|::keys_are_unique_u64(@unsorted[..]);
+    assert_true(unsorted_result.unique && !unsorted_result.strictly_ascending);
 
     // Unsorted duplicate fails closed
-    let dup: [u64; 4] = [7u64, 1u64, 12u64, 1u64];
-    assert_true(!|recas|::keys_are_unique_u64(@dup[..]).unique);
+    let duplicate: [u64; 4] = [7u64, 1u64, 12u64, 1u64];
+    assert_true(!|recas|::keys_are_unique_u64(@duplicate[..]).unique);
 
     // Lifetime telescope overflow fails closed
     let scope_ok: |recas|::LifetimeScopeResult = |recas|::compute_calling_lifetime_scope(2u32, 3u32, 1u32);
@@ -69,7 +69,7 @@ public machine test_calling_telescopes_and_native_parameter_validation()
     ];
     let shape_roots: [u64; 2] = [0u64, 1u64];
     // Formal 0 is dispatch-only; formal 1 + 1 private callback binder form the 2 native parameters
-    let native_params: [|recas|::CallingNativeParameterRow; 2] = [
+    let native_parameters: [|recas|::CallingNativeParameterRow; 2] = [
         |recas|::CallingNativeParameterRow {
             name_id: 200u64,
             name_is_empty: false,
@@ -117,7 +117,7 @@ public machine test_calling_telescopes_and_native_parameter_validation()
         header,
         @formals[..],
         @shape_roots[..],
-        @native_params[..],
+        @native_parameters[..],
         @shapes[..],
         @mutable counts[..]
     ) == |recas|::STATUS_OK);
@@ -144,14 +144,14 @@ public machine test_calling_telescopes_and_native_parameter_validation()
         missing_dispatch,
         @formals[..],
         @shape_roots[..],
-        @native_params[..],
+        @native_parameters[..],
         @shapes[..],
         @mutable counts[..]
     ) == |recas|::STATUS_SEMANTIC_PLACEMENT_MISSING);
 
     // Unknown native parameter origin kind fails closed instead of validating as a private callback
-    let bad_origin_params: [|recas|::CallingNativeParameterRow; 2] = [
-        native_params[0],
+    let bad_origin_parameters: [|recas|::CallingNativeParameterRow; 2] = [
+        native_parameters[0],
         |recas|::CallingNativeParameterRow {
             name_id: 300u64,
             name_is_empty: false,
@@ -169,7 +169,7 @@ public machine test_calling_telescopes_and_native_parameter_validation()
         header,
         @formals[..],
         @shape_roots[..],
-        @bad_origin_params[..],
+        @bad_origin_parameters[..],
         @shapes[..],
         @mutable counts[..]
     ) == |recas|::STATUS_UNKNOWN_ORIGIN_KIND);
@@ -179,7 +179,7 @@ public machine test_calling_telescopes_and_native_parameter_validation()
         header,
         @formals[..],
         @shape_roots[..],
-        @native_params[..],
+        @native_parameters[..],
         @shapes[..],
         @mutable counts[0u64..1u64]
     ) == |recas|::STATUS_PARAMETER_CAPACITY_EXCEEDED);

@@ -1,6 +1,6 @@
 use {native_execution_reach}/reach.omg as er;
 use bound_reach.omg as reach;
-use provider_identity.omg as pi;
+use provider_identity.omg;
 // One source admits the program, component or shared library before reach.
 // Scope rows live in caller storage and counts describe the sorted prefixes.
 
@@ -38,7 +38,7 @@ public data NativeRoot [copy] {
     target_profile: u64;
     entry_machine: u64;
     program_artifact_id: u64;
-    physical_adapter_selection_digest: |pi|::SelectedProviderClosureDigest;
+    physical_adapter_selection_digest: |provider_identity|::SelectedProviderClosureDigest;
     component_provider_psi: u64;
     has_physical_adapter: bool8;
 }
@@ -49,7 +49,7 @@ public data NativeScopeSource [copy] {
     artifact_psi: u64;
     root: NativeRoot;
     cohort_extra_count: u64;
-    adapters: |pi|::SelectedProviderAdapters;
+    adapters: |provider_identity|::SelectedProviderAdapters;
     native_bindings_digest: [u8; 32];
 }
 
@@ -93,7 +93,7 @@ public data NativeExecutionScope [copy] {
     status: u64;
     source: NativeScopeSource;
     reach: |reach|::TargetBoundReach;
-    selected_provider_closure: |pi|::SelectedProviderClosureDigest;
+    selected_provider_closure: |provider_identity|::SelectedProviderClosureDigest;
     direct_only_count: u64;
     asm_return_count: u64;
     asm_hw_count: u64;
@@ -221,25 +221,25 @@ machine sort_asm_ret_heapsort(
 
 machine bsearch_asm_ret(
     array: @[AssemblyCallingPlan],
-    lo: u64,
-    hi: u64,
+    lower_bound: u64,
+    upper_bound: u64,
     mid_id: u64
 ) -> u64
-    requires lo <= hi && hi <= array.length
+    requires lower_bound <= upper_bound && upper_bound <= array.length
     ensures result <= array.length
-    terminates by hi - lo
+    terminates by upper_bound - lower_bound
 {
-    let outcome: u64 = match lo < hi {
+    let outcome: u64 = match lower_bound < upper_bound {
         true -> {
-            let mid: u64 = lo + (hi - lo) / 2;
-            match mid >= lo && mid < hi && hi - (mid + 1) < hi - lo && mid - lo < hi - lo {
+            let midpoint: u64 = lower_bound + (upper_bound - lower_bound) / 2;
+            match midpoint >= lower_bound && midpoint < upper_bound && upper_bound - (midpoint + 1) < upper_bound - lower_bound && midpoint - lower_bound < upper_bound - lower_bound {
                 true ->
-                    match array[mid].machine_id == mid_id {
-                        true -> mid,
+                    match array[midpoint].machine_id == mid_id {
+                        true -> midpoint,
                         _ ->
-                            match array[mid].machine_id < mid_id {
-                                true -> bsearch_asm_ret(array, mid + 1, hi, mid_id),
-                                _ -> bsearch_asm_ret(array, lo, mid, mid_id)
+                            match array[midpoint].machine_id < mid_id {
+                                true -> bsearch_asm_ret(array, midpoint + 1, upper_bound, mid_id),
+                                _ -> bsearch_asm_ret(array, lower_bound, midpoint, mid_id)
                             }
                     },
                 _ -> array.length
@@ -362,25 +362,25 @@ machine sort_asm_hw_heapsort(
 
 machine bsearch_asm_hw(
     array: @[AssemblyHardwareEntryPlan],
-    lo: u64,
-    hi: u64,
+    lower_bound: u64,
+    upper_bound: u64,
     mid_id: u64
 ) -> u64
-    requires lo <= hi && hi <= array.length
+    requires lower_bound <= upper_bound && upper_bound <= array.length
     ensures result <= array.length
-    terminates by hi - lo
+    terminates by upper_bound - lower_bound
 {
-    let outcome: u64 = match lo < hi {
+    let outcome: u64 = match lower_bound < upper_bound {
         true -> {
-            let mid: u64 = lo + (hi - lo) / 2;
-            match mid >= lo && mid < hi && hi - (mid + 1) < hi - lo && mid - lo < hi - lo {
+            let midpoint: u64 = lower_bound + (upper_bound - lower_bound) / 2;
+            match midpoint >= lower_bound && midpoint < upper_bound && upper_bound - (midpoint + 1) < upper_bound - lower_bound && midpoint - lower_bound < upper_bound - lower_bound {
                 true ->
-                    match array[mid].machine_id == mid_id {
-                        true -> mid,
+                    match array[midpoint].machine_id == mid_id {
+                        true -> midpoint,
                         _ ->
-                            match array[mid].machine_id < mid_id {
-                                true -> bsearch_asm_hw(array, mid + 1, hi, mid_id),
-                                _ -> bsearch_asm_hw(array, lo, mid, mid_id)
+                            match array[midpoint].machine_id < mid_id {
+                                true -> bsearch_asm_hw(array, midpoint + 1, upper_bound, mid_id),
+                                _ -> bsearch_asm_hw(array, lower_bound, midpoint, mid_id)
                             }
                     },
                 _ -> array.length
@@ -552,25 +552,25 @@ machine workers_valid_loop(
 
 machine bsearch_worker(
     array: @[PreparedWorkerRow],
-    lo: u64,
-    hi: u64,
+    lower_bound: u64,
+    upper_bound: u64,
     bid: u64
 ) -> u64
-    requires lo <= hi && hi <= array.length
+    requires lower_bound <= upper_bound && upper_bound <= array.length
     ensures result <= array.length
-    terminates by hi - lo
+    terminates by upper_bound - lower_bound
 {
-    let outcome: u64 = match lo < hi {
+    let outcome: u64 = match lower_bound < upper_bound {
         true -> {
-            let mid: u64 = lo + (hi - lo) / 2;
-            match mid >= lo && mid < hi && hi - (mid + 1) < hi - lo && mid - lo < hi - lo {
+            let midpoint: u64 = lower_bound + (upper_bound - lower_bound) / 2;
+            match midpoint >= lower_bound && midpoint < upper_bound && upper_bound - (midpoint + 1) < upper_bound - lower_bound && midpoint - lower_bound < upper_bound - lower_bound {
                 true ->
-                    match array[mid].preparation_boundary == bid {
-                        true -> mid,
+                    match array[midpoint].preparation_boundary == bid {
+                        true -> midpoint,
                         _ ->
-                            match array[mid].preparation_boundary < bid {
-                                true -> bsearch_worker(array, mid + 1, hi, bid),
-                                _ -> bsearch_worker(array, lo, mid, bid)
+                            match array[midpoint].preparation_boundary < bid {
+                                true -> bsearch_worker(array, midpoint + 1, upper_bound, bid),
+                                _ -> bsearch_worker(array, lower_bound, midpoint, bid)
                             }
                     },
                 _ -> array.length
@@ -663,16 +663,16 @@ public machine admit_scope_source(
     auth_artifact_id: u64,
     artifact_psi: u64,
     root: @NativeRoot,
-    selection_digest: |pi|::SelectedProviderClosureDigest,
-    adapters: |pi|::SelectedProviderAdapters,
+    selection_digest: |provider_identity|::SelectedProviderClosureDigest,
+    adapters: |provider_identity|::SelectedProviderAdapters,
     native_bindings_digest: [u8; 32],
     plan_rows: @[u64],
     execution_rows: @[u64]
 ) -> NativeScopeSource {
     let status: u64 = match {
-        !|pi|::same_selection(adapters.selection, selection_digest) -> NES_ERR_ADAPTER_SELECTION_MISMATCH,
+        !|provider_identity|::same_selection(adapters.selection, selection_digest) -> NES_ERR_ADAPTER_SELECTION_MISMATCH,
         root.kind == ROOT_PROGRAM && root.program_artifact_id != auth_artifact_id -> NES_ERR_ARTIFACT_MISMATCH,
-        root.kind == ROOT_PROGRAM && root.has_physical_adapter && !|pi|::same_selection(root.physical_adapter_selection_digest, adapters.selection) ->
+        root.kind == ROOT_PROGRAM && root.has_physical_adapter && !|provider_identity|::same_selection(root.physical_adapter_selection_digest, adapters.selection) ->
             NES_ERR_PHYSICAL_ADAPTER_MISMATCH,
         root.kind == ROOT_PROGRAM && !aligned(plan_rows, execution_rows, 0) -> NES_ERR_PLAN_ALIGNMENT,
         root.kind == ROOT_COMPONENT && root.component_provider_psi != artifact_psi -> NES_ERR_COMPONENT_SUPPLIER_MISMATCH,
@@ -700,9 +700,9 @@ machine find_module_machine(
     count: u64,
     mid: u64,
     found_count: u64,
-    found_idx: u64
+    found_index: u64
 ) -> u64
-    requires index <= count && count <= array.length && found_count <= index && found_idx <= count
+    requires index <= count && count <= array.length && found_count <= index && found_index <= count
     ensures result <= count
     terminates by count - index
 {
@@ -710,11 +710,11 @@ machine find_module_machine(
         true ->
             match array[index].machine_id == mid {
                 true -> find_module_machine(array, index + 1, count, mid, found_count + 1, index),
-                _ -> find_module_machine(array, index + 1, count, mid, found_count, found_idx)
+                _ -> find_module_machine(array, index + 1, count, mid, found_count, found_index)
             },
         _ ->
             match found_count == 1 {
-                true -> found_idx,
+                true -> found_index,
                 _ -> count
             }
     };
@@ -829,37 +829,37 @@ public machine with_cohort_extra_roots(
     machines: @[ModuleMachineSig],
     cohort_extra_out: @mutable [u64]
 ) -> NativeScopeSource {
-    mutable out: NativeScopeSource = $source;
+    mutable output: NativeScopeSource = $source;
     let outcome: NativeScopeSource = match source.status != NES_OK {
-        true -> out,
+        true -> output,
         _ -> {
             let extra_count: u64 = extra_roots.length;
             match extra_count > cohort_extra_out.length {
                 true -> {
-                    out.status = NES_ERR_CAPACITY_EXCEEDED;
-                    out
+                    output.status = NES_ERR_CAPACITY_EXCEEDED;
+                    output
                 },
                 _ ->
                     match extra_count == 0u64 {
-                        true -> out,
+                        true -> output,
                         _ ->
                             match source.artifact_id != auth_artifact_id || source.root.kind != ROOT_PROGRAM {
                                 true -> {
-                                    out.status = NES_ERR_COHORT_REQUIRES_FREE_PROGRAM;
-                                    out
+                                    output.status = NES_ERR_COHORT_REQUIRES_FREE_PROGRAM;
+                                    output
                                 },
                                 _ -> {
                                     let st: u64 = validate_cohort_roots_loop(extra_roots, 0u64, extra_count, machines, machines.length);
                                     match st != NES_OK {
                                         true -> {
-                                            out.status = st;
-                                            out
+                                            output.status = st;
+                                            output
                                         },
                                         _ -> {
-                                            out.status = NES_OK;
-                                            out.cohort_extra_count = extra_count;
+                                            output.status = NES_OK;
+                                            output.cohort_extra_count = extra_count;
                                             copy_u64_prefix(cohort_extra_out, extra_roots, 0u64, extra_count);
-                                            out
+                                            output
                                         }
                                     }
                                 }
@@ -1048,15 +1048,19 @@ public machine require_source_input(
     artifact_id: u64,
     entry_machine: u64,
     target_profile: u64,
-    selection_digest: |pi|::SelectedProviderClosureDigest,
-    retained: @[|pi|::SelectedProviderAdapter],
-    given: @[|pi|::SelectedProviderAdapter]
+    selection_digest: |provider_identity|::SelectedProviderClosureDigest,
+    retained: @[|provider_identity|::SelectedProviderAdapter],
+    given: @[|provider_identity|::SelectedProviderAdapter]
 ) -> u64 {
     let outcome: u64 = match scope.status != NES_OK || scope.source.status != NES_OK {
         true -> NES_ERR_INVALID_SOURCE,
         _ ->
             match artifact_id != scope.source.artifact_id || entry_machine != scope.reach.entry_machine || target_profile != scope.source.root.target_profile
-                    || !|pi|::same_selection(selection_digest, scope.source.adapters.selection) || !|pi|::matches(scope.source.adapters, retained, given) {
+                    || !|provider_identity|::same_selection(selection_digest, scope.source.adapters.selection) || !|provider_identity|::matches(
+                    scope.source.adapters,
+                    retained,
+                    given
+                ) {
                 true -> NES_ERR_SOURCE_INPUT_DRIFT,
                 false -> NES_OK
             }
@@ -1076,7 +1080,7 @@ public machine require_source(
             NES_ERR_SOURCE_CONTEXT_MISMATCH,
         captured.cohort_extra_count != source.cohort_extra_count || captured.adapters.start != source.adapters.start || captured.adapters.count != source.adapters.count ->
             NES_ERR_SOURCE_CONTEXT_MISMATCH,
-        !|pi|::same_selection(captured.adapters.selection, source.adapters.selection) || |pi|::compare(@captured.native_bindings_digest, @source.native_bindings_digest) != 0 ->
+        !|provider_identity|::same_selection(captured.adapters.selection, source.adapters.selection) || |provider_identity|::compare(@captured.native_bindings_digest, @source.native_bindings_digest) != 0 ->
             NES_ERR_SOURCE_CONTEXT_MISMATCH,
         captured.root.kind == ROOT_PROGRAM && !same_program(@captured.root, @source.root) -> NES_ERR_SOURCE_CONTEXT_MISMATCH,
         captured.root.kind == ROOT_COMPONENT && captured.root.component_provider_psi != source.root.component_provider_psi -> NES_ERR_SOURCE_CONTEXT_MISMATCH,
@@ -1090,6 +1094,6 @@ public machine require_source(
         right: @NativeRoot
     ) -> bool8 {
         left.program_artifact_id == right.program_artifact_id && left.has_physical_adapter == right.has_physical_adapter && (!left.has_physical_adapter
-            || |pi|::same_selection(left.physical_adapter_selection_digest, right.physical_adapter_selection_digest))
+            || |provider_identity|::same_selection(left.physical_adapter_selection_digest, right.physical_adapter_selection_digest))
     }
 }

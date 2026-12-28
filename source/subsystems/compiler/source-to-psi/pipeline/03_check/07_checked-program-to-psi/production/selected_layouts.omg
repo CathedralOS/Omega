@@ -141,12 +141,12 @@ machine collect(
         plans.entries[index].application.record_type != ty -> collect(resolved, plans, ty, schema_slot, spec, input, index + 1, first),
         _ -> {
             let plan: |plans|::Plan = plans.entries[index];
-            let app: |plans|::Application = plan.application;
+            let application: |plans|::Application = plan.application;
             let header: u8 = match input.layouts.target_count == first {
                 true -> {
-                    let name: |storage|::Name = |storage|::push_interned(resolved, app.record_name, "", input);
-                    let policy: |storage|::Name = |storage|::push_interned(resolved, app.policy_name, "", input);
-                    let method: |storage|::Name = |storage|::push_interned(resolved, app.plan_name, "", input);
+                    let name: |storage|::Name = |storage|::push_interned(resolved, application.record_name, "", input);
+                    let policy: |storage|::Name = |storage|::push_interned(resolved, application.policy_name, "", input);
+                    let method: |storage|::Name = |storage|::push_interned(resolved, application.plan_name, "", input);
                     input.layouts.records[slot] = |layouts|::Record {
                         record_slot: input.structural_type_count,
                         schema_slot: schema_slot,
@@ -203,7 +203,7 @@ machine append(
     first_target: u64,
     input: @mutable |canon|::CanonicalPublishInput
 ) -> u8 {
-    let at: u64 = input.layouts.target_count;
+    let entry_position: u64 = input.layouts.target_count;
     let fields: u64 = input.layouts.field_count;
     let retired: u64 = input.layouts.retired_count;
     let row: |writer|::RecordRealization = |writer|::RecordRealization {
@@ -225,12 +225,13 @@ machine append(
     let outcome: u8 = match {
         plan.first_field > plans.field_count || plan.field_count > plans.field_count - plan.first_field -> INVALID,
         plan.first_retired > plans.retired_count || plan.retired_count > plans.retired_count - plan.first_retired -> INVALID,
-        at >= input.layouts.targets.length || first_target > at || input.name_len > input.name_pool.length -> INVALID,
-        !insert(@mutable input.layouts.targets[first_target..at + 1], @input.name_pool[..input.name_len], row, at - first_target) -> INVALID,
+        entry_position >= input.layouts.targets.length || first_target > entry_position || input.name_len > input.name_pool.length -> INVALID,
+        !insert(@mutable input.layouts.targets[first_target..entry_position + 1], @input.name_pool[..input.name_len], row, entry_position - first_target) ->
+            INVALID,
         !copy_retired(plans, plan, @mutable input.layouts, 0) -> INVALID,
         _ -> {
             let result: u8 = write_fields(plans, plan, schema_start, input, 0);
-            input.layouts.target_count = at + 1;
+            input.layouts.target_count = entry_position + 1;
             input.layouts.field_count = fields +| plan.field_count;
             input.layouts.retired_count = retired +| plan.retired_count;
             result
@@ -249,12 +250,12 @@ machine copy_retired(
     terminates by plan.retired_count - index
 {
     let source: u64 = plan.first_retired +| index;
-    let dest: u64 = out.retired_count +| index;
+    let destination: u64 = out.retired_count +| index;
     let outcome: bool8 = match {
         index == plan.retired_count -> true,
-        source >= plans.retired.length || dest >= out.retired.length -> false,
+        source >= plans.retired.length || destination >= out.retired.length -> false,
         _ -> {
-            out.retired[dest] = plans.retired[source];
+            out.retired[destination] = plans.retired[source];
             copy_retired(plans, plan, out, index + 1)
         }
     };
@@ -273,21 +274,21 @@ machine write_fields(
 {
     let index: u64 = plan.first_field +| position;
     let schema: u64 = schema_start +| position;
-    let dest: u64 = input.layouts.field_count +| position;
+    let destination: u64 = input.layouts.field_count +| position;
     let record: u64 = input.structural_field_count +| position;
     let outcome: u8 = match {
         position == plan.field_count -> OK,
-        index >= plans.declaration_order.length || schema >= input.structural_fields.length || record >= input.structural_fields.length || dest >= input.layouts.storage.length ->
+        index >= plans.declaration_order.length || schema >= input.structural_fields.length || record >= input.structural_fields.length || destination >= input.layouts.storage.length ->
             INVALID,
         _ -> {
             let ordinal: u64 = plans.declaration_order[index];
             let source: u64 = plan.first_field +| ordinal;
-            let arg: u64 = input.layouts.field_count +| ordinal;
+            let argument_value: u64 = input.layouts.field_count +| ordinal;
             match {
-                ordinal >= plan.field_count || source >= plans.fields.length || arg >= input.layouts.schema_fields.length -> INVALID,
+                ordinal >= plan.field_count || source >= plans.fields.length || argument_value >= input.layouts.schema_fields.length -> INVALID,
                 _ -> {
                     let field: |plans|::Field = plans.fields[source];
-                    input.layouts.schema_fields[arg] = |writer|::SchemaField {
+                    input.layouts.schema_fields[argument_value] = |writer|::SchemaField {
                         record_field: record + 1,
                         schema_field: input.structural_fields[schema].id,
                         key: field.key,
@@ -305,7 +306,7 @@ machine write_fields(
                             INVALID,
                         start >= plans.placements.length || count > plans.placements.length - start -> INVALID,
                         _ -> {
-                            let status: u8 = write_storage(@plans.placements[start..start + count], record + 1, dest, @mutable input.layouts);
+                            let status: u8 = write_storage(@plans.placements[start..start + count], record + 1, destination, @mutable input.layouts);
                             match status == OK {
                                 true -> write_fields(plans, plan, schema_start, input, position + 1),
                                 false -> status

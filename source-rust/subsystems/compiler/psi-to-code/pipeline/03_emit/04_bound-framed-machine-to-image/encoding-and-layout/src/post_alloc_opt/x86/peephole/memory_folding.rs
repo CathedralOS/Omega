@@ -26,11 +26,11 @@ pub(super) fn try_fold_mov_and_alu_to_lea(
     if destination == 0
         && let [0x48, opcode @ (0x05 | 0x2d), b0, b1, b2, b3] = *bytes
     {
-        let imm = i32::from_le_bytes([b0, b1, b2, b3]);
+        let immediate = i32::from_le_bytes([b0, b1, b2, b3]);
         let disp = if opcode == 0x05 {
-            imm
+            immediate
         } else {
-            imm.checked_neg()?
+            immediate.checked_neg()?
         };
         return Some(encode_lea_base_disp(destination, source, disp));
     }
@@ -49,20 +49,20 @@ pub(super) fn try_fold_mov_and_alu_to_lea(
     if (modrm >> 6) != 3 {
         return None;
     }
-    let reg_field = (modrm >> 3) & 7;
-    let reg = reg_field | (rex_r << 3);
+    let register_field = (modrm >> 3) & 7;
+    let register = register_field | (rex_r << 3);
     let rm = (modrm & 7) | (rex_b << 3);
 
     match opcode {
         // `shl $1, %dst` (`REX.W 0xd1 /4`)
-        0xd1 if bytes.len() == 3 && rex_r == 0 && reg_field == 4 && rm == destination => {
+        0xd1 if bytes.len() == 3 && rex_r == 0 && register_field == 4 && rm == destination => {
             if source == 4 {
                 return None;
             }
             Some(encode_lea_base_index1(destination, source, source))
         }
         // `shl $1/$2/$3, %dst` (`REX.W 0xc1 /4 ib`)
-        0xc1 if bytes.len() == 4 && rex_r == 0 && reg_field == 4 && rm == destination => {
+        0xc1 if bytes.len() == 4 && rex_r == 0 && register_field == 4 && rm == destination => {
             if source == 4 {
                 return None;
             }
@@ -76,31 +76,35 @@ pub(super) fn try_fold_mov_and_alu_to_lea(
         0x83 if bytes.len() == 4
             && rex_r == 0
             && rm == destination
-            && matches!(reg_field, 0 | 5) =>
+            && matches!(register_field, 0 | 5) =>
         {
-            let imm = i32::from(bytes[3] as i8);
-            let disp = if reg_field == 0 { imm } else { -imm };
+            let immediate = i32::from(bytes[3] as i8);
+            let disp = if register_field == 0 {
+                immediate
+            } else {
+                -immediate
+            };
             Some(encode_lea_base_disp(destination, source, disp))
         }
         // `add $imm32, %dst` (`0x81 /0`) / `sub $imm32, %dst` (`0x81 /5`)
         0x81 if bytes.len() == 7
             && rex_r == 0
             && rm == destination
-            && matches!(reg_field, 0 | 5) =>
+            && matches!(register_field, 0 | 5) =>
         {
-            let imm = i32::from_le_bytes([bytes[3], bytes[4], bytes[5], bytes[6]]);
-            let disp = if reg_field == 0 {
-                imm
+            let immediate = i32::from_le_bytes([bytes[3], bytes[4], bytes[5], bytes[6]]);
+            let disp = if register_field == 0 {
+                immediate
             } else {
-                imm.checked_neg()?
+                immediate.checked_neg()?
             };
             Some(encode_lea_base_disp(destination, source, disp))
         }
         // `add %rC, %dst` (`0x01 /r` writes `rm`, `0x03 /r` writes `reg`)
         0x01 | 0x03 if bytes.len() == 3 => {
             let other = if opcode == 0x01 && rm == destination {
-                reg
-            } else if opcode == 0x03 && reg == destination {
+                register
+            } else if opcode == 0x03 && register == destination {
                 rm
             } else {
                 return None;
@@ -443,26 +447,26 @@ pub(super) fn try_fold_mov_r64_into_next(
     if (modrm >> 6) != 3 || rex_x != 0 {
         return None;
     }
-    let reg = ((modrm >> 3) & 7) | (rex_r << 3);
+    let register = ((modrm >> 3) & 7) | (rex_r << 3);
     let rm = (modrm & 7) | (rex_b << 3);
 
     // 3. `cmp`/`test` reg-reg (`0x39`/`0x3b`/`0x85`): substitute `dst -> src` in either/both operands.
     if matches!(opcode, 0x39 | 0x3b | 0x85)
         && bytes.len() == 3
-        && (reg == destination_register || rm == destination_register)
+        && (register == destination_register || rm == destination_register)
     {
-        let new_reg = if reg == destination_register {
+        let new_register = if register == destination_register {
             source_register
         } else {
-            reg
+            register
         };
         let new_rm = if rm == destination_register {
             source_register
         } else {
             rm
         };
-        let new_rex = 0x48 | (((new_reg >> 3) & 1) << 2) | ((new_rm >> 3) & 1);
-        let new_modrm = 0xc0 | ((new_reg & 7) << 3) | (new_rm & 7);
+        let new_rex = 0x48 | (((new_register >> 3) & 1) << 2) | ((new_rm >> 3) & 1);
+        let new_modrm = 0xc0 | ((new_register & 7) << 3) | (new_rm & 7);
         return Some((
             EncodedInsn16::from_slice(&[new_rex, opcode, new_modrm]),
             false,
@@ -486,7 +490,7 @@ pub(super) fn try_fold_mov_r64_into_next(
         match opcode {
             // `op r/m64, r64`: writes `rm`, reads `reg` and `rm`.
             0x01 | 0x09 | 0x21 | 0x29 | 0x31
-                if reg == destination_register && rm != destination_register =>
+                if register == destination_register && rm != destination_register =>
             {
                 let new_rex = 0x48 | (((source_register >> 3) & 1) << 2) | ((rm >> 3) & 1);
                 let new_modrm = 0xc0 | ((source_register & 7) << 3) | (rm & 7);
@@ -497,10 +501,10 @@ pub(super) fn try_fold_mov_r64_into_next(
             }
             // `op r64, r/m64`: writes `reg`, reads `reg` and `rm`.
             0x03 | 0x0b | 0x23 | 0x2b | 0x33
-                if rm == destination_register && reg != destination_register =>
+                if rm == destination_register && register != destination_register =>
             {
-                let new_rex = 0x48 | (((reg >> 3) & 1) << 2) | ((source_register >> 3) & 1);
-                let new_modrm = 0xc0 | ((reg & 7) << 3) | (source_register & 7);
+                let new_rex = 0x48 | (((register >> 3) & 1) << 2) | ((source_register >> 3) & 1);
+                let new_modrm = 0xc0 | ((register & 7) << 3) | (source_register & 7);
                 return Some((
                     EncodedInsn16::from_slice(&[new_rex, opcode, new_modrm]),
                     false,
@@ -565,12 +569,12 @@ pub(super) fn try_fold_mov_r64_into_scalar_mem_op(
         }
         _ => return None,
     };
-    let modrm_idx = index + op_len;
-    let (reg_low, cur_addr, end) = MemAddr::parse(bytes, modrm_idx, rex_x, rex_b)?;
+    let modrm_index = index + op_len;
+    let (reg_low, cur_addr, end) = MemAddr::parse(bytes, modrm_index, rex_x, rex_b)?;
     if end != bytes.len() {
         return None;
     }
-    let reg_full = reg_low | (rex_r << 3);
+    let register_full = reg_low | (rex_r << 3);
 
     // For 8-bit ops without REX, `reg_low >= 4` refers to `ah`/`ch`/`dh`/`bh` which
     // would change meaning if we added a REX prefix.
@@ -578,29 +582,30 @@ pub(super) fn try_fold_mov_r64_into_scalar_mem_op(
         return None;
     }
 
-    let addr_replaced = cur_addr.replace_gpr(destination_register, source_register);
-    let store_val_replaced = is_mov64_store && reg_full == destination_register;
-    if addr_replaced.is_none() && !store_val_replaced {
+    let address_replaced = cur_addr.replace_gpr(destination_register, source_register);
+    let store_val_replaced = is_mov64_store && register_full == destination_register;
+    if address_replaced.is_none() && !store_val_replaced {
         return None;
     }
     // If `reg_full == dst` is read (or partially written, preserving upper bits of `dst`)
     // and we did not also replace it with `src`, we cannot delete `mov %src, %dst`.
-    if reg_full == destination_register && !store_val_replaced && (!is_load_or_lea || has_66) {
+    if register_full == destination_register && !store_val_replaced && (!is_load_or_lea || has_66) {
         return None;
     }
-    let new_addr = addr_replaced.unwrap_or(cur_addr);
-    let new_reg = if store_val_replaced {
+    let new_address = address_replaced.unwrap_or(cur_addr);
+    let new_register = if store_val_replaced {
         source_register
     } else {
-        reg_full
+        register_full
     };
 
     // A full 32-bit or 64-bit load/lea whose destination register IS `dst` overwrites
     // all 64 bits of `dst`, so `dst` does not need to be dead afterward.
-    let overwrites_dst = is_load_or_lea && !has_66 && new_reg == destination_register;
+    let overwrites_dst = is_load_or_lea && !has_66 && new_register == destination_register;
 
-    let new_rex_r = (new_reg >> 3) & 1;
-    let new_rex = 0x40 | (rex_w << 3) | (new_rex_r << 2) | (new_addr.rex_x << 1) | new_addr.rex_b;
+    let new_rex_r = (new_register >> 3) & 1;
+    let new_rex =
+        0x40 | (rex_w << 3) | (new_rex_r << 2) | (new_address.rex_x << 1) | new_address.rex_b;
     let mut out = EncodedInsn16::empty();
     if has_66 {
         out.push(0x66);
@@ -608,8 +613,8 @@ pub(super) fn try_fold_mov_r64_into_scalar_mem_op(
     if new_rex != 0x40 || (is_8bit_reg && had_rex) {
         out.push(new_rex);
     }
-    out.extend_from_slice(&bytes[op_start..modrm_idx]);
-    new_addr.emit(new_reg & 7, &mut out);
+    out.extend_from_slice(&bytes[op_start..modrm_index]);
+    new_address.emit(new_register & 7, &mut out);
     Some((out, overwrites_dst))
 }
 
@@ -932,8 +937,8 @@ pub(super) fn fold_address(
 pub(super) fn try_fold_lea_into_mem_op(
     region: &[FunctionFragmentInstructionSpan],
     target_index: usize,
-    temp_reg: u8,
-    addr: MemAddr,
+    temporary_register: u8,
+    address: MemAddr,
     live_gpr_at_end: u16,
     live_after: &[u32],
 ) -> Option<EncodedInsn16> {
@@ -945,8 +950,8 @@ pub(super) fn try_fold_lea_into_mem_op(
         return try_fold_lea_into_vex_mem_op(
             region,
             target_index,
-            temp_reg,
-            addr,
+            temporary_register,
+            address,
             live_gpr_at_end,
             live_after,
         );
@@ -954,8 +959,8 @@ pub(super) fn try_fold_lea_into_mem_op(
     try_fold_lea_into_scalar_mem_op(
         region,
         target_index,
-        temp_reg,
-        addr,
+        temporary_register,
+        address,
         live_gpr_at_end,
         live_after,
     )
@@ -964,7 +969,7 @@ pub(super) fn try_fold_lea_into_mem_op(
 pub(super) fn try_fold_lea_into_vex_mem_op(
     region: &[FunctionFragmentInstructionSpan],
     target_index: usize,
-    temp_reg: u8,
+    temporary_register: u8,
     addr: MemAddr,
     live_gpr_at_end: u16,
     live_after: &[u32],
@@ -976,11 +981,17 @@ pub(super) fn try_fold_lea_into_vex_mem_op(
     if end + usize::from(expected_imm) != bytes.len() {
         return None;
     }
-    if cur_addr.zero_disp_base_only() != Some(temp_reg) {
+    if cur_addr.zero_disp_base_only() != Some(temporary_register) {
         return None;
     }
     // VEX/EVEX SIMD memory ops never overwrite GPR `tmp`; require `tmp` dead afterward.
-    if !gpr_dead_after_or_scan(region, target_index, temp_reg, live_gpr_at_end, live_after) {
+    if !gpr_dead_after_or_scan(
+        region,
+        target_index,
+        temporary_register,
+        live_gpr_at_end,
+        live_after,
+    ) {
         return None;
     }
     // LEA disp8 is in bytes. EVEX disp8 counts full vectors. Leave
@@ -1008,7 +1019,7 @@ pub(super) fn try_fold_lea_into_vex_mem_op(
 pub(super) fn try_fold_lea_into_scalar_mem_op(
     region: &[FunctionFragmentInstructionSpan],
     target_index: usize,
-    temp_reg: u8,
+    temporary_register: u8,
     addr: MemAddr,
     live_gpr_at_end: u16,
     live_after: &[u32],
@@ -1077,12 +1088,12 @@ pub(super) fn try_fold_lea_into_scalar_mem_op(
         return None;
     }
     let mut addr = addr;
-    if cur_addr.zero_disp_base_only() != Some(temp_reg) {
+    if cur_addr.zero_disp_base_only() != Some(temporary_register) {
         let (4, start) = addr.base_and_offset()? else {
             return None;
         };
         let (base, displacement) = cur_addr.base_and_offset()?;
-        if base != temp_reg {
+        if base != temporary_register {
             return None;
         }
         let offset = i32::try_from(start + displacement).ok()?;
@@ -1095,19 +1106,25 @@ pub(super) fn try_fold_lea_into_scalar_mem_op(
         };
         addr.disp = offset.to_le_bytes();
     }
-    let reg = reg_low | (rex_r << 3);
+    let register = reg_low | (rex_r << 3);
     // Avoid changing high-byte AH/CH/DH/BH semantics if a REX prefix is newly added.
-    if is_byte_reg && rex == 0 && reg >= 4 {
+    if is_byte_reg && rex == 0 && register >= 4 {
         return None;
     }
     // If `mem_op` also reads `reg` (e.g. store `mov %tmp, (%tmp)` or `add (%tmp), %tmp`),
     // `lea` was needed for `reg` as well and cannot be folded away.
-    if reads_reg && reg == temp_reg {
+    if reads_reg && register == temporary_register {
         return None;
     }
-    let tmp_killed_by_self = overwrites_full_reg && reg == temp_reg;
+    let tmp_killed_by_self = overwrites_full_reg && register == temporary_register;
     if !tmp_killed_by_self
-        && !gpr_dead_after_or_scan(region, target_index, temp_reg, live_gpr_at_end, live_after)
+        && !gpr_dead_after_or_scan(
+            region,
+            target_index,
+            temporary_register,
+            live_gpr_at_end,
+            live_after,
+        )
     {
         return None;
     }
@@ -1213,22 +1230,22 @@ pub(super) fn try_fold_vex_load_into_alu(
     if (modrm >> 6) != 3 {
         return None;
     }
-    let reg_low = (modrm >> 3) & 7;
-    let destination = reg_low | (vex.r << 3);
+    let register_low = (modrm >> 3) & 7;
+    let destination = register_low | (vex.r << 3);
     // FMA reads the old destination in addition to both explicit sources.
     if vex.packed_fma() && destination == load.dst {
         return None;
     }
     let rm_reg = vex.rm_register(modrm);
-    let vvvv_reg = vex.vvvv;
+    let vvvv_register = vex.vvvv;
 
     // Cannot fold if both source operands are `load.dst`.
-    if rm_reg == load.dst && vvvv_reg == load.dst {
+    if rm_reg == load.dst && vvvv_register == load.dst {
         return None;
     }
     let new_vvvv = if rm_reg == load.dst {
-        vvvv_reg
-    } else if is_commutative && vvvv_reg == load.dst {
+        vvvv_register
+    } else if is_commutative && vvvv_register == load.dst {
         rm_reg
     } else {
         return None;
@@ -1243,7 +1260,7 @@ pub(super) fn try_fold_vex_load_into_alu(
     vex.b = load.addr.rex_b;
     let mut out = EncodedInsn16::empty();
     vex.emit(&mut out);
-    load.addr.emit(reg_low, &mut out);
+    load.addr.emit(register_low, &mut out);
     Some(out)
 }
 
@@ -1351,7 +1368,7 @@ pub(super) fn try_fold_mov_into_alu_or_cmp(
     }
     let rex_r = (rex >> 2) & 1;
     let rex_b = rex & 1;
-    let reg = ((modrm >> 3) & 7) | (rex_r << 3);
+    let register = ((modrm >> 3) & 7) | (rex_r << 3);
     let rm = if accumulator.is_some() {
         0
     } else {
@@ -1370,8 +1387,8 @@ pub(super) fn try_fold_mov_into_alu_or_cmp(
     // CMP /7 and TEST /0 read the loaded value and write only flags. Their
     // ModRM.reg is an opcode extension, never a destination register.
     let comparison = match opcode {
-        0x81 | 0x83 if (reg & 7) == 7 => Some((opcode, 7, &bytes[immediate_start..])),
-        0xf7 if (reg & 7) == 0 => Some((opcode, 0, &bytes[immediate_start..])),
+        0x81 | 0x83 if (register & 7) == 7 => Some((opcode, 7, &bytes[immediate_start..])),
+        0xf7 if (register & 7) == 0 => Some((opcode, 0, &bytes[immediate_start..])),
         _ => None,
     };
     if let Some((opcode, extension, immediate)) = comparison {
@@ -1394,8 +1411,8 @@ pub(super) fn try_fold_mov_into_alu_or_cmp(
 
     // Determine (lhs/dst, rhs/src) in `lhs OP rhs`.
     let (lhs, mut rhs) = match opcode {
-        0x01 | 0x09 | 0x21 | 0x29 | 0x31 | 0x39 | 0x85 | 0x89 => (rm, reg),
-        0x03 | 0x0b | 0x23 | 0x2b | 0x33 | 0x3b | 0x0f | 0x69 | 0x6b | 0x8b => (reg, rm),
+        0x01 | 0x09 | 0x21 | 0x29 | 0x31 | 0x39 | 0x85 | 0x89 => (rm, register),
+        0x03 | 0x0b | 0x23 | 0x2b | 0x33 | 0x3b | 0x0f | 0x69 | 0x6b | 0x8b => (register, rm),
         _ => return None,
     };
 
@@ -1418,7 +1435,7 @@ pub(super) fn try_fold_mov_into_alu_or_cmp(
         }
     }
 
-    let (new_op, new_reg) = match opcode {
+    let (new_op, new_register) = match opcode {
         0x89 | 0x8b if rhs == load.dst && lhs != 4 => (0x8b, lhs),
         // TEST has only r/m, reg. Either order computes the same flags.
         0x85 if rhs == load.dst && lhs != rhs => (opcode, lhs),
@@ -1452,7 +1469,7 @@ pub(super) fn try_fold_mov_into_alu_or_cmp(
         _ => return None,
     };
 
-    let replaces_load = (immediate_len != 0 || new_op == 0x8b) && new_reg == load.dst;
+    let replaces_load = (immediate_len != 0 || new_op == 0x8b) && new_register == load.dst;
     if !replaces_load
         && !gpr_dead_after_or_scan(region, target_index, load.dst, live_gpr_at_end, live_after)
     {
@@ -1460,7 +1477,7 @@ pub(super) fn try_fold_mov_into_alu_or_cmp(
     }
 
     let new_rex_w = u8::from(load.is_64);
-    let new_rex_r = (new_reg >> 3) & 1;
+    let new_rex_r = (new_register >> 3) & 1;
     let new_rex =
         0x40 | (new_rex_w << 3) | (new_rex_r << 2) | (load.addr.rex_x << 1) | load.addr.rex_b;
     if new_rex != 0x40 {
@@ -1470,7 +1487,7 @@ pub(super) fn try_fold_mov_into_alu_or_cmp(
     if new_op == 0x0f {
         out.push(0xaf);
     }
-    load.addr.emit(new_reg & 7, &mut out);
+    load.addr.emit(new_register & 7, &mut out);
     out.extend_from_slice(&bytes[index + 1..]);
     Some(out)
 }

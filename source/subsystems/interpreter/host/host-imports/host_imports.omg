@@ -10,48 +10,48 @@
 //   original_home_table.omg and completed_shape_table.omg share entry_index.omg.
 // - `wasm/`: WASI preview1/preview2, clocks, topology, and Wasm intrinsics.
 
-use host_imports_dispatch.omg as hid;
-use hosted_entry_and_execution.omg as hee;
-use io/descriptor_io_and_process.omg as dip;
+use host_imports_dispatch.omg;
+use hosted_entry_and_execution.omg;
+use io/descriptor_io_and_process.omg;
 use io/macos_gui.omg as mgui;
-use io/numerics_and_io.omg as nio;
-use io/program_launch_policy.omg as plp;
+use io/numerics_and_io.omg;
+use io/program_launch_policy.omg;
 use io/scalar_record_and_network_address.omg as srna;
-use io/windows_filesystem_handles.omg as wfh;
-use io/windows_network_and_gui.omg as wng;
-use native_provider/linux_static_args_and_owned_provider.omg as lsa;
-use native_provider/native_provider_codecs.omg as npc;
+use io/windows_filesystem_handles.omg;
+use io/windows_network_and_gui.omg;
+use native_provider/linux_static_args_and_owned_provider.omg;
+use native_provider/native_provider_codecs.omg;
 use native_provider/native_provider_original_homes.omg as npoh;
 use native_provider/original_home_table.omg as home_table;
 use native_provider/entry_index.omg;
 use native_provider/completed_shape_table.omg as shape_table;
-use native_provider/native_provider_reference_outputs.omg as npro;
-use native_provider/native_provider_shapes.omg as nps;
+use native_provider/native_provider_reference_outputs.omg;
+use native_provider/native_provider_shapes.omg;
 use serial_synchronization.omg as ssyn;
-use wasm/clock_and_wasm_host.omg as cwh;
-use wasm/topology_and_wasm_intrinsics.omg as twi;
-use wasm/wasi_filesystem_and_preview1.omg as wfp;
-use wasm/wasi_preview2_codecs.omg as wp2;
+use wasm/clock_and_wasm_host.omg;
+use wasm/topology_and_wasm_intrinsics.omg;
+use wasm/wasi_filesystem_and_preview1.omg;
+use wasm/wasi_preview2_codecs.omg;
 
 public machine hi_lookup_sorted_structural_type(
     sorted_ids: @[u64],
     target_id: u64
-) -> |hid|::StructuralTypeLookupResult {
-    |hid|::lookup_sorted_structural_type(sorted_ids, target_id)
+) -> |host_imports_dispatch|::StructuralTypeLookupResult {
+    |host_imports_dispatch|::lookup_sorted_structural_type(sorted_ids, target_id)
 }
 
 public machine hi_admit_hosted_entry_schema(
     entry_schema: u8,
     recipe_count: u64
 ) -> u8 {
-    |hee|::admit_hosted_entry_schema(entry_schema, recipe_count)
+    |hosted_entry_and_execution|::admit_hosted_entry_schema(entry_schema, recipe_count)
 }
 
 public machine hi_validate_descriptor_transfer_count(
     abi: u8,
     byte_count: u64
 ) -> bool8 {
-    |dip|::validate_descriptor_transfer_count(abi, byte_count)
+    |descriptor_io_and_process|::validate_descriptor_transfer_count(abi, byte_count)
 }
 
 public machine hi_compute_windows_copy_slice(
@@ -60,18 +60,18 @@ public machine hi_compute_windows_copy_slice(
     unit_bytes: u64,
     line_byte_length: u64,
     max_units: i64
-) -> |dip|::WindowsCopySliceResult {
-    |dip|::compute_windows_copy_slice(source_address, base_address, unit_bytes, line_byte_length, max_units)
+) -> |descriptor_io_and_process|::WindowsCopySliceResult {
+    |descriptor_io_and_process|::compute_windows_copy_slice(source_address, base_address, unit_bytes, line_byte_length, max_units)
 }
 
 public machine hi_linux_cmdline_read_slice(
-    slots: @mutable [|dip|::ModeledCmdlineSlot],
+    slots: @mutable [|descriptor_io_and_process|::ModeledCmdlineSlot],
     slot_count: u64,
     file_descriptor: i64,
     payload_length: u64,
     requested_bytes: u64
-) -> |dip|::CmdlineReadResult {
-    |dip|::linux_cmdline_read_slice(slots, slot_count, file_descriptor, payload_length, requested_bytes)
+) -> |descriptor_io_and_process|::CmdlineReadResult {
+    |descriptor_io_and_process|::linux_cmdline_read_slice(slots, slot_count, file_descriptor, payload_length, requested_bytes)
 }
 
 public machine hi_macos_bytes_equal(
@@ -82,16 +82,16 @@ public machine hi_macos_bytes_equal(
 }
 
 public machine hi_closed_scalar_storage_extent(
-    descriptor: |nio|::ScalarDescriptor
-) -> |nio|::ScalarExtentResult {
-    |nio|::closed_scalar_storage_extent(descriptor)
+    descriptor: |numerics_and_io|::ScalarDescriptor
+) -> |numerics_and_io|::ScalarExtentResult {
+    |numerics_and_io|::closed_scalar_storage_extent(descriptor)
 }
 
 public machine hi_validate_logical_program_path(
     path: @[u8],
     reject_colon: bool8
 ) -> bool8 {
-    |plp|::validate_logical_program_path(path, reject_colon)
+    |program_launch_policy|::validate_logical_program_path(path, reject_colon)
 }
 
 public machine hi_classify_c_word_scalar(
@@ -104,36 +104,38 @@ public machine hi_classify_c_word_scalar(
 }
 
 public machine hi_translate_windows_guest_handle(
-    slots: @[|wfh|::WindowsHandleSlot],
+    slots: @[|windows_filesystem_handles|::WindowsHandleSlot],
     active_length: u64,
     guest_handle: i64
-) -> |wfh|::WindowsHandleTranslateResult
-    requires active_length <= slots.length {
-    |wfh|::translate_windows_guest_handle(slots, active_length, guest_handle)
+) -> |windows_filesystem_handles|::WindowsHandleTranslateResult
+    requires active_length <= slots.length
+{
+    |windows_filesystem_handles|::translate_windows_guest_handle(slots, active_length, guest_handle)
 }
 
 public machine hi_windows_bytes_equal(
     left: @[u8],
     right: @[u8]
 ) -> bool8 {
-    |wng|::bytes_equal(left, right)
+    |windows_network_and_gui|::bytes_equal(left, right)
 }
 
 public machine hi_encode_static_elf_stack_header(
     initial_rsp: u64,
     argument_lengths: @[u64],
     out_header_bytes: @mutable [u8]
-) -> |lsa|::StaticStackHeaderResult {
-    |lsa|::encode_static_elf_stack_header(initial_rsp, argument_lengths, out_header_bytes)
+) -> |linux_static_args_and_owned_provider|::StaticStackHeaderResult {
+    |linux_static_args_and_owned_provider|::encode_static_elf_stack_header(initial_rsp, argument_lengths, out_header_bytes)
 }
 
 public machine hi_verify_sorted_storage_intervals_disjoint(
-    sorted_intervals: @[|npc|::StorageByteInterval],
+    sorted_intervals: @[|native_provider_codecs|::StorageByteInterval],
     interval_count: u64,
     layout_byte_size: u64
 ) -> u8
-    requires interval_count <= sorted_intervals.length {
-    |npc|::verify_sorted_storage_intervals_disjoint(sorted_intervals, interval_count, layout_byte_size)
+    requires interval_count <= sorted_intervals.length
+{
+    |native_provider_codecs|::verify_sorted_storage_intervals_disjoint(sorted_intervals, interval_count, layout_byte_size)
 }
 
 public machine hi_classify_host_address_argument(
@@ -148,15 +150,15 @@ public machine hi_access_admits_referent(
     required_access: u8,
     captured_access: u8
 ) -> bool8 {
-    |npro|::access_admits_referent(required_access, captured_access)
+    |native_provider_reference_outputs|::access_admits_referent(required_access, captured_access)
 }
 
 public machine hi_verify_public_record_child_intervals(
-    intervals: @[|nps|::PublicChildInterval],
+    intervals: @[|native_provider_shapes|::PublicChildInterval],
     interval_count: u64,
     record_byte_size: u64
 ) -> u8 {
-    |nps|::verify_public_record_child_intervals(intervals, interval_count, record_byte_size)
+    |native_provider_shapes|::verify_public_record_child_intervals(intervals, interval_count, record_byte_size)
 }
 
 public machine hi_serial_resolution_valid(
@@ -171,37 +173,39 @@ public machine hi_decode_nanosleep_timespec(
     namespace: u8,
     seconds: i64,
     nanoseconds: i64
-) -> |cwh|::TimespecDurationResult {
-    |cwh|::decode_nanosleep_timespec(namespace, seconds, nanoseconds)
+) -> |clock_and_wasm_host|::TimespecDurationResult {
+    |clock_and_wasm_host|::decode_nanosleep_timespec(namespace, seconds, nanoseconds)
 }
 
 public machine hi_evaluate_darwin_sysconf(
     sysconf_name: i64,
     logical_cpu_count: i64
 ) -> i64
-    requires logical_cpu_count >= 1i64 {
-    |twi|::evaluate_darwin_sysconf(sysconf_name, logical_cpu_count)
+    requires logical_cpu_count >= 1i64
+{
+    |topology_and_wasm_intrinsics|::evaluate_darwin_sysconf(sysconf_name, logical_cpu_count)
 }
 
 public machine hi_translate_linux_stat_to_wasi(
     linux_stat_bytes: @[u8]
-) -> |wfp|::WasiFilestat
-    requires linux_stat_bytes.length >= 120u64 {
-    |wfp|::translate_linux_stat_to_wasi(linux_stat_bytes)
+) -> |wasi_filesystem_and_preview1|::WasiFilestat
+    requires linux_stat_bytes.length >= 120u64
+{
+    |wasi_filesystem_and_preview1|::translate_linux_stat_to_wasi(linux_stat_bytes)
 }
 
 public machine hi_normalize_wasi_rel_path(
     raw: @[u8],
-    segments: @mutable [|wfp|::PathSegmentSpan],
+    segments: @mutable [|wasi_filesystem_and_preview1|::PathSegmentSpan],
     out_buf: @mutable [u8]
-) -> |wfp|::WasiPathNormalizeResult {
-    |wfp|::normalize_wasi_rel_path(raw, segments, out_buf)
+) -> |wasi_filesystem_and_preview1|::WasiPathNormalizeResult {
+    |wasi_filesystem_and_preview1|::normalize_wasi_rel_path(raw, segments, out_buf)
 }
 
 public machine hi_translate_wasi_errno_to_preview2(
     wasi_errno: i32
 ) -> u32 {
-    |wp2|::translate_wasi_errno_to_preview2(wasi_errno)
+    |wasi_preview2_codecs|::translate_wasi_errno_to_preview2(wasi_errno)
 }
 
 public machine hi_original_home_table_get_slice(

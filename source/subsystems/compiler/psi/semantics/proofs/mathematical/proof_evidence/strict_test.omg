@@ -3,7 +3,7 @@ use proof_evidence/abstraction.omg;
 use proof_evidence/postorder.omg;
 use proof_evidence/strict.omg;
 use typing/strict_and_conversion.omg as strict_conv;
-use {psi_mathematical_term_arena}/reduction/terms_and_whnf.omg as tw;
+use {psi_mathematical_term_arena}/reduction/terms_and_whnf.omg as term_reduction;
 
 public trait StrictProofEvidenceTests {
     machine run()
@@ -28,12 +28,12 @@ public machine test_strict_and_abstract_positive_and_negative()
     crashes? Trap
 {
     // Shared closed terms: 0 = Two, 1 = Constant(0), 2 = Pi(Two, Two), 3 = Variable(0).
-    mutable nodes: [|tw|::TermNode; 64];
-    nodes[0] = |tw|::TermNode { tag: |tw|::TERM_TWO, .. };
-    nodes[1] = |tw|::TermNode { tag: |tw|::TERM_CONSTANT, payload: 0u32, .. };
-    nodes[2] = |tw|::TermNode { tag: |tw|::TERM_PI, c0: 0u32, c1: 0u32, .. };
-    nodes[3] = |tw|::TermNode { tag: |tw|::TERM_VARIABLE, payload: 0u32, .. };
-    let declarations: [|tw|::Declaration; 1] = [|tw|::Declaration { ty: 0u32, kind: |tw|::DeclarationKind::Ordinary,.. }];
+    mutable nodes: [|term_reduction|::TermNode; 64];
+    nodes[0] = |term_reduction|::TermNode { tag: |term_reduction|::TERM_TWO, .. };
+    nodes[1] = |term_reduction|::TermNode { tag: |term_reduction|::TERM_CONSTANT, payload: 0u32, .. };
+    nodes[2] = |term_reduction|::TermNode { tag: |term_reduction|::TERM_PI, c0: 0u32, c1: 0u32, .. };
+    nodes[3] = |term_reduction|::TermNode { tag: |term_reduction|::TERM_VARIABLE, payload: 0u32, .. };
+    let declarations: [|term_reduction|::Declaration; 1] = [|term_reduction|::Declaration { ty: 0u32, kind: |term_reduction|::DeclarationKind::Ordinary,.. }];
     let context: [u32; 1] = [0u32];
     let hypotheses: [u32; 1] = [2u32];
     let selected: [u32; 1] = [0u32];
@@ -59,7 +59,7 @@ public machine test_strict_and_abstract_positive_and_negative()
         @hypotheses[..],
         @selected[..],
         @mutable out_context[..],
-        |tw|::Budget { remaining_steps: 256u32 },
+        |term_reduction|::Budget { remaining_steps: 256u32 },
         @mutable visits[..],
         @mutable bindings[..],
         @mutable dependencies[..],
@@ -74,13 +74,13 @@ public machine test_strict_and_abstract_positive_and_negative()
     let lifted_premise_index: u64 = out_context[1] as u64;
     assert_true(lifted_premise_index < (ok_res.next_len as u64));
     match lifted_premise_index < 64u64 {
-        true -> assert_true(nodes[lifted_premise_index].tag == |tw|::TERM_SQUASH),
+        true -> assert_true(nodes[lifted_premise_index].tag == |term_reduction|::TERM_SQUASH),
         false -> assert_true(false)
     };
     let expected_index: u64 = ok_res.expected as u64;
     assert_true(expected_index < (ok_res.next_len as u64));
     match expected_index < 64u64 {
-        true -> assert_true(nodes[expected_index].tag == |tw|::TERM_PI),
+        true -> assert_true(nodes[expected_index].tag == |term_reduction|::TERM_PI),
         false -> assert_true(false)
     };
 
@@ -96,7 +96,7 @@ public machine test_strict_and_abstract_positive_and_negative()
         @hypotheses[..],
         @empty_selected[..],
         @mutable out_context[..],
-        |tw|::Budget { remaining_steps: 256u32 },
+        |term_reduction|::Budget { remaining_steps: 256u32 },
         @mutable visits[..],
         @mutable bindings[..],
         @mutable dependencies[..],
@@ -120,7 +120,7 @@ public machine test_strict_and_abstract_positive_and_negative()
         @hypotheses[..],
         @empty_selected[..],
         @mutable out_context[..],
-        |tw|::Budget { remaining_steps: 256u32 },
+        |term_reduction|::Budget { remaining_steps: 256u32 },
         @mutable visits[..],
         @mutable bindings[..],
         @mutable dependencies[..],
@@ -144,7 +144,7 @@ public machine test_strict_and_abstract_positive_and_negative()
         @hypotheses[..],
         @bad_selected[..],
         @mutable out_context[..],
-        |tw|::Budget { remaining_steps: 256u32 },
+        |term_reduction|::Budget { remaining_steps: 256u32 },
         @mutable visits[..],
         @mutable bindings[..],
         @mutable dependencies[..],
@@ -169,7 +169,7 @@ public machine test_strict_and_abstract_positive_and_negative()
         @hypotheses[..],
         @selected[..],
         @mutable tiny_context[..],
-        |tw|::Budget { remaining_steps: 256u32 },
+        |term_reduction|::Budget { remaining_steps: 256u32 },
         @mutable visits[..],
         @mutable bindings[..],
         @mutable dependencies[..],

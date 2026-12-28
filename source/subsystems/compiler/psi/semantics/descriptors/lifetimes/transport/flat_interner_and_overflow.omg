@@ -253,10 +253,10 @@ machine loc_table_intern_linear(
                         table_active: false
                     },
                 true -> {
-                    let new_len: u64 = byte_length + 1u64;
-                    match (new_len > LOC_LINEAR_LIMIT) {
+                    let new_length: u64 = byte_length + 1u64;
+                    match (new_length > LOC_LINEAR_LIMIT) {
                         true -> {
-                            match (buckets.length < new_len) {
+                            match (buckets.length < new_length) {
                                 true -> LocInternSliceResult {
                                         ok: false,
                                         id: 0u64,
@@ -266,11 +266,11 @@ machine loc_table_intern_linear(
                                 false -> {
                                     locs[byte_length] = key;
                                     clear_buckets_slice(buckets, 0u64);
-                                    match (populate_buckets_slice_loop(@locs[..], hashes, buckets, 0u64, new_len)) {
+                                    match (populate_buckets_slice_loop(@locs[..], hashes, buckets, 0u64, new_length)) {
                                         true -> LocInternSliceResult {
                                                 ok: true,
                                                 id: byte_length,
-                                                next_len: new_len,
+                                                next_len: new_length,
                                                 table_active: true
                                             },
                                         false -> LocInternSliceResult {
@@ -288,7 +288,7 @@ machine loc_table_intern_linear(
                             LocInternSliceResult {
                                 ok: true,
                                 id: byte_length,
-                                next_len: new_len,
+                                next_len: new_length,
                                 table_active: false
                             }
                         }
@@ -428,9 +428,9 @@ machine ov_strictly_sorted(
         let outcome: bool8 = match (index < rows.length) {
             false -> true,
             true -> {
-                let prev: OverflowEntry = rows[index - 1u64];
+                let previous_overflow_entry: OverflowEntry = rows[index - 1u64];
                 let current: OverflowEntry = rows[index];
-                match (pos_lt(prev.block, prev.ordinal, current.block, current.ordinal)) {
+                match (pos_lt(previous_overflow_entry.block, previous_overflow_entry.ordinal, current.block, current.ordinal)) {
                     true -> scan(rows, index + 1u64),
                     false -> false
                 }
@@ -483,9 +483,9 @@ machine ov_shift_right_slice(
     match (current > position) {
         false -> {},
         true -> {
-            let prev: u64 = current - 1u64;
-            entries[current] = entries[prev];
-            ov_shift_right_slice(entries, position, prev)
+            let previous_index: u64 = current - 1u64;
+            entries[current] = entries[previous_index];
+            ov_shift_right_slice(entries, position, previous_index)
         }
     };
 }
@@ -671,9 +671,9 @@ machine cap_shift_right_slice(
     match (current > position) {
         false -> {},
         true -> {
-            let prev: u64 = current - 1u64;
-            entries[current] = entries[prev];
-            cap_shift_right_slice(entries, position, prev)
+            let previous_index: u64 = current - 1u64;
+            entries[current] = entries[previous_index];
+            cap_shift_right_slice(entries, position, previous_index)
         }
     };
 }

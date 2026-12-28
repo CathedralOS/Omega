@@ -284,11 +284,11 @@ public machine atomic_form_operand_count(
                 true -> 1u16,
                 false -> 0u16
             };
-            let once_out: u16 = match form.operation == ATOMIC_OP_COMPARE_EXCHANGE_ONCE {
+            let once_output: u16 = match form.operation == ATOMIC_OP_COMPARE_EXCHANGE_ONCE {
                 true -> 1u16,
                 false -> 0u16
             };
-            inputs + obs + wide_extra + once_out
+            inputs + obs + wide_extra + once_output
         }
     };
     outcome

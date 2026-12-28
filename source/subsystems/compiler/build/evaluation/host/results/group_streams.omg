@@ -6,7 +6,7 @@ use {omega}/language/core/collections/byte_observation.omg as byte_obs;
 // Backed by growable `DynamicBuffer` arenas — zero fixed slot/byte caps.
 use {wire}/record_views.omg as views;
 use {system}/virtual_memory/dynamic_buffer.omg;
-use {system}/virtual_memory/virtual_memory.omg as vm;
+use {system}/virtual_memory/virtual_memory.omg;
 
 public const STDIN: u64 = 0;
 public const STDOUT: u64 = 1;
@@ -31,7 +31,7 @@ public data PayloadOutcome {
 machine reserve_payload(
     capacity: u64
 ) -> PayloadOutcome
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let outcome: PayloadOutcome = match |dynamic_buffer|::allocate::<u8>(capacity) {
         |dynamic_buffer|::CreateOutcome::Failed -> PayloadOutcome::Failed,
@@ -43,7 +43,7 @@ machine reserve_payload(
 public machine release_payload(
     payload: Payload
 )
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let { buffer } = move payload;
     |dynamic_buffer|::release::<u8>(move buffer);
@@ -53,7 +53,7 @@ machine resize_payload(
     payload: @mutable Payload,
     length: u64
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     |dynamic_buffer|::resize_zeroed_in_place::<u8>(@mutable payload.buffer, length)
 }
@@ -61,7 +61,7 @@ machine resize_payload(
 public machine allocate_snapshot(
     length: u64
 ) -> PayloadOutcome
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let outcome: PayloadOutcome = match reserve_payload(length) {
         PayloadOutcome::Failed -> PayloadOutcome::Failed,
@@ -99,7 +99,7 @@ public machine allocate(
     initial_slots: u64,
     initial_bytes: u64
 ) -> ExpectationsOutcome
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let outcome: ExpectationsOutcome = match |dynamic_buffer|::allocate::<Slot>(initial_slots) {
         |dynamic_buffer|::CreateOutcome::Failed -> ExpectationsOutcome::Failed,
@@ -121,7 +121,7 @@ public machine allocate(
 public machine release(
     expectations: Expectations
 )
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let { slots, bytes } = move expectations;
     |dynamic_buffer|::release::<Slot>(move slots);
@@ -157,22 +157,22 @@ public machine copy_into(
     source: @Expectations,
     destination: @mutable Expectations
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    let src_slots: @[Slot] = |dynamic_buffer|::as_slice::<Slot>(@source.slots);
-    let src_bytes: @[u8] = bytes_slice(source);
+    let source_slots: @[Slot] = |dynamic_buffer|::as_slice::<Slot>(@source.slots);
+    let source_bytes: @[u8] = bytes_slice(source);
     clear(destination);
-    let outcome: bool8 = match |dynamic_buffer|::resize_zeroed_in_place::<Slot>(@mutable destination.slots, src_slots.length) {
+    let outcome: bool8 = match |dynamic_buffer|::resize_zeroed_in_place::<Slot>(@mutable destination.slots, source_slots.length) {
         false -> false,
         true -> {
-            match |dynamic_buffer|::extend_bytes_in_place(@mutable destination.bytes.buffer, src_bytes) {
+            match |dynamic_buffer|::extend_bytes_in_place(@mutable destination.bytes.buffer, source_bytes) {
                 false -> {
                     clear(destination);
                     false
                 },
                 true -> {
-                    let dst_slots: @mutable [Slot] = |dynamic_buffer|::as_mut_slice::<Slot>(@mutable destination.slots);
-                    copy_slots(src_slots, dst_slots, 0u64);
+                    let destination_slots: @mutable [Slot] = |dynamic_buffer|::as_mut_slice::<Slot>(@mutable destination.slots);
+                    copy_slots(source_slots, destination_slots, 0u64);
                     true
                 }
             }
@@ -330,7 +330,7 @@ public machine set_stdin(
     registration: u64,
     bytes: @[u8]
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     set_slot(output, registration, STDIN, bytes)
 }
@@ -341,7 +341,7 @@ public machine set(
     selector: u64,
     bytes: @[u8]
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     transition selector != STDOUT && selector != STDERR {
         true -> false,
@@ -355,7 +355,7 @@ machine set_slot(
     selector: u64,
     bytes: @[u8]
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let outcome: bool8 = match registration >= 6148914691236517205u64 || selector > STDERR {
         true -> false,

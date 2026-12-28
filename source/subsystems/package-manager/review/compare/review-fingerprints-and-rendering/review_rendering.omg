@@ -44,18 +44,19 @@ public machine render_slice_push_bytes(
     buffer: @mutable [u8],
     bytes: @[u8]
 ) -> bool8 {
-    let outcome: bool8 = match state.overflow || state.len > buffer.length || bytes.length > buffer.length - state.len {
+    let outcome: bool8 = match
+    state.overflow || state.len > buffer.length || bytes.length > buffer.length - state.len {
         true -> {
             state.overflow = true;
             false
-        },
-        false -> {
+        }, false -> {
             let start: u64 = state.len;
             copy_loop(buffer, start, bytes, 0u64);
             state.len = start + bytes.length;
             true
         }
-    };
+    }
+    ;
     outcome
 
     machine copy_loop(
@@ -135,7 +136,7 @@ public machine push_byte(
 
 machine push_token_loop(
     buffer: @mutable RenderBuf,
-    tok: ShortToken,
+    short_token: ShortToken,
     index: u64,
     length: u64
 )
@@ -144,8 +145,8 @@ machine push_token_loop(
 {
     match (index < length) {
         true -> {
-            push_byte(buffer, tok.bytes[index]);
-            push_token_loop(buffer, tok, index + 1u64, length)
+            push_byte(buffer, short_token.bytes[index]);
+            push_token_loop(buffer, short_token, index + 1u64, length)
         },
         false -> {}
     };
@@ -153,14 +154,14 @@ machine push_token_loop(
 
 public machine push_token(
     buffer: @mutable RenderBuf,
-    tok: ShortToken
+    short_token: ShortToken
 ) {
-    match (!buffer.overflow && tok.len <= 8u64 && buffer.len <= 160u64 && tok.len <= 160u64 - buffer.len) {
+    match (!buffer.overflow && short_token.len <= 8u64 && buffer.len <= 160u64 && short_token.len <= 160u64 - buffer.len) {
         false -> {
             buffer.overflow = true;
         },
         true -> {
-            push_token_loop(buffer, tok, 0u64, tok.len);
+            push_token_loop(buffer, short_token, 0u64, short_token.len);
         }
     };
 }
@@ -179,21 +180,21 @@ machine measure_debug_byte(
 }
 
 machine measure_quoted_token_loop(
-    tok: ShortToken,
+    short_token: ShortToken,
     index: u64,
     accumulator: u64
 ) -> u64
-    requires tok.len <= 8u64
-    requires index <= tok.len
+    requires short_token.len <= 8u64
+    requires index <= short_token.len
     requires accumulator <= 50u64
     ensures result <= 50u64
-    terminates by tok.len - index
+    terminates by short_token.len - index
 {
-    let outcome: u64 = match (index < tok.len) {
+    let outcome: u64 = match (index < short_token.len) {
         true -> {
-            let step: u64 = measure_debug_byte(tok.bytes[index]);
+            let step: u64 = measure_debug_byte(short_token.bytes[index]);
             match (step <= 50u64 - accumulator) {
-                true -> measure_quoted_token_loop(tok, index + 1u64, accumulator + step),
+                true -> measure_quoted_token_loop(short_token, index + 1u64, accumulator + step),
                 false -> 50u64
             }
         },
@@ -203,12 +204,12 @@ machine measure_quoted_token_loop(
 }
 
 machine measure_quoted_token(
-    tok: ShortToken
+    short_token: ShortToken
 ) -> u64
-    requires tok.len <= 8u64
+    requires short_token.len <= 8u64
     ensures result <= 50u64
 {
-    measure_quoted_token_loop(tok, 0u64, 2u64)
+    measure_quoted_token_loop(short_token, 0u64, 2u64)
 }
 
 machine push_debug_escaped_byte(
@@ -263,7 +264,7 @@ machine push_debug_escaped_byte(
 
 machine push_quoted_token_loop(
     buffer: @mutable RenderBuf,
-    tok: ShortToken,
+    short_token: ShortToken,
     index: u64,
     length: u64
 )
@@ -272,8 +273,8 @@ machine push_quoted_token_loop(
 {
     match (index < length) {
         true -> {
-            push_debug_escaped_byte(buffer, tok.bytes[index]);
-            push_quoted_token_loop(buffer, tok, index + 1u64, length)
+            push_debug_escaped_byte(buffer, short_token.bytes[index]);
+            push_quoted_token_loop(buffer, short_token, index + 1u64, length)
         },
         false -> {}
     };
@@ -283,21 +284,21 @@ machine push_quoted_token_loop(
 // Pre-measures exact escaped length so failures leave `buf.bytes` and `buf.len` untouched.
 public machine push_quoted_token(
     buffer: @mutable RenderBuf,
-    tok: ShortToken
+    short_token: ShortToken
 ) {
-    match (!buffer.overflow && tok.len <= 8u64 && buffer.len <= 160u64) {
+    match (!buffer.overflow && short_token.len <= 8u64 && buffer.len <= 160u64) {
         false -> {
             buffer.overflow = true;
         },
         true -> {
-            let needed: u64 = measure_quoted_token(tok);
+            let needed: u64 = measure_quoted_token(short_token);
             match (needed <= 160u64 - buffer.len) {
                 false -> {
                     buffer.overflow = true;
                 },
                 true -> {
                     push_byte(buffer, 34u8);
-                    push_quoted_token_loop(buffer, tok, 0u64, tok.len);
+                    push_quoted_token_loop(buffer, short_token, 0u64, short_token.len);
                     push_byte(buffer, 34u8);
                 }
             }
@@ -324,18 +325,18 @@ public machine push_hex4(
             buffer.overflow = true;
         },
         true -> {
-            let b0: u8 = digest[0u64];
-            push_byte(buffer, lower_hex_digit(b0 >> 4u8));
-            push_byte(buffer, lower_hex_digit(b0));
-            let b1: u8 = digest[1u64];
-            push_byte(buffer, lower_hex_digit(b1 >> 4u8));
-            push_byte(buffer, lower_hex_digit(b1));
-            let b2: u8 = digest[2u64];
-            push_byte(buffer, lower_hex_digit(b2 >> 4u8));
-            push_byte(buffer, lower_hex_digit(b2));
-            let b3: u8 = digest[3u64];
-            push_byte(buffer, lower_hex_digit(b3 >> 4u8));
-            push_byte(buffer, lower_hex_digit(b3));
+            let digest_byte_0: u8 = digest[0u64];
+            push_byte(buffer, lower_hex_digit(digest_byte_0 >> 4u8));
+            push_byte(buffer, lower_hex_digit(digest_byte_0));
+            let digest_byte_1: u8 = digest[1u64];
+            push_byte(buffer, lower_hex_digit(digest_byte_1 >> 4u8));
+            push_byte(buffer, lower_hex_digit(digest_byte_1));
+            let digest_byte_2: u8 = digest[2u64];
+            push_byte(buffer, lower_hex_digit(digest_byte_2 >> 4u8));
+            push_byte(buffer, lower_hex_digit(digest_byte_2));
+            let digest_byte_3: u8 = digest[3u64];
+            push_byte(buffer, lower_hex_digit(digest_byte_3 >> 4u8));
+            push_byte(buffer, lower_hex_digit(digest_byte_3));
         }
     };
 }
@@ -752,15 +753,15 @@ machine measure_source_lineage(
                     match (lineage.kind == LINEAGE_GIT && lineage.field_a.len <= 8u64 && lineage.field_b.len <= 8u64 && lineage.field_c.len <= 8u64
                             && lineage.field_d.len <= 8u64) {
                         true -> {
-                            let trans_len: u64 = match lineage.transport == TRANSPORT_HTTPS {
+                            let trans_length: u64 = match lineage.transport == TRANSPORT_HTTPS {
                                 true -> 5u64,
                                 false -> 3u64
                             };
-                            let labels_len: u64 = match git_fields == GIT_FIELDS_LABELLED {
+                            let labels_length: u64 = match git_fields == GIT_FIELDS_LABELLED {
                                 true -> 20u64,
                                 false -> 0u64
                             };
-                            3u64 + 1u64 + trans_len + 1u64 + labels_len + measure_quoted_token(lineage.field_a) + 1u64 + measure_quoted_token(lineage.field_b) + 1u64 + measure_quoted_token(lineage.field_c) + 1u64 + measure_quoted_token(lineage.field_d) + 1u64
+                            3u64 + 1u64 + trans_length + 1u64 + labels_length + measure_quoted_token(lineage.field_a) + 1u64 + measure_quoted_token(lineage.field_b) + 1u64 + measure_quoted_token(lineage.field_c) + 1u64 + measure_quoted_token(lineage.field_d) + 1u64
                         },
                         false -> {
                             match (lineage.kind == LINEAGE_BUNDLED && lineage.field_a.len <= 8u64) {
@@ -799,11 +800,11 @@ public machine render_checked_context(
             buffer.overflow = true;
         },
         true -> {
-            let purpose_len: u64 = match is_build {
+            let purpose_length: u64 = match is_build {
                 true -> 5u64,
                 false -> 7u64
             };
-            let prof_len: u64 = match has_profile {
+            let prof_length: u64 = match has_profile {
                 true ->
                     match profile.len <= 8u64 {
                         true -> profile.len,
@@ -812,7 +813,7 @@ public machine render_checked_context(
                 false -> 4u64
             };
             // prefix + " occurrence " (12) + purpose + " target " (8) + target + " execution " (11) + prof + "\n" (1)
-            let needed: u64 = prefix.len + 12u64 + purpose_len + 8u64 + target.len + 11u64 + prof_len + 1u64;
+            let needed: u64 = prefix.len + 12u64 + purpose_length + 8u64 + target.len + 11u64 + prof_length + 1u64;
             match (needed <= 160u64 - buffer.len) {
                 false -> {
                     buffer.overflow = true;
@@ -988,13 +989,13 @@ public machine render_resolution(
             buffer.overflow = true;
         },
         true -> {
-            let tail_len: u64 = match outcome.kind {
+            let tail_length: u64 = match outcome.kind {
                 1u64 -> 52u64,
                 2u64 -> 26u64,
                 3u64 -> 28u64,
                 _ -> 24u64
             };
-            let needed: u64 = prefix.len + tail_len;
+            let needed: u64 = prefix.len + tail_length;
             match (needed <= 160u64 - buffer.len) {
                 false -> {
                     buffer.overflow = true;

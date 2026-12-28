@@ -226,10 +226,10 @@ fn the_kernel_rejects_a_forged_claim_over_the_same_elaborated_judgment() {
     // (the integer carrier is checked inductive, not an assumption). Dropping
     // the last declaration leaves the constant naming it dangling, and the
     // kernel refuses the signature — a missing dependency, not a weaker judgment.
-    let sig_len = u32::try_from(denoted.proof_evidence.signature.len()).unwrap();
+    let signature_length = u32::try_from(denoted.proof_evidence.signature.len()).unwrap();
     assert_eq!(
         proof_evidence_assumption_closure(&denoted.arena, &denoted.proof_evidence),
-        vec![sig_len - 2, sig_len - 1]
+        vec![signature_length - 2, signature_length - 1]
     );
     let mut forged = denoted.proof_evidence.clone();
     forged.signature.pop();
@@ -240,8 +240,8 @@ fn the_kernel_rejects_a_forged_claim_over_the_same_elaborated_judgment() {
             &mut Budget::new(DEFAULT_CONVERSION_STEPS)
         ),
         Err(CoreError::UnknownDeclaration {
-            declaration: sig_len - 1,
-            signature_len: (sig_len - 1) as usize,
+            declaration: signature_length - 1,
+            signature_len: (signature_length - 1) as usize,
         })
     );
 }

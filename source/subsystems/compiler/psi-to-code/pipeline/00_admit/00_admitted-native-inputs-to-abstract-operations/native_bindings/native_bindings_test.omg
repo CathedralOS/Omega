@@ -1,11 +1,11 @@
 use {compiler_build_model}/native_bindings.omg as native;
 use {compiler_build_model}/native_bindings/fields.omg;
-use {backend_target}/target_profile.omg as tp;
-use {backend_target}/image/foreign_locator.omg as fl;
+use {backend_target}/target_profile.omg;
+use {backend_target}/image/foreign_locator.omg;
 use {native_abstract_operations}/abstract_operation_program.omg as admitted;
 use {operation_evidence}/foreign_return.omg as evidence;
 use foreign_return.omg as projection;
-use plans.omg as nb;
+use plans.omg;
 
 public trait NativeBindingsTests {
     machine run()
@@ -21,11 +21,11 @@ public machine run_native_bindings_test<const Test: NativeBindingsTestFn>()
 }
 
 machine require_ok(
-    cond: bool8
+    condition: bool8
 )
     crashes? Trap
 {
-    transition cond {
+    transition condition {
         true -> {},
         false -> {
             crash Trap;
@@ -55,32 +55,32 @@ public machine test_reviewed_declaration_join()
     let name: [u8; 4] = "read";
     let contract: [u8; 32] = "0123456789abcdef0123456789ABCDEF";
     let zero: [u8; 32] = zero_value::<[u8; 32]>();
-    let target: u8 = |tp|::PROFILE_LINUX_X64;
+    let target: u8 = |target_profile|::PROFILE_LINUX_X64;
     let call: |native|::Binding = binding(|native|::Locator::Syscall { number: 0 });
     mutable rows: [|native|::Binding; 2] = [call, call];
-    match |nb|::resolve(@name[..], @contract[..], target, @storage[..], @rows[..1]) {
-        |nb|::Resolution::Syscall { index, number } -> require_ok(index == 0 && number == 0),
+    match |plans|::resolve(@name[..], @contract[..], target, @storage[..], @rows[..1]) {
+        |plans|::Resolution::Syscall { index, number } -> require_ok(index == 0 && number == 0),
         _ -> {
             crash Trap;
         }
     };
-    require_ok(|nb|::resolve("reaD", @contract[..], target, @storage[..], @rows[..1]) in |nb|::Resolution::Missing);
-    require_ok(|nb|::resolve(@name[..], @contract[..], target, @storage[..], @rows[..0]) in |nb|::Resolution::Missing);
-    require_ok(|nb|::resolve(@name[..], @contract[..], target, @storage[..], @rows[..]) in |nb|::Resolution::Ambiguous);
-    require_ok(|nb|::resolve(@name[..], @zero[..], target, @storage[..], @rows[..1]) in |nb|::Resolution::Invalid);
-    require_ok(|nb|::resolve(@name[..], @contract[..31], target, @storage[..], @rows[..1]) in |nb|::Resolution::Invalid);
-    require_ok(|nb|::resolve(@name[..], "0123456789abcdef0123456789ABCDEf", target, @storage[..], @rows[..1]) in |nb|::Resolution::Invalid);
-    require_ok(|nb|::resolve(@name[..], @contract[..], |tp|::PROFILE_LINUX_ARM64, @storage[..], @rows[..1]) in |nb|::Resolution::Invalid);
-    require_ok(|nb|::resolve(@name[..], @contract[..], target, @storage[..74], @rows[..1]) in |nb|::Resolution::Invalid);
+    require_ok(|plans|::resolve("reaD", @contract[..], target, @storage[..], @rows[..1]) in |plans|::Resolution::Missing);
+    require_ok(|plans|::resolve(@name[..], @contract[..], target, @storage[..], @rows[..0]) in |plans|::Resolution::Missing);
+    require_ok(|plans|::resolve(@name[..], @contract[..], target, @storage[..], @rows[..]) in |plans|::Resolution::Ambiguous);
+    require_ok(|plans|::resolve(@name[..], @zero[..], target, @storage[..], @rows[..1]) in |plans|::Resolution::Invalid);
+    require_ok(|plans|::resolve(@name[..], @contract[..31], target, @storage[..], @rows[..1]) in |plans|::Resolution::Invalid);
+    require_ok(|plans|::resolve(@name[..], "0123456789abcdef0123456789ABCDEf", target, @storage[..], @rows[..1]) in |plans|::Resolution::Invalid);
+    require_ok(|plans|::resolve(@name[..], @contract[..], |target_profile|::PROFILE_LINUX_ARM64, @storage[..], @rows[..1]) in |plans|::Resolution::Invalid);
+    require_ok(|plans|::resolve(@name[..], @contract[..], target, @storage[..74], @rows[..1]) in |plans|::Resolution::Invalid);
     rows[0].requirement = |fields|::Span { start: 48, end: 57 };
-    match |nb|::resolve(@name[..], @contract[..], target, @storage[..], @rows[..]) {
-        |nb|::Resolution::Syscall { index,.. } -> require_ok(index == 1),
+    match |plans|::resolve(@name[..], @contract[..], target, @storage[..], @rows[..]) {
+        |plans|::Resolution::Syscall { index,.. } -> require_ok(index == 1),
         _ -> {
             crash Trap;
         }
     };
     rows[0].frame_offset = 18446744073709551615u64;
-    require_ok(|nb|::resolve(@name[..], @contract[..], target, @storage[..], @rows[..]) in |nb|::Resolution::Invalid);
+    require_ok(|plans|::resolve(@name[..], @contract[..], target, @storage[..], @rows[..]) in |plans|::Resolution::Invalid);
 }
 
 public machine test_physical_coordinates()
@@ -89,25 +89,26 @@ public machine test_physical_coordinates()
 {
     let storage: [u8; 75] = "padread0123456789abcdef0123456789ABCDEFlinux_x86_64libc.so.6readGLIBC_2.2.5";
     let contract: [u8; 32] = "0123456789abcdef0123456789ABCDEF";
-    let target: u8 = |tp|::PROFILE_LINUX_X64;
+    let target: u8 = |target_profile|::PROFILE_LINUX_X64;
     let library: |fields|::Span = |fields|::Span { start: 48, end: 57 };
     let symbol: |fields|::Span = |fields|::Span { start: 57, end: 61 };
     let version: |fields|::Span = |fields|::Span { start: 61, end: 72 };
     mutable rows: [|native|::Binding; 1] = [binding(|native|::Locator::ElfVersioned { object: library, symbol: symbol, version: version })];
-    match |nb|::resolve("read", @contract[..], target, @storage[..], @rows[..]) {
-        |nb|::Resolution::Import { index, locator } -> require_ok(index == 0 && locator.target == target && locator.kind == |fl|::FOREIGN_LOC_ELF_VERSIONED),
+    match |plans|::resolve("read", @contract[..], target, @storage[..], @rows[..]) {
+        |plans|::Resolution::Import { index, locator } ->
+            require_ok(index == 0 && locator.target == target && locator.kind == |foreign_locator|::FOREIGN_LOC_ELF_VERSIONED),
         _ -> {
             crash Trap;
         }
     };
     rows[0].locator = |native|::Locator::PeByName { library: library, symbol: symbol };
-    require_ok(|nb|::resolve("read", @contract[..], target, @storage[..], @rows[..]) in |nb|::Resolution::Invalid);
+    require_ok(|plans|::resolve("read", @contract[..], target, @storage[..], @rows[..]) in |plans|::Resolution::Invalid);
     rows[0].locator = |native|::Locator::Syscall { number: 4294967296u64 };
-    require_ok(|nb|::resolve("read", @contract[..], target, @storage[..], @rows[..]) in |nb|::Resolution::Invalid);
+    require_ok(|plans|::resolve("read", @contract[..], target, @storage[..], @rows[..]) in |plans|::Resolution::Invalid);
     rows[0].locator = |native|::Locator::Invalid;
-    require_ok(|nb|::resolve("read", @contract[..], target, @storage[..], @rows[..]) in |nb|::Resolution::Invalid);
-    require_ok(|nb|::target_supports_linux_syscall(|tp|::PROFILE_LINUX_RISCV64));
-    require_ok(!|nb|::target_supports_linux_syscall(|tp|::PROFILE_MACOS_ARM64));
+    require_ok(|plans|::resolve("read", @contract[..], target, @storage[..], @rows[..]) in |plans|::Resolution::Invalid);
+    require_ok(|plans|::target_supports_linux_syscall(|target_profile|::PROFILE_LINUX_RISCV64));
+    require_ok(!|plans|::target_supports_linux_syscall(|target_profile|::PROFILE_MACOS_ARM64));
 }
 
 public machine test_foreign_projection()

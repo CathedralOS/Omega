@@ -1,23 +1,23 @@
 // Run the native kriging image and compare with omega run --input/--outputs captures.
 // Replaces `samples/programs/scientific/ordinary_kriging/validation/check_two_point.py`.
 
-use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
-use {omega}/language/core/authority/process_authority.omg as proc_auth;
-use {omega}/language/core/collections/byte_observation.omg as byte_obs;
-use {omega}/language/core/float/float_operations.omg as float_ops;
-use {omega}/language/core/math/nat.omg as nat_mod;
-use {omega}/language/core/numeric/numeric_policy.omg as num_policy;
-use {omega}/language/core/process/process_exit.omg as proc_exit;
-use {omega}/language/core/process/program_launch.omg as launch_auth;
-use {system}/arguments/arguments.omg as args_svc;
+use {omega}/language/core/authority/filesystem_authority.omg;
+use {omega}/language/core/authority/process_authority.omg;
+use {omega}/language/core/collections/byte_observation.omg;
+use {omega}/language/core/float/float_operations.omg;
+use {omega}/language/core/math/nat.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
+use {omega}/language/core/process/process_exit.omg;
+use {omega}/language/core/process/program_launch.omg;
+use {system}/arguments/arguments.omg;
 use {system}/console/console.omg;
 use {system}/console/stderr.omg;
-use {system}/console_process/console_process.omg as cp;
-use {system}/filesystem/filesystem.omg as fs;
+use {system}/console_process/console_process.omg;
+use {system}/filesystem/filesystem.omg;
 use {system}/filesystem/filesystem_host.omg as paths;
 use {system}/time/time_host.omg;
 use {system}/virtual_memory/pages.omg;
-use {system}/virtual_memory/virtual_memory.omg as vm;
+use {system}/virtual_memory/virtual_memory.omg;
 
 const JSON_CAP: u64 = 131072;
 const IO_CAP: u64 = 65536;
@@ -109,7 +109,8 @@ machine slice_eq(
         index: u64
     ) -> bool8
         requires left.length == right.length && index <= left.length
-        terminates by left.length - index {
+        terminates by left.length - index
+    {
         transition index < left.length {
             true -> cmp_advance(left, right, index),
             false -> true
@@ -122,7 +123,8 @@ machine slice_eq(
         ) -> bool8
             requires left.length == right.length && index <= left.length
             terminates by left.length - index
-            requires index < left.length {
+            requires index < left.length
+        {
             transition left[index] == right[index] {
                 true -> cmp(left, right, index + 1),
                 false -> false
@@ -135,7 +137,8 @@ machine copy_to_512(
     source: @[u8],
     destination: @mutable [u8; 512]
 ) -> u64
-    ensures result <= 512 {
+    ensures result <= 512
+{
     let limit: u64 = match source.length <= 512 {
         true -> source.length,
         false -> 512
@@ -150,7 +153,8 @@ machine copy_to_512(
         limit: u64
     )
         requires limit <= 512 && limit <= source.length && index <= limit
-        terminates by limit - index {
+        terminates by limit - index
+    {
         transition index < limit {
             true -> loop_c_advance(source, destination, index, limit),
             false -> {}
@@ -164,7 +168,8 @@ machine copy_to_512(
         )
             requires limit <= 512 && limit <= source.length && index <= limit
             terminates by limit - index
-            requires index < limit {
+            requires index < limit
+        {
             destination[index] = source[index];
             loop_c(source, destination, index + 1, limit)
         }
@@ -177,7 +182,8 @@ machine path_append(
     part: @[u8]
 ) -> u64
     requires cur_len <= 512
-    ensures result <= 512 {
+    ensures result <= 512
+{
     let avail: u64 = 512 - cur_len;
     let count: u64 = match part.length <= avail {
         true -> part.length,
@@ -194,7 +200,8 @@ machine path_append(
         count: u64
     )
         requires base <= 512 && count <= 512 - base && count <= part.length && index <= count
-        terminates by count - index {
+        terminates by count - index
+    {
         transition index < count {
             true -> loop_p_advance(destination, base, part, index, count),
             false -> {}
@@ -209,7 +216,8 @@ machine path_append(
         )
             requires base <= 512 && count <= 512 - base && count <= part.length && index <= count
             terminates by count - index
-            requires index < count {
+            requires index < count
+        {
             destination[base + index] = part[index];
             loop_p(destination, base, part, index + 1, count)
         }
@@ -222,7 +230,8 @@ machine path_append_u64(
     value: u64
 ) -> u64
     requires cur_len <= 512
-    ensures result <= 512 {
+    ensures result <= 512
+{
     let outcome: u64 = match value == 0 {
         true -> path_append(destination, cur_len, "0"),
         false -> {
@@ -240,7 +249,8 @@ machine path_append_u64(
     ) -> u64
         requires count <= 24
         ensures result <= 24
-        terminates by 24 - count {
+        terminates by 24 - count
+    {
         transition remaining > 0 && count < 24 {
             true -> extract_advance(remaining, digits, count),
             false -> count
@@ -254,7 +264,8 @@ machine path_append_u64(
             requires count <= 24
             ensures result <= 24
             terminates by 24 - count
-            requires remaining > 0 && count < 24 {
+            requires remaining > 0 && count < 24
+        {
             digits[count] = (48 + (remaining % 10)) as u8;
             extract(remaining / 10, digits, count + 1)
         }
@@ -268,7 +279,8 @@ machine path_append_u64(
     ) -> u64
         requires length <= 512 && remaining <= 24
         ensures result <= 512
-        terminates by remaining {
+        terminates by remaining
+    {
         transition remaining > 0 {
             true -> emit_advance(destination, length, digits, remaining),
             false -> length
@@ -283,7 +295,8 @@ machine path_append_u64(
             requires length <= 512 && remaining <= 24
             ensures result <= 512
             terminates by remaining
-            requires remaining > 0 {
+            requires remaining > 0
+        {
             let position: u64 = remaining - 1;
             let single: [u8; 1] = [digits[position]];
             let next_len: u64 = path_append(destination, length, @single[..]);
@@ -317,7 +330,8 @@ machine decay_exp(
         argument: f64,
         squares: u64
     ) -> f64
-        terminates by squares -> |nat_mod|::Nat::IncreasingTo(10) {
+        terminates by squares -> |nat|::Nat::IncreasingTo(10)
+    {
         transition argument > 0.125 && squares < 10 {
             true -> reduce(argument * 0.5, squares + 1),
             false -> series(argument, squares, 1, 1.0, 1.0)
@@ -331,7 +345,8 @@ machine decay_exp(
         term: f64,
         total: f64
     ) -> f64
-        terminates by degree -> |nat_mod|::Nat::IncreasingTo(17) {
+        terminates by degree -> |nat|::Nat::IncreasingTo(17)
+    {
         transition degree <= 16 {
             true -> series_advance(argument, squares, degree, term, total),
             false -> restore(total, squares)
@@ -344,9 +359,10 @@ machine decay_exp(
             term: f64,
             total: f64
         ) -> f64
-            terminates by degree -> |nat_mod|::Nat::IncreasingTo(17)
-            requires degree <= 16 {
-            let next_term: f64 = term * (0.0 - argument) / |float_ops|::F64::from_u64(degree);
+            terminates by degree -> |nat|::Nat::IncreasingTo(17)
+            requires degree <= 16
+        {
+            let next_term: f64 = term * (0.0 - argument) / |float_operations|::F64::from_u64(degree);
             series(argument, squares, degree + 1, next_term, total + next_term)
         }
     }
@@ -355,7 +371,8 @@ machine decay_exp(
         value: f64,
         squares: u64
     ) -> f64
-        terminates by squares {
+        terminates by squares
+    {
         transition squares > 0 {
             true -> restore(value * value, squares - 1),
             false -> value
@@ -369,7 +386,7 @@ machine is_close(
     tol: f64
 ) -> bool8 {
     let diff: f64 = abs_f64(actual - expected);
-    |float_ops|::F64::is_finite(actual) && diff <= tol
+    |float_operations|::F64::is_finite(actual) && diff <= tol
 }
 
 machine skip_ws(
@@ -378,7 +395,8 @@ machine skip_ws(
 ) -> u64
     requires position <= buffer.length
     ensures result >= position && result <= buffer.length
-    terminates by buffer.length - position {
+    terminates by buffer.length - position
+{
     transition position < buffer.length {
         true -> skip_ws_advance(buffer, position),
         false -> position
@@ -391,7 +409,8 @@ machine skip_ws(
         requires position <= buffer.length
         ensures result >= position && result <= buffer.length
         terminates by buffer.length - position
-        requires position < buffer.length {
+        requires position < buffer.length
+    {
         let selected_branch: bool8 = is_ws(buffer[position]);
         transition selected_branch {
             true -> skip_ws(buffer, position + 1),
@@ -407,17 +426,18 @@ machine parse_f64_at(
 ) -> ParsedF64
     requires position <= buffer.length
     ensures result.next_pos <= buffer.length
-    terminates? {
-    let first_param: u64 = skip_ws(buffer, position);
-    let outcome: ParsedF64 = match first_param < buffer.length {
-        false -> ParsedF64 { value: 0.0, next_pos: first_param, ok: false },
+    terminates?
+{
+    let number_start: u64 = skip_ws(buffer, position);
+    let outcome: ParsedF64 = match number_start < buffer.length {
+        false -> ParsedF64 { value: 0.0, next_pos: number_start, ok: false },
         true -> {
-            let neg: bool8 = buffer[first_param] == 45u8;
-            let second_param: u64 = match buffer[first_param] == 45u8 || buffer[first_param] == 43u8 {
-                true -> first_param + 1,
-                false -> first_param
+            let neg: bool8 = buffer[number_start] == 45u8;
+            let mantissa_start: u64 = match buffer[number_start] == 45u8 || buffer[number_start] == 43u8 {
+                true -> number_start + 1,
+                false -> number_start
             };
-            parse_int(buffer, second_param, neg, 0.0, false)
+            parse_int(buffer, mantissa_start, neg, 0.0, false)
         }
     };
     outcome
@@ -431,7 +451,8 @@ machine parse_f64_at(
     ) -> ParsedF64
         requires current <= buffer.length
         ensures result.next_pos <= buffer.length
-        terminates? {
+        terminates?
+    {
         transition current < buffer.length {
             true -> parse_int_advance(buffer, current, neg, accum, saw),
             false -> finish(neg, accum, current, saw)
@@ -447,7 +468,8 @@ machine parse_f64_at(
             requires current <= buffer.length
             ensures result.next_pos <= buffer.length
             terminates?
-            requires current < buffer.length {
+            requires current < buffer.length
+        {
             let ch: u8 = buffer[current];
             transition ch >= 48u8 && ch <= 57u8 {
                 true -> parse_int_step_2(buffer, current, neg, accum, ch),
@@ -465,8 +487,9 @@ machine parse_f64_at(
                 ensures result.next_pos <= buffer.length
                 terminates?
                 requires current < buffer.length
-                requires ch >= 48u8 && ch <= 57u8 {
-                let depth: f64 = |float_ops|::F64::from_u64((ch - 48u8) as u64);
+                requires ch >= 48u8 && ch <= 57u8
+            {
+                let depth: f64 = |float_operations|::F64::from_u64((ch - 48u8) as u64);
                 parse_int(buffer, current + 1, neg, accum * 10.0 + depth, true)
             }
 
@@ -482,7 +505,8 @@ machine parse_f64_at(
                 ensures result.next_pos <= buffer.length
                 terminates?
                 requires current < buffer.length
-                requires !(ch >= 48u8 && ch <= 57u8) {
+                requires !(ch >= 48u8 && ch <= 57u8)
+            {
                 transition ch == 46u8 {
                     true -> parse_frac(buffer, current + 1, neg, accum, 0.1, saw),
                     false -> parse_exp(buffer, current, neg, accum, saw)
@@ -501,7 +525,8 @@ machine parse_f64_at(
     ) -> ParsedF64
         requires current <= buffer.length
         ensures result.next_pos <= buffer.length
-        terminates? {
+        terminates?
+    {
         transition current < buffer.length {
             true -> parse_frac_advance(buffer, current, neg, accum, scale, saw),
             false -> finish(neg, accum, current, saw)
@@ -518,7 +543,8 @@ machine parse_f64_at(
             requires current <= buffer.length
             ensures result.next_pos <= buffer.length
             terminates?
-            requires current < buffer.length {
+            requires current < buffer.length
+        {
             let ch: u8 = buffer[current];
             transition ch >= 48u8 && ch <= 57u8 {
                 true -> parse_frac_step_2(buffer, current, neg, accum, scale, ch),
@@ -537,8 +563,9 @@ machine parse_f64_at(
                 ensures result.next_pos <= buffer.length
                 terminates?
                 requires current < buffer.length
-                requires ch >= 48u8 && ch <= 57u8 {
-                let depth: f64 = |float_ops|::F64::from_u64((ch - 48u8) as u64);
+                requires ch >= 48u8 && ch <= 57u8
+            {
+                let depth: f64 = |float_operations|::F64::from_u64((ch - 48u8) as u64);
                 parse_frac(buffer, current + 1, neg, accum + depth * scale, scale * 0.1, true)
             }
         }
@@ -553,20 +580,21 @@ machine parse_f64_at(
     ) -> ParsedF64
         requires current <= buffer.length
         ensures result.next_pos <= buffer.length
-        terminates? {
+        terminates?
+    {
         let outcome: ParsedF64 = match saw && current < buffer.length && (buffer[current] == 101u8 || buffer[current] == 69u8) {
             false -> finish(neg, accum, current, saw),
             true -> {
-                let second_param: u64 = current + 1;
-                match second_param < buffer.length {
-                    false -> ParsedF64 { value: 0.0, next_pos: second_param, ok: false },
+                let exponent_start: u64 = current + 1;
+                match exponent_start < buffer.length {
+                    false -> ParsedF64 { value: 0.0, next_pos: exponent_start, ok: false },
                     true -> {
-                        let exp_neg: bool8 = buffer[second_param] == 45u8;
-                        let p2: u64 = match buffer[second_param] == 45u8 || buffer[second_param] == 43u8 {
-                            true -> second_param + 1,
-                            false -> second_param
+                        let exp_neg: bool8 = buffer[exponent_start] == 45u8;
+                        let exponent_digits_start: u64 = match buffer[exponent_start] == 45u8 || buffer[exponent_start] == 43u8 {
+                            true -> exponent_start + 1,
+                            false -> exponent_start
                         };
-                        scan_exp(buffer, p2, neg, accum, exp_neg, 0, false)
+                        scan_exp(buffer, exponent_digits_start, neg, accum, exp_neg, 0, false)
                     }
                 }
             }
@@ -585,7 +613,8 @@ machine parse_f64_at(
     ) -> ParsedF64
         requires current <= buffer.length
         ensures result.next_pos <= buffer.length
-        terminates? {
+        terminates?
+    {
         transition current < buffer.length {
             true -> scan_exp_advance(buffer, current, neg, accum, exp_neg, exp_val, saw_exp),
             false -> apply_exp(neg, accum, exp_neg, exp_val, current, saw_exp)
@@ -603,7 +632,8 @@ machine parse_f64_at(
             requires current <= buffer.length
             ensures result.next_pos <= buffer.length
             terminates?
-            requires current < buffer.length {
+            requires current < buffer.length
+        {
             let ch: u8 = buffer[current];
             transition ch >= 48u8 && ch <= 57u8 {
                 true -> scan_exp_step_2(buffer, current, neg, accum, exp_neg, exp_val, ch),
@@ -623,7 +653,8 @@ machine parse_f64_at(
                 ensures result.next_pos <= buffer.length
                 terminates?
                 requires current < buffer.length
-                requires ch >= 48u8 && ch <= 57u8 {
+                requires ch >= 48u8 && ch <= 57u8
+            {
                 let next_e: u64 = match exp_val < 10000 {
                     true -> exp_val * 10 + ((ch - 48u8) as u64),
                     false -> exp_val
@@ -642,7 +673,8 @@ machine parse_f64_at(
         saw_exp: bool8
     ) -> ParsedF64
         ensures result.next_pos == current
-        terminates? {
+        terminates?
+    {
         let outcome: ParsedF64 = match !saw_exp {
             true -> ParsedF64 { value: 0.0, next_pos: current, ok: false },
             false -> {
@@ -665,7 +697,8 @@ machine parse_f64_at(
         exp_neg: bool8,
         remaining: u64
     ) -> f64
-        terminates by remaining {
+        terminates by remaining
+    {
         transition remaining > 0 {
             false -> value,
             true -> scale_pow10_advance(value, exp_neg, remaining)
@@ -677,7 +710,8 @@ machine parse_f64_at(
             remaining: u64
         ) -> f64
             terminates by remaining
-            requires remaining > 0 {
+            requires remaining > 0
+        {
             let next_v: f64 = match exp_neg {
                 true -> value * 0.1,
                 false -> value * 10.0
@@ -692,7 +726,8 @@ machine parse_f64_at(
         current: u64,
         saw: bool8
     ) -> ParsedF64
-        ensures result.next_pos == current {
+        ensures result.next_pos == current
+    {
         let signed: f64 = match neg {
             true -> 0.0 - accum,
             false -> accum
@@ -707,28 +742,29 @@ machine append_f64_6(
     value: f64
 ) -> u64
     requires cur_len <= 512
-    ensures result <= 512 {
+    ensures result <= 512
+{
     let is_neg: bool8 = value < 0.0;
     let mag: f64 = match is_neg {
         true -> 0.0 - value,
         false -> value
     };
-    let first_param: u64 = match is_neg {
+    let after_sign: u64 = match is_neg {
         true -> path_append(destination, cur_len, "-"),
         false -> cur_len
     };
     let scaled_f: f64 = mag * 1000000.0 + 0.5;
-    let scaled_i: i64 in |num_policy|::Saturating = |float_ops|::I64::from_f64(scaled_f);
-    let scaled_raw: i64 = scaled_i as - |num_policy|::Saturating;
+    let scaled_i: i64 in |numeric_policy|::Saturating = |float_operations|::I64::from_f64(scaled_f);
+    let scaled_raw: i64 = scaled_i as - |numeric_policy|::Saturating;
     let scaled: u64 = match scaled_raw >= 0 {
         true -> scaled_raw as u64,
         false -> 0
     };
     let whole: u64 = scaled / 1000000;
     let frac: u64 = scaled % 1000000;
-    let second_param: u64 = path_append_u64(destination, first_param, whole);
-    let p2: u64 = path_append(destination, second_param, ".");
-    let d0: [u8; 6] = [
+    let after_integer: u64 = path_append_u64(destination, after_sign, whole);
+    let after_decimal_point: u64 = path_append(destination, after_integer, ".");
+    let fraction_digits: [u8; 6] = [
         (48 + (frac / 100000) % 10) as u8,
         (48 + (frac / 10000) % 10) as u8,
         (48 + (frac / 1000) % 10) as u8,
@@ -736,7 +772,7 @@ machine append_f64_6(
         (48 + (frac / 10) % 10) as u8,
         (48 + frac % 10) as u8
     ];
-    path_append(destination, p2, @d0[..])
+    path_append(destination, after_decimal_point, @fraction_digits[..])
 }
 
 // ---------------------------------------------------------------------------
@@ -748,46 +784,64 @@ machine compute_two_point_predictions(
     in_len: u64
 ) -> bool8
     requires in_len <= 4096
-    terminates? {
-    let first_param: ParsedF64 = parse_f64_at(@ws.input_buf[0..in_len], 0);
-    let second_param: ParsedF64 = parse_f64_at(@ws.input_buf[0..in_len], first_param.next_pos);
-    let p2: ParsedF64 = parse_f64_at(@ws.input_buf[0..in_len], second_param.next_pos);
-    let p3: ParsedF64 = parse_f64_at(@ws.input_buf[0..in_len], p2.next_pos);
-    let p4: ParsedF64 = parse_f64_at(@ws.input_buf[0..in_len], p3.next_pos);
-    let p5: ParsedF64 = parse_f64_at(@ws.input_buf[0..in_len], p4.next_pos);
-    let p6: ParsedF64 = parse_f64_at(@ws.input_buf[0..in_len], p5.next_pos);
-    let p7: ParsedF64 = parse_f64_at(@ws.input_buf[0..in_len], p6.next_pos);
-    let p8: ParsedF64 = parse_f64_at(@ws.input_buf[0..in_len], p7.next_pos);
-    let p9: ParsedF64 = parse_f64_at(@ws.input_buf[0..in_len], p8.next_pos);
-    let p10: ParsedF64 = parse_f64_at(@ws.input_buf[0..in_len], p9.next_pos);
+    terminates?
+{
+    let parsed_sample_count: ParsedF64 = parse_f64_at(@ws.input_buf[0..in_len], 0);
+    let parsed_query_count: ParsedF64 = parse_f64_at(@ws.input_buf[0..in_len], parsed_sample_count.next_pos);
+    let parsed_variance: ParsedF64 = parse_f64_at(@ws.input_buf[0..in_len], parsed_query_count.next_pos);
+    let parsed_scale: ParsedF64 = parse_f64_at(@ws.input_buf[0..in_len], parsed_variance.next_pos);
+    let parsed_noise: ParsedF64 = parse_f64_at(@ws.input_buf[0..in_len], parsed_scale.next_pos);
+    let parsed_first_x: ParsedF64 = parse_f64_at(@ws.input_buf[0..in_len], parsed_noise.next_pos);
+    let parsed_first_y: ParsedF64 = parse_f64_at(@ws.input_buf[0..in_len], parsed_first_x.next_pos);
+    let parsed_first_measurement: ParsedF64 = parse_f64_at(@ws.input_buf[0..in_len], parsed_first_y.next_pos);
+    let parsed_second_x: ParsedF64 = parse_f64_at(@ws.input_buf[0..in_len], parsed_first_measurement.next_pos);
+    let parsed_second_y: ParsedF64 = parse_f64_at(@ws.input_buf[0..in_len], parsed_second_x.next_pos);
+    let parsed_second_measurement: ParsedF64 = parse_f64_at(@ws.input_buf[0..in_len], parsed_second_y.next_pos);
 
-    let header_ok: bool8 = first_param.ok && second_param.ok && p2.ok && p3.ok && p4.ok && p5.ok && p6.ok && p7.ok && p8.ok && p9.ok && p10.ok
-        && first_param.value == 2.0 && second_param.value >= 1.0 && second_param.value <= 16.0 && p3.value > 0.0;
+    let header_ok: bool8 = parsed_sample_count.ok && parsed_query_count.ok && parsed_variance.ok && parsed_scale.ok && parsed_noise.ok && parsed_first_x.ok
+        && parsed_first_y.ok && parsed_first_measurement.ok && parsed_second_x.ok && parsed_second_y.ok && parsed_second_measurement.ok && parsed_sample_count.value == 2.0
+        && parsed_query_count.value >= 1.0 && parsed_query_count.value <= 16.0 && parsed_scale.value > 0.0;
     let outcome: bool8 = match !header_ok {
         true -> false,
         false -> {
-            let q_i: i64 in |num_policy|::Saturating = |float_ops|::I64::from_f64(second_param.value);
-            let q_raw: i64 = q_i as - |num_policy|::Saturating;
-            let queries: u64 = match q_raw >= 0 {
-                true -> q_raw as u64,
+            let saturated_query_count: i64 in |numeric_policy|::Saturating = |float_operations|::I64::from_f64(parsed_query_count.value);
+            let signed_query_count: i64 = saturated_query_count as - |numeric_policy|::Saturating;
+            let queries: u64 = match signed_query_count >= 0 {
+                true -> signed_query_count as u64,
                 false -> 0
             };
-            let variance: f64 = p2.value;
-            let scale: f64 = p3.value;
-            let noise: f64 = p4.value;
-            let x1: f64 = p5.value;
-            let y1: f64 = p6.value;
-            let z1: f64 = p7.value;
-            let x2: f64 = p8.value;
-            let y2: f64 = p9.value;
-            let z2: f64 = p10.value;
+            let variance: f64 = parsed_variance.value;
+            let scale: f64 = parsed_scale.value;
+            let noise: f64 = parsed_noise.value;
+            let first_sample_x: f64 = parsed_first_x.value;
+            let first_sample_y: f64 = parsed_first_y.value;
+            let first_measurement: f64 = parsed_first_measurement.value;
+            let second_sample_x: f64 = parsed_second_x.value;
+            let second_sample_y: f64 = parsed_second_y.value;
+            let second_measurement: f64 = parsed_second_measurement.value;
 
             let diagonal: f64 = variance + noise;
-            let dx12: f64 = x1 - x2;
-            let dy12: f64 = y1 - y2;
-            let between: f64 = variance * decay_exp(|float_ops|::F64::square_root(dx12 * dx12 + dy12 * dy12) / scale);
+            let sample_delta_x: f64 = first_sample_x - second_sample_x;
+            let sample_delta_y: f64 = first_sample_y - second_sample_y;
+            let between: f64 = variance * decay_exp(|float_operations|::F64::square_root(sample_delta_x * sample_delta_x + sample_delta_y * sample_delta_y) / scale);
             ws.pred_count = queries;
-            loop_queries(ws, in_len, p10.next_pos, 0, queries, variance, scale, diagonal, between, x1, y1, z1, x2, y2, z2)
+            loop_queries(
+                ws,
+                in_len,
+                parsed_second_measurement.next_pos,
+                0,
+                queries,
+                variance,
+                scale,
+                diagonal,
+                between,
+                first_sample_x,
+                first_sample_y,
+                first_measurement,
+                second_sample_x,
+                second_sample_y,
+                second_measurement
+            )
         }
     };
     outcome
@@ -802,18 +856,36 @@ machine compute_two_point_predictions(
         scale: f64,
         diagonal: f64,
         between: f64,
-        x1: f64,
-        y1: f64,
-        z1: f64,
-        x2: f64,
-        y2: f64,
-        z2: f64
+        first_sample_x: f64,
+        first_sample_y: f64,
+        first_measurement: f64,
+        second_sample_x: f64,
+        second_sample_y: f64,
+        second_measurement: f64
     ) -> bool8
         requires in_len <= 4096 && position <= in_len && index <= MAX_QUERIES
-        terminates? {
+        terminates?
+    {
         transition index < queries && index < MAX_QUERIES {
             false -> loop_queries_finish(ws, in_len, position, index, queries),
-            true -> loop_queries_advance(ws, in_len, position, index, queries, variance, scale, diagonal, between, x1, y1, z1, x2, y2, z2)
+            true ->
+                loop_queries_advance(
+                    ws,
+                    in_len,
+                    position,
+                    index,
+                    queries,
+                    variance,
+                    scale,
+                    diagonal,
+                    between,
+                    first_sample_x,
+                    first_sample_y,
+                    first_measurement,
+                    second_sample_x,
+                    second_sample_y,
+                    second_measurement
+                )
         }
 
         machine loop_queries_finish(
@@ -825,7 +897,8 @@ machine compute_two_point_predictions(
         ) -> bool8
             requires in_len <= 4096 && position <= in_len && index <= MAX_QUERIES
             terminates?
-            requires !(index < queries && index < MAX_QUERIES) {
+            requires !(index < queries && index < MAX_QUERIES)
+        {
             skip_ws(@ws.input_buf[0..in_len], position) == in_len
         }
 
@@ -839,21 +912,41 @@ machine compute_two_point_predictions(
             scale: f64,
             diagonal: f64,
             between: f64,
-            x1: f64,
-            y1: f64,
-            z1: f64,
-            x2: f64,
-            y2: f64,
-            z2: f64
+            first_sample_x: f64,
+            first_sample_y: f64,
+            first_measurement: f64,
+            second_sample_x: f64,
+            second_sample_y: f64,
+            second_measurement: f64
         ) -> bool8
             requires in_len <= 4096 && position <= in_len && index <= MAX_QUERIES
             terminates?
-            requires index < queries && index < MAX_QUERIES {
+            requires index < queries && index < MAX_QUERIES
+        {
             let px: ParsedF64 = parse_f64_at(@ws.input_buf[0..in_len], position);
             let py: ParsedF64 = parse_f64_at(@ws.input_buf[0..in_len], px.next_pos);
             transition px.ok && py.ok {
                 false -> false,
-                true -> loop_queries_step_2(ws, in_len, position, index, queries, variance, scale, diagonal, between, x1, y1, z1, x2, y2, z2, py, px)
+                true ->
+                    loop_queries_step_2(
+                        ws,
+                        in_len,
+                        position,
+                        index,
+                        queries,
+                        variance,
+                        scale,
+                        diagonal,
+                        between,
+                        first_sample_x,
+                        first_sample_y,
+                        first_measurement,
+                        second_sample_x,
+                        second_sample_y,
+                        second_measurement,
+                        py,
+                        px
+                    )
             }
 
             machine loop_queries_step_2(
@@ -866,32 +959,54 @@ machine compute_two_point_predictions(
                 scale: f64,
                 diagonal: f64,
                 between: f64,
-                x1: f64,
-                y1: f64,
-                z1: f64,
-                x2: f64,
-                y2: f64,
-                z2: f64,
+                first_sample_x: f64,
+                first_sample_y: f64,
+                first_measurement: f64,
+                second_sample_x: f64,
+                second_sample_y: f64,
+                second_measurement: f64,
                 py: ParsedF64,
                 px: ParsedF64
             ) -> bool8
                 requires in_len <= 4096 && position <= in_len && index <= MAX_QUERIES
                 terminates?
                 requires index < queries && index < MAX_QUERIES
-                requires py.next_pos <= in_len {
+                requires py.next_pos <= in_len
+            {
                 let qx: f64 = px.value;
                 let qy: f64 = py.value;
-                let dx1: f64 = qx - x1;
-                let dy1: f64 = qy - y1;
-                let dx2: f64 = qx - x2;
-                let dy2: f64 = qy - y2;
-                let c1: f64 = variance * decay_exp(|float_ops|::F64::square_root(dx1 * dx1 + dy1 * dy1) / scale);
-                let c2: f64 = variance * decay_exp(|float_ops|::F64::square_root(dx2 * dx2 + dy2 * dy2) / scale);
-                let w1: f64 = (1.0 + (c1 - c2) / (diagonal - between)) * 0.5;
-                let w2: f64 = 1.0 - w1;
-                let mse: f64 = variance + diagonal * (w1 * w1 + w2 * w2) + 2.0 * between * w1 * w2 - 2.0 * (w1 * c1 + w2 * c2);
-                ws.preds[index] = QueryPred { prediction: w1 * z1 + w2 * z2, variance: mse, w1: w1, w2: w2 };
-                loop_queries(ws, in_len, py.next_pos, index + 1, queries, variance, scale, diagonal, between, x1, y1, z1, x2, y2, z2)
+                let first_delta_x: f64 = qx - first_sample_x;
+                let first_delta_y: f64 = qy - first_sample_y;
+                let second_delta_x: f64 = qx - second_sample_x;
+                let second_delta_y: f64 = qy - second_sample_y;
+                let first_covariance: f64 = variance * decay_exp(|float_operations|::F64::square_root(first_delta_x * first_delta_x + first_delta_y * first_delta_y) / scale);
+                let second_covariance: f64 = variance * decay_exp(|float_operations|::F64::square_root(second_delta_x * second_delta_x + second_delta_y * second_delta_y) / scale);
+                let first_weight: f64 = (1.0 + (first_covariance - second_covariance) / (diagonal - between)) * 0.5;
+                let second_weight: f64 = 1.0 - first_weight;
+                let mean_squared_error: f64 = variance + diagonal * (first_weight * first_weight + second_weight * second_weight) + 2.0 * between * first_weight * second_weight - 2.0 * (first_weight * first_covariance + second_weight * second_covariance);
+                ws.preds[index] = QueryPred {
+                    prediction: first_weight * first_measurement + second_weight * second_measurement,
+                    variance: mean_squared_error,
+                    w1: first_weight,
+                    w2: second_weight
+                };
+                loop_queries(
+                    ws,
+                    in_len,
+                    py.next_pos,
+                    index + 1,
+                    queries,
+                    variance,
+                    scale,
+                    diagonal,
+                    between,
+                    first_sample_x,
+                    first_sample_y,
+                    first_measurement,
+                    second_sample_x,
+                    second_sample_y,
+                    second_measurement
+                )
             }
         }
     }
@@ -906,7 +1021,8 @@ machine j_parse_string(
     position: u64
 ) -> JsonStr
     requires position <= buffer.length
-    ensures result.next_pos <= buffer.length {
+    ensures result.next_pos <= buffer.length
+{
     let start: u64 = skip_ws(buffer, position);
     transition start < buffer.length && buffer[start] == 34u8 {
         false -> JsonStr { start: 0, len: 0, next_pos: start, ok: false },
@@ -921,7 +1037,8 @@ machine j_parse_string(
     ) -> JsonStr
         requires cstart <= buffer.length && current >= cstart && current <= buffer.length
         ensures result.next_pos <= buffer.length
-        terminates by buffer.length - current {
+        terminates by buffer.length - current
+    {
         transition current < buffer.length {
             false -> JsonStr { start: 0, len: 0, next_pos: current, ok: false },
             true -> scan_advance(buffer, cstart, current, esc)
@@ -936,7 +1053,8 @@ machine j_parse_string(
             requires cstart <= buffer.length && current >= cstart && current <= buffer.length
             ensures result.next_pos <= buffer.length
             terminates by buffer.length - current
-            requires current < buffer.length {
+            requires current < buffer.length
+        {
             let ch: u8 = buffer[current];
             transition esc {
                 true -> scan(buffer, cstart, current + 1, false),
@@ -954,7 +1072,8 @@ machine j_parse_string(
                 ensures result.next_pos <= buffer.length
                 terminates by buffer.length - current
                 requires current < buffer.length
-                requires !(esc) {
+                requires !(esc)
+            {
                 transition ch == 92u8 {
                     true -> scan(buffer, cstart, current + 1, true),
                     false -> scan_step_3(buffer, cstart, current, esc, ch)
@@ -972,7 +1091,8 @@ machine j_parse_string(
                     terminates by buffer.length - current
                     requires current < buffer.length
                     requires !(esc)
-                    requires ch != 92u8 {
+                    requires ch != 92u8
+                {
                     transition ch == 34u8 {
                         true -> JsonStr {
                                 start: cstart,
@@ -994,7 +1114,8 @@ machine find_substr(
     start: u64
 ) -> u64
     requires start <= haystack.length
-    ensures result <= haystack.length {
+    ensures result <= haystack.length
+{
     search(haystack, needle, start)
 
     machine search(
@@ -1004,7 +1125,8 @@ machine find_substr(
     ) -> u64
         requires position <= haystack.length
         ensures result <= haystack.length
-        terminates by haystack.length - position {
+        terminates by haystack.length - position
+    {
         transition position < haystack.length && needle.length > 0 && needle.length <= haystack.length - position {
             false -> haystack.length,
             true -> search_advance(haystack, needle, position)
@@ -1018,7 +1140,8 @@ machine find_substr(
             requires position <= haystack.length
             ensures result <= haystack.length
             terminates by haystack.length - position
-            requires position < haystack.length && needle.length > 0 && needle.length <= haystack.length - position {
+            requires position < haystack.length && needle.length > 0 && needle.length <= haystack.length - position
+        {
             let selected_branch: bool8 = slice_eq(@haystack[position..position + needle.length], needle);
             transition selected_branch {
                 true -> position,
@@ -1033,7 +1156,8 @@ machine check_against_frozen_json(
     json_len: u64
 ) -> bool8
     requires json_len <= JSON_CAP
-    terminates? {
+    terminates?
+{
     let tp_pos: u64 = find_substr(@ws.json_buf[0..json_len], "\"two_point\":", 0);
     let outcome: bool8 = match tp_pos < json_len {
         false -> false,
@@ -1054,7 +1178,8 @@ machine check_against_frozen_json(
         index: u64
     ) -> bool8
         requires limit <= JSON_CAP && position <= limit && index <= MAX_QUERIES
-        terminates? {
+        terminates?
+    {
         transition index < ws.pred_count && index < MAX_QUERIES {
             false -> true,
             true -> check_queries_advance(ws, limit, position, index)
@@ -1068,7 +1193,8 @@ machine check_against_frozen_json(
         ) -> bool8
             requires limit <= JSON_CAP && position <= limit && index <= MAX_QUERIES
             terminates?
-            requires index < ws.pred_count && index < MAX_QUERIES {
+            requires index < ws.pred_count && index < MAX_QUERIES
+        {
             let w_key: u64 = find_substr(@ws.json_buf[0..limit], "\"weights\":", position);
             transition w_key < limit {
                 false -> false,
@@ -1085,7 +1211,8 @@ machine check_against_frozen_json(
                 requires limit <= JSON_CAP && position <= limit && index <= MAX_QUERIES
                 terminates?
                 requires index < ws.pred_count && index < MAX_QUERIES
-                requires w_key < limit {
+                requires w_key < limit
+            {
                 let br: u64 = find_substr(@ws.json_buf[0..limit], "[", w_key);
                 transition br < limit {
                     false -> false,
@@ -1104,7 +1231,8 @@ machine check_against_frozen_json(
                     terminates?
                     requires index < ws.pred_count && index < MAX_QUERIES
                     requires w_key < limit
-                    requires br < limit {
+                    requires br < limit
+                {
                     let sw1: JsonStr = j_parse_string(@ws.json_buf[0..limit], br + 1);
                     let after_w1: u64 = skip_ws(@ws.json_buf[0..limit], sw1.next_pos);
                     let p_w2: u64 = match after_w1 < limit && ws.json_buf[after_w1] == 44u8 {
@@ -1136,7 +1264,8 @@ machine check_against_frozen_json(
                         requires index < ws.pred_count && index < MAX_QUERIES
                         requires w_key < limit
                         requires br < limit
-                        requires pred_key <= limit, 13 <= limit - pred_key, var_key <= limit, 11 <= limit - var_key {
+                        requires pred_key <= limit, 13 <= limit - pred_key, var_key <= limit, 11 <= limit - var_key
+                    {
                         let sp: JsonStr = j_parse_string(@ws.json_buf[0..limit], pred_key + 13);
                         let sv: JsonStr = j_parse_string(@ws.json_buf[0..limit], var_key + 11);
                         transition sp.ok && sv.ok && sw1.start <= limit && sw1.len <= limit - sw1.start && sw2.start <= limit && sw2.len <= limit - sw2.start
@@ -1165,7 +1294,8 @@ machine check_against_frozen_json(
                             requires sw1.start <= limit, sw1.len <= limit - sw1.start
                             requires sw2.start <= limit, sw2.len <= limit - sw2.start
                             requires sp.start <= limit, sp.len <= limit - sp.start
-                            requires sv.start <= limit, sv.len <= limit - sv.start {
+                            requires sv.start <= limit, sv.len <= limit - sv.start
+                        {
                             let fw1: ParsedF64 = parse_f64_at(@ws.json_buf[sw1.start..sw1.start + sw1.len], 0);
                             let fw2: ParsedF64 = parse_f64_at(@ws.json_buf[sw2.start..sw2.start + sw2.len], 0);
                             let fpred: ParsedF64 = parse_f64_at(@ws.json_buf[sp.start..sp.start + sp.len], 0);
@@ -1200,50 +1330,56 @@ machine spawn_capture(
 ) -> CaptureOutcome
     blocks?
     terminates?
-    reaches |launch_auth|::ProgramLaunch + |time_host|::TimeHost {
-    let stdio: |cp|::StdioConfig = |cp|::StdioConfig {
-        stdin: |cp|::StreamMode::Pipe,
-        stdout: |cp|::StreamMode::Pipe,
-        stderr: |cp|::StreamMode::Pipe
+    reaches |program_launch|::ProgramLaunch + |time_host|::TimeHost
+{
+    let stdio: |console_process|::StdioConfig = |console_process|::StdioConfig {
+        stdin: |console_process|::StreamMode::Pipe,
+        stdout: |console_process|::StreamMode::Pipe,
+        stderr: |console_process|::StreamMode::Pipe
     };
     let no_args: [@[u8]; 0] = [];
     let no_env: [@[u8]; 0] = [];
-    let outcome: CaptureOutcome = match blocks? |cp|::ConsoleProcessService::spawn(executable, @no_args[..], "", @no_env[..], stdio) {
-        |cp|::SpawnOutcome::Error { .. } -> CaptureOutcome { .. },
-        |cp|::SpawnOutcome::Ok { child } -> blocks? drive(move child, stdin_bytes, stdout_buf, stderr_buf)
+    let outcome: CaptureOutcome = match blocks? |console_process|::ConsoleProcessService::spawn(executable, @no_args[..], "", @no_env[..], stdio) {
+        |console_process|::SpawnOutcome::Error { .. } -> CaptureOutcome { .. },
+        |console_process|::SpawnOutcome::Ok { child } -> blocks? drive(move child, stdin_bytes, stdout_buf, stderr_buf)
     };
     outcome
 
     machine write_all_pipe(
-        pipe: @|cp|::PipeWriter,
+        pipe: @|console_process|::PipeWriter,
         bytes: @[u8],
         offset: u64
     )
         requires offset <= bytes.length
         blocks?
-        terminates? {
+        terminates?
+    {
         transition offset < bytes.length {
             false -> {},
             true -> blocks? write_all_pipe_advance(pipe, bytes, offset)
         }
 
         machine write_all_pipe_advance(
-            pipe: @|cp|::PipeWriter,
+            pipe: @|console_process|::PipeWriter,
             bytes: @[u8],
             offset: u64
         )
             requires offset <= bytes.length
             blocks?
             terminates?
-            requires offset < bytes.length {
-            let selected_branch: |cp|::PipeTransferOutcome = blocks? |cp|::ConsoleProcessService::write_pipe(pipe, @bytes[offset..bytes.length]);
+            requires offset < bytes.length
+        {
+            let selected_branch: |console_process|::PipeTransferOutcome = blocks? |console_process|::ConsoleProcessService::write_pipe(
+                pipe,
+                @bytes[offset..bytes.length]
+            );
             transition selected_branch {
-                |cp|::PipeTransferOutcome::Ok { count } -> blocks? write_all_pipe_step_2(pipe, bytes, offset, count),
+                |console_process|::PipeTransferOutcome::Ok { count } -> blocks? write_all_pipe_step_2(pipe, bytes, offset, count),
                 _ -> {}
             }
 
             machine write_all_pipe_step_2(
-                pipe: @|cp|::PipeWriter,
+                pipe: @|console_process|::PipeWriter,
                 bytes: @[u8],
                 offset: u64,
                 count: u64
@@ -1251,7 +1387,8 @@ machine spawn_capture(
                 requires offset <= bytes.length
                 blocks?
                 terminates?
-                requires offset < bytes.length {
+                requires offset < bytes.length
+            {
                 transition count > 0 && count <= bytes.length - offset {
                     true -> blocks? write_all_pipe(pipe, bytes, offset + count),
                     false -> {}
@@ -1261,15 +1398,16 @@ machine spawn_capture(
     }
 
     machine drive(
-        child: |cp|::SpawnedChild,
+        child: |console_process|::SpawnedChild,
         stdin_bytes: @[u8],
         stdout_buf: @mutable [u8],
         stderr_buf: @mutable [u8]
     ) -> CaptureOutcome
         blocks?
         terminates?
-        reaches |time_host|::TimeHost {
-        let |cp|::SpawnedChild {
+        reaches |time_host|::TimeHost
+    {
+        let |console_process|::SpawnedChild {
             process as running,
             stdin as input_pipe,
             stdout as out_pipe,
@@ -1279,20 +1417,20 @@ machine spawn_capture(
             true -> blocks? write_all_pipe(@input_pipe, stdin_bytes, 0),
             false -> {}
         };
-        _ = |cp|::ConsoleProcessService::close_writer(move input_pipe);
+        _ = |console_process|::ConsoleProcessService::close_writer(move input_pipe);
         let freq: u64 = |time_host|::TimeHost::monotonic_ticks_per_second();
         let start: u64 = |time_host|::TimeHost::monotonic_ticks();
         let max_ticks: u64 = freq *| TIMEOUT_SECS;
         let outcome: CaptureOutcome = blocks? poll(move running, @out_pipe, @err_pipe, stdout_buf, stderr_buf, 0, 0, start, max_ticks);
-        _ = |cp|::ConsoleProcessService::close_reader(move out_pipe);
-        _ = |cp|::ConsoleProcessService::close_reader(move err_pipe);
+        _ = |console_process|::ConsoleProcessService::close_reader(move out_pipe);
+        _ = |console_process|::ConsoleProcessService::close_reader(move err_pipe);
         outcome
     }
 
     machine poll(
-        child: |cp|::ChildProcess,
-        out_pipe: @|cp|::PipeReader,
-        err_pipe: @|cp|::PipeReader,
+        child: |console_process|::ChildProcess,
+        out_pipe: @|console_process|::PipeReader,
+        err_pipe: @|console_process|::PipeReader,
         stdout_buf: @mutable [u8],
         stderr_buf: @mutable [u8],
         out_len: u64,
@@ -1303,15 +1441,17 @@ machine spawn_capture(
         blocks?
         terminates?
         reaches |time_host|::TimeHost
-        requires out_len <= stdout_buf.length && err_len <= stderr_buf.length {
-        let state: |cp|::WaitPollOutcome = |cp|::ConsoleProcessService::try_wait(move child);
+        requires out_len <= stdout_buf.length && err_len <= stderr_buf.length
+    {
+        let state: |console_process|::WaitPollOutcome = |console_process|::ConsoleProcessService::try_wait(move child);
         let out_prog: DrainProgress = blocks? drain_pipe(out_pipe, stdout_buf, out_len);
         let err_prog: DrainProgress = blocks? drain_pipe(err_pipe, stderr_buf, err_len);
         let both_ok: bool8 = out_prog.ok && err_prog.ok;
         transition state {
-            |cp|::WaitPollOutcome::Error { .. } -> CaptureOutcome { .. },
-            |cp|::WaitPollOutcome::Exited { status } -> blocks? poll_finish(stdout_buf, stderr_buf, out_len, err_len, status, both_ok, err_prog, out_prog),
-            |cp|::WaitPollOutcome::Running { child as live } ->
+            |console_process|::WaitPollOutcome::Error { .. } -> CaptureOutcome { .. },
+            |console_process|::WaitPollOutcome::Exited { status } ->
+                blocks? poll_finish(stdout_buf, stderr_buf, out_len, err_len, status, both_ok, err_prog, out_prog),
+            |console_process|::WaitPollOutcome::Running { child as live } ->
                 blocks? poll_advance(
                     out_pipe,
                     err_pipe,
@@ -1333,7 +1473,7 @@ machine spawn_capture(
             stderr_buf: @mutable [u8],
             out_len: u64,
             err_len: u64,
-            status: |cp|::ExitStatus,
+            status: |console_process|::ExitStatus,
             both_ok: bool8,
             err_prog: DrainProgress,
             out_prog: DrainProgress
@@ -1341,11 +1481,12 @@ machine spawn_capture(
             blocks?
             terminates?
             reaches |time_host|::TimeHost
-            requires out_len <= stdout_buf.length && err_len <= stderr_buf.length {
+            requires out_len <= stdout_buf.length && err_len <= stderr_buf.length
+        {
             let outcome: CaptureOutcome = match both_ok {
                 true ->
                     match status {
-                        |cp|::ExitStatus::Exited { code } ->
+                        |console_process|::ExitStatus::Exited { code } ->
                             CaptureOutcome {
                                 ok: true,
                                 exit_code: code,
@@ -1360,15 +1501,15 @@ machine spawn_capture(
         }
 
         machine poll_advance(
-            out_pipe: @|cp|::PipeReader,
-            err_pipe: @|cp|::PipeReader,
+            out_pipe: @|console_process|::PipeReader,
+            err_pipe: @|console_process|::PipeReader,
             stdout_buf: @mutable [u8],
             stderr_buf: @mutable [u8],
             out_len: u64,
             err_len: u64,
             start_ticks: u64,
             max_ticks: u64,
-            live: |cp|::ChildProcess,
+            live: |console_process|::ChildProcess,
             both_ok: bool8,
             err_prog: DrainProgress,
             out_prog: DrainProgress
@@ -1376,7 +1517,8 @@ machine spawn_capture(
             blocks?
             terminates?
             reaches |time_host|::TimeHost
-            requires out_len <= stdout_buf.length && err_len <= stderr_buf.length, out_prog.length <= stdout_buf.length, err_prog.length <= stderr_buf.length {
+            requires out_len <= stdout_buf.length && err_len <= stderr_buf.length, out_prog.length <= stdout_buf.length, err_prog.length <= stderr_buf.length
+        {
             let now: u64 = |time_host|::TimeHost::monotonic_ticks();
             transition !both_ok || now < start_ticks || now - start_ticks >= max_ticks {
                 true -> blocks? poll_step_2(stdout_buf, stderr_buf, out_len, err_len, move live),
@@ -1389,26 +1531,27 @@ machine spawn_capture(
                 stderr_buf: @mutable [u8],
                 out_len: u64,
                 err_len: u64,
-                live: |cp|::ChildProcess
+                live: |console_process|::ChildProcess
             ) -> CaptureOutcome
                 blocks?
                 terminates?
                 reaches |time_host|::TimeHost
-                requires out_len <= stdout_buf.length && err_len <= stderr_buf.length {
-                _ = blocks? |cp|::ConsoleProcessService::terminate(move live);
+                requires out_len <= stdout_buf.length && err_len <= stderr_buf.length
+            {
+                _ = blocks? |console_process|::ConsoleProcessService::terminate(move live);
                 CaptureOutcome { .. }
             }
 
             machine poll_step_3(
-                out_pipe: @|cp|::PipeReader,
-                err_pipe: @|cp|::PipeReader,
+                out_pipe: @|console_process|::PipeReader,
+                err_pipe: @|console_process|::PipeReader,
                 stdout_buf: @mutable [u8],
                 stderr_buf: @mutable [u8],
                 out_len: u64,
                 err_len: u64,
                 start_ticks: u64,
                 max_ticks: u64,
-                live: |cp|::ChildProcess,
+                live: |console_process|::ChildProcess,
                 err_prog: DrainProgress,
                 out_prog: DrainProgress
             ) -> CaptureOutcome
@@ -1416,7 +1559,8 @@ machine spawn_capture(
                 terminates?
                 reaches |time_host|::TimeHost
                 requires out_len <= stdout_buf.length
-                    && err_len <= stderr_buf.length, out_prog.length <= stdout_buf.length, err_prog.length <= stderr_buf.length {
+                    && err_len <= stderr_buf.length, out_prog.length <= stdout_buf.length, err_prog.length <= stderr_buf.length
+            {
                 match out_prog.length == out_len && err_prog.length == err_len {
                     true -> blocks? |time_host|::TimeHost::sleep(POLL_MILLIS),
                     false -> {}
@@ -1427,16 +1571,17 @@ machine spawn_capture(
     }
 
     machine drain_pipe(
-        pipe: @|cp|::PipeReader,
+        pipe: @|console_process|::PipeReader,
         buffer: @mutable [u8],
         offset: u64
     ) -> DrainProgress
         blocks?
         requires offset <= buffer.length
-        ensures result.length <= buffer.length {
-        let outcome: DrainProgress = match blocks? |cp|::PipeProbe::available(pipe) {
-            |cp|::PipeTransferOutcome::Error { .. } -> DrainProgress { .. },
-            |cp|::PipeTransferOutcome::Ok { count } -> {
+        ensures result.length <= buffer.length
+    {
+        let outcome: DrainProgress = match blocks? |console_process|::PipeProbe::available(pipe) {
+            |console_process|::PipeTransferOutcome::Error { .. } -> DrainProgress { .. },
+            |console_process|::PipeTransferOutcome::Ok { count } -> {
                 match count <= buffer.length - offset {
                     false -> DrainProgress { .. },
                     true -> blocks? read_exact(pipe, buffer, offset + count, count)
@@ -1447,7 +1592,7 @@ machine spawn_capture(
     }
 
     machine read_exact(
-        pipe: @|cp|::PipeReader,
+        pipe: @|console_process|::PipeReader,
         buffer: @mutable [u8],
         end: u64,
         remaining: u64
@@ -1455,14 +1600,15 @@ machine spawn_capture(
         blocks?
         requires remaining <= end && end <= buffer.length
         ensures result.length <= buffer.length
-        terminates by remaining {
+        terminates by remaining
+    {
         transition remaining == 0 {
             true -> DrainProgress { ok: true, length: end },
             false -> blocks? read_exact_advance(pipe, buffer, end, remaining)
         }
 
         machine read_exact_advance(
-            pipe: @|cp|::PipeReader,
+            pipe: @|console_process|::PipeReader,
             buffer: @mutable [u8],
             end: u64,
             remaining: u64
@@ -1471,16 +1617,21 @@ machine spawn_capture(
             requires remaining <= end && end <= buffer.length
             ensures result.length <= buffer.length
             terminates by remaining
-            requires remaining != 0 {
+            requires remaining != 0
+        {
             let offset: u64 = end - remaining;
-            let selected_branch: |cp|::PipeTransferOutcome = blocks? |cp|::ConsoleProcessService::read_pipe(pipe, @mutable buffer[offset..end], remaining);
+            let selected_branch: |console_process|::PipeTransferOutcome = blocks? |console_process|::ConsoleProcessService::read_pipe(
+                pipe,
+                @mutable buffer[offset..end],
+                remaining
+            );
             transition selected_branch {
-                |cp|::PipeTransferOutcome::Error { .. } -> DrainProgress { .. },
-                |cp|::PipeTransferOutcome::Ok { count } -> blocks? read_exact_step_2(pipe, buffer, end, remaining, count)
+                |console_process|::PipeTransferOutcome::Error { .. } -> DrainProgress { .. },
+                |console_process|::PipeTransferOutcome::Ok { count } -> blocks? read_exact_step_2(pipe, buffer, end, remaining, count)
             }
 
             machine read_exact_step_2(
-                pipe: @|cp|::PipeReader,
+                pipe: @|console_process|::PipeReader,
                 buffer: @mutable [u8],
                 end: u64,
                 remaining: u64,
@@ -1490,7 +1641,8 @@ machine spawn_capture(
                 requires remaining <= end && end <= buffer.length
                 ensures result.length <= buffer.length
                 terminates by remaining
-                requires remaining != 0 {
+                requires remaining != 0
+            {
                 transition count > 0 && count <= remaining {
                     true -> blocks? read_exact(pipe, buffer, end, remaining - count),
                     false -> DrainProgress { .. }
@@ -1503,11 +1655,12 @@ machine spawn_capture(
 machine fs_read_file(
     path: @[u8],
     buffer: @mutable [u8]
-) -> |fs|::IoResult
+) -> |filesystem|::IoResult
     blocks?
-    reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
-    let outcome: |fs|::IoResult = match |byte_obs|::no_nul(path) {
-        false -> |fs|::IoResult::Error { kind: |fs|::ErrorKind::InvalidInput },
+    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
+{
+    let outcome: |filesystem|::IoResult = match |byte_observation|::no_nul(path) {
+        false -> |filesystem|::IoResult::Error { kind: |filesystem|::ErrorKind::InvalidInput },
         true -> blocks? do_read(path, buffer)
     };
     outcome
@@ -1515,11 +1668,12 @@ machine fs_read_file(
     machine do_read(
         path: @[u8],
         buffer: @mutable [u8]
-    ) -> |fs|::IoResult
-        requires |byte_obs|::no_nul(path)
+    ) -> |filesystem|::IoResult
+        requires |byte_observation|::no_nul(path)
         blocks?
-        reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
-        blocks? |fs|::Filesystem::read_all(path as + |paths|::Path, buffer, buffer.length)
+        reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
+    {
+        blocks? |filesystem|::Filesystem::read_all(path as + |paths|::Path, buffer, buffer.length)
     }
 }
 
@@ -1527,8 +1681,9 @@ machine fs_exists(
     path: @[u8]
 ) -> bool8
     blocks?
-    reaches |fs_auth|::FilesystemMetadataQuery {
-    let outcome: bool8 = match |byte_obs|::no_nul(path) {
+    reaches |filesystem_authority|::FilesystemMetadataQuery
+{
+    let outcome: bool8 = match |byte_observation|::no_nul(path) {
         false -> false,
         true -> blocks? do_exists(path)
     };
@@ -1537,10 +1692,11 @@ machine fs_exists(
     machine do_exists(
         path: @[u8]
     ) -> bool8
-        requires |byte_obs|::no_nul(path)
+        requires |byte_observation|::no_nul(path)
         blocks?
-        reaches |fs_auth|::FilesystemMetadataQuery {
-        blocks? |fs|::Filesystem::exists(path as + |paths|::Path)
+        reaches |filesystem_authority|::FilesystemMetadataQuery
+    {
+        blocks? |filesystem|::Filesystem::exists(path as + |paths|::Path)
     }
 }
 
@@ -1558,7 +1714,8 @@ machine parse_decimal_exact(
         accum: u64
     ) -> JsonUint
         requires position <= text.length
-        terminates by text.length - position {
+        terminates by text.length - position
+    {
         transition position < text.length {
             false -> JsonUint { value: accum, next_pos: position, ok: true },
             true -> scan_advance(text, position, accum)
@@ -1571,7 +1728,8 @@ machine parse_decimal_exact(
         ) -> JsonUint
             requires position <= text.length
             terminates by text.length - position
-            requires position < text.length {
+            requires position < text.length
+        {
             let ch: u8 = text[position];
             transition ch >= 48u8 && ch <= 57u8 {
                 true -> scan(text, position + 1, accum *| 10 +| ((ch - 48u8) as u64)),
@@ -1588,7 +1746,8 @@ machine find_byte(
 ) -> u64
     requires position <= buffer.length
     ensures result >= position && result <= buffer.length
-    terminates by buffer.length - position {
+    terminates by buffer.length - position
+{
     transition position < buffer.length {
         true -> find_byte_advance(buffer, target, position),
         false -> buffer.length
@@ -1602,7 +1761,8 @@ machine find_byte(
         requires position <= buffer.length
         ensures result >= position && result <= buffer.length
         terminates by buffer.length - position
-        requires position < buffer.length {
+        requires position < buffer.length
+    {
         transition buffer[position] == target {
             true -> position,
             false -> find_byte(buffer, target, position + 1)
@@ -1621,7 +1781,8 @@ machine check_checker_rows(
     row_idx: u64
 ) -> bool8
     requires out_len <= IO_CAP && position <= out_len && row_idx <= MAX_QUERIES
-    terminates? {
+    terminates?
+{
     transition position < out_len {
         false -> row_idx == ws.pred_count,
         true -> check_checker_rows_advance(ws, out_len, position, row_idx)
@@ -1635,7 +1796,8 @@ machine check_checker_rows(
     ) -> bool8
         requires out_len <= IO_CAP && position <= out_len && row_idx <= MAX_QUERIES
         terminates?
-        requires position < out_len {
+        requires position < out_len
+    {
         let nl: u64 = find_byte(@ws.checker_stdout[0..out_len], 10u8, position);
         let line_end: u64 = match nl > position && ws.checker_stdout[nl - 1] == 13u8 {
             true -> nl - 1,
@@ -1661,17 +1823,23 @@ machine check_checker_rows(
             requires out_len <= IO_CAP && position <= out_len && row_idx <= MAX_QUERIES
             terminates?
             requires position < out_len
-            requires row_idx < MAX_QUERIES, position <= line_end, line_end <= out_len, next_pos <= out_len {
-            let first_param: ParsedF64 = parse_f64_at(@ws.checker_stdout[0..line_end], position);
-            let second_param: ParsedF64 = parse_f64_at(@ws.checker_stdout[0..line_end], first_param.next_pos);
-            let p2: ParsedF64 = parse_f64_at(@ws.checker_stdout[0..line_end], second_param.next_pos);
-            let p3: ParsedF64 = parse_f64_at(@ws.checker_stdout[0..line_end], p2.next_pos);
-            let ref_q: QueryPred = ws.preds[row_idx];
-            let ok: bool8 = first_param.ok && second_param.ok && p2.ok && p3.ok && is_close(first_param.value, ref_q.prediction, 1.0e-7) && is_close(
-                second_param.value,
-                ref_q.variance,
+            requires row_idx < MAX_QUERIES, position <= line_end, line_end <= out_len, next_pos <= out_len
+        {
+            let parsed_prediction: ParsedF64 = parse_f64_at(@ws.checker_stdout[0..line_end], position);
+            let parsed_variance: ParsedF64 = parse_f64_at(@ws.checker_stdout[0..line_end], parsed_prediction.next_pos);
+            let parsed_first_weight: ParsedF64 = parse_f64_at(@ws.checker_stdout[0..line_end], parsed_variance.next_pos);
+            let parsed_second_weight: ParsedF64 = parse_f64_at(@ws.checker_stdout[0..line_end], parsed_first_weight.next_pos);
+            let reference_prediction: QueryPred = ws.preds[row_idx];
+            let ok: bool8 = parsed_prediction.ok && parsed_variance.ok && parsed_first_weight.ok && parsed_second_weight.ok && is_close(
+                parsed_prediction.value,
+                reference_prediction.prediction,
                 1.0e-7
-            ) && is_close(p2.value, ref_q.w1, 1.0e-7) && is_close(p3.value, ref_q.w2, 1.0e-7) && is_close(p2.value + p3.value, 1.0, 1.0e-9);
+            ) && is_close(parsed_variance.value, reference_prediction.variance, 1.0e-7) && is_close(parsed_first_weight.value, reference_prediction.w1, 1.0e-7)
+                && is_close(parsed_second_weight.value, reference_prediction.w2, 1.0e-7) && is_close(
+                parsed_first_weight.value + parsed_second_weight.value,
+                1.0,
+                1.0e-9
+            );
             transition ok {
                 true -> check_checker_rows(ws, out_len, next_pos, row_idx + 1),
                 false -> false
@@ -1685,16 +1853,17 @@ machine run_validation(
 ) -> i32
     blocks?
     terminates?
-    reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
+    reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
+{
     let slen: u64 = match ws.sample_len <= 512 {
         true -> ws.sample_len,
         false -> 512
     };
     mutable pbuf: [u8; 512];
     let tp_in_len: u64 = path_append(@mutable pbuf, copy_to_512(@ws.sample_path[0..slen], @mutable pbuf), "/data/two_point.stdin");
-    let r_in: |fs|::IoResult = blocks? fs_read_file(@pbuf[0..tp_in_len], @mutable ws.input_buf[..]);
+    let r_in: |filesystem|::IoResult = blocks? fs_read_file(@pbuf[0..tp_in_len], @mutable ws.input_buf[..]);
     let in_ok: bool8 = match r_in {
-        |fs|::IoResult::Ok { count } -> count <= 4096 && compute_two_point_predictions(ws, count),
+        |filesystem|::IoResult::Ok { count } -> count <= 4096 && compute_two_point_predictions(ws, count),
         _ -> false
     };
     let outcome: i32 = match !in_ok {
@@ -1704,9 +1873,9 @@ machine run_validation(
         },
         false -> {
             let fr_len: u64 = path_append(@mutable pbuf, copy_to_512(@ws.sample_path[0..slen], @mutable pbuf), "/validation/frozen.json");
-            let r_fr: |fs|::IoResult = blocks? fs_read_file(@pbuf[0..fr_len], @mutable ws.json_buf[..]);
+            let r_fr: |filesystem|::IoResult = blocks? fs_read_file(@pbuf[0..fr_len], @mutable ws.json_buf[..]);
             let fr_ok: bool8 = match r_fr {
-                |fs|::IoResult::Ok { count } -> count <= JSON_CAP && check_against_frozen_json(ws, count),
+                |filesystem|::IoResult::Ok { count } -> count <= JSON_CAP && check_against_frozen_json(ws, count),
                 _ -> false
             };
             match !fr_ok {
@@ -1734,7 +1903,8 @@ machine run_validation(
     )
         requires index <= MAX_QUERIES
         terminates by MAX_QUERIES - index
-        reaches |proc_auth|::StandardOutput {
+        reaches |process_authority|::StandardOutput
+    {
         transition index < ws.pred_count && index < MAX_QUERIES {
             false -> {},
             true -> print_oracle_advance(ws, index)
@@ -1746,22 +1916,23 @@ machine run_validation(
         )
             requires index <= MAX_QUERIES
             terminates by MAX_QUERIES - index
-            reaches |proc_auth|::StandardOutput
-            requires index < ws.pred_count && index < MAX_QUERIES {
+            reaches |process_authority|::StandardOutput
+            requires index < ws.pred_count && index < MAX_QUERIES
+        {
             let quotient: QueryPred = ws.preds[index];
             mutable line: [u8; 512];
-            let l0: u64 = path_append(@mutable line, 0, "query ");
-            let l1: u64 = path_append_u64(@mutable line, l0, index + 1);
-            let l2: u64 = path_append(@mutable line, l1, ": prediction=");
-            let l3: u64 = append_f64_6(@mutable line, l2, quotient.prediction);
-            let l4: u64 = path_append(@mutable line, l3, " variance=");
-            let l5: u64 = append_f64_6(@mutable line, l4, quotient.variance);
-            let l6: u64 = path_append(@mutable line, l5, " weights=");
-            let l7: u64 = append_f64_6(@mutable line, l6, quotient.w1);
-            let l8: u64 = path_append(@mutable line, l7, ",");
-            let l9: u64 = append_f64_6(@mutable line, l8, quotient.w2);
-            let l10: u64 = path_append(@mutable line, l9, "\n");
-            |console|::Console::write(@line[0..l10]);
+            let after_query_label: u64 = path_append(@mutable line, 0, "query ");
+            let after_query_index: u64 = path_append_u64(@mutable line, after_query_label, index + 1);
+            let after_prediction_label: u64 = path_append(@mutable line, after_query_index, ": prediction=");
+            let after_prediction: u64 = append_f64_6(@mutable line, after_prediction_label, quotient.prediction);
+            let after_variance_label: u64 = path_append(@mutable line, after_prediction, " variance=");
+            let after_variance: u64 = append_f64_6(@mutable line, after_variance_label, quotient.variance);
+            let after_weights_label: u64 = path_append(@mutable line, after_variance, " weights=");
+            let after_first_weight: u64 = append_f64_6(@mutable line, after_weights_label, quotient.w1);
+            let after_separator: u64 = path_append(@mutable line, after_first_weight, ",");
+            let after_second_weight: u64 = append_f64_6(@mutable line, after_separator, quotient.w2);
+            let line_length: u64 = path_append(@mutable line, after_second_weight, "\n");
+            |console|::Console::write(@line[0..line_length]);
             print_oracle(ws, index + 1)
         }
     }
@@ -1771,7 +1942,8 @@ machine run_validation(
     ) -> i32
         blocks?
         terminates?
-        reaches |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
+        reaches |process_authority|::StandardError + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
+    {
         // Resolve default checker if omitted
         match ws.checker_len == 0 {
             true -> {
@@ -1805,7 +1977,7 @@ machine run_validation(
                 mutable tsv_p: [u8; 512];
                 let tp: u64 = path_append(@mutable tsv_p, copy_to_512(@ws.psi_path[0..plen], @mutable tsv_p), "/results.tsv");
                 match blocks? fs_read_file(@tsv_p[0..tp], @mutable ws.tsv_buf[..]) {
-                    |fs|::IoResult::Ok { count as tsv_len } -> {
+                    |filesystem|::IoResult::Ok { count as tsv_len } -> {
                         match tsv_len <= 16384 {
                             false -> 1,
                             true -> {
@@ -1842,7 +2014,8 @@ machine run_validation(
         requires tsv_len <= 16384 && position <= tsv_len
         blocks?
         terminates?
-        reaches |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
+        reaches |process_authority|::StandardError + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
+    {
         transition position < tsv_len {
             false -> saw_empty && saw_two_point,
             true -> blocks? verify_tsv_advance(ws, tsv_len, position, saw_empty, saw_two_point)
@@ -1858,8 +2031,9 @@ machine run_validation(
             requires tsv_len <= 16384 && position <= tsv_len
             blocks?
             terminates?
-            reaches |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
-            requires position < tsv_len {
+            reaches |process_authority|::StandardError + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
+            requires position < tsv_len
+        {
             let nl: u64 = find_byte(@ws.tsv_buf[0..tsv_len], 10u8, position);
             let line_end: u64 = match nl > position && ws.tsv_buf[nl - 1] == 13u8 {
                 true -> nl - 1,
@@ -1887,17 +2061,18 @@ machine run_validation(
                 requires tsv_len <= 16384 && position <= tsv_len
                 blocks?
                 terminates?
-                reaches |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+                reaches |process_authority|::StandardError + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
                 requires position < tsv_len
-                requires position <= line_end, line_end <= tsv_len, next_pos <= tsv_len {
-                let t1: u64 = find_byte(@ws.tsv_buf[0..line_end], 9u8, position);
-                let t2: u64 = match t1 < line_end {
-                    true -> find_byte(@ws.tsv_buf[0..line_end], 9u8, t1 + 1),
+                requires position <= line_end, line_end <= tsv_len, next_pos <= tsv_len
+            {
+                let first_tab: u64 = find_byte(@ws.tsv_buf[0..line_end], 9u8, position);
+                let second_tab: u64 = match first_tab < line_end {
+                    true -> find_byte(@ws.tsv_buf[0..line_end], 9u8, first_tab + 1),
                     false -> line_end
                 };
-                transition t1 < line_end && t2 < line_end {
+                transition first_tab < line_end && second_tab < line_end {
                     false -> false,
-                    true -> blocks? verify_tsv_step_3(ws, tsv_len, position, saw_empty, saw_two_point, next_pos, line_end, t2, t1)
+                    true -> blocks? verify_tsv_step_3(ws, tsv_len, position, saw_empty, saw_two_point, next_pos, line_end, second_tab, first_tab)
                 }
 
                 machine verify_tsv_step_3(
@@ -1908,20 +2083,21 @@ machine run_validation(
                     saw_two_point: bool8,
                     next_pos: u64,
                     line_end: u64,
-                    t2: u64,
-                    t1: u64
+                    second_tab: u64,
+                    first_tab: u64
                 ) -> bool8
                     requires tsv_len <= 16384 && position <= tsv_len
                     blocks?
                     terminates?
-                    reaches |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+                    reaches |process_authority|::StandardError + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
                     requires position < tsv_len
-                    requires position <= t1, t1 < t2, t2 < line_end, line_end <= tsv_len, next_pos <= tsv_len {
-                    let is_empty: bool8 = slice_eq(@ws.tsv_buf[position..t1], "empty");
-                    let is_tp: bool8 = slice_eq(@ws.tsv_buf[position..t1], "two_point");
-                    let term_ok: bool8 = slice_eq(@ws.tsv_buf[t1 + 1..t2], "exit");
-                    let det_end: u64 = find_byte(@ws.tsv_buf[0..line_end], 9u8, t2 + 1);
-                    let det_p: JsonUint = parse_decimal_exact(@ws.tsv_buf[t2 + 1..det_end]);
+                    requires position <= first_tab, first_tab < second_tab, second_tab < line_end, line_end <= tsv_len, next_pos <= tsv_len
+                {
+                    let is_empty: bool8 = slice_eq(@ws.tsv_buf[position..first_tab], "empty");
+                    let is_tp: bool8 = slice_eq(@ws.tsv_buf[position..first_tab], "two_point");
+                    let term_ok: bool8 = slice_eq(@ws.tsv_buf[first_tab + 1..second_tab], "exit");
+                    let det_end: u64 = find_byte(@ws.tsv_buf[0..line_end], 9u8, second_tab + 1);
+                    let det_p: JsonUint = parse_decimal_exact(@ws.tsv_buf[second_tab + 1..det_end]);
                     let wanted_exit: u32 = match is_empty {
                         true -> 64u32,
                         false -> 0u32
@@ -1934,7 +2110,8 @@ machine run_validation(
                     machine unexpected_status(
                     ) -> bool8
                         blocks?
-                        reaches |proc_auth|::StandardError {
+                        reaches |process_authority|::StandardError
+                    {
                         |stderr|::ErrorConsole::write_line("unexpected Psi case or exit status in results.tsv");
                         false
                     }
@@ -1952,7 +2129,8 @@ machine run_validation(
                         requires tsv_len <= 16384, next_pos <= tsv_len
                         blocks?
                         terminates?
-                        reaches |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
+                        reaches |process_authority|::StandardError + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
+                    {
                         let case_ok: bool8 = blocks? verify_case(ws, is_empty, wanted_exit);
                         transition case_ok {
                             false -> false,
@@ -1971,7 +2149,8 @@ machine run_validation(
     ) -> bool8
         blocks?
         terminates?
-        reaches |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
+        reaches |process_authority|::StandardError + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
+    {
         let cname: @[u8] = match is_empty {
             true -> "empty",
             false -> "two_point"
@@ -1996,21 +2175,21 @@ machine run_validation(
         let in0: u64 = path_append(@mutable pbuf, copy_to_512(@ws.sample_path[0..slen], @mutable pbuf), "/data/");
         let in1: u64 = path_append(@mutable pbuf, in0, cname);
         let in2: u64 = path_append(@mutable pbuf, in1, ".stdin");
-        let r_in: |fs|::IoResult = blocks? fs_read_file(@pbuf[0..in2], @mutable ws.input_buf[..]);
+        let r_in: |filesystem|::IoResult = blocks? fs_read_file(@pbuf[0..in2], @mutable ws.input_buf[..]);
 
-        let first_param: u64 = path_append(@mutable pbuf, copy_to_512(@ws.psi_path[0..plen], @mutable pbuf), "/");
-        let second_param: u64 = path_append(@mutable pbuf, first_param, cname);
-        let po_len: u64 = path_append(@mutable pbuf, second_param, ".stdout");
-        let r_po: |fs|::IoResult = blocks? fs_read_file(@pbuf[0..po_len], @mutable ws.psi_stdout[..]);
-        let pe_len: u64 = path_append(@mutable pbuf, second_param, ".stderr");
-        let r_pe: |fs|::IoResult = blocks? fs_read_file(@pbuf[0..pe_len], @mutable ws.psi_stderr[..]);
+        let after_directory: u64 = path_append(@mutable pbuf, copy_to_512(@ws.psi_path[0..plen], @mutable pbuf), "/");
+        let case_path_length: u64 = path_append(@mutable pbuf, after_directory, cname);
+        let po_len: u64 = path_append(@mutable pbuf, case_path_length, ".stdout");
+        let r_po: |filesystem|::IoResult = blocks? fs_read_file(@pbuf[0..po_len], @mutable ws.psi_stdout[..]);
+        let pe_len: u64 = path_append(@mutable pbuf, case_path_length, ".stderr");
+        let r_pe: |filesystem|::IoResult = blocks? fs_read_file(@pbuf[0..pe_len], @mutable ws.psi_stderr[..]);
 
         let outcome: bool8 = match r_in {
-            |fs|::IoResult::Ok { count as in_len } ->
+            |filesystem|::IoResult::Ok { count as in_len } ->
                 match r_po {
-                    |fs|::IoResult::Ok { count as psi_out_len } ->
+                    |filesystem|::IoResult::Ok { count as psi_out_len } ->
                         match r_pe {
-                            |fs|::IoResult::Ok { count as psi_err_len } -> {
+                            |filesystem|::IoResult::Ok { count as psi_err_len } -> {
                                 match in_len <= 4096 && psi_out_len <= IO_CAP && psi_err_len == 0 {
                                     false -> false,
                                     true -> {
@@ -2065,7 +2244,8 @@ machine parse_cli(
     ws: @mutable KrigingWorkspace
 ) -> bool8
     terminates?
-    reaches |proc_auth|::ProcessArguments {
+    reaches |process_authority|::ProcessArguments
+{
     ws.sample_len = copy_to_512("samples/programs/scientific/ordinary_kriging", @mutable ws.sample_path);
     walk(ws, 1, 0);
     ws.check_oracle || (ws.native_len > 0 && ws.psi_len > 0)
@@ -2077,14 +2257,15 @@ machine parse_cli(
     )
         requires index <= 16
         terminates?
-        reaches |proc_auth|::ProcessArguments {
+        reaches |process_authority|::ProcessArguments
+    {
         mutable next_count: u64 = pos_count;
         let consumed: u64 = match index < 16 {
             false -> 0u64,
             true -> {
                 mutable buffer: [u8; 512];
-                match |args_svc|::ProcessArgumentReader::read_argument(index, @mutable buffer[..]) {
-                    |args_svc|::ArgumentRead::Ok { length } -> {
+                match |arguments|::ProcessArgumentReader::read_argument(index, @mutable buffer[..]) {
+                    |arguments|::ArgumentRead::Ok { length } -> {
                         match length <= 512 {
                             false -> 0u64,
                             true -> {
@@ -2097,8 +2278,8 @@ machine parse_cli(
                                         match slice_eq(@buffer[0..length], "--checker") && index + 1 < 16 {
                                             true -> {
                                                 mutable vbuf: [u8; 512];
-                                                match |args_svc|::ProcessArgumentReader::read_argument(index + 1, @mutable vbuf[..]) {
-                                                    |args_svc|::ArgumentRead::Ok { length as vlen } -> {
+                                                match |arguments|::ProcessArgumentReader::read_argument(index + 1, @mutable vbuf[..]) {
+                                                    |arguments|::ArgumentRead::Ok { length as vlen } -> {
                                                         match vlen <= 512 {
                                                             true -> {
                                                                 ws.checker_len = copy_to_512(@vbuf[0..vlen], @mutable ws.checker_path);
@@ -2114,8 +2295,8 @@ machine parse_cli(
                                                 match slice_eq(@buffer[0..length], "--sample") && index + 1 < 16 {
                                                     true -> {
                                                         mutable vbuf: [u8; 512];
-                                                        match |args_svc|::ProcessArgumentReader::read_argument(index + 1, @mutable vbuf[..]) {
-                                                            |args_svc|::ArgumentRead::Ok { length as vlen } -> {
+                                                        match |arguments|::ProcessArgumentReader::read_argument(index + 1, @mutable vbuf[..]) {
+                                                            |arguments|::ArgumentRead::Ok { length as vlen } -> {
                                                                 match vlen <= 512 {
                                                                     true -> {
                                                                         ws.sample_len = copy_to_512(@vbuf[0..vlen], @mutable ws.sample_path);
@@ -2164,9 +2345,10 @@ public machine main()
     terminates?
     crashes? Trap
     crashes? Abort
-    reaches |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |proc_exit|::ProcessExit + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
+    reaches |process_authority|::ProcessArguments + |process_authority|::StandardOutput + |process_authority|::StandardError + |process_exit|::ProcessExit + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
+{
     match |pages|::allocate_zeroed::<KrigingWorkspace>(1u64) {
-        |pages|::ZeroedAllocation::Failed -> |proc_exit|::ProcessExit::exit_process(1),
+        |pages|::ZeroedAllocation::Failed -> |process_exit|::ProcessExit::exit_process(1),
         |pages|::ZeroedAllocation::Ready { storage } -> {
             mutable workspace_storage: |pages|::PageBuffer<KrigingWorkspace> = move storage;
             let slots: @mutable [KrigingWorkspace] = |pages|::as_mut_slice::<KrigingWorkspace>(@mutable workspace_storage);
@@ -2183,7 +2365,7 @@ public machine main()
                 false -> 1
             };
             |pages|::release_plain::<KrigingWorkspace>(move workspace_storage);
-            |proc_exit|::ProcessExit::exit_process(exit_code);
+            |process_exit|::ProcessExit::exit_process(exit_code);
         }
     };
 }

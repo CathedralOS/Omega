@@ -74,54 +74,54 @@ public machine lowest_view(
     let outcome: u16 = match bits == 0u64 {
         true -> 64u16,
         false -> {
-            let z32: bool8 = (bits & 0xffffffffu64) == 0u64;
-            let m1: u64 = match z32 {
+            let low_32_bits_zero: bool8 = (bits & 0xffffffffu64) == 0u64;
+            let bits_after_32_bit_check: u64 = match low_32_bits_zero {
                 true -> bits >> 32u64,
                 false -> bits
             };
-            let b1: u16 = match z32 {
+            let count_after_32_bit_check: u16 = match low_32_bits_zero {
                 true -> 32u16,
                 false -> 0u16
             };
-            let z16: bool8 = (m1 & 0xffffu64) == 0u64;
-            let m2: u64 = match z16 {
-                true -> m1 >> 16u64,
-                false -> m1
+            let low_16_bits_zero: bool8 = (bits_after_32_bit_check & 0xffffu64) == 0u64;
+            let bits_after_16_bit_check: u64 = match low_16_bits_zero {
+                true -> bits_after_32_bit_check >> 16u64,
+                false -> bits_after_32_bit_check
             };
-            let b2: u16 = match z16 {
-                true -> b1 + 16u16,
-                false -> b1
+            let count_after_16_bit_check: u16 = match low_16_bits_zero {
+                true -> count_after_32_bit_check + 16u16,
+                false -> count_after_32_bit_check
             };
-            let z8: bool8 = (m2 & 0xffu64) == 0u64;
-            let m3: u64 = match z8 {
-                true -> m2 >> 8u64,
-                false -> m2
+            let low_8_bits_zero: bool8 = (bits_after_16_bit_check & 0xffu64) == 0u64;
+            let bits_after_8_bit_check: u64 = match low_8_bits_zero {
+                true -> bits_after_16_bit_check >> 8u64,
+                false -> bits_after_16_bit_check
             };
-            let b3: u16 = match z8 {
-                true -> b2 + 8u16,
-                false -> b2
+            let count_after_8_bit_check: u16 = match low_8_bits_zero {
+                true -> count_after_16_bit_check + 8u16,
+                false -> count_after_16_bit_check
             };
-            let z4: bool8 = (m3 & 0xfu64) == 0u64;
-            let m4: u64 = match z4 {
-                true -> m3 >> 4u64,
-                false -> m3
+            let low_4_bits_zero: bool8 = (bits_after_8_bit_check & 0xfu64) == 0u64;
+            let bits_after_4_bit_check: u64 = match low_4_bits_zero {
+                true -> bits_after_8_bit_check >> 4u64,
+                false -> bits_after_8_bit_check
             };
-            let b4: u16 = match z4 {
-                true -> b3 + 4u16,
-                false -> b3
+            let count_after_4_bit_check: u16 = match low_4_bits_zero {
+                true -> count_after_8_bit_check + 4u16,
+                false -> count_after_8_bit_check
             };
-            let z2: bool8 = (m4 & 0x3u64) == 0u64;
-            let m5: u64 = match z2 {
-                true -> m4 >> 2u64,
-                false -> m4
+            let low_2_bits_zero: bool8 = (bits_after_4_bit_check & 0x3u64) == 0u64;
+            let bits_after_2_bit_check: u64 = match low_2_bits_zero {
+                true -> bits_after_4_bit_check >> 2u64,
+                false -> bits_after_4_bit_check
             };
-            let b5: u16 = match z2 {
-                true -> b4 + 2u16,
-                false -> b4
+            let count_after_2_bit_check: u16 = match low_2_bits_zero {
+                true -> count_after_4_bit_check + 2u16,
+                false -> count_after_4_bit_check
             };
-            match (m5 & 0x1u64) == 0u64 {
-                true -> b5 + 1u16,
-                false -> b5
+            match (bits_after_2_bit_check & 0x1u64) == 0u64 {
+                true -> count_after_2_bit_check + 1u16,
+                false -> count_after_2_bit_check
             }
         }
     };
@@ -154,18 +154,18 @@ machine apply_conflict_edges_loop(
     queued: @mutable [bool8],
     forced_domains: @mutable [u32],
     forced_views: @mutable [u16],
-    forced_len: u64
+    forced_length: u64
 ) -> u64
     requires conflict_count <= conflicts.length
         && index <= conflict_count
         && domain_count <= retained_masks.length
         && domain_count <= queued.length
-        && forced_len <= forced_domains.length
-        && forced_len <= forced_views.length
+        && forced_length <= forced_domains.length
+        && forced_length <= forced_views.length
     terminates by conflict_count - index
 {
     let outcome: u64 = match (index < conflict_count) {
-        false -> forced_len,
+        false -> forced_length,
         true -> {
             let entry: ConflictEntry = conflicts[index];
             let match_left: bool8 = entry.left_domain == member && entry.left_view == home;
@@ -193,12 +193,12 @@ machine apply_conflict_edges_loop(
                         queued,
                         forced_domains,
                         forced_views,
-                        forced_len
+                        forced_length
                     ),
                 true -> {
-                    let prev_mask: u64 = retained_masks[n_idx];
+                    let previous_mask: u64 = retained_masks[n_idx];
                     // Only active unassigned domains have nonzero mask; already-zeroed masks are inactive.
-                    match prev_mask == 0u64 {
+                    match previous_mask == 0u64 {
                         true ->
                             apply_conflict_edges_loop(
                                 conflicts,
@@ -211,21 +211,21 @@ machine apply_conflict_edges_loop(
                                 queued,
                                 forced_domains,
                                 forced_views,
-                                forced_len
+                                forced_length
                             ),
                         false -> {
-                            let next_mask: u64 = prev_mask & (~bit_u64(bad_view));
+                            let next_mask: u64 = previous_mask & (~bit_u64(bad_view));
                             retained_masks[n_idx] = next_mask;
                             match {
                                 // Sentinel `forced_domains.length + 1` signals stranding.
                                 next_mask == 0u64 -> 18446744073709551615u64,
                                 popcount_u64(next_mask) == 1u64 && !queued[n_idx] ->
-                                    match forced_len < forced_domains.length && forced_len < forced_views.length {
+                                    match forced_length < forced_domains.length && forced_length < forced_views.length {
                                         false -> 18446744073709551615u64,
                                         true -> {
                                             queued[n_idx] = true;
-                                            forced_domains[forced_len] = neighbor;
-                                            forced_views[forced_len] = lowest_view(next_mask);
+                                            forced_domains[forced_length] = neighbor;
+                                            forced_views[forced_length] = lowest_view(next_mask);
                                             apply_conflict_edges_loop(
                                                 conflicts,
                                                 conflict_count,
@@ -237,7 +237,7 @@ machine apply_conflict_edges_loop(
                                                 queued,
                                                 forced_domains,
                                                 forced_views,
-                                                forced_len + 1u64
+                                                forced_length + 1u64
                                             )
                                         }
                                     },
@@ -253,7 +253,7 @@ machine apply_conflict_edges_loop(
                                         queued,
                                         forced_domains,
                                         forced_views,
-                                        forced_len
+                                        forced_length
                                     )
                             }
                         }
@@ -274,22 +274,22 @@ machine propagate_forced_loop(
     forced_domains: @mutable [u32],
     forced_views: @mutable [u16],
     cursor: u64,
-    forced_len: u64
+    forced_length: u64
 ) -> bool8
     requires conflict_count <= conflicts.length
         && domain_count <= retained_masks.length
         && domain_count <= queued.length
-        && forced_len <= forced_domains.length
-        && forced_len <= forced_views.length
-        && cursor <= forced_len
+        && forced_length <= forced_domains.length
+        && forced_length <= forced_views.length
+        && cursor <= forced_length
     terminates by forced_domains.length - cursor
 {
-    let outcome: bool8 = match (cursor >= forced_len) {
+    let outcome: bool8 = match (cursor >= forced_length) {
         true -> false,
         false -> {
             let member: u32 = forced_domains[cursor];
             let home: u16 = forced_views[cursor];
-            let next_len: u64 = apply_conflict_edges_loop(
+            let next_length: u64 = apply_conflict_edges_loop(
                 conflicts,
                 conflict_count,
                 0u64,
@@ -300,12 +300,12 @@ machine propagate_forced_loop(
                 queued,
                 forced_domains,
                 forced_views,
-                forced_len
+                forced_length
             );
-            match next_len == 18446744073709551615u64 {
+            match next_length == 18446744073709551615u64 {
                 true -> true,
                 false -> {
-                    match cursor + 1u64 <= next_len && next_len <= forced_domains.length && next_len <= forced_views.length {
+                    match cursor + 1u64 <= next_length && next_length <= forced_domains.length && next_length <= forced_views.length {
                         true ->
                             propagate_forced_loop(
                                 conflicts,
@@ -316,7 +316,7 @@ machine propagate_forced_loop(
                                 forced_domains,
                                 forced_views,
                                 cursor + 1u64,
-                                next_len
+                                next_length
                             ),
                         false -> true
                     }
@@ -354,19 +354,19 @@ public machine propagate_forced(
 machine clique_all_conflict_loop(
     domain_conflict_masks: @[u64],
     clique: @[u32],
-    clique_len: u64,
+    clique_length: u64,
     neighbor: u32,
     index: u64
 ) -> bool8
-    requires clique_len <= clique.length && index <= clique_len
-    terminates by clique_len - index
+    requires clique_length <= clique.length && index <= clique_length
+    terminates by clique_length - index
 {
-    let outcome: bool8 = match (index < clique_len) {
+    let outcome: bool8 = match (index < clique_length) {
         false -> true,
         true -> {
             match domains_conflict(domain_conflict_masks, clique[index], neighbor) {
                 false -> false,
-                true -> clique_all_conflict_loop(domain_conflict_masks, clique, clique_len, neighbor, index + 1u64)
+                true -> clique_all_conflict_loop(domain_conflict_masks, clique, clique_length, neighbor, index + 1u64)
             }
         }
     };
@@ -382,9 +382,9 @@ machine clique_inner_loop(
     pool_size: u64,
     neighbor: u64,
     clique: @mutable [u32],
-    clique_len: u64
+    clique_length: u64
 ) -> bool8
-    requires domain_count <= retained_masks.length && neighbor <= domain_count && clique_len <= clique.length
+    requires domain_count <= retained_masks.length && neighbor <= domain_count && clique_length <= clique.length
     terminates by domain_count - neighbor
 {
     let outcome: bool8 = match (neighbor < domain_count) {
@@ -393,10 +393,11 @@ machine clique_inner_loop(
             let keeps: u64 = retained_masks[neighbor];
             let is_subset: bool8 = keeps != 0u64 && (keeps & (~pool_mask)) == 0u64;
             match neighbor == base || !is_subset || neighbor > 4294967295u64 {
-                true -> clique_inner_loop(retained_masks, domain_count, domain_conflict_masks, base, pool_mask, pool_size, neighbor + 1u64, clique, clique_len),
+                true ->
+                    clique_inner_loop(retained_masks, domain_count, domain_conflict_masks, base, pool_mask, pool_size, neighbor + 1u64, clique, clique_length),
                 false -> {
                     let nb_u32: u32 = neighbor as u32;
-                    match clique_all_conflict_loop(domain_conflict_masks, clique, clique_len, nb_u32, 0u64) {
+                    match clique_all_conflict_loop(domain_conflict_masks, clique, clique_length, nb_u32, 0u64) {
                         false ->
                             clique_inner_loop(
                                 retained_masks,
@@ -407,15 +408,15 @@ machine clique_inner_loop(
                                 pool_size,
                                 neighbor + 1u64,
                                 clique,
-                                clique_len
+                                clique_length
                             ),
                         true -> {
-                            match clique_len < clique.length {
+                            match clique_length < clique.length {
                                 false -> true,
                                 true -> {
-                                    clique[clique_len] = nb_u32;
-                                    let next_len: u64 = clique_len + 1u64;
-                                    match next_len > pool_size {
+                                    clique[clique_length] = nb_u32;
+                                    let next_length: u64 = clique_length + 1u64;
+                                    match next_length > pool_size {
                                         true -> true,
                                         false ->
                                             clique_inner_loop(
@@ -427,7 +428,7 @@ machine clique_inner_loop(
                                                 pool_size,
                                                 neighbor + 1u64,
                                                 clique,
-                                                next_len
+                                                next_length
                                             )
                                     }
                                 }

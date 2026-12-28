@@ -35,8 +35,9 @@ fn check_with_vendor(source: &str, modules: &[(&str, &str)]) -> Result<(), Vec<D
         &support::repository_root().join("source/library"),
     )
     .unwrap();
-    let temp = TemporaryDirectory::create("supplied-provider-readiness", false).unwrap();
-    let root = temp.path().join("app");
+    let temporary_directory =
+        TemporaryDirectory::create("supplied-provider-readiness", false).unwrap();
+    let root = temporary_directory.path().join("app");
     let vendor = root.join("vendor");
     std::fs::create_dir_all(&vendor).unwrap();
     std::fs::copy(
@@ -80,7 +81,7 @@ fn check_with_vendor(source: &str, modules: &[(&str, &str)]) -> Result<(), Vec<D
         &[target],
         true,
         false,
-        &temp.path().join("out"),
+        &temporary_directory.path().join("out"),
         Default::default(),
     )?;
     products

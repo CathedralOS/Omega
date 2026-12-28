@@ -673,8 +673,8 @@ impl WindowSummary {
     }
 
     fn reset(&mut self, blocks: &mut [ReuseBlockSlot]) {
-        for &b in &self.active_blocks {
-            blocks[b].window = WindowBlockSummary::default();
+        for &active_block in &self.active_blocks {
+            blocks[active_block].window = WindowBlockSummary::default();
         }
         self.anchored_store_items.clear();
         self.active_blocks.clear();
@@ -715,10 +715,12 @@ impl ShareableScratch {
     #[inline]
     fn set_exit_and_queue(&mut self, blocks: &mut [ReuseBlockSlot], block: usize, exit: u8) {
         self.mark_touched(blocks, block);
-        let s = &mut blocks[block].shareable_state;
-        *s = (*s & !SCRATCH_EXIT_MASK) | ((exit & 0x03) << SCRATCH_EXIT_SHIFT) | SCRATCH_HAS_EXIT;
-        if (*s & SCRATCH_QUEUED) == 0 {
-            *s |= SCRATCH_QUEUED;
+        let shareable_state = &mut blocks[block].shareable_state;
+        *shareable_state = (*shareable_state & !SCRATCH_EXIT_MASK)
+            | ((exit & 0x03) << SCRATCH_EXIT_SHIFT)
+            | SCRATCH_HAS_EXIT;
+        if (*shareable_state & SCRATCH_QUEUED) == 0 {
+            *shareable_state |= SCRATCH_QUEUED;
             self.pending.push_back(block as u32);
         }
     }
@@ -730,18 +732,18 @@ impl ShareableScratch {
 
     #[inline]
     fn exit_or_entry(blocks: &[ReuseBlockSlot], block: usize) -> u8 {
-        let s = blocks[block].shareable_state;
-        if (s & SCRATCH_HAS_EXIT) != 0 {
-            (s & SCRATCH_EXIT_MASK) >> SCRATCH_EXIT_SHIFT
+        let shareable_state = blocks[block].shareable_state;
+        if (shareable_state & SCRATCH_HAS_EXIT) != 0 {
+            (shareable_state & SCRATCH_EXIT_MASK) >> SCRATCH_EXIT_SHIFT
         } else {
-            s & SCRATCH_ENTRY_MASK
+            shareable_state & SCRATCH_ENTRY_MASK
         }
     }
 
     fn reset(&mut self, blocks: &mut [ReuseBlockSlot]) {
         self.pending.clear();
-        for b in self.touched.drain(..) {
-            blocks[b as usize].shareable_state = 0;
+        for touched_block in self.touched.drain(..) {
+            blocks[touched_block as usize].shareable_state = 0;
         }
     }
 }
@@ -1300,13 +1302,13 @@ pub(crate) fn assign(request: SlotAssignmentRequest<'_>) -> Assignment {
         let window = if window_index[root] != NO_WINDOW {
             window_index[root] as usize
         } else {
-            let w = window_def_counts.len();
+            let new_window_index = window_def_counts.len();
             window_def_counts.push(0);
-            window_index[root] = u32::try_from(w)
+            window_index[root] = u32::try_from(new_window_index)
                 .ok()
                 .filter(|&slot| slot != NO_WINDOW)
                 .expect("window index fits in u32");
-            w
+            new_window_index
         };
         def_window.push(window);
         window_def_counts[window] += 1;
@@ -1335,8 +1337,8 @@ pub(crate) fn assign(request: SlotAssignmentRequest<'_>) -> Assignment {
     let resolve_window = |mapped: Option<usize>| -> usize {
         mapped
             .and_then(|root| window_index.get(root).copied())
-            .filter(|&w| w != NO_WINDOW)
-            .map(|w| w as usize)
+            .filter(|&mapped_window| mapped_window != NO_WINDOW)
+            .map(|mapped_window| mapped_window as usize)
             .unwrap_or(windowless)
     };
     let resolve_end_window =
@@ -1519,8 +1521,8 @@ pub(crate) fn assign(request: SlotAssignmentRequest<'_>) -> Assignment {
                                     let mut queue = std::collections::VecDeque::new();
                                     seen[header_pos as usize] = true;
                                     queue.push_back(header_pos as usize);
-                                    while let Some(b) = queue.pop_front() {
-                                        for &next in blocks[b].successors.as_slice() {
+                                    while let Some(queued_block) = queue.pop_front() {
+                                        for &next in blocks[queued_block].successors.as_slice() {
                                             let next = next as usize;
                                             if !seen[next] {
                                                 seen[next] = true;

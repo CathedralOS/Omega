@@ -377,10 +377,10 @@ mod tests {
             package: PackageKeyIdentity::from_digest([1; 32]).unwrap(),
             target: TargetProfile::host(),
             rows: [&other_permission, &component, &permission]
-                .map(|r| {
+                .map(|permission_row| {
                     (
-                        wire::digest_encoder::content_identity(r.key_bytes()),
-                        r.canonical_text().to_owned(),
+                        wire::digest_encoder::content_identity(permission_row.key_bytes()),
+                        permission_row.canonical_text().to_owned(),
                     )
                 })
                 .to_vec(),

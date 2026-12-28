@@ -10,17 +10,17 @@ use std::fs;
 use std::path::Path;
 use std::process::{Command, Stdio};
 
-fn run_check(dir: &Path, extra_args: &[&str]) -> (bool, String) {
+fn run_check(directory: &Path, extra_arguments: &[&str]) -> (bool, String) {
     let library = std::env::var_os("OMEGA_LIBRARY_ROOT")
         .map(std::path::PathBuf::from)
         .unwrap_or_else(|| support::repository_root().join("source/library"));
-    let mut args = vec!["--check"];
-    args.extend_from_slice(extra_args);
-    args.push("build.omg");
+    let mut arguments = vec!["--check"];
+    arguments.extend_from_slice(extra_arguments);
+    arguments.push("build.omg");
     let output = Command::new(env!("CARGO_BIN_EXE_omega"))
         .env("OMEGA_LIBRARY_ROOT", &library)
-        .args(&args)
-        .current_dir(dir)
+        .args(&arguments)
+        .current_dir(directory)
         .stdin(Stdio::null())
         .output()
         .unwrap();
@@ -40,10 +40,10 @@ fn run_check(dir: &Path, extra_args: &[&str]) -> (bool, String) {
 fn helper_transfers_owned_view_and_override_reaches_only_intended_child() {
     let sandbox = TemporaryDirectory::create("delegated-fs-owned-override", false).unwrap();
     let root = sandbox.path();
-    let app = root.join("app");
+    let application_directory = root.join("app");
     let firmware = root.join("firmware");
     let sibling = root.join("sibling");
-    fs::create_dir_all(&app).unwrap();
+    fs::create_dir_all(&application_directory).unwrap();
     fs::create_dir_all(&firmware).unwrap();
     fs::create_dir_all(&sibling).unwrap();
 
@@ -150,7 +150,7 @@ machine build(plan: @mutable BuildPlan) blocks? {
     .unwrap();
 
     fs::write(
-        app.join("build.omg"),
+        application_directory.join("build.omg"),
         r#"use {omega}/build/dependency.omg;
 use {omega}/build/filesystem.omg as fs;
 machine register_firmware<'storage>(plan: @mutable BuildPlan<'storage>) -> DependencyRegistration {
@@ -170,10 +170,14 @@ machine build(plan: @mutable BuildPlan) {
 }"#,
     )
     .unwrap();
-    fs::write(app.join("main.omg"), "public machine ok() -> u32 { 0u32 }").unwrap();
+    fs::write(
+        application_directory.join("main.omg"),
+        "public machine ok() -> u32 { 0u32 }",
+    )
+    .unwrap();
 
-    let (ok, report) = run_check(&app, &[]);
-    assert!(ok, "{report}");
+    let (command_succeeded, report) = run_check(&application_directory, &[]);
+    assert!(command_succeeded, "{report}");
 }
 
 /// A parent can borrow a memory filesystem held through its Build return, while
@@ -244,9 +248,9 @@ machine build(plan: @mutable BuildPlan) suspends? {
         "public machine ok() -> u32 { 0u32 }",
     )
     .unwrap();
-    let (ok, report) = run_check(&valid_borrow, &[]);
+    let (command_succeeded, report) = run_check(&valid_borrow, &[]);
     assert!(
-        ok,
+        command_succeeded,
         "valid parent borrow held through child completion must succeed: {report}"
     );
 
@@ -273,9 +277,9 @@ machine build(plan: @mutable BuildPlan) {
 }"#,
     )
     .unwrap();
-    let (ok, report) = run_check(&bad_helper, &[]);
+    let (command_succeeded, report) = run_check(&bad_helper, &[]);
     assert!(
-        !ok,
+        !command_succeeded,
         "lending a helper local to a child must be rejected: {report}"
     );
 
@@ -302,9 +306,9 @@ machine build(plan: @mutable BuildPlan) suspends? {
 }"#,
     )
     .unwrap();
-    let (ok, report) = run_check(&bad_mutation, &[]);
+    let (command_succeeded, report) = run_check(&bad_mutation, &[]);
     assert!(
-        !ok,
+        !command_succeeded,
         "mutating backing while a child borrow is live must be rejected: {report}"
     );
 }
@@ -316,10 +320,10 @@ fn two_concurrent_children_read_same_path_from_different_views() {
     let sandbox = TemporaryDirectory::create("delegated-fs-concurrent", false).unwrap();
     let root = sandbox.path();
     for (name, expected_byte) in [("child_a", 65u8), ("child_b", 66u8)] {
-        let dir = root.join(name);
-        fs::create_dir_all(&dir).unwrap();
+        let directory = root.join(name);
+        fs::create_dir_all(&directory).unwrap();
         fs::write(
-            dir.join("build.omg"),
+            directory.join("build.omg"),
             format!(
                 r#"use {{omega}}/build/filesystem.omg as fs;
 machine build(plan: @mutable BuildPlan) blocks? {{
@@ -345,14 +349,20 @@ machine build(plan: @mutable BuildPlan) blocks? {{
             ),
         )
         .unwrap();
-        fs::write(dir.join("main.omg"), "public machine ok() -> u32 { 1u32 }").unwrap();
+        fs::write(
+            directory.join("main.omg"),
+            "public machine ok() -> u32 { 1u32 }",
+        )
+        .unwrap();
     }
 
-    for (app_name, child_name, content) in [("app_a", "child_a", "A"), ("app_b", "child_b", "B")] {
-        let app = root.join(app_name);
-        fs::create_dir_all(&app).unwrap();
+    for (application_name, child_name, content) in
+        [("app_a", "child_a", "A"), ("app_b", "child_b", "B")]
+    {
+        let application_directory = root.join(application_name);
+        fs::create_dir_all(&application_directory).unwrap();
         fs::write(
-            app.join("build.omg"),
+            application_directory.join("build.omg"),
             format!(
                 r#"use {{omega}}/build/dependency.omg;
 use {{omega}}/build/filesystem.omg as fs;
@@ -368,18 +378,22 @@ machine register<'storage>(plan: @mutable BuildPlan<'storage>) -> DependencyRegi
 }}
 machine build(plan: @mutable BuildPlan) {{
     _ = register(plan);
-    plan.product = BuildProduct::Package {{ name: "{app_name}" }};
+    plan.product = BuildProduct::Package {{ name: "{application_name}" }};
 }}"#
             ),
         )
         .unwrap();
-        fs::write(app.join("main.omg"), "public machine ok() -> u32 { 0u32 }").unwrap();
+        fs::write(
+            application_directory.join("main.omg"),
+            "public machine ok() -> u32 { 0u32 }",
+        )
+        .unwrap();
     }
 
-    let app_a = root.join("app_a");
-    let app_b = root.join("app_b");
-    let handle_a = std::thread::spawn(move || run_check(&app_a, &[]));
-    let handle_b = std::thread::spawn(move || run_check(&app_b, &[]));
+    let application_a = root.join("app_a");
+    let application_b = root.join("app_b");
+    let handle_a = std::thread::spawn(move || run_check(&application_a, &[]));
+    let handle_b = std::thread::spawn(move || run_check(&application_b, &[]));
     let (ok_a, report_a) = handle_a.join().unwrap();
     let (ok_b, report_b) = handle_b.join().unwrap();
     assert!(ok_a, "child A failed: {report_a}");
@@ -392,28 +406,28 @@ machine build(plan: @mutable BuildPlan) {{
 fn missing_binding_is_rejected_before_first_observable_write() {
     let sandbox = TemporaryDirectory::create("missing-binding-before-write", false).unwrap();
     let root = sandbox.path();
-    let app = root.join("app");
-    let svc = root.join("svc");
-    let out = root.join("out");
-    fs::create_dir_all(&app).unwrap();
-    fs::create_dir_all(&svc).unwrap();
-    fs::create_dir_all(&out).unwrap();
+    let application_directory = root.join("app");
+    let service_directory = root.join("svc");
+    let output_directory = root.join("out");
+    fs::create_dir_all(&application_directory).unwrap();
+    fs::create_dir_all(&service_directory).unwrap();
+    fs::create_dir_all(&output_directory).unwrap();
     fs::write(
-        svc.join("build.omg"),
+        service_directory.join("build.omg"),
         r#"machine build(plan: @mutable BuildPlan) {
     plan.product = BuildProduct::Package { name: "svc" };
 }"#,
     )
     .unwrap();
     fs::write(
-        svc.join("main.omg"),
+        service_directory.join("main.omg"),
         r#"public boundary trait UnboundService {
     machine ping() -> u32 reaches none;
 }"#,
     )
     .unwrap();
     fs::write(
-        app.join("build.omg"),
+        application_directory.join("build.omg"),
         r#"use {omega}/build/dependency.omg;
 machine build(plan: @mutable BuildPlan) {
     let svc: DependencyDescription = |dependency|::from_source(Source::Path { location: "../svc" });
@@ -424,7 +438,7 @@ machine build(plan: @mutable BuildPlan) {
     )
     .unwrap();
     fs::write(
-        app.join("configure.omg"),
+        application_directory.join("configure.omg"),
         r#"use {omega}/build/filesystem.omg as fs;
 use {svc}/main.omg as svc;
 machine build(plan: @mutable BuildPlan) blocks? {
@@ -437,7 +451,7 @@ machine build(plan: @mutable BuildPlan) blocks? {
     let library = std::env::var_os("OMEGA_LIBRARY_ROOT")
         .map(std::path::PathBuf::from)
         .unwrap_or_else(|| support::repository_root().join("source/library"));
-    let mount = format!("{}::/out", out.display());
+    let mount = format!("{}::/out", output_directory.display());
     let output = Command::new(env!("CARGO_BIN_EXE_omega"))
         .env("OMEGA_LIBRARY_ROOT", &library)
         .args([
@@ -446,7 +460,7 @@ machine build(plan: @mutable BuildPlan) blocks? {
             &mount,
             "build.omg",
         ])
-        .current_dir(&app)
+        .current_dir(&application_directory)
         .stdin(Stdio::null())
         .output()
         .unwrap();
@@ -464,7 +478,7 @@ machine build(plan: @mutable BuildPlan) blocks? {
         "{report}"
     );
     assert!(
-        !out.join("leaked.txt").exists(),
+        !output_directory.join("leaked.txt").exists(),
         "observable write must not happen when a binding is missing"
     );
 }

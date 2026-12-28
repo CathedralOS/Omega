@@ -1,10 +1,10 @@
 use {compiler_foundation}/semantic-records/storage/record_layouts.omg as plans;
 use {symbol_table}/boundary_primitives.omg as primitives;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
-use {syntax_trees_text}/storage/relocation.omg as rel;
+use {syntax_trees_text}/storage/relocation.omg;
 use typed_syntax_side_table.omg as side;
 use slice_view_and_policy_indices.omg as type_indices;
-use type_system_indices.omg as ep;
+use type_system_indices.omg;
 use type_rows.omg as rows;
 
 public trait TypeSystemIndicesTests {
@@ -52,51 +52,51 @@ public machine test_slice_view_alias_rows_and_arithmetic_indices()
         empty_slot
     ];
     mutable slice_overflow: [|type_indices|::SliceViewOverflowRow; 4] = [empty_overflow, empty_overflow, empty_overflow, empty_overflow];
-    let elem_gen1: |type_indices|::TypeHandle = |type_indices|::TypeHandle { arena_index: 3u32, generation: 1u32 };
-    let elem_gen2: |type_indices|::TypeHandle = |type_indices|::TypeHandle { arena_index: 3u32, generation: 2u32 };
-    let elem_high: |type_indices|::TypeHandle = |type_indices|::TypeHandle { arena_index: 50u32, generation: 1u32 };
+    let element_gen1: |type_indices|::TypeHandle = |type_indices|::TypeHandle { arena_index: 3u32, generation: 1u32 };
+    let element_gen2: |type_indices|::TypeHandle = |type_indices|::TypeHandle { arena_index: 3u32, generation: 2u32 };
+    let element_high: |type_indices|::TypeHandle = |type_indices|::TypeHandle { arena_index: 50u32, generation: 1u32 };
 
     let ov_1: u64 = |type_indices|::record_slice_view(
         @mutable slice_slots[..],
         @mutable slice_overflow[..],
         0u64,
-        elem_gen1,
+        element_gen1,
         |type_indices|::ACCESS_SLOT_SHARED
     );
     let ov_2: u64 = |type_indices|::record_slice_view(
         @mutable slice_slots[..],
         @mutable slice_overflow[..],
         ov_1,
-        elem_gen1,
+        element_gen1,
         |type_indices|::ACCESS_SLOT_MUTABLE
     );
     let ov_3: u64 = |type_indices|::record_slice_view(
         @mutable slice_slots[..],
         @mutable slice_overflow[..],
         ov_2,
-        elem_gen2,
+        element_gen2,
         |type_indices|::ACCESS_SLOT_MUTABLE
     );
     let ov_4: u64 = |type_indices|::record_slice_view(
         @mutable slice_slots[..],
         @mutable slice_overflow[..],
         ov_3,
-        elem_high,
+        element_high,
         |type_indices|::ACCESS_SLOT_SHARED
     );
     require_true(ov_1 == 0u64 && ov_2 == 0u64 && ov_3 == 1u64 && ov_4 == 2u64);
 
-    let flags_gen1: |type_indices|::SliceViewAccessFlags = |type_indices|::lookup_slice_view_accesses(@slice_slots[..], @slice_overflow[..], ov_4, elem_gen1);
-    let flags_gen2: |type_indices|::SliceViewAccessFlags = |type_indices|::lookup_slice_view_accesses(@slice_slots[..], @slice_overflow[..], ov_4, elem_gen2);
-    let flags_high: |type_indices|::SliceViewAccessFlags = |type_indices|::lookup_slice_view_accesses(@slice_slots[..], @slice_overflow[..], ov_4, elem_high);
+    let flags_gen1: |type_indices|::SliceViewAccessFlags = |type_indices|::lookup_slice_view_accesses(@slice_slots[..], @slice_overflow[..], ov_4, element_gen1);
+    let flags_gen2: |type_indices|::SliceViewAccessFlags = |type_indices|::lookup_slice_view_accesses(@slice_slots[..], @slice_overflow[..], ov_4, element_gen2);
+    let flags_high: |type_indices|::SliceViewAccessFlags = |type_indices|::lookup_slice_view_accesses(@slice_slots[..], @slice_overflow[..], ov_4, element_high);
     require_true(flags_gen1.has_shared && flags_gen1.has_mutable);
     require_true(!flags_gen2.has_shared && flags_gen2.has_mutable);
     require_true(flags_high.has_shared && !flags_high.has_mutable);
 
     // 2. AliasApplicationRows: exact instance key range query across generations.
-    let key_gen1: u64 = |type_indices|::pack_alias_instance_key(elem_gen1);
-    let key_gen2: u64 = |type_indices|::pack_alias_instance_key(elem_gen2);
-    let key_high: u64 = |type_indices|::pack_alias_instance_key(elem_high);
+    let key_gen1: u64 = |type_indices|::pack_alias_instance_key(element_gen1);
+    let key_gen2: u64 = |type_indices|::pack_alias_instance_key(element_gen2);
+    let key_high: u64 = |type_indices|::pack_alias_instance_key(element_high);
     let sorted_rows: [|type_indices|::AliasApplicationRow; 5] = [
         |type_indices|::AliasApplicationRow {
             instance_key: key_gen1,
@@ -119,8 +119,8 @@ public machine test_slice_view_alias_rows_and_arithmetic_indices()
             application_handle: |type_indices|::TypeHandle { arena_index: 21u32, generation: 1u32 }
         }
     ];
-    let range_gen1: |type_indices|::AliasRangeResult = |type_indices|::alias_application_range_for_instance(@sorted_rows[..], elem_gen1);
-    let range_gen2: |type_indices|::AliasRangeResult = |type_indices|::alias_application_range_for_instance(@sorted_rows[..], elem_gen2);
+    let range_gen1: |type_indices|::AliasRangeResult = |type_indices|::alias_application_range_for_instance(@sorted_rows[..], element_gen1);
+    let range_gen2: |type_indices|::AliasRangeResult = |type_indices|::alias_application_range_for_instance(@sorted_rows[..], element_gen2);
     let range_missing: |type_indices|::AliasRangeResult = |type_indices|::alias_application_range_for_instance(
         @sorted_rows[..],
         |type_indices|::TypeHandle { arena_index: 9u32, generation: 1u32 }
@@ -220,10 +220,10 @@ public machine test_layout_plan_must_belong_to_the_selected_implementation()
                     |symbols|::implementation_heads_set(@mutable resolved, (provider - 1) as u64, row_w_205);
                     let subject: u32 = |side|::intern_type(@mutable typed.pool, |side|::TY_KIND_DATA, owner, 0, 0);
                     let policy: u32 = |side|::intern_type(@mutable typed.pool, |side|::TY_KIND_CONST_IMPLEMENTATION, provider, requirement, subject);
-                    let args: u32 = typed.pool.args_count;
+                    let argument_count: u32 = typed.pool.args_count;
                     require_true(|side|::append_type_arg(@mutable typed.pool, subject));
                     require_true(|side|::append_type_arg(@mutable typed.pool, policy));
-                    let record: u32 = |side|::intern_type(@mutable typed.pool, |side|::TY_KIND_GENERIC_INSTANCE, storage, args, 2);
+                    let record: u32 = |side|::intern_type(@mutable typed.pool, |side|::TY_KIND_GENERIC_INSTANCE, storage, argument_count, 2);
                     let target: u32 = |symbols|::intern_name(@mutable resolved.names, "linux_x86_64");
                     let app: |plans|::Application = |plans|::Application {
                         record_type: record,
@@ -260,8 +260,8 @@ public machine test_layout_plan_must_belong_to_the_selected_implementation()
         parent: u32,
         name: @[u8]
     ) -> u32 {
-        let id: u32 = |symbols|::intern_name(@mutable resolved.names, name);
-        |symbols|::insert_symbol_raw(resolved, kind, parent, id, true, 0, 0, 1)
+        let interned_id: u32 = |symbols|::intern_name(@mutable resolved.names, name);
+        |symbols|::insert_symbol_raw(resolved, kind, parent, interned_id, true, 0, 0, 1)
     }
 }
 
@@ -560,8 +560,8 @@ public machine test_type_pool_hash_dedup_slices_and_rebuild_parity()
             require_true((re_gi as u64) == (kept_count as u64) + 1u64);
 
             // Negative twin: out-of-bounds argument slice never falsely deduplicates with a valid row.
-            let oob_fn: u32 = |side|::intern_type(@mutable typed.pool, |side|::TY_KIND_MACHINE, 100u32, 2u32, |side|::TYPE_U64);
-            require_true(oob_fn != fn_a && oob_fn != |side|::TYPE_NONE);
+            let out_of_bounds_function: u32 = |side|::intern_type(@mutable typed.pool, |side|::TY_KIND_MACHINE, 100u32, 2u32, |side|::TYPE_U64);
+            require_true(out_of_bounds_function != fn_a && out_of_bounds_function != |side|::TYPE_NONE);
             |side|::typed_syntax_side_table_release(move typed);
         }
     };
@@ -580,31 +580,35 @@ public machine test_boundary_and_array_length_o1_indices_epoch_and_fallback()
             |side|::init_typed_side_table(@mutable typed);
 
             // 1. Array-length interning deduplicates Literal, ConstParameter, and Expression extents in O(1).
-            let arr_u8_16: u32 = |side|::intern_array(@mutable typed.pool, |side|::TYPE_U8, |side|::FixedArrayLength::Literal { value: 16u64 });
-            let arr_u32_16: u32 = |side|::intern_array(@mutable typed.pool, |side|::TYPE_U32, |side|::FixedArrayLength::Literal { value: 16u64 });
-            let arr_u8_16_dup: u32 = |side|::intern_array(@mutable typed.pool, |side|::TYPE_U8, |side|::FixedArrayLength::Literal { value: 16u64 });
-            let arr_const: u32 = |side|::intern_array(@mutable typed.pool, |side|::TYPE_U8, |side|::FixedArrayLength::ConstParameter { symbol: 42u32 });
-            let arr_const_dup: u32 = |side|::intern_array(@mutable typed.pool, |side|::TYPE_U8, |side|::FixedArrayLength::ConstParameter { symbol: 42u32 });
-            let expr_len: |side|::FixedArrayLength = |side|::FixedArrayLength::Expression {
+            let array_u8_16: u32 = |side|::intern_array(@mutable typed.pool, |side|::TYPE_U8, |side|::FixedArrayLength::Literal { value: 16u64 });
+            let array_u32_16: u32 = |side|::intern_array(@mutable typed.pool, |side|::TYPE_U32, |side|::FixedArrayLength::Literal { value: 16u64 });
+            let array_u8_16_duplicate: u32 = |side|::intern_array(@mutable typed.pool, |side|::TYPE_U8, |side|::FixedArrayLength::Literal { value: 16u64 });
+            let array_constant: u32 = |side|::intern_array(@mutable typed.pool, |side|::TYPE_U8, |side|::FixedArrayLength::ConstParameter { symbol: 42u32 });
+            let array_constant_duplicate: u32 = |side|::intern_array(
+                @mutable typed.pool,
+                |side|::TYPE_U8,
+                |side|::FixedArrayLength::ConstParameter { symbol: 42u32 }
+            );
+            let expression_length: |side|::FixedArrayLength = |side|::FixedArrayLength::Expression {
                 module: 3u32,
-                type_reference: |rel|::PageHandle { arena_index: 7u32, generation: 2u32 }
+                type_reference: |relocation|::PageHandle { arena_index: 7u32, generation: 2u32 }
             };
-            let arr_expr: u32 = |side|::intern_array(@mutable typed.pool, |side|::TYPE_U64, expr_len);
-            let arr_expr_dup: u32 = |side|::intern_array(@mutable typed.pool, |side|::TYPE_U64, expr_len);
-            require_true(arr_u8_16 != |side|::TYPE_NONE && arr_u8_16 == arr_u8_16_dup && arr_u32_16 != arr_u8_16);
-            require_true(arr_const != |side|::TYPE_NONE && arr_const == arr_const_dup);
-            require_true(arr_expr != |side|::TYPE_NONE && arr_expr == arr_expr_dup);
+            let array_expression: u32 = |side|::intern_array(@mutable typed.pool, |side|::TYPE_U64, expression_length);
+            let array_expression_duplicate: u32 = |side|::intern_array(@mutable typed.pool, |side|::TYPE_U64, expression_length);
+            require_true(array_u8_16 != |side|::TYPE_NONE && array_u8_16 == array_u8_16_duplicate && array_u32_16 != array_u8_16);
+            require_true(array_constant != |side|::TYPE_NONE && array_constant == array_constant_duplicate);
+            require_true(array_expression != |side|::TYPE_NONE && array_expression == array_expression_duplicate);
             require_true(typed.pool.length_count == 3u32 && typed.pool.length_indexed_count == 3u32);
 
             // 2. Boundary application retention and O(1) lookup across distinct keys.
-            let sig: u32 = |side|::intern_type(@mutable typed.pool, |side|::TY_KIND_MACHINE, 0u32, 0u32, |side|::TYPE_U64);
+            let signature_type: u32 = |side|::intern_type(@mutable typed.pool, |side|::TY_KIND_MACHINE, 0u32, 0u32, |side|::TYPE_U64);
             |side|::boundary_owner_set(@mutable typed, 0u64, 10u32);
-            |side|::sym_types_set(@mutable typed, 0u64, sig);
-            let b1: u32 = |side|::retain_boundary_application(@mutable typed, 1u32, 100u32, 0u32, sig, 0u64, 0u64);
-            let b2: u32 = |side|::retain_boundary_application(@mutable typed, 1u32, 200u32, 0u32, sig, 0u64, 0u64);
-            let b3: u32 = |side|::retain_boundary_application(@mutable typed, 1u32, 100u32, 55u32, sig, 0u64, 0u64);
-            let b1_dup: u32 = |side|::retain_boundary_application(@mutable typed, 1u32, 100u32, 0u32, sig, 0u64, 0u64);
-            require_true(b1 == 1u32 && b2 == 2u32 && b3 == 3u32 && b1_dup == b1);
+            |side|::sym_types_set(@mutable typed, 0u64, signature_type);
+            let b1: u32 = |side|::retain_boundary_application(@mutable typed, 1u32, 100u32, 0u32, signature_type, 0u64, 0u64);
+            let b2: u32 = |side|::retain_boundary_application(@mutable typed, 1u32, 200u32, 0u32, signature_type, 0u64, 0u64);
+            let b3: u32 = |side|::retain_boundary_application(@mutable typed, 1u32, 100u32, 55u32, signature_type, 0u64, 0u64);
+            let b1_duplicate: u32 = |side|::retain_boundary_application(@mutable typed, 1u32, 100u32, 0u32, signature_type, 0u64, 0u64);
+            require_true(b1 == 1u32 && b2 == 2u32 && b3 == 3u32 && b1_duplicate == b1);
             require_true(|side|::find_boundary_application(@typed, 1u32, 100u32, 0u32) == b1);
             require_true(|side|::find_boundary_application(@typed, 1u32, 200u32, 0u32) == b2);
             require_true(|side|::find_boundary_application(@typed, 1u32, 100u32, 55u32) == b3);
@@ -621,7 +625,7 @@ public machine test_boundary_and_array_length_o1_indices_epoch_and_fallback()
                     member_arguments: 77u32,
                     symbol: 1u32,
                     receiver: 300u32,
-                    signature: sig
+                    signature: signature_type
                 }
             );
             typed.boundary_count = 4u64;
@@ -635,8 +639,8 @@ public machine test_boundary_and_array_length_o1_indices_epoch_and_fallback()
             |side|::init_typed_side_table(@mutable typed);
             require_true(typed.pool.length_epoch == 2u16 && typed.boundary_epoch == 3u16);
             require_true(|side|::find_boundary_application(@typed, 1u32, 100u32, 0u32) == 0u32);
-            let fresh_arr: u32 = |side|::intern_array(@mutable typed.pool, |side|::TYPE_U8, |side|::FixedArrayLength::Literal { value: 16u64 });
-            require_true(fresh_arr != |side|::TYPE_NONE && typed.pool.length_count == 1u32 && typed.pool.length_indexed_count == 1u32);
+            let fresh_array: u32 = |side|::intern_array(@mutable typed.pool, |side|::TYPE_U8, |side|::FixedArrayLength::Literal { value: 16u64 });
+            require_true(fresh_array != |side|::TYPE_NONE && typed.pool.length_count == 1u32 && typed.pool.length_indexed_count == 1u32);
             |side|::typed_syntax_side_table_release(move typed);
         }
     };
@@ -686,9 +690,9 @@ public machine test_field_application_o1_index_epoch_and_fallback()
             |side|::init_typed_side_table(@mutable typed);
             |side|::data_parameters_set(@mutable typed, 4u64, |side|::DataParameters { arguments: 1u32, lifetimes: 0u32 });
             require_true(|side|::append_type_arg(@mutable typed.pool, |side|::TYPE_U32));
-            let recv_fresh: u32 = |side|::intern_type(@mutable typed.pool, |side|::TY_KIND_GENERIC_INSTANCE, 5u32, 0u32, 1u32);
-            require_true(recv_fresh == recv_a);
-            require_true(|side|::applied_field_type(@typed, recv_fresh, 10u32) == |side|::TYPE_NONE);
+            let receiver_fresh: u32 = |side|::intern_type(@mutable typed.pool, |side|::TY_KIND_GENERIC_INSTANCE, 5u32, 0u32, 1u32);
+            require_true(receiver_fresh == recv_a);
+            require_true(|side|::applied_field_type(@typed, receiver_fresh, 10u32) == |side|::TYPE_NONE);
             |side|::typed_syntax_side_table_release(move typed);
         }
     };
@@ -748,31 +752,31 @@ public machine test_type_pool_find_type_and_generic_instance_o1_and_fallback()
             mutable typed: |side|::TypedSyntaxSideTable = move typed_init;
             |side|::init_typed_side_table(@mutable typed);
 
-            let ref_u32: u32 = |side|::intern_type(@mutable typed.pool, |side|::TY_KIND_REFERENCE, |side|::TYPE_U32, 1u32, 0u32);
+            let reference_u32: u32 = |side|::intern_type(@mutable typed.pool, |side|::TY_KIND_REFERENCE, |side|::TYPE_U32, 1u32, 0u32);
             let slice_u64: u32 = |side|::intern_type(@mutable typed.pool, |side|::TY_KIND_SLICE, |side|::TYPE_U64, 0u32, 0u32);
-            require_true(ref_u32 != |side|::TYPE_NONE && slice_u64 != |side|::TYPE_NONE);
+            require_true(reference_u32 != |side|::TYPE_NONE && slice_u64 != |side|::TYPE_NONE);
 
             // O(1) find_type hits and misses.
-            require_true(|side|::find_type(@typed.pool, |side|::TY_KIND_REFERENCE, |side|::TYPE_U32, 1u32, 0u32) == ref_u32);
+            require_true(|side|::find_type(@typed.pool, |side|::TY_KIND_REFERENCE, |side|::TYPE_U32, 1u32, 0u32) == reference_u32);
             require_true(|side|::find_type(@typed.pool, |side|::TY_KIND_SLICE, |side|::TYPE_U64, 0u32, 0u32) == slice_u64);
             require_true(|side|::find_type(@typed.pool, |side|::TY_KIND_REFERENCE, |side|::TYPE_U64, 1u32, 0u32) == |side|::TYPE_NONE);
 
             // O(1) find_generic_instance independent of slice offset.
-            let arg_start: u32 = typed.pool.args_count;
+            let argument_start: u32 = typed.pool.args_count;
             require_true(|side|::append_type_arg(@mutable typed.pool, |side|::TYPE_U32));
             require_true(|side|::append_type_arg(@mutable typed.pool, |side|::TYPE_BOOL));
-            let inst_id: u32 = |side|::intern_type(@mutable typed.pool, |side|::TY_KIND_GENERIC_INSTANCE, 42u32, arg_start, 2u32);
-            require_true(inst_id != |side|::TYPE_NONE);
+            let instruction_id: u32 = |side|::intern_type(@mutable typed.pool, |side|::TY_KIND_GENERIC_INSTANCE, 42u32, argument_start, 2u32);
+            require_true(instruction_id != |side|::TYPE_NONE);
 
             let query_hit: [u32; 2] = [|side|::TYPE_U32, |side|::TYPE_BOOL];
             let query_miss: [u32; 2] = [|side|::TYPE_BOOL, |side|::TYPE_U32];
-            require_true(|side|::find_generic_instance(@typed.pool, 42u32, @query_hit[..]) == inst_id);
+            require_true(|side|::find_generic_instance(@typed.pool, 42u32, @query_hit[..]) == instruction_id);
             require_true(|side|::find_generic_instance(@typed.pool, 42u32, @query_miss[..]) == |side|::TYPE_NONE);
             require_true(|side|::find_generic_instance(@typed.pool, 99u32, @query_hit[..]) == |side|::TYPE_NONE);
 
             // External raw append desyncs indexed_count; read-only lookups must fall back cleanly.
             let raw_slot: u64 = typed.pool.count as u64;
-            let raw_arg_start: u32 = typed.pool.args_count;
+            let raw_argument_start: u32 = typed.pool.args_count;
             require_true(|side|::append_type_arg(@mutable typed.pool, |side|::TYPE_I64));
             match raw_slot < |side|::MAX_TYPES {
                 false -> require_true(false),
@@ -781,13 +785,13 @@ public machine test_type_pool_find_type_and_generic_instance_o1_and_fallback()
                     require_true(|side|::ensure_pool_rows(@mutable typed.pool, raw_slot + 1u64));
                     |side|::pool_kind_set(@mutable typed.pool, raw_slot, |side|::TY_KIND_GENERIC_INSTANCE);
                     |side|::pool_data_a_set(@mutable typed.pool, raw_slot, 77u32);
-                    |side|::pool_data_b_set(@mutable typed.pool, raw_slot, raw_arg_start);
+                    |side|::pool_data_b_set(@mutable typed.pool, raw_slot, raw_argument_start);
                     |side|::pool_data_c_set(@mutable typed.pool, raw_slot, 1u32);
                     typed.pool.count = expected_raw;
                     require_true(typed.pool.indexed_count != typed.pool.count);
 
                     let query_raw: [u32; 1] = [|side|::TYPE_I64];
-                    require_true(|side|::find_type(@typed.pool, |side|::TY_KIND_REFERENCE, |side|::TYPE_U32, 1u32, 0u32) == ref_u32);
+                    require_true(|side|::find_type(@typed.pool, |side|::TY_KIND_REFERENCE, |side|::TYPE_U32, 1u32, 0u32) == reference_u32);
                     require_true(|side|::find_generic_instance(@typed.pool, 77u32, @query_raw[..]) == expected_raw);
 
                     // Rebuilding re-enables O(1) probing for the externally appended row.
@@ -876,12 +880,12 @@ public machine test_wired_all_type_system_indices_entrypoints()
     crashes? Trap
 {
     // slice_view_and_policy_indices.omg through facade
-    let inv: |type_indices|::TypeHandle = |ep|::invalid_type_handle();
-    require_true(!|ep|::is_valid_type_handle(inv));
+    let inv: |type_indices|::TypeHandle = |type_system_indices|::invalid_type_handle();
+    require_true(!|type_system_indices|::is_valid_type_handle(inv));
     let valid_h: |type_indices|::TypeHandle = |type_indices|::TypeHandle { arena_index: 1u32, generation: 1u32 };
-    require_true(|ep|::is_valid_type_handle(valid_h));
-    require_true(|ep|::type_handles_equal(valid_h, valid_h));
-    require_true(!|ep|::type_handles_equal(valid_h, inv));
+    require_true(|type_system_indices|::is_valid_type_handle(valid_h));
+    require_true(|type_system_indices|::type_handles_equal(valid_h, valid_h));
+    require_true(!|type_system_indices|::type_handles_equal(valid_h, inv));
 
     // typed_syntax_side_table.omg and substitution.omg through facade
     match |side|::typed_syntax_side_table_create() {
@@ -890,17 +894,17 @@ public machine test_wired_all_type_system_indices_entrypoints()
         },
         |side|::TypedSyntaxSideTableCreateOutcome::Ok { typed as typed_init } -> {
             mutable typed: |side|::TypedSyntaxSideTable = move typed_init;
-            |ep|::init_typed_side_table(@mutable typed);
-            require_true(|ep|::is_ok(@typed));
-            require_true(|ep|::primitive_layout_query(@typed.pool, |side|::TYPE_UNIT, false).known);
-            require_true(!|ep|::primitive_layout_query(@typed.pool, |side|::TYPE_NONE, false).known);
+            |type_system_indices|::init_typed_side_table(@mutable typed);
+            require_true(|type_system_indices|::is_ok(@typed));
+            require_true(|type_system_indices|::primitive_layout_query(@typed.pool, |side|::TYPE_UNIT, false).known);
+            require_true(!|type_system_indices|::primitive_layout_query(@typed.pool, |side|::TYPE_NONE, false).known);
             match |symbols|::resolved_syntax_side_table_create() {
                 |symbols|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
                     crash Trap;
                 },
                 |symbols|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as resolved_init } -> {
                     mutable resolved: |symbols|::ResolvedSyntaxSideTable = move resolved_init;
-                    require_true(|ep|::instantiate(@resolved, |side|::TYPE_NONE, |side|::TYPE_UNIT, @mutable typed) == |side|::TYPE_UNIT);
+                    require_true(|type_system_indices|::instantiate(@resolved, |side|::TYPE_NONE, |side|::TYPE_UNIT, @mutable typed) == |side|::TYPE_UNIT);
                     |symbols|::resolved_syntax_side_table_release(move resolved);
                 }
             };
@@ -926,7 +930,7 @@ public machine test_only_public_parameters_consume_field_arguments()
             let tag: u32 = |symbols|::insert_symbol_raw(@mutable resolved, |symbols|::KIND_GENERIC_PARAM, owner, 0, false, 7, 0, 0);
             match owner > 0 && (owner as u64) <= |symbols|::MAX_SYMBOLS && storage > 0 && (storage as u64) <= |symbols|::MAX_SYMBOLS {
                 true -> {
-                    |symbols|::type_parameters_set(@mutable resolved, (owner - 1) as u64, |rel|::page_handle_span(6, 8, 1));
+                    |symbols|::type_parameters_set(@mutable resolved, (owner - 1) as u64, |relocation|::page_handle_span(6, 8, 1));
                     |symbols|::parameter_role_set(@mutable resolved, (storage - 1) as u64, |symbols|::PARAMETER_WITNESS);
                 },
                 false -> {
@@ -945,8 +949,8 @@ public machine test_only_public_parameters_consume_field_arguments()
                     let start: u32 = typed.pool.args_count;
                     require_true(|side|::append_type_arg(@mutable typed.pool, |side|::TYPE_U32));
                     let receiver: u32 = |side|::intern_type(@mutable typed.pool, |side|::TY_KIND_GENERIC_INSTANCE, owner, start, 1);
-                    require_true(|ep|::instantiate(@resolved, receiver, hidden, @mutable typed) == hidden);
-                    require_true(|ep|::instantiate(@resolved, receiver, public_type, @mutable typed) == |side|::TYPE_U32);
+                    require_true(|type_system_indices|::instantiate(@resolved, receiver, hidden, @mutable typed) == hidden);
+                    require_true(|type_system_indices|::instantiate(@resolved, receiver, public_type, @mutable typed) == |side|::TYPE_U32);
 
                     // The callable keeps its witness parameter even when its result changes.
                     // Neither it nor the closed receiver needs a fresh argument span.
@@ -959,23 +963,23 @@ public machine test_only_public_parameters_consume_field_arguments()
                     let needs_arguments: u32 = |side|::intern_type(@mutable typed.pool, |side|::TY_KIND_MACHINE, open_parameters, 2, hidden);
                     let used: u32 = typed.pool.args_count;
                     typed.pool.args_count = |side|::MAX_TYPE_ARGS as u32;
-                    require_true(|ep|::instantiate(@resolved, receiver, receiver, @mutable typed) == receiver);
-                    let applied: u32 = |ep|::instantiate(@resolved, receiver, signature, @mutable typed);
+                    require_true(|type_system_indices|::instantiate(@resolved, receiver, receiver, @mutable typed) == receiver);
+                    let applied: u32 = |type_system_indices|::instantiate(@resolved, receiver, signature, @mutable typed);
                     require_true(|side|::type_kind(@typed.pool, applied) == |side|::TY_KIND_MACHINE);
                     require_true(|side|::type_data_a(@typed.pool, applied) == parameters);
                     require_true(|side|::type_data_c(@typed.pool, applied) == |side|::TYPE_U32);
                     // A changed pair cannot fit in a single free slot. Leave no partial span.
                     typed.pool.args_count = (|side|::MAX_TYPE_ARGS - 1) as u32;
-                    require_true(|ep|::instantiate(@resolved, receiver, needs_arguments, @mutable typed) == |side|::TYPE_NONE);
+                    require_true(|type_system_indices|::instantiate(@resolved, receiver, needs_arguments, @mutable typed) == |side|::TYPE_NONE);
                     require_true(typed.pool.args_count == ((|side|::MAX_TYPE_ARGS - 1) as u32));
                     typed.pool.args_count = used;
-                    let rebuilt: u32 = |ep|::instantiate(@resolved, receiver, needs_arguments, @mutable typed);
+                    let rebuilt: u32 = |type_system_indices|::instantiate(@resolved, receiver, needs_arguments, @mutable typed);
                     require_true(rebuilt != |side|::TYPE_NONE && |side|::type_data_a(@typed.pool, rebuilt) == used);
                     require_true((used as u64) + 1 < typed.pool.args.length && |side|::pool_args_get(@typed.pool, used as u64) == hidden && |side|::pool_args_get(
                         @typed.pool,
                         (used as u64) + 1
                     ) == |side|::TYPE_U32);
-                    require_true(|ep|::instantiate(@resolved, receiver, needs_arguments, @mutable typed) == rebuilt);
+                    require_true(|type_system_indices|::instantiate(@resolved, receiver, needs_arguments, @mutable typed) == rebuilt);
                     require_true((typed.pool.args_count as u64) == (used as u64) + 2);
                     |side|::typed_syntax_side_table_release(move typed);
                 }
@@ -1001,7 +1005,7 @@ public machine test_substitution_outgrows_its_small_table()
             require_true(owner > 0);
             require_true((owner as u64) <= |symbols|::MAX_SYMBOLS);
             require_true(binder > 0);
-            |symbols|::type_parameters_set(@mutable resolved, (owner - 1) as u64, |rel|::page_handle_span(0, 1, 1));
+            |symbols|::type_parameters_set(@mutable resolved, (owner - 1) as u64, |relocation|::page_handle_span(0, 1, 1));
             match |side|::typed_syntax_side_table_create() {
                 |side|::TypedSyntaxSideTableCreateOutcome::Failed -> {
                     crash Trap;
@@ -1025,15 +1029,15 @@ public machine test_substitution_outgrows_its_small_table()
                     let deep: u32 = wrap(@mutable typed.pool, invalid, |rows|::SMALL_TYPE_ROWS);
                     require_true(invalid != 0);
                     require_true(deep != 0);
-                    require_true(|ep|::instantiate(@resolved, byte, invalid, @mutable typed) == |side|::TYPE_NONE);
-                    require_true(|ep|::instantiate(@resolved, byte, deep, @mutable typed) == |side|::TYPE_NONE);
+                    require_true(|type_system_indices|::instantiate(@resolved, byte, invalid, @mutable typed) == |side|::TYPE_NONE);
+                    require_true(|type_system_indices|::instantiate(@resolved, byte, deep, @mutable typed) == |side|::TYPE_NONE);
 
                     // Both arguments share one parameter. A fresh pair is stored once.
                     let start: u32 = typed.pool.args_count;
                     require_true(|side|::append_type_arg(@mutable typed.pool, parameter));
                     require_true(|side|::append_type_arg(@mutable typed.pool, parameter));
                     let signature: u32 = |side|::intern_type(@mutable typed.pool, |side|::TY_KIND_MACHINE, start, 2, parameter);
-                    let applied: u32 = |ep|::instantiate(@resolved, word, signature, @mutable typed);
+                    let applied: u32 = |type_system_indices|::instantiate(@resolved, word, signature, @mutable typed);
                     require_true(|side|::type_kind(@typed.pool, applied) == |side|::TY_KIND_MACHINE);
                     require_true(|side|::type_data_c(@typed.pool, applied) == |side|::TYPE_U32);
                     let first: u64 = |side|::type_data_a(@typed.pool, applied) as u64;
@@ -1090,8 +1094,8 @@ public machine test_substitution_outgrows_its_small_table()
         crashes? Trap
     {
         let open: u32 = wrap(@mutable typed.pool, parameter, depth);
-        let bytes: u32 = |ep|::instantiate(resolved, byte, open, typed);
-        let words: u32 = |ep|::instantiate(resolved, word, open, typed);
+        let bytes: u32 = |type_system_indices|::instantiate(resolved, byte, open, typed);
+        let words: u32 = |type_system_indices|::instantiate(resolved, word, open, typed);
         require_true(bytes != 0 && words != 0 && bytes != words && bytes != open);
         require_true(bytes == wrap(@mutable typed.pool, |side|::TYPE_U8, depth));
         require_true(words == wrap(@mutable typed.pool, |side|::TYPE_U32, depth));
@@ -1121,15 +1125,15 @@ public machine test_array_alias_closes_only_under_its_supplier_binder()
                     |symbols|::symbol_kind_set(@mutable resolved, 1, |symbols|::KIND_TYPE_ALIAS);
                     |symbols|::symbol_parent_set(@mutable resolved, 3, 3);
                     |symbols|::symbol_decl_index_set(@mutable resolved, 3, 0);
-                    mutable row_w_850: |rel|::PageHandleSpan = |symbols|::type_parameters_get(@resolved, 2);
+                    mutable row_w_850: |relocation|::PageHandleSpan = |symbols|::type_parameters_get(@resolved, 2);
                     row_w_850.start.arena_index = 1;
                     |symbols|::type_parameters_set(@mutable resolved, 2, row_w_850);
-                    mutable row_w_851: |rel|::PageHandleSpan = |symbols|::type_parameters_get(@resolved, 2);
+                    mutable row_w_851: |relocation|::PageHandleSpan = |symbols|::type_parameters_get(@resolved, 2);
                     row_w_851.count = 1;
                     |symbols|::type_parameters_set(@mutable resolved, 2, row_w_851);
                     let length: |side|::FixedArrayLength = |side|::FixedArrayLength::Expression {
                         module: 1,
-                        type_reference: |rel|::PageHandle { arena_index: 1, generation: 2 }
+                        type_reference: |relocation|::PageHandle { arena_index: 1, generation: 2 }
                     };
                     |side|::sym_types_set(@mutable typed, 1, |side|::intern_array(@mutable typed.pool, |side|::TYPE_U8, length));
                     |side|::index_values_set(@mutable typed, 1, |side|::IndexValue::Literal { value: 1 });
@@ -1139,14 +1143,14 @@ public machine test_array_alias_closes_only_under_its_supplier_binder()
                     let provider: u32 = applied(@mutable typed.pool, 3, three);
                     let method: u32 = applied(@mutable typed.pool, 5, three);
                     let count: u32 = typed.pool.args_count;
-                    require_true(|ep|::instantiate(@resolved, method, open, @mutable typed) == open);
-                    let closed: u32 = |ep|::instantiate(@resolved, provider, open, @mutable typed);
+                    require_true(|type_system_indices|::instantiate(@resolved, method, open, @mutable typed) == open);
+                    let closed: u32 = |type_system_indices|::instantiate(@resolved, provider, open, @mutable typed);
                     let expected: u32 = |side|::intern_array(@mutable typed.pool, |side|::TYPE_U8, |side|::FixedArrayLength::Literal { value: 4 });
                     require_true(closed != 0 && closed == expected && typed.pool.args_count == count);
-                    require_true(|ep|::instantiate(@resolved, provider, open, @mutable typed) == closed && typed.pool.args_count == count);
+                    require_true(|type_system_indices|::instantiate(@resolved, provider, open, @mutable typed) == closed && typed.pool.args_count == count);
                     let maximum: u32 = |side|::intern_u64_argument(@mutable typed.pool, 18446744073709551615u64);
                     let overflow: u32 = applied(@mutable typed.pool, 3, maximum);
-                    require_true(|ep|::instantiate(@resolved, overflow, open, @mutable typed) == |side|::TYPE_NONE);
+                    require_true(|type_system_indices|::instantiate(@resolved, overflow, open, @mutable typed) == |side|::TYPE_NONE);
                     require_true(typed.refusal.kind == |side|::TYPE_REFUSAL_INVALID_ARRAY_EXTENT);
 
                     |side|::typed_syntax_side_table_release(move typed);
@@ -1181,41 +1185,49 @@ public machine test_sealed_resident_boundary_signature_and_applied_signature()
             mutable typed: |side|::TypedSyntaxSideTable = move typed_init;
             |side|::init_typed_side_table(@mutable typed);
 
-            let resident_sym: u32 = 42u32;
-            let non_resident_sym: u32 = 43u32;
-            let declared_sig: u32 = |side|::intern_type(@mutable typed.pool, |side|::TY_KIND_MACHINE, 0u32, 1u32, |side|::TYPE_U64);
-            let inst_sig_ok: u32 = |side|::intern_type(@mutable typed.pool, |side|::TY_KIND_MACHINE, 0u32, 1u32, |side|::TYPE_U32);
-            let inst_sig_bad_arity: u32 = |side|::intern_type(@mutable typed.pool, |side|::TY_KIND_MACHINE, 0u32, 2u32, |side|::TYPE_U32);
-            |side|::sym_types_set(@mutable typed, 41u64, declared_sig);
-            |side|::sym_types_set(@mutable typed, 42u64, declared_sig);
+            let resident_symbol: u32 = 42u32;
+            let non_resident_symbol: u32 = 43u32;
+            let declared_signature: u32 = |side|::intern_type(@mutable typed.pool, |side|::TY_KIND_MACHINE, 0u32, 1u32, |side|::TYPE_U64);
+            let instruction_signature_valid: u32 = |side|::intern_type(@mutable typed.pool, |side|::TY_KIND_MACHINE, 0u32, 1u32, |side|::TYPE_U32);
+            let instruction_signature_invalid_arity: u32 = |side|::intern_type(@mutable typed.pool, |side|::TY_KIND_MACHINE, 0u32, 2u32, |side|::TYPE_U32);
+            |side|::sym_types_set(@mutable typed, 41u64, declared_signature);
+            |side|::sym_types_set(@mutable typed, 42u64, declared_signature);
 
             // Negative twin: non-sealed machine with boundary_owner == 0 is refused.
-            require_true(|side|::boundary_signature(@typed, non_resident_sym) == |side|::TYPE_NONE);
-            require_true(|side|::retain_boundary_application(@mutable typed, non_resident_sym, 0u32, 0u32, declared_sig, 0u64, 0u64) == 0u32);
+            require_true(|side|::boundary_signature(@typed, non_resident_symbol) == |side|::TYPE_NONE);
+            require_true(|side|::retain_boundary_application(@mutable typed, non_resident_symbol, 0u32, 0u32, declared_signature, 0u64, 0u64) == 0u32);
 
             // Positive twin: sealed resident borrow accepts boundary_owner == 0 and instantiated return type.
             typed.sealed_primitives.entries[0] = |primitives|::SealedPrimitiveEntry {
-                symbol: resident_sym,
+                symbol: resident_symbol,
                 kind: |primitives|::PRIMITIVE_KIND_CORE_RESIDENT,
                 op: 11u8
             };
             typed.sealed_primitives.count = 1u64;
-            require_true(|side|::boundary_signature(@typed, resident_sym) == declared_sig);
+            require_true(|side|::boundary_signature(@typed, resident_symbol) == declared_signature);
             require_true(|side|::append_type_arg(@mutable typed.pool, |side|::TYPE_U32));
-            let member_ok: u32 = |side|::intern_type(@mutable typed.pool, |side|::TY_KIND_GENERIC_INSTANCE, resident_sym, 0u32, 1u32);
-            let member_wrong_owner: u32 = |side|::intern_type(@mutable typed.pool, |side|::TY_KIND_GENERIC_INSTANCE, non_resident_sym, 0u32, 1u32);
-            let app_ok: u32 = |side|::retain_boundary_application(@mutable typed, resident_sym, 0u32, member_ok, inst_sig_ok, 0u64, 0u64);
-            require_true(app_ok != 0u32 && |side|::applied_boundary_signature(@typed, app_ok) == inst_sig_ok);
+            let member_ok: u32 = |side|::intern_type(@mutable typed.pool, |side|::TY_KIND_GENERIC_INSTANCE, resident_symbol, 0u32, 1u32);
+            let member_wrong_owner: u32 = |side|::intern_type(@mutable typed.pool, |side|::TY_KIND_GENERIC_INSTANCE, non_resident_symbol, 0u32, 1u32);
+            let app_ok: u32 = |side|::retain_boundary_application(@mutable typed, resident_symbol, 0u32, member_ok, instruction_signature_valid, 0u64, 0u64);
+            require_true(app_ok != 0u32 && |side|::applied_boundary_signature(@typed, app_ok) == instruction_signature_valid);
 
             // Negative twins: mismatched arity or member_arguments owner is refused.
-            let app_bad_arity: u32 = |side|::retain_boundary_application(@mutable typed, resident_sym, 0u32, member_wrong_owner, inst_sig_bad_arity, 0u64, 0u64);
+            let app_bad_arity: u32 = |side|::retain_boundary_application(
+                @mutable typed,
+                resident_symbol,
+                0u32,
+                member_wrong_owner,
+                instruction_signature_invalid_arity,
+                0u64,
+                0u64
+            );
             require_true(app_bad_arity != 0u32 && |side|::applied_boundary_signature(@typed, app_bad_arity) == |side|::TYPE_NONE);
             mutable row_w_921: |side|::BoundaryApplication = |side|::boundary_applications_get(@typed, 1u64);
             row_w_921.member_arguments = member_ok;
             |side|::boundary_applications_set(@mutable typed, 1u64, row_w_921);
             require_true(|side|::applied_boundary_signature(@typed, app_bad_arity) == |side|::TYPE_NONE);
             mutable row_w_923: |side|::BoundaryApplication = |side|::boundary_applications_get(@typed, 1u64);
-            row_w_923.signature = inst_sig_ok;
+            row_w_923.signature = instruction_signature_valid;
             |side|::boundary_applications_set(@mutable typed, 1u64, row_w_923);
             mutable row_w_924: |side|::BoundaryApplication = |side|::boundary_applications_get(@typed, 1u64);
             row_w_924.member_arguments = member_wrong_owner;
@@ -1238,30 +1250,30 @@ public machine test_sealed_core_resident_and_each_primitives_and_intrinsic_decls
             mutable typed: |side|::TypedSyntaxSideTable = move typed_init;
             |side|::init_for_symbols(@mutable typed, 128u64);
 
-            let resident_op_sym: u32 = 50u32;
-            let pinned_mut_sym: u32 = 51u32;
-            let each_op_sym: u32 = 52u32;
-            let ordinary_sym: u32 = 53u32;
+            let resident_operation_symbol: u32 = 50u32;
+            let pinned_mutable_symbol: u32 = 51u32;
+            let each_operation_symbol: u32 = 52u32;
+            let ordinary_symbol: u32 = 53u32;
 
-            let declared_sig: u32 = |side|::intern_type(@mutable typed.pool, |side|::TY_KIND_MACHINE, 0u32, 2u32, |side|::TYPE_U64);
-            let inst_sig_ok: u32 = |side|::intern_type(@mutable typed.pool, |side|::TY_KIND_MACHINE, 0u32, 2u32, |side|::TYPE_U32);
-            |side|::sym_types_set(@mutable typed, 49u64, declared_sig);
-            |side|::sym_types_set(@mutable typed, 50u64, declared_sig);
-            |side|::sym_types_set(@mutable typed, 51u64, declared_sig);
-            |side|::sym_types_set(@mutable typed, 52u64, declared_sig);
+            let declared_signature: u32 = |side|::intern_type(@mutable typed.pool, |side|::TY_KIND_MACHINE, 0u32, 2u32, |side|::TYPE_U64);
+            let instruction_signature_valid: u32 = |side|::intern_type(@mutable typed.pool, |side|::TY_KIND_MACHINE, 0u32, 2u32, |side|::TYPE_U32);
+            |side|::sym_types_set(@mutable typed, 49u64, declared_signature);
+            |side|::sym_types_set(@mutable typed, 50u64, declared_signature);
+            |side|::sym_types_set(@mutable typed, 51u64, declared_signature);
+            |side|::sym_types_set(@mutable typed, 52u64, declared_signature);
 
             typed.sealed_primitives.entries[0u64] = |primitives|::SealedPrimitiveEntry {
-                symbol: resident_op_sym,
+                symbol: resident_operation_symbol,
                 kind: |side|::PRIMITIVE_KIND_CORE_RESIDENT,
                 op: 15u8
             };
             typed.sealed_primitives.entries[1u64] = |primitives|::SealedPrimitiveEntry {
-                symbol: pinned_mut_sym,
+                symbol: pinned_mutable_symbol,
                 kind: |side|::PRIMITIVE_KIND_CORE_RESIDENT_PINNED_FIELD_MUT,
                 op: 0u8
             };
             typed.sealed_primitives.entries[2u64] = |primitives|::SealedPrimitiveEntry {
-                symbol: each_op_sym,
+                symbol: each_operation_symbol,
                 kind: |side|::PRIMITIVE_KIND_CORE_EACH,
                 op: 24u8
             };
@@ -1277,24 +1289,32 @@ public machine test_sealed_core_resident_and_each_primitives_and_intrinsic_decls
             };
 
             // Positive twins: all three sealed primitive kinds are recognized by lookup, is_sealed_primitive, and boundary_signature.
-            let res_match: |primitives|::SealedPrimitiveMatch = |primitives|::lookup_sealed_primitive(@typed.sealed_primitives, resident_op_sym);
-            require_true(res_match.found && res_match.kind == |side|::PRIMITIVE_KIND_CORE_RESIDENT && res_match.op == 15u8);
-            let pin_match: |primitives|::SealedPrimitiveMatch = |primitives|::lookup_sealed_primitive(@typed.sealed_primitives, pinned_mut_sym);
+            let result_match: |primitives|::SealedPrimitiveMatch = |primitives|::lookup_sealed_primitive(@typed.sealed_primitives, resident_operation_symbol);
+            require_true(result_match.found && result_match.kind == |side|::PRIMITIVE_KIND_CORE_RESIDENT && result_match.op == 15u8);
+            let pin_match: |primitives|::SealedPrimitiveMatch = |primitives|::lookup_sealed_primitive(@typed.sealed_primitives, pinned_mutable_symbol);
             require_true(pin_match.found && pin_match.kind == |side|::PRIMITIVE_KIND_CORE_RESIDENT_PINNED_FIELD_MUT && pin_match.op == 0u8);
-            let each_match: |primitives|::SealedPrimitiveMatch = |primitives|::lookup_sealed_primitive(@typed.sealed_primitives, each_op_sym);
+            let each_match: |primitives|::SealedPrimitiveMatch = |primitives|::lookup_sealed_primitive(@typed.sealed_primitives, each_operation_symbol);
             require_true(each_match.found && each_match.kind == |side|::PRIMITIVE_KIND_CORE_EACH && each_match.op == 24u8);
 
-            require_true(|side|::is_sealed_primitive(@typed, resident_op_sym));
-            require_true(|side|::is_sealed_primitive(@typed, pinned_mut_sym));
-            require_true(|side|::is_sealed_primitive(@typed, each_op_sym));
-            require_true(|side|::boundary_signature(@typed, resident_op_sym) == declared_sig);
-            require_true(|side|::boundary_signature(@typed, pinned_mut_sym) == declared_sig);
-            require_true(|side|::boundary_signature(@typed, each_op_sym) == declared_sig);
+            require_true(|side|::is_sealed_primitive(@typed, resident_operation_symbol));
+            require_true(|side|::is_sealed_primitive(@typed, pinned_mutable_symbol));
+            require_true(|side|::is_sealed_primitive(@typed, each_operation_symbol));
+            require_true(|side|::boundary_signature(@typed, resident_operation_symbol) == declared_signature);
+            require_true(|side|::boundary_signature(@typed, pinned_mutable_symbol) == declared_signature);
+            require_true(|side|::boundary_signature(@typed, each_operation_symbol) == declared_signature);
 
             require_true(|side|::append_type_arg(@mutable typed.pool, |side|::TYPE_U32));
-            let each_member: u32 = |side|::intern_type(@mutable typed.pool, |side|::TY_KIND_GENERIC_INSTANCE, each_op_sym, 0u32, 1u32);
-            let app_id: u32 = |side|::retain_boundary_application(@mutable typed, each_op_sym, 0u32, each_member, inst_sig_ok, 0u64, 0u64);
-            require_true(app_id != 0u32 && |side|::applied_boundary_signature(@typed, app_id) == inst_sig_ok);
+            let each_member: u32 = |side|::intern_type(@mutable typed.pool, |side|::TY_KIND_GENERIC_INSTANCE, each_operation_symbol, 0u32, 1u32);
+            let app_id: u32 = |side|::retain_boundary_application(
+                @mutable typed,
+                each_operation_symbol,
+                0u32,
+                each_member,
+                instruction_signature_valid,
+                0u64,
+                0u64
+            );
+            require_true(app_id != 0u32 && |side|::applied_boundary_signature(@typed, app_id) == instruction_signature_valid);
 
             require_true(|side|::lookup_intrinsic_decl(@typed, 60u32) == |side|::INTRINSIC_DECL_RESIDENT);
             require_true(|side|::lookup_intrinsic_decl(@typed, 61u32) == |side|::INTRINSIC_DECL_EACH_QUANTITY);
@@ -1304,16 +1324,16 @@ public machine test_sealed_core_resident_and_each_primitives_and_intrinsic_decls
             require_true(|side|::lookup_intrinsic_decl(@typed, 65u32) == |side|::INTRINSIC_DECL_SPARSE_EACH_AT);
 
             // Negative twins: ordinary symbol and zero fail closed.
-            require_true(!|side|::is_sealed_primitive(@typed, ordinary_sym));
+            require_true(!|side|::is_sealed_primitive(@typed, ordinary_symbol));
             require_true(!|side|::is_sealed_primitive(@typed, 0u32));
-            require_true(!|primitives|::lookup_sealed_primitive(@typed.sealed_primitives, ordinary_sym).found);
-            require_true(|side|::boundary_signature(@typed, ordinary_sym) == |side|::TYPE_NONE);
-            require_true(|side|::lookup_intrinsic_decl(@typed, ordinary_sym) == |side|::INTRINSIC_DECL_NONE);
+            require_true(!|primitives|::lookup_sealed_primitive(@typed.sealed_primitives, ordinary_symbol).found);
+            require_true(|side|::boundary_signature(@typed, ordinary_symbol) == |side|::TYPE_NONE);
+            require_true(|side|::lookup_intrinsic_decl(@typed, ordinary_symbol) == |side|::INTRINSIC_DECL_NONE);
             require_true(|side|::lookup_intrinsic_decl(@typed, 0u32) == |side|::INTRINSIC_DECL_NONE);
 
             // Re-initialization resets sealed primitives and intrinsic declarations cleanly.
             |side|::init_for_symbols(@mutable typed, 128u64);
-            require_true(!|side|::is_sealed_primitive(@typed, each_op_sym));
+            require_true(!|side|::is_sealed_primitive(@typed, each_operation_symbol));
             require_true(|side|::lookup_intrinsic_decl(@typed, 60u32) == |side|::INTRINSIC_DECL_NONE);
             |side|::typed_syntax_side_table_release(move typed);
         }
@@ -1407,71 +1427,77 @@ public machine test_domain_index_param_symbols_erased_data_and_generic_carrier_m
             require_true(|side|::domain_index_param_symbol_at(@typed, 71u32, 0u32) == 0u32);
 
             // 2. generic_carrier_matches and substitute_param_bindings twins.
-            let region_sym: u32 = 80u32;
-            let other_sym: u32 = 81u32;
-            let virtual_ty: u32 = |side|::intern_type(@mutable typed.pool, |side|::TY_KIND_DATA, 90u32, 0u32, 0u32);
-            let physical_ty: u32 = |side|::intern_type(@mutable typed.pool, |side|::TY_KIND_DATA, 91u32, 0u32, 0u32);
-            let rw_ty: u32 = |side|::intern_type(@mutable typed.pool, |side|::TY_KIND_DATA, 92u32, 0u32, 0u32);
+            let region_symbol: u32 = 80u32;
+            let other_symbol: u32 = 81u32;
+            let virtual_type: u32 = |side|::intern_type(@mutable typed.pool, |side|::TY_KIND_DATA, 90u32, 0u32, 0u32);
+            let physical_type: u32 = |side|::intern_type(@mutable typed.pool, |side|::TY_KIND_DATA, 91u32, 0u32, 0u32);
+            let rw_type: u32 = |side|::intern_type(@mutable typed.pool, |side|::TY_KIND_DATA, 92u32, 0u32, 0u32);
             let p_space: u32 = |side|::intern_type(@mutable typed.pool, |side|::TY_KIND_GENERIC_PARAM, 100u32, 0u32, 0u32);
             let p_access: u32 = |side|::intern_type(@mutable typed.pool, |side|::TY_KIND_GENERIC_PARAM, 101u32, 0u32, 0u32);
             let p_base: u32 = |side|::intern_type(@mutable typed.pool, |side|::TY_KIND_GENERIC_PARAM, 102u32, 0u32, 0u32);
-            let ptr_idx: u32 = |side|::intern_type(@mutable typed.pool, |side|::TY_KIND_INPUT_INDEX, 200u32, 0u32, 0u32);
+            let pointer_index: u32 = |side|::intern_type(@mutable typed.pool, |side|::TY_KIND_INPUT_INDEX, 200u32, 0u32, 0u32);
 
             let wildcard_start: u32 = typed.pool.args_count;
             require_true(|side|::append_type_arg(@mutable typed.pool, p_space));
             require_true(|side|::append_type_arg(@mutable typed.pool, p_access));
             require_true(|side|::append_type_arg(@mutable typed.pool, p_base));
-            let wildcard_region: u32 = |side|::intern_type(@mutable typed.pool, |side|::TY_KIND_GENERIC_INSTANCE, region_sym, wildcard_start, 3u32);
+            let wildcard_region: u32 = |side|::intern_type(@mutable typed.pool, |side|::TY_KIND_GENERIC_INSTANCE, region_symbol, wildcard_start, 3u32);
 
-            let virtual_req_start: u32 = typed.pool.args_count;
-            require_true(|side|::append_type_arg(@mutable typed.pool, virtual_ty));
+            let virtual_requirement_start: u32 = typed.pool.args_count;
+            require_true(|side|::append_type_arg(@mutable typed.pool, virtual_type));
             require_true(|side|::append_type_arg(@mutable typed.pool, p_access));
             require_true(|side|::append_type_arg(@mutable typed.pool, p_base));
-            let virtual_req: u32 = |side|::intern_type(@mutable typed.pool, |side|::TY_KIND_GENERIC_INSTANCE, region_sym, virtual_req_start, 3u32);
+            let virtual_requirement: u32 = |side|::intern_type(
+                @mutable typed.pool,
+                |side|::TY_KIND_GENERIC_INSTANCE,
+                region_symbol,
+                virtual_requirement_start,
+                3u32
+            );
 
             let concrete_virt_start: u32 = typed.pool.args_count;
-            require_true(|side|::append_type_arg(@mutable typed.pool, virtual_ty));
-            require_true(|side|::append_type_arg(@mutable typed.pool, rw_ty));
-            require_true(|side|::append_type_arg(@mutable typed.pool, ptr_idx));
-            let concrete_virt: u32 = |side|::intern_type(@mutable typed.pool, |side|::TY_KIND_GENERIC_INSTANCE, region_sym, concrete_virt_start, 3u32);
+            require_true(|side|::append_type_arg(@mutable typed.pool, virtual_type));
+            require_true(|side|::append_type_arg(@mutable typed.pool, rw_type));
+            require_true(|side|::append_type_arg(@mutable typed.pool, pointer_index));
+            let concrete_virt: u32 = |side|::intern_type(@mutable typed.pool, |side|::TY_KIND_GENERIC_INSTANCE, region_symbol, concrete_virt_start, 3u32);
 
             let concrete_phys_start: u32 = typed.pool.args_count;
-            require_true(|side|::append_type_arg(@mutable typed.pool, physical_ty));
-            require_true(|side|::append_type_arg(@mutable typed.pool, rw_ty));
-            require_true(|side|::append_type_arg(@mutable typed.pool, ptr_idx));
-            let concrete_phys: u32 = |side|::intern_type(@mutable typed.pool, |side|::TY_KIND_GENERIC_INSTANCE, region_sym, concrete_phys_start, 3u32);
+            require_true(|side|::append_type_arg(@mutable typed.pool, physical_type));
+            require_true(|side|::append_type_arg(@mutable typed.pool, rw_type));
+            require_true(|side|::append_type_arg(@mutable typed.pool, pointer_index));
+            let concrete_phys: u32 = |side|::intern_type(@mutable typed.pool, |side|::TY_KIND_GENERIC_INSTANCE, region_symbol, concrete_phys_start, 3u32);
 
             let wrong_owner_start: u32 = typed.pool.args_count;
-            require_true(|side|::append_type_arg(@mutable typed.pool, virtual_ty));
-            require_true(|side|::append_type_arg(@mutable typed.pool, rw_ty));
-            require_true(|side|::append_type_arg(@mutable typed.pool, ptr_idx));
-            let wrong_owner: u32 = |side|::intern_type(@mutable typed.pool, |side|::TY_KIND_GENERIC_INSTANCE, other_sym, wrong_owner_start, 3u32);
+            require_true(|side|::append_type_arg(@mutable typed.pool, virtual_type));
+            require_true(|side|::append_type_arg(@mutable typed.pool, rw_type));
+            require_true(|side|::append_type_arg(@mutable typed.pool, pointer_index));
+            let wrong_owner: u32 = |side|::intern_type(@mutable typed.pool, |side|::TY_KIND_GENERIC_INSTANCE, other_symbol, wrong_owner_start, 3u32);
 
             // Positive twins: wildcard GenericParam slots match concrete args.
             require_true(|side|::generic_carrier_matches(@typed.pool, wildcard_region, concrete_virt));
             require_true(|side|::generic_carrier_matches(@typed.pool, wildcard_region, concrete_phys));
-            require_true(|side|::generic_carrier_matches(@typed.pool, virtual_req, concrete_virt));
+            require_true(|side|::generic_carrier_matches(@typed.pool, virtual_requirement, concrete_virt));
 
             // Negative twins: concrete argument mismatch and owner mismatch are rejected.
-            require_true(!|side|::generic_carrier_matches(@typed.pool, virtual_req, concrete_phys));
+            require_true(!|side|::generic_carrier_matches(@typed.pool, virtual_requirement, concrete_phys));
             require_true(!|side|::generic_carrier_matches(@typed.pool, wildcard_region, wrong_owner));
 
             // Substituting `p_space -> virtual_ty` turns `wildcard_region` into `virtual_req`.
-            let bind_syms: [u32; 1] = [100u32];
-            let bind_tys: [u32; 1] = [virtual_ty];
-            let subst: u32 = |side|::substitute_param_bindings(@mutable typed.pool, wildcard_region, @bind_syms[..], @bind_tys[..]);
-            require_true(subst == virtual_req);
+            let bind_symbols: [u32; 1] = [100u32];
+            let bind_tys: [u32; 1] = [virtual_type];
+            let subst: u32 = |side|::substitute_param_bindings(@mutable typed.pool, wildcard_region, @bind_symbols[..], @bind_tys[..]);
+            require_true(subst == virtual_requirement);
             require_true(|side|::generic_carrier_matches(@typed.pool, subst, concrete_virt));
             require_true(!|side|::generic_carrier_matches(@typed.pool, subst, concrete_phys));
 
             // 3. erased_data record and is_erased_data_type twins.
-            let region_data_ty: u32 = |side|::intern_type(@mutable typed.pool, |side|::TY_KIND_DATA, region_sym, 0u32, 0u32);
-            let other_data_ty: u32 = |side|::intern_type(@mutable typed.pool, |side|::TY_KIND_DATA, other_sym, 0u32, 0u32);
-            require_true(!|side|::is_erased_data_type(@typed, region_data_ty));
-            require_true(|side|::record_erased_data(@mutable typed, region_sym));
-            require_true(|side|::is_erased_data_type(@typed, region_data_ty));
+            let region_data_type: u32 = |side|::intern_type(@mutable typed.pool, |side|::TY_KIND_DATA, region_symbol, 0u32, 0u32);
+            let other_data_type: u32 = |side|::intern_type(@mutable typed.pool, |side|::TY_KIND_DATA, other_symbol, 0u32, 0u32);
+            require_true(!|side|::is_erased_data_type(@typed, region_data_type));
+            require_true(|side|::record_erased_data(@mutable typed, region_symbol));
+            require_true(|side|::is_erased_data_type(@typed, region_data_type));
             require_true(|side|::is_erased_data_type(@typed, concrete_virt));
-            require_true(!|side|::is_erased_data_type(@typed, other_data_ty));
+            require_true(!|side|::is_erased_data_type(@typed, other_data_type));
             require_true(!|side|::is_erased_data_type(@typed, |side|::TYPE_U64));
 
             |side|::reset_domain_index_param_symbols(@mutable typed);
@@ -1746,8 +1772,8 @@ public machine test_substitute_array_forwards_const_generic_value_parameter_twin
                     |symbols|::type_parameters_set(
                         @mutable resolved,
                         1,
-                        |rel|::PageHandleSpan {
-                            start: |rel|::PageHandle { arena_index: 1, generation: 1 },
+                        |relocation|::PageHandleSpan {
+                            start: |relocation|::PageHandle { arena_index: 1, generation: 1 },
                             count: 1
                         }
                     );
@@ -1761,8 +1787,8 @@ public machine test_substitute_array_forwards_const_generic_value_parameter_twin
                     |symbols|::type_parameters_set(
                         @mutable resolved,
                         3,
-                        |rel|::PageHandleSpan {
-                            start: |rel|::PageHandle { arena_index: 1, generation: 1 },
+                        |relocation|::PageHandleSpan {
+                            start: |relocation|::PageHandle { arena_index: 1, generation: 1 },
                             count: 2
                         }
                     );
@@ -1776,7 +1802,7 @@ public machine test_substitute_array_forwards_const_generic_value_parameter_twin
                     let start1: u32 = typed.pool.args_count;
                     require_true(|side|::append_type_arg(@mutable typed.pool, caller_val_param));
                     let sysctl_app: u32 = |side|::intern_type(@mutable typed.pool, |side|::TY_KIND_GENERIC_INSTANCE, 2u32, start1, 1u32);
-                    let forwarded_ref: u32 = |ep|::instantiate(@resolved, sysctl_app, sysctl_ref, @mutable typed);
+                    let forwarded_ref: u32 = |type_system_indices|::instantiate(@resolved, sysctl_app, sysctl_ref, @mutable typed);
                     let forwarded_arr: u32 = |side|::reference_carrier(@typed.pool, forwarded_ref);
                     let expected_forwarded: u32 = |side|::intern_array(
                         @mutable typed.pool,
@@ -1790,7 +1816,7 @@ public machine test_substitute_array_forwards_const_generic_value_parameter_twin
                     require_true(|side|::append_type_arg(@mutable typed.pool, cap_4096));
                     require_true(|side|::append_type_arg(@mutable typed.pool, |side|::TYPE_U8));
                     let caller_app: u32 = |side|::intern_type(@mutable typed.pool, |side|::TY_KIND_GENERIC_INSTANCE, 4u32, start2, 2u32);
-                    let closed_ref: u32 = |ep|::instantiate(@resolved, caller_app, forwarded_ref, @mutable typed);
+                    let closed_ref: u32 = |type_system_indices|::instantiate(@resolved, caller_app, forwarded_ref, @mutable typed);
                     let closed_arr: u32 = |side|::reference_carrier(@typed.pool, closed_ref);
                     let expected_closed: u32 = |side|::intern_array(@mutable typed.pool, |side|::TYPE_U8, |side|::FixedArrayLength::Literal { value: 4096u64 });
                     require_true(closed_arr == expected_closed);
@@ -1803,7 +1829,7 @@ public machine test_substitute_array_forwards_const_generic_value_parameter_twin
                     let start3: u32 = typed.pool.args_count;
                     require_true(|side|::append_type_arg(@mutable typed.pool, caller_type_param));
                     let bad_app: u32 = |side|::intern_type(@mutable typed.pool, |side|::TY_KIND_GENERIC_INSTANCE, 2u32, start3, 1u32);
-                    let unchanged_ref: u32 = |ep|::instantiate(@resolved, bad_app, sysctl_ref, @mutable typed);
+                    let unchanged_ref: u32 = |type_system_indices|::instantiate(@resolved, bad_app, sysctl_ref, @mutable typed);
                     require_true(|side|::reference_carrier(@typed.pool, unchanged_ref) == sysctl_arr);
 
                     |side|::typed_syntax_side_table_release(move typed);

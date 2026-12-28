@@ -241,14 +241,14 @@ fn build_select_dag_node(
 pub(super) fn analyze_loop_at_header(
     function: &SelectedFunction,
     structural: Option<&target_vocabulary::LegalizedStructuralContract>,
-    header_idx: usize,
+    header_index: usize,
     constraints: &SelectedConstraintKeys,
     cfg_index_opt: &mut Option<LoopCfgIndex>,
     place_index_opt: &mut Option<MemoryPlaceIndex>,
     broadcast_classes: Option<BroadcastClasses>,
     pass: LoopPass,
 ) -> Result<VectorizableLoop, &'static str> {
-    let header = &function.blocks[header_idx];
+    let header = &function.blocks[header_index];
     let header_src_block = match header.origin {
         SelectedBlockOrigin::Source(source) => source,
         SelectedBlockOrigin::Operation { source, .. }
@@ -830,7 +830,7 @@ pub(super) fn analyze_loop_at_header(
     let mut scaled_iv: VregTable<(u8, u32, bool)> =
         VregTable::new(if has_scaled_iv { vreg_len } else { 0 });
     // `(base, place, shift, tap_elements, offset_exact)`
-    let mut indexed_addr: VregTable<(BasePointerSource, Option<PlaceId>, u8, u32, bool)> =
+    let mut indexed_address: VregTable<(BasePointerSource, Option<PlaceId>, u8, u32, bool)> =
         VregTable::new(vreg_len);
     let mut slot_ptr_vregs: VregTable<(LocalStorageSlotId, u32)> =
         VregTable::new(if has_local_slot_op { vreg_len } else { 0 });
@@ -1062,8 +1062,8 @@ pub(super) fn analyze_loop_at_header(
                             dag_of.insert(destination, node);
                         } else if let Some(&entry) = desc_loads.get(&source) {
                             desc_loads.insert(destination, entry);
-                        } else if let Some(&entry) = indexed_addr.get(&source) {
-                            indexed_addr.insert(destination, entry);
+                        } else if let Some(&entry) = indexed_address.get(&source) {
+                            indexed_address.insert(destination, entry);
                         } else if let Some(&entry) = slot_ptr_vregs.get(&source) {
                             slot_ptr_vregs.insert(destination, entry);
                         } else if let Some(&value) = uniform.get(&source) {
@@ -1139,7 +1139,7 @@ pub(super) fn analyze_loop_at_header(
                         let destination = inst.operands[1].virtual_register;
                         if let Some(&(local, 0)) = slot_ptr_vregs.get(&source) {
                             let entry = *local_slot_addr.get(&local)?;
-                            indexed_addr.insert(destination, entry);
+                            indexed_address.insert(destination, entry);
                             continue;
                         }
                         if loop_defs.contains(&source) || source == iv {
@@ -1232,18 +1232,18 @@ pub(super) fn analyze_loop_at_header(
                     SelectedInstructionKind::AddShiftedLeftI64 { shift }
                         if matches!(shift, 1 | 2) && inst.operands.len() == 3 =>
                     {
-                        let base_reg = inst.operands[0].virtual_register;
-                        let idx_reg = inst.operands[1].virtual_register;
+                        let base_register = inst.operands[0].virtual_register;
+                        let index_register = inst.operands[1].virtual_register;
                         let destination = inst.operands[2].virtual_register;
-                        let (tap_elements, offset_exact) = if iv_aliases.contains(&idx_reg) {
+                        let (tap_elements, offset_exact) = if iv_aliases.contains(&index_register) {
                             (0, true)
-                        } else if let Some(&entry) = offset_iv.get(&idx_reg) {
+                        } else if let Some(&entry) = offset_iv.get(&index_register) {
                             entry
                         } else {
                             return None;
                         };
-                        let (base, place) = resolve_base(base_reg, &desc_loads)?;
-                        indexed_addr.insert(
+                        let (base, place) = resolve_base(base_register, &desc_loads)?;
+                        indexed_address.insert(
                             destination,
                             (base, place, shift, tap_elements, offset_exact),
                         );
@@ -1253,18 +1253,18 @@ pub(super) fn analyze_loop_at_header(
                         shift_kind: selected_instructions::ShiftDirection::Left,
                         shift,
                     } if matches!(shift, 1 | 2) && inst.operands.len() == 3 => {
-                        let base_reg = inst.operands[0].virtual_register;
-                        let idx_reg = inst.operands[1].virtual_register;
+                        let base_register = inst.operands[0].virtual_register;
+                        let index_register = inst.operands[1].virtual_register;
                         let destination = inst.operands[2].virtual_register;
-                        let (tap_elements, offset_exact) = if iv_aliases.contains(&idx_reg) {
+                        let (tap_elements, offset_exact) = if iv_aliases.contains(&index_register) {
                             (0, true)
-                        } else if let Some(&entry) = offset_iv.get(&idx_reg) {
+                        } else if let Some(&entry) = offset_iv.get(&index_register) {
                             entry
                         } else {
                             return None;
                         };
-                        let (base, place) = resolve_base(base_reg, &desc_loads)?;
-                        indexed_addr.insert(
+                        let (base, place) = resolve_base(base_register, &desc_loads)?;
+                        indexed_address.insert(
                             destination,
                             (base, place, shift, tap_elements, offset_exact),
                         );
@@ -1282,7 +1282,7 @@ pub(super) fn analyze_loop_at_header(
                             &loop_defs,
                             iv,
                         )?;
-                        indexed_addr.insert(destination, entry);
+                        indexed_address.insert(destination, entry);
                     }
 
                     // 7. Loop-local dead element-reference stack slot addressing, writes, and reads.
@@ -1312,7 +1312,7 @@ pub(super) fn analyze_loop_at_header(
                     {
                         let value = inst.operands[0].virtual_register;
                         if byte_offset == 0 {
-                            let entry = *indexed_addr.get(&value)?;
+                            let entry = *indexed_address.get(&value)?;
                             local_slot_addr.insert(local, entry);
                         } else if byte_offset == 8
                             && matches!(uniform.get(&value), Some(UniformScalar::Literal(_)))
@@ -1333,7 +1333,7 @@ pub(super) fn analyze_loop_at_header(
                         let total_off = base_off.checked_add(byte_offset)?;
                         let value = inst.operands[1].virtual_register;
                         if total_off == 0 {
-                            let entry = *indexed_addr.get(&value)?;
+                            let entry = *indexed_address.get(&value)?;
                             local_slot_addr.insert(local, entry);
                         } else if total_off == 8
                             && matches!(uniform.get(&value), Some(UniformScalar::Literal(_)))
@@ -1351,7 +1351,7 @@ pub(super) fn analyze_loop_at_header(
                     {
                         let destination = inst.operands[0].virtual_register;
                         let entry = *local_slot_addr.get(&local)?;
-                        indexed_addr.insert(destination, entry);
+                        indexed_address.insert(destination, entry);
                     }
 
                     // 8. Unit-stride (or constant-offset multi-tap) element loads.
@@ -1374,7 +1374,7 @@ pub(super) fn analyze_loop_at_header(
                                     [address, result],
                                 ) => {
                                     let (base, place, shift, addr_tap, exact) =
-                                        *indexed_addr.get(&address.virtual_register)?;
+                                        *indexed_address.get(&address.virtual_register)?;
                                     if Some(shift) != shift_for_size(lane_bytes)
                                         || !byte_offset.is_multiple_of(u32::from(lane_bytes))
                                     {
@@ -1629,12 +1629,12 @@ pub(super) fn analyze_loop_at_header(
 
                     SelectedInstructionKind::AddressOffset { byte_offset }
                         if inst.operands.len() == 2
-                            && indexed_addr.contains_key(&inst.operands[0].virtual_register) =>
+                            && indexed_address.contains_key(&inst.operands[0].virtual_register) =>
                     {
                         let source = inst.operands[0].virtual_register;
                         let destination = inst.operands[1].virtual_register;
                         let (base, place, shift, tap_elements, offset_exact) =
-                            *indexed_addr.get(&source)?;
+                            *indexed_address.get(&source)?;
                         let stride = 1u32 << shift;
                         if !byte_offset.is_multiple_of(stride) {
                             return None;
@@ -1646,7 +1646,7 @@ pub(super) fn analyze_loop_at_header(
                         {
                             return None;
                         }
-                        indexed_addr
+                        indexed_address
                             .insert(destination, (base, place, shift, total_tap, offset_exact));
                     }
                     SelectedInstructionKind::AddressOffset { .. }
@@ -1991,7 +1991,7 @@ pub(super) fn analyze_loop_at_header(
                                 &loop_defs,
                                 iv,
                             ) {
-                                indexed_addr.insert(destination, entry);
+                                indexed_address.insert(destination, entry);
                                 continue;
                             }
                         }
@@ -2155,13 +2155,13 @@ pub(super) fn analyze_loop_at_header(
                         if store_info.is_some() || inst.operands.len() != 3 {
                             return None;
                         }
-                        let base_reg = inst.operands[0].virtual_register;
-                        let idx_reg = inst.operands[1].virtual_register;
-                        let val_reg = inst.operands[2].virtual_register;
-                        if !iv_aliases.contains(&idx_reg) {
+                        let base_register = inst.operands[0].virtual_register;
+                        let index_register = inst.operands[1].virtual_register;
+                        let stored_value_register = inst.operands[2].virtual_register;
+                        if !iv_aliases.contains(&index_register) {
                             return None;
                         }
-                        let (base, desc_place) = resolve_base(base_reg, &desc_loads)?;
+                        let (base, desc_place) = resolve_base(base_register, &desc_loads)?;
                         let base = base.indexed_field(byte_offset)?;
                         let narrowing = can_narrow
                             && matches!(byte_size, 1 | 2)
@@ -2176,9 +2176,9 @@ pub(super) fn analyze_loop_at_header(
                         } else {
                             access_place(base, desc_place, inst.id)?
                         };
-                        let val_node = if narrowing {
+                        let stored_value_node = if narrowing {
                             let (node, conversion) = if let Some((result, range, node)) = clamped {
-                                if result != val_reg
+                                if result != stored_value_register
                                     || byte_size != range.bytes()
                                     || shifted_word.is_some()
                                     || scale_word.is_some_and(|scale| !scale.supported(constraints))
@@ -2197,12 +2197,15 @@ pub(super) fn analyze_loop_at_header(
                                 }
                                 constraints.packed_narrow_i32x4_to_i16x4_wrapping_reg?;
                                 match shifted_word {
-                                    Some((result, node, shift)) if result == val_reg => {
+                                    Some((result, node, shift))
+                                        if result == stored_value_register =>
+                                    {
                                         (node, NarrowConversion::Wrapping(Some(shift)))
                                     }
-                                    None => {
-                                        (*dag_of.get(&val_reg)?, NarrowConversion::Wrapping(None))
-                                    }
+                                    None => (
+                                        *dag_of.get(&stored_value_register)?,
+                                        NarrowConversion::Wrapping(None),
+                                    ),
                                     _ => return None,
                                 }
                             };
@@ -2233,9 +2236,9 @@ pub(super) fn analyze_loop_at_header(
                             if !check_elem_size(&mut inferred_elem_size, byte_size) {
                                 return None;
                             }
-                            store_value(val_reg, &mut dag, &dag_of, &uniform)?
+                            store_value(stored_value_register, &mut dag, &dag_of, &uniform)?
                         };
-                        store_info = Some((base, place, val_node, byte_size, inst.id));
+                        store_info = Some((base, place, stored_value_node, byte_size, inst.id));
                     }
                     SelectedInstructionKind::PackedStore32Indexed => {
                         if store_info.is_some() || inst.operands.len() != 3 {
@@ -2244,16 +2247,16 @@ pub(super) fn analyze_loop_at_header(
                         if !check_elem_size(&mut inferred_elem_size, 4) {
                             return None;
                         }
-                        let base_reg = inst.operands[0].virtual_register;
-                        let idx_reg = inst.operands[1].virtual_register;
-                        let val_reg = inst.operands[2].virtual_register;
-                        if !iv_aliases.contains(&idx_reg) {
+                        let base_register = inst.operands[0].virtual_register;
+                        let index_register = inst.operands[1].virtual_register;
+                        let stored_value_register = inst.operands[2].virtual_register;
+                        if !iv_aliases.contains(&index_register) {
                             return None;
                         }
-                        let (base, desc_place) = resolve_base(base_reg, &desc_loads)?;
+                        let (base, desc_place) = resolve_base(base_register, &desc_loads)?;
                         let place = access_place(base, desc_place, inst.id)?;
-                        let val_node = *dag_of.get(&val_reg)?;
-                        store_info = Some((base, place, val_node, 4, inst.id));
+                        let stored_value_node = *dag_of.get(&stored_value_register)?;
+                        store_info = Some((base, place, stored_value_node, 4, inst.id));
                     }
                     SelectedInstructionKind::Store {
                         byte_offset,
@@ -2266,9 +2269,9 @@ pub(super) fn analyze_loop_at_header(
                             return None;
                         }
                         let addr = inst.operands[0].virtual_register;
-                        let val_reg = inst.operands[1].virtual_register;
+                        let stored_value_register = inst.operands[1].virtual_register;
                         let (base, addr_place, shift, tap_elements, _) =
-                            *indexed_addr.get(&addr)?;
+                            *indexed_address.get(&addr)?;
                         if tap_elements != 0 {
                             return None;
                         }
@@ -2288,8 +2291,9 @@ pub(super) fn analyze_loop_at_header(
                             return None;
                         }
                         let place = access_place(base, addr_place, inst.id)?;
-                        let val_node = store_value(val_reg, &mut dag, &dag_of, &uniform)?;
-                        store_info = Some((base, place, val_node, byte_size, inst.id));
+                        let stored_value_node =
+                            store_value(stored_value_register, &mut dag, &dag_of, &uniform)?;
+                        store_info = Some((base, place, stored_value_node, byte_size, inst.id));
                     }
                     SelectedInstructionKind::PackedStore32 { byte_offset }
                         if byte_offset == 0 || promoted =>
@@ -2301,9 +2305,9 @@ pub(super) fn analyze_loop_at_header(
                             return None;
                         }
                         let addr = inst.operands[0].virtual_register;
-                        let val_reg = inst.operands[1].virtual_register;
+                        let stored_value_register = inst.operands[1].virtual_register;
                         let (base, addr_place, shift, tap_elements, _) =
-                            *indexed_addr.get(&addr)?;
+                            *indexed_address.get(&addr)?;
                         if tap_elements != 0 {
                             return None;
                         }
@@ -2323,8 +2327,8 @@ pub(super) fn analyze_loop_at_header(
                             return None;
                         }
                         let place = access_place(base, addr_place, inst.id)?;
-                        let val_node = *dag_of.get(&val_reg)?;
-                        store_info = Some((base, place, val_node, 4, inst.id));
+                        let stored_value_node = *dag_of.get(&stored_value_register)?;
+                        store_info = Some((base, place, stored_value_node, 4, inst.id));
                     }
 
                     // Anything else (calls, traps, atomics, barriers, unknown ops): fail closed!
@@ -2522,7 +2526,7 @@ pub(super) fn analyze_loop_at_header(
     } else {
         store_root
     };
-    let mut src_places = Vec::new();
+    let mut source_places = Vec::new();
     let mut has_binary_op = false;
     let mut has_signed_map = false;
     for node in &dag {
@@ -2597,7 +2601,7 @@ pub(super) fn analyze_loop_at_header(
                     if base.root_vreg() == dst_base.root_vreg() {
                         return Err("same_base_vreg");
                     }
-                    src_places.push(*place);
+                    source_places.push(*place);
                 }
             }
             VecDagNode::SignExtend { .. } => has_signed_map = true,
@@ -2658,7 +2662,7 @@ pub(super) fn analyze_loop_at_header(
     }
 
     // Guarantee 1: Stage-03 non-aliasing / disjointness proof.
-    if src_places.is_empty() {
+    if source_places.is_empty() {
         if !(fill
             || (promoted
                 && dag
@@ -2673,7 +2677,7 @@ pub(super) fn analyze_loop_at_header(
         {
             return Err("nonexclusive_field_base");
         }
-    } else if !proves_stage03_disjointness(structural, dst_place, &src_places)
+    } else if !proves_stage03_disjointness(structural, dst_place, &source_places)
         && !reload_entry_edge.is_some_and(|entry_edge| {
             proves_forwarded_block_parameter_disjointness(ForwardedMapDisjointness {
                 function,
@@ -2714,7 +2718,7 @@ pub(super) fn match_base_plus_index(
     loop_defs: &VregSet,
     iv: VirtualRegisterId,
 ) -> Option<(BasePointerSource, Option<PlaceId>, u8, u32, bool)> {
-    let (lhs, rhs) = operands;
+    let (left_operand, right_operand) = operands;
     let try_pair = |base_reg: VirtualRegisterId, idx_reg: VirtualRegisterId| {
         let (shift, tap_elements, offset_exact) = if iv_aliases.contains(&idx_reg) {
             (0, 0, true)
@@ -2732,5 +2736,5 @@ pub(super) fn match_base_plus_index(
         };
         Some((base, place, shift, tap_elements, offset_exact))
     };
-    try_pair(lhs, rhs).or_else(|| try_pair(rhs, lhs))
+    try_pair(left_operand, right_operand).or_else(|| try_pair(right_operand, left_operand))
 }

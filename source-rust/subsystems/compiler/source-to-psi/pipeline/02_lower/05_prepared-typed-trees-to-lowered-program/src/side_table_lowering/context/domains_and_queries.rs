@@ -67,14 +67,16 @@ impl<'a> SideTableContext<'a> {
     ) -> Option<String> {
         let (symbol, nested) = match index {
             CanonicalGenericArg::Raw(raw) => {
-                let ty = TypeId::new(*raw)?;
-                let row = self.typed.type_pool.row(ty)?;
+                let value_type = TypeId::new(*raw)?;
+                let row = self.typed.type_pool.row(value_type)?;
                 match row.kind {
                     TypeKind::Data => (row.data_first, None),
                     TypeKind::Int => {
-                        return self.integer_type(ty).map(|integer| format!("{integer:?}"));
+                        return self
+                            .integer_type(value_type)
+                            .map(|integer| format!("{integer:?}"));
                     }
-                    TypeKind::Bool => return self.typed.type_pool.scalar_name(ty),
+                    TypeKind::Bool => return self.typed.type_pool.scalar_name(value_type),
                     _ => return None,
                 }
             }
@@ -438,11 +440,11 @@ impl<'a> SideTableContext<'a> {
             syntax_trees::types::TypeReferenceNode::ConstExpression(expr) => {
                 match self.syntax.expressions.expression(*expr) {
                     syntax_trees::expression::ExpressionNode::Name { .. } => {
-                        let sym = self.resolved.expression_symbol(self.dense_index, *expr)?;
-                        if let Some(const_val) = self.prepared.symbol_const_value(sym.raw()) {
+                        let symbol = self.resolved.expression_symbol(self.dense_index, *expr)?;
+                        if let Some(const_val) = self.prepared.symbol_const_value(symbol.raw()) {
                             return Some(format!("const:{:?}", const_val));
                         }
-                        Some(format!("sym:{}", sym.raw()))
+                        Some(format!("sym:{}", symbol.raw()))
                     }
                     syntax_trees::expression::ExpressionNode::Integer(lit) => {
                         Some(format!("int:{}", lit.value_u64()?))
@@ -474,11 +476,11 @@ impl<'a> SideTableContext<'a> {
                 }
             }
             syntax_trees::types::TypeReferenceNode::Named(_) => {
-                let sym = self.resolved.type_symbol(self.dense_index, argument)?;
-                if let Some(const_val) = self.prepared.symbol_const_value(sym.raw()) {
+                let symbol = self.resolved.type_symbol(self.dense_index, argument)?;
+                if let Some(const_val) = self.prepared.symbol_const_value(symbol.raw()) {
                     return Some(format!("const:{:?}", const_val));
                 }
-                Some(format!("sym:{}", sym.raw()))
+                Some(format!("sym:{}", symbol.raw()))
             }
             syntax_trees::types::TypeReferenceNode::Reference { .. }
             | syntax_trees::types::TypeReferenceNode::Constrained { .. }
@@ -611,8 +613,8 @@ impl<'a> SideTableContext<'a> {
             return Ok(None);
         };
         let domain_type_parameters = syntax.items.type_parameters(definition.type_parameters);
-        let arg_handles = syntax.type_references.type_reference_handles(arguments);
-        let has_const_params = domain_type_parameters.iter().any(|param| {
+        let argument_handles = syntax.type_references.type_reference_handles(arguments);
+        let has_const_parameters = domain_type_parameters.iter().any(|param| {
             matches!(
                 param.kind,
                 syntax_trees::item::TypeParameterKind::Const { .. }
@@ -626,9 +628,9 @@ impl<'a> SideTableContext<'a> {
                         | syntax_trees::item::TypeParameterKind::Const { .. }
                 )
             })
-            || (!has_const_params && !definition.index_arguments.is_empty())
-            || (has_const_params && arg_handles.is_empty())
-            || (!has_const_params && !arg_handles.is_empty())
+            || (!has_const_parameters && !definition.index_arguments.is_empty())
+            || (has_const_parameters && argument_handles.is_empty())
+            || (!has_const_parameters && !argument_handles.is_empty())
         {
             return Ok(None);
         }
@@ -637,9 +639,9 @@ impl<'a> SideTableContext<'a> {
             return Ok(None);
         }
         let mut name = super::super::contracts::format_domain_qualified_name(syntax, definition);
-        if !arg_handles.is_empty() {
-            let mut keys = Vec::with_capacity(arg_handles.len());
-            for &arg_handle in arg_handles {
+        if !argument_handles.is_empty() {
+            let mut keys = Vec::with_capacity(argument_handles.len());
+            for &arg_handle in argument_handles {
                 let Some(key) = self.scalar_nominal_const_arg_key(arg_handle) else {
                     return Ok(None);
                 };
@@ -740,10 +742,13 @@ impl<'a> SideTableContext<'a> {
 
     pub(crate) fn bind_trait_state_signature(
         &mut self,
-        sig_handle: StateSignatureHandle,
+        signature_handle: StateSignatureHandle,
         trait_item: ItemHandle,
     ) {
-        let key = (sig_handle.arena_index(), sig_handle.generation());
+        let key = (
+            signature_handle.arena_index(),
+            signature_handle.generation(),
+        );
         if !self.trait_by_state_signature.contains_key(key) {
             self.trait_by_state_signature.insert(key, trait_item);
         }
@@ -751,9 +756,12 @@ impl<'a> SideTableContext<'a> {
 
     pub(in super::super) fn trait_for_state_signature(
         &self,
-        sig_handle: StateSignatureHandle,
+        signature_handle: StateSignatureHandle,
     ) -> Option<ItemHandle> {
-        let key = (sig_handle.arena_index(), sig_handle.generation());
+        let key = (
+            signature_handle.arena_index(),
+            signature_handle.generation(),
+        );
         self.trait_by_state_signature.get(key).copied().or_else(|| {
             self.prelude_trait_by_state_signature
                 .and_then(|map| map.get(key).copied())
@@ -1110,10 +1118,10 @@ impl<'a> SideTableContext<'a> {
     pub(crate) fn bind_callable_signature(
         &mut self,
         type_id: TypeId,
-        sig_handle: StateSignatureHandle,
+        signature_handle: StateSignatureHandle,
     ) {
         self.type_to_callable_signature
-            .push((type_id.raw(), sig_handle));
+            .push((type_id.raw(), signature_handle));
     }
 
     // The expression naming a family can be specialized. Resolve the
@@ -1569,11 +1577,12 @@ impl<'a> SideTableContext<'a> {
                 } else {
                     alias.authored_expansion
                 };
-                let target_ty = self.type_reference_type(target_ref).ok_or_else(|| {
+                let target_type = self.type_reference_type(target_ref).ok_or_else(|| {
                     Unserved::Type("type alias expansion missing TypeId").at_machine(machine_id)
                 })?;
                 self.expanding_aliases.push(symbol_raw);
-                let result = self.lower_type_for_reference(machine_id, target_ref, target_ty, &[]);
+                let result =
+                    self.lower_type_for_reference(machine_id, target_ref, target_type, &[]);
                 self.expanding_aliases.pop();
                 result
             }
@@ -2096,8 +2105,8 @@ impl<'a> SideTableContext<'a> {
         &self,
         current_machine_id: MachineId,
         operator: syntax_trees::expression::BinaryOperator,
-        left_ty: ValueType,
-        right_ty: ValueType,
+        left_type: ValueType,
+        right_type: ValueType,
         left_domain: Option<SymbolId>,
         right_domain: Option<SymbolId>,
         signatures: &IdTable<MachineId, Signature>,
@@ -2150,8 +2159,8 @@ impl<'a> SideTableContext<'a> {
                 continue;
             };
             if sig.parameters.len() != 2
-                || sig.parameters[0].erased() != left_ty.erased()
-                || sig.parameters[1].erased() != right_ty.erased()
+                || sig.parameters[0].erased() != left_type.erased()
+                || sig.parameters[1].erased() != right_type.erased()
             {
                 continue;
             }
@@ -2159,24 +2168,30 @@ impl<'a> SideTableContext<'a> {
             let Some(&first_state) = states.first() else {
                 continue;
             };
-            let params = self
+            let parameters = self
                 .syntax
                 .items
                 .state_parameters(self.syntax.items.state(first_state).parameters);
-            if params.len() != 2 {
+            if parameters.len() != 2 {
                 continue;
             }
             let param0_dom = self.semantic_domain_for_type_reference(
-                self.syntax.items.state_parameter(params[0]).type_reference,
+                self.syntax
+                    .items
+                    .state_parameter(parameters[0])
+                    .type_reference,
             );
             let param1_dom = self.semantic_domain_for_type_reference(
-                self.syntax.items.state_parameter(params[1]).type_reference,
+                self.syntax
+                    .items
+                    .state_parameter(parameters[1])
+                    .type_reference,
             );
             if param0_dom.is_some() || param1_dom.is_some() {
                 if param0_dom == left_domain && param1_dom == right_domain {
                     return Some(plan.machine_id);
                 }
-            } else if matches!(left_ty, ValueType::Record(..)) {
+            } else if matches!(left_type, ValueType::Record(..)) {
                 return Some(plan.machine_id);
             }
         }
@@ -2235,14 +2250,14 @@ impl<'a> SideTableContext<'a> {
     pub(crate) fn effective_machine_type_parameters(
         &self,
         source: Option<MachineSource>,
-        decl: &Machine,
+        declaration: &Machine,
     ) -> arena::HandleSpan<syntax_trees::item::TypeParameter> {
-        if !decl.type_parameters.is_empty() {
-            return decl.type_parameters;
+        if !declaration.type_parameters.is_empty() {
+            return declaration.type_parameters;
         }
         source
             .and_then(|source| self.enclosing_machine_parameters(source))
-            .unwrap_or(decl.type_parameters)
+            .unwrap_or(declaration.type_parameters)
     }
 
     pub(crate) fn generic_param_spec_index(
@@ -2292,8 +2307,8 @@ impl<'a> SideTableContext<'a> {
                 _ => self.enclosing_machine_parameters(plan.source),
             };
             if let Some(span) = enclosing_span {
-                let params = self.syntax.items.type_parameters(span);
-                if let Some(param_index) = params.iter().position(|param| {
+                let parameters = self.syntax.items.type_parameters(span);
+                if let Some(param_index) = parameters.iter().position(|param| {
                     self.resolved
                         .parameter_symbol(param.name.source_span())
                         .is_some_and(|sym| sym.raw() == row.data_first)

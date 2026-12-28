@@ -4,7 +4,7 @@
 // Mirrors `source-rust/subsystems/compiler/psi/semantics/proofs/bounded/
 // integer_rules/open_terms/open_terms.rs` 1:1.
 
-use modular_normal_form.omg as mnf;
+use modular_normal_form.omg;
 
 public const POLY_OK: u8 = 0u8;
 public const POLY_ERR_LIMIT: u8 = 1u8;
@@ -67,14 +67,14 @@ public machine poly_constant(
     value: i64,
     modulus: i64
 ) -> PolyNormalForm {
-    let count: i64 = |mnf|::normalize_coeff_mod(value, modulus);
+    let count: i64 = |modular_normal_form|::normalize_coeff_mod(value, modulus);
     let outcome: PolyNormalForm = match count == 0i64 {
         true -> poly_empty(),
         false -> {
-            mutable out: PolyNormalForm = poly_empty();
-            out.terms[0u64] = PolyTerm { monomial: monomial_empty(), coeff: count };
-            out.len = 1u64;
-            out
+            mutable output_polynomial_normal_form: PolyNormalForm = poly_empty();
+            output_polynomial_normal_form.terms[0u64] = PolyTerm { monomial: monomial_empty(), coeff: count };
+            output_polynomial_normal_form.len = 1u64;
+            output_polynomial_normal_form
         }
     };
     outcome
@@ -84,17 +84,17 @@ public machine poly_atom(
     var_id: u32,
     modulus: i64
 ) -> PolyNormalForm {
-    let count: i64 = |mnf|::normalize_coeff_mod(1i64, modulus);
+    let count: i64 = |modular_normal_form|::normalize_coeff_mod(1i64, modulus);
     let outcome: PolyNormalForm = match count == 0i64 {
         true -> poly_empty(),
         false -> {
             mutable mask: Monomial = monomial_empty();
             mask.factors[0u64] = Factor { var_id: var_id, exp: 1u32 };
             mask.len = 1u64;
-            mutable out: PolyNormalForm = poly_empty();
-            out.terms[0u64] = PolyTerm { monomial: mask, coeff: count };
-            out.len = 1u64;
-            out
+            mutable output_polynomial_normal_form: PolyNormalForm = poly_empty();
+            output_polynomial_normal_form.terms[0u64] = PolyTerm { monomial: mask, coeff: count };
+            output_polynomial_normal_form.len = 1u64;
+            output_polynomial_normal_form
         }
     };
     outcome
@@ -201,55 +201,62 @@ public machine monomial_cmp(
 machine multiply_monomials_slice_loop(
     left: @[Factor],
     right: @[Factor],
-    rem_l: u64,
-    rem_r: u64,
-    out: @mutable [Factor],
-    out_len: u64
+    remaining_l: u64,
+    remaining_r: u64,
+    output: @mutable [Factor],
+    output_length: u64
 ) -> MonomialSliceResult
     requires left.length <= MAX_POLY_SLICE_LEN
     requires right.length <= MAX_POLY_SLICE_LEN
-    requires rem_l <= left.length
-    requires rem_r <= right.length
-    requires out_len <= out.length
-    terminates by rem_l + rem_r
+    requires remaining_l <= left.length
+    requires remaining_r <= right.length
+    requires output_length <= output.length
+    terminates by remaining_l + remaining_r
 {
-    let outcome: MonomialSliceResult = match rem_l == 0u64 && rem_r == 0u64 {
-        true -> MonomialSliceResult { status: POLY_OK, len: out_len },
+    let outcome: MonomialSliceResult = match remaining_l == 0u64 && remaining_r == 0u64 {
+        true -> MonomialSliceResult { status: POLY_OK, len: output_length },
         false ->
-            match out_len >= out.length {
-                true -> MonomialSliceResult { status: POLY_ERR_LIMIT, len: out_len },
+            match output_length >= output.length {
+                true -> MonomialSliceResult { status: POLY_ERR_LIMIT, len: output_length },
                 false ->
-                    match rem_l == 0u64 {
+                    match remaining_l == 0u64 {
                         true -> {
-                            out[out_len] = right[right.length - rem_r];
-                            multiply_monomials_slice_loop(left, right, rem_l, rem_r - 1u64, out, out_len + 1u64)
+                            output[output_length] = right[right.length - remaining_r];
+                            multiply_monomials_slice_loop(left, right, remaining_l, remaining_r - 1u64, output, output_length + 1u64)
                         },
                         false ->
-                            match rem_r == 0u64 {
+                            match remaining_r == 0u64 {
                                 true -> {
-                                    out[out_len] = left[left.length - rem_l];
-                                    multiply_monomials_slice_loop(left, right, rem_l - 1u64, rem_r, out, out_len + 1u64)
+                                    output[output_length] = left[left.length - remaining_l];
+                                    multiply_monomials_slice_loop(left, right, remaining_l - 1u64, remaining_r, output, output_length + 1u64)
                                 },
                                 false -> {
-                                    let lf: Factor = left[left.length - rem_l];
-                                    let rf: Factor = right[right.length - rem_r];
+                                    let lf: Factor = left[left.length - remaining_l];
+                                    let rf: Factor = right[right.length - remaining_r];
                                     match lf.var_id < rf.var_id {
                                         true -> {
-                                            out[out_len] = lf;
-                                            multiply_monomials_slice_loop(left, right, rem_l - 1u64, rem_r, out, out_len + 1u64)
+                                            output[output_length] = lf;
+                                            multiply_monomials_slice_loop(left, right, remaining_l - 1u64, remaining_r, output, output_length + 1u64)
                                         },
                                         false ->
                                             match lf.var_id > rf.var_id {
                                                 true -> {
-                                                    out[out_len] = rf;
-                                                    multiply_monomials_slice_loop(left, right, rem_l, rem_r - 1u64, out, out_len + 1u64)
+                                                    output[output_length] = rf;
+                                                    multiply_monomials_slice_loop(left, right, remaining_l, remaining_r - 1u64, output, output_length + 1u64)
                                                 },
                                                 false ->
                                                     match lf.exp > U32_MAX - rf.exp {
-                                                        true -> MonomialSliceResult { status: POLY_ERR_LIMIT, len: out_len },
+                                                        true -> MonomialSliceResult { status: POLY_ERR_LIMIT, len: output_length },
                                                         false -> {
-                                                            out[out_len] = Factor { var_id: lf.var_id, exp: lf.exp + rf.exp };
-                                                            multiply_monomials_slice_loop(left, right, rem_l - 1u64, rem_r - 1u64, out, out_len + 1u64)
+                                                            output[output_length] = Factor { var_id: lf.var_id, exp: lf.exp + rf.exp };
+                                                            multiply_monomials_slice_loop(
+                                                                left,
+                                                                right,
+                                                                remaining_l - 1u64,
+                                                                remaining_r - 1u64,
+                                                                output,
+                                                                output_length + 1u64
+                                                            )
                                                         }
                                                     }
                                             }
@@ -267,11 +274,11 @@ machine multiply_monomials_slice_loop(
 public machine multiply_monomials_slice(
     left: @[Factor],
     right: @[Factor],
-    out: @mutable [Factor]
+    output: @mutable [Factor]
 ) -> MonomialSliceResult {
     transition left.length <= MAX_POLY_SLICE_LEN && right.length <= MAX_POLY_SLICE_LEN {
         false -> MonomialSliceResult { status: POLY_ERR_LIMIT, len: 0u64 },
-        true -> multiply_monomials_slice_loop(left, right, left.length, right.length, out, 0u64)
+        true -> multiply_monomials_slice_loop(left, right, left.length, right.length, output, 0u64)
     }
 }
 
@@ -288,36 +295,36 @@ public machine multiply_monomials(
         true -> right.len,
         false -> 4u64
     };
-    mutable out: Monomial = monomial_empty();
-    let outcome: MonomialSliceResult = multiply_monomials_slice(@left.factors[0u64..ll], @right.factors[0u64..rl], @mutable out.factors[..]);
-    out.len = outcome.len;
-    MonomialResult { status: outcome.status, monomial: out }
+    mutable output_monomial: Monomial = monomial_empty();
+    let outcome: MonomialSliceResult = multiply_monomials_slice(@left.factors[0u64..ll], @right.factors[0u64..rl], @mutable output_monomial.factors[..]);
+    output_monomial.len = outcome.len;
+    MonomialResult { status: outcome.status, monomial: output_monomial }
 }
 
 machine copy_factors_csr_loop(
     source: @[Factor],
-    src_start: u64,
+    source_start: u64,
     destination: @mutable [Factor],
-    dst_start: u64,
+    destination_start: u64,
     byte_length: u64,
     index: u64
 )
-    requires src_start <= source.length && byte_length <= source.length - src_start
-    requires dst_start <= destination.length && byte_length <= destination.length - dst_start
+    requires source_start <= source.length && byte_length <= source.length - source_start
+    requires destination_start <= destination.length && byte_length <= destination.length - destination_start
     requires index <= byte_length
     terminates by byte_length - index
 {
     match index == byte_length {
         true -> {},
         false -> {
-            destination[dst_start + index] = source[src_start + index];
-            copy_factors_csr_loop(source, src_start, destination, dst_start, byte_length, index + 1u64)
+            destination[destination_start + index] = source[source_start + index];
+            copy_factors_csr_loop(source, source_start, destination, destination_start, byte_length, index + 1u64)
         }
     };
 }
 
 machine append_term_csr(
-    src_factors: @[Factor],
+    source_factors: @[Factor],
     monomial: MonomialSpan,
     left: i64,
     right: i64,
@@ -339,7 +346,7 @@ machine append_term_csr(
         true -> (right > 0i64 && value > left) || (right < 0i64 && value < left),
         false -> (right > 0i64 && value < left) || (right < 0i64 && value > left)
     };
-    let coefficient: i64 = |mnf|::normalize_coeff_mod(value, modulus);
+    let coefficient: i64 = |modular_normal_form|::normalize_coeff_mod(value, modulus);
     let outcome: PolySliceResult = match {
         overflow -> PolySliceResult {
                 status: POLY_ERR_LIMIT,
@@ -347,8 +354,8 @@ machine append_term_csr(
                 factor_len: factor_len
             },
         coefficient == 0i64 -> PolySliceResult { status: POLY_OK, term_len: term_len, factor_len: factor_len },
-        term_len < out_terms.length && monomial.start <= src_factors.length && monomial.len <= src_factors.length - monomial.start && monomial.len <= out_factors.length - factor_len -> {
-            copy_factors_csr_loop(src_factors, monomial.start, out_factors, factor_len, monomial.len, 0u64);
+        term_len < out_terms.length && monomial.start <= source_factors.length && monomial.len <= source_factors.length - monomial.start && monomial.len <= out_factors.length - factor_len -> {
+            copy_factors_csr_loop(source_factors, monomial.start, out_factors, factor_len, monomial.len, 0u64);
             out_terms[term_len] = PolyTermSpan {
                 monomial: MonomialSpan { start: factor_len, len: monomial.len },
                 coeff: coefficient
@@ -607,11 +614,12 @@ public machine poly_subject_offset_csr(
             match terms.length == 2u64 {
                 true -> {
                     let t0: PolyTermSpan = terms[0u64];
-                    let t1: PolyTermSpan = terms[1u64];
-                    match t0.monomial.len == 0u64 && t1.monomial.len == 1u64 && t1.coeff == 1i64 && t1.monomial.start < factors.length && factors[t1.monomial.start].exp == 1u32 {
+                    let polynomial_term_span: PolyTermSpan = terms[1u64];
+                    match t0.monomial.len == 0u64 && polynomial_term_span.monomial.len == 1u64 && polynomial_term_span.coeff == 1i64 && polynomial_term_span.monomial.start < factors.length
+                            && factors[polynomial_term_span.monomial.start].exp == 1u32 {
                         true -> SubjectOffsetResult {
                                 found: true,
-                                var_id: factors[t1.monomial.start].var_id,
+                                var_id: factors[polynomial_term_span.monomial.start].var_id,
                                 offset: t0.coeff
                             },
                         false -> SubjectOffsetResult { found: false, var_id: 0u32, offset: 0i64 }
@@ -650,7 +658,7 @@ public machine poly_constant_difference_csr(
 // Check the signed result before reducing it modulo the carrier. Overflow
 // must never delete a term or manufacture a constant difference.
 machine append_term(
-    out: @mutable PolyNormalForm,
+    output: @mutable PolyNormalForm,
     monomial: Monomial,
     left: i64,
     right: i64,
@@ -665,14 +673,14 @@ machine append_term(
         true -> (right > 0i64 && value > left) || (right < 0i64 && value < left),
         false -> (right > 0i64 && value < left) || (right < 0i64 && value > left)
     };
-    let coefficient: i64 = |mnf|::normalize_coeff_mod(value, modulus);
+    let coefficient: i64 = |modular_normal_form|::normalize_coeff_mod(value, modulus);
     let outcome: bool8 = match {
         overflow -> false,
         coefficient == 0i64 -> true,
-        out.len < POLY_MAX_TERMS -> {
-            let position: u64 = out.len;
-            out.terms[position] = PolyTerm { monomial: monomial, coeff: coefficient };
-            out.len = position + 1;
+        output.len < POLY_MAX_TERMS -> {
+            let position: u64 = output.len;
+            output.terms[position] = PolyTerm { monomial: monomial, coeff: coefficient };
+            output.len = position + 1;
             true
         },
         _ -> false
@@ -767,7 +775,7 @@ machine poly_product_inner(
         false -> {
             let rt: PolyTerm = right.terms[ri];
             let product: i64 = left_term.coeff *% rt.coeff;
-            let coeff: i64 = |mnf|::normalize_coeff_mod(product, modulus);
+            let coeff: i64 = |modular_normal_form|::normalize_coeff_mod(product, modulus);
             match {
                 !product_fits(left_term.coeff, rt.coeff, product) -> PolyResult { status: POLY_ERR_LIMIT, .. },
                 coeff == 0i64 -> poly_product_inner(left_term, right, r_len, ri + 1u64, modulus, accumulator),
@@ -796,22 +804,22 @@ machine poly_product_inner(
 machine poly_product_outer(
     left: PolyNormalForm,
     right: PolyNormalForm,
-    l_len: u64,
-    r_len: u64,
+    left_length: u64,
+    right_length: u64,
     li: u64,
     modulus: i64,
     accumulator: PolyNormalForm
 ) -> PolyResult
-    requires l_len <= 16u64 && r_len <= 16u64 && li <= l_len
-    terminates by l_len - li
+    requires left_length <= 16u64 && right_length <= 16u64 && li <= left_length
+    terminates by left_length - li
 {
-    let outcome: PolyResult = match li == l_len {
+    let outcome: PolyResult = match li == left_length {
         true -> PolyResult { status: POLY_OK, form: accumulator },
         false -> {
-            let step: PolyResult = poly_product_inner(left.terms[li], right, r_len, 0u64, modulus, accumulator);
+            let step: PolyResult = poly_product_inner(left.terms[li], right, right_length, 0u64, modulus, accumulator);
             match step.status != POLY_OK {
                 true -> step,
-                false -> poly_product_outer(left, right, l_len, r_len, li + 1u64, modulus, step.form)
+                false -> poly_product_outer(left, right, left_length, right_length, li + 1u64, modulus, step.form)
             }
         }
     };
@@ -851,11 +859,11 @@ public machine poly_subject_offset(
             match form.len == 2u64 {
                 true -> {
                     let t0: PolyTerm = form.terms[0u64];
-                    let t1: PolyTerm = form.terms[1u64];
-                    match t0.monomial.len == 0u64 && t1.monomial.len == 1u64 && t1.coeff == 1i64 && t1.monomial.factors[0u64].exp == 1u32 {
+                    let polynomial_term: PolyTerm = form.terms[1u64];
+                    match t0.monomial.len == 0u64 && polynomial_term.monomial.len == 1u64 && polynomial_term.coeff == 1i64 && polynomial_term.monomial.factors[0u64].exp == 1u32 {
                         true -> SubjectOffsetResult {
                                 found: true,
-                                var_id: t1.monomial.factors[0u64].var_id,
+                                var_id: polynomial_term.monomial.factors[0u64].var_id,
                                 offset: t0.coeff
                             },
                         false -> SubjectOffsetResult { found: false, var_id: 0u32, offset: 0i64 }

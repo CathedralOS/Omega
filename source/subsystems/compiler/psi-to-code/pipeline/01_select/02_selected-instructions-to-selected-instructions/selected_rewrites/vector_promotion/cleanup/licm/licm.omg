@@ -321,21 +321,21 @@ public machine compute_dominators(
 
     machine init_doms(
         count: u64,
-        entry_idx: u64,
+        entry_index: u64,
         all_mask: u64,
-        out_doms: @mutable [u64],
+        output_doms: @mutable [u64],
         index: u64
     )
-        requires count <= 64u64 && count <= out_doms.length && index <= count && entry_idx < count
+        requires count <= 64u64 && count <= output_doms.length && index <= count && entry_index < count
         terminates by count - index
     {
         match index < count {
             true -> {
-                out_doms[index] = match index == entry_idx {
-                    true -> bit_u64(entry_idx),
+                output_doms[index] = match index == entry_index {
+                    true -> bit_u64(entry_index),
                     _ -> all_mask
                 };
-                init_doms(count, entry_idx, all_mask, out_doms, index + 1u64)
+                init_doms(count, entry_index, all_mask, output_doms, index + 1u64)
             },
             false -> {}
         };
@@ -372,26 +372,26 @@ public machine compute_dominators(
     machine pass_once(
         preds_mask: @[u64],
         count: u64,
-        entry_idx: u64,
+        entry_index: u64,
         all_mask: u64,
-        out_doms: @mutable [u64],
+        output_doms: @mutable [u64],
         right: u64,
         changed: bool8
     ) -> bool8
-        requires count <= 64u64 && count <= preds_mask.length && count <= out_doms.length && right <= count
+        requires count <= 64u64 && count <= preds_mask.length && count <= output_doms.length && right <= count
         terminates by count - right
     {
         let outcome: bool8 = match right < count {
             true -> {
                 let valid_preds: u64 = preds_mask[right] & all_mask;
-                match right == entry_idx || valid_preds == 0u64 {
-                    true -> pass_once(preds_mask, count, entry_idx, all_mask, out_doms, right + 1u64, changed),
+                match right == entry_index || valid_preds == 0u64 {
+                    true -> pass_once(preds_mask, count, entry_index, all_mask, output_doms, right + 1u64, changed),
                     _ -> {
-                        let inter: u64 = intersect_preds(valid_preds, count, @out_doms[..], 0u64, all_mask, false);
+                        let inter: u64 = intersect_preds(valid_preds, count, @output_doms[..], 0u64, all_mask, false);
                         let new_dom: u64 = inter | bit_u64(right);
-                        let did_change: bool8 = new_dom != out_doms[right];
-                        out_doms[right] = new_dom;
-                        pass_once(preds_mask, count, entry_idx, all_mask, out_doms, right + 1u64, changed || did_change)
+                        let did_change: bool8 = new_dom != output_doms[right];
+                        output_doms[right] = new_dom;
+                        pass_once(preds_mask, count, entry_index, all_mask, output_doms, right + 1u64, changed || did_change)
                     }
                 }
             },
@@ -403,18 +403,18 @@ public machine compute_dominators(
     machine iterate(
         preds_mask: @[u64],
         count: u64,
-        entry_idx: u64,
+        entry_index: u64,
         all_mask: u64,
-        out_doms: @mutable [u64],
+        output_doms: @mutable [u64],
         remaining: u64
     )
-        requires count <= 64u64 && count <= preds_mask.length && count <= out_doms.length
+        requires count <= 64u64 && count <= preds_mask.length && count <= output_doms.length
         terminates by remaining
     {
         match remaining > 0u64 {
             true ->
-                match pass_once(preds_mask, count, entry_idx, all_mask, out_doms, 0u64, false) {
-                    true -> iterate(preds_mask, count, entry_idx, all_mask, out_doms, remaining - 1u64),
+                match pass_once(preds_mask, count, entry_index, all_mask, output_doms, 0u64, false) {
+                    true -> iterate(preds_mask, count, entry_index, all_mask, output_doms, remaining - 1u64),
                     false -> {}
                 },
             false -> {}
@@ -550,9 +550,9 @@ public machine is_load_safe_to_hoist(
                         _ ->
                             match root_kind == ROOT_STRUCTURAL_SHARED || root_kind == ROOT_STRUCTURAL_OWNED || root_kind == ROOT_STRUCTURAL_MUTABLE {
                                 true -> {
-                                    let view_desc_ok: bool8 = is_scalar && load_width == 8u32 && is_view_place && (total64 == 0u64 || total64 == 8u64)
+                                    let view_descriptor_ok: bool8 = is_scalar && load_width == 8u32 && is_view_place && (total64 == 0u64 || total64 == 8u64)
                                         && !descriptor_written;
-                                    match view_desc_ok {
+                                    match view_descriptor_ok {
                                         true -> true,
                                         _ ->
                                             match root_kind == ROOT_STRUCTURAL_SHARED {
@@ -612,20 +612,20 @@ public machine compute_loop_peak_live_bits_with_scratch(
         blocks: @[BlockLivenessBits],
         count: u64,
         live_in: @mutable [u64],
-        live_out: @mutable [u64],
+        live_output: @mutable [u64],
         pred_masks: @mutable [u64],
         index: u64
     )
         requires count <=
-        blocks.length && count <= live_in.length && count <= live_out.length && count <= pred_masks.length && index <= count
+        blocks.length && count <= live_in.length && count <= live_output.length && count <= pred_masks.length && index <= count
         terminates by count - index
     {
         match index < count {
             true -> {
                 live_in[index] = 0u64;
-                live_out[index] = blocks[index].exit_live;
+                live_output[index] = blocks[index].exit_live;
                 pred_masks[index] = 0u64;
-                init_sets(blocks, count, live_in, live_out, pred_masks, index + 1u64)
+                init_sets(blocks, count, live_in, live_output, pred_masks, index + 1u64)
             },
             false -> {}
         };
@@ -699,24 +699,24 @@ public machine compute_loop_peak_live_bits_with_scratch(
         pred_index: u64,
         worklist: @mutable [u64],
         in_worklist: @mutable [bool8],
-        worklist_len: u64
+        worklist_length: u64
     ) -> u64
-        requires count <= 64u64 && count <= worklist.length && count <= in_worklist.length && pred_index <= count && worklist_len <= worklist.length
+        requires count <= 64u64 && count <= worklist.length && count <= in_worklist.length && pred_index <= count && worklist_length <= worklist.length
         ensures result <= worklist.length
         terminates by count - pred_index
     {
         let outcome: u64 = match pred_index < count {
-            false -> worklist_len,
+            false -> worklist_length,
             true -> {
-                let next_len: u64 = match (pred_mask & bit_u64(pred_index)) != 0u64 && !in_worklist[pred_index] && worklist_len < worklist.length {
+                let next_length: u64 = match (pred_mask & bit_u64(pred_index)) != 0u64 && !in_worklist[pred_index] && worklist_length < worklist.length {
                     true -> {
                         in_worklist[pred_index] = true;
-                        worklist[worklist_len] = pred_index;
-                        worklist_len + 1u64
+                        worklist[worklist_length] = pred_index;
+                        worklist_length + 1u64
                     },
-                    false -> worklist_len
+                    false -> worklist_length
                 };
-                enqueue_preds(pred_mask, count, pred_index + 1u64, worklist, in_worklist, next_len)
+                enqueue_preds(pred_mask, count, pred_index + 1u64, worklist, in_worklist, next_length)
             }
         };
         outcome
@@ -734,16 +734,17 @@ public machine compute_loop_peak_live_bits_with_scratch(
         blocks.length && count <= live_in.length && state <= count
         terminates by count - state
     {
-        let outcome: u64 = match state < count {
+        let outcome: u64 = match
+        state < count {
             true -> {
                 let next_acc: u64 = match (succ_mask & bit_u64(state)) != 0u64 {
                     true -> accumulator | (live_in[state] & (blocks[state].params ^ ALL_BITS_U64)),
                     _ -> accumulator
                 };
                 union_succs(blocks, live_in, succ_mask, count, state + 1u64, next_acc)
-            },
-            _ -> accumulator
-        };
+            }, _ -> accumulator
+        }
+        ;
         outcome
     }
 
@@ -753,10 +754,10 @@ public machine compute_loop_peak_live_bits_with_scratch(
         count: u64,
         worklist: @mutable [u64],
         in_worklist: @mutable [bool8],
-        worklist_len: u64,
+        worklist_length: u64,
         remaining_steps: u64,
         live_in: @mutable [u64],
-        live_out: @mutable [u64]
+        live_output: @mutable [u64]
     ) -> bool8
         requires count <= 64u64 && count <=
         blocks.length
@@ -764,34 +765,34 @@ public machine compute_loop_peak_live_bits_with_scratch(
             && count <= worklist.length
             && count <= in_worklist.length
             && count <= live_in.length
-            && count <= live_out.length
-            && worklist_len <= worklist.length
+            && count <= live_output.length
+            && worklist_length <= worklist.length
         terminates by remaining_steps
     {
-        let outcome: bool8 = match remaining_steps > 0u64 && worklist_len > 0u64 {
-            false -> worklist_len > 0u64,
+        let outcome: bool8 = match remaining_steps > 0u64 && worklist_length > 0u64 {
+            false -> worklist_length > 0u64,
             true -> {
-                let popped_len: u64 = worklist_len - 1u64;
-                let block_index: u64 = worklist[popped_len];
-                let next_len: u64 = match block_index < count {
-                    false -> popped_len,
+                let popped_length: u64 = worklist_length - 1u64;
+                let block_index: u64 = worklist[popped_length];
+                let next_length: u64 = match block_index < count {
+                    false -> popped_length,
                     true -> {
                         in_worklist[block_index] = false;
                         let row: BlockLivenessBits = blocks[block_index];
                         let from_succs: u64 = union_succs(blocks, @live_in[..], row.succ_mask, count, 0u64, row.exit_live);
-                        let out_bits: u64 = from_succs | row.edge_out_uses;
-                        let in_bits: u64 = row.uses | (out_bits & (row.defs ^ ALL_BITS_U64));
-                        live_out[block_index] = out_bits;
+                        let output_bits: u64 = from_succs | row.edge_out_uses;
+                        let in_bits: u64 = row.uses | (output_bits & (row.defs ^ ALL_BITS_U64));
+                        live_output[block_index] = output_bits;
                         match in_bits != live_in[block_index] {
-                            false -> popped_len,
+                            false -> popped_length,
                             true -> {
                                 live_in[block_index] = in_bits;
-                                enqueue_preds(pred_masks[block_index], count, 0u64, worklist, in_worklist, popped_len)
+                                enqueue_preds(pred_masks[block_index], count, 0u64, worklist, in_worklist, popped_length)
                             }
                         }
                     }
                 };
-                drain_worklist(blocks, pred_masks, count, worklist, in_worklist, next_len, remaining_steps - 1u64, live_in, live_out)
+                drain_worklist(blocks, pred_masks, count, worklist, in_worklist, next_length, remaining_steps - 1u64, live_in, live_output)
             }
         };
         outcome
@@ -799,19 +800,19 @@ public machine compute_loop_peak_live_bits_with_scratch(
 
     machine scan_peak(
         live_in: @[u64],
-        live_out: @[u64],
+        live_output: @[u64],
         count: u64,
         index: u64,
         peak: u64
     ) -> u64
-        requires count <= live_in.length && count <= live_out.length && index <= count
+        requires count <= live_in.length && count <= live_output.length && index <= count
         terminates by count - index
     {
         let outcome: u64 = match index < count {
             true -> {
                 let second_param: u64 = max_u64(peak, popcount_u64(live_in[index]));
-                let p2: u64 = max_u64(second_param, popcount_u64(live_out[index]));
-                scan_peak(live_in, live_out, count, index + 1u64, p2)
+                let p2: u64 = max_u64(second_param, popcount_u64(live_output[index]));
+                scan_peak(live_in, live_output, count, index + 1u64, p2)
             },
             _ -> peak
         };
@@ -973,11 +974,11 @@ public machine build_licm_dominator_euler_from_idom(
         match block_index < counts.length {
             false -> {},
             true -> {
-                let prev_offset: u64 = offsets[block_index];
+                let previous_offset: u64 = offsets[block_index];
                 let child_count: u64 = counts[block_index];
-                match prev_offset <= 1073741824u64 && child_count <= 1073741824u64 {
+                match previous_offset <= 1073741824u64 && child_count <= 1073741824u64 {
                     true -> {
-                        offsets[block_index + 1u64] = prev_offset + child_count;
+                        offsets[block_index + 1u64] = previous_offset + child_count;
                         prefix_sum(counts, offsets, block_index + 1u64)
                     },
                     false -> {
@@ -1024,11 +1025,11 @@ public machine build_licm_dominator_euler_from_idom(
                 let dom_parent: u64 = idom_slice[block_index];
                 match block_index != entry && dom_parent < cursors.length {
                     true -> {
-                        let write_pos: u64 = cursors[dom_parent];
-                        match write_pos < targets.length {
+                        let write_position: u64 = cursors[dom_parent];
+                        match write_position < targets.length {
                             true -> {
-                                targets[write_pos] = block_index;
-                                cursors[dom_parent] = write_pos + 1u64;
+                                targets[write_position] = block_index;
+                                cursors[dom_parent] = write_position + 1u64;
                                 scatter_children(idom_slice, entry, cursors, targets, block_index + 1u64)
                             },
                             false -> scatter_children(idom_slice, entry, cursors, targets, block_index + 1u64)
@@ -1047,22 +1048,22 @@ public machine build_licm_dominator_euler_from_idom(
         tout: @mutable [u64],
         stack_nodes: @mutable [u64],
         stack_cursors: @mutable [u64],
-        stack_len: u64,
+        stack_length: u64,
         timer: u64,
         budget: u64
     ) -> u64
         requires tin.length <= 1048576u64 && tin.length == tout.length && offsets.length == tin.length + 1u64
-        requires stack_nodes.length == stack_cursors.length && stack_len <= stack_nodes.length
+        requires stack_nodes.length == stack_cursors.length && stack_length <= stack_nodes.length
         requires timer <= 4294967295u64
         terminates by budget
     {
-        let outcome: u64 = match stack_len == 0u64 {
+        let outcome: u64 = match stack_length == 0u64 {
             true -> timer,
             false ->
                 match budget == 0u64 {
                     true -> UNREACHABLE_LICM_BLOCK,
                     false -> {
-                        let top_index: u64 = stack_len - 1u64;
+                        let top_index: u64 = stack_length - 1u64;
                         let node: u64 = stack_nodes[top_index];
                         let child_cursor: u64 = stack_cursors[top_index];
                         match node < tin.length {
@@ -1093,10 +1094,10 @@ public machine build_licm_dominator_euler_from_idom(
                                                     true -> {
                                                         let child_block: u64 = targets[child_slot];
                                                         stack_cursors[top_index] = child_cursor + 1u64;
-                                                        match stack_len < stack_nodes.length && child_block < tin.length && tin[child_block] == 0u64 {
+                                                        match stack_length < stack_nodes.length && child_block < tin.length && tin[child_block] == 0u64 {
                                                             true -> {
-                                                                stack_nodes[stack_len] = child_block;
-                                                                stack_cursors[stack_len] = 0u64;
+                                                                stack_nodes[stack_length] = child_block;
+                                                                stack_cursors[stack_length] = 0u64;
                                                                 euler_dfs(
                                                                     offsets,
                                                                     targets,
@@ -1104,7 +1105,7 @@ public machine build_licm_dominator_euler_from_idom(
                                                                     tout,
                                                                     stack_nodes,
                                                                     stack_cursors,
-                                                                    stack_len + 1u64,
+                                                                    stack_length + 1u64,
                                                                     updated_timer,
                                                                     budget - 1u64
                                                                 )
@@ -1243,8 +1244,8 @@ public machine evaluate_hoisted_image_address_cse(
                 record_entry: false
             },
         false -> {
-            let match_idx: u64 = find_root(entries, entry_count, root_kind, root_id, 0u64);
-            match match_idx < entry_count {
+            let match_index: u64 = find_root(entries, entry_count, root_kind, root_id, 0u64);
+            match match_index < entry_count {
                 false ->
                     HoistedImageAddressDecision {
                         reuse: false,
@@ -1255,7 +1256,7 @@ public machine evaluate_hoisted_image_address_cse(
                         record_entry: !all_consumers_are_cse_hits
                     },
                 true -> {
-                    let existing: HoistedImageAddressEntry = entries[match_idx];
+                    let existing: HoistedImageAddressEntry = entries[match_index];
                     let pressure_ok: bool8 = existing.live_in_loop || is_ephemeral_vec_gpr || all_consumers_are_cse_hits || hoisted_gpr_count < expensive_gpr_pressure_budget;
                     let can_reuse: bool8 = existing.valid && existing.alignment >= candidate_alignment && !term_uses_dst && !origin_has_other
                         && existing_reg_class == candidate_reg_class && pressure_ok;
@@ -1273,7 +1274,7 @@ public machine evaluate_hoisted_image_address_cse(
                             let charge_gpr: bool8 = !existing.live_in_loop && !is_ephemeral_vec_gpr && !all_consumers_are_cse_hits;
                             let next_gpr_count: u64 = match charge_gpr {
                                 true -> {
-                                    entries[match_idx] = HoistedImageAddressEntry {
+                                    entries[match_index] = HoistedImageAddressEntry {
                                         valid: existing.valid,
                                         root_kind: existing.root_kind,
                                         root_id: existing.root_id,
@@ -1306,21 +1307,21 @@ public machine evaluate_hoisted_image_address_cse(
 
     machine find_root(
         table: @[HoistedImageAddressEntry],
-        len: u64,
+        length: u64,
         kind: u8,
         id: u32,
         index: u64
     ) -> u64
-        requires len <= table.length && index <= len
-        terminates by len - index
+        requires length <= table.length && index <= length
+        terminates by length - index
     {
-        let outcome: u64 = match index < len {
-            false -> len,
+        let outcome: u64 = match index < length {
+            false -> length,
             true -> {
                 let row: HoistedImageAddressEntry = table[index];
                 match row.valid && row.root_kind == kind && row.root_id == id {
                     true -> index,
-                    false -> find_root(table, len, kind, id, index + 1u64)
+                    false -> find_root(table, length, kind, id, index + 1u64)
                 }
             }
         };

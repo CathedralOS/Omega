@@ -1,8 +1,8 @@
 // Port of core codecs from `contracts.rs`, `signatures.rs`, `evidence.rs`,
 // and `catalogs.rs` in `source-rust/subsystems/compiler/psi/artifact/callable-encoding/src/`.
 
-use {wire}/codec_bytes.omg as cb;
-use machine_declarations.omg as md;
+use {wire}/codec_bytes.omg;
+use machine_declarations.omg;
 
 public const PROOF_FORMAL_VALUE_PARAM: u8 = 1u8;
 public const PROOF_FORMAL_GENERIC_PARAM: u8 = 2u8;
@@ -65,20 +65,20 @@ public machine encode_proof_formals(
     buffer: @mutable [u8],
     start_offset: u64,
     formals: @[ErasedProofFormal]
-) -> |md|::EncodeResult {
-    let outcome: |md|::EncodeResult = match formals.length > 4294967295u64 {
-        true -> |md|::EncodeResult {
-                status: |md|::CALLABLE_ERR_COLLECTION_TOO_LONG,
+) -> |machine_declarations|::EncodeResult {
+    let outcome: |machine_declarations|::EncodeResult = match formals.length > 4294967295u64 {
+        true -> |machine_declarations|::EncodeResult {
+                status: |machine_declarations|::CALLABLE_ERR_COLLECTION_TOO_LONG,
                 next_offset: start_offset
             },
         false -> {
-            let first_value: |cb|::WriteResult = |cb|::write_u32(buffer, start_offset, formals.length as u32);
-            match !first_value.ok {
-                true -> |md|::EncodeResult {
-                        status: |md|::CALLABLE_ERR_UNEXPECTED_END,
+            let formals_length_write_result: |codec_bytes|::WriteResult = |codec_bytes|::write_u32(buffer, start_offset, formals.length as u32);
+            match !formals_length_write_result.ok {
+                true -> |machine_declarations|::EncodeResult {
+                        status: |machine_declarations|::CALLABLE_ERR_UNEXPECTED_END,
                         next_offset: start_offset
                     },
-                false -> loop_enc(buffer, first_value.next_pos, formals, 0u64)
+                false -> loop_enc(buffer, formals_length_write_result.next_pos, formals, 0u64)
             }
         }
     };
@@ -89,43 +89,50 @@ public machine encode_proof_formals(
         offset: u64,
         formals: @[ErasedProofFormal],
         index: u64
-    ) -> |md|::EncodeResult
+    ) -> |machine_declarations|::EncodeResult
         requires index <= formals.length
         terminates by formals.length - index
     {
-        let outcome: |md|::EncodeResult = match index < formals.length {
+        let outcome: |machine_declarations|::EncodeResult = match index < formals.length {
             true -> {
                 let sk: u8 = formals[index].source_kind;
                 let cursor_position: u32 = formals[index].position;
                 let tid: u32 = formals[index].type_identity;
                 match {
                     sk != PROOF_FORMAL_VALUE_PARAM && sk != PROOF_FORMAL_GENERIC_PARAM ->
-                        |md|::EncodeResult { status: |md|::CALLABLE_ERR_INVALID_TAG, next_offset: offset },
-                    tid == |md|::IDENTITY_INDEX_ABSENT -> |md|::EncodeResult {
-                            status: |md|::CALLABLE_ERR_EMPTY_TYPE_IDENTITY,
+                        |machine_declarations|::EncodeResult {
+                            status: |machine_declarations|::CALLABLE_ERR_INVALID_TAG,
+                            next_offset: offset
+                        },
+                    tid == |machine_declarations|::IDENTITY_INDEX_ABSENT ->
+                        |machine_declarations|::EncodeResult {
+                            status: |machine_declarations|::CALLABLE_ERR_EMPTY_TYPE_IDENTITY,
                             next_offset: offset
                         },
                     _ -> {
-                        let w0: |cb|::WriteResult = |cb|::write_byte(buffer, offset, sk);
-                        let w1: |cb|::WriteResult = match w0.ok {
-                            true -> |cb|::write_u32(buffer, w0.next_pos, cursor_position),
-                            false -> w0
+                        let byte_write_result: |codec_bytes|::WriteResult = |codec_bytes|::write_byte(buffer, offset, sk);
+                        let cursor_position_write_result: |codec_bytes|::WriteResult = match byte_write_result.ok {
+                            true -> |codec_bytes|::write_u32(buffer, byte_write_result.next_pos, cursor_position),
+                            false -> byte_write_result
                         };
-                        let w2: |cb|::WriteResult = match w1.ok {
-                            true -> |cb|::write_u32(buffer, w1.next_pos, tid),
-                            false -> w1
+                        let tid_write_result: |codec_bytes|::WriteResult = match cursor_position_write_result.ok {
+                            true -> |codec_bytes|::write_u32(buffer, cursor_position_write_result.next_pos, tid),
+                            false -> cursor_position_write_result
                         };
-                        match w2.ok {
-                            false -> |md|::EncodeResult {
-                                    status: |md|::CALLABLE_ERR_UNEXPECTED_END,
+                        match tid_write_result.ok {
+                            false -> |machine_declarations|::EncodeResult {
+                                    status: |machine_declarations|::CALLABLE_ERR_UNEXPECTED_END,
                                     next_offset: offset
                                 },
-                            true -> loop_enc(buffer, w2.next_pos, formals, index + 1u64)
+                            true -> loop_enc(buffer, tid_write_result.next_pos, formals, index + 1u64)
                         }
                     }
                 }
             },
-            false -> |md|::EncodeResult { status: |md|::CALLABLE_OK, next_offset: offset }
+            false -> |machine_declarations|::EncodeResult {
+                    status: |machine_declarations|::CALLABLE_OK,
+                    next_offset: offset
+                }
         };
         outcome
     }
@@ -138,37 +145,38 @@ public machine decode_proof_formals(
 ) -> DecodeProofFormalsResult {
     let outcome: DecodeProofFormalsResult = match start_offset <= bytes.length && 4u64 <= bytes.length - start_offset {
         false -> DecodeProofFormalsResult {
-                status: |md|::CALLABLE_ERR_UNEXPECTED_END,
+                status: |machine_declarations|::CALLABLE_ERR_UNEXPECTED_END,
                 next_offset: start_offset,
                 count: 0u64
             },
         true -> {
-            let opt_cnt: |cb|::OptU32 = |cb|::u32_at(bytes, start_offset);
-            match !opt_cnt.some {
+            let count_read: |codec_bytes|::OptU32 = |codec_bytes|::u32_at(bytes, start_offset);
+            match !count_read.some {
                 true -> DecodeProofFormalsResult {
-                        status: |md|::CALLABLE_ERR_UNEXPECTED_END,
+                        status: |machine_declarations|::CALLABLE_ERR_UNEXPECTED_END,
                         next_offset: start_offset,
                         count: 0u64
                     },
                 false -> {
-                    let count: u64 = opt_cnt.value as u64;
-                    let after_cnt: u64 = start_offset + 4u64;
-                    let remaining: u64 = bytes.length - after_cnt;
+                    let count: u64 = count_read.value as u64;
+                    let after_count: u64 = start_offset + 4u64;
+                    let remaining: u64 = bytes.length - after_count;
                     // 9-byte-bounded count check matching tightened Rust decode.
                     match count > remaining / 9u64 {
                         true -> DecodeProofFormalsResult {
-                                status: |md|::CALLABLE_ERR_UNEXPECTED_END,
+                                status: |machine_declarations|::CALLABLE_ERR_UNEXPECTED_END,
                                 next_offset: start_offset,
                                 count: 0u64
                             },
                         false ->
                             match count > out_formals.length {
-                                true -> DecodeProofFormalsResult {
-                                        status: |md|::CALLABLE_ERR_COLLECTION_TOO_LONG,
+                                true ->
+                                    DecodeProofFormalsResult {
+                                        status: |machine_declarations|::CALLABLE_ERR_COLLECTION_TOO_LONG,
                                         next_offset: start_offset,
                                         count: 0u64
                                     },
-                                false -> loop_dec(bytes, after_cnt, count, out_formals, 0u64)
+                                false -> loop_dec(bytes, after_count, count, out_formals, 0u64)
                             }
                     }
                 }
@@ -192,30 +200,30 @@ public machine decode_proof_formals(
             true ->
                 match offset < bytes.length && 9u64 <= bytes.length - offset && offset <= 18446744073709551606u64 {
                     false -> DecodeProofFormalsResult {
-                            status: |md|::CALLABLE_ERR_UNEXPECTED_END,
+                            status: |machine_declarations|::CALLABLE_ERR_UNEXPECTED_END,
                             next_offset: offset,
                             count: index
                         },
                     true -> {
                         let tag: u8 = bytes[offset];
-                        let opt_p: |cb|::OptU32 = |cb|::u32_at(bytes, offset + 1u64);
-                        let opt_t: |cb|::OptU32 = |cb|::u32_at(bytes, offset + 5u64);
+                        let opt_p: |codec_bytes|::OptU32 = |codec_bytes|::u32_at(bytes, offset + 1u64);
+                        let opt_t: |codec_bytes|::OptU32 = |codec_bytes|::u32_at(bytes, offset + 5u64);
                         match {
                             tag != PROOF_FORMAL_VALUE_PARAM && tag != PROOF_FORMAL_GENERIC_PARAM ->
                                 DecodeProofFormalsResult {
-                                    status: |md|::CALLABLE_ERR_INVALID_TAG,
+                                    status: |machine_declarations|::CALLABLE_ERR_INVALID_TAG,
                                     next_offset: offset,
                                     count: index
                                 },
                             !opt_p.some || !opt_t.some ->
                                 DecodeProofFormalsResult {
-                                    status: |md|::CALLABLE_ERR_UNEXPECTED_END,
+                                    status: |machine_declarations|::CALLABLE_ERR_UNEXPECTED_END,
                                     next_offset: offset,
                                     count: index
                                 },
-                            opt_t.value == |md|::IDENTITY_INDEX_ABSENT ->
+                            opt_t.value == |machine_declarations|::IDENTITY_INDEX_ABSENT ->
                                 DecodeProofFormalsResult {
-                                    status: |md|::CALLABLE_ERR_EMPTY_TYPE_IDENTITY,
+                                    status: |machine_declarations|::CALLABLE_ERR_EMPTY_TYPE_IDENTITY,
                                     next_offset: offset,
                                     count: index
                                 },
@@ -228,7 +236,11 @@ public machine decode_proof_formals(
                         }
                     }
                 },
-            false -> DecodeProofFormalsResult { status: |md|::CALLABLE_OK, next_offset: offset, count: count }
+            false -> DecodeProofFormalsResult {
+                    status: |machine_declarations|::CALLABLE_OK,
+                    next_offset: offset,
+                    count: count
+                }
         };
         outcome
     }
@@ -238,46 +250,58 @@ public machine encode_static_dispatch(
     buffer: @mutable [u8],
     start_offset: u64,
     depth: @StaticRequirementDispatch
-) -> |md|::EncodeResult {
-    let outcome: |md|::EncodeResult = match depth.realization == 0u64 {
-        true -> |md|::EncodeResult {
-                status: |md|::CALLABLE_ERR_ZERO_IDENTITY,
+) -> |machine_declarations|::EncodeResult {
+    let outcome: |machine_declarations|::EncodeResult = match depth.realization == 0u64 {
+        true -> |machine_declarations|::EncodeResult {
+                status: |machine_declarations|::CALLABLE_ERR_ZERO_IDENTITY,
                 next_offset: start_offset
             },
         false -> {
-            let w0: |cb|::WriteResult = |cb|::write_u64(buffer, start_offset, depth.conformance_application_report_fingerprint);
-            let w1: |cb|::WriteResult = match w0.ok {
-                true -> |cb|::write_bytes(buffer, w0.next_pos, @depth.conformance_application_commitment[..]),
-                false -> w0
+            let conformance_application_report_fingerprint_write_result: |codec_bytes|::WriteResult = |codec_bytes|::write_u64(
+                buffer,
+                start_offset,
+                depth.conformance_application_report_fingerprint
+            );
+            let conformance_application_commitment_write_result: |codec_bytes|::WriteResult = match conformance_application_report_fingerprint_write_result.ok {
+                true ->
+                    |codec_bytes|::write_bytes(
+                        buffer,
+                        conformance_application_report_fingerprint_write_result.next_pos,
+                        @depth.conformance_application_commitment[..]
+                    ),
+                false -> conformance_application_report_fingerprint_write_result
             };
-            let w2: |cb|::WriteResult = match w1.ok {
-                true -> |cb|::write_u32(buffer, w1.next_pos, depth.public_requirement_identity),
-                false -> w1
+            let public_requirement_identity_write_result: |codec_bytes|::WriteResult = match conformance_application_commitment_write_result.ok {
+                true -> |codec_bytes|::write_u32(buffer, conformance_application_commitment_write_result.next_pos, depth.public_requirement_identity),
+                false -> conformance_application_commitment_write_result
             };
-            let w3: |cb|::WriteResult = match w2.ok {
-                true -> |cb|::write_u32(buffer, w2.next_pos, depth.declaring_trait_identity),
-                false -> w2
+            let declaring_trait_identity_write_result: |codec_bytes|::WriteResult = match public_requirement_identity_write_result.ok {
+                true -> |codec_bytes|::write_u32(buffer, public_requirement_identity_write_result.next_pos, depth.declaring_trait_identity),
+                false -> public_requirement_identity_write_result
             };
-            let w4: |cb|::WriteResult = match w3.ok {
-                true -> |cb|::write_u32(buffer, w3.next_pos, depth.requirement_identity),
-                false -> w3
+            let requirement_identity_write_result: |codec_bytes|::WriteResult = match declaring_trait_identity_write_result.ok {
+                true -> |codec_bytes|::write_u32(buffer, declaring_trait_identity_write_result.next_pos, depth.requirement_identity),
+                false -> declaring_trait_identity_write_result
             };
-            let w5: |cb|::WriteResult = match w4.ok {
-                true -> |cb|::write_u32(buffer, w4.next_pos, depth.realization_identity),
-                false -> w4
+            let realization_identity_write_result: |codec_bytes|::WriteResult = match requirement_identity_write_result.ok {
+                true -> |codec_bytes|::write_u32(buffer, requirement_identity_write_result.next_pos, depth.realization_identity),
+                false -> requirement_identity_write_result
             };
-            let w6: |cb|::WriteResult = match w5.ok {
-                true -> |cb|::write_u32(buffer, w5.next_pos, depth.realization_callable_identity),
-                false -> w5
+            let realization_callable_identity_write_result: |codec_bytes|::WriteResult = match realization_identity_write_result.ok {
+                true -> |codec_bytes|::write_u32(buffer, realization_identity_write_result.next_pos, depth.realization_callable_identity),
+                false -> realization_identity_write_result
             };
-            let w7: |cb|::WriteResult = match w6.ok {
-                true -> |cb|::write_u64(buffer, w6.next_pos, depth.realization),
-                false -> w6
+            let realization_write_result: |codec_bytes|::WriteResult = match realization_callable_identity_write_result.ok {
+                true -> |codec_bytes|::write_u64(buffer, realization_callable_identity_write_result.next_pos, depth.realization),
+                false -> realization_callable_identity_write_result
             };
-            match w7.ok {
-                true -> |md|::EncodeResult { status: |md|::CALLABLE_OK, next_offset: w7.next_pos },
-                false -> |md|::EncodeResult {
-                        status: |md|::CALLABLE_ERR_UNEXPECTED_END,
+            match realization_write_result.ok {
+                true -> |machine_declarations|::EncodeResult {
+                        status: |machine_declarations|::CALLABLE_OK,
+                        next_offset: realization_write_result.next_pos
+                    },
+                false -> |machine_declarations|::EncodeResult {
+                        status: |machine_declarations|::CALLABLE_ERR_UNEXPECTED_END,
                         next_offset: start_offset
                     }
             }
@@ -295,7 +319,7 @@ public machine decode_static_dispatch(
     let outcome: DecodeDispatchResult = match start_offset <= bytes.length && 68u64 <= bytes.length - start_offset && start_offset <= 18446744073709551547u64 {
         false ->
             DecodeDispatchResult {
-                status: |md|::CALLABLE_ERR_UNEXPECTED_END,
+                status: |machine_declarations|::CALLABLE_ERR_UNEXPECTED_END,
                 next_offset: start_offset,
                 dispatch: StaticRequirementDispatch {
                     conformance_application_report_fingerprint: 0u64,
@@ -309,24 +333,25 @@ public machine decode_static_dispatch(
                 }
             },
         true -> {
-            let fp: |cb|::OptU64 = |cb|::u64_at(bytes, start_offset);
+            let fp: |codec_bytes|::OptU64 = |codec_bytes|::u64_at(bytes, start_offset);
             mutable comm: [u8; 32] = zero;
             let c_start: u64 = start_offset + 8u64;
             let c_end: u64 = c_start + 32u64;
             copy_32(@bytes[c_start..c_end], @mutable comm, 0u64);
-            let i0: |cb|::OptU32 = |cb|::u32_at(bytes, start_offset + 40u64);
-            let i1: |cb|::OptU32 = |cb|::u32_at(bytes, start_offset + 44u64);
-            let i2: |cb|::OptU32 = |cb|::u32_at(bytes, start_offset + 48u64);
-            let i3: |cb|::OptU32 = |cb|::u32_at(bytes, start_offset + 52u64);
-            let i4: |cb|::OptU32 = |cb|::u32_at(bytes, start_offset + 56u64);
-            let real: |cb|::OptU64 = |cb|::u64_at(bytes, start_offset + 60u64);
-            let ok_all: bool8 = fp.some && i0.some && i1.some && i2.some && i3.some && i4.some && real.some;
+            let public_requirement_identity_read: |codec_bytes|::OptU32 = |codec_bytes|::u32_at(bytes, start_offset + 40u64);
+            let declaring_trait_identity_read: |codec_bytes|::OptU32 = |codec_bytes|::u32_at(bytes, start_offset + 44u64);
+            let requirement_identity_read: |codec_bytes|::OptU32 = |codec_bytes|::u32_at(bytes, start_offset + 48u64);
+            let realization_identity_read: |codec_bytes|::OptU32 = |codec_bytes|::u32_at(bytes, start_offset + 52u64);
+            let realization_callable_identity_read: |codec_bytes|::OptU32 = |codec_bytes|::u32_at(bytes, start_offset + 56u64);
+            let real: |codec_bytes|::OptU64 = |codec_bytes|::u64_at(bytes, start_offset + 60u64);
+            let ok_all: bool8 = fp.some && public_requirement_identity_read.some && declaring_trait_identity_read.some && requirement_identity_read.some
+                && realization_identity_read.some && realization_callable_identity_read.some && real.some;
             let st: u8 = match !ok_all {
-                true -> |md|::CALLABLE_ERR_UNEXPECTED_END,
+                true -> |machine_declarations|::CALLABLE_ERR_UNEXPECTED_END,
                 false ->
                     match real.value == 0u64 {
-                        true -> |md|::CALLABLE_ERR_ZERO_IDENTITY,
-                        false -> |md|::CALLABLE_OK
+                        true -> |machine_declarations|::CALLABLE_ERR_ZERO_IDENTITY,
+                        false -> |machine_declarations|::CALLABLE_OK
                     }
             };
             DecodeDispatchResult {
@@ -335,11 +360,11 @@ public machine decode_static_dispatch(
                 dispatch: StaticRequirementDispatch {
                     conformance_application_report_fingerprint: fp.value,
                     conformance_application_commitment: comm,
-                    public_requirement_identity: i0.value,
-                    declaring_trait_identity: i1.value,
-                    requirement_identity: i2.value,
-                    realization_identity: i3.value,
-                    realization_callable_identity: i4.value,
+                    public_requirement_identity: public_requirement_identity_read.value,
+                    declaring_trait_identity: declaring_trait_identity_read.value,
+                    requirement_identity: requirement_identity_read.value,
+                    realization_identity: realization_identity_read.value,
+                    realization_callable_identity: realization_callable_identity_read.value,
                     realization: real.value
                 }
             }

@@ -927,8 +927,8 @@ machine pause() suspends? {}
             } else {
                 let diagnostics = accept_compilation(vec![Ok(verdict)]).unwrap_err();
                 assert!(
-                    diagnostics.iter().any(|d| {
-                        d.refusal_kind
+                    diagnostics.iter().any(|diagnostic| {
+                        diagnostic.refusal_kind
                             == Some(diagnostics::RefusalKind::Checking(
                                 CheckingRefusalKind::ConflictingLoan,
                             ))

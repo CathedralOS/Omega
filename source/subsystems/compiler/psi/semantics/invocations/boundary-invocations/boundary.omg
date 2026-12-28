@@ -121,31 +121,31 @@ public machine classify_boundary_write_effect(
 }
 
 machine check_completion_args_step(
-    args: @[CompletionArgRow],
+    arguments: @[CompletionArgRow],
     index: u64,
     plain_result: bool8,
     has_result_lifetimes: bool8,
     ref_outputs_empty: bool8
 ) -> bool8
-    requires index <= args.length
-    terminates by args.length - index
+    requires index <= arguments.length
+    terminates by arguments.length - index
 {
-    let outcome: bool8 = match index == args.length {
+    let outcome: bool8 = match index == arguments.length {
         true -> true,
         false -> {
-            let left: CompletionArgRow = args[index];
+            let left: CompletionArgRow = arguments[index];
             match left.actual_access == left.param_access {
                 false -> false,
                 true -> {
                     match left.actual_access == ACCESS_SHARED_BORROW {
-                        true -> check_completion_args_step(args, index + 1u64, plain_result, has_result_lifetimes, ref_outputs_empty),
+                        true -> check_completion_args_step(arguments, index + 1u64, plain_result, has_result_lifetimes, ref_outputs_empty),
                         false -> {
                             match left.actual_access == ACCESS_OWNED {
                                 true -> {
                                     let owned_ok: bool8 = (has_result_lifetimes && left.is_owned_shared_byte_desc) || (plain_result && ref_outputs_empty
                                         && left.is_owned_plain_referent);
                                     match owned_ok {
-                                        true -> check_completion_args_step(args, index + 1u64, plain_result, has_result_lifetimes, ref_outputs_empty),
+                                        true -> check_completion_args_step(arguments, index + 1u64, plain_result, has_result_lifetimes, ref_outputs_empty),
                                         false -> false
                                     }
                                 },
@@ -155,7 +155,8 @@ machine check_completion_args_step(
                                         true -> {
                                             let mut_ok: bool8 = left.path_empty_borrowed_bytes || left.path_empty_plain_elem_view || left.is_plain_owned;
                                             match mut_ok {
-                                                true -> check_completion_args_step(args, index + 1u64, plain_result, has_result_lifetimes, ref_outputs_empty),
+                                                true ->
+                                                    check_completion_args_step(arguments, index + 1u64, plain_result, has_result_lifetimes, ref_outputs_empty),
                                                 false -> false
                                             }
                                         }
@@ -180,11 +181,11 @@ public machine boundary_completion_preserves_storage(
     plain_result: bool8,
     has_result_lifetimes: bool8,
     ref_outputs_empty: bool8,
-    args: @[CompletionArgRow]
+    arguments: @[CompletionArgRow]
 ) -> bool8 {
     transition has_completion_receipts || !arity_matches || has_retained_borrow_guarantee || !result_valid {
         true -> false,
-        false -> check_completion_args_step(args, 0u64, plain_result, has_result_lifetimes, ref_outputs_empty)
+        false -> check_completion_args_step(arguments, 0u64, plain_result, has_result_lifetimes, ref_outputs_empty)
     }
 }
 
@@ -192,17 +193,21 @@ machine unique_choice_step(
     choices: @[ProviderChoiceRow],
     index: u64,
     first_id: u32,
-    first_decl: u32
+    first_declaration: u32
 ) -> UniqueChoiceResult
     requires index <= choices.length
     terminates by choices.length - index
 {
     let outcome: UniqueChoiceResult = match index == choices.length {
-        true -> UniqueChoiceResult { ok: true, provider_id: first_id, provider_decl: first_decl },
+        true -> UniqueChoiceResult {
+                ok: true,
+                provider_id: first_id,
+                provider_decl: first_declaration
+            },
         false -> {
             let count: ProviderChoiceRow = choices[index];
-            match count.provider_id == first_id && count.provider_decl == first_decl {
-                true -> unique_choice_step(choices, index + 1u64, first_id, first_decl),
+            match count.provider_id == first_id && count.provider_decl == first_declaration {
+                true -> unique_choice_step(choices, index + 1u64, first_id, first_declaration),
                 false -> UniqueChoiceResult { ok: false, provider_id: 0u32, provider_decl: 0u32 }
             }
         }

@@ -378,7 +378,7 @@ impl crate::Bindings for AtJoin<'_, '_> {
         &mut self,
         root: PlaceId,
         path: &[semantic_vocabulary::ScalarReadProjection],
-        ty: ScalarType,
+        value_type: ScalarType,
     ) -> Result<ScalarTerm, Self::Error> {
         if terminal_psi::StructuralParameterDeclaration::find_by_place(
             self.inputs.callee_formals,
@@ -386,7 +386,7 @@ impl crate::Bindings for AtJoin<'_, '_> {
         )
         .is_some()
         {
-            self.inputs.structural_read(root, path, ty)
+            self.inputs.structural_read(root, path, value_type)
         } else {
             if let Some((semantic_vocabulary::ScalarReadProjection::Alignment, location)) =
                 path.split_last()
@@ -399,7 +399,7 @@ impl crate::Bindings for AtJoin<'_, '_> {
                     self.inputs.tables,
                     &actual,
                     location,
-                    ty,
+                    value_type,
                 );
             }
             if let Some(fixed) = super::fixed_read_segments(path) {
@@ -408,7 +408,7 @@ impl crate::Bindings for AtJoin<'_, '_> {
                     semantic_vocabulary::ContentPlaceVersion::Current,
                     root,
                     &fixed,
-                    ty,
+                    value_type,
                 );
             }
             // A cell of this machine's shared input that no fixed
@@ -423,7 +423,7 @@ impl crate::Bindings for AtJoin<'_, '_> {
                         segments: Vec::new(),
                     },
                     path,
-                    ty,
+                    value_type,
                     EntryContents::MaybeWritten,
                 )
                 .ok_or(crate::Unbound::Unproved(

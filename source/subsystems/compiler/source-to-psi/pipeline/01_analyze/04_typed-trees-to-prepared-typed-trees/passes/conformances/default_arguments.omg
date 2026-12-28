@@ -135,12 +135,12 @@ public machine contains_sorted_sym(
         let outcome: bool8 = match lo == hi {
             true -> false,
             false -> {
-                let mid: u64 = lo + ((hi - lo) / 2u64);
-                let value: u32 = syms[mid];
+                let midpoint: u64 = lo + ((hi - lo) / 2u64);
+                let value: u32 = syms[midpoint];
                 match {
                     value == target -> true,
-                    value < target && hi - (mid + 1u64) < hi - lo -> search(syms, target, mid + 1u64, hi),
-                    value > target && mid - lo < hi - lo -> search(syms, target, lo, mid),
+                    value < target && hi - (midpoint + 1u64) < hi - lo -> search(syms, target, midpoint + 1u64, hi),
+                    value > target && midpoint - lo < hi - lo -> search(syms, target, lo, midpoint),
                     _ -> false
                 }
             }
@@ -273,9 +273,9 @@ public machine expand_declaration_closure(
                         let ln: u64 = child_lens[owner] as u64;
                         match st <= children.length && ln <= children.length - st {
                             true -> {
-                                let end_idx: u64 = st + ln;
-                                match end_idx <= children.length {
-                                    true -> append_children(declarations, count, children, st, end_idx, st),
+                                let end_index: u64 = st + ln;
+                                match end_index <= children.length {
+                                    true -> append_children(declarations, count, children, st, end_index, st),
                                     false -> count
                                 }
                             },
@@ -383,11 +383,11 @@ public machine find_enclosing_default(
                     },
                     false -> {
                         let next_cur: u32 = info.parent;
-                        let h1: u32 = match hare_active {
+                        let first_hare_step: u32 = match hare_active {
                             true -> advance_non_owned(symbols, hare),
                             false -> 0u32
                         };
-                        let h2: u32 = advance_non_owned(symbols, h1);
+                        let h2: u32 = advance_non_owned(symbols, first_hare_step);
                         match h2 != 0u32 && h2 == next_cur {
                             true -> not_found(),
                             false -> walk(symbols, rows, next_cur, h2, h2 != 0u32, declaring, remaining_steps - 1u64)
@@ -724,8 +724,8 @@ machine dedup_sorted_exprs(
             false -> write_i,
             true -> {
                 let current: DefaultRead = buffer[read_i];
-                let prev: DefaultRead = buffer[write_i - 1u64];
-                match read_expr_eq(prev, current) {
+                let previous: DefaultRead = buffer[write_i - 1u64];
+                match read_expr_eq(previous, current) {
                     true -> walk(buffer, count, read_i + 1u64, write_i),
                     false -> {
                         buffer[write_i] = current;
@@ -842,34 +842,35 @@ public machine collect_default_reads(
         let outcome: ReadCollectResult = match index == occurrences.length {
             true -> ReadCollectResult { status: DEFAULT_ARG_OK, count: count },
             false -> {
-                let occ: ExprOccurrence = occurrences[index];
-                let binder_idx: u64 = occ.binder_sym as u64;
-                let eligible_path: bool8 = occ.is_name_path && occ.member_count == 1u32 && !occ.has_static_app && occ.binder_sym > 0u32 && binder_idx < symbols.length;
+                let occurrence: ExprOccurrence = occurrences[index];
+                let binder_index: u64 = occurrence.binder_sym as u64;
+                let eligible_path: bool8 = occurrence.is_name_path && occurrence.member_count == 1u32 && !occurrence.has_static_app && occurrence.binder_sym > 0u32
+                    && binder_index < symbols.length;
                 match !eligible_path {
                     true -> scan(occurrences, symbols, rows, sorted_roots, out_reads, index + 1u64, count, cache_valid, cache_owner, cache_decl, cache_res),
                     false -> {
-                        let bsym: SymbolInfo = symbols[binder_idx];
-                        let parent_idx: u64 = bsym.parent as u64;
-                        let is_trait_val_param: bool8 = bsym.kind == SYM_KIND_TYPE_PARAMETER && parent_idx < symbols.length && symbols[parent_idx].is_trait
+                        let bsym: SymbolInfo = symbols[binder_index];
+                        let parent_index: u64 = bsym.parent as u64;
+                        let is_trait_value_parameter: bool8 = bsym.kind == SYM_KIND_TYPE_PARAMETER && parent_index < symbols.length && symbols[parent_index].is_trait
                             && (bsym.type_param_kind == TYPE_PARAM_CONST || bsym.type_param_kind == TYPE_PARAM_VALUE);
-                        match !is_trait_val_param {
+                        match !is_trait_value_parameter {
                             true ->
                                 scan(occurrences, symbols, rows, sorted_roots, out_reads, index + 1u64, count, cache_valid, cache_owner, cache_decl, cache_res),
                             false -> {
-                                let hit: bool8 = cache_valid && cache_owner == occ.owner_sym && cache_decl == bsym.parent;
-                                let enc: EnclosingLookup = match hit {
+                                let match_found: bool8 = cache_valid && cache_owner == occurrence.owner_sym && cache_decl == bsym.parent;
+                                let enclosing_lookup: EnclosingLookup = match match_found {
                                     true -> cache_res,
-                                    false -> find_enclosing_default(symbols, rows, occ.owner_sym, bsym.parent)
+                                    false -> find_enclosing_default(symbols, rows, occurrence.owner_sym, bsym.parent)
                                 };
-                                match enc.found && root_in_slice(sorted_roots, enc.member.machine_sym) {
+                                match enclosing_lookup.found && root_in_slice(sorted_roots, enclosing_lookup.member.machine_sym) {
                                     true -> {
                                         match count < out_reads.length {
                                             true -> {
                                                 out_reads[count] = DefaultRead {
-                                                    member: enc.member,
-                                                    binder_sym: occ.binder_sym,
-                                                    expr_id: occ.expr_id,
-                                                    expr_gen: occ.expr_gen
+                                                    member: enclosing_lookup.member,
+                                                    binder_sym: occurrence.binder_sym,
+                                                    expr_id: occurrence.expr_id,
+                                                    expr_gen: occurrence.expr_gen
                                                 };
                                                 scan(
                                                     occurrences,
@@ -880,16 +881,28 @@ public machine collect_default_reads(
                                                     index + 1u64,
                                                     count + 1u64,
                                                     true,
-                                                    occ.owner_sym,
+                                                    occurrence.owner_sym,
                                                     bsym.parent,
-                                                    enc
+                                                    enclosing_lookup
                                                 )
                                             },
                                             false -> ReadCollectResult { status: DEFAULT_ARG_ERR_CAPACITY, count: count }
                                         }
                                     },
                                     false ->
-                                        scan(occurrences, symbols, rows, sorted_roots, out_reads, index + 1u64, count, true, occ.owner_sym, bsym.parent, enc)
+                                        scan(
+                                            occurrences,
+                                            symbols,
+                                            rows,
+                                            sorted_roots,
+                                            out_reads,
+                                            index + 1u64,
+                                            count,
+                                            true,
+                                            occurrence.owner_sym,
+                                            bsym.parent,
+                                            enclosing_lookup
+                                        )
                                 }
                             }
                         }
@@ -1073,14 +1086,14 @@ public machine plan_member_bindings(
                             action_count: action_count
                         },
                     true -> {
-                        let aidx: u64 = trait_binders[bpos].arg_index as u64;
-                        match aidx < arg_resolutions.length {
+                        let argument_index: u64 = trait_binders[bpos].arg_index as u64;
+                        match argument_index < arg_resolutions.length {
                             false -> BindPlanResult {
                                     status: DEFAULT_ARG_ERR_OUTSIDE_TELESCOPE,
                                     action_count: action_count
                                 },
                             true -> {
-                                let operation: OperandResolution = arg_resolutions[aidx];
+                                let operation: OperandResolution = arg_resolutions[argument_index];
                                 match {
                                     operation.kind == OPERAND_UNSERVED || operation.kind == OPERAND_NOOP ->
                                         walk_chunks(reads, read_count, trait_binders, arg_resolutions, out_actions, chunk_end, action_count),

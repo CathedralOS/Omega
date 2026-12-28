@@ -120,11 +120,15 @@ fn a_layout_dependent_subtraction_must_fit_its_carrier() {
         platform_custody::temporary_directory::TemporaryDirectory::create("layout-sub", false)
             .unwrap();
     for variant in ["local", "invalid_local"] {
-        let source_dir = sample_root.join(variant);
-        let destination_dir = scratch.path().join(variant);
-        std::fs::create_dir_all(&destination_dir).unwrap();
+        let source_directory = sample_root.join(variant);
+        let destination_directory = scratch.path().join(variant);
+        std::fs::create_dir_all(&destination_directory).unwrap();
         for file_name in ["build.omg", "main.omg"] {
-            std::fs::copy(source_dir.join(file_name), destination_dir.join(file_name)).unwrap();
+            std::fs::copy(
+                source_directory.join(file_name),
+                destination_directory.join(file_name),
+            )
+            .unwrap();
         }
     }
     let positive = check(scratch.path().join("local/main.omg"), "linux_x86_64");
@@ -213,7 +217,7 @@ reaches |proc_exit|::ProcessExit + |launch_auth|::ProgramLaunch {
 }
 "#;
 
-    let negative_dir = project::stage(
+    let negative_directory = project::stage(
         "system-ceiling-program-launch-negative",
         &[
             (
@@ -238,7 +242,7 @@ machine build(builder: @mutable BuildPlan) {
     );
 
     let checked = project::omega(
-        negative_dir.path(),
+        negative_directory.path(),
         &["--check", "--target", "linux_x86_64", "build.omg"],
     );
     let check_stderr = String::from_utf8_lossy(&checked.stderr);
@@ -253,7 +257,7 @@ machine build(builder: @mutable BuildPlan) {
     );
 
     let built = project::omega(
-        negative_dir.path(),
+        negative_directory.path(),
         &[
             "build",
             "--target",
@@ -274,7 +278,7 @@ machine build(builder: @mutable BuildPlan) {
         "{build_stderr}"
     );
 
-    let positive_dir = project::stage(
+    let positive_directory = project::stage(
         "system-ceiling-program-launch-positive",
         &[
             (
@@ -300,7 +304,7 @@ machine build(builder: @mutable BuildPlan) {
         ],
     );
     let allowed = project::omega(
-        positive_dir.path(),
+        positive_directory.path(),
         &["--check", "--target", "linux_x86_64", "build.omg"],
     );
     assert!(

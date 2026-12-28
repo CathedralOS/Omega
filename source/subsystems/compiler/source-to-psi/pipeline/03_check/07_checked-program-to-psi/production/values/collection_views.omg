@@ -8,7 +8,7 @@ use production/storage_types.omg as storage;
 use {psi_artifact_wire}/codecs/structural/structural_operation_encode.omg as operations;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar;
 use {psi_wire_block_wire}/block_wire.omg as blocks;
-use {lowered_program_names}/lowered_program_ir.omg as ir;
+use {lowered_program_names}/lowered_program_ir.omg as lowered_program;
 use {lowered_program_names}/lowered_types.omg as types;
 use {psi_artifact_codec}/publication/canonical_publish.omg as codec;
 use {psi_artifact_codec}/publication/declaration_tags.omg as tags;
@@ -25,9 +25,9 @@ machine sequence(
         ty == 0 || key >= ids.length -> 0,
         ids[key] != 0 -> ids[key],
         _ -> {
-            let id: u64 = |codec|::nominal_sequence_type(input, element, shape);
-            ids[key] = id;
-            id
+            let entry_id: u64 = |codec|::nominal_sequence_type(input, element, shape);
+            ids[key] = entry_id;
+            entry_id
         }
     };
     outcome
@@ -69,13 +69,13 @@ public machine declare_scalar_slice(
         !scalar_slice(@typed.pool, ty) || index >= map.ids.length -> 0,
         _ -> {
             let carrier: |scalar|::ScalarType = |storage|::scalar_type_for_type_id(typed, element);
-            let id: u64 = |codec|::scalar_storage_type(input, carrier, false, 0);
+            let entry_id: u64 = |codec|::scalar_storage_type(input, carrier, false, 0);
             let existing_id: u64 = |storage|::id_at(map, index);
             match {
-                id == 0 || (existing_id != 0 && existing_id != id) -> 0,
+                entry_id == 0 || (existing_id != 0 && existing_id != entry_id) -> 0,
                 _ -> {
-                    |storage|::set_id(map, index, id);
-                    sequence(|storage|::ids_mut_slice(map), slice, input, id, |codec|::NominalSequence::Slice)
+                    |storage|::set_id(map, index, entry_id);
+                    sequence(|storage|::ids_mut_slice(map), slice, input, entry_id, |codec|::NominalSequence::Slice)
                 }
             }
         }
@@ -114,9 +114,9 @@ public machine declared_element(
         |storage|::id_at(map, (slice as u64) - 1) != storage -> 0,
         _ -> {
             let row: |codec|::PublishedStructuralTypeSpec = input.structural_types[storage - 1];
-            let id: u64 = |storage|::id_at(map, (element as u64) - 1);
-            match row.id == storage && row.shape_tag == |wire|::TAG_ELEMENT_VIEW && !row.has_target_access && row.target_type == id && id < storage {
-                true -> id,
+            let entry_id: u64 = |storage|::id_at(map, (element as u64) - 1);
+            match row.id == storage && row.shape_tag == |wire|::TAG_ELEMENT_VIEW && !row.has_target_access && row.target_type == entry_id && entry_id < storage {
+                true -> entry_id,
                 false -> 0
             }
         }
@@ -220,7 +220,7 @@ public machine mutable_descriptor(
 
 public machine establish(
     typed: @|types|::LoweredTypes,
-    program: @|ir|::LoweredProgram,
+    program: @|lowered_program|::LoweredProgram,
     slot: u64,
     producer: u64,
     places: @mutable [|projection|::Place],
@@ -232,7 +232,7 @@ public machine establish(
 
 public machine establish_for_subslice(
     typed: @|types|::LoweredTypes,
-    program: @|ir|::LoweredProgram,
+    program: @|lowered_program|::LoweredProgram,
     slot: u64,
     producer: u64,
     places: @mutable [|projection|::Place],
@@ -244,7 +244,7 @@ public machine establish_for_subslice(
 
 machine establish_with_window(
     typed: @|types|::LoweredTypes,
-    program: @|ir|::LoweredProgram,
+    program: @|lowered_program|::LoweredProgram,
     slot: u64,
     producer: u64,
     places: @mutable [|projection|::Place],
@@ -252,22 +252,22 @@ machine establish_with_window(
     input: @mutable |codec|::CanonicalPublishInput,
     allow_window: bool8
 ) -> bool8 {
-    let inst: |ir|::LoweredInst = |ir|::insts_at(program, slot);
-    let base: u64 = inst.arg_a as u64;
-    let at: u64 = base -| 1;
-    let slice: u32 = |types|::type_data_a(@typed.pool, inst.type_id as u32);
-    let access_kind: u32 = |types|::type_data_b(@typed.pool, inst.type_id as u32);
+    let instruction: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, slot);
+    let base: u64 = instruction.arg_a as u64;
+    let entry_slot: u64 = base -| 1;
+    let slice: u32 = |types|::type_data_a(@typed.pool, instruction.type_id as u32);
+    let access_kind: u32 = |types|::type_data_b(@typed.pool, instruction.type_id as u32);
     let mutable_view: bool8 = access_kind == |types|::REF_ACCESS_MUTABLE;
     let outcome: bool8 = match {
         base == 0 || base > slot -> false,
-        at >= program.insts.length || at >= places.length -> false,
-        !allow_window && (inst.arg_b != 0 || inst.imm_u64 != 0) -> false,
-        |types|::type_kind(@typed.pool, inst.type_id as u32) != |types|::TY_KIND_REFERENCE -> false,
-        (access_kind != |types|::REF_ACCESS_SHARED && !mutable_view) || |types|::type_data_c(@typed.pool, inst.type_id as u32) != 0 -> false,
+        entry_slot >= program.insts.length || entry_slot >= places.length -> false,
+        !allow_window && (instruction.arg_b != 0 || instruction.imm_u64 != 0) -> false,
+        |types|::type_kind(@typed.pool, instruction.type_id as u32) != |types|::TY_KIND_REFERENCE -> false,
+        (access_kind != |types|::REF_ACCESS_SHARED && !mutable_view) || |types|::type_data_c(@typed.pool, instruction.type_id as u32) != 0 -> false,
         |types|::type_kind(@typed.pool, slice) != |types|::TY_KIND_SLICE -> false,
         _ -> {
-            let array_ty: u32 = |types|::reference_carrier(@typed.pool, |ir|::insts_at(program, at).type_id as u32);
-            let source: |projection|::Place = places[at];
+            let array_type: u32 = |types|::reference_carrier(@typed.pool, |lowered_program|::insts_at(program, entry_slot).type_id as u32);
+            let source: |projection|::Place = places[entry_slot];
             let element: u32 = |types|::type_data_a(@typed.pool, slice);
             let index: u64 = (element as u64) -| 1;
             let byte_sequence: bool8 = element == |types|::TYPE_U8;
@@ -275,7 +275,7 @@ machine establish_with_window(
             mutable path: |projection|::Projection;
             let traced: bool8 = match whole_source {
                 true -> false,
-                false -> |projection|::trace(typed, program, map, input, @places[..], at, @mutable path)
+                false -> |projection|::trace(typed, program, map, input, @places[..], entry_slot, @mutable path)
             };
             let root_place: |projection|::Place = match {
                 whole_source -> source,
@@ -289,7 +289,7 @@ machine establish_with_window(
             };
             let array_storage: u64 = match {
                 whole_source -> source.storage,
-                array_ty > 0u32 && (array_ty as u64) <= map.ids.length -> |storage|::id_at(map, (array_ty - 1u32) as u64),
+                array_type > 0u32 && (array_type as u64) <= map.ids.length -> |storage|::id_at(map, (array_type - 1u32) as u64),
                 _ -> 0
             };
             let source_ok: bool8 = match mutable_view {
@@ -300,36 +300,37 @@ machine establish_with_window(
             match {
                 origin_id == 0 || array_storage == 0 || !source_ok -> false,
                 !whole_source && (path.count == 0 || path.count > 16) -> false,
-                |types|::type_kind(@typed.pool, array_ty) != |types|::TY_KIND_ARRAY || |types|::type_data_a(@typed.pool, array_ty) != element -> false,
+                |types|::type_kind(@typed.pool, array_type) != |types|::TY_KIND_ARRAY || |types|::type_data_a(@typed.pool, array_type) != element -> false,
                 element == 0 || index >= map.ids.length -> false,
-                scalar_slice(@typed.pool, inst.type_id as u32) && declare_scalar_slice(typed, inst.type_id as u32, map, input) == 0 -> false,
+                scalar_slice(@typed.pool, instruction.type_id as u32) && declare_scalar_slice(typed, instruction.type_id as u32, map, input) == 0 -> false,
                 |storage|::id_at(map, index) == 0 && !byte_sequence -> false,
                 _ -> {
-                    let id: u64 = |storage|::id_at(map, index);
+                    let entry_id: u64 = |storage|::id_at(map, index);
                     // The formal describes the lent storage. The operation
                     // creates the descriptor that holds the borrow.
                     let formal: u64 = match byte_sequence {
-                        true -> |views|::parameter(@typed.pool, inst.type_id as u32, |storage|::ids_mut_slice(map), input),
-                        false -> sequence(|storage|::ids_mut_slice(map), slice, input, id, |codec|::NominalSequence::Slice)
+                        true -> |views|::parameter(@typed.pool, instruction.type_id as u32, |storage|::ids_mut_slice(map), input),
+                        false -> sequence(|storage|::ids_mut_slice(map), slice, input, entry_id, |codec|::NominalSequence::Slice)
                     };
                     let descriptor: u64 = match {
-                        byte_sequence -> |views|::declare(@typed.pool, inst.type_id as u32, |storage|::ids_mut_slice(map), input),
-                        mutable_view -> mutable_descriptor(inst.type_id as u32, id, map, input),
-                        _ -> shared_descriptor(inst.type_id as u32, id, map, input)
+                        byte_sequence -> |views|::declare(@typed.pool, instruction.type_id as u32, |storage|::ids_mut_slice(map), input),
+                        mutable_view -> mutable_descriptor(instruction.type_id as u32, entry_id, map, input),
+                        _ -> shared_descriptor(instruction.type_id as u32, entry_id, map, input)
                     };
-                    let seg_start: u64 = input.path_seg_count;
-                    match seg_start > |codec|::CANONICAL_MAX_PATH_SEGS {
+                    let segment_start: u64 = input.path_seg_count;
+                    match segment_start > |codec|::CANONICAL_MAX_PATH_SEGS {
                         true -> false,
                         false -> {
                             let place: u64 = match {
                                 whole_source -> |codec|::push_collection_view_projected(input, producer, origin_id, 0u32, 0u32, array_storage, descriptor),
-                                path.count > |codec|::CANONICAL_MAX_PATH_SEGS - seg_start || !|projection|::append_path(@path, input, path.count, false) -> 0,
+                                path.count > |codec|::CANONICAL_MAX_PATH_SEGS - segment_start || !|projection|::append_path(@path, input, path.count, false) ->
+                                    0,
                                 _ ->
                                     |codec|::push_collection_view_projected(
                                         input,
                                         producer,
                                         origin_id,
-                                        seg_start as u32,
+                                        segment_start as u32,
                                         path.count as u32,
                                         array_storage,
                                         descriptor
@@ -383,8 +384,8 @@ machine release_view(
 // previous argument of its enclosing call is still live.
 // Return the next unused operation id, or zero if publication failed.
 public machine after_call(
-    program: @|ir|::LoweredProgram,
-    call: |ir|::LoweredInst,
+    program: @|lowered_program|::LoweredProgram,
+    call: |lowered_program|::LoweredInst,
     places: @mutable [|projection|::Place],
     input: @mutable |codec|::CanonicalPublishInput,
     producer: u64,
@@ -397,7 +398,7 @@ public machine after_call(
 }
 
 machine release_arguments(
-    program: @|ir|::LoweredProgram,
+    program: @|lowered_program|::LoweredProgram,
     start: u64,
     count: u64,
     places: @mutable [|projection|::Place],
@@ -410,10 +411,10 @@ machine release_arguments(
         count == 0 -> producer,
         start >= program.args.length -> 0,
         _ -> {
-            let value: u64 = |ir|::args_at(program, start) as u64;
+            let value: u64 = |lowered_program|::args_at(program, start) as u64;
             match {
                 value == 0 || value > program.insts.length || value > places.length -> 0,
-                |ir|::insts_at(program, value - 1).op != |ir|::OP_COLLECTION_WINDOW && !|returned_borrow|::temporary(|ir|::insts_at(program, value - 1).op, places[value - 1], input) ->
+                |lowered_program|::insts_at(program, value - 1).op != |lowered_program|::OP_COLLECTION_WINDOW && !|returned_borrow|::temporary(|lowered_program|::insts_at(program, value - 1).op, places[value - 1], input) ->
                     release_arguments(program, start + 1, count - 1, places, input, producer),
                 _ -> {
                     let after: u64 = release_view(input, producer, places[value - 1]);

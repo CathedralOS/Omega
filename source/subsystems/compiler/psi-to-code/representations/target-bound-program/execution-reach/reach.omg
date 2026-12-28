@@ -189,14 +189,14 @@ public machine contains_id(
                 match half_span < remaining_span && half_span < array.length - low_index {
                     false -> false,
                     true -> {
-                        let mid: u64 = low_index + half_span;
-                        let value: u64 = array[mid];
+                        let midpoint: u64 = low_index + half_span;
+                        let value: u64 = array[midpoint];
                         match value == target {
                             true -> true,
                             _ ->
                                 match value < target {
                                     true -> {
-                                        let next_low: u64 = mid + 1u64;
+                                        let next_low: u64 = midpoint + 1u64;
                                         let next_span: u64 = remaining_span - half_span - 1u64;
                                         match next_low <= array.length && next_span <= array.length - next_low && next_span < remaining_span {
                                             true -> search(array, next_low, next_span, target),

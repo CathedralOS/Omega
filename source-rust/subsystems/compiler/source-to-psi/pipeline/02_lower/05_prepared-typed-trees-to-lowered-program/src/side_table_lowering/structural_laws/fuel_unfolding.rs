@@ -147,12 +147,13 @@ pub(super) fn expr_calls_machine(
     context: &SideTableContext<'_>,
     machine: &Machine,
     machine_symbol: u32,
-    expr: ExpressionHandle,
+    expression: ExpressionHandle,
 ) -> bool {
     let syntax = context.syntax;
-    match syntax.expressions.expression(expr) {
+    match syntax.expressions.expression(expression) {
         ExpressionNode::Call(call) => {
-            let is_self = call_target_machine_symbol(context, expr, call) == Some(machine_symbol)
+            let is_self = call_target_machine_symbol(context, expression, call)
+                == Some(machine_symbol)
                 || (!call.receiver.is_valid()
                     && call_unqualified_name(syntax, call) == machine.name.as_str(syntax));
             if is_self {
@@ -323,7 +324,7 @@ pub(super) fn is_pred_definition(
 pub(super) fn is_saturating_sub_definition(
     carrier: &Inductive<'_>,
     signature: &MathematicalSignature,
-    decl: u32,
+    declaration: u32,
     zero: usize,
     succ: usize,
 ) -> bool {
@@ -331,7 +332,7 @@ pub(super) fn is_saturating_sub_definition(
         cases: Some(cases), ..
     }) = signature
         .entries
-        .get(decl as usize)
+        .get(declaration as usize)
         .map(|entry| &entry.kind)
     else {
         return false;
@@ -384,9 +385,9 @@ pub(super) fn find_natural_order<'syntax>(
     let Some((zero, succ)) = natural_zero_and_succ(carrier) else {
         return Err(refused());
     };
-    for decl in 0..signature.entries.len() as u32 {
-        if is_saturating_sub_definition(carrier, signature, decl, zero, succ) {
-            return Ok(decl);
+    for declaration in 0..signature.entries.len() as u32 {
+        if is_saturating_sub_definition(carrier, signature, declaration, zero, succ) {
+            return Ok(declaration);
         }
     }
     let syntax = context.syntax;
@@ -407,9 +408,9 @@ pub(super) fn find_natural_order<'syntax>(
         if data_symbol(context, st.return_type) != Some(carrier.symbol) {
             continue;
         }
-        let params = syntax.items.state_parameters(st.parameters);
-        if params.len() != 2
-            || !params.iter().all(|&ph| {
+        let parameters = syntax.items.state_parameters(st.parameters);
+        if parameters.len() != 2
+            || !parameters.iter().all(|&ph| {
                 data_symbol(context, syntax.items.state_parameter(ph).type_reference)
                     == Some(carrier.symbol)
             })
@@ -424,11 +425,11 @@ pub(super) fn find_natural_order<'syntax>(
         }
     }
     for (sym, machine) in candidates {
-        if let Some(decl) =
+        if let Some(declaration) =
             declare_carrier_function(context, carrier, signature, sym, machine, &mut Vec::new())
-            && is_saturating_sub_definition(carrier, signature, decl, zero, succ)
+            && is_saturating_sub_definition(carrier, signature, declaration, zero, succ)
         {
-            return Ok(decl);
+            return Ok(declaration);
         }
     }
     Err(refused())
@@ -469,16 +470,16 @@ fn find_natural_lemma<'syntax>(
             })
             && arena.structurally_equal(law.goal, goal)
     };
-    for sym in context.resolved.natural_order_lemmas_for(kind) {
-        let handle = SymbolHandle::from_parts(sym.raw(), 1);
+    for symbol in context.resolved.natural_order_lemmas_for(kind) {
+        let handle = SymbolHandle::from_parts(symbol.raw(), 1);
         for law in &signature.laws {
             if law.machine == handle && matches_law(signature, law) {
                 return Ok(law.statement);
             }
         }
     }
-    for sym in context.resolved.natural_order_lemmas_for(kind) {
-        let Some(item_h) = context.item_for_symbol(sym.raw()) else {
+    for symbol in context.resolved.natural_order_lemmas_for(kind) {
+        let Some(item_h) = context.item_for_symbol(symbol.raw()) else {
             continue;
         };
         let Item::Machine(machine) = syntax.items.item(item_h) else {
@@ -488,12 +489,12 @@ fn find_natural_lemma<'syntax>(
             context,
             carrier,
             signature,
-            sym.raw(),
+            symbol.raw(),
             machine,
             &[],
             &mut Vec::new(),
         ) {
-            let handle = SymbolHandle::from_parts(sym.raw(), 1);
+            let handle = SymbolHandle::from_parts(symbol.raw(), 1);
             for law in &signature.laws {
                 if law.machine == handle && matches_law(signature, law) {
                     return Ok(law.statement);
@@ -516,17 +517,17 @@ pub(super) fn find_order_lemma<'syntax>(
     owner_machine: &'syntax Machine,
     order: u32,
 ) -> Checked<u32> {
-    let (zero_idx, succ_idx) = natural_zero_and_succ(carrier).expect("natural data");
+    let (zero_index, succ_index) = natural_zero_and_succ(carrier).expect("natural data");
     let nat = signature.arena.insert(Term::Constant {
         declaration: carrier.data,
         levels: Vec::new(),
     });
     let zero = signature.arena.insert(Term::Constant {
-        declaration: carrier.shape.constructor_entry(carrier.data, zero_idx),
+        declaration: carrier.shape.constructor_entry(carrier.data, zero_index),
         levels: Vec::new(),
     });
     let succ = signature.arena.insert(Term::Constant {
-        declaration: carrier.shape.constructor_entry(carrier.data, succ_idx),
+        declaration: carrier.shape.constructor_entry(carrier.data, succ_index),
         levels: Vec::new(),
     });
     let monus = signature.arena.insert(Term::Constant {
@@ -581,17 +582,17 @@ pub(super) fn find_equation_lemmas<'syntax>(
     owner_machine: &'syntax Machine,
     order: u32,
 ) -> Checked<[u32; 3]> {
-    let (zero_idx, succ_idx) = natural_zero_and_succ(carrier).expect("natural data");
+    let (zero_index, succ_index) = natural_zero_and_succ(carrier).expect("natural data");
     let nat = signature.arena.insert(Term::Constant {
         declaration: carrier.data,
         levels: Vec::new(),
     });
     let zero = signature.arena.insert(Term::Constant {
-        declaration: carrier.shape.constructor_entry(carrier.data, zero_idx),
+        declaration: carrier.shape.constructor_entry(carrier.data, zero_index),
         levels: Vec::new(),
     });
     let succ = signature.arena.insert(Term::Constant {
-        declaration: carrier.shape.constructor_entry(carrier.data, succ_idx),
+        declaration: carrier.shape.constructor_entry(carrier.data, succ_index),
         levels: Vec::new(),
     });
     let monus = signature.arena.insert(Term::Constant {
@@ -689,17 +690,17 @@ pub(super) fn find_within_lemmas<'syntax>(
     owner_machine: &'syntax Machine,
     order: u32,
 ) -> Checked<[u32; 3]> {
-    let (zero_idx, succ_idx) = natural_zero_and_succ(carrier).expect("natural data");
+    let (zero_index, succ_index) = natural_zero_and_succ(carrier).expect("natural data");
     let nat = signature.arena.insert(Term::Constant {
         declaration: carrier.data,
         levels: Vec::new(),
     });
     let zero = signature.arena.insert(Term::Constant {
-        declaration: carrier.shape.constructor_entry(carrier.data, zero_idx),
+        declaration: carrier.shape.constructor_entry(carrier.data, zero_index),
         levels: Vec::new(),
     });
     let succ = signature.arena.insert(Term::Constant {
-        declaration: carrier.shape.constructor_entry(carrier.data, succ_idx),
+        declaration: carrier.shape.constructor_entry(carrier.data, succ_index),
         levels: Vec::new(),
     });
     let monus = signature.arena.insert(Term::Constant {
@@ -847,8 +848,8 @@ pub(super) fn declare_carrier_function_fueled<'syntax>(
     }
     let syntax = context.syntax;
     let state = entry(syntax, machine)?;
-    let ret_decl = type_decl_for_ref(context, carrier, signature, state.return_type)?;
-    if ret_decl != carrier.data {
+    let return_declaration = type_decl_for_ref(context, carrier, signature, state.return_type)?;
+    if return_declaration != carrier.data {
         return None;
     }
     let parameters: Vec<_> = syntax
@@ -1001,24 +1002,24 @@ pub(super) fn lower_fuel_state_body<'syntax>(
             } =>
         {
             let transfer = syntax.statements.transition(*transfer_handle);
-            let expr = syntax
+            let expression = syntax
                 .statements
                 .transition_target(transfer.target)
                 .expression()?;
             lower_fuel_expr(
                 env.deeper(),
                 signature,
-                expr,
+                expression,
                 &local_bindings,
                 &local_values,
                 mode,
                 in_progress,
             )
         }
-        StatementNode::Expression(expr) => lower_fuel_expr(
+        StatementNode::Expression(expression) => lower_fuel_expr(
             env.deeper(),
             signature,
-            *expr,
+            *expression,
             &local_bindings,
             &local_values,
             mode,
@@ -1033,14 +1034,14 @@ pub(super) fn lower_fuel_state_body<'syntax>(
                 if !matches!(arm.guard, TransitionGuardNode::Always) {
                     return None;
                 }
-                let expr = syntax
+                let expression = syntax
                     .statements
                     .transition_target(arm.target)
                     .expression()?;
                 lower_fuel_expr(
                     env.deeper(),
                     signature,
-                    expr,
+                    expression,
                     &local_bindings,
                     &local_values,
                     mode,
@@ -1074,7 +1075,7 @@ pub(super) fn lower_fuel_state_body<'syntax>(
                         _ => None,
                     }
                 };
-                let carrier_ty = signature.arena.insert(Term::Constant {
+                let carrier_type = signature.arena.insert(Term::Constant {
                     declaration: carrier.data,
                     levels: Vec::new(),
                 });
@@ -1087,7 +1088,7 @@ pub(super) fn lower_fuel_state_body<'syntax>(
                     });
                 }
                 let inner_motive = signature.arena.insert(Term::Lambda {
-                    domain: carrier_ty,
+                    domain: carrier_type,
                     body: landing,
                 });
                 let mut inner_branches = Vec::with_capacity(carrier.shape.cases());
@@ -1110,7 +1111,7 @@ pub(super) fn lower_fuel_state_body<'syntax>(
                                 (owner.raw(), ordinal) == expected_variant
                             })
                     })?;
-                    let target_expr = syntax
+                    let target_expression = syntax
                         .statements
                         .transition_target(arm.target)
                         .expression()?;
@@ -1134,7 +1135,7 @@ pub(super) fn lower_fuel_state_body<'syntax>(
                             .enumerate()
                         {
                             let field_name = field_pattern.member.as_str(syntax);
-                            let field_idx = if field_name.is_empty() {
+                            let field_index = if field_name.is_empty() {
                                 (position < case_field_names.len()).then_some(position)?
                             } else {
                                 case_field_names
@@ -1147,21 +1148,21 @@ pub(super) fn lower_fuel_state_body<'syntax>(
                             let field_term = carrier.shape.field(
                                 &mut signature.arena,
                                 case_index,
-                                field_idx as u32,
+                                field_index as u32,
                                 outer,
                             );
                             arm_bindings.push((
-                                saved_subject_field_key(case_field_names[field_idx]),
+                                saved_subject_field_key(case_field_names[field_index]),
                                 field_term,
                             ));
                             arm_bindings.push((ident.as_str(syntax).to_owned(), field_term));
                             arm_values.push((
-                                saved_subject_field_key(case_field_names[field_idx]),
-                                Value::Term(Operand::CaseField(prev_extra + field_idx)),
+                                saved_subject_field_key(case_field_names[field_index]),
+                                Value::Term(Operand::CaseField(prev_extra + field_index)),
                             ));
                             arm_values.push((
                                 ident.as_str(syntax).to_owned(),
-                                Value::Term(Operand::CaseField(prev_extra + field_idx)),
+                                Value::Term(Operand::CaseField(prev_extra + field_index)),
                             ));
                         }
                     }
@@ -1213,7 +1214,7 @@ pub(super) fn lower_fuel_state_body<'syntax>(
                                 *extra_binders,
                             );
                             let eq = signature.arena.insert(Term::Id {
-                                ty: carrier_ty,
+                                ty: carrier_type,
                                 left: subj_t,
                                 right: ctor_t,
                             });
@@ -1223,7 +1224,7 @@ pub(super) fn lower_fuel_state_body<'syntax>(
                     let branch_body = lower_fuel_expr(
                         env.in_scope(&branch_scope_types),
                         signature,
-                        target_expr,
+                        target_expression,
                         &arm_bindings,
                         &arm_values,
                         mode,
@@ -1268,24 +1269,24 @@ pub(super) fn lower_fuel_state_body<'syntax>(
                     .map(|at| signature.arena.insert(Term::Variable(outer - 1 - at)))
                     .collect();
                 let mut term = signature.arena.apply_arguments(induction, &variables);
-                let mut fn_ty = ret_ty;
+                let mut function_type = ret_ty;
                 for &ty in scope_types.iter().rev() {
                     term = signature.arena.insert(Term::Lambda {
                         domain: ty,
                         body: term,
                     });
-                    fn_ty = signature.arena.insert(Term::Pi {
+                    function_type = signature.arena.insert(Term::Pi {
                         domain: ty,
-                        codomain: fn_ty,
+                        codomain: function_type,
                     });
                 }
                 term = signature.arena.insert(Term::Lambda {
-                    domain: carrier_ty,
+                    domain: carrier_type,
                     body: term,
                 });
-                fn_ty = signature.arena.insert(Term::Pi {
-                    domain: carrier_ty,
-                    codomain: fn_ty,
+                function_type = signature.arena.insert(Term::Pi {
+                    domain: carrier_type,
+                    codomain: function_type,
                 });
                 let entry = u32::try_from(signature.declarations.len()).ok()?;
                 signature.entries.push(SignatureEntry {
@@ -1304,7 +1305,7 @@ pub(super) fn lower_fuel_state_body<'syntax>(
                 });
                 signature
                     .declarations
-                    .push(Declaration::definition(0, fn_ty, term));
+                    .push(Declaration::definition(0, function_type, term));
                 let head = signature.arena.insert(Term::Constant {
                     declaration: entry,
                     levels: Vec::new(),
@@ -1401,7 +1402,7 @@ pub(super) fn lower_fuel_expr<'syntax>(
                 .map(|row| row.data_first)?;
             if record_carrier(context, recv_record_sym) == Some(carrier.symbol) {
                 let field_names = record_field_names(context, recv_record_sym)?;
-                let field_idx = field_names
+                let field_index = field_names
                     .iter()
                     .position(|&name| name == member.member.as_str(syntax))?;
                 let recv = lower_fuel_expr(
@@ -1416,7 +1417,7 @@ pub(super) fn lower_fuel_expr<'syntax>(
                 return Some(
                     signature
                         .arena
-                        .tuple_component(recv, field_idx, field_names.len()),
+                        .tuple_component(recv, field_index, field_names.len()),
                 );
             }
             None
@@ -1443,7 +1444,7 @@ pub(super) fn lower_fuel_expr<'syntax>(
                     let field = fields
                         .iter()
                         .find(|field| field.name.as_str(syntax) == expected)?;
-                    let arg = lower_fuel_expr(
+                    let argument = lower_fuel_expr(
                         env.deeper(),
                         signature,
                         field.value,
@@ -1452,17 +1453,14 @@ pub(super) fn lower_fuel_expr<'syntax>(
                         mode,
                         in_progress,
                     )?;
-                    function = signature.arena.insert(Term::Apply {
-                        function,
-                        argument: arg,
-                    });
+                    function = signature.arena.insert(Term::Apply { function, argument });
                 }
                 return Some(function);
             }
             None
         }
         ExpressionNode::Call(call) => {
-            let arg_handles = syntax.expressions.expression_handles(call.arguments);
+            let argument_handles = syntax.expressions.expression_handles(call.arguments);
             let nested_name = call_unqualified_name(syntax, call);
             if !nested_name.is_empty()
                 && let Some(nested) = enclosing_machine
@@ -1475,17 +1473,18 @@ pub(super) fn lower_fuel_expr<'syntax>(
                     .find(|nested| nested.name.as_str(syntax) == nested_name)
                 && let Some(nested_state) = entry(syntax, nested)
             {
-                let nested_params: Vec<_> = syntax
+                let nested_parameters: Vec<_> = syntax
                     .items
                     .state_parameters(nested_state.parameters)
                     .iter()
                     .map(|&ph| syntax.items.state_parameter(ph))
                     .collect();
-                if nested_params.len() == arg_handles.len() {
-                    let mut nested_bindings = Vec::with_capacity(nested_params.len());
-                    let mut nested_values = Vec::with_capacity(nested_params.len());
-                    for (&param, &arg_expr) in nested_params.iter().zip(arg_handles.iter()) {
-                        let arg_term = lower_fuel_expr(
+                if nested_parameters.len() == argument_handles.len() {
+                    let mut nested_bindings = Vec::with_capacity(nested_parameters.len());
+                    let mut nested_values = Vec::with_capacity(nested_parameters.len());
+                    for (&param, &arg_expr) in nested_parameters.iter().zip(argument_handles.iter())
+                    {
+                        let argument_term = lower_fuel_expr(
                             env.deeper(),
                             signature,
                             arg_expr,
@@ -1494,7 +1493,7 @@ pub(super) fn lower_fuel_expr<'syntax>(
                             mode,
                             in_progress,
                         )?;
-                        nested_bindings.push((param.name.as_str(syntax).to_owned(), arg_term));
+                        nested_bindings.push((param.name.as_str(syntax).to_owned(), argument_term));
                         let mut reader = Reader {
                             context,
                             carrier,
@@ -1535,9 +1534,9 @@ pub(super) fn lower_fuel_expr<'syntax>(
                     && call_unqualified_name(syntax, call)
                         == enclosing_machine.name.as_str(syntax));
             if is_self_call {
-                let mut arg_terms = Vec::with_capacity(arg_handles.len());
-                for &arg_h in arg_handles {
-                    arg_terms.push(lower_fuel_expr(
+                let mut argument_terms = Vec::with_capacity(argument_handles.len());
+                for &arg_h in argument_handles {
+                    argument_terms.push(lower_fuel_expr(
                         env.deeper(),
                         signature,
                         arg_h,
@@ -1569,12 +1568,12 @@ pub(super) fn lower_fuel_expr<'syntax>(
                             declared_functions: Vec::new(),
                             inline_reduce: true,
                         };
-                        if let Some(&measure_expr) = arg_handles.get(*measure)
+                        if let Some(&measure_expr) = argument_handles.get(*measure)
                             && let Some(Value::Term(next_op)) =
                                 reader.proof_value(measure_expr, value_bindings, 0)
                         {
                             drop(reader);
-                            let (zero_idx, succ_idx) =
+                            let (zero_index, succ_index) =
                                 natural_zero_and_succ(carrier).expect("natural data");
                             let nat = signature.arena.insert(Term::Constant {
                                 declaration: carrier.data,
@@ -1583,13 +1582,13 @@ pub(super) fn lower_fuel_expr<'syntax>(
                             let zero = signature.arena.insert(Term::Constant {
                                 declaration: carrier
                                     .shape
-                                    .constructor_entry(carrier.data, zero_idx),
+                                    .constructor_entry(carrier.data, zero_index),
                                 levels: Vec::new(),
                             });
                             let succ = signature.arena.insert(Term::Constant {
                                 declaration: carrier
                                     .shape
-                                    .constructor_entry(carrier.data, succ_idx),
+                                    .constructor_entry(carrier.data, succ_index),
                                 levels: Vec::new(),
                             });
                             let monus = signature.arena.insert(Term::Constant {
@@ -1660,16 +1659,16 @@ pub(super) fn lower_fuel_expr<'syntax>(
                         return Some(*default);
                     }
                     FuelCallMode::Step { step_hyp } => {
-                        return Some(signature.arena.apply_arguments(*step_hyp, &arg_terms));
+                        return Some(signature.arena.apply_arguments(*step_hyp, &argument_terms));
                     }
                     FuelCallMode::Ranked { over_fuel, measure } => {
                         let head = signature.arena.insert(Term::Constant {
                             declaration: *over_fuel,
                             levels: Vec::new(),
                         });
-                        let mut full_args = vec![*arg_terms.get(*measure)?];
-                        full_args.extend(arg_terms);
-                        return Some(signature.arena.apply_arguments(head, &full_args));
+                        let mut full_arguments = vec![*argument_terms.get(*measure)?];
+                        full_arguments.extend(argument_terms);
+                        return Some(signature.arena.apply_arguments(head, &full_arguments));
                     }
                 }
             }
@@ -1700,8 +1699,8 @@ pub(super) fn lower_fuel_expr<'syntax>(
                 declaration,
                 levels: Vec::new(),
             });
-            for &arg_h in arg_handles {
-                let arg = lower_fuel_expr(
+            for &arg_h in argument_handles {
+                let argument = lower_fuel_expr(
                     env.deeper(),
                     signature,
                     arg_h,
@@ -1710,10 +1709,7 @@ pub(super) fn lower_fuel_expr<'syntax>(
                     mode,
                     in_progress,
                 )?;
-                function = signature.arena.insert(Term::Apply {
-                    function,
-                    argument: arg,
-                });
+                function = signature.arena.insert(Term::Apply { function, argument });
             }
             Some(function)
         }
@@ -1787,24 +1783,24 @@ fn build_guarded_definition(
             .shape
             .induct(&mut signature.arena, carrier.data, motive, &branches, tree);
     let mut term = signature.arena.apply_arguments(induction, &variables);
-    let mut function_ty = result_ty;
+    let mut function_type = result_ty;
     for &var_ty in scope.iter().rev() {
         term = signature.arena.insert(Term::Lambda {
             domain: var_ty,
             body: term,
         });
-        function_ty = signature.arena.insert(Term::Pi {
+        function_type = signature.arena.insert(Term::Pi {
             domain: var_ty,
-            codomain: function_ty,
+            codomain: function_type,
         });
     }
     term = signature.arena.insert(Term::Lambda {
         domain: nat,
         body: term,
     });
-    function_ty = signature.arena.insert(Term::Pi {
+    function_type = signature.arena.insert(Term::Pi {
         domain: nat,
-        codomain: function_ty,
+        codomain: function_type,
     });
     let subject = signature.arena.apply_arguments(monus, &[ranked, rest]);
     let entry = u32::try_from(signature.declarations.len()).ok()?;
@@ -1823,7 +1819,7 @@ fn build_guarded_definition(
     });
     signature
         .declarations
-        .push(Declaration::definition(0, function_ty, term));
+        .push(Declaration::definition(0, function_type, term));
     let head = signature.arena.insert(Term::Constant {
         declaration: entry,
         levels: Vec::new(),
@@ -1975,7 +1971,7 @@ fn collect_equation_case_script<'syntax>(
                 .enumerate()
             {
                 let field_name = field_pattern.member.as_str(syntax);
-                let field_idx = if field_name.is_empty() {
+                let field_index = if field_name.is_empty() {
                     (position < case_field_names.len()).then_some(position)?
                 } else {
                     case_field_names
@@ -1986,12 +1982,12 @@ fn collect_equation_case_script<'syntax>(
                     continue;
                 };
                 bindings.push((
-                    saved_subject_field_key(case_field_names[field_idx]),
-                    Value::Term(Operand::CaseField(field_idx)),
+                    saved_subject_field_key(case_field_names[field_index]),
+                    Value::Term(Operand::CaseField(field_index)),
                 ));
                 bindings.push((
                     bind_ident.as_str(syntax).to_owned(),
-                    Value::Term(Operand::CaseField(field_idx)),
+                    Value::Term(Operand::CaseField(field_index)),
                 ));
             }
         }
@@ -2060,14 +2056,14 @@ fn declare_carrier_function_by_fuel<'syntax>(
     } = target;
     let syntax = context.syntax;
     let order = find_natural_order(context, carrier, signature, id, machine)?;
-    let (zero_idx, succ_idx) = natural_zero_and_succ(carrier).expect("natural data");
+    let (zero_index, succ_index) = natural_zero_and_succ(carrier).expect("natural data");
     let count = parameters.len();
     let nat = signature.arena.insert(Term::Constant {
         declaration: carrier.data,
         levels: Vec::new(),
     });
     let zero_ctor = signature.arena.insert(Term::Constant {
-        declaration: carrier.shape.constructor_entry(carrier.data, zero_idx),
+        declaration: carrier.shape.constructor_entry(carrier.data, zero_index),
         levels: Vec::new(),
     });
     let formal_names: Vec<String> = parameters
@@ -2099,9 +2095,9 @@ fn declare_carrier_function_by_fuel<'syntax>(
             inline_reduce: true,
         };
         let mut eqs = Vec::new();
-        for (kind, expr) in facts {
+        for (kind, expression) in facts {
             if kind == CapabilityContractKind::Requires
-                && let Some(eq) = lower_clause_equation(&mut reader, expr, &base_values)
+                && let Some(eq) = lower_clause_equation(&mut reader, expression, &base_values)
             {
                 eqs.push(eq);
             }
@@ -2237,24 +2233,24 @@ fn declare_carrier_function_by_fuel<'syntax>(
         .map(|position| signature.arena.insert(Term::Variable(all - 1 - position)))
         .collect();
     let mut fuel_term = signature.arena.apply_arguments(induction, &own);
-    let mut fuel_ty = nat;
+    let mut fuel_type = nat;
     for &ty in types.iter().rev() {
         fuel_term = signature.arena.insert(Term::Lambda {
             domain: ty,
             body: fuel_term,
         });
-        fuel_ty = signature.arena.insert(Term::Pi {
+        fuel_type = signature.arena.insert(Term::Pi {
             domain: ty,
-            codomain: fuel_ty,
+            codomain: fuel_type,
         });
     }
     fuel_term = signature.arena.insert(Term::Lambda {
         domain: nat,
         body: fuel_term,
     });
-    fuel_ty = signature.arena.insert(Term::Pi {
+    fuel_type = signature.arena.insert(Term::Pi {
         domain: nat,
-        codomain: fuel_ty,
+        codomain: fuel_type,
     });
     let Some(over_fuel) = u32::try_from(signature.declarations.len()).ok() else {
         return Ok(None);
@@ -2274,7 +2270,7 @@ fn declare_carrier_function_by_fuel<'syntax>(
     });
     signature
         .declarations
-        .push(Declaration::definition(0, fuel_ty, fuel_term));
+        .push(Declaration::definition(0, fuel_type, fuel_term));
 
     let order_lemma = find_order_lemma(context, carrier, signature, id, machine, order)?;
     let total = 1 + count;
@@ -2291,15 +2287,15 @@ fn declare_carrier_function_by_fuel<'syntax>(
         arena.insert(Term::Variable((depth - 1 - position) as u32))
     };
     let ranked_pos = 1 + measure;
-    let mut at_fuel_args = vec![at(&mut signature.arena, 0, total)];
-    let mut at_ranked_args = vec![at(&mut signature.arena, ranked_pos, total)];
+    let mut at_fuel_arguments = vec![at(&mut signature.arena, 0, total)];
+    let mut at_ranked_arguments = vec![at(&mut signature.arena, ranked_pos, total)];
     for position in 1..total {
         let var_term = at(&mut signature.arena, position, total);
-        at_fuel_args.push(var_term);
-        at_ranked_args.push(var_term);
+        at_fuel_arguments.push(var_term);
+        at_ranked_arguments.push(var_term);
     }
-    let bound_left = signature.arena.apply_arguments(head, &at_fuel_args);
-    let bound_right = signature.arena.apply_arguments(head, &at_ranked_args);
+    let bound_left = signature.arena.apply_arguments(head, &at_fuel_arguments);
+    let bound_right = signature.arena.apply_arguments(head, &at_ranked_arguments);
     let bound_goal = signature.arena.insert(Term::Id {
         ty: nat,
         left: bound_left,
@@ -2335,19 +2331,21 @@ fn declare_carrier_function_by_fuel<'syntax>(
         descent: None,
     };
     let mut bound_guarded = vec![LawCase::default(); carrier.shape.cases()];
-    bound_guarded[zero_idx].citations.push(same_cite);
-    bound_guarded[succ_idx].citations.push(last_cite);
+    bound_guarded[zero_index].citations.push(same_cite);
+    bound_guarded[succ_index].citations.push(last_cite);
     let mut bound_cases = vec![LawCase::default(); carrier.shape.cases()];
-    bound_cases[succ_idx].split = Some(LawSplit {
+    bound_cases[succ_index].split = Some(LawSplit {
         subject: SplitSubject::Value(guard_term),
         data: carrier.data,
         cases: bound_guarded,
     });
     let bound_prop = statement(signature, &bound_formals, &[bound_premise], bound_goal);
     let bound_entry = signature.declarations.len() as u32;
-    let bound_law_idx = signature.laws.len() as u32;
+    let bound_law_index = signature.laws.len() as u32;
     signature.entries.push(SignatureEntry {
-        kind: SignatureEntryKind::Statement { law: bound_law_idx },
+        kind: SignatureEntryKind::Statement {
+            law: bound_law_index,
+        },
         name: format!("{machine_name} fuel bound").into_boxed_str(),
     });
     signature
@@ -2397,9 +2395,9 @@ fn declare_carrier_function_by_fuel<'syntax>(
     ) else {
         return Ok(None);
     };
-    let mut eq_left_args = vec![own[measure]];
-    eq_left_args.extend(own.iter().copied());
-    let eq_left = signature.arena.apply_arguments(head, &eq_left_args);
+    let mut eq_left_arguments = vec![own[measure]];
+    eq_left_arguments.extend(own.iter().copied());
+    let eq_left = signature.arena.apply_arguments(head, &eq_left_arguments);
     let eq_goal = signature.arena.insert(Term::Id {
         ty: nat,
         left: eq_left,
@@ -2414,7 +2412,7 @@ fn declare_carrier_function_by_fuel<'syntax>(
         successor: false,
     });
     let at_zero =
-        collect_equation_case_script(env, signature, target, measure, zero_idx, 0, fuel_ctx);
+        collect_equation_case_script(env, signature, target, measure, zero_index, 0, fuel_ctx);
     fuel_ctx.unfolding = Some(UnfoldingMode::Equation {
         machine_symbol,
         measure,
@@ -2424,7 +2422,7 @@ fn declare_carrier_function_by_fuel<'syntax>(
         successor: true,
     });
     let at_succ =
-        collect_equation_case_script(env, signature, target, measure, succ_idx, 2, fuel_ctx);
+        collect_equation_case_script(env, signature, target, measure, succ_index, 2, fuel_ctx);
     fuel_ctx.unfolding = saved_unf;
     let (Some(at_zero), Some(at_succ)) = (at_zero, at_succ) else {
         return Ok(None);
@@ -2437,24 +2435,24 @@ fn declare_carrier_function_by_fuel<'syntax>(
         .arena
         .apply_arguments(monus, &[eq_ranked, eq_rest]);
     let mut eq_guarded = vec![LawCase::default(); carrier.shape.cases()];
-    eq_guarded[zero_idx].citations.push(Citation {
+    eq_guarded[zero_index].citations.push(Citation {
         evidence: Evidence::Statement(guard_lemma),
         arguments: vec![eq_rest],
         descent: None,
     });
-    eq_guarded[succ_idx] = at_succ;
+    eq_guarded[succ_index] = at_succ;
     let mut eq_cases = vec![LawCase::default(); carrier.shape.cases()];
-    eq_cases[zero_idx] = at_zero;
-    eq_cases[succ_idx].split = Some(LawSplit {
+    eq_cases[zero_index] = at_zero;
+    eq_cases[succ_index].split = Some(LawSplit {
         subject: SplitSubject::Value(eq_guard_val),
         data: carrier.data,
         cases: eq_guarded,
     });
     let eq_prop = statement(signature, &types, &defining_premises, eq_goal);
     let eq_entry = signature.declarations.len() as u32;
-    let eq_law_idx = signature.laws.len() as u32;
+    let eq_law_index = signature.laws.len() as u32;
     signature.entries.push(SignatureEntry {
-        kind: SignatureEntryKind::Statement { law: eq_law_idx },
+        kind: SignatureEntryKind::Statement { law: eq_law_index },
         name: format!("{machine_name} recursive equation").into_boxed_str(),
     });
     signature
@@ -2484,15 +2482,15 @@ fn declare_carrier_function_by_fuel<'syntax>(
     });
 
     let mut fn_term = eq_left;
-    let mut fn_ty = nat;
+    let mut function_type = nat;
     for &ty in types.iter().rev() {
         fn_term = signature.arena.insert(Term::Lambda {
             domain: ty,
             body: fn_term,
         });
-        fn_ty = signature.arena.insert(Term::Pi {
+        function_type = signature.arena.insert(Term::Pi {
             domain: ty,
-            codomain: fn_ty,
+            codomain: function_type,
         });
     }
     let Some(fn_decl) = u32::try_from(signature.declarations.len()).ok() else {
@@ -2507,7 +2505,7 @@ fn declare_carrier_function_by_fuel<'syntax>(
     });
     signature
         .declarations
-        .push(Declaration::definition(0, fn_ty, fn_term));
+        .push(Declaration::definition(0, function_type, fn_term));
     fuel_ctx.fueled.push(FueledMachine {
         machine_symbol,
         over_fuel,
@@ -2523,7 +2521,7 @@ pub(super) fn lower_fuel_law_goal<'syntax>(
     carrier: &Inductive<'syntax>,
     signature: &mut MathematicalSignature,
     state: &'syntax State,
-    expr_handle: ExpressionHandle,
+    expression_handle: ExpressionHandle,
     over_fuel: u32,
     count: usize,
 ) -> Option<TermHandle> {
@@ -2538,17 +2536,17 @@ pub(super) fn lower_fuel_law_goal<'syntax>(
         return None;
     }
     let mut bindings = Vec::with_capacity(count + 1);
-    let mut result_args = vec![Operand::Formal(0)];
-    for (param_index, parameter) in parameters.iter().enumerate() {
+    let mut result_arguments = vec![Operand::Formal(0)];
+    for (parameter_index, parameter) in parameters.iter().enumerate() {
         bindings.push((
             parameter.name.as_str(syntax).to_owned(),
-            Value::Term(Operand::Formal(1 + param_index)),
+            Value::Term(Operand::Formal(1 + parameter_index)),
         ));
-        result_args.push(Operand::Formal(1 + param_index));
+        result_arguments.push(Operand::Formal(1 + parameter_index));
     }
     bindings.push((
         "result".to_owned(),
-        Value::Term(Operand::Apply(over_fuel, result_args)),
+        Value::Term(Operand::Apply(over_fuel, result_arguments)),
     ));
     let mut reader = Reader {
         context,
@@ -2559,7 +2557,7 @@ pub(super) fn lower_fuel_law_goal<'syntax>(
         declared_functions: Vec::new(),
         inline_reduce: true,
     };
-    let eq = lower_clause_equation(&mut reader, expr_handle, &bindings)?;
+    let eq = lower_clause_equation(&mut reader, expression_handle, &bindings)?;
     drop(reader);
     Some(carrier.equation(signature, &eq, 1 + count))
 }
@@ -2652,14 +2650,14 @@ pub(super) fn emit_within_law(
         machine_name,
         source,
     } = spec;
-    let (zero_idx, succ_idx) = natural_zero_and_succ(carrier)?;
+    let (zero_index, succ_index) = natural_zero_and_succ(carrier)?;
     let count = types.len();
     let nat = signature.arena.insert(Term::Constant {
         declaration: carrier.data,
         levels: Vec::new(),
     });
     let zero_ctor = signature.arena.insert(Term::Constant {
-        declaration: carrier.shape.constructor_entry(carrier.data, zero_idx),
+        declaration: carrier.shape.constructor_entry(carrier.data, zero_index),
         levels: Vec::new(),
     });
     let monus = signature.arena.insert(Term::Constant {
@@ -2695,11 +2693,11 @@ pub(super) fn emit_within_law(
         descent: None,
     };
     let mut guarded = vec![LawCase::default(); carrier.shape.cases()];
-    guarded[zero_idx].citations.push(same);
-    guarded[succ_idx] = within.successor.clone();
+    guarded[zero_index].citations.push(same);
+    guarded[succ_index] = within.successor.clone();
     let mut cases = vec![LawCase::default(); carrier.shape.cases()];
-    cases[zero_idx] = within.zero.clone();
-    cases[succ_idx].split = Some(LawSplit {
+    cases[zero_index] = within.zero.clone();
+    cases[succ_index].split = Some(LawSplit {
         subject: SplitSubject::Value(guard),
         data: carrier.data,
         cases: guarded,
@@ -2708,9 +2706,9 @@ pub(super) fn emit_within_law(
     formals.extend_from_slice(types);
     let prop = statement(signature, &formals, &premises, goal);
     let entry = u32::try_from(signature.declarations.len()).ok()?;
-    let law_idx = u32::try_from(signature.laws.len()).ok()?;
+    let law_index = u32::try_from(signature.laws.len()).ok()?;
     signature.entries.push(SignatureEntry {
-        kind: SignatureEntryKind::Statement { law: law_idx },
+        kind: SignatureEntryKind::Statement { law: law_index },
         name: format!("{machine_name} within fuel").into_boxed_str(),
     });
     signature

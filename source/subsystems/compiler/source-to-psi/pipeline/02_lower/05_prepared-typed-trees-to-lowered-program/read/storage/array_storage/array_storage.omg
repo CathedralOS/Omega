@@ -6,54 +6,54 @@
 // - `extents.omg`: static and dynamic array extent lowering.
 // - `array_storage_test.omg`: Psi + native verification suite.
 
-use argument_types.omg as at;
-use extents.omg as ex;
+use argument_types.omg;
+use extents.omg;
 
 // argument_types.omg
 
 public machine extent_equal(
-    left: |at|::ArrayExtentDesc,
-    right: |at|::ArrayExtentDesc
+    left: |argument_types|::ArrayExtentDesc,
+    right: |argument_types|::ArrayExtentDesc
 ) -> bool8 {
-    |at|::extent_equal(left, right)
+    |argument_types|::extent_equal(left, right)
 }
 
 public machine forwarded_extent_matches(
     caller: u64,
     callee: u64,
-    actual: |at|::ArrayExtentDesc,
-    expected: |at|::ArrayExtentDesc,
-    req_vals: @[|at|::FormalValueSlot],
-    sup_vals: @[|at|::FormalValueSlot]
+    actual: |argument_types|::ArrayExtentDesc,
+    expected: |argument_types|::ArrayExtentDesc,
+    req_vals: @[|argument_types|::FormalValueSlot],
+    sup_vals: @[|argument_types|::FormalValueSlot]
 ) -> bool8 {
-    |at|::forwarded_extent_matches(caller, callee, actual, expected, req_vals, sup_vals)
+    |argument_types|::forwarded_extent_matches(caller, callee, actual, expected, req_vals, sup_vals)
 }
 
 public machine array_argument_storage_matches(
-    records: @[|at|::StorageRecordDesc],
-    fields: @[|at|::RecordFieldDesc],
+    records: @[|argument_types|::StorageRecordDesc],
+    fields: @[|argument_types|::RecordFieldDesc],
     actual: u64,
     expected: u64,
     caller: u64,
     callee: u64,
-    req_vals: @[|at|::FormalValueSlot],
-    sup_vals: @[|at|::FormalValueSlot]
+    req_vals: @[|argument_types|::FormalValueSlot],
+    sup_vals: @[|argument_types|::FormalValueSlot]
 ) -> bool8 {
-    |at|::array_argument_storage_matches(records, fields, actual, expected, caller, callee, req_vals, sup_vals)
+    |argument_types|::array_argument_storage_matches(records, fields, actual, expected, caller, callee, req_vals, sup_vals)
 }
 
 public machine apply_forwarded_array_lengths(
     rigid: bool8,
-    records: @[|at|::StorageRecordDesc],
-    fields: @[|at|::RecordFieldDesc],
+    records: @[|argument_types|::StorageRecordDesc],
+    fields: @[|argument_types|::RecordFieldDesc],
     caller: u64,
     callee: u64,
-    req_vals: @[|at|::FormalValueSlot],
-    sup_vals: @[|at|::FormalValueSlot],
-    required: @[|at|::ParamTypeSlot],
-    supplied: @mutable [|at|::ParamTypeSlot]
-) -> |at|::ForwardResult {
-    |at|::apply_forwarded_array_lengths(rigid, records, fields, caller, callee, req_vals, sup_vals, required, supplied)
+    req_vals: @[|argument_types|::FormalValueSlot],
+    sup_vals: @[|argument_types|::FormalValueSlot],
+    required: @[|argument_types|::ParamTypeSlot],
+    supplied: @mutable [|argument_types|::ParamTypeSlot]
+) -> |argument_types|::ForwardResult {
+    |argument_types|::apply_forwarded_array_lengths(rigid, records, fields, caller, callee, req_vals, sup_vals, required, supplied)
 }
 
 // extents.omg
@@ -64,7 +64,7 @@ public machine extent_carrier_valid(
     has_bits: bool8,
     bits: u64
 ) -> bool8 {
-    |ex|::extent_carrier_valid(is_address, is_unsigned, has_bits, bits)
+    |extents|::extent_carrier_valid(is_address, is_unsigned, has_bits, bits)
 }
 
 public machine validate_template_extent(
@@ -76,11 +76,11 @@ public machine validate_template_extent(
     has_bits: bool8,
     bits: u64
 ) -> u64 {
-    |ex|::validate_template_extent(is_const_expr, is_int, has_qual, is_address, is_unsigned, has_bits, bits)
+    |extents|::validate_template_extent(is_const_expr, is_int, has_qual, is_address, is_unsigned, has_bits, bits)
 }
 
 public machine collect_open_identities_with_budget(
-    nodes: @[|ex|::ExtentTypeNode],
+    nodes: @[|extents|::ExtentTypeNode],
     field_refs: @[u64],
     roots: @[u64],
     want_kind: u64,
@@ -89,12 +89,13 @@ public machine collect_open_identities_with_budget(
     out_ids: @mutable [u64],
     max_steps: u64
 ) -> u64
-    ensures result <= out_ids.length {
-    |ex|::collect_open_identities_with_budget(nodes, field_refs, roots, want_kind, work, apps, out_ids, max_steps)
+    ensures result <= out_ids.length
+{
+    |extents|::collect_open_identities_with_budget(nodes, field_refs, roots, want_kind, work, apps, out_ids, max_steps)
 }
 
 public machine collect_open_identities(
-    nodes: @[|ex|::ExtentTypeNode],
+    nodes: @[|extents|::ExtentTypeNode],
     field_refs: @[u64],
     roots: @[u64],
     want_kind: u64,
@@ -102,13 +103,14 @@ public machine collect_open_identities(
     apps: @mutable [u64],
     out_ids: @mutable [u64]
 ) -> u64
-    ensures result <= out_ids.length {
-    |ex|::collect_open_identities(nodes, field_refs, roots, want_kind, work, apps, out_ids)
+    ensures result <= out_ids.length
+{
+    |extents|::collect_open_identities(nodes, field_refs, roots, want_kind, work, apps, out_ids)
 }
 
 public machine resolve_array_extent(
-    input: |ex|::ExtentResolveInput,
-    open_extents: @[|ex|::OpenExtentEntry]
-) -> |ex|::ExtentResolveResult {
-    |ex|::resolve_array_extent(input, open_extents)
+    input: |extents|::ExtentResolveInput,
+    open_extents: @[|extents|::OpenExtentEntry]
+) -> |extents|::ExtentResolveResult {
+    |extents|::resolve_array_extent(input, open_extents)
 }

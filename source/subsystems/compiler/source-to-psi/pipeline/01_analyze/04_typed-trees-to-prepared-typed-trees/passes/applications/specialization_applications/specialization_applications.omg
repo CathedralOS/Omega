@@ -2,11 +2,11 @@
 // `application_dispatch`, `argument_and_overload_substitution`,
 // `declaration_copy`, `provider_method_dispatch`, and `width_and_value_substitution`.
 
-use application_dispatch.omg as ad;
-use argument_and_overload_substitution.omg as aos;
-use declaration_copy.omg as dc;
-use provider_method_dispatch.omg as pmd;
-use width_and_value_substitution.omg as wvs;
+use application_dispatch.omg;
+use argument_and_overload_substitution.omg;
+use declaration_copy.omg;
+use provider_method_dispatch.omg;
+use width_and_value_substitution.omg;
 
 // 1. application_dispatch.omg
 public machine spec_app_should_defer_open_application(
@@ -14,12 +14,12 @@ public machine spec_app_should_defer_open_application(
     has_value_operands: bool8,
     has_type_operands: bool8
 ) -> bool8 {
-    |ad|::should_defer_open_application(has_callbacks, has_value_operands, has_type_operands)
+    |application_dispatch|::should_defer_open_application(has_callbacks, has_value_operands, has_type_operands)
 }
 
 public machine spec_app_probe_application_key_index(
     buckets: @[u32],
-    entries: @[|ad|::StoredAppKey],
+    entries: @[|application_dispatch|::StoredAppKey],
     stored_args: @[u64],
     query_hash: u64,
     template_slot: u32,
@@ -28,27 +28,40 @@ public machine spec_app_probe_application_key_index(
     req_slot: u32,
     req_gen: u32,
     query_args: @[u64]
-) -> |ad|::AppProbeResult {
-    |ad|::probe_application_key_index(buckets, entries, stored_args, query_hash, template_slot, template_gen, has_req, req_slot, req_gen, query_args)
+) -> |application_dispatch|::AppProbeResult {
+    |application_dispatch|::probe_application_key_index(
+        buckets,
+        entries,
+        stored_args,
+        query_hash,
+        template_slot,
+        template_gen,
+        has_req,
+        req_slot,
+        req_gen,
+        query_args
+    )
 }
 
 // 2. argument_and_overload_substitution.omg
 public machine spec_app_collect_forwarded_machine_binders(
     argument_symbols: @[u32],
     machine_parameters: @[u32],
-    forwarded: @mutable [|aos|::ForwardedMachineBinder]
+    forwarded: @mutable [|argument_and_overload_substitution|::ForwardedMachineBinder]
 ) -> u64
-    requires argument_symbols.length <= 4294967295u64 {
-    |aos|::collect_forwarded_machine_binders(argument_symbols, machine_parameters, forwarded)
+    requires argument_symbols.length <= 4294967295u64
+{
+    |argument_and_overload_substitution|::collect_forwarded_machine_binders(argument_symbols, machine_parameters, forwarded)
 }
 
 public machine spec_app_plan_value_projection_fold_rounds(
-    nodes: @[|aos|::ProjectionNodeSpec],
+    nodes: @[|argument_and_overload_substitution|::ProjectionNodeSpec],
     worklist_scratch: @mutable [u32]
-) -> |aos|::ProjectionFoldSummary
-    requires nodes.length <= |aos|::MAX_PROJECTION_NODES
-    requires nodes.length <= worklist_scratch.length {
-    |aos|::plan_value_projection_fold_rounds(nodes, worklist_scratch)
+) -> |argument_and_overload_substitution|::ProjectionFoldSummary
+    requires nodes.length <= |argument_and_overload_substitution|::MAX_PROJECTION_NODES
+    requires nodes.length <= worklist_scratch.length
+{
+    |argument_and_overload_substitution|::plan_value_projection_fold_rounds(nodes, worklist_scratch)
 }
 
 // 3. declaration_copy.omg
@@ -56,39 +69,42 @@ public machine spec_app_is_bound_parameter(
     sorted_bound_params: @[u32],
     symbol: u32
 ) -> bool8
-    requires sorted_bound_params.length <= 1048576u64 {
-    |dc|::is_bound_parameter(sorted_bound_params, symbol)
+    requires sorted_bound_params.length <= 1048576u64
+{
+    |declaration_copy|::is_bound_parameter(sorted_bound_params, symbol)
 }
 
 public machine spec_app_validate_template_tree(
     root_binders_sorted: @[u32],
-    parts: @[|dc|::TemplatePartSpec],
-    all_binders: @[|dc|::TemplateBinderSpec],
-    all_embedded: @[|dc|::EmbeddedTypeExpr]
-) -> |dc|::TemplateValidationResult
+    parts: @[|declaration_copy|::TemplatePartSpec],
+    all_binders: @[|declaration_copy|::TemplateBinderSpec],
+    all_embedded: @[|declaration_copy|::EmbeddedTypeExpr]
+) -> |declaration_copy|::TemplateValidationResult
     requires root_binders_sorted.length <= 1048576u64
     requires all_binders.length <= 1048576u64
-    requires all_embedded.length <= 1048576u64 {
-    |dc|::validate_template_tree(root_binders_sorted, parts, all_binders, all_embedded)
+    requires all_embedded.length <= 1048576u64
+{
+    |declaration_copy|::validate_template_tree(root_binders_sorted, parts, all_binders, all_embedded)
 }
 
 public machine spec_app_plan_copied_symbol_rebinding(
     sorted_bound_params: @[u32],
     source_type_params: @[u32],
-    operands: @[|dc|::CopyOperandSpec],
+    operands: @[|declaration_copy|::CopyOperandSpec],
     source_coords: @[u32],
     remaining_out: @mutable [u32],
     seen_coords_out: @mutable [u32]
-) -> |dc|::RebindingPlanResult
-    requires sorted_bound_params.length <= 1048576u64 {
-    |dc|::plan_copied_symbol_rebinding(sorted_bound_params, source_type_params, operands, source_coords, remaining_out, seen_coords_out)
+) -> |declaration_copy|::RebindingPlanResult
+    requires sorted_bound_params.length <= 1048576u64
+{
+    |declaration_copy|::plan_copied_symbol_rebinding(sorted_bound_params, source_type_params, operands, source_coords, remaining_out, seen_coords_out)
 }
 
 public machine spec_app_classify_type_ref_embedded_expr_scan(
-    nodes: @[|dc|::TypeRefNodeSpec],
+    nodes: @[|declaration_copy|::TypeRefNodeSpec],
     refs: @[u32]
-) -> |dc|::TypeExprPrefilterSummary {
-    |dc|::classify_type_ref_embedded_expr_scan(nodes, refs)
+) -> |declaration_copy|::TypeExprPrefilterSummary {
+    |declaration_copy|::classify_type_ref_embedded_expr_scan(nodes, refs)
 }
 
 public machine spec_app_plan_batched_state_parameters_copy(
@@ -97,18 +113,25 @@ public machine spec_app_plan_batched_state_parameters_copy(
     source_param_count: u64,
     has_specialization_application: bool8,
     retain_originals: bool8
-) -> |dc|::BatchedStateCopyPlan
-    requires promoted_runtime_count <= 18446744073709551615u64 - source_param_count {
-    |dc|::plan_batched_state_parameters_copy(is_root, promoted_runtime_count, source_param_count, has_specialization_application, retain_originals)
+) -> |declaration_copy|::BatchedStateCopyPlan
+    requires promoted_runtime_count <= 18446744073709551615u64 - source_param_count
+{
+    |declaration_copy|::plan_batched_state_parameters_copy(
+        is_root,
+        promoted_runtime_count,
+        source_param_count,
+        has_specialization_application,
+        retain_originals
+    )
 }
 
 // 4. provider_method_dispatch.omg
 public machine spec_app_is_member_requirement_prepared(
-    sorted_prepared: @[|pmd|::PreparedMemberPair],
+    sorted_prepared: @[|provider_method_dispatch|::PreparedMemberPair],
     member_symbol: u32,
     closed_requirement_symbol: u32
 ) -> bool8 {
-    |pmd|::is_member_requirement_prepared(sorted_prepared, member_symbol, closed_requirement_symbol)
+    |provider_method_dispatch|::is_member_requirement_prepared(sorted_prepared, member_symbol, closed_requirement_symbol)
 }
 
 // 5. width_and_value_substitution.omg
@@ -116,5 +139,5 @@ public machine spec_app_classify_requirement_binder_eligibility(
     binder_kinds: @[u32],
     supplied_argument_count: u32
 ) -> u32 {
-    |wvs|::classify_requirement_binder_eligibility(binder_kinds, supplied_argument_count)
+    |width_and_value_substitution|::classify_requirement_binder_eligibility(binder_kinds, supplied_argument_count)
 }

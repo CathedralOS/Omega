@@ -148,10 +148,10 @@ impl Difference {
             return Err("binding count");
         }
         let model = program.physical().model();
-        let abi = target
+        let calling_convention_views = target
             .registers
             .map(|(name, _)| model.view_named(name).unwrap());
-        let class = abi[2].class;
+        let class = calling_convention_views[2].class;
         let values = [self.parameters[0], self.parameters[1], self.result.id];
         // Each Psi value has one current carrier in this straight-line fixture.
         // ABI copies can change its virtual register even if allocation coalesces
@@ -167,10 +167,10 @@ impl Difference {
             let mut matches = selected
                 .virtual_registers
                 .iter()
-                .filter(|r| r.origin == origin);
+                .filter(|row| row.origin == origin);
             let register = matches.next().ok_or("missing virtual input")?;
             if matches.next().is_some()
-                || register.entry_fixed_view != Some(abi[index].id)
+                || register.entry_fixed_view != Some(calling_convention_views[index].id)
                 || register.class != class
                 || register.scalar_type != self.result.scalar_type
             {
@@ -179,82 +179,92 @@ impl Difference {
             live[index] = Some(register.id);
         }
 
-        for (op, placed) in block.instructions.iter().zip(body) {
-            let (dest, inputs, family) = if matches!(op.kind, Kind::CopyI64) {
-                let [value] = op.provenance.values[..] else {
-                    return Err("copy provenance");
-                };
-                let index = values
-                    .iter()
-                    .position(|&id| id == value)
-                    .ok_or("copy provenance")?;
-                if !op.provenance.operations.is_empty()
-                    || !op.provenance.obligations.is_empty()
-                    || !op.provenance.edges.is_empty()
-                    || (index == 2) != live[2].is_some()
+        for (instruction, placed) in block.instructions.iter().zip(body) {
+            let (destination_value_index, input_count, family) =
+                if matches!(instruction.kind, Kind::CopyI64) {
+                    let [value] = instruction.provenance.values[..] else {
+                        return Err("copy provenance");
+                    };
+                    let index = values
+                        .iter()
+                        .position(|&value_id| value_id == value)
+                        .ok_or("copy provenance")?;
+                    if !instruction.provenance.operations.is_empty()
+                        || !instruction.provenance.obligations.is_empty()
+                        || !instruction.provenance.edges.is_empty()
+                        || (index == 2) != live[2].is_some()
+                    {
+                        return Err("copy provenance");
+                    }
+                    (index, 1, MachineAlternativeFamily::CopyI64)
+                } else if let Kind::ExactSubtractI64 {
+                    obligation,
+                    accepted_fact: fact,
+                } = instruction.kind
+                    && live[2].is_none()
+                    && obligation == self.obligation
+                    && fact == accepted_fact
+                    && instruction.provenance.operations == [self.operation]
+                    && instruction.provenance.values == provenance
+                    && instruction.provenance.obligations == [self.obligation]
                 {
-                    return Err("copy provenance");
-                }
-                (index, 1, MachineAlternativeFamily::CopyI64)
-            } else if let Kind::ExactSubtractI64 {
-                obligation,
-                accepted_fact: fact,
-            } = op.kind
-                && live[2].is_none()
-                && obligation == self.obligation
-                && fact == accepted_fact
-                && op.provenance.operations == [self.operation]
-                && op.provenance.values == provenance
-                && op.provenance.obligations == [self.obligation]
-            {
-                (2, 2, MachineAlternativeFamily::ExactSubtractI64)
-            } else {
-                return Err("operation or evidence");
-            };
-            if op.operands.len() != inputs + 1
-                || placed.operands.len() != inputs + 1
+                    (2, 2, MachineAlternativeFamily::ExactSubtractI64)
+                } else {
+                    return Err("operation or evidence");
+                };
+            if instruction.operands.len() != input_count + 1
+                || placed.operands.len() != input_count + 1
                 || placed.address.is_some()
-                || placed.instruction != op.id
+                || placed.instruction != instruction.id
                 || placed.alternative.key.family != family
             {
                 return Err("operation or evidence");
             }
 
-            let mut uses = Vec::new();
-            for (i, (operand, footprint)) in op.operands.iter().zip(&placed.operands).enumerate() {
-                let writes = i == inputs;
-                let value_index = if writes || inputs == 1 { dest } else { i };
+            let mut input_register_units = Vec::new();
+            for (operand_index, (operand, footprint)) in instruction
+                .operands
+                .iter()
+                .zip(&placed.operands)
+                .enumerate()
+            {
+                let writes = operand_index == input_count;
+                let value_index = if writes || input_count == 1 {
+                    destination_value_index
+                } else {
+                    operand_index
+                };
                 let register = selected
                     .virtual_register(operand.virtual_register)
                     .ok_or("missing register")?;
                 let view = model.view(footprint.view).ok_or("view")?;
                 if !writes {
-                    let id = live[value_index].ok_or("ordered input")?;
-                    if register.id != id {
+                    let expected_register = live[value_index].ok_or("ordered input")?;
+                    if register.id != expected_register {
                         return Err("ordered input");
                     }
-                    if view.id != abi[value_index].id {
+                    if view.id != calling_convention_views[value_index].id {
                         return Err("placed input");
                     }
-                    uses.extend_from_slice(&view.units);
+                    input_register_units.extend_from_slice(&view.units);
                 } else {
                     if register.origin
                         != (VirtualRegisterOrigin::InstructionResult {
-                            instruction: op.id,
-                            source_value: values[dest],
+                            instruction: instruction.id,
+                            source_value: values[destination_value_index],
                         })
                         || register.entry_fixed_view.is_some()
                     {
                         return Err("virtual result");
                     }
-                    if view.id != abi[dest].id {
+                    if view.id != calling_convention_views[destination_value_index].id {
                         return Err("placed result");
                     }
-                    live[dest] = Some(register.id);
+                    live[destination_value_index] = Some(register.id);
                 }
                 if register.scalar_type != self.result.scalar_type
                     || register.class != class
-                    || operand.operand as usize != i
+                    || operand.operand as usize != operand_index
                     || operand.class != class
                     || operand.access.reads() == writes
                     || operand.access.writes() != writes
@@ -281,10 +291,10 @@ impl Difference {
                     });
                 }
             }
-            uses.sort_unstable();
+            input_register_units.sort_unstable();
             let mut effects = selected_instructions::MachineEncodedEffects::fallthrough_v1(
-                (0..inputs as u16).collect(),
-                vec![inputs as u16],
+                (0..input_count as u16).collect(),
+                vec![input_count as u16],
             );
             if family == MachineAlternativeFamily::ExactSubtractI64
                 && target.profile.native_target().architecture == target::Architecture::X86_64
@@ -292,16 +302,16 @@ impl Difference {
                 effects.implicit_unit_clobbers =
                     model.view_named("condition_flags").unwrap().units.to_vec();
             }
-            if op.clobbers != effects.implicit_unit_clobbers
-                || !op.implicit_uses.is_empty()
-                || !op.implicit_defs.is_empty()
+            if instruction.clobbers != effects.implicit_unit_clobbers
+                || !instruction.implicit_uses.is_empty()
+                || !instruction.implicit_defs.is_empty()
                 || !placed.implicit_unit_uses.is_empty()
                 || !placed.implicit_unit_defs.is_empty()
                 || placed.implicit_unit_clobbers != effects.implicit_unit_clobbers
                 || placed.alternative.encoded != effects
-                || placed.unit_uses != uses
-                || placed.unit_defs != placed.operands[inputs].write_units
-                || *placed.unit_clobbers != *op.clobbers
+                || placed.unit_uses != input_register_units
+                || placed.unit_defs != placed.operands[input_count].write_units
+                || *placed.unit_clobbers != *instruction.clobbers
             {
                 return Err("physical effects");
             }
@@ -312,7 +322,7 @@ impl Difference {
         let [read] = &exit.operands[..] else {
             return Err("placed return");
         };
-        let result = abi[2];
+        let result = calling_convention_views[2];
         if exit.instruction != returned.id
             || exit.alternative.key.family != MachineAlternativeFamily::ReturnScalar
             || exit.address.is_some()
@@ -372,7 +382,7 @@ impl Difference {
         let subtract = selected.blocks[0]
             .instructions
             .iter()
-            .position(|op| matches!(op.kind, Kind::ExactSubtractI64 { .. }))
+            .position(|operation| matches!(operation.kind, Kind::ExactSubtractI64 { .. }))
             .unwrap();
         let profile = target.profile;
         self.verify(target, program, selected, binding, accepted_fact)
@@ -396,7 +406,7 @@ impl Difference {
         let copy = changed.blocks[0]
             .instructions
             .iter_mut()
-            .find(|op| op.kind == Kind::CopyI64)
+            .find(|operation| operation.kind == Kind::CopyI64)
             .unwrap();
         copy.provenance.values.clear();
         assert_eq!(

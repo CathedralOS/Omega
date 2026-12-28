@@ -109,11 +109,11 @@ fn resolve_exact_gprs<const N: usize>(
     if operands.len() != N {
         return Err(Error::OperandCountMismatch);
     }
-    let mut out = [0u8; N];
+    let mut output_bytes = [0u8; N];
     for (slot_index, &id) in operands.iter().enumerate() {
-        out[slot_index] = resolve_gpr64(physical, id)?;
+        output_bytes[slot_index] = resolve_gpr64(physical, id)?;
     }
-    Ok(out)
+    Ok(output_bytes)
 }
 
 fn resolve_fp_bank(
@@ -205,17 +205,17 @@ fn clobber_units(clobbers: ScratchRegisters) -> Vec<register_model::RegisterUnit
 fn make_encoded_bytes(
     bytes: Vec<u8>,
     operands: &[RegisterViewId],
-    read_idx: Vec<u16>,
-    write_idx: Vec<u16>,
+    read_index: Vec<u16>,
+    write_index: Vec<u16>,
     clobbers: ScratchRegisters,
     memory: MemEff,
     trap: Trap,
 ) -> Encoded {
-    let register_reads = read_idx
+    let register_reads = read_index
         .iter()
         .map(|&operand_index| operands[usize::from(operand_index)])
         .collect();
-    let register_writes = write_idx
+    let register_writes = write_index
         .iter()
         .map(|&operand_index| operands[usize::from(operand_index)])
         .collect();
@@ -226,8 +226,8 @@ fn make_encoded_bytes(
             register_writes,
             writes_nzcv: false,
             encoded: MachineEncodedEffects {
-                external_operand_reads: read_idx,
-                external_operand_writes: write_idx,
+                external_operand_reads: read_index,
+                external_operand_writes: write_index,
                 implicit_state: selected_instructions::ImplicitMachineState::None,
                 implicit_unit_uses: Vec::new(),
                 implicit_unit_defs: Vec::new(),
@@ -244,8 +244,8 @@ fn make_encoded_bytes(
 fn make_encoded(
     words: &[u32],
     operands: &[RegisterViewId],
-    read_idx: Vec<u16>,
-    write_idx: Vec<u16>,
+    read_index: Vec<u16>,
+    write_index: Vec<u16>,
     clobbers: ScratchRegisters,
     memory: MemEff,
     trap: Trap,
@@ -253,8 +253,8 @@ fn make_encoded(
     make_encoded_bytes(
         enc::to_bytes(words),
         operands,
-        read_idx,
-        write_idx,
+        read_index,
+        write_index,
         clobbers,
         memory,
         trap,
@@ -294,16 +294,28 @@ fn append_fast_shuffle<const N: usize>(
     words: &mut enc::WordBuf<N>,
     pattern: Fast,
     vd: u8,
-    lhs: u8,
-    rhs: u8,
+    left_operand: u8,
+    right_operand: u8,
 ) {
     match pattern {
-        Fast::InterleaveLowWords => words.push(neon_rrr(0x4e40_3800, vd, lhs, rhs)),
-        Fast::InterleaveHighWords => words.push(neon_rrr(0x4e40_7800, vd, lhs, rhs)),
-        Fast::InterleaveLowDoublewords => words.push(neon_rrr(0x4e80_3800, vd, lhs, rhs)),
-        Fast::InterleaveHighDoublewords => words.push(neon_rrr(0x4e80_7800, vd, lhs, rhs)),
-        Fast::InterleaveLowQuadwords => words.push(neon_rrr(0x4ec0_3800, vd, lhs, rhs)),
-        Fast::InterleaveHighQuadwords => words.push(neon_rrr(0x4ec0_7800, vd, lhs, rhs)),
+        Fast::InterleaveLowWords => {
+            words.push(neon_rrr(0x4e40_3800, vd, left_operand, right_operand))
+        }
+        Fast::InterleaveHighWords => {
+            words.push(neon_rrr(0x4e40_7800, vd, left_operand, right_operand))
+        }
+        Fast::InterleaveLowDoublewords => {
+            words.push(neon_rrr(0x4e80_3800, vd, left_operand, right_operand))
+        }
+        Fast::InterleaveHighDoublewords => {
+            words.push(neon_rrr(0x4e80_7800, vd, left_operand, right_operand))
+        }
+        Fast::InterleaveLowQuadwords => {
+            words.push(neon_rrr(0x4ec0_3800, vd, left_operand, right_operand))
+        }
+        Fast::InterleaveHighQuadwords => {
+            words.push(neon_rrr(0x4ec0_7800, vd, left_operand, right_operand))
+        }
         Fast::LowPairDuplicateLow
         | Fast::LowPairDuplicateHigh
         | Fast::HighPairDuplicateLow
@@ -320,7 +332,7 @@ fn append_fast_shuffle<const N: usize>(
                 | Fast::InterleaveLowQuadwords
                 | Fast::InterleaveHighQuadwords => return,
             };
-            words.push(neon_rrr(zip_op, vd, lhs, rhs));
+            words.push(neon_rrr(zip_op, vd, left_operand, right_operand));
             words.push(neon_rr(dup_op, vd, vd));
         }
     }
@@ -363,12 +375,12 @@ fn encode_binary_mem_seq(
     scratch_count: u8,
 ) -> Result<Encoded, Error> {
     check_alt(physical, alternative, family)?;
-    let regs = resolve_exact_gprs::<3>(physical, operands)?;
+    let registers = resolve_exact_gprs::<3>(physical, operands)?;
     let mut words = enc::WordBuf::<8>::new();
-    words.push(load_base | (u32::from(regs[0]) << 5));
-    words.push((load_base | 1) | (u32::from(regs[1]) << 5));
+    words.push(load_base | (u32::from(registers[0]) << 5));
+    words.push((load_base | 1) | (u32::from(registers[1]) << 5));
     words.extend_slice(body);
-    words.push(store_base | (u32::from(regs[2]) << 5));
+    words.push(store_base | (u32::from(registers[2]) << 5));
     Ok(make_encoded_bytes(
         words.into_bytes(),
         operands,
@@ -391,11 +403,11 @@ fn encode_unary_mem_seq(
     store_base: u32,
 ) -> Result<Encoded, Error> {
     check_alt(physical, alternative, family)?;
-    let regs = resolve_exact_gprs::<2>(physical, operands)?;
+    let registers = resolve_exact_gprs::<2>(physical, operands)?;
     let mut words = enc::WordBuf::<4>::new();
-    words.push(load_base | (u32::from(regs[0]) << 5));
+    words.push(load_base | (u32::from(registers[0]) << 5));
     words.extend_slice(body);
-    words.push(store_base | (u32::from(regs[1]) << 5));
+    words.push(store_base | (u32::from(registers[1]) << 5));
     Ok(make_encoded_bytes(
         words.into_bytes(),
         operands,
@@ -416,13 +428,13 @@ fn encode_ternary_mem(
     opcode: u32,
 ) -> Result<Encoded, Error> {
     check_alt(physical, alternative, family)?;
-    let regs = resolve_exact_gprs::<4>(physical, operands)?;
+    let registers = resolve_exact_gprs::<4>(physical, operands)?;
     let words = [
-        LDR_Q0 | (u32::from(regs[load_order[0]]) << 5),
-        (LDR_Q0 | 1) | (u32::from(regs[load_order[1]]) << 5),
-        (LDR_Q0 | 2) | (u32::from(regs[load_order[2]]) << 5),
+        LDR_Q0 | (u32::from(registers[load_order[0]]) << 5),
+        (LDR_Q0 | 1) | (u32::from(registers[load_order[1]]) << 5),
+        (LDR_Q0 | 2) | (u32::from(registers[load_order[2]]) << 5),
         opcode,
-        STR_Q0 | (u32::from(regs[3]) << 5),
+        STR_Q0 | (u32::from(registers[3]) << 5),
     ];
     Ok(make_encoded(
         &words,
@@ -876,10 +888,10 @@ fn try_special_mem_op(
                 _ => return None,
             };
             check_alt(physical, alternative, fam).and_then(|()| {
-                let regs = resolve_exact_gprs::<2>(physical, operands)?;
+                let registers = resolve_exact_gprs::<2>(physical, operands)?;
                 let words = [
-                    load_op | (u32::from(regs[0]) << 5),
-                    store_op | (u32::from(regs[1]) << 5),
+                    load_op | (u32::from(registers[0]) << 5),
+                    store_op | (u32::from(registers[1]) << 5),
                 ];
                 Ok(make_encoded(
                     &words,
@@ -935,11 +947,11 @@ fn try_special_mem_op(
             {
                 return Err(Error::EncodedFormMismatch);
             }
-            let regs = resolve_exact_gprs::<4>(physical, operands)?;
+            let registers = resolve_exact_gprs::<4>(physical, operands)?;
             let mut words = enc::WordBuf::<10>::new();
-            words.push(LDR_Q0 | (u32::from(regs[0]) << 5));
-            words.push((LDR_Q0 | 1) | (u32::from(regs[1]) << 5));
-            words.push((LDR_Q0 | 2) | (u32::from(regs[2]) << 5));
+            words.push(LDR_Q0 | (u32::from(registers[0]) << 5));
+            words.push((LDR_Q0 | 1) | (u32::from(registers[1]) << 5));
+            words.push((LDR_Q0 | 2) | (u32::from(registers[2]) << 5));
             let scratch_count = if alternative.variant == 0 {
                 let dot_op = if signed {
                     0x4e80_9400_u32
@@ -965,7 +977,7 @@ fn try_special_mem_op(
                 ]);
                 5
             };
-            words.push((STR_Q0 | 2) | (u32::from(regs[3]) << 5));
+            words.push((STR_Q0 | 2) | (u32::from(registers[3]) << 5));
             Ok(make_encoded_bytes(
                 words.into_bytes(),
                 operands,
@@ -989,12 +1001,12 @@ fn try_special_mem_op(
         Kind::PackedShuffleI16x8 { lanes } => (|| {
             let pattern = Fast::from_lanes(lanes).ok_or(Error::EncodedFormMismatch)?;
             check_alt(physical, alternative, Fam::PackedShuffleI16x8)?;
-            let regs = resolve_exact_gprs::<3>(physical, operands)?;
+            let registers = resolve_exact_gprs::<3>(physical, operands)?;
             let mut words = enc::WordBuf::<8>::new();
-            words.push(LDR_Q0 | (u32::from(regs[0]) << 5));
-            words.push((LDR_Q0 | 1) | (u32::from(regs[1]) << 5));
+            words.push(LDR_Q0 | (u32::from(registers[0]) << 5));
+            words.push((LDR_Q0 | 1) | (u32::from(registers[1]) << 5));
             append_fast_shuffle(&mut words, pattern, 0, 0, 1);
-            words.push(STR_Q0 | (u32::from(regs[2]) << 5));
+            words.push(STR_Q0 | (u32::from(registers[2]) << 5));
             Ok(make_encoded_bytes(
                 words.into_bytes(),
                 operands,
@@ -1010,21 +1022,24 @@ fn try_special_mem_op(
                 return Err(Error::EncodedFormMismatch);
             }
             check_alt(physical, alternative, Fam::PackedShuffleGeneralI16x8)?;
-            let regs = resolve_exact_gprs::<4>(physical, operands)?;
-            if regs[..3].contains(&regs[3]) {
+            let registers = resolve_exact_gprs::<4>(physical, operands)?;
+            if registers[..3].contains(&registers[3]) {
                 return Err(Error::EncodedFormMismatch);
             }
             let mut words = enc::WordBuf::<12>::new();
-            words.push(LDR_Q0 | (u32::from(regs[0]) << 5));
-            words.push((LDR_Q0 | 1) | (u32::from(regs[1]) << 5));
+            words.push(LDR_Q0 | (u32::from(registers[0]) << 5));
+            words.push((LDR_Q0 | 1) | (u32::from(registers[1]) << 5));
             for (dst_lane, &src_lane) in lanes.iter().enumerate() {
-                let src_vec = u32::from(src_lane >= 8);
-                let src_idx = u32::from(src_lane & 7);
+                let source_vec = u32::from(src_lane >= 8);
+                let source_index = u32::from(src_lane & 7);
                 words.push(
-                    0x6e02_0402 | ((dst_lane as u32) << 18) | (src_idx << 12) | (src_vec << 5),
+                    0x6e02_0402
+                        | ((dst_lane as u32) << 18)
+                        | (source_index << 12)
+                        | (source_vec << 5),
                 );
             }
-            words.push((STR_Q0 | 2) | (u32::from(regs[2]) << 5));
+            words.push((STR_Q0 | 2) | (u32::from(registers[2]) << 5));
             Ok(make_encoded_bytes(
                 words.into_bytes(),
                 operands,
@@ -1047,17 +1062,17 @@ fn try_special_mem_op(
                     Fam::PackedShiftRightBytesU8x16
                 };
                 check_alt(physical, alternative, family)?;
-                let regs = resolve_exact_gprs::<2>(physical, operands)?;
+                let registers = resolve_exact_gprs::<2>(physical, operands)?;
                 let (vn, vm, imm4) = if is_left && count > 0 {
                     (1u32, 0u32, u32::from(16 - count))
                 } else {
                     (0u32, 1u32, u32::from(count))
                 };
                 let words = [
-                    LDR_Q0 | (u32::from(regs[0]) << 5),
+                    LDR_Q0 | (u32::from(registers[0]) << 5),
                     0x6f00_e401, // movi v1.2d, #0
                     0x6e00_0000 | (vm << 16) | (imm4 << 11) | (vn << 5),
-                    STR_Q0 | (u32::from(regs[1]) << 5),
+                    STR_Q0 | (u32::from(registers[1]) << 5),
                 ];
                 Ok(make_encoded(
                     &words,
@@ -1072,11 +1087,11 @@ fn try_special_mem_op(
         }
         Kind::PackedShuffleU32x4 { control } => (|| {
             check_alt(physical, alternative, Fam::PackedShuffleU32x4)?;
-            let regs = resolve_exact_gprs::<2>(physical, operands)?;
+            let registers = resolve_exact_gprs::<2>(physical, operands)?;
             let mut words = enc::WordBuf::<8>::new();
-            words.push(LDR_Q0 | (u32::from(regs[0]) << 5));
+            words.push(LDR_Q0 | (u32::from(registers[0]) << 5));
             append_shuffle_u32x4(&mut words, 1, 0, control);
-            words.push((STR_Q0 | 1) | (u32::from(regs[1]) << 5));
+            words.push((STR_Q0 | 1) | (u32::from(registers[1]) << 5));
             Ok(make_encoded_bytes(
                 words.into_bytes(),
                 operands,

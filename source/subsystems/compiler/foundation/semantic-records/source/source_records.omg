@@ -1,7 +1,7 @@
 // Compiler-evaluation custody, declaration descriptions, function-field binding digests, and source-review vocabulary.
 // Mirrors `source-rust/subsystems/compiler/foundation/semantic-records/src/source/{compiler_evaluation.rs, declaration_descriptions.rs, source_review.rs}` 1:1.
 
-use {wire}/hashes/digest_encoder.omg as dde;
+use {wire}/hashes/digest_encoder.omg;
 
 // DeclarationCustody variants matching `source/compiler_evaluation.rs`.
 public const CUSTODY_PACKAGE: u8 = 0u8;
@@ -39,27 +39,28 @@ public machine declaration_authority_request(
     requester: @DeclarationCustody,
     owner: @DeclarationCustody
 ) -> DeclarationAuthorityDecision {
-    let third_value: [u8; 32] = zero_digest();
+    let zero_digest_result: [u8; 32] = zero_digest();
     let outcome: DeclarationAuthorityDecision = match requester.kind == CUSTODY_MISSING || owner.kind == CUSTODY_MISSING {
         true -> DeclarationAuthorityDecision {
                 status: AUTH_DECISION_ERR_MISSING_PROVENANCE,
-                requester: third_value,
-                owner: third_value
+                requester: zero_digest_result,
+                owner: zero_digest_result
             },
         false ->
             match requester.kind == CUSTODY_UNOWNED_USER || owner.kind == CUSTODY_UNOWNED_USER {
                 true -> DeclarationAuthorityDecision {
                         status: AUTH_DECISION_ERR_UNOWNED_USER,
-                        requester: third_value,
-                        owner: third_value
+                        requester: zero_digest_result,
+                        owner: zero_digest_result
                     },
                 false ->
                     match (requester.kind == CUSTODY_TOOLCHAIN_CONTRACT && owner.kind == CUSTODY_PACKAGE) || (requester.kind == CUSTODY_PACKAGE
                             && owner.kind == CUSTODY_TOOLCHAIN_CONTRACT) {
-                        true -> DeclarationAuthorityDecision {
+                        true ->
+                            DeclarationAuthorityDecision {
                                 status: AUTH_DECISION_ERR_CLOSED_CONTRACT_CROSSING,
-                                requester: third_value,
-                                owner: third_value
+                                requester: zero_digest_result,
+                                owner: zero_digest_result
                             },
                         false ->
                             match requester.kind == CUSTODY_PACKAGE && owner.kind == CUSTODY_PACKAGE {
@@ -69,10 +70,11 @@ public machine declaration_authority_request(
                                         requester: requester.package_key,
                                         owner: owner.package_key
                                     },
-                                false -> DeclarationAuthorityDecision {
+                                false ->
+                                    DeclarationAuthorityDecision {
                                         status: AUTH_DECISION_OK_NONE,
-                                        requester: third_value,
-                                        owner: third_value
+                                        requester: zero_digest_result,
+                                        owner: zero_digest_result
                                     }
                             }
                     }
@@ -127,9 +129,9 @@ public data FunctionFieldBinding [copy] {
 
 machine span_in_bounds(
     span: ByteSpan,
-    pool_len: u64
+    pool_length: u64
 ) -> bool8 {
-    span.start <= pool_len && span.len <= pool_len - span.start
+    span.start <= pool_length && span.len <= pool_length - span.start
 }
 
 machine binding_domain(
@@ -153,20 +155,20 @@ machine bool_to_byte(
 
 machine table_spans_valid(
     target: @ParameterDescription,
-    pool_len: u64
+    pool_length: u64
 ) -> bool8 {
-    let outcome: bool8 = match span_in_bounds(target.requirement_identity, pool_len) {
+    let outcome: bool8 = match span_in_bounds(target.requirement_identity, pool_length) {
         false -> false,
         true ->
-            match span_in_bounds(target.requirement_application, pool_len) {
+            match span_in_bounds(target.requirement_application, pool_length) {
                 false -> false,
                 true ->
-                    match span_in_bounds(target.parameter_identity, pool_len) {
+                    match span_in_bounds(target.parameter_identity, pool_length) {
                         false -> false,
                         true ->
-                            match span_in_bounds(target.qualified_type, pool_len) {
+                            match span_in_bounds(target.qualified_type, pool_length) {
                                 false -> false,
-                                true -> span_in_bounds(target.source_revision, pool_len)
+                                true -> span_in_bounds(target.source_revision, pool_length)
                             }
                     }
             }
@@ -176,26 +178,26 @@ machine table_spans_valid(
 
 machine field_spans_valid(
     field: @FieldInfoDescription,
-    pool_len: u64
+    pool_length: u64
 ) -> bool8 {
-    let outcome: bool8 = match span_in_bounds(field.member_identity, pool_len) {
+    let outcome: bool8 = match span_in_bounds(field.member_identity, pool_length) {
         false -> false,
         true ->
-            match span_in_bounds(field.case_identity, pool_len) {
+            match span_in_bounds(field.case_identity, pool_length) {
                 false -> false,
                 true ->
-                    match span_in_bounds(field.owner_identity, pool_len) {
+                    match span_in_bounds(field.owner_identity, pool_length) {
                         false -> false,
                         true ->
-                            match span_in_bounds(field.owner_application, pool_len) {
+                            match span_in_bounds(field.owner_application, pool_length) {
                                 false -> false,
                                 true ->
-                                    match span_in_bounds(field.name, pool_len) {
+                                    match span_in_bounds(field.name, pool_length) {
                                         false -> false,
                                         true ->
-                                            match span_in_bounds(field.qualified_type, pool_len) {
+                                            match span_in_bounds(field.qualified_type, pool_length) {
                                                 false -> false,
-                                                true -> span_in_bounds(field.source_revision, pool_len)
+                                                true -> span_in_bounds(field.source_revision, pool_length)
                                             }
                                     }
                             }
@@ -206,14 +208,14 @@ machine field_spans_valid(
 }
 
 machine feed_checked_span(
-    enc: @mutable |dde|::DomainDigestEncoder,
+    domain_digest_encoder: @mutable |digest_encoder|::DomainDigestEncoder,
     pool: @[u8],
     span: ByteSpan
 ) {
     match span.start <= pool.length {
         true ->
             match span.len <= pool.length - span.start {
-                true -> |dde|::dde_bytes(enc, @pool[span.start..span.start + span.len]),
+                true -> |digest_encoder|::dde_bytes(domain_digest_encoder, @pool[span.start..span.start + span.len]),
                 false -> {}
             },
         false -> {}
@@ -223,37 +225,40 @@ machine feed_checked_span(
 // Computes `FunctionFieldBinding::identity_digest` bit-for-bit using SHA-256 `DomainDigestEncoder`.
 // Returns `ok: false` if any `ByteSpan` exceeds `pool.length`.
 public machine function_field_binding_identity_digest(
-    enc: @mutable |dde|::DomainDigestEncoder,
+    domain_digest_encoder: @mutable |digest_encoder|::DomainDigestEncoder,
     binding: @FunctionFieldBinding,
     pool: @[u8]
 ) -> BindingDigestResult {
-    let third_value: [u8; 32] = zero_digest();
+    let zero_digest_result: [u8; 32] = zero_digest();
     let outcome: BindingDigestResult = match table_spans_valid(@binding.table, pool.length) {
-        false -> BindingDigestResult { ok: false, digest: third_value },
+        false -> BindingDigestResult { ok: false, digest: zero_digest_result },
         true ->
             match field_spans_valid(@binding.field, pool.length) {
-                false -> BindingDigestResult { ok: false, digest: third_value },
+                false -> BindingDigestResult { ok: false, digest: zero_digest_result },
                 true -> {
                     let dom: [u8; 32] = binding_domain();
-                    |dde|::dde_init(enc, @dom[..]);
-                    feed_checked_span(enc, pool, binding.table.requirement_identity);
-                    feed_checked_span(enc, pool, binding.table.requirement_application);
-                    feed_checked_span(enc, pool, binding.table.parameter_identity);
-                    feed_checked_span(enc, pool, binding.table.qualified_type);
-                    |dde|::dde_u64(enc, binding.table.declaration_position);
-                    feed_checked_span(enc, pool, binding.table.source_revision);
-                    feed_checked_span(enc, pool, binding.field.member_identity);
-                    feed_checked_span(enc, pool, binding.field.case_identity);
-                    feed_checked_span(enc, pool, binding.field.owner_identity);
-                    feed_checked_span(enc, pool, binding.field.owner_application);
-                    feed_checked_span(enc, pool, binding.field.name);
-                    feed_checked_span(enc, pool, binding.field.qualified_type);
-                    |dde|::dde_u64(enc, binding.field.declaration_position);
-                    |dde|::dde_byte(enc, bool_to_byte(binding.field.has_stable_number));
-                    |dde|::dde_byte(enc, bool_to_byte(binding.field.is_erased));
-                    |dde|::dde_u64(enc, binding.field.stable_number);
-                    feed_checked_span(enc, pool, binding.field.source_revision);
-                    BindingDigestResult { ok: true, digest: |dde|::dde_finish(enc) }
+                    |digest_encoder|::dde_init(domain_digest_encoder, @dom[..]);
+                    feed_checked_span(domain_digest_encoder, pool, binding.table.requirement_identity);
+                    feed_checked_span(domain_digest_encoder, pool, binding.table.requirement_application);
+                    feed_checked_span(domain_digest_encoder, pool, binding.table.parameter_identity);
+                    feed_checked_span(domain_digest_encoder, pool, binding.table.qualified_type);
+                    |digest_encoder|::dde_u64(domain_digest_encoder, binding.table.declaration_position);
+                    feed_checked_span(domain_digest_encoder, pool, binding.table.source_revision);
+                    feed_checked_span(domain_digest_encoder, pool, binding.field.member_identity);
+                    feed_checked_span(domain_digest_encoder, pool, binding.field.case_identity);
+                    feed_checked_span(domain_digest_encoder, pool, binding.field.owner_identity);
+                    feed_checked_span(domain_digest_encoder, pool, binding.field.owner_application);
+                    feed_checked_span(domain_digest_encoder, pool, binding.field.name);
+                    feed_checked_span(domain_digest_encoder, pool, binding.field.qualified_type);
+                    |digest_encoder|::dde_u64(domain_digest_encoder, binding.field.declaration_position);
+                    |digest_encoder|::dde_byte(domain_digest_encoder, bool_to_byte(binding.field.has_stable_number));
+                    |digest_encoder|::dde_byte(domain_digest_encoder, bool_to_byte(binding.field.is_erased));
+                    |digest_encoder|::dde_u64(domain_digest_encoder, binding.field.stable_number);
+                    feed_checked_span(domain_digest_encoder, pool, binding.field.source_revision);
+                    BindingDigestResult {
+                        ok: true,
+                        digest: |digest_encoder|::dde_finish(domain_digest_encoder)
+                    }
                 }
             }
     };

@@ -390,7 +390,7 @@ machine main() {}
 
 #[test]
 fn wide_width_out_of_range_literal_zero_width_and_unproved_overflow_are_refused() {
-    let (zero_out, zero_detail) = program::invoke(
+    let (zero_output, zero_detail) = program::invoke(
         r"
 machine bad_zero(x: u0) -> u0 { x }
 machine main() {}
@@ -398,11 +398,11 @@ machine main() {}
         &["--check"],
     );
     assert!(
-        !zero_out.status.success(),
+        !zero_output.status.success(),
         "expected u0 to be refused:\n{zero_detail}"
     );
 
-    let (lit_out, lit_detail) = program::invoke(
+    let (literal_output, literal_detail) = program::invoke(
         r"
 machine main() {
     let _too_big: u129 = 680564733841876926926749214863536422912u129;
@@ -411,11 +411,11 @@ machine main() {
         &["--check"],
     );
     assert!(
-        !lit_out.status.success(),
-        "expected 2^129 literal to be refused for u129:\n{lit_detail}"
+        !literal_output.status.success(),
+        "expected 2^129 literal to be refused for u129:\n{literal_detail}"
     );
 
-    let (ovf_out, ovf_detail) = program::invoke(
+    let (overflow_output, overflow_detail) = program::invoke(
         r"
 machine bad(x: u257) -> u257 {
     x + 1u257
@@ -425,8 +425,8 @@ machine main() {}
         &["--check"],
     );
     assert!(
-        !ovf_out.status.success(),
-        "expected unproved u257 addition overflow to be refused:\n{ovf_detail}"
+        !overflow_output.status.success(),
+        "expected unproved u257 addition overflow to be refused:\n{overflow_detail}"
     );
 }
 

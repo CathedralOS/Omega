@@ -268,20 +268,20 @@ machine lookup_instance_slot(
             match first_cmp >= 0i8 {
                 true -> 0u64,
                 false -> {
-                    let last_idx: u64 = count - 1u64;
-                    match last_idx == 0u64 {
+                    let last_index: u64 = count - 1u64;
+                    match last_index == 0u64 {
                         true -> 1u64,
                         false -> {
-                            let last_cmp: i8 = compare_instance_key(entries[last_idx], target);
+                            let last_cmp: i8 = compare_instance_key(entries[last_index], target);
                             match last_cmp == 0i8 {
-                                true -> last_idx,
+                                true -> last_index,
                                 false -> {
                                     match last_cmp < 0i8 {
                                         true -> count,
                                         false -> {
-                                            match last_idx == 1u64 {
+                                            match last_index == 1u64 {
                                                 true -> 1u64,
-                                                false -> find_instance_slot(entries, target, 1u64, last_idx - 1u64)
+                                                false -> find_instance_slot(entries, target, 1u64, last_index - 1u64)
                                             }
                                         }
                                     }
@@ -321,12 +321,12 @@ machine insert_required_instance_slice(
 ) -> bool8
     reaches none
 {
-    let outcome: bool8 = match state.entry_count > entries.length {
+    let outcome: bool8 = match
+    state.entry_count > entries.length {
         true -> {
             state.overflowed = true;
             false
-        },
-        false -> {
+        }, false -> {
             let count: u64 = state.entry_count;
             let append_tail: bool8 = match count == 0u64 {
                 true -> true,
@@ -372,7 +372,8 @@ machine insert_required_instance_slice(
                 }
             }
         }
-    };
+    }
+    ;
     outcome
 }
 
@@ -546,18 +547,19 @@ public machine collect_required_handoff_instances_into(
                 match edge.purpose != |graph|::PURPOSE_PRODUCT {
                     true -> propagate_one_round(edges, out_entries, state, edge_index + 1u64, inserted_any),
                     false -> {
-                        let req_product: HandoffInstanceKey = HandoffInstanceKey {
+                        let requester_product_key: HandoffInstanceKey = HandoffInstanceKey {
                             package_digest: edge.requester,
                             purpose: |graph|::PURPOSE_PRODUCT
                         };
-                        let req_build: HandoffInstanceKey = HandoffInstanceKey {
+                        let requester_build_key: HandoffInstanceKey = HandoffInstanceKey {
                             package_digest: edge.requester,
                             purpose: |graph|::PURPOSE_BUILD
                         };
-                        let has_product: bool8 = match (!state.overflowed) && state.entry_count <= out_entries.length {
-                            true -> sorted_slice_contains(@out_entries[..], state.entry_count, req_product),
-                            false -> false
-                        };
+                        let has_product: bool8 = match (!state.overflowed) &&
+                        state.entry_count <= out_entries.length {
+                            true -> sorted_slice_contains(@out_entries[..], state.entry_count, requester_product_key), false -> false
+                        }
+                        ;
                         let added_product: bool8 = match has_product {
                             true ->
                                 insert_required_instance_slice(
@@ -570,10 +572,11 @@ public machine collect_required_handoff_instances_into(
                                 ),
                             false -> false
                         };
-                        let has_build: bool8 = match (!state.overflowed) && state.entry_count <= out_entries.length {
-                            true -> sorted_slice_contains(@out_entries[..], state.entry_count, req_build),
-                            false -> false
-                        };
+                        let has_build: bool8 = match (!state.overflowed) &&
+                        state.entry_count <= out_entries.length {
+                            true -> sorted_slice_contains(@out_entries[..], state.entry_count, requester_build_key), false -> false
+                        }
+                        ;
                         let added_build: bool8 = match has_build {
                             true ->
                                 insert_required_instance_slice(

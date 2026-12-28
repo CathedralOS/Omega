@@ -97,12 +97,12 @@ machine find_child_slice_loop(
 public machine region_available_child_slice(
     handle: RegionHeader,
     children: @[ChildSlot],
-    seg: u64
+    segment: u64
 ) -> bool8 {
     let outcome: bool8 = match (handle.child_len > children.length) {
         true -> false,
         false -> {
-            let position: u64 = find_child_slice_loop(children, handle.child_len, seg, 0u64);
+            let position: u64 = find_child_slice_loop(children, handle.child_len, segment, 0u64);
             match (position < handle.child_len) {
                 true -> children[position].available,
                 false -> handle.base
@@ -258,25 +258,25 @@ machine apply_other_vacancies_slice_loop(
     mine_h: @mutable RegionHeader,
     mine_children: @mutable [ChildSlot],
     other_children: @[ChildSlot],
-    other_len: u64,
+    other_length: u64,
     index: u64
 ) -> u64
     requires mine_h.child_len <= mine_children.length
-    requires other_len <= other_children.length
-    requires index <= other_len
+    requires other_length <= other_children.length
+    requires index <= other_length
     ensures mine_h.child_len <= mine_children.length || result == REGION_ERR_CORRUPT_LEN
-    terminates by other_len - index
+    terminates by other_length - index
 {
-    let outcome: u64 = match (index >= other_len) {
+    let outcome: u64 = match (index >= other_length) {
         true -> REGION_OK,
         false -> {
             let count: ChildSlot = other_children[index];
             match (count.available) {
-                true -> apply_other_vacancies_slice_loop(mine_h, mine_children, other_children, other_len, index + 1u64),
+                true -> apply_other_vacancies_slice_loop(mine_h, mine_children, other_children, other_length, index + 1u64),
                 false -> {
                     let status: u64 = region_set_child_slice(mine_h, mine_children, count.segment, false);
                     match (status == REGION_OK && mine_h.child_len <= mine_children.length) {
-                        true -> apply_other_vacancies_slice_loop(mine_h, mine_children, other_children, other_len, index + 1u64),
+                        true -> apply_other_vacancies_slice_loop(mine_h, mine_children, other_children, other_length, index + 1u64),
                         false -> status
                     }
                 }

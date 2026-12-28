@@ -3,11 +3,11 @@
 // CallbackMaterialization rows.
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/targets/calling-conventions/src/plans/plan_identity.rs` 1:1.
 
-use {wire}/hashes/fnv1a.omg as fnv;
-use {wire}/hashes/digest_encoder.omg as dde;
-use {wire}/codec_bytes.omg as cb;
-use {compiler_foundation}/language-core/machine/native_arch.omg as na;
-use vocabulary.omg as voc;
+use {wire}/hashes/fnv1a.omg;
+use {wire}/hashes/digest_encoder.omg;
+use {wire}/codec_bytes.omg;
+use {compiler_foundation}/language-core/machine/native_arch.omg as native_architecture;
+use vocabulary.omg;
 
 public const NATIVE_PLACE_PARAM: u8 = 0u8;
 public const NATIVE_PLACE_FIELD: u8 = 1u8;
@@ -18,7 +18,7 @@ public data SliceRange [copy] {
 }
 
 public data PlacementRef [copy] {
-    shape: |voc|::ValueShape;
+    shape: |vocabulary|::ValueShape;
     locations: SliceRange;
 }
 
@@ -31,15 +31,15 @@ public data CallbackMatRef [copy] {
 }
 
 public data PlanHasher {
-    compact: |fnv|::Fnv1a;
+    compact: |fnv1a|::Fnv1a;
     has_strong: bool8;
-    strong: |dde|::DomainDigestEncoder;
+    strong: |digest_encoder|::DomainDigestEncoder;
 }
 
 public machine ph_init(
     hash_value: @mutable PlanHasher
 ) {
-    hash_value.compact = |fnv|::fnv1a_new();
+    hash_value.compact = |fnv1a|::fnv1a_new();
     hash_value.has_strong = false;
 }
 
@@ -47,11 +47,11 @@ public machine ph_init_strong(
     hash_value: @mutable PlanHasher,
     domain: @[u8]
 ) {
-    hash_value.compact = |fnv|::fnv1a_new();
+    hash_value.compact = |fnv1a|::fnv1a_new();
     hash_value.has_strong = true;
     let empty: [u8; 0] = [];
-    |dde|::dde_init(@mutable hash_value.strong, @empty[..]);
-    |dde|::dde_bytes(@mutable hash_value.strong, domain);
+    |digest_encoder|::dde_init(@mutable hash_value.strong, @empty[..]);
+    |digest_encoder|::dde_bytes(@mutable hash_value.strong, domain);
 }
 
 public machine ph_finish_compact(
@@ -63,14 +63,14 @@ public machine ph_finish_compact(
 public machine ph_finish_strong(
     hash_value: @PlanHasher
 ) -> [u8; 32] {
-    |dde|::dde_finish(@hash_value.strong)
+    |digest_encoder|::dde_finish(@hash_value.strong)
 }
 
 machine ph_bytes(
     hash_value: @mutable PlanHasher,
     bytes: @[u8]
 ) {
-    |fnv|::fnv1a_bytes(@mutable hash_value.compact, bytes);
+    |fnv1a|::fnv1a_bytes(@mutable hash_value.compact, bytes);
     feed_strong(hash_value, bytes);
 
     machine feed_strong(
@@ -78,7 +78,7 @@ machine ph_bytes(
         bytes: @[u8]
     ) {
         transition hash_value.has_strong {
-            true -> |dde|::dde_raw(@mutable hash_value.strong, bytes),
+            true -> |digest_encoder|::dde_raw(@mutable hash_value.strong, bytes),
             _ -> done()
         }
     }
@@ -99,7 +99,7 @@ public machine ph_u16(
     hash_value: @mutable PlanHasher,
     value: u16
 ) {
-    let bytes: [u8; 2] = |cb|::u16_to_le_bytes(value);
+    let bytes: [u8; 2] = |codec_bytes|::u16_to_le_bytes(value);
     ph_bytes(hash_value, @bytes[..]);
 }
 
@@ -107,7 +107,7 @@ public machine ph_u32(
     hash_value: @mutable PlanHasher,
     value: u32
 ) {
-    let bytes: [u8; 4] = |cb|::u32_to_le_bytes(value);
+    let bytes: [u8; 4] = |codec_bytes|::u32_to_le_bytes(value);
     ph_bytes(hash_value, @bytes[..]);
 }
 
@@ -115,22 +115,22 @@ public machine ph_u64(
     hash_value: @mutable PlanHasher,
     value: u64
 ) {
-    let bytes: [u8; 8] = |cb|::u64_to_le_bytes(value);
+    let bytes: [u8; 8] = |codec_bytes|::u64_to_le_bytes(value);
     ph_bytes(hash_value, @bytes[..]);
 }
 
 public machine ph_register(
     hash_value: @mutable PlanHasher,
-    register: |na|::MachineRegister
+    register: |native_architecture|::MachineRegister
 ) {
-    let code: u16 = |voc|::register_code(register);
+    let code: u16 = |vocabulary|::register_code(register);
     let bytes: [u8; 2] = [((code >> 8u16) & 255u16) as u8, (code & 255u16) as u8];
     ph_bytes(hash_value, @bytes[..]);
 }
 
 public machine ph_register_set(
     hash_value: @mutable PlanHasher,
-    registers: @[|na|::MachineRegister]
+    registers: @[|native_architecture|::MachineRegister]
 ) {
     ph_u32(hash_value, (registers.length & 4294967295u64) as u32);
     walk(hash_value, registers, 0u64);
@@ -140,7 +140,7 @@ public machine ph_register_set(
 
     machine walk(
         hash_value: @mutable PlanHasher,
-        registers: @[|na|::MachineRegister],
+        registers: @[|native_architecture|::MachineRegister],
         register_index: u64
     )
         requires register_index <=
@@ -160,7 +160,7 @@ public machine ph_register_set(
 
 public machine ph_value_shape(
     hash_value: @mutable PlanHasher,
-    shape: |voc|::ValueShape
+    shape: |vocabulary|::ValueShape
 ) {
     encode_class(hash_value, shape);
     ph_u32(hash_value, shape.byte_size);
@@ -168,7 +168,7 @@ public machine ph_value_shape(
 
     machine encode_class(
         hash_value: @mutable PlanHasher,
-        shape: |voc|::ValueShape
+        shape: |vocabulary|::ValueShape
     ) {
         match shape.class_kind {
             0u8 -> ph_u8(hash_value, 0u8),
@@ -192,7 +192,7 @@ public machine ph_value_shape(
 
 public machine ph_value_location(
     hash_value: @mutable PlanHasher,
-    loc: |voc|::ValueLocation
+    loc: |vocabulary|::ValueLocation
 ) {
     match loc.kind {
         0u8 -> {
@@ -219,29 +219,29 @@ public machine ph_value_location(
 
     machine encode_ptr(
         hash_value: @mutable PlanHasher,
-        loc: |voc|::ValueLocation
+        location: |vocabulary|::ValueLocation
     ) {
-        match loc.pointer_kind == |voc|::INDIR_PTR_REGISTER {
+        match location.pointer_kind == |vocabulary|::INDIR_PTR_REGISTER {
             true -> {
                 ph_u8(hash_value, 0u8);
-                ph_register(hash_value, loc.register);
+                ph_register(hash_value, location.register);
             },
             _ -> {
                 ph_u8(hash_value, 1u8);
-                ph_u32(hash_value, loc.stack_byte_offset);
-                ph_u16(hash_value, (loc.value_byte_offset & 65535u32) as u16);
+                ph_u32(hash_value, location.stack_byte_offset);
+                ph_u16(hash_value, (location.value_byte_offset & 65535u32) as u16);
             }
         };
     }
 
     machine encode_copy_off(
         hash_value: @mutable PlanHasher,
-        loc: |voc|::ValueLocation
+        location: |vocabulary|::ValueLocation
     ) {
-        match loc.has_copy_stack_offset {
+        match location.has_copy_stack_offset {
             true -> {
                 ph_u8(hash_value, 1u8);
-                ph_u32(hash_value, loc.copy_stack_byte_offset);
+                ph_u32(hash_value, location.copy_stack_byte_offset);
             },
             _ -> ph_u8(hash_value, 0u8)
         };
@@ -250,8 +250,8 @@ public machine ph_value_location(
 
 public machine ph_value_placement(
     hash_value: @mutable PlanHasher,
-    shape: |voc|::ValueShape,
-    locations: @[|voc|::ValueLocation]
+    shape: |vocabulary|::ValueShape,
+    locations: @[|vocabulary|::ValueLocation]
 ) {
     ph_value_shape(hash_value, shape);
     ph_u32(hash_value, (locations.length & 4294967295u64) as u32);
@@ -262,7 +262,7 @@ public machine ph_value_placement(
 
     machine walk(
         hash_value: @mutable PlanHasher,
-        locations: @[|voc|::ValueLocation],
+        locations: @[|vocabulary|::ValueLocation],
         location_index: u64
     )
         requires location_index <= locations.length
@@ -280,7 +280,7 @@ public machine ph_value_placement(
 
 public machine ph_entry_control(
     hash_value: @mutable PlanHasher,
-    ctrl: |voc|::EntryControl
+    ctrl: |vocabulary|::EntryControl
 ) {
     match ctrl.kind {
         0u8 -> ph_u8(hash_value, 0u8),
@@ -295,7 +295,7 @@ public machine ph_entry_control(
 
 public machine ph_state_plan(
     hash_value: @mutable PlanHasher,
-    plan: |voc|::StatePlan
+    plan: |vocabulary|::StatePlan
 ) {
     encode_regime(hash_value, plan.initial_regime);
     ph_u16(hash_value, plan.interrupted_state.bits);
@@ -307,7 +307,7 @@ public machine ph_state_plan(
 
     machine encode_regime(
         hash_value: @mutable PlanHasher,
-        register: |voc|::MachineRegime
+        register: |vocabulary|::MachineRegime
     ) {
         match register.kind {
             0u8 -> ph_u8(hash_value, 0u8),
@@ -316,15 +316,15 @@ public machine ph_state_plan(
                 ph_u8(hash_value, register.exception_level);
             },
             2u8 -> ph_u8(hash_value, 2u8),
-            |voc|::REGIME_ALPHA -> ph_u8(hash_value, 4u8),
-            |voc|::REGIME_RISCV64 -> ph_u8(hash_value, 5u8),
+            |vocabulary|::REGIME_ALPHA -> ph_u8(hash_value, 4u8),
+            |vocabulary|::REGIME_RISCV64 -> ph_u8(hash_value, 5u8),
             _ -> ph_u8(hash_value, 3u8)
         };
     }
 
     machine encode_stack(
         hash_value: @mutable PlanHasher,
-        state: |voc|::EntryStack
+        state: |vocabulary|::EntryStack
     ) {
         match state.kind {
             0u8 -> ph_u8(hash_value, 0u8),
@@ -338,7 +338,7 @@ public machine ph_state_plan(
 
     machine encode_preempt(
         hash_value: @mutable PlanHasher,
-        position: |voc|::Preemption
+        position: |vocabulary|::Preemption
     ) {
         match position.kind {
             0u8 -> ph_u8(hash_value, 0u8),
@@ -356,12 +356,12 @@ public machine ph_call_plan(
     hash_value: @mutable PlanHasher,
     stack_alignment: u16,
     shadow_bytes: u16,
-    entry_control: |voc|::EntryControl,
+    entry_control: |vocabulary|::EntryControl,
     params: @[PlacementRef],
     has_result: bool8,
     result: PlacementRef,
-    loc_pool: @[|voc|::ValueLocation],
-    ordinary_clobbers: @[|na|::MachineRegister],
+    loc_pool: @[|vocabulary|::ValueLocation],
+    ordinary_clobbers: @[|native_architecture|::MachineRegister],
     callbacks: @[CallbackMatRef],
     slot_pool: @[u64]
 ) {
@@ -380,14 +380,14 @@ public machine ph_call_plan(
     machine encode_one_placement(
         hash_value: @mutable PlanHasher,
         place: PlacementRef,
-        loc_pool: @[|voc|::ValueLocation]
+        location_pool: @[|vocabulary|::ValueLocation]
     ) {
         let start_index: u64 = place.locations.start;
         let end_index: u64 = place.locations.end;
-        match start_index <= end_index && end_index <= loc_pool.length {
-            true -> ph_value_placement(hash_value, place.shape, loc_pool[start_index..end_index]),
+        match start_index <= end_index && end_index <= location_pool.length {
+            true -> ph_value_placement(hash_value, place.shape, location_pool[start_index..end_index]),
             _ -> {
-                let empty: [|voc|::ValueLocation; 0] = [];
+                let empty: [|vocabulary|::ValueLocation; 0] = [];
                 ph_value_placement(hash_value, place.shape, @empty[..]);
             }
         };
@@ -395,17 +395,17 @@ public machine ph_call_plan(
 
     machine encode_params(
         hash_value: @mutable PlanHasher,
-        params: @[PlacementRef],
-        loc_pool: @[|voc|::ValueLocation],
-        param_index: u64
+        parameters: @[PlacementRef],
+        location_pool: @[|vocabulary|::ValueLocation],
+        parameter_index: u64
     )
-        requires param_index <= params.length
-        terminates by params.length - param_index
+        requires parameter_index <= parameters.length
+        terminates by parameters.length - parameter_index
     {
-        match param_index < params.length {
+        match parameter_index < parameters.length {
             true -> {
-                encode_one_placement(hash_value, params[param_index], loc_pool);
-                encode_params(hash_value, params, loc_pool, param_index + 1u64)
+                encode_one_placement(hash_value, parameters[parameter_index], location_pool);
+                encode_params(hash_value, parameters, location_pool, parameter_index + 1u64)
             },
             _ -> done()
         };
@@ -415,12 +415,12 @@ public machine ph_call_plan(
         hash_value: @mutable PlanHasher,
         has_result: bool8,
         result: PlacementRef,
-        loc_pool: @[|voc|::ValueLocation]
+        location_pool: @[|vocabulary|::ValueLocation]
     ) {
         match has_result {
             true -> {
                 ph_u8(hash_value, 1u8);
-                encode_one_placement(hash_value, result, loc_pool);
+                encode_one_placement(hash_value, result, location_pool);
             },
             _ -> ph_u8(hash_value, 0u8)
         };

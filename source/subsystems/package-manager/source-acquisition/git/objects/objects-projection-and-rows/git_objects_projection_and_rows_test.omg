@@ -157,27 +157,27 @@ public machine test_payload_union_dedup_and_entry_cap()
     satisfies GitObjectsProjectionAndRowsTests::run
     crashes? Trap
 {
-    let decls: [u64; 3] = [1u64, 3u64, 5u64];
+    let declarations: [u64; 3] = [1u64, 3u64, 5u64];
     let blobs: [u64; 4] = [3u64, 5u64, 7u64, 9u64];
 
     // Union {1,3,5} U {3,5,7,9} = {1,3,5,7,9} -> 5 unique paths
-    let ok: |gopr|::PayloadSelectPlan = |gopr|::merge_selected_payload_paths_slice(@decls[..], @blobs[..], 5u64);
+    let ok: |gopr|::PayloadSelectPlan = |gopr|::merge_selected_payload_paths_slice(@declarations[..], @blobs[..], 5u64);
     assert_eq_u64(ok.status, |gopr|::SELECT_OK);
     assert_eq_u64(ok.unique_count, 5u64);
 
     // Cap of 4 rejects 5 unique paths
-    let over: |gopr|::PayloadSelectPlan = |gopr|::merge_selected_payload_paths_slice(@decls[..], @blobs[..], 4u64);
+    let over: |gopr|::PayloadSelectPlan = |gopr|::merge_selected_payload_paths_slice(@declarations[..], @blobs[..], 4u64);
     assert_eq_u64(over.status, |gopr|::SELECT_ERR_TOO_MANY_FILES);
     assert_eq_u64(over.unique_count, 5u64);
 
     // Unsorted/duplicate inputs rejected
-    let unsorted_decls: [u64; 3] = [5u64, 3u64, 1u64];
-    assert_eq_u64(|gopr|::merge_selected_payload_paths_slice(@unsorted_decls[..], @blobs[..], 10u64).status, |gopr|::SELECT_ERR_INVALID_INPUT);
+    let unsorted_declarations: [u64; 3] = [5u64, 3u64, 1u64];
+    assert_eq_u64(|gopr|::merge_selected_payload_paths_slice(@unsorted_declarations[..], @blobs[..], 10u64).status, |gopr|::SELECT_ERR_INVALID_INPUT);
 
     // Works for arbitrary u64 IDs beyond 32 (sorted two-pointer union)
-    let large_decls: [u64; 2] = [1000u64, 5000u64];
+    let large_declarations: [u64; 2] = [1000u64, 5000u64];
     let large_blobs: [u64; 3] = [2000u64, 5000u64, 9000u64];
-    let large_ok: |gopr|::PayloadSelectPlan = |gopr|::merge_selected_payload_paths_slice(@large_decls[..], @large_blobs[..], 8u64);
+    let large_ok: |gopr|::PayloadSelectPlan = |gopr|::merge_selected_payload_paths_slice(@large_declarations[..], @large_blobs[..], 8u64);
     assert_eq_u64(large_ok.status, |gopr|::SELECT_OK);
     assert_eq_u64(large_ok.unique_count, 4u64);
 
@@ -275,17 +275,17 @@ machine init_graph_rows_64_loop(
 }
 
 machine init_decls_32_loop(
-    decls: @mutable [u64],
+    declarations: @mutable [u64],
     index: u64
 )
-    requires decls.length >= 32u64 && index <= 32u64
+    requires declarations.length >= 32u64 && index <= 32u64
     terminates by 32u64 - index
 {
     match (index < 32u64) {
         false -> {},
         true -> {
-            decls[index] = (index + 1u64) * 2u64; // 2, 4, ..., 64
-            init_decls_32_loop(decls, index + 1u64)
+            declarations[index] = (index + 1u64) * 2u64; // 2, 4, ..., 64
+            init_decls_32_loop(declarations, index + 1u64)
         }
     };
 }

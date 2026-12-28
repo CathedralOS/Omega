@@ -379,9 +379,9 @@ public machine validate_borrow_at_operands(
 ) -> bool8 {
     let outcome: bool8 = match has_element_count {
         true -> {
-            let addr_ok: bool8 = !addr_is_address && addr_is_unsigned && addr_bits == 64u64;
+            let address_ok: bool8 = !addr_is_address && addr_is_unsigned && addr_bits == 64u64;
             let count_ok: bool8 = !count_is_address && count_is_unsigned && count_bits == 64u64;
-            addr_ok && count_ok
+            address_ok && count_ok
         },
         false -> addr_is_address && addr_is_unsigned && addr_bits == 64u64
     };

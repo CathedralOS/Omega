@@ -34,17 +34,17 @@ impl ProcessResourceUsage {
 
 #[cfg(all(unix, not(target_os = "linux")))]
 pub(super) fn try_wait_with_usage(
-    pid: u32,
+    process_id: u32,
 ) -> std::io::Result<Option<(std::process::ExitStatus, ProcessResourceUsage)>> {
     use std::os::unix::process::ExitStatusExt;
-    let pid = super::validate_process_group_id(pid)?;
+    let process_id = super::validate_process_group_id(process_id)?;
     let mut status = 0;
     let mut usage = std::mem::MaybeUninit::<libc::rusage>::uninit();
-    // SAFETY: `pid` is validated positive (`> 0`) so `wait4` targets this exact
+    // SAFETY: `process_id` is validated positive (`> 0`) so `wait4` targets this exact
     // child rather than the caller's process group or an arbitrary child. Both
     // output pointers are valid; rusage is read only when wait4 reports
     // `waited == pid`.
-    let waited = unsafe { libc::wait4(pid, &mut status, libc::WNOHANG, usage.as_mut_ptr()) };
+    let waited = unsafe { libc::wait4(process_id, &mut status, libc::WNOHANG, usage.as_mut_ptr()) };
     if waited == 0 {
         return Ok(None);
     }
@@ -55,7 +55,7 @@ pub(super) fn try_wait_with_usage(
         }
         return Err(error);
     }
-    if waited != pid {
+    if waited != process_id {
         return Err(std::io::Error::new(
             std::io::ErrorKind::InvalidData,
             "wait4 reported a different child process id",
@@ -133,12 +133,12 @@ pub(super) fn windows_usage(
     // API receives writable, correctly sized output storage and no aliases.
     if unsafe { GetProcessTimes(process, &mut creation, &mut exit, &mut kernel, &mut user) } != 0 {
         // Win32 `FILETIME` counts 100-nanosecond intervals.
-        let ns = |time: FILETIME| {
+        let nanoseconds = |time: FILETIME| {
             ((u64::from(time.dwHighDateTime) << 32) | u64::from(time.dwLowDateTime))
                 .checked_mul(100)
         };
-        result.user_cpu_ns = ns(user);
-        result.system_cpu_ns = ns(kernel);
+        result.user_cpu_ns = nanoseconds(user);
+        result.system_cpu_ns = nanoseconds(kernel);
     } else {
         result.error = Some(format!(
             "GetProcessTimes: {}",
@@ -179,8 +179,8 @@ mod tests {
 
     #[test]
     fn try_wait_with_usage_rejects_zero_and_out_of_range_pids() {
-        for invalid_pid in [0u32, u32::MAX] {
-            let error = try_wait_with_usage(invalid_pid)
+        for invalid_process_id in [0u32, u32::MAX] {
+            let error = try_wait_with_usage(invalid_process_id)
                 .expect_err("non-positive or overflowing pid must be rejected before wait4");
             assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
         }

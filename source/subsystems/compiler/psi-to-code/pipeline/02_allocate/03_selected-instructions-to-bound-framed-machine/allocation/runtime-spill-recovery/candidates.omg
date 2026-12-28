@@ -2,7 +2,7 @@
 // zero-relief live-range detection, and CSR/on-demand interference neighbor lookup.
 // Mirrors `allocation/assignment/runtime_spill/recovery/candidates.rs`.
 
-use {wire}/codec_bytes.omg as cb;
+use {wire}/codec_bytes.omg;
 
 public const ORIGIN_INSTRUCTION_RESULT: u8 = 0u8;
 public const ORIGIN_BLOCK_PARAMETER: u8 = 1u8;
@@ -96,10 +96,10 @@ public machine is_recovery_candidate(
                 false ->
                     match origin == ORIGIN_INSTRUCTION_SCRATCH {
                         true -> {
-                            let fixed_int: bool8 = scalar_kind == SCALAR_INTEGER && (integer_bits == 8u16 || integer_bits == 16u16 || integer_bits == 32u16
+                            let fixed_integer: bool8 = scalar_kind == SCALAR_INTEGER && (integer_bits == 8u16 || integer_bits == 16u16 || integer_bits == 32u16
                                 || integer_bits == 64u16 || integer_bits == 128u16 || integer_bits == 256u16 || integer_bits == 512u16);
                             let float_scratch: bool8 = scalar_kind == SCALAR_FLOAT && is_scalar_float_scratch_def;
-                            fixed_int || float_scratch || is_frame_address_def || is_entry_register
+                            fixed_integer || float_scratch || is_frame_address_def || is_entry_register
                         },
                         false -> origin == ORIGIN_ENTRY_PARAMETER && is_entry_register
                     }
@@ -225,10 +225,10 @@ public machine is_indexed_reg(
         true -> true,
         false -> {
             let index: u64 = reg_id as u64;
-            let word_idx: u64 = index / 64u64;
-            let bit_idx: u64 = index % 64u64;
-            match word_idx < indexed_bits.length {
-                true -> ((indexed_bits[word_idx] >> bit_idx) & 1u64) != 0u64,
+            let word_index: u64 = index / 64u64;
+            let bit_index: u64 = index % 64u64;
+            match word_index < indexed_bits.length {
+                true -> ((indexed_bits[word_index] >> bit_index) & 1u64) != 0u64,
                 false -> false
             }
         }
@@ -244,13 +244,13 @@ public machine collect_sorted_neighbors(
     pair_count: u64,
     reg_id: u32,
     out_neighbors: @mutable [u32]
-) -> |cb|::OptU64
+) -> |codec_bytes|::OptU64
     requires pair_count <= interference.length
 {
-    let raw: |cb|::OptU64 = scan_pairs(interference, 0u64, pair_count, reg_id, out_neighbors, 0u64);
-    let outcome: |cb|::OptU64 = match raw.some && raw.value <= out_neighbors.length {
+    let raw: |codec_bytes|::OptU64 = scan_pairs(interference, 0u64, pair_count, reg_id, out_neighbors, 0u64);
+    let outcome: |codec_bytes|::OptU64 = match raw.some && raw.value <= out_neighbors.length {
         false -> raw,
-        true -> |cb|::OptU64 {
+        true -> |codec_bytes|::OptU64 {
                 some: true,
                 value: sort_and_dedup_u32(out_neighbors, raw.value)
             }
@@ -279,19 +279,19 @@ public machine collect_sorted_neighbors(
     machine sift_down_u32(
         buffer: @mutable [u32],
         root_index: u64,
-        heap_len: u64
+        heap_length: u64
     )
-        requires heap_len <= buffer.length && root_index < heap_len
-        terminates by heap_len - root_index
+        requires heap_length <= buffer.length && root_index < heap_length
+        terminates by heap_length - root_index
     {
-        let remaining_after_root: u64 = (heap_len - root_index) - 1u64;
+        let remaining_after_root: u64 = (heap_length - root_index) - 1u64;
         match root_index < remaining_after_root {
             true -> {
                 let tail_count: u64 = remaining_after_root - root_index;
-                let left_child: u64 = heap_len - tail_count;
+                let left_child: u64 = heap_length - tail_count;
                 let largest_child: u64 = match tail_count > 1u64 {
                     true -> {
-                        let right_child: u64 = heap_len - (tail_count - 1u64);
+                        let right_child: u64 = heap_length - (tail_count - 1u64);
                         match buffer[right_child] > buffer[left_child] {
                             true -> right_child,
                             false -> left_child
@@ -299,12 +299,12 @@ public machine collect_sorted_neighbors(
                     },
                     false -> left_child
                 };
-                match heap_len - largest_child < heap_len - root_index && buffer[largest_child] > buffer[root_index] {
+                match heap_length - largest_child < heap_length - root_index && buffer[largest_child] > buffer[root_index] {
                     true -> {
                         let temporary: u32 = buffer[root_index];
                         buffer[root_index] = buffer[largest_child];
                         buffer[largest_child] = temporary;
-                        sift_down_u32(buffer, largest_child, heap_len)
+                        sift_down_u32(buffer, largest_child, heap_length)
                     },
                     false -> {}
                 }
@@ -333,18 +333,18 @@ public machine collect_sorted_neighbors(
 
     machine drain_heap_u32(
         buffer: @mutable [u32],
-        heap_len: u64
+        heap_length: u64
     )
-        requires heap_len <= buffer.length
-        terminates by heap_len
+        requires heap_length <= buffer.length
+        terminates by heap_length
     {
-        match heap_len <= 1u64 {
+        match heap_length <= 1u64 {
             true -> {},
             false -> {
-                let last: u64 = heap_len - 1u64;
-                let max_elem: u32 = buffer[0u64];
+                let last: u64 = heap_length - 1u64;
+                let max_element: u32 = buffer[0u64];
                 buffer[0u64] = buffer[last];
-                buffer[last] = max_elem;
+                buffer[last] = max_element;
                 sift_down_u32(buffer, 0u64, last);
                 drain_heap_u32(buffer, last)
             }
@@ -354,25 +354,25 @@ public machine collect_sorted_neighbors(
     machine dedup_sorted_u32(
         buffer: @mutable [u32],
         byte_length: u64,
-        read_idx: u64,
-        write_idx: u64
+        read_index: u64,
+        write_index: u64
     ) -> u64
-        requires byte_length <= buffer.length && write_idx >= 1u64 && write_idx <= read_idx && read_idx <= byte_length
+        requires byte_length <= buffer.length && write_index >= 1u64 && write_index <= read_index && read_index <= byte_length
         ensures result <= byte_length
-        terminates by byte_length - read_idx
+        terminates by byte_length - read_index
     {
-        let outcome: u64 = match read_idx < byte_length {
+        let outcome: u64 = match read_index < byte_length {
             true -> {
-                let current: u32 = buffer[read_idx];
-                match current != buffer[write_idx - 1u64] {
+                let current: u32 = buffer[read_index];
+                match current != buffer[write_index - 1u64] {
                     true -> {
-                        buffer[write_idx] = current;
-                        dedup_sorted_u32(buffer, byte_length, read_idx + 1u64, write_idx + 1u64)
+                        buffer[write_index] = current;
+                        dedup_sorted_u32(buffer, byte_length, read_index + 1u64, write_index + 1u64)
                     },
-                    false -> dedup_sorted_u32(buffer, byte_length, read_idx + 1u64, write_idx)
+                    false -> dedup_sorted_u32(buffer, byte_length, read_index + 1u64, write_index)
                 }
             },
-            false -> write_idx
+            false -> write_index
         };
         outcome
     }
@@ -436,50 +436,50 @@ public machine collect_sorted_neighbors(
         interference: @[InterferencePair],
         index: u64,
         pair_count: u64,
-        reg_id: u32,
-        out_neighbors: @mutable [u32],
+        register_id: u32,
+        output_neighbors: @mutable [u32],
         written: u64
-    ) -> |cb|::OptU64
-        requires pair_count <= interference.length && index <= pair_count && written <= out_neighbors.length
-        ensures result.value <= out_neighbors.length
+    ) -> |codec_bytes|::OptU64
+        requires pair_count <= interference.length && index <= pair_count && written <= output_neighbors.length
+        ensures result.value <= output_neighbors.length
         terminates by pair_count - index
     {
-        let outcome: |cb|::OptU64 = match index < pair_count {
+        let outcome: |codec_bytes|::OptU64 = match index < pair_count {
             true -> {
                 let position: InterferencePair = interference[index];
-                let hit_lower: bool8 = position.lower == reg_id && position.higher != reg_id;
-                let hit_higher: bool8 = position.higher == reg_id && position.lower != reg_id;
+                let hit_lower: bool8 = position.lower == register_id && position.higher != register_id;
+                let hit_higher: bool8 = position.higher == register_id && position.lower != register_id;
                 match hit_lower || hit_higher {
                     true -> {
                         let neighbor: u32 = match hit_lower {
                             true -> position.higher,
                             false -> position.lower
                         };
-                        match written < out_neighbors.length {
+                        match written < output_neighbors.length {
                             true -> {
-                                out_neighbors[written] = neighbor;
-                                scan_pairs(interference, index + 1u64, pair_count, reg_id, out_neighbors, written + 1u64)
+                                output_neighbors[written] = neighbor;
+                                scan_pairs(interference, index + 1u64, pair_count, register_id, output_neighbors, written + 1u64)
                             },
                             false -> {
-                                let compacted: u64 = sort_and_dedup_u32(out_neighbors, written);
-                                match compacted < out_neighbors.length {
+                                let compacted: u64 = sort_and_dedup_u32(output_neighbors, written);
+                                match compacted < output_neighbors.length {
                                     true -> {
-                                        out_neighbors[compacted] = neighbor;
-                                        scan_pairs(interference, index + 1u64, pair_count, reg_id, out_neighbors, compacted + 1u64)
+                                        output_neighbors[compacted] = neighbor;
+                                        scan_pairs(interference, index + 1u64, pair_count, register_id, output_neighbors, compacted + 1u64)
                                     },
                                     false ->
-                                        match contains_u32_sorted(@out_neighbors[..], 0u64, compacted, neighbor) {
-                                            true -> scan_pairs(interference, index + 1u64, pair_count, reg_id, out_neighbors, compacted),
-                                            false -> |cb|::OptU64 { some: false, value: compacted }
+                                        match contains_u32_sorted(@output_neighbors[..], 0u64, compacted, neighbor) {
+                                            true -> scan_pairs(interference, index + 1u64, pair_count, register_id, output_neighbors, compacted),
+                                            false -> |codec_bytes|::OptU64 { some: false, value: compacted }
                                         }
                                 }
                             }
                         }
                     },
-                    false -> scan_pairs(interference, index + 1u64, pair_count, reg_id, out_neighbors, written)
+                    false -> scan_pairs(interference, index + 1u64, pair_count, register_id, output_neighbors, written)
                 }
             },
-            false -> |cb|::OptU64 { some: true, value: written }
+            false -> |codec_bytes|::OptU64 { some: true, value: written }
         };
         outcome
     }
@@ -541,12 +541,12 @@ public machine collect_natural_loop_latches_csr(
     dom_tin: @[u32],
     dom_tout: @[u32],
     latches_out: @mutable [u32]
-) -> |cb|::OptU64
+) -> |codec_bytes|::OptU64
     requires block_count <= 4294967295u64 && block_count + 1u64 <= succ_offsets.length && block_count <= dom_tin.length && block_count <= dom_tout.length
     ensures result.value <= latches_out.length
 {
-    let outcome: |cb|::OptU64 = match euler_intervals_valid(block_count, dom_tin, dom_tout, 0u64) {
-        false -> |cb|::OptU64 { some: false, value: 0u64 },
+    let outcome: |codec_bytes|::OptU64 = match euler_intervals_valid(block_count, dom_tin, dom_tout, 0u64) {
+        false -> |codec_bytes|::OptU64 { some: false, value: 0u64 },
         true -> scan_blocks(block_count, succ_offsets, succ_targets, dom_tin, dom_tout, latches_out, 0u64, 0u64)
     };
     outcome
@@ -558,7 +558,7 @@ public machine collect_natural_loop_latches_csr(
         succ_targets: @[u32],
         dom_tin: @[u32],
         dom_tout: @[u32],
-        edge_idx: u64,
+        edge_index: u64,
         edge_end: u64,
         found_backedge: bool8
     ) -> u8
@@ -566,22 +566,22 @@ public machine collect_natural_loop_latches_csr(
             && block_count <= dom_tin.length
             && block_count <= dom_tout.length
             && edge_end <= succ_targets.length
-            && edge_idx <= edge_end
-        terminates by edge_end - edge_idx
+            && edge_index <= edge_end
+        terminates by edge_end - edge_index
     {
-        let outcome: u8 = match edge_idx < edge_end {
+        let outcome: u8 = match edge_index < edge_end {
             false ->
                 match found_backedge {
                     true -> 1u8,
                     false -> 0u8
                 },
             true -> {
-                let header: u64 = succ_targets[edge_idx] as u64;
+                let header: u64 = succ_targets[edge_index] as u64;
                 match header < block_count {
                     false -> 2u8,
                     true -> {
                         let is_back: bool8 = found_backedge || euler_dominates(dom_tin, dom_tout, header, block_index);
-                        scan_succ_edges(block_count, block_index, succ_targets, dom_tin, dom_tout, edge_idx + 1u64, edge_end, is_back)
+                        scan_succ_edges(block_count, block_index, succ_targets, dom_tin, dom_tout, edge_index + 1u64, edge_end, is_back)
                     }
                 }
             }
@@ -595,39 +595,48 @@ public machine collect_natural_loop_latches_csr(
         succ_targets: @[u32],
         dom_tin: @[u32],
         dom_tout: @[u32],
-        latches_out: @mutable [u32],
+        latches_output: @mutable [u32],
         block_index: u64,
         written: u64
-    ) -> |cb|::OptU64
+    ) -> |codec_bytes|::OptU64
         requires block_count <= 4294967295u64
             && block_count + 1u64 <= succ_offsets.length
             && block_count <= dom_tin.length
             && block_count <= dom_tout.length
             && block_index <= block_count
-            && written <= latches_out.length
-        ensures result.value <= latches_out.length
+            && written <= latches_output.length
+        ensures result.value <= latches_output.length
         terminates by block_count - block_index
     {
-        let outcome: |cb|::OptU64 = match block_index < block_count {
-            false -> |cb|::OptU64 { some: true, value: written },
+        let outcome: |codec_bytes|::OptU64 = match block_index < block_count {
+            false -> |codec_bytes|::OptU64 { some: true, value: written },
             true -> {
                 let edge_start: u64 = succ_offsets[block_index] as u64;
                 let edge_end: u64 = succ_offsets[block_index + 1u64] as u64;
                 match edge_start <= edge_end && edge_end <= succ_targets.length {
-                    false -> |cb|::OptU64 { some: false, value: written },
+                    false -> |codec_bytes|::OptU64 { some: false, value: written },
                     true -> {
                         let status: u8 = scan_succ_edges(block_count, block_index, succ_targets, dom_tin, dom_tout, edge_start, edge_end, false);
                         match status {
-                            2u8 -> |cb|::OptU64 { some: false, value: written },
+                            2u8 -> |codec_bytes|::OptU64 { some: false, value: written },
                             1u8 ->
-                                match written < latches_out.length {
-                                    false -> |cb|::OptU64 { some: false, value: written },
+                                match written < latches_output.length {
+                                    false -> |codec_bytes|::OptU64 { some: false, value: written },
                                     true -> {
-                                        latches_out[written] = block_index as u32;
-                                        scan_blocks(block_count, succ_offsets, succ_targets, dom_tin, dom_tout, latches_out, block_index + 1u64, written + 1u64)
+                                        latches_output[written] = block_index as u32;
+                                        scan_blocks(
+                                            block_count,
+                                            succ_offsets,
+                                            succ_targets,
+                                            dom_tin,
+                                            dom_tout,
+                                            latches_output,
+                                            block_index + 1u64,
+                                            written + 1u64
+                                        )
                                     }
                                 },
-                            _ -> scan_blocks(block_count, succ_offsets, succ_targets, dom_tin, dom_tout, latches_out, block_index + 1u64, written)
+                            _ -> scan_blocks(block_count, succ_offsets, succ_targets, dom_tin, dom_tout, latches_output, block_index + 1u64, written)
                         }
                     }
                 }
@@ -683,11 +692,11 @@ public machine discount_conditional_cold_call_depths_euler(
         let outcome: bool8 = match index < latch_count {
             false -> true,
             true -> {
-                let latch_blk: u64 = latches[index] as u64;
-                match latch_blk < block_count {
+                let latch_block: u64 = latches[index] as u64;
+                match latch_block < block_count {
                     false -> false,
                     true ->
-                        match dom_tin[latch_blk] != DOM_UNREACHED {
+                        match dom_tin[latch_block] != DOM_UNREACHED {
                             true -> latches_valid(block_count, latches, latch_count, dom_tin, index + 1u64),
                             false -> false
                         }
@@ -716,9 +725,9 @@ public machine discount_conditional_cold_call_depths_euler(
         let outcome: bool8 = match index < latch_count {
             false -> false,
             true -> {
-                let latch_blk: u64 = latches[index] as u64;
-                let doms: bool8 = match latch_blk < block_count {
-                    true -> euler_dominates(dom_tin, dom_tout, candidate_block, latch_blk),
+                let latch_block: u64 = latches[index] as u64;
+                let doms: bool8 = match latch_block < block_count {
+                    true -> euler_dominates(dom_tin, dom_tout, candidate_block, latch_block),
                     false -> false
                 };
                 match doms {
@@ -751,12 +760,12 @@ public machine discount_conditional_cold_call_depths_euler(
         match block_index < block_count {
             false -> {},
             true -> {
-                let cur_depth: u32 = depths[block_index];
-                match cur_depth > 0u32 && has_call[block_index] {
+                let current_depth: u32 = depths[block_index];
+                match current_depth > 0u32 && has_call[block_index] {
                     true -> {
                         match !dominates_any_latch_euler(block_count, block_index, latches, latch_count, dom_tin, dom_tout, 0u64) {
                             true -> {
-                                depths[block_index] = cur_depth - 1u32;
+                                depths[block_index] = current_depth - 1u32;
                             },
                             false -> {}
                         };

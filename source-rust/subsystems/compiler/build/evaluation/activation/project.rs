@@ -82,10 +82,10 @@ pub(super) fn destination_with_cursor(
     let StructuralFieldType::Structural(product_type) = field.field_type else {
         return Err("BuildPlan.product did not produce a BuildProduct".into());
     };
-    let product_decl = program
+    let product_declaration = program
         .structural_type(product_type)
         .ok_or("Terminal result lost its structural declaration")?;
-    let StructuralTypeShape::Sum { cases } = &product_decl.shape else {
+    let StructuralTypeShape::Sum { cases } = &product_declaration.shape else {
         return Err("BuildPlan.product did not produce a BuildProduct".into());
     };
     let selected = observe_sum_case_at_field(cursor, walker, field, product_type)?;
@@ -269,10 +269,10 @@ pub(super) fn successor_directory_with_cursor(
     let StructuralFieldType::Structural(root_type) = field.field_type else {
         return Err("BuildPlan.package_root requires a BuildPackageRoot".into());
     };
-    let root_decl = program
+    let root_declaration = program
         .structural_type(root_type)
         .ok_or("Terminal result lost its structural declaration")?;
-    let StructuralTypeShape::Sum { cases } = &root_decl.shape else {
+    let StructuralTypeShape::Sum { cases } = &root_declaration.shape else {
         return Err("BuildPlan.package_root requires a BuildPackageRoot".into());
     };
     let selected = observe_sum_case_at_field(cursor, walker, field, root_type)?;

@@ -506,11 +506,11 @@ public machine insert_disjoint_bit_range_sorted(
         true -> SortedBitRangeInsertResult { overlapped: true, range_count: range_count },
         false -> {
             let insert_index: u64 = lower_bound_bit_range_start(ranges, range_count, start_bit);
-            let overlaps_prev: bool8 = match insert_index > 0u64 {
+            let overlaps_previous: bool8 = match insert_index > 0u64 {
                 false -> false,
                 true -> {
-                    let prev: SortedBitRange = ranges[insert_index - 1u64];
-                    prev.start_bit < end_bit && start_bit < prev.end_bit
+                    let previous: SortedBitRange = ranges[insert_index - 1u64];
+                    previous.start_bit < end_bit && start_bit < previous.end_bit
                 }
             };
             let overlaps_next: bool8 = match insert_index < range_count {
@@ -520,7 +520,7 @@ public machine insert_disjoint_bit_range_sorted(
                     next.start_bit < end_bit && start_bit < next.end_bit
                 }
             };
-            match overlaps_prev || overlaps_next {
+            match overlaps_previous || overlaps_next {
                 true -> SortedBitRangeInsertResult { overlapped: true, range_count: range_count },
                 false ->
                     match range_count < ranges.length {

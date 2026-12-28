@@ -1,4 +1,4 @@
-use git_request_and_command_policy.omg as gp;
+use git_request_and_command_policy.omg;
 
 public trait GitRequestAndCommandPolicyTests {
     machine run()
@@ -23,65 +23,80 @@ public machine test_single_pass_git_revision_validation()
     crashes? Trap
 {
     // Empty revision -> REV_EMPTY
-    let empty: |gp|::RevisionCheckResult = |gp|::validate_git_revision_slice("", 64u64);
-    assert_true(empty.err == |gp|::REV_EMPTY);
+    let empty: |git_request_and_command_policy|::RevisionCheckResult = |git_request_and_command_policy|::validate_git_revision_slice("", 64u64);
+    assert_true(empty.err == |git_request_and_command_policy|::REV_EMPTY);
 
     // Too long -> REV_TOO_LONG
-    let too_long: |gp|::RevisionCheckResult = |gp|::validate_git_revision_slice("refs/tags/v1.0-rc_12", 16u64);
-    assert_true(too_long.err == |gp|::REV_TOO_LONG);
+    let too_long: |git_request_and_command_policy|::RevisionCheckResult = |git_request_and_command_policy|::validate_git_revision_slice(
+        "refs/tags/v1.0-rc_12",
+        16u64
+    );
+    assert_true(too_long.err == |git_request_and_command_policy|::REV_TOO_LONG);
 
     // Valid "refs/tags/v1.0-rc_1" (19 bytes)
-    let valid: |gp|::RevisionCheckResult = |gp|::validate_git_revision_slice("refs/tags/v1.0-rc_1", 64u64);
-    assert_true(valid.err == |gp|::REV_OK);
+    let valid: |git_request_and_command_policy|::RevisionCheckResult = |git_request_and_command_policy|::validate_git_revision_slice(
+        "refs/tags/v1.0-rc_1",
+        64u64
+    );
+    assert_true(valid.err == |git_request_and_command_policy|::REV_OK);
     assert_true(valid.passes == 1u64);
 
     // Leading '-' rejected
-    assert_true(|gp|::validate_git_revision_slice("-efs/tags/v1.0-rc_1", 64u64).err == |gp|::REV_INVALID);
+    assert_true(|git_request_and_command_policy|::validate_git_revision_slice("-efs/tags/v1.0-rc_1", 64u64).err == |git_request_and_command_policy|::REV_INVALID);
 
     // Component starting with '.' ("refs/.ags/...") rejected
-    assert_true(|gp|::validate_git_revision_slice("refs/.ags/v1.0-rc_1", 64u64).err == |gp|::REV_INVALID);
+    assert_true(|git_request_and_command_policy|::validate_git_revision_slice("refs/.ags/v1.0-rc_1", 64u64).err == |git_request_and_command_policy|::REV_INVALID);
 
     // Double slash ("refs//ags/...") rejected
-    assert_true(|gp|::validate_git_revision_slice("refs//ags/v1.0-rc_1", 64u64).err == |gp|::REV_INVALID);
+    assert_true(|git_request_and_command_policy|::validate_git_revision_slice("refs//ags/v1.0-rc_1", 64u64).err == |git_request_and_command_policy|::REV_INVALID);
 
     // Double dot ("...v1..rc_1") rejected
-    assert_true(|gp|::validate_git_revision_slice("refs/tags/v1..rc_1", 64u64).err == |gp|::REV_INVALID);
+    assert_true(|git_request_and_command_policy|::validate_git_revision_slice("refs/tags/v1..rc_1", 64u64).err == |git_request_and_command_policy|::REV_INVALID);
 
     // Trailing ".lock" ("a.lock") rejected
-    assert_true(|gp|::validate_git_revision_slice("a.lock", 64u64).err == |gp|::REV_INVALID);
+    assert_true(|git_request_and_command_policy|::validate_git_revision_slice("a.lock", 64u64).err == |git_request_and_command_policy|::REV_INVALID);
 
     // Interior component ".lock" ("a.lock/b") rejected
-    assert_true(|gp|::validate_git_revision_slice("a.lock/b", 64u64).err == |gp|::REV_INVALID);
+    assert_true(|git_request_and_command_policy|::validate_git_revision_slice("a.lock/b", 64u64).err == |git_request_and_command_policy|::REV_INVALID);
 
     // "a.lock2" (not ending in .lock) allowed
-    assert_true(|gp|::validate_git_revision_slice("a.lock2", 64u64).err == |gp|::REV_OK);
+    assert_true(|git_request_and_command_policy|::validate_git_revision_slice("a.lock2", 64u64).err == |git_request_and_command_policy|::REV_OK);
 
     // "@{0}" rejected via allowed charset
-    assert_true(|gp|::validate_git_revision_slice("a@{ock2", 64u64).err == |gp|::REV_INVALID);
+    assert_true(|git_request_and_command_policy|::validate_git_revision_slice("a@{ock2", 64u64).err == |git_request_and_command_policy|::REV_INVALID);
 }
 
 public machine test_transport_policy_zero_alloc_config()
     satisfies GitRequestAndCommandPolicyTests::run
     crashes? Trap
 {
-    let https_pol: |gp|::SealedTransportPolicy = |gp|::sealed_transport_policy(|gp|::TRANSPORT_HTTPS, false);
-    assert_true(https_pol.allow_https == |gp|::ALLOW_ALWAYS);
-    assert_true(https_pol.allow_ssh == |gp|::ALLOW_ALWAYS);
-    assert_true(https_pol.allow_file == |gp|::ALLOW_NEVER);
-    assert_true(https_pol.allow_http == |gp|::ALLOW_NEVER);
-    assert_true(https_pol.allow_git == |gp|::ALLOW_NEVER);
-    assert_true(https_pol.allow_ext == |gp|::ALLOW_NEVER);
+    let https_pol: |git_request_and_command_policy|::SealedTransportPolicy = |git_request_and_command_policy|::sealed_transport_policy(
+        |git_request_and_command_policy|::TRANSPORT_HTTPS,
+        false
+    );
+    assert_true(https_pol.allow_https == |git_request_and_command_policy|::ALLOW_ALWAYS);
+    assert_true(https_pol.allow_ssh == |git_request_and_command_policy|::ALLOW_ALWAYS);
+    assert_true(https_pol.allow_file == |git_request_and_command_policy|::ALLOW_NEVER);
+    assert_true(https_pol.allow_http == |git_request_and_command_policy|::ALLOW_NEVER);
+    assert_true(https_pol.allow_git == |git_request_and_command_policy|::ALLOW_NEVER);
+    assert_true(https_pol.allow_ext == |git_request_and_command_policy|::ALLOW_NEVER);
     assert_true(https_pol.format_heap_allocs == 0u64);
 
-    let file_denied: |gp|::SealedTransportPolicy = |gp|::sealed_transport_policy(|gp|::TRANSPORT_FILE, false);
-    assert_true(file_denied.allow_file == |gp|::ALLOW_NEVER);
-    assert_true(file_denied.allow_https == |gp|::ALLOW_NEVER);
-    assert_true(file_denied.allow_ssh == |gp|::ALLOW_NEVER);
+    let file_denied: |git_request_and_command_policy|::SealedTransportPolicy = |git_request_and_command_policy|::sealed_transport_policy(
+        |git_request_and_command_policy|::TRANSPORT_FILE,
+        false
+    );
+    assert_true(file_denied.allow_file == |git_request_and_command_policy|::ALLOW_NEVER);
+    assert_true(file_denied.allow_https == |git_request_and_command_policy|::ALLOW_NEVER);
+    assert_true(file_denied.allow_ssh == |git_request_and_command_policy|::ALLOW_NEVER);
 
-    let file_allowed: |gp|::SealedTransportPolicy = |gp|::sealed_transport_policy(|gp|::TRANSPORT_FILE, true);
-    assert_true(file_allowed.allow_file == |gp|::ALLOW_ALWAYS);
-    assert_true(file_allowed.allow_https == |gp|::ALLOW_NEVER);
-    assert_true(file_allowed.allow_ssh == |gp|::ALLOW_NEVER);
+    let file_allowed: |git_request_and_command_policy|::SealedTransportPolicy = |git_request_and_command_policy|::sealed_transport_policy(
+        |git_request_and_command_policy|::TRANSPORT_FILE,
+        true
+    );
+    assert_true(file_allowed.allow_file == |git_request_and_command_policy|::ALLOW_ALWAYS);
+    assert_true(file_allowed.allow_https == |git_request_and_command_policy|::ALLOW_NEVER);
+    assert_true(file_allowed.allow_ssh == |git_request_and_command_policy|::ALLOW_NEVER);
     assert_true(file_allowed.format_heap_allocs == 0u64);
 }
 
@@ -90,18 +105,50 @@ public machine test_command_and_cache_reconciliation_precedence()
     crashes? Trap
 {
     // Cleanup failure outranks budget expiry
-    assert_true(|gp|::reconcile_git_command_result(|gp|::OUTCOME_CLEANUP_FAILED, |gp|::OUTCOME_BUDGET_EXPIRED) == |gp|::OUTCOME_CLEANUP_FAILED);
+    assert_true(|git_request_and_command_policy|::reconcile_git_command_result(
+        |git_request_and_command_policy|::OUTCOME_CLEANUP_FAILED,
+        |git_request_and_command_policy|::OUTCOME_BUDGET_EXPIRED
+    ) == |git_request_and_command_policy|::OUTCOME_CLEANUP_FAILED);
     // Budget expiry outranks ordinary command failure and success
-    assert_true(|gp|::reconcile_git_command_result(|gp|::OUTCOME_GIT_FAILED, |gp|::OUTCOME_BUDGET_EXPIRED) == |gp|::OUTCOME_BUDGET_EXPIRED);
-    assert_true(|gp|::reconcile_git_command_result(|gp|::OUTCOME_OK, |gp|::OUTCOME_BUDGET_EXPIRED) == |gp|::OUTCOME_BUDGET_EXPIRED);
+    assert_true(|git_request_and_command_policy|::reconcile_git_command_result(
+        |git_request_and_command_policy|::OUTCOME_GIT_FAILED,
+        |git_request_and_command_policy|::OUTCOME_BUDGET_EXPIRED
+    ) == |git_request_and_command_policy|::OUTCOME_BUDGET_EXPIRED);
+    assert_true(|git_request_and_command_policy|::reconcile_git_command_result(
+        |git_request_and_command_policy|::OUTCOME_OK,
+        |git_request_and_command_policy|::OUTCOME_BUDGET_EXPIRED
+    ) == |git_request_and_command_policy|::OUTCOME_BUDGET_EXPIRED);
     // When budget is OK, preserve command outcome
-    assert_true(|gp|::reconcile_git_command_result(|gp|::OUTCOME_GIT_FAILED, |gp|::OUTCOME_OK) == |gp|::OUTCOME_GIT_FAILED);
+    assert_true(|git_request_and_command_policy|::reconcile_git_command_result(
+        |git_request_and_command_policy|::OUTCOME_GIT_FAILED,
+        |git_request_and_command_policy|::OUTCOME_OK
+    ) == |git_request_and_command_policy|::OUTCOME_GIT_FAILED);
 
     // Cache reconciliation: namespace > invalidation > operation
-    assert_true(|gp|::reconcile_git_cache_operation_result(|gp|::OUTCOME_GIT_FAILED, |gp|::OUTCOME_NAMESPACE_INVALID, true, |gp|::OUTCOME_INVALIDATION_FAILED) == |gp|::OUTCOME_NAMESPACE_INVALID);
-    assert_true(|gp|::reconcile_git_cache_operation_result(|gp|::OUTCOME_GIT_FAILED, |gp|::OUTCOME_OK, true, |gp|::OUTCOME_INVALIDATION_FAILED) == |gp|::OUTCOME_INVALIDATION_FAILED);
-    assert_true(|gp|::reconcile_git_cache_operation_result(|gp|::OUTCOME_GIT_FAILED, |gp|::OUTCOME_OK, true, |gp|::OUTCOME_OK) == |gp|::OUTCOME_GIT_FAILED);
-    assert_true(|gp|::reconcile_git_cache_operation_result(|gp|::OUTCOME_OK, |gp|::OUTCOME_OK, false, |gp|::OUTCOME_INVALIDATION_FAILED) == |gp|::OUTCOME_OK);
+    assert_true(|git_request_and_command_policy|::reconcile_git_cache_operation_result(
+        |git_request_and_command_policy|::OUTCOME_GIT_FAILED,
+        |git_request_and_command_policy|::OUTCOME_NAMESPACE_INVALID,
+        true,
+        |git_request_and_command_policy|::OUTCOME_INVALIDATION_FAILED
+    ) == |git_request_and_command_policy|::OUTCOME_NAMESPACE_INVALID);
+    assert_true(|git_request_and_command_policy|::reconcile_git_cache_operation_result(
+        |git_request_and_command_policy|::OUTCOME_GIT_FAILED,
+        |git_request_and_command_policy|::OUTCOME_OK,
+        true,
+        |git_request_and_command_policy|::OUTCOME_INVALIDATION_FAILED
+    ) == |git_request_and_command_policy|::OUTCOME_INVALIDATION_FAILED);
+    assert_true(|git_request_and_command_policy|::reconcile_git_cache_operation_result(
+        |git_request_and_command_policy|::OUTCOME_GIT_FAILED,
+        |git_request_and_command_policy|::OUTCOME_OK,
+        true,
+        |git_request_and_command_policy|::OUTCOME_OK
+    ) == |git_request_and_command_policy|::OUTCOME_GIT_FAILED);
+    assert_true(|git_request_and_command_policy|::reconcile_git_cache_operation_result(
+        |git_request_and_command_policy|::OUTCOME_OK,
+        |git_request_and_command_policy|::OUTCOME_OK,
+        false,
+        |git_request_and_command_policy|::OUTCOME_INVALIDATION_FAILED
+    ) == |git_request_and_command_policy|::OUTCOME_OK);
 }
 
 machine fill_long_revision_96_loop(
@@ -130,12 +177,12 @@ public machine test_unbounded_slice_git_revision_96()
 {
     mutable rev: [u8; 96];
     fill_long_revision_96_loop(@mutable rev[..], 0u64);
-    let ok: |gp|::RevisionCheckResult = |gp|::validate_git_revision_slice(@rev[..], 128u64);
-    assert_true(ok.err == |gp|::REV_OK && ok.passes == 1u64);
+    let ok: |git_request_and_command_policy|::RevisionCheckResult = |git_request_and_command_policy|::validate_git_revision_slice(@rev[..], 128u64);
+    assert_true(ok.err == |git_request_and_command_policy|::REV_OK && ok.passes == 1u64);
 
     // Exceeding caller max_len fails closed with REV_TOO_LONG.
-    let too_long: |gp|::RevisionCheckResult = |gp|::validate_git_revision_slice(@rev[..], 80u64);
-    assert_true(too_long.err == |gp|::REV_TOO_LONG && too_long.passes == 0u64);
+    let too_long: |git_request_and_command_policy|::RevisionCheckResult = |git_request_and_command_policy|::validate_git_revision_slice(@rev[..], 80u64);
+    assert_true(too_long.err == |git_request_and_command_policy|::REV_TOO_LONG && too_long.passes == 0u64);
 
     // Trailing ".lock" past byte 64 (bytes 91..96) fails closed with REV_INVALID.
     rev[91u64] = 46u8;
@@ -143,7 +190,7 @@ public machine test_unbounded_slice_git_revision_96()
     rev[93u64] = 111u8;
     rev[94u64] = 99u8;
     rev[95u64] = 107u8;
-    assert_true(|gp|::validate_git_revision_slice(@rev[..], 128u64).err == |gp|::REV_INVALID);
+    assert_true(|git_request_and_command_policy|::validate_git_revision_slice(@rev[..], 128u64).err == |git_request_and_command_policy|::REV_INVALID);
     rev[91u64] = 97u8;
     rev[92u64] = 97u8;
     rev[93u64] = 97u8;
@@ -153,14 +200,14 @@ public machine test_unbounded_slice_git_revision_96()
     // Double dot ".." past byte 64 (bytes 82..83) fails closed with REV_INVALID.
     rev[82u64] = 46u8;
     rev[83u64] = 46u8;
-    assert_true(|gp|::validate_git_revision_slice(@rev[..], 128u64).err == |gp|::REV_INVALID);
+    assert_true(|git_request_and_command_policy|::validate_git_revision_slice(@rev[..], 128u64).err == |git_request_and_command_policy|::REV_INVALID);
 }
 
 public machine test_hardened_git_policy_gate()
     satisfies GitRequestAndCommandPolicyTests::run
     crashes? Trap
 {
-    let clean: |gp|::HardenedGitPolicySnapshot = |gp|::HardenedGitPolicySnapshot {
+    let clean: |git_request_and_command_policy|::HardenedGitPolicySnapshot = |git_request_and_command_policy|::HardenedGitPolicySnapshot {
         http_follow_redirects: false,
         hooks_path_non_empty: false,
         filters_enabled: false,
@@ -175,24 +222,64 @@ public machine test_hardened_git_policy_gate()
         no_replace_objects_env: true,
         config_nosystem_env: true
     };
-    assert_true(|gp|::verify_hardened_git_policy(clean, |gp|::TRANSPORT_HTTPS, |gp|::TRANSPORT_HTTPS, false) == |gp|::HARDENED_OK);
-    assert_true(|gp|::verify_hardened_git_policy(clean, |gp|::TRANSPORT_HTTPS, |gp|::TRANSPORT_FILE, false) == |gp|::HARDENED_ERR_TRANSPORT);
-    mutable bad: |gp|::HardenedGitPolicySnapshot = clean;
+    assert_true(|git_request_and_command_policy|::verify_hardened_git_policy(
+        clean,
+        |git_request_and_command_policy|::TRANSPORT_HTTPS,
+        |git_request_and_command_policy|::TRANSPORT_HTTPS,
+        false
+    ) == |git_request_and_command_policy|::HARDENED_OK);
+    assert_true(|git_request_and_command_policy|::verify_hardened_git_policy(
+        clean,
+        |git_request_and_command_policy|::TRANSPORT_HTTPS,
+        |git_request_and_command_policy|::TRANSPORT_FILE,
+        false
+    ) == |git_request_and_command_policy|::HARDENED_ERR_TRANSPORT);
+    mutable bad: |git_request_and_command_policy|::HardenedGitPolicySnapshot = clean;
     bad.http_follow_redirects = true;
-    assert_true(|gp|::verify_hardened_git_policy(bad, |gp|::TRANSPORT_HTTPS, |gp|::TRANSPORT_HTTPS, false) == |gp|::HARDENED_ERR_REDIRECTS);
+    assert_true(|git_request_and_command_policy|::verify_hardened_git_policy(
+        bad,
+        |git_request_and_command_policy|::TRANSPORT_HTTPS,
+        |git_request_and_command_policy|::TRANSPORT_HTTPS,
+        false
+    ) == |git_request_and_command_policy|::HARDENED_ERR_REDIRECTS);
     bad = clean;
     bad.hooks_path_non_empty = true;
-    assert_true(|gp|::verify_hardened_git_policy(bad, |gp|::TRANSPORT_HTTPS, |gp|::TRANSPORT_HTTPS, false) == |gp|::HARDENED_ERR_HOOKS);
+    assert_true(|git_request_and_command_policy|::verify_hardened_git_policy(
+        bad,
+        |git_request_and_command_policy|::TRANSPORT_HTTPS,
+        |git_request_and_command_policy|::TRANSPORT_HTTPS,
+        false
+    ) == |git_request_and_command_policy|::HARDENED_ERR_HOOKS);
     bad = clean;
     bad.filters_enabled = true;
-    assert_true(|gp|::verify_hardened_git_policy(bad, |gp|::TRANSPORT_HTTPS, |gp|::TRANSPORT_HTTPS, false) == |gp|::HARDENED_ERR_FILTERS);
+    assert_true(|git_request_and_command_policy|::verify_hardened_git_policy(
+        bad,
+        |git_request_and_command_policy|::TRANSPORT_HTTPS,
+        |git_request_and_command_policy|::TRANSPORT_HTTPS,
+        false
+    ) == |git_request_and_command_policy|::HARDENED_ERR_FILTERS);
     bad = clean;
     bad.submodules_enabled = true;
-    assert_true(|gp|::verify_hardened_git_policy(bad, |gp|::TRANSPORT_HTTPS, |gp|::TRANSPORT_HTTPS, false) == |gp|::HARDENED_ERR_SUBMODULES);
+    assert_true(|git_request_and_command_policy|::verify_hardened_git_policy(
+        bad,
+        |git_request_and_command_policy|::TRANSPORT_HTTPS,
+        |git_request_and_command_policy|::TRANSPORT_HTTPS,
+        false
+    ) == |git_request_and_command_policy|::HARDENED_ERR_SUBMODULES);
     bad = clean;
     bad.no_replace_objects_env = false;
-    assert_true(|gp|::verify_hardened_git_policy(bad, |gp|::TRANSPORT_HTTPS, |gp|::TRANSPORT_HTTPS, false) == |gp|::HARDENED_ERR_REPLACE_OBJECTS);
+    assert_true(|git_request_and_command_policy|::verify_hardened_git_policy(
+        bad,
+        |git_request_and_command_policy|::TRANSPORT_HTTPS,
+        |git_request_and_command_policy|::TRANSPORT_HTTPS,
+        false
+    ) == |git_request_and_command_policy|::HARDENED_ERR_REPLACE_OBJECTS);
     bad = clean;
     bad.config_nosystem_env = false;
-    assert_true(|gp|::verify_hardened_git_policy(bad, |gp|::TRANSPORT_HTTPS, |gp|::TRANSPORT_HTTPS, false) == |gp|::HARDENED_ERR_AMBIENT_CONFIG);
+    assert_true(|git_request_and_command_policy|::verify_hardened_git_policy(
+        bad,
+        |git_request_and_command_policy|::TRANSPORT_HTTPS,
+        |git_request_and_command_policy|::TRANSPORT_HTTPS,
+        false
+    ) == |git_request_and_command_policy|::HARDENED_ERR_AMBIENT_CONFIG);
 }

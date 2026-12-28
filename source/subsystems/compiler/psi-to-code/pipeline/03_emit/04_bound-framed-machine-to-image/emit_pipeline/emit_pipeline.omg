@@ -9,9 +9,9 @@ use {omega}/language/core/cryptography/sha256.omg;
 use {backend_isa_alpha}/encoding.omg as alpha;
 use {bound_framed_machine}/bound_framed_machine_program.omg as bound_ir;
 use {backend_target}/target_profile.omg as target_profile_mod;
-use {native_image}/imports_and_thunks.omg as thk;
-use {system}/virtual_memory/virtual_memory.omg as vm;
-use {system}/virtual_memory/dynamic_buffer.omg as dyn;
+use {native_image}/imports_and_thunks.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+use {system}/virtual_memory/dynamic_buffer.omg;
 
 public const EMIT_OK: u32 = 0u32;
 public const EMIT_REFUSAL_NOT_ADMITTED: u32 = 400u32;
@@ -35,35 +35,35 @@ const ALPHA_FUNCTIONS_MEDIUM: u64 = 128u64;
 
 machine encode_alpha_with_scratch(
     bound: @|bound_ir|::BoundFramedMachineProgram,
-    bf_functions: @[|bound_ir|::BoundFunctionEntry],
-    bf_parameter_moves: @[|bound_ir|::ParameterMove],
-    bf_blocks: @[|bound_ir|::BoundBlockEntry],
-    bf_instructions: @[|bound_ir|::BoundInstructionEntry],
-    bf_terminators: @[|bound_ir|::BoundTerminatorEntry],
+    bound_functions: @[|bound_ir|::BoundFunctionEntry],
+    bound_parameter_moves: @[|bound_ir|::ParameterMove],
+    bound_blocks: @[|bound_ir|::BoundBlockEntry],
+    bound_instructions: @[|bound_ir|::BoundInstructionEntry],
+    bound_terminators: @[|bound_ir|::BoundTerminatorEntry],
     bf_trapping: @[|bound_ir|::TrappingInteger],
-    bf_arg_rows: @[|bound_ir|::CallArgument],
+    bound_argument_rows: @[|bound_ir|::CallArgument],
     selected_profile: u8,
     image_output: @mutable [u8],
     alpha_labels: @mutable [u64],
     alpha_functions: @mutable [u64]
 ) -> EmittedNativeImage
-    requires bf_functions.length == |bound_ir|::MAX_BOUND_FUNCTIONS
-    requires bf_parameter_moves.length == |bound_ir|::MAX_BOUND_FUNCTIONS * |bound_ir|::MAX_PARAMETERS
-    requires bf_blocks.length == |bound_ir|::MAX_BOUND_BLOCKS
-    requires bf_instructions.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
-    requires bf_terminators.length == |bound_ir|::MAX_BOUND_BLOCKS
+    requires bound_functions.length == |bound_ir|::MAX_BOUND_FUNCTIONS
+    requires bound_parameter_moves.length == |bound_ir|::MAX_BOUND_FUNCTIONS * |bound_ir|::MAX_PARAMETERS
+    requires bound_blocks.length == |bound_ir|::MAX_BOUND_BLOCKS
+    requires bound_instructions.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
+    requires bound_terminators.length == |bound_ir|::MAX_BOUND_BLOCKS
     requires bf_trapping.length == |bound_ir|::MAX_BOUND_TRAPPING
-    requires bf_arg_rows.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
+    requires bound_argument_rows.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
 {
     let outcome: EmittedNativeImage = match |alpha|::encode(
             bound,
-            bf_functions,
-            bf_parameter_moves,
-            bf_blocks,
-            bf_instructions,
-            bf_terminators,
+            bound_functions,
+            bound_parameter_moves,
+            bound_blocks,
+            bound_instructions,
+            bound_terminators,
             bf_trapping,
-            bf_arg_rows,
+            bound_argument_rows,
             image_output,
             alpha_labels,
             alpha_functions
@@ -88,35 +88,35 @@ machine encode_alpha_with_scratch(
 
 machine encode_alpha_small(
     bound: @|bound_ir|::BoundFramedMachineProgram,
-    bf_functions: @[|bound_ir|::BoundFunctionEntry],
-    bf_parameter_moves: @[|bound_ir|::ParameterMove],
-    bf_blocks: @[|bound_ir|::BoundBlockEntry],
-    bf_instructions: @[|bound_ir|::BoundInstructionEntry],
-    bf_terminators: @[|bound_ir|::BoundTerminatorEntry],
+    bound_functions: @[|bound_ir|::BoundFunctionEntry],
+    bound_parameter_moves: @[|bound_ir|::ParameterMove],
+    bound_blocks: @[|bound_ir|::BoundBlockEntry],
+    bound_instructions: @[|bound_ir|::BoundInstructionEntry],
+    bound_terminators: @[|bound_ir|::BoundTerminatorEntry],
     bf_trapping: @[|bound_ir|::TrappingInteger],
-    bf_arg_rows: @[|bound_ir|::CallArgument],
+    bound_argument_rows: @[|bound_ir|::CallArgument],
     selected_profile: u8,
     image_output: @mutable [u8]
 ) -> EmittedNativeImage
-    requires bf_functions.length == |bound_ir|::MAX_BOUND_FUNCTIONS
-    requires bf_parameter_moves.length == |bound_ir|::MAX_BOUND_FUNCTIONS * |bound_ir|::MAX_PARAMETERS
-    requires bf_blocks.length == |bound_ir|::MAX_BOUND_BLOCKS
-    requires bf_instructions.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
-    requires bf_terminators.length == |bound_ir|::MAX_BOUND_BLOCKS
+    requires bound_functions.length == |bound_ir|::MAX_BOUND_FUNCTIONS
+    requires bound_parameter_moves.length == |bound_ir|::MAX_BOUND_FUNCTIONS * |bound_ir|::MAX_PARAMETERS
+    requires bound_blocks.length == |bound_ir|::MAX_BOUND_BLOCKS
+    requires bound_instructions.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
+    requires bound_terminators.length == |bound_ir|::MAX_BOUND_BLOCKS
     requires bf_trapping.length == |bound_ir|::MAX_BOUND_TRAPPING
-    requires bf_arg_rows.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
+    requires bound_argument_rows.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
 {
     mutable alpha_labels: [u64; ALPHA_LABELS_SMALL];
     mutable alpha_functions: [u64; ALPHA_FUNCTIONS_SMALL];
     encode_alpha_with_scratch(
         bound,
-        bf_functions,
-        bf_parameter_moves,
-        bf_blocks,
-        bf_instructions,
-        bf_terminators,
+        bound_functions,
+        bound_parameter_moves,
+        bound_blocks,
+        bound_instructions,
+        bound_terminators,
         bf_trapping,
-        bf_arg_rows,
+        bound_argument_rows,
         selected_profile,
         image_output,
         @mutable alpha_labels[..],
@@ -126,35 +126,35 @@ machine encode_alpha_small(
 
 machine encode_alpha_medium(
     bound: @|bound_ir|::BoundFramedMachineProgram,
-    bf_functions: @[|bound_ir|::BoundFunctionEntry],
-    bf_parameter_moves: @[|bound_ir|::ParameterMove],
-    bf_blocks: @[|bound_ir|::BoundBlockEntry],
-    bf_instructions: @[|bound_ir|::BoundInstructionEntry],
-    bf_terminators: @[|bound_ir|::BoundTerminatorEntry],
+    bound_functions: @[|bound_ir|::BoundFunctionEntry],
+    bound_parameter_moves: @[|bound_ir|::ParameterMove],
+    bound_blocks: @[|bound_ir|::BoundBlockEntry],
+    bound_instructions: @[|bound_ir|::BoundInstructionEntry],
+    bound_terminators: @[|bound_ir|::BoundTerminatorEntry],
     bf_trapping: @[|bound_ir|::TrappingInteger],
-    bf_arg_rows: @[|bound_ir|::CallArgument],
+    bound_argument_rows: @[|bound_ir|::CallArgument],
     selected_profile: u8,
     image_output: @mutable [u8]
 ) -> EmittedNativeImage
-    requires bf_functions.length == |bound_ir|::MAX_BOUND_FUNCTIONS
-    requires bf_parameter_moves.length == |bound_ir|::MAX_BOUND_FUNCTIONS * |bound_ir|::MAX_PARAMETERS
-    requires bf_blocks.length == |bound_ir|::MAX_BOUND_BLOCKS
-    requires bf_instructions.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
-    requires bf_terminators.length == |bound_ir|::MAX_BOUND_BLOCKS
+    requires bound_functions.length == |bound_ir|::MAX_BOUND_FUNCTIONS
+    requires bound_parameter_moves.length == |bound_ir|::MAX_BOUND_FUNCTIONS * |bound_ir|::MAX_PARAMETERS
+    requires bound_blocks.length == |bound_ir|::MAX_BOUND_BLOCKS
+    requires bound_instructions.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
+    requires bound_terminators.length == |bound_ir|::MAX_BOUND_BLOCKS
     requires bf_trapping.length == |bound_ir|::MAX_BOUND_TRAPPING
-    requires bf_arg_rows.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
+    requires bound_argument_rows.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
 {
     mutable alpha_labels: [u64; ALPHA_LABELS_MEDIUM];
     mutable alpha_functions: [u64; ALPHA_FUNCTIONS_MEDIUM];
     encode_alpha_with_scratch(
         bound,
-        bf_functions,
-        bf_parameter_moves,
-        bf_blocks,
-        bf_instructions,
-        bf_terminators,
+        bound_functions,
+        bound_parameter_moves,
+        bound_blocks,
+        bound_instructions,
+        bound_terminators,
         bf_trapping,
-        bf_arg_rows,
+        bound_argument_rows,
         selected_profile,
         image_output,
         @mutable alpha_labels[..],
@@ -164,52 +164,52 @@ machine encode_alpha_medium(
 
 machine encode_alpha_large(
     bound: @|bound_ir|::BoundFramedMachineProgram,
-    bf_functions: @[|bound_ir|::BoundFunctionEntry],
-    bf_parameter_moves: @[|bound_ir|::ParameterMove],
-    bf_blocks: @[|bound_ir|::BoundBlockEntry],
-    bf_instructions: @[|bound_ir|::BoundInstructionEntry],
-    bf_terminators: @[|bound_ir|::BoundTerminatorEntry],
+    bound_functions: @[|bound_ir|::BoundFunctionEntry],
+    bound_parameter_moves: @[|bound_ir|::ParameterMove],
+    bound_blocks: @[|bound_ir|::BoundBlockEntry],
+    bound_instructions: @[|bound_ir|::BoundInstructionEntry],
+    bound_terminators: @[|bound_ir|::BoundTerminatorEntry],
     bf_trapping: @[|bound_ir|::TrappingInteger],
-    bf_arg_rows: @[|bound_ir|::CallArgument],
+    bound_argument_rows: @[|bound_ir|::CallArgument],
     selected_profile: u8,
     image_output: @mutable [u8]
 ) -> EmittedNativeImage
-    requires bf_functions.length == |bound_ir|::MAX_BOUND_FUNCTIONS
-    requires bf_parameter_moves.length == |bound_ir|::MAX_BOUND_FUNCTIONS * |bound_ir|::MAX_PARAMETERS
-    requires bf_blocks.length == |bound_ir|::MAX_BOUND_BLOCKS
-    requires bf_instructions.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
-    requires bf_terminators.length == |bound_ir|::MAX_BOUND_BLOCKS
+    requires bound_functions.length == |bound_ir|::MAX_BOUND_FUNCTIONS
+    requires bound_parameter_moves.length == |bound_ir|::MAX_BOUND_FUNCTIONS * |bound_ir|::MAX_PARAMETERS
+    requires bound_blocks.length == |bound_ir|::MAX_BOUND_BLOCKS
+    requires bound_instructions.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
+    requires bound_terminators.length == |bound_ir|::MAX_BOUND_BLOCKS
     requires bf_trapping.length == |bound_ir|::MAX_BOUND_TRAPPING
-    requires bf_arg_rows.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
-    reaches |vm|::OsPageMemory
+    requires bound_argument_rows.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
+    reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: EmittedNativeImage = match |dyn|::allocate_zeroed::<u64>(|bound_ir|::MAX_BOUND_BLOCKS) {
-        |dyn|::CreateOutcome::Failed -> failed_emit(EMIT_REFUSAL_BUFFER_TOO_SMALL, 0, selected_profile),
-        |dyn|::CreateOutcome::Ok { buffer as raw_labels } ->
-            match |dyn|::allocate_zeroed::<u64>(|bound_ir|::MAX_BOUND_FUNCTIONS) {
-                |dyn|::CreateOutcome::Failed -> {
-                    |dyn|::release::<u64>(move raw_labels);
+    let outcome: EmittedNativeImage = match |dynamic_buffer|::allocate_zeroed::<u64>(|bound_ir|::MAX_BOUND_BLOCKS) {
+        |dynamic_buffer|::CreateOutcome::Failed -> failed_emit(EMIT_REFUSAL_BUFFER_TOO_SMALL, 0, selected_profile),
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as raw_labels } ->
+            match |dynamic_buffer|::allocate_zeroed::<u64>(|bound_ir|::MAX_BOUND_FUNCTIONS) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<u64>(move raw_labels);
                     failed_emit(EMIT_REFUSAL_BUFFER_TOO_SMALL, 0, selected_profile)
                 },
-                |dyn|::CreateOutcome::Ok { buffer as raw_funcs } -> {
-                    mutable alpha_labels_buf: |dyn|::DynamicBuffer<u64> = move raw_labels;
-                    mutable alpha_functions_buf: |dyn|::DynamicBuffer<u64> = move raw_funcs;
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as raw_funcs } -> {
+                    mutable alpha_labels_buffer: |dynamic_buffer|::DynamicBuffer<u64> = move raw_labels;
+                    mutable alpha_functions_buffer: |dynamic_buffer|::DynamicBuffer<u64> = move raw_funcs;
                     let result: EmittedNativeImage = encode_alpha_with_scratch(
                         bound,
-                        bf_functions,
-                        bf_parameter_moves,
-                        bf_blocks,
-                        bf_instructions,
-                        bf_terminators,
+                        bound_functions,
+                        bound_parameter_moves,
+                        bound_blocks,
+                        bound_instructions,
+                        bound_terminators,
                         bf_trapping,
-                        bf_arg_rows,
+                        bound_argument_rows,
                         selected_profile,
                         image_output,
-                        |dyn|::as_mut_slice::<u64>(@mutable alpha_labels_buf),
-                        |dyn|::as_mut_slice::<u64>(@mutable alpha_functions_buf)
+                        |dynamic_buffer|::as_mut_slice::<u64>(@mutable alpha_labels_buffer),
+                        |dynamic_buffer|::as_mut_slice::<u64>(@mutable alpha_functions_buffer)
                     );
-                    |dyn|::release::<u64>(move alpha_functions_buf);
-                    |dyn|::release::<u64>(move alpha_labels_buf);
+                    |dynamic_buffer|::release::<u64>(move alpha_functions_buffer);
+                    |dynamic_buffer|::release::<u64>(move alpha_labels_buffer);
                     result
                 }
             }
@@ -219,62 +219,62 @@ machine encode_alpha_large(
 
 machine encode_alpha_tiered(
     bound: @|bound_ir|::BoundFramedMachineProgram,
-    bf_functions: @[|bound_ir|::BoundFunctionEntry],
-    bf_parameter_moves: @[|bound_ir|::ParameterMove],
-    bf_blocks: @[|bound_ir|::BoundBlockEntry],
-    bf_instructions: @[|bound_ir|::BoundInstructionEntry],
-    bf_terminators: @[|bound_ir|::BoundTerminatorEntry],
+    bound_functions: @[|bound_ir|::BoundFunctionEntry],
+    bound_parameter_moves: @[|bound_ir|::ParameterMove],
+    bound_blocks: @[|bound_ir|::BoundBlockEntry],
+    bound_instructions: @[|bound_ir|::BoundInstructionEntry],
+    bound_terminators: @[|bound_ir|::BoundTerminatorEntry],
     bf_trapping: @[|bound_ir|::TrappingInteger],
-    bf_arg_rows: @[|bound_ir|::CallArgument],
+    bound_argument_rows: @[|bound_ir|::CallArgument],
     selected_profile: u8,
     image_output: @mutable [u8]
 ) -> EmittedNativeImage
-    requires bf_functions.length == |bound_ir|::MAX_BOUND_FUNCTIONS
-    requires bf_parameter_moves.length == |bound_ir|::MAX_BOUND_FUNCTIONS * |bound_ir|::MAX_PARAMETERS
-    requires bf_blocks.length == |bound_ir|::MAX_BOUND_BLOCKS
-    requires bf_instructions.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
-    requires bf_terminators.length == |bound_ir|::MAX_BOUND_BLOCKS
+    requires bound_functions.length == |bound_ir|::MAX_BOUND_FUNCTIONS
+    requires bound_parameter_moves.length == |bound_ir|::MAX_BOUND_FUNCTIONS * |bound_ir|::MAX_PARAMETERS
+    requires bound_blocks.length == |bound_ir|::MAX_BOUND_BLOCKS
+    requires bound_instructions.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
+    requires bound_terminators.length == |bound_ir|::MAX_BOUND_BLOCKS
     requires bf_trapping.length == |bound_ir|::MAX_BOUND_TRAPPING
-    requires bf_arg_rows.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
-    reaches |vm|::OsPageMemory
+    requires bound_argument_rows.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
+    reaches |virtual_memory|::OsPageMemory
 {
     transition {
         bound.block_count <= ALPHA_LABELS_SMALL && bound.function_count <= ALPHA_FUNCTIONS_SMALL ->
             encode_alpha_small(
                 bound,
-                bf_functions,
-                bf_parameter_moves,
-                bf_blocks,
-                bf_instructions,
-                bf_terminators,
+                bound_functions,
+                bound_parameter_moves,
+                bound_blocks,
+                bound_instructions,
+                bound_terminators,
                 bf_trapping,
-                bf_arg_rows,
+                bound_argument_rows,
                 selected_profile,
                 image_output
             ),
         bound.block_count <= ALPHA_LABELS_MEDIUM && bound.function_count <= ALPHA_FUNCTIONS_MEDIUM ->
             encode_alpha_medium(
                 bound,
-                bf_functions,
-                bf_parameter_moves,
-                bf_blocks,
-                bf_instructions,
-                bf_terminators,
+                bound_functions,
+                bound_parameter_moves,
+                bound_blocks,
+                bound_instructions,
+                bound_terminators,
                 bf_trapping,
-                bf_arg_rows,
+                bound_argument_rows,
                 selected_profile,
                 image_output
             ),
         _ ->
             encode_alpha_large(
                 bound,
-                bf_functions,
-                bf_parameter_moves,
-                bf_blocks,
-                bf_instructions,
-                bf_terminators,
+                bound_functions,
+                bound_parameter_moves,
+                bound_blocks,
+                bound_instructions,
+                bound_terminators,
                 bf_trapping,
-                bf_arg_rows,
+                bound_argument_rows,
                 selected_profile,
                 image_output
             )
@@ -407,7 +407,7 @@ public machine emit_batch(
     workspace: @mutable EmitScratch,
     functions: @mutable [|physical|::PhysicalStackFunction],
     function_offsets: @mutable [u32],
-    slot_calls: @mutable [|thk|::SlotCallSite],
+    slot_calls: @mutable [|imports_and_thunks|::SlotCallSite],
     call_patch_offsets: @mutable [u32],
     calls: @mutable [|physical|::PhysicalStackCall],
     nodes: @mutable [|demand|::VisitNode],
@@ -434,7 +434,7 @@ public machine emit_batch(
     requires bf_terminators.length == |bound_ir|::MAX_BOUND_BLOCKS
     requires bf_trapping.length == |bound_ir|::MAX_BOUND_TRAPPING
     requires bf_arg_rows.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let outcome: EmittedNativeImage = match |hosted_image|::create_hosted_storage(first == 0u64 && bound.function_count == total) {
         |hosted_image|::HostedStorageOutcome::Failed -> failed_emit(EMIT_REFUSAL_BUFFER_TOO_SMALL, first, selected_profile),
@@ -499,7 +499,7 @@ public machine emit_batch_with_storage(
     workspace: @mutable EmitScratch,
     functions: @mutable [|physical|::PhysicalStackFunction],
     function_offsets: @mutable [u32],
-    slot_calls: @mutable [|thk|::SlotCallSite],
+    slot_calls: @mutable [|imports_and_thunks|::SlotCallSite],
     call_patch_offsets: @mutable [u32],
     calls: @mutable [|physical|::PhysicalStackCall],
     nodes: @mutable [|demand|::VisitNode],
@@ -526,7 +526,7 @@ public machine emit_batch_with_storage(
     requires bf_terminators.length == |bound_ir|::MAX_BOUND_BLOCKS
     requires bf_trapping.length == |bound_ir|::MAX_BOUND_TRAPPING
     requires bf_arg_rows.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let hosted_capacity: u64 = hosted_text_length(text_store.length);
     let ready: bool8 = first == 0 || (first == workspace.pending_functions && total == workspace.pending_total && selected_profile == workspace.pending_profile
@@ -619,7 +619,7 @@ public machine emit_single_function(
     workspace: @mutable EmitScratch,
     functions: @mutable [|physical|::PhysicalStackFunction],
     function_offsets: @mutable [u32],
-    slot_calls: @mutable [|thk|::SlotCallSite],
+    slot_calls: @mutable [|imports_and_thunks|::SlotCallSite],
     call_patch_offsets: @mutable [u32],
     calls: @mutable [|physical|::PhysicalStackCall],
     nodes: @mutable [|demand|::VisitNode],
@@ -646,7 +646,7 @@ public machine emit_single_function(
     requires bf_terminators.length == |bound_ir|::MAX_BOUND_BLOCKS
     requires bf_trapping.length == |bound_ir|::MAX_BOUND_TRAPPING
     requires bf_arg_rows.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let hosted_capacity: u64 = hosted_text_length(text_store.length);
     let outcome: EmittedNativeImage = match {
@@ -709,7 +709,7 @@ public machine link_image(
     workspace: @mutable EmitScratch,
     functions: @[|physical|::PhysicalStackFunction],
     function_offsets: @[u32],
-    slot_calls: @[|thk|::SlotCallSite],
+    slot_calls: @[|imports_and_thunks|::SlotCallSite],
     call_patch_offsets: @[u32],
     calls: @[|physical|::PhysicalStackCall],
     call_patch_count: u64,
@@ -722,7 +722,7 @@ public machine link_image(
     container_scratch: @mutable [u8],
     image_output: @mutable [u8]
 ) -> EmittedNativeImage
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let hosted_capacity: u64 = hosted_text_length(text_store.length);
     let outcome: EmittedNativeImage = match {
@@ -777,7 +777,7 @@ public machine emit_into_mapped_slice(
     workspace: @mutable EmitScratch,
     functions: @mutable [|physical|::PhysicalStackFunction],
     function_offsets: @mutable [u32],
-    slot_calls: @mutable [|thk|::SlotCallSite],
+    slot_calls: @mutable [|imports_and_thunks|::SlotCallSite],
     call_patch_offsets: @mutable [u32],
     calls: @mutable [|physical|::PhysicalStackCall],
     nodes: @mutable [|demand|::VisitNode],

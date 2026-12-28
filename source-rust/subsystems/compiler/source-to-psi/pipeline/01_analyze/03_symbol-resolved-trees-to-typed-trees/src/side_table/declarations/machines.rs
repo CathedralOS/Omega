@@ -13,8 +13,8 @@ impl<'input> SideTableTyper<'input> {
             .type_pool
             .arguments_slice(row.data_first, row.data_second)
             .first()?;
-        let first_param = TypeId::new(first_param_raw)?;
-        let carrier = self.typed.type_pool.peel_references(first_param);
+        let first_parameter = TypeId::new(first_param_raw)?;
+        let carrier = self.typed.type_pool.peel_references(first_parameter);
         let carrier_row = self.typed.type_pool.row(carrier)?;
         matches!(carrier_row.kind, TypeKind::Data | TypeKind::GenericInstance)
             .then_some(carrier_row.data_first)
@@ -324,14 +324,14 @@ impl<'input> SideTableTyper<'input> {
                 .as_ref()
                 .map(|requirement| requirement.as_str(self.ast).to_owned())
                 .unwrap_or_default();
-            let trait_args: Option<Vec<TypeId>> = self
+            let trait_arguments: Option<Vec<TypeId>> = self
                 .ast
                 .type_references
                 .type_reference_handles(clause.arguments)
                 .iter()
                 .map(|&arg| self.lower_type_reference(arg, clause.trait_name.source_span()))
                 .collect();
-            let Some(trait_args) = trait_args else {
+            let Some(trait_arguments) = trait_arguments else {
                 self.record_refusal(
                     TypeRefusalKind::ContractMismatch,
                     clause.trait_name.source_span(),
@@ -350,7 +350,7 @@ impl<'input> SideTableTyper<'input> {
                 machine_symbol,
                 required,
                 std::sync::Arc::from(req_name),
-                std::sync::Arc::from(trait_args),
+                std::sync::Arc::from(trait_arguments),
                 lifetimes,
             ));
         }
@@ -513,8 +513,9 @@ impl<'input> SideTableTyper<'input> {
         // Use a deterministic synthetic owner key for signature-local generic parameters
         // so trait/callable method type parameters (e.g. `<const Count: u64>`, `<T>`)
         // stay in scope while lowering the signature's parameter and return types.
-        let sig_owner = Self::signature_generic_owner(span);
-        let saved_generics = self.push_generic_parameters(sig_owner, signature.type_parameters);
+        let signature_owner = Self::signature_generic_owner(span);
+        let saved_generics =
+            self.push_generic_parameters(signature_owner, signature.type_parameters);
         let mut parameter_types = Vec::new();
         for &parameter_handle in self.ast.items.state_parameters(signature.parameters) {
             let parameter = self.ast.items.state_parameter(parameter_handle);
@@ -530,11 +531,11 @@ impl<'input> SideTableTyper<'input> {
         self.lower_service_clause_type_arguments(signature.invokes, span);
         self.active_generic_params.truncate(saved_generics);
         self.active_lifetimes.truncate(saved_lifetimes);
-        let machine_ty = self
+        let machine_type = self
             .typed
             .type_pool
             .intern_machine(&parameter_types, return_type);
-        (machine_ty, sig_owner)
+        (machine_type, signature_owner)
     }
 
     pub(super) fn lower_service_clause_type_arguments(

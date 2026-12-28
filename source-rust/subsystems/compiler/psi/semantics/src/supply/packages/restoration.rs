@@ -88,17 +88,17 @@ fn field_homes(
                 .as_structural()?;
             let concrete_reference_id =
                 crate::inline_descriptor_type(references.type_index(), concrete, member.path)?.id;
-            let arg = fields
+            let argument = fields
                 .iter()
                 .find(|initializer| initializer.field == member.field)?
                 .value
                 .as_structural()?;
             input_path.clear();
-            input_path.extend_from_slice(&arg.path);
+            input_path.extend_from_slice(&argument.path);
             input_path.extend_from_slice(member.path);
             let input = references.type_index().descriptor_location(
-                arg.place,
-                machine.structural_place_type(arg.place)?,
+                argument.place,
+                machine.structural_place_type(argument.place)?,
                 &input_path,
                 None,
             )?;
@@ -154,7 +154,7 @@ pub fn local_call_write_origins(
             let Some(arg_root) = machine.structural_place_type(arg.place) else {
                 return false;
             };
-            let arg_location = {
+            let argument_location = {
                 let type_index = references.type_index();
                 let Ok(arg_path) = crate::resolved_structural_path(type_index, arg_root, &arg.path)
                 else {
@@ -182,7 +182,7 @@ pub fn local_call_write_origins(
                 }
             };
             references
-                .symbolic_source_origins(machine.id, at, &arg_location)
+                .symbolic_source_origins(machine.id, at, &argument_location)
                 .into_iter()
                 .flatten()
                 .any(|origin| {
@@ -259,17 +259,17 @@ pub(crate) fn opened_call_homes(
     else {
         return homes;
     };
-    for (argument_index, arg) in structural_arguments.iter().enumerate() {
+    for (argument_index, argument) in structural_arguments.iter().enumerate() {
         if checked
             .borrowed_argument(machine.id, operation.id, argument_index)
             .is_none()
         {
             continue;
         }
-        let Some((StructuralPathSegment::Referent, carrier)) = arg.path.split_last() else {
+        let Some((StructuralPathSegment::Referent, carrier)) = argument.path.split_last() else {
             continue;
         };
-        let Some(arg_root) = machine.structural_place_type(arg.place) else {
+        let Some(arg_root) = machine.structural_place_type(argument.place) else {
             continue;
         };
         let Some(member) = fields::hidden_reference_field_indexed(
@@ -285,14 +285,17 @@ pub(crate) fn opened_call_homes(
             machine,
             at,
             references,
-            (arg.place, carrier),
+            (argument.place, carrier),
             member,
             checked,
         )
         .or_else(|| {
-            let slot = references
-                .type_index()
-                .descriptor_location(arg.place, arg_root, carrier, None)?;
+            let slot = references.type_index().descriptor_location(
+                argument.place,
+                arg_root,
+                carrier,
+                None,
+            )?;
             super::returned::local_result_homes(
                 module,
                 machine,
@@ -311,7 +314,7 @@ pub(crate) fn opened_call_homes(
             continue;
         }
         let type_index = references.type_index();
-        let input = type_index.descriptor_location(arg.place, arg_root, &arg.path, None);
+        let input = type_index.descriptor_location(argument.place, arg_root, &argument.path, None);
         let backing = machine
             .structural_place_type(*source)
             .and_then(|root| type_index.descriptor_location(*source, root, path, None));

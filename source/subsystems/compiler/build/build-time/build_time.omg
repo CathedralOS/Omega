@@ -8,10 +8,10 @@
 // - `scalars.omg`     — build-time scalar values
 // - `scopes.omg`      — evaluation scopes
 
-use demand.omg as bt_dm;
-use invocations.omg as bt_inv;
-use projection.omg as bt_prj;
-use receipts.omg as bt_rc;
+use demand.omg;
+use invocations.omg;
+use projection.omg;
+use receipts.omg;
 use scalars.omg as bt_sc;
 use scopes.omg as bt_scp;
 
@@ -19,7 +19,7 @@ public machine bt_job_handle(
     job_handles: @[u32],
     application_id: u64
 ) -> u32 {
-    |bt_dm|::job_handle(job_handles, application_id)
+    |demand|::job_handle(job_handles, application_id)
 }
 
 public machine bt_same_account(
@@ -28,13 +28,13 @@ public machine bt_same_account(
     actual_present: bool8,
     actual_id: u64
 ) -> bool8 {
-    |bt_inv|::same_account(expected_present, expected_id, actual_present, actual_id)
+    |invocations|::same_account(expected_present, expected_id, actual_present, actual_id)
 }
 
 public machine bt_is_finite_family_type_name(
     type_name: @[u8]
 ) -> bool8 {
-    |bt_prj|::is_finite_family_type_name(type_name)
+    |projection|::is_finite_family_type_name(type_name)
 }
 
 public machine bt_validate_scalar_charge(
@@ -43,7 +43,7 @@ public machine bt_validate_scalar_charge(
     attribution_units: @[u64],
     is_evaluate_entry: bool8
 ) -> u8 {
-    |bt_rc|::validate_scalar_charge(schedule_matches, total_units, attribution_units, is_evaluate_entry)
+    |receipts|::validate_scalar_charge(schedule_matches, total_units, attribution_units, is_evaluate_entry)
 }
 
 public machine bt_validate_scope_preconditions(

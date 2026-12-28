@@ -4,8 +4,8 @@
 //   `admitted_provider_settlement_identity` (`v4`) and
 //   `admitted_provider_boundary_trait_settlement_identity` (`v7`).
 
-use {wire}/codec_bytes.omg as cb;
-use {wire}/hashes/digest_encoder.omg as de;
+use {wire}/codec_bytes.omg;
+use {wire}/hashes/digest_encoder.omg;
 use providers/hosted_builtins_and_settlement_identity.omg as hbsi;
 
 // Execution record kinds (`BoundaryExecutionRecord`).
@@ -108,21 +108,21 @@ machine bytes_eq_range(
 }
 
 machine reloc_intersects_range(
-    relocs: @[|hbsi|::TextRelocationSpan],
+    relocations: @[|hbsi|::TextRelocationSpan],
     span_start: u64,
     span_end: u64,
     index: u64
 ) -> bool8
-    requires index <= relocs.length
-    terminates by relocs.length - index
+    requires index <= relocations.length
+    terminates by relocations.length - index
 {
-    let outcome: bool8 = match index < relocs.length {
+    let outcome: bool8 = match index < relocations.length {
         false -> false,
         true -> {
-            let range_value: |hbsi|::TextRelocationSpan = relocs[index];
+            let range_value: |hbsi|::TextRelocationSpan = relocations[index];
             match range_value.start < span_end && span_start < range_value.end {
                 true -> true,
-                false -> reloc_intersects_range(relocs, span_start, span_end, index + 1u64)
+                false -> reloc_intersects_range(relocations, span_start, span_end, index + 1u64)
             }
         }
     };
@@ -153,8 +153,8 @@ machine validate_provider_settlement_bytes(
     let outcome: ProviderSettlementValidation = match input.settlement_code_offset > 18446744073709551615u64 - input.function_text_offset {
         true -> ps_fail(PS_ERR_SPAN_OVERFLOW),
         false -> {
-            let expected_obj_off: u64 = input.function_text_offset + input.settlement_code_offset;
-            match input.installed_text_offset != expected_obj_off {
+            let expected_obj_offset: u64 = input.function_text_offset + input.settlement_code_offset;
+            match input.installed_text_offset != expected_obj_offset {
                 true -> ps_fail(PS_ERR_DETACHED_OBJECT_SPAN),
                 false -> {
                     let bounds_ok: bool8 = input.settlement_code_offset <= function_bytes.length && input.byte_count <= function_bytes.length - input.settlement_code_offset
@@ -163,7 +163,7 @@ machine validate_provider_settlement_bytes(
                     match !bounds_ok {
                         true -> ps_fail(PS_ERR_BYTES_OUT_OF_BOUNDS),
                         false -> {
-                            let fn_eq_obj: bool8 = bytes_eq_range(
+                            let function_eq_obj: bool8 = bytes_eq_range(
                                 function_bytes,
                                 input.settlement_code_offset,
                                 object_text_bytes,
@@ -180,7 +180,7 @@ machine validate_provider_settlement_bytes(
                                 0u64
                             );
                             match {
-                                !(fn_eq_obj && obj_eq_img) -> ps_fail(PS_ERR_BYTES_MISMATCH),
+                                !(function_eq_obj && obj_eq_img) -> ps_fail(PS_ERR_BYTES_MISMATCH),
                                 input.byte_count > 18446744073709551615u64 - input.installed_text_offset -> ps_fail(PS_ERR_SPAN_OVERFLOW),
                                 reloc_intersects_range(text_relocations, input.installed_text_offset, input.installed_text_offset + input.byte_count, 0u64) ->
                                     ps_fail(PS_ERR_RELOCATION_CONFLICT),
@@ -237,21 +237,21 @@ public machine validate_admitted_provider_settlement_child(
 // ---------------------------------------------------------------------------
 
 machine encode_target_identity(
-    enc: @mutable |de|::DomainDigestEncoder,
+    digest_encoder: @mutable |digest_encoder|::DomainDigestEncoder,
     target: |hbsi|::TargetIdentityDescriptor
 ) {
-    |de|::dde_byte(enc, target.architecture);
-    |de|::dde_byte(enc, target.object_format);
-    let ps: [u8; 8] = |cb|::u64_to_le_bytes(target.pointer_size);
-    let pa: [u8; 8] = |cb|::u64_to_le_bytes(target.pointer_alignment);
-    |de|::dde_raw(enc, @ps[..]);
-    |de|::dde_raw(enc, @pa[..]);
+    |digest_encoder|::dde_byte(digest_encoder, target.architecture);
+    |digest_encoder|::dde_byte(digest_encoder, target.object_format);
+    let ps: [u8; 8] = |codec_bytes|::u64_to_le_bytes(target.pointer_size);
+    let pa: [u8; 8] = |codec_bytes|::u64_to_le_bytes(target.pointer_alignment);
+    |digest_encoder|::dde_raw(digest_encoder, @ps[..]);
+    |digest_encoder|::dde_raw(digest_encoder, @pa[..]);
 }
 
 // Mirrors `admitted_provider_settlement_identity` (`settlement_identity.rs` lines 126-151).
 // Domain: `b"omega.d41-boundary-trait-settlement.blake3.v4\0"` (46 bytes).
 public machine admitted_provider_settlement_identity(
-    enc: @mutable |de|::DomainDigestEncoder,
+    enc: @mutable |digest_encoder|::DomainDigestEncoder,
     occurrence_identity: [u8; 32],
     requirement_identity: @[u8],
     selected_plan_digest: [u8; 32],
@@ -265,28 +265,28 @@ public machine admitted_provider_settlement_identity(
         111u8, 109u8, 101u8, 103u8, 97u8, 46u8, 100u8, 52u8, 49u8, 45u8, 98u8, 111u8, 117u8, 110u8, 100u8, 97u8, 114u8, 121u8, 45u8, 116u8, 114u8, 97u8, 105u8,
         116u8, 45u8, 115u8, 101u8, 116u8, 116u8, 108u8, 101u8, 109u8, 101u8, 110u8, 116u8, 46u8, 98u8, 108u8, 97u8, 107u8, 101u8, 51u8, 46u8, 118u8, 52u8, 0u8
     ];
-    |de|::dde_init(enc, @domain[..]);
-    |de|::dde_raw(enc, @occurrence_identity[..]);
-    |de|::dde_bytes(enc, requirement_identity);
-    |de|::dde_raw(enc, @selected_plan_digest[..]);
+    |digest_encoder|::dde_init(enc, @domain[..]);
+    |digest_encoder|::dde_raw(enc, @occurrence_identity[..]);
+    |digest_encoder|::dde_bytes(enc, requirement_identity);
+    |digest_encoder|::dde_raw(enc, @selected_plan_digest[..]);
     encode_target_identity(enc, target);
-    |de|::dde_byte(enc, 3u8);
-    |de|::dde_raw(enc, provider_execution_encoded);
-    |de|::dde_raw(enc, settlement_record_encoded);
+    |digest_encoder|::dde_byte(enc, 3u8);
+    |digest_encoder|::dde_raw(enc, provider_execution_encoded);
+    |digest_encoder|::dde_raw(enc, settlement_record_encoded);
     match has_port_effect {
-        false -> |de|::dde_byte(enc, 0u8),
+        false -> |digest_encoder|::dde_byte(enc, 0u8),
         true -> {
-            |de|::dde_byte(enc, 1u8);
-            |de|::dde_raw(enc, port_effect_encoded);
+            |digest_encoder|::dde_byte(enc, 1u8);
+            |digest_encoder|::dde_raw(enc, port_effect_encoded);
         }
     };
-    |de|::dde_finish(enc)
+    |digest_encoder|::dde_finish(enc)
 }
 
 // Mirrors `admitted_provider_boundary_trait_settlement_identity` (`settlement_identity.rs` lines 75-123).
 // Domain: `b"omega.d41-boundary-trait-settlement.blake3.v7\0"` (46 bytes).
 public machine admitted_provider_boundary_trait_settlement_identity(
-    enc: @mutable |de|::DomainDigestEncoder,
+    enc: @mutable |digest_encoder|::DomainDigestEncoder,
     occurrence_identity: [u8; 32],
     requirement_identity: @[u8],
     supply_kind: u8,
@@ -307,37 +307,37 @@ public machine admitted_provider_boundary_trait_settlement_identity(
         111u8, 109u8, 101u8, 103u8, 97u8, 46u8, 100u8, 52u8, 49u8, 45u8, 98u8, 111u8, 117u8, 110u8, 100u8, 97u8, 114u8, 121u8, 45u8, 116u8, 114u8, 97u8, 105u8,
         116u8, 45u8, 115u8, 101u8, 116u8, 116u8, 108u8, 101u8, 109u8, 101u8, 110u8, 116u8, 46u8, 98u8, 108u8, 97u8, 107u8, 101u8, 51u8, 46u8, 118u8, 55u8, 0u8
     ];
-    |de|::dde_init(enc, @domain[..]);
-    |de|::dde_raw(enc, @occurrence_identity[..]);
-    |de|::dde_bytes(enc, requirement_identity);
+    |digest_encoder|::dde_init(enc, @domain[..]);
+    |digest_encoder|::dde_raw(enc, @occurrence_identity[..]);
+    |digest_encoder|::dde_bytes(enc, requirement_identity);
     match {
         supply_kind == SUPPLY_FIXED_ACTIVATION -> {
-            |de|::dde_byte(enc, 2u8);
-            |de|::dde_bytes(enc, fixed_activation_encoded);
+            |digest_encoder|::dde_byte(enc, 2u8);
+            |digest_encoder|::dde_bytes(enc, fixed_activation_encoded);
         },
         supply_kind == SUPPLY_NATIVE_BINDING -> {
-            |de|::dde_byte(enc, 1u8);
-            |de|::dde_raw(enc, @supply_digest[..]);
+            |digest_encoder|::dde_byte(enc, 1u8);
+            |digest_encoder|::dde_raw(enc, @supply_digest[..]);
         },
         _ -> {
-            |de|::dde_byte(enc, 0u8);
-            |de|::dde_raw(enc, @supply_digest[..]);
+            |digest_encoder|::dde_byte(enc, 0u8);
+            |digest_encoder|::dde_raw(enc, @supply_digest[..]);
         }
     };
     encode_target_identity(enc, target);
-    |de|::dde_byte(enc, 2u8);
-    |de|::dde_raw(enc, external_execution_encoded);
-    |de|::dde_raw(enc, mechanism_encoded);
+    |digest_encoder|::dde_byte(enc, 2u8);
+    |digest_encoder|::dde_raw(enc, external_execution_encoded);
+    |digest_encoder|::dde_raw(enc, mechanism_encoded);
     match has_contribution {
         false -> {},
-        true -> |de|::dde_raw(enc, @contribution_commitment[..])
+        true -> |digest_encoder|::dde_raw(enc, @contribution_commitment[..])
     };
-    |de|::dde_raw(enc, @boundary_plan_identity[..]);
-    let arg_len_bytes: [u8; 8] = |cb|::u64_to_le_bytes(structural_arg_count);
-    |de|::dde_raw(enc, @arg_len_bytes[..]);
-    |de|::dde_raw(enc, structural_args_encoded);
-    let param_len_bytes: [u8; 8] = |cb|::u64_to_le_bytes(structural_param_count);
-    |de|::dde_raw(enc, @param_len_bytes[..]);
-    |de|::dde_raw(enc, structural_params_encoded);
-    |de|::dde_finish(enc)
+    |digest_encoder|::dde_raw(enc, @boundary_plan_identity[..]);
+    let arg_len_bytes: [u8; 8] = |codec_bytes|::u64_to_le_bytes(structural_arg_count);
+    |digest_encoder|::dde_raw(enc, @arg_len_bytes[..]);
+    |digest_encoder|::dde_raw(enc, structural_args_encoded);
+    let param_len_bytes: [u8; 8] = |codec_bytes|::u64_to_le_bytes(structural_param_count);
+    |digest_encoder|::dde_raw(enc, @param_len_bytes[..]);
+    |digest_encoder|::dde_raw(enc, structural_params_encoded);
+    |digest_encoder|::dde_finish(enc)
 }

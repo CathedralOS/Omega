@@ -1,4 +1,4 @@
-use {system}/virtual_memory/dynamic_buffer.omg as dyn;
+use {system}/virtual_memory/dynamic_buffer.omg;
 // Proof DAG transport using `TransportedProofIndex`.
 
 use transport_and_oracle_tables.omg as tables;
@@ -707,7 +707,7 @@ machine transport_remap_affine_axioms(
     let outcome: BuiltProofNode = match bounds_ok {
         false -> built_proof_err(|model|::STATUS_UNMAPPED_NODE, resolved_proof, base_counts),
         true -> {
-            let def_res: AxiomRemapResult = remap_def_axioms_step(
+            let definition_result: AxiomRemapResult = remap_def_axioms_step(
                 policy,
                 explicit_axioms,
                 source_def_axioms,
@@ -717,10 +717,10 @@ machine transport_remap_affine_axioms(
                 dest_def_axioms,
                 dest_def_axiom_count
             );
-            match def_res.status == |model|::STATUS_OK {
-                false -> built_proof_err(def_res.status, resolved_proof, base_counts),
+            match definition_result.status == |model|::STATUS_OK {
+                false -> built_proof_err(definition_result.status, resolved_proof, base_counts),
                 true -> {
-                    let lit_res: AxiomRemapResult = remap_lit_axioms_step(
+                    let literal_result: AxiomRemapResult = remap_lit_axioms_step(
                         policy,
                         explicit_axioms,
                         source_lit_axioms,
@@ -730,10 +730,10 @@ machine transport_remap_affine_axioms(
                         dest_lit_axioms,
                         dest_lit_axiom_count
                     );
-                    match lit_res.status == |model|::STATUS_OK {
+                    match literal_result.status == |model|::STATUS_OK {
                         false ->
                             built_proof_err(
-                                lit_res.status,
+                                literal_result.status,
                                 resolved_proof,
                                 |model|::ArenaCounts {
                                     scalar_term_count: after_target_term_count,
@@ -742,7 +742,7 @@ machine transport_remap_affine_axioms(
                                     prop_child_count: 0u64,
                                     proof_node_count: 0u64,
                                     proof_child_count: 0u64,
-                                    def_axiom_count: def_res.mapped_index,
+                                    def_axiom_count: definition_result.mapped_index,
                                     lit_axiom_count: dest_lit_axiom_count,
                                     transport_index_entry_count: 0u64
                                 }
@@ -765,8 +765,8 @@ machine transport_remap_affine_axioms(
                                     prop_child_count: 0u64,
                                     proof_node_count: 0u64,
                                     proof_child_count: 0u64,
-                                    def_axiom_count: def_res.mapped_index,
-                                    lit_axiom_count: lit_res.mapped_index,
+                                    def_axiom_count: definition_result.mapped_index,
+                                    lit_axiom_count: literal_result.mapped_index,
                                     transport_index_entry_count: 0u64
                                 }
                             )
@@ -1896,16 +1896,16 @@ public machine local_transport_proof_dag(
     ensures result.counts.transport_index_entry_count <= transport_entries.length
 {
     let slots: u64 = (source_terms.length +| source_maths.length +| source_props.length +| source_prop_children.length +| source_proofs.length +| source_proof_children.length +| source_def_axioms.length +| source_lit_axioms.length +| 1u64) *| 3u64;
-    let selected_outcome: |model|::NodeTransportResult = match |dyn|::allocate_zeroed::<|model|::WorkFrame>(slots) {
-        |dyn|::CreateOutcome::Failed -> {
+    let selected_outcome: |model|::NodeTransportResult = match |dynamic_buffer|::allocate_zeroed::<|model|::WorkFrame>(slots) {
+        |dynamic_buffer|::CreateOutcome::Failed -> {
             |model|::NodeTransportResult {
                 status: |model|::STATUS_CAPACITY_EXCEEDED,
                 result_node_index: |model|::INVALID_INDEX,
                 counts: counts
             }
         },
-        |dyn|::CreateOutcome::Ok { buffer as created_work_stack } -> {
-            mutable work_stack: |dyn|::DynamicBuffer<|model|::WorkFrame> = move created_work_stack;
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as created_work_stack } -> {
+            mutable work_stack: |dynamic_buffer|::DynamicBuffer<|model|::WorkFrame> = move created_work_stack;
             let outcome: |model|::NodeTransportResult = transport_proof_dag_slice(
                 policy,
                 instantiation,
@@ -1934,10 +1934,10 @@ public machine local_transport_proof_dag(
                 transport_entries,
                 transport_buckets,
                 counts,
-                |dyn|::as_mut_slice::<|model|::WorkFrame>(@mutable work_stack),
+                |dynamic_buffer|::as_mut_slice::<|model|::WorkFrame>(@mutable work_stack),
                 |model|::transport_steps(slots)
             );
-            |dyn|::release::<|model|::WorkFrame>(move work_stack);
+            |dynamic_buffer|::release::<|model|::WorkFrame>(move work_stack);
             outcome
         }
     };

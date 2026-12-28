@@ -8,7 +8,7 @@ fn comparing_a_resident_with_a_pivot_does_not_rank_a_retry() {
     let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../tests/fixtures/synchronization/run/independent_compared_inputs");
     let read = |file: &str| fs::read_to_string(fixture.join(file)).unwrap();
-    let app = read("application/main.omg");
+    let application_source = read("application/main.omg");
     let scratch = project::stage(
         "independent-compared-inputs",
         &[
@@ -42,7 +42,7 @@ fn comparing_a_resident_with_a_pivot_does_not_rank_a_retry() {
             "8, 4, 9",
         ),
     ] {
-        let source = app
+        let source = application_source
             .replace("sampled < pivot", wait_predicate)
             .replace("wait(@signal, pivot)", &format!("wait(@signal, {actual})"))
             .replace("{\n    mutable", &format!("{requirement} {{\n    mutable"))

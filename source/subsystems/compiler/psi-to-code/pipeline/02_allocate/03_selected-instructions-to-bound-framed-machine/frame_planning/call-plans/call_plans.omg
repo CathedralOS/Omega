@@ -8,40 +8,40 @@
 //   - `foreign/`  : foreign call plans, transport, and result custody
 //   - `internal/` : internal call plans and publication
 
-use descriptor_input.omg as cp_di;
-use foreign/foreign_call_results.omg as cp_fcr;
-use foreign/foreign_call_transport.omg as cp_fct;
-use foreign/foreign_calls.omg as cp_fc;
-use internal/internal_call_publication.omg as cp_icp;
-use internal/internal_calls.omg as cp_ic;
-use primitive_locals.omg as cp_pl;
+use descriptor_input.omg;
+use foreign/foreign_call_results.omg;
+use foreign/foreign_call_transport.omg;
+use foreign/foreign_calls.omg;
+use internal/internal_call_publication.omg;
+use internal/internal_calls.omg;
+use primitive_locals.omg;
 
 public machine cp_validate_descriptor_input_guard(
-    spec: |cp_di|::DescriptorGuardSpec,
+    spec: |descriptor_input|::DescriptorGuardSpec,
     scalar_arg_values: @[u64],
-    block_insts: @[|cp_di|::DescriptorBlockInst],
-    vregs: @[|cp_di|::DescriptorVreg]
+    block_insts: @[|descriptor_input|::DescriptorBlockInst],
+    vregs: @[|descriptor_input|::DescriptorVreg]
 ) -> u8 {
-    |cp_di|::validate_descriptor_input_guard(spec, scalar_arg_values, block_insts, vregs)
+    |descriptor_input|::validate_descriptor_input_guard(spec, scalar_arg_values, block_insts, vregs)
 }
 
 public machine cp_verify_structural_result_layout(
-    check: |cp_fcr|::StructuralResultLayoutCheck
+    check: |foreign_call_results|::StructuralResultLayoutCheck
 ) -> bool8 {
-    |cp_fcr|::verify_structural_result_layout(check)
+    |foreign_call_results|::verify_structural_result_layout(check)
 }
 
 public machine cp_resolve_scalar_observation_producer(
-    observations: @[|cp_fct|::ObservationProducerRow],
+    observations: @[|foreign_call_transport|::ObservationProducerRow],
     operation_id: u64,
     source_value: u64
 ) -> u32 {
-    |cp_fct|::resolve_scalar_observation_producer(observations, operation_id, source_value)
+    |foreign_call_transport|::resolve_scalar_observation_producer(observations, operation_id, source_value)
 }
 
 public machine cp_empty_span_obligation(
-) -> |cp_fc|::SpanObligationRecord {
-    |cp_fc|::empty_span_obligation()
+) -> |foreign_calls|::SpanObligationRecord {
+    |foreign_calls|::empty_span_obligation()
 }
 
 public machine cp_indirect_pointer_supports_copy(
@@ -49,21 +49,22 @@ public machine cp_indirect_pointer_supports_copy(
     stack_byte_offset: u32,
     alignment: u16
 ) -> bool8 {
-    |cp_icp|::indirect_pointer_supports_copy(ptr_kind, stack_byte_offset, alignment)
+    |internal_call_publication|::indirect_pointer_supports_copy(ptr_kind, stack_byte_offset, alignment)
 }
 
 public machine cp_find_unique_machine(
-    rows: @[|cp_ic|::MachineIndexRow],
+    rows: @[|internal_calls|::MachineIndexRow],
     count: u64,
     target_machine: u64
-) -> |cp_ic|::UniqueMachineHit
-    requires count <= rows.length {
-    |cp_ic|::find_unique_machine(rows, count, target_machine)
+) -> |internal_calls|::UniqueMachineHit
+    requires count <= rows.length
+{
+    |internal_calls|::find_unique_machine(rows, count, target_machine)
 }
 
 public machine cp_primitive_size(
     scalar_kind: u8,
     integer_bits: u16
 ) -> u8 {
-    |cp_pl|::primitive_size(scalar_kind, integer_bits)
+    |primitive_locals|::primitive_size(scalar_kind, integer_bits)
 }

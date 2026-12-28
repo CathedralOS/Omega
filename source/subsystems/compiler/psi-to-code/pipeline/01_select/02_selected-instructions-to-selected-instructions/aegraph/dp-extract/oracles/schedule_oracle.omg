@@ -2,7 +2,7 @@
 // Mirrors `source-rust/.../aegraph/schedule_oracle.rs` 1:1 using a flat
 // intrusive `u32` frontier bucket arena (zero per-bucket heap allocations).
 
-use oracles/cost_model.omg as cm;
+use oracles/cost_model.omg;
 
 public const SCHED_CLASS_LIMIT: u64 = 16u64;
 public const SCHED_NODE_LIMIT: u64 = 128u64;
@@ -294,7 +294,7 @@ public machine schedule_state_prepend(
 // Mirrors `schedule_oracle.rs::State::scores` 1:1.
 public machine schedule_state_scores(
     state: ScheduleState,
-    model: |cm|::TargetCostModel
+    model: |cost_model|::TargetCostModel
 ) -> ScheduleScorePair {
     let scalar: u32 = sat_sub_u32(state.peak_scalar, model.target_reg_budget as u32);
     let vector: u32 = sat_sub_u32(state.peak_vector, model.target_vec_reg_budget as u32);
@@ -427,7 +427,7 @@ machine bucket_count_for_classes(
 }
 
 machine frontier_is_dominated_loop(
-    cur_u32: u32,
+    current_u32: u32,
     state: ScheduleState,
     frontier_nodes: @[ScheduleFrontierNode],
     frontier_count: u64,
@@ -436,8 +436,8 @@ machine frontier_is_dominated_loop(
     requires frontier_count <= frontier_nodes.length
     terminates by steps_left
 {
-    let current: u64 = cur_u32 as u64;
-    let outcome: bool8 = match steps_left > 0u64 && cur_u32 != SCHED_NONE_U32 && current < frontier_count {
+    let current: u64 = current_u32 as u64;
+    let outcome: bool8 = match steps_left > 0u64 && current_u32 != SCHED_NONE_U32 && current < frontier_count {
         false -> false,
         true -> {
             let node: ScheduleFrontierNode = frontier_nodes[current];
@@ -452,50 +452,70 @@ machine frontier_is_dominated_loop(
 
 machine frontier_prune_dominated_loop(
     bucket: u64,
-    prev_u32: u32,
-    cur_u32: u32,
+    previous_u32: u32,
+    current_u32: u32,
     state: ScheduleState,
     bucket_head: @mutable [u32],
-    bucket_len: @mutable [u32],
+    bucket_length: @mutable [u32],
     frontier_nodes: @mutable [ScheduleFrontierNode],
     frontier_count: u64,
     steps_left: u64
 )
-    requires bucket < bucket_head.length && bucket < bucket_len.length && frontier_count <= frontier_nodes.length
+    requires bucket < bucket_head.length && bucket < bucket_length.length && frontier_count <= frontier_nodes.length
     terminates by steps_left
 {
-    let current: u64 = cur_u32 as u64;
-    match steps_left > 0u64 && cur_u32 != SCHED_NONE_U32 && current < frontier_count {
+    let current: u64 = current_u32 as u64;
+    match steps_left > 0u64 && current_u32 != SCHED_NONE_U32 && current < frontier_count {
         false -> {},
         true -> {
             let node: ScheduleFrontierNode = frontier_nodes[current];
             let next_u32: u32 = node.next;
             match schedule_state_dominates(state, node.state) {
                 true -> {
-                    match prev_u32 == SCHED_NONE_U32 {
+                    match previous_u32 == SCHED_NONE_U32 {
                         true -> {
                             bucket_head[bucket] = next_u32;
                         },
                         false -> {
-                            let prev: u64 = prev_u32 as u64;
-                            match prev < frontier_count {
+                            let previous: u64 = previous_u32 as u64;
+                            match previous < frontier_count {
                                 true -> {
-                                    frontier_nodes[prev].next = next_u32;
+                                    frontier_nodes[previous].next = next_u32;
                                 },
                                 false -> {}
                             };
                         }
                     };
-                    match bucket_len[bucket] > 0u32 {
+                    match bucket_length[bucket] > 0u32 {
                         true -> {
-                            bucket_len[bucket] = bucket_len[bucket] - 1u32;
+                            bucket_length[bucket] = bucket_length[bucket] - 1u32;
                         },
                         false -> {}
                     };
-                    frontier_prune_dominated_loop(bucket, prev_u32, next_u32, state, bucket_head, bucket_len, frontier_nodes, frontier_count, steps_left - 1u64)
+                    frontier_prune_dominated_loop(
+                        bucket,
+                        previous_u32,
+                        next_u32,
+                        state,
+                        bucket_head,
+                        bucket_length,
+                        frontier_nodes,
+                        frontier_count,
+                        steps_left - 1u64
+                    )
                 },
                 false ->
-                    frontier_prune_dominated_loop(bucket, cur_u32, next_u32, state, bucket_head, bucket_len, frontier_nodes, frontier_count, steps_left - 1u64)
+                    frontier_prune_dominated_loop(
+                        bucket,
+                        current_u32,
+                        next_u32,
+                        state,
+                        bucket_head,
+                        bucket_length,
+                        frontier_nodes,
+                        frontier_count,
+                        steps_left - 1u64
+                    )
             }
         }
     };
@@ -503,19 +523,19 @@ machine frontier_prune_dominated_loop(
 
 machine copy_reversed_suffix_loop(
     suffix: @[u32],
-    suffix_len: u64,
+    suffix_length: u64,
     destination: @mutable [u32],
     index: u64
 )
-    requires suffix_len <= suffix.length && suffix_len <= destination.length && index <= suffix_len
-    terminates by suffix_len - index
+    requires suffix_length <= suffix.length && suffix_length <= destination.length && index <= suffix_length
+    terminates by suffix_length - index
 {
-    match index < suffix_len {
+    match index < suffix_length {
         false -> {},
         true -> {
-            let src_pos: u64 = suffix_len - 1u64 - index;
-            destination[index] = suffix[src_pos];
-            copy_reversed_suffix_loop(suffix, suffix_len, destination, index + 1u64)
+            let source_position: u64 = suffix_length - 1u64 - index;
+            destination[index] = suffix[source_position];
+            copy_reversed_suffix_loop(suffix, suffix_length, destination, index + 1u64)
         }
     };
 }
@@ -538,16 +558,16 @@ machine schedule_dfs_loop(
     tiles: @[ScheduleTile],
     vectors: u16,
     external_mask: u16,
-    model: |cm|::TargetCostModel,
+    model: |cost_model|::TargetCostModel,
     bucket_count: u64,
     bucket_head: @mutable [u32],
-    bucket_len: @mutable [u32],
+    bucket_length: @mutable [u32],
     frontier_nodes: @mutable [ScheduleFrontierNode],
     frontier_count: @mutable u64,
     dfs_stack: @mutable [ScheduleDfsFrame],
-    dfs_len: @mutable u64,
+    dfs_length: @mutable u64,
     suffix: @mutable [u32],
-    suffix_len: @mutable u64,
+    suffix_length: @mutable u64,
     remaining_work: @mutable u64,
     has_best: @mutable bool8,
     best_lat: @mutable ScheduleSolution,
@@ -557,18 +577,18 @@ machine schedule_dfs_loop(
     steps_left: u64
 ) -> u8
     requires class_count <= 16u64 && class_count <= classes.length
-    requires bucket_count >= 1u64 && bucket_count <= bucket_head.length && bucket_count <= bucket_len.length
+    requires bucket_count >= 1u64 && bucket_count <= bucket_head.length && bucket_count <= bucket_length.length
     requires dfs_stack.length == 17u64
     terminates by steps_left
 {
-    let outcome: u8 = match steps_left > 0u64 && $dfs_len > 0u64 && $dfs_len <= 17u64 {
+    let outcome: u8 = match steps_left > 0u64 && $dfs_length > 0u64 && $dfs_length <= 17u64 {
         false ->
-            match $dfs_len > 0u64 {
+            match $dfs_length > 0u64 {
                 true -> SCHED_ERR_WORK_LIMIT,
                 false -> SCHED_OK
             },
         true -> {
-            let top: u64 = $dfs_len - 1u64;
+            let top: u64 = $dfs_length - 1u64;
             let frame: ScheduleDfsFrame = dfs_stack[top];
             let entered: bool8 = (frame.flags & 1u16) != 0u16;
             let pushed_suffix: bool8 = (frame.flags & 2u16) != 0u16;
@@ -576,14 +596,14 @@ machine schedule_dfs_loop(
                 true -> {
                     dfs_stack[top].flags = frame.flags | 1u16;
                     let bucket: u64 = (frame.state.pending as u64) % bucket_count;
-                    let blen: u64 = bucket_len[bucket] as u64;
+                    let blen: u64 = bucket_length[bucket] as u64;
                     let work_cost: u64 = 1u64 + blen;
                     match work_cost > $remaining_work {
                         true -> SCHED_ERR_WORK_LIMIT,
                         false -> {
                             $remaining_work = $remaining_work - work_cost;
-                            let cur_fcount: u64 = $frontier_count;
-                            match cur_fcount > frontier_nodes.length {
+                            let current_fcount: u64 = $frontier_count;
+                            match current_fcount > frontier_nodes.length {
                                 true -> SCHED_ERR_GRAPH_LIMIT,
                                 false -> {
                                     let dom_steps: u64 = sat_add_u64(blen, 1u64);
@@ -591,15 +611,15 @@ machine schedule_dfs_loop(
                                         bucket_head[bucket],
                                         frame.state,
                                         @frontier_nodes[..],
-                                        cur_fcount,
+                                        current_fcount,
                                         dom_steps
                                     );
                                     match dominated {
                                         true -> {
-                                            $dfs_len = top;
-                                            match pushed_suffix && $suffix_len > 0u64 {
+                                            $dfs_length = top;
+                                            match pushed_suffix && $suffix_length > 0u64 {
                                                 true -> {
-                                                    $suffix_len = $suffix_len - 1u64;
+                                                    $suffix_length = $suffix_length - 1u64;
                                                 },
                                                 false -> {}
                                             };
@@ -612,13 +632,13 @@ machine schedule_dfs_loop(
                                                 model,
                                                 bucket_count,
                                                 bucket_head,
-                                                bucket_len,
+                                                bucket_length,
                                                 frontier_nodes,
                                                 frontier_count,
                                                 dfs_stack,
-                                                dfs_len,
+                                                dfs_length,
                                                 suffix,
-                                                suffix_len,
+                                                suffix_length,
                                                 remaining_work,
                                                 has_best,
                                                 best_lat,
@@ -635,28 +655,28 @@ machine schedule_dfs_loop(
                                                 bucket_head[bucket],
                                                 frame.state,
                                                 bucket_head,
-                                                bucket_len,
+                                                bucket_length,
                                                 frontier_nodes,
-                                                cur_fcount,
+                                                current_fcount,
                                                 dom_steps
                                             );
-                                            let cur_blen: u32 = bucket_len[bucket];
-                                            match cur_fcount < frontier_nodes.length && cur_fcount < 4294967294u64 && cur_blen < SCHED_NONE_U32 {
+                                            let current_blen: u32 = bucket_length[bucket];
+                                            match current_fcount < frontier_nodes.length && current_fcount < 4294967294u64 && current_blen < SCHED_NONE_U32 {
                                                 false -> SCHED_ERR_GRAPH_LIMIT,
                                                 true -> {
-                                                    frontier_nodes[cur_fcount] = ScheduleFrontierNode { state: frame.state, next: bucket_head[bucket] };
-                                                    bucket_head[bucket] = cur_fcount as u32;
-                                                    bucket_len[bucket] = cur_blen + 1u32;
-                                                    $frontier_count = cur_fcount + 1u64;
+                                                    frontier_nodes[current_fcount] = ScheduleFrontierNode { state: frame.state, next: bucket_head[bucket] };
+                                                    bucket_head[bucket] = current_fcount as u32;
+                                                    bucket_length[bucket] = current_blen + 1u32;
+                                                    $frontier_count = current_fcount + 1u64;
                                                     match (frame.state.pending & (external_mask ^ 65535u16)) == 0u16 {
                                                         true -> {
                                                             let sc: ScheduleScorePair = schedule_state_scores(frame.state, model);
-                                                            let slen: u64 = $suffix_len;
+                                                            let slen: u64 = $suffix_length;
                                                             let order_ok: bool8 = slen <= suffix.length && slen <= best_lat_order.length && slen <= best_tput_order.length
                                                                 && slen <= 4294967294u64;
                                                             match order_ok {
                                                                 true -> {
-                                                                    let cand: ScheduleSolution = ScheduleSolution {
+                                                                    let candidate: ScheduleSolution = ScheduleSolution {
                                                                         latency: sc.latency,
                                                                         throughput: sc.throughput,
                                                                         peak_scalar: frame.state.peak_scalar,
@@ -666,8 +686,8 @@ machine schedule_dfs_loop(
                                                                     };
                                                                     match !$has_best {
                                                                         true -> {
-                                                                            $best_lat = cand;
-                                                                            $best_tput = cand;
+                                                                            $best_lat = candidate;
+                                                                            $best_tput = candidate;
                                                                             copy_reversed_suffix_loop(@suffix[..], slen, best_lat_order, 0u64);
                                                                             copy_reversed_suffix_loop(@suffix[..], slen, best_tput_order, 0u64);
                                                                             $has_best = true;
@@ -675,14 +695,14 @@ machine schedule_dfs_loop(
                                                                         false -> {
                                                                             match schedule_score_lt(sc.latency, best_lat.latency) {
                                                                                 true -> {
-                                                                                    $best_lat = cand;
+                                                                                    $best_lat = candidate;
                                                                                     copy_reversed_suffix_loop(@suffix[..], slen, best_lat_order, 0u64);
                                                                                 },
                                                                                 false -> {}
                                                                             };
                                                                             match schedule_score_lt(sc.throughput, best_tput.throughput) {
                                                                                 true -> {
-                                                                                    $best_tput = cand;
+                                                                                    $best_tput = candidate;
                                                                                     copy_reversed_suffix_loop(@suffix[..], slen, best_tput_order, 0u64);
                                                                                 },
                                                                                 false -> {}
@@ -704,13 +724,13 @@ machine schedule_dfs_loop(
                                                         model,
                                                         bucket_count,
                                                         bucket_head,
-                                                        bucket_len,
+                                                        bucket_length,
                                                         frontier_nodes,
                                                         frontier_count,
                                                         dfs_stack,
-                                                        dfs_len,
+                                                        dfs_length,
                                                         suffix,
-                                                        suffix_len,
+                                                        suffix_length,
                                                         remaining_work,
                                                         has_best,
                                                         best_lat,
@@ -732,10 +752,10 @@ machine schedule_dfs_loop(
                     let cls: u64 = frame.next_class as u64;
                     match cls >= class_count {
                         true -> {
-                            $dfs_len = top;
-                            match pushed_suffix && $suffix_len > 0u64 {
+                            $dfs_length = top;
+                            match pushed_suffix && $suffix_length > 0u64 {
                                 true -> {
-                                    $suffix_len = $suffix_len - 1u64;
+                                    $suffix_length = $suffix_length - 1u64;
                                 },
                                 false -> {}
                             };
@@ -748,13 +768,13 @@ machine schedule_dfs_loop(
                                 model,
                                 bucket_count,
                                 bucket_head,
-                                bucket_len,
+                                bucket_length,
                                 frontier_nodes,
                                 frontier_count,
                                 dfs_stack,
-                                dfs_len,
+                                dfs_length,
                                 suffix,
-                                suffix_len,
+                                suffix_length,
                                 remaining_work,
                                 has_best,
                                 best_lat,
@@ -779,13 +799,13 @@ machine schedule_dfs_loop(
                                         model,
                                         bucket_count,
                                         bucket_head,
-                                        bucket_len,
+                                        bucket_length,
                                         frontier_nodes,
                                         frontier_count,
                                         dfs_stack,
-                                        dfs_len,
+                                        dfs_length,
                                         suffix,
-                                        suffix_len,
+                                        suffix_length,
                                         remaining_work,
                                         has_best,
                                         best_lat,
@@ -811,13 +831,13 @@ machine schedule_dfs_loop(
                                                 model,
                                                 bucket_count,
                                                 bucket_head,
-                                                bucket_len,
+                                                bucket_length,
                                                 frontier_nodes,
                                                 frontier_count,
                                                 dfs_stack,
-                                                dfs_len,
+                                                dfs_length,
                                                 suffix,
-                                                suffix_len,
+                                                suffix_length,
                                                 remaining_work,
                                                 has_best,
                                                 best_lat,
@@ -829,11 +849,11 @@ machine schedule_dfs_loop(
                                         },
                                         false -> {
                                             dfs_stack[top].next_tile = tidx + 1u32;
-                                            let tile_pos: u64 = (span.tiles_start as u64) + (tidx as u64);
-                                            match tile_pos >= tiles.length {
+                                            let tile_position: u64 = (span.tiles_start as u64) + (tidx as u64);
+                                            match tile_position >= tiles.length {
                                                 true -> SCHED_ERR_GRAPH_LIMIT,
                                                 false -> {
-                                                    let tile: ScheduleTile = tiles[tile_pos];
+                                                    let tile: ScheduleTile = tiles[tile_position];
                                                     match tile.bytes == 0u32 {
                                                         true ->
                                                             schedule_dfs_loop(
@@ -845,13 +865,13 @@ machine schedule_dfs_loop(
                                                                 model,
                                                                 bucket_count,
                                                                 bucket_head,
-                                                                bucket_len,
+                                                                bucket_length,
                                                                 frontier_nodes,
                                                                 frontier_count,
                                                                 dfs_stack,
-                                                                dfs_len,
+                                                                dfs_length,
                                                                 suffix,
-                                                                suffix_len,
+                                                                suffix_length,
                                                                 remaining_work,
                                                                 has_best,
                                                                 best_lat,
@@ -877,13 +897,13 @@ machine schedule_dfs_loop(
                                                                                 model,
                                                                                 bucket_count,
                                                                                 bucket_head,
-                                                                                bucket_len,
+                                                                                bucket_length,
                                                                                 frontier_nodes,
                                                                                 frontier_count,
                                                                                 dfs_stack,
-                                                                                dfs_len,
+                                                                                dfs_length,
                                                                                 suffix,
-                                                                                suffix_len,
+                                                                                suffix_length,
                                                                                 remaining_work,
                                                                                 has_best,
                                                                                 best_lat,
@@ -893,18 +913,18 @@ machine schedule_dfs_loop(
                                                                                 steps_left - 1u64
                                                                             ),
                                                                         false ->
-                                                                            match $dfs_len >= 17u64 || $suffix_len >= suffix.length {
+                                                                            match $dfs_length >= 17u64 || $suffix_length >= suffix.length {
                                                                                 true -> SCHED_ERR_GRAPH_LIMIT,
                                                                                 false -> {
-                                                                                    suffix[$suffix_len] = tile.id;
-                                                                                    $suffix_len = $suffix_len + 1u64;
-                                                                                    dfs_stack[$dfs_len] = ScheduleDfsFrame {
+                                                                                    suffix[$suffix_length] = tile.id;
+                                                                                    $suffix_length = $suffix_length + 1u64;
+                                                                                    dfs_stack[$dfs_length] = ScheduleDfsFrame {
                                                                                         state: prep.state,
                                                                                         next_tile: 0u32,
                                                                                         next_class: 0u16,
                                                                                         flags: 2u16
                                                                                     };
-                                                                                    $dfs_len = $dfs_len + 1u64;
+                                                                                    $dfs_length = $dfs_length + 1u64;
                                                                                     schedule_dfs_loop(
                                                                                         class_count,
                                                                                         classes,
@@ -914,13 +934,13 @@ machine schedule_dfs_loop(
                                                                                         model,
                                                                                         bucket_count,
                                                                                         bucket_head,
-                                                                                        bucket_len,
+                                                                                        bucket_length,
                                                                                         frontier_nodes,
                                                                                         frontier_count,
                                                                                         dfs_stack,
-                                                                                        dfs_len,
+                                                                                        dfs_length,
                                                                                         suffix,
-                                                                                        suffix_len,
+                                                                                        suffix_length,
                                                                                         remaining_work,
                                                                                         has_best,
                                                                                         best_lat,
@@ -958,7 +978,7 @@ public machine schedule_solve_exact(
     tiles: @[ScheduleTile],
     roots: u16,
     vectors: u16,
-    model: |cm|::TargetCostModel,
+    model: |cost_model|::TargetCostModel,
     budget: u64,
     bucket_head: @mutable [u32],
     bucket_len: @mutable [u32],
@@ -994,9 +1014,9 @@ public machine schedule_solve_exact(
                         next_class: 0u16,
                         flags: 0u16
                     };
-                    mutable dfs_len: u64 = 1u64;
+                    mutable dfs_length: u64 = 1u64;
                     mutable frontier_count: u64 = 0u64;
-                    mutable suffix_len: u64 = 0u64;
+                    mutable suffix_length: u64 = 0u64;
                     mutable remaining_work: u64 = budget;
                     mutable has_best: bool8 = false;
                     mutable best_lat: ScheduleSolution = empty_sol;
@@ -1018,9 +1038,9 @@ public machine schedule_solve_exact(
                         frontier_nodes,
                         @mutable frontier_count,
                         @mutable dfs_stack[..],
-                        @mutable dfs_len,
+                        @mutable dfs_length,
                         suffix,
-                        @mutable suffix_len,
+                        @mutable suffix_length,
                         @mutable remaining_work,
                         @mutable has_best,
                         @mutable best_lat,
@@ -1105,11 +1125,11 @@ machine eval_plan_reverse_loop(
                 true -> SCHED_ERR_INVALID_SCHEDULE,
                 false -> {
                     let span: ScheduleClassSpan = classes[cls];
-                    let tile_pos: u64 = find_tile_by_id_loop(tiles, span.tiles_start as u64, span.tiles_len as u64, chosen_tile_ids[position], 0u64);
-                    match tile_pos >= tiles.length {
+                    let tile_position: u64 = find_tile_by_id_loop(tiles, span.tiles_start as u64, span.tiles_len as u64, chosen_tile_ids[position], 0u64);
+                    match tile_position >= tiles.length {
                         true -> SCHED_ERR_INVALID_SCHEDULE,
                         false -> {
-                            let tile: ScheduleTile = tiles[tile_pos];
+                            let tile: ScheduleTile = tiles[tile_position];
                             match tile.bytes == 0u32 {
                                 true -> {
                                     let bit: u16 = schedule_bit_u16(cls);
@@ -1171,7 +1191,7 @@ public machine schedule_evaluate_plan(
     tiles: @[ScheduleTile],
     roots: u16,
     vectors: u16,
-    model: |cm|::TargetCostModel,
+    model: |cost_model|::TargetCostModel,
     schedule_classes: @[u32],
     chosen_tile_ids: @[u32]
 ) -> ScheduleOptima {

@@ -4,21 +4,21 @@ use {syntax_trees_text}/storage/string_pool.omg as spelling_pool;
 // caller's two constant expressions before specializing a direct call.
 use types/type_declarations.omg as declarations;
 use {syntax_trees_text}/declarations.omg as decl;
-use {syntax_trees_text}/names/identifiers.omg as ids;
+use {syntax_trees_text}/names/identifiers.omg;
 use {compiler_foundation}/numeric-literals/numeric_literals.omg as numbers;
 use {compiler_foundation}/numerics/arithmetic.omg as numeric;
 use {compiler_foundation}/numerics/integer_carrier.omg as carriers;
 use {syntax_trees_text}/expressions/values.omg as exprs;
-use {syntax_trees_text}/storage/relocation.omg as rel;
+use {syntax_trees_text}/storage/relocation.omg;
 use {syntax_trees_text}/syntax_trees.omg as trees;
 use {syntax_trees_text}/types/types.omg as refs;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
-use {system}/virtual_memory/dynamic_buffer.omg as dyn;
+use {system}/virtual_memory/dynamic_buffer.omg;
 
 data StaticValueOperand [copy] {
     case Absent;
-    case Expression(handle: |rel|::PageHandle);
+    case Expression(handle: |relocation|::PageHandle);
     case ConstLiteral(value: |numbers|::IntegerLiteral);
 }
 
@@ -85,7 +85,7 @@ machine literal_matches_expr(
     pool: @|types|::TypePool,
     carrier: u32,
     literal: |numbers|::IntegerLiteral,
-    handle: |rel|::PageHandle,
+    handle: |relocation|::PageHandle,
     expected_generation: u32
 ) -> bool8 {
     let slot: u64 = handle.arena_index as u64;
@@ -136,7 +136,7 @@ machine operands_match(
 
 machine operand(
     tables: @|trees|::SyntaxTreeTables,
-    arguments: |rel|::PageHandleSpan,
+    arguments: |relocation|::PageHandleSpan,
     offset: u32
 ) -> StaticValueOperand {
     let index: u64 = (arguments.start.arena_index as u64) + (offset as u64);
@@ -182,16 +182,16 @@ public machine check(
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     owner: u32,
-    arguments: |rel|::PageHandleSpan,
+    arguments: |relocation|::PageHandleSpan,
     start: u64,
     end: u64,
     typed: @mutable |types|::TypedSyntaxSideTable
 ) {
-    let id: u64 = owner as u64;
+    let owner_id: u64 = owner as u64;
     match {
-        id == 0 || id > resolved.type_parameters.length || arguments.count == 0 -> {},
-        |symbols|::generic_binders_get(resolved, id - 1).plain_types || |symbols|::type_parameters_get(resolved, id - 1).start.generation != tables.text.sources[0].generation -> {},
-        _ -> visit(bytes, tables, resolved, owner, |symbols|::type_parameters_get(resolved, id - 1), arguments, start, end, arguments.count, typed)
+        owner_id == 0 || owner_id > resolved.type_parameters.length || arguments.count == 0 -> {},
+        |symbols|::generic_binders_get(resolved, owner_id - 1).plain_types || |symbols|::type_parameters_get(resolved, owner_id - 1).start.generation != tables.text.sources[0].generation -> {},
+        _ -> visit(bytes, tables, resolved, owner, |symbols|::type_parameters_get(resolved, owner_id - 1), arguments, start, end, arguments.count, typed)
     };
 
     machine visit(
@@ -199,8 +199,8 @@ public machine check(
         tables: @|trees|::SyntaxTreeTables,
         resolved: @|symbols|::ResolvedSyntaxSideTable,
         owner: u32,
-        formals: |rel|::PageHandleSpan,
-        arguments: |rel|::PageHandleSpan,
+        formals: |relocation|::PageHandleSpan,
+        arguments: |relocation|::PageHandleSpan,
         start: u64,
         end: u64,
         remaining: u32,
@@ -257,9 +257,9 @@ machine matches_provider(
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     owner: u32,
-    formals: |rel|::PageHandleSpan,
+    formals: |relocation|::PageHandleSpan,
     formal: u64,
-    arguments: |rel|::PageHandleSpan,
+    arguments: |relocation|::PageHandleSpan,
     provider: u32,
     supplied: StaticValueOperand,
     typed: @|types|::TypedSyntaxSideTable
@@ -302,9 +302,10 @@ machine matches_provider(
                         !|declarations|::binder_of(resolved, parameter, provider) || source == 0 || source > resolved.type_syms.length -> false,
                         _ -> {
                             let subject: u32 = |symbols|::type_syms_get(resolved, source - 1);
-                            let id: u64 = subject as u64;
+                            let subject_id: u64 = subject as u64;
                             match {
-                                !|declarations|::binder_of(resolved, subject, owner) || id == 0 || id > resolved.symbol_decl_index.length -> false,
+                                !|declarations|::binder_of(resolved, subject, owner) || subject_id == 0 || subject_id > resolved.symbol_decl_index.length ->
+                                    false,
                                 _ -> {
                                     let position: u32 = argument_position(resolved, subject, formals);
                                     let expected: StaticValueOperand = operand(tables, arguments, position);
@@ -332,7 +333,7 @@ machine matches_provider(
 machine argument_position(
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     subject: u32,
-    formals: |rel|::PageHandleSpan
+    formals: |relocation|::PageHandleSpan
 ) -> u32 {
     let index: u64 = subject as u64;
     let outcome: u32 = match index > 0 && index <= resolved.symbol_decl_index.length {
@@ -354,8 +355,8 @@ public machine same_value(
     bytes: @|spelling_pool|::StringPool,
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|symbols|::ResolvedSyntaxSideTable,
-    expected: |rel|::PageHandle,
-    supplied: |rel|::PageHandle,
+    expected: |relocation|::PageHandle,
+    supplied: |relocation|::PageHandle,
     carrier: u32,
     typed: @|types|::TypedSyntaxSideTable
 ) -> bool8 {
@@ -410,8 +411,8 @@ public machine same_value(
 machine compare_elements(
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|symbols|::ResolvedSyntaxSideTable,
-    expected: |rel|::PageHandleSpan,
-    supplied: |rel|::PageHandleSpan,
+    expected: |relocation|::PageHandleSpan,
+    supplied: |relocation|::PageHandleSpan,
     carrier: u32,
     typed: @|types|::TypedSyntaxSideTable,
     remaining: u32
@@ -438,8 +439,8 @@ machine field(
 ) -> u32 {
     let start: u64 = item.name.source_span.span.start as u64;
     let end: u64 = item.name.source_span.span.end as u64;
-    let outcome: u32 = match item.qualifier.kind == |ids|::IDENT_KIND_MISSING && item.name.kind == |ids|::IDENT_KIND_SOURCE_BACKED && start < end
-            && end <= bytes.length {
+    let outcome: u32 = match item.qualifier.kind == |identifiers|::IDENT_KIND_MISSING && item.name.kind == |identifiers|::IDENT_KIND_SOURCE_BACKED
+            && start < end && end <= bytes.length {
         false -> 0,
         true ->
             |symbols|::find_child_by_name_and_kind(
@@ -456,8 +457,8 @@ machine compare_fields(
     bytes: @|spelling_pool|::StringPool,
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|symbols|::ResolvedSyntaxSideTable,
-    expected: |rel|::PageHandleSpan,
-    supplied: |rel|::PageHandleSpan,
+    expected: |relocation|::PageHandleSpan,
+    supplied: |relocation|::PageHandleSpan,
     owner: u32,
     typed: @|types|::TypedSyntaxSideTable,
     remaining: u32
@@ -484,8 +485,8 @@ machine compare_fields(
 }
 
 data Pair [copy] {
-    expected: |rel|::PageHandle;
-    supplied: |rel|::PageHandle;
+    expected: |relocation|::PageHandle;
+    supplied: |relocation|::PageHandle;
 }
 
 data ScalarMatch [copy] {
@@ -503,8 +504,8 @@ const WIDER_TABLES: u64 = 2;
 machine scalar(
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|symbols|::ResolvedSyntaxSideTable,
-    expected: |rel|::PageHandle,
-    supplied: |rel|::PageHandle,
+    expected: |relocation|::PageHandle,
+    supplied: |relocation|::PageHandle,
     carrier: u32,
     typed: @|types|::TypedSyntaxSideTable,
     fuel: u64
@@ -523,8 +524,8 @@ machine scalar(
     machine compare_widening(
         tables: @|trees|::SyntaxTreeTables,
         resolved: @|symbols|::ResolvedSyntaxSideTable,
-        expected: |rel|::PageHandle,
-        supplied: |rel|::PageHandle,
+        expected: |relocation|::PageHandle,
+        supplied: |relocation|::PageHandle,
         carrier: u32,
         typed: @|types|::TypedSyntaxSideTable,
         fuel: u64,
@@ -545,17 +546,17 @@ machine scalar(
             },
             false -> {
                 let rows: u64 = tables.expressions.count;
-                match |dyn|::allocate_zeroed::<Pair>(rows) {
-                    |dyn|::CreateOutcome::Failed -> false,
-                    |dyn|::CreateOutcome::Ok { buffer as stack_init } -> {
-                        mutable stack: |dyn|::DynamicBuffer<Pair> = move stack_init;
-                        let view: @mutable [Pair] = |dyn|::as_mut_slice::<Pair>(@mutable stack);
-                        let res: bool8 = match view.length > 0 && view.length <= |exprs|::EXPRESSION_SLOT_LIMIT {
+                match |dynamic_buffer|::allocate_zeroed::<Pair>(rows) {
+                    |dynamic_buffer|::CreateOutcome::Failed -> false,
+                    |dynamic_buffer|::CreateOutcome::Ok { buffer as stack_init } -> {
+                        mutable stack: |dynamic_buffer|::DynamicBuffer<Pair> = move stack_init;
+                        let view: @mutable [Pair] = |dynamic_buffer|::as_mut_slice::<Pair>(@mutable stack);
+                        let check_result: bool8 = match view.length > 0 && view.length <= |exprs|::EXPRESSION_SLOT_LIMIT {
                             true -> compare_with_stack(tables, resolved, view, expected, supplied, carrier, typed, fuel),
                             false -> false
                         };
-                        |dyn|::release::<Pair>(move stack);
-                        res
+                        |dynamic_buffer|::release::<Pair>(move stack);
+                        check_result
                     }
                 }
             }
@@ -567,8 +568,8 @@ machine scalar(
         tables: @|trees|::SyntaxTreeTables,
         resolved: @|symbols|::ResolvedSyntaxSideTable,
         stack: @mutable [Pair],
-        expected: |rel|::PageHandle,
-        supplied: |rel|::PageHandle,
+        expected: |relocation|::PageHandle,
+        supplied: |relocation|::PageHandle,
         carrier: u32,
         typed: @|types|::TypedSyntaxSideTable,
         fuel: u64

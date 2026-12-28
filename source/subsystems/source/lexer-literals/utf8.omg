@@ -3,7 +3,7 @@
 // At EOF include every byte of an incomplete sequence.
 use byte_words.omg as words;
 use {omega}/language/core/collections/byte_observation.omg as byte_obs;
-use {omega_source_text}/source_text.omg as st;
+use {omega_source_text}/source_text.omg;
 
 public data Utf8ValidationOutcome [copy] {
     ok: bool8;
@@ -37,7 +37,7 @@ public machine validate_utf8_at(
         false -> Utf8ValidationOutcome { ok: true, valid_up_to: bytes.length, span_end: bytes.length },
         true -> {
             let run_end: u64 = non_ascii_end(bytes, run_start + 1u64);
-            let outcome: |st|::Utf8ValidationOutcome = |st|::validate_utf8_at(@bytes[0..run_end], run_start);
+            let outcome: |source_text|::Utf8ValidationOutcome = |source_text|::validate_utf8_at(@bytes[0..run_end], run_start);
             match outcome.ok {
                 true -> validate_utf8_at(bytes, run_end),
                 false -> Utf8ValidationOutcome {

@@ -2,7 +2,7 @@ use {compiler_foundation}/language-core/machine/native_arch.omg as arch;
 // Retained interrupt tables, handler entries, helper operations, and stack requirements.
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/verification/installation-admission/bound-installations/src/lib.rs` 1:1.
 
-use {wire}/codec_bytes.omg as cb;
+use {wire}/codec_bytes.omg;
 
 // Outcomes for `require_helper`.
 public const REQUIRE_OK: u8 = 0u8;
@@ -125,7 +125,7 @@ public machine find_unique_installation(
     installations: @[BoundInterruptInstallation],
     machine_id: u64,
     operation_id: u64
-) -> |cb|::OptU64 {
+) -> |codec_bytes|::OptU64 {
     scan(installations, machine_id, operation_id, 0u64, 0u64, 0u64)
 
     machine scan(
@@ -134,25 +134,25 @@ public machine find_unique_installation(
         operation: u64,
         index: u64,
         matches: u64,
-        found_idx: u64
-    ) -> |cb|::OptU64
+        found_index: u64
+    ) -> |codec_bytes|::OptU64
         requires index <= rows.length
         terminates by rows.length - index
     {
-        let outcome: |cb|::OptU64 = match index < rows.length {
+        let outcome: |codec_bytes|::OptU64 = match index < rows.length {
             true ->
                 match rows[index].machine_id == mask && rows[index].operation_id == operation {
                     true ->
                         match matches > 0u64 {
-                            true -> |cb|::OptU64 { some: false, value: 0u64 },
+                            true -> |codec_bytes|::OptU64 { some: false, value: 0u64 },
                             false -> scan(rows, mask, operation, index + 1u64, 1u64, index)
                         },
-                    false -> scan(rows, mask, operation, index + 1u64, matches, found_idx)
+                    false -> scan(rows, mask, operation, index + 1u64, matches, found_index)
                 },
             false ->
                 match matches == 1u64 {
-                    true -> |cb|::OptU64 { some: true, value: found_idx },
-                    false -> |cb|::OptU64 { some: false, value: 0u64 }
+                    true -> |codec_bytes|::OptU64 { some: true, value: found_index },
+                    false -> |codec_bytes|::OptU64 { some: false, value: 0u64 }
                 }
         };
         outcome
@@ -291,13 +291,13 @@ machine merge_entry_runs(
         mid_bound: u64,
         right: u64,
         hi_bound: u64,
-        out_i: u64
+        output_i: u64
     )
         requires left <= mid_bound && mid_bound <= right && right <= hi_bound && hi_bound <= source.length && hi_bound <= destination.length
-        requires out_i <= hi_bound
-        terminates by hi_bound - out_i
+        requires output_i <= hi_bound
+        terminates by hi_bound - output_i
     {
-        match out_i < hi_bound {
+        match output_i < hi_bound {
             true ->
                 match left < mid_bound {
                     true ->
@@ -306,24 +306,24 @@ machine merge_entry_runs(
                                 // `<=` preserves original order on equal `application` keys (stable).
                                 match source[left].application <= source[right].application {
                                     true -> {
-                                        destination[out_i] = source[left];
-                                        merge_loop(source, destination, left + 1u64, mid_bound, right, hi_bound, out_i + 1u64)
+                                        destination[output_i] = source[left];
+                                        merge_loop(source, destination, left + 1u64, mid_bound, right, hi_bound, output_i + 1u64)
                                     },
                                     false -> {
-                                        destination[out_i] = source[right];
-                                        merge_loop(source, destination, left, mid_bound, right + 1u64, hi_bound, out_i + 1u64)
+                                        destination[output_i] = source[right];
+                                        merge_loop(source, destination, left, mid_bound, right + 1u64, hi_bound, output_i + 1u64)
                                     }
                                 },
                             false -> {
-                                destination[out_i] = source[left];
-                                merge_loop(source, destination, left + 1u64, mid_bound, right, hi_bound, out_i + 1u64)
+                                destination[output_i] = source[left];
+                                merge_loop(source, destination, left + 1u64, mid_bound, right, hi_bound, output_i + 1u64)
                             }
                         },
                     false ->
                         match right < hi_bound {
                             true -> {
-                                destination[out_i] = source[right];
-                                merge_loop(source, destination, left, mid_bound, right + 1u64, hi_bound, out_i + 1u64)
+                                destination[output_i] = source[right];
+                                merge_loop(source, destination, left, mid_bound, right + 1u64, hi_bound, output_i + 1u64)
                             },
                             false -> {}
                         }
@@ -480,10 +480,10 @@ public machine require_helper(
         expected_kind: u8,
         index: u64,
         matches: u64,
-        found_idx: u64
+        found_index: u64
     ) -> u8
         requires index <= rows.length
-        requires found_idx < rows.length || matches == 0u64
+        requires found_index < rows.length || matches == 0u64
         terminates by rows.length - index
     {
         let outcome: u8 = match index < rows.length {
@@ -494,15 +494,15 @@ public machine require_helper(
                             true -> REQUIRE_ERR_NO_ASSOCIATION,
                             false -> scan(rows, mask, operation, expected_kind, index + 1u64, 1u64, index)
                         },
-                    false -> scan(rows, mask, operation, expected_kind, index + 1u64, matches, found_idx)
+                    false -> scan(rows, mask, operation, expected_kind, index + 1u64, matches, found_index)
                 },
             false ->
                 match matches == 1u64 {
                     false -> REQUIRE_ERR_NO_ASSOCIATION,
                     true ->
-                        match rows[found_idx].kind != expected_kind {
+                        match rows[found_index].kind != expected_kind {
                             true -> REQUIRE_ERR_CHANGED_KIND_OR_DUP_ROOT,
-                            false -> rows[found_idx].refusal_code
+                            false -> rows[found_index].refusal_code
                         }
                 }
         };
@@ -516,7 +516,7 @@ public machine find_unique_stack_requirement(
     machine_id: u64,
     operation_id: u64,
     placement_index: u64
-) -> |cb|::OptU64 {
+) -> |codec_bytes|::OptU64 {
     scan(reqs, machine_id, operation_id, placement_index, 0u64, 0u64, 0u64)
 
     machine scan(
@@ -526,25 +526,25 @@ public machine find_unique_stack_requirement(
         position: u64,
         index: u64,
         matches: u64,
-        found_idx: u64
-    ) -> |cb|::OptU64
+        found_index: u64
+    ) -> |codec_bytes|::OptU64
         requires index <= rows.length
         terminates by rows.length - index
     {
-        let outcome: |cb|::OptU64 = match index < rows.length {
+        let outcome: |codec_bytes|::OptU64 = match index < rows.length {
             true ->
                 match rows[index].installation_machine == mask && rows[index].operation_id == operation && rows[index].placement_index == position {
                     true ->
                         match matches > 0u64 {
-                            true -> |cb|::OptU64 { some: false, value: 0u64 },
+                            true -> |codec_bytes|::OptU64 { some: false, value: 0u64 },
                             false -> scan(rows, mask, operation, position, index + 1u64, 1u64, index)
                         },
-                    false -> scan(rows, mask, operation, position, index + 1u64, matches, found_idx)
+                    false -> scan(rows, mask, operation, position, index + 1u64, matches, found_index)
                 },
             false ->
                 match matches == 1u64 {
-                    true -> |cb|::OptU64 { some: true, value: found_idx },
-                    false -> |cb|::OptU64 { some: false, value: 0u64 }
+                    true -> |codec_bytes|::OptU64 { some: true, value: found_index },
+                    false -> |codec_bytes|::OptU64 { some: false, value: 0u64 }
                 }
         };
         outcome

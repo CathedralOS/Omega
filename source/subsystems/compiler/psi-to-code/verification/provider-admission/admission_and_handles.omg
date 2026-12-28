@@ -1,11 +1,11 @@
 use {compiler_foundation}/language-core/machine/native_arch.omg as arch;
-use {provider_admission_static_interrupts}/static_interrupts.omg as si;
+use {provider_admission_static_interrupts}/static_interrupts.omg;
 // 1:1 port of verification/provider-admission core routines:
 // 1. authority/terminal_authority_policy/file_handle_release.rs (sorted two-pointer BlockState join)
 // 2. authority/terminal_authority_review/context.rs (boundary/mechanism/settlement table validation)
-use {wire}/hashes/digest_encoder.omg as de;
-use {backend_target}/target_profile.omg as tp;
-use {terminal_authority_receipts}/receipts/receipt.omg as ar;
+use {wire}/hashes/digest_encoder.omg;
+use {backend_target}/target_profile.omg;
+use {terminal_authority_receipts}/receipts/receipt.omg;
 
 // File-handle abstract state lattice.
 public const HANDLE_UNACQUIRED: u8 = 0u8;
@@ -50,16 +50,16 @@ machine join_handles_loop(
     right: @[HandleEntry],
     li: u64,
     ri: u64,
-    out: @mutable [HandleEntry],
+    output: @mutable [HandleEntry],
     written: u64
 ) -> u64
-    requires li <= left.length && ri <= right.length && written <= out.length
-    ensures result <= out.length
-    terminates by out.length - written
+    requires li <= left.length && ri <= right.length && written <= output.length
+    ensures result <= output.length
+    terminates by output.length - written
 {
     let outcome: u64 = match li < left.length || ri < right.length {
         true -> {
-            match written < out.length {
+            match written < output.length {
                 true -> {
                     match li < left.length && ri < right.length {
                         true -> {
@@ -67,27 +67,27 @@ machine join_handles_loop(
                             let range_value: HandleEntry = right[ri];
                             match left_bound.acq_site == range_value.acq_site {
                                 true -> {
-                                    out[written] = HandleEntry {
+                                    output[written] = HandleEntry {
                                         acq_site: left_bound.acq_site,
                                         state: join_handle_state(left_bound.state, range_value.state)
                                     };
-                                    join_handles_loop(left, right, li + 1u64, ri + 1u64, out, written + 1u64)
+                                    join_handles_loop(left, right, li + 1u64, ri + 1u64, output, written + 1u64)
                                 },
                                 _ -> {
                                     match left_bound.acq_site < range_value.acq_site {
                                         true -> {
-                                            out[written] = HandleEntry {
+                                            output[written] = HandleEntry {
                                                 acq_site: left_bound.acq_site,
                                                 state: join_handle_state(left_bound.state, HANDLE_UNACQUIRED)
                                             };
-                                            join_handles_loop(left, right, li + 1u64, ri, out, written + 1u64)
+                                            join_handles_loop(left, right, li + 1u64, ri, output, written + 1u64)
                                         },
                                         _ -> {
-                                            out[written] = HandleEntry {
+                                            output[written] = HandleEntry {
                                                 acq_site: range_value.acq_site,
                                                 state: join_handle_state(HANDLE_UNACQUIRED, range_value.state)
                                             };
-                                            join_handles_loop(left, right, li, ri + 1u64, out, written + 1u64)
+                                            join_handles_loop(left, right, li, ri + 1u64, output, written + 1u64)
                                         }
                                     }
                                 }
@@ -97,19 +97,19 @@ machine join_handles_loop(
                             match li < left.length {
                                 true -> {
                                     let level: HandleEntry = left[li];
-                                    out[written] = HandleEntry {
+                                    output[written] = HandleEntry {
                                         acq_site: level.acq_site,
                                         state: join_handle_state(level.state, HANDLE_UNACQUIRED)
                                     };
-                                    join_handles_loop(left, right, li + 1u64, ri, out, written + 1u64)
+                                    join_handles_loop(left, right, li + 1u64, ri, output, written + 1u64)
                                 },
                                 _ -> {
                                     let right_value: HandleEntry = right[ri];
-                                    out[written] = HandleEntry {
+                                    output[written] = HandleEntry {
                                         acq_site: right_value.acq_site,
                                         state: join_handle_state(HANDLE_UNACQUIRED, right_value.state)
                                     };
-                                    join_handles_loop(left, right, li, ri + 1u64, out, written + 1u64)
+                                    join_handles_loop(left, right, li, ri + 1u64, output, written + 1u64)
                                 }
                             }
                         }
@@ -139,11 +139,15 @@ machine join_bits_clear_loop(
     right: @[BitClearEntry],
     li: u64,
     ri: u64,
-    out: @mutable [BitClearEntry],
+    output: @mutable [BitClearEntry],
     written: u64
 ) -> u64
-    requires left.length <= 4611686018427387903u64 && right.length <= 4611686018427387903u64 && li <= left.length && ri <= right.length && written <= out.length
-    ensures result <= out.length
+    requires left.length <= 4611686018427387903u64
+        && right.length <= 4611686018427387903u64
+        && li <= left.length
+        && ri <= right.length
+        && written <= output.length
+    ensures result <= output.length
     terminates by left.length - li + (right.length - ri)
 {
     let outcome: u64 = match li < left.length && ri < right.length {
@@ -153,18 +157,18 @@ machine join_bits_clear_loop(
             match left_bound.value_id == range_value.value_id {
                 true -> {
                     let both: u64 = left_bound.mask & range_value.mask;
-                    match both != 0u64 && written < out.length {
+                    match both != 0u64 && written < output.length {
                         true -> {
-                            out[written] = BitClearEntry { value_id: left_bound.value_id, mask: both };
-                            join_bits_clear_loop(left, right, li + 1u64, ri + 1u64, out, written + 1u64)
+                            output[written] = BitClearEntry { value_id: left_bound.value_id, mask: both };
+                            join_bits_clear_loop(left, right, li + 1u64, ri + 1u64, output, written + 1u64)
                         },
-                        _ -> join_bits_clear_loop(left, right, li + 1u64, ri + 1u64, out, written)
+                        _ -> join_bits_clear_loop(left, right, li + 1u64, ri + 1u64, output, written)
                     }
                 },
                 _ -> {
                     match left_bound.value_id < range_value.value_id {
-                        true -> join_bits_clear_loop(left, right, li + 1u64, ri, out, written),
-                        _ -> join_bits_clear_loop(left, right, li, ri + 1u64, out, written)
+                        true -> join_bits_clear_loop(left, right, li + 1u64, ri, output, written),
+                        _ -> join_bits_clear_loop(left, right, li, ri + 1u64, output, written)
                     }
                 }
             }
@@ -404,7 +408,7 @@ public data BuiltinSyncAdmissionRequest [copy] {
 // Mirrors `admit_providers.rs::admitted_interrupt`: fail-closed binary search
 // over strictly sorted, valid boundary rows issued by `static_interrupts::settle`.
 public machine is_admitted_interrupt_mechanism(
-    mechanisms: @[|si|::ExecutionPair],
+    mechanisms: @[|static_interrupts|::ExecutionPair],
     boundary_id: u64,
     operation: u8
 ) -> bool8
@@ -417,7 +421,7 @@ public machine is_admitted_interrupt_mechanism(
     outcome
 
     machine mechanisms_valid_and_strictly_sorted(
-        rows: @[|si|::ExecutionPair],
+        rows: @[|static_interrupts|::ExecutionPair],
         index: u64
     ) -> bool8
         requires index <= rows.length
@@ -426,7 +430,7 @@ public machine is_admitted_interrupt_mechanism(
         let outcome: bool8 = match index < rows.length {
             false -> true,
             true -> {
-                let row: |si|::ExecutionPair = rows[index];
+                let row: |static_interrupts|::ExecutionPair = rows[index];
                 match row.boundary_id == 0u64 || row.operation_kind > |arch|::STATIC_INT_ARRIVAL_FRAME {
                     true -> false,
                     false ->
@@ -441,7 +445,7 @@ public machine is_admitted_interrupt_mechanism(
     }
 
     machine search_mechanism(
-        rows: @[|si|::ExecutionPair],
+        rows: @[|static_interrupts|::ExecutionPair],
         low_index: u64,
         high_index: u64,
         target_boundary: u64,
@@ -453,22 +457,22 @@ public machine is_admitted_interrupt_mechanism(
         let outcome: bool8 = match low_index < high_index {
             false -> false,
             true -> {
-                let mid: u64 = low_index + (high_index - low_index) / 2u64;
-                let row: |si|::ExecutionPair = rows[mid];
+                let midpoint: u64 = low_index + (high_index - low_index) / 2u64;
+                let row: |static_interrupts|::ExecutionPair = rows[midpoint];
                 match row.boundary_id == target_boundary {
                     true -> row.operation_kind == target_operation,
                     false ->
                         match row.boundary_id < target_boundary {
                             true -> {
-                                let next_low: u64 = mid + 1u64;
+                                let next_low: u64 = midpoint + 1u64;
                                 match next_low <= high_index && high_index - next_low < high_index - low_index {
                                     true -> search_mechanism(rows, next_low, high_index, target_boundary, target_operation),
                                     false -> false
                                 }
                             },
                             false ->
-                                match mid - low_index < high_index - low_index {
-                                    true -> search_mechanism(rows, low_index, mid, target_boundary, target_operation),
+                                match midpoint - low_index < high_index - low_index {
+                                    true -> search_mechanism(rows, low_index, midpoint, target_boundary, target_operation),
                                     false -> false
                                 }
                         }
@@ -497,7 +501,7 @@ public machine is_serial_compiler_builtin(
 // builtins (lines 366-409). Unknown execution engine tags fail closed.
 public machine admit_compiler_builtin_synchronization(
     request: BuiltinSyncAdmissionRequest,
-    interrupt_mechanisms: @[|si|::ExecutionPair]
+    interrupt_mechanisms: @[|static_interrupts|::ExecutionPair]
 ) -> bool8
     reaches none
 {
@@ -550,18 +554,18 @@ public machine settlement_allows_qualified_result(
 
 // Wired facade over `terminal_authority_receipts::review_closure_leaves`.
 public machine review_terminal_authority_closure(
-    enc: @mutable |de|::DomainDigestEncoder,
+    enc: @mutable |digest_encoder|::DomainDigestEncoder,
     terminal_artifact_identity: [u8; 32],
-    target: |tp|::NativeTarget,
+    target: |target_profile|::NativeTarget,
     selected_provider_closure: [u8; 32],
-    physical_policy: |ar|::TerminalAuthorityPolicyIdentity,
-    permission_policy: |ar|::OptPermissionPolicy,
-    leaves: @mutable [|ar|::TerminalAuthorityClosureLeaf],
-    id_spans: @[|ar|::IdentitySpan],
+    physical_policy: |receipt|::TerminalAuthorityPolicyIdentity,
+    permission_policy: |receipt|::OptPermissionPolicy,
+    leaves: @mutable [|receipt|::TerminalAuthorityClosureLeaf],
+    id_spans: @[|receipt|::IdentitySpan],
     id_text_pool: @[u8],
     intrinsic_pool: @[u8]
-) -> |ar|::ReviewReceiptResult {
-    |ar|::review_closure_leaves(
+) -> |receipt|::ReviewReceiptResult {
+    |receipt|::review_closure_leaves(
         enc,
         terminal_artifact_identity,
         target,

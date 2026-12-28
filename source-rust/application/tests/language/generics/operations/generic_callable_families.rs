@@ -110,14 +110,14 @@ machine main() {
 
     // 2. Calling a generic callable parameter with a mismatched argument type
     //    must reject in its own generic check form (without any concrete caller).
-    let wrong_arg_uncalled = r#"
+    let wrong_argument_uncalled = r#"
 data Visitor = machine<T>(item: T) -> T reaches none;
 machine bad_call<const V: Visitor>(b: bool8) -> u32 reaches none {
     V::<u32>(b)
 }
 machine main() {}
 "#;
-    let (output, report) = program::invoke(wrong_arg_uncalled, &["--check"]);
+    let (output, report) = program::invoke(wrong_argument_uncalled, &["--check"]);
     assert!(
         !output.status.success() && report.contains("scalar carrier `bool8`"),
         "V::<u32>(bool8) must reject with a type mismatch:\n{report}"
@@ -153,7 +153,7 @@ machine main() {}
     );
 
     // 5. Enclosing `MonoVisitor<T>` does not introduce an invocation type binder.
-    let mono_given_type_arg = r#"
+    let monomorphic_given_type_argument = r#"
 data MonoVisitor<T> = machine(item: T) -> T reaches none;
 machine only_u32(item: u32) -> u32 reaches none { item }
 machine bad_mono<T, const M: MonoVisitor<T>>(x: T, b: bool8) -> bool8 reaches none {
@@ -163,14 +163,14 @@ machine main() {
     let r: bool8 = bad_mono::<u32, only_u32>(1u32, true);
 }
 "#;
-    let (output, report) = program::invoke(mono_given_type_arg, &["--check"]);
+    let (output, report) = program::invoke(monomorphic_given_type_argument, &["--check"]);
     assert!(
         !output.status.success() && report.contains("requires 0 static argument(s) and received 1"),
         "supplying a type argument to enclosing MonoVisitor<T> must reject:\n{report}"
     );
 
     // 6. Omitting explicit invocation type arguments on `Visitor = machine<T>` rejects.
-    let missing_type_arg = r#"
+    let missing_type_argument = r#"
 data Visitor = machine<T>(item: T) -> T reaches none;
 machine id<U>(item: U) -> U reaches none { item }
 machine missing_args<const V: Visitor>(a: u32) -> u32 reaches none {
@@ -180,7 +180,7 @@ machine main() {
     let r: u32 = missing_args::<id>(7u32);
 }
 "#;
-    let (output, report) = program::invoke(missing_type_arg, &["--check"]);
+    let (output, report) = program::invoke(missing_type_argument, &["--check"]);
     assert!(
         !output.status.success() && report.contains("requires 1 static argument(s) and received 0"),
         "omitting required type arguments on a generic callable parameter must reject:\n{report}"

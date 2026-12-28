@@ -72,20 +72,20 @@ public machine search_sorted_u64(
                     match first > target {
                         true -> SortedSearchU64 { found: false, index: 0u64 },
                         _ -> {
-                            let last_idx: u64 = byte_length - 1u64;
-                            match last_idx == 0u64 {
+                            let last_index: u64 = byte_length - 1u64;
+                            match last_index == 0u64 {
                                 true -> SortedSearchU64 { found: false, index: 1u64 },
                                 _ -> {
-                                    let last: u64 = rows[last_idx];
+                                    let last: u64 = rows[last_index];
                                     match last == target {
-                                        true -> SortedSearchU64 { found: true, index: last_idx },
+                                        true -> SortedSearchU64 { found: true, index: last_index },
                                         _ -> {
                                             match last < target {
                                                 true -> SortedSearchU64 { found: false, index: byte_length },
                                                 _ -> {
-                                                    match last_idx == 1u64 {
+                                                    match last_index == 1u64 {
                                                         true -> SortedSearchU64 { found: false, index: 1u64 },
-                                                        _ -> bsearch(rows, byte_length, target, 1u64, last_idx - 1u64)
+                                                        _ -> bsearch(rows, byte_length, target, 1u64, last_index - 1u64)
                                                     }
                                                 }
                                             }
@@ -147,24 +147,24 @@ public machine search_sorted_u64(
 }
 
 machine shift_u64_right(
-    out: @mutable [u64],
+    output: @mutable [u64],
     byte_length: u64,
     position: u64,
     current: u64,
     value: u64
 )
-    requires byte_length < out.length
+    requires byte_length < output.length
     requires position <= current
     requires current <= byte_length
     terminates by current - position
 {
     match current == position {
         true -> {
-            out[position] = value;
+            output[position] = value;
         },
         _ -> {
-            out[current] = out[current - 1u64];
-            shift_u64_right(out, byte_length, position, current - 1u64, value)
+            output[current] = output[current - 1u64];
+            shift_u64_right(output, byte_length, position, current - 1u64, value)
         }
     };
 }
@@ -279,32 +279,32 @@ public machine filter_handoff_source_ids(
 
 machine filter_build_files(
     files: @[StageFileRecord],
-    file_len: u64,
+    file_length: u64,
     out_build_ids: @mutable [u64],
     entry_index: u64,
     byte_length: u64
 ) -> SortedIdsOutcome
-    requires file_len <= files.length
-    requires entry_index <= file_len
+    requires file_length <= files.length
+    requires entry_index <= file_length
     requires byte_length <= out_build_ids.length
-    terminates by file_len - entry_index
+    terminates by file_length - entry_index
 {
-    let outcome: SortedIdsOutcome = match entry_index == file_len {
+    let outcome: SortedIdsOutcome = match entry_index == file_length {
         true -> SortedIdsOutcome { status: ASM_OK, len: byte_length },
         _ -> {
             let field_value: StageFileRecord = files[entry_index];
             match field_value.selected && field_value.dependency_scope == SCOPE_BUILD {
-                false -> filter_build_files(files, file_len, out_build_ids, entry_index + 1u64, byte_length),
+                false -> filter_build_files(files, file_length, out_build_ids, entry_index + 1u64, byte_length),
                 true -> {
                     let hit: SortedSearchU64 = search_sorted_u64(@out_build_ids[..], byte_length, field_value.source_id);
                     match hit.found {
-                        true -> filter_build_files(files, file_len, out_build_ids, entry_index + 1u64, byte_length),
+                        true -> filter_build_files(files, file_length, out_build_ids, entry_index + 1u64, byte_length),
                         _ -> {
                             match byte_length == out_build_ids.length {
                                 true -> SortedIdsOutcome { status: ASM_ERR_CAPACITY, len: byte_length },
                                 _ -> {
                                     shift_u64_right(out_build_ids, byte_length, hit.index, byte_length, field_value.source_id);
-                                    filter_build_files(files, file_len, out_build_ids, entry_index + 1u64, byte_length + 1u64)
+                                    filter_build_files(files, file_length, out_build_ids, entry_index + 1u64, byte_length + 1u64)
                                 }
                             }
                         }
@@ -318,31 +318,31 @@ machine filter_build_files(
 
 machine filter_roots_by_set(
     roots: @[u64],
-    root_len: u64,
+    root_length: u64,
     allowed: @[u64],
-    allowed_len: u64,
+    allowed_length: u64,
     out_roots: @mutable [u64],
     index: u64,
     written: u64
 ) -> SortedIdsOutcome
-    requires root_len <= roots.length
-    requires allowed_len <= allowed.length
-    requires index <= root_len
+    requires root_length <= roots.length
+    requires allowed_length <= allowed.length
+    requires index <= root_length
     requires written <= out_roots.length
-    terminates by root_len - index
+    terminates by root_length - index
 {
-    let outcome: SortedIdsOutcome = match index == root_len {
+    let outcome: SortedIdsOutcome = match index == root_length {
         true -> SortedIdsOutcome { status: ASM_OK, len: written },
         _ -> {
             let range_value: u64 = roots[index];
-            match !search_sorted_u64(allowed, allowed_len, range_value).found {
-                true -> filter_roots_by_set(roots, root_len, allowed, allowed_len, out_roots, index + 1u64, written),
+            match !search_sorted_u64(allowed, allowed_length, range_value).found {
+                true -> filter_roots_by_set(roots, root_length, allowed, allowed_length, out_roots, index + 1u64, written),
                 _ -> {
                     match written == out_roots.length {
                         true -> SortedIdsOutcome { status: ASM_ERR_CAPACITY, len: written },
                         _ -> {
                             out_roots[written] = range_value;
-                            filter_roots_by_set(roots, root_len, allowed, allowed_len, out_roots, index + 1u64, written + 1u64)
+                            filter_roots_by_set(roots, root_length, allowed, allowed_length, out_roots, index + 1u64, written + 1u64)
                         }
                     }
                 }
@@ -354,31 +354,31 @@ machine filter_roots_by_set(
 
 machine filter_bindings_by_set(
     bindings: @[StageBindingRecord],
-    binding_len: u64,
+    binding_length: u64,
     allowed: @[u64],
-    allowed_len: u64,
+    allowed_length: u64,
     out_bindings: @mutable [StageBindingRecord],
     index: u64,
     written: u64
 ) -> SortedIdsOutcome
-    requires binding_len <= bindings.length
-    requires allowed_len <= allowed.length
-    requires index <= binding_len
+    requires binding_length <= bindings.length
+    requires allowed_length <= allowed.length
+    requires index <= binding_length
     requires written <= out_bindings.length
-    terminates by binding_len - index
+    terminates by binding_length - index
 {
-    let outcome: SortedIdsOutcome = match index == binding_len {
+    let outcome: SortedIdsOutcome = match index == binding_length {
         true -> SortedIdsOutcome { status: ASM_OK, len: written },
         _ -> {
             let right: StageBindingRecord = bindings[index];
-            match !search_sorted_u64(allowed, allowed_len, right.reference_source_id).found {
-                true -> filter_bindings_by_set(bindings, binding_len, allowed, allowed_len, out_bindings, index + 1u64, written),
+            match !search_sorted_u64(allowed, allowed_length, right.reference_source_id).found {
+                true -> filter_bindings_by_set(bindings, binding_length, allowed, allowed_length, out_bindings, index + 1u64, written),
                 _ -> {
                     match written == out_bindings.length {
                         true -> SortedIdsOutcome { status: ASM_ERR_CAPACITY, len: written },
                         _ -> {
                             out_bindings[written] = right;
-                            filter_bindings_by_set(bindings, binding_len, allowed, allowed_len, out_bindings, index + 1u64, written + 1u64)
+                            filter_bindings_by_set(bindings, binding_length, allowed, allowed_length, out_bindings, index + 1u64, written + 1u64)
                         }
                     }
                 }
@@ -394,18 +394,18 @@ machine filter_bindings_by_set(
 public machine extract_build_scope_stage(
     has_build_source: bool8,
     files: @[StageFileRecord],
-    file_len: u64,
+    file_length: u64,
     roots: @[u64],
-    root_len: u64,
+    root_length: u64,
     bindings: @[StageBindingRecord],
-    binding_len: u64,
+    binding_length: u64,
     out_build_ids: @mutable [u64],
     out_roots: @mutable [u64],
     out_bindings: @mutable [StageBindingRecord]
 ) -> BuildScopeExtractOutcome
-    requires file_len <= files.length
-    requires root_len <= roots.length
-    requires binding_len <= bindings.length
+    requires file_length <= files.length
+    requires root_length <= roots.length
+    requires binding_length <= bindings.length
 {
     let outcome: BuildScopeExtractOutcome = match !has_build_source {
         true -> BuildScopeExtractOutcome {
@@ -415,7 +415,7 @@ public machine extract_build_scope_stage(
                 binding_count: 0u64
             },
         _ -> {
-            let rf: SortedIdsOutcome = filter_build_files(files, file_len, out_build_ids, 0u64, 0u64);
+            let rf: SortedIdsOutcome = filter_build_files(files, file_length, out_build_ids, 0u64, 0u64);
             match rf.status != ASM_OK || rf.len > out_build_ids.length {
                 true -> BuildScopeExtractOutcome {
                         status: rf.status,
@@ -424,7 +424,7 @@ public machine extract_build_scope_stage(
                         binding_count: 0u64
                     },
                 _ -> {
-                    let rr: SortedIdsOutcome = filter_roots_by_set(roots, root_len, @out_build_ids[..], rf.len, out_roots, 0u64, 0u64);
+                    let rr: SortedIdsOutcome = filter_roots_by_set(roots, root_length, @out_build_ids[..], rf.len, out_roots, 0u64, 0u64);
                     match rr.status != ASM_OK {
                         true -> BuildScopeExtractOutcome {
                                 status: rr.status,
@@ -433,7 +433,7 @@ public machine extract_build_scope_stage(
                                 binding_count: 0u64
                             },
                         _ -> {
-                            let rb: SortedIdsOutcome = filter_bindings_by_set(bindings, binding_len, @out_build_ids[..], rf.len, out_bindings, 0u64, 0u64);
+                            let rb: SortedIdsOutcome = filter_bindings_by_set(bindings, binding_length, @out_build_ids[..], rf.len, out_bindings, 0u64, 0u64);
                             BuildScopeExtractOutcome {
                                 status: rb.status,
                                 file_count: rf.len,
@@ -458,7 +458,7 @@ data SeedRoundResult [copy] {
 
 machine seed_one_round(
     rules: @[ProviderSeedRule],
-    rule_len: u64,
+    rule_length: u64,
     loaded: @mutable [u64],
     loaded_len: u64,
     queued: @mutable [u64],
@@ -466,13 +466,13 @@ machine seed_one_round(
     entry_index: u64,
     added: bool8
 ) -> SeedRoundResult
-    requires rule_len <= rules.length
+    requires rule_length <= rules.length
     requires loaded_len <= loaded.length
     requires queued_len <= queued.length
-    requires entry_index <= rule_len
-    terminates by rule_len - entry_index
+    requires entry_index <= rule_length
+    terminates by rule_length - entry_index
 {
-    let outcome: SeedRoundResult = match entry_index == rule_len {
+    let outcome: SeedRoundResult = match entry_index == rule_length {
         true -> SeedRoundResult {
                 status: ASM_OK,
                 added: added,
@@ -483,11 +483,11 @@ machine seed_one_round(
             let rule: ProviderSeedRule = rules[entry_index];
             let triggered: bool8 = search_sorted_u64(@loaded[..], loaded_len, rule.trigger_source_id).found;
             match !triggered {
-                true -> seed_one_round(rules, rule_len, loaded, loaded_len, queued, queued_len, entry_index + 1u64, added),
+                true -> seed_one_round(rules, rule_length, loaded, loaded_len, queued, queued_len, entry_index + 1u64, added),
                 _ -> {
                     let qhit: SortedSearchU64 = search_sorted_u64(@queued[..], queued_len, rule.required_source_id);
                     match qhit.found {
-                        true -> seed_one_round(rules, rule_len, loaded, loaded_len, queued, queued_len, entry_index + 1u64, added),
+                        true -> seed_one_round(rules, rule_length, loaded, loaded_len, queued, queued_len, entry_index + 1u64, added),
                         _ -> {
                             match !rule.resolves {
                                 true ->
@@ -509,7 +509,8 @@ machine seed_one_round(
                                             shift_u64_right(queued, queued_len, qhit.index, queued_len, rule.required_source_id);
                                             let lhit: SortedSearchU64 = search_sorted_u64(@loaded[..], loaded_len, rule.required_source_id);
                                             match lhit.found {
-                                                true -> seed_one_round(rules, rule_len, loaded, loaded_len, queued, queued_len + 1u64, entry_index + 1u64, true),
+                                                true ->
+                                                    seed_one_round(rules, rule_length, loaded, loaded_len, queued, queued_len + 1u64, entry_index + 1u64, true),
                                                 _ -> {
                                                     match loaded_len == loaded.length {
                                                         true ->
@@ -523,7 +524,7 @@ machine seed_one_round(
                                                             shift_u64_right(loaded, loaded_len, lhit.index, loaded_len, rule.required_source_id);
                                                             seed_one_round(
                                                                 rules,
-                                                                rule_len,
+                                                                rule_length,
                                                                 loaded,
                                                                 loaded_len + 1u64,
                                                                 queued,
@@ -555,14 +556,14 @@ public machine seed_provider_sources_fixed_point(
     rules: @[ProviderSeedRule],
     rule_len: u64,
     loaded: @mutable [u64],
-    initial_loaded_len: u64,
+    initial_loaded_length: u64,
     queued: @mutable [u64]
 ) -> ProviderSeedOutcome
     requires rule_len <= rules.length
-    requires initial_loaded_len <= loaded.length
+    requires initial_loaded_length <= loaded.length
 {
     let capacity: u64 = queued.length;
-    step(rules, rule_len, loaded, initial_loaded_len, queued, capacity, 0u64, capacity, 0u64)
+    step(rules, rule_len, loaded, initial_loaded_length, queued, capacity, 0u64, capacity, 0u64)
 
     machine step(
         rules: @[ProviderSeedRule],
@@ -595,8 +596,8 @@ public machine seed_provider_sources_fixed_point(
             _ -> {
                 match range_value.added && next_q <= capacity && next_q <= queued.length && next_l <= loaded.length && next_q > queued_len {
                     true -> {
-                        let next_rem: u64 = capacity - next_q;
-                        step(rules, rule_len, loaded, next_l, queued, capacity, next_q, next_rem, rounds + 1u64)
+                        let next_remaining: u64 = capacity - next_q;
+                        step(rules, rule_len, loaded, next_l, queued, capacity, next_q, next_remaining, rounds + 1u64)
                     },
                     _ -> ProviderSeedOutcome { status: ASM_OK, queued_count: next_q, rounds: rounds }
                 }

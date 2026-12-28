@@ -1,6 +1,6 @@
 use filesystem/filesystem.omg;
 use filesystem/platforms/posix/filesystem_adapter.omg as adapter;
-use filesystem/platforms/posix/filesystem_host.omg as raw_fs;
+use filesystem/platforms/posix/filesystem_host.omg as raw_filesystem_host;
 use {omega}/language/core/numeric/numeric_conversion.omg as numeric;
 
 // Shared Linux POSIX filesystem ABI constants, error mapping, open-flag
@@ -10,7 +10,8 @@ use {omega}/language/core/numeric/numeric_conversion.omg as numeric;
 machine linux_posix_encode_open_options(
     filesystem: @mutable |adapter|::PosixFilesystem
 )
-    satisfies |raw_fs|::PosixFilesystemTarget::encode_open_options {
+    satisfies |raw_filesystem_host|::PosixFilesystemTarget::encode_open_options
+{
     filesystem.open_writable = |adapter|::posix_flag_bit(filesystem.open_options.write) | |adapter|::posix_flag_bit(filesystem.open_options.append);
     filesystem.open_readable = |adapter|::posix_flag_bit(filesystem.open_options.read);
     filesystem.open_creating = |adapter|::posix_flag_bit(filesystem.open_options.create) | |adapter|::posix_flag_bit(filesystem.open_options.create_new);
@@ -42,8 +43,8 @@ machine linux_posix_decode_metadata_fields(
         nlink: u64,
         ino: u64,
         dev: u64,
-        uid: u32,
-        gid: u32,
+        user_id: u32,
+        group_id: u32,
         rdev: u64,
         block_count: i64,
         block_size: i64,
@@ -52,14 +53,15 @@ machine linux_posix_decode_metadata_fields(
         atime: i64,
         ctime: i64
     ) -> |filesystem|::MetadataResult
-        requires block_count >= 0 && block_size >= 0 {
+        requires block_count >= 0 && block_size >= 0
+    {
         // Linux stat has reserved words where Darwin stores a birth timestamp.
         let details: |filesystem|::PosixMetadata = |filesystem|::PosixMetadata {
             mode: mode,
             ino: ino,
             dev: dev,
-            uid: uid,
-            gid: gid,
+            uid: user_id,
+            gid: group_id,
             rdev: rdev,
             blocks: |numeric|::narrow_i64_to_u64_exact(block_count),
             blksize: |numeric|::narrow_i64_to_u64_exact(block_size)
@@ -92,36 +94,38 @@ machine linux_posix_directory_kind_from_mode(
 }
 
 machine linux_posix_metadata_no_follow_flag(
-) -> i32 satisfies |raw_fs|::PosixFilesystemTarget::metadata_no_follow_flag {
+) -> i32 satisfies |raw_filesystem_host|::PosixFilesystemTarget::metadata_no_follow_flag {
     256
 }
 
 machine linux_posix_directory_type_offset(
-) -> u64 satisfies |raw_fs|::PosixFilesystemTarget::directory_type_offset
-    ensures result >= 18 && result <= 20 {
+) -> u64 satisfies |raw_filesystem_host|::PosixFilesystemTarget::directory_type_offset
+    ensures result >= 18 && result <= 20
+{
     18
 }
 
 machine linux_posix_directory_name_offset(
-) -> u64 satisfies |raw_fs|::PosixFilesystemTarget::directory_name_offset
-    ensures result >= 19 && result <= 21 {
+) -> u64 satisfies |raw_filesystem_host|::PosixFilesystemTarget::directory_name_offset
+    ensures result >= 19 && result <= 21
+{
     19
 }
 
 machine linux_posix_remove_directory_flag(
-) -> i32 satisfies |raw_fs|::PosixFilesystemTarget::remove_directory_flag {
+) -> i32 satisfies |raw_filesystem_host|::PosixFilesystemTarget::remove_directory_flag {
     512
 }
 
 machine linux_posix_would_block_error(
-) -> i32 satisfies |raw_fs|::PosixFilesystemTarget::would_block_error {
+) -> i32 satisfies |raw_filesystem_host|::PosixFilesystemTarget::would_block_error {
     11
 }
 
 // Error numbers belong to this OS, not to a synthetic shared POSIX catalog.
 machine linux_posix_error_kind(
     code: i32
-) -> |filesystem|::ErrorKind satisfies |raw_fs|::PosixFilesystemTarget::error_kind {
+) -> |filesystem|::ErrorKind satisfies |raw_filesystem_host|::PosixFilesystemTarget::error_kind {
     transition code {
         2 -> |filesystem|::ErrorKind::NotFound,
         4 -> |filesystem|::ErrorKind::Interrupted,

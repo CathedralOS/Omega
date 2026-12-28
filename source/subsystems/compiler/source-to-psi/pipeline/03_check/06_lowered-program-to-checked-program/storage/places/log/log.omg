@@ -1,14 +1,14 @@
 // Unified package entrypoints for Stage 06 storage log interning/indexing and
 // call-identity/package transfers.
 
-use interning_and_index.omg as idx;
-use transfers_and_packages.omg as tp;
+use interning_and_index.omg;
+use transfers_and_packages.omg;
 
 public machine log_sorted_contains_u64(
     sorted: @[u64],
     needle: u64
 ) -> bool8 {
-    |idx|::sorted_contains_u64(sorted, needle)
+    |interning_and_index|::sorted_contains_u64(sorted, needle)
 }
 
 public machine log_call_identity_transfer_eligible(
@@ -21,7 +21,7 @@ public machine log_call_identity_transfer_eligible(
     dest_pure: bool8,
     source_pure: bool8
 ) -> bool8 {
-    |tp|::call_identity_transfer_eligible(
+    |transfers_and_packages|::call_identity_transfer_eligible(
         is_float_meaning,
         identity_valid,
         left_root,
@@ -35,9 +35,9 @@ public machine log_call_identity_transfer_eligible(
 
 public machine log_is_borrowed_descriptor_root(
     root_type: u64,
-    descriptor_nodes: @[|tp|::DescriptorRootNode]
+    descriptor_nodes: @[|transfers_and_packages|::DescriptorRootNode]
 ) -> bool8 {
-    |tp|::is_borrowed_descriptor_root(root_type, descriptor_nodes)
+    |transfers_and_packages|::is_borrowed_descriptor_root(root_type, descriptor_nodes)
 }
 
 public machine log_operation_preserves_borrowed_extent_descriptor(
@@ -45,22 +45,22 @@ public machine log_operation_preserves_borrowed_extent_descriptor(
     execution_kind: u8,
     sub_op: u8,
     root_types: @[u64],
-    descriptor_nodes: @[|tp|::DescriptorRootNode]
+    descriptor_nodes: @[|transfers_and_packages|::DescriptorRootNode]
 ) -> bool8 {
-    |tp|::operation_preserves_borrowed_extent_descriptor(is_boundary_call, execution_kind, sub_op, root_types, descriptor_nodes)
+    |transfers_and_packages|::operation_preserves_borrowed_extent_descriptor(is_boundary_call, execution_kind, sub_op, root_types, descriptor_nodes)
 }
 
 public machine log_result_preserves_borrowed_extent_descriptor(
     has_structural_result: bool8,
     result_type: u64,
     root_types: @[u64],
-    descriptor_nodes: @[|tp|::DescriptorRootNode],
-    shape_nodes: @[|tp|::TypeShapeNode],
-    field_edges: @[|tp|::CompositeFieldEdge],
+    descriptor_nodes: @[|transfers_and_packages|::DescriptorRootNode],
+    shape_nodes: @[|transfers_and_packages|::TypeShapeNode],
+    field_edges: @[|transfers_and_packages|::CompositeFieldEdge],
     visited: @mutable [bool8],
     stack: @mutable [u64]
 ) -> bool8 {
-    |tp|::result_preserves_borrowed_extent_descriptor(
+    |transfers_and_packages|::result_preserves_borrowed_extent_descriptor(
         has_structural_result,
         result_type,
         root_types,

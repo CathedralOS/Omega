@@ -39,15 +39,15 @@ fn mov_reg(bytes: &mut Vec<u8>, source: u8, destination: u8, wide: bool) {
     ]);
 }
 
-fn bswap(bytes: &mut Vec<u8>, reg: u8, wide: bool) {
-    let prefix = rex(wide, 0, 0, reg);
+fn bswap(bytes: &mut Vec<u8>, register: u8, wide: bool) {
+    let prefix = rex(wide, 0, 0, register);
     if prefix != 0x40 {
         bytes.push(prefix);
     }
-    bytes.extend([0x0f, 0xc8 | (reg & 7)]);
+    bytes.extend([0x0f, 0xc8 | (register & 7)]);
 }
 
-pub(crate) fn encode(operation: Operation, regs: &[u8]) -> Result<Vec<u8>, Error> {
+pub(crate) fn encode(operation: Operation, registers: &[u8]) -> Result<Vec<u8>, Error> {
     if matches!(
         operation,
         Operation::TaskRegisterActivate
@@ -55,10 +55,10 @@ pub(crate) fn encode(operation: Operation, regs: &[u8]) -> Result<Vec<u8>, Error
             | Operation::SegmentReload(_)
             | Operation::SegmentRead(_)
     ) {
-        return descriptor::encode(operation, regs);
+        return descriptor::encode(operation, registers);
     }
     if let Operation::MemoryFence(kind) = operation {
-        if !regs.is_empty() {
+        if !registers.is_empty() {
             return Err(Error::OperandCountMismatch);
         }
         return super::super::memory_fence::encode(kind).ok_or(Error::AlternativeMismatch);
@@ -66,7 +66,7 @@ pub(crate) fn encode(operation: Operation, regs: &[u8]) -> Result<Vec<u8>, Error
     family(operation)?;
     match operation {
         Operation::GlobalDescriptorTable(dir) => {
-            let &[ptr] = regs else {
+            let &[ptr] = registers else {
                 return Err(Error::OperandCountMismatch);
             };
             if ptr > 15 {
@@ -87,7 +87,7 @@ pub(crate) fn encode(operation: Operation, regs: &[u8]) -> Result<Vec<u8>, Error
             Ok(bytes)
         }
         Operation::FxState(dir) => {
-            let &[ptr] = regs else {
+            let &[ptr] = registers else {
                 return Err(Error::OperandCountMismatch);
             };
             if ptr > 15 {
@@ -110,7 +110,7 @@ pub(crate) fn encode(operation: Operation, regs: &[u8]) -> Result<Vec<u8>, Error
             Ok(bytes)
         }
         Operation::PrivilegeExit(PrivilegeExitKind::InterruptReturn) => {
-            let &[rip, cs, rflags, rsp_val, ss] = regs else {
+            let &[rip, cs, rflags, rsp_val, ss] = registers else {
                 return Err(Error::OperandCountMismatch);
             };
             if [rip, cs, rflags, rsp_val, ss]
@@ -132,7 +132,7 @@ pub(crate) fn encode(operation: Operation, regs: &[u8]) -> Result<Vec<u8>, Error
             Ok(bytes)
         }
         Operation::PrivilegeExit(PrivilegeExitKind::InterruptReturnFullContext) => {
-            let &[rip, cs, rflags, rsp_val, ss, regs_ptr] = regs else {
+            let &[rip, cs, rflags, rsp_val, ss, regs_ptr] = registers else {
                 return Err(Error::OperandCountMismatch);
             };
             if [rip, cs, rflags, rsp_val, ss, regs_ptr]
@@ -187,7 +187,7 @@ pub(crate) fn encode(operation: Operation, regs: &[u8]) -> Result<Vec<u8>, Error
             Ok(bytes)
         }
         Operation::PrivilegeExit(PrivilegeExitKind::SystemReturn) => {
-            let &[rip, rflags] = regs else {
+            let &[rip, rflags] = registers else {
                 return Err(Error::OperandCountMismatch);
             };
             if rip > 15 || rflags > 15 {
@@ -217,7 +217,7 @@ pub(crate) fn encode(operation: Operation, regs: &[u8]) -> Result<Vec<u8>, Error
             Ok(bytes)
         }
         Operation::PrivilegeExit(PrivilegeExitKind::SystemReturnFullContext) => {
-            let &[rip, rflags, user_rsp, regs_ptr] = regs else {
+            let &[rip, rflags, user_rsp, regs_ptr] = registers else {
                 return Err(Error::OperandCountMismatch);
             };
             if [rip, rflags, user_rsp, regs_ptr]
@@ -278,7 +278,7 @@ pub(crate) fn encode(operation: Operation, regs: &[u8]) -> Result<Vec<u8>, Error
         }
         Operation::SystemRead(SystemRegister::Control(control))
         | Operation::SystemWrite(SystemRegister::Control(control)) => {
-            let &[operand] = regs else {
+            let &[operand] = registers else {
                 return Err(Error::OperandCountMismatch);
             };
             if operand > 15
@@ -305,7 +305,7 @@ pub(crate) fn encode(operation: Operation, regs: &[u8]) -> Result<Vec<u8>, Error
             Ok(bytes)
         }
         Operation::InterruptControl(interrupt_kind) => {
-            if !regs.is_empty() {
+            if !registers.is_empty() {
                 return Err(Error::OperandCountMismatch);
             }
             Ok(vec![if interrupt_kind == InterruptControlKind::Disable {
@@ -315,7 +315,7 @@ pub(crate) fn encode(operation: Operation, regs: &[u8]) -> Result<Vec<u8>, Error
             }])
         }
         Operation::PrefetchRead { streaming } => {
-            let &[base] = regs else {
+            let &[base] = registers else {
                 return Err(Error::OperandCountMismatch);
             };
             if base > 15 {
@@ -336,31 +336,31 @@ pub(crate) fn encode(operation: Operation, regs: &[u8]) -> Result<Vec<u8>, Error
             Ok(bytes)
         }
         Operation::CpuPause => {
-            if !regs.is_empty() {
+            if !registers.is_empty() {
                 return Err(Error::OperandCountMismatch);
             }
             Ok(vec![0xf3, 0x90])
         }
         Operation::ProcessorHalt => {
-            if !regs.is_empty() {
+            if !registers.is_empty() {
                 return Err(Error::OperandCountMismatch);
             }
             Ok(vec![0xf4])
         }
         Operation::SwapGsBase => {
-            if !regs.is_empty() {
+            if !registers.is_empty() {
                 return Err(Error::OperandCountMismatch);
             }
             Ok(vec![0x0f, 0x01, 0xf8])
         }
         Operation::SoftwareInterrupt(vector) => {
-            if !regs.is_empty() {
+            if !registers.is_empty() {
                 return Err(Error::OperandCountMismatch);
             }
             Ok(vec![0xcd, vector])
         }
         Operation::SystemRead(SystemRegister::Rflags) => {
-            let &[destination] = regs else {
+            let &[destination] = registers else {
                 return Err(Error::OperandCountMismatch);
             };
             if destination > 15 || destination == 4 {
@@ -373,7 +373,7 @@ pub(crate) fn encode(operation: Operation, regs: &[u8]) -> Result<Vec<u8>, Error
             Ok(bytes)
         }
         Operation::SystemWrite(SystemRegister::Rflags) => {
-            let &[src] = regs else {
+            let &[src] = registers else {
                 return Err(Error::OperandCountMismatch);
             };
             if src > 15 || src == 4 {
@@ -386,7 +386,7 @@ pub(crate) fn encode(operation: Operation, regs: &[u8]) -> Result<Vec<u8>, Error
             Ok(bytes)
         }
         Operation::CpuFeatureProbe(feature) => {
-            let &[destination] = regs else {
+            let &[destination] = registers else {
                 return Err(Error::OperandCountMismatch);
             };
             let target::CpuFeature::X86_64(feature) = feature else {
@@ -395,7 +395,7 @@ pub(crate) fn encode(operation: Operation, regs: &[u8]) -> Result<Vec<u8>, Error
             cpu_features::encode(feature, destination)
         }
         Operation::TimeStampCounterRead => {
-            let &[destination] = regs else {
+            let &[destination] = registers else {
                 return Err(Error::OperandCountMismatch);
             };
             if destination > 15 || destination == 4 {
@@ -425,7 +425,7 @@ pub(crate) fn encode(operation: Operation, regs: &[u8]) -> Result<Vec<u8>, Error
         | Operation::PortWrite32
         | Operation::ModelSpecificRead
         | Operation::ModelSpecificWrite => {
-            let &[first, second] = regs else {
+            let &[first, second] = registers else {
                 return Err(Error::OperandCountMismatch);
             };
             if first > 15 || second > 15 || (operation.produces_value() && second == 4) {
@@ -579,15 +579,15 @@ pub(crate) fn validate(
 ) -> Result<ValidatedX86_64SelectedFormEncoding, Error> {
     let kind = SelectedInstructionKind::RegisterAccess { operation };
     super::super::request_validation::validate_request(physical, kind, alternative, operands)?;
-    let mut regs = [0u8; 6];
+    let mut registers = [0u8; 6];
     let count = operands.len();
-    if count > regs.len() {
+    if count > registers.len() {
         return Err(Error::OperandCountMismatch);
     }
-    for (slot, &id) in regs[..count].iter_mut().zip(operands) {
+    for (slot, &id) in registers[..count].iter_mut().zip(operands) {
         *slot = super::super::request_validation::resolve_gpr64_code(physical, id)?;
     }
-    if bytes != encode(operation, &regs[..count])? {
+    if bytes != encode(operation, &registers[..count])? {
         return Err(Error::EncodedFormMismatch);
     }
     Ok(ValidatedX86_64SelectedFormEncoding {

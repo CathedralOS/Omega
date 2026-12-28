@@ -1,5 +1,5 @@
 use {native_optimization_unit}/graph/proof_and_graph.omg as proof;
-use {system}/virtual_memory/virtual_memory.omg as vm;
+use {system}/virtual_memory/virtual_memory.omg;
 // Stage 00 entry point for `admitted_native_inputs_to_abstract_operations`.
 //
 // Directory map (`source/subsystems/compiler/psi-to-code/pipeline/00_admit/00_admitted-native-inputs-to-abstract-operations/`):
@@ -10,32 +10,32 @@ use {system}/virtual_memory/virtual_memory.omg as vm;
 //   `scalar-applications/`, `target_supply/` — stage subpackages
 // - `admit_lowering_test.omg` — stage tests
 use {native_abstract_operations}/abstract_operation_program.omg as abstract_ir;
-use {admit_abstract_lowering}/establishment_and_atomics.omg as al;
+use {admit_abstract_lowering}/establishment_and_atomics.omg;
 use {admit_folded_entry_and_settlements}/lowering/execution_planning.omg;
 use {admit_native_pipeline}/admit_pipeline.omg as admit_pipe;
-use {admit_callback_storage_and_signatures}/callback_storage_and_signatures.omg as cb;
-use {admit_calling_policy_selection}/calling_policy_selection.omg as cps;
-use {admit_folded_entry_and_settlements}/lowering/folded_entry.omg as fe;
-use {admit_machine_and_scalar_lowering}/machine_and_scalar_lowering.omg as msl;
-use {admit_native_bindings}/plans.omg as nb;
-use {admit_native_execution_and_exports}/native_execution_and_exports.omg as ne;
+use {admit_callback_storage_and_signatures}/callback_storage_and_signatures.omg;
+use {admit_calling_policy_selection}/calling_policy_selection.omg;
+use {admit_folded_entry_and_settlements}/lowering/folded_entry.omg;
+use {admit_machine_and_scalar_lowering}/machine_and_scalar_lowering.omg;
+use {admit_native_bindings}/plans.omg;
+use {admit_native_execution_and_exports}/native_execution_and_exports.omg;
 use {admit_program_entry}/program_entry.omg as pe;
-use {admit_provider_rows_and_review}/provider_rows_and_review.omg as pr;
-use {admit_published_application}/published_application.omg as pa;
-use {admit_scalar_completion_and_custody}/scalar_completion_and_custody.omg as sc;
-use {admit_selected_input_and_loop_lengths}/selected_input_and_loop_lengths.omg as sil;
-use {admit_storage_lowering}/storage_lowering.omg as sl;
-use {admit_target_supply}/target_supply_rules.omg as ts;
+use {admit_provider_rows_and_review}/provider_rows_and_review.omg;
+use {admit_published_application}/published_application.omg;
+use {admit_scalar_completion_and_custody}/scalar_completion_and_custody.omg;
+use {admit_selected_input_and_loop_lengths}/selected_input_and_loop_lengths.omg;
+use {admit_storage_lowering}/storage_lowering.omg;
+use {admit_target_supply}/target_supply_rules.omg;
 use admit_lowering.omg as al_root;
-use assembly_adjacency.omg as adj;
-use component_suppliers.omg as cs;
-use loop_fusion.omg as lf;
+use assembly_adjacency.omg;
+use component_suppliers.omg;
+use loop_fusion.omg;
 
 public machine stage00_collapse_residency_edge(
     observes_or_joins: bool8,
-    facts: @[|al|::ReachingFact]
-) -> |al|::ResidencyEdgeSummary {
-    |al|::collapse_residency_edge(observes_or_joins, facts)
+    facts: @[|establishment_and_atomics|::ReachingFact]
+) -> |establishment_and_atomics|::ResidencyEdgeSummary {
+    |establishment_and_atomics|::collapse_residency_edge(observes_or_joins, facts)
 }
 
 public machine stage00_validate_calling_policy_custody(
@@ -43,48 +43,48 @@ public machine stage00_validate_calling_policy_custody(
     has_publication_metadata: bool8,
     calling_custody_valid: bool8
 ) -> u64 {
-    |cps|::validate_calling_policy_custody(calling_policy_request_count, has_publication_metadata, calling_custody_valid)
+    |calling_policy_selection|::validate_calling_policy_custody(calling_policy_request_count, has_publication_metadata, calling_custody_valid)
 }
 
 public machine stage00_check_return_terminator_kind(
     machine_result_kind: u8,
     terminator_return_kind: u8
 ) -> u8 {
-    |msl|::check_return_terminator_kind(machine_result_kind, terminator_return_kind)
+    |machine_and_scalar_lowering|::check_return_terminator_kind(machine_result_kind, terminator_return_kind)
 }
 
 public machine stage00_access_admits_referent(
     required_access: u8,
     actual_access: u8
 ) -> bool8 {
-    |sl|::access_admits_referent(required_access, actual_access)
+    |storage_lowering|::access_admits_referent(required_access, actual_access)
 }
 
 public machine stage00_validate_repeated_field_bounds(
-    spec: |cb|::RepeatedFieldSpec,
+    spec: |callback_storage_and_signatures|::RepeatedFieldSpec,
     record_size_bytes: u64
 ) -> u64 {
-    |cb|::validate_repeated_field_bounds(spec, record_size_bytes)
+    |callback_storage_and_signatures|::validate_repeated_field_bounds(spec, record_size_bytes)
 }
 
 public machine stage00_body_binding_lt(
-    left: |fe|::BodyBindingPair,
-    right: |fe|::BodyBindingPair
+    left: |folded_entry|::BodyBindingPair,
+    right: |folded_entry|::BodyBindingPair
 ) -> bool8 {
-    |fe|::body_binding_lt(left, right)
+    |folded_entry|::body_binding_lt(left, right)
 }
 
 public machine stage00_binding_target_supports_linux_syscall(
     target_profile: u8
 ) -> bool8 {
-    |nb|::is_known_target_profile(target_profile) && |nb|::target_supports_linux_syscall(target_profile)
+    |plans|::is_known_target_profile(target_profile) && |plans|::target_supports_linux_syscall(target_profile)
 }
 
 public machine stage00_record_export_match(
-    current: |ne|::ExportMatchRecord,
+    current: |native_execution_and_exports|::ExportMatchRecord,
     candidate_id: u64
-) -> |ne|::ExportMatchRecord {
-    |ne|::record_export_match(current, candidate_id)
+) -> |native_execution_and_exports|::ExportMatchRecord {
+    |native_execution_and_exports|::record_export_match(current, candidate_id)
 }
 
 public machine stage00_admit_entry_schema(
@@ -96,13 +96,13 @@ public machine stage00_admit_entry_schema(
 public machine stage00_provider_target_supports_linux_syscall(
     target_identifier: u64
 ) -> bool8 {
-    |pr|::target_supports_linux_syscall(target_identifier)
+    |provider_rows_and_review|::target_supports_linux_syscall(target_identifier)
 }
 
 public machine stage00_validate_published_native_entry(
-    check: |pa|::PublishedEntryCheck
+    check: |published_application|::PublishedEntryCheck
 ) -> u64 {
-    |pa|::validate_published_native_entry(check)
+    |published_application|::validate_published_native_entry(check)
 }
 
 public machine stage00_validate_program_entry_calling_plan_rules(
@@ -113,8 +113,8 @@ public machine stage00_validate_program_entry_calling_plan_rules(
     semantic_signature_identifier: u64,
     physical_signature_identifier: u64,
     has_dispatch_only_formal: bool8
-) -> |sc|::EntryPlanValidationSummary {
-    |sc|::validate_program_entry_calling_plan_rules(
+) -> |scalar_completion_and_custody|::EntryPlanValidationSummary {
+    |scalar_completion_and_custody|::validate_program_entry_calling_plan_rules(
         method_requirements,
         semantic_requirement,
         physical_requirement,
@@ -126,9 +126,9 @@ public machine stage00_validate_program_entry_calling_plan_rules(
 }
 
 public machine stage00_admit_executable_entry_boundary(
-    check: |sil|::ExecutableEntryCheck
+    check: |selected_input_and_loop_lengths|::ExecutableEntryCheck
 ) -> u8 {
-    |sil|::admit_executable_entry_boundary(check)
+    |selected_input_and_loop_lengths|::admit_executable_entry_boundary(check)
 }
 
 public machine stage00_validate_composition_mode_and_component(
@@ -136,7 +136,7 @@ public machine stage00_validate_composition_mode_and_component(
     has_component: bool8,
     component_matches_plan: bool8
 ) -> u64 {
-    |ts|::validate_composition_mode_and_component(composition_mode, has_component, component_matches_plan)
+    |target_supply_rules|::validate_composition_mode_and_component(composition_mode, has_component, component_matches_plan)
 }
 
 public machine stage00_admit_native_inputs_to_abstract_operations(
@@ -159,7 +159,8 @@ public machine stage00_admit_native_inputs_to_abstract_operations(
     out_facts: @mutable [|proof|::AcceptedObligationFactRecord],
     out_scalar_type_bytes: @mutable [u8]
 ) -> u32
-    reaches |vm|::OsPageMemory {
+    reaches |virtual_memory|::OsPageMemory
+{
     |admit_pipe|::admit_native_inputs_to_abstract_operations(
         input,
         ad_types,
@@ -183,23 +184,23 @@ public machine stage00_admit_native_inputs_to_abstract_operations(
 }
 
 public machine stage00_incoming_value(
-    bindings: @[|adj|::ValueBinding],
+    bindings: @[|assembly_adjacency|::ValueBinding],
     value: u64
 ) -> u64 {
-    |adj|::incoming_value(bindings, value)
+    |assembly_adjacency|::incoming_value(bindings, value)
 }
 
 public machine stage00_find_sorted_supplier(
-    suppliers: @[|cs|::SupplierRow],
+    suppliers: @[|component_suppliers|::SupplierRow],
     package_key: u64
-) -> |cs|::SupplierLookupResult {
-    |cs|::find_sorted_supplier(suppliers, package_key)
+) -> |component_suppliers|::SupplierLookupResult {
+    |component_suppliers|::find_sorted_supplier(suppliers, package_key)
 }
 
 public machine stage00_flat_map_is_strictly_sorted(
-    rows: @[|lf|::FlatMapRow]
+    rows: @[|loop_fusion|::FlatMapRow]
 ) -> bool8 {
-    |lf|::flat_map_is_strictly_sorted(rows)
+    |loop_fusion|::flat_map_is_strictly_sorted(rows)
 }
 
 public machine stage00_scope_target_admitted(

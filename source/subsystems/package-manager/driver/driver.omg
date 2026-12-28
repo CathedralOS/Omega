@@ -363,13 +363,13 @@ machine read_labeled_field(
 ) -> ParsedLineField {
     let line_span: SliceSpan = read_line_span(text, cursor);
     let line_start: u64 = line_span.start;
-    let line_len: u64 = line_span.length;
-    let outcome: ParsedLineField = match line_span.found && line_start <= text.length && line_len <= text.length - line_start {
+    let line_length: u64 = line_span.length;
+    let outcome: ParsedLineField = match line_span.found && line_start <= text.length && line_length <= text.length - line_start {
         false -> ParsedLineField { valid: false, value_start: 0u64, value_length: 0u64 },
         true -> {
-            let line_slice: @[u8] = @text[line_start..line_start + line_len];
+            let line_slice: @[u8] = @text[line_start..line_start + line_length];
             let space_offset: u64 = find_byte_loop(line_slice, 0u64, 32u8);
-            match space_offset < line_slice.length && space_offset < line_len && line_len - space_offset > 1u64 {
+            match space_offset < line_slice.length && space_offset < line_length && line_length - space_offset > 1u64 {
                 false -> ParsedLineField { valid: false, value_start: 0u64, value_length: 0u64 },
                 true -> {
                     let found_label: @[u8] = @line_slice[0u64..space_offset];
@@ -377,12 +377,12 @@ machine read_labeled_field(
                         false -> ParsedLineField { valid: false, value_start: 0u64, value_length: 0u64 },
                         true -> {
                             let value_offset: u64 = space_offset + 1u64;
-                            match value_offset <= line_len && line_start <= 18446744073709551615u64 - value_offset {
+                            match value_offset <= line_length && line_start <= 18446744073709551615u64 - value_offset {
                                 false -> ParsedLineField { valid: false, value_start: 0u64, value_length: 0u64 },
                                 true -> ParsedLineField {
                                         valid: true,
                                         value_start: line_start + value_offset,
-                                        value_length: line_len - value_offset
+                                        value_length: line_length - value_offset
                                     }
                             }
                         }
@@ -1027,9 +1027,9 @@ machine parse_compilation_permissions_loop(
                     match !parse_digest64(@section[schema_field.value_start..schema_field.value_start + schema_field.value_length], @mutable schema_digest) {
                         true -> LockfileStatus::InvalidHexDigest,
                         false -> {
-                            let req_section: ParsedSection = read_length_delimited_section(section, cursor, "requirement", section.length);
-                            match !is_lockfile_valid(req_section.status) {
-                                true -> req_section.status,
+                            let request_section: ParsedSection = read_length_delimited_section(section, cursor, "requirement", section.length);
+                            match !is_lockfile_valid(request_section.status) {
+                                true -> request_section.status,
                                 false -> {
                                     let classes_field: ParsedCountField = read_count_field(section, cursor, "classes", 16u64);
                                     match !is_lockfile_valid(classes_field.status) {
@@ -2546,19 +2546,19 @@ public machine render_local_source_audit_report(
     mutable pool: [u8; 4200];
     mutable pool_writer: |review_render|::TextWriter = |review_render|::TextWriter { len: 0u64 };
     let status_locator: u8 = |review_render|::writer_push(@mutable pool_writer, @mutable pool[..], locator_text);
-    let locator_len: u64 = pool_writer.len;
+    let locator_length: u64 = pool_writer.len;
     let status_identity: u8 = match status_locator == |review_render|::RENDER_OK {
         true -> |review_render|::writer_push_hex(@mutable pool_writer, @mutable pool[..], @content_digest[..]),
         false -> status_locator
     };
-    let pool_len: u64 = pool_writer.len;
-    let outcome: u64 = match status_identity != |review_render|::RENDER_OK || pool_len < locator_len || pool_len > pool.length {
+    let pool_length: u64 = pool_writer.len;
+    let outcome: u64 = match status_identity != |review_render|::RENDER_OK || pool_length < locator_length || pool_length > pool.length {
         true -> 0u64,
         false -> {
             let empty_span: |review_render|::TextSpan = |review_render|::TextSpan { start: 0u64, len: 0u64 };
             let report: |source_report|::SourceInspectionSummary = |source_report|::SourceInspectionSummary {
                 source_kind: |source_report|::SOURCE_KIND_LOCAL_PATH,
-                locator: |review_render|::TextSpan { start: 0u64, len: locator_len },
+                locator: |review_render|::TextSpan { start: 0u64, len: locator_length },
                 has_transport_profile: false,
                 transport_profile: empty_span,
                 has_requested_rev: false,
@@ -2567,12 +2567,12 @@ public machine render_local_source_audit_report(
                 resolved_commit: empty_span,
                 has_resolved_tree: false,
                 resolved_tree: empty_span,
-                content_identity: |review_render|::TextSpan { start: locator_len, len: pool_len - locator_len },
+                content_identity: |review_render|::TextSpan { start: locator_length, len: pool_length - locator_length },
                 file_count: file_count,
                 byte_count: byte_count
             };
             mutable out_writer: |review_render|::TextWriter = |review_render|::TextWriter { len: 0u64 };
-            let render_status: u8 = |source_report|::render_source_inspection(@mutable out_writer, output_buffer, @report, @pool[0u64..pool_len]);
+            let render_status: u8 = |source_report|::render_source_inspection(@mutable out_writer, output_buffer, @report, @pool[0u64..pool_length]);
             match render_status == |source_report|::SOURCE_REPORT_OK && out_writer.len <= output_buffer.length {
                 true -> out_writer.len,
                 false -> 0u64

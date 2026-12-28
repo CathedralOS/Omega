@@ -85,11 +85,11 @@ machine sift_down_rows(
     let tail_count: u64 = heap_count - root_index;
     match tail_count > root_index + 1u64 {
         true -> {
-            let rem_after_left: u64 = tail_count - (root_index + 1u64);
-            let left_child: u64 = heap_count - rem_after_left;
-            let best_child: u64 = match rem_after_left > 1u64 {
+            let remaining_after_left: u64 = tail_count - (root_index + 1u64);
+            let left_child: u64 = heap_count - remaining_after_left;
+            let best_child: u64 = match remaining_after_left > 1u64 {
                 true -> {
-                    let right_child: u64 = heap_count - (rem_after_left - 1u64);
+                    let right_child: u64 = heap_count - (remaining_after_left - 1u64);
                     match compare_capture_positions(rows[left_child].position, rows[right_child].position) < 0i8 {
                         true -> right_child,
                         false -> left_child

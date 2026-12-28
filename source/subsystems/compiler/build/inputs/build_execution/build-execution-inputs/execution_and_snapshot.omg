@@ -121,14 +121,14 @@ public machine resolve_compilation_defaults(
     has_root_canonical_metadata: bool8,
     has_anonymous_source: bool8
 ) -> BuildExecutionState {
-    mutable out: BuildExecutionState = inputs;
-    let outcome: BuildExecutionState = match !out.has_profile && host_profile_supported {
+    mutable output_build_execution_state: BuildExecutionState = inputs;
+    let outcome: BuildExecutionState = match !output_build_execution_state.has_profile && host_profile_supported {
         true -> {
-            out.has_profile = true;
-            out.profile_id = host_profile_id;
-            finish_snapshot(out, has_root_canonical_metadata, has_anonymous_source)
+            output_build_execution_state.has_profile = true;
+            output_build_execution_state.profile_id = host_profile_id;
+            finish_snapshot(output_build_execution_state, has_root_canonical_metadata, has_anonymous_source)
         },
-        false -> finish_snapshot(out, has_root_canonical_metadata, has_anonymous_source)
+        false -> finish_snapshot(output_build_execution_state, has_root_canonical_metadata, has_anonymous_source)
     };
     outcome
 
@@ -178,24 +178,24 @@ public machine product_source_dir_is_canonical(
         requires start <= end
         requires end <= bytes.length
     {
-        let seg_len: u64 = end - start;
-        let outcome: bool8 = match seg_len == 0u64 {
+        let segment_length: u64 = end - start;
+        let outcome: bool8 = match segment_length == 0u64 {
             true -> false,
             false -> {
                 match start < bytes.length {
                     false -> false,
                     true -> {
-                        match seg_len == 1u64 {
+                        match segment_length == 1u64 {
                             true -> {
                                 bytes[start] != 46u8
                             },
                             false -> {
-                                match seg_len == 2u64 {
+                                match segment_length == 2u64 {
                                     true -> {
-                                        let second_param: u64 = start + 1u64;
-                                        match second_param < bytes.length {
+                                        let second_parameter: u64 = start + 1u64;
+                                        match second_parameter < bytes.length {
                                             true -> {
-                                                !(bytes[start] == 46u8 && bytes[second_param] == 46u8)
+                                                !(bytes[start] == 46u8 && bytes[second_parameter] == 46u8)
                                             },
                                             false -> false
                                         }

@@ -3,39 +3,42 @@
 // a carrier. Stage 07 owns the representation of each admitted value.
 use {compiler_foundation}/numerics/arithmetic.omg as numeric;
 use {syntax_trees_text}/expressions/values.omg;
-use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as tside;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg;
 
 // A truth value in a guard needs no width of its own. A stored value
 // also needs a carrier that Stage 07 can encode without truncation.
 machine boolean(
-    typed: @|tside|::TypedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
     ty: u32
 ) -> bool8 {
-    |tside|::is_boolean_type(@typed.pool, ty) && scalar_field(typed, ty)
+    |typed_syntax_side_table|::is_boolean_type(@typed.pool, ty) && scalar_field(typed, ty)
 }
 
 machine local_scalar(
-    typed: @|tside|::TypedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
     ty: u32
 ) -> bool8 {
-    boolean(typed, ty) || local_integer(typed, ty) || float_scalar(typed, ty) || ty == |tside|::TYPE_ADDRESS
+    boolean(typed, ty) || local_integer(typed, ty) || float_scalar(typed, ty) || ty == |typed_syntax_side_table|::TYPE_ADDRESS
 }
 
 // A 128-bit local uses a pooled carrier, with both words available to
 // Stage 07. Leave declaration and transfer checks on their own widths.
 machine local_integer(
-    typed: @|tside|::TypedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
     declared: u32
 ) -> bool8 {
-    let type_id: u32 = |tside|::runtime_carrier(typed, declared);
-    integer_scalar(type_id) || (|tside|::type_kind(@typed.pool, type_id) == |tside|::TY_KIND_INT && |tside|::type_data_b(@typed.pool, type_id) >= 1
-        && |tside|::type_data_b(@typed.pool, type_id) <= 128 && |tside|::type_data_a(@typed.pool, type_id) <= 1)
+    let type_id: u32 = |typed_syntax_side_table|::runtime_carrier(typed, declared);
+    integer_scalar(type_id) || (|typed_syntax_side_table|::type_kind(@typed.pool, type_id) == |typed_syntax_side_table|::TY_KIND_INT && |typed_syntax_side_table|::type_data_b(
+        @typed.pool,
+        type_id
+    ) >= 1 && |typed_syntax_side_table|::type_data_b(@typed.pool, type_id) <= 128 && |typed_syntax_side_table|::type_data_a(@typed.pool, type_id) <= 1)
 }
 
 machine signed_scalar(
     type_id: u32
 ) -> bool8 {
-    type_id == |tside|::TYPE_I8 || type_id == |tside|::TYPE_I16 || type_id == |tside|::TYPE_I32 || type_id == |tside|::TYPE_I64
+    type_id == |typed_syntax_side_table|::TYPE_I8 || type_id == |typed_syntax_side_table|::TYPE_I16 || type_id == |typed_syntax_side_table|::TYPE_I32
+        || type_id == |typed_syntax_side_table|::TYPE_I64
 }
 
 machine integer_scalar(
@@ -47,63 +50,79 @@ machine integer_scalar(
 machine unsigned_scalar(
     type_id: u32
 ) -> bool8 {
-    type_id == |tside|::TYPE_U8 || type_id == |tside|::TYPE_U16 || type_id == |tside|::TYPE_U32 || type_id == |tside|::TYPE_U64
+    type_id == |typed_syntax_side_table|::TYPE_U8 || type_id == |typed_syntax_side_table|::TYPE_U16 || type_id == |typed_syntax_side_table|::TYPE_U32
+        || type_id == |typed_syntax_side_table|::TYPE_U64
 }
 
 machine float_scalar(
-    typed: @|tside|::TypedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
     type_id: u32
 ) -> bool8 {
-    type_id == |tside|::TYPE_F32 || type_id == |tside|::TYPE_F64 || (|tside|::type_kind(@typed.pool, type_id) == |tside|::TY_KIND_FLOAT && (|tside|::type_data_a(
+    type_id == |typed_syntax_side_table|::TYPE_F32 || type_id == |typed_syntax_side_table|::TYPE_F64 || (|typed_syntax_side_table|::type_kind(
         @typed.pool,
         type_id
-    ) == 32u32 || |tside|::type_data_a(@typed.pool, type_id) == 64u32))
+    ) == |typed_syntax_side_table|::TY_KIND_FLOAT && (|typed_syntax_side_table|::type_data_a(@typed.pool, type_id) == 32u32 || |typed_syntax_side_table|::type_data_a(
+        @typed.pool,
+        type_id
+    ) == 64u32))
 }
 
 // An indexed read can project a fixed scalar array directly from
 // its record. Stage 07 keeps the field and index in the same path.
 machine fixed_scalar_array(
-    typed: @|tside|::TypedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
     ty: u32
 ) -> bool8 {
-    scalar_field(typed, |tside|::runtime_carrier(typed, |tside|::type_data_a(@typed.pool, ty))) && |tside|::array_length(@typed.pool, ty) in |tside|::FixedArrayLength::Literal
+    scalar_field(typed, |typed_syntax_side_table|::runtime_carrier(typed, |typed_syntax_side_table|::type_data_a(@typed.pool, ty))) && |typed_syntax_side_table|::array_length(
+        @typed.pool,
+        ty
+    ) in |typed_syntax_side_table|::FixedArrayLength::Literal
 }
 
 machine fixed_nested_scalar_array(
-    typed: @|tside|::TypedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
     ty: u32
 ) -> bool8 {
-    fixed_scalar_array(typed, ty) || (fixed_scalar_array(typed, |tside|::type_data_a(@typed.pool, ty)) && |tside|::array_length(@typed.pool, ty) in |tside|::FixedArrayLength::Literal)
+    fixed_scalar_array(typed, ty) || (fixed_scalar_array(typed, |typed_syntax_side_table|::type_data_a(@typed.pool, ty)) && |typed_syntax_side_table|::array_length(
+        @typed.pool,
+        ty
+    ) in |typed_syntax_side_table|::FixedArrayLength::Literal)
 }
 
 // An applied record or sum retains its argument span. Stage 07 selects
 // the concrete layout and checks each field against that same receiver.
 machine nominal_value(
-    typed: @|tside|::TypedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
     type_id: u32
 ) -> bool8 {
-    |tside|::type_kind(@typed.pool, type_id) == |tside|::TY_KIND_DATA || |tside|::valid_data_application(typed, type_id)
-}
-
-machine direct_value(
-    typed: @|tside|::TypedSyntaxSideTable,
-    type_id: u32
-) -> bool8 {
-    scalar_field(typed, |tside|::runtime_carrier(typed, type_id)) || type_id == |tside|::TYPE_ADDRESS || local_integer(typed, type_id) || nominal_value(
+    |typed_syntax_side_table|::type_kind(@typed.pool, type_id) == |typed_syntax_side_table|::TY_KIND_DATA || |typed_syntax_side_table|::valid_data_application(
         typed,
         type_id
     )
 }
 
+machine direct_value(
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+    type_id: u32
+) -> bool8 {
+    scalar_field(typed, |typed_syntax_side_table|::runtime_carrier(typed, type_id)) || type_id == |typed_syntax_side_table|::TYPE_ADDRESS || local_integer(
+        typed,
+        type_id
+    ) || nominal_value(typed, type_id)
+}
+
 machine expression_result(
-    typed: @|tside|::TypedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
     ty: u32
 ) -> bool8 {
-    ty == |tside|::TYPE_UNIT || direct_value(typed, ty) || fixed_nested_scalar_array(typed, ty) || |tside|::type_kind(@typed.pool, ty) == |tside|::TY_KIND_REFERENCE
+    ty == |typed_syntax_side_table|::TYPE_UNIT || direct_value(typed, ty) || fixed_nested_scalar_array(typed, ty) || |typed_syntax_side_table|::type_kind(
+        @typed.pool,
+        ty
+    ) == |typed_syntax_side_table|::TY_KIND_REFERENCE
 }
 
 machine supported_boolean_operation(
-    typed: @|tside|::TypedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
     expression: |values|::TableBinaryExpression
 ) -> bool8 {
     let left: u64 = expression.left.arena_index as u64;
@@ -116,29 +135,36 @@ machine supported_boolean_operation(
         (!equality && !order && !logical) || expression.negation || expression.policy != |numeric|::ARITH_EXACT -> false,
         left == 0 || left > typed.expr_types.length || right == 0 || right > typed.expr_types.length -> false,
         _ -> {
-            let lhs: u32 = |tside|::expr_types_get(typed, left - 1);
-            let rhs: u32 = |tside|::expr_types_get(typed, right - 1);
+            let left_operand: u32 = |typed_syntax_side_table|::expr_types_get(typed, left - 1);
+            let right_operand: u32 = |typed_syntax_side_table|::expr_types_get(typed, right - 1);
             match {
                 // Logical operands contribute truth independently. Equality
                 // requires identical stored carriers, regardless of result width.
-                boolean(typed, lhs) && boolean(typed, rhs) -> logical || (equality && lhs == rhs),
-                shared_bytes(@typed.pool, lhs) && shared_bytes(@typed.pool, rhs) -> equality,
+                boolean(typed, left_operand) && boolean(typed, right_operand) -> logical || (equality && left_operand == right_operand),
+                shared_bytes(@typed.pool, left_operand) && shared_bytes(@typed.pool, right_operand) -> equality,
                 logical -> false,
-                lhs == |tside|::TYPE_ADDRESS || rhs == |tside|::TYPE_ADDRESS -> lhs == rhs && (equality || order),
-                lhs == |tside|::TYPE_UNTYPED_FLOAT -> float_scalar(typed, rhs),
-                rhs == |tside|::TYPE_UNTYPED_FLOAT -> float_scalar(typed, lhs),
-                float_scalar(typed, lhs) && float_scalar(typed, rhs) -> lhs == rhs && (equality || order),
-                lhs == |tside|::TYPE_UNTYPED_INT ->
-                    local_integer(typed, rhs) || rhs == |tside|::TYPE_UNTYPED_INT || |tside|::type_kind(@typed.pool, rhs) == |tside|::TY_KIND_GENERIC_PARAM
-                        || |tside|::type_kind(@typed.pool, rhs) == |tside|::TY_KIND_MATHEMATICAL_INTEGER,
-                rhs == |tside|::TYPE_UNTYPED_INT ->
-                    local_integer(typed, lhs) || |tside|::type_kind(@typed.pool, lhs) == |tside|::TY_KIND_GENERIC_PARAM || |tside|::type_kind(@typed.pool, lhs) == |tside|::TY_KIND_MATHEMATICAL_INTEGER,
-                |tside|::type_kind(@typed.pool, lhs) == |tside|::TY_KIND_GENERIC_PARAM || |tside|::type_kind(@typed.pool, rhs) == |tside|::TY_KIND_GENERIC_PARAM ->
+                left_operand == |typed_syntax_side_table|::TYPE_ADDRESS || right_operand == |typed_syntax_side_table|::TYPE_ADDRESS ->
+                    left_operand == right_operand && (equality || order),
+                left_operand == |typed_syntax_side_table|::TYPE_UNTYPED_FLOAT -> float_scalar(typed, right_operand),
+                right_operand == |typed_syntax_side_table|::TYPE_UNTYPED_FLOAT -> float_scalar(typed, left_operand),
+                float_scalar(typed, left_operand) && float_scalar(typed, right_operand) -> left_operand == right_operand && (equality || order),
+                left_operand == |typed_syntax_side_table|::TYPE_UNTYPED_INT ->
+                    local_integer(typed, right_operand) || right_operand == |typed_syntax_side_table|::TYPE_UNTYPED_INT || |typed_syntax_side_table|::type_kind(
+                        @typed.pool,
+                        right_operand
+                    ) == |typed_syntax_side_table|::TY_KIND_GENERIC_PARAM || |typed_syntax_side_table|::type_kind(@typed.pool, right_operand) == |typed_syntax_side_table|::TY_KIND_MATHEMATICAL_INTEGER,
+                right_operand == |typed_syntax_side_table|::TYPE_UNTYPED_INT ->
+                    local_integer(typed, left_operand) || |typed_syntax_side_table|::type_kind(@typed.pool, left_operand) == |typed_syntax_side_table|::TY_KIND_GENERIC_PARAM
+                        || |typed_syntax_side_table|::type_kind(@typed.pool, left_operand) == |typed_syntax_side_table|::TY_KIND_MATHEMATICAL_INTEGER,
+                |typed_syntax_side_table|::type_kind(@typed.pool, left_operand) == |typed_syntax_side_table|::TY_KIND_GENERIC_PARAM || |typed_syntax_side_table|::type_kind(@typed.pool, right_operand) == |typed_syntax_side_table|::TY_KIND_GENERIC_PARAM ->
                     equality || order,
-                |tside|::type_kind(@typed.pool, lhs) == |tside|::TY_KIND_MATHEMATICAL_INTEGER || |tside|::type_kind(@typed.pool, rhs) == |tside|::TY_KIND_MATHEMATICAL_INTEGER ->
-                    (equality || order) && |tside|::type_kind(@typed.pool, lhs) == |tside|::type_kind(@typed.pool, rhs),
+                |typed_syntax_side_table|::type_kind(@typed.pool, left_operand) == |typed_syntax_side_table|::TY_KIND_MATHEMATICAL_INTEGER || |typed_syntax_side_table|::type_kind(@typed.pool, right_operand) == |typed_syntax_side_table|::TY_KIND_MATHEMATICAL_INTEGER ->
+                    (equality || order) && |typed_syntax_side_table|::type_kind(@typed.pool, left_operand) == |typed_syntax_side_table|::type_kind(
+                        @typed.pool,
+                        right_operand
+                    ),
                 // Comparisons preserve each operand's width. Arithmetic requires one carrier.
-                _ -> local_integer(typed, lhs) && local_integer(typed, rhs)
+                _ -> local_integer(typed, left_operand) && local_integer(typed, right_operand)
             }
         }
     };
@@ -147,45 +173,53 @@ machine supported_boolean_operation(
 
 // Source-side eligibility uses the effective carrier, before publication.
 machine scalar_referent(
-    typed: @|tside|::TypedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
     ty: u32
 ) -> bool8 {
-    let effective: u32 = |tside|::runtime_carrier(typed, ty);
-    let width: u32 = |tside|::type_data_b(@typed.pool, effective);
-    effective == |tside|::TYPE_BOOL || (|tside|::is_boolean_type(@typed.pool, effective) && |tside|::boolean_width(@typed.pool, effective) <= 4096)
-        || (|tside|::type_kind(@typed.pool, effective) == |tside|::TY_KIND_INT && |tside|::type_data_a(@typed.pool, effective) <= 1 && width > 0
-        && (width <= 64 || width == 128))
+    let effective: u32 = |typed_syntax_side_table|::runtime_carrier(typed, ty);
+    let width: u32 = |typed_syntax_side_table|::type_data_b(@typed.pool, effective);
+    effective == |typed_syntax_side_table|::TYPE_BOOL || (|typed_syntax_side_table|::is_boolean_type(@typed.pool, effective) && |typed_syntax_side_table|::boolean_width(
+        @typed.pool,
+        effective
+    ) <= 4096) || (|typed_syntax_side_table|::type_kind(@typed.pool, effective) == |typed_syntax_side_table|::TY_KIND_INT && |typed_syntax_side_table|::type_data_a(
+        @typed.pool,
+        effective
+    ) <= 1 && width > 0 && (width <= 64 || width == 128))
 }
 
 machine scalar_field(
-    typed: @|tside|::TypedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
     ty: u32
 ) -> bool8 {
-    ty == |tside|::TYPE_F32 || ty == |tside|::TYPE_F64 || ty == |tside|::TYPE_ADDRESS || scalar_referent(typed, ty)
+    ty == |typed_syntax_side_table|::TYPE_F32 || ty == |typed_syntax_side_table|::TYPE_F64 || ty == |typed_syntax_side_table|::TYPE_ADDRESS || scalar_referent(
+        typed,
+        ty
+    )
 }
 
 machine shared_element(
-    pool: @|tside|::TypePool,
+    pool: @|typed_syntax_side_table|::TypePool,
     ty: u32
 ) -> u32 {
-    let slice: u32 = |tside|::type_data_a(pool, ty);
+    let slice: u32 = |typed_syntax_side_table|::type_data_a(pool, ty);
     let outcome: u32 = match {
-        |tside|::type_kind(pool, ty) != |tside|::TY_KIND_REFERENCE || |tside|::type_data_b(pool, ty) != |tside|::REF_ACCESS_SHARED -> |tside|::TYPE_NONE,
-        |tside|::type_kind(pool, slice) != |tside|::TY_KIND_SLICE -> |tside|::TYPE_NONE,
-        _ -> |tside|::type_data_a(pool, slice)
+        |typed_syntax_side_table|::type_kind(pool, ty) != |typed_syntax_side_table|::TY_KIND_REFERENCE || |typed_syntax_side_table|::type_data_b(pool, ty) != |typed_syntax_side_table|::REF_ACCESS_SHARED ->
+            |typed_syntax_side_table|::TYPE_NONE,
+        |typed_syntax_side_table|::type_kind(pool, slice) != |typed_syntax_side_table|::TY_KIND_SLICE -> |typed_syntax_side_table|::TYPE_NONE,
+        _ -> |typed_syntax_side_table|::type_data_a(pool, slice)
     };
     outcome
 }
 
 public machine shared_bytes(
-    pool: @|tside|::TypePool,
+    pool: @|typed_syntax_side_table|::TypePool,
     ty: u32
 ) -> bool8 {
-    shared_element(pool, ty) == |tside|::TYPE_U8
+    shared_element(pool, ty) == |typed_syntax_side_table|::TYPE_U8
 }
 
 public machine shared_byte_list(
-    pool: @|tside|::TypePool,
+    pool: @|typed_syntax_side_table|::TypePool,
     ty: u32
 ) -> bool8 {
     shared_bytes(pool, shared_element(pool, ty))

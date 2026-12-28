@@ -155,10 +155,10 @@ machine is_direct_scalar_shape(
     state: AbiValueShape
 ) -> bool8 {
     let width: u32 = state.byte_size;
-    let is_int_ok: bool8 = state.class == VCLASS_INTEGER && ((width == 1u32 && state.alignment == 1u16) || (width == 2u32 && state.alignment == 2u16)
+    let is_integer_ok: bool8 = state.class == VCLASS_INTEGER && ((width == 1u32 && state.alignment == 1u16) || (width == 2u32 && state.alignment == 2u16)
         || (width == 4u32 && state.alignment == 4u16) || (width == 8u32 && state.alignment == 8u16));
     let is_flt_ok: bool8 = state.class == VCLASS_FLOAT && ((width == 4u32 && state.alignment == 4u16) || (width == 8u32 && state.alignment == 8u16));
-    is_int_ok || is_flt_ok
+    is_integer_ok || is_flt_ok
 }
 
 // Mirrors `direct_scalar_register` in `call_validation.rs`.
@@ -171,8 +171,8 @@ public machine direct_scalar_register(
         false -> {
             match place.loc_start < locs.length {
                 true -> {
-                    let loc: ValueLocationDesc = locs[place.loc_start];
-                    loc.kind == VLOC_REGISTER && loc.value_byte_offset == 0u32 && loc.byte_size == place.shape.byte_size
+                    let location: ValueLocationDesc = locs[place.loc_start];
+                    location.kind == VLOC_REGISTER && location.value_byte_offset == 0u32 && location.byte_size == place.shape.byte_size
                 },
                 false -> false
             }
@@ -194,12 +194,12 @@ public machine direct_scalar_placement(
                 false -> {
                     match place.loc_start < locs.length {
                         true -> {
-                            let loc: ValueLocationDesc = locs[place.loc_start];
-                            let align32: u32 = loc.alignment as u32;
-                            match loc.kind == VLOC_STACK && loc.value_byte_offset == 0u32 && loc.byte_size == place.shape.byte_size && loc.alignment >= place.shape.alignment
-                                    && is_pow2_u16(loc.alignment) && align32 > 0u32 {
+                            let location: ValueLocationDesc = locs[place.loc_start];
+                            let align32: u32 = location.alignment as u32;
+                            match location.kind == VLOC_STACK && location.value_byte_offset == 0u32 && location.byte_size == place.shape.byte_size
+                                    && location.alignment >= place.shape.alignment && is_pow2_u16(location.alignment) && align32 > 0u32 {
                                 true -> {
-                                    (loc.stack_byte_offset % align32) == 0u32
+                                    (location.stack_byte_offset % align32) == 0u32
                                 },
                                 false -> false
                             }
@@ -225,8 +225,8 @@ public machine direct_aggregate_registers(
                 true -> {
                     match place.shape.byte_size == 16u32 && place.loc_len == 1u64 && place.loc_start < locs.length {
                         true -> {
-                            let loc: ValueLocationDesc = locs[place.loc_start];
-                            loc.kind == VLOC_REGISTER && loc.value_byte_offset == 0u32 && loc.byte_size == 16u32
+                            let location: ValueLocationDesc = locs[place.loc_start];
+                            location.kind == VLOC_REGISTER && location.value_byte_offset == 0u32 && location.byte_size == 16u32
                         },
                         false -> false
                     }
@@ -295,8 +295,8 @@ public machine indirect_aggregate_result(
         false -> {
             match place.loc_start < locs.length {
                 true -> {
-                    let loc: ValueLocationDesc = locs[place.loc_start];
-                    loc.kind == VLOC_INDIRECT_REG && !loc.has_copy_stack_offset && loc.byte_size == place.shape.byte_size && loc.alignment == place.shape.alignment
+                    let location: ValueLocationDesc = locs[place.loc_start];
+                    location.kind == VLOC_INDIRECT_REG && !location.has_copy_stack_offset && location.byte_size == place.shape.byte_size && location.alignment == place.shape.alignment
                 },
                 false -> false
             }
@@ -341,24 +341,24 @@ public machine wide_scalar_argument_placement(
     {
         let outcome: bool8 = match index < slice.length {
             true -> {
-                let loc: ValueLocationDesc = slice[index];
-                match loc.kind == VLOC_REGISTER {
+                let location: ValueLocationDesc = slice[index];
+                match location.kind == VLOC_REGISTER {
                     true -> {
-                        match loc.value_byte_offset != offset || loc.byte_size == 0u32 || loc.byte_size > 8u32 || loc.byte_size > 4294967295u32 - offset {
+                        match location.value_byte_offset != offset || location.byte_size == 0u32 || location.byte_size > 8u32 || location.byte_size > 4294967295u32 - offset {
                             true -> false,
-                            false -> scan_wide(slice, width, index + 1u64, offset + loc.byte_size)
+                            false -> scan_wide(slice, width, index + 1u64, offset + location.byte_size)
                         }
                     },
                     false -> {
-                        match loc.kind == VLOC_STACK {
+                        match location.kind == VLOC_STACK {
                             true -> {
-                                let align32: u32 = loc.alignment as u32;
-                                let stack_ok: bool8 = loc.value_byte_offset == offset && loc.byte_size > 0u32 && (loc.byte_size % 8u32) == 0u32
-                                    && loc.alignment >= 8u16 && is_pow2_u16(loc.alignment) && align32 > 0u32 && (loc.stack_byte_offset % align32) == 0u32
-                                    && loc.byte_size <= 4294967295u32 - offset;
+                                let align32: u32 = location.alignment as u32;
+                                let stack_ok: bool8 = location.value_byte_offset == offset && location.byte_size > 0u32 && (location.byte_size % 8u32) == 0u32
+                                    && location.alignment >= 8u16 && is_pow2_u16(location.alignment) && align32 > 0u32 && (location.stack_byte_offset % align32) == 0u32
+                                    && location.byte_size <= 4294967295u32 - offset;
                                 match !stack_ok {
                                     true -> false,
-                                    false -> scan_wide(slice, width, index + 1u64, offset + loc.byte_size)
+                                    false -> scan_wide(slice, width, index + 1u64, offset + location.byte_size)
                                 }
                             },
                             false -> false
@@ -500,8 +500,8 @@ public machine validate_call_completion(
                     true -> receipt_lt(receipts[index - 1u64], range_value),
                     false -> true
                 };
-                let arg_ok: bool8 = (range_value.argument_index as u64) < structural_count;
-                match !matches_transfer || !order_ok || !arg_ok {
+                let argument_ok: bool8 = (range_value.argument_index as u64) < structural_count;
+                match !matches_transfer || !order_ok || !argument_ok {
                     true -> SOURCE_ERR_COMPLETION_EVIDENCE,
                     false -> check_receipts(structural_count, receipts, transfers, index + 1u64)
                 }

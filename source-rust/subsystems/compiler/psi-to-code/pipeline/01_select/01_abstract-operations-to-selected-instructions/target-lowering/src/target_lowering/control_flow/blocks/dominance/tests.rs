@@ -8,8 +8,8 @@ fn original_schedule(
     outgoing: &[Vec<usize>],
     entry: usize,
 ) -> Option<Vec<(usize, Option<usize>)>> {
-    let n = incoming.len();
-    let mut reachable = vec![false; n];
+    let block_count = incoming.len();
+    let mut reachable = vec![false; block_count];
     let mut reachable_count = 0usize;
     let mut pending = vec![entry];
     while let Some(position) = pending.pop() {
@@ -18,11 +18,11 @@ fn original_schedule(
             pending.extend(outgoing.get(position)?.iter().copied());
         }
     }
-    if reachable_count != n {
+    if reachable_count != block_count {
         return None;
     }
-    let mut dominators = vec![reachable; n];
-    let mut entry_dom = vec![false; n];
+    let mut dominators = vec![reachable; block_count];
+    let mut entry_dom = vec![false; block_count];
     entry_dom[entry] = true;
     dominators[entry] = entry_dom;
     loop {
@@ -48,8 +48,8 @@ fn original_schedule(
             break;
         }
     }
-    let mut order = Vec::with_capacity(n);
-    let mut visited = vec![false; n];
+    let mut order = Vec::with_capacity(block_count);
+    let mut visited = vec![false; block_count];
     let mut pending = VecDeque::from([entry]);
     while let Some(position) = pending.pop_front() {
         if !std::mem::replace(&mut visited[position], true) {
@@ -67,7 +67,7 @@ fn original_schedule(
             if position == entry {
                 Some((position, None))
             } else {
-                (0..n)
+                (0..block_count)
                     .filter(|&dominator| dominator != position && dominators[position][dominator])
                     .max_by_key(|&dominator| dom_counts[dominator])
                     .map(|dominator| (position, Some(dominator)))

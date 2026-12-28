@@ -105,23 +105,23 @@ machine build_minimal_gitlab_request(
 {
     let subject_start: u64 = put_ocreq_header(buffer, 0u32, 0u32);
     // packages count = 1
-    let after_pkg_count: u64 = put_u32(buffer, subject_start, 1u32);
-    let after_owner: u64 = put_u32(buffer, after_pkg_count, |request|::OWNER_NAMED);
+    let after_package_count: u64 = put_u32(buffer, subject_start, 1u32);
+    let after_owner: u64 = put_u32(buffer, after_package_count, |request|::OWNER_NAMED);
     let after_build: u64 = put_u32(buffer, after_owner, |request|::BUILD_LOCAL);
     _ = put_zeroes(buffer, after_build, 32u64);
     let after_core: u64 = after_build + 32u64;
     // name = "a" (1 byte)
-    let after_name_len: u64 = put_u32(buffer, after_core, 1u32);
-    buffer[after_name_len] = 97u8;
-    let after_name: u64 = after_name_len + 1u64;
+    let after_name_length: u64 = put_u32(buffer, after_core, 1u32);
+    buffer[after_name_length] = 97u8;
+    let after_name: u64 = after_name_length + 1u64;
     // lineage = GitLab(1) + path "g/p" (3 bytes) -> payload length 1 + 4 + 3 = 8
-    let after_lineage_len: u64 = put_u32(buffer, after_name, 8u32);
-    buffer[after_lineage_len] = 1u8;
-    let after_gl_len: u64 = put_u32(buffer, after_lineage_len + 1u64, 3u32);
-    buffer[after_gl_len] = 103u8;
-    buffer[after_gl_len + 1u64] = 47u8;
-    buffer[after_gl_len + 2u64] = 112u8;
-    let after_lineage: u64 = after_gl_len + 3u64;
+    let after_lineage_length: u64 = put_u32(buffer, after_name, 8u32);
+    buffer[after_lineage_length] = 1u8;
+    let after_gl_length: u64 = put_u32(buffer, after_lineage_length + 1u64, 3u32);
+    buffer[after_gl_length] = 103u8;
+    buffer[after_gl_length + 1u64] = 47u8;
+    buffer[after_gl_length + 2u64] = 112u8;
+    let after_lineage: u64 = after_gl_length + 3u64;
     // revision, tree, content, member = empty
     let after_rev: u64 = put_u32(buffer, after_lineage, 0u32);
     let after_tree: u64 = put_u32(buffer, after_rev, 0u32);
@@ -134,14 +134,14 @@ machine build_minimal_gitlab_request(
     // edge count = 0
     let after_edges: u64 = put_u32(buffer, after_snap, 0u32);
     // root_package = 0, root_role = 1 (package)
-    let after_root_pkg: u64 = put_u32(buffer, after_edges, 0u32);
-    let subject_end: u64 = put_u32(buffer, after_root_pkg, |request|::ROLE_PACKAGE);
+    let after_root_package: u64 = put_u32(buffer, after_edges, 0u32);
+    let subject_end: u64 = put_u32(buffer, after_root_package, |request|::ROLE_PACKAGE);
     // invocation: product = 4 (alpha_bootstrap_tape), target = "ab" (2 bytes), admissions = 0, commitment = 32 bytes
     let after_product: u64 = put_u32(buffer, subject_end, |request|::PRODUCT_ALPHA_BOOTSTRAP_TAPE);
-    let after_target_len: u64 = put_u32(buffer, after_product, 2u32);
-    buffer[after_target_len] = 97u8;
-    buffer[after_target_len + 1u64] = 98u8;
-    let after_target: u64 = after_target_len + 2u64;
+    let after_target_length: u64 = put_u32(buffer, after_product, 2u32);
+    buffer[after_target_length] = 97u8;
+    buffer[after_target_length + 1u64] = 98u8;
+    let after_target: u64 = after_target_length + 2u64;
     let after_adm: u64 = put_u32(buffer, after_target, 0u32);
     _ = put_zeroes(buffer, after_adm, 32u64);
     let total_end: u64 = after_adm + 32u64;
@@ -225,18 +225,18 @@ machine test_ocout_encoding()
     mutable frame: [u8; 48];
 
     // Complete-only publication: tag 0 never encodes an OCOUT frame.
-    let complete_res: |request|::OcoutEncodeResult = |request|::encode_ocout_frame(@mutable frame[..], 0u8, 0u8, 0u32, 0u64, 0u32, 0u32, 0u64, 0u64);
-    require_true(!complete_res.encoded && complete_res.length == 0u64);
+    let complete_result: |request|::OcoutEncodeResult = |request|::encode_ocout_frame(@mutable frame[..], 0u8, 0u8, 0u32, 0u64, 0u32, 0u32, 0u64, 0u64);
+    require_true(!complete_result.encoded && complete_result.length == 0u64);
 
     // Reject malformed_request at offset 37 -> 40 bytes.
-    let reject_res: |request|::OcoutEncodeResult = |request|::encode_ocout_frame(@mutable frame[..], 1u8, 1u8, 1u32, 37u64, 0u32, 0u32, 0u64, 0u64);
-    require_true(reject_res.encoded && reject_res.length == 40u64);
+    let reject_result: |request|::OcoutEncodeResult = |request|::encode_ocout_frame(@mutable frame[..], 1u8, 1u8, 1u32, 37u64, 0u32, 0u32, 0u64, 0u64);
+    require_true(reject_result.encoded && reject_result.length == 40u64);
     require_true(frame[0u64] == 255u8 && frame[1u64] == 79u8 && frame[5u64] == 84u8);
     require_true(frame[8u64] == 1u8 && frame[9u64] == 1u8 && frame[12u64] == 1u8 && frame[16u64] == 37u8);
 
     // Incomplete parser_roots (space 4) -> 48 bytes with package/unit ordinals.
-    let source_res: |request|::OcoutEncodeResult = |request|::encode_ocout_frame(@mutable frame[..], 2u8, 4u8, 3u32, 1234u64, 5u32, 7u32, 4096u64, 4097u64);
-    require_true(source_res.encoded && source_res.length == 48u64);
+    let source_result: |request|::OcoutEncodeResult = |request|::encode_ocout_frame(@mutable frame[..], 2u8, 4u8, 3u32, 1234u64, 5u32, 7u32, 4096u64, 4097u64);
+    require_true(source_result.encoded && source_result.length == 48u64);
     require_true(frame[40u64] == 5u8 && frame[44u64] == 7u8);
 
     // Incomplete proof_search_goal_steps (code 37): 100000 and 8192 valid, 8193 invalid.
@@ -309,10 +309,10 @@ machine test_ocreq_structure_and_vectors()
     require_true(!truncated.complete && truncated.malformed_offset == 59u64 && truncated.origin in |request|::PackageOrigin::Anonymous);
 
     // Phase 0: empty, short valid prefix, short invalid prefix, bad magic, trailing byte.
-    let empty_res: |request|::RequestStructureResult = |request|::check_ocreq_structure(@buffer[0u64..0u64]);
-    require_true(!empty_res.subject_complete && !empty_res.complete && empty_res.outcome_code == 1u32 && empty_res.outcome_coordinate == 0u64);
+    let empty_result: |request|::RequestStructureResult = |request|::check_ocreq_structure(@buffer[0u64..0u64]);
+    require_true(!empty_result.subject_complete && !empty_result.complete && empty_result.outcome_code == 1u32 && empty_result.outcome_coordinate == 0u64);
 
-    require_true(empty_res.packages_start == 0u64 && empty_res.packages_end == 0u64 && empty_res.edges_start == 0u64 && empty_res.edges_end == 0u64);
+    require_true(empty_result.packages_start == 0u64 && empty_result.packages_end == 0u64 && empty_result.edges_start == 0u64 && empty_result.edges_end == 0u64);
     let short_ok_prefix: |request|::RequestStructureResult = |request|::check_ocreq_structure(@buffer[0u64..4u64]);
     require_true(!short_ok_prefix.complete && short_ok_prefix.outcome_coordinate == 4u64);
 
@@ -321,18 +321,18 @@ machine test_ocreq_structure_and_vectors()
     short_bad[1u64] = 67u8;
     short_bad[2u64] = 82u8;
     short_bad[3u64] = 88u8;
-    let short_bad_res: |request|::RequestStructureResult = |request|::check_ocreq_structure(@short_bad[..]);
-    require_true(!short_bad_res.complete && short_bad_res.outcome_coordinate == 3u64);
+    let short_bad_result: |request|::RequestStructureResult = |request|::check_ocreq_structure(@short_bad[..]);
+    require_true(!short_bad_result.complete && short_bad_result.outcome_coordinate == 3u64);
 
     buffer[total_length] = 0u8;
-    let trailing_res: |request|::RequestStructureResult = |request|::check_ocreq_structure(@buffer[0u64..total_length + 1u64]);
-    require_true(!trailing_res.complete && trailing_res.outcome_coordinate == total_length);
+    let trailing_result: |request|::RequestStructureResult = |request|::check_ocreq_structure(@buffer[0u64..total_length + 1u64]);
+    require_true(!trailing_result.complete && trailing_result.outcome_coordinate == total_length);
 
     // Phase 0: high-bit subject length rejects at offset 8.
     let saved_b11: u8 = buffer[11u64];
     buffer[11u64] = 128u8;
-    let high_bit_res: |request|::RequestStructureResult = |request|::check_ocreq_structure(@buffer[0u64..total_length]);
-    require_true(!high_bit_res.complete && high_bit_res.outcome_coordinate == 8u64);
+    let high_bit_result: |request|::RequestStructureResult = |request|::check_ocreq_structure(@buffer[0u64..total_length]);
+    require_true(!high_bit_result.complete && high_bit_result.outcome_coordinate == 8u64);
     buffer[11u64] = saved_b11;
 
     // The invocation begins beyond both old staging limits. A short read
@@ -380,8 +380,8 @@ machine test_ocreq_structure_and_vectors()
     require_true(|request|::check_envelope_capacities(env_inv_over) == 2u32);
 
     // Phase 6: adjacent unassigned product tag 5 rejects at invocation start.
-    let subject_len: u64 = (buffer[8u64] as u64) + ((buffer[9u64] as u64) * 256u64);
-    let product_offset: u64 = 16u64 + subject_len;
+    let subject_length: u64 = (buffer[8u64] as u64) + ((buffer[9u64] as u64) * 256u64);
+    let product_offset: u64 = 16u64 + subject_length;
     require_true(product_offset <= 252u64);
     poke_u32(@mutable buffer[..], product_offset, 5u32);
     let bad_product: |request|::RequestStructureResult = |request|::check_ocreq_structure(@buffer[0u64..total_length]);
@@ -430,15 +430,15 @@ machine build_rich_request(
     ensures result >= 64u64 && result <= 300u64
 {
     let subject_start: u64 = put_ocreq_header(buffer, 0u32, 0u32);
-    let after_pkg_count: u64 = put_u32(buffer, subject_start, 1u32);
-    let after_owner: u64 = put_u32(buffer, after_pkg_count, |request|::OWNER_NAMED);
+    let after_package_count: u64 = put_u32(buffer, subject_start, 1u32);
+    let after_owner: u64 = put_u32(buffer, after_package_count, |request|::OWNER_NAMED);
     let after_build: u64 = put_u32(buffer, after_owner, |request|::BUILD_LOCAL);
     _ = put_zeroes(buffer, after_build, 32u64);
     let after_core: u64 = after_build + 32u64;
     // name = "p"
-    let after_name_len: u64 = put_u32(buffer, after_core, 1u32);
-    buffer[after_name_len] = 112u8;
-    let after_name: u64 = after_name_len + 1u64;
+    let after_name_length: u64 = put_u32(buffer, after_core, 1u32);
+    buffer[after_name_length] = 112u8;
+    let after_name: u64 = after_name_length + 1u64;
     // lineage payload based on lineage_tag:
     // 0: GitHub ("o", "r") -> 1 + 5 + 5 = 11 bytes
     // 2: Git SSH with user "u", host "h", port 2222, repo "r" -> 1 + 1 + 1 + 5 + 5 + 1 + 2 + 5 = 21 bytes
@@ -466,9 +466,9 @@ machine build_rich_request(
             buffer[s2 + 1u64] = 1u8;
             buffer[s2 + 2u64] = 174u8;
             buffer[s2 + 3u64] = 8u8;
-            let s3: u64 = put_u32(buffer, s2 + 4u64, 1u32);
-            buffer[s3] = 114u8;
-            s3 + 1u64
+            let put_u32_result: u64 = put_u32(buffer, s2 + 4u64, 1u32);
+            buffer[put_u32_result] = 114u8;
+            put_u32_result + 1u64
         },
         3u8 -> {
             let start: u64 = put_u32(buffer, after_name, 38u32);
@@ -494,9 +494,9 @@ machine build_rich_request(
     // 1 snapshot row
     let after_snap_count: u64 = put_u32(buffer, after_role, 1u32);
     let after_snap_kind: u64 = put_u32(buffer, after_snap_count, snapshot_kind);
-    let after_snap_path_len: u64 = put_u32(buffer, after_snap_kind, 1u32);
-    buffer[after_snap_path_len] = 97u8;
-    let after_snap_path: u64 = after_snap_path_len + 1u64;
+    let after_snapshot_path_length: u64 = put_u32(buffer, after_snap_kind, 1u32);
+    buffer[after_snapshot_path_length] = 97u8;
+    let after_snap_path: u64 = after_snapshot_path_length + 1u64;
     let after_snap: u64 = match snapshot_kind {
         2u32 -> {
             let s1: u64 = put_u32(buffer, after_snap_path, 1u32);
@@ -507,12 +507,12 @@ machine build_rich_request(
     };
     // 1 edge row
     let after_edge_count: u64 = put_u32(buffer, after_snap, 1u32);
-    let after_req: u64 = put_u32(buffer, after_edge_count, 0u32);
-    let after_scope: u64 = put_u32(buffer, after_req, edge_scope);
+    let after_request: u64 = put_u32(buffer, after_edge_count, 0u32);
+    let after_scope: u64 = put_u32(buffer, after_request, edge_scope);
     let after_alias: u64 = put_u32(buffer, after_scope, 0u32);
     let after_target: u64 = put_u32(buffer, after_alias, 0u32);
-    let after_root_pkg: u64 = put_u32(buffer, after_target, 0u32);
-    let subject_end: u64 = put_u32(buffer, after_root_pkg, |request|::ROLE_APPLICATION);
+    let after_root_package: u64 = put_u32(buffer, after_target, 0u32);
+    let subject_end: u64 = put_u32(buffer, after_root_package, |request|::ROLE_APPLICATION);
     // invocation
     let after_product: u64 = put_u32(buffer, subject_end, |request|::PRODUCT_CHECK);
     let after_prof: u64 = put_u32(buffer, after_product, 0u32);
@@ -595,24 +595,24 @@ public machine run_lineage_snapshot_edge_vectors()
     require_true(short_target.alias_start == short_target.alias_end && short_target.next == 0u64);
 
     // GitHub + directory + product edge
-    let len_gh: u64 = build_rich_request(@mutable buffer[..], 0u8, 1u32, 1u32, 0u32);
-    let res_gh: |request|::RequestStructureResult = |request|::check_ocreq_structure(@buffer[0u64..len_gh]);
-    require_true(res_gh.complete && res_gh.edge_count == 1u32 && res_gh.root_role == 2u32 && res_gh.product == 1u32);
-    check_snapshot_edge(@buffer[..len_gh], |request|::SNAPSHOT_DIRECTORY, 0u32, 0u64, |request|::EDGE_SCOPE_PRODUCT);
+    let length_gh: u64 = build_rich_request(@mutable buffer[..], 0u8, 1u32, 1u32, 0u32);
+    let result_gh: |request|::RequestStructureResult = |request|::check_ocreq_structure(@buffer[0u64..length_gh]);
+    require_true(result_gh.complete && result_gh.edge_count == 1u32 && result_gh.root_role == 2u32 && result_gh.product == 1u32);
+    check_snapshot_edge(@buffer[..length_gh], |request|::SNAPSHOT_DIRECTORY, 0u32, 0u64, |request|::EDGE_SCOPE_PRODUCT);
 
     // Git SSH (with user + port) + regular_file + build edge
-    let len_git: u64 = build_rich_request(@mutable buffer[..], 2u8, 2u32, 2u32, 0u32);
-    let res_git: |request|::RequestStructureResult = |request|::check_ocreq_structure(@buffer[0u64..len_git]);
-    require_true(res_git.complete && res_git.edge_count == 1u32);
-    check_snapshot_edge(@buffer[..len_git], |request|::SNAPSHOT_REGULAR_FILE, 1u32, 8u64, |request|::EDGE_SCOPE_BUILD);
+    let length_git: u64 = build_rich_request(@mutable buffer[..], 2u8, 2u32, 2u32, 0u32);
+    let result_git: |request|::RequestStructureResult = |request|::check_ocreq_structure(@buffer[0u64..length_git]);
+    require_true(result_git.complete && result_git.edge_count == 1u32);
+    check_snapshot_edge(@buffer[..length_git], |request|::SNAPSHOT_REGULAR_FILE, 1u32, 8u64, |request|::EDGE_SCOPE_BUILD);
 
     // Workspace (32-byte digest) + symbolic_link + product edge
-    let len_ws: u64 = build_rich_request(@mutable buffer[..], 3u8, 3u32, 1u32, 0u32);
-    let res_ws: |request|::RequestStructureResult = |request|::check_ocreq_structure(@buffer[0u64..len_ws]);
-    require_true(res_ws.complete);
-    check_snapshot_edge(@buffer[..len_ws], |request|::SNAPSHOT_SYMBOLIC_LINK, 0u32, 4u64, |request|::EDGE_SCOPE_PRODUCT);
+    let length_ws: u64 = build_rich_request(@mutable buffer[..], 3u8, 3u32, 1u32, 0u32);
+    let result_ws: |request|::RequestStructureResult = |request|::check_ocreq_structure(@buffer[0u64..length_ws]);
+    require_true(result_ws.complete);
+    check_snapshot_edge(@buffer[..length_ws], |request|::SNAPSHOT_SYMBOLIC_LINK, 0u32, 4u64, |request|::EDGE_SCOPE_PRODUCT);
 
-    let workspace: |request|::PackageHeader = |request|::read_package_header(@buffer[..], 20u64, len_ws);
+    let workspace: |request|::PackageHeader = |request|::read_package_header(@buffer[..], 20u64, length_ws);
     require_true(
         match workspace.origin {
             |request|::PackageOrigin::Named { name, name_end, lineage_end, location } ->
@@ -656,24 +656,24 @@ public machine run_lineage_snapshot_edge_vectors()
     require_true(!truncated.complete && truncated.resolution in |request|::Resolution::Absent);
 
     // Invalid lineage tag 6 refuses at the start of the payload.
-    let len_bad_lin: u64 = build_rich_request(@mutable buffer[..], 6u8, 1u32, 1u32, 0u32);
-    let res_bad_lin: |request|::RequestStructureResult = |request|::check_ocreq_structure(@buffer[0u64..len_bad_lin]);
-    require_true(!res_bad_lin.complete && res_bad_lin.outcome_code == 1u32 && res_bad_lin.outcome_coordinate == 69u64);
+    let length_bad_lin: u64 = build_rich_request(@mutable buffer[..], 6u8, 1u32, 1u32, 0u32);
+    let result_bad_lin: |request|::RequestStructureResult = |request|::check_ocreq_structure(@buffer[0u64..length_bad_lin]);
+    require_true(!result_bad_lin.complete && result_bad_lin.outcome_code == 1u32 && result_bad_lin.outcome_coordinate == 69u64);
 
     // Adjacent invalid snapshot kind 4 refuses.
-    let len_bad_snap: u64 = build_rich_request(@mutable buffer[..], 1u8, 4u32, 1u32, 0u32);
-    let res_bad_snap: |request|::RequestStructureResult = |request|::check_ocreq_structure(@buffer[0u64..len_bad_snap]);
-    require_true(!res_bad_snap.complete && res_bad_snap.outcome_code == 1u32);
+    let length_bad_snapshot: u64 = build_rich_request(@mutable buffer[..], 1u8, 4u32, 1u32, 0u32);
+    let result_bad_snapshot: |request|::RequestStructureResult = |request|::check_ocreq_structure(@buffer[0u64..length_bad_snapshot]);
+    require_true(!result_bad_snapshot.complete && result_bad_snapshot.outcome_code == 1u32);
 
     // Adjacent invalid edge scope 3 refuses.
-    let len_bad_scope: u64 = build_rich_request(@mutable buffer[..], 1u8, 1u32, 3u32, 0u32);
-    let res_bad_scope: |request|::RequestStructureResult = |request|::check_ocreq_structure(@buffer[0u64..len_bad_scope]);
-    require_true(!res_bad_scope.complete && res_bad_scope.outcome_code == 1u32);
+    let length_bad_scope: u64 = build_rich_request(@mutable buffer[..], 1u8, 1u32, 3u32, 0u32);
+    let result_bad_scope: |request|::RequestStructureResult = |request|::check_ocreq_structure(@buffer[0u64..length_bad_scope]);
+    require_true(!result_bad_scope.complete && result_bad_scope.outcome_code == 1u32);
 
     // Non-empty admission row refuses (no admission kinds assigned in V1).
-    let len_bad_adm: u64 = build_rich_request(@mutable buffer[..], 1u8, 1u32, 1u32, 1u32);
-    let res_bad_adm: |request|::RequestStructureResult = |request|::check_ocreq_structure(@buffer[0u64..len_bad_adm]);
-    require_true(!res_bad_adm.complete && res_bad_adm.outcome_code == 1u32);
+    let length_bad_adm: u64 = build_rich_request(@mutable buffer[..], 1u8, 1u32, 1u32, 1u32);
+    let result_bad_adm: |request|::RequestStructureResult = |request|::check_ocreq_structure(@buffer[0u64..length_bad_adm]);
+    require_true(!result_bad_adm.complete && result_bad_adm.outcome_code == 1u32);
 }
 
 public machine run_subject_commitment()

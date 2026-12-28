@@ -277,8 +277,8 @@ public machine validate_relation_family_result(
     result_is_named: bool8,
     is_foundation_type_declaration: bool8
 ) -> u32 {
-    let ok: bool8 = result_is_named && is_foundation_type_declaration;
-    transition ok {
+    let check_passed: bool8 = result_is_named && is_foundation_type_declaration;
+    transition check_passed {
         true -> CONTRACT_CHECK_OK,
         false -> CONTRACT_CHECK_ERR_RELATION_NOT_TYPE
     }

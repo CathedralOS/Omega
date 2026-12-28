@@ -1,16 +1,16 @@
 use float_constant_hoist.omg as hoist;
-use {system}/virtual_memory/virtual_memory.omg as vm;
+use {system}/virtual_memory/virtual_memory.omg;
 
 public trait HoistStorageTests {
     machine run()
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
         crashes? Trap;
 }
 
-public data StorageTest = machine() reaches |vm|::OsPageMemory crashes? Trap;
+public data StorageTest = machine() reaches |virtual_memory|::OsPageMemory crashes? Trap;
 
 public machine run_storage_test<const Test: StorageTest>()
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     Test();
@@ -31,7 +31,7 @@ machine check(
 
 public machine test_liveness_last_word_and_invalid_dimensions()
     satisfies HoistStorageTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     match |hoist|::create_liveness_scratch() {

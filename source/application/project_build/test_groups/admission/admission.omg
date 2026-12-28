@@ -10,7 +10,7 @@ use {build_entry}/host/bindings/installed_requests.omg as installed;
 use {build_entry}/product/declarations/group_declarations.omg as declarations;
 use {build_evaluation_host_results}/binding_tickets.omg as tickets;
 use {compiler_driver_product_declarations}/product_declarations.omg as policy;
-use {compiler_foundation}/language-core/build_ops.omg as ops;
+use {compiler_foundation}/language-core/build_ops.omg as build_operations;
 use {compiler_source_to_psi}/driver/source_batch/stages/resolve_source_batch.omg as resolution;
 use {compiler_source_to_psi}/driver/source_batch/stages/type_source_batch.omg as typing;
 use {compiler_source_to_psi}/pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
@@ -19,8 +19,8 @@ use {source_admission}/custody.omg;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 use {syntax_trees_text}/storage/relocation.omg as syntax;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
-use {system}/virtual_memory/dynamic_buffer.omg as db;
-use {system}/virtual_memory/virtual_memory.omg as vm;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
 
 machine same_operand(
     original: |types|::ProductOperand,
@@ -55,11 +55,11 @@ machine formation(
             let row: |types|::BuildSelection = |types|::selections_get(typed, end - 1);
             let span: |syntax|::SyntaxSourceSpan = row.operands.source_span;
             match {
-                row.route.kind != |symbols|::CALL_PRODUCT || row.route.operation != |ops|::BUILD_OP_TEST_GROUP_REGISTRATION ->
+                row.route.kind != |symbols|::CALL_PRODUCT || row.route.operation != |build_operations|::BUILD_OP_TEST_GROUP_REGISTRATION ->
                     formation(typed, generation, saved, names, end - 1, found),
                 span.source_id != saved.source_span.source_id || span.span.start != saved.source_span.span.start || span.span.end != saved.source_span.span.end ->
                     formation(typed, generation, saved, names, end - 1, found),
-                found != 0 || row.protocol != |ops|::SEL_PROTO_REGISTER_TEST_GROUP || row.builder.generation != generation || !|types|::valid_test_group(typed, row) ->
+                found != 0 || row.protocol != |build_operations|::SEL_PROTO_REGISTER_TEST_GROUP || row.builder.generation != generation || !|types|::valid_test_group(typed, row) ->
                     0,
                 !same_operand(row.operands.subject, @typed.selection_names, saved.subject, names) || !same_operand(row.operands.provider, @typed.selection_names, saved.provider, names) ->
                     0,
@@ -215,23 +215,23 @@ machine row_order_less(
 machine sift_down_row_order(
     rows: @[|policy|::AuthoredFormationRow],
     order: @mutable [u16],
-    heap_len: u64,
+    heap_length: u64,
     root: u64,
     steps_left: u64
 )
-    requires heap_len <= order.length
-    requires root < heap_len
+    requires heap_length <= order.length
+    requires root < heap_length
     terminates by steps_left
 {
     match steps_left == 0 {
         true -> {},
         false -> {
             let left: u64 = (root +| root) +| 1;
-            match left >= heap_len {
+            match left >= heap_length {
                 true -> {},
                 false -> {
                     let right: u64 = left +| 1;
-                    let best: u64 = match right < heap_len && row_order_less(rows, order[left] as u64, order[right] as u64) {
+                    let best: u64 = match right < heap_length && row_order_less(rows, order[left] as u64, order[right] as u64) {
                         true -> right,
                         false -> left
                     };
@@ -241,7 +241,7 @@ machine sift_down_row_order(
                             let temporary: u16 = order[root];
                             order[root] = order[best];
                             order[best] = temporary;
-                            sift_down_row_order(rows, order, heap_len, best, steps_left - 1)
+                            sift_down_row_order(rows, order, heap_length, best, steps_left - 1)
                         }
                     }
                 }
@@ -253,19 +253,19 @@ machine sift_down_row_order(
 machine heapify_row_order_loop(
     rows: @[|policy|::AuthoredFormationRow],
     order: @mutable [u16],
-    heap_len: u64,
+    heap_length: u64,
     remaining: u64
 )
-    requires heap_len <= order.length
-    requires remaining <= heap_len
+    requires heap_length <= order.length
+    requires remaining <= heap_length
     terminates by remaining
 {
     match remaining == 0 {
         true -> {},
         false -> {
             let index: u64 = remaining - 1;
-            sift_down_row_order(rows, order, heap_len, index, heap_len);
-            heapify_row_order_loop(rows, order, heap_len, index)
+            sift_down_row_order(rows, order, heap_length, index, heap_length);
+            heapify_row_order_loop(rows, order, heap_length, index)
         }
     };
 }
@@ -293,12 +293,12 @@ machine heapsort_row_order_extract_loop(
 
 machine init_row_perm_loop(
     order: @mutable [u16],
-    pos_of_orig: @mutable [u16],
-    orig_at_pos: @mutable [u16],
+    position_of_original_index: @mutable [u16],
+    original_index_at_position: @mutable [u16],
     count: u64,
     index: u64
 )
-    requires count <= 512 && count <= order.length && count <= pos_of_orig.length && count <= orig_at_pos.length && index <= count
+    requires count <= 512 && count <= order.length && count <= position_of_original_index.length && count <= original_index_at_position.length && index <= count
     terminates by count - index
 {
     match index == count {
@@ -306,9 +306,9 @@ machine init_row_perm_loop(
         false -> {
             let id: u16 = index as u16;
             order[index] = id;
-            pos_of_orig[index] = id;
-            orig_at_pos[index] = id;
-            init_row_perm_loop(order, pos_of_orig, orig_at_pos, count, index + 1)
+            position_of_original_index[index] = id;
+            original_index_at_position[index] = id;
+            init_row_perm_loop(order, position_of_original_index, original_index_at_position, count, index + 1)
         }
     };
 }
@@ -316,12 +316,17 @@ machine init_row_perm_loop(
 machine apply_row_perm_loop(
     rows: @mutable [|policy|::AuthoredFormationRow],
     order: @[u16],
-    pos_of_orig: @mutable [u16],
-    orig_at_pos: @mutable [u16],
+    position_of_original_index: @mutable [u16],
+    original_index_at_position: @mutable [u16],
     count: u64,
     index: u64
 )
-    requires count <= 512 && count <= rows.length && count <= order.length && count <= pos_of_orig.length && count <= orig_at_pos.length && index <= count
+    requires count <= 512
+        && count <= rows.length
+        && count <= order.length
+        && count <= position_of_original_index.length
+        && count <= original_index_at_position.length
+        && index <= count
     terminates by count - index
 {
     match index == count {
@@ -331,22 +336,22 @@ machine apply_row_perm_loop(
             match target_orig < count {
                 false -> {},
                 true -> {
-                    let src_pos: u64 = pos_of_orig[target_orig] as u64;
-                    match src_pos == index || src_pos >= count {
-                        true -> apply_row_perm_loop(rows, order, pos_of_orig, orig_at_pos, count, index + 1),
+                    let source_position: u64 = position_of_original_index[target_orig] as u64;
+                    match source_position == index || source_position >= count {
+                        true -> apply_row_perm_loop(rows, order, position_of_original_index, original_index_at_position, count, index + 1),
                         false -> {
-                            let cur_orig: u64 = orig_at_pos[index] as u64;
-                            match cur_orig < count {
+                            let original_index: u64 = original_index_at_position[index] as u64;
+                            match original_index < count {
                                 false -> {},
                                 true -> {
                                     let temporary: |policy|::AuthoredFormationRow = rows[index];
-                                    rows[index] = rows[src_pos];
-                                    rows[src_pos] = temporary;
-                                    orig_at_pos[index] = target_orig as u16;
-                                    orig_at_pos[src_pos] = cur_orig as u16;
-                                    pos_of_orig[target_orig] = index as u16;
-                                    pos_of_orig[cur_orig] = src_pos as u16;
-                                    apply_row_perm_loop(rows, order, pos_of_orig, orig_at_pos, count, index + 1)
+                                    rows[index] = rows[source_position];
+                                    rows[source_position] = temporary;
+                                    original_index_at_position[index] = target_orig as u16;
+                                    original_index_at_position[source_position] = original_index as u16;
+                                    position_of_original_index[target_orig] = index as u16;
+                                    position_of_original_index[original_index] = source_position as u16;
+                                    apply_row_perm_loop(rows, order, position_of_original_index, original_index_at_position, count, index + 1)
                                 }
                             }
                         }
@@ -366,12 +371,12 @@ machine sort_rows_stable(
         rows_non_decreasing(@rows[..], 0) -> {},
         _ -> {
             mutable order: [u16; 512];
-            mutable pos_of_orig: [u16; 512];
-            mutable orig_at_pos: [u16; 512];
-            init_row_perm_loop(@mutable order[..], @mutable pos_of_orig[..], @mutable orig_at_pos[..], count, 0);
+            mutable position_of_original_index: [u16; 512];
+            mutable original_index_at_position: [u16; 512];
+            init_row_perm_loop(@mutable order[..], @mutable position_of_original_index[..], @mutable original_index_at_position[..], count, 0);
             heapify_row_order_loop(@rows[..], @mutable order[..count], count, count / 2);
             heapsort_row_order_extract_loop(@rows[..], @mutable order[..count], count);
-            apply_row_perm_loop(rows, @order[..], @mutable pos_of_orig[..], @mutable orig_at_pos[..], count, 0);
+            apply_row_perm_loop(rows, @order[..], @mutable position_of_original_index[..], @mutable original_index_at_position[..], count, 0);
         }
     };
 }
@@ -417,7 +422,7 @@ public machine admit(
     page: @|typing|::TypedPage,
     output: @mutable [|policy|::AdmittedTestGroupRow]
 ) -> |policy|::DeclarationAdmission
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     admit_pools(session, group_names, pool, build, roots, resolved, typed, pool, file, product, binding, page, output)
 }
@@ -439,7 +444,7 @@ public machine admit_pools(
     page: @|typing|::TypedPage,
     output: @mutable [|policy|::AdmittedTestGroupRow]
 ) -> |policy|::DeclarationAdmission
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     admit_single_page(session, group_names, build_pool, build, roots, resolved, typed, product_pool, file, product, binding, page, output)
 }
@@ -663,20 +668,20 @@ machine admit_single_page_large(
     page: @|typing|::TypedPage,
     output: @mutable [|policy|::AdmittedTestGroupRow]
 ) -> |policy|::DeclarationAdmission
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let needed: u64 = session.groups.count;
-    let outcome: |policy|::DeclarationAdmission = match |db|::allocate_zeroed::<|policy|::AuthoredFormationRow>(needed) {
-        |db|::CreateOutcome::<|policy|::AuthoredFormationRow>::Failed -> refused(|policy|::DECL_CAPACITY_EXCEEDED),
-        |db|::CreateOutcome::<|policy|::AuthoredFormationRow>::Ok { buffer as owned_rows } ->
-            match |db|::allocate_zeroed::<|policy|::ExecutedDeclarationEvent>(needed) {
-                |db|::CreateOutcome::<|policy|::ExecutedDeclarationEvent>::Failed -> {
-                    |db|::release::<|policy|::AuthoredFormationRow>(move owned_rows);
+    let outcome: |policy|::DeclarationAdmission = match |dynamic_buffer|::allocate_zeroed::<|policy|::AuthoredFormationRow>(needed) {
+        |dynamic_buffer|::CreateOutcome::<|policy|::AuthoredFormationRow>::Failed -> refused(|policy|::DECL_CAPACITY_EXCEEDED),
+        |dynamic_buffer|::CreateOutcome::<|policy|::AuthoredFormationRow>::Ok { buffer as owned_rows } ->
+            match |dynamic_buffer|::allocate_zeroed::<|policy|::ExecutedDeclarationEvent>(needed) {
+                |dynamic_buffer|::CreateOutcome::<|policy|::ExecutedDeclarationEvent>::Failed -> {
+                    |dynamic_buffer|::release::<|policy|::AuthoredFormationRow>(move owned_rows);
                     refused(|policy|::DECL_CAPACITY_EXCEEDED)
                 },
-                |db|::CreateOutcome::<|policy|::ExecutedDeclarationEvent>::Ok { buffer as owned_events } -> {
-                    mutable rows: |db|::DynamicBuffer<|policy|::AuthoredFormationRow> = move owned_rows;
-                    mutable events: |db|::DynamicBuffer<|policy|::ExecutedDeclarationEvent> = move owned_events;
+                |dynamic_buffer|::CreateOutcome::<|policy|::ExecutedDeclarationEvent>::Ok { buffer as owned_events } -> {
+                    mutable rows: |dynamic_buffer|::DynamicBuffer<|policy|::AuthoredFormationRow> = move owned_rows;
+                    mutable events: |dynamic_buffer|::DynamicBuffer<|policy|::ExecutedDeclarationEvent> = move owned_events;
                     let result: |policy|::DeclarationAdmission = admit_single_page_in(
                         session,
                         group_names,
@@ -691,11 +696,11 @@ machine admit_single_page_large(
                         binding,
                         page,
                         output,
-                        |db|::as_mut_slice::<|policy|::AuthoredFormationRow>(@mutable rows),
-                        |db|::as_mut_slice::<|policy|::ExecutedDeclarationEvent>(@mutable events)
+                        |dynamic_buffer|::as_mut_slice::<|policy|::AuthoredFormationRow>(@mutable rows),
+                        |dynamic_buffer|::as_mut_slice::<|policy|::ExecutedDeclarationEvent>(@mutable events)
                     );
-                    |db|::release::<|policy|::ExecutedDeclarationEvent>(move events);
-                    |db|::release::<|policy|::AuthoredFormationRow>(move rows);
+                    |dynamic_buffer|::release::<|policy|::ExecutedDeclarationEvent>(move events);
+                    |dynamic_buffer|::release::<|policy|::AuthoredFormationRow>(move rows);
                     result
                 }
             }
@@ -718,7 +723,7 @@ machine admit_single_page(
     page: @|typing|::TypedPage,
     output: @mutable [|policy|::AdmittedTestGroupRow]
 ) -> |policy|::DeclarationAdmission
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let total_count: u64 = session.groups.count;
     transition {
@@ -905,20 +910,20 @@ machine admit_pages_large<'a>(
     indices: @[u64],
     parsed_scratch: @mutable |source_syntax|::ParsedText
 ) -> |policy|::DeclarationAdmission
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let needed: u64 = session.groups.count;
-    let outcome: |policy|::DeclarationAdmission = match |db|::allocate_zeroed::<|policy|::AuthoredFormationRow>(needed) {
-        |db|::CreateOutcome::<|policy|::AuthoredFormationRow>::Failed -> refused(|policy|::DECL_CAPACITY_EXCEEDED),
-        |db|::CreateOutcome::<|policy|::AuthoredFormationRow>::Ok { buffer as owned_rows } ->
-            match |db|::allocate_zeroed::<|policy|::ExecutedDeclarationEvent>(needed) {
-                |db|::CreateOutcome::<|policy|::ExecutedDeclarationEvent>::Failed -> {
-                    |db|::release::<|policy|::AuthoredFormationRow>(move owned_rows);
+    let outcome: |policy|::DeclarationAdmission = match |dynamic_buffer|::allocate_zeroed::<|policy|::AuthoredFormationRow>(needed) {
+        |dynamic_buffer|::CreateOutcome::<|policy|::AuthoredFormationRow>::Failed -> refused(|policy|::DECL_CAPACITY_EXCEEDED),
+        |dynamic_buffer|::CreateOutcome::<|policy|::AuthoredFormationRow>::Ok { buffer as owned_rows } ->
+            match |dynamic_buffer|::allocate_zeroed::<|policy|::ExecutedDeclarationEvent>(needed) {
+                |dynamic_buffer|::CreateOutcome::<|policy|::ExecutedDeclarationEvent>::Failed -> {
+                    |dynamic_buffer|::release::<|policy|::AuthoredFormationRow>(move owned_rows);
                     refused(|policy|::DECL_CAPACITY_EXCEEDED)
                 },
-                |db|::CreateOutcome::<|policy|::ExecutedDeclarationEvent>::Ok { buffer as owned_events } -> {
-                    mutable rows: |db|::DynamicBuffer<|policy|::AuthoredFormationRow> = move owned_rows;
-                    mutable events: |db|::DynamicBuffer<|policy|::ExecutedDeclarationEvent> = move owned_events;
+                |dynamic_buffer|::CreateOutcome::<|policy|::ExecutedDeclarationEvent>::Ok { buffer as owned_events } -> {
+                    mutable rows: |dynamic_buffer|::DynamicBuffer<|policy|::AuthoredFormationRow> = move owned_rows;
+                    mutable events: |dynamic_buffer|::DynamicBuffer<|policy|::ExecutedDeclarationEvent> = move owned_events;
                     let result: |policy|::DeclarationAdmission = admit_pages_in(
                         session,
                         group_names,
@@ -936,11 +941,11 @@ machine admit_pages_large<'a>(
                         input,
                         indices,
                         parsed_scratch,
-                        |db|::as_mut_slice::<|policy|::AuthoredFormationRow>(@mutable rows),
-                        |db|::as_mut_slice::<|policy|::ExecutedDeclarationEvent>(@mutable events)
+                        |dynamic_buffer|::as_mut_slice::<|policy|::AuthoredFormationRow>(@mutable rows),
+                        |dynamic_buffer|::as_mut_slice::<|policy|::ExecutedDeclarationEvent>(@mutable events)
                     );
-                    |db|::release::<|policy|::ExecutedDeclarationEvent>(move events);
-                    |db|::release::<|policy|::AuthoredFormationRow>(move rows);
+                    |dynamic_buffer|::release::<|policy|::ExecutedDeclarationEvent>(move events);
+                    |dynamic_buffer|::release::<|policy|::AuthoredFormationRow>(move rows);
                     result
                 }
             }
@@ -966,7 +971,7 @@ public machine admit_pages<'a>(
     indices: @[u64],
     parsed_scratch: @mutable |source_syntax|::ParsedText
 ) -> |policy|::DeclarationAdmission
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let total_count: u64 = session.groups.count;
     transition {

@@ -5,32 +5,32 @@
 // - `result_and_proof_evidence.omg`: result and proof evidence codecs
 // - `catalogs/`, `evidence_and_signatures/`, `reach_and_proof_declarations/`: child subpackages
 
-use {psi_callable_encoding_catalogs}/catalogs.omg as cat;
-use {psi_callable_encoding_evidence_signatures}/evidence.omg as ev;
-use {psi_callable_encoding_evidence_signatures}/signatures.omg as sig;
+use {psi_callable_encoding_catalogs}/catalogs.omg;
+use {psi_callable_encoding_evidence_signatures}/evidence.omg;
+use {psi_callable_encoding_evidence_signatures}/signatures.omg;
 use {psi_callable_encoding_reach_and_proof_declarations}/reach_wire_codec.omg as reach;
-use contracts.omg as ct;
-use machine_declarations.omg as md;
-use result_and_proof_evidence.omg as rpe;
+use contracts.omg;
+use machine_declarations.omg;
+use result_and_proof_evidence.omg;
 
 public machine catalog_bounded_count_valid(
     bytes: @[u8],
     min_elem_bytes: u64
 ) -> bool8 {
-    let result: |cat|::ReadU32 = |cat|::read_bounded_count(bytes, 0u64, min_elem_bytes);
-    result.code == |cat|::OK
+    let result: |catalogs|::ReadU32 = |catalogs|::read_bounded_count(bytes, 0u64, min_elem_bytes);
+    result.code == |catalogs|::OK
 }
 
 public machine evidence_lane_kind_roundtrip_ok(
     lane_kind: u8
 ) -> bool8 {
     mutable buffer: [u8; 4];
-    let write_cursor: |sig|::WireCursor = |ev|::encode_lane_kind(@mutable buffer[..], 0u64, lane_kind);
-    let outcome: bool8 = match write_cursor.code == |sig|::OK {
+    let write_cursor: |signatures|::WireCursor = |evidence|::encode_lane_kind(@mutable buffer[..], 0u64, lane_kind);
+    let outcome: bool8 = match write_cursor.code == |signatures|::OK {
         false -> false,
         true -> {
-            let decoded: |sig|::ReadU8 = |ev|::decode_lane_kind(@buffer[..], 0u64);
-            decoded.code == |sig|::OK && decoded.value == lane_kind
+            let decoded: |signatures|::ReadU8 = |evidence|::decode_lane_kind(@buffer[..], 0u64);
+            decoded.code == |signatures|::OK && decoded.value == lane_kind
         }
     };
     outcome
@@ -47,27 +47,27 @@ public machine reach_call_site_decode_ok(
 public machine callable_encode_static_dispatch(
     buffer: @mutable [u8],
     start_offset: u64,
-    depth: @|ct|::StaticRequirementDispatch
-) -> |md|::EncodeResult {
-    |ct|::encode_static_dispatch(buffer, start_offset, depth)
+    depth: @|contracts|::StaticRequirementDispatch
+) -> |machine_declarations|::EncodeResult {
+    |contracts|::encode_static_dispatch(buffer, start_offset, depth)
 }
 
 // Wires direct module `machine_declarations`.
 public machine callable_is_zero_digest(
     depth: @[u8; 32]
 ) -> bool8 {
-    |md|::is_zero_digest(depth)
+    |machine_declarations|::is_zero_digest(depth)
 }
 
 // Wires direct module `result_and_proof_evidence`.
 public machine callable_is_valid_primitive_judgment_tag(
     tag: u8
 ) -> bool8 {
-    |rpe|::is_valid_primitive_judgment_tag(tag)
+    |result_and_proof_evidence|::is_valid_primitive_judgment_tag(tag)
 }
 
 public machine callable_proof_rule_layout(
     tag: u8
-) -> |rpe|::ProofRuleLayout {
-    |rpe|::proof_rule_layout(tag)
+) -> |result_and_proof_evidence|::ProofRuleLayout {
+    |result_and_proof_evidence|::proof_rule_layout(tag)
 }

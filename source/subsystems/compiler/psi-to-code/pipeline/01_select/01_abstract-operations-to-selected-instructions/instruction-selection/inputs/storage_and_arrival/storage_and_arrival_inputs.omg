@@ -166,8 +166,8 @@ public machine validate_copied_projected_view(
                         false -> false
                     }
             };
-            let param_mult_ok: bool8 = spec.param_multiplicity == MULT_UNRESTRICTED || spec.param_multiplicity == MULT_AFFINE;
-            access_ok && param_mult_ok
+            let parameter_mult_ok: bool8 = spec.param_multiplicity == MULT_UNRESTRICTED || spec.param_multiplicity == MULT_AFFINE;
+            access_ok && parameter_mult_ok
         },
         false -> spec.has_home
     };

@@ -275,13 +275,13 @@ impl TerminalExecution<'_> {
             };
             view
         } else {
-            let ty = resolve_structural_path_type(
+            let value_type = resolve_structural_path_type(
                 &self.structural_types(),
                 self.live_structural_type(root)?,
                 prefix,
             )?;
             if !matches!(
-                self.structural_declaration(ty)?.shape,
+                self.structural_declaration(value_type)?.shape,
                 StructuralTypeShape::ElementView { .. }
             ) {
                 return Ok(());

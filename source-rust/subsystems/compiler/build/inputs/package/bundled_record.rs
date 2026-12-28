@@ -18,17 +18,17 @@ use source_declarations::declaration_selection::{
 use target::HostedApplicationIntent;
 
 pub fn write_retained_declaration(
-    decl: &RetainedDeclaration,
+    declaration: &RetainedDeclaration,
     output: &mut RecordWriter,
 ) -> Result<(), RecordError> {
     output.record(|output| {
-        let mut source = decl.source().clone();
+        let mut source = declaration.source().clone();
         // Normalize `source_id` to `SourceId(0)` so canonical digests do not
         // depend on process-local source allocation order.
         source.source_id = source_text::SourceId(0);
         source.write(output)?;
-        decl.span().write(output)?;
-        decl.kind().write(output)
+        declaration.span().write(output)?;
+        declaration.kind().write(output)
     })
 }
 
@@ -164,20 +164,20 @@ fn write_native_binding_source(
 }
 
 fn write_captured_native_declaration(
-    decl: &CapturedNativeDeclaration,
+    declaration: &CapturedNativeDeclaration,
     output: &mut RecordWriter,
 ) -> Result<(), RecordError> {
     output.record(|output| {
         write_option_with(
-            decl.application.as_ref(),
+            declaration.application.as_ref(),
             output,
             write_retained_product_application,
         )?;
-        write_native_binding_source(&decl.source, output)?;
-        write_retained_declaration(&decl.requirement, output)?;
-        decl.requirement_identity.write(output)?;
-        decl.service_declaration.write(output)?;
-        decl.dependency_alias.write(output)
+        write_native_binding_source(&declaration.source, output)?;
+        write_retained_declaration(&declaration.requirement, output)?;
+        declaration.requirement_identity.write(output)?;
+        declaration.service_declaration.write(output)?;
+        declaration.dependency_alias.write(output)
     })
 }
 

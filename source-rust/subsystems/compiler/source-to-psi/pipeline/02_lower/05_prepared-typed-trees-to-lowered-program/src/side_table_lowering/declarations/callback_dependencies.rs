@@ -310,12 +310,12 @@ fn record_delegated_boundary_call<'syntax>(
                 .iter()
                 .map(|parameter| parameter.name.as_str(context.syntax)),
         );
-        let state_sig = context.syntax.items.state_signature(sig_handle);
+        let state_signature = context.syntax.items.state_signature(sig_handle);
         boundary_param_names.extend(
             context
                 .syntax
                 .items
-                .type_parameters(state_sig.type_parameters)
+                .type_parameters(state_signature.type_parameters)
                 .iter()
                 .map(|parameter| parameter.name.as_str(context.syntax)),
         );
@@ -323,7 +323,7 @@ fn record_delegated_boundary_call<'syntax>(
             context
                 .syntax
                 .items
-                .capability_contracts(state_sig.contracts)
+                .capability_contracts(state_signature.contracts)
                 .iter()
                 .cloned(),
         );
@@ -422,9 +422,9 @@ fn record_delegated_boundary_call<'syntax>(
                 application: Some(app),
                 ..
             } => {
-                for arg in app.arguments.iter() {
-                    let bare = if let [name] = &*arg.path
-                        && arg.application.is_none()
+                for argument in app.arguments.iter() {
+                    let bare = if let [name] = &*argument.path
+                        && argument.application.is_none()
                     {
                         Some(name.as_str(context.syntax))
                     } else {
@@ -443,9 +443,9 @@ fn record_delegated_boundary_call<'syntax>(
         }) if call.machine_arguments.is_empty() => &application.arguments[..],
         _ => &call.machine_arguments[..],
     };
-    for arg in method_supplied {
-        let bare = if let [name] = &*arg.path
-            && arg.application.is_none()
+    for argument in method_supplied {
+        let bare = if let [name] = &*argument.path
+            && argument.application.is_none()
         {
             Some(name.as_str(context.syntax))
         } else {
@@ -457,9 +457,9 @@ fn record_delegated_boundary_call<'syntax>(
     let single_callback_formal = {
         let mut found = None;
         let mut count = 0usize;
-        for param_position in 0..parameters.len() {
-            if binding(param_position).is_some() {
-                found = Some(param_position);
+        for parameter_position in 0..parameters.len() {
+            if binding(parameter_position).is_some() {
+                found = Some(parameter_position);
                 count += 1;
             }
         }
@@ -623,13 +623,13 @@ fn synthetic_plan_waiting_axes(
         .syntax
         .items
         .type_parameters(context.effective_machine_type_parameters(Some(plan.source), machine));
-    let raw_args = context.plan_type_args(&plan);
-    if parameters.is_empty() || parameters.len() > raw_args.len() {
+    let raw_arguments = context.plan_type_args(&plan);
+    if parameters.is_empty() || parameters.len() > raw_arguments.len() {
         return WaitingAxes::default();
     }
-    let offset = raw_args.len() - parameters.len();
+    let offset = raw_arguments.len() - parameters.len();
     let mut axes = WaitingAxes::default();
-    for (param, &raw_arg) in parameters.iter().zip(raw_args[offset..].iter()) {
+    for (param, &raw_arg) in parameters.iter().zip(raw_arguments[offset..].iter()) {
         if context.static_machine_source(raw_arg).is_none() {
             continue;
         }
@@ -656,14 +656,14 @@ fn synthetic_plan_has_unmet_termination_premise(
         .syntax
         .items
         .type_parameters(context.effective_machine_type_parameters(Some(plan.source), machine));
-    let raw_args = context.plan_type_args(&plan);
-    if parameters.is_empty() || parameters.len() > raw_args.len() {
+    let raw_arguments = context.plan_type_args(&plan);
+    if parameters.is_empty() || parameters.len() > raw_arguments.len() {
         return false;
     }
-    let offset = raw_args.len() - parameters.len();
+    let offset = raw_arguments.len() - parameters.len();
     parameters
         .iter()
-        .zip(raw_args[offset..].iter())
+        .zip(raw_arguments[offset..].iter())
         .any(|(param, &raw_arg)| {
             if context.static_machine_source(raw_arg).is_none() {
                 return false;

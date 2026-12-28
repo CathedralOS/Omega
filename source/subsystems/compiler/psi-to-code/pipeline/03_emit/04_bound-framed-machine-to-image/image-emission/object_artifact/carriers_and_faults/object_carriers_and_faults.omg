@@ -449,29 +449,29 @@ public machine select_hosted_cohort_entry(
     function_exists_in_object: bool8,
     is_free_unit_entry: bool8
 ) -> CohortSelectionResult {
-    let outcome: CohortSelectionResult = match state.has_physical_entry || state.has_hosted_entry {
-        true -> CohortSelectionResult { status: COHORT_ERR_NOT_PRE_HOSTED, updated_state: state },
-        false ->
-            match !function_exists_in_object {
-                true -> CohortSelectionResult { status: COHORT_ERR_MISSING_FUNCTION, updated_state: state },
-                false ->
-                    match !is_free_unit_entry {
-                        true -> CohortSelectionResult { status: COHORT_ERR_NOT_FREE_UNIT_ENTRY, updated_state: state },
-                        false -> {
-                            CohortSelectionResult {
-                                status: COHORT_OK,
-                                updated_state: CohortSelectionState {
-                                    has_physical_entry: state.has_physical_entry,
-                                    has_hosted_entry: state.has_hosted_entry,
-                                    has_cohort_primary_entry: true,
-                                    cohort_primary_entry: compiled_root_entry(state),
-                                    current_entry: requested_entry
-                                }
+    let outcome: CohortSelectionResult = match
+    state.has_physical_entry || state.has_hosted_entry {
+        true -> CohortSelectionResult { status: COHORT_ERR_NOT_PRE_HOSTED, updated_state: state }, false -> match !function_exists_in_object {
+            true -> CohortSelectionResult { status: COHORT_ERR_MISSING_FUNCTION, updated_state: state },
+            false ->
+                match !is_free_unit_entry {
+                    true -> CohortSelectionResult { status: COHORT_ERR_NOT_FREE_UNIT_ENTRY, updated_state: state },
+                    false -> {
+                        CohortSelectionResult {
+                            status: COHORT_OK,
+                            updated_state: CohortSelectionState {
+                                has_physical_entry: state.has_physical_entry,
+                                has_hosted_entry: state.has_hosted_entry,
+                                has_cohort_primary_entry: true,
+                                cohort_primary_entry: compiled_root_entry(state),
+                                current_entry: requested_entry
                             }
                         }
                     }
-            }
-    };
+                }
+        }
+    }
+    ;
     outcome
 }
 
@@ -532,7 +532,7 @@ machine collect_text_relocations_loop(
     offsets: @[u64],
     widths: @[u64],
     record_index: u64,
-    spans_out: @mutable [IndexedTextRelocationSpan],
+    spans_output: @mutable [IndexedTextRelocationSpan],
     span_count: @mutable u64
 )
     requires record_index <= sections.length
@@ -543,11 +543,11 @@ machine collect_text_relocations_loop(
             match sections[record_index] == SECTION_TEXT {
                 true -> {
                     let write_index: u64 = $span_count;
-                    match write_index < spans_out.length {
+                    match write_index < spans_output.length {
                         true -> {
-                            let start_val: u64 = offsets[record_index];
-                            let end_val: u64 = saturating_add_u64(start_val, widths[record_index]);
-                            spans_out[write_index] = IndexedTextRelocationSpan { span_start: start_val, prefix_max_end: end_val };
+                            let start_value: u64 = offsets[record_index];
+                            let end_value: u64 = saturating_add_u64(start_value, widths[record_index]);
+                            spans_output[write_index] = IndexedTextRelocationSpan { span_start: start_value, prefix_max_end: end_value };
                             $span_count = write_index + 1u64;
                         },
                         false -> {}
@@ -555,7 +555,7 @@ machine collect_text_relocations_loop(
                 },
                 false -> {}
             };
-            collect_text_relocations_loop(sections, offsets, widths, record_index + 1u64, spans_out, span_count)
+            collect_text_relocations_loop(sections, offsets, widths, record_index + 1u64, spans_output, span_count)
         },
         false -> {}
     };
@@ -593,23 +593,23 @@ machine relocation_spans_is_sorted_loop(
 machine relocation_spans_sift_down(
     spans: @mutable [IndexedTextRelocationSpan],
     root: u64,
-    heap_len: u64
+    heap_length: u64
 )
-    requires heap_len <= spans.length && root < heap_len
-    terminates by heap_len - root
+    requires heap_length <= spans.length && root < heap_length
+    terminates by heap_length - root
 {
-    let remaining_after_root: u64 = (heap_len - root) - 1u64;
+    let remaining_after_root: u64 = (heap_length - root) - 1u64;
     match root < remaining_after_root {
         true -> {
             let tail_count: u64 = remaining_after_root - root;
-            let left: u64 = heap_len - tail_count;
+            let left: u64 = heap_length - tail_count;
             let best_left: u64 = match relocation_span_less(spans[root], spans[left]) {
                 true -> left,
                 false -> root
             };
             let best: u64 = match tail_count > 1u64 {
                 true -> {
-                    let right: u64 = heap_len - (tail_count - 1u64);
+                    let right: u64 = heap_length - (tail_count - 1u64);
                     match relocation_span_less(spans[best_left], spans[right]) {
                         true -> right,
                         false -> best_left
@@ -617,12 +617,12 @@ machine relocation_spans_sift_down(
                 },
                 false -> best_left
             };
-            match best != root && best < heap_len && heap_len - best < heap_len - root {
+            match best != root && best < heap_length && heap_length - best < heap_length - root {
                 true -> {
                     let temporary: IndexedTextRelocationSpan = spans[root];
                     spans[root] = spans[best];
                     spans[best] = temporary;
-                    relocation_spans_sift_down(spans, best, heap_len)
+                    relocation_spans_sift_down(spans, best, heap_length)
                 },
                 false -> {}
             }
@@ -772,9 +772,9 @@ public machine try_build_text_relocation_spans(
                 match sec != SECTION_TEXT && sec != SECTION_DATA {
                     true -> RelocationSpanBuildResult { ok: false, span_count: 0u64 },
                     false -> {
-                        let start_val: u64 = offsets[index];
-                        let width_val: u64 = widths[index];
-                        match width_val <= 18446744073709551615u64 - start_val {
+                        let start_value: u64 = offsets[index];
+                        let width_value: u64 = widths[index];
+                        match width_value <= 18446744073709551615u64 - start_value {
                             false -> RelocationSpanBuildResult { ok: false, span_count: 0u64 },
                             true ->
                                 match sec == SECTION_TEXT {
@@ -820,8 +820,8 @@ machine relocation_spans_are_canonical(
                         match index == 0u64 {
                             true -> scan(xs, count, index + 1u64),
                             false -> {
-                                let prev: IndexedTextRelocationSpan = xs[index - 1u64];
-                                match prev.span_start <= current.span_start && prev.prefix_max_end <= current.prefix_max_end {
+                                let previous: IndexedTextRelocationSpan = xs[index - 1u64];
+                                match previous.span_start <= current.span_start && previous.prefix_max_end <= current.prefix_max_end {
                                     true -> scan(xs, count, index + 1u64),
                                     false -> false
                                 }
@@ -851,10 +851,10 @@ machine partition_relocation_start_lt_loop(
                 false -> spans.length
             },
         true -> {
-            let mid: u64 = lo + (hi - lo) / 2u64;
-            match spans[mid].span_start < end_limit {
-                true -> partition_relocation_start_lt_loop(spans, end_limit, mid + 1u64, hi, steps_left - 1u64),
-                false -> partition_relocation_start_lt_loop(spans, end_limit, lo, mid, steps_left - 1u64)
+            let midpoint: u64 = lo + (hi - lo) / 2u64;
+            match spans[midpoint].span_start < end_limit {
+                true -> partition_relocation_start_lt_loop(spans, end_limit, midpoint + 1u64, hi, steps_left - 1u64),
+                false -> partition_relocation_start_lt_loop(spans, end_limit, lo, midpoint, steps_left - 1u64)
             }
         }
     };
@@ -930,24 +930,24 @@ public machine function_index_on_machine(
 machine ordinal_lower_bound_loop(
     ordinals: @[u64],
     target_ordinal: u64,
-    lo: u64,
-    hi: u64,
+    lower_bound: u64,
+    upper_bound: u64,
     steps_left: u64
 ) -> u64
     ensures result <= ordinals.length
     terminates by steps_left
 {
-    let outcome: u64 = match steps_left > 0u64 && lo < hi && hi <= ordinals.length {
+    let outcome: u64 = match steps_left > 0u64 && lower_bound < upper_bound && upper_bound <= ordinals.length {
         false ->
-            match lo <= ordinals.length {
-                true -> lo,
+            match lower_bound <= ordinals.length {
+                true -> lower_bound,
                 false -> ordinals.length
             },
         true -> {
-            let mid: u64 = lo + (hi - lo) / 2u64;
-            match ordinals[mid] < target_ordinal {
-                true -> ordinal_lower_bound_loop(ordinals, target_ordinal, mid + 1u64, hi, steps_left - 1u64),
-                false -> ordinal_lower_bound_loop(ordinals, target_ordinal, lo, mid, steps_left - 1u64)
+            let midpoint: u64 = lower_bound + (upper_bound - lower_bound) / 2u64;
+            match ordinals[midpoint] < target_ordinal {
+                true -> ordinal_lower_bound_loop(ordinals, target_ordinal, midpoint + 1u64, upper_bound, steps_left - 1u64),
+                false -> ordinal_lower_bound_loop(ordinals, target_ordinal, lower_bound, midpoint, steps_left - 1u64)
             }
         }
     };
@@ -957,24 +957,24 @@ machine ordinal_lower_bound_loop(
 machine ordinal_upper_bound_loop(
     ordinals: @[u64],
     target_ordinal: u64,
-    lo: u64,
-    hi: u64,
+    lower_bound: u64,
+    upper_bound: u64,
     steps_left: u64
 ) -> u64
     ensures result <= ordinals.length
     terminates by steps_left
 {
-    let outcome: u64 = match steps_left > 0u64 && lo < hi && hi <= ordinals.length {
+    let outcome: u64 = match steps_left > 0u64 && lower_bound < upper_bound && upper_bound <= ordinals.length {
         false ->
-            match lo <= ordinals.length {
-                true -> lo,
+            match lower_bound <= ordinals.length {
+                true -> lower_bound,
                 false -> ordinals.length
             },
         true -> {
-            let mid: u64 = lo + (hi - lo) / 2u64;
-            match ordinals[mid] <= target_ordinal {
-                true -> ordinal_upper_bound_loop(ordinals, target_ordinal, mid + 1u64, hi, steps_left - 1u64),
-                false -> ordinal_upper_bound_loop(ordinals, target_ordinal, lo, mid, steps_left - 1u64)
+            let midpoint: u64 = lower_bound + (upper_bound - lower_bound) / 2u64;
+            match ordinals[midpoint] <= target_ordinal {
+                true -> ordinal_upper_bound_loop(ordinals, target_ordinal, midpoint + 1u64, upper_bound, steps_left - 1u64),
+                false -> ordinal_upper_bound_loop(ordinals, target_ordinal, lower_bound, midpoint, steps_left - 1u64)
             }
         }
     };
@@ -1003,22 +1003,22 @@ public machine semantic_attribution_range_for_ordinal(
                             match is_non_decreasing_u64(attribution_ordinals, range.start_index, range.end_index) {
                                 false -> MachineAttributionSpan { start_index: 0u64, end_index: 0u64 },
                                 true -> {
-                                    let span_len: u64 = range.end_index - range.start_index;
-                                    let start_pos: u64 = ordinal_lower_bound_loop(
+                                    let span_length: u64 = range.end_index - range.start_index;
+                                    let start_position: u64 = ordinal_lower_bound_loop(
                                         attribution_ordinals,
                                         operation_ordinal,
                                         range.start_index,
                                         range.end_index,
-                                        span_len
+                                        span_length
                                     );
-                                    let end_pos: u64 = ordinal_upper_bound_loop(
+                                    let end_position: u64 = ordinal_upper_bound_loop(
                                         attribution_ordinals,
                                         operation_ordinal,
                                         range.start_index,
                                         range.end_index,
-                                        span_len
+                                        span_length
                                     );
-                                    MachineAttributionSpan { start_index: start_pos, end_index: end_pos }
+                                    MachineAttributionSpan { start_index: start_position, end_index: end_position }
                                 }
                             }
                     }

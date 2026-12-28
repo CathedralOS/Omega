@@ -2,7 +2,7 @@
 // device ordering event coverage.
 // Mirrors `source-rust/subsystems/interpreter/memory/extents/loans_and_claims.rs`.
 
-use extent.omg as ext;
+use extent.omg;
 
 public const LC_OK: u8 = 0u8;
 public const LC_ERR_INVALID_ALIGN: u8 = 1u8;
@@ -49,7 +49,7 @@ public data ActivationClaim [copy] {
     alignment: u64;
     committed: u64;
     lineage_root: u64;
-    lineage_path: |ext|::SplitPath;
+    lineage_path: |extent|::SplitPath;
 }
 
 public data ClaimLookupResult [copy] {
@@ -138,31 +138,31 @@ public machine is_power_of_two_u64(
 machine claim_bsearch_loop(
     live: @[ActivationClaim],
     count: u64,
-    lo: u64,
+    lower_bound: u64,
     span: u64,
     target: u64
 ) -> ClaimLookupResult
     requires count <= live.length
-    requires lo <= count
-    requires span <= count - lo
+    requires lower_bound <= count
+    requires span <= count - lower_bound
     terminates by span
 {
     let outcome: ClaimLookupResult = match span == 0u64 {
-        true -> ClaimLookupResult { found: false, index: lo },
+        true -> ClaimLookupResult { found: false, index: lower_bound },
         false -> {
             let span_minus_one: u64 = span - 1u64;
             let half: u64 = span / 2u64;
-            match half <= span_minus_one && half < count - lo {
-                false -> ClaimLookupResult { found: false, index: lo },
+            match half <= span_minus_one && half < count - lower_bound {
+                false -> ClaimLookupResult { found: false, index: lower_bound },
                 true -> {
-                    let mid: u64 = lo + half;
-                    let mid_id: u64 = live[mid].id;
+                    let midpoint: u64 = lower_bound + half;
+                    let mid_id: u64 = live[midpoint].id;
                     match mid_id == target {
-                        true -> ClaimLookupResult { found: true, index: mid },
+                        true -> ClaimLookupResult { found: true, index: midpoint },
                         false ->
                             match mid_id < target {
-                                true -> claim_bsearch_loop(live, count, mid + 1u64, span_minus_one - half, target),
-                                false -> claim_bsearch_loop(live, count, lo, half, target)
+                                true -> claim_bsearch_loop(live, count, midpoint + 1u64, span_minus_one - half, target),
+                                false -> claim_bsearch_loop(live, count, lower_bound, half, target)
                             }
                     }
                 }
@@ -174,17 +174,17 @@ machine claim_bsearch_loop(
 
 machine probe_claim_at(
     live: @[ActivationClaim],
-    last_idx: u64,
+    last_index: u64,
     probe_index: u64,
     id: u64
 ) -> ClaimLookupResult
-    requires last_idx < live.length
-    requires 1u64 <= last_idx
-    requires probe_index < last_idx
+    requires last_index < live.length
+    requires 1u64 <= last_index
+    requires probe_index < last_index
 {
     transition live[probe_index].id == id {
         true -> ClaimLookupResult { found: true, index: probe_index },
-        false -> claim_bsearch_loop(live, last_idx, 1u64, last_idx - 1u64, id)
+        false -> claim_bsearch_loop(live, last_index, 1u64, last_index - 1u64, id)
     }
 }
 
@@ -198,13 +198,13 @@ public machine ledger_find_claim(
     let outcome: ClaimLookupResult = match live_len == 0u64 {
         true -> ClaimLookupResult { found: false, index: 0u64 },
         false -> {
-            let last_idx: u64 = live_len - 1u64;
-            let last_id: u64 = live[last_idx].id;
+            let last_index: u64 = live_len - 1u64;
+            let last_id: u64 = live[last_index].id;
             match id > last_id {
                 true -> ClaimLookupResult { found: false, index: live_len },
                 false ->
                     match id == last_id {
-                        true -> ClaimLookupResult { found: true, index: last_idx },
+                        true -> ClaimLookupResult { found: true, index: last_index },
                         false -> {
                             let first_id: u64 = live[0u64].id;
                             match id < first_id {
@@ -213,13 +213,13 @@ public machine ledger_find_claim(
                                     match id == first_id {
                                         true -> ClaimLookupResult { found: true, index: 0u64 },
                                         false ->
-                                            match last_idx <= 1u64 {
+                                            match last_index <= 1u64 {
                                                 true -> ClaimLookupResult { found: false, index: 1u64 },
                                                 false -> {
                                                     let offset: u64 = id - first_id;
-                                                    match offset < last_idx {
-                                                        true -> probe_claim_at(live, last_idx, offset, id),
-                                                        false -> claim_bsearch_loop(live, last_idx, 1u64, last_idx - 1u64, id)
+                                                    match offset < last_index {
+                                                        true -> probe_claim_at(live, last_index, offset, id),
+                                                        false -> claim_bsearch_loop(live, last_index, 1u64, last_index - 1u64, id)
                                                     }
                                                 }
                                             }
@@ -265,7 +265,7 @@ public machine ledger_establish(
                         id_b: 0u64
                     },
                 false -> {
-                    match (live_len >= live.length || next_id >= |ext|::U64_MAX_VALUE) {
+                    match (live_len >= live.length || next_id >= |extent|::U64_MAX_VALUE) {
                         true -> ClaimLedgerOpResult {
                                 status: LC_ERR_CAPACITY,
                                 new_len: live_len,
@@ -296,7 +296,7 @@ public machine ledger_establish(
                                         alignment: alignment,
                                         committed: committed,
                                         lineage_root: assigned,
-                                        lineage_path: |ext|::empty_split_path()
+                                        lineage_path: |extent|::empty_split_path()
                                     };
                                     ClaimLedgerOpResult {
                                         status: LC_OK,
@@ -335,8 +335,8 @@ public machine ledger_release(
                 id_b: 0u64
             },
         false -> {
-            let last_idx: u64 = live_len - 1u64;
-            match (live[last_idx].id != id) {
+            let last_index: u64 = live_len - 1u64;
+            match (live[last_index].id != id) {
                 true -> ClaimLedgerOpResult {
                         status: LC_ERR_NOT_NEWEST,
                         new_len: live_len,
@@ -346,7 +346,7 @@ public machine ledger_release(
                     },
                 false -> ClaimLedgerOpResult {
                         status: LC_OK,
-                        new_len: last_idx,
+                        new_len: last_index,
                         next_id: next_id,
                         id_a: id,
                         id_b: 0u64
@@ -400,9 +400,9 @@ public machine ledger_split_claim(
                                 id_b: 0u64
                             },
                         false -> {
-                            let rem_comm: u64 = c_comm - committed_at;
-                            let rem_bound: u64 = c_bound - bound_at;
-                            match (committed_at > bound_at || rem_comm > rem_bound) {
+                            let remaining_comm: u64 = c_comm - committed_at;
+                            let remaining_bound: u64 = c_bound - bound_at;
+                            match (committed_at > bound_at || remaining_comm > remaining_bound) {
                                 true ->
                                     ClaimLedgerOpResult {
                                         status: LC_ERR_COMMITTED_EXCEEDS_BOUND,
@@ -412,7 +412,7 @@ public machine ledger_split_claim(
                                         id_b: 0u64
                                     },
                                 false -> {
-                                    match (live_len >= live.length || next_id > |ext|::U64_MAX_VALUE - 2u64 || claim.lineage_path.depth >= 64u64) {
+                                    match (live_len >= live.length || next_id > |extent|::U64_MAX_VALUE - 2u64 || claim.lineage_path.depth >= 64u64) {
                                         true -> ClaimLedgerOpResult {
                                                 status: LC_ERR_CAPACITY,
                                                 new_len: live_len,
@@ -433,8 +433,8 @@ public machine ledger_split_claim(
                                                 false -> {
                                                     let lower_id: u64 = next_id + 1u64;
                                                     let upper_id: u64 = next_id + 2u64;
-                                                    let lower_idx: u64 = live_len - 1u64;
-                                                    live[lower_idx] = ActivationClaim {
+                                                    let lower_index: u64 = live_len - 1u64;
+                                                    live[lower_index] = ActivationClaim {
                                                         id: lower_id,
                                                         site_id: claim.site_id,
                                                         branch_id: claim.branch_id,
@@ -442,17 +442,17 @@ public machine ledger_split_claim(
                                                         alignment: claim.alignment,
                                                         committed: committed_at,
                                                         lineage_root: claim.lineage_root,
-                                                        lineage_path: |ext|::split_path_push(claim.lineage_path, |ext|::BRANCH_LOWER)
+                                                        lineage_path: |extent|::split_path_push(claim.lineage_path, |extent|::BRANCH_LOWER)
                                                     };
                                                     live[live_len] = ActivationClaim {
                                                         id: upper_id,
                                                         site_id: claim.site_id,
                                                         branch_id: claim.branch_id,
-                                                        bound: rem_bound,
+                                                        bound: remaining_bound,
                                                         alignment: claim.alignment,
-                                                        committed: rem_comm,
+                                                        committed: remaining_comm,
                                                         lineage_root: claim.lineage_root,
-                                                        lineage_path: |ext|::split_path_push(claim.lineage_path, |ext|::BRANCH_UPPER)
+                                                        lineage_path: |extent|::split_path_push(claim.lineage_path, |extent|::BRANCH_UPPER)
                                                     };
                                                     ClaimLedgerOpResult {
                                                         status: LC_OK,
@@ -496,9 +496,9 @@ public machine ledger_merge_claims(
                 id_b: 0u64
             },
         false -> {
-            let l_idx: u64 = live_len - 2u64;
-            let u_idx: u64 = live_len - 1u64;
-            let fast_match: bool8 = live[l_idx].id == lower_id && live[u_idx].id == upper_id;
+            let l_index: u64 = live_len - 2u64;
+            let u_index: u64 = live_len - 1u64;
+            let fast_match: bool8 = live[l_index].id == lower_id && live[u_index].id == upper_id;
             match (!fast_match) {
                 true -> {
                     let fl: ClaimLookupResult = ledger_find_claim(live, live_len, lower_id);
@@ -521,9 +521,9 @@ public machine ledger_merge_claims(
                     }
                 },
                 false -> {
-                    let lower: ActivationClaim = live[l_idx];
-                    let upper: ActivationClaim = live[u_idx];
-                    match (lower.lineage_root != upper.lineage_root || !|ext|::split_path_are_ordered_siblings(lower.lineage_path, upper.lineage_path)) {
+                    let lower: ActivationClaim = live[l_index];
+                    let upper: ActivationClaim = live[u_index];
+                    match (lower.lineage_root != upper.lineage_root || !|extent|::split_path_are_ordered_siblings(lower.lineage_path, upper.lineage_path)) {
                         true -> ClaimLedgerOpResult {
                                 status: LC_ERR_NOT_SIBLINGS,
                                 new_len: live_len,
@@ -565,7 +565,7 @@ public machine ledger_merge_claims(
                                                         id_b: 0u64
                                                     },
                                                 false -> {
-                                                    match (next_id >= |ext|::U64_MAX_VALUE || lb > |ext|::U64_MAX_VALUE - ub || lc > |ext|::U64_MAX_VALUE - uc) {
+                                                    match (next_id >= |extent|::U64_MAX_VALUE || lb > |extent|::U64_MAX_VALUE - ub || lc > |extent|::U64_MAX_VALUE - uc) {
                                                         true ->
                                                             ClaimLedgerOpResult {
                                                                 status: LC_ERR_CAPACITY,
@@ -586,7 +586,7 @@ public machine ledger_merge_claims(
                                                                     },
                                                                 false -> {
                                                                     let merged_id: u64 = next_id + 1u64;
-                                                                    live[l_idx] = ActivationClaim {
+                                                                    live[l_index] = ActivationClaim {
                                                                         id: merged_id,
                                                                         site_id: lower.site_id,
                                                                         branch_id: lower.branch_id,
@@ -594,11 +594,11 @@ public machine ledger_merge_claims(
                                                                         alignment: lower.alignment,
                                                                         committed: lc + uc,
                                                                         lineage_root: lower.lineage_root,
-                                                                        lineage_path: |ext|::split_path_pop(lower.lineage_path)
+                                                                        lineage_path: |extent|::split_path_pop(lower.lineage_path)
                                                                     };
                                                                     ClaimLedgerOpResult {
                                                                         status: LC_OK,
-                                                                        new_len: l_idx + 1u64,
+                                                                        new_len: l_index + 1u64,
                                                                         next_id: merged_id,
                                                                         id_a: merged_id,
                                                                         id_b: 0u64
@@ -624,20 +624,20 @@ public machine ledger_merge_claims(
 
 // Mirrors `external_loans::begin_external_loan` validation.
 public machine validate_begin_external_loan(
-    loan: |ext|::ExtentLoan,
+    loan: |extent|::ExtentLoan,
     loan_id: u64,
     grant: ExternalLoanGrant,
     has_reach: bool8,
     reach: ExternalReachReceipt
 ) -> u8 {
-    let outcome: u8 = match (loan.address_space != grant.address_space || loan.provenance != grant.provenance || !|ext|::rights_contains(
+    let outcome: u8 = match (loan.address_space != grant.address_space || loan.provenance != grant.provenance || !|extent|::rights_contains(
             loan.rights_mask,
             grant.required_rights
-        ) || !|ext|::validate_range(loan.base, loan.length)) {
+        ) || !|extent|::validate_range(loan.base, loan.length)) {
         true -> LC_ERR_MISMATCH,
         false -> {
-            let pol_ok: bool8 = (grant.direction == DIR_DEVICE_READS && loan.polarity == |ext|::POLARITY_SHARED) || (grant.direction == DIR_DEVICE_WRITES
-                && loan.polarity == |ext|::POLARITY_EXCLUSIVE);
+            let pol_ok: bool8 = (grant.direction == DIR_DEVICE_READS && loan.polarity == |extent|::POLARITY_SHARED) || (grant.direction == DIR_DEVICE_WRITES
+                && loan.polarity == |extent|::POLARITY_EXCLUSIVE);
             match (!pol_ok) {
                 true -> LC_ERR_POLARITY,
                 false -> {
@@ -667,28 +667,28 @@ public machine validate_begin_external_loan(
 
 // Mirrors `ExternalLoan::complete` validation.
 public machine validate_complete_external_loan(
-    loan: |ext|::ExtentLoan,
+    loan: |extent|::ExtentLoan,
     loan_id: u64,
     grant: ExternalLoanGrant,
     reach_receipt_id: u64,
     receipt: ExternalCompletionReceipt
 ) -> u8 {
-    let pol_ok: bool8 = (grant.direction == DIR_DEVICE_READS && loan.polarity == |ext|::POLARITY_SHARED) || (grant.direction == DIR_DEVICE_WRITES
-        && loan.polarity == |ext|::POLARITY_EXCLUSIVE);
+    let pol_ok: bool8 = (grant.direction == DIR_DEVICE_READS && loan.polarity == |extent|::POLARITY_SHARED) || (grant.direction == DIR_DEVICE_WRITES
+        && loan.polarity == |extent|::POLARITY_EXCLUSIVE);
     let outcome: u8 = match (!pol_ok) {
         true -> LC_ERR_POLARITY,
         false -> {
-            let snap_ok: bool8 = loan.address_space == grant.address_space && loan.provenance == grant.provenance && |ext|::rights_contains(
+            let snap_ok: bool8 = loan.address_space == grant.address_space && loan.provenance == grant.provenance && |extent|::rights_contains(
                 loan.rights_mask,
                 grant.required_rights
-            ) && |ext|::validate_range(loan.base, loan.length) && receipt.loan_id == loan_id && receipt.borrower == grant.borrower && receipt.direction == grant.direction
+            ) && |extent|::validate_range(loan.base, loan.length) && receipt.loan_id == loan_id && receipt.borrower == grant.borrower && receipt.direction == grant.direction
                 && receipt.reach_receipt == reach_receipt_id && receipt.address_space == loan.address_space && receipt.provenance == loan.provenance
                 && receipt.era == loan.era && receipt.lineage_root == loan.lineage_root && receipt.rights_mask == loan.rights_mask && receipt.base == loan.base
                 && receipt.length == loan.length;
             match (!snap_ok) {
                 true -> LC_ERR_MISMATCH,
                 false -> {
-                    match (!receipt.borrow_released || !|ext|::rights_contains(receipt.established_mask, grant.completion_mask)) {
+                    match (!receipt.borrow_released || !|extent|::rights_contains(receipt.established_mask, grant.completion_mask)) {
                         true -> LC_ERR_OBLIGATIONS_MISSING,
                         false -> LC_OK
                     }
@@ -707,7 +707,7 @@ public machine bind_ordering_coordinate(
     base: u64,
     length: u64
 ) -> u8 {
-    let outcome: u8 = match (kind > COORD_COMPLETION || kind >= slots.length || !|ext|::validate_range(base, length)) {
+    let outcome: u8 = match (kind > COORD_COMPLETION || kind >= slots.length || !|extent|::validate_range(base, length)) {
         true -> LC_ERR_MISMATCH,
         false -> {
             match (slots[kind].present) {

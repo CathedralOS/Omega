@@ -66,9 +66,9 @@ pub(crate) fn fuse_shifted_alu_and_adds(
     keys: &SelectedConstraintKeys,
     gpr64_class: RegisterClassId,
 ) -> bool {
-    let arch = environment.physical().model().architecture;
-    let is_aarch64 = arch == target::Architecture::Aarch64;
-    let max_add_shift: u8 = match arch {
+    let architecture = environment.physical().model().architecture;
+    let is_aarch64 = architecture == target::Architecture::Aarch64;
+    let max_add_shift: u8 = match architecture {
         target::Architecture::Aarch64 => 63,
         target::Architecture::X86_64 => 3,
         target::Architecture::Alpha
@@ -209,15 +209,17 @@ pub(crate) fn fuse_shifted_alu_and_adds(
                 if let Some(fold) = fold
                     && folder.can_move(&fold, instruction_index)
                     && fold.removed.iter().flatten().all(|&removed_index| {
-                        let removed_inst = &block.instructions[removed_index];
-                        let defined_vreg = removed_inst
+                        let removed_instruction = &block.instructions[removed_index];
+                        let defined_vreg = removed_instruction
                             .operands
                             .iter()
                             .find(|operand| operand.access == RegisterOperandAccess::Def)
                             .map(|operand| operand.virtual_register);
                         match defined_vreg {
-                            Some(def_reg) => !origin_index.has_other(removed_inst.id, def_reg),
-                            None => !origin_index.has_any(removed_inst.id),
+                            Some(def_reg) => {
+                                !origin_index.has_other(removed_instruction.id, def_reg)
+                            }
+                            None => !origin_index.has_any(removed_instruction.id),
                         }
                     })
                     && (!has_settlements
@@ -409,7 +411,7 @@ pub(crate) fn fuse_shifted_alu_and_adds(
                                                 && settlement_index <= instruction_index))
                                 });
                             if !settlement_blocked {
-                                let src_reg = src_op.virtual_register;
+                                let source_register = src_op.virtual_register;
                                 let mut blocked = false;
                                 for between_index in (sh_pos + 1)..instruction_index {
                                     if deleted[between_index] {
@@ -421,7 +423,7 @@ pub(crate) fn fuse_shifted_alu_and_adds(
                                             operand.access,
                                             RegisterOperandAccess::Def
                                                 | RegisterOperandAccess::UseDef
-                                        ) && operand.virtual_register == src_reg
+                                        ) && operand.virtual_register == source_register
                                     }) {
                                         blocked = true;
                                         break;
@@ -447,23 +449,27 @@ pub(crate) fn fuse_shifted_alu_and_adds(
                                         let _ = std::mem::take(
                                             &mut block.instructions[sh_pos].provenance,
                                         );
-                                        let dst_inst = &mut block.instructions[instruction_index];
-                                        dst_inst.kind = SelectedInstructionKind::ExtractBitsU64 {
-                                            shift,
-                                            width,
-                                        };
-                                        dst_inst.constraint = keys.extend_integer_word;
-                                        dst_inst.operands = make_operands(
+                                        let destination_instruction =
+                                            &mut block.instructions[instruction_index];
+                                        destination_instruction.kind =
+                                            SelectedInstructionKind::ExtractBitsU64 {
+                                                shift,
+                                                width,
+                                            };
+                                        destination_instruction.constraint =
+                                            keys.extend_integer_word;
+                                        destination_instruction.operands = make_operands(
                                             erow,
                                             &[src_op.virtual_register, dst_op.virtual_register],
                                         )
                                         .into();
-                                        dst_inst.implicit_uses =
+                                        destination_instruction.implicit_uses =
                                             (erow.implicit_uses).as_slice().into();
-                                        dst_inst.implicit_defs =
+                                        destination_instruction.implicit_defs =
                                             (erow.implicit_defs).as_slice().into();
-                                        dst_inst.clobbers = (erow.clobbers).as_slice().into();
-                                        dst_inst.provenance = merged_prov;
+                                        destination_instruction.clobbers =
+                                            (erow.clobbers).as_slice().into();
+                                        destination_instruction.provenance = merged_prov;
                                         deleted[sh_pos] = true;
                                         uses[sh_idx] = 0;
                                         block_changed = true;
@@ -617,7 +623,7 @@ pub(crate) fn fuse_shifted_alu_and_adds(
                     continue;
                 }
 
-                let src_reg = src_op.virtual_register;
+                let source_register = src_op.virtual_register;
                 let mut blocked = false;
                 for between_index in (sh_pos + 1)..instruction_index {
                     if deleted[between_index] {
@@ -628,7 +634,7 @@ pub(crate) fn fuse_shifted_alu_and_adds(
                         matches!(
                             operand.access,
                             RegisterOperandAccess::Def | RegisterOperandAccess::UseDef
-                        ) && operand.virtual_register == src_reg
+                        ) && operand.virtual_register == source_register
                     }) {
                         blocked = true;
                         break;
@@ -657,15 +663,15 @@ pub(crate) fn fuse_shifted_alu_and_adds(
                 }
 
                 let _ = std::mem::take(&mut block.instructions[sh_pos].provenance);
-                let dst_inst = &mut block.instructions[instruction_index];
-                if dst_inst.kind == SelectedInstructionKind::CompareI64 {
-                    dst_inst.kind = SelectedInstructionKind::CompareShiftedI64 {
+                let destination_instruction = &mut block.instructions[instruction_index];
+                if destination_instruction.kind == SelectedInstructionKind::CompareI64 {
+                    destination_instruction.kind = SelectedInstructionKind::CompareShiftedI64 {
                         shift_kind: dir,
                         shift,
                     };
-                    dst_inst.operands[1].virtual_register = src_op.virtual_register;
+                    destination_instruction.operands[1].virtual_register = src_op.virtual_register;
                 } else {
-                    dst_inst.kind = match alu_op {
+                    destination_instruction.kind = match alu_op {
                         None if dir == ShiftDirection::Left && shift != 0 => {
                             SelectedInstructionKind::AddShiftedLeftI64 { shift }
                         }
@@ -675,21 +681,23 @@ pub(crate) fn fuse_shifted_alu_and_adds(
                             shift,
                         },
                     };
-                    dst_inst.constraint = keys.add_i64;
-                    dst_inst.operands = make_operands(
+                    destination_instruction.constraint = keys.add_i64;
+                    destination_instruction.operands = make_operands(
                         add_row,
                         &[
                             other_op.virtual_register,
                             src_op.virtual_register,
-                            dst_inst.operands[2].virtual_register,
+                            destination_instruction.operands[2].virtual_register,
                         ],
                     )
                     .into();
-                    dst_inst.implicit_uses = (add_row.implicit_uses.as_slice()).into();
-                    dst_inst.implicit_defs = (add_row.implicit_defs.as_slice()).into();
-                    dst_inst.clobbers = (add_row.clobbers.as_slice()).into();
+                    destination_instruction.implicit_uses =
+                        (add_row.implicit_uses.as_slice()).into();
+                    destination_instruction.implicit_defs =
+                        (add_row.implicit_defs.as_slice()).into();
+                    destination_instruction.clobbers = (add_row.clobbers.as_slice()).into();
                 }
-                dst_inst.provenance = merged_prov;
+                destination_instruction.provenance = merged_prov;
                 deleted[sh_pos] = true;
                 uses[sh_idx] = 0;
                 block_changed = true;

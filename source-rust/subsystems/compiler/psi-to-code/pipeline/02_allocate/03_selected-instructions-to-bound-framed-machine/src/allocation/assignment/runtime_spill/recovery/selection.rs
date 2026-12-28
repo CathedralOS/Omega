@@ -734,12 +734,12 @@ pub(super) struct FunctionRoster {
 
 impl FunctionRoster {
     pub(super) fn new(function: usize, entries: Vec<(usize, VirtualRegisterId)>) -> Self {
-        let max_reg = entries
+        let max_register = entries
             .iter()
             .map(|&(_, reg)| reg.0 as usize)
             .max()
             .unwrap_or(0);
-        let mut pos_by_reg = vec![u32::MAX; max_reg + 1];
+        let mut pos_by_reg = vec![u32::MAX; max_register + 1];
         for (entry_index, &(_, reg)) in entries.iter().enumerate() {
             pos_by_reg[reg.0 as usize] = entry_index as u32;
         }
@@ -768,19 +768,19 @@ impl FunctionRoster {
         let Some(body) = body else {
             return roster;
         };
-        let len = roster.pos_by_reg.len();
-        roster.remat_kind_by_reg = vec![REMAT_NONE; len];
+        let register_position_count = roster.pos_by_reg.len();
+        roster.remat_kind_by_reg = vec![REMAT_NONE; register_position_count];
         // Precompute fixed-definition flags and dense instruction locations in a
         // single O(I) pass over `body.blocks` instead of calling `has_fixed_definition`
         // and `instruction_block` (each an O(B) scan over `OnceLock` entries) per register.
-        let mut has_fixed_def = vec![false; len];
-        let mut total_insts = 0usize;
-        let mut max_inst_id = 0usize;
+        let mut has_fixed_def = vec![false; register_position_count];
+        let mut instruction_count = 0usize;
+        let mut maximum_instruction_id = 0usize;
         for block in &body.blocks {
-            total_insts += block.instructions.len() + 1;
-            for inst in &block.instructions {
-                max_inst_id = max_inst_id.max(inst.id.0 as usize);
-                for operand in &inst.operands {
+            instruction_count += block.instructions.len() + 1;
+            for instruction in &block.instructions {
+                maximum_instruction_id = maximum_instruction_id.max(instruction.id.0 as usize);
+                for operand in &instruction.operands {
                     if operand.fixed_view.is_some()
                         && operand.access != register_model::RegisterOperandAccess::Use
                         && let Some(slot) =
@@ -791,7 +791,7 @@ impl FunctionRoster {
                 }
             }
             let term = selected_instructions::terminator_instruction(&block.terminator);
-            max_inst_id = max_inst_id.max(term.id.0 as usize);
+            maximum_instruction_id = maximum_instruction_id.max(term.id.0 as usize);
             for operand in &term.operands {
                 if operand.fixed_view.is_some()
                     && operand.access != register_model::RegisterOperandAccess::Use
@@ -801,15 +801,17 @@ impl FunctionRoster {
                 }
             }
         }
-        let dense_inst_limit = total_insts.saturating_mul(4).saturating_add(256);
-        let inst_locs = if max_inst_id <= dense_inst_limit {
-            let mut locs = vec![(u32::MAX, u32::MAX); max_inst_id + 1];
-            for (block_idx, block) in body.blocks.iter().enumerate() {
-                for (inst_idx, inst) in block.instructions.iter().enumerate() {
-                    locs[inst.id.0 as usize] = (block_idx as u32, inst_idx as u32);
+        let dense_instruction_limit = instruction_count.saturating_mul(4).saturating_add(256);
+        let instruction_locations = if maximum_instruction_id <= dense_instruction_limit {
+            let mut locations_by_instruction =
+                vec![(u32::MAX, u32::MAX); maximum_instruction_id + 1];
+            for (block_index, block) in body.blocks.iter().enumerate() {
+                for (instruction_index, instruction) in block.instructions.iter().enumerate() {
+                    locations_by_instruction[instruction.id.0 as usize] =
+                        (block_index as u32, instruction_index as u32);
                 }
             }
-            Some(locs)
+            Some(locations_by_instruction)
         } else {
             None
         };
@@ -822,7 +824,12 @@ impl FunctionRoster {
             } else {
                 roster.mark_split_inadmissible_raw(reg);
             }
-            match rematerializable_kind(body, roster.architecture, reg, inst_locs.as_deref()) {
+            match rematerializable_kind(
+                body,
+                roster.architecture,
+                reg,
+                instruction_locations.as_deref(),
+            ) {
                 Some(RematerializableKind::CheapImmediate) => {
                     roster.remat_kind_by_reg[reg.0 as usize] = REMAT_CHEAP_IMMEDIATE;
                     remat_count += 1;
@@ -991,58 +998,59 @@ impl FunctionRoster {
             self.remaining_split_candidates = None;
             self.remaining_remat_candidates = None;
         }
-        for (func, reg) in iter {
+        for (function, register) in iter {
             let position = self.entries.len() as u32;
-            self.entries.push((func, reg));
-            let reg_idx = reg.0 as usize;
-            if reg_idx >= self.pos_by_reg.len() {
-                self.pos_by_reg.resize(reg_idx + 1, u32::MAX);
+            self.entries.push((function, register));
+            let register_index = register.0 as usize;
+            if register_index >= self.pos_by_reg.len() {
+                self.pos_by_reg.resize(register_index + 1, u32::MAX);
             }
-            self.pos_by_reg[reg_idx] = position;
+            self.pos_by_reg[register_index] = position;
             let Some(body) = body else {
                 continue;
             };
             if self.remaining_split_candidates.is_some() {
-                if body.blocks.has_fixed_definition(reg) {
+                if body.blocks.has_fixed_definition(register) {
                     if let Some(count) = &mut self.remaining_split_candidates {
                         *count += 1;
                     }
                 } else {
-                    self.mark_split_inadmissible_raw(reg);
+                    self.mark_split_inadmissible_raw(register);
                 }
             }
             if self.remaining_remat_candidates.is_some() {
-                if reg_idx >= self.remat_kind_by_reg.len() {
-                    self.remat_kind_by_reg.resize(reg_idx + 1, REMAT_UNCACHED);
+                if register_index >= self.remat_kind_by_reg.len() {
+                    self.remat_kind_by_reg
+                        .resize(register_index + 1, REMAT_UNCACHED);
                 }
-                match rematerializable_kind(body, self.architecture, reg, None) {
+                match rematerializable_kind(body, self.architecture, register, None) {
                     Some(RematerializableKind::CheapImmediate) => {
-                        self.remat_kind_by_reg[reg_idx] = REMAT_CHEAP_IMMEDIATE;
+                        self.remat_kind_by_reg[register_index] = REMAT_CHEAP_IMMEDIATE;
                         if let Some(count) = &mut self.remaining_remat_candidates {
                             *count += 1;
                         }
                     }
                     Some(RematerializableKind::Immediate) => {
-                        self.remat_kind_by_reg[reg_idx] = REMAT_IMMEDIATE;
+                        self.remat_kind_by_reg[register_index] = REMAT_IMMEDIATE;
                         if let Some(count) = &mut self.remaining_remat_candidates {
                             *count += 1;
                         }
                     }
                     Some(RematerializableKind::CheapFrameAddress) => {
-                        self.remat_kind_by_reg[reg_idx] = REMAT_CHEAP_FRAME_ADDRESS;
+                        self.remat_kind_by_reg[register_index] = REMAT_CHEAP_FRAME_ADDRESS;
                         if let Some(count) = &mut self.remaining_remat_candidates {
                             *count += 1;
                         }
                     }
                     Some(RematerializableKind::FrameAddress) => {
-                        self.remat_kind_by_reg[reg_idx] = REMAT_FRAME_ADDRESS;
+                        self.remat_kind_by_reg[register_index] = REMAT_FRAME_ADDRESS;
                         if let Some(count) = &mut self.remaining_remat_candidates {
                             *count += 1;
                         }
                     }
                     None => {
-                        self.remat_kind_by_reg[reg_idx] = REMAT_NONE;
-                        self.mark_remat_inadmissible_raw(reg);
+                        self.remat_kind_by_reg[register_index] = REMAT_NONE;
+                        self.mark_remat_inadmissible_raw(register);
                     }
                 }
             }
@@ -1089,17 +1097,17 @@ impl Ord for SpillCandidateRank {
             .then_with(|| self.has_outside_views.cmp(&other.has_outside_views))
             .then_with(|| other.next_use.cmp(&self.next_use))
             .then_with(|| {
-                let lhs = u128::from(self.weighted_uses) * u128::from(other_span);
-                let rhs = u128::from(other.weighted_uses) * u128::from(self_span);
-                lhs.cmp(&rhs)
+                let left_operand = u128::from(self.weighted_uses) * u128::from(other_span);
+                let right_operand = u128::from(other.weighted_uses) * u128::from(self_span);
+                left_operand.cmp(&right_operand)
             })
             // A spill rewrites the whole range. For x86-64, use static
             // density only to break loop-density ties so post-loop uses
             // cannot outweigh a store and reload on every iteration.
             .then_with(|| {
-                let lhs = u64::from(self.static_accesses) * other_span;
-                let rhs = u64::from(other.static_accesses) * self_span;
-                lhs.cmp(&rhs)
+                let left_operand = u64::from(self.static_accesses) * other_span;
+                let right_operand = u64::from(other.static_accesses) * self_span;
+                left_operand.cmp(&right_operand)
             })
             .then_with(|| self.extra_occurrences.cmp(&other.extra_occurrences))
             .then_with(|| self.not_member.cmp(&other.not_member))
@@ -1721,13 +1729,13 @@ fn rematerializable_kind(
     body: &selected_instructions::SelectedFunction,
     architecture: target::Architecture,
     register: VirtualRegisterId,
-    inst_locs: Option<&[(u32, u32)]>,
+    instruction_locations: Option<&[(u32, u32)]>,
 ) -> Option<RematerializableKind> {
-    let vreg = body.virtual_register(register)?;
-    if vreg.entry_fixed_view.is_some() {
+    let virtual_register = body.virtual_register(register)?;
+    if virtual_register.entry_fixed_view.is_some() {
         return None;
     }
-    let definition = match vreg.origin {
+    let definition = match virtual_register.origin {
         selected_instructions::VirtualRegisterOrigin::InstructionResult { instruction, .. }
         | selected_instructions::VirtualRegisterOrigin::InstructionScratch {
             instruction, ..
@@ -1743,20 +1751,24 @@ fn rematerializable_kind(
         | selected_instructions::VirtualRegisterOrigin::EntryParameter { .. }
         | selected_instructions::VirtualRegisterOrigin::BlockParameter { .. } => return None,
     };
-    let (block_index, inst_index) = if let Some(locs) = inst_locs {
-        let &(block_position, instruction_position) = locs.get(definition.0 as usize)?;
-        if block_position == u32::MAX {
-            return None;
-        }
-        (block_position as usize, instruction_position as usize)
-    } else {
-        let block_position = body.blocks.instruction_block(definition)?;
-        let instruction_position = body
-            .blocks
-            .instruction_index_in_block(block_position, definition)?;
-        (block_position, instruction_position)
-    };
-    let defined = body.blocks[block_index].instructions.get(inst_index)?;
+    let (block_index, instruction_index) =
+        if let Some(locations_by_instruction) = instruction_locations {
+            let &(block_position, instruction_position) =
+                locations_by_instruction.get(definition.0 as usize)?;
+            if block_position == u32::MAX {
+                return None;
+            }
+            (block_position as usize, instruction_position as usize)
+        } else {
+            let block_position = body.blocks.instruction_block(definition)?;
+            let instruction_position = body
+                .blocks
+                .instruction_index_in_block(block_position, definition)?;
+            (block_position, instruction_position)
+        };
+    let defined = body.blocks[block_index]
+        .instructions
+        .get(instruction_index)?;
     use selected_instructions::{RematerializationClass as Class, SelectedInstructionKind as Kind};
     match defined.kind.rematerialization_class() {
         Class::None
@@ -1875,10 +1887,11 @@ mod tests {
                 VirtualRegisterId(2),
             ),
         ];
-        for (key, reg) in candidates {
-            insert_cold_headroom_candidate(&mut top, 2, key, reg);
+        for (key, register) in candidates {
+            insert_cold_headroom_candidate(&mut top, 2, key, register);
         }
-        let picked: Vec<VirtualRegisterId> = top.into_iter().map(|(_, reg)| reg).collect();
+        let picked: Vec<VirtualRegisterId> =
+            top.into_iter().map(|(_, register)| register).collect();
         assert_eq!(picked, vec![VirtualRegisterId(2), VirtualRegisterId(1)]);
 
         let mut empty = Vec::new();

@@ -2,11 +2,11 @@
 // Mirrors `tools/xtask/src/alpha_forge.rs`.
 
 use foundation/bytes.omg;
-use foundation/filesystem_helpers.omg as fs_helpers;
+use foundation/filesystem_helpers.omg;
 use foundation/platform.omg as host_platform;
-use foundation/string_list.omg as slist;
-use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
-use {omega}/language/core/authority/process_authority.omg as proc_auth;
+use foundation/string_list.omg;
+use {omega}/language/core/authority/filesystem_authority.omg;
+use {omega}/language/core/authority/process_authority.omg;
 use {system}/virtual_memory/pages.omg;
 use {system}/console/console.omg;
 use {system}/console/stderr.omg;
@@ -60,7 +60,8 @@ machine table_allocate(
 ) -> TableCreateOutcome
     crashes? Trap
     crashes? Abort
-    reaches |virtual_memory|::OsPageMemory {
+    reaches |virtual_memory|::OsPageMemory
+{
     let target: u64 = |bytes|::max_u64(minimum_capacity, 4096u64);
     let rounded: u64 = |virtual_memory|::page_round_up_4k(target);
     let outcome: TableCreateOutcome = match rounded == 0u64 || rounded < target {
@@ -81,7 +82,8 @@ machine table_release(
 )
     crashes? Trap
     crashes? Abort
-    reaches |virtual_memory|::OsPageMemory {
+    reaches |virtual_memory|::OsPageMemory
+{
     let TableBytes { run as live_run, length as _ } = move buffer;
     |pages|::release_plain::<u8>(move live_run);
 }
@@ -92,7 +94,8 @@ machine table_reserve(
 ) -> TableAppendOutcome
     crashes? Trap
     crashes? Abort
-    reaches |virtual_memory|::OsPageMemory {
+    reaches |virtual_memory|::OsPageMemory
+{
     let outcome: TableAppendOutcome = match required_capacity <= buffer.run.count {
         true -> TableAppendOutcome::Ok { buffer: move buffer },
         false -> {
@@ -128,7 +131,8 @@ machine table_reserve(
         source_run: @'old_life |pages|::PageBuffer<u8>,
         destination: @'new_life mutable [u8]
     )
-        reaches none {
+        reaches none
+    {
         let source_slice: @'old_life [u8] = |pages|::as_slice::<u8>(source_run);
         let copy_count: u64 = |bytes|::min_u64(destination.length, source_slice.length);
         _ = |bytes|::copy_bytes(destination, @source_slice[0..copy_count]);
@@ -141,7 +145,8 @@ machine table_append_bytes(
 ) -> TableAppendOutcome
     crashes? Trap
     crashes? Abort
-    reaches |virtual_memory|::OsPageMemory {
+    reaches |virtual_memory|::OsPageMemory
+{
     let current_len: u64 = |bytes|::min_u64(buffer.length, buffer.run.count);
     let outcome: TableAppendOutcome = match bytes.length >(18446744073709551615u64 - current_len) {
         true -> TableAppendOutcome::Failed { buffer: move buffer },
@@ -197,7 +202,8 @@ data TokenSpan [copy] {
 machine parse_hex_u64(
     token: @[u8]
 ) -> HexParseOutcome
-    reaches none {
+    reaches none
+{
     let digits: @[u8] = match token.length >= 2 && (|bytes|::starts_with(token, "0x") || |bytes|::starts_with(token, "0X")) {
         true -> @token[2..token.length],
         false -> token
@@ -215,7 +221,8 @@ machine parse_hex_u64(
     ) -> HexParseOutcome
         requires remaining <= digits.length && index == digits.length - remaining
         reaches none
-        terminates by remaining {
+        terminates by remaining
+    {
         let outcome: HexParseOutcome = match remaining > 0 {
             false -> HexParseOutcome::Ok { value: accumulator },
             true -> {
@@ -237,7 +244,8 @@ machine parse_hex_u64(
 machine parse_zero_run(
     token: @[u8]
 ) -> |bytes|::U64ParseOutcome
-    reaches none {
+    reaches none
+{
     transition token.length >= 2 && token[0] == 122 {
         false -> |bytes|::U64ParseOutcome::Invalid,
         true -> |bytes|::parse_u64_decimal(@token[1..token.length])
@@ -247,7 +255,8 @@ machine parse_zero_run(
 machine parse_two_hex_byte(
     token: @[u8]
 ) -> |bytes|::HexByteOutcome
-    reaches none {
+    reaches none
+{
     transition token.length == 2 {
         false -> |bytes|::HexByteOutcome::Invalid,
         true -> |bytes|::parse_hex_byte(token[0], token[1])
@@ -258,7 +267,8 @@ machine next_listing_token(
     listing: @[u8],
     cursor: u64
 ) -> TokenSpan
-    reaches none {
+    reaches none
+{
     transition cursor <= listing.length {
         false -> TokenSpan {
                 found: false,
@@ -275,7 +285,8 @@ machine next_listing_token(
     ) -> TokenSpan
         requires position <= listing.length
         reaches none
-        terminates by listing.length - position {
+        terminates by listing.length - position
+    {
         let outcome: TokenSpan = match position < listing.length {
             false -> TokenSpan {
                     found: false,
@@ -316,7 +327,8 @@ machine next_listing_token(
         requires position <= listing.length
         ensures result >= position && result <= listing.length
         reaches none
-        terminates by listing.length - position {
+        terminates by listing.length - position
+    {
         let outcome: u64 = match position < listing.length {
             false -> position,
             true ->
@@ -335,7 +347,8 @@ machine next_listing_token(
         requires position <= listing.length
         ensures result >= position && result <= listing.length
         reaches none
-        terminates by listing.length - position {
+        terminates by listing.length - position
+    {
         let outcome: u64 = match position < listing.length {
             false -> position,
             true -> {
@@ -356,7 +369,8 @@ machine append_zero_bytes(
 ) -> |bytes|::BufferAppendOutcome
     crashes? Trap
     crashes? Abort
-    reaches |virtual_memory|::OsPageMemory {
+    reaches |virtual_memory|::OsPageMemory
+{
     transition count == 0 {
         true -> |bytes|::BufferAppendOutcome::Ok { buffer: move image },
         false -> |bytes|::buffer_append_zeros(move image, count)
@@ -368,7 +382,8 @@ machine read_le_u16(
     offset: u64
 ) -> u16
     requires image.length >= 2 && offset <= image.length - 2
-    reaches none {
+    reaches none
+{
     (image[offset] as u16) | ((image[offset + 1] as u16) << 8)
 }
 
@@ -377,7 +392,8 @@ machine read_le_u32(
     offset: u64
 ) -> u32
     requires image.length >= 4 && offset <= image.length - 4
-    reaches none {
+    reaches none
+{
     (image[offset] as u32) | ((image[offset + 1] as u32) << 8) | ((image[offset + 2] as u32) << 16) | ((image[offset + 3] as u32) << 24)
 }
 
@@ -386,7 +402,8 @@ machine read_le_u64(
     offset: u64
 ) -> u64
     requires bytes.length >= 8 && offset <= bytes.length - 8
-    reaches none {
+    reaches none
+{
     (bytes[offset] as u64) | ((bytes[offset + 1] as u64) << 8) | ((bytes[offset + 2] as u64) << 16) | ((bytes[offset + 3] as u64) << 24) | ((bytes[offset + 4] as u64) << 32) | ((bytes[offset + 5] as u64) << 40) | ((bytes[offset + 6] as u64) << 48) | ((bytes[offset + 7] as u64) << 56)
 }
 
@@ -396,7 +413,8 @@ machine write_le_u32(
     value: u32
 )
     requires image.length >= 4 && offset <= image.length - 4
-    reaches none {
+    reaches none
+{
     image[offset] = (value & 255) as u8;
     image[offset + 1] = ((value >> 8) & 255) as u8;
     image[offset + 2] = ((value >> 16) & 255) as u8;
@@ -409,7 +427,8 @@ machine write_le_u64(
     value: u64
 )
     requires dest.length >= 8 && offset <= dest.length - 8
-    reaches none {
+    reaches none
+{
     dest[offset] = (value & 255u64) as u8;
     dest[offset + 1] = ((value >> 8) & 255u64) as u8;
     dest[offset + 2] = ((value >> 16) & 255u64) as u8;
@@ -428,7 +447,8 @@ machine append_label_record(
 ) -> TableAppendOutcome
     crashes? Trap
     crashes? Abort
-    reaches |virtual_memory|::OsPageMemory {
+    reaches |virtual_memory|::OsPageMemory
+{
     mutable record: [u8; 24];
     write_le_u64(@mutable record[..], 0u64, name_start);
     write_le_u64(@mutable record[..], 8u64, name_length);
@@ -440,11 +460,13 @@ machine read_label_record(
     labels_bytes: @[u8],
     index: u64
 ) -> LabelEntry
-    reaches none {
+    reaches none
+{
     let base: u64 = index *| LABEL_RECORD_BYTES;
     let offset_1: u64 = base +| 8u64;
     let offset_2: u64 = base +| 16u64;
-    let outcome: LabelEntry = match labels_bytes.length >= 24u64 && base <= labels_bytes.length - 24u64 && offset_1 <= labels_bytes.length - 8u64 && offset_2 <= labels_bytes.length - 8u64 {
+    let outcome: LabelEntry = match labels_bytes.length >= 24u64 && base <= labels_bytes.length - 24u64 && offset_1 <= labels_bytes.length - 8u64
+            && offset_2 <= labels_bytes.length - 8u64 {
         false -> LabelEntry { name_start: 0u64, name_length: 0u64, file_offset: 0u64 },
         true ->
             LabelEntry {
@@ -465,7 +487,8 @@ machine append_fixup_record(
 ) -> TableAppendOutcome
     crashes? Trap
     crashes? Abort
-    reaches |virtual_memory|::OsPageMemory {
+    reaches |virtual_memory|::OsPageMemory
+{
     mutable record: [u8; 32];
     write_le_u64(@mutable record[..], 0u64, kind as u64);
     write_le_u64(@mutable record[..], 8u64, name_start);
@@ -478,7 +501,8 @@ machine read_fixup_record(
     fixups_bytes: @[u8],
     index: u64
 ) -> FixupEntry
-    reaches none {
+    reaches none
+{
     let base: u64 = index *| FIXUP_RECORD_BYTES;
     let offset_1: u64 = base +| 8u64;
     let offset_2: u64 = base +| 16u64;
@@ -510,7 +534,8 @@ machine append_section_record(
 ) -> TableAppendOutcome
     crashes? Trap
     crashes? Abort
-    reaches |virtual_memory|::OsPageMemory {
+    reaches |virtual_memory|::OsPageMemory
+{
     mutable record: [u8; 12];
     write_le_u32(@mutable record[..], 0u64, virtual_address);
     write_le_u32(@mutable record[..], 4u64, raw_size);
@@ -522,11 +547,13 @@ machine read_section_record(
     sections_bytes: @[u8],
     index: u64
 ) -> PeSection
-    reaches none {
+    reaches none
+{
     let base: u64 = index *| SECTION_RECORD_BYTES;
     let offset_1: u64 = base +| 4u64;
     let offset_2: u64 = base +| 8u64;
-    let outcome: PeSection = match sections_bytes.length >= 12u64 && base <= sections_bytes.length - 12u64 && offset_1 <= sections_bytes.length - 4u64 && offset_2 <= sections_bytes.length - 4u64 {
+    let outcome: PeSection = match sections_bytes.length >= 12u64 && base <= sections_bytes.length - 12u64 && offset_1 <= sections_bytes.length - 4u64
+            && offset_2 <= sections_bytes.length - 4u64 {
         false -> PeSection { virtual_address: 0u32, raw_size: 0u32, raw_pointer: 0u32 },
         true ->
             PeSection {
@@ -543,7 +570,8 @@ machine find_label_offset(
     listing: @[u8],
     name: @[u8]
 ) -> |bytes|::FindOutcome
-    reaches none {
+    reaches none
+{
     let count: u64 = labels_bytes.length / LABEL_RECORD_BYTES;
     scan_reverse(labels_bytes, listing, name, count)
 
@@ -555,7 +583,8 @@ machine find_label_offset(
     ) -> |bytes|::FindOutcome
         requires remaining <= (labels_bytes.length / LABEL_RECORD_BYTES)
         reaches none
-        terminates by remaining {
+        terminates by remaining
+    {
         let outcome: |bytes|::FindOutcome = match remaining > 0 {
             false -> |bytes|::FindOutcome::NotFound,
             true -> {
@@ -580,7 +609,8 @@ machine file_offset_to_rva(
     sections_bytes: @[u8],
     offset: u64
 ) -> HexParseOutcome
-    reaches none {
+    reaches none
+{
     let count: u64 = sections_bytes.length / SECTION_RECORD_BYTES;
     scan(sections_bytes, offset, 0, count)
 
@@ -592,7 +622,8 @@ machine file_offset_to_rva(
     ) -> HexParseOutcome
         requires index <= count && count <= (sections_bytes.length / SECTION_RECORD_BYTES)
         reaches none
-        terminates by count - index {
+        terminates by count - index
+    {
         let outcome: HexParseOutcome = match index < count {
             false -> HexParseOutcome::Invalid,
             true -> {
@@ -624,7 +655,8 @@ public machine forge_listing_bytes(
     terminates?
     crashes? Trap
     crashes? Abort
-    reaches |proc_auth|::StandardError + |virtual_memory|::OsPageMemory {
+    reaches |process_authority|::StandardError + |virtual_memory|::OsPageMemory
+{
     let outcome: ForgeOutcome = match table_allocate(4096) {
         TableCreateOutcome::Failed -> ForgeOutcome::Error { image: move image_out },
         TableCreateOutcome::Ok { buffer as labels } ->
@@ -652,7 +684,8 @@ public machine forge_listing_bytes(
         terminates?
         crashes? Trap
         crashes? Abort
-        reaches |proc_auth|::StandardError + |virtual_memory|::OsPageMemory {
+        reaches |process_authority|::StandardError + |virtual_memory|::OsPageMemory
+    {
         let parsed: ParsePassOutcome = parse_tokens(listing, 0, move labels, move fixups, move image, emit_diagnostics);
         let ParsePassOutcome {
             ok as parsed_ok,
@@ -694,7 +727,8 @@ public machine forge_listing_bytes(
         terminates?
         crashes? Trap
         crashes? Abort
-        reaches |proc_auth|::StandardError + |virtual_memory|::OsPageMemory {
+        reaches |process_authority|::StandardError + |virtual_memory|::OsPageMemory
+    {
         let span: TokenSpan = next_listing_token(listing, cursor);
         let outcome: ParsePassOutcome = match span.found && span.start <= span.end && span.end <= listing.length {
             false -> ParsePassOutcome {
@@ -893,7 +927,8 @@ public machine forge_listing_bytes(
     ) -> bool8
         crashes? Trap
         crashes? Abort
-        reaches |proc_auth|::StandardError + |virtual_memory|::OsPageMemory {
+        reaches |process_authority|::StandardError + |virtual_memory|::OsPageMemory
+    {
         let raw_labels: @'labels [u8] = |pages|::as_slice::<u8>(@labels_table.run);
         let labels_bytes: @'labels [u8] = @raw_labels[0..|bytes|::min_u64(labels_table.length, raw_labels.length)];
         let raw_fixups: @'fixups [u8] = |pages|::as_slice::<u8>(@fixups_table.run);
@@ -963,7 +998,8 @@ public machine forge_listing_bytes(
         crashes? Trap
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory
-        terminates by remaining {
+        terminates by remaining
+    {
         let outcome: TableAppendOutcome = match remaining > 0 && image.length >= 40 {
             false -> TableAppendOutcome::Ok { buffer: move sections },
             true ->
@@ -995,8 +1031,9 @@ public machine forge_listing_bytes(
         emit_diagnostics: bool8
     ) -> bool8
         requires index <= total_fixups && total_fixups <= (fixups_bytes.length / FIXUP_RECORD_BYTES)
-        reaches |proc_auth|::StandardError
-        terminates by total_fixups - index {
+        reaches |process_authority|::StandardError
+        terminates by total_fixups - index
+    {
         let outcome: bool8 = match index < total_fixups {
             false -> true,
             true -> {
@@ -1108,7 +1145,8 @@ public machine forge_listing_bytes(
         image: |bytes|::DynamicBytes,
         emit_diagnostics: bool8
     ) -> ParsePassOutcome
-        reaches |proc_auth|::StandardError {
+        reaches |process_authority|::StandardError
+    {
         match emit_diagnostics {
             true -> {
                 |stderr|::ErrorConsole::write_line(message);
@@ -1127,7 +1165,8 @@ public machine forge_listing_bytes(
         message: @[u8],
         emit_diagnostics: bool8
     ) -> bool8
-        reaches |proc_auth|::StandardError {
+        reaches |process_authority|::StandardError
+    {
         match emit_diagnostics {
             true -> {
                 |stderr|::ErrorConsole::write_line(message);
@@ -1139,22 +1178,23 @@ public machine forge_listing_bytes(
 }
 
 public machine run_cli(
-    arguments: @|slist|::DynamicStringList,
+    arguments: @|string_list|::DynamicStringList,
     arg_start: u64
 ) -> i32
     blocks?
     terminates?
     crashes? Trap
     crashes? Abort
-    reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
+    reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
+{
     let sub_count: u64 = match arg_start <= arguments.count {
         true -> arguments.count - arg_start,
         false -> 0u64
     };
     let full_arg_text: @[u8] = |bytes|::buffer_slice(@arguments.text);
-    let span0: |slist|::StringSpanRange = |slist|::list_span(arguments, arg_start, full_arg_text.length);
-    let span1: |slist|::StringSpanRange = |slist|::list_span(arguments, arg_start +| 1u64, full_arg_text.length);
-    let span2: |slist|::StringSpanRange = |slist|::list_span(arguments, arg_start +| 2u64, full_arg_text.length);
+    let span0: |string_list|::StringSpanRange = |string_list|::list_span(arguments, arg_start, full_arg_text.length);
+    let span1: |string_list|::StringSpanRange = |string_list|::list_span(arguments, arg_start +| 1u64, full_arg_text.length);
+    let span2: |string_list|::StringSpanRange = |string_list|::list_span(arguments, arg_start +| 2u64, full_arg_text.length);
     let outcome: i32 = match sub_count {
         2 -> blocks? run_write(@full_arg_text[span0.start..span0.end], @full_arg_text[span1.start..span1.end]),
         3 ->
@@ -1168,7 +1208,8 @@ public machine run_cli(
 
     machine print_usage(
     ) -> i32
-        reaches |proc_auth|::StandardError {
+        reaches |process_authority|::StandardError
+    {
         |stderr|::ErrorConsole::write_line("usage: ./target/release/xtask alpha-forge LISTING OUTPUT");
         |stderr|::ErrorConsole::write_line("       ./target/release/xtask alpha-forge LISTING --check COMMITTED");
         2
@@ -1182,16 +1223,19 @@ public machine run_cli(
         terminates?
         crashes? Trap
         crashes? Abort
-        reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
+        reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
+    {
         let outcome: i32 = match |bytes|::buffer_allocate(65536) {
             |bytes|::BufferCreateOutcome::Failed -> 1,
             |bytes|::BufferCreateOutcome::Ok { buffer as listing_buffer } ->
-                match blocks? |fs_helpers|::read_entire_file_exact(listing_path, move listing_buffer) {
-                    |fs_helpers|::BytesReadOutcome::TooLarge { buffer as bytes_buffer } -> fail_release("alpha forge: listing too large", move bytes_buffer),
-                    |fs_helpers|::BytesReadOutcome::InvalidPath { buffer as bytes_buffer } ->
+                match blocks? |filesystem_helpers|::read_entire_file_exact(listing_path, move listing_buffer) {
+                    |filesystem_helpers|::BytesReadOutcome::TooLarge { buffer as bytes_buffer } ->
+                        fail_release("alpha forge: listing too large", move bytes_buffer),
+                    |filesystem_helpers|::BytesReadOutcome::InvalidPath { buffer as bytes_buffer } ->
                         fail_release("alpha forge: invalid listing path", move bytes_buffer),
-                    |fs_helpers|::BytesReadOutcome::Failed { buffer as bytes_buffer } -> fail_release("alpha forge: failed to read listing", move bytes_buffer),
-                    |fs_helpers|::BytesReadOutcome::Ok { buffer as loaded_listing } -> {
+                    |filesystem_helpers|::BytesReadOutcome::Failed { buffer as bytes_buffer } ->
+                        fail_release("alpha forge: failed to read listing", move bytes_buffer),
+                    |filesystem_helpers|::BytesReadOutcome::Ok { buffer as loaded_listing } -> {
                         let listing_slice: @[u8] = |bytes|::buffer_slice(@loaded_listing);
                         let out_res: i32 = match |bytes|::buffer_allocate(65536) {
                             |bytes|::BufferCreateOutcome::Failed -> 1,
@@ -1207,13 +1251,19 @@ public machine run_cli(
                                         let write_res: i32 = match |bytes|::buffer_allocate(4096) {
                                             |bytes|::BufferCreateOutcome::Failed -> 1,
                                             |bytes|::BufferCreateOutcome::Ok { buffer as scratch } ->
-                                                match blocks? |fs_helpers|::atomic_write_bytes(output_path, forged_bytes, is_win, ".forge.", move scratch) {
-                                                    |fs_helpers|::CanonicalPathOutcome::Failed { buffer as scratch_buffer } -> {
+                                                match blocks? |filesystem_helpers|::atomic_write_bytes(
+                                                        output_path,
+                                                        forged_bytes,
+                                                        is_win,
+                                                        ".forge.",
+                                                        move scratch
+                                                    ) {
+                                                    |filesystem_helpers|::CanonicalPathOutcome::Failed { buffer as scratch_buffer } -> {
                                                         |bytes|::buffer_release(move scratch_buffer);
                                                         |stderr|::ErrorConsole::write_line("alpha forge: failed to write output");
                                                         1
                                                     },
-                                                    |fs_helpers|::CanonicalPathOutcome::Ok { buffer as scratch_buffer } -> {
+                                                    |filesystem_helpers|::CanonicalPathOutcome::Ok { buffer as scratch_buffer } -> {
                                                         |bytes|::buffer_release(move scratch_buffer);
                                                         print_wrote_line(output_path, forged_bytes.length);
                                                         0
@@ -1241,16 +1291,19 @@ public machine run_cli(
         terminates?
         crashes? Trap
         crashes? Abort
-        reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory {
+        reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
+    {
         let outcome: i32 = match |bytes|::buffer_allocate(65536) {
             |bytes|::BufferCreateOutcome::Failed -> 1,
             |bytes|::BufferCreateOutcome::Ok { buffer as listing_buffer } ->
-                match blocks? |fs_helpers|::read_entire_file_exact(listing_path, move listing_buffer) {
-                    |fs_helpers|::BytesReadOutcome::TooLarge { buffer as bytes_buffer } -> fail_release("alpha forge: listing too large", move bytes_buffer),
-                    |fs_helpers|::BytesReadOutcome::InvalidPath { buffer as bytes_buffer } ->
+                match blocks? |filesystem_helpers|::read_entire_file_exact(listing_path, move listing_buffer) {
+                    |filesystem_helpers|::BytesReadOutcome::TooLarge { buffer as bytes_buffer } ->
+                        fail_release("alpha forge: listing too large", move bytes_buffer),
+                    |filesystem_helpers|::BytesReadOutcome::InvalidPath { buffer as bytes_buffer } ->
                         fail_release("alpha forge: invalid listing path", move bytes_buffer),
-                    |fs_helpers|::BytesReadOutcome::Failed { buffer as bytes_buffer } -> fail_release("alpha forge: failed to read listing", move bytes_buffer),
-                    |fs_helpers|::BytesReadOutcome::Ok { buffer as loaded_listing } -> {
+                    |filesystem_helpers|::BytesReadOutcome::Failed { buffer as bytes_buffer } ->
+                        fail_release("alpha forge: failed to read listing", move bytes_buffer),
+                    |filesystem_helpers|::BytesReadOutcome::Ok { buffer as loaded_listing } -> {
                         let listing_slice: @[u8] = |bytes|::buffer_slice(@loaded_listing);
                         let check_res: i32 = match |bytes|::buffer_allocate(65536) {
                             |bytes|::BufferCreateOutcome::Failed -> 1,
@@ -1264,14 +1317,14 @@ public machine run_cli(
                                         let check_status: i32 = match |bytes|::buffer_allocate(65536) {
                                             |bytes|::BufferCreateOutcome::Failed -> 1,
                                             |bytes|::BufferCreateOutcome::Ok { buffer as committed_storage } ->
-                                                match blocks? |fs_helpers|::read_entire_file_exact(committed_path, move committed_storage) {
-                                                    |fs_helpers|::BytesReadOutcome::TooLarge { buffer as committed_buffer } ->
+                                                match blocks? |filesystem_helpers|::read_entire_file_exact(committed_path, move committed_storage) {
+                                                    |filesystem_helpers|::BytesReadOutcome::TooLarge { buffer as committed_buffer } ->
                                                         fail_release("alpha forge: committed binary too large", move committed_buffer),
-                                                    |fs_helpers|::BytesReadOutcome::InvalidPath { buffer as committed_buffer } ->
+                                                    |filesystem_helpers|::BytesReadOutcome::InvalidPath { buffer as committed_buffer } ->
                                                         fail_release("alpha forge: invalid committed binary path", move committed_buffer),
-                                                    |fs_helpers|::BytesReadOutcome::Failed { buffer as committed_buffer } ->
+                                                    |filesystem_helpers|::BytesReadOutcome::Failed { buffer as committed_buffer } ->
                                                         fail_release("alpha forge: failed to read committed binary", move committed_buffer),
-                                                    |fs_helpers|::BytesReadOutcome::Ok { buffer as committed } -> {
+                                                    |filesystem_helpers|::BytesReadOutcome::Ok { buffer as committed } -> {
                                                         let forged_slice: @[u8] = |bytes|::buffer_slice(@forged);
                                                         let committed_slice: @[u8] = |bytes|::buffer_slice(@committed);
                                                         let code: i32 = compare_images(committed_slice, forged_slice);
@@ -1297,7 +1350,8 @@ public machine run_cli(
         committed: @[u8],
         forged: @[u8]
     ) -> i32
-        reaches |proc_auth|::StandardOutput {
+        reaches |process_authority|::StandardOutput
+    {
         let outcome: i32 = match |bytes|::slice_equal(committed, forged) {
             true -> {
                 let em_dash: [u8; 3] = [226, 128, 148];
@@ -1322,8 +1376,9 @@ public machine run_cli(
         remaining: u64
     )
         requires remaining <= committed.length && index <= committed.length - remaining && remaining <= forged.length && index <= forged.length - remaining
-        reaches |proc_auth|::StandardOutput
-        terminates by remaining {
+        reaches |process_authority|::StandardOutput
+        terminates by remaining
+    {
         match remaining > 0 {
             false -> {},
             true ->
@@ -1346,7 +1401,8 @@ public machine run_cli(
         committed_len: u64,
         forged_len: u64
     )
-        reaches |proc_auth|::StandardOutput {
+        reaches |process_authority|::StandardOutput
+    {
         mutable committed_digits: [u8; 24];
         let committed_digit_len: u64 = |bytes|::format_u64(committed_len, @mutable committed_digits[..]);
         mutable forged_digits: [u8; 24];
@@ -1361,7 +1417,8 @@ public machine run_cli(
         output_path: @[u8],
         byte_count: u64
     )
-        reaches |proc_auth|::StandardOutput {
+        reaches |process_authority|::StandardOutput
+    {
         mutable digits: [u8; 24];
         let count: u64 = |bytes|::format_u64(byte_count, @mutable digits[..]);
         |console|::Console::write("wrote ");
@@ -1374,7 +1431,8 @@ public machine run_cli(
     machine print_hex_byte(
         byte: u8
     )
-        reaches |proc_auth|::StandardOutput {
+        reaches |process_authority|::StandardOutput
+    {
         let pair: [u8; 2] = [
             |bytes|::lower_hex_digit((byte >> 4) & 15),
             |bytes|::lower_hex_digit(byte & 15)
@@ -1385,7 +1443,8 @@ public machine run_cli(
     machine print_hex_u64(
         value: u64
     )
-        reaches |proc_auth|::StandardOutput {
+        reaches |process_authority|::StandardOutput
+    {
         match value == 0 {
             true -> {
                 |console|::Console::write("0");
@@ -1405,7 +1464,8 @@ public machine run_cli(
             requires rev.length >= 16 && written <= 16
             ensures result >= written && result <= 16
             reaches none
-            terminates by current {
+            terminates by current
+        {
             let outcome: u64 = match current > 0 && written < 16 {
                 true -> {
                     rev[written] = |bytes|::lower_hex_digit((current % 16u64) as u8);
@@ -1421,8 +1481,9 @@ public machine run_cli(
             remaining: u64
         )
             requires remaining <= rev.length
-            reaches |proc_auth|::StandardOutput
-            terminates by remaining {
+            reaches |process_authority|::StandardOutput
+            terminates by remaining
+        {
             match remaining > 0 {
                 true -> {
                     let ch: [u8; 1] = [rev[remaining - 1]];
@@ -1440,7 +1501,8 @@ public machine run_cli(
     ) -> i32
         crashes? Trap
         crashes? Abort
-        reaches |proc_auth|::StandardError + |virtual_memory|::OsPageMemory {
+        reaches |process_authority|::StandardError + |virtual_memory|::OsPageMemory
+    {
         |bytes|::buffer_release(move buffer);
         |stderr|::ErrorConsole::write_line(message);
         1

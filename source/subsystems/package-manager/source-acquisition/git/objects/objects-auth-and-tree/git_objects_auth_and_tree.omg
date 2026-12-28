@@ -697,9 +697,9 @@ public machine flat_git_dir_slice_lookup(
     let outcome: u64 = match count == 0u64 || count > entries.length || count > entry_hashes.length {
         true -> GIT_DIR_NOT_FOUND,
         false -> {
-            let last_idx: u64 = count - 1u64;
-            match span_entry_matches_name(name_pool, entries[last_idx], name) {
-                true -> last_idx,
+            let last_index: u64 = count - 1u64;
+            match span_entry_matches_name(name_pool, entries[last_index], name) {
+                true -> last_index,
                 false -> {
                     match header.index_active && buckets.length > 0u64 {
                         true -> {

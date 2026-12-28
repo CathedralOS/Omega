@@ -6,7 +6,7 @@
 // Mirrors:
 //   - `source-rust/subsystems/compiler/psi/artifact/wire/src/foundation_validation/foundation_validation.rs`
 
-use codecs/sections/contracts/service_reach_catalog.omg as svc;
+use codecs/sections/contracts/service_reach_catalog.omg;
 
 public const ERR_OK: u32 = 0u32;
 public const ERR_IDENTITY_ABSENT: u32 = 1u32;
@@ -70,11 +70,11 @@ machine sift_down_u64(
     let tail_count: u64 = heap_count - root_index;
     match tail_count > root_index + 1u64 {
         true -> {
-            let rem_after_left: u64 = tail_count - (root_index + 1u64);
-            let left_child: u64 = heap_count - rem_after_left;
-            let largest_index: u64 = match rem_after_left > 1u64 {
+            let remaining_after_left: u64 = tail_count - (root_index + 1u64);
+            let left_child: u64 = heap_count - remaining_after_left;
+            let largest_index: u64 = match remaining_after_left > 1u64 {
                 true -> {
-                    let right_child: u64 = heap_count - (rem_after_left - 1u64);
+                    let right_child: u64 = heap_count - (remaining_after_left - 1u64);
                     match values[right_child] > values[left_child] {
                         true -> right_child,
                         false -> left_child
@@ -314,9 +314,9 @@ public machine validate_boundary_application_operations(
                 true -> ERR_CAPACITY,
                 false -> {
                     clear_flags(found_scratch, sorted_demand_ops.length, 0u64);
-                    let scan_res: u32 = scan_ops(sorted_demand_ops, ops, found_scratch, 0u64);
-                    match scan_res != ERR_OK {
-                        true -> scan_res,
+                    let scan_result: u32 = scan_ops(sorted_demand_ops, ops, found_scratch, 0u64);
+                    match scan_result != ERR_OK {
+                        true -> scan_result,
                         false -> all_found(found_scratch, sorted_demand_ops.length, 0u64)
                     }
                 }
@@ -352,15 +352,15 @@ public machine validate_boundary_application_operations(
             true -> 0u64,
             false -> {
                 let first: u64 = sorted[0u64];
-                let last_idx: u64 = sorted.length - 1u64;
-                let last: u64 = sorted[last_idx];
+                let last_index: u64 = sorted.length - 1u64;
+                let last: u64 = sorted[last_index];
                 match {
                     needle < first -> sorted.length,
                     needle == first -> 0u64,
                     needle > last -> sorted.length,
-                    needle == last -> last_idx,
-                    last_idx <= 1u64 -> sorted.length,
-                    _ -> bsearch_u64(sorted, needle, 1u64, last_idx)
+                    needle == last -> last_index,
+                    last_index <= 1u64 -> sorted.length,
+                    _ -> bsearch_u64(sorted, needle, 1u64, last_index)
                 }
             }
         };
@@ -517,15 +517,15 @@ public machine validate_callback_registrars(
             true -> 0u64,
             false -> {
                 let first: RegistrarPair = sorted[0u64];
-                let last_idx: u64 = sorted.length - 1u64;
-                let last: RegistrarPair = sorted[last_idx];
+                let last_index: u64 = sorted.length - 1u64;
+                let last: RegistrarPair = sorted[last_index];
                 match {
                     pair_lt(target, first) -> sorted.length,
                     pair_eq(target, first) -> 0u64,
                     pair_lt(last, target) -> sorted.length,
-                    pair_eq(target, last) -> last_idx,
-                    last_idx <= 1u64 -> sorted.length,
-                    _ -> bsearch_pair(sorted, target, 1u64, last_idx)
+                    pair_eq(target, last) -> last_index,
+                    last_index <= 1u64 -> sorted.length,
+                    _ -> bsearch_pair(sorted, target, 1u64, last_index)
                 }
             }
         };
@@ -593,7 +593,7 @@ data ServiceGraph [copy] {
 // Resolve every target before looking for cycles, then check closure even
 // when strictly decreasing IDs already prove the graph acyclic.
 public machine validate_service_parent_graph(
-    sorted_services: @[|svc|::ServiceDeclarationRow],
+    sorted_services: @[|service_reach_catalog|::ServiceDeclarationRow],
     parents_pool: @[u64],
     visits: @mutable [ServiceVisit]
 ) -> u32 {
@@ -617,7 +617,7 @@ public machine validate_service_parent_graph(
     // Count one step per edge and one return per service once for the whole
     // graph. Count even overlapping parent spans by their declared lengths.
     machine check_targets(
-        services: @[|svc|::ServiceDeclarationRow],
+        services: @[|service_reach_catalog|::ServiceDeclarationRow],
         pool: @[u64],
         slot: u64,
         steps: u64,
@@ -629,7 +629,7 @@ public machine validate_service_parent_graph(
         let outcome: ServiceGraph = match slot < services.length {
             false -> ServiceGraph { status: ERR_OK, descending: descending, steps: steps },
             true -> {
-                let node: |svc|::ServiceDeclarationRow = services[slot];
+                let node: |service_reach_catalog|::ServiceDeclarationRow = services[slot];
                 let start: u64 = node.parents_start;
                 let count: u64 = node.parents_count;
                 match {
@@ -649,7 +649,7 @@ public machine validate_service_parent_graph(
     }
 
     machine check_row(
-        services: @[|svc|::ServiceDeclarationRow],
+        services: @[|service_reach_catalog|::ServiceDeclarationRow],
         pool: @[u64],
         id: u64,
         start: u64,
@@ -690,7 +690,7 @@ public machine validate_service_parent_graph(
     }
 
     machine find_service(
-        services: @[|svc|::ServiceDeclarationRow],
+        services: @[|service_reach_catalog|::ServiceDeclarationRow],
         id: u64,
         lo: u64,
         hi: u64
@@ -723,7 +723,7 @@ public machine validate_service_parent_graph(
     }
 
     machine lookup_service(
-        services: @[|svc|::ServiceDeclarationRow],
+        services: @[|service_reach_catalog|::ServiceDeclarationRow],
         id: u64
     ) -> u64
         ensures result <= services.length
@@ -732,13 +732,13 @@ public machine validate_service_parent_graph(
             true -> 0u64,
             false -> {
                 let first_id: u64 = services[0u64].service_id;
-                let last_idx: u64 = services.length - 1u64;
-                let last_id: u64 = services[last_idx].service_id;
+                let last_index: u64 = services.length - 1u64;
+                let last_id: u64 = services[last_index].service_id;
                 match {
                     id < first_id -> services.length,
                     id == first_id -> 0u64,
                     id > last_id -> services.length,
-                    id == last_id -> last_idx,
+                    id == last_id -> last_index,
                     _ -> {
                         let probe: u64 = id - 1u64;
                         match probe < services.length && services[probe].service_id == id {
@@ -753,7 +753,7 @@ public machine validate_service_parent_graph(
     }
 
     machine check_cycles(
-        services: @[|svc|::ServiceDeclarationRow],
+        services: @[|service_reach_catalog|::ServiceDeclarationRow],
         pool: @[u64],
         visits: @mutable [ServiceVisit],
         slot: u64,
@@ -782,7 +782,7 @@ public machine validate_service_parent_graph(
     }
 
     machine walk(
-        services: @[|svc|::ServiceDeclarationRow],
+        services: @[|service_reach_catalog|::ServiceDeclarationRow],
         pool: @[u64],
         visits: @mutable [ServiceVisit],
         slot: u64,
@@ -795,7 +795,7 @@ public machine validate_service_parent_graph(
             slot == services.length -> ERR_OK,
             slot > services.length || remaining == 0u64 -> ERR_CAPACITY,
             _ -> {
-                let node: |svc|::ServiceDeclarationRow = services[slot];
+                let node: |service_reach_catalog|::ServiceDeclarationRow = services[slot];
                 let frame: ServiceVisit = visits[slot];
                 let edge: u64 = frame.next_parent;
                 match {
@@ -873,7 +873,7 @@ public machine validate_service_parent_graph(
     }
 
     machine check_node_closure(
-        services: @[|svc|::ServiceDeclarationRow],
+        services: @[|service_reach_catalog|::ServiceDeclarationRow],
         pool: @[u64],
         decl_start: u64,
         decl_count: u64,
@@ -892,7 +892,7 @@ public machine validate_service_parent_graph(
                 match parent_slot < services.length {
                     false -> ERR_SERVICE_PARENT,
                     true -> {
-                        let parent: |svc|::ServiceDeclarationRow = services[parent_slot];
+                        let parent: |service_reach_catalog|::ServiceDeclarationRow = services[parent_slot];
                         let start: u64 = parent.parents_start;
                         let count: u64 = parent.parents_count;
                         match {
@@ -908,7 +908,7 @@ public machine validate_service_parent_graph(
     }
 
     machine check_all_closure(
-        services: @[|svc|::ServiceDeclarationRow],
+        services: @[|service_reach_catalog|::ServiceDeclarationRow],
         pool: @[u64],
         index: u64
     ) -> u32
@@ -918,7 +918,7 @@ public machine validate_service_parent_graph(
         let outcome: u32 = match index >= services.length {
             true -> ERR_OK,
             false -> {
-                let node: |svc|::ServiceDeclarationRow = services[index];
+                let node: |service_reach_catalog|::ServiceDeclarationRow = services[index];
                 let start: u64 = node.parents_start;
                 let count: u64 = node.parents_count;
                 match {

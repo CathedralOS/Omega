@@ -1,8 +1,8 @@
 // Tests for native Stage 03 frame protocol planning and physical stack demand projection.
 
-use frame_protocol.omg as fp;
+use frame_protocol.omg;
 use {bound_framed_machine}/bound_framed_machine_program.omg as bound_ir;
-use physical_stack_demand.omg as sd;
+use physical_stack_demand.omg;
 
 public trait FrameProtocolTests {
     machine run()
@@ -18,11 +18,11 @@ public machine run_frame_protocol_test<const Test: FrameProtocolTestFn>()
 }
 
 machine expect(
-    cond: bool8
+    condition: bool8
 )
     crashes? Trap
 {
-    match cond {
+    match condition {
         true -> {},
         false -> {
             crash Trap;
@@ -31,18 +31,18 @@ machine expect(
 }
 
 machine empty_planned_fn(
-) -> |fp|::PlannedFrameFunction {
-    |fp|::PlannedFrameFunction {
+) -> |frame_protocol|::PlannedFrameFunction {
+    |frame_protocol|::PlannedFrameFunction {
         machine_id: 0u32,
-        codec: |fp|::CODEC_NONE,
+        codec: |frame_protocol|::CODEC_NONE,
         committed_bytes: 0u64,
         probe_interval_bytes: 0u64,
         probe_touches: 0u32,
         slots_start: 0u64,
         slots_count: 0u64,
         split_lower_bytes: 0u64,
-        address_scratch_reg: |fp|::SCRATCH_NONE,
-        effects: |fp|::FrameProtocolEffects {
+        address_scratch_reg: |frame_protocol|::SCRATCH_NONE,
+        effects: |frame_protocol|::FrameProtocolEffects {
             committed_bytes: 0u32,
             probe_touches: 0u32,
             saved_gpr_mask: 0u64,
@@ -55,13 +55,13 @@ machine empty_planned_fn(
 }
 
 machine empty_slot(
-) -> |fp|::PlannedFrameSlot {
-    |fp|::PlannedFrameSlot { view_id: 0u32, offset_bytes: 0u64, size_bytes: 0u64 }
+) -> |frame_protocol|::PlannedFrameSlot {
+    |frame_protocol|::PlannedFrameSlot { view_id: 0u32, offset_bytes: 0u64, size_bytes: 0u64 }
 }
 
 machine empty_stack_fn(
-) -> |sd|::PhysicalStackFunctionOut {
-    |sd|::PhysicalStackFunctionOut {
+) -> |physical_stack_demand|::PhysicalStackFunctionOut {
+    |physical_stack_demand|::PhysicalStackFunctionOut {
         machine_id: 0u32,
         local_peak_bytes: 0u64,
         has_hosted_instruction: false,
@@ -73,8 +73,8 @@ machine empty_stack_fn(
 }
 
 machine empty_stack_call(
-) -> |sd|::PhysicalStackCallOut {
-    |sd|::PhysicalStackCallOut {
+) -> |physical_stack_demand|::PhysicalStackCallOut {
+    |physical_stack_demand|::PhysicalStackCallOut {
         target_machine: 0u32,
         owner_kind: 0u8,
         owner_id: 0u32,
@@ -83,8 +83,8 @@ machine empty_stack_call(
 }
 
 machine empty_foreign_call(
-) -> |sd|::PhysicalForeignCallOut {
-    |sd|::PhysicalForeignCallOut {
+) -> |physical_stack_demand|::PhysicalForeignCallOut {
+    |physical_stack_demand|::PhysicalForeignCallOut {
         owner_id: 0u32,
         caller_live_bytes: 0u32,
         declared_extent_bytes: 0u32,
@@ -97,174 +97,174 @@ public machine test_x86_64_frame_protocol_and_refusals()
     satisfies FrameProtocolTests::run
     crashes? Trap
 {
-    let views: [|fp|::RegisterViewInfo; 3] = [
-        |fp|::RegisterViewInfo {
+    let views: [|frame_protocol|::RegisterViewInfo; 3] = [
+        |frame_protocol|::RegisterViewInfo {
             view_id: 10u32,
-            reg_kind: |fp|::REG_KIND_X86_GPR,
+            reg_kind: |frame_protocol|::REG_KIND_X86_GPR,
             reg_number: 3u8
         },
-        |fp|::RegisterViewInfo {
+        |frame_protocol|::RegisterViewInfo {
             view_id: 11u32,
-            reg_kind: |fp|::REG_KIND_X86_GPR,
+            reg_kind: |frame_protocol|::REG_KIND_X86_GPR,
             reg_number: 12u8
         },
-        |fp|::RegisterViewInfo {
+        |frame_protocol|::RegisterViewInfo {
             view_id: 12u32,
-            reg_kind: |fp|::REG_KIND_X86_XMM,
+            reg_kind: |frame_protocol|::REG_KIND_X86_XMM,
             reg_number: 6u8
         }
     ];
-    let restores: [|fp|::UnwindRestoreRow; 3] = [
-        |fp|::UnwindRestoreRow { view_id: 12u32, frame_offset_bytes: 64u64, size_bytes: 16u64 },
-        |fp|::UnwindRestoreRow { view_id: 11u32, frame_offset_bytes: 48u64, size_bytes: 8u64 },
-        |fp|::UnwindRestoreRow { view_id: 10u32, frame_offset_bytes: 40u64, size_bytes: 8u64 }
+    let restores: [|frame_protocol|::UnwindRestoreRow; 3] = [
+        |frame_protocol|::UnwindRestoreRow { view_id: 12u32, frame_offset_bytes: 64u64, size_bytes: 16u64 },
+        |frame_protocol|::UnwindRestoreRow { view_id: 11u32, frame_offset_bytes: 48u64, size_bytes: 8u64 },
+        |frame_protocol|::UnwindRestoreRow { view_id: 10u32, frame_offset_bytes: 40u64, size_bytes: 8u64 }
     ];
-    let fns: [|fp|::FunctionLayoutIn; 2] = [
-        |fp|::FunctionLayoutIn {
+    let fns: [|frame_protocol|::FunctionLayoutIn; 2] = [
+        |frame_protocol|::FunctionLayoutIn {
             machine_id: 1u32,
             frame_size_bytes: 8200u64,
             red_zone_resident_bytes: 0u64,
-            return_custody_kind: |fp|::CUSTODY_CALLER_STACK_SLOT,
+            return_custody_kind: |frame_protocol|::CUSTODY_CALLER_STACK_SLOT,
             probe_interval_bytes: 4096u64,
             probe_touches: 3u32,
             restores_start: 0u64,
             restores_count: 3u64
         },
-        |fp|::FunctionLayoutIn {
+        |frame_protocol|::FunctionLayoutIn {
             machine_id: 2u32,
             frame_size_bytes: 48u64,
             red_zone_resident_bytes: 48u64,
-            return_custody_kind: |fp|::CUSTODY_CALLER_STACK_SLOT,
+            return_custody_kind: |frame_protocol|::CUSTODY_CALLER_STACK_SLOT,
             probe_interval_bytes: 4096u64,
             probe_touches: 0u32,
             restores_start: 0u64,
             restores_count: 0u64
         }
     ];
-    let header: |fp|::FrameProtocolHeader = |fp|::FrameProtocolHeader {
-        policy: |fp|::POLICY_CANONICAL_FIXED_FRAME_V1,
-        frame_abi: |fp|::ABI_SYSV_AMD64,
-        env_abi: |fp|::ABI_SYSV_AMD64,
+    let header: |frame_protocol|::FrameProtocolHeader = |frame_protocol|::FrameProtocolHeader {
+        policy: |frame_protocol|::POLICY_CANONICAL_FIXED_FRAME_V1,
+        frame_abi: |frame_protocol|::ABI_SYSV_AMD64,
+        env_abi: |frame_protocol|::ABI_SYSV_AMD64,
         frame_env_id: 100u64,
         env_id: 100u64,
         frame_model_id: 200u64,
         env_model_id: 200u64,
         canonical_model_id: 200u64
     };
-    let zf: |fp|::PlannedFrameFunction = empty_planned_fn();
-    let zs: |fp|::PlannedFrameSlot = empty_slot();
-    mutable out_fns: [|fp|::PlannedFrameFunction; 2] = [zf, zf];
-    mutable out_slots: [|fp|::PlannedFrameSlot; 4] = [zs, zs, zs, zs];
+    let zf: |frame_protocol|::PlannedFrameFunction = empty_planned_fn();
+    let zs: |frame_protocol|::PlannedFrameSlot = empty_slot();
+    mutable output_functions: [|frame_protocol|::PlannedFrameFunction; 2] = [zf, zf];
+    mutable output_slots: [|frame_protocol|::PlannedFrameSlot; 4] = [zs, zs, zs, zs];
 
-    let outcome: |fp|::FrameProtocolPlanResult = |fp|::plan_target_frame_protocols(
+    let outcome: |frame_protocol|::FrameProtocolPlanResult = |frame_protocol|::plan_target_frame_protocols(
         header,
         2u64,
         @fns[..],
         @restores[..],
         @views[..],
         3u64,
-        @mutable out_fns[..],
-        @mutable out_slots[..]
+        @mutable output_functions[..],
+        @mutable output_slots[..]
     );
-    expect(outcome.status == |fp|::PROTO_OK);
-    expect(outcome.codec == |fp|::CODEC_X86_64);
+    expect(outcome.status == |frame_protocol|::PROTO_OK);
+    expect(outcome.codec == |frame_protocol|::CODEC_X86_64);
     expect(outcome.planned_count == 2u64);
     expect(outcome.total_slots_written == 3u64);
 
-    expect(out_slots[0u64].view_id == 10u32 && out_slots[0u64].offset_bytes == 40u64);
-    expect(out_slots[1u64].view_id == 11u32 && out_slots[1u64].offset_bytes == 48u64);
-    expect(out_slots[2u64].view_id == 12u32 && out_slots[2u64].offset_bytes == 64u64);
-    expect(out_fns[0u64].committed_bytes == 8200u64);
-    expect(out_fns[0u64].effects.memory_access_count == 6u32);
-    expect(out_fns[0u64].effects.saved_gpr_mask == ((1u64 << 3u64) | (1u64 << 12u64)));
-    expect(out_fns[0u64].effects.saved_fp_mask == (1u64 << 6u64));
-    expect(out_fns[1u64].committed_bytes == 0u64);
-    expect(out_fns[1u64].effects.memory_access_count == 0u32);
+    expect(output_slots[0u64].view_id == 10u32 && output_slots[0u64].offset_bytes == 40u64);
+    expect(output_slots[1u64].view_id == 11u32 && output_slots[1u64].offset_bytes == 48u64);
+    expect(output_slots[2u64].view_id == 12u32 && output_slots[2u64].offset_bytes == 64u64);
+    expect(output_functions[0u64].committed_bytes == 8200u64);
+    expect(output_functions[0u64].effects.memory_access_count == 6u32);
+    expect(output_functions[0u64].effects.saved_gpr_mask == ((1u64 << 3u64) | (1u64 << 12u64)));
+    expect(output_functions[0u64].effects.saved_fp_mask == (1u64 << 6u64));
+    expect(output_functions[1u64].committed_bytes == 0u64);
+    expect(output_functions[1u64].effects.memory_access_count == 0u32);
 
-    let bad_policy: |fp|::FrameProtocolHeader = |fp|::FrameProtocolHeader {
+    let bad_policy: |frame_protocol|::FrameProtocolHeader = |frame_protocol|::FrameProtocolHeader {
         policy: 99u8,
-        frame_abi: |fp|::ABI_SYSV_AMD64,
-        env_abi: |fp|::ABI_SYSV_AMD64,
+        frame_abi: |frame_protocol|::ABI_SYSV_AMD64,
+        env_abi: |frame_protocol|::ABI_SYSV_AMD64,
         frame_env_id: 100u64,
         env_id: 100u64,
         frame_model_id: 200u64,
         env_model_id: 200u64,
         canonical_model_id: 200u64
     };
-    let r_pol: |fp|::FrameProtocolPlanResult = |fp|::plan_target_frame_protocols(
+    let r_pol: |frame_protocol|::FrameProtocolPlanResult = |frame_protocol|::plan_target_frame_protocols(
         bad_policy,
         1u64,
         @fns[..],
         @restores[..],
         @views[..],
         3u64,
-        @mutable out_fns[..],
-        @mutable out_slots[..]
+        @mutable output_functions[..],
+        @mutable output_slots[..]
     );
-    expect(r_pol.status == |fp|::PROTO_ERR_UNSUPPORTED_POLICY);
+    expect(r_pol.status == |frame_protocol|::PROTO_ERR_UNSUPPORTED_POLICY);
 
-    let bad_custody: [|fp|::FunctionLayoutIn; 1] = [|fp|::FunctionLayoutIn { machine_id: 1u32, frame_size_bytes: 64u64, red_zone_resident_bytes: 0u64, return_custody_kind: |fp|::CUSTODY_SAVED_LINK_SLOT, probe_interval_bytes: 4096u64, probe_touches: 0u32, restores_start: 0u64, restores_count: 0u64 }];
-    let r_cust: |fp|::FrameProtocolPlanResult = |fp|::plan_target_frame_protocols(
+    let bad_custody: [|frame_protocol|::FunctionLayoutIn; 1] = [|frame_protocol|::FunctionLayoutIn { machine_id: 1u32, frame_size_bytes: 64u64, red_zone_resident_bytes: 0u64, return_custody_kind: |frame_protocol|::CUSTODY_SAVED_LINK_SLOT, probe_interval_bytes: 4096u64, probe_touches: 0u32, restores_start: 0u64, restores_count: 0u64 }];
+    let r_cust: |frame_protocol|::FrameProtocolPlanResult = |frame_protocol|::plan_target_frame_protocols(
         header,
         1u64,
         @bad_custody[..],
         @restores[..],
         @views[..],
         3u64,
-        @mutable out_fns[..],
-        @mutable out_slots[..]
+        @mutable output_functions[..],
+        @mutable output_slots[..]
     );
-    expect(r_cust.status == |fp|::PROTO_ERR_UNSUPPORTED_CUSTODY);
+    expect(r_cust.status == |frame_protocol|::PROTO_ERR_UNSUPPORTED_CUSTODY);
 
-    let bad_probe: [|fp|::FunctionLayoutIn; 1] = [|fp|::FunctionLayoutIn { machine_id: 1u32, frame_size_bytes: 8200u64, red_zone_resident_bytes: 0u64, return_custody_kind: |fp|::CUSTODY_CALLER_STACK_SLOT, probe_interval_bytes: 4096u64, probe_touches: 2u32, restores_start: 0u64, restores_count: 0u64 }];
-    let r_probe: |fp|::FrameProtocolPlanResult = |fp|::plan_target_frame_protocols(
+    let bad_probe: [|frame_protocol|::FunctionLayoutIn; 1] = [|frame_protocol|::FunctionLayoutIn { machine_id: 1u32, frame_size_bytes: 8200u64, red_zone_resident_bytes: 0u64, return_custody_kind: |frame_protocol|::CUSTODY_CALLER_STACK_SLOT, probe_interval_bytes: 4096u64, probe_touches: 2u32, restores_start: 0u64, restores_count: 0u64 }];
+    let r_probe: |frame_protocol|::FrameProtocolPlanResult = |frame_protocol|::plan_target_frame_protocols(
         header,
         1u64,
         @bad_probe[..],
         @restores[..],
         @views[..],
         3u64,
-        @mutable out_fns[..],
-        @mutable out_slots[..]
+        @mutable output_functions[..],
+        @mutable output_slots[..]
     );
-    expect(r_probe.status == |fp|::PROTO_ERR_NON_CANONICAL_PROBE);
+    expect(r_probe.status == |frame_protocol|::PROTO_ERR_NON_CANONICAL_PROBE);
 }
 
 public machine test_aarch64_split_lower_and_scratch_selection()
     satisfies FrameProtocolTests::run
     crashes? Trap
 {
-    let views: [|fp|::RegisterViewInfo; 5] = [
-        |fp|::RegisterViewInfo {
+    let views: [|frame_protocol|::RegisterViewInfo; 5] = [
+        |frame_protocol|::RegisterViewInfo {
             view_id: 1u32,
-            reg_kind: |fp|::REG_KIND_AARCH64_X,
+            reg_kind: |frame_protocol|::REG_KIND_AARCH64_X,
             reg_number: 19u8
         },
-        |fp|::RegisterViewInfo {
+        |frame_protocol|::RegisterViewInfo {
             view_id: 2u32,
-            reg_kind: |fp|::REG_KIND_AARCH64_X,
+            reg_kind: |frame_protocol|::REG_KIND_AARCH64_X,
             reg_number: 30u8
         },
-        |fp|::RegisterViewInfo {
+        |frame_protocol|::RegisterViewInfo {
             view_id: 3u32,
-            reg_kind: |fp|::REG_KIND_AARCH64_D,
+            reg_kind: |frame_protocol|::REG_KIND_AARCH64_D,
             reg_number: 8u8
         },
-        |fp|::RegisterViewInfo {
+        |frame_protocol|::RegisterViewInfo {
             view_id: 4u32,
-            reg_kind: |fp|::REG_KIND_AARCH64_X,
+            reg_kind: |frame_protocol|::REG_KIND_AARCH64_X,
             reg_number: 16u8
         },
-        |fp|::RegisterViewInfo {
+        |frame_protocol|::RegisterViewInfo {
             view_id: 5u32,
-            reg_kind: |fp|::REG_KIND_AARCH64_X,
+            reg_kind: |frame_protocol|::REG_KIND_AARCH64_X,
             reg_number: 17u8
         }
     ];
-    let header: |fp|::FrameProtocolHeader = |fp|::FrameProtocolHeader {
-        policy: |fp|::POLICY_CANONICAL_FIXED_FRAME_V1,
-        frame_abi: |fp|::ABI_AAPCS64,
-        env_abi: |fp|::ABI_AAPCS64,
+    let header: |frame_protocol|::FrameProtocolHeader = |frame_protocol|::FrameProtocolHeader {
+        policy: |frame_protocol|::POLICY_CANONICAL_FIXED_FRAME_V1,
+        frame_abi: |frame_protocol|::ABI_AAPCS64,
+        env_abi: |frame_protocol|::ABI_AAPCS64,
         frame_env_id: 300u64,
         env_id: 300u64,
         frame_model_id: 400u64,
@@ -272,83 +272,83 @@ public machine test_aarch64_split_lower_and_scratch_selection()
         canonical_model_id: 400u64
     };
 
-    let split_restores: [|fp|::UnwindRestoreRow; 2] = [
-        |fp|::UnwindRestoreRow { view_id: 2u32, frame_offset_bytes: 608u64, size_bytes: 8u64 },
-        |fp|::UnwindRestoreRow { view_id: 1u32, frame_offset_bytes: 600u64, size_bytes: 8u64 }
+    let split_restores: [|frame_protocol|::UnwindRestoreRow; 2] = [
+        |frame_protocol|::UnwindRestoreRow { view_id: 2u32, frame_offset_bytes: 608u64, size_bytes: 8u64 },
+        |frame_protocol|::UnwindRestoreRow { view_id: 1u32, frame_offset_bytes: 600u64, size_bytes: 8u64 }
     ];
-    let split_fns: [|fp|::FunctionLayoutIn; 1] = [|fp|::FunctionLayoutIn { machine_id: 10u32, frame_size_bytes: 640u64, red_zone_resident_bytes: 0u64, return_custody_kind: |fp|::CUSTODY_SAVED_LINK_SLOT, probe_interval_bytes: 4096u64, probe_touches: 0u32, restores_start: 0u64, restores_count: 2u64 }];
-    let zf: |fp|::PlannedFrameFunction = empty_planned_fn();
-    let zs: |fp|::PlannedFrameSlot = empty_slot();
-    mutable out_fns: [|fp|::PlannedFrameFunction; 2] = [zf, zf];
-    mutable out_slots: [|fp|::PlannedFrameSlot; 4] = [zs, zs, zs, zs];
+    let split_functions: [|frame_protocol|::FunctionLayoutIn; 1] = [|frame_protocol|::FunctionLayoutIn { machine_id: 10u32, frame_size_bytes: 640u64, red_zone_resident_bytes: 0u64, return_custody_kind: |frame_protocol|::CUSTODY_SAVED_LINK_SLOT, probe_interval_bytes: 4096u64, probe_touches: 0u32, restores_start: 0u64, restores_count: 2u64 }];
+    let zf: |frame_protocol|::PlannedFrameFunction = empty_planned_fn();
+    let zs: |frame_protocol|::PlannedFrameSlot = empty_slot();
+    mutable output_functions: [|frame_protocol|::PlannedFrameFunction; 2] = [zf, zf];
+    mutable output_slots: [|frame_protocol|::PlannedFrameSlot; 4] = [zs, zs, zs, zs];
 
-    let second_value: |fp|::FrameProtocolPlanResult = |fp|::plan_target_frame_protocols(
+    let second_frame_protocol_plan_result: |frame_protocol|::FrameProtocolPlanResult = |frame_protocol|::plan_target_frame_protocols(
         header,
         1u64,
-        @split_fns[..],
+        @split_functions[..],
         @split_restores[..],
         @views[..],
         5u64,
-        @mutable out_fns[..],
-        @mutable out_slots[..]
+        @mutable output_functions[..],
+        @mutable output_slots[..]
     );
-    expect(second_value.status == |fp|::PROTO_OK);
-    expect(out_fns[0u64].split_lower_bytes == 592u64);
-    expect(out_fns[0u64].address_scratch_reg == |fp|::SCRATCH_NONE);
-    expect(!out_fns[0u64].effects.uses_address_scratch);
+    expect(second_frame_protocol_plan_result.status == |frame_protocol|::PROTO_OK);
+    expect(output_functions[0u64].split_lower_bytes == 592u64);
+    expect(output_functions[0u64].address_scratch_reg == |frame_protocol|::SCRATCH_NONE);
+    expect(!output_functions[0u64].effects.uses_address_scratch);
 
-    let huge_restores: [|fp|::UnwindRestoreRow; 2] = [
-        |fp|::UnwindRestoreRow {
+    let huge_restores: [|frame_protocol|::UnwindRestoreRow; 2] = [
+        |frame_protocol|::UnwindRestoreRow {
             view_id: 3u32,
             frame_offset_bytes: 36000u64,
             size_bytes: 8u64
         },
-        |fp|::UnwindRestoreRow { view_id: 4u32, frame_offset_bytes: 0u64, size_bytes: 8u64 }
+        |frame_protocol|::UnwindRestoreRow { view_id: 4u32, frame_offset_bytes: 0u64, size_bytes: 8u64 }
     ];
-    let huge_fns: [|fp|::FunctionLayoutIn; 1] = [|fp|::FunctionLayoutIn { machine_id: 11u32, frame_size_bytes: 40960u64, red_zone_resident_bytes: 0u64, return_custody_kind: |fp|::CUSTODY_LIVE_LINK_REGISTER, probe_interval_bytes: 4096u64, probe_touches: 10u32, restores_start: 0u64, restores_count: 2u64 }];
-    let r2: |fp|::FrameProtocolPlanResult = |fp|::plan_target_frame_protocols(
+    let huge_functions: [|frame_protocol|::FunctionLayoutIn; 1] = [|frame_protocol|::FunctionLayoutIn { machine_id: 11u32, frame_size_bytes: 40960u64, red_zone_resident_bytes: 0u64, return_custody_kind: |frame_protocol|::CUSTODY_LIVE_LINK_REGISTER, probe_interval_bytes: 4096u64, probe_touches: 10u32, restores_start: 0u64, restores_count: 2u64 }];
+    let target_frame_protocols_result_2: |frame_protocol|::FrameProtocolPlanResult = |frame_protocol|::plan_target_frame_protocols(
         header,
         1u64,
-        @huge_fns[..],
+        @huge_functions[..],
         @huge_restores[..],
         @views[..],
         5u64,
-        @mutable out_fns[..],
-        @mutable out_slots[..]
+        @mutable output_functions[..],
+        @mutable output_slots[..]
     );
-    expect(r2.status == |fp|::PROTO_OK);
-    expect(out_fns[0u64].split_lower_bytes == 0u64);
-    expect(out_fns[0u64].address_scratch_reg == 17u8);
-    expect(out_fns[0u64].effects.uses_address_scratch);
-    expect(out_fns[0u64].effects.address_scratch_reg == 17u8);
+    expect(target_frame_protocols_result_2.status == |frame_protocol|::PROTO_OK);
+    expect(output_functions[0u64].split_lower_bytes == 0u64);
+    expect(output_functions[0u64].address_scratch_reg == 17u8);
+    expect(output_functions[0u64].effects.uses_address_scratch);
+    expect(output_functions[0u64].effects.address_scratch_reg == 17u8);
 
-    let both_restores: [|fp|::UnwindRestoreRow; 2] = [
-        |fp|::UnwindRestoreRow {
+    let both_restores: [|frame_protocol|::UnwindRestoreRow; 2] = [
+        |frame_protocol|::UnwindRestoreRow {
             view_id: 5u32,
             frame_offset_bytes: 36000u64,
             size_bytes: 8u64
         },
-        |fp|::UnwindRestoreRow { view_id: 4u32, frame_offset_bytes: 0u64, size_bytes: 8u64 }
+        |frame_protocol|::UnwindRestoreRow { view_id: 4u32, frame_offset_bytes: 0u64, size_bytes: 8u64 }
     ];
-    let r3: |fp|::FrameProtocolPlanResult = |fp|::plan_target_frame_protocols(
+    let target_frame_protocols_result_3: |frame_protocol|::FrameProtocolPlanResult = |frame_protocol|::plan_target_frame_protocols(
         header,
         1u64,
-        @huge_fns[..],
+        @huge_functions[..],
         @both_restores[..],
         @views[..],
         5u64,
-        @mutable out_fns[..],
-        @mutable out_slots[..]
+        @mutable output_functions[..],
+        @mutable output_slots[..]
     );
-    expect(r3.status == |fp|::PROTO_ERR_NON_CANONICAL_SLOTS);
+    expect(target_frame_protocols_result_3.status == |frame_protocol|::PROTO_ERR_NON_CANONICAL_SLOTS);
 }
 
 public machine test_physical_stack_direct_tail_and_callable_calls()
     satisfies FrameProtocolTests::run
     crashes? Trap
 {
-    let fns: [|sd|::StackFunctionIn; 3] = [
-        |sd|::StackFunctionIn {
+    let fns: [|physical_stack_demand|::StackFunctionIn; 3] = [
+        |physical_stack_demand|::StackFunctionIn {
             machine_id: 1u32,
             layout_machine_id: 1u32,
             allocated_machine_id: 1u32,
@@ -362,7 +362,7 @@ public machine test_physical_stack_direct_tail_and_callable_calls()
             foreign_start: 0u64,
             foreign_count: 0u64
         },
-        |sd|::StackFunctionIn {
+        |physical_stack_demand|::StackFunctionIn {
             machine_id: 2u32,
             layout_machine_id: 2u32,
             allocated_machine_id: 2u32,
@@ -376,7 +376,7 @@ public machine test_physical_stack_direct_tail_and_callable_calls()
             foreign_start: 0u64,
             foreign_count: 0u64
         },
-        |sd|::StackFunctionIn {
+        |physical_stack_demand|::StackFunctionIn {
             machine_id: 3u32,
             layout_machine_id: 3u32,
             allocated_machine_id: 3u32,
@@ -391,90 +391,90 @@ public machine test_physical_stack_direct_tail_and_callable_calls()
             foreign_count: 0u64
         }
     ];
-    let insts: [|sd|::SelectedInstRow; 5] = [
-        |sd|::SelectedInstRow {
+    let instructions: [|physical_stack_demand|::SelectedInstRow; 5] = [
+        |physical_stack_demand|::SelectedInstRow {
             inst_id: 10u32,
-            call_kind: |sd|::INST_CALL_NONE,
+            call_kind: |physical_stack_demand|::INST_CALL_NONE,
             selected_target_or_contract: 0u32
         },
-        |sd|::SelectedInstRow {
+        |physical_stack_demand|::SelectedInstRow {
             inst_id: 11u32,
-            call_kind: |sd|::INST_CALL_DIRECT,
+            call_kind: |physical_stack_demand|::INST_CALL_DIRECT,
             selected_target_or_contract: 2u32
         },
-        |sd|::SelectedInstRow {
+        |physical_stack_demand|::SelectedInstRow {
             inst_id: 12u32,
-            call_kind: |sd|::INST_TAIL_CALL_DIRECT,
+            call_kind: |physical_stack_demand|::INST_TAIL_CALL_DIRECT,
             selected_target_or_contract: 2u32
         },
-        |sd|::SelectedInstRow {
+        |physical_stack_demand|::SelectedInstRow {
             inst_id: 13u32,
-            call_kind: |sd|::INST_CALL_CALLABLE,
+            call_kind: |physical_stack_demand|::INST_CALL_CALLABLE,
             selected_target_or_contract: 77u32
         },
-        |sd|::SelectedInstRow {
+        |physical_stack_demand|::SelectedInstRow {
             inst_id: 20u32,
-            call_kind: |sd|::INST_CALL_CALLABLE,
+            call_kind: |physical_stack_demand|::INST_CALL_CALLABLE,
             selected_target_or_contract: 88u32
         }
     ];
-    let contracts: [|sd|::CallContractRow; 4] = [
-        |sd|::CallContractRow {
+    let contracts: [|physical_stack_demand|::CallContractRow; 4] = [
+        |physical_stack_demand|::CallContractRow {
             inst_id: 11u32,
-            target_kind: |sd|::CONTRACT_TARGET_MACHINE,
+            target_kind: |physical_stack_demand|::CONTRACT_TARGET_MACHINE,
             target_machine_or_callee: 2u32,
             contract_id: 0u32,
-            owner_kind: |sd|::OWNER_OPERATION,
+            owner_kind: |physical_stack_demand|::OWNER_OPERATION,
             owner_id: 101u32,
             owner_action_ordinal: 0u32
         },
-        |sd|::CallContractRow {
+        |physical_stack_demand|::CallContractRow {
             inst_id: 12u32,
-            target_kind: |sd|::CONTRACT_TARGET_MACHINE,
+            target_kind: |physical_stack_demand|::CONTRACT_TARGET_MACHINE,
             target_machine_or_callee: 2u32,
             contract_id: 0u32,
-            owner_kind: |sd|::OWNER_OPERATION,
+            owner_kind: |physical_stack_demand|::OWNER_OPERATION,
             owner_id: 102u32,
             owner_action_ordinal: 0u32
         },
-        |sd|::CallContractRow {
+        |physical_stack_demand|::CallContractRow {
             inst_id: 13u32,
-            target_kind: |sd|::CONTRACT_TARGET_CALLABLE,
+            target_kind: |physical_stack_demand|::CONTRACT_TARGET_CALLABLE,
             target_machine_or_callee: 500u32,
             contract_id: 77u32,
-            owner_kind: |sd|::OWNER_OPERATION,
+            owner_kind: |physical_stack_demand|::OWNER_OPERATION,
             owner_id: 103u32,
             owner_action_ordinal: 0u32
         },
-        |sd|::CallContractRow {
+        |physical_stack_demand|::CallContractRow {
             inst_id: 20u32,
-            target_kind: |sd|::CONTRACT_TARGET_CALLABLE,
+            target_kind: |physical_stack_demand|::CONTRACT_TARGET_CALLABLE,
             target_machine_or_callee: 600u32,
             contract_id: 88u32,
-            owner_kind: |sd|::OWNER_OPERATION,
+            owner_kind: |physical_stack_demand|::OWNER_OPERATION,
             owner_id: 201u32,
             owner_action_ordinal: 0u32
         }
     ];
     let reached: [u32; 2] = [1u32, 2u32];
-    let invs: [|sd|::CallableInvocationRow; 1] = [|sd|::CallableInvocationRow { caller_machine_id: 1u32, owner_kind: |sd|::OWNER_OPERATION, owner_id: 103u32, owner_action_ordinal: 0u32, callee_id: 500u32, contract_id: 77u32, resolved: true, targets_start: 0u64, targets_count: 2u64 }];
+    let invs: [|physical_stack_demand|::CallableInvocationRow; 1] = [|physical_stack_demand|::CallableInvocationRow { caller_machine_id: 1u32, owner_kind: |physical_stack_demand|::OWNER_OPERATION, owner_id: 103u32, owner_action_ordinal: 0u32, callee_id: 500u32, contract_id: 77u32, resolved: true, targets_start: 0u64, targets_count: 2u64 }];
     let callable_targets: [u32; 2] = [2u32, 3u32];
-    let foreign_empty: [|sd|::ForeignCallRow; 1] = [|sd|::ForeignCallRow { inst_id: 0u32, invocation_site_id: 0u32, is_syscall: false, declared_extent_bytes: 0u32, callbacks_start: 0u64, callbacks_count: 0u64 }];
-    let cb_empty: [|sd|::ForeignCallbackRow; 1] = [|sd|::ForeignCallbackRow { callback_function: 0u32, registrar_invokes_callback: false }];
-    let zf: |sd|::PhysicalStackFunctionOut = empty_stack_fn();
-    let zc: |sd|::PhysicalStackCallOut = empty_stack_call();
-    let zfc: |sd|::PhysicalForeignCallOut = empty_foreign_call();
-    mutable out_fns: [|sd|::PhysicalStackFunctionOut; 3] = [zf, zf, zf];
-    mutable out_calls: [|sd|::PhysicalStackCallOut; 6] = [zc, zc, zc, zc, zc, zc];
-    mutable out_foreign: [|sd|::PhysicalForeignCallOut; 2] = [zfc, zfc];
-    mutable out_cbs: [u32; 2] = [0u32, 0u32];
+    let foreign_empty: [|physical_stack_demand|::ForeignCallRow; 1] = [|physical_stack_demand|::ForeignCallRow { inst_id: 0u32, invocation_site_id: 0u32, is_syscall: false, declared_extent_bytes: 0u32, callbacks_start: 0u64, callbacks_count: 0u64 }];
+    let cb_empty: [|physical_stack_demand|::ForeignCallbackRow; 1] = [|physical_stack_demand|::ForeignCallbackRow { callback_function: 0u32, registrar_invokes_callback: false }];
+    let zf: |physical_stack_demand|::PhysicalStackFunctionOut = empty_stack_fn();
+    let zc: |physical_stack_demand|::PhysicalStackCallOut = empty_stack_call();
+    let zfc: |physical_stack_demand|::PhysicalForeignCallOut = empty_foreign_call();
+    mutable output_functions: [|physical_stack_demand|::PhysicalStackFunctionOut; 3] = [zf, zf, zf];
+    mutable output_calls: [|physical_stack_demand|::PhysicalStackCallOut; 6] = [zc, zc, zc, zc, zc, zc];
+    mutable output_foreign: [|physical_stack_demand|::PhysicalForeignCallOut; 2] = [zfc, zfc];
+    mutable output_cbs: [u32; 2] = [0u32, 0u32];
 
-    let outcome: |sd|::PhysicalStackPlanResult = |sd|::plan_physical_stack_program_for_entry(
+    let outcome: |physical_stack_demand|::PhysicalStackPlanResult = |physical_stack_demand|::plan_physical_stack_program_for_entry(
         true,
-        |sd|::ARCH_X86_64,
+        |physical_stack_demand|::ARCH_X86_64,
         3u64,
         @fns[..],
-        @insts[..],
+        @instructions[..],
         @contracts[..],
         @reached[..],
         2u64,
@@ -483,30 +483,30 @@ public machine test_physical_stack_direct_tail_and_callable_calls()
         @callable_targets[..],
         @foreign_empty[..],
         @cb_empty[..],
-        @mutable out_fns[..],
-        @mutable out_calls[..],
-        @mutable out_foreign[..],
-        @mutable out_cbs[..]
+        @mutable output_functions[..],
+        @mutable output_calls[..],
+        @mutable output_foreign[..],
+        @mutable output_cbs[..]
     );
-    expect(outcome.status == |sd|::STACK_OK);
+    expect(outcome.status == |physical_stack_demand|::STACK_OK);
     expect(outcome.function_count == 3u64);
     expect(outcome.total_calls == 4u64);
-    expect(out_fns[0u64].local_peak_bytes == 72u64);
-    expect(out_fns[0u64].calls_count == 4u64);
-    expect(out_calls[0u64].target_machine == 2u32 && out_calls[0u64].caller_live_bytes == 72u32);
-    expect(out_calls[1u64].target_machine == 2u32 && out_calls[1u64].caller_live_bytes == 0u32);
-    expect(out_calls[2u64].target_machine == 2u32 && out_calls[2u64].caller_live_bytes == 72u32);
-    expect(out_calls[3u64].target_machine == 3u32 && out_calls[3u64].caller_live_bytes == 72u32);
-    expect(out_fns[1u64].local_peak_bytes == 48u64);
-    expect(out_fns[2u64].calls_count == 0u64);
+    expect(output_functions[0u64].local_peak_bytes == 72u64);
+    expect(output_functions[0u64].calls_count == 4u64);
+    expect(output_calls[0u64].target_machine == 2u32 && output_calls[0u64].caller_live_bytes == 72u32);
+    expect(output_calls[1u64].target_machine == 2u32 && output_calls[1u64].caller_live_bytes == 0u32);
+    expect(output_calls[2u64].target_machine == 2u32 && output_calls[2u64].caller_live_bytes == 72u32);
+    expect(output_calls[3u64].target_machine == 3u32 && output_calls[3u64].caller_live_bytes == 72u32);
+    expect(output_functions[1u64].local_peak_bytes == 48u64);
+    expect(output_functions[2u64].calls_count == 0u64);
 
     let reached_all: [u32; 3] = [1u32, 2u32, 3u32];
-    let r_lost: |sd|::PhysicalStackPlanResult = |sd|::plan_physical_stack_program_for_entry(
+    let r_lost: |physical_stack_demand|::PhysicalStackPlanResult = |physical_stack_demand|::plan_physical_stack_program_for_entry(
         true,
-        |sd|::ARCH_X86_64,
+        |physical_stack_demand|::ARCH_X86_64,
         3u64,
         @fns[..],
-        @insts[..],
+        @instructions[..],
         @contracts[..],
         @reached_all[..],
         3u64,
@@ -515,37 +515,37 @@ public machine test_physical_stack_direct_tail_and_callable_calls()
         @callable_targets[..],
         @foreign_empty[..],
         @cb_empty[..],
-        @mutable out_fns[..],
-        @mutable out_calls[..],
-        @mutable out_foreign[..],
-        @mutable out_cbs[..]
+        @mutable output_functions[..],
+        @mutable output_calls[..],
+        @mutable output_foreign[..],
+        @mutable output_cbs[..]
     );
-    expect(r_lost.status == |sd|::STACK_ERR_LOST_REACHED_CALLABLE);
+    expect(r_lost.status == |physical_stack_demand|::STACK_ERR_LOST_REACHED_CALLABLE);
 }
 
 public machine test_physical_stack_foreign_calls_and_callbacks()
     satisfies FrameProtocolTests::run
     crashes? Trap
 {
-    let fns: [|sd|::StackFunctionIn; 1] = [|sd|::StackFunctionIn { machine_id: 1u32, layout_machine_id: 1u32, allocated_machine_id: 1u32, frame_size_bytes: 96u64, red_zone_resident_bytes: 32u64, max_temporary_bytes: 0u32, insts_start: 0u64, insts_count: 2u64, contracts_start: 0u64, contracts_count: 0u64, foreign_start: 0u64, foreign_count: 2u64 }];
-    let insts: [|sd|::SelectedInstRow; 2] = [
-        |sd|::SelectedInstRow {
+    let fns: [|physical_stack_demand|::StackFunctionIn; 1] = [|physical_stack_demand|::StackFunctionIn { machine_id: 1u32, layout_machine_id: 1u32, allocated_machine_id: 1u32, frame_size_bytes: 96u64, red_zone_resident_bytes: 32u64, max_temporary_bytes: 0u32, insts_start: 0u64, insts_count: 2u64, contracts_start: 0u64, contracts_count: 0u64, foreign_start: 0u64, foreign_count: 2u64 }];
+    let instructions: [|physical_stack_demand|::SelectedInstRow; 2] = [
+        |physical_stack_demand|::SelectedInstRow {
             inst_id: 50u32,
-            call_kind: |sd|::INST_CALL_NONE,
+            call_kind: |physical_stack_demand|::INST_CALL_NONE,
             selected_target_or_contract: 0u32
         },
-        |sd|::SelectedInstRow {
+        |physical_stack_demand|::SelectedInstRow {
             inst_id: 51u32,
-            call_kind: |sd|::INST_CALL_NONE,
+            call_kind: |physical_stack_demand|::INST_CALL_NONE,
             selected_target_or_contract: 0u32
         }
     ];
-    let contracts_empty: [|sd|::CallContractRow; 1] = [|sd|::CallContractRow { inst_id: 0u32, target_kind: 0u8, target_machine_or_callee: 0u32, contract_id: 0u32, owner_kind: 0u8, owner_id: 0u32, owner_action_ordinal: 0u32 }];
+    let contracts_empty: [|physical_stack_demand|::CallContractRow; 1] = [|physical_stack_demand|::CallContractRow { inst_id: 0u32, target_kind: 0u8, target_machine_or_callee: 0u32, contract_id: 0u32, owner_kind: 0u8, owner_id: 0u32, owner_action_ordinal: 0u32 }];
     let reached_empty: [u32; 1] = [1u32];
-    let invs_empty: [|sd|::CallableInvocationRow; 1] = [|sd|::CallableInvocationRow { caller_machine_id: 0u32, owner_kind: 0u8, owner_id: 0u32, owner_action_ordinal: 0u32, callee_id: 0u32, contract_id: 0u32, resolved: false, targets_start: 0u64, targets_count: 0u64 }];
+    let invs_empty: [|physical_stack_demand|::CallableInvocationRow; 1] = [|physical_stack_demand|::CallableInvocationRow { caller_machine_id: 0u32, owner_kind: 0u8, owner_id: 0u32, owner_action_ordinal: 0u32, callee_id: 0u32, contract_id: 0u32, resolved: false, targets_start: 0u64, targets_count: 0u64 }];
     let targets_empty: [u32; 1] = [0u32];
-    let foreigns: [|sd|::ForeignCallRow; 2] = [
-        |sd|::ForeignCallRow {
+    let foreigns: [|physical_stack_demand|::ForeignCallRow; 2] = [
+        |physical_stack_demand|::ForeignCallRow {
             inst_id: 50u32,
             invocation_site_id: 901u32,
             is_syscall: false,
@@ -553,7 +553,7 @@ public machine test_physical_stack_foreign_calls_and_callbacks()
             callbacks_start: 0u64,
             callbacks_count: 3u64
         },
-        |sd|::ForeignCallRow {
+        |physical_stack_demand|::ForeignCallRow {
             inst_id: 51u32,
             invocation_site_id: 902u32,
             is_syscall: true,
@@ -562,25 +562,25 @@ public machine test_physical_stack_foreign_calls_and_callbacks()
             callbacks_count: 0u64
         }
     ];
-    let cbs: [|sd|::ForeignCallbackRow; 3] = [
-        |sd|::ForeignCallbackRow { callback_function: 7u32, registrar_invokes_callback: true },
-        |sd|::ForeignCallbackRow { callback_function: 8u32, registrar_invokes_callback: false },
-        |sd|::ForeignCallbackRow { callback_function: 9u32, registrar_invokes_callback: true }
+    let cbs: [|physical_stack_demand|::ForeignCallbackRow; 3] = [
+        |physical_stack_demand|::ForeignCallbackRow { callback_function: 7u32, registrar_invokes_callback: true },
+        |physical_stack_demand|::ForeignCallbackRow { callback_function: 8u32, registrar_invokes_callback: false },
+        |physical_stack_demand|::ForeignCallbackRow { callback_function: 9u32, registrar_invokes_callback: true }
     ];
-    let zf: |sd|::PhysicalStackFunctionOut = empty_stack_fn();
-    let zc: |sd|::PhysicalStackCallOut = empty_stack_call();
-    let zfc: |sd|::PhysicalForeignCallOut = empty_foreign_call();
-    mutable out_fns: [|sd|::PhysicalStackFunctionOut; 1] = [zf];
-    mutable out_calls: [|sd|::PhysicalStackCallOut; 1] = [zc];
-    mutable out_foreign: [|sd|::PhysicalForeignCallOut; 2] = [zfc, zfc];
-    mutable out_cbs: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
+    let zf: |physical_stack_demand|::PhysicalStackFunctionOut = empty_stack_fn();
+    let zc: |physical_stack_demand|::PhysicalStackCallOut = empty_stack_call();
+    let zfc: |physical_stack_demand|::PhysicalForeignCallOut = empty_foreign_call();
+    mutable output_functions: [|physical_stack_demand|::PhysicalStackFunctionOut; 1] = [zf];
+    mutable output_calls: [|physical_stack_demand|::PhysicalStackCallOut; 1] = [zc];
+    mutable output_foreign: [|physical_stack_demand|::PhysicalForeignCallOut; 2] = [zfc, zfc];
+    mutable output_cbs: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
 
-    let outcome: |sd|::PhysicalStackPlanResult = |sd|::plan_physical_stack_program_for_entry(
+    let outcome: |physical_stack_demand|::PhysicalStackPlanResult = |physical_stack_demand|::plan_physical_stack_program_for_entry(
         true,
-        |sd|::ARCH_X86_64,
+        |physical_stack_demand|::ARCH_X86_64,
         1u64,
         @fns[..],
-        @insts[..],
+        @instructions[..],
         @contracts_empty[..],
         @reached_empty[..],
         1u64,
@@ -589,30 +589,30 @@ public machine test_physical_stack_foreign_calls_and_callbacks()
         @targets_empty[..],
         @foreigns[..],
         @cbs[..],
-        @mutable out_fns[..],
-        @mutable out_calls[..],
-        @mutable out_foreign[..],
-        @mutable out_cbs[..]
+        @mutable output_functions[..],
+        @mutable output_calls[..],
+        @mutable output_foreign[..],
+        @mutable output_cbs[..]
     );
-    expect(outcome.status == |sd|::STACK_OK);
+    expect(outcome.status == |physical_stack_demand|::STACK_OK);
     expect(outcome.total_foreign_calls == 2u64);
     expect(outcome.total_callbacks == 2u64);
-    expect(out_foreign[0u64].owner_id == 901u32);
-    expect(out_foreign[0u64].caller_live_bytes == 72u32);
-    expect(out_foreign[0u64].invoked_callbacks_count == 2u64);
-    expect(out_cbs[0u64] == 7u32 && out_cbs[1u64] == 9u32);
-    expect(out_foreign[1u64].owner_id == 902u32);
-    expect(out_foreign[1u64].caller_live_bytes == 64u32);
-    expect(out_foreign[1u64].invoked_callbacks_count == 0u64);
+    expect(output_foreign[0u64].owner_id == 901u32);
+    expect(output_foreign[0u64].caller_live_bytes == 72u32);
+    expect(output_foreign[0u64].invoked_callbacks_count == 2u64);
+    expect(output_cbs[0u64] == 7u32 && output_cbs[1u64] == 9u32);
+    expect(output_foreign[1u64].owner_id == 902u32);
+    expect(output_foreign[1u64].caller_live_bytes == 64u32);
+    expect(output_foreign[1u64].invoked_callbacks_count == 0u64);
 
-    let bad_foreign: [|sd|::ForeignCallRow; 1] = [|sd|::ForeignCallRow { inst_id: 999u32, invocation_site_id: 903u32, is_syscall: false, declared_extent_bytes: 0u32, callbacks_start: 0u64, callbacks_count: 0u64 }];
-    let fns_bad: [|sd|::StackFunctionIn; 1] = [|sd|::StackFunctionIn { machine_id: 1u32, layout_machine_id: 1u32, allocated_machine_id: 1u32, frame_size_bytes: 96u64, red_zone_resident_bytes: 32u64, max_temporary_bytes: 0u32, insts_start: 0u64, insts_count: 2u64, contracts_start: 0u64, contracts_count: 0u64, foreign_start: 0u64, foreign_count: 1u64 }];
-    let r_bad: |sd|::PhysicalStackPlanResult = |sd|::plan_physical_stack_program_for_entry(
+    let bad_foreign: [|physical_stack_demand|::ForeignCallRow; 1] = [|physical_stack_demand|::ForeignCallRow { inst_id: 999u32, invocation_site_id: 903u32, is_syscall: false, declared_extent_bytes: 0u32, callbacks_start: 0u64, callbacks_count: 0u64 }];
+    let functions_bad: [|physical_stack_demand|::StackFunctionIn; 1] = [|physical_stack_demand|::StackFunctionIn { machine_id: 1u32, layout_machine_id: 1u32, allocated_machine_id: 1u32, frame_size_bytes: 96u64, red_zone_resident_bytes: 32u64, max_temporary_bytes: 0u32, insts_start: 0u64, insts_count: 2u64, contracts_start: 0u64, contracts_count: 0u64, foreign_start: 0u64, foreign_count: 1u64 }];
+    let r_bad: |physical_stack_demand|::PhysicalStackPlanResult = |physical_stack_demand|::plan_physical_stack_program_for_entry(
         true,
-        |sd|::ARCH_X86_64,
+        |physical_stack_demand|::ARCH_X86_64,
         1u64,
-        @fns_bad[..],
-        @insts[..],
+        @functions_bad[..],
+        @instructions[..],
         @contracts_empty[..],
         @reached_empty[..],
         1u64,
@@ -621,12 +621,12 @@ public machine test_physical_stack_foreign_calls_and_callbacks()
         @targets_empty[..],
         @bad_foreign[..],
         @cbs[..],
-        @mutable out_fns[..],
-        @mutable out_calls[..],
-        @mutable out_foreign[..],
-        @mutable out_cbs[..]
+        @mutable output_functions[..],
+        @mutable output_calls[..],
+        @mutable output_foreign[..],
+        @mutable output_cbs[..]
     );
-    expect(r_bad.status == |sd|::STACK_ERR_MISSING_FOREIGN_INST);
+    expect(r_bad.status == |physical_stack_demand|::STACK_ERR_MISSING_FOREIGN_INST);
 }
 
 public machine test_frame_protocol_and_stack_demand_fail_closed_guards()
@@ -635,123 +635,123 @@ public machine test_frame_protocol_and_stack_demand_fail_closed_guards()
 {
     // 1. frame_protocol: duplicate preserved register is refused with PROTO_ERR_NON_CANONICAL_SLOTS,
     //    and invalid probe refuses without mutating out_slots.
-    let views: [|fp|::RegisterViewInfo; 1] = [|fp|::RegisterViewInfo { view_id: 10u32, reg_kind: |fp|::REG_KIND_X86_GPR, reg_number: 3u8 }];
-    let dup_restores: [|fp|::UnwindRestoreRow; 2] = [
-        |fp|::UnwindRestoreRow { view_id: 10u32, frame_offset_bytes: 16u64, size_bytes: 8u64 },
-        |fp|::UnwindRestoreRow { view_id: 10u32, frame_offset_bytes: 8u64, size_bytes: 8u64 }
+    let views: [|frame_protocol|::RegisterViewInfo; 1] = [|frame_protocol|::RegisterViewInfo { view_id: 10u32, reg_kind: |frame_protocol|::REG_KIND_X86_GPR, reg_number: 3u8 }];
+    let dup_restores: [|frame_protocol|::UnwindRestoreRow; 2] = [
+        |frame_protocol|::UnwindRestoreRow { view_id: 10u32, frame_offset_bytes: 16u64, size_bytes: 8u64 },
+        |frame_protocol|::UnwindRestoreRow { view_id: 10u32, frame_offset_bytes: 8u64, size_bytes: 8u64 }
     ];
-    let dup_fns: [|fp|::FunctionLayoutIn; 1] = [|fp|::FunctionLayoutIn { machine_id: 1u32, frame_size_bytes: 32u64, red_zone_resident_bytes: 0u64, return_custody_kind: |fp|::CUSTODY_CALLER_STACK_SLOT, probe_interval_bytes: 4096u64, probe_touches: 0u32, restores_start: 0u64, restores_count: 2u64 }];
-    let header: |fp|::FrameProtocolHeader = |fp|::FrameProtocolHeader {
-        policy: |fp|::POLICY_CANONICAL_FIXED_FRAME_V1,
-        frame_abi: |fp|::ABI_SYSV_AMD64,
-        env_abi: |fp|::ABI_SYSV_AMD64,
+    let dup_functions: [|frame_protocol|::FunctionLayoutIn; 1] = [|frame_protocol|::FunctionLayoutIn { machine_id: 1u32, frame_size_bytes: 32u64, red_zone_resident_bytes: 0u64, return_custody_kind: |frame_protocol|::CUSTODY_CALLER_STACK_SLOT, probe_interval_bytes: 4096u64, probe_touches: 0u32, restores_start: 0u64, restores_count: 2u64 }];
+    let header: |frame_protocol|::FrameProtocolHeader = |frame_protocol|::FrameProtocolHeader {
+        policy: |frame_protocol|::POLICY_CANONICAL_FIXED_FRAME_V1,
+        frame_abi: |frame_protocol|::ABI_SYSV_AMD64,
+        env_abi: |frame_protocol|::ABI_SYSV_AMD64,
         frame_env_id: 1u64,
         env_id: 1u64,
         frame_model_id: 2u64,
         env_model_id: 2u64,
         canonical_model_id: 2u64
     };
-    let zf: |fp|::PlannedFrameFunction = empty_planned_fn();
-    let sentinel_slot: |fp|::PlannedFrameSlot = |fp|::PlannedFrameSlot { view_id: 777u32, offset_bytes: 0u64, size_bytes: 0u64 };
-    mutable out_fp_fns: [|fp|::PlannedFrameFunction; 1] = [zf];
-    mutable out_fp_slots: [|fp|::PlannedFrameSlot; 2] = [sentinel_slot, sentinel_slot];
-    let r_dup: |fp|::FrameProtocolPlanResult = |fp|::plan_target_frame_protocols(
+    let zf: |frame_protocol|::PlannedFrameFunction = empty_planned_fn();
+    let sentinel_slot: |frame_protocol|::PlannedFrameSlot = |frame_protocol|::PlannedFrameSlot { view_id: 777u32, offset_bytes: 0u64, size_bytes: 0u64 };
+    mutable output_fp_functions: [|frame_protocol|::PlannedFrameFunction; 1] = [zf];
+    mutable output_fp_slots: [|frame_protocol|::PlannedFrameSlot; 2] = [sentinel_slot, sentinel_slot];
+    let r_dup: |frame_protocol|::FrameProtocolPlanResult = |frame_protocol|::plan_target_frame_protocols(
         header,
         1u64,
-        @dup_fns[..],
+        @dup_functions[..],
         @dup_restores[..],
         @views[..],
         1u64,
-        @mutable out_fp_fns[..],
-        @mutable out_fp_slots[..]
+        @mutable output_fp_functions[..],
+        @mutable output_fp_slots[..]
     );
-    expect(r_dup.status == |fp|::PROTO_ERR_NON_CANONICAL_SLOTS);
+    expect(r_dup.status == |frame_protocol|::PROTO_ERR_NON_CANONICAL_SLOTS);
 
     // Invalid probe leaves out_slots untouched.
-    out_fp_slots[0u64] = sentinel_slot;
-    let bad_probe_fns: [|fp|::FunctionLayoutIn; 1] = [|fp|::FunctionLayoutIn { machine_id: 1u32, frame_size_bytes: 8192u64, red_zone_resident_bytes: 0u64, return_custody_kind: |fp|::CUSTODY_CALLER_STACK_SLOT, probe_interval_bytes: 4096u64, probe_touches: 0u32, restores_start: 0u64, restores_count: 1u64 }];
-    let r_probe: |fp|::FrameProtocolPlanResult = |fp|::plan_target_frame_protocols(
+    output_fp_slots[0u64] = sentinel_slot;
+    let bad_probe_functions: [|frame_protocol|::FunctionLayoutIn; 1] = [|frame_protocol|::FunctionLayoutIn { machine_id: 1u32, frame_size_bytes: 8192u64, red_zone_resident_bytes: 0u64, return_custody_kind: |frame_protocol|::CUSTODY_CALLER_STACK_SLOT, probe_interval_bytes: 4096u64, probe_touches: 0u32, restores_start: 0u64, restores_count: 1u64 }];
+    let r_probe: |frame_protocol|::FrameProtocolPlanResult = |frame_protocol|::plan_target_frame_protocols(
         header,
         1u64,
-        @bad_probe_fns[..],
+        @bad_probe_functions[..],
         @dup_restores[..],
         @views[..],
         1u64,
-        @mutable out_fp_fns[..],
-        @mutable out_fp_slots[..]
+        @mutable output_fp_functions[..],
+        @mutable output_fp_slots[..]
     );
-    expect(r_probe.status == |fp|::PROTO_ERR_NON_CANONICAL_PROBE);
-    expect(out_fp_slots[0u64].view_id == 777u32);
+    expect(r_probe.status == |frame_protocol|::PROTO_ERR_NON_CANONICAL_PROBE);
+    expect(output_fp_slots[0u64].view_id == 777u32);
 
     // Duplicate view_id in register view catalog fails closed with PROTO_ERR_MODEL_MISMATCH.
-    let dup_views: [|fp|::RegisterViewInfo; 2] = [
-        |fp|::RegisterViewInfo {
+    let dup_views: [|frame_protocol|::RegisterViewInfo; 2] = [
+        |frame_protocol|::RegisterViewInfo {
             view_id: 10u32,
-            reg_kind: |fp|::REG_KIND_X86_GPR,
+            reg_kind: |frame_protocol|::REG_KIND_X86_GPR,
             reg_number: 3u8
         },
-        |fp|::RegisterViewInfo {
+        |frame_protocol|::RegisterViewInfo {
             view_id: 10u32,
-            reg_kind: |fp|::REG_KIND_X86_GPR,
+            reg_kind: |frame_protocol|::REG_KIND_X86_GPR,
             reg_number: 12u8
         }
     ];
-    let one_restore: [|fp|::UnwindRestoreRow; 1] = [|fp|::UnwindRestoreRow { view_id: 10u32, frame_offset_bytes: 8u64, size_bytes: 8u64 }];
-    let one_fn_fp: [|fp|::FunctionLayoutIn; 1] = [|fp|::FunctionLayoutIn { machine_id: 1u32, frame_size_bytes: 32u64, red_zone_resident_bytes: 0u64, return_custody_kind: |fp|::CUSTODY_CALLER_STACK_SLOT, probe_interval_bytes: 4096u64, probe_touches: 0u32, restores_start: 0u64, restores_count: 1u64 }];
-    let r_dup_view: |fp|::FrameProtocolPlanResult = |fp|::plan_target_frame_protocols(
+    let one_restore: [|frame_protocol|::UnwindRestoreRow; 1] = [|frame_protocol|::UnwindRestoreRow { view_id: 10u32, frame_offset_bytes: 8u64, size_bytes: 8u64 }];
+    let one_function_fp: [|frame_protocol|::FunctionLayoutIn; 1] = [|frame_protocol|::FunctionLayoutIn { machine_id: 1u32, frame_size_bytes: 32u64, red_zone_resident_bytes: 0u64, return_custody_kind: |frame_protocol|::CUSTODY_CALLER_STACK_SLOT, probe_interval_bytes: 4096u64, probe_touches: 0u32, restores_start: 0u64, restores_count: 1u64 }];
+    let r_dup_view: |frame_protocol|::FrameProtocolPlanResult = |frame_protocol|::plan_target_frame_protocols(
         header,
         1u64,
-        @one_fn_fp[..],
+        @one_function_fp[..],
         @one_restore[..],
         @dup_views[..],
         2u64,
-        @mutable out_fp_fns[..],
-        @mutable out_fp_slots[..]
+        @mutable output_fp_functions[..],
+        @mutable output_fp_slots[..]
     );
-    expect(r_dup_view.status == |fp|::PROTO_ERR_MODEL_MISMATCH);
+    expect(r_dup_view.status == |frame_protocol|::PROTO_ERR_MODEL_MISMATCH);
 
     // Mismatched x86-64 register-kind vs slot width (16-byte GPR or 8-byte XMM) refuses with PROTO_ERR_NON_CANONICAL_ENCODING.
-    let kind_views: [|fp|::RegisterViewInfo; 2] = [
-        |fp|::RegisterViewInfo {
+    let kind_views: [|frame_protocol|::RegisterViewInfo; 2] = [
+        |frame_protocol|::RegisterViewInfo {
             view_id: 10u32,
-            reg_kind: |fp|::REG_KIND_X86_GPR,
+            reg_kind: |frame_protocol|::REG_KIND_X86_GPR,
             reg_number: 3u8
         },
-        |fp|::RegisterViewInfo {
+        |frame_protocol|::RegisterViewInfo {
             view_id: 12u32,
-            reg_kind: |fp|::REG_KIND_X86_XMM,
+            reg_kind: |frame_protocol|::REG_KIND_X86_XMM,
             reg_number: 6u8
         }
     ];
-    let bad_gpr_16: [|fp|::UnwindRestoreRow; 1] = [|fp|::UnwindRestoreRow { view_id: 10u32, frame_offset_bytes: 16u64, size_bytes: 16u64 }];
-    let r_gpr_16: |fp|::FrameProtocolPlanResult = |fp|::plan_target_frame_protocols(
+    let bad_gpr_16: [|frame_protocol|::UnwindRestoreRow; 1] = [|frame_protocol|::UnwindRestoreRow { view_id: 10u32, frame_offset_bytes: 16u64, size_bytes: 16u64 }];
+    let r_gpr_16: |frame_protocol|::FrameProtocolPlanResult = |frame_protocol|::plan_target_frame_protocols(
         header,
         1u64,
-        @one_fn_fp[..],
+        @one_function_fp[..],
         @bad_gpr_16[..],
         @kind_views[..],
         2u64,
-        @mutable out_fp_fns[..],
-        @mutable out_fp_slots[..]
+        @mutable output_fp_functions[..],
+        @mutable output_fp_slots[..]
     );
-    expect(r_gpr_16.status == |fp|::PROTO_ERR_NON_CANONICAL_ENCODING);
+    expect(r_gpr_16.status == |frame_protocol|::PROTO_ERR_NON_CANONICAL_ENCODING);
 
-    let bad_xmm_8: [|fp|::UnwindRestoreRow; 1] = [|fp|::UnwindRestoreRow { view_id: 12u32, frame_offset_bytes: 8u64, size_bytes: 8u64 }];
-    let r_xmm_8: |fp|::FrameProtocolPlanResult = |fp|::plan_target_frame_protocols(
+    let bad_xmm_8: [|frame_protocol|::UnwindRestoreRow; 1] = [|frame_protocol|::UnwindRestoreRow { view_id: 12u32, frame_offset_bytes: 8u64, size_bytes: 8u64 }];
+    let r_xmm_8: |frame_protocol|::FrameProtocolPlanResult = |frame_protocol|::plan_target_frame_protocols(
         header,
         1u64,
-        @one_fn_fp[..],
+        @one_function_fp[..],
         @bad_xmm_8[..],
         @kind_views[..],
         2u64,
-        @mutable out_fp_fns[..],
-        @mutable out_fp_slots[..]
+        @mutable output_fp_functions[..],
+        @mutable output_fp_slots[..]
     );
-    expect(r_xmm_8.status == |fp|::PROTO_ERR_NON_CANONICAL_ENCODING);
+    expect(r_xmm_8.status == |frame_protocol|::PROTO_ERR_NON_CANONICAL_ENCODING);
 
     // 2. physical_stack_demand: unknown arch refused, ARCH_WASM64 accepted with 0 linkage.
-    let fns_ok: [|sd|::StackFunctionIn; 2] = [
-        |sd|::StackFunctionIn {
+    let functions_ok: [|physical_stack_demand|::StackFunctionIn; 2] = [
+        |physical_stack_demand|::StackFunctionIn {
             machine_id: 1u32,
             layout_machine_id: 1u32,
             allocated_machine_id: 1u32,
@@ -765,7 +765,7 @@ public machine test_frame_protocol_and_stack_demand_fail_closed_guards()
             foreign_start: 0u64,
             foreign_count: 0u64
         },
-        |sd|::StackFunctionIn {
+        |physical_stack_demand|::StackFunctionIn {
             machine_id: 2u32,
             layout_machine_id: 2u32,
             allocated_machine_id: 2u32,
@@ -780,59 +780,59 @@ public machine test_frame_protocol_and_stack_demand_fail_closed_guards()
             foreign_count: 0u64
         }
     ];
-    let insts_ok: [|sd|::SelectedInstRow; 2] = [
-        |sd|::SelectedInstRow {
+    let instructions_ok: [|physical_stack_demand|::SelectedInstRow; 2] = [
+        |physical_stack_demand|::SelectedInstRow {
             inst_id: 10u32,
-            call_kind: |sd|::INST_CALL_DIRECT,
+            call_kind: |physical_stack_demand|::INST_CALL_DIRECT,
             selected_target_or_contract: 2u32
         },
-        |sd|::SelectedInstRow {
+        |physical_stack_demand|::SelectedInstRow {
             inst_id: 20u32,
-            call_kind: |sd|::INST_TAIL_CALL_DIRECT,
+            call_kind: |physical_stack_demand|::INST_TAIL_CALL_DIRECT,
             selected_target_or_contract: 2u32
         }
     ];
     // Intentionally unsorted contracts (inst 20 before inst 10) to test unsorted contract lookup.
-    let unsorted_contracts: [|sd|::CallContractRow; 2] = [
-        |sd|::CallContractRow {
+    let unsorted_contracts: [|physical_stack_demand|::CallContractRow; 2] = [
+        |physical_stack_demand|::CallContractRow {
             inst_id: 20u32,
-            target_kind: |sd|::CONTRACT_TARGET_MACHINE,
+            target_kind: |physical_stack_demand|::CONTRACT_TARGET_MACHINE,
             target_machine_or_callee: 2u32,
             contract_id: 0u32,
-            owner_kind: |sd|::OWNER_OPERATION,
+            owner_kind: |physical_stack_demand|::OWNER_OPERATION,
             owner_id: 2u32,
             owner_action_ordinal: 0u32
         },
-        |sd|::CallContractRow {
+        |physical_stack_demand|::CallContractRow {
             inst_id: 10u32,
-            target_kind: |sd|::CONTRACT_TARGET_MACHINE,
+            target_kind: |physical_stack_demand|::CONTRACT_TARGET_MACHINE,
             target_machine_or_callee: 2u32,
             contract_id: 0u32,
-            owner_kind: |sd|::OWNER_OPERATION,
+            owner_kind: |physical_stack_demand|::OWNER_OPERATION,
             owner_id: 1u32,
             owner_action_ordinal: 0u32
         }
     ];
     let reached_empty: [u32; 1] = [1u32];
-    let invs_empty: [|sd|::CallableInvocationRow; 1] = [|sd|::CallableInvocationRow { caller_machine_id: 0u32, owner_kind: 0u8, owner_id: 0u32, owner_action_ordinal: 0u32, callee_id: 0u32, contract_id: 0u32, resolved: false, targets_start: 0u64, targets_count: 0u64 }];
+    let invs_empty: [|physical_stack_demand|::CallableInvocationRow; 1] = [|physical_stack_demand|::CallableInvocationRow { caller_machine_id: 0u32, owner_kind: 0u8, owner_id: 0u32, owner_action_ordinal: 0u32, callee_id: 0u32, contract_id: 0u32, resolved: false, targets_start: 0u64, targets_count: 0u64 }];
     let targets_empty: [u32; 1] = [0u32];
-    let foreign_empty: [|sd|::ForeignCallRow; 1] = [|sd|::ForeignCallRow { inst_id: 0u32, invocation_site_id: 0u32, is_syscall: false, declared_extent_bytes: 0u32, callbacks_start: 0u64, callbacks_count: 0u64 }];
-    let cb_empty: [|sd|::ForeignCallbackRow; 1] = [|sd|::ForeignCallbackRow { callback_function: 0u32, registrar_invokes_callback: false }];
-    let zs_fn: |sd|::PhysicalStackFunctionOut = empty_stack_fn();
-    let zs_call: |sd|::PhysicalStackCallOut = empty_stack_call();
-    let zs_fc: |sd|::PhysicalForeignCallOut = empty_foreign_call();
-    mutable out_sf: [|sd|::PhysicalStackFunctionOut; 2] = [zs_fn, zs_fn];
-    mutable out_sc: [|sd|::PhysicalStackCallOut; 4] = [zs_call, zs_call, zs_call, zs_call];
-    mutable out_sfc: [|sd|::PhysicalForeignCallOut; 1] = [zs_fc];
-    mutable out_scb: [u32; 1] = [0u32];
+    let foreign_empty: [|physical_stack_demand|::ForeignCallRow; 1] = [|physical_stack_demand|::ForeignCallRow { inst_id: 0u32, invocation_site_id: 0u32, is_syscall: false, declared_extent_bytes: 0u32, callbacks_start: 0u64, callbacks_count: 0u64 }];
+    let cb_empty: [|physical_stack_demand|::ForeignCallbackRow; 1] = [|physical_stack_demand|::ForeignCallbackRow { callback_function: 0u32, registrar_invokes_callback: false }];
+    let zs_function: |physical_stack_demand|::PhysicalStackFunctionOut = empty_stack_fn();
+    let zs_call: |physical_stack_demand|::PhysicalStackCallOut = empty_stack_call();
+    let zs_fc: |physical_stack_demand|::PhysicalForeignCallOut = empty_foreign_call();
+    mutable output_sf: [|physical_stack_demand|::PhysicalStackFunctionOut; 2] = [zs_function, zs_function];
+    mutable output_sc: [|physical_stack_demand|::PhysicalStackCallOut; 4] = [zs_call, zs_call, zs_call, zs_call];
+    mutable output_sfc: [|physical_stack_demand|::PhysicalForeignCallOut; 1] = [zs_fc];
+    mutable output_scb: [u32; 1] = [0u32];
 
     // Unknown arch (0 and 99) refused.
-    let r_arch0: |sd|::PhysicalStackPlanResult = |sd|::plan_physical_stack_program_for_entry(
+    let r_arch0: |physical_stack_demand|::PhysicalStackPlanResult = |physical_stack_demand|::plan_physical_stack_program_for_entry(
         true,
         0u8,
         2u64,
-        @fns_ok[..],
-        @insts_ok[..],
+        @functions_ok[..],
+        @instructions_ok[..],
         @unsorted_contracts[..],
         @reached_empty[..],
         1u64,
@@ -841,19 +841,19 @@ public machine test_frame_protocol_and_stack_demand_fail_closed_guards()
         @targets_empty[..],
         @foreign_empty[..],
         @cb_empty[..],
-        @mutable out_sf[..],
-        @mutable out_sc[..],
-        @mutable out_sfc[..],
-        @mutable out_scb[..]
+        @mutable output_sf[..],
+        @mutable output_sc[..],
+        @mutable output_sfc[..],
+        @mutable output_scb[..]
     );
-    expect(r_arch0.status == |sd|::STACK_ERR_UNSUPPORTED_ARCH);
+    expect(r_arch0.status == |physical_stack_demand|::STACK_ERR_UNSUPPORTED_ARCH);
 
-    let r_arch99: |sd|::PhysicalStackPlanResult = |sd|::plan_physical_stack_program_for_entry(
+    let r_arch99: |physical_stack_demand|::PhysicalStackPlanResult = |physical_stack_demand|::plan_physical_stack_program_for_entry(
         true,
         99u8,
         2u64,
-        @fns_ok[..],
-        @insts_ok[..],
+        @functions_ok[..],
+        @instructions_ok[..],
         @unsorted_contracts[..],
         @reached_empty[..],
         1u64,
@@ -862,20 +862,20 @@ public machine test_frame_protocol_and_stack_demand_fail_closed_guards()
         @targets_empty[..],
         @foreign_empty[..],
         @cb_empty[..],
-        @mutable out_sf[..],
-        @mutable out_sc[..],
-        @mutable out_sfc[..],
-        @mutable out_scb[..]
+        @mutable output_sf[..],
+        @mutable output_sc[..],
+        @mutable output_sfc[..],
+        @mutable output_scb[..]
     );
-    expect(r_arch99.status == |sd|::STACK_ERR_UNSUPPORTED_ARCH);
+    expect(r_arch99.status == |physical_stack_demand|::STACK_ERR_UNSUPPORTED_ARCH);
 
     // Unsorted contracts + ARCH_WASM64 succeed with 0 linkage bytes.
-    let r_unsorted_c: |sd|::PhysicalStackPlanResult = |sd|::plan_physical_stack_program_for_entry(
+    let r_unsorted_c: |physical_stack_demand|::PhysicalStackPlanResult = |physical_stack_demand|::plan_physical_stack_program_for_entry(
         true,
-        |sd|::ARCH_WASM64,
+        |physical_stack_demand|::ARCH_WASM64,
         2u64,
-        @fns_ok[..],
-        @insts_ok[..],
+        @functions_ok[..],
+        @instructions_ok[..],
         @unsorted_contracts[..],
         @reached_empty[..],
         1u64,
@@ -884,24 +884,24 @@ public machine test_frame_protocol_and_stack_demand_fail_closed_guards()
         @targets_empty[..],
         @foreign_empty[..],
         @cb_empty[..],
-        @mutable out_sf[..],
-        @mutable out_sc[..],
-        @mutable out_sfc[..],
-        @mutable out_scb[..]
+        @mutable output_sf[..],
+        @mutable output_sc[..],
+        @mutable output_sfc[..],
+        @mutable output_scb[..]
     );
-    expect(r_unsorted_c.status == |sd|::STACK_OK);
+    expect(r_unsorted_c.status == |physical_stack_demand|::STACK_OK);
     expect(r_unsorted_c.total_calls == 2u64);
-    expect(out_sc[0u64].owner_id == 1u32 && out_sc[0u64].caller_live_bytes == 32u32);
-    expect(out_sc[1u64].owner_id == 2u32 && out_sc[1u64].caller_live_bytes == 0u32);
+    expect(output_sc[0u64].owner_id == 1u32 && output_sc[0u64].caller_live_bytes == 32u32);
+    expect(output_sc[1u64].owner_id == 2u32 && output_sc[1u64].caller_live_bytes == 0u32);
 
     // 3. red_zone_resident_bytes > frame_size_bytes refused even with foreign_count == 0.
-    let bad_rz_fns: [|sd|::StackFunctionIn; 1] = [|sd|::StackFunctionIn { machine_id: 1u32, layout_machine_id: 1u32, allocated_machine_id: 1u32, frame_size_bytes: 16u64, red_zone_resident_bytes: 32u64, max_temporary_bytes: 0u32, insts_start: 0u64, insts_count: 0u64, contracts_start: 0u64, contracts_count: 0u64, foreign_start: 0u64, foreign_count: 0u64 }];
-    let r_rz: |sd|::PhysicalStackPlanResult = |sd|::plan_physical_stack_program_for_entry(
+    let bad_rz_functions: [|physical_stack_demand|::StackFunctionIn; 1] = [|physical_stack_demand|::StackFunctionIn { machine_id: 1u32, layout_machine_id: 1u32, allocated_machine_id: 1u32, frame_size_bytes: 16u64, red_zone_resident_bytes: 32u64, max_temporary_bytes: 0u32, insts_start: 0u64, insts_count: 0u64, contracts_start: 0u64, contracts_count: 0u64, foreign_start: 0u64, foreign_count: 0u64 }];
+    let r_rz: |physical_stack_demand|::PhysicalStackPlanResult = |physical_stack_demand|::plan_physical_stack_program_for_entry(
         true,
-        |sd|::ARCH_X86_64,
+        |physical_stack_demand|::ARCH_X86_64,
         1u64,
-        @bad_rz_fns[..],
-        @insts_ok[..],
+        @bad_rz_functions[..],
+        @instructions_ok[..],
         @unsorted_contracts[..],
         @reached_empty[..],
         1u64,
@@ -910,22 +910,22 @@ public machine test_frame_protocol_and_stack_demand_fail_closed_guards()
         @targets_empty[..],
         @foreign_empty[..],
         @cb_empty[..],
-        @mutable out_sf[..],
-        @mutable out_sc[..],
-        @mutable out_sfc[..],
-        @mutable out_scb[..]
+        @mutable output_sf[..],
+        @mutable output_sc[..],
+        @mutable output_sfc[..],
+        @mutable output_scb[..]
     );
-    expect(r_rz.status == |sd|::STACK_ERR_OVERFLOW);
+    expect(r_rz.status == |physical_stack_demand|::STACK_ERR_OVERFLOW);
 
     // 4. Unknown inst.call_kind (99u8) refused with STACK_ERR_TARGET_MISMATCH.
-    let bad_kind_insts: [|sd|::SelectedInstRow; 1] = [|sd|::SelectedInstRow { inst_id: 10u32, call_kind: 99u8, selected_target_or_contract: 2u32 }];
-    let one_fn: [|sd|::StackFunctionIn; 1] = [|sd|::StackFunctionIn { machine_id: 1u32, layout_machine_id: 1u32, allocated_machine_id: 1u32, frame_size_bytes: 32u64, red_zone_resident_bytes: 0u64, max_temporary_bytes: 0u32, insts_start: 0u64, insts_count: 1u64, contracts_start: 0u64, contracts_count: 1u64, foreign_start: 0u64, foreign_count: 0u64 }];
-    let r_bad_kind: |sd|::PhysicalStackPlanResult = |sd|::plan_physical_stack_program_for_entry(
+    let bad_kind_instructions: [|physical_stack_demand|::SelectedInstRow; 1] = [|physical_stack_demand|::SelectedInstRow { inst_id: 10u32, call_kind: 99u8, selected_target_or_contract: 2u32 }];
+    let one_function: [|physical_stack_demand|::StackFunctionIn; 1] = [|physical_stack_demand|::StackFunctionIn { machine_id: 1u32, layout_machine_id: 1u32, allocated_machine_id: 1u32, frame_size_bytes: 32u64, red_zone_resident_bytes: 0u64, max_temporary_bytes: 0u32, insts_start: 0u64, insts_count: 1u64, contracts_start: 0u64, contracts_count: 1u64, foreign_start: 0u64, foreign_count: 0u64 }];
+    let r_bad_kind: |physical_stack_demand|::PhysicalStackPlanResult = |physical_stack_demand|::plan_physical_stack_program_for_entry(
         true,
-        |sd|::ARCH_X86_64,
+        |physical_stack_demand|::ARCH_X86_64,
         1u64,
-        @one_fn[..],
-        @bad_kind_insts[..],
+        @one_function[..],
+        @bad_kind_instructions[..],
         @unsorted_contracts[..],
         @reached_empty[..],
         1u64,
@@ -934,22 +934,22 @@ public machine test_frame_protocol_and_stack_demand_fail_closed_guards()
         @targets_empty[..],
         @foreign_empty[..],
         @cb_empty[..],
-        @mutable out_sf[..],
-        @mutable out_sc[..],
-        @mutable out_sfc[..],
-        @mutable out_scb[..]
+        @mutable output_sf[..],
+        @mutable output_sc[..],
+        @mutable output_sfc[..],
+        @mutable output_scb[..]
     );
-    expect(r_bad_kind.status == |sd|::STACK_ERR_TARGET_MISMATCH);
+    expect(r_bad_kind.status == |physical_stack_demand|::STACK_ERR_TARGET_MISMATCH);
 
     // 5. Unknown c.owner_kind (0u8) refused with STACK_ERR_TARGET_MISMATCH.
-    let bad_owner_c: [|sd|::CallContractRow; 1] = [|sd|::CallContractRow { inst_id: 10u32, target_kind: |sd|::CONTRACT_TARGET_MACHINE, target_machine_or_callee: 1u32, contract_id: 0u32, owner_kind: 0u8, owner_id: 1u32, owner_action_ordinal: 0u32 }];
-    let direct_inst: [|sd|::SelectedInstRow; 1] = [|sd|::SelectedInstRow { inst_id: 10u32, call_kind: |sd|::INST_CALL_DIRECT, selected_target_or_contract: 1u32 }];
-    let r_bad_owner: |sd|::PhysicalStackPlanResult = |sd|::plan_physical_stack_program_for_entry(
+    let bad_owner_c: [|physical_stack_demand|::CallContractRow; 1] = [|physical_stack_demand|::CallContractRow { inst_id: 10u32, target_kind: |physical_stack_demand|::CONTRACT_TARGET_MACHINE, target_machine_or_callee: 1u32, contract_id: 0u32, owner_kind: 0u8, owner_id: 1u32, owner_action_ordinal: 0u32 }];
+    let direct_instruction: [|physical_stack_demand|::SelectedInstRow; 1] = [|physical_stack_demand|::SelectedInstRow { inst_id: 10u32, call_kind: |physical_stack_demand|::INST_CALL_DIRECT, selected_target_or_contract: 1u32 }];
+    let r_bad_owner: |physical_stack_demand|::PhysicalStackPlanResult = |physical_stack_demand|::plan_physical_stack_program_for_entry(
         true,
-        |sd|::ARCH_X86_64,
+        |physical_stack_demand|::ARCH_X86_64,
         1u64,
-        @one_fn[..],
-        @direct_inst[..],
+        @one_function[..],
+        @direct_instruction[..],
         @bad_owner_c[..],
         @reached_empty[..],
         1u64,
@@ -958,23 +958,23 @@ public machine test_frame_protocol_and_stack_demand_fail_closed_guards()
         @targets_empty[..],
         @foreign_empty[..],
         @cb_empty[..],
-        @mutable out_sf[..],
-        @mutable out_sc[..],
-        @mutable out_sfc[..],
-        @mutable out_scb[..]
+        @mutable output_sf[..],
+        @mutable output_sc[..],
+        @mutable output_sfc[..],
+        @mutable output_scb[..]
     );
-    expect(r_bad_owner.status == |sd|::STACK_ERR_TARGET_MISMATCH);
+    expect(r_bad_owner.status == |physical_stack_demand|::STACK_ERR_TARGET_MISMATCH);
 
     // 6. Unsorted reached_machines still catches STACK_ERR_LOST_REACHED_CALLABLE.
-    let callable_inst: [|sd|::SelectedInstRow; 1] = [|sd|::SelectedInstRow { inst_id: 10u32, call_kind: |sd|::INST_CALL_CALLABLE, selected_target_or_contract: 55u32 }];
-    let callable_c: [|sd|::CallContractRow; 1] = [|sd|::CallContractRow { inst_id: 10u32, target_kind: |sd|::CONTRACT_TARGET_CALLABLE, target_machine_or_callee: 500u32, contract_id: 55u32, owner_kind: |sd|::OWNER_OPERATION, owner_id: 1u32, owner_action_ordinal: 0u32 }];
+    let callable_instruction: [|physical_stack_demand|::SelectedInstRow; 1] = [|physical_stack_demand|::SelectedInstRow { inst_id: 10u32, call_kind: |physical_stack_demand|::INST_CALL_CALLABLE, selected_target_or_contract: 55u32 }];
+    let callable_c: [|physical_stack_demand|::CallContractRow; 1] = [|physical_stack_demand|::CallContractRow { inst_id: 10u32, target_kind: |physical_stack_demand|::CONTRACT_TARGET_CALLABLE, target_machine_or_callee: 500u32, contract_id: 55u32, owner_kind: |physical_stack_demand|::OWNER_OPERATION, owner_id: 1u32, owner_action_ordinal: 0u32 }];
     let unsorted_reached: [u32; 3] = [3u32, 1u32, 2u32];
-    let r_unsorted_reached: |sd|::PhysicalStackPlanResult = |sd|::plan_physical_stack_program_for_entry(
+    let r_unsorted_reached: |physical_stack_demand|::PhysicalStackPlanResult = |physical_stack_demand|::plan_physical_stack_program_for_entry(
         true,
-        |sd|::ARCH_X86_64,
+        |physical_stack_demand|::ARCH_X86_64,
         1u64,
-        @one_fn[..],
-        @callable_inst[..],
+        @one_function[..],
+        @callable_instruction[..],
         @callable_c[..],
         @unsorted_reached[..],
         3u64,
@@ -983,84 +983,84 @@ public machine test_frame_protocol_and_stack_demand_fail_closed_guards()
         @targets_empty[..],
         @foreign_empty[..],
         @cb_empty[..],
-        @mutable out_sf[..],
-        @mutable out_sc[..],
-        @mutable out_sfc[..],
-        @mutable out_scb[..]
+        @mutable output_sf[..],
+        @mutable output_sc[..],
+        @mutable output_sfc[..],
+        @mutable output_scb[..]
     );
-    expect(r_unsorted_reached.status == |sd|::STACK_ERR_LOST_REACHED_CALLABLE);
+    expect(r_unsorted_reached.status == |physical_stack_demand|::STACK_ERR_LOST_REACHED_CALLABLE);
 }
 
 public machine test_frameless_leaf_protocol_fast_path_and_probe_rejection()
     satisfies FrameProtocolTests::run
     crashes? Trap
 {
-    let x86_hdr: |fp|::FrameProtocolHeader = |fp|::FrameProtocolHeader {
-        policy: |fp|::POLICY_CANONICAL_FIXED_FRAME_V1,
-        frame_abi: |fp|::ABI_SYSV_AMD64,
-        env_abi: |fp|::ABI_SYSV_AMD64,
+    let x86_header: |frame_protocol|::FrameProtocolHeader = |frame_protocol|::FrameProtocolHeader {
+        policy: |frame_protocol|::POLICY_CANONICAL_FIXED_FRAME_V1,
+        frame_abi: |frame_protocol|::ABI_SYSV_AMD64,
+        env_abi: |frame_protocol|::ABI_SYSV_AMD64,
         frame_env_id: 1u64,
         env_id: 1u64,
         frame_model_id: 7u64,
         env_model_id: 7u64,
         canonical_model_id: 7u64
     };
-    let a64_hdr: |fp|::FrameProtocolHeader = |fp|::FrameProtocolHeader {
-        policy: |fp|::POLICY_CANONICAL_FIXED_FRAME_V1,
-        frame_abi: |fp|::ABI_DARWIN_AAPCS64,
-        env_abi: |fp|::ABI_DARWIN_AAPCS64,
+    let a64_header: |frame_protocol|::FrameProtocolHeader = |frame_protocol|::FrameProtocolHeader {
+        policy: |frame_protocol|::POLICY_CANONICAL_FIXED_FRAME_V1,
+        frame_abi: |frame_protocol|::ABI_DARWIN_AAPCS64,
+        env_abi: |frame_protocol|::ABI_DARWIN_AAPCS64,
         frame_env_id: 2u64,
         env_id: 2u64,
         frame_model_id: 8u64,
         env_model_id: 8u64,
         canonical_model_id: 8u64
     };
-    let views: [|fp|::RegisterViewInfo; 1] = [|fp|::RegisterViewInfo { view_id: 1u32, reg_kind: |fp|::REG_KIND_X86_GPR, reg_number: 3u8 }];
-    let restores: [|fp|::UnwindRestoreRow; 1] = [|fp|::UnwindRestoreRow { view_id: 1u32, frame_offset_bytes: 0u64, size_bytes: 8u64 }];
-    let leaf_x86: [|fp|::FunctionLayoutIn; 1] = [|fp|::FunctionLayoutIn { machine_id: 42u32, frame_size_bytes: 16u64, red_zone_resident_bytes: 16u64, return_custody_kind: |fp|::CUSTODY_CALLER_STACK_SLOT, probe_interval_bytes: |fp|::X86_64_STACK_PROBE_INTERVAL_BYTES, probe_touches: 0u32, restores_start: 0u64, restores_count: 0u64 }];
-    let leaf_a64: [|fp|::FunctionLayoutIn; 1] = [|fp|::FunctionLayoutIn { machine_id: 43u32, frame_size_bytes: 0u64, red_zone_resident_bytes: 0u64, return_custody_kind: |fp|::CUSTODY_LIVE_LINK_REGISTER, probe_interval_bytes: 16384u64, probe_touches: 0u32, restores_start: 0u64, restores_count: 0u64 }];
-    mutable out_fns: [|fp|::PlannedFrameFunction; 1];
-    mutable out_slots: [|fp|::PlannedFrameSlot; 1];
+    let views: [|frame_protocol|::RegisterViewInfo; 1] = [|frame_protocol|::RegisterViewInfo { view_id: 1u32, reg_kind: |frame_protocol|::REG_KIND_X86_GPR, reg_number: 3u8 }];
+    let restores: [|frame_protocol|::UnwindRestoreRow; 1] = [|frame_protocol|::UnwindRestoreRow { view_id: 1u32, frame_offset_bytes: 0u64, size_bytes: 8u64 }];
+    let leaf_x86: [|frame_protocol|::FunctionLayoutIn; 1] = [|frame_protocol|::FunctionLayoutIn { machine_id: 42u32, frame_size_bytes: 16u64, red_zone_resident_bytes: 16u64, return_custody_kind: |frame_protocol|::CUSTODY_CALLER_STACK_SLOT, probe_interval_bytes: |frame_protocol|::X86_64_STACK_PROBE_INTERVAL_BYTES, probe_touches: 0u32, restores_start: 0u64, restores_count: 0u64 }];
+    let leaf_a64: [|frame_protocol|::FunctionLayoutIn; 1] = [|frame_protocol|::FunctionLayoutIn { machine_id: 43u32, frame_size_bytes: 0u64, red_zone_resident_bytes: 0u64, return_custody_kind: |frame_protocol|::CUSTODY_LIVE_LINK_REGISTER, probe_interval_bytes: 16384u64, probe_touches: 0u32, restores_start: 0u64, restores_count: 0u64 }];
+    mutable output_functions: [|frame_protocol|::PlannedFrameFunction; 1];
+    mutable output_slots: [|frame_protocol|::PlannedFrameSlot; 1];
 
-    let r_x86: |fp|::FrameProtocolPlanResult = |fp|::plan_target_frame_protocols(
-        x86_hdr,
+    let r_x86: |frame_protocol|::FrameProtocolPlanResult = |frame_protocol|::plan_target_frame_protocols(
+        x86_header,
         1u64,
         @leaf_x86[..],
         @restores[..],
         @views[..],
         1u64,
-        @mutable out_fns[..],
-        @mutable out_slots[..]
+        @mutable output_functions[..],
+        @mutable output_slots[..]
     );
-    expect(r_x86.status == |fp|::PROTO_OK && r_x86.planned_count == 1u64 && r_x86.total_slots_written == 0u64);
-    expect(|fp|::is_frameless_leaf_protocol(out_fns[0u64]));
+    expect(r_x86.status == |frame_protocol|::PROTO_OK && r_x86.planned_count == 1u64 && r_x86.total_slots_written == 0u64);
+    expect(|frame_protocol|::is_frameless_leaf_protocol(output_functions[0u64]));
 
-    let r_a64: |fp|::FrameProtocolPlanResult = |fp|::plan_target_frame_protocols(
-        a64_hdr,
+    let r_a64: |frame_protocol|::FrameProtocolPlanResult = |frame_protocol|::plan_target_frame_protocols(
+        a64_header,
         1u64,
         @leaf_a64[..],
         @restores[..],
         @views[..],
         1u64,
-        @mutable out_fns[..],
-        @mutable out_slots[..]
+        @mutable output_functions[..],
+        @mutable output_slots[..]
     );
-    expect(r_a64.status == |fp|::PROTO_OK && r_a64.planned_count == 1u64 && r_a64.total_slots_written == 0u64);
-    expect(|fp|::is_frameless_leaf_protocol(out_fns[0u64]));
+    expect(r_a64.status == |frame_protocol|::PROTO_OK && r_a64.planned_count == 1u64 && r_a64.total_slots_written == 0u64);
+    expect(|frame_protocol|::is_frameless_leaf_protocol(output_functions[0u64]));
 
     // Negative twin: non-canonical probe interval is still refused even for a 0-committed frameless leaf.
-    let bad_probe: [|fp|::FunctionLayoutIn; 1] = [|fp|::FunctionLayoutIn { machine_id: 44u32, frame_size_bytes: 0u64, red_zone_resident_bytes: 0u64, return_custody_kind: |fp|::CUSTODY_CALLER_STACK_SLOT, probe_interval_bytes: 1024u64, probe_touches: 0u32, restores_start: 0u64, restores_count: 0u64 }];
-    let r_bad: |fp|::FrameProtocolPlanResult = |fp|::plan_target_frame_protocols(
-        x86_hdr,
+    let bad_probe: [|frame_protocol|::FunctionLayoutIn; 1] = [|frame_protocol|::FunctionLayoutIn { machine_id: 44u32, frame_size_bytes: 0u64, red_zone_resident_bytes: 0u64, return_custody_kind: |frame_protocol|::CUSTODY_CALLER_STACK_SLOT, probe_interval_bytes: 1024u64, probe_touches: 0u32, restores_start: 0u64, restores_count: 0u64 }];
+    let r_bad: |frame_protocol|::FrameProtocolPlanResult = |frame_protocol|::plan_target_frame_protocols(
+        x86_header,
         1u64,
         @bad_probe[..],
         @restores[..],
         @views[..],
         1u64,
-        @mutable out_fns[..],
-        @mutable out_slots[..]
+        @mutable output_functions[..],
+        @mutable output_slots[..]
     );
-    expect(r_bad.status == |fp|::PROTO_ERR_NON_CANONICAL_PROBE);
+    expect(r_bad.status == |frame_protocol|::PROTO_ERR_NON_CANONICAL_PROBE);
 }
 
 public machine test_direct_inputs_use_the_extended_bank_and_policy_stack_layout()
@@ -1071,16 +1071,16 @@ public machine test_direct_inputs_use_the_extended_bank_and_policy_stack_layout(
         64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 1, 13, 24, 64
     ];
     mutable rows: [|bound_ir|::ScalarInput; |bound_ir|::MAX_PARAMETERS];
-    mutable inputs: |fp|::ScalarInputs;
-    expect(|fp|::direct_inputs(|fp|::ABI_AAPCS64, @bits[..], @mutable rows[..], @mutable inputs));
+    mutable inputs: |frame_protocol|::ScalarInputs;
+    expect(|frame_protocol|::direct_inputs(|frame_protocol|::ABI_AAPCS64, @bits[..], @mutable rows[..], @mutable inputs));
     expect(rows[7].register == 7 && rows[8].register == 9 && rows[14].register == 15);
     expect(rows[15].offset == 0 && rows[16].offset == 8 && rows[17].offset == 16 && rows[18].offset == 24);
     expect(inputs.stack_bytes == 32);
-    expect(|fp|::direct_inputs(|fp|::ABI_DARWIN_AAPCS64, @bits[..], @mutable rows[..], @mutable inputs));
+    expect(|frame_protocol|::direct_inputs(|frame_protocol|::ABI_DARWIN_AAPCS64, @bits[..], @mutable rows[..], @mutable inputs));
     expect(rows[15].offset == 0 && rows[16].offset == 2 && rows[17].offset == 4 && rows[18].offset == 8);
     expect(rows[15].bytes == 1 && rows[16].bytes == 2 && rows[17].bytes == 4 && rows[18].bytes == 8);
     expect(inputs.stack_bytes == 16);
-    expect(|fp|::direct_inputs(|fp|::ABI_AAPCS64, @bits[..15], @mutable rows[..], @mutable inputs) && inputs.stack_bytes == 0);
+    expect(|frame_protocol|::direct_inputs(|frame_protocol|::ABI_AAPCS64, @bits[..15], @mutable rows[..], @mutable inputs) && inputs.stack_bytes == 0);
 }
 
 // Mirrors Rust `frame_planning/stack_demand/physical.rs` (`158641cac`):
@@ -1091,8 +1091,8 @@ public machine test_aarch64_cpu_feature_probe_marks_hosted_instruction_extent()
     satisfies FrameProtocolTests::run
     crashes? Trap
 {
-    let fns: [|sd|::StackFunctionIn; 2] = [
-        |sd|::StackFunctionIn {
+    let fns: [|physical_stack_demand|::StackFunctionIn; 2] = [
+        |physical_stack_demand|::StackFunctionIn {
             machine_id: 1u32,
             layout_machine_id: 1u32,
             allocated_machine_id: 1u32,
@@ -1106,7 +1106,7 @@ public machine test_aarch64_cpu_feature_probe_marks_hosted_instruction_extent()
             foreign_start: 0u64,
             foreign_count: 0u64
         },
-        |sd|::StackFunctionIn {
+        |physical_stack_demand|::StackFunctionIn {
             machine_id: 2u32,
             layout_machine_id: 2u32,
             allocated_machine_id: 2u32,
@@ -1121,41 +1121,41 @@ public machine test_aarch64_cpu_feature_probe_marks_hosted_instruction_extent()
             foreign_count: 0u64
         }
     ];
-    let insts: [|sd|::SelectedInstRow; 3] = [
-        |sd|::SelectedInstRow {
+    let instructions: [|physical_stack_demand|::SelectedInstRow; 3] = [
+        |physical_stack_demand|::SelectedInstRow {
             inst_id: 10u32,
-            call_kind: |sd|::INST_CALL_NONE,
+            call_kind: |physical_stack_demand|::INST_CALL_NONE,
             selected_target_or_contract: 0u32
         },
-        |sd|::SelectedInstRow {
+        |physical_stack_demand|::SelectedInstRow {
             inst_id: 11u32,
-            call_kind: |sd|::INST_CPU_FEATURE_PROBE,
+            call_kind: |physical_stack_demand|::INST_CPU_FEATURE_PROBE,
             selected_target_or_contract: 0u32
         },
-        |sd|::SelectedInstRow {
+        |physical_stack_demand|::SelectedInstRow {
             inst_id: 20u32,
-            call_kind: |sd|::INST_CALL_NONE,
+            call_kind: |physical_stack_demand|::INST_CALL_NONE,
             selected_target_or_contract: 0u32
         }
     ];
-    let no_contracts: [|sd|::CallContractRow; 0] = [];
+    let no_contracts: [|physical_stack_demand|::CallContractRow; 0] = [];
     let no_reached: [u32; 0] = [];
-    let no_invs: [|sd|::CallableInvocationRow; 0] = [];
+    let no_invs: [|physical_stack_demand|::CallableInvocationRow; 0] = [];
     let no_targets: [u32; 0] = [];
-    let no_foreign: [|sd|::ForeignCallRow; 0] = [];
-    let no_cbs: [|sd|::ForeignCallbackRow; 0] = [];
-    let zf: |sd|::PhysicalStackFunctionOut = empty_stack_fn();
-    mutable out_fns: [|sd|::PhysicalStackFunctionOut; 2] = [zf, zf];
-    mutable out_calls: [|sd|::PhysicalStackCallOut; 1] = [empty_stack_call()];
-    mutable out_foreign: [|sd|::PhysicalForeignCallOut; 1] = [empty_foreign_call()];
-    mutable out_cbs: [u32; 1] = [0u32];
+    let no_foreign: [|physical_stack_demand|::ForeignCallRow; 0] = [];
+    let no_cbs: [|physical_stack_demand|::ForeignCallbackRow; 0] = [];
+    let zf: |physical_stack_demand|::PhysicalStackFunctionOut = empty_stack_fn();
+    mutable output_functions: [|physical_stack_demand|::PhysicalStackFunctionOut; 2] = [zf, zf];
+    mutable output_calls: [|physical_stack_demand|::PhysicalStackCallOut; 1] = [empty_stack_call()];
+    mutable output_foreign: [|physical_stack_demand|::PhysicalForeignCallOut; 1] = [empty_foreign_call()];
+    mutable output_cbs: [u32; 1] = [0u32];
 
-    let a64_res: |sd|::PhysicalStackPlanResult = |sd|::plan_physical_stack_program_for_entry(
+    let a64_result: |physical_stack_demand|::PhysicalStackPlanResult = |physical_stack_demand|::plan_physical_stack_program_for_entry(
         true,
-        |sd|::ARCH_AARCH64,
+        |physical_stack_demand|::ARCH_AARCH64,
         2u64,
         @fns[..],
-        @insts[..],
+        @instructions[..],
         @no_contracts[..],
         @no_reached[..],
         0u64,
@@ -1164,21 +1164,21 @@ public machine test_aarch64_cpu_feature_probe_marks_hosted_instruction_extent()
         @no_targets[..],
         @no_foreign[..],
         @no_cbs[..],
-        @mutable out_fns[..],
-        @mutable out_calls[..],
-        @mutable out_foreign[..],
-        @mutable out_cbs[..]
+        @mutable output_functions[..],
+        @mutable output_calls[..],
+        @mutable output_foreign[..],
+        @mutable output_cbs[..]
     );
-    expect(a64_res.status == |sd|::STACK_OK && a64_res.function_count == 2u64);
-    expect(out_fns[0u64].local_peak_bytes == 720u64 && out_fns[0u64].has_hosted_instruction);
-    expect(out_fns[1u64].local_peak_bytes == 48u64 && !out_fns[1u64].has_hosted_instruction);
+    expect(a64_result.status == |physical_stack_demand|::STACK_OK && a64_result.function_count == 2u64);
+    expect(output_functions[0u64].local_peak_bytes == 720u64 && output_functions[0u64].has_hosted_instruction);
+    expect(output_functions[1u64].local_peak_bytes == 48u64 && !output_functions[1u64].has_hosted_instruction);
 
-    let x64_res: |sd|::PhysicalStackPlanResult = |sd|::plan_physical_stack_program_for_entry(
+    let x64_result: |physical_stack_demand|::PhysicalStackPlanResult = |physical_stack_demand|::plan_physical_stack_program_for_entry(
         true,
-        |sd|::ARCH_X86_64,
+        |physical_stack_demand|::ARCH_X86_64,
         2u64,
         @fns[..],
-        @insts[..],
+        @instructions[..],
         @no_contracts[..],
         @no_reached[..],
         0u64,
@@ -1187,26 +1187,26 @@ public machine test_aarch64_cpu_feature_probe_marks_hosted_instruction_extent()
         @no_targets[..],
         @no_foreign[..],
         @no_cbs[..],
-        @mutable out_fns[..],
-        @mutable out_calls[..],
-        @mutable out_foreign[..],
-        @mutable out_cbs[..]
+        @mutable output_functions[..],
+        @mutable output_calls[..],
+        @mutable output_foreign[..],
+        @mutable output_cbs[..]
     );
-    expect(x64_res.status == |sd|::STACK_OK && x64_res.function_count == 2u64);
-    expect(out_fns[0u64].local_peak_bytes == 720u64 && !out_fns[0u64].has_hosted_instruction);
-    expect(out_fns[1u64].local_peak_bytes == 48u64 && !out_fns[1u64].has_hosted_instruction);
+    expect(x64_result.status == |physical_stack_demand|::STACK_OK && x64_result.function_count == 2u64);
+    expect(output_functions[0u64].local_peak_bytes == 720u64 && !output_functions[0u64].has_hosted_instruction);
+    expect(output_functions[1u64].local_peak_bytes == 48u64 && !output_functions[1u64].has_hosted_instruction);
 }
 
 public machine test_wired_all_frame_protocol_entrypoints()
     satisfies FrameProtocolTests::run
     crashes? Trap
 {
-    expect(|fp|::argument_register_count(|fp|::ABI_SYSV_AMD64) > 0u64);
-    expect(|fp|::frame_protocol_codec(|fp|::ABI_DARWIN_AAPCS64) == |fp|::CODEC_AARCH64);
-    expect(|fp|::continuation_admits_custody(|fp|::CODEC_AARCH64, |fp|::CUSTODY_SAVED_LINK_SLOT));
-    expect(|sd|::architecture_linkage_bytes(|sd|::ARCH_X86_64) == 8u32);
-    expect(|sd|::architecture_linkage_bytes(|sd|::ARCH_AARCH64) == 0u32);
-    expect(|sd|::architecture_linkage_bytes(|sd|::ARCH_RISCV64) == 0u32);
+    expect(|frame_protocol|::argument_register_count(|frame_protocol|::ABI_SYSV_AMD64) > 0u64);
+    expect(|frame_protocol|::frame_protocol_codec(|frame_protocol|::ABI_DARWIN_AAPCS64) == |frame_protocol|::CODEC_AARCH64);
+    expect(|frame_protocol|::continuation_admits_custody(|frame_protocol|::CODEC_AARCH64, |frame_protocol|::CUSTODY_SAVED_LINK_SLOT));
+    expect(|physical_stack_demand|::architecture_linkage_bytes(|physical_stack_demand|::ARCH_X86_64) == 8u32);
+    expect(|physical_stack_demand|::architecture_linkage_bytes(|physical_stack_demand|::ARCH_AARCH64) == 0u32);
+    expect(|physical_stack_demand|::architecture_linkage_bytes(|physical_stack_demand|::ARCH_RISCV64) == 0u32);
 }
 
 public machine test_riscv64_frame_protocol_and_stack_demand()
@@ -1214,107 +1214,107 @@ public machine test_riscv64_frame_protocol_and_stack_demand()
     crashes? Trap
 {
     // 1. Calling-policy, codec, custody, and direct-input projections for LP64D.
-    expect(|fp|::ABI_RISCV_LP64D == |bound_ir|::BOUND_ABI_RISCV_LP64D);
-    expect(|fp|::CODEC_RISCV64 == |bound_ir|::BOUND_CODEC_RISCV64);
-    expect(|fp|::frame_protocol_codec(|fp|::ABI_RISCV_LP64D) == |fp|::CODEC_RISCV64);
-    expect(|fp|::argument_register_count(|fp|::ABI_RISCV_LP64D) == 8u64);
-    let rv_layout: |bound_ir|::ScalarCallLayout = |fp|::scalar_call_layout(|fp|::ABI_RISCV_LP64D);
+    expect(|frame_protocol|::ABI_RISCV_LP64D == |bound_ir|::BOUND_ABI_RISCV_LP64D);
+    expect(|frame_protocol|::CODEC_RISCV64 == |bound_ir|::BOUND_CODEC_RISCV64);
+    expect(|frame_protocol|::frame_protocol_codec(|frame_protocol|::ABI_RISCV_LP64D) == |frame_protocol|::CODEC_RISCV64);
+    expect(|frame_protocol|::argument_register_count(|frame_protocol|::ABI_RISCV_LP64D) == 8u64);
+    let rv_layout: |bound_ir|::ScalarCallLayout = |frame_protocol|::scalar_call_layout(|frame_protocol|::ABI_RISCV_LP64D);
     expect(rv_layout.register_count == 8u64 && rv_layout.shadow_bytes == 0u16);
     expect(rv_layout.registers[0u64] == 10u8 && rv_layout.registers[7u64] == 17u8);
-    expect(|fp|::continuation_admits_custody(|fp|::CODEC_RISCV64, |fp|::CUSTODY_LIVE_LINK_REGISTER));
-    expect(|fp|::continuation_admits_custody(|fp|::CODEC_RISCV64, |fp|::CUSTODY_SAVED_LINK_SLOT));
-    expect(!|fp|::continuation_admits_custody(|fp|::CODEC_RISCV64, |fp|::CUSTODY_CALLER_STACK_SLOT));
+    expect(|frame_protocol|::continuation_admits_custody(|frame_protocol|::CODEC_RISCV64, |frame_protocol|::CUSTODY_LIVE_LINK_REGISTER));
+    expect(|frame_protocol|::continuation_admits_custody(|frame_protocol|::CODEC_RISCV64, |frame_protocol|::CUSTODY_SAVED_LINK_SLOT));
+    expect(!|frame_protocol|::continuation_admits_custody(|frame_protocol|::CODEC_RISCV64, |frame_protocol|::CUSTODY_CALLER_STACK_SLOT));
 
     let rv_bits: [u16; 10] = [64, 64, 64, 64, 64, 64, 64, 64, 32, 64];
     mutable rv_rows: [|bound_ir|::ScalarInput; |bound_ir|::MAX_PARAMETERS];
-    mutable rv_inputs: |fp|::ScalarInputs;
-    expect(|fp|::direct_inputs(|fp|::ABI_RISCV_LP64D, @rv_bits[..], @mutable rv_rows[..], @mutable rv_inputs));
+    mutable rv_inputs: |frame_protocol|::ScalarInputs;
+    expect(|frame_protocol|::direct_inputs(|frame_protocol|::ABI_RISCV_LP64D, @rv_bits[..], @mutable rv_rows[..], @mutable rv_inputs));
     expect(rv_rows[0u64].register == 10u8 && rv_rows[7u64].register == 17u8);
     expect(rv_rows[8u64].register == |bound_ir|::PHYS_REG_NONE && rv_rows[8u64].offset == 0u16 && rv_rows[8u64].bytes == 4u8);
     expect(rv_rows[9u64].register == |bound_ir|::PHYS_REG_NONE && rv_rows[9u64].offset == 8u16 && rv_rows[9u64].bytes == 8u8);
     expect(rv_inputs.stack_bytes == 16u16);
 
     // 2. Positive frame planning: direct offsets, large offset scratch t6 (x31), and frameless leaf.
-    let views: [|fp|::RegisterViewInfo; 7] = [
-        |fp|::RegisterViewInfo {
+    let views: [|frame_protocol|::RegisterViewInfo; 7] = [
+        |frame_protocol|::RegisterViewInfo {
             view_id: 1u32,
-            reg_kind: |fp|::REG_KIND_RISCV64_X,
+            reg_kind: |frame_protocol|::REG_KIND_RISCV64_X,
             reg_number: 1u8
         },
-        |fp|::RegisterViewInfo {
+        |frame_protocol|::RegisterViewInfo {
             view_id: 2u32,
-            reg_kind: |fp|::REG_KIND_RISCV64_X,
+            reg_kind: |frame_protocol|::REG_KIND_RISCV64_X,
             reg_number: 8u8
         },
-        |fp|::RegisterViewInfo {
+        |frame_protocol|::RegisterViewInfo {
             view_id: 3u32,
-            reg_kind: |fp|::REG_KIND_RISCV64_X,
+            reg_kind: |frame_protocol|::REG_KIND_RISCV64_X,
             reg_number: 9u8
         },
-        |fp|::RegisterViewInfo {
+        |frame_protocol|::RegisterViewInfo {
             view_id: 4u32,
-            reg_kind: |fp|::REG_KIND_RISCV64_F,
+            reg_kind: |frame_protocol|::REG_KIND_RISCV64_F,
             reg_number: 8u8
         },
-        |fp|::RegisterViewInfo {
+        |frame_protocol|::RegisterViewInfo {
             view_id: 5u32,
-            reg_kind: |fp|::REG_KIND_RISCV64_X,
+            reg_kind: |frame_protocol|::REG_KIND_RISCV64_X,
             reg_number: 10u8
         },
-        |fp|::RegisterViewInfo {
+        |frame_protocol|::RegisterViewInfo {
             view_id: 6u32,
-            reg_kind: |fp|::REG_KIND_RISCV64_F,
+            reg_kind: |frame_protocol|::REG_KIND_RISCV64_F,
             reg_number: 10u8
         },
-        |fp|::RegisterViewInfo {
+        |frame_protocol|::RegisterViewInfo {
             view_id: 7u32,
-            reg_kind: |fp|::REG_KIND_AARCH64_X,
+            reg_kind: |frame_protocol|::REG_KIND_AARCH64_X,
             reg_number: 19u8
         }
     ];
-    let header: |fp|::FrameProtocolHeader = |fp|::FrameProtocolHeader {
-        policy: |fp|::POLICY_CANONICAL_FIXED_FRAME_V1,
-        frame_abi: |fp|::ABI_RISCV_LP64D,
-        env_abi: |fp|::ABI_RISCV_LP64D,
+    let header: |frame_protocol|::FrameProtocolHeader = |frame_protocol|::FrameProtocolHeader {
+        policy: |frame_protocol|::POLICY_CANONICAL_FIXED_FRAME_V1,
+        frame_abi: |frame_protocol|::ABI_RISCV_LP64D,
+        env_abi: |frame_protocol|::ABI_RISCV_LP64D,
         frame_env_id: 500u64,
         env_id: 500u64,
         frame_model_id: 600u64,
         env_model_id: 600u64,
         canonical_model_id: 600u64
     };
-    let direct_restores: [|fp|::UnwindRestoreRow; 4] = [
-        |fp|::UnwindRestoreRow { view_id: 1u32, frame_offset_bytes: 56u64, size_bytes: 8u64 },
-        |fp|::UnwindRestoreRow { view_id: 2u32, frame_offset_bytes: 48u64, size_bytes: 8u64 },
-        |fp|::UnwindRestoreRow { view_id: 4u32, frame_offset_bytes: 32u64, size_bytes: 8u64 },
-        |fp|::UnwindRestoreRow { view_id: 3u32, frame_offset_bytes: 24u64, size_bytes: 8u64 }
+    let direct_restores: [|frame_protocol|::UnwindRestoreRow; 4] = [
+        |frame_protocol|::UnwindRestoreRow { view_id: 1u32, frame_offset_bytes: 56u64, size_bytes: 8u64 },
+        |frame_protocol|::UnwindRestoreRow { view_id: 2u32, frame_offset_bytes: 48u64, size_bytes: 8u64 },
+        |frame_protocol|::UnwindRestoreRow { view_id: 4u32, frame_offset_bytes: 32u64, size_bytes: 8u64 },
+        |frame_protocol|::UnwindRestoreRow { view_id: 3u32, frame_offset_bytes: 24u64, size_bytes: 8u64 }
     ];
-    let fns_ok: [|fp|::FunctionLayoutIn; 2] = [
-        |fp|::FunctionLayoutIn {
+    let fns_ok: [|frame_protocol|::FunctionLayoutIn; 2] = [
+        |frame_protocol|::FunctionLayoutIn {
             machine_id: 1u32,
             frame_size_bytes: 64u64,
             red_zone_resident_bytes: 0u64,
-            return_custody_kind: |fp|::CUSTODY_SAVED_LINK_SLOT,
-            probe_interval_bytes: |fp|::RISCV64_STACK_PROBE_INTERVAL_BYTES,
+            return_custody_kind: |frame_protocol|::CUSTODY_SAVED_LINK_SLOT,
+            probe_interval_bytes: |frame_protocol|::RISCV64_STACK_PROBE_INTERVAL_BYTES,
             probe_touches: 0u32,
             restores_start: 0u64,
             restores_count: 4u64
         },
-        |fp|::FunctionLayoutIn {
+        |frame_protocol|::FunctionLayoutIn {
             machine_id: 2u32,
             frame_size_bytes: 0u64,
             red_zone_resident_bytes: 0u64,
-            return_custody_kind: |fp|::CUSTODY_LIVE_LINK_REGISTER,
-            probe_interval_bytes: |fp|::RISCV64_STACK_PROBE_INTERVAL_BYTES,
+            return_custody_kind: |frame_protocol|::CUSTODY_LIVE_LINK_REGISTER,
+            probe_interval_bytes: |frame_protocol|::RISCV64_STACK_PROBE_INTERVAL_BYTES,
             probe_touches: 0u32,
             restores_start: 0u64,
             restores_count: 0u64
         }
     ];
-    let zf: |fp|::PlannedFrameFunction = empty_planned_fn();
-    let zs: |fp|::PlannedFrameSlot = empty_slot();
-    mutable out_fns: [|fp|::PlannedFrameFunction; 2] = [zf, zf];
-    mutable out_slots: [|fp|::PlannedFrameSlot; 4] = [zs, zs, zs, zs];
-    let r_ok: |fp|::FrameProtocolPlanResult = |fp|::plan_target_frame_protocols(
+    let zf: |frame_protocol|::PlannedFrameFunction = empty_planned_fn();
+    let zs: |frame_protocol|::PlannedFrameSlot = empty_slot();
+    mutable out_fns: [|frame_protocol|::PlannedFrameFunction; 2] = [zf, zf];
+    mutable out_slots: [|frame_protocol|::PlannedFrameSlot; 4] = [zs, zs, zs, zs];
+    let r_ok: |frame_protocol|::FrameProtocolPlanResult = |frame_protocol|::plan_target_frame_protocols(
         header,
         2u64,
         @fns_ok[..],
@@ -1324,20 +1324,20 @@ public machine test_riscv64_frame_protocol_and_stack_demand()
         @mutable out_fns[..],
         @mutable out_slots[..]
     );
-    expect(r_ok.status == |fp|::PROTO_OK && r_ok.codec == |fp|::CODEC_RISCV64);
+    expect(r_ok.status == |frame_protocol|::PROTO_OK && r_ok.codec == |frame_protocol|::CODEC_RISCV64);
     expect(r_ok.planned_count == 2u64 && r_ok.total_slots_written == 4u64);
     expect(out_slots[0u64].view_id == 3u32 && out_slots[0u64].offset_bytes == 24u64);
     expect(out_slots[3u64].view_id == 1u32 && out_slots[3u64].offset_bytes == 56u64);
     expect(out_fns[0u64].effects.memory_access_count == 8u32);
     expect(out_fns[0u64].effects.saved_gpr_mask == ((1u64 << 1u64) | (1u64 << 8u64) | (1u64 << 9u64)));
     expect(out_fns[0u64].effects.saved_fp_mask == (1u64 << 8u64));
-    expect(out_fns[0u64].address_scratch_reg == |fp|::SCRATCH_NONE && !out_fns[0u64].effects.uses_address_scratch);
-    expect(|fp|::is_frameless_leaf_protocol(out_fns[1u64]));
+    expect(out_fns[0u64].address_scratch_reg == |frame_protocol|::SCRATCH_NONE && !out_fns[0u64].effects.uses_address_scratch);
+    expect(|frame_protocol|::is_frameless_leaf_protocol(out_fns[1u64]));
 
     // Offset >= 2048 requires t6 (x31) offset materialization scratch; 4112-byte frame needs 2 probes.
-    let far_restores: [|fp|::UnwindRestoreRow; 1] = [|fp|::UnwindRestoreRow { view_id: 2u32, frame_offset_bytes: 2048u64, size_bytes: 8u64 }];
-    let far_fns: [|fp|::FunctionLayoutIn; 1] = [|fp|::FunctionLayoutIn { machine_id: 3u32, frame_size_bytes: 4112u64, red_zone_resident_bytes: 0u64, return_custody_kind: |fp|::CUSTODY_SAVED_LINK_SLOT, probe_interval_bytes: |fp|::RISCV64_STACK_PROBE_INTERVAL_BYTES, probe_touches: 2u32, restores_start: 0u64, restores_count: 1u64 }];
-    let r_far: |fp|::FrameProtocolPlanResult = |fp|::plan_target_frame_protocols(
+    let far_restores: [|frame_protocol|::UnwindRestoreRow; 1] = [|frame_protocol|::UnwindRestoreRow { view_id: 2u32, frame_offset_bytes: 2048u64, size_bytes: 8u64 }];
+    let far_fns: [|frame_protocol|::FunctionLayoutIn; 1] = [|frame_protocol|::FunctionLayoutIn { machine_id: 3u32, frame_size_bytes: 4112u64, red_zone_resident_bytes: 0u64, return_custody_kind: |frame_protocol|::CUSTODY_SAVED_LINK_SLOT, probe_interval_bytes: |frame_protocol|::RISCV64_STACK_PROBE_INTERVAL_BYTES, probe_touches: 2u32, restores_start: 0u64, restores_count: 1u64 }];
+    let r_far: |frame_protocol|::FrameProtocolPlanResult = |frame_protocol|::plan_target_frame_protocols(
         header,
         1u64,
         @far_fns[..],
@@ -1347,32 +1347,59 @@ public machine test_riscv64_frame_protocol_and_stack_demand()
         @mutable out_fns[..],
         @mutable out_slots[..]
     );
-    expect(r_far.status == |fp|::PROTO_OK);
-    expect(out_fns[0u64].address_scratch_reg == |fp|::RISCV64_ADDRESS_SCRATCH_REG);
+    expect(r_far.status == |frame_protocol|::PROTO_OK);
+    expect(out_fns[0u64].address_scratch_reg == |frame_protocol|::RISCV64_ADDRESS_SCRATCH_REG);
     expect(out_fns[0u64].effects.uses_address_scratch && out_fns[0u64].effects.address_scratch_reg == 31u8);
 
     // 3. Negative twins: ABI mismatch, caller-stack custody, unaligned frame, bad probe,
     //    caller-saved registers, wrong register kind, duplicate save, and 16-byte float slot.
-    let bad_hdr: |fp|::FrameProtocolHeader = |fp|::FrameProtocolHeader {
-        policy: |fp|::POLICY_CANONICAL_FIXED_FRAME_V1,
-        frame_abi: |fp|::ABI_RISCV_LP64D,
-        env_abi: |fp|::ABI_SYSV_AMD64,
+    let bad_hdr: |frame_protocol|::FrameProtocolHeader = |frame_protocol|::FrameProtocolHeader {
+        policy: |frame_protocol|::POLICY_CANONICAL_FIXED_FRAME_V1,
+        frame_abi: |frame_protocol|::ABI_RISCV_LP64D,
+        env_abi: |frame_protocol|::ABI_SYSV_AMD64,
         frame_env_id: 500u64,
         env_id: 500u64,
         frame_model_id: 600u64,
         env_model_id: 600u64,
         canonical_model_id: 600u64
     };
-    expect(|fp|::plan_target_frame_protocols(bad_hdr, 1u64, @fns_ok[..], @direct_restores[..], @views[..], 7u64, @mutable out_fns[..], @mutable out_slots[..]).status == |fp|::PROTO_ERR_ROOT_MISMATCH);
+    expect(|frame_protocol|::plan_target_frame_protocols(
+        bad_hdr,
+        1u64,
+        @fns_ok[..],
+        @direct_restores[..],
+        @views[..],
+        7u64,
+        @mutable out_fns[..],
+        @mutable out_slots[..]
+    ).status == |frame_protocol|::PROTO_ERR_ROOT_MISMATCH);
 
-    let bad_cust: [|fp|::FunctionLayoutIn; 1] = [|fp|::FunctionLayoutIn { machine_id: 4u32, frame_size_bytes: 32u64, red_zone_resident_bytes: 0u64, return_custody_kind: |fp|::CUSTODY_CALLER_STACK_SLOT, probe_interval_bytes: |fp|::RISCV64_STACK_PROBE_INTERVAL_BYTES, probe_touches: 0u32, restores_start: 0u64, restores_count: 0u64 }];
-    expect(|fp|::plan_target_frame_protocols(header, 1u64, @bad_cust[..], @direct_restores[..], @views[..], 7u64, @mutable out_fns[..], @mutable out_slots[..]).status == |fp|::PROTO_ERR_UNSUPPORTED_CUSTODY);
+    let bad_cust: [|frame_protocol|::FunctionLayoutIn; 1] = [|frame_protocol|::FunctionLayoutIn { machine_id: 4u32, frame_size_bytes: 32u64, red_zone_resident_bytes: 0u64, return_custody_kind: |frame_protocol|::CUSTODY_CALLER_STACK_SLOT, probe_interval_bytes: |frame_protocol|::RISCV64_STACK_PROBE_INTERVAL_BYTES, probe_touches: 0u32, restores_start: 0u64, restores_count: 0u64 }];
+    expect(|frame_protocol|::plan_target_frame_protocols(
+        header,
+        1u64,
+        @bad_cust[..],
+        @direct_restores[..],
+        @views[..],
+        7u64,
+        @mutable out_fns[..],
+        @mutable out_slots[..]
+    ).status == |frame_protocol|::PROTO_ERR_UNSUPPORTED_CUSTODY);
 
-    let bad_align: [|fp|::FunctionLayoutIn; 1] = [|fp|::FunctionLayoutIn { machine_id: 5u32, frame_size_bytes: 40u64, red_zone_resident_bytes: 0u64, return_custody_kind: |fp|::CUSTODY_LIVE_LINK_REGISTER, probe_interval_bytes: |fp|::RISCV64_STACK_PROBE_INTERVAL_BYTES, probe_touches: 0u32, restores_start: 0u64, restores_count: 0u64 }];
-    expect(|fp|::plan_target_frame_protocols(header, 1u64, @bad_align[..], @direct_restores[..], @views[..], 7u64, @mutable out_fns[..], @mutable out_slots[..]).status == |fp|::PROTO_ERR_INVALID_FRAME_SIZE);
+    let bad_align: [|frame_protocol|::FunctionLayoutIn; 1] = [|frame_protocol|::FunctionLayoutIn { machine_id: 5u32, frame_size_bytes: 40u64, red_zone_resident_bytes: 0u64, return_custody_kind: |frame_protocol|::CUSTODY_LIVE_LINK_REGISTER, probe_interval_bytes: |frame_protocol|::RISCV64_STACK_PROBE_INTERVAL_BYTES, probe_touches: 0u32, restores_start: 0u64, restores_count: 0u64 }];
+    expect(|frame_protocol|::plan_target_frame_protocols(
+        header,
+        1u64,
+        @bad_align[..],
+        @direct_restores[..],
+        @views[..],
+        7u64,
+        @mutable out_fns[..],
+        @mutable out_slots[..]
+    ).status == |frame_protocol|::PROTO_ERR_INVALID_FRAME_SIZE);
 
-    let bad_interval: [|fp|::FunctionLayoutIn; 1] = [|fp|::FunctionLayoutIn { machine_id: 6u32, frame_size_bytes: 32u64, red_zone_resident_bytes: 0u64, return_custody_kind: |fp|::CUSTODY_LIVE_LINK_REGISTER, probe_interval_bytes: 1024u64, probe_touches: 0u32, restores_start: 0u64, restores_count: 0u64 }];
-    expect(|fp|::plan_target_frame_protocols(
+    let bad_interval: [|frame_protocol|::FunctionLayoutIn; 1] = [|frame_protocol|::FunctionLayoutIn { machine_id: 6u32, frame_size_bytes: 32u64, red_zone_resident_bytes: 0u64, return_custody_kind: |frame_protocol|::CUSTODY_LIVE_LINK_REGISTER, probe_interval_bytes: 1024u64, probe_touches: 0u32, restores_start: 0u64, restores_count: 0u64 }];
+    expect(|frame_protocol|::plan_target_frame_protocols(
         header,
         1u64,
         @bad_interval[..],
@@ -1381,30 +1408,75 @@ public machine test_riscv64_frame_protocol_and_stack_demand()
         7u64,
         @mutable out_fns[..],
         @mutable out_slots[..]
-    ).status == |fp|::PROTO_ERR_NON_CANONICAL_PROBE);
+    ).status == |frame_protocol|::PROTO_ERR_NON_CANONICAL_PROBE);
 
-    let bad_touches: [|fp|::FunctionLayoutIn; 1] = [|fp|::FunctionLayoutIn { machine_id: 7u32, frame_size_bytes: 4112u64, red_zone_resident_bytes: 0u64, return_custody_kind: |fp|::CUSTODY_SAVED_LINK_SLOT, probe_interval_bytes: |fp|::RISCV64_STACK_PROBE_INTERVAL_BYTES, probe_touches: 1u32, restores_start: 0u64, restores_count: 1u64 }];
-    expect(|fp|::plan_target_frame_protocols(header, 1u64, @bad_touches[..], @far_restores[..], @views[..], 7u64, @mutable out_fns[..], @mutable out_slots[..]).status == |fp|::PROTO_ERR_NON_CANONICAL_PROBE);
+    let bad_touches: [|frame_protocol|::FunctionLayoutIn; 1] = [|frame_protocol|::FunctionLayoutIn { machine_id: 7u32, frame_size_bytes: 4112u64, red_zone_resident_bytes: 0u64, return_custody_kind: |frame_protocol|::CUSTODY_SAVED_LINK_SLOT, probe_interval_bytes: |frame_protocol|::RISCV64_STACK_PROBE_INTERVAL_BYTES, probe_touches: 1u32, restores_start: 0u64, restores_count: 1u64 }];
+    expect(|frame_protocol|::plan_target_frame_protocols(
+        header,
+        1u64,
+        @bad_touches[..],
+        @far_restores[..],
+        @views[..],
+        7u64,
+        @mutable out_fns[..],
+        @mutable out_slots[..]
+    ).status == |frame_protocol|::PROTO_ERR_NON_CANONICAL_PROBE);
 
-    let one_fn: [|fp|::FunctionLayoutIn; 1] = [|fp|::FunctionLayoutIn { machine_id: 8u32, frame_size_bytes: 32u64, red_zone_resident_bytes: 0u64, return_custody_kind: |fp|::CUSTODY_SAVED_LINK_SLOT, probe_interval_bytes: |fp|::RISCV64_STACK_PROBE_INTERVAL_BYTES, probe_touches: 0u32, restores_start: 0u64, restores_count: 1u64 }];
-    let caller_gpr: [|fp|::UnwindRestoreRow; 1] = [|fp|::UnwindRestoreRow { view_id: 5u32, frame_offset_bytes: 8u64, size_bytes: 8u64 }];
-    expect(|fp|::plan_target_frame_protocols(header, 1u64, @one_fn[..], @caller_gpr[..], @views[..], 7u64, @mutable out_fns[..], @mutable out_slots[..]).status == |fp|::PROTO_ERR_NON_CANONICAL_ENCODING);
-    let caller_fpr: [|fp|::UnwindRestoreRow; 1] = [|fp|::UnwindRestoreRow { view_id: 6u32, frame_offset_bytes: 8u64, size_bytes: 8u64 }];
-    expect(|fp|::plan_target_frame_protocols(header, 1u64, @one_fn[..], @caller_fpr[..], @views[..], 7u64, @mutable out_fns[..], @mutable out_slots[..]).status == |fp|::PROTO_ERR_NON_CANONICAL_ENCODING);
-    let wrong_kind: [|fp|::UnwindRestoreRow; 1] = [|fp|::UnwindRestoreRow { view_id: 7u32, frame_offset_bytes: 8u64, size_bytes: 8u64 }];
-    expect(|fp|::plan_target_frame_protocols(header, 1u64, @one_fn[..], @wrong_kind[..], @views[..], 7u64, @mutable out_fns[..], @mutable out_slots[..]).status == |fp|::PROTO_ERR_NON_CANONICAL_ENCODING);
-    let wide_fpr: [|fp|::UnwindRestoreRow; 1] = [|fp|::UnwindRestoreRow { view_id: 4u32, frame_offset_bytes: 16u64, size_bytes: 16u64 }];
-    expect(|fp|::plan_target_frame_protocols(header, 1u64, @one_fn[..], @wide_fpr[..], @views[..], 7u64, @mutable out_fns[..], @mutable out_slots[..]).status == |fp|::PROTO_ERR_NON_CANONICAL_SLOTS);
-    let dup_s0: [|fp|::UnwindRestoreRow; 2] = [
-        |fp|::UnwindRestoreRow { view_id: 2u32, frame_offset_bytes: 16u64, size_bytes: 8u64 },
-        |fp|::UnwindRestoreRow { view_id: 2u32, frame_offset_bytes: 8u64, size_bytes: 8u64 }
+    let one_fn: [|frame_protocol|::FunctionLayoutIn; 1] = [|frame_protocol|::FunctionLayoutIn { machine_id: 8u32, frame_size_bytes: 32u64, red_zone_resident_bytes: 0u64, return_custody_kind: |frame_protocol|::CUSTODY_SAVED_LINK_SLOT, probe_interval_bytes: |frame_protocol|::RISCV64_STACK_PROBE_INTERVAL_BYTES, probe_touches: 0u32, restores_start: 0u64, restores_count: 1u64 }];
+    let caller_gpr: [|frame_protocol|::UnwindRestoreRow; 1] = [|frame_protocol|::UnwindRestoreRow { view_id: 5u32, frame_offset_bytes: 8u64, size_bytes: 8u64 }];
+    expect(|frame_protocol|::plan_target_frame_protocols(
+        header,
+        1u64,
+        @one_fn[..],
+        @caller_gpr[..],
+        @views[..],
+        7u64,
+        @mutable out_fns[..],
+        @mutable out_slots[..]
+    ).status == |frame_protocol|::PROTO_ERR_NON_CANONICAL_ENCODING);
+    let caller_fpr: [|frame_protocol|::UnwindRestoreRow; 1] = [|frame_protocol|::UnwindRestoreRow { view_id: 6u32, frame_offset_bytes: 8u64, size_bytes: 8u64 }];
+    expect(|frame_protocol|::plan_target_frame_protocols(
+        header,
+        1u64,
+        @one_fn[..],
+        @caller_fpr[..],
+        @views[..],
+        7u64,
+        @mutable out_fns[..],
+        @mutable out_slots[..]
+    ).status == |frame_protocol|::PROTO_ERR_NON_CANONICAL_ENCODING);
+    let wrong_kind: [|frame_protocol|::UnwindRestoreRow; 1] = [|frame_protocol|::UnwindRestoreRow { view_id: 7u32, frame_offset_bytes: 8u64, size_bytes: 8u64 }];
+    expect(|frame_protocol|::plan_target_frame_protocols(
+        header,
+        1u64,
+        @one_fn[..],
+        @wrong_kind[..],
+        @views[..],
+        7u64,
+        @mutable out_fns[..],
+        @mutable out_slots[..]
+    ).status == |frame_protocol|::PROTO_ERR_NON_CANONICAL_ENCODING);
+    let wide_fpr: [|frame_protocol|::UnwindRestoreRow; 1] = [|frame_protocol|::UnwindRestoreRow { view_id: 4u32, frame_offset_bytes: 16u64, size_bytes: 16u64 }];
+    expect(|frame_protocol|::plan_target_frame_protocols(
+        header,
+        1u64,
+        @one_fn[..],
+        @wide_fpr[..],
+        @views[..],
+        7u64,
+        @mutable out_fns[..],
+        @mutable out_slots[..]
+    ).status == |frame_protocol|::PROTO_ERR_NON_CANONICAL_SLOTS);
+    let dup_s0: [|frame_protocol|::UnwindRestoreRow; 2] = [
+        |frame_protocol|::UnwindRestoreRow { view_id: 2u32, frame_offset_bytes: 16u64, size_bytes: 8u64 },
+        |frame_protocol|::UnwindRestoreRow { view_id: 2u32, frame_offset_bytes: 8u64, size_bytes: 8u64 }
     ];
-    let dup_fn: [|fp|::FunctionLayoutIn; 1] = [|fp|::FunctionLayoutIn { machine_id: 9u32, frame_size_bytes: 32u64, red_zone_resident_bytes: 0u64, return_custody_kind: |fp|::CUSTODY_SAVED_LINK_SLOT, probe_interval_bytes: |fp|::RISCV64_STACK_PROBE_INTERVAL_BYTES, probe_touches: 0u32, restores_start: 0u64, restores_count: 2u64 }];
-    expect(|fp|::plan_target_frame_protocols(header, 1u64, @dup_fn[..], @dup_s0[..], @views[..], 7u64, @mutable out_fns[..], @mutable out_slots[..]).status == |fp|::PROTO_ERR_NON_CANONICAL_SLOTS);
+    let dup_fn: [|frame_protocol|::FunctionLayoutIn; 1] = [|frame_protocol|::FunctionLayoutIn { machine_id: 9u32, frame_size_bytes: 32u64, red_zone_resident_bytes: 0u64, return_custody_kind: |frame_protocol|::CUSTODY_SAVED_LINK_SLOT, probe_interval_bytes: |frame_protocol|::RISCV64_STACK_PROBE_INTERVAL_BYTES, probe_touches: 0u32, restores_start: 0u64, restores_count: 2u64 }];
+    expect(|frame_protocol|::plan_target_frame_protocols(header, 1u64, @dup_fn[..], @dup_s0[..], @views[..], 7u64, @mutable out_fns[..], @mutable out_slots[..]).status == |frame_protocol|::PROTO_ERR_NON_CANONICAL_SLOTS);
 
     // 4. physical_stack_demand: ARCH_RISCV64 has 0 linkage bytes and no AArch64 hosted probe flag; arch 6 refused.
-    let sd_fns: [|sd|::StackFunctionIn; 2] = [
-        |sd|::StackFunctionIn {
+    let sd_fns: [|physical_stack_demand|::StackFunctionIn; 2] = [
+        |physical_stack_demand|::StackFunctionIn {
             machine_id: 1u32,
             layout_machine_id: 1u32,
             allocated_machine_id: 1u32,
@@ -1418,7 +1490,7 @@ public machine test_riscv64_frame_protocol_and_stack_demand()
             foreign_start: 0u64,
             foreign_count: 0u64
         },
-        |sd|::StackFunctionIn {
+        |physical_stack_demand|::StackFunctionIn {
             machine_id: 2u32,
             layout_machine_id: 2u32,
             allocated_machine_id: 2u32,
@@ -1433,32 +1505,32 @@ public machine test_riscv64_frame_protocol_and_stack_demand()
             foreign_count: 0u64
         }
     ];
-    let sd_insts: [|sd|::SelectedInstRow; 2] = [
-        |sd|::SelectedInstRow {
+    let sd_insts: [|physical_stack_demand|::SelectedInstRow; 2] = [
+        |physical_stack_demand|::SelectedInstRow {
             inst_id: 1u32,
-            call_kind: |sd|::INST_CALL_DIRECT,
+            call_kind: |physical_stack_demand|::INST_CALL_DIRECT,
             selected_target_or_contract: 2u32
         },
-        |sd|::SelectedInstRow {
+        |physical_stack_demand|::SelectedInstRow {
             inst_id: 2u32,
-            call_kind: |sd|::INST_CPU_FEATURE_PROBE,
+            call_kind: |physical_stack_demand|::INST_CPU_FEATURE_PROBE,
             selected_target_or_contract: 0u32
         }
     ];
-    let sd_contracts: [|sd|::CallContractRow; 1] = [|sd|::CallContractRow { inst_id: 1u32, target_kind: |sd|::CONTRACT_TARGET_MACHINE, target_machine_or_callee: 2u32, contract_id: 0u32, owner_kind: |sd|::OWNER_OPERATION, owner_id: 77u32, owner_action_ordinal: 0u32 }];
+    let sd_contracts: [|physical_stack_demand|::CallContractRow; 1] = [|physical_stack_demand|::CallContractRow { inst_id: 1u32, target_kind: |physical_stack_demand|::CONTRACT_TARGET_MACHINE, target_machine_or_callee: 2u32, contract_id: 0u32, owner_kind: |physical_stack_demand|::OWNER_OPERATION, owner_id: 77u32, owner_action_ordinal: 0u32 }];
     let reached: [u32; 1] = [1u32];
-    let no_invs: [|sd|::CallableInvocationRow; 0] = [];
+    let no_invs: [|physical_stack_demand|::CallableInvocationRow; 0] = [];
     let no_targets: [u32; 0] = [];
-    let no_foreign: [|sd|::ForeignCallRow; 0] = [];
-    let no_cbs: [|sd|::ForeignCallbackRow; 0] = [];
-    mutable out_sd_fns: [|sd|::PhysicalStackFunctionOut; 2] = [empty_stack_fn(), empty_stack_fn()];
-    mutable out_sd_calls: [|sd|::PhysicalStackCallOut; 2] = [empty_stack_call(), empty_stack_call()];
-    mutable out_sd_foreign: [|sd|::PhysicalForeignCallOut; 1] = [empty_foreign_call()];
+    let no_foreign: [|physical_stack_demand|::ForeignCallRow; 0] = [];
+    let no_cbs: [|physical_stack_demand|::ForeignCallbackRow; 0] = [];
+    mutable out_sd_fns: [|physical_stack_demand|::PhysicalStackFunctionOut; 2] = [empty_stack_fn(), empty_stack_fn()];
+    mutable out_sd_calls: [|physical_stack_demand|::PhysicalStackCallOut; 2] = [empty_stack_call(), empty_stack_call()];
+    mutable out_sd_foreign: [|physical_stack_demand|::PhysicalForeignCallOut; 1] = [empty_foreign_call()];
     mutable out_sd_cbs: [u32; 1] = [0u32];
 
-    let sd_ok: |sd|::PhysicalStackPlanResult = |sd|::plan_physical_stack_program_for_entry(
+    let sd_ok: |physical_stack_demand|::PhysicalStackPlanResult = |physical_stack_demand|::plan_physical_stack_program_for_entry(
         true,
-        |sd|::ARCH_RISCV64,
+        |physical_stack_demand|::ARCH_RISCV64,
         2u64,
         @sd_fns[..],
         @sd_insts[..],
@@ -1475,11 +1547,11 @@ public machine test_riscv64_frame_protocol_and_stack_demand()
         @mutable out_sd_foreign[..],
         @mutable out_sd_cbs[..]
     );
-    expect(sd_ok.status == |sd|::STACK_OK && sd_ok.total_calls == 1u64);
+    expect(sd_ok.status == |physical_stack_demand|::STACK_OK && sd_ok.total_calls == 1u64);
     expect(out_sd_fns[0u64].local_peak_bytes == 72u64 && !out_sd_fns[0u64].has_hosted_instruction);
     expect(out_sd_calls[0u64].caller_live_bytes == 64u32);
 
-    let sd_bad: |sd|::PhysicalStackPlanResult = |sd|::plan_physical_stack_program_for_entry(
+    let sd_bad: |physical_stack_demand|::PhysicalStackPlanResult = |physical_stack_demand|::plan_physical_stack_program_for_entry(
         true,
         6u8,
         2u64,
@@ -1498,5 +1570,5 @@ public machine test_riscv64_frame_protocol_and_stack_demand()
         @mutable out_sd_foreign[..],
         @mutable out_sd_cbs[..]
     );
-    expect(sd_bad.status == |sd|::STACK_ERR_UNSUPPORTED_ARCH);
+    expect(sd_bad.status == |physical_stack_demand|::STACK_ERR_UNSUPPORTED_ARCH);
 }

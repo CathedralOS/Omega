@@ -1,10 +1,10 @@
 // Functional & golden-vector tests for `pm_dependency_declarations_edit`.
 
 use {omega}/language/core/cryptography/blake3.omg;
-use {wire}/hashes/digest_encoder.omg as dde;
-use identity.omg as id;
-use rendering_and_layout.omg as rl;
-use declarations_edit.omg as ep;
+use {wire}/hashes/digest_encoder.omg;
+use identity.omg;
+use rendering_and_layout.omg;
+use declarations_edit.omg;
 
 public data EditTestBufs {
     hasher: |blake3|::Hasher;
@@ -15,7 +15,7 @@ public data EditTestBufs {
     stmt: [u8; 512];
     out: [u8; 1024];
     alias_out: [u8; 64];
-    aliases: [|rl|::AliasSpan; 4];
+    aliases: [|rendering_and_layout|::AliasSpan; 4];
 }
 
 public trait DependencyDeclarationsEditTests {
@@ -79,7 +79,7 @@ machine slice_eq(
 
 // Test 1: snake_case aliases and bit-exact BLAKE3 PackageKey golden vectors from `identity.rs`.
 public machine test_snake_case_and_package_key_golden_vectors(
-    bufs: @mutable EditTestBufs
+    buffers: @mutable EditTestBufs
 )
     satisfies DependencyDeclarationsEditTests::run
     crashes? Trap
@@ -91,22 +91,22 @@ public machine test_snake_case_and_package_key_golden_vectors(
     let bad_digit: [u8; 4] = "1pkg";
     let bad_trail: [u8; 4] = "pkg_";
     let bad_double: [u8; 6] = "a__b_c";
-    require_true(|id|::is_snake_case(@ok1[..]));
-    require_true(|id|::is_snake_case(@ok2[..]));
-    require_true(!|id|::is_snake_case(@bad_empty[..]));
-    require_true(!|id|::is_snake_case(@bad_upper[..]));
-    require_true(!|id|::is_snake_case(@bad_digit[..]));
-    require_true(!|id|::is_snake_case(@bad_trail[..]));
-    require_true(!|id|::is_snake_case(@bad_double[..]));
+    require_true(|identity|::is_snake_case(@ok1[..]));
+    require_true(|identity|::is_snake_case(@ok2[..]));
+    require_true(!|identity|::is_snake_case(@bad_empty[..]));
+    require_true(!|identity|::is_snake_case(@bad_upper[..]));
+    require_true(!|identity|::is_snake_case(@bad_digit[..]));
+    require_true(!|identity|::is_snake_case(@bad_trail[..]));
+    require_true(!|identity|::is_snake_case(@bad_double[..]));
 
     // Golden vector 1: program @ GitHub(example, pkg)
     let name: [u8; 7] = "program";
     let owner: [u8; 7] = "example";
     let repo: [u8; 3] = "pkg";
-    let d_gh: [u8; 32] = |id|::package_key_identity_github(@mutable bufs.hasher, @name[..], @owner[..], @repo[..]);
-    let h_gh: |dde|::HexEncodeResult = |dde|::hex_encode(@d_gh[..], @mutable bufs.hex[..]);
+    let d_gh: [u8; 32] = |identity|::package_key_identity_github(@mutable buffers.hasher, @name[..], @owner[..], @repo[..]);
+    let h_gh: |digest_encoder|::HexEncodeResult = |digest_encoder|::hex_encode(@d_gh[..], @mutable buffers.hex[..]);
     let exp_gh: [u8; 64] = "42be2ebbc6b873a7a921b50fb98f11e61a1b876cc1e5dad7437dd3b8871da6f2";
-    require_true(h_gh.ok && h_gh.out_len == 64u64 && slice_eq(@bufs.hex[..], @exp_gh[..]));
+    require_true(h_gh.ok && h_gh.out_len == 64u64 && slice_eq(@buffers.hex[..], @exp_gh[..]));
 
     // Golden vector 2: program @ Git(ssh-url, user="git", host="git.example", port="2222", path="org/pkg")
     let tr: [u8; 7] = "ssh-url";
@@ -114,51 +114,61 @@ public machine test_snake_case_and_package_key_golden_vectors(
     let host: [u8; 11] = "git.example";
     let port: [u8; 4] = "2222";
     let rpath: [u8; 7] = "org/pkg";
-    let d_ssh: [u8; 32] = |id|::package_key_identity_git(@mutable bufs.hasher, @name[..], @tr[..], true, @usr[..], @host [..], true, @port[..], @rpath[..]);
-    let h_ssh: |dde|::HexEncodeResult = |dde|::hex_encode(@d_ssh[..], @mutable bufs.hex[..]);
+    let d_ssh: [u8; 32] = |identity|::package_key_identity_git(
+        @mutable buffers.hasher,
+        @name[..],
+        @tr[..],
+        true,
+        @usr[..],
+        @host [..],
+        true,
+        @port[..],
+        @rpath[..]
+    );
+    let h_ssh: |digest_encoder|::HexEncodeResult = |digest_encoder|::hex_encode(@d_ssh[..], @mutable buffers.hex[..]);
     let exp_ssh: [u8; 64] = "f4bbd55786769fc5cd7dc84ccdf017db1e7ee6ce55348837c1d05e94524192fa";
-    require_true(h_ssh.ok && h_ssh.out_len == 64u64 && slice_eq(@bufs.hex[..], @exp_ssh[..]));
+    require_true(h_ssh.ok && h_ssh.out_len == 64u64 && slice_eq(@buffers.hex[..], @exp_ssh[..]));
 }
 
 // Test 2: Omega string literal escaping, local_base derivation, and collision-free fresh_local.
 public machine test_display_literal_local_base_and_fresh_local(
-    bufs: @mutable EditTestBufs
+    buffers: @mutable EditTestBufs
 )
     satisfies DependencyDeclarationsEditTests::run
     crashes? Trap
 {
     let raw: [u8; 9] = [92u8, 34u8, 10u8, 13u8, 9u8, 0u8, 31u8, 127u8, 255u8];
-    let r_esc: |rl|::WriteResult = |rl|::append_display_literal_bytes(@mutable bufs.out[..], 0u64, @raw[..]);
+    let r_esc: |rendering_and_layout|::WriteResult = |rendering_and_layout|::append_display_literal_bytes(@mutable buffers.out[..], 0u64, @raw[..]);
     let exp_esc: [u8; 28] = "\"\\\\\\\"\\n\\r\\t\\x00\\x1f\\x7f\\xff\"";
-    require_true(r_esc.ok && r_esc.len == 28u64 && slice_eq(@bufs.out[0u64..28u64], @exp_esc[..]));
+    require_true(r_esc.ok && r_esc.len == 28u64 && slice_eq(@buffers.out[0u64..28u64], @exp_esc[..]));
 
     // local_base cases
     let loc1: [u8; 17] = "../library/system";
-    let lb1: |rl|::WriteResult = |rl|::local_base(@loc1[..], @mutable bufs.base[..]);
+    let write_result: |rendering_and_layout|::WriteResult = |rendering_and_layout|::local_base(@loc1[..], @mutable buffers.base[..]);
     let exp_lb1: [u8; 6] = "system";
-    require_true(lb1.ok && lb1.len == 6u64 && slice_eq(@bufs.base[0u64..6u64], @exp_lb1[..]));
+    require_true(write_result.ok && write_result.len == 6u64 && slice_eq(@buffers.base[0u64..6u64], @exp_lb1[..]));
 
     let loc2: [u8; 30] = "https://example/My--Repo.git//";
-    let lb2: |rl|::WriteResult = |rl|::local_base(@loc2[..], @mutable bufs.base[..]);
+    let write_result_2: |rendering_and_layout|::WriteResult = |rendering_and_layout|::local_base(@loc2[..], @mutable buffers.base[..]);
     let exp_lb2: [u8; 7] = "my_repo";
-    require_true(lb2.ok && lb2.len == 7u64 && slice_eq(@bufs.base[0u64..7u64], @exp_lb2[..]));
+    require_true(write_result_2.ok && write_result_2.len == 7u64 && slice_eq(@buffers.base[0u64..7u64], @exp_lb2[..]));
 
     let loc3: [u8; 3] = "123";
-    let lb3: |rl|::WriteResult = |rl|::local_base(@loc3[..], @mutable bufs.base[..]);
+    let write_result_3: |rendering_and_layout|::WriteResult = |rendering_and_layout|::local_base(@loc3[..], @mutable buffers.base[..]);
     let exp_lb3: [u8; 7] = "package";
-    require_true(lb3.ok && lb3.len == 7u64 && slice_eq(@bufs.base[0u64..7u64], @exp_lb3[..]));
+    require_true(write_result_3.ok && write_result_3.len == 7u64 && slice_eq(@buffers.base[0u64..7u64], @exp_lb3[..]));
 
     // fresh_local: skips `sys_reg` and `sys_reg_2`, ignores `sys_reg_02` and `sys_reg_x`, picks `sys_reg_3`
     let source: [u8; 56] = "let sys_reg = 1; let sys_reg_2 = 2; let sys_reg_02 = 99;";
     let nm: [u8; 7] = "sys_reg";
-    let fl: |rl|::WriteResult = |rl|::fresh_local(@source[..], @nm[..], @mutable bufs.reg[..]);
+    let fl: |rendering_and_layout|::WriteResult = |rendering_and_layout|::fresh_local(@source[..], @nm[..], @mutable buffers.reg[..]);
     let exp_fl: [u8; 9] = "sys_reg_3";
-    require_true(fl.ok && fl.len == 9u64 && slice_eq(@bufs.reg[0u64..9u64], @exp_fl[..]));
+    require_true(fl.ok && fl.len == 9u64 && slice_eq(@buffers.reg[0u64..9u64], @exp_fl[..]));
 }
 
 // Test 3: Canonical dependency statements (unaliased, aliased 3-stmt, Git Named) and import alias selection.
 public machine test_canonical_statement_and_dependency_import(
-    bufs: @mutable EditTestBufs
+    buffers: @mutable EditTestBufs
 )
     satisfies DependencyDeclarationsEditTests::run
     crashes? Trap
@@ -168,189 +178,251 @@ public machine test_canonical_statement_and_dependency_import(
     let recv: [u8; 7] = "builder";
 
     // Unaliased Path with collision on `system_registration` -> `system_registration_2`
-    let prev_src: [u8; 28] = "let system_registration = 0;";
+    let previous_source: [u8; 28] = "let system_registration = 0;";
     let loc: [u8; 16] = "../vendor/system";
-    let s1: |rl|::WriteResult = |rl|::canonical_dependency_statement(
-        |rl|::SRC_PATH,
+    let write_result: |rendering_and_layout|::WriteResult = |rendering_and_layout|::canonical_dependency_statement(
+        |rendering_and_layout|::SRC_PATH,
         false,
         @empty[..],
         @loc[..],
         @empty[..],
-        |rl|::SEL_ROOT,
+        |rendering_and_layout|::SEL_ROOT,
         @empty[..],
-        @prev_src[..],
+        @previous_source[..],
         @imp[..],
         @recv[..],
-        @mutable bufs.base,
-        @mutable bufs.reg,
-        @mutable bufs.dep,
-        @mutable bufs.stmt[..]
+        @mutable buffers.base,
+        @mutable buffers.reg,
+        @mutable buffers.dep,
+        @mutable buffers.stmt[..]
     );
     let exp1: [u8; 126] = "let system_registration_2: DependencyRegistration = Build::dependency(builder, Source::Path { location: \"../vendor/system\" });";
-    require_true(s1.ok && s1.len == 126u64 && slice_eq(@bufs.stmt[0u64..126u64], @exp1[..]));
+    require_true(write_result.ok && write_result.len == 126u64 && slice_eq(@buffers.stmt[0u64..126u64], @exp1[..]));
 
     // Aliased Path -> 3-statement journey
     let al: [u8; 5] = "other";
     let loc_other: [u8; 8] = "../other";
-    let s2: |rl|::WriteResult = |rl|::canonical_dependency_statement(
-        |rl|::SRC_PATH,
+    let write_result_2: |rendering_and_layout|::WriteResult = |rendering_and_layout|::canonical_dependency_statement(
+        |rendering_and_layout|::SRC_PATH,
         true,
         @al[..],
         @loc_other[..],
         @empty[..],
-        |rl|::SEL_ROOT,
+        |rendering_and_layout|::SEL_ROOT,
         @empty[..],
         @empty[..],
         @imp[..],
         @recv[..],
-        @mutable bufs.base,
-        @mutable bufs.reg,
-        @mutable bufs.dep,
-        @mutable bufs.stmt[..]
+        @mutable buffers.base,
+        @mutable buffers.reg,
+        @mutable buffers.dep,
+        @mutable buffers.stmt[..]
     );
     let exp2: [u8; 272] = "mutable other_dependency: DependencyDescription = |dependency|::from_source(Source::Path { location: \"../other\" });\n|dependency|::with_alias(@mutable other_dependency, \"other\");\nlet other_registration: DependencyRegistration = Build::dependency(builder, other_dependency);";
-    require_true(s2.ok && s2.len == 272u64 && slice_eq(@bufs.stmt[0u64..272u64], @exp2[..]));
+    require_true(write_result_2.ok && write_result_2.len == 272u64 && slice_eq(@buffers.stmt[0u64..272u64], @exp2[..]));
 
     // Git with Named selection
     let repo: [u8; 19] = "https://ex.test/mon";
     let rev: [u8; 7] = "abc1234";
     let pkg: [u8; 4] = "core";
-    let s3: |rl|::WriteResult = |rl|::canonical_dependency_statement(
-        |rl|::SRC_GIT,
+    let write_result_3: |rendering_and_layout|::WriteResult = |rendering_and_layout|::canonical_dependency_statement(
+        |rendering_and_layout|::SRC_GIT,
         false,
         @empty[..],
         @repo[..],
         @rev[..],
-        |rl|::SEL_NAMED,
+        |rendering_and_layout|::SEL_NAMED,
         @pkg[..],
         @empty[..],
         @imp[..],
         @recv[..],
-        @mutable bufs.base,
-        @mutable bufs.reg,
-        @mutable bufs.dep,
-        @mutable bufs.stmt[..]
+        @mutable buffers.base,
+        @mutable buffers.reg,
+        @mutable buffers.dep,
+        @mutable buffers.stmt[..]
     );
     let exp3: [u8; 202] = "let mon_registration: DependencyRegistration = Build::dependency(builder, Source::Git { repository: \"https://ex.test/mon\", revision: \"abc1234\", selection: PackageSelection::Named { package: \"core\" } });";
-    require_true(s3.ok && s3.len == 202u64 && slice_eq(@bufs.stmt[0u64..202u64], @exp3[..]));
+    require_true(write_result_3.ok && write_result_3.len == 202u64 && slice_eq(@buffers.stmt[0u64..202u64], @exp3[..]));
 
     // DependencyImport alias selection: `dependency` taken by non-omega import -> `dependency_2`
     let pool: [u8; 13] = "dependencypkg";
-    bufs.aliases[0u64] = |rl|::AliasSpan { start: 0u64, len: 10u64, is_dependency_import: false };
-    let ch1: |rl|::DependencyImportChoice = |rl|::dependency_import_for_edit(@bufs.aliases[0u64..1u64], @pool[..], true, @mutable bufs.alias_out[..]);
+    buffers.aliases[0u64] = |rendering_and_layout|::AliasSpan { start: 0u64, len: 10u64, is_dependency_import: false };
+    let dependency_import_choice: |rendering_and_layout|::DependencyImportChoice = |rendering_and_layout|::dependency_import_for_edit(
+        @buffers.aliases[0u64..1u64],
+        @pool[..],
+        true,
+        @mutable buffers.alias_out[..]
+    );
     let exp_a2: [u8; 12] = "dependency_2";
-    require_true(ch1.ok && ch1.insert && ch1.alias_len == 12u64 && slice_eq(@bufs.alias_out[0u64..12u64], @exp_a2[..]));
+    require_true(dependency_import_choice.ok && dependency_import_choice.insert && dependency_import_choice.alias_len == 12u64 && slice_eq(
+        @buffers.alias_out[0u64..12u64],
+        @exp_a2[..]
+    ));
 
     let body: [u8; 16] = "machine build {}";
-    let inc: |rl|::WriteResult = |rl|::dependency_import_include_in(@bufs.alias_out[0u64..12u64], true, @body[..], @mutable bufs.out[..]);
+    let inc: |rendering_and_layout|::WriteResult = |rendering_and_layout|::dependency_import_include_in(
+        @buffers.alias_out[0u64..12u64],
+        true,
+        @body[..],
+        @mutable buffers.out[..]
+    );
     let exp_inc: [u8; 67] = "use {omega}/build/dependency.omg as dependency_2;\n\nmachine build {}";
-    require_true(inc.ok && inc.len == 67u64 && slice_eq(@bufs.out[0u64..67u64], @exp_inc[..]));
+    require_true(inc.ok && inc.len == 67u64 && slice_eq(@buffers.out[0u64..67u64], @exp_inc[..]));
 
     // Existing installed import `pkg` -> reuses `pkg` with insert=false
-    bufs.aliases[1u64] = |rl|::AliasSpan { start: 10u64, len: 3u64, is_dependency_import: true };
-    let ch2: |rl|::DependencyImportChoice = |rl|::dependency_import_for_edit(@bufs.aliases[0u64..2u64], @pool[..], true, @mutable bufs.alias_out[..]);
-    let exp_pkg: [u8; 3] = "pkg";
-    require_true(ch2.ok && !ch2.insert && ch2.alias_len == 3u64 && slice_eq(@bufs.alias_out[0u64..3u64], @exp_pkg[..]));
+    buffers.aliases[1u64] = |rendering_and_layout|::AliasSpan { start: 10u64, len: 3u64, is_dependency_import: true };
+    let dependency_import_choice_2: |rendering_and_layout|::DependencyImportChoice = |rendering_and_layout|::dependency_import_for_edit(
+        @buffers.aliases[0u64..2u64],
+        @pool[..],
+        true,
+        @mutable buffers.alias_out[..]
+    );
+    let expected_package: [u8; 3] = "pkg";
+    require_true(dependency_import_choice_2.ok && !dependency_import_choice_2.insert && dependency_import_choice_2.alias_len == 3u64 && slice_eq(
+        @buffers.alias_out[0u64..3u64],
+        @expected_package[..]
+    ));
 }
 
 // Test 4: BuildLayout::insert_statement (empty body, multi-line CRLF/LF continuation indent, inline refusal, source digest).
 public machine test_layout_insert_statement_and_source_digest(
-    bufs: @mutable EditTestBufs
+    buffers: @mutable EditTestBufs
 )
     satisfies DependencyDeclarationsEditTests::run
     crashes? Trap
 {
     // Empty body insertion: `machine build(b: @mutable BuildPlan) {}` (len 39, `{` at 37 -> open_end 38, `}` at 38)
-    let src_empty: [u8; 39] = "machine build(b: @mutable BuildPlan) {}";
+    let source_empty: [u8; 39] = "machine build(b: @mutable BuildPlan) {}";
     let stmt1: [u8; 8] = "other();";
-    let lay_empty: |rl|::BuildLayout = |rl|::BuildLayout {
+    let lay_empty: |rendering_and_layout|::BuildLayout = |rendering_and_layout|::BuildLayout {
         indent_start: 0u64,
         indent_len: 0u64,
         body_open_end: 38u64,
         body_close_start: 38u64,
         entry_end_start: 38u64
     };
-    let r_empty: |rl|::WriteResult = |rl|::layout_insert_statement(lay_empty, @src_empty[..], @stmt1[..], @mutable bufs.out[..]);
+    let r_empty: |rendering_and_layout|::WriteResult = |rendering_and_layout|::layout_insert_statement(
+        lay_empty,
+        @source_empty[..],
+        @stmt1[..],
+        @mutable buffers.out[..]
+    );
     let exp_empty: [u8; 53] = "machine build(b: @mutable BuildPlan) {\n    other();\n}";
-    require_true(r_empty.ok && r_empty.len == 53u64 && slice_eq(@bufs.out[0u64..53u64], @exp_empty[..]));
+    require_true(r_empty.ok && r_empty.len == 53u64 && slice_eq(@buffers.out[0u64..53u64], @exp_empty[..]));
 
     // Non-empty CRLF body with 2-line statement before closing `}`
-    let src_crlf2: [u8; 28] = "machine build() {\r\n    a;\r\n}";
-    let stmt_multi: [u8; 5] = "b;\nc;";
-    let lay_crlf: |rl|::BuildLayout = |rl|::BuildLayout {
+    let source_crlf2: [u8; 28] = "machine build() {\r\n    a;\r\n}";
+    let statement_multi: [u8; 5] = "b;\nc;";
+    let lay_crlf: |rendering_and_layout|::BuildLayout = |rendering_and_layout|::BuildLayout {
         indent_start: 0u64,
         indent_len: 0u64,
         body_open_end: 17u64,
         body_close_start: 27u64,
         entry_end_start: 27u64
     };
-    let r_crlf: |rl|::WriteResult = |rl|::layout_insert_statement(lay_crlf, @src_crlf2[..], @stmt_multi[..], @mutable bufs.out[..]);
+    let r_crlf: |rendering_and_layout|::WriteResult = |rendering_and_layout|::layout_insert_statement(
+        lay_crlf,
+        @source_crlf2[..],
+        @statement_multi[..],
+        @mutable buffers.out[..]
+    );
     let exp_crlf: [u8; 44] = "machine build() {\r\n    a;\r\n    b;\r\n    c;\r\n}";
-    require_true(r_crlf.ok && r_crlf.len == 44u64 && slice_eq(@bufs.out[0u64..44u64], @exp_crlf[..]));
+    require_true(r_crlf.ok && r_crlf.len == 44u64 && slice_eq(@buffers.out[0u64..44u64], @exp_crlf[..]));
 
     // Inline non-whitespace prefix before `}` must refuse (`ok == false`)
-    let src_inline: [u8; 21] = "machine build() { a;}";
-    let lay_inline: |rl|::BuildLayout = |rl|::BuildLayout {
+    let source_inline: [u8; 21] = "machine build() { a;}";
+    let lay_inline: |rendering_and_layout|::BuildLayout = |rendering_and_layout|::BuildLayout {
         indent_start: 0u64,
         indent_len: 0u64,
         body_open_end: 17u64,
         body_close_start: 20u64,
         entry_end_start: 20u64
     };
-    let r_inline: |rl|::WriteResult = |rl|::layout_insert_statement(lay_inline, @src_inline[..], @stmt1[..], @mutable bufs.out[..]);
+    let r_inline: |rendering_and_layout|::WriteResult = |rendering_and_layout|::layout_insert_statement(
+        lay_inline,
+        @source_inline[..],
+        @stmt1[..],
+        @mutable buffers.out[..]
+    );
     require_true(!r_inline.ok);
 
     // Out-of-order entry_end_start outside [body_open_end, body_close_start] must fail closed.
-    let lay_oob_entry: |rl|::BuildLayout = |rl|::BuildLayout {
+    let lay_oob_entry: |rendering_and_layout|::BuildLayout = |rendering_and_layout|::BuildLayout {
         indent_start: 0u64,
         indent_len: 0u64,
         body_open_end: 17u64,
         body_close_start: 27u64,
         entry_end_start: 10u64
     };
-    require_true(!|rl|::layout_insert_statement(lay_oob_entry, @src_crlf2[..], @stmt1[..], @mutable bufs.out[..]).ok);
+    require_true(!|rendering_and_layout|::layout_insert_statement(lay_oob_entry, @source_crlf2[..], @stmt1[..], @mutable buffers.out[..]).ok);
 
     // Unknown src_kind and unknown sel_kind fail closed without mutating output.
     let empty: [u8; 0] = "";
     let repo: [u8; 4] = "repo";
     let rev: [u8; 2] = "v1";
     mutable tiny: [u8; 4] = [0x55u8, 0x66u8, 0x77u8, 0x88u8];
-    let bad_src: |rl|::WriteResult = |rl|::append_source_literal(@mutable tiny[..], 0u64, 9u8, @repo[..], @rev[..], |rl|::SEL_ROOT, @empty[..]);
-    require_true(!bad_src.ok && bad_src.len == 0u64 && tiny[0u64] == 0x55u8);
-    let bad_sel: |rl|::WriteResult = |rl|::append_source_literal(@mutable bufs.out[..], 0u64, |rl|::SRC_GIT, @repo[..], @rev[..], 9u8, @empty[..]);
+    let bad_source: |rendering_and_layout|::WriteResult = |rendering_and_layout|::append_source_literal(
+        @mutable tiny[..],
+        0u64,
+        9u8,
+        @repo[..],
+        @rev[..],
+        |rendering_and_layout|::SEL_ROOT,
+        @empty[..]
+    );
+    require_true(!bad_source.ok && bad_source.len == 0u64 && tiny[0u64] == 0x55u8);
+    let bad_sel: |rendering_and_layout|::WriteResult = |rendering_and_layout|::append_source_literal(
+        @mutable buffers.out[..],
+        0u64,
+        |rendering_and_layout|::SRC_GIT,
+        @repo[..],
+        @rev[..],
+        9u8,
+        @empty[..]
+    );
     require_true(!bad_sel.ok && bad_sel.len == 0u64);
 
     // Display literal overflow leaves caller buffer untouched and restores pos.
-    let overflow_lit: |rl|::WriteResult = |rl|::append_display_literal_bytes(@mutable tiny[..], 0u64, @repo[..]);
+    let overflow_lit: |rendering_and_layout|::WriteResult = |rendering_and_layout|::append_display_literal_bytes(@mutable tiny[..], 0u64, @repo[..]);
     require_true(!overflow_lit.ok && overflow_lit.len == 0u64 && tiny[0u64] == 0x55u8);
 
     // OOB or empty dependency AliasSpan fails closed in dependency_import_for_edit.
     let pool: [u8; 3] = "pkg";
-    bufs.aliases[0u64] = |rl|::AliasSpan { start: 2u64, len: 5u64, is_dependency_import: false };
-    let bad_oob: |rl|::DependencyImportChoice = |rl|::dependency_import_for_edit(@bufs.aliases[0u64..1u64], @pool[..], true, @mutable bufs.alias_out[..]);
+    buffers.aliases[0u64] = |rendering_and_layout|::AliasSpan { start: 2u64, len: 5u64, is_dependency_import: false };
+    let bad_oob: |rendering_and_layout|::DependencyImportChoice = |rendering_and_layout|::dependency_import_for_edit(
+        @buffers.aliases[0u64..1u64],
+        @pool[..],
+        true,
+        @mutable buffers.alias_out[..]
+    );
     require_true(!bad_oob.ok && bad_oob.alias_len == 0u64 && !bad_oob.insert);
-    bufs.aliases[0u64] = |rl|::AliasSpan { start: 0u64, len: 0u64, is_dependency_import: true };
-    let bad_empty: |rl|::DependencyImportChoice = |rl|::dependency_import_for_edit(@bufs.aliases[0u64..1u64], @pool[..], true, @mutable bufs.alias_out[..]);
+    buffers.aliases[0u64] = |rendering_and_layout|::AliasSpan { start: 0u64, len: 0u64, is_dependency_import: true };
+    let bad_empty: |rendering_and_layout|::DependencyImportChoice = |rendering_and_layout|::dependency_import_for_edit(
+        @buffers.aliases[0u64..1u64],
+        @pool[..],
+        true,
+        @mutable buffers.alias_out[..]
+    );
     require_true(!bad_empty.ok && bad_empty.alias_len == 0u64 && !bad_empty.insert);
 
     // source_digest distinguishes original vs edited source
-    let d1: [u8; 32] = |rl|::source_digest(@src_empty[..]);
-    let d2: [u8; 32] = |rl|::source_digest(@exp_empty[..]);
-    require_true(!slice_eq(@d1[..], @d2[..]));
+    let source_digest_result: [u8; 32] = |rendering_and_layout|::source_digest(@source_empty[..]);
+    let source_digest_result_2: [u8; 32] = |rendering_and_layout|::source_digest(@exp_empty[..]);
+    require_true(!slice_eq(@source_digest_result[..], @source_digest_result_2[..]));
 }
 
 // ExternalSourceContext::derive frames lengths little-endian. PackageKey::new
 // frames lengths big-endian and includes the raw context digest.
 public machine test_local_project_package_key_binds_the_name_and_canonical_root(
-    bufs: @mutable EditTestBufs
+    buffers: @mutable EditTestBufs
 )
     satisfies DependencyDeclarationsEditTests::run
     crashes? Trap
 {
-    check_key(bufs, "example", "/work/demo", "f63f386b6b96309516180da464357a42692c77aa33716747079b8601893a201f");
-    check_key(bufs, "other", "/work/demo", "f8c218dd8b8796ebe9f0afc65140b02e1f2e6fcba69a5125bafb5649bd6a7225");
+    check_key(buffers, "example", "/work/demo", "f63f386b6b96309516180da464357a42692c77aa33716747079b8601893a201f");
+    check_key(buffers, "other", "/work/demo", "f8c218dd8b8796ebe9f0afc65140b02e1f2e6fcba69a5125bafb5649bd6a7225");
     check_key(
-        bufs,
+        buffers,
         "example",
         "/a/project/with/a/path/longer/than/the/fixed/lineage/buffer/demo/root",
         "f81252a5c32595bcfa002cdd7b7d57a5dadac46bdba79f6ea78360a97e8ec2b6"
@@ -364,24 +436,24 @@ public machine test_local_project_package_key_binds_the_name_and_canonical_root(
     )
         crashes? Trap
     {
-        let key: [u8; 32] = |id|::package_key_identity_local_project(name, root);
-        let encoded: |dde|::HexEncodeResult = |dde|::hex_encode(@key[..], @mutable scratch.hex[..]);
+        let key: [u8; 32] = |identity|::package_key_identity_local_project(name, root);
+        let encoded: |digest_encoder|::HexEncodeResult = |digest_encoder|::hex_encode(@key[..], @mutable scratch.hex[..]);
         require_true(encoded.ok && encoded.out_len == 64 && slice_eq(@scratch.hex[..], expected));
     }
 }
 
 public machine test_wired_declarations_edit_entrypoints(
-    bufs: @mutable EditTestBufs
+    buffers: @mutable EditTestBufs
 )
     satisfies DependencyDeclarationsEditTests::run
     crashes? Trap
 {
-    require_true(|ep|::declarations_edit_is_snake_case("valid_pkg_1"));
-    require_true(!|ep|::declarations_edit_is_snake_case("InvalidPkg"));
-    let digest_a: [u8; 32] = |ep|::declarations_edit_source_digest("use foo.omg;");
-    let digest_b: [u8; 32] = |ep|::declarations_edit_source_digest("use bar.omg;");
+    require_true(|declarations_edit|::declarations_edit_is_snake_case("valid_pkg_1"));
+    require_true(!|declarations_edit|::declarations_edit_is_snake_case("InvalidPkg"));
+    let digest_a: [u8; 32] = |declarations_edit|::declarations_edit_source_digest("use foo.omg;");
+    let digest_b: [u8; 32] = |declarations_edit|::declarations_edit_source_digest("use bar.omg;");
     require_true(digest_a[0u64] != digest_b[0u64] || digest_a[1u64] != digest_b[1u64]);
-    let _bufs_used: u64 = bufs.hex.length;
+    let _bufs_used: u64 = buffers.hex.length;
 }
 
 machine append_u8_test(
@@ -452,8 +524,8 @@ machine append_framed_test(
     requires cursor <= 512u64
     ensures result <= 512u64
 {
-    let after_len: u64 = append_u32_le_test(buffer, cursor, bytes.length);
-    append_raw_loop_test(buffer, after_len, bytes, 0u64)
+    let after_length: u64 = append_u32_le_test(buffer, cursor, bytes.length);
+    append_raw_loop_test(buffer, after_length, bytes, 0u64)
 }
 
 machine append_pkg_row_test(
@@ -470,22 +542,22 @@ machine append_pkg_row_test(
 {
     let core_rev: [u8; 32] = "CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC";
     let def_rev: [u8; 32] = "DDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDD";
-    let first_param: u64 = append_u32_le_test(buffer, cursor, 1u64);
-    let second_param: u64 = append_u32_le_test(buffer, first_param, 2u64);
-    let p2: u64 = append_raw_loop_test(buffer, second_param, @core_rev[..], 0u64);
-    let p3: u64 = append_raw_loop_test(buffer, p2, @def_rev[..], 0u64);
-    let c1: u64 = append_framed_test(buffer, p3, name);
-    let c2: u64 = append_framed_test(buffer, c1, lineage);
-    let c3: u64 = append_framed_test(buffer, c2, revision);
-    let c4: u64 = append_framed_test(buffer, c3, tree);
-    let c5: u64 = append_framed_test(buffer, c4, content);
-    let c6: u64 = append_u32_le_test(buffer, c5, 0u64);
-    let c7: u64 = append_u32_le_test(buffer, c6, 2u64);
-    append_u32_le_test(buffer, c7, 0u64)
+    let first_parameter: u64 = append_u32_le_test(buffer, cursor, 1u64);
+    let second_parameter: u64 = append_u32_le_test(buffer, first_parameter, 2u64);
+    let append_raw_loop_test_result: u64 = append_raw_loop_test(buffer, second_parameter, @core_rev[..], 0u64);
+    let append_raw_loop_test_result_2: u64 = append_raw_loop_test(buffer, append_raw_loop_test_result, @def_rev[..], 0u64);
+    let append_framed_test_result: u64 = append_framed_test(buffer, append_raw_loop_test_result_2, name);
+    let append_framed_test_result_2: u64 = append_framed_test(buffer, append_framed_test_result, lineage);
+    let append_framed_test_result_3: u64 = append_framed_test(buffer, append_framed_test_result_2, revision);
+    let append_framed_test_result_4: u64 = append_framed_test(buffer, append_framed_test_result_3, tree);
+    let append_framed_test_result_5: u64 = append_framed_test(buffer, append_framed_test_result_4, content);
+    let append_u32_le_test_result: u64 = append_u32_le_test(buffer, append_framed_test_result_5, 0u64);
+    let append_u32_le_test_result_2: u64 = append_u32_le_test(buffer, append_u32_le_test_result, 2u64);
+    append_u32_le_test(buffer, append_u32_le_test_result_2, 0u64)
 }
 
 public machine test_ocreq_structured_lineage_and_phase3_ordering(
-    bufs: @mutable EditTestBufs
+    buffers: @mutable EditTestBufs
 )
     satisfies DependencyDeclarationsEditTests::run
     crashes? Trap
@@ -498,15 +570,15 @@ public machine test_ocreq_structured_lineage_and_phase3_ordering(
     let gh_c1: u64 = append_u8_test(@mutable lin_buf, 0u64, 0u8);
     let gh_c2: u64 = append_framed_test(@mutable lin_buf, gh_c1, "example");
     let gh_len: u64 = append_framed_test(@mutable lin_buf, gh_c2, "pkg");
-    let ok_gh: bool8 = |id|::package_key_identity_from_ocreq_lineage(@mutable bufs.hasher, @name[..], @lin_buf[0u64..gh_len], @mutable wire_key);
-    let dir_gh: [u8; 32] = |id|::package_key_identity_github(@mutable bufs.hasher, @name[..], "example", "pkg");
+    let ok_gh: bool8 = |identity|::package_key_identity_from_ocreq_lineage(@mutable buffers.hasher, @name[..], @lin_buf[0u64..gh_len], @mutable wire_key);
+    let dir_gh: [u8; 32] = |identity|::package_key_identity_github(@mutable buffers.hasher, @name[..], "example", "pkg");
     require_true(ok_gh && slice_eq(@wire_key[..], @dir_gh[..]));
 
     // 2. GitLab (tag 1): matches direct helper.
     let gl_c1: u64 = append_u8_test(@mutable lin_buf, 0u64, 1u8);
     let gl_len: u64 = append_framed_test(@mutable lin_buf, gl_c1, "org/pkg");
-    let ok_gl: bool8 = |id|::package_key_identity_from_ocreq_lineage(@mutable bufs.hasher, @name[..], @lin_buf[0u64..gl_len], @mutable wire_key);
-    let dir_gl: [u8; 32] = |id|::package_key_identity_gitlab(@mutable bufs.hasher, @name[..], "org/pkg");
+    let ok_gl: bool8 = |identity|::package_key_identity_from_ocreq_lineage(@mutable buffers.hasher, @name[..], @lin_buf[0u64..gl_len], @mutable wire_key);
+    let dir_gl: [u8; 32] = |identity|::package_key_identity_gitlab(@mutable buffers.hasher, @name[..], "org/pkg");
     require_true(ok_gl && slice_eq(@wire_key[..], @dir_gl[..]));
 
     // 3. Git ssh-url with user and port 2222 (tag 2): matches direct helper and spec golden vector.
@@ -519,8 +591,18 @@ public machine test_ocreq_structured_lineage_and_phase3_ordering(
     let gs_c7: u64 = append_u8_test(@mutable lin_buf, gs_c6, 174u8);
     let gs_c8: u64 = append_u8_test(@mutable lin_buf, gs_c7, 8u8);
     let gs_len: u64 = append_framed_test(@mutable lin_buf, gs_c8, "org/pkg");
-    let ok_gs: bool8 = |id|::package_key_identity_from_ocreq_lineage(@mutable bufs.hasher, @name[..], @lin_buf[0u64..gs_len], @mutable wire_key);
-    let dir_gs: [u8; 32] = |id|::package_key_identity_git(@mutable bufs.hasher, @name[..], "ssh-url", true, "git", "git.example", true, "2222", "org/pkg");
+    let ok_gs: bool8 = |identity|::package_key_identity_from_ocreq_lineage(@mutable buffers.hasher, @name[..], @lin_buf[0u64..gs_len], @mutable wire_key);
+    let dir_gs: [u8; 32] = |identity|::package_key_identity_git(
+        @mutable buffers.hasher,
+        @name[..],
+        "ssh-url",
+        true,
+        "git",
+        "git.example",
+        true,
+        "2222",
+        "org/pkg"
+    );
     require_true(ok_gs && slice_eq(@wire_key[..], @dir_gs[..]));
 
     // 4. Workspace (tag 3), ExternalLocal (tag 4), Bundled (tag 5).
@@ -531,31 +613,31 @@ public machine test_ocreq_structured_lineage_and_phase3_ordering(
     let ws_c1: u64 = append_u8_test(@mutable lin_buf, 0u64, 3u8);
     let ws_c2: u64 = append_raw_loop_test(@mutable lin_buf, ws_c1, @raw_digest[..], 0u64);
     let ws_len: u64 = append_framed_test(@mutable lin_buf, ws_c2, "member");
-    let ok_ws: bool8 = |id|::package_key_identity_from_ocreq_lineage(@mutable bufs.hasher, @name[..], @lin_buf[0u64..ws_len], @mutable wire_key);
-    let dir_ws: [u8; 32] = |id|::package_key_identity_workspace(@mutable bufs.hasher, @name[..], raw_digest, "member");
+    let ok_ws: bool8 = |identity|::package_key_identity_from_ocreq_lineage(@mutable buffers.hasher, @name[..], @lin_buf[0u64..ws_len], @mutable wire_key);
+    let dir_ws: [u8; 32] = |identity|::package_key_identity_workspace(@mutable buffers.hasher, @name[..], raw_digest, "member");
     require_true(ok_ws && slice_eq(@wire_key[..], @dir_ws[..]));
 
     let ex_c1: u64 = append_u8_test(@mutable lin_buf, 0u64, 4u8);
     let ex_c2: u64 = append_raw_loop_test(@mutable lin_buf, ex_c1, @raw_digest[..], 0u64);
     let ex_len: u64 = append_framed_test(@mutable lin_buf, ex_c2, "/example/pkg");
-    let ok_ex: bool8 = |id|::package_key_identity_from_ocreq_lineage(@mutable bufs.hasher, @name[..], @lin_buf[0u64..ex_len], @mutable wire_key);
-    let dir_ex: [u8; 32] = |id|::package_key_identity_external_local(@mutable bufs.hasher, @name[..], @raw_digest[..], "/example/pkg");
+    let ok_ex: bool8 = |identity|::package_key_identity_from_ocreq_lineage(@mutable buffers.hasher, @name[..], @lin_buf[0u64..ex_len], @mutable wire_key);
+    let dir_ex: [u8; 32] = |identity|::package_key_identity_external_local(@mutable buffers.hasher, @name[..], @raw_digest[..], "/example/pkg");
     require_true(ok_ex && slice_eq(@wire_key[..], @dir_ex[..]));
 
     let bn_c1: u64 = append_u8_test(@mutable lin_buf, 0u64, 5u8);
     let bn_c2: u64 = append_raw_loop_test(@mutable lin_buf, bn_c1, @raw_digest[..], 0u64);
     let bn_len: u64 = append_framed_test(@mutable lin_buf, bn_c2, "system");
-    let ok_bn: bool8 = |id|::package_key_identity_from_ocreq_lineage(@mutable bufs.hasher, @name[..], @lin_buf[0u64..bn_len], @mutable wire_key);
-    let dir_bn: [u8; 32] = |id|::package_key_identity_bundled(@mutable bufs.hasher, @name[..], raw_digest, "system");
+    let ok_bn: bool8 = |identity|::package_key_identity_from_ocreq_lineage(@mutable buffers.hasher, @name[..], @lin_buf[0u64..bn_len], @mutable wire_key);
+    let dir_bn: [u8; 32] = |identity|::package_key_identity_bundled(@mutable buffers.hasher, @name[..], raw_digest, "system");
     require_true(ok_bn && slice_eq(@wire_key[..], @dir_bn[..]));
 
     // 5. Reject retired two-tag origin text and non-canonical spellings.
     let retired: [u8; 4] = [1u8, 0u8, 0u8, 0u8];
-    require_true(!|id|::package_key_identity_from_ocreq_lineage(@mutable bufs.hasher, @name[..], @retired[..], @mutable wire_key));
+    require_true(!|identity|::package_key_identity_from_ocreq_lineage(@mutable buffers.hasher, @name[..], @retired[..], @mutable wire_key));
     let bad_gh_c1: u64 = append_u8_test(@mutable lin_buf, 0u64, 0u8);
     let bad_gh_c2: u64 = append_framed_test(@mutable lin_buf, bad_gh_c1, "Example");
-    let bad_gh_len: u64 = append_framed_test(@mutable lin_buf, bad_gh_c2, "pkg");
-    require_true(!|id|::package_key_identity_from_ocreq_lineage(@mutable bufs.hasher, @name[..], @lin_buf[0u64..bad_gh_len], @mutable wire_key));
+    let bad_gh_length: u64 = append_framed_test(@mutable lin_buf, bad_gh_c2, "pkg");
+    require_true(!|identity|::package_key_identity_from_ocreq_lineage(@mutable buffers.hasher, @name[..], @lin_buf[0u64..bad_gh_length], @mutable wire_key));
 
     // 6. Phase 3: changed resolution (same key, different instance), changed lineage,
     // strict ordering, misordered rejection, and duplicate key rejection.
@@ -565,84 +647,122 @@ public machine test_ocreq_structured_lineage_and_phase3_ordering(
     mutable subj_b: [u8; 512];
     let lin_gh_c1: u64 = append_u8_test(@mutable lin_buf, 0u64, 0u8);
     let lin_gh_c2: u64 = append_framed_test(@mutable lin_buf, lin_gh_c1, "example");
-    let lin_gh_len: u64 = append_framed_test(@mutable lin_buf, lin_gh_c2, "pkg");
+    let lin_gh_length: u64 = append_framed_test(@mutable lin_buf, lin_gh_c2, "pkg");
 
-    let sa1: u64 = append_u32_le_test(@mutable subj_a, 0u64, 1u64);
-    let sa_end: u64 = append_pkg_row_test(@mutable subj_a, sa1, @name[..], @lin_buf[0u64..lin_gh_len], "rev1", "tree1", "cnt1");
-    let sb1: u64 = append_u32_le_test(@mutable subj_b, 0u64, 1u64);
-    let sb_end: u64 = append_pkg_row_test(@mutable subj_b, sb1, @name[..], @lin_buf[0u64..lin_gh_len], "rev2", "tree2", "cnt2");
-    let res_a: |id|::Phase3Outcome = |id|::validate_ocreq_package_identities_phase3(
-        @mutable bufs.hasher,
+    let append_u32_le_test_result: u64 = append_u32_le_test(@mutable subj_a, 0u64, 1u64);
+    let sa_end: u64 = append_pkg_row_test(@mutable subj_a, append_u32_le_test_result, @name[..], @lin_buf[0u64..lin_gh_length], "rev1", "tree1", "cnt1");
+    let append_u32_le_test_result_2: u64 = append_u32_le_test(@mutable subj_b, 0u64, 1u64);
+    let sb_end: u64 = append_pkg_row_test(@mutable subj_b, append_u32_le_test_result_2, @name[..], @lin_buf[0u64..lin_gh_length], "rev2", "tree2", "cnt2");
+    let result_a: |identity|::Phase3Outcome = |identity|::validate_ocreq_package_identities_phase3(
+        @mutable buffers.hasher,
         @subj_a[0u64..sa_end],
         0u64,
         sa_end,
         @mutable keys[..]
     );
-    let res_b: |id|::Phase3Outcome = |id|::validate_ocreq_package_identities_phase3(
-        @mutable bufs.hasher,
+    let result_b: |identity|::Phase3Outcome = |identity|::validate_ocreq_package_identities_phase3(
+        @mutable buffers.hasher,
         @subj_b[0u64..sb_end],
         0u64,
         sb_end,
         @mutable other[..]
     );
-    require_true(res_a.complete && res_b.complete && res_a.named_count == 1 && res_b.named_count == 1 && slice_eq(@keys[0][..], @other[0][..]));
+    require_true(result_a.complete && result_b.complete && result_a.named_count == 1 && result_b.named_count == 1 && slice_eq(@keys[0][..], @other[0][..]));
 
     // Two packages: GitHub key (0x42..) < Git SSH key (0xf4..).
     mutable lin_ssh: [u8; 512];
-    let ls1: u64 = append_u8_test(@mutable lin_ssh, 0u64, 2u8);
-    let ls2: u64 = append_u8_test(@mutable lin_ssh, ls1, 1u8);
-    let ls3: u64 = append_u8_test(@mutable lin_ssh, ls2, 1u8);
-    let ls4: u64 = append_framed_test(@mutable lin_ssh, ls3, "git");
-    let ls5: u64 = append_framed_test(@mutable lin_ssh, ls4, "git.example");
-    let ls6: u64 = append_u8_test(@mutable lin_ssh, ls5, 1u8);
-    let ls7: u64 = append_u8_test(@mutable lin_ssh, ls6, 174u8);
-    let ls8: u64 = append_u8_test(@mutable lin_ssh, ls7, 8u8);
-    let lin_ssh_len: u64 = append_framed_test(@mutable lin_ssh, ls8, "org/pkg");
+    let append_u8_test_result: u64 = append_u8_test(@mutable lin_ssh, 0u64, 2u8);
+    let append_u8_test_result_2: u64 = append_u8_test(@mutable lin_ssh, append_u8_test_result, 1u8);
+    let append_u8_test_result_3: u64 = append_u8_test(@mutable lin_ssh, append_u8_test_result_2, 1u8);
+    let append_framed_test_result: u64 = append_framed_test(@mutable lin_ssh, append_u8_test_result_3, "git");
+    let append_framed_test_result_2: u64 = append_framed_test(@mutable lin_ssh, append_framed_test_result, "git.example");
+    let append_u8_test_result_4: u64 = append_u8_test(@mutable lin_ssh, append_framed_test_result_2, 1u8);
+    let append_u8_test_result_5: u64 = append_u8_test(@mutable lin_ssh, append_u8_test_result_4, 174u8);
+    let append_u8_test_result_6: u64 = append_u8_test(@mutable lin_ssh, append_u8_test_result_5, 8u8);
+    let lin_ssh_length: u64 = append_framed_test(@mutable lin_ssh, append_u8_test_result_6, "org/pkg");
 
     // Strictly ordered (0x42.. then 0xf4..) passes.
-    let ord1: u64 = append_u32_le_test(@mutable subj_a, 0u64, 2u64);
-    let ord2: u64 = append_pkg_row_test(@mutable subj_a, ord1, @name[..], @lin_buf[0u64..lin_gh_len], "r1", "t1", "c1");
-    let ord_end: u64 = append_pkg_row_test(@mutable subj_a, ord2, @name[..], @lin_ssh[0u64..lin_ssh_len], "r2", "t2", "c2");
-    let ord_res: |id|::Phase3Outcome = |id|::validate_ocreq_package_identities_phase3(
-        @mutable bufs.hasher,
-        @subj_a[0u64..ord_end],
+    let append_u32_le_test_result_3: u64 = append_u32_le_test(@mutable subj_a, 0u64, 2u64);
+    let append_package_row_test_result: u64 = append_pkg_row_test(
+        @mutable subj_a,
+        append_u32_le_test_result_3,
+        @name[..],
+        @lin_buf[0u64..lin_gh_length],
+        "r1",
+        "t1",
+        "c1"
+    );
+    let ordered_rows_end: u64 = append_pkg_row_test(
+        @mutable subj_a,
+        append_package_row_test_result,
+        @name[..],
+        @lin_ssh[0u64..lin_ssh_length],
+        "r2",
+        "t2",
+        "c2"
+    );
+    let ordered_rows_result: |identity|::Phase3Outcome = |identity|::validate_ocreq_package_identities_phase3(
+        @mutable buffers.hasher,
+        @subj_a[0u64..ordered_rows_end],
         0u64,
-        ord_end,
+        ordered_rows_end,
         @mutable keys[..]
     );
-    require_true(ord_res.complete && ord_res.package_count == 2u64 && ord_res.named_count == 2 && slice_eq(@keys[0][..], @dir_gh[..]) && slice_eq(
-        @keys[1][..],
-        @dir_gs[..]
-    ));
+    require_true(ordered_rows_result.complete && ordered_rows_result.package_count == 2u64 && ordered_rows_result.named_count == 2 && slice_eq(
+        @keys[0][..],
+        @dir_gh[..]
+    ) && slice_eq(@keys[1][..], @dir_gs[..]));
 
-    let short: |id|::Phase3Outcome = |id|::validate_ocreq_package_identities_phase3(@mutable bufs.hasher, @subj_a[..ord_end], 0, ord_end, @mutable other[..]);
+    let short: |identity|::Phase3Outcome = |identity|::validate_ocreq_package_identities_phase3(
+        @mutable buffers.hasher,
+        @subj_a[..ordered_rows_end],
+        0,
+        ordered_rows_end,
+        @mutable other[..]
+    );
     require_true(!short.complete && short.named_count == 0);
 
     // Misordered (0xf4.. then 0x42..) rejects at second row start.
-    let mis1: u64 = append_u32_le_test(@mutable subj_b, 0u64, 2u64);
-    let mis2: u64 = append_pkg_row_test(@mutable subj_b, mis1, @name[..], @lin_ssh[0u64..lin_ssh_len], "r2", "t2", "c2");
-    let mis_end: u64 = append_pkg_row_test(@mutable subj_b, mis2, @name[..], @lin_buf[0u64..lin_gh_len], "r1", "t1", "c1");
-    let mis_res: |id|::Phase3Outcome = |id|::validate_ocreq_package_identities_phase3(
-        @mutable bufs.hasher,
+    let append_u32_le_test_result_4: u64 = append_u32_le_test(@mutable subj_b, 0u64, 2u64);
+    let append_package_row_test_result_2: u64 = append_pkg_row_test(
+        @mutable subj_b,
+        append_u32_le_test_result_4,
+        @name[..],
+        @lin_ssh[0u64..lin_ssh_length],
+        "r2",
+        "t2",
+        "c2"
+    );
+    let mis_end: u64 = append_pkg_row_test(@mutable subj_b, append_package_row_test_result_2, @name[..], @lin_buf[0u64..lin_gh_length], "r1", "t1", "c1");
+    let mis_result: |identity|::Phase3Outcome = |identity|::validate_ocreq_package_identities_phase3(
+        @mutable buffers.hasher,
         @subj_b[0u64..mis_end],
         0u64,
         mis_end,
         @mutable keys[..]
     );
-    require_true(!mis_res.complete && mis_res.malformed_offset == mis2);
+    require_true(!mis_result.complete && mis_result.malformed_offset == append_package_row_test_result_2);
 
     // Duplicate key (same name + lineage, different resolution) rejects at second row start.
-    let dup1: u64 = append_u32_le_test(@mutable subj_b, 0u64, 2u64);
-    let dup2: u64 = append_pkg_row_test(@mutable subj_b, dup1, @name[..], @lin_buf[0u64..lin_gh_len], "r1", "t1", "c1");
-    let dup_end: u64 = append_pkg_row_test(@mutable subj_b, dup2, @name[..], @lin_buf[0u64..lin_gh_len], "r2", "t2", "c2");
-    let dup_res: |id|::Phase3Outcome = |id|::validate_ocreq_package_identities_phase3(
-        @mutable bufs.hasher,
+    let append_u32_le_test_result_5: u64 = append_u32_le_test(@mutable subj_b, 0u64, 2u64);
+    let append_package_row_test_result_3: u64 = append_pkg_row_test(
+        @mutable subj_b,
+        append_u32_le_test_result_5,
+        @name[..],
+        @lin_buf[0u64..lin_gh_length],
+        "r1",
+        "t1",
+        "c1"
+    );
+    let dup_end: u64 = append_pkg_row_test(@mutable subj_b, append_package_row_test_result_3, @name[..], @lin_buf[0u64..lin_gh_length], "r2", "t2", "c2");
+    let duplicate_result: |identity|::Phase3Outcome = |identity|::validate_ocreq_package_identities_phase3(
+        @mutable buffers.hasher,
         @subj_b[0u64..dup_end],
         0u64,
         dup_end,
         @mutable keys[..]
     );
-    require_true(!dup_res.complete && dup_res.malformed_offset == dup2);
+    require_true(!duplicate_result.complete && duplicate_result.malformed_offset == append_package_row_test_result_3);
 }
 
 machine fill_sentinel_edit_buf(
@@ -682,212 +802,242 @@ machine all_edit_bytes_eq(
 }
 
 public machine test_rendering_layout_atomicity_and_phase3_error_offsets(
-    bufs: @mutable EditTestBufs
+    buffers: @mutable EditTestBufs
 )
     satisfies DependencyDeclarationsEditTests::run
     crashes? Trap
 {
     // 1. `local_base`: exact-fit with trailing punctuation, atomic failure on digit-fallback and short buffer.
-    fill_sentinel_edit_buf(@mutable bufs.base[0u64..16u64], 165u8, 0u64);
-    let lb_trail: |rl|::WriteResult = |rl|::local_base("abc---", @mutable bufs.base[0u64..3u64]);
-    require_true(lb_trail.ok && lb_trail.len == 3u64 && slice_eq(@bufs.base[0u64..3u64], "abc"));
-    require_true(all_edit_bytes_eq(@bufs.base[3u64..16u64], 165u8, 0u64));
+    fill_sentinel_edit_buf(@mutable buffers.base[0u64..16u64], 165u8, 0u64);
+    let lb_trail: |rendering_and_layout|::WriteResult = |rendering_and_layout|::local_base("abc---", @mutable buffers.base[0u64..3u64]);
+    require_true(lb_trail.ok && lb_trail.len == 3u64 && slice_eq(@buffers.base[0u64..3u64], "abc"));
+    require_true(all_edit_bytes_eq(@buffers.base[3u64..16u64], 165u8, 0u64));
 
-    fill_sentinel_edit_buf(@mutable bufs.base[0u64..16u64], 165u8, 0u64);
-    let lb_digit_short: |rl|::WriteResult = |rl|::local_base("123abc", @mutable bufs.base[0u64..6u64]);
-    require_true(!lb_digit_short.ok && lb_digit_short.len == 0u64 && all_edit_bytes_eq(@bufs.base[0u64..16u64], 165u8, 0u64));
+    fill_sentinel_edit_buf(@mutable buffers.base[0u64..16u64], 165u8, 0u64);
+    let lb_digit_short: |rendering_and_layout|::WriteResult = |rendering_and_layout|::local_base("123abc", @mutable buffers.base[0u64..6u64]);
+    require_true(!lb_digit_short.ok && lb_digit_short.len == 0u64 && all_edit_bytes_eq(@buffers.base[0u64..16u64], 165u8, 0u64));
 
-    let lb_sys_short: |rl|::WriteResult = |rl|::local_base("../library/system", @mutable bufs.base[0u64..5u64]);
-    require_true(!lb_sys_short.ok && lb_sys_short.len == 0u64 && all_edit_bytes_eq(@bufs.base[0u64..16u64], 165u8, 0u64));
+    let lb_sys_short: |rendering_and_layout|::WriteResult = |rendering_and_layout|::local_base("../library/system", @mutable buffers.base[0u64..5u64]);
+    require_true(!lb_sys_short.ok && lb_sys_short.len == 0u64 && all_edit_bytes_eq(@buffers.base[0u64..16u64], 165u8, 0u64));
 
     // 2. `canonical_dependency_statement`: invalid src_kind and 1-byte-short buffers leave `out` untouched.
     let empty: [u8; 0] = "";
     let imp: [u8; 10] = "dependency";
     let recv: [u8; 7] = "builder";
     let loc_sys: [u8; 16] = "../vendor/system";
-    let prev_src: [u8; 28] = "let system_registration = 0;";
-    fill_sentinel_edit_buf(@mutable bufs.stmt[0u64..300u64], 165u8, 0u64);
-    let bad_kind_unaliased: |rl|::WriteResult = |rl|::canonical_dependency_statement(
+    let previous_source: [u8; 28] = "let system_registration = 0;";
+    fill_sentinel_edit_buf(@mutable buffers.stmt[0u64..300u64], 165u8, 0u64);
+    let bad_kind_unaliased: |rendering_and_layout|::WriteResult = |rendering_and_layout|::canonical_dependency_statement(
         9u8,
         false,
         @empty[..],
         @loc_sys[..],
         @empty[..],
-        |rl|::SEL_ROOT,
+        |rendering_and_layout|::SEL_ROOT,
         @empty[..],
-        @prev_src[..],
+        @previous_source[..],
         @imp[..],
         @recv[..],
-        @mutable bufs.base,
-        @mutable bufs.reg,
-        @mutable bufs.dep,
-        @mutable bufs.stmt[0u64..300u64]
+        @mutable buffers.base,
+        @mutable buffers.reg,
+        @mutable buffers.dep,
+        @mutable buffers.stmt[0u64..300u64]
     );
-    require_true(!bad_kind_unaliased.ok && bad_kind_unaliased.len == 0u64 && all_edit_bytes_eq(@bufs.stmt[0u64..300u64], 165u8, 0u64));
+    require_true(!bad_kind_unaliased.ok && bad_kind_unaliased.len == 0u64 && all_edit_bytes_eq(@buffers.stmt[0u64..300u64], 165u8, 0u64));
 
-    let short_unaliased: |rl|::WriteResult = |rl|::canonical_dependency_statement(
-        |rl|::SRC_PATH,
+    let short_unaliased: |rendering_and_layout|::WriteResult = |rendering_and_layout|::canonical_dependency_statement(
+        |rendering_and_layout|::SRC_PATH,
         false,
         @empty[..],
         @loc_sys[..],
         @empty[..],
-        |rl|::SEL_ROOT,
+        |rendering_and_layout|::SEL_ROOT,
         @empty[..],
-        @prev_src[..],
+        @previous_source[..],
         @imp[..],
         @recv[..],
-        @mutable bufs.base,
-        @mutable bufs.reg,
-        @mutable bufs.dep,
-        @mutable bufs.stmt[0u64..125u64]
+        @mutable buffers.base,
+        @mutable buffers.reg,
+        @mutable buffers.dep,
+        @mutable buffers.stmt[0u64..125u64]
     );
-    require_true(!short_unaliased.ok && short_unaliased.len == 0u64 && all_edit_bytes_eq(@bufs.stmt[0u64..300u64], 165u8, 0u64));
+    require_true(!short_unaliased.ok && short_unaliased.len == 0u64 && all_edit_bytes_eq(@buffers.stmt[0u64..300u64], 165u8, 0u64));
 
-    let exact_unaliased: |rl|::WriteResult = |rl|::canonical_dependency_statement(
-        |rl|::SRC_PATH,
+    let exact_unaliased: |rendering_and_layout|::WriteResult = |rendering_and_layout|::canonical_dependency_statement(
+        |rendering_and_layout|::SRC_PATH,
         false,
         @empty[..],
         @loc_sys[..],
         @empty[..],
-        |rl|::SEL_ROOT,
+        |rendering_and_layout|::SEL_ROOT,
         @empty[..],
-        @prev_src[..],
+        @previous_source[..],
         @imp[..],
         @recv[..],
-        @mutable bufs.base,
-        @mutable bufs.reg,
-        @mutable bufs.dep,
-        @mutable bufs.stmt[0u64..126u64]
+        @mutable buffers.base,
+        @mutable buffers.reg,
+        @mutable buffers.dep,
+        @mutable buffers.stmt[0u64..126u64]
     );
-    require_true(exact_unaliased.ok && exact_unaliased.len == 126u64 && all_edit_bytes_eq(@bufs.stmt[126u64..300u64], 165u8, 0u64));
+    require_true(exact_unaliased.ok && exact_unaliased.len == 126u64 && all_edit_bytes_eq(@buffers.stmt[126u64..300u64], 165u8, 0u64));
 
-    fill_sentinel_edit_buf(@mutable bufs.stmt[0u64..300u64], 165u8, 0u64);
-    let short_aliased: |rl|::WriteResult = |rl|::canonical_dependency_statement(
-        |rl|::SRC_PATH,
+    fill_sentinel_edit_buf(@mutable buffers.stmt[0u64..300u64], 165u8, 0u64);
+    let short_aliased: |rendering_and_layout|::WriteResult = |rendering_and_layout|::canonical_dependency_statement(
+        |rendering_and_layout|::SRC_PATH,
         true,
         "other",
         "../other",
         @empty[..],
-        |rl|::SEL_ROOT,
+        |rendering_and_layout|::SEL_ROOT,
         @empty[..],
         @empty[..],
         @imp[..],
         @recv[..],
-        @mutable bufs.base,
-        @mutable bufs.reg,
-        @mutable bufs.dep,
-        @mutable bufs.stmt[0u64..271u64]
+        @mutable buffers.base,
+        @mutable buffers.reg,
+        @mutable buffers.dep,
+        @mutable buffers.stmt[0u64..271u64]
     );
-    require_true(!short_aliased.ok && short_aliased.len == 0u64 && all_edit_bytes_eq(@bufs.stmt[0u64..300u64], 165u8, 0u64));
+    require_true(!short_aliased.ok && short_aliased.len == 0u64 && all_edit_bytes_eq(@buffers.stmt[0u64..300u64], 165u8, 0u64));
 
-    let exact_aliased: |rl|::WriteResult = |rl|::canonical_dependency_statement(
-        |rl|::SRC_PATH,
+    let exact_aliased: |rendering_and_layout|::WriteResult = |rendering_and_layout|::canonical_dependency_statement(
+        |rendering_and_layout|::SRC_PATH,
         true,
         "other",
         "../other",
         @empty[..],
-        |rl|::SEL_ROOT,
+        |rendering_and_layout|::SEL_ROOT,
         @empty[..],
         @empty[..],
         @imp[..],
         @recv[..],
-        @mutable bufs.base,
-        @mutable bufs.reg,
-        @mutable bufs.dep,
-        @mutable bufs.stmt[0u64..272u64]
+        @mutable buffers.base,
+        @mutable buffers.reg,
+        @mutable buffers.dep,
+        @mutable buffers.stmt[0u64..272u64]
     );
-    require_true(exact_aliased.ok && exact_aliased.len == 272u64 && all_edit_bytes_eq(@bufs.stmt[272u64..300u64], 165u8, 0u64));
+    require_true(exact_aliased.ok && exact_aliased.len == 272u64 && all_edit_bytes_eq(@buffers.stmt[272u64..300u64], 165u8, 0u64));
 
     // 3. `layout_insert_statement` (empty & non-empty CRLF) and `dependency_import_include_in`: 1-byte-short atomic sentinel preservation.
-    let src_empty: [u8; 39] = "machine build(b: @mutable BuildPlan) {}";
-    let lay_empty: |rl|::BuildLayout = |rl|::BuildLayout {
+    let source_empty: [u8; 39] = "machine build(b: @mutable BuildPlan) {}";
+    let lay_empty: |rendering_and_layout|::BuildLayout = |rendering_and_layout|::BuildLayout {
         indent_start: 0u64,
         indent_len: 0u64,
         body_open_end: 38u64,
         body_close_start: 38u64,
         entry_end_start: 38u64
     };
-    fill_sentinel_edit_buf(@mutable bufs.out[0u64..128u64], 165u8, 0u64);
-    let r_emp_short: |rl|::WriteResult = |rl|::layout_insert_statement(lay_empty, @src_empty[..], "other();", @mutable bufs.out[0u64..52u64]);
-    require_true(!r_emp_short.ok && r_emp_short.len == 0u64 && all_edit_bytes_eq(@bufs.out[0u64..128u64], 165u8, 0u64));
-    let r_emp_exact: |rl|::WriteResult = |rl|::layout_insert_statement(lay_empty, @src_empty[..], "other();", @mutable bufs.out[0u64..53u64]);
+    fill_sentinel_edit_buf(@mutable buffers.out[0u64..128u64], 165u8, 0u64);
+    let r_emp_short: |rendering_and_layout|::WriteResult = |rendering_and_layout|::layout_insert_statement(
+        lay_empty,
+        @source_empty[..],
+        "other();",
+        @mutable buffers.out[0u64..52u64]
+    );
+    require_true(!r_emp_short.ok && r_emp_short.len == 0u64 && all_edit_bytes_eq(@buffers.out[0u64..128u64], 165u8, 0u64));
+    let r_emp_exact: |rendering_and_layout|::WriteResult = |rendering_and_layout|::layout_insert_statement(
+        lay_empty,
+        @source_empty[..],
+        "other();",
+        @mutable buffers.out[0u64..53u64]
+    );
     require_true(r_emp_exact.ok && r_emp_exact.len == 53u64);
 
-    let src_crlf2: [u8; 28] = "machine build() {\r\n    a;\r\n}";
-    let lay_crlf: |rl|::BuildLayout = |rl|::BuildLayout {
+    let source_crlf2: [u8; 28] = "machine build() {\r\n    a;\r\n}";
+    let lay_crlf: |rendering_and_layout|::BuildLayout = |rendering_and_layout|::BuildLayout {
         indent_start: 0u64,
         indent_len: 0u64,
         body_open_end: 17u64,
         body_close_start: 27u64,
         entry_end_start: 27u64
     };
-    fill_sentinel_edit_buf(@mutable bufs.out[0u64..128u64], 165u8, 0u64);
-    let r_crlf_short: |rl|::WriteResult = |rl|::layout_insert_statement(lay_crlf, @src_crlf2[..], "b;\nc;", @mutable bufs.out[0u64..43u64]);
-    require_true(!r_crlf_short.ok && r_crlf_short.len == 0u64 && all_edit_bytes_eq(@bufs.out[0u64..128u64], 165u8, 0u64));
-    let r_crlf_exact: |rl|::WriteResult = |rl|::layout_insert_statement(lay_crlf, @src_crlf2[..], "b;\nc;", @mutable bufs.out[0u64..44u64]);
+    fill_sentinel_edit_buf(@mutable buffers.out[0u64..128u64], 165u8, 0u64);
+    let r_crlf_short: |rendering_and_layout|::WriteResult = |rendering_and_layout|::layout_insert_statement(
+        lay_crlf,
+        @source_crlf2[..],
+        "b;\nc;",
+        @mutable buffers.out[0u64..43u64]
+    );
+    require_true(!r_crlf_short.ok && r_crlf_short.len == 0u64 && all_edit_bytes_eq(@buffers.out[0u64..128u64], 165u8, 0u64));
+    let r_crlf_exact: |rendering_and_layout|::WriteResult = |rendering_and_layout|::layout_insert_statement(
+        lay_crlf,
+        @source_crlf2[..],
+        "b;\nc;",
+        @mutable buffers.out[0u64..44u64]
+    );
     require_true(r_crlf_exact.ok && r_crlf_exact.len == 44u64);
 
-    fill_sentinel_edit_buf(@mutable bufs.out[0u64..128u64], 165u8, 0u64);
-    let r_inc_short: |rl|::WriteResult = |rl|::dependency_import_include_in("dependency_2", true, "machine build {}", @mutable bufs.out[0u64..66u64]);
-    require_true(!r_inc_short.ok && r_inc_short.len == 0u64 && all_edit_bytes_eq(@bufs.out[0u64..128u64], 165u8, 0u64));
-    let r_inc_exact: |rl|::WriteResult = |rl|::dependency_import_include_in("dependency_2", true, "machine build {}", @mutable bufs.out[0u64..67u64]);
+    fill_sentinel_edit_buf(@mutable buffers.out[0u64..128u64], 165u8, 0u64);
+    let r_inc_short: |rendering_and_layout|::WriteResult = |rendering_and_layout|::dependency_import_include_in(
+        "dependency_2",
+        true,
+        "machine build {}",
+        @mutable buffers.out[0u64..66u64]
+    );
+    require_true(!r_inc_short.ok && r_inc_short.len == 0u64 && all_edit_bytes_eq(@buffers.out[0u64..128u64], 165u8, 0u64));
+    let r_inc_exact: |rendering_and_layout|::WriteResult = |rendering_and_layout|::dependency_import_include_in(
+        "dependency_2",
+        true,
+        "machine build {}",
+        @mutable buffers.out[0u64..67u64]
+    );
     require_true(r_inc_exact.ok && r_inc_exact.len == 67u64);
 
     // 4. `validate_ocreq_package_identities_phase3`: out-of-range role, snapshot kind, and snapshot exec report exact byte offsets (not 0).
     mutable lin_buf: [u8; 512];
-    let g1: u64 = append_u8_test(@mutable lin_buf, 0u64, 0u8);
-    let g2: u64 = append_framed_test(@mutable lin_buf, g1, "example");
-    let lin_len: u64 = append_framed_test(@mutable lin_buf, g2, "pkg");
+    let append_u8_test_result: u64 = append_u8_test(@mutable lin_buf, 0u64, 0u8);
+    let append_framed_test_result: u64 = append_framed_test(@mutable lin_buf, append_u8_test_result, "example");
+    let lin_length: u64 = append_framed_test(@mutable lin_buf, append_framed_test_result, "pkg");
 
     let core_rev: [u8; 32] = "CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC";
     let def_rev: [u8; 32] = "DDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDD";
     mutable keys: [[u8; 32]; 1];
     mutable subj: [u8; 512];
-    let first_param: u64 = append_u32_le_test(@mutable subj, 0u64, 1u64);
-    let second_param: u64 = append_u32_le_test(@mutable subj, first_param, 1u64); // named owner
-    let p2: u64 = append_u32_le_test(@mutable subj, second_param, 2u64); // 64-byte rev
-    let p3: u64 = append_raw_loop_test(@mutable subj, p2, @core_rev[..], 0u64);
-    let p4: u64 = append_raw_loop_test(@mutable subj, p3, @def_rev[..], 0u64);
-    let c1: u64 = append_framed_test(@mutable subj, p4, "program");
-    let c2: u64 = append_framed_test(@mutable subj, c1, @lin_buf[0u64..lin_len]);
-    let c3: u64 = append_framed_test(@mutable subj, c2, "r1");
-    let c4: u64 = append_framed_test(@mutable subj, c3, "t1");
-    let c5: u64 = append_framed_test(@mutable subj, c4, "c1");
-    let role_off: u64 = append_u32_le_test(@mutable subj, c5, 0u64); // empty member span
+    let first_parameter: u64 = append_u32_le_test(@mutable subj, 0u64, 1u64);
+    let second_parameter: u64 = append_u32_le_test(@mutable subj, first_parameter, 1u64); // named owner
+    let append_u32_le_test_result: u64 = append_u32_le_test(@mutable subj, second_parameter, 2u64); // 64-byte rev
+    let append_raw_loop_test_result: u64 = append_raw_loop_test(@mutable subj, append_u32_le_test_result, @core_rev[..], 0u64);
+    let append_raw_loop_test_result_2: u64 = append_raw_loop_test(@mutable subj, append_raw_loop_test_result, @def_rev[..], 0u64);
+    let append_framed_test_result_2: u64 = append_framed_test(@mutable subj, append_raw_loop_test_result_2, "program");
+    let append_framed_test_result_3: u64 = append_framed_test(@mutable subj, append_framed_test_result_2, @lin_buf[0u64..lin_length]);
+    let append_framed_test_result_4: u64 = append_framed_test(@mutable subj, append_framed_test_result_3, "r1");
+    let append_framed_test_result_5: u64 = append_framed_test(@mutable subj, append_framed_test_result_4, "t1");
+    let append_framed_test_result_6: u64 = append_framed_test(@mutable subj, append_framed_test_result_5, "c1");
+    let role_off: u64 = append_u32_le_test(@mutable subj, append_framed_test_result_6, 0u64); // empty member span
     let after_bad_role: u64 = append_u32_le_test(@mutable subj, role_off, 9u64); // invalid role
     let end_bad_role: u64 = append_u32_le_test(@mutable subj, after_bad_role, 0u64);
-    let res_bad_role: |id|::Phase3Outcome = |id|::validate_ocreq_package_identities_phase3(
-        @mutable bufs.hasher,
+    let result_bad_role: |identity|::Phase3Outcome = |identity|::validate_ocreq_package_identities_phase3(
+        @mutable buffers.hasher,
         @subj[0u64..end_bad_role],
         0u64,
         end_bad_role,
         @mutable keys[..]
     );
-    require_true(!res_bad_role.complete && res_bad_role.malformed_offset == role_off && role_off > 0u64);
+    require_true(!result_bad_role.complete && result_bad_role.malformed_offset == role_off && role_off > 0u64);
 
     // Valid role, 1 snapshot entry with invalid kind = 9 -> reports exact kind_off.
     let after_ok_role: u64 = append_u32_le_test(@mutable subj, role_off, 2u64);
     let kind_off: u64 = append_u32_le_test(@mutable subj, after_ok_role, 1u64);
     let end_bad_kind: u64 = append_u32_le_test(@mutable subj, kind_off, 9u64);
-    let res_bad_kind: |id|::Phase3Outcome = |id|::validate_ocreq_package_identities_phase3(
-        @mutable bufs.hasher,
+    let result_bad_kind: |identity|::Phase3Outcome = |identity|::validate_ocreq_package_identities_phase3(
+        @mutable buffers.hasher,
         @subj[0u64..end_bad_kind],
         0u64,
         end_bad_kind,
         @mutable keys[..]
     );
-    require_true(!res_bad_kind.complete && res_bad_kind.malformed_offset == kind_off && kind_off > 0u64);
+    require_true(!result_bad_kind.complete && result_bad_kind.malformed_offset == kind_off && kind_off > 0u64);
 
     // Valid kind = 2 (file), path "a", invalid exec = 2 -> reports exact exec_off.
     let after_ok_kind: u64 = append_u32_le_test(@mutable subj, kind_off, 2u64);
     let exec_off: u64 = append_framed_test(@mutable subj, after_ok_kind, "a");
     let end_bad_exec: u64 = append_u32_le_test(@mutable subj, exec_off, 2u64);
-    let res_bad_exec: |id|::Phase3Outcome = |id|::validate_ocreq_package_identities_phase3(
-        @mutable bufs.hasher,
+    let result_bad_exec: |identity|::Phase3Outcome = |identity|::validate_ocreq_package_identities_phase3(
+        @mutable buffers.hasher,
         @subj[0u64..end_bad_exec],
         0u64,
         end_bad_exec,
         @mutable keys[..]
     );
-    require_true(!res_bad_exec.complete && res_bad_exec.malformed_offset == exec_off && exec_off > 0u64);
+    require_true(!result_bad_exec.complete && result_bad_exec.malformed_offset == exec_off && exec_off > 0u64);
 }

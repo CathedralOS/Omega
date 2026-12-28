@@ -1,4 +1,4 @@
-use publication_transaction.omg as pt;
+use publication_transaction.omg;
 
 public trait PublicationTransactionTests {
     machine run()
@@ -22,86 +22,102 @@ public machine test_replace_apply_and_publish_state_machine()
     satisfies PublicationTransactionTests::run
     crashes? Trap
 {
-    match |pt|::evaluate_file_replace(true, |pt|::FileContentMatch::MatchesAfter) {
-        |pt|::ReplaceAction::AlreadyUpdated -> {},
+    match |publication_transaction|::evaluate_file_replace(true, |publication_transaction|::FileContentMatch::MatchesAfter) {
+        |publication_transaction|::ReplaceAction::AlreadyUpdated -> {},
         _ -> {
             crash Trap;
         }
     };
-    match |pt|::evaluate_file_replace(true, |pt|::FileContentMatch::MatchesBefore) {
-        |pt|::ReplaceAction::ReplaceExisting -> {},
+    match |publication_transaction|::evaluate_file_replace(true, |publication_transaction|::FileContentMatch::MatchesBefore) {
+        |publication_transaction|::ReplaceAction::ReplaceExisting -> {},
         _ -> {
             crash Trap;
         }
     };
-    match |pt|::evaluate_file_replace(false, |pt|::FileContentMatch::MatchesBefore) {
-        |pt|::ReplaceAction::WriteNew -> {},
+    match |publication_transaction|::evaluate_file_replace(false, |publication_transaction|::FileContentMatch::MatchesBefore) {
+        |publication_transaction|::ReplaceAction::WriteNew -> {},
         _ -> {
             crash Trap;
         }
     };
-    match |pt|::evaluate_file_replace(true, |pt|::FileContentMatch::ThirdPartyEdit) {
-        |pt|::ReplaceAction::ConcurrentEdit -> {},
-        _ -> {
-            crash Trap;
-        }
-    };
-
-    assert_true(|pt|::evaluate_expect_either(|pt|::FileContentMatch::MatchesBefore));
-    assert_true(|pt|::evaluate_expect_either(|pt|::FileContentMatch::MatchesAfter));
-    assert_true(!|pt|::evaluate_expect_either(|pt|::FileContentMatch::ThirdPartyEdit));
-
-    match |pt|::evaluate_apply_preconditions(true, |pt|::FileContentMatch::MatchesBefore, |pt|::FileContentMatch::MatchesBefore) {
-        |pt|::ApplyPreconditionStatus::Admitted -> {},
-        _ -> {
-            crash Trap;
-        }
-    };
-    match |pt|::evaluate_apply_preconditions(false, |pt|::FileContentMatch::MatchesAfter, |pt|::FileContentMatch::MatchesBefore) {
-        |pt|::ApplyPreconditionStatus::MissingProposalBeforeCompletion -> {},
-        _ -> {
-            crash Trap;
-        }
-    };
-    match |pt|::evaluate_apply_preconditions(false, |pt|::FileContentMatch::MatchesAfter, |pt|::FileContentMatch::MatchesAfter) {
-        |pt|::ApplyPreconditionStatus::Admitted -> {},
-        _ -> {
-            crash Trap;
-        }
-    };
-    match |pt|::evaluate_apply_preconditions(true, |pt|::FileContentMatch::ThirdPartyEdit, |pt|::FileContentMatch::MatchesAfter) {
-        |pt|::ApplyPreconditionStatus::BuildConcurrentEdit -> {},
+    match |publication_transaction|::evaluate_file_replace(true, |publication_transaction|::FileContentMatch::ThirdPartyEdit) {
+        |publication_transaction|::ReplaceAction::ConcurrentEdit -> {},
         _ -> {
             crash Trap;
         }
     };
 
-    match |pt|::evaluate_publish_preconditions(true, true, true, true, true) {
-        |pt|::PublishPreconditionStatus::RecoveryRequired -> {},
+    assert_true(|publication_transaction|::evaluate_expect_either(|publication_transaction|::FileContentMatch::MatchesBefore));
+    assert_true(|publication_transaction|::evaluate_expect_either(|publication_transaction|::FileContentMatch::MatchesAfter));
+    assert_true(!|publication_transaction|::evaluate_expect_either(|publication_transaction|::FileContentMatch::ThirdPartyEdit));
+
+    match |publication_transaction|::evaluate_apply_preconditions(
+            true,
+            |publication_transaction|::FileContentMatch::MatchesBefore,
+            |publication_transaction|::FileContentMatch::MatchesBefore
+        ) {
+        |publication_transaction|::ApplyPreconditionStatus::Admitted -> {},
         _ -> {
             crash Trap;
         }
     };
-    match |pt|::evaluate_publish_preconditions(false, true, true, true, false) {
-        |pt|::PublishPreconditionStatus::ProposalConcurrentEdit -> {},
+    match |publication_transaction|::evaluate_apply_preconditions(
+            false,
+            |publication_transaction|::FileContentMatch::MatchesAfter,
+            |publication_transaction|::FileContentMatch::MatchesBefore
+        ) {
+        |publication_transaction|::ApplyPreconditionStatus::MissingProposalBeforeCompletion -> {},
         _ -> {
             crash Trap;
         }
     };
-    match |pt|::evaluate_publish_preconditions(false, true, true, true, true) {
-        |pt|::PublishPreconditionStatus::ReadyToRecordIntent -> {},
+    match |publication_transaction|::evaluate_apply_preconditions(
+            false,
+            |publication_transaction|::FileContentMatch::MatchesAfter,
+            |publication_transaction|::FileContentMatch::MatchesAfter
+        ) {
+        |publication_transaction|::ApplyPreconditionStatus::Admitted -> {},
+        _ -> {
+            crash Trap;
+        }
+    };
+    match |publication_transaction|::evaluate_apply_preconditions(
+            true,
+            |publication_transaction|::FileContentMatch::ThirdPartyEdit,
+            |publication_transaction|::FileContentMatch::MatchesAfter
+        ) {
+        |publication_transaction|::ApplyPreconditionStatus::BuildConcurrentEdit -> {},
         _ -> {
             crash Trap;
         }
     };
 
-    assert_true(|pt|::wraps_journal_write_as_pending(true));
-    assert_true(!|pt|::wraps_journal_write_as_pending(false));
+    match |publication_transaction|::evaluate_publish_preconditions(true, true, true, true, true) {
+        |publication_transaction|::PublishPreconditionStatus::RecoveryRequired -> {},
+        _ -> {
+            crash Trap;
+        }
+    };
+    match |publication_transaction|::evaluate_publish_preconditions(false, true, true, true, false) {
+        |publication_transaction|::PublishPreconditionStatus::ProposalConcurrentEdit -> {},
+        _ -> {
+            crash Trap;
+        }
+    };
+    match |publication_transaction|::evaluate_publish_preconditions(false, true, true, true, true) {
+        |publication_transaction|::PublishPreconditionStatus::ReadyToRecordIntent -> {},
+        _ -> {
+            crash Trap;
+        }
+    };
 
-    let s1: |pt|::PublicationStep = |pt|::next_publication_step(|pt|::PublicationStep::IntentRecorded);
-    let s2: |pt|::PublicationStep = |pt|::next_publication_step(s1);
-    match s2 {
-        |pt|::PublicationStep::LockReplaced -> {},
+    assert_true(|publication_transaction|::wraps_journal_write_as_pending(true));
+    assert_true(!|publication_transaction|::wraps_journal_write_as_pending(false));
+
+    let publication_step: |publication_transaction|::PublicationStep = |publication_transaction|::next_publication_step(|publication_transaction|::PublicationStep::IntentRecorded);
+    let publication_step_2: |publication_transaction|::PublicationStep = |publication_transaction|::next_publication_step(publication_step);
+    match publication_step_2 {
+        |publication_transaction|::PublicationStep::LockReplaced -> {},
         _ -> {
             crash Trap;
         }
@@ -112,59 +128,59 @@ public machine test_inspection_mode_and_error_chaining()
     satisfies PublicationTransactionTests::run
     crashes? Trap
 {
-    match |pt|::evaluate_read_files_state(true, false, true) {
-        |pt|::ReadFilesStatus::RecoveryRequired -> {},
+    match |publication_transaction|::evaluate_read_files_state(true, false, true) {
+        |publication_transaction|::ReadFilesStatus::RecoveryRequired -> {},
         _ -> {
             crash Trap;
         }
     };
-    match |pt|::evaluate_read_files_state(false, true, false) {
-        |pt|::ReadFilesStatus::MissingBuildForLock -> {},
+    match |publication_transaction|::evaluate_read_files_state(false, true, false) {
+        |publication_transaction|::ReadFilesStatus::MissingBuildForLock -> {},
         _ -> {
             crash Trap;
         }
     };
-    match |pt|::evaluate_read_files_state(false, false, false) {
-        |pt|::ReadFilesStatus::Valid -> {},
-        _ -> {
-            crash Trap;
-        }
-    };
-
-    match |pt|::select_inspection_mode(true) {
-        |pt|::ProjectInspectionMode::Locked -> {},
-        _ -> {
-            crash Trap;
-        }
-    };
-    match |pt|::select_inspection_mode(false) {
-        |pt|::ProjectInspectionMode::ReadOnly -> {},
+    match |publication_transaction|::evaluate_read_files_state(false, false, false) {
+        |publication_transaction|::ReadFilesStatus::Valid -> {},
         _ -> {
             crash Trap;
         }
     };
 
-    match |pt|::evaluate_read_only_verify(false, false) {
-        |pt|::ReadOnlyVerifyStatus::DirectoryChanged -> {},
+    match |publication_transaction|::select_inspection_mode(true) {
+        |publication_transaction|::ProjectInspectionMode::Locked -> {},
         _ -> {
             crash Trap;
         }
     };
-    match |pt|::evaluate_read_only_verify(true, true) {
-        |pt|::ReadOnlyVerifyStatus::StateDirectoryAppeared -> {},
-        _ -> {
-            crash Trap;
-        }
-    };
-    match |pt|::evaluate_read_only_verify(true, false) {
-        |pt|::ReadOnlyVerifyStatus::Valid -> {},
+    match |publication_transaction|::select_inspection_mode(false) {
+        |publication_transaction|::ProjectInspectionMode::ReadOnly -> {},
         _ -> {
             crash Trap;
         }
     };
 
-    assert_true(!|pt|::package_change_error_has_source(|pt|::PackageChangeErrorKind::CompilerIdentity));
-    assert_true(!|pt|::package_change_error_has_source(|pt|::PackageChangeErrorKind::RejectedChanges));
-    assert_true(|pt|::package_change_error_has_source(|pt|::PackageChangeErrorKind::Compilation));
-    assert_true(|pt|::package_change_error_has_source(|pt|::PackageChangeErrorKind::Lock));
+    match |publication_transaction|::evaluate_read_only_verify(false, false) {
+        |publication_transaction|::ReadOnlyVerifyStatus::DirectoryChanged -> {},
+        _ -> {
+            crash Trap;
+        }
+    };
+    match |publication_transaction|::evaluate_read_only_verify(true, true) {
+        |publication_transaction|::ReadOnlyVerifyStatus::StateDirectoryAppeared -> {},
+        _ -> {
+            crash Trap;
+        }
+    };
+    match |publication_transaction|::evaluate_read_only_verify(true, false) {
+        |publication_transaction|::ReadOnlyVerifyStatus::Valid -> {},
+        _ -> {
+            crash Trap;
+        }
+    };
+
+    assert_true(!|publication_transaction|::package_change_error_has_source(|publication_transaction|::PackageChangeErrorKind::CompilerIdentity));
+    assert_true(!|publication_transaction|::package_change_error_has_source(|publication_transaction|::PackageChangeErrorKind::RejectedChanges));
+    assert_true(|publication_transaction|::package_change_error_has_source(|publication_transaction|::PackageChangeErrorKind::Compilation));
+    assert_true(|publication_transaction|::package_change_error_has_source(|publication_transaction|::PackageChangeErrorKind::Lock));
 }

@@ -91,11 +91,11 @@ public machine direct_probe_u64_u32_clear(
     let next_epoch: u32 = current_epoch +% 1u32;
     match next_epoch == 0u32 {
         true -> {
-            let clear_len: u64 = match header.slot_count <= slots.length {
+            let clear_length: u64 = match header.slot_count <= slots.length {
                 true -> header.slot_count,
                 false -> slots.length
             };
-            zero_u64_u32_slots(slots, clear_len, 0u64);
+            zero_u64_u32_slots(slots, clear_length, 0u64);
             header.epoch = 1u32;
         },
         false -> {
@@ -194,8 +194,8 @@ public machine direct_probe_u64_u32_insert_hashed(
             };
             header.epoch = live_epoch;
             let slot_count: u64 = header.slot_count;
-            let max_entries: u64 = slot_count >> 1u64;
-            probe_insert(header, slots, slot_count, max_entries, live_epoch, key, value, hash % slot_count, 0u64)
+            let maximum_entries: u64 = slot_count >> 1u64;
+            probe_insert(header, slots, slot_count, maximum_entries, live_epoch, key, value, hash % slot_count, 0u64)
         }
     };
     outcome
@@ -204,7 +204,7 @@ public machine direct_probe_u64_u32_insert_hashed(
         header: @mutable DirectProbeHeader,
         slots: @mutable [DirectProbeSlotU64U32],
         slot_count: u64,
-        max_entries: u64,
+        maximum_entries: u64,
         epoch: u32,
         key: u64,
         value: u32,
@@ -216,14 +216,14 @@ public machine direct_probe_u64_u32_insert_hashed(
     {
         transition steps >= slot_count {
             true -> DirectProbeInsertU32 { status: DIRECT_PROBE_FULL, replaced: false, previous: 0u32 },
-            false -> probe_insert_advance(header, slots, slot_count, max_entries, epoch, key, value, index, steps)
+            false -> probe_insert_advance(header, slots, slot_count, maximum_entries, epoch, key, value, index, steps)
         }
 
         machine probe_insert_advance(
             header: @mutable DirectProbeHeader,
             slots: @mutable [DirectProbeSlotU64U32],
             slot_count: u64,
-            max_entries: u64,
+            maximum_entries: u64,
             epoch: u32,
             key: u64,
             value: u32,
@@ -237,8 +237,8 @@ public machine direct_probe_u64_u32_insert_hashed(
             let slot_epoch: u32 = slots[index].epoch;
             transition {
                 slot_epoch == epoch && slots[index].key == key -> probe_insert_step_2(slots, slot_count, epoch, key, value, index, steps, slot_epoch),
-                slot_epoch != epoch -> probe_insert_step_3(header, slots, slot_count, max_entries, epoch, key, value, index, steps, slot_epoch),
-                _ -> probe_insert(header, slots, slot_count, max_entries, epoch, key, value, (index +% 1u64) % slot_count, steps + 1u64)
+                slot_epoch != epoch -> probe_insert_step_3(header, slots, slot_count, maximum_entries, epoch, key, value, index, steps, slot_epoch),
+                _ -> probe_insert(header, slots, slot_count, maximum_entries, epoch, key, value, (index +% 1u64) % slot_count, steps + 1u64)
             }
 
             machine probe_insert_step_2(
@@ -265,7 +265,7 @@ public machine direct_probe_u64_u32_insert_hashed(
                 header: @mutable DirectProbeHeader,
                 slots: @mutable [DirectProbeSlotU64U32],
                 slot_count: u64,
-                max_entries: u64,
+                maximum_entries: u64,
                 epoch: u32,
                 key: u64,
                 value: u32,
@@ -278,7 +278,7 @@ public machine direct_probe_u64_u32_insert_hashed(
                 requires steps < slot_count
                 requires slot_epoch != epoch
             {
-                let outcome: DirectProbeInsertU32 = match header.len >= max_entries {
+                let outcome: DirectProbeInsertU32 = match header.len >= maximum_entries {
                     true -> DirectProbeInsertU32 { status: DIRECT_PROBE_FULL, replaced: false, previous: 0u32 },
                     false -> {
                         slots[index] = DirectProbeSlotU64U32 { epoch: epoch, value: value, key: key };
@@ -319,11 +319,11 @@ public machine direct_probe_u32_tag_clear(
     let next_epoch: u32 = current_epoch +% 1u32;
     match next_epoch == 0u32 {
         true -> {
-            let clear_len: u64 = match header.slot_count <= slots.length {
+            let clear_length: u64 = match header.slot_count <= slots.length {
                 true -> header.slot_count,
                 false -> slots.length
             };
-            zero_u32_tag_slots(slots, clear_len, 0u64);
+            zero_u32_tag_slots(slots, clear_length, 0u64);
             header.epoch = 1u32;
         },
         false -> {
@@ -398,9 +398,9 @@ public machine direct_probe_u32_tag_insert(
             };
             header.epoch = live_epoch;
             let slot_count: u64 = header.slot_count;
-            let max_entries: u64 = slot_count >> 1u64;
+            let maximum_entries: u64 = slot_count >> 1u64;
             let hash: u64 = |fnv|::fnv1a_hash_u32(key);
-            probe_insert_tag(header, slots, slot_count, max_entries, live_epoch, key, hash % slot_count, 0u64)
+            probe_insert_tag(header, slots, slot_count, maximum_entries, live_epoch, key, hash % slot_count, 0u64)
         }
     };
     outcome
@@ -409,7 +409,7 @@ public machine direct_probe_u32_tag_insert(
         header: @mutable DirectProbeHeader,
         slots: @mutable [DirectProbeSlotU32Tag],
         slot_count: u64,
-        max_entries: u64,
+        maximum_entries: u64,
         epoch: u32,
         key: u32,
         index: u64,
@@ -420,14 +420,14 @@ public machine direct_probe_u32_tag_insert(
     {
         transition steps >= slot_count {
             true -> DirectProbeInsertTag { status: DIRECT_PROBE_FULL, existed: false },
-            false -> probe_insert_tag_advance(header, slots, slot_count, max_entries, epoch, key, index, steps)
+            false -> probe_insert_tag_advance(header, slots, slot_count, maximum_entries, epoch, key, index, steps)
         }
 
         machine probe_insert_tag_advance(
             header: @mutable DirectProbeHeader,
             slots: @mutable [DirectProbeSlotU32Tag],
             slot_count: u64,
-            max_entries: u64,
+            maximum_entries: u64,
             epoch: u32,
             key: u32,
             index: u64,
@@ -440,15 +440,15 @@ public machine direct_probe_u32_tag_insert(
             let slot_epoch: u32 = slots[index].epoch;
             transition {
                 slot_epoch == epoch && slots[index].key == key -> DirectProbeInsertTag { status: DIRECT_PROBE_OK, existed: true },
-                slot_epoch != epoch -> probe_insert_tag_step_2(header, slots, slot_count, max_entries, epoch, key, index, steps, slot_epoch),
-                _ -> probe_insert_tag(header, slots, slot_count, max_entries, epoch, key, (index +% 1u64) % slot_count, steps + 1u64)
+                slot_epoch != epoch -> probe_insert_tag_step_2(header, slots, slot_count, maximum_entries, epoch, key, index, steps, slot_epoch),
+                _ -> probe_insert_tag(header, slots, slot_count, maximum_entries, epoch, key, (index +% 1u64) % slot_count, steps + 1u64)
             }
 
             machine probe_insert_tag_step_2(
                 header: @mutable DirectProbeHeader,
                 slots: @mutable [DirectProbeSlotU32Tag],
                 slot_count: u64,
-                max_entries: u64,
+                maximum_entries: u64,
                 epoch: u32,
                 key: u32,
                 index: u64,
@@ -460,7 +460,7 @@ public machine direct_probe_u32_tag_insert(
                 requires steps < slot_count
                 requires slot_epoch != epoch
             {
-                let outcome: DirectProbeInsertTag = match header.len >= max_entries {
+                let outcome: DirectProbeInsertTag = match header.len >= maximum_entries {
                     true -> DirectProbeInsertTag { status: DIRECT_PROBE_FULL, existed: false },
                     false -> {
                         slots[index] = DirectProbeSlotU32Tag { epoch: epoch, key: key };

@@ -51,7 +51,7 @@ machine validate_service_parent_slice(
     first: u64,
     count: u64,
     offset: u64,
-    prev_parent: u64
+    previous_parent: u64
 ) -> bool8
     requires offset <= count, first <= input.service_parent_count, count <= input.service_parent_count - first, input.service_parent_count <= |canon|::CANONICAL_MAX_SERVICE_PARENTS, input.service_count <= |canon|::CANONICAL_MAX_SERVICES
     terminates by count - offset
@@ -60,7 +60,7 @@ machine validate_service_parent_slice(
         true -> true,
         _ -> {
             let position: u64 = input.service_parents[first + offset];
-            match position > prev_parent && position != self_id && find_service_by_id(input, position, 0u64) < input.service_count {
+            match position > previous_parent && position != self_id && find_service_by_id(input, position, 0u64) < input.service_count {
                 true -> validate_service_parent_slice(input, self_id, first, count, offset + 1u64, position),
                 _ -> false
             }
@@ -73,7 +73,7 @@ machine walk_services(
     input: @|canon|::CanonicalPublishInput,
     scratch: @mutable |canon|::CanonicalPublishScratch,
     svc_index: u64,
-    prev_id: u64
+    previous_id: u64
 ) -> bool8
     requires svc_index <= input.service_count, input.service_count <= |canon|::CANONICAL_MAX_SERVICES, input.service_parent_count <= |canon|::CANONICAL_MAX_SERVICE_PARENTS, input.name_len <= |canon|::CANONICAL_MAX_NAMES
     terminates by input.service_count - svc_index
@@ -86,14 +86,15 @@ machine walk_services(
             let nl: u64 = spec.name_len;
             let fp: u64 = spec.first_parent;
             let pc: u64 = spec.parent_count;
-            match spec.id > prev_id && nl > 0u64 && ns <= input.name_len && nl <= input.name_len - ns && fp <= input.service_parent_count && pc <= input.service_parent_count - fp {
+            match spec.id > previous_id && nl > 0u64 && ns <= input.name_len && nl <= input.name_len - ns && fp <= input.service_parent_count
+                    && pc <= input.service_parent_count - fp {
                 false -> false,
                 _ -> {
                     let name: @[u8] = @input.name_pool[ns..ns + nl];
                     let name_id: u32 = |identity_table|::intern_identity(scratch, name);
-                    let dup: bool8 = |structural_identities|::has_duplicate_u32(@scratch.service_id_idx[..], 0u64, svc_index, name_id);
+                    let duplicate: bool8 = |structural_identities|::has_duplicate_u32(@scratch.service_id_idx[..], 0u64, svc_index, name_id);
                     scratch.service_id_idx[svc_index] = name_id;
-                    match name_id != 0u32 && !dup && validate_service_parent_slice(input, spec.id, fp, pc, 0u64, 0u64) {
+                    match name_id != 0u32 && !duplicate && validate_service_parent_slice(input, spec.id, fp, pc, 0u64, 0u64) {
                         true -> walk_services(input, scratch, svc_index + 1u64, spec.id),
                         _ -> false
                     }
@@ -298,7 +299,7 @@ machine validate_service_id_slice(
     first: u64,
     count: u64,
     offset: u64,
-    prev_id: u64
+    previous_id: u64
 ) -> bool8
     requires offset <= count, first <= pool.length, count <= pool.length - first, input.service_count <= |canon|::CANONICAL_MAX_SERVICES
     terminates by count - offset
@@ -307,7 +308,7 @@ machine validate_service_id_slice(
         true -> true,
         _ -> {
             let sid: u64 = pool[first + offset];
-            match sid > prev_id && find_service_by_id(input, sid, 0u64) < input.service_count {
+            match sid > previous_id && find_service_by_id(input, sid, 0u64) < input.service_count {
                 true -> validate_service_id_slice(input, pool, first, count, offset + 1u64, sid),
                 _ -> false
             }
@@ -392,10 +393,10 @@ machine validate_boundary_struct_params(
         true -> true,
         _ -> {
             let parameter: |canon|::PublishedBoundaryStructuralParam = input.boundary_struct_params[first + offset];
-            let mult_ok: bool8 = |decl_tags|::decode_multiplicity_tag(parameter.multiplicity).status == |decl_err|::CODEC_OK;
-            let acc_ok: bool8 = |decl_tags|::decode_structural_access_tag(parameter.access).status == |decl_err|::CODEC_OK;
+            let multiplicity_valid: bool8 = |decl_tags|::decode_multiplicity_tag(parameter.multiplicity).status == |decl_err|::CODEC_OK;
+            let access_valid: bool8 = |decl_tags|::decode_structural_access_tag(parameter.access).status == |decl_err|::CODEC_OK;
             match parameter.place_id != 0u64 && !has_duplicate_struct_place(input, first, first + offset, parameter.place_id) && (parameter.position as u64) == offset
-                    && |structural_identities|::has_structural_type_id(input, parameter.structural_type, 0u64) && mult_ok && acc_ok {
+                    && |structural_identities|::has_structural_type_id(input, parameter.structural_type, 0u64) && multiplicity_valid && access_valid {
                 true -> validate_boundary_struct_params(input, first, count, offset + 1u64),
                 _ -> false
             }
@@ -424,48 +425,49 @@ machine validate_boundary_requires(
     input: @|canon|::CanonicalPublishInput,
     struct_first: u64,
     struct_count: u64,
-    req_first: u64,
-    req_count: u64,
+    first_requirement: u64,
+    requirement_count: u64,
     offset: u64,
-    has_prev: bool8,
-    prev_arg: u32,
-    prev_dom: u64
+    has_previous: bool8,
+    previous_argument: u32,
+    previous_domain: u64
 ) -> bool8
-    requires offset <= req_count, req_first <= input.boundary_require_count, req_count <= input.boundary_require_count - req_first
+    requires offset <= requirement_count, first_requirement <= input.boundary_require_count, requirement_count <= input.boundary_require_count - first_requirement
     requires input.boundary_require_count <= |canon|::CANONICAL_MAX_BOUNDARY_REQUIRES
     requires struct_first <= input.boundary_struct_param_count, struct_count <= input.boundary_struct_param_count - struct_first
     requires input.boundary_struct_param_count <= |canon|::CANONICAL_MAX_BOUNDARY_STRUCT_PARAMS
     requires input.structural_domain_count <= |canon|::CANONICAL_MAX_STRUCTURAL_DOMAINS
-    terminates by req_count - offset
+    terminates by requirement_count - offset
 {
-    let outcome: bool8 = match offset == req_count {
+    let outcome: bool8 = match offset == requirement_count {
         true -> true,
         _ -> {
-            let req: |canon|::PublishedBoundaryDomainReq = input.boundary_requires[req_first + offset];
-            let arg_idx: u64 = req.argument_index as u64;
-            let ordered: bool8 = !has_prev || req.argument_index > prev_arg || (req.argument_index == prev_arg && req.domain > prev_dom);
-            match arg_idx < struct_count && struct_first <= |canon|::CANONICAL_MAX_BOUNDARY_STRUCT_PARAMS && arg_idx < |canon|::CANONICAL_MAX_BOUNDARY_STRUCT_PARAMS - struct_first
-                    && req.domain != 0u64 && ordered {
+            let domain_requirement: |canon|::PublishedBoundaryDomainReq = input.boundary_requires[first_requirement + offset];
+            let argument_index: u64 = domain_requirement.argument_index as u64;
+            let ordered: bool8 = !has_previous || domain_requirement.argument_index > previous_argument || (domain_requirement.argument_index == previous_argument
+                && domain_requirement.domain > previous_domain);
+            match argument_index < struct_count && struct_first <= |canon|::CANONICAL_MAX_BOUNDARY_STRUCT_PARAMS && argument_index < |canon|::CANONICAL_MAX_BOUNDARY_STRUCT_PARAMS - struct_first
+                    && domain_requirement.domain != 0u64 && ordered {
                 false -> false,
                 _ -> {
-                    let p_idx: u64 = struct_first + arg_idx;
+                    let p_idx: u64 = struct_first + argument_index;
                     match p_idx < |canon|::CANONICAL_MAX_BOUNDARY_STRUCT_PARAMS {
                         false -> false,
                         _ -> {
                             let p_type: u64 = input.boundary_struct_params[p_idx].structural_type;
-                            let d_slot: u64 = find_domain_by_id(input, req.domain, 0u64);
-                            match d_slot < input.structural_domain_count && input.structural_domains[d_slot].carrier == p_type {
+                            let domain_slot: u64 = find_domain_by_id(input, domain_requirement.domain, 0u64);
+                            match domain_slot < input.structural_domain_count && input.structural_domains[domain_slot].carrier == p_type {
                                 true ->
                                     validate_boundary_requires(
                                         input,
                                         struct_first,
                                         struct_count,
-                                        req_first,
-                                        req_count,
+                                        first_requirement,
+                                        requirement_count,
                                         offset + 1u64,
                                         true,
-                                        req.argument_index,
-                                        req.domain
+                                        domain_requirement.argument_index,
+                                        domain_requirement.domain
                                     ),
                                 _ -> false
                             }
@@ -549,7 +551,7 @@ machine walk_boundary_machines(
     input: @|canon|::CanonicalPublishInput,
     scratch: @mutable |canon|::CanonicalPublishScratch,
     bm_index: u64,
-    prev_id: u64,
+    previous_id: u64,
     text_a: @mutable [u8],
     text_b: @mutable [u8]
 ) -> bool8
@@ -579,7 +581,7 @@ machine walk_boundary_machines(
                 false -> true,
                 true -> spec.kind == |acall|::BOUNDARY_REQUIREMENT_MACHINE && |structural_identities|::has_structural_type_id(input, spec.attachment, 0u64)
             };
-            match spec.id > prev_id && tags_ok && att_ok && checked_execution(input, spec) && nl > 0u64 && ns <= input.name_len && nl <= input.name_len - ns {
+            match spec.id > previous_id && tags_ok && att_ok && checked_execution(input, spec) && nl > 0u64 && ns <= input.name_len && nl <= input.name_len - ns {
                 false -> false,
                 _ -> {
                     match ol > 0u64 && os <= input.name_len && ol <= input.name_len - os {
@@ -587,12 +589,12 @@ machine walk_boundary_machines(
                         _ -> {
                             let name_id: u32 = |identity_table|::intern_identity(scratch, @input.name_pool[ns..ns + nl]);
                             let owner_id: u32 = |identity_table|::intern_identity(scratch, @input.name_pool[os..os + ol]);
-                            let dup: bool8 = |structural_identities|::has_duplicate_u32(@scratch.boundary_id_idx[..], 0u64, bm_index, name_id);
+                            let duplicate: bool8 = |structural_identities|::has_duplicate_u32(@scratch.boundary_id_idx[..], 0u64, bm_index, name_id);
                             scratch.boundary_sources[bm_index].present = false;
                             scratch.calls.boundary_declarations[bm_index] = 0;
                             scratch.boundary_id_idx[bm_index] = name_id;
                             scratch.boundary_owner_idx[bm_index] = owner_id;
-                            match name_id != 0u32 && owner_id != 0u32 && !dup && validate_boundary_params_and_requires(input, spec) && validate_boundary_service_reach(
+                            match name_id != 0u32 && owner_id != 0u32 && !duplicate && validate_boundary_params_and_requires(input, spec) && validate_boundary_service_reach(
                                     input,
                                     spec
                                 ) {
@@ -617,8 +619,8 @@ machine validate_root_reach_dependencies(
     input: @|canon|::CanonicalPublishInput,
     scratch: @mutable |canon|::CanonicalPublishScratch,
     dep_index: u64,
-    prev_start: u64,
-    prev_len: u64
+    previous_start: u64,
+    previous_length: u64
 ) -> bool8
     requires dep_index <= input.root_reach_dep_count, input.root_reach_dep_count <= |canon|::CANONICAL_MAX_ROOT_REACH_DEPS
     requires input.root_reach_dep_bound_count <= |canon|::CANONICAL_MAX_ROOT_REACH_DEP_BOUNDS
@@ -638,16 +640,17 @@ machine validate_root_reach_dependencies(
             match nl > 0u64 && ns <= input.name_len && nl <= input.name_len - ns && fb <= input.root_reach_dep_bound_count && bc <= input.root_reach_dep_bound_count - fb {
                 false -> false,
                 _ -> {
-                    let cur_name: @[u8] = @input.name_pool[ns..ns + nl];
+                    let current_name: @[u8] = @input.name_pool[ns..ns + nl];
                     let order_ok: bool8 = match dep_index == 0u64 {
                         true -> true,
                         false ->
-                            match prev_start <= input.name_len && prev_len <= input.name_len - prev_start {
-                                true -> |publication_lists|::bytes_less_than(@input.name_pool[prev_start..prev_start + prev_len], cur_name, 0u64),
+                            match previous_start <= input.name_len && previous_length <= input.name_len - previous_start {
+                                true ->
+                                    |publication_lists|::bytes_less_than(@input.name_pool[previous_start..previous_start + previous_length], current_name, 0u64),
                                 false -> false
                             }
                     };
-                    let dep_id: u32 = |identity_table|::intern_identity(scratch, cur_name);
+                    let dep_id: u32 = |identity_table|::intern_identity(scratch, current_name);
                     scratch.root_reach_dep_id_idx[dep_index] = dep_id;
                     let bm_slot: u64 = find_u32_slot(@scratch.boundary_id_idx[0u64..input.boundary_machine_count], dep_id, 0u64);
                     match order_ok && dep_id != 0u32 && bm_slot < input.boundary_machine_count {

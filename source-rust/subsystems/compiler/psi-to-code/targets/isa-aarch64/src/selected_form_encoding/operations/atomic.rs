@@ -23,12 +23,12 @@ pub(crate) fn footprint(
     }
 }
 
-pub(crate) fn encode(form: AtomicForm, regs: &[u8]) -> Result<Vec<u8>, Error> {
-    if regs.len() != usize::from(form.operand_count()) {
+pub(crate) fn encode(form: AtomicForm, registers: &[u8]) -> Result<Vec<u8>, Error> {
+    if registers.len() != usize::from(form.operand_count()) {
         return Err(Error::OperandCountMismatch);
     }
     if form.width == W::Bits128 {
-        return encode_wide_compare_exchange(form, regs);
+        return encode_wide_compare_exchange(form, registers);
     }
     // Retrying LL/SC loops pin operands to x9..x12 so fixed-offset retry
     // branches and x16/x17 scratch temporaries never collide with caller regs.
@@ -40,10 +40,10 @@ pub(crate) fn encode(form: AtomicForm, regs: &[u8]) -> Result<Vec<u8>, Error> {
     if (form
         .operation
         .retries_until_commit(target::Architecture::Aarch64)
-        && regs != expected_fixed)
-        || regs.iter().any(|register| *register > 30)
+        && registers != expected_fixed)
+        || registers.iter().any(|register| *register > 30)
         || form.output_operands().any(|operand_index| {
-            regs[..usize::from(operand_index)].contains(&regs[usize::from(operand_index)])
+            registers[..usize::from(operand_index)].contains(&registers[usize::from(operand_index)])
         })
     {
         return Err(Error::EncodedFormMismatch);
@@ -67,8 +67,8 @@ pub(crate) fn encode(form: AtomicForm, regs: &[u8]) -> Result<Vec<u8>, Error> {
     let stxr = |rs, rt, rn| size | enc::rrr(0x0800_fc00, rt, rn, rs);
     let mut words = enc::WordBuf::<12>::new();
     match form.operation {
-        Op::Load => words.push(size | enc::rr(0x08df_fc00, regs[1], regs[0])),
-        Op::Store => words.push(size | enc::rr(0x089f_fc00, regs[1], regs[0])),
+        Op::Load => words.push(size | enc::rr(0x08df_fc00, registers[1], registers[0])),
+        Op::Store => words.push(size | enc::rr(0x089f_fc00, registers[1], registers[0])),
         Op::CompareExchange => {
             words.extend_slice(&[enc::DMB_ISH, ldxr(12, 9)]);
             let exp: u8 = if let Some(norm) = narrow_norm {
@@ -88,7 +88,13 @@ pub(crate) fn encode(form: AtomicForm, regs: &[u8]) -> Result<Vec<u8>, Error> {
             ]);
         }
         Op::CompareExchangeOnce => {
-            let [addr, exp, repl, obs, out] = [regs[0], regs[1], regs[2], regs[3], regs[4]];
+            let [addr, exp, repl, obs, out] = [
+                registers[0],
+                registers[1],
+                registers[2],
+                registers[3],
+                registers[4],
+            ];
             words.extend_slice(&[enc::DMB_ISH, ldxr(obs, addr)]);
             let cmp_exp = if let Some(norm) = narrow_norm {
                 words.push(enc::rr(norm, out, exp));

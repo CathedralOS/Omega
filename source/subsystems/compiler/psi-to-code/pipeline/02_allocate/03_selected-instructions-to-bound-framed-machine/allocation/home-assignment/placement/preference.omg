@@ -46,14 +46,14 @@ public machine affinity_views_match(
     let outcome: bool8 = match candidate == partner {
         true -> true,
         false -> {
-            let c64: u64 = candidate as u64;
-            let p64: u64 = partner as u64;
-            match c64 < views.length && p64 < views.length {
+            let candidate_index: u64 = candidate as u64;
+            let partner_index: u64 = partner as u64;
+            match candidate_index < views.length && partner_index < views.length {
                 false -> false,
                 true -> {
-                    let cv: PhysicalViewUnit = views[c64];
-                    let pv: PhysicalViewUnit = views[p64];
-                    cv.class_id != pv.class_id && cv.has_base_unit && pv.has_base_unit && cv.base_unit == pv.base_unit
+                    let candidate_view: PhysicalViewUnit = views[candidate_index];
+                    let partner_view: PhysicalViewUnit = views[partner_index];
+                    candidate_view.class_id != partner_view.class_id && candidate_view.has_base_unit && partner_view.has_base_unit && candidate_view.base_unit == partner_view.base_unit
                 }
             }
         }

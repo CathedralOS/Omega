@@ -1,7 +1,7 @@
 // Control and relocation obligations of an encoded program for layout placement.
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/representations/machine-code/src/layout/requirements.rs` 1:1.
 
-use layout/layout.omg as lay;
+use layout/layout.omg;
 
 // EncodedLayoutOperation tags.
 public const OP_ORDINARY: u8 = 0u8;
@@ -57,7 +57,7 @@ public data EncodedLayoutTerminator [copy] {
 
 public data EncodedLayoutBlock [copy] {
     id: u32;
-    instructions: |lay|::SliceRange;
+    instructions: |layout|::SliceRange;
     terminator: EncodedLayoutTerminator;
 }
 
@@ -65,7 +65,7 @@ public data EncodedLayoutFunction [copy] {
     machine: u64;
 
     entry_block: u32;
-    blocks: |lay|::SliceRange;
+    blocks: |layout|::SliceRange;
 }
 
 public data EncodedAlternativeRequirement [copy] {
@@ -78,22 +78,22 @@ public data EncodedAlternativeRequirement [copy] {
 
 public data EncodedBlockAlternatives [copy] {
     block: u32;
-    instructions: |lay|::SliceRange;
+    instructions: |layout|::SliceRange;
 }
 
 public data EncodedFunctionAlternatives [copy] {
     machine: u64;
 
-    blocks: |lay|::SliceRange;
+    blocks: |layout|::SliceRange;
 }
 
 // Mirrors `EncodedLayoutOperation::machine_callee`.
 public machine layout_row_machine_callee(
     row: EncodedLayoutRow
-) -> |lay|::OptIndex {
+) -> |layout|::OptIndex {
     transition row.op_kind == OP_CALL && row.has_callee {
-        true -> |lay|::OptIndex { found: true, index: row.callee_or_boundary },
-        _ -> |lay|::OptIndex { found: false, index: 0u64 }
+        true -> |layout|::OptIndex { found: true, index: row.callee_or_boundary },
+        _ -> |layout|::OptIndex { found: false, index: 0u64 }
     }
 }
 
@@ -109,10 +109,10 @@ public machine layout_terminator_instruction(
 public machine layout_function_block(
     blocks: @[EncodedLayoutBlock],
     block_id: u32
-) -> |lay|::OptIndex {
+) -> |layout|::OptIndex {
     let probe: u64 = block_id as u64;
     transition probe < blocks.length && blocks[probe].id == block_id {
-        true -> |lay|::OptIndex { found: true, index: probe },
+        true -> |layout|::OptIndex { found: true, index: probe },
         _ -> walk(blocks, block_id, 0u64)
     }
 
@@ -120,19 +120,19 @@ public machine layout_function_block(
         blocks: @[EncodedLayoutBlock],
         block_id: u32,
         entry_index: u64
-    ) -> |lay|::OptIndex
+    ) -> |layout|::OptIndex
         requires entry_index <=
         blocks.length
         terminates by
         blocks.length - entry_index
     {
-        let outcome: |lay|::OptIndex = match entry_index < blocks.length {
+        let outcome: |layout|::OptIndex = match entry_index < blocks.length {
             true ->
                 match blocks[entry_index].id == block_id {
-                    true -> |lay|::OptIndex { found: true, index: entry_index },
+                    true -> |layout|::OptIndex { found: true, index: entry_index },
                     _ -> walk(blocks, block_id, entry_index + 1u64)
                 },
-            _ -> |lay|::OptIndex { found: false, index: 0u64 }
+            _ -> |layout|::OptIndex { found: false, index: 0u64 }
         };
         outcome
     }

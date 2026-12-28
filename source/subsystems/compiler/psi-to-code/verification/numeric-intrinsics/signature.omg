@@ -2,7 +2,7 @@
 // against selected provider schema methods.
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/verification/numeric-intrinsics/signature.rs` 1:1.
 
-use {compiler_foundation}/semantic-records/scalars/scalars.omg as sc;
+use {compiler_foundation}/semantic-records/scalars/scalars.omg;
 use catalog.omg as cat;
 
 public const COMPLETION_NORMAL_RETURN: u8 = 1u8;
@@ -41,7 +41,7 @@ public data BoundaryDeclSummary [copy] {
     completion: u8;
     unconditional_termination: bool8;
     result_kind: u8;
-    result_scalar: |sc|::ScalarTypeDesc;
+    result_scalar: |scalars|::ScalarTypeDesc;
     result_has_qualifications: bool8;
     result_structural_type: u64;
     result_multiplicity: u8;
@@ -295,10 +295,10 @@ public machine boundary_contract_matches_selected_schema_sorted(
                     match half_span < remaining_span && half_span < rows.length - low_index {
                         false -> low_index,
                         true -> {
-                            let mid: u64 = low_index + half_span;
-                            match rows[mid].requirement_id < req {
+                            let midpoint: u64 = low_index + half_span;
+                            match rows[midpoint].requirement_id < req {
                                 true -> {
-                                    let next_low: u64 = mid + 1u64;
+                                    let next_low: u64 = midpoint + 1u64;
                                     let next_span: u64 = remaining_span - half_span - 1u64;
                                     match next_low <= rows.length && next_span <= rows.length - next_low && next_span < remaining_span {
                                         true -> lower_bound(rows, req, next_low, next_span),
@@ -351,10 +351,10 @@ public machine boundary_contract_matches_selected_schema_sorted(
                     match half_span < remaining_span && half_span < methods.length - low_index {
                         false -> low_index,
                         true -> {
-                            let mid: u64 = low_index + half_span;
-                            match methods[mid].requirement_id < req {
+                            let midpoint: u64 = low_index + half_span;
+                            match methods[midpoint].requirement_id < req {
                                 true -> {
-                                    let next_low: u64 = mid + 1u64;
+                                    let next_low: u64 = midpoint + 1u64;
                                     let next_span: u64 = remaining_span - half_span - 1u64;
                                     match next_low <= methods.length && next_span <= methods.length - next_low && next_span < remaining_span {
                                         true -> lower_bound(methods, req, next_low, next_span),
@@ -376,12 +376,12 @@ public machine boundary_contract_matches_selected_schema_sorted(
 public machine float_arithmetic_signature(
     realization: |cat|::NearestIeeeFloatArithmeticRealization,
     boundary: BoundaryDeclSummary,
-    scalar_params: @[|sc|::ScalarTypeDesc],
+    scalar_params: @[|scalars|::ScalarTypeDesc],
     structural_types: @[StructuralTypeSummary]
 ) -> SignatureResult {
     let outcome: SignatureResult = match realization.operation == |cat|::OP_CLASSIFY {
         true -> {
-            let format_valid: bool8 = realization.format == |sc|::IEEE_FMT_BINARY32 || realization.format == |sc|::IEEE_FMT_BINARY64;
+            let format_valid: bool8 = realization.format == |scalars|::IEEE_FMT_BINARY32 || realization.format == |scalars|::IEEE_FMT_BINARY64;
             let cheap_ok: bool8 = format_valid && boundary.result_kind == RESULT_KIND_STRUCTURAL && scalar_params.length == 1u64 && |cat|::scalar_eq(
                 scalar_params[0],
                 |cat|::scalar_float(realization.format)

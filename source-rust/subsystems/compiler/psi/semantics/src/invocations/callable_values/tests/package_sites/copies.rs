@@ -163,8 +163,8 @@ fn stored_callbacks_accept_shared_state_from_a_live_copy() {
 #[test]
 fn a_copy_can_supply_a_shared_reference_to_the_original_package() {
     let mut program = original_and_copy();
-    let op = &mut program.machines[0].blocks[0].operations[3];
-    op.kind = O::StoreStructuralField {
+    let operation = &mut program.machines[0].blocks[0].operations[3];
+    operation.kind = O::StoreStructuralField {
         streaming: false,
         disposition: terminal_psi::StructuralStoreDisposition::ReplaceDiscardable,
         destination: place(1),
@@ -172,7 +172,7 @@ fn a_copy_can_supply_a_shared_reference_to_the_original_package() {
         field: Some(field(1)),
         value: StructuralArgument::whole(place(4), StructuralAccess::Owned),
     };
-    op.result = OperationResult::Unit;
+    operation.result = OperationResult::Unit;
     program.machines[0]
         .structural_places
         .retain(|p| p.id != place(5));

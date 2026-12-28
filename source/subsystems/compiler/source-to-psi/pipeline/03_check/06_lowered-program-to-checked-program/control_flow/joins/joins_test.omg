@@ -1,9 +1,9 @@
 // Verification suite for Stage 06 join scope, availability, connective normalization,
 // common-conjunct factoring, and simultaneous renaming.
 
-use scope.omg as sc;
-use inference.omg as inf;
-use joins.omg as ep;
+use scope.omg;
+use inference.omg;
+use joins.omg;
 
 public trait JoinsScopeTests {
     machine run()
@@ -29,8 +29,8 @@ public machine test_arrival_and_predicate_row()
     satisfies JoinsScopeTests::run
     crashes? Trap
 {
-    let cond_term: |sc|::TerminatorInfo = |sc|::TerminatorInfo {
-        kind: |sc|::TERM_CONDITIONAL,
+    let condition_term: |scope|::TerminatorInfo = |scope|::TerminatorInfo {
+        kind: |scope|::TERM_CONDITIONAL,
         edge0: 10u64,
         target0: 2u64,
         arg0_start: 0u64,
@@ -40,16 +40,16 @@ public machine test_arrival_and_predicate_row()
         arg1_start: 2u64,
         arg1_end: 5u64
     };
-    let first_arg: |sc|::ArrivalMatch = |sc|::arrival_for_edge(cond_term, 10u64);
-    assert_true(first_arg.found && first_arg.target == 2u64 && first_arg.arg_start == 0u64 && first_arg.arg_end == 2u64);
-    let second_arg: |sc|::ArrivalMatch = |sc|::arrival_for_edge(cond_term, 11u64);
-    assert_true(second_arg.found && second_arg.target == 3u64 && second_arg.arg_start == 2u64 && second_arg.arg_end == 5u64);
-    let amiss: |sc|::ArrivalMatch = |sc|::arrival_for_edge(cond_term, 99u64);
+    let first_arrival_match: |scope|::ArrivalMatch = |scope|::arrival_for_edge(condition_term, 10u64);
+    assert_true(first_arrival_match.found && first_arrival_match.target == 2u64 && first_arrival_match.arg_start == 0u64 && first_arrival_match.arg_end == 2u64);
+    let second_arrival_match: |scope|::ArrivalMatch = |scope|::arrival_for_edge(condition_term, 11u64);
+    assert_true(second_arrival_match.found && second_arrival_match.target == 3u64 && second_arrival_match.arg_start == 2u64 && second_arrival_match.arg_end == 5u64);
+    let amiss: |scope|::ArrivalMatch = |scope|::arrival_for_edge(condition_term, 99u64);
     assert_true(!amiss.found);
 
     let inv_blocks: [u64; 3] = [1u64, 4u64, 7u64];
-    assert_true(|sc|::predicate_row(@inv_blocks[..], 4u64) == 1u64);
-    assert_true(|sc|::predicate_row(@inv_blocks[..], 9u64) == |sc|::INVALID_ID);
+    assert_true(|scope|::predicate_row(@inv_blocks[..], 4u64) == 1u64);
+    assert_true(|scope|::predicate_row(@inv_blocks[..], 9u64) == |scope|::INVALID_ID);
 }
 
 // 2. available_place, available_value, and in_scope (dominance, entry reads, disallowed structural facts).
@@ -58,26 +58,26 @@ public machine test_availability_and_in_scope()
     crashes? Trap
 {
     // Block 0 dominates Block 1 and Block 2; Block 1 does NOT dominate Block 2.
-    let doms: [|sc|::DomInterval; 3] = [
-        |sc|::DomInterval { enter: 0u64, exit: 5u64 },
-        |sc|::DomInterval { enter: 1u64, exit: 2u64 },
-        |sc|::DomInterval { enter: 3u64, exit: 4u64 }
+    let dominance_intervals: [|scope|::DomInterval; 3] = [
+        |scope|::DomInterval { enter: 0u64, exit: 5u64 },
+        |scope|::DomInterval { enter: 1u64, exit: 2u64 },
+        |scope|::DomInterval { enter: 3u64, exit: 4u64 }
     ];
-    let places: [|sc|::PlaceRootInfo; 3] = [
-        |sc|::PlaceRootInfo {
-            kind: |sc|::PLACE_PARAM,
+    let places: [|scope|::PlaceRootInfo; 3] = [
+        |scope|::PlaceRootInfo {
+            kind: |scope|::PLACE_PARAM,
             owner_block: 0u64,
             position: 0u64,
             matches_formal: true
         },
-        |sc|::PlaceRootInfo {
-            kind: |sc|::PLACE_BLOCK_PARAM,
+        |scope|::PlaceRootInfo {
+            kind: |scope|::PLACE_BLOCK_PARAM,
             owner_block: 1u64,
             position: 0u64,
             matches_formal: true
         },
-        |sc|::PlaceRootInfo {
-            kind: |sc|::PLACE_OTHER,
+        |scope|::PlaceRootInfo {
+            kind: |scope|::PLACE_OTHER,
             owner_block: 0u64,
             position: 0u64,
             matches_formal: true
@@ -87,54 +87,54 @@ public machine test_availability_and_in_scope()
     // Value 1: bool operation in block 0, allowed bool (dominates block 2 -> true)
     // Value 2: bool operation in block 0, NOT allowed bool (pure comparison -> false)
     // Value 3: int operation in block 1 (does NOT dominate block 2, unless in entry_reads!)
-    let values: [|sc|::ValueRowInfo; 4] = [
-        |sc|::ValueRowInfo {
-            origin_kind: |sc|::VAL_MACHINE_PARAM,
-            scalar_kind: |sc|::SCALAR_INT_OR_FLOAT,
+    let values: [|scope|::ValueRowInfo; 4] = [
+        |scope|::ValueRowInfo {
+            origin_kind: |scope|::VAL_MACHINE_PARAM,
+            scalar_kind: |scope|::SCALAR_INT_OR_FLOAT,
             owner_block: 0u64,
             root_place: 0u64,
             op_allowed_bool: false,
             op_block: 0u64
         },
-        |sc|::ValueRowInfo {
-            origin_kind: |sc|::VAL_OPERATION,
-            scalar_kind: |sc|::SCALAR_BOOL,
+        |scope|::ValueRowInfo {
+            origin_kind: |scope|::VAL_OPERATION,
+            scalar_kind: |scope|::SCALAR_BOOL,
             owner_block: 0u64,
             root_place: 0u64,
             op_allowed_bool: true,
             op_block: 0u64
         },
-        |sc|::ValueRowInfo {
-            origin_kind: |sc|::VAL_OPERATION,
-            scalar_kind: |sc|::SCALAR_BOOL,
+        |scope|::ValueRowInfo {
+            origin_kind: |scope|::VAL_OPERATION,
+            scalar_kind: |scope|::SCALAR_BOOL,
             owner_block: 0u64,
             root_place: 0u64,
             op_allowed_bool: false,
             op_block: 0u64
         },
-        |sc|::ValueRowInfo {
-            origin_kind: |sc|::VAL_OPERATION,
-            scalar_kind: |sc|::SCALAR_INT_OR_FLOAT,
+        |scope|::ValueRowInfo {
+            origin_kind: |scope|::VAL_OPERATION,
+            scalar_kind: |scope|::SCALAR_INT_OR_FLOAT,
             owner_block: 1u64,
             root_place: 0u64,
             op_allowed_bool: false,
             op_block: 1u64
         }
     ];
-    assert_true(|sc|::available_place(@places[..], @doms[..], true, 2u64, 0u64));
-    assert_true(!|sc|::available_place(@places[..], @doms[..], true, 2u64, 1u64));
-    assert_true(|sc|::available_place(@places[..], @doms[..], true, 1u64, 1u64));
-    assert_true(!|sc|::available_place(@places[..], @doms[..], true, 2u64, 2u64));
+    assert_true(|scope|::available_place(@places[..], @dominance_intervals[..], true, 2u64, 0u64));
+    assert_true(!|scope|::available_place(@places[..], @dominance_intervals[..], true, 2u64, 1u64));
+    assert_true(|scope|::available_place(@places[..], @dominance_intervals[..], true, 1u64, 1u64));
+    assert_true(!|scope|::available_place(@places[..], @dominance_intervals[..], true, 2u64, 2u64));
 
-    assert_true(|sc|::available_value(@places[..], @values[..], @doms[..], true, 2u64, 0u64));
-    assert_true(|sc|::available_value(@places[..], @values[..], @doms[..], true, 2u64, 1u64));
-    assert_true(!|sc|::available_value(@places[..], @values[..], @doms[..], true, 2u64, 2u64));
-    assert_true(!|sc|::available_value(@places[..], @values[..], @doms[..], true, 2u64, 3u64));
+    assert_true(|scope|::available_value(@places[..], @values[..], @dominance_intervals[..], true, 2u64, 0u64));
+    assert_true(|scope|::available_value(@places[..], @values[..], @dominance_intervals[..], true, 2u64, 1u64));
+    assert_true(!|scope|::available_value(@places[..], @values[..], @dominance_intervals[..], true, 2u64, 2u64));
+    assert_true(!|scope|::available_value(@places[..], @values[..], @dominance_intervals[..], true, 2u64, 3u64));
 
-    let nodes: [|sc|::PropNode; 4] = [
+    let nodes: [|scope|::PropNode; 4] = [
         // 0: scalar fact referencing val 0 & val 3 + place 0
-        |sc|::PropNode {
-            kind: |sc|::PROP_SCALAR_FACT,
+        |scope|::PropNode {
+            kind: |scope|::PROP_SCALAR_FACT,
             tag: 1u64,
             val0: 0u64,
             val1: 3u64,
@@ -144,30 +144,30 @@ public machine test_availability_and_in_scope()
             child_end: 0u64
         },
         // 1: disallowed structural fact (Atom / StructuralCaseMembership)
-        |sc|::PropNode {
-            kind: |sc|::PROP_STRUCTURAL_DISALLOWED,
+        |scope|::PropNode {
+            kind: |scope|::PROP_STRUCTURAL_DISALLOWED,
             tag: 2u64,
-            val0: |sc|::INVALID_ID,
-            val1: |sc|::INVALID_ID,
+            val0: |scope|::INVALID_ID,
+            val1: |scope|::INVALID_ID,
             has_place: false,
             place_root: 0u64,
             child_start: 0u64,
             child_end: 0u64
         },
         // 2: conjunction of [0, 1]
-        |sc|::PropNode {
-            kind: |sc|::PROP_CONJUNCTION,
+        |scope|::PropNode {
+            kind: |scope|::PROP_CONJUNCTION,
             tag: 0u64,
-            val0: |sc|::INVALID_ID,
-            val1: |sc|::INVALID_ID,
+            val0: |scope|::INVALID_ID,
+            val1: |scope|::INVALID_ID,
             has_place: false,
             place_root: 0u64,
             child_start: 0u64,
             child_end: 2u64
         },
         // 3: scalar fact referencing val 0 & val 1
-        |sc|::PropNode {
-            kind: |sc|::PROP_SCALAR_FACT,
+        |scope|::PropNode {
+            kind: |scope|::PROP_SCALAR_FACT,
             tag: 3u64,
             val0: 0u64,
             val1: 1u64,
@@ -183,20 +183,64 @@ public machine test_availability_and_in_scope()
     mutable stack: [u64; 16];
 
     // Node 0 fails without entry_read 3, passes with entry_read 3!
-    assert_true(!|sc|::in_scope_into(@places[..], @values[..], @doms[..], true, 2u64, @empty_reads[..], @nodes[..], @children[..], 0u64, @mutable stack[..]));
-    assert_true(|sc|::in_scope_into(@places[..], @values[..], @doms[..], true, 2u64, @with_read3[..], @nodes[..], @children[..], 0u64, @mutable stack[..]));
-    // Conjunction node 2 fails because child 1 is PROP_STRUCTURAL_DISALLOWED!
-    assert_true(!|sc|::in_scope_into(@places[..], @values[..], @doms[..], true, 2u64, @with_read3[..], @nodes[..], @children[..], 2u64, @mutable stack[..]));
-    // Leaf scalar fact 3 hits zero-stack fast path -> true!
-    assert_true(|sc|::in_scope_into(@places[..], @values[..], @doms[..], true, 2u64, @empty_reads[..], @nodes[..], @children[..], 3u64, @mutable stack[..]));
-
-    // Unrecognized PropNode kind with empty children must fail closed in both in_scope_into and normalize_connective_into.
-    let bad_nodes: [|sc|::PropNode; 1] = [|sc|::PropNode { kind: 99u8, tag: 0u64, val0: |sc|::INVALID_ID, val1: |sc|::INVALID_ID, has_place: false, place_root: 0u64, child_start: 0u64, child_end: 0u64 }];
-    let empty_children: [u64; 0] = [];
-    assert_true(!|sc|::in_scope_into(
+    assert_true(!|scope|::in_scope_into(
         @places[..],
         @values[..],
-        @doms[..],
+        @dominance_intervals[..],
+        true,
+        2u64,
+        @empty_reads[..],
+        @nodes[..],
+        @children[..],
+        0u64,
+        @mutable stack[..]
+    ));
+    assert_true(|scope|::in_scope_into(
+        @places[..],
+        @values[..],
+        @dominance_intervals[..],
+        true,
+        2u64,
+        @with_read3[..],
+        @nodes[..],
+        @children[..],
+        0u64,
+        @mutable stack[..]
+    ));
+    // Conjunction node 2 fails because child 1 is PROP_STRUCTURAL_DISALLOWED!
+    assert_true(!|scope|::in_scope_into(
+        @places[..],
+        @values[..],
+        @dominance_intervals[..],
+        true,
+        2u64,
+        @with_read3[..],
+        @nodes[..],
+        @children[..],
+        2u64,
+        @mutable stack[..]
+    ));
+    // Leaf scalar fact 3 hits zero-stack fast path -> true!
+    assert_true(|scope|::in_scope_into(
+        @places[..],
+        @values[..],
+        @dominance_intervals[..],
+        true,
+        2u64,
+        @empty_reads[..],
+        @nodes[..],
+        @children[..],
+        3u64,
+        @mutable stack[..]
+    ));
+
+    // Unrecognized PropNode kind with empty children must fail closed in both in_scope_into and normalize_connective_into.
+    let bad_nodes: [|scope|::PropNode; 1] = [|scope|::PropNode { kind: 99u8, tag: 0u64, val0: |scope|::INVALID_ID, val1: |scope|::INVALID_ID, has_place: false, place_root: 0u64, child_start: 0u64, child_end: 0u64 }];
+    let empty_children: [u64; 0] = [];
+    assert_true(!|scope|::in_scope_into(
+        @places[..],
+        @values[..],
+        @dominance_intervals[..],
         true,
         2u64,
         @empty_reads[..],
@@ -207,7 +251,7 @@ public machine test_availability_and_in_scope()
     ));
     let single_bad: [u64; 1] = [0u64];
     mutable bad_flat: [u64; 2] = [0u64, 0u64];
-    let bad_norm: |sc|::ConnectiveResult = |sc|::normalize_connective_into(
+    let bad_norm: |scope|::ConnectiveResult = |scope|::normalize_connective_into(
         @bad_nodes[..],
         @empty_children[..],
         @single_bad[..],
@@ -215,7 +259,7 @@ public machine test_availability_and_in_scope()
         @mutable bad_flat[..],
         @mutable stack[..]
     );
-    assert_true(bad_norm.kind == |sc|::PROP_TRUTH && bad_norm.child_count == 0u64);
+    assert_true(bad_norm.kind == |scope|::PROP_TRUTH && bad_norm.child_count == 0u64);
 }
 
 // 3. Connective flattening/short-circuiting and O(S + L) common-conjunct factoring across arms.
@@ -231,29 +275,29 @@ public machine test_connective_and_joined_predicate_factoring()
     // 4: Fact C
     // 5: Conjunction(A, B, Truth) -> children [0..3)
     // 6: Conjunction(A, C, A)     -> children [3..6)
-    let nodes: [|sc|::PropNode; 7] = [
-        |sc|::PropNode {
-            kind: |sc|::PROP_TRUTH,
+    let nodes: [|scope|::PropNode; 7] = [
+        |scope|::PropNode {
+            kind: |scope|::PROP_TRUTH,
             tag: 0u64,
-            val0: |sc|::INVALID_ID,
-            val1: |sc|::INVALID_ID,
+            val0: |scope|::INVALID_ID,
+            val1: |scope|::INVALID_ID,
             has_place: false,
             place_root: 0u64,
             child_start: 0u64,
             child_end: 0u64
         },
-        |sc|::PropNode {
-            kind: |sc|::PROP_FALSEHOOD,
+        |scope|::PropNode {
+            kind: |scope|::PROP_FALSEHOOD,
             tag: 0u64,
-            val0: |sc|::INVALID_ID,
-            val1: |sc|::INVALID_ID,
+            val0: |scope|::INVALID_ID,
+            val1: |scope|::INVALID_ID,
             has_place: false,
             place_root: 0u64,
             child_start: 0u64,
             child_end: 0u64
         },
-        |sc|::PropNode {
-            kind: |sc|::PROP_SCALAR_FACT,
+        |scope|::PropNode {
+            kind: |scope|::PROP_SCALAR_FACT,
             tag: 10u64,
             val0: 0u64,
             val1: 1u64,
@@ -262,8 +306,8 @@ public machine test_connective_and_joined_predicate_factoring()
             child_start: 0u64,
             child_end: 0u64
         },
-        |sc|::PropNode {
-            kind: |sc|::PROP_SCALAR_FACT,
+        |scope|::PropNode {
+            kind: |scope|::PROP_SCALAR_FACT,
             tag: 20u64,
             val0: 0u64,
             val1: 2u64,
@@ -272,8 +316,8 @@ public machine test_connective_and_joined_predicate_factoring()
             child_start: 0u64,
             child_end: 0u64
         },
-        |sc|::PropNode {
-            kind: |sc|::PROP_SCALAR_FACT,
+        |scope|::PropNode {
+            kind: |scope|::PROP_SCALAR_FACT,
             tag: 30u64,
             val0: 0u64,
             val1: 3u64,
@@ -282,21 +326,21 @@ public machine test_connective_and_joined_predicate_factoring()
             child_start: 0u64,
             child_end: 0u64
         },
-        |sc|::PropNode {
-            kind: |sc|::PROP_CONJUNCTION,
+        |scope|::PropNode {
+            kind: |scope|::PROP_CONJUNCTION,
             tag: 0u64,
-            val0: |sc|::INVALID_ID,
-            val1: |sc|::INVALID_ID,
+            val0: |scope|::INVALID_ID,
+            val1: |scope|::INVALID_ID,
             has_place: false,
             place_root: 0u64,
             child_start: 0u64,
             child_end: 3u64
         },
-        |sc|::PropNode {
-            kind: |sc|::PROP_CONJUNCTION,
+        |scope|::PropNode {
+            kind: |scope|::PROP_CONJUNCTION,
             tag: 0u64,
-            val0: |sc|::INVALID_ID,
-            val1: |sc|::INVALID_ID,
+            val0: |scope|::INVALID_ID,
+            val1: |scope|::INVALID_ID,
             has_place: false,
             place_root: 0u64,
             child_start: 3u64,
@@ -310,19 +354,33 @@ public machine test_connective_and_joined_predicate_factoring()
     mutable flat: [u64; 8];
     mutable stack: [u64; 16];
     mutable leaves: [u64; 16];
-    let cr: |sc|::ConnectiveResult = |sc|::normalize_connective_into(@nodes[..], @children[..], @pair[..], true, @mutable flat[..], @mutable stack[..]);
-    assert_true(cr.kind == |sc|::PROP_CONJUNCTION && cr.child_count == 3u64);
+    let first_connective_result: |scope|::ConnectiveResult = |scope|::normalize_connective_into(
+        @nodes[..],
+        @children[..],
+        @pair[..],
+        true,
+        @mutable flat[..],
+        @mutable stack[..]
+    );
+    assert_true(first_connective_result.kind == |scope|::PROP_CONJUNCTION && first_connective_result.child_count == 3u64);
     assert_true(flat[0u64] == 2u64 && flat[1u64] == 3u64 && flat[2u64] == 4u64);
 
     // Conjunction([2, Falsehood]) short-circuits to Falsehood!
     let with_zero: [u64; 2] = [2u64, 1u64];
-    let cr_z: |sc|::ConnectiveResult = |sc|::normalize_connective_into(@nodes[..], @children[..], @with_zero[..], true, @mutable flat[..], @mutable stack[..]);
-    assert_true(cr_z.kind == |sc|::PROP_FALSEHOOD);
+    let cr_z: |scope|::ConnectiveResult = |scope|::normalize_connective_into(
+        @nodes[..],
+        @children[..],
+        @with_zero[..],
+        true,
+        @mutable flat[..],
+        @mutable stack[..]
+    );
+    assert_true(cr_z.kind == |scope|::PROP_FALSEHOOD);
 
     // Disjunction([5, 6]) factors out common conjunct Fact A (node 2)!
     mutable arms_out: [u64; 8];
     mutable common_out: [u64; 8];
-    let jp: |sc|::JoinedPredicateResult = |sc|::factor_joined_predicate_into(
+    let joined_predicate_result: |scope|::JoinedPredicateResult = |scope|::factor_joined_predicate_into(
         @nodes[..],
         @children[..],
         @pair[..],
@@ -331,13 +389,13 @@ public machine test_connective_and_joined_predicate_factoring()
         @mutable stack[..],
         @mutable leaves[..]
     );
-    assert_true(jp.kind == |sc|::PROP_CONJUNCTION);
-    assert_true(jp.common_count == 1u64 && common_out[0u64] == 2u64);
-    assert_true(jp.arm_count == 2u64);
+    assert_true(joined_predicate_result.kind == |scope|::PROP_CONJUNCTION);
+    assert_true(joined_predicate_result.common_count == 1u64 && common_out[0u64] == 2u64);
+    assert_true(joined_predicate_result.arm_count == 2u64);
 
     // Empty and single-part fast paths (unit, zero, single leaf, single nested conjunction).
     let empty_parts: [u64; 0] = [];
-    let cr_empty_conj: |sc|::ConnectiveResult = |sc|::normalize_connective_into(
+    let cr_empty_conj: |scope|::ConnectiveResult = |scope|::normalize_connective_into(
         @nodes[..],
         @children[..],
         @empty_parts[..],
@@ -345,8 +403,8 @@ public machine test_connective_and_joined_predicate_factoring()
         @mutable flat[..],
         @mutable stack[..]
     );
-    assert_true(cr_empty_conj.kind == |sc|::PROP_TRUTH && cr_empty_conj.child_count == 0u64);
-    let cr_empty_disj: |sc|::ConnectiveResult = |sc|::normalize_connective_into(
+    assert_true(cr_empty_conj.kind == |scope|::PROP_TRUTH && cr_empty_conj.child_count == 0u64);
+    let cr_empty_disj: |scope|::ConnectiveResult = |scope|::normalize_connective_into(
         @nodes[..],
         @children[..],
         @empty_parts[..],
@@ -354,10 +412,10 @@ public machine test_connective_and_joined_predicate_factoring()
         @mutable flat[..],
         @mutable stack[..]
     );
-    assert_true(cr_empty_disj.kind == |sc|::PROP_FALSEHOOD && cr_empty_disj.child_count == 0u64);
+    assert_true(cr_empty_disj.kind == |scope|::PROP_FALSEHOOD && cr_empty_disj.child_count == 0u64);
 
     let single_leaf: [u64; 1] = [2u64];
-    let cr_single_leaf: |sc|::ConnectiveResult = |sc|::normalize_connective_into(
+    let cr_single_leaf: |scope|::ConnectiveResult = |scope|::normalize_connective_into(
         @nodes[..],
         @children[..],
         @single_leaf[..],
@@ -365,11 +423,11 @@ public machine test_connective_and_joined_predicate_factoring()
         @mutable flat[..],
         @mutable stack[..]
     );
-    assert_true(cr_single_leaf.kind == |sc|::PROP_SCALAR_FACT && cr_single_leaf.single_node == 2u64 && cr_single_leaf.child_count == 1u64);
+    assert_true(cr_single_leaf.kind == |scope|::PROP_SCALAR_FACT && cr_single_leaf.single_node == 2u64 && cr_single_leaf.child_count == 1u64);
     assert_true(flat[0u64] == 2u64);
 
     let single_unit: [u64; 1] = [0u64];
-    let cr_single_unit: |sc|::ConnectiveResult = |sc|::normalize_connective_into(
+    let cr_single_unit: |scope|::ConnectiveResult = |scope|::normalize_connective_into(
         @nodes[..],
         @children[..],
         @single_unit[..],
@@ -377,10 +435,10 @@ public machine test_connective_and_joined_predicate_factoring()
         @mutable flat[..],
         @mutable stack[..]
     );
-    assert_true(cr_single_unit.kind == |sc|::PROP_TRUTH && cr_single_unit.child_count == 0u64);
+    assert_true(cr_single_unit.kind == |scope|::PROP_TRUTH && cr_single_unit.child_count == 0u64);
 
     let single_zero: [u64; 1] = [1u64];
-    let cr_single_zero: |sc|::ConnectiveResult = |sc|::normalize_connective_into(
+    let cr_single_zero: |scope|::ConnectiveResult = |scope|::normalize_connective_into(
         @nodes[..],
         @children[..],
         @single_zero[..],
@@ -388,10 +446,10 @@ public machine test_connective_and_joined_predicate_factoring()
         @mutable flat[..],
         @mutable stack[..]
     );
-    assert_true(cr_single_zero.kind == |sc|::PROP_FALSEHOOD && cr_single_zero.child_count == 0u64);
+    assert_true(cr_single_zero.kind == |scope|::PROP_FALSEHOOD && cr_single_zero.child_count == 0u64);
 
     let single_nested: [u64; 1] = [5u64];
-    let cr_single_nested: |sc|::ConnectiveResult = |sc|::normalize_connective_into(
+    let cr_single_nested: |scope|::ConnectiveResult = |scope|::normalize_connective_into(
         @nodes[..],
         @children[..],
         @single_nested[..],
@@ -399,12 +457,12 @@ public machine test_connective_and_joined_predicate_factoring()
         @mutable flat[..],
         @mutable stack[..]
     );
-    assert_true(cr_single_nested.kind == |sc|::PROP_CONJUNCTION && cr_single_nested.child_count == 2u64);
+    assert_true(cr_single_nested.kind == |scope|::PROP_CONJUNCTION && cr_single_nested.child_count == 2u64);
     assert_true(flat[0u64] == 2u64 && flat[1u64] == 3u64);
 
     // Disjunction([3, 4]) has NO common conjuncts -> stays PROP_DISJUNCTION!
     let disj_pair: [u64; 2] = [3u64, 4u64];
-    let jp_none: |sc|::JoinedPredicateResult = |sc|::factor_joined_predicate_into(
+    let jp_none: |scope|::JoinedPredicateResult = |scope|::factor_joined_predicate_into(
         @nodes[..],
         @children[..],
         @disj_pair[..],
@@ -413,7 +471,7 @@ public machine test_connective_and_joined_predicate_factoring()
         @mutable stack[..],
         @mutable leaves[..]
     );
-    assert_true(jp_none.kind == |sc|::PROP_DISJUNCTION && jp_none.common_count == 0u64);
+    assert_true(jp_none.kind == |scope|::PROP_DISJUNCTION && jp_none.common_count == 0u64);
 }
 
 // 4. Simultaneous rename_leaf_if_changed avoids false changes and swaps values simultaneously.
@@ -421,8 +479,8 @@ public machine test_rename_leaf_if_changed()
     satisfies JoinsScopeTests::run
     crashes? Trap
 {
-    let fact: |sc|::PropNode = |sc|::PropNode {
-        kind: |sc|::PROP_SCALAR_FACT,
+    let fact: |scope|::PropNode = |scope|::PropNode {
+        kind: |scope|::PROP_SCALAR_FACT,
         tag: 7u64,
         val0: 10u64,
         val1: 20u64,
@@ -432,19 +490,19 @@ public machine test_rename_leaf_if_changed()
         child_end: 0u64
     };
     // Unrelated renaming -> changed = false!
-    let noop_map: [|sc|::RenamePair; 2] = [
-        |sc|::RenamePair { from_val: 99u64, to_val: 100u64 },
-        |sc|::RenamePair { from_val: 10u64, to_val: 10u64 }
+    let noop_map: [|scope|::RenamePair; 2] = [
+        |scope|::RenamePair { from_val: 99u64, to_val: 100u64 },
+        |scope|::RenamePair { from_val: 10u64, to_val: 10u64 }
     ];
-    let r_noop: |sc|::RenameLeafResult = |sc|::rename_leaf_if_changed(fact, @noop_map[..]);
+    let r_noop: |scope|::RenameLeafResult = |scope|::rename_leaf_if_changed(fact, @noop_map[..]);
     assert_true(!r_noop.changed);
 
     // Simultaneous swap 10 <-> 20 -> changed = true, val0 = 20, val1 = 10!
-    let swap_map: [|sc|::RenamePair; 2] = [
-        |sc|::RenamePair { from_val: 10u64, to_val: 20u64 },
-        |sc|::RenamePair { from_val: 20u64, to_val: 10u64 }
+    let swap_map: [|scope|::RenamePair; 2] = [
+        |scope|::RenamePair { from_val: 10u64, to_val: 20u64 },
+        |scope|::RenamePair { from_val: 20u64, to_val: 10u64 }
     ];
-    let r_swap: |sc|::RenameLeafResult = |sc|::rename_leaf_if_changed(fact, @swap_map[..]);
+    let r_swap: |scope|::RenameLeafResult = |scope|::rename_leaf_if_changed(fact, @swap_map[..]);
     assert_true(r_swap.changed && r_swap.node.val0 == 20u64 && r_swap.node.val1 == 10u64);
 }
 
@@ -462,29 +520,29 @@ public machine test_forwarded_view_roots_and_monotone_bounds_worklists()
     let edge_offsets: [u32; 6] = [0u32, 1u32, 2u32, 4u32, 5u32, 5u32];
     let edge_targets: [u32; 5] = [1u32, 2u32, 1u32, 3u32, 4u32];
     let edge_exacts: [bool8; 5] = [true, true, false, true, true];
-    mutable roots: [|inf|::ViewRootState; 5] = [
-        |inf|::ViewRootState {
-            kind: |inf|::VIEW_ROOT_FORMAL,
+    mutable roots: [|inference|::ViewRootState; 5] = [
+        |inference|::ViewRootState {
+            kind: |inference|::VIEW_ROOT_FORMAL,
             formal_place: 10u64,
             exact: true
         },
-        |inf|::ViewRootState {
-            kind: |inf|::VIEW_ROOT_UNKNOWN,
+        |inference|::ViewRootState {
+            kind: |inference|::VIEW_ROOT_UNKNOWN,
             formal_place: 0u64,
             exact: false
         },
-        |inf|::ViewRootState {
-            kind: |inf|::VIEW_ROOT_UNKNOWN,
+        |inference|::ViewRootState {
+            kind: |inference|::VIEW_ROOT_UNKNOWN,
             formal_place: 0u64,
             exact: false
         },
-        |inf|::ViewRootState {
-            kind: |inf|::VIEW_ROOT_FORMAL,
+        |inference|::ViewRootState {
+            kind: |inference|::VIEW_ROOT_FORMAL,
             formal_place: 20u64,
             exact: true
         },
-        |inf|::ViewRootState {
-            kind: |inf|::VIEW_ROOT_UNKNOWN,
+        |inference|::ViewRootState {
+            kind: |inference|::VIEW_ROOT_UNKNOWN,
             formal_place: 0u64,
             exact: false
         }
@@ -492,7 +550,7 @@ public machine test_forwarded_view_roots_and_monotone_bounds_worklists()
     mutable in_worklist: [bool8; 5] = [false, false, false, false, false];
     mutable worklist: [u32; 5] = [0u32, 0u32, 0u32, 0u32, 0u32];
 
-    let leftover: u64 = |inf|::solve_forwarded_view_roots_worklist(
+    let leftover: u64 = |inference|::solve_forwarded_view_roots_worklist(
         5u64,
         @edge_offsets[..],
         @edge_targets[..],
@@ -502,11 +560,11 @@ public machine test_forwarded_view_roots_and_monotone_bounds_worklists()
         @mutable worklist[..]
     );
     assert_true(leftover == 0u64);
-    assert_true(roots[0u64].kind == |inf|::VIEW_ROOT_FORMAL && roots[0u64].formal_place == 10u64 && roots[0u64].exact);
-    assert_true(roots[1u64].kind == |inf|::VIEW_ROOT_FORMAL && roots[1u64].formal_place == 10u64 && !roots[1u64].exact);
-    assert_true(roots[2u64].kind == |inf|::VIEW_ROOT_FORMAL && roots[2u64].formal_place == 10u64 && !roots[2u64].exact);
-    assert_true(roots[3u64].kind == |inf|::VIEW_ROOT_NONE);
-    assert_true(roots[4u64].kind == |inf|::VIEW_ROOT_NONE);
+    assert_true(roots[0u64].kind == |inference|::VIEW_ROOT_FORMAL && roots[0u64].formal_place == 10u64 && roots[0u64].exact);
+    assert_true(roots[1u64].kind == |inference|::VIEW_ROOT_FORMAL && roots[1u64].formal_place == 10u64 && !roots[1u64].exact);
+    assert_true(roots[2u64].kind == |inference|::VIEW_ROOT_FORMAL && roots[2u64].formal_place == 10u64 && !roots[2u64].exact);
+    assert_true(roots[3u64].kind == |inference|::VIEW_ROOT_NONE);
+    assert_true(roots[4u64].kind == |inference|::VIEW_ROOT_NONE);
 
     // Monotone bound drop worklist (4 values):
     //   0: mask=1 (only lower holds, upper dropped)
@@ -520,7 +578,7 @@ public machine test_forwarded_view_roots_and_monotone_bounds_worklists()
     mutable m_in_wl: [bool8; 4] = [false, false, false, false];
     mutable m_wl: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
 
-    let m_left: u64 = |inf|::solve_monotone_bound_drops_worklist(
+    let m_left: u64 = |inference|::solve_monotone_bound_drops_worklist(
         4u64,
         @m_offsets[..],
         @m_targets[..],
@@ -535,7 +593,7 @@ public machine test_forwarded_view_roots_and_monotone_bounds_worklists()
     // Malformed CSR ranges (end > targets.length) must return non-zero instead of falsely reporting convergence.
     let bad_m_offsets: [u32; 5] = [0u32, 9u32, 9u32, 9u32, 9u32];
     mutable bad_masks: [u8; 4] = [1u8, 3u8, 3u8, 3u8];
-    let bad_m_left: u64 = |inf|::solve_monotone_bound_drops_worklist(
+    let bad_m_left: u64 = |inference|::solve_monotone_bound_drops_worklist(
         4u64,
         @bad_m_offsets[..],
         @m_targets[..],
@@ -547,7 +605,7 @@ public machine test_forwarded_view_roots_and_monotone_bounds_worklists()
     assert_true(bad_m_left != 0u64);
 
     let bad_v_offsets: [u32; 6] = [0u32, 9u32, 9u32, 9u32, 9u32, 9u32];
-    let bad_v_left: u64 = |inf|::solve_forwarded_view_roots_worklist(
+    let bad_v_left: u64 = |inference|::solve_forwarded_view_roots_worklist(
         5u64,
         @bad_v_offsets[..],
         @edge_targets[..],
@@ -563,26 +621,45 @@ public machine test_dominance_entry_rows_append_and_collect()
     satisfies JoinsScopeTests::run
     crashes? Trap
 {
-    mutable counts: |inf|::DominanceBlockCounts = |inf|::DominanceBlockCounts { entry_count: 0u64, op_count: 2u64 };
+    mutable counts: |inference|::DominanceBlockCounts = |inference|::DominanceBlockCounts { entry_count: 0u64, op_count: 2u64 };
     mutable entry_rows: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
-    let op_rows: [|inf|::BlockOpRow; 2] = [
-        |inf|::BlockOpRow { op_position: 1u64, row_index: 10u64 },
-        |inf|::BlockOpRow { op_position: 2u64, row_index: 20u64 }
+    let operation_rows: [|inference|::BlockOpRow; 2] = [
+        |inference|::BlockOpRow { op_position: 1u64, row_index: 10u64 },
+        |inference|::BlockOpRow { op_position: 2u64, row_index: 20u64 }
     ];
 
     // Append initial and newly inferred block-entry rows in O(1) without touching op_rows.
-    assert_true(|inf|::push_dominance_entry_row(@mutable counts, @mutable entry_rows[..], 1u64));
-    assert_true(|inf|::push_dominance_entry_row(@mutable counts, @mutable entry_rows[..], 30u64));
+    assert_true(|inference|::push_dominance_entry_row(@mutable counts, @mutable entry_rows[..], 1u64));
+    assert_true(|inference|::push_dominance_entry_row(@mutable counts, @mutable entry_rows[..], 30u64));
     assert_true(counts.entry_count == 2u64 && counts.op_count == 2u64);
 
-    let snap: |inf|::DominanceBlockCounts = |inf|::DominanceBlockCounts { entry_count: counts.entry_count, op_count: counts.op_count };
-    mutable out_at_op1: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
-    let count_op1: u64 = |inf|::collect_block_dominating_rows(snap, @entry_rows[..], @op_rows[..], true, 1u64, @mutable out_at_op1[..], 0u64);
+    let dominance_block_counts: |inference|::DominanceBlockCounts = |inference|::DominanceBlockCounts {
+        entry_count: counts.entry_count,
+        op_count: counts.op_count
+    };
+    mutable output_at_op1: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    let count_op1: u64 = |inference|::collect_block_dominating_rows(
+        dominance_block_counts,
+        @entry_rows[..],
+        @operation_rows[..],
+        true,
+        1u64,
+        @mutable output_at_op1[..],
+        0u64
+    );
     assert_true(count_op1 == 3u64);
-    assert_true(out_at_op1[0u64] == 1u64 && out_at_op1[1u64] == 30u64 && out_at_op1[2u64] == 10u64);
+    assert_true(output_at_op1[0u64] == 1u64 && output_at_op1[1u64] == 30u64 && output_at_op1[2u64] == 10u64);
 
     mutable out_dom_succ: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
-    let count_succ: u64 = |inf|::collect_block_dominating_rows(snap, @entry_rows[..], @op_rows[..], false, 0u64, @mutable out_dom_succ[..], 0u64);
+    let count_succ: u64 = |inference|::collect_block_dominating_rows(
+        dominance_block_counts,
+        @entry_rows[..],
+        @operation_rows[..],
+        false,
+        0u64,
+        @mutable out_dom_succ[..],
+        0u64
+    );
     assert_true(count_succ == 4u64);
     assert_true(out_dom_succ[0u64] == 1u64 && out_dom_succ[1u64] == 30u64 && out_dom_succ[2u64] == 10u64 && out_dom_succ[3u64] == 20u64);
 }
@@ -591,32 +668,32 @@ public machine test_normalize_connective_fails_closed_to_truth_on_overflow_and_b
     satisfies JoinsScopeTests::run
     crashes? Trap
 {
-    let nodes: [|sc|::PropNode; 3] = [
-        |sc|::PropNode {
-            kind: |sc|::PROP_SCALAR_FACT,
+    let nodes: [|scope|::PropNode; 3] = [
+        |scope|::PropNode {
+            kind: |scope|::PROP_SCALAR_FACT,
             tag: 1u64,
             val0: 10u64,
-            val1: |sc|::INVALID_ID,
+            val1: |scope|::INVALID_ID,
             has_place: false,
             place_root: 0u64,
             child_start: 0u64,
             child_end: 0u64
         },
-        |sc|::PropNode {
-            kind: |sc|::PROP_SCALAR_FACT,
+        |scope|::PropNode {
+            kind: |scope|::PROP_SCALAR_FACT,
             tag: 2u64,
             val0: 11u64,
-            val1: |sc|::INVALID_ID,
+            val1: |scope|::INVALID_ID,
             has_place: false,
             place_root: 0u64,
             child_start: 0u64,
             child_end: 0u64
         },
-        |sc|::PropNode {
-            kind: |sc|::PROP_DISJUNCTION,
+        |scope|::PropNode {
+            kind: |scope|::PROP_DISJUNCTION,
             tag: 0u64,
-            val0: |sc|::INVALID_ID,
-            val1: |sc|::INVALID_ID,
+            val0: |scope|::INVALID_ID,
+            val1: |scope|::INVALID_ID,
             has_place: false,
             place_root: 0u64,
             child_start: 0u64,
@@ -629,7 +706,7 @@ public machine test_normalize_connective_fails_closed_to_truth_on_overflow_and_b
     let pair: [u64; 2] = [0u64, 1u64];
     mutable tiny_flat: [u64; 1] = [0u64];
     mutable stack: [u64; 64];
-    let overflow_res: |sc|::ConnectiveResult = |sc|::normalize_connective_into(
+    let overflow_result: |scope|::ConnectiveResult = |scope|::normalize_connective_into(
         @nodes[..],
         @children[..],
         @pair[..],
@@ -637,12 +714,12 @@ public machine test_normalize_connective_fails_closed_to_truth_on_overflow_and_b
         @mutable tiny_flat[..],
         @mutable stack[..]
     );
-    assert_true(overflow_res.kind == |sc|::PROP_TRUTH && overflow_res.child_count == 0u64);
+    assert_true(overflow_result.kind == |scope|::PROP_TRUTH && overflow_result.child_count == 0u64);
 
     // Single invalid node ID in a disjunction must return PROP_TRUTH, never PROP_FALSEHOOD.
     let bad_single: [u64; 1] = [99u64];
     mutable flat: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
-    let bad_single_res: |sc|::ConnectiveResult = |sc|::normalize_connective_into(
+    let invalid_single_result: |scope|::ConnectiveResult = |scope|::normalize_connective_into(
         @nodes[..],
         @children[..],
         @bad_single[..],
@@ -650,11 +727,11 @@ public machine test_normalize_connective_fails_closed_to_truth_on_overflow_and_b
         @mutable flat[..],
         @mutable stack[..]
     );
-    assert_true(bad_single_res.kind == |sc|::PROP_TRUTH && bad_single_res.child_count == 0u64);
+    assert_true(invalid_single_result.kind == |scope|::PROP_TRUTH && invalid_single_result.child_count == 0u64);
 
     // Invalid node ID inside multi-part disjunction must return PROP_TRUTH, never narrow to the valid arm.
     let mixed_bad: [u64; 2] = [0u64, 99u64];
-    let mixed_bad_res: |sc|::ConnectiveResult = |sc|::normalize_connective_into(
+    let mixed_invalid_result: |scope|::ConnectiveResult = |scope|::normalize_connective_into(
         @nodes[..],
         @children[..],
         @mixed_bad[..],
@@ -662,11 +739,11 @@ public machine test_normalize_connective_fails_closed_to_truth_on_overflow_and_b
         @mutable flat[..],
         @mutable stack[..]
     );
-    assert_true(mixed_bad_res.kind == |sc|::PROP_TRUTH && mixed_bad_res.child_count == 0u64);
+    assert_true(mixed_invalid_result.kind == |scope|::PROP_TRUTH && mixed_invalid_result.child_count == 0u64);
 
     // Nested disjunction with out-of-bounds child span must return PROP_TRUTH.
     let bad_span: [u64; 1] = [2u64];
-    let bad_span_res: |sc|::ConnectiveResult = |sc|::normalize_connective_into(
+    let invalid_span_result: |scope|::ConnectiveResult = |scope|::normalize_connective_into(
         @nodes[..],
         @children[..],
         @bad_span[..],
@@ -674,11 +751,11 @@ public machine test_normalize_connective_fails_closed_to_truth_on_overflow_and_b
         @mutable flat[..],
         @mutable stack[..]
     );
-    assert_true(bad_span_res.kind == |sc|::PROP_TRUTH && bad_span_res.child_count == 0u64);
+    assert_true(invalid_span_result.kind == |scope|::PROP_TRUTH && invalid_span_result.child_count == 0u64);
 
     // More input parts than caller-owned stack capacity must fail closed to PROP_TRUTH.
     mutable many_parts: [u64; 65];
-    let many_res: |sc|::ConnectiveResult = |sc|::normalize_connective_into(
+    let many_result: |scope|::ConnectiveResult = |scope|::normalize_connective_into(
         @nodes[..],
         @children[..],
         @many_parts[..],
@@ -686,7 +763,7 @@ public machine test_normalize_connective_fails_closed_to_truth_on_overflow_and_b
         @mutable flat[..],
         @mutable stack[..]
     );
-    assert_true(many_res.kind == |sc|::PROP_TRUTH && many_res.child_count == 0u64);
+    assert_true(many_result.kind == |scope|::PROP_TRUTH && many_result.child_count == 0u64);
 }
 
 // 9. Multi-block intrusive u32 DominanceRowIndex + CSR walk and fail-closed twin checks.
@@ -695,20 +772,38 @@ public machine test_dominance_row_index_intrusive_csr_and_fail_closed()
     crashes? Trap
 {
     // 3-block dominator chain: 0 -> 1 -> 2 (idom: [NONE, 0, 1]).
-    let idom: [u32; 3] = [|inf|::NO_DOMINATOR_U32, 0u32, 1u32];
+    let idom: [u32; 3] = [|inference|::NO_DOMINATOR_U32, 0u32, 1u32];
     mutable head: [u32; 3] = [0u32, 0u32, 0u32];
     mutable tail: [u32; 3] = [0u32, 0u32, 0u32];
-    assert_true(|inf|::init_block_entry_heads(3u64, @mutable head[..], @mutable tail[..]));
+    assert_true(|inference|::init_block_entry_heads(3u64, @mutable head[..], @mutable tail[..]));
 
-    mutable nodes: [|inf|::BlockEntryRowNode; 6] = [
-        |inf|::BlockEntryRowNode { row_index: 0u32, next_node: |inf|::EMPTY_ENTRY_NODE_U32 },
-        |inf|::BlockEntryRowNode { row_index: 0u32, next_node: |inf|::EMPTY_ENTRY_NODE_U32 },
-        |inf|::BlockEntryRowNode { row_index: 0u32, next_node: |inf|::EMPTY_ENTRY_NODE_U32 },
-        |inf|::BlockEntryRowNode { row_index: 0u32, next_node: |inf|::EMPTY_ENTRY_NODE_U32 },
-        |inf|::BlockEntryRowNode { row_index: 0u32, next_node: |inf|::EMPTY_ENTRY_NODE_U32 },
-        |inf|::BlockEntryRowNode { row_index: 0u32, next_node: |inf|::EMPTY_ENTRY_NODE_U32 }
+    mutable nodes: [|inference|::BlockEntryRowNode; 6] = [
+        |inference|::BlockEntryRowNode {
+            row_index: 0u32,
+            next_node: |inference|::EMPTY_ENTRY_NODE_U32
+        },
+        |inference|::BlockEntryRowNode {
+            row_index: 0u32,
+            next_node: |inference|::EMPTY_ENTRY_NODE_U32
+        },
+        |inference|::BlockEntryRowNode {
+            row_index: 0u32,
+            next_node: |inference|::EMPTY_ENTRY_NODE_U32
+        },
+        |inference|::BlockEntryRowNode {
+            row_index: 0u32,
+            next_node: |inference|::EMPTY_ENTRY_NODE_U32
+        },
+        |inference|::BlockEntryRowNode {
+            row_index: 0u32,
+            next_node: |inference|::EMPTY_ENTRY_NODE_U32
+        },
+        |inference|::BlockEntryRowNode {
+            row_index: 0u32,
+            next_node: |inference|::EMPTY_ENTRY_NODE_U32
+        }
     ];
-    let first_param: |inf|::DominanceCollectResult = |inf|::push_block_entry_intrusive(
+    let first_dominance_collect_result: |inference|::DominanceCollectResult = |inference|::push_block_entry_intrusive(
         3u64,
         0u64,
         1u32,
@@ -717,45 +812,45 @@ public machine test_dominance_row_index_intrusive_csr_and_fail_closed()
         @mutable nodes[..],
         0u64
     );
-    assert_true(first_param.ok && first_param.count == 1u64);
-    let second_param: |inf|::DominanceCollectResult = |inf|::push_block_entry_intrusive(
+    assert_true(first_dominance_collect_result.ok && first_dominance_collect_result.count == 1u64);
+    let second_dominance_collect_result: |inference|::DominanceCollectResult = |inference|::push_block_entry_intrusive(
         3u64,
         2u64,
         20u32,
         @mutable head[..],
         @mutable tail[..],
         @mutable nodes[..],
-        first_param.count
+        first_dominance_collect_result.count
     );
-    assert_true(second_param.ok && second_param.count == 2u64);
-    let p2: |inf|::DominanceCollectResult = |inf|::push_block_entry_intrusive(
+    assert_true(second_dominance_collect_result.ok && second_dominance_collect_result.count == 2u64);
+    let third_dominance_collect_result: |inference|::DominanceCollectResult = |inference|::push_block_entry_intrusive(
         3u64,
         0u64,
         30u32,
         @mutable head[..],
         @mutable tail[..],
         @mutable nodes[..],
-        second_param.count
+        second_dominance_collect_result.count
     );
-    assert_true(p2.ok && p2.count == 3u64);
-    let p3: |inf|::DominanceCollectResult = |inf|::push_block_entry_intrusive(
+    assert_true(third_dominance_collect_result.ok && third_dominance_collect_result.count == 3u64);
+    let fourth_dominance_collect_result: |inference|::DominanceCollectResult = |inference|::push_block_entry_intrusive(
         3u64,
         2u64,
         40u32,
         @mutable head[..],
         @mutable tail[..],
         @mutable nodes[..],
-        p2.count
+        third_dominance_collect_result.count
     );
-    assert_true(p3.ok && p3.count == 4u64);
+    assert_true(fourth_dominance_collect_result.ok && fourth_dominance_collect_result.count == 4u64);
 
     // Block 0 op rows: pos 1 -> row 2, pos 2 -> row 3; Block 1: none; Block 2: pos 1 -> row 21, pos 3 -> row 22.
     let block_row_offsets: [u32; 4] = [0u32, 2u32, 2u32, 4u32];
-    let block_row_entries: [|inf|::BlockOpRowU32; 4] = [
-        |inf|::BlockOpRowU32 { op_position: 1u32, row_index: 2u32 },
-        |inf|::BlockOpRowU32 { op_position: 2u32, row_index: 3u32 },
-        |inf|::BlockOpRowU32 { op_position: 1u32, row_index: 21u32 },
-        |inf|::BlockOpRowU32 { op_position: 3u32, row_index: 22u32 }
+    let block_row_entries: [|inference|::BlockOpRowU32; 4] = [
+        |inference|::BlockOpRowU32 { op_position: 1u32, row_index: 2u32 },
+        |inference|::BlockOpRowU32 { op_position: 2u32, row_index: 3u32 },
+        |inference|::BlockOpRowU32 { op_position: 1u32, row_index: 21u32 },
+        |inference|::BlockOpRowU32 { op_position: 3u32, row_index: 22u32 }
     ];
     // Edge-dominator row 15 targets block 1.
     let edge_offsets: [u32; 4] = [0u32, 0u32, 1u32, 1u32];
@@ -765,30 +860,30 @@ public machine test_dominance_row_index_intrusive_csr_and_fail_closed()
     // - block 2: entry [20, 40], op [21] (pos 3 > 2 excluded)
     // - block 1: edge [15]
     // - block 0: entry [1, 30], op [2, 3]
-    mutable out: [u32; 12] = [
+    mutable output_buffer: [u32; 12] = [
         0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32
     ];
-    let outcome: |inf|::DominanceCollectResult = |ep|::joins_collect_dominating_rows_intrusive_csr(
+    let outcome: |inference|::DominanceCollectResult = |joins|::joins_collect_dominating_rows_intrusive_csr(
         2u32,
         2u32,
         3u64,
         @idom[..],
         @head[..],
         @nodes[..],
-        p3.count,
+        fourth_dominance_collect_result.count,
         @block_row_offsets[..],
         @block_row_entries[..],
         @edge_offsets[..],
         @edge_entries[..],
-        @mutable out[..]
+        @mutable output_buffer[..]
     );
     assert_true(outcome.ok && outcome.count == 8u64);
-    assert_true(out[0u64] == 20u32 && out[1u64] == 40u32 && out[2u64] == 21u32 && out[3u64] == 15u32 && out[4u64] == 1u32 && out[5u64] == 30u32
-        && out[6u64] == 2u32 && out[7u64] == 3u32);
+    assert_true(output_buffer[0u64] == 20u32 && output_buffer[1u64] == 40u32 && output_buffer[2u64] == 21u32 && output_buffer[3u64] == 15u32 && output_buffer[4u64] == 1u32
+        && output_buffer[5u64] == 30u32 && output_buffer[6u64] == 2u32 && output_buffer[7u64] == 3u32);
 
     // Lazy empty block_entry_head (zero entry rows) still collects op and edge rows.
     let empty_head: [u32; 0] = [];
-    let lazy_res: |inf|::DominanceCollectResult = |ep|::joins_collect_dominating_rows_intrusive_csr(
+    let lazy_result: |inference|::DominanceCollectResult = |joins|::joins_collect_dominating_rows_intrusive_csr(
         2u32,
         2u32,
         3u64,
@@ -800,94 +895,94 @@ public machine test_dominance_row_index_intrusive_csr_and_fail_closed()
         @block_row_entries[..],
         @edge_offsets[..],
         @edge_entries[..],
-        @mutable out[..]
+        @mutable output_buffer[..]
     );
-    assert_true(lazy_res.ok && lazy_res.count == 4u64);
-    assert_true(out[0u64] == 21u32 && out[1u64] == 15u32 && out[2u64] == 2u32 && out[3u64] == 3u32);
+    assert_true(lazy_result.ok && lazy_result.count == 4u64);
+    assert_true(output_buffer[0u64] == 21u32 && output_buffer[1u64] == 15u32 && output_buffer[2u64] == 2u32 && output_buffer[3u64] == 3u32);
 
     // Negative twin 1: output buffer overflow fails closed.
     mutable tiny_out: [u32; 3] = [0u32, 0u32, 0u32];
-    let ovf_res: |inf|::DominanceCollectResult = |ep|::joins_collect_dominating_rows_intrusive_csr(
+    let overflow_result: |inference|::DominanceCollectResult = |joins|::joins_collect_dominating_rows_intrusive_csr(
         2u32,
         2u32,
         3u64,
         @idom[..],
         @head[..],
         @nodes[..],
-        p3.count,
+        fourth_dominance_collect_result.count,
         @block_row_offsets[..],
         @block_row_entries[..],
         @edge_offsets[..],
         @edge_entries[..],
         @mutable tiny_out[..]
     );
-    assert_true(!ovf_res.ok);
+    assert_true(!overflow_result.ok);
 
     // Negative twin 2: cycle in idom fails closed instead of looping.
     let cyclic_idom: [u32; 3] = [1u32, 2u32, 0u32];
-    let cyc_res: |inf|::DominanceCollectResult = |ep|::joins_collect_dominating_rows_intrusive_csr(
+    let cycle_result: |inference|::DominanceCollectResult = |joins|::joins_collect_dominating_rows_intrusive_csr(
         2u32,
         2u32,
         3u64,
         @cyclic_idom[..],
         @head[..],
         @nodes[..],
-        p3.count,
+        fourth_dominance_collect_result.count,
         @block_row_offsets[..],
         @block_row_entries[..],
         @edge_offsets[..],
         @edge_entries[..],
-        @mutable out[..]
+        @mutable output_buffer[..]
     );
-    assert_true(!cyc_res.ok);
+    assert_true(!cycle_result.ok);
 
     // Negative twin 3: non-monotonic CSR offsets fail closed.
     let bad_offsets: [u32; 4] = [0u32, 3u32, 2u32, 4u32];
-    let bad_off_res: |inf|::DominanceCollectResult = |ep|::joins_collect_dominating_rows_intrusive_csr(
+    let invalid_offset_result: |inference|::DominanceCollectResult = |joins|::joins_collect_dominating_rows_intrusive_csr(
         2u32,
         2u32,
         3u64,
         @idom[..],
         @head[..],
         @nodes[..],
-        p3.count,
+        fourth_dominance_collect_result.count,
         @bad_offsets[..],
         @block_row_entries[..],
         @edge_offsets[..],
         @edge_entries[..],
-        @mutable out[..]
+        @mutable output_buffer[..]
     );
-    assert_true(!bad_off_res.ok);
+    assert_true(!invalid_offset_result.ok);
 
     // Negative twin 4: push with out-of-range block slot fails closed.
-    let bad_push: |inf|::DominanceCollectResult = |inf|::push_block_entry_intrusive(
+    let bad_push: |inference|::DominanceCollectResult = |inference|::push_block_entry_intrusive(
         3u64,
         9u64,
         99u32,
         @mutable head[..],
         @mutable tail[..],
         @mutable nodes[..],
-        p3.count
+        fourth_dominance_collect_result.count
     );
-    assert_true(!bad_push.ok && bad_push.count == p3.count);
+    assert_true(!bad_push.ok && bad_push.count == fourth_dominance_collect_result.count);
 }
 
 public machine test_wired_joins_entrypoints()
     satisfies JoinsScopeTests::run
     crashes? Trap
 {
-    mutable root: |inf|::ViewRootState;
+    mutable root: |inference|::ViewRootState;
     root.kind = 1u8;
     root.formal_place = 7u64;
     root.exact = true;
-    let exact_prop: |inf|::ViewRootState = |ep|::joins_propagate_edge_view_root(root, true);
-    let approx_prop: |inf|::ViewRootState = |ep|::joins_propagate_edge_view_root(root, false);
+    let exact_prop: |inference|::ViewRootState = |joins|::joins_propagate_edge_view_root(root, true);
+    let approx_prop: |inference|::ViewRootState = |joins|::joins_propagate_edge_view_root(root, false);
     assert_true(exact_prop.exact && !approx_prop.exact);
 
-    let outer: |sc|::DomInterval = |sc|::DomInterval { enter: 1u64, exit: 10u64 };
-    let inner: |sc|::DomInterval = |sc|::DomInterval { enter: 2u64, exit: 5u64 };
-    assert_true(|ep|::joins_dom_dominates(outer, inner));
-    assert_true(!|ep|::joins_dom_dominates(inner, outer));
+    let outer: |scope|::DomInterval = |scope|::DomInterval { enter: 1u64, exit: 10u64 };
+    let inner: |scope|::DomInterval = |scope|::DomInterval { enter: 2u64, exit: 5u64 };
+    assert_true(|joins|::joins_dom_dominates(outer, inner));
+    assert_true(!|joins|::joins_dom_dominates(inner, outer));
 }
 
 public machine test_precomputed_edge_bound_slots_and_fail_closed()
@@ -895,35 +990,59 @@ public machine test_precomputed_edge_bound_slots_and_fail_closed()
     crashes? Trap
 {
     mutable slots: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
-    assert_true(|inf|::init_precomputed_edge_slots(4u64, @mutable slots[..]));
-    assert_true(!|inf|::init_precomputed_edge_slots(5u64, @mutable slots[..]));
+    assert_true(|inference|::init_precomputed_edge_slots(4u64, @mutable slots[..]));
+    assert_true(!|inference|::init_precomputed_edge_slots(5u64, @mutable slots[..]));
 
     // Empty edge bounds do not allocate a slot.
-    let ins0: |inf|::EdgeBoundsInsertResult = |inf|::insert_precomputed_edge_slot(4u64, 0u64, 0u64, 0u64, @mutable slots[..]);
-    assert_true(ins0.ok && ins0.next_slot == 0u64 && slots[0] == |inf|::EMPTY_EDGE_BOUND_SLOT_U32);
+    let first_edge_bounds_insert_result: |inference|::EdgeBoundsInsertResult = |inference|::insert_precomputed_edge_slot(
+        4u64,
+        0u64,
+        0u64,
+        0u64,
+        @mutable slots[..]
+    );
+    assert_true(first_edge_bounds_insert_result.ok && first_edge_bounds_insert_result.next_slot == 0u64 && slots[0] == |inference|::EMPTY_EDGE_BOUND_SLOT_U32);
 
     // Non-empty edge 2 allocates slot 0; edge 3 allocates slot 1.
-    let ins2: |inf|::EdgeBoundsInsertResult = |inf|::insert_precomputed_edge_slot(4u64, 2u64, 3u64, ins0.next_slot, @mutable slots[..]);
-    assert_true(ins2.ok && ins2.next_slot == 1u64 && slots[2] == 0u32);
-    let ins3: |inf|::EdgeBoundsInsertResult = |inf|::insert_precomputed_edge_slot(4u64, 3u64, 1u64, ins2.next_slot, @mutable slots[..]);
-    assert_true(ins3.ok && ins3.next_slot == 2u64 && slots[3] == 1u32);
+    let second_edge_bounds_insert_result: |inference|::EdgeBoundsInsertResult = |inference|::insert_precomputed_edge_slot(
+        4u64,
+        2u64,
+        3u64,
+        first_edge_bounds_insert_result.next_slot,
+        @mutable slots[..]
+    );
+    assert_true(second_edge_bounds_insert_result.ok && second_edge_bounds_insert_result.next_slot == 1u64 && slots[2] == 0u32);
+    let third_edge_bounds_insert_result: |inference|::EdgeBoundsInsertResult = |inference|::insert_precomputed_edge_slot(
+        4u64,
+        3u64,
+        1u64,
+        second_edge_bounds_insert_result.next_slot,
+        @mutable slots[..]
+    );
+    assert_true(third_edge_bounds_insert_result.ok && third_edge_bounds_insert_result.next_slot == 2u64 && slots[3] == 1u32);
 
     // Take once returns found + slot, second take returns not found.
-    let t0: |inf|::EdgeBoundsTakeResult = |inf|::take_precomputed_edge_slot(4u64, 0u64, @mutable slots[..]);
-    assert_true(!t0.found);
-    let t2a: |inf|::EdgeBoundsTakeResult = |inf|::take_precomputed_edge_slot(4u64, 2u64, @mutable slots[..]);
+    let first_edge_bounds_take_result: |inference|::EdgeBoundsTakeResult = |inference|::take_precomputed_edge_slot(4u64, 0u64, @mutable slots[..]);
+    assert_true(!first_edge_bounds_take_result.found);
+    let t2a: |inference|::EdgeBoundsTakeResult = |inference|::take_precomputed_edge_slot(4u64, 2u64, @mutable slots[..]);
     assert_true(t2a.found && t2a.slot == 0u32);
-    let t2b: |inf|::EdgeBoundsTakeResult = |inf|::take_precomputed_edge_slot(4u64, 2u64, @mutable slots[..]);
+    let t2b: |inference|::EdgeBoundsTakeResult = |inference|::take_precomputed_edge_slot(4u64, 2u64, @mutable slots[..]);
     assert_true(!t2b.found);
-    let t3: |inf|::EdgeBoundsTakeResult = |inf|::take_precomputed_edge_slot(4u64, 3u64, @mutable slots[..]);
-    assert_true(t3.found && t3.slot == 1u32);
+    let second_edge_bounds_take_result: |inference|::EdgeBoundsTakeResult = |inference|::take_precomputed_edge_slot(4u64, 3u64, @mutable slots[..]);
+    assert_true(second_edge_bounds_take_result.found && second_edge_bounds_take_result.slot == 1u32);
 
     // Fail-closed twins: out-of-range edge index and exhausted u32 slot counter.
-    let bad_edge: |inf|::EdgeBoundsInsertResult = |inf|::insert_precomputed_edge_slot(4u64, 9u64, 2u64, ins3.next_slot, @mutable slots[..]);
-    assert_true(!bad_edge.ok && bad_edge.next_slot == ins3.next_slot);
-    let bad_slot: |inf|::EdgeBoundsInsertResult = |inf|::insert_precomputed_edge_slot(4u64, 1u64, 2u64, 4294967295u64, @mutable slots[..]);
+    let bad_edge: |inference|::EdgeBoundsInsertResult = |inference|::insert_precomputed_edge_slot(
+        4u64,
+        9u64,
+        2u64,
+        third_edge_bounds_insert_result.next_slot,
+        @mutable slots[..]
+    );
+    assert_true(!bad_edge.ok && bad_edge.next_slot == third_edge_bounds_insert_result.next_slot);
+    let bad_slot: |inference|::EdgeBoundsInsertResult = |inference|::insert_precomputed_edge_slot(4u64, 1u64, 2u64, 4294967295u64, @mutable slots[..]);
     assert_true(!bad_slot.ok);
-    let bad_take: |inf|::EdgeBoundsTakeResult = |inf|::take_precomputed_edge_slot(4u64, 9u64, @mutable slots[..]);
+    let bad_take: |inference|::EdgeBoundsTakeResult = |inference|::take_precomputed_edge_slot(4u64, 9u64, @mutable slots[..]);
     assert_true(!bad_take.found);
 }
 
@@ -933,32 +1052,32 @@ public machine test_streamed_forwarded_view_arrivals_and_fail_closed()
 {
     let tracked: [bool8; 4] = [true, true, true, false];
     mutable has_arrival: [bool8; 4] = [false, false, false, false];
-    mutable roots: [|inf|::ViewRootState; 4] = [
-        |inf|::ViewRootState {
-            kind: |inf|::VIEW_ROOT_UNKNOWN,
+    mutable roots: [|inference|::ViewRootState; 4] = [
+        |inference|::ViewRootState {
+            kind: |inference|::VIEW_ROOT_UNKNOWN,
             formal_place: 0u64,
             exact: false
         },
-        |inf|::ViewRootState {
-            kind: |inf|::VIEW_ROOT_UNKNOWN,
+        |inference|::ViewRootState {
+            kind: |inference|::VIEW_ROOT_UNKNOWN,
             formal_place: 0u64,
             exact: false
         },
-        |inf|::ViewRootState {
-            kind: |inf|::VIEW_ROOT_UNKNOWN,
+        |inference|::ViewRootState {
+            kind: |inference|::VIEW_ROOT_UNKNOWN,
             formal_place: 0u64,
             exact: false
         },
-        |inf|::ViewRootState {
-            kind: |inf|::VIEW_ROOT_UNKNOWN,
+        |inference|::ViewRootState {
+            kind: |inference|::VIEW_ROOT_UNKNOWN,
             formal_place: 0u64,
             exact: false
         }
     ];
-    mutable dep_edges: [|inf|::ViewDepEdge; 1] = [|inf|::ViewDepEdge { source_slot: 0u32, target_slot: 0u32, exact: false }];
+    mutable dep_edges: [|inference|::ViewDepEdge; 1] = [|inference|::ViewDepEdge { source_slot: 0u32, target_slot: 0u32, exact: false }];
 
     // Slot 0 receives formal 10 exact=true.
-    let s0: |inf|::StreamViewArrivalResult = |inf|::stream_forwarded_view_arrival(
+    let first_stream_view_arrival_result: |inference|::StreamViewArrivalResult = |inference|::stream_forwarded_view_arrival(
         4u64,
         0u64,
         true,
@@ -973,11 +1092,11 @@ public machine test_streamed_forwarded_view_arrivals_and_fail_closed()
         @mutable dep_edges[..],
         0u64
     );
-    assert_true(s0.ok && s0.next_edge_len == 0u64 && has_arrival[0]);
-    assert_true(roots[0].kind == |inf|::VIEW_ROOT_FORMAL && roots[0].formal_place == 10u64 && roots[0].exact);
+    assert_true(first_stream_view_arrival_result.ok && first_stream_view_arrival_result.next_edge_len == 0u64 && has_arrival[0]);
+    assert_true(roots[0].kind == |inference|::VIEW_ROOT_FORMAL && roots[0].formal_place == 10u64 && roots[0].exact);
 
     // Slot 1 receives tracked slot 0 exact=false -> emits 1 dep edge.
-    let s1: |inf|::StreamViewArrivalResult = |inf|::stream_forwarded_view_arrival(
+    let second_stream_view_arrival_result: |inference|::StreamViewArrivalResult = |inference|::stream_forwarded_view_arrival(
         4u64,
         1u64,
         true,
@@ -990,12 +1109,13 @@ public machine test_streamed_forwarded_view_arrivals_and_fail_closed()
         @mutable roots[..],
         @mutable has_arrival[..],
         @mutable dep_edges[..],
-        s0.next_edge_len
+        first_stream_view_arrival_result.next_edge_len
     );
-    assert_true(s1.ok && s1.next_edge_len == 1u64 && dep_edges[0].source_slot == 0u32 && dep_edges[0].target_slot == 1u32 && !dep_edges[0].exact);
+    assert_true(second_stream_view_arrival_result.ok && second_stream_view_arrival_result.next_edge_len == 1u64 && dep_edges[0].source_slot == 0u32
+        && dep_edges[0].target_slot == 1u32 && !dep_edges[0].exact);
 
     // Untracked slot 3 is ignored cleanly.
-    let s3: |inf|::StreamViewArrivalResult = |inf|::stream_forwarded_view_arrival(
+    let third_stream_view_arrival_result: |inference|::StreamViewArrivalResult = |inference|::stream_forwarded_view_arrival(
         4u64,
         3u64,
         false,
@@ -1008,16 +1128,16 @@ public machine test_streamed_forwarded_view_arrivals_and_fail_closed()
         @mutable roots[..],
         @mutable has_arrival[..],
         @mutable dep_edges[..],
-        s1.next_edge_len
+        second_stream_view_arrival_result.next_edge_len
     );
-    assert_true(s3.ok && !has_arrival[3] && roots[3].kind == |inf|::VIEW_ROOT_UNKNOWN);
+    assert_true(third_stream_view_arrival_result.ok && !has_arrival[3] && roots[3].kind == |inference|::VIEW_ROOT_UNKNOWN);
 
     // Finalize marks tracked unreached slot 2 as VIEW_ROOT_NONE without disturbing untracked slot 3.
-    assert_true(|inf|::finalize_unreached_view_roots(4u64, @tracked[..], @has_arrival[..], @mutable roots[..]));
-    assert_true(roots[2].kind == |inf|::VIEW_ROOT_NONE && roots[3].kind == |inf|::VIEW_ROOT_UNKNOWN);
+    assert_true(|inference|::finalize_unreached_view_roots(4u64, @tracked[..], @has_arrival[..], @mutable roots[..]));
+    assert_true(roots[2].kind == |inference|::VIEW_ROOT_NONE && roots[3].kind == |inference|::VIEW_ROOT_UNKNOWN);
 
     // Fail-closed twins: dep_edges buffer overflow and out-of-range place_slot.
-    let ovf: |inf|::StreamViewArrivalResult = |inf|::stream_forwarded_view_arrival(
+    let ovf: |inference|::StreamViewArrivalResult = |inference|::stream_forwarded_view_arrival(
         4u64,
         1u64,
         true,
@@ -1030,10 +1150,10 @@ public machine test_streamed_forwarded_view_arrivals_and_fail_closed()
         @mutable roots[..],
         @mutable has_arrival[..],
         @mutable dep_edges[..],
-        s3.next_edge_len
+        third_stream_view_arrival_result.next_edge_len
     );
     assert_true(!ovf.ok && ovf.next_edge_len == 1u64);
-    let bad_slot: |inf|::StreamViewArrivalResult = |inf|::stream_forwarded_view_arrival(
+    let bad_slot: |inference|::StreamViewArrivalResult = |inference|::stream_forwarded_view_arrival(
         4u64,
         9u64,
         true,
@@ -1046,13 +1166,13 @@ public machine test_streamed_forwarded_view_arrivals_and_fail_closed()
         @mutable roots[..],
         @mutable has_arrival[..],
         @mutable dep_edges[..],
-        s3.next_edge_len
+        third_stream_view_arrival_result.next_edge_len
     );
     assert_true(!bad_slot.ok);
 }
 
 machine fill_72_conjunct_nodes(
-    nodes: @mutable [|sc|::PropNode],
+    nodes: @mutable [|scope|::PropNode],
     children: @mutable [u64],
     parts: @mutable [u64],
     index: u64
@@ -1066,11 +1186,11 @@ machine fill_72_conjunct_nodes(
     match index < 72u64 {
         false -> {},
         true -> {
-            nodes[index] = |sc|::PropNode {
-                kind: |sc|::PROP_SCALAR_FACT,
+            nodes[index] = |scope|::PropNode {
+                kind: |scope|::PROP_SCALAR_FACT,
                 tag: index + 1u64,
                 val0: 0u64,
-                val1: |sc|::INVALID_ID,
+                val1: |scope|::INVALID_ID,
                 has_place: false,
                 place_root: 0u64,
                 child_start: 0u64,
@@ -1088,30 +1208,30 @@ public machine test_scope_into_beyond_64_conjuncts_and_fail_closed()
     satisfies JoinsScopeTests::run
     crashes? Trap
 {
-    let places: [|sc|::PlaceRootInfo; 1] = [|sc|::PlaceRootInfo { kind: |sc|::PLACE_PARAM, owner_block: 0u64, position: 0u64, matches_formal: true }];
-    let values: [|sc|::ValueRowInfo; 1] = [|sc|::ValueRowInfo { origin_kind: |sc|::VAL_MACHINE_PARAM, scalar_kind: |sc|::SCALAR_INT_OR_FLOAT, owner_block: 0u64, root_place: 0u64, op_allowed_bool: false, op_block: 0u64 }];
-    let doms: [|sc|::DomInterval; 1] = [|sc|::DomInterval { enter: 0u64, exit: 1u64 }];
+    let places: [|scope|::PlaceRootInfo; 1] = [|scope|::PlaceRootInfo { kind: |scope|::PLACE_PARAM, owner_block: 0u64, position: 0u64, matches_formal: true }];
+    let values: [|scope|::ValueRowInfo; 1] = [|scope|::ValueRowInfo { origin_kind: |scope|::VAL_MACHINE_PARAM, scalar_kind: |scope|::SCALAR_INT_OR_FLOAT, owner_block: 0u64, root_place: 0u64, op_allowed_bool: false, op_block: 0u64 }];
+    let dominance_intervals: [|scope|::DomInterval; 1] = [|scope|::DomInterval { enter: 0u64, exit: 1u64 }];
     let entry_reads: [u64; 0] = [];
 
-    mutable nodes: [|sc|::PropNode; 74];
+    mutable nodes: [|scope|::PropNode; 74];
     mutable children: [u64; 144];
     mutable parts: [u64; 72];
     fill_72_conjunct_nodes(@mutable nodes[..], @mutable children[..], @mutable parts[..], 0u64);
-    nodes[72u64] = |sc|::PropNode {
-        kind: |sc|::PROP_CONJUNCTION,
+    nodes[72u64] = |scope|::PropNode {
+        kind: |scope|::PROP_CONJUNCTION,
         tag: 0u64,
-        val0: |sc|::INVALID_ID,
-        val1: |sc|::INVALID_ID,
+        val0: |scope|::INVALID_ID,
+        val1: |scope|::INVALID_ID,
         has_place: false,
         place_root: 0u64,
         child_start: 0u64,
         child_end: 72u64
     };
-    nodes[73u64] = |sc|::PropNode {
-        kind: |sc|::PROP_CONJUNCTION,
+    nodes[73u64] = |scope|::PropNode {
+        kind: |scope|::PROP_CONJUNCTION,
         tag: 0u64,
-        val0: |sc|::INVALID_ID,
-        val1: |sc|::INVALID_ID,
+        val0: |scope|::INVALID_ID,
+        val1: |scope|::INVALID_ID,
         has_place: false,
         place_root: 0u64,
         child_start: 72u64,
@@ -1120,10 +1240,10 @@ public machine test_scope_into_beyond_64_conjuncts_and_fail_closed()
 
     mutable stack128: [u64; 128];
     mutable empty_stack: [u64; 0];
-    assert_true(|ep|::joins_in_scope_into(
+    assert_true(|joins|::joins_in_scope_into(
         @places[..],
         @values[..],
-        @doms[..],
+        @dominance_intervals[..],
         true,
         0u64,
         @entry_reads[..],
@@ -1132,10 +1252,10 @@ public machine test_scope_into_beyond_64_conjuncts_and_fail_closed()
         72u64,
         @mutable stack128[..]
     ));
-    assert_true(!|ep|::joins_in_scope_into(
+    assert_true(!|joins|::joins_in_scope_into(
         @places[..],
         @values[..],
-        @doms[..],
+        @dominance_intervals[..],
         true,
         0u64,
         @entry_reads[..],
@@ -1146,7 +1266,7 @@ public machine test_scope_into_beyond_64_conjuncts_and_fail_closed()
     ));
 
     mutable flat128: [u64; 128];
-    let norm_ok: |sc|::ConnectiveResult = |ep|::joins_normalize_connective_into(
+    let norm_ok: |scope|::ConnectiveResult = |joins|::joins_normalize_connective_into(
         @nodes[..],
         @children[..],
         @parts[..],
@@ -1154,10 +1274,10 @@ public machine test_scope_into_beyond_64_conjuncts_and_fail_closed()
         @mutable flat128[..],
         @mutable stack128[..]
     );
-    assert_true(norm_ok.kind == |sc|::PROP_CONJUNCTION && norm_ok.child_count == 72u64 && flat128[0u64] == 0u64 && flat128[71u64] == 71u64);
+    assert_true(norm_ok.kind == |scope|::PROP_CONJUNCTION && norm_ok.child_count == 72u64 && flat128[0u64] == 0u64 && flat128[71u64] == 71u64);
 
     mutable small_stack: [u64; 32];
-    let norm_fail: |sc|::ConnectiveResult = |ep|::joins_normalize_connective_into(
+    let norm_fail: |scope|::ConnectiveResult = |joins|::joins_normalize_connective_into(
         @nodes[..],
         @children[..],
         @parts[..],
@@ -1165,13 +1285,13 @@ public machine test_scope_into_beyond_64_conjuncts_and_fail_closed()
         @mutable flat128[..],
         @mutable small_stack[..]
     );
-    assert_true(norm_fail.kind == |sc|::PROP_TRUTH && norm_fail.child_count == 0u64);
+    assert_true(norm_fail.kind == |scope|::PROP_TRUTH && norm_fail.child_count == 0u64);
 
     let arrivals: [u64; 2] = [72u64, 73u64];
     mutable arms_out: [u64; 4];
     mutable common_out: [u64; 128];
     mutable leaves128: [u64; 128];
-    let factored: |sc|::JoinedPredicateResult = |ep|::joins_factor_joined_predicate_into(
+    let factored: |scope|::JoinedPredicateResult = |joins|::joins_factor_joined_predicate_into(
         @nodes[..],
         @children[..],
         @arrivals[..],
@@ -1180,11 +1300,11 @@ public machine test_scope_into_beyond_64_conjuncts_and_fail_closed()
         @mutable stack128[..],
         @mutable leaves128[..]
     );
-    assert_true(factored.kind == |sc|::PROP_CONJUNCTION && factored.arm_count == 2u64 && factored.common_count == 72u64);
+    assert_true(factored.kind == |scope|::PROP_CONJUNCTION && factored.arm_count == 2u64 && factored.common_count == 72u64);
     assert_true(common_out[0u64] == 0u64 && common_out[71u64] == 71u64);
 
     // Negative twins: empty stack fails closed to PROP_TRUTH; zero-capacity common_out returns unfactored PROP_DISJUNCTION.
-    let factored_empty_stk: |sc|::JoinedPredicateResult = |ep|::joins_factor_joined_predicate_into(
+    let factored_empty_stk: |scope|::JoinedPredicateResult = |joins|::joins_factor_joined_predicate_into(
         @nodes[..],
         @children[..],
         @arrivals[..],
@@ -1193,8 +1313,8 @@ public machine test_scope_into_beyond_64_conjuncts_and_fail_closed()
         @mutable empty_stack[..],
         @mutable leaves128[..]
     );
-    assert_true(factored_empty_stk.kind == |sc|::PROP_TRUTH && factored_empty_stk.arm_count == 0u64 && factored_empty_stk.common_count == 0u64);
-    let factored_no_common: |sc|::JoinedPredicateResult = |ep|::joins_factor_joined_predicate_into(
+    assert_true(factored_empty_stk.kind == |scope|::PROP_TRUTH && factored_empty_stk.arm_count == 0u64 && factored_empty_stk.common_count == 0u64);
+    let factored_no_common: |scope|::JoinedPredicateResult = |joins|::joins_factor_joined_predicate_into(
         @nodes[..],
         @children[..],
         @arrivals[..],
@@ -1203,11 +1323,11 @@ public machine test_scope_into_beyond_64_conjuncts_and_fail_closed()
         @mutable stack128[..],
         @mutable leaves128[..]
     );
-    assert_true(factored_no_common.kind == |sc|::PROP_DISJUNCTION && factored_no_common.arm_count == 2u64 && factored_no_common.common_count == 0u64);
+    assert_true(factored_no_common.kind == |scope|::PROP_DISJUNCTION && factored_no_common.arm_count == 2u64 && factored_no_common.common_count == 0u64);
 }
 
 machine fill_reverse_conjunct_leaves_step(
-    nodes: @mutable [|sc|::PropNode],
+    nodes: @mutable [|scope|::PropNode],
     parts: @mutable [u64],
     index: u64
 )
@@ -1219,8 +1339,8 @@ machine fill_reverse_conjunct_leaves_step(
     match index < 48u64 {
         false -> {},
         true -> {
-            nodes[index] = |sc|::PropNode {
-                kind: |sc|::PROP_SCALAR_FACT,
+            nodes[index] = |scope|::PropNode {
+                kind: |scope|::PROP_SCALAR_FACT,
                 tag: index + 1u64,
                 val0: 0u64,
                 val1: 0u64,
@@ -1258,7 +1378,7 @@ public machine test_normalize_connective_reverse_leaves_heapsort()
     satisfies JoinsScopeTests::run
     crashes? Trap
 {
-    mutable nodes: [|sc|::PropNode; 48];
+    mutable nodes: [|scope|::PropNode; 48];
     mutable parts: [u64; 48];
     fill_reverse_conjunct_leaves_step(@mutable nodes[..], @mutable parts[..], 0u64);
     let no_children: [u64; 0] = [];
@@ -1266,7 +1386,7 @@ public machine test_normalize_connective_reverse_leaves_heapsort()
     mutable stack: [u64; 64];
 
     // 48 reverse-ordered leaves -> heapsort produces 0..47 ascending.
-    let outcome: |sc|::ConnectiveResult = |ep|::joins_normalize_connective_into(
+    let outcome: |scope|::ConnectiveResult = |joins|::joins_normalize_connective_into(
         @nodes[..],
         @no_children[..],
         @parts[..],
@@ -1274,12 +1394,12 @@ public machine test_normalize_connective_reverse_leaves_heapsort()
         @mutable flat[..],
         @mutable stack[..]
     );
-    assert_true(outcome.kind == |sc|::PROP_CONJUNCTION && outcome.child_count == 48u64);
+    assert_true(outcome.kind == |scope|::PROP_CONJUNCTION && outcome.child_count == 48u64);
     assert_true(verify_sorted_u64_48_step(@flat[..], 0u64));
 
     // Re-running on already-sorted leaves takes the O(N) sorted fast path.
     mutable flat2: [u64; 64];
-    let res2: |sc|::ConnectiveResult = |ep|::joins_normalize_connective_into(
+    let connective_result: |scope|::ConnectiveResult = |joins|::joins_normalize_connective_into(
         @nodes[..],
         @no_children[..],
         @flat[..48],
@@ -1287,7 +1407,7 @@ public machine test_normalize_connective_reverse_leaves_heapsort()
         @mutable flat2[..],
         @mutable stack[..]
     );
-    assert_true(res2.kind == |sc|::PROP_CONJUNCTION && res2.child_count == 48u64);
+    assert_true(connective_result.kind == |scope|::PROP_CONJUNCTION && connective_result.child_count == 48u64);
     assert_true(verify_sorted_u64_48_step(@flat2[..], 0u64));
 }
 
@@ -1296,7 +1416,7 @@ data LargeJoinsWorklistScratch {
     targets: [u32; 4199];
     exacts: [bool8; 4199];
     preserves: [u8; 4199];
-    roots: [|inf|::ViewRootState; 4200];
+    roots: [|inference|::ViewRootState; 4200];
     bound_masks: [u8; 4200];
     in_worklist: [bool8; 4200];
     worklist: [u32; 4200];
@@ -1320,7 +1440,7 @@ public machine test_lifted_4096_worklist_caps_forwarded_roots_and_monotone_bound
     scratch.offsets[4200u64] = 4199u32;
 
     // 1. Forwarded view-root worklist over 4,200 places (> old 4096 cap) with dirty in_worklist.
-    let vr_res: u64 = |ep|::joins_solve_forwarded_view_roots_worklist(
+    let vr_result: u64 = |joins|::joins_solve_forwarded_view_roots_worklist(
         4200u64,
         @scratch.offsets[..],
         @scratch.targets[..],
@@ -1329,13 +1449,13 @@ public machine test_lifted_4096_worklist_caps_forwarded_roots_and_monotone_bound
         @mutable scratch.in_worklist[..],
         @mutable scratch.worklist[..]
     );
-    assert_true(vr_res == 0u64);
-    assert_true(scratch.roots[2100u64].kind == |inf|::VIEW_ROOT_FORMAL && scratch.roots[2100u64].formal_place == 77u64 && scratch.roots[2100u64].exact);
-    assert_true(scratch.roots[4199u64].kind == |inf|::VIEW_ROOT_FORMAL && scratch.roots[4199u64].formal_place == 77u64 && !scratch.roots[4199u64].exact);
+    assert_true(vr_result == 0u64);
+    assert_true(scratch.roots[2100u64].kind == |inference|::VIEW_ROOT_FORMAL && scratch.roots[2100u64].formal_place == 77u64 && scratch.roots[2100u64].exact);
+    assert_true(scratch.roots[4199u64].kind == |inference|::VIEW_ROOT_FORMAL && scratch.roots[4199u64].formal_place == 77u64 && !scratch.roots[4199u64].exact);
 
     // Negative twin: OOB edge target fails closed with non-zero status.
     scratch.targets[4198u64] = 9999u32;
-    let vr_oob: u64 = |ep|::joins_solve_forwarded_view_roots_worklist(
+    let vr_oob: u64 = |joins|::joins_solve_forwarded_view_roots_worklist(
         4200u64,
         @scratch.offsets[..],
         @scratch.targets[..],
@@ -1348,7 +1468,7 @@ public machine test_lifted_4096_worklist_caps_forwarded_roots_and_monotone_bound
 
     // 2. Monotone bound-drop worklist over 4,200 values (> old 4096 cap) with dirty in_worklist.
     scratch.targets[4198u64] = 4199u32;
-    let mb_res: u64 = |ep|::joins_solve_monotone_bound_drops_worklist(
+    let mb_result: u64 = |joins|::joins_solve_monotone_bound_drops_worklist(
         4200u64,
         @scratch.offsets[..],
         @scratch.targets[..],
@@ -1357,12 +1477,12 @@ public machine test_lifted_4096_worklist_caps_forwarded_roots_and_monotone_bound
         @mutable scratch.in_worklist[..],
         @mutable scratch.worklist[..]
     );
-    assert_true(mb_res == 0u64 && scratch.bound_masks[0u64] == 1u8 && scratch.bound_masks[4199u64] == 1u8);
+    assert_true(mb_result == 0u64 && scratch.bound_masks[0u64] == 1u8 && scratch.bound_masks[4199u64] == 1u8);
 
     // Negative twin: inverted CSR offsets fail closed with non-zero status.
     scratch.offsets[0u64] = 5u32;
     scratch.offsets[1u64] = 1u32;
-    let mb_bad: u64 = |ep|::joins_solve_monotone_bound_drops_worklist(
+    let mb_bad: u64 = |joins|::joins_solve_monotone_bound_drops_worklist(
         4200u64,
         @scratch.offsets[..],
         @scratch.targets[..],
@@ -1378,7 +1498,7 @@ public machine test_lifted_4096_worklist_caps_forwarded_roots_and_monotone_bound
         targets: @mutable [u32],
         exacts: @mutable [bool8],
         preserves: @mutable [u8],
-        roots: @mutable [|inf|::ViewRootState],
+        roots: @mutable [|inference|::ViewRootState],
         bound_masks: @mutable [u8],
         in_worklist: @mutable [bool8],
         index: u64
@@ -1392,13 +1512,13 @@ public machine test_lifted_4096_worklist_caps_forwarded_roots_and_monotone_bound
             true -> {
                 in_worklist[index] = true;
                 roots[index] = match index == 0u64 {
-                    true -> |inf|::ViewRootState {
-                            kind: |inf|::VIEW_ROOT_FORMAL,
+                    true -> |inference|::ViewRootState {
+                            kind: |inference|::VIEW_ROOT_FORMAL,
                             formal_place: 77u64,
                             exact: true
                         },
-                    false -> |inf|::ViewRootState {
-                            kind: |inf|::VIEW_ROOT_UNKNOWN,
+                    false -> |inference|::ViewRootState {
+                            kind: |inference|::VIEW_ROOT_UNKNOWN,
                             formal_place: 0u64,
                             exact: false
                         }

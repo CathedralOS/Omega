@@ -6,7 +6,7 @@
 // - `lookup` returning published `TypeReferenceHandle`
 
 use {omega_arena}/direct_probe.omg as probe;
-use {wire}/hashes/fnv_table.omg as fnv;
+use {wire}/hashes/fnv_table.omg;
 
 public const LT_OK: u8 = 0u8;
 public const LT_ERR_REPEATED_BINDER: u8 = 1u8;
@@ -72,10 +72,10 @@ machine bsearch_binder(
             match half < span {
                 false -> lo,
                 true -> {
-                    let mid: u64 = lo + half;
-                    let next_lo: u64 = mid + 1u64;
+                    let midpoint: u64 = lo + half;
+                    let next_lo: u64 = midpoint + 1u64;
                     let right_span: u64 = hi - next_lo;
-                    let current: SymbolKey = rows[mid].symbol;
+                    let current: SymbolKey = rows[midpoint].symbol;
                     match sym_lt(current, target) {
                         true -> {
                             match right_span < span {
@@ -83,7 +83,7 @@ machine bsearch_binder(
                                 false -> lo
                             }
                         },
-                        false -> bsearch_binder(rows, lo, mid, half, target)
+                        false -> bsearch_binder(rows, lo, midpoint, half, target)
                     }
                 }
             }
@@ -102,9 +102,9 @@ machine shift_right_from(
 {
     match position > target_slot {
         true -> {
-            let prev: u64 = position - 1u64;
-            rows[position] = rows[prev];
-            shift_right_from(rows, prev, target_slot)
+            let previous: u64 = position - 1u64;
+            rows[position] = rows[previous];
+            shift_right_from(rows, previous, target_slot)
         },
         false -> {}
     };
@@ -128,14 +128,14 @@ public machine declare_block_local(
                 },
                 count == 0u64 -> DeclareResult { status: LT_ERR_CAPACITY, next_count: count },
                 _ -> {
-                    let last_sym: SymbolKey = rows[count - 1u64].symbol;
+                    let last_symbol: SymbolKey = rows[count - 1u64].symbol;
                     match {
-                        sym_lt(last_sym, symbol) && count < rows.length -> {
+                        sym_lt(last_symbol, symbol) && count < rows.length -> {
                             rows[count] = LocalTypeRow { symbol: symbol, has_type: false, type_ref: 0u32 };
                             DeclareResult { status: LT_OK, next_count: count + 1u64 }
                         },
-                        sym_lt(last_sym, symbol) -> DeclareResult { status: LT_ERR_CAPACITY, next_count: count },
-                        sym_eq(last_sym, symbol) -> DeclareResult { status: LT_ERR_REPEATED_BINDER, next_count: count },
+                        sym_lt(last_symbol, symbol) -> DeclareResult { status: LT_ERR_CAPACITY, next_count: count },
+                        sym_eq(last_symbol, symbol) -> DeclareResult { status: LT_ERR_REPEATED_BINDER, next_count: count },
                         _ -> {
                             let slot: u64 = bsearch_binder(@rows[..], 0u64, count, count, symbol);
                             let dup: bool8 = match slot < count {
@@ -248,7 +248,7 @@ public machine local_symbol_key(
 public machine local_symbol_hash(
     symbol: SymbolKey
 ) -> u64 {
-    |fnv|::fnv1a_hash_pair_u32(symbol.arena_index, symbol.generation)
+    |fnv_table|::fnv1a_hash_pair_u32(symbol.arena_index, symbol.generation)
 }
 
 public machine local_type_table_new(
@@ -269,7 +269,7 @@ public machine local_type_table_reset(
         false -> {
             table.row_count = 0u64;
             table.spilled = false;
-            match table.index.slot_count == slots.length && slots.length >= |probe|::DIRECT_PROBE_MIN_SLOTS && |fnv|::fnv_is_power_of_two(slots.length) {
+            match table.index.slot_count == slots.length && slots.length >= |probe|::DIRECT_PROBE_MIN_SLOTS && |fnv_table|::fnv_is_power_of_two(slots.length) {
                 true -> |probe|::direct_probe_u64_u32_clear(@mutable table.index, slots),
                 false -> {
                     table.index = |probe|::DirectProbeHeader { slot_count: slots.length, len: 0u64, epoch: 1u32 };
@@ -317,14 +317,14 @@ machine local_type_position_open(
     let outcome: u64 = match table.spilled {
         false -> find_inline_local_row_loop(rows, limit, symbol, 0u64),
         true -> {
-            let hit: |probe|::DirectProbeLookupU32 = |probe|::direct_probe_u64_u32_get_hashed(
+            let direct_probe_lookup_u32: |probe|::DirectProbeLookupU32 = |probe|::direct_probe_u64_u32_get_hashed(
                 @table.index,
                 slots,
                 local_symbol_key(symbol),
                 local_symbol_hash(symbol)
             );
-            match hit.found && (hit.value as u64) < limit {
-                true -> hit.value as u64,
+            match direct_probe_lookup_u32.found && (direct_probe_lookup_u32.value as u64) < limit {
+                true -> direct_probe_lookup_u32.value as u64,
                 false -> limit
             }
         }
@@ -345,13 +345,13 @@ machine spill_local_rows_to_slots_loop(
     let outcome: bool8 = match row_index < row_count {
         false -> true,
         true -> {
-            let sym: SymbolKey = rows[row_index].symbol;
+            let symbol_id: SymbolKey = rows[row_index].symbol;
             let inserted: |probe|::DirectProbeInsertU32 = |probe|::direct_probe_u64_u32_insert_hashed(
                 header,
                 slots,
-                local_symbol_key(sym),
+                local_symbol_key(symbol_id),
                 (row_index & 4294967295u64) as u32,
-                local_symbol_hash(sym)
+                local_symbol_hash(symbol_id)
             );
             match inserted.status == |probe|::DIRECT_PROBE_OK {
                 false -> false,
@@ -372,7 +372,7 @@ machine spill_local_rows_open(
     requires next_count <= 4294967295u64
     requires slots.length > 0u64
 {
-    let outcome: u8 = match slots.length < |probe|::DIRECT_PROBE_MIN_SLOTS || !|fnv|::fnv_is_power_of_two(slots.length) {
+    let outcome: u8 = match slots.length < |probe|::DIRECT_PROBE_MIN_SLOTS || !|fnv_table|::fnv_is_power_of_two(slots.length) {
         true -> LT_ERR_CAPACITY,
         false -> {
             table.index = |probe|::DirectProbeHeader {

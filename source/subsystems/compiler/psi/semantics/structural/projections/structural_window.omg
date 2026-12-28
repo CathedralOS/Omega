@@ -1,5 +1,5 @@
 // Port of `source-rust/subsystems/compiler/psi/semantics/src/structural/projections/structural_window.rs`.
-use static_path.omg as sp;
+use static_path.omg;
 use {psi_access_capabilities}/capabilities.omg;
 
 public data WindowParameter [copy] {
@@ -58,13 +58,13 @@ public machine structural_window_origins(
 }
 
 public machine structural_window_selects_child(
-    path: @[|sp|::PathSegment],
+    path: @[|static_path|::PathSegment],
     has_extra_field: bool8
 ) -> bool8 {
     has_extra_field || selects_child(path, path.length)
 
     machine selects_child(
-        path: @[|sp|::PathSegment],
+        path: @[|static_path|::PathSegment],
         remaining: u64
     ) -> bool8
         requires remaining <= path.length
@@ -75,8 +75,8 @@ public machine structural_window_selects_child(
             false -> {
                 let kind: u8 = path[remaining - 1u64].kind;
                 match {
-                    kind == |sp|::SP_SEG_REFERENT -> false,
-                    kind == |sp|::SP_SEG_FIELD || kind == |sp|::SP_SEG_FIXED_INDEX || kind == |sp|::SP_SEG_RUNTIME_INDEX -> true,
+                    kind == |static_path|::SP_SEG_REFERENT -> false,
+                    kind == |static_path|::SP_SEG_FIELD || kind == |static_path|::SP_SEG_FIXED_INDEX || kind == |static_path|::SP_SEG_RUNTIME_INDEX -> true,
                     _ -> selects_child(path, remaining - 1u64)
                 }
             }
@@ -91,9 +91,10 @@ public machine structural_window_step_admitted(
     has_literal_length: bool8
 ) -> bool8 {
     transition {
-        segment_kind == |sp|::SP_SEG_FIELD || segment_kind == |sp|::SP_SEG_CASE || segment_kind == |sp|::SP_SEG_REFERENT -> true,
-        segment_kind == |sp|::SP_SEG_FIXED_INDEX -> current_shape == |sp|::SP_SHAPE_FIXED_ARRAY && has_literal_length,
-        segment_kind == |sp|::SP_SEG_RUNTIME_INDEX -> current_shape == |sp|::SP_SHAPE_FIXED_ARRAY || current_shape == |sp|::SP_SHAPE_ELEMENT_VIEW,
+        segment_kind == |static_path|::SP_SEG_FIELD || segment_kind == |static_path|::SP_SEG_CASE || segment_kind == |static_path|::SP_SEG_REFERENT -> true,
+        segment_kind == |static_path|::SP_SEG_FIXED_INDEX -> current_shape == |static_path|::SP_SHAPE_FIXED_ARRAY && has_literal_length,
+        segment_kind == |static_path|::SP_SEG_RUNTIME_INDEX ->
+            current_shape == |static_path|::SP_SHAPE_FIXED_ARRAY || current_shape == |static_path|::SP_SHAPE_ELEMENT_VIEW,
         _ -> false
     }
 }

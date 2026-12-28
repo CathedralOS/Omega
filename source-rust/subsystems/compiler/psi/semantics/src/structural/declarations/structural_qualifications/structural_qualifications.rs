@@ -1098,9 +1098,9 @@ fn byte_change_judgments(
 ) -> Judged<Vec<(EdgeId, bool)>> {
     let module = rows.module();
     let places = Declared::new(machine)?;
-    if (1..changes.len()).any(|i| {
-        changes[i - 1].edge == changes[i].edge
-            && changes[i - 1].argument_ordinal == changes[i].argument_ordinal
+    if (1..changes.len()).any(|change_index| {
+        changes[change_index - 1].edge == changes[change_index].edge
+            && changes[change_index - 1].argument_ordinal == changes[change_index].argument_ordinal
     }) {
         return malformed(
             Some(machine.id),

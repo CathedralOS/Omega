@@ -101,9 +101,9 @@ machine policy_roots_dfs_loop(
         false -> root_count,
         true -> {
             let next_stack_length: u64 = stack_length - 1u64;
-            let arg_handle: u32 = pending_stack[next_stack_length];
-            let arg_position: u64 = arg_handle as u64;
-            match arg_position >= static_args.length {
+            let argument_handle: u32 = pending_stack[next_stack_length];
+            let argument_position: u64 = argument_handle as u64;
+            match argument_position >= static_args.length {
                 true ->
                     policy_roots_dfs_loop(
                         symbol_metas,
@@ -116,25 +116,25 @@ machine policy_roots_dfs_loop(
                         remaining_steps - 1u64
                     ),
                 false -> {
-                    let arg_node: |demanded|::StaticArgumentNode = static_args[arg_position];
-                    let meta_index: u64 = |declaration_lookup|::find_symbol_meta_loop(symbol_metas, arg_node.symbol, 0u64);
-                    let updated_root_count: u64 = match |reflection|::symbol_key_is_valid(arg_node.symbol) && meta_index < symbol_metas.length {
+                    let argument_node: |demanded|::StaticArgumentNode = static_args[argument_position];
+                    let meta_index: u64 = |declaration_lookup|::find_symbol_meta_loop(symbol_metas, argument_node.symbol, 0u64);
+                    let updated_root_count: u64 = match |reflection|::symbol_key_is_valid(argument_node.symbol) && meta_index < symbol_metas.length {
                         false -> root_count,
                         true -> {
                             let kind: u8 = symbol_metas[meta_index].kind;
                             match kind == |demanded|::SYMBOL_KIND_CONST || kind == |demanded|::SYMBOL_KIND_CONFORMANCE {
-                                true -> push_unique_symbol(output_roots, root_count, arg_node.symbol),
+                                true -> push_unique_symbol(output_roots, root_count, argument_node.symbol),
                                 false -> root_count
                             }
                         }
                     };
-                    let after_children_stack: u64 = match arg_node.children_start <= static_arg_children.length && arg_node.children_length <= static_arg_children.length - arg_node.children_start {
+                    let after_children_stack: u64 = match argument_node.children_start <= static_arg_children.length && argument_node.children_length <= static_arg_children.length - argument_node.children_start {
                         false -> next_stack_length,
                         true ->
                             push_child_nodes_loop(
                                 static_arg_children,
-                                arg_node.children_start,
-                                arg_node.children_length,
+                                argument_node.children_start,
+                                argument_node.children_length,
                                 0u64,
                                 pending_stack,
                                 next_stack_length

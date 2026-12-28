@@ -2,7 +2,7 @@
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/image-macho/src/file_layout/{constants,plan}.rs` 1:1.
 
 use isa.omg as misa;
-use code_signature.omg as cs;
+use code_signature.omg;
 
 public const MACHO_EXECUTABLE_BASE: u64 = 0x100000000u64;
 public const MACHO_HEADER_SIZE: u64 = 32u64;
@@ -82,7 +82,7 @@ public machine macho_dylib_command_size(
     ensures result >= MACHO_DYLIB_HEADER_SIZE + path_len + 1u64 && result <= 2147483648u64
     reaches none
 {
-    |cs|::align_up(MACHO_DYLIB_HEADER_SIZE + path_len + 1u64, 8u64)
+    |code_signature|::align_up(MACHO_DYLIB_HEADER_SIZE + path_len + 1u64, 8u64)
 }
 
 public machine macho_data_segment_index(
@@ -106,20 +106,20 @@ public machine macho_data_segment_index(
 public machine plan_macho_container(
     inp: MachOPlanInputs
 ) -> MachOImagePlan
-    requires inp.text_len <= |cs|::CODE_LIMIT_U32
-        && inp.data_len <= |cs|::CODE_LIMIT_U32
-        && inp.bss_size <= |cs|::CODE_LIMIT_U32
+    requires inp.text_len <= |code_signature|::CODE_LIMIT_U32
+        && inp.data_len <= |code_signature|::CODE_LIMIT_U32
+        && inp.bss_size <= |code_signature|::CODE_LIMIT_U32
         && inp.bss_alignment >= 1u64
         && inp.bss_alignment <= 65536u64
-        && inp.rebase_size <= |cs|::CODE_LIMIT_U32
-        && inp.bind_size <= |cs|::CODE_LIMIT_U32
-        && inp.export_size <= |cs|::CODE_LIMIT_U32
-        && inp.symtab_size <= |cs|::CODE_LIMIT_U32
-        && inp.strtab_size <= |cs|::CODE_LIMIT_U32
+        && inp.rebase_size <= |code_signature|::CODE_LIMIT_U32
+        && inp.bind_size <= |code_signature|::CODE_LIMIT_U32
+        && inp.export_size <= |code_signature|::CODE_LIMIT_U32
+        && inp.symtab_size <= |code_signature|::CODE_LIMIT_U32
+        && inp.strtab_size <= |code_signature|::CODE_LIMIT_U32
         && inp.dylib_count <= 65536u64
         && inp.dylib_commands_size <= MAX_MACHO_DYLIB_COMMANDS_SIZE
         && inp.identity_command_size <= MAX_MACHO_IDENTITY_COMMAND_SIZE
-        && inp.code_signature_identifier_len <= |cs|::MAX_IDENT_LEN
+        && inp.code_signature_identifier_len <= |code_signature|::MAX_IDENT_LEN
     reaches none
 {
     let page_size: u64 = |misa|::macho_isa_page_size(inp.isa);
@@ -153,30 +153,30 @@ public machine plan_macho_container(
     };
     let command_count: u64 = 7u64 + root_commands + inp.dylib_count + data_cmd_count + dyld_cmd_count;
     let sizeofcmds: u64 = root_size + (MACHO_SEGMENT_COMMAND_SIZE + MACHO_SECTION_SIZE) + data_cmd_count * (MACHO_SEGMENT_COMMAND_SIZE + data_section_count * MACHO_SECTION_SIZE) + MACHO_UUID_COMMAND_SIZE + MACHO_EXECUTABLE_BUILD_VERSION_COMMAND_SIZE + inp.dylib_commands_size + dyld_cmd_count * MACHO_DYLD_INFO_COMMAND_SIZE + MACHO_SYMTAB_COMMAND_SIZE + MACHO_DYSYMTAB_COMMAND_SIZE + MACHO_SEGMENT_COMMAND_SIZE + MACHO_CODE_SIGNATURE_COMMAND_SIZE;
-    let text_offset: u64 = |cs|::align_up(MACHO_HEADER_SIZE + sizeofcmds, 16u64);
-    let data_offset: u64 = |cs|::align_up(text_offset + inp.text_len, page_size);
+    let text_offset: u64 = |code_signature|::align_up(MACHO_HEADER_SIZE + sizeofcmds, 16u64);
+    let data_offset: u64 = |code_signature|::align_up(text_offset + inp.text_len, page_size);
     let text_address: u64 = MACHO_EXECUTABLE_BASE + text_offset;
     let data_address: u64 = MACHO_EXECUTABLE_BASE + data_offset;
-    let bss_rel: u64 = |cs|::align_up(inp.data_len, inp.bss_alignment);
+    let bss_rel: u64 = |code_signature|::align_up(inp.data_len, inp.bss_alignment);
     let bss_address: u64 = data_address + bss_rel;
     let text_file_size: u64 = data_offset;
     let data_memory_size: u64 = match has_data_segment {
         true -> bss_rel + inp.bss_size,
         false -> 0u64
     };
-    let data_vm_size: u64 = |cs|::align_up(data_memory_size, page_size);
+    let data_vm_size: u64 = |code_signature|::align_up(data_memory_size, page_size);
     let unsigned_file_end: u64 = match has_data_segment {
         true -> data_offset + inp.data_len,
         false -> text_offset + inp.text_len
     };
-    let rebase_offset: u64 = |cs|::align_up(unsigned_file_end, page_size);
-    let bind_offset: u64 = |cs|::align_up(rebase_offset + inp.rebase_size, 8u64);
-    let export_offset: u64 = |cs|::align_up(bind_offset + inp.bind_size, 8u64);
-    let symtab_offset: u64 = |cs|::align_up(export_offset + inp.export_size, 8u64);
-    let strtab_offset: u64 = |cs|::align_up(symtab_offset + inp.symtab_size, 8u64);
+    let rebase_offset: u64 = |code_signature|::align_up(unsigned_file_end, page_size);
+    let bind_offset: u64 = |code_signature|::align_up(rebase_offset + inp.rebase_size, 8u64);
+    let export_offset: u64 = |code_signature|::align_up(bind_offset + inp.bind_size, 8u64);
+    let symtab_offset: u64 = |code_signature|::align_up(export_offset + inp.export_size, 8u64);
+    let strtab_offset: u64 = |code_signature|::align_up(symtab_offset + inp.symtab_size, 8u64);
     // Apple's `ld64`, `bitcode_strip`, and `codesign_allocate` require `LC_CODE_SIGNATURE`
     // to follow the preceding `__LINKEDIT` payload at 16-byte alignment (matches Rust `plan.rs`).
-    let code_signature_offset: u64 = |cs|::align_up(strtab_offset + inp.strtab_size, 16u64);
+    let code_signature_offset: u64 = |code_signature|::align_up(strtab_offset + inp.strtab_size, 16u64);
     let linkedit_vmaddr: u64 = match has_data_segment {
         true -> data_address + data_vm_size,
         false -> MACHO_EXECUTABLE_BASE + bind_offset
@@ -187,10 +187,10 @@ public machine plan_macho_container(
     let rebases_valid: bool8 = inp.rebase_size == 0u64 || has_data_segment;
     // A bind stream needs LC_DYLD_INFO_ONLY, a target segment and a dylib ordinal.
     let binds_valid: bool8 = has_imports == (inp.bind_size > 0u64) && (!has_imports || (has_data_segment && inp.dylib_count > 0u64));
-    let plan_ok: bool8 = isa_valid && bss_align_pow2 && rebases_valid && binds_valid && data_offset <= |cs|::CODE_LIMIT_U32 && code_signature_offset <= |cs|::CODE_LIMIT_U32
+    let plan_ok: bool8 = isa_valid && bss_align_pow2 && rebases_valid && binds_valid && data_offset <= |code_signature|::CODE_LIMIT_U32 && code_signature_offset <= |code_signature|::CODE_LIMIT_U32
         && code_signature_offset >= linkedit_offset;
-    let code_sig_size: u64 = match plan_ok && code_signature_offset <= |cs|::CODE_LIMIT_U32 {
-        true -> |cs|::code_signature_size(code_signature_offset, inp.code_signature_identifier_len, inp.isa),
+    let code_sig_size: u64 = match plan_ok && code_signature_offset <= |code_signature|::CODE_LIMIT_U32 {
+        true -> |code_signature|::code_signature_size(code_signature_offset, inp.code_signature_identifier_len, inp.isa),
         false -> 0u64
     };
     let linkedit_delta: u64 = match plan_ok {
@@ -198,14 +198,14 @@ public machine plan_macho_container(
         false -> 0u64
     };
     let linkedit_filesize: u64 = linkedit_delta + code_sig_size;
-    let linkedit_vmsize: u64 = |cs|::align_up(linkedit_filesize, page_size);
-    let data_seg_idx: u8 = macho_data_segment_index(inp.data_len, inp.bss_size, inp.is_dylib);
+    let linkedit_vmsize: u64 = |code_signature|::align_up(linkedit_filesize, page_size);
+    let data_segment_index: u8 = macho_data_segment_index(inp.data_len, inp.bss_size, inp.is_dylib);
     MachOImagePlan {
         ok: plan_ok,
         has_dyld_info: has_dyld_info,
         has_data_segment: has_data_segment,
-        has_data_segment_index: data_seg_idx != 255u8,
-        data_segment_index: data_seg_idx,
+        has_data_segment_index: data_segment_index != 255u8,
+        data_segment_index: data_segment_index,
         command_count: command_count,
         sizeofcmds: sizeofcmds,
         text_offset: text_offset,

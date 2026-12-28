@@ -2,7 +2,7 @@
 // and native/Psi termination matching.
 // Mirrors `source-rust/subsystems/compiler/build/planning/registered_tests/{observation.rs, result/streams.rs, result.rs}` 1:1.
 
-use observations.omg as obs;
+use observations.omg;
 
 // ProgramStream tags.
 public const STREAM_STDOUT: u8 = 0u8;
@@ -56,7 +56,7 @@ public data NativeTermination [copy] {
     target_profile: u8;
     host_profile: u8;
     is_unix_host: bool8;
-    status: |obs|::ProcessExitObservation;
+    status: |observations|::ProcessExitObservation;
     can_exit: bool8;
 }
 
@@ -145,7 +145,7 @@ public machine psi_termination_expect_return(
 public machine native_termination_expect_return(
     term: NativeTermination
 ) -> u8 {
-    let outcome: u8 = match term.status.kind == |obs|::EXIT_OBS_EXITED && term.status.value == 0i32 {
+    let outcome: u8 = match term.status.kind == |observations|::EXIT_OBS_EXITED && term.status.value == 0i32 {
         true -> {
             match term.can_exit {
                 true -> EXPECT_INCOMPLETE,
@@ -163,26 +163,31 @@ public machine native_termination_matches(
     native: NativeTermination,
     psi: PsiTermination
 ) -> u8 {
-    let returned: bool8 = native.status.kind == |obs|::EXIT_OBS_EXITED && native.status.value == 0i32;
+    let returned: bool8 = native.status.kind == |observations|::EXIT_OBS_EXITED && native.status.value == 0i32;
     let outcome: u8 = match psi.kind == PSI_TERM_RETURNED {
         true -> {
             match returned {
                 true -> {
                     match native.can_exit {
-                        true -> |obs|::MATCH_UNVERIFIED,
-                        _ -> |obs|::MATCH_TRUE
+                        true -> |observations|::MATCH_UNVERIFIED,
+                        _ -> |observations|::MATCH_TRUE
                     }
                 },
-                _ -> |obs|::MATCH_FALSE
+                _ -> |observations|::MATCH_FALSE
             }
         },
         _ -> {
             match psi.kind == PSI_TERM_CRASHED {
                 true -> {
-                    let mask: u8 = |obs|::matches_crash_presentation_for_target(native.status, native.target_profile, native.host_profile, psi.crash_cause);
-                    let ambig: bool8 = native.can_exit && |obs|::exit_obs_code(native.status).some;
-                    match mask == |obs|::MATCH_TRUE && ambig {
-                        true -> |obs|::MATCH_UNVERIFIED,
+                    let mask: u8 = |observations|::matches_crash_presentation_for_target(
+                        native.status,
+                        native.target_profile,
+                        native.host_profile,
+                        psi.crash_cause
+                    );
+                    let ambig: bool8 = native.can_exit && |observations|::exit_obs_code(native.status).some;
+                    match mask == |observations|::MATCH_TRUE && ambig {
+                        true -> |observations|::MATCH_UNVERIFIED,
                         _ -> mask
                     }
                 },
@@ -190,24 +195,24 @@ public machine native_termination_matches(
                     match psi.kind == PSI_TERM_EXITED {
                         true -> {
                             match !native.can_exit {
-                                true -> |obs|::MATCH_FALSE,
+                                true -> |observations|::MATCH_FALSE,
                                 _ -> {
-                                    let member: u8 = |obs|::matches_host_presentation(native.status, psi.exit_code, native.is_unix_host);
-                                    let trap_m: u8 = |obs|::matches_crash_presentation_for_target(
+                                    let member: u8 = |observations|::matches_host_presentation(native.status, psi.exit_code, native.is_unix_host);
+                                    let trap_m: u8 = |observations|::matches_crash_presentation_for_target(
                                         native.status,
                                         native.target_profile,
                                         native.host_profile,
-                                        |obs|::CRASH_TRAP
+                                        |observations|::CRASH_TRAP
                                     );
-                                    let ambig: bool8 = native.is_unix_host || returned || trap_m == |obs|::MATCH_TRUE;
-                                    match member == |obs|::MATCH_TRUE && ambig {
-                                        true -> |obs|::MATCH_UNVERIFIED,
+                                    let ambig: bool8 = native.is_unix_host || returned || trap_m == |observations|::MATCH_TRUE;
+                                    match member == |observations|::MATCH_TRUE && ambig {
+                                        true -> |observations|::MATCH_UNVERIFIED,
                                         _ -> member
                                     }
                                 }
                             }
                         },
-                        _ -> |obs|::MATCH_FALSE
+                        _ -> |observations|::MATCH_FALSE
                     }
                 }
             }
@@ -251,7 +256,7 @@ public machine compare_streams_and_termination(
     native_stderr: @[u8]
 ) -> CompareVerdict {
     let tm: u8 = native_termination_matches(native_term, psi_term);
-    let outcome: CompareVerdict = match tm == |obs|::MATCH_FALSE {
+    let outcome: CompareVerdict = match tm == |observations|::MATCH_FALSE {
         true -> CompareVerdict { code: COMPARE_DIFF_TERMINATION, offset: 0u64 },
         _ -> {
             let sd: StreamDiff = streams_first_difference(native_stdout, native_stderr, psi_stdout, psi_stderr);
@@ -263,7 +268,7 @@ public machine compare_streams_and_termination(
                     }
                 },
                 _ -> {
-                    match tm == |obs|::MATCH_UNVERIFIED {
+                    match tm == |observations|::MATCH_UNVERIFIED {
                         true -> CompareVerdict { code: COMPARE_UNAVAILABLE_TERMINATION, offset: 0u64 },
                         _ -> CompareVerdict { code: COMPARE_AGREES, offset: 0u64 }
                     }

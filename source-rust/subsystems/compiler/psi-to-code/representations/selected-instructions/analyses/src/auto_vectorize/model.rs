@@ -685,8 +685,8 @@ mod tests {
 
     #[test]
     fn can_repeat_stores_and_last_uses_track_places_and_reduction_multipliers() {
-        let src_place = PlaceId::new(1).unwrap();
-        let dst_place = PlaceId::new(2).unwrap();
+        let source_place = PlaceId::new(1).unwrap();
+        let destination_place = PlaceId::new(2).unwrap();
         let direct = BasePointerSource::Direct {
             ptr_vreg: VirtualRegisterId(1),
         };
@@ -701,14 +701,14 @@ mod tests {
             domain: ElementDomain::Int { elem_size: 4 },
             output: LoopOutput::Store {
                 base: direct,
-                place: dst_place,
+                place: destination_place,
                 instruction: SelectedInstructionId(3),
             },
             dag: vec![
                 VecDagNode::Load {
                     lane_bytes: 4,
                     base: direct,
-                    place: src_place,
+                    place: source_place,
                     instruction: SelectedInstructionId(0),
                     tap_elements: 0,
                     offset_exact: true,
@@ -731,7 +731,7 @@ mod tests {
         self_read_loop.dag[0] = VecDagNode::Load {
             lane_bytes: 4,
             base: direct,
-            place: dst_place,
+            place: destination_place,
             instruction: SelectedInstructionId(0),
             tap_elements: 0,
             offset_exact: true,

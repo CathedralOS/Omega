@@ -80,7 +80,7 @@ public machine slice_cursor_finish(
 machine read_u8_slice(
     bytes: @[u8],
     position: @mutable u64,
-    out: @mutable u8
+    output: @mutable u8
 ) -> u8
     requires $position <= bytes.length
     ensures $position <= bytes.length
@@ -89,7 +89,7 @@ machine read_u8_slice(
         true -> REC_UNEXPECTED_END,
         false -> {
             let pointer: u64 = $position;
-            $out = bytes[pointer];
+            $output = bytes[pointer];
             $position = pointer + 1u64;
             REC_OK
         }
@@ -100,23 +100,23 @@ machine read_u8_slice(
 machine read_bool_slice(
     bytes: @[u8],
     position: @mutable u64,
-    out: @mutable bool8
+    output: @mutable bool8
 ) -> u8
     requires $position <= bytes.length
     ensures $position <= bytes.length
 {
     mutable raw: u8 = 0u8;
-    let st: u8 = read_u8_slice(bytes, position, @mutable raw);
-    let outcome: u8 = match st != REC_OK {
-        true -> st,
+    let read_u8_slice_status: u8 = read_u8_slice(bytes, position, @mutable raw);
+    let outcome: u8 = match read_u8_slice_status != REC_OK {
+        true -> read_u8_slice_status,
         false ->
             match raw {
                 0u8 -> {
-                    $out = false;
+                    $output = false;
                     REC_OK
                 },
                 1u8 -> {
-                    $out = true;
+                    $output = true;
                     REC_OK
                 },
                 _ -> REC_INVALID_TAG
@@ -128,7 +128,7 @@ machine read_bool_slice(
 machine read_u64_le_slice(
     bytes: @[u8],
     position: @mutable u64,
-    out: @mutable u64
+    output: @mutable u64
 ) -> u8
     requires $position <= bytes.length
     ensures $position <= bytes.length
@@ -137,9 +137,9 @@ machine read_u64_le_slice(
         true -> REC_UNEXPECTED_END,
         false -> {
             let pointer: u64 = $position;
-            let lo: u64 = (bytes[pointer] as u64) | ((bytes[pointer + 1u64] as u64) << 8u64) | ((bytes[pointer + 2u64] as u64) << 16u64) | ((bytes[pointer + 3u64] as u64) << 24u64);
-            let hi: u64 = (bytes[pointer + 4u64] as u64) | ((bytes[pointer + 5u64] as u64) << 8u64) | ((bytes[pointer + 6u64] as u64) << 16u64) | ((bytes[pointer + 7u64] as u64) << 24u64);
-            $out = lo | ((hi & 0xffffffffu64) << 32u64);
+            let low_word: u64 = (bytes[pointer] as u64) | ((bytes[pointer + 1u64] as u64) << 8u64) | ((bytes[pointer + 2u64] as u64) << 16u64) | ((bytes[pointer + 3u64] as u64) << 24u64);
+            let high_word: u64 = (bytes[pointer + 4u64] as u64) | ((bytes[pointer + 5u64] as u64) << 8u64) | ((bytes[pointer + 6u64] as u64) << 16u64) | ((bytes[pointer + 7u64] as u64) << 24u64);
+            $output = low_word | ((high_word & 0xffffffffu64) << 32u64);
             $position = pointer + 8u64;
             REC_OK
         }
@@ -162,9 +162,14 @@ public machine decode_primitive_type_slice(
         bit_width: 0u64
     };
     mutable tag: u8 = 0u8;
-    let st: u8 = read_u8_slice(bytes, position, @mutable tag);
-    let outcome: PrimitiveDecodeResult = match st != REC_OK {
-        true -> PrimitiveDecodeResult { status: st, tag: 0u8, is_signed: false, bit_width: 0u64 },
+    let read_u8_slice_status: u8 = read_u8_slice(bytes, position, @mutable tag);
+    let outcome: PrimitiveDecodeResult = match read_u8_slice_status != REC_OK {
+        true -> PrimitiveDecodeResult {
+                status: read_u8_slice_status,
+                tag: 0u8,
+                is_signed: false,
+                bit_width: 0u64
+            },
         false ->
             match tag {
                 0u8 -> PrimitiveDecodeResult {
@@ -198,9 +203,14 @@ public machine decode_primitive_type_slice(
                         true -> PrimitiveDecodeResult { status: s1, tag: 0u8, is_signed: false, bit_width: 0u64 },
                         false -> {
                             mutable width: u64 = 0u64;
-                            let s2: u8 = read_u64_le_slice(bytes, position, @mutable width);
-                            match s2 != REC_OK {
-                                true -> PrimitiveDecodeResult { status: s2, tag: 0u8, is_signed: false, bit_width: 0u64 },
+                            let read_u64_le_slice_status: u8 = read_u64_le_slice(bytes, position, @mutable width);
+                            match read_u64_le_slice_status != REC_OK {
+                                true -> PrimitiveDecodeResult {
+                                        status: read_u64_le_slice_status,
+                                        tag: 0u8,
+                                        is_signed: false,
+                                        bit_width: 0u64
+                                    },
                                 false ->
                                     match width == 0u64 {
                                         true -> PrimitiveDecodeResult {
@@ -248,9 +258,9 @@ public machine decode_integer_binary_tag_slice(
     ensures $position <= bytes.length
 {
     mutable tag: u8 = 0u8;
-    let st: u8 = read_u8_slice(bytes, position, @mutable tag);
-    let outcome: TagDecodeResult = match st != REC_OK {
-        true -> TagDecodeResult { status: st, tag: 0u8 },
+    let read_u8_slice_status: u8 = read_u8_slice(bytes, position, @mutable tag);
+    let outcome: TagDecodeResult = match read_u8_slice_status != REC_OK {
+        true -> TagDecodeResult { status: read_u8_slice_status, tag: 0u8 },
         false ->
             match tag > MAX_INT_BIN_TAG {
                 true -> TagDecodeResult { status: REC_INVALID_TAG, tag: 0u8 },
@@ -269,9 +279,9 @@ public machine decode_external_binding_tag_slice(
     ensures $position <= bytes.length
 {
     mutable tag: u8 = 0u8;
-    let st: u8 = read_u8_slice(bytes, position, @mutable tag);
-    let outcome: TagDecodeResult = match st != REC_OK {
-        true -> TagDecodeResult { status: st, tag: 0u8 },
+    let read_u8_slice_status: u8 = read_u8_slice(bytes, position, @mutable tag);
+    let outcome: TagDecodeResult = match read_u8_slice_status != REC_OK {
+        true -> TagDecodeResult { status: read_u8_slice_status, tag: 0u8 },
         false ->
             match tag {
                 0u8 -> TagDecodeResult { status: REC_OK, tag: BIND_SYSCALL },
@@ -293,9 +303,9 @@ public machine decode_foreign_locator_tag_slice(
     ensures $position <= bytes.length
 {
     mutable tag: u8 = 0u8;
-    let st: u8 = read_u8_slice(bytes, position, @mutable tag);
-    let outcome: TagDecodeResult = match st != REC_OK {
-        true -> TagDecodeResult { status: st, tag: 0u8 },
+    let read_u8_slice_status: u8 = read_u8_slice(bytes, position, @mutable tag);
+    let outcome: TagDecodeResult = match read_u8_slice_status != REC_OK {
+        true -> TagDecodeResult { status: read_u8_slice_status, tag: 0u8 },
         false ->
             match tag > LOC_WASM_IMPORT {
                 true -> TagDecodeResult { status: REC_INVALID_TAG, tag: 0u8 },
@@ -349,9 +359,9 @@ public machine decode_contract_fact_tag_slice(
     ensures $position <= bytes.length
 {
     mutable tag: u8 = 0u8;
-    let st: u8 = read_u8_slice(bytes, position, @mutable tag);
-    let outcome: TagDecodeResult = match st != REC_OK {
-        true -> TagDecodeResult { status: st, tag: 0u8 },
+    let read_u8_slice_status: u8 = read_u8_slice(bytes, position, @mutable tag);
+    let outcome: TagDecodeResult = match read_u8_slice_status != REC_OK {
+        true -> TagDecodeResult { status: read_u8_slice_status, tag: 0u8 },
         false ->
             match tag {
                 4u8 -> TagDecodeResult { status: REC_RETIRED_VOCABULARY, tag: 0u8 },
@@ -374,17 +384,17 @@ public machine decode_binder_argument_tags_slice(
     ensures $position <= bytes.length
 {
     mutable kind: u8 = 0u8;
-    let s1: u8 = read_u8_slice(bytes, position, @mutable kind);
-    let outcome: BinderArgResult = match s1 != REC_OK {
-        true -> BinderArgResult { status: s1, kind: 0u8, value_tag: 0u8 },
+    let read_u8_slice_status: u8 = read_u8_slice(bytes, position, @mutable kind);
+    let outcome: BinderArgResult = match read_u8_slice_status != REC_OK {
+        true -> BinderArgResult { status: read_u8_slice_status, kind: 0u8, value_tag: 0u8 },
         false ->
             match kind > 2u8 {
                 true -> BinderArgResult { status: REC_INVALID_TAG, kind: 0u8, value_tag: 0u8 },
                 false -> {
                     mutable vtag: u8 = 0u8;
-                    let s2: u8 = read_u8_slice(bytes, position, @mutable vtag);
-                    match s2 != REC_OK {
-                        true -> BinderArgResult { status: s2, kind: 0u8, value_tag: 0u8 },
+                    let read_u8_slice_status_2: u8 = read_u8_slice(bytes, position, @mutable vtag);
+                    match read_u8_slice_status_2 != REC_OK {
+                        true -> BinderArgResult { status: read_u8_slice_status_2, kind: 0u8, value_tag: 0u8 },
                         false ->
                             match vtag {
                                 3u8 -> BinderArgResult { status: REC_RETIRED_VOCABULARY, kind: 0u8, value_tag: 0u8 },
@@ -410,9 +420,9 @@ public machine decode_proposition_body_tag_slice(
     ensures $position <= bytes.length
 {
     mutable tag: u8 = 0u8;
-    let st: u8 = read_u8_slice(bytes, position, @mutable tag);
-    let outcome: TagDecodeResult = match st != REC_OK {
-        true -> TagDecodeResult { status: st, tag: 0u8 },
+    let read_u8_slice_status: u8 = read_u8_slice(bytes, position, @mutable tag);
+    let outcome: TagDecodeResult = match read_u8_slice_status != REC_OK {
+        true -> TagDecodeResult { status: read_u8_slice_status, tag: 0u8 },
         false ->
             match tag {
                 0u8 -> TagDecodeResult { status: REC_OK, tag: 0u8 },
@@ -432,9 +442,9 @@ public machine decode_operator_spelling_tag_slice(
     ensures $position <= bytes.length
 {
     mutable tag: u8 = 0u8;
-    let st: u8 = read_u8_slice(bytes, position, @mutable tag);
-    let outcome: TagDecodeResult = match st != REC_OK {
-        true -> TagDecodeResult { status: st, tag: 0u8 },
+    let read_u8_slice_status: u8 = read_u8_slice(bytes, position, @mutable tag);
+    let outcome: TagDecodeResult = match read_u8_slice_status != REC_OK {
+        true -> TagDecodeResult { status: read_u8_slice_status, tag: 0u8 },
         false ->
             match tag > MAX_OP_SPELLING_TAG {
                 true -> TagDecodeResult { status: REC_INVALID_TAG, tag: 0u8 },

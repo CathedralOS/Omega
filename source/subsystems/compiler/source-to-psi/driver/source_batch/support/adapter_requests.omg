@@ -32,14 +32,14 @@ public machine root(
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     symbol: u32
 ) -> u64 {
-    let id: u64 = symbol as u64;
+    let symbol_id: u64 = symbol as u64;
     let outcome: u64 = match {
-        symbol <= |symbols|::ROOT_SYMBOL || symbol > resolved.symbol_count || id > |symbols|::MAX_SYMBOLS || |symbols|::body_deferred(resolved, symbol) ->
+        symbol <= |symbols|::ROOT_SYMBOL || symbol > resolved.symbol_count || symbol_id > |symbols|::MAX_SYMBOLS || |symbols|::body_deferred(resolved, symbol) ->
             roots.count,
-        entry.module_scope == |symbols|::SYMBOL_NONE || |symbols|::symbol_parent_get(resolved, id - 1) != entry.module_scope || |symbols|::symbol_kind_get(resolved, id - 1) != |symbols|::KIND_MACHINE ->
+        entry.module_scope == |symbols|::SYMBOL_NONE || |symbols|::symbol_parent_get(resolved, symbol_id - 1) != entry.module_scope || |symbols|::symbol_kind_get(resolved, symbol_id - 1) != |symbols|::KIND_MACHINE ->
             roots.count,
         _ -> {
-            let index: u64 = |symbols|::symbol_decl_index_get(resolved, id - 1) as u64;
+            let index: u64 = |symbols|::symbol_decl_index_get(resolved, symbol_id - 1) as u64;
             match index < roots.count && index < roots.items.length && index < entry.root_syms.length && |resolution|::symbol_at(
                     resolved,
                     entry.root_syms,
@@ -58,13 +58,13 @@ machine runnable(
     typed: @|types|::TypedSyntaxSideTable,
     symbol: u32
 ) -> bool8 {
-    let id: u64 = symbol as u64;
+    let symbol_id: u64 = symbol as u64;
     let outcome: bool8 = match {
-        id == 0 || id > typed.sym_types.length || |types|::boundary_owner_get(typed, id - 1) != 0 -> false,
+        symbol_id == 0 || symbol_id > typed.sym_types.length || |types|::boundary_owner_get(typed, symbol_id - 1) != 0 -> false,
         body.bodyless || body.boundary || body.native_callback_parameters.count != 0 || body.generics.lifetime_parameters.count != 0 -> false,
         body.service_reaches.count != 0 || body.service_reach_is_installation_bound || body.invokes.count != 0 -> false,
         _ -> {
-            let signature: u32 = |types|::sym_types_get(typed, id - 1);
+            let signature: u32 = |types|::sym_types_get(typed, symbol_id - 1);
             |types|::type_kind(@typed.pool, signature) == |types|::TY_KIND_MACHINE && |types|::type_data_b(@typed.pool, signature) == body.parameters.count
                 && |types|::type_data_c(@typed.pool, signature) == |types|::TYPE_UNIT
         }

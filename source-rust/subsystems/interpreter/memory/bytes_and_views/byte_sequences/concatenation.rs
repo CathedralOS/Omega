@@ -80,7 +80,7 @@ mod tests {
         let dest_place = PlaceId::new(3).unwrap();
         let left_len = ValueId::new(1).unwrap();
         let right_len = ValueId::new(2).unwrap();
-        let ty = StructuralTypeId::new(1).unwrap();
+        let structural_type_id = StructuralTypeId::new(1).unwrap();
         let u64_ty = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
 
         let make_execution = |cell_limit: u64| {
@@ -97,7 +97,7 @@ mod tests {
                 .structural_types
                 .push(StructuralTypeDeclaration {
                     declaration_identity: Default::default(),
-                    id: ty,
+                    id: structural_type_id,
                     identity: Default::default(),
                     quotient_carrier: None,
                     owns_linear_claim: false,
@@ -122,7 +122,7 @@ mod tests {
                     .push(StructuralParameterDeclaration {
                         place,
                         position,
-                        structural_type: ty,
+                        structural_type: structural_type_id,
                         multiplicity: StructuralMultiplicity::Unrestricted,
                         access: StructuralAccess::SharedBorrow,
                         qualifications: Vec::new(),
@@ -131,7 +131,7 @@ mod tests {
                     });
                 arguments.push(TerminalStructuralValue::minted(
                     u64::from(position) + 1,
-                    ty,
+                    structural_type_id,
                     Vec::new(),
                 ));
             }
@@ -171,11 +171,11 @@ mod tests {
             (sponsor, execution)
         };
 
-        let op = Operation::unsuspended(
+        let operation = Operation::unsuspended(
             OperationId::new(1).unwrap(),
             OperationResult::Structural(std::sync::Arc::new(StructuralOperationResult {
                 place: dest_place,
-                structural_type: ty,
+                structural_type: structural_type_id,
                 multiplicity: StructuralMultiplicity::Unrestricted,
                 qualifications: Vec::new(),
                 projected_qualifications: Vec::new(),
@@ -204,7 +204,11 @@ mod tests {
         drop(probe_sponsor);
 
         let (tight_sponsor, mut tight_exec) = make_execution(baseline + 1);
-        assert!(tight_exec.execute_byte_sequence_concatenation(&op).is_err());
+        assert!(
+            tight_exec
+                .execute_byte_sequence_concatenation(&operation)
+                .is_err()
+        );
         assert!(!tight_exec.byte_sequence_values.contains_key(&dest_place));
         assert!(!tight_exec.structural_values.contains_key(&dest_place));
         assert_eq!(tight_sponsor.live_storage_cells(), baseline);
@@ -212,7 +216,9 @@ mod tests {
         // With 2 spare cells, concatenation succeeds once, and repeating onto the
         // occupied destination place is rejected without overwriting the result.
         let (_, mut ok_exec) = make_execution(baseline + 2);
-        ok_exec.execute_byte_sequence_concatenation(&op).unwrap();
+        ok_exec
+            .execute_byte_sequence_concatenation(&operation)
+            .unwrap();
         let view = ok_exec
             .byte_sequence_values
             .require(&dest_place)
@@ -230,6 +236,10 @@ mod tests {
         let stale = detached.with_descriptor_home(source.clone());
         assert!(!stale.matches_descriptor_home(result));
         assert!(!stale.matches_bound_descriptor_home(result, result));
-        assert!(ok_exec.execute_byte_sequence_concatenation(&op).is_err());
+        assert!(
+            ok_exec
+                .execute_byte_sequence_concatenation(&operation)
+                .is_err()
+        );
     }
 }

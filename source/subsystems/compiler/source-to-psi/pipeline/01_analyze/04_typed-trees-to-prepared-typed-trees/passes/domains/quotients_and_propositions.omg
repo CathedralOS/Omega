@@ -110,17 +110,17 @@ machine find_template(
 {
     let outcome: u64 = match index == 0u64 && templates.length > 0u64 {
         true -> {
-            let s64: u64 = sym as u64;
-            match s64 > 0u64 && s64 - 1u64 < templates.length && templates[s64 - 1u64].symbol == sym {
-                true -> s64 - 1u64,
+            let symbol_index: u64 = sym as u64;
+            match symbol_index > 0u64 && symbol_index - 1u64 < templates.length && templates[symbol_index - 1u64].symbol == sym {
+                true -> symbol_index - 1u64,
                 false ->
-                    match s64 < templates.length && templates[s64].symbol == sym {
-                        true -> s64,
+                    match symbol_index < templates.length && templates[symbol_index].symbol == sym {
+                        true -> symbol_index,
                         false -> {
-                            let first_sym: u64 = templates[0u64].symbol as u64;
-                            match s64 >= first_sym {
+                            let first_symbol: u64 = templates[0u64].symbol as u64;
+                            match symbol_index >= first_symbol {
                                 true -> {
-                                    let delta: u64 = s64 - first_sym;
+                                    let delta: u64 = symbol_index - first_symbol;
                                     match delta < templates.length && templates[delta].symbol == sym {
                                         true -> delta,
                                         false -> scan(templates, sym, 0u64)
@@ -261,8 +261,8 @@ public machine select_specialization_instance(
                                                 next_gen_sym: next_gen_sym
                                             },
                                         _ -> {
-                                            let a0_pos: u64 = arg_start as u64;
-                                            match a0_pos >= arg_pool.length {
+                                            let a0_position: u64 = arg_start as u64;
+                                            match a0_position >= arg_pool.length {
                                                 true ->
                                                     SelectSpecResult {
                                                         status: SPEC_ERR_NON_CLOSED_NAMED,
@@ -273,8 +273,8 @@ public machine select_specialization_instance(
                                                         next_gen_sym: next_gen_sym
                                                     },
                                                 _ -> {
-                                                    let tr0_idx: u64 = arg_pool[a0_pos] as u64;
-                                                    match tr0_idx >= type_refs.length || type_refs[tr0_idx].tag != |ifam|::TY_NAMED || type_refs[tr0_idx].symbol == 0u32 {
+                                                    let tr0_index: u64 = arg_pool[a0_position] as u64;
+                                                    match tr0_index >= type_refs.length || type_refs[tr0_index].tag != |ifam|::TY_NAMED || type_refs[tr0_index].symbol == 0u32 {
                                                         true ->
                                                             SelectSpecResult {
                                                                 status: SPEC_ERR_NON_CLOSED_NAMED,
@@ -285,12 +285,13 @@ public machine select_specialization_instance(
                                                                 next_gen_sym: next_gen_sym
                                                             },
                                                         _ -> {
-                                                            let s0: u32 = type_refs[tr0_idx].symbol;
+                                                            let s0: u32 = type_refs[tr0_index].symbol;
                                                             let ok1: bool8 = match arg_len == 1u32 {
                                                                 true -> true,
                                                                 _ ->
-                                                                    a0_pos + 1u64 < arg_pool.length && (arg_pool[a0_pos + 1u64] as u64) < type_refs.length
-                                                                        && type_refs[arg_pool[a0_pos + 1u64] as u64].tag == |ifam|::TY_NAMED && type_refs[arg_pool[a0_pos + 1u64] as u64].symbol != 0u32
+                                                                    a0_position + 1u64 < arg_pool.length && (arg_pool[a0_position + 1u64] as u64) < type_refs.length
+                                                                        && type_refs[arg_pool[a0_position + 1u64] as u64].tag == |ifam|::TY_NAMED
+                                                                        && type_refs[arg_pool[a0_position + 1u64] as u64].symbol != 0u32
                                                             };
                                                             match !ok1 {
                                                                 true ->
@@ -303,8 +304,8 @@ public machine select_specialization_instance(
                                                                         next_gen_sym: next_gen_sym
                                                                     },
                                                                 _ -> {
-                                                                    let s1: u32 = match arg_len == 2u32 && a0_pos + 1u64 < arg_pool.length {
-                                                                        true -> type_refs[arg_pool[a0_pos + 1u64] as u64].symbol,
+                                                                    let s1: u32 = match arg_len == 2u32 && a0_position + 1u64 < arg_pool.length {
+                                                                        true -> type_refs[arg_pool[a0_position + 1u64] as u64].symbol,
                                                                         _ -> 0u32
                                                                     };
                                                                     let existing: u64 = find_existing_spec(
@@ -363,13 +364,13 @@ public machine select_specialization_instance(
                                                                                         next_gen_sym: next_gen_sym
                                                                                     },
                                                                                 _ -> {
-                                                                                    let inst: u32 = next_gen_sym;
+                                                                                    let instance_symbol: u32 = next_gen_sym;
                                                                                     table[table_len] = GeneratedSpecEntry {
                                                                                         template: template_sym,
                                                                                         arity: arg_len,
                                                                                         arg0: s0,
                                                                                         arg1: s1,
-                                                                                        instance: inst,
+                                                                                        instance: instance_symbol,
                                                                                         has_deferred_formula: defer_formula && tmpl.has_body,
                                                                                         deferred_formula: match defer_formula && tmpl.has_body {
                                                                                             true -> tmpl.formula_expr,
@@ -378,7 +379,7 @@ public machine select_specialization_instance(
                                                                                     };
                                                                                     SelectSpecResult {
                                                                                         status: SPEC_OK,
-                                                                                        instance: inst,
+                                                                                        instance: instance_symbol,
                                                                                         returned_formula: !defer_formula && tmpl.has_body,
                                                                                         formula_expr: tmpl.formula_expr,
                                                                                         next_table_len: table_len + 1u64,
@@ -581,7 +582,7 @@ public machine close_quotients(
                                                 )
                                             },
                                             _ -> {
-                                                let r3: SelectSpecResult = select_specialization_instance(
+                                                let third_select_specialization_result: SelectSpecResult = select_specialization_instance(
                                                     conf_templates,
                                                     type_refs,
                                                     arg_pool,
@@ -593,7 +594,7 @@ public machine close_quotients(
                                                     conf_len,
                                                     r2.next_gen_sym
                                                 );
-                                                match r3.status != SPEC_OK {
+                                                match third_select_specialization_result.status != SPEC_OK {
                                                     true -> {
                                                         let nu: u32 = match unserved_cnt < 4294967295u32 {
                                                             true -> unserved_cnt + 1u32,
@@ -610,8 +611,8 @@ public machine close_quotients(
                                                             prop_table,
                                                             r2.next_table_len,
                                                             conf_table,
-                                                            r3.next_table_len,
-                                                            r3.next_gen_sym,
+                                                            third_select_specialization_result.next_table_len,
+                                                            third_select_specialization_result.next_gen_sym,
                                                             closed_cnt,
                                                             nu
                                                         )
@@ -628,7 +629,7 @@ public machine close_quotients(
                                                             equiv_relation_symbol: r2.instance,
                                                             equiv_rel_arg_start: 0u32,
                                                             equiv_rel_arg_len: 0u32,
-                                                            equiv_conformance_symbol: r3.instance,
+                                                            equiv_conformance_symbol: third_select_specialization_result.instance,
                                                             equiv_conf_arg_start: 0u32,
                                                             equiv_conf_arg_len: 0u32
                                                         };
@@ -647,8 +648,8 @@ public machine close_quotients(
                                                             prop_table,
                                                             r2.next_table_len,
                                                             conf_table,
-                                                            r3.next_table_len,
-                                                            r3.next_gen_sym,
+                                                            third_select_specialization_result.next_table_len,
+                                                            third_select_specialization_result.next_gen_sym,
                                                             nc,
                                                             unserved_cnt
                                                         )
@@ -744,11 +745,11 @@ public machine resolve_default_owner(
                         },
                     _ -> {
                         let next_cur: u32 = edge.parent_symbol;
-                        let h1: u32 = match hare_active {
+                        let first_hare_step: u32 = match hare_active {
                             true -> advance_non_default(parents, hare),
                             false -> 0u32
                         };
-                        let h2: u32 = advance_non_default(parents, h1);
+                        let h2: u32 = advance_non_default(parents, first_hare_step);
                         match h2 != 0u32 && h2 == next_cur {
                             true -> owner_not_found(),
                             false -> find_enclosing(parents, next_cur, h2, h2 != 0u32, declaring_trait, remaining_steps - 1u64)
@@ -777,19 +778,19 @@ public machine resolve_default_owner(
         let outcome: DefaultOwnerResult = match index < owners.length {
             true -> {
                 let start_owner: u32 = owners[index];
-                let enc: DefaultOwnerResult = find_enclosing(parents, start_owner, start_owner, true, declaring_trait, parents.length);
+                let default_owner_result: DefaultOwnerResult = find_enclosing(parents, start_owner, start_owner, true, declaring_trait, parents.length);
                 let is_demanded: bool8 = match !has_demand_filter {
                     true -> true,
                     _ ->
-                        match (enc.machine_symbol as u64) < 64u64 {
-                            true -> ((demanded_mask >>(enc.machine_symbol as u64)) & 1u64) != 0u64,
+                        match (default_owner_result.machine_symbol as u64) < 64u64 {
+                            true -> ((demanded_mask >>(default_owner_result.machine_symbol as u64)) & 1u64) != 0u64,
                             _ -> false
                         }
                 };
-                match enc.found && is_demanded {
+                match default_owner_result.found && is_demanded {
                     false -> scan_owners(parents, owners, declaring_trait, demanded_mask, has_demand_filter, index + 1u64, has_sel, sel_machine, sel_req),
                     _ ->
-                        match has_sel && (sel_machine != enc.machine_symbol || sel_req != enc.requirement) {
+                        match has_sel && (sel_machine != default_owner_result.machine_symbol || sel_req != default_owner_result.requirement) {
                             true -> DefaultOwnerResult {
                                     status: SPEC_ERR_AMBIGUOUS_DEFAULT,
                                     found: false,
@@ -805,8 +806,8 @@ public machine resolve_default_owner(
                                     has_demand_filter,
                                     index + 1u64,
                                     true,
-                                    enc.machine_symbol,
-                                    enc.requirement
+                                    default_owner_result.machine_symbol,
+                                    default_owner_result.requirement
                                 )
                         }
                 }

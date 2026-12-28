@@ -1,23 +1,23 @@
-use {backend_calling_conventions}/plans/plan_identity.omg as pi;
-use {backend_calling_conventions}/plans/callback_materializations.omg as cm;
-use signatures/boundary_signatures.omg as bs;
-use signatures/build_time_decoding.omg as btd;
-use plans/calling_policies.omg as cp;
-use {admit_callback_storage_and_signatures}/callback_storage_and_signatures.omg as cbs;
-use {admit_calling_policy_selection}/calling_policy_selection.omg as cps;
-use plans/plan_computation.omg as pc;
-use signatures/policy_signature.omg as ps;
+use {backend_calling_conventions}/plans/plan_identity.omg;
+use {backend_calling_conventions}/plans/callback_materializations.omg;
+use signatures/boundary_signatures.omg;
+use signatures/build_time_decoding.omg;
+use plans/calling_policies.omg;
+use {admit_callback_storage_and_signatures}/callback_storage_and_signatures.omg;
+use {admit_calling_policy_selection}/calling_policy_selection.omg;
+use plans/plan_computation.omg;
+use signatures/policy_signature.omg;
 
 // Scratch for the small examples. The scaling tests provide their own slices.
 data PlanTestStorage {
-    spec: [|ps|::NativeParamSpecRow; 4];
-    geom: [|bs|::NativeParamGeometryRow; 4];
-    abi: [|ps|::PlanAbiShapeRow; 4];
-    mats: [|pi|::CallbackMatRef; 4];
-    stack: [|bs|::ShapeDfsFrame; 8];
-    current: [|bs|::OpaquePathElement; 8];
-    scratch: [|bs|::OpaquePathElement; 8];
-    output: [|bs|::OpaquePathElement; 8];
+    spec: [|policy_signature|::NativeParamSpecRow; 4];
+    geom: [|boundary_signatures|::NativeParamGeometryRow; 4];
+    abi: [|policy_signature|::PlanAbiShapeRow; 4];
+    mats: [|plan_identity|::CallbackMatRef; 4];
+    stack: [|boundary_signatures|::ShapeDfsFrame; 8];
+    current: [|boundary_signatures|::OpaquePathElement; 8];
+    scratch: [|boundary_signatures|::OpaquePathElement; 8];
+    output: [|boundary_signatures|::OpaquePathElement; 8];
     state: [u8; 8];
     seen: [bool8; 4];
 }
@@ -36,12 +36,12 @@ public machine run_admit_calling_policy_plans_test<const Test: AdmitCallingPolic
 }
 
 machine require_ok(
-    cond: bool8
+    condition: bool8
 )
     crashes? Trap
-    ensures cond
+    ensures condition
 {
-    transition cond {
+    transition condition {
         true -> {},
         _ -> {
             crash Trap;
@@ -53,56 +53,94 @@ public machine test_default_abi_eligibility_and_entry_control()
     satisfies AdmitCallingPolicyPlansTests::run
     crashes? Trap
 {
-    let formals: [|cp|::FormalParamRow; 3] = [
-        |cp|::FormalParamRow { ordinal: 0u32, kind: 1u8, is_callback: false },
-        |cp|::FormalParamRow { ordinal: 1u32, kind: 2u8, is_callback: true },
-        |cp|::FormalParamRow { ordinal: 2u32, kind: 3u8, is_callback: false }
+    let formals: [|calling_policies|::FormalParamRow; 3] = [
+        |calling_policies|::FormalParamRow { ordinal: 0u32, kind: 1u8, is_callback: false },
+        |calling_policies|::FormalParamRow { ordinal: 1u32, kind: 2u8, is_callback: true },
+        |calling_policies|::FormalParamRow { ordinal: 2u32, kind: 3u8, is_callback: false }
     ];
-    let ops_ok: [|cp|::OperandRow; 2] = [
-        |cp|::OperandRow { ordinal: 0u32, kind: 1u8 },
-        |cp|::OperandRow { ordinal: 2u32, kind: 3u8 }
+    let operands_ok: [|calling_policies|::OperandRow; 2] = [
+        |calling_policies|::OperandRow { ordinal: 0u32, kind: 1u8 },
+        |calling_policies|::OperandRow { ordinal: 2u32, kind: 3u8 }
     ];
-    let ops_mismatch: [|cp|::OperandRow; 2] = [
-        |cp|::OperandRow { ordinal: 0u32, kind: 1u8 },
-        |cp|::OperandRow { ordinal: 2u32, kind: 9u8 }
+    let operands_mismatch: [|calling_policies|::OperandRow; 2] = [
+        |calling_policies|::OperandRow { ordinal: 0u32, kind: 1u8 },
+        |calling_policies|::OperandRow { ordinal: 2u32, kind: 9u8 }
     ];
-    require_ok(|cp|::default_abi_eligible(true, @formals[..], @ops_ok[..]) && !|cp|::default_abi_eligible(false, @formals[..], @ops_ok[..]) && !|cp|::default_abi_eligible(
-        true,
+    require_ok(|calling_policies|::default_abi_eligible(true, @formals[..], @operands_ok[..]) && !|calling_policies|::default_abi_eligible(
+        false,
         @formals[..],
-        @ops_mismatch[..]
-    ) && |cp|::check_binding_entry_control(|cp|::BINDING_IMPORT, |cp|::ARCH_X86_64, |cp|::CTRL_CALL_RETURN, 0u32) == |cp|::CTRL_OK && |cp|::check_binding_entry_control(
-        |cp|::BINDING_IMPORT,
-        |cp|::ARCH_X86_64,
-        |cp|::CTRL_SUPERVISOR_X86_RAX,
+        @operands_ok[..]
+    ) && !|calling_policies|::default_abi_eligible(true, @formals[..], @operands_mismatch[..]) && |calling_policies|::check_binding_entry_control(
+        |calling_policies|::BINDING_IMPORT,
+        |calling_policies|::ARCH_X86_64,
+        |calling_policies|::CTRL_CALL_RETURN,
         0u32
-    ) == |cp|::CTRL_REQUIRES_CALL_RETURN && |cp|::check_binding_entry_control(|cp|::BINDING_SYSCALL, |cp|::ARCH_X86_64, |cp|::CTRL_SUPERVISOR_X86_RAX, 0u32) == |cp|::CTRL_OK
-        && |cp|::check_binding_entry_control(|cp|::BINDING_SYSCALL, |cp|::ARCH_AARCH64, |cp|::CTRL_SUPERVISOR_AARCH64_X8, 0u32) == |cp|::CTRL_OK
-        && |cp|::check_binding_entry_control(|cp|::BINDING_SYSCALL, |cp|::ARCH_RISCV64, |cp|::CTRL_SUPERVISOR_RISCV_A7, 0u32) == |cp|::CTRL_OK
-        && |cp|::check_binding_entry_control(|cp|::BINDING_SYSCALL, |cp|::ARCH_RISCV64, |cp|::CTRL_SUPERVISOR_RISCV_A7, 1u32) == |cp|::CTRL_REQUIRES_SUPERVISOR_CALL
-        && |cp|::check_binding_entry_control(|cp|::BINDING_SYSCALL, |cp|::ARCH_WASM, |cp|::CTRL_CALL_RETURN, 0u32) == |cp|::CTRL_WASM_SYSCALL_UNSUPPORTED
-        && |cp|::check_binding_entry_control(|cp|::BINDING_SYSCALL, |cp|::ARCH_X86_64, |cp|::CTRL_SUPERVISOR_X86_RAX, 1u32) == |cp|::CTRL_REQUIRES_SUPERVISOR_CALL
-        && |cp|::check_binding_entry_control(99u8, |cp|::ARCH_X86_64, |cp|::CTRL_SUPERVISOR_X86_RAX, 0u32) == |cp|::CTRL_REQUIRES_CALL_RETURN
-        && |cp|::check_binding_entry_control(|cp|::BINDING_SYSCALL, 99u8, |cp|::CTRL_SUPERVISOR_AARCH64_X8, 0u32) == |cp|::CTRL_REQUIRES_SUPERVISOR_CALL);
+    ) == |calling_policies|::CTRL_OK && |calling_policies|::check_binding_entry_control(
+        |calling_policies|::BINDING_IMPORT,
+        |calling_policies|::ARCH_X86_64,
+        |calling_policies|::CTRL_SUPERVISOR_X86_RAX,
+        0u32
+    ) == |calling_policies|::CTRL_REQUIRES_CALL_RETURN && |calling_policies|::check_binding_entry_control(
+        |calling_policies|::BINDING_SYSCALL,
+        |calling_policies|::ARCH_X86_64,
+        |calling_policies|::CTRL_SUPERVISOR_X86_RAX,
+        0u32
+    ) == |calling_policies|::CTRL_OK && |calling_policies|::check_binding_entry_control(
+        |calling_policies|::BINDING_SYSCALL,
+        |calling_policies|::ARCH_AARCH64,
+        |calling_policies|::CTRL_SUPERVISOR_AARCH64_X8,
+        0u32
+    ) == |calling_policies|::CTRL_OK && |calling_policies|::check_binding_entry_control(
+        |calling_policies|::BINDING_SYSCALL,
+        |calling_policies|::ARCH_RISCV64,
+        |calling_policies|::CTRL_SUPERVISOR_RISCV_A7,
+        0u32
+    ) == |calling_policies|::CTRL_OK && |calling_policies|::check_binding_entry_control(
+        |calling_policies|::BINDING_SYSCALL,
+        |calling_policies|::ARCH_RISCV64,
+        |calling_policies|::CTRL_SUPERVISOR_RISCV_A7,
+        1u32
+    ) == |calling_policies|::CTRL_REQUIRES_SUPERVISOR_CALL && |calling_policies|::check_binding_entry_control(
+        |calling_policies|::BINDING_SYSCALL,
+        |calling_policies|::ARCH_WASM,
+        |calling_policies|::CTRL_CALL_RETURN,
+        0u32
+    ) == |calling_policies|::CTRL_WASM_SYSCALL_UNSUPPORTED && |calling_policies|::check_binding_entry_control(
+        |calling_policies|::BINDING_SYSCALL,
+        |calling_policies|::ARCH_X86_64,
+        |calling_policies|::CTRL_SUPERVISOR_X86_RAX,
+        1u32
+    ) == |calling_policies|::CTRL_REQUIRES_SUPERVISOR_CALL && |calling_policies|::check_binding_entry_control(
+        99u8,
+        |calling_policies|::ARCH_X86_64,
+        |calling_policies|::CTRL_SUPERVISOR_X86_RAX,
+        0u32
+    ) == |calling_policies|::CTRL_REQUIRES_CALL_RETURN && |calling_policies|::check_binding_entry_control(
+        |calling_policies|::BINDING_SYSCALL,
+        99u8,
+        |calling_policies|::CTRL_SUPERVISOR_AARCH64_X8,
+        0u32
+    ) == |calling_policies|::CTRL_REQUIRES_SUPERVISOR_CALL);
 }
 
 public machine test_callback_private_slots_half_open_and_identity_collisions()
     satisfies AdmitCallingPolicyPlansTests::run
     crashes? Trap
 {
-    let fields: [|cp|::ByteInterval; 2] = [
-        |cp|::ByteInterval { start: 0u64, end: 8u64 },
-        |cp|::ByteInterval { start: 24u64, end: 32u64 }
+    let fields: [|calling_policies|::ByteInterval; 2] = [
+        |calling_policies|::ByteInterval { start: 0u64, end: 8u64 },
+        |calling_policies|::ByteInterval { start: 24u64, end: 32u64 }
     ];
     // Adjacent half-open slots [8, 16) and [16, 24) fit cleanly between fields [0, 8) and [24, 32).
-    let slots_ok: [|cp|::PrivateSlotDesc; 2] = [
-        |cp|::PrivateSlotDesc {
+    let slots_ok: [|calling_policies|::PrivateSlotDesc; 2] = [
+        |calling_policies|::PrivateSlotDesc {
             start: 8u64,
             end: 16u64,
             slot_id: 1u64,
             requirement_id: 10u64,
             requirement_text_hash: 100u64
         },
-        |cp|::PrivateSlotDesc {
+        |calling_policies|::PrivateSlotDesc {
             start: 16u64,
             end: 24u64,
             slot_id: 2u64,
@@ -110,16 +148,16 @@ public machine test_callback_private_slots_half_open_and_identity_collisions()
             requirement_text_hash: 100u64
         }
     ];
-    let slots_field_overlap: [|cp|::PrivateSlotDesc; 1] = [|cp|::PrivateSlotDesc { start: 4u64, end: 12u64, slot_id: 1u64, requirement_id: 10u64, requirement_text_hash: 100u64 }];
-    let slots_sibling_overlap: [|cp|::PrivateSlotDesc; 2] = [
-        |cp|::PrivateSlotDesc {
+    let slots_field_overlap: [|calling_policies|::PrivateSlotDesc; 1] = [|calling_policies|::PrivateSlotDesc { start: 4u64, end: 12u64, slot_id: 1u64, requirement_id: 10u64, requirement_text_hash: 100u64 }];
+    let slots_sibling_overlap: [|calling_policies|::PrivateSlotDesc; 2] = [
+        |calling_policies|::PrivateSlotDesc {
             start: 8u64,
             end: 18u64,
             slot_id: 1u64,
             requirement_id: 10u64,
             requirement_text_hash: 100u64
         },
-        |cp|::PrivateSlotDesc {
+        |calling_policies|::PrivateSlotDesc {
             start: 16u64,
             end: 24u64,
             slot_id: 2u64,
@@ -127,15 +165,15 @@ public machine test_callback_private_slots_half_open_and_identity_collisions()
             requirement_text_hash: 101u64
         }
     ];
-    let slots_req_collision: [|cp|::PrivateSlotDesc; 2] = [
-        |cp|::PrivateSlotDesc {
+    let slots_req_collision: [|calling_policies|::PrivateSlotDesc; 2] = [
+        |calling_policies|::PrivateSlotDesc {
             start: 8u64,
             end: 16u64,
             slot_id: 1u64,
             requirement_id: 10u64,
             requirement_text_hash: 100u64
         },
-        |cp|::PrivateSlotDesc {
+        |calling_policies|::PrivateSlotDesc {
             start: 16u64,
             end: 24u64,
             slot_id: 2u64,
@@ -143,31 +181,34 @@ public machine test_callback_private_slots_half_open_and_identity_collisions()
             requirement_text_hash: 999u64
         }
     ];
-    let slots_inverted: [|cp|::PrivateSlotDesc; 1] = [|cp|::PrivateSlotDesc { start: 16u64, end: 8u64, slot_id: 1u64, requirement_id: 10u64, requirement_text_hash: 100u64 }];
-    let fields_empty: [|cp|::ByteInterval; 1] = [|cp|::ByteInterval { start: 8u64, end: 8u64 }];
-    require_ok(|cp|::validate_callback_private_slots(@fields[..], @slots_ok[..]) == |cp|::LAYOUT_OK && |cp|::validate_callback_private_slots(
+    let slots_inverted: [|calling_policies|::PrivateSlotDesc; 1] = [|calling_policies|::PrivateSlotDesc { start: 16u64, end: 8u64, slot_id: 1u64, requirement_id: 10u64, requirement_text_hash: 100u64 }];
+    let fields_empty: [|calling_policies|::ByteInterval; 1] = [|calling_policies|::ByteInterval { start: 8u64, end: 8u64 }];
+    require_ok(|calling_policies|::validate_callback_private_slots(@fields[..], @slots_ok[..]) == |calling_policies|::LAYOUT_OK && |calling_policies|::validate_callback_private_slots(
         @fields[..],
         @slots_field_overlap[..]
-    ) == |cp|::LAYOUT_OVERLAPS_FIELD && |cp|::validate_callback_private_slots(@fields[..], @slots_sibling_overlap[..]) == |cp|::LAYOUT_OVERLAPS_SLOT
-        && |cp|::validate_callback_private_slots(@fields[..], @slots_req_collision[..]) == |cp|::LAYOUT_IDENTITY_COLLISION && |cp|::validate_callback_private_slots(
-        @fields[..],
-        @slots_inverted[..]
-    ) == |cp|::LAYOUT_INVALID_INTERVAL && |cp|::validate_callback_private_slots(@fields_empty[..], @slots_ok[..]) == |cp|::LAYOUT_INVALID_INTERVAL);
+    ) == |calling_policies|::LAYOUT_OVERLAPS_FIELD && |calling_policies|::validate_callback_private_slots(@fields[..], @slots_sibling_overlap[..]) == |calling_policies|::LAYOUT_OVERLAPS_SLOT
+        && |calling_policies|::validate_callback_private_slots(@fields[..], @slots_req_collision[..]) == |calling_policies|::LAYOUT_IDENTITY_COLLISION
+        && |calling_policies|::validate_callback_private_slots(@fields[..], @slots_inverted[..]) == |calling_policies|::LAYOUT_INVALID_INTERVAL
+        && |calling_policies|::validate_callback_private_slots(@fields_empty[..], @slots_ok[..]) == |calling_policies|::LAYOUT_INVALID_INTERVAL);
 }
 
 public machine test_flat_sorted_policy_cache_upsert_and_lookup()
     satisfies AdmitCallingPolicyPlansTests::run
     crashes? Trap
 {
-    let zero_row: |cp|::PolicyCacheRow = |cp|::PolicyCacheRow { key_hi: 0u64, key_lo: 0u64, value_index: 0u32 };
-    mutable rows: [|cp|::PolicyCacheRow; 4] = [zero_row, zero_row, zero_row, zero_row];
-    let n1: u64 = |cp|::cache_upsert(@mutable rows[..], 0u64, 2u64, 50u64, 10u32);
-    let n2: u64 = |cp|::cache_upsert(@mutable rows[..], n1, 1u64, 90u64, 20u32);
-    let n3: u64 = |cp|::cache_upsert(@mutable rows[..], n2, 2u64, 10u64, 30u32);
+    let zero_row: |calling_policies|::PolicyCacheRow = |calling_policies|::PolicyCacheRow { key_hi: 0u64, key_lo: 0u64, value_index: 0u32 };
+    mutable rows: [|calling_policies|::PolicyCacheRow; 4] = [zero_row, zero_row, zero_row, zero_row];
+    let n1: u64 = |calling_policies|::cache_upsert(@mutable rows[..], 0u64, 2u64, 50u64, 10u32);
+    let n2: u64 = |calling_policies|::cache_upsert(@mutable rows[..], n1, 1u64, 90u64, 20u32);
+    let n3: u64 = |calling_policies|::cache_upsert(@mutable rows[..], n2, 2u64, 10u64, 30u32);
     // Overwrite existing key (2, 50) -> 99 without growing length.
-    let n4: u64 = |cp|::cache_upsert(@mutable rows[..], n3, 2u64, 50u64, 99u32);
-    require_ok(n4 == 3u64 && |cp|::cache_lookup(@rows[..], n4, 1u64, 90u64) == 20u32 && |cp|::cache_lookup(@rows[..], n4, 2u64, 10u64) == 30u32
-        && |cp|::cache_lookup(@rows[..], n4, 2u64, 50u64) == 99u32 && |cp|::cache_lookup(@rows[..], n4, 3u64, 0u64) == |cp|::CACHE_MISS);
+    let n4: u64 = |calling_policies|::cache_upsert(@mutable rows[..], n3, 2u64, 50u64, 99u32);
+    require_ok(n4 == 3u64 && |calling_policies|::cache_lookup(@rows[..], n4, 1u64, 90u64) == 20u32 && |calling_policies|::cache_lookup(
+        @rows[..],
+        n4,
+        2u64,
+        10u64
+    ) == 30u32 && |calling_policies|::cache_lookup(@rows[..], n4, 2u64, 50u64) == 99u32 && |calling_policies|::cache_lookup(@rows[..], n4, 3u64, 0u64) == |calling_policies|::CACHE_MISS);
 }
 
 public machine test_repeated_fields_and_policy_custody()
@@ -175,8 +216,8 @@ public machine test_repeated_fields_and_policy_custody()
     crashes? Trap
 {
     // 1. callback-storage-and-signatures
-    require_ok(|cbs|::validate_repeated_field_bounds(
-        |cbs|::RepeatedFieldSpec {
+    require_ok(|callback_storage_and_signatures|::validate_repeated_field_bounds(
+        |callback_storage_and_signatures|::RepeatedFieldSpec {
             byte_offset: 8u64,
             element_size_bytes: 4u64,
             element_count: 3u64,
@@ -184,8 +225,8 @@ public machine test_repeated_fields_and_policy_custody()
         },
         20u64
     ) == 0u64);
-    require_ok(|cbs|::validate_repeated_field_bounds(
-        |cbs|::RepeatedFieldSpec {
+    require_ok(|callback_storage_and_signatures|::validate_repeated_field_bounds(
+        |callback_storage_and_signatures|::RepeatedFieldSpec {
             byte_offset: 8u64,
             element_size_bytes: 4u64,
             element_count: 4u64,
@@ -195,35 +236,35 @@ public machine test_repeated_fields_and_policy_custody()
     ) != 0u64);
 
     // 2. calling-policy-selection
-    require_ok(|cps|::validate_calling_policy_custody(1u64, true, true) == 0u64);
-    require_ok(|cps|::validate_calling_policy_custody(1u64, false, true) != 0u64);
-    require_ok(|cps|::validate_calling_policy_custody(1u64, true, false) != 0u64);
+    require_ok(|calling_policy_selection|::validate_calling_policy_custody(1u64, true, true) == 0u64);
+    require_ok(|calling_policy_selection|::validate_calling_policy_custody(1u64, false, true) != 0u64);
+    require_ok(|calling_policy_selection|::validate_calling_policy_custody(1u64, true, false) != 0u64);
 }
 
 public machine test_policy_cache_fail_closed_and_tail_append()
     satisfies AdmitCallingPolicyPlansTests::run
     crashes? Trap
 {
-    let zero_row: |cp|::PolicyCacheRow = |cp|::PolicyCacheRow { key_hi: 0u64, key_lo: 0u64, value_index: 0u32 };
-    mutable rows: [|cp|::PolicyCacheRow; 3] = [zero_row, zero_row, zero_row];
+    let zero_row: |calling_policies|::PolicyCacheRow = |calling_policies|::PolicyCacheRow { key_hi: 0u64, key_lo: 0u64, value_index: 0u32 };
+    mutable rows: [|calling_policies|::PolicyCacheRow; 3] = [zero_row, zero_row, zero_row];
     // Monotonic tail-append path and capacity saturation.
-    let n1: u64 = |cp|::cache_upsert(@mutable rows[..], 0u64, 1u64, 10u64, 1u32);
-    let n2: u64 = |cp|::cache_upsert(@mutable rows[..], n1, 1u64, 20u64, 2u32);
-    let n3: u64 = |cp|::cache_upsert(@mutable rows[..], n2, 2u64, 5u64, 3u32);
-    let n_full: u64 = |cp|::cache_upsert(@mutable rows[..], n3, 3u64, 0u64, 4u32);
+    let n1: u64 = |calling_policies|::cache_upsert(@mutable rows[..], 0u64, 1u64, 10u64, 1u32);
+    let n2: u64 = |calling_policies|::cache_upsert(@mutable rows[..], n1, 1u64, 20u64, 2u32);
+    let n3: u64 = |calling_policies|::cache_upsert(@mutable rows[..], n2, 2u64, 5u64, 3u32);
+    let n_full: u64 = |calling_policies|::cache_upsert(@mutable rows[..], n3, 3u64, 0u64, 4u32);
     require_ok(n3 == 3u64 && n_full == 3u64);
-    require_ok(|cp|::cache_lookup(@rows[..], n3, 1u64, 10u64) == 1u32);
-    require_ok(|cp|::cache_lookup(@rows[..], n3, 2u64, 5u64) == 3u32);
-    require_ok(|cp|::cache_lookup(@rows[..], n3, 3u64, 0u64) == |cp|::CACHE_MISS);
+    require_ok(|calling_policies|::cache_lookup(@rows[..], n3, 1u64, 10u64) == 1u32);
+    require_ok(|calling_policies|::cache_lookup(@rows[..], n3, 2u64, 5u64) == 3u32);
+    require_ok(|calling_policies|::cache_lookup(@rows[..], n3, 3u64, 0u64) == |calling_policies|::CACHE_MISS);
 
     // Unsorted prefix fails closed in both lookup and upsert without mutation.
-    mutable unsorted: [|cp|::PolicyCacheRow; 3] = [
-        |cp|::PolicyCacheRow { key_hi: 5u64, key_lo: 0u64, value_index: 50u32 },
-        |cp|::PolicyCacheRow { key_hi: 2u64, key_lo: 0u64, value_index: 20u32 },
+    mutable unsorted: [|calling_policies|::PolicyCacheRow; 3] = [
+        |calling_policies|::PolicyCacheRow { key_hi: 5u64, key_lo: 0u64, value_index: 50u32 },
+        |calling_policies|::PolicyCacheRow { key_hi: 2u64, key_lo: 0u64, value_index: 20u32 },
         zero_row
     ];
-    require_ok(|cp|::cache_lookup(@unsorted[..], 2u64, 5u64, 0u64) == |cp|::CACHE_MISS);
-    let n_unsorted: u64 = |cp|::cache_upsert(@mutable unsorted[..], 2u64, 9u64, 0u64, 90u32);
+    require_ok(|calling_policies|::cache_lookup(@unsorted[..], 2u64, 5u64, 0u64) == |calling_policies|::CACHE_MISS);
+    let n_unsorted: u64 = |calling_policies|::cache_upsert(@mutable unsorted[..], 2u64, 9u64, 0u64, 90u32);
     require_ok(n_unsorted == 2u64 && unsorted[2u64].value_index == 0u32);
 }
 
@@ -231,12 +272,12 @@ public machine test_calling_policy_entry_contract()
     satisfies AdmitCallingPolicyPlansTests::run
     crashes? Trap
 {
-    require_ok(|cp|::validate_calling_policy_entry_contract(0u64, 0u64, 1u64, true, 7u64, 7u64) == |cp|::CALLING_EXEC_OK);
-    require_ok(|cp|::validate_calling_policy_entry_contract(1u64, 0u64, 1u64, true, 7u64, 7u64) == |cp|::CALLING_EXEC_REFUSE_MISSING_PROVIDER);
-    require_ok(|cp|::validate_calling_policy_entry_contract(0u64, 1u64, 1u64, true, 7u64, 7u64) == |cp|::CALLING_EXEC_REFUSE_NON_EMPTY_SCALAR_PARAMS);
-    require_ok(|cp|::validate_calling_policy_entry_contract(0u64, 0u64, 2u64, true, 7u64, 7u64) == |cp|::CALLING_EXEC_REFUSE_REQUIRES_ONE_STRUCTURAL_PARAM);
-    require_ok(|cp|::validate_calling_policy_entry_contract(0u64, 0u64, 1u64, false, 7u64, 7u64) == |cp|::CALLING_EXEC_REFUSE_NON_STRUCTURAL_RESULT);
-    require_ok(|cp|::validate_calling_policy_entry_contract(0u64, 0u64, 1u64, true, 7u64, 8u64) == |cp|::CALLING_EXEC_REFUSE_TARGET_MISMATCH);
+    require_ok(|calling_policies|::validate_calling_policy_entry_contract(0u64, 0u64, 1u64, true, 7u64, 7u64) == |calling_policies|::CALLING_EXEC_OK);
+    require_ok(|calling_policies|::validate_calling_policy_entry_contract(1u64, 0u64, 1u64, true, 7u64, 7u64) == |calling_policies|::CALLING_EXEC_REFUSE_MISSING_PROVIDER);
+    require_ok(|calling_policies|::validate_calling_policy_entry_contract(0u64, 1u64, 1u64, true, 7u64, 7u64) == |calling_policies|::CALLING_EXEC_REFUSE_NON_EMPTY_SCALAR_PARAMS);
+    require_ok(|calling_policies|::validate_calling_policy_entry_contract(0u64, 0u64, 2u64, true, 7u64, 7u64) == |calling_policies|::CALLING_EXEC_REFUSE_REQUIRES_ONE_STRUCTURAL_PARAM);
+    require_ok(|calling_policies|::validate_calling_policy_entry_contract(0u64, 0u64, 1u64, false, 7u64, 7u64) == |calling_policies|::CALLING_EXEC_REFUSE_NON_STRUCTURAL_RESULT);
+    require_ok(|calling_policies|::validate_calling_policy_entry_contract(0u64, 0u64, 1u64, true, 7u64, 8u64) == |calling_policies|::CALLING_EXEC_REFUSE_TARGET_MISMATCH);
 }
 
 public machine test_build_time_decoding_shapes_dispatch_and_callback_targets()
@@ -244,92 +285,133 @@ public machine test_build_time_decoding_shapes_dispatch_and_callback_targets()
     crashes? Trap
 {
     // Counted-array capacity ceilings.
-    require_ok(|btd|::validate_counted_array_bounds(32u64, |btd|::PARAMETER_CAPACITY, 32u64) == |btd|::DECODE_OK);
-    require_ok(|btd|::validate_counted_array_bounds(33u64, |btd|::PARAMETER_CAPACITY, 40u64) == |btd|::DECODE_ERR_COUNT_EXCEEDS_CAPACITY);
-    require_ok(|btd|::validate_counted_array_bounds(16u64, |btd|::PARAMETER_CAPACITY, 8u64) == |btd|::DECODE_ERR_COUNT_EXCEEDS_CELLS);
+    require_ok(|build_time_decoding|::validate_counted_array_bounds(32u64, |build_time_decoding|::PARAMETER_CAPACITY, 32u64) == |build_time_decoding|::DECODE_OK);
+    require_ok(|build_time_decoding|::validate_counted_array_bounds(33u64, |build_time_decoding|::PARAMETER_CAPACITY, 40u64) == |build_time_decoding|::DECODE_ERR_COUNT_EXCEEDS_CAPACITY);
+    require_ok(|build_time_decoding|::validate_counted_array_bounds(16u64, |build_time_decoding|::PARAMETER_CAPACITY, 8u64) == |build_time_decoding|::DECODE_ERR_COUNT_EXCEEDS_CELLS);
 
     // BoundaryPlanResult header decoding: Accepted PassAll / DispatchOnly / zero-id refusal / Rejected UTF-8 check.
-    let h_pass: |btd|::DecodedBoundaryPlanHeader = |btd|::decode_boundary_plan_header(|btd|::PLAN_RESULT_ACCEPTED, |btd|::TABLE_ARGS_PASS_ALL, 0u64, true);
-    let h_disp: |btd|::DecodedBoundaryPlanHeader = |btd|::decode_boundary_plan_header(|btd|::PLAN_RESULT_ACCEPTED, |btd|::TABLE_ARGS_DISPATCH_ONLY, 7u64, true);
-    let h_zero: |btd|::DecodedBoundaryPlanHeader = |btd|::decode_boundary_plan_header(|btd|::PLAN_RESULT_ACCEPTED, |btd|::TABLE_ARGS_DISPATCH_ONLY, 0u64, true);
-    let h_rej_ok: |btd|::DecodedBoundaryPlanHeader = |btd|::decode_boundary_plan_header(|btd|::PLAN_RESULT_REJECTED, 0u8, 0u64, true);
-    let h_rej_utf8: |btd|::DecodedBoundaryPlanHeader = |btd|::decode_boundary_plan_header(|btd|::PLAN_RESULT_REJECTED, 0u8, 0u64, false);
-    require_ok(h_pass.status == |btd|::DECODE_OK && h_pass.accepted && !h_pass.has_dispatch);
-    require_ok(h_disp.status == |btd|::DECODE_OK && h_disp.accepted && h_disp.has_dispatch && h_disp.dispatch_parameter == 7u64);
-    require_ok(h_zero.status == |btd|::DECODE_ERR_ZERO_IDENTITY);
-    require_ok(h_rej_ok.status == |btd|::DECODE_OK && !h_rej_ok.accepted);
-    require_ok(h_rej_utf8.status == |btd|::DECODE_ERR_INVALID_UTF8);
+    let h_pass: |build_time_decoding|::DecodedBoundaryPlanHeader = |build_time_decoding|::decode_boundary_plan_header(
+        |build_time_decoding|::PLAN_RESULT_ACCEPTED,
+        |build_time_decoding|::TABLE_ARGS_PASS_ALL,
+        0u64,
+        true
+    );
+    let h_disp: |build_time_decoding|::DecodedBoundaryPlanHeader = |build_time_decoding|::decode_boundary_plan_header(
+        |build_time_decoding|::PLAN_RESULT_ACCEPTED,
+        |build_time_decoding|::TABLE_ARGS_DISPATCH_ONLY,
+        7u64,
+        true
+    );
+    let h_zero: |build_time_decoding|::DecodedBoundaryPlanHeader = |build_time_decoding|::decode_boundary_plan_header(
+        |build_time_decoding|::PLAN_RESULT_ACCEPTED,
+        |build_time_decoding|::TABLE_ARGS_DISPATCH_ONLY,
+        0u64,
+        true
+    );
+    let h_rej_ok: |build_time_decoding|::DecodedBoundaryPlanHeader = |build_time_decoding|::decode_boundary_plan_header(
+        |build_time_decoding|::PLAN_RESULT_REJECTED,
+        0u8,
+        0u64,
+        true
+    );
+    let h_rej_utf8: |build_time_decoding|::DecodedBoundaryPlanHeader = |build_time_decoding|::decode_boundary_plan_header(
+        |build_time_decoding|::PLAN_RESULT_REJECTED,
+        0u8,
+        0u64,
+        false
+    );
+    require_ok(h_pass.status == |build_time_decoding|::DECODE_OK && h_pass.accepted && !h_pass.has_dispatch);
+    require_ok(h_disp.status == |build_time_decoding|::DECODE_OK && h_disp.accepted && h_disp.has_dispatch && h_disp.dispatch_parameter == 7u64);
+    require_ok(h_zero.status == |build_time_decoding|::DECODE_ERR_ZERO_IDENTITY);
+    require_ok(h_rej_ok.status == |build_time_decoding|::DECODE_OK && !h_rej_ok.accepted);
+    require_ok(h_rej_utf8.status == |build_time_decoding|::DECODE_ERR_INVALID_UTF8);
 
     // Callback materialization targets (`decode_callback_materialization` / `decode_native_place`).
     let steps_ok: [u64; 2] = [11u64, 22u64];
     let steps_zero: [u64; 2] = [11u64, 0u64];
-    let cb_param: |btd|::DecodedCallbackTarget = |btd|::decode_callback_materialization_target(
+    let cb_parameter: |build_time_decoding|::DecodedCallbackTarget = |build_time_decoding|::decode_callback_materialization_target(
         5u64,
-        |btd|::TARGET_KIND_PARAMETER,
+        |build_time_decoding|::TARGET_KIND_PARAMETER,
         3u64,
         0u64,
         0,
         0u64,
         @steps_ok[..]
     );
-    let cb_field: |btd|::DecodedCallbackTarget = |btd|::decode_callback_materialization_target(
+    let cb_field: |build_time_decoding|::DecodedCallbackTarget = |build_time_decoding|::decode_callback_materialization_target(
         5u64,
-        |btd|::TARGET_KIND_FIELD,
+        |build_time_decoding|::TARGET_KIND_FIELD,
         3u64,
         9u64,
         0,
         2u64,
         @steps_ok[..]
     );
-    let cb_empty: |btd|::DecodedCallbackTarget = |btd|::decode_callback_materialization_target(
+    let cb_empty: |build_time_decoding|::DecodedCallbackTarget = |build_time_decoding|::decode_callback_materialization_target(
         5u64,
-        |btd|::TARGET_KIND_FIELD,
+        |build_time_decoding|::TARGET_KIND_FIELD,
         3u64,
         9u64,
         0,
         0u64,
         @steps_ok[..]
     );
-    let cb_zero_step: |btd|::DecodedCallbackTarget = |btd|::decode_callback_materialization_target(
+    let cb_zero_step: |build_time_decoding|::DecodedCallbackTarget = |build_time_decoding|::decode_callback_materialization_target(
         5u64,
-        |btd|::TARGET_KIND_FIELD,
+        |build_time_decoding|::TARGET_KIND_FIELD,
         3u64,
         9u64,
         0,
         2u64,
         @steps_zero[..]
     );
-    let cb_zero_binder: |btd|::DecodedCallbackTarget = |btd|::decode_callback_materialization_target(
+    let cb_zero_binder: |build_time_decoding|::DecodedCallbackTarget = |build_time_decoding|::decode_callback_materialization_target(
         0u64,
-        |btd|::TARGET_KIND_PARAMETER,
+        |build_time_decoding|::TARGET_KIND_PARAMETER,
         3u64,
         0u64,
         0,
         0u64,
         @steps_ok[..]
     );
-    require_ok(cb_param.status == |btd|::DECODE_OK && cb_param.materialization.parameter == 3 && cb_param.materialization.place_kind == |pi|::NATIVE_PLACE_PARAM);
-    require_ok(cb_field.status == |btd|::DECODE_OK && cb_field.materialization.layout == 9 && cb_field.materialization.field_path.start == 0 && cb_field.materialization.field_path.end == 2);
-    require_ok(cb_empty.status == |btd|::DECODE_ERR_EMPTY_FIELD_STEPS);
-    require_ok(cb_zero_step.status == |btd|::DECODE_ERR_ZERO_IDENTITY);
-    require_ok(cb_zero_binder.status == |btd|::DECODE_ERR_ZERO_IDENTITY);
+    require_ok(cb_parameter.status == |build_time_decoding|::DECODE_OK && cb_parameter.materialization.parameter == 3 && cb_parameter.materialization.place_kind == |plan_identity|::NATIVE_PLACE_PARAM);
+    require_ok(cb_field.status == |build_time_decoding|::DECODE_OK && cb_field.materialization.layout == 9 && cb_field.materialization.field_path.start == 0
+        && cb_field.materialization.field_path.end == 2);
+    require_ok(cb_empty.status == |build_time_decoding|::DECODE_ERR_EMPTY_FIELD_STEPS);
+    require_ok(cb_zero_step.status == |build_time_decoding|::DECODE_ERR_ZERO_IDENTITY);
+    require_ok(cb_zero_binder.status == |build_time_decoding|::DECODE_ERR_ZERO_IDENTITY);
 
     // Value shape decoding (`authored_darwin_integer_aggregate_shape_keeps_its_class_and_geometry`).
-    let sh_agg: |btd|::DecodedValueShape = |btd|::decode_value_shape(|btd|::VALUE_CLASS_INTEGER_AGGREGATE, 0u64, 0u8, 0u8, 4u64, 2u64);
-    let sh_int: |btd|::DecodedValueShape = |btd|::decode_value_shape(|btd|::VALUE_CLASS_INTEGER, 0u64, 0u8, 0u8, 4u64, 2u64);
-    let sh_sysv: |btd|::DecodedValueShape = |btd|::decode_value_shape(
-        |btd|::VALUE_CLASS_SYSV_AGGREGATE,
+    let sh_agg: |build_time_decoding|::DecodedValueShape = |build_time_decoding|::decode_value_shape(
+        |build_time_decoding|::VALUE_CLASS_INTEGER_AGGREGATE,
         0u64,
-        |btd|::EIGHTBYTE_INTEGER,
-        |btd|::EIGHTBYTE_SSE,
+        0u8,
+        0u8,
+        4u64,
+        2u64
+    );
+    let sh_integer: |build_time_decoding|::DecodedValueShape = |build_time_decoding|::decode_value_shape(
+        |build_time_decoding|::VALUE_CLASS_INTEGER,
+        0u64,
+        0u8,
+        0u8,
+        4u64,
+        2u64
+    );
+    let sh_sysv: |build_time_decoding|::DecodedValueShape = |build_time_decoding|::decode_value_shape(
+        |build_time_decoding|::VALUE_CLASS_SYSV_AGGREGATE,
+        0u64,
+        |build_time_decoding|::EIGHTBYTE_INTEGER,
+        |build_time_decoding|::EIGHTBYTE_SSE,
         16u64,
         8u64
     );
-    let sh_bad: |btd|::DecodedValueShape = |btd|::decode_value_shape(99u8, 0u64, 0u8, 0u8, 4u64, 2u64);
-    require_ok(sh_agg.status == |btd|::DECODE_OK && sh_agg.class_tag == |btd|::VALUE_CLASS_INTEGER_AGGREGATE && sh_agg.byte_size == 4u32 && sh_agg.alignment == 2u16);
-    require_ok(sh_int.status == |btd|::DECODE_OK && sh_int.class_tag == |btd|::VALUE_CLASS_INTEGER);
-    require_ok(sh_sysv.status == |btd|::DECODE_OK && sh_sysv.sysv_first == |btd|::EIGHTBYTE_INTEGER && sh_sysv.sysv_second == |btd|::EIGHTBYTE_SSE);
-    require_ok(sh_bad.status == |btd|::DECODE_ERR_UNKNOWN_VARIANT);
+    let sh_bad: |build_time_decoding|::DecodedValueShape = |build_time_decoding|::decode_value_shape(99u8, 0u64, 0u8, 0u8, 4u64, 2u64);
+    require_ok(sh_agg.status == |build_time_decoding|::DECODE_OK && sh_agg.class_tag == |build_time_decoding|::VALUE_CLASS_INTEGER_AGGREGATE && sh_agg.byte_size == 4u32
+        && sh_agg.alignment == 2u16);
+    require_ok(sh_integer.status == |build_time_decoding|::DECODE_OK && sh_integer.class_tag == |build_time_decoding|::VALUE_CLASS_INTEGER);
+    require_ok(sh_sysv.status == |build_time_decoding|::DECODE_OK && sh_sysv.sysv_first == |build_time_decoding|::EIGHTBYTE_INTEGER && sh_sysv.sysv_second == |build_time_decoding|::EIGHTBYTE_SSE);
+    require_ok(sh_bad.status == |build_time_decoding|::DECODE_ERR_UNKNOWN_VARIANT);
 }
 
 public machine test_build_time_decoding_locations_entry_control_and_state_plan()
@@ -337,21 +419,31 @@ public machine test_build_time_decoding_locations_entry_control_and_state_plan()
     crashes? Trap
 {
     // Register & location decoding (Register, Stack, Indirect, range checks).
-    let loc_reg: |btd|::DecodedValueLocation = |btd|::decode_value_location(|btd|::LOC_REGISTER, |btd|::REG_AARCH64_X, 0u64, 0u8, false, 0u64, 0u64, 8u64, 8u64);
-    let loc_ind: |btd|::DecodedValueLocation = |btd|::decode_value_location(
-        |btd|::LOC_INDIRECT,
-        |btd|::REG_X86_RAX,
+    let location_register: |build_time_decoding|::DecodedValueLocation = |build_time_decoding|::decode_value_location(
+        |build_time_decoding|::LOC_REGISTER,
+        |build_time_decoding|::REG_AARCH64_X,
         0u64,
-        |btd|::INDIRECT_PTR_REGISTER,
+        0u8,
+        false,
+        0u64,
+        0u64,
+        8u64,
+        8u64
+    );
+    let location_ind: |build_time_decoding|::DecodedValueLocation = |build_time_decoding|::decode_value_location(
+        |build_time_decoding|::LOC_INDIRECT,
+        |build_time_decoding|::REG_X86_RAX,
+        0u64,
+        |build_time_decoding|::INDIRECT_PTR_REGISTER,
         true,
         32u64,
         0u64,
         24u64,
         8u64
     );
-    let loc_bad_reg: |btd|::DecodedValueLocation = |btd|::decode_value_location(
-        |btd|::LOC_REGISTER,
-        |btd|::REG_AARCH64_X,
+    let location_bad_register: |build_time_decoding|::DecodedValueLocation = |build_time_decoding|::decode_value_location(
+        |build_time_decoding|::LOC_REGISTER,
+        |build_time_decoding|::REG_AARCH64_X,
         300u64,
         0u8,
         false,
@@ -360,40 +452,49 @@ public machine test_build_time_decoding_locations_entry_control_and_state_plan()
         8u64,
         8u64
     );
-    require_ok(loc_reg.status == |btd|::DECODE_OK && loc_reg.reg_family == |btd|::REG_AARCH64_X && loc_reg.byte_size == 8u32);
-    require_ok(loc_ind.status == |btd|::DECODE_OK && loc_ind.has_copy && loc_ind.stack_byte_offset == 32u32);
-    require_ok(loc_bad_reg.status == |btd|::DECODE_ERR_RANGE_U8);
+    require_ok(location_register.status == |build_time_decoding|::DECODE_OK && location_register.reg_family == |build_time_decoding|::REG_AARCH64_X
+        && location_register.byte_size == 8u32);
+    require_ok(location_ind.status == |build_time_decoding|::DECODE_OK && location_ind.has_copy && location_ind.stack_byte_offset == 32u32);
+    require_ok(location_bad_register.status == |build_time_decoding|::DECODE_ERR_RANGE_U8);
 
     // EntryControl policy derivation (`call_plan_decodes_without_foreign_abi_tag`).
-    let ctrl_call: |btd|::DecodedEntryControl = |btd|::decode_entry_control_and_policy(|btd|::ENTRY_CTRL_CALL_RETURN, 0u8, 0u64, 0u64, true);
-    let ctrl_sys0: |btd|::DecodedEntryControl = |btd|::decode_entry_control_and_policy(
-        |btd|::ENTRY_CTRL_SUPERVISOR_CALL,
-        |btd|::REG_AARCH64_X,
+    let ctrl_call: |build_time_decoding|::DecodedEntryControl = |build_time_decoding|::decode_entry_control_and_policy(
+        |build_time_decoding|::ENTRY_CTRL_CALL_RETURN,
+        0u8,
+        0u64,
+        0u64,
+        true
+    );
+    let ctrl_sys0: |build_time_decoding|::DecodedEntryControl = |build_time_decoding|::decode_entry_control_and_policy(
+        |build_time_decoding|::ENTRY_CTRL_SUPERVISOR_CALL,
+        |build_time_decoding|::REG_AARCH64_X,
         8u64,
         0u64,
         true
     );
-    let ctrl_sys0_nosys: |btd|::DecodedEntryControl = |btd|::decode_entry_control_and_policy(
-        |btd|::ENTRY_CTRL_SUPERVISOR_CALL,
-        |btd|::REG_AARCH64_X,
+    let ctrl_sys0_nosys: |build_time_decoding|::DecodedEntryControl = |build_time_decoding|::decode_entry_control_and_policy(
+        |build_time_decoding|::ENTRY_CTRL_SUPERVISOR_CALL,
+        |build_time_decoding|::REG_AARCH64_X,
         8u64,
         0u64,
         false
     );
-    let ctrl_sys1: |btd|::DecodedEntryControl = |btd|::decode_entry_control_and_policy(
-        |btd|::ENTRY_CTRL_SUPERVISOR_CALL,
-        |btd|::REG_AARCH64_X,
+    let ctrl_sys1: |build_time_decoding|::DecodedEntryControl = |build_time_decoding|::decode_entry_control_and_policy(
+        |build_time_decoding|::ENTRY_CTRL_SUPERVISOR_CALL,
+        |build_time_decoding|::REG_AARCH64_X,
         8u64,
         1u64,
         true
     );
-    require_ok(ctrl_call.status == |btd|::DECODE_OK && ctrl_call.derived_policy == |btd|::DERIVED_POLICY_NATIVE);
-    require_ok(ctrl_sys0.status == |btd|::DECODE_OK && ctrl_sys0.derived_policy == |btd|::DERIVED_POLICY_NATIVE_SYSCALL && ctrl_sys0.number_reg_index == 8u8);
-    require_ok(ctrl_sys0_nosys.status == |btd|::DECODE_OK && ctrl_sys0_nosys.derived_policy == |btd|::DERIVED_POLICY_NATIVE);
-    require_ok(ctrl_sys1.status == |btd|::DECODE_OK && ctrl_sys1.derived_policy == |btd|::DERIVED_POLICY_NATIVE && ctrl_sys1.immediate == 1u16);
+    require_ok(ctrl_call.status == |build_time_decoding|::DECODE_OK && ctrl_call.derived_policy == |build_time_decoding|::DERIVED_POLICY_NATIVE);
+    require_ok(ctrl_sys0.status == |build_time_decoding|::DECODE_OK && ctrl_sys0.derived_policy == |build_time_decoding|::DERIVED_POLICY_NATIVE_SYSCALL
+        && ctrl_sys0.number_reg_index == 8u8);
+    require_ok(ctrl_sys0_nosys.status == |build_time_decoding|::DECODE_OK && ctrl_sys0_nosys.derived_policy == |build_time_decoding|::DERIVED_POLICY_NATIVE);
+    require_ok(ctrl_sys1.status == |build_time_decoding|::DECODE_OK && ctrl_sys1.derived_policy == |build_time_decoding|::DERIVED_POLICY_NATIVE
+        && ctrl_sys1.immediate == 1u16);
 
     // StatePlan & MachineStateSet bitmask decoding.
-    let flags_gf: |btd|::MachineStateFlags = |btd|::MachineStateFlags {
+    let flags_gf: |build_time_decoding|::MachineStateFlags = |build_time_decoding|::MachineStateFlags {
         general_registers: true,
         vector_registers: false,
         flags: true,
@@ -404,7 +505,7 @@ public machine test_build_time_decoding_locations_entry_control_and_state_plan()
         debug_state: false,
         extended_state: false
     };
-    let flags_none: |btd|::MachineStateFlags = |btd|::MachineStateFlags {
+    let flags_none: |build_time_decoding|::MachineStateFlags = |build_time_decoding|::MachineStateFlags {
         general_registers: false,
         vector_registers: false,
         flags: false,
@@ -415,55 +516,55 @@ public machine test_build_time_decoding_locations_entry_control_and_state_plan()
         debug_state: false,
         extended_state: false
     };
-    let sp_ok: |btd|::DecodedStatePlan = |btd|::decode_state_plan(
-        |btd|::REGIME_AARCH64_A64,
+    let sp_ok: |build_time_decoding|::DecodedStatePlan = |build_time_decoding|::decode_state_plan(
+        |build_time_decoding|::REGIME_AARCH64_A64,
         1u64,
         flags_gf,
         flags_none,
         flags_gf,
         flags_none,
-        |btd|::STACK_DEDICATED,
+        |build_time_decoding|::STACK_DEDICATED,
         2u64,
-        |btd|::PREEMPT_NESTABLE,
+        |build_time_decoding|::PREEMPT_NESTABLE,
         4u64
     );
-    let sp_bad_el: |btd|::DecodedStatePlan = |btd|::decode_state_plan(
-        |btd|::REGIME_AARCH64_A64,
+    let sp_bad_el: |build_time_decoding|::DecodedStatePlan = |build_time_decoding|::decode_state_plan(
+        |build_time_decoding|::REGIME_AARCH64_A64,
         300u64,
         flags_none,
         flags_none,
         flags_none,
         flags_none,
-        |btd|::STACK_INTERRUPTED,
+        |build_time_decoding|::STACK_INTERRUPTED,
         0u64,
-        |btd|::PREEMPT_MASKED,
+        |build_time_decoding|::PREEMPT_MASKED,
         0u64
     );
-    require_ok(sp_ok.status == |btd|::DECODE_OK && sp_ok.exception_level == 1u8 && sp_ok.interrupted_mask == 5u16 && sp_ok.stack_class == 2u16
+    require_ok(sp_ok.status == |build_time_decoding|::DECODE_OK && sp_ok.exception_level == 1u8 && sp_ok.interrupted_mask == 5u16 && sp_ok.stack_class == 2u16
         && sp_ok.preemption_max_depth == 4u16);
-    require_ok(sp_bad_el.status == |btd|::DECODE_ERR_RANGE_U8);
+    require_ok(sp_bad_el.status == |build_time_decoding|::DECODE_ERR_RANGE_U8);
 
     // RISC-V 64 registers (0..=31 admitted, 32 rejected) and REGIME_RISCV64 state plan.
-    let rv_x_ok: |btd|::DecodedRegister = |btd|::decode_register(|btd|::REG_RISCV_X, 17u64);
-    let rv_f_ok: |btd|::DecodedRegister = |btd|::decode_register(|btd|::REG_RISCV_F, 31u64);
-    let rv_x_bad: |btd|::DecodedRegister = |btd|::decode_register(|btd|::REG_RISCV_X, 32u64);
-    let rv_f_bad: |btd|::DecodedRegister = |btd|::decode_register(|btd|::REG_RISCV_F, 32u64);
-    require_ok(rv_x_ok.status == |btd|::DECODE_OK && rv_x_ok.family == |btd|::REG_RISCV_X && rv_x_ok.index == 17u8);
-    require_ok(rv_f_ok.status == |btd|::DECODE_OK && rv_f_ok.family == |btd|::REG_RISCV_F && rv_f_ok.index == 31u8);
-    require_ok(rv_x_bad.status == |btd|::DECODE_ERR_RANGE_U8 && rv_f_bad.status == |btd|::DECODE_ERR_RANGE_U8);
-    let sp_rv: |btd|::DecodedStatePlan = |btd|::decode_state_plan(
-        |btd|::REGIME_RISCV64,
+    let rv_x_ok: |build_time_decoding|::DecodedRegister = |build_time_decoding|::decode_register(|build_time_decoding|::REG_RISCV_X, 17u64);
+    let rv_f_ok: |build_time_decoding|::DecodedRegister = |build_time_decoding|::decode_register(|build_time_decoding|::REG_RISCV_F, 31u64);
+    let rv_x_bad: |build_time_decoding|::DecodedRegister = |build_time_decoding|::decode_register(|build_time_decoding|::REG_RISCV_X, 32u64);
+    let rv_f_bad: |build_time_decoding|::DecodedRegister = |build_time_decoding|::decode_register(|build_time_decoding|::REG_RISCV_F, 32u64);
+    require_ok(rv_x_ok.status == |build_time_decoding|::DECODE_OK && rv_x_ok.family == |build_time_decoding|::REG_RISCV_X && rv_x_ok.index == 17u8);
+    require_ok(rv_f_ok.status == |build_time_decoding|::DECODE_OK && rv_f_ok.family == |build_time_decoding|::REG_RISCV_F && rv_f_ok.index == 31u8);
+    require_ok(rv_x_bad.status == |build_time_decoding|::DECODE_ERR_RANGE_U8 && rv_f_bad.status == |build_time_decoding|::DECODE_ERR_RANGE_U8);
+    let sp_rv: |build_time_decoding|::DecodedStatePlan = |build_time_decoding|::decode_state_plan(
+        |build_time_decoding|::REGIME_RISCV64,
         0u64,
         flags_none,
         flags_none,
         flags_none,
         flags_gf,
-        |btd|::STACK_PROVIDER_SELECTED,
+        |build_time_decoding|::STACK_PROVIDER_SELECTED,
         0u64,
-        |btd|::PREEMPT_NOT_APPLICABLE,
+        |build_time_decoding|::PREEMPT_NOT_APPLICABLE,
         0u64
     );
-    require_ok(sp_rv.status == |btd|::DECODE_OK && sp_rv.regime_kind == |btd|::REGIME_RISCV64 && sp_rv.permitted_transitive_mask == 5u16);
+    require_ok(sp_rv.status == |build_time_decoding|::DECODE_OK && sp_rv.regime_kind == |build_time_decoding|::REGIME_RISCV64 && sp_rv.permitted_transitive_mask == 5u16);
 }
 
 public machine test_boundary_signatures_dispatch_projection_and_nested_paths()
@@ -473,17 +574,17 @@ public machine test_boundary_signatures_dispatch_projection_and_nested_paths()
     mutable workspace: PlanTestStorage;
     // 1. Direct twin of Rust `dispatch_projection_preserves_public_ordinals_and_native_only_lanes`
     //    (`boundary_signatures.rs:199-272`) — without and with a private callback lane.
-    let simple_shapes: [|bs|::BoundaryShapeNode; 2] = [
-        |bs|::BoundaryShapeNode {
-            class_tag: |bs|::SHAPE_CLASS_REFERENCE,
+    let simple_shapes: [|boundary_signatures|::BoundaryShapeNode; 2] = [
+        |boundary_signatures|::BoundaryShapeNode {
+            class_tag: |boundary_signatures|::SHAPE_CLASS_REFERENCE,
             element_shape: 0u16,
             first_field: 0u16,
             field_count: 0u16,
             byte_size: 8u32,
             alignment: 8u16
         },
-        |bs|::BoundaryShapeNode {
-            class_tag: |bs|::SHAPE_CLASS_INTEGER,
+        |boundary_signatures|::BoundaryShapeNode {
+            class_tag: |boundary_signatures|::SHAPE_CLASS_INTEGER,
             element_shape: 0u16,
             first_field: 0u16,
             field_count: 0u16,
@@ -491,33 +592,33 @@ public machine test_boundary_signatures_dispatch_projection_and_nested_paths()
             alignment: 8u16
         }
     ];
-    let empty_fields: [|bs|::BoundaryFieldEdge; 0] = [];
-    let params_two: [u16; 2] = [0u16, 1u16];
+    let empty_fields: [|boundary_signatures|::BoundaryFieldEdge; 0] = [];
+    let parameters_two: [u16; 2] = [0u16, 1u16];
 
     // Without private callback: native ordinals [0 (formal 0), 1 (formal 1)], dispatch-only formal 0 -> wire ordinal 0 for formal 1.
-    let native_no_cb: [|bs|::NativeParamGeometryRow; 2] = [
-        |bs|::NativeParamGeometryRow {
+    let native_no_cb: [|boundary_signatures|::NativeParamGeometryRow; 2] = [
+        |boundary_signatures|::NativeParamGeometryRow {
             identity: 1u64,
             native_ordinal: 0u32,
-            origin_kind: |bs|::NATIVE_ORIGIN_SEMANTIC_FORMAL,
+            origin_kind: |boundary_signatures|::NATIVE_ORIGIN_SEMANTIC_FORMAL,
             formal_ordinal: 0u32,
-            shape_kind: |bs|::NATIVE_SHAPE_SEMANTIC,
+            shape_kind: |boundary_signatures|::NATIVE_SHAPE_SEMANTIC,
             semantic_root: 0u16
         },
-        |bs|::NativeParamGeometryRow {
+        |boundary_signatures|::NativeParamGeometryRow {
             identity: 2u64,
             native_ordinal: 1u32,
-            origin_kind: |bs|::NATIVE_ORIGIN_SEMANTIC_FORMAL,
+            origin_kind: |boundary_signatures|::NATIVE_ORIGIN_SEMANTIC_FORMAL,
             formal_ordinal: 1u32,
-            shape_kind: |bs|::NATIVE_SHAPE_SEMANTIC,
+            shape_kind: |boundary_signatures|::NATIVE_SHAPE_SEMANTIC,
             semantic_root: 1u16
         }
     ];
-    let place_one: |bs|::ValidatedCallPlacements = |bs|::ValidatedCallPlacements { parameter_count: 1u64, has_result: false };
-    let move_no_cb: |bs|::OpaqueMovementSummary = |bs|::resolve_opaque_representation_movement_into(
+    let place_one: |boundary_signatures|::ValidatedCallPlacements = |boundary_signatures|::ValidatedCallPlacements { parameter_count: 1u64, has_result: false };
+    let move_no_cb: |boundary_signatures|::OpaqueMovementSummary = |boundary_signatures|::resolve_opaque_representation_movement_into(
         @simple_shapes[..],
         @empty_fields[..],
-        @params_two[..],
+        @parameters_two[..],
         false,
         0u16,
         @native_no_cb[..],
@@ -529,15 +630,15 @@ public machine test_boundary_signatures_dispatch_projection_and_nested_paths()
         @mutable workspace.current[..],
         @mutable workspace.scratch[..],
         @mutable workspace.output[..],
-        @mutable workspace.state[..],
+        @mutable workspace.state [..],
         @mutable workspace.seen[..]
     );
-    require_ok(move_no_cb.status == |bs|::OPAQUE_MOVE_OK && move_no_cb.role == |bs|::MOVEMENT_ROLE_PARAMETER && move_no_cb.formal_ordinal == 1u32
-        && move_no_cb.native_ordinal == 1u32 && move_no_cb.wire_ordinal == 0u64 && move_no_cb.path_len == 0u64);
-    let move_no_cb_disp: |bs|::OpaqueMovementSummary = |bs|::resolve_opaque_representation_movement_into(
+    require_ok(move_no_cb.status == |boundary_signatures|::OPAQUE_MOVE_OK && move_no_cb.role == |boundary_signatures|::MOVEMENT_ROLE_PARAMETER
+        && move_no_cb.formal_ordinal == 1u32 && move_no_cb.native_ordinal == 1u32 && move_no_cb.wire_ordinal == 0u64 && move_no_cb.path_len == 0u64);
+    let move_no_cb_displacement: |boundary_signatures|::OpaqueMovementSummary = |boundary_signatures|::resolve_opaque_representation_movement_into(
         @simple_shapes[..],
         @empty_fields[..],
-        @params_two[..],
+        @parameters_two[..],
         false,
         0u16,
         @native_no_cb[..],
@@ -549,43 +650,43 @@ public machine test_boundary_signatures_dispatch_projection_and_nested_paths()
         @mutable workspace.current[..],
         @mutable workspace.scratch[..],
         @mutable workspace.output[..],
-        @mutable workspace.state[..],
+        @mutable workspace.state [..],
         @mutable workspace.seen[..]
     );
-    require_ok(move_no_cb_disp.status == |bs|::OPAQUE_MOVE_ERR_DISPATCH_ONLY_FORMAL);
+    require_ok(move_no_cb_displacement.status == |boundary_signatures|::OPAQUE_MOVE_ERR_DISPATCH_ONLY_FORMAL);
 
     // With intervening private callback: native ordinals [0 (formal 0), 1 (private callback), 2 (formal 1)] -> wire ordinal 1 for formal 1.
-    let native_with_cb: [|bs|::NativeParamGeometryRow; 3] = [
-        |bs|::NativeParamGeometryRow {
+    let native_with_cb: [|boundary_signatures|::NativeParamGeometryRow; 3] = [
+        |boundary_signatures|::NativeParamGeometryRow {
             identity: 1u64,
             native_ordinal: 0u32,
-            origin_kind: |bs|::NATIVE_ORIGIN_SEMANTIC_FORMAL,
+            origin_kind: |boundary_signatures|::NATIVE_ORIGIN_SEMANTIC_FORMAL,
             formal_ordinal: 0u32,
-            shape_kind: |bs|::NATIVE_SHAPE_SEMANTIC,
+            shape_kind: |boundary_signatures|::NATIVE_SHAPE_SEMANTIC,
             semantic_root: 0u16
         },
-        |bs|::NativeParamGeometryRow {
+        |boundary_signatures|::NativeParamGeometryRow {
             identity: 2u64,
             native_ordinal: 1u32,
-            origin_kind: |bs|::NATIVE_ORIGIN_PRIVATE_CALLBACK,
+            origin_kind: |boundary_signatures|::NATIVE_ORIGIN_PRIVATE_CALLBACK,
             formal_ordinal: 0u32,
-            shape_kind: |bs|::NATIVE_SHAPE_TARGET_FN_PTR,
+            shape_kind: |boundary_signatures|::NATIVE_SHAPE_TARGET_FN_PTR,
             semantic_root: 0u16
         },
-        |bs|::NativeParamGeometryRow {
+        |boundary_signatures|::NativeParamGeometryRow {
             identity: 3u64,
             native_ordinal: 2u32,
-            origin_kind: |bs|::NATIVE_ORIGIN_SEMANTIC_FORMAL,
+            origin_kind: |boundary_signatures|::NATIVE_ORIGIN_SEMANTIC_FORMAL,
             formal_ordinal: 1u32,
-            shape_kind: |bs|::NATIVE_SHAPE_SEMANTIC,
+            shape_kind: |boundary_signatures|::NATIVE_SHAPE_SEMANTIC,
             semantic_root: 1u16
         }
     ];
-    let place_two: |bs|::ValidatedCallPlacements = |bs|::ValidatedCallPlacements { parameter_count: 2u64, has_result: false };
-    let move_with_cb: |bs|::OpaqueMovementSummary = |bs|::resolve_opaque_representation_movement_into(
+    let place_two: |boundary_signatures|::ValidatedCallPlacements = |boundary_signatures|::ValidatedCallPlacements { parameter_count: 2u64, has_result: false };
+    let move_with_cb: |boundary_signatures|::OpaqueMovementSummary = |boundary_signatures|::resolve_opaque_representation_movement_into(
         @simple_shapes[..],
         @empty_fields[..],
-        @params_two[..],
+        @parameters_two[..],
         false,
         0u16,
         @native_with_cb[..],
@@ -597,15 +698,15 @@ public machine test_boundary_signatures_dispatch_projection_and_nested_paths()
         @mutable workspace.current[..],
         @mutable workspace.scratch[..],
         @mutable workspace.output[..],
-        @mutable workspace.state[..],
+        @mutable workspace.state [..],
         @mutable workspace.seen[..]
     );
-    require_ok(move_with_cb.status == |bs|::OPAQUE_MOVE_OK && move_with_cb.role == |bs|::MOVEMENT_ROLE_PARAMETER && move_with_cb.formal_ordinal == 1u32
-        && move_with_cb.native_ordinal == 2u32 && move_with_cb.wire_ordinal == 1u64 && move_with_cb.path_len == 0u64);
-    let move_with_cb_disp: |bs|::OpaqueMovementSummary = |bs|::resolve_opaque_representation_movement_into(
+    require_ok(move_with_cb.status == |boundary_signatures|::OPAQUE_MOVE_OK && move_with_cb.role == |boundary_signatures|::MOVEMENT_ROLE_PARAMETER
+        && move_with_cb.formal_ordinal == 1u32 && move_with_cb.native_ordinal == 2u32 && move_with_cb.wire_ordinal == 1u64 && move_with_cb.path_len == 0u64);
+    let move_with_cb_displacement: |boundary_signatures|::OpaqueMovementSummary = |boundary_signatures|::resolve_opaque_representation_movement_into(
         @simple_shapes[..],
         @empty_fields[..],
-        @params_two[..],
+        @parameters_two[..],
         false,
         0u16,
         @native_with_cb[..],
@@ -617,10 +718,10 @@ public machine test_boundary_signatures_dispatch_projection_and_nested_paths()
         @mutable workspace.current[..],
         @mutable workspace.scratch[..],
         @mutable workspace.output[..],
-        @mutable workspace.state[..],
+        @mutable workspace.state [..],
         @mutable workspace.seen[..]
     );
-    require_ok(move_with_cb_disp.status == |bs|::OPAQUE_MOVE_ERR_DISPATCH_ONLY_FORMAL);
+    require_ok(move_with_cb_displacement.status == |boundary_signatures|::OPAQUE_MOVE_ERR_DISPATCH_ONLY_FORMAL);
 
     // 2. Nested Record -> FixedArray -> Record forward path order + Result role + batch validation.
     //    Shape graph (postorder):
@@ -629,41 +730,41 @@ public machine test_boundary_signatures_dispatch_projection_and_nested_paths()
     //      2: Record { fields[0..2] = (1, 0) }  -> field ordinal 1 holds shape 0
     //      3: FixedArray { element: 2 }         -> FixedArrayElement -> RecordField(1)
     //      4: Record { fields[2..4] = (1, 3) }  -> RecordField(1) -> FixedArrayElement -> RecordField(1)
-    let nested_shapes: [|bs|::BoundaryShapeNode; 5] = [
-        |bs|::BoundaryShapeNode {
-            class_tag: |bs|::SHAPE_CLASS_INTEGER,
+    let nested_shapes: [|boundary_signatures|::BoundaryShapeNode; 5] = [
+        |boundary_signatures|::BoundaryShapeNode {
+            class_tag: |boundary_signatures|::SHAPE_CLASS_INTEGER,
             element_shape: 0u16,
             first_field: 0u16,
             field_count: 0u16,
             byte_size: 8u32,
             alignment: 8u16
         },
-        |bs|::BoundaryShapeNode {
-            class_tag: |bs|::SHAPE_CLASS_FLOAT,
+        |boundary_signatures|::BoundaryShapeNode {
+            class_tag: |boundary_signatures|::SHAPE_CLASS_FLOAT,
             element_shape: 0u16,
             first_field: 0u16,
             field_count: 0u16,
             byte_size: 4u32,
             alignment: 4u16
         },
-        |bs|::BoundaryShapeNode {
-            class_tag: |bs|::SHAPE_CLASS_RECORD,
+        |boundary_signatures|::BoundaryShapeNode {
+            class_tag: |boundary_signatures|::SHAPE_CLASS_RECORD,
             element_shape: 0u16,
             first_field: 0u16,
             field_count: 2u16,
             byte_size: 16u32,
             alignment: 8u16
         },
-        |bs|::BoundaryShapeNode {
-            class_tag: |bs|::SHAPE_CLASS_FIXED_ARRAY,
+        |boundary_signatures|::BoundaryShapeNode {
+            class_tag: |boundary_signatures|::SHAPE_CLASS_FIXED_ARRAY,
             element_shape: 2u16,
             first_field: 0u16,
             field_count: 0u16,
             byte_size: 32u32,
             alignment: 8u16
         },
-        |bs|::BoundaryShapeNode {
-            class_tag: |bs|::SHAPE_CLASS_RECORD,
+        |boundary_signatures|::BoundaryShapeNode {
+            class_tag: |boundary_signatures|::SHAPE_CLASS_RECORD,
             element_shape: 0u16,
             first_field: 2u16,
             field_count: 2u16,
@@ -671,19 +772,19 @@ public machine test_boundary_signatures_dispatch_projection_and_nested_paths()
             alignment: 8u16
         }
     ];
-    let nested_fields: [|bs|::BoundaryFieldEdge; 4] = [
-        |bs|::BoundaryFieldEdge { shape: 1u16, byte_offset: 0u32 },
-        |bs|::BoundaryFieldEdge { shape: 0u16, byte_offset: 8u32 },
-        |bs|::BoundaryFieldEdge { shape: 1u16, byte_offset: 0u32 },
-        |bs|::BoundaryFieldEdge { shape: 3u16, byte_offset: 8u32 }
+    let nested_fields: [|boundary_signatures|::BoundaryFieldEdge; 4] = [
+        |boundary_signatures|::BoundaryFieldEdge { shape: 1u16, byte_offset: 0u32 },
+        |boundary_signatures|::BoundaryFieldEdge { shape: 0u16, byte_offset: 8u32 },
+        |boundary_signatures|::BoundaryFieldEdge { shape: 1u16, byte_offset: 0u32 },
+        |boundary_signatures|::BoundaryFieldEdge { shape: 3u16, byte_offset: 8u32 }
     ];
-    let params_empty: [u16; 0] = [];
-    let native_empty: [|bs|::NativeParamGeometryRow; 0] = [];
-    let place_res: |bs|::ValidatedCallPlacements = |bs|::ValidatedCallPlacements { parameter_count: 0u64, has_result: true };
-    let res_move: |bs|::OpaqueMovementSummary = |bs|::resolve_opaque_representation_movement_into(
+    let parameters_empty: [u16; 0] = [];
+    let native_empty: [|boundary_signatures|::NativeParamGeometryRow; 0] = [];
+    let place_res: |boundary_signatures|::ValidatedCallPlacements = |boundary_signatures|::ValidatedCallPlacements { parameter_count: 0u64, has_result: true };
+    let res_move: |boundary_signatures|::OpaqueMovementSummary = |boundary_signatures|::resolve_opaque_representation_movement_into(
         @nested_shapes[..],
         @nested_fields[..],
-        @params_empty[..],
+        @parameters_empty[..],
         true,
         4u16,
         @native_empty[..],
@@ -695,19 +796,19 @@ public machine test_boundary_signatures_dispatch_projection_and_nested_paths()
         @mutable workspace.current[..],
         @mutable workspace.scratch[..],
         @mutable workspace.output[..],
-        @mutable workspace.state[..],
+        @mutable workspace.state [..],
         @mutable workspace.seen[..]
     );
-    require_ok(res_move.status == |bs|::OPAQUE_MOVE_OK && res_move.role == |bs|::MOVEMENT_ROLE_RESULT && res_move.path_len == 3u64 && workspace.output[0u64].kind == |bs|::PATH_ELEM_RECORD_FIELD
-        && workspace.output[0u64].field_ordinal == 1u16 && workspace.output[1u64].kind == |bs|::PATH_ELEM_FIXED_ARRAY_ELEMENT && workspace.output[2u64].kind == |bs|::PATH_ELEM_RECORD_FIELD
-        && workspace.output[2u64].field_ordinal == 1u16);
+    require_ok(res_move.status == |boundary_signatures|::OPAQUE_MOVE_OK && res_move.role == |boundary_signatures|::MOVEMENT_ROLE_RESULT && res_move.path_len == 3u64
+        && workspace.output[0u64].kind == |boundary_signatures|::PATH_ELEM_RECORD_FIELD && workspace.output[0u64].field_ordinal == 1u16 && workspace.output[1u64].kind == |boundary_signatures|::PATH_ELEM_FIXED_ARRAY_ELEMENT
+        && workspace.output[2u64].kind == |boundary_signatures|::PATH_ELEM_RECORD_FIELD && workspace.output[2u64].field_ordinal == 1u16);
 
     let batch_roots: [u16; 1] = [0u16];
     let empty_roots: [u16; 0] = [];
-    require_ok(|bs|::validate_opaque_movements_into(
+    require_ok(|boundary_signatures|::validate_opaque_movements_into(
         @nested_shapes[..],
         @nested_fields[..],
-        @params_empty[..],
+        @parameters_empty[..],
         true,
         4u16,
         @native_empty[..],
@@ -719,13 +820,13 @@ public machine test_boundary_signatures_dispatch_projection_and_nested_paths()
         @mutable workspace.current[..],
         @mutable workspace.scratch[..],
         @mutable workspace.output[..],
-        @mutable workspace.state[..],
+        @mutable workspace.state [..],
         @mutable workspace.seen[..]
-    ) == |bs|::OPAQUE_MOVE_OK);
-    require_ok(|bs|::validate_opaque_movements_into(
+    ) == |boundary_signatures|::OPAQUE_MOVE_OK);
+    require_ok(|boundary_signatures|::validate_opaque_movements_into(
         @nested_shapes[..],
         @nested_fields[..],
-        @params_empty[..],
+        @parameters_empty[..],
         false,
         0u16,
         @native_empty[..],
@@ -737,9 +838,9 @@ public machine test_boundary_signatures_dispatch_projection_and_nested_paths()
         @mutable workspace.current[..],
         @mutable workspace.scratch[..],
         @mutable workspace.output[..],
-        @mutable workspace.state[..],
+        @mutable workspace.state [..],
         @mutable workspace.seen[..]
-    ) == |bs|::OPAQUE_MOVE_OK);
+    ) == |boundary_signatures|::OPAQUE_MOVE_OK);
 }
 
 public machine test_boundary_signatures_fail_closed_invariants()
@@ -747,43 +848,43 @@ public machine test_boundary_signatures_fail_closed_invariants()
     crashes? Trap
 {
     mutable workspace: PlanTestStorage;
-    let empty_fields: [|bs|::BoundaryFieldEdge; 0] = [];
+    let empty_fields: [|boundary_signatures|::BoundaryFieldEdge; 0] = [];
 
     // 1. Out-of-range shape node, unknown class, non-postorder array/record, out-of-range field span, duplicate record paths.
-    let bad_shapes: [|bs|::BoundaryShapeNode; 5] = [
-        |bs|::BoundaryShapeNode {
-            class_tag: |bs|::SHAPE_CLASS_INTEGER,
+    let bad_shapes: [|boundary_signatures|::BoundaryShapeNode; 5] = [
+        |boundary_signatures|::BoundaryShapeNode {
+            class_tag: |boundary_signatures|::SHAPE_CLASS_INTEGER,
             element_shape: 0u16,
             first_field: 0u16,
             field_count: 0u16,
             byte_size: 8u32,
             alignment: 8u16
         },
-        |bs|::BoundaryShapeNode {
-            class_tag: |bs|::SHAPE_CLASS_FIXED_ARRAY,
+        |boundary_signatures|::BoundaryShapeNode {
+            class_tag: |boundary_signatures|::SHAPE_CLASS_FIXED_ARRAY,
             element_shape: 1u16,
             first_field: 0u16,
             field_count: 0u16,
             byte_size: 8u32,
             alignment: 8u16
         },
-        |bs|::BoundaryShapeNode {
-            class_tag: |bs|::SHAPE_CLASS_RECORD,
+        |boundary_signatures|::BoundaryShapeNode {
+            class_tag: |boundary_signatures|::SHAPE_CLASS_RECORD,
             element_shape: 0u16,
             first_field: 0u16,
             field_count: 2u16,
             byte_size: 16u32,
             alignment: 8u16
         },
-        |bs|::BoundaryShapeNode {
-            class_tag: |bs|::SHAPE_CLASS_RECORD,
+        |boundary_signatures|::BoundaryShapeNode {
+            class_tag: |boundary_signatures|::SHAPE_CLASS_RECORD,
             element_shape: 0u16,
             first_field: 2u16,
             field_count: 1u16,
             byte_size: 8u32,
             alignment: 8u16
         },
-        |bs|::BoundaryShapeNode {
+        |boundary_signatures|::BoundaryShapeNode {
             class_tag: 99u8,
             element_shape: 0u16,
             first_field: 0u16,
@@ -792,12 +893,12 @@ public machine test_boundary_signatures_fail_closed_invariants()
             alignment: 8u16
         }
     ];
-    let bad_fields: [|bs|::BoundaryFieldEdge; 3] = [
-        |bs|::BoundaryFieldEdge { shape: 0u16, byte_offset: 0u32 },
-        |bs|::BoundaryFieldEdge { shape: 0u16, byte_offset: 8u32 },
-        |bs|::BoundaryFieldEdge { shape: 3u16, byte_offset: 0u32 }
+    let bad_fields: [|boundary_signatures|::BoundaryFieldEdge; 3] = [
+        |boundary_signatures|::BoundaryFieldEdge { shape: 0u16, byte_offset: 0u32 },
+        |boundary_signatures|::BoundaryFieldEdge { shape: 0u16, byte_offset: 8u32 },
+        |boundary_signatures|::BoundaryFieldEdge { shape: 3u16, byte_offset: 0u32 }
     ];
-    require_ok(|bs|::boundary_shape_path_into(
+    require_ok(|boundary_signatures|::boundary_shape_path_into(
         @bad_shapes[..],
         @bad_fields[..],
         9u16,
@@ -805,9 +906,9 @@ public machine test_boundary_signatures_fail_closed_invariants()
         @mutable workspace.stack[..],
         @mutable workspace.current[..],
         @mutable workspace.output[..],
-        @mutable workspace.state[..]
-    ).status == |bs|::OPAQUE_MOVE_ERR_SHAPE_OUT_OF_RANGE);
-    require_ok(|bs|::boundary_shape_path_into(
+        @mutable workspace.state [..]
+    ).status == |boundary_signatures|::OPAQUE_MOVE_ERR_SHAPE_OUT_OF_RANGE);
+    require_ok(|boundary_signatures|::boundary_shape_path_into(
         @bad_shapes[..],
         @bad_fields[..],
         1u16,
@@ -815,9 +916,9 @@ public machine test_boundary_signatures_fail_closed_invariants()
         @mutable workspace.stack[..],
         @mutable workspace.current[..],
         @mutable workspace.output[..],
-        @mutable workspace.state[..]
-    ).status == |bs|::OPAQUE_MOVE_ERR_FIXED_ARRAY_NOT_POSTORDER);
-    require_ok(|bs|::boundary_shape_path_into(
+        @mutable workspace.state [..]
+    ).status == |boundary_signatures|::OPAQUE_MOVE_ERR_FIXED_ARRAY_NOT_POSTORDER);
+    require_ok(|boundary_signatures|::boundary_shape_path_into(
         @bad_shapes[..],
         @bad_fields[..],
         2u16,
@@ -825,9 +926,9 @@ public machine test_boundary_signatures_fail_closed_invariants()
         @mutable workspace.stack[..],
         @mutable workspace.current[..],
         @mutable workspace.output[..],
-        @mutable workspace.state[..]
-    ).status == |bs|::OPAQUE_MOVE_ERR_MULTIPLE_RECORD_FIELD_PATHS);
-    require_ok(|bs|::boundary_shape_path_into(
+        @mutable workspace.state [..]
+    ).status == |boundary_signatures|::OPAQUE_MOVE_ERR_MULTIPLE_RECORD_FIELD_PATHS);
+    require_ok(|boundary_signatures|::boundary_shape_path_into(
         @bad_shapes[..],
         @bad_fields[..],
         3u16,
@@ -835,9 +936,9 @@ public machine test_boundary_signatures_fail_closed_invariants()
         @mutable workspace.stack[..],
         @mutable workspace.current[..],
         @mutable workspace.output[..],
-        @mutable workspace.state[..]
-    ).status == |bs|::OPAQUE_MOVE_ERR_RECORD_NOT_POSTORDER);
-    require_ok(|bs|::boundary_shape_path_into(
+        @mutable workspace.state [..]
+    ).status == |boundary_signatures|::OPAQUE_MOVE_ERR_RECORD_NOT_POSTORDER);
+    require_ok(|boundary_signatures|::boundary_shape_path_into(
         @bad_shapes[..],
         @bad_fields[..],
         4u16,
@@ -845,9 +946,9 @@ public machine test_boundary_signatures_fail_closed_invariants()
         @mutable workspace.stack[..],
         @mutable workspace.current[..],
         @mutable workspace.output[..],
-        @mutable workspace.state[..]
-    ).status == |bs|::OPAQUE_MOVE_ERR_UNKNOWN_SHAPE_CLASS);
-    require_ok(|bs|::boundary_shape_path_into(
+        @mutable workspace.state [..]
+    ).status == |boundary_signatures|::OPAQUE_MOVE_ERR_UNKNOWN_SHAPE_CLASS);
+    require_ok(|boundary_signatures|::boundary_shape_path_into(
         @bad_shapes[..],
         @empty_fields[..],
         2u16,
@@ -855,21 +956,21 @@ public machine test_boundary_signatures_fail_closed_invariants()
         @mutable workspace.stack[..],
         @mutable workspace.current[..],
         @mutable workspace.output[..],
-        @mutable workspace.state[..]
-    ).status == |bs|::OPAQUE_MOVE_ERR_RECORD_FIELD_SPAN_OUT_OF_RANGE);
+        @mutable workspace.state [..]
+    ).status == |boundary_signatures|::OPAQUE_MOVE_ERR_RECORD_FIELD_SPAN_OUT_OF_RANGE);
 
     // 2. Occurrence count != 1 (0 occurrences and 2 occurrences), missing result placement, missing param placement.
-    let ok_shapes: [|bs|::BoundaryShapeNode; 2] = [
-        |bs|::BoundaryShapeNode {
-            class_tag: |bs|::SHAPE_CLASS_INTEGER,
+    let ok_shapes: [|boundary_signatures|::BoundaryShapeNode; 2] = [
+        |boundary_signatures|::BoundaryShapeNode {
+            class_tag: |boundary_signatures|::SHAPE_CLASS_INTEGER,
             element_shape: 0u16,
             first_field: 0u16,
             field_count: 0u16,
             byte_size: 8u32,
             alignment: 8u16
         },
-        |bs|::BoundaryShapeNode {
-            class_tag: |bs|::SHAPE_CLASS_FLOAT,
+        |boundary_signatures|::BoundaryShapeNode {
+            class_tag: |boundary_signatures|::SHAPE_CLASS_FLOAT,
             element_shape: 0u16,
             first_field: 0u16,
             field_count: 0u16,
@@ -877,17 +978,17 @@ public machine test_boundary_signatures_fail_closed_invariants()
             alignment: 8u16
         }
     ];
-    let dup_params: [u16; 2] = [0u16, 0u16];
-    let one_param: [u16; 1] = [0u16];
-    let native_one: [|bs|::NativeParamGeometryRow; 1] = [|bs|::NativeParamGeometryRow { identity: 1u64, native_ordinal: 0u32, origin_kind: |bs|::NATIVE_ORIGIN_SEMANTIC_FORMAL, formal_ordinal: 0u32, shape_kind: |bs|::NATIVE_SHAPE_SEMANTIC, semantic_root: 0u16 }];
-    let no_place: |bs|::ValidatedCallPlacements = |bs|::ValidatedCallPlacements { parameter_count: 0u64, has_result: false };
-    let one_place: |bs|::ValidatedCallPlacements = |bs|::ValidatedCallPlacements { parameter_count: 1u64, has_result: false };
+    let dup_parameters: [u16; 2] = [0u16, 0u16];
+    let one_parameter: [u16; 1] = [0u16];
+    let native_one: [|boundary_signatures|::NativeParamGeometryRow; 1] = [|boundary_signatures|::NativeParamGeometryRow { identity: 1u64, native_ordinal: 0u32, origin_kind: |boundary_signatures|::NATIVE_ORIGIN_SEMANTIC_FORMAL, formal_ordinal: 0u32, shape_kind: |boundary_signatures|::NATIVE_SHAPE_SEMANTIC, semantic_root: 0u16 }];
+    let no_place: |boundary_signatures|::ValidatedCallPlacements = |boundary_signatures|::ValidatedCallPlacements { parameter_count: 0u64, has_result: false };
+    let one_place: |boundary_signatures|::ValidatedCallPlacements = |boundary_signatures|::ValidatedCallPlacements { parameter_count: 1u64, has_result: false };
 
     // 0 occurrences (target 1 not in params=[0] and no result)
-    require_ok(|bs|::resolve_opaque_representation_movement_into(
+    require_ok(|boundary_signatures|::resolve_opaque_representation_movement_into(
         @ok_shapes[..],
         @empty_fields[..],
-        @one_param[..],
+        @one_parameter[..],
         false,
         0u16,
         @native_one[..],
@@ -899,14 +1000,14 @@ public machine test_boundary_signatures_fail_closed_invariants()
         @mutable workspace.current[..],
         @mutable workspace.scratch[..],
         @mutable workspace.output[..],
-        @mutable workspace.state[..],
+        @mutable workspace.state [..],
         @mutable workspace.seen[..]
-    ).status == |bs|::OPAQUE_MOVE_ERR_OCCURRENCE_COUNT_NOT_ONE);
+    ).status == |boundary_signatures|::OPAQUE_MOVE_ERR_OCCURRENCE_COUNT_NOT_ONE);
     // 2 occurrences (params=[0, 0])
-    require_ok(|bs|::resolve_opaque_representation_movement_into(
+    require_ok(|boundary_signatures|::resolve_opaque_representation_movement_into(
         @ok_shapes[..],
         @empty_fields[..],
-        @dup_params[..],
+        @dup_parameters[..],
         false,
         0u16,
         @native_one[..],
@@ -918,14 +1019,14 @@ public machine test_boundary_signatures_fail_closed_invariants()
         @mutable workspace.current[..],
         @mutable workspace.scratch[..],
         @mutable workspace.output[..],
-        @mutable workspace.state[..],
+        @mutable workspace.state [..],
         @mutable workspace.seen[..]
-    ).status == |bs|::OPAQUE_MOVE_ERR_OCCURRENCE_COUNT_NOT_ONE);
+    ).status == |boundary_signatures|::OPAQUE_MOVE_ERR_OCCURRENCE_COUNT_NOT_ONE);
     // Missing parameter placement (parameter_count == 0)
-    require_ok(|bs|::resolve_opaque_representation_movement_into(
+    require_ok(|boundary_signatures|::resolve_opaque_representation_movement_into(
         @ok_shapes[..],
         @empty_fields[..],
-        @one_param[..],
+        @one_parameter[..],
         false,
         0u16,
         @native_one[..],
@@ -937,14 +1038,14 @@ public machine test_boundary_signatures_fail_closed_invariants()
         @mutable workspace.current[..],
         @mutable workspace.scratch[..],
         @mutable workspace.output[..],
-        @mutable workspace.state[..],
+        @mutable workspace.state [..],
         @mutable workspace.seen[..]
-    ).status == |bs|::OPAQUE_MOVE_ERR_MISSING_PARAMETER_PLACEMENT);
+    ).status == |boundary_signatures|::OPAQUE_MOVE_ERR_MISSING_PARAMETER_PLACEMENT);
     // Missing result placement (has_result == false)
-    require_ok(|bs|::resolve_opaque_representation_movement_into(
+    require_ok(|boundary_signatures|::resolve_opaque_representation_movement_into(
         @ok_shapes[..],
         @empty_fields[..],
-        @one_param[..],
+        @one_parameter[..],
         true,
         1u16,
         @native_one[..],
@@ -956,53 +1057,53 @@ public machine test_boundary_signatures_fail_closed_invariants()
         @mutable workspace.current[..],
         @mutable workspace.scratch[..],
         @mutable workspace.output[..],
-        @mutable workspace.state[..],
+        @mutable workspace.state [..],
         @mutable workspace.seen[..]
-    ).status == |bs|::OPAQUE_MOVE_ERR_MISSING_RESULT_PLACEMENT);
+    ).status == |boundary_signatures|::OPAQUE_MOVE_ERR_MISSING_RESULT_PLACEMENT);
 
     // 3. NativeCallProjection fail-closed checks.
-    require_ok(|bs|::build_native_call_projection_into(@native_one[..], 1u64, true, 1u32, @mutable workspace.seen[..]).status == |bs|::OPAQUE_MOVE_ERR_DISPATCH_FORMAL_OUT_OF_RANGE);
-    require_ok(|bs|::build_native_call_projection_into(@native_one[..], 2u64, false, 0u32, @mutable workspace.seen[..]).status == |bs|::OPAQUE_MOVE_ERR_PROJECTION_MISSING_SEMANTIC);
-    let dup_id_native: [|bs|::NativeParamGeometryRow; 2] = [
-        |bs|::NativeParamGeometryRow {
+    require_ok(|boundary_signatures|::build_native_call_projection_into(@native_one[..], 1u64, true, 1u32, @mutable workspace.seen[..]).status == |boundary_signatures|::OPAQUE_MOVE_ERR_DISPATCH_FORMAL_OUT_OF_RANGE);
+    require_ok(|boundary_signatures|::build_native_call_projection_into(@native_one[..], 2u64, false, 0u32, @mutable workspace.seen[..]).status == |boundary_signatures|::OPAQUE_MOVE_ERR_PROJECTION_MISSING_SEMANTIC);
+    let dup_id_native: [|boundary_signatures|::NativeParamGeometryRow; 2] = [
+        |boundary_signatures|::NativeParamGeometryRow {
             identity: 7u64,
             native_ordinal: 0u32,
-            origin_kind: |bs|::NATIVE_ORIGIN_SEMANTIC_FORMAL,
+            origin_kind: |boundary_signatures|::NATIVE_ORIGIN_SEMANTIC_FORMAL,
             formal_ordinal: 0u32,
-            shape_kind: |bs|::NATIVE_SHAPE_SEMANTIC,
+            shape_kind: |boundary_signatures|::NATIVE_SHAPE_SEMANTIC,
             semantic_root: 0u16
         },
-        |bs|::NativeParamGeometryRow {
+        |boundary_signatures|::NativeParamGeometryRow {
             identity: 7u64,
             native_ordinal: 1u32,
-            origin_kind: |bs|::NATIVE_ORIGIN_SEMANTIC_FORMAL,
+            origin_kind: |boundary_signatures|::NATIVE_ORIGIN_SEMANTIC_FORMAL,
             formal_ordinal: 1u32,
-            shape_kind: |bs|::NATIVE_SHAPE_SEMANTIC,
+            shape_kind: |boundary_signatures|::NATIVE_SHAPE_SEMANTIC,
             semantic_root: 1u16
         }
     ];
-    require_ok(|bs|::build_native_call_projection_into(@dup_id_native[..], 2u64, false, 0u32, @mutable workspace.seen[..]).status == |bs|::OPAQUE_MOVE_ERR_PROJECTION_ROW_ORDER_OR_DUP_ID);
-    let dup_formal_native: [|bs|::NativeParamGeometryRow; 2] = [
-        |bs|::NativeParamGeometryRow {
+    require_ok(|boundary_signatures|::build_native_call_projection_into(@dup_id_native[..], 2u64, false, 0u32, @mutable workspace.seen[..]).status == |boundary_signatures|::OPAQUE_MOVE_ERR_PROJECTION_ROW_ORDER_OR_DUP_ID);
+    let dup_formal_native: [|boundary_signatures|::NativeParamGeometryRow; 2] = [
+        |boundary_signatures|::NativeParamGeometryRow {
             identity: 1u64,
             native_ordinal: 0u32,
-            origin_kind: |bs|::NATIVE_ORIGIN_SEMANTIC_FORMAL,
+            origin_kind: |boundary_signatures|::NATIVE_ORIGIN_SEMANTIC_FORMAL,
             formal_ordinal: 0u32,
-            shape_kind: |bs|::NATIVE_SHAPE_SEMANTIC,
+            shape_kind: |boundary_signatures|::NATIVE_SHAPE_SEMANTIC,
             semantic_root: 0u16
         },
-        |bs|::NativeParamGeometryRow {
+        |boundary_signatures|::NativeParamGeometryRow {
             identity: 2u64,
             native_ordinal: 1u32,
-            origin_kind: |bs|::NATIVE_ORIGIN_SEMANTIC_FORMAL,
+            origin_kind: |boundary_signatures|::NATIVE_ORIGIN_SEMANTIC_FORMAL,
             formal_ordinal: 0u32,
-            shape_kind: |bs|::NATIVE_SHAPE_SEMANTIC,
+            shape_kind: |boundary_signatures|::NATIVE_SHAPE_SEMANTIC,
             semantic_root: 0u16
         }
     ];
-    require_ok(|bs|::build_native_call_projection_into(@dup_formal_native[..], 1u64, false, 0u32, @mutable workspace.seen[..]).status == |bs|::OPAQUE_MOVE_ERR_PROJECTION_DUPLICATE_SEMANTIC);
-    let oob_formal_native: [|bs|::NativeParamGeometryRow; 1] = [|bs|::NativeParamGeometryRow { identity: 1u64, native_ordinal: 0u32, origin_kind: |bs|::NATIVE_ORIGIN_SEMANTIC_FORMAL, formal_ordinal: 3u32, shape_kind: |bs|::NATIVE_SHAPE_SEMANTIC, semantic_root: 0u16 }];
-    require_ok(|bs|::build_native_call_projection_into(@oob_formal_native[..], 1u64, false, 0u32, @mutable workspace.seen[..]).status == |bs|::OPAQUE_MOVE_ERR_PROJECTION_SEMANTIC_OUT_OF_RANGE);
+    require_ok(|boundary_signatures|::build_native_call_projection_into(@dup_formal_native[..], 1u64, false, 0u32, @mutable workspace.seen[..]).status == |boundary_signatures|::OPAQUE_MOVE_ERR_PROJECTION_DUPLICATE_SEMANTIC);
+    let oob_formal_native: [|boundary_signatures|::NativeParamGeometryRow; 1] = [|boundary_signatures|::NativeParamGeometryRow { identity: 1u64, native_ordinal: 0u32, origin_kind: |boundary_signatures|::NATIVE_ORIGIN_SEMANTIC_FORMAL, formal_ordinal: 3u32, shape_kind: |boundary_signatures|::NATIVE_SHAPE_SEMANTIC, semantic_root: 0u16 }];
+    require_ok(|boundary_signatures|::build_native_call_projection_into(@oob_formal_native[..], 1u64, false, 0u32, @mutable workspace.seen[..]).status == |boundary_signatures|::OPAQUE_MOVE_ERR_PROJECTION_SEMANTIC_OUT_OF_RANGE);
 }
 
 public machine test_policy_signature_capacities_and_nominal_binder_guard()
@@ -1012,8 +1113,8 @@ public machine test_policy_signature_capacities_and_nominal_binder_guard()
     let empty_slots: [u64; 0] = [];
     mutable workspace: PlanTestStorage;
     // 1. Signature capacity ceilings.
-    let no_demands: [|cm|::NativeCallbackDemand; 0] = [];
-    let ok_counts: |ps|::PolicySignatureCounts = |ps|::PolicySignatureCounts {
+    let no_demands: [|callback_materializations|::NativeCallbackDemand; 0] = [];
+    let ok_counts: |policy_signature|::PolicySignatureCounts = |policy_signature|::PolicySignatureCounts {
         storage_valid: true,
         parameter_count: 32u64,
         shape_count: 256u64,
@@ -1024,34 +1125,34 @@ public machine test_policy_signature_capacities_and_nominal_binder_guard()
         has_result: false,
         result_root: 0u16
     };
-    require_ok(|ps|::check_policy_signature_capacities(ok_counts, @no_demands[..]) == |ps|::PS_OK);
+    require_ok(|policy_signature|::check_policy_signature_capacities(ok_counts, @no_demands[..]) == |policy_signature|::PS_OK);
 
-    mutable over_params: |ps|::PolicySignatureCounts = ok_counts;
-    over_params.parameter_count = 33u64;
-    require_ok(|ps|::check_policy_signature_capacities(over_params, @no_demands[..]) == |ps|::PS_ERR_CAP_PARAMETERS);
+    mutable over_parameters: |policy_signature|::PolicySignatureCounts = ok_counts;
+    over_parameters.parameter_count = 33u64;
+    require_ok(|policy_signature|::check_policy_signature_capacities(over_parameters, @no_demands[..]) == |policy_signature|::PS_ERR_CAP_PARAMETERS);
 
-    mutable over_shapes: |ps|::PolicySignatureCounts = ok_counts;
+    mutable over_shapes: |policy_signature|::PolicySignatureCounts = ok_counts;
     over_shapes.shape_count = 257u64;
-    require_ok(|ps|::check_policy_signature_capacities(over_shapes, @no_demands[..]) == |ps|::PS_ERR_CAP_SHAPES);
+    require_ok(|policy_signature|::check_policy_signature_capacities(over_shapes, @no_demands[..]) == |policy_signature|::PS_ERR_CAP_SHAPES);
 
-    let bad_field_demand: [|cm|::NativeCallbackDemand; 1] = [|cm|::NativeCallbackDemand { destination: |cm|::place_field(1, 2, |pi|::SliceRange { start: 0, end: 17 }), requirement: 12u64 }];
-    mutable one_demand_counts: |ps|::PolicySignatureCounts = ok_counts;
+    let bad_field_demand: [|callback_materializations|::NativeCallbackDemand; 1] = [|callback_materializations|::NativeCallbackDemand { destination: |callback_materializations|::place_field(1, 2, |plan_identity|::SliceRange { start: 0, end: 17 }), requirement: 12u64 }];
+    mutable one_demand_counts: |policy_signature|::PolicySignatureCounts = ok_counts;
     one_demand_counts.callback_demand_count = 1u64;
-    require_ok(|ps|::check_policy_signature_capacities(one_demand_counts, @bad_field_demand[..]) == |ps|::PS_ERR_CAP_CALLBACK_FIELD_STEPS);
+    require_ok(|policy_signature|::check_policy_signature_capacities(one_demand_counts, @bad_field_demand[..]) == |policy_signature|::PS_ERR_CAP_CALLBACK_FIELD_STEPS);
 
     // 2. Mirrors `nominal_callback_binder_cannot_disappear_with_an_empty_demand_list`.
-    let no_shapes: [|bs|::BoundaryShapeNode; 0] = [];
-    let no_native: [|ps|::NativeParamSpecRow; 0] = [];
-    let no_plan_params: [|ps|::PlanAbiShapeRow; 0] = [];
-    let no_binders: [|cm|::CallbackBinderRequirement; 0] = [];
-    let no_mats: [|pi|::CallbackMatRef; 0] = [];
-    let dummy_abi: |ps|::PlanAbiShapeRow = |ps|::PlanAbiShapeRow {
-        abi_class: |btd|::VALUE_CLASS_INTEGER,
+    let no_shapes: [|boundary_signatures|::BoundaryShapeNode; 0] = [];
+    let no_native: [|policy_signature|::NativeParamSpecRow; 0] = [];
+    let no_plan_parameters: [|policy_signature|::PlanAbiShapeRow; 0] = [];
+    let no_binders: [|callback_materializations|::CallbackBinderRequirement; 0] = [];
+    let no_mats: [|plan_identity|::CallbackMatRef; 0] = [];
+    let dummy_abi: |policy_signature|::PlanAbiShapeRow = |policy_signature|::PlanAbiShapeRow {
+        abi_class: |build_time_decoding|::VALUE_CLASS_INTEGER,
         byte_size: 8u32,
         alignment: 8u16
     };
-    let empty_ok: |ps|::PolicyValidationOutcome = |ps|::validate_calling_policy_result_into(
-        |btd|::PLAN_RESULT_ACCEPTED,
+    let empty_ok: |policy_signature|::PolicyValidationOutcome = |policy_signature|::validate_calling_policy_result_into(
+        |build_time_decoding|::PLAN_RESULT_ACCEPTED,
         false,
         true,
         0u64,
@@ -1061,7 +1162,7 @@ public machine test_policy_signature_capacities_and_nominal_binder_guard()
         @no_native[..],
         false,
         0u64,
-        @no_plan_params[..],
+        @no_plan_parameters[..],
         false,
         dummy_abi,
         @no_binders[..],
@@ -1071,11 +1172,11 @@ public machine test_policy_signature_capacities_and_nominal_binder_guard()
         @mutable workspace.geom[..],
         @mutable workspace.seen[..]
     );
-    require_ok(empty_ok.status == |ps|::PS_OK);
+    require_ok(empty_ok.status == |policy_signature|::PS_OK);
 
-    let one_binder: [|cm|::CallbackBinderRequirement; 1] = [|cm|::CallbackBinderRequirement { binder: 11u64, requirement: 12u64 }];
-    require_ok(|ps|::validate_calling_policy_result_into(
-        |btd|::PLAN_RESULT_ACCEPTED,
+    let one_binder: [|callback_materializations|::CallbackBinderRequirement; 1] = [|callback_materializations|::CallbackBinderRequirement { binder: 11u64, requirement: 12u64 }];
+    require_ok(|policy_signature|::validate_calling_policy_result_into(
+        |build_time_decoding|::PLAN_RESULT_ACCEPTED,
         false,
         true,
         0u64,
@@ -1085,7 +1186,7 @@ public machine test_policy_signature_capacities_and_nominal_binder_guard()
         @no_native[..],
         false,
         0u64,
-        @no_plan_params[..],
+        @no_plan_parameters[..],
         false,
         dummy_abi,
         @one_binder[..],
@@ -1094,7 +1195,7 @@ public machine test_policy_signature_capacities_and_nominal_binder_guard()
         @empty_slots[..],
         @mutable workspace.geom[..],
         @mutable workspace.seen[..]
-    ).status == |ps|::PS_ERR_OMITTED_CALLBACK_BINDER);
+    ).status == |policy_signature|::PS_ERR_OMITTED_CALLBACK_BINDER);
 }
 
 public machine test_policy_signature_native_only_callback_and_dispatch_only()
@@ -1104,63 +1205,63 @@ public machine test_policy_signature_native_only_callback_and_dispatch_only()
     let empty_slots: [u64; 0] = [];
     mutable workspace: PlanTestStorage;
     // Mirrors `canonical_input_keeps_native_only_arguments_and_callback_obligations`.
-    let shapes: [|bs|::BoundaryShapeNode; 1] = [|bs|::BoundaryShapeNode { class_tag: |bs|::SHAPE_CLASS_INTEGER, element_shape: 0u16, first_field: 0u16, field_count: 0u16, byte_size: 8u32, alignment: 8u16 }];
-    let native_params: [|ps|::NativeParamSpecRow; 2] = [
-        |ps|::NativeParamSpecRow {
-            geom: |bs|::NativeParamGeometryRow {
+    let shapes: [|boundary_signatures|::BoundaryShapeNode; 1] = [|boundary_signatures|::BoundaryShapeNode { class_tag: |boundary_signatures|::SHAPE_CLASS_INTEGER, element_shape: 0u16, first_field: 0u16, field_count: 0u16, byte_size: 8u32, alignment: 8u16 }];
+    let native_parameters: [|policy_signature|::NativeParamSpecRow; 2] = [
+        |policy_signature|::NativeParamSpecRow {
+            geom: |boundary_signatures|::NativeParamGeometryRow {
                 identity: 13u64,
                 native_ordinal: 0u32,
-                origin_kind: |bs|::NATIVE_ORIGIN_SEMANTIC_FORMAL,
+                origin_kind: |boundary_signatures|::NATIVE_ORIGIN_SEMANTIC_FORMAL,
                 formal_ordinal: 0u32,
-                shape_kind: |bs|::NATIVE_SHAPE_SEMANTIC,
+                shape_kind: |boundary_signatures|::NATIVE_SHAPE_SEMANTIC,
                 semantic_root: 0u16
             },
             fp_byte_size: 0u16,
             fp_alignment: 0u16
         },
-        |ps|::NativeParamSpecRow {
-            geom: |bs|::NativeParamGeometryRow {
+        |policy_signature|::NativeParamSpecRow {
+            geom: |boundary_signatures|::NativeParamGeometryRow {
                 identity: 14u64,
                 native_ordinal: 1u32,
-                origin_kind: |bs|::NATIVE_ORIGIN_PRIVATE_CALLBACK,
+                origin_kind: |boundary_signatures|::NATIVE_ORIGIN_PRIVATE_CALLBACK,
                 formal_ordinal: 0u32,
-                shape_kind: |bs|::NATIVE_SHAPE_TARGET_FN_PTR,
+                shape_kind: |boundary_signatures|::NATIVE_SHAPE_TARGET_FN_PTR,
                 semantic_root: 0u16
             },
             fp_byte_size: 8u16,
             fp_alignment: 8u16
         }
     ];
-    let word: |ps|::PlanAbiShapeRow = |ps|::PlanAbiShapeRow {
-        abi_class: |btd|::VALUE_CLASS_INTEGER,
+    let word: |policy_signature|::PlanAbiShapeRow = |policy_signature|::PlanAbiShapeRow {
+        abi_class: |build_time_decoding|::VALUE_CLASS_INTEGER,
         byte_size: 8u32,
         alignment: 8u16
     };
-    let two_words: [|ps|::PlanAbiShapeRow; 2] = [word, word];
-    let one_word: [|ps|::PlanAbiShapeRow; 1] = [word];
-    let bad_fp_words: [|ps|::PlanAbiShapeRow; 2] = [
+    let two_words: [|policy_signature|::PlanAbiShapeRow; 2] = [word, word];
+    let one_word: [|policy_signature|::PlanAbiShapeRow; 1] = [word];
+    let bad_fp_words: [|policy_signature|::PlanAbiShapeRow; 2] = [
         word,
-        |ps|::PlanAbiShapeRow {
-            abi_class: |btd|::VALUE_CLASS_INTEGER,
+        |policy_signature|::PlanAbiShapeRow {
+            abi_class: |build_time_decoding|::VALUE_CLASS_INTEGER,
             byte_size: 4u32,
             alignment: 4u16
         }
     ];
-    let binders: [|cm|::CallbackBinderRequirement; 1] = [|cm|::CallbackBinderRequirement { binder: 11u64, requirement: 12u64 }];
-    let demands: [|cm|::NativeCallbackDemand; 1] = [|cm|::NativeCallbackDemand { destination: |cm|::place_parameter(14u64), requirement: 12u64 }];
-    let mats: [|pi|::CallbackMatRef; 1] = [|pi|::CallbackMatRef { binder: 11, place_kind: |pi|::NATIVE_PLACE_PARAM, parameter: 14,.. }];
-    let no_mats: [|pi|::CallbackMatRef; 0] = [];
+    let binders: [|callback_materializations|::CallbackBinderRequirement; 1] = [|callback_materializations|::CallbackBinderRequirement { binder: 11u64, requirement: 12u64 }];
+    let demands: [|callback_materializations|::NativeCallbackDemand; 1] = [|callback_materializations|::NativeCallbackDemand { destination: |callback_materializations|::place_parameter(14u64), requirement: 12u64 }];
+    let mats: [|plan_identity|::CallbackMatRef; 1] = [|plan_identity|::CallbackMatRef { binder: 11, place_kind: |plan_identity|::NATIVE_PLACE_PARAM, parameter: 14,.. }];
+    let no_mats: [|plan_identity|::CallbackMatRef; 0] = [];
 
     // 1. Both semantic + private callback placed -> OK.
-    let r_full: |ps|::PolicyValidationOutcome = |ps|::validate_calling_policy_result_into(
-        |btd|::PLAN_RESULT_ACCEPTED,
+    let r_full: |policy_signature|::PolicyValidationOutcome = |policy_signature|::validate_calling_policy_result_into(
+        |build_time_decoding|::PLAN_RESULT_ACCEPTED,
         false,
         true,
         1u64,
         false,
         0u16,
         @shapes[..],
-        @native_params[..],
+        @native_parameters[..],
         false,
         0u64,
         @two_words[..],
@@ -1173,19 +1274,19 @@ public machine test_policy_signature_native_only_callback_and_dispatch_only()
         @mutable workspace.geom[..],
         @mutable workspace.seen[..]
     );
-    require_ok(r_full.status == |ps|::PS_OK && r_full.passed_parameter_count == 2u64);
+    require_ok(r_full.status == |policy_signature|::PS_OK && r_full.passed_parameter_count == 2u64);
 
-    let duplicate_binders: [|cm|::CallbackBinderRequirement; 2] = [binders[0], binders[0]];
+    let duplicate_binders: [|callback_materializations|::CallbackBinderRequirement; 2] = [binders[0], binders[0]];
     // Check actual parameter counts, result presence and shape.
-    require_ok(|ps|::validate_calling_policy_result_into(
-        |btd|::PLAN_RESULT_ACCEPTED,
+    require_ok(|policy_signature|::validate_calling_policy_result_into(
+        |build_time_decoding|::PLAN_RESULT_ACCEPTED,
         false,
         true,
         1u64,
         false,
         0u16,
         @shapes[..],
-        @native_params[..],
+        @native_parameters[..],
         false,
         0u64,
         @one_word[..],
@@ -1197,16 +1298,16 @@ public machine test_policy_signature_native_only_callback_and_dispatch_only()
         @empty_slots[..],
         @mutable workspace.geom[..],
         @mutable workspace.seen[..]
-    ).status == |ps|::PS_ERR_PARAM_COUNT_MISMATCH);
-    require_ok(|ps|::validate_calling_policy_result_into(
-        |btd|::PLAN_RESULT_ACCEPTED,
+    ).status == |policy_signature|::PS_ERR_PARAM_COUNT_MISMATCH);
+    require_ok(|policy_signature|::validate_calling_policy_result_into(
+        |build_time_decoding|::PLAN_RESULT_ACCEPTED,
         false,
         true,
         1u64,
         true,
         0u16,
         @shapes[..],
-        @native_params[..],
+        @native_parameters[..],
         false,
         0u64,
         @two_words[..],
@@ -1218,16 +1319,16 @@ public machine test_policy_signature_native_only_callback_and_dispatch_only()
         @empty_slots[..],
         @mutable workspace.geom[..],
         @mutable workspace.seen[..]
-    ).status == |ps|::PS_ERR_RESULT_PRESENCE_MISMATCH);
-    require_ok(|ps|::validate_calling_policy_result_into(
-        |btd|::PLAN_RESULT_ACCEPTED,
+    ).status == |policy_signature|::PS_ERR_RESULT_PRESENCE_MISMATCH);
+    require_ok(|policy_signature|::validate_calling_policy_result_into(
+        |build_time_decoding|::PLAN_RESULT_ACCEPTED,
         false,
         true,
         1u64,
         true,
         0u16,
         @shapes[..],
-        @native_params[..],
+        @native_parameters[..],
         false,
         0u64,
         @two_words[..],
@@ -1239,16 +1340,16 @@ public machine test_policy_signature_native_only_callback_and_dispatch_only()
         @empty_slots[..],
         @mutable workspace.geom[..],
         @mutable workspace.seen[..]
-    ).status == |ps|::PS_ERR_RESULT_SHAPE_MISMATCH);
-    require_ok(|ps|::validate_calling_policy_result_into(
-        |btd|::PLAN_RESULT_ACCEPTED,
+    ).status == |policy_signature|::PS_ERR_RESULT_SHAPE_MISMATCH);
+    require_ok(|policy_signature|::validate_calling_policy_result_into(
+        |build_time_decoding|::PLAN_RESULT_ACCEPTED,
         false,
         true,
         1u64,
         false,
         0u16,
         @shapes[..],
-        @native_params[..],
+        @native_parameters[..],
         false,
         0u64,
         @two_words[..],
@@ -1260,25 +1361,33 @@ public machine test_policy_signature_native_only_callback_and_dispatch_only()
         @empty_slots[..],
         @mutable workspace.geom[..],
         @mutable workspace.seen[..]
-    ).status == |ps|::PS_ERR_INVALID_CALLBACK_PLAN);
+    ).status == |policy_signature|::PS_ERR_INVALID_CALLBACK_PLAN);
 
     // Agreement through the penultimate slot does not identify the same field.
     mutable field_slots: [u64; 32] = [
         1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16
     ];
-    let decoded: |btd|::DecodedCallbackTarget = |btd|::decode_callback_materialization_target(11, |btd|::TARGET_KIND_FIELD, 14, 9, 16, 16, @field_slots[..]);
-    require_ok(decoded.status == |btd|::DECODE_OK);
-    let field_required: [|cm|::NativeCallbackDemand; 1] = [|cm|::NativeCallbackDemand { requirement: 12, destination: |cm|::place_field(14, 9, |pi|::SliceRange { start: 0, end: 16 }) }];
-    mutable field_materialized: [|pi|::CallbackMatRef; 1] = [decoded.materialization];
-    require_ok(|ps|::validate_calling_policy_result_into(
-        |btd|::PLAN_RESULT_ACCEPTED,
+    let decoded: |build_time_decoding|::DecodedCallbackTarget = |build_time_decoding|::decode_callback_materialization_target(
+        11,
+        |build_time_decoding|::TARGET_KIND_FIELD,
+        14,
+        9,
+        16,
+        16,
+        @field_slots[..]
+    );
+    require_ok(decoded.status == |build_time_decoding|::DECODE_OK);
+    let field_required: [|callback_materializations|::NativeCallbackDemand; 1] = [|callback_materializations|::NativeCallbackDemand { requirement: 12, destination: |callback_materializations|::place_field(14, 9, |plan_identity|::SliceRange { start: 0, end: 16 }) }];
+    mutable field_materialized: [|plan_identity|::CallbackMatRef; 1] = [decoded.materialization];
+    require_ok(|policy_signature|::validate_calling_policy_result_into(
+        |build_time_decoding|::PLAN_RESULT_ACCEPTED,
         false,
         true,
         1u64,
         false,
         0u16,
         @shapes[..],
-        @native_params[..],
+        @native_parameters[..],
         false,
         0u64,
         @two_words[..],
@@ -1290,20 +1399,28 @@ public machine test_policy_signature_native_only_callback_and_dispatch_only()
         @field_slots[..],
         @mutable workspace.geom[..],
         @mutable workspace.seen[..]
-    ).status == |ps|::PS_OK);
+    ).status == |policy_signature|::PS_OK);
     field_slots[31] = 17;
-    let changed: |btd|::DecodedCallbackTarget = |btd|::decode_callback_materialization_target(11, |btd|::TARGET_KIND_FIELD, 14, 9, 16, 16, @field_slots[..]);
-    require_ok(changed.status == |btd|::DECODE_OK);
+    let changed: |build_time_decoding|::DecodedCallbackTarget = |build_time_decoding|::decode_callback_materialization_target(
+        11,
+        |build_time_decoding|::TARGET_KIND_FIELD,
+        14,
+        9,
+        16,
+        16,
+        @field_slots[..]
+    );
+    require_ok(changed.status == |build_time_decoding|::DECODE_OK);
     field_materialized[0] = changed.materialization;
-    require_ok(|ps|::validate_calling_policy_result_into(
-        |btd|::PLAN_RESULT_ACCEPTED,
+    require_ok(|policy_signature|::validate_calling_policy_result_into(
+        |build_time_decoding|::PLAN_RESULT_ACCEPTED,
         false,
         true,
         1u64,
         false,
         0u16,
         @shapes[..],
-        @native_params[..],
+        @native_parameters[..],
         false,
         0u64,
         @two_words[..],
@@ -1315,21 +1432,21 @@ public machine test_policy_signature_native_only_callback_and_dispatch_only()
         @field_slots[..],
         @mutable workspace.geom[..],
         @mutable workspace.seen[..]
-    ).status == |ps|::PS_ERR_OMITTED_CALLBACK_DEMAND);
+    ).status == |policy_signature|::PS_ERR_OMITTED_CALLBACK_DEMAND);
     field_slots[31] = 0;
-    require_ok(|btd|::decode_callback_materialization_target(11, |btd|::TARGET_KIND_FIELD, 14, 9, 16, 16, @field_slots[..]).status == |btd|::DECODE_ERR_ZERO_IDENTITY);
-    require_ok(|btd|::decode_callback_materialization_target(11, |btd|::TARGET_KIND_FIELD, 14, 9, 16, 15, @field_slots[..]).status == |btd|::DECODE_OK);
+    require_ok(|build_time_decoding|::decode_callback_materialization_target(11, |build_time_decoding|::TARGET_KIND_FIELD, 14, 9, 16, 16, @field_slots[..]).status == |build_time_decoding|::DECODE_ERR_ZERO_IDENTITY);
+    require_ok(|build_time_decoding|::decode_callback_materialization_target(11, |build_time_decoding|::TARGET_KIND_FIELD, 14, 9, 16, 15, @field_slots[..]).status == |build_time_decoding|::DECODE_OK);
 
     // 2. Dispatch selecting private callback (14) or absent param (15) -> PS_ERR_INVALID_DISPATCH.
-    require_ok(|ps|::validate_calling_policy_result_into(
-        |btd|::PLAN_RESULT_ACCEPTED,
+    require_ok(|policy_signature|::validate_calling_policy_result_into(
+        |build_time_decoding|::PLAN_RESULT_ACCEPTED,
         false,
         true,
         1u64,
         false,
         0u16,
         @shapes[..],
-        @native_params[..],
+        @native_parameters[..],
         true,
         14u64,
         @two_words[..],
@@ -1341,16 +1458,16 @@ public machine test_policy_signature_native_only_callback_and_dispatch_only()
         @empty_slots[..],
         @mutable workspace.geom[..],
         @mutable workspace.seen[..]
-    ).status == |ps|::PS_ERR_INVALID_DISPATCH);
-    require_ok(|ps|::validate_calling_policy_result_into(
-        |btd|::PLAN_RESULT_ACCEPTED,
+    ).status == |policy_signature|::PS_ERR_INVALID_DISPATCH);
+    require_ok(|policy_signature|::validate_calling_policy_result_into(
+        |build_time_decoding|::PLAN_RESULT_ACCEPTED,
         false,
         true,
         1u64,
         false,
         0u16,
         @shapes[..],
-        @native_params[..],
+        @native_parameters[..],
         true,
         15u64,
         @two_words[..],
@@ -1362,18 +1479,18 @@ public machine test_policy_signature_native_only_callback_and_dispatch_only()
         @empty_slots[..],
         @mutable workspace.geom[..],
         @mutable workspace.seen[..]
-    ).status == |ps|::PS_ERR_INVALID_DISPATCH);
+    ).status == |policy_signature|::PS_ERR_INVALID_DISPATCH);
 
     // 3. Dispatch selecting semantic formal (13) omits it from passed params, leaving only callback (1 word) -> OK with dispatch_only_ordinal == 0.
-    let r_disp: |ps|::PolicyValidationOutcome = |ps|::validate_calling_policy_result_into(
-        |btd|::PLAN_RESULT_ACCEPTED,
+    let r_disp: |policy_signature|::PolicyValidationOutcome = |policy_signature|::validate_calling_policy_result_into(
+        |build_time_decoding|::PLAN_RESULT_ACCEPTED,
         false,
         true,
         1u64,
         false,
         0u16,
         @shapes[..],
-        @native_params[..],
+        @native_parameters[..],
         true,
         13u64,
         @one_word[..],
@@ -1386,18 +1503,18 @@ public machine test_policy_signature_native_only_callback_and_dispatch_only()
         @mutable workspace.geom[..],
         @mutable workspace.seen[..]
     );
-    require_ok(r_disp.status == |ps|::PS_OK && r_disp.has_dispatch_only && r_disp.dispatch_only_ordinal == 0u32 && r_disp.passed_parameter_count == 1u64);
+    require_ok(r_disp.status == |policy_signature|::PS_OK && r_disp.has_dispatch_only && r_disp.dispatch_only_ordinal == 0u32 && r_disp.passed_parameter_count == 1u64);
 
     // 4. Omitted callback materialization rejected; wrong target function-pointer ABI shape (4,4) rejected.
-    require_ok(|ps|::validate_calling_policy_result_into(
-        |btd|::PLAN_RESULT_ACCEPTED,
+    require_ok(|policy_signature|::validate_calling_policy_result_into(
+        |build_time_decoding|::PLAN_RESULT_ACCEPTED,
         false,
         true,
         1u64,
         false,
         0u16,
         @shapes[..],
-        @native_params[..],
+        @native_parameters[..],
         false,
         0u64,
         @two_words[..],
@@ -1409,16 +1526,16 @@ public machine test_policy_signature_native_only_callback_and_dispatch_only()
         @empty_slots[..],
         @mutable workspace.geom[..],
         @mutable workspace.seen[..]
-    ).status == |ps|::PS_ERR_OMITTED_CALLBACK_BINDER);
-    require_ok(|ps|::validate_calling_policy_result_into(
-        |btd|::PLAN_RESULT_ACCEPTED,
+    ).status == |policy_signature|::PS_ERR_OMITTED_CALLBACK_BINDER);
+    require_ok(|policy_signature|::validate_calling_policy_result_into(
+        |build_time_decoding|::PLAN_RESULT_ACCEPTED,
         false,
         true,
         1u64,
         false,
         0u16,
         @shapes[..],
-        @native_params[..],
+        @native_parameters[..],
         false,
         0u64,
         @bad_fp_words[..],
@@ -1430,7 +1547,7 @@ public machine test_policy_signature_native_only_callback_and_dispatch_only()
         @empty_slots[..],
         @mutable workspace.geom[..],
         @mutable workspace.seen[..]
-    ).status == |ps|::PS_ERR_FN_PTR_SHAPE_MISMATCH);
+    ).status == |policy_signature|::PS_ERR_FN_PTR_SHAPE_MISMATCH);
 }
 
 public machine test_default_plan_computation()
@@ -1439,17 +1556,17 @@ public machine test_default_plan_computation()
 {
     let empty_slots: [u64; 0] = [];
     mutable workspace: PlanTestStorage;
-    let shapes: [|bs|::BoundaryShapeNode; 2] = [
-        |bs|::BoundaryShapeNode {
-            class_tag: |bs|::SHAPE_CLASS_INTEGER,
+    let shapes: [|boundary_signatures|::BoundaryShapeNode; 2] = [
+        |boundary_signatures|::BoundaryShapeNode {
+            class_tag: |boundary_signatures|::SHAPE_CLASS_INTEGER,
             element_shape: 0u16,
             first_field: 0u16,
             field_count: 0u16,
             byte_size: 8u32,
             alignment: 8u16
         },
-        |bs|::BoundaryShapeNode {
-            class_tag: |bs|::SHAPE_CLASS_FLOAT,
+        |boundary_signatures|::BoundaryShapeNode {
+            class_tag: |boundary_signatures|::SHAPE_CLASS_FLOAT,
             element_shape: 0u16,
             first_field: 0u16,
             field_count: 0u16,
@@ -1457,19 +1574,19 @@ public machine test_default_plan_computation()
             alignment: 8u16
         }
     ];
-    let no_fields: [|bs|::BoundaryFieldEdge; 0] = [];
-    let sem_params: [u16; 1] = [0u16];
+    let no_fields: [|boundary_signatures|::BoundaryFieldEdge; 0] = [];
+    let sem_parameters: [u16; 1] = [0u16];
     let opaque_roots: [u16; 1] = [1u16];
     let no_opaque: [u16; 0] = [];
-    let native_params: [|pc|::DefaultNativeParamSpec; 2] = [
-        |pc|::DefaultNativeParamSpec {
-            spec: |ps|::NativeParamSpecRow {
-                geom: |bs|::NativeParamGeometryRow {
+    let native_parameters: [|plan_computation|::DefaultNativeParamSpec; 2] = [
+        |plan_computation|::DefaultNativeParamSpec {
+            spec: |policy_signature|::NativeParamSpecRow {
+                geom: |boundary_signatures|::NativeParamGeometryRow {
                     identity: 21u64,
                     native_ordinal: 0u32,
-                    origin_kind: |bs|::NATIVE_ORIGIN_SEMANTIC_FORMAL,
+                    origin_kind: |boundary_signatures|::NATIVE_ORIGIN_SEMANTIC_FORMAL,
                     formal_ordinal: 0u32,
-                    shape_kind: |bs|::NATIVE_SHAPE_SEMANTIC,
+                    shape_kind: |boundary_signatures|::NATIVE_SHAPE_SEMANTIC,
                     semantic_root: 0u16
                 },
                 fp_byte_size: 0u16,
@@ -1477,14 +1594,14 @@ public machine test_default_plan_computation()
             },
             callback_binder_id: 0u64
         },
-        |pc|::DefaultNativeParamSpec {
-            spec: |ps|::NativeParamSpecRow {
-                geom: |bs|::NativeParamGeometryRow {
+        |plan_computation|::DefaultNativeParamSpec {
+            spec: |policy_signature|::NativeParamSpecRow {
+                geom: |boundary_signatures|::NativeParamGeometryRow {
                     identity: 22u64,
                     native_ordinal: 1u32,
-                    origin_kind: |bs|::NATIVE_ORIGIN_PRIVATE_CALLBACK,
+                    origin_kind: |boundary_signatures|::NATIVE_ORIGIN_PRIVATE_CALLBACK,
                     formal_ordinal: 0u32,
-                    shape_kind: |bs|::NATIVE_SHAPE_TARGET_FN_PTR,
+                    shape_kind: |boundary_signatures|::NATIVE_SHAPE_TARGET_FN_PTR,
                     semantic_root: 0u16
                 },
                 fp_byte_size: 8u16,
@@ -1493,24 +1610,32 @@ public machine test_default_plan_computation()
             callback_binder_id: 701u64
         }
     ];
-    let binders: [|cm|::CallbackBinderRequirement; 1] = [|cm|::CallbackBinderRequirement { binder: 701u64, requirement: 88u64 }];
-    let direct_demands: [|cm|::NativeCallbackDemand; 1] = [|cm|::NativeCallbackDemand { destination: |cm|::place_parameter(22u64), requirement: 88u64 }];
+    let binders: [|callback_materializations|::CallbackBinderRequirement; 1] = [|callback_materializations|::CallbackBinderRequirement { binder: 701u64, requirement: 88u64 }];
+    let direct_demands: [|callback_materializations|::NativeCallbackDemand; 1] = [|callback_materializations|::NativeCallbackDemand { destination: |callback_materializations|::place_parameter(22u64), requirement: 88u64 }];
     let one_slot: [u64; 1] = [5];
-    let field: |btd|::DecodedCallbackTarget = |btd|::decode_callback_materialization_target(701, |btd|::TARGET_KIND_FIELD, 21, 900, 0, 1, @one_slot[..]);
-    require_ok(field.status == |btd|::DECODE_OK);
-    let field_demands: [|cm|::NativeCallbackDemand; 1] = [|cm|::NativeCallbackDemand { destination: |cm|::callback_row_place(field.materialization), requirement: 88u64 }];
-    let no_binders: [|cm|::CallbackBinderRequirement; 0] = [];
-    let no_demands: [|cm|::NativeCallbackDemand; 0] = [];
+    let field: |build_time_decoding|::DecodedCallbackTarget = |build_time_decoding|::decode_callback_materialization_target(
+        701,
+        |build_time_decoding|::TARGET_KIND_FIELD,
+        21,
+        900,
+        0,
+        1,
+        @one_slot[..]
+    );
+    require_ok(field.status == |build_time_decoding|::DECODE_OK);
+    let field_demands: [|callback_materializations|::NativeCallbackDemand; 1] = [|callback_materializations|::NativeCallbackDemand { destination: |callback_materializations|::callback_row_place(field.materialization), requirement: 88u64 }];
+    let no_binders: [|callback_materializations|::CallbackBinderRequirement; 0] = [];
+    let no_demands: [|callback_materializations|::NativeCallbackDemand; 0] = [];
 
     // 1. Positive: default application synthesizes direct callback materialization,
     // validates result float ABI + opaque movement on result root, and marks callback_context_closed.
-    let ok_app: |pc|::DefaultCallingApplicationOutcome = |pc|::evaluate_default_calling_application_into(
+    let ok_app: |plan_computation|::DefaultCallingApplicationOutcome = |plan_computation|::evaluate_default_calling_application_into(
         @shapes[..],
         @no_fields[..],
-        @sem_params[..],
+        @sem_parameters[..],
         true,
         1u16,
-        @native_params[..],
+        @native_parameters[..],
         @binders[..],
         @direct_demands[..],
         @empty_slots[..],
@@ -1527,21 +1652,22 @@ public machine test_default_plan_computation()
         @mutable workspace.current[..],
         @mutable workspace.scratch[..],
         @mutable workspace.output[..],
-        @mutable workspace.state[..],
+        @mutable workspace.state [..],
         @mutable workspace.seen[..]
     );
-    require_ok(ok_app.status == |pc|::PC_OK && !ok_app.has_owner && ok_app.callback_context_closed && ok_app.passed_parameter_count == 2u64 && ok_app.synthesized_callback_mat_count == 1u64
-        && ok_app.has_result && ok_app.result_abi.abi_class == |btd|::VALUE_CLASS_FLOAT && ok_app.result_abi.byte_size == 8u32 && ok_app.opaque_use_count == 1u64);
+    require_ok(ok_app.status == |plan_computation|::PC_OK && !ok_app.has_owner && ok_app.callback_context_closed && ok_app.passed_parameter_count == 2u64
+        && ok_app.synthesized_callback_mat_count == 1u64 && ok_app.has_result && ok_app.result_abi.abi_class == |build_time_decoding|::VALUE_CLASS_FLOAT
+        && ok_app.result_abi.byte_size == 8u32 && ok_app.opaque_use_count == 1u64);
 
     // 2. Positive: dispatch-only formal omits semantic parameter 0, leaving only the callback wire param,
     // and non-empty selecting owner succeeds.
-    let ok_owner: |pc|::DefaultCallingApplicationOutcome = |pc|::evaluate_default_calling_application_into(
+    let ok_owner: |plan_computation|::DefaultCallingApplicationOutcome = |plan_computation|::evaluate_default_calling_application_into(
         @shapes[..],
         @no_fields[..],
-        @sem_params[..],
+        @sem_parameters[..],
         true,
         1u16,
-        @native_params[..],
+        @native_parameters[..],
         @binders[..],
         @direct_demands[..],
         @empty_slots[..],
@@ -1558,20 +1684,20 @@ public machine test_default_plan_computation()
         @mutable workspace.current[..],
         @mutable workspace.scratch[..],
         @mutable workspace.output[..],
-        @mutable workspace.state[..],
+        @mutable workspace.state [..],
         @mutable workspace.seen[..]
     );
-    require_ok(ok_owner.status == |pc|::PC_OK && ok_owner.has_owner && ok_owner.has_dispatch_only && ok_owner.dispatch_only_formal == 0u32 && ok_owner.passed_parameter_count == 1u64
-        && ok_owner.synthesized_callback_mat_count == 1u64);
+    require_ok(ok_owner.status == |plan_computation|::PC_OK && ok_owner.has_owner && ok_owner.has_dispatch_only && ok_owner.dispatch_only_formal == 0u32
+        && ok_owner.passed_parameter_count == 1u64 && ok_owner.synthesized_callback_mat_count == 1u64);
 
     // 3. Negative twin: empty selecting owner fails closed (`PC_ERR_EMPTY_OWNER`).
-    let bad_owner: |pc|::DefaultCallingApplicationOutcome = |pc|::evaluate_default_calling_application_into(
+    let bad_owner: |plan_computation|::DefaultCallingApplicationOutcome = |plan_computation|::evaluate_default_calling_application_into(
         @shapes[..],
         @no_fields[..],
-        @sem_params[..],
+        @sem_parameters[..],
         true,
         1u16,
-        @native_params[..],
+        @native_parameters[..],
         @binders[..],
         @direct_demands[..],
         @empty_slots[..],
@@ -1588,19 +1714,19 @@ public machine test_default_plan_computation()
         @mutable workspace.current[..],
         @mutable workspace.scratch[..],
         @mutable workspace.output[..],
-        @mutable workspace.state[..],
+        @mutable workspace.state [..],
         @mutable workspace.seen[..]
     );
-    require_ok(bad_owner.status == |pc|::PC_ERR_EMPTY_OWNER);
+    require_ok(bad_owner.status == |plan_computation|::PC_ERR_EMPTY_OWNER);
 
     // 4. Negative twin: default ABI refuses to guess private layout field callback demands.
-    let bad_field_demand: |pc|::DefaultCallingApplicationOutcome = |pc|::evaluate_default_calling_application_into(
+    let bad_field_demand: |plan_computation|::DefaultCallingApplicationOutcome = |plan_computation|::evaluate_default_calling_application_into(
         @shapes[..],
         @no_fields[..],
-        @sem_params[..],
+        @sem_parameters[..],
         false,
         0u16,
-        @native_params[..],
+        @native_parameters[..],
         @binders[..],
         @field_demands[..],
         @one_slot[..],
@@ -1617,20 +1743,20 @@ public machine test_default_plan_computation()
         @mutable workspace.current[..],
         @mutable workspace.scratch[..],
         @mutable workspace.output[..],
-        @mutable workspace.state[..],
+        @mutable workspace.state [..],
         @mutable workspace.seen[..]
     );
-    require_ok(bad_field_demand.status == |pc|::PC_ERR_POLICY_VALIDATION && bad_field_demand.sub_status == (|ps|::PS_ERR_OMITTED_CALLBACK_DEMAND as u32));
+    require_ok(bad_field_demand.status == |plan_computation|::PC_ERR_POLICY_VALIDATION && bad_field_demand.sub_status == (|policy_signature|::PS_ERR_OMITTED_CALLBACK_DEMAND as u32));
 
     // 5. Negative twin: opaque representation placed on a dispatch-only omitted semantic parameter fails closed.
     let opaque_on_param0: [u16; 1] = [0u16];
-    let bad_opaque: |pc|::DefaultCallingApplicationOutcome = |pc|::evaluate_default_calling_application_into(
+    let bad_opaque: |plan_computation|::DefaultCallingApplicationOutcome = |plan_computation|::evaluate_default_calling_application_into(
         @shapes[..],
         @no_fields[..],
-        @sem_params[..],
+        @sem_parameters[..],
         false,
         0u16,
-        @native_params[..],
+        @native_parameters[..],
         @binders[..],
         @direct_demands[..],
         @empty_slots[..],
@@ -1647,23 +1773,23 @@ public machine test_default_plan_computation()
         @mutable workspace.current[..],
         @mutable workspace.scratch[..],
         @mutable workspace.output[..],
-        @mutable workspace.state[..],
+        @mutable workspace.state [..],
         @mutable workspace.seen[..]
     );
-    require_ok(bad_opaque.status == |pc|::PC_ERR_OPAQUE_MOVEMENT && bad_opaque.sub_status == |bs|::OPAQUE_MOVE_ERR_DISPATCH_ONLY_FORMAL);
+    require_ok(bad_opaque.status == |plan_computation|::PC_ERR_OPAQUE_MOVEMENT && bad_opaque.sub_status == |boundary_signatures|::OPAQUE_MOVE_ERR_DISPATCH_ONLY_FORMAL);
 
     // 6. Negative twin: zero callback binder ID on a private callback parameter fails closed.
-    let bad_binder_params: [|pc|::DefaultNativeParamSpec; 2] = [
-        native_params[0u64],
-        |pc|::DefaultNativeParamSpec { spec: native_params[1u64].spec, callback_binder_id: 0u64 }
+    let bad_binder_parameters: [|plan_computation|::DefaultNativeParamSpec; 2] = [
+        native_parameters[0u64],
+        |plan_computation|::DefaultNativeParamSpec { spec: native_parameters[1u64].spec, callback_binder_id: 0u64 }
     ];
-    let bad_zero_binder: |pc|::DefaultCallingApplicationOutcome = |pc|::evaluate_default_calling_application_into(
+    let bad_zero_binder: |plan_computation|::DefaultCallingApplicationOutcome = |plan_computation|::evaluate_default_calling_application_into(
         @shapes[..],
         @no_fields[..],
-        @sem_params[..],
+        @sem_parameters[..],
         false,
         0u16,
-        @bad_binder_params[..],
+        @bad_binder_parameters[..],
         @no_binders[..],
         @no_demands[..],
         @empty_slots[..],
@@ -1680,26 +1806,36 @@ public machine test_default_plan_computation()
         @mutable workspace.current[..],
         @mutable workspace.scratch[..],
         @mutable workspace.output[..],
-        @mutable workspace.state[..],
+        @mutable workspace.state [..],
         @mutable workspace.seen[..]
     );
-    require_ok(bad_zero_binder.status == |pc|::PC_ERR_ZERO_CALLBACK_BINDER);
+    require_ok(bad_zero_binder.status == |plan_computation|::PC_ERR_ZERO_CALLBACK_BINDER);
 
     // Reject a zero dispatch identity before constructing the projection.
-    require_ok(|cp|::check_binding_entry_control(|cp|::BINDING_SYSCALL, |cp|::ARCH_X86_64, |cp|::CTRL_SUPERVISOR_X86_RAX, 0u32) == |cp|::CTRL_OK);
-    let hdr_ok: |btd|::DecodedBoundaryPlanHeader = |btd|::decode_boundary_plan_header(|btd|::PLAN_RESULT_ACCEPTED, |btd|::TABLE_ARGS_DISPATCH_ONLY, 21u64, true);
-    require_ok(hdr_ok.status == |btd|::DECODE_OK && hdr_ok.accepted && hdr_ok.has_dispatch && hdr_ok.dispatch_parameter == 21u64);
-    let hdr_zero: |btd|::DecodedBoundaryPlanHeader = |btd|::decode_boundary_plan_header(
-        |btd|::PLAN_RESULT_ACCEPTED,
-        |btd|::TABLE_ARGS_DISPATCH_ONLY,
+    require_ok(|calling_policies|::check_binding_entry_control(
+        |calling_policies|::BINDING_SYSCALL,
+        |calling_policies|::ARCH_X86_64,
+        |calling_policies|::CTRL_SUPERVISOR_X86_RAX,
+        0u32
+    ) == |calling_policies|::CTRL_OK);
+    let header_ok: |build_time_decoding|::DecodedBoundaryPlanHeader = |build_time_decoding|::decode_boundary_plan_header(
+        |build_time_decoding|::PLAN_RESULT_ACCEPTED,
+        |build_time_decoding|::TABLE_ARGS_DISPATCH_ONLY,
+        21u64,
+        true
+    );
+    require_ok(header_ok.status == |build_time_decoding|::DECODE_OK && header_ok.accepted && header_ok.has_dispatch && header_ok.dispatch_parameter == 21u64);
+    let header_zero: |build_time_decoding|::DecodedBoundaryPlanHeader = |build_time_decoding|::decode_boundary_plan_header(
+        |build_time_decoding|::PLAN_RESULT_ACCEPTED,
+        |build_time_decoding|::TABLE_ARGS_DISPATCH_ONLY,
         0u64,
         true
     );
-    require_ok(hdr_zero.status == |btd|::DECODE_ERR_ZERO_IDENTITY);
+    require_ok(header_zero.status == |build_time_decoding|::DECODE_ERR_ZERO_IDENTITY);
 }
 
 machine fill_unbounded_shapes_chain(
-    shapes: @mutable [|bs|::BoundaryShapeNode],
+    shapes: @mutable [|boundary_signatures|::BoundaryShapeNode],
     index: u64
 )
     requires shapes.length == 270u64 && index <= 270u64
@@ -1711,8 +1847,8 @@ machine fill_unbounded_shapes_chain(
             // Nodes 0..249 are scalar integers; nodes 250..269 form a 20-deep fixed-array chain pointing down to 249.
             shapes[index] = match index < 250u64 {
                 true ->
-                    |bs|::BoundaryShapeNode {
-                        class_tag: |bs|::SHAPE_CLASS_INTEGER,
+                    |boundary_signatures|::BoundaryShapeNode {
+                        class_tag: |boundary_signatures|::SHAPE_CLASS_INTEGER,
                         element_shape: 0u16,
                         first_field: 0u16,
                         field_count: 0u16,
@@ -1720,8 +1856,8 @@ machine fill_unbounded_shapes_chain(
                         alignment: 8u16
                     },
                 false ->
-                    |bs|::BoundaryShapeNode {
-                        class_tag: |bs|::SHAPE_CLASS_FIXED_ARRAY,
+                    |boundary_signatures|::BoundaryShapeNode {
+                        class_tag: |boundary_signatures|::SHAPE_CLASS_FIXED_ARRAY,
                         element_shape: (index - 1u64) as u16,
                         first_field: 0u16,
                         field_count: 0u16,
@@ -1735,11 +1871,11 @@ machine fill_unbounded_shapes_chain(
 }
 
 machine fill_unbounded_params_70(
-    params: @mutable [u16],
-    native_params: @mutable [|bs|::NativeParamGeometryRow],
+    parameters: @mutable [u16],
+    native_parameters: @mutable [|boundary_signatures|::NativeParamGeometryRow],
     index: u64
 )
-    requires params.length == 70u64 && native_params.length == 70u64 && index <= 70u64
+    requires parameters.length == 70u64 && native_parameters.length == 70u64 && index <= 70u64
     terminates by 70u64 - index
 {
     match index < 70u64 {
@@ -1749,16 +1885,16 @@ machine fill_unbounded_params_70(
                 true -> 269u16,
                 false -> index as u16
             };
-            params[index] = root;
-            native_params[index] = |bs|::NativeParamGeometryRow {
+            parameters[index] = root;
+            native_parameters[index] = |boundary_signatures|::NativeParamGeometryRow {
                 identity: 1000u64 + index,
                 native_ordinal: index as u32,
-                origin_kind: |bs|::NATIVE_ORIGIN_SEMANTIC_FORMAL,
+                origin_kind: |boundary_signatures|::NATIVE_ORIGIN_SEMANTIC_FORMAL,
                 formal_ordinal: index as u32,
-                shape_kind: |bs|::NATIVE_SHAPE_SEMANTIC,
+                shape_kind: |boundary_signatures|::NATIVE_SHAPE_SEMANTIC,
                 semantic_root: root
             };
-            fill_unbounded_params_70(params, native_params, index + 1u64)
+            fill_unbounded_params_70(parameters, native_parameters, index + 1u64)
         }
     };
 }
@@ -1768,162 +1904,168 @@ public machine test_unbounded_boundary_shape_path_projection_and_opaque_movement
     crashes? Trap
 {
     // Exercise 270 shapes, a 20-step path and 70 semantic formals.
-    mutable shapes: [|bs|::BoundaryShapeNode; 270];
+    mutable shapes: [|boundary_signatures|::BoundaryShapeNode; 270];
     fill_unbounded_shapes_chain(@mutable shapes[..], 0u64);
-    let no_fields: [|bs|::BoundaryFieldEdge; 0] = [];
-    mutable params: [u16; 70];
-    mutable native_params: [|bs|::NativeParamGeometryRow; 70];
-    fill_unbounded_params_70(@mutable params[..], @mutable native_params[..], 0u64);
+    let no_fields: [|boundary_signatures|::BoundaryFieldEdge; 0] = [];
+    mutable parameters: [u16; 70];
+    mutable native_parameters: [|boundary_signatures|::NativeParamGeometryRow; 70];
+    fill_unbounded_params_70(@mutable parameters[..], @mutable native_parameters[..], 0u64);
 
-    mutable stack: [|bs|::ShapeDfsFrame; 24];
-    mutable cur_path: [|bs|::OpaquePathElement; 24];
-    mutable scratch_path: [|bs|::OpaquePathElement; 24];
-    mutable out_path: [|bs|::OpaquePathElement; 24];
+    mutable stack: [|boundary_signatures|::ShapeDfsFrame; 24];
+    mutable current_path: [|boundary_signatures|::OpaquePathElement; 24];
+    mutable scratch_path: [|boundary_signatures|::OpaquePathElement; 24];
+    mutable output_path: [|boundary_signatures|::OpaquePathElement; 24];
     mutable node_state: [u8; 270];
     mutable seen_formals: [bool8; 70];
 
     // 1. Positive twin: 20-deep path in 270-node graph succeeds via boundary_shape_path_into.
-    let path_ok: |bs|::BoundaryShapePathSummary = |bs|::boundary_shape_path_into(
+    let path_ok: |boundary_signatures|::BoundaryShapePathSummary = |boundary_signatures|::boundary_shape_path_into(
         @shapes[..],
         @no_fields[..],
         269u16,
         249u16,
         @mutable stack[..],
-        @mutable cur_path[..],
-        @mutable out_path[..],
+        @mutable current_path[..],
+        @mutable output_path[..],
         @mutable node_state[..]
     );
-    require_ok(path_ok.status == |bs|::OPAQUE_MOVE_OK && path_ok.found && path_ok.path_len == 20u64);
-    require_ok(out_path[19u64].kind == |bs|::PATH_ELEM_FIXED_ARRAY_ELEMENT);
+    require_ok(path_ok.status == |boundary_signatures|::OPAQUE_MOVE_OK && path_ok.found && path_ok.path_len == 20u64);
+    require_ok(output_path[19u64].kind == |boundary_signatures|::PATH_ELEM_FIXED_ARRAY_ELEMENT);
 
     // 2. Negative twins: undersized stack (19 < 20) and undersized node_state (269 < 270) fail closed.
-    let short_stack: |bs|::BoundaryShapePathSummary = |bs|::boundary_shape_path_into(
+    let short_stack: |boundary_signatures|::BoundaryShapePathSummary = |boundary_signatures|::boundary_shape_path_into(
         @shapes[..],
         @no_fields[..],
         269u16,
         249u16,
         @mutable stack[0u64..19u64],
-        @mutable cur_path[..],
-        @mutable out_path[..],
+        @mutable current_path[..],
+        @mutable output_path[..],
         @mutable node_state[..]
     );
-    require_ok(short_stack.status == |bs|::OPAQUE_MOVE_ERR_PATH_CAPACITY_EXCEEDED);
-    let short_nodes: |bs|::BoundaryShapePathSummary = |bs|::boundary_shape_path_into(
+    require_ok(short_stack.status == |boundary_signatures|::OPAQUE_MOVE_ERR_PATH_CAPACITY_EXCEEDED);
+    let short_nodes: |boundary_signatures|::BoundaryShapePathSummary = |boundary_signatures|::boundary_shape_path_into(
         @shapes[..],
         @no_fields[..],
         269u16,
         249u16,
         @mutable stack[..],
-        @mutable cur_path[..],
-        @mutable out_path[..],
+        @mutable current_path[..],
+        @mutable output_path[..],
         @mutable node_state[0u64..269u64]
     );
-    require_ok(short_nodes.status == |bs|::OPAQUE_MOVE_ERR_PATH_CAPACITY_EXCEEDED);
+    require_ok(short_nodes.status == |boundary_signatures|::OPAQUE_MOVE_ERR_PATH_CAPACITY_EXCEEDED);
 
     // 3. Positive + negative twins for 70-formal native call projection (> 64-bit bitmask).
-    let proj_ok: |bs|::NativeCallProjectionOutcome = |bs|::build_native_call_projection_into(@native_params[..], 70u64, true, 68u32, @mutable seen_formals[..]);
-    require_ok(proj_ok.status == |bs|::OPAQUE_MOVE_OK && proj_ok.has_dispatch_only_native && proj_ok.dispatch_only_native_ordinal == 68u64);
-    let proj_short: |bs|::NativeCallProjectionOutcome = |bs|::build_native_call_projection_into(
-        @native_params[..],
+    let proj_ok: |boundary_signatures|::NativeCallProjectionOutcome = |boundary_signatures|::build_native_call_projection_into(
+        @native_parameters[..],
+        70u64,
+        true,
+        68u32,
+        @mutable seen_formals[..]
+    );
+    require_ok(proj_ok.status == |boundary_signatures|::OPAQUE_MOVE_OK && proj_ok.has_dispatch_only_native && proj_ok.dispatch_only_native_ordinal == 68u64);
+    let proj_short: |boundary_signatures|::NativeCallProjectionOutcome = |boundary_signatures|::build_native_call_projection_into(
+        @native_parameters[..],
         70u64,
         true,
         68u32,
         @mutable seen_formals[0u64..69u64]
     );
-    require_ok(proj_short.status == |bs|::OPAQUE_MOVE_ERR_TOO_MANY_SEMANTIC_FORMALS);
+    require_ok(proj_short.status == |boundary_signatures|::OPAQUE_MOVE_ERR_TOO_MANY_SEMANTIC_FORMALS);
 
     // 4. Positive + negative twins for end-to-end opaque movement validation across 270 shapes, depth 20, 70 formals.
     let opaque_roots: [u16; 1] = [249u16];
-    let ok_moves: u32 = |bs|::validate_opaque_movements_into(
+    let ok_moves: u32 = |boundary_signatures|::validate_opaque_movements_into(
         @shapes[..],
         @no_fields[..],
-        @params[..],
+        @parameters[..],
         false,
         0u16,
-        @native_params[..],
+        @native_parameters[..],
         @opaque_roots[..],
-        |bs|::ValidatedCallPlacements { parameter_count: 69u64, has_result: false },
+        |boundary_signatures|::ValidatedCallPlacements { parameter_count: 69u64, has_result: false },
         true,
         68u32,
         @mutable stack[..],
-        @mutable cur_path[..],
+        @mutable current_path[..],
         @mutable scratch_path[..],
-        @mutable out_path[..],
+        @mutable output_path[..],
         @mutable node_state[..],
         @mutable seen_formals[..]
     );
-    require_ok(ok_moves == |bs|::OPAQUE_MOVE_OK);
+    require_ok(ok_moves == |boundary_signatures|::OPAQUE_MOVE_OK);
 
     // With dispatch-only formal 68 omitted, formal 69 maps to wire ordinal 68; 68 placements is too short.
-    let bad_moves: u32 = |bs|::validate_opaque_movements_into(
+    let bad_moves: u32 = |boundary_signatures|::validate_opaque_movements_into(
         @shapes[..],
         @no_fields[..],
-        @params[..],
+        @parameters[..],
         false,
         0u16,
-        @native_params[..],
+        @native_parameters[..],
         @opaque_roots[..],
-        |bs|::ValidatedCallPlacements { parameter_count: 68u64, has_result: false },
+        |boundary_signatures|::ValidatedCallPlacements { parameter_count: 68u64, has_result: false },
         true,
         68u32,
         @mutable stack[..],
-        @mutable cur_path[..],
+        @mutable current_path[..],
         @mutable scratch_path[..],
-        @mutable out_path[..],
+        @mutable output_path[..],
         @mutable node_state[..],
         @mutable seen_formals[..]
     );
-    require_ok(bad_moves == |bs|::OPAQUE_MOVE_ERR_MISSING_PARAMETER_PLACEMENT);
+    require_ok(bad_moves == |boundary_signatures|::OPAQUE_MOVE_ERR_MISSING_PARAMETER_PLACEMENT);
 
     // 5. Check both outcomes of resolve_opaque_representation_movement_into.
-    let res_move_ok: |bs|::OpaqueMovementSummary = |bs|::resolve_opaque_representation_movement_into(
+    let res_move_ok: |boundary_signatures|::OpaqueMovementSummary = |boundary_signatures|::resolve_opaque_representation_movement_into(
         @shapes[..],
         @no_fields[..],
-        @params[..],
+        @parameters[..],
         false,
         0u16,
-        @native_params[..],
+        @native_parameters[..],
         249u16,
-        |bs|::ValidatedCallPlacements { parameter_count: 69u64, has_result: false },
+        |boundary_signatures|::ValidatedCallPlacements { parameter_count: 69u64, has_result: false },
         true,
         68u32,
         @mutable stack[..],
-        @mutable cur_path[..],
+        @mutable current_path[..],
         @mutable scratch_path[..],
-        @mutable out_path[..],
+        @mutable output_path[..],
         @mutable node_state[..],
         @mutable seen_formals[..]
     );
-    require_ok(res_move_ok.status == |bs|::OPAQUE_MOVE_OK && res_move_ok.path_len == 20u64);
-    let res_move_bad: |bs|::OpaqueMovementSummary = |bs|::resolve_opaque_representation_movement_into(
+    require_ok(res_move_ok.status == |boundary_signatures|::OPAQUE_MOVE_OK && res_move_ok.path_len == 20u64);
+    let res_move_bad: |boundary_signatures|::OpaqueMovementSummary = |boundary_signatures|::resolve_opaque_representation_movement_into(
         @shapes[..],
         @no_fields[..],
-        @params[..],
+        @parameters[..],
         false,
         0u16,
-        @native_params[..],
+        @native_parameters[..],
         249u16,
-        |bs|::ValidatedCallPlacements { parameter_count: 68u64, has_result: false },
+        |boundary_signatures|::ValidatedCallPlacements { parameter_count: 68u64, has_result: false },
         true,
         68u32,
         @mutable stack[..],
-        @mutable cur_path[..],
+        @mutable current_path[..],
         @mutable scratch_path[..],
-        @mutable out_path[..],
+        @mutable output_path[..],
         @mutable node_state[..],
         @mutable seen_formals[..]
     );
-    require_ok(res_move_bad.status == |bs|::OPAQUE_MOVE_ERR_MISSING_PARAMETER_PLACEMENT);
+    require_ok(res_move_bad.status == |boundary_signatures|::OPAQUE_MOVE_ERR_MISSING_PARAMETER_PLACEMENT);
 }
 
 machine fill_unbounded_default_params_70(
-    params: @mutable [u16],
-    default_params: @mutable [|pc|::DefaultNativeParamSpec],
-    spec_rows: @mutable [|ps|::NativeParamSpecRow],
-    abi_rows: @mutable [|ps|::PlanAbiShapeRow],
+    parameters: @mutable [u16],
+    default_parameters: @mutable [|plan_computation|::DefaultNativeParamSpec],
+    spec_rows: @mutable [|policy_signature|::NativeParamSpecRow],
+    abi_rows: @mutable [|policy_signature|::PlanAbiShapeRow],
     index: u64
 )
-    requires params.length == 70u64 && default_params.length == 70u64 && spec_rows.length == 70u64 && abi_rows.length == 70u64 && index <= 70u64
+    requires parameters.length == 70u64 && default_parameters.length == 70u64 && spec_rows.length == 70u64 && abi_rows.length == 70u64 && index <= 70u64
     terminates by 70u64 - index
 {
     match index < 70u64 {
@@ -1933,27 +2075,27 @@ machine fill_unbounded_default_params_70(
                 true -> 269u16,
                 false -> index as u16
             };
-            params[index] = root;
-            let spec: |ps|::NativeParamSpecRow = |ps|::NativeParamSpecRow {
-                geom: |bs|::NativeParamGeometryRow {
+            parameters[index] = root;
+            let spec: |policy_signature|::NativeParamSpecRow = |policy_signature|::NativeParamSpecRow {
+                geom: |boundary_signatures|::NativeParamGeometryRow {
                     identity: 2000u64 + index,
                     native_ordinal: index as u32,
-                    origin_kind: |bs|::NATIVE_ORIGIN_SEMANTIC_FORMAL,
+                    origin_kind: |boundary_signatures|::NATIVE_ORIGIN_SEMANTIC_FORMAL,
                     formal_ordinal: index as u32,
-                    shape_kind: |bs|::NATIVE_SHAPE_SEMANTIC,
+                    shape_kind: |boundary_signatures|::NATIVE_SHAPE_SEMANTIC,
                     semantic_root: root
                 },
                 fp_byte_size: 0u16,
                 fp_alignment: 0u16
             };
             spec_rows[index] = spec;
-            default_params[index] = |pc|::DefaultNativeParamSpec { spec: spec, callback_binder_id: 0u64 };
-            abi_rows[index] = |ps|::PlanAbiShapeRow {
-                abi_class: |btd|::VALUE_CLASS_INTEGER,
+            default_parameters[index] = |plan_computation|::DefaultNativeParamSpec { spec: spec, callback_binder_id: 0u64 };
+            abi_rows[index] = |policy_signature|::PlanAbiShapeRow {
+                abi_class: |build_time_decoding|::VALUE_CLASS_INTEGER,
                 byte_size: 8u32,
                 alignment: 8u16
             };
-            fill_unbounded_default_params_70(params, default_params, spec_rows, abi_rows, index + 1u64)
+            fill_unbounded_default_params_70(parameters, default_parameters, spec_rows, abi_rows, index + 1u64)
         }
     };
 }
@@ -1964,35 +2106,35 @@ public machine test_unbounded_policy_signature_and_default_plan_computation_into
 {
     let empty_slots: [u64; 0] = [];
     // 270 shapes (> 256), depth 20 (> 16), 70 native/semantic parameters (> 32 and > 64).
-    mutable shapes: [|bs|::BoundaryShapeNode; 270];
+    mutable shapes: [|boundary_signatures|::BoundaryShapeNode; 270];
     fill_unbounded_shapes_chain(@mutable shapes[..], 0u64);
-    let no_fields: [|bs|::BoundaryFieldEdge; 0] = [];
-    mutable sem_params: [u16; 70];
-    mutable default_params: [|pc|::DefaultNativeParamSpec; 70];
-    mutable spec_rows: [|ps|::NativeParamSpecRow; 70];
-    mutable abi_rows: [|ps|::PlanAbiShapeRow; 70];
-    fill_unbounded_default_params_70(@mutable sem_params[..], @mutable default_params[..], @mutable spec_rows[..], @mutable abi_rows[..], 0u64);
+    let no_fields: [|boundary_signatures|::BoundaryFieldEdge; 0] = [];
+    mutable sem_parameters: [u16; 70];
+    mutable default_parameters: [|plan_computation|::DefaultNativeParamSpec; 70];
+    mutable spec_rows: [|policy_signature|::NativeParamSpecRow; 70];
+    mutable abi_rows: [|policy_signature|::PlanAbiShapeRow; 70];
+    fill_unbounded_default_params_70(@mutable sem_parameters[..], @mutable default_parameters[..], @mutable spec_rows[..], @mutable abi_rows[..], 0u64);
 
-    let no_binders: [|cm|::CallbackBinderRequirement; 0] = [];
-    let no_demands: [|cm|::NativeCallbackDemand; 0] = [];
-    let no_mats: [|pi|::CallbackMatRef; 0] = [];
+    let no_binders: [|callback_materializations|::CallbackBinderRequirement; 0] = [];
+    let no_demands: [|callback_materializations|::NativeCallbackDemand; 0] = [];
+    let no_mats: [|plan_identity|::CallbackMatRef; 0] = [];
     let opaque_roots: [u16; 1] = [249u16];
-    let zero_abi: |ps|::PlanAbiShapeRow = |ps|::PlanAbiShapeRow { abi_class: 0u8, byte_size: 0u32, alignment: 0u16 };
+    let zero_abi: |policy_signature|::PlanAbiShapeRow = |policy_signature|::PlanAbiShapeRow { abi_class: 0u8, byte_size: 0u32, alignment: 0u16 };
 
-    mutable spec_scratch: [|ps|::NativeParamSpecRow; 70];
-    mutable geom_scratch: [|bs|::NativeParamGeometryRow; 70];
-    mutable abi_scratch: [|ps|::PlanAbiShapeRow; 70];
-    mutable mat_scratch: [|pi|::CallbackMatRef; 4];
-    mutable dfs_stack: [|bs|::ShapeDfsFrame; 24];
-    mutable cur_path: [|bs|::OpaquePathElement; 24];
-    mutable scratch_path: [|bs|::OpaquePathElement; 24];
-    mutable out_path: [|bs|::OpaquePathElement; 24];
+    mutable spec_scratch: [|policy_signature|::NativeParamSpecRow; 70];
+    mutable geom_scratch: [|boundary_signatures|::NativeParamGeometryRow; 70];
+    mutable abi_scratch: [|policy_signature|::PlanAbiShapeRow; 70];
+    mutable mat_scratch: [|plan_identity|::CallbackMatRef; 4];
+    mutable dfs_stack: [|boundary_signatures|::ShapeDfsFrame; 24];
+    mutable current_path: [|boundary_signatures|::OpaquePathElement; 24];
+    mutable scratch_path: [|boundary_signatures|::OpaquePathElement; 24];
+    mutable output_path: [|boundary_signatures|::OpaquePathElement; 24];
     mutable node_state: [u8; 270];
     mutable seen_formals: [bool8; 70];
 
     // 1. Positive + negative twins for validate_calling_policy_result_into with 70 native params.
-    let ps_ok: |ps|::PolicyValidationOutcome = |ps|::validate_calling_policy_result_into(
-        |btd|::PLAN_RESULT_ACCEPTED,
+    let ps_ok: |policy_signature|::PolicyValidationOutcome = |policy_signature|::validate_calling_policy_result_into(
+        |build_time_decoding|::PLAN_RESULT_ACCEPTED,
         false,
         true,
         70u64,
@@ -2012,10 +2154,10 @@ public machine test_unbounded_policy_signature_and_default_plan_computation_into
         @mutable geom_scratch[..],
         @mutable seen_formals[..]
     );
-    require_ok(ps_ok.status == |ps|::PS_OK && ps_ok.passed_parameter_count == 70u64);
+    require_ok(ps_ok.status == |policy_signature|::PS_OK && ps_ok.passed_parameter_count == 70u64);
 
-    let ps_short_geom: |ps|::PolicyValidationOutcome = |ps|::validate_calling_policy_result_into(
-        |btd|::PLAN_RESULT_ACCEPTED,
+    let ps_short_geom: |policy_signature|::PolicyValidationOutcome = |policy_signature|::validate_calling_policy_result_into(
+        |build_time_decoding|::PLAN_RESULT_ACCEPTED,
         false,
         true,
         70u64,
@@ -2035,16 +2177,16 @@ public machine test_unbounded_policy_signature_and_default_plan_computation_into
         @mutable geom_scratch[0u64..69u64],
         @mutable seen_formals[..]
     );
-    require_ok(ps_short_geom.status == |ps|::PS_ERR_CAP_NATIVE_PARAMS);
+    require_ok(ps_short_geom.status == |policy_signature|::PS_ERR_CAP_NATIVE_PARAMS);
 
     // 2. Positive + negative twins for evaluate_default_calling_application_into across 70 params, 270 shapes, depth 20.
-    let pc_ok: |pc|::DefaultCallingApplicationOutcome = |pc|::evaluate_default_calling_application_into(
+    let pc_ok: |plan_computation|::DefaultCallingApplicationOutcome = |plan_computation|::evaluate_default_calling_application_into(
         @shapes[..],
         @no_fields[..],
-        @sem_params[..],
+        @sem_parameters[..],
         false,
         0u16,
-        @default_params[..],
+        @default_parameters[..],
         @no_binders[..],
         @no_demands[..],
         @empty_slots[..],
@@ -2058,21 +2200,21 @@ public machine test_unbounded_policy_signature_and_default_plan_computation_into
         @mutable abi_scratch[..],
         @mutable mat_scratch[..],
         @mutable dfs_stack[..],
-        @mutable cur_path[..],
+        @mutable current_path[..],
         @mutable scratch_path[..],
-        @mutable out_path[..],
+        @mutable output_path[..],
         @mutable node_state[..],
         @mutable seen_formals[..]
     );
-    require_ok(pc_ok.status == |pc|::PC_OK && pc_ok.passed_parameter_count == 69u64 && pc_ok.opaque_use_count == 1u64);
+    require_ok(pc_ok.status == |plan_computation|::PC_OK && pc_ok.passed_parameter_count == 69u64 && pc_ok.opaque_use_count == 1u64);
 
-    let pc_short_spec: |pc|::DefaultCallingApplicationOutcome = |pc|::evaluate_default_calling_application_into(
+    let pc_short_spec: |plan_computation|::DefaultCallingApplicationOutcome = |plan_computation|::evaluate_default_calling_application_into(
         @shapes[..],
         @no_fields[..],
-        @sem_params[..],
+        @sem_parameters[..],
         false,
         0u16,
-        @default_params[..],
+        @default_parameters[..],
         @no_binders[..],
         @no_demands[..],
         @empty_slots[..],
@@ -2086,13 +2228,13 @@ public machine test_unbounded_policy_signature_and_default_plan_computation_into
         @mutable abi_scratch[..],
         @mutable mat_scratch[..],
         @mutable dfs_stack[..],
-        @mutable cur_path[..],
+        @mutable current_path[..],
         @mutable scratch_path[..],
-        @mutable out_path[..],
+        @mutable output_path[..],
         @mutable node_state[..],
         @mutable seen_formals[..]
     );
-    require_ok(pc_short_spec.status == |pc|::PC_ERR_CAP_NATIVE_PARAMS);
+    require_ok(pc_short_spec.status == |plan_computation|::PC_ERR_CAP_NATIVE_PARAMS);
 }
 
 public machine test_indexed_private_slots_sweep_and_sorted_policy_cache_scaling()
@@ -2100,93 +2242,93 @@ public machine test_indexed_private_slots_sweep_and_sorted_policy_cache_scaling(
     crashes? Trap
 {
     // 1. 61 occupied fields (reverse order, with overlapping nested field) + 61 private slots (reverse order, prime 100%-load identity tables, dirty scratch).
-    mutable fields: [|cp|::ByteInterval; 61];
-    mutable slots: [|cp|::PrivateSlotDesc; 61];
+    mutable fields: [|calling_policies|::ByteInterval; 61];
+    mutable slots: [|calling_policies|::PrivateSlotDesc; 61];
     fill_disjoint_layout(@mutable fields[..], @mutable slots[..], 0u64);
     // Add an overlapping pair inside fields (fields[0] = [0, 8), fields[1] = [2, 6)) to verify max_field_end sweep exactness.
-    fields[1u64] = |cp|::ByteInterval { start: 2u64, end: 6u64 };
+    fields[1u64] = |calling_policies|::ByteInterval { start: 2u64, end: 6u64 };
 
-    mutable sorted_fields: [|cp|::ByteInterval; 61];
-    mutable sorted_slots: [|cp|::PrivateSlotDesc; 61];
+    mutable sorted_fields: [|calling_policies|::ByteInterval; 61];
+    mutable sorted_slots: [|calling_policies|::PrivateSlotDesc; 61];
     mutable slot_id_table: [u64; 61];
     mutable req_id_table: [u64; 61];
     dirty_fill_u64(@mutable slot_id_table[..], 0u64);
     dirty_fill_u64(@mutable req_id_table[..], 0u64);
 
-    require_ok(|cp|::validate_callback_private_slots(@fields[..], @slots[..]) == |cp|::LAYOUT_OK);
-    require_ok(|cp|::validate_callback_private_slots_indexed(
+    require_ok(|calling_policies|::validate_callback_private_slots(@fields[..], @slots[..]) == |calling_policies|::LAYOUT_OK);
+    require_ok(|calling_policies|::validate_callback_private_slots_indexed(
         @fields[..],
         @slots[..],
         @mutable sorted_fields[..],
         @mutable sorted_slots[..],
         @mutable slot_id_table[..],
         @mutable req_id_table[..]
-    ) == |cp|::LAYOUT_OK);
+    ) == |calling_policies|::LAYOUT_OK);
 
     // Negative twin: undersized identity table (60 < 61) fails closed.
-    require_ok(|cp|::validate_callback_private_slots_indexed(
+    require_ok(|calling_policies|::validate_callback_private_slots_indexed(
         @fields[..],
         @slots[..],
         @mutable sorted_fields[..],
         @mutable sorted_slots[..],
         @mutable slot_id_table[0u64..60u64],
         @mutable req_id_table[..]
-    ) == |cp|::LAYOUT_CAPACITY_EXCEEDED);
+    ) == |calling_policies|::LAYOUT_CAPACITY_EXCEEDED);
 
     // Negative twin: slot overlapping an earlier wide field [0, 8) caught by max_field_end sweep even after narrower field [2, 6).
     slots[30u64].start = 7u64;
     slots[30u64].end = 10u64;
-    require_ok(|cp|::validate_callback_private_slots_indexed(
+    require_ok(|calling_policies|::validate_callback_private_slots_indexed(
         @fields[..],
         @slots[..],
         @mutable sorted_fields[..],
         @mutable sorted_slots[..],
         @mutable slot_id_table[..],
         @mutable req_id_table[..]
-    ) == |cp|::LAYOUT_OVERLAPS_FIELD);
+    ) == |calling_policies|::LAYOUT_OVERLAPS_FIELD);
     // Restore disjoint interval, introduce sibling slot overlap strictly inside slots[30] ([488, 496), no field overlap).
     slots[30u64].start = (60u64 - 30u64) * 16u64 + 8u64;
     slots[30u64].end = (60u64 - 30u64) * 16u64 + 16u64;
     slots[29u64].start = (60u64 - 30u64) * 16u64 + 12u64;
     slots[29u64].end = (60u64 - 30u64) * 16u64 + 16u64;
-    require_ok(|cp|::validate_callback_private_slots_indexed(
+    require_ok(|calling_policies|::validate_callback_private_slots_indexed(
         @fields[..],
         @slots[..],
         @mutable sorted_fields[..],
         @mutable sorted_slots[..],
         @mutable slot_id_table[..],
         @mutable req_id_table[..]
-    ) == |cp|::LAYOUT_OVERLAPS_SLOT);
+    ) == |calling_policies|::LAYOUT_OVERLAPS_SLOT);
     // Restore sibling slot, introduce requirement_id text-hash mismatch (slots share req_id = idx / 2).
     slots[29u64].start = (60u64 - 29u64) * 16u64 + 8u64;
     slots[29u64].end = (60u64 - 29u64) * 16u64 + 16u64;
     slots[1u64].requirement_text_hash = 999999u64;
-    require_ok(|cp|::validate_callback_private_slots_indexed(
+    require_ok(|calling_policies|::validate_callback_private_slots_indexed(
         @fields[..],
         @slots[..],
         @mutable sorted_fields[..],
         @mutable sorted_slots[..],
         @mutable slot_id_table[..],
         @mutable req_id_table[..]
-    ) == |cp|::LAYOUT_IDENTITY_COLLISION);
+    ) == |calling_policies|::LAYOUT_IDENTITY_COLLISION);
 
     // 2. O(N log N) cache_sort_and_dedup + O(log N) cache_lookup_sorted + O(1) ascending cache_upsert_sorted across 128 rows (64 unique keys).
-    mutable cache_rows: [|cp|::PolicyCacheRow; 128];
+    mutable cache_rows: [|calling_policies|::PolicyCacheRow; 128];
     fill_unsorted_cache(@mutable cache_rows[..], 0u64);
-    require_ok(!|cp|::policy_cache_is_strictly_sorted(@cache_rows[..], 128u64));
-    let dedup_len: u64 = |cp|::cache_sort_and_dedup(@mutable cache_rows[..], 128u64);
-    require_ok(dedup_len == 64u64 && |cp|::policy_cache_is_strictly_sorted(@cache_rows[..], dedup_len));
+    require_ok(!|calling_policies|::policy_cache_is_strictly_sorted(@cache_rows[..], 128u64));
+    let dedup_length: u64 = |calling_policies|::cache_sort_and_dedup(@mutable cache_rows[..], 128u64);
+    require_ok(dedup_length == 64u64 && |calling_policies|::policy_cache_is_strictly_sorted(@cache_rows[..], dedup_length));
     // Re-running cache_sort_and_dedup hits O(N) already-sorted fast path.
-    require_ok(|cp|::cache_sort_and_dedup(@mutable cache_rows[..], dedup_len) == 64u64);
-    verify_sorted_cache_lookups(@cache_rows[..], dedup_len, 0u64);
+    require_ok(|calling_policies|::cache_sort_and_dedup(@mutable cache_rows[..], dedup_length) == 64u64);
+    verify_sorted_cache_lookups(@cache_rows[..], dedup_length, 0u64);
 
     // Append 32 strictly-ascending keys via O(1) cache_upsert_sorted fast path (total 96) and overwrite key 0.
-    let after_append: u64 = append_sorted_keys(@mutable cache_rows[..], dedup_len, 64u64);
-    require_ok(after_append == 96u64 && |cp|::policy_cache_is_strictly_sorted(@cache_rows[..], after_append));
-    let after_overwrite: u64 = |cp|::cache_upsert_sorted(@mutable cache_rows[..], after_append, 1u64, 0u64, 7777u32);
-    require_ok(after_overwrite == 96u64 && |cp|::cache_lookup_sorted(@cache_rows[..], after_overwrite, 1u64, 0u64) == 7777u32);
-    require_ok(|cp|::cache_lookup_sorted(@cache_rows[..], after_overwrite, 1u64, 95u64) == 1095u32);
-    require_ok(|cp|::cache_lookup_sorted(@cache_rows[..], after_overwrite, 9u64, 9u64) == |cp|::CACHE_MISS);
+    let after_append: u64 = append_sorted_keys(@mutable cache_rows[..], dedup_length, 64u64);
+    require_ok(after_append == 96u64 && |calling_policies|::policy_cache_is_strictly_sorted(@cache_rows[..], after_append));
+    let after_overwrite: u64 = |calling_policies|::cache_upsert_sorted(@mutable cache_rows[..], after_append, 1u64, 0u64, 7777u32);
+    require_ok(after_overwrite == 96u64 && |calling_policies|::cache_lookup_sorted(@cache_rows[..], after_overwrite, 1u64, 0u64) == 7777u32);
+    require_ok(|calling_policies|::cache_lookup_sorted(@cache_rows[..], after_overwrite, 1u64, 95u64) == 1095u32);
+    require_ok(|calling_policies|::cache_lookup_sorted(@cache_rows[..], after_overwrite, 9u64, 9u64) == |calling_policies|::CACHE_MISS);
 
     machine dirty_fill_u64(
         table: @mutable [u64],
@@ -2205,8 +2347,8 @@ public machine test_indexed_private_slots_sweep_and_sorted_policy_cache_scaling(
     }
 
     machine fill_disjoint_layout(
-        fields: @mutable [|cp|::ByteInterval],
-        slots: @mutable [|cp|::PrivateSlotDesc],
+        fields: @mutable [|calling_policies|::ByteInterval],
+        slots: @mutable [|calling_policies|::PrivateSlotDesc],
         index: u64
     )
         requires fields.length == 61u64 && slots.length == 61u64 && index <= 61u64
@@ -2217,9 +2359,9 @@ public machine test_indexed_private_slots_sweep_and_sorted_policy_cache_scaling(
             true -> {
                 let rev: u64 = 60u64 - index;
                 let base: u64 = rev * 16u64;
-                fields[index] = |cp|::ByteInterval { start: base, end: base + 8u64 };
+                fields[index] = |calling_policies|::ByteInterval { start: base, end: base + 8u64 };
                 let req_group: u64 = index / 2u64;
-                slots[index] = |cp|::PrivateSlotDesc {
+                slots[index] = |calling_policies|::PrivateSlotDesc {
                     start: base + 8u64,
                     end: base + 16u64,
                     slot_id: 1000u64 + index,
@@ -2232,7 +2374,7 @@ public machine test_indexed_private_slots_sweep_and_sorted_policy_cache_scaling(
     }
 
     machine fill_unsorted_cache(
-        rows: @mutable [|cp|::PolicyCacheRow],
+        rows: @mutable [|calling_policies|::PolicyCacheRow],
         index: u64
     )
         requires rows.length == 128u64 && index <= 64u64
@@ -2243,15 +2385,15 @@ public machine test_indexed_private_slots_sweep_and_sorted_policy_cache_scaling(
             true -> {
                 let key: u64 = 63u64 - index;
                 let value: u32 = 1000u32 + (key as u32);
-                rows[index] = |cp|::PolicyCacheRow { key_hi: 1u64, key_lo: key, value_index: value };
-                rows[index + 64u64] = |cp|::PolicyCacheRow { key_hi: 1u64, key_lo: key, value_index: value };
+                rows[index] = |calling_policies|::PolicyCacheRow { key_hi: 1u64, key_lo: key, value_index: value };
+                rows[index + 64u64] = |calling_policies|::PolicyCacheRow { key_hi: 1u64, key_lo: key, value_index: value };
                 fill_unsorted_cache(rows, index + 1u64)
             }
         };
     }
 
     machine verify_sorted_cache_lookups(
-        rows: @[|cp|::PolicyCacheRow],
+        rows: @[|calling_policies|::PolicyCacheRow],
         byte_length: u64,
         index: u64
     )
@@ -2263,26 +2405,26 @@ public machine test_indexed_private_slots_sweep_and_sorted_policy_cache_scaling(
             false -> {},
             true -> {
                 let expected: u32 = 1000u32 + (index as u32);
-                require_ok(|cp|::cache_lookup_sorted(rows, byte_length, 1u64, index) == expected);
+                require_ok(|calling_policies|::cache_lookup_sorted(rows, byte_length, 1u64, index) == expected);
                 verify_sorted_cache_lookups(rows, byte_length, index + 1u64)
             }
         };
     }
 
     machine append_sorted_keys(
-        rows: @mutable [|cp|::PolicyCacheRow],
-        cur_len: u64,
+        rows: @mutable [|calling_policies|::PolicyCacheRow],
+        current_length: u64,
         next_key: u64
     ) -> u64
-        requires cur_len <= rows.length && next_key <= 96u64
+        requires current_length <= rows.length && next_key <= 96u64
         ensures result <= rows.length
         terminates by 96u64 - next_key
     {
         let outcome: u64 = match next_key < 96u64 {
-            false -> cur_len,
+            false -> current_length,
             true -> {
-                let next_len: u64 = |cp|::cache_upsert_sorted(rows, cur_len, 1u64, next_key, 1000u32 + (next_key as u32));
-                append_sorted_keys(rows, next_len, next_key + 1u64)
+                let next_length: u64 = |calling_policies|::cache_upsert_sorted(rows, current_length, 1u64, next_key, 1000u32 + (next_key as u32));
+                append_sorted_keys(rows, next_length, next_key + 1u64)
             }
         };
         outcome

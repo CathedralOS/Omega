@@ -1,7 +1,7 @@
 use canonical_forms.omg as canon;
 use core.omg as entrypoints;
-use policy.omg as pol;
-use unserved.omg as uns;
+use policy.omg;
+use unserved.omg;
 
 public trait Stage05LoweringCoreTests {
     machine run()
@@ -26,41 +26,41 @@ public machine test_policy_suffixes_and_operations()
     satisfies Stage05LoweringCoreTests::run
     crashes? Trap
 {
-    require_true(|pol|::suffix(|pol|::DOMAIN_EXACT) == |pol|::SUFFIX_UNWRITTEN);
-    require_true(|pol|::suffix(|pol|::DOMAIN_WRAPPING) == |pol|::SUFFIX_TOTAL_WRAPPING);
-    require_true(|pol|::suffix(|pol|::DOMAIN_SATURATING) == |pol|::SUFFIX_TOTAL_SATURATING);
-    require_true(|pol|::suffix(|pol|::DOMAIN_TRAPPING) == |pol|::SUFFIX_TRAPPING);
+    require_true(|policy|::suffix(|policy|::DOMAIN_EXACT) == |policy|::SUFFIX_UNWRITTEN);
+    require_true(|policy|::suffix(|policy|::DOMAIN_WRAPPING) == |policy|::SUFFIX_TOTAL_WRAPPING);
+    require_true(|policy|::suffix(|policy|::DOMAIN_SATURATING) == |policy|::SUFFIX_TOTAL_SATURATING);
+    require_true(|policy|::suffix(|policy|::DOMAIN_TRAPPING) == |policy|::SUFFIX_TRAPPING);
 
-    require_true(|pol|::suffixed(|pol|::BINOP_ADD) == |pol|::STRICT_ADD);
-    require_true(|pol|::suffixed(|pol|::BINOP_MODULO) == |pol|::STRICT_REMAINDER);
-    require_true(|pol|::suffixed(|pol|::BINOP_SHIFT_LEFT) == |pol|::STRICT_SHIFT_LEFT);
-    require_true(|pol|::suffixed(|pol|::BINOP_SHIFT_RIGHT) == |pol|::STRICT_SHIFT_RIGHT);
-    require_true(|pol|::suffixed(|pol|::BINOP_LESS) == |pol|::STRICT_NONE);
-    require_true(|pol|::suffixed(|pol|::BINOP_BITWISE_XOR) == |pol|::STRICT_NONE);
+    require_true(|policy|::suffixed(|policy|::BINOP_ADD) == |policy|::STRICT_ADD);
+    require_true(|policy|::suffixed(|policy|::BINOP_MODULO) == |policy|::STRICT_REMAINDER);
+    require_true(|policy|::suffixed(|policy|::BINOP_SHIFT_LEFT) == |policy|::STRICT_SHIFT_LEFT);
+    require_true(|policy|::suffixed(|policy|::BINOP_SHIFT_RIGHT) == |policy|::STRICT_SHIFT_RIGHT);
+    require_true(|policy|::suffixed(|policy|::BINOP_LESS) == |policy|::STRICT_NONE);
+    require_true(|policy|::suffixed(|policy|::BINOP_BITWISE_XOR) == |policy|::STRICT_NONE);
 
-    require_true(|pol|::shifts(|pol|::STRICT_SHIFT_LEFT));
-    require_true(|pol|::shifts(|pol|::STRICT_SHIFT_RIGHT));
-    require_true(!|pol|::shifts(|pol|::STRICT_ADD));
+    require_true(|policy|::shifts(|policy|::STRICT_SHIFT_LEFT));
+    require_true(|policy|::shifts(|policy|::STRICT_SHIFT_RIGHT));
+    require_true(!|policy|::shifts(|policy|::STRICT_ADD));
 
-    require_true(|pol|::bitwise_not_admitted(true, false, 0u32));
-    require_true(!|pol|::bitwise_not_admitted(true, true, 0u32));
-    require_true(!|pol|::bitwise_not_admitted(true, false, 1u32));
-    require_true(!|pol|::bitwise_not_admitted(false, false, 0u32));
+    require_true(|policy|::bitwise_not_admitted(true, false, 0u32));
+    require_true(!|policy|::bitwise_not_admitted(true, true, 0u32));
+    require_true(!|policy|::bitwise_not_admitted(true, false, 1u32));
+    require_true(!|policy|::bitwise_not_admitted(false, false, 0u32));
 
     // Total operations vs proof-bearing/trapping operations.
-    require_true(|pol|::total_operation(|pol|::STRICT_ADD, |pol|::POLICY_WRAPPING) == |pol|::TOTAL_OP_WRAPPING_ADD);
-    require_true(|pol|::total_operation(|pol|::STRICT_MULTIPLY, |pol|::POLICY_SATURATING) == |pol|::TOTAL_OP_SATURATING_MULTIPLY);
-    require_true(|pol|::total_operation(|pol|::STRICT_SHIFT_LEFT, |pol|::POLICY_WRAPPING) == |pol|::TOTAL_OP_WRAPPING_SHIFT_LEFT);
-    require_true(|pol|::total_operation(|pol|::STRICT_SHIFT_LEFT, |pol|::POLICY_SATURATING) == |pol|::TOTAL_OP_NONE);
-    require_true(|pol|::total_operation(|pol|::STRICT_DIVIDE, |pol|::POLICY_WRAPPING) == |pol|::TOTAL_OP_NONE);
-    require_true(|pol|::total_operation(|pol|::STRICT_ADD, |pol|::POLICY_TRAPPING) == |pol|::TOTAL_OP_NONE);
+    require_true(|policy|::total_operation(|policy|::STRICT_ADD, |policy|::POLICY_WRAPPING) == |policy|::TOTAL_OP_WRAPPING_ADD);
+    require_true(|policy|::total_operation(|policy|::STRICT_MULTIPLY, |policy|::POLICY_SATURATING) == |policy|::TOTAL_OP_SATURATING_MULTIPLY);
+    require_true(|policy|::total_operation(|policy|::STRICT_SHIFT_LEFT, |policy|::POLICY_WRAPPING) == |policy|::TOTAL_OP_WRAPPING_SHIFT_LEFT);
+    require_true(|policy|::total_operation(|policy|::STRICT_SHIFT_LEFT, |policy|::POLICY_SATURATING) == |policy|::TOTAL_OP_NONE);
+    require_true(|policy|::total_operation(|policy|::STRICT_DIVIDE, |policy|::POLICY_WRAPPING) == |policy|::TOTAL_OP_NONE);
+    require_true(|policy|::total_operation(|policy|::STRICT_ADD, |policy|::POLICY_TRAPPING) == |policy|::TOTAL_OP_NONE);
 
     // Contract term classification.
-    require_true(|pol|::contract_term_kind(|pol|::STRICT_ADD, true, |pol|::POLICY_WRAPPING) == |pol|::TERM_WRAPPING_ADD);
-    require_true(|pol|::contract_term_kind(|pol|::STRICT_DIVIDE, true, |pol|::POLICY_SATURATING) == |pol|::TERM_SATURATING_DIVIDE);
-    require_true(|pol|::contract_term_kind(|pol|::STRICT_SHIFT_LEFT, true, |pol|::POLICY_SATURATING) == |pol|::TERM_SATURATING_SHIFT_LEFT_DAG);
-    require_true(|pol|::contract_term_kind(|pol|::STRICT_SHIFT_RIGHT, true, |pol|::POLICY_SATURATING) == |pol|::TERM_EXACT_SHIFT_RIGHT);
-    require_true(|pol|::contract_term_kind(|pol|::STRICT_LESS, true, |pol|::POLICY_WRAPPING) == |pol|::TERM_NONE);
+    require_true(|policy|::contract_term_kind(|policy|::STRICT_ADD, true, |policy|::POLICY_WRAPPING) == |policy|::TERM_WRAPPING_ADD);
+    require_true(|policy|::contract_term_kind(|policy|::STRICT_DIVIDE, true, |policy|::POLICY_SATURATING) == |policy|::TERM_SATURATING_DIVIDE);
+    require_true(|policy|::contract_term_kind(|policy|::STRICT_SHIFT_LEFT, true, |policy|::POLICY_SATURATING) == |policy|::TERM_SATURATING_SHIFT_LEFT_DAG);
+    require_true(|policy|::contract_term_kind(|policy|::STRICT_SHIFT_RIGHT, true, |policy|::POLICY_SATURATING) == |policy|::TERM_EXACT_SHIFT_RIGHT);
+    require_true(|policy|::contract_term_kind(|policy|::STRICT_LESS, true, |policy|::POLICY_WRAPPING) == |policy|::TERM_NONE);
 }
 
 machine signed_to_bits(
@@ -74,8 +74,8 @@ machine signed_to_bits(
     let outcome: u64 = match value >= 0i64 {
         true -> (value as u64) & mask,
         false -> {
-            let mag: u64 = (0i64 - value) as u64;
-            (0u64 -% mag) & mask
+            let magnitude: u64 = (0i64 - value) as u64;
+            (0u64 -% magnitude) & mask
         }
     };
     outcome
@@ -138,8 +138,8 @@ machine check_unsigned_counts(
     bits: u64,
     value: u64,
     count: u64,
-    nodes: @[|pol|::ShiftDagNode],
-    plan: |pol|::SaturatingShiftPlan
+    nodes: @[|policy|::ShiftDagNode],
+    plan: |policy|::SaturatingShiftPlan
 )
     requires bits >= 1u64 && bits <= 32u64
     requires count <= bits
@@ -152,7 +152,7 @@ machine check_unsigned_counts(
 {
     match count < bits {
         true -> {
-            let got: u64 = |pol|::eval_saturating_shift_left_dag(false, bits, value, count, nodes, plan);
+            let got: u64 = |policy|::eval_saturating_shift_left_dag(false, bits, value, count, nodes, plan);
             let expected: u64 = clamp_unsigned(value, count, bits);
             require_true(got == expected);
             check_unsigned_counts(bits, value, count + 1u64, nodes, plan)
@@ -163,8 +163,8 @@ machine check_unsigned_counts(
 
 machine check_unsigned_width(
     bits: u64,
-    nodes: @[|pol|::ShiftDagNode],
-    plan: |pol|::SaturatingShiftPlan
+    nodes: @[|policy|::ShiftDagNode],
+    plan: |policy|::SaturatingShiftPlan
 )
     requires bits >= 1u64 && bits <= 32u64
     requires nodes.length >= 16u64
@@ -184,8 +184,8 @@ machine check_signed_counts(
     bits: u64,
     value: i64,
     count: u64,
-    nodes: @[|pol|::ShiftDagNode],
-    plan: |pol|::SaturatingShiftPlan
+    nodes: @[|policy|::ShiftDagNode],
+    plan: |policy|::SaturatingShiftPlan
 )
     requires bits >= 1u64 && bits <= 32u64
     requires count <= bits
@@ -199,7 +199,7 @@ machine check_signed_counts(
     match count < bits {
         true -> {
             let raw_bits: u64 = signed_to_bits(value, bits);
-            let got: u64 = |pol|::eval_saturating_shift_left_dag(true, bits, raw_bits, count, nodes, plan);
+            let got: u64 = |policy|::eval_saturating_shift_left_dag(true, bits, raw_bits, count, nodes, plan);
             let expected: u64 = clamp_signed_bits(value, count, bits);
             require_true(got == expected);
             check_signed_counts(bits, value, count + 1u64, nodes, plan)
@@ -213,8 +213,8 @@ machine check_signed_sample(
     low: i64,
     high: i64,
     value: i64,
-    nodes: @[|pol|::ShiftDagNode],
-    plan: |pol|::SaturatingShiftPlan
+    nodes: @[|policy|::ShiftDagNode],
+    plan: |policy|::SaturatingShiftPlan
 )
     requires bits >= 1u64 && bits <= 32u64
     requires low >= -2147483648i64 && high <= 2147483647i64
@@ -231,8 +231,8 @@ machine check_signed_sample(
 
 machine check_signed_width(
     bits: u64,
-    nodes: @[|pol|::ShiftDagNode],
-    plan: |pol|::SaturatingShiftPlan
+    nodes: @[|policy|::ShiftDagNode],
+    plan: |policy|::SaturatingShiftPlan
 )
     requires bits >= 1u64 && bits <= 32u64
     requires nodes.length >= 16u64
@@ -254,8 +254,8 @@ public machine test_saturating_shift_left_dag_matches_clamping()
     satisfies Stage05LoweringCoreTests::run
     crashes? Trap
 {
-    let third_value: |pol|::ShiftDagNode = |pol|::empty_shift_node();
-    mutable nodes: [|pol|::ShiftDagNode; 16] = [
+    let third_value: |policy|::ShiftDagNode = |policy|::empty_shift_node();
+    mutable nodes: [|policy|::ShiftDagNode; 16] = [
         third_value,
         third_value,
         third_value,
@@ -275,7 +275,7 @@ public machine test_saturating_shift_left_dag_matches_clamping()
     ];
 
     // Unsigned 1, 8, 13, 32-bit checks.
-    let u_plan: |pol|::SaturatingShiftPlan = |pol|::build_saturating_shift_left_dag(false, @mutable nodes[..]);
+    let u_plan: |policy|::SaturatingShiftPlan = |policy|::build_saturating_shift_left_dag(false, @mutable nodes[..]);
     require_true(u_plan.node_count == 13u8 && u_plan.result_slot == 14u8);
     check_unsigned_width(1u64, @nodes[..], u_plan);
     check_unsigned_width(8u64, @nodes[..], u_plan);
@@ -283,7 +283,7 @@ public machine test_saturating_shift_left_dag_matches_clamping()
     check_unsigned_width(32u64, @nodes[..], u_plan);
 
     // Signed 1, 8, 13, 32-bit checks.
-    let s_plan: |pol|::SaturatingShiftPlan = |pol|::build_saturating_shift_left_dag(true, @mutable nodes[..]);
+    let s_plan: |policy|::SaturatingShiftPlan = |policy|::build_saturating_shift_left_dag(true, @mutable nodes[..]);
     require_true(s_plan.node_count == 14u8 && s_plan.result_slot == 15u8);
     check_signed_width(1u64, @nodes[..], s_plan);
     check_signed_width(8u64, @nodes[..], s_plan);
@@ -295,19 +295,19 @@ public machine test_unserved_refusal_and_callback_witness()
     satisfies Stage05LoweringCoreTests::run
     crashes? Trap
 {
-    let witness: |uns|::CallbackWitness = |uns|::callback_witness(10u32, 20u32, 30u32, true, 40u32);
+    let witness: |unserved|::CallbackWitness = |unserved|::callback_witness(10u32, 20u32, 30u32, true, 40u32);
     require_true(witness.parameter == 10u32 && witness.has_requirement_target && witness.requirement_target == 40u32);
 
-    let r_unsup: |uns|::RefusalRecord = |uns|::refuse(7u32, |uns|::CONSTRUCT_OPERATION, |uns|::FAMILY_EXPRESSION, 99u32);
-    require_true(|uns|::is_unsupported(r_unsup));
-    require_true(!|uns|::is_violation(r_unsup));
+    let r_unsup: |unserved|::RefusalRecord = |unserved|::refuse(7u32, |unserved|::CONSTRUCT_OPERATION, |unserved|::FAMILY_EXPRESSION, 99u32);
+    require_true(|unserved|::is_unsupported(r_unsup));
+    require_true(!|unserved|::is_violation(r_unsup));
     require_true(!r_unsup.has_span);
-    require_true(|uns|::is_valid_family(r_unsup.family));
+    require_true(|unserved|::is_valid_family(r_unsup.family));
 
-    let span: |uns|::SourceSpan = |uns|::SourceSpan { source_id: 2u32, start: 12u32, end: 18u32 };
-    let r_viol: |uns|::RefusalRecord = |uns|::reject(7u32, true, span, 42u32);
-    require_true(|uns|::is_violation(r_viol));
-    require_true(!|uns|::is_unsupported(r_viol));
+    let span: |unserved|::SourceSpan = |unserved|::SourceSpan { source_id: 2u32, start: 12u32, end: 18u32 };
+    let r_viol: |unserved|::RefusalRecord = |unserved|::reject(7u32, true, span, 42u32);
+    require_true(|unserved|::is_violation(r_viol));
+    require_true(!|unserved|::is_unsupported(r_viol));
     require_true(r_viol.has_span && r_viol.span.start == 12u32 && r_viol.span.end == 18u32);
 }
 
@@ -410,7 +410,7 @@ public machine test_wired_lowering_core_entrypoints()
     require_true(|entrypoints|::bitwise_not_admitted(true, false, 0u32));
     require_true(!|entrypoints|::bitwise_not_admitted(true, false, 1u32));
 
-    require_true(|entrypoints|::is_valid_family(|uns|::FAMILY_MACHINE));
+    require_true(|entrypoints|::is_valid_family(|unserved|::FAMILY_MACHINE));
     require_true(!|entrypoints|::is_valid_family(255u8));
 }
 

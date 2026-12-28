@@ -20,8 +20,8 @@ use {psi_declaration_encoding}/wire.omg;
 use {psi_declaration_encoding}/error.omg as codec;
 use {psi_declaration_encoding}/declarations/places.omg;
 use codecs/sections/calling/access_and_calling/access_plans.omg as ac_plans;
-use codecs/sections/calling/access_and_calling/boundary_machines.omg as ac_bm;
-use codecs/sections/calling/access_and_calling/calling_signatures.omg as ac_sig;
+use codecs/sections/calling/access_and_calling/boundary_machines.omg;
+use codecs/sections/calling/access_and_calling/calling_signatures.omg;
 use codecs/sections/calling/access_and_calling/wire_helpers_and_encoder.omg as ac_wire;
 
 public const ACCESSOR_KIND_READ: u8 = 0u8;
@@ -805,7 +805,7 @@ public machine read_boundary_machine_row(
             let has_declaration: |wire|::ReadBoolResult = |wire|::read_bool(reader, bytes);
             let declaration_result: |execution|::ReadResult = match {
                 has_declaration.status != |codec|::CODEC_OK -> |execution|::ReadResult { status: has_declaration.status, .. },
-                has_declaration.value -> |ac_bm|::read_boundary_callable(reader, bytes, row),
+                has_declaration.value -> |boundary_machines|::read_boundary_callable(reader, bytes, row),
                 _ -> |execution|::ReadResult { status: |codec|::CODEC_OK, .. }
             };
             match declaration_result.status != |codec|::CODEC_OK {
@@ -817,7 +817,7 @@ public machine read_boundary_machine_row(
                         has_numeric_intrinsic.status != |codec|::CODEC_OK -> has_numeric_intrinsic.status,
                         _ ->
                             match has_numeric_intrinsic.value {
-                                true -> |ac_bm|::skip_numeric_intrinsic(reader, bytes),
+                                true -> |boundary_machines|::skip_numeric_intrinsic(reader, bytes),
                                 false -> |codec|::CODEC_OK
                             }
                     };
@@ -902,7 +902,7 @@ machine read_boundary_machine_signature_and_contracts(
     let outcome: u8 = match parameter_count.status != |codec|::CODEC_OK {
         true -> parameter_count.status,
         false -> {
-            let parameter_order_status: u8 = |ac_bm|::skip_parameter_kinds(reader, bytes, parameter_count.value);
+            let parameter_order_status: u8 = |boundary_machines|::skip_parameter_kinds(reader, bytes, parameter_count.value);
             match parameter_order_status != |codec|::CODEC_OK {
                 true -> parameter_order_status,
                 false -> {
@@ -911,9 +911,9 @@ machine read_boundary_machine_signature_and_contracts(
                     match scalar_parameter_count.status != |codec|::CODEC_OK {
                         true -> scalar_parameter_count.status,
                         false -> {
-                            let scalar_params_status: u8 = |ac_bm|::skip_scalar_types(reader, bytes, scalar_parameter_count.value);
-                            match scalar_params_status != |codec|::CODEC_OK {
-                                true -> scalar_params_status,
+                            let scalar_parameters_status: u8 = |boundary_machines|::skip_scalar_types(reader, bytes, scalar_parameter_count.value);
+                            match scalar_parameters_status != |codec|::CODEC_OK {
+                                true -> scalar_parameters_status,
                                 false -> {
                                     row.crash_routes_start = reader.offset;
                                     let route_list: |wire|::ReadU64Result = |routes|::read(reader, bytes);
@@ -950,9 +950,9 @@ machine read_boundary_machine_signature_and_contracts(
         row: @mutable BoundaryMachineRow
     ) -> u8 {
         row.result_start = reader.offset;
-        let tag: |wire|::ReadU8Result = |ac_bm|::read_call_result(reader, bytes, row);
+        let tag: |wire|::ReadU8Result = |boundary_machines|::read_call_result(reader, bytes, row);
         let regions: u8 = match tag.status == |codec|::CODEC_OK {
-            true -> |ac_bm|::skip_reference_regions(reader, bytes),
+            true -> |boundary_machines|::skip_reference_regions(reader, bytes),
             false -> tag.status
         };
         let outcome: u8 = match regions == |codec|::CODEC_OK {
@@ -964,7 +964,7 @@ machine read_boundary_machine_signature_and_contracts(
                     lifetimes.status != |codec|::CODEC_OK -> lifetimes.status,
                     _ ->
                         match lifetimes.value {
-                            true -> |ac_bm|::read_result_lifetimes_list(reader, bytes, row),
+                            true -> |boundary_machines|::read_result_lifetimes_list(reader, bytes, row),
                             false -> |codec|::CODEC_OK
                         }
                 };
@@ -973,7 +973,7 @@ machine read_boundary_machine_signature_and_contracts(
                     true -> {
                         row.result_tag = tag.value;
                         row.has_result_lifetimes = lifetimes.value;
-                        |ac_bm|::read_boundary_machine_tail(reader, bytes, row)
+                        |boundary_machines|::read_boundary_machine_tail(reader, bytes, row)
                     }
                 }
             }
@@ -1007,7 +1007,7 @@ public machine read_calling_abi_row(
                     match operand_count.status != |codec|::CODEC_OK {
                         true -> operand_count.status,
                         false -> {
-                            let operands_status: u8 = |ac_sig|::skip_static_operands(reader, bytes, operand_count.value, false, 0u32);
+                            let operands_status: u8 = |calling_signatures|::skip_static_operands(reader, bytes, operand_count.value, false, 0u32);
                             match operands_status != |codec|::CODEC_OK {
                                 true -> operands_status,
                                 false -> {
@@ -1015,7 +1015,7 @@ public machine read_calling_abi_row(
                                     match formal_count.status != |codec|::CODEC_OK {
                                         true -> formal_count.status,
                                         false -> {
-                                            let formals_status: u8 = |ac_sig|::skip_generic_formals(reader, bytes, 0u64, formal_count.value);
+                                            let formals_status: u8 = |calling_signatures|::skip_generic_formals(reader, bytes, 0u64, formal_count.value);
                                             match formals_status != |codec|::CODEC_OK {
                                                 true -> formals_status,
                                                 false -> {
@@ -1095,14 +1095,14 @@ machine read_calling_abi_owner_and_storage(
                             }
                         },
                         _ -> {
-                            let param_count: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 1u64);
-                            match param_count.status != |codec|::CODEC_OK {
-                                true -> param_count.status,
+                            let parameter_count: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 1u64);
+                            match parameter_count.status != |codec|::CODEC_OK {
+                                true -> parameter_count.status,
                                 false -> {
                                     row.storage_parameters_start = reader.offset;
-                                    let params_status: u8 = |ac_sig|::skip_abi_parameters(reader, bytes, param_count.value);
-                                    match params_status != |codec|::CODEC_OK {
-                                        true -> params_status,
+                                    let parameters_status: u8 = |calling_signatures|::skip_abi_parameters(reader, bytes, parameter_count.value);
+                                    match parameters_status != |codec|::CODEC_OK {
+                                        true -> parameters_status,
                                         false -> {
                                             let has_result: |wire|::ReadBoolResult = |wire|::read_bool(reader, bytes);
                                             let result_id: |wire|::ReadU64Result = match {
@@ -1113,14 +1113,14 @@ machine read_calling_abi_owner_and_storage(
                                             match result_id.status != |codec|::CODEC_OK {
                                                 true -> result_id.status,
                                                 false -> {
-                                                    let telescope_status: u8 = |ac_sig|::skip_calling_telescope(reader, bytes);
+                                                    let telescope_status: u8 = |calling_signatures|::skip_calling_telescope(reader, bytes);
                                                     match telescope_status != |codec|::CODEC_OK {
                                                         true -> telescope_status,
                                                         false -> {
                                                             row.physical_owner_ok = owner_ok.value;
                                                             row.physical_owner_tag = owner_tag.value;
                                                             row.storage_ok = true;
-                                                            row.storage_parameter_count = param_count.value;
+                                                            row.storage_parameter_count = parameter_count.value;
                                                             row.storage_has_result = has_result.value;
                                                             row.storage_result_id = result_id.value;
                                                             row.end = reader.offset;
@@ -1185,7 +1185,7 @@ public machine read_calling_policy_request_row(
                                         false -> {
                                             let instances_start: u64 = reader.offset;
                                             let list_status: u8 = match instances_ok.value {
-                                                true -> |ac_sig|::skip_policy_instances(reader, bytes, list_count.value),
+                                                true -> |calling_signatures|::skip_policy_instances(reader, bytes, list_count.value),
                                                 false -> |ac_wire|::skip_text_entries(reader, bytes, list_count.value)
                                             };
                                             match list_status != |codec|::CODEC_OK {
@@ -1271,7 +1271,7 @@ public machine boundary_declaration_target(
     rows: @[BoundaryMachineRow],
     identity: u64
 ) -> u32 {
-    |ac_bm|::boundary_declaration_target(rows, identity)
+    |boundary_machines|::boundary_declaration_target(rows, identity)
 }
 
 public machine decode_boundary_machines_catalog(
@@ -1279,14 +1279,14 @@ public machine decode_boundary_machines_catalog(
     offset: u64,
     output_rows: @mutable [BoundaryMachineRow]
 ) -> SectionCatalogResult {
-    |ac_bm|::decode_boundary_machines_catalog(bytes, offset, output_rows)
+    |boundary_machines|::decode_boundary_machines_catalog(bytes, offset, output_rows)
 }
 
 public machine decode_boundary_machine(
     bytes: @[u8],
     row: @mutable BoundaryMachineRow
 ) -> u8 {
-    |ac_bm|::decode_boundary_machine(bytes, row)
+    |boundary_machines|::decode_boundary_machine(bytes, row)
 }
 
 public machine closed_boundary_envelopes(
@@ -1294,7 +1294,7 @@ public machine closed_boundary_envelopes(
     rows: @[BoundaryMachineRow],
     slots: @[|contracts|::OptionalEnvelopeRow]
 ) -> bool8 {
-    |ac_bm|::closed_boundary_envelopes(bytes, rows, slots)
+    |boundary_machines|::closed_boundary_envelopes(bytes, rows, slots)
 }
 
 public machine decode_calling_signatures_catalog(
@@ -1302,7 +1302,7 @@ public machine decode_calling_signatures_catalog(
     offset: u64,
     output_rows: @mutable [CallingSignatureRow]
 ) -> SectionCatalogResult {
-    |ac_sig|::decode_calling_signatures_catalog(bytes, offset, output_rows)
+    |calling_signatures|::decode_calling_signatures_catalog(bytes, offset, output_rows)
 }
 
 public machine decode_calling_abi_signatures_catalog(
@@ -1310,14 +1310,14 @@ public machine decode_calling_abi_signatures_catalog(
     offset: u64,
     output_rows: @mutable [CallingAbiSignatureRow]
 ) -> SectionCatalogResult {
-    |ac_sig|::decode_calling_abi_signatures_catalog(bytes, offset, output_rows)
+    |calling_signatures|::decode_calling_abi_signatures_catalog(bytes, offset, output_rows)
 }
 
 public machine read_abi_parameter(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8]
 ) -> AbiParameter {
-    |ac_sig|::read_abi_parameter(reader, bytes)
+    |calling_signatures|::read_abi_parameter(reader, bytes)
 }
 
 public machine decode_calling_policy_requests_catalog(
@@ -1325,7 +1325,7 @@ public machine decode_calling_policy_requests_catalog(
     offset: u64,
     output_rows: @mutable [CallingPolicyRequestRow]
 ) -> SectionCatalogResult {
-    |ac_sig|::decode_calling_policy_requests_catalog(bytes, offset, output_rows)
+    |calling_signatures|::decode_calling_policy_requests_catalog(bytes, offset, output_rows)
 }
 
 public machine read_policy_instance(
@@ -1333,7 +1333,7 @@ public machine read_policy_instance(
     bytes: @[u8],
     row: @mutable PolicyInstance
 ) -> u8 {
-    |ac_sig|::read_policy_instance(reader, bytes, row)
+    |calling_signatures|::read_policy_instance(reader, bytes, row)
 }
 
 public machine encode_boundary_machine_minimal(
@@ -1401,10 +1401,10 @@ public machine encode_boundary_machine_with_scalar_requires(
 public machine write_structural_param_list(
     writer: @mutable |wire|::WireWriter,
     buffer: @mutable [u8],
-    params: @[BoundaryStructuralParamWire],
+    parameters: @[BoundaryStructuralParamWire],
     record: ParameterRecord
 ) -> u8 {
-    |ac_wire|::write_structural_param_list(writer, buffer, params, record)
+    |ac_wire|::write_structural_param_list(writer, buffer, parameters, record)
 }
 
 public machine write_domain_req_list(

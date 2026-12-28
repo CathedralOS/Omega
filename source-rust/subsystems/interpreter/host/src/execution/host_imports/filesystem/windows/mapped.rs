@@ -313,7 +313,7 @@ fn prepare_open_relative(
         backings.push(row);
     }
 
-    let (handle_req_idx, handle_req) = find_unique_request(requests, |request| {
+    let (handle_req_index, handle_req) = find_unique_request(requests, |request| {
         request.argument_index() == 0 && request.argument_path().is_empty()
     })?;
     if handle_req.access() != StructuralAccess::MutableBorrow || handle_req.values().len() != 1 {
@@ -321,7 +321,7 @@ fn prepare_open_relative(
     }
     let output_handle_type =
         integer_carrier(&handle_req.values()[0].value(), IntegerSign::Signed, 64)?;
-    let output_handle = backings[handle_req_idx][0].clone();
+    let output_handle = backings[handle_req_index][0].clone();
 
     let (_, attrs_req) = find_unique_request(requests, |request| {
         request.argument_index() == 1 && request.argument_path().is_empty()
@@ -410,20 +410,20 @@ fn prepare_open_relative(
         remaining = &remaining[pos + 1..];
     }
 
-    let (iosb_req_idx, iosb_req) = find_unique_request(requests, |request| {
+    let (iosb_req_index, iosb_req) = find_unique_request(requests, |request| {
         request.argument_index() == 2 && request.argument_path().is_empty()
     })?;
     if iosb_req.access() != StructuralAccess::MutableBorrow || iosb_req.values().len() != 2 {
         return Err(invalid());
     }
-    let (iosb_status_idx, iosb_status_val) =
+    let (iosb_status_index, iosb_status_val) =
         scalar_at_view_path(iosb_req, &[Path::Field(fields.iosb_status)])?;
-    let (iosb_info_idx, iosb_info_val) =
+    let (iosb_info_index, iosb_info_val) =
         scalar_at_view_path(iosb_req, &[Path::Field(fields.iosb_info)])?;
     let iosb_status_type = integer_carrier(&iosb_status_val, IntegerSign::Signed, 64)?;
     let iosb_info_type = integer_carrier(&iosb_info_val, IntegerSign::Unsigned, 64)?;
-    let iosb_status = backings[iosb_req_idx][iosb_status_idx].clone();
-    let iosb_info = backings[iosb_req_idx][iosb_info_idx].clone();
+    let iosb_status = backings[iosb_req_index][iosb_status_index].clone();
+    let iosb_info = backings[iosb_req_index][iosb_info_index].clone();
 
     Ok((
         backings,
@@ -512,10 +512,10 @@ impl WindowsFilesystemImport {
                     | Formal::UnsignedWindow { .. }
                     | Formal::IntegerRecord { .. }
                     | Formal::SignedRecordArray { .. } => {
-                        let param = &signature.structural_parameters[structural_index];
+                        let parameter = &signature.structural_parameters[structural_index];
                         let layout = layouts
                             .iter()
-                            .find(|layout| layout.structural_type == param.structural_type)
+                            .find(|layout| layout.structural_type == parameter.structural_type)
                             .ok_or_else(|| {
                                 TerminalRuntimeError::missing(
                                     "runtime-filesystem",
@@ -786,15 +786,20 @@ impl TerminalEffectHandler for WindowsFilesystemImport {
                     self.signed_result(i64::from(fs.close_handle(handle)))
                 }
                 b"DuplicateHandle" => {
-                    let src_proc = scalar_i64(&call.arguments[0])?;
-                    let src_handle = scalar_i64(&call.arguments[1])?;
-                    let dst_proc = scalar_i64(&call.arguments[2])?;
+                    let source_proc = scalar_i64(&call.arguments[0])?;
+                    let source_handle = scalar_i64(&call.arguments[1])?;
+                    let destination_proc = scalar_i64(&call.arguments[2])?;
                     let access = scalar_u32(&call.arguments[3])?;
                     let inherit = scalar_i32(&call.arguments[4])?;
                     let options = scalar_u32(&call.arguments[5])?;
-                    match fs
-                        .duplicate_handle(src_proc, src_handle, dst_proc, access, inherit, options)
-                    {
+                    match fs.duplicate_handle(
+                        source_proc,
+                        source_handle,
+                        destination_proc,
+                        access,
+                        inherit,
+                        options,
+                    ) {
                         Some(dup) => {
                             stage_scalar(buffers, 0, &dup.to_le_bytes())?;
                             self.signed_result(1)

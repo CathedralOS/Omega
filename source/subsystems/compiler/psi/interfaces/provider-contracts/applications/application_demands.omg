@@ -1,6 +1,6 @@
 // Port of `source-rust/subsystems/compiler/psi/interfaces/provider_contracts/application_demands.rs`.
 
-use applications/applications.omg as app;
+use applications/applications.omg;
 
 public data ScopedDemandsHeader [copy] {
     ok: bool8;
@@ -10,7 +10,7 @@ public data ScopedDemandsHeader [copy] {
 }
 
 machine demand_sift_down(
-    rows: @mutable [|app|::BoundaryApplicationDemand],
+    rows: @mutable [|applications|::BoundaryApplicationDemand],
     heap_count: u64,
     root_index: u64
 )
@@ -20,11 +20,11 @@ machine demand_sift_down(
     let tail_count: u64 = heap_count - root_index;
     match tail_count > root_index + 1u64 {
         true -> {
-            let rem_after_left: u64 = tail_count - (root_index + 1u64);
-            let left_child: u64 = heap_count - rem_after_left;
-            let best_child: u64 = match rem_after_left > 1u64 {
+            let remaining_after_left: u64 = tail_count - (root_index + 1u64);
+            let left_child: u64 = heap_count - remaining_after_left;
+            let best_child: u64 = match remaining_after_left > 1u64 {
                 true -> {
-                    let right_child: u64 = heap_count - (rem_after_left - 1u64);
+                    let right_child: u64 = heap_count - (remaining_after_left - 1u64);
                     match rows[left_child].terminal_operation < rows[right_child].terminal_operation {
                         true -> right_child,
                         false -> left_child
@@ -34,7 +34,7 @@ machine demand_sift_down(
             };
             match best_child > root_index && heap_count - best_child < heap_count - root_index && rows[root_index].terminal_operation < rows[best_child].terminal_operation {
                 true -> {
-                    let saved_root: |app|::BoundaryApplicationDemand = rows[root_index];
+                    let saved_root: |applications|::BoundaryApplicationDemand = rows[root_index];
                     rows[root_index] = rows[best_child];
                     rows[best_child] = saved_root;
                     demand_sift_down(rows, heap_count, best_child)
@@ -47,7 +47,7 @@ machine demand_sift_down(
 }
 
 machine demand_build_heap(
-    rows: @mutable [|app|::BoundaryApplicationDemand],
+    rows: @mutable [|applications|::BoundaryApplicationDemand],
     heap_count: u64,
     cursor: u64
 )
@@ -65,7 +65,7 @@ machine demand_build_heap(
 }
 
 machine demand_drain_heap(
-    rows: @mutable [|app|::BoundaryApplicationDemand],
+    rows: @mutable [|applications|::BoundaryApplicationDemand],
     remaining: u64
 )
     requires remaining <= rows.length
@@ -74,7 +74,7 @@ machine demand_drain_heap(
     match remaining > 1u64 {
         true -> {
             let last_index: u64 = remaining - 1u64;
-            let max_row: |app|::BoundaryApplicationDemand = rows[0u64];
+            let max_row: |applications|::BoundaryApplicationDemand = rows[0u64];
             rows[0u64] = rows[last_index];
             rows[last_index] = max_row;
             demand_sift_down(rows, last_index, 0u64);
@@ -85,10 +85,10 @@ machine demand_drain_heap(
 }
 
 machine copy_sorted_step(
-    input: @[|app|::BoundaryApplicationDemand],
+    input: @[|applications|::BoundaryApplicationDemand],
     demand_index: u64,
     length: u64,
-    output: @mutable [|app|::BoundaryApplicationDemand]
+    output: @mutable [|applications|::BoundaryApplicationDemand]
 )
     requires demand_index <= length
     requires length <= input.length
@@ -109,9 +109,9 @@ machine copy_sorted_step(
 public machine build_scoped_demands_into(
     terminal_psi_lo: u64,
     terminal_psi_hi: u64,
-    input: @[|app|::BoundaryApplicationDemand],
+    input: @[|applications|::BoundaryApplicationDemand],
     length: u64,
-    output: @mutable [|app|::BoundaryApplicationDemand]
+    output: @mutable [|applications|::BoundaryApplicationDemand]
 ) -> ScopedDemandsHeader
     requires length <= input.length
 {
@@ -124,7 +124,7 @@ public machine build_scoped_demands_into(
             },
         true -> {
             copy_sorted_step(input, 0u64, length, output);
-            let ok: bool8 = match |app|::demands_catalog_strictly_ordered(input, length) {
+            let ok: bool8 = match |applications|::demands_catalog_strictly_ordered(input, length) {
                 true -> true,
                 false -> {
                     match length > 1u64 {
@@ -134,7 +134,7 @@ public machine build_scoped_demands_into(
                         },
                         false -> {}
                     };
-                    |app|::demands_catalog_strictly_ordered(output, length)
+                    |applications|::demands_catalog_strictly_ordered(output, length)
                 }
             };
             ScopedDemandsHeader {

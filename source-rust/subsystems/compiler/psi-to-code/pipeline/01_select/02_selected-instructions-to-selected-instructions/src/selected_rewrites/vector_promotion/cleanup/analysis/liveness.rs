@@ -199,7 +199,7 @@ pub(in crate::selected_rewrites::vector_promotion::cleanup) fn solve_protected_l
     succ_targets: &[usize],
     pred_offsets: &[usize],
     pred_targets: &[usize],
-    block_params: &[u64],
+    block_parameters: &[u64],
     protected_use_before_def: &[u64],
     protected_def: &[u64],
     protected_live_in: &mut [u64],
@@ -222,7 +222,7 @@ pub(in crate::selected_rewrites::vector_promotion::cleanup) fn solve_protected_l
             let target_row = target_block * words_per_block;
             for word_index in 0..words_per_block {
                 let incoming = protected_live_in[target_row + word_index]
-                    & !block_params[target_row + word_index];
+                    & !block_parameters[target_row + word_index];
                 protected_live_out[block_row + word_index] |= incoming;
             }
         }
@@ -298,11 +298,11 @@ mod liveness_worklist_tests {
         let block_count = 66usize;
         let mut succ_offsets = Vec::with_capacity(block_count + 1);
         let mut succ_targets = Vec::new();
-        for b in 0..block_count {
+        for block in 0..block_count {
             succ_offsets.push(succ_targets.len());
-            if b < 64 {
-                succ_targets.push(b + 1);
-            } else if b == 64 {
+            if block < 64 {
+                succ_targets.push(block + 1);
+            } else if block == 64 {
                 succ_targets.push(1);
                 succ_targets.push(65);
             }
@@ -356,7 +356,7 @@ mod liveness_worklist_tests {
             &mut pred_offsets,
             &mut pred_targets,
         );
-        let block_params = [0u64, 0b001, 0, 0];
+        let block_parameters = [0u64, 0b001, 0, 0];
         let use_before_def = [0u64, 0, 0b011, 0b1000];
         let defs = [0u64, 0b100, 0, 0];
         let mut live_in = vec![0u64; 4];
@@ -370,7 +370,7 @@ mod liveness_worklist_tests {
             &succ_targets,
             &pred_offsets,
             &pred_targets,
-            &block_params,
+            &block_parameters,
             &use_before_def,
             &defs,
             &mut live_in,
@@ -409,9 +409,10 @@ mod liveness_worklist_tests {
         let hi_v = VirtualRegisterId(2);
         let load_v = VirtualRegisterId(3);
         let param_v = VirtualRegisterId(4);
-        let mk_op = |ordinal, vreg, access| plain_op(ordinal, vreg, access, gpr_class);
+        let mk_op =
+            |ordinal, vreg, access| plain_register_operand(ordinal, vreg, access, gpr_class);
         let mk_inst = |id, kind, constraint, operands| {
-            plain_inst(SelectedInstructionId(id), kind, constraint, operands)
+            plain_instruction(SelectedInstructionId(id), kind, constraint, operands)
         };
         let build_func = |escape_kind: u8| -> SelectedFunction {
             let mut bindings = Vec::new();
@@ -453,13 +454,15 @@ mod liveness_worklist_tests {
                         semantic_vocabulary::MachineId::new(1).unwrap(),
                         vec![ptr_v, lo_v, hi_v, load_v, param_v]
                             .into_iter()
-                            .map(|id| plain_vreg(id, gpr_class, u64_ty, scratch_origin(0, 0)))
+                            .map(|id| {
+                                plain_virtual_register(id, gpr_class, u64_ty, scratch_origin(0, 0))
+                            })
                             .collect(),
                     )
                 }),
                 entry_block: SelectedBlockId(0),
                 blocks: vec![
-                    blk(
+                    block_from_raw_ids(
                         0,
                         1,
                         vec![
@@ -532,7 +535,7 @@ mod liveness_worklist_tests {
                         id: SelectedBlockId(1),
                         origin: selected_instructions::SelectedBlockOrigin::Source(target_b),
                         instructions: vec![],
-                        terminator: ret_term(
+                        terminator: return_terminator(
                             mk_inst(
                                 5,
                                 SelectedInstructionKind::ReturnUnit,
@@ -602,9 +605,10 @@ mod liveness_worklist_tests {
         let ptr_v = VirtualRegisterId(0);
         let dst_v = VirtualRegisterId(1);
         let val_v = VirtualRegisterId(2);
-        let mk_op = |ordinal, vreg, access| plain_op(ordinal, vreg, access, gpr_class);
+        let mk_op =
+            |ordinal, vreg, access| plain_register_operand(ordinal, vreg, access, gpr_class);
         let mk_inst = |id, kind, operands| {
-            plain_inst(SelectedInstructionId(id), kind, keys.copy_i64, operands)
+            plain_instruction(SelectedInstructionId(id), kind, keys.copy_i64, operands)
         };
         let mut func = SelectedFunction {
             contracts: std::sync::Arc::new(selected_instructions::SelectedFunctionContracts {
@@ -617,7 +621,7 @@ mod liveness_worklist_tests {
                 ..empty_contracts(semantic_vocabulary::MachineId::new(1).unwrap(), vec![])
             }),
             entry_block: SelectedBlockId(0),
-            blocks: vec![blk(
+            blocks: vec![block_from_raw_ids(
                 0,
                 1,
                 vec![
@@ -647,7 +651,7 @@ mod liveness_worklist_tests {
                         .into(),
                     ),
                 ],
-                ret_term(
+                return_terminator(
                     mk_inst(2, SelectedInstructionKind::ReturnUnit, Default::default()),
                     1,
                 ),
@@ -659,8 +663,8 @@ mod liveness_worklist_tests {
         slot_sizes.insert(slot, 8usize);
         let mut local_slots = FlatSet::new();
         local_slots.insert(slot);
-        let mut frame_slot_ptr = StampMap::new();
-        frame_slot_ptr.insert(ptr_v.0, (FrameStorageSlotId::Local(slot), 0));
+        let mut frame_slot_pointer = StampMap::new();
+        frame_slot_pointer.insert(ptr_v.0, (FrameStorageSlotId::Local(slot), 0));
         let edge_reads = FlatMap::new();
         let const_u64 = StampMap::new();
         let protected = StampSet::new();
@@ -669,7 +673,7 @@ mod liveness_worklist_tests {
             &mut func,
             &slot_sizes,
             &local_slots,
-            &frame_slot_ptr,
+            &frame_slot_pointer,
             &edge_reads,
             &const_u64,
             &protected,
@@ -688,11 +692,17 @@ mod liveness_worklist_tests {
         };
         use semantic_vocabulary::{BlockId, MachineId, PlaceId};
 
-        let ty = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
+        let integer_type =
+            ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
         let mk_vreg = |id: u32, origin: VirtualRegisterOrigin| {
-            plain_vreg(VirtualRegisterId(id), RegisterClassId(0), ty, origin)
+            plain_virtual_register(
+                VirtualRegisterId(id),
+                RegisterClassId(0),
+                integer_type,
+                origin,
+            )
         };
-        let func = SelectedFunction {
+        let function = SelectedFunction {
             contracts: std::sync::Arc::new(SelectedFunctionContracts {
                 local_storage_slots: vec![SelectedLocalStorageSlot {
                     id: LocalStorageSlotId::Spill {
@@ -738,13 +748,13 @@ mod liveness_worklist_tests {
             blocks: Vec::new().into(),
         };
 
-        let counts = collect_vreg_use_counts(&func);
+        let counts = collect_vreg_use_counts(&function);
         assert_eq!(counts.get(0).copied(), Some(1));
         assert_eq!(counts.get(1).copied(), Some(1));
         assert_eq!(counts.get(2).copied(), Some(1));
         assert_eq!(counts.get(3).copied(), None);
 
-        let used = collect_used_vregs(&func);
+        let used = collect_used_vregs(&function);
         assert!(used.contains(0));
         assert!(used.contains(1));
         assert!(used.contains(2));
@@ -767,16 +777,17 @@ mod liveness_worklist_tests {
             .clone();
         let non_flag_unit = RegisterUnitId(flag_units[0].0.wrapping_add(100));
         let gpr = env.constraint(keys.materialize_i64).unwrap().operands[0].class;
-        let ty = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
+        let integer_type =
+            ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
 
         let make_func = |succ_reads_flags: bool, insert_non_flag_clobber: bool| {
             let mut b0_insts = vec![SelectedInstruction {
                 implicit_defs: (flag_units.clone()).into(),
-                ..plain_inst(
+                ..plain_instruction(
                     SelectedInstructionId(1),
                     SelectedInstructionKind::CompareI64Zero,
                     keys.compare_i64_zero,
-                    (vec![plain_op(
+                    (vec![plain_register_operand(
                         0,
                         VirtualRegisterId(0),
                         RegisterOperandAccess::Use,
@@ -788,30 +799,40 @@ mod liveness_worklist_tests {
             if insert_non_flag_clobber {
                 b0_insts.push(SelectedInstruction {
                     implicit_defs: ([non_flag_unit]).into(),
-                    ..plain_inst(
+                    ..plain_instruction(
                         SelectedInstructionId(2),
                         SelectedInstructionKind::CopyI64,
                         keys.copy_i64,
                         (vec![
-                            plain_op(0, VirtualRegisterId(0), RegisterOperandAccess::Use, gpr),
-                            plain_op(1, VirtualRegisterId(1), RegisterOperandAccess::Def, gpr),
+                            plain_register_operand(
+                                0,
+                                VirtualRegisterId(0),
+                                RegisterOperandAccess::Use,
+                                gpr,
+                            ),
+                            plain_register_operand(
+                                1,
+                                VirtualRegisterId(1),
+                                RegisterOperandAccess::Def,
+                                gpr,
+                            ),
                         ])
                         .into(),
                     )
                 });
             }
-            let b0 = blk(0, 1, b0_insts, jump_to(3, keys.jump, 1, 2, 1));
-            let b1 = blk(
+            let b0 = block_from_raw_ids(0, 1, b0_insts, jump_to(3, keys.jump, 1, 2, 1));
+            let b1 = block_from_raw_ids(
                 1,
                 2,
                 vec![if succ_reads_flags {
                     SelectedInstruction {
                         implicit_uses: (flag_units.clone()).into(),
-                        ..plain_inst(
+                        ..plain_instruction(
                             SelectedInstructionId(4),
                             SelectedInstructionKind::MaterializeBooleanEqual,
                             keys.materialize_boolean,
-                            (vec![plain_op(
+                            (vec![plain_register_operand(
                                 0,
                                 VirtualRegisterId(2),
                                 RegisterOperandAccess::Def,
@@ -823,11 +844,11 @@ mod liveness_worklist_tests {
                 } else {
                     SelectedInstruction {
                         implicit_defs: (flag_units.clone()).into(),
-                        ..plain_inst(
+                        ..plain_instruction(
                             SelectedInstructionId(4),
                             SelectedInstructionKind::CompareI64Zero,
                             keys.compare_i64_zero,
-                            (vec![plain_op(
+                            (vec![plain_register_operand(
                                 0,
                                 VirtualRegisterId(0),
                                 RegisterOperandAccess::Use,
@@ -837,12 +858,12 @@ mod liveness_worklist_tests {
                         )
                     }
                 }],
-                ret_term(
-                    plain_inst(
+                return_terminator(
+                    plain_instruction(
                         SelectedInstructionId(5),
                         SelectedInstructionKind::ReturnUnit,
                         keys.return_unit,
-                        (vec![plain_op(
+                        (vec![plain_register_operand(
                             0,
                             VirtualRegisterId(2),
                             RegisterOperandAccess::Use,
@@ -857,9 +878,24 @@ mod liveness_worklist_tests {
                 contracts: std::sync::Arc::new(empty_contracts(
                     MachineId::new(1).unwrap(),
                     vec![
-                        plain_vreg(VirtualRegisterId(0), gpr, ty, entry_origin(0, 1)),
-                        plain_vreg(VirtualRegisterId(1), gpr, ty, scratch_origin(2, 1)),
-                        plain_vreg(VirtualRegisterId(2), gpr, ty, scratch_origin(4, 0)),
+                        plain_virtual_register(
+                            VirtualRegisterId(0),
+                            gpr,
+                            integer_type,
+                            entry_origin(0, 1),
+                        ),
+                        plain_virtual_register(
+                            VirtualRegisterId(1),
+                            gpr,
+                            integer_type,
+                            scratch_origin(2, 1),
+                        ),
+                        plain_virtual_register(
+                            VirtualRegisterId(2),
+                            gpr,
+                            integer_type,
+                            scratch_origin(4, 0),
+                        ),
                     ],
                 )),
                 entry_block: SelectedBlockId(0),
@@ -906,46 +942,46 @@ mod liveness_worklist_tests {
         let u64_ty = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
         let place = PlaceId::new(1).unwrap();
         let field_value = ValueId::new(1).unwrap();
-        let param_value = ValueId::new(2).unwrap();
-        let param_copy_value = ValueId::new(3).unwrap();
+        let parameter_value = ValueId::new(2).unwrap();
+        let parameter_copy_value = ValueId::new(3).unwrap();
         let exact_sum_value = ValueId::new(4).unwrap();
         let wrap_sum_value = ValueId::new(5).unwrap();
 
         let use_op = |operand, virtual_register| {
-            plain_op(operand, virtual_register, RegisterOperandAccess::Use, gpr)
+            plain_register_operand(operand, virtual_register, RegisterOperandAccess::Use, gpr)
         };
         let def_op = |operand, virtual_register| {
-            plain_op(operand, virtual_register, RegisterOperandAccess::Def, gpr)
+            plain_register_operand(operand, virtual_register, RegisterOperandAccess::Def, gpr)
         };
 
         let v_abi_frag = VirtualRegisterId(0);
         let v_field_copy = VirtualRegisterId(1);
-        let v_entry_param = VirtualRegisterId(2);
+        let v_entry_parameter = VirtualRegisterId(2);
         let v_param_copy = VirtualRegisterId(3);
         let v_exact_sum = VirtualRegisterId(4);
         let v_wrap_sum = VirtualRegisterId(5);
 
-        let block = blk(
+        let block = block_from_raw_ids(
             0,
             1,
             vec![
                 // CopyI64 from AbiTransport (no source_value) -> InstructionResult (field_value)
-                plain_inst(
+                plain_instruction(
                     SelectedInstructionId(1),
                     SelectedInstructionKind::CopyI64,
                     keys.copy_i64,
                     (vec![use_op(0, v_abi_frag), def_op(1, v_field_copy)]).into(),
                 ),
                 // CopyI64 from EntryParameter (param_value) -> InstructionResult (param_copy_value)
-                plain_inst(
+                plain_instruction(
                     SelectedInstructionId(2),
                     SelectedInstructionKind::CopyI64,
                     keys.copy_i64,
-                    (vec![use_op(0, v_entry_param), def_op(1, v_param_copy)]).into(),
+                    (vec![use_op(0, v_entry_parameter), def_op(1, v_param_copy)]).into(),
                 ),
                 // ExactAddI64(v_field_copy, v_param_copy -> v_exact_sum): // - v_field_copy must NOT be replaced by v_abi_frag (no source_value)
                 // - v_param_copy SHOULD be replaced by v_entry_param (has source_value)
-                plain_inst(
+                plain_instruction(
                     SelectedInstructionId(3),
                     SelectedInstructionKind::ExactAddI64 {
                         obligation: ObligationId::new(1).unwrap(),
@@ -960,7 +996,7 @@ mod liveness_worklist_tests {
                     .into(),
                 ),
                 // Non-exact BitwiseXorI64(v_field_copy, v_exact_sum -> v_wrap_sum): // - v_field_copy SHOULD still be replaced by v_abi_frag
-                plain_inst(
+                plain_instruction(
                     SelectedInstructionId(4),
                     SelectedInstructionKind::BitwiseXorI64,
                     keys.add_i64,
@@ -972,8 +1008,8 @@ mod liveness_worklist_tests {
                     .into(),
                 ),
             ],
-            ret_term(
-                plain_inst(
+            return_terminator(
+                plain_instruction(
                     SelectedInstructionId(5),
                     SelectedInstructionKind::ReturnUnit,
                     keys.return_unit,
@@ -987,7 +1023,7 @@ mod liveness_worklist_tests {
             contracts: std::sync::Arc::new(empty_contracts(
                 MachineId::new(1).unwrap(),
                 vec![
-                    plain_vreg(
+                    plain_virtual_register(
                         v_abi_frag,
                         gpr,
                         u64_ty,
@@ -997,7 +1033,7 @@ mod liveness_worklist_tests {
                             byte_offset: 0,
                         },
                     ),
-                    plain_vreg(
+                    plain_virtual_register(
                         v_field_copy,
                         gpr,
                         u64_ty,
@@ -1006,25 +1042,25 @@ mod liveness_worklist_tests {
                             source_value: field_value,
                         },
                     ),
-                    plain_vreg(
-                        v_entry_param,
+                    plain_virtual_register(
+                        v_entry_parameter,
                         gpr,
                         u64_ty,
                         VirtualRegisterOrigin::EntryParameter {
-                            source_value: param_value,
+                            source_value: parameter_value,
                             parameter_index: 0,
                         },
                     ),
-                    plain_vreg(
+                    plain_virtual_register(
                         v_param_copy,
                         gpr,
                         u64_ty,
                         VirtualRegisterOrigin::InstructionResult {
                             instruction: SelectedInstructionId(2),
-                            source_value: param_copy_value,
+                            source_value: parameter_copy_value,
                         },
                     ),
-                    plain_vreg(
+                    plain_virtual_register(
                         v_exact_sum,
                         gpr,
                         u64_ty,
@@ -1033,7 +1069,7 @@ mod liveness_worklist_tests {
                             source_value: exact_sum_value,
                         },
                     ),
-                    plain_vreg(
+                    plain_virtual_register(
                         v_wrap_sum,
                         gpr,
                         u64_ty,
@@ -1085,7 +1121,7 @@ mod liveness_worklist_tests {
             [v_param_copy.0 as usize]
             .origin = VirtualRegisterOrigin::InstructionResult {
             instruction: SelectedInstructionId(2),
-            source_value: param_value,
+            source_value: parameter_value,
         };
         dce_and_copy_prop(
             &mut function,
@@ -1101,7 +1137,7 @@ mod liveness_worklist_tests {
             .find(|inst| matches!(inst.kind, SelectedInstructionKind::ExactAddI64 { .. }))
             .expect("ExactAddI64 must survive");
         assert_eq!(
-            exact_add.operands[1].virtual_register, v_entry_param,
+            exact_add.operands[1].virtual_register, v_entry_parameter,
             "copy propagation should forward same-source_value copies into ExactAddI64"
         );
     }
@@ -1131,13 +1167,13 @@ mod liveness_worklist_tests {
                 site: PsiProvenance::Operation(op_id),
                 units: 1,
             });
-            let mut insts = vec![SelectedInstruction {
+            let mut instructions = vec![SelectedInstruction {
                 provenance: cmp_prov,
-                ..row_inst(
+                ..instruction_from_constraint_row(
                     SelectedInstructionId(1),
                     SelectedInstructionKind::CompareI64Zero,
                     keys.compare_i64_zero,
-                    (vec![plain_op(
+                    (vec![plain_register_operand(
                         0,
                         VirtualRegisterId(0),
                         RegisterOperandAccess::Use,
@@ -1148,7 +1184,7 @@ mod liveness_worklist_tests {
                 )
             }];
             if with_fence {
-                insts.push(inst0(
+                instructions.push(instruction_without_operands(
                     SelectedInstructionId(2),
                     SelectedInstructionKind::AtomicFence,
                     keys.jump,
@@ -1157,7 +1193,7 @@ mod liveness_worklist_tests {
             SelectedFunction {
                 contracts: std::sync::Arc::new(empty_contracts(
                     MachineId::new(1).unwrap(),
-                    vec![plain_vreg(
+                    vec![plain_virtual_register(
                         VirtualRegisterId(0),
                         gpr,
                         u64_ty,
@@ -1165,7 +1201,13 @@ mod liveness_worklist_tests {
                     )],
                 )),
                 entry_block: SelectedBlockId(0),
-                blocks: vec![blk(0, 1, insts, ret_unit(3, keys.return_unit, 1))].into(),
+                blocks: vec![block_from_raw_ids(
+                    0,
+                    1,
+                    instructions,
+                    return_unit_terminator(3, keys.return_unit, 1),
+                )]
+                .into(),
             }
         };
 
@@ -1214,18 +1256,18 @@ mod liveness_worklist_tests {
                 contracts: std::sync::Arc::new(empty_contracts(
                     MachineId::new(1).unwrap(),
                     vec![
-                        plain_vreg(v_a, gpr, u64_ty, entry_origin(0, 1)),
-                        plain_vreg(v_b, gpr, u64_ty, entry_origin(1, 2)),
-                        plain_vreg(v_flag, gpr, u64_ty, scratch_origin(2, 0)),
+                        plain_virtual_register(v_a, gpr, u64_ty, entry_origin(0, 1)),
+                        plain_virtual_register(v_b, gpr, u64_ty, entry_origin(1, 2)),
+                        plain_virtual_register(v_flag, gpr, u64_ty, scratch_origin(2, 0)),
                     ],
                 )),
                 entry_block: SelectedBlockId(0),
                 blocks: vec![
-                    blk(
+                    block_from_raw_ids(
                         0,
                         1,
                         vec![
-                            row_inst(
+                            instruction_from_constraint_row(
                                 SelectedInstructionId(1),
                                 SelectedInstructionKind::CompareI64,
                                 keys.compare_i64,
@@ -1239,35 +1281,47 @@ mod liveness_worklist_tests {
                                         tied_to: None,
                                         early_clobber: cmp_early_clobber,
                                     },
-                                    plain_op(1, v_b, RegisterOperandAccess::Use, gpr),
+                                    plain_register_operand(1, v_b, RegisterOperandAccess::Use, gpr),
                                 ])
                                 .into(),
                                 cmp_row,
                             ),
-                            row_inst(
+                            instruction_from_constraint_row(
                                 SelectedInstructionId(2),
                                 mat_kind,
                                 keys.materialize_boolean,
-                                (vec![plain_op(0, v_flag, RegisterOperandAccess::Def, gpr)]).into(),
+                                (vec![plain_register_operand(
+                                    0,
+                                    v_flag,
+                                    RegisterOperandAccess::Def,
+                                    gpr,
+                                )])
+                                .into(),
                                 mat_row,
                             ),
-                            row_inst(
+                            instruction_from_constraint_row(
                                 SelectedInstructionId(3),
                                 SelectedInstructionKind::CompareI64Zero,
                                 keys.compare_i64_zero,
-                                (vec![plain_op(0, v_flag, RegisterOperandAccess::Use, gpr)]).into(),
+                                (vec![plain_register_operand(
+                                    0,
+                                    v_flag,
+                                    RegisterOperandAccess::Use,
+                                    gpr,
+                                )])
+                                .into(),
                                 cmp0_row,
                             ),
                         ],
                         SelectedTerminator::ConditionalBranch {
-                            instruction: row_inst(
+                            instruction: instruction_from_constraint_row(
                                 SelectedInstructionId(4),
                                 SelectedInstructionKind::ConditionalBranchNonZero,
                                 keys.conditional_branch,
                                 Default::default(),
                                 cb_row,
                             ),
-                            when_nonzero: succ(1, 2, 1),
+                            when_nonzero: successor_from_raw_ids(1, 2, 1),
                             when_zero: SelectedSuccessor {
                                 role: when_zero_role,
                                 psi_edge: None,
@@ -1280,12 +1334,12 @@ mod liveness_worklist_tests {
                             },
                         },
                     ),
-                    blk(
+                    block_from_raw_ids(
                         1,
                         2,
                         Vec::new(),
-                        ret_term(
-                            row_inst(
+                        return_terminator(
+                            instruction_from_constraint_row(
                                 SelectedInstructionId(5),
                                 SelectedInstructionKind::ReturnUnit,
                                 keys.return_unit,
@@ -1295,12 +1349,12 @@ mod liveness_worklist_tests {
                             2,
                         ),
                     ),
-                    blk(
+                    block_from_raw_ids(
                         2,
                         3,
                         Vec::new(),
-                        ret_term(
-                            row_inst(
+                        return_terminator(
+                            instruction_from_constraint_row(
                                 SelectedInstructionId(6),
                                 SelectedInstructionKind::ReturnUnit,
                                 keys.return_unit,
@@ -1364,10 +1418,10 @@ mod liveness_worklist_tests {
         let u64_ty = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
         let gpr = RegisterClassId(0);
         let mk_op = |operand: u16, reg: u32, access: RegisterOperandAccess| {
-            plain_op(operand, VirtualRegisterId(reg), access, gpr)
+            plain_register_operand(operand, VirtualRegisterId(reg), access, gpr)
         };
         let mk_inst = |id: u32, kind: SelectedInstructionKind, operands: Vec<SelectedOperand>| {
-            plain_inst(
+            plain_instruction(
                 SelectedInstructionId(id),
                 kind,
                 RegisterConstraintKey::instruction(1),
@@ -1375,7 +1429,7 @@ mod liveness_worklist_tests {
             )
         };
         let mk_vreg = |id: u32, inst_id: u32| {
-            plain_vreg(
+            plain_virtual_register(
                 VirtualRegisterId(id),
                 gpr,
                 u64_ty,
@@ -1415,7 +1469,7 @@ mod liveness_worklist_tests {
                 )
             }),
             entry_block: SelectedBlockId(0),
-            blocks: vec![blk(
+            blocks: vec![block_from_raw_ids(
                 0,
                 1,
                 vec![
@@ -1486,7 +1540,7 @@ mod liveness_worklist_tests {
                         ],
                     ),
                 ],
-                ret_term(
+                return_terminator(
                     mk_inst(
                         8,
                         SelectedInstructionKind::ReturnScalar,
@@ -1499,8 +1553,8 @@ mod liveness_worklist_tests {
         };
         let mut slot_sizes = SlotMap::new();
         slot_sizes.insert(slot, 8);
-        let mut frame_slot_ptr = StampMap::new();
-        frame_slot_ptr.insert(0, (FrameStorageSlotId::Local(slot), 0));
+        let mut frame_slot_pointer = StampMap::new();
+        frame_slot_pointer.insert(0, (FrameStorageSlotId::Local(slot), 0));
         let const_u64 = StampMap::new();
         let protected = StampSet::new();
         assert!(
@@ -1508,7 +1562,7 @@ mod liveness_worklist_tests {
                 &mut DseScratch::default(),
                 &mut entry_func,
                 &slot_sizes,
-                &frame_slot_ptr,
+                &frame_slot_pointer,
                 |_| false,
                 &const_u64,
                 &protected,
@@ -1548,7 +1602,7 @@ mod liveness_worklist_tests {
                 )
             }),
             entry_block: SelectedBlockId(0),
-            blocks: vec![blk(
+            blocks: vec![block_from_raw_ids(
                 0,
                 1,
                 vec![
@@ -1618,7 +1672,7 @@ mod liveness_worklist_tests {
                         ],
                     ),
                 ],
-                ret_term(
+                return_terminator(
                     mk_inst(
                         7,
                         SelectedInstructionKind::ReturnScalar,

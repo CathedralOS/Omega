@@ -5,10 +5,10 @@ use crate::CodecError;
 use semantic_vocabulary::*;
 use terminal_psi::*;
 
-fn value_decl(id: u64, ty: ScalarType) -> ValueDeclaration {
+fn value_decl(id: u64, value_type: ScalarType) -> ValueDeclaration {
     ValueDeclaration {
         id: ValueId::new(id).unwrap(),
-        scalar_type: ty,
+        scalar_type: value_type,
         qualifications: ScalarQualificationSetId::ZERO,
     }
 }
@@ -499,13 +499,13 @@ fn encoder_and_decoder_reject_abort_in_trapping_ops_bad_schemas_and_bad_order() 
     );
 
     // Address-width integer in root schema rejects.
-    let mut addr_input = base.clone();
-    addr_input.root.inputs[0] = ObservationInputSchema::Scalar(ObservationScalarSchema {
+    let mut address_input = base.clone();
+    address_input.root.inputs[0] = ObservationInputSchema::Scalar(ObservationScalarSchema {
         comparison: ObservationComparisonRule::Exact,
         scalar_type: ScalarType::Integer(IntegerType::address(64).unwrap()),
     });
     assert!(matches!(
-        encode_observation_profile(&addr_input),
+        encode_observation_profile(&address_input),
         Err(ObservationProfileError::InvalidScalarSchema(_))
     ));
 

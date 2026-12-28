@@ -2,7 +2,7 @@
 // O(log P) split-range page positioning, and shared-page equality fast paths.
 // Mirrors `source-rust/foundation/arena/src/retained.rs` 1:1.
 
-use handles/handles.omg as h;
+use handles/handles.omg;
 
 public const RET_OK: u8 = 0u8;
 public const RET_ERR_OVERFLOW: u8 = 1u8;
@@ -46,31 +46,31 @@ public data ValidatePagesResult [copy] {
 }
 
 public machine handle_to_local(
-    handle: |h|::Handle,
+    handle: |handles|::Handle,
     page_start: u64
-) -> |h|::Handle {
+) -> |handles|::Handle {
     let raw: u64 = handle.arena_index as u64;
     transition raw > page_start {
-        true -> |h|::handle_from_parts((raw - page_start) as u32, handle.generation),
-        false -> |h|::handle_from_parts(0u32, handle.generation)
+        true -> |handles|::handle_from_parts((raw - page_start) as u32, handle.generation),
+        false -> |handles|::handle_from_parts(0u32, handle.generation)
     }
 }
 
 public machine handle_to_absolute(
-    handle: |h|::Handle,
+    handle: |handles|::Handle,
     page_start: u64
-) -> |h|::Handle {
-    let outcome: |h|::Handle = match |h|::handle_is_valid(handle) {
+) -> |handles|::Handle {
+    let outcome: |handles|::Handle = match |handles|::handle_is_valid(handle) {
         false -> handle,
         true -> {
             let raw: u64 = handle.arena_index as u64;
             match page_start <= U32_MAX_U64 {
                 true ->
                     match raw <= U32_MAX_U64 - page_start {
-                        true -> |h|::handle_from_parts((raw + page_start) as u32, handle.generation),
-                        false -> |h|::handle_invalid()
+                        true -> |handles|::handle_from_parts((raw + page_start) as u32, handle.generation),
+                        false -> |handles|::handle_invalid()
                     },
-                false -> |h|::handle_invalid()
+                false -> |handles|::handle_invalid()
             }
         }
     };
@@ -78,17 +78,17 @@ public machine handle_to_absolute(
 }
 
 public machine span_to_local(
-    span: |h|::HandleSpan,
+    span: |handles|::HandleSpan,
     page_start: u64
-) -> |h|::HandleSpan {
-    |h|::span_from_parts(handle_to_local(span.start, page_start), span.count)
+) -> |handles|::HandleSpan {
+    |handles|::span_from_parts(handle_to_local(span.start, page_start), span.count)
 }
 
 public machine span_to_absolute(
-    span: |h|::HandleSpan,
+    span: |handles|::HandleSpan,
     page_start: u64
-) -> |h|::HandleSpan {
-    |h|::span_from_parts(handle_to_absolute(span.start, page_start), span.count)
+) -> |handles|::HandleSpan {
+    |handles|::span_from_parts(handle_to_absolute(span.start, page_start), span.count)
 }
 
 machine fill_slot_map_loop(
@@ -187,10 +187,10 @@ public machine lookup_handle_page(
     page_count: u64,
     page_by_slot: @[u32],
     append_start: u64,
-    handle: |h|::Handle
+    handle: |handles|::Handle
 ) -> PageLookupResult {
-    let raw_idx: u64 = handle.arena_index as u64;
-    let outcome: PageLookupResult = match raw_idx > 0u64 && handle.generation > 0u32 {
+    let raw_index: u64 = handle.arena_index as u64;
+    let outcome: PageLookupResult = match raw_index > 0u64 && handle.generation > 0u32 {
         false -> PageLookupResult {
                 found: false,
                 in_appended: false,
@@ -198,7 +198,7 @@ public machine lookup_handle_page(
                 page_start: 0u64
             },
         true -> {
-            let slot: u64 = raw_idx - 1u64;
+            let slot: u64 = raw_index - 1u64;
             match slot >= append_start {
                 true -> PageLookupResult {
                         found: true,
@@ -273,19 +273,19 @@ machine first_overlapping_page_bsearch(
         terminates by high - low
         requires low < high
     {
-        let mid: u64 = low + ((high - low) / 2u64);
-        let page_meta: RetainedPageMeta = pages[mid];
-        let page_end: u64 = match page_meta.len <= U32_MAX_U64 {
+        let midpoint: u64 = low + ((high - low) / 2u64);
+        let page_metadata: RetainedPageMeta = pages[midpoint];
+        let page_end: u64 = match page_metadata.len <= U32_MAX_U64 {
             true ->
-                match page_meta.start <= U32_MAX_U64 {
-                    true -> page_meta.start + page_meta.len,
+                match page_metadata.start <= U32_MAX_U64 {
+                    true -> page_metadata.start + page_metadata.len,
                     false -> U32_MAX_U64
                 },
             false -> U32_MAX_U64
         };
         transition page_end <= slot {
-            true -> first_overlapping_page_bsearch_step_2(pages, low, high, slot, page_end, mid),
-            false -> first_overlapping_page_bsearch_step_3(pages, low, high, slot, page_end, mid)
+            true -> first_overlapping_page_bsearch_step_2(pages, low, high, slot, page_end, midpoint),
+            false -> first_overlapping_page_bsearch_step_3(pages, low, high, slot, page_end, midpoint)
         }
 
         machine first_overlapping_page_bsearch_step_2(
@@ -294,14 +294,14 @@ machine first_overlapping_page_bsearch(
             high: u64,
             slot: u64,
             page_end: u64,
-            mid: u64
+            midpoint: u64
         ) -> u64
             requires low <= high && high <= pages.length
             terminates by high - low
-            requires low <= mid && mid < high
+            requires low <= midpoint && midpoint < high
             requires page_end <= slot
         {
-            let next_low: u64 = mid + 1u64;
+            let next_low: u64 = midpoint + 1u64;
             first_overlapping_page_bsearch(pages, next_low, high, slot)
         }
 
@@ -311,25 +311,25 @@ machine first_overlapping_page_bsearch(
             high: u64,
             slot: u64,
             page_end: u64,
-            mid: u64
+            midpoint: u64
         ) -> u64
             requires low <= high && high <= pages.length
             terminates by high - low
-            requires low <= mid && mid < high
+            requires low <= midpoint && midpoint < high
             requires page_end > slot
         {
-            first_overlapping_page_bsearch(pages, low, mid, slot)
+            first_overlapping_page_bsearch(pages, low, midpoint, slot)
         }
     }
 }
 
 machine page_end_clamped(
-    page_meta: RetainedPageMeta
+    page_metadata: RetainedPageMeta
 ) -> u64 {
-    let outcome: u64 = match page_meta.len <= U32_MAX_U64 {
+    let outcome: u64 = match page_metadata.len <= U32_MAX_U64 {
         true ->
-            match page_meta.start <= U32_MAX_U64 {
-                true -> page_meta.start + page_meta.len,
+            match page_metadata.start <= U32_MAX_U64 {
+                true -> page_metadata.start + page_metadata.len,
                 false -> U32_MAX_U64
             },
         false -> U32_MAX_U64
@@ -351,16 +351,16 @@ public machine first_page_for_slot(
                     match page_end_clamped(pages[0u64]) <= slot {
                         false -> 0u64,
                         true -> {
-                            let last_idx: u64 = page_count - 1u64;
-                            match last_idx == 0u64 {
+                            let last_index: u64 = page_count - 1u64;
+                            match last_index == 0u64 {
                                 true -> 1u64,
                                 false ->
-                                    match page_end_clamped(pages[last_idx]) <= slot {
+                                    match page_end_clamped(pages[last_index]) <= slot {
                                         true -> page_count,
                                         false ->
-                                            match last_idx == 1u64 || page_end_clamped(pages[last_idx - 1u64]) <= slot {
-                                                true -> last_idx,
-                                                false -> first_overlapping_page_bsearch(pages, 1u64, last_idx, slot)
+                                            match last_index == 1u64 || page_end_clamped(pages[last_index - 1u64]) <= slot {
+                                                true -> last_index,
+                                                false -> first_overlapping_page_bsearch(pages, 1u64, last_index, slot)
                                             }
                                     }
                             }
@@ -404,19 +404,19 @@ public machine page_range_overlap(
                 false -> SplitSliceResult { has_overlap: false, local_lo: 0u64, local_hi: 0u64 },
                 true -> {
                     let end: u64 = page_start + page_len;
-                    let lo: u64 = match range_start > page_start {
+                    let lower_bound: u64 = match range_start > page_start {
                         true -> range_start,
                         false -> page_start
                     };
-                    let hi: u64 = match range_end < end {
+                    let upper_bound: u64 = match range_end < end {
                         true -> range_end,
                         false -> end
                     };
-                    match lo < hi {
+                    match lower_bound < upper_bound {
                         true -> SplitSliceResult {
                                 has_overlap: true,
-                                local_lo: lo - page_start,
-                                local_hi: hi - page_start
+                                local_lo: lower_bound - page_start,
+                                local_hi: upper_bound - page_start
                             },
                         false -> SplitSliceResult { has_overlap: false, local_lo: 0u64, local_hi: 0u64 }
                     }
@@ -429,29 +429,29 @@ public machine page_range_overlap(
 machine check_pages_fit_loop(
     pages: @[RetainedPageMeta],
     count: u64,
-    max_rows: u64,
+    maximum_rows: u64,
     page_index: u64
 ) -> bool8
     requires page_index <= count && count <= pages.length
     terminates by count - page_index
 {
     transition page_index < count {
-        true -> check_pages_fit_loop_advance(pages, count, max_rows, page_index),
+        true -> check_pages_fit_loop_advance(pages, count, maximum_rows, page_index),
         false -> true
     }
 
     machine check_pages_fit_loop_advance(
         pages: @[RetainedPageMeta],
         count: u64,
-        max_rows: u64,
+        maximum_rows: u64,
         page_index: u64
     ) -> bool8
         requires page_index <= count && count <= pages.length
         terminates by count - page_index
         requires page_index < count
     {
-        transition pages[page_index].len <= max_rows {
-            true -> check_pages_fit_loop(pages, count, max_rows, page_index + 1u64),
+        transition pages[page_index].len <= maximum_rows {
+            true -> check_pages_fit_loop(pages, count, maximum_rows, page_index + 1u64),
             false -> false
         }
     }
@@ -498,10 +498,10 @@ machine max_generation_loop(
         terminates by count - page_index
         requires page_index < count
     {
-        let page_meta: RetainedPageMeta = pages[page_index];
-        let candidate: u32 = match page_meta.max_generation > page_meta.fresh_generation {
-            true -> page_meta.max_generation,
-            false -> page_meta.fresh_generation
+        let page_metadata: RetainedPageMeta = pages[page_index];
+        let candidate: u32 = match page_metadata.max_generation > page_metadata.fresh_generation {
+            true -> page_metadata.max_generation,
+            false -> page_metadata.fresh_generation
         };
         let next_best: u32 = match candidate > best_generation {
             true -> candidate,

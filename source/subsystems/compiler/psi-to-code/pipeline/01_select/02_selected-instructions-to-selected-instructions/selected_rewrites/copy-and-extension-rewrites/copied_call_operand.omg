@@ -1,6 +1,6 @@
 // 1:1 port of copy_and_extension_rewrites/copied_call_operand/{copied_call_operand.rs, admission.rs, pair.rs}.
 
-use copy_removal.omg as cr;
+use copy_removal.omg;
 
 public const CALL_FOLD_OK: u8 = 0u8;
 public const CALL_FOLD_ERR_SOURCE_MISMATCH: u8 = 1u8;
@@ -96,24 +96,24 @@ machine inc_capped_u8(
 
 // Single-pass zero-allocation roster shape check (mirrors optimized pair.rs::admits_roster_shape).
 machine admits_roster_loop(
-    operands: @[|cr|::SelectedOperand],
+    operands: @[|copy_removal|::SelectedOperand],
     start: u64,
-    op_end: u64,
-    op_index: u64,
-    seen_def: bool8,
+    operand_end: u64,
+    operand_index: u64,
+    seen_definition: bool8,
     result_count: u8,
     roster_kind: u8,
     require_fixed_views: bool8
 ) -> bool8
-    requires start <= op_end
-    requires op_end <= operands.length
-    requires op_index >= start
-    requires op_index <= op_end
-    terminates by op_end - op_index
+    requires start <= operand_end
+    requires operand_end <= operands.length
+    requires operand_index >= start
+    requires operand_index <= operand_end
+    terminates by operand_end - operand_index
 {
-    let outcome: bool8 = match op_index >= op_end {
+    let outcome: bool8 = match operand_index >= operand_end {
         true -> {
-            let total: u64 = op_end - start;
+            let total: u64 = operand_end - start;
             match roster_kind == ROSTER_EMPTY {
                 true -> {
                     result_count == 0u8
@@ -136,28 +136,38 @@ machine admits_roster_loop(
             }
         },
         _ -> {
-            let operation: |cr|::SelectedOperand = operands[op_index];
-            let position: u64 = op_index - start;
-            let meta_ok: bool8 = (operation.operand as u64) == position && !operation.has_tied_to && !operation.early_clobber && (!require_fixed_views
-                || operation.has_fixed_view);
-            match !meta_ok {
+            let operand: |copy_removal|::SelectedOperand = operands[operand_index];
+            let position: u64 = operand_index - start;
+            let metadata_ok: bool8 = (operand.operand as u64) == position && !operand.has_tied_to && !operand.early_clobber && (!require_fixed_views
+                || operand.has_fixed_view);
+            match !metadata_ok {
                 true -> false,
                 _ -> {
-                    match operation.access == |cr|::ACCESS_USE {
+                    match operand.access == |copy_removal|::ACCESS_USE {
                         true -> {
-                            match seen_def {
+                            match seen_definition {
                                 true -> false,
-                                _ -> admits_roster_loop(operands, start, op_end, op_index + 1u64, false, result_count, roster_kind, require_fixed_views)
+                                _ ->
+                                    admits_roster_loop(
+                                        operands,
+                                        start,
+                                        operand_end,
+                                        operand_index + 1u64,
+                                        false,
+                                        result_count,
+                                        roster_kind,
+                                        require_fixed_views
+                                    )
                             }
                         },
                         _ -> {
-                            match operation.access == |cr|::ACCESS_DEF {
+                            match operand.access == |copy_removal|::ACCESS_DEF {
                                 true ->
                                     admits_roster_loop(
                                         operands,
                                         start,
-                                        op_end,
-                                        op_index + 1u64,
+                                        operand_end,
+                                        operand_index + 1u64,
                                         true,
                                         inc_capped_u8(result_count),
                                         roster_kind,
@@ -175,7 +185,7 @@ machine admits_roster_loop(
 }
 
 public machine admits_roster_shape(
-    operands: @[|cr|::SelectedOperand],
+    operands: @[|copy_removal|::SelectedOperand],
     start: u64,
     byte_length: u64,
     roster_kind: u8,
@@ -200,20 +210,20 @@ machine bit_u64(
 }
 
 machine find_call_inst(
-    insts: @[CallInstruction],
-    inst_id: u32,
-    inst_index: u64
+    instructions: @[CallInstruction],
+    instruction_id: u32,
+    instruction_index: u64
 ) -> u64
-    requires inst_index <= insts.length
-    terminates by insts.length - inst_index
+    requires instruction_index <= instructions.length
+    terminates by instructions.length - instruction_index
 {
-    let outcome: u64 = match inst_index >= insts.length {
-        true -> insts.length,
+    let outcome: u64 = match instruction_index >= instructions.length {
+        true -> instructions.length,
         _ -> {
-            let inst: CallInstruction = insts[inst_index];
-            match !inst.is_terminator && inst.id == inst_id {
-                true -> inst_index,
-                _ -> find_call_inst(insts, inst_id, inst_index + 1u64)
+            let instruction: CallInstruction = instructions[instruction_index];
+            match !instruction.is_terminator && instruction.id == instruction_id {
+                true -> instruction_index,
+                _ -> find_call_inst(instructions, instruction_id, instruction_index + 1u64)
             }
         }
     };
@@ -221,19 +231,19 @@ machine find_call_inst(
 }
 
 machine find_vreg_idx(
-    vregs: @[|cr|::VirtualRegister],
-    vreg_id: u32,
-    vreg_index: u64
+    virtual_registers: @[|copy_removal|::VirtualRegister],
+    virtual_register_id: u32,
+    virtual_register_index: u64
 ) -> u64
-    requires vreg_index <= vregs.length
-    terminates by vregs.length - vreg_index
+    requires virtual_register_index <= virtual_registers.length
+    terminates by virtual_registers.length - virtual_register_index
 {
-    let outcome: u64 = match vreg_index >= vregs.length {
-        true -> vregs.length,
+    let outcome: u64 = match virtual_register_index >= virtual_registers.length {
+        true -> virtual_registers.length,
         _ -> {
-            match vregs[vreg_index].id == vreg_id {
-                true -> vreg_index,
-                _ -> find_vreg_idx(vregs, vreg_id, vreg_index + 1u64)
+            match virtual_registers[virtual_register_index].id == virtual_register_id {
+                true -> virtual_register_index,
+                _ -> find_vreg_idx(virtual_registers, virtual_register_id, virtual_register_index + 1u64)
             }
         }
     };
@@ -241,22 +251,22 @@ machine find_vreg_idx(
 }
 
 machine inst_defines_vreg(
-    operands: @[|cr|::SelectedOperand],
-    op_end: u64,
-    op_index: u64,
-    vreg: u32
+    operands: @[|copy_removal|::SelectedOperand],
+    operand_end: u64,
+    operand_index: u64,
+    virtual_register: u32
 ) -> bool8
-    requires op_index <= op_end
-    requires op_end <= operands.length
-    terminates by op_end - op_index
+    requires operand_index <= operand_end
+    requires operand_end <= operands.length
+    terminates by operand_end - operand_index
 {
-    let outcome: bool8 = match op_index >= op_end {
+    let outcome: bool8 = match operand_index >= operand_end {
         true -> false,
         _ -> {
-            let operation: |cr|::SelectedOperand = operands[op_index];
-            match operation.access != |cr|::ACCESS_USE && operation.virtual_register == vreg {
+            let operand: |copy_removal|::SelectedOperand = operands[operand_index];
+            match operand.access != |copy_removal|::ACCESS_USE && operand.virtual_register == virtual_register {
                 true -> true,
-                _ -> inst_defines_vreg(operands, op_end, op_index + 1u64, vreg)
+                _ -> inst_defines_vreg(operands, operand_end, operand_index + 1u64, virtual_register)
             }
         }
     };
@@ -264,33 +274,43 @@ machine inst_defines_vreg(
 }
 
 machine has_def_between(
-    insts: @[CallInstruction],
-    operands: @[|cr|::SelectedOperand],
+    instructions: @[CallInstruction],
+    operands: @[|copy_removal|::SelectedOperand],
     block_index: u32,
-    after_pos: u32,
-    before_pos: u32,
-    vreg: u32,
-    inst_index: u64
+    after_position: u32,
+    before_position: u32,
+    virtual_register: u32,
+    instruction_index: u64
 ) -> bool8
-    requires inst_index <= insts.length
-    terminates by insts.length - inst_index
+    requires instruction_index <= instructions.length
+    terminates by instructions.length - instruction_index
 {
-    let outcome: bool8 = match inst_index >= insts.length {
+    let outcome: bool8 = match instruction_index >= instructions.length {
         true -> false,
         _ -> {
-            let inst: CallInstruction = insts[inst_index];
-            let in_window: bool8 = inst.block_index == block_index && !inst.is_terminator && inst.position > after_pos && inst.position < before_pos;
+            let instruction: CallInstruction = instructions[instruction_index];
+            let in_window: bool8 = instruction.block_index == block_index && !instruction.is_terminator && instruction.position > after_position
+                && instruction.position < before_position;
             match !in_window {
-                true -> has_def_between(insts, operands, block_index, after_pos, before_pos, vreg, inst_index + 1u64),
+                true -> has_def_between(instructions, operands, block_index, after_position, before_position, virtual_register, instruction_index + 1u64),
                 _ -> {
-                    let start: u64 = inst.operands_start as u64;
-                    let byte_length: u64 = inst.operands_len as u64;
+                    let start: u64 = instruction.operands_start as u64;
+                    let byte_length: u64 = instruction.operands_len as u64;
                     match start > operands.length || byte_length > operands.length - start {
                         true -> true,
                         _ -> {
-                            match inst_defines_vreg(operands, start + byte_length, start, vreg) {
+                            match inst_defines_vreg(operands, start + byte_length, start, virtual_register) {
                                 true -> true,
-                                _ -> has_def_between(insts, operands, block_index, after_pos, before_pos, vreg, inst_index + 1u64)
+                                _ ->
+                                    has_def_between(
+                                        instructions,
+                                        operands,
+                                        block_index,
+                                        after_position,
+                                        before_position,
+                                        virtual_register,
+                                        instruction_index + 1u64
+                                    )
                             }
                         }
                     }
@@ -330,44 +350,53 @@ machine observe_view(
 
 // Zero-allocation single-view accumulator (mirrors optimized copied_call_operand/admission.rs).
 machine scan_consumer_dest_views(
-    operands: @[|cr|::SelectedOperand],
-    op_end: u64,
-    op_index: u64,
-    dest_vreg: u32,
+    operands: @[|copy_removal|::SelectedOperand],
+    operand_end: u64,
+    operand_index: u64,
+    destination_virtual_register: u32,
     source_class: u16,
     seen_use: bool8,
     accumulator: SingleViewAcc
 ) -> SingleViewAcc
-    requires op_index <= op_end
-    requires op_end <= operands.length
-    terminates by op_end - op_index
+    requires operand_index <= operand_end
+    requires operand_end <= operands.length
+    terminates by operand_end - operand_index
 {
-    let outcome: SingleViewAcc = match op_index >= op_end {
+    let outcome: SingleViewAcc = match operand_index >= operand_end {
         true -> SingleViewAcc {
                 ok: accumulator.ok && seen_use,
                 has_view: accumulator.has_view,
                 view: accumulator.view
             },
         _ -> {
-            let operation: |cr|::SelectedOperand = operands[op_index];
-            match operation.access == |cr|::ACCESS_USE && operation.virtual_register == dest_vreg {
+            let operand: |copy_removal|::SelectedOperand = operands[operand_index];
+            match operand.access == |copy_removal|::ACCESS_USE && operand.virtual_register == destination_virtual_register {
                 true -> {
-                    match operation.reg_class != source_class {
+                    match operand.reg_class != source_class {
                         true -> SingleViewAcc {
                                 ok: false,
                                 has_view: accumulator.has_view,
                                 view: accumulator.view
                             },
                         _ -> {
-                            let next_acc: SingleViewAcc = observe_view(accumulator, operation.has_fixed_view, operation.fixed_view);
+                            let next_acc: SingleViewAcc = observe_view(accumulator, operand.has_fixed_view, operand.fixed_view);
                             match !next_acc.ok {
                                 true -> next_acc,
-                                _ -> scan_consumer_dest_views(operands, op_end, op_index + 1u64, dest_vreg, source_class, true, next_acc)
+                                _ ->
+                                    scan_consumer_dest_views(
+                                        operands,
+                                        operand_end,
+                                        operand_index + 1u64,
+                                        destination_virtual_register,
+                                        source_class,
+                                        true,
+                                        next_acc
+                                    )
                             }
                         }
                     }
                 },
-                _ -> scan_consumer_dest_views(operands, op_end, op_index + 1u64, dest_vreg, source_class, seen_use, accumulator)
+                _ -> scan_consumer_dest_views(operands, operand_end, operand_index + 1u64, destination_virtual_register, source_class, seen_use, accumulator)
             }
         }
     };
@@ -375,41 +404,45 @@ machine scan_consumer_dest_views(
 }
 
 machine scan_source_views_all(
-    operands: @[|cr|::SelectedOperand],
-    source_vreg: u32,
-    op_index: u64,
+    operands: @[|copy_removal|::SelectedOperand],
+    source_virtual_register: u32,
+    operand_index: u64,
     accumulator: SingleViewAcc
 ) -> SingleViewAcc
-    requires op_index <= operands.length
-    terminates by operands.length - op_index
+    requires operand_index <= operands.length
+    terminates by operands.length - operand_index
 {
-    let outcome: SingleViewAcc = match !accumulator.ok || op_index >= operands.length {
+    let outcome: SingleViewAcc = match !accumulator.ok || operand_index >= operands.length {
         true -> accumulator,
         _ -> {
-            let operation: |cr|::SelectedOperand = operands[op_index];
-            let next_acc: SingleViewAcc = observe_view(accumulator, operation.virtual_register == source_vreg && operation.has_fixed_view, operation.fixed_view);
-            scan_source_views_all(operands, source_vreg, op_index + 1u64, next_acc)
+            let operand: |copy_removal|::SelectedOperand = operands[operand_index];
+            let next_acc: SingleViewAcc = observe_view(
+                accumulator,
+                operand.virtual_register == source_virtual_register && operand.has_fixed_view,
+                operand.fixed_view
+            );
+            scan_source_views_all(operands, source_virtual_register, operand_index + 1u64, next_acc)
         }
     };
     outcome
 }
 
 machine collect_def_fixed_unit_mask(
-    operands: @[|cr|::SelectedOperand],
-    op_end: u64,
-    op_index: u64,
+    operands: @[|copy_removal|::SelectedOperand],
+    operand_end: u64,
+    operand_index: u64,
     mask: u64
 ) -> u64
-    requires op_index <= op_end
-    requires op_end <= operands.length
-    terminates by op_end - op_index
+    requires operand_index <= operand_end
+    requires operand_end <= operands.length
+    terminates by operand_end - operand_index
 {
-    let outcome: u64 = match op_index >= op_end {
+    let outcome: u64 = match operand_index >= operand_end {
         true -> mask,
         _ -> {
-            let operation: |cr|::SelectedOperand = operands[op_index];
-            let next_mask: u64 = transition_add_mask(mask, operation.access != |cr|::ACCESS_USE && operation.has_fixed_view, operation.fixed_view);
-            collect_def_fixed_unit_mask(operands, op_end, op_index + 1u64, next_mask)
+            let operand: |copy_removal|::SelectedOperand = operands[operand_index];
+            let next_mask: u64 = transition_add_mask(mask, operand.access != |copy_removal|::ACCESS_USE && operand.has_fixed_view, operand.fixed_view);
+            collect_def_fixed_unit_mask(operands, operand_end, operand_index + 1u64, next_mask)
         }
     };
     outcome
@@ -417,10 +450,10 @@ machine collect_def_fixed_unit_mask(
 
 machine transition_add_mask(
     mask: u64,
-    cond: bool8,
+    condition: bool8,
     view: u16
 ) -> u64 {
-    let outcome: u64 = match cond {
+    let outcome: u64 = match condition {
         true -> {
             mask | bit_u64(view)
         },
@@ -430,25 +463,25 @@ machine transition_add_mask(
 }
 
 machine dest_pinned_overlaps_mask(
-    operands: @[|cr|::SelectedOperand],
-    op_end: u64,
-    op_index: u64,
-    dest_vreg: u32,
+    operands: @[|copy_removal|::SelectedOperand],
+    operand_end: u64,
+    operand_index: u64,
+    destination_virtual_register: u32,
     written_mask: u64
 ) -> bool8
-    requires op_index <= op_end
-    requires op_end <= operands.length
-    terminates by op_end - op_index
+    requires operand_index <= operand_end
+    requires operand_end <= operands.length
+    terminates by operand_end - operand_index
 {
-    let outcome: bool8 = match op_index >= op_end {
+    let outcome: bool8 = match operand_index >= operand_end {
         true -> false,
         _ -> {
-            let operation: |cr|::SelectedOperand = operands[op_index];
-            let hit: bool8 = operation.access == |cr|::ACCESS_USE && operation.virtual_register == dest_vreg && operation.has_fixed_view && (operation.fixed_view >= 64u16
-                || (bit_u64(operation.fixed_view) & written_mask) != 0u64);
+            let operand: |copy_removal|::SelectedOperand = operands[operand_index];
+            let hit: bool8 = operand.access == |copy_removal|::ACCESS_USE && operand.virtual_register == destination_virtual_register && operand.has_fixed_view
+                && (operand.fixed_view >= 64u16 || (bit_u64(operand.fixed_view) & written_mask) != 0u64);
             match hit {
                 true -> true,
-                _ -> dest_pinned_overlaps_mask(operands, op_end, op_index + 1u64, dest_vreg, written_mask)
+                _ -> dest_pinned_overlaps_mask(operands, operand_end, operand_index + 1u64, destination_virtual_register, written_mask)
             }
         }
     };
@@ -456,21 +489,21 @@ machine dest_pinned_overlaps_mask(
 }
 
 machine inst_mentions_vreg(
-    operands: @[|cr|::SelectedOperand],
-    op_end: u64,
-    op_index: u64,
-    vreg: u32
+    operands: @[|copy_removal|::SelectedOperand],
+    operand_end: u64,
+    operand_index: u64,
+    virtual_register: u32
 ) -> bool8
-    requires op_index <= op_end
-    requires op_end <= operands.length
-    terminates by op_end - op_index
+    requires operand_index <= operand_end
+    requires operand_end <= operands.length
+    terminates by operand_end - operand_index
 {
-    let outcome: bool8 = match op_index >= op_end {
+    let outcome: bool8 = match operand_index >= operand_end {
         true -> false,
         _ -> {
-            match operands[op_index].virtual_register == vreg {
+            match operands[operand_index].virtual_register == virtual_register {
                 true -> true,
-                _ -> inst_mentions_vreg(operands, op_end, op_index + 1u64, vreg)
+                _ -> inst_mentions_vreg(operands, operand_end, operand_index + 1u64, virtual_register)
             }
         }
     };
@@ -478,32 +511,32 @@ machine inst_mentions_vreg(
 }
 
 machine mentioned_after_call_insts(
-    insts: @[CallInstruction],
-    operands: @[|cr|::SelectedOperand],
+    instructions: @[CallInstruction],
+    operands: @[|copy_removal|::SelectedOperand],
     call_block: u32,
-    call_pos: u32,
-    vreg: u32,
-    inst_index: u64
+    call_position: u32,
+    virtual_register: u32,
+    instruction_index: u64
 ) -> bool8
-    requires inst_index <= insts.length
-    terminates by insts.length - inst_index
+    requires instruction_index <= instructions.length
+    terminates by instructions.length - instruction_index
 {
-    let outcome: bool8 = match inst_index >= insts.length {
+    let outcome: bool8 = match instruction_index >= instructions.length {
         true -> false,
         _ -> {
-            let inst: CallInstruction = insts[inst_index];
-            let skip: bool8 = inst.block_index == call_block && !inst.is_terminator && inst.position <= call_pos;
+            let instruction: CallInstruction = instructions[instruction_index];
+            let skip: bool8 = instruction.block_index == call_block && !instruction.is_terminator && instruction.position <= call_position;
             match skip {
-                true -> mentioned_after_call_insts(insts, operands, call_block, call_pos, vreg, inst_index + 1u64),
+                true -> mentioned_after_call_insts(instructions, operands, call_block, call_position, virtual_register, instruction_index + 1u64),
                 _ -> {
-                    let start: u64 = inst.operands_start as u64;
-                    let byte_length: u64 = inst.operands_len as u64;
+                    let start: u64 = instruction.operands_start as u64;
+                    let byte_length: u64 = instruction.operands_len as u64;
                     match start > operands.length || byte_length > operands.length - start {
                         true -> true,
                         _ -> {
-                            match inst_mentions_vreg(operands, start + byte_length, start, vreg) {
+                            match inst_mentions_vreg(operands, start + byte_length, start, virtual_register) {
                                 true -> true,
-                                _ -> mentioned_after_call_insts(insts, operands, call_block, call_pos, vreg, inst_index + 1u64)
+                                _ -> mentioned_after_call_insts(instructions, operands, call_block, call_position, virtual_register, instruction_index + 1u64)
                             }
                         }
                     }
@@ -515,13 +548,13 @@ machine mentioned_after_call_insts(
 }
 
 machine successor_mentions_vreg(
-    bindings: @[|cr|::SuccessorBinding],
-    vreg: u32,
+    bindings: @[|copy_removal|::SuccessorBinding],
+    virtual_register: u32,
     binding_index: u64
 ) -> bool8
     requires binding_index <= bindings.length
 {
-    |cr|::successor_mentions(bindings[binding_index..bindings.length], vreg)
+    |copy_removal|::successor_mentions(bindings[binding_index..bindings.length], virtual_register)
 }
 
 machine call_err(
@@ -540,20 +573,20 @@ machine call_err(
 
 public machine admit_copied_call_operand(
     insts: @[CallInstruction],
-    operands: @[|cr|::SelectedOperand],
-    vregs: @[|cr|::VirtualRegister],
-    successor_bindings: @[|cr|::SuccessorBinding],
+    operands: @[|copy_removal|::SelectedOperand],
+    vregs: @[|copy_removal|::VirtualRegister],
+    successor_bindings: @[|copy_removal|::SuccessorBinding],
     producer_id: u32,
     call_id: u32,
     block_inst_count: u64,
     base_scan_steps: u64,
     budget_limit: u64
 ) -> CopiedCallAdmission {
-    let cons_idx: u64 = find_call_inst(insts, call_id, 0u64);
-    let outcome: CopiedCallAdmission = match cons_idx >= insts.length {
+    let cons_index: u64 = find_call_inst(insts, call_id, 0u64);
+    let outcome: CopiedCallAdmission = match cons_index >= insts.length {
         true -> call_err(CALL_FOLD_ERR_UNSUPPORTED_CONSUMER),
         _ -> {
-            let cons: CallInstruction = insts[cons_idx];
+            let cons: CallInstruction = insts[cons_index];
             let roster: u8 = copied_call_result_roster(SEM_COPY_I64, cons.semantic_kind);
             let c_start: u64 = cons.operands_start as u64;
             let c_len: u64 = cons.operands_len as u64;
@@ -569,7 +602,7 @@ public machine admit_copied_call_operand(
                                 operands,
                                 vregs,
                                 successor_bindings,
-                                cons_idx,
+                                cons_index,
                                 cons,
                                 producer_id,
                                 block_inst_count,
@@ -585,62 +618,62 @@ public machine admit_copied_call_operand(
 }
 
 machine admit_call_producer(
-    insts: @[CallInstruction],
-    operands: @[|cr|::SelectedOperand],
-    vregs: @[|cr|::VirtualRegister],
-    successor_bindings: @[|cr|::SuccessorBinding],
-    cons_idx: u64,
+    instructions: @[CallInstruction],
+    operands: @[|copy_removal|::SelectedOperand],
+    virtual_registers: @[|copy_removal|::VirtualRegister],
+    successor_bindings: @[|copy_removal|::SuccessorBinding],
+    cons_index: u64,
     cons: CallInstruction,
     producer_id: u32,
-    block_inst_count: u64,
+    block_instruction_count: u64,
     base_scan_steps: u64,
     budget_limit: u64
 ) -> CopiedCallAdmission {
-    let prod_idx: u64 = find_call_inst(insts, producer_id, 0u64);
-    let outcome: CopiedCallAdmission = match prod_idx >= insts.length {
+    let prod_index: u64 = find_call_inst(instructions, producer_id, 0u64);
+    let outcome: CopiedCallAdmission = match prod_index >= instructions.length {
         true -> call_err(CALL_FOLD_ERR_UNSUPPORTED_PRODUCER),
         _ -> {
-            let prod: CallInstruction = insts[prod_idx];
+            let prod: CallInstruction = instructions[prod_index];
             let prod_shape_ok: bool8 = prod.block_index == cons.block_index && prod.position < cons.position && prod.semantic_kind == SEM_COPY_I64
                 && prod.operands_len == 2u32 && !prod.has_implicit_uses && !prod.has_implicit_defs && !prod.has_clobbers;
             let p_start: u64 = prod.operands_start as u64;
             match !prod_shape_ok || operands.length < 2u64 || p_start > operands.length - 2u64 {
                 true -> call_err(CALL_FOLD_ERR_UNSUPPORTED_PRODUCER),
                 _ -> {
-                    let src_op: |cr|::SelectedOperand = operands[p_start];
-                    let dst_op: |cr|::SelectedOperand = operands[p_start + 1u64];
-                    let ops_ok: bool8 = src_op.operand == 0u16 && src_op.access == |cr|::ACCESS_USE && !src_op.has_fixed_view && !src_op.has_tied_to
-                        && !src_op.early_clobber && dst_op.operand == 1u16 && dst_op.access == |cr|::ACCESS_DEF && !dst_op.has_fixed_view && !dst_op.has_tied_to
-                        && !dst_op.early_clobber && src_op.virtual_register != dst_op.virtual_register;
-                    match !ops_ok {
+                    let source_operand: |copy_removal|::SelectedOperand = operands[p_start];
+                    let destination_operand: |copy_removal|::SelectedOperand = operands[p_start + 1u64];
+                    let operands_valid: bool8 = source_operand.operand == 0u16 && source_operand.access == |copy_removal|::ACCESS_USE && !source_operand.has_fixed_view
+                        && !source_operand.has_tied_to && !source_operand.early_clobber && destination_operand.operand == 1u16 && destination_operand.access == |copy_removal|::ACCESS_DEF
+                        && !destination_operand.has_fixed_view && !destination_operand.has_tied_to && !destination_operand.early_clobber && source_operand.virtual_register != destination_operand.virtual_register;
+                    match !operands_valid {
                         true -> call_err(CALL_FOLD_ERR_UNSUPPORTED_PRODUCER),
                         _ -> {
-                            let dest_redef: bool8 = has_def_between(
-                                insts,
+                            let destination_redef: bool8 = has_def_between(
+                                instructions,
                                 operands,
                                 cons.block_index,
                                 prod.position,
                                 cons.position,
-                                dst_op.virtual_register,
+                                destination_operand.virtual_register,
                                 0u64
                             );
-                            match dest_redef {
+                            match destination_redef {
                                 true -> call_err(CALL_FOLD_ERR_UNSUPPORTED_PRODUCER),
                                 _ -> {
-                                    match !prod.constraint_matches || src_op.reg_class != dst_op.reg_class {
+                                    match !prod.constraint_matches || source_operand.reg_class != destination_operand.reg_class {
                                         true -> call_err(CALL_FOLD_ERR_CONSTRAINT_MISMATCH),
                                         _ ->
                                             admit_call_views_and_liveness(
-                                                insts,
+                                                instructions,
                                                 operands,
-                                                vregs,
+                                                virtual_registers,
                                                 successor_bindings,
-                                                cons_idx,
+                                                cons_index,
                                                 cons,
                                                 prod,
-                                                src_op.virtual_register,
-                                                dst_op.virtual_register,
-                                                block_inst_count,
+                                                source_operand.virtual_register,
+                                                destination_operand.virtual_register,
+                                                block_instruction_count,
                                                 base_scan_steps,
                                                 budget_limit
                                             )
@@ -657,35 +690,43 @@ machine admit_call_producer(
 }
 
 machine admit_call_views_and_liveness(
-    insts: @[CallInstruction],
-    operands: @[|cr|::SelectedOperand],
-    vregs: @[|cr|::VirtualRegister],
-    successor_bindings: @[|cr|::SuccessorBinding],
-    cons_idx: u64,
+    instructions: @[CallInstruction],
+    operands: @[|copy_removal|::SelectedOperand],
+    virtual_registers: @[|copy_removal|::VirtualRegister],
+    successor_bindings: @[|copy_removal|::SuccessorBinding],
+    cons_index: u64,
     cons: CallInstruction,
     prod: CallInstruction,
-    source_vreg: u32,
-    dest_vreg: u32,
-    block_inst_count: u64,
+    source_virtual_register: u32,
+    destination_virtual_register: u32,
+    block_instruction_count: u64,
     base_scan_steps: u64,
     budget_limit: u64
 ) -> CopiedCallAdmission {
-    let src_reg_idx: u64 = find_vreg_idx(vregs, source_vreg, 0u64);
+    let source_register_index: u64 = find_vreg_idx(virtual_registers, source_virtual_register, 0u64);
     let c_start: u64 = cons.operands_start as u64;
     let c_len: u64 = cons.operands_len as u64;
-    let outcome: CopiedCallAdmission = match src_reg_idx >= vregs.length || c_start > operands.length || c_len > operands.length - c_start {
+    let outcome: CopiedCallAdmission = match source_register_index >= virtual_registers.length || c_start > operands.length || c_len > operands.length - c_start {
         true -> call_err(CALL_FOLD_ERR_UNSUPPORTED_USE),
         _ -> {
-            let src_reg: |cr|::VirtualRegister = vregs[src_reg_idx];
+            let source_register: |copy_removal|::VirtualRegister = virtual_registers[source_register_index];
             let init_acc: SingleViewAcc = SingleViewAcc {
                 ok: true,
-                has_view: src_reg.has_entry_fixed_view,
-                view: src_reg.entry_fixed_view
+                has_view: source_register.has_entry_fixed_view,
+                view: source_register.entry_fixed_view
             };
-            let after_cons: SingleViewAcc = scan_consumer_dest_views(operands, c_start + c_len, c_start, dest_vreg, src_reg.reg_class, false, init_acc);
-            let after_all: SingleViewAcc = scan_source_views_all(operands, source_vreg, 0u64, after_cons);
-            let src_redef: bool8 = has_def_between(insts, operands, cons.block_index, prod.position, cons.position, source_vreg, 0u64);
-            match !after_all.ok || src_redef {
+            let after_cons: SingleViewAcc = scan_consumer_dest_views(
+                operands,
+                c_start + c_len,
+                c_start,
+                destination_virtual_register,
+                source_register.reg_class,
+                false,
+                init_acc
+            );
+            let after_all: SingleViewAcc = scan_source_views_all(operands, source_virtual_register, 0u64, after_cons);
+            let source_redef: bool8 = has_def_between(instructions, operands, cons.block_index, prod.position, cons.position, source_virtual_register, 0u64);
+            match !after_all.ok || source_redef {
                 true -> call_err(CALL_FOLD_ERR_UNSUPPORTED_USE),
                 _ -> {
                     let written_mask: u64 = cons.clobber_unit_mask | cons.implicit_def_unit_mask | collect_def_fixed_unit_mask(
@@ -694,19 +735,25 @@ machine admit_call_views_and_liveness(
                         c_start,
                         0u64
                     );
-                    let pinned_clobbered: bool8 = dest_pinned_overlaps_mask(operands, c_start + c_len, c_start, dest_vreg, written_mask);
-                    let live_after: bool8 = pinned_clobbered && (mentioned_after_call_insts(insts, operands, cons.block_index, cons.position, source_vreg, 0u64)
-                        || successor_mentions_vreg(successor_bindings, source_vreg, 0u64));
+                    let pinned_clobbered: bool8 = dest_pinned_overlaps_mask(operands, c_start + c_len, c_start, destination_virtual_register, written_mask);
+                    let live_after: bool8 = pinned_clobbered && (mentioned_after_call_insts(
+                        instructions,
+                        operands,
+                        cons.block_index,
+                        cons.position,
+                        source_virtual_register,
+                        0u64
+                    ) || successor_mentions_vreg(successor_bindings, source_virtual_register, 0u64));
                     match live_after {
                         true -> call_err(CALL_FOLD_ERR_UNSUPPORTED_USE),
                         _ -> {
                             match !prod.effects_admitted || !cons.effects_admitted {
                                 true -> call_err(CALL_FOLD_ERR_EFFECT_SURFACE_MISMATCH),
                                 _ -> {
-                                    match block_inst_count > 9223372036854775807u64 {
+                                    match block_instruction_count > 9223372036854775807u64 {
                                         true -> call_err(CALL_FOLD_ERR_IDENTITY_OVERFLOW),
                                         _ -> {
-                                            let double_block: u64 = block_inst_count + block_inst_count;
+                                            let double_block: u64 = block_instruction_count + block_instruction_count;
                                             match base_scan_steps > 18446744073709551615u64 - double_block {
                                                 true -> call_err(CALL_FOLD_ERR_IDENTITY_OVERFLOW),
                                                 _ -> {
@@ -716,11 +763,11 @@ machine admit_call_views_and_liveness(
                                                         _ ->
                                                             CopiedCallAdmission {
                                                                 status: CALL_FOLD_OK,
-                                                                consumer_index: cons_idx,
+                                                                consumer_index: cons_index,
                                                                 block_index: cons.block_index,
                                                                 position: cons.position,
-                                                                source_vreg: source_vreg,
-                                                                destination_vreg: dest_vreg,
+                                                                source_vreg: source_virtual_register,
+                                                                destination_vreg: destination_virtual_register,
                                                                 measured_steps: total_steps
                                                             }
                                                     }
@@ -740,26 +787,26 @@ machine admit_call_views_and_liveness(
 }
 
 machine rewrite_call_operands_loop(
-    operands: @mutable [|cr|::SelectedOperand],
-    op_end: u64,
-    op_index: u64,
-    dest_vreg: u32,
-    source_vreg: u32
+    operands: @mutable [|copy_removal|::SelectedOperand],
+    operand_end: u64,
+    operand_index: u64,
+    destination_virtual_register: u32,
+    source_virtual_register: u32
 ) -> u8
-    requires op_end <= operands.length
-    requires op_index <= op_end
-    terminates by op_end - op_index
+    requires operand_end <= operands.length
+    requires operand_index <= operand_end
+    terminates by operand_end - operand_index
 {
-    let outcome: u8 = match op_index >= op_end {
+    let outcome: u8 = match operand_index >= operand_end {
         true -> CALL_FOLD_OK,
         _ -> {
-            let operation: |cr|::SelectedOperand = operands[op_index];
-            match operation.access == |cr|::ACCESS_USE && operation.virtual_register == dest_vreg {
+            let operand: |copy_removal|::SelectedOperand = operands[operand_index];
+            match operand.access == |copy_removal|::ACCESS_USE && operand.virtual_register == destination_virtual_register {
                 true -> {
-                    operands[op_index].virtual_register = source_vreg;
-                    rewrite_call_operands_loop(operands, op_end, op_index + 1u64, dest_vreg, source_vreg)
+                    operands[operand_index].virtual_register = source_virtual_register;
+                    rewrite_call_operands_loop(operands, operand_end, operand_index + 1u64, destination_virtual_register, source_virtual_register)
                 },
-                _ -> rewrite_call_operands_loop(operands, op_end, op_index + 1u64, dest_vreg, source_vreg)
+                _ -> rewrite_call_operands_loop(operands, operand_end, operand_index + 1u64, destination_virtual_register, source_virtual_register)
             }
         }
     };
@@ -769,7 +816,7 @@ machine rewrite_call_operands_loop(
 public machine apply_copied_call_operand(
     admitted: CopiedCallAdmission,
     consumer: CallInstruction,
-    operands: @mutable [|cr|::SelectedOperand]
+    operands: @mutable [|copy_removal|::SelectedOperand]
 ) -> u8 {
     let start: u64 = consumer.operands_start as u64;
     let byte_length: u64 = consumer.operands_len as u64;

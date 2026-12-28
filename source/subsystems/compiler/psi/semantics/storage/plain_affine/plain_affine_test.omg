@@ -1,10 +1,10 @@
 use {psi_semantics_affine_schedule_and_prepared_owner}/prepared_owner_invocation.omg as pa_sched;
-use {psi_semantics_plain_affine_claims_and_indices}/index_relations_and_transfers.omg as pa_idx;
-use {plain_affine_liveness_transferred}/plain_affine_liveness_transferred.omg as pa_lt;
-use {psi_semantics_plain_affine_regions_and_access}/access_and_erased.omg as pa_reg;
+use {psi_semantics_plain_affine_claims_and_indices}/index_relations_and_transfers.omg;
+use {plain_affine_liveness_transferred}/plain_affine_liveness_transferred.omg;
+use {psi_semantics_plain_affine_regions_and_access}/access_and_erased.omg;
 use {plain_affine_walk_and_frontiers}/plain_affine_walk.omg as pa_walk;
-use permissions.omg as pm;
-use liveness.omg as lv;
+use permissions.omg;
+use liveness.omg;
 use fences.omg as fn_;
 use edge_cleanup.omg as cleanup;
 
@@ -38,21 +38,39 @@ public machine test_permissions_and_disposition()
     crashes? Trap
 {
     // declared_multiplicity & required_parameter_multiplicity.
-    require_true(|pm|::declared_multiplicity(|pm|::MULT_LINEAR, |pm|::ACCESS_OWNED) == |pm|::MULT_LINEAR);
-    require_true(|pm|::declared_multiplicity(|pm|::MULT_LINEAR, |pm|::ACCESS_SHARED_BORROW) == |pm|::MULT_UNRESTRICTED);
-    require_true(|pm|::requires_carried_affine_multiplicity(true, |pm|::ACCESS_OWNED, |pm|::MULT_AFFINE, true, |pm|::SHAPE_SHARED_REF));
-    require_true(!|pm|::requires_carried_affine_multiplicity(false, |pm|::ACCESS_OWNED, |pm|::MULT_AFFINE, true, |pm|::SHAPE_SHARED_REF));
-    require_true(!|pm|::requires_carried_affine_multiplicity(true, |pm|::ACCESS_SHARED_BORROW, |pm|::MULT_AFFINE, true, |pm|::SHAPE_SHARED_REF));
+    require_true(|permissions|::declared_multiplicity(|permissions|::MULT_LINEAR, |permissions|::ACCESS_OWNED) == |permissions|::MULT_LINEAR);
+    require_true(|permissions|::declared_multiplicity(|permissions|::MULT_LINEAR, |permissions|::ACCESS_SHARED_BORROW) == |permissions|::MULT_UNRESTRICTED);
+    require_true(|permissions|::requires_carried_affine_multiplicity(
+        true,
+        |permissions|::ACCESS_OWNED,
+        |permissions|::MULT_AFFINE,
+        true,
+        |permissions|::SHAPE_SHARED_REF
+    ));
+    require_true(!|permissions|::requires_carried_affine_multiplicity(
+        false,
+        |permissions|::ACCESS_OWNED,
+        |permissions|::MULT_AFFINE,
+        true,
+        |permissions|::SHAPE_SHARED_REF
+    ));
+    require_true(!|permissions|::requires_carried_affine_multiplicity(
+        true,
+        |permissions|::ACCESS_SHARED_BORROW,
+        |permissions|::MULT_AFFINE,
+        true,
+        |permissions|::SHAPE_SHARED_REF
+    ));
 
     // Catalog of 4 types:
     // 1: affine with nominal cleanup (valid) -> disposition true
     // 2: linear type -> disposition false
     // 3: record containing type 1 (no-code=false, nontrivial child) -> disposition true
     // 4: copyable record containing type 1 (invalid: copyable parent erases affine child!)
-    let t1: |pm|::TypePermDesc = |pm|::TypePermDesc {
+    let type_permission_descriptor: |permissions|::TypePermDesc = |permissions|::TypePermDesc {
         id: 1u64,
-        shape: |pm|::SHAPE_OTHER,
-        multiplicity: |pm|::MULT_AFFINE,
+        shape: |permissions|::SHAPE_OTHER,
+        multiplicity: |permissions|::MULT_AFFINE,
         is_copyable: false,
         has_nominal_cleanup: true,
         nominal_cleanup_valid: true,
@@ -65,10 +83,10 @@ public machine test_permissions_and_disposition()
         child_start: 0u64,
         child_len: 0u64
     };
-    let t2: |pm|::TypePermDesc = |pm|::TypePermDesc {
+    let type_permission_descriptor_2: |permissions|::TypePermDesc = |permissions|::TypePermDesc {
         id: 2u64,
-        shape: |pm|::SHAPE_OTHER,
-        multiplicity: |pm|::MULT_LINEAR,
+        shape: |permissions|::SHAPE_OTHER,
+        multiplicity: |permissions|::MULT_LINEAR,
         is_copyable: false,
         has_nominal_cleanup: false,
         nominal_cleanup_valid: false,
@@ -81,10 +99,10 @@ public machine test_permissions_and_disposition()
         child_start: 0u64,
         child_len: 0u64
     };
-    let t3: |pm|::TypePermDesc = |pm|::TypePermDesc {
+    let type_permission_descriptor_3: |permissions|::TypePermDesc = |permissions|::TypePermDesc {
         id: 3u64,
-        shape: |pm|::SHAPE_RECORD_SUM_MIXED,
-        multiplicity: |pm|::MULT_AFFINE,
+        shape: |permissions|::SHAPE_RECORD_SUM_MIXED,
+        multiplicity: |permissions|::MULT_AFFINE,
         is_copyable: false,
         has_nominal_cleanup: false,
         nominal_cleanup_valid: false,
@@ -97,10 +115,10 @@ public machine test_permissions_and_disposition()
         child_start: 0u64,
         child_len: 1u64
     };
-    let t4_bad: |pm|::TypePermDesc = |pm|::TypePermDesc {
+    let t4_bad: |permissions|::TypePermDesc = |permissions|::TypePermDesc {
         id: 4u64,
-        shape: |pm|::SHAPE_RECORD_SUM_MIXED,
-        multiplicity: |pm|::MULT_UNRESTRICTED,
+        shape: |permissions|::SHAPE_RECORD_SUM_MIXED,
+        multiplicity: |permissions|::MULT_UNRESTRICTED,
         is_copyable: true,
         has_nominal_cleanup: false,
         nominal_cleanup_valid: false,
@@ -114,16 +132,25 @@ public machine test_permissions_and_disposition()
         child_len: 1u64
     };
 
-    let ok_types: [|pm|::TypePermDesc; 3] = [t1, t2, t3];
-    let bad_types: [|pm|::TypePermDesc; 4] = [t1, t2, t3, t4_bad];
+    let ok_types: [|permissions|::TypePermDesc; 3] = [
+        type_permission_descriptor,
+        type_permission_descriptor_2,
+        type_permission_descriptor_3
+    ];
+    let bad_types: [|permissions|::TypePermDesc; 4] = [
+        type_permission_descriptor,
+        type_permission_descriptor_2,
+        type_permission_descriptor_3,
+        t4_bad
+    ];
     let children: [u64; 1] = [1u64];
 
-    require_true(|pm|::validate_type_permissions(@ok_types[..], 3u64, @children[..]) == |pm|::PERM_OK);
-    require_true(|pm|::validate_type_permissions(@bad_types[..], 4u64, @children[..]) == |pm|::PERM_ERR_ERASES_OBLIGATION);
+    require_true(|permissions|::validate_type_permissions(@ok_types[..], 3u64, @children[..]) == |permissions|::PERM_OK);
+    require_true(|permissions|::validate_type_permissions(@bad_types[..], 4u64, @children[..]) == |permissions|::PERM_ERR_ERASES_OBLIGATION);
 
     mutable rows: [u32; 3];
-    require_true(|pm|::prepare_disposition(@ok_types[..], 3u64, @children[..], 3u64, @mutable rows[..]) == |pm|::DISP_TRUE);
-    require_true(rows[0u64] == |pm|::DISP_NOMINAL && rows[1u64] == |pm|::DISP_FALSE && rows[2u64] == |pm|::DISP_NOMINAL);
+    require_true(|permissions|::prepare_disposition(@ok_types[..], 3u64, @children[..], 3u64, @mutable rows[..]) == |permissions|::DISP_TRUE);
+    require_true(rows[0u64] == |permissions|::DISP_NOMINAL && rows[1u64] == |permissions|::DISP_FALSE && rows[2u64] == |permissions|::DISP_NOMINAL);
     let homes: [|cleanup|::CleanupHome; 4] = [
         |cleanup|::CleanupHome { place: 4, structural_type: 1, named: true, .. },
         |cleanup|::CleanupHome { place: 2, structural_type: 3, named: true, .. },
@@ -153,24 +180,24 @@ public machine test_backward_liveness_and_borrowed_address()
     // Block 0 defines p0; Block 1 uses p1 (defined nowhere locally) and defines p2; Block 2 uses p0 and p2.
     let uses_m: [u64; 3] = [
         0u64,
-        |lv|::bit_u64(1u64),
-        |lv|::bit_u64(0u64) | |lv|::bit_u64(2u64)
+        |liveness|::bit_u64(1u64),
+        |liveness|::bit_u64(0u64) | |liveness|::bit_u64(2u64)
     ];
-    let defs_m: [u64; 3] = [|lv|::bit_u64(0u64), |lv|::bit_u64(2u64), 0u64];
+    let defs_m: [u64; 3] = [|liveness|::bit_u64(0u64), |liveness|::bit_u64(2u64), 0u64];
     let offsets: [u64; 4] = [0u64, 1u64, 3u64, 3u64];
     let targets: [u64; 3] = [1u64, 1u64, 2u64];
     mutable live: [u64; 3] = [0u64, 0u64, 0u64];
-    require_true(|lv|::compute_live_entries_csr(3u64, @uses_m[..], @defs_m[..], @offsets[..], @targets[..], @mutable live[..]));
+    require_true(|liveness|::compute_live_entries_csr(3u64, @uses_m[..], @defs_m[..], @offsets[..], @targets[..], @mutable live[..]));
     // Block 2 entry: {p0, p2}; Block 1 entry: {p0, p1} (p2 killed by block 1 def); Block 0 entry: {p1} (p0 killed by block 0 def).
-    require_true(live[2u64] == (|lv|::bit_u64(0u64) | |lv|::bit_u64(2u64)));
-    require_true(live[1u64] == (|lv|::bit_u64(0u64) | |lv|::bit_u64(1u64)));
-    require_true(live[0u64] == |lv|::bit_u64(1u64));
+    require_true(live[2u64] == (|liveness|::bit_u64(0u64) | |liveness|::bit_u64(2u64)));
+    require_true(live[1u64] == (|liveness|::bit_u64(0u64) | |liveness|::bit_u64(1u64)));
+    require_true(live[0u64] == |liveness|::bit_u64(1u64));
 
     // BorrowedAddressLiveness::is_live checks.
-    require_true(|lv|::borrowed_address_is_live(5u32, true, 3u32, 3u32) == 2u32);
-    require_true(|lv|::borrowed_address_is_live(5u32, true, 3u32, 4u32) == 1u32);
-    require_true(|lv|::borrowed_address_is_live(5u32, false, 0u32, 0u32) == 1u32);
-    require_true(|lv|::borrowed_address_is_live(5u32, true, 3u32, 6u32) == 0u32);
+    require_true(|liveness|::borrowed_address_is_live(5u32, true, 3u32, 3u32) == 2u32);
+    require_true(|liveness|::borrowed_address_is_live(5u32, true, 3u32, 4u32) == 1u32);
+    require_true(|liveness|::borrowed_address_is_live(5u32, false, 0u32, 0u32) == 1u32);
+    require_true(|liveness|::borrowed_address_is_live(5u32, true, 3u32, 6u32) == 0u32);
 }
 
 public machine test_call_fences_and_propagation()
@@ -190,37 +217,44 @@ public machine test_call_fences_and_propagation()
     // 3: record { child: 1 } -> false
     // 4: record { child: 3, child: 2 } -> true
     // 5: cycle 5 -> { 6 }, 6 -> { 5, 1 } -> false (terminates without callable)
-    let c1: |fn_|::CallableTypeDesc = |fn_|::CallableTypeDesc {
+    let callable_type_descriptor: |fn_|::CallableTypeDesc = |fn_|::CallableTypeDesc {
         kind: |fn_|::CTYPE_PLAIN_LEAF,
         child_start: 0u64,
         child_len: 0u64
     };
-    let c2: |fn_|::CallableTypeDesc = |fn_|::CallableTypeDesc {
+    let callable_type_descriptor_2: |fn_|::CallableTypeDesc = |fn_|::CallableTypeDesc {
         kind: |fn_|::CTYPE_OPAQUE_OR_CALLABLE,
         child_start: 0u64,
         child_len: 0u64
     };
-    let c3: |fn_|::CallableTypeDesc = |fn_|::CallableTypeDesc {
+    let callable_type_descriptor_3: |fn_|::CallableTypeDesc = |fn_|::CallableTypeDesc {
         kind: |fn_|::CTYPE_CHILDREN,
         child_start: 0u64,
         child_len: 1u64
     };
-    let c4: |fn_|::CallableTypeDesc = |fn_|::CallableTypeDesc {
+    let callable_type_descriptor_4: |fn_|::CallableTypeDesc = |fn_|::CallableTypeDesc {
         kind: |fn_|::CTYPE_CHILDREN,
         child_start: 1u64,
         child_len: 2u64
     };
-    let c5: |fn_|::CallableTypeDesc = |fn_|::CallableTypeDesc {
+    let callable_type_descriptor_5: |fn_|::CallableTypeDesc = |fn_|::CallableTypeDesc {
         kind: |fn_|::CTYPE_CHILDREN,
         child_start: 3u64,
         child_len: 1u64
     };
-    let c6: |fn_|::CallableTypeDesc = |fn_|::CallableTypeDesc {
+    let callable_type_descriptor_6: |fn_|::CallableTypeDesc = |fn_|::CallableTypeDesc {
         kind: |fn_|::CTYPE_CHILDREN,
         child_start: 4u64,
         child_len: 2u64
     };
-    let c_types: [|fn_|::CallableTypeDesc; 6] = [c1, c2, c3, c4, c5, c6];
+    let c_types: [|fn_|::CallableTypeDesc; 6] = [
+        callable_type_descriptor,
+        callable_type_descriptor_2,
+        callable_type_descriptor_3,
+        callable_type_descriptor_4,
+        callable_type_descriptor_5,
+        callable_type_descriptor_6
+    ];
     let c_children: [u64; 6] = [1u64, 3u64, 2u64, 6u64, 5u64, 1u64];
 
     mutable stack: [u64; 6];
@@ -234,7 +268,7 @@ public machine test_call_fences_and_propagation()
     require_true(|fn_|::any_structural_formal_may_hold_callable(@c_types[..], @c_children[..], @roots[5u64..6u64], @mutable stack[..], @mutable visited[..]));
 
     // bodyless_fence with structural param containing callable vs plain.
-    let plain_params: [u64; 2] = [3u64, 5u64];
+    let plain_parameters: [u64; 2] = [3u64, 5u64];
     let cb_params: [u64; 2] = [3u64, 4u64];
     require_true(|fn_|::bodyless_fence(
         false,
@@ -242,7 +276,7 @@ public machine test_call_fences_and_propagation()
         false,
         @c_types[..],
         @c_children[..],
-        @plain_params[..],
+        @plain_parameters[..],
         false,
         false,
         false,
@@ -315,18 +349,24 @@ public machine test_affine_access_and_transfer_queries()
     require_true(|pa_sched|::classify_activation_transfer(8u64) == 0u64);
 
     // claims-and-indices
-    require_true(|pa_idx|::atom_preferred_rep(|pa_idx|::Atom { is_literal: true, val: 10u64 }, |pa_idx|::Atom { is_literal: false, val: 1u64 }));
-    require_true(!|pa_idx|::atom_preferred_rep(|pa_idx|::Atom { is_literal: false, val: 1u64 }, |pa_idx|::Atom { is_literal: true, val: 10u64 }));
+    require_true(|index_relations_and_transfers|::atom_preferred_rep(
+        |index_relations_and_transfers|::Atom { is_literal: true, val: 10u64 },
+        |index_relations_and_transfers|::Atom { is_literal: false, val: 1u64 }
+    ));
+    require_true(!|index_relations_and_transfers|::atom_preferred_rep(
+        |index_relations_and_transfers|::Atom { is_literal: false, val: 1u64 },
+        |index_relations_and_transfers|::Atom { is_literal: true, val: 10u64 }
+    ));
 
     // liveness-transferred
     let dom: [bool8; 4] = [true, true, false, true];
-    require_true(|pa_lt|::position_before(@dom[..], 2u64, 0u64, 5u64, 1u64, 0u64));
-    require_true(!|pa_lt|::position_before(@dom[..], 2u64, 1u64, 0u64, 0u64, 5u64));
+    require_true(|plain_affine_liveness_transferred|::position_before(@dom[..], 2u64, 0u64, 5u64, 1u64, 0u64));
+    require_true(!|plain_affine_liveness_transferred|::position_before(@dom[..], 2u64, 1u64, 0u64, 0u64, 5u64));
 
     // regions-and-access
-    require_true(|pa_reg|::classify_unavailable_at(true, true, false, true) == 0u64);
-    require_true(|pa_reg|::classify_unavailable_at(true, true, true, false) == 1u64);
-    require_true(|pa_reg|::classify_unavailable_at(true, false, false, true) == 2u64);
+    require_true(|access_and_erased|::classify_unavailable_at(true, true, false, true) == 0u64);
+    require_true(|access_and_erased|::classify_unavailable_at(true, true, true, false) == 1u64);
+    require_true(|access_and_erased|::classify_unavailable_at(true, false, false, true) == 2u64);
 
     // walk-and-frontiers
     require_true(|pa_walk|::structural_access_covers(1u64, 0u64));
@@ -336,13 +376,25 @@ public machine test_affine_access_and_transfer_queries()
     require_true(|fn_|::requirement_fence(false, false, false, false, false, false, false, false) == |fn_|::FENCE_UNKNOWN_ACCESS);
     require_true(|fn_|::requirement_fence(true, true, false, false, false, false, false, false) == |fn_|::FENCE_CALLBACK);
     require_true(|fn_|::requirement_fence(true, false, false, false, false, false, false, false) == |fn_|::FENCE_NONE);
-    require_true(|lv|::borrowed_address_is_live(10u32, true, 7u32, 5u32) == 2u32);
-    require_true(|lv|::borrowed_address_is_live(10u32, true, 5u32, 7u32) == 1u32);
-    require_true(|lv|::borrowed_address_is_live(10u32, true, 5u32, 11u32) == 0u32);
-    require_true(|pm|::declared_multiplicity(|pm|::MULT_AFFINE, |pm|::ACCESS_OWNED) == |pm|::MULT_AFFINE);
-    require_true(|pm|::declared_multiplicity(|pm|::MULT_AFFINE, |pm|::ACCESS_SHARED_BORROW) == |pm|::MULT_UNRESTRICTED);
-    require_true(|pm|::requires_carried_affine_multiplicity(true, |pm|::ACCESS_OWNED, |pm|::MULT_AFFINE, true, |pm|::SHAPE_SHARED_REF));
-    require_true(!|pm|::requires_carried_affine_multiplicity(false, |pm|::ACCESS_OWNED, |pm|::MULT_AFFINE, true, |pm|::SHAPE_SHARED_REF));
+    require_true(|liveness|::borrowed_address_is_live(10u32, true, 7u32, 5u32) == 2u32);
+    require_true(|liveness|::borrowed_address_is_live(10u32, true, 5u32, 7u32) == 1u32);
+    require_true(|liveness|::borrowed_address_is_live(10u32, true, 5u32, 11u32) == 0u32);
+    require_true(|permissions|::declared_multiplicity(|permissions|::MULT_AFFINE, |permissions|::ACCESS_OWNED) == |permissions|::MULT_AFFINE);
+    require_true(|permissions|::declared_multiplicity(|permissions|::MULT_AFFINE, |permissions|::ACCESS_SHARED_BORROW) == |permissions|::MULT_UNRESTRICTED);
+    require_true(|permissions|::requires_carried_affine_multiplicity(
+        true,
+        |permissions|::ACCESS_OWNED,
+        |permissions|::MULT_AFFINE,
+        true,
+        |permissions|::SHAPE_SHARED_REF
+    ));
+    require_true(!|permissions|::requires_carried_affine_multiplicity(
+        false,
+        |permissions|::ACCESS_OWNED,
+        |permissions|::MULT_AFFINE,
+        true,
+        |permissions|::SHAPE_SHARED_REF
+    ));
 }
 
 machine write_four_children(
@@ -466,13 +518,13 @@ public machine test_unbounded_fences_over_64_nodes()
     mutable stack_scratch: [u64; 80];
     mutable visited_scratch: [bool8; 80];
 
-    let root_param: [u64; 1] = [1u64];
+    let root_parameter: [u64; 1] = [1u64];
     // Plain leaf at node 80 -> root 1 must return false.
     init_callable_chain(@mutable types[..], @mutable children[..], 80u64, 0u64, |fn_|::CTYPE_PLAIN_LEAF);
     require_true(!|fn_|::any_structural_formal_may_hold_callable(
         @types[..],
         @children[..],
-        @root_param[..],
+        @root_parameter[..],
         @mutable stack_scratch[..],
         @mutable visited_scratch[..]
     ));
@@ -482,7 +534,7 @@ public machine test_unbounded_fences_over_64_nodes()
         false,
         @types[..],
         @children[..],
-        @root_param[..],
+        @root_parameter[..],
         false,
         false,
         false,
@@ -496,7 +548,7 @@ public machine test_unbounded_fences_over_64_nodes()
     require_true(|fn_|::any_structural_formal_may_hold_callable(
         @types[..],
         @children[..],
-        @root_param[..],
+        @root_parameter[..],
         @mutable stack_scratch[..],
         @mutable visited_scratch[..]
     ));
@@ -506,7 +558,7 @@ public machine test_unbounded_fences_over_64_nodes()
         false,
         @types[..],
         @children[..],
-        @root_param[..],
+        @root_parameter[..],
         false,
         false,
         false,
@@ -520,14 +572,14 @@ public machine test_unbounded_fences_over_64_nodes()
     require_true(|fn_|::any_structural_formal_may_hold_callable(
         @types[..],
         @children[..],
-        @root_param[..],
+        @root_parameter[..],
         @mutable stack_scratch[0u64..64u64],
         @mutable visited_scratch[..]
     ));
     require_true(|fn_|::any_structural_formal_may_hold_callable(
         @types[..],
         @children[..],
-        @root_param[..],
+        @root_parameter[..],
         @mutable stack_scratch[..],
         @mutable visited_scratch[0u64..64u64]
     ));
@@ -596,7 +648,7 @@ machine init_liveness_chain(
 }
 
 machine init_wide_perm_catalog(
-    types: @mutable [|pm|::TypePermDesc],
+    types: @mutable [|permissions|::TypePermDesc],
     children: @mutable [u64],
     count: u64,
     index: u64
@@ -611,10 +663,10 @@ machine init_wide_perm_catalog(
             let child_start: u64 = index * 4u64;
             match is_leaf {
                 true -> {
-                    types[index] = |pm|::TypePermDesc {
+                    types[index] = |permissions|::TypePermDesc {
                         id: index + 1u64,
-                        shape: |pm|::SHAPE_OTHER,
-                        multiplicity: |pm|::MULT_AFFINE,
+                        shape: |permissions|::SHAPE_OTHER,
+                        multiplicity: |permissions|::MULT_AFFINE,
                         is_copyable: false,
                         has_nominal_cleanup: true,
                         nominal_cleanup_valid: true,
@@ -634,10 +686,10 @@ machine init_wide_perm_catalog(
                     children[child_start + 1u64] = next_id;
                     children[child_start + 2u64] = next_id;
                     children[child_start + 3u64] = next_id;
-                    types[index] = |pm|::TypePermDesc {
+                    types[index] = |permissions|::TypePermDesc {
                         id: index + 1u64,
-                        shape: |pm|::SHAPE_RECORD_SUM_MIXED,
-                        multiplicity: |pm|::MULT_AFFINE,
+                        shape: |permissions|::SHAPE_RECORD_SUM_MIXED,
+                        multiplicity: |permissions|::MULT_AFFINE,
                         is_copyable: false,
                         has_nominal_cleanup: false,
                         nominal_cleanup_valid: false,
@@ -669,15 +721,29 @@ public machine test_liveness_and_permissions_unbounded_above_64()
     mutable succ_targets: [u64; 80];
     mutable live_out: [u64; 80];
     init_liveness_chain(@mutable uses_masks[..], @mutable def_masks[..], @mutable succ_offsets[..], @mutable succ_targets[..], 80u64, 0u64);
-    require_true(|lv|::compute_live_entries_csr(80u64, @uses_masks[..], @def_masks[..], @succ_offsets[..], @succ_targets[0u64..79u64], @mutable live_out[..]));
+    require_true(|liveness|::compute_live_entries_csr(
+        80u64,
+        @uses_masks[..],
+        @def_masks[..],
+        @succ_offsets[..],
+        @succ_targets[0u64..79u64],
+        @mutable live_out[..]
+    ));
     require_true(live_out[0u64] == 4u64 && live_out[40u64] == 4u64 && live_out[41u64] == 5u64 && live_out[79u64] == 5u64);
 
     // Negative twin: out-of-range successor target fails closed.
     succ_targets[10u64] = 80u64;
-    require_true(!|lv|::compute_live_entries_csr(80u64, @uses_masks[..], @def_masks[..], @succ_offsets[..], @succ_targets[0u64..79u64], @mutable live_out[..]));
+    require_true(!|liveness|::compute_live_entries_csr(
+        80u64,
+        @uses_masks[..],
+        @def_masks[..],
+        @succ_offsets[..],
+        @succ_targets[0u64..79u64],
+        @mutable live_out[..]
+    ));
     // Negative twin: undersized succ_offsets fails closed.
     succ_targets[10u64] = 11u64;
-    require_true(!|lv|::compute_live_entries_csr(
+    require_true(!|liveness|::compute_live_entries_csr(
         80u64,
         @uses_masks[..],
         @def_masks[..],
@@ -687,19 +753,19 @@ public machine test_liveness_and_permissions_unbounded_above_64()
     ));
 
     // 2. 80-type catalog with 316 child slots (> 64 MAX_TYPES and > 256 children caps).
-    mutable types: [|pm|::TypePermDesc; 80];
+    mutable types: [|permissions|::TypePermDesc; 80];
     mutable children: [u64; 320];
     mutable rows_scratch: [u32; 80];
     init_wide_perm_catalog(@mutable types[..], @mutable children[..], 80u64, 0u64);
-    require_true(|pm|::validate_type_permissions(@types[..], 80u64, @children[0u64..316u64]) == |pm|::PERM_OK);
-    require_true(|pm|::prepare_disposition(@types[..], 80u64, @children[0u64..316u64], 1u64, @mutable rows_scratch[..]) == |pm|::DISP_TRUE);
+    require_true(|permissions|::validate_type_permissions(@types[..], 80u64, @children[0u64..316u64]) == |permissions|::PERM_OK);
+    require_true(|permissions|::prepare_disposition(@types[..], 80u64, @children[0u64..316u64], 1u64, @mutable rows_scratch[..]) == |permissions|::DISP_TRUE);
 
     // Negative twin: undersized rows_scratch (< 80) fails closed to DISP_UNSET.
-    require_true(|pm|::prepare_disposition(@types[..], 80u64, @children[0u64..316u64], 1u64, @mutable rows_scratch[0u64..64u64]) == |pm|::DISP_UNSET);
+    require_true(|permissions|::prepare_disposition(@types[..], 80u64, @children[0u64..316u64], 1u64, @mutable rows_scratch[0u64..64u64]) == |permissions|::DISP_UNSET);
 
     // Negative twin: copyable parent at slot 78 containing non-copyable leaf 79 fails closed.
     types[78u64].is_copyable = true;
-    require_true(|pm|::validate_type_permissions(@types[..], 80u64, @children[0u64..316u64]) == |pm|::PERM_ERR_ERASES_OBLIGATION);
+    require_true(|permissions|::validate_type_permissions(@types[..], 80u64, @children[0u64..316u64]) == |permissions|::PERM_ERR_ERASES_OBLIGATION);
 }
 
 public machine test_shared_formals_and_callers_use_one_worklist()
@@ -733,37 +799,37 @@ public machine test_affine_obligations_reject_invalid_tags()
     satisfies PlainAffineTests::run
     crashes? Trap
 {
-    require_true(|pm|::declared_multiplicity(|pm|::MULT_UNRESTRICTED, 99u32) == |pm|::MULT_LINEAR);
-    require_true(|pm|::declared_multiplicity(99u32, |pm|::ACCESS_OWNED) == |pm|::MULT_LINEAR);
-    mutable types: [|pm|::TypePermDesc; 2];
+    require_true(|permissions|::declared_multiplicity(|permissions|::MULT_UNRESTRICTED, 99u32) == |permissions|::MULT_LINEAR);
+    require_true(|permissions|::declared_multiplicity(99u32, |permissions|::ACCESS_OWNED) == |permissions|::MULT_LINEAR);
+    mutable types: [|permissions|::TypePermDesc; 2];
     mutable children: [u64; 1] = [1u64];
     mutable rows: [u32; 2];
-    types[0u64] = |pm|::TypePermDesc {
+    types[0u64] = |permissions|::TypePermDesc {
         id: 1u64,
-        shape: |pm|::SHAPE_OTHER,
-        multiplicity: |pm|::MULT_AFFINE,
+        shape: |permissions|::SHAPE_OTHER,
+        multiplicity: |permissions|::MULT_AFFINE,
         has_nominal_cleanup: true,
         nominal_cleanup_valid: true,
         descriptor_cleanup: true,
         ..
     };
-    types[1u64] = |pm|::TypePermDesc {
+    types[1u64] = |permissions|::TypePermDesc {
         id: 2u64,
-        shape: |pm|::SHAPE_RECORD_SUM_MIXED,
-        multiplicity: |pm|::MULT_AFFINE,
+        shape: |permissions|::SHAPE_RECORD_SUM_MIXED,
+        multiplicity: |permissions|::MULT_AFFINE,
         descriptor_cleanup: true,
         child_len: 1u64,
         has_erased_field: true,
         ..
     };
-    require_true(|pm|::prepare_disposition(@types[..], 2u64, @children[..], 2u64, @mutable rows[..]) == |pm|::DISP_FALSE);
+    require_true(|permissions|::prepare_disposition(@types[..], 2u64, @children[..], 2u64, @mutable rows[..]) == |permissions|::DISP_FALSE);
     types[1u64].shape = 99u32;
-    require_true(|pm|::validate_type_permissions(@types[..], 2u64, @children[..]) == |pm|::PERM_ERR_INVALID_TAG);
-    require_true(|pm|::prepare_disposition(@types[..], 2u64, @children[..], 2u64, @mutable rows[..]) == |pm|::DISP_UNSET);
-    types[1u64].shape = |pm|::SHAPE_OTHER;
+    require_true(|permissions|::validate_type_permissions(@types[..], 2u64, @children[..]) == |permissions|::PERM_ERR_INVALID_TAG);
+    require_true(|permissions|::prepare_disposition(@types[..], 2u64, @children[..], 2u64, @mutable rows[..]) == |permissions|::DISP_UNSET);
+    types[1u64].shape = |permissions|::SHAPE_OTHER;
     types[1u64].multiplicity = 99u32;
-    require_true(|pm|::validate_type_permissions(@types[..], 2u64, @children[..]) == |pm|::PERM_ERR_INVALID_TAG);
-    require_true(|pm|::prepare_disposition(@types[..], 2u64, @children[..], 2u64, @mutable rows[..]) == |pm|::DISP_UNSET);
+    require_true(|permissions|::validate_type_permissions(@types[..], 2u64, @children[..]) == |permissions|::PERM_ERR_INVALID_TAG);
+    require_true(|permissions|::prepare_disposition(@types[..], 2u64, @children[..], 2u64, @mutable rows[..]) == |permissions|::DISP_UNSET);
 }
 
 public machine test_local_fence_precedence_and_disconnected_cycle()

@@ -435,7 +435,9 @@ mod entry_tests {
             &[],
             Some(ValueShape::integer(8, 8)),
         );
-        narrow_inbound_clobbers(&mut request, |r| *r != MachineRegister::Aarch64X(0));
+        narrow_inbound_clobbers(&mut request, |register| {
+            *register != MachineRegister::Aarch64X(0)
+        });
         let bridge = emit_native_entry_bridge(request).unwrap();
         // result snapshot (8) + link register (8) + FP control slot (8) -> 32 aligned bytes.
         assert_eq!(bridge.frame_bytes(), 32);
@@ -461,7 +463,9 @@ mod entry_tests {
             &[],
             Some(ValueShape::integer(24, 8)),
         );
-        narrow_inbound_clobbers(&mut request, |r| *r != MachineRegister::Aarch64X(8));
+        narrow_inbound_clobbers(&mut request, |register| {
+            *register != MachineRegister::Aarch64X(8)
+        });
         let bridge = emit_native_entry_bridge(request).unwrap();
         assert_eq!(bridge.frame_bytes(), 64);
         for word in [0xf900_17e8_u32, 0xf940_17e8] {

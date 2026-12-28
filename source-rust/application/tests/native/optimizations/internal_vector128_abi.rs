@@ -150,7 +150,7 @@ machine build(builder: @mutable BuildPlan) {
     assert!(psi_ok, "Psi run failed:\n{psi_report}");
 
     // Validate native builds on both `macos_arm64` and `linux_x86_64` with `--every-validator`.
-    for (target, out_dir) in [
+    for (target, output_directory) in [
         ("macos_arm64", "out-macos-arm64"),
         ("linux_x86_64", "out-linux-x86_64"),
     ] {
@@ -162,19 +162,19 @@ machine build(builder: @mutable BuildPlan) {
                 "--target",
                 target,
                 "--build-dir",
-                out_dir,
+                output_directory,
                 "build.omg",
             ],
         );
-        let (ok, report) = project::status(&output);
-        assert!(ok, "build for {target} failed:\n{report}");
+        let (command_succeeded, report) = project::status(&output);
+        assert!(command_succeeded, "build for {target} failed:\n{report}");
     }
 
     if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
-        let bin = scratch
+        let binary_path = scratch
             .path()
             .join("out-macos-arm64/internal_vector128_abi");
-        let run = std::process::Command::new(&bin).output().unwrap();
+        let run = std::process::Command::new(&binary_path).output().unwrap();
         assert_eq!(
             run.status.code(),
             Some(0),
@@ -183,7 +183,7 @@ machine build(builder: @mutable BuildPlan) {
 
         let disasm = std::process::Command::new("otool")
             .args(["-tV"])
-            .arg(&bin)
+            .arg(&binary_path)
             .output()
             .unwrap();
         assert!(disasm.status.success());
@@ -210,10 +210,10 @@ machine build(builder: @mutable BuildPlan) {
             "expected a non-inlined sum5_i16x8 passing v0..v4 directly with 0-byte stack frame and 0 dead FrameAddress:\n{text}"
         );
     } else if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
-        let bin = scratch
+        let binary_path = scratch
             .path()
             .join("out-linux-x86_64/internal_vector128_abi");
-        let run = std::process::Command::new(&bin).output().unwrap();
+        let run = std::process::Command::new(&binary_path).output().unwrap();
         assert_eq!(
             run.status.code(),
             Some(0),
@@ -301,7 +301,7 @@ machine build(builder: @mutable BuildPlan) {
     let (psi_ok, psi_report) = project::status(&psi);
     assert!(psi_ok, "Psi run failed:\n{psi_report}");
 
-    for (target, out_dir) in [
+    for (target, output_directory) in [
         ("macos_arm64", "out-macos-arm64"),
         ("linux_x86_64", "out-linux-x86_64"),
     ] {
@@ -313,19 +313,19 @@ machine build(builder: @mutable BuildPlan) {
                 "--target",
                 target,
                 "--build-dir",
-                out_dir,
+                output_directory,
                 "build.omg",
             ],
         );
-        let (ok, report) = project::status(&output);
-        assert!(ok, "build for {target} failed:\n{report}");
+        let (command_succeeded, report) = project::status(&output);
+        assert!(command_succeeded, "build for {target} failed:\n{report}");
     }
 
     if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
-        let bin = scratch
+        let binary_path = scratch
             .path()
             .join("out-macos-arm64/splat_store_struct_field");
-        let run = std::process::Command::new(&bin).output().unwrap();
+        let run = std::process::Command::new(&binary_path).output().unwrap();
         assert_eq!(
             run.status.code(),
             Some(0),
@@ -334,7 +334,7 @@ machine build(builder: @mutable BuildPlan) {
 
         let disasm = std::process::Command::new("otool")
             .args(["-tV"])
-            .arg(&bin)
+            .arg(&binary_path)
             .output()
             .unwrap();
         assert!(disasm.status.success());
@@ -357,10 +357,10 @@ machine build(builder: @mutable BuildPlan) {
             "expected fill_vec_thresh to emit 2x dup.8h + (2x str q or 1x stp q) with 0 strh and 0-byte stack frame:\n{text}"
         );
     } else if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
-        let bin = scratch
+        let binary_path = scratch
             .path()
             .join("out-linux-x86_64/splat_store_struct_field");
-        let run = std::process::Command::new(&bin).output().unwrap();
+        let run = std::process::Command::new(&binary_path).output().unwrap();
         assert_eq!(
             run.status.code(),
             Some(0),
@@ -470,7 +470,7 @@ machine build(builder: @mutable BuildPlan) {
     let (psi_ok, psi_report) = project::status(&psi);
     assert!(psi_ok, "Psi run failed:\n{psi_report}");
 
-    for (target, out_dir) in [
+    for (target, output_directory) in [
         ("macos_arm64", "out-macos-arm64"),
         ("linux_x86_64", "out-linux-x86_64"),
     ] {
@@ -482,19 +482,19 @@ machine build(builder: @mutable BuildPlan) {
                 "--target",
                 target,
                 "--build-dir",
-                out_dir,
+                output_directory,
                 "build.omg",
             ],
         );
-        let (ok, report) = project::status(&output);
-        assert!(ok, "build for {target} failed:\n{report}");
+        let (command_succeeded, report) = project::status(&output);
+        assert!(command_succeeded, "build for {target} failed:\n{report}");
     }
 
     if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
-        let bin = scratch
+        let binary_path = scratch
             .path()
             .join("out-macos-arm64/vec16_match_tail_edge_copy");
-        let run = std::process::Command::new(&bin).output().unwrap();
+        let run = std::process::Command::new(&binary_path).output().unwrap();
         assert_eq!(
             run.status.code(),
             Some(0),
@@ -503,7 +503,7 @@ machine build(builder: @mutable BuildPlan) {
 
         let disasm = std::process::Command::new("otool")
             .args(["-tV"])
-            .arg(&bin)
+            .arg(&binary_path)
             .output()
             .unwrap();
         assert!(disasm.status.success());
@@ -541,10 +541,10 @@ machine build(builder: @mutable BuildPlan) {
             "expected step_match_tail with add.8h and sub.8h in disassembly:\n{text}"
         );
     } else if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
-        let bin = scratch
+        let binary_path = scratch
             .path()
             .join("out-linux-x86_64/vec16_match_tail_edge_copy");
-        let run = std::process::Command::new(&bin).output().unwrap();
+        let run = std::process::Command::new(&binary_path).output().unwrap();
         assert_eq!(
             run.status.code(),
             Some(0),
@@ -644,7 +644,7 @@ machine build(builder: @mutable BuildPlan) {
     let (psi_ok, psi_report) = project::status(&psi);
     assert!(psi_ok, "Psi run failed:\n{psi_report}");
 
-    for (target, out_dir) in [
+    for (target, output_directory) in [
         ("macos_arm64", "out-macos-arm64"),
         ("linux_x86_64", "out-linux-x86_64"),
     ] {
@@ -656,29 +656,29 @@ machine build(builder: @mutable BuildPlan) {
                 "--target",
                 target,
                 "--build-dir",
-                out_dir,
+                output_directory,
                 "build.omg",
             ],
         );
-        let (ok, report) = project::status(&output);
-        assert!(ok, "build for {target} failed:\n{report}");
+        let (command_succeeded, report) = project::status(&output);
+        assert!(command_succeeded, "build for {target} failed:\n{report}");
     }
 
     if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
-        let bin = scratch
+        let binary_path = scratch
             .path()
             .join("out-macos-arm64/vector128_wrapped_aggregate");
-        let run = std::process::Command::new(&bin).output().unwrap();
+        let run = std::process::Command::new(&binary_path).output().unwrap();
         assert_eq!(
             run.status.code(),
             Some(0),
             "macos_arm64 run failed: {run:?}"
         );
     } else if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
-        let bin = scratch
+        let binary_path = scratch
             .path()
             .join("out-linux-x86_64/vector128_wrapped_aggregate");
-        let run = std::process::Command::new(&bin).output().unwrap();
+        let run = std::process::Command::new(&binary_path).output().unwrap();
         assert_eq!(
             run.status.code(),
             Some(0),
@@ -884,7 +884,7 @@ machine build(builder: @mutable BuildPlan) {
     let (psi_ok, psi_report) = project::status(&psi);
     assert!(psi_ok, "Psi run failed:\n{psi_report}");
 
-    for (target, out_dir) in [
+    for (target, output_directory) in [
         ("macos_arm64", "out-macos-arm64"),
         ("linux_x86_64", "out-linux-x86_64"),
         ("windows_x86_64", "out-windows-x86_64"),
@@ -897,17 +897,17 @@ machine build(builder: @mutable BuildPlan) {
                 "--target",
                 target,
                 "--build-dir",
-                out_dir,
+                output_directory,
                 "build.omg",
             ],
         );
-        let (ok, report) = project::status(&output);
-        assert!(ok, "build for {target} failed:\n{report}");
+        let (command_succeeded, report) = project::status(&output);
+        assert!(command_succeeded, "build for {target} failed:\n{report}");
     }
 
     if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
-        let bin = scratch.path().join("out-macos-arm64/runtime_scalar_splats");
-        let run = std::process::Command::new(&bin).output().unwrap();
+        let binary_path = scratch.path().join("out-macos-arm64/runtime_scalar_splats");
+        let run = std::process::Command::new(&binary_path).output().unwrap();
         assert_eq!(
             run.status.code(),
             Some(0),
@@ -916,12 +916,12 @@ machine build(builder: @mutable BuildPlan) {
 
         let disasm = std::process::Command::new("otool")
             .args(["-tV"])
-            .arg(&bin)
+            .arg(&binary_path)
             .output()
             .unwrap();
         assert!(disasm.status.success());
         let text = String::from_utf8_lossy(&disasm.stdout);
-        let mut found_dispatch_dup = false;
+        let mut found_dispatch_duplicate = false;
         for section in text.split("_omega_terminal_machine_").skip(1) {
             if section.matches("dup.16b").count() >= 2
                 && section.contains("dup.8h")
@@ -929,19 +929,19 @@ machine build(builder: @mutable BuildPlan) {
                 && !section.contains("strb")
                 && !section.contains("strh")
             {
-                found_dispatch_dup = true;
+                found_dispatch_duplicate = true;
                 break;
             }
         }
         assert!(
-            found_dispatch_dup,
+            found_dispatch_duplicate,
             "expected dispatch_runtime_splats to emit dup.16b + dup.8h + dup.4s with 0 strb and 0 strh:\n{text}"
         );
     } else if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
-        let bin = scratch
+        let binary_path = scratch
             .path()
             .join("out-linux-x86_64/runtime_scalar_splats");
-        let run = std::process::Command::new(&bin).output().unwrap();
+        let run = std::process::Command::new(&binary_path).output().unwrap();
         assert_eq!(
             run.status.code(),
             Some(0),
@@ -1115,7 +1115,7 @@ machine build(builder: @mutable BuildPlan) {
     let (psi_ok, psi_report) = project::status(&psi);
     assert!(psi_ok, "Psi run failed:\n{psi_report}");
 
-    for (target, out_dir) in [
+    for (target, output_directory) in [
         ("macos_arm64", "out-macos-arm64"),
         ("linux_arm64", "out-linux-arm64"),
         ("linux_x86_64", "out-linux-x86_64"),
@@ -1128,19 +1128,19 @@ machine build(builder: @mutable BuildPlan) {
                 "--target",
                 target,
                 "--build-dir",
-                out_dir,
+                output_directory,
                 "build.omg",
             ],
         );
-        let (ok, report) = project::status(&output);
-        assert!(ok, "build for {target} failed:\n{report}");
+        let (command_succeeded, report) = project::status(&output);
+        assert!(command_succeeded, "build for {target} failed:\n{report}");
     }
 
     if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
-        let bin = scratch
+        let binary_path = scratch
             .path()
             .join("out-macos-arm64/aarch64_vector_ssa_4x16");
-        let run = std::process::Command::new(&bin).output().unwrap();
+        let run = std::process::Command::new(&binary_path).output().unwrap();
         assert_eq!(
             run.status.code(),
             Some(0),
@@ -1149,7 +1149,7 @@ machine build(builder: @mutable BuildPlan) {
 
         let disasm = std::process::Command::new("otool")
             .args(["-tV"])
-            .arg(&bin)
+            .arg(&binary_path)
             .output()
             .unwrap();
         assert!(disasm.status.success());
@@ -1183,10 +1183,10 @@ machine build(builder: @mutable BuildPlan) {
             "expected accumulate_quad_loop to emit ld4.16b + 4x add.16b in NEON registers with zero fmov/mov.d spills:\n{text}"
         );
     } else if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
-        let bin = scratch
+        let binary_path = scratch
             .path()
             .join("out-linux-x86_64/aarch64_vector_ssa_4x16");
-        let run = std::process::Command::new(&bin).output().unwrap();
+        let run = std::process::Command::new(&binary_path).output().unwrap();
         assert_eq!(
             run.status.code(),
             Some(0),
@@ -1342,7 +1342,7 @@ machine build(builder: @mutable BuildPlan) {
     let (psi_ok, psi_report) = project::status(&psi);
     assert!(psi_ok, "Psi run failed:\n{psi_report}");
 
-    for (target, out_dir) in [
+    for (target, output_directory) in [
         ("macos_arm64", "out-macos-arm64"),
         ("linux_x86_64", "out-linux-x86_64"),
         ("windows_x86_64", "out-windows-x86_64"),
@@ -1355,19 +1355,19 @@ machine build(builder: @mutable BuildPlan) {
                 "--target",
                 target,
                 "--build-dir",
-                out_dir,
+                output_directory,
                 "build.omg",
             ],
         );
-        let (ok, report) = project::status(&output);
-        assert!(ok, "build for {target} failed:\n{report}");
+        let (command_succeeded, report) = project::status(&output);
+        assert!(command_succeeded, "build for {target} failed:\n{report}");
     }
 
     if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
-        let bin = scratch
+        let binary_path = scratch
             .path()
             .join("out-macos-arm64/indexed_borrow_simd_inline");
-        let run = std::process::Command::new(&bin).output().unwrap();
+        let run = std::process::Command::new(&binary_path).output().unwrap();
         assert_eq!(
             run.status.code(),
             Some(0),
@@ -1376,7 +1376,7 @@ machine build(builder: @mutable BuildPlan) {
 
         let disasm = std::process::Command::new("otool")
             .args(["-tV"])
-            .arg(&bin)
+            .arg(&binary_path)
             .output()
             .unwrap();
         assert!(disasm.status.success());
@@ -1404,10 +1404,10 @@ machine build(builder: @mutable BuildPlan) {
             "expected run_butterfly to emit inline fadd.4s + fmul.4s + 2x fmla.4s with 0 bl and 0 stack frame:\n{text}"
         );
     } else if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
-        let bin = scratch
+        let binary_path = scratch
             .path()
             .join("out-linux-x86_64/indexed_borrow_simd_inline");
-        let run = std::process::Command::new(&bin).output().unwrap();
+        let run = std::process::Command::new(&binary_path).output().unwrap();
         assert_eq!(
             run.status.code(),
             Some(0),
@@ -1718,7 +1718,7 @@ machine build(builder: @mutable BuildPlan) {
     let (psi_ok, psi_report) = project::status(&psi);
     assert!(psi_ok, "Psi run failed:\n{psi_report}");
 
-    for (target, out_dir) in [
+    for (target, output_directory) in [
         ("macos_arm64", "out-macos-arm64"),
         ("linux_arm64", "out-linux-arm64"),
         ("linux_x86_64", "out-linux-x86_64"),
@@ -1731,19 +1731,19 @@ machine build(builder: @mutable BuildPlan) {
                 "--target",
                 target,
                 "--build-dir",
-                out_dir,
+                output_directory,
                 "build.omg",
             ],
         );
-        let (ok, report) = project::status(&output);
-        assert!(ok, "build for {target} failed:\n{report}");
+        let (command_succeeded, report) = project::status(&output);
+        assert!(command_succeeded, "build for {target} failed:\n{report}");
     }
 
     if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
-        let bin = scratch
+        let binary_path = scratch
             .path()
             .join("out-macos-arm64/shared_let_mla_const_licm");
-        let run = std::process::Command::new(&bin).output().unwrap();
+        let run = std::process::Command::new(&binary_path).output().unwrap();
         assert_eq!(
             run.status.code(),
             Some(0),
@@ -1752,7 +1752,7 @@ machine build(builder: @mutable BuildPlan) {
 
         let disasm = std::process::Command::new("otool")
             .args(["-tV"])
-            .arg(&bin)
+            .arg(&binary_path)
             .output()
             .unwrap();
         assert!(disasm.status.success());
@@ -1798,10 +1798,10 @@ machine build(builder: @mutable BuildPlan) {
             "expected shared_let_fmla_chain to preserve >=2 fmla.4s with 0 fmul.4s:\n{text}"
         );
     } else if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
-        let bin = scratch
+        let binary_path = scratch
             .path()
             .join("out-linux-x86_64/shared_let_mla_const_licm");
-        let run = std::process::Command::new(&bin).output().unwrap();
+        let run = std::process::Command::new(&binary_path).output().unwrap();
         assert_eq!(
             run.status.code(),
             Some(0),
@@ -2032,7 +2032,7 @@ machine build(builder: @mutable BuildPlan) {
     let (psi_ok, psi_report) = project::status(&psi);
     assert!(psi_ok, "Psi run failed:\n{psi_report}");
 
-    for (target, out_dir) in [
+    for (target, output_directory) in [
         ("macos_arm64", "out-macos-arm64"),
         ("linux_arm64", "out-linux-arm64"),
         ("linux_x86_64", "out-linux-x86_64"),
@@ -2045,17 +2045,17 @@ machine build(builder: @mutable BuildPlan) {
                 "--target",
                 target,
                 "--build-dir",
-                out_dir,
+                output_directory,
                 "build.omg",
             ],
         );
-        let (ok, report) = project::status(&output);
-        assert!(ok, "build for {target} failed:\n{report}");
+        let (command_succeeded, report) = project::status(&output);
+        assert!(command_succeeded, "build for {target} failed:\n{report}");
     }
 
     if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
-        let bin = scratch.path().join("out-macos-arm64/aarch64_extract_mls");
-        let run = std::process::Command::new(&bin).output().unwrap();
+        let binary_path = scratch.path().join("out-macos-arm64/aarch64_extract_mls");
+        let run = std::process::Command::new(&binary_path).output().unwrap();
         assert_eq!(
             run.status.code(),
             Some(0),
@@ -2064,7 +2064,7 @@ machine build(builder: @mutable BuildPlan) {
 
         let disasm = std::process::Command::new("otool")
             .args(["-tV"])
-            .arg(&bin)
+            .arg(&binary_path)
             .output()
             .unwrap();
         assert!(disasm.status.success());
@@ -2125,8 +2125,8 @@ machine build(builder: @mutable BuildPlan) {
         );
         assert!(found_mls_4s, "missing stack-free mls.4s:\n{text}");
     } else if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
-        let bin = scratch.path().join("out-linux-x86_64/aarch64_extract_mls");
-        let run = std::process::Command::new(&bin).output().unwrap();
+        let binary_path = scratch.path().join("out-linux-x86_64/aarch64_extract_mls");
+        let run = std::process::Command::new(&binary_path).output().unwrap();
         assert_eq!(
             run.status.code(),
             Some(0),

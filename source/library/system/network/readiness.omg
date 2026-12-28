@@ -1,4 +1,4 @@
-use network/network.omg as net;
+use network/network.omg;
 use {omega}/language/core/authority/network_authority.omg as authority;
 
 // Scratch for one native descriptor per socket on any hosted target. Slice
@@ -18,7 +18,7 @@ public data Events [copy] {
 
 public boundary trait Readiness {
     machine set_nonblocking(
-        socket: @mutable |net|::SocketHandle,
+        socket: @mutable |network|::SocketHandle,
         enabled: bool8
     ) -> bool8
         reaches |authority|::Network;
@@ -26,7 +26,7 @@ public boundary trait Readiness {
     machine watch(
         slots: @mutable [Slot],
         index: u64,
-        socket: @|net|::SocketHandle,
+        socket: @|network|::SocketHandle,
         read: bool8,
         write: bool8
     ) -> bool8
@@ -36,7 +36,7 @@ public boundary trait Readiness {
     machine wait(
         slots: @mutable [Slot],
         timeout_ms: u32
-    ) -> |net|::TransferOutcome
+    ) -> |network|::TransferOutcome
         blocks?
         reaches |authority|::Network;
 
@@ -53,7 +53,7 @@ public boundary trait Readiness {
 public boundary trait PollHost {
     machine connection_status(
         socket: u64
-    ) -> |net|::NetworkUnitOutcome
+    ) -> |network|::NetworkUnitOutcome
         reaches |authority|::Network;
 
     machine in_progress(
@@ -81,7 +81,7 @@ public boundary trait PollHost {
     machine poll(
         slots: @mutable [Slot],
         timeout_ms: u32
-    ) -> |net|::TransferOutcome
+    ) -> |network|::TransferOutcome
         requires slots.length > 0 && slots.length <= 2147483647 && timeout_ms <= 2147483647
         blocks?
         reaches |authority|::Network;
@@ -90,39 +90,39 @@ public boundary trait PollHost {
 public machine wait_for_activity(
     slots: @mutable [Slot],
     timeout_ms: u32
-) -> |net|::TransferOutcome
+) -> |network|::TransferOutcome
     blocks?
     reaches |authority|::Network
 {
     transition slots.length > 0 && slots.length <= 2147483647 && timeout_ms <= 2147483647 {
         true -> blocks? PollHost::poll(slots, timeout_ms),
-        false -> |net|::TransferOutcome::Error { kind: |net|::NetworkErrorKind::InvalidInput }
+        false -> |network|::TransferOutcome::Error { kind: |network|::NetworkErrorKind::InvalidInput }
     }
 }
 
 // A pending socket may be watched for writability or cancelled. Only finish
 // turns it into a flow, after checking the native pending socket error.
 public data Pending {
-    socket: |net|::SocketHandle;
-    peer: |net|::EndpointAddress;
+    socket: |network|::SocketHandle;
+    peer: |network|::EndpointAddress;
 }
 
 public data Connect {
-    case Error(kind: |net|::NetworkErrorKind);
+    case Error(kind: |network|::NetworkErrorKind);
     case PendingConnection(attempt: Pending);
-    case Connected(flow: |net|::ConnectedFlow);
+    case Connected(flow: |network|::ConnectedFlow);
 }
 
 public boundary trait Tcp {
     machine start(
-        peer: |net|::EndpointAddress
+        peer: |network|::EndpointAddress
     ) -> Connect
         blocks?
         reaches |authority|::NetworkInitiateContact + |authority|::Network;
 
     machine cancel(
         attempt: Pending
-    ) -> |net|::NetworkUnitOutcome
+    ) -> |network|::NetworkUnitOutcome
         blocks?
         reaches none;
 }
@@ -137,17 +137,17 @@ public machine finish(
     mutable slots: [Slot; 1];
     let selected_outcome: Connect = match Readiness::watch(@mutable slots[..], 0, @attempt.socket, false, true) {
         true -> {
-            let outcome: |net|::TransferOutcome = blocks? Readiness::wait(@mutable slots[..], timeout_ms);
+            let outcome: |network|::TransferOutcome = blocks? Readiness::wait(@mutable slots[..], timeout_ms);
             match outcome {
-                |net|::TransferOutcome::Ok { count } ->
+                |network|::TransferOutcome::Ok { count } ->
                     match count == 0 {
                         true -> Connect::PendingConnection { attempt: attempt },
                         false -> blocks? complete(attempt)
                     },
-                |net|::TransferOutcome::Error { kind } -> blocks? failed(attempt, kind)
+                |network|::TransferOutcome::Error { kind } -> blocks? failed(attempt, kind)
             }
         },
-        false -> blocks? failed(attempt, |net|::NetworkErrorKind::InvalidInput)
+        false -> blocks? failed(attempt, |network|::NetworkErrorKind::InvalidInput)
     };
     selected_outcome
 
@@ -157,18 +157,18 @@ public machine finish(
         blocks?
         reaches |authority|::Network
     {
-        let status: |net|::NetworkUnitOutcome = PollHost::connection_status(attempt.socket.handle);
+        let status: |network|::NetworkUnitOutcome = PollHost::connection_status(attempt.socket.handle);
         transition status {
-            |net|::NetworkUnitOutcome::Ok -> Connect::Connected {
-                    flow: |net|::ConnectedFlow { socket: attempt.socket, peer: attempt.peer }
+            |network|::NetworkUnitOutcome::Ok -> Connect::Connected {
+                    flow: |network|::ConnectedFlow { socket: attempt.socket, peer: attempt.peer }
                 },
-            |net|::NetworkUnitOutcome::Error { kind } -> blocks? failed(attempt, kind)
+            |network|::NetworkUnitOutcome::Error { kind } -> blocks? failed(attempt, kind)
         }
     }
 
     machine failed(
         attempt: Pending,
-        kind: |net|::NetworkErrorKind
+        kind: |network|::NetworkErrorKind
     ) -> Connect
         blocks?
         reaches none
@@ -179,7 +179,7 @@ public machine finish(
 }
 
 public machine set_no_delay(
-    flow: @|net|::ConnectedFlow,
+    flow: @|network|::ConnectedFlow,
     enabled: bool8
 ) -> bool8
     reaches |authority|::Network
@@ -188,7 +188,7 @@ public machine set_no_delay(
 }
 
 public machine shutdown_write(
-    flow: @|net|::ConnectedFlow
+    flow: @|network|::ConnectedFlow
 ) -> bool8
     reaches |authority|::NetworkSend
 {

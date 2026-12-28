@@ -109,12 +109,12 @@ pub(crate) fn compute_function(
     let operand_indices = &mut scratch.operand_indices;
     operand_indices.clear();
     operand_indices.resize(operand_offsets[register_count] as usize, 0u32);
-    for (row_idx, row) in operand_slice.iter().enumerate() {
+    for (row_index, row) in operand_slice.iter().enumerate() {
         if let Some(&canonical_index) = register_index.get(row.virtual_register.0 as usize)
             && canonical_index != u32::MAX
         {
             let write_position = operand_offsets[canonical_index as usize] as usize;
-            operand_indices[write_position] = row_idx as u32;
+            operand_indices[write_position] = row_index as u32;
             operand_offsets[canonical_index as usize] = (write_position + 1) as u32;
         }
     }
@@ -157,7 +157,7 @@ pub(crate) fn compute_function(
         let total_edge_entries = edge_offsets[register_count] as usize;
         if total_edge_entries > 0 {
             edge_connector_indices.resize(total_edge_entries, 0u32);
-            let mut edge_catalog_idx = 0u32;
+            let mut edge_catalog_index = 0u32;
             for block in &liveness.blocks {
                 for edge in &block.successors {
                     let mut prev = None;
@@ -170,11 +170,11 @@ pub(crate) fn compute_function(
                             && canonical_index != u32::MAX
                         {
                             let write_position = edge_offsets[canonical_index as usize] as usize;
-                            edge_connector_indices[write_position] = edge_catalog_idx;
+                            edge_connector_indices[write_position] = edge_catalog_index;
                             edge_offsets[canonical_index as usize] = (write_position + 1) as u32;
                         }
                     }
-                    edge_catalog_idx += 1;
+                    edge_catalog_index += 1;
                 }
             }
             edge_offsets.copy_within(0..register_count, 1);
@@ -230,8 +230,8 @@ pub(crate) fn compute_function(
             | selected_instructions::VirtualRegisterOrigin::BlockParameter { .. }
             | selected_instructions::VirtualRegisterOrigin::InstructionResult { .. } => None,
         };
-        for &row_idx in row_indices {
-            let row = &operand_slice[row_idx as usize];
+        for &row_index in row_indices {
+            let row = &operand_slice[row_index as usize];
             let point = operand_point(function_index, row.position, row.access)?;
             virtual_occurrences.push(VirtualOccurrence {
                 position: row.position,

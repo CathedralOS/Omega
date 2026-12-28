@@ -504,28 +504,28 @@ impl BuildPreludeDeclarations {
             let trait_name = trait_def.name.as_str(syntax);
             let owner_symbol = resolved.item_symbol(dense_index, item_handle);
             let source_id = trait_def.name.source_span().source_id;
-            let trait_params = syntax.items.type_parameters(trait_def.type_parameters);
-            let is_generic_trait = !trait_params.is_empty();
-            let sig_handles = syntax.items.state_signatures(trait_def.machines);
-            let has_overloads = sig_handles.len() > 1 && {
-                let mut names: Vec<&str> = sig_handles
+            let trait_parameters = syntax.items.type_parameters(trait_def.type_parameters);
+            let is_generic_trait = !trait_parameters.is_empty();
+            let signature_handles = syntax.items.state_signatures(trait_def.machines);
+            let has_overloads = signature_handles.len() > 1 && {
+                let mut names: Vec<&str> = signature_handles
                     .iter()
                     .map(|&handle| syntax.items.state_signature(handle).name.as_str(syntax))
                     .collect();
                 names.sort_unstable();
                 names.windows(2).any(|pair| pair[0] == pair[1])
             };
-            let mut methods = Vec::with_capacity(sig_handles.len());
-            for &sig_handle in sig_handles {
-                let state_sig = syntax.items.state_signature(sig_handle);
-                let is_generic_method = !state_sig.type_parameters.is_empty();
+            let mut methods = Vec::with_capacity(signature_handles.len());
+            for &sig_handle in signature_handles {
+                let state_signature = syntax.items.state_signature(sig_handle);
+                let is_generic_method = !state_signature.type_parameters.is_empty();
                 let mentions_trait_type_params = is_generic_trait
                     && super::declarations::state_signature_mentions_type_params_prelude(
                         syntax,
-                        state_sig,
-                        trait_params,
+                        state_signature,
+                        trait_parameters,
                     );
-                let method_name = state_sig.name.as_str(syntax);
+                let method_name = state_signature.name.as_str(syntax);
                 let member_symbol = resolved.boundary_member(sig_handle);
                 let installed_selection = trait_name
                     == language_core::build_protocol::SELECTION_PROTOCOL
@@ -751,13 +751,13 @@ impl BuildPreludeDeclarations {
                     .iter()
                     .map(|&slot| {
                         let entry = context.prepared.specs[slot];
-                        let args = context
+                        let arguments = context
                             .prepared
                             .specialization_type_args(
                                 prepared_source::side_table::SpecId::from_zero_based(slot),
                             )
                             .to_vec();
-                        (slot, entry.declaration_symbol_id, args)
+                        (slot, entry.declaration_symbol_id, arguments)
                     })
                     .collect();
                 let mut resolved_plan_specs = Vec::with_capacity(stored.bindings.plans.len());
@@ -765,10 +765,10 @@ impl BuildPreludeDeclarations {
                 for spec_key in stored.bindings.plan_spec_keys.iter() {
                     match spec_key {
                         None => resolved_plan_specs.push(None),
-                        Some((sym, args)) => {
+                        Some((sym, arguments)) => {
                             if let Some((slot, _, _)) =
                                 live_keys.iter().find(|(_, live_sym, live_args)| {
-                                    live_sym == sym && live_args.as_slice() == &**args
+                                    live_sym == sym && live_args.as_slice() == &**arguments
                                 })
                             {
                                 resolved_plan_specs.push(Some(
@@ -785,9 +785,9 @@ impl BuildPreludeDeclarations {
                     continue;
                 }
                 let mut resolved_extra_specs = Vec::new();
-                for ((sym, args), machine_id) in stored.bindings.all_spec_keys.iter() {
+                for ((sym, arguments), machine_id) in stored.bindings.all_spec_keys.iter() {
                     if let Some((slot, _, _)) = live_keys.iter().find(|(_, live_sym, live_args)| {
-                        live_sym == sym && live_args.as_slice() == &**args
+                        live_sym == sym && live_args.as_slice() == &**arguments
                     }) {
                         resolved_extra_specs.push((
                             prepared_source::side_table::SpecId::from_zero_based(*slot),

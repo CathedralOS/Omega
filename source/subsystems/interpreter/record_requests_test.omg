@@ -1,15 +1,15 @@
-use {psi_artifact_codec}/inspection/module_inspection.omg as mi;
+use {psi_artifact_codec}/inspection/module_inspection.omg;
 use {psi_artifact_codec}/inspection/module_psi_report.omg as report;
 use {psi_artifact_wire}/codecs/sections/calling/access_and_calling_catalog.omg as calling;
 use {psi_declaration_encoding}/declarations/places.omg;
 use {psi_declaration_encoding}/tags.omg;
-use {psi_wire_structural_type_wire}/structural_type_wire.omg as stype;
+use {psi_wire_structural_type_wire}/structural_type_wire.omg;
 use {psi_declaration_encoding}/wire.omg;
 use {terminal_work}/meter.omg;
 use {wire}/record_views.omg as views;
-use engine.omg as eng;
+use engine.omg;
 use engine_test.omg as fixtures;
-use memory/storage.omg as st;
+use memory/storage.omg;
 use record_requests.omg as requests;
 
 public trait RecordRequestTests {
@@ -28,7 +28,7 @@ machine site(
 // A constant, a call returning a structural marker, then a unit return.
 // The second call, when present, is still ahead of the execution cursor.
 machine write_graph(
-    bufs: @mutable |fixtures|::EngineTestBufs,
+    buffers: @mutable |fixtures|::EngineTestBufs,
     twice: bool8,
     access: u8,
     result_claim: u64
@@ -36,15 +36,15 @@ machine write_graph(
     crashes? Trap
 {
     mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0, role: |wire|::ROLE_CLOSED_PUBLICATION };
-    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0);
+    _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 0);
     let result: u64 = writer.offset;
-    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], |tags|::CALL_RESULT_STRUCTURAL);
-    _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 22);
-    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], |tags|::MULTIPLICITY_UNRESTRICTED);
-    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0);
-    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0);
-    let cat_44: @mutable [|st|::CatalogBoundaryRow] = |fixtures|::test_boundary_machines_mut(@mutable bufs.catalog_bufs);
-    cat_44[0] = |calling|::BoundaryMachineRow {
+    _ = |wire|::write_u8(@mutable writer, @mutable buffers.semantic[..], |tags|::CALL_RESULT_STRUCTURAL);
+    _ = |wire|::write_id(@mutable writer, @mutable buffers.semantic[..], 22);
+    _ = |wire|::write_u8(@mutable writer, @mutable buffers.semantic[..], |tags|::MULTIPLICITY_UNRESTRICTED);
+    _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 0);
+    _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 0);
+    let boundary_rows_to_initialize_at_0: @mutable [|storage|::CatalogBoundaryRow] = |fixtures|::test_boundary_machines_mut(@mutable buffers.catalog_bufs);
+    boundary_rows_to_initialize_at_0[0] = |calling|::BoundaryMachineRow {
         start: result,
         result_start: result,
         end: writer.offset,
@@ -61,47 +61,47 @@ machine write_graph(
         ..
     };
     let start: u64 = writer.offset;
-    machine_header(@mutable writer, bufs);
+    machine_header(@mutable writer, buffers);
     let blocks: u64 = writer.offset;
     |fixtures|::write_block_prefix(
         @mutable writer,
-        @mutable bufs.semantic[..],
+        @mutable buffers.semantic[..],
         10,
         match twice {
             true -> 3u32,
             false -> 2u32
         }
     );
-    |fixtures|::write_bool_const_op(@mutable writer, @mutable bufs.semantic[..], 201, 1, true);
-    write_call(@mutable writer, @mutable bufs.semantic[..], 202, 9, access, result_claim);
+    |fixtures|::write_bool_const_op(@mutable writer, @mutable buffers.semantic[..], 201, 1, true);
+    write_call(@mutable writer, @mutable buffers.semantic[..], 202, 9, access, result_claim);
     match twice {
-        true -> write_call(@mutable writer, @mutable bufs.semantic[..], 203, 10, access, 0),
+        true -> write_call(@mutable writer, @mutable buffers.semantic[..], 203, 10, access, 0),
         false -> {}
     };
-    |fixtures|::write_return_unit_terminator(@mutable writer, @mutable bufs.semantic[..], 902);
-    |fixtures|::register_entry_machine(bufs, 0, blocks, writer.offset);
-    let cat_80: @mutable [|st|::CatalogMachineRow] = |fixtures|::test_machines_mut(@mutable bufs.catalog_bufs);
-    cat_80[0].body.start = start;
+    |fixtures|::write_return_unit_terminator(@mutable writer, @mutable buffers.semantic[..], 902);
+    |fixtures|::register_entry_machine(buffers, 0, blocks, writer.offset);
+    let machine_rows_for_body_start_at_0: @mutable [|storage|::CatalogMachineRow] = |fixtures|::test_machines_mut(@mutable buffers.catalog_bufs);
+    machine_rows_for_body_start_at_0[0].body.start = start;
     writer.offset
 }
 
 machine machine_header(
     writer: @mutable |wire|::WireWriter,
-    bufs: @mutable |fixtures|::EngineTestBufs
+    buffers: @mutable |fixtures|::EngineTestBufs
 ) {
     // Synchronization scans the whole body, including the header.
 
-    _ = |wire|::write_id(writer, @mutable bufs.semantic[..], 1);
-    _ = |wire|::write_u8(writer, @mutable bufs.semantic[..], 0);
-    _ = |wire|::write_optional_id(writer, @mutable bufs.semantic[..], false, 0);
-    _ = |wire|::write_u8(writer, @mutable bufs.semantic[..], 0);
-    _ = |wire|::write_u32(writer, @mutable bufs.semantic[..], 0);
-    _ = |wire|::write_u32(writer, @mutable bufs.semantic[..], 0);
-    _ = |wire|::write_u32(writer, @mutable bufs.semantic[..], 0);
-    _ = |wire|::write_u32(writer, @mutable bufs.semantic[..], 0);
-    _ = |wire|::write_u32(writer, @mutable bufs.semantic[..], 0);
-    _ = |wire|::write_u32(writer, @mutable bufs.semantic[..], 0);
-    _ = |wire|::write_id(writer, @mutable bufs.semantic[..], 10);
+    _ = |wire|::write_id(writer, @mutable buffers.semantic[..], 1);
+    _ = |wire|::write_u8(writer, @mutable buffers.semantic[..], 0);
+    _ = |wire|::write_optional_id(writer, @mutable buffers.semantic[..], false, 0);
+    _ = |wire|::write_u8(writer, @mutable buffers.semantic[..], 0);
+    _ = |wire|::write_u32(writer, @mutable buffers.semantic[..], 0);
+    _ = |wire|::write_u32(writer, @mutable buffers.semantic[..], 0);
+    _ = |wire|::write_u32(writer, @mutable buffers.semantic[..], 0);
+    _ = |wire|::write_u32(writer, @mutable buffers.semantic[..], 0);
+    _ = |wire|::write_u32(writer, @mutable buffers.semantic[..], 0);
+    _ = |wire|::write_u32(writer, @mutable buffers.semantic[..], 0);
+    _ = |wire|::write_id(writer, @mutable buffers.semantic[..], 10);
 }
 
 machine write_call(
@@ -135,21 +135,32 @@ machine write_call(
 }
 
 machine launch(
-    bufs: @mutable |fixtures|::EngineTestBufs,
+    buffers: @mutable |fixtures|::EngineTestBufs,
     calls: @[|requests|::Site]
 ) -> bool8 {
-    launch_with(bufs, calls, 1)
+    launch_with(buffers, calls, 1)
 }
 
 machine launch_with(
-    bufs: @mutable |fixtures|::EngineTestBufs,
+    buffers: @mutable |fixtures|::EngineTestBufs,
     calls: @[|requests|::Site],
     boundaries: u64
 ) -> bool8 {
-    let summary: |mi|::ModuleSummary = |fixtures|::make_single_machine_summary(boundaries, 0);
-    mutable input: |eng|::EntryInput = |eng|::EntryInput { .. };
+    let summary: |module_inspection|::ModuleSummary = |fixtures|::make_single_machine_summary(boundaries, 0);
+    mutable input: |engine|::EntryInput = |engine|::EntryInput { .. };
     mutable spans: [|views|::FieldSpan; 1];
-    |eng|::init_with_requests(@bufs.semantic[..], @summary, @bufs.tables, @bufs.catalog_bufs, 100, @mutable input, @spans[..0], "", calls, @mutable bufs.vm) == |eng|::INIT_OK
+    |engine|::init_with_requests(
+        @buffers.semantic[..],
+        @summary,
+        @buffers.tables,
+        @buffers.catalog_bufs,
+        100,
+        @mutable input,
+        @spans[..0],
+        "",
+        calls,
+        @mutable buffers.vm
+    ) == |engine|::INIT_OK
 }
 
 public machine test_unrestricted_request_cannot_introduce_an_owned_claim(
@@ -202,106 +213,117 @@ public machine test_record_entry_requires_selected_services_for_its_published_re
 {
     let end: u64 = write_graph(bufs, false, |tags|::ACCESS_SHARED_BORROW, 0);
     mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: end, role: |wire|::ROLE_CLOSED_PUBLICATION };
-    let cat_198: @mutable [|st|::CatalogStructuralRow] = |fixtures|::test_structural_types_mut(@mutable bufs.catalog_bufs);
-    cat_198[0].header.type_id = 31;
-    let cat_199: @mutable [|st|::CatalogStructuralRow] = |fixtures|::test_structural_types_mut(@mutable bufs.catalog_bufs);
-    cat_199[0].header.shape.shape_tag = |stype|::TAG_RECORD_PACKED;
-    let cat_200: @mutable [|st|::CatalogStructuralRow] = |fixtures|::test_structural_types_mut(@mutable bufs.catalog_bufs);
-    cat_200[0].header.shape.offset = writer.offset;
+    let type_rows_for_type_id_at_0: @mutable [|storage|::CatalogStructuralRow] = |fixtures|::test_structural_types_mut(@mutable bufs.catalog_bufs);
+    type_rows_for_type_id_at_0[0].header.type_id = 31;
+    let type_rows_for_shape_tag_at_0: @mutable [|storage|::CatalogStructuralRow] = |fixtures|::test_structural_types_mut(@mutable bufs.catalog_bufs);
+    type_rows_for_shape_tag_at_0[0].header.shape.shape_tag = |structural_type_wire|::TAG_RECORD_PACKED;
+    let type_rows_for_offset_at_0: @mutable [|storage|::CatalogStructuralRow] = |fixtures|::test_structural_types_mut(@mutable bufs.catalog_bufs);
+    type_rows_for_offset_at_0[0].header.shape.offset = writer.offset;
     _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0);
-    let cat_202: @mutable [|st|::CatalogMachineRow] = |fixtures|::test_machines_mut(@mutable bufs.catalog_bufs);
-    cat_202[0].contract.parameter_order_count = 1;
-    let cat_203: @mutable [|st|::CatalogMachineRow] = |fixtures|::test_machines_mut(@mutable bufs.catalog_bufs);
-    cat_203[0].contract.parameter_order_start = writer.offset;
+    let machine_rows_for_parameter_order_count_at_0: @mutable [|storage|::CatalogMachineRow] = |fixtures|::test_machines_mut(@mutable bufs.catalog_bufs);
+    machine_rows_for_parameter_order_count_at_0[0].contract.parameter_order_count = 1;
+    let machine_rows_for_parameter_order_start_at_0: @mutable [|storage|::CatalogMachineRow] = |fixtures|::test_machines_mut(@mutable bufs.catalog_bufs);
+    machine_rows_for_parameter_order_start_at_0[0].contract.parameter_order_start = writer.offset;
     _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 1);
     _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 1);
-    let cat_206: @mutable [|st|::CatalogMachineRow] = |fixtures|::test_machines_mut(@mutable bufs.catalog_bufs);
-    cat_206[0].contract.structural_parameter_count = 1;
-    let cat_207: @mutable [|st|::CatalogMachineRow] = |fixtures|::test_machines_mut(@mutable bufs.catalog_bufs);
-    cat_207[0].contract.structural_parameters_start = writer.offset;
+    let machine_rows_for_structural_parameter_count_at_0: @mutable [|storage|::CatalogMachineRow] = |fixtures|::test_machines_mut(@mutable bufs.catalog_bufs);
+    machine_rows_for_structural_parameter_count_at_0[0].contract.structural_parameter_count = 1;
+    let machine_rows_for_structural_parameters_start_at_0: @mutable [|storage|::CatalogMachineRow] = |fixtures|::test_machines_mut(@mutable bufs.catalog_bufs);
+    machine_rows_for_structural_parameters_start_at_0[0].contract.structural_parameters_start = writer.offset;
     |fixtures|::write_record_parameter(@mutable writer, @mutable bufs.semantic[..], 31, 0, |tags|::ACCESS_MUTABLE_BORROW);
-    let cat_209: @mutable [|st|::CatalogMachineRow] = |fixtures|::test_machines_mut(@mutable bufs.catalog_bufs);
-    cat_209[0].contract.published_service_ceiling_start = writer.offset;
-    let cat_210: @mutable [|st|::CatalogMachineRow] = |fixtures|::test_machines_mut(@mutable bufs.catalog_bufs);
-    cat_210[0].contract.published_service_ceiling_count = 1;
-    let cat_211: @mutable [|st|::CatalogMachineRow] = |fixtures|::test_machines_mut(@mutable bufs.catalog_bufs);
-    cat_211[0].contract.published_synchronous_entry_count = 1;
+    let machine_rows_for_published_service_ceiling_start_at_0: @mutable [|storage|::CatalogMachineRow] = |fixtures|::test_machines_mut(@mutable bufs.catalog_bufs);
+    machine_rows_for_published_service_ceiling_start_at_0[0].contract.published_service_ceiling_start = writer.offset;
+    let machine_rows_for_published_service_ceiling_count_at_0: @mutable [|storage|::CatalogMachineRow] = |fixtures|::test_machines_mut(@mutable bufs.catalog_bufs);
+    machine_rows_for_published_service_ceiling_count_at_0[0].contract.published_service_ceiling_count = 1;
+    let machine_rows_for_published_synchronous_entry_count_at_0: @mutable [|storage|::CatalogMachineRow] = |fixtures|::test_machines_mut(@mutable bufs.catalog_bufs);
+    machine_rows_for_published_synchronous_entry_count_at_0[0].contract.published_synchronous_entry_count = 1;
     _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 1);
     _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 1);
     _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 1);
     let synchronous: u64 = writer.offset;
     _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 1);
-    let cat_217: @mutable [|st|::CatalogMachineRow] = |fixtures|::test_machines_mut(@mutable bufs.catalog_bufs);
-    cat_217[0].contract.end = writer.offset;
-    mutable summary: |mi|::ModuleSummary = |fixtures|::make_single_machine_summary(1, 0);
+    let machine_rows_for_contract_end_at_0: @mutable [|storage|::CatalogMachineRow] = |fixtures|::test_machines_mut(@mutable bufs.catalog_bufs);
+    machine_rows_for_contract_end_at_0[0].contract.end = writer.offset;
+    mutable summary: |module_inspection|::ModuleSummary = |fixtures|::make_single_machine_summary(1, 0);
     summary.counts.structural_type_count = 1;
     mutable calls: [|requests|::Site; 1];
     calls[0] = site();
-    |fixtures|::require_ok(start(bufs, @summary, @calls[..]) == |eng|::INIT_OK);
-    |fixtures|::require_ok(start(bufs, @summary, @calls[..0]) == |eng|::INIT_ERR_ENTRY_PARAMS);
-    let cat_224: @mutable [|st|::CatalogBoundaryRow] = |fixtures|::test_boundary_machines_mut(@mutable bufs.catalog_bufs);
-    cat_224[0].owning_service = 2;
-    |fixtures|::require_ok(start(bufs, @summary, @calls[..]) == |eng|::INIT_ERR_ENTRY_PARAMS);
-    let cat_226: @mutable [|st|::CatalogBoundaryRow] = |fixtures|::test_boundary_machines_mut(@mutable bufs.catalog_bufs);
+    |fixtures|::require_ok(start(bufs, @summary, @calls[..]) == |engine|::INIT_OK);
+    |fixtures|::require_ok(start(bufs, @summary, @calls[..0]) == |engine|::INIT_ERR_ENTRY_PARAMS);
+    let boundary_rows_for_owning_service_at_0: @mutable [|storage|::CatalogBoundaryRow] = |fixtures|::test_boundary_machines_mut(@mutable bufs.catalog_bufs);
+    boundary_rows_for_owning_service_at_0[0].owning_service = 2;
+    |fixtures|::require_ok(start(bufs, @summary, @calls[..]) == |engine|::INIT_ERR_ENTRY_PARAMS);
+    let cat_226: @mutable [|storage|::CatalogBoundaryRow] = |fixtures|::test_boundary_machines_mut(@mutable bufs.catalog_bufs);
     cat_226[0].owning_service = 1;
     calls[0].operation_id = 203;
-    |fixtures|::require_ok(start(bufs, @summary, @calls[..]) != |eng|::INIT_OK);
+    |fixtures|::require_ok(start(bufs, @summary, @calls[..]) != |engine|::INIT_OK);
     calls[0] = site();
-    let cat_230: @mutable [|st|::CatalogMachineRow] = |fixtures|::test_machines_mut(@mutable bufs.catalog_bufs);
+    let cat_230: @mutable [|storage|::CatalogMachineRow] = |fixtures|::test_machines_mut(@mutable bufs.catalog_bufs);
     cat_230[0].contract.end = synchronous;
-    |fixtures|::require_ok(start(bufs, @summary, @calls[..]) == |eng|::INIT_ERR_ENTRY_PARAMS);
-    let cat_232: @mutable [|st|::CatalogMachineRow] = |fixtures|::test_machines_mut(@mutable bufs.catalog_bufs);
+    |fixtures|::require_ok(start(bufs, @summary, @calls[..]) == |engine|::INIT_ERR_ENTRY_PARAMS);
+    let cat_232: @mutable [|storage|::CatalogMachineRow] = |fixtures|::test_machines_mut(@mutable bufs.catalog_bufs);
     cat_232[0].contract.end = writer.offset;
     writer.offset = synchronous;
     _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 2);
-    |fixtures|::require_ok(start(bufs, @summary, @calls[..]) == |eng|::INIT_ERR_ENTRY_PARAMS);
+    |fixtures|::require_ok(start(bufs, @summary, @calls[..]) == |engine|::INIT_ERR_ENTRY_PARAMS);
     |fixtures|::require_ok(bufs.vm.frame_depth == 0 && !bufs.vm.waiting.call.available);
 
     machine start(
-        bufs: @mutable |fixtures|::EngineTestBufs,
-        summary: @|mi|::ModuleSummary,
+        buffers: @mutable |fixtures|::EngineTestBufs,
+        summary: @|module_inspection|::ModuleSummary,
         calls: @[|requests|::Site]
     ) -> u8 {
-        mutable input: |eng|::EntryInput = |eng|::EntryInput { record_type: 31, .. };
+        mutable input: |engine|::EntryInput = |engine|::EntryInput { record_type: 31, .. };
         mutable spans: [|views|::FieldSpan; 1];
-        |eng|::init_with_requests(@bufs.semantic[..], summary, @bufs.tables, @bufs.catalog_bufs, 100, @mutable input, @spans[..0], "", calls, @mutable bufs.vm)
+        |engine|::init_with_requests(
+            @buffers.semantic[..],
+            summary,
+            @buffers.tables,
+            @buffers.catalog_bufs,
+            100,
+            @mutable input,
+            @spans[..0],
+            "",
+            calls,
+            @mutable buffers.vm
+        )
     }
 }
 
 machine prepare(
-    bufs: @mutable |fixtures|::EngineTestBufs,
+    buffers: @mutable |fixtures|::EngineTestBufs,
     calls: @[|requests|::Site],
     access: u8
-) -> |mi|::ModuleSummary
+) -> |module_inspection|::ModuleSummary
     crashes? Trap
 {
-    let length: u64 = write_graph(bufs, calls.length == 2, access, 0);
-    prepare_graph(bufs, calls, length, 1)
+    let length: u64 = write_graph(buffers, calls.length == 2, access, 0);
+    prepare_graph(buffers, calls, length, 1)
 }
 
 machine prepare_graph(
-    bufs: @mutable |fixtures|::EngineTestBufs,
+    buffers: @mutable |fixtures|::EngineTestBufs,
     calls: @[|requests|::Site],
     length: u64,
     boundaries: u64
-) -> |mi|::ModuleSummary
+) -> |module_inspection|::ModuleSummary
     crashes? Trap
 {
-    |fixtures|::require_ok(launch_with(bufs, calls, boundaries));
-    bufs.vm.next_root_id = 41;
-    let loan: |st|::PlaceBinding = |st|::PlaceBinding {
-        kind: |st|::PLACE_HOME,
+    |fixtures|::require_ok(launch_with(buffers, calls, boundaries));
+    buffers.vm.next_root_id = 41;
+    let loan: |storage|::PlaceBinding = |storage|::PlaceBinding {
+        kind: |storage|::PLACE_HOME,
         access: |tags|::ACCESS_MUTABLE_BORROW,
         root_id: 41,
         type_id: 31,
         ..
     };
-    |fixtures|::require_ok(|st|::frame_set_place(@mutable bufs.vm, 8, loan));
-    mutable summary: |mi|::ModuleSummary = |fixtures|::make_single_machine_summary(boundaries, 0);
+    |fixtures|::require_ok(|storage|::frame_set_place(@mutable buffers.vm, 8, loan));
+    mutable summary: |module_inspection|::ModuleSummary = |fixtures|::make_single_machine_summary(boundaries, 0);
     summary.sections.semantic_len = length;
     summary.expanded_length = length;
-    |fixtures|::retain_semantic(@mutable bufs.tables, @bufs.semantic[..], length);
-    |fixtures|::require_ok(|eng|::exec_one_op(@bufs.semantic[..], @summary, @bufs.tables, @bufs.catalog_bufs, @mutable bufs.vm).kind == 0);
+    |fixtures|::retain_semantic(@mutable buffers.tables, @buffers.semantic[..], length);
+    |fixtures|::require_ok(|engine|::exec_one_op(@buffers.semantic[..], @summary, @buffers.tables, @buffers.catalog_bufs, @mutable buffers.vm).kind == 0);
     summary
 }
 
@@ -313,7 +335,7 @@ public machine test_request_retains_arguments_and_withholds_result(
     crashes? Trap
 {
     let calls: [|requests|::Site; 1] = [site()];
-    let summary: |mi|::ModuleSummary = prepare(bufs, @calls[..], |tags|::ACCESS_SHARED_BORROW);
+    let summary: |module_inspection|::ModuleSummary = prepare(bufs, @calls[..], |tags|::ACCESS_SHARED_BORROW);
     let length: u64 = summary.sections.semantic_len;
     match length <= bufs.semantic.length {
         false -> {
@@ -324,40 +346,40 @@ public machine test_request_retains_arguments_and_withholds_result(
             |fixtures|::require_ok(!|report|::synchronization_free(
                 semantic,
                 @summary,
-                |st|::catalog_callable_descriptors(@bufs.catalog_bufs),
-                |st|::catalog_machines(@bufs.catalog_bufs)
+                |storage|::catalog_callable_descriptors(@bufs.catalog_bufs),
+                |storage|::catalog_machines(@bufs.catalog_bufs)
             ));
             |fixtures|::require_ok(|report|::matches_sync_obligation_count(
                 semantic,
                 @summary,
-                |st|::catalog_callable_descriptors(@bufs.catalog_bufs),
-                |st|::catalog_machines(@bufs.catalog_bufs),
+                |storage|::catalog_callable_descriptors(@bufs.catalog_bufs),
+                |storage|::catalog_machines(@bufs.catalog_bufs),
                 1
             ));
             |fixtures|::require_ok(!|report|::matches_sync_obligation_count(
                 semantic,
                 @summary,
-                |st|::catalog_callable_descriptors(@bufs.catalog_bufs),
-                |st|::catalog_machines(@bufs.catalog_bufs),
+                |storage|::catalog_callable_descriptors(@bufs.catalog_bufs),
+                |storage|::catalog_machines(@bufs.catalog_bufs),
                 2
             ));
-            mutable extra: |mi|::ModuleSummary = summary;
+            mutable extra: |module_inspection|::ModuleSummary = summary;
             extra.counts.task_activation_demand_count = 1;
             |fixtures|::require_ok(!|report|::matches_sync_obligation_count(
                 semantic,
                 @extra,
-                |st|::catalog_callable_descriptors(@bufs.catalog_bufs),
-                |st|::catalog_machines(@bufs.catalog_bufs),
+                |storage|::catalog_callable_descriptors(@bufs.catalog_bufs),
+                |storage|::catalog_machines(@bufs.catalog_bufs),
                 1
             ));
-            |fixtures|::require_ok(|eng|::exec_one_op(semantic, @summary, @bufs.tables, @bufs.catalog_bufs, @mutable bufs.vm).kind != 0);
+            |fixtures|::require_ok(|engine|::exec_one_op(semantic, @summary, @bufs.tables, @bufs.catalog_bufs, @mutable bufs.vm).kind != 0);
             |fixtures|::require_ok(|fixtures|::vm_frame(@bufs.vm, 0).ops_remaining == 1);
             mutable pending: |requests|::Pending;
-            _ = |eng|::exec_with_requests(semantic, @summary, @bufs.tables, @bufs.catalog_bufs, @mutable bufs.vm, @calls[..], @mutable pending);
+            _ = |engine|::exec_with_requests(semantic, @summary, @bufs.tables, @bufs.catalog_bufs, @mutable bufs.vm, @calls[..], @mutable pending);
             |fixtures|::require_ok(pending.available && pending.site.machine_id == 1 && pending.site.operation_id == 202 && pending.site.boundary_id == 13);
             |fixtures|::require_ok(pending.scalar_count == 1 && |fixtures|::vm_tmp_scalar(@bufs.vm, 0).lo == 1 && pending.structural_count == 1);
             |fixtures|::require_ok(|fixtures|::vm_tmp_place(@bufs.vm, 0).root_id == 41 && |fixtures|::vm_tmp_place(@bufs.vm, 0).access == |tags|::ACCESS_SHARED_BORROW);
-            |fixtures|::require_ok(pending.result_place == 9 && pending.result_type == 22 && !|st|::frame_get_place(@bufs.vm, 9).found);
+            |fixtures|::require_ok(pending.result_place == 9 && pending.result_type == 22 && !|storage|::frame_get_place(@bufs.vm, 9).found);
             |fixtures|::require_ok(|fixtures|::vm_frame(@bufs.vm, 0).ops_remaining == 0);
         }
     };
@@ -371,13 +393,13 @@ public machine test_invalid_request_never_yields_arguments(
     crashes? Trap
 {
     let calls: [|requests|::Site; 1] = [site()];
-    let summary: |mi|::ModuleSummary = prepare(bufs, @calls[..], |tags|::ACCESS_SHARED_BORROW);
+    let summary: |module_inspection|::ModuleSummary = prepare(bufs, @calls[..], |tags|::ACCESS_SHARED_BORROW);
     mutable pending: |requests|::Pending;
-    let cat_325: @mutable [|st|::CatalogBoundaryRow] = |fixtures|::test_boundary_machines_mut(@mutable bufs.catalog_bufs);
-    cat_325[0].has_attachment = true;
-    _ = |eng|::exec_with_requests(@bufs.semantic[..], @summary, @bufs.tables, @bufs.catalog_bufs, @mutable bufs.vm, @calls[..], @mutable pending);
+    let boundary_rows_for_has_attachment_at_0: @mutable [|storage|::CatalogBoundaryRow] = |fixtures|::test_boundary_machines_mut(@mutable bufs.catalog_bufs);
+    boundary_rows_for_has_attachment_at_0[0].has_attachment = true;
+    _ = |engine|::exec_with_requests(@bufs.semantic[..], @summary, @bufs.tables, @bufs.catalog_bufs, @mutable bufs.vm, @calls[..], @mutable pending);
     |fixtures|::require_ok(!pending.available);
-    let cat_328: @mutable [|st|::CatalogBoundaryRow] = |fixtures|::test_boundary_machines_mut(@mutable bufs.catalog_bufs);
+    let cat_328: @mutable [|storage|::CatalogBoundaryRow] = |fixtures|::test_boundary_machines_mut(@mutable bufs.catalog_bufs);
     cat_328[0].has_attachment = false;
     |fixtures|::require_ok(!|requests|::accepts_result(
         @bufs.semantic[..],
@@ -385,95 +407,95 @@ public machine test_invalid_request_never_yields_arguments(
         |tags|::CALL_RESULT_STRUCTURAL,
         23
     ));
-    let cat_330: @mutable [|st|::CatalogBoundaryRow] = |fixtures|::test_boundary_machines_mut(@mutable bufs.catalog_bufs);
-    cat_330[0].scalar_parameter_count = 0;
-    _ = |eng|::exec_with_requests(@bufs.semantic[..], @summary, @bufs.tables, @bufs.catalog_bufs, @mutable bufs.vm, @calls[..], @mutable pending);
+    let boundary_rows_for_scalar_parameter_count_at_0: @mutable [|storage|::CatalogBoundaryRow] = |fixtures|::test_boundary_machines_mut(@mutable bufs.catalog_bufs);
+    boundary_rows_for_scalar_parameter_count_at_0[0].scalar_parameter_count = 0;
+    _ = |engine|::exec_with_requests(@bufs.semantic[..], @summary, @bufs.tables, @bufs.catalog_bufs, @mutable bufs.vm, @calls[..], @mutable pending);
     |fixtures|::require_ok(!pending.available && |fixtures|::vm_frame(@bufs.vm, 0).ops_remaining == 1);
-    let cat_333: @mutable [|st|::CatalogBoundaryRow] = |fixtures|::test_boundary_machines_mut(@mutable bufs.catalog_bufs);
+    let cat_333: @mutable [|storage|::CatalogBoundaryRow] = |fixtures|::test_boundary_machines_mut(@mutable bufs.catalog_bufs);
     cat_333[0].scalar_parameter_count = 1;
     |meter|::meter_init_budget_only(@mutable bufs.vm.work, 0);
-    _ = |eng|::exec_with_requests(@bufs.semantic[..], @summary, @bufs.tables, @bufs.catalog_bufs, @mutable bufs.vm, @calls[..], @mutable pending);
+    _ = |engine|::exec_with_requests(@bufs.semantic[..], @summary, @bufs.tables, @bufs.catalog_bufs, @mutable bufs.vm, @calls[..], @mutable pending);
     |fixtures|::require_ok(!pending.available && |fixtures|::vm_frame(@bufs.vm, 0).ops_remaining == 1);
-    let owned: |mi|::ModuleSummary = prepare(bufs, @calls[..], |tags|::ACCESS_OWNED);
-    _ = |eng|::exec_with_requests(@bufs.semantic[..], @owned, @bufs.tables, @bufs.catalog_bufs, @mutable bufs.vm, @calls[..], @mutable pending);
+    let owned: |module_inspection|::ModuleSummary = prepare(bufs, @calls[..], |tags|::ACCESS_OWNED);
+    _ = |engine|::exec_with_requests(@bufs.semantic[..], @owned, @bufs.tables, @bufs.catalog_bufs, @mutable bufs.vm, @calls[..], @mutable pending);
     |fixtures|::require_ok(!pending.available && |fixtures|::vm_frame(@bufs.vm, 0).ops_remaining == 1);
 }
 
 machine require_request(
-    result: |eng|::RecordStart
+    result: |engine|::RecordStart
 ) -> |requests|::Pending
     crashes? Trap
 {
     transition result {
-        |eng|::RecordStart::Requested { call } -> call,
-        |eng|::RecordStart::Finished { .. } -> {
+        |engine|::RecordStart::Requested { call } -> call,
+        |engine|::RecordStart::Finished { .. } -> {
             crash Trap;
         }
     }
 }
 
 machine begin_pair(
-    bufs: @mutable |fixtures|::EngineTestBufs,
+    buffers: @mutable |fixtures|::EngineTestBufs,
     calls: @[|requests|::Site]
 ) -> |requests|::Pending
     terminates?
     crashes? Trap
 {
-    let summary: |mi|::ModuleSummary = prepare(bufs, calls, |tags|::ACCESS_SHARED_BORROW);
-    suspend_first(bufs, calls, summary)
+    let summary: |module_inspection|::ModuleSummary = prepare(buffers, calls, |tags|::ACCESS_SHARED_BORROW);
+    suspend_first(buffers, calls, summary)
 }
 
 machine suspend_first(
-    bufs: @mutable |fixtures|::EngineTestBufs,
+    buffers: @mutable |fixtures|::EngineTestBufs,
     calls: @[|requests|::Site],
-    summary: |mi|::ModuleSummary
+    summary: |module_inspection|::ModuleSummary
 ) -> |requests|::Pending
     terminates?
     crashes? Trap
 {
     let length: u64 = summary.sections.semantic_len;
-    let outcome: |requests|::Pending = match length <= bufs.semantic.length {
+    let outcome: |requests|::Pending = match length <= buffers.semantic.length {
         false -> {
             crash Trap;
         },
         true -> {
-            let semantic: @[u8] = @bufs.semantic[..length];
+            let semantic: @[u8] = @buffers.semantic[..length];
             mutable pending: |requests|::Pending;
-            let event: |eng|::RunEvent = |eng|::step_until_event(
+            let event: |engine|::RunEvent = |engine|::step_until_event(
                 semantic,
                 @summary,
-                @bufs.tables,
-                @bufs.catalog_bufs,
-                @mutable bufs.vm,
+                @buffers.tables,
+                @buffers.catalog_bufs,
+                @mutable buffers.vm,
                 calls,
                 @mutable pending
             );
             |fixtures|::require_ok(pending.available);
-            bufs.vm.waiting.summary = summary;
-            require_request(|eng|::finish_record(@bufs.semantic[..], calls, 41, pending, event, @mutable bufs.vm))
+            buffers.vm.waiting.summary = summary;
+            require_request(|engine|::finish_record(@buffers.semantic[..], calls, 41, pending, event, @mutable buffers.vm))
         }
     };
     outcome
 }
 
 machine answer(
-    bufs: @mutable |fixtures|::EngineTestBufs,
+    buffers: @mutable |fixtures|::EngineTestBufs,
     calls: @[|requests|::Site],
     serial: u64,
     identity: u64
-) -> |eng|::RecordStart
+) -> |engine|::RecordStart
     terminates?
 {
     let reply: |requests|::Reply = |requests|::Reply { serial: serial, result_type: 22, identity: identity };
-    |eng|::resume_record_with_requests(@bufs.semantic[..], calls, reply, @bufs.tables, @bufs.catalog_bufs, @mutable bufs.vm)
+    |engine|::resume_record_with_requests(@buffers.semantic[..], calls, reply, @buffers.tables, @buffers.catalog_bufs, @mutable buffers.vm)
 }
 
 machine refused(
-    result: |eng|::RecordStart
+    result: |engine|::RecordStart
 ) -> bool8 {
     transition result {
-        |eng|::RecordStart::Requested { .. } -> false,
-        |eng|::RecordStart::Finished { invocation } -> invocation.root_id == 0 && invocation.event in |eng|::RunEvent::SynchronizationRefused
+        |engine|::RecordStart::Requested { .. } -> false,
+        |engine|::RecordStart::Finished { invocation } -> invocation.root_id == 0 && invocation.event in |engine|::RunEvent::SynchronizationRefused
     }
 }
 
@@ -492,13 +514,13 @@ public machine test_replies_resume_the_same_frame_and_budget(
     let next: |requests|::Pending = require_request(answer(bufs, @calls[..], first.serial, 701));
     |fixtures|::require_ok(next.serial != first.serial && next.site.operation_id == 203 && next.result_place == 10 && next.receiver_root == 41);
     |fixtures|::require_ok(cost > 0 && bufs.vm.work.usage.total_units > cost);
-    let prior: |st|::PlaceLookupResult = |st|::frame_get_place(@bufs.vm, 9);
-    |fixtures|::require_ok(prior.found && |st|::opaque_identity(@bufs.vm, prior.binding) == 701 && !|st|::frame_get_place(@bufs.vm, 10).found);
+    let prior: |storage|::PlaceLookupResult = |storage|::frame_get_place(@bufs.vm, 9);
+    |fixtures|::require_ok(prior.found && |storage|::opaque_identity(@bufs.vm, prior.binding) == 701 && !|storage|::frame_get_place(@bufs.vm, 10).found);
     match answer(bufs, @calls[..], next.serial, 702) {
-        |eng|::RecordStart::Requested { .. } -> {
+        |engine|::RecordStart::Requested { .. } -> {
             crash Trap;
         },
-        |eng|::RecordStart::Finished { invocation } -> |fixtures|::require_ok(|fixtures|::is_complete_unit(invocation.event) && invocation.root_id == 41)
+        |engine|::RecordStart::Finished { invocation } -> |fixtures|::require_ok(|fixtures|::is_complete_unit(invocation.event) && invocation.root_id == 41)
     };
     |fixtures|::require_ok(bufs.vm.cell_count == 2 && |fixtures|::vm_cell(@bufs.vm, 1).opaque_identity == 702);
     |fixtures|::require_ok(refused(answer(bufs, @calls[..], next.serial, 703)));
@@ -527,13 +549,13 @@ public machine test_refused_or_stale_reply_cannot_advance_a_request(
     let changed: |requests|::Pending = begin_pair(bufs, @calls[..]);
     bufs.semantic[0] = 1;
     |fixtures|::require_ok(refused(answer(bufs, @calls[..], changed.serial, 701)));
-    |fixtures|::require_ok(bufs.vm.cell_count == 0 && !|st|::frame_get_place(@bufs.vm, 9).found);
+    |fixtures|::require_ok(bufs.vm.cell_count == 0 && !|storage|::frame_get_place(@bufs.vm, 9).found);
 }
 
 // The first service borrows the receiver and returns a u64. The second
 // consumes that exact scalar and acknowledges completion without a value.
 machine write_ticket_graph(
-    bufs: @mutable |fixtures|::EngineTestBufs,
+    buffers: @mutable |fixtures|::EngineTestBufs,
     declared: |places|::ScalarTypeWire,
     destination: |places|::ScalarTypeWire,
     qualifications: u64
@@ -541,15 +563,15 @@ machine write_ticket_graph(
     crashes? Trap
 {
     mutable writer: |wire|::WireWriter = |wire|::WireWriter { role: |wire|::ROLE_CLOSED_PUBLICATION, .. };
-    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0);
+    _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 0);
     let first: u64 = writer.offset;
-    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], |tags|::CALL_RESULT_SCALAR);
-    _ = |places|::encode_scalar_type_wire(@mutable writer, @mutable bufs.semantic[..], declared);
-    _ = |wire|::write_u64(@mutable writer, @mutable bufs.semantic[..], qualifications);
+    _ = |wire|::write_u8(@mutable writer, @mutable buffers.semantic[..], |tags|::CALL_RESULT_SCALAR);
+    _ = |places|::encode_scalar_type_wire(@mutable writer, @mutable buffers.semantic[..], declared);
+    _ = |wire|::write_u64(@mutable writer, @mutable buffers.semantic[..], qualifications);
     let second: u64 = writer.offset;
-    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], |tags|::CALL_RESULT_UNIT);
-    let cat_474: @mutable [|st|::CatalogBoundaryRow] = |fixtures|::test_boundary_machines_mut(@mutable bufs.catalog_bufs);
-    cat_474[0] = |calling|::BoundaryMachineRow {
+    _ = |wire|::write_u8(@mutable writer, @mutable buffers.semantic[..], |tags|::CALL_RESULT_UNIT);
+    let boundary_rows_to_initialize_at_0: @mutable [|storage|::CatalogBoundaryRow] = |fixtures|::test_boundary_machines_mut(@mutable buffers.catalog_bufs);
+    boundary_rows_to_initialize_at_0[0] = |calling|::BoundaryMachineRow {
         start: first,
         result_start: first,
         end: second,
@@ -564,7 +586,7 @@ machine write_ticket_graph(
         result_tag: |tags|::CALL_RESULT_SCALAR,
         ..
     };
-    mutable unit: |calling|::BoundaryMachineRow = |fixtures|::test_boundary_machines(@bufs.catalog_bufs)[0];
+    mutable unit: |calling|::BoundaryMachineRow = |fixtures|::test_boundary_machines(@buffers.catalog_bufs)[0];
     unit.start = second;
     unit.result_start = second;
     unit.end = writer.offset;
@@ -572,35 +594,35 @@ machine write_ticket_graph(
     unit.structural_parameter_count = 0;
     unit.scalar_parameter_count = 1;
     unit.result_tag = |tags|::CALL_RESULT_UNIT;
-    let cat_497: @mutable [|st|::CatalogBoundaryRow] = |fixtures|::test_boundary_machines_mut(@mutable bufs.catalog_bufs);
-    cat_497[1] = unit;
+    let boundary_rows_to_initialize_at_1: @mutable [|storage|::CatalogBoundaryRow] = |fixtures|::test_boundary_machines_mut(@mutable buffers.catalog_bufs);
+    boundary_rows_to_initialize_at_1[1] = unit;
     let start: u64 = writer.offset;
-    machine_header(@mutable writer, bufs);
+    machine_header(@mutable writer, buffers);
     let blocks: u64 = writer.offset;
-    |fixtures|::write_block_prefix(@mutable writer, @mutable bufs.semantic[..], 10, 3);
-    |fixtures|::write_bool_const_op(@mutable writer, @mutable bufs.semantic[..], 201, 1, true);
-    |fixtures|::write_op_header_scalar(@mutable writer, @mutable bufs.semantic[..], 202, 9, destination);
-    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 35);
-    _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 13);
-    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0);
-    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 1);
-    |fixtures|::write_whole_struct_arg(@mutable writer, @mutable bufs.semantic[..], 8, |tags|::ACCESS_SHARED_BORROW);
-    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0);
-    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0);
-    |fixtures|::write_op_trailer(@mutable writer, @mutable bufs.semantic[..]);
-    |fixtures|::write_op_header_unit(@mutable writer, @mutable bufs.semantic[..], 203);
-    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 35);
-    _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 14);
-    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 1);
-    _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 9);
-    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0);
-    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0);
-    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0);
-    |fixtures|::write_op_trailer(@mutable writer, @mutable bufs.semantic[..]);
-    |fixtures|::write_return_unit_terminator(@mutable writer, @mutable bufs.semantic[..], 902);
-    |fixtures|::register_entry_machine(bufs, 0, blocks, writer.offset);
-    let cat_523: @mutable [|st|::CatalogMachineRow] = |fixtures|::test_machines_mut(@mutable bufs.catalog_bufs);
-    cat_523[0].body.start = start;
+    |fixtures|::write_block_prefix(@mutable writer, @mutable buffers.semantic[..], 10, 3);
+    |fixtures|::write_bool_const_op(@mutable writer, @mutable buffers.semantic[..], 201, 1, true);
+    |fixtures|::write_op_header_scalar(@mutable writer, @mutable buffers.semantic[..], 202, 9, destination);
+    _ = |wire|::write_u8(@mutable writer, @mutable buffers.semantic[..], 35);
+    _ = |wire|::write_id(@mutable writer, @mutable buffers.semantic[..], 13);
+    _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 0);
+    _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 1);
+    |fixtures|::write_whole_struct_arg(@mutable writer, @mutable buffers.semantic[..], 8, |tags|::ACCESS_SHARED_BORROW);
+    _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 0);
+    _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 0);
+    |fixtures|::write_op_trailer(@mutable writer, @mutable buffers.semantic[..]);
+    |fixtures|::write_op_header_unit(@mutable writer, @mutable buffers.semantic[..], 203);
+    _ = |wire|::write_u8(@mutable writer, @mutable buffers.semantic[..], 35);
+    _ = |wire|::write_id(@mutable writer, @mutable buffers.semantic[..], 14);
+    _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 1);
+    _ = |wire|::write_id(@mutable writer, @mutable buffers.semantic[..], 9);
+    _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 0);
+    _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 0);
+    _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 0);
+    |fixtures|::write_op_trailer(@mutable writer, @mutable buffers.semantic[..]);
+    |fixtures|::write_return_unit_terminator(@mutable writer, @mutable buffers.semantic[..], 902);
+    |fixtures|::register_entry_machine(buffers, 0, blocks, writer.offset);
+    let machine_rows_for_body_start_at_0: @mutable [|storage|::CatalogMachineRow] = |fixtures|::test_machines_mut(@mutable buffers.catalog_bufs);
+    machine_rows_for_body_start_at_0[0].body.start = start;
     writer.offset
 }
 
@@ -613,52 +635,52 @@ machine ticket_sites(
 }
 
 machine start_ticket(
-    bufs: @mutable |fixtures|::EngineTestBufs,
+    buffers: @mutable |fixtures|::EngineTestBufs,
     calls: @[|requests|::Site]
 ) -> |requests|::Pending
     terminates?
     crashes? Trap
 {
-    let length: u64 = write_ticket_graph(bufs, |fixtures|::scalar_u64_type(), |fixtures|::scalar_u64_type(), 0);
-    let summary: |mi|::ModuleSummary = prepare_graph(bufs, calls, length, 2);
-    suspend_first(bufs, calls, summary)
+    let length: u64 = write_ticket_graph(buffers, |fixtures|::scalar_u64_type(), |fixtures|::scalar_u64_type(), 0);
+    let summary: |module_inspection|::ModuleSummary = prepare_graph(buffers, calls, length, 2);
+    suspend_first(buffers, calls, summary)
 }
 
 machine respond(
-    bufs: @mutable |fixtures|::EngineTestBufs,
+    buffers: @mutable |fixtures|::EngineTestBufs,
     calls: @[|requests|::Site],
     response: |requests|::Response
-) -> |eng|::RecordStart
+) -> |engine|::RecordStart
     terminates?
 {
-    |eng|::resume_record_response(@bufs.semantic[..], calls, response, @bufs.tables, @bufs.catalog_bufs, @mutable bufs.vm)
+    |engine|::resume_record_response(@buffers.semantic[..], calls, response, @buffers.tables, @buffers.catalog_bufs, @mutable buffers.vm)
 }
 
 machine check_ticket(
-    bufs: @mutable |fixtures|::EngineTestBufs,
+    buffers: @mutable |fixtures|::EngineTestBufs,
     value: u64
 )
     terminates?
     crashes? Trap
 {
     let calls: [|requests|::Site; 2] = ticket_sites();
-    let first: |requests|::Pending = start_ticket(bufs, @calls[..]);
+    let first: |requests|::Pending = start_ticket(buffers, @calls[..]);
     |fixtures|::require_ok(first.result_tag == |tags|::CALL_RESULT_SCALAR && first.result_scalar == 9 && first.result_place == 0 && first.result_type == 0);
-    |fixtures|::require_ok(first.structural_count == 1 && first.scalar_count == 0 && !|st|::frame_get_scalar(@bufs.vm, 9).found);
-    let cost: u64 = bufs.vm.work.usage.total_units;
+    |fixtures|::require_ok(first.structural_count == 1 && first.scalar_count == 0 && !|storage|::frame_get_scalar(@buffers.vm, 9).found);
+    let cost: u64 = buffers.vm.work.usage.total_units;
     let ticket: |requests|::Response = |requests|::Response::Unsigned { serial: first.serial, value: value };
-    let next: |requests|::Pending = require_request(respond(bufs, @calls[..], ticket));
+    let next: |requests|::Pending = require_request(respond(buffers, @calls[..], ticket));
     |fixtures|::require_ok(next.result_tag == |tags|::CALL_RESULT_UNIT && next.serial != first.serial && next.site.boundary_id == 14 && next.receiver_root == 41);
-    |fixtures|::require_ok(next.scalar_count == 1 && next.structural_count == 0 && |fixtures|::vm_tmp_scalar(@bufs.vm, 0).lo == value);
-    |fixtures|::require_ok(bufs.vm.cell_count == 0 && bufs.vm.work.usage.total_units > cost);
+    |fixtures|::require_ok(next.scalar_count == 1 && next.structural_count == 0 && |fixtures|::vm_tmp_scalar(@buffers.vm, 0).lo == value);
+    |fixtures|::require_ok(buffers.vm.cell_count == 0 && buffers.vm.work.usage.total_units > cost);
     let done: |requests|::Response = |requests|::Response::Unit { serial: next.serial };
-    match respond(bufs, @calls[..], done) {
-        |eng|::RecordStart::Requested { .. } -> {
+    match respond(buffers, @calls[..], done) {
+        |engine|::RecordStart::Requested { .. } -> {
             crash Trap;
         },
-        |eng|::RecordStart::Finished { invocation } -> |fixtures|::require_ok(|fixtures|::is_complete_unit(invocation.event) && invocation.root_id == 41)
+        |engine|::RecordStart::Finished { invocation } -> |fixtures|::require_ok(|fixtures|::is_complete_unit(invocation.event) && invocation.root_id == 41)
     };
-    |fixtures|::require_ok(refused(respond(bufs, @calls[..], done)));
+    |fixtures|::require_ok(refused(respond(buffers, @calls[..], done)));
 }
 
 public machine test_unsigned_result_feeds_the_next_service_until_unit_return(
@@ -685,7 +707,7 @@ public machine test_refuse_crossed_or_stale_ticket_responses(
     |fixtures|::require_ok(refused(respond(bufs, @calls[..], |requests|::Response::Unit { serial: first.serial })));
     let stale: |requests|::Response = |requests|::Response::Unsigned { serial: first.serial, value: 7 };
     |fixtures|::require_ok(refused(respond(bufs, @calls[..], stale)));
-    |fixtures|::require_ok(bufs.vm.work.usage.total_units == cost && !|st|::frame_get_scalar(@bufs.vm, 9).found);
+    |fixtures|::require_ok(bufs.vm.work.usage.total_units == cost && !|storage|::frame_get_scalar(@bufs.vm, 9).found);
     let fresh: |requests|::Pending = start_ticket(bufs, @calls[..]);
     |fixtures|::require_ok(first.serial != fresh.serial && refused(respond(bufs, @calls[..], stale)));
     let other: |requests|::Pending = start_ticket(bufs, @calls[..]);
@@ -708,12 +730,12 @@ public machine test_refuse_signed_and_qualified_ticket_results(
     _ = write_ticket_graph(bufs, word, signed, 0);
     |fixtures|::require_ok(!launch_with(bufs, @calls[..], 2));
     let length: u64 = write_ticket_graph(bufs, signed, word, 0);
-    let summary: |mi|::ModuleSummary = prepare_graph(bufs, @calls[..], length, 2);
+    let summary: |module_inspection|::ModuleSummary = prepare_graph(bufs, @calls[..], length, 2);
     mutable pending: |requests|::Pending;
-    _ = |eng|::exec_with_requests(@bufs.semantic[..], @summary, @bufs.tables, @bufs.catalog_bufs, @mutable bufs.vm, @calls[..], @mutable pending);
+    _ = |engine|::exec_with_requests(@bufs.semantic[..], @summary, @bufs.tables, @bufs.catalog_bufs, @mutable bufs.vm, @calls[..], @mutable pending);
     |fixtures|::require_ok(!pending.available && |fixtures|::vm_frame(@bufs.vm, 0).ops_remaining == 2);
     _ = write_ticket_graph(bufs, word, word, 1);
-    _ = |eng|::exec_with_requests(@bufs.semantic[..], @summary, @bufs.tables, @bufs.catalog_bufs, @mutable bufs.vm, @calls[..], @mutable pending);
+    _ = |engine|::exec_with_requests(@bufs.semantic[..], @summary, @bufs.tables, @bufs.catalog_bufs, @mutable bufs.vm, @calls[..], @mutable pending);
     |fixtures|::require_ok(!pending.available && |fixtures|::vm_frame(@bufs.vm, 0).ops_remaining == 2);
 }
 
@@ -727,15 +749,15 @@ public machine test_verified_request_binding_resumes_and_refuses_mismatch(
     mutable calls: [|requests|::Site; 2] = [site(), site()];
     calls[1].operation_id = 203;
     let first: |requests|::Pending = begin_pair(bufs, @calls[..]);
-    match |eng|::verify_request_binding(@bufs.semantic[..], @calls[..], @bufs.vm) {
-        |eng|::VerifiedBindingResult::Refused -> {
+    match |engine|::verify_request_binding(@bufs.semantic[..], @calls[..], @bufs.vm) {
+        |engine|::VerifiedBindingResult::Refused -> {
             crash Trap;
         },
-        |eng|::VerifiedBindingResult::Verified { binding } -> {
+        |engine|::VerifiedBindingResult::Verified { binding } -> {
             let reply1: |requests|::Response = |requests|::Response::Opaque {
                 reply: |requests|::Reply { serial: first.serial, result_type: 22, identity: 701 }
             };
-            let next: |requests|::Pending = require_request(|eng|::resume_verified_response(
+            let next: |requests|::Pending = require_request(|engine|::resume_verified_response(
                 @bufs.semantic[..],
                 @calls[..],
                 @binding,
@@ -748,29 +770,29 @@ public machine test_verified_request_binding_resumes_and_refuses_mismatch(
             let reply2: |requests|::Response = |requests|::Response::Opaque {
                 reply: |requests|::Reply { serial: next.serial, result_type: 22, identity: 702 }
             };
-            match |eng|::resume_verified_response(@bufs.semantic[..], @calls[..], @binding, reply2, @bufs.tables, @bufs.catalog_bufs, @mutable bufs.vm) {
-                |eng|::RecordStart::Requested { .. } -> {
+            match |engine|::resume_verified_response(@bufs.semantic[..], @calls[..], @binding, reply2, @bufs.tables, @bufs.catalog_bufs, @mutable bufs.vm) {
+                |engine|::RecordStart::Requested { .. } -> {
                     crash Trap;
                 },
-                |eng|::RecordStart::Finished { invocation } ->
+                |engine|::RecordStart::Finished { invocation } ->
                     |fixtures|::require_ok(|fixtures|::is_complete_unit(invocation.event) && invocation.root_id == 41)
             };
             |fixtures|::require_ok(bufs.vm.cell_count == 2 && |fixtures|::vm_cell(@bufs.vm, 1).opaque_identity == 702);
         }
     };
     // Verifying with no pending call must refuse.
-    |fixtures|::require_ok(|eng|::verify_request_binding(@bufs.semantic[..], @calls[..], @bufs.vm) in |eng|::VerifiedBindingResult::Refused);
+    |fixtures|::require_ok(|engine|::verify_request_binding(@bufs.semantic[..], @calls[..], @bufs.vm) in |engine|::VerifiedBindingResult::Refused);
     // Verifying after mutating the call table or artifact must refuse.
     let renamed: |requests|::Pending = begin_pair(bufs, @calls[..]);
     |fixtures|::require_ok(renamed.serial != 0);
     calls[1].boundary_id = 14;
-    |fixtures|::require_ok(|eng|::verify_request_binding(@bufs.semantic[..], @calls[..], @bufs.vm) in |eng|::VerifiedBindingResult::Refused);
+    |fixtures|::require_ok(|engine|::verify_request_binding(@bufs.semantic[..], @calls[..], @bufs.vm) in |engine|::VerifiedBindingResult::Refused);
     calls[1].boundary_id = 13;
     let changed: |requests|::Pending = begin_pair(bufs, @calls[..]);
     |fixtures|::require_ok(changed.serial != 0);
-    let sem_mut: @mutable [u8] = @mutable bufs.semantic[..];
-    sem_mut[0] = 1u8;
-    |fixtures|::require_ok(|eng|::verify_request_binding(@bufs.semantic[..], @calls[..], @bufs.vm) in |eng|::VerifiedBindingResult::Refused);
+    let mutable_sem: @mutable [u8] = @mutable bufs.semantic[..];
+    mutable_sem[0] = 1u8;
+    |fixtures|::require_ok(|engine|::verify_request_binding(@bufs.semantic[..], @calls[..], @bufs.vm) in |engine|::VerifiedBindingResult::Refused);
 }
 
 public machine test_prepared_bound_record_starts_and_refuses_unprepared(
@@ -782,27 +804,27 @@ public machine test_prepared_bound_record_starts_and_refuses_unprepared(
 {
     let calls: [|requests|::Site; 1] = [site()];
     let empty_spans: [|views|::FieldSpan; 0] = [];
-    let empty_inputs: |eng|::RecordInputs = |eng|::RecordInputs { .. };
+    let empty_inputs: |engine|::RecordInputs = |engine|::RecordInputs { .. };
     mutable binding: [u8; 32];
     mutable bad_fp: [u8; 32];
     bad_fp[0] = 1u8;
-    mutable decl_scratch: [u8; 256];
-    mutable meta_buf: |mi|::EntryMetadataBuffer;
+    mutable declaration_scratch: [u8; 256];
+    mutable metadata_buffer: |module_inspection|::EntryMetadataBuffer;
     // Negative 1: invalid artifact fails closed in prepare_bound_record and leaves prepared_record clear.
-    let bad_prep: |eng|::RecordPreparation = |eng|::prepare_bound_record(
+    let bad_prep: |engine|::RecordPreparation = |engine|::prepare_bound_record(
         "not-psi",
         bad_fp,
         1u64,
         @mutable bufs.identities[..],
-        @mutable decl_scratch[..],
-        @mutable meta_buf,
+        @mutable declaration_scratch[..],
+        @mutable metadata_buffer,
         @mutable bufs.tables,
         @mutable bufs.catalog_bufs,
         @mutable bufs.vm
     );
-    |fixtures|::require_ok(bad_prep in |eng|::RecordPreparation::Stopped && bufs.vm.prepared_record.machine_id == 0u64);
+    |fixtures|::require_ok(bad_prep in |engine|::RecordPreparation::Stopped && bufs.vm.prepared_record.machine_id == 0u64);
     // Negative 2: starting without preparation refuses fail-closed.
-    let unprepared: |eng|::RecordStart = |eng|::start_prepared_record_with_requests(
+    let unprepared: |engine|::RecordStart = |engine|::start_prepared_record_with_requests(
         @bufs.semantic[..],
         1u64,
         31u64,
@@ -817,20 +839,20 @@ public machine test_prepared_bound_record_starts_and_refuses_unprepared(
         @mutable binding
     );
     match unprepared {
-        |eng|::RecordStart::Requested { .. } -> {
+        |engine|::RecordStart::Requested { .. } -> {
             crash Trap;
         },
-        |eng|::RecordStart::Finished { invocation } -> |fixtures|::require_ok(invocation.event in |eng|::RunEvent::NoTargetEntry && binding[0] == 0u8)
+        |engine|::RecordStart::Finished { invocation } -> |fixtures|::require_ok(invocation.event in |engine|::RunEvent::NoTargetEntry && binding[0] == 0u8)
     };
     // Build a valid record entry (`machine_id = 1`, `receiver_type = 31`, 1 selected request at `op 202`).
     let end: u64 = write_graph(bufs, false, |tags|::ACCESS_SHARED_BORROW, 0);
     mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: end, role: |wire|::ROLE_CLOSED_PUBLICATION };
-    let st_rows: @mutable [|st|::CatalogStructuralRow] = |fixtures|::test_structural_types_mut(@mutable bufs.catalog_bufs);
+    let st_rows: @mutable [|storage|::CatalogStructuralRow] = |fixtures|::test_structural_types_mut(@mutable bufs.catalog_bufs);
     st_rows[0].header.type_id = 31;
-    st_rows[0].header.shape.shape_tag = |stype|::TAG_RECORD_PACKED;
+    st_rows[0].header.shape.shape_tag = |structural_type_wire|::TAG_RECORD_PACKED;
     st_rows[0].header.shape.offset = writer.offset;
     _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0);
-    let m_rows: @mutable [|st|::CatalogMachineRow] = |fixtures|::test_machines_mut(@mutable bufs.catalog_bufs);
+    let m_rows: @mutable [|storage|::CatalogMachineRow] = |fixtures|::test_machines_mut(@mutable bufs.catalog_bufs);
     m_rows[0].contract.parameter_order_count = 1;
     m_rows[0].contract.parameter_order_start = writer.offset;
     _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 1);
@@ -846,19 +868,19 @@ public machine test_prepared_bound_record_starts_and_refuses_unprepared(
     _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 1);
     _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 1);
     m_rows[0].contract.end = writer.offset;
-    mutable summary: |mi|::ModuleSummary = |fixtures|::make_single_machine_summary(1, 0);
+    mutable summary: |module_inspection|::ModuleSummary = |fixtures|::make_single_machine_summary(1, 0);
     summary.counts.structural_type_count = 1;
     summary.sections.semantic_len = writer.offset;
     summary.expanded_length = writer.offset;
     |fixtures|::retain_semantic(@mutable bufs.tables, @bufs.semantic[..], writer.offset);
     // Negative 3: wrong bound_entry refuses and consumes preparation.
     bufs.vm.waiting.summary = summary;
-    bufs.vm.prepared_record = |st|::PreparedRecord {
+    bufs.vm.prepared_record = |storage|::PreparedRecord {
         machine_id: 1u64,
         record_type: bufs.semantic.length,
         context_type: 0u64
     };
-    let wrong_entry: |eng|::RecordStart = |eng|::start_prepared_record_with_requests(
+    let wrong_entry: |engine|::RecordStart = |engine|::start_prepared_record_with_requests(
         @bufs.semantic[..],
         99u64,
         31u64,
@@ -873,20 +895,20 @@ public machine test_prepared_bound_record_starts_and_refuses_unprepared(
         @mutable binding
     );
     match wrong_entry {
-        |eng|::RecordStart::Requested { .. } -> {
+        |engine|::RecordStart::Requested { .. } -> {
             crash Trap;
         },
-        |eng|::RecordStart::Finished { invocation } ->
-            |fixtures|::require_ok(invocation.event in |eng|::RunEvent::NoTargetEntry && bufs.vm.prepared_record.machine_id == 0u64)
+        |engine|::RecordStart::Finished { invocation } ->
+            |fixtures|::require_ok(invocation.event in |engine|::RunEvent::NoTargetEntry && bufs.vm.prepared_record.machine_id == 0u64)
     };
     // Positive: prepared start launches, populates out_binding, and resumes cleanly without verify_request_binding.
     bufs.vm.waiting.summary = summary;
-    bufs.vm.prepared_record = |st|::PreparedRecord {
+    bufs.vm.prepared_record = |storage|::PreparedRecord {
         machine_id: 1u64,
         record_type: bufs.semantic.length,
         context_type: 0u64
     };
-    let first: |requests|::Pending = require_request(|eng|::start_prepared_record_with_requests(
+    let first: |requests|::Pending = require_request(|engine|::start_prepared_record_with_requests(
         @bufs.semantic[..],
         1u64,
         31u64,
@@ -904,15 +926,15 @@ public machine test_prepared_bound_record_starts_and_refuses_unprepared(
     let reply1: |requests|::Response = |requests|::Response::Opaque {
         reply: |requests|::Reply { serial: first.serial, result_type: 22, identity: 801 }
     };
-    match |eng|::resume_verified_response(@bufs.semantic[..], @calls[..], @binding, reply1, @bufs.tables, @bufs.catalog_bufs, @mutable bufs.vm) {
-        |eng|::RecordStart::Requested { .. } -> {
+    match |engine|::resume_verified_response(@bufs.semantic[..], @calls[..], @binding, reply1, @bufs.tables, @bufs.catalog_bufs, @mutable bufs.vm) {
+        |engine|::RecordStart::Requested { .. } -> {
             crash Trap;
         },
-        |eng|::RecordStart::Finished { invocation } ->
+        |engine|::RecordStart::Finished { invocation } ->
             |fixtures|::require_ok(|fixtures|::is_complete_unit(invocation.event) && invocation.root_id == first.receiver_root)
     };
     // Negative 4: second start after consumption refuses fail-closed.
-    let reused: |eng|::RecordStart = |eng|::start_prepared_record_with_requests(
+    let reused: |engine|::RecordStart = |engine|::start_prepared_record_with_requests(
         @bufs.semantic[..],
         1u64,
         31u64,
@@ -927,9 +949,9 @@ public machine test_prepared_bound_record_starts_and_refuses_unprepared(
         @mutable binding
     );
     match reused {
-        |eng|::RecordStart::Requested { .. } -> {
+        |engine|::RecordStart::Requested { .. } -> {
             crash Trap;
         },
-        |eng|::RecordStart::Finished { invocation } -> |fixtures|::require_ok(invocation.event in |eng|::RunEvent::NoTargetEntry)
+        |engine|::RecordStart::Finished { invocation } -> |fixtures|::require_ok(invocation.event in |engine|::RunEvent::NoTargetEntry)
     };
 }

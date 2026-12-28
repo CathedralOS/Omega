@@ -1174,10 +1174,10 @@ pub(crate) fn transfer_claims(
         // Group active callee entry claims per parameter via an intrusive linked list in a single
         // flat `Vec` (`expected_nodes`), avoiding per-parameter `Vec` allocations while preserving order.
         const EMPTY_EXPECTED_NODE: u32 = u32::MAX;
-        let param_count = callee_parameters.len();
-        let mut expected_counts = vec![0u32; param_count];
-        let mut expected_head = vec![EMPTY_EXPECTED_NODE; param_count];
-        let mut expected_tail = vec![EMPTY_EXPECTED_NODE; param_count];
+        let parameter_count = callee_parameters.len();
+        let mut expected_counts = vec![0u32; parameter_count];
+        let mut expected_head = vec![EMPTY_EXPECTED_NODE; parameter_count];
+        let mut expected_tail = vec![EMPTY_EXPECTED_NODE; parameter_count];
         let mut expected_nodes: Vec<(&EntryClaim, u32)> =
             Vec::with_capacity(callee_entry_claims.len());
         for entry_claim in callee_entry_claims {
@@ -1216,7 +1216,7 @@ pub(crate) fn transfer_claims(
             expected_counts[index] += 1;
         }
 
-        let mut actual_counts = vec![0u32; param_count];
+        let mut actual_counts = vec![0u32; parameter_count];
         let mut active_transfers: Vec<&ClaimTransfer> = Vec::with_capacity(transfers.len());
         for transfer in transfers {
             let arg_index = transfer.argument_index as usize;

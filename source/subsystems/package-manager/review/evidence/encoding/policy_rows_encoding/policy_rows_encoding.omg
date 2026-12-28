@@ -150,48 +150,48 @@ machine checked_add_u64(
 public machine count_canonical_rows(
     count: BaselineCounts
 ) -> CountResult {
-    let s0: CountResult = CountResult { ok: true, total: 3u64 };
-    let s1: CountResult = checked_add_u64(s0, count.traits);
-    let s2: CountResult = checked_add_u64(s1, count.conformances);
-    let s3: CountResult = checked_add_u64(s2, count.domains);
-    let s4: CountResult = checked_add_u64(s3, count.propositions);
-    let s5: CountResult = checked_add_u64(s4, count.consts);
-    let s6: CountResult = checked_add_u64(s5, count.operators);
-    let s7: CountResult = checked_add_u64(s6, count.data_decls);
-    let s8: CountResult = checked_add_u64(s7, count.type_aliases);
-    let s9: CountResult = checked_add_u64(s8, count.mathematical_definitions);
-    let s10: CountResult = checked_add_u64(s9, count.callables);
-    let s11: CountResult = checked_add_u64(s10, count.terminal_services);
-    let s12: CountResult = checked_add_u64(s11, count.terminal_permissions);
-    let s13: CountResult = checked_add_u64(s12, count.repr_declarations);
-    let s14: CountResult = checked_add_u64(s13, count.repr_producer_availability);
-    let s15: CountResult = checked_add_u64(s14, count.repr_selected_availability);
-    let s16: CountResult = checked_add_u64(s15, count.repr_demands);
-    let s17: CountResult = checked_add_u64(s16, count.external_supplies);
-    let s18: CountResult = checked_add_u64(s17, count.native_bindings);
-    let s19: CountResult = checked_add_u64(s18, count.dangerous_capabilities);
-    let s20: CountResult = checked_add_u64(s19, count.slack_uses);
-    let s21: CountResult = checked_add_u64(s20, count.semantic_dependencies);
-    let s22: CountResult = checked_add_u64(s21, count.boundary_demands);
-    let s23: CountResult = checked_add_u64(s22, count.restricted_build_requests);
-    let s24: CountResult = checked_add_u64(s23, count.service_audits);
-    let s25: CountResult = checked_add_u64(s24, count.component_assumptions);
-    checked_add_u64(s25, count.restricted_issuance_domains)
+    let count_result: CountResult = CountResult { ok: true, total: 3u64 };
+    let count_result_2: CountResult = checked_add_u64(count_result, count.traits);
+    let count_result_3: CountResult = checked_add_u64(count_result_2, count.conformances);
+    let count_result_4: CountResult = checked_add_u64(count_result_3, count.domains);
+    let count_result_5: CountResult = checked_add_u64(count_result_4, count.propositions);
+    let count_result_6: CountResult = checked_add_u64(count_result_5, count.consts);
+    let count_result_7: CountResult = checked_add_u64(count_result_6, count.operators);
+    let count_result_8: CountResult = checked_add_u64(count_result_7, count.data_decls);
+    let count_result_9: CountResult = checked_add_u64(count_result_8, count.type_aliases);
+    let count_result_10: CountResult = checked_add_u64(count_result_9, count.mathematical_definitions);
+    let count_result_11: CountResult = checked_add_u64(count_result_10, count.callables);
+    let count_result_12: CountResult = checked_add_u64(count_result_11, count.terminal_services);
+    let count_result_13: CountResult = checked_add_u64(count_result_12, count.terminal_permissions);
+    let count_result_14: CountResult = checked_add_u64(count_result_13, count.repr_declarations);
+    let count_result_15: CountResult = checked_add_u64(count_result_14, count.repr_producer_availability);
+    let count_result_16: CountResult = checked_add_u64(count_result_15, count.repr_selected_availability);
+    let count_result_17: CountResult = checked_add_u64(count_result_16, count.repr_demands);
+    let count_result_18: CountResult = checked_add_u64(count_result_17, count.external_supplies);
+    let count_result_19: CountResult = checked_add_u64(count_result_18, count.native_bindings);
+    let count_result_20: CountResult = checked_add_u64(count_result_19, count.dangerous_capabilities);
+    let count_result_21: CountResult = checked_add_u64(count_result_20, count.slack_uses);
+    let count_result_22: CountResult = checked_add_u64(count_result_21, count.semantic_dependencies);
+    let count_result_23: CountResult = checked_add_u64(count_result_22, count.boundary_demands);
+    let count_result_24: CountResult = checked_add_u64(count_result_23, count.restricted_build_requests);
+    let count_result_25: CountResult = checked_add_u64(count_result_24, count.service_audits);
+    let count_result_26: CountResult = checked_add_u64(count_result_25, count.component_assumptions);
+    checked_add_u64(count_result_26, count.restricted_issuance_domains)
 }
 
 // 1:1 port of `assembly::acceptance_count`.
 public machine count_acceptance_rows(
     count: BaselineCounts
 ) -> CountResult {
-    let s0: CountResult = CountResult { ok: true, total: count.acceptance_callables };
-    let s1: CountResult = checked_add_u64(s0, count.external_supplies);
-    let s2: CountResult = checked_add_u64(s1, count.native_bindings);
-    let s3: CountResult = checked_add_u64(s2, count.dangerous_capabilities);
-    let s4: CountResult = checked_add_u64(s3, count.restricted_build_requests);
-    let s5: CountResult = checked_add_u64(s4, count.service_audits);
-    let s6: CountResult = checked_add_u64(s5, count.component_assumptions);
-    let s7: CountResult = checked_add_u64(s6, count.restricted_issuance_domains);
-    checked_add_u64(s7, count.terminal_permissions)
+    let count_result: CountResult = CountResult { ok: true, total: count.acceptance_callables };
+    let count_result_2: CountResult = checked_add_u64(count_result, count.external_supplies);
+    let count_result_3: CountResult = checked_add_u64(count_result_2, count.native_bindings);
+    let count_result_4: CountResult = checked_add_u64(count_result_3, count.dangerous_capabilities);
+    let count_result_5: CountResult = checked_add_u64(count_result_4, count.restricted_build_requests);
+    let count_result_6: CountResult = checked_add_u64(count_result_5, count.service_audits);
+    let count_result_7: CountResult = checked_add_u64(count_result_6, count.component_assumptions);
+    let count_result_8: CountResult = checked_add_u64(count_result_7, count.restricted_issuance_domains);
+    checked_add_u64(count_result_8, count.terminal_permissions)
 }
 
 machine checked_mul_loop(
@@ -209,16 +209,16 @@ machine checked_mul_loop(
             match need_add && accumulator > MAX_U64 - left {
                 true -> CountResult { ok: false, total: 0u64 },
                 false -> {
-                    let next_acc: u64 = match need_add {
+                    let next_accumulator: u64 = match need_add {
                         true -> accumulator + left,
                         false -> accumulator
                     };
                     match next_b == 0u64 {
-                        true -> CountResult { ok: true, total: next_acc },
+                        true -> CountResult { ok: true, total: next_accumulator },
                         false -> {
                             match left > MAX_U64 - left {
                                 true -> CountResult { ok: false, total: 0u64 },
-                                false -> checked_mul_loop(left + left, next_b, next_acc)
+                                false -> checked_mul_loop(left + left, next_b, next_accumulator)
                             }
                         }
                     }
@@ -244,35 +244,35 @@ public machine row_slice_builder_init(
     expected_count: u64,
     acceptance_only: bool8,
     rows_capacity: u64,
-    out: @mutable RowSliceBuilder
+    output: @mutable RowSliceBuilder
 ) -> u8
-    ensures out.row_count == 0u64
+    ensures output.row_count == 0u64
 {
-    out.limits = RowLimits {
+    output.limits = RowLimits {
         maximum_rows: 0u64,
         maximum_owned_bytes: 0u64,
         maximum_sequence_elements: 0u64,
         row_slot_bytes: 0u64
     };
-    out.expected_count = 0u64;
-    out.acceptance_only = false;
-    out.row_count = 0u64;
-    out.owned_bytes = 0u64;
-    out.sequence_elements = 0u64;
+    output.expected_count = 0u64;
+    output.acceptance_only = false;
+    output.row_count = 0u64;
+    output.owned_bytes = 0u64;
+    output.sequence_elements = 0u64;
     let outcome: u8 = match expected_count > limits.maximum_rows || expected_count > rows_capacity {
         true -> ERR_ROW_COUNT_CEILING,
         false -> {
-            let table_res: CountResult = checked_mul_u64(expected_count, limits.row_slot_bytes);
-            match table_res.ok {
+            let table_result: CountResult = checked_mul_u64(expected_count, limits.row_slot_bytes);
+            match table_result.ok {
                 false -> ERR_OVERFLOW,
                 true ->
-                    match table_res.total > limits.maximum_owned_bytes {
+                    match table_result.total > limits.maximum_owned_bytes {
                         true -> ERR_OWNED_BYTES_EXCEEDED,
                         false -> {
-                            out.limits = limits;
-                            out.expected_count = expected_count;
-                            out.acceptance_only = acceptance_only;
-                            out.owned_bytes = table_res.total;
+                            output.limits = limits;
+                            output.expected_count = expected_count;
+                            output.acceptance_only = acceptance_only;
+                            output.owned_bytes = table_result.total;
                             ERR_OK
                         }
                     }
@@ -327,24 +327,31 @@ public machine row_slice_builder_push(
                     match builder.row_count >= builder.expected_count || builder.row_count >= rows.length {
                         true -> ERR_ROW_COUNT_CEILING,
                         false -> {
-                            let elem_res: CountResult = checked_add_bounded(builder.sequence_elements, elements_used, builder.limits.maximum_sequence_elements);
-                            match elem_res.ok {
+                            let element_result: CountResult = checked_add_bounded(
+                                builder.sequence_elements,
+                                elements_used,
+                                builder.limits.maximum_sequence_elements
+                            );
+                            match element_result.ok {
                                 false -> ERR_SEQUENCE_ELEMENTS_EXCEEDED,
                                 true ->
                                     match measured_binary != emitted_binary || measured_text != emitted_text {
                                         true -> ERR_SIZE_MISMATCH,
                                         false -> {
-                                            let first_param: CountResult = checked_add_u64(CountResult { ok: true, total: measured_binary }, measured_text);
-                                            let second_param: CountResult = checked_add_u64(first_param, key_bytes);
-                                            match second_param.ok {
+                                            let checked_add_u64_result: CountResult = checked_add_u64(
+                                                CountResult { ok: true, total: measured_binary },
+                                                measured_text
+                                            );
+                                            let checked_add_u64_result_2: CountResult = checked_add_u64(checked_add_u64_result, key_bytes);
+                                            match checked_add_u64_result_2.ok {
                                                 false -> ERR_OVERFLOW,
                                                 true -> {
-                                                    let byte_res: CountResult = checked_add_bounded(
+                                                    let byte_result: CountResult = checked_add_bounded(
                                                         builder.owned_bytes,
-                                                        second_param.total,
+                                                        checked_add_u64_result_2.total,
                                                         builder.limits.maximum_owned_bytes
                                                     );
-                                                    match byte_res.ok {
+                                                    match byte_result.ok {
                                                         false -> ERR_OWNED_BYTES_EXCEEDED,
                                                         true -> {
                                                             let index: u64 = builder.row_count;
@@ -358,8 +365,8 @@ public machine row_slice_builder_push(
                                                                 audit: audit
                                                             };
                                                             builder.row_count = index + 1u64;
-                                                            builder.owned_bytes = byte_res.total;
-                                                            builder.sequence_elements = elem_res.total;
+                                                            builder.owned_bytes = byte_result.total;
+                                                            builder.sequence_elements = element_result.total;
                                                             ERR_OK
                                                         }
                                                     }

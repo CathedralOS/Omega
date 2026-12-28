@@ -2,18 +2,18 @@
 // `direct_probe.omg`, and `flat_slab.omg`.
 // Mirrors PR #27290 (`source-rust/foundation/arena/src/{epoch_marks,csr_table,direct_probe,flat_slab}.rs`).
 
-use epoch_marks.omg as em;
+use epoch_marks.omg;
 use csr_table.omg as csr;
-use direct_probe.omg as dp;
-use flat_slab.omg as fs;
+use direct_probe.omg;
+use flat_slab.omg;
 
 public data FlatPrimitivesTestBufs {
     marks: [u32; 8];
     offsets: [u32; 40];
     cursors: [u32; 40];
     items: [u32; 512];
-    probe_slots: [|dp|::DirectProbeSlotU64U32; 64];
-    tag_slots: [|dp|::DirectProbeSlotU32Tag; 32];
+    probe_slots: [|direct_probe|::DirectProbeSlotU64U32; 64];
+    tag_slots: [|direct_probe|::DirectProbeSlotU32Tag; 32];
     slab_bytes: [u8; 64];
 }
 
@@ -29,8 +29,8 @@ public data FlatPrimitivesTestFn = machine(bufs: @mutable FlatPrimitivesTestBufs
 public machine with_flat_primitives_bufs<const Test: FlatPrimitivesTestFn>()
     crashes? Trap
 {
-    mutable bufs: FlatPrimitivesTestBufs;
-    Test(@mutable bufs);
+    mutable buffers: FlatPrimitivesTestBufs;
+    Test(@mutable buffers);
 }
 
 machine require_true(
@@ -52,46 +52,46 @@ public machine test_epoch_marks_and_wrap(
     satisfies FlatPrimitivesTests::run
     crashes? Trap
 {
-    mutable header: |em|::EpochMarksHeader = |em|::epoch_marks_init(@mutable bufs.marks[..], 4u64);
-    require_true(!|em|::epoch_marks_is_marked(@header, @bufs.marks[..], 0u32));
-    require_true(!|em|::epoch_marks_is_marked(@header, @bufs.marks[..], 2u32));
-    let m0: |em|::EpochMarkOutcome = |em|::epoch_marks_mark(@mutable header, @mutable bufs.marks[..], 2u32);
+    mutable header: |epoch_marks|::EpochMarksHeader = |epoch_marks|::epoch_marks_init(@mutable bufs.marks[..], 4u64);
+    require_true(!|epoch_marks|::epoch_marks_is_marked(@header, @bufs.marks[..], 0u32));
+    require_true(!|epoch_marks|::epoch_marks_is_marked(@header, @bufs.marks[..], 2u32));
+    let m0: |epoch_marks|::EpochMarkOutcome = |epoch_marks|::epoch_marks_mark(@mutable header, @mutable bufs.marks[..], 2u32);
     require_true(m0.ok && m0.newly_marked);
-    let m1: |em|::EpochMarkOutcome = |em|::epoch_marks_mark(@mutable header, @mutable bufs.marks[..], 2u32);
+    let m1: |epoch_marks|::EpochMarkOutcome = |epoch_marks|::epoch_marks_mark(@mutable header, @mutable bufs.marks[..], 2u32);
     require_true(m1.ok && !m1.newly_marked);
-    require_true(|em|::epoch_marks_is_marked(@header, @bufs.marks[..], 2u32));
-    require_true(!|em|::epoch_marks_is_marked(@header, @bufs.marks[..], 1u32));
+    require_true(|epoch_marks|::epoch_marks_is_marked(@header, @bufs.marks[..], 2u32));
+    require_true(!|epoch_marks|::epoch_marks_is_marked(@header, @bufs.marks[..], 1u32));
 
     // O(1) clear leaves stored stamp untouched while unmarking logically.
     let saved_stamp: u32 = bufs.marks[2];
-    |em|::epoch_marks_clear(@mutable header, @mutable bufs.marks[..]);
+    |epoch_marks|::epoch_marks_clear(@mutable header, @mutable bufs.marks[..]);
     require_true(bufs.marks[2] == saved_stamp);
-    require_true(!|em|::epoch_marks_is_marked(@header, @bufs.marks[..], 2u32));
+    require_true(!|epoch_marks|::epoch_marks_is_marked(@header, @bufs.marks[..], 2u32));
 
     // Wrapping past u32::MAX zeroes active slots and restarts epoch at 1.
     header.epoch = 1u32;
-    let w0: |em|::EpochMarkOutcome = |em|::epoch_marks_mark(@mutable header, @mutable bufs.marks[..], 0u32);
+    let w0: |epoch_marks|::EpochMarkOutcome = |epoch_marks|::epoch_marks_mark(@mutable header, @mutable bufs.marks[..], 0u32);
     require_true(w0.ok && w0.newly_marked);
     header.epoch = 4294967295u32;
-    let w1: |em|::EpochMarkOutcome = |em|::epoch_marks_mark(@mutable header, @mutable bufs.marks[..], 1u32);
+    let w1: |epoch_marks|::EpochMarkOutcome = |epoch_marks|::epoch_marks_mark(@mutable header, @mutable bufs.marks[..], 1u32);
     require_true(w1.ok && w1.newly_marked);
-    |em|::epoch_marks_clear(@mutable header, @mutable bufs.marks[..]);
+    |epoch_marks|::epoch_marks_clear(@mutable header, @mutable bufs.marks[..]);
     require_true(header.epoch == 1u32);
-    require_true(!|em|::epoch_marks_is_marked(@header, @bufs.marks[..], 0u32));
-    require_true(!|em|::epoch_marks_is_marked(@header, @bufs.marks[..], 1u32));
+    require_true(!|epoch_marks|::epoch_marks_is_marked(@header, @bufs.marks[..], 0u32));
+    require_true(!|epoch_marks|::epoch_marks_is_marked(@header, @bufs.marks[..], 1u32));
 
     // Resize keeps old and newly exposed slots unmarked.
-    require_true(|em|::epoch_marks_mark(@mutable header, @mutable bufs.marks[..], 0u32).newly_marked);
-    require_true(|em|::epoch_marks_clear_and_resize(@mutable header, @mutable bufs.marks[..], 6u64));
+    require_true(|epoch_marks|::epoch_marks_mark(@mutable header, @mutable bufs.marks[..], 0u32).newly_marked);
+    require_true(|epoch_marks|::epoch_marks_clear_and_resize(@mutable header, @mutable bufs.marks[..], 6u64));
     require_true(header.active_len == 6u64);
-    require_true(!|em|::epoch_marks_is_marked(@header, @bufs.marks[..], 0u32));
-    require_true(!|em|::epoch_marks_is_marked(@header, @bufs.marks[..], 5u32));
+    require_true(!|epoch_marks|::epoch_marks_is_marked(@header, @bufs.marks[..], 0u32));
+    require_true(!|epoch_marks|::epoch_marks_is_marked(@header, @bufs.marks[..], 5u32));
 
     // Out-of-bounds read reports unmarked; out-of-bounds mark fails closed.
-    require_true(!|em|::epoch_marks_is_marked(@header, @bufs.marks[..], 6u32));
-    require_true(!|em|::epoch_marks_is_marked(@header, @bufs.marks[..], 4294967295u32));
-    require_true(!|em|::epoch_marks_mark(@mutable header, @mutable bufs.marks[..], 6u32).ok);
-    require_true(!|em|::epoch_marks_clear_and_resize(@mutable header, @mutable bufs.marks[..], 9u64));
+    require_true(!|epoch_marks|::epoch_marks_is_marked(@header, @bufs.marks[..], 6u32));
+    require_true(!|epoch_marks|::epoch_marks_is_marked(@header, @bufs.marks[..], 4294967295u32));
+    require_true(!|epoch_marks|::epoch_marks_mark(@mutable header, @mutable bufs.marks[..], 6u32).ok);
+    require_true(!|epoch_marks|::epoch_marks_clear_and_resize(@mutable header, @mutable bufs.marks[..], 9u64));
 }
 
 public machine test_csr_stable_scatter_and_refusals(
@@ -101,14 +101,14 @@ public machine test_csr_stable_scatter_and_refusals(
     crashes? Trap
 {
     let rows_in: [u32; 5] = [3u32, 1u32, 3u32, 1u32, 3u32];
-    let vals_in: [u32; 5] = [30u32, 10u32, 31u32, 9u32, 29u32];
+    let values_in: [u32; 5] = [30u32, 10u32, 31u32, 9u32, 29u32];
     require_true(|csr|::csr_begin_count(5u32, @mutable bufs.offsets[..]).code == |csr|::CSR_OK);
     count_loop(5u32, @mutable bufs.offsets[..], @rows_in[..], 0u64);
 
     mutable header: |csr|::CsrHeader;
     require_true(|csr|::csr_start_fill(5u32, @mutable bufs.offsets[..], @mutable bufs.cursors[..], bufs.items.length, @mutable header).code == |csr|::CSR_OK);
     require_true(header.row_count == 5u32 && header.item_count == 5u32);
-    fill_loop(@header, @bufs.offsets[..], @mutable bufs.cursors[..], @mutable bufs.items[..], @rows_in[..], @vals_in[..], 0u64);
+    fill_loop(@header, @bufs.offsets[..], @mutable bufs.cursors[..], @mutable bufs.items[..], @rows_in[..], @values_in[..], 0u64);
     require_true(|csr|::csr_fill_finish(@header, @bufs.offsets[..], @bufs.cursors[..]).code == |csr|::CSR_OK);
 
     let second_value: |csr|::CsrRowRange = |csr|::csr_row_range(@header, @bufs.offsets[..], bufs.items.length, 1u32);
@@ -214,56 +214,56 @@ public machine test_direct_probe_wrap_and_epoch_clear(
     satisfies FlatPrimitivesTests::run
     crashes? Trap
 {
-    mutable header: |dp|::DirectProbeHeader = |dp|::direct_probe_u64_u32_init(@mutable bufs.probe_slots[..], 16u64);
+    mutable header: |direct_probe|::DirectProbeHeader = |direct_probe|::direct_probe_u64_u32_init(@mutable bufs.probe_slots[..], 16u64);
     require_true(header.slot_count == 16u64 && header.len == 0u64);
-    require_true(!|dp|::direct_probe_u64_u32_get(@header, @bufs.probe_slots[..], 7u64).found);
+    require_true(!|direct_probe|::direct_probe_u64_u32_get(@header, @bufs.probe_slots[..], 7u64).found);
 
     // Insert, replace, and default key 0.
-    let i0: |dp|::DirectProbeInsertU32 = |dp|::direct_probe_u64_u32_insert(@mutable header, @mutable bufs.probe_slots[..], 7u64, 1u32);
-    require_true(i0.status == |dp|::DIRECT_PROBE_OK && !i0.replaced);
-    let i1: |dp|::DirectProbeInsertU32 = |dp|::direct_probe_u64_u32_insert(@mutable header, @mutable bufs.probe_slots[..], 7u64, 2u32);
-    require_true(i1.status == |dp|::DIRECT_PROBE_OK && i1.replaced && i1.previous == 1u32);
-    let i2: |dp|::DirectProbeInsertU32 = |dp|::direct_probe_u64_u32_insert(@mutable header, @mutable bufs.probe_slots[..], 0u64, 3u32);
-    require_true(i2.status == |dp|::DIRECT_PROBE_OK && !i2.replaced);
+    let i0: |direct_probe|::DirectProbeInsertU32 = |direct_probe|::direct_probe_u64_u32_insert(@mutable header, @mutable bufs.probe_slots[..], 7u64, 1u32);
+    require_true(i0.status == |direct_probe|::DIRECT_PROBE_OK && !i0.replaced);
+    let i1: |direct_probe|::DirectProbeInsertU32 = |direct_probe|::direct_probe_u64_u32_insert(@mutable header, @mutable bufs.probe_slots[..], 7u64, 2u32);
+    require_true(i1.status == |direct_probe|::DIRECT_PROBE_OK && i1.replaced && i1.previous == 1u32);
+    let i2: |direct_probe|::DirectProbeInsertU32 = |direct_probe|::direct_probe_u64_u32_insert(@mutable header, @mutable bufs.probe_slots[..], 0u64, 3u32);
+    require_true(i2.status == |direct_probe|::DIRECT_PROBE_OK && !i2.replaced);
     require_true(header.len == 2u64);
-    let g7: |dp|::DirectProbeLookupU32 = |dp|::direct_probe_u64_u32_get(@header, @bufs.probe_slots[..], 7u64);
-    let g0: |dp|::DirectProbeLookupU32 = |dp|::direct_probe_u64_u32_get(@header, @bufs.probe_slots[..], 0u64);
+    let g7: |direct_probe|::DirectProbeLookupU32 = |direct_probe|::direct_probe_u64_u32_get(@header, @bufs.probe_slots[..], 7u64);
+    let g0: |direct_probe|::DirectProbeLookupU32 = |direct_probe|::direct_probe_u64_u32_get(@header, @bufs.probe_slots[..], 0u64);
     require_true(g7.found && g7.value == 2u32 && g0.found && g0.value == 3u32);
 
     // Wrapped epoch revives nothing.
     header.epoch = 4294967295u32;
-    let iw: |dp|::DirectProbeInsertU32 = |dp|::direct_probe_u64_u32_insert(@mutable header, @mutable bufs.probe_slots[..], 9u64, 5u32);
-    require_true(iw.status == |dp|::DIRECT_PROBE_OK);
-    |dp|::direct_probe_u64_u32_clear(@mutable header, @mutable bufs.probe_slots[..]);
+    let iw: |direct_probe|::DirectProbeInsertU32 = |direct_probe|::direct_probe_u64_u32_insert(@mutable header, @mutable bufs.probe_slots[..], 9u64, 5u32);
+    require_true(iw.status == |direct_probe|::DIRECT_PROBE_OK);
+    |direct_probe|::direct_probe_u64_u32_clear(@mutable header, @mutable bufs.probe_slots[..]);
     require_true(header.epoch == 1u32 && header.len == 0u64);
-    require_true(!|dp|::direct_probe_u64_u32_get(@header, @bufs.probe_slots[..], 7u64).found);
-    require_true(!|dp|::direct_probe_u64_u32_get(@header, @bufs.probe_slots[..], 9u64).found);
+    require_true(!|direct_probe|::direct_probe_u64_u32_get(@header, @bufs.probe_slots[..], 7u64).found);
+    require_true(!|direct_probe|::direct_probe_u64_u32_get(@header, @bufs.probe_slots[..], 9u64).found);
 
     // Colliding hash wraps cleanly around slot 15 -> 0 and refuses past 50% load (8/16).
     collide_insert(@mutable header, @mutable bufs.probe_slots[..], 0u64);
     require_true(header.len == 8u64);
-    require_true(|dp|::direct_probe_u64_u32_insert_hashed(@mutable header, @mutable bufs.probe_slots[..], 8u64, 80u32, 18446744073709551615u64).status == |dp|::DIRECT_PROBE_FULL);
+    require_true(|direct_probe|::direct_probe_u64_u32_insert_hashed(@mutable header, @mutable bufs.probe_slots[..], 8u64, 80u32, 18446744073709551615u64).status == |direct_probe|::DIRECT_PROBE_FULL);
     collide_check(@header, @bufs.probe_slots[..], 0u64);
-    require_true(!|dp|::direct_probe_u64_u32_get_hashed(@header, @bufs.probe_slots[..], 99u64, 18446744073709551615u64).found);
+    require_true(!|direct_probe|::direct_probe_u64_u32_get_hashed(@header, @bufs.probe_slots[..], 99u64, 18446744073709551615u64).found);
 
     // Non-power-of-two capacity fails closed.
-    let bad: |dp|::DirectProbeHeader = |dp|::direct_probe_u64_u32_init(@mutable bufs.probe_slots[..], 12u64);
+    let bad: |direct_probe|::DirectProbeHeader = |direct_probe|::direct_probe_u64_u32_init(@mutable bufs.probe_slots[..], 12u64);
     require_true(bad.slot_count == 0u64);
 
     // Tag set test (mirrors CallbackIdSet / CarrierIndex).
-    mutable th: |dp|::DirectProbeHeader = |dp|::direct_probe_u32_tag_init(@mutable bufs.tag_slots[..], 16u64);
-    require_true(!|dp|::direct_probe_u32_tag_contains(@th, @bufs.tag_slots[..], 42u32));
-    let t0: |dp|::DirectProbeInsertTag = |dp|::direct_probe_u32_tag_insert(@mutable th, @mutable bufs.tag_slots[..], 42u32);
-    require_true(t0.status == |dp|::DIRECT_PROBE_OK && !t0.existed);
-    let t1: |dp|::DirectProbeInsertTag = |dp|::direct_probe_u32_tag_insert(@mutable th, @mutable bufs.tag_slots[..], 42u32);
-    require_true(t1.status == |dp|::DIRECT_PROBE_OK && t1.existed);
-    require_true(|dp|::direct_probe_u32_tag_contains(@th, @bufs.tag_slots[..], 42u32));
-    |dp|::direct_probe_u32_tag_clear(@mutable th, @mutable bufs.tag_slots[..]);
-    require_true(!|dp|::direct_probe_u32_tag_contains(@th, @bufs.tag_slots[..], 42u32));
+    mutable th: |direct_probe|::DirectProbeHeader = |direct_probe|::direct_probe_u32_tag_init(@mutable bufs.tag_slots[..], 16u64);
+    require_true(!|direct_probe|::direct_probe_u32_tag_contains(@th, @bufs.tag_slots[..], 42u32));
+    let t0: |direct_probe|::DirectProbeInsertTag = |direct_probe|::direct_probe_u32_tag_insert(@mutable th, @mutable bufs.tag_slots[..], 42u32);
+    require_true(t0.status == |direct_probe|::DIRECT_PROBE_OK && !t0.existed);
+    let t1: |direct_probe|::DirectProbeInsertTag = |direct_probe|::direct_probe_u32_tag_insert(@mutable th, @mutable bufs.tag_slots[..], 42u32);
+    require_true(t1.status == |direct_probe|::DIRECT_PROBE_OK && t1.existed);
+    require_true(|direct_probe|::direct_probe_u32_tag_contains(@th, @bufs.tag_slots[..], 42u32));
+    |direct_probe|::direct_probe_u32_tag_clear(@mutable th, @mutable bufs.tag_slots[..]);
+    require_true(!|direct_probe|::direct_probe_u32_tag_contains(@th, @bufs.tag_slots[..], 42u32));
 
     machine collide_insert(
-        header: @mutable |dp|::DirectProbeHeader,
-        slots: @mutable [|dp|::DirectProbeSlotU64U32],
+        header: @mutable |direct_probe|::DirectProbeHeader,
+        slots: @mutable [|direct_probe|::DirectProbeSlotU64U32],
         index: u64
     )
         requires index <= 8u64
@@ -276,8 +276,8 @@ public machine test_direct_probe_wrap_and_epoch_clear(
         }
 
         machine collide_insert_advance(
-            header: @mutable |dp|::DirectProbeHeader,
-            slots: @mutable [|dp|::DirectProbeSlotU64U32],
+            header: @mutable |direct_probe|::DirectProbeHeader,
+            slots: @mutable [|direct_probe|::DirectProbeSlotU64U32],
             index: u64
         )
             requires index <= 8u64
@@ -285,15 +285,21 @@ public machine test_direct_probe_wrap_and_epoch_clear(
             crashes? Trap
             requires index < 8u64
         {
-            let outcome: |dp|::DirectProbeInsertU32 = |dp|::direct_probe_u64_u32_insert_hashed(header, slots, index, index as u32, 18446744073709551615u64);
-            require_true(outcome.status == |dp|::DIRECT_PROBE_OK && !outcome.replaced);
+            let outcome: |direct_probe|::DirectProbeInsertU32 = |direct_probe|::direct_probe_u64_u32_insert_hashed(
+                header,
+                slots,
+                index,
+                index as u32,
+                18446744073709551615u64
+            );
+            require_true(outcome.status == |direct_probe|::DIRECT_PROBE_OK && !outcome.replaced);
             collide_insert(header, slots, index + 1u64)
         }
     }
 
     machine collide_check(
-        header: @|dp|::DirectProbeHeader,
-        slots: @[|dp|::DirectProbeSlotU64U32],
+        header: @|direct_probe|::DirectProbeHeader,
+        slots: @[|direct_probe|::DirectProbeSlotU64U32],
         index: u64
     )
         requires index <= 8u64
@@ -306,8 +312,8 @@ public machine test_direct_probe_wrap_and_epoch_clear(
         }
 
         machine collide_check_advance(
-            header: @|dp|::DirectProbeHeader,
-            slots: @[|dp|::DirectProbeSlotU64U32],
+            header: @|direct_probe|::DirectProbeHeader,
+            slots: @[|direct_probe|::DirectProbeSlotU64U32],
             index: u64
         )
             requires index <= 8u64
@@ -315,7 +321,7 @@ public machine test_direct_probe_wrap_and_epoch_clear(
             crashes? Trap
             requires index < 8u64
         {
-            let got: |dp|::DirectProbeLookupU32 = |dp|::direct_probe_u64_u32_get_hashed(header, slots, index, 18446744073709551615u64);
+            let got: |direct_probe|::DirectProbeLookupU32 = |direct_probe|::direct_probe_u64_u32_get_hashed(header, slots, index, 18446744073709551615u64);
             require_true(got.found && got.value == (index as u32));
             collide_check(header, slots, index + 1u64)
         }
@@ -333,20 +339,20 @@ public machine test_flat_slab_round_trip_and_refusals(
     let zero4: [u8; 4] = [0u8, 0u8, 0u8, 0u8];
     let tail4: [u8; 4] = [1u8, 2u8, 3u8, 4u8];
 
-    require_true(|fs|::slab_writer_open(32u64, bufs.slab_bytes.length).code == |fs|::SLAB_OK);
-    mutable writer: |fs|::FlatSlabWriter = |fs|::slab_writer_new(32u64);
-    let hdr: |fs|::SlabHeader = |fs|::SlabHeader {
+    require_true(|flat_slab|::slab_writer_open(32u64, bufs.slab_bytes.length).code == |flat_slab|::SLAB_OK);
+    mutable writer: |flat_slab|::FlatSlabWriter = |flat_slab|::slab_writer_new(32u64);
+    let header: |flat_slab|::SlabHeader = |flat_slab|::SlabHeader {
         magic: magic,
         format_marker: 3u16,
         vocabulary_marker: 143u16,
         row_count: 2u32
     };
-    require_true(|fs|::slab_write_header(@mutable writer, @mutable bufs.slab_bytes[..], hdr).code == |fs|::SLAB_OK);
-    require_true(|fs|::slab_write_u64(@mutable writer, @mutable bufs.slab_bytes[..], 18446744073709551614u64).code == |fs|::SLAB_OK);
-    require_true(|fs|::slab_write_u32(@mutable writer, @mutable bufs.slab_bytes[..], 7u32).code == |fs|::SLAB_OK);
-    require_true(|fs|::slab_write_bytes(@mutable writer, @mutable bufs.slab_bytes[..], @zero4[..]).code == |fs|::SLAB_OK);
-    require_true(|fs|::slab_overwrite_bytes(@writer, @mutable bufs.slab_bytes[..], 28u64, @tail4[..]).code == |fs|::SLAB_OK);
-    require_true(|fs|::slab_writer_finish(@writer).code == |fs|::SLAB_OK);
+    require_true(|flat_slab|::slab_write_header(@mutable writer, @mutable bufs.slab_bytes[..], header).code == |flat_slab|::SLAB_OK);
+    require_true(|flat_slab|::slab_write_u64(@mutable writer, @mutable bufs.slab_bytes[..], 18446744073709551614u64).code == |flat_slab|::SLAB_OK);
+    require_true(|flat_slab|::slab_write_u32(@mutable writer, @mutable bufs.slab_bytes[..], 7u32).code == |flat_slab|::SLAB_OK);
+    require_true(|flat_slab|::slab_write_bytes(@mutable writer, @mutable bufs.slab_bytes[..], @zero4[..]).code == |flat_slab|::SLAB_OK);
+    require_true(|flat_slab|::slab_overwrite_bytes(@writer, @mutable bufs.slab_bytes[..], 28u64, @tail4[..]).code == |flat_slab|::SLAB_OK);
+    require_true(|flat_slab|::slab_writer_finish(@writer).code == |flat_slab|::SLAB_OK);
 
     // Exact byte-for-byte parity with PR #27290 flat_slab::tests::bytes_round_trip_with_a_fixed_layout.
     require_true(bufs.slab_bytes[8] == 3u8 && bufs.slab_bytes[9] == 0u8);
@@ -355,30 +361,30 @@ public machine test_flat_slab_round_trip_and_refusals(
     require_true(bufs.slab_bytes[16] == 254u8 && bufs.slab_bytes[23] == 255u8);
     require_true(bufs.slab_bytes[24] == 7u8 && bufs.slab_bytes[28] == 1u8 && bufs.slab_bytes[31] == 4u8);
 
-    mutable cursor: |fs|::AlignedSlabCursor = |fs|::slab_cursor_open(32u64);
-    let hr: |fs|::SlabHeaderRead = |fs|::slab_cursor_header(@mutable cursor, @bufs.slab_bytes[..], @magic);
-    require_true(hr.status.code == |fs|::SLAB_OK && hr.header.format_marker == 3u16 && hr.header.vocabulary_marker == 143u16 && hr.header.row_count == 2u32);
-    let u64r: |fs|::SlabU64Read = |fs|::slab_cursor_u64(@mutable cursor, @bufs.slab_bytes[..]);
-    require_true(u64r.status.code == |fs|::SLAB_OK && u64r.value == 18446744073709551614u64);
-    let u32r: |fs|::SlabU32Read = |fs|::slab_cursor_u32(@mutable cursor, @bufs.slab_bytes[..]);
-    require_true(u32r.status.code == |fs|::SLAB_OK && u32r.value == 7u32);
-    let tr: |fs|::SlabSpanRead = |fs|::slab_cursor_take(@mutable cursor, 4u64);
-    require_true(tr.status.code == |fs|::SLAB_OK && tr.start == 28u64 && tr.end == 32u64);
-    require_true(|fs|::slab_cursor_remaining(@cursor) == 0u64);
-    require_true(|fs|::slab_cursor_u32(@mutable cursor, @bufs.slab_bytes[..]).status.code == |fs|::SLAB_ERR_OUT_OF_BOUNDS);
+    mutable cursor: |flat_slab|::AlignedSlabCursor = |flat_slab|::slab_cursor_open(32u64);
+    let hr: |flat_slab|::SlabHeaderRead = |flat_slab|::slab_cursor_header(@mutable cursor, @bufs.slab_bytes[..], @magic);
+    require_true(hr.status.code == |flat_slab|::SLAB_OK && hr.header.format_marker == 3u16 && hr.header.vocabulary_marker == 143u16 && hr.header.row_count == 2u32);
+    let u64r: |flat_slab|::SlabU64Read = |flat_slab|::slab_cursor_u64(@mutable cursor, @bufs.slab_bytes[..]);
+    require_true(u64r.status.code == |flat_slab|::SLAB_OK && u64r.value == 18446744073709551614u64);
+    let u32r: |flat_slab|::SlabU32Read = |flat_slab|::slab_cursor_u32(@mutable cursor, @bufs.slab_bytes[..]);
+    require_true(u32r.status.code == |flat_slab|::SLAB_OK && u32r.value == 7u32);
+    let tr: |flat_slab|::SlabSpanRead = |flat_slab|::slab_cursor_take(@mutable cursor, 4u64);
+    require_true(tr.status.code == |flat_slab|::SLAB_OK && tr.start == 28u64 && tr.end == 32u64);
+    require_true(|flat_slab|::slab_cursor_remaining(@cursor) == 0u64);
+    require_true(|flat_slab|::slab_cursor_u32(@mutable cursor, @bufs.slab_bytes[..]).status.code == |flat_slab|::SLAB_ERR_OUT_OF_BOUNDS);
 
     // Negative twins: wrong magic, unaligned field, overflow take, unfilled writer.
-    mutable bad_c: |fs|::AlignedSlabCursor = |fs|::slab_cursor_open(32u64);
-    require_true(|fs|::slab_cursor_header(@mutable bad_c, @bufs.slab_bytes[..], @bad_magic).status.code == |fs|::SLAB_ERR_WRONG_MAGIC);
-    mutable unaligned_c: |fs|::AlignedSlabCursor = |fs|::slab_cursor_open(32u64);
-    require_true(|fs|::slab_cursor_take(@mutable unaligned_c, 4u64).status.code == |fs|::SLAB_OK);
-    require_true(|fs|::slab_cursor_u64(@mutable unaligned_c, @bufs.slab_bytes[..]).status.code == |fs|::SLAB_ERR_UNALIGNED_FIELD);
-    require_true(|fs|::slab_cursor_take(@mutable unaligned_c, 18446744073709551615u64).status.code == |fs|::SLAB_ERR_OUT_OF_BOUNDS);
+    mutable bad_c: |flat_slab|::AlignedSlabCursor = |flat_slab|::slab_cursor_open(32u64);
+    require_true(|flat_slab|::slab_cursor_header(@mutable bad_c, @bufs.slab_bytes[..], @bad_magic).status.code == |flat_slab|::SLAB_ERR_WRONG_MAGIC);
+    mutable unaligned_c: |flat_slab|::AlignedSlabCursor = |flat_slab|::slab_cursor_open(32u64);
+    require_true(|flat_slab|::slab_cursor_take(@mutable unaligned_c, 4u64).status.code == |flat_slab|::SLAB_OK);
+    require_true(|flat_slab|::slab_cursor_u64(@mutable unaligned_c, @bufs.slab_bytes[..]).status.code == |flat_slab|::SLAB_ERR_UNALIGNED_FIELD);
+    require_true(|flat_slab|::slab_cursor_take(@mutable unaligned_c, 18446744073709551615u64).status.code == |flat_slab|::SLAB_ERR_OUT_OF_BOUNDS);
 
     let two: [u8; 2] = [1u8, 1u8];
-    mutable short_w: |fs|::FlatSlabWriter = |fs|::slab_writer_new(8u64);
-    require_true(|fs|::slab_write_bytes(@mutable short_w, @mutable bufs.slab_bytes[..], @two[..]).code == |fs|::SLAB_OK);
-    require_true(|fs|::slab_write_u32(@mutable short_w, @mutable bufs.slab_bytes[..], 1u32).code == |fs|::SLAB_ERR_UNALIGNED_FIELD);
-    require_true(|fs|::slab_writer_finish(@short_w).code == |fs|::SLAB_ERR_UNFILLED);
-    require_true(|fs|::slab_writer_open(100u64, 64u64).code == |fs|::SLAB_ERR_TOO_LARGE);
+    mutable short_w: |flat_slab|::FlatSlabWriter = |flat_slab|::slab_writer_new(8u64);
+    require_true(|flat_slab|::slab_write_bytes(@mutable short_w, @mutable bufs.slab_bytes[..], @two[..]).code == |flat_slab|::SLAB_OK);
+    require_true(|flat_slab|::slab_write_u32(@mutable short_w, @mutable bufs.slab_bytes[..], 1u32).code == |flat_slab|::SLAB_ERR_UNALIGNED_FIELD);
+    require_true(|flat_slab|::slab_writer_finish(@short_w).code == |flat_slab|::SLAB_ERR_UNFILLED);
+    require_true(|flat_slab|::slab_writer_open(100u64, 64u64).code == |flat_slab|::SLAB_ERR_TOO_LARGE);
 }

@@ -3,8 +3,8 @@
 // byte fields, owned moves, array and record establishment,
 // packed-scalar slicing, home relocation, and resident-part custody checks.
 
-use bytes/byte_sequence_binding.omg as bsb;
-use bytes/byte_sequence_ops.omg as bso;
+use bytes/byte_sequence_binding.omg;
+use bytes/byte_sequence_ops.omg;
 use structures/structural_storage.omg as sstor;
 
 public const RC_OK: u32 = 0u32;
@@ -93,10 +93,10 @@ public data StageResidentPartSpec [copy] {
 public machine admit_constructor_byte_field(
     spec: ConstructorByteFieldSpec
 ) -> u32 {
-    let base_ok: bool8 = spec.is_access_child && spec.arg_access == |bsb|::BSB_ACCESS_OWNED && spec.arg_seg_empty;
-    let is_shared_view: bool8 = |bso|::carrier_is_shared_readable_view(spec.carrier_kind, spec.carrier_access);
-    let is_bounded_owned: bool8 = spec.carrier_kind == |bso|::BSO_CARRIER_BOUNDED_OWNED;
-    let is_borrowed_carrier: bool8 = spec.carrier_kind == |bso|::BSO_CARRIER_BORROWED_VIEW || spec.carrier_kind == |bso|::BSO_CARRIER_BOUNDED_VIEW;
+    let base_ok: bool8 = spec.is_access_child && spec.arg_access == |byte_sequence_binding|::BSB_ACCESS_OWNED && spec.arg_seg_empty;
+    let is_shared_view: bool8 = |byte_sequence_ops|::carrier_is_shared_readable_view(spec.carrier_kind, spec.carrier_access);
+    let is_bounded_owned: bool8 = spec.carrier_kind == |byte_sequence_ops|::BSO_CARRIER_BOUNDED_OWNED;
+    let is_borrowed_carrier: bool8 = spec.carrier_kind == |byte_sequence_ops|::BSO_CARRIER_BORROWED_VIEW || spec.carrier_kind == |byte_sequence_ops|::BSO_CARRIER_BOUNDED_VIEW;
     let outcome: u32 = match base_ok {
         false -> RC_ERR_MALFORMED,
         true -> {
@@ -113,9 +113,9 @@ public machine admit_constructor_byte_field(
                         false -> RC_ERR_MALFORMED
                     },
                 is_borrowed_carrier -> {
-                    let bounded_view_len_ok: bool8 = spec.carrier_kind != |bso|::BSO_CARRIER_BOUNDED_VIEW || spec.byte_length == spec.carrier_capacity;
+                    let bounded_view_length_ok: bool8 = spec.carrier_kind != |byte_sequence_ops|::BSO_CARRIER_BOUNDED_VIEW || spec.byte_length == spec.carrier_capacity;
                     match spec.declared_type_matches_actual && spec.descriptor_transfer_matches && !spec.binding_is_immutable && !spec.binding_is_representation
-                            && spec.child_projected_empty && spec.predicates_imply_field && spec.mutable_referent_valid && bounded_view_len_ok
+                            && spec.child_projected_empty && spec.predicates_imply_field && spec.mutable_referent_valid && bounded_view_length_ok
                             && spec.operand_staged_ok && spec.operand_transferred {
                         true -> RC_OK,
                         false -> RC_ERR_MALFORMED
@@ -137,11 +137,11 @@ public machine admit_stage_owned_value_move(
     let type_ok: bool8 = spec.child_type_matches || (spec.has_operation && spec.result_type_matches && spec.moved_owner_carries);
     let transfers: bool8 = spec.has_claims || spec.frontier_hits_source;
     let outcome: StageOperandOutcome = match {
-        spec.source_access != |bsb|::BSB_ACCESS_OWNED -> StageOperandOutcome { status: RC_ERR_CLAIM_TRANSFER_MISMATCH, .. },
+        spec.source_access != |byte_sequence_binding|::BSB_ACCESS_OWNED -> StageOperandOutcome { status: RC_ERR_CLAIM_TRANSFER_MISMATCH, .. },
         !type_ok -> StageOperandOutcome { status: RC_ERR_MALFORMED, transfers_custody: false },
         spec.has_live_loan -> StageOperandOutcome { status: RC_ERR_CONTENT_TRANSFORMATION_MISMATCH, .. },
         _ -> {
-            match (spec.multiplicity == |bsb|::BSB_MULT_UNRESTRICTED || transfers) {
+            match (spec.multiplicity == |byte_sequence_binding|::BSB_MULT_UNRESTRICTED || transfers) {
                 true -> StageOperandOutcome { status: RC_OK, transfers_custody: transfers },
                 false -> StageOperandOutcome { status: RC_ERR_AFFINE_FRONTIER_MISMATCH, .. }
             }
@@ -223,7 +223,8 @@ public machine should_stage_owned_value_arg(
     is_primitive_scalar: bool8,
     is_bounded_owned_bytes: bool8
 ) -> bool8 {
-    param_access == |bsb|::BSB_ACCESS_OWNED && param_multiplicity == |bsb|::BSB_MULT_UNRESTRICTED && (is_composite || is_primitive_scalar || is_bounded_owned_bytes)
+    param_access == |byte_sequence_binding|::BSB_ACCESS_OWNED && param_multiplicity == |byte_sequence_binding|::BSB_MULT_UNRESTRICTED && (is_composite
+        || is_primitive_scalar || is_bounded_owned_bytes)
 }
 
 // Constructor Storage Slicing, Relocation, & Resident Custody (`storage.rs`)
@@ -232,7 +233,7 @@ machine checked_add_u64(
     left: u64,
     right: u64
 ) -> PackedSliceOutcome {
-    transition left <= |bsb|::BSB_U64_MAX - right {
+    transition left <= |byte_sequence_binding|::BSB_U64_MAX - right {
         true -> PackedSliceOutcome { status: RC_OK, start: left + right, count: 0u64 },
         false -> PackedSliceOutcome { status: RC_ERR_MALFORMED, start: 0u64, count: 0u64 }
     }
@@ -250,7 +251,7 @@ public machine slice_packed_scalar_step(
         false -> fail,
         true -> {
             let count: u64 = cur_len / array_length;
-            match count == 0u64 || index <= |bsb|::BSB_U64_MAX / count {
+            match count == 0u64 || index <= |byte_sequence_binding|::BSB_U64_MAX / count {
                 false -> fail,
                 true -> {
                     let rel_start: u64 = index *% count;
@@ -272,16 +273,16 @@ public machine slice_packed_scalar_step(
 }
 
 machine relocated_atom_at(
-    dest: |sstor|::SegChain3,
+    destination: |sstor|::SegChain3,
     home: |sstor|::SegChain3,
-    src_len: u32,
+    source_length: u32,
     position: u32
 ) -> |sstor|::SegAtom
-    requires src_len <= 3u32 && position <= 2u32
+    requires source_length <= 3u32 && position <= 2u32
 {
-    transition position < dest.len {
-        true -> |sstor|::seg_atom_at(dest, position),
-        false -> |sstor|::seg_atom_at(home, src_len + (position - dest.len))
+    transition position < destination.len {
+        true -> |sstor|::seg_atom_at(destination, position),
+        false -> |sstor|::seg_atom_at(home, source_length + (position - destination.len))
     }
 }
 
@@ -296,19 +297,19 @@ public machine relocate_storage_home(
             && source.seg.len <= home.seg.len && home.seg.len <= 3u32 && source.seg.len <= 3u32 && dest.seg.len <= 3u32 {
         false -> fail,
         true -> {
-            let suffix_len: u32 = home.seg.len - source.seg.len;
-            match suffix_len <= 3u32 - dest.seg.len {
+            let suffix_length: u32 = home.seg.len - source.seg.len;
+            match suffix_length <= 3u32 - dest.seg.len {
                 false -> fail,
                 true -> {
-                    let total: u32 = dest.seg.len + suffix_len;
-                    let first_arg: |sstor|::SegAtom = relocated_atom_at(dest.seg, home.seg, source.seg.len, 0u32);
-                    let second_arg: |sstor|::SegAtom = relocated_atom_at(dest.seg, home.seg, source.seg.len, 1u32);
+                    let total: u32 = dest.seg.len + suffix_length;
+                    let first_argument: |sstor|::SegAtom = relocated_atom_at(dest.seg, home.seg, source.seg.len, 0u32);
+                    let second_argument: |sstor|::SegAtom = relocated_atom_at(dest.seg, home.seg, source.seg.len, 1u32);
                     let a2: |sstor|::SegAtom = relocated_atom_at(dest.seg, home.seg, source.seg.len, 2u32);
                     RelocateHomeOutcome {
                         ok: true,
                         home: |sstor|::RefHome {
                             opaque_identity: dest.opaque_identity,
-                            seg: |sstor|::SegChain3 { len: total, s0: first_arg, s1: second_arg, s2: a2 }
+                            seg: |sstor|::SegChain3 { len: total, s0: first_argument, s1: second_argument, s2: a2 }
                         }
                     }
                 }

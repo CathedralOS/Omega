@@ -2221,13 +2221,13 @@ public machine resolve_source_lender(
                     match !has_authority || !input.has_exact_view_descriptor {
                         true -> source_lender_error(STATUS_FOREIGN_IDENTITY),
                         false -> {
-                            let parent_ref: u64 = |conflicts_mod|::reference_access_of(parent_struct_access);
+                            let parent_reference: u64 = |conflicts_mod|::reference_access_of(parent_struct_access);
                             SourceLenderResult {
                                 status: STATUS_OK,
                                 has_expected_lender: false,
                                 expected_lender_kind: |conflicts_mod|::LENDER_OWNER,
-                                has_parent_access: parent_ref != |conflicts_mod|::REF_NONE,
-                                parent_access: parent_ref,
+                                has_parent_access: parent_reference != |conflicts_mod|::REF_NONE,
+                                parent_access: parent_reference,
                                 has_from_query: true,
                                 permitted: permitted
                             }
@@ -2245,13 +2245,13 @@ public machine resolve_source_lender(
                             match !input.has_view_element_canonical_path || !has_authority || !input.has_exact_view_element_descriptor {
                                 true -> source_lender_error(STATUS_FOREIGN_IDENTITY),
                                 false -> {
-                                    let parent_ref: u64 = |conflicts_mod|::reference_access_of(parent_struct_access);
+                                    let parent_reference: u64 = |conflicts_mod|::reference_access_of(parent_struct_access);
                                     SourceLenderResult {
                                         status: STATUS_OK,
                                         has_expected_lender: false,
                                         expected_lender_kind: |conflicts_mod|::LENDER_OWNER,
-                                        has_parent_access: parent_ref != |conflicts_mod|::REF_NONE,
-                                        parent_access: parent_ref,
+                                        has_parent_access: parent_reference != |conflicts_mod|::REF_NONE,
+                                        parent_access: parent_reference,
                                         has_from_query: true,
                                         permitted: permitted
                                     }
@@ -2264,13 +2264,13 @@ public machine resolve_source_lender(
                                     match !input.reference_parent_valid {
                                         true -> source_lender_error(STATUS_FOREIGN_IDENTITY),
                                         false -> {
-                                            let parent_ref: u64 = |conflicts_mod|::reference_access_of(input.reference_parent_access);
+                                            let parent_reference: u64 = |conflicts_mod|::reference_access_of(input.reference_parent_access);
                                             SourceLenderResult {
                                                 status: STATUS_OK,
                                                 has_expected_lender: false,
                                                 expected_lender_kind: |conflicts_mod|::LENDER_OWNER,
-                                                has_parent_access: parent_ref != |conflicts_mod|::REF_NONE,
-                                                parent_access: parent_ref,
+                                                has_parent_access: parent_reference != |conflicts_mod|::REF_NONE,
+                                                parent_access: parent_reference,
                                                 has_from_query: true,
                                                 permitted: permitted
                                             }
@@ -2279,15 +2279,15 @@ public machine resolve_source_lender(
                                 false ->
                                     match input.incoming_access != |conflicts_mod|::STRUCT_OWNED {
                                         true -> {
-                                            let parent_ref: u64 = |conflicts_mod|::reference_access_of(input.incoming_access);
+                                            let parent_reference: u64 = |conflicts_mod|::reference_access_of(input.incoming_access);
                                             match input.root_place_kind == PLACE_KIND_BLOCK_PARAMETER {
                                                 true ->
                                                     SourceLenderResult {
                                                         status: STATUS_OK,
                                                         has_expected_lender: false,
                                                         expected_lender_kind: |conflicts_mod|::LENDER_OWNER,
-                                                        has_parent_access: parent_ref != |conflicts_mod|::REF_NONE,
-                                                        parent_access: parent_ref,
+                                                        has_parent_access: parent_reference != |conflicts_mod|::REF_NONE,
+                                                        parent_access: parent_reference,
                                                         has_from_query: true,
                                                         permitted: permitted
                                                     },
@@ -2296,8 +2296,8 @@ public machine resolve_source_lender(
                                                         status: STATUS_OK,
                                                         has_expected_lender: true,
                                                         expected_lender_kind: |conflicts_mod|::LENDER_INCOMING,
-                                                        has_parent_access: parent_ref != |conflicts_mod|::REF_NONE,
-                                                        parent_access: parent_ref,
+                                                        has_parent_access: parent_reference != |conflicts_mod|::REF_NONE,
+                                                        parent_access: parent_reference,
                                                         has_from_query: false,
                                                         permitted: permitted
                                                     }
@@ -2581,8 +2581,8 @@ machine collect_call_loans_step(
             },
         true -> {
             let argument_spec: CallLoanArgumentSpec = arguments[argument_index];
-            let ref_access: u64 = |conflicts_mod|::reference_access_of(argument_spec.argument_access);
-            match ref_access == |conflicts_mod|::REF_NONE {
+            let reference_access: u64 = |conflicts_mod|::reference_access_of(argument_spec.argument_access);
+            match reference_access == |conflicts_mod|::REF_NONE {
                 true ->
                     collect_call_loans_step(
                         arguments,
@@ -2615,7 +2615,7 @@ machine collect_call_loans_step(
                                 point_block,
                                 point_position,
                                 argument_spec.actual_place,
-                                ref_access
+                                reference_access
                             );
                             let lender_mismatch: bool8 = argument_spec.has_expected_lender && argument_spec.expected_lender_kind != claimed_occurrence.lender_kind;
                             match !claimed_occurrence.found || lender_mismatch {
@@ -2663,7 +2663,7 @@ machine collect_call_loans_step(
                                                 has_invocation: true,
                                                 invocation_identifier: invocation_identifier,
                                                 argument_position: argument_spec.actual_position,
-                                                access: ref_access,
+                                                access: reference_access,
                                                 region_kind: argument_spec.region_kind,
                                                 region_provider_access: argument_spec.region_provider_access,
                                                 region_root_place: argument_spec.region_root_place,
@@ -2704,7 +2704,7 @@ machine collect_call_loans_step(
                                             };
                                             let narrower_result: NarrowerRetainedStepResult = collect_narrower_retained_loans_step(
                                                 argument_spec,
-                                                ref_access,
+                                                reference_access,
                                                 invocation_identifier,
                                                 point_block,
                                                 point_position,
@@ -2894,7 +2894,7 @@ public machine evaluate_raw_address_formation(
                 true -> input.native_slice_access,
                 false -> input.declared_access
             };
-            let ref_access: u64 = match declared_struct_access == |conflicts_mod|::STRUCT_SHARED_BORROW {
+            let reference_access: u64 = match declared_struct_access == |conflicts_mod|::STRUCT_SHARED_BORROW {
                 true -> |conflicts_mod|::REF_SHARED,
                 false ->
                     match declared_struct_access == |conflicts_mod|::STRUCT_MUTABLE_BORROW {
@@ -2906,7 +2906,7 @@ public machine evaluate_raw_address_formation(
                 true -> input.address_is_unsigned_sixty_four && input.element_count_is_unsigned_sixty_four,
                 false -> input.address_is_address_integer
             };
-            match ref_access == |conflicts_mod|::REF_NONE || !operands_valid || !input.has_captured_place {
+            match reference_access == |conflicts_mod|::REF_NONE || !operands_valid || !input.has_captured_place {
                 true -> formation_error(STATUS_FOREIGN_IDENTITY),
                 false ->
                     match input.native_origin_expired || input.native_receives_expired_address {
@@ -2919,7 +2919,7 @@ public machine evaluate_raw_address_formation(
                                     FormationResult {
                                         status: STATUS_OK,
                                         captured_place: input.captured_place,
-                                        access: ref_access,
+                                        access: reference_access,
                                         region_kind: |conflicts_mod|::REGION_STORAGE,
                                         region_provider_access: |conflicts_mod|::STRUCT_OWNED,
                                         region_root_place: input.region_root_place,
@@ -3005,14 +3005,14 @@ public machine evaluate_loan_formation(
         true -> evaluate_raw_address_formation(input),
         false -> {
             let is_establish_reference: bool8 = input.operation_kind == OP_ESTABLISH_REFERENCE;
-            let is_access_ref: bool8 = input.operation_kind == OP_ESTABLISH_ACCESS_REFERENCE;
+            let is_access_reference: bool8 = input.operation_kind == OP_ESTABLISH_ACCESS_REFERENCE;
             let is_upgrade: bool8 = input.operation_kind == OP_UPGRADE_MUTABILITY;
             let is_element_view: bool8 = input.operation_kind == OP_ESTABLISH_ELEMENT_VIEW || input.operation_kind == OP_ESTABLISH_MUTABLE_ELEMENT_VIEW;
-            let supported_op: bool8 = is_establish_reference || is_access_ref || is_upgrade || is_element_view;
-            match !supported_op {
+            let supported_operation: bool8 = is_establish_reference || is_access_reference || is_upgrade || is_element_view;
+            match !supported_operation {
                 true -> formation_error(STATUS_FOREIGN_IDENTITY),
                 false -> {
-                    let constructor_invalid: bool8 = ((is_establish_reference || is_access_ref) && !input.result_is_reference) || (is_upgrade
+                    let constructor_invalid: bool8 = ((is_establish_reference || is_access_reference) && !input.result_is_reference) || (is_upgrade
                         && !input.upgrade_geometry_preserved) || (is_element_view && !input.array_view_valid);
                     match constructor_invalid {
                         true -> formation_error(STATUS_FOREIGN_IDENTITY),
@@ -3029,11 +3029,11 @@ public machine evaluate_loan_formation(
                                         false -> input.declared_access
                                     }
                             };
-                            let ref_access: u64 = |conflicts_mod|::reference_access_of(effective_source_access);
-                            match effective_source_access != effective_declared_access || ref_access == |conflicts_mod|::REF_NONE {
+                            let reference_access: u64 = |conflicts_mod|::reference_access_of(effective_source_access);
+                            match effective_source_access != effective_declared_access || reference_access == |conflicts_mod|::REF_NONE {
                                 true -> formation_error(STATUS_FOREIGN_IDENTITY),
                                 false -> {
-                                    let has_referent: bool8 = is_establish_reference || is_access_ref || (is_upgrade && input.upgrade_input_is_reference);
+                                    let has_referent: bool8 = is_establish_reference || is_access_reference || (is_upgrade && input.upgrade_input_is_reference);
                                     let compat_status: u64 = match has_referent {
                                         true -> check_referent_compatibility(input),
                                         false -> STATUS_OK
@@ -3061,7 +3061,7 @@ public machine evaluate_loan_formation(
                                                     FormationResult {
                                                         status: STATUS_OK,
                                                         captured_place: input.captured_place,
-                                                        access: ref_access,
+                                                        access: reference_access,
                                                         region_kind: input.region_kind,
                                                         region_provider_access: input.region_provider_access,
                                                         region_root_place: final_root,
@@ -3256,11 +3256,11 @@ machine scan_immediate_subslice_step(
                 false -> {
                     let is_same_place_length: bool8 = (operation_row.operation_kind == OP_ELEMENT_VIEW_LENGTH || operation_row.operation_kind == OP_BYTE_SEQUENCE_LENGTH)
                         && operation_row.source_place == place_identifier && operation_row.source_path_empty;
-                    let is_pure_scalar_op: bool8 = operation_row.operation_kind == OP_INTEGER_ARITHMETIC || operation_row.operation_kind == OP_INTEGER_CONSTANT
+                    let is_pure_scalar_operation: bool8 = operation_row.operation_kind == OP_INTEGER_ARITHMETIC || operation_row.operation_kind == OP_INTEGER_CONSTANT
                         || operation_row.operation_kind == OP_BOOLEAN_CONSTANT;
                     let is_same_place_subslice: bool8 = (operation_row.operation_kind == OP_ELEMENT_VIEW_SUBSLICE || operation_row.operation_kind == OP_BYTE_SEQUENCE_SUBSLICE)
                         && operation_row.source_place == place_identifier && operation_row.source_path_empty;
-                    match is_same_place_length || is_pure_scalar_op {
+                    match is_same_place_length || is_pure_scalar_operation {
                         true ->
                             scan_immediate_subslice_step(
                                 place_identifier,
@@ -3488,8 +3488,8 @@ machine live_positions_contains_step(
     let outcome: bool8 = match position_offset < live_count {
         false -> false,
         true -> {
-            let entry_pos: DescriptorPosition = live_positions[live_start + position_offset];
-            match entry_pos.block_identifier == target_block && entry_pos.operation_position == target_position {
+            let entry_position: DescriptorPosition = live_positions[live_start + position_offset];
+            match entry_position.block_identifier == target_block && entry_position.operation_position == target_position {
                 true -> true,
                 false -> live_positions_contains_step(live_positions, live_start, live_count, position_offset + 1u64, target_block, target_position)
             }
@@ -4215,11 +4215,16 @@ machine binary_search_position_bucket(
                     && midpoint - lower_bound < upper_bound - lower_bound {
                 false -> PositionBucketRange { start_index: 0u64, end_index: 0u64 },
                 true -> {
-                    let current_pos: DescriptorPosition = positions[midpoint];
-                    match descriptor_position_eq(current_pos.block_identifier, current_pos.operation_position, target_block, target_position) {
+                    let current_position: DescriptorPosition = positions[midpoint];
+                    match descriptor_position_eq(current_position.block_identifier, current_position.operation_position, target_block, target_position) {
                         true -> ranges[midpoint],
                         false ->
-                            match descriptor_position_less(current_pos.block_identifier, current_pos.operation_position, target_block, target_position) {
+                            match descriptor_position_less(
+                                    current_position.block_identifier,
+                                    current_position.operation_position,
+                                    target_block,
+                                    target_position
+                                ) {
                                 true -> binary_search_position_bucket(positions, ranges, bucket_count, next_lower, upper_bound, target_block, target_position),
                                 false -> binary_search_position_bucket(positions, ranges, bucket_count, lower_bound, midpoint, target_block, target_position)
                             }
@@ -4403,10 +4408,10 @@ machine append_live_holding_pairs_step(
                         entry_count: holding_pair_count
                     },
                 true -> {
-                    let live_pos: DescriptorPosition = live_positions[live_start + live_offset];
+                    let live_position: DescriptorPosition = live_positions[live_start + live_offset];
                     holding_pairs[holding_pair_count] = PositionLoanPair {
-                        block_identifier: live_pos.block_identifier,
-                        operation_position: live_pos.operation_position,
+                        block_identifier: live_position.block_identifier,
+                        operation_position: live_position.operation_position,
                         loan_index: loan_index
                     };
                     append_live_holding_pairs_step(
@@ -4883,13 +4888,13 @@ machine append_formed_at_live_positions_step(
     let outcome: ConcurrentEarlierResult = match live_offset < live_count {
         false -> ConcurrentEarlierResult { status: STATUS_OK, count: output_count },
         true -> {
-            let live_pos: DescriptorPosition = live_positions[live_start + live_offset];
+            let live_position: DescriptorPosition = live_positions[live_start + live_offset];
             let bucket: PositionBucketRange = lookup_position_bucket(
                 formed_positions,
                 formed_ranges,
                 formed_bucket_count,
-                live_pos.block_identifier,
-                live_pos.operation_position
+                live_position.block_identifier,
+                live_position.operation_position
             );
             match bucket.start_index <= bucket.end_index && bucket.end_index <= formed_indices.length {
                 false -> ConcurrentEarlierResult { status: STATUS_FOREIGN_IDENTITY, count: output_count },

@@ -1,6 +1,6 @@
-use native_locator_shapes.omg as loc;
+use native_locator_shapes.omg;
 use expression_span_storage.omg as spans;
-use native_locators_and_expression_spans.omg as ep;
+use native_locators_and_expression_spans.omg;
 
 public trait NativeLocatorsAndExpressionSpansTests {
     machine run()
@@ -26,193 +26,205 @@ public machine test_native_locator_shapes_and_width_validation()
     crashes? Trap
 {
     // Unified 3-width parameter validation for DllImport / ForeignBinding and ForeignExport
-    let import_params: [|loc|::WidthParam; 3] = [
-        |loc|::WidthParam { name_tag: 1u64, is_const_u64: true, symbol: 10u64 },
-        |loc|::WidthParam { name_tag: 2u64, is_const_u64: true, symbol: 20u64 },
-        |loc|::WidthParam { name_tag: 3u64, is_const_u64: true, symbol: 30u64 }
+    let import_parameters: [|native_locator_shapes|::WidthParam; 3] = [
+        |native_locator_shapes|::WidthParam { name_tag: 1u64, is_const_u64: true, symbol: 10u64 },
+        |native_locator_shapes|::WidthParam { name_tag: 2u64, is_const_u64: true, symbol: 20u64 },
+        |native_locator_shapes|::WidthParam { name_tag: 3u64, is_const_u64: true, symbol: 30u64 }
     ];
-    let w_imp: |loc|::WidthSymbolsResult = |loc|::validate_named_width_parameters(@import_params[..], 3u64, 1u64, 2u64, 3u64);
+    let w_imp: |native_locator_shapes|::WidthSymbolsResult = |native_locator_shapes|::validate_named_width_parameters(
+        @import_parameters[..],
+        3u64,
+        1u64,
+        2u64,
+        3u64
+    );
     require_true(w_imp.valid);
     require_true(w_imp.w0 == 10u64);
     require_true(w_imp.w1 == 20u64);
     require_true(w_imp.w2 == 30u64);
 
     // Wrong parameter name fails closed
-    let w_bad: |loc|::WidthSymbolsResult = |loc|::validate_named_width_parameters(@import_params[..], 3u64, 2u64, 3u64, 4u64);
+    let w_bad: |native_locator_shapes|::WidthSymbolsResult = |native_locator_shapes|::validate_named_width_parameters(
+        @import_parameters[..],
+        3u64,
+        2u64,
+        3u64,
+        4u64
+    );
     require_true(!w_bad.valid);
 
     // Valid DllImport closed sum (5 variants, 11 payload fields)
-    let dll_variants: [|loc|::VariantSpec; 5] = [
-        |loc|::VariantSpec { name_tag: 100u64, field_start: 0u64, field_len: 2u64 },
-        |loc|::VariantSpec { name_tag: 101u64, field_start: 2u64, field_len: 2u64 },
-        |loc|::VariantSpec { name_tag: 102u64, field_start: 4u64, field_len: 3u64 },
-        |loc|::VariantSpec { name_tag: 103u64, field_start: 7u64, field_len: 2u64 },
-        |loc|::VariantSpec { name_tag: 104u64, field_start: 9u64, field_len: 2u64 }
+    let dll_variants: [|native_locator_shapes|::VariantSpec; 5] = [
+        |native_locator_shapes|::VariantSpec { name_tag: 100u64, field_start: 0u64, field_len: 2u64 },
+        |native_locator_shapes|::VariantSpec { name_tag: 101u64, field_start: 2u64, field_len: 2u64 },
+        |native_locator_shapes|::VariantSpec { name_tag: 102u64, field_start: 4u64, field_len: 3u64 },
+        |native_locator_shapes|::VariantSpec { name_tag: 103u64, field_start: 7u64, field_len: 2u64 },
+        |native_locator_shapes|::VariantSpec { name_tag: 104u64, field_start: 9u64, field_len: 2u64 }
     ];
-    mutable dll_fields: [|loc|::FieldSpec; 11] = [
-        |loc|::FieldSpec {
+    mutable dll_fields: [|native_locator_shapes|::FieldSpec; 11] = [
+        |native_locator_shapes|::FieldSpec {
             name_tag: 200u64,
             is_u16: false,
             is_u8_array: true,
             width_symbol: 10u64
         },
-        |loc|::FieldSpec {
+        |native_locator_shapes|::FieldSpec {
             name_tag: 201u64,
             is_u16: false,
             is_u8_array: true,
             width_symbol: 20u64
         },
-        |loc|::FieldSpec {
+        |native_locator_shapes|::FieldSpec {
             name_tag: 200u64,
             is_u16: false,
             is_u8_array: true,
             width_symbol: 10u64
         },
-        |loc|::FieldSpec {
+        |native_locator_shapes|::FieldSpec {
             name_tag: 202u64,
             is_u16: true,
             is_u8_array: false,
             width_symbol: 0u64
         },
-        |loc|::FieldSpec {
+        |native_locator_shapes|::FieldSpec {
             name_tag: 203u64,
             is_u16: false,
             is_u8_array: true,
             width_symbol: 10u64
         },
-        |loc|::FieldSpec {
+        |native_locator_shapes|::FieldSpec {
             name_tag: 204u64,
             is_u16: false,
             is_u8_array: true,
             width_symbol: 20u64
         },
-        |loc|::FieldSpec {
+        |native_locator_shapes|::FieldSpec {
             name_tag: 205u64,
             is_u16: false,
             is_u8_array: true,
             width_symbol: 30u64
         },
-        |loc|::FieldSpec {
+        |native_locator_shapes|::FieldSpec {
             name_tag: 206u64,
             is_u16: false,
             is_u8_array: true,
             width_symbol: 10u64
         },
-        |loc|::FieldSpec {
+        |native_locator_shapes|::FieldSpec {
             name_tag: 204u64,
             is_u16: false,
             is_u8_array: true,
             width_symbol: 20u64
         },
-        |loc|::FieldSpec {
+        |native_locator_shapes|::FieldSpec {
             name_tag: 207u64,
             is_u16: false,
             is_u8_array: true,
             width_symbol: 10u64
         },
-        |loc|::FieldSpec {
+        |native_locator_shapes|::FieldSpec {
             name_tag: 208u64,
             is_u16: false,
             is_u8_array: true,
             width_symbol: 20u64
         }
     ];
-    require_true(|loc|::validate_dll_import_shape(@dll_variants[..], 5u64, @dll_fields[..], 10u64, 20u64, 30u64));
+    require_true(|native_locator_shapes|::validate_dll_import_shape(@dll_variants[..], 5u64, @dll_fields[..], 10u64, 20u64, 30u64));
 
     // Drifting ordinal type fails closed
-    dll_fields[3u64] = |loc|::FieldSpec {
+    dll_fields[3u64] = |native_locator_shapes|::FieldSpec {
         name_tag: 202u64,
         is_u16: false,
         is_u8_array: false,
         width_symbol: 0u64
     };
-    require_true(!|loc|::validate_dll_import_shape(@dll_variants[..], 5u64, @dll_fields[..], 10u64, 20u64, 30u64));
+    require_true(!|native_locator_shapes|::validate_dll_import_shape(@dll_variants[..], 5u64, @dll_fields[..], 10u64, 20u64, 30u64));
 
     // Valid ForeignExport closed sum (5 variants, 11 payload fields)
-    let exp_variants: [|loc|::VariantSpec; 5] = [
-        |loc|::VariantSpec { name_tag: 100u64, field_start: 0u64, field_len: 2u64 },
-        |loc|::VariantSpec { name_tag: 101u64, field_start: 2u64, field_len: 3u64 },
-        |loc|::VariantSpec { name_tag: 102u64, field_start: 5u64, field_len: 3u64 },
-        |loc|::VariantSpec { name_tag: 105u64, field_start: 8u64, field_len: 2u64 },
-        |loc|::VariantSpec { name_tag: 106u64, field_start: 10u64, field_len: 1u64 }
+    let exp_variants: [|native_locator_shapes|::VariantSpec; 5] = [
+        |native_locator_shapes|::VariantSpec { name_tag: 100u64, field_start: 0u64, field_len: 2u64 },
+        |native_locator_shapes|::VariantSpec { name_tag: 101u64, field_start: 2u64, field_len: 3u64 },
+        |native_locator_shapes|::VariantSpec { name_tag: 102u64, field_start: 5u64, field_len: 3u64 },
+        |native_locator_shapes|::VariantSpec { name_tag: 105u64, field_start: 8u64, field_len: 2u64 },
+        |native_locator_shapes|::VariantSpec { name_tag: 106u64, field_start: 10u64, field_len: 1u64 }
     ];
-    let exp_fields: [|loc|::FieldSpec; 11] = [
-        |loc|::FieldSpec {
+    let exp_fields: [|native_locator_shapes|::FieldSpec; 11] = [
+        |native_locator_shapes|::FieldSpec {
             name_tag: 201u64,
             is_u16: false,
             is_u8_array: true,
             width_symbol: 10u64
         },
-        |loc|::FieldSpec {
+        |native_locator_shapes|::FieldSpec {
             name_tag: 209u64,
             is_u16: false,
             is_u8_array: true,
             width_symbol: 30u64
         },
-        |loc|::FieldSpec {
+        |native_locator_shapes|::FieldSpec {
             name_tag: 202u64,
             is_u16: true,
             is_u8_array: false,
             width_symbol: 0u64
         },
-        |loc|::FieldSpec {
+        |native_locator_shapes|::FieldSpec {
             name_tag: 201u64,
             is_u16: false,
             is_u8_array: true,
             width_symbol: 10u64
         },
-        |loc|::FieldSpec {
+        |native_locator_shapes|::FieldSpec {
             name_tag: 209u64,
             is_u16: false,
             is_u8_array: true,
             width_symbol: 30u64
         },
-        |loc|::FieldSpec {
+        |native_locator_shapes|::FieldSpec {
             name_tag: 204u64,
             is_u16: false,
             is_u8_array: true,
             width_symbol: 10u64
         },
-        |loc|::FieldSpec {
+        |native_locator_shapes|::FieldSpec {
             name_tag: 205u64,
             is_u16: false,
             is_u8_array: true,
             width_symbol: 20u64
         },
-        |loc|::FieldSpec {
+        |native_locator_shapes|::FieldSpec {
             name_tag: 209u64,
             is_u16: false,
             is_u8_array: true,
             width_symbol: 30u64
         },
-        |loc|::FieldSpec {
+        |native_locator_shapes|::FieldSpec {
             name_tag: 204u64,
             is_u16: false,
             is_u8_array: true,
             width_symbol: 10u64
         },
-        |loc|::FieldSpec {
+        |native_locator_shapes|::FieldSpec {
             name_tag: 209u64,
             is_u16: false,
             is_u8_array: true,
             width_symbol: 30u64
         },
-        |loc|::FieldSpec {
+        |native_locator_shapes|::FieldSpec {
             name_tag: 208u64,
             is_u16: false,
             is_u8_array: true,
             width_symbol: 10u64
         }
     ];
-    require_true(|loc|::validate_foreign_export_shape(@exp_variants[..], 5u64, @exp_fields[..], 10u64, 20u64, 30u64));
+    require_true(|native_locator_shapes|::validate_foreign_export_shape(@exp_variants[..], 5u64, @exp_fields[..], 10u64, 20u64, 30u64));
 
     // FunctionFieldBinding exact shape validation
-    let ff_fields: [|loc|::FunctionFieldBindingField; 2] = [
-        |loc|::FunctionFieldBindingField { name_tag: 300u64, is_erased: false, reflection_role: 1u64 },
-        |loc|::FunctionFieldBindingField { name_tag: 301u64, is_erased: false, reflection_role: 2u64 }
+    let ff_fields: [|native_locator_shapes|::FunctionFieldBindingField; 2] = [
+        |native_locator_shapes|::FunctionFieldBindingField { name_tag: 300u64, is_erased: false, reflection_role: 1u64 },
+        |native_locator_shapes|::FunctionFieldBindingField { name_tag: 301u64, is_erased: false, reflection_role: 2u64 }
     ];
-    require_true(|loc|::validate_function_field_binding_shape(@ff_fields[..], 2u64, true, true, false));
-    require_true(!|loc|::validate_function_field_binding_shape(@ff_fields[..], 2u64, true, true, true));
+    require_true(|native_locator_shapes|::validate_function_field_binding_shape(@ff_fields[..], 2u64, true, true, false));
+    require_true(!|native_locator_shapes|::validate_function_field_binding_shape(@ff_fields[..], 2u64, true, true, true));
 }
 
 public machine test_binding_snapshot_survives_in_place_replacement()
@@ -298,16 +310,16 @@ public machine test_wired_all_native_locators_and_expression_spans_entrypoints()
 {
     // expression_span_storage.omg through facade
     let caps: [u64; 3] = [10u64, 20u64, 30u64];
-    require_true(|ep|::find_capture_position_loop(@caps[..], 0u64, 3u64, 20u64) == 1u64);
-    require_true(|ep|::find_capture_position_loop(@caps[..], 0u64, 3u64, 99u64) == 3u64);
+    require_true(|native_locators_and_expression_spans|::find_capture_position_loop(@caps[..], 0u64, 3u64, 20u64) == 1u64);
+    require_true(|native_locators_and_expression_spans|::find_capture_position_loop(@caps[..], 0u64, 3u64, 99u64) == 3u64);
     mutable arena: [u64; 8] = [1u64, 2u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
     let source: |spans|::SpanSlice = |spans|::SpanSlice { start: 0u64, len: 2u64 };
-    let snap: |spans|::SpanUpdateResult = |ep|::snapshot_span_fast(@mutable arena[..], 2u64, source);
-    require_true(snap.arena_len == 4u64 && snap.span.start == 2u64 && snap.span.len == 2u64);
+    let span_update_result: |spans|::SpanUpdateResult = |native_locators_and_expression_spans|::snapshot_span_fast(@mutable arena[..], 2u64, source);
+    require_true(span_update_result.arena_len == 4u64 && span_update_result.span.start == 2u64 && span_update_result.span.len == 2u64);
 
     // native_locator_shapes.omg through facade
-    let empty_params: [|loc|::WidthParam; 0] = [];
-    require_true(!|ep|::validate_named_width_parameters(@empty_params[..], 0u64, 1u64, 2u64, 3u64).valid);
-    let empty_fields: [|loc|::FunctionFieldBindingField; 0] = [];
-    require_true(!|ep|::validate_function_field_binding_shape(@empty_fields[..], 0u64, false, true, false));
+    let empty_parameters: [|native_locator_shapes|::WidthParam; 0] = [];
+    require_true(!|native_locators_and_expression_spans|::validate_named_width_parameters(@empty_parameters[..], 0u64, 1u64, 2u64, 3u64).valid);
+    let empty_fields: [|native_locator_shapes|::FunctionFieldBindingField; 0] = [];
+    require_true(!|native_locators_and_expression_spans|::validate_function_field_binding_shape(@empty_fields[..], 0u64, false, true, false));
 }

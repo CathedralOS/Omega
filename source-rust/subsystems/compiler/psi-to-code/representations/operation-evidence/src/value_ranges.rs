@@ -1191,9 +1191,9 @@ fn extract_machine_facts(
     } else {
         let mut param_bounds: Vec<(ValueId, Option<ValueRange>)> =
             Vec::with_capacity(machine.parameters.len());
-        for param in &machine.parameters {
-            if let Some(base) = ValueRange::from_scalar_type(param.scalar_type) {
-                param_bounds.push((param.id, Some(base)));
+        for parameter in &machine.parameters {
+            if let Some(base) = ValueRange::from_scalar_type(parameter.scalar_type) {
+                param_bounds.push((parameter.id, Some(base)));
             }
         }
         if param_bounds.is_empty() {
@@ -1257,17 +1257,17 @@ fn integer_value_to_i128(value: IntegerValue) -> Option<i128> {
     }
 }
 
-fn math_literal_to_i128(lit: IntegerMathLiteral) -> Option<i128> {
-    if lit.negative() {
-        if lit.magnitude() == (i128::MAX as u128) + 1 {
+fn math_literal_to_i128(literal: IntegerMathLiteral) -> Option<i128> {
+    if literal.negative() {
+        if literal.magnitude() == (i128::MAX as u128) + 1 {
             Some(i128::MIN)
         } else {
-            i128::try_from(lit.magnitude())
+            i128::try_from(literal.magnitude())
                 .ok()
                 .map(|magnitude| -magnitude)
         }
     } else {
-        i128::try_from(lit.magnitude()).ok()
+        i128::try_from(literal.magnitude()).ok()
     }
 }
 
@@ -1619,9 +1619,9 @@ mod tests {
 
     #[test]
     fn value_range_bit_widths() {
-        let r0 = ValueRange::new(0, 0).unwrap();
-        assert_eq!(r0.unsigned_bit_width(), Some(0));
-        assert_eq!(r0.signed_bit_width(), Some(1));
+        let value_range_0 = ValueRange::new(0, 0).unwrap();
+        assert_eq!(value_range_0.unsigned_bit_width(), Some(0));
+        assert_eq!(value_range_0.signed_bit_width(), Some(1));
 
         let r15 = ValueRange::new(0, 15).unwrap();
         assert_eq!(r15.unsigned_bit_width(), Some(4));
@@ -1967,12 +1967,12 @@ mod tests {
 
         // Branch-guard refinements.
         let c0 = ValueRange::new(0, 0).unwrap();
-        let c255 = ValueRange::new(255, 255).unwrap();
+        let value_range_255 = ValueRange::new(255, 255).unwrap();
         let (x_ge0, _) = i64_carrier.refine_less_than(c0, false);
         assert_eq!(x_ge0, ValueRange::new(0, i64::MAX as i128));
-        let (x_le255, _) = x_ge0.unwrap().refine_less_or_equal(c255, true);
+        let (x_le255, _) = x_ge0.unwrap().refine_less_or_equal(value_range_255, true);
         assert_eq!(x_le255, ValueRange::new(0, 255));
-        let (x_gt255, _) = x_ge0.unwrap().refine_less_or_equal(c255, false);
+        let (x_gt255, _) = x_ge0.unwrap().refine_less_or_equal(value_range_255, false);
         assert_eq!(x_gt255, ValueRange::new(256, i64::MAX as i128));
     }
 

@@ -225,12 +225,12 @@ mod tests {
 
         let first_offset = text.find("FIRST").unwrap();
         let second_offset = text.find("SECOND").unwrap();
-        let first_decl = source_admission::RetainedDeclaration::from_source_occurrence(
+        let first_declaration = source_admission::RetainedDeclaration::from_source_occurrence(
             source_file.clone(),
             source_text::Span::new(first_offset, first_offset + "FIRST".len()),
             symbols::SymbolKind::Const,
         );
-        let second_decl = source_admission::RetainedDeclaration::from_source_occurrence(
+        let second_declaration = source_admission::RetainedDeclaration::from_source_occurrence(
             source_file,
             source_text::Span::new(second_offset, second_offset + "SECOND".len()),
             symbols::SymbolKind::Const,
@@ -240,12 +240,12 @@ mod tests {
             read: vec![
                 source_compiler::publication::ConstantRead {
                     name: Box::from("FIRST"),
-                    declaration: Some(first_decl),
+                    declaration: Some(first_declaration),
                     value: Some("u64:4".to_owned().into()),
                 },
                 source_compiler::publication::ConstantRead {
                     name: Box::from("SECOND"),
-                    declaration: Some(second_decl),
+                    declaration: Some(second_declaration),
                     value: Some("u64:9".to_owned().into()),
                 },
             ],

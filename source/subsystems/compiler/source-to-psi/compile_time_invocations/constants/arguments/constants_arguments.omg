@@ -211,14 +211,14 @@ public machine carrier_requires_predicate_check_with_scratch(
                                     false ->
                                         match count.kind == CARRIER_FIXED_ARRAY {
                                             true -> {
-                                                let elem: u64 = count.element_index;
-                                                let pushed_sp: u64 = match elem < nodes.length {
+                                                let element: u64 = count.element_index;
+                                                let pushed_sp: u64 = match element < nodes.length {
                                                     false -> next_sp,
                                                     true ->
-                                                        match visited[elem] == 0u8 && next_sp < stack.length {
+                                                        match visited[element] == 0u8 && next_sp < stack.length {
                                                             true -> {
-                                                                visited[elem] = 1u8;
-                                                                stack[next_sp] = elem;
+                                                                visited[element] = 1u8;
+                                                                stack[next_sp] = element;
                                                                 next_sp + 1u64
                                                             },
                                                             false -> next_sp
@@ -319,36 +319,51 @@ public machine resolve_const_carrier_with_scratch(
                 match count.has_domains && !count.domains_closed {
                     true -> CarrierResolution { supported: false, requires_checked_eval: false },
                     false -> {
-                        let req_here: bool8 = acc_requires || count.has_domains;
+                        let requirement_here: bool8 = acc_requires || count.has_domains;
                         match count.kind == CARRIER_NAMED {
                             true -> {
-                                let sub_pos: u64 = match use_subs {
+                                let subtraction_position: u64 = match use_subs {
                                     true -> find_sub_row(subs, count.symbol, 0u64),
                                     false -> subs.length
                                 };
-                                match sub_pos < subs.length {
+                                match subtraction_position < subs.length {
                                     true -> {
-                                        let sub: CarrierSubRow = subs[sub_pos];
-                                        match sub.binding_kind == SUB_TYPE_REF {
-                                            true -> walk(nodes, field_refs, subs, sub.target_ref, allow_agg, req_here, false, rem_hops - 1u64, stack, visited),
+                                        let carrier_subtraction_row: CarrierSubRow = subs[subtraction_position];
+                                        match carrier_subtraction_row.binding_kind == SUB_TYPE_REF {
+                                            true ->
+                                                walk(
+                                                    nodes,
+                                                    field_refs,
+                                                    subs,
+                                                    carrier_subtraction_row.target_ref,
+                                                    allow_agg,
+                                                    requirement_here,
+                                                    false,
+                                                    rem_hops - 1u64,
+                                                    stack,
+                                                    visited
+                                                ),
                                             false ->
-                                                match !sub.target_valid_non_tparam {
+                                                match !carrier_subtraction_row.target_valid_non_tparam {
                                                     true -> CarrierResolution { supported: false, requires_checked_eval: false },
                                                     false ->
-                                                        match sub.target_is_builtin_int || (allow_agg && sub.target_is_builtin_bool) {
-                                                            true -> CarrierResolution { supported: true, requires_checked_eval: req_here },
+                                                        match carrier_subtraction_row.target_is_builtin_int || (allow_agg && carrier_subtraction_row.target_is_builtin_bool) {
+                                                            true -> CarrierResolution { supported: true, requires_checked_eval: requirement_here },
                                                             false ->
-                                                                match allow_agg && sub.target_has_named_ref && sub.target_named_ref < nodes.length
-                                                                        && nodes[sub.target_named_ref].is_canonical_supported {
+                                                                match allow_agg && carrier_subtraction_row.target_has_named_ref && carrier_subtraction_row.target_named_ref < nodes.length
+                                                                        && nodes[carrier_subtraction_row.target_named_ref].is_canonical_supported {
                                                                     true -> {
-                                                                        let pred: bool8 = carrier_requires_predicate_check_with_scratch(
+                                                                        let predicate: bool8 = carrier_requires_predicate_check_with_scratch(
                                                                             nodes,
                                                                             field_refs,
-                                                                            sub.target_named_ref,
+                                                                            carrier_subtraction_row.target_named_ref,
                                                                             stack,
                                                                             visited
                                                                         );
-                                                                        CarrierResolution { supported: true, requires_checked_eval: req_here || pred }
+                                                                        CarrierResolution {
+                                                                            supported: true,
+                                                                            requires_checked_eval: requirement_here || predicate
+                                                                        }
                                                                     },
                                                                     false -> CarrierResolution { supported: false, requires_checked_eval: false }
                                                                 }
@@ -358,18 +373,21 @@ public machine resolve_const_carrier_with_scratch(
                                     },
                                     false ->
                                         match count.is_builtin_int || (allow_agg && count.is_builtin_bool) {
-                                            true -> CarrierResolution { supported: true, requires_checked_eval: req_here },
+                                            true -> CarrierResolution { supported: true, requires_checked_eval: requirement_here },
                                             false ->
                                                 match allow_agg && count.is_canonical_supported {
                                                     true -> {
-                                                        let pred: bool8 = carrier_requires_predicate_check_with_scratch(
+                                                        let predicate: bool8 = carrier_requires_predicate_check_with_scratch(
                                                             nodes,
                                                             field_refs,
                                                             current,
                                                             stack,
                                                             visited
                                                         );
-                                                        CarrierResolution { supported: true, requires_checked_eval: req_here || pred }
+                                                        CarrierResolution {
+                                                            supported: true,
+                                                            requires_checked_eval: requirement_here || predicate
+                                                        }
                                                     },
                                                     false -> CarrierResolution { supported: false, requires_checked_eval: false }
                                                 }
@@ -381,15 +399,29 @@ public machine resolve_const_carrier_with_scratch(
                                     true ->
                                         match count.is_canonical_supported {
                                             true -> {
-                                                let pred: bool8 = carrier_requires_predicate_check_with_scratch(nodes, field_refs, current, stack, visited);
-                                                CarrierResolution { supported: true, requires_checked_eval: req_here || pred }
+                                                let predicate: bool8 = carrier_requires_predicate_check_with_scratch(nodes, field_refs, current, stack, visited);
+                                                CarrierResolution {
+                                                    supported: true,
+                                                    requires_checked_eval: requirement_here || predicate
+                                                }
                                             },
                                             false -> CarrierResolution { supported: false, requires_checked_eval: false }
                                         },
                                     false ->
                                         match count.kind == CARRIER_FIXED_ARRAY && allow_agg && count.has_closed_array_len {
                                             true ->
-                                                walk(nodes, field_refs, subs, count.element_index, true, req_here, use_subs, rem_hops - 1u64, stack, visited),
+                                                walk(
+                                                    nodes,
+                                                    field_refs,
+                                                    subs,
+                                                    count.element_index,
+                                                    true,
+                                                    requirement_here,
+                                                    use_subs,
+                                                    rem_hops - 1u64,
+                                                    stack,
+                                                    visited
+                                                ),
                                             false -> CarrierResolution { supported: false, requires_checked_eval: false }
                                         }
                                 }

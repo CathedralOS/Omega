@@ -8,10 +8,10 @@
 // - `module_psi_report/extended_operation_writers.omg`: float, SIMD, atomic, register/descriptor, activation, CallMachine, byte-sequence, and layout operation writers
 // - `module_psi_report/operation_writers.omg`: scalar, call, cleanup, element-view, and structural operation writers
 // - `module_psi_report/block_and_sync_writers.omg`: block terminators, crash guards, machine blocks, and sync projections
-use inspection/module_psi_report/format_primitives.omg as fmt;
+use inspection/module_psi_report/format_primitives.omg;
 use inspection/module_psi_report/contract_scanners.omg as scan;
 use inspection/module_psi_report/declaration_writers.omg as decl_w;
-use inspection/module_psi_report/block_and_sync_writers.omg as blk_w;
+use inspection/module_psi_report/block_and_sync_writers.omg;
 use {psi_declaration_encoding}/declarations/crash_routes.omg as routes;
 use publication/canonical_publish.omg as canon;
 use {wire}/hashes/digest_encoder.omg as digest;
@@ -27,7 +27,7 @@ use {psi_artifact_wire}/codecs/sections/contracts/provider_and_schema_catalog.om
 use {psi_artifact_wire}/codecs/sections/calling/callable_and_contract_catalog.omg as callable_contract;
 use {psi_artifact_wire}/codecs/sections/structure/machine_body_catalog.omg as machine_body;
 use inspection/inspection_records.omg as records;
-use inspection/module_inspection.omg as mi;
+use inspection/module_inspection.omg;
 use publication/closed_module.omg as closed;
 use envelope.omg;
 use {psi_publication_records}/published_entry.omg as publication;
@@ -44,29 +44,29 @@ public data ReportWriteResult [copy] {
 public machine inspect_non_scalar(
     bytes: @[u8],
     limits: |closed|::PsiLoadLimits,
-    out: @mutable [u8]
+    output_bytes: @mutable [u8]
 ) -> ReportWriteResult {
-    inspect_non_scalar_selected(bytes, limits, "artifact", out)
+    inspect_non_scalar_selected(bytes, limits, "artifact", output_bytes)
 }
 
 public machine inspect_non_scalar_selected(
     bytes: @[u8],
     limits: |closed|::PsiLoadLimits,
     selected: @[u8],
-    out: @mutable [u8]
+    output_bytes: @mutable [u8]
 ) -> ReportWriteResult {
-    transition bytes.length < 8u64 || out.length == 0u64 {
+    transition bytes.length < 8u64 || output_bytes.length == 0u64 {
         true -> ReportWriteResult { ok: false, written: 0u64 },
-        false -> inspect_non_scalar_selected_checked(bytes, limits, selected, out)
+        false -> inspect_non_scalar_selected_checked(bytes, limits, selected, output_bytes)
     }
 }
 
 machine needs_larger_report_tier(
-    inspection: @|mi|::ModuleInspection
+    inspection: @|module_inspection|::ModuleInspection
 ) -> bool8 {
     transition inspection {
-        |mi|::ModuleInspection::InvalidCatalog { status,.. } -> status == |mi|::COLLECTION_TOO_LONG_STATUS,
-        |mi|::ModuleInspection::RecordRefusal { reason } -> reason in |records|::InspectionRecords::ResourceLimit,
+        |module_inspection|::ModuleInspection::InvalidCatalog { status,.. } -> status == |module_inspection|::COLLECTION_TOO_LONG_STATUS,
+        |module_inspection|::ModuleInspection::RecordRefusal { reason } -> reason in |records|::InspectionRecords::ResourceLimit,
         _ -> false
     }
 }
@@ -80,7 +80,7 @@ machine inspect_non_scalar_selected_in(
     bytes: @[u8],
     limits: |closed|::PsiLoadLimits,
     selected: @[u8],
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     metadata: @mutable |publication|::PublishedEntryMetadata,
     tables: @mutable |catalog|::ModuleCatalogTables,
     identities: @mutable [|prefix|::IdentitySlot],
@@ -93,11 +93,11 @@ machine inspect_non_scalar_selected_in(
     native_layouts: @mutable [|layouts|::NativeLayoutRecordRow],
     allow_retry: bool8
 ) -> ReportTierOutcome {
-    let inspected: |mi|::ModuleInspection = |mi|::read(
+    let inspected: |module_inspection|::ModuleInspection = |module_inspection|::read(
         bytes,
         limits,
         identities,
-        out,
+        output_bytes,
         metadata,
         tables,
         structural_types,
@@ -109,10 +109,10 @@ machine inspect_non_scalar_selected_in(
         native_layouts
     );
     let outcome: ReportTierOutcome = match inspected {
-        |mi|::ModuleInspection::Module { summary } -> {
+        |module_inspection|::ModuleInspection::Module { summary } -> {
             let start: u64 = summary.sections.semantic_start;
             let byte_length: u64 = summary.sections.semantic_len;
-            match summary.matched_seal_count == summary.seal_count && |fmt|::has_reportable_declarations(@summary.counts) && summary.expanded_length <= tables.expanded.bytes.length
+            match summary.matched_seal_count == summary.seal_count && |format_primitives|::has_reportable_declarations(@summary.counts) && summary.expanded_length <= tables.expanded.bytes.length
                     && start <= bytes.length && byte_length <= bytes.length - start {
                 true ->
                     ReportTierOutcome::Done {
@@ -126,7 +126,7 @@ machine inspect_non_scalar_selected_in(
                             @callable_descriptors[..],
                             @machines[..],
                             selected,
-                            out
+                            output_bytes
                         )
                     },
                 false -> ReportTierOutcome::Done { result: ReportWriteResult { ok: false, written: 0 } }
@@ -145,7 +145,7 @@ machine inspect_non_scalar_selected_small(
     bytes: @[u8],
     limits: |closed|::PsiLoadLimits,
     selected: @[u8],
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     metadata: @mutable |publication|::PublishedEntryMetadata,
     tables: @mutable |catalog|::ModuleCatalogTables
 ) -> ReportTierOutcome {
@@ -163,7 +163,7 @@ machine inspect_non_scalar_selected_small(
         bytes,
         limits,
         selected,
-        out,
+        output_bytes,
         metadata,
         tables,
         @mutable identities[..],
@@ -182,7 +182,7 @@ machine inspect_non_scalar_selected_medium(
     bytes: @[u8],
     limits: |closed|::PsiLoadLimits,
     selected: @[u8],
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     metadata: @mutable |publication|::PublishedEntryMetadata,
     tables: @mutable |catalog|::ModuleCatalogTables
 ) -> ReportTierOutcome {
@@ -200,7 +200,7 @@ machine inspect_non_scalar_selected_medium(
         bytes,
         limits,
         selected,
-        out,
+        output_bytes,
         metadata,
         tables,
         @mutable identities[..],
@@ -219,7 +219,7 @@ machine inspect_non_scalar_selected_large(
     bytes: @[u8],
     limits: |closed|::PsiLoadLimits,
     selected: @[u8],
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     metadata: @mutable |publication|::PublishedEntryMetadata,
     tables: @mutable |catalog|::ModuleCatalogTables
 ) -> ReportWriteResult {
@@ -237,7 +237,7 @@ machine inspect_non_scalar_selected_large(
             bytes,
             limits,
             selected,
-            out,
+            output_bytes,
             metadata,
             tables,
             @mutable identities[..],
@@ -260,26 +260,26 @@ machine inspect_non_scalar_selected_checked(
     bytes: @[u8],
     limits: |closed|::PsiLoadLimits,
     selected: @[u8],
-    out: @mutable [u8]
+    output_bytes: @mutable [u8]
 ) -> ReportWriteResult {
     mutable metadata: |publication|::PublishedEntryMetadata;
     mutable tables: |catalog|::ModuleCatalogTables;
     let outcome: ReportWriteResult = match {
         bytes.length <= 32768u64 ->
-            match inspect_non_scalar_selected_small(bytes, limits, selected, out, @mutable metadata, @mutable tables) {
+            match inspect_non_scalar_selected_small(bytes, limits, selected, output_bytes, @mutable metadata, @mutable tables) {
                 ReportTierOutcome::Done { result } -> result,
                 ReportTierOutcome::Retry ->
-                    match inspect_non_scalar_selected_medium(bytes, limits, selected, out, @mutable metadata, @mutable tables) {
+                    match inspect_non_scalar_selected_medium(bytes, limits, selected, output_bytes, @mutable metadata, @mutable tables) {
                         ReportTierOutcome::Done { result } -> result,
-                        ReportTierOutcome::Retry -> inspect_non_scalar_selected_large(bytes, limits, selected, out, @mutable metadata, @mutable tables)
+                        ReportTierOutcome::Retry -> inspect_non_scalar_selected_large(bytes, limits, selected, output_bytes, @mutable metadata, @mutable tables)
                     }
             },
         bytes.length <= 524288u64 ->
-            match inspect_non_scalar_selected_medium(bytes, limits, selected, out, @mutable metadata, @mutable tables) {
+            match inspect_non_scalar_selected_medium(bytes, limits, selected, output_bytes, @mutable metadata, @mutable tables) {
                 ReportTierOutcome::Done { result } -> result,
-                ReportTierOutcome::Retry -> inspect_non_scalar_selected_large(bytes, limits, selected, out, @mutable metadata, @mutable tables)
+                ReportTierOutcome::Retry -> inspect_non_scalar_selected_large(bytes, limits, selected, output_bytes, @mutable metadata, @mutable tables)
             },
-        _ -> inspect_non_scalar_selected_large(bytes, limits, selected, out, @mutable metadata, @mutable tables)
+        _ -> inspect_non_scalar_selected_large(bytes, limits, selected, output_bytes, @mutable metadata, @mutable tables)
     };
     outcome
 }
@@ -290,43 +290,43 @@ machine inspect_non_scalar_selected_checked(
 public machine format_module_summary(
     semantic: @[u8],
     identities: @[|prefix|::IdentitySlot],
-    summary: @|mi|::ModuleSummary,
+    summary: @|module_inspection|::ModuleSummary,
     tables: @|catalog|::ModuleCatalogTables,
     structural_types: @[|structural|::StructuralRow],
     boundary_machines: @[|access_calling|::BoundaryMachineRow],
     callable_descriptors: @[|callable_contract|::MachineDescriptorRow],
     machines: @[|catalog|::MachineEntryRow],
-    out: @mutable [u8]
+    output_bytes: @mutable [u8]
 ) -> ReportWriteResult {
-    format_summary(semantic, identities, summary, tables, structural_types, boundary_machines, callable_descriptors, machines, "None", out)
+    format_summary(semantic, identities, summary, tables, structural_types, boundary_machines, callable_descriptors, machines, "None", output_bytes)
 }
 
 public machine format_module_summary_selected(
     semantic: @[u8],
     identities: @[|prefix|::IdentitySlot],
-    summary: @|mi|::ModuleSummary,
+    summary: @|module_inspection|::ModuleSummary,
     tables: @|catalog|::ModuleCatalogTables,
     structural_types: @[|structural|::StructuralRow],
     boundary_machines: @[|access_calling|::BoundaryMachineRow],
     callable_descriptors: @[|callable_contract|::MachineDescriptorRow],
     machines: @[|catalog|::MachineEntryRow],
     selected: @[u8],
-    out: @mutable [u8]
+    output_bytes: @mutable [u8]
 ) -> ReportWriteResult {
-    format_summary(semantic, identities, summary, tables, structural_types, boundary_machines, callable_descriptors, machines, selected, out)
+    format_summary(semantic, identities, summary, tables, structural_types, boundary_machines, callable_descriptors, machines, selected, output_bytes)
 }
 
 machine format_summary(
     semantic: @[u8],
     identities: @[|prefix|::IdentitySlot],
-    summary: @|mi|::ModuleSummary,
+    summary: @|module_inspection|::ModuleSummary,
     tables: @|catalog|::ModuleCatalogTables,
     structural_types: @[|structural|::StructuralRow],
     boundary_machines: @[|access_calling|::BoundaryMachineRow],
     callable_descriptors: @[|callable_contract|::MachineDescriptorRow],
     machines: @[|catalog|::MachineEntryRow],
     selected: @[u8],
-    out: @mutable [u8]
+    output_bytes: @mutable [u8]
 ) -> ReportWriteResult {
     let counts: |catalog|::ModuleSectionCounts = summary.counts;
     let id_count: u64 = summary.identity_count;
@@ -353,24 +353,62 @@ machine format_summary(
             let live_candidates: @[|provider_schema|::ProviderCandidateRow] = @tables.provider_candidates[0u64..pc_count];
             let live_descriptors: @[|callable_contract|::MachineDescriptorRow] = @callable_descriptors[0u64..cd_count];
             let live_machines: @[|catalog|::MachineEntryRow] = @machines[0u64..mc_count];
-            match |fmt|::validate_identity_slots(semantic, live_identities, 0u64) {
+            match |format_primitives|::validate_identity_slots(semantic, live_identities, 0u64) {
                 false -> ReportWriteResult { ok: false, written: 0u64 },
                 true -> {
-                    mutable cursor: |fmt|::ReportCursor = |fmt|::ReportCursor { pos: 0u64, ok: true };
-                    |fmt|::write_header(@mutable cursor, out, summary.entry, selected);
-                    |fmt|::write_provider_candidates(@mutable cursor, out, semantic, live_identities, live_candidates, 0u64);
-                    |fmt|::write_provider_exports(@mutable cursor, out, semantic, live_identities, @tables.provider_exports[..export_count]);
-                    |decl_w|::write_structural_types(@mutable cursor, out, semantic, live_identities, live_types, 0u64);
-                    |decl_w|::write_structural_domains(@mutable cursor, out, semantic, live_identities, @tables.structural_domains[0u64..sd_count], 0u64);
-                    |decl_w|::write_services(@mutable cursor, out, semantic, live_identities, live_services, @tables.service_parents[0u64..sp_count], 0u64);
-                    |decl_w|::write_boundary_machines(@mutable cursor, out, semantic, live_identities, live_types, live_services, live_boundaries, 0u64);
-                    write_machines(@mutable cursor, out, semantic, live_identities, live_types, live_services, live_boundaries, live_machines, 0u64);
-                    |blk_w|::write_synchronization_projection(@mutable cursor, out, semantic, summary, live_machines, live_candidates, live_descriptors);
-                    |fmt|::write_slice(@mutable cursor, out, "psi control-v1 ");
-                    mutable control: |machine_body|::MachineSyncScanState = |machine_body|::zero_machine_sync_scan_state();
-                    |blk_w|::write_sync_machines(
+                    mutable cursor: |format_primitives|::ReportCursor = |format_primitives|::ReportCursor { pos: 0u64, ok: true };
+                    |format_primitives|::write_header(@mutable cursor, output_bytes, summary.entry, selected);
+                    |format_primitives|::write_provider_candidates(@mutable cursor, output_bytes, semantic, live_identities, live_candidates, 0u64);
+                    |format_primitives|::write_provider_exports(
                         @mutable cursor,
-                        out,
+                        output_bytes,
+                        semantic,
+                        live_identities,
+                        @tables.provider_exports[..export_count]
+                    );
+                    |decl_w|::write_structural_types(@mutable cursor, output_bytes, semantic, live_identities, live_types, 0u64);
+                    |decl_w|::write_structural_domains(
+                        @mutable cursor,
+                        output_bytes,
+                        semantic,
+                        live_identities,
+                        @tables.structural_domains[0u64..sd_count],
+                        0u64
+                    );
+                    |decl_w|::write_services(
+                        @mutable cursor,
+                        output_bytes,
+                        semantic,
+                        live_identities,
+                        live_services,
+                        @tables.service_parents[0u64..sp_count],
+                        0u64
+                    );
+                    |decl_w|::write_boundary_machines(
+                        @mutable cursor,
+                        output_bytes,
+                        semantic,
+                        live_identities,
+                        live_types,
+                        live_services,
+                        live_boundaries,
+                        0u64
+                    );
+                    write_machines(@mutable cursor, output_bytes, semantic, live_identities, live_types, live_services, live_boundaries, live_machines, 0u64);
+                    |block_and_sync_writers|::write_synchronization_projection(
+                        @mutable cursor,
+                        output_bytes,
+                        semantic,
+                        summary,
+                        live_machines,
+                        live_candidates,
+                        live_descriptors
+                    );
+                    |format_primitives|::write_slice(@mutable cursor, output_bytes, "psi control-v1 ");
+                    mutable control: |machine_body|::MachineSyncScanState = |machine_body|::zero_machine_sync_scan_state();
+                    |block_and_sync_writers|::write_sync_machines(
+                        @mutable cursor,
+                        output_bytes,
                         semantic,
                         live_machines,
                         false,
@@ -378,9 +416,9 @@ machine format_summary(
                         @mutable control,
                         0u64
                     );
-                    |fmt|::write_byte(@mutable cursor, out, 10u8);
+                    |format_primitives|::write_byte(@mutable cursor, output_bytes, 10u8);
                     let fp: [u8; 32] = summary.identity.program_fingerprint;
-                    |fmt|::write_fingerprint(@mutable cursor, out, @fp);
+                    |format_primitives|::write_fingerprint(@mutable cursor, output_bytes, @fp);
                     match cursor.ok {
                         true -> ReportWriteResult { ok: true, written: cursor.pos },
                         false -> ReportWriteResult { ok: false, written: 0u64 }
@@ -397,8 +435,8 @@ machine format_summary(
 // ============================================================================
 
 machine write_machines(
-    cursor: @mutable |fmt|::ReportCursor,
-    out: @mutable [u8],
+    cursor: @mutable |format_primitives|::ReportCursor,
+    output_bytes: @mutable [u8],
     semantic: @[u8],
     identities: @[|prefix|::IdentitySlot],
     types_table: @[|structural|::StructuralRow],
@@ -431,45 +469,53 @@ machine write_machines(
                     mutable body_reader: |wire|::WireReader = |wire|::WireReader { offset: body_start + 9u64 };
                     let attachment: |wire|::ReadOptIdResult = |wire|::read_optional_id(@mutable body_reader, body_bytes);
                     let contract_bytes: @[u8] = @semantic[contract_start..contract_end];
-                    let offsets: |fmt|::ContractReportOffsets = scan_contract_report_offsets(contract_bytes);
+                    let offsets: |format_primitives|::ContractReportOffsets = scan_contract_report_offsets(contract_bytes);
                     match attachment.status == |codec|::CODEC_OK && body_reader.offset <= body_end && offsets.ok {
                         false -> {
                             cursor.ok = false;
                         },
                         true -> {
-                            |fmt|::write_slice(cursor, out, "machine id=machine:");
-                            |fmt|::write_u64(cursor, out, row.body.machine_id);
-                            |fmt|::write_slice(cursor, out, " attachment=");
-                            |fmt|::write_attachment_identity(cursor, out, semantic, identities, types_table, attachment.present, attachment.value);
-                            |fmt|::write_slice(cursor, out, " result=");
+                            |format_primitives|::write_slice(cursor, output_bytes, "machine id=machine:");
+                            |format_primitives|::write_u64(cursor, output_bytes, row.body.machine_id);
+                            |format_primitives|::write_slice(cursor, output_bytes, " attachment=");
+                            |format_primitives|::write_attachment_identity(
+                                cursor,
+                                output_bytes,
+                                semantic,
+                                identities,
+                                types_table,
+                                attachment.present,
+                                attachment.value
+                            );
+                            |format_primitives|::write_slice(cursor, output_bytes, " result=");
                             match row.contract.result_tag {
-                                |callable_contract|::MACHINE_RESULT_UNIT -> |fmt|::write_slice(cursor, out, "unit"),
-                                |callable_contract|::MACHINE_RESULT_SCALAR -> |fmt|::write_slice(cursor, out, "scalar"),
-                                |callable_contract|::MACHINE_RESULT_STRUCTURAL -> |fmt|::write_slice(cursor, out, "structural"),
+                                |callable_contract|::MACHINE_RESULT_UNIT -> |format_primitives|::write_slice(cursor, output_bytes, "unit"),
+                                |callable_contract|::MACHINE_RESULT_SCALAR -> |format_primitives|::write_slice(cursor, output_bytes, "scalar"),
+                                |callable_contract|::MACHINE_RESULT_STRUCTURAL -> |format_primitives|::write_slice(cursor, output_bytes, "structural"),
                                 _ -> {
                                     cursor.ok = false;
                                 }
                             };
-                            |fmt|::write_slice(cursor, out, " services=");
-                            |decl_w|::write_service_ceiling(cursor, out, semantic, identities, services, contract_bytes, offsets.ceiling_offset);
-                            |fmt|::write_byte(cursor, out, 10u8);
+                            |format_primitives|::write_slice(cursor, output_bytes, " services=");
+                            |decl_w|::write_service_ceiling(cursor, output_bytes, semantic, identities, services, contract_bytes, offsets.ceiling_offset);
+                            |format_primitives|::write_byte(cursor, output_bytes, 10u8);
 
                             // Field 4 (`ranked_scc`): emit `control_cycle` BEFORE `signature`.
-                            write_control_cycles(cursor, out, row.body.machine_id, @mutable body_reader, body_bytes);
+                            write_control_cycles(cursor, output_bytes, row.body.machine_id, @mutable body_reader, body_bytes);
 
-                            |fmt|::write_slice(cursor, out, "signature machine=machine:");
-                            |fmt|::write_u64(cursor, out, row.body.machine_id);
-                            |fmt|::write_slice(cursor, out, " runtime_scalars=");
-                            |decl_w|::write_value_declarations_debug(cursor, out, contract_bytes, offsets.params_offset);
-                            |fmt|::write_slice(cursor, out, " erased_scalars=");
-                            |decl_w|::write_value_declarations_debug(cursor, out, contract_bytes, offsets.erased_scalars_offset);
-                            |fmt|::write_slice(cursor, out, " erased_proofs=");
-                            |decl_w|::write_erased_proof_formals(cursor, out, semantic, identities, contract_bytes, offsets.erased_proofs_offset);
-                            |fmt|::write_byte(cursor, out, 10u8);
+                            |format_primitives|::write_slice(cursor, output_bytes, "signature machine=machine:");
+                            |format_primitives|::write_u64(cursor, output_bytes, row.body.machine_id);
+                            |format_primitives|::write_slice(cursor, output_bytes, " runtime_scalars=");
+                            |decl_w|::write_value_declarations_debug(cursor, output_bytes, contract_bytes, offsets.params_offset);
+                            |format_primitives|::write_slice(cursor, output_bytes, " erased_scalars=");
+                            |decl_w|::write_value_declarations_debug(cursor, output_bytes, contract_bytes, offsets.erased_scalars_offset);
+                            |format_primitives|::write_slice(cursor, output_bytes, " erased_proofs=");
+                            |decl_w|::write_erased_proof_formals(cursor, output_bytes, semantic, identities, contract_bytes, offsets.erased_proofs_offset);
+                            |format_primitives|::write_byte(cursor, output_bytes, 10u8);
 
                             |decl_w|::write_structural_parameters(
                                 cursor,
-                                out,
+                                output_bytes,
                                 semantic,
                                 identities,
                                 types_table,
@@ -477,7 +523,7 @@ machine write_machines(
                                 contract_bytes,
                                 offsets.struct_params_offset
                             );
-                            |decl_w|::write_entry_claims(cursor, out, row.body.machine_id, contract_bytes, offsets.entry_claims_offset);
+                            |decl_w|::write_entry_claims(cursor, output_bytes, row.body.machine_id, contract_bytes, offsets.entry_claims_offset);
 
                             // Skip fields 5..11 and stream field 12 (`blocks`), failing closed on any leftover bytes.
                             let skip_status: u8 = match cursor.ok {
@@ -489,9 +535,9 @@ machine write_machines(
                                     cursor.ok = false;
                                 },
                                 true -> {
-                                    |blk_w|::write_machine_blocks(
+                                    |block_and_sync_writers|::write_machine_blocks(
                                         cursor,
-                                        out,
+                                        output_bytes,
                                         semantic,
                                         identities,
                                         types_table,
@@ -514,7 +560,7 @@ machine write_machines(
                     };
                 }
             };
-            write_machines(cursor, out, semantic, identities, types_table, services, boundaries, machines, index + 1u64)
+            write_machines(cursor, output_bytes, semantic, identities, types_table, services, boundaries, machines, index + 1u64)
         }
     };
 }
@@ -525,8 +571,8 @@ machine write_machines(
 
 machine scan_contract_report_offsets(
     bytes: @[u8]
-) -> |fmt|::ContractReportOffsets {
-    let fail: |fmt|::ContractReportOffsets = |fmt|::ContractReportOffsets {
+) -> |format_primitives|::ContractReportOffsets {
+    let fail: |format_primitives|::ContractReportOffsets = |format_primitives|::ContractReportOffsets {
         ok: false,
         params_offset: 0u64,
         struct_params_offset: 0u64,
@@ -538,29 +584,29 @@ machine scan_contract_report_offsets(
     mutable full_reader: |wire|::WireReader = |wire|::WireReader { offset: 0u64 };
     mutable check_summary: |callable_contract|::MachineContractSummary = |callable_contract|::zero_machine_contract_summary();
     let full_status: u8 = |callable_contract|::decode_machine_contract(@mutable full_reader, bytes, @mutable check_summary);
-    let outcome: |fmt|::ContractReportOffsets = match full_status == |codec|::CODEC_OK && full_reader.offset == bytes.length {
+    let outcome: |format_primitives|::ContractReportOffsets = match full_status == |codec|::CODEC_OK && full_reader.offset == bytes.length {
         false -> fail,
         true -> {
             mutable reader: |wire|::WireReader = |wire|::WireReader { offset: 0u64 };
             // 1. contract_id
             let id_s: u8 = |wire|::read_id(@mutable reader, bytes).status;
             // 2. declaration
-            let has_decl: |wire|::ReadBoolResult = match id_s == |codec|::CODEC_OK {
+            let has_declaration: |wire|::ReadBoolResult = match id_s == |codec|::CODEC_OK {
                 true -> |wire|::read_bool(@mutable reader, bytes),
                 false -> |wire|::ReadBoolResult { status: id_s, value: false }
             };
-            let decl_s: u8 = match {
-                has_decl.status != |codec|::CODEC_OK -> has_decl.status,
+            let declaration_status: u8 = match {
+                has_declaration.status != |codec|::CODEC_OK -> has_declaration.status,
                 _ ->
-                    match has_decl.value {
+                    match has_declaration.value {
                         true -> |scan|::skip_checked_machine_declaration(@mutable reader, bytes),
                         false -> |codec|::CODEC_OK
                     }
             };
             // 3. selected_application
-            let has_app: |wire|::ReadBoolResult = match decl_s == |codec|::CODEC_OK {
+            let has_app: |wire|::ReadBoolResult = match declaration_status == |codec|::CODEC_OK {
                 true -> |wire|::read_bool(@mutable reader, bytes),
-                false -> |wire|::ReadBoolResult { status: decl_s, value: false }
+                false -> |wire|::ReadBoolResult { status: declaration_status, value: false }
             };
             let app_s: u8 = match {
                 has_app.status != |codec|::CODEC_OK -> has_app.status,
@@ -594,14 +640,14 @@ machine scan_contract_report_offsets(
                             let struct_params_offset: u64 = reader.offset;
                             let sp_s: u8 = |scan|::skip_structural_parameters_list(@mutable reader, bytes);
                             // 7. result
-                            let res_s: u8 = match sp_s == |codec|::CODEC_OK {
+                            let result_status: u8 = match sp_s == |codec|::CODEC_OK {
                                 true -> |scan|::skip_machine_result(@mutable reader, bytes),
                                 false -> sp_s
                             };
                             // 8. result_lifetimes
-                            let rl_s: u8 = match res_s == |codec|::CODEC_OK {
+                            let rl_s: u8 = match result_status == |codec|::CODEC_OK {
                                 true -> |scan|::skip_optional_result_lifetimes(@mutable reader, bytes),
-                                false -> res_s
+                                false -> result_status
                             };
                             match rl_s != |codec|::CODEC_OK {
                                 true -> fail,
@@ -659,12 +705,12 @@ machine scan_contract_report_offsets(
                                                 false -> sync_s
                                             };
                                             // 24. termination
-                                            let term_res: |wire|::ReadU8Result = match pw_s == |codec|::CODEC_OK {
+                                            let term_result: |wire|::ReadU8Result = match pw_s == |codec|::CODEC_OK {
                                                 true -> |wire|::read_u8(@mutable reader, bytes),
                                                 false -> |wire|::ReadU8Result { status: pw_s, value: 0u8 }
                                             };
-                                            let term_s: u8 = match term_res.status == |codec|::CODEC_OK && (term_res.value == |callable_contract|::TERMINATION_NO_GUARANTEE
-                                                    || term_res.value == |callable_contract|::TERMINATION_TERMINATES) {
+                                            let term_s: u8 = match term_result.status == |codec|::CODEC_OK && (term_result.value == |callable_contract|::TERMINATION_NO_GUARANTEE
+                                                    || term_result.value == |callable_contract|::TERMINATION_TERMINATES) {
                                                 true -> |codec|::CODEC_OK,
                                                 false -> |codec|::CODEC_ERR_INVALID_TAG
                                             };
@@ -692,7 +738,7 @@ machine scan_contract_report_offsets(
                                                             let ep_s: u8 = |scan|::skip_erased_proof_formals_list(@mutable reader, bytes);
                                                             match ep_s == |codec|::CODEC_OK && reader.offset <= bytes.length {
                                                                 true ->
-                                                                    |fmt|::ContractReportOffsets {
+                                                                    |format_primitives|::ContractReportOffsets {
                                                                         ok: true,
                                                                         params_offset: params_offset,
                                                                         struct_params_offset: struct_params_offset,
@@ -730,7 +776,7 @@ machine scan_contract_report_offsets(
 // This is the same traversal used by inspection. No report text is trusted.
 public machine synchronization_free(
     semantic: @[u8],
-    summary: @|mi|::ModuleSummary,
+    summary: @|module_inspection|::ModuleSummary,
     callable_descriptors: @[|callable_contract|::MachineDescriptorRow],
     machines: @[|catalog|::MachineEntryRow]
 ) -> bool8 {
@@ -745,7 +791,7 @@ public machine synchronization_free(
 // `admit_local_publication` remain fail-closed on zero-machine modules.
 public machine review_declaration_only_inventory(
     semantic: @[u8],
-    summary: @|mi|::ModuleSummary,
+    summary: @|module_inspection|::ModuleSummary,
     callable_descriptors: @[|callable_contract|::MachineDescriptorRow],
     machines: @[|catalog|::MachineEntryRow]
 ) -> bool8 {
@@ -761,7 +807,13 @@ public machine review_declaration_only_inventory(
             let empty_machines: @[|catalog|::MachineEntryRow] = @machines[..0u64];
             mutable stats: |machine_body|::MachineSyncScanState = |machine_body|::zero_machine_sync_scan_state();
             mutable unused: [u8; 1];
-            |blk_w|::observe_global_sync_rows(summary, empty_machines, @mutable stats, @mutable unused[..0u64], |machine_body|::SYNC_SCAN_STATS);
+            |block_and_sync_writers|::observe_global_sync_rows(
+                summary,
+                empty_machines,
+                @mutable stats,
+                @mutable unused[..0u64],
+                |machine_body|::SYNC_SCAN_STATS
+            );
             stats.out_ok && stats.rows == 1u64 && stats.obligations == 1u64 && stats.first_tag == 255u8
         }
     };
@@ -774,7 +826,7 @@ public machine review_declaration_only_inventory(
 // be those exact calls. This count alone never admits a site for execution.
 public machine matches_sync_obligation_count(
     semantic: @[u8],
-    summary: @|mi|::ModuleSummary,
+    summary: @|module_inspection|::ModuleSummary,
     callable_descriptors: @[|callable_contract|::MachineDescriptorRow],
     machines: @[|catalog|::MachineEntryRow],
     expected_calls: u64
@@ -787,7 +839,7 @@ public machine matches_sync_obligation_count(
 // for inspection. A suspension crossing always has its own row.
 public machine matches_execution_calls(
     semantic: @[u8],
-    summary: @|mi|::ModuleSummary,
+    summary: @|module_inspection|::ModuleSummary,
     callable_descriptors: @[|callable_contract|::MachineDescriptorRow],
     machines: @[|catalog|::MachineEntryRow],
     expected_calls: u64
@@ -805,7 +857,7 @@ public data ExecutionCalls [copy] {
 
 public machine execution_calls(
     semantic: @[u8],
-    summary: @|mi|::ModuleSummary,
+    summary: @|module_inspection|::ModuleSummary,
     callable_descriptors: @[|callable_contract|::MachineDescriptorRow],
     machines: @[|catalog|::MachineEntryRow],
     expected_calls: u64
@@ -822,7 +874,7 @@ public data ExecutionReview [copy] {
 
 public machine execution_review(
     semantic: @[u8],
-    summary: @|mi|::ModuleSummary,
+    summary: @|module_inspection|::ModuleSummary,
     callable_descriptors: @[|callable_contract|::MachineDescriptorRow],
     machines: @[|catalog|::MachineEntryRow],
     expected_calls: u64,
@@ -833,7 +885,7 @@ public machine execution_review(
 
 public machine matches_native_calls_with_exits(
     semantic: @[u8],
-    summary: @|mi|::ModuleSummary,
+    summary: @|module_inspection|::ModuleSummary,
     callable_descriptors: @[|callable_contract|::MachineDescriptorRow],
     machines: @[|catalog|::MachineEntryRow],
     expected_calls: u64,
@@ -852,7 +904,7 @@ data CallReview [copy] {
 
 machine classify_calls(
     semantic: @[u8],
-    summary: @|mi|::ModuleSummary,
+    summary: @|module_inspection|::ModuleSummary,
     callable_descriptors: @[|callable_contract|::MachineDescriptorRow],
     machines: @[|catalog|::MachineEntryRow],
     expected_calls: u64,
@@ -929,7 +981,7 @@ machine sum_machines_sync_stats(
 
 machine classify_calls_with_exits(
     semantic: @[u8],
-    summary: @|mi|::ModuleSummary,
+    summary: @|module_inspection|::ModuleSummary,
     callable_descriptors: @[|callable_contract|::MachineDescriptorRow],
     machine_rows: @[|catalog|::MachineEntryRow],
     expected_calls: u64,
@@ -951,11 +1003,24 @@ machine classify_calls_with_exits(
             let machines: @[|catalog|::MachineEntryRow] = @machine_rows[..count];
             mutable stats: |machine_body|::MachineSyncScanState = |machine_body|::zero_machine_sync_scan_state();
             mutable unused: [u8; 1];
-            |blk_w|::observe_global_sync_rows(summary, machines, @mutable stats, @mutable unused[..0u64], |machine_body|::SYNC_SCAN_STATS);
-            let local: bool8 = allow_catalog && descriptors != 0 && |blk_w|::sync_all_descriptors_local(@callable_descriptors[..descriptors], machines, 0);
+            |block_and_sync_writers|::observe_global_sync_rows(summary, machines, @mutable stats, @mutable unused[..0u64], |machine_body|::SYNC_SCAN_STATS);
+            let local: bool8 = allow_catalog && descriptors != 0 && |block_and_sync_writers|::sync_all_descriptors_local(
+                @callable_descriptors[..descriptors],
+                machines,
+                0
+            );
             match all_sync_populated(machines, 0u64) {
                 true -> sum_machines_sync_stats(machines, local, @mutable stats, 0u64),
-                false -> |blk_w|::scan_machines_sync(semantic, machines, local, |machine_body|::SYNC_SCAN_STATS, @mutable stats, @mutable unused[..0u64], 0u64)
+                false ->
+                    |block_and_sync_writers|::scan_machines_sync(
+                        semantic,
+                        machines,
+                        local,
+                        |machine_body|::SYNC_SCAN_STATS,
+                        @mutable stats,
+                        @mutable unused[..0u64],
+                        0u64
+                    )
             };
             let execution_rows: u64 = stats.catalog_calls +| stats.may_block_rows +| stats.atomic_rows;
             let reviewed: u64 = match review {
@@ -1067,7 +1132,7 @@ machine verify_publication_in(
     native_layouts: @mutable [|layouts|::NativeLayoutRecordRow],
     allow_retry: bool8
 ) -> VerifyPubTierOutcome {
-    let inspected: |mi|::ModuleInspection = |mi|::read(
+    let inspected: |module_inspection|::ModuleInspection = |module_inspection|::read(
         bytes,
         |closed|::default_load_limits(),
         identities,
@@ -1083,7 +1148,7 @@ machine verify_publication_in(
         native_layouts
     );
     let outcome: VerifyPubTierOutcome = match inspected {
-        |mi|::ModuleInspection::Module { summary } -> {
+        |module_inspection|::ModuleInspection::Module { summary } -> {
             let count: u64 = match {
                 summary.sections.marker != |envelope|::PUBLISHED_ARTIFACT_FORMAT_MARKER || !summary.sections.has_publication -> 0u64,
                 summary.matched_seal_count != summary.seal_count -> 0u64,
@@ -1260,7 +1325,7 @@ machine reopen_publication_body(
     native_layouts: @mutable [|layouts|::NativeLayoutRecordRow],
     allow_retry: bool8
 ) -> ReopenTierOutcome {
-    let inspected: |mi|::ModuleInspection = |mi|::read(
+    let inspected: |module_inspection|::ModuleInspection = |module_inspection|::read(
         bytes,
         |closed|::default_load_limits(),
         identities,
@@ -1276,7 +1341,7 @@ machine reopen_publication_body(
         native_layouts
     );
     let outcome: ReopenTierOutcome = match inspected {
-        |mi|::ModuleInspection::Module { summary } -> {
+        |module_inspection|::ModuleInspection::Module { summary } -> {
             let start: u64 = summary.sections.semantic_start;
             let byte_length: u64 = summary.sections.semantic_len;
             let selected: u64 = match summary.entry {
@@ -1518,8 +1583,8 @@ machine reopen_publication_in_checked(
 
 // Non-recursive helper so `DomainDigestEncoder` stays on a single leaf stack frame.
 machine write_single_control_cycle(
-    cursor: @mutable |fmt|::ReportCursor,
-    out: @mutable [u8],
+    cursor: @mutable |format_primitives|::ReportCursor,
+    output_bytes: @mutable [u8],
     machine_id: u64,
     reader: @mutable |wire|::WireReader,
     bytes: @[u8]
@@ -1536,14 +1601,14 @@ machine write_single_control_cycle(
                     cursor.ok = false;
                 },
                 false -> {
-                    let first_tuple: |wire|::ReadU64Result = |fmt|::skip_rank_tuple_wire(reader, bytes);
+                    let first_tuple: |wire|::ReadU64Result = |format_primitives|::skip_rank_tuple_wire(reader, bytes);
                     match first_tuple.status != |codec|::CODEC_OK {
                         true -> {
                             cursor.ok = false;
                         },
                         false -> {
                             let expected_width: u64 = first_tuple.value;
-                            let rest_status: u8 = |fmt|::skip_remaining_block_ranks_wire(reader, bytes, rank_count.value - 1u64, expected_width);
+                            let rest_status: u8 = |format_primitives|::skip_remaining_block_ranks_wire(reader, bytes, rank_count.value - 1u64, expected_width);
                             match rest_status != |codec|::CODEC_OK {
                                 true -> {
                                     cursor.ok = false;
@@ -1558,7 +1623,13 @@ machine write_single_control_cycle(
                                             mutable enc: |digest|::DomainDigestEncoder;
                                             |digest|::dde_init(@mutable enc, "psi.control-cycle.topology.v1\0");
                                             |digest|::dde_u64(@mutable enc, machine_id);
-                                            let edges_status: u8 = |fmt|::hash_rank_edges_wire(reader, bytes, @mutable enc, edge_count.value, expected_width);
+                                            let edges_status: u8 = |format_primitives|::hash_rank_edges_wire(
+                                                reader,
+                                                bytes,
+                                                @mutable enc,
+                                                edge_count.value,
+                                                expected_width
+                                            );
                                             match edges_status != |codec|::CODEC_OK {
                                                 true -> {
                                                     cursor.ok = false;
@@ -1568,11 +1639,11 @@ machine write_single_control_cycle(
                                                     mutable dr: |wire|::WireReader = |wire|::WireReader { offset: 0u64 };
                                                     let raw_word: |wire|::ReadU64Result = |wire|::read_u64(@mutable dr, @depth[..]);
                                                     let component_id: u64 = raw_word.value | 1u64;
-                                                    |fmt|::write_slice(cursor, out, "control_cycle machine=machine:");
-                                                    |fmt|::write_u64(cursor, out, machine_id);
-                                                    |fmt|::write_slice(cursor, out, " component=");
-                                                    |fmt|::write_u64(cursor, out, component_id);
-                                                    |fmt|::write_slice(cursor, out, " ranking=natural\n");
+                                                    |format_primitives|::write_slice(cursor, output_bytes, "control_cycle machine=machine:");
+                                                    |format_primitives|::write_u64(cursor, output_bytes, machine_id);
+                                                    |format_primitives|::write_slice(cursor, output_bytes, " component=");
+                                                    |format_primitives|::write_u64(cursor, output_bytes, component_id);
+                                                    |format_primitives|::write_slice(cursor, output_bytes, " ranking=natural\n");
                                                 }
                                             };
                                         }
@@ -1588,8 +1659,8 @@ machine write_single_control_cycle(
 }
 
 machine write_control_cycles(
-    cursor: @mutable |fmt|::ReportCursor,
-    out: @mutable [u8],
+    cursor: @mutable |format_primitives|::ReportCursor,
+    output_bytes: @mutable [u8],
     machine_id: u64,
     reader: @mutable |wire|::WireReader,
     bytes: @[u8]
@@ -1606,7 +1677,7 @@ machine write_control_cycles(
                 false -> {
                     cursor.ok = false;
                 },
-                true -> write_control_cycles_loop(cursor, out, machine_id, reader, bytes, comp_count.value)
+                true -> write_control_cycles_loop(cursor, output_bytes, machine_id, reader, bytes, comp_count.value)
             };
         },
         tag.value == 4u8 -> {
@@ -1624,7 +1695,7 @@ machine write_control_cycles(
     };
 
     machine write_control_cycles_loop(
-        cursor: @mutable |fmt|::ReportCursor,
+        cursor: @mutable |format_primitives|::ReportCursor,
         destination: @mutable [u8],
         m_id: u64,
         reader: @mutable |wire|::WireReader,

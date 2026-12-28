@@ -74,49 +74,50 @@ impl<T: Ord> SortedSet<T> {
 
         // Scan in O(N + M) for the first element of `src` missing from `dst`.
         // Converged fixpoint edges hit `src_index == src.len()` with zero allocations.
-        let mut dst_index = 0usize;
-        let mut src_index = 0usize;
-        while dst_index < target_slice.len() && src_index < source_slice.len() {
-            match target_slice[dst_index].cmp(&source_slice[src_index]) {
-                std::cmp::Ordering::Less => dst_index += 1,
+        let mut destination_index = 0usize;
+        let mut source_index = 0usize;
+        while destination_index < target_slice.len() && source_index < source_slice.len() {
+            match target_slice[destination_index].cmp(&source_slice[source_index]) {
+                std::cmp::Ordering::Less => destination_index += 1,
                 std::cmp::Ordering::Equal => {
-                    dst_index += 1;
-                    src_index += 1;
+                    destination_index += 1;
+                    source_index += 1;
                 }
                 std::cmp::Ordering::Greater => break,
             }
         }
-        if src_index == source_slice.len() {
+        if source_index == source_slice.len() {
             return false;
         }
 
-        let mut merged = Vec::with_capacity(target_slice.len() + (source_slice.len() - src_index));
-        merged.extend_from_slice(&target_slice[..dst_index]);
-        merged.push(source_slice[src_index]);
-        src_index += 1;
+        let mut merged =
+            Vec::with_capacity(target_slice.len() + (source_slice.len() - source_index));
+        merged.extend_from_slice(&target_slice[..destination_index]);
+        merged.push(source_slice[source_index]);
+        source_index += 1;
 
-        while dst_index < target_slice.len() && src_index < source_slice.len() {
-            match target_slice[dst_index].cmp(&source_slice[src_index]) {
+        while destination_index < target_slice.len() && source_index < source_slice.len() {
+            match target_slice[destination_index].cmp(&source_slice[source_index]) {
                 std::cmp::Ordering::Less => {
-                    merged.push(target_slice[dst_index]);
-                    dst_index += 1;
+                    merged.push(target_slice[destination_index]);
+                    destination_index += 1;
                 }
                 std::cmp::Ordering::Equal => {
-                    merged.push(target_slice[dst_index]);
-                    dst_index += 1;
-                    src_index += 1;
+                    merged.push(target_slice[destination_index]);
+                    destination_index += 1;
+                    source_index += 1;
                 }
                 std::cmp::Ordering::Greater => {
-                    merged.push(source_slice[src_index]);
-                    src_index += 1;
+                    merged.push(source_slice[source_index]);
+                    source_index += 1;
                 }
             }
         }
-        if dst_index < target_slice.len() {
-            merged.extend_from_slice(&target_slice[dst_index..]);
+        if destination_index < target_slice.len() {
+            merged.extend_from_slice(&target_slice[destination_index..]);
         }
-        if src_index < source_slice.len() {
-            merged.extend_from_slice(&source_slice[src_index..]);
+        if source_index < source_slice.len() {
+            merged.extend_from_slice(&source_slice[source_index..]);
         }
         self.0 = merged;
         true
@@ -291,11 +292,11 @@ fn active_loans_covering_canonical(
     at: DescriptorPosition,
     source: PlaceId,
     path: &[CanonicalStructuralPathSegment],
-    out: &mut SortedSet<CallableLoanOrigin>,
+    output_sorted_set: &mut SortedSet<CallableLoanOrigin>,
 ) -> bool {
     let mut changed = false;
-    for loan_idx in active_loans.at(at) {
-        let Some(life) = &formed[loan_idx].lifetime else {
+    for loan_index in active_loans.at(at) {
+        let Some(life) = &formed[loan_index].lifetime else {
             continue;
         };
         let covers = life
@@ -305,7 +306,7 @@ fn active_loans_covering_canonical(
             .flatten()
             .chain(life.surviving.get(&at).into_iter().flatten())
             .any(|loc| canonical_path_matches(loc, source, path));
-        if covers && out.insert(CallableLoanOrigin::LocalLoan(loan_idx)) {
+        if covers && output_sorted_set.insert(CallableLoanOrigin::LocalLoan(loan_index)) {
             changed = true;
         }
     }
@@ -318,11 +319,11 @@ fn active_loans_covering_structural(
     at: DescriptorPosition,
     source: PlaceId,
     path: &[StructuralPathSegment],
-    out: &mut SortedSet<CallableLoanOrigin>,
+    output_sorted_set: &mut SortedSet<CallableLoanOrigin>,
 ) -> bool {
     let mut changed = false;
-    for loan_idx in active_loans.at(at) {
-        let Some(life) = &formed[loan_idx].lifetime else {
+    for loan_index in active_loans.at(at) {
+        let Some(life) = &formed[loan_index].lifetime else {
             continue;
         };
         let covers = life
@@ -332,7 +333,7 @@ fn active_loans_covering_structural(
             .flatten()
             .chain(life.surviving.get(&at).into_iter().flatten())
             .any(|loc| structural_path_matches(loc, source, path));
-        if covers && out.insert(CallableLoanOrigin::LocalLoan(loan_idx)) {
+        if covers && output_sorted_set.insert(CallableLoanOrigin::LocalLoan(loan_index)) {
             changed = true;
         }
     }
@@ -779,17 +780,20 @@ fn summarize_callable_machine(
     let types = &scratch.types;
     let graph = &mut scratch.graph;
 
-    for (param_index, param) in machine.parameters.iter().enumerate() {
-        if matches!(param.scalar_type, ScalarType::Callable(_)) {
-            graph.seed_value(param.id, CallableLoanOrigin::IncomingScalar(param_index));
+    for (param_index, parameter) in machine.parameters.iter().enumerate() {
+        if matches!(parameter.scalar_type, ScalarType::Callable(_)) {
+            graph.seed_value(
+                parameter.id,
+                CallableLoanOrigin::IncomingScalar(param_index),
+            );
         }
     }
-    for (param_index, param) in machine.structural_parameters.iter().enumerate() {
-        let borrows = param.access != StructuralAccess::Owned
-            || type_index.has_borrowed_storage(param.structural_type);
+    for (param_index, parameter) in machine.structural_parameters.iter().enumerate() {
+        let borrows = parameter.access != StructuralAccess::Owned
+            || type_index.has_borrowed_storage(parameter.structural_type);
         if borrows {
             graph.seed_place(
-                param.place,
+                parameter.place,
                 CallableLoanOrigin::IncomingStructural(param_index),
             );
         }
@@ -829,8 +833,8 @@ fn summarize_callable_machine(
                     source, parents, ..
                 } => {
                     if let Some(destination_place) = res_place {
-                        for arg in std::iter::once(source).chain(parents.iter()) {
-                            graph.add_place_to_place(arg.place, destination_place);
+                        for argument in std::iter::once(source).chain(parents.iter()) {
+                            graph.add_place_to_place(argument.place, destination_place);
                         }
                     }
                 }
@@ -872,8 +876,8 @@ fn summarize_callable_machine(
                                 | RecordFieldValue::PendingScalar { value } => {
                                     graph.add_value_to_place(*value, destination_place);
                                 }
-                                RecordFieldValue::Structural(arg) => {
-                                    graph.add_place_to_place(arg.place, destination_place);
+                                RecordFieldValue::Structural(argument) => {
+                                    graph.add_place_to_place(argument.place, destination_place);
                                 }
                             }
                         }
@@ -888,15 +892,15 @@ fn summarize_callable_machine(
                 }
                 OperationKind::EstablishScalarArray { elements } => {
                     if let Some(destination_place) = res_place {
-                        for elem in elements {
-                            graph.add_value_to_place(*elem, destination_place);
+                        for element in elements {
+                            graph.add_value_to_place(*element, destination_place);
                         }
                     }
                 }
                 OperationKind::EstablishStructuralArray { elements } => {
                     if let Some(destination_place) = res_place {
-                        for elem in elements {
-                            graph.add_place_to_place(elem.place, destination_place);
+                        for element in elements {
+                            graph.add_place_to_place(element.place, destination_place);
                         }
                     }
                 }
@@ -920,8 +924,8 @@ fn summarize_callable_machine(
                         && let Some(summary) = summaries.get(callee.get())
                     {
                         for &s_idx in &summary.scalar_params {
-                            if let Some(arg) = arguments.get(s_idx) {
-                                graph.add_value_to_value(*arg, res_id);
+                            if let Some(argument) = arguments.get(s_idx) {
+                                graph.add_value_to_value(*argument, res_id);
                             }
                         }
                     }
@@ -941,21 +945,21 @@ fn summarize_callable_machine(
                     if let Some((res_id, ScalarType::Callable(_))) = res_scalar {
                         if let Some(summary) = summaries.get(callee.get()) {
                             for &s_idx in &summary.scalar_params {
-                                if let Some(arg) = arguments.get(s_idx) {
-                                    graph.add_value_to_value(*arg, res_id);
+                                if let Some(argument) = arguments.get(s_idx) {
+                                    graph.add_value_to_value(*argument, res_id);
                                 }
                             }
                             for &st_idx in &summary.structural_params {
-                                if let Some(arg) = structural_arguments.get(st_idx) {
-                                    graph.add_place_to_value(arg.place, res_id);
+                                if let Some(argument) = structural_arguments.get(st_idx) {
+                                    graph.add_place_to_value(argument.place, res_id);
                                 }
                             }
                         }
                     } else if let Some(destination_place) = res_place {
                         // A call returning a borrowed record (e.g. `|provider|::get(p)`)
                         // propagates borrowed input origins to the returned place.
-                        for arg in structural_arguments {
-                            graph.add_place_to_place(arg.place, destination_place);
+                        for argument in structural_arguments {
+                            graph.add_place_to_place(argument.place, destination_place);
                         }
                     }
                 }
@@ -964,8 +968,8 @@ fn summarize_callable_machine(
                     ..
                 } => {
                     if let Some(destination_place) = res_place {
-                        for arg in structural_arguments {
-                            graph.add_place_to_place(arg.place, destination_place);
+                        for argument in structural_arguments {
+                            graph.add_place_to_place(argument.place, destination_place);
                         }
                     }
                 }
@@ -980,15 +984,15 @@ fn summarize_callable_machine(
                     ..
                 } => {
                     if let Some((res_id, ScalarType::Callable(_))) = res_scalar {
-                        for arg in arguments {
-                            graph.add_value_to_value(*arg, res_id);
+                        for argument in arguments {
+                            graph.add_value_to_value(*argument, res_id);
                         }
-                        for arg in structural_arguments {
-                            graph.add_place_to_value(arg.place, res_id);
+                        for argument in structural_arguments {
+                            graph.add_place_to_value(argument.place, res_id);
                         }
                     } else if let Some(destination_place) = res_place {
-                        for arg in structural_arguments {
-                            graph.add_place_to_place(arg.place, destination_place);
+                        for argument in structural_arguments {
+                            graph.add_place_to_place(argument.place, destination_place);
                         }
                     }
                 }
@@ -1192,7 +1196,7 @@ fn collect_terminator_flow_edges(
 }
 
 fn operation_used_scalars_and_places(operation: &Operation) -> (Vec<ValueId>, Vec<PlaceId>) {
-    let mut vals = Vec::new();
+    let mut values = Vec::new();
     let mut places = Vec::new();
     match &operation.kind {
         OperationKind::CallMachine {
@@ -1201,12 +1205,12 @@ fn operation_used_scalars_and_places(operation: &Operation) -> (Vec<ValueId>, Ve
             structural_arguments,
             ..
         } => {
-            vals.push(*callee);
-            vals.extend_from_slice(arguments);
+            values.push(*callee);
+            values.extend_from_slice(arguments);
             places.extend(structural_arguments.iter().map(|argument| argument.place));
         }
         OperationKind::Call { arguments, .. } => {
-            vals.extend_from_slice(arguments);
+            values.extend_from_slice(arguments);
         }
         OperationKind::CallUnit {
             arguments,
@@ -1228,7 +1232,7 @@ fn operation_used_scalars_and_places(operation: &Operation) -> (Vec<ValueId>, Ve
             structural_arguments,
             ..
         } => {
-            vals.extend_from_slice(arguments);
+            values.extend_from_slice(arguments);
             places.extend(structural_arguments.iter().map(|argument| argument.place));
         }
         OperationKind::CallStructural {
@@ -1241,7 +1245,7 @@ fn operation_used_scalars_and_places(operation: &Operation) -> (Vec<ValueId>, Ve
         | OperationKind::StructuralScalarFieldStore { value, .. }
         | OperationKind::WriteOnlyPrimitiveStore { value, .. }
         | OperationKind::ElementViewWrite { value, .. } => {
-            vals.push(*value);
+            values.push(*value);
         }
         OperationKind::EstablishRecord { fields }
         | OperationKind::EstablishStructuralCase { fields, .. } => {
@@ -1249,16 +1253,16 @@ fn operation_used_scalars_and_places(operation: &Operation) -> (Vec<ValueId>, Ve
                 match &field.value {
                     RecordFieldValue::Uninitialized => {}
                     RecordFieldValue::Scalar { value, .. }
-                    | RecordFieldValue::PendingScalar { value } => vals.push(*value),
+                    | RecordFieldValue::PendingScalar { value } => values.push(*value),
                     RecordFieldValue::Structural(arg) => places.push(arg.place),
                 }
             }
         }
         OperationKind::EstablishScalarCase { fields, .. } => {
-            vals.extend(fields.iter().map(|field| field.value));
+            values.extend(fields.iter().map(|field| field.value));
         }
         OperationKind::EstablishScalarArray { elements } => {
-            vals.extend_from_slice(elements);
+            values.extend_from_slice(elements);
         }
         OperationKind::EstablishStructuralArray { elements } => {
             places.extend(elements.iter().map(|element| element.place));
@@ -1381,7 +1385,7 @@ fn operation_used_scalars_and_places(operation: &Operation) -> (Vec<ValueId>, Ve
         | OperationKind::AtomicAccess { .. }
         | OperationKind::AtomicFence { .. } => {}
     }
-    (vals, places)
+    (values, places)
 }
 
 struct BackwardLivenessIndex {
@@ -1542,9 +1546,12 @@ impl<'a> super::super::Storage<'a> {
         let summaries = compute_module_callable_summaries(module);
         let mut graph = OriginFlowGraph::new();
 
-        for (param_index, param) in self.lowered.parameters.iter().enumerate() {
-            if matches!(param.scalar_type, ScalarType::Callable(_)) {
-                graph.seed_value(param.id, CallableLoanOrigin::IncomingScalar(param_index));
+        for (parameter_index, parameter) in self.lowered.parameters.iter().enumerate() {
+            if matches!(parameter.scalar_type, ScalarType::Callable(_)) {
+                graph.seed_value(
+                    parameter.id,
+                    CallableLoanOrigin::IncomingScalar(parameter_index),
+                );
             }
         }
 
@@ -1556,9 +1563,9 @@ impl<'a> super::super::Storage<'a> {
         // Map (call_position, structural_argument_position) -> formed loan indices
         // in one flat sorted table, avoiding O(L^2) `Vec::insert` and per-key `Vec` allocations.
         let mut call_arg_loans: Vec<((DescriptorPosition, usize), usize)> = Vec::new();
-        for (loan_idx, loan) in formed.iter().enumerate() {
+        for (loan_index, loan) in formed.iter().enumerate() {
             if loan.invocation.is_some() {
-                call_arg_loans.push(((loan.at, loan.position), loan_idx));
+                call_arg_loans.push(((loan.at, loan.position), loan_index));
             }
         }
         if call_arg_loans.len() > 1 && !call_arg_loans.is_sorted() {
@@ -1660,15 +1667,15 @@ impl<'a> super::super::Storage<'a> {
                     }
                     OperationKind::EstablishScalarArray { elements } => {
                         if let Some(destination_place) = res_place {
-                            for elem in elements {
-                                graph.add_value_to_place(*elem, destination_place);
+                            for element in elements {
+                                graph.add_value_to_place(*element, destination_place);
                             }
                         }
                     }
                     OperationKind::EstablishStructuralArray { elements } => {
                         if let Some(destination_place) = res_place {
-                            for elem in elements {
-                                graph.add_place_to_place(elem.place, destination_place);
+                            for element in elements {
+                                graph.add_place_to_place(element.place, destination_place);
                             }
                         }
                     }
@@ -1756,8 +1763,9 @@ impl<'a> super::super::Storage<'a> {
                             for &st_idx in &summary.structural_params {
                                 {
                                     let origin_set = graph.value_origin_set_mut(res_id);
-                                    for &(_, loan_idx) in call_arg_loan_slice((at, st_idx)) {
-                                        origin_set.insert(CallableLoanOrigin::LocalLoan(loan_idx));
+                                    for &(_, loan_index) in call_arg_loan_slice((at, st_idx)) {
+                                        origin_set
+                                            .insert(CallableLoanOrigin::LocalLoan(loan_index));
                                     }
                                     if let Some(arg) = structural_arguments.get(st_idx) {
                                         active_loans_covering_structural(
@@ -1793,8 +1801,9 @@ impl<'a> super::super::Storage<'a> {
                             for (st_idx, arg) in structural_arguments.iter().enumerate() {
                                 {
                                     let origin_set = graph.value_origin_set_mut(res_id);
-                                    for &(_, loan_idx) in call_arg_loan_slice((at, st_idx)) {
-                                        origin_set.insert(CallableLoanOrigin::LocalLoan(loan_idx));
+                                    for &(_, loan_index) in call_arg_loan_slice((at, st_idx)) {
+                                        origin_set
+                                            .insert(CallableLoanOrigin::LocalLoan(loan_index));
                                     }
                                     active_loans_covering_structural(
                                         formed,
@@ -1920,12 +1929,12 @@ impl<'a> super::super::Storage<'a> {
         for block in &self.lowered.blocks {
             for (op_idx, operation) in block.operations.iter().enumerate() {
                 let at = (block.id, op_idx as u32);
-                let (vals, places) = operation_used_scalars_and_places(operation);
-                for value in vals {
+                let (values, places) = operation_used_scalars_and_places(operation);
+                for value in values {
                     if let Some(origins) = graph.value_origins(value) {
                         for origin in origins {
-                            if let CallableLoanOrigin::LocalLoan(loan_idx) = *origin {
-                                raw_loan_uses.push((loan_idx as u32, at));
+                            if let CallableLoanOrigin::LocalLoan(loan_index) = *origin {
+                                raw_loan_uses.push((loan_index as u32, at));
                             }
                         }
                     }
@@ -1933,8 +1942,8 @@ impl<'a> super::super::Storage<'a> {
                 for place in places {
                     if let Some(origins) = graph.place_origins(place) {
                         for origin in origins {
-                            if let CallableLoanOrigin::LocalLoan(loan_idx) = *origin {
-                                raw_loan_uses.push((loan_idx as u32, at));
+                            if let CallableLoanOrigin::LocalLoan(loan_index) = *origin {
+                                raw_loan_uses.push((loan_index as u32, at));
                             }
                         }
                     }
@@ -1946,11 +1955,11 @@ impl<'a> super::super::Storage<'a> {
                 Terminator::Return { edge, value, .. } => {
                     if let Some(origins) = graph.value_origins(*value) {
                         for origin in origins {
-                            if let CallableLoanOrigin::LocalLoan(loan_idx) = *origin {
-                                if formed[loan_idx].lender != Lender::Incoming {
-                                    escaped[loan_idx].get_or_insert(Construct::Edge(*edge));
+                            if let CallableLoanOrigin::LocalLoan(loan_index) = *origin {
+                                if formed[loan_index].lender != Lender::Incoming {
+                                    escaped[loan_index].get_or_insert(Construct::Edge(*edge));
                                 }
-                                raw_loan_uses.push((loan_idx as u32, term_at));
+                                raw_loan_uses.push((loan_index as u32, term_at));
                             }
                         }
                     }
@@ -1958,11 +1967,11 @@ impl<'a> super::super::Storage<'a> {
                 Terminator::ReturnStructural { edge, source, .. } => {
                     if let Some(origins) = graph.place_origins(*source) {
                         for origin in origins {
-                            if let CallableLoanOrigin::LocalLoan(loan_idx) = *origin {
-                                if formed[loan_idx].lender != Lender::Incoming {
-                                    escaped[loan_idx].get_or_insert(Construct::Edge(*edge));
+                            if let CallableLoanOrigin::LocalLoan(loan_index) = *origin {
+                                if formed[loan_index].lender != Lender::Incoming {
+                                    escaped[loan_index].get_or_insert(Construct::Edge(*edge));
                                 }
-                                raw_loan_uses.push((loan_idx as u32, term_at));
+                                raw_loan_uses.push((loan_index as u32, term_at));
                             }
                         }
                     }
@@ -1985,8 +1994,8 @@ impl<'a> super::super::Storage<'a> {
                     for value in arguments {
                         if let Some(origins) = graph.value_origins(*value) {
                             for origin in origins {
-                                if let CallableLoanOrigin::LocalLoan(loan_idx) = *origin {
-                                    raw_loan_uses.push((loan_idx as u32, term_at));
+                                if let CallableLoanOrigin::LocalLoan(loan_index) = *origin {
+                                    raw_loan_uses.push((loan_index as u32, term_at));
                                 }
                             }
                         }
@@ -1994,8 +2003,8 @@ impl<'a> super::super::Storage<'a> {
                     for arg in structural_arguments {
                         if let Some(origins) = graph.place_origins(arg.place) {
                             for origin in origins {
-                                if let CallableLoanOrigin::LocalLoan(loan_idx) = *origin {
-                                    raw_loan_uses.push((loan_idx as u32, term_at));
+                                if let CallableLoanOrigin::LocalLoan(loan_index) = *origin {
+                                    raw_loan_uses.push((loan_index as u32, term_at));
                                 }
                             }
                         }
@@ -2010,8 +2019,8 @@ impl<'a> super::super::Storage<'a> {
                         for value in &edge.arguments {
                             if let Some(origins) = graph.value_origins(*value) {
                                 for origin in origins {
-                                    if let CallableLoanOrigin::LocalLoan(loan_idx) = *origin {
-                                        raw_loan_uses.push((loan_idx as u32, term_at));
+                                    if let CallableLoanOrigin::LocalLoan(loan_index) = *origin {
+                                        raw_loan_uses.push((loan_index as u32, term_at));
                                     }
                                 }
                             }
@@ -2019,8 +2028,8 @@ impl<'a> super::super::Storage<'a> {
                         for arg in &edge.structural_arguments {
                             if let Some(origins) = graph.place_origins(arg.place) {
                                 for origin in origins {
-                                    if let CallableLoanOrigin::LocalLoan(loan_idx) = *origin {
-                                        raw_loan_uses.push((loan_idx as u32, term_at));
+                                    if let CallableLoanOrigin::LocalLoan(loan_index) = *origin {
+                                        raw_loan_uses.push((loan_index as u32, term_at));
                                     }
                                 }
                             }
@@ -2030,8 +2039,8 @@ impl<'a> super::super::Storage<'a> {
                 Terminator::StructuralCase { source, cases, .. } => {
                     if let Some(origins) = graph.place_origins(*source) {
                         for origin in origins {
-                            if let CallableLoanOrigin::LocalLoan(loan_idx) = *origin {
-                                raw_loan_uses.push((loan_idx as u32, term_at));
+                            if let CallableLoanOrigin::LocalLoan(loan_index) = *origin {
+                                raw_loan_uses.push((loan_index as u32, term_at));
                             }
                         }
                     }
@@ -2039,8 +2048,8 @@ impl<'a> super::super::Storage<'a> {
                         for arg in &edge.structural_arguments {
                             if let Some(origins) = graph.place_origins(arg.place) {
                                 for origin in origins {
-                                    if let CallableLoanOrigin::LocalLoan(loan_idx) = *origin {
-                                        raw_loan_uses.push((loan_idx as u32, term_at));
+                                    if let CallableLoanOrigin::LocalLoan(loan_index) = *origin {
+                                        raw_loan_uses.push((loan_index as u32, term_at));
                                     }
                                 }
                             }
@@ -2060,8 +2069,8 @@ impl<'a> super::super::Storage<'a> {
 
         let loan_count = formed.len();
         let mut counts = vec![0u32; loan_count];
-        for &(loan_idx, _) in &raw_loan_uses {
-            counts[loan_idx as usize] += 1;
+        for &(loan_index, _) in &raw_loan_uses {
+            counts[loan_index as usize] += 1;
         }
         let mut offsets = Vec::with_capacity(loan_count + 1);
         offsets.push(0u32);
@@ -2072,17 +2081,17 @@ impl<'a> super::super::Storage<'a> {
         }
         let mut cursors = offsets[..loan_count].to_vec();
         let mut uses = vec![raw_loan_uses[0].1; raw_loan_uses.len()];
-        for (loan_idx, use_position) in raw_loan_uses {
-            let slot = loan_idx as usize;
+        for (loan_index, use_position) in raw_loan_uses {
+            let slot = loan_index as usize;
             let write_index = cursors[slot] as usize;
             uses[write_index] = use_position;
             cursors[slot] += 1;
         }
 
         let mut backward_index = BackwardLivenessIndex::new(self.lowered);
-        for (loan_idx, loan) in formed.iter_mut().enumerate() {
-            let start = offsets[loan_idx] as usize;
-            let end = offsets[loan_idx + 1] as usize;
+        for (loan_index, loan) in formed.iter_mut().enumerate() {
+            let start = offsets[loan_index] as usize;
+            let end = offsets[loan_index + 1] as usize;
             if start == end {
                 continue;
             }

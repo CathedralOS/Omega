@@ -434,7 +434,7 @@ public machine test_literal_arrival()
         "\x01\0\0\0\0\0\0\0\x02\0\0\0\0\0\0\0\x01\0\0\0\x05\x01\0\0\0\x01\x02\0\0\0\0\0\0\0\x02\x02\x40\0\x01\0\0\0\x03\x02\x40\0\x02\x04\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\x01\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0"
     ).ok);
     mutable spans: [|proof_crash|::InvariantSpan; 1] = [|proof_crash|::InvariantSpan { start: 4, end: proof.length }];
-    let ty: |body|::ScalarType = |body|::unsigned_type(64);
+    let scalar_type_2: |body|::ScalarType = |body|::unsigned_type(64);
     mutable rows: |body|::ScalarBlocks;
     mutable rows_rows: [|body|::ScalarBlock; 128];
     mutable rows_params: [|body|::ScalarValue; 128];
@@ -444,7 +444,7 @@ public machine test_literal_arrival()
     mutable rows_rr_rows: [|inputs|::RecordResult; 128];
     rows.count = 2;
     rows.param_count = 1;
-    rows_params[0] = |body|::ScalarValue { id: 2, scalar_type: ty };
+    rows_params[0] = |body|::ScalarValue { id: 2, scalar_type: scalar_type_2 };
     rows_rows[0] = |body|::ScalarBlock {
         id: 1,
         op_count: 1,
@@ -463,7 +463,7 @@ public machine test_literal_arrival()
     mutable ops: [|body|::ScalarOperation; 1];
     ops[0] = |body|::ScalarOperation {
         id: 1,
-        result: |body|::ScalarValue { id: 1, scalar_type: ty },
+        result: |body|::ScalarValue { id: 1, scalar_type: scalar_type_2 },
         kind: |body|::INTEGER_CONSTANT,
         constant: 3,
         ..
@@ -581,7 +581,7 @@ public machine test_literal_arrival()
         @ops[..],
         @arguments[..]
     ));
-    rows_params[0].scalar_type = ty;
+    rows_params[0].scalar_type = scalar_type_2;
     ops[0].result.scalar_type = |body|::unsigned_type(32);
     |fixtures|::require_true(!|body|::proves_dispatch_arrival(
         @proof[..],
@@ -594,7 +594,7 @@ public machine test_literal_arrival()
         @ops[..],
         @arguments[..]
     ));
-    ops[0].result.scalar_type = ty;
+    ops[0].result.scalar_type = scalar_type_2;
     arguments[0] = 2;
     |fixtures|::require_true(!|body|::proves_dispatch_arrival(
         @proof[..],
@@ -633,7 +633,7 @@ public machine test_literal_arrival()
     spans[0].end = pair.length;
     rows.count = 3;
     rows.param_count = 2;
-    rows_params[1] = |body|::ScalarValue { id: 4, scalar_type: ty };
+    rows_params[1] = |body|::ScalarValue { id: 4, scalar_type: scalar_type_2 };
     rows_rows[1].op_count = 1;
     rows_rows[1].exit = |body|::ScalarExit::Jump {
         successor: |body|::ScalarSuccessor { edge: 2, target: 3, argument_start: 1, argument_count: 1, .. }
@@ -655,7 +655,7 @@ public machine test_literal_arrival()
     both[0] = ops[0];
     both[1] = |body|::ScalarOperation {
         id: 2,
-        result: |body|::ScalarValue { id: 3, scalar_type: ty },
+        result: |body|::ScalarValue { id: 3, scalar_type: scalar_type_2 },
         kind: |structural|::OP_EXACT_INTEGER_SUBTRACT,
         left: 2,
         right: 1,
@@ -1560,12 +1560,12 @@ public machine test_scalar_issuance_binds_the_checked_route_and_excluded_result(
     mutable table: |choices|::Table;
     let required: |choices|::Span = |choices|::Span { excludes: true, excluded: 9, .. };
     let unrelated: |choices|::Span = |choices|::Span { excludes: true, excluded: 11, .. };
-    let ty: |body|::ScalarType = |body|::unsigned_type(32);
-    |fixtures|::require_true(|choices|::covers(@table, required, required, |ranges|::full_range(ty)));
-    |fixtures|::require_true(!|choices|::covers(@table, required, unrelated, |ranges|::full_range(ty)));
-    |fixtures|::require_true(!|choices|::covers(@table, required, required, |body|::literal_range(9, ty)));
-    |fixtures|::require_true(!|choices|::covers(@table, required, |choices|::Span { .. }, |body|::literal_range(9, ty)));
-    |fixtures|::require_true(|choices|::covers(@table, required, |choices|::Span { .. }, |body|::literal_range(10, ty)));
+    let scalar_type: |body|::ScalarType = |body|::unsigned_type(32);
+    |fixtures|::require_true(|choices|::covers(@table, required, required, |ranges|::full_range(scalar_type)));
+    |fixtures|::require_true(!|choices|::covers(@table, required, unrelated, |ranges|::full_range(scalar_type)));
+    |fixtures|::require_true(!|choices|::covers(@table, required, required, |body|::literal_range(9, scalar_type)));
+    |fixtures|::require_true(!|choices|::covers(@table, required, |choices|::Span { .. }, |body|::literal_range(9, scalar_type)));
+    |fixtures|::require_true(|choices|::covers(@table, required, |choices|::Span { .. }, |body|::literal_range(10, scalar_type)));
 }
 
 public machine test_guarded_trap_binds_the_actual_and_requires_exact_exclusion()
@@ -1583,7 +1583,7 @@ public machine test_guarded_trap_binds_the_actual_and_requires_exact_exclusion()
     callee.crash_mask = |crash_routes|::read(@bytes[..], @mutable cursor_position, @locals, @mutable callee.routes);
     |fixtures|::require_true(callee.crash_mask == |body|::CRASH_MASK_TRAP && cursor_position.offset == bytes.length && |conditions|::value_id(callee.routes.trap.subject) == 1);
     let word: |body|::ScalarType = |body|::unsigned_type(64);
-    let params: [|body|::ScalarValue; 1] = [|body|::ScalarValue { id: 1, scalar_type: word }];
+    let parameters: [|body|::ScalarValue; 1] = [|body|::ScalarValue { id: 1, scalar_type: word }];
     mutable table: |body|::ScalarBlocks;
     mutable table_rows: [|body|::ScalarBlock; 128];
     mutable table_params: [|body|::ScalarValue; 128];
@@ -1622,7 +1622,7 @@ public machine test_guarded_trap_binds_the_actual_and_requires_exact_exclusion()
         ..
     };
     ops[1].result.scalar_type = |body|::unit_result_type();
-    let args: [u64; 1] = [2];
+    let arguments: [u64; 1] = [2];
     // A guard retaining the formal ID is not the actual continuation.
     |fixtures|::require_true(!|body|::call_at_with_pools(
         @bytes[..],
@@ -1636,10 +1636,10 @@ public machine test_guarded_trap_binds_the_actual_and_requires_exact_exclusion()
         @table_rr_rows[..],
         @no_selections[..],
         @route_rows[..],
-        @params[..0],
+        @parameters[..0],
         @ops[..],
-        @params[..],
-        @args[..],
+        @parameters[..],
+        @arguments[..],
         1,
         false
     ));
@@ -1657,10 +1657,10 @@ public machine test_guarded_trap_binds_the_actual_and_requires_exact_exclusion()
         @table_rr_rows[..],
         @no_selections[..],
         @route_rows[..],
-        @params[..0],
+        @parameters[..0],
         @ops[..],
-        @params[..],
-        @args[..],
+        @parameters[..],
+        @arguments[..],
         1,
         false
     ));
@@ -1678,10 +1678,10 @@ public machine test_guarded_trap_binds_the_actual_and_requires_exact_exclusion()
         @table_rr_rows[..],
         @no_selections[..],
         @route_rows[..],
-        @params[..0],
+        @parameters[..0],
         @ops[..],
-        @params[..],
-        @args[..],
+        @parameters[..],
+        @arguments[..],
         1,
         false
     ));
@@ -1698,10 +1698,10 @@ public machine test_guarded_trap_binds_the_actual_and_requires_exact_exclusion()
         @table_rr_rows[..],
         @no_selections[..],
         @route_rows[..],
-        @params[..0],
+        @parameters[..0],
         @ops[..],
-        @params[..],
-        @args[..],
+        @parameters[..],
+        @arguments[..],
         1,
         false
     ));
@@ -1718,10 +1718,10 @@ public machine test_guarded_trap_binds_the_actual_and_requires_exact_exclusion()
         @table_rr_rows[..],
         @no_selections[..],
         @route_rows[..],
-        @params[..0],
+        @parameters[..0],
         @ops[..],
-        @params[..],
-        @args[..],
+        @parameters[..],
+        @arguments[..],
         1,
         false
     ));
@@ -1734,7 +1734,7 @@ public machine test_guarded_call_needs_the_matching_branch()
     mutable bytes: [u8; 0];
     mutable args: [u64; 0];
     let word: |body|::ScalarType = |body|::unsigned_type(64);
-    let params: [|body|::ScalarValue; 1] = [|body|::ScalarValue { id: 1, scalar_type: word }];
+    let parameters: [|body|::ScalarValue; 1] = [|body|::ScalarValue { id: 1, scalar_type: word }];
     let yes: |body|::ScalarSuccessor = |body|::ScalarSuccessor { edge: 1, target: 2, .. };
     let no: |body|::ScalarSuccessor = |body|::ScalarSuccessor { edge: 2, target: 3, .. };
     mutable table: |body|::ScalarBlocks;
@@ -1810,9 +1810,9 @@ public machine test_guarded_call_needs_the_matching_branch()
         @table_records_rows[..],
         @table_rt_rows[..],
         @table_rr_rows[..],
-        @params[..],
+        @parameters[..],
         @ops[..],
-        @params[..0],
+        @parameters[..0],
         @args[..],
         2,
         false
@@ -1828,9 +1828,9 @@ public machine test_guarded_call_needs_the_matching_branch()
         @table_records_rows[..],
         @table_rt_rows[..],
         @table_rr_rows[..],
-        @params[..],
+        @parameters[..],
         @ops[..],
-        @params[..0],
+        @parameters[..0],
         @args[..],
         2,
         false
@@ -1847,9 +1847,9 @@ public machine test_guarded_call_needs_the_matching_branch()
         @table_records_rows[..],
         @table_rt_rows[..],
         @table_rr_rows[..],
-        @params[..],
+        @parameters[..],
         @ops[..],
-        @params[..0],
+        @parameters[..0],
         @args[..],
         2,
         false
@@ -1939,7 +1939,7 @@ public machine test_indexed_crash_route_keeps_the_array_and_index_together()
     |fixtures|::require_true(r_slot0 >= 1u16 && (r_slot0 as u64) <= route_rows.length);
     route_rows[(r_slot0 as u64) - 1u64].trap.subject = selected;
     ops[0].result.scalar_type = |body|::unit_result_type();
-    mutable args: [u64; 1] = [2];
+    mutable arguments: [u64; 1] = [2];
     |fixtures|::require_true(|body|::call_at_with_pools(
         @bytes[..],
         @caller,
@@ -1955,11 +1955,11 @@ public machine test_indexed_crash_route_keeps_the_array_and_index_together()
         @params[..],
         @ops[..],
         @params[..1],
-        @args[..],
+        @arguments[..],
         0,
         false
     ));
-    args[0] = 1;
+    arguments[0] = 1;
     |fixtures|::require_true(!|body|::call_at_with_pools(
         @bytes[..],
         @caller,
@@ -1975,11 +1975,11 @@ public machine test_indexed_crash_route_keeps_the_array_and_index_together()
         @params[..],
         @ops[..],
         @params[..1],
-        @args[..],
+        @arguments[..],
         0,
         false
     ));
-    args[0] = 2;
+    arguments[0] = 2;
     ops[0].record_arguments.first = 0;
     |fixtures|::require_true(!|body|::call_at_with_pools(
         @bytes[..],
@@ -1996,7 +1996,7 @@ public machine test_indexed_crash_route_keeps_the_array_and_index_together()
         @params[..],
         @ops[..],
         @params[..1],
-        @args[..],
+        @arguments[..],
         0,
         false
     ));
@@ -2017,7 +2017,7 @@ public machine test_indexed_crash_route_keeps_the_array_and_index_together()
         @params[..],
         @ops[..],
         @params[..1],
-        @args[..],
+        @arguments[..],
         0,
         false
     ));
@@ -2035,14 +2035,14 @@ public machine test_proves_dispatch_arrival_branch_bound_and_header_lookup_twins
         "\x01\0\0\0\0\0\0\0\x03\0\0\0\0\0\0\0\x01\0\0\0\x05\x01\0\0\0\x01\x02\0\0\0\0\0\0\0\x02\x02\x40\0\x01\0\0\0\x03\x02\x40\0\x02\x04\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\x03\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0"
     ).ok);
     mutable spans: [|proof_crash|::InvariantSpan; 1] = [|proof_crash|::InvariantSpan { start: 4, end: proof.length }];
-    let ty: |body|::ScalarType = |body|::unsigned_type(64);
+    let scalar_type_2: |body|::ScalarType = |body|::unsigned_type(64);
     mutable rows: |body|::ScalarBlocks;
     mutable rows_rows: [|body|::ScalarBlock; 128];
     mutable rows_params: [|body|::ScalarValue; 128];
     mutable rows_rt_rows: [|body|::RuntimeIndex; 128];
     rows.count = 4;
     rows.param_count = 1;
-    rows_params[0] = |body|::ScalarValue { id: 2, scalar_type: ty };
+    rows_params[0] = |body|::ScalarValue { id: 2, scalar_type: scalar_type_2 };
     // Block 1: if (v1 < 4) goto block 2 else goto block 4
     rows_rows[0] = |body|::ScalarBlock {
         id: 1,
@@ -2081,7 +2081,7 @@ public machine test_proves_dispatch_arrival_branch_bound_and_header_lookup_twins
     mutable ops: [|body|::ScalarOperation; 2];
     ops[0] = |body|::ScalarOperation {
         id: 1,
-        result: |body|::ScalarValue { id: 10, scalar_type: ty },
+        result: |body|::ScalarValue { id: 10, scalar_type: scalar_type_2 },
         kind: |body|::INTEGER_CONSTANT,
         constant: 4,
         ..
@@ -2128,7 +2128,7 @@ public machine test_proves_dispatch_arrival_branch_bound_and_header_lookup_twins
     guarded[1] = ops[1];
     guarded[2] = |body|::ScalarOperation {
         id: 3,
-        result: |body|::ScalarValue { id: 12, scalar_type: ty },
+        result: |body|::ScalarValue { id: 12, scalar_type: scalar_type_2 },
         kind: |body|::INTEGER_CONSTANT,
         constant: 5,
         ..
@@ -4373,7 +4373,7 @@ public machine test_literal_loop_arrivals()
     ).ok);
     let signed_spans: [|proof_crash|::InvariantSpan; 1] = [|proof_crash|::InvariantSpan { start: 4, end: signed_proof.length }];
     let signed_type: |body|::ScalarType = |body|::signed_type(32);
-    let signed_params: [|body|::ScalarValue; 2] = [
+    let signed_parameters: [|body|::ScalarValue; 2] = [
         |body|::ScalarValue { id: 2, scalar_type: signed_type },
         |body|::ScalarValue { id: 3, scalar_type: signed_type }
     ];
@@ -4394,7 +4394,7 @@ public machine test_literal_loop_arrivals()
         1,
         @table,
         @blocks[..],
-        @signed_params[..],
+        @signed_parameters[..],
         @indices[..],
         @checked,
         @operations[..],
@@ -4407,7 +4407,7 @@ public machine test_literal_loop_arrivals()
         1,
         @table,
         @blocks[..],
-        @signed_params[..],
+        @signed_parameters[..],
         @indices[..],
         @checked,
         @operations[..],
@@ -4421,7 +4421,7 @@ public machine test_literal_loop_arrivals()
         1,
         @table,
         @blocks[..],
-        @signed_params[..],
+        @signed_parameters[..],
         @indices[..],
         @checked,
         @operations[..],
@@ -4435,7 +4435,7 @@ public machine test_literal_loop_arrivals()
         1,
         @table,
         @blocks[..],
-        @signed_params[..],
+        @signed_parameters[..],
         @indices[..],
         @checked,
         @operations[..],
@@ -4458,7 +4458,7 @@ public machine test_literal_loop_arrivals()
         1,
         @table,
         @blocks[..],
-        @signed_params[..],
+        @signed_parameters[..],
         @indices[..],
         @checked,
         @operations[..],
@@ -4471,7 +4471,7 @@ public machine test_literal_loop_arrivals()
         1,
         @table,
         @blocks[..],
-        @signed_params[..],
+        @signed_parameters[..],
         @indices[..],
         @checked,
         @operations[..],
@@ -4485,7 +4485,7 @@ public machine test_literal_loop_arrivals()
         1,
         @table,
         @blocks[..],
-        @signed_params[..],
+        @signed_parameters[..],
         @indices[..],
         @checked,
         @operations[..],
@@ -4498,7 +4498,7 @@ public machine test_literal_loop_arrivals()
         1,
         @table,
         @blocks[..],
-        @signed_params[..],
+        @signed_parameters[..],
         @indices[..],
         @checked,
         @operations[..],
@@ -4546,7 +4546,7 @@ public machine test_literal_loop_arrivals()
         1,
         @table,
         @blocks[..],
-        @signed_params[..],
+        @signed_parameters[..],
         @indices[..],
         @checked,
         @recomputed[..],
@@ -4559,7 +4559,7 @@ public machine test_literal_loop_arrivals()
         1,
         @table,
         @blocks[..],
-        @signed_params[..],
+        @signed_parameters[..],
         @indices[..],
         @checked,
         @recomputed[..],
@@ -4591,7 +4591,7 @@ public machine test_literal_loop_arrivals()
         1,
         @table,
         @blocks[..],
-        @signed_params[..],
+        @signed_parameters[..],
         @indices[..],
         @checked,
         @operations[..],
@@ -4608,7 +4608,7 @@ public machine test_literal_loop_arrivals()
         1,
         @table,
         @blocks[..],
-        @signed_params[..],
+        @signed_parameters[..],
         @indices[..],
         @checked,
         @operations[..],
@@ -4922,7 +4922,7 @@ public machine test_qualified_array_requires_exact_element_projection()
     bytes[8] = |places|::SEG_ALL_ELEMENTS;
     bytes[9] = 19;
     mutable rows: |prelude|::QualificationRows;
-    let ty: |places|::ScalarTypeWire = |places|::ScalarTypeWire {
+    let scalar_type_wire: |places|::ScalarTypeWire = |places|::ScalarTypeWire {
         tag: |places|::SCALAR_INTEGER,
         sub_tag: |places|::INT_WIRE_SIGNED,
         width_bits: 32,
@@ -4934,7 +4934,7 @@ public machine test_qualified_array_requires_exact_element_projection()
         semantic_domain: 8,
         primitive_domain: 19,
         primitive_storage: 7,
-        carrier: ty,
+        carrier: scalar_type_wire,
         ..
     };
     rows.set_count = 1;
@@ -4944,7 +4944,7 @@ public machine test_qualified_array_requires_exact_element_projection()
     home.slots[0] = |homes|::Place {
         storage: 13,
         element_storage: 7,
-        element: ty,
+        element: scalar_type_wire,
         extent: 3,
         live: true,
         ..
@@ -5036,7 +5036,7 @@ public machine test_qualified_array_requires_exact_element_projection()
     |fixtures|::require_true(!|field_layout|::parameter_memberships(@field_bytes[..], @rows, @mutable home, @mutable layout, @mutable parameters[..]));
     home.members[0].element_storage = 7;
     rows.field_count = 1;
-    rows.fields[0] = |prelude|::QualifiedField { id: 3, carrier: ty, set: 4 };
+    rows.fields[0] = |prelude|::QualifiedField { id: 3, carrier: scalar_type_wire, set: 4 };
     |fixtures|::require_true(|field_layout|::field_memberships(@rows, @mutable home, @mutable layout, 1));
     |fixtures|::require_true(|field_layout|::parameter_memberships(@field_bytes[..], @rows, @mutable home, @mutable layout, @mutable parameters[..]));
     |fixtures|::require_true(layout.fields[0].qualifications == 0 && layout.fields[1].qualifications == 4 && layout.fields[2].qualifications == 4);
@@ -5109,7 +5109,7 @@ public machine test_qualified_array_requires_exact_element_projection()
     |fixtures|::require_true(|field_layout|::constructor_memberships(@field_bytes[..], @rows, @mutable home, @mutable layout, @result, true));
     result.projected_qualifications.end = bytes.length;
     home.slots[0].byte_view = true;
-    home.slots[0].view_element = ty;
+    home.slots[0].view_element = scalar_type_wire;
     home.slots[0].element_storage = 7;
     home.slots[0].count = 2;
     parameters[0].projected_domains.end = bytes.length;

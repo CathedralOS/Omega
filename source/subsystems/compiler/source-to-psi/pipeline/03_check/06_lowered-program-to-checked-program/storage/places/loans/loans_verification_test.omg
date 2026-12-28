@@ -306,12 +306,12 @@ public machine test_loan_region_respects_parent_and_can_govern_same_use()
     assert_true(!|verify_mod|::loan_region_respects_parent(child_img_bad, parent_img, @image_origins[..], @segments[..]));
 
     // Positive & negative twins for Storage containment and Provider attenuation.
-    let parent_dyn_elem: |verify_mod|::LoanRegionFullSpec = make_storage_region(5u64, 0u64, 1u64);
-    let child_fixed_elem_field: |verify_mod|::LoanRegionFullSpec = make_storage_region(5u64, 1u64, 2u64);
-    assert_true(|verify_mod|::loan_region_respects_parent(child_fixed_elem_field, parent_dyn_elem, @image_origins[..], @segments[..]));
-    assert_true(!|verify_mod|::loan_region_respects_parent(parent_dyn_elem, child_fixed_elem_field, @image_origins[..], @segments[..]));
+    let parent_dynamic_element: |verify_mod|::LoanRegionFullSpec = make_storage_region(5u64, 0u64, 1u64);
+    let child_fixed_element_field: |verify_mod|::LoanRegionFullSpec = make_storage_region(5u64, 1u64, 2u64);
+    assert_true(|verify_mod|::loan_region_respects_parent(child_fixed_element_field, parent_dynamic_element, @image_origins[..], @segments[..]));
+    assert_true(!|verify_mod|::loan_region_respects_parent(parent_dynamic_element, child_fixed_element_field, @image_origins[..], @segments[..]));
 
-    let parent_mut_prov: |verify_mod|::LoanRegionFullSpec = |verify_mod|::LoanRegionFullSpec {
+    let parent_mutable_prov: |verify_mod|::LoanRegionFullSpec = |verify_mod|::LoanRegionFullSpec {
         kind: |conflicts_mod|::REGION_PROVIDER,
         provider_access: |conflicts_mod|::STRUCT_MUTABLE_BORROW,
         backing: |verify_mod|::empty_backing_spec(),
@@ -325,8 +325,8 @@ public machine test_loan_region_respects_parent_and_can_govern_same_use()
         image_origin_start: 0u64,
         image_origin_count: 0u64
     };
-    assert_true(|verify_mod|::loan_region_respects_parent(child_shared_prov, parent_mut_prov, @image_origins[..], @segments[..]));
-    assert_true(!|verify_mod|::loan_region_respects_parent(parent_mut_prov, child_shared_prov, @image_origins[..], @segments[..]));
+    assert_true(|verify_mod|::loan_region_respects_parent(child_shared_prov, parent_mutable_prov, @image_origins[..], @segments[..]));
+    assert_true(!|verify_mod|::loan_region_respects_parent(parent_mutable_prov, child_shared_prov, @image_origins[..], @segments[..]));
 
     // `formed_can_govern_same_use`: disjoint fields or disjoint arm lifetimes return false.
     let live_positions: [|sources_formation_mod|::DescriptorPosition; 2] = [
@@ -497,7 +497,7 @@ public machine test_reference_graph_demand_sum_write_reuse_and_graph_refusal()
     mutable cases: [|fields|::StructuralCaseDecl; 1];
     mutable pending: [u64; 5];
     mutable visited: [bool8; 5];
-    let machine_params: [|verify_mod|::GraphMachineParam; 2] = [
+    let machine_parameters: [|verify_mod|::GraphMachineParam; 2] = [
         |verify_mod|::GraphMachineParam {
             structural_type: 1u64,
             access: |conflicts_mod|::STRUCT_OWNED,
@@ -510,7 +510,7 @@ public machine test_reference_graph_demand_sum_write_reuse_and_graph_refusal()
         }
     ];
     let place_types: [u64; 1] = [1u64];
-    let block_params: [|verify_mod|::GraphBlockParam; 1] = [|verify_mod|::GraphBlockParam { access: |conflicts_mod|::STRUCT_OWNED, structural_type: 1u64 }];
+    let block_parameters: [|verify_mod|::GraphBlockParam; 1] = [|verify_mod|::GraphBlockParam { access: |conflicts_mod|::STRUCT_OWNED, structural_type: 1u64 }];
     let write_fields: [u64; 1] = [17];
     let published_writes: [|verify_mod|::GraphPublishedWrite; 1] = [|verify_mod|::GraphPublishedWrite { write_ordinal: 0u64, boundary_param_kind: |verify_mod|::BOUNDARY_PARAM_STRUCTURAL, formal_position: 0u64, field_path_start: 0u64, field_path_count: 1u64 }];
     let operations: [|verify_mod|::GraphOperationSpec; 2] = [
@@ -631,14 +631,14 @@ public machine test_reference_graph_demand_sum_write_reuse_and_graph_refusal()
     ));
 
     // Positive twin 1: pure scalar machine 1 does not demand a reference graph.
-    let res_undemanded: |verify_mod|::ReferenceGraphResult = |verify_mod|::reference_graph(
+    let result_undemanded: |verify_mod|::ReferenceGraphResult = |verify_mod|::reference_graph(
         99u64,
         1u64,
         @machines[..],
-        @machine_params[..],
+        @machine_parameters[..],
         @place_types[..],
         @blocks[..],
-        @block_params[..],
+        @block_parameters[..],
         @operations[..],
         @published_writes[..],
         @write_fields[..],
@@ -657,17 +657,17 @@ public machine test_reference_graph_demand_sum_write_reuse_and_graph_refusal()
         @mutable pending[..],
         @mutable visited[..]
     );
-    assert_true(res_undemanded.status == |sources_formation_mod|::STATUS_OK && !res_undemanded.demanded && res_undemanded.row_count == 0u64);
+    assert_true(result_undemanded.status == |sources_formation_mod|::STATUS_OK && !result_undemanded.demanded && result_undemanded.row_count == 0u64);
 
     // Positive twin 2: machine 2 demands graph via callee 3's sum write and reuses matching cached analyses when generic calls/schemas are empty.
-    let res_reused: |verify_mod|::ReferenceGraphResult = |verify_mod|::reference_graph(
+    let result_reused: |verify_mod|::ReferenceGraphResult = |verify_mod|::reference_graph(
         99u64,
         2u64,
         @machines[..],
-        @machine_params[..],
+        @machine_parameters[..],
         @place_types[..],
         @blocks[..],
-        @block_params[..],
+        @block_parameters[..],
         @operations[..],
         @published_writes[..],
         @write_fields[..],
@@ -686,18 +686,18 @@ public machine test_reference_graph_demand_sum_write_reuse_and_graph_refusal()
         @mutable pending[..],
         @mutable visited[..]
     );
-    assert_true(res_reused.status == |sources_formation_mod|::STATUS_OK && res_reused.demanded && res_reused.reused_analyses && res_reused.row_count == 2
+    assert_true(result_reused.status == |sources_formation_mod|::STATUS_OK && result_reused.demanded && result_reused.reused_analyses && result_reused.row_count == 2
         && pending[0] == 1 && pending[1] == 2);
 
     // With scoped schema present, bypasses cached analyses and computes fresh rows.
-    let res_fresh: |verify_mod|::ReferenceGraphResult = |verify_mod|::reference_graph(
+    let result_fresh: |verify_mod|::ReferenceGraphResult = |verify_mod|::reference_graph(
         99u64,
         2u64,
         @machines[..],
-        @machine_params[..],
+        @machine_parameters[..],
         @place_types[..],
         @blocks[..],
-        @block_params[..],
+        @block_parameters[..],
         @operations[..],
         @published_writes[..],
         @write_fields[..],
@@ -716,18 +716,18 @@ public machine test_reference_graph_demand_sum_write_reuse_and_graph_refusal()
         @mutable pending[..],
         @mutable visited[..]
     );
-    assert_true(res_fresh.status == |sources_formation_mod|::STATUS_OK && !res_fresh.reused_analyses && res_fresh.scoped_address_count == 1u64
-        && res_fresh.row_count == 2 && pending[0] == 1 && pending[1] == 2);
+    assert_true(result_fresh.status == |sources_formation_mod|::STATUS_OK && !result_fresh.reused_analyses && result_fresh.scoped_address_count == 1u64
+        && result_fresh.row_count == 2 && pending[0] == 1 && pending[1] == 2);
 
     shared[1] = |analysis|::DescriptorRow::Cold;
     let cold: |verify_mod|::ReferenceGraphResult = |verify_mod|::reference_graph(
         99u64,
         2u64,
         @machines[..],
-        @machine_params[..],
+        @machine_parameters[..],
         @place_types[..],
         @blocks[..],
-        @block_params[..],
+        @block_parameters[..],
         @operations[..],
         @published_writes[..],
         @write_fields[..],
@@ -753,10 +753,10 @@ public machine test_reference_graph_demand_sum_write_reuse_and_graph_refusal()
         99u64,
         2u64,
         @machines[..],
-        @machine_params[..],
+        @machine_parameters[..],
         @place_types[..],
         @blocks[..],
-        @block_params[..],
+        @block_parameters[..],
         @operations[..],
         @published_writes[..],
         @write_fields[..],
@@ -782,10 +782,10 @@ public machine test_reference_graph_demand_sum_write_reuse_and_graph_refusal()
         99u64,
         2u64,
         @machines[..],
-        @machine_params[..],
+        @machine_parameters[..],
         @place_types[..],
         @blocks[..],
-        @block_params[..],
+        @block_parameters[..],
         @operations[..],
         @published_writes[..],
         @write_fields[..],
@@ -811,10 +811,10 @@ public machine test_reference_graph_demand_sum_write_reuse_and_graph_refusal()
         99u64,
         2u64,
         @machines[..],
-        @machine_params[..],
+        @machine_parameters[..],
         @place_types[..],
         @blocks[..],
-        @block_params[..],
+        @block_parameters[..],
         @operations[..],
         @published_writes[..],
         @write_fields[..],
@@ -835,14 +835,14 @@ public machine test_reference_graph_demand_sum_write_reuse_and_graph_refusal()
     );
     assert_true(stale.status == |sources_formation_mod|::STATUS_OK && !stale.reused_analyses && stale.row_count == 1 && pending[0] == 1);
     // Negative twin 1: missing machine returns ForeignIdentity at CONSTRUCT_MACHINE.
-    let res_missing: |verify_mod|::ReferenceGraphResult = |verify_mod|::reference_graph(
+    let result_missing: |verify_mod|::ReferenceGraphResult = |verify_mod|::reference_graph(
         99u64,
         999u64,
         @machines[..],
-        @machine_params[..],
+        @machine_parameters[..],
         @place_types[..],
         @blocks[..],
-        @block_params[..],
+        @block_parameters[..],
         @operations[..],
         @published_writes[..],
         @write_fields[..],
@@ -861,12 +861,12 @@ public machine test_reference_graph_demand_sum_write_reuse_and_graph_refusal()
         @mutable pending[..],
         @mutable visited[..]
     );
-    assert_true(res_missing.status == |sources_formation_mod|::STATUS_FOREIGN_IDENTITY && res_missing.refusal.reason == |verify_mod|::REFUSAL_FOREIGN_IDENTITY
-        && res_missing.refusal.construct_kind == |verify_mod|::CONSTRUCT_MACHINE);
+    assert_true(result_missing.status == |sources_formation_mod|::STATUS_FOREIGN_IDENTITY && result_missing.refusal.reason == |verify_mod|::REFUSAL_FOREIGN_IDENTITY
+        && result_missing.refusal.construct_kind == |verify_mod|::CONSTRUCT_MACHINE);
 
     // Negative twin 2: `graph_refusal` distinguishes foreign-identity IR corruption vs unsupported semantics
     // and resolves operation coordinates to CONSTRUCT_OPERATION.
-    let op_foreign_err: |verify_mod|::DescriptorGraphErrorSpec = |verify_mod|::DescriptorGraphErrorSpec {
+    let foreign_operation_error: |verify_mod|::DescriptorGraphErrorSpec = |verify_mod|::DescriptorGraphErrorSpec {
         error_kind: |verify_mod|::GRAPH_ERR_INCOMPLETE_MACHINE,
         machine_identifier: 2u64,
         has_position: true,
@@ -874,7 +874,7 @@ public machine test_reference_graph_demand_sum_write_reuse_and_graph_refusal()
         position_index: 0u64,
         detail_category: |verify_mod|::GRAPH_DETAIL_RETURNED_REF_BINDING_MISMATCH
     };
-    let foreign_refusal: |verify_mod|::RefusalRecord = |verify_mod|::graph_refusal(op_foreign_err, @operations[..], 2u64);
+    let foreign_refusal: |verify_mod|::RefusalRecord = |verify_mod|::graph_refusal(foreign_operation_error, @operations[..], 2u64);
     assert_true(foreign_refusal.reason == |verify_mod|::REFUSAL_FOREIGN_IDENTITY && foreign_refusal.construct_kind == |verify_mod|::CONSTRUCT_OPERATION
         && foreign_refusal.construct_identifier == 200u64);
 
@@ -966,8 +966,8 @@ public machine test_selected_cells_and_proved_distinct_elements_for_indexed_view
             index_or_field: 0u64
         }
     ];
-    let left_elem: |verify_mod|::LoanRegionFullSpec = make_storage_region(7u64, 0u64, 2u64);
-    let right_elem: |verify_mod|::LoanRegionFullSpec = make_storage_region(7u64, 2u64, 2u64);
+    let left_element: |verify_mod|::LoanRegionFullSpec = make_storage_region(7u64, 0u64, 2u64);
+    let right_element: |verify_mod|::LoanRegionFullSpec = make_storage_region(7u64, 2u64, 2u64);
     let empty_win_query: |verify_mod|::WindowElementQuery = |verify_mod|::empty_window_element_query();
 
     // Oracle proves:
@@ -997,9 +997,9 @@ public machine test_selected_cells_and_proved_distinct_elements_for_indexed_view
     ];
 
     // Positive twin 1: runtime-indexed elements proved distinct at (1, 3).
-    assert_true(|verify_mod|::proved_distinct_elements(left_elem, right_elem, @segments[..], 1u64, 3u64, empty_win_query, @oracle[..], 2u64));
+    assert_true(|verify_mod|::proved_distinct_elements(left_element, right_element, @segments[..], 1u64, 3u64, empty_win_query, @oracle[..], 2u64));
     // Negative twin 1: without matching oracle point, fails closed.
-    assert_true(!|verify_mod|::proved_distinct_elements(left_elem, right_elem, @segments[..], 1u64, 4u64, empty_win_query, @oracle[..], 2u64));
+    assert_true(!|verify_mod|::proved_distinct_elements(left_element, right_element, @segments[..], 1u64, 4u64, empty_win_query, @oracle[..], 2u64));
 
     // Positive twin 2: competing windows advance proof_pos from (2, 4) to max captured position (2, 6) in same block.
     let left_window_region: |verify_mod|::LoanRegionFullSpec = |verify_mod|::LoanRegionFullSpec {
@@ -1968,7 +1968,7 @@ public machine test_write_only_and_invalid_provider_access_fail_closed()
     satisfies LoansVerificationTests::run
     crashes? Trap
 {
-    let segs: [|conflicts_mod|::PathSegment; 2] = [
+    let segments: [|conflicts_mod|::PathSegment; 2] = [
         |conflicts_mod|::PathSegment { kind: |conflicts_mod|::SEG_FIELD, index_or_field: 0u64 },
         |conflicts_mod|::PathSegment { kind: |conflicts_mod|::SEG_FIELD, index_or_field: 1u64 }
     ];
@@ -1997,27 +1997,59 @@ public machine test_write_only_and_invalid_provider_access_fail_closed()
         image_origin_count: 0u64
     };
     // Negative twins: write-only provider rejects shared/mutable access; invalid access/kind/provider tags fail closed.
-    assert_true(|verify_mod|::competing_borrows(|conflicts_mod|::REF_SHARED, prov_wo, |conflicts_mod|::REF_SHARED, storage_f1, @segs[..], @overlaps[..], 0u64) == |conflicts_mod|::CONFLICT_ACCESS_EXCEEDS_PARENT);
-    assert_true(|verify_mod|::competing_borrows(|conflicts_mod|::REF_MUTABLE, prov_wo, |conflicts_mod|::REF_SHARED, storage_f1, @segs[..], @overlaps[..], 0u64) == |conflicts_mod|::CONFLICT_ACCESS_EXCEEDS_PARENT);
+    assert_true(|verify_mod|::competing_borrows(
+        |conflicts_mod|::REF_SHARED,
+        prov_wo,
+        |conflicts_mod|::REF_SHARED,
+        storage_f1,
+        @segments[..],
+        @overlaps[..],
+        0u64
+    ) == |conflicts_mod|::CONFLICT_ACCESS_EXCEEDS_PARENT);
+    assert_true(|verify_mod|::competing_borrows(
+        |conflicts_mod|::REF_MUTABLE,
+        prov_wo,
+        |conflicts_mod|::REF_SHARED,
+        storage_f1,
+        @segments[..],
+        @overlaps[..],
+        0u64
+    ) == |conflicts_mod|::CONFLICT_ACCESS_EXCEEDS_PARENT);
     assert_true(|verify_mod|::competing_borrows(
         |conflicts_mod|::REF_SHARED,
         prov_store_wo_f0,
         |conflicts_mod|::REF_SHARED,
         storage_f1,
-        @segs[..],
+        @segments[..],
         @overlaps[..],
         0u64
     ) == |conflicts_mod|::CONFLICT_ACCESS_EXCEEDS_PARENT);
-    assert_true(|verify_mod|::competing_borrows(|conflicts_mod|::REF_SHARED, prov_bad, |conflicts_mod|::REF_SHARED, storage_f1, @segs[..], @overlaps[..], 0u64) == |conflicts_mod|::CONFLICT_ACCESS_EXCEEDS_PARENT);
-    assert_true(|verify_mod|::competing_borrows(|conflicts_mod|::REF_NONE, storage_f1, |conflicts_mod|::REF_SHARED, storage_f1, @segs[..], @overlaps[..], 0u64) == |conflicts_mod|::CONFLICT_ACCESS_EXCEEDS_PARENT);
-    assert_true(!|verify_mod|::loan_region_respects_parent(prov_bad, prov_bad, @image_origins[..], @segs[..]));
+    assert_true(|verify_mod|::competing_borrows(
+        |conflicts_mod|::REF_SHARED,
+        prov_bad,
+        |conflicts_mod|::REF_SHARED,
+        storage_f1,
+        @segments[..],
+        @overlaps[..],
+        0u64
+    ) == |conflicts_mod|::CONFLICT_ACCESS_EXCEEDS_PARENT);
+    assert_true(|verify_mod|::competing_borrows(
+        |conflicts_mod|::REF_NONE,
+        storage_f1,
+        |conflicts_mod|::REF_SHARED,
+        storage_f1,
+        @segments[..],
+        @overlaps[..],
+        0u64
+    ) == |conflicts_mod|::CONFLICT_ACCESS_EXCEEDS_PARENT);
+    assert_true(!|verify_mod|::loan_region_respects_parent(prov_bad, prov_bad, @image_origins[..], @segments[..]));
     // Positive twins: write-only borrow over write-only provider passes against disjoint storage and conflicts with itself.
     assert_true(|verify_mod|::competing_borrows(
         |conflicts_mod|::REF_WRITE_ONLY,
         prov_wo,
         |conflicts_mod|::REF_SHARED,
         storage_f1,
-        @segs[..],
+        @segments[..],
         @overlaps[..],
         0u64
     ) == |conflicts_mod|::CONFLICT_NONE);
@@ -2026,7 +2058,7 @@ public machine test_write_only_and_invalid_provider_access_fail_closed()
         prov_store_wo_f0,
         |conflicts_mod|::REF_MUTABLE,
         storage_f1,
-        @segs[..],
+        @segments[..],
         @overlaps[..],
         0u64
     ) == |conflicts_mod|::CONFLICT_NONE);
@@ -2035,7 +2067,7 @@ public machine test_write_only_and_invalid_provider_access_fail_closed()
         prov_wo,
         |conflicts_mod|::REF_WRITE_ONLY,
         prov_wo,
-        @segs[..],
+        @segments[..],
         @overlaps[..],
         0u64
     ) == |conflicts_mod|::CONFLICT_TWICE_EXCLUSIVE);

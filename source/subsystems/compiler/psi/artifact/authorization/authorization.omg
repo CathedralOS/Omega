@@ -174,14 +174,14 @@ public machine host_trust_eq(
 
 machine empty_authorized(
 ) -> AuthorizedTerminalArtifact {
-    mutable third_value: AuthorizedTerminalArtifact;
-    third_value
+    mutable empty_authorization: AuthorizedTerminalArtifact;
+    empty_authorization
 }
 
 machine empty_contained(
 ) -> ContainedTerminalArtifact {
-    mutable third_value: ContainedTerminalArtifact;
-    third_value
+    mutable empty_container: ContainedTerminalArtifact;
+    empty_container
 }
 
 // Validates a prepared artifact handle's identity and preparation status without

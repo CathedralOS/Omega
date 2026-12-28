@@ -838,7 +838,7 @@ mod tests {
         let u64_scalar = ScalarType::Integer(u64_ty);
         let inner = ty(1);
         let outer = ty(2);
-        let view_ty = ty(3);
+        let view_type = ty(3);
 
         let mut program = empty_program();
         let module = Arc::get_mut(&mut program).unwrap().fixture_module_mut();
@@ -902,7 +902,7 @@ mod tests {
 
         let source_place = PlaceId::new(1).unwrap();
         let source_id = execution.local_structural_identities.allocate().unwrap();
-        let descriptor = TerminalStructuralValue::minted(source_id, view_ty, Vec::new());
+        let descriptor = TerminalStructuralValue::minted(source_id, view_type, Vec::new());
         let view = ElementView::representation(
             rep,
             descriptor.clone(),
@@ -918,7 +918,7 @@ mod tests {
             .insert(terminal_psi::StructuralAffineDiscard {
                 place: source_place,
                 path: Vec::new(),
-                structural_type: view_ty,
+                structural_type: view_type,
             });
         // Store the descriptor in `structural_element_view_fields` (as
         // `StoreStructuralField` does for local view bindings), not in
@@ -1031,7 +1031,7 @@ mod tests {
         let u8_struct = ty(1);
         let byte_array = ty(2);
         let record = ty(3);
-        let view_ty = ty(4);
+        let view_type = ty(4);
 
         let mut program = empty_program();
         let module = Arc::get_mut(&mut program).unwrap().fixture_module_mut();
@@ -1082,7 +1082,7 @@ mod tests {
                 .unwrap();
         let source_place = PlaceId::new(1).unwrap();
         let source_id = execution.local_structural_identities.allocate().unwrap();
-        let source_desc = TerminalStructuralValue::minted(source_id, view_ty, Vec::new());
+        let source_desc = TerminalStructuralValue::minted(source_id, view_type, Vec::new());
         let rep = RepresentationView::of_provider_bytes(allocation, 0, 4, layout).unwrap();
         let view = ElementView::representation(
             rep,
@@ -1099,7 +1099,7 @@ mod tests {
             .insert(terminal_psi::StructuralAffineDiscard {
                 place: source_place,
                 path: Vec::new(),
-                structural_type: view_ty,
+                structural_type: view_type,
             });
         execution
             .element_view_values
@@ -1107,7 +1107,7 @@ mod tests {
             .unwrap();
 
         let copied_place = PlaceId::new(2).unwrap();
-        let op = terminal_psi::Operation::unsuspended(
+        let operation = terminal_psi::Operation::unsuspended(
             OperationId::new(1).unwrap(),
             terminal_psi::OperationResult::Structural(std::sync::Arc::new(
                 StructuralOperationResult {
@@ -1126,7 +1126,7 @@ mod tests {
                 path: vec![StructuralPathSegment::FixedIndex(0)],
             },
         );
-        execution.execute_structural_leaf_copy(&op).unwrap();
+        execution.execute_structural_leaf_copy(&operation).unwrap();
 
         let mut array_home =
             StructuralRuntimePlace::from(execution.structural_value(copied_place).unwrap());

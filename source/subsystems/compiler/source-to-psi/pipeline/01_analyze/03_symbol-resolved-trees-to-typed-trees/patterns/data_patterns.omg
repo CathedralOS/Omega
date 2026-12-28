@@ -257,9 +257,9 @@ machine classify_rows_shape(
     {
         let outcome: RowShape = match index < rows.length {
             true -> {
-                let sel: u8 = rows[index].selector;
-                let n_only: bool8 = names_only && sel == SEL_NAME;
-                let position: bool8 = positional || sel == SEL_POSITION;
+                let selection: u8 = rows[index].selector;
+                let n_only: bool8 = names_only && selection == SEL_NAME;
+                let position: bool8 = positional || selection == SEL_POSITION;
                 scan(rows, index + 1u64, n_only, position)
             },
             _ -> RowShape { names_only: names_only, positional: positional }
@@ -292,7 +292,7 @@ machine append_waived_fields(
     {
         let outcome: u64 = match index < fields.length {
             true -> {
-                let next_len: u64 = match !bit_is_set(selected_mask, index) && out_len < out.length {
+                let next_length: u64 = match !bit_is_set(selected_mask, index) && out_len < out.length {
                     true -> {
                         out[out_len] = ResolvedFieldRow {
                             field_symbol: fields[index].symbol,
@@ -303,7 +303,7 @@ machine append_waived_fields(
                     },
                     _ -> out_len
                 };
-                walk(fields, selected_mask, index + 1u64, out, next_len)
+                walk(fields, selected_mask, index + 1u64, out, next_length)
             },
             _ -> out_len
         };
@@ -406,16 +406,16 @@ public machine resolve_record_field_rows(
                     _ ->
                         match row.selector == SEL_NAME {
                             true -> {
-                                let hit: NameLookup = find_named_field(fields, row.member_name_id);
+                                let name_lookup: NameLookup = find_named_field(fields, row.member_name_id);
                                 match {
-                                    hit.match_count == 0u8 ->
+                                    name_lookup.match_count == 0u8 ->
                                         FieldRowsResult {
                                             status: PAT_ERR_FIELD_NOT_FOUND,
                                             record_symbol: record_symbol,
                                             row_count: 0u64,
                                             selected_mask: selected_mask
                                         },
-                                    hit.match_count > 1u8 ->
+                                    name_lookup.match_count > 1u8 ->
                                         FieldRowsResult {
                                             status: PAT_ERR_FIELD_AMBIGUOUS,
                                             record_symbol: record_symbol,
@@ -423,10 +423,14 @@ public machine resolve_record_field_rows(
                                             selected_mask: selected_mask
                                         },
                                     _ -> {
-                                        let nmask: u64 = bit_set_pos(selected_mask, hit.position);
+                                        let nmask: u64 = bit_set_pos(selected_mask, name_lookup.position);
                                         let nlen: u64 = match out_len < out.length {
                                             true -> {
-                                                out[out_len] = ResolvedFieldRow { field_symbol: hit.symbol, action: row.action, written: true };
+                                                out[out_len] = ResolvedFieldRow {
+                                                    field_symbol: name_lookup.symbol,
+                                                    action: row.action,
+                                                    written: true
+                                                };
                                                 out_len + 1u64
                                             },
                                             _ -> out_len
@@ -442,11 +446,11 @@ public machine resolve_record_field_rows(
             _ ->
                 match has_rest {
                     true -> {
-                        let final_len: u64 = append_waived_fields(fields, selected_mask, out, out_len);
+                        let final_length: u64 = append_waived_fields(fields, selected_mask, out, out_len);
                         FieldRowsResult {
                             status: PAT_OK,
                             record_symbol: record_symbol,
-                            row_count: final_len,
+                            row_count: final_length,
                             selected_mask: selected_mask
                         }
                     },
@@ -511,16 +515,16 @@ public machine resolve_case_field_rows(
                     _ ->
                         match row.selector == SEL_NAME {
                             true -> {
-                                let hit: NameLookup = find_named_field(payload_fields, row.member_name_id);
+                                let name_lookup: NameLookup = find_named_field(payload_fields, row.member_name_id);
                                 match {
-                                    hit.match_count == 0u8 ->
+                                    name_lookup.match_count == 0u8 ->
                                         FieldRowsResult {
                                             status: PAT_ERR_FIELD_NOT_FOUND,
                                             record_symbol: variant_symbol,
                                             row_count: 0u64,
                                             selected_mask: selected_mask
                                         },
-                                    hit.match_count > 1u8 ->
+                                    name_lookup.match_count > 1u8 ->
                                         FieldRowsResult {
                                             status: PAT_ERR_FIELD_AMBIGUOUS,
                                             record_symbol: variant_symbol,
@@ -528,10 +532,14 @@ public machine resolve_case_field_rows(
                                             selected_mask: selected_mask
                                         },
                                     _ -> {
-                                        let nmask: u64 = bit_set_pos(selected_mask, hit.position);
+                                        let nmask: u64 = bit_set_pos(selected_mask, name_lookup.position);
                                         let nlen: u64 = match out_len < out.length {
                                             true -> {
-                                                out[out_len] = ResolvedFieldRow { field_symbol: hit.symbol, action: row.action, written: true };
+                                                out[out_len] = ResolvedFieldRow {
+                                                    field_symbol: name_lookup.symbol,
+                                                    action: row.action,
+                                                    written: true
+                                                };
                                                 out_len + 1u64
                                             },
                                             _ -> out_len
@@ -547,11 +555,11 @@ public machine resolve_case_field_rows(
             _ ->
                 match has_rest {
                     true -> {
-                        let final_len: u64 = append_waived_fields(payload_fields, selected_mask, out, out_len);
+                        let final_length: u64 = append_waived_fields(payload_fields, selected_mask, out, out_len);
                         FieldRowsResult {
                             status: PAT_OK,
                             record_symbol: variant_symbol,
-                            row_count: final_len,
+                            row_count: final_length,
                             selected_mask: selected_mask
                         }
                     },

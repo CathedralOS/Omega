@@ -156,10 +156,10 @@ machine project_member_scan_slice_loop(
 
 machine transition_file_bytes(
     node_kind: u64,
-    byte_len: u64
+    byte_length: u64
 ) -> u64 {
     transition (node_kind == NODE_FILE) {
-        true -> byte_len,
+        true -> byte_length,
         false -> 0u64
     }
 }
@@ -167,8 +167,8 @@ machine transition_file_bytes(
 public machine project_workspace_member_single_pass_slice(
     entries: @[CapturedTreeRow],
     member_dir_id: u64,
-    prev_entries: u64,
-    prev_bytes: u64,
+    previous_entries: u64,
+    previous_bytes: u64,
     max_entries: u64,
     max_bytes: u64
 ) -> MemberProjectionResult {
@@ -176,18 +176,18 @@ public machine project_workspace_member_single_pass_slice(
     let outcome: MemberProjectionResult = match (scan.status != PROJ_OK) {
         true -> scan,
         false -> {
-            match (prev_entries > U64_MAX_VALUE - scan.projected_count || prev_bytes > U64_MAX_VALUE - scan.total_bytes) {
+            match (previous_entries > U64_MAX_VALUE - scan.projected_count || previous_bytes > U64_MAX_VALUE - scan.total_bytes) {
                 true ->
                     MemberProjectionResult {
                         status: PROJ_ERR_CEILING_EXCEEDED,
                         projected_count: scan.projected_count,
-                        total_entries: prev_entries,
-                        total_bytes: prev_bytes,
+                        total_entries: previous_entries,
+                        total_bytes: previous_bytes,
                         tree_scans: 1u64
                     },
                 false -> {
-                    let next_entries: u64 = prev_entries + scan.projected_count;
-                    let next_bytes: u64 = prev_bytes + scan.total_bytes;
+                    let next_entries: u64 = previous_entries + scan.projected_count;
+                    let next_bytes: u64 = previous_bytes + scan.total_bytes;
                     match (next_entries > max_entries || next_bytes > max_bytes) {
                         true ->
                             MemberProjectionResult {
@@ -215,11 +215,11 @@ public machine project_workspace_member_single_pass_slice(
 
 public machine validate_workspace_roster_alignment(
     member_count: u64,
-    decl_count: u64,
+    declaration_count: u64,
     all_captures_match: bool8,
     has_named_selection: bool8
 ) -> u64 {
-    let outcome: u64 = match (member_count != decl_count || !all_captures_match) {
+    let outcome: u64 = match (member_count != declaration_count || !all_captures_match) {
         true -> ROSTER_ERR_MISMATCH,
         false -> {
             match (has_named_selection) {
@@ -232,9 +232,9 @@ public machine validate_workspace_roster_alignment(
 }
 
 public machine validate_workspace_member_declaration_kind(
-    decl_kind: u64
+    declaration_kind: u64
 ) -> bool8 {
-    decl_kind == DECL_PACKAGE || decl_kind == DECL_APPLICATION || decl_kind == DECL_SHARED_LIBRARY
+    declaration_kind == DECL_PACKAGE || declaration_kind == DECL_APPLICATION || declaration_kind == DECL_SHARED_LIBRARY
 }
 
 public machine plan_transaction_replace(

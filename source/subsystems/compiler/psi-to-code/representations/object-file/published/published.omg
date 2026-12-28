@@ -4,31 +4,31 @@
 // - `published.omg`: entry facade
 // - `sections.omg`, `foreign_calls.omg`, `entries.omg`, `publication.omg`: published object sections, entries, and publication
 
-use sections.omg as sec;
-use foreign_calls.omg as fc;
-use entries.omg as ent;
+use sections.omg;
+use foreign_calls.omg;
+use entries.omg;
 use publication.omg as pubmod;
 
 // 1. sections.omg
 public machine po_byte_literal_pool_symbol_name(
 ) -> [u8; 23] {
-    |sec|::byte_literal_pool_symbol_name()
+    |sections|::byte_literal_pool_symbol_name()
 }
 
 // 2. foreign_calls.omg
 public machine po_fragment_instruction_span(
-    spans: @[|fc|::PlacedInstructionSpan],
+    spans: @[|foreign_calls|::PlacedInstructionSpan],
     instruction_id: u32
-) -> |fc|::SpanResult {
-    |fc|::fragment_instruction_span(spans, instruction_id)
+) -> |foreign_calls|::SpanResult {
+    |foreign_calls|::fragment_instruction_span(spans, instruction_id)
 }
 
 // 3. entries.omg
 public machine po_bridge_call_relocation_eq(
-    left: |sec|::BridgeCallRelocation,
-    right: |sec|::BridgeCallRelocation
+    left: |sections|::BridgeCallRelocation,
+    right: |sections|::BridgeCallRelocation
 ) -> bool8 {
-    |ent|::bridge_call_relocation_eq(left, right)
+    |entries|::bridge_call_relocation_eq(left, right)
 }
 
 // 4. publication.omg

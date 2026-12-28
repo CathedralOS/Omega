@@ -64,11 +64,11 @@ struct ProtectedSets {
 
 impl ProtectedSets {
     #[inline]
-    fn add_def(&mut self, idx: usize) {
-        if idx >= self.def_states.len() {
-            self.def_states.resize(idx + 1, 0);
+    fn add_def(&mut self, definition_state_index: usize) {
+        if definition_state_index >= self.def_states.len() {
+            self.def_states.resize(definition_state_index + 1, 0);
         }
-        let state = &mut self.def_states[idx];
+        let state = &mut self.def_states[definition_state_index];
         let count = (*state & DEF_STATE_COUNT_MASK)
             .saturating_add(1)
             .min(DEF_STATE_COUNT_MASK);
@@ -76,11 +76,11 @@ impl ProtectedSets {
     }
 
     #[inline]
-    fn add_block_entry_def(&mut self, idx: usize) {
-        if idx >= self.def_states.len() {
-            self.def_states.resize(idx + 1, 0);
+    fn add_block_entry_def(&mut self, definition_state_index: usize) {
+        if definition_state_index >= self.def_states.len() {
+            self.def_states.resize(definition_state_index + 1, 0);
         }
-        let state = &mut self.def_states[idx];
+        let state = &mut self.def_states[definition_state_index];
         if (*state & DEF_STATE_HAS_BLOCK_ENTRY) == 0 {
             let count = (*state & DEF_STATE_COUNT_MASK)
                 .saturating_add(1)
@@ -90,9 +90,9 @@ impl ProtectedSets {
     }
 
     #[inline]
-    fn is_multi_def(&self, v: VirtualRegisterId) -> bool {
+    fn is_multi_def(&self, virtual_register: VirtualRegisterId) -> bool {
         self.def_states
-            .get(v.0 as usize)
+            .get(virtual_register.0 as usize)
             .copied()
             .is_none_or(|state| (state & DEF_STATE_COUNT_MASK) > 1)
     }
@@ -107,24 +107,30 @@ impl ProtectedSets {
     }
 
     #[inline]
-    fn has_foreign_op(&self, op: OperationId) -> bool {
+    fn has_foreign_op(&self, operation: OperationId) -> bool {
         (self.present_flags & PROTECTED_FOREIGN_OPS) != 0
-            && self.ids.binary_search(&ProtectedId::ForeignOp(op)).is_ok()
+            && self
+                .ids
+                .binary_search(&ProtectedId::ForeignOp(operation))
+                .is_ok()
     }
 
     #[inline]
-    fn has_abi_transport(&self, vreg: VirtualRegisterId) -> bool {
+    fn has_abi_transport(&self, virtual_register: VirtualRegisterId) -> bool {
         (self.present_flags & PROTECTED_ABI_TRANSPORT) != 0
             && self
                 .ids
-                .binary_search(&ProtectedId::AbiTransport(vreg))
+                .binary_search(&ProtectedId::AbiTransport(virtual_register))
                 .is_ok()
     }
 }
 
-fn collect_protected_sets_into(function: &SelectedFunction, out: &mut ProtectedSets) {
-    out.ids.clear();
-    out.present_flags = 0;
+fn collect_protected_sets_into(
+    function: &SelectedFunction,
+    output_protected_sets: &mut ProtectedSets,
+) {
+    output_protected_sets.ids.clear();
+    output_protected_sets.present_flags = 0;
 
     let max_vreg = function
         .virtual_registers
@@ -132,28 +138,31 @@ fn collect_protected_sets_into(function: &SelectedFunction, out: &mut ProtectedS
         .map(|r| r.id.0 as usize)
         .max()
         .unwrap_or(0);
-    out.max_vreg = max_vreg;
+    output_protected_sets.max_vreg = max_vreg;
 
-    out.def_states.clear();
-    out.def_states.resize(max_vreg + 1, 0);
+    output_protected_sets.def_states.clear();
+    output_protected_sets.def_states.resize(max_vreg + 1, 0);
 
     for r in &function.virtual_registers {
         if let VirtualRegisterOrigin::StructuralObservation { instruction, .. } = r.origin {
-            out.ids.push(ProtectedId::StructuralObs(instruction));
-            out.present_flags |= PROTECTED_STRUCTURAL_OBS;
+            output_protected_sets
+                .ids
+                .push(ProtectedId::StructuralObs(instruction));
+            output_protected_sets.present_flags |= PROTECTED_STRUCTURAL_OBS;
         }
         if r.origin.is_entry_defined() || r.entry_fixed_view.is_some() {
-            out.add_def(r.id.0 as usize);
+            output_protected_sets.add_def(r.id.0 as usize);
         } else if matches!(r.origin, VirtualRegisterOrigin::BlockParameter { .. }) {
-            out.add_block_entry_def(r.id.0 as usize);
+            output_protected_sets.add_block_entry_def(r.id.0 as usize);
         }
     }
 
     if !function.normalized_foreign_calls.is_empty() {
         let foreign_ops = super::cleanup::collect_protected_foreign_ops(function);
         if !foreign_ops.is_empty() {
-            out.present_flags |= PROTECTED_FOREIGN_OPS;
-            out.ids
+            output_protected_sets.present_flags |= PROTECTED_FOREIGN_OPS;
+            output_protected_sets
+                .ids
                 .extend(foreign_ops.into_iter().map(ProtectedId::ForeignOp));
         }
 
@@ -171,17 +180,19 @@ fn collect_protected_sets_into(function: &SelectedFunction, out: &mut ProtectedS
                 if let VirtualRegisterOrigin::AbiTransport { place, .. } = r.origin
                     && protected_foreign_places.binary_search(&place).is_ok()
                 {
-                    out.ids.push(ProtectedId::AbiTransport(r.id));
-                    out.present_flags |= PROTECTED_ABI_TRANSPORT;
+                    output_protected_sets
+                        .ids
+                        .push(ProtectedId::AbiTransport(r.id));
+                    output_protected_sets.present_flags |= PROTECTED_ABI_TRANSPORT;
                 }
             }
         }
     }
 
-    if out.ids.len() > 1 && !out.ids.is_sorted() {
-        out.ids.sort_unstable();
+    if output_protected_sets.ids.len() > 1 && !output_protected_sets.ids.is_sorted() {
+        output_protected_sets.ids.sort_unstable();
     }
-    out.ids.dedup();
+    output_protected_sets.ids.dedup();
 
     for block in &function.blocks {
         for inst in block
@@ -194,14 +205,14 @@ fn collect_protected_sets_into(function: &SelectedFunction, out: &mut ProtectedS
                     op.access,
                     RegisterOperandAccess::Def | RegisterOperandAccess::UseDef
                 ) {
-                    out.add_def(op.virtual_register.0 as usize);
+                    output_protected_sets.add_def(op.virtual_register.0 as usize);
                 }
             }
         }
         for succ in terminator_successors(&block.terminator) {
             successor_registers(succ, |role, reg| {
                 if matches!(role, EdgeRegister::Parameter | EdgeRegister::CaseParameter) {
-                    out.add_block_entry_def(reg.0 as usize);
+                    output_protected_sets.add_block_entry_def(reg.0 as usize);
                 }
             });
         }
@@ -251,17 +262,17 @@ pub(super) struct AddressCseScratch {
     deleted: selected_instructions::scratch::StampSet,
 }
 
-fn is_inst_unprotected(inst: &SelectedInstruction, protected: &ProtectedSets) -> bool {
-    if inst.provenance.has_any_obligations()
-        || !inst.implicit_uses.is_empty()
-        || !inst.implicit_defs.is_empty()
-        || !inst.clobbers.is_empty()
-        || protected.has_structural_obs(inst.id)
+fn is_inst_unprotected(instruction: &SelectedInstruction, protected: &ProtectedSets) -> bool {
+    if instruction.provenance.has_any_obligations()
+        || !instruction.implicit_uses.is_empty()
+        || !instruction.implicit_defs.is_empty()
+        || !instruction.clobbers.is_empty()
+        || protected.has_structural_obs(instruction.id)
     {
         return false;
     }
     if (protected.present_flags & PROTECTED_FOREIGN_OPS) != 0
-        && inst
+        && instruction
             .provenance
             .operations
             .iter()
@@ -270,7 +281,7 @@ fn is_inst_unprotected(inst: &SelectedInstruction, protected: &ProtectedSets) ->
         return false;
     }
     let check_abi = (protected.present_flags & PROTECTED_ABI_TRANSPORT) != 0;
-    inst.operands.iter().all(|op| {
+    instruction.operands.iter().all(|op| {
         op.fixed_view.is_none()
             && op.tied_to.is_none()
             && !op.early_clobber
@@ -378,8 +389,10 @@ pub(super) fn split_aarch64_large_address_offsets(
                 && (byte_offset & 0xFFF) > 0
                 && is_inst_unprotected(inst, &protected)
             {
-                let dst = inst.operands[1].virtual_register;
-                if (dst.0 as usize) <= protected.max_vreg && !protected.is_multi_def(dst) {
+                let destination_register = inst.operands[1].virtual_register;
+                if (destination_register.0 as usize) <= protected.max_vreg
+                    && !protected.is_multi_def(destination_register)
+                {
                     let slot = candidates.len();
                     candidates.push(SplitCandidate {
                         def_b: b_idx,
@@ -389,7 +402,7 @@ pub(super) fn split_aarch64_large_address_offsets(
                         target_hi: None,
                         user_count: 0,
                     });
-                    cand_by_vreg.insert(dst.0, slot);
+                    cand_by_vreg.insert(destination_register.0, slot);
                 }
             }
         }
@@ -615,9 +628,9 @@ pub(super) fn cse_same_block_address_offsets_and_immediates_with_scratch(
 
     let origin_pairs = &mut scratch.origin_pairs;
     origin_pairs.clear();
-    for r in &function.virtual_registers {
-        if let Some(id) = origin_instruction(r.origin) {
-            origin_pairs.push((id, r.id));
+    for virtual_register in &function.virtual_registers {
+        if let Some(id) = origin_instruction(virtual_register.origin) {
+            origin_pairs.push((id, virtual_register.id));
         }
     }
     if origin_pairs.len() > 1 && !origin_pairs.is_sorted() {
@@ -687,18 +700,21 @@ pub(super) fn cse_same_block_address_offsets_and_immediates_with_scratch(
                     | SelectedInstructionKind::ExactShiftRightI64 { .. }
                     | SelectedInstructionKind::ExactShiftRightU64 { .. }
             );
-            let inst_may_clobber = is_call_like_inst(&inst.kind)
+            let instruction_may_clobber = is_call_like_inst(&inst.kind)
                 || !inst.clobbers.is_empty()
                 || !inst.implicit_defs.is_empty()
                 || inst.operands.iter().any(|o| o.early_clobber);
-            for op in &inst.operands {
-                if !matches!(op.access, RegisterOperandAccess::Def)
-                    && let Some(info) = vregs.get_mut(op.virtual_register.0 as usize)
+            for operand in &inst.operands {
+                if !matches!(operand.access, RegisterOperandAccess::Def)
+                    && let Some(info) = vregs.get_mut(operand.virtual_register.0 as usize)
                 {
                     info.record_block_use(b_idx);
-                    if op.fixed_view.is_some() || op.tied_to.is_some() || op.early_clobber {
+                    if operand.fixed_view.is_some()
+                        || operand.tied_to.is_some()
+                        || operand.early_clobber
+                    {
                         info.flags |= VREG_HAS_CONSTRAINED_USE;
-                        if inst_may_clobber {
+                        if instruction_may_clobber {
                             info.flags |= VREG_HAS_CLOBBERED_CONSTRAINED_USE;
                         }
                     }
@@ -708,15 +724,15 @@ pub(super) fn cse_same_block_address_offsets_and_immediates_with_scratch(
                 }
                 // Two-address instructions place `tied_to` on the Def operand pointing
                 // back to the Use operand whose physical register is overwritten.
-                if let Some(tied_idx) = op.tied_to
+                if let Some(tied_idx) = operand.tied_to
                     && let Some(tied_op) = inst.operands.get(tied_idx as usize)
                     && let Some(info) = vregs.get_mut(tied_op.virtual_register.0 as usize)
                 {
                     info.flags |= VREG_HAS_CONSTRAINED_USE;
                     if matches!(
-                        op.access,
+                        operand.access,
                         RegisterOperandAccess::Def | RegisterOperandAccess::UseDef
-                    ) || inst_may_clobber
+                    ) || instruction_may_clobber
                     {
                         info.flags |= VREG_HAS_CLOBBERED_CONSTRAINED_USE;
                     }
@@ -724,16 +740,19 @@ pub(super) fn cse_same_block_address_offsets_and_immediates_with_scratch(
             }
         }
         let term_operands = &terminator_instruction(&block.terminator).operands;
-        for op in term_operands {
-            if !matches!(op.access, RegisterOperandAccess::Def)
-                && let Some(info) = vregs.get_mut(op.virtual_register.0 as usize)
+        for operand in term_operands {
+            if !matches!(operand.access, RegisterOperandAccess::Def)
+                && let Some(info) = vregs.get_mut(operand.virtual_register.0 as usize)
             {
                 info.record_block_use(b_idx);
-                if op.fixed_view.is_some() || op.tied_to.is_some() || op.early_clobber {
+                if operand.fixed_view.is_some()
+                    || operand.tied_to.is_some()
+                    || operand.early_clobber
+                {
                     info.flags |= VREG_HAS_CONSTRAINED_USE;
                 }
             }
-            if let Some(tied_idx) = op.tied_to
+            if let Some(tied_idx) = operand.tied_to
                 && let Some(tied_op) = term_operands.get(tied_idx as usize)
                 && let Some(info) = vregs.get_mut(tied_op.virtual_register.0 as usize)
             {
@@ -785,8 +804,8 @@ pub(super) fn cse_same_block_address_offsets_and_immediates_with_scratch(
     let deleted = &mut scratch.deleted;
 
     for (b_idx, block) in function.blocks.iter_mut().enumerate() {
-        let len = block.instructions.len();
-        if len < 2 || (has_settlements && settled_blocks.contains(block.id.0)) {
+        let instruction_count = block.instructions.len();
+        if instruction_count < 2 || (has_settlements && settled_blocks.contains(block.id.0)) {
             continue;
         }
 
@@ -795,16 +814,17 @@ pub(super) fn cse_same_block_address_offsets_and_immediates_with_scratch(
         deleted.clear();
         let mut block_replaced = false;
 
-        for i in 0..len {
-            if is_call_like_inst(&block.instructions[i].kind) {
+        for instruction_index in 0..instruction_count {
+            if is_call_like_inst(&block.instructions[instruction_index].kind) {
                 seen.clear();
                 continue;
             }
 
-            if (!has_mem_accesses || !mem_access_insts.contains(block.instructions[i].id.0))
-                && is_inst_unprotected(&block.instructions[i], protected)
+            if (!has_mem_accesses
+                || !mem_access_insts.contains(block.instructions[instruction_index].id.0))
+                && is_inst_unprotected(&block.instructions[instruction_index], protected)
             {
-                let inst = &block.instructions[i];
+                let inst = &block.instructions[instruction_index];
                 #[allow(clippy::wildcard_enum_match_arm)]
                 // Targeted address/constant CSE key extraction; other instructions are skipped.
                 let (key, dst, max_dist) = match inst.kind {
@@ -940,23 +960,30 @@ pub(super) fn cse_same_block_address_offsets_and_immediates_with_scratch(
                 };
 
                 if let (Some(k), Some(dst)) = (key, dst) {
-                    let dst_info = vregs.get(dst.0 as usize).copied();
-                    let dst_flags = dst_info.map_or(0, |info| info.flags);
-                    let dst_constrained = (dst_flags & VREG_HAS_CONSTRAINED_USE) != 0;
-                    let dst_clobbered_constrained =
-                        (dst_flags & VREG_HAS_CLOBBERED_CONSTRAINED_USE) != 0;
+                    let destination_info = vregs.get(dst.0 as usize).copied();
+                    let destination_flags = destination_info.map_or(0, |info| info.flags);
+                    let destination_constrained =
+                        (destination_flags & VREG_HAS_CONSTRAINED_USE) != 0;
+                    let destination_clobbered_constrained =
+                        (destination_flags & VREG_HAS_CLOBBERED_CONSTRAINED_USE) != 0;
                     let inst_id = inst.id;
                     if let Some(&(prev_vreg, prev_idx)) = seen.get(&k) {
-                        let local_only = !dst_constrained
+                        let local_only = !destination_constrained
                             && b_idx < USE_SCOPE_NONLOCAL as usize
-                            && dst_info.map(|info| info.use_scope) == Some(b_idx as u32);
-                        let exact_provenance_compatible = (dst_flags & VREG_USED_BY_EXACT_ARITH)
-                            == 0
-                            || source_value_of(dst).is_none()
-                            || source_value_of(dst) == source_value_of(prev_vreg);
-                        let prov_ok = block.instructions[i].provenance.edges.is_empty()
-                            && (block.instructions[i].provenance.work.is_empty()
-                                || !(prev_idx + 1..i).any(|mid_idx| {
+                            && destination_info.map(|info| info.use_scope) == Some(b_idx as u32);
+                        let exact_provenance_compatible =
+                            (destination_flags & VREG_USED_BY_EXACT_ARITH) == 0
+                                || source_value_of(dst).is_none()
+                                || source_value_of(dst) == source_value_of(prev_vreg);
+                        let prov_ok = block.instructions[instruction_index]
+                            .provenance
+                            .edges
+                            .is_empty()
+                            && (block.instructions[instruction_index]
+                                .provenance
+                                .work
+                                .is_empty()
+                                || !(prev_idx + 1..instruction_index).any(|mid_idx| {
                                     !deleted.contains(mid_idx as u32)
                                         && (block.instructions[mid_idx]
                                             .provenance
@@ -966,19 +993,22 @@ pub(super) fn cse_same_block_address_offsets_and_immediates_with_scratch(
                                                 .is_call_or_barrier()
                                             || block.instructions[mid_idx].kind.effect().may_trap)
                                 }))
-                            && (block.instructions[i].provenance.work.is_empty()
+                            && (block.instructions[instruction_index]
+                                .provenance
+                                .work
+                                .is_empty()
                                 && block.instructions[prev_idx].provenance.work.is_empty()
                                 || {
                                     let mut trial = block.instructions[prev_idx].provenance.clone();
                                     merge_provenance_into(
                                         &mut trial,
-                                        block.instructions[i].provenance.clone(),
+                                        block.instructions[instruction_index].provenance.clone(),
                                     );
                                     trial.work_settles_only_claimed_sites()
                                 });
                         if local_only
                             && (dst.0 as usize) <= max_vreg
-                            && i - prev_idx <= max_dist
+                            && instruction_index - prev_idx <= max_dist
                             && !other_origin_depends(inst_id, dst)
                             && exact_provenance_compatible
                             && prov_ok
@@ -995,7 +1025,9 @@ pub(super) fn cse_same_block_address_offsets_and_immediates_with_scratch(
                                     .copied()
                             })
                             .flatten();
-                            let dead_prov = std::mem::take(&mut block.instructions[i].provenance);
+                            let dead_prov = std::mem::take(
+                                &mut block.instructions[instruction_index].provenance,
+                            );
                             merge_provenance_into(
                                 &mut block.instructions[prev_idx].provenance,
                                 dead_prov,
@@ -1011,14 +1043,15 @@ pub(super) fn cse_same_block_address_offsets_and_immediates_with_scratch(
                             }
                             repl_map.insert(dst.0, prev_vreg);
                             block_replaced = true;
-                            deleted.insert(i as u32);
+                            deleted.insert(instruction_index as u32);
                             continue;
                         }
-                        if !dst_clobbered_constrained && let Some(entry) = seen.get_mut(&k) {
-                            *entry = (dst, i);
+                        if !destination_clobbered_constrained && let Some(entry) = seen.get_mut(&k)
+                        {
+                            *entry = (dst, instruction_index);
                         }
-                    } else if !dst_clobbered_constrained {
-                        seen.insert(k, (dst, i));
+                    } else if !destination_clobbered_constrained {
+                        seen.insert(k, (dst, instruction_index));
                     }
                 }
             }
@@ -1029,25 +1062,25 @@ pub(super) fn cse_same_block_address_offsets_and_immediates_with_scratch(
         }
         any_changed = true;
 
-        for (i, inst) in block.instructions.iter_mut().enumerate() {
-            if deleted.contains(i as u32) {
+        for (instruction_index, inst) in block.instructions.iter_mut().enumerate() {
+            if deleted.contains(instruction_index as u32) {
                 continue;
             }
-            for op in &mut inst.operands {
-                if matches!(op.access, RegisterOperandAccess::Use)
-                    && let Some(&mapped) = repl_map.get(op.virtual_register.0)
+            for operand in &mut inst.operands {
+                if matches!(operand.access, RegisterOperandAccess::Use)
+                    && let Some(&mapped) = repl_map.get(operand.virtual_register.0)
                 {
-                    op.virtual_register = mapped;
+                    operand.virtual_register = mapped;
                 }
             }
         }
-        for op in
+        for operand in
             &mut selected_instructions::terminator_instruction_mut(&mut block.terminator).operands
         {
-            if matches!(op.access, RegisterOperandAccess::Use)
-                && let Some(&mapped) = repl_map.get(op.virtual_register.0)
+            if matches!(operand.access, RegisterOperandAccess::Use)
+                && let Some(&mapped) = repl_map.get(operand.virtual_register.0)
             {
-                op.virtual_register = mapped;
+                operand.virtual_register = mapped;
             }
         }
 
@@ -1080,7 +1113,8 @@ mod tests {
         let env = baseline_target_register_environment(NativeTarget::linux_arm64()).unwrap();
         let keys = env.selected_keys();
         let gpr = env.constraint(keys.materialize_i64).unwrap().operands[0].class;
-        let ty = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
+        let integer_type =
+            ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
 
         let make_func = |spill_vreg1: bool, with_settlement: bool| SelectedFunction {
             contracts: std::sync::Arc::new(SelectedFunctionContracts {
@@ -1119,23 +1153,33 @@ mod tests {
                 ..empty_contracts(
                     MachineId::new(1).unwrap(),
                     vec![
-                        plain_vreg(VirtualRegisterId(0), gpr, ty, scratch_origin(1, 0)),
-                        plain_vreg(VirtualRegisterId(1), gpr, ty, scratch_origin(2, 0)),
+                        plain_virtual_register(
+                            VirtualRegisterId(0),
+                            gpr,
+                            integer_type,
+                            scratch_origin(1, 0),
+                        ),
+                        plain_virtual_register(
+                            VirtualRegisterId(1),
+                            gpr,
+                            integer_type,
+                            scratch_origin(2, 0),
+                        ),
                     ],
                 )
             }),
             entry_block: SelectedBlockId(0),
-            blocks: vec![blk(
+            blocks: vec![block_from_raw_ids(
                 0,
                 1,
                 vec![
-                    plain_inst(
+                    plain_instruction(
                         SelectedInstructionId(1),
                         SelectedInstructionKind::MaterializeI64 {
                             value: IntegerValue::Unsigned(42),
                         },
                         keys.materialize_i64,
-                        (vec![plain_op(
+                        (vec![plain_register_operand(
                             0,
                             VirtualRegisterId(0),
                             RegisterOperandAccess::Def,
@@ -1143,13 +1187,13 @@ mod tests {
                         )])
                         .into(),
                     ),
-                    plain_inst(
+                    plain_instruction(
                         SelectedInstructionId(2),
                         SelectedInstructionKind::MaterializeI64 {
                             value: IntegerValue::Unsigned(42),
                         },
                         keys.materialize_i64,
-                        (vec![plain_op(
+                        (vec![plain_register_operand(
                             0,
                             VirtualRegisterId(1),
                             RegisterOperandAccess::Def,
@@ -1157,18 +1201,28 @@ mod tests {
                         )])
                         .into(),
                     ),
-                    plain_inst(
+                    plain_instruction(
                         SelectedInstructionId(3),
                         SelectedInstructionKind::CompareI64,
                         RegisterConstraintKey::instruction(1),
                         (vec![
-                            plain_op(0, VirtualRegisterId(0), RegisterOperandAccess::Use, gpr),
-                            plain_op(1, VirtualRegisterId(1), RegisterOperandAccess::Use, gpr),
+                            plain_register_operand(
+                                0,
+                                VirtualRegisterId(0),
+                                RegisterOperandAccess::Use,
+                                gpr,
+                            ),
+                            plain_register_operand(
+                                1,
+                                VirtualRegisterId(1),
+                                RegisterOperandAccess::Use,
+                                gpr,
+                            ),
                         ])
                         .into(),
                     ),
                 ],
-                ret_unit(4, keys.return_unit, 1),
+                return_unit_terminator(4, keys.return_unit, 1),
             )]
             .into(),
         };
@@ -1224,7 +1278,7 @@ mod tests {
         );
         func_work_barrier.blocks[0].instructions.insert(
             1,
-            inst_prov(
+            instruction_with_provenance(
                 SelectedInstructionId(99),
                 SelectedInstructionKind::CopyI64,
                 keys.copy_i64,
@@ -1288,18 +1342,18 @@ mod tests {
         let attach_tied_def = |func: &mut SelectedFunction, tied_idx: u16| {
             std::sync::Arc::make_mut(&mut func.contracts)
                 .virtual_registers
-                .push(plain_vreg(
+                .push(plain_virtual_register(
                     VirtualRegisterId(2),
                     gpr,
-                    ty,
+                    integer_type,
                     scratch_origin(3, 2),
                 ));
-            let mut ops: Vec<SelectedOperand> = func.blocks[0].instructions[2]
+            let mut operands: Vec<SelectedOperand> = func.blocks[0].instructions[2]
                 .operands
                 .iter()
                 .copied()
                 .collect();
-            ops.push(SelectedOperand {
+            operands.push(SelectedOperand {
                 operand: 2,
                 virtual_register: VirtualRegisterId(2),
                 access: RegisterOperandAccess::Def,
@@ -1308,7 +1362,7 @@ mod tests {
                 tied_to: Some(tied_idx),
                 early_clobber: false,
             });
-            func.blocks[0].instructions[2].operands = ops.into();
+            func.blocks[0].instructions[2].operands = operands.into();
         };
         let mut func_tied_prev = make_func(false, false);
         attach_tied_def(&mut func_tied_prev, 0);
@@ -1331,12 +1385,22 @@ mod tests {
             contracts: std::sync::Arc::new(empty_contracts(
                 MachineId::new(1).unwrap(),
                 vec![
-                    plain_vreg(VirtualRegisterId(0), gpr, ty, entry_origin(0, 1)),
-                    plain_vreg(VirtualRegisterId(1), gpr, ty, scratch_origin(1, 1)),
-                    plain_vreg(
+                    plain_virtual_register(
+                        VirtualRegisterId(0),
+                        gpr,
+                        integer_type,
+                        entry_origin(0, 1),
+                    ),
+                    plain_virtual_register(
+                        VirtualRegisterId(1),
+                        gpr,
+                        integer_type,
+                        scratch_origin(1, 1),
+                    ),
+                    plain_virtual_register(
                         VirtualRegisterId(2),
                         gpr,
-                        ty,
+                        integer_type,
                         if with_spill {
                             VirtualRegisterOrigin::SpillAddress {
                                 instruction: SelectedInstructionId(3),
@@ -1349,34 +1413,54 @@ mod tests {
                 ],
             )),
             entry_block: SelectedBlockId(0),
-            blocks: vec![blk(
+            blocks: vec![block_from_raw_ids(
                 0,
                 1,
                 vec![
-                    plain_inst(
+                    plain_instruction(
                         SelectedInstructionId(1),
                         SelectedInstructionKind::AddressOffset {
                             byte_offset: 0x1008,
                         },
                         keys.address_offset.unwrap(),
                         (vec![
-                            plain_op(0, VirtualRegisterId(0), RegisterOperandAccess::Use, gpr),
-                            plain_op(1, VirtualRegisterId(1), RegisterOperandAccess::Def, gpr),
+                            plain_register_operand(
+                                0,
+                                VirtualRegisterId(0),
+                                RegisterOperandAccess::Use,
+                                gpr,
+                            ),
+                            plain_register_operand(
+                                1,
+                                VirtualRegisterId(1),
+                                RegisterOperandAccess::Def,
+                                gpr,
+                            ),
                         ])
                         .into(),
                     ),
-                    plain_inst(
+                    plain_instruction(
                         SelectedInstructionId(2),
                         SelectedInstructionKind::Load64 { byte_offset: 0 },
                         keys.load64.unwrap(),
                         (vec![
-                            plain_op(0, VirtualRegisterId(1), RegisterOperandAccess::Use, gpr),
-                            plain_op(1, VirtualRegisterId(2), RegisterOperandAccess::Def, gpr),
+                            plain_register_operand(
+                                0,
+                                VirtualRegisterId(1),
+                                RegisterOperandAccess::Use,
+                                gpr,
+                            ),
+                            plain_register_operand(
+                                1,
+                                VirtualRegisterId(2),
+                                RegisterOperandAccess::Def,
+                                gpr,
+                            ),
                         ])
                         .into(),
                     ),
                 ],
-                ret_unit(3, keys.return_unit, 1),
+                return_unit_terminator(3, keys.return_unit, 1),
             )]
             .into(),
         };

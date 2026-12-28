@@ -3,7 +3,7 @@
 use {build_evaluation_host_results}/binding_tickets.omg as tickets;
 use {compiler_facade_build_inputs}/binding_names.omg as symbols;
 use {system}/virtual_memory/dynamic_buffer.omg;
-use {system}/virtual_memory/virtual_memory.omg as vm;
+use {system}/virtual_memory/virtual_memory.omg;
 
 public data Executed {
     names: |symbols|::NamePool;
@@ -24,7 +24,7 @@ public data DynamicExecutedOutcome {
 public machine allocate_dynamic(
     initial_rows: u64
 ) -> DynamicExecutedOutcome
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let outcome: DynamicExecutedOutcome = match |dynamic_buffer|::allocate::<|tickets|::Request>(initial_rows) {
         |dynamic_buffer|::CreateOutcome::Failed -> DynamicExecutedOutcome::Failed,
@@ -39,7 +39,7 @@ public machine allocate_dynamic(
 public machine release_dynamic(
     executed: DynamicExecuted
 )
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let { names as _, rows } = move executed;
     |dynamic_buffer|::release::<|tickets|::Request>(move rows);
@@ -64,7 +64,7 @@ public machine retain_dynamic(
     byte_len: u32,
     output: @mutable DynamicExecuted
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     clear_dynamic(output);
     let outcome: bool8 = match {
@@ -164,14 +164,14 @@ public machine retain(
     starts: @[u32],
     lengths: @[u16],
     count: u32,
-    byte_len: u32,
+    byte_length: u32,
     output: @mutable Executed
 ) -> bool8 {
     clear(output);
     let outcome: bool8 = match {
         !|tickets|::returned_to(host, owner) -> false,
         host.root_count > host.roots.length || host.committed > host.executed.length || host.committed > output.rows.length -> false,
-        !collect(host, bytes, starts, lengths, count, byte_len, output, 0) -> {
+        !collect(host, bytes, starts, lengths, count, byte_length, output, 0) -> {
             clear(output);
             false
         },
@@ -189,7 +189,7 @@ machine collect(
     starts: @[u32],
     lengths: @[u16],
     count: u32,
-    byte_len: u32,
+    byte_length: u32,
     output: @mutable Executed,
     cursor: u64
 ) -> bool8
@@ -205,8 +205,8 @@ machine collect(
                 index >= host.root_count || index >= host.roots.length -> false,
                 _ -> {
                     mutable row: |tickets|::Request = host.roots[index];
-                    let slot: @[u8] = |symbols|::indexed_path(bytes, starts, lengths, count, byte_len, row.slot);
-                    let implementation: @[u8] = |symbols|::indexed_path(bytes, starts, lengths, count, byte_len, row.implementation);
+                    let slot: @[u8] = |symbols|::indexed_path(bytes, starts, lengths, count, byte_length, row.slot);
+                    let implementation: @[u8] = |symbols|::indexed_path(bytes, starts, lengths, count, byte_length, row.implementation);
                     match slot.length == 0 || implementation.length == 0 {
                         true -> false,
                         false -> {
@@ -214,7 +214,7 @@ machine collect(
                             row.implementation = |symbols|::intern_name(@mutable output.names, implementation);
                             output.rows[cursor] = row;
                             match row.slot != 0 && row.implementation != 0 {
-                                true -> collect(host, bytes, starts, lengths, count, byte_len, output, cursor + 1),
+                                true -> collect(host, bytes, starts, lengths, count, byte_length, output, cursor + 1),
                                 false -> false
                             }
                         }

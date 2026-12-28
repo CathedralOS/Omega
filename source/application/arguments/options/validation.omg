@@ -194,7 +194,7 @@ machine find_last_dir_sep_loop(
     index: u64,
     limit: u64,
     found: bool8,
-    last_pos: u64
+    last_position: u64
 ) -> OptionalU64
     requires limit <= bytes.length
     requires index <= limit
@@ -204,14 +204,14 @@ machine find_last_dir_sep_loop(
 {
     // Matches b"::/" = [58, 58, 47] at index > 0.
     let outcome: OptionalU64 = match index < limit {
-        false -> OptionalU64 { found: found, value: last_pos },
+        false -> OptionalU64 { found: found, value: last_position },
         true -> {
             let second_colon_index: u64 = index + 1u64;
             let slash_index: u64 = index + 2u64;
             let is_separator: bool8 = bytes[index] == 58u8 && bytes[second_colon_index] == 58u8 && bytes[slash_index] == 47u8;
             match is_separator && index > 0u64 {
                 true -> find_last_dir_sep_loop(bytes, index + 1u64, limit, true, index),
-                false -> find_last_dir_sep_loop(bytes, index + 1u64, limit, found, last_pos)
+                false -> find_last_dir_sep_loop(bytes, index + 1u64, limit, found, last_position)
             }
         }
     };

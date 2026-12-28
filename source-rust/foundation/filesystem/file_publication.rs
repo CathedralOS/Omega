@@ -147,10 +147,10 @@ fn verify_exact_file_sections(
     sections: &[&[u8]],
     mismatch_message: &str,
 ) -> Result<(), String> {
-    let expected_len = sections.iter().try_fold(0u64, |total, section| {
+    let expected_length = sections.iter().try_fold(0u64, |total, section| {
         u64::try_from(section.len())
             .ok()
-            .and_then(|len| total.checked_add(len))
+            .and_then(|byte_count| total.checked_add(byte_count))
             .ok_or_else(|| mismatch_message.to_owned())
     })?;
     let mut file = open_for_exact_replay(path)
@@ -158,7 +158,7 @@ fn verify_exact_file_sections(
     let metadata = file
         .metadata()
         .map_err(|error| format!("failed to replay {}: {error}", path.display()))?;
-    if !is_plain_regular_file(&metadata) || metadata.len() != expected_len {
+    if !is_plain_regular_file(&metadata) || metadata.len() != expected_length {
         return Err(mismatch_message.to_owned());
     }
     let mut replay_buffer = vec![0u8; 64 * 1024];
@@ -481,9 +481,9 @@ mod tests {
         std::fs::remove_file(&first.staged).unwrap();
         std::fs::remove_file(&second.staged).unwrap();
 
-        let existing_dir = directory.path().join("occupied_dir");
-        std::fs::create_dir(&existing_dir).unwrap();
-        assert!(publish_exact_file_bytes(&existing_dir, b"payload").is_err());
+        let existing_directory = directory.path().join("occupied_dir");
+        std::fs::create_dir(&existing_directory).unwrap();
+        assert!(publish_exact_file_bytes(&existing_directory, b"payload").is_err());
         let remaining: Vec<_> = std::fs::read_dir(directory.path())
             .unwrap()
             .map(|entry| entry.unwrap().file_name())
@@ -505,9 +505,9 @@ mod tests {
 
         // Plant symlinks on the next two staging sequence slots and verify staging
         // never follows or overwrites `victim`.
-        let next_seq = NEXT_STAGE_SEQUENCE.load(Ordering::Relaxed);
-        let trap_a = stage_path_for_sequence(&destination, next_seq).unwrap();
-        let trap_b = stage_path_for_sequence(&destination, next_seq + 1).unwrap();
+        let next_sequence = NEXT_STAGE_SEQUENCE.load(Ordering::Relaxed);
+        let trap_a = stage_path_for_sequence(&destination, next_sequence).unwrap();
+        let trap_b = stage_path_for_sequence(&destination, next_sequence + 1).unwrap();
         symlink(&victim, &trap_a).unwrap();
         symlink(&victim, &trap_b).unwrap();
         assert_eq!(
@@ -537,8 +537,8 @@ mod tests {
 
         // Replay must reject FIFOs without blocking.
         let fifo = directory.path().join("replay_fifo");
-        let c_fifo = CString::new(fifo.as_os_str().as_bytes()).unwrap();
-        assert_eq!(unsafe { libc::mkfifo(c_fifo.as_ptr(), 0o600) }, 0);
+        let fifo_c_string = CString::new(fifo.as_os_str().as_bytes()).unwrap();
+        assert_eq!(unsafe { libc::mkfifo(fifo_c_string.as_ptr(), 0o600) }, 0);
         assert!(verify_exact_file_contents(&fifo, b"", "mismatch").is_err());
 
         // `make_executable` must set 0o755 on a regular file, refuse symlinks

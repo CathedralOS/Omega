@@ -59,32 +59,32 @@ pub(crate) struct Reload {
 
 impl Reload {
     pub(crate) fn into_streams(self) -> (Vec<VirtualRegister>, Vec<SelectedInstruction>) {
-        let reg_cap = 1
+        let register_cap = 1
             + usize::from(self.address_register.is_some())
             + usize::from(self.carrier_register.is_some())
             + usize::from(self.address_scratch.is_some());
-        let mut regs = Vec::with_capacity(reg_cap);
+        let mut registers = Vec::with_capacity(register_cap);
         if let Some(reg) = self.address_register {
-            regs.push(reg);
+            registers.push(reg);
         }
         if let Some(reg) = self.carrier_register {
-            regs.push(reg);
+            registers.push(reg);
         }
-        regs.push(self.reload_register);
+        registers.push(self.reload_register);
         if let Some(reg) = self.address_scratch {
-            regs.push(reg);
+            registers.push(reg);
         }
-        let inst_cap =
+        let instruction_cap =
             1 + usize::from(self.address.is_some()) + usize::from(self.convert.is_some());
-        let mut insts = Vec::with_capacity(inst_cap);
+        let mut instructions = Vec::with_capacity(instruction_cap);
         if let Some(inst) = self.address {
-            insts.push(inst);
+            instructions.push(inst);
         }
-        insts.push(self.load);
+        instructions.push(self.load);
         if let Some(inst) = self.convert {
-            insts.push(inst);
+            instructions.push(inst);
         }
-        (regs, insts)
+        (registers, instructions)
     }
 }
 
@@ -267,30 +267,30 @@ pub(crate) struct Store {
 
 impl Store {
     pub(crate) fn into_streams(self) -> (Vec<VirtualRegister>, Vec<SelectedInstruction>) {
-        let reg_cap = usize::from(self.carrier_register.is_some())
+        let register_cap = usize::from(self.carrier_register.is_some())
             + usize::from(self.address_scratch.is_some())
             + usize::from(self.address_register.is_some());
-        let mut regs = Vec::with_capacity(reg_cap);
+        let mut registers = Vec::with_capacity(register_cap);
         if let Some(reg) = self.carrier_register {
-            regs.push(reg);
+            registers.push(reg);
         }
         if let Some(reg) = self.address_scratch {
-            regs.push(reg);
+            registers.push(reg);
         }
         if let Some(reg) = self.address_register {
-            regs.push(reg);
+            registers.push(reg);
         }
-        let inst_cap =
+        let instruction_cap =
             1 + usize::from(self.convert.is_some()) + usize::from(self.address.is_some());
-        let mut insts = Vec::with_capacity(inst_cap);
+        let mut instructions = Vec::with_capacity(instruction_cap);
         if let Some(inst) = self.convert {
-            insts.push(inst);
+            instructions.push(inst);
         }
         if let Some(inst) = self.address {
-            insts.push(inst);
+            instructions.push(inst);
         }
-        insts.push(self.store);
-        (regs, insts)
+        instructions.push(self.store);
+        (registers, instructions)
     }
 }
 

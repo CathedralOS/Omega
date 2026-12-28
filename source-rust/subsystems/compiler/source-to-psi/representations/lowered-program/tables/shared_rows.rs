@@ -126,9 +126,9 @@ impl<Id, T> CheckingRows<Id, T> {
         Id: arena::NumericId,
     {
         if let Some(table) = Arc::get_mut(&mut self.0) {
-            let len = table.len();
+            let table_count = table.len();
             let cap = table.capacity();
-            if cap >= 16 && cap > len + len / 8 {
+            if cap >= 16 && cap > table_count + table_count / 8 {
                 table.shrink_to_fit();
             }
         }

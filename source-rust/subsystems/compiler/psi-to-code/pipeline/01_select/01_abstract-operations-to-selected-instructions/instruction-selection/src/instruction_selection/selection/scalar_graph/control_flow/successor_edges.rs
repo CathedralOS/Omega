@@ -41,10 +41,11 @@ pub(super) fn successor_with_known_condition(
             .copied()
         {
             let chunk_count = usize::from(promoted.chunk_count);
-            let mut arg_regs =
+            let mut argument_registers =
                 [VirtualRegisterId(0); super::super::structural::vector_ssa::MAX_VECTOR_CHUNKS];
             if builder.transport.has_packed_vector(semantic.argument.place) {
-                for (chunk_idx, slot) in arg_regs.iter_mut().take(chunk_count).enumerate() {
+                for (chunk_idx, slot) in argument_registers.iter_mut().take(chunk_count).enumerate()
+                {
                     let cursor = (chunk_idx as u32) * promoted.spec.chunk_bytes;
                     *slot = builder
                         .transport
@@ -56,14 +57,14 @@ pub(super) fn successor_with_known_condition(
                         .ok_or_else(SelectedInstructionError::custody)?;
                 }
             } else {
-                let root_ptr = builder
+                let root_pointer = builder
                     .transport
                     .pointers
                     .iter()
                     .find(|(place, _)| *place == semantic.argument.place)
                     .map(|(_, pointer_reg)| *pointer_reg)
                     .ok_or_else(SelectedInstructionError::custody)?;
-                arg_regs = super::super::structural::vector_ssa::load_chunks_from_memory(
+                argument_registers = super::super::structural::vector_ssa::load_chunks_from_memory(
                     builder,
                     selected_instructions::SelectedMemoryAccessOrigin::Edge(next.edge),
                     SelectedInstructionProvenance::from_data(
@@ -73,7 +74,7 @@ pub(super) fn successor_with_known_condition(
                         },
                     ),
                     semantic.argument.place,
-                    root_ptr,
+                    root_pointer,
                     0,
                     promoted.spec,
                 )?;
@@ -82,16 +83,16 @@ pub(super) fn successor_with_known_condition(
                 promoted.spec.chunk_bytes,
             )?;
             for chunk_idx in 0..chunk_count {
-                let (param_value, param_vreg) = promoted.chunks[chunk_idx];
+                let (parameter_value, parameter_vreg) = promoted.chunks[chunk_idx];
                 promoted_vector_bindings.push(selected_instructions::SelectedValueBinding {
                     semantic: operation_operands::values::ValueBinding {
-                        parameter: param_value,
-                        argument: param_value,
+                        parameter: parameter_value,
+                        argument: parameter_value,
                         scalar_type,
                     },
                     transport: SelectedValueTransport::Registers {
-                        argument: arg_regs[chunk_idx],
-                        parameter: param_vreg,
+                        argument: argument_registers[chunk_idx],
+                        parameter: parameter_vreg,
                     },
                 });
             }

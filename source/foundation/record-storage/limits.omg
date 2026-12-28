@@ -2,7 +2,7 @@
 // validation for bounded compiler record serialization.
 // Mirrors `source-rust/foundation/record-storage/record_storage.rs`.
 
-use {omega_source_text}/source_text.omg as st;
+use {omega_source_text}/source_text.omg;
 
 public const REC_OK: u8 = 0;
 public const REC_ERR_BYTE_LIMIT: u8 = 1;
@@ -85,14 +85,14 @@ public machine shared_allocation_bytes(
         requires align > 0
     {
         let header: u64 = 16u64;
-        let max_align: u64 = match align >= 8u64 {
+        let maximum_align: u64 = match align >= 8u64 {
             true -> align,
             _ -> 8u64
         };
-        let rem_h: u64 = header & (align - 1u64);
-        let pad_h: u64 = match rem_h == 0 {
+        let header_alignment_remainder: u64 = header & (align - 1u64);
+        let pad_h: u64 = match header_alignment_remainder == 0 {
             true -> 0u64,
-            _ -> align - rem_h
+            _ -> align - header_alignment_remainder
         };
         let outcome: OptSize = match pad_h <= 18446744073709551615u64 - header {
             true -> {
@@ -100,10 +100,10 @@ public machine shared_allocation_bytes(
                 match size <= 18446744073709551615u64 - offset {
                     true -> {
                         let raw_end: u64 = offset + size;
-                        let rem_e: u64 = raw_end & (max_align - 1u64);
-                        let pad_e: u64 = match rem_e == 0 {
+                        let end_alignment_remainder: u64 = raw_end & (maximum_align - 1u64);
+                        let pad_e: u64 = match end_alignment_remainder == 0 {
                             true -> 0u64,
-                            _ -> max_align - rem_e
+                            _ -> maximum_align - end_alignment_remainder
                         };
                         match pad_e <= 18446744073709551615u64 - raw_end {
                             true -> OptSize { some: true, value: raw_end + pad_e },
@@ -125,5 +125,5 @@ public machine is_valid_utf8(
     start: u64,
     end: u64
 ) -> bool8 {
-    |st|::is_valid_utf8_range(bytes, start, end)
+    |source_text|::is_valid_utf8_range(bytes, start, end)
 }

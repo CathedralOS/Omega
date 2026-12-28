@@ -27,11 +27,11 @@ struct LinuxStaticElfArgumentsInner {
 impl LinuxStaticElfArguments {
     /// Construct a valid System V AMD64 static ELF initial stack image for
     /// `args` at 16-byte aligned `initial_rsp`.
-    pub fn build_initial_stack(initial_rsp: u64, args: &[&[u8]]) -> Result<Vec<u8>, String> {
+    pub fn build_initial_stack(initial_rsp: u64, arguments: &[&[u8]]) -> Result<Vec<u8>, String> {
         if !initial_rsp.is_multiple_of(16) {
             return Err("Linux static ELF initial_rsp must be 16-byte aligned".into());
         }
-        for (index, arg) in args.iter().enumerate() {
+        for (index, arg) in arguments.iter().enumerate() {
             if arg.contains(&0) {
                 return Err(format!(
                     "Linux static ELF argument {index} contains an embedded NUL byte"
@@ -39,14 +39,14 @@ impl LinuxStaticElfArguments {
             }
         }
         // Layout: [argc: u64][argv[0..argc]: u64][NULL: u64][NUL-terminated strings...]
-        let header_slots = args
+        let header_slots = arguments
             .len()
             .checked_add(2)
             .ok_or_else(|| "Linux static ELF argument count overflow".to_string())?;
         let header_bytes = header_slots
             .checked_mul(8)
             .ok_or_else(|| "Linux static ELF header size overflow".to_string())?;
-        let strings_bytes: usize = args.iter().try_fold(0usize, |total, arg| {
+        let strings_bytes: usize = arguments.iter().try_fold(0usize, |total, arg| {
             total
                 .checked_add(arg.len())
                 .and_then(|length| length.checked_add(1))
@@ -56,10 +56,10 @@ impl LinuxStaticElfArguments {
             .checked_add(strings_bytes)
             .ok_or_else(|| "Linux static ELF stack image size overflow".to_string())?;
         let mut stack = Vec::with_capacity(total_bytes);
-        stack.extend_from_slice(&(args.len() as u64).to_le_bytes());
+        stack.extend_from_slice(&(arguments.len() as u64).to_le_bytes());
 
         let mut string_offset = header_bytes;
-        for arg in args {
+        for arg in arguments {
             let argument_pointer = initial_rsp
                 .checked_add(string_offset as u64)
                 .ok_or_else(|| "Linux static ELF argument pointer overflow".to_string())?;
@@ -68,7 +68,7 @@ impl LinuxStaticElfArguments {
         }
         // Trailing NULL slot after argv[argc - 1].
         stack.extend_from_slice(&0u64.to_le_bytes());
-        for arg in args {
+        for arg in arguments {
             stack.extend_from_slice(arg);
             stack.push(0);
         }

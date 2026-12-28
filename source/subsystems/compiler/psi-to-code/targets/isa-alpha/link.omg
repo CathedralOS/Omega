@@ -148,9 +148,9 @@ machine entry_address(
     let outcome: u64 = match index >= symbols.length {
         true -> 0u64,
         false -> {
-            let sym: |alpha|::AlphaPackageSymbol = symbols[index];
-            match sym.machine_id == entry_machine_id && sym.parameter_count == 0u8 && !sym.indirect_result {
-                true -> sym.address,
+            let symbol: |alpha|::AlphaPackageSymbol = symbols[index];
+            match symbol.machine_id == entry_machine_id && symbol.parameter_count == 0u8 && !symbol.indirect_result {
+                true -> symbol.address,
                 false -> entry_address(symbols, entry_machine_id, index + 1u64)
             }
         }

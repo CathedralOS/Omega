@@ -4,57 +4,57 @@
 // - Root: `encoding_admission.omg` (entry facade), `frame_address.omg`, `layout_geometry.omg`, `validate_encoding.omg`
 // - Subpackages: `control_encoding/`, `exit_requirements/`, `fragment_origins/`, `frame_protocol/`, `jump_threading/`, `layout_relaxation/`, `layout_validation/`, `row_validation/`
 
-use {wire}/codec_bytes.omg as cb;
-use {encoding_admission_jump_threading}/jump_threading.omg as jt;
-use {encoding_admission_layout_relaxation}/layout_relaxation.omg as lr;
-use {encoding_admission_layout_validation}/layout_validation.omg as lv;
-use frame_address.omg as fa;
-use layout_geometry.omg as lg;
-use validate_encoding.omg as ve;
+use {wire}/codec_bytes.omg;
+use {encoding_admission_jump_threading}/jump_threading.omg;
+use {encoding_admission_layout_relaxation}/layout_relaxation.omg;
+use {encoding_admission_layout_validation}/layout_validation.omg;
+use frame_address.omg;
+use layout_geometry.omg;
+use validate_encoding.omg;
 
 public machine encoding_admission_reserved_size_bytes(
     size_bytes: u32,
     alignment_bytes: u16,
     abi_stack_alignment_bytes: u16
 ) -> u64 {
-    |fa|::reserved_size_bytes(size_bytes, alignment_bytes, abi_stack_alignment_bytes)
+    |frame_address|::reserved_size_bytes(size_bytes, alignment_bytes, abi_stack_alignment_bytes)
 }
 
 public machine encoding_admission_aarch64_cond_branch_in_range(
     displacement: i64
 ) -> bool8 {
-    |lg|::aarch64_cond_branch_in_range(displacement)
+    |layout_geometry|::aarch64_cond_branch_in_range(displacement)
 }
 
 public machine encoding_admission_resolve_trampolines_and_elide_into(
-    out_exits: @mutable [|lg|::TrampolineExit],
+    out_exits: @mutable [|layout_geometry|::TrampolineExit],
     next_indices: @mutable [u64],
     exit_block_indices: @mutable [u64],
     path_scratch: @mutable [u64],
-    blocks: @[|lg|::TrampolineBlock]
+    blocks: @[|layout_geometry|::TrampolineBlock]
 ) -> bool8 {
-    |lg|::resolve_trampolines_and_elide_into(out_exits, next_indices, exit_block_indices, path_scratch, blocks)
+    |layout_geometry|::resolve_trampolines_and_elide_into(out_exits, next_indices, exit_block_indices, path_scratch, blocks)
 }
 
 public machine encoding_admission_insert_block_offset_into(
-    entries: @mutable [|lg|::BlockOffsetEntry],
+    entries: @mutable [|layout_geometry|::BlockOffsetEntry],
     entry_count: u64,
     block_id: u32,
     offset: u64
-) -> |lg|::BlockOffsetInsertOutcome {
-    |lg|::insert_block_offset_into(entries, entry_count, block_id, offset)
+) -> |layout_geometry|::BlockOffsetInsertOutcome {
+    |layout_geometry|::insert_block_offset_into(entries, entry_count, block_id, offset)
 }
 
 public machine encoding_admission_lookup_block_offset_slice(
-    entries: @[|lg|::BlockOffsetEntry],
+    entries: @[|layout_geometry|::BlockOffsetEntry],
     entry_count: u64,
     block_id: u32
-) -> |cb|::OptU64 {
-    |lg|::lookup_block_offset_slice(entries, entry_count, block_id)
+) -> |codec_bytes|::OptU64 {
+    |layout_geometry|::lookup_block_offset_slice(entries, entry_count, block_id)
 }
 
 public machine encoding_admission_admit_resolved_layout_optimization(
-    nodes: @[|lv|::BlockGraphNode],
+    nodes: @[|layout_validation|::BlockGraphNode],
     entry_block_id: u64,
     order_policy: u64,
     following: @mutable [u64],
@@ -65,22 +65,22 @@ public machine encoding_admission_admit_resolved_layout_optimization(
     chain_tail: @mutable [u64],
     visited: @mutable [u8],
     out_order: @mutable [u64],
-    opt_plan: |lr|::OptimizationPlanCheck,
-    tramp_blocks: @[|jt|::BlockTrampolineRow],
-    tramp_exits: @[|jt|::TrampolineExit],
-    jt_before_rows: @[|jt|::BranchRow],
-    jt_after_rows: @[|jt|::BranchRow],
-    before_hdr: |lr|::LayoutHeader,
-    after_hdr: |lr|::LayoutHeader,
-    before_blocks: @[|lr|::BlockLayout],
-    after_blocks: @[|lr|::BlockLayout],
-    before_rows: @[|lr|::FormRow],
-    after_rows: @[|lr|::FormRow],
-    offsets: @[|lr|::BlockOffsetEntry],
-    control_forms: @[|lr|::FormAlternative],
+    opt_plan: |layout_relaxation|::OptimizationPlanCheck,
+    tramp_blocks: @[|jump_threading|::BlockTrampolineRow],
+    tramp_exits: @[|jump_threading|::TrampolineExit],
+    jt_before_rows: @[|jump_threading|::BranchRow],
+    jt_after_rows: @[|jump_threading|::BranchRow],
+    before_hdr: |layout_relaxation|::LayoutHeader,
+    after_hdr: |layout_relaxation|::LayoutHeader,
+    before_blocks: @[|layout_relaxation|::BlockLayout],
+    after_blocks: @[|layout_relaxation|::BlockLayout],
+    before_rows: @[|layout_relaxation|::FormRow],
+    after_rows: @[|layout_relaxation|::FormRow],
+    offsets: @[|layout_relaxation|::BlockOffsetEntry],
+    control_forms: @[|layout_relaxation|::FormAlternative],
     elide_fallthrough: bool8
-) -> |ve|::ResolvedLayoutAdmissionResult {
-    |ve|::admit_resolved_layout_optimization(
+) -> |validate_encoding|::ResolvedLayoutAdmissionResult {
+    |validate_encoding|::admit_resolved_layout_optimization(
         nodes,
         entry_block_id,
         order_policy,

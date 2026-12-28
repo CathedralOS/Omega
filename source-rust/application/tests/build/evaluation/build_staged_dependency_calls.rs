@@ -62,13 +62,13 @@ machine initial_amount(builder: @mutable BuildPlan) -> i32 {{
 }}
 "
     );
-    let helper = format!("public machine value() -> i32 {{ {value} }}");
+    let helper_source = format!("public machine value() -> i32 {{ {value} }}");
     check_project_with_support(
         name,
         &build,
         value,
         dependency_body,
-        Some(&helper),
+        Some(&helper_source),
         arguments,
     )
 }
@@ -323,14 +323,14 @@ fn build_helpers_are_checked_at_the_call_site_in_both_file_layouts() {
     let target = target::TargetProfile::host_if_supported()
         .unwrap()
         .target_name();
-    let helpers = r"machine seven() -> i32 { read_count() }
+    let helper_definitions = r"machine seven() -> i32 { read_count() }
     machine read_count() -> i32 { |counts|::value() }";
     for (layout, import, call, nested, support, file) in [
         (
             "nested",
             "use counts.omg as counts;",
             "seven()",
-            helpers,
+            helper_definitions,
             None,
             "build.omg:",
         ),
@@ -339,7 +339,9 @@ fn build_helpers_are_checked_at_the_call_site_in_both_file_layouts() {
             "use support/support.omg as support;",
             r"|support|::seven()",
             "",
-            Some(format!("use counts.omg as counts;\npublic {helpers}")),
+            Some(format!(
+                "use counts.omg as counts;\npublic {helper_definitions}"
+            )),
             "support.omg:",
         ),
     ] {
@@ -423,13 +425,13 @@ machine build(builder: @mutable BuildPlan) suspends? {{
                     "may overflow `u64`",
                 ),
             ] {
-                let declarations = format!("{helpers}\n    {unused}");
-                let invalid_build = build.replace(helpers, &declarations);
+                let declarations = format!("{helper_definitions}\n    {unused}");
+                let invalid_build = build.replace(helper_definitions, &declarations);
                 // The entry file checks every declaration (including uncalled ones);
                 // imported Build helper files enter through their demanded declarations.
                 let invalid_support = support.as_ref().map(|body| {
-                    let with_decl = body.replace(helpers, &declarations);
-                    with_decl.replace(
+                    let with_declaration = body.replace(helper_definitions, &declarations);
+                    with_declaration.replace(
                         "|counts|::value()",
                         &format!("{call_unused}|counts|::value()"),
                     )
@@ -449,7 +451,8 @@ machine build(builder: @mutable BuildPlan) suspends? {{
 
 #[test]
 fn resumed_calls_use_proved_relations_between_the_captured_locals() {
-    let helpers = "machine next(n: i32) -> i32 requires n <= 9 ensures result > n { n + 1 }
+    let helper_definitions =
+        "machine next(n: i32) -> i32 requires n <= 9 ensures result > n { n + 1 }
 machine require_related(a: i32, b: i32, larger: i32, flag: bool8, second: bool8, enabled: bool8)
 requires a == b && a < larger && flag == second && enabled { }";
     // Both flags happen to be false at run time. Only copying the original
@@ -493,7 +496,7 @@ machine build(builder: @mutable BuildPlan) suspends? {{
 machine choose_amount(flag: bool8) -> i32 ensures result >= 7 && result <= 9 {{
     transition flag {{ true -> 9, _ -> 7 }}
 }}
-{helpers}
+{helper_definitions}
 "#
         );
         for command in ["run", "build"] {
@@ -671,27 +674,30 @@ fn a_suspending_helper_returns_its_local_value_after_preparation() {
         "\nmachine ready(builder: @mutable BuildPlan, registration: DependencyRegistration) -> i32 suspends? {{\n    {wait}\n    helper_value()\n}}\n"
     ));
     for command in ["run", "build"] {
-        let (ok, report) = check_project(
+        let (command_succeeded, report) = check_project(
             "suspending-helper-result",
             &build,
             7,
             "",
             &[command, "build.omg"],
         );
-        assert!(ok, "{report}");
+        assert!(command_succeeded, "{report}");
         let wrong = build.replace(
             "machine helper_value() -> i32 { 7 }",
             "machine helper_value() -> i32 { 8 }",
         );
         assert_ne!(wrong, build);
-        let (ok, report) = check_project(
+        let (command_succeeded, report) = check_project(
             "wrong-suspending-helper-result",
             &wrong,
             7,
             "",
             &["--check", "main.omg"],
         );
-        assert!(!ok && report.contains("project role"), "{report}");
+        assert!(
+            !command_succeeded && report.contains("project role"),
+            "{report}"
+        );
     }
 }
 
@@ -1523,14 +1529,14 @@ machine build(builder: @mutable BuildPlan) crashes? Trap {
     machine done() {}
     machine wrong() crashes Trap { crash Trap; }
 }"#;
-    let (ok, report) = check_project(
+    let (command_succeeded, report) = check_project(
         "structural-inequality",
         build,
         7,
         "",
         &["--check", "build.omg"],
     );
-    assert!(ok, "{report}");
+    assert!(command_succeeded, "{report}");
 }
 
 #[test]
@@ -1577,16 +1583,22 @@ public boundary trait Query {
             &["--check", "build.omg"],
         )
     };
-    let (ok, report) = check("direct-members", build, declarations);
-    assert!(ok, "{report}");
+    let (command_succeeded, report) = check("direct-members", build, declarations);
+    assert!(command_succeeded, "{report}");
 
     let wrong = build.replace("Query::invoke::table", "Table::invoke");
-    let (ok, report) = check("field-is-not-formal", &wrong, declarations);
-    assert!(!ok && report.contains("names no formal"), "{report}");
+    let (command_succeeded, report) = check("field-is-not-formal", &wrong, declarations);
+    assert!(
+        !command_succeeded && report.contains("names no formal"),
+        "{report}"
+    );
 
     let private = declarations.replace("public boundary", "boundary");
-    let (ok, report) = check("private-requirement", build, &private);
-    assert!(!ok && report.contains("not visible"), "{report}");
+    let (command_succeeded, report) = check("private-requirement", build, &private);
+    assert!(
+        !command_succeeded && report.contains("not visible"),
+        "{report}"
+    );
 }
 
 #[test]
@@ -1606,7 +1618,7 @@ machine build(builder: @mutable BuildPlan) crashes? Trap {
     machine done() {}
     machine wrong() crashes Trap { crash Trap; }
 }"#;
-    let args = [
+    let arguments = [
         "--check",
         "--build-input",
         "build.omg",
@@ -1614,12 +1626,15 @@ machine build(builder: @mutable BuildPlan) crashes? Trap {
         "main.omg",
         "build.omg",
     ];
-    let (ok, report) = check_project("described-product-file", build, 7, "", &args);
-    assert!(ok, "{report}");
+    let (command_succeeded, report) =
+        check_project("described-product-file", build, 7, "", &arguments);
+    assert!(command_succeeded, "{report}");
     let host = build.replace("    let field:", "    _ = |api|::v();\n    let field:");
-    let (ok, report) = check_project("described-file-is-not-host-code", &host, 7, "", &args);
+    let (command_succeeded, report) =
+        check_project("described-file-is-not-host-code", &host, 7, "", &arguments);
     assert!(
-        !ok && report.contains("Build import `{kit}/main.omg as api` has no supplied source"),
+        !command_succeeded
+            && report.contains("Build import `{kit}/main.omg as api` has no supplied source"),
         "{report}"
     );
 }
@@ -1674,11 +1689,11 @@ machine build(builder: @mutable BuildPlan) suspends? {
             &["--check", "main.omg"],
         )
     };
-    let (ok, report) = call(
+    let (command_succeeded, report) = call(
         "local-helper",
         &build.replace("{kit}/main.omg", "support/support.omg"),
     );
-    assert!(ok, "{report}");
+    assert!(command_succeeded, "{report}");
     for (name, source) in [
         ("product-only", build.clone()),
         (
@@ -1686,10 +1701,11 @@ machine build(builder: @mutable BuildPlan) suspends? {
             build.replace("Build::dependency(", "Build::build_dependency("),
         ),
     ] {
-        let (ok, report) = call(name, &source);
+        let (command_succeeded, report) = call(name, &source);
         assert!(
-            !ok && report
-                .contains("Build import `{kit}/main.omg as chosen` has no supplied source")
+            !command_succeeded
+                && report
+                    .contains("Build import `{kit}/main.omg as chosen` has no supplied source")
                 && report.contains("build.omg:2:5"),
             "{report}"
         );
@@ -1735,12 +1751,13 @@ machine build(builder: @mutable BuildPlan) suspends? {
         (output.status.success(), report)
     };
     for command in ["run", "build"] {
-        let (ok, report) = invoke(&build, &[command, "build.omg"]);
-        assert!(ok, "{report}");
+        let (command_succeeded, report) = invoke(&build, &[command, "build.omg"]);
+        assert!(command_succeeded, "{report}");
         let with_unused = format!("use {{absent}}/other.omg as unused;\n{build}");
-        let (ok, report) = invoke(&with_unused, &["--check", "build.omg"]);
+        let (command_succeeded, report) = invoke(&with_unused, &["--check", "build.omg"]);
         assert!(
-            ok && report.matches("unused file import `unused`").count() == 1
+            command_succeeded
+                && report.matches("unused file import `unused`").count() == 1
                 && !report
                     .contains("Build import `{kit}/entry.omg as selected` has no supplied source"),
             "{report}"
@@ -1749,10 +1766,11 @@ machine build(builder: @mutable BuildPlan) suspends? {
             "    Build::bind",
             "    |selected|::start();\n    Build::bind",
         );
-        let (ok, report) = invoke(&called, &["--check", "build.omg"]);
+        let (command_succeeded, report) = invoke(&called, &["--check", "build.omg"]);
         assert!(
-            !ok && report
-                .contains("Build import `{kit}/entry.omg as selected` has no supplied source")
+            !command_succeeded
+                && report
+                    .contains("Build import `{kit}/entry.omg as selected` has no supplied source")
                 && report.contains("build.omg:1:5"),
             "{report}"
         );
@@ -1772,7 +1790,7 @@ machine build(builder: @mutable BuildPlan) {
     Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
 }
 "#;
-    let main = r#"const USED_CONST: u32 = 1u32;
+    let main_source = r#"const USED_CONST: u32 = 1u32;
 const DEAD_CONST: u32 = 2u32;
 
 data UsedData [copy] { value: u32; }
@@ -1806,7 +1824,7 @@ machine main() {
 "#;
     let scratch = project::stage(
         "unused-private-declarations",
-        &[("main.omg", main), ("build.omg", build)],
+        &[("main.omg", main_source), ("build.omg", build)],
     );
     let output = project::omega(
         scratch.path(),
@@ -1841,14 +1859,14 @@ machine main() {
 
 #[test]
 fn unused_private_declaration_in_dependency_does_not_warn() {
-    let dep_build = r#"machine build(builder: @mutable BuildPlan) {
+    let dependency_build = r#"machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::Package { name: "dep" };
 }
 "#;
-    let dep_lib = r#"machine dep_dead() -> u32 { 42u32 }
+    let dependency_library = r#"machine dep_dead() -> u32 { 42u32 }
 public machine dep_used() -> u32 { 7u32 }
 "#;
-    let app_build = r#"use main.omg as app;
+    let application_build = r#"use main.omg as app;
 use {omega}/build/dependency.omg;
 machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::Application { name: "consumer" };
@@ -1858,7 +1876,7 @@ machine build(builder: @mutable BuildPlan) {
     Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
 }
 "#;
-    let app_main = r#"use {dep}/lib.omg as dep;
+    let application_main = r#"use {dep}/lib.omg as dep;
 machine main() {
     let _: u32 = |dep|::dep_used();
 }
@@ -1866,10 +1884,10 @@ machine main() {
     let scratch = project::stage(
         "unused-decl-dep-isolation",
         &[
-            ("dep/build.omg", dep_build),
-            ("dep/lib.omg", dep_lib),
-            ("build.omg", app_build),
-            ("main.omg", app_main),
+            ("dep/build.omg", dependency_build),
+            ("dep/lib.omg", dependency_library),
+            ("build.omg", application_build),
+            ("main.omg", application_main),
         ],
     );
     let output = project::omega(

@@ -99,11 +99,11 @@ machine collect_header_targets_loop(
         false -> counts,
         true -> {
             let parameter_slot: ParameterSlot = parameters[parameter_start + pair_index];
-            let argument_ref_index: u64 = argument_handles[argument_start + pair_index];
-            let next_written: |output|::OutputCounts = match argument_ref_index < type_refs.length {
+            let argument_reference_index: u64 = argument_handles[argument_start + pair_index];
+            let next_written: |output|::OutputCounts = match argument_reference_index < type_refs.length {
                 false -> counts,
                 true -> {
-                    let descriptor: TypeRefDescriptor = type_refs[argument_ref_index];
+                    let descriptor: TypeRefDescriptor = type_refs[argument_reference_index];
                     match is_applied_implementation_target(parameter_slot, descriptor) {
                         false -> counts,
                         true -> {
@@ -112,7 +112,7 @@ machine collect_header_targets_loop(
                                     targets[counts.written_count] = AppliedImplementationTarget {
                                         owner_symbol: owner_symbol,
                                         declaration_symbol: descriptor.base_symbol,
-                                        argument_ref_index: argument_ref_index
+                                        argument_ref_index: argument_reference_index
                                     };
                                 },
                                 false -> {}

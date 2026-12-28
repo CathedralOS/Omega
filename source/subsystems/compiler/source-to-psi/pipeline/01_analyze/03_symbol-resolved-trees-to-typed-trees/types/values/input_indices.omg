@@ -1,7 +1,7 @@
 // Runtime indices are values, even when their syntax is a named type
 // argument. Only intern an integer or a binder when an application uses it.
 use {syntax_trees_text}/expressions/values.omg as exprs;
-use {syntax_trees_text}/storage/relocation.omg as rel;
+use {syntax_trees_text}/storage/relocation.omg;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
 
@@ -10,14 +10,15 @@ use types/type_declarations.omg;
 public machine snapshot(
     expressions: @|exprs|::ExpressionTable,
     resolved: @|symbols|::ResolvedSyntaxSideTable,
-    handle: |rel|::PageHandle,
+    handle: |relocation|::PageHandle,
     typed: @|types|::TypedSyntaxSideTable
 ) -> |types|::IndexValue {
-    let id: u64 = handle.arena_index as u64;
-    let outcome: |types|::IndexValue = match id > 0 && id <= expressions.count && id <= expressions.nodes.length && id <= resolved.expr_syms.length {
+    let handle_index: u64 = handle.arena_index as u64;
+    let outcome: |types|::IndexValue = match handle_index > 0 && handle_index <= expressions.count && handle_index <= expressions.nodes.length
+            && handle_index <= resolved.expr_syms.length {
         false -> |types|::IndexValue::Unknown,
         true ->
-            match |exprs|::expr_nodes_get(expressions, id - 1) {
+            match |exprs|::expr_nodes_get(expressions, handle_index - 1) {
                 |exprs|::ExpressionNode::Integer { slot as int_slot } if (int_slot as u64) < expressions.integer_expressions.length -> {
                     let entry: |exprs|::TableIntegerExpression = |exprs|::expr_integer_expressions_get(expressions, int_slot as u64);
                     match !entry.value.negative && !entry.value.is_large {
@@ -28,23 +29,21 @@ public machine snapshot(
                 |exprs|::ExpressionNode::Member { slot as member_slot } -> {
                     let value: |exprs|::TableMemberExpression = |exprs|::member_at(expressions, member_slot);
                     let capture: u32 = capture_index(expressions, resolved, value, typed);
-                    match capture != 0 && id <= typed.member_fields.length && |types|::member_fields_get(typed, id - 1) != 0 && |types|::is_int_type(
-                            @typed.pool,
-                            |types|::expr_types_get(typed, id - 1)
-                        ) {
+                    match capture != 0 && handle_index <= typed.member_fields.length && |types|::member_fields_get(typed, handle_index - 1) != 0
+                            && |types|::is_int_type(@typed.pool, |types|::expr_types_get(typed, handle_index - 1)) {
                         true -> |types|::IndexValue::Input {
-                                symbol: |types|::member_fields_get(typed, id - 1),
+                                symbol: |types|::member_fields_get(typed, handle_index - 1),
                                 position: capture
                             },
                         false -> |types|::IndexValue::Unknown
                     }
                 },
                 |exprs|::ExpressionNode::Name { .. } -> {
-                    let binding: u64 = |symbols|::expr_syms_get(resolved, id - 1) as u64;
-                    match |type_declarations|::lookup_symbol_kind(resolved, |symbols|::expr_syms_get(resolved, id - 1)) == |symbols|::KIND_GENERIC_PARAM
-                            && |types|::is_int_type(@typed.pool, |type_declarations|::get_sym_type(typed, |symbols|::expr_syms_get(resolved, id - 1))) {
+                    let binding: u64 = |symbols|::expr_syms_get(resolved, handle_index - 1) as u64;
+                    match |type_declarations|::lookup_symbol_kind(resolved, |symbols|::expr_syms_get(resolved, handle_index - 1)) == |symbols|::KIND_GENERIC_PARAM
+                            && |types|::is_int_type(@typed.pool, |type_declarations|::get_sym_type(typed, |symbols|::expr_syms_get(resolved, handle_index - 1))) {
                         true -> |types|::IndexValue::Input {
-                                symbol: |symbols|::expr_syms_get(resolved, id - 1),
+                                symbol: |symbols|::expr_syms_get(resolved, handle_index - 1),
                                 position: 0
                             },
                         false -> binding_value(typed, binding)
@@ -73,7 +72,7 @@ public machine snapshot(
 machine receiver_binding(
     expressions: @|exprs|::ExpressionTable,
     resolved: @|symbols|::ResolvedSyntaxSideTable,
-    receiver: |rel|::PageHandle
+    receiver: |relocation|::PageHandle
 ) -> u64 {
     let row: u64 = receiver.arena_index as u64;
     let outcome: u64 = match {
@@ -97,7 +96,7 @@ machine capture_index(
     projection: |exprs|::TableMemberExpression,
     typed: @|types|::TypedSyntaxSideTable
 ) -> u32 {
-    let receiver: |rel|::PageHandle = projection.receiver;
+    let receiver: |relocation|::PageHandle = projection.receiver;
     let row: u64 = receiver.arena_index as u64;
     let outcome: u32 = match {
         receiver.generation == 0 || row == 0 || row > expressions.count || row > expressions.nodes.length -> 0,
@@ -109,7 +108,7 @@ machine capture_index(
         _ ->
             match |exprs|::expr_nodes_get(expressions, row - 1) {
                 |exprs|::ExpressionNode::SavedSubject { value } -> {
-                    let original: |rel|::PageHandle = |exprs|::captured_subject(expressions, value.capture, receiver.generation);
+                    let original: |relocation|::PageHandle = |exprs|::captured_subject(expressions, value.capture, receiver.generation);
                     match original.arena_index != 0 && value.pattern_head.arena_index != 0 {
                         true -> value.capture.arena_index,
                         false -> 0
@@ -129,7 +128,7 @@ machine capture_index(
 }
 
 data Source [copy] {
-    case Call(callee: u32, operands: |rel|::PageHandleSpan);
+    case Call(callee: u32, operands: |relocation|::PageHandleSpan);
     case Payload(capture: u32);
     case Construction(base: u64, count: u64);
 }
@@ -179,7 +178,7 @@ public machine bind_result(
     expressions: @|exprs|::ExpressionTable,
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     callee: u32,
-    operands: |rel|::PageHandleSpan,
+    operands: |relocation|::PageHandleSpan,
     declared: u32,
     typed: @mutable |types|::TypedSyntaxSideTable
 ) -> u32 {
@@ -206,10 +205,10 @@ machine bind_indices(
         },
         !needs_binding(@typed.pool, first, count) -> declared,
         count <= 32u64 -> {
-            mutable resolved_args: [u32; 32];
-            fill_outer_args(expressions, resolved, source, fields, first, count, 0u64, @mutable resolved_args[..], typed);
+            mutable resolved_arguments: [u32; 32];
+            fill_outer_args(expressions, resolved, source, fields, first, count, 0u64, @mutable resolved_arguments[..], typed);
             let outer_start: u32 = typed.pool.args_count;
-            append_resolved_args(@resolved_args[..], count, 0u64, typed);
+            append_resolved_args(@resolved_arguments[..], count, 0u64, typed);
             let owner: u32 = |types|::type_data_a(@typed.pool, declared);
             |type_declarations|::finish_instance(owner, outer_start, count as u32, typed)
         },
@@ -248,11 +247,11 @@ machine bind_indices(
             count == 0 -> false,
             first >= pool.args.length -> true,
             _ -> {
-                let arg: u32 = |types|::pool_args_get(pool, first);
-                let kind: u8 = |types|::type_kind(pool, arg);
+                let argument_value: u32 = |types|::pool_args_get(pool, first);
+                let kind: u8 = |types|::type_kind(pool, argument_value);
                 match {
                     kind == |types|::TY_KIND_INPUT_INDEX -> true,
-                    kind == |types|::TY_KIND_GENERIC_INSTANCE && has_flat_input_index(pool, |types|::type_data_b(pool, arg) as u64, |types|::type_data_c(pool, arg) as u64) ->
+                    kind == |types|::TY_KIND_GENERIC_INSTANCE && has_flat_input_index(pool, |types|::type_data_b(pool, argument_value) as u64, |types|::type_data_c(pool, argument_value) as u64) ->
                         true,
                     _ -> needs_binding(pool, first +| 1u64, count - 1u64)
                 }
@@ -510,7 +509,7 @@ public machine unused_input(
 public machine invalidate_place(
     expressions: @|exprs|::ExpressionTable,
     resolved: @|symbols|::ResolvedSyntaxSideTable,
-    target: |rel|::PageHandle,
+    target: |relocation|::PageHandle,
     typed: @mutable |types|::TypedSyntaxSideTable
 ) {
     let row: u64 = target.arena_index as u64;
@@ -526,12 +525,12 @@ public machine invalidate_place(
 
 public machine invalidate(
     resolved: @|symbols|::ResolvedSyntaxSideTable,
-    target: |rel|::PageHandle,
+    target: |relocation|::PageHandle,
     typed: @mutable |types|::TypedSyntaxSideTable
 ) {
-    let id: u64 = target.arena_index as u64;
-    match id > 0 && id <= resolved.expr_syms.length {
-        true -> clear(typed, |symbols|::expr_syms_get(resolved, id - 1) as u64),
+    let target_index: u64 = target.arena_index as u64;
+    match target_index > 0 && target_index <= resolved.expr_syms.length {
+        true -> clear(typed, |symbols|::expr_syms_get(resolved, target_index - 1) as u64),
         false -> {}
     };
 

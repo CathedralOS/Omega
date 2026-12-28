@@ -105,10 +105,10 @@ machine mul_mod_q(
 {
     let product: u64 = (left as u64) * (right as u64);
     let quotient: u64 = (product *% 1290167u64) >> 32u64;
-    let rem: u64 = product -% (quotient *% 3329u64);
-    let reduced: u64 = match rem >= 3329u64 {
-        true -> rem -% 3329u64,
-        false -> rem
+    let remainder: u64 = product -% (quotient *% 3329u64);
+    let reduced: u64 = match remainder >= 3329u64 {
+        true -> remainder -% 3329u64,
+        false -> remainder
     };
     transition reduced < 3329u64 {
         true -> reduced as u32,
@@ -600,13 +600,13 @@ machine ntt_mul_accumulate(
         {
             let first_index: u64 = 2u64 * pair_index;
             let second_index: u64 = first_index + 1u64;
-            let first_arg: u32 = load_mod_q(left.coeffs[first_index]);
-            let second_arg: u32 = load_mod_q(left.coeffs[second_index]);
+            let first_left_coefficient: u32 = load_mod_q(left.coeffs[first_index]);
+            let second_left_coefficient: u32 = load_mod_q(left.coeffs[second_index]);
             let b0: u32 = load_mod_q(right.coeffs[first_index]);
             let b1: u32 = load_mod_q(right.coeffs[second_index]);
             let gamma: u32 = load_mod_q(NTT_GAMMAS[pair_index]);
-            let c0: u32 = add_mod_q(mul_mod_q(first_arg, b0), mul_mod_q(mul_mod_q(second_arg, b1), gamma));
-            let c1: u32 = add_mod_q(mul_mod_q(first_arg, b1), mul_mod_q(second_arg, b0));
+            let c0: u32 = add_mod_q(mul_mod_q(first_left_coefficient, b0), mul_mod_q(mul_mod_q(second_left_coefficient, b1), gamma));
+            let c1: u32 = add_mod_q(mul_mod_q(first_left_coefficient, b1), mul_mod_q(second_left_coefficient, b0));
             let cur0: u32 = load_mod_q(accumulator.coeffs[first_index]);
             let cur1: u32 = load_mod_q(accumulator.coeffs[second_index]);
             accumulator.coeffs[first_index] = add_mod_q(cur0, c0) as u16;
@@ -781,8 +781,8 @@ machine div_6658(
     reaches none
 {
     let q_hat: u64 = (numerator *% 645083u64) >> 32u64;
-    let rem: u64 = numerator -% (q_hat *% 6658u64);
-    let exact: u64 = match rem >= 6658u64 {
+    let remainder: u64 = numerator -% (q_hat *% 6658u64);
+    let exact: u64 = match remainder >= 6658u64 {
         true -> q_hat +% 1u64,
         false -> q_hat
     };

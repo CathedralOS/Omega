@@ -6,8 +6,8 @@
 //   mathematical carrier publication, and verdict-publication entry helpers.
 // - `publication_test.omg`: Psi + native verification suite.
 
-use {stage06_verdict_publication}/advisories_and_math.omg as vp_adv;
-use {stage06_verdict_publication}/verdict_publication.omg as vp_pub;
+use {stage06_verdict_publication}/advisories_and_math.omg;
+use {stage06_verdict_publication}/verdict_publication.omg;
 
 public const VERDICT_ACCEPTED: u8 = 0u8;
 public const VERDICT_REJECTED: u8 = 1u8;
@@ -91,15 +91,15 @@ machine classify_judgment_loop(
                 true -> additional_count + 1u64,
                 _ -> additional_count
             };
-            let duplicate_sig: bool8 = row.kind == VERDICT_LAWS && signature_count > 0u64;
-            let next_sig: u64 = match row.kind == VERDICT_LAWS && signature_count < limit {
+            let duplicate_signature: bool8 = row.kind == VERDICT_LAWS && signature_count > 0u64;
+            let next_signature: u64 = match row.kind == VERDICT_LAWS && signature_count < limit {
                 true -> signature_count + 1u64,
                 _ -> signature_count
             };
             let unknown_kind_defect: bool8 = row.kind > VERDICT_DEFECT;
             let empty_failure_defect: bool8 = (row.kind == VERDICT_REJECTED || row.kind == VERDICT_INCOMPLETE || row.kind == VERDICT_UNPROVED_LAWS)
                 && row.emitted_diagnostics == 0u64;
-            let added_defect: bool8 = duplicate_sig || empty_failure_defect || unknown_kind_defect;
+            let added_defect: bool8 = duplicate_signature || empty_failure_defect || unknown_kind_defect;
             let next_defects: u64 = match added_defect && defect_count < limit {
                 true -> defect_count + 1u64,
                 _ -> defect_count
@@ -122,7 +122,7 @@ machine classify_judgment_loop(
                 position + 1u64,
                 next_has_root,
                 next_additional,
-                next_sig,
+                next_signature,
                 next_non_witness,
                 next_failing,
                 next_defects,
@@ -254,11 +254,11 @@ machine dedup_span_loop(
     let outcome: u64 = match read < limit {
         true -> {
             let candidate: SpanDiagnostic = diagnostics[read];
-            let dup: bool8 = match candidate.has_span {
+            let duplicate: bool8 = match candidate.has_span {
                 true -> span_diag_seen(@diagnostics[..], write, candidate, 0u64),
                 _ -> false
             };
-            match dup {
+            match duplicate {
                 true -> dedup_span_loop(diagnostics, limit, read + 1u64, write),
                 _ -> {
                     diagnostics[write] = candidate;
@@ -428,10 +428,10 @@ machine emit_advisory_group(
     requires start < end, end <= part.length, written <= out.length
     ensures result <= out.length
 {
-    let group_len: u64 = end - start;
-    let outcome: u64 = match group_len <= written {
+    let group_length: u64 = end - start;
+    let outcome: u64 = match group_length <= written {
         true -> {
-            match slice_contains_advisory_loop(@out[..], part, start, group_len, 0u64, written - group_len) {
+            match slice_contains_advisory_loop(@out[..], part, start, group_length, 0u64, written - group_length) {
                 true -> written,
                 _ -> copy_advisory_group(out, written, part, start, end, start)
             }
@@ -513,8 +513,8 @@ machine carriers_sorted_loop(
 {
     let outcome: bool8 = match index < limit {
         true -> {
-            let prev: u64 = index - 1u64;
-            match rows[prev].type_identity > rows[index].type_identity {
+            let previous: u64 = index - 1u64;
+            match rows[previous].type_identity > rows[index].type_identity {
                 true -> false,
                 _ -> carriers_sorted_loop(rows, limit, index + 1u64)
             }
@@ -721,7 +721,7 @@ public machine verdict_classify_goal_form_provision(
     cause: u64,
     has_obligation: bool8
 ) -> u64 {
-    |vp_pub|::classify_goal_form_provision(cause, has_obligation)
+    |verdict_publication|::classify_goal_form_provision(cause, has_obligation)
 }
 
 public machine verdict_reclassifies_optimization_defect(
@@ -729,7 +729,7 @@ public machine verdict_reclassifies_optimization_defect(
     refusal_kind: u64,
     has_exceeded_provision: bool8
 ) -> bool8 {
-    let summary: |vp_adv|::DiagnosticSummary = |vp_adv|::DiagnosticSummary {
+    let summary: |advisories_and_math|::DiagnosticSummary = |advisories_and_math|::DiagnosticSummary {
         severity: severity,
         has_span: true,
         span_id: 1u64,
@@ -737,7 +737,7 @@ public machine verdict_reclassifies_optimization_defect(
         refusal_kind: refusal_kind,
         has_exceeded_provision: has_exceeded_provision
     };
-    |vp_pub|::reclassifies_as_optimization_recheck_defect(summary)
+    |verdict_publication|::reclassifies_as_optimization_recheck_defect(summary)
 }
 
 public machine verdict_merge_uniform_arg_state(
@@ -746,7 +746,7 @@ public machine verdict_merge_uniform_arg_state(
     has_arg: bool8,
     incoming_value: u64
 ) -> u8 {
-    let slot: |vp_pub|::UniformArgSlot = |vp_pub|::UniformArgSlot { state: initial_state, value_id: initial_value };
-    let merged: |vp_pub|::UniformArgSlot = |vp_pub|::merge_uniform_arg_slot(slot, has_arg, incoming_value);
+    let slot: |verdict_publication|::UniformArgSlot = |verdict_publication|::UniformArgSlot { state: initial_state, value_id: initial_value };
+    let merged: |verdict_publication|::UniformArgSlot = |verdict_publication|::merge_uniform_arg_slot(slot, has_arg, incoming_value);
     merged.state
 }

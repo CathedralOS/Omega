@@ -217,7 +217,7 @@ fn classify_physical_arrival_storage(
     dense: &DenseSyntaxIndex,
     resolved: &ResolvedSideTable,
     typed: &typed_trees::side_table::TypedSideTable,
-    ty: typed_trees::side_table::TypeId,
+    type_id: typed_trees::side_table::TypeId,
 ) -> super::PhysicalArrivalStorage {
     use typed_trees::side_table::{
         REFERENCE_ACCESS_MUTABLE, REFERENCE_ACCESS_SHARED, TypeId, TypeKind,
@@ -229,10 +229,10 @@ fn classify_physical_arrival_storage(
             TypeId::ADDRESS | TypeId::I32 | TypeId::I64 | TypeId::U32 | TypeId::U64
         )
     };
-    if is_supported_scalar(ty) {
-        return super::PhysicalArrivalStorage::Scalar(ty);
+    if is_supported_scalar(type_id) {
+        return super::PhysicalArrivalStorage::Scalar(type_id);
     }
-    let Some(row) = typed.type_pool.row(ty) else {
+    let Some(row) = typed.type_pool.row(type_id) else {
         return super::PhysicalArrivalStorage::Unsupported;
     };
     if row.kind == TypeKind::Reference {
@@ -249,7 +249,7 @@ fn classify_physical_arrival_storage(
         };
         return super::PhysicalArrivalStorage::ThinReference(access);
     }
-    let mut current = ty;
+    let mut current = type_id;
     for _ in 0..4 {
         let Some(current_row) = typed.type_pool.row(current) else {
             break;
@@ -1689,32 +1689,32 @@ pub fn attach_native_services(
                     Some(package) => package_declaration_identity(package, &declared_path),
                     None => format!("toolchain::{declared_path}"),
                 };
-                let mut commitment_args = Vec::with_capacity(operands.len());
+                let mut commitment_arguments = Vec::with_capacity(operands.len());
                 let mut method_arguments = Vec::with_capacity(operands.len());
-                let mut param_entries = Vec::with_capacity(operands.len());
+                let mut parameter_entries = Vec::with_capacity(operands.len());
                 let mut raw_operand_texts = Vec::with_capacity(operands.len());
                 for (kind, operand_text) in operands {
                     let operand_id = identities.intern(operand_text);
                     let operand_owned = operand_text.as_ref().to_owned();
                     match kind {
                         semantic_vocabulary::CallingOperandKind::Const => {
-                            commitment_args.push(MachineOperandSelectionIdentity::Const(
+                            commitment_arguments.push(MachineOperandSelectionIdentity::Const(
                                 std::sync::Arc::clone(operand_text),
                             ));
                             method_arguments
                                 .push(terminal_psi::ClosedReachArgument::Const(operand_id));
-                            param_entries.push(compound(
+                            parameter_entries.push(compound(
                                 Tag::Parameter,
                                 [atom(Label::Kind, "const"), operand_owned.clone()],
                             ));
                         }
                         semantic_vocabulary::CallingOperandKind::Type => {
-                            commitment_args.push(MachineOperandSelectionIdentity::Type(
+                            commitment_arguments.push(MachineOperandSelectionIdentity::Type(
                                 std::sync::Arc::clone(operand_text),
                             ));
                             method_arguments
                                 .push(terminal_psi::ClosedReachArgument::Type(operand_id));
-                            param_entries.push(compound(
+                            parameter_entries.push(compound(
                                 Tag::Parameter,
                                 [atom(Label::Kind, "type"), operand_owned.clone()],
                             ));
@@ -1724,17 +1724,17 @@ pub fn attach_native_services(
                     raw_operand_texts.push(operand_owned);
                 }
                 let commitment =
-                    requirement_application_commitment(requirement_text, &commitment_args)
+                    requirement_application_commitment(requirement_text, &commitment_arguments)
                         .map_err(|_| "invalid native specialization commitment")?;
                 let closed_semantic = compound(
                     Tag::ClosedRequirement,
                     [
                         atom(Tag::Template, &template_semantic_text),
                         atom(Tag::TraitApplication, owner_name),
-                        compound(Tag::LocalArguments, param_entries),
+                        compound(Tag::LocalArguments, parameter_entries),
                     ],
                 );
-                let closed_params = compound(
+                let closed_parameters = compound(
                     Tag::ClosedRequirement,
                     [
                         atom(Tag::Template, requirement_text),
@@ -1747,7 +1747,7 @@ pub fn attach_native_services(
                     Tag::NamedCallable,
                     [
                         atom(Tag::Path, &method_nominal_text),
-                        atom(Tag::Parameters, &closed_params),
+                        atom(Tag::Parameters, &closed_parameters),
                         atom(Tag::ResultDispatch, ""),
                     ],
                 );
@@ -1843,23 +1843,24 @@ pub fn attach_native_services(
                 CoordinateTag, atom, byte_atom, compound,
             };
             use application_identity::type_identity::vocabulary::{NameForm, OwnerForm};
-            let canonical_decl = identities.intern(&compound(
+            let canonical_declaration = identities.intern(&compound(
                 NameForm::Nominal,
                 [
                     byte_atom(OwnerForm::Package, &pkg.digest()),
                     atom(CoordinateTag::Path, owner_name),
                 ],
             ));
-            if canonical_decl != owner_declaration
+            if canonical_declaration != owner_declaration
                 && !module.interfaces.service_schemas.iter().any(|schema| {
-                    schema.declaration == canonical_decl && schema.application == service_identity
+                    schema.declaration == canonical_declaration
+                        && schema.application == service_identity
                 })
             {
                 module
                     .interfaces
                     .service_schemas
                     .push(TerminalServiceSchema {
-                        declaration: canonical_decl,
+                        declaration: canonical_declaration,
                         application: service_identity,
                         surface: Arc::clone(surface),
                     });
@@ -2424,15 +2425,15 @@ impl PolicySignatureBuckets {
         if cursor == Self::NONE {
             return Vec::new();
         }
-        let mut out = Vec::new();
+        let mut output_calling_signature_ids = Vec::new();
         while cursor != Self::NONE {
             let (signature, next) = self.nodes[cursor as usize];
-            out.push(signature);
+            output_calling_signature_ids.push(signature);
             cursor = next;
         }
-        out.sort_unstable();
-        out.dedup();
-        out
+        output_calling_signature_ids.sort_unstable();
+        output_calling_signature_ids.dedup();
+        output_calling_signature_ids
     }
 }
 

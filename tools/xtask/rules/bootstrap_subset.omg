@@ -3,14 +3,15 @@
 // `source/library/` and `*_test.omg`).
 
 use bytes_core.omg as byte_helpers;
-use dynamic_storage.omg as dyn;
-use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
+use dynamic_storage.omg;
+use {omega}/language/core/authority/filesystem_authority.omg;
 use {system}/virtual_memory/pages.omg;
-use {system}/virtual_memory/virtual_memory.omg as vm_api;
+use {system}/virtual_memory/virtual_memory.omg;
 
 public machine subset_contract(
 ) -> @[u8]
-    reaches none {
+    reaches none
+{
     "bootstrap/omega/SUBSET.md"
 }
 
@@ -20,21 +21,23 @@ data BlockCommentOutcome [copy] {
 }
 
 data GatherOutcome [linear] {
-    files: |dyn|::StringList;
-    violations: |dyn|::StringList;
+    files: |dynamic_storage|::StringList;
+    violations: |dynamic_storage|::StringList;
 }
 
 public machine is_ident_byte(
     byte: u8
 ) -> bool8
-    reaches none {
+    reaches none
+{
     (byte >= 65 && byte <= 90) || (byte >= 97 && byte <= 122) || (byte >= 48 && byte <= 57) || byte == 95
 }
 
 machine is_identifier(
     text: @[u8]
 ) -> bool8
-    reaches none {
+    reaches none
+{
     let outcome: bool8 = match text.length > 0 {
         false -> false,
         true -> {
@@ -55,7 +58,8 @@ machine is_identifier(
     ) -> bool8
         requires remaining <= text.length && index == text.length - remaining
         reaches none
-        terminates by remaining {
+        terminates by remaining
+    {
         let outcome: bool8 = match remaining > 0 {
             false -> true,
             true ->
@@ -69,8 +73,8 @@ machine is_identifier(
 }
 
 data SubsetTokenList [linear] {
-    tokens: |dyn|::StringList;
-    meta: |dyn|::U64List;
+    tokens: |dynamic_storage|::StringList;
+    meta: |dynamic_storage|::U64List;
 }
 
 machine token_list_release(
@@ -78,10 +82,11 @@ machine token_list_release(
 )
     crashes? Trap
     crashes? Abort
-    reaches |vm_api|::OsPageMemory {
+    reaches |virtual_memory|::OsPageMemory
+{
     let SubsetTokenList { tokens, meta } = move list;
-    |dyn|::string_list_release(move tokens);
-    |dyn|::u64_list_release(move meta);
+    |dynamic_storage|::string_list_release(move tokens);
+    |dynamic_storage|::u64_list_release(move meta);
 }
 
 machine push_token(
@@ -92,19 +97,20 @@ machine push_token(
 ) -> SubsetTokenList
     crashes? Trap
     crashes? Abort
-    reaches |vm_api|::OsPageMemory {
+    reaches |virtual_memory|::OsPageMemory
+{
     let SubsetTokenList { tokens, meta } = move list;
-    let next_tokens: |dyn|::StringList = match |dyn|::string_list_push(move tokens, token_text) {
-        |dyn|::StringListPushOutcome::Ok { list as ok } -> move ok,
-        |dyn|::StringListPushOutcome::Failed { list as failed_item } -> move failed_item
+    let next_tokens: |dynamic_storage|::StringList = match |dynamic_storage|::string_list_push(move tokens, token_text) {
+        |dynamic_storage|::StringListPushOutcome::Ok { list as ok } -> move ok,
+        |dynamic_storage|::StringListPushOutcome::Failed { list as failed_item } -> move failed_item
     };
-    let meta_with_line: |dyn|::U64List = match |dyn|::u64_list_push(move meta, line) {
-        |dyn|::U64ListPushOutcome::Ok { list as ok } -> move ok,
-        |dyn|::U64ListPushOutcome::Failed { list as failed_item } -> move failed_item
+    let meta_with_line: |dynamic_storage|::U64List = match |dynamic_storage|::u64_list_push(move meta, line) {
+        |dynamic_storage|::U64ListPushOutcome::Ok { list as ok } -> move ok,
+        |dynamic_storage|::U64ListPushOutcome::Failed { list as failed_item } -> move failed_item
     };
-    let meta_with_depth: |dyn|::U64List = match |dyn|::u64_list_push(move meta_with_line, depth) {
-        |dyn|::U64ListPushOutcome::Ok { list as ok } -> move ok,
-        |dyn|::U64ListPushOutcome::Failed { list as failed_item } -> move failed_item
+    let meta_with_depth: |dynamic_storage|::U64List = match |dynamic_storage|::u64_list_push(move meta_with_line, depth) {
+        |dynamic_storage|::U64ListPushOutcome::Ok { list as ok } -> move ok,
+        |dynamic_storage|::U64ListPushOutcome::Failed { list as failed_item } -> move failed_item
     };
     SubsetTokenList { tokens: move next_tokens, meta: move meta_with_depth }
 }
@@ -116,7 +122,8 @@ machine lex_omega_for_subset(
     crashes? Trap
     crashes? Abort
     terminates?
-    reaches |vm_api|::OsPageMemory {
+    reaches |virtual_memory|::OsPageMemory
+{
     lex_loop(text, 0, 1, 0, move initial)
 
     machine lex_loop(
@@ -129,7 +136,8 @@ machine lex_omega_for_subset(
         crashes? Trap
         crashes? Abort
         terminates?
-        reaches |vm_api|::OsPageMemory {
+        reaches |virtual_memory|::OsPageMemory
+    {
         let outcome: SubsetTokenList = match byte_index < text.length {
             false -> move list,
             true -> {
@@ -168,7 +176,8 @@ machine lex_omega_for_subset(
         requires scan_position <= text.length
         ensures result >= scan_position && result <= text.length
         reaches none
-        terminates by text.length - scan_position {
+        terminates by text.length - scan_position
+    {
         let outcome: u64 = match scan_position < text.length {
             false -> scan_position,
             true ->
@@ -187,7 +196,8 @@ machine lex_omega_for_subset(
         comment_depth: u64
     ) -> BlockCommentOutcome
         terminates?
-        reaches none {
+        reaches none
+    {
         let outcome: BlockCommentOutcome = match scan_position < text.length && comment_depth > 0 {
             false -> BlockCommentOutcome { next_index: scan_position, next_line: line },
             true ->
@@ -214,7 +224,8 @@ machine lex_omega_for_subset(
     ) -> u64
         requires scan_position <= text.length
         reaches none
-        terminates by text.length - scan_position {
+        terminates by text.length - scan_position
+    {
         let outcome: u64 = match scan_position < text.length {
             false -> accumulator,
             true ->
@@ -232,7 +243,8 @@ machine lex_omega_for_subset(
         needed: u64
     ) -> bool8
         reaches none
-        terminates by needed {
+        terminates by needed
+    {
         let outcome: bool8 = match needed > 0 {
             false -> true,
             true ->
@@ -251,7 +263,8 @@ machine lex_omega_for_subset(
         hash_count: u64
     ) -> BlockCommentOutcome
         terminates?
-        reaches none {
+        reaches none
+    {
         let outcome: BlockCommentOutcome = match scan_position < text.length {
             false -> BlockCommentOutcome { next_index: scan_position, next_line: line },
             true ->
@@ -276,7 +289,8 @@ machine lex_omega_for_subset(
         line: u64
     ) -> BlockCommentOutcome
         terminates?
-        reaches none {
+        reaches none
+    {
         let outcome: BlockCommentOutcome = match scan_position < text.length {
             false -> BlockCommentOutcome { next_index: scan_position, next_line: line },
             true ->
@@ -314,7 +328,8 @@ machine lex_omega_for_subset(
         crashes? Trap
         crashes? Abort
         terminates?
-        reaches |vm_api|::OsPageMemory {
+        reaches |virtual_memory|::OsPageMemory
+    {
         let byte: u8 = text[byte_index];
         let hashes_view: u64 = match byte == 114 {
             true -> count_hashes(text, byte_index + 1, 0),
@@ -358,7 +373,8 @@ machine lex_omega_for_subset(
         crashes? Trap
         crashes? Abort
         terminates?
-        reaches |vm_api|::OsPageMemory {
+        reaches |virtual_memory|::OsPageMemory
+    {
         let byte: u8 = text[byte_index];
         let esc1: u64 = byte_index +| 1;
         let esc2: u64 = byte_index +| 2;
@@ -393,7 +409,8 @@ machine lex_omega_for_subset(
         crashes? Trap
         crashes? Abort
         terminates?
-        reaches |vm_api|::OsPageMemory {
+        reaches |virtual_memory|::OsPageMemory
+    {
         let byte: u8 = text[byte_index];
         let outcome: SubsetTokenList = match byte == 123 {
             true -> {
@@ -441,7 +458,8 @@ machine lex_omega_for_subset(
         requires scan_position <= text.length
         ensures result >= scan_position && result <= text.length
         reaches none
-        terminates by text.length - scan_position {
+        terminates by text.length - scan_position
+    {
         let outcome: u64 = match scan_position < text.length {
             false -> scan_position,
             true ->
@@ -460,31 +478,35 @@ machine token_span(
     max_length: u64
 ) -> |byte_helpers|::ByteSpan
     reaches none
-    ensures result.start <= result.end_offset && result.end_offset <= max_length {
-    |dyn|::string_list_span(@list.tokens, token_index, max_length)
+    ensures result.start <= result.end_offset && result.end_offset <= max_length
+{
+    |dynamic_storage|::string_list_span(@list.tokens, token_index, max_length)
 }
 
 machine token_line(
     list: @SubsetTokenList,
     token_index: u64
 ) -> u64
-    reaches none {
-    |dyn|::u64_list_get(@list.meta, token_index *| 2)
+    reaches none
+{
+    |dynamic_storage|::u64_list_get(@list.meta, token_index *| 2)
 }
 
 machine token_depth(
     list: @SubsetTokenList,
     token_index: u64
 ) -> u64
-    reaches none {
-    |dyn|::u64_list_get(@list.meta, (token_index *| 2) +| 1)
+    reaches none
+{
+    |dynamic_storage|::u64_list_get(@list.meta, (token_index *| 2) +| 1)
 }
 
 machine is_statement_or_item_start(
     prev: @[u8],
     token_index: u64
 ) -> bool8
-    reaches none {
+    reaches none
+{
     let outcome: bool8 = match token_index == 0 {
         true -> true,
         false ->
@@ -497,17 +519,18 @@ machine is_statement_or_item_start(
 }
 
 machine emit_subset_violation(
-    violations: |dyn|::StringList,
+    violations: |dynamic_storage|::StringList,
     rel_path: @[u8],
     line: u64,
     part1: @[u8],
     part2: @[u8],
     part3: @[u8]
-) -> |dyn|::StringList
+) -> |dynamic_storage|::StringList
     crashes? Trap
     crashes? Abort
-    reaches |vm_api|::OsPageMemory {
-    let outcome: |dyn|::StringList = match |byte_helpers|::buffer_allocate(4096) {
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: |dynamic_storage|::StringList = match |byte_helpers|::buffer_allocate(4096) {
         |byte_helpers|::BufferCreateOutcome::Failed -> move violations,
         |byte_helpers|::BufferCreateOutcome::Ok { buffer as output_storage } -> {
             let message_step_zero: |byte_helpers|::DynamicBytes = append_slice(move output_storage, rel_path);
@@ -523,9 +546,9 @@ machine emit_subset_violation(
             let message_step_seven: |byte_helpers|::DynamicBytes = append_slice(move message_step_six, " (");
             let message_step_eight: |byte_helpers|::DynamicBytes = append_slice(move message_step_seven, subset_contract());
             let message_step_nine: |byte_helpers|::DynamicBytes = append_slice(move message_step_eight, ")");
-            let next_v: |dyn|::StringList = match |dyn|::string_list_push_buffer(move violations, @message_step_nine) {
-                |dyn|::StringListPushOutcome::Ok { list as ok } -> move ok,
-                |dyn|::StringListPushOutcome::Failed { list as failed_item } -> move failed_item
+            let next_v: |dynamic_storage|::StringList = match |dynamic_storage|::string_list_push_buffer(move violations, @message_step_nine) {
+                |dynamic_storage|::StringListPushOutcome::Ok { list as ok } -> move ok,
+                |dynamic_storage|::StringListPushOutcome::Failed { list as failed_item } -> move failed_item
             };
             |byte_helpers|::buffer_release(move message_step_nine);
             move next_v
@@ -539,7 +562,8 @@ machine emit_subset_violation(
     ) -> |byte_helpers|::DynamicBytes
         crashes? Trap
         crashes? Abort
-        reaches |vm_api|::OsPageMemory {
+        reaches |virtual_memory|::OsPageMemory
+    {
         let outcome: |byte_helpers|::DynamicBytes = match |byte_helpers|::buffer_append_bytes(move buffer, slice) {
             |byte_helpers|::BufferAppendOutcome::Ok { buffer as ok } -> move ok,
             |byte_helpers|::BufferAppendOutcome::Failed { buffer as failed_item } -> move failed_item
@@ -552,25 +576,26 @@ machine emit_subset_violation(
 // handling as the subset checker. Keep only the token spellings for imports.
 public machine import_tokens(
     source: @[u8]
-) -> |dyn|::StringList
+) -> |dynamic_storage|::StringList
     crashes? Trap
     crashes? Abort
     terminates?
-    reaches |vm_api|::OsPageMemory {
-    let spellings: |dyn|::StringList = match |dyn|::string_list_new() {
-        |dyn|::StringListOutcome::Failed -> {
+    reaches |virtual_memory|::OsPageMemory
+{
+    let spellings: |dynamic_storage|::StringList = match |dynamic_storage|::string_list_new() {
+        |dynamic_storage|::StringListOutcome::Failed -> {
             crash Abort;
         },
-        |dyn|::StringListOutcome::Ok { list } -> move list
+        |dynamic_storage|::StringListOutcome::Ok { list } -> move list
     };
-    let outcome: |dyn|::StringList = match |dyn|::u64_list_new(64) {
-        |dyn|::U64ListOutcome::Failed -> {
-            |dyn|::string_list_release(move spellings);
+    let outcome: |dynamic_storage|::StringList = match |dynamic_storage|::u64_list_new(64) {
+        |dynamic_storage|::U64ListOutcome::Failed -> {
+            |dynamic_storage|::string_list_release(move spellings);
             crash Abort;
         },
-        |dyn|::U64ListOutcome::Ok { list } -> {
+        |dynamic_storage|::U64ListOutcome::Ok { list } -> {
             let SubsetTokenList { tokens, meta } = lex_omega_for_subset(source, SubsetTokenList { tokens: move spellings, meta: move list });
-            |dyn|::u64_list_release(move meta);
+            |dynamic_storage|::u64_list_release(move meta);
             move tokens
         }
     };
@@ -580,23 +605,24 @@ public machine import_tokens(
 public machine check_source_text(
     rel_path: @[u8],
     text: @[u8],
-    violations: |dyn|::StringList
-) -> |dyn|::StringList
+    violations: |dynamic_storage|::StringList
+) -> |dynamic_storage|::StringList
     crashes? Trap
     crashes? Abort
     terminates?
-    reaches |vm_api|::OsPageMemory {
-    let outcome: |dyn|::StringList = match |dyn|::string_list_new() {
-        |dyn|::StringListOutcome::Failed -> move violations,
-        |dyn|::StringListOutcome::Ok { list as tok_strings } ->
-            match |dyn|::u64_list_new(64) {
-                |dyn|::U64ListOutcome::Failed -> {
-                    |dyn|::string_list_release(move tok_strings);
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: |dynamic_storage|::StringList = match |dynamic_storage|::string_list_new() {
+        |dynamic_storage|::StringListOutcome::Failed -> move violations,
+        |dynamic_storage|::StringListOutcome::Ok { list as tok_strings } ->
+            match |dynamic_storage|::u64_list_new(64) {
+                |dynamic_storage|::U64ListOutcome::Failed -> {
+                    |dynamic_storage|::string_list_release(move tok_strings);
                     move violations
                 },
-                |dyn|::U64ListOutcome::Ok { list as tok_meta } -> {
+                |dynamic_storage|::U64ListOutcome::Ok { list as tok_meta } -> {
                     let tokens: SubsetTokenList = lex_omega_for_subset(text, SubsetTokenList { tokens: move tok_strings, meta: move tok_meta });
-                    let next_v: |dyn|::StringList = scan_tokens(rel_path, @tokens, 0, move violations);
+                    let next_v: |dynamic_storage|::StringList = scan_tokens(rel_path, @tokens, 0, move violations);
                     token_list_release(move tokens);
                     move next_v
                 }
@@ -608,13 +634,14 @@ public machine check_source_text(
         rel_path: @[u8],
         tokens: @SubsetTokenList,
         token_index: u64,
-        violations: |dyn|::StringList
-    ) -> |dyn|::StringList
+        violations: |dynamic_storage|::StringList
+    ) -> |dynamic_storage|::StringList
         crashes? Trap
         crashes? Abort
         terminates?
-        reaches |vm_api|::OsPageMemory {
-        let outcome: |dyn|::StringList = match token_index < tokens.tokens.count {
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let outcome: |dynamic_storage|::StringList = match token_index < tokens.tokens.count {
             false -> move violations,
             true -> {
                 let tok_text_view: @[u8] = |pages|::as_slice::<u8>(@tokens.tokens.text.run);
@@ -692,15 +719,19 @@ public machine check_source_text(
         next1: @[u8],
         next2: @[u8],
         next3: @[u8],
-        violations: |dyn|::StringList
-    ) -> |dyn|::StringList
+        violations: |dynamic_storage|::StringList
+    ) -> |dynamic_storage|::StringList
         crashes? Trap
         crashes? Abort
         terminates?
-        reaches |vm_api|::OsPageMemory {
-        let outcome: |dyn|::StringList = match |byte_helpers|::slice_equal(tok, "boundary") && has_next1 && |byte_helpers|::slice_equal(next1, "trait") {
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let outcome: |dynamic_storage|::StringList = match |byte_helpers|::slice_equal(tok, "boundary") && has_next1 && |byte_helpers|::slice_equal(
+                next1,
+                "trait"
+            ) {
             true -> {
-                let next_v: |dyn|::StringList = emit_subset_violation(
+                let next_v: |dynamic_storage|::StringList = emit_subset_violation(
                     move violations,
                     rel_path,
                     line,
@@ -713,7 +744,7 @@ public machine check_source_text(
             false ->
                 match |byte_helpers|::slice_equal(tok, "boundary") && has_next1 && |byte_helpers|::slice_equal(next1, "data") {
                     true -> {
-                        let next_v: |dyn|::StringList = emit_subset_violation(
+                        let next_v: |dynamic_storage|::StringList = emit_subset_violation(
                             move violations,
                             rel_path,
                             line,
@@ -726,7 +757,7 @@ public machine check_source_text(
                     false ->
                         match |byte_helpers|::slice_equal(tok, "trait") && has_next1 && (is_identifier(next1) || |byte_helpers|::slice_equal(next1, "<")) {
                             true -> {
-                                let next_v: |dyn|::StringList = emit_subset_violation(
+                                let next_v: |dynamic_storage|::StringList = emit_subset_violation(
                                     move violations,
                                     rel_path,
                                     line,
@@ -739,7 +770,7 @@ public machine check_source_text(
                             false ->
                                 match |byte_helpers|::slice_equal(tok, "conformance") {
                                     true -> {
-                                        let next_v: |dyn|::StringList = emit_subset_violation(
+                                        let next_v: |dynamic_storage|::StringList = emit_subset_violation(
                                             move violations,
                                             rel_path,
                                             line,
@@ -752,7 +783,7 @@ public machine check_source_text(
                                     false ->
                                         match |byte_helpers|::slice_equal(tok, "domain") {
                                             true -> {
-                                                let next_v: |dyn|::StringList = emit_subset_violation(
+                                                let next_v: |dynamic_storage|::StringList = emit_subset_violation(
                                                     move violations,
                                                     rel_path,
                                                     line,
@@ -799,19 +830,20 @@ public machine check_source_text(
         next1: @[u8],
         next2: @[u8],
         next3: @[u8],
-        violations: |dyn|::StringList
-    ) -> |dyn|::StringList
+        violations: |dynamic_storage|::StringList
+    ) -> |dynamic_storage|::StringList
         crashes? Trap
         crashes? Abort
         terminates?
-        reaches |vm_api|::OsPageMemory {
+        reaches |virtual_memory|::OsPageMemory
+    {
         let is_proof_decl: bool8 = (|byte_helpers|::slice_equal(tok, "lemma") || |byte_helpers|::slice_equal(tok, "axiom") || |byte_helpers|::slice_equal(
             tok,
             "theorem"
         ) || |byte_helpers|::slice_equal(tok, "proof")) && has_next1 && is_identifier(next1);
-        let outcome: |dyn|::StringList = match |byte_helpers|::slice_equal(tok, "alias") && has_next1 && is_identifier(next1) {
+        let outcome: |dynamic_storage|::StringList = match |byte_helpers|::slice_equal(tok, "alias") && has_next1 && is_identifier(next1) {
             true -> {
-                let next_v: |dyn|::StringList = emit_subset_violation(
+                let next_v: |dynamic_storage|::StringList = emit_subset_violation(
                     move violations,
                     rel_path,
                     line,
@@ -824,7 +856,7 @@ public machine check_source_text(
             false ->
                 match is_proof_decl {
                     true -> {
-                        let next_v: |dyn|::StringList = emit_subset_violation(
+                        let next_v: |dynamic_storage|::StringList = emit_subset_violation(
                             move violations,
                             rel_path,
                             line,
@@ -841,7 +873,14 @@ public machine check_source_text(
                             ) {
                             true -> {
                                 let reason_code: u8 = classify_generic_param_list(tokens, token_index +| 2, true);
-                                let next_v: |dyn|::StringList = emit_generic_decl_violation(move violations, rel_path, line, "data ", next1, reason_code);
+                                let next_v: |dynamic_storage|::StringList = emit_generic_decl_violation(
+                                    move violations,
+                                    rel_path,
+                                    line,
+                                    "data ",
+                                    next1,
+                                    reason_code
+                                );
                                 scan_tokens(rel_path, tokens, token_index +| 3, move next_v)
                             },
                             false ->
@@ -850,7 +889,7 @@ public machine check_source_text(
                                         "="
                                     ) && has_next3 && |byte_helpers|::slice_equal(next3, "machine") {
                                     true -> {
-                                        let next_v: |dyn|::StringList = emit_subset_violation(
+                                        let next_v: |dynamic_storage|::StringList = emit_subset_violation(
                                             move violations,
                                             rel_path,
                                             line,
@@ -864,7 +903,13 @@ public machine check_source_text(
                                         match is_identifier(tok) && has_next1 && |byte_helpers|::slice_equal(next1, "satisfies") && has_next2
                                                 && is_identifier(next2) {
                                             true -> {
-                                                let next_v: |dyn|::StringList = emit_satisfies_violation(move violations, rel_path, line, tok, next2);
+                                                let next_v: |dynamic_storage|::StringList = emit_satisfies_violation(
+                                                    move violations,
+                                                    rel_path,
+                                                    line,
+                                                    tok,
+                                                    next2
+                                                );
                                                 scan_tokens(rel_path, tokens, token_index +| 3, move next_v)
                                             },
                                             false ->
@@ -891,16 +936,17 @@ public machine check_source_text(
     }
 
     machine emit_generic_decl_violation(
-        violations: |dyn|::StringList,
+        violations: |dynamic_storage|::StringList,
         rel_path: @[u8],
         line: u64,
         decl_prefix: @[u8],
         decl_name: @[u8],
         reason_code: u8
-    ) -> |dyn|::StringList
+    ) -> |dynamic_storage|::StringList
         crashes? Trap
         crashes? Abort
-        reaches |vm_api|::OsPageMemory {
+        reaches |virtual_memory|::OsPageMemory
+    {
         transition reason_code {
             0u8 -> move violations,
             1u8 -> emit_subset_violation(move violations, rel_path, line, "const generic `", decl_name, "<...>` is outside the self-host subset"),
@@ -922,7 +968,8 @@ public machine check_source_text(
         is_data_decl: bool8
     ) -> u8
         terminates?
-        reaches none {
+        reaches none
+    {
         scan_param_list(tokens, open_angle_index +| 1, is_data_decl, 0u64, false, false)
 
         machine scan_param_list(
@@ -934,7 +981,8 @@ public machine check_source_text(
             saw_type: bool8
         ) -> u8
             terminates?
-            reaches none {
+            reaches none
+        {
             let outcome: u8 = match cursor >= tokens.tokens.count {
                 true -> 3u8,
                 false -> {
@@ -981,16 +1029,17 @@ public machine check_source_text(
     }
 
     machine emit_satisfies_violation(
-        violations: |dyn|::StringList,
+        violations: |dynamic_storage|::StringList,
         rel_path: @[u8],
         line: u64,
         left_type: @[u8],
         right_trait: @[u8]
-    ) -> |dyn|::StringList
+    ) -> |dynamic_storage|::StringList
         crashes? Trap
         crashes? Abort
-        reaches |vm_api|::OsPageMemory {
-        let outcome: |dyn|::StringList = match |byte_helpers|::buffer_allocate(4096) {
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let outcome: |dynamic_storage|::StringList = match |byte_helpers|::buffer_allocate(4096) {
             |byte_helpers|::BufferCreateOutcome::Failed -> move violations,
             |byte_helpers|::BufferCreateOutcome::Ok { buffer as output_storage } -> {
                 let message_step_zero: |byte_helpers|::DynamicBytes = match |byte_helpers|::buffer_append_bytes(move output_storage, "conformance `") {
@@ -1007,7 +1056,7 @@ public machine check_source_text(
                 };
                 let message_step_two_view: @[u8] = |pages|::as_slice::<u8>(@message_step_two.run);
                 let safe_msg2_length: u64 = |byte_helpers|::min_u64(message_step_two.length, message_step_two_view.length);
-                let next_v: |dyn|::StringList = emit_subset_violation(
+                let next_v: |dynamic_storage|::StringList = emit_subset_violation(
                     move violations,
                     rel_path,
                     line,
@@ -1034,25 +1083,24 @@ public machine check_source_text(
         next1: @[u8],
         next2: @[u8],
         item_start: bool8,
-        violations: |dyn|::StringList
-    ) -> |dyn|::StringList
+        violations: |dynamic_storage|::StringList
+    ) -> |dynamic_storage|::StringList
         crashes? Trap
         crashes? Abort
         terminates?
-        reaches |vm_api|::OsPageMemory {
-        let outcome: |dyn|::StringList = match |byte_helpers|::slice_equal(tok, "machine") && item_start && has_next1 && is_identifier(next1) && has_next2 && |byte_helpers|::slice_equal(
-                next2,
-                "<"
-            ) {
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let outcome: |dynamic_storage|::StringList = match |byte_helpers|::slice_equal(tok, "machine") && item_start && has_next1 && is_identifier(next1)
+                && has_next2 && |byte_helpers|::slice_equal(next2, "<") {
             true -> {
                 let reason_code: u8 = classify_generic_param_list(tokens, token_index +| 2, false);
-                let next_v: |dyn|::StringList = emit_generic_decl_violation(move violations, rel_path, line, "machine ", next1, reason_code);
+                let next_v: |dynamic_storage|::StringList = emit_generic_decl_violation(move violations, rel_path, line, "machine ", next1, reason_code);
                 scan_tokens(rel_path, tokens, token_index +| 3, move next_v)
             },
             false ->
                 match |byte_helpers|::slice_equal(tok, "asm") && has_next1 && |byte_helpers|::slice_equal(next1, "machine") {
                     true -> {
-                        let next_v: |dyn|::StringList = emit_subset_violation(
+                        let next_v: |dynamic_storage|::StringList = emit_subset_violation(
                             move violations,
                             rel_path,
                             line,
@@ -1065,7 +1113,7 @@ public machine check_source_text(
                     false ->
                         match |byte_helpers|::slice_equal(tok, "assembly") && has_next1 && |byte_helpers|::slice_equal(next1, "{") {
                             true -> {
-                                let next_v: |dyn|::StringList = emit_subset_violation(
+                                let next_v: |dynamic_storage|::StringList = emit_subset_violation(
                                     move violations,
                                     rel_path,
                                     line,
@@ -1079,7 +1127,7 @@ public machine check_source_text(
                                 match |byte_helpers|::slice_equal(tok, "Build") && has_next1 && |byte_helpers|::slice_equal(next1, "::") && has_next2
                                         && |byte_helpers|::slice_equal(next2, "enable_unsafe") {
                                     true -> {
-                                        let next_v: |dyn|::StringList = emit_subset_violation(
+                                        let next_v: |dynamic_storage|::StringList = emit_subset_violation(
                                             move violations,
                                             rel_path,
                                             line,
@@ -1094,7 +1142,7 @@ public machine check_source_text(
                                             false -> false,
                                             true -> |byte_helpers|::slice_equal(prev_tok, "reaches") || |byte_helpers|::slice_equal(prev_tok, "::")
                                         };
-                                        let next_v: |dyn|::StringList = match is_unsafe_reach {
+                                        let next_v: |dynamic_storage|::StringList = match is_unsafe_reach {
                                             true ->
                                                 emit_subset_violation(move violations, rel_path, line, "`Unsafe` reach is outside the self-host subset", "", ""),
                                             false -> move violations
@@ -1111,13 +1159,14 @@ public machine check_source_text(
 
 public machine bootstrap_subset_violations(
     repo_root: @[u8],
-    violations: |dyn|::StringList
-) -> |dyn|::StringList
+    violations: |dynamic_storage|::StringList
+) -> |dynamic_storage|::StringList
     blocks?
     crashes? Trap
     crashes? Abort
     terminates?
-    reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery + |vm_api|::OsPageMemory {
+    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
+{
     let roots: [@[u8]; 5] = [
         "source/foundation",
         "source/subsystems/source",
@@ -1125,14 +1174,14 @@ public machine bootstrap_subset_violations(
         "source/subsystems/interpreter",
         "source/subsystems/package-manager"
     ];
-    let outcome: |dyn|::StringList = match |dyn|::string_list_new() {
-        |dyn|::StringListOutcome::Failed -> move violations,
-        |dyn|::StringListOutcome::Ok { list as collected } -> {
+    let outcome: |dynamic_storage|::StringList = match |dynamic_storage|::string_list_new() {
+        |dynamic_storage|::StringListOutcome::Failed -> move violations,
+        |dynamic_storage|::StringListOutcome::Ok { list as collected } -> {
             let gathered: GatherOutcome = blocks? gather_roots(@roots[..], 0, repo_root, move collected, move violations);
-            let files: |dyn|::StringList = gathered.files;
-            let errors_after_walk: |dyn|::StringList = gathered.violations;
-            let final_v: |dyn|::StringList = blocks? scan_files(repo_root, @files, 0, move errors_after_walk);
-            |dyn|::string_list_release(move files);
+            let files: |dynamic_storage|::StringList = gathered.files;
+            let errors_after_walk: |dynamic_storage|::StringList = gathered.violations;
+            let final_v: |dynamic_storage|::StringList = blocks? scan_files(repo_root, @files, 0, move errors_after_walk);
+            |dynamic_storage|::string_list_release(move files);
             move final_v
         }
     };
@@ -1142,21 +1191,22 @@ public machine bootstrap_subset_violations(
         roots: @[@[u8]],
         root_index: u64,
         repo_root: @[u8],
-        files: |dyn|::StringList,
-        violations: |dyn|::StringList
+        files: |dynamic_storage|::StringList,
+        violations: |dynamic_storage|::StringList
     ) -> GatherOutcome
         blocks?
         crashes? Trap
         crashes? Abort
         terminates?
-        reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery + |vm_api|::OsPageMemory {
+        reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
+    {
         let outcome: GatherOutcome = match root_index < roots.length {
             false -> GatherOutcome { files: move files, violations: move violations },
             true ->
                 match |byte_helpers|::buffer_allocate(repo_root.length +| roots[root_index].length +| 4) {
                     |byte_helpers|::BufferCreateOutcome::Failed -> GatherOutcome { files: move files, violations: move violations },
                     |byte_helpers|::BufferCreateOutcome::Ok { buffer as joined_storage } ->
-                        match |dyn|::path_join_posix(move joined_storage, repo_root, roots[root_index]) {
+                        match |dynamic_storage|::path_join_posix(move joined_storage, repo_root, roots[root_index]) {
                             |byte_helpers|::BufferAppendOutcome::Failed { buffer as failed } -> {
                                 |byte_helpers|::buffer_release(move failed);
                                 GatherOutcome { files: move files, violations: move violations }
@@ -1164,7 +1214,7 @@ public machine bootstrap_subset_violations(
                             |byte_helpers|::BufferAppendOutcome::Ok { buffer as directory_storage } -> {
                                 let directory_storage_view: @[u8] = |pages|::as_slice::<u8>(@directory_storage.run);
                                 let safe_dir_length: u64 = |byte_helpers|::min_u64(directory_storage.length, directory_storage_view.length);
-                                let call_outcome: |dyn|::CollectFilesOutcome = blocks? |dyn|::collect_files_tree(
+                                let call_outcome: |dynamic_storage|::CollectFilesOutcome = blocks? |dynamic_storage|::collect_files_tree(
                                     @directory_storage_view[0..safe_dir_length],
                                     repo_root,
                                     ".omg",
@@ -1174,9 +1224,9 @@ public machine bootstrap_subset_violations(
                                 );
                                 |byte_helpers|::buffer_release(move directory_storage);
                                 match call_outcome {
-                                    |dyn|::CollectFilesOutcome::Failed { files as f_files, errors as f_errs } ->
+                                    |dynamic_storage|::CollectFilesOutcome::Failed { files as f_files, errors as f_errs } ->
                                         blocks? gather_roots(roots, root_index + 1, repo_root, move f_files, move f_errs),
-                                    |dyn|::CollectFilesOutcome::Ok { files as n_files, errors as n_errs } ->
+                                    |dynamic_storage|::CollectFilesOutcome::Ok { files as n_files, errors as n_errs } ->
                                         blocks? gather_roots(roots, root_index + 1, repo_root, move n_files, move n_errs)
                                 }
                             }
@@ -1188,29 +1238,30 @@ public machine bootstrap_subset_violations(
 
     machine scan_files(
         repo_root: @[u8],
-        files: @|dyn|::StringList,
+        files: @|dynamic_storage|::StringList,
         file_index: u64,
-        violations: |dyn|::StringList
-    ) -> |dyn|::StringList
+        violations: |dynamic_storage|::StringList
+    ) -> |dynamic_storage|::StringList
         blocks?
         crashes? Trap
         crashes? Abort
         terminates?
-        reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |vm_api|::OsPageMemory {
-        let outcome: |dyn|::StringList = match file_index < files.count {
+        reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
+    {
+        let outcome: |dynamic_storage|::StringList = match file_index < files.count {
             false -> move violations,
             true -> {
                 let f_text_view: @[u8] = |pages|::as_slice::<u8>(@files.text.run);
-                let full_path_span: |byte_helpers|::ByteSpan = |dyn|::string_list_span(files, file_index, f_text_view.length);
+                let full_path_span: |byte_helpers|::ByteSpan = |dynamic_storage|::string_list_span(files, file_index, f_text_view.length);
                 let full_path: @[u8] = @f_text_view[full_path_span.start..full_path_span.end_offset];
                 let name_span: |byte_helpers|::ByteSpan = |byte_helpers|::path_file_name_span(full_path);
                 let name: @[u8] = @full_path[name_span.start..name_span.end_offset];
                 match |byte_helpers|::ends_with(name, "_test.omg") {
                     true -> blocks? scan_files(repo_root, files, file_index + 1, move violations),
                     false -> {
-                        let rel_span: |byte_helpers|::ByteSpan = |dyn|::strip_repo_prefix_span(repo_root, full_path);
+                        let rel_span: |byte_helpers|::ByteSpan = |dynamic_storage|::strip_repo_prefix_span(repo_root, full_path);
                         let rel: @[u8] = @full_path[rel_span.start..rel_span.end_offset];
-                        let next_v: |dyn|::StringList = blocks? check_one_file(full_path, rel, move violations);
+                        let next_v: |dynamic_storage|::StringList = blocks? check_one_file(full_path, rel, move violations);
                         blocks? scan_files(repo_root, files, file_index + 1, move next_v)
                     }
                 }
@@ -1222,26 +1273,27 @@ public machine bootstrap_subset_violations(
     machine check_one_file(
         full_path: @[u8],
         rel: @[u8],
-        violations: |dyn|::StringList
-    ) -> |dyn|::StringList
+        violations: |dynamic_storage|::StringList
+    ) -> |dynamic_storage|::StringList
         blocks?
         crashes? Trap
         crashes? Abort
         terminates?
-        reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |vm_api|::OsPageMemory {
-        let outcome: |dyn|::StringList = match |byte_helpers|::buffer_allocate(4096) {
+        reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
+    {
+        let outcome: |dynamic_storage|::StringList = match |byte_helpers|::buffer_allocate(4096) {
             |byte_helpers|::BufferCreateOutcome::Failed -> move violations,
             |byte_helpers|::BufferCreateOutcome::Ok { buffer as source_file_storage } ->
-                match blocks? |dyn|::read_entire_file_exact(full_path, move source_file_storage) {
-                    |dyn|::FileReadOutcome::Failed { buffer as failed } -> {
+                match blocks? |dynamic_storage|::read_entire_file_exact(full_path, move source_file_storage) {
+                    |dynamic_storage|::FileReadOutcome::Failed { buffer as failed } -> {
                         |byte_helpers|::buffer_release(move failed);
                         emit_read_error(rel, move violations)
                     },
-                    |dyn|::FileReadOutcome::Ok { buffer as ready } -> {
+                    |dynamic_storage|::FileReadOutcome::Ok { buffer as ready } -> {
                         let ready_view: @[u8] = |pages|::as_slice::<u8>(@ready.run);
                         let safe_ready_length: u64 = |byte_helpers|::min_u64(ready.length, ready_view.length);
                         let text: @[u8] = @ready_view[0..safe_ready_length];
-                        let next_v: |dyn|::StringList = check_source_text(rel, text, move violations);
+                        let next_v: |dynamic_storage|::StringList = check_source_text(rel, text, move violations);
                         |byte_helpers|::buffer_release(move ready);
                         move next_v
                     }
@@ -1252,12 +1304,13 @@ public machine bootstrap_subset_violations(
 
     machine emit_read_error(
         rel: @[u8],
-        violations: |dyn|::StringList
-    ) -> |dyn|::StringList
+        violations: |dynamic_storage|::StringList
+    ) -> |dynamic_storage|::StringList
         crashes? Trap
         crashes? Abort
-        reaches |vm_api|::OsPageMemory {
-        let outcome: |dyn|::StringList = match |byte_helpers|::buffer_allocate(rel.length +| 64) {
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let outcome: |dynamic_storage|::StringList = match |byte_helpers|::buffer_allocate(rel.length +| 64) {
             |byte_helpers|::BufferCreateOutcome::Failed -> move violations,
             |byte_helpers|::BufferCreateOutcome::Ok { buffer as message_buffer } -> {
                 let message_step_zero: |byte_helpers|::DynamicBytes = match |byte_helpers|::buffer_append_bytes(move message_buffer, rel) {
@@ -1268,9 +1321,9 @@ public machine bootstrap_subset_violations(
                     |byte_helpers|::BufferAppendOutcome::Ok { buffer as ok } -> move ok,
                     |byte_helpers|::BufferAppendOutcome::Failed { buffer as failed_item } -> move failed_item
                 };
-                let next_v: |dyn|::StringList = match |dyn|::string_list_push_buffer(move violations, @message_step_one) {
-                    |dyn|::StringListPushOutcome::Ok { list as ok } -> move ok,
-                    |dyn|::StringListPushOutcome::Failed { list as failed_item } -> move failed_item
+                let next_v: |dynamic_storage|::StringList = match |dynamic_storage|::string_list_push_buffer(move violations, @message_step_one) {
+                    |dynamic_storage|::StringListPushOutcome::Ok { list as ok } -> move ok,
+                    |dynamic_storage|::StringListPushOutcome::Failed { list as failed_item } -> move failed_item
                 };
                 |byte_helpers|::buffer_release(move message_step_one);
                 move next_v

@@ -50,11 +50,11 @@ impl<'a> OwnedActivationIndex<'a> {
 
     fn collect(boundaries: &'a [BoundaryMachineDeclaration]) -> Self {
         let mut entries = Vec::new();
-        for decl in boundaries {
+        for declaration in boundaries {
             if let Some(CheckedBoundaryExecution::OwnedActivation(operation)) =
-                decl.declaration.as_ref().map(|row| row.execution)
+                declaration.declaration.as_ref().map(|row| row.execution)
             {
-                entries.push((decl.id, decl, operation));
+                entries.push((declaration.id, declaration, operation));
             }
         }
         if entries.len() > Self::LINEAR_THRESHOLD {
@@ -303,7 +303,7 @@ fn action(
     module: &TerminalModule,
     boundary: &BoundaryMachineDeclaration,
     operation: ActivationOperation,
-    sig: &CallSignature,
+    signature: &CallSignature,
     geometry: &NativeGeometry<'_>,
     pointer_size: u32,
 ) -> Result<FixedActivationAction, &'static str> {
@@ -409,7 +409,7 @@ fn action(
             A::Park {
                 anchor: anchor(0, shape.anchor)?,
                 reply_type: shape.reply,
-                reply_bytes: sig.result.map_or(0, |shape| shape.byte_size),
+                reply_bytes: signature.result.map_or(0, |shape| shape.byte_size),
             }
         }
         ActivationOperation::Resume => {
@@ -422,7 +422,7 @@ fn action(
                 worker: shape.selected.entry_machine,
                 anchor: anchor(1, shape.permit.anchor)?,
                 reply_type: shape.permit.reply,
-                reply_bytes: sig
+                reply_bytes: signature
                     .parameters
                     .get(2)
                     .ok_or("missing activation reply")?
@@ -448,7 +448,7 @@ fn action(
                 anchor: anchor(0, shape.anchor)?,
                 payload_type: shape.payload,
                 reply_type: shape.reply,
-                reply_bytes: sig.result.map_or(0, |shape| shape.byte_size),
+                reply_bytes: signature.result.map_or(0, |shape| shape.byte_size),
             }
         }
         ActivationOperation::OpenLease => {
@@ -495,7 +495,7 @@ fn action(
                 mode: shape.mode.code() as u8,
                 payload_type: shape.payload,
                 reply_type: shape.reply,
-                reply_bytes: sig
+                reply_bytes: signature
                     .parameters
                     .get(1)
                     .ok_or("missing activation lease reply")?

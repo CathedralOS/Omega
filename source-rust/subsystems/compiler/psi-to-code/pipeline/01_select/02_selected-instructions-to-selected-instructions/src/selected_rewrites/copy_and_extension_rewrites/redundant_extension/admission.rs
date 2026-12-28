@@ -343,10 +343,10 @@ mod tests {
             baseline_target_register_environment(target::NativeTarget::linux_x64()).unwrap();
         let keys = environment.selected_keys();
         let mut base_fn = caller_and_callee(&environment).caller;
-        let addr = VirtualRegisterId(0);
+        let address = VirtualRegisterId(0);
         let value = VirtualRegisterId(1);
         let output = VirtualRegisterId(2);
-        let mut out_vreg = base_fn.virtual_register(addr).unwrap().clone();
+        let mut out_vreg = base_fn.virtual_register(address).unwrap().clone();
         out_vreg.id = output;
         out_vreg.origin = VirtualRegisterOrigin::InstructionResult {
             instruction: SelectedInstructionId(1),
@@ -364,7 +364,7 @@ mod tests {
             SelectedInstructionId(0),
             SelectedInstructionKind::Load8 { byte_offset: 0 },
             environment.constraint(keys.load8.unwrap()).unwrap(),
-            &[addr, value],
+            &[address, value],
         );
         let zext8 = instruction(
             SelectedInstructionId(1),
@@ -393,14 +393,14 @@ mod tests {
 
         // Negative twin 2: `value` is also defined on a CFG edge binding.
         let mut edge_fn = base_fn.clone();
-        let jump_inst = instruction(
+        let jump_instruction = instruction(
             SelectedInstructionId(2),
             SelectedInstructionKind::Jump,
             environment.constraint(keys.jump).unwrap(),
             &[],
         );
         edge_fn.blocks[0].terminator = SelectedTerminator::Jump {
-            instruction: jump_inst,
+            instruction: jump_instruction,
             successor: SelectedSuccessor {
                 block: SelectedBlockId(0),
                 psi_edge: Some(EdgeId::new(1).unwrap()),
@@ -413,7 +413,7 @@ mod tests {
                         scalar_type: base_fn.virtual_registers[1].scalar_type,
                     },
                     transport: SelectedValueTransport::Registers {
-                        argument: addr,
+                        argument: address,
                         parameter: value,
                     },
                 }],

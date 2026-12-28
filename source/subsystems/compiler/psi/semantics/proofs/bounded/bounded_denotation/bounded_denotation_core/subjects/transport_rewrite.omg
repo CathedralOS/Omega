@@ -60,14 +60,14 @@ machine run_rewrite_stack(
     visited: @mutable [u64],
     work_node: @mutable [u64],
     work_phase: @mutable [u8],
-    work_len: u64,
+    work_length: u64,
     steps: u64,
-    rem_unvisited: u64
+    remaining_unvisited: u64
 ) -> RewriteHit
-    requires rem_unvisited <= 1048576u64 && work_len <= 1048576u64
-    terminates by 2u64 * rem_unvisited + work_len
+    requires remaining_unvisited <= 1048576u64 && work_length <= 1048576u64
+    terminates by 2u64 * remaining_unvisited + work_length
 {
-    let outcome: RewriteHit = match work_len == 0u64 {
+    let outcome: RewriteHit = match work_length == 0u64 {
         true -> RewriteHit {
                 found: false,
                 from_node: 0u64,
@@ -75,7 +75,7 @@ machine run_rewrite_stack(
                 steps_used: steps
             },
         false -> {
-            let top: u64 = work_len - 1u64;
+            let top: u64 = work_length - 1u64;
             match top >= work_node.length || top >= work_phase.length {
                 true -> RewriteHit {
                         found: false,
@@ -87,16 +87,16 @@ machine run_rewrite_stack(
                     let nid: u64 = work_node[top];
                     let phase: u8 = work_phase[top];
                     match nid >= nodes.length {
-                        true -> run_rewrite_stack(nodes, visited, work_node, work_phase, top, steps, rem_unvisited),
+                        true -> run_rewrite_stack(nodes, visited, work_node, work_phase, top, steps, remaining_unvisited),
                         false -> {
                             let count: TermNode = nodes[nid];
                             // phase 0 = Enter, phase 1 = Post (check rewrite after children)
                             match phase == 0u8 {
                                 true ->
                                     match !mark_visited_bit(visited, nid) {
-                                        true -> run_rewrite_stack(nodes, visited, work_node, work_phase, top, steps, rem_unvisited),
+                                        true -> run_rewrite_stack(nodes, visited, work_node, work_phase, top, steps, remaining_unvisited),
                                         false ->
-                                            match rem_unvisited == 0u64 {
+                                            match remaining_unvisited == 0u64 {
                                                 true -> RewriteHit {
                                                         found: false,
                                                         from_node: 0u64,
@@ -104,14 +104,14 @@ machine run_rewrite_stack(
                                                         steps_used: steps
                                                     },
                                                 false -> {
-                                                    let next_rem: u64 = rem_unvisited - 1u64;
+                                                    let next_remaining: u64 = remaining_unvisited - 1u64;
                                                     let next_steps: u64 = match steps <= 4294967295u64 {
                                                         true -> steps + 1u64,
                                                         false -> steps
                                                     };
                                                     match count.kind {
                                                         TermNodeKind::Atom ->
-                                                            run_rewrite_stack(nodes, visited, work_node, work_phase, top, next_steps, next_rem),
+                                                            run_rewrite_stack(nodes, visited, work_node, work_phase, top, next_steps, next_remaining),
                                                         TermNodeKind::CastId ->
                                                             match work_node.length < 2u64 || top > work_node.length - 2u64 || work_phase.length < 2u64
                                                                     || top > work_phase.length - 2u64 || top > 1048574u64 {
@@ -126,7 +126,15 @@ machine run_rewrite_stack(
                                                                     work_phase[top] = 1u8;
                                                                     work_node[top + 1u64] = count.child_a;
                                                                     work_phase[top + 1u64] = 0u8;
-                                                                    run_rewrite_stack(nodes, visited, work_node, work_phase, top + 2u64, next_steps, next_rem)
+                                                                    run_rewrite_stack(
+                                                                        nodes,
+                                                                        visited,
+                                                                        work_node,
+                                                                        work_phase,
+                                                                        top + 2u64,
+                                                                        next_steps,
+                                                                        next_remaining
+                                                                    )
                                                                 }
                                                             },
                                                         TermNodeKind::Apply2 ->
@@ -143,7 +151,15 @@ machine run_rewrite_stack(
                                                                     work_phase[top] = 0u8;
                                                                     work_node[top + 1u64] = count.child_a;
                                                                     work_phase[top + 1u64] = 0u8;
-                                                                    run_rewrite_stack(nodes, visited, work_node, work_phase, top + 2u64, next_steps, next_rem)
+                                                                    run_rewrite_stack(
+                                                                        nodes,
+                                                                        visited,
+                                                                        work_node,
+                                                                        work_phase,
+                                                                        top + 2u64,
+                                                                        next_steps,
+                                                                        next_remaining
+                                                                    )
                                                                 }
                                                             },
                                                         TermNodeKind::WrapRangeInBounds ->
@@ -160,7 +176,15 @@ machine run_rewrite_stack(
                                                                     work_phase[top] = 1u8;
                                                                     work_node[top + 1u64] = count.child_a;
                                                                     work_phase[top + 1u64] = 0u8;
-                                                                    run_rewrite_stack(nodes, visited, work_node, work_phase, top + 2u64, next_steps, next_rem)
+                                                                    run_rewrite_stack(
+                                                                        nodes,
+                                                                        visited,
+                                                                        work_node,
+                                                                        work_phase,
+                                                                        top + 2u64,
+                                                                        next_steps,
+                                                                        next_remaining
+                                                                    )
                                                                 }
                                                             }
                                                     }
@@ -184,9 +208,9 @@ machine run_rewrite_stack(
                                                         to_node: count.child_a,
                                                         steps_used: steps
                                                     },
-                                                false -> run_rewrite_stack(nodes, visited, work_node, work_phase, top, steps, rem_unvisited)
+                                                false -> run_rewrite_stack(nodes, visited, work_node, work_phase, top, steps, remaining_unvisited)
                                             },
-                                        _ -> run_rewrite_stack(nodes, visited, work_node, work_phase, top, steps, rem_unvisited)
+                                        _ -> run_rewrite_stack(nodes, visited, work_node, work_phase, top, steps, remaining_unvisited)
                                     }
                             }
                         }
@@ -296,9 +320,9 @@ public machine pick_two_split_atom(
     goal_atom: u64,
     has_goal_atom: bool8
 ) -> SplitAtomResult {
-    let from_ctx: SplitAtomResult = scan_split_atom(context, 0u64);
-    let outcome: SplitAtomResult = match from_ctx.found {
-        true -> from_ctx,
+    let from_context: SplitAtomResult = scan_split_atom(context, 0u64);
+    let outcome: SplitAtomResult = match from_context.found {
+        true -> from_context,
         false ->
             match has_goal_atom && !ctx_has_lit(context, goal_atom, 0u64) {
                 true -> SplitAtomResult { found: true, atom: goal_atom },

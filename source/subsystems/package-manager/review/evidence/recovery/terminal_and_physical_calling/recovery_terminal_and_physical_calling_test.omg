@@ -1,4 +1,4 @@
-use recovery_terminal_and_physical_calling.omg as rec;
+use recovery_terminal_and_physical_calling.omg;
 
 public trait RecoveryTerminalAndPhysicalCallingTests {
     machine run()
@@ -29,66 +29,106 @@ public machine test_terminal_disposition_and_intrinsic_recovery()
     buffer[9u64] = 9u8;
     buffer[10u64] = 15u8;
     mutable position: u64 = 0u64;
-    let ok: |rec|::MaskResult = |rec|::decode_terminal_disposition_slice(@buffer[..], @mutable position);
-    assert_true(ok.status == |rec|::REC_OK);
+    let ok: |recovery_terminal_and_physical_calling|::MaskResult = |recovery_terminal_and_physical_calling|::decode_terminal_disposition_slice(
+        @buffer[..],
+        @mutable position
+    );
+    assert_true(ok.status == |recovery_terminal_and_physical_calling|::REC_OK);
     assert_true(ok.count == 3u64);
     assert_true(ok.mask == (1u16 | (1u16 << 9u16) | (1u16 << 15u16)));
-    assert_true(|rec|::slice_cursor_finish(@buffer[..], position) == |rec|::REC_OK);
+    assert_true(|recovery_terminal_and_physical_calling|::slice_cursor_finish(@buffer[..], position) == |recovery_terminal_and_physical_calling|::REC_OK);
 
     // Non-canonical descending disposition [9, 0] fails closed immediately.
     mutable bad_order: [u8; 10] = zero_value::<[u8; 10]>();
     bad_order[0u64] = 2u8;
     bad_order[8u64] = 9u8;
     bad_order[9u64] = 0u8;
-    mutable bad_pos: u64 = 0u64;
-    let r_bad: |rec|::MaskResult = |rec|::decode_terminal_disposition_slice(@bad_order[..], @mutable bad_pos);
-    assert_true(r_bad.status == |rec|::REC_NON_CANONICAL);
+    mutable bad_position: u64 = 0u64;
+    let r_bad: |recovery_terminal_and_physical_calling|::MaskResult = |recovery_terminal_and_physical_calling|::decode_terminal_disposition_slice(
+        @bad_order[..],
+        @mutable bad_position
+    );
+    assert_true(r_bad.status == |recovery_terminal_and_physical_calling|::REC_NON_CANONICAL);
 
     // Out-of-range authority class tag 16 fails with REC_INVALID_TAG.
     mutable bad_tag: [u8; 9] = zero_value::<[u8; 9]>();
     bad_tag[0u64] = 1u8;
     bad_tag[8u64] = 16u8;
-    mutable tag_pos: u64 = 0u64;
-    assert_true(|rec|::decode_terminal_disposition_slice(@bad_tag[..], @mutable tag_pos).status == |rec|::REC_INVALID_TAG);
+    mutable tag_position: u64 = 0u64;
+    assert_true(|recovery_terminal_and_physical_calling|::decode_terminal_disposition_slice(@bad_tag[..], @mutable tag_position).status == |recovery_terminal_and_physical_calling|::REC_INVALID_TAG);
 
     // StaticInterrupt valid code 4 (ArrivalFrame) vs invalid code 5.
     let intr: [u8; 4] = [
-        |rec|::INTR_STATIC_INTERRUPT,
+        |recovery_terminal_and_physical_calling|::INTR_STATIC_INTERRUPT,
         4u8,
-        |rec|::INTR_STATIC_INTERRUPT,
+        |recovery_terminal_and_physical_calling|::INTR_STATIC_INTERRUPT,
         5u8
     ];
-    mutable intr_pos: u64 = 0u64;
-    let i_ok: |rec|::IntrinsicTagResult = |rec|::decode_intrinsic_tag_op_slice(@intr[..], @mutable intr_pos);
-    assert_true(i_ok.status == |rec|::REC_OK && i_ok.op == 4u8);
-    let i_err: |rec|::IntrinsicTagResult = |rec|::decode_intrinsic_tag_op_slice(@intr[..], @mutable intr_pos);
-    assert_true(i_err.status == |rec|::REC_INVALID_TAG);
+    mutable intr_position: u64 = 0u64;
+    let i_ok: |recovery_terminal_and_physical_calling|::IntrinsicTagResult = |recovery_terminal_and_physical_calling|::decode_intrinsic_tag_op_slice(
+        @intr[..],
+        @mutable intr_position
+    );
+    assert_true(i_ok.status == |recovery_terminal_and_physical_calling|::REC_OK && i_ok.op == 4u8);
+    let i_err: |recovery_terminal_and_physical_calling|::IntrinsicTagResult = |recovery_terminal_and_physical_calling|::decode_intrinsic_tag_op_slice(
+        @intr[..],
+        @mutable intr_position
+    );
+    assert_true(i_err.status == |recovery_terminal_and_physical_calling|::REC_INVALID_TAG);
 
     // PrimitiveIntegerComparison rejects float numeric tag (>= 12) and restores cursor + zeros fields.
-    let cmp: [u8; 3] = [|rec|::INTR_PRIMITIVE_INTEGER_COMPARISON, 2u8, 12u8];
+    let cmp: [u8; 3] = [
+        |recovery_terminal_and_physical_calling|::INTR_PRIMITIVE_INTEGER_COMPARISON,
+        2u8,
+        12u8
+    ];
     mutable cc_pos: u64 = 0u64;
-    let cmp_err: |rec|::IntrinsicTagResult = |rec|::decode_intrinsic_tag_op_slice(@cmp[..], @mutable cc_pos);
-    assert_true(cmp_err.status == |rec|::REC_INVALID_TAG && cmp_err.tag == 0u8 && cmp_err.op == 0u8 && cmp_err.aux == 0u8 && cc_pos == 0u64);
+    let cmp_err: |recovery_terminal_and_physical_calling|::IntrinsicTagResult = |recovery_terminal_and_physical_calling|::decode_intrinsic_tag_op_slice(
+        @cmp[..],
+        @mutable cc_pos
+    );
+    assert_true(cmp_err.status == |recovery_terminal_and_physical_calling|::REC_INVALID_TAG && cmp_err.tag == 0u8 && cmp_err.op == 0u8 && cmp_err.aux == 0u8
+        && cc_pos == 0u64);
 
     // Retired gap tag 6 is rejected instead of accepted as zero-payload intrinsic.
     let gap: [u8; 1] = [6u8];
-    mutable gap_pos: u64 = 0u64;
-    let gap_res: |rec|::IntrinsicTagResult = |rec|::decode_intrinsic_tag_op_slice(@gap[..], @mutable gap_pos);
-    assert_true(gap_res.status == |rec|::REC_INVALID_TAG && gap_pos == 0u64);
+    mutable gap_position: u64 = 0u64;
+    let gap_result: |recovery_terminal_and_physical_calling|::IntrinsicTagResult = |recovery_terminal_and_physical_calling|::decode_intrinsic_tag_op_slice(
+        @gap[..],
+        @mutable gap_position
+    );
+    assert_true(gap_result.status == |recovery_terminal_and_physical_calling|::REC_INVALID_TAG && gap_position == 0u64);
 
     // Payload-bearing intrinsics (0, 2, 11, 12, 16) consume & validate their payloads and fail on truncation/bad tags.
-    let seg_ok: [u8; 2] = [|rec|::INTR_SEGMENT_RELOAD, 1u8];
-    mutable seg_pos: u64 = 0u64;
-    let r_seg: |rec|::IntrinsicTagResult = |rec|::decode_intrinsic_tag_op_slice(@seg_ok[..], @mutable seg_pos);
-    assert_true(r_seg.status == |rec|::REC_OK && r_seg.op == 1u8 && |rec|::slice_cursor_finish(@seg_ok[..], seg_pos) == |rec|::REC_OK);
+    let seg_ok: [u8; 2] = [
+        |recovery_terminal_and_physical_calling|::INTR_SEGMENT_RELOAD,
+        1u8
+    ];
+    mutable segment_position: u64 = 0u64;
+    let r_seg: |recovery_terminal_and_physical_calling|::IntrinsicTagResult = |recovery_terminal_and_physical_calling|::decode_intrinsic_tag_op_slice(
+        @seg_ok[..],
+        @mutable segment_position
+    );
+    assert_true(r_seg.status == |recovery_terminal_and_physical_calling|::REC_OK && r_seg.op == 1u8 && |recovery_terminal_and_physical_calling|::slice_cursor_finish(
+        @seg_ok[..],
+        segment_position
+    ) == |recovery_terminal_and_physical_calling|::REC_OK);
 
-    let seg_bad: [u8; 2] = [|rec|::INTR_SEGMENT_RELOAD, 2u8];
-    mutable seg_bad_pos: u64 = 0u64;
-    assert_true(|rec|::decode_intrinsic_tag_op_slice(@seg_bad[..], @mutable seg_bad_pos).status == |rec|::REC_INVALID_TAG && seg_bad_pos == 0u64);
+    let seg_bad: [u8; 2] = [
+        |recovery_terminal_and_physical_calling|::INTR_SEGMENT_RELOAD,
+        2u8
+    ];
+    mutable segment_bad_position: u64 = 0u64;
+    assert_true(|recovery_terminal_and_physical_calling|::decode_intrinsic_tag_op_slice(@seg_bad[..], @mutable segment_bad_position).status == |recovery_terminal_and_physical_calling|::REC_INVALID_TAG
+        && segment_bad_position == 0u64);
 
-    let bi_trunc: [u8; 2] = [|rec|::INTR_BUILTIN_FUNCTION, 1u8];
+    let bi_trunc: [u8; 2] = [
+        |recovery_terminal_and_physical_calling|::INTR_BUILTIN_FUNCTION,
+        1u8
+    ];
     mutable bi_pos: u64 = 0u64;
-    assert_true(|rec|::decode_intrinsic_tag_op_slice(@bi_trunc[..], @mutable bi_pos).status == |rec|::REC_UNEXPECTED_END && bi_pos == 0u64);
+    assert_true(|recovery_terminal_and_physical_calling|::decode_intrinsic_tag_op_slice(@bi_trunc[..], @mutable bi_pos).status == |recovery_terminal_and_physical_calling|::REC_UNEXPECTED_END
+        && bi_pos == 0u64);
 }
 
 public machine test_physical_calling_policy_state_plan_and_shapes()
@@ -97,19 +137,22 @@ public machine test_physical_calling_policy_state_plan_and_shapes()
 {
     // EntryControl::SupervisorCall { number_register: Aarch64X(8), immediate: 0x0080 }.
     let eb: [u8; 5] = [
-        |rec|::ENTRY_SUPERVISOR_CALL,
-        |rec|::REG_AARCH64_X,
+        |recovery_terminal_and_physical_calling|::ENTRY_SUPERVISOR_CALL,
+        |recovery_terminal_and_physical_calling|::REG_AARCH64_X,
         8u8,
         0x80u8,
         0x00u8
     ];
     mutable ce_pos: u64 = 0u64;
-    let ec: |rec|::EntryControlValue = |rec|::decode_entry_control_slice(@eb[..], @mutable ce_pos);
-    assert_true(ec.status == |rec|::REC_OK);
-    assert_true(ec.kind == |rec|::ENTRY_SUPERVISOR_CALL);
-    assert_true(ec.reg_kind == |rec|::REG_AARCH64_X && ec.reg_index == 8u8);
+    let ec: |recovery_terminal_and_physical_calling|::EntryControlValue = |recovery_terminal_and_physical_calling|::decode_entry_control_slice(
+        @eb[..],
+        @mutable ce_pos
+    );
+    assert_true(ec.status == |recovery_terminal_and_physical_calling|::REC_OK);
+    assert_true(ec.kind == |recovery_terminal_and_physical_calling|::ENTRY_SUPERVISOR_CALL);
+    assert_true(ec.reg_kind == |recovery_terminal_and_physical_calling|::REG_AARCH64_X && ec.reg_index == 8u8);
     assert_true(ec.immediate == 128u16);
-    assert_true(|rec|::slice_cursor_finish(@eb[..], ce_pos) == |rec|::REC_OK);
+    assert_true(|recovery_terminal_and_physical_calling|::slice_cursor_finish(@eb[..], ce_pos) == |recovery_terminal_and_physical_calling|::REC_OK);
 
     // StatePlan: Aarch64A64 { el: 1 }, interrupted={0,2}, saved={0}, restored={0}, transitive={}, Dedicated { class: 3 }, Nestable { max_depth: 4 }.
     mutable spb: [u8; 44] = zero_value::<[u8; 44]>();
@@ -135,14 +178,17 @@ public machine test_physical_calling_policy_state_plan_and_shapes()
     spb[41u64] = 2u8;
     spb[42u64] = 4u8;
     spb[43u64] = 0u8;
-    mutable csp_pos: u64 = 0u64;
-    let sp: |rec|::StatePlanValue = |rec|::decode_state_plan_slice(@spb[..], @mutable csp_pos);
-    assert_true(sp.status == |rec|::REC_OK);
-    assert_true(sp.regime_kind == 1u8 && sp.exception_level == 1u8);
-    assert_true(sp.interrupted_mask == 5u16 && sp.saved_mask == 1u16 && sp.restored_mask == 1u16 && sp.transitive_mask == 0u16);
-    assert_true(sp.stack_kind == 1u8 && sp.stack_class == 3u16);
-    assert_true(sp.preemption_kind == 2u8 && sp.max_depth == 4u16);
-    assert_true(|rec|::slice_cursor_finish(@spb[..], csp_pos) == |rec|::REC_OK);
+    mutable csp_position: u64 = 0u64;
+    let state_plan_value: |recovery_terminal_and_physical_calling|::StatePlanValue = |recovery_terminal_and_physical_calling|::decode_state_plan_slice(
+        @spb[..],
+        @mutable csp_position
+    );
+    assert_true(state_plan_value.status == |recovery_terminal_and_physical_calling|::REC_OK);
+    assert_true(state_plan_value.regime_kind == 1u8 && state_plan_value.exception_level == 1u8);
+    assert_true(state_plan_value.interrupted_mask == 5u16 && state_plan_value.saved_mask == 1u16 && state_plan_value.restored_mask == 1u16 && state_plan_value.transitive_mask == 0u16);
+    assert_true(state_plan_value.stack_kind == 1u8 && state_plan_value.stack_class == 3u16);
+    assert_true(state_plan_value.preemption_kind == 2u8 && state_plan_value.max_depth == 4u16);
+    assert_true(|recovery_terminal_and_physical_calling|::slice_cursor_finish(@spb[..], csp_position) == |recovery_terminal_and_physical_calling|::REC_OK);
 
     // Alpha policy, highest indexed register, then an Alpha state plan with
     // four empty state sets, provider-selected stack and no preemption.
@@ -152,33 +198,45 @@ public machine test_physical_calling_policy_state_plan_and_shapes()
     alpha[2u64] = 255u8;
     alpha[3u64] = 4u8;
     alpha[36u64] = 2u8;
-    mutable alpha_pos: u64 = 0u64;
+    mutable alpha_position: u64 = 0u64;
     mutable policy: u8;
-    assert_true(|rec|::decode_calling_policy_slice(@alpha[..], @mutable alpha_pos, @mutable policy) == |rec|::REC_OK && policy == |rec|::POLICY_ALPHA);
-    let register: |rec|::RegisterValue = |rec|::decode_register_slice(@alpha[..], @mutable alpha_pos);
-    assert_true(register.status == |rec|::REC_OK && register.kind == |rec|::REG_ALPHA && register.index == 255u8);
-    let state: |rec|::StatePlanValue = |rec|::decode_state_plan_slice(@alpha[..], @mutable alpha_pos);
-    assert_true(state.status == |rec|::REC_OK && state.regime_kind == |rec|::REGIME_ALPHA && state.stack_kind == 2u8);
-    assert_true(|rec|::slice_cursor_finish(@alpha[..], alpha_pos) == |rec|::REC_OK);
+    assert_true(|recovery_terminal_and_physical_calling|::decode_calling_policy_slice(@alpha[..], @mutable alpha_position, @mutable policy) == |recovery_terminal_and_physical_calling|::REC_OK
+        && policy == |recovery_terminal_and_physical_calling|::POLICY_ALPHA);
+    let register: |recovery_terminal_and_physical_calling|::RegisterValue = |recovery_terminal_and_physical_calling|::decode_register_slice(
+        @alpha[..],
+        @mutable alpha_position
+    );
+    assert_true(register.status == |recovery_terminal_and_physical_calling|::REC_OK && register.kind == |recovery_terminal_and_physical_calling|::REG_ALPHA
+        && register.index == 255u8);
+    let state: |recovery_terminal_and_physical_calling|::StatePlanValue = |recovery_terminal_and_physical_calling|::decode_state_plan_slice(
+        @alpha[..],
+        @mutable alpha_position
+    );
+    assert_true(state.status == |recovery_terminal_and_physical_calling|::REC_OK && state.regime_kind == |recovery_terminal_and_physical_calling|::REGIME_ALPHA
+        && state.stack_kind == 2u8);
+    assert_true(|recovery_terminal_and_physical_calling|::slice_cursor_finish(@alpha[..], alpha_position) == |recovery_terminal_and_physical_calling|::REC_OK);
 
     // StateSet rejects duplicate entries immediately without waiting for post-pass.
-    mutable dup: [u8; 10] = zero_value::<[u8; 10]>();
-    dup[0u64] = 2u8;
-    dup[8u64] = 3u8;
-    dup[9u64] = 3u8;
-    mutable dup_pos: u64 = 0u64;
-    assert_true(|rec|::decode_state_set_slice(@dup[..], @mutable dup_pos).status == |rec|::REC_NON_CANONICAL);
+    mutable duplicate: [u8; 10] = zero_value::<[u8; 10]>();
+    duplicate[0u64] = 2u8;
+    duplicate[8u64] = 3u8;
+    duplicate[9u64] = 3u8;
+    mutable duplicate_position: u64 = 0u64;
+    assert_true(|recovery_terminal_and_physical_calling|::decode_state_set_slice(@duplicate[..], @mutable duplicate_position).status == |recovery_terminal_and_physical_calling|::REC_NON_CANONICAL);
 
     // ValueShape distinguishes IntegerAggregate (6) from Integer (0).
     mutable vsb: [u8; 7] = zero_value::<[u8; 7]>();
-    vsb[0u64] = |rec|::VAL_CLASS_INTEGER_AGGREGATE;
+    vsb[0u64] = |recovery_terminal_and_physical_calling|::VAL_CLASS_INTEGER_AGGREGATE;
     vsb[1u64] = 4u8;
     vsb[5u64] = 2u8;
     mutable vs_pos: u64 = 0u64;
-    let vs: |rec|::ValueShapeValue = |rec|::decode_value_shape_slice(@vsb[..], @mutable vs_pos);
-    assert_true(vs.status == |rec|::REC_OK && vs.class_tag == |rec|::VAL_CLASS_INTEGER_AGGREGATE);
+    let vs: |recovery_terminal_and_physical_calling|::ValueShapeValue = |recovery_terminal_and_physical_calling|::decode_value_shape_slice(
+        @vsb[..],
+        @mutable vs_pos
+    );
+    assert_true(vs.status == |recovery_terminal_and_physical_calling|::REC_OK && vs.class_tag == |recovery_terminal_and_physical_calling|::VAL_CLASS_INTEGER_AGGREGATE);
     assert_true(vs.byte_size == 4u32 && vs.alignment == 2u16);
-    assert_true(|rec|::slice_cursor_finish(@vsb[..], vs_pos) == |rec|::REC_OK);
+    assert_true(|recovery_terminal_and_physical_calling|::slice_cursor_finish(@vsb[..], vs_pos) == |recovery_terminal_and_physical_calling|::REC_OK);
 }
 
 machine fill_calling_blocks_264(
@@ -203,8 +261,8 @@ machine fill_calling_blocks_264(
             buffer[right + 9u64] = 9u8;
             buffer[right + 10u64] = 15u8;
 
-            buffer[right + 11u64] = |rec|::ENTRY_SUPERVISOR_CALL;
-            buffer[right + 12u64] = |rec|::REG_AARCH64_X;
+            buffer[right + 11u64] = |recovery_terminal_and_physical_calling|::ENTRY_SUPERVISOR_CALL;
+            buffer[right + 12u64] = |recovery_terminal_and_physical_calling|::REG_AARCH64_X;
             buffer[right + 13u64] = (8u64 + index) as u8;
             buffer[right + 14u64] = 0x80u8;
             buffer[right + 15u64] = 0x00u8;
@@ -226,11 +284,11 @@ machine fill_calling_blocks_264(
             buffer[right + 58u64] = 4u8;
             buffer[right + 59u64] = 0u8;
 
-            buffer[right + 60u64] = |rec|::INTR_PRIMITIVE_INTEGER_COMPARISON;
+            buffer[right + 60u64] = |recovery_terminal_and_physical_calling|::INTR_PRIMITIVE_INTEGER_COMPARISON;
             buffer[right + 61u64] = 2u8;
             buffer[right + 62u64] = 3u8;
 
-            buffer[right + 63u64] = |rec|::INTR_BUILTIN_FUNCTION;
+            buffer[right + 63u64] = |recovery_terminal_and_physical_calling|::INTR_BUILTIN_FUNCTION;
             buffer[right + 64u64] = 2u8;
             buffer[right + 65u64] = 1u8;
             fill_calling_blocks_264(buffer, index + 1u64)
@@ -249,15 +307,32 @@ machine verify_calling_blocks_264(
     let outcome: bool8 = match index < 4u64 {
         false -> true,
         true -> {
-            let td: |rec|::MaskResult = |rec|::decode_terminal_disposition_slice(buffer, position);
-            let ec: |rec|::EntryControlValue = |rec|::decode_entry_control_slice(buffer, position);
-            let sp: |rec|::StatePlanValue = |rec|::decode_state_plan_slice(buffer, position);
-            let ic: |rec|::IntrinsicTagResult = |rec|::decode_intrinsic_tag_op_slice(buffer, position);
-            let ib: |rec|::IntrinsicTagResult = |rec|::decode_intrinsic_tag_op_slice(buffer, position);
-            let ok: bool8 = td.status == |rec|::REC_OK && td.count == 3u64 && td.mask == (1u16 | (1u16 << 9u16) | (1u16 << 15u16)) && ec.status == |rec|::REC_OK
-                && ec.kind == |rec|::ENTRY_SUPERVISOR_CALL && ec.reg_index == ((8u64 + index) as u8) && ec.immediate == 128u16 && sp.status == |rec|::REC_OK
-                && sp.interrupted_mask == 5u16 && sp.stack_class == 3u16 && sp.max_depth == 4u16 && ic.status == |rec|::REC_OK && ic.tag == |rec|::INTR_PRIMITIVE_INTEGER_COMPARISON
-                && ic.op == 2u8 && ic.aux == 3u8 && ib.status == |rec|::REC_OK && ib.tag == |rec|::INTR_BUILTIN_FUNCTION && ib.op == 2u8 && ib.aux == 1u8;
+            let td: |recovery_terminal_and_physical_calling|::MaskResult = |recovery_terminal_and_physical_calling|::decode_terminal_disposition_slice(
+                buffer,
+                position
+            );
+            let ec: |recovery_terminal_and_physical_calling|::EntryControlValue = |recovery_terminal_and_physical_calling|::decode_entry_control_slice(
+                buffer,
+                position
+            );
+            let state_plan_value: |recovery_terminal_and_physical_calling|::StatePlanValue = |recovery_terminal_and_physical_calling|::decode_state_plan_slice(
+                buffer,
+                position
+            );
+            let ic: |recovery_terminal_and_physical_calling|::IntrinsicTagResult = |recovery_terminal_and_physical_calling|::decode_intrinsic_tag_op_slice(
+                buffer,
+                position
+            );
+            let ib: |recovery_terminal_and_physical_calling|::IntrinsicTagResult = |recovery_terminal_and_physical_calling|::decode_intrinsic_tag_op_slice(
+                buffer,
+                position
+            );
+            let ok: bool8 = td.status == |recovery_terminal_and_physical_calling|::REC_OK && td.count == 3u64 && td.mask == (1u16 | (1u16 << 9u16) | (1u16 << 15u16))
+                && ec.status == |recovery_terminal_and_physical_calling|::REC_OK && ec.kind == |recovery_terminal_and_physical_calling|::ENTRY_SUPERVISOR_CALL
+                && ec.reg_index == ((8u64 + index) as u8) && ec.immediate == 128u16 && state_plan_value.status == |recovery_terminal_and_physical_calling|::REC_OK
+                && state_plan_value.interrupted_mask == 5u16 && state_plan_value.stack_class == 3u16 && state_plan_value.max_depth == 4u16 && ic.status == |recovery_terminal_and_physical_calling|::REC_OK
+                && ic.tag == |recovery_terminal_and_physical_calling|::INTR_PRIMITIVE_INTEGER_COMPARISON && ic.op == 2u8 && ic.aux == 3u8 && ib.status == |recovery_terminal_and_physical_calling|::REC_OK
+                && ib.tag == |recovery_terminal_and_physical_calling|::INTR_BUILTIN_FUNCTION && ib.op == 2u8 && ib.aux == 1u8;
             match ok {
                 true -> verify_calling_blocks_264(buffer, position, index + 1u64),
                 false -> false
@@ -276,20 +351,23 @@ public machine test_unbounded_terminal_and_physical_calling_slice_cursor()
     fill_calling_blocks_264(@mutable buf264[..], 0u64);
     mutable position: u64 = 0u64;
     assert_true(verify_calling_blocks_264(@buf264[..], @mutable position, 0u64));
-    assert_true(position == 264u64 && |rec|::slice_cursor_finish(@buf264[..], position) == |rec|::REC_OK);
+    assert_true(position == 264u64 && |recovery_terminal_and_physical_calling|::slice_cursor_finish(@buf264[..], position) == |recovery_terminal_and_physical_calling|::REC_OK);
 
     // Negative twin 1: non-canonical duplicate state entry inside block 3 (past byte 198 > 128)
     // fails closed and rolls back cursor position atomically.
     buf264[225u64] = 0u8;
-    mutable pos_sp: u64 = 214u64;
-    assert_true(|rec|::decode_state_plan_slice(@buf264[..], @mutable pos_sp).status == |rec|::REC_NON_CANONICAL && pos_sp == 214u64);
+    mutable state_plan_position: u64 = 214u64;
+    assert_true(|recovery_terminal_and_physical_calling|::decode_state_plan_slice(@buf264[..], @mutable state_plan_position).status == |recovery_terminal_and_physical_calling|::REC_NON_CANONICAL
+        && state_plan_position == 214u64);
 
     // Negative twin 2: retired intrinsic gap tag 6 at byte 258 fails closed and preserves cursor.
     buf264[258u64] = 6u8;
-    mutable pos_intr: u64 = 258u64;
-    assert_true(|rec|::decode_intrinsic_tag_op_slice(@buf264[..], @mutable pos_intr).status == |rec|::REC_INVALID_TAG && pos_intr == 258u64);
+    mutable position_intr: u64 = 258u64;
+    assert_true(|recovery_terminal_and_physical_calling|::decode_intrinsic_tag_op_slice(@buf264[..], @mutable position_intr).status == |recovery_terminal_and_physical_calling|::REC_INVALID_TAG
+        && position_intr == 258u64);
 
     // Negative twin 3: truncated builtin at byte 261 fails closed with REC_UNEXPECTED_END and rolls back.
-    mutable pos_trunc: u64 = 261u64;
-    assert_true(|rec|::decode_intrinsic_tag_op_slice(@buf264[0u64..263u64], @mutable pos_trunc).status == |rec|::REC_UNEXPECTED_END && pos_trunc == 261u64);
+    mutable position_trunc: u64 = 261u64;
+    assert_true(|recovery_terminal_and_physical_calling|::decode_intrinsic_tag_op_slice(@buf264[0u64..263u64], @mutable position_trunc).status == |recovery_terminal_and_physical_calling|::REC_UNEXPECTED_END
+        && position_trunc == 261u64);
 }

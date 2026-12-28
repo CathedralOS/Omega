@@ -3,7 +3,7 @@
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/representations/selected-instructions/src/effects/catalog/alternative_family.rs` 1:1.
 
 use {native_machine_forms}/instruction_forms.omg as forms;
-use semantic_kind.omg as sk;
+use semantic_kind.omg;
 
 // MachineAlternativeFamily tags aligned 1:1 with `semantic_kind.omg`.
 public const MAF_UNKNOWN: u16 = 0u16;
@@ -123,9 +123,9 @@ public machine is_external_effect_barrier(
 }
 
 public machine alternative_family_from_semantic(
-    semantic: |sk|::SemanticKindDesc
+    semantic: |semantic_kind|::SemanticKindDesc
 ) -> OptAlternativeFamily {
-    let outcome: OptAlternativeFamily = match !|sk|::semantic_kind_is_valid(semantic) {
+    let outcome: OptAlternativeFamily = match !|semantic_kind|::semantic_kind_is_valid(semantic) {
         true ->
             OptAlternativeFamily {
                 some: false,

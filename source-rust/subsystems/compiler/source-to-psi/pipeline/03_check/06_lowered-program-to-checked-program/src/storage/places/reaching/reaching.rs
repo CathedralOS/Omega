@@ -1312,16 +1312,16 @@ mod block_observations_csr_tests {
     #[test]
     fn block_observations_keeps_first_entry_and_groups_reads_in_flat_csr() {
         let mut obs = BlockObservations::default();
-        let v1 = ValueId::new(1).expect("v1");
-        let v2 = ValueId::new(2).expect("v2");
-        let v3 = ValueId::new(3).expect("v3");
-        obs.record_entry_raw(root_lineage(5), v1);
-        obs.record_entry_raw(root_lineage(2), v2);
-        obs.record_entry_raw(root_lineage(5), v3);
+        let value_1 = ValueId::new(1).expect("v1");
+        let value_2 = ValueId::new(2).expect("v2");
+        let value_3 = ValueId::new(3).expect("v3");
+        obs.record_entry_raw(root_lineage(5), value_1);
+        obs.record_entry_raw(root_lineage(2), value_2);
+        obs.record_entry_raw(root_lineage(5), value_3);
         obs.finalize_entries();
 
-        assert_eq!(obs.entry_value(&root_lineage(2)), Some(v2));
-        assert_eq!(obs.entry_value(&root_lineage(5)), Some(v1));
+        assert_eq!(obs.entry_value(&root_lineage(2)), Some(value_2));
+        assert_eq!(obs.entry_value(&root_lineage(5)), Some(value_1));
         assert_eq!(obs.entry_value(&root_lineage(9)), None);
 
         let mut raw_reads = vec![
@@ -1355,40 +1355,43 @@ mod block_observations_csr_tests {
         use semantic_vocabulary::{BlockId, StructuralCaseId};
 
         let mut table = ReachingKeyTable::default();
-        let b1 = BlockId::new(1).expect("b1");
-        let b2 = BlockId::new(2).expect("b2");
+        let block_1 = BlockId::new(1).expect("b1");
+        let block_2 = BlockId::new(2).expect("b2");
         let c1 = StructuralCaseId::new(3).expect("c1");
         let p1 = root_lineage(10);
         let p2 = root_lineage(20);
 
         let h1 = table
-            .lookup((b1, 0), &p1, QueryKind::Contents, None)
+            .lookup((block_1, 0), &p1, QueryKind::Contents, None)
             .unwrap_err();
         table.insert_with_hash(
             h1,
             ReachingKey {
-                point: (b1, 0),
+                point: (block_1, 0),
                 place: p1.clone(),
                 query: QueryKind::Contents,
                 window: None,
             },
             0,
         );
-        assert_eq!(table.lookup((b1, 0), &p1, QueryKind::Contents, None), Ok(0));
+        assert_eq!(
+            table.lookup((block_1, 0), &p1, QueryKind::Contents, None),
+            Ok(0)
+        );
         assert!(
             table
-                .lookup((b1, 0), &p1, QueryKind::Case(Some(c1)), None)
+                .lookup((block_1, 0), &p1, QueryKind::Case(Some(c1)), None)
                 .is_err()
         );
 
         for step in 1..25usize {
             let h = table
-                .lookup((b2, step), &p2, QueryKind::Case(None), None)
+                .lookup((block_2, step), &p2, QueryKind::Case(None), None)
                 .unwrap_err();
             table.insert_with_hash(
                 h,
                 ReachingKey {
-                    point: (b2, step),
+                    point: (block_2, step),
                     place: p2.clone(),
                     query: QueryKind::Case(None),
                     window: None,
@@ -1396,12 +1399,15 @@ mod block_observations_csr_tests {
                 step,
             );
             assert_eq!(
-                table.lookup((b2, step), &p2, QueryKind::Case(None), None),
+                table.lookup((block_2, step), &p2, QueryKind::Case(None), None),
                 Ok(step)
             );
         }
         assert!(table.slots.len() >= 64);
-        assert_eq!(table.lookup((b1, 0), &p1, QueryKind::Contents, None), Ok(0));
+        assert_eq!(
+            table.lookup((block_1, 0), &p1, QueryKind::Contents, None),
+            Ok(0)
+        );
     }
 
     #[test]
@@ -1410,14 +1416,14 @@ mod block_observations_csr_tests {
         use semantic_vocabulary::BlockId;
 
         let mut solved = SolvedInitialization::default();
-        let b1 = BlockId::new(1).expect("b1");
-        let b2 = BlockId::new(2).expect("b2");
+        let block_1 = BlockId::new(1).expect("b1");
+        let block_2 = BlockId::new(2).expect("b2");
         let p1 = root_lineage(10);
         let p2 = root_lineage(20);
 
         solved.record(
             Initialization::Leaf,
-            (b1, usize::MAX),
+            (block_1, usize::MAX),
             &p1,
             QueryKind::Contents,
             Reached::Unknown,
@@ -1426,7 +1432,7 @@ mod block_observations_csr_tests {
         assert_eq!(
             solved.lookup(
                 Initialization::Leaf,
-                (b1, usize::MAX),
+                (block_1, usize::MAX),
                 &p1,
                 QueryKind::Contents
             ),
@@ -1437,7 +1443,7 @@ mod block_observations_csr_tests {
             solved
                 .lookup(
                     Initialization::WholeArray,
-                    (b1, usize::MAX),
+                    (block_1, usize::MAX),
                     &p1,
                     QueryKind::Contents,
                 )
@@ -1446,7 +1452,7 @@ mod block_observations_csr_tests {
         // Re-recording the same key keeps the tighter depth bound.
         solved.record(
             Initialization::Leaf,
-            (b1, usize::MAX),
+            (block_1, usize::MAX),
             &p1,
             QueryKind::Contents,
             Reached::Unknown,
@@ -1455,7 +1461,7 @@ mod block_observations_csr_tests {
         assert_eq!(
             solved.lookup(
                 Initialization::Leaf,
-                (b1, usize::MAX),
+                (block_1, usize::MAX),
                 &p1,
                 QueryKind::Contents
             ),
@@ -1465,7 +1471,7 @@ mod block_observations_csr_tests {
         for step in 1..25usize {
             solved.record(
                 Initialization::Discriminant,
-                (b2, step),
+                (block_2, step),
                 &p2,
                 QueryKind::Contents,
                 Reached::Cycle,
@@ -1474,7 +1480,7 @@ mod block_observations_csr_tests {
             assert_eq!(
                 solved.lookup(
                     Initialization::Discriminant,
-                    (b2, step),
+                    (block_2, step),
                     &p2,
                     QueryKind::Contents,
                 ),
@@ -1485,7 +1491,7 @@ mod block_observations_csr_tests {
         assert_eq!(
             solved.lookup(
                 Initialization::Leaf,
-                (b1, usize::MAX),
+                (block_1, usize::MAX),
                 &p1,
                 QueryKind::Contents
             ),
@@ -1496,7 +1502,7 @@ mod block_observations_csr_tests {
     #[test]
     fn flat_transfer_pool_solves_cycles_projections_and_resets_cleanly() {
         let mut reaching = Reaching::new(4, 32);
-        let v1 = ValueId::new(1).expect("v1");
+        let value_1 = ValueId::new(1).expect("v1");
 
         // Build a graph with a pure copy cycle (e0 <-> e1), a seeded equation (e2),
         // multiple outgoing transfers from e2 (to e3 with depth=2 and to e4 losing identity),
@@ -1530,34 +1536,34 @@ mod block_observations_csr_tests {
 
         let fresh_src = reaching.add_equation();
         let fresh_dst = reaching.add_equation();
-        reaching.add_supply(fresh_src, Supply::Direct(Reached::Value(v1)));
+        reaching.add_supply(fresh_src, Supply::Direct(Reached::Value(value_1)));
         reaching.add_supply(fresh_dst, Supply::transfer(fresh_src));
-        assert_eq!(reaching.solve(fresh_dst), Reached::Value(v1));
+        assert_eq!(reaching.solve(fresh_dst), Reached::Value(value_1));
     }
 
     #[test]
     fn segmented_pending_stack_isolates_nested_walk_frames() {
         let mut reaching = Reaching::new(4, 16);
-        let b1 = BlockId::new(1).expect("b1");
-        let b2 = BlockId::new(2).expect("b2");
-        let b3 = BlockId::new(3).expect("b3");
+        let block_1 = BlockId::new(1).expect("b1");
+        let block_2 = BlockId::new(2).expect("b2");
+        let block_3 = BlockId::new(3).expect("b3");
 
         let outer_mark = reaching.pending_mark();
-        reaching.push_pending((b1, 0, 10));
-        reaching.push_pending((b2, 1, 20));
-        assert_eq!(reaching.pop_pending(outer_mark), Some((b2, 1, 20)));
+        reaching.push_pending((block_1, 0, 10));
+        reaching.push_pending((block_2, 1, 20));
+        assert_eq!(reaching.pop_pending(outer_mark), Some((block_2, 1, 20)));
 
         // Nested walk frame pushes items and truncates early (simulating error exit)
         // without disturbing the outer frame's remaining entry.
         let inner_mark = reaching.pending_mark();
-        reaching.push_pending((b3, 2, 30));
-        reaching.push_pending((b3, 3, 40));
-        assert_eq!(reaching.pop_pending(inner_mark), Some((b3, 3, 40)));
+        reaching.push_pending((block_3, 2, 30));
+        reaching.push_pending((block_3, 3, 40));
+        assert_eq!(reaching.pop_pending(inner_mark), Some((block_3, 3, 40)));
         reaching.restore_pending(inner_mark);
         assert_eq!(reaching.pop_pending(inner_mark), None);
 
         // Outer frame still owns its entry cleanly.
-        assert_eq!(reaching.pop_pending(outer_mark), Some((b1, 0, 10)));
+        assert_eq!(reaching.pop_pending(outer_mark), Some((block_1, 0, 10)));
         assert_eq!(reaching.pop_pending(outer_mark), None);
         reaching.restore_pending(outer_mark);
         assert!(reaching.pending_stack.is_empty());

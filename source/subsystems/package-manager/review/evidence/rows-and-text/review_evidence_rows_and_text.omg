@@ -358,8 +358,8 @@ public machine text_writer_begin_scalar(
                         },
                         false -> {
                             state.has_scalar[word] = state.has_scalar[word] | bit;
-                            let indent_len: u64 = state.depth +| state.depth;
-                            text_writer_append_len(state, indent_len);
+                            let indent_length: u64 = state.depth +| state.depth;
+                            text_writer_append_len(state, indent_length);
                         }
                     }
                 },
@@ -385,8 +385,8 @@ public machine text_writer_close_scope(
             state.depth = state.depth - 1;
             match state.depth <= MAXIMUM_MARKUP_DEPTH {
                 true -> {
-                    let close_len: u64 = state.depth + state.depth + 2;
-                    text_writer_append_len(state, close_len);
+                    let close_length: u64 = state.depth + state.depth + 2;
+                    text_writer_append_len(state, close_length);
                 },
                 false -> {}
             }
@@ -405,14 +405,14 @@ public machine text_writer_close_scope(
 public machine text_writer_finish_status(
     state: TextWriterState
 ) -> u8 {
-    let outcome: u8 = match state.error != TEXT_OK {
-        true -> state.error,
-        false ->
-            match state.depth != 0 {
-                true -> TEXT_ERR_TRAILING_STRUCTURE,
-                false -> TEXT_OK
-            }
-    };
+    let outcome: u8 = match
+    state.error != TEXT_OK {
+        true ->
+        state.error, false -> match state.depth != 0 {
+            true -> TEXT_ERR_TRAILING_STRUCTURE, false -> TEXT_OK
+        }
+    }
+    ;
     outcome
 }
 

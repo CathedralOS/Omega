@@ -264,8 +264,8 @@ public machine clamp(
     lo: @|simd|::Lanes<f32, 4>,
     hi: @|simd|::Lanes<f32, 4>
 ) -> |simd|::Lanes<f32, 4> {
-    let bounded_lo: |simd|::Lanes<f32, 4> = max(input, lo);
-    min(@bounded_lo, hi)
+    let bounded_low: |simd|::Lanes<f32, 4> = max(input, lo);
+    min(@bounded_low, hi)
 }
 
 public machine cmp_eq(
@@ -290,8 +290,8 @@ public machine cmp_ne(
     left: @|simd|::Lanes<f32, 4>,
     right: @|simd|::Lanes<f32, 4>
 ) -> |mask|::Mask<u32, 4> {
-    let eq: |mask|::Mask<u32, 4> = cmp_eq(left, right);
-    |mask|::not_u32x4(@eq)
+    let equal_mask: |mask|::Mask<u32, 4> = cmp_eq(left, right);
+    |mask|::not_u32x4(@equal_mask)
 }
 
 public machine cmp_gt(

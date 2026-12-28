@@ -66,7 +66,7 @@ pub(crate) fn caller_and_callee(
                     == 1
         })
         .unwrap();
-    let arg_view = call_row
+    let argument_view = call_row
         .operands
         .iter()
         .find(|operand| operand.access == RegisterOperandAccess::Use)
@@ -81,7 +81,7 @@ pub(crate) fn caller_and_callee(
         .fixed_view
         .unwrap();
 
-    let caller_arg = VirtualRegisterId(0);
+    let caller_argument = VirtualRegisterId(0);
     let caller_ret = VirtualRegisterId(1);
     let call_id = SelectedInstructionId(0);
     let caller = SelectedFunction {
@@ -132,7 +132,7 @@ pub(crate) fn caller_and_callee(
             boundary_settlements: Vec::new(),
             virtual_registers: vec![
                 VirtualRegister {
-                    id: caller_arg,
+                    id: caller_argument,
                     scalar_type: i64_type(),
                     class: gp_class,
                     origin: VirtualRegisterOrigin::EntryParameter {
@@ -140,7 +140,7 @@ pub(crate) fn caller_and_callee(
                         parameter_index: 0,
                     },
                     definition_site: None,
-                    entry_fixed_view: Some(arg_view),
+                    entry_fixed_view: Some(argument_view),
                 },
                 VirtualRegister {
                     id: caller_ret,
@@ -169,10 +169,10 @@ pub(crate) fn caller_and_callee(
                     operands: (vec![
                         SelectedOperand {
                             operand: 0,
-                            virtual_register: caller_arg,
+                            virtual_register: caller_argument,
                             access: RegisterOperandAccess::Use,
                             class: gp_class,
-                            fixed_view: Some(arg_view),
+                            fixed_view: Some(argument_view),
                             tied_to: None,
                             early_clobber: false,
                         },
@@ -254,8 +254,8 @@ pub(crate) fn caller_and_callee(
     let callee_slot = LocalStorageSlotId::Boundary {
         operation: callee_op,
     };
-    let callee_param = VirtualRegisterId(0);
-    let callee_addr = VirtualRegisterId(1);
+    let callee_parameter = VirtualRegisterId(0);
+    let callee_address = VirtualRegisterId(1);
     let callee = SelectedFunction {
         contracts: Arc::new(SelectedFunctionContracts {
             machine: callee_machine,
@@ -279,7 +279,7 @@ pub(crate) fn caller_and_callee(
             boundary_settlements: Vec::new(),
             virtual_registers: vec![
                 VirtualRegister {
-                    id: callee_param,
+                    id: callee_parameter,
                     scalar_type: i64_type(),
                     class: gp_class,
                     origin: VirtualRegisterOrigin::EntryParameter {
@@ -287,10 +287,10 @@ pub(crate) fn caller_and_callee(
                         parameter_index: 0,
                     },
                     definition_site: None,
-                    entry_fixed_view: Some(arg_view),
+                    entry_fixed_view: Some(argument_view),
                 },
                 VirtualRegister {
-                    id: callee_addr,
+                    id: callee_address,
                     scalar_type: i64_type(),
                     class: gp_class,
                     origin: VirtualRegisterOrigin::InstructionResult {
@@ -316,7 +316,7 @@ pub(crate) fn caller_and_callee(
                     constraint: keys.copy_i64,
                     operands: (vec![SelectedOperand {
                         operand: 0,
-                        virtual_register: callee_addr,
+                        virtual_register: callee_address,
                         access: RegisterOperandAccess::Def,
                         class: gp_class,
                         fixed_view: None,
@@ -376,7 +376,7 @@ pub(crate) fn caller_and_callee(
                         constraint: keys.return_i64,
                         operands: (vec![SelectedOperand {
                             operand: 0,
-                            virtual_register: callee_param,
+                            virtual_register: callee_parameter,
                             access: RegisterOperandAccess::Use,
                             class: gp_class,
                             fixed_view: Some(ret_view),

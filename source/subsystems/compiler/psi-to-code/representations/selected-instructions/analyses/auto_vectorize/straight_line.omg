@@ -224,8 +224,8 @@ public machine straight_line_transfer(
     byte_offset: u32,
     is_store: bool8
 ) -> StraightLineForm {
-    let arm_disp_ok: bool8 = pack.x86 || byte_offset <= 255u32 || ((byte_offset % 16u32) == 0u32 && (byte_offset / 16u32) <= 4095u32);
-    let outcome: StraightLineForm = match !pack.valid || byte_offset > 2147483647u32 || !arm_disp_ok {
+    let arm_displacement_ok: bool8 = pack.x86 || byte_offset <= 255u32 || ((byte_offset % 16u32) == 0u32 && (byte_offset / 16u32) <= 4095u32);
+    let outcome: StraightLineForm = match !pack.valid || byte_offset > 2147483647u32 || !arm_displacement_ok {
         true -> empty_form(),
         false -> {
             let form_kind: u16 = match pack.width == VEC_WIDTH_128 {
@@ -312,18 +312,18 @@ public machine straight_line_broadcast(
 }
 
 machine classify_binary_op(
-    scalar_op: u8,
+    scalar_operation: u8,
     lane_bytes: u8
 ) -> u8 {
-    let outcome: u8 = match scalar_op == SL_OP_FLOAT32_ADD && lane_bytes == 4u8 {
+    let outcome: u8 = match scalar_operation == SL_OP_FLOAT32_ADD && lane_bytes == 4u8 {
         true -> |avmod|::VEC_BINOP_ADD_F32X4,
         false ->
-            match scalar_op == SL_OP_FLOAT32_SUB && lane_bytes == 4u8 {
+            match scalar_operation == SL_OP_FLOAT32_SUB && lane_bytes == 4u8 {
                 true -> |avmod|::VEC_BINOP_SUB_F32X4,
                 false ->
-                    match scalar_op == SL_OP_FLOAT32_MUL && lane_bytes == 4u8 {
+                    match scalar_operation == SL_OP_FLOAT32_MUL && lane_bytes == 4u8 {
                         true -> |avmod|::VEC_BINOP_MUL_F32X4,
-                        false -> |avmod|::vector_binary_op_integer(scalar_op, lane_bytes)
+                        false -> |avmod|::vector_binary_op_integer(scalar_operation, lane_bytes)
                     }
             }
     };
@@ -332,10 +332,10 @@ machine classify_binary_op(
 
 machine binary_form_512(
     pack: @StraightLinePack,
-    vector_op: u8
+    vector_operation: u8
 ) -> StraightLineForm {
     let mask: u32 = pack.keys.present_mask;
-    let outcome: StraightLineForm = match vector_op == |avmod|::VEC_BINOP_ADD_F32X4 {
+    let outcome: StraightLineForm = match vector_operation == |avmod|::VEC_BINOP_ADD_F32X4 {
         true ->
             match has_key(mask, SL_KEY_ADD_F32X16) {
                 true ->
@@ -344,13 +344,13 @@ machine binary_form_512(
                         form_kind: SL_FORM_ADD_F32X16,
                         byte_offset: 0u32,
                         lane_bytes: pack.lane_bytes,
-                        vector_op: vector_op,
+                        vector_op: vector_operation,
                         constraint_key: pack.keys.add_f32x16
                     },
                 false -> empty_form()
             },
         false ->
-            match vector_op == |avmod|::VEC_BINOP_MUL_F32X4 {
+            match vector_operation == |avmod|::VEC_BINOP_MUL_F32X4 {
                 true ->
                     match has_key(mask, SL_KEY_MUL_F32X16) {
                         true ->
@@ -359,20 +359,20 @@ machine binary_form_512(
                                 form_kind: SL_FORM_MUL_F32X16,
                                 byte_offset: 0u32,
                                 lane_bytes: pack.lane_bytes,
-                                vector_op: vector_op,
+                                vector_op: vector_operation,
                                 constraint_key: pack.keys.mul_f32x16
                             },
                         false -> empty_form()
                     },
                 false ->
-                    match vector_op != |avmod|::VEC_BINOP_SUB_F32X4 && has_key(mask, SL_KEY_ADD_F32X16) {
+                    match vector_operation != |avmod|::VEC_BINOP_SUB_F32X4 && has_key(mask, SL_KEY_ADD_F32X16) {
                         true ->
                             StraightLineForm {
                                 valid: true,
                                 form_kind: SL_FORM_BINARY_ZMM,
                                 byte_offset: 0u32,
                                 lane_bytes: pack.lane_bytes,
-                                vector_op: vector_op,
+                                vector_op: vector_operation,
                                 constraint_key: pack.keys.add_f32x16
                             },
                         false -> empty_form()
@@ -384,10 +384,10 @@ machine binary_form_512(
 
 machine binary_form_256(
     pack: @StraightLinePack,
-    vector_op: u8
+    vector_operation: u8
 ) -> StraightLineForm {
     let mask: u32 = pack.keys.present_mask;
-    let outcome: StraightLineForm = match vector_op == |avmod|::VEC_BINOP_SUB_F32X4 {
+    let outcome: StraightLineForm = match vector_operation == |avmod|::VEC_BINOP_SUB_F32X4 {
         true ->
             match has_key(mask, SL_KEY_SUB_F32X8) {
                 true ->
@@ -396,13 +396,13 @@ machine binary_form_256(
                         form_kind: SL_FORM_BINARY_AVX2,
                         byte_offset: 0u32,
                         lane_bytes: pack.lane_bytes,
-                        vector_op: vector_op,
+                        vector_op: vector_operation,
                         constraint_key: pack.keys.sub_f32x8
                     },
                 false -> empty_form()
             },
         false ->
-            match vector_op == |avmod|::VEC_BINOP_MUL_F32X4 {
+            match vector_operation == |avmod|::VEC_BINOP_MUL_F32X4 {
                 true ->
                     match has_key(mask, SL_KEY_MUL_F32X8) {
                         true ->
@@ -411,7 +411,7 @@ machine binary_form_256(
                                 form_kind: SL_FORM_BINARY_AVX2,
                                 byte_offset: 0u32,
                                 lane_bytes: pack.lane_bytes,
-                                vector_op: vector_op,
+                                vector_op: vector_operation,
                                 constraint_key: pack.keys.mul_f32x8
                             },
                         false -> empty_form()
@@ -424,7 +424,7 @@ machine binary_form_256(
                                 form_kind: SL_FORM_BINARY_AVX2,
                                 byte_offset: 0u32,
                                 lane_bytes: pack.lane_bytes,
-                                vector_op: vector_op,
+                                vector_op: vector_operation,
                                 constraint_key: pack.keys.add_f32x8
                             },
                         false -> empty_form()
@@ -438,16 +438,16 @@ public machine straight_line_binary(
     pack: @StraightLinePack,
     scalar_op: u8
 ) -> StraightLineForm {
-    let vector_op: u8 = classify_binary_op(scalar_op, pack.lane_bytes);
-    let mul32_blocked: bool8 = vector_op == |avmod|::VEC_BINOP_MUL_I32X4 && pack.x86 && !has_key(pack.x86_features, X86_FEAT_SSE4_1);
-    let outcome: StraightLineForm = match !pack.valid || vector_op == |avmod|::VEC_BINOP_NONE || mul32_blocked {
+    let vector_operation: u8 = classify_binary_op(scalar_op, pack.lane_bytes);
+    let mul32_blocked: bool8 = vector_operation == |avmod|::VEC_BINOP_MUL_I32X4 && pack.x86 && !has_key(pack.x86_features, X86_FEAT_SSE4_1);
+    let outcome: StraightLineForm = match !pack.valid || vector_operation == |avmod|::VEC_BINOP_NONE || mul32_blocked {
         true -> empty_form(),
         false ->
             match pack.width == VEC_WIDTH_512 {
-                true -> binary_form_512(pack, vector_op),
+                true -> binary_form_512(pack, vector_operation),
                 false ->
                     match pack.width == VEC_WIDTH_256 {
-                        true -> binary_form_256(pack, vector_op),
+                        true -> binary_form_256(pack, vector_operation),
                         false ->
                             match pack.x86 {
                                 true ->
@@ -458,7 +458,7 @@ public machine straight_line_binary(
                                                 form_kind: SL_FORM_BINARY_SSE128,
                                                 byte_offset: 0u32,
                                                 lane_bytes: pack.lane_bytes,
-                                                vector_op: vector_op,
+                                                vector_op: vector_operation,
                                                 constraint_key: pack.keys.tied_sse128
                                             },
                                         false -> empty_form()
@@ -471,7 +471,7 @@ public machine straight_line_binary(
                                                 form_kind: SL_FORM_BINARY_NEON,
                                                 byte_offset: 0u32,
                                                 lane_bytes: pack.lane_bytes,
-                                                vector_op: vector_op,
+                                                vector_op: vector_operation,
                                                 constraint_key: pack.keys.neon_binary
                                             },
                                         false -> empty_form()

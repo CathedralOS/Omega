@@ -116,9 +116,9 @@ public machine find_address_join(
         target: u64,
         index: u64,
         matches: u64,
-        first_idx: u64
+        first_index: u64
     ) -> OptAddressJoin
-        requires index <= rows.length && (matches == 0u64 || first_idx < rows.length)
+        requires index <= rows.length && (matches == 0u64 || first_index < rows.length)
         terminates by rows.length - index
         reaches none
     {
@@ -133,7 +133,7 @@ public machine find_address_join(
                             access: 0u8
                         },
                     true -> {
-                        let row: ArrivalParamRow = rows[first_idx];
+                        let row: ArrivalParamRow = rows[first_index];
                         match row.block_id != entry_blk && row.is_address_join && row.declares_block_parameter {
                             true ->
                                 OptAddressJoin {
@@ -166,7 +166,7 @@ public machine find_address_join(
                                     access: 0u8
                                 }
                         },
-                    false -> scan(entry_blk, rows, target, index + 1u64, matches, first_idx)
+                    false -> scan(entry_blk, rows, target, index + 1u64, matches, first_index)
                 }
         };
         outcome
@@ -195,12 +195,12 @@ public machine storage_base(
 ) -> AddressBaseResult
     reaches none
 {
-    let ptr_idx: u64 = find_pointer(pointers, place, 0u64);
-    transition ptr_idx < pointers.length {
+    let pointer_index: u64 = find_pointer(pointers, place, 0u64);
+    transition pointer_index < pointers.length {
         true ->
             AddressBaseResult {
                 kind: BASE_KIND_REGISTER,
-                id: pointers[ptr_idx].vreg_id,
+                id: pointers[pointer_index].vreg_id,
                 has_base_byte_offset: false,
                 base_byte_offset_vreg: 0u64,
                 consumed_first_pointer_slot: false
@@ -236,9 +236,9 @@ public machine storage_base(
         count: u32,
         index: u64,
         matches: u64,
-        first_idx: u64
+        first_index: u64
     ) -> AddressBaseResult
-        requires index <= slots.length && (matches == 0u64 || first_idx < slots.length)
+        requires index <= slots.length && (matches == 0u64 || first_index < slots.length)
         terminates by slots.length - index
         reaches none
     {
@@ -254,7 +254,7 @@ public machine storage_base(
                             consumed_first_pointer_slot: false
                         },
                     true -> {
-                        let slot: LocalStorageSlotRow = slots[first_idx];
+                        let slot: LocalStorageSlotRow = slots[first_index];
                         let fits: bool8 = count <= U32_MAX - offset && offset + count <= slot.byte_size;
                         match fits {
                             true ->
@@ -291,7 +291,7 @@ public machine storage_base(
                                     consumed_first_pointer_slot: false
                                 }
                         },
-                    false -> find_unique_local(slots, target, offset, count, index + 1u64, matches, first_idx)
+                    false -> find_unique_local(slots, target, offset, count, index + 1u64, matches, first_index)
                 }
             }
         };
@@ -312,9 +312,9 @@ public machine projection_base(
 ) -> AddressBaseResult
     reaches none
 {
-    let ev_idx: u64 = find_view(element_views, place, 0u64);
-    let bv_idx: u64 = find_view(byte_views, place, 0u64);
-    let has_view: bool8 = ev_idx < element_views.length || bv_idx < byte_views.length;
+    let ev_index: u64 = find_view(element_views, place, 0u64);
+    let bv_index: u64 = find_view(byte_views, place, 0u64);
+    let has_view: bool8 = ev_index < element_views.length || bv_index < byte_views.length;
     let outcome: AddressBaseResult = match pointer_slots.length > 0u64 && has_view {
         true -> {
             let first: PointerSlotRow = pointer_slots[0u64];
@@ -328,9 +328,9 @@ public machine projection_base(
                         consumed_first_pointer_slot: false
                     },
                 false -> {
-                    let value: ViewHomeRow = match ev_idx < element_views.length {
-                        true -> element_views[ev_idx],
-                        false -> byte_views[bv_idx]
+                    let value: ViewHomeRow = match ev_index < element_views.length {
+                        true -> element_views[ev_index],
+                        false -> byte_views[bv_index]
                     };
                     AddressBaseResult {
                         kind: BASE_KIND_REGISTER,
@@ -627,19 +627,19 @@ public machine compute_address_join_projection(
             match !pre_ok {
                 true -> fail,
                 false -> {
-                    let last_is_scalar_desc: bool8 = pointer_slots.length > 0u64 && pointer_slots[pointer_slots.length - 1u64].scalar_descriptor;
-                    match last_is_scalar_desc && !spec.arg_path_last_is_referent {
+                    let last_is_scalar_descriptor: bool8 = pointer_slots.length > 0u64 && pointer_slots[pointer_slots.length - 1u64].scalar_descriptor;
+                    match last_is_scalar_descriptor && !spec.arg_path_last_is_referent {
                         true -> fail,
                         false -> {
-                            let active_end: u64 = match last_is_scalar_desc {
+                            let active_end: u64 = match last_is_scalar_descriptor {
                                 true -> pointer_slots.length - 1u64,
                                 false -> pointer_slots.length
                             };
-                            let byte_offset: u32 = match last_is_scalar_desc {
+                            let byte_offset: u32 = match last_is_scalar_descriptor {
                                 true -> pointer_slots[active_end].byte_offset,
                                 false -> spec.geometry_byte_offset
                             };
-                            let descriptor: bool8 = last_is_scalar_desc || (spec.arg_path_empty && spec.borrowed_scalar_source_present);
+                            let descriptor: bool8 = last_is_scalar_descriptor || (spec.arg_path_empty && spec.borrowed_scalar_source_present);
                             let storage_offset: u32 = match active_end > 0u64 {
                                 true -> pointer_slots[0u64].byte_offset,
                                 false -> byte_offset

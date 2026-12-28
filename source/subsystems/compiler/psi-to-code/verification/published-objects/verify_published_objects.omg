@@ -212,17 +212,17 @@ public machine verify_function_abis(
                     match half_span < remaining_span && half_span < targeted.length - low_index {
                         false -> UniqueLowered { unique: false, index: 0u64 },
                         true -> {
-                            let mid: u64 = low_index + half_span;
-                            let current: u32 = targeted[mid].
+                            let midpoint: u64 = low_index + half_span;
+                            let current: u32 = targeted[midpoint].
 
                             machine;
 
                             match current == machine_id {
-                                true -> UniqueLowered { unique: true, index: mid },
+                                true -> UniqueLowered { unique: true, index: midpoint },
                                 false ->
                                     match current < machine_id {
                                         true -> {
-                                            let next_low: u64 = mid + 1u64;
+                                            let next_low: u64 = midpoint + 1u64;
                                             let next_span: u64 = remaining_span - half_span - 1u64;
                                             match next_low <= targeted.length && next_span <= targeted.length - next_low && next_span < remaining_span {
                                                 true -> bsearch_lowered(targeted, machine_id, next_low, next_span),
@@ -293,9 +293,9 @@ public machine verify_function_abis(
                         let lf: LoweredFunctionAbi = targeted[lk.index];
                         let scalar_ok: bool8 = ef.has_scalar_abi == lf.has_scalar_abi && (!ef.has_scalar_abi || ef.scalar_abi_hash == lf.scalar_abi_hash);
                         let mixed_ok: bool8 = ef.has_mixed_abi == lf.has_mixed_abi && (!ef.has_mixed_abi || ef.mixed_abi_hash == lf.mixed_abi_hash);
-                        let param_ok: bool8 = ef.has_parameter_abi == lf.publishes_parameter_abi && (!ef.has_parameter_abi || (ef.call_plan_hash == lf.call_plan_hash
+                        let parameter_ok: bool8 = ef.has_parameter_abi == lf.publishes_parameter_abi && (!ef.has_parameter_abi || (ef.call_plan_hash == lf.call_plan_hash
                             && ef.scalar_params_hash == lf.scalar_params_hash));
-                        match scalar_ok && mixed_ok && param_ok {
+                        match scalar_ok && mixed_ok && parameter_ok {
                             false -> AUDIT_ERR_FUNCTION_ABI_MISMATCH,
                             true -> loop_emitted(emitted, targeted, strictly_sorted, function_index + 1u64)
                         }

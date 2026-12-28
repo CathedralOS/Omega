@@ -542,8 +542,11 @@ fn decode_elf_interpreters(
             continue;
         };
         if let StructuralFieldType::Structural(child_type) = sub_field.field_type {
-            let child_decl = structural_declaration(instance, child_type)?;
-            if !matches!(child_decl.shape, StructuralTypeShape::ByteSequence(_)) {
+            let child_declaration = structural_declaration(instance, child_type)?;
+            if !matches!(
+                child_declaration.shape,
+                StructuralTypeShape::ByteSequence(_)
+            ) {
                 return Err(format!("Build.elf_interpreter.{sub_name} must be bytes"));
             }
         }
@@ -771,9 +774,9 @@ fn decode_optimization_slots(
     let StructuralFieldType::Structural(array_type) = selected_field.field_type else {
         return Err("Build.optimizations.selected must be an array of slots".to_owned());
     };
-    let array_decl = structural_declaration(instance, array_type)?;
-    reject_non_plain_shape(&array_decl.shape)?;
-    let StructuralTypeShape::FixedArray { element, length } = &array_decl.shape else {
+    let array_declaration = structural_declaration(instance, array_type)?;
+    reject_non_plain_shape(&array_declaration.shape)?;
+    let StructuralTypeShape::FixedArray { element, length } = &array_declaration.shape else {
         return Err("Build.optimizations.selected must be an array of slots".to_owned());
     };
     let length = length
@@ -785,9 +788,9 @@ fn decode_optimization_slots(
             "Build.optimizations.selected has {length} slots, expected {expected_len}"
         ));
     }
-    let element_decl = structural_declaration(instance, *element)?;
-    reject_non_plain_shape(&element_decl.shape)?;
-    let StructuralTypeShape::PrimitiveScalar(scalar) = element_decl.shape else {
+    let element_declaration = structural_declaration(instance, *element)?;
+    reject_non_plain_shape(&element_declaration.shape)?;
+    let StructuralTypeShape::PrimitiveScalar(scalar) = element_declaration.shape else {
         let name = Optimization::ALL[0].build_case_name();
         return Err(format!(
             "Build.optimizations.selected state for `{name}` must be an integer"
@@ -852,7 +855,7 @@ fn decode_optimization_slots(
             let name = optimization.build_case_name();
             let contents = if let Some(walker) = walker.as_deref_mut() {
                 walker.push_index(element_index as u64);
-                let observed = walker.observe_primitive_scalar(element_decl, scalar);
+                let observed = walker.observe_primitive_scalar(element_declaration, scalar);
                 walker.pop();
                 match observed {
                     Some(Ok(contents)) => contents,
@@ -961,9 +964,10 @@ fn decode_cpu_features(
                     "CPU feature policy row `{target_name}` must be an array"
                 ));
             };
-            let array_decl = structural_declaration(instance, array_type)?;
-            reject_non_plain_shape(&array_decl.shape)?;
-            let StructuralTypeShape::FixedArray { element, length } = &array_decl.shape else {
+            let array_declaration = structural_declaration(instance, array_type)?;
+            reject_non_plain_shape(&array_declaration.shape)?;
+            let StructuralTypeShape::FixedArray { element, length } = &array_declaration.shape
+            else {
                 return Err(format!(
                     "CPU feature policy row `{target_name}` must be an array"
                 ));
@@ -971,9 +975,9 @@ fn decode_cpu_features(
             let length = length
                 .literal()
                 .ok_or_else(|| "Build array setting has no literal extent".to_owned())?;
-            let element_decl = structural_declaration(instance, *element)?;
-            reject_non_plain_shape(&element_decl.shape)?;
-            let StructuralTypeShape::Sum { cases } = &element_decl.shape else {
+            let element_declaration = structural_declaration(instance, *element)?;
+            reject_non_plain_shape(&element_declaration.shape)?;
+            let StructuralTypeShape::Sum { cases } = &element_declaration.shape else {
                 return Err("CPU feature policy must be a case".to_owned());
             };
             // Pre-identify the `Unset` unit case once per target row so every

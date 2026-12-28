@@ -269,12 +269,12 @@ fn primitive_output_storage(
     let Some(declared) = type_index.find(formal) else {
         return false;
     };
-    let (element, target_decl) = match declared.shape {
+    let (element, target_declaration) = match declared.shape {
         StructuralTypeShape::ByteSequence(_) => return true,
         StructuralTypeShape::ElementView { element, .. } => (element, type_index.find(element)),
         _ => (formal, Some(declared)),
     };
-    let scalar = match target_decl.map(|ty| &ty.shape) {
+    let scalar = match target_declaration.map(|ty| &ty.shape) {
         Some(StructuralTypeShape::PrimitiveScalar(scalar)) => Some(*scalar),
         Some(StructuralTypeShape::FixedArray { .. }) => {
             crate::scalars::scalar_array::scalar_array_leaf_shape_indexed(type_index, element)

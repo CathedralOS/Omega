@@ -520,16 +520,16 @@ mod tests {
             tag_align: 4,
             common_fields: vec![],
             cases: (0..case_count)
-                .map(|i| {
-                    let id = if dup_last && i + 1 == case_count {
+                .map(|case_index| {
+                    let id = if dup_last && case_index + 1 == case_count {
                         0
                     } else {
-                        i as u64
+                        case_index as u64
                     };
                     ConventionalSumCaseLayoutReport {
-                        case: format!("c{i}").into(),
+                        case: format!("c{case_index}").into(),
                         member_identity: Some(id),
-                        ordinal: i as u32,
+                        ordinal: case_index as u32,
                         payload_fields: vec![],
                     }
                 })
@@ -582,7 +582,7 @@ mod tests {
         assert_eq!(plan_fp, normalized_layout_plan_report_fingerprint(&plan_ba));
         assert_ne!(plan_fp, 0);
 
-        let d0 = PrivateCallbackLayoutDemandReport {
+        let first_callback_demand = PrivateCallbackLayoutDemandReport {
             slot_application: (),
             slot_identity: "slot_a".into(),
             layout_subject_identity: "subj".into(),
@@ -592,7 +592,7 @@ mod tests {
                 LayoutPlacementReport::At { offset: 0 },
             ],
         };
-        let d1 = PrivateCallbackLayoutDemandReport {
+        let second_callback_demand = PrivateCallbackLayoutDemandReport {
             slot_application: (),
             slot_identity: "slot_b".into(),
             layout_subject_identity: "subj".into(),
@@ -607,18 +607,21 @@ mod tests {
         };
         let native_a = NativeLayoutPlanReport {
             layout: plan_ab,
-            private_callback_demands: vec![d0.clone(), d1.clone()],
+            private_callback_demands: vec![
+                first_callback_demand.clone(),
+                second_callback_demand.clone(),
+            ],
         };
         let native_b = NativeLayoutPlanReport {
             layout: plan_ba,
             private_callback_demands: vec![
-                d1,
+                second_callback_demand,
                 PrivateCallbackLayoutDemandReport {
                     placements: vec![
                         LayoutPlacementReport::At { offset: 0 },
                         LayoutPlacementReport::At { offset: 8 },
                     ],
-                    ..d0
+                    ..first_callback_demand
                 },
             ],
         };
@@ -653,17 +656,17 @@ mod tests {
             callback_requirement_identity: "shared_req".into(),
             placements: vec![LayoutPlacementReport::At { offset: 0 }],
         };
-        let tied_order_1 = NativeLayoutPlanReport {
+        let original_tied_order = NativeLayoutPlanReport {
             layout: native_a.layout.clone(),
             private_callback_demands: vec![tied_a.clone(), tied_b.clone(), tied_c.clone()],
         };
-        let tied_order_2 = NativeLayoutPlanReport {
+        let permuted_tied_order = NativeLayoutPlanReport {
             layout: native_a.layout,
             private_callback_demands: vec![tied_b, tied_c, tied_a],
         };
         assert_eq!(
-            normalized_native_layout_plan_report_fingerprint(&tied_order_1),
-            normalized_native_layout_plan_report_fingerprint(&tied_order_2)
+            normalized_native_layout_plan_report_fingerprint(&original_tied_order),
+            normalized_native_layout_plan_report_fingerprint(&permuted_tied_order)
         );
     }
 

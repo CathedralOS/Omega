@@ -330,15 +330,15 @@ public machine plan_shared_parse_batch(
             false -> SharedParsePlan { miss_count: miss_count, valid: true },
             true -> {
                 let start: u64 = requested_source_starts[index];
-                let byte_len: u64 = requested_keys[index].byte_length;
+                let byte_length: u64 = requested_keys[index].byte_length;
                 match start <= sources.length {
                     false -> SharedParsePlan { miss_count: 0, valid: false },
                     true -> {
                         let tail: @[u8] = @sources[start..sources.length];
-                        match byte_len <= tail.length {
+                        match byte_length <= tail.length {
                             false -> SharedParsePlan { miss_count: 0, valid: false },
                             true -> {
-                                let hit: u64 = cached_parse(table, entries, buckets, @requested_keys[index], sources, @tail[0..byte_len]);
+                                let hit: u64 = cached_parse(table, entries, buckets, @requested_keys[index], sources, @tail[0..byte_length]);
                                 match hit != 0 {
                                     true -> {
                                         plan_slots[index] = SharedParseLookup { cached_unit_id: hit, private_source_id: 0, is_miss: false };
@@ -480,19 +480,26 @@ public machine commit_shared_parse_misses(
                             true -> {
                                 let fresh: RetainedUnitEntry = fresh_miss_entries[miss_cursor];
                                 let start: u64 = fresh.source_start;
-                                let byte_len: u64 = fresh.key.byte_length;
+                                let byte_length: u64 = fresh.key.byte_length;
                                 match fresh.unit_id != 0 && start <= sources.length {
                                     false -> false,
                                     true -> {
                                         let tail: @[u8] = @sources[start..sources.length];
-                                        match byte_len <= tail.length {
+                                        match byte_length <= tail.length {
                                             false -> false,
                                             true -> {
                                                 let snapshot: ParsedUnitTable = ParsedUnitTable {
                                                     entry_count: table.entry_count,
                                                     bucket_count: table.bucket_count
                                                 };
-                                                let existing: u64 = cached_parse(snapshot, @entries[..], @buckets[..], @fresh.key, sources, @tail[0..byte_len]);
+                                                let existing: u64 = cached_parse(
+                                                    snapshot,
+                                                    @entries[..],
+                                                    @buckets[..],
+                                                    @fresh.key,
+                                                    sources,
+                                                    @tail[0..byte_length]
+                                                );
                                                 match existing != 0 {
                                                     true -> {
                                                         resolved_unit_ids[index] = existing;

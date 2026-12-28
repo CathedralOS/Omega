@@ -898,7 +898,7 @@ impl<'a> Permissions<'_, 'a> {
                     let Some(ty) = self
                         .descriptor(current.machine)
                         .ok()
-                        .and_then(|d| d.place_types.get(&checked_root).copied())
+                        .and_then(|descriptor| descriptor.place_types.get(&checked_root).copied())
                     else {
                         self.unrestricted
                             .parameters
@@ -928,7 +928,7 @@ impl<'a> Permissions<'_, 'a> {
                     let Some(ty) = self
                         .descriptor(current.machine)
                         .ok()
-                        .and_then(|d| d.place_types.get(&source).copied())
+                        .and_then(|descriptor| descriptor.place_types.get(&source).copied())
                     else {
                         self.unrestricted
                             .parameters
@@ -976,7 +976,7 @@ impl<'a> Permissions<'_, 'a> {
                     let Some(ty) = self
                         .descriptor(current.machine)
                         .ok()
-                        .and_then(|d| d.place_types.get(&source).copied())
+                        .and_then(|descriptor| descriptor.place_types.get(&source).copied())
                     else {
                         self.unrestricted
                             .parameters

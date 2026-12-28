@@ -185,11 +185,11 @@ fn storage_alignment_proposition(
     minimum: u64,
     maximum: Option<u64>,
 ) -> Option<Proposition> {
-    let ty = subject.scalar_type();
-    if !terminal_psi::StorageLocationQuery::Alignment.admits_result(ty) {
+    let value_type = subject.scalar_type();
+    if !terminal_psi::StorageLocationQuery::Alignment.admits_result(value_type) {
         return None;
     }
-    let integer = ty.as_integer()?;
+    let integer = value_type.as_integer()?;
     let lower_term = ScalarTerm::Integer {
         scalar_type: integer,
         value: semantic_vocabulary::IntegerValue::Unsigned(u128::from(minimum)),
@@ -235,11 +235,11 @@ pub fn structural_observation_upper_bound(
     let (ScalarReadProjection::Alignment, prefix) = path.split_last()? else {
         return None;
     };
-    let ty = subject.scalar_type();
-    if !terminal_psi::StorageLocationQuery::Alignment.admits_result(ty) {
+    let value_type = subject.scalar_type();
+    if !terminal_psi::StorageLocationQuery::Alignment.admits_result(value_type) {
         return None;
     }
-    let integer = ty.as_integer()?;
+    let integer = value_type.as_integer()?;
     let type_index = crate::descriptors::descriptor_lifetimes::StructuralTypeIndex::new(types);
     if prefix.is_empty() {
         let mut geometry = crate::ReferenceStorageGeometry::new(&type_index, |id| {

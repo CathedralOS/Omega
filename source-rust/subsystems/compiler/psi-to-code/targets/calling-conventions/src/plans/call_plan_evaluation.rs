@@ -40,12 +40,12 @@ fn evaluate_signature(
     system_v_arguments: SystemVInputs,
 ) -> Result<CallPlan, PlanDiagnostic> {
     validate_signature_shapes(policy, signature)?;
-    let has_zst_param = signature
+    let has_zst_parameter = signature
         .parameters
         .iter()
         .any(|shape| shape.byte_size == 0 && !borrowed_class(shape.class));
     let has_zst_result = signature.result.is_some_and(|shape| shape.byte_size == 0);
-    let mut plan = if !has_zst_param && !has_zst_result {
+    let mut plan = if !has_zst_parameter && !has_zst_result {
         evaluate_policy_call_plan(policy, signature, system_v_arguments)?
     } else {
         let runtime_signature = CallSignature {
@@ -58,7 +58,7 @@ fn evaluate_signature(
             result: signature.result.filter(|shape| shape.byte_size != 0),
         };
         let mut plan = evaluate_policy_call_plan(policy, &runtime_signature, system_v_arguments)?;
-        if has_zst_param {
+        if has_zst_parameter {
             let mut runtime_parameters = plan.parameters.into_iter();
             plan.parameters = signature
                 .parameters
@@ -1749,7 +1749,7 @@ pub fn evaluate_wasm_canonical_abi_entry(
     signature: &CallSignature,
     flat_param_counts: &[usize],
     flat_result_count: usize,
-    has_memory_bearing_param: bool,
+    has_memory_bearing_parameter: bool,
     has_memory_bearing_result: bool,
 ) -> Result<WasmCanonicalAbiEntryPlan, PlanDiagnostic> {
     if flat_param_counts.len() != signature.parameters.len() {
@@ -1767,8 +1767,10 @@ pub fn evaluate_wasm_canonical_abi_entry(
     }
     let indirect_params = flat_param_count > CANONICAL_ABI_MAX_FLAT_PARAMS;
     let indirect_result = flat_result_count > CANONICAL_ABI_MAX_FLAT_RESULTS;
-    let needs_memory =
-        indirect_params || indirect_result || has_memory_bearing_param || has_memory_bearing_result;
+    let needs_memory = indirect_params
+        || indirect_result
+        || has_memory_bearing_parameter
+        || has_memory_bearing_result;
     Ok(WasmCanonicalAbiEntryPlan {
         call_plan,
         indirect_params,

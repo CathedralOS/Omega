@@ -620,7 +620,7 @@ data ForeignPrivate { value: u32 }";
         let resolved = syntax_trees_to_symbol_resolved_trees::resolve_to_side_table(req);
         assert!(resolved.is_ok());
 
-        let decls = SideTableProductDeclarations::new(
+        let declarations = SideTableProductDeclarations::new(
             Arc::new(resolved.ast),
             Arc::new(resolved.dense_index),
             Arc::new(resolved.side_table),
@@ -629,26 +629,26 @@ data ForeignPrivate { value: u32 }";
         let occ_a = SourceSpan::new(sid_a, Span::new(0, 6));
 
         // Positive: rejoin, same-package schema, cross-package public schema, valid entry + slot.
-        let (rejoined, sel) = decls
+        let (rejoined, sel) = declarations
             .rejoin_product_query_origin(&files, occ_a, Some(occ_a))
             .expect("rejoin succeeds for admitted source");
         assert_eq!(rejoined, occ_a);
         assert_eq!(sel, Some(occ_a));
 
-        let packet = decls
+        let packet = declarations
             .describe_schema(occ_a, b"Packet")
             .expect("same-package public schema resolves");
         assert_eq!(packet.name.as_ref(), "Packet");
-        let local = decls
+        let local = declarations
             .describe_schema(occ_a, b"LocalOnly")
             .expect("same-package private schema resolves");
         assert_eq!(local.name.as_ref(), "LocalOnly");
-        let foreign_pub = decls
+        let foreign_pub = declarations
             .describe_schema(occ_a, b"ForeignPublic")
             .expect("cross-package public schema resolves");
         assert_eq!(foreign_pub.name.as_ref(), "ForeignPublic");
 
-        let entry = decls
+        let entry = declarations
             .describe_entry(
                 occ_a,
                 b"app_entry",
@@ -660,22 +660,22 @@ data ForeignPrivate { value: u32 }";
         assert_eq!(entry.slot.as_ref(), "linux_x86_64::ProgramEntry");
 
         // Negative twins (fail closed):
-        let private_err = decls
+        let private_err = declarations
             .describe_schema(occ_a, b"ForeignPrivate")
             .expect_err("private cross-package schema must be refused");
         assert!(private_err.contains("is not a data declaration visible from"));
 
-        let missing_err = decls
+        let missing_err = declarations
             .describe_schema(occ_a, b"DoesNotExist")
             .expect_err("missing schema must be refused");
         assert!(missing_err.contains("names no data declaration in"));
 
-        let bad_slot_err = decls
+        let bad_slot_err = declarations
             .describe_entry(occ_a, b"app_entry", b"unknown::Slot", &SingleSlotCatalog)
             .expect_err("unknown entry slot must be refused");
         assert!(bad_slot_err.contains("unknown entry slot"));
 
-        let empty_err = decls
+        let empty_err = declarations
             .describe_entry(
                 occ_a,
                 b"",
@@ -686,7 +686,7 @@ data ForeignPrivate { value: u32 }";
         assert!(empty_err.contains("non-empty path and slot"));
 
         let missing_map = crate::source_inputs::SourceMap::default();
-        let rejoin_err = decls
+        let rejoin_err = declarations
             .rejoin_product_query_origin(&missing_map, occ_a, None)
             .expect_err("missing authored source must fail closed");
         assert!(rejoin_err.contains("lost its authored source occurrence"));

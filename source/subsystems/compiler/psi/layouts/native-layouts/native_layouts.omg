@@ -88,7 +88,7 @@ machine select_realization_step(
     realization_index: u64,
     end_index: u64,
     target_tag: u64,
-    matched_idx: u64,
+    matched_index: u64,
     matched_count: u64
 ) -> ForTargetResult
     requires realization_index <= end_index
@@ -105,7 +105,7 @@ machine select_realization_step(
             match realization_index == end_index {
                 true -> {
                     match matched_count == 1u64 {
-                        true -> ForTargetResult { status: FOR_TARGET_OK_SOME, realization_index: matched_idx },
+                        true -> ForTargetResult { status: FOR_TARGET_OK_SOME, realization_index: matched_index },
                         false -> ForTargetResult {
                                 status: FOR_TARGET_ERR_NO_REALIZATION,
                                 realization_index: NOT_FOUND
@@ -115,7 +115,7 @@ machine select_realization_step(
                 false -> {
                     match realization_matches_target(realizations[realization_index], target_tag) {
                         true -> select_realization_step(realizations, realization_index + 1u64, end_index, target_tag, realization_index, matched_count + 1u64),
-                        false -> select_realization_step(realizations, realization_index + 1u64, end_index, target_tag, matched_idx, matched_count)
+                        false -> select_realization_step(realizations, realization_index + 1u64, end_index, target_tag, matched_index, matched_count)
                     }
                 }
             }

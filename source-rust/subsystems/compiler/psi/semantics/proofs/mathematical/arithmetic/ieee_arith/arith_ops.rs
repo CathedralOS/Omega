@@ -48,7 +48,7 @@ pub(in crate::arithmetic) fn emit_ieee_arith_ops(
     let (dec_mk, dec_rec) = (dec_ty + 1, dec_ty + 2);
 
     // 4. Inductive ShrRoundRes := MkShr BinInt Two Two   (q_opt, half, sticky)
-    let shr_ty = push_inductive(
+    let shr_type = push_inductive(
         arena,
         declarations,
         PlainData::new(vec![vec![
@@ -57,7 +57,7 @@ pub(in crate::arithmetic) fn emit_ieee_arith_ops(
             PlainField::Payload(two_t),
         ]])?,
     )?;
-    let (shr_mk, shr_rec) = (shr_ty + 1, shr_ty + 2);
+    let (shr_mk, shr_rec) = (shr_type + 1, shr_type + 2);
 
     // 5. Inductive ExactProd := EPNaN | EPInf Two | EPZero Two | EPFin Two BinPos BinInt
     let ep_ty = push_inductive(
@@ -106,9 +106,9 @@ pub(in crate::arithmetic) fn emit_ieee_arith_ops(
         let prec = (decl_level bin.pos_rec, 0);
         (arrow (decl bin.bin_pos), (decl basic.count))
         := (lam [n: pos_type] {
-            let c0 = (lam [_r: pos_type, ih: ct] (call count_double, (var ih)));
+            let lambda_term_0 = (lam [_r: pos_type, ih: ct] (call count_double, (var ih)));
             let c1s = (lam [_r: pos_type, ih: ct] (call basic.count_s, (call count_double, (var ih))));
-            (apply prec, (lam [_: pos_type] ct), (call basic.count_s, (decl basic.count_z)), c0, c1s, (var n))
+            (apply prec, (lam [_: pos_type] ct), (call basic.count_s, (decl basic.count_z)), lambda_term_0, c1s, (var n))
         })
     }?;
 
@@ -119,13 +119,13 @@ pub(in crate::arithmetic) fn emit_ieee_arith_ops(
             let bi = (decl bin.bin_int);
             let pos_type = (decl bin.bin_pos);
             let two = (two);
-            let shr = (decl shr_ty);
+            let shr = (decl shr_type);
             let crec = (decl_level basic.count_rec, 0);
             let brec = (decl_level bin.bin_int_rec, 0);
             let prec = (decl_level bin.pos_rec, 0);
-            (arrow (decl basic.count), (decl bin.bin_int), (two), (two), (decl shr_ty))
+            (arrow (decl basic.count), (decl bin.bin_int), (two), (two), (decl shr_type))
             := {
-                let fn_ty = (arrow bi, two, two, shr);
+                let function_type = (arrow bi, two, two, shr);
                 (lam [n: ct] {
                     let cz = (expr bind_lams(builder, &[("q", bi), ("h", two), ("s", two)], |builder| {
                         kernel_term!(builder, (call shr_mk, (var q), (var h), (var s)))
@@ -136,22 +136,22 @@ pub(in crate::arithmetic) fn emit_ieee_arith_ops(
                         }))));
                     let cs = (expr bind_lams(
                         builder,
-                        &[("_k", ct), ("ih", fn_ty), ("q", bi), ("h", two), ("s", two)],
+                        &[("_k", ct), ("ih", function_type), ("q", bi), ("h", two), ("s", two)],
                         |builder| {
                             let mb = kernel_term!(builder, (lam [_: bi] shr));
                             let b0 = kernel_term!(builder, (apply (var ih), (decl bin.bin_zero), (two_zero),
         (expr two_or(builder, kernel_term!(builder, (var h)), kernel_term!(builder, (var s))))));
                             let bp = kernel_term!(builder, (lam [a: pos_type] {
-        let p1 = (apply (var ih), (decl bin.bin_zero), (two_one),
+        let multi_argument_application_1 = (apply (var ih), (decl bin.bin_zero), (two_one),
             (expr two_or(builder, kernel_term!(builder, (var h)), kernel_term!(builder, (var s)))));
-        (apply prec, (lam [_: pos_type] shr), p1, (expr p_step(builder, kernel_term!(builder, (two_zero)))),
+        (apply prec, (lam [_: pos_type] shr), multi_argument_application_1, (expr p_step(builder, kernel_term!(builder, (two_zero)))),
             (expr p_step(builder, kernel_term!(builder, (two_one)))), (var a))
     }));
                             let bn = kernel_term!(builder, (lam [_a: pos_type] (call shr_mk, (decl bin.bin_zero), (two_zero), (two_one))));
                             kernel_term!(builder, (apply brec, mb, b0, bp, bn, (var q)))
                         },
                     ));
-                    (apply crec, (lam [_: ct] fn_ty), cz, cs, (var n))
+                    (apply crec, (lam [_: ct] function_type), cz, cs, (var n))
                 })
             }
         }?;
@@ -235,7 +235,7 @@ pub(in crate::arithmetic) fn emit_ieee_arith_ops(
         declaration: basic.count,
         levels: Vec::new(),
     });
-    let scan_ty = push_inductive(
+    let scan_type = push_inductive(
         arena,
         declarations,
         PlainData::new(vec![vec![
@@ -246,7 +246,7 @@ pub(in crate::arithmetic) fn emit_ieee_arith_ops(
             PlainField::Payload(bi_t),
         ]])?,
     )?;
-    let (scan_mk, scan_rec) = (scan_ty + 1, scan_ty + 2);
+    let (scan_mk, scan_rec) = (scan_type + 1, scan_type + 2);
 
     let count_to_bin = define_term! { arena, declarations,
         let ct = (decl basic.count);
@@ -262,17 +262,17 @@ pub(in crate::arithmetic) fn emit_ieee_arith_ops(
     // scan_sig : Count -> BinPos -> ScanState
     //   `scan_sig (p - 1) sig` extracts top `p` bits, half bit, sticky bit, and dropped bit count
     //   in ONE single pass over `sig` (zero call-by-name duplication of `sig`!).
-    let scan_sig = define_term! { arena, declarations, |builder|
+    let scan_signature = define_term! { arena, declarations, |builder|
             let ct = (decl basic.count);
             let pos_type = (decl bin.bin_pos);
             let bi = (decl bin.bin_int);
             let two = (two);
-            let sc = (decl scan_ty);
+            let sc = (decl scan_type);
             let prec = (decl_level bin.pos_rec, 0);
             let screc = (decl_level scan_rec, 0);
             let crec = (decl_level basic.count_rec, 0);
             let brec = (decl_level bin.bin_int_rec, 0);
-            (arrow (decl basic.count), (decl bin.bin_pos), (decl scan_ty))
+            (arrow (decl basic.count), (decl bin.bin_pos), (decl scan_type))
             := {
                 let step_rem_zero = (expr |builder: &Builder<'_>, is_one: bool| kernel_term!(builder, {
         let d_z = (call scan_mk, (decl basic.count_z), (var q),
@@ -341,7 +341,7 @@ pub(in crate::arithmetic) fn emit_ieee_arith_ops(
                     let ct = (decl basic.count);
                     let two = (two);
                     let meaning_type = (decl ieee.ieee_meaning);
-                    let shr = (decl shr_ty);
+                    let shr = (decl shr_type);
                     let sb = (decl basic.split_bits_ty);
                     let bl_ty = (decl basic.bit_list);
                     let brec = (decl_level bin.bin_int_rec, 0);
@@ -477,8 +477,8 @@ pub(in crate::arithmetic) fn emit_ieee_arith_ops(
                         (apply brec, (lam [_: bi] meaning_type), d_zero, d_pos, d_neg,
                             (call arith.bin_sub, (call arith.bin_add, (var exp), (var dr)), emin))
                     });
-                    (apply (decl_level scan_rec, 0), (lam [_: (decl scan_ty)] meaning_type), br_scan,
-                        (call scan_sig, c_fb, (var sig)))
+                    (apply (decl_level scan_rec, 0), (lam [_: (decl scan_type)] meaning_type), br_scan,
+                        (call scan_signature, c_fb, (var sig)))
                 })
     };
 

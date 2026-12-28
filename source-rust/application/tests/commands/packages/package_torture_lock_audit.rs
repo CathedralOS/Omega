@@ -195,15 +195,15 @@ fn four_level_transitive_chain_enforces_direct_visibility_and_executes() {
     let target_name = host_target_name();
     let scratch = TemporaryDirectory::create("torture-four-level-chain", false).unwrap();
     stage_four_level_chain(scratch.path(), target_name);
-    let app_dir = scratch.path().join("app_a");
+    let application_directory = scratch.path().join("app_a");
 
     let update = run_omega(
-        &app_dir,
+        &application_directory,
         &["packages", "update", "--offline", "--target", target_name],
     );
     assert!(update.status.success(), "{}", combined_output(&update));
 
-    let lock_text = fs::read_to_string(app_dir.join("omega.lock")).unwrap();
+    let lock_text = fs::read_to_string(application_directory.join("omega.lock")).unwrap();
     for expected_package in ["app_a", "pkg_b", "pkg_c", "pkg_d"] {
         assert!(
             lock_text.contains(&format!("name \"{expected_package}\"")),
@@ -212,30 +212,34 @@ fn four_level_transitive_chain_enforces_direct_visibility_and_executes() {
     }
 
     let audit = run_omega(
-        &app_dir,
+        &application_directory,
         &["packages", "audit", "--offline", "--target", target_name],
     );
     assert!(audit.status.success(), "{}", combined_output(&audit));
 
     let check = run_omega(
-        &app_dir,
+        &application_directory,
         &["--check", "--offline", "--target", target_name, "build.omg"],
     );
     assert!(check.status.success(), "{}", combined_output(&check));
 
-    let run = run_omega(&app_dir, &["run", "--target", target_name, "build.omg"]);
+    let run = run_omega(
+        &application_directory,
+        &["run", "--target", target_name, "build.omg"],
+    );
     assert!(run.status.success(), "{}", combined_output(&run));
 
     // Negative twins: direct import of transitive-only dependencies must fail closed.
-    let original_app_main = fs::read_to_string(app_dir.join("main.omg")).unwrap();
+    let original_application_main =
+        fs::read_to_string(application_directory.join("main.omg")).unwrap();
     for forbidden_import in [
         "use {d_dep}/main.omg as leaked;\nmachine main() { _ = |leaked|::add_leaf(1); }\n",
         "use {pkg_d}/main.omg as leaked;\nmachine main() { _ = |leaked|::add_leaf(1); }\n",
         "use {c_dep}/main.omg as leaked;\nmachine main() { _ = |leaked|::step_c(); }\n",
     ] {
-        write_file(&app_dir.join("main.omg"), forbidden_import);
+        write_file(&application_directory.join("main.omg"), forbidden_import);
         let rejected = run_omega(
-            &app_dir,
+            &application_directory,
             &["--check", "--offline", "--target", target_name, "build.omg"],
         );
         assert!(
@@ -244,17 +248,20 @@ fn four_level_transitive_chain_enforces_direct_visibility_and_executes() {
             combined_output(&rejected)
         );
     }
-    write_file(&app_dir.join("main.omg"), &original_app_main);
+    write_file(
+        &application_directory.join("main.omg"),
+        &original_application_main,
+    );
 
     // Intermediate package `pkg_b` also cannot bypass `pkg_c` to reach `pkg_d`.
-    let pkg_b_main_path = scratch.path().join("pkg_b/main.omg");
-    let original_pkg_b_main = fs::read_to_string(&pkg_b_main_path).unwrap();
+    let package_b_main_path = scratch.path().join("pkg_b/main.omg");
+    let original_package_b_main = fs::read_to_string(&package_b_main_path).unwrap();
     write_file(
-        &pkg_b_main_path,
+        &package_b_main_path,
         "use {d_dep}/main.omg as leaked;\npublic machine step_b() -> i32 { |leaked|::add_leaf(1) }\n",
     );
     let rejected_mid = run_omega(
-        &app_dir,
+        &application_directory,
         &["packages", "update", "--offline", "--target", target_name],
     );
     assert!(
@@ -262,7 +269,7 @@ fn four_level_transitive_chain_enforces_direct_visibility_and_executes() {
         "intermediate transitive-only import must fail closed:\n{}",
         combined_output(&rejected_mid)
     );
-    write_file(&pkg_b_main_path, &original_pkg_b_main);
+    write_file(&package_b_main_path, &original_package_b_main);
 }
 
 #[test]
@@ -270,15 +277,15 @@ fn four_level_diamond_and_requester_local_alias_shadowing() {
     let target_name = host_target_name();
     let scratch = TemporaryDirectory::create("torture-diamond-shadow", false).unwrap();
     stage_diamond_with_alias_shadowing(scratch.path(), target_name);
-    let app_dir = scratch.path().join("app");
+    let application_directory = scratch.path().join("app");
 
     let update = run_omega(
-        &app_dir,
+        &application_directory,
         &["packages", "update", "--offline", "--target", target_name],
     );
     assert!(update.status.success(), "{}", combined_output(&update));
 
-    let lock_text = fs::read_to_string(app_dir.join("omega.lock")).unwrap();
+    let lock_text = fs::read_to_string(application_directory.join("omega.lock")).unwrap();
     // Every package in the diamond must appear exactly once in the source table.
     let package_entry_count = lock_text.matches("\npackage\nsource\nname \"").count();
     assert_eq!(
@@ -287,49 +294,52 @@ fn four_level_diamond_and_requester_local_alias_shadowing() {
     );
 
     let audit = run_omega(
-        &app_dir,
+        &application_directory,
         &["packages", "audit", "--offline", "--target", target_name],
     );
     assert!(audit.status.success(), "{}", combined_output(&audit));
 
     let check = run_omega(
-        &app_dir,
+        &application_directory,
         &["--check", "--offline", "--target", target_name, "build.omg"],
     );
     assert!(check.status.success(), "{}", combined_output(&check));
 
-    let run = run_omega(&app_dir, &["run", "--target", target_name, "build.omg"]);
+    let run = run_omega(
+        &application_directory,
+        &["run", "--target", target_name, "build.omg"],
+    );
     assert!(run.status.success(), "{}", combined_output(&run));
 
     // Negative twin: duplicate alias inside the same requester must fail closed.
     let duplicate_scratch = TemporaryDirectory::create("torture-duplicate-alias", false).unwrap();
     stage_diamond_with_alias_shadowing(duplicate_scratch.path(), target_name);
-    let duplicate_app = duplicate_scratch.path().join("app");
+    let duplicate_application = duplicate_scratch.path().join("app");
     write_file(
-        &duplicate_app.join("build.omg"),
+        &duplicate_application.join("build.omg"),
         &build_application_file(
             "app",
             target_name,
             &[("../left", "kit"), ("../right", "kit")],
         ),
     );
-    let dup_update = run_omega(
-        &duplicate_app,
+    let duplicate_update = run_omega(
+        &duplicate_application,
         &["packages", "update", "--offline", "--target", target_name],
     );
     assert!(
-        !dup_update.status.success(),
+        !duplicate_update.status.success(),
         "duplicate alias in same requester must fail closed:\n{}",
-        combined_output(&dup_update)
+        combined_output(&duplicate_update)
     );
-    let dup_check = run_omega(
-        &duplicate_app,
+    let duplicate_check = run_omega(
+        &duplicate_application,
         &["--check", "--offline", "--target", target_name, "build.omg"],
     );
     assert!(
-        !dup_check.status.success(),
+        !duplicate_check.status.success(),
         "duplicate alias in same requester must fail closed in --check:\n{}",
-        combined_output(&dup_check)
+        combined_output(&duplicate_check)
     );
 }
 
@@ -356,9 +366,9 @@ fn build_vs_product_edge_isolation() {
         "public machine product_answer() -> i32 { 77 }\n",
     );
 
-    let app_dir = scratch.path().join("app");
+    let application_directory = scratch.path().join("app");
     write_file(
-        &app_dir.join("build.omg"),
+        &application_directory.join("build.omg"),
         r#"use {omega}/build/dependency.omg;
 machine build(plan: @mutable BuildPlan) {
     mutable tool_req: DependencyDescription = |dependency|::from_source(Source::Path { location: "../build_tool" });
@@ -394,25 +404,28 @@ machine build(plan: @mutable BuildPlan) {{
     );
     let valid_main = "use {runtime_kit}/main.omg as runtime_kit;\nmachine main() {\n    _ = |runtime_kit|::product_answer();\n}\n";
 
-    write_file(&app_dir.join("stage.omg"), &valid_stage);
-    write_file(&app_dir.join("main.omg"), valid_main);
+    write_file(&application_directory.join("stage.omg"), &valid_stage);
+    write_file(&application_directory.join("main.omg"), valid_main);
 
     let check = run_omega(
-        &app_dir,
+        &application_directory,
         &["--check", "--offline", "--target", target_name, "build.omg"],
     );
     assert!(check.status.success(), "{}", combined_output(&check));
 
-    let run = run_omega(&app_dir, &["run", "--target", target_name, "build.omg"]);
+    let run = run_omega(
+        &application_directory,
+        &["run", "--target", target_name, "build.omg"],
+    );
     assert!(run.status.success(), "{}", combined_output(&run));
 
     // Negative twin 1: Product attempting to import Build-only dependency `{tool_kit}` must fail closed.
     write_file(
-        &app_dir.join("main.omg"),
+        &application_directory.join("main.omg"),
         "use {tool_kit}/main.omg as leaked_tool;\nmachine main() {\n    _ = |leaked_tool|::build_flag();\n}\n",
     );
     let product_leak = run_omega(
-        &app_dir,
+        &application_directory,
         &["--check", "--offline", "--target", target_name, "build.omg"],
     );
     assert!(
@@ -420,7 +433,7 @@ machine build(plan: @mutable BuildPlan) {{
         "Product must not import Build-only dependency:\n{}",
         combined_output(&product_leak)
     );
-    write_file(&app_dir.join("main.omg"), valid_main);
+    write_file(&application_directory.join("main.omg"), valid_main);
 
     // Negative twin 2: Build stage attempting to import its own Product dependency `{runtime_kit}` must fail closed.
     let leaking_stage = format!(
@@ -439,9 +452,9 @@ machine build(plan: @mutable BuildPlan) {{
 }}
 "#
     );
-    write_file(&app_dir.join("stage.omg"), &leaking_stage);
+    write_file(&application_directory.join("stage.omg"), &leaking_stage);
     let build_leak = run_omega(
-        &app_dir,
+        &application_directory,
         &["--check", "--offline", "--target", target_name, "build.omg"],
     );
     assert!(
@@ -471,15 +484,15 @@ fn tamper_controls_refuse_single_byte_source_and_lockfile_digest_mutations() {
     let target_name = host_target_name();
     let scratch = TemporaryDirectory::create("torture-tamper-controls", false).unwrap();
     stage_four_level_chain(scratch.path(), target_name);
-    let app_dir = scratch.path().join("app_a");
+    let application_directory = scratch.path().join("app_a");
 
     let update = run_omega(
-        &app_dir,
+        &application_directory,
         &["packages", "update", "--offline", "--target", target_name],
     );
     assert!(update.status.success(), "{}", combined_output(&update));
 
-    let lock_path = app_dir.join("omega.lock");
+    let lock_path = application_directory.join("omega.lock");
     let original_lock_bytes = fs::read(&lock_path).unwrap();
     let original_lock_text = String::from_utf8(original_lock_bytes.clone()).unwrap();
 
@@ -496,7 +509,7 @@ fn tamper_controls_refuse_single_byte_source_and_lockfile_digest_mutations() {
         assert_ne!(mutated_leaf, original_leaf_main);
         write_file(&leaf_main_path, &mutated_leaf);
         let check_tampered = run_omega(
-            &app_dir,
+            &application_directory,
             &["--check", "--offline", "--target", target_name, "build.omg"],
         );
         assert!(
@@ -517,7 +530,7 @@ fn tamper_controls_refuse_single_byte_source_and_lockfile_digest_mutations() {
     let original_mid_build = fs::read_to_string(&mid_build_path).unwrap();
     write_file(&mid_build_path, &format!("{original_mid_build} "));
     let check_mid_tampered = run_omega(
-        &app_dir,
+        &application_directory,
         &["--check", "--offline", "--target", target_name, "build.omg"],
     );
     assert!(
@@ -561,7 +574,7 @@ fn tamper_controls_refuse_single_byte_source_and_lockfile_digest_mutations() {
         fs::write(&lock_path, &mutated_lock).unwrap();
 
         let check_tampered = run_omega(
-            &app_dir,
+            &application_directory,
             &["--check", "--offline", "--target", target_name, "build.omg"],
         );
         assert!(
@@ -571,7 +584,7 @@ fn tamper_controls_refuse_single_byte_source_and_lockfile_digest_mutations() {
         );
 
         let audit_tampered = run_omega(
-            &app_dir,
+            &application_directory,
             &["packages", "audit", "--offline", "--target", target_name],
         );
         // `packages audit` is observational across compiler upgrades (it checks fresh
@@ -594,34 +607,34 @@ fn tamper_controls_refuse_single_byte_source_and_lockfile_digest_mutations() {
     fs::write(&lock_path, &original_lock_bytes).unwrap();
 
     // Control D: a dependency's own `omega.lock` carries zero authority for its consumer.
-    let pkg_d_dir = scratch.path().join("pkg_d");
-    let lock_pkg_d = run_omega(
-        &pkg_d_dir,
+    let package_d_directory = scratch.path().join("pkg_d");
+    let lock_package_d = run_omega(
+        &package_d_directory,
         &["packages", "update", "--offline", "--target", target_name],
     );
     assert!(
-        lock_pkg_d.status.success(),
+        lock_package_d.status.success(),
         "{}",
-        combined_output(&lock_pkg_d)
+        combined_output(&lock_package_d)
     );
-    assert!(pkg_d_dir.join("omega.lock").is_file());
+    assert!(package_d_directory.join("omega.lock").is_file());
 
     let other_target = if target_name == "linux_arm64" {
         "linux_x86_64"
     } else {
         "linux_arm64"
     };
-    let lock_pkg_d_other = run_omega(
-        &pkg_d_dir,
+    let lock_package_d_other = run_omega(
+        &package_d_directory,
         &["packages", "update", "--offline", "--target", other_target],
     );
     assert!(
-        lock_pkg_d_other.status.success(),
+        lock_package_d_other.status.success(),
         "{}",
-        combined_output(&lock_pkg_d_other)
+        combined_output(&lock_package_d_other)
     );
-    let check_other_on_app = run_omega(
-        &app_dir,
+    let check_other_on_application = run_omega(
+        &application_directory,
         &[
             "--check",
             "--offline",
@@ -631,14 +644,14 @@ fn tamper_controls_refuse_single_byte_source_and_lockfile_digest_mutations() {
         ],
     );
     assert!(
-        !check_other_on_app.status.success(),
+        !check_other_on_application.status.success(),
         "dependency lockfile must not grant target acceptance to consumer:\n{}",
-        combined_output(&check_other_on_app)
+        combined_output(&check_other_on_application)
     );
 
     // Baseline check still passes cleanly once restored.
     let restored_check = run_omega(
-        &app_dir,
+        &application_directory,
         &["--check", "--offline", "--target", target_name, "build.omg"],
     );
     assert!(
@@ -670,18 +683,18 @@ public machine public_entry() -> u64 { 7u64 }
 "#;
     write_file(&scratch.path().join("vault/main.omg"), valid_vault_main);
 
-    let app_dir = scratch.path().join("consumer");
+    let application_directory = scratch.path().join("consumer");
     write_file(
-        &app_dir.join("build.omg"),
+        &application_directory.join("build.omg"),
         &build_application_file("consumer", target_name, &[("../vault", "vault")]),
     );
     let valid_consumer_main =
         "use {vault}/main.omg as vault;\nmachine main() {\n    _ = |vault|::public_entry();\n}\n";
-    write_file(&app_dir.join("main.omg"), valid_consumer_main);
+    write_file(&application_directory.join("main.omg"), valid_consumer_main);
 
     // Positive baseline.
     let baseline_update = run_omega(
-        &app_dir,
+        &application_directory,
         &["packages", "update", "--offline", "--target", target_name],
     );
     assert!(
@@ -690,7 +703,7 @@ public machine public_entry() -> u64 { 7u64 }
         combined_output(&baseline_update)
     );
     let baseline_check = run_omega(
-        &app_dir,
+        &application_directory,
         &["--check", "--offline", "--target", target_name, "build.omg"],
     );
     assert!(
@@ -700,7 +713,7 @@ public machine public_entry() -> u64 { 7u64 }
     );
 
     // Remove lock so each negative twin is checked cleanly against current source.
-    fs::remove_file(app_dir.join("omega.lock")).unwrap();
+    fs::remove_file(application_directory.join("omega.lock")).unwrap();
 
     // Negative twins 1-4: consumer attempting to access private type, private domain,
     // private trait, or private machine across package boundary.
@@ -735,9 +748,9 @@ public machine public_entry() -> u64 { 7u64 }
         ),
     ];
     for (label, consumer_source) in forbidden_consumer_cases {
-        write_file(&app_dir.join("main.omg"), consumer_source);
+        write_file(&application_directory.join("main.omg"), consumer_source);
         let rejected = run_omega(
-            &app_dir,
+            &application_directory,
             &["--check", "--offline", "--target", target_name, "build.omg"],
         );
         assert!(
@@ -746,7 +759,7 @@ public machine public_entry() -> u64 { 7u64 }
             combined_output(&rejected)
         );
     }
-    write_file(&app_dir.join("main.omg"), valid_consumer_main);
+    write_file(&application_directory.join("main.omg"), valid_consumer_main);
 
     // Negative twin 5: public API in `vault` leaking a private type in its signature must fail closed.
     write_file(
@@ -756,7 +769,7 @@ public machine public_entry() -> u64 { 7u64 }
         ),
     );
     let leaked_api_update = run_omega(
-        &app_dir,
+        &application_directory,
         &["packages", "update", "--offline", "--target", target_name],
     );
     assert!(
@@ -844,11 +857,11 @@ fn packages_update_and_audit_produce_byte_identical_lockfile_and_report() {
     let target_name = host_target_name();
     let scratch = TemporaryDirectory::create("torture-lock-determinism", false).unwrap();
     stage_diamond_with_alias_shadowing(scratch.path(), target_name);
-    let app_dir = scratch.path().join("app");
-    let lock_path = app_dir.join("omega.lock");
+    let application_directory = scratch.path().join("app");
+    let lock_path = application_directory.join("omega.lock");
 
     let first_update = run_omega(
-        &app_dir,
+        &application_directory,
         &["packages", "update", "--offline", "--target", target_name],
     );
     assert!(
@@ -861,7 +874,7 @@ fn packages_update_and_audit_produce_byte_identical_lockfile_and_report() {
     // Cold re-generation from scratch (no prior lock) must be byte-identical.
     fs::remove_file(&lock_path).unwrap();
     let cold_second_update = run_omega(
-        &app_dir,
+        &application_directory,
         &["packages", "update", "--offline", "--target", target_name],
     );
     assert!(
@@ -878,7 +891,7 @@ fn packages_update_and_audit_produce_byte_identical_lockfile_and_report() {
     // Warm re-generation from an existing lock must stabilize and stay byte-identical
     // across repeated `omega packages update` runs.
     let warm_first_update = run_omega(
-        &app_dir,
+        &application_directory,
         &["packages", "update", "--offline", "--target", target_name],
     );
     assert!(
@@ -889,7 +902,7 @@ fn packages_update_and_audit_produce_byte_identical_lockfile_and_report() {
     let lock_after_warm_first = fs::read(&lock_path).unwrap();
 
     let warm_second_update = run_omega(
-        &app_dir,
+        &application_directory,
         &["packages", "update", "--offline", "--target", target_name],
     );
     assert!(
@@ -905,7 +918,7 @@ fn packages_update_and_audit_produce_byte_identical_lockfile_and_report() {
 
     // Running `omega packages audit` twice must be byte-identical and leave omega.lock untouched.
     let first_audit = run_omega(
-        &app_dir,
+        &application_directory,
         &["packages", "audit", "--offline", "--target", target_name],
     );
     assert!(
@@ -914,7 +927,7 @@ fn packages_update_and_audit_produce_byte_identical_lockfile_and_report() {
         combined_output(&first_audit)
     );
     let second_audit = run_omega(
-        &app_dir,
+        &application_directory,
         &["packages", "audit", "--offline", "--target", target_name],
     );
     assert!(

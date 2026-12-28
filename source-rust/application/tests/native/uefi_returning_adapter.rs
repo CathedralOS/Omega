@@ -17,12 +17,13 @@ fn library_root() -> PathBuf {
         .join("source/library")
 }
 
-fn omega_cmd(dir: &Path) -> Command {
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_omega"));
-    cmd.current_dir(dir)
+fn omega_command(directory: &Path) -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_omega"));
+    command
+        .current_dir(directory)
         .env("OMEGA_LIBRARY_ROOT", library_root())
         .stdin(Stdio::null());
-    cmd
+    command
 }
 
 #[test]
@@ -69,7 +70,7 @@ machine build(builder: @mutable BuildPlan) {
 }
 "#;
 
-    let main = r#"use {omega}/language/core/memory/backing.omg as backing;
+    let main_source = r#"use {omega}/language/core/memory/backing.omg as backing;
 use {omega}/language/core/memory/region.omg as region;
 use {omega}/language/core/authority/process_authority.omg as process;
 use {system}/entry/platforms/uefi/x86_64/entry.omg as firmware;
@@ -219,15 +220,15 @@ machine semantic_entry(
         &[
             ("build.omg", stage_build),
             ("configure.omg", configure),
-            ("main.omg", main),
+            ("main.omg", main_source),
         ],
     );
-    let direct_dir = scratch.path().join("direct");
+    let direct_directory = scratch.path().join("direct");
     let psi_file = scratch.path().join("uefi_returning.psi");
 
-    let direct = omega_cmd(scratch.path())
+    let direct = omega_command(scratch.path())
         .args(["build", "--target", "uefi_x86_64", "--build-dir"])
-        .arg(&direct_dir)
+        .arg(&direct_directory)
         .arg("build.omg")
         .output()
         .unwrap();
@@ -237,7 +238,7 @@ machine semantic_entry(
         String::from_utf8_lossy(&direct.stdout),
         String::from_utf8_lossy(&direct.stderr),
     );
-    let direct_pe = std::fs::read(direct_dir.join("uefi_returning.exe")).unwrap();
+    let direct_pe = std::fs::read(direct_directory.join("uefi_returning.exe")).unwrap();
     let pe_offset = u32::from_le_bytes(direct_pe[0x3c..0x40].try_into().unwrap()) as usize;
     assert_eq!(&direct_pe[pe_offset..pe_offset + 6], b"PE\0\0\x64\x86");
     let subsystem = u16::from_le_bytes(
@@ -247,7 +248,7 @@ machine semantic_entry(
     );
     assert_eq!(subsystem, 10, "expected IMAGE_SUBSYSTEM_EFI_APPLICATION");
 
-    let emitted = omega_cmd(scratch.path())
+    let emitted = omega_command(scratch.path())
         .args(["--target", "uefi_x86_64", "--emit-psi"])
         .arg(&psi_file)
         .arg("build.omg")
@@ -333,7 +334,7 @@ machine semantic_entry(
     );
 
     // Replay saved Psi with an absent library root and confirm byte-identical PE32+.
-    let replay_dir = scratch.path().join("replayed");
+    let replay_directory = scratch.path().join("replayed");
     let replay = Command::new(env!("CARGO_BIN_EXE_omega"))
         .current_dir(scratch.path())
         .env("OMEGA_LIBRARY_ROOT", scratch.path().join("absent-library"))
@@ -345,7 +346,7 @@ machine semantic_entry(
             "uefi_x86_64",
             "--build-dir",
         ])
-        .arg(&replay_dir)
+        .arg(&replay_directory)
         .arg(&psi_file)
         .output()
         .unwrap();
@@ -355,7 +356,7 @@ machine semantic_entry(
         String::from_utf8_lossy(&replay.stdout),
         String::from_utf8_lossy(&replay.stderr),
     );
-    let replayed_pe = std::fs::read(replay_dir.join("omega-program.exe")).unwrap();
+    let replayed_pe = std::fs::read(replay_directory.join("omega-program.exe")).unwrap();
     assert_eq!(
         replayed_pe, direct_pe,
         "replayed UEFI PE32+ must be byte-identical to direct build"
@@ -410,7 +411,7 @@ machine build(builder: @mutable BuildPlan) {{
 "#
     );
 
-    let main = r#"use {omega}/language/core/memory/backing.omg as backing;
+    let main_source = r#"use {omega}/language/core/memory/backing.omg as backing;
 use {omega}/language/core/memory/region.omg as region;
 use {omega}/language/core/authority/process_authority.omg as process;
 use {omega}/language/core/process/program_image.omg as program_image;
@@ -795,12 +796,12 @@ public machine main()
         &[
             ("build.omg", stage_build),
             ("configure.omg", &configure),
-            ("main.omg", main),
+            ("main.omg", main_source),
         ],
     );
 
     // 1. Run via Psi (`omega run`).
-    let psi_run = omega_cmd(scratch.path())
+    let psi_run = omega_command(scratch.path())
         .args(["run", "build.omg"])
         .output()
         .unwrap();
@@ -812,10 +813,10 @@ public machine main()
     );
 
     // 2. Build and execute natively on the host target.
-    let out_dir = scratch.path().join("native-out");
-    let native_build = omega_cmd(scratch.path())
+    let output_directory = scratch.path().join("native-out");
+    let native_build = omega_command(scratch.path())
         .args(["build", "--build-dir"])
-        .arg(&out_dir)
+        .arg(&output_directory)
         .arg("build.omg")
         .output()
         .unwrap();
@@ -825,12 +826,15 @@ public machine main()
         String::from_utf8_lossy(&native_build.stdout),
         String::from_utf8_lossy(&native_build.stderr),
     );
-    let exe = if cfg!(windows) {
-        out_dir.join("uefi_grants_host_check.exe")
+    let executable_path = if cfg!(windows) {
+        output_directory.join("uefi_grants_host_check.exe")
     } else {
-        out_dir.join("uefi_grants_host_check")
+        output_directory.join("uefi_grants_host_check")
     };
-    let native_run = Command::new(&exe).stdin(Stdio::null()).output().unwrap();
+    let native_run = Command::new(&executable_path)
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
     assert!(
         native_run.status.success(),
         "native execution failed (code {:?}):\nstdout:\n{}\nstderr:\n{}",
@@ -1089,24 +1093,24 @@ machine semantic_entry(
 }
 "#;
 
-    for (label, main, expected_reason) in [
+    for (label, main_source, expected_reason) in [
         ("ungranted-extent", ungranted_main, "Backed"),
         ("exceed-ceiling", exceed_ceiling_main, "reaches"),
         ("missing-effect", missing_effect_main, "StandardOutput"),
     ] {
         let scratch = program::project::stage(
             &format!("uefi-returning-neg-{label}"),
-            &[("build.omg", build), ("main.omg", main)],
+            &[("build.omg", build), ("main.omg", main_source)],
         );
-        let out = omega_cmd(scratch.path())
+        let command_output = omega_command(scratch.path())
             .args(["build", "--target", "uefi_x86_64", "build.omg"])
             .output()
             .unwrap();
-        let stderr = String::from_utf8_lossy(&out.stderr);
+        let stderr = String::from_utf8_lossy(&command_output.stderr);
         assert!(
-            !out.status.success(),
+            !command_output.status.success(),
             "negative twin `{label}` must be rejected:\nstdout:\n{}\nstderr:\n{stderr}",
-            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&command_output.stdout),
         );
         assert!(
             stderr.contains(expected_reason)
@@ -1259,13 +1263,13 @@ machine semantic_entry(
             ("main.omg", missing_stdout_main),
         ],
     );
-    let out = omega_cmd(scratch.path())
+    let command_output = omega_command(scratch.path())
         .args(["build", "--target", "uefi_x86_64", "build.omg"])
         .output()
         .unwrap();
-    let stderr = String::from_utf8_lossy(&out.stderr);
+    let stderr = String::from_utf8_lossy(&command_output.stderr);
     assert!(
-        !out.status.success(),
+        !command_output.status.success(),
         "withholding dependency reach from system must be rejected:\n{stderr}",
     );
     assert!(

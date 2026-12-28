@@ -121,7 +121,7 @@ impl PrivateFilesystemOutputs {
                     Mode::empty(),
                     ResolveFlags::IN_ROOT | ResolveFlags::NO_MAGICLINKS,
                 ) {
-                    Ok(fd) => std::fs::File::from(fd),
+                    Ok(file_descriptor) => std::fs::File::from(file_descriptor),
                     Err(rustix::io::Errno::NOENT | rustix::io::Errno::NOTDIR) => {
                         files.push(None);
                         continue;
@@ -382,10 +382,10 @@ pub(super) mod linux {
     }
 
     pub(super) fn send_root(sender: &impl AsFd, root: &impl AsFd) -> io::Result<()> {
-        let fds = [root.as_fd()];
+        let file_descriptors = [root.as_fd()];
         let mut space = [MaybeUninit::uninit(); rustix::cmsg_space!(ScmRights(1))];
         let mut control = SendAncillaryBuffer::new(&mut space);
-        if !control.push(SendAncillaryMessage::ScmRights(&fds)) {
+        if !control.push(SendAncillaryMessage::ScmRights(&file_descriptors)) {
             return Err(io::ErrorKind::InvalidData.into());
         }
         let sent = sendmsg(
@@ -423,8 +423,8 @@ pub(super) mod linux {
             let RecvAncillaryMessage::ScmRights(fds) = message else {
                 return Err(io::ErrorKind::InvalidData.into());
             };
-            for fd in fds {
-                if root.replace(fd).is_some() {
+            for file_descriptor in fds {
+                if root.replace(file_descriptor).is_some() {
                     return Err(io::ErrorKind::InvalidData.into());
                 }
             }
@@ -474,7 +474,7 @@ mod tests {
                 ..Default::default()
             };
             assert!(
-                matches!(Setup::new(Path::new("."), fixture, PrivateFilesystemPurpose::NativeTest), Err(e) if e.kind() == io::ErrorKind::InvalidInput)
+                matches!(Setup::new(Path::new("."), fixture, PrivateFilesystemPurpose::NativeTest), Err(setup_error) if setup_error.kind() == io::ErrorKind::InvalidInput)
             );
         }
     }
@@ -490,7 +490,7 @@ mod tests {
             ..Default::default()
         };
         assert!(
-            matches!(Setup::new(Path::new("."), fixture, PrivateFilesystemPurpose::NativeTest), Err(e) if e.kind() == io::ErrorKind::InvalidInput)
+            matches!(Setup::new(Path::new("."), fixture, PrivateFilesystemPurpose::NativeTest), Err(setup_error) if setup_error.kind() == io::ErrorKind::InvalidInput)
         );
     }
 
@@ -528,18 +528,21 @@ mod tests {
             outputs.paths.iter().collect::<Vec<_>>(),
             vec![b"dir/out.txt".as_slice(), b"dir/sub/extra.txt".as_slice()]
         );
-        let dirs: Vec<&[u8]> = setup
+        let directory_paths: Vec<&[u8]> = setup
             .contents
             .directories
             .iter()
-            .map(|c| c.as_bytes())
+            .map(|component| component.as_bytes())
             .collect();
-        assert_eq!(dirs, vec![b"dir".as_slice(), b"dir/sub".as_slice()]);
+        assert_eq!(
+            directory_paths,
+            vec![b"dir".as_slice(), b"dir/sub".as_slice()]
+        );
         let flags: Vec<(&[u8], bool)> = setup
             .contents
             .files
             .iter()
-            .map(|(name, _, ro)| (name.as_bytes(), *ro))
+            .map(|(name, _, read_only)| (name.as_bytes(), *read_only))
             .collect();
         assert_eq!(
             flags,

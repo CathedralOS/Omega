@@ -735,10 +735,10 @@ mod tests {
 
         let mut unknown_footprint = Footprint::default();
         unknown_footprint.write_unit(RegisterUnitId(1));
-        let err = unknown_footprint
+        let error = unknown_footprint
             .finish(&model)
             .expect_err("unrecognized VectorLane unit must still fail closed");
-        assert!(err.to_string().contains("no calling-plan identity"));
+        assert!(error.to_string().contains("no calling-plan identity"));
     }
 
     #[test]

@@ -639,7 +639,7 @@ mod tests {
     #[test]
     fn contains_walks_handle_leaves_cycles_and_overflow_above_inline_cap() {
         let scalar = StructuralTypeId::new(1).unwrap();
-        let param = StructuralTypeId::new(2).unwrap();
+        let parameter = StructuralTypeId::new(2).unwrap();
         let reference = StructuralTypeId::new(3).unwrap();
         let cycle_plain_a = StructuralTypeId::new(4).unwrap();
         let cycle_plain_b = StructuralTypeId::new(5).unwrap();
@@ -688,11 +688,11 @@ mod tests {
         ));
         assert!(!structural_type_has_borrowed_storage_by(lookup, scalar));
 
-        assert!(structural_type_contains_reference_by(lookup, param));
+        assert!(structural_type_contains_reference_by(lookup, parameter));
         assert!(!structural_type_contains_concrete_reference_by(
-            lookup, param
+            lookup, parameter
         ));
-        assert!(structural_type_has_borrowed_storage_by(lookup, param));
+        assert!(structural_type_has_borrowed_storage_by(lookup, parameter));
 
         assert!(structural_type_contains_reference_by(lookup, reference));
         assert!(structural_type_contains_concrete_reference_by(

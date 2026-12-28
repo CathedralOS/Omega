@@ -5,7 +5,7 @@
 // - `boolean_ieee_and_conversion_lowering.omg`: IEEE float and scalar conversion lowering
 // - `compare.omg`: scalar comparison instruction selection
 //
-use {native_abstract_operations}/abstract_operation_program.omg as ir;
+use {native_abstract_operations}/abstract_operation_program.omg;
 
 // 1:1 port of instruction-selection `selection/scalar_graph/arithmetic/`:
 //   - `boolean_value.rs`: comparison signedness, materialize-boolean selection,
@@ -17,9 +17,9 @@ public const SCALAR_BOOL: u64 = 0u64;
 public const SCALAR_INT: u64 = 1u64;
 public const SCALAR_OTHER: u64 = 2u64;
 
-public const PRED_EQUAL: u64 = |ir|::COMPARE_EQUAL as u64;
-public const PRED_LESS_THAN: u64 = |ir|::COMPARE_LESS_THAN as u64;
-public const PRED_LESS_OR_EQUAL: u64 = |ir|::COMPARE_LESS_OR_EQUAL as u64;
+public const PRED_EQUAL: u64 = |abstract_operation_program|::COMPARE_EQUAL as u64;
+public const PRED_LESS_THAN: u64 = |abstract_operation_program|::COMPARE_LESS_THAN as u64;
+public const PRED_LESS_OR_EQUAL: u64 = |abstract_operation_program|::COMPARE_LESS_OR_EQUAL as u64;
 
 public const MAT_EQ: u64 = 0u64;
 public const MAT_I64_LT: u64 = 1u64;
@@ -99,17 +99,17 @@ public machine plan_immediate_compare(
         true -> PRED_LESS_THAN,
         false -> predicate
     };
-    let eff_imm: u64 = match rewrite_le_to_lt {
+    let eff_immediate: u64 = match rewrite_le_to_lt {
         true -> immediate + 1u64,
         false -> immediate
     };
-    let cmp_kind: u64 = match eff_imm == 0u64 {
+    let cmp_kind: u64 = match eff_immediate == 0u64 {
         true -> CMP_ZERO,
         false -> CMP_IMM
     };
     ImmediateComparePlan {
         cmp_kind: cmp_kind,
-        effective_imm: eff_imm,
+        effective_imm: eff_immediate,
         materialize_kind: materialize_comparison(eff_pred, signed)
     }
 }
@@ -156,19 +156,19 @@ public machine eval_mixed_integer_compare(
             match left_signed == right_signed {
                 true -> eval_cmp_64(left, right, predicate, left_signed),
                 false -> {
-                    let signed_val: u64 = match left_signed {
+                    let signed_value: u64 = match left_signed {
                         true -> left,
                         false -> right
                     };
                     let signed_left_order: bool8 = left_signed && predicate != PRED_EQUAL;
-                    let sign_cond: u64 = match signed_left_order {
+                    let sign_condition: u64 = match signed_left_order {
                         true ->
-                            match eval_cmp_64(0u64, signed_val, PRED_LESS_OR_EQUAL, true) {
+                            match eval_cmp_64(0u64, signed_value, PRED_LESS_OR_EQUAL, true) {
                                 true -> 1u64,
                                 false -> 0u64
                             },
                         false ->
-                            match eval_cmp_64(signed_val, 0u64, PRED_LESS_THAN, true) {
+                            match eval_cmp_64(signed_value, 0u64, PRED_LESS_THAN, true) {
                                 true -> 1u64,
                                 false -> 0u64
                             }
@@ -178,8 +178,8 @@ public machine eval_mixed_integer_compare(
                         false -> 0u64
                     };
                     match signed_left_order {
-                        true -> sign_cond <= raw,
-                        false -> sign_cond < raw
+                        true -> sign_condition <= raw,
+                        false -> sign_condition < raw
                     }
                 }
             }

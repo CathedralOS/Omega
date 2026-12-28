@@ -85,7 +85,7 @@ pub(crate) fn emit(
                 .try_into()
                 .map_err(|_| SelectedInstructionError::custody())?,
         );
-        let layout_ptr = super::super::push_scratch(
+        let layout_pointer = super::super::push_scratch(
             &mut builder.registers,
             builder.class,
             IntegerSign::Unsigned,
@@ -101,7 +101,7 @@ pub(crate) fn emit(
                 },
             },
             address_key,
-            &[layout_ptr],
+            &[layout_pointer],
             provenance.clone(),
         )?;
         let load_instruction = selected_instructions::SelectedInstructionId(
@@ -111,7 +111,7 @@ pub(crate) fn emit(
                 .try_into()
                 .map_err(|_| SelectedInstructionError::custody())?,
         );
-        let entry_addr = super::super::push_scratch(
+        let entry_address = super::super::push_scratch(
             &mut builder.registers,
             builder.class,
             IntegerSign::Unsigned,
@@ -122,7 +122,7 @@ pub(crate) fn emit(
         builder.emit(
             SelectedInstructionKind::Load64 { byte_offset: 0 },
             load_key,
-            &[layout_ptr, entry_addr],
+            &[layout_pointer, entry_address],
             provenance,
         )?;
         builder.emit(
@@ -130,7 +130,7 @@ pub(crate) fn emit(
                 operation: RegisterOperation::ModelSpecificWrite,
             },
             write_key,
-            &[index_register, entry_addr],
+            &[index_register, entry_address],
             operation_provenance(row, vec![index]),
         )?;
         return Ok(true);
@@ -330,8 +330,10 @@ mod tests {
             msr_row.operation = OperationId::new(2).unwrap();
             msr_row.result = None;
             msr_row.kind = msr_kind.clone();
-            let index_reg = builder.register(index, site, u32_ty).unwrap();
-            builder.definitions.push((index, index_reg, site, u32_ty));
+            let index_register = builder.register(index, site, u32_ty).unwrap();
+            builder
+                .definitions
+                .push((index, index_register, site, u32_ty));
             assert!(emit(0, &msr_row, builder).unwrap());
             assert_eq!(builder.instructions.len(), 3);
             assert_eq!(
@@ -342,16 +344,16 @@ mod tests {
                     },
                 }
             );
-            let layout_ptr = builder.instructions[0].operands[0].virtual_register;
+            let layout_pointer = builder.instructions[0].operands[0].virtual_register;
             assert_eq!(
                 builder.instructions[1].kind,
                 SelectedInstructionKind::Load64 { byte_offset: 0 }
             );
             assert_eq!(
                 builder.instructions[1].operands[0].virtual_register,
-                layout_ptr
+                layout_pointer
             );
-            let entry_addr = builder.instructions[1].operands[1].virtual_register;
+            let entry_address = builder.instructions[1].operands[1].virtual_register;
             assert_eq!(
                 builder.instructions[2].kind,
                 SelectedInstructionKind::RegisterAccess {
@@ -360,11 +362,11 @@ mod tests {
             );
             assert_eq!(
                 builder.instructions[2].operands[0].virtual_register,
-                index_reg
+                index_register
             );
             assert_eq!(
                 builder.instructions[2].operands[1].virtual_register,
-                entry_addr
+                entry_address
             );
         });
 
@@ -373,8 +375,10 @@ mod tests {
             msr_row.operation = OperationId::new(2).unwrap();
             msr_row.result = None;
             msr_row.kind = msr_kind.clone();
-            let index_reg = builder.register(index, site, u32_ty).unwrap();
-            builder.definitions.push((index, index_reg, site, u32_ty));
+            let index_register = builder.register(index, site, u32_ty).unwrap();
+            builder
+                .definitions
+                .push((index, index_register, site, u32_ty));
             assert!(
                 emit(0, &msr_row, builder).is_err(),
                 "aarch64 must refuse x86-64 sealed MSR entry write"

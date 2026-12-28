@@ -70,14 +70,22 @@ impl Excerpt {
     }
 }
 
-fn write_statement(out: &mut Excerpt, statement: &Proposition) -> fmt::Result {
+fn write_statement(output_excerpt: &mut Excerpt, statement: &Proposition) -> fmt::Result {
     match statement {
-        Proposition::IntegerMathLessOrEqual(left, right) => math_relation(out, left, " <= ", right),
-        Proposition::IntegerMathLessThan(left, right) => math_relation(out, left, " < ", right),
-        Proposition::IntegerMathEqual(left, right) => math_relation(out, left, " == ", right),
-        Proposition::Equal(left, right) => scalar_relation(out, left, " == ", right),
-        Proposition::LessThan(left, right) => scalar_relation(out, left, " < ", right),
-        Proposition::LessOrEqual(left, right) => scalar_relation(out, left, " <= ", right),
+        Proposition::IntegerMathLessOrEqual(left, right) => {
+            math_relation(output_excerpt, left, " <= ", right)
+        }
+        Proposition::IntegerMathLessThan(left, right) => {
+            math_relation(output_excerpt, left, " < ", right)
+        }
+        Proposition::IntegerMathEqual(left, right) => {
+            math_relation(output_excerpt, left, " == ", right)
+        }
+        Proposition::Equal(left, right) => scalar_relation(output_excerpt, left, " == ", right),
+        Proposition::LessThan(left, right) => scalar_relation(output_excerpt, left, " < ", right),
+        Proposition::LessOrEqual(left, right) => {
+            scalar_relation(output_excerpt, left, " <= ", right)
+        }
         Proposition::DeclarationIdentity(identity)
             if let Some((ty, left, right)) = identity.integer_subjects()
                 && let Some(bits) = ty.bits() =>
@@ -86,9 +94,9 @@ fn write_statement(out: &mut Excerpt, statement: &Proposition) -> fmt::Result {
                 IntegerSign::Unsigned => 'u',
                 IntegerSign::Signed => 'i',
             };
-            write!(out, "Identity<{sign}{bits}>(")?;
-            scalar_relation(out, left, ", ", right)?;
-            out.write_char(')')
+            write!(output_excerpt, "Identity<{sign}{bits}>(")?;
+            scalar_relation(output_excerpt, left, ", ", right)?;
+            output_excerpt.write_char(')')
         }
         Proposition::Truth
         | Proposition::Falsehood
@@ -110,32 +118,32 @@ fn write_statement(out: &mut Excerpt, statement: &Proposition) -> fmt::Result {
         | Proposition::Boxed(_)
         | Proposition::Universal { .. }
         | Proposition::PortWritten { .. }
-        | Proposition::ModelSpecificWritten { .. } => write!(out, "{statement:?}"),
+        | Proposition::ModelSpecificWritten { .. } => write!(output_excerpt, "{statement:?}"),
     }
 }
 
 fn scalar_relation(
-    out: &mut Excerpt,
+    output_excerpt: &mut Excerpt,
     left: &ScalarTerm,
     op: &str,
     right: &ScalarTerm,
 ) -> fmt::Result {
-    scalar(out, left)?;
-    out.write_str(op)?;
-    scalar(out, right)
+    scalar(output_excerpt, left)?;
+    output_excerpt.write_str(op)?;
+    scalar(output_excerpt, right)
 }
 
-fn scalar(out: &mut Excerpt, term: &ScalarTerm) -> fmt::Result {
+fn scalar(output_excerpt: &mut Excerpt, term: &ScalarTerm) -> fmt::Result {
     match term {
-        ScalarTerm::Value { id, .. } => write!(out, "%{}", id.get()),
+        ScalarTerm::Value { id, .. } => write!(output_excerpt, "%{}", id.get()),
         ScalarTerm::Integer {
             value: IntegerValue::Unsigned(value),
             ..
-        } => write!(out, "{value}"),
+        } => write!(output_excerpt, "{value}"),
         ScalarTerm::Integer {
             value: IntegerValue::Signed(value),
             ..
-        } => write!(out, "{value}"),
+        } => write!(output_excerpt, "{value}"),
         ScalarTerm::DeclarationApplication { .. }
         | ScalarTerm::Application { .. }
         | ScalarTerm::StructuralRead { .. }
@@ -177,35 +185,37 @@ fn scalar(out: &mut Excerpt, term: &ScalarTerm) -> fmt::Result {
         | ScalarTerm::SaturatingIntegerMultiply { .. }
         | ScalarTerm::ByteSequencePredicate { .. }
         | ScalarTerm::WideInteger { .. }
-        | ScalarTerm::IeeeFloatBits { .. } => write!(out, "{term:?}"),
+        | ScalarTerm::IeeeFloatBits { .. } => write!(output_excerpt, "{term:?}"),
     }
 }
 
 fn math_relation(
-    out: &mut Excerpt,
+    output_excerpt: &mut Excerpt,
     left: &IntegerMathTerm,
     op: &str,
     right: &IntegerMathTerm,
 ) -> fmt::Result {
-    math_term(out, left, 0)?;
-    out.write_str(op)?;
-    math_term(out, right, 0)
+    math_term(output_excerpt, left, 0)?;
+    output_excerpt.write_str(op)?;
+    math_term(output_excerpt, right, 0)
 }
 
-fn math_term(out: &mut Excerpt, term: &IntegerMathTerm, depth: usize) -> fmt::Result {
+fn math_term(output_excerpt: &mut Excerpt, term: &IntegerMathTerm, depth: usize) -> fmt::Result {
     // Cap nesting depth so pathological trees do not blow the stack before hitting `EXCERPT_LIMIT`.
     if depth == 8 {
-        return out.write_char('…');
+        return output_excerpt.write_char('…');
     }
     let (left, operator, right) = match term {
         IntegerMathTerm::IntegerLiteral(literal) => {
             if literal.negative() {
-                out.write_char('-')?;
+                output_excerpt.write_char('-')?;
             }
-            return write!(out, "{}", literal.magnitude());
+            return write!(output_excerpt, "{}", literal.magnitude());
         }
-        IntegerMathTerm::MathValue { value, .. } => return write!(out, "%{}", value.get()),
-        IntegerMathTerm::Embed(term) => return scalar(out, term),
+        IntegerMathTerm::MathValue { value, .. } => {
+            return write!(output_excerpt, "%{}", value.get());
+        }
+        IntegerMathTerm::Embed(term) => return scalar(output_excerpt, term),
         IntegerMathTerm::Add(left, right) => (left, " + ", right),
         IntegerMathTerm::Subtract(left, right) => (left, " - ", right),
         IntegerMathTerm::Multiply(left, right) => (left, " * ", right),
@@ -213,9 +223,9 @@ fn math_term(out: &mut Excerpt, term: &IntegerMathTerm, depth: usize) -> fmt::Re
         IntegerMathTerm::Quotient(left, right) => (left, " / ", right),
         IntegerMathTerm::Remainder(left, right) => (left, " % ", right),
     };
-    out.write_char('(')?;
-    math_term(out, left, depth + 1)?;
-    out.write_str(operator)?;
-    math_term(out, right, depth + 1)?;
-    out.write_char(')')
+    output_excerpt.write_char('(')?;
+    math_term(output_excerpt, left, depth + 1)?;
+    output_excerpt.write_str(operator)?;
+    math_term(output_excerpt, right, depth + 1)?;
+    output_excerpt.write_char(')')
 }

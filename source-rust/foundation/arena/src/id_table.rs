@@ -101,12 +101,12 @@ impl<Id: NumericId, T> IdTable<Id, T> {
             }
             let offset =
                 usize::try_from(offset_u64).map_err(|_| IdTableBuildError::SpanOverflow)?;
-            let target_len = offset
+            let target_length = offset
                 .checked_add(1)
                 .ok_or(IdTableBuildError::SpanOverflow)?;
-            if target_len > values.capacity() {
+            if target_length > values.capacity() {
                 values
-                    .try_reserve(target_len - values.len())
+                    .try_reserve(target_length - values.len())
                     .map_err(|_| IdTableBuildError::AllocationFailed)?;
             }
             if offset > values.len() {
@@ -283,12 +283,12 @@ impl<Id> Eq for IdSet<Id> {}
 impl<Id> IdSet<Id> {
     #[inline]
     fn trimmed_words(&self) -> &[u64] {
-        let len = self
+        let used_word_count = self
             .words
             .iter()
             .rposition(|&word| word != 0)
             .map_or(0, |index| index + 1);
-        &self.words[..len]
+        &self.words[..used_word_count]
     }
 
     #[inline]
@@ -656,13 +656,13 @@ mod tests {
     fn set_handles_sparse_and_extreme_u64_identities_without_dense_growth() {
         let dense_edge = id(DENSE_BIT_LIMIT - 1);
         let sparse_edge = id(DENSE_BIT_LIMIT);
-        let tampered_op = id(0x00ff_0000_0000_0001);
-        let max_id = id(u64::MAX);
+        let tampered_operation = id(0x00ff_0000_0000_0001);
+        let maximum_id = id(u64::MAX);
 
         let mut set = IdSet::new();
-        assert!(set.insert(tampered_op));
-        assert!(!set.insert(tampered_op));
-        assert!(set.insert(max_id));
+        assert!(set.insert(tampered_operation));
+        assert!(!set.insert(tampered_operation));
+        assert!(set.insert(maximum_id));
         assert!(set.insert(sparse_edge));
         assert!(set.insert(id(7)));
         assert!(set.insert(dense_edge));
@@ -672,17 +672,23 @@ mod tests {
         assert!(set.contains(id(7)));
         assert!(set.contains(dense_edge));
         assert!(set.contains(sparse_edge));
-        assert!(set.contains(tampered_op));
-        assert!(set.contains(max_id));
+        assert!(set.contains(tampered_operation));
+        assert!(set.contains(maximum_id));
         assert!(!set.contains(id(DENSE_BIT_LIMIT + 1)));
         assert_eq!(
             set.iter().collect::<Vec<_>>(),
-            vec![id(7), dense_edge, sparse_edge, tampered_op, max_id]
+            vec![
+                id(7),
+                dense_edge,
+                sparse_edge,
+                tampered_operation,
+                maximum_id
+            ]
         );
 
         let mut other = IdSet::new();
         other.insert(id(2));
-        other.insert(tampered_op);
+        other.insert(tampered_operation);
         other.insert(id(DENSE_BIT_LIMIT + 42));
         set.union_with(&other);
         assert_eq!(
@@ -693,14 +699,14 @@ mod tests {
                 dense_edge,
                 sparse_edge,
                 id(DENSE_BIT_LIMIT + 42),
-                tampered_op,
-                max_id,
+                tampered_operation,
+                maximum_id,
             ]
         );
 
-        assert!(set.remove(tampered_op));
-        assert!(!set.remove(tampered_op));
-        assert!(!set.contains(tampered_op));
+        assert!(set.remove(tampered_operation));
+        assert!(!set.remove(tampered_operation));
+        assert!(!set.contains(tampered_operation));
         assert_eq!(set.len(), 6);
 
         let mut equal_set = IdSet::new();
@@ -710,7 +716,7 @@ mod tests {
             dense_edge,
             sparse_edge,
             id(DENSE_BIT_LIMIT + 42),
-            max_id,
+            maximum_id,
         ] {
             equal_set.insert(member);
         }

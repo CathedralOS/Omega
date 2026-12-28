@@ -166,10 +166,10 @@ public machine sig_runtime_parameter_position(
         !erased_positions_fit(param_count, erased, erased_len) -> PositionResult { found: false, position: 0u64 },
         erased_len == 0u64 -> PositionResult { found: true, position: source },
         _ -> {
-            let hit: IndexLookup = find_erased_position(erased, 0u64, erased_len, source);
-            match hit.found || hit.index > source {
+            let index_lookup: IndexLookup = find_erased_position(erased, 0u64, erased_len, source);
+            match index_lookup.found || index_lookup.index > source {
                 true -> PositionResult { found: false, position: 0u64 },
-                false -> PositionResult { found: true, position: source - hit.index }
+                false -> PositionResult { found: true, position: source - index_lookup.index }
             }
         }
     };

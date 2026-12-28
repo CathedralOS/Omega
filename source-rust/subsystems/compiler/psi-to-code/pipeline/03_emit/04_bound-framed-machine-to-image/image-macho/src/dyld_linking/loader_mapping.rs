@@ -262,8 +262,8 @@ pub(crate) fn validate_macho_container_mapping(
                             return Err(invalid());
                         }
                     } else {
-                        let sym_bytes = nsyms.checked_mul(16).ok_or_else(invalid)?;
-                        region(bytes, symoff, sym_bytes)?;
+                        let symbol_bytes = nsyms.checked_mul(16).ok_or_else(invalid)?;
+                        region(bytes, symoff, symbol_bytes)?;
                         region(bytes, stroff, strsize)?;
                     }
                 }
@@ -280,12 +280,14 @@ pub(crate) fn validate_macho_container_mapping(
                     }
                 }
                 if kind == 0x1d {
-                    let sig_off = usize::try_from(word(command, 8)?).map_err(|_| invalid())?;
-                    let sig_size = usize::try_from(word(command, 12)?).map_err(|_| invalid())?;
-                    if sig_size == 0 {
+                    let code_signature_offset =
+                        usize::try_from(word(command, 8)?).map_err(|_| invalid())?;
+                    let signature_size =
+                        usize::try_from(word(command, 12)?).map_err(|_| invalid())?;
+                    if signature_size == 0 {
                         return Err(invalid());
                     }
-                    region(bytes, sig_off, sig_size)?;
+                    region(bytes, code_signature_offset, signature_size)?;
                 }
             }
         }

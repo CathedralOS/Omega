@@ -27,7 +27,8 @@ public trait ScalarElementViewsTests {
 
 public machine test_scalar_element_view_read_decodes_and_rejects_mismatches()
     satisfies ScalarElementViewsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable rt_pool: |body|::RuntimeIndexPool;
     mutable rt_pool_rows: [|body|::RuntimeIndex; 64];
     mutable locals: |homes|::Locals;
@@ -140,7 +141,8 @@ public machine test_scalar_element_view_read_decodes_and_rejects_mismatches()
 
 public machine test_mutable_element_view_write_and_view_call_matching()
     satisfies ScalarElementViewsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable rt_pool: |body|::RuntimeIndexPool;
     mutable rt_pool_rows: [|body|::RuntimeIndex; 64];
     mutable locals: |homes|::Locals;
@@ -329,7 +331,8 @@ public machine test_mutable_element_view_write_and_view_call_matching()
 
 public machine test_affine_mutable_element_view_local_place_lifecycle()
     satisfies ScalarElementViewsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Wire payload:
     //   [0..4)   primitive scalar u8
     //   [4..33)  place declarations: count=1u32, place_id=1u64, PLACE_OPERATION_RESULT(2), producer_op=7u64, storage_type=2u64
@@ -383,7 +386,7 @@ public machine test_affine_mutable_element_view_local_place_lifecycle()
     |fixtures|::require_true(locals.slots[0].multiplicity == |tags|::MULTIPLICITY_AFFINE);
 
     // Negative twin: unrestricted OperationResultPrefix against an affine mutable view place must fail closed.
-    let bad_res: |results|::DecodeOperationResult = |results|::DecodeOperationResult {
+    let bad_result: |results|::DecodeOperationResult = |results|::DecodeOperationResult {
         code: |results|::OK,
         prefix: |results|::OperationResultPrefix {
             slot_id: 1u64,
@@ -392,10 +395,10 @@ public machine test_affine_mutable_element_view_local_place_lifecycle()
         },
         ..
     };
-    |fixtures|::require_true(!|homes|::establish(@bad_res, 7u64, @mutable locals).live);
+    |fixtures|::require_true(!|homes|::establish(@bad_result, 7u64, @mutable locals).live);
 
     // Positive: affine OperationResultPrefix activates the place in locals.roots and finish_reference releases it cleanly.
-    let good_res: |results|::DecodeOperationResult = |results|::DecodeOperationResult {
+    let good_result: |results|::DecodeOperationResult = |results|::DecodeOperationResult {
         code: |results|::OK,
         prefix: |results|::OperationResultPrefix {
             slot_id: 1u64,
@@ -404,7 +407,7 @@ public machine test_affine_mutable_element_view_local_place_lifecycle()
         },
         ..
     };
-    |fixtures|::require_true(|homes|::establish(@good_res, 7u64, @mutable locals).live);
+    |fixtures|::require_true(|homes|::establish(@good_result, 7u64, @mutable locals).live);
     |fixtures|::require_true(|sets|::contains (locals.roots, 1u64));
     |fixtures|::require_true(|homes|::add_open_view(@mutable locals, 1u64));
     locals.slots[0].origin = 2u64;
@@ -414,7 +417,8 @@ public machine test_affine_mutable_element_view_local_place_lifecycle()
 
 public machine test_establish_element_view_from_embedded_record_array()
     satisfies ScalarElementViewsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable rt_pool: |body|::RuntimeIndexPool;
     mutable rt_pool_rows: [|body|::RuntimeIndex; 64];
     // Place 1: record with u64 field 10 at slot 0 and embedded [u8; 4] field 20 at slots 1..5.
@@ -592,7 +596,8 @@ public machine test_establish_element_view_from_embedded_record_array()
 
 public machine test_mutable_element_view_subslice()
     satisfies ScalarElementViewsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable rt_pool: |body|::RuntimeIndexPool;
     mutable rt_pool_rows: [|body|::RuntimeIndex; 64];
     mutable locals: |homes|::Locals;
@@ -710,7 +715,8 @@ public machine test_mutable_element_view_subslice()
 
 public machine test_record_view_declarations_read_write_subslice_and_borrow()
     satisfies ScalarElementViewsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable rt_pool: |body|::RuntimeIndexPool;
     mutable rt_pool_rows: [|body|::RuntimeIndex; 64];
     // Wire payload for packed record Mix { a: u8 (id=1, identity=10), b: u32 (id=2, identity=11), c: u8 (id=3, identity=12) }:
@@ -1089,7 +1095,8 @@ public machine test_record_view_declarations_read_write_subslice_and_borrow()
 
 public machine test_record_view_whole_element_copy()
     satisfies ScalarElementViewsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable rt_pool: |body|::RuntimeIndexPool;
     mutable rt_pool_rows: [|body|::RuntimeIndex; 64];
     mutable rr_pool: |body|::RecordResultPool;
@@ -1319,7 +1326,8 @@ public machine test_record_view_whole_element_copy()
 
 public machine test_byte_sequence_literal_decode_and_aliasing()
     satisfies ScalarElementViewsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable rt_pool: |body|::RuntimeIndexPool;
     mutable rt_pool_rows: [|body|::RuntimeIndex; 64];
     mutable locals: |homes|::Locals;
@@ -1595,7 +1603,8 @@ public machine test_byte_sequence_literal_decode_and_aliasing()
 
 public machine test_nested_record_view_multi_segment_read_and_write()
     satisfies ScalarElementViewsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable rt_pool: |body|::RuntimeIndexPool;
     mutable rt_pool_rows: [|body|::RuntimeIndex; 64];
     // Place 1: @mutable [Outer] where Outer { inner: Inner { x: u8 (0,1B), y: u32 (4,4B) }, tag: u8 (8,1B) }, stride=12.
@@ -1800,7 +1809,8 @@ public machine test_nested_record_view_multi_segment_read_and_write()
 
 public machine test_byte_equal_decode_and_fail_closed()
     satisfies ScalarElementViewsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable locals: |homes|::Locals;
     locals.count = 2u64;
     locals.slots[0u64] = |homes|::Place {
@@ -1852,23 +1862,31 @@ public machine test_byte_equal_decode_and_fail_closed()
     |fixtures|::require_true(cursor_position.offset == 44u64 && operation.left == 1u64 && operation.right == 2u64 && index.measurement == 10u64
         && index.end == 11u64);
     // Negative twins: truncated input, non-bool result.
-    mutable bad_pos: |cursor|::Cursor = |cursor|::Cursor { offset: 0u64 };
+    mutable bad_position: |cursor|::Cursor = |cursor|::Cursor { offset: 0u64 };
     |fixtures|::require_true(!|element_views|::read_byte_equal(
         @wire[..20u64],
-        @mutable bad_pos,
+        @mutable bad_position,
         @mutable operation,
         @locals,
         @mutable pool,
         @mutable pool_rows[..]
     ));
     operation.result.scalar_type = |body|::unsigned_type(64);
-    bad_pos.offset = 0u64;
-    |fixtures|::require_true(!|element_views|::read_byte_equal(@wire[..], @mutable bad_pos, @mutable operation, @locals, @mutable pool, @mutable pool_rows[..]));
+    bad_position.offset = 0u64;
+    |fixtures|::require_true(!|element_views|::read_byte_equal(
+        @wire[..],
+        @mutable bad_position,
+        @mutable operation,
+        @locals,
+        @mutable pool,
+        @mutable pool_rows[..]
+    ));
 }
 
 public machine test_byte_sequence_equal_encodes_decodes_and_rejects_invalid()
     satisfies ScalarElementViewsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable locals: |homes|::Locals;
     locals.count = 2;
     locals.total = 4;
@@ -1898,49 +1916,71 @@ public machine test_byte_sequence_equal_encodes_decodes_and_rejects_invalid()
         },
         ..
     };
-    let left_arg: |operands|::StructuralArgument = |operands|::StructuralArgument { place: 1, access: |tags|::ACCESS_SHARED_BORROW, .. };
-    let right_arg: |operands|::StructuralArgument = |operands|::StructuralArgument { place: 2, access: |tags|::ACCESS_SHARED_BORROW, .. };
+    let left_argument: |operands|::StructuralArgument = |operands|::StructuralArgument { place: 1, access: |tags|::ACCESS_SHARED_BORROW, .. };
+    let right_argument: |operands|::StructuralArgument = |operands|::StructuralArgument { place: 2, access: |tags|::ACCESS_SHARED_BORROW, .. };
     mutable buf: [u8; 64];
     mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0, role: 0 };
-    |fixtures|::require_true(|structural|::encode_byte_sequence_equal(@mutable writer, @mutable buf[..], @left_arg, 10, @right_arg, 11) == 0u8);
+    |fixtures|::require_true(|structural|::encode_byte_sequence_equal(@mutable writer, @mutable buf[..], @left_argument, 10, @right_argument, 11) == 0u8);
     |fixtures|::require_true(buf[0] == |structural|::OP_BYTE_SEQUENCE_EQUAL);
 
-    mutable pos: |cursor|::Cursor = |cursor|::Cursor { offset: 1 };
+    mutable cursor_2: |cursor|::Cursor = |cursor|::Cursor { offset: 1 };
     mutable rt_pool: |body|::RuntimeIndexPool;
     mutable rt_pool_rows: [|body|::RuntimeIndex; 64];
-    mutable op: |body|::ScalarOperation = |body|::ScalarOperation {
+    mutable scalar_operation: |body|::ScalarOperation = |body|::ScalarOperation {
         id: 41,
         kind: |structural|::OP_BYTE_SEQUENCE_EQUAL,
         result: |body|::ScalarValue { id: 42, scalar_type: |body|::boolean_type() },
         ..
     };
-    |fixtures|::require_true(|element_views|::read_byte_equal(@buf[..], @mutable pos, @mutable op, @locals, @mutable rt_pool, @mutable rt_pool_rows[..]));
-    |fixtures|::require_true(pos.offset == writer.offset && op.left == 1 && op.right == 2);
-    |fixtures|::require_true(|body|::get_runtime_index(@rt_pool, @rt_pool_rows[..], op.runtime_index_slot).measurement == 10 && |body|::get_runtime_index(
+    |fixtures|::require_true(|element_views|::read_byte_equal(
+        @buf[..],
+        @mutable cursor_2,
+        @mutable scalar_operation,
+        @locals,
+        @mutable rt_pool,
+        @mutable rt_pool_rows[..]
+    ));
+    |fixtures|::require_true(cursor_2.offset == writer.offset && scalar_operation.left == 1 && scalar_operation.right == 2);
+    |fixtures|::require_true(|body|::get_runtime_index(@rt_pool, @rt_pool_rows[..], scalar_operation.runtime_index_slot).measurement == 10 && |body|::get_runtime_index(
         @rt_pool,
         @rt_pool_rows[..],
-        op.runtime_index_slot
+        scalar_operation.runtime_index_slot
     ).end == 11);
 
     // Negative twins: zero length refuses encode; non-boolean result and non-byte-view refuse decode.
     mutable bad_writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0, role: 0 };
-    |fixtures|::require_true(|structural|::encode_byte_sequence_equal(@mutable bad_writer, @mutable buf[..], @left_arg, 0, @right_arg, 11) != 0u8);
-    pos.offset = 1;
+    |fixtures|::require_true(|structural|::encode_byte_sequence_equal(@mutable bad_writer, @mutable buf[..], @left_argument, 0, @right_argument, 11) != 0u8);
+    cursor_2.offset = 1;
     mutable bad_op: |body|::ScalarOperation = |body|::ScalarOperation {
         id: 43,
         kind: |structural|::OP_BYTE_SEQUENCE_EQUAL,
         result: |body|::ScalarValue { id: 44, scalar_type: |body|::unsigned_type(64) },
         ..
     };
-    |fixtures|::require_true(!|element_views|::read_byte_equal(@buf[..], @mutable pos, @mutable bad_op, @locals, @mutable rt_pool, @mutable rt_pool_rows[..]));
+    |fixtures|::require_true(!|element_views|::read_byte_equal(
+        @buf[..],
+        @mutable cursor_2,
+        @mutable bad_op,
+        @locals,
+        @mutable rt_pool,
+        @mutable rt_pool_rows[..]
+    ));
     locals.slots[1].byte_view = false;
-    pos.offset = 1;
-    |fixtures|::require_true(!|element_views|::read_byte_equal(@buf[..], @mutable pos, @mutable op, @locals, @mutable rt_pool, @mutable rt_pool_rows[..]));
+    cursor_2.offset = 1;
+    |fixtures|::require_true(!|element_views|::read_byte_equal(
+        @buf[..],
+        @mutable cursor_2,
+        @mutable scalar_operation,
+        @locals,
+        @mutable rt_pool,
+        @mutable rt_pool_rows[..]
+    ));
 }
 
 public machine test_projected_fixed_array_length_twins()
     satisfies ScalarElementViewsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable locals: |homes|::Locals;
     locals.count = 1;
     locals.total = 4;
@@ -1975,34 +2015,49 @@ public machine test_projected_fixed_array_length_twins()
     wire[9] = 1u8;
     wire[13] = |places|::SEG_FIELD;
     wire[14] = 10u8;
-    mutable pos: |cursor|::Cursor = |cursor|::Cursor { offset: 0 };
+    mutable cursor_2: |cursor|::Cursor = |cursor|::Cursor { offset: 0 };
     mutable rt_pool: |body|::RuntimeIndexPool;
     mutable rt_pool_rows: [|body|::RuntimeIndex; 64];
-    mutable op: |body|::ScalarOperation = |body|::ScalarOperation {
+    mutable scalar_operation: |body|::ScalarOperation = |body|::ScalarOperation {
         id: 51,
         kind: |structural|::OP_FIXED_ARRAY_LENGTH,
         result: |body|::ScalarValue { id: 52, scalar_type: |body|::unsigned_type(64) },
         ..
     };
     // Positive twin: projected fixed array length yields array_dims[0] == 2.
-    |fixtures|::require_true(|element_views|::read_collection(@wire[..], @mutable pos, @mutable op, @locals, @mutable rt_pool, @mutable rt_pool_rows[..]));
-    |fixtures|::require_true(pos.offset == wire.length && op.kind == |body|::INTEGER_CONSTANT && op.constant == 2);
+    |fixtures|::require_true(|element_views|::read_collection(
+        @wire[..],
+        @mutable cursor_2,
+        @mutable scalar_operation,
+        @locals,
+        @mutable rt_pool,
+        @mutable rt_pool_rows[..]
+    ));
+    |fixtures|::require_true(cursor_2.offset == wire.length && scalar_operation.kind == |body|::INTEGER_CONSTANT && scalar_operation.constant == 2);
 
     // Negative twin: non-array field (array_rank == 0) refuses.
     locals.members[0].array_rank = 0u8;
-    pos.offset = 0;
-    op = |body|::ScalarOperation {
+    cursor_2.offset = 0;
+    scalar_operation = |body|::ScalarOperation {
         id: 53,
         kind: |structural|::OP_FIXED_ARRAY_LENGTH,
         result: |body|::ScalarValue { id: 54, scalar_type: |body|::unsigned_type(64) },
         ..
     };
-    |fixtures|::require_true(!|element_views|::read_collection(@wire[..], @mutable pos, @mutable op, @locals, @mutable rt_pool, @mutable rt_pool_rows[..]));
+    |fixtures|::require_true(!|element_views|::read_collection(
+        @wire[..],
+        @mutable cursor_2,
+        @mutable scalar_operation,
+        @locals,
+        @mutable rt_pool,
+        @mutable rt_pool_rows[..]
+    ));
 }
 
 public machine test_byte_sequence_write_wire_twins()
     satisfies ScalarElementViewsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let u8_wire: |places|::ScalarTypeWire = |body|::scalar_type_to_wire(|body|::unsigned_type(8));
     mutable locals: |homes|::Locals;
     locals.count = 1;
@@ -2073,11 +2128,18 @@ public machine test_byte_sequence_write_wire_twins()
     // Negative twin 3: shared access tag on destination fails closed.
     wire[8] = |tags|::ACCESS_SHARED_BORROW;
     pos.offset = 0;
-    mutable bad_acc: |body|::ScalarOperation = |body|::ScalarOperation {
+    mutable shared_destination_write: |body|::ScalarOperation = |body|::ScalarOperation {
         id: 15u64,
         kind: |structural|::OP_BYTE_SEQUENCE_WRITE,
         result: |body|::ScalarValue { scalar_type: |body|::unit_result_type(), .. },
         ..
     };
-    |fixtures|::require_true(!|element_views|::write_element_view(@wire[..], @mutable pos, @mutable bad_acc, @locals, @mutable rt_pool, @mutable rt_rows[..]));
+    |fixtures|::require_true(!|element_views|::write_element_view(
+        @wire[..],
+        @mutable pos,
+        @mutable shared_destination_write,
+        @locals,
+        @mutable rt_pool,
+        @mutable rt_rows[..]
+    ));
 }

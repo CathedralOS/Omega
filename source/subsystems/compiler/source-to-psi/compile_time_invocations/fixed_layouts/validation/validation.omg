@@ -3,7 +3,7 @@
 // Mirrors `source-rust/subsystems/compiler/source-to-psi/compile_time_invocations/fixed_layouts/validation.rs` 1:1.
 
 use {psi_layouts_geometry}/geometry.omg as geom;
-use {psi_layouts_geometry}/overlay.omg as ov;
+use {psi_layouts_geometry}/overlay.omg;
 
 public const ENTRY_AT: u8 = 0u8;
 public const ENTRY_BITS: u8 = 1u8;
@@ -233,22 +233,22 @@ machine fail_record(
 
 machine bytes_to_bit_pos(
     byte_offset: u64
-) -> |ov|::BitPos {
-    let hi: u64 = byte_offset >> 61u64;
-    let lo: u64 = (byte_offset & 0x1FFF_FFFF_FFFF_FFFFu64) *% 8u64;
-    |ov|::bit_pos(hi, lo)
+) -> |overlay|::BitPos {
+    let upper_bound: u64 = byte_offset >> 61u64;
+    let lower_bound: u64 = (byte_offset & 0x1FFF_FFFF_FFFF_FFFFu64) *% 8u64;
+    |overlay|::bit_pos(upper_bound, lower_bound)
 }
 
 machine add_u64_to_bit_pos(
-    position: |ov|::BitPos,
+    position: |overlay|::BitPos,
     delta_bits: u64
-) -> |ov|::BitPos {
-    let lo: u64 = position.lo +% delta_bits;
-    let carry: u64 = match lo < position.lo {
+) -> |overlay|::BitPos {
+    let lower_bound: u64 = position.lo +% delta_bits;
+    let carry: u64 = match lower_bound < position.lo {
         true -> 1u64,
         false -> 0u64
     };
-    |ov|::bit_pos(position.hi +% carry, lo)
+    |overlay|::bit_pos(position.hi +% carry, lower_bound)
 }
 
 machine init_key_index_loop(
@@ -385,18 +385,18 @@ machine lookup_schema_key(
     let outcome: LookupIndex = match span == 0u64 {
         true -> LookupIndex { found: false, index: 0u64 },
         false -> {
-            let span_m1: u64 = span - 1u64;
+            let span_minus_one: u64 = span - 1u64;
             let half: u64 = span / 2u64;
-            match half <= span_m1 && half < array.length - lo {
+            match half <= span_minus_one && half < array.length - lo {
                 false -> LookupIndex { found: false, index: 0u64 },
                 true -> {
-                    let mid: u64 = lo + half;
-                    let mid_key: u64 = array[mid].key;
+                    let midpoint: u64 = lo + half;
+                    let mid_key: u64 = array[midpoint].key;
                     match mid_key == target {
-                        true -> LookupIndex { found: true, index: array[mid].index },
+                        true -> LookupIndex { found: true, index: array[midpoint].index },
                         false ->
                             match mid_key < target {
-                                true -> lookup_schema_key(array, mid + 1u64, span_m1 - half, target),
+                                true -> lookup_schema_key(array, midpoint + 1u64, span_minus_one - half, target),
                                 false -> lookup_schema_key(array, lo, half, target)
                             }
                     }
@@ -678,7 +678,7 @@ machine emit_be_fragment_bytes_loop(
     field_key: u64,
     field_has_group: bool8,
     field_group: u64,
-    spans: @mutable [|ov|::FieldBits],
+    spans: @mutable [|overlay|::FieldBits],
     span_count: u64
 ) -> ByteEmitOutcome
     requires container_bytes >= 1u64 && dest_bit_cur <= dest_bit_end && span_count <= spans.length
@@ -705,10 +705,10 @@ machine emit_be_fragment_bytes_loop(
                         false -> ByteEmitOutcome { ok: false, span_count: span_count },
                         true -> {
                             let phys_byte: u64 = container +% ((container_bytes - 1u64) -% byte_in_container);
-                            let base_bit: |ov|::BitPos = bytes_to_bit_pos(phys_byte);
-                            let s_pos: |ov|::BitPos = add_u64_to_bit_pos(base_bit, bit_in_byte);
-                            let e_pos: |ov|::BitPos = add_u64_to_bit_pos(s_pos, chunk);
-                            spans[span_count] = |ov|::FieldBits {
+                            let base_bit: |overlay|::BitPos = bytes_to_bit_pos(phys_byte);
+                            let s_pos: |overlay|::BitPos = add_u64_to_bit_pos(base_bit, bit_in_byte);
+                            let e_pos: |overlay|::BitPos = add_u64_to_bit_pos(s_pos, chunk);
+                            spans[span_count] = |overlay|::FieldBits {
                                 start: s_pos,
                                 end: e_pos,
                                 field: field_key,
@@ -749,7 +749,7 @@ machine validate_fragments_loop(
     field_has_group: bool8,
     field_group: u64,
     next_source: u64,
-    spans: @mutable [|ov|::FieldBits],
+    spans: @mutable [|overlay|::FieldBits],
     span_count: u64
 ) -> FragCheckOutcome
     requires end <= field_entries.length && index <= end && span_count <= spans.length
@@ -763,7 +763,7 @@ machine validate_fragments_loop(
         _ -> {
             let current_entry: ReturnedRecordEntry = field_entries[index].entry;
             let bytes: u64 = current_entry.container_width / 8u64;
-            let dest: |geom|::CheckedU64 = |geom|::checked_add_u64(current_entry.destination_lsb, current_entry.width);
+            let destination: |geom|::CheckedU64 = |geom|::checked_add_u64(current_entry.destination_lsb, current_entry.width);
             let source: |geom|::CheckedU64 = |geom|::checked_add_u64(current_entry.source_lsb, current_entry.width);
             let limit: |geom|::CheckedU64 = |geom|::checked_add_u64(current_entry.offset_or_container, bytes);
             match {
@@ -773,15 +773,15 @@ machine validate_fragments_loop(
                     },
                 bytes == 0 || current_entry.container_width % 8u64 != 0 || current_entry.width == 0 || !limit.ok || limit.value > record_size ->
                     FragCheckOutcome { error: VAL_ERR_INVALID_FRAGMENT, span_count: span_count },
-                !dest.ok || dest.value > current_entry.container_width || !source.ok || source.value > numeric_bit_width || current_entry.source_lsb < next_source ->
+                !destination.ok || destination.value > current_entry.container_width || !source.ok || source.value > numeric_bit_width || current_entry.source_lsb < next_source ->
                     FragCheckOutcome { error: VAL_ERR_INVALID_FRAGMENT, span_count: span_count },
                 current_entry.source_lsb > next_source -> FragCheckOutcome { error: VAL_ERR_INCOMPLETE_FRAGMENTS, span_count: span_count },
                 span_count == spans.length -> FragCheckOutcome { error: VAL_ERR_CAPACITY, span_count: span_count },
                 little_endian -> {
-                    let base: |ov|::BitPos = bytes_to_bit_pos(current_entry.offset_or_container);
-                    spans[span_count] = |ov|::FieldBits {
+                    let base: |overlay|::BitPos = bytes_to_bit_pos(current_entry.offset_or_container);
+                    spans[span_count] = |overlay|::FieldBits {
                         start: add_u64_to_bit_pos(base, current_entry.destination_lsb),
-                        end: add_u64_to_bit_pos(base, dest.value),
+                        end: add_u64_to_bit_pos(base, destination.value),
                         field: field_key,
                         has_group: field_has_group,
                         group: field_group
@@ -801,13 +801,13 @@ machine validate_fragments_loop(
                         span_count + 1
                     )
                 },
-                current_entry.destination_lsb > dest.value -> FragCheckOutcome { error: VAL_ERR_INVALID_FRAGMENT, span_count: span_count },
+                current_entry.destination_lsb > destination.value -> FragCheckOutcome { error: VAL_ERR_INVALID_FRAGMENT, span_count: span_count },
                 _ -> {
                     let emitted: ByteEmitOutcome = emit_be_fragment_bytes_loop(
                         current_entry.offset_or_container,
                         bytes,
                         current_entry.destination_lsb,
-                        dest.value,
+                        destination.value,
                         field_key,
                         field_has_group,
                         field_group,
@@ -863,7 +863,7 @@ machine sweep_schema_fields_loop(
     groups: @[u64],
     out_offsets: @mutable [u64],
     direct_count: u64,
-    spans: @mutable [|ov|::FieldBits],
+    spans: @mutable [|overlay|::FieldBits],
     span_count: u64
 ) -> SweepOutcome
     requires index <= schema.length
@@ -888,7 +888,7 @@ machine sweep_schema_fields_loop(
         false -> {
             let field_entry: RecordSchemaField = schema[index];
             let fg_has: bool8 = has_group[index];
-            let fg_val: u64 = groups[index];
+            let fg_value: u64 = groups[index];
             let end_cur: u64 = count_field_entries_loop(field_entries, fe_count, fe_cursor, index);
             let f_entry_count: u64 = end_cur - fe_cursor;
             match fe_cursor < end_cur && fe_cursor < field_entries.length {
@@ -963,12 +963,12 @@ machine sweep_schema_fields_loop(
                                                                         span_count: span_count
                                                                     },
                                                                 true -> {
-                                                                    spans[span_count] = |ov|::FieldBits {
+                                                                    spans[span_count] = |overlay|::FieldBits {
                                                                         start: bytes_to_bit_pos(offset),
                                                                         end: bytes_to_bit_pos(end_b.value),
                                                                         field: field_entry.key,
                                                                         has_group: fg_has,
-                                                                        group: fg_val
+                                                                        group: fg_value
                                                                     };
                                                                     sweep_schema_fields_loop(
                                                                         schema,
@@ -1014,7 +1014,7 @@ machine sweep_schema_fields_loop(
                                         little_endian,
                                         field_entry.key,
                                         fg_has,
-                                        fg_val,
+                                        fg_value,
                                         0u64,
                                         spans,
                                         span_count
@@ -1126,7 +1126,7 @@ public machine validate_record_plan_slice(
     has_group_scratch: @mutable [bool8],
     groups_scratch: @mutable [u64],
     field_entries_scratch: @mutable [FieldEntryRow],
-    spans_scratch: @mutable [|ov|::FieldBits],
+    spans_scratch: @mutable [|overlay|::FieldBits],
     out_offsets: @mutable [u64],
     out_overlay_keys: @mutable [u64],
     out_overlay_groups: @mutable [u64]
@@ -1179,7 +1179,7 @@ public machine validate_record_plan_slice(
                                     match swept.error != VAL_ERR_NONE {
                                         true -> fail_record(swept.error, swept.first_key, 0u64),
                                         false -> {
-                                            let conflict: |ov|::ConflictResult = |ov|::conflicting_fields(@mutable spans_scratch[0u64..swept.span_count]);
+                                            let conflict: |overlay|::ConflictResult = |overlay|::conflicting_fields(@mutable spans_scratch[0u64..swept.span_count]);
                                             match conflict.found {
                                                 true -> fail_record(VAL_ERR_CONFLICTING_FIELDS, conflict.first, conflict.second),
                                                 false -> {

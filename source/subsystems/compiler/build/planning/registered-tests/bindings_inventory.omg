@@ -215,17 +215,21 @@ public machine collect_binding_inventory(
     has_runtime: bool8,
     has_artifact: bool8,
     raw_bindings: @[BindingInventoryRow],
-    out: @mutable [BindingInventoryRow]
+    output: @mutable [BindingInventoryRow]
 ) -> CollectBindingsOutcome {
-    let st: u8 = validate_binding_inventory_receipt(has_runtime, has_artifact);
-    let outcome: CollectBindingsOutcome = match st != INVENTORY_OK {
-        true -> CollectBindingsOutcome { status: st, count: 0u64, is_none: true },
+    let validate_binding_inventory_receipt_status: u8 = validate_binding_inventory_receipt(has_runtime, has_artifact);
+    let outcome: CollectBindingsOutcome = match validate_binding_inventory_receipt_status != INVENTORY_OK {
+        true -> CollectBindingsOutcome {
+                status: validate_binding_inventory_receipt_status,
+                count: 0u64,
+                is_none: true
+            },
         false ->
-            match raw_bindings.length > out.length {
+            match raw_bindings.length > output.length {
                 true -> CollectBindingsOutcome { status: INVENTORY_ERR_CAPACITY, count: 0u64, is_none: true },
                 false -> {
-                    copy_rows(raw_bindings, out, 0u64);
-                    sort_bindings(out, raw_bindings.length, 0u64);
+                    copy_rows(raw_bindings, output, 0u64);
+                    sort_bindings(output, raw_bindings.length, 0u64);
                     CollectBindingsOutcome {
                         status: INVENTORY_OK,
                         count: raw_bindings.length,

@@ -221,13 +221,13 @@ mod tests {
         let base_len = function.blocks[0].instructions.len() as u32;
         for step in 0..70u32 {
             let next_reg = VirtualRegisterId(base_len + step);
-            let prev_reg = VirtualRegisterId(base_len + step - 1);
-            let mut vreg = template_vreg.clone();
-            vreg.id = next_reg;
-            function.virtual_registers.push(vreg);
+            let previous_register = VirtualRegisterId(base_len + step - 1);
+            let mut virtual_register = template_vreg.clone();
+            virtual_register.id = next_reg;
+            function.virtual_registers.push(virtual_register);
             let mut row = template_row.clone();
             row.id = selected_instructions::SelectedInstructionId(base_len + step);
-            row.operands[0].virtual_register = prev_reg;
+            row.operands[0].virtual_register = previous_register;
             row.operands[1].virtual_register = VirtualRegisterId(1);
             row.operands[2].virtual_register = next_reg;
             function.blocks[0].instructions.push(row);

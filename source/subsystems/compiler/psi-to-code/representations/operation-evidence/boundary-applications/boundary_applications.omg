@@ -4,9 +4,9 @@
 // - `boundary_applications.omg`: entry facade
 // - `coverage.omg`, `opaque_applications.omg`, `realization.omg`: boundary coverage, opaque applications, and realization
 
-use {wire}/hashes/digest_encoder.omg as dde;
-use coverage.omg as cov;
-use opaque_applications.omg as oa;
+use {wire}/hashes/digest_encoder.omg;
+use coverage.omg;
+use opaque_applications.omg;
 use realization.omg as real;
 
 public machine boundary_applications_digest32_is_nonzero(
@@ -18,11 +18,11 @@ public machine boundary_applications_digest32_is_nonzero(
 public machine boundary_applications_opaque_apps_canonicalize_slices(
     pool: @[u8],
     pool_len: u64,
-    input: @[|oa|::BoundaryOpaqueRepresentationApplication],
-    out_rows: @mutable [|oa|::BoundaryOpaqueRepresentationApplication],
+    input: @[|opaque_applications|::BoundaryOpaqueRepresentationApplication],
+    out_rows: @mutable [|opaque_applications|::BoundaryOpaqueRepresentationApplication],
     scratch_roots: @mutable [u16]
-) -> |oa|::OpaqueCanonicalizeResult {
-    |oa|::opaque_apps_canonicalize_slices(pool, pool_len, input, out_rows, scratch_roots)
+) -> |opaque_applications|::OpaqueCanonicalizeResult {
+    |opaque_applications|::opaque_apps_canonicalize_slices(pool, pool_len, input, out_rows, scratch_roots)
 }
 
 public machine boundary_applications_realizations_new_slices(
@@ -35,33 +35,45 @@ public machine boundary_applications_realizations_new_slices(
 
 public machine boundary_applications_coverage_build_references_slices(
     terminal: |real|::TerminalPsiIdentity,
-    demand_rows: @[|cov|::TerminalBoundaryApplicationDemand],
+    demand_rows: @[|coverage|::TerminalBoundaryApplicationDemand],
     demand_ops: @[u64],
-    args: @[|cov|::BoundaryApplicationArgument],
+    args: @[|coverage|::BoundaryApplicationArgument],
     pool: @[u8],
     pool_len: u64,
     reals_terminal: @|real|::TerminalPsiIdentity,
     real_rows: @[|real|::BoundaryApplicationRealizationCompanion],
-    out_refs: @mutable [|cov|::OperatorApplicationCoverageRef],
-    enc: @mutable |dde|::DomainDigestEncoder
+    out_refs: @mutable [|coverage|::OperatorApplicationCoverageRef],
+    enc: @mutable |digest_encoder|::DomainDigestEncoder
 ) -> u8 {
-    |cov|::coverage_build_references_slices(terminal, demand_rows, demand_ops, args, pool, pool_len, reals_terminal, real_rows, out_refs, enc)
+    |coverage|::coverage_build_references_slices(terminal, demand_rows, demand_ops, args, pool, pool_len, reals_terminal, real_rows, out_refs, enc)
 }
 
 public machine boundary_applications_coverage_validate_for_terminal_slices(
     demand_terminal: @|real|::TerminalPsiIdentity,
-    demand_rows: @[|cov|::TerminalBoundaryApplicationDemand],
+    demand_rows: @[|coverage|::TerminalBoundaryApplicationDemand],
     demand_ops: @[u64],
-    args: @[|cov|::BoundaryApplicationArgument],
+    args: @[|coverage|::BoundaryApplicationArgument],
     pool: @[u8],
     pool_len: u64,
     reals_terminal: @|real|::TerminalPsiIdentity,
     real_rows: @[|real|::BoundaryApplicationRealizationCompanion],
-    refs: @[|cov|::OperatorApplicationCoverageRef],
-    enc: @mutable |dde|::DomainDigestEncoder,
+    refs: @[|coverage|::OperatorApplicationCoverageRef],
+    enc: @mutable |digest_encoder|::DomainDigestEncoder,
     terminal: |real|::TerminalPsiIdentity
 ) -> u8 {
-    |cov|::coverage_validate_for_terminal_slices(demand_terminal, demand_rows, demand_ops, args, pool, pool_len, reals_terminal, real_rows, refs, enc, terminal)
+    |coverage|::coverage_validate_for_terminal_slices(
+        demand_terminal,
+        demand_rows,
+        demand_ops,
+        args,
+        pool,
+        pool_len,
+        reals_terminal,
+        real_rows,
+        refs,
+        enc,
+        terminal
+    )
 }
 
 public machine boundary_applications_realizations_validate_for_demands_slices(
@@ -74,12 +86,12 @@ public machine boundary_applications_realizations_validate_for_demands_slices(
 }
 
 public machine boundary_applications_coverage_identity_slices(
-    enc: @mutable |dde|::DomainDigestEncoder,
+    enc: @mutable |digest_encoder|::DomainDigestEncoder,
     terminal: |real|::TerminalPsiIdentity,
-    demand: @|cov|::TerminalBoundaryApplicationDemand,
-    args: @[|cov|::BoundaryApplicationArgument],
+    demand: @|coverage|::TerminalBoundaryApplicationDemand,
+    args: @[|coverage|::BoundaryApplicationArgument],
     pool: @[u8],
     companion: @|real|::BoundaryApplicationRealizationCompanion
 ) -> [u8; 32] {
-    |cov|::coverage_identity_slices(enc, terminal, demand, args, pool, companion)
+    |coverage|::coverage_identity_slices(enc, terminal, demand, args, pool, companion)
 }

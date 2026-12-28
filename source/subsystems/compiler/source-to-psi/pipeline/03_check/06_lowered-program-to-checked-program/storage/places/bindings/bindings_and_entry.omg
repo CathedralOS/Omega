@@ -502,8 +502,8 @@ machine held_case_exclusion(
     other_excluded_mask: u64,
     boundary_names: @[EntryCaseName]
 ) -> CaseAnswer {
-    let target_pos: u64 = position_of_case(declared_cases, target_case);
-    let outcome: CaseAnswer = match target_pos == NOT_FOUND {
+    let target_position: u64 = position_of_case(declared_cases, target_case);
+    let outcome: CaseAnswer = match target_position == NOT_FOUND {
         true -> CaseAnswer { kind: CASE_NONE, value_id: 0u64 },
         false ->
             match target_excluded {

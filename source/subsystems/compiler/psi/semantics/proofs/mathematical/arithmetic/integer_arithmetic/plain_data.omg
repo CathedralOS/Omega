@@ -1,12 +1,12 @@
 // Closed, monomorphic inductives in arithmetic signatures. A constructor's
 // fields are the slice between successive ends, as in Rust PlainData.
-use {psi_mathematical_term_arena}/reduction/terms_and_whnf.omg as tw;
-use {psi_mathematical_term_arena}/reduction/remap_memo.omg as rm;
+use {psi_mathematical_term_arena}/reduction/terms_and_whnf.omg as term_reduction;
+use {psi_mathematical_term_arena}/reduction/remap_memo.omg as remapping_cache;
 use {psi_mathematical_term_arena}/declarations/inductive_rules.omg as rules;
-use {psi_mathematical_term_arena}/declarations/recursor_types.omg as rec;
+use {psi_mathematical_term_arena}/declarations/recursor_types.omg;
 use {psi_mathematical_term_arena}/declarations/signature_shape.omg as shape;
 use {psi_mathematical_term_arena}/core/builder.omg;
-use integer_core_and_order.omg as ico;
+use integer_core_and_order.omg;
 
 public data Field [copy] {
     case Recursive;
@@ -14,62 +14,74 @@ public data Field [copy] {
 }
 
 public machine emit(
-    arena: @mutable |ico|::IntegerProofState,
-    terms: @mutable [|tw|::TermNode],
-    memo: @mutable [|rm|::RemapSlot],
-    work: @mutable [|tw|::RemapFrame],
-    decls: @mutable [|tw|::Declaration],
+    arena: @mutable |integer_core_and_order|::IntegerProofState,
+    terms: @mutable [|term_reduction|::TermNode],
+    memo: @mutable [|remapping_cache|::RemapSlot],
+    work: @mutable [|term_reduction|::RemapFrame],
+    declarations: @mutable [|term_reduction|::Declaration],
     ends: @[u64],
     fields: @[Field],
     ctors: @mutable [|rules|::Constructor],
     domains: @mutable [u32],
     recursive: @mutable [|rules|::RecursiveField]
 ) -> u32
-    requires ends.length < (|ico|::U32_MAXIMUM as u64)
+    requires ends.length < (|integer_core_and_order|::U32_MAXIMUM as u64)
     requires ctors.length == ends.length
 {
     let count: u64 = ends.length;
-    let sort: u32 = |ico|::term_sort_type(arena, terms, |ico|::TYPE_ZERO);
-    let base: u32 = |ico|::publish(
+    let sort: u32 = |integer_core_and_order|::term_sort_type(arena, terms, |integer_core_and_order|::TYPE_ZERO);
+    let base: u32 = |integer_core_and_order|::publish(
         arena,
         terms,
-        decls,
-        |tw|::Declaration {
+        declarations,
+        |term_reduction|::Declaration {
             ty: sort,
-            kind: |tw|::DeclarationKind::Inductive {
-                block: |tw|::Inductive { num_mutual: 1, num_constructors: count as u32, .. }
+            kind: |term_reduction|::DeclarationKind::Inductive {
+                block: |term_reduction|::Inductive { num_mutual: 1, num_constructors: count as u32, .. }
             },
             ..
         },
         0,
         |shape|::Conclusion::Value
     );
-    let family: u32 = |ico|::term_constant_zero(arena, terms, base);
-    let nrec: u64 = constructors(arena, terms, decls, base, family, ends, fields, ctors, domains, recursive, 0, 0, 0);
+    let family: u32 = |integer_core_and_order|::term_constant_zero(arena, terms, base);
+    let nrec: u64 = constructors(arena, terms, declarations, base, family, ends, fields, ctors, domains, recursive, 0, 0, 0);
     let outcome: u32 = match {
-        arena.status != |ico|::ARITH_STATUS_OK -> |ico|::U32_MAXIMUM,
+        arena.status != |integer_core_and_order|::ARITH_STATUS_OK -> |integer_core_and_order|::U32_MAXIMUM,
         nrec > recursive.length -> invalid(arena),
         _ -> {
             let members: [|rules|::Member; 1] = [|rules|::Member { .. }];
-            let motive: u32 = |ico|::term_sort_type(arena, terms, |ico|::MOTIVE_LEVEL);
-            let layout: |rec|::Layout = |rec|::Layout { base: base, members: 1, motive_sort: motive, .. };
+            let motive: u32 = |integer_core_and_order|::term_sort_type(arena, terms, |integer_core_and_order|::MOTIVE_LEVEL);
+            let layout: |recursor_types|::Layout = |recursor_types|::Layout { base: base, members: 1, motive_sort: motive, .. };
             mutable state: |builder|::State = |builder|::State { term_count: arena.term_count, .. };
-            let ty: u32 = |rec|::derive(@mutable state, terms, memo, work, arena.shift_steps, layout, @members[..], @ctors[..], @recursive[..], @domains[..], 0);
-            match state.status == |tw|::KERNEL_OK {
+            let ty: u32 = |recursor_types|::derive(
+                @mutable state,
+                terms,
+                memo,
+                work,
+                arena.shift_steps,
+                layout,
+                @members[..],
+                @ctors[..],
+                @recursive[..],
+                @domains[..],
+                0
+            );
+            match state.status == |term_reduction|::KERNEL_OK {
                 false -> {
-                    arena.status = |ico|::arithmetic_status(state.status);
-                    |ico|::U32_MAXIMUM
+                    arena.status = |integer_core_and_order|::arithmetic_status(state.status);
+                    |integer_core_and_order|::U32_MAXIMUM
                 },
                 true -> {
                     arena.term_count = state.term_count;
-                    _ = |ico|::publish(
+                    _ = |integer_core_and_order|::publish(
                         arena,
                         terms,
-                        decls,
-                        |tw|::Declaration {
+                        declarations,
+                        |term_reduction|::Declaration {
                             ty: ty,
                             level_arity: 1,
-                            kind: |tw|::DeclarationKind::Recursor { inductive: base },
+                            kind: |term_reduction|::DeclarationKind::Recursor { inductive: base },
                             ..
                         },
                         count +| 2,
@@ -84,16 +96,16 @@ public machine emit(
 }
 
 machine invalid(
-    arena: @mutable |ico|::IntegerProofState
+    arena: @mutable |integer_core_and_order|::IntegerProofState
 ) -> u32 {
-    arena.status = |ico|::ARITH_STATUS_INVALID_HANDLE;
-    |ico|::U32_MAXIMUM
+    arena.status = |integer_core_and_order|::ARITH_STATUS_INVALID_HANDLE;
+    |integer_core_and_order|::U32_MAXIMUM
 }
 
 machine constructors(
-    arena: @mutable |ico|::IntegerProofState,
-    terms: @mutable [|tw|::TermNode],
-    decls: @mutable [|tw|::Declaration],
+    arena: @mutable |integer_core_and_order|::IntegerProofState,
+    terms: @mutable [|term_reduction|::TermNode],
+    declarations: @mutable [|term_reduction|::Declaration],
     base: u32,
     family: u32,
     ends: @[u64],
@@ -109,15 +121,15 @@ machine constructors(
     terminates by ends.length - index
 {
     let outcome: u64 = match {
-        arena.status != |ico|::ARITH_STATUS_OK -> next,
+        arena.status != |integer_core_and_order|::ARITH_STATUS_OK -> next,
         index == ends.length && start == fields.length -> next,
-        index >= ends.length || index >= ctors.length || index >= (|ico|::U32_MAXIMUM as u64) -> {
+        index >= ends.length || index >= ctors.length || index >= (|integer_core_and_order|::U32_MAXIMUM as u64) -> {
             _ = invalid(arena);
             next
         },
         _ -> {
             let end: u64 = ends[index];
-            match start <= end && end <= fields.length && end <= domains.length && end <= (|ico|::U32_MAXIMUM as u64) {
+            match start <= end && end <= fields.length && end <= domains.length && end <= (|integer_core_and_order|::U32_MAXIMUM as u64) {
                 false -> {
                     _ = invalid(arena);
                     next
@@ -130,21 +142,21 @@ machine constructors(
                         ..
                     };
                     let ty: u32 = bind(arena, terms, @domains[start..end], family);
-                    _ = |ico|::publish(
+                    _ = |integer_core_and_order|::publish(
                         arena,
                         terms,
-                        decls,
-                        |tw|::Declaration {
+                        declarations,
+                        |term_reduction|::Declaration {
                             ty: ty,
-                            kind: |tw|::DeclarationKind::Constructor {
-                                slot: |tw|::Constructor { inductive: base, constructor_index: index as u32 }
+                            kind: |term_reduction|::DeclarationKind::Constructor {
+                                slot: |term_reduction|::Constructor { inductive: base, constructor_index: index as u32 }
                             },
                             ..
                         },
                         end - start,
                         |shape|::Conclusion::Value
                     );
-                    constructors(arena, terms, decls, base, family, ends, fields, ctors, domains, recursive, index + 1, end, count)
+                    constructors(arena, terms, declarations, base, family, ends, fields, ctors, domains, recursive, index + 1, end, count)
                 }
             }
         }
@@ -153,7 +165,7 @@ machine constructors(
 }
 
 machine describe(
-    arena: @mutable |ico|::IntegerProofState,
+    arena: @mutable |integer_core_and_order|::IntegerProofState,
     fields: @[Field],
     family: u32,
     domains: @mutable [u32],
@@ -167,7 +179,7 @@ machine describe(
     requires index <= end
     requires end <= fields.length
     requires end <= domains.length
-    requires end <= (|ico|::U32_MAXIMUM as u64)
+    requires end <= (|integer_core_and_order|::U32_MAXIMUM as u64)
     terminates by end - index
 {
     let outcome: u64 = match {
@@ -197,8 +209,8 @@ machine describe(
 }
 
 machine bind(
-    arena: @mutable |ico|::IntegerProofState,
-    terms: @mutable [|tw|::TermNode],
+    arena: @mutable |integer_core_and_order|::IntegerProofState,
+    terms: @mutable [|term_reduction|::TermNode],
     domains: @[u32],
     body: u32
 ) -> u32
@@ -208,8 +220,8 @@ machine bind(
         true -> body,
         false -> {
             let index: u64 = domains.length - 1;
-            let ty: u32 = |ico|::term_pi(arena, terms, domains[index], body);
-            bind(arena, terms, @domains[..index], ty)
+            let definition_type: u32 = |integer_core_and_order|::term_pi(arena, terms, domains[index], body);
+            bind(arena, terms, @domains[..index], definition_type)
         }
     };
     outcome

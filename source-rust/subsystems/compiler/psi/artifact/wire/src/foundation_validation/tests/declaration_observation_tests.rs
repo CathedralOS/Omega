@@ -21,7 +21,7 @@ fn receive(module: &TerminalModule) -> Result<TerminalModule, CodecError> {
 fn bodyless_contract_observations_resolve_against_the_input_and_result_declarations() {
     let mut module = TerminalModule::declarations();
     module.identities = identity_table(3);
-    let ty = StructuralTypeId::new(1).unwrap();
+    let structural_type_id = StructuralTypeId::new(1).unwrap();
     let integer = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
     let carrier = ScalarType::Integer(integer);
     let identity = TerminalIdentityIndex(3);
@@ -31,7 +31,7 @@ fn bodyless_contract_observations_resolve_against_the_input_and_result_declarati
         .push(StructuralTypeDeclaration {
             declaration_identity: Default::default(),
             quotient_carrier: None,
-            id: ty,
+            id: structural_type_id,
             identity,
             owns_linear_claim: false,
             multiplicity: StructuralMultiplicity::Unrestricted,
@@ -59,7 +59,7 @@ fn bodyless_contract_observations_resolve_against_the_input_and_result_declarati
         .push(StructuralParameterDeclaration {
             place: input,
             position: 0,
-            structural_type: ty,
+            structural_type: structural_type_id,
             multiplicity: StructuralMultiplicity::Unrestricted,
             access: StructuralAccess::SharedBorrow,
             qualifications: vec![],
@@ -68,7 +68,7 @@ fn bodyless_contract_observations_resolve_against_the_input_and_result_declarati
         });
     contract.result = TerminalMachineResult::Structural(StructuralResultDeclaration {
         place: result,
-        structural_type: ty,
+        structural_type: structural_type_id,
         multiplicity: StructuralMultiplicity::Unrestricted,
         qualifications: vec![],
         projected_qualifications: vec![],
@@ -143,7 +143,7 @@ fn bodyless_contract_observations_resolve_against_the_input_and_result_declarati
 fn modal_and_universal_propositions_validate_nested_scalar_observations() {
     let mut module = TerminalModule::declarations();
     module.identities = identity_table(3);
-    let ty = StructuralTypeId::new(1).unwrap();
+    let structural_type_id = StructuralTypeId::new(1).unwrap();
     let integer = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
     let carrier = ScalarType::Integer(integer);
     let identity = TerminalIdentityIndex(3);
@@ -153,7 +153,7 @@ fn modal_and_universal_propositions_validate_nested_scalar_observations() {
         .push(StructuralTypeDeclaration {
             declaration_identity: Default::default(),
             quotient_carrier: None,
-            id: ty,
+            id: structural_type_id,
             identity,
             owns_linear_claim: false,
             multiplicity: StructuralMultiplicity::Unrestricted,
@@ -182,7 +182,7 @@ fn modal_and_universal_propositions_validate_nested_scalar_observations() {
         .push(StructuralParameterDeclaration {
             place: input,
             position: 0,
-            structural_type: ty,
+            structural_type: structural_type_id,
             multiplicity: StructuralMultiplicity::Unrestricted,
             access: StructuralAccess::SharedBorrow,
             qualifications: vec![],
@@ -191,7 +191,7 @@ fn modal_and_universal_propositions_validate_nested_scalar_observations() {
         });
     contract.result = TerminalMachineResult::Structural(StructuralResultDeclaration {
         place: result,
-        structural_type: ty,
+        structural_type: structural_type_id,
         multiplicity: StructuralMultiplicity::Unrestricted,
         qualifications: vec![],
         projected_qualifications: vec![],
@@ -237,7 +237,7 @@ fn modal_and_universal_propositions_validate_nested_scalar_observations() {
     // A valid Universal proposition referencing its own bound place is accepted.
     let mut valid_universal = module.clone();
     valid_universal.execution.declaration_contracts[0].requires = vec![Proposition::Universal {
-        carrier: ty,
+        carrier: structural_type_id,
         binder,
         body: Box::new(predicate(binder, valid_path.clone())),
     }];
@@ -250,7 +250,7 @@ fn modal_and_universal_propositions_validate_nested_scalar_observations() {
         Proposition::Squash(Box::new(bad_inner.clone())),
         Proposition::Boxed(Box::new(bad_inner.clone())),
         Proposition::Universal {
-            carrier: ty,
+            carrier: structural_type_id,
             binder,
             body: Box::new(bad_inner),
         },

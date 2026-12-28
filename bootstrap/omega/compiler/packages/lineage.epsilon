@@ -840,18 +840,18 @@ machine OmegaPackageIdentityPhase3::read_u32(@mutable self, request: @[u8]) -> i
 
     machine decode() {
         let at: i32 = self.cursor;
-        let b3: i32 = request[at + 3];
-        transition b3 >= 128 {
+        let most_significant_byte: i32 = request[at + 3];
+        transition most_significant_byte >= 128 {
             true -> self.fail(at)
-            _ -> value(at, b3)
+            _ -> value(at, most_significant_byte)
         }
     }
 
-    machine value(at: i32, b3: i32) {
+    machine value(at: i32, most_significant_byte: i32) {
         let result: i32 = request[at]
             | (request[at + 1] << 8)
             | (request[at + 2] << 16)
-            | (b3 << 24);
+            | (most_significant_byte << 24);
         self.cursor = at + 4;
         return result;
     }

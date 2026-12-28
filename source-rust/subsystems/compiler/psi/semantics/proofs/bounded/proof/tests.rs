@@ -149,7 +149,7 @@ fn shared_ambient_dag_reused_across_disjunction_branches_and_isolates_local_assu
             (d, idx)
         })
         .collect();
-    let tri_idx = assumptions.len();
+    let tri_index = assumptions.len();
     assumptions.push(tri_disj.clone());
 
     // Build one shared ambient transport diamond concluding v_{levels+1} == 0.
@@ -219,7 +219,7 @@ fn shared_ambient_dag_reused_across_disjunction_branches_and_isolates_local_assu
     let tri_proof = ProofNode {
         conclusion: goal.clone(),
         rule: ProofRule::DisjunctionElimination {
-            disjunction: std::sync::Arc::new(assumption_proof(tri_disj, tri_idx)),
+            disjunction: std::sync::Arc::new(assumption_proof(tri_disj, tri_index)),
             branches: vec![
                 std::sync::Arc::new(wrap_ambient()),
                 std::sync::Arc::new(wrap_ambient()),
@@ -232,7 +232,7 @@ fn shared_ambient_dag_reused_across_disjunction_branches_and_isolates_local_assu
     // Negative twin: a shared `Arc<ProofNode>` citing the local branch
     // hypothesis (at index `assumptions.len()`) must NOT leak across sibling
     // branches whose local assumptions differ.
-    let local_idx = assumptions.len();
+    let local_index = assumptions.len();
     let local_p0 = Proposition::Equal(
         var(1),
         ScalarTerm::integer(integer, IntegerValue::Unsigned(1)).unwrap(),
@@ -243,9 +243,9 @@ fn shared_ambient_dag_reused_across_disjunction_branches_and_isolates_local_assu
     );
     let mut neg_assumptions = assumptions.clone();
     let neg_disj = Proposition::Disjunction(vec![local_p0.clone(), local_p1]);
-    let neg_disj_idx = neg_assumptions.len();
+    let neg_disj_index = neg_assumptions.len();
     neg_assumptions.push(neg_disj.clone());
-    let shared_local = std::sync::Arc::new(assumption_proof(local_p0.clone(), local_idx + 1));
+    let shared_local = std::sync::Arc::new(assumption_proof(local_p0.clone(), local_index + 1));
     let forged_branch = || {
         std::sync::Arc::new(ProofNode {
             conclusion: local_p0.clone(),
@@ -261,7 +261,7 @@ fn shared_ambient_dag_reused_across_disjunction_branches_and_isolates_local_assu
     let forged = ProofNode {
         conclusion: local_p0.clone(),
         rule: ProofRule::DisjunctionElimination {
-            disjunction: std::sync::Arc::new(assumption_proof(neg_disj, neg_disj_idx)),
+            disjunction: std::sync::Arc::new(assumption_proof(neg_disj, neg_disj_index)),
             branches: vec![forged_branch(), forged_branch()],
         },
     };

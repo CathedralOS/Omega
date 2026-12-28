@@ -254,7 +254,11 @@ mod unique_key_set_tests {
         for step in (0..40u64).rev() {
             assert!(seen.insert(512 + step * 24));
         }
-        assert!(seen.overflow_slots.as_ref().is_some_and(|s| s.len() >= 64));
+        assert!(
+            seen.overflow_slots
+                .as_ref()
+                .is_some_and(|slots| slots.len() >= 64)
+        );
         for duplicate_step in [0u64, 12, 25, 39] {
             assert!(!seen.insert(512 + duplicate_step * 24));
         }

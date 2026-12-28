@@ -1,25 +1,25 @@
-use host_imports_dispatch.omg as hid;
-use host_imports.omg as hie;
-use io/numerics_and_io.omg as nio;
-use native_provider/native_provider_codecs.omg as npc;
+use host_imports_dispatch.omg;
+use host_imports.omg;
+use io/numerics_and_io.omg;
+use native_provider/native_provider_codecs.omg;
 use native_provider/native_provider_original_homes.omg as npoh;
 use native_provider/original_home_table.omg as home_table;
 use native_provider/entry_index.omg;
 use native_provider/completed_shape_table.omg as shape_table;
-use native_provider/native_provider_reference_outputs.omg as npro;
-use native_provider/native_provider_shapes.omg as nps;
-use wasm/clock_and_wasm_host.omg as cwh;
-use io/program_launch_policy.omg as plp;
-use io/descriptor_io_and_process.omg as dip;
-use io/filesystem_and_stdio.omg as fsio;
+use native_provider/native_provider_reference_outputs.omg;
+use native_provider/native_provider_shapes.omg;
+use wasm/clock_and_wasm_host.omg;
+use io/program_launch_policy.omg;
+use io/descriptor_io_and_process.omg;
+use io/filesystem_and_stdio.omg;
 use io/scalar_record_and_network_address.omg as srna;
-use io/windows_network_and_gui.omg as wng;
-use wasm/topology_and_wasm_intrinsics.omg as twi;
-use io/windows_filesystem_handles.omg as wfh;
-use native_provider/linux_static_args_and_owned_provider.omg as lsa;
-use hosted_entry_and_execution.omg as hee;
-use wasm/wasi_filesystem_and_preview1.omg as wfp;
-use wasm/wasi_preview2_codecs.omg as wp2;
+use io/windows_network_and_gui.omg;
+use wasm/topology_and_wasm_intrinsics.omg;
+use io/windows_filesystem_handles.omg;
+use native_provider/linux_static_args_and_owned_provider.omg;
+use hosted_entry_and_execution.omg;
+use wasm/wasi_filesystem_and_preview1.omg;
+use wasm/wasi_preview2_codecs.omg;
 
 public trait InterpreterHostImportsTests {
     machine run()
@@ -45,178 +45,218 @@ public machine test_native_word_envelope_and_scalar_extents()
     crashes? Trap
 {
     // Record 0 -> Field 0 (offset 0) -> Integer 1 (4 bytes, align 4).
-    let shapes: [|nio|::BoundaryShapeNode; 3] = [
-        |nio|::BoundaryShapeNode {
-            value_class: |nio|::VALUE_CLASS_RECORD,
+    let shapes: [|numerics_and_io|::BoundaryShapeNode; 3] = [
+        |numerics_and_io|::BoundaryShapeNode {
+            value_class: |numerics_and_io|::VALUE_CLASS_RECORD,
             byte_size: 4u16,
             alignment: 4u16,
             field_count: 1u64,
             ..
         },
-        |nio|::BoundaryShapeNode {
-            value_class: |nio|::VALUE_CLASS_INTEGER,
+        |numerics_and_io|::BoundaryShapeNode {
+            value_class: |numerics_and_io|::VALUE_CLASS_INTEGER,
             byte_size: 4u16,
             alignment: 4u16,
             ..
         },
-        |nio|::BoundaryShapeNode {
-            value_class: |nio|::VALUE_CLASS_RECORD,
+        |numerics_and_io|::BoundaryShapeNode {
+            value_class: |numerics_and_io|::VALUE_CLASS_RECORD,
             byte_size: 4u16,
             alignment: 4u16,
             first_field_index: 1u64,
             field_count: 1u64
         }
     ];
-    let fields: [|nio|::BoundaryFieldNode; 2] = [
-        |nio|::BoundaryFieldNode { byte_offset: 0u16, child_shape_index: 1u64 },
-        |nio|::BoundaryFieldNode { byte_offset: 0u16, child_shape_index: 2u64 }
+    let fields: [|numerics_and_io|::BoundaryFieldNode; 2] = [
+        |numerics_and_io|::BoundaryFieldNode { byte_offset: 0u16, child_shape_index: 1u64 },
+        |numerics_and_io|::BoundaryFieldNode { byte_offset: 0u16, child_shape_index: 2u64 }
     ];
 
-    let wrapped: |nio|::NativeWordEnvelopeResult = |nio|::validate_native_word_envelope(@shapes[..], @fields[..], 0u64);
-    require_true(wrapped.status == |nio|::ENVELOPE_STATUS_OK && wrapped.byte_size == 4u16 && wrapped.alignment == 4u16 && wrapped.contains_record);
-    let bare: |nio|::NativeWordEnvelopeResult = |nio|::validate_native_word_envelope(@shapes[..], @fields[..], 1u64);
-    require_true(bare.status == |nio|::ENVELOPE_STATUS_OK && !bare.contains_record);
-    let cyclic: |nio|::NativeWordEnvelopeResult = |nio|::validate_native_word_envelope(@shapes[..], @fields[..], 2u64);
-    require_true(cyclic.status == |nio|::ENVELOPE_STATUS_CYCLIC);
+    let wrapped: |numerics_and_io|::NativeWordEnvelopeResult = |numerics_and_io|::validate_native_word_envelope(@shapes[..], @fields[..], 0u64);
+    require_true(wrapped.status == |numerics_and_io|::ENVELOPE_STATUS_OK && wrapped.byte_size == 4u16 && wrapped.alignment == 4u16 && wrapped.contains_record);
+    let bare: |numerics_and_io|::NativeWordEnvelopeResult = |numerics_and_io|::validate_native_word_envelope(@shapes[..], @fields[..], 1u64);
+    require_true(bare.status == |numerics_and_io|::ENVELOPE_STATUS_OK && !bare.contains_record);
+    let cyclic: |numerics_and_io|::NativeWordEnvelopeResult = |numerics_and_io|::validate_native_word_envelope(@shapes[..], @fields[..], 2u64);
+    require_true(cyclic.status == |numerics_and_io|::ENVELOPE_STATUS_CYCLIC);
 
     // Scalar extents: boolean=1, f32=4, f64=8, u16=2, address64=8 (boundary only), symbolic=rejected.
-    let addr64: |nio|::ScalarDescriptor = |nio|::ScalarDescriptor {
-        scalar_kind: |nio|::SCALAR_KIND_INTEGER,
+    let addr64: |numerics_and_io|::ScalarDescriptor = |numerics_and_io|::ScalarDescriptor {
+        scalar_kind: |numerics_and_io|::SCALAR_KIND_INTEGER,
         is_address: true,
         bit_width: 64u16
     };
-    require_true(!|nio|::closed_scalar_storage_extent(addr64).is_valid);
-    let addr64_boundary: |nio|::ScalarExtentResult = |nio|::boundary_scalar_byte_extent(addr64);
+    require_true(!|numerics_and_io|::closed_scalar_storage_extent(addr64).is_valid);
+    let addr64_boundary: |numerics_and_io|::ScalarExtentResult = |numerics_and_io|::boundary_scalar_byte_extent(addr64);
     require_true(addr64_boundary.is_valid && addr64_boundary.byte_extent == 8u64);
 
-    let int16: |nio|::ScalarDescriptor = |nio|::ScalarDescriptor { scalar_kind: |nio|::SCALAR_KIND_INTEGER, bit_width: 16u16, .. };
-    let int16_extent: |nio|::ScalarExtentResult = |nio|::closed_scalar_storage_extent(int16);
+    let int16: |numerics_and_io|::ScalarDescriptor = |numerics_and_io|::ScalarDescriptor {
+        scalar_kind: |numerics_and_io|::SCALAR_KIND_INTEGER,
+        bit_width: 16u16,
+        ..
+    };
+    let int16_extent: |numerics_and_io|::ScalarExtentResult = |numerics_and_io|::closed_scalar_storage_extent(int16);
     require_true(int16_extent.is_valid && int16_extent.byte_extent == 2u64);
 
-    let odd_int: |nio|::ScalarDescriptor = |nio|::ScalarDescriptor { scalar_kind: |nio|::SCALAR_KIND_INTEGER, bit_width: 12u16, .. };
-    require_true(!|nio|::closed_scalar_storage_extent(odd_int).is_valid);
+    let odd_integer: |numerics_and_io|::ScalarDescriptor = |numerics_and_io|::ScalarDescriptor {
+        scalar_kind: |numerics_and_io|::SCALAR_KIND_INTEGER,
+        bit_width: 12u16,
+        ..
+    };
+    require_true(!|numerics_and_io|::closed_scalar_storage_extent(odd_integer).is_valid);
 }
 
 public machine test_c_string_length_descriptor_mode_and_buffered_streams()
     satisfies InterpreterHostImportsTests::run
     crashes? Trap
 {
-    let cells: [|nio|::SortedByteCell; 4] = [
-        |nio|::SortedByteCell {
+    let cells: [|numerics_and_io|::SortedByteCell; 4] = [
+        |numerics_and_io|::SortedByteCell {
             element_index: 2u64,
             is_unsigned_byte: true,
             byte_value: 72u8
         },
-        |nio|::SortedByteCell {
+        |numerics_and_io|::SortedByteCell {
             element_index: 3u64,
             is_unsigned_byte: true,
             byte_value: 105u8
         },
-        |nio|::SortedByteCell { element_index: 4u64, is_unsigned_byte: true, byte_value: 0u8 },
-        |nio|::SortedByteCell { element_index: 5u64, byte_value: 99u8, .. }
+        |numerics_and_io|::SortedByteCell { element_index: 4u64, is_unsigned_byte: true, byte_value: 0u8 },
+        |numerics_and_io|::SortedByteCell { element_index: 5u64, byte_value: 99u8, .. }
     ];
-    let measured: |nio|::CStringLengthResult = |nio|::measure_terminated_c_string_length(@cells[..], 4u64, 2u64);
-    require_true(measured.status == |nio|::CSTR_STATUS_OK && measured.length == 2u64);
+    let measured: |numerics_and_io|::CStringLengthResult = |numerics_and_io|::measure_terminated_c_string_length(@cells[..], 4u64, 2u64);
+    require_true(measured.status == |numerics_and_io|::CSTR_STATUS_OK && measured.length == 2u64);
 
-    let missing_nul: |nio|::CStringLengthResult = |nio|::measure_terminated_c_string_length(@cells[..], 2u64, 2u64);
-    require_true(missing_nul.status == |nio|::CSTR_STATUS_MISSING_NUL);
+    let missing_nul: |numerics_and_io|::CStringLengthResult = |numerics_and_io|::measure_terminated_c_string_length(@cells[..], 2u64, 2u64);
+    require_true(missing_nul.status == |numerics_and_io|::CSTR_STATUS_MISSING_NUL);
 
-    let gapped: |nio|::CStringLengthResult = |nio|::measure_terminated_c_string_length(@cells[..], 4u64, 1u64);
-    require_true(gapped.status == |nio|::CSTR_STATUS_UNREADABLE_OR_GAP);
+    let gapped: |numerics_and_io|::CStringLengthResult = |numerics_and_io|::measure_terminated_c_string_length(@cells[..], 4u64, 1u64);
+    require_true(gapped.status == |numerics_and_io|::CSTR_STATUS_UNREADABLE_OR_GAP);
 
     // MSVCRT _setmode state transitions.
-    mutable modes: [i64; 3] = [|nio|::MODE_O_TEXT, |nio|::MODE_O_TEXT, |nio|::MODE_O_TEXT];
-    require_true(|nio|::set_descriptor_translation_mode(@mutable modes[..], 1i64, |nio|::MODE_O_BINARY) == |nio|::MODE_O_TEXT);
-    require_true(|nio|::set_descriptor_translation_mode(@mutable modes[..], 1i64, 1234i64) == -1i64);
-    require_true(|nio|::set_descriptor_translation_mode(@mutable modes[..], 3i64, |nio|::MODE_O_BINARY) == -1i64);
-    require_true(|nio|::set_descriptor_translation_mode(@mutable modes[..], 1i64, |nio|::MODE_O_U8TEXT) == |nio|::MODE_O_BINARY);
-    require_true(|nio|::set_descriptor_translation_mode(@mutable modes[..], 1i64, |nio|::MODE_O_TEXT) == |nio|::MODE_O_WTEXT);
+    mutable modes: [i64; 3] = [
+        |numerics_and_io|::MODE_O_TEXT,
+        |numerics_and_io|::MODE_O_TEXT,
+        |numerics_and_io|::MODE_O_TEXT
+    ];
+    require_true(|numerics_and_io|::set_descriptor_translation_mode(@mutable modes[..], 1i64, |numerics_and_io|::MODE_O_BINARY) == |numerics_and_io|::MODE_O_TEXT);
+    require_true(|numerics_and_io|::set_descriptor_translation_mode(@mutable modes[..], 1i64, 1234i64) == -1i64);
+    require_true(|numerics_and_io|::set_descriptor_translation_mode(@mutable modes[..], 3i64, |numerics_and_io|::MODE_O_BINARY) == -1i64);
+    require_true(|numerics_and_io|::set_descriptor_translation_mode(@mutable modes[..], 1i64, |numerics_and_io|::MODE_O_U8TEXT) == |numerics_and_io|::MODE_O_BINARY);
+    require_true(|numerics_and_io|::set_descriptor_translation_mode(@mutable modes[..], 1i64, |numerics_and_io|::MODE_O_TEXT) == |numerics_and_io|::MODE_O_WTEXT);
 
     // Buffered stream limits.
-    require_true(|nio|::check_buffered_stream_write(1i64, 10u64, 20u64, 5u64, true, 16u64, 32u64, 40u64) == |nio|::STREAM_WRITE_OK);
-    require_true(|nio|::check_buffered_stream_write(1i64, 10u64, 20u64, 7u64, true, 16u64, 32u64, 40u64) == |nio|::STREAM_WRITE_STREAM_LIMIT_EXCEEDED);
-    require_true(|nio|::check_buffered_stream_write(2i64, 10u64, 20u64, 11u64, true, 16u64, 32u64, 40u64) == |nio|::STREAM_WRITE_COMBINED_LIMIT_EXCEEDED);
-    require_true(|nio|::check_buffered_stream_write(3i64, 0u64, 0u64, 1u64, true, 16u64, 32u64, 40u64) == |nio|::STREAM_WRITE_INVALID_DESCRIPTOR);
+    require_true(|numerics_and_io|::check_buffered_stream_write(1i64, 10u64, 20u64, 5u64, true, 16u64, 32u64, 40u64) == |numerics_and_io|::STREAM_WRITE_OK);
+    require_true(|numerics_and_io|::check_buffered_stream_write(1i64, 10u64, 20u64, 7u64, true, 16u64, 32u64, 40u64) == |numerics_and_io|::STREAM_WRITE_STREAM_LIMIT_EXCEEDED);
+    require_true(|numerics_and_io|::check_buffered_stream_write(2i64, 10u64, 20u64, 11u64, true, 16u64, 32u64, 40u64) == |numerics_and_io|::STREAM_WRITE_COMBINED_LIMIT_EXCEEDED);
+    require_true(|numerics_and_io|::check_buffered_stream_write(3i64, 0u64, 0u64, 1u64, true, 16u64, 32u64, 40u64) == |numerics_and_io|::STREAM_WRITE_INVALID_DESCRIPTOR);
 }
 
 public machine test_native_provider_interval_sweep_placements_and_service_reach()
     satisfies InterpreterHostImportsTests::run
     crashes? Trap
 {
-    let disjoint_intervals: [|npc|::StorageByteInterval; 3] = [
-        |npc|::StorageByteInterval { start_offset: 0u64, byte_length: 4u64 },
-        |npc|::StorageByteInterval { start_offset: 8u64, byte_length: 8u64 },
-        |npc|::StorageByteInterval { start_offset: 16u64, byte_length: 8u64 }
+    let disjoint_intervals: [|native_provider_codecs|::StorageByteInterval; 3] = [
+        |native_provider_codecs|::StorageByteInterval { start_offset: 0u64, byte_length: 4u64 },
+        |native_provider_codecs|::StorageByteInterval { start_offset: 8u64, byte_length: 8u64 },
+        |native_provider_codecs|::StorageByteInterval { start_offset: 16u64, byte_length: 8u64 }
     ];
-    require_true(|npc|::verify_sorted_storage_intervals_disjoint(@disjoint_intervals[..], 3u64, 24u64) == |npc|::INTERVAL_STATUS_OK);
-    require_true(|npc|::verify_sorted_storage_intervals_disjoint(@disjoint_intervals[..], 3u64, 20u64) == |npc|::INTERVAL_STATUS_INVALID_OR_OUT_OF_BOUNDS);
+    require_true(|native_provider_codecs|::verify_sorted_storage_intervals_disjoint(@disjoint_intervals[..], 3u64, 24u64) == |native_provider_codecs|::INTERVAL_STATUS_OK);
+    require_true(|native_provider_codecs|::verify_sorted_storage_intervals_disjoint(@disjoint_intervals[..], 3u64, 20u64) == |native_provider_codecs|::INTERVAL_STATUS_INVALID_OR_OUT_OF_BOUNDS);
 
-    let overlapping_intervals: [|npc|::StorageByteInterval; 2] = [
-        |npc|::StorageByteInterval { start_offset: 0u64, byte_length: 8u64 },
-        |npc|::StorageByteInterval { start_offset: 4u64, byte_length: 4u64 }
+    let overlapping_intervals: [|native_provider_codecs|::StorageByteInterval; 2] = [
+        |native_provider_codecs|::StorageByteInterval { start_offset: 0u64, byte_length: 8u64 },
+        |native_provider_codecs|::StorageByteInterval { start_offset: 4u64, byte_length: 4u64 }
     ];
-    require_true(|npc|::verify_sorted_storage_intervals_disjoint(@overlapping_intervals[..], 2u64, 16u64) == |npc|::INTERVAL_STATUS_UNSORTED_OR_OVERLAPPING);
+    require_true(|native_provider_codecs|::verify_sorted_storage_intervals_disjoint(@overlapping_intervals[..], 2u64, 16u64) == |native_provider_codecs|::INTERVAL_STATUS_UNSORTED_OR_OVERLAPPING);
 
-    let placements: [|npc|::FieldPlacementEntry; 2] = [
-        |npc|::FieldPlacementEntry { canonical_path_key: 10u64, logical_carrier_tag: 1u32, .. },
-        |npc|::FieldPlacementEntry {
+    let placements: [|native_provider_codecs|::FieldPlacementEntry; 2] = [
+        |native_provider_codecs|::FieldPlacementEntry { canonical_path_key: 10u64, logical_carrier_tag: 1u32, .. },
+        |native_provider_codecs|::FieldPlacementEntry {
             canonical_path_key: 25u64,
             logical_carrier_tag: 2u32,
             byte_offset: 8u64
         }
     ];
-    let requests: [|npc|::SemanticFieldRequest; 2] = [
-        |npc|::SemanticFieldRequest {
+    let requests: [|native_provider_codecs|::SemanticFieldRequest; 2] = [
+        |native_provider_codecs|::SemanticFieldRequest {
             canonical_path_key: 25u64,
             expected_logical_carrier_tag: 2u32
         },
-        |npc|::SemanticFieldRequest {
+        |native_provider_codecs|::SemanticFieldRequest {
             canonical_path_key: 10u64,
             expected_logical_carrier_tag: 1u32
         }
     ];
-    require_true(|npc|::match_sorted_field_placements(@requests[..], 2u64, @placements[..], 2u64) == |npc|::PLACEMENT_MATCH_OK);
+    require_true(|native_provider_codecs|::match_sorted_field_placements(@requests[..], 2u64, @placements[..], 2u64) == |native_provider_codecs|::PLACEMENT_MATCH_OK);
 
-    let wrong_carrier: [|npc|::SemanticFieldRequest; 2] = [
-        |npc|::SemanticFieldRequest {
+    let wrong_carrier: [|native_provider_codecs|::SemanticFieldRequest; 2] = [
+        |native_provider_codecs|::SemanticFieldRequest {
             canonical_path_key: 25u64,
             expected_logical_carrier_tag: 9u32
         },
-        |npc|::SemanticFieldRequest {
+        |native_provider_codecs|::SemanticFieldRequest {
             canonical_path_key: 10u64,
             expected_logical_carrier_tag: 1u32
         }
     ];
-    require_true(|npc|::match_sorted_field_placements(@wrong_carrier[..], 2u64, @placements[..], 2u64) == |npc|::PLACEMENT_MATCH_CARRIER_MISMATCH);
+    require_true(|native_provider_codecs|::match_sorted_field_placements(@wrong_carrier[..], 2u64, @placements[..], 2u64) == |native_provider_codecs|::PLACEMENT_MATCH_CARRIER_MISMATCH);
 
-    let local_closure: [|npc|::ServiceOwnerEntry; 2] = [
-        |npc|::ServiceOwnerEntry {
+    let local_closure: [|native_provider_codecs|::ServiceOwnerEntry; 2] = [
+        |native_provider_codecs|::ServiceOwnerEntry {
             service_id: 1u64,
             has_package_owner: true,
             package_owner_hash: 777u64
         },
-        |npc|::ServiceOwnerEntry {
+        |native_provider_codecs|::ServiceOwnerEntry {
             service_id: 2u64,
             has_package_owner: true,
             package_owner_hash: 777u64
         }
     ];
-    let foreign_closure: [|npc|::ServiceOwnerEntry; 2] = [
-        |npc|::ServiceOwnerEntry {
+    let foreign_closure: [|native_provider_codecs|::ServiceOwnerEntry; 2] = [
+        |native_provider_codecs|::ServiceOwnerEntry {
             service_id: 1u64,
             has_package_owner: true,
             package_owner_hash: 777u64
         },
-        |npc|::ServiceOwnerEntry {
+        |native_provider_codecs|::ServiceOwnerEntry {
             service_id: 3u64,
             has_package_owner: true,
             package_owner_hash: 888u64
         }
     ];
-    require_true(|npc|::validate_native_service_reach(0u64, |npc|::DELEGATION_UNPROVIDED, false, 0u64, @local_closure[..], 0u64) == |npc|::SERVICE_REACH_OK);
-    require_true(|npc|::validate_native_service_reach(1u64, |npc|::DELEGATION_UNPROVIDED, true, 777u64, @local_closure[..], 2u64) == |npc|::SERVICE_REACH_MISSING_CONSENT);
-    require_true(|npc|::validate_native_service_reach(1u64, |npc|::DELEGATION_MATCHING_HOST, true, 777u64, @local_closure[..], 2u64) == |npc|::SERVICE_REACH_OK);
-    require_true(|npc|::validate_native_service_reach(1u64, |npc|::DELEGATION_MATCHING_HOST, true, 777u64, @foreign_closure[..], 2u64) == |npc|::SERVICE_REACH_FOREIGN_OWNER);
+    require_true(|native_provider_codecs|::validate_native_service_reach(
+        0u64,
+        |native_provider_codecs|::DELEGATION_UNPROVIDED,
+        false,
+        0u64,
+        @local_closure[..],
+        0u64
+    ) == |native_provider_codecs|::SERVICE_REACH_OK);
+    require_true(|native_provider_codecs|::validate_native_service_reach(
+        1u64,
+        |native_provider_codecs|::DELEGATION_UNPROVIDED,
+        true,
+        777u64,
+        @local_closure[..],
+        2u64
+    ) == |native_provider_codecs|::SERVICE_REACH_MISSING_CONSENT);
+    require_true(|native_provider_codecs|::validate_native_service_reach(
+        1u64,
+        |native_provider_codecs|::DELEGATION_MATCHING_HOST,
+        true,
+        777u64,
+        @local_closure[..],
+        2u64
+    ) == |native_provider_codecs|::SERVICE_REACH_OK);
+    require_true(|native_provider_codecs|::validate_native_service_reach(
+        1u64,
+        |native_provider_codecs|::DELEGATION_MATCHING_HOST,
+        true,
+        777u64,
+        @foreign_closure[..],
+        2u64
+    ) == |native_provider_codecs|::SERVICE_REACH_FOREIGN_OWNER);
 }
 
 public machine test_native_provider_record_shapes_leases_and_repetition_offsets()
@@ -224,19 +264,19 @@ public machine test_native_provider_record_shapes_leases_and_repetition_offsets(
     crashes? Trap
 {
     // Sorted public child intervals: zero-sized children allowed, overlaps rejected.
-    let valid_children: [|nps|::PublicChildInterval; 3] = [
-        |nps|::PublicChildInterval { start_offset: 0u64, byte_size: 4u64 },
-        |nps|::PublicChildInterval { start_offset: 4u64, byte_size: 0u64 },
-        |nps|::PublicChildInterval { start_offset: 8u64, byte_size: 8u64 }
+    let valid_children: [|native_provider_shapes|::PublicChildInterval; 3] = [
+        |native_provider_shapes|::PublicChildInterval { start_offset: 0u64, byte_size: 4u64 },
+        |native_provider_shapes|::PublicChildInterval { start_offset: 4u64, byte_size: 0u64 },
+        |native_provider_shapes|::PublicChildInterval { start_offset: 8u64, byte_size: 8u64 }
     ];
-    require_true(|nps|::verify_public_record_child_intervals(@valid_children[..], 3u64, 16u64) == |nps|::RECORD_INTERVAL_OK);
-    require_true(|nps|::verify_public_record_child_intervals(@valid_children[..], 3u64, 12u64) == |nps|::RECORD_INTERVAL_EXCEEDS_EXTENT);
+    require_true(|native_provider_shapes|::verify_public_record_child_intervals(@valid_children[..], 3u64, 16u64) == |native_provider_shapes|::RECORD_INTERVAL_OK);
+    require_true(|native_provider_shapes|::verify_public_record_child_intervals(@valid_children[..], 3u64, 12u64) == |native_provider_shapes|::RECORD_INTERVAL_EXCEEDS_EXTENT);
 
-    let overlapping_children: [|nps|::PublicChildInterval; 2] = [
-        |nps|::PublicChildInterval { start_offset: 0u64, byte_size: 8u64 },
-        |nps|::PublicChildInterval { start_offset: 4u64, byte_size: 8u64 }
+    let overlapping_children: [|native_provider_shapes|::PublicChildInterval; 2] = [
+        |native_provider_shapes|::PublicChildInterval { start_offset: 0u64, byte_size: 8u64 },
+        |native_provider_shapes|::PublicChildInterval { start_offset: 4u64, byte_size: 8u64 }
     ];
-    require_true(|nps|::verify_public_record_child_intervals(@overlapping_children[..], 2u64, 16u64) == |nps|::RECORD_INTERVAL_OVERLAPS_OR_UNSORTED);
+    require_true(|native_provider_shapes|::verify_public_record_child_intervals(@overlapping_children[..], 2u64, 16u64) == |native_provider_shapes|::RECORD_INTERVAL_OVERLAPS_OR_UNSORTED);
 
     // Retaining a prefix must hide later nodes even for the same type.
     let completed_entries: [|shape_table|::CompletedShapeEntry; 3] = [
@@ -268,33 +308,33 @@ public machine test_native_provider_record_shapes_leases_and_repetition_offsets(
 
     // Offset-indexed integer record matching: scalar i32 + array [i32; 2] + 4-byte pad? Here 0..4 (u32), 4..12 ([u32; 2]), + aligned ref at 16..24 -> total 24.
     // Wait: matches_integer_record advances tightly: u64 (0..8) + [u32; 2] (8..16) + ref (16..24) = 24 bytes, align 8.
-    let contracts: [|nps|::IntegerRecordContract; 3] = [
-        |nps|::IntegerRecordContract {
-            contract_kind: |nps|::CONTRACT_KIND_SCALAR,
+    let contracts: [|native_provider_shapes|::IntegerRecordContract; 3] = [
+        |native_provider_shapes|::IntegerRecordContract {
+            contract_kind: |native_provider_shapes|::CONTRACT_KIND_SCALAR,
             bit_width: 64u16,
             element_count: 1u64
         },
-        |nps|::IntegerRecordContract {
-            contract_kind: |nps|::CONTRACT_KIND_FIXED_ARRAY,
+        |native_provider_shapes|::IntegerRecordContract {
+            contract_kind: |native_provider_shapes|::CONTRACT_KIND_FIXED_ARRAY,
             bit_width: 32u16,
             element_count: 2u64
         },
-        |nps|::IntegerRecordContract {
-            contract_kind: |nps|::CONTRACT_KIND_REFERENCE,
+        |native_provider_shapes|::IntegerRecordContract {
+            contract_kind: |native_provider_shapes|::CONTRACT_KIND_REFERENCE,
             bit_width: 64u16,
             element_count: 1u64
         }
     ];
-    let fields_by_offset: [|nps|::OffsetFieldEntry; 3] = [
-        |nps|::OffsetFieldEntry { field_id: 1u64, bit_width: 64u16, .. },
-        |nps|::OffsetFieldEntry {
+    let fields_by_offset: [|native_provider_shapes|::OffsetFieldEntry; 3] = [
+        |native_provider_shapes|::OffsetFieldEntry { field_id: 1u64, bit_width: 64u16, .. },
+        |native_provider_shapes|::OffsetFieldEntry {
             byte_offset: 8u64,
             field_id: 2u64,
             has_element_index: true,
             bit_width: 32u16,
             ..
         },
-        |nps|::OffsetFieldEntry {
+        |native_provider_shapes|::OffsetFieldEntry {
             byte_offset: 12u64,
             field_id: 2u64,
             has_element_index: true,
@@ -302,28 +342,55 @@ public machine test_native_provider_record_shapes_leases_and_repetition_offsets(
             bit_width: 32u16
         }
     ];
-    let references_by_offset: [|nps|::OffsetReferenceEntry; 1] = [|nps|::OffsetReferenceEntry { byte_offset: 16u64, field_id: 3u64 }];
-    require_true(|nps|::match_integer_record_layout(@contracts[..], 3u64, @fields_by_offset[..], 3u64, @references_by_offset[..], 1u64, 24u64, 8u64) == |nps|::INTEGER_RECORD_MATCH_OK);
-    require_true(|nps|::match_integer_record_layout(@contracts[..], 3u64, @fields_by_offset[..], 3u64, @references_by_offset[..], 1u64, 32u64, 8u64) == |nps|::INTEGER_RECORD_MATCH_EXTENT_OR_COUNT_MISMATCH);
-    require_true(|nps|::match_integer_record_layout(@contracts[..], 3u64, @fields_by_offset[..], 2u64, @references_by_offset[..], 1u64, 24u64, 8u64) == |nps|::INTEGER_RECORD_MATCH_MISSING_OR_MISMATCHED_SLOT);
+    let references_by_offset: [|native_provider_shapes|::OffsetReferenceEntry; 1] = [|native_provider_shapes|::OffsetReferenceEntry { byte_offset: 16u64, field_id: 3u64 }];
+    require_true(|native_provider_shapes|::match_integer_record_layout(
+        @contracts[..],
+        3u64,
+        @fields_by_offset[..],
+        3u64,
+        @references_by_offset[..],
+        1u64,
+        24u64,
+        8u64
+    ) == |native_provider_shapes|::INTEGER_RECORD_MATCH_OK);
+    require_true(|native_provider_shapes|::match_integer_record_layout(
+        @contracts[..],
+        3u64,
+        @fields_by_offset[..],
+        3u64,
+        @references_by_offset[..],
+        1u64,
+        32u64,
+        8u64
+    ) == |native_provider_shapes|::INTEGER_RECORD_MATCH_EXTENT_OR_COUNT_MISMATCH);
+    require_true(|native_provider_shapes|::match_integer_record_layout(
+        @contracts[..],
+        3u64,
+        @fields_by_offset[..],
+        2u64,
+        @references_by_offset[..],
+        1u64,
+        24u64,
+        8u64
+    ) == |native_provider_shapes|::INTEGER_RECORD_MATCH_MISSING_OR_MISMATCHED_SLOT);
 
     // Provider lease lifecycle & retirement gate.
-    mutable ledger: |nps|::ProviderLeaseLedger = |nps|::ProviderLeaseLedger { has_live_process: true, .. };
-    require_true(|nps|::retain_provider_lease(@mutable ledger) == |nps|::LEASE_STATUS_OK);
-    require_true(|nps|::retain_provider_lease(@mutable ledger) == |nps|::LEASE_STATUS_OK);
-    require_true(|nps|::drop_provider_lease(@mutable ledger) == |nps|::LEASE_STATUS_OK);
+    mutable ledger: |native_provider_shapes|::ProviderLeaseLedger = |native_provider_shapes|::ProviderLeaseLedger { has_live_process: true, .. };
+    require_true(|native_provider_shapes|::retain_provider_lease(@mutable ledger) == |native_provider_shapes|::LEASE_STATUS_OK);
+    require_true(|native_provider_shapes|::retain_provider_lease(@mutable ledger) == |native_provider_shapes|::LEASE_STATUS_OK);
+    require_true(|native_provider_shapes|::drop_provider_lease(@mutable ledger) == |native_provider_shapes|::LEASE_STATUS_OK);
     require_true(ledger.active_lease_count == 1u64 && ledger.released_queue_count == 1u64);
     ledger.has_sponsor_failure = true;
-    require_true(|nps|::finish_provider_sponsor(@mutable ledger) == |nps|::LEASE_STATUS_LIVE_REFERENCES_REMAIN);
-    require_true(|nps|::drop_provider_lease(@mutable ledger) == |nps|::LEASE_STATUS_OK);
-    require_true(|nps|::finish_provider_sponsor(@mutable ledger) == |nps|::LEASE_STATUS_OK);
+    require_true(|native_provider_shapes|::finish_provider_sponsor(@mutable ledger) == |native_provider_shapes|::LEASE_STATUS_LIVE_REFERENCES_REMAIN);
+    require_true(|native_provider_shapes|::drop_provider_lease(@mutable ledger) == |native_provider_shapes|::LEASE_STATUS_OK);
+    require_true(|native_provider_shapes|::finish_provider_sponsor(@mutable ledger) == |native_provider_shapes|::LEASE_STATUS_OK);
     require_true(!ledger.has_live_process && ledger.released_queue_count == 0u64);
 
     // Direct scalar repetition offset calculation & loan geometry.
     let expected_path: [u64; 2] = [10u64, 0u64];
     let actual_path: [u64; 2] = [10u64, 3u64];
-    let dimensions: [|nps|::RepetitionDimension; 1] = [|nps|::RepetitionDimension { path_position: 1u64, element_length: 8u64, byte_stride: 4u64 }];
-    let resolved: |nps|::ScalarOffsetResult = |nps|::resolve_scalar_repetition_offset(
+    let dimensions: [|native_provider_shapes|::RepetitionDimension; 1] = [|native_provider_shapes|::RepetitionDimension { path_position: 1u64, element_length: 8u64, byte_stride: 4u64 }];
+    let resolved: |native_provider_shapes|::ScalarOffsetResult = |native_provider_shapes|::resolve_scalar_repetition_offset(
         16u64,
         4u64,
         64u64,
@@ -333,19 +400,19 @@ public machine test_native_provider_record_shapes_leases_and_repetition_offsets(
         @dimensions[..],
         1u64
     );
-    require_true(resolved.status == |nps|::SCALAR_OFFSET_OK && resolved.byte_offset == 28u64);
-    require_true(|nps|::verify_original_loan_geometry(16u64, 16u64, 8u64, 64u64, 16u64));
-    require_true(!|nps|::verify_original_loan_geometry(12u64, 16u64, 8u64, 64u64, 16u64));
+    require_true(resolved.status == |native_provider_shapes|::SCALAR_OFFSET_OK && resolved.byte_offset == 28u64);
+    require_true(|native_provider_shapes|::verify_original_loan_geometry(16u64, 16u64, 8u64, 64u64, 16u64));
+    require_true(!|native_provider_shapes|::verify_original_loan_geometry(12u64, 16u64, 8u64, 64u64, 16u64));
 
     // Reference output dependency anchor checks.
-    let stored_dep: |nps|::ReferenceDependency = |nps|::ReferenceDependency {
+    let stored_dependency: |native_provider_shapes|::ReferenceDependency = |native_provider_shapes|::ReferenceDependency {
         is_stored: true,
         argument_index: 1u64,
-        dependency_access: |nps|::ACCESS_MUTABLE,
+        dependency_access: |native_provider_shapes|::ACCESS_MUTABLE,
         anchor_prefix_length: 2u64
     };
-    require_true(|nps|::capture_satisfies_reference_dependency(stored_dep, |nps|::ACCESS_SHARED, 1u64, true, 2u64));
-    require_true(!|nps|::capture_satisfies_reference_dependency(stored_dep, |nps|::ACCESS_SHARED, 1u64, true, 1u64));
+    require_true(|native_provider_shapes|::capture_satisfies_reference_dependency(stored_dependency, |native_provider_shapes|::ACCESS_SHARED, 1u64, true, 2u64));
+    require_true(!|native_provider_shapes|::capture_satisfies_reference_dependency(stored_dependency, |native_provider_shapes|::ACCESS_SHARED, 1u64, true, 1u64));
 }
 
 public machine test_clock_environment_and_wasm_host_runtime()
@@ -353,74 +420,100 @@ public machine test_clock_environment_and_wasm_host_runtime()
     crashes? Trap
 {
     // 1. Clock selector namespaces and snapshot reading/wait ceilings.
-    require_true(|cwh|::clock_selector_is_valid(|cwh|::CLOCK_NAMESPACE_DARWIN, 6u64));
-    require_true(!|cwh|::clock_selector_is_valid(|cwh|::CLOCK_NAMESPACE_DARWIN, 1u64));
-    require_true(|cwh|::clock_selector_is_valid(|cwh|::CLOCK_NAMESPACE_LINUX, 1u64));
-    require_true(|cwh|::clock_selector_is_valid(|cwh|::CLOCK_NAMESPACE_WINDOWS, 0u64));
+    require_true(|clock_and_wasm_host|::clock_selector_is_valid(|clock_and_wasm_host|::CLOCK_NAMESPACE_DARWIN, 6u64));
+    require_true(!|clock_and_wasm_host|::clock_selector_is_valid(|clock_and_wasm_host|::CLOCK_NAMESPACE_DARWIN, 1u64));
+    require_true(|clock_and_wasm_host|::clock_selector_is_valid(|clock_and_wasm_host|::CLOCK_NAMESPACE_LINUX, 1u64));
+    require_true(|clock_and_wasm_host|::clock_selector_is_valid(|clock_and_wasm_host|::CLOCK_NAMESPACE_WINDOWS, 0u64));
 
-    mutable clock_state: |cwh|::ClockSnapshotState = |cwh|::ClockSnapshotState {
+    mutable clock_state: |clock_and_wasm_host|::ClockSnapshotState = |clock_and_wasm_host|::ClockSnapshotState {
         monotonic_nanoseconds: 500u64,
         unix_nanoseconds: 1000000000u64,
         has_wait_ceiling: true,
         remaining_wait_nanoseconds: 250u64
     };
-    let mono_read: |cwh|::ClockReadingResult = |cwh|::read_clock_snapshot(clock_state, |cwh|::CLOCK_NAMESPACE_LINUX, 1u64);
-    require_true(mono_read.status == |cwh|::CLOCK_STATUS_OK && mono_read.nanoseconds == 500u64);
-    let wall_read: |cwh|::ClockReadingResult = |cwh|::read_clock_snapshot(clock_state, |cwh|::CLOCK_NAMESPACE_LINUX, 0u64);
-    require_true(wall_read.status == |cwh|::CLOCK_STATUS_OK && wall_read.nanoseconds == 1000000000u64);
-    require_true(|cwh|::advance_clock_with_wait(@mutable clock_state, 200u64) == |cwh|::CLOCK_STATUS_OK);
+    let mono_read: |clock_and_wasm_host|::ClockReadingResult = |clock_and_wasm_host|::read_clock_snapshot(
+        clock_state,
+        |clock_and_wasm_host|::CLOCK_NAMESPACE_LINUX,
+        1u64
+    );
+    require_true(mono_read.status == |clock_and_wasm_host|::CLOCK_STATUS_OK && mono_read.nanoseconds == 500u64);
+    let wall_read: |clock_and_wasm_host|::ClockReadingResult = |clock_and_wasm_host|::read_clock_snapshot(
+        clock_state,
+        |clock_and_wasm_host|::CLOCK_NAMESPACE_LINUX,
+        0u64
+    );
+    require_true(wall_read.status == |clock_and_wasm_host|::CLOCK_STATUS_OK && wall_read.nanoseconds == 1000000000u64);
+    require_true(|clock_and_wasm_host|::advance_clock_with_wait(@mutable clock_state, 200u64) == |clock_and_wasm_host|::CLOCK_STATUS_OK);
     require_true(clock_state.monotonic_nanoseconds == 700u64 && clock_state.remaining_wait_nanoseconds == 50u64);
-    require_true(|cwh|::advance_clock_with_wait(@mutable clock_state, 51u64) == |cwh|::CLOCK_STATUS_CEILING_EXCEEDED);
+    require_true(|clock_and_wasm_host|::advance_clock_with_wait(@mutable clock_state, 51u64) == |clock_and_wasm_host|::CLOCK_STATUS_CEILING_EXCEEDED);
 
     // 2. Timespec decoding, Windows FILETIME & Sleep conversions.
-    let ts_ok: |cwh|::TimespecDurationResult = |cwh|::decode_nanosleep_timespec(|cwh|::CLOCK_NAMESPACE_LINUX, 2i64, 500i64);
-    require_true(ts_ok.status == |cwh|::TIMESPEC_STATUS_OK && ts_ok.duration_nanoseconds == 2000000500u64);
-    let ts_linux_bad: |cwh|::TimespecDurationResult = |cwh|::decode_nanosleep_timespec(|cwh|::CLOCK_NAMESPACE_LINUX, 0i64, 1000000000i64);
-    require_true(ts_linux_bad.status == |cwh|::TIMESPEC_STATUS_LINUX_EINVAL && ts_linux_bad.linux_status_code == -22i64);
-    let ts_darwin_bad: |cwh|::TimespecDurationResult = |cwh|::decode_nanosleep_timespec(|cwh|::CLOCK_NAMESPACE_DARWIN, -1i64, 0i64);
-    require_true(ts_darwin_bad.status == |cwh|::TIMESPEC_STATUS_DARWIN_REJECT);
+    let ts_ok: |clock_and_wasm_host|::TimespecDurationResult = |clock_and_wasm_host|::decode_nanosleep_timespec(
+        |clock_and_wasm_host|::CLOCK_NAMESPACE_LINUX,
+        2i64,
+        500i64
+    );
+    require_true(ts_ok.status == |clock_and_wasm_host|::TIMESPEC_STATUS_OK && ts_ok.duration_nanoseconds == 2000000500u64);
+    let ts_linux_bad: |clock_and_wasm_host|::TimespecDurationResult = |clock_and_wasm_host|::decode_nanosleep_timespec(
+        |clock_and_wasm_host|::CLOCK_NAMESPACE_LINUX,
+        0i64,
+        1000000000i64
+    );
+    require_true(ts_linux_bad.status == |clock_and_wasm_host|::TIMESPEC_STATUS_LINUX_EINVAL && ts_linux_bad.linux_status_code == -22i64);
+    let ts_darwin_bad: |clock_and_wasm_host|::TimespecDurationResult = |clock_and_wasm_host|::decode_nanosleep_timespec(
+        |clock_and_wasm_host|::CLOCK_NAMESPACE_DARWIN,
+        -1i64,
+        0i64
+    );
+    require_true(ts_darwin_bad.status == |clock_and_wasm_host|::TIMESPEC_STATUS_DARWIN_REJECT);
 
-    let ft: |cwh|::ClockReadingResult = |cwh|::unix_nanoseconds_to_windows_filetime(1000000000u64);
-    require_true(ft.status == |cwh|::CLOCK_STATUS_OK && ft.nanoseconds == (|cwh|::FILETIME_UNIX_EPOCH_INTERVALS + 10000000u64));
-    let sl_ok: |cwh|::SleepDurationResult = |cwh|::windows_sleep_milliseconds_to_nanoseconds(30u64);
-    require_true(sl_ok.status == |cwh|::SLEEP_STATUS_OK && sl_ok.duration_nanoseconds == 30000000u64);
-    let sl_inf: |cwh|::SleepDurationResult = |cwh|::windows_sleep_milliseconds_to_nanoseconds(|cwh|::WINDOWS_SLEEP_INFINITE);
-    require_true(sl_inf.status == |cwh|::SLEEP_STATUS_INFINITE_REJECTED);
+    let ft: |clock_and_wasm_host|::ClockReadingResult = |clock_and_wasm_host|::unix_nanoseconds_to_windows_filetime(1000000000u64);
+    require_true(ft.status == |clock_and_wasm_host|::CLOCK_STATUS_OK && ft.nanoseconds == (|clock_and_wasm_host|::FILETIME_UNIX_EPOCH_INTERVALS + 10000000u64));
+    let sl_ok: |clock_and_wasm_host|::SleepDurationResult = |clock_and_wasm_host|::windows_sleep_milliseconds_to_nanoseconds(30u64);
+    require_true(sl_ok.status == |clock_and_wasm_host|::SLEEP_STATUS_OK && sl_ok.duration_nanoseconds == 30000000u64);
+    let sl_inf: |clock_and_wasm_host|::SleepDurationResult = |clock_and_wasm_host|::windows_sleep_milliseconds_to_nanoseconds(|clock_and_wasm_host|::WINDOWS_SLEEP_INFINITE);
+    require_true(sl_inf.status == |clock_and_wasm_host|::SLEEP_STATUS_INFINITE_REJECTED);
 
     // 3. Wasm CABI aligned bump allocation & binary-searched span lookup.
-    let alloc_a: |cwh|::CabiBumpResult = |cwh|::cabi_bump_allocate(|cwh|::CABI_HEAP_BASE, 5u64, 4u64);
-    require_true(alloc_a.status == |cwh|::CABI_ALLOC_OK && alloc_a.allocated_address == |cwh|::CABI_HEAP_BASE);
-    let alloc_b: |cwh|::CabiBumpResult = |cwh|::cabi_bump_allocate(alloc_a.next_cursor, 16u64, 8u64);
-    require_true(alloc_b.status == |cwh|::CABI_ALLOC_OK && alloc_b.allocated_address == (|cwh|::CABI_HEAP_BASE + 8u64));
-    let spans: [|cwh|::CabiAllocationSpan; 2] = [
-        |cwh|::CabiAllocationSpan { base_address: alloc_a.allocated_address, byte_length: 5u64 },
-        |cwh|::CabiAllocationSpan { base_address: alloc_b.allocated_address, byte_length: 16u64 }
+    let allocation_a: |clock_and_wasm_host|::CabiBumpResult = |clock_and_wasm_host|::cabi_bump_allocate(|clock_and_wasm_host|::CABI_HEAP_BASE, 5u64, 4u64);
+    require_true(allocation_a.status == |clock_and_wasm_host|::CABI_ALLOC_OK && allocation_a.allocated_address == |clock_and_wasm_host|::CABI_HEAP_BASE);
+    let allocation_b: |clock_and_wasm_host|::CabiBumpResult = |clock_and_wasm_host|::cabi_bump_allocate(allocation_a.next_cursor, 16u64, 8u64);
+    require_true(allocation_b.status == |clock_and_wasm_host|::CABI_ALLOC_OK && allocation_b.allocated_address == (|clock_and_wasm_host|::CABI_HEAP_BASE + 8u64));
+    let spans: [|clock_and_wasm_host|::CabiAllocationSpan; 2] = [
+        |clock_and_wasm_host|::CabiAllocationSpan {
+            base_address: allocation_a.allocated_address,
+            byte_length: 5u64
+        },
+        |clock_and_wasm_host|::CabiAllocationSpan {
+            base_address: allocation_b.allocated_address,
+            byte_length: 16u64
+        }
     ];
-    require_true(|cwh|::find_cabi_span_for_range(@spans[..], 2u64, alloc_a.allocated_address + 1u64, 4u64) == 0u64);
-    require_true(|cwh|::find_cabi_span_for_range(@spans[..], 2u64, alloc_b.allocated_address + 4u64, 8u64) == 1u64);
-    require_true(|cwh|::find_cabi_span_for_range(@spans[..], 2u64, alloc_a.allocated_address + 4u64, 4u64) == |cwh|::CABI_SPAN_NOT_FOUND);
-    require_true(|cwh|::find_cabi_span_for_range(@spans[..], 0u64, alloc_a.allocated_address, 1u64) == |cwh|::CABI_SPAN_NOT_FOUND);
-    require_true(|cwh|::find_cabi_span_for_range(@spans[..], 1u64, alloc_a.allocated_address, 5u64) == 0u64);
-    let spans4: [|cwh|::CabiAllocationSpan; 4] = [
-        |cwh|::CabiAllocationSpan { base_address: 1000u64, byte_length: 8u64 },
-        |cwh|::CabiAllocationSpan { base_address: 1016u64, byte_length: 8u64 },
-        |cwh|::CabiAllocationSpan { base_address: 1032u64, byte_length: 8u64 },
-        |cwh|::CabiAllocationSpan { base_address: 1048u64, byte_length: 8u64 }
+    require_true(|clock_and_wasm_host|::find_cabi_span_for_range(@spans[..], 2u64, allocation_a.allocated_address + 1u64, 4u64) == 0u64);
+    require_true(|clock_and_wasm_host|::find_cabi_span_for_range(@spans[..], 2u64, allocation_b.allocated_address + 4u64, 8u64) == 1u64);
+    require_true(|clock_and_wasm_host|::find_cabi_span_for_range(@spans[..], 2u64, allocation_a.allocated_address + 4u64, 4u64) == |clock_and_wasm_host|::CABI_SPAN_NOT_FOUND);
+    require_true(|clock_and_wasm_host|::find_cabi_span_for_range(@spans[..], 0u64, allocation_a.allocated_address, 1u64) == |clock_and_wasm_host|::CABI_SPAN_NOT_FOUND);
+    require_true(|clock_and_wasm_host|::find_cabi_span_for_range(@spans[..], 1u64, allocation_a.allocated_address, 5u64) == 0u64);
+    let spans4: [|clock_and_wasm_host|::CabiAllocationSpan; 4] = [
+        |clock_and_wasm_host|::CabiAllocationSpan { base_address: 1000u64, byte_length: 8u64 },
+        |clock_and_wasm_host|::CabiAllocationSpan { base_address: 1016u64, byte_length: 8u64 },
+        |clock_and_wasm_host|::CabiAllocationSpan { base_address: 1032u64, byte_length: 8u64 },
+        |clock_and_wasm_host|::CabiAllocationSpan { base_address: 1048u64, byte_length: 8u64 }
     ];
-    require_true(|cwh|::find_cabi_span_for_range(@spans4[..], 4u64, 996u64, 4u64) == |cwh|::CABI_SPAN_NOT_FOUND);
-    require_true(|cwh|::find_cabi_span_for_range(@spans4[..], 4u64, 1000u64, 8u64) == 0u64);
-    require_true(|cwh|::find_cabi_span_for_range(@spans4[..], 4u64, 1018u64, 4u64) == 1u64);
-    require_true(|cwh|::find_cabi_span_for_range(@spans4[..], 4u64, 1032u64, 8u64) == 2u64);
-    require_true(|cwh|::find_cabi_span_for_range(@spans4[..], 4u64, 1050u64, 4u64) == 3u64);
-    require_true(|cwh|::find_cabi_span_for_range(@spans4[..], 4u64, 1024u64, 4u64) == |cwh|::CABI_SPAN_NOT_FOUND);
+    require_true(|clock_and_wasm_host|::find_cabi_span_for_range(@spans4[..], 4u64, 996u64, 4u64) == |clock_and_wasm_host|::CABI_SPAN_NOT_FOUND);
+    require_true(|clock_and_wasm_host|::find_cabi_span_for_range(@spans4[..], 4u64, 1000u64, 8u64) == 0u64);
+    require_true(|clock_and_wasm_host|::find_cabi_span_for_range(@spans4[..], 4u64, 1018u64, 4u64) == 1u64);
+    require_true(|clock_and_wasm_host|::find_cabi_span_for_range(@spans4[..], 4u64, 1032u64, 8u64) == 2u64);
+    require_true(|clock_and_wasm_host|::find_cabi_span_for_range(@spans4[..], 4u64, 1050u64, 4u64) == 3u64);
+    require_true(|clock_and_wasm_host|::find_cabi_span_for_range(@spans4[..], 4u64, 1024u64, 4u64) == |clock_and_wasm_host|::CABI_SPAN_NOT_FOUND);
 
     // 4. Wasm atomic wait decision & Linux-to-WASI errno mapping.
-    require_true(|cwh|::decide_wasm_atomic_wait(1u64, 2u64, -1i64) == |cwh|::WASM_WAIT_NOT_EQUAL);
-    require_true(|cwh|::decide_wasm_atomic_wait(2u64, 2u64, -1i64) == |cwh|::WASM_WAIT_REJECTED_INFINITE);
-    require_true(|cwh|::decide_wasm_atomic_wait(2u64, 2u64, 100i64) == |cwh|::WASM_WAIT_TIMED_OUT);
-    require_true(|cwh|::map_linux_errno_to_wasi(-2i64) == |cwh|::WASI_ENOENT);
-    require_true(|cwh|::map_linux_errno_to_wasi(-22i64) == |cwh|::WASI_EINVAL);
-    require_true(|cwh|::map_linux_errno_to_wasi(-999i64) == |cwh|::WASI_EIO);
+    require_true(|clock_and_wasm_host|::decide_wasm_atomic_wait(1u64, 2u64, -1i64) == |clock_and_wasm_host|::WASM_WAIT_NOT_EQUAL);
+    require_true(|clock_and_wasm_host|::decide_wasm_atomic_wait(2u64, 2u64, -1i64) == |clock_and_wasm_host|::WASM_WAIT_REJECTED_INFINITE);
+    require_true(|clock_and_wasm_host|::decide_wasm_atomic_wait(2u64, 2u64, 100i64) == |clock_and_wasm_host|::WASM_WAIT_TIMED_OUT);
+    require_true(|clock_and_wasm_host|::map_linux_errno_to_wasi(-2i64) == |clock_and_wasm_host|::WASI_ENOENT);
+    require_true(|clock_and_wasm_host|::map_linux_errno_to_wasi(-22i64) == |clock_and_wasm_host|::WASI_EINVAL);
+    require_true(|clock_and_wasm_host|::map_linux_errno_to_wasi(-999i64) == |clock_and_wasm_host|::WASI_EIO);
 }
 
 public machine test_program_launch_headers_paths_timeouts_and_staging()
@@ -430,12 +523,12 @@ public machine test_program_launch_headers_paths_timeouts_and_staging()
     // 1. Executable image headers: ELF, Mach-O, and PE (x64 exe vs DLL rejection).
     let elf_header: [u8; 4] = [127u8, 69u8, 76u8, 70u8];
     let script_header: [u8; 4] = [35u8, 33u8, 47u8, 98u8];
-    require_true(|plp|::verify_executable_image_header(|plp|::IMAGE_FORMAT_ELF, @elf_header[..]));
-    require_true(!|plp|::verify_executable_image_header(|plp|::IMAGE_FORMAT_ELF, @script_header[..]));
+    require_true(|program_launch_policy|::verify_executable_image_header(|program_launch_policy|::IMAGE_FORMAT_ELF, @elf_header[..]));
+    require_true(!|program_launch_policy|::verify_executable_image_header(|program_launch_policy|::IMAGE_FORMAT_ELF, @script_header[..]));
 
     // Mach-O 64-bit little-endian magic 0xFEEDFACF = [0xCF, 0xFA, 0xED, 0xFE].
     let macho_header: [u8; 4] = [207u8, 250u8, 237u8, 254u8];
-    require_true(|plp|::verify_executable_image_header(|plp|::IMAGE_FORMAT_MACHO, @macho_header[..]));
+    require_true(|program_launch_policy|::verify_executable_image_header(|program_launch_policy|::IMAGE_FORMAT_MACHO, @macho_header[..]));
 
     // Minimal 88-byte PE header with PE offset at 64, x64 machine (0x8664), executable (0x0002).
     mutable pe_header: [u8; 88];
@@ -450,11 +543,11 @@ public machine test_program_launch_headers_paths_timeouts_and_staging()
     pe_header[69u64] = 134u8;
     pe_header[86u64] = 2u8;
     pe_header[87u64] = 0u8;
-    require_true(|plp|::verify_executable_image_header(|plp|::IMAGE_FORMAT_PE_X64, @pe_header[..]));
-    require_true(!|plp|::verify_executable_image_header(|plp|::IMAGE_FORMAT_PE_ARM64, @pe_header[..]));
+    require_true(|program_launch_policy|::verify_executable_image_header(|program_launch_policy|::IMAGE_FORMAT_PE_X64, @pe_header[..]));
+    require_true(!|program_launch_policy|::verify_executable_image_header(|program_launch_policy|::IMAGE_FORMAT_PE_ARM64, @pe_header[..]));
     // Setting DLL bit (0x2000 -> byte 87 |= 0x20) rejects PE DLL as executable.
     pe_header[87u64] = 32u8;
-    require_true(!|plp|::verify_executable_image_header(|plp|::IMAGE_FORMAT_PE_X64, @pe_header[..]));
+    require_true(!|program_launch_policy|::verify_executable_image_header(|program_launch_policy|::IMAGE_FORMAT_PE_X64, @pe_header[..]));
 
     // 2. Logical absolute & relative resource path validation.
     let valid_prog: [u8; 12] = [
@@ -462,30 +555,30 @@ public machine test_program_launch_headers_paths_timeouts_and_staging()
     ];
     let bad_dotdot: [u8; 8] = [47u8, 97u8, 47u8, 46u8, 46u8, 47u8, 98u8, 99u8];
     let valid_rel: [u8; 7] = [105u8, 110u8, 47u8, 100u8, 97u8, 116u8, 97u8];
-    require_true(|plp|::validate_logical_program_path(@valid_prog[..], true));
-    require_true(!|plp|::validate_logical_program_path(@bad_dotdot[..], true));
-    require_true(|plp|::validate_relative_resource_path(@valid_rel[..], true));
-    require_true(!|plp|::validate_relative_resource_path(@valid_prog[..], true));
+    require_true(|program_launch_policy|::validate_logical_program_path(@valid_prog[..], true));
+    require_true(!|program_launch_policy|::validate_logical_program_path(@bad_dotdot[..], true));
+    require_true(|program_launch_policy|::validate_relative_resource_path(@valid_rel[..], true));
+    require_true(!|program_launch_policy|::validate_relative_resource_path(@valid_prog[..], true));
 
     // 3. Timeout clamping, CPU scaling, staging budgets, and argument limits.
-    let def_t: |plp|::TimeoutValidationResult = |plp|::validate_grant_timeout_ms(false, 0u64);
-    require_true(def_t.is_valid && def_t.timeout_milliseconds == |plp|::DEFAULT_RUNTIME_PROGRAM_TIMEOUT_MS);
-    require_true(!|plp|::validate_grant_timeout_ms(true, 0u64).is_valid);
-    require_true(!|plp|::validate_grant_timeout_ms(true, |plp|::MAX_RUNTIME_PROGRAM_TIMEOUT_MS + 1u64).is_valid);
-    require_true(|plp|::effective_launch_timeout_ms(10000u64, 0u64) == 10000u64);
-    require_true(|plp|::effective_launch_timeout_ms(10000u64, 5000u64) == 5000u64);
-    require_true(|plp|::effective_launch_timeout_ms(10000u64, 25000u64) == 10000u64);
-    require_true(|plp|::compute_process_cpu_seconds(1u64) == 60u64);
-    require_true(|plp|::compute_process_cpu_seconds(10u64) == 160u64);
+    let def_t: |program_launch_policy|::TimeoutValidationResult = |program_launch_policy|::validate_grant_timeout_ms(false, 0u64);
+    require_true(def_t.is_valid && def_t.timeout_milliseconds == |program_launch_policy|::DEFAULT_RUNTIME_PROGRAM_TIMEOUT_MS);
+    require_true(!|program_launch_policy|::validate_grant_timeout_ms(true, 0u64).is_valid);
+    require_true(!|program_launch_policy|::validate_grant_timeout_ms(true, |program_launch_policy|::MAX_RUNTIME_PROGRAM_TIMEOUT_MS + 1u64).is_valid);
+    require_true(|program_launch_policy|::effective_launch_timeout_ms(10000u64, 0u64) == 10000u64);
+    require_true(|program_launch_policy|::effective_launch_timeout_ms(10000u64, 5000u64) == 5000u64);
+    require_true(|program_launch_policy|::effective_launch_timeout_ms(10000u64, 25000u64) == 10000u64);
+    require_true(|program_launch_policy|::compute_process_cpu_seconds(1u64) == 60u64);
+    require_true(|program_launch_policy|::compute_process_cpu_seconds(10u64) == 160u64);
 
-    mutable budget: |plp|::StagingBudget = |plp|::StagingBudget { bytes_remaining: 1024u64, files_remaining: 2u64 };
-    require_true(|plp|::charge_staging_file(@mutable budget, 33u64, 10u64) == |plp|::STAGE_BUDGET_DEPTH_EXCEEDED);
-    require_true(|plp|::charge_staging_file(@mutable budget, 2u64, 600u64) == |plp|::STAGE_BUDGET_OK);
-    require_true(|plp|::charge_staging_file(@mutable budget, 2u64, 500u64) == |plp|::STAGE_BUDGET_BYTES_EXCEEDED);
-    require_true(|plp|::charge_staging_file(@mutable budget, 2u64, 424u64) == |plp|::STAGE_BUDGET_OK);
-    require_true(|plp|::charge_staging_file(@mutable budget, 2u64, 0u64) == |plp|::STAGE_BUDGET_FILE_COUNT_EXCEEDED);
-    require_true(|plp|::check_argument_limits(4096u64, |plp|::MAX_ARGUMENT_BYTES));
-    require_true(!|plp|::check_argument_limits(4097u64, 0u64));
+    mutable budget: |program_launch_policy|::StagingBudget = |program_launch_policy|::StagingBudget { bytes_remaining: 1024u64, files_remaining: 2u64 };
+    require_true(|program_launch_policy|::charge_staging_file(@mutable budget, 33u64, 10u64) == |program_launch_policy|::STAGE_BUDGET_DEPTH_EXCEEDED);
+    require_true(|program_launch_policy|::charge_staging_file(@mutable budget, 2u64, 600u64) == |program_launch_policy|::STAGE_BUDGET_OK);
+    require_true(|program_launch_policy|::charge_staging_file(@mutable budget, 2u64, 500u64) == |program_launch_policy|::STAGE_BUDGET_BYTES_EXCEEDED);
+    require_true(|program_launch_policy|::charge_staging_file(@mutable budget, 2u64, 424u64) == |program_launch_policy|::STAGE_BUDGET_OK);
+    require_true(|program_launch_policy|::charge_staging_file(@mutable budget, 2u64, 0u64) == |program_launch_policy|::STAGE_BUDGET_FILE_COUNT_EXCEEDED);
+    require_true(|program_launch_policy|::check_argument_limits(4096u64, |program_launch_policy|::MAX_ARGUMENT_BYTES));
+    require_true(!|program_launch_policy|::check_argument_limits(4097u64, 0u64));
 }
 
 public machine test_descriptor_io_and_process_cmdline_encoding()
@@ -493,50 +586,119 @@ public machine test_descriptor_io_and_process_cmdline_encoding()
     crashes? Trap
 {
     // 1. Descriptor transfer count ceilings & input error errno policy.
-    require_true(|dip|::validate_descriptor_transfer_count(|dip|::DESCRIPTOR_ABI_LINUX_KERNEL, |dip|::LINUX_VFS_MAX_TRANSFER_BYTES));
-    require_true(!|dip|::validate_descriptor_transfer_count(|dip|::DESCRIPTOR_ABI_LINUX_KERNEL, |dip|::LINUX_VFS_MAX_TRANSFER_BYTES + 1u64));
-    require_true(|dip|::validate_descriptor_transfer_count(|dip|::DESCRIPTOR_ABI_DARWIN_LIBSYSTEM, |dip|::LINUX_VFS_MAX_TRANSFER_BYTES + 1u64));
+    require_true(|descriptor_io_and_process|::validate_descriptor_transfer_count(
+        |descriptor_io_and_process|::DESCRIPTOR_ABI_LINUX_KERNEL,
+        |descriptor_io_and_process|::LINUX_VFS_MAX_TRANSFER_BYTES
+    ));
+    require_true(!|descriptor_io_and_process|::validate_descriptor_transfer_count(
+        |descriptor_io_and_process|::DESCRIPTOR_ABI_LINUX_KERNEL,
+        |descriptor_io_and_process|::LINUX_VFS_MAX_TRANSFER_BYTES + 1u64
+    ));
+    require_true(|descriptor_io_and_process|::validate_descriptor_transfer_count(
+        |descriptor_io_and_process|::DESCRIPTOR_ABI_DARWIN_LIBSYSTEM,
+        |descriptor_io_and_process|::LINUX_VFS_MAX_TRANSFER_BYTES + 1u64
+    ));
 
-    let darwin_err: |dip|::InputErrorStatusResult = |dip|::resolve_descriptor_input_error_status(|dip|::DESCRIPTOR_ABI_DARWIN_LIBSYSTEM, false, false, 0i64);
-    require_true(darwin_err.is_admitted && darwin_err.status_code == -1i64);
-    let linux_ok: |dip|::InputErrorStatusResult = |dip|::resolve_descriptor_input_error_status(|dip|::DESCRIPTOR_ABI_LINUX_KERNEL, true, true, 11i64);
+    let darwin_error: |descriptor_io_and_process|::InputErrorStatusResult = |descriptor_io_and_process|::resolve_descriptor_input_error_status(
+        |descriptor_io_and_process|::DESCRIPTOR_ABI_DARWIN_LIBSYSTEM,
+        false,
+        false,
+        0i64
+    );
+    require_true(darwin_error.is_admitted && darwin_error.status_code == -1i64);
+    let linux_ok: |descriptor_io_and_process|::InputErrorStatusResult = |descriptor_io_and_process|::resolve_descriptor_input_error_status(
+        |descriptor_io_and_process|::DESCRIPTOR_ABI_LINUX_KERNEL,
+        true,
+        true,
+        11i64
+    );
     require_true(linux_ok.is_admitted && linux_ok.status_code == -11i64);
-    let linux_non_linux: |dip|::InputErrorStatusResult = |dip|::resolve_descriptor_input_error_status(|dip|::DESCRIPTOR_ABI_LINUX_KERNEL, false, true, 11i64);
+    let linux_non_linux: |descriptor_io_and_process|::InputErrorStatusResult = |descriptor_io_and_process|::resolve_descriptor_input_error_status(
+        |descriptor_io_and_process|::DESCRIPTOR_ABI_LINUX_KERNEL,
+        false,
+        true,
+        11i64
+    );
     require_true(!linux_non_linux.is_admitted);
-    let linux_libc_err: |dip|::InputErrorStatusResult = |dip|::resolve_descriptor_input_error_status(|dip|::DESCRIPTOR_ABI_LINUX_LIBC, true, true, 11i64);
-    require_true(!linux_libc_err.is_admitted);
+    let linux_libc_error: |descriptor_io_and_process|::InputErrorStatusResult = |descriptor_io_and_process|::resolve_descriptor_input_error_status(
+        |descriptor_io_and_process|::DESCRIPTOR_ABI_LINUX_LIBC,
+        true,
+        true,
+        11i64
+    );
+    require_true(!linux_libc_error.is_admitted);
 
     // 2. Windows CommandLineToArgvW quoting: `a \"b\` -> `"a \\\"b\\"` (11 bytes).
-    let raw_arg: [u8; 6] = [97u8, 32u8, 92u8, 34u8, 98u8, 92u8];
-    mutable quoted_buf: [u8; 32];
-    let q_res: |dip|::WindowsQuoteResult = |dip|::format_windows_argument_quoted(@raw_arg[..], @mutable quoted_buf[..], 0u64);
-    require_true(q_res.status == |dip|::QUOTE_STATUS_OK && q_res.next_output_offset == 11u64);
-    require_true(quoted_buf[0u64] == 34u8 && quoted_buf[3u64] == 92u8 && quoted_buf[4u64] == 92u8 && quoted_buf[5u64] == 92u8 && quoted_buf[6u64] == 34u8
-        && quoted_buf[10u64] == 34u8);
+    let raw_argument: [u8; 6] = [97u8, 32u8, 92u8, 34u8, 98u8, 92u8];
+    mutable quoted_buffer: [u8; 32];
+    let q_res: |descriptor_io_and_process|::WindowsQuoteResult = |descriptor_io_and_process|::format_windows_argument_quoted(
+        @raw_argument[..],
+        @mutable quoted_buffer[..],
+        0u64
+    );
+    require_true(q_res.status == |descriptor_io_and_process|::QUOTE_STATUS_OK && q_res.next_output_offset == 11u64);
+    require_true(quoted_buffer[0u64] == 34u8 && quoted_buffer[3u64] == 92u8 && quoted_buffer[4u64] == 92u8 && quoted_buffer[5u64] == 92u8 && quoted_buffer[6u64] == 34u8
+        && quoted_buffer[10u64] == 34u8);
 
     // 3. Windows lstrcpynW slice geometry (UTF-16 2-byte units).
     let wide_base: u64 = 4294967296u64;
-    let cp_ok: |dip|::WindowsCopySliceResult = |hie|::hi_compute_windows_copy_slice(wide_base + 4u64, wide_base, 2u64, 20u64, 5i64);
+    let cp_ok: |descriptor_io_and_process|::WindowsCopySliceResult = |host_imports|::hi_compute_windows_copy_slice(
+        wide_base + 4u64,
+        wide_base,
+        2u64,
+        20u64,
+        5i64
+    );
     require_true(cp_ok.is_valid && cp_ok.source_byte_offset == 4u64 && cp_ok.copy_byte_length == 8u64 && cp_ok.write_byte_length == 10u64);
-    let cp_misaligned: |dip|::WindowsCopySliceResult = |hie|::hi_compute_windows_copy_slice(wide_base + 3u64, wide_base, 2u64, 20u64, 5i64);
+    let cp_misaligned: |descriptor_io_and_process|::WindowsCopySliceResult = |host_imports|::hi_compute_windows_copy_slice(
+        wide_base + 3u64,
+        wide_base,
+        2u64,
+        20u64,
+        5i64
+    );
     require_true(!cp_misaligned.is_valid);
 
     // 4. Linux /proc/self/cmdline independent-offset file table.
-    mutable fd_slots: [|dip|::ModeledCmdlineSlot; 2] = [
-        |dip|::ModeledCmdlineSlot { is_open: false, byte_offset: 0u64 },
-        |dip|::ModeledCmdlineSlot { is_open: false, byte_offset: 0u64 }
+    mutable file_descriptor_slots: [|descriptor_io_and_process|::ModeledCmdlineSlot; 2] = [
+        |descriptor_io_and_process|::ModeledCmdlineSlot { is_open: false, byte_offset: 0u64 },
+        |descriptor_io_and_process|::ModeledCmdlineSlot { is_open: false, byte_offset: 0u64 }
     ];
-    let fd0: |dip|::CmdlineOpenResult = |dip|::linux_cmdline_open_slot(@mutable fd_slots[..], 2u64);
-    let fd1: |dip|::CmdlineOpenResult = |dip|::linux_cmdline_open_slot(@mutable fd_slots[..], 2u64);
+    let fd0: |descriptor_io_and_process|::CmdlineOpenResult = |descriptor_io_and_process|::linux_cmdline_open_slot(@mutable file_descriptor_slots[..], 2u64);
+    let fd1: |descriptor_io_and_process|::CmdlineOpenResult = |descriptor_io_and_process|::linux_cmdline_open_slot(@mutable file_descriptor_slots[..], 2u64);
     require_true(fd0.succeeded && fd0.file_descriptor == 1000i64 && fd1.succeeded && fd1.file_descriptor == 1001i64);
-    let r0a: |dip|::CmdlineReadResult = |hie|::hi_linux_cmdline_read_slice(@mutable fd_slots[..], 2u64, fd0.file_descriptor, 10u64, 6u64);
-    let r0b: |dip|::CmdlineReadResult = |hie|::hi_linux_cmdline_read_slice(@mutable fd_slots[..], 2u64, fd0.file_descriptor, 10u64, 6u64);
-    let r1a: |dip|::CmdlineReadResult = |hie|::hi_linux_cmdline_read_slice(@mutable fd_slots[..], 2u64, fd1.file_descriptor, 10u64, 4u64);
-    let r_bad_fd: |dip|::CmdlineReadResult = |hie|::hi_linux_cmdline_read_slice(@mutable fd_slots[..], 2u64, 999i64, 10u64, 4u64);
+    let r0a: |descriptor_io_and_process|::CmdlineReadResult = |host_imports|::hi_linux_cmdline_read_slice(
+        @mutable file_descriptor_slots[..],
+        2u64,
+        fd0.file_descriptor,
+        10u64,
+        6u64
+    );
+    let r0b: |descriptor_io_and_process|::CmdlineReadResult = |host_imports|::hi_linux_cmdline_read_slice(
+        @mutable file_descriptor_slots[..],
+        2u64,
+        fd0.file_descriptor,
+        10u64,
+        6u64
+    );
+    let r1a: |descriptor_io_and_process|::CmdlineReadResult = |host_imports|::hi_linux_cmdline_read_slice(
+        @mutable file_descriptor_slots[..],
+        2u64,
+        fd1.file_descriptor,
+        10u64,
+        4u64
+    );
+    let r_bad_file_descriptor: |descriptor_io_and_process|::CmdlineReadResult = |host_imports|::hi_linux_cmdline_read_slice(
+        @mutable file_descriptor_slots[..],
+        2u64,
+        999i64,
+        10u64,
+        4u64
+    );
     require_true(r0a.is_valid && r0a.start_offset == 0u64 && r0a.bytes_read == 6u64);
     require_true(r0b.is_valid && r0b.start_offset == 6u64 && r0b.bytes_read == 4u64);
     require_true(r1a.is_valid && r1a.start_offset == 0u64 && r1a.bytes_read == 4u64);
-    require_true(!r_bad_fd.is_valid);
+    require_true(!r_bad_file_descriptor.is_valid);
 }
 
 public machine test_filesystem_flags_paths_and_windows_stdio()
@@ -544,42 +706,58 @@ public machine test_filesystem_flags_paths_and_windows_stdio()
     crashes? Trap
 {
     // O_CREAT without mode guard, modeled stream predicate, and bitmask path-NUL check.
-    require_true(|fsio|::validate_open_without_mode_flags(2i64));
-    require_true(!|fsio|::validate_open_without_mode_flags(|fsio|::DARWIN_O_CREAT_FLAG | 2i64));
-    require_true(|fsio|::is_modeled_standard_stream_call(true, 2i64));
-    require_true(!|fsio|::is_modeled_standard_stream_call(true, 3i64));
-    require_true(!|fsio|::is_modeled_standard_stream_call(false, 1i64));
+    require_true(|filesystem_and_stdio|::validate_open_without_mode_flags(2i64));
+    require_true(!|filesystem_and_stdio|::validate_open_without_mode_flags(|filesystem_and_stdio|::DARWIN_O_CREAT_FLAG | 2i64));
+    require_true(|filesystem_and_stdio|::is_modeled_standard_stream_call(true, 2i64));
+    require_true(!|filesystem_and_stdio|::is_modeled_standard_stream_call(true, 3i64));
+    require_true(!|filesystem_and_stdio|::is_modeled_standard_stream_call(false, 1i64));
 
     let terminated_path: [u8; 4] = [47u8, 97u8, 0u8, 0u8];
     let unterminated_path: [u8; 3] = [47u8, 97u8, 98u8];
     let path_mask: u64 = 1u64 | (1u64 << 2u64);
-    require_true(|fsio|::validate_path_argument_terminated(path_mask, 0u64, @terminated_path[..]));
-    require_true(!|fsio|::validate_path_argument_terminated(path_mask, 2u64, @unterminated_path[..]));
-    require_true(|fsio|::validate_path_argument_terminated(path_mask, 1u64, @unterminated_path[..]));
+    require_true(|filesystem_and_stdio|::validate_path_argument_terminated(path_mask, 0u64, @terminated_path[..]));
+    require_true(!|filesystem_and_stdio|::validate_path_argument_terminated(path_mask, 2u64, @unterminated_path[..]));
+    require_true(|filesystem_and_stdio|::validate_path_argument_terminated(path_mask, 1u64, @unterminated_path[..]));
 
     // Windows stdio sentinel handles, overlapped/length validation, and IO error classification.
-    let h_in: |fsio|::WindowsStandardHandleResult = |fsio|::resolve_windows_standard_handle(|fsio|::WINDOWS_STD_INPUT_HANDLE);
-    let h_out: |fsio|::WindowsStandardHandleResult = |fsio|::resolve_windows_standard_handle(|fsio|::WINDOWS_STD_OUTPUT_HANDLE);
-    let h_err: |fsio|::WindowsStandardHandleResult = |fsio|::resolve_windows_standard_handle(|fsio|::WINDOWS_STD_ERROR_HANDLE);
-    let h_bad: |fsio|::WindowsStandardHandleResult = |fsio|::resolve_windows_standard_handle(-13i64);
-    require_true(h_in.sentinel_handle == |fsio|::SENTINEL_HANDLE_STDIN && h_in.last_error == |fsio|::WINDOWS_ERROR_NONE);
-    require_true(h_out.sentinel_handle == |fsio|::SENTINEL_HANDLE_STDOUT && h_out.last_error == |fsio|::WINDOWS_ERROR_NONE);
-    require_true(h_err.sentinel_handle == |fsio|::SENTINEL_HANDLE_STDERR && h_err.last_error == |fsio|::WINDOWS_ERROR_NONE);
-    require_true(h_bad.sentinel_handle == 0i64 && h_bad.last_error == |fsio|::WINDOWS_ERROR_INVALID_PARAMETER);
+    let h_in: |filesystem_and_stdio|::WindowsStandardHandleResult = |filesystem_and_stdio|::resolve_windows_standard_handle(|filesystem_and_stdio|::WINDOWS_STD_INPUT_HANDLE);
+    let h_output: |filesystem_and_stdio|::WindowsStandardHandleResult = |filesystem_and_stdio|::resolve_windows_standard_handle(|filesystem_and_stdio|::WINDOWS_STD_OUTPUT_HANDLE);
+    let h_error: |filesystem_and_stdio|::WindowsStandardHandleResult = |filesystem_and_stdio|::resolve_windows_standard_handle(|filesystem_and_stdio|::WINDOWS_STD_ERROR_HANDLE);
+    let h_bad: |filesystem_and_stdio|::WindowsStandardHandleResult = |filesystem_and_stdio|::resolve_windows_standard_handle(-13i64);
+    require_true(h_in.sentinel_handle == |filesystem_and_stdio|::SENTINEL_HANDLE_STDIN && h_in.last_error == |filesystem_and_stdio|::WINDOWS_ERROR_NONE);
+    require_true(h_output.sentinel_handle == |filesystem_and_stdio|::SENTINEL_HANDLE_STDOUT && h_output.last_error == |filesystem_and_stdio|::WINDOWS_ERROR_NONE);
+    require_true(h_error.sentinel_handle == |filesystem_and_stdio|::SENTINEL_HANDLE_STDERR && h_error.last_error == |filesystem_and_stdio|::WINDOWS_ERROR_NONE);
+    require_true(h_bad.sentinel_handle == 0i64 && h_bad.last_error == |filesystem_and_stdio|::WINDOWS_ERROR_INVALID_PARAMETER);
 
-    require_true(|fsio|::validate_windows_read_file_request(|fsio|::SENTINEL_HANDLE_STDIN, 0u64, 128u64) == |fsio|::WINDOWS_IO_ADMIT);
-    require_true(|fsio|::validate_windows_read_file_request(|fsio|::SENTINEL_HANDLE_STDIN, 16u64, 128u64) == |fsio|::WINDOWS_IO_REJECT_OVERLAPPED);
-    require_true(|fsio|::validate_windows_read_file_request(|fsio|::SENTINEL_HANDLE_STDOUT, 0u64, 128u64) == |fsio|::WINDOWS_IO_FAIL_INVALID_HANDLE);
-    require_true(|fsio|::validate_windows_read_file_request(|fsio|::SENTINEL_HANDLE_STDIN, 0u64, |fsio|::MAX_WINDOWS_TRANSFER_BYTES + 1u64) == |fsio|::WINDOWS_IO_REJECT_LENGTH);
+    require_true(|filesystem_and_stdio|::validate_windows_read_file_request(|filesystem_and_stdio|::SENTINEL_HANDLE_STDIN, 0u64, 128u64) == |filesystem_and_stdio|::WINDOWS_IO_ADMIT);
+    require_true(|filesystem_and_stdio|::validate_windows_read_file_request(|filesystem_and_stdio|::SENTINEL_HANDLE_STDIN, 16u64, 128u64) == |filesystem_and_stdio|::WINDOWS_IO_REJECT_OVERLAPPED);
+    require_true(|filesystem_and_stdio|::validate_windows_read_file_request(|filesystem_and_stdio|::SENTINEL_HANDLE_STDOUT, 0u64, 128u64) == |filesystem_and_stdio|::WINDOWS_IO_FAIL_INVALID_HANDLE);
+    require_true(|filesystem_and_stdio|::validate_windows_read_file_request(
+        |filesystem_and_stdio|::SENTINEL_HANDLE_STDIN,
+        0u64,
+        |filesystem_and_stdio|::MAX_WINDOWS_TRANSFER_BYTES + 1u64
+    ) == |filesystem_and_stdio|::WINDOWS_IO_REJECT_LENGTH);
 
-    let w_out: |fsio|::WindowsWriteRequestDecision = |fsio|::validate_windows_write_file_request(|fsio|::SENTINEL_HANDLE_STDOUT, 0u64, 64u64);
-    require_true(w_out.status == |fsio|::WINDOWS_IO_ADMIT && w_out.stream_descriptor == 1i64);
-    let w_err: |fsio|::WindowsWriteRequestDecision = |fsio|::validate_windows_write_file_request(|fsio|::SENTINEL_HANDLE_STDERR, 0u64, 64u64);
-    require_true(w_err.status == |fsio|::WINDOWS_IO_ADMIT && w_err.stream_descriptor == 2i64);
-    let w_in: |fsio|::WindowsWriteRequestDecision = |fsio|::validate_windows_write_file_request(|fsio|::SENTINEL_HANDLE_STDIN, 0u64, 64u64);
-    require_true(w_in.status == |fsio|::WINDOWS_IO_FAIL_INVALID_HANDLE && w_in.last_error == |fsio|::WINDOWS_ERROR_INVALID_HANDLE);
-    require_true(|fsio|::classify_windows_read_io_error(|fsio|::IO_ERROR_KIND_BROKEN_PIPE) == |fsio|::WINDOWS_ERROR_BROKEN_PIPE);
-    require_true(|fsio|::classify_windows_read_io_error(|fsio|::IO_ERROR_KIND_OTHER) == |fsio|::WINDOWS_ERROR_ACCESS_DENIED);
+    let w_output: |filesystem_and_stdio|::WindowsWriteRequestDecision = |filesystem_and_stdio|::validate_windows_write_file_request(
+        |filesystem_and_stdio|::SENTINEL_HANDLE_STDOUT,
+        0u64,
+        64u64
+    );
+    require_true(w_output.status == |filesystem_and_stdio|::WINDOWS_IO_ADMIT && w_output.stream_descriptor == 1i64);
+    let w_error: |filesystem_and_stdio|::WindowsWriteRequestDecision = |filesystem_and_stdio|::validate_windows_write_file_request(
+        |filesystem_and_stdio|::SENTINEL_HANDLE_STDERR,
+        0u64,
+        64u64
+    );
+    require_true(w_error.status == |filesystem_and_stdio|::WINDOWS_IO_ADMIT && w_error.stream_descriptor == 2i64);
+    let w_in: |filesystem_and_stdio|::WindowsWriteRequestDecision = |filesystem_and_stdio|::validate_windows_write_file_request(
+        |filesystem_and_stdio|::SENTINEL_HANDLE_STDIN,
+        0u64,
+        64u64
+    );
+    require_true(w_in.status == |filesystem_and_stdio|::WINDOWS_IO_FAIL_INVALID_HANDLE && w_in.last_error == |filesystem_and_stdio|::WINDOWS_ERROR_INVALID_HANDLE);
+    require_true(|filesystem_and_stdio|::classify_windows_read_io_error(|filesystem_and_stdio|::IO_ERROR_KIND_BROKEN_PIPE) == |filesystem_and_stdio|::WINDOWS_ERROR_BROKEN_PIPE);
+    require_true(|filesystem_and_stdio|::classify_windows_read_io_error(|filesystem_and_stdio|::IO_ERROR_KIND_OTHER) == |filesystem_and_stdio|::WINDOWS_ERROR_ACCESS_DENIED);
 }
 
 public machine test_scalar_record_strtol_and_opaque_network_addresses()
@@ -767,76 +945,106 @@ public machine test_windows_network_and_gui_contracts()
     let recvfrom: [u8; 8] = [114u8, 101u8, 99u8, 118u8, 102u8, 114u8, 111u8, 109u8];
     let socket: [u8; 6] = [115u8, 111u8, 99u8, 107u8, 101u8, 116u8];
 
-    require_true(|wng|::select_windows_network_operation(true, @ws2[..], @recvfrom[..]) == |wng|::WINDOWS_NET_OP_RECVFROM);
-    require_true(|wng|::select_windows_network_operation(true, @ws2[..], @socket[..]) == |wng|::WINDOWS_NET_OP_SOCKET);
-    require_true(|wng|::select_windows_network_operation(false, @ws2[..], @socket[..]) == |wng|::WINDOWS_NET_OP_NONE);
-    require_true(|wng|::select_windows_network_operation(true, @other_dll[..], @socket[..]) == |wng|::WINDOWS_NET_OP_NONE);
+    require_true(|windows_network_and_gui|::select_windows_network_operation(true, @ws2[..], @recvfrom[..]) == |windows_network_and_gui|::WINDOWS_NET_OP_RECVFROM);
+    require_true(|windows_network_and_gui|::select_windows_network_operation(true, @ws2[..], @socket[..]) == |windows_network_and_gui|::WINDOWS_NET_OP_SOCKET);
+    require_true(|windows_network_and_gui|::select_windows_network_operation(false, @ws2[..], @socket[..]) == |windows_network_and_gui|::WINDOWS_NET_OP_NONE);
+    require_true(|windows_network_and_gui|::select_windows_network_operation(true, @other_dll[..], @socket[..]) == |windows_network_and_gui|::WINDOWS_NET_OP_NONE);
 
-    let recvfrom_shape: |wng|::WindowsContractShape = |wng|::windows_network_contract_shape(|wng|::WINDOWS_NET_OP_RECVFROM);
+    let recvfrom_shape: |windows_network_and_gui|::WindowsContractShape = |windows_network_and_gui|::windows_network_contract_shape(|windows_network_and_gui|::WINDOWS_NET_OP_RECVFROM);
     require_true(recvfrom_shape.is_valid && recvfrom_shape.scalar_parameter_count == 3u64 && recvfrom_shape.structural_parameter_count == 3u64
-        && recvfrom_shape.result_scalar_kind == |wng|::RESULT_SCALAR_I32);
+        && recvfrom_shape.result_scalar_kind == |windows_network_and_gui|::RESULT_SCALAR_I32);
 
-    let stretch_shape: |wng|::WindowsContractShape = |wng|::windows_gui_contract_shape(|wng|::WINDOWS_GUI_OP_STRETCH_DI_BITS);
-    require_true(stretch_shape.is_valid && stretch_shape.scalar_parameter_count == 11u64 && stretch_shape.structural_parameter_count == 2u64 && stretch_shape.result_scalar_kind == |wng|::RESULT_SCALAR_I32);
+    let stretch_shape: |windows_network_and_gui|::WindowsContractShape = |windows_network_and_gui|::windows_gui_contract_shape(|windows_network_and_gui|::WINDOWS_GUI_OP_STRETCH_DI_BITS);
+    require_true(stretch_shape.is_valid && stretch_shape.scalar_parameter_count == 11u64 && stretch_shape.structural_parameter_count == 2u64 && stretch_shape.result_scalar_kind == |windows_network_and_gui|::RESULT_SCALAR_I32);
 
-    let dispatch_shape: |wng|::WindowsContractShape = |wng|::windows_gui_contract_shape(|wng|::WINDOWS_GUI_OP_DISPATCH_MESSAGE_A);
+    let dispatch_shape: |windows_network_and_gui|::WindowsContractShape = |windows_network_and_gui|::windows_gui_contract_shape(|windows_network_and_gui|::WINDOWS_GUI_OP_DISPATCH_MESSAGE_A);
     require_true(dispatch_shape.is_valid && dispatch_shape.scalar_parameter_count == 0u64 && dispatch_shape.structural_parameter_count == 1u64
-        && dispatch_shape.result_scalar_kind == |wng|::RESULT_SCALAR_I64);
+        && dispatch_shape.result_scalar_kind == |windows_network_and_gui|::RESULT_SCALAR_I64);
 
     // RecvFrom exact layout requirements: 65536 (mut), 28 (mut), 4 (mut).
-    let recvfrom_reqs: [|wng|::StructuralLayoutRequirement; 3] = [
-        |wng|::StructuralLayoutRequirement {
-            access: |wng|::BORROW_ACCESS_MUTABLE,
+    let recvfrom_requests: [|windows_network_and_gui|::StructuralLayoutRequirement; 3] = [
+        |windows_network_and_gui|::StructuralLayoutRequirement {
+            access: |windows_network_and_gui|::BORROW_ACCESS_MUTABLE,
             minimum_byte_size: 65536u64,
             requires_exact_size: true
         },
-        |wng|::StructuralLayoutRequirement {
-            access: |wng|::BORROW_ACCESS_MUTABLE,
+        |windows_network_and_gui|::StructuralLayoutRequirement {
+            access: |windows_network_and_gui|::BORROW_ACCESS_MUTABLE,
             minimum_byte_size: 28u64,
             requires_exact_size: true
         },
-        |wng|::StructuralLayoutRequirement {
-            access: |wng|::BORROW_ACCESS_MUTABLE,
+        |windows_network_and_gui|::StructuralLayoutRequirement {
+            access: |windows_network_and_gui|::BORROW_ACCESS_MUTABLE,
             minimum_byte_size: 4u64,
             requires_exact_size: true
         }
     ];
-    let recvfrom_ok: [|wng|::StructuralArgumentObservation; 3] = [
-        |wng|::StructuralArgumentObservation { access: |wng|::BORROW_ACCESS_MUTABLE, byte_size: 65536u64 },
-        |wng|::StructuralArgumentObservation { access: |wng|::BORROW_ACCESS_MUTABLE, byte_size: 28u64 },
-        |wng|::StructuralArgumentObservation { access: |wng|::BORROW_ACCESS_MUTABLE, byte_size: 4u64 }
+    let recvfrom_ok: [|windows_network_and_gui|::StructuralArgumentObservation; 3] = [
+        |windows_network_and_gui|::StructuralArgumentObservation {
+            access: |windows_network_and_gui|::BORROW_ACCESS_MUTABLE,
+            byte_size: 65536u64
+        },
+        |windows_network_and_gui|::StructuralArgumentObservation {
+            access: |windows_network_and_gui|::BORROW_ACCESS_MUTABLE,
+            byte_size: 28u64
+        },
+        |windows_network_and_gui|::StructuralArgumentObservation {
+            access: |windows_network_and_gui|::BORROW_ACCESS_MUTABLE,
+            byte_size: 4u64
+        }
     ];
-    let recvfrom_wrong_size: [|wng|::StructuralArgumentObservation; 3] = [
-        |wng|::StructuralArgumentObservation { access: |wng|::BORROW_ACCESS_MUTABLE, byte_size: 65536u64 },
-        |wng|::StructuralArgumentObservation { access: |wng|::BORROW_ACCESS_MUTABLE, byte_size: 16u64 },
-        |wng|::StructuralArgumentObservation { access: |wng|::BORROW_ACCESS_MUTABLE, byte_size: 4u64 }
+    let recvfrom_wrong_size: [|windows_network_and_gui|::StructuralArgumentObservation; 3] = [
+        |windows_network_and_gui|::StructuralArgumentObservation {
+            access: |windows_network_and_gui|::BORROW_ACCESS_MUTABLE,
+            byte_size: 65536u64
+        },
+        |windows_network_and_gui|::StructuralArgumentObservation {
+            access: |windows_network_and_gui|::BORROW_ACCESS_MUTABLE,
+            byte_size: 16u64
+        },
+        |windows_network_and_gui|::StructuralArgumentObservation {
+            access: |windows_network_and_gui|::BORROW_ACCESS_MUTABLE,
+            byte_size: 4u64
+        }
     ];
-    require_true(|wng|::verify_structural_layout_requirements(@recvfrom_reqs[..], @recvfrom_ok[..]));
-    require_true(!|wng|::verify_structural_layout_requirements(@recvfrom_reqs[..], @recvfrom_wrong_size[..]));
+    require_true(|windows_network_and_gui|::verify_structural_layout_requirements(@recvfrom_requests[..], @recvfrom_ok[..]));
+    require_true(!|windows_network_and_gui|::verify_structural_layout_requirements(@recvfrom_requests[..], @recvfrom_wrong_size[..]));
 
     // StretchDIBits minimum-size layout requirements: pixels >= 4 (shared), BITMAPINFO >= 40 (shared).
-    let stretch_reqs: [|wng|::StructuralLayoutRequirement; 2] = [
-        |wng|::StructuralLayoutRequirement {
-            access: |wng|::BORROW_ACCESS_SHARED,
+    let stretch_requests: [|windows_network_and_gui|::StructuralLayoutRequirement; 2] = [
+        |windows_network_and_gui|::StructuralLayoutRequirement {
+            access: |windows_network_and_gui|::BORROW_ACCESS_SHARED,
             minimum_byte_size: 4u64,
             ..
         },
-        |wng|::StructuralLayoutRequirement {
-            access: |wng|::BORROW_ACCESS_SHARED,
+        |windows_network_and_gui|::StructuralLayoutRequirement {
+            access: |windows_network_and_gui|::BORROW_ACCESS_SHARED,
             minimum_byte_size: 40u64,
             ..
         }
     ];
-    let stretch_ok: [|wng|::StructuralArgumentObservation; 2] = [
-        |wng|::StructuralArgumentObservation { access: |wng|::BORROW_ACCESS_SHARED, byte_size: 1024u64 },
-        |wng|::StructuralArgumentObservation { access: |wng|::BORROW_ACCESS_SHARED, byte_size: 44u64 }
+    let stretch_ok: [|windows_network_and_gui|::StructuralArgumentObservation; 2] = [
+        |windows_network_and_gui|::StructuralArgumentObservation {
+            access: |windows_network_and_gui|::BORROW_ACCESS_SHARED,
+            byte_size: 1024u64
+        },
+        |windows_network_and_gui|::StructuralArgumentObservation {
+            access: |windows_network_and_gui|::BORROW_ACCESS_SHARED,
+            byte_size: 44u64
+        }
     ];
-    let stretch_short_info: [|wng|::StructuralArgumentObservation; 2] = [
-        |wng|::StructuralArgumentObservation { access: |wng|::BORROW_ACCESS_SHARED, byte_size: 1024u64 },
-        |wng|::StructuralArgumentObservation { access: |wng|::BORROW_ACCESS_SHARED, byte_size: 36u64 }
+    let stretch_short_info: [|windows_network_and_gui|::StructuralArgumentObservation; 2] = [
+        |windows_network_and_gui|::StructuralArgumentObservation {
+            access: |windows_network_and_gui|::BORROW_ACCESS_SHARED,
+            byte_size: 1024u64
+        },
+        |windows_network_and_gui|::StructuralArgumentObservation {
+            access: |windows_network_and_gui|::BORROW_ACCESS_SHARED,
+            byte_size: 36u64
+        }
     ];
-    require_true(|wng|::verify_structural_layout_requirements(@stretch_reqs[..], @stretch_ok[..]));
-    require_true(!|wng|::verify_structural_layout_requirements(@stretch_reqs[..], @stretch_short_info[..]));
+    require_true(|windows_network_and_gui|::verify_structural_layout_requirements(@stretch_requests[..], @stretch_ok[..]));
+    require_true(!|windows_network_and_gui|::verify_structural_layout_requirements(@stretch_requests[..], @stretch_short_info[..]));
 }
 
 public machine test_topology_queries_and_wasm_atomic_wait()
@@ -844,110 +1052,169 @@ public machine test_topology_queries_and_wasm_atomic_wait()
     crashes? Trap
 {
     // 1. Darwin & Linux sysconf queries.
-    require_true(|twi|::evaluate_darwin_sysconf(|twi|::DARWIN_SC_NPROCESSORS_ONLN, 12i64) == 12i64);
-    require_true(|twi|::evaluate_darwin_sysconf(99i64, 12i64) == -1i64);
-    require_true(|twi|::evaluate_linux_sysconf(|twi|::LINUX_SC_NPROCESSORS_ONLN, 8i64) == 8i64);
-    require_true(|twi|::evaluate_linux_sysconf(|twi|::LINUX_SC_LEVEL1_DCACHE_SIZE, 8i64) == 32768i64);
-    require_true(|twi|::evaluate_linux_sysconf(|twi|::LINUX_SC_LEVEL1_DCACHE_LINESIZE, 8i64) == 64i64);
-    require_true(|twi|::evaluate_linux_sysconf(|twi|::LINUX_SC_LEVEL2_CACHE_SIZE, 8i64) == 524288i64);
-    require_true(|twi|::evaluate_linux_sysconf(1i64, 8i64) == -1i64);
+    require_true(|topology_and_wasm_intrinsics|::evaluate_darwin_sysconf(|topology_and_wasm_intrinsics|::DARWIN_SC_NPROCESSORS_ONLN, 12i64) == 12i64);
+    require_true(|topology_and_wasm_intrinsics|::evaluate_darwin_sysconf(99i64, 12i64) == -1i64);
+    require_true(|topology_and_wasm_intrinsics|::evaluate_linux_sysconf(|topology_and_wasm_intrinsics|::LINUX_SC_NPROCESSORS_ONLN, 8i64) == 8i64);
+    require_true(|topology_and_wasm_intrinsics|::evaluate_linux_sysconf(|topology_and_wasm_intrinsics|::LINUX_SC_LEVEL1_DCACHE_SIZE, 8i64) == 32768i64);
+    require_true(|topology_and_wasm_intrinsics|::evaluate_linux_sysconf(|topology_and_wasm_intrinsics|::LINUX_SC_LEVEL1_DCACHE_LINESIZE, 8i64) == 64i64);
+    require_true(|topology_and_wasm_intrinsics|::evaluate_linux_sysconf(|topology_and_wasm_intrinsics|::LINUX_SC_LEVEL2_CACHE_SIZE, 8i64) == 524288i64);
+    require_true(|topology_and_wasm_intrinsics|::evaluate_linux_sysconf(1i64, 8i64) == -1i64);
 
     // 2. Darwin pthread_set_qos_class_self_np validation & sysctlbyname read-only guard.
-    require_true(|twi|::validate_darwin_qos_class_self(|twi|::QOS_CLASS_USER_INTERACTIVE, 0i64) == 0i32);
-    require_true(|twi|::validate_darwin_qos_class_self(|twi|::QOS_CLASS_BACKGROUND, -15i64) == 0i32);
-    require_true(|twi|::validate_darwin_qos_class_self(99u64, 0i64) == |twi|::POSIX_EINVAL);
-    require_true(|twi|::validate_darwin_qos_class_self(|twi|::QOS_CLASS_DEFAULT, -16i64) == |twi|::POSIX_EINVAL);
-    require_true(|twi|::validate_darwin_qos_class_self(|twi|::QOS_CLASS_DEFAULT, 1i64) == |twi|::POSIX_EINVAL);
+    require_true(|topology_and_wasm_intrinsics|::validate_darwin_qos_class_self(|topology_and_wasm_intrinsics|::QOS_CLASS_USER_INTERACTIVE, 0i64) == 0i32);
+    require_true(|topology_and_wasm_intrinsics|::validate_darwin_qos_class_self(|topology_and_wasm_intrinsics|::QOS_CLASS_BACKGROUND, -15i64) == 0i32);
+    require_true(|topology_and_wasm_intrinsics|::validate_darwin_qos_class_self(99u64, 0i64) == |topology_and_wasm_intrinsics|::POSIX_EINVAL);
+    require_true(|topology_and_wasm_intrinsics|::validate_darwin_qos_class_self(|topology_and_wasm_intrinsics|::QOS_CLASS_DEFAULT, -16i64) == |topology_and_wasm_intrinsics|::POSIX_EINVAL);
+    require_true(|topology_and_wasm_intrinsics|::validate_darwin_qos_class_self(|topology_and_wasm_intrinsics|::QOS_CLASS_DEFAULT, 1i64) == |topology_and_wasm_intrinsics|::POSIX_EINVAL);
 
-    require_true(|twi|::validate_sysctl_read_only_request(0u64, 0u64, 8u64));
-    require_true(!|twi|::validate_sysctl_read_only_request(1u64, 0u64, 8u64));
-    require_true(!|twi|::validate_sysctl_read_only_request(0u64, 4u64, 8u64));
-    require_true(!|twi|::validate_sysctl_read_only_request(0u64, 0u64, 4u64));
+    require_true(|topology_and_wasm_intrinsics|::validate_sysctl_read_only_request(0u64, 0u64, 8u64));
+    require_true(!|topology_and_wasm_intrinsics|::validate_sysctl_read_only_request(1u64, 0u64, 8u64));
+    require_true(!|topology_and_wasm_intrinsics|::validate_sysctl_read_only_request(0u64, 4u64, 8u64));
+    require_true(!|topology_and_wasm_intrinsics|::validate_sysctl_read_only_request(0u64, 0u64, 4u64));
 
     // 3. Windows SYSTEM_INFO dwNumberOfProcessors encoding at offset 32..36.
     mutable sysinfo: [u8; 48];
-    require_true(|twi|::encode_windows_system_info(@mutable sysinfo[..], 16u32));
+    require_true(|topology_and_wasm_intrinsics|::encode_windows_system_info(@mutable sysinfo[..], 16u32));
     require_true(sysinfo[0u64] == 0u8 && sysinfo[31u64] == 0u8 && sysinfo[32u64] == 16u8 && sysinfo[33u64] == 0u8 && sysinfo[47u64] == 0u8);
 
     // 4. Wasm memory.atomic.wait* single-threaded decision matrix.
-    let w_ne: |twi|::WasmAtomicWaitDecision = |twi|::evaluate_wasm_atomic_wait(5u64, 7u64, -1i64);
-    require_true(w_ne.outcome == |twi|::WASM_WAIT_OUTCOME_NOT_EQUAL && w_ne.return_code == 1i32 && w_ne.sleep_nanoseconds == 0u64);
-    let w_inf: |twi|::WasmAtomicWaitDecision = |twi|::evaluate_wasm_atomic_wait(5u64, 5u64, -1i64);
-    require_true(w_inf.outcome == |twi|::WASM_WAIT_OUTCOME_REJECT_INFINITE);
-    let w_zero: |twi|::WasmAtomicWaitDecision = |twi|::evaluate_wasm_atomic_wait(5u64, 5u64, 0i64);
-    require_true(w_zero.outcome == |twi|::WASM_WAIT_OUTCOME_TIMED_OUT && w_zero.return_code == 2i32 && w_zero.sleep_nanoseconds == 0u64);
-    let w_pos: |twi|::WasmAtomicWaitDecision = |twi|::evaluate_wasm_atomic_wait(5u64, 5u64, 2500u64 as i64);
-    require_true(w_pos.outcome == |twi|::WASM_WAIT_OUTCOME_TIMED_OUT && w_pos.return_code == 2i32 && w_pos.sleep_nanoseconds == 2500u64);
+    let w_ne: |topology_and_wasm_intrinsics|::WasmAtomicWaitDecision = |topology_and_wasm_intrinsics|::evaluate_wasm_atomic_wait(5u64, 7u64, -1i64);
+    require_true(w_ne.outcome == |topology_and_wasm_intrinsics|::WASM_WAIT_OUTCOME_NOT_EQUAL && w_ne.return_code == 1i32 && w_ne.sleep_nanoseconds == 0u64);
+    let w_inf: |topology_and_wasm_intrinsics|::WasmAtomicWaitDecision = |topology_and_wasm_intrinsics|::evaluate_wasm_atomic_wait(5u64, 5u64, -1i64);
+    require_true(w_inf.outcome == |topology_and_wasm_intrinsics|::WASM_WAIT_OUTCOME_REJECT_INFINITE);
+    let w_zero: |topology_and_wasm_intrinsics|::WasmAtomicWaitDecision = |topology_and_wasm_intrinsics|::evaluate_wasm_atomic_wait(5u64, 5u64, 0i64);
+    require_true(w_zero.outcome == |topology_and_wasm_intrinsics|::WASM_WAIT_OUTCOME_TIMED_OUT && w_zero.return_code == 2i32 && w_zero.sleep_nanoseconds == 0u64);
+    let w_position: |topology_and_wasm_intrinsics|::WasmAtomicWaitDecision = |topology_and_wasm_intrinsics|::evaluate_wasm_atomic_wait(
+        5u64,
+        5u64,
+        2500u64 as i64
+    );
+    require_true(w_position.outcome == |topology_and_wasm_intrinsics|::WASM_WAIT_OUTCOME_TIMED_OUT && w_position.return_code == 2i32 && w_position.sleep_nanoseconds == 2500u64);
 }
 
 public machine test_windows_filesystem_handles_and_nt_open_relative()
     satisfies InterpreterHostImportsTests::run
     crashes? Trap
 {
-    mutable slots: [|wfh|::WindowsHandleSlot; 4] = [
-        |wfh|::WindowsHandleSlot { state: |wfh|::HANDLE_SLOT_EMPTY, native_handle: 0i64 },
-        |wfh|::WindowsHandleSlot { state: |wfh|::HANDLE_SLOT_EMPTY, native_handle: 0i64 },
-        |wfh|::WindowsHandleSlot { state: |wfh|::HANDLE_SLOT_EMPTY, native_handle: 0i64 },
-        |wfh|::WindowsHandleSlot { state: |wfh|::HANDLE_SLOT_EMPTY, native_handle: 0i64 }
+    mutable slots: [|windows_filesystem_handles|::WindowsHandleSlot; 4] = [
+        |windows_filesystem_handles|::WindowsHandleSlot {
+            state: |windows_filesystem_handles|::HANDLE_SLOT_EMPTY,
+            native_handle: 0i64
+        },
+        |windows_filesystem_handles|::WindowsHandleSlot {
+            state: |windows_filesystem_handles|::HANDLE_SLOT_EMPTY,
+            native_handle: 0i64
+        },
+        |windows_filesystem_handles|::WindowsHandleSlot {
+            state: |windows_filesystem_handles|::HANDLE_SLOT_EMPTY,
+            native_handle: 0i64
+        },
+        |windows_filesystem_handles|::WindowsHandleSlot {
+            state: |windows_filesystem_handles|::HANDLE_SLOT_EMPTY,
+            native_handle: 0i64
+        }
     ];
-    let st0: |wfh|::WindowsHandleTableState = |wfh|::WindowsHandleTableState { active_length: 0u64, first_free_slot: 0u64 };
+    let st0: |windows_filesystem_handles|::WindowsHandleTableState = |windows_filesystem_handles|::WindowsHandleTableState {
+        active_length: 0u64,
+        first_free_slot: 0u64
+    };
 
     // Null/INVALID_HANDLE_VALUE (-1) pass through without consuming slots.
-    let passthrough: |wfh|::WindowsHandleAcquireResult = |wfh|::acquire_windows_guest_handle(@mutable slots[..], st0, -1i64);
+    let passthrough: |windows_filesystem_handles|::WindowsHandleAcquireResult = |windows_filesystem_handles|::acquire_windows_guest_handle(
+        @mutable slots[..],
+        st0,
+        -1i64
+    );
     require_true(passthrough.succeeded && passthrough.guest_handle == -1i64 && passthrough.table_state.active_length == 0u64);
 
-    let h0: |wfh|::WindowsHandleAcquireResult = |wfh|::acquire_windows_guest_handle(@mutable slots[..], passthrough.table_state, 400i64);
-    let h1: |wfh|::WindowsHandleAcquireResult = |wfh|::acquire_windows_guest_handle(@mutable slots[..], h0.table_state, 404i64);
+    let h0: |windows_filesystem_handles|::WindowsHandleAcquireResult = |windows_filesystem_handles|::acquire_windows_guest_handle(
+        @mutable slots[..],
+        passthrough.table_state,
+        400i64
+    );
+    let h1: |windows_filesystem_handles|::WindowsHandleAcquireResult = |windows_filesystem_handles|::acquire_windows_guest_handle(
+        @mutable slots[..],
+        h0.table_state,
+        404i64
+    );
     require_true(h0.succeeded && h0.guest_handle == 3i64 && h1.succeeded && h1.guest_handle == 4i64);
 
     // Uncertain tombstone on 4 blocks reuse and rejects translation; closing 3 reuses 3.
-    require_true(|wfh|::mark_windows_handle_uncertain(@mutable slots[..], h1.table_state.active_length, 4i64));
-    require_true(!|wfh|::mark_windows_handle_uncertain(@mutable slots[..], h1.table_state.active_length, 99i64));
-    require_true(!|wfh|::mark_windows_handle_uncertain(@mutable slots[..], h1.table_state.active_length, 2i64));
-    let st_closed: |wfh|::WindowsHandleTableState = |wfh|::close_windows_handle_succeeded(@mutable slots[..], h1.table_state, 3i64);
-    let h2: |wfh|::WindowsHandleAcquireResult = |wfh|::acquire_windows_guest_handle(@mutable slots[..], st_closed, 408i64);
-    let h3: |wfh|::WindowsHandleAcquireResult = |wfh|::acquire_windows_guest_handle(@mutable slots[..], h2.table_state, 412i64);
+    require_true(|windows_filesystem_handles|::mark_windows_handle_uncertain(@mutable slots[..], h1.table_state.active_length, 4i64));
+    require_true(!|windows_filesystem_handles|::mark_windows_handle_uncertain(@mutable slots[..], h1.table_state.active_length, 99i64));
+    require_true(!|windows_filesystem_handles|::mark_windows_handle_uncertain(@mutable slots[..], h1.table_state.active_length, 2i64));
+    let st_closed: |windows_filesystem_handles|::WindowsHandleTableState = |windows_filesystem_handles|::close_windows_handle_succeeded(
+        @mutable slots[..],
+        h1.table_state,
+        3i64
+    );
+    let h2: |windows_filesystem_handles|::WindowsHandleAcquireResult = |windows_filesystem_handles|::acquire_windows_guest_handle(
+        @mutable slots[..],
+        st_closed,
+        408i64
+    );
+    let h3: |windows_filesystem_handles|::WindowsHandleAcquireResult = |windows_filesystem_handles|::acquire_windows_guest_handle(
+        @mutable slots[..],
+        h2.table_state,
+        412i64
+    );
     require_true(h2.succeeded && h2.guest_handle == 3i64 && h3.succeeded && h3.guest_handle == 5i64);
 
-    let t_null: |wfh|::WindowsHandleTranslateResult = |wfh|::translate_windows_guest_handle(@slots[..], h3.table_state.active_length, 0i64);
-    require_true(t_null.status == |wfh|::HANDLE_TRANSLATE_OK && t_null.native_handle == 0i64);
-    let t_open: |wfh|::WindowsHandleTranslateResult = |wfh|::translate_windows_guest_handle(@slots[..], h3.table_state.active_length, 3i64);
-    require_true(t_open.status == |wfh|::HANDLE_TRANSLATE_OK && t_open.native_handle == 408i64);
-    let t_uncertain: |wfh|::WindowsHandleTranslateResult = |wfh|::translate_windows_guest_handle(@slots[..], h3.table_state.active_length, 4i64);
-    require_true(t_uncertain.status == |wfh|::HANDLE_TRANSLATE_UNCERTAIN);
-    let t_unknown: |wfh|::WindowsHandleTranslateResult = |wfh|::translate_windows_guest_handle(@slots[..], h3.table_state.active_length, 99i64);
-    require_true(t_unknown.status == |wfh|::HANDLE_TRANSLATE_UNKNOWN);
-    mutable corrupt_win_slots: [|wfh|::WindowsHandleSlot; 1] = [|wfh|::WindowsHandleSlot { state: 99u8, native_handle: 123i64 }];
-    require_true(|wfh|::translate_windows_guest_handle(@corrupt_win_slots[..], 1u64, 3i64).status == |wfh|::HANDLE_TRANSLATE_UNCERTAIN);
+    let t_null: |windows_filesystem_handles|::WindowsHandleTranslateResult = |windows_filesystem_handles|::translate_windows_guest_handle(
+        @slots[..],
+        h3.table_state.active_length,
+        0i64
+    );
+    require_true(t_null.status == |windows_filesystem_handles|::HANDLE_TRANSLATE_OK && t_null.native_handle == 0i64);
+    let t_open: |windows_filesystem_handles|::WindowsHandleTranslateResult = |windows_filesystem_handles|::translate_windows_guest_handle(
+        @slots[..],
+        h3.table_state.active_length,
+        3i64
+    );
+    require_true(t_open.status == |windows_filesystem_handles|::HANDLE_TRANSLATE_OK && t_open.native_handle == 408i64);
+    let t_uncertain: |windows_filesystem_handles|::WindowsHandleTranslateResult = |windows_filesystem_handles|::translate_windows_guest_handle(
+        @slots[..],
+        h3.table_state.active_length,
+        4i64
+    );
+    require_true(t_uncertain.status == |windows_filesystem_handles|::HANDLE_TRANSLATE_UNCERTAIN);
+    let t_unknown: |windows_filesystem_handles|::WindowsHandleTranslateResult = |windows_filesystem_handles|::translate_windows_guest_handle(
+        @slots[..],
+        h3.table_state.active_length,
+        99i64
+    );
+    require_true(t_unknown.status == |windows_filesystem_handles|::HANDLE_TRANSLATE_UNKNOWN);
+    mutable corrupt_win_slots: [|windows_filesystem_handles|::WindowsHandleSlot; 1] = [|windows_filesystem_handles|::WindowsHandleSlot { state: 99u8, native_handle: 123i64 }];
+    require_true(|windows_filesystem_handles|::translate_windows_guest_handle(@corrupt_win_slots[..], 1u64, 3i64).status == |windows_filesystem_handles|::HANDLE_TRANSLATE_UNCERTAIN);
 
     // NtOpenFile object attributes, UNICODE_STRING, operands, and WCHAR NUL terminator checks.
-    require_true(|wfh|::validate_open_relative_attributes(48u32, 3i64, 4096u32, 0u64, 0u64));
-    require_true(!|wfh|::validate_open_relative_attributes(48u32, 0i64, 4096u32, 0u64, 0u64));
-    let uni_ok: |wfh|::UnicodeLengthResult = |wfh|::validate_open_relative_unicode(10u16, 8192u16);
+    require_true(|windows_filesystem_handles|::validate_open_relative_attributes(48u32, 3i64, 4096u32, 0u64, 0u64));
+    require_true(!|windows_filesystem_handles|::validate_open_relative_attributes(48u32, 0i64, 4096u32, 0u64, 0u64));
+    let uni_ok: |windows_filesystem_handles|::UnicodeLengthResult = |windows_filesystem_handles|::validate_open_relative_unicode(10u16, 8192u16);
     require_true(uni_ok.is_valid && uni_ok.utf16_unit_count == 5u64);
-    require_true(!|wfh|::validate_open_relative_unicode(9u16, 8192u16).is_valid);
-    require_true(|wfh|::validate_open_relative_operands(1114240u32, 7u32, 2113568u32));
-    require_true(!|wfh|::validate_open_relative_operands(1114242u32, 7u32, 2113568u32));
+    require_true(!|windows_filesystem_handles|::validate_open_relative_unicode(9u16, 8192u16).is_valid);
+    require_true(|windows_filesystem_handles|::validate_open_relative_operands(1114240u32, 7u32, 2113568u32));
+    require_true(!|windows_filesystem_handles|::validate_open_relative_operands(1114242u32, 7u32, 2113568u32));
 
     let wide_ok: [u8; 4] = [97u8, 0u8, 0u8, 0u8];
     let wide_no_nul: [u8; 4] = [97u8, 0u8, 98u8, 0u8];
     let wide_odd: [u8; 3] = [97u8, 0u8, 0u8];
-    require_true(|wfh|::validate_wide_path_terminated(@wide_ok[..]));
-    require_true(!|wfh|::validate_wide_path_terminated(@wide_no_nul[..]));
-    require_true(!|wfh|::validate_wide_path_terminated(@wide_odd[..]));
+    require_true(|windows_filesystem_handles|::validate_wide_path_terminated(@wide_ok[..]));
+    require_true(!|windows_filesystem_handles|::validate_wide_path_terminated(@wide_no_nul[..]));
+    require_true(!|windows_filesystem_handles|::validate_wide_path_terminated(@wide_odd[..]));
 
     // Monotonic sorted UTF-16 code-unit extraction.
-    let utf16_entries: [|wfh|::SortedUtf16Entry; 4] = [
-        |wfh|::SortedUtf16Entry { element_index: 0u64, code_unit: 97u16 },
-        |wfh|::SortedUtf16Entry { element_index: 1u64, code_unit: 98u16 },
-        |wfh|::SortedUtf16Entry { element_index: 2u64, code_unit: 99u16 },
-        |wfh|::SortedUtf16Entry { element_index: 5u64, code_unit: 122u16 }
+    let utf16_entries: [|windows_filesystem_handles|::SortedUtf16Entry; 4] = [
+        |windows_filesystem_handles|::SortedUtf16Entry { element_index: 0u64, code_unit: 97u16 },
+        |windows_filesystem_handles|::SortedUtf16Entry { element_index: 1u64, code_unit: 98u16 },
+        |windows_filesystem_handles|::SortedUtf16Entry { element_index: 2u64, code_unit: 99u16 },
+        |windows_filesystem_handles|::SortedUtf16Entry { element_index: 5u64, code_unit: 122u16 }
     ];
     mutable extracted_units: [u16; 3] = [0u16, 0u16, 0u16];
-    require_true(|wfh|::extract_sorted_utf16_units(@utf16_entries[..], 4u64, 3u64, @mutable extracted_units[..]));
+    require_true(|windows_filesystem_handles|::extract_sorted_utf16_units(@utf16_entries[..], 4u64, 3u64, @mutable extracted_units[..]));
     require_true(extracted_units[0u64] == 97u16 && extracted_units[1u64] == 98u16 && extracted_units[2u64] == 99u16);
     mutable missing_units: [u16; 4] = [0u16, 0u16, 0u16, 0u16];
-    require_true(!|wfh|::extract_sorted_utf16_units(@utf16_entries[..], 4u64, 4u64, @mutable missing_units[..]));
+    require_true(!|windows_filesystem_handles|::extract_sorted_utf16_units(@utf16_entries[..], 4u64, 4u64, @mutable missing_units[..]));
 }
 
 public machine test_linux_static_elf_stack_and_owned_provider_lookup()
@@ -957,10 +1224,14 @@ public machine test_linux_static_elf_stack_and_owned_provider_lookup()
     // 1. Build and validate a 2-argument Linux static ELF initial stack image:
     //    args = ["prog" (4), "hi" (2)] -> header = 32 bytes, strings = "prog\0hi\0" (8 bytes), total = 40 bytes.
     let initial_rsp: u64 = 1048576u64;
-    let arg_lengths: [u64; 2] = [4u64, 2u64];
+    let argument_lengths: [u64; 2] = [4u64, 2u64];
     mutable stack: [u8; 40];
-    let built: |lsa|::StaticStackHeaderResult = |lsa|::encode_static_elf_stack_header(initial_rsp, @arg_lengths[..], @mutable stack[..]);
-    require_true(built.status == |lsa|::STATIC_STACK_OK && built.header_byte_length == 32u64 && built.total_byte_length == 40u64);
+    let built: |linux_static_args_and_owned_provider|::StaticStackHeaderResult = |linux_static_args_and_owned_provider|::encode_static_elf_stack_header(
+        initial_rsp,
+        @argument_lengths[..],
+        @mutable stack[..]
+    );
+    require_true(built.status == |linux_static_args_and_owned_provider|::STATIC_STACK_OK && built.header_byte_length == 32u64 && built.total_byte_length == 40u64);
     stack[32u64] = 112u8;
     stack[33u64] = 114u8;
     stack[34u64] = 111u8;
@@ -970,57 +1241,65 @@ public machine test_linux_static_elf_stack_and_owned_provider_lookup()
     stack[38u64] = 105u8;
     stack[39u64] = 0u8;
 
-    mutable ranges: [|lsa|::StaticArgumentRange; 4] = [
-        |lsa|::StaticArgumentRange { start_offset: 0u64, end_offset: 0u64 },
-        |lsa|::StaticArgumentRange { start_offset: 0u64, end_offset: 0u64 },
-        |lsa|::StaticArgumentRange { start_offset: 0u64, end_offset: 0u64 },
-        |lsa|::StaticArgumentRange { start_offset: 0u64, end_offset: 0u64 }
+    mutable ranges: [|linux_static_args_and_owned_provider|::StaticArgumentRange; 4] = [
+        |linux_static_args_and_owned_provider|::StaticArgumentRange { start_offset: 0u64, end_offset: 0u64 },
+        |linux_static_args_and_owned_provider|::StaticArgumentRange { start_offset: 0u64, end_offset: 0u64 },
+        |linux_static_args_and_owned_provider|::StaticArgumentRange { start_offset: 0u64, end_offset: 0u64 },
+        |linux_static_args_and_owned_provider|::StaticArgumentRange { start_offset: 0u64, end_offset: 0u64 }
     ];
-    let parsed: |lsa|::StaticStackParseResult = |lsa|::validate_static_elf_initial_stack(initial_rsp, @stack[..], @mutable ranges[..]);
-    require_true(parsed.status == |lsa|::STATIC_STACK_OK && parsed.argument_count == 2u64);
+    let parsed: |linux_static_args_and_owned_provider|::StaticStackParseResult = |linux_static_args_and_owned_provider|::validate_static_elf_initial_stack(
+        initial_rsp,
+        @stack[..],
+        @mutable ranges[..]
+    );
+    require_true(parsed.status == |linux_static_args_and_owned_provider|::STATIC_STACK_OK && parsed.argument_count == 2u64);
     require_true(ranges[0u64].start_offset == 32u64 && ranges[0u64].end_offset == 36u64);
     require_true(ranges[1u64].start_offset == 37u64 && ranges[1u64].end_offset == 39u64);
 
     // Unaligned RSP rejected.
-    require_true(|lsa|::validate_static_elf_initial_stack(initial_rsp + 8u64, @stack[..], @mutable ranges[..]).status == |lsa|::STATIC_STACK_UNALIGNED_RSP);
+    require_true(|linux_static_args_and_owned_provider|::validate_static_elf_initial_stack(initial_rsp + 8u64, @stack[..], @mutable ranges[..]).status == |linux_static_args_and_owned_provider|::STATIC_STACK_UNALIGNED_RSP);
     // Missing NUL terminator on argv[1] rejected.
     stack[39u64] = 33u8;
-    require_true(|lsa|::validate_static_elf_initial_stack(initial_rsp, @stack[..], @mutable ranges[..]).status == |lsa|::STATIC_STACK_UNTERMINATED_STRING);
+    require_true(|linux_static_args_and_owned_provider|::validate_static_elf_initial_stack(initial_rsp, @stack[..], @mutable ranges[..]).status == |linux_static_args_and_owned_provider|::STATIC_STACK_UNTERMINATED_STRING);
     // Missing trailing NULL slot rejected.
     stack[24u64] = 1u8;
-    require_true(|lsa|::validate_static_elf_initial_stack(initial_rsp, @stack[..], @mutable ranges[..]).status == |lsa|::STATIC_STACK_MISSING_NULL);
+    require_true(|linux_static_args_and_owned_provider|::validate_static_elf_initial_stack(initial_rsp, @stack[..], @mutable ranges[..]).status == |linux_static_args_and_owned_provider|::STATIC_STACK_MISSING_NULL);
 
     // 2. OwnedPsiProvider zero-obligation & replacement checks + O(log B) unique boundary lookup.
-    require_true(|lsa|::validate_owned_provider_zero_obligations(0u64, 0u64, 0u64, 0u64));
-    require_true(!|lsa|::validate_owned_provider_zero_obligations(1u64, 0u64, 0u64, 0u64));
-    require_true(|lsa|::validate_owned_provider_replacement(10u64, 20u64, 30u64, 10u64, 20u64, 30u64) == |lsa|::REPLACEMENT_OK);
-    require_true(|lsa|::validate_owned_provider_replacement(10u64, 20u64, 30u64, 11u64, 20u64, 30u64) == |lsa|::REPLACEMENT_RECEIVER_MISMATCH);
-    require_true(|lsa|::validate_owned_provider_replacement(10u64, 20u64, 30u64, 10u64, 20u64, 31u64) == |lsa|::REPLACEMENT_SCHEMA_MISMATCH);
+    require_true(|linux_static_args_and_owned_provider|::validate_owned_provider_zero_obligations(0u64, 0u64, 0u64, 0u64));
+    require_true(!|linux_static_args_and_owned_provider|::validate_owned_provider_zero_obligations(1u64, 0u64, 0u64, 0u64));
+    require_true(|linux_static_args_and_owned_provider|::validate_owned_provider_replacement(10u64, 20u64, 30u64, 10u64, 20u64, 30u64) == |linux_static_args_and_owned_provider|::REPLACEMENT_OK);
+    require_true(|linux_static_args_and_owned_provider|::validate_owned_provider_replacement(10u64, 20u64, 30u64, 11u64, 20u64, 30u64) == |linux_static_args_and_owned_provider|::REPLACEMENT_RECEIVER_MISMATCH);
+    require_true(|linux_static_args_and_owned_provider|::validate_owned_provider_replacement(10u64, 20u64, 30u64, 10u64, 20u64, 31u64) == |linux_static_args_and_owned_provider|::REPLACEMENT_SCHEMA_MISMATCH);
 
-    let sorted_boundaries: [|lsa|::SortedBoundaryEntry; 4] = [
-        |lsa|::SortedBoundaryEntry { identity_hash: 100u64, owner_hash: 1u64, boundary_id: 7u64 },
-        |lsa|::SortedBoundaryEntry { identity_hash: 100u64, owner_hash: 2u64, boundary_id: 8u64 },
-        |lsa|::SortedBoundaryEntry { identity_hash: 200u64, owner_hash: 5u64, boundary_id: 9u64 },
-        |lsa|::SortedBoundaryEntry { identity_hash: 200u64, owner_hash: 5u64, boundary_id: 10u64 }
+    let sorted_boundaries: [|linux_static_args_and_owned_provider|::SortedBoundaryEntry; 4] = [
+        |linux_static_args_and_owned_provider|::SortedBoundaryEntry { identity_hash: 100u64, owner_hash: 1u64, boundary_id: 7u64 },
+        |linux_static_args_and_owned_provider|::SortedBoundaryEntry { identity_hash: 100u64, owner_hash: 2u64, boundary_id: 8u64 },
+        |linux_static_args_and_owned_provider|::SortedBoundaryEntry { identity_hash: 200u64, owner_hash: 5u64, boundary_id: 9u64 },
+        |linux_static_args_and_owned_provider|::SortedBoundaryEntry { identity_hash: 200u64, owner_hash: 5u64, boundary_id: 10u64 }
     ];
-    let unique_hit: |lsa|::BoundaryLookupResult = |lsa|::lookup_unique_boundary_by_identity_sorted(@sorted_boundaries[..], 100u64, 2u64);
-    require_true(unique_hit.status == |lsa|::BOUNDARY_LOOKUP_UNIQUE && unique_hit.boundary_id == 8u64);
-    require_true(|lsa|::lookup_unique_boundary_by_identity_sorted(@sorted_boundaries[..], 50u64, 1u64).status == |lsa|::BOUNDARY_LOOKUP_ABSENT);
-    require_true(|lsa|::lookup_unique_boundary_by_identity_sorted(@sorted_boundaries[..], 200u64, 5u64).status == |lsa|::BOUNDARY_LOOKUP_AMBIGUOUS);
-    require_true(|lsa|::lookup_unique_boundary_by_identity_sorted(@sorted_boundaries[..], 300u64, 1u64).status == |lsa|::BOUNDARY_LOOKUP_ABSENT);
+    let unique_hit: |linux_static_args_and_owned_provider|::BoundaryLookupResult = |linux_static_args_and_owned_provider|::lookup_unique_boundary_by_identity_sorted(
+        @sorted_boundaries[..],
+        100u64,
+        2u64
+    );
+    require_true(unique_hit.status == |linux_static_args_and_owned_provider|::BOUNDARY_LOOKUP_UNIQUE && unique_hit.boundary_id == 8u64);
+    require_true(|linux_static_args_and_owned_provider|::lookup_unique_boundary_by_identity_sorted(@sorted_boundaries[..], 50u64, 1u64).status == |linux_static_args_and_owned_provider|::BOUNDARY_LOOKUP_ABSENT);
+    require_true(|linux_static_args_and_owned_provider|::lookup_unique_boundary_by_identity_sorted(@sorted_boundaries[..], 200u64, 5u64).status == |linux_static_args_and_owned_provider|::BOUNDARY_LOOKUP_AMBIGUOUS);
+    require_true(|linux_static_args_and_owned_provider|::lookup_unique_boundary_by_identity_sorted(@sorted_boundaries[..], 300u64, 1u64).status == |linux_static_args_and_owned_provider|::BOUNDARY_LOOKUP_ABSENT);
 
     // 3. OwnedPsiProvider member lookup: dense base-offset probe, endpoints, and sparse fallback.
     let dense_members: [u64; 4] = [10u64, 11u64, 12u64, 13u64];
-    require_true(|lsa|::lookup_owned_provider_member(@dense_members[..], 9u64) == 4u64);
-    require_true(|lsa|::lookup_owned_provider_member(@dense_members[..], 10u64) == 0u64);
-    require_true(|lsa|::lookup_owned_provider_member(@dense_members[..], 12u64) == 2u64);
-    require_true(|lsa|::lookup_owned_provider_member(@dense_members[..], 13u64) == 3u64);
-    require_true(|lsa|::lookup_owned_provider_member(@dense_members[..], 14u64) == 4u64);
+    require_true(|linux_static_args_and_owned_provider|::lookup_owned_provider_member(@dense_members[..], 9u64) == 4u64);
+    require_true(|linux_static_args_and_owned_provider|::lookup_owned_provider_member(@dense_members[..], 10u64) == 0u64);
+    require_true(|linux_static_args_and_owned_provider|::lookup_owned_provider_member(@dense_members[..], 12u64) == 2u64);
+    require_true(|linux_static_args_and_owned_provider|::lookup_owned_provider_member(@dense_members[..], 13u64) == 3u64);
+    require_true(|linux_static_args_and_owned_provider|::lookup_owned_provider_member(@dense_members[..], 14u64) == 4u64);
 
     let sparse_members: [u64; 4] = [10u64, 20u64, 30u64, 40u64];
-    require_true(|lsa|::lookup_owned_provider_member(@sparse_members[..], 20u64) == 1u64);
-    require_true(|lsa|::lookup_owned_provider_member(@sparse_members[..], 25u64) == 4u64);
-    require_true(|lsa|::lookup_owned_provider_member(@sparse_members[..], 30u64) == 2u64);
+    require_true(|linux_static_args_and_owned_provider|::lookup_owned_provider_member(@sparse_members[..], 20u64) == 1u64);
+    require_true(|linux_static_args_and_owned_provider|::lookup_owned_provider_member(@sparse_members[..], 25u64) == 4u64);
+    require_true(|linux_static_args_and_owned_provider|::lookup_owned_provider_member(@sparse_members[..], 30u64) == 2u64);
 }
 
 public machine test_hosted_entry_ram_recipes_containment_and_cohort_admission()
@@ -1028,38 +1307,41 @@ public machine test_hosted_entry_ram_recipes_containment_and_cohort_admission()
     crashes? Trap
 {
     // 1. Entry schema routing & Linux CLI signature / staging budget checks.
-    require_true(|hee|::admit_hosted_entry_schema(|hee|::ENTRY_SCHEMA_LINUX_CLI_APPLICATION, 0u64) == |hee|::ENTRY_STATUS_OK_LINUX_CLI);
-    require_true(|hee|::admit_hosted_entry_schema(|hee|::ENTRY_SCHEMA_LINUX_CLI_APPLICATION, 1u64) == |hee|::ENTRY_STATUS_ERR_UNEXPECTED_RECIPES);
-    require_true(|hee|::admit_hosted_entry_schema(|hee|::ENTRY_SCHEMA_HOSTED_APPLICATION, 2u64) == |hee|::ENTRY_STATUS_OK_HOSTED_RAM);
-    require_true(|hee|::admit_hosted_entry_schema(|hee|::ENTRY_SCHEMA_OTHER, 0u64) == |hee|::ENTRY_STATUS_ERR_UNSUPPORTED_SCHEMA);
+    require_true(|hosted_entry_and_execution|::admit_hosted_entry_schema(|hosted_entry_and_execution|::ENTRY_SCHEMA_LINUX_CLI_APPLICATION, 0u64) == |hosted_entry_and_execution|::ENTRY_STATUS_OK_LINUX_CLI);
+    require_true(|hosted_entry_and_execution|::admit_hosted_entry_schema(|hosted_entry_and_execution|::ENTRY_SCHEMA_LINUX_CLI_APPLICATION, 1u64) == |hosted_entry_and_execution|::ENTRY_STATUS_ERR_UNEXPECTED_RECIPES);
+    require_true(|hosted_entry_and_execution|::admit_hosted_entry_schema(|hosted_entry_and_execution|::ENTRY_SCHEMA_HOSTED_APPLICATION, 2u64) == |hosted_entry_and_execution|::ENTRY_STATUS_OK_HOSTED_RAM);
+    require_true(|hosted_entry_and_execution|::admit_hosted_entry_schema(|hosted_entry_and_execution|::ENTRY_SCHEMA_OTHER, 0u64) == |hosted_entry_and_execution|::ENTRY_STATUS_ERR_UNSUPPORTED_SCHEMA);
 
-    require_true(|hee|::validate_linux_cli_signature(0u64, 1u64, 0u64, true, true, true) == |hee|::ENTRY_STATUS_OK_LINUX_CLI);
-    require_true(|hee|::validate_linux_cli_signature(1u64, 1u64, 0u64, true, true, true) == |hee|::ENTRY_STATUS_ERR_INVALID_CLI_SIGNATURE);
-    require_true(|hee|::validate_linux_cli_signature(0u64, 1u64, 0u64, false, true, true) == |hee|::ENTRY_STATUS_ERR_INVALID_CLI_SIGNATURE);
+    require_true(|hosted_entry_and_execution|::validate_linux_cli_signature(0u64, 1u64, 0u64, true, true, true) == |hosted_entry_and_execution|::ENTRY_STATUS_OK_LINUX_CLI);
+    require_true(|hosted_entry_and_execution|::validate_linux_cli_signature(1u64, 1u64, 0u64, true, true, true) == |hosted_entry_and_execution|::ENTRY_STATUS_ERR_INVALID_CLI_SIGNATURE);
+    require_true(|hosted_entry_and_execution|::validate_linux_cli_signature(0u64, 1u64, 0u64, false, true, true) == |hosted_entry_and_execution|::ENTRY_STATUS_ERR_INVALID_CLI_SIGNATURE);
 
-    let arg_lengths: [u64; 3] = [4u64, 10u64, 0u64];
-    let staging_ok: |hee|::LinuxCliStagingResult = |hee|::compute_linux_cli_staging_bytes(@arg_lengths[..], 32u64);
-    require_true(staging_ok.status == |hee|::ENTRY_STATUS_OK_LINUX_CLI && staging_ok.total_bytes == 110u64);
+    let argument_lengths: [u64; 3] = [4u64, 10u64, 0u64];
+    let staging_ok: |hosted_entry_and_execution|::LinuxCliStagingResult = |hosted_entry_and_execution|::compute_linux_cli_staging_bytes(
+        @argument_lengths[..],
+        32u64
+    );
+    require_true(staging_ok.status == |hosted_entry_and_execution|::ENTRY_STATUS_OK_LINUX_CLI && staging_ok.total_bytes == 110u64);
 
     let overflow_lengths: [u64; 2] = [18446744073709551600u64, 32u64];
-    require_true(|hee|::compute_linux_cli_staging_bytes(@overflow_lengths[..], 16u64).status == |hee|::ENTRY_STATUS_ERR_STAGING_OVERFLOW);
+    require_true(|hosted_entry_and_execution|::compute_linux_cli_staging_bytes(@overflow_lengths[..], 16u64).status == |hosted_entry_and_execution|::ENTRY_STATUS_ERR_STAGING_OVERFLOW);
 
     // 2. O(P + R) private entry RAM recipe matching (out-of-order + first-match + mismatch).
     let carriers: [u32; 3] = [11u32, 22u32, 33u32];
-    let ok_recipes: [|hee|::PrivateEntryRamRecipeSummary; 3] = [
-        |hee|::PrivateEntryRamRecipeSummary {
+    let ok_recipes: [|hosted_entry_and_execution|::PrivateEntryRamRecipeSummary; 3] = [
+        |hosted_entry_and_execution|::PrivateEntryRamRecipeSummary {
             runtime_position: 2u32,
             terminal_identity_hash: 777u64,
             machine_id: 5u32,
             carrier_type_id: 33u32
         },
-        |hee|::PrivateEntryRamRecipeSummary {
+        |hosted_entry_and_execution|::PrivateEntryRamRecipeSummary {
             terminal_identity_hash: 777u64,
             machine_id: 5u32,
             carrier_type_id: 11u32,
             ..
         },
-        |hee|::PrivateEntryRamRecipeSummary {
+        |hosted_entry_and_execution|::PrivateEntryRamRecipeSummary {
             runtime_position: 1u32,
             terminal_identity_hash: 777u64,
             machine_id: 5u32,
@@ -1067,7 +1349,7 @@ public machine test_hosted_entry_ram_recipes_containment_and_cohort_admission()
         }
     ];
     mutable recipe_table: [u64; 4];
-    let matched_ok: |hee|::PrivateEntryRamMatchResult = |hee|::match_private_entry_ram_recipes(
+    let matched_ok: |hosted_entry_and_execution|::PrivateEntryRamMatchResult = |hosted_entry_and_execution|::match_private_entry_ram_recipes(
         0u64,
         3u64,
         777u64,
@@ -1076,71 +1358,99 @@ public machine test_hosted_entry_ram_recipes_containment_and_cohort_admission()
         @ok_recipes[..],
         @mutable recipe_table[..]
     );
-    require_true(matched_ok.status == |hee|::ENTRY_STATUS_OK_HOSTED_RAM && matched_ok.matched_count == 3u64);
+    require_true(matched_ok.status == |hosted_entry_and_execution|::ENTRY_STATUS_OK_HOSTED_RAM && matched_ok.matched_count == 3u64);
     require_true(recipe_table[0u64] == 1u64 && recipe_table[1u64] == 2u64 && recipe_table[2u64] == 0u64);
 
-    let bad_carrier_recipes: [|hee|::PrivateEntryRamRecipeSummary; 3] = [
+    let bad_carrier_recipes: [|hosted_entry_and_execution|::PrivateEntryRamRecipeSummary; 3] = [
         ok_recipes[0u64],
         ok_recipes[1u64],
-        |hee|::PrivateEntryRamRecipeSummary {
+        |hosted_entry_and_execution|::PrivateEntryRamRecipeSummary {
             runtime_position: 1u32,
             terminal_identity_hash: 777u64,
             machine_id: 5u32,
             carrier_type_id: 99u32
         }
     ];
-    require_true(|hee|::match_private_entry_ram_recipes(0u64, 3u64, 777u64, 5u32, @carriers[..], @bad_carrier_recipes[..], @mutable recipe_table[..]).status == |hee|::ENTRY_STATUS_ERR_RECIPE_MISMATCH);
+    require_true(|hosted_entry_and_execution|::match_private_entry_ram_recipes(
+        0u64,
+        3u64,
+        777u64,
+        5u32,
+        @carriers[..],
+        @bad_carrier_recipes[..],
+        @mutable recipe_table[..]
+    ).status == |hosted_entry_and_execution|::ENTRY_STATUS_ERR_RECIPE_MISMATCH);
 
-    let missing_ordinal_recipes: [|hee|::PrivateEntryRamRecipeSummary; 3] = [
+    let missing_ordinal_recipes: [|hosted_entry_and_execution|::PrivateEntryRamRecipeSummary; 3] = [
         ok_recipes[0u64],
         ok_recipes[1u64],
-        |hee|::PrivateEntryRamRecipeSummary {
+        |hosted_entry_and_execution|::PrivateEntryRamRecipeSummary {
             runtime_position: 9u32,
             terminal_identity_hash: 777u64,
             machine_id: 5u32,
             carrier_type_id: 22u32
         }
     ];
-    require_true(|hee|::match_private_entry_ram_recipes(0u64, 3u64, 777u64, 5u32, @carriers[..], @missing_ordinal_recipes[..], @mutable recipe_table[..]).status == |hee|::ENTRY_STATUS_ERR_MISSING_RECIPE);
+    require_true(|hosted_entry_and_execution|::match_private_entry_ram_recipes(
+        0u64,
+        3u64,
+        777u64,
+        5u32,
+        @carriers[..],
+        @missing_ordinal_recipes[..],
+        @mutable recipe_table[..]
+    ).status == |hosted_entry_and_execution|::ENTRY_STATUS_ERR_MISSING_RECIPE);
 
     // 3. Runtime error unavailability classification.
-    let before_guest: |hee|::UnavailabilityClassification = |hee|::classify_runtime_error_unavailability(|hee|::ERROR_CLASS_MISSING_PROVISION, false, false);
+    let before_guest: |hosted_entry_and_execution|::UnavailabilityClassification = |hosted_entry_and_execution|::classify_runtime_error_unavailability(
+        |hosted_entry_and_execution|::ERROR_CLASS_MISSING_PROVISION,
+        false,
+        false
+    );
     require_true(before_guest.comparison_unavailable && before_guest.unavailable_before_guest_effects);
-    let retirement: |hee|::UnavailabilityClassification = |hee|::classify_runtime_error_unavailability(|hee|::ERROR_CLASS_MISSING_PROVISION, true, false);
+    let retirement: |hosted_entry_and_execution|::UnavailabilityClassification = |hosted_entry_and_execution|::classify_runtime_error_unavailability(
+        |hosted_entry_and_execution|::ERROR_CLASS_MISSING_PROVISION,
+        true,
+        false
+    );
     require_true(retirement.comparison_unavailable && !retirement.unavailable_before_guest_effects);
-    let runtime_exec_unsupported: |hee|::UnavailabilityClassification = |hee|::classify_runtime_error_unavailability(
-        |hee|::ERROR_CLASS_INSTANCE_EXECUTION,
+    let runtime_exec_unsupported: |hosted_entry_and_execution|::UnavailabilityClassification = |hosted_entry_and_execution|::classify_runtime_error_unavailability(
+        |hosted_entry_and_execution|::ERROR_CLASS_INSTANCE_EXECUTION,
         false,
         true
     );
     require_true(runtime_exec_unsupported.comparison_unavailable && !runtime_exec_unsupported.unavailable_before_guest_effects);
-    let inspection_err: |hee|::UnavailabilityClassification = |hee|::classify_runtime_error_unavailability(|hee|::ERROR_CLASS_NATIVE_INSPECTION, false, false);
-    require_true(!inspection_err.comparison_unavailable && !inspection_err.unavailable_before_guest_effects);
+    let inspection_error: |hosted_entry_and_execution|::UnavailabilityClassification = |hosted_entry_and_execution|::classify_runtime_error_unavailability(
+        |hosted_entry_and_execution|::ERROR_CLASS_NATIVE_INSPECTION,
+        false,
+        false
+    );
+    require_true(!inspection_error.comparison_unavailable && !inspection_error.unavailable_before_guest_effects);
 
     // 4. Containment request admission.
-    let valid_contained: |hee|::ContainmentRequestSummary = |hee|::ContainmentRequestSummary {
+    let valid_contained: |hosted_entry_and_execution|::ContainmentRequestSummary = |hosted_entry_and_execution|::ContainmentRequestSummary {
         artifact_matches_admission: true,
-        filesystem_kind: |hee|::FILESYSTEM_MAPPED,
+        filesystem_kind: |hosted_entry_and_execution|::FILESYSTEM_MAPPED,
         has_output_limits: true,
         ..
     };
-    require_true(|hee|::validate_containment_request(valid_contained) == |hee|::CONTAINMENT_OK);
-    let host_fs_contained: |hee|::ContainmentRequestSummary = |hee|::ContainmentRequestSummary {
+    require_true(|hosted_entry_and_execution|::validate_containment_request(valid_contained) == |hosted_entry_and_execution|::CONTAINMENT_OK);
+    let host_filesystem_contained: |hosted_entry_and_execution|::ContainmentRequestSummary = |hosted_entry_and_execution|::ContainmentRequestSummary {
         artifact_matches_admission: true,
-        filesystem_kind: |hee|::FILESYSTEM_HOST_NAMESPACE,
+        filesystem_kind: |hosted_entry_and_execution|::FILESYSTEM_HOST_NAMESPACE,
         has_output_limits: true,
         ..
     };
-    require_true(|hee|::validate_containment_request(host_fs_contained) == |hee|::CONTAINMENT_ERR_FILESYSTEM_UNCONTAINABLE);
-    let no_limits_contained: |hee|::ContainmentRequestSummary = |hee|::ContainmentRequestSummary {
+    require_true(|hosted_entry_and_execution|::validate_containment_request(host_filesystem_contained) == |hosted_entry_and_execution|::CONTAINMENT_ERR_FILESYSTEM_UNCONTAINABLE);
+    let no_limits_contained: |hosted_entry_and_execution|::ContainmentRequestSummary = |hosted_entry_and_execution|::ContainmentRequestSummary {
         artifact_matches_admission: true,
-        filesystem_kind: |hee|::FILESYSTEM_STANDARD_STREAMS_ONLY,
+        filesystem_kind: |hosted_entry_and_execution|::FILESYSTEM_STANDARD_STREAMS_ONLY,
         ..
     };
-    require_true(|hee|::validate_containment_request(no_limits_contained) == |hee|::CONTAINMENT_ERR_MISSING_OUTPUT_LIMITS);
+    require_true(|hosted_entry_and_execution|::validate_containment_request(no_limits_contained) == |hosted_entry_and_execution|::CONTAINMENT_ERR_MISSING_OUTPUT_LIMITS);
 
     // 5. Cohort session request compatibility & work quantum schedule.
-    let cohort_ok: |hee|::CohortSessionRequestSummary = |hee|::CohortSessionRequestSummary {
+    let cohort_ok: |hosted_entry_and_execution|::CohortSessionRequestSummary = |hosted_entry_and_execution|::CohortSessionRequestSummary {
         artifact_matches: true,
         target_matches: true,
         x86_flags_match: true,
@@ -1149,8 +1459,8 @@ public machine test_hosted_entry_ram_recipes_containment_and_cohort_admission()
         cohort_terminal_matches: true,
         ..
     };
-    require_true(|hee|::validate_cohort_session_request(cohort_ok) == |hee|::COHORT_OK);
-    let cohort_with_ram: |hee|::CohortSessionRequestSummary = |hee|::CohortSessionRequestSummary {
+    require_true(|hosted_entry_and_execution|::validate_cohort_session_request(cohort_ok) == |hosted_entry_and_execution|::COHORT_OK);
+    let cohort_with_ram: |hosted_entry_and_execution|::CohortSessionRequestSummary = |hosted_entry_and_execution|::CohortSessionRequestSummary {
         artifact_matches: true,
         target_matches: true,
         x86_flags_match: true,
@@ -1160,11 +1470,11 @@ public machine test_hosted_entry_ram_recipes_containment_and_cohort_admission()
         has_private_entry_ram: true,
         ..
     };
-    require_true(|hee|::validate_cohort_session_request(cohort_with_ram) == |hee|::COHORT_ERR_ENTRY_OR_RAM_MISMATCH);
+    require_true(|hosted_entry_and_execution|::validate_cohort_session_request(cohort_with_ram) == |hosted_entry_and_execution|::COHORT_ERR_ENTRY_OR_RAM_MISMATCH);
 
-    let schedule: |hee|::WorkQuantumScheduleSummary = |hee|::compute_work_quantum_schedule(1000u64, 300u64);
+    let schedule: |hosted_entry_and_execution|::WorkQuantumScheduleSummary = |hosted_entry_and_execution|::compute_work_quantum_schedule(1000u64, 300u64);
     require_true(schedule.first_quantum == 300u64 && schedule.remaining_after_first == 700u64 && schedule.max_suspensions == 3u64);
-    let exact_schedule: |hee|::WorkQuantumScheduleSummary = |hee|::compute_work_quantum_schedule(600u64, 300u64);
+    let exact_schedule: |hosted_entry_and_execution|::WorkQuantumScheduleSummary = |hosted_entry_and_execution|::compute_work_quantum_schedule(600u64, 300u64);
     require_true(exact_schedule.first_quantum == 300u64 && exact_schedule.remaining_after_first == 300u64 && exact_schedule.max_suspensions == 1u64);
 }
 
@@ -1187,25 +1497,35 @@ public machine test_wasi_filesystem_codecs_and_preview1_packing()
     linux_stat[96u64] = 244u8;
     linux_stat[97u64] = 1u8;
 
-    let translated: |wfp|::WasiFilestat = |wfp|::translate_linux_stat_to_wasi(@linux_stat[..]);
-    require_true(translated.dev == 1u64 && translated.ino == 42u64 && translated.filetype == |wfp|::WASI_FILETYPE_REGULAR_FILE);
+    let translated: |wasi_filesystem_and_preview1|::WasiFilestat = |wasi_filesystem_and_preview1|::translate_linux_stat_to_wasi(@linux_stat[..]);
+    require_true(translated.dev == 1u64 && translated.ino == 42u64 && translated.filetype == |wasi_filesystem_and_preview1|::WASI_FILETYPE_REGULAR_FILE);
     require_true(translated.nlink == 1u64 && translated.size == 512u64 && translated.mtime_ns == 2000000500u64);
 
     mutable wire_stat: [u8; 64];
-    |wfp|::encode_wasi_filestat(translated, @mutable wire_stat[..]);
-    require_true(wire_stat[0u64] == 1u8 && wire_stat[8u64] == 42u8 && wire_stat[16u64] == |wfp|::WASI_FILETYPE_REGULAR_FILE);
+    |wasi_filesystem_and_preview1|::encode_wasi_filestat(translated, @mutable wire_stat[..]);
+    require_true(wire_stat[0u64] == 1u8 && wire_stat[8u64] == 42u8 && wire_stat[16u64] == |wasi_filesystem_and_preview1|::WASI_FILETYPE_REGULAR_FILE);
     require_true(wire_stat[24u64] == 1u8 && wire_stat[33u64] == 2u8);
 
     // 2. WASI open flags -> Linux openat flags & mode.
-    let open_create_rw: |wfp|::LinuxOpenatTranslation = |wfp|::translate_wasi_open_flags_to_linux(13u16, true, true, true);
+    let open_create_rw: |wasi_filesystem_and_preview1|::LinuxOpenatTranslation = |wasi_filesystem_and_preview1|::translate_wasi_open_flags_to_linux(
+        13u16,
+        true,
+        true,
+        true
+    );
     // 13 = create(1) | excl(4) | trunc(8); rw(2) | creat(64) | excl(128) | trunc(512) | append(1024) = 1730
     require_true(open_create_rw.needs_write && open_create_rw.flags == 1730u64 && open_create_rw.mode == 420u64);
-    let open_dir: |wfp|::LinuxOpenatTranslation = |wfp|::translate_wasi_open_flags_to_linux(2u16, true, false, false);
-    require_true(!open_dir.needs_write && open_dir.flags == 65536u64 && open_dir.mode == 493u64);
+    let open_directory: |wasi_filesystem_and_preview1|::LinuxOpenatTranslation = |wasi_filesystem_and_preview1|::translate_wasi_open_flags_to_linux(
+        2u16,
+        true,
+        false,
+        false
+    );
+    require_true(!open_directory.needs_write && open_directory.flags == 65536u64 && open_directory.mode == 493u64);
 
     // 3. WASI utimensat times encoding (ATIM_NOW | MTIM explicit).
     mutable times_wire: [u8; 32];
-    |wfp|::encode_wasi_utimensat_times(0u64, 3000000007u64, 6u16, @mutable times_wire[..]);
+    |wasi_filesystem_and_preview1|::encode_wasi_utimensat_times(0u64, 3000000007u64, 6u16, @mutable times_wire[..]);
     require_true(times_wire[0u64] == 0u8 && times_wire[8u64] == 255u8 && times_wire[16u64] == 3u8 && times_wire[24u64] == 7u8);
 
     // 4. Linux getdents64 parsing (filters "." and decodes regular file "hi").
@@ -1222,49 +1542,49 @@ public machine test_wasi_filesystem_codecs_and_preview1_packing()
     dents[44u64] = 105u8;
     dents[45u64] = 0u8;
 
-    let first_dent: |wfp|::LinuxGetdentsEntry = |wfp|::parse_linux_getdents64_entry(@dents[..], 0u64);
-    require_true(first_dent.status == |wfp|::GETDENTS_SKIP_DOT_ENTRY && first_dent.next_offset == 24u64);
-    let second_dent: |wfp|::LinuxGetdentsEntry = |wfp|::parse_linux_getdents64_entry(@dents[..], 24u64);
-    require_true(second_dent.status == |wfp|::GETDENTS_OK_ENTRY && second_dent.next_offset == 48u64);
-    require_true(second_dent.name_start == 43u64 && second_dent.name_end == 45u64 && second_dent.wasi_filetype == |wfp|::WASI_FILETYPE_REGULAR_FILE);
+    let first_dent: |wasi_filesystem_and_preview1|::LinuxGetdentsEntry = |wasi_filesystem_and_preview1|::parse_linux_getdents64_entry(@dents[..], 0u64);
+    require_true(first_dent.status == |wasi_filesystem_and_preview1|::GETDENTS_SKIP_DOT_ENTRY && first_dent.next_offset == 24u64);
+    let second_dent: |wasi_filesystem_and_preview1|::LinuxGetdentsEntry = |wasi_filesystem_and_preview1|::parse_linux_getdents64_entry(@dents[..], 24u64);
+    require_true(second_dent.status == |wasi_filesystem_and_preview1|::GETDENTS_OK_ENTRY && second_dent.next_offset == 48u64);
+    require_true(second_dent.name_start == 43u64 && second_dent.name_end == 45u64 && second_dent.wasi_filetype == |wasi_filesystem_and_preview1|::WASI_FILETYPE_REGULAR_FILE);
 
     // 5. WASI fd_readdir entry packing & truncation.
-    mutable readdir_buf: [u8; 26];
+    mutable readdir_buffer: [u8; 26];
     let entry_name: [u8; 4] = "file";
-    let packed: |wfp|::WasiReaddirPackResult = |wfp|::pack_wasi_readdir_entry(
+    let packed: |wasi_filesystem_and_preview1|::WasiReaddirPackResult = |wasi_filesystem_and_preview1|::pack_wasi_readdir_entry(
         7u64,
         @entry_name[..],
-        |wfp|::WASI_FILETYPE_REGULAR_FILE,
-        @mutable readdir_buf[..],
+        |wasi_filesystem_and_preview1|::WASI_FILETYPE_REGULAR_FILE,
+        @mutable readdir_buffer[..],
         0u64
     );
     require_true(packed.truncated && packed.new_length == 26u64);
-    require_true(readdir_buf[0u64] == 7u8 && readdir_buf[16u64] == 4u8 && readdir_buf[20u64] == |wfp|::WASI_FILETYPE_REGULAR_FILE);
-    require_true(readdir_buf[24u64] == 102u8 && readdir_buf[25u64] == 105u8);
-    let short: |wfp|::WasiReaddirPackResult = |wfp|::pack_wasi_readdir_entry(
+    require_true(readdir_buffer[0u64] == 7u8 && readdir_buffer[16u64] == 4u8 && readdir_buffer[20u64] == |wasi_filesystem_and_preview1|::WASI_FILETYPE_REGULAR_FILE);
+    require_true(readdir_buffer[24u64] == 102u8 && readdir_buffer[25u64] == 105u8);
+    let short: |wasi_filesystem_and_preview1|::WasiReaddirPackResult = |wasi_filesystem_and_preview1|::pack_wasi_readdir_entry(
         8u64,
         @entry_name[..],
-        |wfp|::WASI_FILETYPE_REGULAR_FILE,
-        @mutable readdir_buf[..],
+        |wasi_filesystem_and_preview1|::WASI_FILETYPE_REGULAR_FILE,
+        @mutable readdir_buffer[..],
         3u64
     );
-    require_true(short.truncated && short.new_length == 3u64 && readdir_buf[24u64] == 102u8);
-    let exact: |wfp|::WasiReaddirPackResult = |wfp|::pack_wasi_readdir_entry(
+    require_true(short.truncated && short.new_length == 3u64 && readdir_buffer[24u64] == 102u8);
+    let exact: |wasi_filesystem_and_preview1|::WasiReaddirPackResult = |wasi_filesystem_and_preview1|::pack_wasi_readdir_entry(
         9u64,
         @entry_name[..1u64],
-        |wfp|::WASI_FILETYPE_REGULAR_FILE,
-        @mutable readdir_buf[..],
+        |wasi_filesystem_and_preview1|::WASI_FILETYPE_REGULAR_FILE,
+        @mutable readdir_buffer[..],
         1u64
     );
     require_true(!exact.truncated && exact.new_length == 26u64);
-    require_true(readdir_buf[0u64] == 7u8 && readdir_buf[1u64] == 9u8 && readdir_buf[25u64] == 102u8);
+    require_true(readdir_buffer[0u64] == 7u8 && readdir_buffer[1u64] == 9u8 && readdir_buffer[25u64] == 102u8);
 
     // 6. WASI args_sizes_get sizing ("omega-program\0" = 14 bytes + args) with 32-bit overflow guard.
-    let arg_lengths: [u64; 2] = [3u64, 5u64];
-    let argv_sizes: |wfp|::WasiArgvSizes = |wfp|::compute_wasi_argv_sizes(@arg_lengths[..]);
-    require_true(!argv_sizes.overflowed && argv_sizes.argument_count == 3u64 && argv_sizes.total_bytes == 24u64);
-    let oversized_arg_lengths: [u64; 1] = [4294967290u64];
-    require_true(|wfp|::compute_wasi_argv_sizes(@oversized_arg_lengths[..]).overflowed);
+    let argument_lengths: [u64; 2] = [3u64, 5u64];
+    let argument_vector_sizes: |wasi_filesystem_and_preview1|::WasiArgvSizes = |wasi_filesystem_and_preview1|::compute_wasi_argv_sizes(@argument_lengths[..]);
+    require_true(!argument_vector_sizes.overflowed && argument_vector_sizes.argument_count == 3u64 && argument_vector_sizes.total_bytes == 24u64);
+    let oversized_argument_lengths: [u64; 1] = [4294967290u64];
+    require_true(|wasi_filesystem_and_preview1|::compute_wasi_argv_sizes(@oversized_argument_lengths[..]).overflowed);
 }
 
 public machine test_wasi_preview2_codecs_and_cabi_packing()
@@ -1272,40 +1592,54 @@ public machine test_wasi_preview2_codecs_and_cabi_packing()
     crashes? Trap
 {
     // 1. Errno & filetype mapping.
-    require_true(|wp2|::translate_wasi_errno_to_preview2(|wp2|::WASI_EACCES) == 0u32);
-    require_true(|wp2|::translate_wasi_errno_to_preview2(|wp2|::WASI_ENOTCAPABLE) == 0u32);
-    require_true(|wp2|::translate_wasi_errno_to_preview2(|wp2|::WASI_EBADF) == 3u32);
-    require_true(|wp2|::translate_wasi_errno_to_preview2(|wp2|::WASI_ENOENT) == 20u32);
-    require_true(|wp2|::translate_wasi_errno_to_preview2(|wp2|::WASI_ENOTSUP) == 27u32);
-    require_true(|wp2|::translate_wasi_errno_to_preview2(999i32) == 22u32);
+    require_true(|wasi_preview2_codecs|::translate_wasi_errno_to_preview2(|wasi_preview2_codecs|::WASI_EACCES) == 0u32);
+    require_true(|wasi_preview2_codecs|::translate_wasi_errno_to_preview2(|wasi_preview2_codecs|::WASI_ENOTCAPABLE) == 0u32);
+    require_true(|wasi_preview2_codecs|::translate_wasi_errno_to_preview2(|wasi_preview2_codecs|::WASI_EBADF) == 3u32);
+    require_true(|wasi_preview2_codecs|::translate_wasi_errno_to_preview2(|wasi_preview2_codecs|::WASI_ENOENT) == 20u32);
+    require_true(|wasi_preview2_codecs|::translate_wasi_errno_to_preview2(|wasi_preview2_codecs|::WASI_ENOTSUP) == 27u32);
+    require_true(|wasi_preview2_codecs|::translate_wasi_errno_to_preview2(999i32) == 22u32);
 
-    require_true(|wp2|::translate_wasi_filetype_to_preview2(|wp2|::WASI_P1_FILETYPE_DIRECTORY) == |wp2|::WASI_P2_DESCRIPTOR_DIRECTORY);
-    require_true(|wp2|::translate_wasi_filetype_to_preview2(|wp2|::WASI_P1_FILETYPE_SYMBOLIC_LINK) == |wp2|::WASI_P2_DESCRIPTOR_SYMBOLIC_LINK);
-    require_true(|wp2|::translate_wasi_filetype_to_preview2(|wp2|::WASI_P1_FILETYPE_REGULAR_FILE) == |wp2|::WASI_P2_DESCRIPTOR_REGULAR_FILE);
+    require_true(|wasi_preview2_codecs|::translate_wasi_filetype_to_preview2(|wasi_preview2_codecs|::WASI_P1_FILETYPE_DIRECTORY) == |wasi_preview2_codecs|::WASI_P2_DESCRIPTOR_DIRECTORY);
+    require_true(|wasi_preview2_codecs|::translate_wasi_filetype_to_preview2(|wasi_preview2_codecs|::WASI_P1_FILETYPE_SYMBOLIC_LINK) == |wasi_preview2_codecs|::WASI_P2_DESCRIPTOR_SYMBOLIC_LINK);
+    require_true(|wasi_preview2_codecs|::translate_wasi_filetype_to_preview2(|wasi_preview2_codecs|::WASI_P1_FILETYPE_REGULAR_FILE) == |wasi_preview2_codecs|::WASI_P2_DESCRIPTOR_REGULAR_FILE);
 
     // 2. 112-byte Preview 2 descriptor-stat encoding.
     mutable stat_wire: [u8; 112];
-    |wp2|::encode_preview2_stat(|wp2|::WASI_P1_FILETYPE_REGULAR_FILE, 2u64, 1024u64, 5000000009u64, 7000000011u64, 9000000013u64, @mutable stat_wire[..]);
+    |wasi_preview2_codecs|::encode_preview2_stat(
+        |wasi_preview2_codecs|::WASI_P1_FILETYPE_REGULAR_FILE,
+        2u64,
+        1024u64,
+        5000000009u64,
+        7000000011u64,
+        9000000013u64,
+        @mutable stat_wire[..]
+    );
     require_true(stat_wire[0u64] == 0u8 && stat_wire[8u64] == 6u8 && stat_wire[16u64] == 2u8 && stat_wire[25u64] == 4u8);
     require_true(stat_wire[32u64] == 1u8 && stat_wire[40u64] == 5u8 && stat_wire[48u64] == 9u8);
     require_true(stat_wire[56u64] == 1u8 && stat_wire[64u64] == 7u8 && stat_wire[72u64] == 11u8);
     require_true(stat_wire[80u64] == 1u8 && stat_wire[88u64] == 9u8 && stat_wire[96u64] == 13u8);
 
     // 3. Preview 2 set-times translation.
-    let times: |wp2|::Preview2TimesTranslation = |wp2|::translate_preview2_set_times(1i32, 0u64, 0i32, 2i32, 4u64, 15i32);
+    let times: |wasi_preview2_codecs|::Preview2TimesTranslation = |wasi_preview2_codecs|::translate_preview2_set_times(1i32, 0u64, 0i32, 2i32, 4u64, 15i32);
     require_true(times.fst_flags == 6u16 && times.atime_ns == 0u64 && times.mtime_ns == 4000000015u64);
 
     // 4. Unit result, wall-clock datetime, and directory-entry return areas.
     mutable unit_wire: [u8; 8];
-    |wp2|::encode_preview2_unit_result(true, |wp2|::WASI_ENOENT, @mutable unit_wire[..]);
+    |wasi_preview2_codecs|::encode_preview2_unit_result(true, |wasi_preview2_codecs|::WASI_ENOENT, @mutable unit_wire[..]);
     require_true(unit_wire[0u64] == 1u8 && unit_wire[4u64] == 20u8);
 
     mutable wall_wire: [u8; 16];
-    |wp2|::encode_preview2_wall_clock(12000000045u64, @mutable wall_wire[..]);
+    |wasi_preview2_codecs|::encode_preview2_wall_clock(12000000045u64, @mutable wall_wire[..]);
     require_true(wall_wire[0u64] == 12u8 && wall_wire[8u64] == 45u8);
 
     mutable dent_wire: [u8; 20];
-    |wp2|::encode_preview2_directory_entry_result(true, |wp2|::WASI_P1_FILETYPE_DIRECTORY, 64u32, 5u32, @mutable dent_wire[..]);
+    |wasi_preview2_codecs|::encode_preview2_directory_entry_result(
+        true,
+        |wasi_preview2_codecs|::WASI_P1_FILETYPE_DIRECTORY,
+        64u32,
+        5u32,
+        @mutable dent_wire[..]
+    );
     require_true(dent_wire[0u64] == 0u8 && dent_wire[4u64] == 1u8 && dent_wire[8u64] == 3u8 && dent_wire[12u64] == 64u8 && dent_wire[16u64] == 5u8);
 }
 
@@ -1314,101 +1648,153 @@ public machine test_native_provider_reference_outputs_and_pointer_plan()
     crashes? Trap
 {
     // 1. Lazy structural-type retention skips cloning when no reference outputs or regions exist.
-    require_true(!|npro|::needs_retained_type_table(0u64, false, 0u64));
-    require_true(|npro|::needs_retained_type_table(1u64, false, 0u64));
-    require_true(|npro|::needs_retained_type_table(0u64, true, 0u64));
-    require_true(|npro|::needs_retained_type_table(0u64, false, 2u64));
+    require_true(!|native_provider_reference_outputs|::needs_retained_type_table(0u64, false, 0u64));
+    require_true(|native_provider_reference_outputs|::needs_retained_type_table(1u64, false, 0u64));
+    require_true(|native_provider_reference_outputs|::needs_retained_type_table(0u64, true, 0u64));
+    require_true(|native_provider_reference_outputs|::needs_retained_type_table(0u64, false, 2u64));
 
     // 2. Unique captured input reference correlation and access/ambiguity rejection.
-    let captures: [|npro|::CapturedReferenceEntry; 3] = [
-        |npro|::CapturedReferenceEntry {
+    let captures: [|native_provider_reference_outputs|::CapturedReferenceEntry; 3] = [
+        |native_provider_reference_outputs|::CapturedReferenceEntry {
             path_key: 11u64,
             view_type_id: 50u64,
-            access: |npro|::ACCESS_MUTABLE_BORROW,
+            access: |native_provider_reference_outputs|::ACCESS_MUTABLE_BORROW,
             ..
         },
-        |npro|::CapturedReferenceEntry {
+        |native_provider_reference_outputs|::CapturedReferenceEntry {
             argument_index: 1u64,
             path_key: 22u64,
             view_type_id: 60u64,
-            access: |npro|::ACCESS_WRITE_ONLY_BORROW
+            access: |native_provider_reference_outputs|::ACCESS_WRITE_ONLY_BORROW
         },
-        |npro|::CapturedReferenceEntry {
+        |native_provider_reference_outputs|::CapturedReferenceEntry {
             argument_index: 1u64,
             path_key: 22u64,
             view_type_id: 60u64,
-            access: |npro|::ACCESS_SHARED_BORROW
+            access: |native_provider_reference_outputs|::ACCESS_SHARED_BORROW
         }
     ];
-    let hit: |npro|::CaptureCorrelationResult = |npro|::correlate_captured_input_reference(@captures[..], 3u64, 0u64, 11u64, 50u64);
-    require_true(hit.status == |npro|::CORRELATE_OK && hit.capture_index == 0u64);
-    let write_only: |npro|::CaptureCorrelationResult = |npro|::correlate_captured_input_reference(@captures[..], 2u64, 1u64, 22u64, 60u64);
-    require_true(write_only.status == |npro|::CORRELATE_VIEW_OR_ACCESS_MISMATCH);
-    let ambiguous: |npro|::CaptureCorrelationResult = |npro|::correlate_captured_input_reference(@captures[..], 3u64, 1u64, 22u64, 60u64);
-    require_true(ambiguous.status == |npro|::CORRELATE_AMBIGUOUS);
-    let missing: |npro|::CaptureCorrelationResult = |npro|::correlate_captured_input_reference(@captures[..], 3u64, 2u64, 99u64, 50u64);
-    require_true(missing.status == |npro|::CORRELATE_MISSING);
+    let hit: |native_provider_reference_outputs|::CaptureCorrelationResult = |native_provider_reference_outputs|::correlate_captured_input_reference(
+        @captures[..],
+        3u64,
+        0u64,
+        11u64,
+        50u64
+    );
+    require_true(hit.status == |native_provider_reference_outputs|::CORRELATE_OK && hit.capture_index == 0u64);
+    let write_only: |native_provider_reference_outputs|::CaptureCorrelationResult = |native_provider_reference_outputs|::correlate_captured_input_reference(
+        @captures[..],
+        2u64,
+        1u64,
+        22u64,
+        60u64
+    );
+    require_true(write_only.status == |native_provider_reference_outputs|::CORRELATE_VIEW_OR_ACCESS_MISMATCH);
+    let ambiguous: |native_provider_reference_outputs|::CaptureCorrelationResult = |native_provider_reference_outputs|::correlate_captured_input_reference(
+        @captures[..],
+        3u64,
+        1u64,
+        22u64,
+        60u64
+    );
+    require_true(ambiguous.status == |native_provider_reference_outputs|::CORRELATE_AMBIGUOUS);
+    let missing: |native_provider_reference_outputs|::CaptureCorrelationResult = |native_provider_reference_outputs|::correlate_captured_input_reference(
+        @captures[..],
+        3u64,
+        2u64,
+        99u64,
+        50u64
+    );
+    require_true(missing.status == |native_provider_reference_outputs|::CORRELATE_MISSING);
 
     // 3. Lifetime dependency anchoring (`Referent` vs `Stored`).
-    let deps: [|npro|::LifetimeDependencyRow; 2] = [
-        |npro|::LifetimeDependencyRow {
-            kind: |npro|::DEP_REFERENT,
-            access: |npro|::ACCESS_MUTABLE_BORROW,
+    let dependencies: [|native_provider_reference_outputs|::LifetimeDependencyRow; 2] = [
+        |native_provider_reference_outputs|::LifetimeDependencyRow {
+            kind: |native_provider_reference_outputs|::DEP_REFERENT,
+            access: |native_provider_reference_outputs|::ACCESS_MUTABLE_BORROW,
             ..
         },
-        |npro|::LifetimeDependencyRow {
-            kind: |npro|::DEP_STORED,
+        |native_provider_reference_outputs|::LifetimeDependencyRow {
+            kind: |native_provider_reference_outputs|::DEP_STORED,
             argument_index: 1u64,
             anchor_prefix_key: 77u64,
-            access: |npro|::ACCESS_SHARED_BORROW
+            access: |native_provider_reference_outputs|::ACCESS_SHARED_BORROW
         }
     ];
-    require_true(|npro|::capture_is_lifetime_anchored(@deps[..], 2u64, |npro|::ACCESS_SHARED_BORROW, 0u64, false, 0u64));
-    require_true(!|npro|::capture_is_lifetime_anchored(@deps[..], 2u64, |npro|::ACCESS_SHARED_BORROW, 0u64, true, 0u64));
-    require_true(|npro|::capture_is_lifetime_anchored(@deps[..], 2u64, |npro|::ACCESS_SHARED_BORROW, 1u64, true, 77u64));
-    require_true(!|npro|::capture_is_lifetime_anchored(@deps[..], 2u64, |npro|::ACCESS_MUTABLE_BORROW, 1u64, true, 77u64));
+    require_true(|native_provider_reference_outputs|::capture_is_lifetime_anchored(
+        @dependencies[..],
+        2u64,
+        |native_provider_reference_outputs|::ACCESS_SHARED_BORROW,
+        0u64,
+        false,
+        0u64
+    ));
+    require_true(!|native_provider_reference_outputs|::capture_is_lifetime_anchored(
+        @dependencies[..],
+        2u64,
+        |native_provider_reference_outputs|::ACCESS_SHARED_BORROW,
+        0u64,
+        true,
+        0u64
+    ));
+    require_true(|native_provider_reference_outputs|::capture_is_lifetime_anchored(
+        @dependencies[..],
+        2u64,
+        |native_provider_reference_outputs|::ACCESS_SHARED_BORROW,
+        1u64,
+        true,
+        77u64
+    ));
+    require_true(!|native_provider_reference_outputs|::capture_is_lifetime_anchored(
+        @dependencies[..],
+        2u64,
+        |native_provider_reference_outputs|::ACCESS_MUTABLE_BORROW,
+        1u64,
+        true,
+        77u64
+    ));
 
     // 4. Returned reference region filtering & exact_result_capture gate.
-    let regions: [|npro|::ResultRegionRow; 1] = [|npro|::ResultRegionRow { path_empty: true, access: |npro|::ACCESS_SHARED_BORROW, origin_argument_index: 0u64, source_prefix_matches: true }];
-    require_true(!|npro|::returned_reference_candidate_admitted(
+    let regions: [|native_provider_reference_outputs|::ResultRegionRow; 1] = [|native_provider_reference_outputs|::ResultRegionRow { path_empty: true, access: |native_provider_reference_outputs|::ACCESS_SHARED_BORROW, origin_argument_index: 0u64, source_prefix_matches: true }];
+    require_true(!|native_provider_reference_outputs|::returned_reference_candidate_admitted(
         @regions[..],
         0u64,
         false,
         50u64,
-        |npro|::ACCESS_SHARED_BORROW,
+        |native_provider_reference_outputs|::ACCESS_SHARED_BORROW,
         0u64,
         true,
         50u64,
-        |npro|::ACCESS_SHARED_BORROW
+        |native_provider_reference_outputs|::ACCESS_SHARED_BORROW
     ));
-    require_true(|npro|::returned_reference_candidate_admitted(
+    require_true(|native_provider_reference_outputs|::returned_reference_candidate_admitted(
         @regions[..],
         1u64,
         true,
         50u64,
-        |npro|::ACCESS_MUTABLE_BORROW,
+        |native_provider_reference_outputs|::ACCESS_MUTABLE_BORROW,
         0u64,
         true,
         50u64,
-        |npro|::ACCESS_SHARED_BORROW
+        |native_provider_reference_outputs|::ACCESS_SHARED_BORROW
     ));
-    require_true(!|npro|::returned_reference_candidate_admitted(
+    require_true(!|native_provider_reference_outputs|::returned_reference_candidate_admitted(
         @regions[..],
         1u64,
         true,
         50u64,
-        |npro|::ACCESS_MUTABLE_BORROW,
+        |native_provider_reference_outputs|::ACCESS_MUTABLE_BORROW,
         0u64,
         false,
         50u64,
-        |npro|::ACCESS_SHARED_BORROW
+        |native_provider_reference_outputs|::ACCESS_SHARED_BORROW
     ));
 
     // 5. PointerOutputPlan opaque region classification.
-    require_true(|npro|::classify_pointer_output_region(true, false, 0u64, 16u64, 16u64, 8u64) == |npro|::POINTER_REGION_SELECTED);
-    require_true(|npro|::classify_pointer_output_region(true, true, 0u64, 16u64, 16u64, 8u64) == |npro|::POINTER_REGION_INCOMPATIBLE);
-    require_true(|npro|::classify_pointer_output_region(false, false, 4u64, 4u64, 16u64, 8u64) == |npro|::POINTER_REGION_OVERLAP);
-    require_true(|npro|::classify_pointer_output_region(false, false, 8u64, 4u64, 16u64, 8u64) == |npro|::POINTER_REGION_DISJOINT);
+    require_true(|native_provider_reference_outputs|::classify_pointer_output_region(true, false, 0u64, 16u64, 16u64, 8u64) == |native_provider_reference_outputs|::POINTER_REGION_SELECTED);
+    require_true(|native_provider_reference_outputs|::classify_pointer_output_region(true, true, 0u64, 16u64, 16u64, 8u64) == |native_provider_reference_outputs|::POINTER_REGION_INCOMPATIBLE);
+    require_true(|native_provider_reference_outputs|::classify_pointer_output_region(false, false, 4u64, 4u64, 16u64, 8u64) == |native_provider_reference_outputs|::POINTER_REGION_OVERLAP);
+    require_true(|native_provider_reference_outputs|::classify_pointer_output_region(false, false, 8u64, 4u64, 16u64, 8u64) == |native_provider_reference_outputs|::POINTER_REGION_DISJOINT);
 }
 
 public machine test_native_provider_original_homes_and_parameter_admission()
@@ -1523,7 +1909,7 @@ public machine test_native_provider_original_homes_and_parameter_admission()
     //                           row 2 -> (native 3, formal 0), row 3 -> (native 1, formal 2)
     let native_ords: [u64; 4] = [2u64, 0u64, 3u64, 1u64];
     let formal_ords: [u64; 4] = [1u64, 3u64, 0u64, 2u64];
-    let param_kinds: [u8; 4] = [
+    let parameter_kinds: [u8; 4] = [
         |npoh|::PARAMETER_KIND_SCALAR,
         |npoh|::PARAMETER_KIND_STRUCTURAL,
         |npoh|::PARAMETER_KIND_SCALAR,
@@ -1536,7 +1922,7 @@ public machine test_native_provider_original_homes_and_parameter_admission()
     let ord_status: u8 = |npoh|::validate_native_parameter_ordinals(
         @native_ords[..],
         @formal_ords[..],
-        @param_kinds[..],
+        @parameter_kinds[..],
         4u64,
         @mutable formal_by_native[..],
         @mutable kind_by_native[..],
@@ -1556,7 +1942,7 @@ public machine test_native_provider_original_homes_and_parameter_admission()
     require_true(|npoh|::validate_native_parameter_ordinals(
         @dup_native[..],
         @formal_ords[..],
-        @param_kinds[..],
+        @parameter_kinds[..],
         4u64,
         @mutable formal_by_native[..],
         @mutable kind_by_native[..],
@@ -1650,124 +2036,134 @@ public machine test_host_imports_fail_closed_invariants()
     crashes? Trap
 {
     // Unknown clock namespace rejected even for selector 0.
-    require_true(!|cwh|::clock_selector_is_valid(99u8, 0u64));
+    require_true(!|clock_and_wasm_host|::clock_selector_is_valid(99u8, 0u64));
 
     // Unknown descriptor ABI rejected in transfer-count validation.
-    require_true(!|dip|::validate_descriptor_transfer_count(99u8, 16u64));
+    require_true(!|descriptor_io_and_process|::validate_descriptor_transfer_count(99u8, 16u64));
 
     // Unknown required_access tag rejected even when captured_access is ACCESS_OWNED.
-    require_true(!|npro|::access_admits_referent(99u8, |npro|::ACCESS_OWNED));
+    require_true(!|native_provider_reference_outputs|::access_admits_referent(99u8, |native_provider_reference_outputs|::ACCESS_OWNED));
 
     // Duplicate request path key rejected even when placements are strictly sorted.
-    let dup_requests: [|npc|::SemanticFieldRequest; 2] = [
-        |npc|::SemanticFieldRequest {
+    let dup_requests: [|native_provider_codecs|::SemanticFieldRequest; 2] = [
+        |native_provider_codecs|::SemanticFieldRequest {
             canonical_path_key: 10u64,
             expected_logical_carrier_tag: 1u32
         },
-        |npc|::SemanticFieldRequest {
+        |native_provider_codecs|::SemanticFieldRequest {
             canonical_path_key: 10u64,
             expected_logical_carrier_tag: 1u32
         }
     ];
-    let sorted_placements: [|npc|::FieldPlacementEntry; 2] = [
-        |npc|::FieldPlacementEntry { canonical_path_key: 10u64, logical_carrier_tag: 1u32, .. },
-        |npc|::FieldPlacementEntry {
+    let sorted_placements: [|native_provider_codecs|::FieldPlacementEntry; 2] = [
+        |native_provider_codecs|::FieldPlacementEntry { canonical_path_key: 10u64, logical_carrier_tag: 1u32, .. },
+        |native_provider_codecs|::FieldPlacementEntry {
             canonical_path_key: 20u64,
             logical_carrier_tag: 1u32,
             byte_offset: 8u64
         }
     ];
-    require_true(|npc|::match_sorted_field_placements(@dup_requests[..], 2u64, @sorted_placements[..], 2u64) == |npc|::PLACEMENT_MATCH_DUPLICATE_PATH);
+    require_true(|native_provider_codecs|::match_sorted_field_placements(@dup_requests[..], 2u64, @sorted_placements[..], 2u64) == |native_provider_codecs|::PLACEMENT_MATCH_DUPLICATE_PATH);
 
     // Invalid multiplicity rejected when minting opaque address occurrence.
     mutable occ_slots: [|srna|::AddressOccurrenceSlot; 2];
     require_true(!|srna|::mint_opaque_address_occurrence(@mutable occ_slots[..], 0u64, 7u64, 99u8, 1u32).succeeded);
 
     // drop_provider_lease fails closed on released_queue_count overflow instead of saturating.
-    mutable lease_ledger: |nps|::ProviderLeaseLedger = |nps|::ProviderLeaseLedger {
+    mutable lease_ledger: |native_provider_shapes|::ProviderLeaseLedger = |native_provider_shapes|::ProviderLeaseLedger {
         active_lease_count: 1u64,
         released_queue_count: 18446744073709551615u64,
         has_live_process: true,
         ..
     };
-    require_true(|nps|::drop_provider_lease(@mutable lease_ledger) == |nps|::LEASE_STATUS_OVERFLOW);
+    require_true(|native_provider_shapes|::drop_provider_lease(@mutable lease_ledger) == |native_provider_shapes|::LEASE_STATUS_OVERFLOW);
     require_true(lease_ledger.active_lease_count == 1u64);
 
     // resolve_scalar_repetition_offset rejects OOB path_position, zero element_length, and duplicate path_position.
-    let exp_seg: [u64; 2] = [0u64, 0u64];
-    let act_seg: [u64; 2] = [0u64, 0u64];
-    let dim_oob: [|nps|::RepetitionDimension; 1] = [|nps|::RepetitionDimension { path_position: 5u64, element_length: 2u64, byte_stride: 8u64 }];
-    let dim_zero: [|nps|::RepetitionDimension; 1] = [|nps|::RepetitionDimension { path_position: 0u64, element_length: 0u64, byte_stride: 8u64 }];
-    let dim_dup: [|nps|::RepetitionDimension; 2] = [
-        |nps|::RepetitionDimension { path_position: 0u64, element_length: 2u64, byte_stride: 8u64 },
-        |nps|::RepetitionDimension { path_position: 0u64, element_length: 2u64, byte_stride: 8u64 }
+    let exp_segment: [u64; 2] = [0u64, 0u64];
+    let act_segment: [u64; 2] = [0u64, 0u64];
+    let dim_oob: [|native_provider_shapes|::RepetitionDimension; 1] = [|native_provider_shapes|::RepetitionDimension { path_position: 5u64, element_length: 2u64, byte_stride: 8u64 }];
+    let dim_zero: [|native_provider_shapes|::RepetitionDimension; 1] = [|native_provider_shapes|::RepetitionDimension { path_position: 0u64, element_length: 0u64, byte_stride: 8u64 }];
+    let dim_dup: [|native_provider_shapes|::RepetitionDimension; 2] = [
+        |native_provider_shapes|::RepetitionDimension { path_position: 0u64, element_length: 2u64, byte_stride: 8u64 },
+        |native_provider_shapes|::RepetitionDimension { path_position: 0u64, element_length: 2u64, byte_stride: 8u64 }
     ];
-    require_true(|nps|::resolve_scalar_repetition_offset(0u64, 4u64, 64u64, @exp_seg[..], @act_seg[..], 2u64, @dim_oob[..], 1u64).status == |nps|::SCALAR_OFFSET_MISMATCH);
-    require_true(|nps|::resolve_scalar_repetition_offset(0u64, 4u64, 64u64, @exp_seg[..], @act_seg[..], 2u64, @dim_zero[..], 1u64).status == |nps|::SCALAR_OFFSET_MISMATCH);
-    require_true(|nps|::resolve_scalar_repetition_offset(0u64, 4u64, 64u64, @exp_seg[..], @act_seg[..], 2u64, @dim_dup[..], 2u64).status == |nps|::SCALAR_OFFSET_MISMATCH);
+    require_true(|native_provider_shapes|::resolve_scalar_repetition_offset(0u64, 4u64, 64u64, @exp_segment[..], @act_segment[..], 2u64, @dim_oob[..], 1u64).status == |native_provider_shapes|::SCALAR_OFFSET_MISMATCH);
+    require_true(|native_provider_shapes|::resolve_scalar_repetition_offset(0u64, 4u64, 64u64, @exp_segment[..], @act_segment[..], 2u64, @dim_zero[..], 1u64).status == |native_provider_shapes|::SCALAR_OFFSET_MISMATCH);
+    require_true(|native_provider_shapes|::resolve_scalar_repetition_offset(0u64, 4u64, 64u64, @exp_segment[..], @act_segment[..], 2u64, @dim_dup[..], 2u64).status == |native_provider_shapes|::SCALAR_OFFSET_MISMATCH);
 
     // Non-power-of-two alignments fail closed in verify_original_loan_geometry.
-    require_true(!|nps|::verify_original_loan_geometry(0u64, 8u64, 4u64, 64u64, 6u64));
-    require_true(!|nps|::verify_original_loan_geometry(0u64, 8u64, 3u64, 64u64, 8u64));
+    require_true(!|native_provider_shapes|::verify_original_loan_geometry(0u64, 8u64, 4u64, 64u64, 6u64));
+    require_true(!|native_provider_shapes|::verify_original_loan_geometry(0u64, 8u64, 3u64, 64u64, 8u64));
 }
 
 public machine test_wired_all_host_imports_entrypoints()
     satisfies InterpreterHostImportsTests::run
     crashes? Trap
 {
-    let ids: [u64; 3] = [10u64, 20u64, 30u64];
-    let hit: |hid|::StructuralTypeLookupResult = |hie|::hi_lookup_sorted_structural_type(@ids[..], 20u64);
+    let identifiers: [u64; 3] = [10u64, 20u64, 30u64];
+    let hit: |host_imports_dispatch|::StructuralTypeLookupResult = |host_imports|::hi_lookup_sorted_structural_type(@identifiers[..], 20u64);
     require_true(hit.found && hit.row_index == 1u64);
-    require_true(!|hie|::hi_lookup_sorted_structural_type(@ids[..], 25u64).found);
+    require_true(!|host_imports|::hi_lookup_sorted_structural_type(@identifiers[..], 25u64).found);
 
-    require_true(|hie|::hi_admit_hosted_entry_schema(|hee|::ENTRY_SCHEMA_NONE, 0u64) == |hee|::ENTRY_STATUS_OK_HOSTED_RAM);
-    require_true(|hie|::hi_admit_hosted_entry_schema(99u8, 0u64) == |hee|::ENTRY_STATUS_ERR_UNSUPPORTED_SCHEMA);
-    require_true(|hie|::hi_validate_descriptor_transfer_count(0u8, 64u64));
+    require_true(|host_imports|::hi_admit_hosted_entry_schema(|hosted_entry_and_execution|::ENTRY_SCHEMA_NONE, 0u64) == |hosted_entry_and_execution|::ENTRY_STATUS_OK_HOSTED_RAM);
+    require_true(|host_imports|::hi_admit_hosted_entry_schema(99u8, 0u64) == |hosted_entry_and_execution|::ENTRY_STATUS_ERR_UNSUPPORTED_SCHEMA);
+    require_true(|host_imports|::hi_validate_descriptor_transfer_count(0u8, 64u64));
 
     let ab: [u8; 2] = [65u8, 66u8];
     let ac: [u8; 2] = [65u8, 67u8];
-    require_true(|hie|::hi_macos_bytes_equal(@ab[..], @ab[..]) && !|hie|::hi_macos_bytes_equal(@ab[..], @ac[..]));
-    require_true(|hie|::hi_windows_bytes_equal(@ab[..], @ab[..]) && !|hie|::hi_windows_bytes_equal(@ab[..], @ac[..]));
+    require_true(|host_imports|::hi_macos_bytes_equal(@ab[..], @ab[..]) && !|host_imports|::hi_macos_bytes_equal(@ab[..], @ac[..]));
+    require_true(|host_imports|::hi_windows_bytes_equal(@ab[..], @ab[..]) && !|host_imports|::hi_windows_bytes_equal(@ab[..], @ac[..]));
 
-    let sc: |nio|::ScalarDescriptor = |nio|::ScalarDescriptor { scalar_kind: |nio|::SCALAR_KIND_INTEGER, bit_width: 64u16, .. };
-    let ext: |nio|::ScalarExtentResult = |hie|::hi_closed_scalar_storage_extent(sc);
-    require_true(ext.is_valid && ext.byte_extent == 8u64);
+    let sc: |numerics_and_io|::ScalarDescriptor = |numerics_and_io|::ScalarDescriptor {
+        scalar_kind: |numerics_and_io|::SCALAR_KIND_INTEGER,
+        bit_width: 64u16,
+        ..
+    };
+    let extent: |numerics_and_io|::ScalarExtentResult = |host_imports|::hi_closed_scalar_storage_extent(sc);
+    require_true(extent.is_valid && extent.byte_extent == 8u64);
 
     let lpath: [u8; 5] = [47u8, 109u8, 97u8, 105u8, 110u8];
-    require_true(|hie|::hi_validate_logical_program_path(@lpath[..], true));
-    require_true(|hie|::hi_classify_c_word_scalar(|srna|::SCALAR_KIND_INTEGER, true, 64u16, false) == |srna|::WORD_CLASS_INTEGER);
-    require_true(|hie|::hi_classify_c_word_scalar(|srna|::SCALAR_KIND_INTEGER, true, 32u16, false) == |srna|::WORD_CLASS_INVALID);
+    require_true(|host_imports|::hi_validate_logical_program_path(@lpath[..], true));
+    require_true(|host_imports|::hi_classify_c_word_scalar(|srna|::SCALAR_KIND_INTEGER, true, 64u16, false) == |srna|::WORD_CLASS_INTEGER);
+    require_true(|host_imports|::hi_classify_c_word_scalar(|srna|::SCALAR_KIND_INTEGER, true, 32u16, false) == |srna|::WORD_CLASS_INVALID);
 
-    let wslots: [|wfh|::WindowsHandleSlot; 1] = [|wfh|::WindowsHandleSlot { state: 0u8, native_handle: -1i64 }];
-    require_true(|hie|::hi_translate_windows_guest_handle(@wslots[..], 0u64, 99i64).status != 0u8);
+    let wslots: [|windows_filesystem_handles|::WindowsHandleSlot; 1] = [|windows_filesystem_handles|::WindowsHandleSlot { state: 0u8, native_handle: -1i64 }];
+    require_true(|host_imports|::hi_translate_windows_guest_handle(@wslots[..], 0u64, 99i64).status != 0u8);
 
-    let arg_lens: [u64; 1] = [4u64];
-    mutable hdr: [u8; 64];
-    require_true(|hie|::hi_encode_static_elf_stack_header(4096u64, @arg_lens[..], @mutable hdr[..]).status == |lsa|::STATIC_STACK_OK);
+    let argument_lens: [u64; 1] = [4u64];
+    mutable header: [u8; 64];
+    require_true(|host_imports|::hi_encode_static_elf_stack_header(4096u64, @argument_lens[..], @mutable header[..]).status == |linux_static_args_and_owned_provider|::STATIC_STACK_OK);
 
-    let ivs: [|npc|::StorageByteInterval; 2] = [
-        |npc|::StorageByteInterval { start_offset: 0u64, byte_length: 4u64 },
-        |npc|::StorageByteInterval { start_offset: 4u64, byte_length: 4u64 }
+    let ivs: [|native_provider_codecs|::StorageByteInterval; 2] = [
+        |native_provider_codecs|::StorageByteInterval { start_offset: 0u64, byte_length: 4u64 },
+        |native_provider_codecs|::StorageByteInterval { start_offset: 4u64, byte_length: 4u64 }
     ];
-    require_true(|hie|::hi_verify_sorted_storage_intervals_disjoint(@ivs[..], 2u64, 8u64) == 0u8);
+    require_true(|host_imports|::hi_verify_sorted_storage_intervals_disjoint(@ivs[..], 2u64, 8u64) == 0u8);
 
-    require_true(|hie|::hi_classify_host_address_argument(true, true, 4096u64).status == 0u8);
-    require_true(|hie|::hi_access_admits_referent(|npro|::ACCESS_SHARED_BORROW, |npro|::ACCESS_MUTABLE_BORROW));
-    require_true(!|hie|::hi_access_admits_referent(|npro|::ACCESS_MUTABLE_BORROW, |npro|::ACCESS_SHARED_BORROW));
+    require_true(|host_imports|::hi_classify_host_address_argument(true, true, 4096u64).status == 0u8);
+    require_true(|host_imports|::hi_access_admits_referent(
+        |native_provider_reference_outputs|::ACCESS_SHARED_BORROW,
+        |native_provider_reference_outputs|::ACCESS_MUTABLE_BORROW
+    ));
+    require_true(!|host_imports|::hi_access_admits_referent(
+        |native_provider_reference_outputs|::ACCESS_MUTABLE_BORROW,
+        |native_provider_reference_outputs|::ACCESS_SHARED_BORROW
+    ));
 
-    let pivs: [|nps|::PublicChildInterval; 1] = [|nps|::PublicChildInterval { start_offset: 0u64, byte_size: 8u64 }];
-    require_true(|hie|::hi_verify_public_record_child_intervals(@pivs[..], 1u64, 8u64) == 0u8);
+    let pivs: [|native_provider_shapes|::PublicChildInterval; 1] = [|native_provider_shapes|::PublicChildInterval { start_offset: 0u64, byte_size: 8u64 }];
+    require_true(|host_imports|::hi_verify_public_record_child_intervals(@pivs[..], 1u64, 8u64) == 0u8);
 
-    require_true(|hie|::hi_serial_resolution_valid(false, 4u8, 0u64));
-    require_true(!|hie|::hi_serial_resolution_valid(false, 2u8, 0u64));
-    require_true(|hie|::hi_decode_nanosleep_timespec(|cwh|::CLOCK_NAMESPACE_LINUX, 0i64, 1000i64).status == |cwh|::TIMESPEC_STATUS_OK);
-    require_true(|hie|::hi_evaluate_darwin_sysconf(|twi|::DARWIN_SC_NPROCESSORS_ONLN, 8i64) == 8i64);
+    require_true(|host_imports|::hi_serial_resolution_valid(false, 4u8, 0u64));
+    require_true(!|host_imports|::hi_serial_resolution_valid(false, 2u8, 0u64));
+    require_true(|host_imports|::hi_decode_nanosleep_timespec(|clock_and_wasm_host|::CLOCK_NAMESPACE_LINUX, 0i64, 1000i64).status == |clock_and_wasm_host|::TIMESPEC_STATUS_OK);
+    require_true(|host_imports|::hi_evaluate_darwin_sysconf(|topology_and_wasm_intrinsics|::DARWIN_SC_NPROCESSORS_ONLN, 8i64) == 8i64);
 
-    let stat_buf: [u8; 128];
-    let wstat: |wfp|::WasiFilestat = |hie|::hi_translate_linux_stat_to_wasi(@stat_buf[..]);
+    let stat_buffer: [u8; 128];
+    let wstat: |wasi_filesystem_and_preview1|::WasiFilestat = |host_imports|::hi_translate_linux_stat_to_wasi(@stat_buffer[..]);
     require_true(wstat.size == 0u64);
-    require_true(|hie|::hi_translate_wasi_errno_to_preview2(|wp2|::WASI_EACCES) == 0u32);
-    require_true(|hie|::hi_translate_wasi_errno_to_preview2(|wp2|::WASI_EAGAIN) == 1u32);
+    require_true(|host_imports|::hi_translate_wasi_errno_to_preview2(|wasi_preview2_codecs|::WASI_EACCES) == 0u32);
+    require_true(|host_imports|::hi_translate_wasi_errno_to_preview2(|wasi_preview2_codecs|::WASI_EAGAIN) == 1u32);
 }
 
 machine insert_original_homes_loop(
@@ -1785,7 +2181,7 @@ machine insert_original_homes_loop(
     match index < count {
         false -> {},
         true -> {
-            require_true(|hie|::hi_original_home_table_insert_slice(header, entries, slots, 10u64 + (index % 4u64), 1000u64 + index, 5000u64 + index));
+            require_true(|host_imports|::hi_original_home_table_insert_slice(header, entries, slots, 10u64 + (index % 4u64), 1000u64 + index, 5000u64 + index));
             insert_original_homes_loop(header, entries, slots, count, index + 1u64)
         }
     };
@@ -1806,7 +2202,7 @@ machine insert_completed_shapes_loop(
     match index < count {
         false -> {},
         true -> {
-            require_true(|hie|::hi_completed_shape_table_insert_slice(header, entries, slots, 2000u64 + index, (index % 8u64) as u16, 8000u64 + index));
+            require_true(|host_imports|::hi_completed_shape_table_insert_slice(header, entries, slots, 2000u64 + index, (index % 8u64) as u16, 8000u64 + index));
             insert_completed_shapes_loop(header, entries, slots, count, index + 1u64)
         }
     };
@@ -1820,9 +2216,15 @@ public machine test_completed_shape_lookup_survives_slot_buffer_growth()
     mutable entries: [|shape_table|::CompletedShapeEntry; 48];
     mutable slots: [u32; 128];
     insert_completed_shapes_loop(@mutable header, @mutable entries[..], @mutable slots[0u64..64u64], 17u64, 0u64);
-    let before: |shape_table|::CompletedShapeLookup = |hie|::hi_completed_shape_table_get_slice(header, @entries[..], @slots[0u64..64u64], 2000u64, 0u16);
+    let before: |shape_table|::CompletedShapeLookup = |host_imports|::hi_completed_shape_table_get_slice(
+        header,
+        @entries[..],
+        @slots[0u64..64u64],
+        2000u64,
+        0u16
+    );
     require_true(before.found && before.node_index == 8000u64);
-    let after: |shape_table|::CompletedShapeLookup = |hie|::hi_completed_shape_table_get_slice(header, @entries[..], @slots[..], 2000u64, 0u16);
+    let after: |shape_table|::CompletedShapeLookup = |host_imports|::hi_completed_shape_table_get_slice(header, @entries[..], @slots[..], 2000u64, 0u16);
     require_true(after.found && after.node_index == 8000u64);
     require_true(header.entry_count == 17u64 && header.slot_count == 64u64);
     require_true(|shape_table|::insert(@mutable header, @mutable entries[..], @mutable slots[..], 2000u64, 0u16, 0u64));
@@ -1873,9 +2275,9 @@ public machine test_original_home_lookup_survives_slot_buffer_growth()
     mutable entries: [|home_table|::OriginalHomeEntry; 48];
     mutable slots: [u32; 128];
     insert_original_homes_loop(@mutable header, @mutable entries[..], @mutable slots[0u64..64u64], 17u64, 0u64);
-    let before: |home_table|::OriginalHomeLookup = |hie|::hi_original_home_table_get_slice(header, @entries[..], @slots[0u64..64u64], 10u64, 1004u64);
+    let before: |home_table|::OriginalHomeLookup = |host_imports|::hi_original_home_table_get_slice(header, @entries[..], @slots[0u64..64u64], 10u64, 1004u64);
     require_true(before.found && before.home_index == 5004u64);
-    let after: |home_table|::OriginalHomeLookup = |hie|::hi_original_home_table_get_slice(header, @entries[..], @slots[..], 10u64, 1004u64);
+    let after: |home_table|::OriginalHomeLookup = |host_imports|::hi_original_home_table_get_slice(header, @entries[..], @slots[..], 10u64, 1004u64);
     require_true(after.found && after.home_index == 5004u64);
     require_true(header.slot_count == 64u64);
     require_true(|home_table|::insert(@mutable header, @mutable entries[..], @mutable slots[..], 10u64, 1004u64, 0u64));
@@ -1906,20 +2308,52 @@ public machine test_native_provider_unbounded_tables_96()
     insert_original_homes_loop(@mutable home_header, @mutable home_entries[..], @mutable home_slots[..], 96u64, 0u64);
     require_true(home_header.entry_count == 96u64 && home_header.slot_count == 256u64);
 
-    let first_home: |home_table|::OriginalHomeLookup = |hie|::hi_original_home_table_get_slice(home_header, @home_entries[..], @home_slots[..], 10u64, 1000u64);
-    let last_home: |home_table|::OriginalHomeLookup = |hie|::hi_original_home_table_get_slice(home_header, @home_entries[..], @home_slots[..], 13u64, 1095u64);
-    let miss_home: |home_table|::OriginalHomeLookup = |hie|::hi_original_home_table_get_slice(home_header, @home_entries[..], @home_slots[..], 10u64, 9999u64);
+    let first_home: |home_table|::OriginalHomeLookup = |host_imports|::hi_original_home_table_get_slice(
+        home_header,
+        @home_entries[..],
+        @home_slots[..],
+        10u64,
+        1000u64
+    );
+    let last_home: |home_table|::OriginalHomeLookup = |host_imports|::hi_original_home_table_get_slice(
+        home_header,
+        @home_entries[..],
+        @home_slots[..],
+        13u64,
+        1095u64
+    );
+    let miss_home: |home_table|::OriginalHomeLookup = |host_imports|::hi_original_home_table_get_slice(
+        home_header,
+        @home_entries[..],
+        @home_slots[..],
+        10u64,
+        9999u64
+    );
     require_true(first_home.found && first_home.home_index == 5000u64);
     require_true(last_home.found && last_home.home_index == 5095u64);
     require_true(!miss_home.found);
 
     // Update existing key in-place without consuming extra capacity.
-    require_true(|hie|::hi_original_home_table_insert_slice(@mutable home_header, @mutable home_entries[..], @mutable home_slots[..], 13u64, 1095u64, 7777u64));
+    require_true(|host_imports|::hi_original_home_table_insert_slice(
+        @mutable home_header,
+        @mutable home_entries[..],
+        @mutable home_slots[..],
+        13u64,
+        1095u64,
+        7777u64
+    ));
     require_true(home_header.entry_count == 96u64);
-    require_true(|hie|::hi_original_home_table_get_slice(home_header, @home_entries[..], @home_slots[..], 13u64, 1095u64).home_index == 7777u64);
+    require_true(|host_imports|::hi_original_home_table_get_slice(home_header, @home_entries[..], @home_slots[..], 13u64, 1095u64).home_index == 7777u64);
 
     // Negative twin: 97th distinct key fails closed when 96-entry slice is full.
-    require_true(!|hie|::hi_original_home_table_insert_slice(@mutable home_header, @mutable home_entries[..], @mutable home_slots[..], 99u64, 9999u64, 1u64));
+    require_true(!|host_imports|::hi_original_home_table_insert_slice(
+        @mutable home_header,
+        @mutable home_entries[..],
+        @mutable home_slots[..],
+        99u64,
+        9999u64,
+        1u64
+    ));
 
     // Completed shapes across the same growth boundaries.
     mutable shape_header: |entry_index|::Header = zero_value::<|entry_index|::Header>();
@@ -1928,21 +2362,21 @@ public machine test_native_provider_unbounded_tables_96()
     insert_completed_shapes_loop(@mutable shape_header, @mutable shape_entries[..], @mutable shape_slots[..], 96u64, 0u64);
     require_true(shape_header.entry_count == 96u64 && shape_header.slot_count == 256u64);
 
-    let first_shape: |shape_table|::CompletedShapeLookup = |hie|::hi_completed_shape_table_get_slice(
+    let first_shape: |shape_table|::CompletedShapeLookup = |host_imports|::hi_completed_shape_table_get_slice(
         shape_header,
         @shape_entries[..],
         @shape_slots[..],
         2000u64,
         0u16
     );
-    let last_shape: |shape_table|::CompletedShapeLookup = |hie|::hi_completed_shape_table_get_slice(
+    let last_shape: |shape_table|::CompletedShapeLookup = |host_imports|::hi_completed_shape_table_get_slice(
         shape_header,
         @shape_entries[..],
         @shape_slots[..],
         2095u64,
         7u16
     );
-    let miss_shape: |shape_table|::CompletedShapeLookup = |hie|::hi_completed_shape_table_get_slice(
+    let miss_shape: |shape_table|::CompletedShapeLookup = |host_imports|::hi_completed_shape_table_get_slice(
         shape_header,
         @shape_entries[..],
         @shape_slots[..],
@@ -1954,7 +2388,7 @@ public machine test_native_provider_unbounded_tables_96()
     require_true(!miss_shape.found);
 
     // Update existing key in-place without consuming extra capacity.
-    require_true(|hie|::hi_completed_shape_table_insert_slice(
+    require_true(|host_imports|::hi_completed_shape_table_insert_slice(
         @mutable shape_header,
         @mutable shape_entries[..],
         @mutable shape_slots[..],
@@ -1963,8 +2397,15 @@ public machine test_native_provider_unbounded_tables_96()
         9999u64
     ));
     require_true(shape_header.entry_count == 96u64);
-    require_true(|hie|::hi_completed_shape_table_get_slice(shape_header, @shape_entries[..], @shape_slots[..], 2095u64, 7u16).node_index == 9999u64);
+    require_true(|host_imports|::hi_completed_shape_table_get_slice(shape_header, @shape_entries[..], @shape_slots[..], 2095u64, 7u16).node_index == 9999u64);
 
     // Negative twin: 97th distinct key fails closed when 96-entry slice is full.
-    require_true(!|hie|::hi_completed_shape_table_insert_slice(@mutable shape_header, @mutable shape_entries[..], @mutable shape_slots[..], 9999u64, 1u16, 1u64));
+    require_true(!|host_imports|::hi_completed_shape_table_insert_slice(
+        @mutable shape_header,
+        @mutable shape_entries[..],
+        @mutable shape_slots[..],
+        9999u64,
+        1u16,
+        1u64
+    ));
 }

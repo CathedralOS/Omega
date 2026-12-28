@@ -144,36 +144,36 @@ fn rejected_bounds_preserve_signed_and_unsigned_endpoints() {
 #[test]
 fn guided_counterexample_solves_join_product_and_rejects_impossible_bound() {
     let int = u64_ty();
-    let u64s = ScalarType::Integer(int);
+    let unsigned_64_scalar = ScalarType::Integer(int);
     let (values, context) = make_table(&[
-        (1, u64s),
-        (2, u64s),
-        (3, u64s),
+        (1, unsigned_64_scalar),
+        (2, unsigned_64_scalar),
+        (3, unsigned_64_scalar),
         (4, ScalarType::Boolean),
         (5, ScalarType::Boolean),
     ]);
-    let v1 = ScalarTerm::value(ValueId::new(1).unwrap(), u64s);
-    let v2 = ScalarTerm::value(ValueId::new(2).unwrap(), u64s);
-    let v3 = ScalarTerm::value(ValueId::new(3).unwrap(), u64s);
+    let first_scalar = ScalarTerm::value(ValueId::new(1).unwrap(), unsigned_64_scalar);
+    let second_scalar = ScalarTerm::value(ValueId::new(2).unwrap(), unsigned_64_scalar);
+    let third_scalar = ScalarTerm::value(ValueId::new(3).unwrap(), unsigned_64_scalar);
     let b_low = ScalarTerm::value(ValueId::new(4).unwrap(), ScalarType::Boolean);
     let b_high = ScalarTerm::value(ValueId::new(5).unwrap(), ScalarType::Boolean);
     let join = Proposition::Disjunction(vec![
         Proposition::Conjunction(vec![
             Proposition::Equal(
-                v3.clone(),
+                third_scalar.clone(),
                 ScalarTerm::ExactIntegerMultiply {
                     scalar_type: int,
-                    left: Box::new(v1.clone()),
-                    right: Box::new(v2.clone()),
+                    left: Box::new(first_scalar.clone()),
+                    right: Box::new(second_scalar.clone()),
                 },
             ),
-            Proposition::LessThan(v1.clone(), u64_lit(16)),
-            Proposition::LessOrEqual(v2.clone(), u64_lit(64)),
-            Proposition::LessOrEqual(v3.clone(), u64_lit(960)),
+            Proposition::LessThan(first_scalar.clone(), u64_lit(16)),
+            Proposition::LessOrEqual(second_scalar.clone(), u64_lit(64)),
+            Proposition::LessOrEqual(third_scalar.clone(), u64_lit(960)),
         ]),
         Proposition::Conjunction(vec![
-            Proposition::Equal(v3.clone(), u64_lit(0)),
-            Proposition::LessOrEqual(u64_lit(16), v1.clone()),
+            Proposition::Equal(third_scalar.clone(), u64_lit(0)),
+            Proposition::LessOrEqual(u64_lit(16), first_scalar.clone()),
         ]),
     ]);
     let axioms = [
@@ -181,7 +181,7 @@ fn guided_counterexample_solves_join_product_and_rejects_impossible_bound() {
             b_low.clone(),
             ScalarTerm::IntegerLessThan {
                 scalar_type: int,
-                left: Box::new(v3.clone()),
+                left: Box::new(third_scalar.clone()),
                 right: Box::new(u64_lit(128)),
             },
         ),
@@ -189,7 +189,7 @@ fn guided_counterexample_solves_join_product_and_rejects_impossible_bound() {
             b_high.clone(),
             ScalarTerm::IntegerLessThan {
                 scalar_type: int,
-                left: Box::new(v3.clone()),
+                left: Box::new(third_scalar.clone()),
                 right: Box::new(u64_lit(192)),
             },
         ),
@@ -205,7 +205,7 @@ fn guided_counterexample_solves_join_product_and_rejects_impossible_bound() {
     assert!(prover.has_scalar_counterexample(&Proposition::Falsehood));
 
     // Negative twin: `v3 >= 1000` contradicts both join arms (`<= 960` and `== 0`).
-    let unsat = [Proposition::LessOrEqual(u64_lit(1000), v3), join];
+    let unsat = [Proposition::LessOrEqual(u64_lit(1000), third_scalar), join];
     let mut activity = ProofSearchActivity::default();
     let prover = Prover::new(&context, &unsat, &axioms, &values, &mut activity);
     assert!(!prover.has_scalar_counterexample(&Proposition::Falsehood));
@@ -214,16 +214,16 @@ fn guided_counterexample_solves_join_product_and_rejects_impossible_bound() {
 #[test]
 fn guided_counterexample_synthesizes_bitfields_and_rejects_conflicting_fields() {
     let int = u64_ty();
-    let u64s = ScalarType::Integer(int);
-    let (values, context) = make_table(&[(1, u64s), (2, ScalarType::Boolean)]);
-    let v1 = ScalarTerm::value(ValueId::new(1).unwrap(), u64s);
+    let unsigned_64_scalar = ScalarType::Integer(int);
+    let (values, context) = make_table(&[(1, unsigned_64_scalar), (2, ScalarType::Boolean)]);
+    let first_scalar = ScalarTerm::value(ValueId::new(1).unwrap(), unsigned_64_scalar);
     let flag = ScalarTerm::value(ValueId::new(2).unwrap(), ScalarType::Boolean);
     let top_bits = ScalarTerm::IntegerBitwiseAnd {
         scalar_type: int,
         left: Box::new(ScalarTerm::ExactIntegerShiftRight {
             value_type: int,
             count_type: int,
-            value: Box::new(v1.clone()),
+            value: Box::new(first_scalar.clone()),
             count: Box::new(u64_lit(60)),
         }),
         right: Box::new(u64_lit(3)),
@@ -232,7 +232,7 @@ fn guided_counterexample_synthesizes_bitfields_and_rejects_conflicting_fields() 
         scalar_type: int,
         left: Box::new(ScalarTerm::IntegerBitwiseAnd {
             scalar_type: int,
-            left: Box::new(v1.clone()),
+            left: Box::new(first_scalar.clone()),
             right: Box::new(u64_lit(1u128 << 63)),
         }),
         right: Box::new(u64_lit(0)),
@@ -268,18 +268,18 @@ fn guided_counterexample_synthesizes_bitfields_and_rejects_conflicting_fields() 
 #[test]
 fn guided_counterexample_handles_static_structural_reads_and_enforces_consistency() {
     let int = u64_ty();
-    let u64s = ScalarType::Integer(int);
+    let unsigned_64_scalar = ScalarType::Integer(int);
     let (values, context) = make_table(&[
-        (1, u64s),
-        (2, u64s),
-        (3, u64s),
-        (4, u64s),
+        (1, unsigned_64_scalar),
+        (2, unsigned_64_scalar),
+        (3, unsigned_64_scalar),
+        (4, unsigned_64_scalar),
         (5, ScalarType::Boolean),
     ]);
-    let idx_a = ScalarTerm::value(ValueId::new(1).unwrap(), u64s);
-    let idx_b = ScalarTerm::value(ValueId::new(2).unwrap(), u64s);
-    let elem_a = ScalarTerm::value(ValueId::new(3).unwrap(), u64s);
-    let elem_b = ScalarTerm::value(ValueId::new(4).unwrap(), u64s);
+    let idx_a = ScalarTerm::value(ValueId::new(1).unwrap(), unsigned_64_scalar);
+    let idx_b = ScalarTerm::value(ValueId::new(2).unwrap(), unsigned_64_scalar);
+    let elem_a = ScalarTerm::value(ValueId::new(3).unwrap(), unsigned_64_scalar);
+    let elem_b = ScalarTerm::value(ValueId::new(4).unwrap(), unsigned_64_scalar);
     let neq_flag = ScalarTerm::value(ValueId::new(5).unwrap(), ScalarType::Boolean);
     let read = |slot: u64| ScalarTerm::StructuralRead {
         root: PlaceId::new(1).unwrap(),
@@ -289,7 +289,7 @@ fn guided_counterexample_handles_static_structural_reads_and_enforces_consistenc
             )),
             ScalarReadProjection::Static(CanonicalStructuralPathSegment::FixedIndex(slot)),
         ],
-        scalar_type: u64s,
+        scalar_type: unsigned_64_scalar,
     };
     let load_axiom = |idx: &ScalarTerm, dst: &ScalarTerm| {
         Proposition::Disjunction(vec![
@@ -341,18 +341,18 @@ fn guided_counterexample_handles_static_structural_reads_and_enforces_consistenc
 #[test]
 fn guided_counterexample_solves_variable_mask_and_boolean_disequality() {
     let int = u64_ty();
-    let u64s = ScalarType::Integer(int);
+    let unsigned_64_scalar = ScalarType::Integer(int);
     let (values, context) = make_table(&[
-        (1, u64s),
-        (2, u64s),
-        (3, u64s),
+        (1, unsigned_64_scalar),
+        (2, unsigned_64_scalar),
+        (3, unsigned_64_scalar),
         (4, ScalarType::Boolean),
         (5, ScalarType::Boolean),
         (6, ScalarType::Boolean),
     ]);
-    let a = ScalarTerm::value(ValueId::new(1).unwrap(), u64s);
-    let b = ScalarTerm::value(ValueId::new(2).unwrap(), u64s);
-    let mask = ScalarTerm::value(ValueId::new(3).unwrap(), u64s);
+    let first_term = ScalarTerm::value(ValueId::new(1).unwrap(), unsigned_64_scalar);
+    let second_term = ScalarTerm::value(ValueId::new(2).unwrap(), unsigned_64_scalar);
+    let mask = ScalarTerm::value(ValueId::new(3).unwrap(), unsigned_64_scalar);
     let fa = ScalarTerm::value(ValueId::new(4).unwrap(), ScalarType::Boolean);
     let fb = ScalarTerm::value(ValueId::new(5).unwrap(), ScalarType::Boolean);
     let diff = ScalarTerm::value(ValueId::new(6).unwrap(), ScalarType::Boolean);
@@ -379,21 +379,21 @@ fn guided_counterexample_solves_variable_mask_and_boolean_disequality() {
     let join_a = Proposition::Disjunction(vec![
         Proposition::Conjunction(vec![
             Proposition::Equal(fa.clone(), ScalarTerm::Boolean(false)),
-            Proposition::Equal(fa.clone(), test_nonzero(&a)),
+            Proposition::Equal(fa.clone(), test_nonzero(&first_term)),
         ]),
         Proposition::Conjunction(vec![
             Proposition::Equal(fa.clone(), ScalarTerm::Boolean(true)),
-            Proposition::Equal(fa, test_nonzero(&a)),
+            Proposition::Equal(fa, test_nonzero(&first_term)),
         ]),
     ]);
     let join_b = Proposition::Disjunction(vec![
         Proposition::Conjunction(vec![
             Proposition::Equal(fb.clone(), ScalarTerm::Boolean(false)),
-            Proposition::Equal(fb.clone(), test_nonzero(&b)),
+            Proposition::Equal(fb.clone(), test_nonzero(&second_term)),
         ]),
         Proposition::Conjunction(vec![
             Proposition::Equal(fb.clone(), ScalarTerm::Boolean(true)),
-            Proposition::Equal(fb, test_nonzero(&b)),
+            Proposition::Equal(fb, test_nonzero(&second_term)),
         ]),
     ]);
     let sat = [
@@ -408,7 +408,7 @@ fn guided_counterexample_solves_variable_mask_and_boolean_disequality() {
     // Negative twin: when `a == b`, `(a & mask) != 0` and `(b & mask) != 0` must match.
     let unsat = [
         Proposition::Equal(diff, ScalarTerm::Boolean(true)),
-        Proposition::Equal(a, b),
+        Proposition::Equal(first_term, second_term),
         join_a,
         join_b,
     ];
@@ -420,8 +420,12 @@ fn guided_counterexample_solves_variable_mask_and_boolean_disequality() {
 #[test]
 fn guided_goal_negation_finds_later_falsifying_arm_and_respects_all_zero_twin() {
     let int = u64_ty();
-    let u64s = ScalarType::Integer(int);
-    let (values, context) = make_table(&[(1, ScalarType::Boolean), (2, u64s), (3, u64s)]);
+    let unsigned_64_scalar = ScalarType::Integer(int);
+    let (values, context) = make_table(&[
+        (1, ScalarType::Boolean),
+        (2, unsigned_64_scalar),
+        (3, unsigned_64_scalar),
+    ]);
     let flag = ScalarTerm::value(ValueId::new(1).unwrap(), ScalarType::Boolean);
     let tag = ScalarTerm::value(ValueId::new(2).unwrap(), ScalarType::Integer(int));
     let out = ScalarTerm::value(ValueId::new(3).unwrap(), ScalarType::Integer(int));
@@ -481,8 +485,12 @@ fn guided_goal_negation_finds_later_falsifying_arm_and_respects_all_zero_twin() 
 #[test]
 fn guided_endpoint_models_witness_low_and_high_across_chained_disjunctions() {
     let int = u64_ty();
-    let u64s = ScalarType::Integer(int);
-    let (values, context) = make_table(&[(1, ScalarType::Boolean), (2, u64s), (3, u64s)]);
+    let unsigned_64_scalar = ScalarType::Integer(int);
+    let (values, context) = make_table(&[
+        (1, ScalarType::Boolean),
+        (2, unsigned_64_scalar),
+        (3, unsigned_64_scalar),
+    ]);
     let cond = ScalarTerm::value(ValueId::new(1).unwrap(), ScalarType::Boolean);
     let mid = ScalarTerm::value(ValueId::new(2).unwrap(), ScalarType::Integer(int));
     let out_id = ValueId::new(3).unwrap();
@@ -541,18 +549,18 @@ fn guided_endpoint_models_witness_low_and_high_across_chained_disjunctions() {
 #[test]
 fn guided_counterexample_handles_dynamic_index_structural_reads_and_congruence() {
     let int = u64_ty();
-    let u64s = ScalarType::Integer(int);
+    let unsigned_64_scalar = ScalarType::Integer(int);
     let (values, context) = make_table(&[
-        (1, u64s),
-        (2, u64s),
-        (3, u64s),
-        (4, u64s),
+        (1, unsigned_64_scalar),
+        (2, unsigned_64_scalar),
+        (3, unsigned_64_scalar),
+        (4, unsigned_64_scalar),
         (5, ScalarType::Boolean),
     ]);
-    let idx_a = ScalarTerm::value(ValueId::new(1).unwrap(), u64s);
-    let idx_b = ScalarTerm::value(ValueId::new(2).unwrap(), u64s);
-    let elem_a = ScalarTerm::value(ValueId::new(3).unwrap(), u64s);
-    let elem_b = ScalarTerm::value(ValueId::new(4).unwrap(), u64s);
+    let idx_a = ScalarTerm::value(ValueId::new(1).unwrap(), unsigned_64_scalar);
+    let idx_b = ScalarTerm::value(ValueId::new(2).unwrap(), unsigned_64_scalar);
+    let elem_a = ScalarTerm::value(ValueId::new(3).unwrap(), unsigned_64_scalar);
+    let elem_b = ScalarTerm::value(ValueId::new(4).unwrap(), unsigned_64_scalar);
     let neq = ScalarTerm::value(ValueId::new(5).unwrap(), ScalarType::Boolean);
     let read_at = |idx: &ScalarTerm| ScalarTerm::StructuralRead {
         root: semantic_vocabulary::PlaceId::new(1).unwrap(),
@@ -564,7 +572,7 @@ fn guided_counterexample_handles_dynamic_index_structural_reads_and_congruence()
             ),
             semantic_vocabulary::ScalarReadProjection::Index(Box::new(idx.clone())),
         ],
-        scalar_type: u64s,
+        scalar_type: unsigned_64_scalar,
     };
     let load_a = Proposition::Disjunction(vec![Proposition::Conjunction(vec![
         Proposition::LessThan(idx_a.clone(), u64_lit(64)),
@@ -612,31 +620,31 @@ fn guided_counterexample_handles_dynamic_index_structural_reads_and_congruence()
 #[test]
 fn guided_counterexample_solves_var_orders_and_conjunction_wrapped_short_circuit_joins() {
     let int = u64_ty();
-    let u64s = ScalarType::Integer(int);
+    let unsigned_64_scalar = ScalarType::Integer(int);
     let (values, context) = make_table(&[
-        (1, u64s),
-        (2, u64s),
-        (3, u64s),
-        (4, u64s),
+        (1, unsigned_64_scalar),
+        (2, unsigned_64_scalar),
+        (3, unsigned_64_scalar),
+        (4, unsigned_64_scalar),
         (5, ScalarType::Boolean),
         (6, ScalarType::Boolean),
     ]);
-    let a = ScalarTerm::value(ValueId::new(1).unwrap(), u64s);
-    let b = ScalarTerm::value(ValueId::new(2).unwrap(), u64s);
-    let c = ScalarTerm::value(ValueId::new(3).unwrap(), u64s);
-    let d = ScalarTerm::value(ValueId::new(4).unwrap(), u64s);
+    let first_term = ScalarTerm::value(ValueId::new(1).unwrap(), unsigned_64_scalar);
+    let second_term = ScalarTerm::value(ValueId::new(2).unwrap(), unsigned_64_scalar);
+    let third_term = ScalarTerm::value(ValueId::new(3).unwrap(), unsigned_64_scalar);
+    let fourth_term = ScalarTerm::value(ValueId::new(4).unwrap(), unsigned_64_scalar);
     let ord_flag = ScalarTerm::value(ValueId::new(5).unwrap(), ScalarType::Boolean);
     let join_flag = ScalarTerm::value(ValueId::new(6).unwrap(), ScalarType::Boolean);
     let axioms = [Proposition::Equal(
         ord_flag.clone(),
         ScalarTerm::IntegerLessThan {
             scalar_type: int,
-            left: Box::new(a.clone()),
-            right: Box::new(b.clone()),
+            left: Box::new(first_term.clone()),
+            right: Box::new(second_term.clone()),
         },
     )];
     let short_circuit = Proposition::Conjunction(vec![
-        Proposition::LessOrEqual(b.clone(), u64_lit(128)),
+        Proposition::LessOrEqual(second_term.clone(), u64_lit(128)),
         Proposition::Disjunction(vec![
             Proposition::Conjunction(vec![
                 Proposition::Equal(join_flag.clone(), ScalarTerm::Boolean(false)),
@@ -644,8 +652,8 @@ fn guided_counterexample_solves_var_orders_and_conjunction_wrapped_short_circuit
                     join_flag.clone(),
                     ScalarTerm::IntegerEqual {
                         scalar_type: int,
-                        left: Box::new(c.clone()),
-                        right: Box::new(d.clone()),
+                        left: Box::new(third_term.clone()),
+                        right: Box::new(fourth_term.clone()),
                     },
                 ),
             ]),
@@ -654,11 +662,11 @@ fn guided_counterexample_solves_var_orders_and_conjunction_wrapped_short_circuit
                     join_flag.clone(),
                     ScalarTerm::IntegerEqual {
                         scalar_type: int,
-                        left: Box::new(c.clone()),
-                        right: Box::new(d.clone()),
+                        left: Box::new(third_term.clone()),
+                        right: Box::new(fourth_term.clone()),
                     },
                 ),
-                Proposition::Equal(c.clone(), d.clone()),
+                Proposition::Equal(third_term.clone(), fourth_term.clone()),
             ]),
         ]),
     ]);
@@ -674,7 +682,7 @@ fn guided_counterexample_solves_var_orders_and_conjunction_wrapped_short_circuit
     // Negative twin: adding `b <= a` contradicts `a < b`.
     let unsat = [
         Proposition::Equal(ord_flag, ScalarTerm::Boolean(true)),
-        Proposition::LessOrEqual(b, a),
+        Proposition::LessOrEqual(second_term, first_term),
         short_circuit,
     ];
     let mut activity = ProofSearchActivity::default();
@@ -685,26 +693,26 @@ fn guided_counterexample_solves_var_orders_and_conjunction_wrapped_short_circuit
 #[test]
 fn guided_counterexample_resolves_equation_definitions_chained_joins_and_structural_read_axioms() {
     let int = u64_ty();
-    let u64s = ScalarType::Integer(int);
-    let u8t = IntegerType::new(semantic_vocabulary::IntegerSign::Unsigned, 8).unwrap();
-    let u8s = ScalarType::Integer(u8t);
+    let unsigned_64_scalar = ScalarType::Integer(int);
+    let byte_integer = IntegerType::new(semantic_vocabulary::IntegerSign::Unsigned, 8).unwrap();
+    let byte_scalar = ScalarType::Integer(byte_integer);
     let (values, context) = make_table(&[
-        (1, u64s),
-        (2, u64s),
-        (3, u64s),
-        (4, u64s),
+        (1, unsigned_64_scalar),
+        (2, unsigned_64_scalar),
+        (3, unsigned_64_scalar),
+        (4, unsigned_64_scalar),
         (5, ScalarType::Boolean),
-        (6, u64s),
-        (7, u8s),
+        (6, unsigned_64_scalar),
+        (7, byte_scalar),
         (8, ScalarType::Boolean),
     ]);
-    let a = ScalarTerm::value(ValueId::new(1).unwrap(), u64s);
-    let b = ScalarTerm::value(ValueId::new(2).unwrap(), u64s);
-    let prod = ScalarTerm::value(ValueId::new(3).unwrap(), u64s);
-    let out = ScalarTerm::value(ValueId::new(4).unwrap(), u64s);
+    let first_term = ScalarTerm::value(ValueId::new(1).unwrap(), unsigned_64_scalar);
+    let second_term = ScalarTerm::value(ValueId::new(2).unwrap(), unsigned_64_scalar);
+    let prod = ScalarTerm::value(ValueId::new(3).unwrap(), unsigned_64_scalar);
+    let out = ScalarTerm::value(ValueId::new(4).unwrap(), unsigned_64_scalar);
     let guard = ScalarTerm::value(ValueId::new(5).unwrap(), ScalarType::Boolean);
-    let loaded = ScalarTerm::value(ValueId::new(6).unwrap(), u64s);
-    let tag = ScalarTerm::value(ValueId::new(7).unwrap(), u8s);
+    let loaded = ScalarTerm::value(ValueId::new(6).unwrap(), unsigned_64_scalar);
+    let tag = ScalarTerm::value(ValueId::new(7).unwrap(), byte_scalar);
     let read_flag = ScalarTerm::value(ValueId::new(8).unwrap(), ScalarType::Boolean);
     let read_val = ScalarTerm::StructuralRead {
         root: semantic_vocabulary::PlaceId::new(1).unwrap(),
@@ -713,7 +721,7 @@ fn guided_counterexample_resolves_equation_definitions_chained_joins_and_structu
                 semantic_vocabulary::StructuralFieldId::new(1).unwrap(),
             ),
         )],
-        scalar_type: u64s,
+        scalar_type: unsigned_64_scalar,
     };
     let read_tag = ScalarTerm::StructuralRead {
         root: semantic_vocabulary::PlaceId::new(1).unwrap(),
@@ -722,29 +730,30 @@ fn guided_counterexample_resolves_equation_definitions_chained_joins_and_structu
                 semantic_vocabulary::StructuralFieldId::new(2).unwrap(),
             ),
         )],
-        scalar_type: u8s,
+        scalar_type: byte_scalar,
     };
-    let u8_lit =
-        |v: u128| ScalarTerm::integer(u8t, semantic_vocabulary::IntegerValue::Unsigned(v)).unwrap();
+    let u8_lit = |v: u128| {
+        ScalarTerm::integer(byte_integer, semantic_vocabulary::IntegerValue::Unsigned(v)).unwrap()
+    };
     // Leading non-equation assumption shifts `self.equations` indices relative to `self.facts`,
     // exercising `definition_rhs`'s indirection through `self.equations`.
     let join_prod = Proposition::Disjunction(vec![
         Proposition::Conjunction(vec![
             Proposition::Equal(prod.clone(), u64_lit(0)),
-            Proposition::Equal(a.clone(), u64_lit(0)),
+            Proposition::Equal(first_term.clone(), u64_lit(0)),
         ]),
         Proposition::Conjunction(vec![
             Proposition::Equal(
                 prod.clone(),
                 ScalarTerm::ExactIntegerMultiply {
                     scalar_type: int,
-                    left: Box::new(a.clone()),
-                    right: Box::new(b.clone()),
+                    left: Box::new(first_term.clone()),
+                    right: Box::new(second_term.clone()),
                 },
             ),
-            Proposition::LessThan(u64_lit(0), a.clone()),
-            Proposition::LessOrEqual(a.clone(), u64_lit(1000)),
-            Proposition::LessOrEqual(b.clone(), u64_lit(1000)),
+            Proposition::LessThan(u64_lit(0), first_term.clone()),
+            Proposition::LessOrEqual(first_term.clone(), u64_lit(1000)),
+            Proposition::LessOrEqual(second_term.clone(), u64_lit(1000)),
         ]),
     ]);
     let join_out = Proposition::Disjunction(vec![
@@ -757,7 +766,7 @@ fn guided_counterexample_resolves_equation_definitions_chained_joins_and_structu
             Proposition::Equal(
                 read_flag.clone(),
                 ScalarTerm::IntegerEqual {
-                    scalar_type: u8t,
+                    scalar_type: byte_integer,
                     left: Box::new(read_tag.clone()),
                     right: Box::new(u8_lit(4)),
                 },
@@ -825,13 +834,14 @@ fn guided_counterexample_solves_difference_gaps_byte_predicates_and_post_call_st
     use arena::NumericId as _;
 
     let int = u64_ty();
-    let u64s = ScalarType::Integer(int);
-    let u8t = IntegerType::new(semantic_vocabulary::IntegerSign::Unsigned, 8).unwrap();
-    let u8s = ScalarType::Integer(u8t);
-    let u8_lit =
-        |v: u128| ScalarTerm::integer(u8t, semantic_vocabulary::IntegerValue::Unsigned(v)).unwrap();
+    let unsigned_64_scalar = ScalarType::Integer(int);
+    let byte_integer = IntegerType::new(semantic_vocabulary::IntegerSign::Unsigned, 8).unwrap();
+    let byte_scalar = ScalarType::Integer(byte_integer);
+    let u8_lit = |v: u128| {
+        ScalarTerm::integer(byte_integer, semantic_vocabulary::IntegerValue::Unsigned(v)).unwrap()
+    };
     let post_call_row = |place: u64| ValueRow {
-        scalar_type: u64s,
+        scalar_type: unsigned_64_scalar,
         origin: ValueOrigin::StorageContent {
             place: terminal_check_tables::ExactPlaceId::new(place).unwrap(),
             after: Some(semantic_vocabulary::OperationId::new(1).unwrap()),
@@ -839,11 +849,11 @@ fn guided_counterexample_solves_difference_gaps_byte_predicates_and_post_call_st
         rigid: None,
     };
     let rows: Vec<(ValueId, ValueRow)> = vec![
-        (ValueId::new(1).unwrap(), val_row(u64s, 0)),
-        (ValueId::new(2).unwrap(), val_row(u64s, 1)),
-        (ValueId::new(3).unwrap(), val_row(u64s, 2)),
-        (ValueId::new(4).unwrap(), val_row(u8s, 3)),
-        (ValueId::new(5).unwrap(), val_row(u64s, 4)),
+        (ValueId::new(1).unwrap(), val_row(unsigned_64_scalar, 0)),
+        (ValueId::new(2).unwrap(), val_row(unsigned_64_scalar, 1)),
+        (ValueId::new(3).unwrap(), val_row(unsigned_64_scalar, 2)),
+        (ValueId::new(4).unwrap(), val_row(byte_scalar, 3)),
+        (ValueId::new(5).unwrap(), val_row(unsigned_64_scalar, 4)),
         (ValueId::new(6).unwrap(), post_call_row(1)),
         (ValueId::new(7).unwrap(), post_call_row(2)),
     ];
@@ -854,13 +864,13 @@ fn guided_counterexample_solves_difference_gaps_byte_predicates_and_post_call_st
     let values = IdTable::from_rows(rows).unwrap();
     let context = PropositionContext::from_value_types(ctx_pairs).unwrap();
 
-    let pos = ScalarTerm::value(ValueId::new(1).unwrap(), u64s);
-    let mid = ScalarTerm::value(ValueId::new(2).unwrap(), u64s);
-    let len = ScalarTerm::value(ValueId::new(3).unwrap(), u64s);
-    let byte_val = ScalarTerm::value(ValueId::new(4).unwrap(), u8s);
-    let loaded_start = ScalarTerm::value(ValueId::new(5).unwrap(), u64s);
-    let post_start = ScalarTerm::value(ValueId::new(6).unwrap(), u64s);
-    let post_end = ScalarTerm::value(ValueId::new(7).unwrap(), u64s);
+    let pos = ScalarTerm::value(ValueId::new(1).unwrap(), unsigned_64_scalar);
+    let mid = ScalarTerm::value(ValueId::new(2).unwrap(), unsigned_64_scalar);
+    let len = ScalarTerm::value(ValueId::new(3).unwrap(), unsigned_64_scalar);
+    let byte_val = ScalarTerm::value(ValueId::new(4).unwrap(), byte_scalar);
+    let loaded_start = ScalarTerm::value(ValueId::new(5).unwrap(), unsigned_64_scalar);
+    let post_start = ScalarTerm::value(ValueId::new(6).unwrap(), unsigned_64_scalar);
+    let post_end = ScalarTerm::value(ValueId::new(7).unwrap(), unsigned_64_scalar);
 
     let text_place = semantic_vocabulary::PlaceId::new(1).unwrap();
     let read_byte = ScalarTerm::StructuralRead {
@@ -868,7 +878,7 @@ fn guided_counterexample_solves_difference_gaps_byte_predicates_and_post_call_st
         path: vec![semantic_vocabulary::ScalarReadProjection::Index(Box::new(
             pos.clone(),
         ))],
-        scalar_type: u8s,
+        scalar_type: byte_scalar,
     };
     let no_nul = ScalarTerm::ByteSequencePredicate {
         predicate: semantic_vocabulary::ByteSequencePredicate::NoNul,
@@ -940,10 +950,10 @@ fn guided_counterexample_collects_and_evaluates_integer_math_relations() {
     use semantic_vocabulary::{IntegerMathLiteral, IntegerMathTerm};
 
     let int = u64_ty();
-    let u64s = ScalarType::Integer(int);
+    let unsigned_64_scalar = ScalarType::Integer(int);
     let rows: Vec<(ValueId, ValueRow)> = vec![
-        (ValueId::new(1).unwrap(), val_row(u64s, 0)),
-        (ValueId::new(2).unwrap(), val_row(u64s, 1)),
+        (ValueId::new(1).unwrap(), val_row(unsigned_64_scalar, 0)),
+        (ValueId::new(2).unwrap(), val_row(unsigned_64_scalar, 1)),
         (ValueId::new(3).unwrap(), val_row(ScalarType::Boolean, 2)),
     ];
     let context =
@@ -953,11 +963,11 @@ fn guided_counterexample_collects_and_evaluates_integer_math_relations() {
     let id1 = ValueId::new(1).unwrap();
     let id2 = ValueId::new(2).unwrap();
     let flag = ScalarTerm::value(ValueId::new(3).unwrap(), ScalarType::Boolean);
-    let m1 = IntegerMathTerm::MathValue {
+    let first_math_term = IntegerMathTerm::MathValue {
         source_type: int,
         value: id1,
     };
-    let m2 = IntegerMathTerm::MathValue {
+    let second_math_term = IntegerMathTerm::MathValue {
         source_type: int,
         value: id2,
     };
@@ -968,9 +978,9 @@ fn guided_counterexample_collects_and_evaluates_integer_math_relations() {
     // Positive: `1 == v1`, `v1 < v2`, `v2 <= 2`, plus a boolean choice disjunction
     // has concrete model `v1 = 1, v2 = 2, flag = true`.
     let sat = [
-        Proposition::IntegerMathEqual(one.clone(), m1.clone()),
-        Proposition::IntegerMathLessThan(m1.clone(), m2.clone()),
-        Proposition::IntegerMathLessOrEqual(m2.clone(), two.clone()),
+        Proposition::IntegerMathEqual(one.clone(), first_math_term.clone()),
+        Proposition::IntegerMathLessThan(first_math_term.clone(), second_math_term.clone()),
+        Proposition::IntegerMathLessOrEqual(second_math_term.clone(), two.clone()),
         Proposition::Disjunction(vec![
             Proposition::Equal(flag.clone(), ScalarTerm::Boolean(true)),
             Proposition::Equal(flag.clone(), ScalarTerm::Boolean(false)),
@@ -982,8 +992,8 @@ fn guided_counterexample_collects_and_evaluates_integer_math_relations() {
 
     // Negative twin 1: `1 == v1 && 2 == v1` is unsatisfiable.
     let unsat_eq = [
-        Proposition::IntegerMathEqual(one.clone(), m1.clone()),
-        Proposition::IntegerMathEqual(two, m1.clone()),
+        Proposition::IntegerMathEqual(one.clone(), first_math_term.clone()),
+        Proposition::IntegerMathEqual(two, first_math_term.clone()),
         Proposition::Disjunction(vec![
             Proposition::Equal(flag.clone(), ScalarTerm::Boolean(true)),
             Proposition::Equal(flag.clone(), ScalarTerm::Boolean(false)),
@@ -995,7 +1005,7 @@ fn guided_counterexample_collects_and_evaluates_integer_math_relations() {
 
     // Negative twin 2: unsigned `v1 == -1` is unsatisfiable.
     let unsat_neg = [
-        Proposition::IntegerMathEqual(neg_one, m1),
+        Proposition::IntegerMathEqual(neg_one, first_math_term),
         Proposition::Disjunction(vec![
             Proposition::Equal(flag.clone(), ScalarTerm::Boolean(true)),
             Proposition::Equal(flag, ScalarTerm::Boolean(false)),

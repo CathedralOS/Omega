@@ -127,15 +127,15 @@ machine min_formal_limit(
 // Mirrors `allocation/visits.rs::formal_limit`.
 public machine formal_parameter_limit(
     machine_parameters: @[u64],
-    machine_param_count: u64,
+    machine_parameter_count: u64,
     requires_limits: @[FormalRequiresLimit],
     requires_count: u64,
     value_id: u64
 ) -> OptU64
-    requires machine_param_count <= machine_parameters.length
+    requires machine_parameter_count <= machine_parameters.length
     requires requires_count <= requires_limits.length
 {
-    let outcome: OptU64 = match !slice_contains_u64(machine_parameters, 0u64, machine_param_count, value_id) {
+    let outcome: OptU64 = match !slice_contains_u64(machine_parameters, 0u64, machine_parameter_count, value_id) {
         true -> OptU64 { present: false, value: 0u64 },
         false -> min_formal_limit(requires_limits, 0u64, requires_count, value_id, false, 0u64)
     };
@@ -264,27 +264,27 @@ machine binary_search_position(
 }
 
 machine find_block_param_position(
-    block_param_ranges: @[BlockParamRange],
+    block_parameter_ranges: @[BlockParamRange],
     cursor: u64,
     range_count: u64,
-    block_param_ids: @[u64],
+    block_parameter_ids: @[u64],
     target_block_id: u64,
     rank_value_id: u64
 ) -> OptU64
-    requires range_count <= block_param_ranges.length
+    requires range_count <= block_parameter_ranges.length
     requires cursor <= range_count
     terminates by range_count - cursor
 {
     let outcome: OptU64 = match cursor == range_count {
         true -> OptU64 { present: false, value: 0u64 },
         false -> {
-            let range: BlockParamRange = block_param_ranges[cursor];
+            let range: BlockParamRange = block_parameter_ranges[cursor];
             match range.block_id != target_block_id {
-                true -> find_block_param_position(block_param_ranges, cursor + 1u64, range_count, block_param_ids, target_block_id, rank_value_id),
+                true -> find_block_param_position(block_parameter_ranges, cursor + 1u64, range_count, block_parameter_ids, target_block_id, rank_value_id),
                 false -> {
-                    match range.params_start > block_param_ids.length || range.params_count > block_param_ids.length - range.params_start {
+                    match range.params_start > block_parameter_ids.length || range.params_count > block_parameter_ids.length - range.params_start {
                         true -> OptU64 { present: false, value: 0u64 },
-                        false -> find_value_offset(block_param_ids, range.params_start, 0u64, range.params_count, rank_value_id)
+                        false -> find_value_offset(block_parameter_ids, range.params_start, 0u64, range.params_count, rank_value_id)
                     }
                 }
             }
@@ -321,10 +321,10 @@ machine scan_entry_edges(
     entry_edges: @[EntryEdge],
     cursor: u64,
     edge_count: u64,
-    edge_scalar_args: @[u64],
-    block_param_ranges: @[BlockParamRange],
-    block_param_range_count: u64,
-    block_param_ids: @[u64],
+    edge_scalar_arguments: @[u64],
+    block_parameter_ranges: @[BlockParamRange],
+    block_parameter_range_count: u64,
+    block_parameter_ids: @[u64],
     rank_rows: @[RankRow],
     component_rows_start: u64,
     sorted_cycle_blocks: @[u64],
@@ -332,7 +332,7 @@ machine scan_entry_edges(
     literals: @[ScalarLiteral],
     literal_count: u64,
     machine_parameters: @[u64],
-    machine_param_count: u64,
+    machine_parameter_count: u64,
     requires_limits: @[FormalRequiresLimit],
     requires_count: u64,
     has_max: bool8,
@@ -340,12 +340,12 @@ machine scan_entry_edges(
 ) -> OptU64
     requires edge_count <= entry_edges.length
     requires cursor <= edge_count
-    requires block_param_range_count <= block_param_ranges.length
+    requires block_parameter_range_count <= block_parameter_ranges.length
     requires cycle_count <= sorted_cycle_blocks.length
     requires component_rows_start <= rank_rows.length
     requires cycle_count <= rank_rows.length - component_rows_start
     requires literal_count <= literals.length
-    requires machine_param_count <= machine_parameters.length
+    requires machine_parameter_count <= machine_parameters.length
     requires requires_count <= requires_limits.length
     terminates by edge_count - cursor
 {
@@ -360,10 +360,10 @@ machine scan_entry_edges(
                         entry_edges,
                         cursor + 1u64,
                         edge_count,
-                        edge_scalar_args,
-                        block_param_ranges,
-                        block_param_range_count,
-                        block_param_ids,
+                        edge_scalar_arguments,
+                        block_parameter_ranges,
+                        block_parameter_range_count,
+                        block_parameter_ids,
                         rank_rows,
                         component_rows_start,
                         sorted_cycle_blocks,
@@ -371,24 +371,24 @@ machine scan_entry_edges(
                         literals,
                         literal_count,
                         machine_parameters,
-                        machine_param_count,
+                        machine_parameter_count,
                         requires_limits,
                         requires_count,
                         has_max,
                         current_max
                     ),
                 false -> {
-                    let target_pos: OptU64 = binary_search_position(sorted_cycle_blocks, 0u64, cycle_count, edge.target_block_id);
-                    match !target_pos.present || target_pos.value >= cycle_count {
+                    let target_position: OptU64 = binary_search_position(sorted_cycle_blocks, 0u64, cycle_count, edge.target_block_id);
+                    match !target_position.present || target_position.value >= cycle_count {
                         true ->
                             scan_entry_edges(
                                 entry_edges,
                                 cursor + 1u64,
                                 edge_count,
-                                edge_scalar_args,
-                                block_param_ranges,
-                                block_param_range_count,
-                                block_param_ids,
+                                edge_scalar_arguments,
+                                block_parameter_ranges,
+                                block_parameter_range_count,
+                                block_parameter_ids,
                                 rank_rows,
                                 component_rows_start,
                                 sorted_cycle_blocks,
@@ -396,31 +396,38 @@ machine scan_entry_edges(
                                 literals,
                                 literal_count,
                                 machine_parameters,
-                                machine_param_count,
+                                machine_parameter_count,
                                 requires_limits,
                                 requires_count,
                                 has_max,
                                 current_max
                             ),
                         false -> {
-                            let rank_row: RankRow = rank_rows[component_rows_start + target_pos.value];
-                            let param_pos: OptU64 = find_block_param_position(
-                                block_param_ranges,
+                            let rank_row: RankRow = rank_rows[component_rows_start + target_position.value];
+                            let parameter_position: OptU64 = find_block_param_position(
+                                block_parameter_ranges,
                                 0u64,
-                                block_param_range_count,
-                                block_param_ids,
+                                block_parameter_range_count,
+                                block_parameter_ids,
                                 edge.target_block_id,
                                 rank_row.rank_value_id
                             );
-                            match !param_pos.present || param_pos.value >= edge.scalar_args_count || edge.scalar_args_start > edge_scalar_args.length
-                                    || edge.scalar_args_count > edge_scalar_args.length - edge.scalar_args_start {
+                            match !parameter_position.present || parameter_position.value >= edge.scalar_args_count || edge.scalar_args_start > edge_scalar_arguments.length
+                                    || edge.scalar_args_count > edge_scalar_arguments.length - edge.scalar_args_start {
                                 true -> OptU64 { present: false, value: 0u64 },
                                 false -> {
-                                    let actual_value_id: u64 = edge_scalar_args[edge.scalar_args_start + param_pos.value];
+                                    let actual_value_id: u64 = edge_scalar_arguments[edge.scalar_args_start + parameter_position.value];
                                     let lit: OptU64 = lookup_scalar_literal(literals, 0u64, literal_count, actual_value_id);
                                     let resolved: OptU64 = match lit.present {
                                         true -> lit,
-                                        _ -> formal_parameter_limit(machine_parameters, machine_param_count, requires_limits, requires_count, actual_value_id)
+                                        _ ->
+                                            formal_parameter_limit(
+                                                machine_parameters,
+                                                machine_parameter_count,
+                                                requires_limits,
+                                                requires_count,
+                                                actual_value_id
+                                            )
                                     };
                                     match !resolved.present {
                                         true -> OptU64 { present: false, value: 0u64 },
@@ -433,10 +440,10 @@ machine scan_entry_edges(
                                                 entry_edges,
                                                 cursor + 1u64,
                                                 edge_count,
-                                                edge_scalar_args,
-                                                block_param_ranges,
-                                                block_param_range_count,
-                                                block_param_ids,
+                                                edge_scalar_arguments,
+                                                block_parameter_ranges,
+                                                block_parameter_range_count,
+                                                block_parameter_ids,
                                                 rank_rows,
                                                 component_rows_start,
                                                 sorted_cycle_blocks,
@@ -444,7 +451,7 @@ machine scan_entry_edges(
                                                 literals,
                                                 literal_count,
                                                 machine_parameters,
-                                                machine_param_count,
+                                                machine_parameter_count,
                                                 requires_limits,
                                                 requires_count,
                                                 true,
@@ -474,23 +481,23 @@ public machine visits_upper_bound(
     cycle_count: u64,
     entry_edges: @[EntryEdge],
     edge_count: u64,
-    edge_scalar_args: @[u64],
-    block_param_ranges: @[BlockParamRange],
-    block_param_range_count: u64,
-    block_param_ids: @[u64],
+    edge_scalar_arguments: @[u64],
+    block_parameter_ranges: @[BlockParamRange],
+    block_parameter_range_count: u64,
+    block_parameter_ids: @[u64],
     literals: @[ScalarLiteral],
     literal_count: u64,
     machine_parameters: @[u64],
-    machine_param_count: u64,
+    machine_parameter_count: u64,
     requires_limits: @[FormalRequiresLimit],
     requires_count: u64
 ) -> VisitsBoundOutcome
     requires component_count <= components.length
     requires cycle_count <= sorted_cycle_blocks.length
     requires edge_count <= entry_edges.length
-    requires block_param_range_count <= block_param_ranges.length
+    requires block_parameter_range_count <= block_parameter_ranges.length
     requires literal_count <= literals.length
-    requires machine_param_count <= machine_parameters.length
+    requires machine_parameter_count <= machine_parameters.length
     requires requires_count <= requires_limits.length
 {
     let outcome: VisitsBoundOutcome = match !has_natural_ranked_scc || |induction|::binary_search_u64(
@@ -512,10 +519,10 @@ public machine visits_upper_bound(
                                 entry_edges,
                                 0u64,
                                 edge_count,
-                                edge_scalar_args,
-                                block_param_ranges,
-                                block_param_range_count,
-                                block_param_ids,
+                                edge_scalar_arguments,
+                                block_parameter_ranges,
+                                block_parameter_range_count,
+                                block_parameter_ids,
                                 rank_rows,
                                 found_comp.rows_start,
                                 sorted_cycle_blocks,
@@ -523,7 +530,7 @@ public machine visits_upper_bound(
                                 literals,
                                 literal_count,
                                 machine_parameters,
-                                machine_param_count,
+                                machine_parameter_count,
                                 requires_limits,
                                 requires_count,
                                 false,

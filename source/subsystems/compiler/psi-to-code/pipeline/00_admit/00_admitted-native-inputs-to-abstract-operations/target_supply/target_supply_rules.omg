@@ -585,11 +585,11 @@ machine commitment_index_valid(
                 true -> true,
                 false -> entries[index - 1u64].commitment_hash <= entry.commitment_hash
             };
-            let ref_ok: bool8 = match entry.position < count {
+            let reference_ok: bool8 = match entry.position < count {
                 true -> rows[entry.position].commitment_hash == entry.commitment_hash,
                 false -> false
             };
-            match order_ok && ref_ok {
+            match order_ok && reference_ok {
                 true -> commitment_index_valid(rows, entries, count, index + 1u64),
                 false -> false
             }

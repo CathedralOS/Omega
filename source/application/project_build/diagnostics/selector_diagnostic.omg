@@ -2,7 +2,7 @@
 // execution order even when the user needs an alphabetic list of choices.
 use {compiler_foundation}/test-selection/selection.omg;
 use {omega}/language/core/authority/process_authority.omg as process;
-use {system}/console/stderr.omg as err;
+use {system}/console/stderr.omg;
 
 public machine report(
     text: @[u8],
@@ -44,8 +44,8 @@ machine unknown(
         |selection|::Selector::ExcludeTag { value } -> value
     };
     let names: bool8 = selector in |selection|::Selector::GroupName;
-    |err|::ErrorConsole::write("omega: unknown test ");
-    |err|::ErrorConsole::write(
+    |stderr|::ErrorConsole::write("omega: unknown test ");
+    |stderr|::ErrorConsole::write(
         match names {
             true -> "group ",
             false -> "tag "
@@ -53,19 +53,19 @@ machine unknown(
     );
     quoted(text, span);
     match selector {
-        |selection|::Selector::GroupName { .. } -> |err|::ErrorConsole::write(" for --group; available groups: "),
-        |selection|::Selector::Tag { .. } -> |err|::ErrorConsole::write(" for --tag; available tags: "),
-        |selection|::Selector::ExcludeTag { .. } -> |err|::ErrorConsole::write(" for --exclude-tag; available tags: ")
+        |selection|::Selector::GroupName { .. } -> |stderr|::ErrorConsole::write(" for --group; available groups: "),
+        |selection|::Selector::Tag { .. } -> |stderr|::ErrorConsole::write(" for --tag; available tags: "),
+        |selection|::Selector::ExcludeTag { .. } -> |stderr|::ErrorConsole::write(" for --exclude-tag; available tags: ")
     };
     let count: u64 = match names {
         true -> groups.length,
         false -> tags.length
     };
     match count == 0 {
-        true -> |err|::ErrorConsole::write_line("(none)"),
+        true -> |stderr|::ErrorConsole::write_line("(none)"),
         false -> {
             available(text, groups, tags, names, |selection|::Text { .. }, count);
-            |err|::ErrorConsole::write_line("");
+            |stderr|::ErrorConsole::write_line("");
         }
     };
 }
@@ -78,9 +78,9 @@ machine quoted(
 {
     match span.start < span.end && span.end <= text.length {
         true -> {
-            |err|::ErrorConsole::write("`");
-            |err|::ErrorConsole::write(@text[span.start..span.end]);
-            |err|::ErrorConsole::write("`");
+            |stderr|::ErrorConsole::write("`");
+            |stderr|::ErrorConsole::write(@text[span.start..span.end]);
+            |stderr|::ErrorConsole::write("`");
         },
         false -> {}
     };
@@ -107,7 +107,7 @@ machine available(
         false -> {},
         true -> {
             match previous.end != 0 {
-                true -> |err|::ErrorConsole::write(", "),
+                true -> |stderr|::ErrorConsole::write(", "),
                 false -> {}
             };
             quoted(text, next);

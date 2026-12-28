@@ -439,8 +439,8 @@ impl<'a> SideTableContext<'a> {
         operation: language_core::float_operations::FloatDeclaration,
         format: IeeeFloatFormat,
     ) -> BoundaryMachineId {
-        let float_ty = ValueType::plain(ScalarType::IeeeFloat(format));
-        self.intern_float_operator_boundary(operation, vec![float_ty], float_ty, Vec::new())
+        let float_type = ValueType::plain(ScalarType::IeeeFloat(format));
+        self.intern_float_operator_boundary(operation, vec![float_type], float_type, Vec::new())
     }
 
     pub(crate) fn intern_float_binary_boundary(
@@ -449,16 +449,16 @@ impl<'a> SideTableContext<'a> {
         format: IeeeFloatFormat,
         is_comparison: bool,
     ) -> BoundaryMachineId {
-        let float_ty = ValueType::plain(ScalarType::IeeeFloat(format));
-        let result_ty = if is_comparison {
+        let float_type = ValueType::plain(ScalarType::IeeeFloat(format));
+        let result_type = if is_comparison {
             ValueType::plain(ScalarType::Boolean)
         } else {
-            float_ty
+            float_type
         };
         self.intern_float_operator_boundary(
             operation,
-            vec![float_ty, float_ty],
-            result_ty,
+            vec![float_type, float_type],
+            result_type,
             Vec::new(),
         )
     }
@@ -467,7 +467,7 @@ impl<'a> SideTableContext<'a> {
         &mut self,
         operation: language_core::float_operations::FloatDeclaration,
         parameters: Vec<ValueType>,
-        result_ty: ValueType,
+        result_type: ValueType,
         requires: Vec<semantic_vocabulary::Proposition>,
     ) -> BoundaryMachineId {
         let name = operation.name;
@@ -475,7 +475,7 @@ impl<'a> SideTableContext<'a> {
             *candidate == operation
                 && self.boundaries.row(*id).is_some_and(|row| {
                     row.signature.parameters.as_ref() == parameters.as_slice()
-                        && row.signature.result == Some(result_ty)
+                        && row.signature.result == Some(result_type)
                 })
         }) {
             return existing;
@@ -491,7 +491,7 @@ impl<'a> SideTableContext<'a> {
             parameters: std::sync::Arc::from(parameters),
             erased: std::sync::Arc::from([]),
             borrowed: std::sync::Arc::from([]),
-            result: Some(result_ty),
+            result: Some(result_type),
             membership_requires: std::sync::Arc::from([]),
             membership_ensures: std::sync::Arc::from([]),
             termination_premises: std::sync::Arc::from([]),

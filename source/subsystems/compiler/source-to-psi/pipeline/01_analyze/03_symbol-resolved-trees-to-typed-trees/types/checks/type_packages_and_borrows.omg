@@ -7,12 +7,12 @@
 // - `package_openings` (`copy_history_and_invalidation`, `reborrow_and_call_authority`)
 // - `package_escapes`
 
-use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as tside;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg;
 use {stage03_access_borrow_factory}/access_borrow_factory.omg as borrow_fac;
 use {stage03_package_fields}/package_fields.omg as pkg_fields;
 use {stage03_package_openings}/copy_history_and_invalidation.omg as pkg_open;
 use {stage03_package_openings}/reborrow_and_call_authority.omg as pkg_reborrow;
-use {stage03_package_escapes}/package_escapes.omg as pkg_esc;
+use {stage03_package_escapes}/package_escapes.omg;
 
 machine bump_metric_u32(
     current: u32
@@ -28,13 +28,13 @@ machine bump_metric_u32(
 // slice only distinguishes independent elements from dependent ones.
 // Thus only references *outside* the first slice can affect its result.
 public machine compute_type_storage_usage(
-    typed: @|tside|::TypedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
     type_id: u32
 ) -> u8 {
     walk(typed, type_id, typed.pool.count, false, false)
 
     machine walk(
-        typed: @|tside|::TypedSyntaxSideTable,
+        typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
         current: u32,
         remaining: u32,
         outer_reference: bool8,
@@ -44,23 +44,23 @@ public machine compute_type_storage_usage(
     {
         // No valid chain visits more rows than the type pool contains.
         let outcome: u8 = match {
-            remaining == 0 || current == |tside|::TYPE_NONE || current > typed.pool.count -> |pkg_fields|::STORAGE_INVALID,
+            remaining == 0 || current == |typed_syntax_side_table|::TYPE_NONE || current > typed.pool.count -> |pkg_fields|::STORAGE_INVALID,
             _ -> {
-                let kind: u8 = |tside|::type_kind(@typed.pool, current);
-                let inner: u32 = |tside|::type_data_a(@typed.pool, current);
+                let kind: u8 = |typed_syntax_side_table|::type_kind(@typed.pool, current);
+                let inner: u32 = |typed_syntax_side_table|::type_data_a(@typed.pool, current);
                 match {
-                    kind == |tside|::TY_KIND_ARRAY || kind == |tside|::TY_KIND_REFERENCE || kind == |tside|::TY_KIND_SLICE ->
+                    kind == |typed_syntax_side_table|::TY_KIND_ARRAY || kind == |typed_syntax_side_table|::TY_KIND_REFERENCE || kind == |typed_syntax_side_table|::TY_KIND_SLICE ->
                         walk(
                             typed,
                             inner,
                             remaining - 1,
-                            outer_reference || (!has_slice && kind == |tside|::TY_KIND_REFERENCE),
-                            has_slice || kind == |tside|::TY_KIND_SLICE
+                            outer_reference || (!has_slice && kind == |typed_syntax_side_table|::TY_KIND_REFERENCE),
+                            has_slice || kind == |typed_syntax_side_table|::TY_KIND_SLICE
                         ),
-                    kind != |tside|::TY_KIND_DATA -> |pkg_fields|::STORAGE_INDEPENDENT,
+                    kind != |typed_syntax_side_table|::TY_KIND_DATA -> |pkg_fields|::STORAGE_INDEPENDENT,
                     inner == 0 || (inner as u64) > typed.sym_storage_usage.length -> |pkg_fields|::STORAGE_INVALID,
                     _ -> {
-                        let leaf: u8 = |tside|::sym_storage_usage_get(typed, (inner as u64) - 1);
+                        let leaf: u8 = |typed_syntax_side_table|::sym_storage_usage_get(typed, (inner as u64) - 1);
                         let element: u8 = match has_slice {
                             true -> |pkg_fields|::slice_storage(leaf),
                             false -> leaf
@@ -85,24 +85,31 @@ public machine validate_and_merge_package_field_storage(
     is_linear_package: bool8,
     span_start: u64,
     span_end: u64,
-    typed: @mutable |tside|::TypedSyntaxSideTable
+    typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable
 ) -> u8 {
     typed.metrics.package_safety_checks = bump_metric_u32(typed.metrics.package_safety_checks);
     let violation: u8 = |pkg_fields|::classify_package_field_violation(field_storage, is_linear_package);
     let outcome: u8 = match violation != |pkg_fields|::FIELD_VIOLATION_NONE {
         true -> {
-            |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_PACKAGE_FIELD, span_start, span_end, violation as u32, field_storage as u32);
+            |typed_syntax_side_table|::record_refusal(
+                typed,
+                |typed_syntax_side_table|::TYPE_REFUSAL_PACKAGE_FIELD,
+                span_start,
+                span_end,
+                violation as u32,
+                field_storage as u32
+            );
             field_storage
         },
         false -> {
-            match owner_symbol > 0u32 && (owner_symbol as u64) <= |tside|::MAX_TYPED_SYMBOLS {
+            match owner_symbol > 0u32 && (owner_symbol as u64) <= |typed_syntax_side_table|::MAX_TYPED_SYMBOLS {
                 true -> {
                     let slot: u64 = (owner_symbol - 1u32) as u64;
-                    let merged: u8 = |pkg_fields|::storage_max(|tside|::sym_storage_usage_get(typed, slot), field_storage);
+                    let merged: u8 = |pkg_fields|::storage_max(|typed_syntax_side_table|::sym_storage_usage_get(typed, slot), field_storage);
                     match merged != 0 {
                         true -> {
-                            |tside|::sym_storage_usage_set(typed, slot, merged);
-                            |tside|::mark_symbol_dirty(typed, |tside|::COLD_SYM_STORAGE_USAGE, slot);
+                            |typed_syntax_side_table|::sym_storage_usage_set(typed, slot, merged);
+                            |typed_syntax_side_table|::mark_symbol_dirty(typed, |typed_syntax_side_table|::COLD_SYM_STORAGE_USAGE, slot);
                         },
                         false -> {}
                     };
@@ -129,7 +136,7 @@ public machine validate_borrow_target_and_factory(
     domains: @[|borrow_fac|::DomainDefinitionDescriptor],
     span_start: u64,
     span_end: u64,
-    typed: @mutable |tside|::TypedSyntaxSideTable
+    typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable
 ) -> u8 {
     typed.metrics.borrow_checks = bump_metric_u32(typed.metrics.borrow_checks);
     let lookup_plan: u8 = |borrow_fac|::plan_access_borrow_target_lookup(gate_input);
@@ -147,7 +154,14 @@ public machine validate_borrow_target_and_factory(
             );
             match factory_result.outcome == |borrow_fac|::FACTORY_OUTCOME_INVALID {
                 true -> {
-                    |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_BORROW_TARGET, span_start, span_end, factory_result.outcome as u32, lookup_plan as u32);
+                    |typed_syntax_side_table|::record_refusal(
+                        typed,
+                        |typed_syntax_side_table|::TYPE_REFUSAL_BORROW_TARGET,
+                        span_start,
+                        span_end,
+                        factory_result.outcome as u32,
+                        lookup_plan as u32
+                    );
                     |borrow_fac|::FACTORY_OUTCOME_INVALID
                 },
                 false -> factory_result.outcome
@@ -171,13 +185,13 @@ public machine validate_package_openings_and_reborrow(
     reborrow_arguments: @[|pkg_reborrow|::CallArgumentReborrowRow],
     span_start: u64,
     span_end: u64,
-    typed: @mutable |tside|::TypedSyntaxSideTable
+    typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable
 ) -> u32 {
     typed.metrics.package_safety_checks = bump_metric_u32(typed.metrics.package_safety_checks);
     let has_conflict: bool8 = |pkg_open|::has_conflicting_named_openings(sorted_openings);
     let outcome: u32 = match has_conflict {
         true -> {
-            |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_PACKAGE_OPENING, span_start, span_end, 1u32, 0u32);
+            |typed_syntax_side_table|::record_refusal(typed, |typed_syntax_side_table|::TYPE_REFUSAL_PACKAGE_OPENING, span_start, span_end, 1u32, 0u32);
             |pkg_reborrow|::REBORROW_ABSENT
         },
         false -> {
@@ -189,7 +203,7 @@ public machine validate_package_openings_and_reborrow(
             );
             match require_survival && !survives {
                 true -> {
-                    |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_PACKAGE_OPENING, span_start, span_end, 2u32, 0u32);
+                    |typed_syntax_side_table|::record_refusal(typed, |typed_syntax_side_table|::TYPE_REFUSAL_PACKAGE_OPENING, span_start, span_end, 2u32, 0u32);
                     |pkg_reborrow|::REBORROW_ABSENT
                 },
                 false -> {
@@ -210,50 +224,57 @@ public machine validate_package_openings_and_reborrow(
 // caller-owned `merged` buffer. Fails closed with `TYPE_REFUSAL_PACKAGE_ESCAPE`
 // when `merged` overflows.
 public machine validate_witness_bindings_and_escapes_into(
-    left_bindings: @[|pkg_esc|::WitnessBinding],
-    right_bindings: @[|pkg_esc|::WitnessBinding],
+    left_bindings: @[|package_escapes|::WitnessBinding],
+    right_bindings: @[|package_escapes|::WitnessBinding],
     invalidate_after_merge: bool8,
-    queried_witness: |pkg_esc|::SymbolKey,
-    sorted_state_openings: @[|pkg_esc|::StateOpeningRow],
-    state_symbol: |pkg_esc|::SymbolKey,
+    queried_witness: |package_escapes|::SymbolKey,
+    sorted_state_openings: @[|package_escapes|::StateOpeningRow],
+    state_symbol: |package_escapes|::SymbolKey,
     span_start: u64,
     span_end: u64,
-    merged: @mutable [|pkg_esc|::WitnessBinding],
-    typed: @mutable |tside|::TypedSyntaxSideTable
+    merged: @mutable [|package_escapes|::WitnessBinding],
+    typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable
 ) -> bool8 {
     typed.metrics.package_safety_checks = bump_metric_u32(typed.metrics.package_safety_checks);
-    let envelope: |pkg_esc|::StateEnvelope = |pkg_esc|::build_state_opening_envelope(sorted_state_openings, sorted_state_openings.length);
-    let opening_range: |pkg_esc|::StateOpeningRange = |pkg_esc|::find_state_openings(sorted_state_openings, envelope, state_symbol);
+    let envelope: |package_escapes|::StateEnvelope = |package_escapes|::build_state_opening_envelope(sorted_state_openings, sorted_state_openings.length);
+    let opening_range: |package_escapes|::StateOpeningRange = |package_escapes|::find_state_openings(sorted_state_openings, envelope, state_symbol);
     let has_state_openings: bool8 = opening_range.row_count > 0u64;
     match has_state_openings {
         true -> {},
         false -> {}
     };
 
-    let merged_res: |pkg_esc|::WitnessMergeResult = |pkg_esc|::merge_witness_bindings(
+    let merged_result: |package_escapes|::WitnessMergeResult = |package_escapes|::merge_witness_bindings(
         left_bindings,
         left_bindings.length,
         right_bindings,
         right_bindings.length,
         merged
     );
-    let outcome: bool8 = match merged_res.overflow {
+    let outcome: bool8 = match merged_result.overflow {
         true -> {
-            |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_PACKAGE_ESCAPE, span_start, span_end, queried_witness.arena_index, queried_witness.generation);
+            |typed_syntax_side_table|::record_refusal(
+                typed,
+                |typed_syntax_side_table|::TYPE_REFUSAL_PACKAGE_ESCAPE,
+                span_start,
+                span_end,
+                queried_witness.arena_index,
+                queried_witness.generation
+            );
             false
         },
         false -> {
-            let merged_count: u64 = merged_res.count;
+            let merged_count: u64 = merged_result.count;
             match invalidate_after_merge {
-                true -> |pkg_esc|::invalidate_all_witness_bindings(merged, merged_count),
+                true -> |package_escapes|::invalidate_all_witness_bindings(merged, merged_count),
                 false -> {}
             };
-            let lookup: |pkg_esc|::WitnessLookupResult = |pkg_esc|::lookup_witness_binding(@merged[..], merged_count, queried_witness);
+            let lookup: |package_escapes|::WitnessLookupResult = |package_escapes|::lookup_witness_binding(@merged[..], merged_count, queried_witness);
             match lookup.found && lookup.stale {
                 true -> {
-                    |tside|::record_refusal(
+                    |typed_syntax_side_table|::record_refusal(
                         typed,
-                        |tside|::TYPE_REFUSAL_PACKAGE_ESCAPE,
+                        |typed_syntax_side_table|::TYPE_REFUSAL_PACKAGE_ESCAPE,
                         span_start,
                         span_end,
                         queried_witness.arena_index,

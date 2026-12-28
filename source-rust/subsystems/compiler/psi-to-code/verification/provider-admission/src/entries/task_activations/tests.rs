@@ -314,7 +314,7 @@ fn fixed_and_split_plans_report_retained_and_execution_demand_separately() {
     // A non-suspending frame calling a suspending frame must reject.
     let mut bad = split_demand;
     bad.frames[2].may_suspend = true;
-    let err = check_plan(
+    let error = check_plan(
         &bad,
         &identities,
         &provider(),
@@ -323,5 +323,5 @@ fn fixed_and_split_plans_report_retained_and_execution_demand_separately() {
         None,
     )
     .unwrap_err();
-    assert!(err[0].message.contains("non-suspending task stack frame"));
+    assert!(error[0].message.contains("non-suspending task stack frame"));
 }

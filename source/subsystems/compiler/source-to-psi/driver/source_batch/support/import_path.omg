@@ -72,11 +72,11 @@ public machine exact_path_matches_components(
                 match comp_start < comp_end && comp_end <= source.length {
                     false -> false,
                     true -> {
-                        let comp_len: u64 = comp_end - comp_start;
-                        match cursor < comp_len {
+                        let component_length: u64 = comp_end - comp_start;
+                        match cursor < component_length {
                             true -> false,
                             false -> {
-                                let segment_start: u64 = cursor - comp_len;
+                                let segment_start: u64 = cursor - component_length;
                                 match {
                                     !|keywords|::lexeme_equals(@path[segment_start..cursor], @source[comp_start..comp_end]) -> false,
                                     remaining == 1u64 -> segment_start == 0u64,

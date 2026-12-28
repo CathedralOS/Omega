@@ -282,11 +282,11 @@ pub(crate) fn resolve_all_bodies(
         for &param_handle in ast.items.mathematical_parameters(definition.parameters) {
             let parameter = ast.items.mathematical_parameter(param_handle);
             resolve_mathematical_type(ast, sink, symbols, scope, source_id, parameter.ty);
-            let param_name = symbols.intern_identifier(ast, &parameter.name);
+            let parameter_name = symbols.intern_identifier(ast, &parameter.name);
             symbols.insert_symbol(
                 SideTableSymbolKind::GenericConstParam,
                 Some(scope),
-                param_name,
+                parameter_name,
                 source_id,
                 false,
                 None,
@@ -1114,11 +1114,11 @@ fn resolve_item_body_inner(
                         param.type_reference,
                     );
                 }
-                let param_name = symbols.intern_identifier(ast, &param.name);
+                let parameter_name = symbols.intern_identifier(ast, &param.name);
                 symbols.insert_symbol(
                     SideTableSymbolKind::Parameter,
                     Some(measure_scope),
-                    param_name,
+                    parameter_name,
                     source_id,
                     false,
                     None,
@@ -1435,15 +1435,15 @@ fn resolve_machine_body_inner(
 
         // Resolve and register state parameters (rejecting duplicate parameter names).
         for &param_handle in ast.items.state_parameters(state.parameters) {
-            let param = ast.items.state_parameter(param_handle);
-            if param.type_reference.is_valid() {
+            let parameter = ast.items.state_parameter(param_handle);
+            if parameter.type_reference.is_valid() {
                 let resolved = resolve_type_reference(
                     ast,
                     sink,
                     symbols,
                     state_scope,
                     source_id,
-                    param.type_reference,
+                    parameter.type_reference,
                 );
                 if state_ordinal == 0 && (machine.is_public || public_conformance.is_some()) {
                     check_interface_type(
@@ -1451,21 +1451,21 @@ fn resolve_machine_body_inner(
                         sink,
                         symbols,
                         resolved,
-                        param.name.source_span(),
+                        parameter.name.source_span(),
                         public_conformance,
                     );
                 }
             }
-            let param_name_id = symbols.intern_identifier(ast, &param.name);
+            let parameter_name_id = symbols.intern_identifier(ast, &parameter.name);
             if let Some(existing) = symbols.find_direct_child_by_name_and_kind(
                 state_scope,
-                param_name_id,
+                parameter_name_id,
                 SideTableSymbolKind::Parameter,
             ) {
                 SideTableSymbolIndex::record_refusal(
                     sink.side_table,
                     ResolveRefusalKind::DuplicateParameter,
-                    param.name.source_span(),
+                    parameter.name.source_span(),
                     Some(existing),
                     Some(state_scope),
                 );
@@ -1474,7 +1474,7 @@ fn resolve_machine_body_inner(
             symbols.insert_symbol(
                 SideTableSymbolKind::Parameter,
                 Some(state_scope),
-                param_name_id,
+                parameter_name_id,
                 source_id,
                 false,
                 None,
@@ -1565,7 +1565,7 @@ fn resolve_state_signature(
     source_id: SourceId,
     signature: &StateSignature,
 ) {
-    let sig_scope = symbols.insert_symbol(
+    let signature_scope = symbols.insert_symbol(
         SideTableSymbolKind::BlockScope,
         Some(owner_scope),
         0,
@@ -1573,47 +1573,48 @@ fn resolve_state_signature(
         false,
         None,
     );
-    for param in ast.items.type_parameters(signature.type_parameters) {
-        let name_id = symbols.intern_identifier(ast, &param.name);
-        let kind = if param.kind.is_const_or_value() {
+    for parameter in ast.items.type_parameters(signature.type_parameters) {
+        let name_id = symbols.intern_identifier(ast, &parameter.name);
+        let kind = if parameter.kind.is_const_or_value() {
             SideTableSymbolKind::GenericConstParam
         } else {
             SideTableSymbolKind::GenericParam
         };
-        let symbol = symbols.insert_symbol(kind, Some(sig_scope), name_id, source_id, false, None);
+        let symbol =
+            symbols.insert_symbol(kind, Some(signature_scope), name_id, source_id, false, None);
         sink.side_table
             .parameter_symbols
-            .push((param.name.source_span(), symbol));
+            .push((parameter.name.source_span(), symbol));
     }
     resolve_type_parameter_types(
         ast,
         sink,
         symbols,
-        sig_scope,
+        signature_scope,
         source_id,
         signature.type_parameters,
     );
     let body_scope = symbols.insert_symbol(
         SideTableSymbolKind::BlockScope,
-        Some(sig_scope),
+        Some(signature_scope),
         0,
         source_id,
         false,
         None,
     );
     for &param_handle in ast.items.state_parameters(signature.parameters) {
-        let param = ast.items.state_parameter(param_handle);
-        if param.type_reference.is_valid() {
+        let parameter = ast.items.state_parameter(param_handle);
+        if parameter.type_reference.is_valid() {
             resolve_type_reference(
                 ast,
                 sink,
                 symbols,
                 body_scope,
                 source_id,
-                param.type_reference,
+                parameter.type_reference,
             );
         }
-        let name_id = symbols.intern_identifier(ast, &param.name);
+        let name_id = symbols.intern_identifier(ast, &parameter.name);
         symbols.insert_symbol(
             SideTableSymbolKind::Parameter,
             Some(body_scope),
@@ -1734,10 +1735,10 @@ pub(super) fn resolve_type_parameter_types(
                         *type_reference,
                     )
                 {
-                    let param_name_id = symbols.intern_identifier(ast, &param.name);
+                    let parameter_name_id = symbols.intern_identifier(ast, &param.name);
                     if let Some(param_sym) = symbols.find_direct_child_by_name_and_kind(
                         scope,
-                        param_name_id,
+                        parameter_name_id,
                         SideTableSymbolKind::GenericConstParam,
                     ) && let Some(record) = symbols.record_mut(param_sym)
                     {

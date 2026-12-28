@@ -1,7 +1,7 @@
 // A normalized locator selects one operation and one execution route.
 // The declaration below supplies its formals, result and descriptor effect.
 use model.omg as fs;
-use {omega}/language/core/collections/byte_observation.omg as byte_obs;
+use {omega}/language/core/collections/byte_observation.omg;
 
 public data Selection [copy] {
     route: u8;
@@ -267,7 +267,7 @@ machine check_signature(
         access: |fs|::ACCESS_SHARED_BORROW,
         ..
     };
-    let out_path: |fs|::FormalParameter = |fs|::FormalParameter {
+    let output_path: |fs|::FormalParameter = |fs|::FormalParameter {
         kind: |fs|::FORMAL_KIND_UNSIGNED_ARRAY,
         bits: 8,
         count_or_minimum: 4096,
@@ -349,7 +349,7 @@ machine check_signature(
             check(call, order, scalars, structurals, result_type, @formals[..], signed32)
         },
         kind == |fs|::LIBC_CALL_REALPATH -> {
-            let formals: [|fs|::FormalParameter; 2] = [path, out_path];
+            let formals: [|fs|::FormalParameter; 2] = [path, output_path];
             check(call, order, scalars, structurals, result_type, @formals[..], unsigned64)
         },
         kind == |fs|::LIBC_CALL_READLINK -> {
@@ -447,12 +447,12 @@ machine bytes_equal(
             false -> {
                 match {
                     first_slice.length - byte_index >= 8u64 ->
-                        match |byte_obs|::load_u64_le(first_slice, byte_index) == |byte_obs|::load_u64_le(second_slice, byte_index) {
+                        match |byte_observation|::load_u64_le(first_slice, byte_index) == |byte_observation|::load_u64_le(second_slice, byte_index) {
                             true -> compare_bytes_loop(first_slice, second_slice, byte_index + 8u64),
                             false -> false
                         },
                     first_slice.length - byte_index >= 4u64 ->
-                        match |byte_obs|::load_u32_le(first_slice, byte_index) == |byte_obs|::load_u32_le(second_slice, byte_index) {
+                        match |byte_observation|::load_u32_le(first_slice, byte_index) == |byte_observation|::load_u32_le(second_slice, byte_index) {
                             true -> compare_bytes_loop(first_slice, second_slice, byte_index + 4u64),
                             false -> false
                         },

@@ -77,9 +77,9 @@ machine forwarded_pair_loop(
     let outcome: bool8 = match index < req_vals.length && index < sup_vals.length {
         false -> false,
         true -> {
-            let rv: FormalValueSlot = req_vals[index];
-            let sv: FormalValueSlot = sup_vals[index];
-            match rv.has_value && sv.has_value && rv.value_id == input_id && sv.value_id == formal_id {
+            let first_formal_value_slot: FormalValueSlot = req_vals[index];
+            let second_formal_value_slot: FormalValueSlot = sup_vals[index];
+            match first_formal_value_slot.has_value && second_formal_value_slot.has_value && first_formal_value_slot.value_id == input_id && second_formal_value_slot.value_id == formal_id {
                 true -> true,
                 false -> forwarded_pair_loop(req_vals, sup_vals, input_id, formal_id, index + 1u64)
             }
@@ -129,12 +129,13 @@ machine match_record_fields_loop(
     let outcome: bool8 = match index < count {
         false -> matched_descendant,
         true -> {
-            let af: RecordFieldDesc = fields[a_start + index];
-            let ef: RecordFieldDesc = fields[e_start + index];
-            match af.identity_hash != ef.identity_hash || af.byte_predicates_hash != ef.byte_predicates_hash {
+            let first_record_field_descriptor: RecordFieldDesc = fields[a_start + index];
+            let second_record_field_descriptor: RecordFieldDesc = fields[e_start + index];
+            match first_record_field_descriptor.identity_hash != second_record_field_descriptor.identity_hash || first_record_field_descriptor.byte_predicates_hash != second_record_field_descriptor.byte_predicates_hash {
                 true -> false,
                 false -> {
-                    let identical: bool8 = af.is_record == ef.is_record && af.type_id == ef.type_id && af.qual_id == ef.qual_id && af.regions_id == ef.regions_id;
+                    let identical: bool8 = first_record_field_descriptor.is_record == second_record_field_descriptor.is_record && first_record_field_descriptor.type_id == second_record_field_descriptor.type_id
+                        && first_record_field_descriptor.qual_id == second_record_field_descriptor.qual_id && first_record_field_descriptor.regions_id == second_record_field_descriptor.regions_id;
                     match identical {
                         true ->
                             match_record_fields_loop(
@@ -152,10 +153,20 @@ machine match_record_fields_loop(
                                 depth
                             ),
                         false ->
-                            match af.is_record && ef.is_record && af.qual_id == ef.qual_id && af.regions_id == ef.regions_id && depth < 16u64 {
+                            match first_record_field_descriptor.is_record && second_record_field_descriptor.is_record && first_record_field_descriptor.qual_id == second_record_field_descriptor.qual_id
+                                    && first_record_field_descriptor.regions_id == second_record_field_descriptor.regions_id && depth < 16u64 {
                                 false -> false,
                                 true ->
-                                    match match_array_dimensions_loop(records, af.type_id, ef.type_id, caller, callee, req_vals, sup_vals, 0u64) {
+                                    match match_array_dimensions_loop(
+                                            records,
+                                            first_record_field_descriptor.type_id,
+                                            second_record_field_descriptor.type_id,
+                                            caller,
+                                            callee,
+                                            req_vals,
+                                            sup_vals,
+                                            0u64
+                                        ) {
                                         false -> false,
                                         true ->
                                             match_record_fields_loop(
@@ -206,7 +217,7 @@ machine match_array_dimensions_loop(
                     match left.shape == SHAPE_FIXED_ARRAY && right.shape == SHAPE_FIXED_ARRAY {
                         false -> false,
                         true -> {
-                            let ok: bool8 = left.element_qual == right.element_qual && left.multiplicity == right.multiplicity && !left.has_requires_or_cleanup
+                            let check_passed: bool8 = left.element_qual == right.element_qual && left.multiplicity == right.multiplicity && !left.has_requires_or_cleanup
                                 && !right.has_requires_or_cleanup && (extent_equal(left.extent, right.extent) || forwarded_extent_matches(
                                 caller,
                                 callee,
@@ -215,7 +226,7 @@ machine match_array_dimensions_loop(
                                 req_vals,
                                 sup_vals
                             ));
-                            match ok {
+                            match check_passed {
                                 false -> false,
                                 true -> match_array_dimensions_loop(records, left.element_id, right.element_id, caller, callee, req_vals, sup_vals, step + 1u64)
                             }

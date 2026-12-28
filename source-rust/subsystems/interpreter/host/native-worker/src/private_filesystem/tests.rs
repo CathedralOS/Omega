@@ -323,8 +323,8 @@ fn trailing_slash_symlink_mutations_preserve_directory_tree_and_refuse_dangling_
     // directory must fail with ENOTDIR instead of unlinking the symlink and
     // freeing or aliasing the target directory.
     let dir_link_slash = path("/dir_link/");
-    let dest = path("/dest");
-    let src_dir = path("/src_dir");
+    let destination = path("/dest");
+    let source_dir = path("/src_dir");
     assert_eq!(
         fs.call(
             Op::Unlinkat,
@@ -343,7 +343,7 @@ fn trailing_slash_symlink_mutations_preserve_directory_tree_and_refuse_dangling_
                 K::Directory(LINUX_AT_FDCWD),
                 K::Path(&dir_link_slash),
                 K::Directory(LINUX_AT_FDCWD),
-                K::Path(&dest),
+                K::Path(&destination),
             ],
         ),
         -super::ENOTDIR
@@ -353,7 +353,7 @@ fn trailing_slash_symlink_mutations_preserve_directory_tree_and_refuse_dangling_
             Op::Renameat,
             &mut [
                 K::Directory(LINUX_AT_FDCWD),
-                K::Path(&src_dir),
+                K::Path(&source_dir),
                 K::Directory(LINUX_AT_FDCWD),
                 K::Path(&dir_link_slash),
             ],
@@ -398,14 +398,14 @@ fn trailing_slash_symlink_mutations_preserve_directory_tree_and_refuse_dangling_
     );
 
     // Positive controls on real directories with trailing slashes.
-    let src_dir_slash = path("/src_dir/");
+    let source_dir_slash = path("/src_dir/");
     let moved_dir_slash = path("/moved_dir/");
     assert_eq!(
         fs.call(
             Op::Renameat,
             &mut [
                 K::Directory(LINUX_AT_FDCWD),
-                K::Path(&src_dir_slash),
+                K::Path(&source_dir_slash),
                 K::Directory(LINUX_AT_FDCWD),
                 K::Path(&moved_dir_slash),
             ],
@@ -895,8 +895,8 @@ fn symlink_storage_node_link_and_utimensat_limits_are_enforced() {
 
     // Unreadable directory descriptions are refused by `getdents64` and `getdirentries64`.
     let dir_fd = open(&mut fs, "/", 0) as i32;
-    let desc = fs.description_of(dir_fd).unwrap();
-    fs.description_mut(desc).unwrap().readable = false;
+    let description = fs.description_of(dir_fd).unwrap();
+    fs.description_mut(description).unwrap().readable = false;
     let mut dir_buf = [0u8; 128];
     assert_eq!(
         fs.call(
@@ -929,7 +929,7 @@ fn symlink_storage_node_link_and_utimensat_limits_are_enforced() {
             entries.push((format!("e{index:05}").into_bytes(), base_node));
         }
     }
-    let dst_in_full = path("/full/moved");
+    let destination_in_full = path("/full/moved");
     assert_eq!(
         fs.call(
             Op::Renameat,
@@ -937,7 +937,7 @@ fn symlink_storage_node_link_and_utimensat_limits_are_enforced() {
                 K::Directory(LINUX_AT_FDCWD),
                 K::Path(&base),
                 K::Directory(LINUX_AT_FDCWD),
-                K::Path(&dst_in_full),
+                K::Path(&destination_in_full),
             ],
         ),
         -super::ENOSPC

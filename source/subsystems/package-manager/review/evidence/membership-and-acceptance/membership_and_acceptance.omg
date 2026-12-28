@@ -4,20 +4,21 @@
 // - `flat_declaration_uniqueness.omg`               — flat declaration uniqueness checks
 // - `review_evidence_membership_and_acceptance.omg` — evidence membership and acceptance checks
 
-use flat_declaration_uniqueness.omg as du;
-use review_evidence_membership_and_acceptance.omg as ma;
+use flat_declaration_uniqueness.omg;
+use review_evidence_membership_and_acceptance.omg;
 
 public machine membership_contains_requirement_id(
     sorted_reqs: @[u64],
     byte_length: u64,
     target: u64
 ) -> bool8
-    requires byte_length <= sorted_reqs.length {
-    |du|::contains_requirement_id(sorted_reqs, byte_length, target)
+    requires byte_length <= sorted_reqs.length
+{
+    |flat_declaration_uniqueness|::contains_requirement_id(sorted_reqs, byte_length, target)
 }
 
 public machine membership_parse_canonical_u32_ordinal(
     buffer: @[u8]
 ) -> bool8 {
-    |ma|::parse_canonical_u32_ordinal(buffer)
+    |review_evidence_membership_and_acceptance|::parse_canonical_u32_ordinal(buffer)
 }

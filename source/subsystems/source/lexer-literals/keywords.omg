@@ -2,7 +2,7 @@
 // as "blocks" are ordinary identifiers here, as in Rust KeywordKind.
 use byte_words.omg as words;
 use {omega}/language/core/collections/byte_observation.omg as byte_obs;
-use {omega_source_text}/source_text.omg as st;
+use {omega_source_text}/source_text.omg;
 
 public const IDENT: u8 = 1;
 public const KW_AS: u8 = 10;
@@ -98,11 +98,11 @@ public machine span_eq_bytes(
 ) -> bool8 {
     transition start <= source.length && byte_length <= source.length - start {
         true ->
-            |st|::source_bytes_eq(
+            |source_text|::source_bytes_eq(
                 source,
-                |st|::SourceByteRange { start: start, end: start + byte_length },
+                |source_text|::SourceByteRange { start: start, end: start + byte_length },
                 lit,
-                |st|::SourceByteRange { start: 0u64, end: lit.length }
+                |source_text|::SourceByteRange { start: 0u64, end: lit.length }
             ),
         _ -> false
     }

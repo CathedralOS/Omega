@@ -157,10 +157,10 @@ public machine declaration_custody(
         false -> DeclarationCustody { tag: CUSTODY_MISSING, package_id: 0u32 },
         true -> {
             let owner: u32 = provenance_owner(rows, symbol);
-            let owner_idx: u64 = owner as u64;
-            match owner != INVALID_SYMBOL && owner_idx < rows.length {
+            let owner_index: u64 = owner as u64;
+            match owner != INVALID_SYMBOL && owner_index < rows.length {
                 true -> {
-                    let file_row: ProvenanceSymbolRow = rows[owner_idx];
+                    let file_row: ProvenanceSymbolRow = rows[owner_index];
                     match file_row.origin {
                         1u8 ->
                             match file_row.has_package_id {
@@ -192,11 +192,11 @@ public machine is_ambient_toolchain_symbol(
     let outcome: bool8 = match owner == INVALID_SYMBOL {
         true -> true,
         false -> {
-            let owner_idx: u64 = owner as u64;
-            match owner_idx < rows.length {
+            let owner_index: u64 = owner as u64;
+            match owner_index < rows.length {
                 false -> true,
                 true -> {
-                    let row: ProvenanceSymbolRow = rows[owner_idx];
+                    let row: ProvenanceSymbolRow = rows[owner_index];
                     match row.origin == ORIGIN_TOOLCHAIN {
                         true -> !row.is_explicit_import_core_file,
                         false -> false
@@ -245,8 +245,8 @@ machine find_product_declaration_loop(
             match selected_exact && ambiguous {
                 true -> ProductSelection { found: false, symbol: 0u32 },
                 false -> {
-                    let cand: ProductCandidate = candidates[index];
-                    let eligible: bool8 = cand.authorized && (cand.exact_path || (allow_short_name && cand.short_name_matches));
+                    let candidate: ProductCandidate = candidates[index];
+                    let eligible: bool8 = candidate.authorized && (candidate.exact_path || (allow_short_name && candidate.short_name_matches));
                     match eligible {
                         false ->
                             find_product_declaration_loop(
@@ -260,15 +260,24 @@ machine find_product_declaration_loop(
                                 ambiguous
                             ),
                         true ->
-                            match !has_selected || (cand.exact_path && !selected_exact) {
+                            match !has_selected || (candidate.exact_path && !selected_exact) {
                                 true ->
-                                    find_product_declaration_loop(candidates, byte_length, allow_short_name, index + 1u64, true, index, cand.exact_path, false),
+                                    find_product_declaration_loop(
+                                        candidates,
+                                        byte_length,
+                                        allow_short_name,
+                                        index + 1u64,
+                                        true,
+                                        index,
+                                        candidate.exact_path,
+                                        false
+                                    ),
                                 false ->
-                                    match cand.exact_path == selected_exact && selected_idx < candidates.length {
+                                    match candidate.exact_path == selected_exact && selected_idx < candidates.length {
                                         true -> {
-                                            let prev: ProductCandidate = candidates[selected_idx];
-                                            let next_ambiguous: bool8 = match !ambiguous && prev.symbol != cand.symbol {
-                                                true -> !same_product_family(prev, cand),
+                                            let previous: ProductCandidate = candidates[selected_idx];
+                                            let next_ambiguous: bool8 = match !ambiguous && previous.symbol != candidate.symbol {
+                                                true -> !same_product_family(previous, candidate),
                                                 false -> ambiguous
                                             };
                                             find_product_declaration_loop(

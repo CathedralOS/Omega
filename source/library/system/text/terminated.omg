@@ -1,22 +1,22 @@
 // Copy `input` into `out` and add a trailing NUL byte for a native call. Returns
 // false if `input` plus NUL does not fit, leaving an empty string in `out`
 // rather than a truncated name when the buffer has room for a terminator.
-use {omega}/language/core/collections/slice.omg as slice_ops;
+use {omega}/language/core/collections/slice.omg as slice_operations;
 
 machine copy_terminated(
     input: @[u8],
-    out: @mutable [u8]
+    output_buffer: @mutable [u8]
 ) -> bool8 {
-    let outcome: bool8 = match input.length < out.length {
+    let outcome: bool8 = match input.length < output_buffer.length {
         true -> {
-            _ = |slice_ops|::copy_bytes_range(input, out, 0u64, 0u64, input.length);
-            out[input.length] = 0u8;
+            _ = |slice_operations|::copy_bytes_range(input, output_buffer, 0u64, 0u64, input.length);
+            output_buffer[input.length] = 0u8;
             true
         },
         false -> {
-            match out.length > 0u64 {
+            match output_buffer.length > 0u64 {
                 true -> {
-                    out[0u64] = 0u8;
+                    output_buffer[0u64] = 0u8;
                 },
                 false -> {}
             };

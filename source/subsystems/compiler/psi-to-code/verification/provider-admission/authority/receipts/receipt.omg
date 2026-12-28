@@ -2,10 +2,10 @@
 // classification and an optional receiving permission policy.
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/verification/provider-admission/authority/receipt.rs` 1:1.
 
-use {wire}/hashes/digest_encoder.omg as dde;
+use {wire}/hashes/digest_encoder.omg;
 use {compiler_foundation}/semantic-records/source/authority.omg as auth;
-use {compiler_foundation}/semantic-records/source/identity.omg as id;
-use {backend_target}/target_profile.omg as tp;
+use {compiler_foundation}/semantic-records/source/identity.omg;
+use {backend_target}/target_profile.omg;
 use receipts/mechanisms.omg as mech;
 
 // TerminalAuthorityClosureLeafOrigin ordering discriminants (Rust `PartialOrd` order 0..=4).
@@ -58,7 +58,7 @@ public data OptPermissionPolicy [copy] {
 public data TerminalAuthorityClosureLeafOrigin [copy] {
     kind: u8;
     machine_id: u64;
-    site: |id|::InvocationSite;
+    site: |identity|::InvocationSite;
     context: [u8; 32];
     operation_id: u64;
     edge_id: u64;
@@ -106,8 +106,8 @@ public data ReviewReceiptResult [copy] {
 }
 
 public machine zero_invocation_site(
-) -> |id|::InvocationSite {
-    |id|::InvocationSite { kind: 0u8, id: 0u64, action_ordinal: 0u32 }
+) -> |identity|::InvocationSite {
+    |identity|::InvocationSite { kind: 0u8, id: 0u64, action_ordinal: 0u32 }
 }
 
 public machine origin_selected_boundary(
@@ -124,7 +124,7 @@ public machine origin_selected_boundary(
 
 public machine origin_checked_boundary(
     machine_id: u64,
-    site: |id|::InvocationSite,
+    site: |identity|::InvocationSite,
     context: [u8; 32]
 ) -> TerminalAuthorityClosureLeafOrigin {
     TerminalAuthorityClosureLeafOrigin {
@@ -289,7 +289,7 @@ public machine validate_leaf(
     intrinsic_pool: @[u8]
 ) -> LeafValidationResult {
     let invalid_tags: bool8 = leaf.custody.kind > CUSTODY_PROGRAM_ROOT || leaf.origin.kind > ORIGIN_CHECKED_TERMINATOR || (leaf.origin.kind == ORIGIN_CHECKED_BOUNDARY
-        && leaf.origin.site.kind > |id|::INVOC_SITE_CLEANUP) || !|mech|::mechanism_header_is_valid(leaf.mechanism) || !leaf_intrinsic_span_valid(
+        && leaf.origin.site.kind > |identity|::INVOC_SITE_CLEANUP) || !|mech|::mechanism_header_is_valid(leaf.mechanism) || !leaf_intrinsic_span_valid(
         leaf,
         intrinsic_pool
     );
@@ -299,7 +299,7 @@ public machine validate_leaf(
                 missing_class: |auth|::AUTH_CLASS_NONE
             },
         false -> {
-            let bad_checked_boundary: bool8 = leaf.origin.kind == ORIGIN_CHECKED_BOUNDARY && (|mech|::digest32_is_zero(@leaf.origin.context) || leaf.origin.site.kind == |id|::INVOC_SITE_INVOKE_NO_NORMAL
+            let bad_checked_boundary: bool8 = leaf.origin.kind == ORIGIN_CHECKED_BOUNDARY && (|mech|::digest32_is_zero(@leaf.origin.context) || leaf.origin.site.kind == |identity|::INVOC_SITE_INVOKE_NO_NORMAL
                 || !(leaf.mechanism.kind == |mech|::MECH_KIND_NORMALIZED_FOREIGN && leaf.mechanism.sub_kind == |mech|::FOREIGN_ARG_CHECKED && !|mech|::digest32_is_zero(@leaf.mechanism.contract_digest)));
             match bad_checked_boundary {
                 true -> LeafValidationResult {
@@ -491,8 +491,8 @@ machine cmp_checked_root_site(
 }
 
 machine cmp_invocation_site(
-    left: |id|::InvocationSite,
-    right: |id|::InvocationSite
+    left: |identity|::InvocationSite,
+    right: |identity|::InvocationSite
 ) -> i8 {
     let c0: i8 = cmp_u8(left.kind, right.kind);
     let outcome: i8 = match c0 != 0i8 {
@@ -502,7 +502,7 @@ machine cmp_invocation_site(
             match c1 != 0i8 {
                 true -> c1,
                 false -> {
-                    match left.kind == |id|::INVOC_SITE_CLEANUP {
+                    match left.kind == |identity|::INVOC_SITE_CLEANUP {
                         true -> cmp_u32(left.action_ordinal, right.action_ordinal),
                         false -> 0i8
                     }
@@ -586,13 +586,13 @@ machine identity_is_nonempty(
 }
 
 machine cmp_identity_text(
-    left_idx: u32,
-    right_idx: u32,
+    left_index: u32,
+    right_index: u32,
     id_spans: @[IdentitySpan],
     id_text_pool: @[u8]
 ) -> i8 {
-    let l_some: bool8 = left_idx > 0u32 && ((left_idx - 1u32) as u64) < id_spans.length;
-    let r_some: bool8 = right_idx > 0u32 && ((right_idx - 1u32) as u64) < id_spans.length;
+    let l_some: bool8 = left_index > 0u32 && ((left_index - 1u32) as u64) < id_spans.length;
+    let r_some: bool8 = right_index > 0u32 && ((right_index - 1u32) as u64) < id_spans.length;
     let outcome: i8 = match l_some {
         false -> {
             match r_some {
@@ -604,8 +604,8 @@ machine cmp_identity_text(
             match r_some {
                 false -> 1i8,
                 _ -> {
-                    let lsp: IdentitySpan = id_spans[(left_idx - 1u32) as u64];
-                    let rsp: IdentitySpan = id_spans[(right_idx - 1u32) as u64];
+                    let lsp: IdentitySpan = id_spans[(left_index - 1u32) as u64];
+                    let rsp: IdentitySpan = id_spans[(right_index - 1u32) as u64];
                     match lsp.start <= lsp.end && lsp.end <= id_text_pool.length {
                         true -> {
                             match rsp.start <= rsp.end && rsp.end <= id_text_pool.length {
@@ -616,7 +616,7 @@ machine cmp_identity_text(
                         false -> {
                             match rsp.start <= rsp.end && rsp.end <= id_text_pool.length {
                                 true -> -1i8,
-                                false -> cmp_u32(left_idx, right_idx)
+                                false -> cmp_u32(left_index, right_index)
                             }
                         }
                     }
@@ -906,7 +906,7 @@ machine sort_leaves_in_place(
 }
 
 machine dde_identity_text_checked(
-    enc: @mutable |dde|::DomainDigestEncoder,
+    digest_encoder: @mutable |digest_encoder|::DomainDigestEncoder,
     index: u32,
     id_spans: @[IdentitySpan],
     id_text_pool: @[u8]
@@ -917,8 +917,8 @@ machine dde_identity_text_checked(
             match sp.start <= sp.end && sp.end <= id_text_pool.length {
                 true -> {
                     let slice: @[u8] = id_text_pool[sp.start..sp.end];
-                    |mech|::dde_be_u64(enc, slice.length);
-                    |dde|::dde_raw(enc, slice);
+                    |mech|::dde_be_u64(digest_encoder, slice.length);
+                    |digest_encoder|::dde_raw(digest_encoder, slice);
                     true
                 },
                 false -> false
@@ -930,7 +930,7 @@ machine dde_identity_text_checked(
 }
 
 machine encode_authority_classes(
-    enc: @mutable |dde|::DomainDigestEncoder,
+    digest_encoder: @mutable |digest_encoder|::DomainDigestEncoder,
     disp: |auth|::TerminalAuthorityDisposition
 ) -> bool8 {
     mutable tags: [u8; 16] = [
@@ -939,8 +939,8 @@ machine encode_authority_classes(
     let count: u64 = |auth|::disposition_write_canonical_tags(disp, @mutable tags[..]);
     let outcome: bool8 = match count <= 16u64 {
         true -> {
-            |mech|::dde_be_u64(enc, count);
-            |dde|::dde_raw(enc, @tags[0u64..count]);
+            |mech|::dde_be_u64(digest_encoder, count);
+            |digest_encoder|::dde_raw(digest_encoder, @tags[0u64..count]);
             true
         },
         false -> false
@@ -954,9 +954,9 @@ public data ClosureReviewIdentityResult [copy] {
 }
 
 public machine compute_closure_review_identity_checked(
-    enc: @mutable |dde|::DomainDigestEncoder,
+    enc: @mutable |digest_encoder|::DomainDigestEncoder,
     terminal_artifact_identity: [u8; 32],
-    target: |tp|::NativeTarget,
+    target: |target_profile|::NativeTarget,
     selected_provider_closure: [u8; 32],
     physical_policy: TerminalAuthorityPolicyIdentity,
     permission_policy: OptPermissionPolicy,
@@ -966,19 +966,19 @@ public machine compute_closure_review_identity_checked(
     intrinsic_pool: @[u8]
 ) -> ClosureReviewIdentityResult {
     let domain: [u8; 43] = "omega.terminal-authority.closure-review.v6\0";
-    |dde|::dde_init(enc, @domain[..]);
-    |dde|::dde_raw(enc, @terminal_artifact_identity[..]);
-    |dde|::dde_byte(enc, target.architecture);
-    |dde|::dde_byte(enc, target.object_format);
+    |digest_encoder|::dde_init(enc, @domain[..]);
+    |digest_encoder|::dde_raw(enc, @terminal_artifact_identity[..]);
+    |digest_encoder|::dde_byte(enc, target.architecture);
+    |digest_encoder|::dde_byte(enc, target.object_format);
     |mech|::dde_be_u64(enc, target.pointer_size);
     |mech|::dde_be_u64(enc, target.pointer_alignment);
-    |dde|::dde_raw(enc, @selected_provider_closure[..]);
+    |digest_encoder|::dde_raw(enc, @selected_provider_closure[..]);
     |mech|::dde_be_u32(enc, physical_policy.version);
-    |dde|::dde_raw(enc, @physical_policy.commitment[..]);
+    |digest_encoder|::dde_raw(enc, @physical_policy.commitment[..]);
     encode_permission_policy(enc, permission_policy);
     |mech|::dde_be_u64(enc, leaves.length);
     let outcome: ClosureReviewIdentityResult = match encode_leaves(enc, leaves, id_spans, id_text_pool, intrinsic_pool, 0u64) {
-        true -> ClosureReviewIdentityResult { ok: true, identity: |dde|::dde_finish(enc) },
+        true -> ClosureReviewIdentityResult { ok: true, identity: |digest_encoder|::dde_finish(enc) },
         false -> ClosureReviewIdentityResult { ok: false, identity: |mech|::zero_digest32() }
     };
     outcome
@@ -987,21 +987,21 @@ public machine compute_closure_review_identity_checked(
     }
 
     machine encode_permission_policy(
-        enc: @mutable |dde|::DomainDigestEncoder,
+        digest_encoder: @mutable |digest_encoder|::DomainDigestEncoder,
         permission_policy: OptPermissionPolicy
     ) {
         match permission_policy.some {
             true -> {
-                |dde|::dde_byte(enc, 1u8);
-                |mech|::dde_be_u32(enc, permission_policy.policy.version);
-                |dde|::dde_raw(enc, @permission_policy.policy.commitment[..]);
+                |digest_encoder|::dde_byte(digest_encoder, 1u8);
+                |mech|::dde_be_u32(digest_encoder, permission_policy.policy.version);
+                |digest_encoder|::dde_raw(digest_encoder, @permission_policy.policy.commitment[..]);
             },
-            false -> |dde|::dde_byte(enc, 0u8)
+            false -> |digest_encoder|::dde_byte(digest_encoder, 0u8)
         };
     }
 
     machine encode_leaves(
-        enc: @mutable |dde|::DomainDigestEncoder,
+        digest_encoder: @mutable |digest_encoder|::DomainDigestEncoder,
         leaves: @[TerminalAuthorityClosureLeaf],
         id_spans: @[IdentitySpan],
         id_text_pool: @[u8],
@@ -1013,8 +1013,8 @@ public machine compute_closure_review_identity_checked(
     {
         let outcome: bool8 = match index < leaves.length {
             true -> {
-                match encode_one_leaf(enc, leaves[index], id_spans, id_text_pool, intrinsic_pool) {
-                    true -> encode_leaves(enc, leaves, id_spans, id_text_pool, intrinsic_pool, index + 1u64),
+                match encode_one_leaf(digest_encoder, leaves[index], id_spans, id_text_pool, intrinsic_pool) {
+                    true -> encode_leaves(digest_encoder, leaves, id_spans, id_text_pool, intrinsic_pool, index + 1u64),
                     false -> false
                 }
             },
@@ -1024,30 +1024,30 @@ public machine compute_closure_review_identity_checked(
     }
 
     machine encode_custody(
-        enc: @mutable |dde|::DomainDigestEncoder,
+        digest_encoder: @mutable |digest_encoder|::DomainDigestEncoder,
         custody: TerminalAuthorityClosureCustody,
         id_spans: @[IdentitySpan],
         id_text_pool: @[u8]
     ) -> bool8 {
         let outcome: bool8 = match custody.kind {
             0u8 -> {
-                |dde|::dde_byte(enc, 0u8);
-                |dde|::dde_raw(enc, @custody.service_schema[..]);
-                dde_identity_text_checked(enc, custody.declared_requirement_identity, id_spans, id_text_pool)
+                |digest_encoder|::dde_byte(digest_encoder, 0u8);
+                |digest_encoder|::dde_raw(digest_encoder, @custody.service_schema[..]);
+                dde_identity_text_checked(digest_encoder, custody.declared_requirement_identity, id_spans, id_text_pool)
             },
             1u8 -> {
-                |dde|::dde_byte(enc, 2u8);
-                |dde|::dde_raw(enc, @custody.service_schema[..]);
-                match dde_identity_text_checked(enc, custody.declared_requirement_identity, id_spans, id_text_pool) {
+                |digest_encoder|::dde_byte(digest_encoder, 2u8);
+                |digest_encoder|::dde_raw(digest_encoder, @custody.service_schema[..]);
+                match dde_identity_text_checked(digest_encoder, custody.declared_requirement_identity, id_spans, id_text_pool) {
                     true -> {
-                        |dde|::dde_raw(enc, @custody.plan_or_receipt[..]);
+                        |digest_encoder|::dde_raw(digest_encoder, @custody.plan_or_receipt[..]);
                         true
                     },
                     false -> false
                 }
             },
             2u8 -> {
-                |dde|::dde_byte(enc, 1u8);
+                |digest_encoder|::dde_byte(digest_encoder, 1u8);
                 true
             },
             _ -> false
@@ -1056,64 +1056,64 @@ public machine compute_closure_review_identity_checked(
     }
 
     machine encode_selected_plan(
-        enc: @mutable |dde|::DomainDigestEncoder,
+        digest_encoder: @mutable |digest_encoder|::DomainDigestEncoder,
         custody: TerminalAuthorityClosureCustody
     ) {
         transition custody.kind == CUSTODY_SELECTED_REQUIREMENT {
-            true -> |dde|::dde_raw(enc, @custody.plan_or_receipt[..]),
+            true -> |digest_encoder|::dde_raw(digest_encoder, @custody.plan_or_receipt[..]),
             false -> done()
         }
     }
 
     machine encode_cleanup_ordinal(
-        enc: @mutable |dde|::DomainDigestEncoder,
-        site: |id|::InvocationSite
+        digest_encoder: @mutable |digest_encoder|::DomainDigestEncoder,
+        site: |identity|::InvocationSite
     ) {
-        transition site.kind == |id|::INVOC_SITE_CLEANUP {
-            true -> |mech|::dde_be_u32(enc, site.action_ordinal),
+        transition site.kind == |identity|::INVOC_SITE_CLEANUP {
+            true -> |mech|::dde_be_u32(digest_encoder, site.action_ordinal),
             false -> done()
         }
     }
 
     machine encode_origin(
-        enc: @mutable |dde|::DomainDigestEncoder,
+        digest_encoder: @mutable |digest_encoder|::DomainDigestEncoder,
         origin: TerminalAuthorityClosureLeafOrigin
     ) -> bool8 {
         let outcome: bool8 = match origin.kind {
             0u8 -> {
-                |dde|::dde_byte(enc, 0u8);
+                |digest_encoder|::dde_byte(digest_encoder, 0u8);
                 true
             },
             2u8 -> {
-                |dde|::dde_byte(enc, 1u8);
-                |mech|::dde_be_u64(enc, origin.machine_id);
-                |mech|::dde_be_u64(enc, origin.operation_id);
+                |digest_encoder|::dde_byte(digest_encoder, 1u8);
+                |mech|::dde_be_u64(digest_encoder, origin.machine_id);
+                |mech|::dde_be_u64(digest_encoder, origin.operation_id);
                 true
             },
             3u8 -> {
-                |dde|::dde_byte(enc, 2u8);
-                |mech|::dde_be_u64(enc, origin.machine_id);
-                |mech|::dde_be_u64(enc, origin.operation_id);
+                |digest_encoder|::dde_byte(digest_encoder, 2u8);
+                |mech|::dde_be_u64(digest_encoder, origin.machine_id);
+                |mech|::dde_be_u64(digest_encoder, origin.operation_id);
                 true
             },
             1u8 -> {
-                match origin.site.kind > |id|::INVOC_SITE_CLEANUP {
+                match origin.site.kind > |identity|::INVOC_SITE_CLEANUP {
                     true -> false,
                     false -> {
-                        |dde|::dde_byte(enc, 3u8);
-                        |mech|::dde_be_u64(enc, origin.machine_id);
-                        |dde|::dde_byte(enc, origin.site.kind);
-                        |mech|::dde_be_u64(enc, origin.site.id);
-                        encode_cleanup_ordinal(enc, origin.site);
-                        |dde|::dde_raw(enc, @origin.context[..]);
+                        |digest_encoder|::dde_byte(digest_encoder, 3u8);
+                        |mech|::dde_be_u64(digest_encoder, origin.machine_id);
+                        |digest_encoder|::dde_byte(digest_encoder, origin.site.kind);
+                        |mech|::dde_be_u64(digest_encoder, origin.site.id);
+                        encode_cleanup_ordinal(digest_encoder, origin.site);
+                        |digest_encoder|::dde_raw(digest_encoder, @origin.context[..]);
                         true
                     }
                 }
             },
             4u8 -> {
-                |dde|::dde_byte(enc, 4u8);
-                |mech|::dde_be_u64(enc, origin.machine_id);
-                |mech|::dde_be_u64(enc, origin.edge_id);
+                |digest_encoder|::dde_byte(digest_encoder, 4u8);
+                |mech|::dde_be_u64(digest_encoder, origin.machine_id);
+                |mech|::dde_be_u64(digest_encoder, origin.edge_id);
                 true
             },
             _ -> false
@@ -1122,16 +1122,16 @@ public machine compute_closure_review_identity_checked(
     }
 
     machine encode_opt_disp(
-        enc: @mutable |dde|::DomainDigestEncoder,
+        digest_encoder: @mutable |digest_encoder|::DomainDigestEncoder,
         opt: |auth|::OptDisposition
     ) -> bool8 {
         let outcome: bool8 = match opt.some {
             true -> {
-                |dde|::dde_byte(enc, 1u8);
-                encode_authority_classes(enc, opt.disposition)
+                |digest_encoder|::dde_byte(digest_encoder, 1u8);
+                encode_authority_classes(digest_encoder, opt.disposition)
             },
             false -> {
-                |dde|::dde_byte(enc, 0u8);
+                |digest_encoder|::dde_byte(digest_encoder, 0u8);
                 true
             }
         };
@@ -1139,45 +1139,50 @@ public machine compute_closure_review_identity_checked(
     }
 
     machine encode_leaf_mechanism(
-        enc: @mutable |dde|::DomainDigestEncoder,
+        digest_encoder: @mutable |digest_encoder|::DomainDigestEncoder,
         leaf: TerminalAuthorityClosureLeaf,
         intrinsic_pool: @[u8]
     ) -> bool8 {
         let outcome: bool8 = match leaf.mechanism.kind == |mech|::MECH_KIND_COMPILER_INTRINSIC {
             true -> {
                 match leaf.intrinsic_span.start <= leaf.intrinsic_span.end && leaf.intrinsic_span.end <= intrinsic_pool.length {
-                    true -> |mech|::encode_mechanism_to_digest_slices(enc, leaf.mechanism, intrinsic_pool[leaf.intrinsic_span.start..leaf.intrinsic_span.end]),
+                    true ->
+                        |mech|::encode_mechanism_to_digest_slices(
+                            digest_encoder,
+                            leaf.mechanism,
+                            intrinsic_pool[leaf.intrinsic_span.start..leaf.intrinsic_span.end]
+                        ),
                     false -> false
                 }
             },
-            false -> |mech|::encode_mechanism_to_digest_slices(enc, leaf.mechanism, intrinsic_pool[0u64..0u64])
+            false -> |mech|::encode_mechanism_to_digest_slices(digest_encoder, leaf.mechanism, intrinsic_pool[0u64..0u64])
         };
         outcome
     }
 
     machine encode_one_leaf(
-        enc: @mutable |dde|::DomainDigestEncoder,
+        digest_encoder: @mutable |digest_encoder|::DomainDigestEncoder,
         leaf: TerminalAuthorityClosureLeaf,
         id_spans: @[IdentitySpan],
         id_text_pool: @[u8],
         intrinsic_pool: @[u8]
     ) -> bool8 {
-        let outcome: bool8 = match encode_custody(enc, leaf.custody, id_spans, id_text_pool) {
+        let outcome: bool8 = match encode_custody(digest_encoder, leaf.custody, id_spans, id_text_pool) {
             false -> false,
             _ -> {
-                match dde_identity_text_checked(enc, leaf.custody.requirement_identity, id_spans, id_text_pool) {
+                match dde_identity_text_checked(digest_encoder, leaf.custody.requirement_identity, id_spans, id_text_pool) {
                     false -> false,
                     _ -> {
-                        encode_selected_plan(enc, leaf.custody);
-                        match encode_origin(enc, leaf.origin) {
+                        encode_selected_plan(digest_encoder, leaf.custody);
+                        match encode_origin(digest_encoder, leaf.origin) {
                             false -> false,
                             _ -> {
-                                match encode_leaf_mechanism(enc, leaf, intrinsic_pool) {
+                                match encode_leaf_mechanism(digest_encoder, leaf, intrinsic_pool) {
                                     false -> false,
                                     _ -> {
-                                        match encode_opt_disp(enc, leaf.exercised) {
+                                        match encode_opt_disp(digest_encoder, leaf.exercised) {
                                             false -> false,
-                                            _ -> encode_opt_disp(enc, leaf.permitted)
+                                            _ -> encode_opt_disp(digest_encoder, leaf.permitted)
                                         }
                                     }
                                 }
@@ -1195,9 +1200,9 @@ public machine compute_closure_review_identity_checked(
 // Validates every leaf and cross-leaf invariant, sorts `leaves` canonically in
 // place, and returns the domain-separated BLAKE3 receipt identity.
 public machine review_closure_leaves(
-    enc: @mutable |dde|::DomainDigestEncoder,
+    enc: @mutable |digest_encoder|::DomainDigestEncoder,
     terminal_artifact_identity: [u8; 32],
-    target: |tp|::NativeTarget,
+    target: |target_profile|::NativeTarget,
     selected_provider_closure: [u8; 32],
     physical_policy: TerminalAuthorityPolicyIdentity,
     permission_policy: OptPermissionPolicy,
@@ -1231,7 +1236,7 @@ public machine review_closure_leaves(
                                 identity: |mech|::zero_digest32()
                             },
                         false -> {
-                            let dig_res: ClosureReviewIdentityResult = compute_closure_review_identity_checked(
+                            let dig_result: ClosureReviewIdentityResult = compute_closure_review_identity_checked(
                                 enc,
                                 terminal_artifact_identity,
                                 target,
@@ -1243,7 +1248,7 @@ public machine review_closure_leaves(
                                 id_text_pool,
                                 intrinsic_pool
                             );
-                            match !dig_res.ok {
+                            match !dig_result.ok {
                                 true ->
                                     ReviewReceiptResult {
                                         error: REVIEW_ERR_MALFORMED_LEAF,
@@ -1253,7 +1258,7 @@ public machine review_closure_leaves(
                                 false -> ReviewReceiptResult {
                                         error: REVIEW_ERR_OK,
                                         missing_class: |auth|::AUTH_CLASS_NONE,
-                                        identity: dig_res.identity
+                                        identity: dig_result.identity
                                     }
                             }
                         }
@@ -1334,12 +1339,12 @@ public machine review_closure_leaves(
                     true -> vr,
                     false -> {
                         let subj_ok: bool8 = identity_is_nonempty(leaf.custody.requirement_identity, id_spans, id_text_pool);
-                        let decl_ok: bool8 = !leaf_has_service_schema(leaf) || identity_is_nonempty(
+                        let declaration_ok: bool8 = !leaf_has_service_schema(leaf) || identity_is_nonempty(
                             leaf.custody.declared_requirement_identity,
                             id_spans,
                             id_text_pool
                         );
-                        match !(subj_ok && decl_ok) {
+                        match !(subj_ok && declaration_ok) {
                             true -> LeafValidationResult {
                                     error: REVIEW_ERR_EMPTY_REQUIREMENT,
                                     missing_class: |auth|::AUTH_CLASS_NONE

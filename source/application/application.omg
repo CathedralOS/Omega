@@ -1,6 +1,6 @@
 use arguments/cursor.omg;
 use {backend_target}/target_profile.omg as host_profiles;
-use {cli_command_policies}/policy.omg as cmd_policies;
+use {cli_command_policies}/policy.omg as command_policies;
 use {cli_options}/compile.omg;
 use {cli_options}/version.omg;
 use {cli_options}/subcommands.omg as tokens;
@@ -8,7 +8,7 @@ use {backend_target}/explicit_target_set.omg as sets;
 use {cli_options}/build_section.omg as section;
 use arguments/build_inputs.omg as capture;
 use arguments/arguments.omg as parser;
-use arguments/invocation.omg as args;
+use arguments/invocation.omg;
 use arguments/usage.omg;
 use project_build/inputs/host_target.omg as hosted;
 use commands/analyze/analyze.omg as analyze_cmd;
@@ -20,85 +20,85 @@ use commands/packages/packages.omg as packages_cmd;
 use commands/parse.omg as parse_cmd;
 use commands/rewrite/rewrite.omg as rewrite_cmd;
 use commands/run/run.omg as run_cmd;
-use {omega}/language/core/authority/filesystem_authority.omg as auth;
+use {omega}/language/core/authority/filesystem_authority.omg;
 use {omega}/language/core/authority/process_authority.omg as process;
 use {omega}/language/core/process/process_exit.omg;
-use {omega}/language/core/process/program_launch.omg as launch_auth;
-use {compiler_facade}/consent/request_outcome.omg as req_outcome;
-use {system}/console/console.omg as out;
-use {system}/console/stderr.omg as err;
+use {omega}/language/core/process/program_launch.omg;
+use {compiler_facade}/consent/request_outcome.omg;
+use {system}/console/console.omg;
+use {system}/console/stderr.omg;
 use {system}/time/time_host.omg;
 use {system}/virtual_memory/pages.omg as vm_pages;
-use {system}/virtual_memory/virtual_memory.omg as vm;
+use {system}/virtual_memory/virtual_memory.omg;
 
 machine inspect_usage_message(
-    reason: |args|::InspectUsageReason
+    reason: |invocation|::InspectUsageReason
 ) -> @[u8] {
     transition reason {
-        |args|::InspectUsageReason::DuplicateArtifact -> "duplicate --artifact",
-        |args|::InspectUsageReason::DuplicateMaxBytes -> "duplicate --max-psi-input-bytes",
-        |args|::InspectUsageReason::DuplicateHelp -> "duplicate --help",
-        |args|::InspectUsageReason::DuplicateOutput -> "duplicate --output",
-        |args|::InspectUsageReason::DuplicateMachine -> "duplicate --machine",
-        |args|::InspectUsageReason::DuplicateTarget -> "duplicate --target",
-        |args|::InspectUsageReason::MultipleProfiles -> "choose one observation profile action",
-        |args|::InspectUsageReason::MissingValue -> "missing option value",
-        |args|::InspectUsageReason::InvalidMaxBytes -> "--max-psi-input-bytes requires a nonnegative integer byte count",
-        |args|::InspectUsageReason::UnexpectedPositional -> "unexpected extra argument",
-        |args|::InspectUsageReason::ArtifactMixedWithSource -> "--artifact cannot be combined with source inspection arguments",
-        |args|::InspectUsageReason::ProfileRequiresArtifact -> "observation profile inspection requires --artifact",
-        |args|::InspectUsageReason::MaxBytesRequiresArtifact -> "--max-psi-input-bytes requires --artifact for Psi inspection",
-        |args|::InspectUsageReason::MissingRootPath -> "missing root Omega source path",
-        |args|::InspectUsageReason::SourceModeGivenPsiFile -> "inspect a saved .psi artifact with omega psi inspect --artifact <file>",
-        |args|::InspectUsageReason::MissingMachine -> "missing --machine <qualified>"
+        |invocation|::InspectUsageReason::DuplicateArtifact -> "duplicate --artifact",
+        |invocation|::InspectUsageReason::DuplicateMaxBytes -> "duplicate --max-psi-input-bytes",
+        |invocation|::InspectUsageReason::DuplicateHelp -> "duplicate --help",
+        |invocation|::InspectUsageReason::DuplicateOutput -> "duplicate --output",
+        |invocation|::InspectUsageReason::DuplicateMachine -> "duplicate --machine",
+        |invocation|::InspectUsageReason::DuplicateTarget -> "duplicate --target",
+        |invocation|::InspectUsageReason::MultipleProfiles -> "choose one observation profile action",
+        |invocation|::InspectUsageReason::MissingValue -> "missing option value",
+        |invocation|::InspectUsageReason::InvalidMaxBytes -> "--max-psi-input-bytes requires a nonnegative integer byte count",
+        |invocation|::InspectUsageReason::UnexpectedPositional -> "unexpected extra argument",
+        |invocation|::InspectUsageReason::ArtifactMixedWithSource -> "--artifact cannot be combined with source inspection arguments",
+        |invocation|::InspectUsageReason::ProfileRequiresArtifact -> "observation profile inspection requires --artifact",
+        |invocation|::InspectUsageReason::MaxBytesRequiresArtifact -> "--max-psi-input-bytes requires --artifact for Psi inspection",
+        |invocation|::InspectUsageReason::MissingRootPath -> "missing root Omega source path",
+        |invocation|::InspectUsageReason::SourceModeGivenPsiFile -> "inspect a saved .psi artifact with omega psi inspect --artifact <file>",
+        |invocation|::InspectUsageReason::MissingMachine -> "missing --machine <qualified>"
     }
 }
 
 machine run_usage_message(
-    reason: |args|::RunUsageReason
+    reason: |invocation|::RunUsageReason
 ) -> @[u8] {
     transition reason {
-        |args|::RunUsageReason::DuplicateHelp -> "duplicate --help",
-        |args|::RunUsageReason::DuplicateTests -> "duplicate --tests",
-        |args|::RunUsageReason::TestsRequireSource -> "--tests requires Omega source",
-        |args|::RunUsageReason::DuplicateMaxBytes -> "duplicate --max-psi-input-bytes",
-        |args|::RunUsageReason::DuplicateWorkBudget -> "duplicate --psi-work-budget",
-        |args|::RunUsageReason::DuplicateTrustedArtifact -> "duplicate --trusted-artifact",
-        |args|::RunUsageReason::DuplicateTarget -> "duplicate --target",
-        |args|::RunUsageReason::DuplicateProfile -> "duplicate --profile",
-        |args|::RunUsageReason::TestSelectorsRequireTests -> "--group, --tag, and --exclude-tag require --tests",
-        |args|::RunUsageReason::BuildDirsRequireSource -> "--build-directories-* applies only to Omega source runs",
-        |args|::RunUsageReason::ProfileRequiresSource -> "--profile applies only to Omega source runs",
-        |args|::RunUsageReason::InvalidDirectoryMapping -> "directory mapping must be formatted as <host::/guest>",
-        |args|::RunUsageReason::InvalidGrantService -> "--run-allow only supports ProgramLaunch (unsupported runtime Product service)",
-        |args|::RunUsageReason::DuplicateAllow -> "duplicate --run-allow ProgramLaunch",
-        |args|::RunUsageReason::MissingValue -> "missing option value",
-        |args|::RunUsageReason::InvalidMaxBytes -> "--max-psi-input-bytes requires a nonnegative integer byte count",
-        |args|::RunUsageReason::InvalidWorkBudget -> "--psi-work-budget requires a positive u64",
-        |args|::RunUsageReason::InvalidTrustedArtifact -> "--trusted-artifact requires the 64 hexadecimal digits issued by the trusted producer",
-        |args|::RunUsageReason::OfflineUnsupported -> "omega run does not support --offline",
-        |args|::RunUsageReason::UnexpectedPositional -> "unexpected extra argument",
-        |args|::RunUsageReason::MissingRootPath -> "missing root Omega source path",
-        |args|::RunUsageReason::MaxBytesRequiresPsi -> "--max-psi-input-bytes applies to a saved .psi program",
-        |args|::RunUsageReason::InputsRequireSource -> "Build source inputs require a source Build",
-        |args|::RunUsageReason::TrustedArtifactRequiresPsi -> "--trusted-artifact applies to a saved .psi program"
+        |invocation|::RunUsageReason::DuplicateHelp -> "duplicate --help",
+        |invocation|::RunUsageReason::DuplicateTests -> "duplicate --tests",
+        |invocation|::RunUsageReason::TestsRequireSource -> "--tests requires Omega source",
+        |invocation|::RunUsageReason::DuplicateMaxBytes -> "duplicate --max-psi-input-bytes",
+        |invocation|::RunUsageReason::DuplicateWorkBudget -> "duplicate --psi-work-budget",
+        |invocation|::RunUsageReason::DuplicateTrustedArtifact -> "duplicate --trusted-artifact",
+        |invocation|::RunUsageReason::DuplicateTarget -> "duplicate --target",
+        |invocation|::RunUsageReason::DuplicateProfile -> "duplicate --profile",
+        |invocation|::RunUsageReason::TestSelectorsRequireTests -> "--group, --tag, and --exclude-tag require --tests",
+        |invocation|::RunUsageReason::BuildDirsRequireSource -> "--build-directories-* applies only to Omega source runs",
+        |invocation|::RunUsageReason::ProfileRequiresSource -> "--profile applies only to Omega source runs",
+        |invocation|::RunUsageReason::InvalidDirectoryMapping -> "directory mapping must be formatted as <host::/guest>",
+        |invocation|::RunUsageReason::InvalidGrantService -> "--run-allow only supports ProgramLaunch (unsupported runtime Product service)",
+        |invocation|::RunUsageReason::DuplicateAllow -> "duplicate --run-allow ProgramLaunch",
+        |invocation|::RunUsageReason::MissingValue -> "missing option value",
+        |invocation|::RunUsageReason::InvalidMaxBytes -> "--max-psi-input-bytes requires a nonnegative integer byte count",
+        |invocation|::RunUsageReason::InvalidWorkBudget -> "--psi-work-budget requires a positive u64",
+        |invocation|::RunUsageReason::InvalidTrustedArtifact -> "--trusted-artifact requires the 64 hexadecimal digits issued by the trusted producer",
+        |invocation|::RunUsageReason::OfflineUnsupported -> "omega run does not support --offline",
+        |invocation|::RunUsageReason::UnexpectedPositional -> "unexpected extra argument",
+        |invocation|::RunUsageReason::MissingRootPath -> "missing root Omega source path",
+        |invocation|::RunUsageReason::MaxBytesRequiresPsi -> "--max-psi-input-bytes applies to a saved .psi program",
+        |invocation|::RunUsageReason::InputsRequireSource -> "Build source inputs require a source Build",
+        |invocation|::RunUsageReason::TrustedArtifactRequiresPsi -> "--trusted-artifact applies to a saved .psi program"
     }
 }
 
 machine packages_usage_message(
-    reason: |args|::PackagesUsageReason
+    reason: |invocation|::PackagesUsageReason
 ) -> @[u8] {
     let outcome: @[u8] = match reason {
-        |args|::PackagesUsageReason::DuplicateFlag -> "duplicate option",
-        |args|::PackagesUsageReason::MissingValue -> "missing option value",
-        |args|::PackagesUsageReason::UnexpectedPositional -> "unexpected extra argument",
-        |args|::PackagesUsageReason::InvalidSourceKind -> "--kind requires `local` or `git`",
-        |args|::PackagesUsageReason::MixedLocatorAndProject -> "a --kind package-source audit cannot include project audit arguments",
-        |args|::PackagesUsageReason::MissingSourceKind -> "--kind <local|git> is required to audit a package source",
-        |args|::PackagesUsageReason::RevDisallowedForLocal -> "--rev applies only to --kind git",
-        |args|::PackagesUsageReason::MissingLocator -> "missing source locator",
-        |args|::PackagesUsageReason::EmptyLocator -> "source locator must not be empty",
-        |args|::PackagesUsageReason::Selection { issue } ->
+        |invocation|::PackagesUsageReason::DuplicateFlag -> "duplicate option",
+        |invocation|::PackagesUsageReason::MissingValue -> "missing option value",
+        |invocation|::PackagesUsageReason::UnexpectedPositional -> "unexpected extra argument",
+        |invocation|::PackagesUsageReason::InvalidSourceKind -> "--kind requires `local` or `git`",
+        |invocation|::PackagesUsageReason::MixedLocatorAndProject -> "a --kind package-source audit cannot include project audit arguments",
+        |invocation|::PackagesUsageReason::MissingSourceKind -> "--kind <local|git> is required to audit a package source",
+        |invocation|::PackagesUsageReason::RevDisallowedForLocal -> "--rev applies only to --kind git",
+        |invocation|::PackagesUsageReason::MissingLocator -> "missing source locator",
+        |invocation|::PackagesUsageReason::EmptyLocator -> "source locator must not be empty",
+        |invocation|::PackagesUsageReason::Selection { issue } ->
             match issue {
                 |tokens|::PackageArgumentIssue::OptionNotValidForKind -> "option is not valid for this package command",
                 |tokens|::PackageArgumentIssue::PackageOnlyInstall -> "--package is only valid for install",
@@ -113,9 +113,9 @@ machine packages_usage_message(
                     "--resume and --discard-review reuse the pending package selection, targets and Build inputs",
                 |tokens|::PackageArgumentIssue::InstallMissingSource -> "install requires a source"
             },
-        |args|::PackagesUsageReason::InvalidGrantService -> "--allow requires Network or ProgramLaunch",
-        |args|::PackagesUsageReason::InvalidGrantCombination -> "invalid Build grant option combination",
-        |args|::PackagesUsageReason::InvalidDirectoryMapping -> "directory mapping must be <host::/guest>"
+        |invocation|::PackagesUsageReason::InvalidGrantService -> "--allow requires Network or ProgramLaunch",
+        |invocation|::PackagesUsageReason::InvalidGrantCombination -> "invalid Build grant option combination",
+        |invocation|::PackagesUsageReason::InvalidDirectoryMapping -> "directory mapping must be <host::/guest>"
     };
     outcome
 }
@@ -129,7 +129,7 @@ data CommandWorkspace {
 }
 
 public machine run()
-    reaches |process|::ProcessArguments + |process|::StandardInput + |process|::StandardOutput + |process|::StandardError + |process_exit|::ProcessExit + |launch_auth|::ProgramLaunch + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration + |time_host|::TimeHost + |vm|::OsPageMemory
+    reaches |process|::ProcessArguments + |process|::StandardInput + |process|::StandardOutput + |process|::StandardError + |process_exit|::ProcessExit + |program_launch|::ProgramLaunch + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
     blocks?
     crashes? Trap
     crashes? Abort
@@ -137,7 +137,7 @@ public machine run()
 {
     match |vm_pages|::allocate_zeroed::<CommandWorkspace>(1u64) {
         |vm_pages|::ZeroedAllocation::Failed -> {
-            |err|::ErrorConsole::write_line("omega: virtual memory allocation failed");
+            |stderr|::ErrorConsole::write_line("omega: virtual memory allocation failed");
             |process_exit|::ProcessExit::exit_process(1);
         },
         |vm_pages|::ZeroedAllocation::Ready { storage as owned } -> {
@@ -151,7 +151,7 @@ public machine run()
 machine dispatch(
     slots: @mutable [CommandWorkspace]
 )
-    reaches |process|::ProcessArguments + |process|::StandardInput + |process|::StandardOutput + |process|::StandardError + |process_exit|::ProcessExit + |launch_auth|::ProgramLaunch + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration + |time_host|::TimeHost + |vm|::OsPageMemory
+    reaches |process|::ProcessArguments + |process|::StandardInput + |process|::StandardOutput + |process|::StandardError + |process_exit|::ProcessExit + |program_launch|::ProgramLaunch + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
     blocks?
     crashes? Trap
     crashes? Abort
@@ -165,7 +165,7 @@ machine dispatch(
             |cursor|::release(move arguments);
         },
         false -> {
-            |err|::ErrorConsole::write_line("omega: command workspace unavailable");
+            |stderr|::ErrorConsole::write_line("omega: command workspace unavailable");
             |process_exit|::ProcessExit::exit_process(1);
         }
     };
@@ -175,123 +175,123 @@ machine execute(
     work: @mutable CommandWorkspace,
     arguments: @mutable |cursor|::Arguments
 )
-    reaches |process|::ProcessArguments + |process|::StandardInput + |process|::StandardOutput + |process|::StandardError + |process_exit|::ProcessExit + |launch_auth|::ProgramLaunch + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration + |time_host|::TimeHost + |vm|::OsPageMemory
+    reaches |process|::ProcessArguments + |process|::StandardInput + |process|::StandardOutput + |process|::StandardError + |process_exit|::ProcessExit + |program_launch|::ProgramLaunch + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
     blocks?
     crashes? Trap
     crashes? Abort
     terminates?
 {
-    let command: |args|::Invocation = blocks? |parser|::parse(arguments, @mutable work.argument[..], @mutable work.names, @mutable work.inputs);
+    let command: |invocation|::Invocation = blocks? |parser|::parse(arguments, @mutable work.argument[..], @mutable work.names, @mutable work.inputs);
     match command {
-        |args|::Invocation::Help -> {
+        |invocation|::Invocation::Help -> {
             |usage|::help(false);
         },
-        |args|::Invocation::Build { request } -> {
-            let build_outcome: |req_outcome|::CompilerRequestOutcome = blocks? |compile_cmd|::run_build(
+        |invocation|::Invocation::Build { request } -> {
+            let build_outcome: |request_outcome|::CompilerRequestOutcome = blocks? |compile_cmd|::run_build(
                 request,
                 @work.names,
                 @work.inputs,
                 @mutable work.argument[..]
             );
-            let exit_code: u8 = |req_outcome|::outcome_halt_value(build_outcome);
+            let exit_code: u8 = |request_outcome|::outcome_halt_value(build_outcome);
             match exit_code == 0u8 {
                 true -> {},
                 false -> |process_exit|::ProcessExit::exit_process(exit_code as i32)
             };
         },
-        |args|::Invocation::ListProfiles { root_arg_index } -> {
+        |invocation|::Invocation::ListProfiles { root_arg_index } -> {
             let success: bool8 = blocks? |compile_cmd|::list_profiles(root_arg_index, @mutable work.argument[..]);
             match success {
                 true -> {},
                 false -> |process_exit|::ProcessExit::exit_process(1)
             };
         },
-        |args|::Invocation::ListProfilesUsage -> {
-            |err|::ErrorConsole::write_line("usage: omega build --list-profiles <root.omg>");
-            |process_exit|::ProcessExit::exit_process(|cmd_policies|::USAGE_ERROR_EXIT);
+        |invocation|::Invocation::ListProfilesUsage -> {
+            |stderr|::ErrorConsole::write_line("usage: omega build --list-profiles <root.omg>");
+            |process_exit|::ProcessExit::exit_process(|command_policies|::USAGE_ERROR_EXIT);
         },
-        |args|::Invocation::DiscoveryFailed -> {
+        |invocation|::Invocation::DiscoveryFailed -> {
             |usage|::help(true);
-            |process_exit|::ProcessExit::exit_process(|cmd_policies|::USAGE_ERROR_EXIT);
+            |process_exit|::ProcessExit::exit_process(|command_policies|::USAGE_ERROR_EXIT);
         },
-        |args|::Invocation::InputUsage { issue, run } -> {
+        |invocation|::Invocation::InputUsage { issue, run } -> {
             |capture|::report(@work.inputs, issue);
             match run {
                 true -> |usage|::run(true),
                 false -> |usage|::help(true)
             };
-            |process_exit|::ProcessExit::exit_process(|cmd_policies|::USAGE_ERROR_EXIT);
+            |process_exit|::ProcessExit::exit_process(|command_policies|::USAGE_ERROR_EXIT);
         },
-        |args|::Invocation::SectionUsage { issue, run } -> {
-            |err|::ErrorConsole::write_line(|section|::diagnostic(issue));
+        |invocation|::Invocation::SectionUsage { issue, run } -> {
+            |stderr|::ErrorConsole::write_line(|section|::diagnostic(issue));
             match run {
                 true -> |usage|::run(true),
                 false -> |usage|::help(true)
             };
-            |process_exit|::ProcessExit::exit_process(|cmd_policies|::USAGE_ERROR_EXIT);
+            |process_exit|::ProcessExit::exit_process(|command_policies|::USAGE_ERROR_EXIT);
         },
-        |args|::Invocation::UnknownOption { command as topic, length } -> {
+        |invocation|::Invocation::UnknownOption { command as topic, length } -> {
             |usage|::unknown_option(topic, @work.argument[..], length);
-            |process_exit|::ProcessExit::exit_process(|cmd_policies|::USAGE_ERROR_EXIT);
+            |process_exit|::ProcessExit::exit_process(|command_policies|::USAGE_ERROR_EXIT);
         },
-        |args|::Invocation::BuildUsage { reason } -> {
+        |invocation|::Invocation::BuildUsage { reason } -> {
             build_usage_error(reason, @work.argument[..]);
             |usage|::help(true);
-            |process_exit|::ProcessExit::exit_process(|cmd_policies|::USAGE_ERROR_EXIT);
+            |process_exit|::ProcessExit::exit_process(|command_policies|::USAGE_ERROR_EXIT);
         },
-        |args|::Invocation::Version -> {
+        |invocation|::Invocation::Version -> {
             mutable version_line: [u8; 96];
             let written: |version|::VersionWriteResult = |version|::format_cli_version_line(|hosted|::HostTarget::profile(), @mutable version_line[..]);
             match written.ok && written.len <= version_line.length {
-                true -> |out|::Console::write_line(@version_line[0u64..written.len]),
-                false -> |out|::Console::write_line("omega 0.1.0-dev (unrecorded; hosted)")
+                true -> |console|::Console::write_line(@version_line[0u64..written.len]),
+                false -> |console|::Console::write_line("omega 0.1.0-dev (unrecorded; hosted)")
             };
         },
-        |args|::Invocation::VersionUsage -> {
-            |err|::ErrorConsole::write_line("omega --version takes no arguments");
-            |process_exit|::ProcessExit::exit_process(|cmd_policies|::USAGE_ERROR_EXIT);
+        |invocation|::Invocation::VersionUsage -> {
+            |stderr|::ErrorConsole::write_line("omega --version takes no arguments");
+            |process_exit|::ProcessExit::exit_process(|command_policies|::USAGE_ERROR_EXIT);
         },
-        |args|::Invocation::SourceHelp -> {
+        |invocation|::Invocation::SourceHelp -> {
             |usage|::source(false);
         },
-        |args|::Invocation::ParseHelp -> {
+        |invocation|::Invocation::ParseHelp -> {
             |usage|::parse(false);
         },
-        |args|::Invocation::ParseUsage -> {
+        |invocation|::Invocation::ParseUsage -> {
             |usage|::parse(true);
             |process_exit|::ProcessExit::exit_process(2);
         },
-        |args|::Invocation::FormatHelp -> {
+        |invocation|::Invocation::FormatHelp -> {
             |usage|::format(false);
         },
-        |args|::Invocation::FormatUsage -> {
+        |invocation|::Invocation::FormatUsage -> {
             |usage|::format(true);
             |process_exit|::ProcessExit::exit_process(2);
         },
-        |args|::Invocation::FormatSource { input, check } -> {
+        |invocation|::Invocation::FormatSource { input, check } -> {
             blocks? |format_cmd|::run_format(input, check);
         },
-        |args|::Invocation::AnalyzeHelp -> {
+        |invocation|::Invocation::AnalyzeHelp -> {
             |usage|::analyze(false);
         },
-        |args|::Invocation::AnalyzeUsage { reason, length } -> {
+        |invocation|::Invocation::AnalyzeUsage { reason, length } -> {
             |usage|::analyze_error(reason, @work.argument[..], length);
-            |process_exit|::ProcessExit::exit_process(|cmd_policies|::USAGE_ERROR_EXIT);
+            |process_exit|::ProcessExit::exit_process(|command_policies|::USAGE_ERROR_EXIT);
         },
-        |args|::Invocation::AnalyzeArtifact { request } -> {
+        |invocation|::Invocation::AnalyzeArtifact { request } -> {
             blocks? |analyze_cmd|::run_artifact(request);
         },
-        |args|::Invocation::AnalyzeSource { request } -> {
+        |invocation|::Invocation::AnalyzeSource { request } -> {
             blocks? |analyze_cmd|::run_source(@work.inputs, request);
         },
-        |args|::Invocation::ComplexityHelp -> {
+        |invocation|::Invocation::ComplexityHelp -> {
             |usage|::complexity(false);
         },
-        |args|::Invocation::ComplexityUsage { reason, length } -> {
+        |invocation|::Invocation::ComplexityUsage { reason, length } -> {
             |usage|::complexity_error(reason, @work.argument[..], length);
-            |process_exit|::ProcessExit::exit_process(|cmd_policies|::USAGE_ERROR_EXIT);
+            |process_exit|::ProcessExit::exit_process(|command_policies|::USAGE_ERROR_EXIT);
         },
-        |args|::Invocation::ComplexitySource { request } -> {
+        |invocation|::Invocation::ComplexitySource { request } -> {
             let code: i32 = blocks? |complexity_cmd|::run(@work.inputs, request);
             match code == 0i32 {
                 true -> {},
@@ -300,22 +300,22 @@ machine execute(
                 }
             };
         },
-        |args|::Invocation::RewriteHelp -> {
+        |invocation|::Invocation::RewriteHelp -> {
             |usage|::rewrite(false);
         },
-        |args|::Invocation::RewriteUsage -> {
+        |invocation|::Invocation::RewriteUsage -> {
             |usage|::rewrite(true);
             |process_exit|::ProcessExit::exit_process(2);
         },
-        |args|::Invocation::RewriteUnknownRule { length } -> {
+        |invocation|::Invocation::RewriteUnknownRule { length } -> {
             |usage|::rewrite_rule_error("unknown", @work.argument[..], length);
             |process_exit|::ProcessExit::exit_process(2);
         },
-        |args|::Invocation::RewriteDuplicateRule { length } -> {
+        |invocation|::Invocation::RewriteDuplicateRule { length } -> {
             |usage|::rewrite_rule_error("duplicate", @work.argument[..], length);
             |process_exit|::ProcessExit::exit_process(2);
         },
-        |args|::Invocation::RewriteSource { request } -> {
+        |invocation|::Invocation::RewriteSource { request } -> {
             let code: i32 = blocks? |rewrite_cmd|::run(@work.inputs, request);
             match code == 0i32 {
                 true -> {},
@@ -324,79 +324,79 @@ machine execute(
                 }
             };
         },
-        |args|::Invocation::MissingSource -> {
-            |err|::ErrorConsole::write_line("missing source command");
+        |invocation|::Invocation::MissingSource -> {
+            |stderr|::ErrorConsole::write_line("missing source command");
             |usage|::source(true);
-            |process_exit|::ProcessExit::exit_process(|cmd_policies|::USAGE_ERROR_EXIT);
+            |process_exit|::ProcessExit::exit_process(|command_policies|::USAGE_ERROR_EXIT);
         },
-        |args|::Invocation::UnknownSource { length } -> {
-            |err|::ErrorConsole::write("unknown source command `");
+        |invocation|::Invocation::UnknownSource { length } -> {
+            |stderr|::ErrorConsole::write("unknown source command `");
             match length <= work.argument.length {
                 true -> {
-                    |err|::ErrorConsole::write(@work.argument[0..length]);
+                    |stderr|::ErrorConsole::write(@work.argument[0..length]);
                 },
                 false -> {}
             };
-            |err|::ErrorConsole::write_line("`");
+            |stderr|::ErrorConsole::write_line("`");
             |usage|::source(true);
-            |process_exit|::ProcessExit::exit_process(|cmd_policies|::USAGE_ERROR_EXIT);
+            |process_exit|::ProcessExit::exit_process(|command_policies|::USAGE_ERROR_EXIT);
         },
-        |args|::Invocation::PsiHelp -> {
+        |invocation|::Invocation::PsiHelp -> {
             |usage|::psi_inspect(false);
         },
-        |args|::Invocation::MissingPsi -> {
-            |err|::ErrorConsole::write_line("missing psi command");
+        |invocation|::Invocation::MissingPsi -> {
+            |stderr|::ErrorConsole::write_line("missing psi command");
             |usage|::psi_inspect(true);
-            |process_exit|::ProcessExit::exit_process(|cmd_policies|::USAGE_ERROR_EXIT);
+            |process_exit|::ProcessExit::exit_process(|command_policies|::USAGE_ERROR_EXIT);
         },
-        |args|::Invocation::UnknownPsi { length } -> {
-            |err|::ErrorConsole::write("unknown psi command `");
+        |invocation|::Invocation::UnknownPsi { length } -> {
+            |stderr|::ErrorConsole::write("unknown psi command `");
             match length <= work.argument.length {
                 true -> {
-                    |err|::ErrorConsole::write(@work.argument[0..length]);
+                    |stderr|::ErrorConsole::write(@work.argument[0..length]);
                 },
                 false -> {}
             };
-            |err|::ErrorConsole::write_line("`");
+            |stderr|::ErrorConsole::write_line("`");
             |usage|::psi_inspect(true);
-            |process_exit|::ProcessExit::exit_process(|cmd_policies|::USAGE_ERROR_EXIT);
+            |process_exit|::ProcessExit::exit_process(|command_policies|::USAGE_ERROR_EXIT);
         },
-        |args|::Invocation::InspectHelp -> {
+        |invocation|::Invocation::InspectHelp -> {
             |usage|::psi_inspect(false);
         },
-        |args|::Invocation::InspectUsage { reason } -> {
-            |err|::ErrorConsole::write_line(inspect_usage_message(reason));
+        |invocation|::Invocation::InspectUsage { reason } -> {
+            |stderr|::ErrorConsole::write_line(inspect_usage_message(reason));
             |usage|::psi_inspect(true);
-            |process_exit|::ProcessExit::exit_process(|cmd_policies|::USAGE_ERROR_EXIT);
+            |process_exit|::ProcessExit::exit_process(|command_policies|::USAGE_ERROR_EXIT);
         },
-        |args|::Invocation::InspectArtifact { length, has_max_bytes, max_bytes, profile_kind, profile_arg_index } -> {
+        |invocation|::Invocation::InspectArtifact { length, has_max_bytes, max_bytes, profile_kind, profile_arg_index } -> {
             match length <= work.argument.length {
                 false -> {
-                    |err|::ErrorConsole::write_line("omega: could not read a complete command-line argument");
+                    |stderr|::ErrorConsole::write_line("omega: could not read a complete command-line argument");
                     |process_exit|::ProcessExit::exit_process(1);
                 },
                 true -> {
-                    let profile_req: |inspect_cmd|::ProfileRequest = match profile_kind {
-                        |args|::ProfileActionKind::None -> |inspect_cmd|::ProfileRequest::None,
-                        |args|::ProfileActionKind::Emit -> |inspect_cmd|::ProfileRequest::Emit { arg_index: profile_arg_index },
-                        |args|::ProfileActionKind::Verify -> |inspect_cmd|::ProfileRequest::Verify { arg_index: profile_arg_index }
+                    let profile_request: |inspect_cmd|::ProfileRequest = match profile_kind {
+                        |invocation|::ProfileActionKind::None -> |inspect_cmd|::ProfileRequest::None,
+                        |invocation|::ProfileActionKind::Emit -> |inspect_cmd|::ProfileRequest::Emit { arg_index: profile_arg_index },
+                        |invocation|::ProfileActionKind::Verify -> |inspect_cmd|::ProfileRequest::Verify { arg_index: profile_arg_index }
                     };
-                    blocks? |inspect_cmd|::run_artifact(@work.argument[0..length], has_max_bytes, max_bytes, profile_req);
+                    blocks? |inspect_cmd|::run_artifact(@work.argument[0..length], has_max_bytes, max_bytes, profile_request);
                 }
             }
         },
-        |args|::Invocation::InspectSource { request } -> {
+        |invocation|::Invocation::InspectSource { request } -> {
             blocks? |inspect_cmd|::run_source(@work.inputs, request);
         },
-        |args|::Invocation::RunHelp -> {
+        |invocation|::Invocation::RunHelp -> {
             |usage|::run(false);
         },
-        |args|::Invocation::RunUsage { reason } -> {
-            |err|::ErrorConsole::write_line(run_usage_message(reason));
+        |invocation|::Invocation::RunUsage { reason } -> {
+            |stderr|::ErrorConsole::write_line(run_usage_message(reason));
             |usage|::run(true);
-            |process_exit|::ProcessExit::exit_process(|cmd_policies|::USAGE_ERROR_EXIT);
+            |process_exit|::ProcessExit::exit_process(|command_policies|::USAGE_ERROR_EXIT);
         },
-        |args|::Invocation::RunSource { length, options, tests } -> {
+        |invocation|::Invocation::RunSource { length, options, tests } -> {
             match length <= work.argument.length {
                 false -> |process_exit|::ProcessExit::exit_process(1),
                 true -> {
@@ -406,10 +406,10 @@ machine execute(
                 }
             }
         },
-        |args|::Invocation::RunArtifact { length, has_max_bytes, max_bytes, has_trusted_artifact, trusted_arg_index, options } -> {
+        |invocation|::Invocation::RunArtifact { length, has_max_bytes, max_bytes, has_trusted_artifact, trusted_arg_index, options } -> {
             match length <= work.argument.length {
                 false -> {
-                    |err|::ErrorConsole::write_line("omega: could not read a complete command-line argument");
+                    |stderr|::ErrorConsole::write_line("omega: could not read a complete command-line argument");
                     |process_exit|::ProcessExit::exit_process(1);
                 },
                 true -> {
@@ -426,66 +426,66 @@ machine execute(
                 }
             }
         },
-        |args|::Invocation::ReadError -> {
-            |err|::ErrorConsole::write_line("omega: could not read a complete command-line argument");
+        |invocation|::Invocation::ReadError -> {
+            |stderr|::ErrorConsole::write_line("omega: could not read a complete command-line argument");
             |process_exit|::ProcessExit::exit_process(1);
         },
-        |args|::Invocation::PackagesGuide -> {
+        |invocation|::Invocation::PackagesGuide -> {
             |usage|::packages_guide(false);
         },
-        |args|::Invocation::PackagesHelp -> {
+        |invocation|::Invocation::PackagesHelp -> {
             |usage|::packages_usage(false);
         },
-        |args|::Invocation::PackagesHelpAdd -> {
+        |invocation|::Invocation::PackagesHelpAdd -> {
             |usage|::packages_help_add(false);
         },
-        |args|::Invocation::PackagesHelpUpdate -> {
+        |invocation|::Invocation::PackagesHelpUpdate -> {
             |usage|::packages_help_update(false);
         },
-        |args|::Invocation::PackagesHelpUsage -> {
+        |invocation|::Invocation::PackagesHelpUsage -> {
             |usage|::packages_help_usage(true);
-            |process_exit|::ProcessExit::exit_process(|cmd_policies|::USAGE_ERROR_EXIT);
+            |process_exit|::ProcessExit::exit_process(|command_policies|::USAGE_ERROR_EXIT);
         },
-        |args|::Invocation::UnknownPackages { length } -> {
-            |err|::ErrorConsole::write("unknown packages command `");
+        |invocation|::Invocation::UnknownPackages { length } -> {
+            |stderr|::ErrorConsole::write("unknown packages command `");
             match length <= work.argument.length {
                 true -> {
-                    |err|::ErrorConsole::write(@work.argument[0..length]);
+                    |stderr|::ErrorConsole::write(@work.argument[0..length]);
                 },
                 false -> {}
             };
-            |err|::ErrorConsole::write_line("`");
+            |stderr|::ErrorConsole::write_line("`");
             |usage|::packages_usage(true);
-            |process_exit|::ProcessExit::exit_process(|cmd_policies|::USAGE_ERROR_EXIT);
+            |process_exit|::ProcessExit::exit_process(|command_policies|::USAGE_ERROR_EXIT);
         },
-        |args|::Invocation::PackagesInstallHelp -> {
+        |invocation|::Invocation::PackagesInstallHelp -> {
             |usage|::packages_install(false);
         },
-        |args|::Invocation::PackagesUpdateHelp -> {
+        |invocation|::Invocation::PackagesUpdateHelp -> {
             |usage|::packages_update(false);
         },
-        |args|::Invocation::PackagesAuditHelp -> {
+        |invocation|::Invocation::PackagesAuditHelp -> {
             |usage|::packages_audit(false);
         },
-        |args|::Invocation::PackagesInstallUsage { reason } -> {
-            |err|::ErrorConsole::write_line(packages_usage_message(reason));
+        |invocation|::Invocation::PackagesInstallUsage { reason } -> {
+            |stderr|::ErrorConsole::write_line(packages_usage_message(reason));
             |usage|::packages_install(true);
-            |process_exit|::ProcessExit::exit_process(|cmd_policies|::USAGE_ERROR_EXIT);
+            |process_exit|::ProcessExit::exit_process(|command_policies|::USAGE_ERROR_EXIT);
         },
-        |args|::Invocation::PackagesUpdateUsage { reason } -> {
-            |err|::ErrorConsole::write_line(packages_usage_message(reason));
+        |invocation|::Invocation::PackagesUpdateUsage { reason } -> {
+            |stderr|::ErrorConsole::write_line(packages_usage_message(reason));
             |usage|::packages_update(true);
-            |process_exit|::ProcessExit::exit_process(|cmd_policies|::USAGE_ERROR_EXIT);
+            |process_exit|::ProcessExit::exit_process(|command_policies|::USAGE_ERROR_EXIT);
         },
-        |args|::Invocation::PackagesAuditUsage { reason } -> {
-            |err|::ErrorConsole::write_line(packages_usage_message(reason));
+        |invocation|::Invocation::PackagesAuditUsage { reason } -> {
+            |stderr|::ErrorConsole::write_line(packages_usage_message(reason));
             |usage|::packages_audit(true);
-            |process_exit|::ProcessExit::exit_process(|cmd_policies|::USAGE_ERROR_EXIT);
+            |process_exit|::ProcessExit::exit_process(|command_policies|::USAGE_ERROR_EXIT);
         },
-        |args|::Invocation::PackagesAuditProject { has_project, project_length, details, offline, allow_network, allow_program_launch, build_dir_mapping_count, build_input_count } -> {
+        |invocation|::Invocation::PackagesAuditProject { has_project, project_length, details, offline, allow_network, allow_program_launch, build_dir_mapping_count, build_input_count } -> {
             match !has_project || project_length <= work.argument.length {
                 false -> {
-                    |err|::ErrorConsole::write_line("omega: could not read a complete command-line argument");
+                    |stderr|::ErrorConsole::write_line("omega: could not read a complete command-line argument");
                     |process_exit|::ProcessExit::exit_process(1);
                 },
                 true -> {
@@ -497,7 +497,7 @@ machine execute(
                     match targets.ok && targets.count <= targets.profiles.length {
                         false -> {
                             |usage|::packages_audit(true);
-                            |process_exit|::ProcessExit::exit_process(|cmd_policies|::USAGE_ERROR_EXIT);
+                            |process_exit|::ProcessExit::exit_process(|command_policies|::USAGE_ERROR_EXIT);
                         },
                         true ->
                             blocks? |packages_cmd|::run_project_audit(
@@ -515,10 +515,10 @@ machine execute(
                 }
             }
         },
-        |args|::Invocation::PackagesAuditSource { is_git, locator_length, has_rev, rev_offset, rev_length } -> {
+        |invocation|::Invocation::PackagesAuditSource { is_git, locator_length, has_rev, rev_offset, rev_length } -> {
             match locator_length <= work.argument.length && (!has_rev || (rev_offset <= work.inputs.arguments.bytes.length && rev_length <= work.inputs.arguments.bytes.length - rev_offset)) {
                 false -> {
-                    |err|::ErrorConsole::write_line("omega: could not read a complete command-line argument");
+                    |stderr|::ErrorConsole::write_line("omega: could not read a complete command-line argument");
                     |process_exit|::ProcessExit::exit_process(1);
                 },
                 true -> {
@@ -530,10 +530,10 @@ machine execute(
                 }
             }
         },
-        |args|::Invocation::PackagesCommandRun { selection, resume, discard_review, has_project, project_length, allow_network, allow_program_launch, build_dir_mapping_count, build_input_count } -> {
+        |invocation|::Invocation::PackagesCommandRun { selection, resume, discard_review, has_project, project_length, allow_network, allow_program_launch, build_dir_mapping_count, build_input_count } -> {
             match !has_project || project_length <= work.argument.length {
                 false -> {
-                    |err|::ErrorConsole::write_line("omega: could not read a complete command-line argument");
+                    |stderr|::ErrorConsole::write_line("omega: could not read a complete command-line argument");
                     |process_exit|::ProcessExit::exit_process(1);
                 },
                 true -> {
@@ -548,7 +548,7 @@ machine execute(
                                 true -> |usage|::packages_update(true),
                                 false -> |usage|::packages_install(true)
                             };
-                            |process_exit|::ProcessExit::exit_process(|cmd_policies|::USAGE_ERROR_EXIT);
+                            |process_exit|::ProcessExit::exit_process(|command_policies|::USAGE_ERROR_EXIT);
                         },
                         true ->
                             blocks? |packages_cmd|::run_package_command(
@@ -568,11 +568,11 @@ machine execute(
                 }
             }
         },
-        |args|::Invocation::ParseSource { length } -> {
+        |invocation|::Invocation::ParseSource { length } -> {
             let success: bool8 = match length <= work.argument.length {
                 true -> blocks? |parse_cmd|::run(@work.argument[0..length]),
                 false -> {
-                    |err|::ErrorConsole::write_line("omega: invalid source path length");
+                    |stderr|::ErrorConsole::write_line("omega: invalid source path length");
                     false
                 }
             };
@@ -594,91 +594,93 @@ machine build_usage_error(
 {
     match reason {
         |compile|::BuildRefusal::Duplicate { length } -> {
-            |err|::ErrorConsole::write("duplicate ");
+            |stderr|::ErrorConsole::write("duplicate ");
             match length <= argument.length {
-                true -> |err|::ErrorConsole::write_line(@argument[..length]),
+                true -> |stderr|::ErrorConsole::write_line(@argument[..length]),
                 false -> {}
             };
         },
         |compile|::BuildRefusal::Extra { length } -> {
-            |err|::ErrorConsole::write("unexpected extra argument `");
+            |stderr|::ErrorConsole::write("unexpected extra argument `");
             match length <= argument.length {
-                true -> |err|::ErrorConsole::write(@argument[..length]),
+                true -> |stderr|::ErrorConsole::write(@argument[..length]),
                 false -> {}
             };
-            |err|::ErrorConsole::write_line("`");
+            |stderr|::ErrorConsole::write_line("`");
         },
         |compile|::BuildRefusal::UnknownOption { length } -> |usage|::write_option_error(argument, length),
-        |compile|::BuildRefusal::MissingPsi -> |err|::ErrorConsole::write_line("--emit-psi requires a value"),
-        |compile|::BuildRefusal::InvalidPsi -> |err|::ErrorConsole::write_line("--emit-psi requires a nonempty value, not an option"),
-        |compile|::BuildRefusal::PsiExtension -> |err|::ErrorConsole::write_line("--emit-psi requires a .psi output file"),
-        |compile|::BuildRefusal::MissingQuota -> |err|::ErrorConsole::write_line("--max-psi-output-bytes requires a value"),
-        |compile|::BuildRefusal::InvalidQuota -> |err|::ErrorConsole::write_line("--max-psi-output-bytes requires a nonempty value, not an option"),
-        |compile|::BuildRefusal::QuotaNumber -> |err|::ErrorConsole::write_line("--max-psi-output-bytes requires a nonnegative integer byte count"),
-        |compile|::BuildRefusal::QuotaNeedsPsi -> |err|::ErrorConsole::write_line("--max-psi-output-bytes requires --emit-psi"),
+        |compile|::BuildRefusal::MissingPsi -> |stderr|::ErrorConsole::write_line("--emit-psi requires a value"),
+        |compile|::BuildRefusal::InvalidPsi -> |stderr|::ErrorConsole::write_line("--emit-psi requires a nonempty value, not an option"),
+        |compile|::BuildRefusal::PsiExtension -> |stderr|::ErrorConsole::write_line("--emit-psi requires a .psi output file"),
+        |compile|::BuildRefusal::MissingQuota -> |stderr|::ErrorConsole::write_line("--max-psi-output-bytes requires a value"),
+        |compile|::BuildRefusal::InvalidQuota -> |stderr|::ErrorConsole::write_line("--max-psi-output-bytes requires a nonempty value, not an option"),
+        |compile|::BuildRefusal::QuotaNumber -> |stderr|::ErrorConsole::write_line("--max-psi-output-bytes requires a nonnegative integer byte count"),
+        |compile|::BuildRefusal::QuotaNeedsPsi -> |stderr|::ErrorConsole::write_line("--max-psi-output-bytes requires --emit-psi"),
         |compile|::BuildRefusal::PsiWithDirectory ->
-            |err|::ErrorConsole::write_line("--emit-psi saves one file for one source compilation; supply the output path directly"),
+            |stderr|::ErrorConsole::write_line("--emit-psi saves one file for one source compilation; supply the output path directly"),
         |compile|::BuildRefusal::PsiWithCheck ->
-            |err|::ErrorConsole::write_line("--emit-psi requests a portable product and cannot take native installation assumptions or --check"),
-        |compile|::BuildRefusal::MissingReport -> |err|::ErrorConsole::write_line("--report-file requires a path"),
-        |compile|::BuildRefusal::MissingDirectory -> |err|::ErrorConsole::write_line("--build-dir requires a directory"),
-        |compile|::BuildRefusal::MissingTarget -> |err|::ErrorConsole::write_line("--target requires a value"),
-        |compile|::BuildRefusal::InvalidTarget -> |err|::ErrorConsole::write_line("--target requires a nonempty value, not an option"),
-        |compile|::BuildRefusal::FloorOnly -> |err|::ErrorConsole::write_line("--floor-only requires --check"),
-        |compile|::BuildRefusal::Verify -> |err|::ErrorConsole::write_line("--verify requires --check"),
-        |compile|::BuildRefusal::MissingRoot -> |err|::ErrorConsole::write_line("missing root Omega source or Psi path"),
-        |compile|::BuildRefusal::CompareTests -> |err|::ErrorConsole::write_line("--compare-tests requires a source build that runs its registered tests"),
-        |compile|::BuildRefusal::Tests -> |err|::ErrorConsole::write_line("--tests requires a source build that runs its registered tests"),
-        |compile|::BuildRefusal::MissingTrust -> |err|::ErrorConsole::write_line("--trusted-artifact requires a value"),
-        |compile|::BuildRefusal::InvalidTrust -> |err|::ErrorConsole::write_line("--trusted-artifact requires a nonempty value, not an option"),
+            |stderr|::ErrorConsole::write_line("--emit-psi requests a portable product and cannot take native installation assumptions or --check"),
+        |compile|::BuildRefusal::MissingReport -> |stderr|::ErrorConsole::write_line("--report-file requires a path"),
+        |compile|::BuildRefusal::MissingDirectory -> |stderr|::ErrorConsole::write_line("--build-dir requires a directory"),
+        |compile|::BuildRefusal::MissingTarget -> |stderr|::ErrorConsole::write_line("--target requires a value"),
+        |compile|::BuildRefusal::InvalidTarget -> |stderr|::ErrorConsole::write_line("--target requires a nonempty value, not an option"),
+        |compile|::BuildRefusal::FloorOnly -> |stderr|::ErrorConsole::write_line("--floor-only requires --check"),
+        |compile|::BuildRefusal::Verify -> |stderr|::ErrorConsole::write_line("--verify requires --check"),
+        |compile|::BuildRefusal::MissingRoot -> |stderr|::ErrorConsole::write_line("missing root Omega source or Psi path"),
+        |compile|::BuildRefusal::CompareTests -> |stderr|::ErrorConsole::write_line("--compare-tests requires a source build that runs its registered tests"),
+        |compile|::BuildRefusal::Tests -> |stderr|::ErrorConsole::write_line("--tests requires a source build that runs its registered tests"),
+        |compile|::BuildRefusal::MissingTrust -> |stderr|::ErrorConsole::write_line("--trusted-artifact requires a value"),
+        |compile|::BuildRefusal::InvalidTrust -> |stderr|::ErrorConsole::write_line("--trusted-artifact requires a nonempty value, not an option"),
         |compile|::BuildRefusal::MalformedDigest ->
-            |err|::ErrorConsole::write_line("--trusted-artifact requires the 64 hexadecimal digits issued by the trusted producer"),
-        |compile|::BuildRefusal::MissingInputLimit -> |err|::ErrorConsole::write_line("--max-psi-input-bytes requires a value"),
-        |compile|::BuildRefusal::InvalidInputLimit -> |err|::ErrorConsole::write_line("--max-psi-input-bytes requires a nonempty value, not an option"),
-        |compile|::BuildRefusal::InputLimitNumber -> |err|::ErrorConsole::write_line("--max-psi-input-bytes requires a nonnegative integer byte count"),
-        |compile|::BuildRefusal::InputLimitNeedsPsi -> |err|::ErrorConsole::write_line("--max-psi-input-bytes applies to a saved .psi program"),
-        |compile|::BuildRefusal::TrustNeedsPsi -> |err|::ErrorConsole::write_line("--trusted-artifact applies to a saved .psi program"),
+            |stderr|::ErrorConsole::write_line("--trusted-artifact requires the 64 hexadecimal digits issued by the trusted producer"),
+        |compile|::BuildRefusal::MissingInputLimit -> |stderr|::ErrorConsole::write_line("--max-psi-input-bytes requires a value"),
+        |compile|::BuildRefusal::InvalidInputLimit -> |stderr|::ErrorConsole::write_line("--max-psi-input-bytes requires a nonempty value, not an option"),
+        |compile|::BuildRefusal::InputLimitNumber -> |stderr|::ErrorConsole::write_line("--max-psi-input-bytes requires a nonnegative integer byte count"),
+        |compile|::BuildRefusal::InputLimitNeedsPsi -> |stderr|::ErrorConsole::write_line("--max-psi-input-bytes applies to a saved .psi program"),
+        |compile|::BuildRefusal::TrustNeedsPsi -> |stderr|::ErrorConsole::write_line("--trusted-artifact applies to a saved .psi program"),
         |compile|::BuildRefusal::SavedFlags ->
-            |err|::ErrorConsole::write_line("saved Psi compilation accepts --trusted-artifact, --max-psi-input-bytes, --target and --build-dir"),
+            |stderr|::ErrorConsole::write_line("saved Psi compilation accepts --trusted-artifact, --max-psi-input-bytes, --target and --build-dir"),
         |compile|::BuildRefusal::SavedSource ->
-            |err|::ErrorConsole::write_line("omega build requires an Omega source Build; compile a saved .psi program with omega --trusted-artifact <manifest-id> <program.psi>"),
-        |compile|::BuildRefusal::RequiresBuild -> |err|::ErrorConsole::write_line("native source compilation requires `omega build <root.omg>`"),
-        |compile|::BuildRefusal::CheckOnly -> |err|::ErrorConsole::write_line("use omega --check to check source without building an artifact"),
-        |compile|::BuildRefusal::CheckWithOptimizationRollback -> |err|::ErrorConsole::write_line("--check does not accept optimization rollback"),
-        |compile|::BuildRefusal::MissingDisableOptimization -> |err|::ErrorConsole::write_line("--disable-optimization requires a value"),
+            |stderr|::ErrorConsole::write_line("omega build requires an Omega source Build; compile a saved .psi program with omega --trusted-artifact <manifest-id> <program.psi>"),
+        |compile|::BuildRefusal::RequiresBuild -> |stderr|::ErrorConsole::write_line("native source compilation requires `omega build <root.omg>`"),
+        |compile|::BuildRefusal::CheckOnly -> |stderr|::ErrorConsole::write_line("use omega --check to check source without building an artifact"),
+        |compile|::BuildRefusal::CheckWithOptimizationRollback -> |stderr|::ErrorConsole::write_line("--check does not accept optimization rollback"),
+        |compile|::BuildRefusal::MissingDisableOptimization -> |stderr|::ErrorConsole::write_line("--disable-optimization requires a value"),
         |compile|::BuildRefusal::InvalidDisableOptimization ->
-            |err|::ErrorConsole::write_line("--disable-optimization requires a nonempty value, not an option"),
-        |compile|::BuildRefusal::DuplicateOptimization -> |err|::ErrorConsole::write_line("duplicate optimization rule for --disable-optimization"),
+            |stderr|::ErrorConsole::write_line("--disable-optimization requires a nonempty value, not an option"),
+        |compile|::BuildRefusal::DuplicateOptimization -> |stderr|::ErrorConsole::write_line("duplicate optimization rule for --disable-optimization"),
         |compile|::BuildRefusal::UnknownOptimization { length } -> {
-            |err|::ErrorConsole::write("unknown optimization rule `");
+            |stderr|::ErrorConsole::write("unknown optimization rule `");
             match length <= argument.length {
-                true -> |err|::ErrorConsole::write(@argument[..length]),
+                true -> |stderr|::ErrorConsole::write(@argument[..length]),
                 false -> {}
             };
-            |err|::ErrorConsole::write_line("` for --disable-optimization");
+            |stderr|::ErrorConsole::write_line("` for --disable-optimization");
         },
-        |compile|::BuildRefusal::MissingValidator -> |err|::ErrorConsole::write_line("--validator requires a value"),
-        |compile|::BuildRefusal::InvalidValidator -> |err|::ErrorConsole::write_line("--validator requires a nonempty value, not an option"),
+        |compile|::BuildRefusal::MissingValidator -> |stderr|::ErrorConsole::write_line("--validator requires a value"),
+        |compile|::BuildRefusal::InvalidValidator -> |stderr|::ErrorConsole::write_line("--validator requires a nonempty value, not an option"),
         |compile|::BuildRefusal::UnknownValidator { length } -> {
-            |err|::ErrorConsole::write("unknown stage validator `");
+            |stderr|::ErrorConsole::write("unknown stage validator `");
             match length <= argument.length {
-                true -> |err|::ErrorConsole::write(@argument[..length]),
+                true -> |stderr|::ErrorConsole::write(@argument[..length]),
                 false -> {}
             };
-            |err|::ErrorConsole::write_line("`");
+            |stderr|::ErrorConsole::write_line("`");
         },
-        |compile|::BuildRefusal::MissingProfile -> |err|::ErrorConsole::write_line("--profile requires a name"),
-        |compile|::BuildRefusal::InvalidProfile -> |err|::ErrorConsole::write_line("--profile requires a nonempty name, not an option"),
-        |compile|::BuildRefusal::MissingTestSelector -> |err|::ErrorConsole::write_line("test selector requires a nonempty UTF-8 name"),
+        |compile|::BuildRefusal::MissingProfile -> |stderr|::ErrorConsole::write_line("--profile requires a name"),
+        |compile|::BuildRefusal::InvalidProfile -> |stderr|::ErrorConsole::write_line("--profile requires a nonempty name, not an option"),
+        |compile|::BuildRefusal::MissingTestSelector -> |stderr|::ErrorConsole::write_line("test selector requires a nonempty UTF-8 name"),
         |compile|::BuildRefusal::TestSelectorsRequireTests ->
-            |err|::ErrorConsole::write_line("--group, --tag, and --exclude-tag require --tests or --compare-tests"),
-        |compile|::BuildRefusal::MissingWorkBudget -> |err|::ErrorConsole::write_line("--psi-work-budget requires a positive u64"),
-        |compile|::BuildRefusal::InvalidWorkBudget -> |err|::ErrorConsole::write_line("--psi-work-budget requires a positive u64"),
-        |compile|::BuildRefusal::WorkBudgetRequiresTests -> |err|::ErrorConsole::write_line("--psi-work-budget requires --tests or --compare-tests on a build"),
-        |compile|::BuildRefusal::MissingBuildDirectoryMapping -> |err|::ErrorConsole::write_line("build directory mapping requires a <host::/guest> value"),
-        |compile|::BuildRefusal::InvalidBuildDirectoryMapping -> |err|::ErrorConsole::write_line("build directory mapping must be formatted as <host::/guest>"),
-        |compile|::BuildRefusal::MissingGrantValue -> |err|::ErrorConsole::write_line("Build grant option requires a value"),
-        |compile|::BuildRefusal::InvalidGrantService -> |err|::ErrorConsole::write_line("--allow requires Network or ProgramLaunch"),
-        |compile|::BuildRefusal::InvalidGrantCombination -> |err|::ErrorConsole::write_line("invalid Build grant option combination")
+            |stderr|::ErrorConsole::write_line("--group, --tag, and --exclude-tag require --tests or --compare-tests"),
+        |compile|::BuildRefusal::MissingWorkBudget -> |stderr|::ErrorConsole::write_line("--psi-work-budget requires a positive u64"),
+        |compile|::BuildRefusal::InvalidWorkBudget -> |stderr|::ErrorConsole::write_line("--psi-work-budget requires a positive u64"),
+        |compile|::BuildRefusal::WorkBudgetRequiresTests ->
+            |stderr|::ErrorConsole::write_line("--psi-work-budget requires --tests or --compare-tests on a build"),
+        |compile|::BuildRefusal::MissingBuildDirectoryMapping -> |stderr|::ErrorConsole::write_line("build directory mapping requires a <host::/guest> value"),
+        |compile|::BuildRefusal::InvalidBuildDirectoryMapping ->
+            |stderr|::ErrorConsole::write_line("build directory mapping must be formatted as <host::/guest>"),
+        |compile|::BuildRefusal::MissingGrantValue -> |stderr|::ErrorConsole::write_line("Build grant option requires a value"),
+        |compile|::BuildRefusal::InvalidGrantService -> |stderr|::ErrorConsole::write_line("--allow requires Network or ProgramLaunch"),
+        |compile|::BuildRefusal::InvalidGrantCombination -> |stderr|::ErrorConsole::write_line("invalid Build grant option combination")
     };
 }

@@ -9,32 +9,32 @@
 //   `optimization-unit-semantics/` (`native_optimization_unit_semantics`),
 //   `verified-optimization-input/` (`backend_verified_optimization_input`)
 
-use {backend_verified_optimization_input}/borrowed_storage.omg as vbs;
-use {backend_verified_optimization_input}/emission_admission.omg as vea;
-use {backend_verified_optimization_input}/private_entries.omg as vpe;
-use {backend_verified_optimization_input}/verified_optimization_input.omg as voi;
-use {function_identity}/function_identity.omg as fi;
+use {backend_verified_optimization_input}/borrowed_storage.omg;
+use {backend_verified_optimization_input}/emission_admission.omg;
+use {backend_verified_optimization_input}/private_entries.omg;
+use {backend_verified_optimization_input}/verified_optimization_input.omg;
+use {function_identity}/function_identity.omg;
 use {native_optimization_unit}/graph/dominance.omg as odom;
-use abstract_operation_program.omg as ir;
+use abstract_operation_program.omg;
 use operations/calls.omg;
-use operations/control_flow.omg as cf;
-use semantics/atomic_coherence.omg as ac;
+use operations/control_flow.omg;
+use semantics/atomic_coherence.omg;
 use semantics/quotients.omg as quot;
-use semantics/storage_mutations.omg as sm;
-use {native_optimization_unit}/graph/graph_queries.omg as ogq;
-use {native_optimization_unit}/identity/identity_and_unoptimized.omg as oiu;
+use semantics/storage_mutations.omg;
+use {native_optimization_unit}/graph/graph_queries.omg;
+use {native_optimization_unit}/identity/identity_and_unoptimized.omg;
 use {native_optimization_unit}/identity/operation_and_unit_identity.omg as ooui;
-use {native_optimization_unit}/graph/proof_and_graph.omg as opg;
-use {native_optimization_unit}/identity/proposition_identity.omg as opi;
+use {native_optimization_unit}/graph/proof_and_graph.omg;
+use {native_optimization_unit}/identity/proposition_identity.omg;
 use {native_optimization_unit}/graph/seed_construction.omg as oseed;
 use {native_optimization_unit_semantics}/cleanup_and_callable_contracts.omg as ocln;
 use {native_optimization_unit_semantics}/results_and_case_conditions.omg as ores;
 use {native_optimization_unit_semantics}/storage_and_access.omg as osto;
 use {native_optimization_unit_semantics}/unit_flow_adapter.omg as oadp;
-use {native_optimization_unit_semantics}/unit_flow_operations_and_calls.omg as ous;
-use {operation_operands}/place_facts.omg as opf;
+use {native_optimization_unit_semantics}/unit_flow_operations_and_calls.omg;
+use {operation_operands}/place_facts.omg;
 use place_facts.omg as pf;
-use {wire}/hashes/digest_encoder.omg as de;
+use {wire}/hashes/digest_encoder.omg;
 
 public data UnitFunctionAndSeedSummary [copy] {
     function_found: bool8;
@@ -66,33 +66,33 @@ public data BorrowedStorageAndEmissionSummary [copy] {
 public machine slot_kind_tracks_views_or_references(
     slot_kind: u8
 ) -> bool8 {
-    |ous|::slot_kind_tracks_views(slot_kind) || |ous|::slot_kind_tracks_references(slot_kind)
+    |unit_flow_operations_and_calls|::slot_kind_tracks_views(slot_kind) || |unit_flow_operations_and_calls|::slot_kind_tracks_references(slot_kind)
 }
 
 public machine slot_kind_accepts_type_row(
     slot_kind: u8,
-    type_row: |ous|::StructuralTypeMetadataRow
+    type_row: |unit_flow_operations_and_calls|::StructuralTypeMetadataRow
 ) -> bool8 {
-    |ous|::slot_kind_is_slot(slot_kind, type_row)
+    |unit_flow_operations_and_calls|::slot_kind_is_slot(slot_kind, type_row)
 }
 
 public machine verified_input_lowering_context_status(
-    state: |voi|::VerifiedOptInputState,
+    state: |verified_optimization_input|::VerifiedOptInputState,
     plan_psi_digest: u64,
     plan_entry_id: u64,
     artifact_psi_digest: u64,
     target_id: u64
 ) -> u8 {
-    |voi|::require_lowering_context(state, plan_psi_digest, plan_entry_id, artifact_psi_digest, target_id)
+    |verified_optimization_input|::require_lowering_context(state, plan_psi_digest, plan_entry_id, artifact_psi_digest, target_id)
 }
 
 public machine verified_input_exclusions_scope_status(
-    state: |voi|::VerifiedOptInputState,
+    state: |verified_optimization_input|::VerifiedOptInputState,
     has_semantic_exclusions: bool8,
     providers_digest: u64,
     profile_target_id: u64
 ) -> u8 {
-    |voi|::validate_behavior_exclusions_scope(state, has_semantic_exclusions, providers_digest, profile_target_id)
+    |verified_optimization_input|::validate_behavior_exclusions_scope(state, has_semantic_exclusions, providers_digest, profile_target_id)
 }
 
 // Wires `optimization_unit/dominance`.
@@ -139,11 +139,11 @@ public machine solve_optimization_unit_dominance(
 
 // Wires `optimization_unit/{graph_queries, seed_construction}`.
 public machine lookup_unit_function_and_seed_order(
-    functions: @[|ogq|::FunctionIndexRow],
+    functions: @[|graph_queries|::FunctionIndexRow],
     machine_ids: @[u64],
     target_machine_id: u64
 ) -> UnitFunctionAndSeedSummary {
-    let found: |ogq|::OptIndex = |ogq|::function_index(functions, target_machine_id);
+    let found: |graph_queries|::OptIndex = |graph_queries|::function_index(functions, target_machine_id);
     let order: |oseed|::SeedOrderCheck = |oseed|::validate_unit_machine_order(machine_ids);
     UnitFunctionAndSeedSummary {
         function_found: found.found,
@@ -159,19 +159,19 @@ public machine digest_optimization_unit_identity_envelope(
     domain: @[u8],
     carrier_kind: u8,
     is_signed: bool8,
-    int_type: |opi|::WireIntType,
+    int_type: |proposition_identity|::WireIntType,
     memory_ordering: u8,
     abstract_result: |ooui|::WireAbstractResult
 ) -> UnitIdentityDigestResult {
-    let tag: u8 = |oiu|::encode_integer_carrier_tag(carrier_kind, is_signed);
-    mutable enc: |de|::DomainDigestEncoder;
-    |de|::dde_init(@mutable enc, domain);
-    let ok_int: bool8 = |opi|::encode_integer_type(@mutable enc, int_type);
-    let ok_ord: bool8 = |ooui|::encode_memory_ordering(@mutable enc, memory_ordering);
-    let ok_res: bool8 = |ooui|::encode_abstract_result(@mutable enc, abstract_result);
-    let dig: [u8; 32] = |de|::dde_finish(@enc);
+    let tag: u8 = |identity_and_unoptimized|::encode_integer_carrier_tag(carrier_kind, is_signed);
+    mutable digest_encoder: |digest_encoder|::DomainDigestEncoder;
+    |digest_encoder|::dde_init(@mutable digest_encoder, domain);
+    let ok_integer: bool8 = |proposition_identity|::encode_integer_type(@mutable digest_encoder, int_type);
+    let ok_ord: bool8 = |ooui|::encode_memory_ordering(@mutable digest_encoder, memory_ordering);
+    let success_result: bool8 = |ooui|::encode_abstract_result(@mutable digest_encoder, abstract_result);
+    let dig: [u8; 32] = |digest_encoder|::dde_finish(@digest_encoder);
     UnitIdentityDigestResult {
-        ok: ok_int && ok_ord && ok_res,
+        ok: ok_integer && ok_ord && success_result,
         carrier_tag: tag,
         digest: dig
     }
@@ -179,17 +179,17 @@ public machine digest_optimization_unit_identity_envelope(
 
 // Wires `optimization_unit/proof_and_graph`.
 public machine verify_retained_obligation_fact(
-    psi: |fi|::TerminalPsiIdentity,
+    psi: |function_identity|::TerminalPsiIdentity,
     proof_bundle_fp: [u8; 32],
     machine_id: u64,
     operation: u64,
     obligation: u64,
     query_obligation: u64
 ) -> bool8 {
-    let fact: |opg|::AcceptedObligationFactRecord = |opg|::checked_integer_fact(psi, proof_bundle_fp, machine_id, operation, obligation);
-    let facts: [|opg|::AcceptedObligationFactRecord; 1] = [fact];
-    let lookup: |opg|::ObligationLookup = |opg|::retained_fact(@facts[..], machine_id, fact.owner_kind, operation, query_obligation);
-    lookup.found && |opg|::bytes32_eq(fact.proof_bundle_fp, proof_bundle_fp)
+    let fact: |proof_and_graph|::AcceptedObligationFactRecord = |proof_and_graph|::checked_integer_fact(psi, proof_bundle_fp, machine_id, operation, obligation);
+    let facts: [|proof_and_graph|::AcceptedObligationFactRecord; 1] = [fact];
+    let lookup: |proof_and_graph|::ObligationLookup = |proof_and_graph|::retained_fact(@facts[..], machine_id, fact.owner_kind, operation, query_obligation);
+    lookup.found && |proof_and_graph|::bytes32_eq(fact.proof_bundle_fp, proof_bundle_fp)
 }
 
 // Wires `optimization_unit_semantics/{cleanup_and_callable_contracts, results_and_case_conditions,
@@ -200,30 +200,30 @@ public machine verify_unit_semantics_contracts(
     alts: @[|ores|::OptU64],
     source_access: u8,
     presented_access: u8,
-    cohort_nodes: @[|ous|::UnitNodeInputRow]
+    cohort_nodes: @[|unit_flow_operations_and_calls|::UnitNodeInputRow]
 ) -> UnitSemanticsContractsSummary {
-    let def_kind: u64 = |ocln|::classify_callable_definition_kind(is_select_machine, is_opened_primitive_read, false, false);
+    let definition_kind: u64 = |ocln|::classify_callable_definition_kind(is_select_machine, is_opened_primitive_read, false, false);
     let agreed: |ores|::OptU64 = |ores|::agree_interpretations(alts);
     let supplies: bool8 = |osto|::structural_access_can_supply(source_access, presented_access);
-    let tracks_addr: bool8 = |oadp|::cohort_tracks_native_address_effects(cohort_nodes);
+    let tracks_address: bool8 = |oadp|::cohort_tracks_native_address_effects(cohort_nodes);
     UnitSemanticsContractsSummary {
-        callable_def_kind: def_kind,
+        callable_def_kind: definition_kind,
         agreed_interp_some: agreed.some,
         agreed_interp_value: agreed.value,
         access_supplies: supplies,
-        tracks_native_addr_effects: tracks_addr
+        tracks_native_addr_effects: tracks_address
     }
 }
 
 // Wires `verified_optimization_input/{borrowed_storage, emission_admission}`.
 public machine verify_borrowed_storage_and_emission_admission(
-    types: @[|vbs|::StructuralTypeEntry],
+    types: @[|borrowed_storage|::StructuralTypeEntry],
     roots: @[u64],
-    owner: |vea|::EmissionOwnerInput
+    owner: |emission_admission|::EmissionOwnerInput
 ) -> BorrowedStorageAndEmissionSummary {
-    let bs: |vbs|::AdmittedBorrowedStorageSummary = |vbs|::resolve_borrowed_storage(types, roots, roots.length);
-    let facts: |vea|::EmissionAdmissionFacts = |vea|::build_emission_admission(owner);
-    let matches: bool8 = |vea|::owns_emission_admission(owner, facts);
+    let bs: |borrowed_storage|::AdmittedBorrowedStorageSummary = |borrowed_storage|::resolve_borrowed_storage(types, roots, roots.length);
+    let facts: |emission_admission|::EmissionAdmissionFacts = |emission_admission|::build_emission_admission(owner);
+    let matches: bool8 = |emission_admission|::owns_emission_admission(owner, facts);
     BorrowedStorageAndEmissionSummary {
         borrowed_status: bs.status,
         borrowed_root_count: bs.root_count,
@@ -234,29 +234,29 @@ public machine verify_borrowed_storage_and_emission_admission(
 
 // Wires `verified_optimization_input/private_entries`.
 public machine select_verified_private_entry_roots(
-    machines: @[|vpe|::ModuleMachineEntry],
+    machines: @[|private_entries|::ModuleMachineEntry],
     requested_ids: @[u64],
     out_ids: @mutable [u64],
     out_indices: @mutable [u64],
     out_count: @mutable u64
 ) -> u8 {
-    |vpe|::select_root_machines(machines, requested_ids, out_ids, out_indices, out_count)
+    |private_entries|::select_root_machines(machines, requested_ids, out_ids, out_indices, out_count)
 }
 
 // Wires direct `atomic_coherence` and `quotients`.
 public machine sort_dedup_atomic_writes(
-    buffer: @mutable [|ac|::ReachingWrite],
+    buffer: @mutable [|atomic_coherence|::ReachingWrite],
     count: u64
 ) -> u64
     requires count <= buffer.length
     ensures result <= count && result <= buffer.length
 {
-    |ac|::sort_dedup_writes(buffer, count)
+    |atomic_coherence|::sort_dedup_writes(buffer, count)
 }
 
 public machine compute_atomic_reaching_writes_with_scratch(
-    blocks: @[|ac|::BlockSpan],
-    operations: @[|ac|::AtomicOpRow],
+    blocks: @[|atomic_coherence|::BlockSpan],
+    operations: @[|atomic_coherence|::AtomicOpRow],
     predecessors: @[u64],
     entry_block: u64,
     block_index: u64,
@@ -264,11 +264,11 @@ public machine compute_atomic_reaching_writes_with_scratch(
     location_id: u32,
     visited_block: @mutable [bool8],
     pending_block: @mutable [u64],
-    reached_out: @mutable [|ac|::ReachingWrite]
-) -> |ac|::ReachingWritesOutcome
+    reached_out: @mutable [|atomic_coherence|::ReachingWrite]
+) -> |atomic_coherence|::ReachingWritesOutcome
     ensures result.count <= reached_out.length
 {
-    |ac|::compute_reaching_writes_with_scratch(
+    |atomic_coherence|::compute_reaching_writes_with_scratch(
         blocks,
         operations,
         predecessors,
@@ -287,19 +287,19 @@ public machine check_atomic_residency_edge_with_scratch(
     reader_block: u32,
     reader_position: u32,
     reader_location: u32,
-    edge: |ac|::AtomicResidencyEdge,
-    events: @[|ac|::AtomicEventInfo],
-    alternatives: @[|ac|::AtomicResidencySource],
+    edge: |atomic_coherence|::AtomicResidencyEdge,
+    events: @[|atomic_coherence|::AtomicEventInfo],
+    alternatives: @[|atomic_coherence|::AtomicResidencySource],
     dominance: @[bool8],
     block_count: u64,
-    reached: @[|ac|::ReachingWrite],
+    reached: @[|atomic_coherence|::ReachingWrite],
     reached_count: u64,
     reached_capacity_exceeded: bool8,
     covered_scratch: @mutable [u8]
 ) -> u32
     requires reached_count <= reached.length
 {
-    |ac|::residency_edge_violation_with_scratch(
+    |atomic_coherence|::residency_edge_violation_with_scratch(
         is_member,
         reader_block,
         reader_position,
@@ -335,13 +335,13 @@ public machine ao_integer_type(
     bits: u16,
     signed: bool8
 ) -> u8 {
-    |ir|::integer_type(bits, signed)
+    |abstract_operation_program|::integer_type(bits, signed)
 }
 
 public machine ao_is_integer(
     ty: u8
 ) -> bool8 {
-    |ir|::is_integer(ty)
+    |abstract_operation_program|::is_integer(ty)
 }
 
 public machine ao_boundary_result_is_unit(
@@ -351,16 +351,16 @@ public machine ao_boundary_result_is_unit(
 }
 
 public machine ao_find_id_row_dense(
-    rows: @[|cf|::IdRow],
+    rows: @[|control_flow|::IdRow],
     id: u64
-) -> |cf|::OptIndex {
-    |cf|::find_id_row_dense(rows, id)
+) -> |control_flow|::OptIndex {
+    |control_flow|::find_id_row_dense(rows, id)
 }
 
 public machine ao_access_is_exclusive_borrow(
     access: u8
 ) -> bool8 {
-    |sm|::access_is_exclusive_borrow(access)
+    |storage_mutations|::access_is_exclusive_borrow(access)
 }
 
 public machine ao_classify_structural_type(
@@ -380,7 +380,7 @@ public machine ao_compute_function_place_facts(
     result_type: u64,
     ops: @[|pf|::PfOpRow],
     call_args: @[|pf|::PfStructuralArgRow],
-    out_facts: @mutable [|opf|::PlaceFact],
+    out_facts: @mutable [|place_facts|::PlaceFact],
     escaped_scratch: @mutable [u64],
     owned_args_scratch: @mutable [u64],
     shared_refs_scratch: @mutable [|pf|::PfPlacePair],

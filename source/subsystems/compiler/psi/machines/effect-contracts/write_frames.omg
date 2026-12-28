@@ -168,10 +168,10 @@ machine insert_sorted_path_step(
             0u64
         },
         false -> {
-            let prev: WritePath = paths[inner_index - 1u64];
-            match path_less(key, prev) {
+            let previous_write_path: WritePath = paths[inner_index - 1u64];
+            match path_less(key, previous_write_path) {
                 true -> {
-                    paths[inner_index] = prev;
+                    paths[inner_index] = previous_write_path;
                     insert_sorted_path_step(paths, inner_index - 1u64, key)
                 },
                 false -> {
@@ -186,20 +186,20 @@ machine insert_sorted_path_step(
 
 machine sift_down_paths(
     paths: @mutable [WritePath],
-    heap_len: u64,
+    heap_length: u64,
     root_index: u64
 )
-    requires heap_len <= paths.length && root_index < heap_len
-    terminates by heap_len - root_index
+    requires heap_length <= paths.length && root_index < heap_length
+    terminates by heap_length - root_index
 {
-    let tail_count: u64 = heap_len - root_index;
+    let tail_count: u64 = heap_length - root_index;
     match tail_count > root_index + 1u64 {
         true -> {
-            let rem_after_left: u64 = tail_count - (root_index + 1u64);
-            let left_child: u64 = heap_len - rem_after_left;
-            let largest_child: u64 = match rem_after_left > 1u64 {
+            let remaining_after_left: u64 = tail_count - (root_index + 1u64);
+            let left_child: u64 = heap_length - remaining_after_left;
+            let largest_child: u64 = match remaining_after_left > 1u64 {
                 true -> {
-                    let right_child: u64 = heap_len - (rem_after_left - 1u64);
+                    let right_child: u64 = heap_length - (remaining_after_left - 1u64);
                     match path_less(paths[left_child], paths[right_child]) {
                         true -> right_child,
                         false -> left_child
@@ -207,12 +207,12 @@ machine sift_down_paths(
                 },
                 false -> left_child
             };
-            match largest_child > root_index && heap_len - largest_child < heap_len - root_index && path_less(paths[root_index], paths[largest_child]) {
+            match largest_child > root_index && heap_length - largest_child < heap_length - root_index && path_less(paths[root_index], paths[largest_child]) {
                 true -> {
                     let temporary: WritePath = paths[root_index];
                     paths[root_index] = paths[largest_child];
                     paths[largest_child] = temporary;
-                    sift_down_paths(paths, heap_len, largest_child)
+                    sift_down_paths(paths, heap_length, largest_child)
                 },
                 false -> {}
             }
@@ -241,14 +241,14 @@ machine build_paths_heap(
 
 machine extract_paths_heap(
     paths: @mutable [WritePath],
-    heap_len: u64
+    heap_length: u64
 )
-    requires heap_len <= paths.length
-    terminates by heap_len
+    requires heap_length <= paths.length
+    terminates by heap_length
 {
-    match heap_len > 1u64 {
+    match heap_length > 1u64 {
         true -> {
-            let last_index: u64 = heap_len - 1u64;
+            let last_index: u64 = heap_length - 1u64;
             let top_path: WritePath = paths[0u64];
             paths[0u64] = paths[last_index];
             paths[last_index] = top_path;
@@ -782,10 +782,10 @@ machine insert_sorted_mapping_step(
             0u64
         },
         false -> {
-            let prev: WriteFrameBinderMapping = mappings[inner_index - 1u64];
-            match mapping_less(key, prev) {
+            let previous_write_frame_binder_mapping: WriteFrameBinderMapping = mappings[inner_index - 1u64];
+            match mapping_less(key, previous_write_frame_binder_mapping) {
                 true -> {
-                    mappings[inner_index] = prev;
+                    mappings[inner_index] = previous_write_frame_binder_mapping;
                     insert_sorted_mapping_step(mappings, inner_index - 1u64, key)
                 },
                 false -> {
@@ -800,20 +800,20 @@ machine insert_sorted_mapping_step(
 
 machine sift_down_mappings(
     mappings: @mutable [WriteFrameBinderMapping],
-    heap_len: u64,
+    heap_length: u64,
     root_index: u64
 )
-    requires heap_len <= mappings.length && root_index < heap_len
-    terminates by heap_len - root_index
+    requires heap_length <= mappings.length && root_index < heap_length
+    terminates by heap_length - root_index
 {
-    let tail_count: u64 = heap_len - root_index;
+    let tail_count: u64 = heap_length - root_index;
     match tail_count > root_index + 1u64 {
         true -> {
-            let rem_after_left: u64 = tail_count - (root_index + 1u64);
-            let left_child: u64 = heap_len - rem_after_left;
-            let largest_child: u64 = match rem_after_left > 1u64 {
+            let remaining_after_left: u64 = tail_count - (root_index + 1u64);
+            let left_child: u64 = heap_length - remaining_after_left;
+            let largest_child: u64 = match remaining_after_left > 1u64 {
                 true -> {
-                    let right_child: u64 = heap_len - (rem_after_left - 1u64);
+                    let right_child: u64 = heap_length - (remaining_after_left - 1u64);
                     match mapping_less(mappings[left_child], mappings[right_child]) {
                         true -> right_child,
                         false -> left_child
@@ -821,12 +821,15 @@ machine sift_down_mappings(
                 },
                 false -> left_child
             };
-            match largest_child > root_index && heap_len - largest_child < heap_len - root_index && mapping_less(mappings[root_index], mappings[largest_child]) {
+            match largest_child > root_index && heap_length - largest_child < heap_length - root_index && mapping_less(
+                    mappings[root_index],
+                    mappings[largest_child]
+                ) {
                 true -> {
                     let temporary: WriteFrameBinderMapping = mappings[root_index];
                     mappings[root_index] = mappings[largest_child];
                     mappings[largest_child] = temporary;
-                    sift_down_mappings(mappings, heap_len, largest_child)
+                    sift_down_mappings(mappings, heap_length, largest_child)
                 },
                 false -> {}
             }
@@ -855,14 +858,14 @@ machine build_mappings_heap(
 
 machine extract_mappings_heap(
     mappings: @mutable [WriteFrameBinderMapping],
-    heap_len: u64
+    heap_length: u64
 )
-    requires heap_len <= mappings.length
-    terminates by heap_len
+    requires heap_length <= mappings.length
+    terminates by heap_length
 {
-    match heap_len > 1u64 {
+    match heap_length > 1u64 {
         true -> {
-            let last_index: u64 = heap_len - 1u64;
+            let last_index: u64 = heap_length - 1u64;
             let top_mapping: WriteFrameBinderMapping = mappings[0u64];
             mappings[0u64] = mappings[last_index];
             mappings[last_index] = top_mapping;

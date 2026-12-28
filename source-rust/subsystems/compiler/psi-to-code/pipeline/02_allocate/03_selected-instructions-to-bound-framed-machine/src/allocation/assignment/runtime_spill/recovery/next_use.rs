@@ -382,17 +382,17 @@ impl<'a> PressureSite<'a> {
 
 pub(super) fn range_for(
     ranges: &FunctionLiveRanges,
-    reg: VirtualRegisterId,
+    virtual_register_id: VirtualRegisterId,
 ) -> Option<&VirtualLiveRange> {
     ranges
         .virtual_registers
-        .get(reg.0 as usize)
-        .filter(|range| range.virtual_register == reg)
+        .get(virtual_register_id.0 as usize)
+        .filter(|range| range.virtual_register == virtual_register_id)
         .or_else(|| {
             ranges
                 .virtual_registers
                 .iter()
-                .find(|range| range.virtual_register == reg)
+                .find(|range| range.virtual_register == virtual_register_id)
         })
 }
 

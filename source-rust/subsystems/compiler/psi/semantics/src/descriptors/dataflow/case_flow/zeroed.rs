@@ -821,9 +821,9 @@ mod tests {
         // Batch compaction must trigger at the exact same threshold as sequential
         // updates so field 2's write is not over-widened into AnyElement.
         let mut writes: Vec<[DescriptorPathSegment; 2]> = (0..=MAX_EXCLUDED_PATHS as u64)
-            .map(|i| {
+            .map(|element_index| {
                 [
-                    DescriptorPathSegment::FixedIndex(i),
+                    DescriptorPathSegment::FixedIndex(element_index),
                     DescriptorPathSegment::Field(fid(1)),
                 ]
             })
@@ -840,7 +840,7 @@ mod tests {
 
         let mut sequential = Some(base.clone());
         for write in &writes {
-            sequential = sequential.and_then(|cur| cur.exclude_write(write));
+            sequential = sequential.and_then(|current_paths| current_paths.exclude_write(write));
         }
         let batched = base.exclude_writes_batch(writes.iter().map(|write| write.as_slice()));
         assert_eq!(batched, Some(sequential.clone()));

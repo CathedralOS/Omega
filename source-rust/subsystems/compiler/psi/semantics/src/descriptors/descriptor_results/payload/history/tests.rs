@@ -1171,11 +1171,11 @@ fn immutable_shared_borrow_preserves_private_grants_across_unknown_direct_call()
     let after_pos = (block, 1);
     let shared_local = PlaceId::new(1).unwrap();
     let mut_local = PlaceId::new(2).unwrap();
-    let ref_param = PlaceId::new(3).unwrap();
+    let ref_parameter = PlaceId::new(3).unwrap();
     let callee_p0 = PlaceId::new(1).unwrap();
     let callee_p1 = PlaceId::new(2).unwrap();
     let callee_p2 = PlaceId::new(3).unwrap();
-    let op = DescriptorInvocationOwner::Operation(OperationId::new(1).unwrap());
+    let operation_id = DescriptorInvocationOwner::Operation(OperationId::new(1).unwrap());
 
     let run = |shared_ty: StructuralTypeId,
                callee_typed: bool,
@@ -1192,12 +1192,12 @@ fn immutable_shared_borrow_preserves_private_grants_across_unknown_direct_call()
         caller.places = vec![
             DescriptorPlace::parameter(shared_local, 0, StructuralAccess::Owned, shared_ty),
             DescriptorPlace::parameter(mut_local, 1, StructuralAccess::Owned, plain.id),
-            DescriptorPlace::parameter(ref_param, 2, StructuralAccess::Owned, mut_ref.id),
+            DescriptorPlace::parameter(ref_parameter, 2, StructuralAccess::Owned, mut_ref.id),
         ];
         caller.place_types = FlatIdMap::from([
             (shared_local, shared_ty),
             (mut_local, plain.id),
-            (ref_param, mut_ref.id),
+            (ref_parameter, mut_ref.id),
         ]);
         let call = DescriptorInvocation {
             native_address_arguments: if has_native_addr {
@@ -1212,12 +1212,12 @@ fn immutable_shared_borrow_preserves_private_grants_across_unknown_direct_call()
                 Vec::new()
             },
             scalar_arguments: Vec::new(),
-            owner: op,
+            owner: operation_id,
             target: DescriptorInvocationTarget::Machine(callee_id),
             arguments: vec![
                 Some(DescriptorLocation::whole(shared_local)),
                 Some(DescriptorLocation::whole(mut_local)),
-                Some(DescriptorLocation::whole(ref_param)),
+                Some(DescriptorLocation::whole(ref_parameter)),
             ],
             argument_contents: vec![None, None, None],
             result: None,
@@ -1268,7 +1268,7 @@ fn immutable_shared_borrow_preserves_private_grants_across_unknown_direct_call()
             Some(vec![DescriptorInvocation {
                 native_address_arguments: Vec::new(),
                 scalar_arguments: Vec::new(),
-                owner: op,
+                owner: operation_id,
                 target: DescriptorInvocationTarget::Provider {
                     results: Vec::new(),
                     effects: Vec::new(),
@@ -1362,7 +1362,7 @@ fn callee_parameter_write_ceiling_accounts_for_shared_mutation_and_typed_memory(
     let mut_local = PlaceId::new(2).unwrap();
     let callee_p0 = PlaceId::new(1).unwrap();
     let callee_p1 = PlaceId::new(2).unwrap();
-    let op = DescriptorInvocationOwner::Operation(OperationId::new(1).unwrap());
+    let operation_id = DescriptorInvocationOwner::Operation(OperationId::new(1).unwrap());
 
     let run = |shared_ty: StructuralTypeId, callee_typed: bool, callee_safe: bool| {
         let (mut caller, _) = forked_history(&[]);
@@ -1383,7 +1383,7 @@ fn callee_parameter_write_ceiling_accounts_for_shared_mutation_and_typed_memory(
             Some(vec![DescriptorInvocation {
                 native_address_arguments: Vec::new(),
                 scalar_arguments: Vec::new(),
-                owner: op,
+                owner: operation_id,
                 target: DescriptorInvocationTarget::Machine(callee_id),
                 arguments: vec![
                     Some(DescriptorLocation::whole(shared_local)),
@@ -1433,7 +1433,7 @@ fn callee_parameter_write_ceiling_accounts_for_shared_mutation_and_typed_memory(
             Some(vec![DescriptorInvocation {
                 native_address_arguments: Vec::new(),
                 scalar_arguments: Vec::new(),
-                owner: op,
+                owner: operation_id,
                 target: DescriptorInvocationTarget::Provider {
                     results: Vec::new(),
                     effects: Vec::new(),

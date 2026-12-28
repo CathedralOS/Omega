@@ -878,12 +878,12 @@ public machine test_execution_payloads()
     let activation: |execution|::ReadResult = read_execution("\x0d\x0d");
     require_ok(activation.status);
     require_true(activation.value.operation == 13u8);
-    let core_res_init: |execution|::ReadResult = read_execution("\x15\x00");
-    require_ok(core_res_init.status);
-    require_true(core_res_init.value.tag == |execution|::CORE_RESIDENT && core_res_init.value.operation == 0u8);
-    let core_res: |execution|::ReadResult = read_execution("\x15\x0c");
-    require_ok(core_res.status);
-    require_true(core_res.value.tag == |execution|::CORE_RESIDENT && core_res.value.operation == 12u8);
+    let core_result_initial: |execution|::ReadResult = read_execution("\x15\x00");
+    require_ok(core_result_initial.status);
+    require_true(core_result_initial.value.tag == |execution|::CORE_RESIDENT && core_result_initial.value.operation == 0u8);
+    let core_result: |execution|::ReadResult = read_execution("\x15\x0c");
+    require_ok(core_result.status);
+    require_true(core_result.value.tag == |execution|::CORE_RESIDENT && core_result.value.operation == 12u8);
     let core_each: |execution|::ReadResult = read_execution("\x17\x18");
     require_ok(core_each.status);
     require_true(core_each.value.tag == |execution|::CORE_EACH && core_each.value.operation == 24u8)
@@ -1050,7 +1050,7 @@ machine check_boundary_machines(
     // structural_parameters: 1 parameter at dense position 0
     require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 1u32));
     require_ok(|wire|::write_id(@mutable writer, @mutable buffer[..], 41u64));
-    let param_position_offset: u64 = writer.offset;
+    let parameter_position_offset: u64 = writer.offset;
     require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 0u32));
     require_ok(|wire|::write_id(@mutable writer, @mutable buffer[..], 42u64));
     require_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], |tags|::MULTIPLICITY_AFFINE));
@@ -1248,10 +1248,10 @@ machine check_boundary_machines(
     write_byte_checked(@mutable buffer[..], second_scalar_domain_offset, saved_second_domain);
 
     // Non-dense structural_parameters position
-    let saved_position: u8 = read_byte_checked(@buffer[..], param_position_offset);
-    write_byte_checked(@mutable buffer[..], param_position_offset, 1u8);
+    let saved_position: u8 = read_byte_checked(@buffer[..], parameter_position_offset);
+    write_byte_checked(@mutable buffer[..], parameter_position_offset, 1u8);
     require_true(|catalog|::decode_boundary_machines_catalog(@buffer[0..total_bytes], 0u64, @mutable rows[..]).status == |codec|::CODEC_ERR_NON_CANONICAL_ORDER);
-    write_byte_checked(@mutable buffer[..], param_position_offset, saved_position);
+    write_byte_checked(@mutable buffer[..], parameter_position_offset, saved_position);
 
     // Non-canonical crash route cause order (Trap then Trap)
     let saved_cause: u8 = read_byte_checked(@buffer[..], second_cause_offset);
@@ -1333,8 +1333,8 @@ public machine test_calling_signatures_and_abi_and_policy_catalogs()
     require_true(sig_end >= 1u64 && sig_end <= 128u64);
 
     mutable sig_rows: [|catalog|::CallingSignatureRow; 2];
-    let sig_res: |catalog|::SectionCatalogResult = |catalog|::decode_calling_signatures_catalog(@sig_buffer[0..sig_end], 0u64, @mutable sig_rows[..]);
-    require_true(sig_res.status == |codec|::CODEC_OK && sig_res.row_count == 2u64 && sig_res.next == sig_end);
+    let signature_result: |catalog|::SectionCatalogResult = |catalog|::decode_calling_signatures_catalog(@sig_buffer[0..sig_end], 0u64, @mutable sig_rows[..]);
+    require_true(signature_result.status == |codec|::CODEC_OK && signature_result.row_count == 2u64 && signature_result.next == sig_end);
     require_true(sig_rows[0].boundary_id == 10u64 && sig_rows[0].application_ok && sig_rows[0].application_id == 101u64);
     require_true(sig_rows[1].boundary_id == 20u64 && !sig_rows[1].application_ok && sig_rows[1].refusal_len == 8u64);
 
@@ -1370,7 +1370,7 @@ public machine test_calling_signatures_and_abi_and_policy_catalogs()
     let operand_kind_offset: u64 = abi_writer.offset;
     require_ok(|wire|::write_u8(@mutable abi_writer, @mutable abi_buffer[..], |catalog|::CALLING_OPERAND_TYPE));
     require_ok(|wire|::write_u32(@mutable abi_writer, @mutable abi_buffer[..], 3u32));
-    let second_operand_ord_offset: u64 = abi_writer.offset;
+    let second_operand_ordinal_offset: u64 = abi_writer.offset;
     require_ok(|wire|::write_u32(@mutable abi_writer, @mutable abi_buffer[..], 1u32));
     require_ok(|wire|::write_u8(@mutable abi_writer, @mutable abi_buffer[..], |catalog|::CALLING_OPERAND_CONST));
     require_ok(|wire|::write_u32(@mutable abi_writer, @mutable abi_buffer[..], 4u32));
@@ -1382,7 +1382,7 @@ public machine test_calling_signatures_and_abi_and_policy_catalogs()
     require_ok(|wire|::write_u32(@mutable abi_writer, @mutable abi_buffer[..], 1u32));
     require_ok(|wire|::write_u8(@mutable abi_writer, @mutable abi_buffer[..], |catalog|::CALLING_OPERAND_CONST));
     require_ok(|wire|::write_bool(@mutable abi_writer, @mutable abi_buffer[..], false));
-    let third_formal_ord_offset: u64 = abi_writer.offset;
+    let third_formal_ordinal_offset: u64 = abi_writer.offset;
     require_ok(|wire|::write_u32(@mutable abi_writer, @mutable abi_buffer[..], 2u32));
     require_ok(|wire|::write_u8(@mutable abi_writer, @mutable abi_buffer[..], |catalog|::CALLING_OPERAND_MACHINE));
     require_ok(|wire|::write_bool(@mutable abi_writer, @mutable abi_buffer[..], true));
@@ -1407,7 +1407,7 @@ public machine test_calling_signatures_and_abi_and_policy_catalogs()
     require_ok(|wire|::write_id(@mutable abi_writer, @mutable abi_buffer[..], 401u64));
     require_ok(|wire|::write_u32(@mutable abi_writer, @mutable abi_buffer[..], 0u32));
     require_ok(|wire|::write_id(@mutable abi_writer, @mutable abi_buffer[..], 402u64));
-    let second_telescope_ord_offset: u64 = abi_writer.offset;
+    let second_telescope_ordinal_offset: u64 = abi_writer.offset;
     require_ok(|wire|::write_u32(@mutable abi_writer, @mutable abi_buffer[..], 1u32));
     require_ok(|wire|::write_u32(@mutable abi_writer, @mutable abi_buffer[..], 1u32));
     require_ok(|wire|::write_id(@mutable abi_writer, @mutable abi_buffer[..], 501u64));
@@ -1437,8 +1437,8 @@ public machine test_calling_signatures_and_abi_and_policy_catalogs()
     require_true(abi_end >= 1u64 && abi_end <= 512u64);
 
     mutable abi_rows: [|catalog|::CallingAbiSignatureRow; 2];
-    let abi_res: |catalog|::SectionCatalogResult = |catalog|::decode_calling_abi_signatures_catalog(@abi_buffer[0..abi_end], 0u64, @mutable abi_rows[..]);
-    require_true(abi_res.status == |codec|::CODEC_OK && abi_res.row_count == 2u64 && abi_res.next == abi_end);
+    let abi_result: |catalog|::SectionCatalogResult = |catalog|::decode_calling_abi_signatures_catalog(@abi_buffer[0..abi_end], 0u64, @mutable abi_rows[..]);
+    require_true(abi_result.status == |codec|::CODEC_OK && abi_result.row_count == 2u64 && abi_result.next == abi_end);
     require_true(abi_rows[0].signature_id == 100u64 && abi_rows[0].operand_count == 2u64 && abi_rows[0].formal_count == 3u64);
     require_true(abi_rows[0].physical_owner_ok && abi_rows[0].physical_owner_tag == |catalog|::CALLING_OWNER_TOP_LEVEL_REQUIREMENT);
     require_true(abi_rows[0].storage_ok && abi_rows[0].storage_parameter_count == 1u64 && abi_rows[0].storage_has_result && abi_rows[0].storage_result_id == 302u64);
@@ -1457,10 +1457,10 @@ public machine test_calling_signatures_and_abi_and_policy_catalogs()
     require_true(|catalog|::decode_calling_abi_signatures_catalog(@abi_buffer[0..abi_end], 0u64, @mutable abi_rows[..]).status == |codec|::CODEC_ERR_NON_CANONICAL_ORDER);
     write_byte_checked(@mutable abi_buffer[..], second_abi_id_offset, saved_second_abi_id);
 
-    let saved_tele_ord: u8 = read_byte_checked(@abi_buffer[..], second_telescope_ord_offset);
-    write_byte_checked(@mutable abi_buffer[..], second_telescope_ord_offset, 0u8);
+    let saved_tele_ordinal: u8 = read_byte_checked(@abi_buffer[..], second_telescope_ordinal_offset);
+    write_byte_checked(@mutable abi_buffer[..], second_telescope_ordinal_offset, 0u8);
     require_true(|catalog|::decode_calling_abi_signatures_catalog(@abi_buffer[0..abi_end], 0u64, @mutable abi_rows[..]).status == |codec|::CODEC_ERR_NON_CANONICAL_ORDER);
-    write_byte_checked(@mutable abi_buffer[..], second_telescope_ord_offset, saved_tele_ord);
+    write_byte_checked(@mutable abi_buffer[..], second_telescope_ordinal_offset, saved_tele_ordinal);
 
     let saved_owner_tag: u8 = read_byte_checked(@abi_buffer[..], physical_owner_offset);
     write_byte_checked(@mutable abi_buffer[..], physical_owner_offset, 2u8);
@@ -1483,15 +1483,15 @@ public machine test_calling_signatures_and_abi_and_policy_catalogs()
         }
     };
 
-    let saved_formal_ord: u8 = read_byte_checked(@abi_buffer[..], third_formal_ord_offset);
-    write_byte_checked(@mutable abi_buffer[..], third_formal_ord_offset, 3u8);
+    let saved_formal_ordinal: u8 = read_byte_checked(@abi_buffer[..], third_formal_ordinal_offset);
+    write_byte_checked(@mutable abi_buffer[..], third_formal_ordinal_offset, 3u8);
     require_true(|catalog|::decode_calling_abi_signatures_catalog(@abi_buffer[0..abi_end], 0u64, @mutable abi_rows[..]).status == |codec|::CODEC_ERR_NON_CANONICAL_ORDER);
-    write_byte_checked(@mutable abi_buffer[..], third_formal_ord_offset, saved_formal_ord);
+    write_byte_checked(@mutable abi_buffer[..], third_formal_ordinal_offset, saved_formal_ordinal);
 
-    let saved_operand_ord: u8 = read_byte_checked(@abi_buffer[..], second_operand_ord_offset);
-    write_byte_checked(@mutable abi_buffer[..], second_operand_ord_offset, 0u8);
+    let saved_operand_ordinal: u8 = read_byte_checked(@abi_buffer[..], second_operand_ordinal_offset);
+    write_byte_checked(@mutable abi_buffer[..], second_operand_ordinal_offset, 0u8);
     require_true(|catalog|::decode_calling_abi_signatures_catalog(@abi_buffer[0..abi_end], 0u64, @mutable abi_rows[..]).status == |codec|::CODEC_ERR_NON_CANONICAL_ORDER);
-    write_byte_checked(@mutable abi_buffer[..], second_operand_ord_offset, saved_operand_ord);
+    write_byte_checked(@mutable abi_buffer[..], second_operand_ordinal_offset, saved_operand_ordinal);
 
     let saved_operand_kind: u8 = read_byte_checked(@abi_buffer[..], operand_kind_offset);
     write_byte_checked(@mutable abi_buffer[..], operand_kind_offset, 7u8);
@@ -1503,7 +1503,7 @@ public machine test_calling_signatures_and_abi_and_policy_catalogs()
     mutable policy_writer: |wire|::WireWriter = |wire|::writer_new();
     require_ok(|wire|::write_u32(@mutable policy_writer, @mutable policy_buffer[..], 2u32));
     // Row 0: Ok declaration + Ok instances (1 instance with Ok decl, Ok Machine callable, Ok [55, 66])
-    let policy_decl_flag_offset: u64 = policy_writer.offset;
+    let policy_declaration_flag_offset: u64 = policy_writer.offset;
     require_ok(|wire|::write_bool(@mutable policy_writer, @mutable policy_buffer[..], true));
     require_ok(|wire|::write_u32(@mutable policy_writer, @mutable policy_buffer[..], 7u32));
     require_ok(|wire|::write_string(@mutable policy_writer, @mutable policy_buffer[..], "alpha"));
@@ -1534,12 +1534,12 @@ public machine test_calling_signatures_and_abi_and_policy_catalogs()
     require_true(policy_end >= 1u64 && policy_end <= 256u64);
 
     mutable policy_rows: [|catalog|::CallingPolicyRequestRow; 2];
-    let policy_res: |catalog|::SectionCatalogResult = |catalog|::decode_calling_policy_requests_catalog(
+    let policy_result: |catalog|::SectionCatalogResult = |catalog|::decode_calling_policy_requests_catalog(
         @policy_buffer[0..policy_end],
         0u64,
         @mutable policy_rows[..]
     );
-    require_true(policy_res.status == |codec|::CODEC_OK && policy_res.row_count == 2u64 && policy_res.next == policy_end);
+    require_true(policy_result.status == |codec|::CODEC_OK && policy_result.row_count == 2u64 && policy_result.next == policy_end);
     require_true(policy_rows[0].declaration_ok && policy_rows[0].declaration_identity == 7u32 && policy_rows[0].display_name_len == 5u64);
     require_true(policy_rows[0].instances_ok && policy_rows[0].instance_or_refusal_count == 1u64);
     require_true(!policy_rows[1].declaration_ok && policy_rows[1].display_name_len == 4u64 && !policy_rows[1].instances_ok && policy_rows[1].instance_or_refusal_count == 2u64);
@@ -1563,10 +1563,10 @@ public machine test_calling_signatures_and_abi_and_policy_catalogs()
     require_true(|catalog|::decode_calling_policy_requests_catalog(@policy_buffer[0..policy_end], 0u64, @mutable policy_rows[..]).status == |codec|::CODEC_ERR_INVALID_TAG);
     write_byte_checked(@mutable policy_buffer[..], callable_tag_offset, saved_callable_tag);
 
-    let saved_policy_flag: u8 = read_byte_checked(@policy_buffer[..], policy_decl_flag_offset);
-    write_byte_checked(@mutable policy_buffer[..], policy_decl_flag_offset, 2u8);
+    let saved_policy_flag: u8 = read_byte_checked(@policy_buffer[..], policy_declaration_flag_offset);
+    write_byte_checked(@mutable policy_buffer[..], policy_declaration_flag_offset, 2u8);
     require_true(|catalog|::decode_calling_policy_requests_catalog(@policy_buffer[0..policy_end], 0u64, @mutable policy_rows[..]).status == |codec|::CODEC_ERR_INVALID_BOOLEAN);
-    write_byte_checked(@mutable policy_buffer[..], policy_decl_flag_offset, saved_policy_flag);
+    write_byte_checked(@mutable policy_buffer[..], policy_declaration_flag_offset, saved_policy_flag);
 }
 
 // ---------------------------------------------------------------------------
@@ -1590,23 +1590,23 @@ public machine test_encode_boundary_machine_minimal_roundtrip_and_refusals()
         contract_id: 0u64
     };
 
-    let param_order_0: [u8; 2] = [
+    let parameter_order_0: [u8; 2] = [
         |catalog|::PARAMETER_KIND_SCALAR,
         |catalog|::PARAMETER_KIND_STRUCTURAL
     ];
-    let scalar_params_0: [|places|::ScalarTypeWire; 1] = [scalar_u32];
-    let struct_params_0: [|catalog|::BoundaryStructuralParamWire; 1] = [|catalog|::BoundaryStructuralParamWire { place_id: 41u64, position: 0u32, structural_type: 2u64, multiplicity: |tags|::MULTIPLICITY_AFFINE, access: |tags|::ACCESS_SHARED_BORROW }];
+    let scalar_parameters_0: [|places|::ScalarTypeWire; 1] = [scalar_u32];
+    let struct_parameters_0: [|catalog|::BoundaryStructuralParamWire; 1] = [|catalog|::BoundaryStructuralParamWire { place_id: 41u64, position: 0u32, structural_type: 2u64, multiplicity: |tags|::MULTIPLICITY_AFFINE, access: |tags|::ACCESS_SHARED_BORROW }];
     let reqs_0: [|catalog|::BoundaryDomainReqWire; 1] = [|catalog|::BoundaryDomainReqWire { argument_index: 0u32, domain: 7u64 }];
     let reach_0: [u64; 2] = [1u64, 5u64];
     let sync_0: [u64; 1] = [5u64];
-    let empty_u8: @[u8] = @param_order_0[0u64..0u64];
-    let empty_scalars: @[|places|::ScalarTypeWire] = @scalar_params_0[0u64..0u64];
-    let empty_structs: @[|catalog|::BoundaryStructuralParamWire] = @struct_params_0[0u64..0u64];
+    let empty_u8: @[u8] = @parameter_order_0[0u64..0u64];
+    let empty_scalars: @[|places|::ScalarTypeWire] = @scalar_parameters_0[0u64..0u64];
+    let empty_structs: @[|catalog|::BoundaryStructuralParamWire] = @struct_parameters_0[0u64..0u64];
     let empty_reqs: @[|catalog|::BoundaryDomainReqWire] = @reqs_0[0u64..0u64];
     let empty_u64: @[u64] = @reach_0[0u64..0u64];
 
     // Row 0: Machine boundary with attachment, scalar+structural params, domain req, structural result, fixed reach, sync entries.
-    let hdr_0: |catalog|::BoundaryMachineMinimalWire = |catalog|::BoundaryMachineMinimalWire {
+    let header_0: |catalog|::BoundaryMachineMinimalWire = |catalog|::BoundaryMachineMinimalWire {
         boundary_id: 10u64,
         identity: 15u32,
         owner: 16u32,
@@ -1628,7 +1628,7 @@ public machine test_encode_boundary_machine_minimal_roundtrip_and_refusals()
     };
 
     // Row 1: Trait boundary, installation-bound, owning service, service ceiling, scalar result.
-    let hdr_1: |catalog|::BoundaryMachineMinimalWire = |catalog|::BoundaryMachineMinimalWire {
+    let header_1: |catalog|::BoundaryMachineMinimalWire = |catalog|::BoundaryMachineMinimalWire {
         boundary_id: 20u64,
         identity: 17u32,
         owner: 18u32,
@@ -1650,7 +1650,7 @@ public machine test_encode_boundary_machine_minimal_roundtrip_and_refusals()
     };
 
     // Row 2: Operator boundary with unit result and ContractEvidence role.
-    let hdr_2: |catalog|::BoundaryMachineMinimalWire = |catalog|::BoundaryMachineMinimalWire {
+    let header_2: |catalog|::BoundaryMachineMinimalWire = |catalog|::BoundaryMachineMinimalWire {
         boundary_id: 30u64,
         identity: 19u32,
         owner: 20u32,
@@ -1679,12 +1679,12 @@ public machine test_encode_boundary_machine_minimal_roundtrip_and_refusals()
     require_ok(|catalog|::encode_boundary_machine_minimal(
         @mutable writer,
         @mutable buffer[..],
-        @hdr_0,
+        @header_0,
         @no_source,
         @empty_types[..],
-        @param_order_0[..],
-        @scalar_params_0[..],
-        @struct_params_0[..],
+        @parameter_order_0[..],
+        @scalar_parameters_0[..],
+        @struct_parameters_0[..],
         @reqs_0[..],
         @reach_0[..],
         @reach_0[..],
@@ -1693,7 +1693,7 @@ public machine test_encode_boundary_machine_minimal_roundtrip_and_refusals()
     require_ok(|catalog|::encode_boundary_machine_minimal(
         @mutable writer,
         @mutable buffer[..],
-        @hdr_1,
+        @header_1,
         @no_source,
         @empty_types[..],
         empty_u8,
@@ -1707,7 +1707,7 @@ public machine test_encode_boundary_machine_minimal_roundtrip_and_refusals()
     require_ok(|catalog|::encode_boundary_machine_minimal(
         @mutable writer,
         @mutable buffer[..],
-        @hdr_2,
+        @header_2,
         @no_source,
         @empty_types[..],
         empty_u8,
@@ -1733,12 +1733,12 @@ public machine test_encode_boundary_machine_minimal_roundtrip_and_refusals()
         && rows[2].completion == |catalog|::BOUNDARY_COMPLETION_PROCESS_EXIT && rows[2].result_tag == |tags|::CALL_RESULT_UNIT);
 
     // Negative twin 1: zero boundary_id refuses with CODEC_ERR_ZERO_IDENTITY and rolls back writer.offset.
-    mutable bad_hdr: |catalog|::BoundaryMachineMinimalWire = hdr_2;
-    bad_hdr.boundary_id = 0u64;
+    mutable bad_header: |catalog|::BoundaryMachineMinimalWire = header_2;
+    bad_header.boundary_id = 0u64;
     let s_zero_id: u8 = |catalog|::encode_boundary_machine_minimal(
         @mutable writer,
         @mutable buffer[..],
-        @bad_hdr,
+        @bad_header,
         @no_source,
         @empty_types[..],
         empty_u8,
@@ -1752,12 +1752,12 @@ public machine test_encode_boundary_machine_minimal_roundtrip_and_refusals()
     require_true(s_zero_id == |codec|::CODEC_ERR_ZERO_IDENTITY && writer.offset == total_bytes);
 
     // Negative twin 2: invalid role tag refuses with CODEC_ERR_INVALID_TAG and rolls back writer.offset.
-    bad_hdr = hdr_2;
-    bad_hdr.role = 2u8;
+    bad_header = header_2;
+    bad_header.role = 2u8;
     let s_bad_role: u8 = |catalog|::encode_boundary_machine_minimal(
         @mutable writer,
         @mutable buffer[..],
-        @bad_hdr,
+        @bad_header,
         @no_source,
         @empty_types[..],
         empty_u8,
@@ -1775,7 +1775,7 @@ public machine test_encode_boundary_machine_minimal_roundtrip_and_refusals()
     let s_bad_order: u8 = |catalog|::encode_boundary_machine_minimal(
         @mutable writer,
         @mutable buffer[..],
-        @hdr_2,
+        @header_2,
         @no_source,
         @empty_types[..],
         @bad_order[..],
@@ -1789,48 +1789,48 @@ public machine test_encode_boundary_machine_minimal_roundtrip_and_refusals()
     require_true(s_bad_order == |codec|::CODEC_ERR_INVALID_TAG && writer.offset == total_bytes);
 
     // Negative twin 4: non-dense structural parameter position refuses with CODEC_ERR_NON_CANONICAL_ORDER and rolls back offset.
-    let bad_pos_params: [|catalog|::BoundaryStructuralParamWire; 1] = [|catalog|::BoundaryStructuralParamWire { place_id: 41u64, position: 1u32, structural_type: 2u64, multiplicity: |tags|::MULTIPLICITY_AFFINE, access: |tags|::ACCESS_SHARED_BORROW }];
-    let s_bad_pos: u8 = |catalog|::encode_boundary_machine_minimal(
+    let bad_position_parameters: [|catalog|::BoundaryStructuralParamWire; 1] = [|catalog|::BoundaryStructuralParamWire { place_id: 41u64, position: 1u32, structural_type: 2u64, multiplicity: |tags|::MULTIPLICITY_AFFINE, access: |tags|::ACCESS_SHARED_BORROW }];
+    let bad_position_status: u8 = |catalog|::encode_boundary_machine_minimal(
         @mutable writer,
         @mutable buffer[..],
-        @hdr_2,
+        @header_2,
         @no_source,
         @empty_types[..],
         empty_u8,
         empty_scalars,
-        @bad_pos_params[..],
+        @bad_position_parameters[..],
         empty_reqs,
         empty_u64,
         empty_u64,
         empty_u64
     );
-    require_true(s_bad_pos == |codec|::CODEC_ERR_NON_CANONICAL_ORDER && writer.offset == total_bytes);
+    require_true(bad_position_status == |codec|::CODEC_ERR_NON_CANONICAL_ORDER && writer.offset == total_bytes);
 
     // Negative twin 5: zero domain ID in requires refuses with CODEC_ERR_ZERO_IDENTITY and rolls back writer.offset.
-    let zero_req: [|catalog|::BoundaryDomainReqWire; 1] = [|catalog|::BoundaryDomainReqWire { argument_index: 0u32, domain: 0u64 }];
-    let s_zero_req: u8 = |catalog|::encode_boundary_machine_minimal(
+    let zero_requirement: [|catalog|::BoundaryDomainReqWire; 1] = [|catalog|::BoundaryDomainReqWire { argument_index: 0u32, domain: 0u64 }];
+    let zero_domain_status: u8 = |catalog|::encode_boundary_machine_minimal(
         @mutable writer,
         @mutable buffer[..],
-        @hdr_2,
+        @header_2,
         @no_source,
         @empty_types[..],
         empty_u8,
         empty_scalars,
         empty_structs,
-        @zero_req[..],
+        @zero_requirement[..],
         empty_u64,
         empty_u64,
         empty_u64
     );
-    require_true(s_zero_req == |codec|::CODEC_ERR_ZERO_IDENTITY && writer.offset == total_bytes);
+    require_true(zero_domain_status == |codec|::CODEC_ERR_ZERO_IDENTITY && writer.offset == total_bytes);
 
     // Negative twin 6: invalid result tag refuses with CODEC_ERR_INVALID_TAG and rolls back writer.offset.
-    bad_hdr = hdr_2;
-    bad_hdr.result.tag = 3u8;
-    let s_bad_res: u8 = |catalog|::encode_boundary_machine_minimal(
+    bad_header = header_2;
+    bad_header.result.tag = 3u8;
+    let bad_result_status: u8 = |catalog|::encode_boundary_machine_minimal(
         @mutable writer,
         @mutable buffer[..],
-        @bad_hdr,
+        @bad_header,
         @no_source,
         @empty_types[..],
         empty_u8,
@@ -1841,7 +1841,7 @@ public machine test_encode_boundary_machine_minimal_roundtrip_and_refusals()
         empty_u64,
         empty_u64
     );
-    require_true(s_bad_res == |codec|::CODEC_ERR_INVALID_TAG && writer.offset == total_bytes);
+    require_true(bad_result_status == |codec|::CODEC_ERR_INVALID_TAG && writer.offset == total_bytes);
 
     // Negative twin 7: short buffer refuses with CODEC_ERR_UNEXPECTED_END and rolls back offset to 0.
     mutable short_buf: [u8; 32];
@@ -1849,12 +1849,12 @@ public machine test_encode_boundary_machine_minimal_roundtrip_and_refusals()
     let s_short: u8 = |catalog|::encode_boundary_machine_minimal(
         @mutable short_writer,
         @mutable short_buf[..],
-        @hdr_0,
+        @header_0,
         @no_source,
         @empty_types[..],
-        @param_order_0[..],
-        @scalar_params_0[..],
-        @struct_params_0[..],
+        @parameter_order_0[..],
+        @scalar_parameters_0[..],
+        @struct_parameters_0[..],
         @reqs_0[..],
         @reach_0[..],
         @reach_0[..],
@@ -1949,8 +1949,12 @@ public machine test_boundary_operational_dependencies_wire_decode()
     require_true(total_bytes >= 1u64 && total_bytes <= 512u64);
 
     mutable rows: [|catalog|::BoundaryMachineRow; 1];
-    let ok_res: |catalog|::SectionCatalogResult = |catalog|::decode_boundary_machines_catalog(@buffer[0..total_bytes], 0u64, @mutable rows[..]);
-    require_true(ok_res.status == |codec|::CODEC_OK && ok_res.row_count == 1u64 && ok_res.next == total_bytes);
+    let success_section_catalog_result: |catalog|::SectionCatalogResult = |catalog|::decode_boundary_machines_catalog(
+        @buffer[0..total_bytes],
+        0u64,
+        @mutable rows[..]
+    );
+    require_true(success_section_catalog_result.status == |codec|::CODEC_OK && success_section_catalog_result.row_count == 1u64 && success_section_catalog_result.next == total_bytes);
     require_true(rows[0].boundary_id == 10u64 && rows[0].has_declaration);
 
     // Invalid boolean on operational_dependencies presence flag fails closed.

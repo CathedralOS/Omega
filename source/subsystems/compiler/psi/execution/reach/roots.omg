@@ -120,16 +120,16 @@ public machine nominal_root_resolve(
 
 // Mirrors PreparedTerminalRoots::new portable-owner check over all 6 coordinates.
 public machine declaration_has_portable_owner(
-    decl: CheckedMachineDeclaration
+    declaration: CheckedMachineDeclaration
 ) -> bool8 {
-    let base_ok: bool8 = !decl.machine_local && !decl.state_local && !decl.semantic_decl_local;
+    let base_ok: bool8 = !declaration.machine_local && !declaration.state_local && !declaration.semantic_decl_local;
     let outcome: bool8 = match base_ok {
         false -> false,
         true -> {
-            match decl.has_specialization {
+            match declaration.has_specialization {
                 false -> true,
                 true -> {
-                    !decl.template_local && !decl.template_entry_local && !decl.template_semantic_decl_local
+                    !declaration.template_local && !declaration.template_entry_local && !declaration.template_semantic_decl_local
                 }
             }
         }
@@ -138,29 +138,32 @@ public machine declaration_has_portable_owner(
 }
 
 public machine prepare_terminal_root_request(
-    req: TerminalRootRequest
+    terminal_root_request: TerminalRootRequest
 ) -> TerminalRootRequest {
-    let outcome: TerminalRootRequest = match req.decl_kind == ROOT_DECL_AVAILABLE {
+    let outcome: TerminalRootRequest = match terminal_root_request.decl_kind == ROOT_DECL_AVAILABLE {
         true -> {
-            match !declaration_has_portable_owner(req.declaration) {
+            match !declaration_has_portable_owner(terminal_root_request.declaration) {
                 true -> TerminalRootRequest {
                         decl_kind: ROOT_DECL_UNAVAILABLE,
-                        declaration: req.declaration
+                        declaration: terminal_root_request.declaration
                     },
                 false -> {
-                    match req.declaration.full_identity_hash == 0u64 {
-                        true -> TerminalRootRequest { decl_kind: ROOT_DECL_MISSING, declaration: req.declaration },
-                        false -> req
+                    match terminal_root_request.declaration.full_identity_hash == 0u64 {
+                        true -> TerminalRootRequest {
+                                decl_kind: ROOT_DECL_MISSING,
+                                declaration: terminal_root_request.declaration
+                            },
+                        false -> terminal_root_request
                     }
                 }
             }
         },
         false -> {
-            match req.decl_kind == ROOT_DECL_MISSING || req.decl_kind == ROOT_DECL_UNAVAILABLE {
-                true -> req,
+            match terminal_root_request.decl_kind == ROOT_DECL_MISSING || terminal_root_request.decl_kind == ROOT_DECL_UNAVAILABLE {
+                true -> terminal_root_request,
                 false -> TerminalRootRequest {
                         decl_kind: ROOT_DECL_UNAVAILABLE,
-                        declaration: req.declaration
+                        declaration: terminal_root_request.declaration
                     }
             }
         }
@@ -204,27 +207,35 @@ machine retained_resolve_step(
 }
 
 public machine retained_root_resolve(
-    req: TerminalRootRequest,
+    terminal_root_request: TerminalRootRequest,
     machines: @[ModuleMachineEntry],
     machines_count: u64
 ) -> RetainedRootResult
     requires machines_count <= machines.length
 {
-    let outcome: RetainedRootResult = match req.decl_kind == ROOT_DECL_UNAVAILABLE {
+    let outcome: RetainedRootResult = match terminal_root_request.decl_kind == ROOT_DECL_UNAVAILABLE {
         true -> RetainedRootResult { status: RETAINED_UNAVAILABLE, machine_id: 0u32 },
         false -> {
-            match req.decl_kind == ROOT_DECL_MISSING {
+            match terminal_root_request.decl_kind == ROOT_DECL_MISSING {
                 true -> RetainedRootResult { status: RETAINED_MISSING_DECL, machine_id: 0u32 },
                 false -> {
-                    match req.decl_kind == ROOT_DECL_AVAILABLE {
+                    match terminal_root_request.decl_kind == ROOT_DECL_AVAILABLE {
                         false -> RetainedRootResult { status: RETAINED_UNAVAILABLE, machine_id: 0u32 },
                         true -> {
-                            match !declaration_has_portable_owner(req.declaration) {
+                            match !declaration_has_portable_owner(terminal_root_request.declaration) {
                                 true -> RetainedRootResult { status: RETAINED_UNAVAILABLE, machine_id: 0u32 },
                                 false -> {
-                                    match req.declaration.full_identity_hash == 0u64 {
+                                    match terminal_root_request.declaration.full_identity_hash == 0u64 {
                                         true -> RetainedRootResult { status: RETAINED_MISSING_DECL, machine_id: 0u32 },
-                                        false -> retained_resolve_step(machines, 0u64, machines_count, req.declaration.full_identity_hash, false, 0u32)
+                                        false ->
+                                            retained_resolve_step(
+                                                machines,
+                                                0u64,
+                                                machines_count,
+                                                terminal_root_request.declaration.full_identity_hash,
+                                                false,
+                                                0u32
+                                            )
                                     }
                                 }
                             }

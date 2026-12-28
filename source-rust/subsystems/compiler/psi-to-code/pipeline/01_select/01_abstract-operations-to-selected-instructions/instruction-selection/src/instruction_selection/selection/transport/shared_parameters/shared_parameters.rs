@@ -74,28 +74,28 @@ pub(crate) fn share(
         return Ok(Dissolved::default());
     }
 
-    let entry_idx = function
+    let entry_index = function
         .blocks
         .iter()
         .position(|block| block.id == function.entry_block)
         .unwrap_or(0);
     // Dissolution renames slots but leaves the register operands in place
     // until drop_copies, so both checks can use the same counts.
-    let mut reg_stats = RegisterUsageStats::new(function, entry_idx);
+    let mut register_stats = RegisterUsageStats::new(function, entry_index);
     for row in pending_edge_instructions(edge_work) {
         for operand in &row.operands {
-            reg_stats.record_op(operand, false);
+            register_stats.record_op(operand, false);
         }
     }
-    let mut dissolved = dissolve(function, owned_copies, &reg_stats, edge_work);
+    let mut dissolved = dissolve(function, owned_copies, &register_stats, edge_work);
     let edges_with_work = collect_edges_with_work(edge_work);
     let analysis = analyze_slots(
         function,
         &edges_with_work,
         &dissolved.operations,
-        entry_idx,
+        entry_index,
         has_8byte_block_param_slot,
-        &reg_stats,
+        &register_stats,
     );
     if analysis.slots.is_empty() {
         return Ok(dissolved);
@@ -107,15 +107,15 @@ pub(crate) fn share(
     // 1. Promote function-invariant `Address` block parameters directly to registers.
     let mut promote_pairs: Vec<(InvariantSource, u32)> = Vec::new();
     let mut promoted_slots = vec![false; analysis.slots.len()];
-    for (slot_idx, slot) in analysis.slots.iter().enumerate() {
+    for (slot_index, slot) in analysis.slots.iter().enumerate() {
         if !slot.address_promotable {
             continue;
         }
-        let Lattice::Single(Root::Invariant(inv)) = roots[slot_idx] else {
+        let Lattice::Single(Root::Invariant(inv)) = roots[slot_index] else {
             continue;
         };
-        promote_pairs.push((inv, slot_idx as u32));
-        promoted_slots[slot_idx] = true;
+        promote_pairs.push((inv, slot_index as u32));
+        promoted_slots[slot_index] = true;
     }
 
     if !promote_pairs.is_empty() {
@@ -138,11 +138,11 @@ pub(crate) fn share(
     let mut shared: Vec<(LocalStorageSlotId, LocalStorageSlotId)> = Vec::new();
     let mut invariant_canon = InvariantCanonicalTable::default();
 
-    for (slot_idx, slot) in analysis.slots.iter().enumerate() {
-        if promoted_slots[slot_idx] {
+    for (slot_index, slot) in analysis.slots.iter().enumerate() {
+        if promoted_slots[slot_index] {
             continue;
         }
-        match roots[slot_idx] {
+        match roots[slot_index] {
             Lattice::Single(Root::Invariant(inv)) => {
                 // Only merge `WholeValue` (and any non-promoted `Address`) slots that share
                 // the same invariant source, layout, structural type, and access.
@@ -153,16 +153,16 @@ pub(crate) fn share(
                     slot.structural_type,
                     slot.access,
                 );
-                let canon_idx = invariant_canon.get_or_insert(key, slot_idx);
-                if canon_idx != slot_idx
-                    && analysis.slots[canon_idx].kind_discriminant() == slot.kind_discriminant()
+                let canon_index = invariant_canon.get_or_insert(key, slot_index);
+                if canon_index != slot_index
+                    && analysis.slots[canon_index].kind_discriminant() == slot.kind_discriminant()
                 {
-                    shared.push((slot.slot_id, analysis.slots[canon_idx].slot_id));
+                    shared.push((slot.slot_id, analysis.slots[canon_index].slot_id));
                 }
             }
             Lattice::Single(Root::AnchorSlot(anchor_idx)) => {
                 let anchor_idx = anchor_idx as usize;
-                if anchor_idx == slot_idx || promoted_slots[anchor_idx] {
+                if anchor_idx == slot_index || promoted_slots[anchor_idx] {
                     continue;
                 }
                 let anchor = &analysis.slots[anchor_idx];
@@ -315,13 +315,13 @@ impl InvariantCanonicalTable {
         }
     }
 
-    fn get_or_insert(&mut self, key: InvariantCanonicalKey, slot_idx: usize) -> usize {
+    fn get_or_insert(&mut self, key: InvariantCanonicalKey, slot_index: usize) -> usize {
         let key_hash = hash_key(&key);
         if let Some(entry_index) = self.find_index_with_hash(key_hash, key) {
             return self.entries[entry_index].2;
         }
         let entry_index = self.entries.len();
-        self.entries.push((key_hash, key, slot_idx));
+        self.entries.push((key_hash, key, slot_index));
         if self.slots.is_some() {
             if self.entries.len() * 2 > self.slots.as_ref().map_or(0, |slots| slots.len()) {
                 self.rehash();
@@ -331,7 +331,7 @@ impl InvariantCanonicalTable {
         } else if self.entries.len() > SHARED_PARAM_INLINE_LIMIT {
             self.rehash();
         }
-        slot_idx
+        slot_index
     }
 
     fn rehash(&mut self) {
@@ -561,8 +561,8 @@ impl SlotAnalysis {
         }
     }
 
-    fn incoming(&self, slot_idx: usize) -> &[EdgeSource] {
-        let slot = &self.slots[slot_idx];
+    fn incoming(&self, slot_index: usize) -> &[EdgeSource] {
+        let slot = &self.slots[slot_index];
         &self.incoming_edges[slot.incoming_start as usize..slot.incoming_end as usize]
     }
 }

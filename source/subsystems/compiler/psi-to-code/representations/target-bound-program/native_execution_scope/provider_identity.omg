@@ -72,26 +72,26 @@ public machine matches(
     }
 
     machine compare_rows(
-        left_slice: @[SelectedProviderAdapter],
-        bytes: @[SelectedProviderAdapter],
+        retained_rows: @[SelectedProviderAdapter],
+        provided_rows: @[SelectedProviderAdapter],
         index: u64
     ) -> bool8
-        requires index <= left_slice.length && left_slice.length == bytes.length
-        terminates by left_slice.length - index
+        requires index <= retained_rows.length && retained_rows.length == provided_rows.length
+        terminates by retained_rows.length - index
     {
-        let outcome: bool8 = match index < left_slice.length {
+        let outcome: bool8 = match index < retained_rows.length {
             false -> true,
             true -> {
-                let first_value: SelectedProviderAdapter = left_slice[index];
-                let second_value: SelectedProviderAdapter = bytes[index];
+                let retained_adapter: SelectedProviderAdapter = retained_rows[index];
+                let provided_adapter: SelectedProviderAdapter = provided_rows[index];
                 match {
-                    first_value.requirement_id != second_value.requirement_id || first_value.selected_requirement_id != second_value.selected_requirement_id ->
+                    retained_adapter.requirement_id != provided_adapter.requirement_id || retained_adapter.selected_requirement_id != provided_adapter.selected_requirement_id ->
                         false,
-                    first_value.provider_declaration_id != second_value.provider_declaration_id || first_value.provider_identity_id != second_value.provider_identity_id ->
+                    retained_adapter.provider_declaration_id != provided_adapter.provider_declaration_id || retained_adapter.provider_identity_id != provided_adapter.provider_identity_id ->
                         false,
-                    first_value.machine_identity_id != second_value.machine_identity_id || !same_plan(first_value.provider_plan_digest, second_value.provider_plan_digest) ->
+                    retained_adapter.machine_identity_id != provided_adapter.machine_identity_id || !same_plan(retained_adapter.provider_plan_digest, provided_adapter.provider_plan_digest) ->
                         false,
-                    _ -> compare_rows(left_slice, bytes, index + 1)
+                    _ -> compare_rows(retained_rows, provided_rows, index + 1)
                 }
             }
         };

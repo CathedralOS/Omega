@@ -270,14 +270,14 @@ fn a_single_permit_must_be_returned_before_reacquisition() {
 
 #[test]
 fn a_forwarded_acquisition_keeps_the_callers_lock_identity() {
-    let helper = r#"
+    let helper_source = r#"
 machine enter<'storage>(lock: @'storage |synchronization|::Lock<u64> in |synchronization|::Lock::Initialized<u64>)
     -> |synchronization|::Guard<'storage, u64> in |synchronization|::Guard::Held<u64>
     reaches |wait_wake|::WaitWake blocks? {
     blocks? |synchronization|::acquire::<u64>(lock)
 }
 "#;
-    let forwarded = SOURCE.replace("|synchronization|::acquire::<u64>", "enter") + helper;
+    let forwarded = SOURCE.replace("|synchronization|::acquire::<u64>", "enter") + helper_source;
     check(&forwarded, None);
     check(
         &forwarded.replace("@first, @second", "@first, @first"),
@@ -287,7 +287,7 @@ machine enter<'storage>(lock: @'storage |synchronization|::Lock<u64> in |synchro
 
 #[test]
 fn callback_reentry_requires_release_before_the_call() {
-    let helper = r#"
+    let helper_source = r#"
 data LockOperation = machine(lock: @|synchronization|::Lock<u64> in |synchronization|::Lock::Initialized<u64>)
     reaches |wait_wake|::WaitWake blocks?;
 
@@ -305,11 +305,11 @@ machine take_and_release<'storage>(lock: @'storage |synchronization|::Lock<u64> 
     let body = format!(
         "    let callback: LockOperation = take_and_release;\n{acquire}\n    {RELEASE}\n    {call}"
     );
-    check(&(exercise(&body) + helper), None);
+    check(&(exercise(&body) + helper_source), None);
     let nested = body
         .replace(RELEASE, "")
         .replace(call, &format!("{call}\n    {RELEASE}"));
-    check(&(exercise(&nested) + helper), Some("deadlock"));
+    check(&(exercise(&nested) + helper_source), Some("deadlock"));
 }
 
 #[test]
@@ -406,7 +406,7 @@ fn synchronization_progress_profile_requires_explicit_build_admission_distinct_f
 
     // Negative B: admitting only a separate `WeakFair` scheduler progress profile
     // (without admitting `UncontendedWaitWake`) must still reject.
-    let weak_fair_defs = r#"
+    let weak_fair_definitions = r#"
 use {omega}/language/core/memory/layout.omg;
 use {omega}/language/core/types/reflect.omg;
 
@@ -424,7 +424,7 @@ public WeakFairScheduler satisfies SchedulerBoundary {
     }
 }
 "#;
-    let source_with_weak_fair = format!("{SOURCE}\n{weak_fair_defs}");
+    let source_with_weak_fair = format!("{SOURCE}\n{weak_fair_definitions}");
     let build_weak_fair_only = BUILD.replace(
         "Build::accept_boundary::<|application|::UncontendedWaitWake>(builder);",
         "Build::accept_boundary::<|application|::WeakFairScheduler>(builder);\n    Build::select_provider::<|application|::SchedulerBoundary, |application|::WeakFairScheduler>(builder, linux_x86_64);",

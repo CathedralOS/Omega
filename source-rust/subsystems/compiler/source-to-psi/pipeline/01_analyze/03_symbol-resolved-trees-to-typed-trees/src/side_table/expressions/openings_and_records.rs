@@ -126,9 +126,9 @@ impl<'input> SideTableTyper<'input> {
             .collect();
 
         for &sig_handle in self.ast.items.state_signatures(effective_trait.machines) {
-            let sig = self.ast.items.state_signature(sig_handle);
-            let method_name = sig.name.as_str(self.ast);
-            if !sig.type_parameters.is_empty() {
+            let signature = self.ast.items.state_signature(sig_handle);
+            let method_name = signature.name.as_str(self.ast);
+            if !signature.type_parameters.is_empty() {
                 self.record_diagnostic(
                     TypeRefusalKind::ContractMismatch,
                     span,
@@ -146,7 +146,7 @@ impl<'input> SideTableTyper<'input> {
                     .as_ref()
                     .is_some_and(|req| req.as_str(self.ast) == method_name)
             });
-            let reach_closed = !sig.service_reach_keyword_source_spans.is_empty()
+            let reach_closed = !signature.service_reach_keyword_source_spans.is_empty()
                 || wildcard_reach_closed
                 || matching_clause.is_some_and(|clause| {
                     !clause
@@ -167,7 +167,7 @@ impl<'input> SideTableTyper<'input> {
             let mut allowed_reaches: Vec<SymbolId> = self
                 .ast
                 .type_references
-                .type_reference_handles(sig.service_reaches)
+                .type_reference_handles(signature.service_reaches)
                 .iter()
                 .filter_map(|&reach_ref| self.resolved.type_symbol(self.dense_index, reach_ref))
                 .collect();

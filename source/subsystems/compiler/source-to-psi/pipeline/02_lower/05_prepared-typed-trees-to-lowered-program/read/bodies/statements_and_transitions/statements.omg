@@ -106,10 +106,10 @@ machine push_rev_args(
             match sp < work.length {
                 false -> PushArgsOut { ok: false, sp: sp },
                 true -> {
-                    let arg_index: u64 = start + (remaining - 1u64);
-                    match arg_index < arg_handles.length {
+                    let argument_index: u64 = start + (remaining - 1u64);
+                    match argument_index < arg_handles.length {
                         true -> {
-                            work[sp] = arg_handles[arg_index];
+                            work[sp] = arg_handles[argument_index];
                             push_rev_args(arg_handles, start, remaining - 1u64, work, sp + 1u64)
                         },
                         false -> PushArgsOut { ok: false, sp: sp }

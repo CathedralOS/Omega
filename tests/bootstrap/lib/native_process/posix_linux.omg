@@ -1,9 +1,9 @@
 use native_process.omg as api;
-use {compiler_cases}/buffer.omg as buffer_lib;
-use {omega}/language/core/authority/filesystem_authority.omg as filesystem_auth;
+use {compiler_cases}/buffer.omg;
+use {omega}/language/core/authority/filesystem_authority.omg;
 use {omega}/language/core/collections/byte_observation.omg;
 use {system}/virtual_memory/pages.omg;
-use {omega}/language/core/process/program_launch.omg as launch_auth;
+use {omega}/language/core/process/program_launch.omg;
 use {system}/calling/calling.omg as abi;
 use {system}/calling/platforms/posix/byte_view_calling.omg as byte_views;
 use {system}/filesystem/filesystem.omg;
@@ -43,7 +43,7 @@ public trait LinuxNativeProcessIo {
         ctid: u64,
         tls: u64
     ) -> i32
-        reaches |launch_auth|::ProgramLaunch;
+        reaches |program_launch|::ProgramLaunch;
 
     machine prlimit64(
         pid: i32,
@@ -73,7 +73,7 @@ public trait LinuxNativeProcessIo {
         argv: @[u64; 2],
         envp: @[u64; 1]
     ) -> i32
-        reaches |launch_auth|::ProgramLaunch;
+        reaches |program_launch|::ProgramLaunch;
 
     machine wait4(
         pid: i32,
@@ -120,14 +120,14 @@ public boundary trait LinuxX86CStringIo: |abi|::Calling<|byte_views|::LinuxX86By
         flags: i32,
         mode: i32
     ) -> i32
-        reaches |launch_auth|::ProgramLaunch;
+        reaches |program_launch|::ProgramLaunch;
 
     machine execve(
         path: @u8,
         argv: @[u64; 2],
         envp: @[u64; 1]
     ) -> i32
-        reaches |launch_auth|::ProgramLaunch;
+        reaches |program_launch|::ProgramLaunch;
 
     machine symlinkat(
         target: @u8,
@@ -144,14 +144,14 @@ public boundary trait LinuxArm64CStringIo: |abi|::Calling<|byte_views|::LinuxArm
         flags: i32,
         mode: i32
     ) -> i32
-        reaches |launch_auth|::ProgramLaunch;
+        reaches |program_launch|::ProgramLaunch;
 
     machine execve(
         path: @u8,
         argv: @[u64; 2],
         envp: @[u64; 1]
     ) -> i32
-        reaches |launch_auth|::ProgramLaunch;
+        reaches |program_launch|::ProgramLaunch;
 
     machine symlinkat(
         target: @u8,
@@ -175,7 +175,7 @@ public boundary trait LinuxX86NativeProcessIo: |abi|::Calling<|byte_views|::Linu
         ctid: u64,
         tls: u64
     ) -> i32
-        reaches |launch_auth|::ProgramLaunch;
+        reaches |program_launch|::ProgramLaunch;
 
     machine prlimit64(
         pid: i32,
@@ -245,7 +245,7 @@ public boundary trait LinuxArm64NativeProcessIo: |abi|::Calling<|byte_views|::Li
         ctid: u64,
         tls: u64
     ) -> i32
-        reaches |launch_auth|::ProgramLaunch;
+        reaches |program_launch|::ProgramLaunch;
 
     machine prlimit64(
         pid: i32,
@@ -306,7 +306,8 @@ public LinuxX86NativeProcessAdapter satisfies LinuxNativeProcessIo {
         fds: @mutable [i32; 2],
         flags: i32
     ) -> i32
-        reaches none {
+        reaches none
+    {
         LinuxX86NativeProcessIo::pipe2(fds, flags)
     }
 
@@ -317,7 +318,8 @@ public LinuxX86NativeProcessAdapter satisfies LinuxNativeProcessIo {
         ctid: u64,
         tls: u64
     ) -> i32
-        reaches |launch_auth|::ProgramLaunch {
+        reaches |program_launch|::ProgramLaunch
+    {
         LinuxX86NativeProcessIo::clone_fork(flags, stack, ptid, ctid, tls)
     }
 
@@ -328,7 +330,8 @@ public LinuxX86NativeProcessAdapter satisfies LinuxNativeProcessIo {
         old_rlim: u64
     ) -> i32
         requires old_rlim == 0u64
-        reaches none {
+        reaches none
+    {
         LinuxX86NativeProcessIo::prlimit64(pid, resource, new_rlim, old_rlim)
     }
 
@@ -337,7 +340,8 @@ public LinuxX86NativeProcessAdapter satisfies LinuxNativeProcessIo {
         newfd: i32,
         flags: i32
     ) -> i32
-        reaches none {
+        reaches none
+    {
         LinuxX86NativeProcessIo::dup3(oldfd, newfd, flags)
     }
 
@@ -346,7 +350,8 @@ public LinuxX86NativeProcessAdapter satisfies LinuxNativeProcessIo {
         cmd: i32,
         arg: i32
     ) -> i32
-        reaches none {
+        reaches none
+    {
         LinuxX86NativeProcessIo::fcntl(fd, cmd, arg)
     }
 
@@ -355,7 +360,8 @@ public LinuxX86NativeProcessAdapter satisfies LinuxNativeProcessIo {
         argv: @[u64; 2],
         envp: @[u64; 1]
     ) -> i32
-        reaches |launch_auth|::ProgramLaunch {
+        reaches |program_launch|::ProgramLaunch
+    {
         LinuxX86CStringIo::execve(path, argv, envp)
     }
 
@@ -365,7 +371,8 @@ public LinuxX86NativeProcessAdapter satisfies LinuxNativeProcessIo {
         options: i32,
         rusage: @mutable [u64; 18]
     ) -> i32
-        reaches none {
+        reaches none
+    {
         LinuxX86NativeProcessIo::wait4(pid, wstatus, options, rusage)
     }
 
@@ -373,7 +380,8 @@ public LinuxX86NativeProcessAdapter satisfies LinuxNativeProcessIo {
         fd: i32,
         buffer: @mutable [u8]
     ) -> i64
-        reaches none {
+        reaches none
+    {
         LinuxX86NativeProcessIo::read(fd, buffer)
     }
 
@@ -381,21 +389,24 @@ public LinuxX86NativeProcessAdapter satisfies LinuxNativeProcessIo {
         fd: i32,
         bytes: @[u8]
     ) -> i64
-        reaches none {
+        reaches none
+    {
         LinuxX86NativeProcessIo::write(fd, bytes)
     }
 
     machine close(
         fd: i32
     ) -> i32
-        reaches none {
+        reaches none
+    {
         LinuxX86NativeProcessIo::close(fd)
     }
 
     machine exit_group(
         status: i32
     ) -> i32
-        reaches none {
+        reaches none
+    {
         LinuxX86NativeProcessIo::exit_group(status)
     }
 
@@ -404,7 +415,8 @@ public LinuxX86NativeProcessAdapter satisfies LinuxNativeProcessIo {
         newdirfd: i32,
         linkpath: @u8
     ) -> i32
-        reaches none {
+        reaches none
+    {
         LinuxX86CStringIo::symlinkat(target, newdirfd, linkpath)
     }
 }
@@ -414,7 +426,8 @@ public LinuxArm64NativeProcessAdapter satisfies LinuxNativeProcessIo {
         fds: @mutable [i32; 2],
         flags: i32
     ) -> i32
-        reaches none {
+        reaches none
+    {
         LinuxArm64NativeProcessIo::pipe2(fds, flags)
     }
 
@@ -425,7 +438,8 @@ public LinuxArm64NativeProcessAdapter satisfies LinuxNativeProcessIo {
         ctid: u64,
         tls: u64
     ) -> i32
-        reaches |launch_auth|::ProgramLaunch {
+        reaches |program_launch|::ProgramLaunch
+    {
         LinuxArm64NativeProcessIo::clone_fork(flags, stack, ptid, ctid, tls)
     }
 
@@ -436,7 +450,8 @@ public LinuxArm64NativeProcessAdapter satisfies LinuxNativeProcessIo {
         old_rlim: u64
     ) -> i32
         requires old_rlim == 0u64
-        reaches none {
+        reaches none
+    {
         LinuxArm64NativeProcessIo::prlimit64(pid, resource, new_rlim, old_rlim)
     }
 
@@ -445,7 +460,8 @@ public LinuxArm64NativeProcessAdapter satisfies LinuxNativeProcessIo {
         newfd: i32,
         flags: i32
     ) -> i32
-        reaches none {
+        reaches none
+    {
         LinuxArm64NativeProcessIo::dup3(oldfd, newfd, flags)
     }
 
@@ -454,7 +470,8 @@ public LinuxArm64NativeProcessAdapter satisfies LinuxNativeProcessIo {
         cmd: i32,
         arg: i32
     ) -> i32
-        reaches none {
+        reaches none
+    {
         LinuxArm64NativeProcessIo::fcntl(fd, cmd, arg)
     }
 
@@ -463,7 +480,8 @@ public LinuxArm64NativeProcessAdapter satisfies LinuxNativeProcessIo {
         argv: @[u64; 2],
         envp: @[u64; 1]
     ) -> i32
-        reaches |launch_auth|::ProgramLaunch {
+        reaches |program_launch|::ProgramLaunch
+    {
         LinuxArm64CStringIo::execve(path, argv, envp)
     }
 
@@ -473,7 +491,8 @@ public LinuxArm64NativeProcessAdapter satisfies LinuxNativeProcessIo {
         options: i32,
         rusage: @mutable [u64; 18]
     ) -> i32
-        reaches none {
+        reaches none
+    {
         LinuxArm64NativeProcessIo::wait4(pid, wstatus, options, rusage)
     }
 
@@ -481,7 +500,8 @@ public LinuxArm64NativeProcessAdapter satisfies LinuxNativeProcessIo {
         fd: i32,
         buffer: @mutable [u8]
     ) -> i64
-        reaches none {
+        reaches none
+    {
         LinuxArm64NativeProcessIo::read(fd, buffer)
     }
 
@@ -489,21 +509,24 @@ public LinuxArm64NativeProcessAdapter satisfies LinuxNativeProcessIo {
         fd: i32,
         bytes: @[u8]
     ) -> i64
-        reaches none {
+        reaches none
+    {
         LinuxArm64NativeProcessIo::write(fd, bytes)
     }
 
     machine close(
         fd: i32
     ) -> i32
-        reaches none {
+        reaches none
+    {
         LinuxArm64NativeProcessIo::close(fd)
     }
 
     machine exit_group(
         status: i32
     ) -> i32
-        reaches none {
+        reaches none
+    {
         LinuxArm64NativeProcessIo::exit_group(status)
     }
 
@@ -512,14 +535,16 @@ public LinuxArm64NativeProcessAdapter satisfies LinuxNativeProcessIo {
         newdirfd: i32,
         linkpath: @u8
     ) -> i32
-        reaches none {
+        reaches none
+    {
         LinuxArm64CStringIo::symlinkat(target, newdirfd, linkpath)
     }
 }
 
 machine failed_outcome(
 ) -> |api|::SpecialProcessOutcome
-    reaches none {
+    reaches none
+{
     |api|::SpecialProcessOutcome {
         ok: false,
         exited: false,
@@ -533,29 +558,30 @@ machine failed_outcome(
 
 machine allocate_cstr_buffer(
     source_bytes: @[u8]
-) -> |buffer_lib|::BufferOpenOutcome
+) -> |buffer|::BufferOpenOutcome
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
-    let outcome: |buffer_lib|::BufferOpenOutcome = match source_bytes.length > 0u64 && source_bytes.length < 18446744073709551615u64 && |byte_observation|::no_nul(source_bytes) {
-        false -> |buffer_lib|::BufferOpenOutcome::Failed,
+    crashes? Abort
+{
+    let outcome: |buffer|::BufferOpenOutcome = match source_bytes.length > 0u64 && source_bytes.length < 18446744073709551615u64 && |byte_observation|::no_nul(source_bytes) {
+        false -> |buffer|::BufferOpenOutcome::Failed,
         true -> {
             let needed: u64 = source_bytes.length + 1u64;
-            match |buffer_lib|::buffer_open(needed) {
-                |buffer_lib|::BufferOpenOutcome::Failed -> |buffer_lib|::BufferOpenOutcome::Failed,
-                |buffer_lib|::BufferOpenOutcome::Ok { buffer as opened } -> {
-                    mutable active: |buffer_lib|::ByteBuffer = move opened;
+            match |buffer|::buffer_open(needed) {
+                |buffer|::BufferOpenOutcome::Failed -> |buffer|::BufferOpenOutcome::Failed,
+                |buffer|::BufferOpenOutcome::Ok { buffer as opened } -> {
+                    mutable active: |buffer|::ByteBuffer = move opened;
                     let destination: @mutable [u8] = |pages|::as_mut_slice::<u8>(@mutable active.run);
                     match destination.length >= needed {
                         false -> {
-                            |buffer_lib|::buffer_close(move active);
-                            |buffer_lib|::BufferOpenOutcome::Failed
+                            |buffer|::buffer_close(move active);
+                            |buffer|::BufferOpenOutcome::Failed
                         },
                         true -> {
-                            |buffer_lib|::copy_bytes(destination, 0u64, source_bytes);
+                            |buffer|::copy_bytes(destination, 0u64, source_bytes);
                             destination[source_bytes.length] = 0u8;
                             active.length = needed;
-                            |buffer_lib|::BufferOpenOutcome::Ok { buffer: move active }
+                            |buffer|::BufferOpenOutcome::Ok { buffer: move active }
                         }
                     }
                 }
@@ -568,7 +594,8 @@ machine allocate_cstr_buffer(
 machine close_fd_if_open<const Io: LinuxNativeProcessIo>(
     fd: i32
 )
-    reaches none {
+    reaches none
+{
     match fd >= 0i32 {
         true -> {
             _ = Io::close(fd);
@@ -589,151 +616,265 @@ machine pump_parent_pipes<const Io: LinuxNativeProcessIo>(
 ) -> StdoutDrainResult
     requires io_chunk.length >= IO_CHUNK_LIMIT
     terminates?
-    reaches none {
+    reaches none
+{
     let still_writing: bool8 = stdin_open && stdin_offset < stdin_bytes.length;
     transition !still_writing {
         true -> pump_parent_pipes_finish(stdin_fd, stdin_open, stdout_fd, stdout_open, io_chunk, stdout_byte_count, still_writing),
         false -> pump_parent_pipes_advance(stdin_fd, stdin_bytes, stdin_offset, stdout_fd, stdout_open, io_chunk, stdout_byte_count, still_writing)
     }
 
-    machine pump_parent_pipes_finish(stdin_fd: i32, stdin_open: bool8, stdout_fd: i32, stdout_open: bool8, io_chunk: @mutable [u8], stdout_byte_count: u64, still_writing: bool8) -> StdoutDrainResult
-    requires io_chunk.length >= IO_CHUNK_LIMIT
-    terminates?
-    reaches none
-        requires !still_writing {
-            match stdin_open {
-                true -> {
-                    _ = Io::close(stdin_fd);
-                },
-                false -> {}
-            };
-            let outcome: StdoutDrainResult = match stdout_open {
-                false -> StdoutDrainResult { ok: true, byte_count: stdout_byte_count },
-                true -> {
-                    _ = Io::fcntl(stdout_fd, F_SETFL, 0i32);
-                    drain_stdout_until_eof::<Io>(stdout_fd, io_chunk, stdout_byte_count)
-                }
-            };
-            outcome
+    machine pump_parent_pipes_finish(
+        stdin_fd: i32,
+        stdin_open: bool8,
+        stdout_fd: i32,
+        stdout_open: bool8,
+        io_chunk: @mutable [u8],
+        stdout_byte_count: u64,
+        still_writing: bool8
+    ) -> StdoutDrainResult
+        requires io_chunk.length >= IO_CHUNK_LIMIT
+        terminates?
+        reaches none
+        requires !still_writing
+    {
+        match stdin_open {
+            true -> {
+                _ = Io::close(stdin_fd);
+            },
+            false -> {}
+        };
+        let outcome: StdoutDrainResult = match stdout_open {
+            false -> StdoutDrainResult { ok: true, byte_count: stdout_byte_count },
+            true -> {
+                _ = Io::fcntl(stdout_fd, F_SETFL, 0i32);
+                drain_stdout_until_eof::<Io>(stdout_fd, io_chunk, stdout_byte_count)
+            }
+        };
+        outcome
+    }
+
+    machine pump_parent_pipes_advance(
+        stdin_fd: i32,
+        stdin_bytes: @[u8],
+        stdin_offset: u64,
+        stdout_fd: i32,
+        stdout_open: bool8,
+        io_chunk: @mutable [u8],
+        stdout_byte_count: u64,
+        still_writing: bool8
+    ) -> StdoutDrainResult
+        requires io_chunk.length >= IO_CHUNK_LIMIT
+        terminates?
+        reaches none
+        requires still_writing
+    {
+        let remaining: u64 = stdin_bytes.length - stdin_offset;
+        let write_size: u64 = match remaining <= IO_CHUNK_LIMIT {
+            true -> remaining,
+            false -> IO_CHUNK_LIMIT
+        };
+        let wrote: i64 = Io::write(stdin_fd, @stdin_bytes[stdin_offset..stdin_offset + write_size]);
+        let close_writer: bool8 = wrote < 0i64 && wrote != ERRNO_EAGAIN && wrote != ERRNO_EINTR;
+        let next_stdin_open: bool8 = match close_writer {
+            true -> {
+                _ = Io::close(stdin_fd);
+                false
+            },
+            false -> true
+        };
+        let next_offset: u64 = match wrote > 0i64 && (wrote as u64) <= remaining {
+            true -> stdin_offset + (wrote as u64),
+            false -> stdin_offset
+        };
+        transition stdout_open {
+            false -> pump_parent_pipes::<Io>(stdin_fd, stdin_bytes, next_offset, next_stdin_open, stdout_fd, false, io_chunk, stdout_byte_count),
+            true ->
+                pump_parent_pipes_step_2(
+                    stdin_fd,
+                    stdin_bytes,
+                    stdout_fd,
+                    stdout_open,
+                    io_chunk,
+                    stdout_byte_count,
+                    still_writing,
+                    next_offset,
+                    next_stdin_open
+                )
         }
 
-    machine pump_parent_pipes_advance(stdin_fd: i32, stdin_bytes: @[u8], stdin_offset: u64, stdout_fd: i32, stdout_open: bool8, io_chunk: @mutable [u8], stdout_byte_count: u64, still_writing: bool8) -> StdoutDrainResult
-    requires io_chunk.length >= IO_CHUNK_LIMIT
-    terminates?
-    reaches none
-        requires still_writing {
-            let remaining: u64 = stdin_bytes.length - stdin_offset;
-            let write_size: u64 = match remaining <= IO_CHUNK_LIMIT {
-                true -> remaining,
-                false -> IO_CHUNK_LIMIT
-            };
-            let wrote: i64 = Io::write(stdin_fd, @stdin_bytes[stdin_offset..stdin_offset + write_size]);
-            let close_writer: bool8 = wrote < 0i64 && wrote != ERRNO_EAGAIN && wrote != ERRNO_EINTR;
-            let next_stdin_open: bool8 = match close_writer {
-                true -> {
-                    _ = Io::close(stdin_fd);
-                    false
-                },
-                false -> true
-            };
-            let next_offset: u64 = match wrote > 0i64 && (wrote as u64) <= remaining {
-                true -> stdin_offset + (wrote as u64),
-                false -> stdin_offset
-            };
-            transition stdout_open {
-                false -> pump_parent_pipes::<Io>(stdin_fd, stdin_bytes, next_offset, next_stdin_open, stdout_fd, false, io_chunk, stdout_byte_count),
-                true -> pump_parent_pipes_step_2(stdin_fd, stdin_bytes, stdout_fd, stdout_open, io_chunk, stdout_byte_count, still_writing, next_offset, next_stdin_open)
+        machine pump_parent_pipes_step_2(
+            stdin_fd: i32,
+            stdin_bytes: @[u8],
+            stdout_fd: i32,
+            stdout_open: bool8,
+            io_chunk: @mutable [u8],
+            stdout_byte_count: u64,
+            still_writing: bool8,
+            next_offset: u64,
+            next_stdin_open: bool8
+        ) -> StdoutDrainResult
+            requires io_chunk.length >= IO_CHUNK_LIMIT
+            terminates?
+            reaches none
+            requires still_writing
+            requires stdout_open
+        {
+            let got: i64 = Io::read(stdout_fd, io_chunk);
+            transition got == 0i64 {
+                true ->
+                    pump_parent_pipes_step_3(
+                        stdin_fd,
+                        stdin_bytes,
+                        stdout_fd,
+                        stdout_open,
+                        io_chunk,
+                        stdout_byte_count,
+                        still_writing,
+                        next_offset,
+                        next_stdin_open,
+                        got
+                    ),
+                false ->
+                    pump_parent_pipes_step_4(
+                        stdin_fd,
+                        stdin_bytes,
+                        stdout_fd,
+                        stdout_open,
+                        io_chunk,
+                        stdout_byte_count,
+                        still_writing,
+                        next_offset,
+                        next_stdin_open,
+                        got
+                    )
             }
 
-            machine pump_parent_pipes_step_2(stdin_fd: i32, stdin_bytes: @[u8], stdout_fd: i32, stdout_open: bool8, io_chunk: @mutable [u8], stdout_byte_count: u64, still_writing: bool8, next_offset: u64, next_stdin_open: bool8) -> StdoutDrainResult
-    requires io_chunk.length >= IO_CHUNK_LIMIT
-    terminates?
-    reaches none
-        requires still_writing
-                requires stdout_open {
-                    let got: i64 = Io::read(stdout_fd, io_chunk);
-                    transition got == 0i64 {
-                        true -> pump_parent_pipes_step_3(stdin_fd, stdin_bytes, stdout_fd, stdout_open, io_chunk, stdout_byte_count, still_writing, next_offset, next_stdin_open, got),
-                        false -> pump_parent_pipes_step_4(stdin_fd, stdin_bytes, stdout_fd, stdout_open, io_chunk, stdout_byte_count, still_writing, next_offset, next_stdin_open, got)
+            machine pump_parent_pipes_step_3(
+                stdin_fd: i32,
+                stdin_bytes: @[u8],
+                stdout_fd: i32,
+                stdout_open: bool8,
+                io_chunk: @mutable [u8],
+                stdout_byte_count: u64,
+                still_writing: bool8,
+                next_offset: u64,
+                next_stdin_open: bool8,
+                got: i64
+            ) -> StdoutDrainResult
+                requires io_chunk.length >= IO_CHUNK_LIMIT
+                terminates?
+                reaches none
+                requires still_writing
+                requires stdout_open
+                requires got == 0i64
+            {
+                _ = Io::close(stdout_fd);
+                pump_parent_pipes::<Io>(stdin_fd, stdin_bytes, next_offset, next_stdin_open, -1i32, false, io_chunk, stdout_byte_count)
+            }
+
+            machine pump_parent_pipes_step_4(
+                stdin_fd: i32,
+                stdin_bytes: @[u8],
+                stdout_fd: i32,
+                stdout_open: bool8,
+                io_chunk: @mutable [u8],
+                stdout_byte_count: u64,
+                still_writing: bool8,
+                next_offset: u64,
+                next_stdin_open: bool8,
+                got: i64
+            ) -> StdoutDrainResult
+                requires io_chunk.length >= IO_CHUNK_LIMIT
+                terminates?
+                reaches none
+                requires still_writing
+                requires stdout_open
+                requires got != 0i64
+            {
+                transition got > 0i64 && (got as u64) <= io_chunk.length {
+                    true ->
+                        pump_parent_pipes::<Io>(
+                            stdin_fd,
+                            stdin_bytes,
+                            next_offset,
+                            next_stdin_open,
+                            stdout_fd,
+                            true,
+                            io_chunk,
+                            stdout_byte_count +% (got as u64)
+                        ),
+                    false ->
+                        pump_parent_pipes_step_5(
+                            stdin_fd,
+                            stdin_bytes,
+                            stdout_fd,
+                            stdout_open,
+                            io_chunk,
+                            stdout_byte_count,
+                            still_writing,
+                            next_offset,
+                            next_stdin_open,
+                            got
+                        )
+                }
+
+                machine pump_parent_pipes_step_5(
+                    stdin_fd: i32,
+                    stdin_bytes: @[u8],
+                    stdout_fd: i32,
+                    stdout_open: bool8,
+                    io_chunk: @mutable [u8],
+                    stdout_byte_count: u64,
+                    still_writing: bool8,
+                    next_offset: u64,
+                    next_stdin_open: bool8,
+                    got: i64
+                ) -> StdoutDrainResult
+                    requires io_chunk.length >= IO_CHUNK_LIMIT
+                    terminates?
+                    reaches none
+                    requires still_writing
+                    requires stdout_open
+                    requires got != 0i64
+                    requires !(got > 0i64 && (got as u64) <= io_chunk.length)
+                {
+                    transition got == ERRNO_EAGAIN || got == ERRNO_EINTR {
+                        true -> pump_parent_pipes::<Io>(stdin_fd, stdin_bytes, next_offset, next_stdin_open, stdout_fd, true, io_chunk, stdout_byte_count),
+                        false -> pump_parent_pipes_step_6(stdin_fd, stdout_fd, stdout_open, io_chunk, stdout_byte_count, still_writing, next_stdin_open, got)
                     }
 
-                    machine pump_parent_pipes_step_3(stdin_fd: i32, stdin_bytes: @[u8], stdout_fd: i32, stdout_open: bool8, io_chunk: @mutable [u8], stdout_byte_count: u64, still_writing: bool8, next_offset: u64, next_stdin_open: bool8, got: i64) -> StdoutDrainResult
-    requires io_chunk.length >= IO_CHUNK_LIMIT
-    terminates?
-    reaches none
-        requires still_writing
-                requires stdout_open
-                        requires got == 0i64 {
-                            _ = Io::close(stdout_fd);
-                            pump_parent_pipes::<Io>(stdin_fd, stdin_bytes, next_offset, next_stdin_open, -1i32, false, io_chunk, stdout_byte_count)
-                        }
-
-                    machine pump_parent_pipes_step_4(stdin_fd: i32, stdin_bytes: @[u8], stdout_fd: i32, stdout_open: bool8, io_chunk: @mutable [u8], stdout_byte_count: u64, still_writing: bool8, next_offset: u64, next_stdin_open: bool8, got: i64) -> StdoutDrainResult
-    requires io_chunk.length >= IO_CHUNK_LIMIT
-    terminates?
-    reaches none
-        requires still_writing
-                requires stdout_open
-                        requires got != 0i64 {
-                            transition got > 0i64 && (got as u64) <= io_chunk.length {
-                                true ->
-                                    pump_parent_pipes::<Io>(
-                                        stdin_fd,
-                                        stdin_bytes,
-                                        next_offset,
-                                        next_stdin_open,
-                                        stdout_fd,
-                                        true,
-                                        io_chunk,
-                                        stdout_byte_count +% (got as u64)
-                                    ),
-                                false -> pump_parent_pipes_step_5(stdin_fd, stdin_bytes, stdout_fd, stdout_open, io_chunk, stdout_byte_count, still_writing, next_offset, next_stdin_open, got)
-                            }
-
-                            machine pump_parent_pipes_step_5(stdin_fd: i32, stdin_bytes: @[u8], stdout_fd: i32, stdout_open: bool8, io_chunk: @mutable [u8], stdout_byte_count: u64, still_writing: bool8, next_offset: u64, next_stdin_open: bool8, got: i64) -> StdoutDrainResult
-    requires io_chunk.length >= IO_CHUNK_LIMIT
-    terminates?
-    reaches none
-        requires still_writing
-                requires stdout_open
+                    machine pump_parent_pipes_step_6(
+                        stdin_fd: i32,
+                        stdout_fd: i32,
+                        stdout_open: bool8,
+                        io_chunk: @mutable [u8],
+                        stdout_byte_count: u64,
+                        still_writing: bool8,
+                        next_stdin_open: bool8,
+                        got: i64
+                    ) -> StdoutDrainResult
+                        requires io_chunk.length >= IO_CHUNK_LIMIT
+                        terminates?
+                        reaches none
+                        requires still_writing
+                        requires stdout_open
                         requires got != 0i64
-                                requires !(got > 0i64 && (got as u64) <= io_chunk.length) {
-                                    transition got == ERRNO_EAGAIN || got == ERRNO_EINTR {
-                                        true ->
-                                            pump_parent_pipes::<Io>(
-                                                stdin_fd,
-                                                stdin_bytes,
-                                                next_offset,
-                                                next_stdin_open,
-                                                stdout_fd,
-                                                true,
-                                                io_chunk,
-                                                stdout_byte_count
-                                            ),
-                                        false -> pump_parent_pipes_step_6(stdin_fd, stdout_fd, stdout_open, io_chunk, stdout_byte_count, still_writing, next_stdin_open, got)
-                                    }
-
-                                    machine pump_parent_pipes_step_6(stdin_fd: i32, stdout_fd: i32, stdout_open: bool8, io_chunk: @mutable [u8], stdout_byte_count: u64, still_writing: bool8, next_stdin_open: bool8, got: i64) -> StdoutDrainResult
-    requires io_chunk.length >= IO_CHUNK_LIMIT
-    terminates?
-    reaches none
-        requires still_writing
-                requires stdout_open
-                        requires got != 0i64
-                                requires !(got > 0i64 && (got as u64) <= io_chunk.length) {
-                                            match next_stdin_open {
-                                                true -> {
-                                                    _ = Io::close(stdin_fd);
-                                                },
-                                                false -> {}
-                                            };
-                                            _ = Io::close(stdout_fd);
-                                            StdoutDrainResult { ok: false, byte_count: stdout_byte_count }
-                                        }
-                                }
-                        }
+                        requires !(got > 0i64 && (got as u64) <= io_chunk.length)
+                    {
+                        match next_stdin_open {
+                            true -> {
+                                _ = Io::close(stdin_fd);
+                            },
+                            false -> {}
+                        };
+                        _ = Io::close(stdout_fd);
+                        StdoutDrainResult { ok: false, byte_count: stdout_byte_count }
+                    }
                 }
+            }
         }
+    }
 
     machine drain_stdout_until_eof<const IoInner: LinuxNativeProcessIo>(
         stdout_fd: i32,
@@ -742,55 +883,80 @@ machine pump_parent_pipes<const Io: LinuxNativeProcessIo>(
     ) -> StdoutDrainResult
         requires io_chunk.length >= IO_CHUNK_LIMIT
         terminates?
-        reaches none {
+        reaches none
+    {
         let got: i64 = IoInner::read(stdout_fd, io_chunk);
         transition got == 0i64 {
             true -> drain_stdout_until_eof_finish(stdout_fd, io_chunk, accumulated_bytes, got),
             false -> drain_stdout_until_eof_advance(stdout_fd, io_chunk, accumulated_bytes, got)
         }
 
-        machine drain_stdout_until_eof_finish(stdout_fd: i32, io_chunk: @mutable [u8], accumulated_bytes: u64, got: i64) -> StdoutDrainResult
-        requires io_chunk.length >= IO_CHUNK_LIMIT
-        terminates?
-        reaches none
-            requires got == 0i64 {
-                _ = IoInner::close(stdout_fd);
-                StdoutDrainResult { ok: true, byte_count: accumulated_bytes }
+        machine drain_stdout_until_eof_finish(
+            stdout_fd: i32,
+            io_chunk: @mutable [u8],
+            accumulated_bytes: u64,
+            got: i64
+        ) -> StdoutDrainResult
+            requires io_chunk.length >= IO_CHUNK_LIMIT
+            terminates?
+            reaches none
+            requires got == 0i64
+        {
+            _ = IoInner::close(stdout_fd);
+            StdoutDrainResult { ok: true, byte_count: accumulated_bytes }
+        }
+
+        machine drain_stdout_until_eof_advance(
+            stdout_fd: i32,
+            io_chunk: @mutable [u8],
+            accumulated_bytes: u64,
+            got: i64
+        ) -> StdoutDrainResult
+            requires io_chunk.length >= IO_CHUNK_LIMIT
+            terminates?
+            reaches none
+            requires got != 0i64
+        {
+            transition got > 0i64 && (got as u64) <= io_chunk.length {
+                true -> drain_stdout_until_eof::<IoInner>(stdout_fd, io_chunk, accumulated_bytes +% (got as u64)),
+                false -> drain_stdout_until_eof_step_2(stdout_fd, io_chunk, accumulated_bytes, got)
             }
 
-        machine drain_stdout_until_eof_advance(stdout_fd: i32, io_chunk: @mutable [u8], accumulated_bytes: u64, got: i64) -> StdoutDrainResult
-        requires io_chunk.length >= IO_CHUNK_LIMIT
-        terminates?
-        reaches none
-            requires got != 0i64 {
-                transition got > 0i64 && (got as u64) <= io_chunk.length {
-                    true -> drain_stdout_until_eof::<IoInner>(stdout_fd, io_chunk, accumulated_bytes +% (got as u64)),
-                    false -> drain_stdout_until_eof_step_2(stdout_fd, io_chunk, accumulated_bytes, got)
+            machine drain_stdout_until_eof_step_2(
+                stdout_fd: i32,
+                io_chunk: @mutable [u8],
+                accumulated_bytes: u64,
+                got: i64
+            ) -> StdoutDrainResult
+                requires io_chunk.length >= IO_CHUNK_LIMIT
+                terminates?
+                reaches none
+                requires got != 0i64
+                requires !(got > 0i64 && (got as u64) <= io_chunk.length)
+            {
+                transition got == ERRNO_EINTR {
+                    true -> drain_stdout_until_eof::<IoInner>(stdout_fd, io_chunk, accumulated_bytes),
+                    false -> drain_stdout_until_eof_step_3(stdout_fd, io_chunk, accumulated_bytes, got)
                 }
 
-                machine drain_stdout_until_eof_step_2(stdout_fd: i32, io_chunk: @mutable [u8], accumulated_bytes: u64, got: i64) -> StdoutDrainResult
-        requires io_chunk.length >= IO_CHUNK_LIMIT
-        terminates?
-        reaches none
-            requires got != 0i64
-                    requires !(got > 0i64 && (got as u64) <= io_chunk.length) {
-                        transition got == ERRNO_EINTR {
-                            true -> drain_stdout_until_eof::<IoInner>(stdout_fd, io_chunk, accumulated_bytes),
-                            false -> drain_stdout_until_eof_step_3(stdout_fd, io_chunk, accumulated_bytes, got)
-                        }
-
-                        machine drain_stdout_until_eof_step_3(stdout_fd: i32, io_chunk: @mutable [u8], accumulated_bytes: u64, got: i64) -> StdoutDrainResult
-        requires io_chunk.length >= IO_CHUNK_LIMIT
-        terminates?
-        reaches none
-            requires got != 0i64
+                machine drain_stdout_until_eof_step_3(
+                    stdout_fd: i32,
+                    io_chunk: @mutable [u8],
+                    accumulated_bytes: u64,
+                    got: i64
+                ) -> StdoutDrainResult
+                    requires io_chunk.length >= IO_CHUNK_LIMIT
+                    terminates?
+                    reaches none
+                    requires got != 0i64
                     requires !(got > 0i64 && (got as u64) <= io_chunk.length)
-                            requires got != ERRNO_EINTR {
-                                _ = IoInner::close(stdout_fd);
-                                StdoutDrainResult { ok: false, byte_count: accumulated_bytes }
-                            }
-                    }
+                    requires got != ERRNO_EINTR
+                {
+                    _ = IoInner::close(stdout_fd);
+                    StdoutDrainResult { ok: false, byte_count: accumulated_bytes }
+                }
             }
+        }
     }
 }
 
@@ -800,7 +966,8 @@ machine linux_wait_reap<const Io: LinuxNativeProcessIo>(
     rusage: @mutable [u64; 18]
 ) -> i32
     terminates?
-    reaches none {
+    reaches none
+{
     let waited: i32 = Io::wait4(child_pid, wait_status, 0i32, rusage);
     transition waited == -4i32 {
         true -> linux_wait_reap::<Io>(child_pid, wait_status, rusage),
@@ -817,12 +984,13 @@ machine linux_run_special<const Io: LinuxNativeProcessIo>(
 ) -> |api|::SpecialProcessOutcome
     blocks?
     terminates?
-    reaches |launch_auth|::ProgramLaunch + |virtual_memory|::OsPageMemory
+    reaches |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let selected_outcome: |api|::SpecialProcessOutcome = match allocate_cstr_buffer(executable) {
-        |buffer_lib|::BufferOpenOutcome::Failed -> failed_outcome(),
-        |buffer_lib|::BufferOpenOutcome::Ok { buffer as path_buffer } -> {
+        |buffer|::BufferOpenOutcome::Failed -> failed_outcome(),
+        |buffer|::BufferOpenOutcome::Ok { buffer as path_buffer } -> {
             let outcome: |api|::SpecialProcessOutcome = blocks? linux_run_special_with_path::<Io>(
                 @path_buffer,
                 stdin_bytes,
@@ -830,14 +998,14 @@ machine linux_run_special<const Io: LinuxNativeProcessIo>(
                 close_stdout,
                 memory_limit_bytes
             );
-            |buffer_lib|::buffer_close(move path_buffer);
+            |buffer|::buffer_close(move path_buffer);
             outcome
         }
     };
     selected_outcome
 
     machine linux_run_special_with_path<const IoInner: LinuxNativeProcessIo>(
-        path_buffer: @|buffer_lib|::ByteBuffer,
+        path_buffer: @|buffer|::ByteBuffer,
         stdin_bytes: @[u8],
         close_stdin: bool8,
         close_stdout: bool8,
@@ -845,9 +1013,10 @@ machine linux_run_special<const Io: LinuxNativeProcessIo>(
     ) -> |api|::SpecialProcessOutcome
         blocks?
         terminates?
-        reaches |launch_auth|::ProgramLaunch + |virtual_memory|::OsPageMemory
+        reaches |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let path_storage: @[u8] = |pages|::as_slice::<u8>(@path_buffer.run);
         let outcome: |api|::SpecialProcessOutcome = match path_buffer.length > 0u64 && path_buffer.length <= path_storage.length {
             false -> failed_outcome(),
@@ -955,24 +1124,7 @@ machine linux_run_special<const Io: LinuxNativeProcessIo>(
                                         );
                                         mutable wait_status: i32 = 0i32;
                                         mutable rusage: [u64; 18] = [
-                                            0u64,
-                                            0u64,
-                                            0u64,
-                                            0u64,
-                                            0u64,
-                                            0u64,
-                                            0u64,
-                                            0u64,
-                                            0u64,
-                                            0u64,
-                                            0u64,
-                                            0u64,
-                                            0u64,
-                                            0u64,
-                                            0u64,
-                                            0u64,
-                                            0u64,
-                                            0u64
+                                            0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64
                                         ];
                                         let reaped: i32 = linux_wait_reap::<IoInner>(child_pid, @mutable wait_status, @mutable rusage);
                                         match pumped.ok && reaped == child_pid {
@@ -1013,7 +1165,8 @@ machine linux_create_symlink(
     link_path: @[u8]
 ) -> bool8
     blocks?
-    reaches |filesystem_auth|::FilesystemNamespaceMutation {
+    reaches |filesystem_authority|::FilesystemNamespaceMutation
+{
     let outcome: bool8 = match |byte_observation|::no_nul(target_path) && |byte_observation|::no_nul(link_path) {
         false -> false,
         true ->
@@ -1035,9 +1188,10 @@ public LinuxX86NativeProcessHost satisfies |api|::NativeProcessHost {
     ) -> |api|::SpecialProcessOutcome
         blocks?
         terminates?
-        reaches |launch_auth|::ProgramLaunch + |virtual_memory|::OsPageMemory
+        reaches |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         blocks? linux_run_special::<LinuxX86NativeProcessAdapter>(executable, stdin_bytes, close_stdin, close_stdout, memory_limit_bytes)
     }
 
@@ -1046,9 +1200,10 @@ public LinuxX86NativeProcessHost satisfies |api|::NativeProcessHost {
         link_path: @[u8]
     ) -> bool8
         blocks?
-        reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemNamespaceMutation
+        reaches |virtual_memory|::OsPageMemory + |filesystem_authority|::FilesystemNamespaceMutation
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         blocks? linux_create_symlink(target_path, link_path)
     }
 }
@@ -1063,9 +1218,10 @@ public LinuxArm64NativeProcessHost satisfies |api|::NativeProcessHost {
     ) -> |api|::SpecialProcessOutcome
         blocks?
         terminates?
-        reaches |launch_auth|::ProgramLaunch + |virtual_memory|::OsPageMemory
+        reaches |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         blocks? linux_run_special::<LinuxArm64NativeProcessAdapter>(executable, stdin_bytes, close_stdin, close_stdout, memory_limit_bytes)
     }
 
@@ -1074,9 +1230,10 @@ public LinuxArm64NativeProcessHost satisfies |api|::NativeProcessHost {
         link_path: @[u8]
     ) -> bool8
         blocks?
-        reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemNamespaceMutation
+        reaches |virtual_memory|::OsPageMemory + |filesystem_authority|::FilesystemNamespaceMutation
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         blocks? linux_create_symlink(target_path, link_path)
     }
 }

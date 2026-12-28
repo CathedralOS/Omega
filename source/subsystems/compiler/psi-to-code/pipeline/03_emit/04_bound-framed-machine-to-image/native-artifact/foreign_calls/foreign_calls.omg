@@ -64,8 +64,8 @@ machine validate_intervals_loop(
     function_text_offset: u64,
     rows: @[AttributionSpanRow],
     index: u64,
-    has_prev: bool8,
-    prev_end: u64
+    has_previous: bool8,
+    previous_end: u64
 ) -> bool8
     requires index <= rows.length
     terminates by rows.length - index
@@ -75,7 +75,7 @@ machine validate_intervals_loop(
         false -> {
             let row: AttributionSpanRow = rows[index];
             let bounds_ok: bool8 = row.byte_count > 0u64 && row.text_offset >= function_text_offset && row.text_offset - function_text_offset == row.code_offset
-                && row.code_offset <= MAX_U64 - row.byte_count && row.text_offset <= MAX_U64 - row.byte_count && (!has_prev || prev_end < row.code_offset);
+                && row.code_offset <= MAX_U64 - row.byte_count && row.text_offset <= MAX_U64 - row.byte_count && (!has_previous || previous_end < row.code_offset);
             match bounds_ok {
                 false -> false,
                 true -> validate_intervals_loop(function_text_offset, rows, index + 1u64, true, row.code_offset + row.byte_count)
@@ -109,17 +109,17 @@ machine partition_point_offset_le(
     let outcome: u64 = match half < span && half < spans.length - lo {
         false -> lo,
         true -> {
-            let mid: u64 = lo + half;
+            let midpoint: u64 = lo + half;
             let remaining: u64 = span - half;
-            match mid < spans.length && remaining >= 1u64 {
+            match midpoint < spans.length && remaining >= 1u64 {
                 false -> lo,
                 true -> {
-                    let right_lo: u64 = mid + 1u64;
+                    let right_lo: u64 = midpoint + 1u64;
                     let right_span: u64 = remaining - 1u64;
                     match right_lo <= spans.length && right_span <= spans.length - right_lo {
                         false -> lo,
                         true ->
-                            match spans[mid].offset <= offset {
+                            match spans[midpoint].offset <= offset {
                                 true -> partition_point_offset_le(spans, offset, right_lo, right_span),
                                 false -> partition_point_offset_le(spans, offset, lo, half)
                             }
@@ -134,8 +134,8 @@ machine partition_point_offset_le(
 machine spans_strictly_ascending_disjoint_loop(
     spans: @[ByteSpan],
     index: u64,
-    has_prev: bool8,
-    prev_end: u64
+    has_previous: bool8,
+    previous_end: u64
 ) -> bool8
     requires index <= spans.length
     terminates by spans.length - index
@@ -144,7 +144,7 @@ machine spans_strictly_ascending_disjoint_loop(
         true -> true,
         false -> {
             let span: ByteSpan = spans[index];
-            match span.byte_count > 0u64 && span.offset <= MAX_U64 - span.byte_count && (!has_prev || prev_end <= span.offset) {
+            match span.byte_count > 0u64 && span.offset <= MAX_U64 - span.byte_count && (!has_previous || previous_end <= span.offset) {
                 false -> false,
                 true -> spans_strictly_ascending_disjoint_loop(spans, index + 1u64, true, span.offset + span.byte_count)
             }
@@ -191,17 +191,17 @@ machine partition_point_end_le(
     let outcome: u64 = match half < span && half < spans.length - lo {
         false -> lo,
         true -> {
-            let mid: u64 = lo + half;
+            let midpoint: u64 = lo + half;
             let remaining: u64 = span - half;
-            match mid < spans.length && remaining >= 1u64 {
+            match midpoint < spans.length && remaining >= 1u64 {
                 false -> lo,
                 true -> {
-                    let right_lo: u64 = mid + 1u64;
+                    let right_lo: u64 = midpoint + 1u64;
                     let right_span: u64 = remaining - 1u64;
                     match right_lo <= spans.length && right_span <= spans.length - right_lo {
                         false -> lo,
                         true -> {
-                            let byte_span: ByteSpan = spans[mid];
+                            let byte_span: ByteSpan = spans[midpoint];
                             let ends_before_or_at: bool8 = byte_span.offset <= MAX_U64 - byte_span.byte_count && byte_span.offset + byte_span.byte_count <= offset;
                             match ends_before_or_at {
                                 true -> partition_point_end_le(spans, offset, right_lo, right_span),
@@ -273,9 +273,9 @@ public machine require_invocation_instruction(
                                     match object_bytes.length >= 5u64 && offset <= object_bytes.length - 5u64 {
                                         false -> false,
                                         true -> {
-                                            let instr_ok: bool8 = object_bytes[offset] == 0xe8u8 && object_bytes[offset + 1u64] == 0u8 && object_bytes[offset + 2u64] == 0u8
+                                            let instruction_ok: bool8 = object_bytes[offset] == 0xe8u8 && object_bytes[offset + 1u64] == 0u8 && object_bytes[offset + 2u64] == 0u8
                                                 && object_bytes[offset + 3u64] == 0u8 && object_bytes[offset + 4u64] == 0u8;
-                                            instr_ok && intervals_contain_span(spans, offset, 5u64)
+                                            instruction_ok && intervals_contain_span(spans, offset, 5u64)
                                         }
                                     }
                                 }
@@ -286,9 +286,9 @@ public machine require_invocation_instruction(
                                     match foreign_text_offset % 4u64 == 0u64 && object_bytes.length >= 4u64 && foreign_text_offset <= object_bytes.length - 4u64 {
                                         false -> false,
                                         true -> {
-                                            let instr_ok: bool8 = object_bytes[foreign_text_offset] == 0x00u8 && object_bytes[foreign_text_offset + 1u64] == 0x00u8
+                                            let instruction_ok: bool8 = object_bytes[foreign_text_offset] == 0x00u8 && object_bytes[foreign_text_offset + 1u64] == 0x00u8
                                                 && object_bytes[foreign_text_offset + 2u64] == 0x00u8 && object_bytes[foreign_text_offset + 3u64] == 0x94u8;
-                                            instr_ok && intervals_contain_span(spans, foreign_text_offset, 4u64)
+                                            instruction_ok && intervals_contain_span(spans, foreign_text_offset, 4u64)
                                         }
                                     },
                                 false -> false
@@ -343,7 +343,7 @@ machine offset_in_mutables_loop(
 
 machine verify_single_span_bytes_loop(
     span_offset: u64,
-    span_len: u64,
+    span_length: u64,
     machine_bytes: @[u8],
     object_bytes: @[u8],
     image_bytes: @[u8],
@@ -351,13 +351,13 @@ machine verify_single_span_bytes_loop(
     byte_index: u64
 ) -> bool8
     requires span_offset <= object_bytes.length
-        && span_len <= object_bytes.length - span_offset
+        && span_length <= object_bytes.length - span_offset
         && object_bytes.length == machine_bytes.length
         && object_bytes.length == image_bytes.length
-        && byte_index <= span_len
-    terminates by span_len - byte_index
+        && byte_index <= span_length
+    terminates by span_length - byte_index
 {
-    let outcome: bool8 = match byte_index >= span_len {
+    let outcome: bool8 = match byte_index >= span_length {
         true -> true,
         false -> {
             let abs: u64 = span_offset + byte_index;
@@ -365,12 +365,20 @@ machine verify_single_span_bytes_loop(
                 false -> false,
                 true ->
                     match object_bytes[abs] == image_bytes[abs] {
-                        true -> verify_single_span_bytes_loop(span_offset, span_len, machine_bytes, object_bytes, image_bytes, mutables, byte_index + 1u64),
+                        true -> verify_single_span_bytes_loop(span_offset, span_length, machine_bytes, object_bytes, image_bytes, mutables, byte_index + 1u64),
                         false ->
                             match offset_in_mutables_loop(abs, mutables, 0u64) {
                                 false -> false,
                                 true ->
-                                    verify_single_span_bytes_loop(span_offset, span_len, machine_bytes, object_bytes, image_bytes, mutables, byte_index + 1u64)
+                                    verify_single_span_bytes_loop(
+                                        span_offset,
+                                        span_length,
+                                        machine_bytes,
+                                        object_bytes,
+                                        image_bytes,
+                                        mutables,
+                                        byte_index + 1u64
+                                    )
                             }
                     }
             }
@@ -450,17 +458,17 @@ machine caller_has_slot_loop(
 }
 
 machine all_param_order_valid_loop(
-    param_order: @[u64],
+    parameter_order: @[u64],
     index: u64
 ) -> bool8
-    requires index <= param_order.length
-    terminates by param_order.length - index
+    requires index <= parameter_order.length
+    terminates by parameter_order.length - index
 {
-    let outcome: bool8 = match index >= param_order.length {
+    let outcome: bool8 = match index >= parameter_order.length {
         true -> true,
         false ->
-            match param_order[index] == PARAM_SCALAR || param_order[index] == PARAM_STRUCTURAL {
-                true -> all_param_order_valid_loop(param_order, index + 1u64),
+            match parameter_order[index] == PARAM_SCALAR || parameter_order[index] == PARAM_STRUCTURAL {
+                true -> all_param_order_valid_loop(parameter_order, index + 1u64),
                 false -> false
             }
     };
@@ -468,40 +476,40 @@ machine all_param_order_valid_loop(
 }
 
 machine count_structural_params_loop(
-    param_order: @[u64],
+    parameter_order: @[u64],
     index: u64,
     accumulator: u64
 ) -> u64
-    requires index <= param_order.length && accumulator <= index
-    terminates by param_order.length - index
+    requires index <= parameter_order.length && accumulator <= index
+    terminates by parameter_order.length - index
 {
-    let outcome: u64 = match index >= param_order.length {
+    let outcome: u64 = match index >= parameter_order.length {
         true -> accumulator,
         false -> {
-            let next: u64 = match param_order[index] == PARAM_STRUCTURAL {
+            let next: u64 = match parameter_order[index] == PARAM_STRUCTURAL {
                 true -> accumulator + 1u64,
                 false -> accumulator
             };
-            count_structural_params_loop(param_order, index + 1u64, next)
+            count_structural_params_loop(parameter_order, index + 1u64, next)
         }
     };
     outcome
 }
 
 machine validate_structural_args_loop(
-    args: @[StructuralArgCheck],
+    arguments: @[StructuralArgCheck],
     caller_slots: @[u64],
     pointer_size: u64,
     pointer_align: u64,
     index: u64
 ) -> u64
-    requires index <= args.length
-    terminates by args.length - index
+    requires index <= arguments.length
+    terminates by arguments.length - index
 {
-    let outcome: u64 = match index >= args.length {
+    let outcome: u64 = match index >= arguments.length {
         true -> LANE_OK,
         false -> {
-            let left: StructuralArgCheck = args[index];
+            let left: StructuralArgCheck = arguments[index];
             match left.decl_position == index && left.access == left.decl_access {
                 false -> LANE_ERR,
                 true -> {
@@ -513,7 +521,7 @@ machine validate_structural_args_loop(
                         true ->
                             match left.operand_shape_size == pointer_size && left.operand_shape_align == pointer_align && left.operand_word_size == pointer_size {
                                 false -> LANE_ERR,
-                                true -> validate_structural_args_loop(args, caller_slots, pointer_size, pointer_align, index + 1u64)
+                                true -> validate_structural_args_loop(arguments, caller_slots, pointer_size, pointer_align, index + 1u64)
                             }
                     }
                 }

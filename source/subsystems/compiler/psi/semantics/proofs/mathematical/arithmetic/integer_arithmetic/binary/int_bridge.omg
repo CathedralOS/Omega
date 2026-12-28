@@ -1,929 +1,2200 @@
 // Convert unary and binary integers and prove the binary round trip.
 use binary/operations.omg;
 use {psi_mathematical_term_arena}/declarations/signature_shape.omg as shape;
-use integer_core_and_order.omg as ico;
-use {psi_mathematical_term_arena}/reduction/terms_and_whnf.omg as tw;
-use {psi_mathematical_term_arena}/reduction/remap_memo.omg as rm;
+use integer_core_and_order.omg;
+use {psi_mathematical_term_arena}/reduction/terms_and_whnf.omg as term_reduction;
+use {psi_mathematical_term_arena}/reduction/remap_memo.omg as remapping_cache;
 
 public machine emit(
-    arena: @mutable |ico|::IntegerProofState,
-    terms: @mutable [|tw|::TermNode],
-    memo: @mutable [|rm|::RemapSlot],
-    work: @mutable [|tw|::RemapFrame],
-    decls: @mutable [|tw|::Declaration],
-    core: |ico|::IntegerCore,
-    ops: |ico|::BinaryOps,
-    arith: |ico|::BinaryArithOps,
-    laws: @mutable |ico|::BinaryIntBridge
+    arena: @mutable |integer_core_and_order|::IntegerProofState,
+    terms: @mutable [|term_reduction|::TermNode],
+    memo: @mutable [|remapping_cache|::RemapSlot],
+    work: @mutable [|term_reduction|::RemapFrame],
+    declarations: @mutable [|term_reduction|::Declaration],
+    core: |integer_core_and_order|::IntegerCore,
+    binary_operations: |integer_core_and_order|::BinaryOps,
+    binary_arithmetic: |integer_core_and_order|::BinaryArithOps,
+    laws: @mutable |integer_core_and_order|::BinaryIntBridge
 ) {
-    laws.pos_to_int = prove_pos_to_int(arena, terms, memo, work, decls, core, ops);
-    laws.bin_to_int = prove_bin_to_int(arena, terms, memo, work, decls, core, ops, laws);
-    laws.nat_to_bin = prove_nat_to_bin(arena, terms, memo, work, decls, core, ops, arith);
-    laws.int_to_bin = prove_int_to_bin(arena, terms, memo, work, decls, core, ops, arith, laws);
-    laws.bin_neg_neg = prove_bin_neg_neg(arena, terms, decls, ops);
-    laws.bin_neg_succ = prove_bin_neg_succ(arena, terms, decls, ops, arith, laws);
-    laws.bin_neg_pred = prove_bin_neg_pred(arena, terms, decls, ops, arith);
-    laws.bin_succ_succ_double = prove_bin_succ_succ_double(arena, terms, memo, work, decls, ops, arith);
-    laws.nat_to_bin_double = prove_nat_to_bin_double(arena, terms, memo, work, decls, core, ops, arith, laws);
-    laws.bin_neg_double = prove_bin_neg_double(arena, terms, decls, ops, arith);
-    laws.bin_pred_pred_double = prove_bin_pred_pred_double(arena, terms, memo, work, decls, ops, arith);
-    laws.bin_succ_double_eq_odd = prove_bin_succ_double_eq_odd(arena, terms, decls, ops, arith);
-    laws.bin_pred_double_eq_odd_pred = prove_bin_pred_double_eq_odd_pred(arena, terms, memo, work, decls, ops, arith);
-    laws.int_to_bin_zero = prove_int_to_bin_zero(arena, terms, decls, core, ops, laws);
-    laws.int_to_bin_one = prove_int_to_bin_one(arena, terms, decls, core, ops, laws);
-    laws.int_to_bin_double = prove_int_to_bin_double(arena, terms, memo, work, decls, core, ops, arith, laws);
-    laws.int_to_bin_odd = prove_int_to_bin_odd(arena, terms, memo, work, decls, core, ops, arith, laws);
-    laws.int_to_bin_neg = prove_int_to_bin_neg(arena, terms, memo, work, decls, core, ops, arith, laws);
-    laws.int_to_bin_pos_to_int = prove_int_to_bin_pos_to_int(arena, terms, memo, work, decls, core, ops, arith, laws);
-    laws.int_to_bin_bin_to_int = prove_int_to_bin_bin_to_int(arena, terms, memo, work, decls, core, ops, laws);
+    laws.pos_to_int = prove_pos_to_int(arena, terms, memo, work, declarations, core, binary_operations);
+    laws.bin_to_int = prove_bin_to_int(arena, terms, memo, work, declarations, core, binary_operations, laws);
+    laws.nat_to_bin = prove_nat_to_bin(arena, terms, memo, work, declarations, core, binary_operations, binary_arithmetic);
+    laws.int_to_bin = prove_int_to_bin(arena, terms, memo, work, declarations, core, binary_operations, binary_arithmetic, laws);
+    laws.bin_neg_neg = prove_bin_neg_neg(arena, terms, declarations, binary_operations);
+    laws.bin_neg_succ = prove_bin_neg_succ(arena, terms, declarations, binary_operations, binary_arithmetic, laws);
+    laws.bin_neg_pred = prove_bin_neg_pred(arena, terms, declarations, binary_operations, binary_arithmetic);
+    laws.bin_succ_succ_double = prove_bin_succ_succ_double(arena, terms, memo, work, declarations, binary_operations, binary_arithmetic);
+    laws.nat_to_bin_double = prove_nat_to_bin_double(arena, terms, memo, work, declarations, core, binary_operations, binary_arithmetic, laws);
+    laws.bin_neg_double = prove_bin_neg_double(arena, terms, declarations, binary_operations, binary_arithmetic);
+    laws.bin_pred_pred_double = prove_bin_pred_pred_double(arena, terms, memo, work, declarations, binary_operations, binary_arithmetic);
+    laws.bin_succ_double_eq_odd = prove_bin_succ_double_eq_odd(arena, terms, declarations, binary_operations, binary_arithmetic);
+    laws.bin_pred_double_eq_odd_pred = prove_bin_pred_double_eq_odd_pred(arena, terms, memo, work, declarations, binary_operations, binary_arithmetic);
+    laws.int_to_bin_zero = prove_int_to_bin_zero(arena, terms, declarations, core, binary_operations, laws);
+    laws.int_to_bin_one = prove_int_to_bin_one(arena, terms, declarations, core, binary_operations, laws);
+    laws.int_to_bin_double = prove_int_to_bin_double(arena, terms, memo, work, declarations, core, binary_operations, binary_arithmetic, laws);
+    laws.int_to_bin_odd = prove_int_to_bin_odd(arena, terms, memo, work, declarations, core, binary_operations, binary_arithmetic, laws);
+    laws.int_to_bin_neg = prove_int_to_bin_neg(arena, terms, memo, work, declarations, core, binary_operations, binary_arithmetic, laws);
+    laws.int_to_bin_pos_to_int = prove_int_to_bin_pos_to_int(arena, terms, memo, work, declarations, core, binary_operations, binary_arithmetic, laws);
+    laws.int_to_bin_bin_to_int = prove_int_to_bin_bin_to_int(arena, terms, memo, work, declarations, core, binary_operations, laws);
 }
 
 // pos_to_int : BinPos -> Int
 machine prove_pos_to_int(
-    arena: @mutable |ico|::IntegerProofState,
-    terms: @mutable [|tw|::TermNode],
-    memo: @mutable [|rm|::RemapSlot],
-    work: @mutable [|tw|::RemapFrame],
-    decls: @mutable [|tw|::Declaration],
-    core: |ico|::IntegerCore,
-    ops: |ico|::BinaryOps
+    arena: @mutable |integer_core_and_order|::IntegerProofState,
+    terms: @mutable [|term_reduction|::TermNode],
+    memo: @mutable [|remapping_cache|::RemapSlot],
+    work: @mutable [|term_reduction|::RemapFrame],
+    declarations: @mutable [|term_reduction|::Declaration],
+    core: |integer_core_and_order|::IntegerCore,
+    binary_operations: |integer_core_and_order|::BinaryOps
 ) -> u32 {
-    let constant_zero: u32 = |ico|::term_constant_zero(arena, terms, ops.bin_pos);
-    let constant_zero_2: u32 = |ico|::term_constant_zero(arena, terms, core.int_type);
-    let statement: u32 = |ico|::term_arrow(arena, terms, memo, work, constant_zero, constant_zero_2);
+    let positive_binary_type: u32 = |integer_core_and_order|::term_constant_zero(arena, terms, binary_operations.bin_pos);
+    let integer_type: u32 = |integer_core_and_order|::term_constant_zero(arena, terms, core.int_type);
+    let statement: u32 = |integer_core_and_order|::term_arrow(arena, terms, memo, work, positive_binary_type, integer_type);
 
-    let recursor: u32 = |ico|::term_constant_level(arena, terms, ops.pos_rec, |ico|::TYPE_ZERO);
-    let mask: u32 = |ico|::term_lambda(arena, terms, constant_zero, constant_zero_2);
-    let c1: u32 = |ico|::term_constant_zero(arena, terms, core.int_one);
-    let bound_0: u32 = |ico|::term_variable(arena, terms, 0);
-    let apply1: u32 = |ico|::term_apply1(arena, terms, core.int_double, bound_0);
-    let abstraction: u32 = |ico|::term_lambda(arena, terms, constant_zero_2, apply1);
-    let c0: u32 = |ico|::term_lambda(arena, terms, constant_zero, abstraction);
-    let apply1_2: u32 = |ico|::term_apply1(arena, terms, core.int_odd, bound_0);
-    let abstraction_2: u32 = |ico|::term_lambda(arena, terms, constant_zero_2, apply1_2);
-    let cx1: u32 = |ico|::term_lambda(arena, terms, constant_zero, abstraction_2);
-    let applied: u32 = |ico|::term_apply(arena, terms, recursor, mask);
-    let applied_2: u32 = |ico|::term_apply(arena, terms, applied, c1);
-    let applied_3: u32 = |ico|::term_apply(arena, terms, applied_2, c0);
-    let applied_4: u32 = |ico|::term_apply(arena, terms, applied_3, cx1);
-    let applied_5: u32 = |ico|::term_apply(arena, terms, applied_4, bound_0);
-    let evidence: u32 = |ico|::term_lambda(arena, terms, constant_zero, applied_5);
-    |ico|::define(arena, terms, decls, statement, evidence, 1, |shape|::Conclusion::Value)
+    let positive_binary_recursor: u32 = |integer_core_and_order|::term_constant_level(
+        arena,
+        terms,
+        binary_operations.pos_rec,
+        |integer_core_and_order|::TYPE_ZERO
+    );
+    let positive_binary_lambda_for_integer: u32 = |integer_core_and_order|::term_lambda(arena, terms, positive_binary_type, integer_type);
+    let integer_one: u32 = |integer_core_and_order|::term_constant_zero(arena, terms, core.int_one);
+    let innermost_variable: u32 = |integer_core_and_order|::term_variable(arena, terms, 0);
+    let doubled_integer_at_depth_0: u32 = |integer_core_and_order|::term_apply1(arena, terms, core.int_double, innermost_variable);
+    let integer_lambda_for_doubled_integer: u32 = |integer_core_and_order|::term_lambda(arena, terms, integer_type, doubled_integer_at_depth_0);
+    let positive_binary_lambda_for_integer_2: u32 = |integer_core_and_order|::term_lambda(
+        arena,
+        terms,
+        positive_binary_type,
+        integer_lambda_for_doubled_integer
+    );
+    let odd_integer_at_depth_0: u32 = |integer_core_and_order|::term_apply1(arena, terms, core.int_odd, innermost_variable);
+    let integer_lambda_for_odd_integer: u32 = |integer_core_and_order|::term_lambda(arena, terms, integer_type, odd_integer_at_depth_0);
+    let positive_binary_lambda_for_integer_3: u32 = |integer_core_and_order|::term_lambda(arena, terms, positive_binary_type, integer_lambda_for_odd_integer);
+    let positive_recursor_application: u32 = |integer_core_and_order|::term_apply(arena, terms, positive_binary_recursor, positive_binary_lambda_for_integer);
+    let positive_recursor_application_to_integer_one: u32 = |integer_core_and_order|::term_apply(arena, terms, positive_recursor_application, integer_one);
+    let positive_recursor_application_2: u32 = |integer_core_and_order|::term_apply(
+        arena,
+        terms,
+        positive_recursor_application_to_integer_one,
+        positive_binary_lambda_for_integer_2
+    );
+    let positive_recursor_application_3: u32 = |integer_core_and_order|::term_apply(
+        arena,
+        terms,
+        positive_recursor_application_2,
+        positive_binary_lambda_for_integer_3
+    );
+    let positive_recursor_at_depth_0: u32 = |integer_core_and_order|::term_apply(arena, terms, positive_recursor_application_3, innermost_variable);
+    let evidence: u32 = |integer_core_and_order|::term_lambda(arena, terms, positive_binary_type, positive_recursor_at_depth_0);
+    |integer_core_and_order|::define(arena, terms, declarations, statement, evidence, 1, |shape|::Conclusion::Value)
 }
 
 // bin_to_int : BinInt -> Int
 machine prove_bin_to_int(
-    arena: @mutable |ico|::IntegerProofState,
-    terms: @mutable [|tw|::TermNode],
-    memo: @mutable [|rm|::RemapSlot],
-    work: @mutable [|tw|::RemapFrame],
-    decls: @mutable [|tw|::Declaration],
-    core: |ico|::IntegerCore,
-    ops: |ico|::BinaryOps,
-    prior: @|ico|::BinaryIntBridge
+    arena: @mutable |integer_core_and_order|::IntegerProofState,
+    terms: @mutable [|term_reduction|::TermNode],
+    memo: @mutable [|remapping_cache|::RemapSlot],
+    work: @mutable [|term_reduction|::RemapFrame],
+    declarations: @mutable [|term_reduction|::Declaration],
+    core: |integer_core_and_order|::IntegerCore,
+    binary_operations: |integer_core_and_order|::BinaryOps,
+    prior: @|integer_core_and_order|::BinaryIntBridge
 ) -> u32 {
-    let constant_zero: u32 = |ico|::term_constant_zero(arena, terms, ops.bin_int);
-    let constant_zero_2: u32 = |ico|::term_constant_zero(arena, terms, core.int_type);
-    let statement: u32 = |ico|::term_arrow(arena, terms, memo, work, constant_zero, constant_zero_2);
+    let binary_integer_type: u32 = |integer_core_and_order|::term_constant_zero(arena, terms, binary_operations.bin_int);
+    let integer_type: u32 = |integer_core_and_order|::term_constant_zero(arena, terms, core.int_type);
+    let statement: u32 = |integer_core_and_order|::term_arrow(arena, terms, memo, work, binary_integer_type, integer_type);
 
-    let position: u32 = |ico|::term_constant_zero(arena, terms, ops.bin_pos);
-    let recursor: u32 = |ico|::term_constant_level(arena, terms, ops.bin_int_rec, |ico|::TYPE_ZERO);
-    let mask: u32 = |ico|::term_lambda(arena, terms, constant_zero, constant_zero_2);
-    let constant_zero_3: u32 = |ico|::term_constant_zero(arena, terms, core.int_zero);
-    let bound_0: u32 = |ico|::term_variable(arena, terms, 0);
-    let apply1: u32 = |ico|::term_apply1(arena, terms, prior.pos_to_int, bound_0);
-    let abstraction: u32 = |ico|::term_lambda(arena, terms, position, apply1);
-    let apply1_2: u32 = |ico|::term_apply1(arena, terms, core.int_neg, apply1);
-    let abstraction_2: u32 = |ico|::term_lambda(arena, terms, position, apply1_2);
-    let applied: u32 = |ico|::term_apply(arena, terms, recursor, mask);
-    let applied_2: u32 = |ico|::term_apply(arena, terms, applied, constant_zero_3);
-    let applied_3: u32 = |ico|::term_apply(arena, terms, applied_2, abstraction);
-    let applied_4: u32 = |ico|::term_apply(arena, terms, applied_3, abstraction_2);
-    let applied_5: u32 = |ico|::term_apply(arena, terms, applied_4, bound_0);
-    let evidence: u32 = |ico|::term_lambda(arena, terms, constant_zero, applied_5);
-    |ico|::define(arena, terms, decls, statement, evidence, 1, |shape|::Conclusion::Value)
+    let positive_binary_type: u32 = |integer_core_and_order|::term_constant_zero(arena, terms, binary_operations.bin_pos);
+    let binary_integer_recursor: u32 = |integer_core_and_order|::term_constant_level(
+        arena,
+        terms,
+        binary_operations.bin_int_rec,
+        |integer_core_and_order|::TYPE_ZERO
+    );
+    let binary_integer_lambda_for_integer: u32 = |integer_core_and_order|::term_lambda(arena, terms, binary_integer_type, integer_type);
+    let integer_zero: u32 = |integer_core_and_order|::term_constant_zero(arena, terms, core.int_zero);
+    let innermost_variable: u32 = |integer_core_and_order|::term_variable(arena, terms, 0);
+    let positive_as_integer_at_depth_0: u32 = |integer_core_and_order|::term_apply1(arena, terms, prior.pos_to_int, innermost_variable);
+    let positive_binary_lambda: u32 = |integer_core_and_order|::term_lambda(arena, terms, positive_binary_type, positive_as_integer_at_depth_0);
+    let negated_integer_of_positive_as_integer: u32 = |integer_core_and_order|::term_apply1(arena, terms, core.int_neg, positive_as_integer_at_depth_0);
+    let positive_binary_lambda_for_negated_integer: u32 = |integer_core_and_order|::term_lambda(
+        arena,
+        terms,
+        positive_binary_type,
+        negated_integer_of_positive_as_integer
+    );
+    let binary_integer_recursor_application: u32 = |integer_core_and_order|::term_apply(
+        arena,
+        terms,
+        binary_integer_recursor,
+        binary_integer_lambda_for_integer
+    );
+    let binary_integer_recursor_application_2: u32 = |integer_core_and_order|::term_apply(arena, terms, binary_integer_recursor_application, integer_zero);
+    let binary_integer_recursor_application_3: u32 = |integer_core_and_order|::term_apply(
+        arena,
+        terms,
+        binary_integer_recursor_application_2,
+        positive_binary_lambda
+    );
+    let binary_integer_recursor_application_4: u32 = |integer_core_and_order|::term_apply(
+        arena,
+        terms,
+        binary_integer_recursor_application_3,
+        positive_binary_lambda_for_negated_integer
+    );
+    let binary_integer_recursor_at_depth_0: u32 = |integer_core_and_order|::term_apply(arena, terms, binary_integer_recursor_application_4, innermost_variable);
+    let evidence: u32 = |integer_core_and_order|::term_lambda(arena, terms, binary_integer_type, binary_integer_recursor_at_depth_0);
+    |integer_core_and_order|::define(arena, terms, declarations, statement, evidence, 1, |shape|::Conclusion::Value)
 }
 
 // nat_to_bin : Nat -> BinInt
 machine prove_nat_to_bin(
-    arena: @mutable |ico|::IntegerProofState,
-    terms: @mutable [|tw|::TermNode],
-    memo: @mutable [|rm|::RemapSlot],
-    work: @mutable [|tw|::RemapFrame],
-    decls: @mutable [|tw|::Declaration],
-    core: |ico|::IntegerCore,
-    ops: |ico|::BinaryOps,
-    arith: |ico|::BinaryArithOps
+    arena: @mutable |integer_core_and_order|::IntegerProofState,
+    terms: @mutable [|term_reduction|::TermNode],
+    memo: @mutable [|remapping_cache|::RemapSlot],
+    work: @mutable [|term_reduction|::RemapFrame],
+    declarations: @mutable [|term_reduction|::Declaration],
+    core: |integer_core_and_order|::IntegerCore,
+    binary_operations: |integer_core_and_order|::BinaryOps,
+    binary_arithmetic: |integer_core_and_order|::BinaryArithOps
 ) -> u32 {
-    let constant_zero: u32 = |ico|::term_constant_zero(arena, terms, core.nat);
-    let constant_zero_2: u32 = |ico|::term_constant_zero(arena, terms, ops.bin_int);
-    let statement: u32 = |ico|::term_arrow(arena, terms, memo, work, constant_zero, constant_zero_2);
+    let natural_type: u32 = |integer_core_and_order|::term_constant_zero(arena, terms, core.nat);
+    let binary_integer_type: u32 = |integer_core_and_order|::term_constant_zero(arena, terms, binary_operations.bin_int);
+    let statement: u32 = |integer_core_and_order|::term_arrow(arena, terms, memo, work, natural_type, binary_integer_type);
 
-    let nrec: u32 = |ico|::term_constant_level(arena, terms, core.nat_rec, |ico|::TYPE_ZERO);
-    let mask: u32 = |ico|::term_lambda(arena, terms, constant_zero, constant_zero_2);
-    let bound_0: u32 = |ico|::term_variable(arena, terms, 0);
-    let apply1: u32 = |ico|::term_apply1(arena, terms, arith.bin_succ, bound_0);
-    let abstraction: u32 = |ico|::term_lambda(arena, terms, constant_zero_2, apply1);
-    let state: u32 = |ico|::term_lambda(arena, terms, constant_zero, abstraction);
-    let constant_zero_3: u32 = |ico|::term_constant_zero(arena, terms, ops.bin_zero);
-    let apply_four: u32 = |ico|::term_apply_four(arena, terms, nrec, mask, constant_zero_3, state, bound_0);
-    let evidence: u32 = |ico|::term_lambda(arena, terms, constant_zero, apply_four);
-    |ico|::define(arena, terms, decls, statement, evidence, 1, |shape|::Conclusion::Value)
+    let natural_recursor: u32 = |integer_core_and_order|::term_constant_level(arena, terms, core.nat_rec, |integer_core_and_order|::TYPE_ZERO);
+    let natural_lambda_for_binary_integer: u32 = |integer_core_and_order|::term_lambda(arena, terms, natural_type, binary_integer_type);
+    let innermost_variable: u32 = |integer_core_and_order|::term_variable(arena, terms, 0);
+    let binary_successor_at_depth_0: u32 = |integer_core_and_order|::term_apply1(arena, terms, binary_arithmetic.bin_succ, innermost_variable);
+    let binary_integer_lambda_for_binary_successor: u32 = |integer_core_and_order|::term_lambda(arena, terms, binary_integer_type, binary_successor_at_depth_0);
+    let state: u32 = |integer_core_and_order|::term_lambda(arena, terms, natural_type, binary_integer_lambda_for_binary_successor);
+    let binary_zero: u32 = |integer_core_and_order|::term_constant_zero(arena, terms, binary_operations.bin_zero);
+    let natural_recursor_at_depth_0: u32 = |integer_core_and_order|::term_apply_four(
+        arena,
+        terms,
+        natural_recursor,
+        natural_lambda_for_binary_integer,
+        binary_zero,
+        state,
+        innermost_variable
+    );
+    let evidence: u32 = |integer_core_and_order|::term_lambda(arena, terms, natural_type, natural_recursor_at_depth_0);
+    |integer_core_and_order|::define(arena, terms, declarations, statement, evidence, 1, |shape|::Conclusion::Value)
 }
 
 // int_to_bin : Int -> BinInt
 machine prove_int_to_bin(
-    arena: @mutable |ico|::IntegerProofState,
-    terms: @mutable [|tw|::TermNode],
-    memo: @mutable [|rm|::RemapSlot],
-    work: @mutable [|tw|::RemapFrame],
-    decls: @mutable [|tw|::Declaration],
-    core: |ico|::IntegerCore,
-    ops: |ico|::BinaryOps,
-    arith: |ico|::BinaryArithOps,
-    prior: @|ico|::BinaryIntBridge
+    arena: @mutable |integer_core_and_order|::IntegerProofState,
+    terms: @mutable [|term_reduction|::TermNode],
+    memo: @mutable [|remapping_cache|::RemapSlot],
+    work: @mutable [|term_reduction|::RemapFrame],
+    declarations: @mutable [|term_reduction|::Declaration],
+    core: |integer_core_and_order|::IntegerCore,
+    binary_operations: |integer_core_and_order|::BinaryOps,
+    binary_arithmetic: |integer_core_and_order|::BinaryArithOps,
+    prior: @|integer_core_and_order|::BinaryIntBridge
 ) -> u32 {
-    let constant_zero: u32 = |ico|::term_constant_zero(arena, terms, core.int_type);
-    let constant_zero_2: u32 = |ico|::term_constant_zero(arena, terms, ops.bin_int);
-    let statement: u32 = |ico|::term_arrow(arena, terms, memo, work, constant_zero, constant_zero_2);
+    let integer_type: u32 = |integer_core_and_order|::term_constant_zero(arena, terms, core.int_type);
+    let binary_integer_type: u32 = |integer_core_and_order|::term_constant_zero(arena, terms, binary_operations.bin_int);
+    let statement: u32 = |integer_core_and_order|::term_arrow(arena, terms, memo, work, integer_type, binary_integer_type);
 
-    let natural: u32 = |ico|::term_constant_zero(arena, terms, core.nat);
-    let irec: u32 = |ico|::term_constant_level(arena, terms, core.int_rec, |ico|::TYPE_ZERO);
-    let mask: u32 = |ico|::term_lambda(arena, terms, constant_zero, constant_zero_2);
-    let bound_0: u32 = |ico|::term_variable(arena, terms, 0);
-    let apply1: u32 = |ico|::term_apply1(arena, terms, prior.nat_to_bin, bound_0);
-    let nn: u32 = |ico|::term_lambda(arena, terms, natural, apply1);
-    let apply1_2: u32 = |ico|::term_apply1(arena, terms, ops.bin_neg, apply1);
-    let apply1_3: u32 = |ico|::term_apply1(arena, terms, arith.bin_pred, apply1_2);
-    let ns: u32 = |ico|::term_lambda(arena, terms, natural, apply1_3);
-    let apply_four: u32 = |ico|::term_apply_four(arena, terms, irec, mask, nn, ns, bound_0);
-    let evidence: u32 = |ico|::term_lambda(arena, terms, constant_zero, apply_four);
-    |ico|::define(arena, terms, decls, statement, evidence, 1, |shape|::Conclusion::Value)
+    let natural_type: u32 = |integer_core_and_order|::term_constant_zero(arena, terms, core.nat);
+    let integer_recursor: u32 = |integer_core_and_order|::term_constant_level(arena, terms, core.int_rec, |integer_core_and_order|::TYPE_ZERO);
+    let integer_lambda_for_binary_integer: u32 = |integer_core_and_order|::term_lambda(arena, terms, integer_type, binary_integer_type);
+    let innermost_variable: u32 = |integer_core_and_order|::term_variable(arena, terms, 0);
+    let natural_to_binary_at_depth_0: u32 = |integer_core_and_order|::term_apply1(arena, terms, prior.nat_to_bin, innermost_variable);
+    let natural_lambda_for_natural_to_binary: u32 = |integer_core_and_order|::term_lambda(arena, terms, natural_type, natural_to_binary_at_depth_0);
+    let binary_negation_of_natural_to_binary: u32 = |integer_core_and_order|::term_apply1(arena, terms, binary_operations.bin_neg, natural_to_binary_at_depth_0);
+    let binary_predecessor_of_binary_negation: u32 = |integer_core_and_order|::term_apply1(
+        arena,
+        terms,
+        binary_arithmetic.bin_pred,
+        binary_negation_of_natural_to_binary
+    );
+    let natural_lambda_for_binary_predecessor: u32 = |integer_core_and_order|::term_lambda(arena, terms, natural_type, binary_predecessor_of_binary_negation);
+    let integer_recursor_at_depth_0: u32 = |integer_core_and_order|::term_apply_four(
+        arena,
+        terms,
+        integer_recursor,
+        integer_lambda_for_binary_integer,
+        natural_lambda_for_natural_to_binary,
+        natural_lambda_for_binary_predecessor,
+        innermost_variable
+    );
+    let evidence: u32 = |integer_core_and_order|::term_lambda(arena, terms, integer_type, integer_recursor_at_depth_0);
+    |integer_core_and_order|::define(arena, terms, declarations, statement, evidence, 1, |shape|::Conclusion::Value)
 }
 
 machine prove_bin_neg_neg(
-    arena: @mutable |ico|::IntegerProofState,
-    terms: @mutable [|tw|::TermNode],
-    decls: @mutable [|tw|::Declaration],
-    ops: |ico|::BinaryOps
+    arena: @mutable |integer_core_and_order|::IntegerProofState,
+    terms: @mutable [|term_reduction|::TermNode],
+    declarations: @mutable [|term_reduction|::Declaration],
+    binary_operations: |integer_core_and_order|::BinaryOps
 ) -> u32 {
-    let bi: u32 = |ico|::term_constant_zero(arena, terms, ops.bin_int);
-    let bound_0: u32 = |ico|::term_variable(arena, terms, 0);
-    let apply1: u32 = |ico|::term_apply1(arena, terms, ops.bin_neg, bound_0);
-    let apply1_2: u32 = |ico|::term_apply1(arena, terms, ops.bin_neg, apply1);
-    let identity: u32 = |ico|::term_id(arena, terms, bi, apply1_2, bound_0);
-    let statement: u32 = |ico|::term_pi(arena, terms, bi, identity);
+    let binary_integer_type: u32 = |integer_core_and_order|::term_constant_zero(arena, terms, binary_operations.bin_int);
+    let innermost_variable: u32 = |integer_core_and_order|::term_variable(arena, terms, 0);
+    let binary_negation_at_depth_0: u32 = |integer_core_and_order|::term_apply1(arena, terms, binary_operations.bin_neg, innermost_variable);
+    let binary_negation: u32 = |integer_core_and_order|::term_apply1(arena, terms, binary_operations.bin_neg, binary_negation_at_depth_0);
+    let binary_integer_identity_for_binary_negation: u32 = |integer_core_and_order|::term_id(
+        arena,
+        terms,
+        binary_integer_type,
+        binary_negation,
+        innermost_variable
+    );
+    let statement: u32 = |integer_core_and_order|::term_pi(arena, terms, binary_integer_type, binary_integer_identity_for_binary_negation);
 
-    let position: u32 = |ico|::term_constant_zero(arena, terms, ops.bin_pos);
-    let recursor: u32 = |ico|::term_constant_level(arena, terms, ops.bin_int_rec, |ico|::TYPE_ZERO);
-    let mask: u32 = |ico|::term_lambda(arena, terms, bi, identity);
-    let constant_zero: u32 = |ico|::term_constant_zero(arena, terms, ops.bin_zero);
-    let refl: u32 = |ico|::term_refl(arena, terms, bi, constant_zero);
-    let apply1_3: u32 = |ico|::term_apply1(arena, terms, ops.bin_pos_ctor, bound_0);
-    let refl_2: u32 = |ico|::term_refl(arena, terms, bi, apply1_3);
-    let abstraction: u32 = |ico|::term_lambda(arena, terms, position, refl_2);
-    let apply1_4: u32 = |ico|::term_apply1(arena, terms, ops.bin_neg_ctor, bound_0);
-    let refl_3: u32 = |ico|::term_refl(arena, terms, bi, apply1_4);
-    let abstraction_2: u32 = |ico|::term_lambda(arena, terms, position, refl_3);
-    let applied: u32 = |ico|::term_apply(arena, terms, recursor, mask);
-    let applied_2: u32 = |ico|::term_apply(arena, terms, applied, refl);
-    let applied_3: u32 = |ico|::term_apply(arena, terms, applied_2, abstraction);
-    let applied_4: u32 = |ico|::term_apply(arena, terms, applied_3, abstraction_2);
-    let applied_5: u32 = |ico|::term_apply(arena, terms, applied_4, bound_0);
-    let evidence: u32 = |ico|::term_lambda(arena, terms, bi, applied_5);
-    |ico|::define(arena, terms, decls, statement, evidence, 1, |shape|::Conclusion::Identity { declaration: ops.bin_int })
+    let positive_binary_type: u32 = |integer_core_and_order|::term_constant_zero(arena, terms, binary_operations.bin_pos);
+    let binary_integer_recursor: u32 = |integer_core_and_order|::term_constant_level(
+        arena,
+        terms,
+        binary_operations.bin_int_rec,
+        |integer_core_and_order|::TYPE_ZERO
+    );
+    let binary_integer_lambda: u32 = |integer_core_and_order|::term_lambda(arena, terms, binary_integer_type, binary_integer_identity_for_binary_negation);
+    let binary_zero: u32 = |integer_core_and_order|::term_constant_zero(arena, terms, binary_operations.bin_zero);
+    let binary_zero_reflexivity: u32 = |integer_core_and_order|::term_refl(arena, terms, binary_integer_type, binary_zero);
+    let positive_binary_constructor_at_depth_0: u32 = |integer_core_and_order|::term_apply1(arena, terms, binary_operations.bin_pos_ctor, innermost_variable);
+    let binary_integer_reflexivity: u32 = |integer_core_and_order|::term_refl(arena, terms, binary_integer_type, positive_binary_constructor_at_depth_0);
+    let positive_binary_lambda: u32 = |integer_core_and_order|::term_lambda(arena, terms, positive_binary_type, binary_integer_reflexivity);
+    let negative_binary_constructor_at_depth_0: u32 = |integer_core_and_order|::term_apply1(arena, terms, binary_operations.bin_neg_ctor, innermost_variable);
+    let binary_integer_reflexivity_2: u32 = |integer_core_and_order|::term_refl(arena, terms, binary_integer_type, negative_binary_constructor_at_depth_0);
+    let positive_binary_lambda_2: u32 = |integer_core_and_order|::term_lambda(arena, terms, positive_binary_type, binary_integer_reflexivity_2);
+    let binary_integer_recursor_application: u32 = |integer_core_and_order|::term_apply(arena, terms, binary_integer_recursor, binary_integer_lambda);
+    let binary_integer_recursor_application_2: u32 = |integer_core_and_order|::term_apply(
+        arena,
+        terms,
+        binary_integer_recursor_application,
+        binary_zero_reflexivity
+    );
+    let binary_integer_recursor_application_3: u32 = |integer_core_and_order|::term_apply(
+        arena,
+        terms,
+        binary_integer_recursor_application_2,
+        positive_binary_lambda
+    );
+    let binary_integer_recursor_application_4: u32 = |integer_core_and_order|::term_apply(
+        arena,
+        terms,
+        binary_integer_recursor_application_3,
+        positive_binary_lambda_2
+    );
+    let binary_integer_recursor_at_depth_0: u32 = |integer_core_and_order|::term_apply(arena, terms, binary_integer_recursor_application_4, innermost_variable);
+    let evidence: u32 = |integer_core_and_order|::term_lambda(arena, terms, binary_integer_type, binary_integer_recursor_at_depth_0);
+    |integer_core_and_order|::define(
+        arena,
+        terms,
+        declarations,
+        statement,
+        evidence,
+        1,
+        |shape|::Conclusion::Identity { declaration: binary_operations.bin_int }
+    )
 }
 
 machine prove_bin_neg_succ(
-    arena: @mutable |ico|::IntegerProofState,
-    terms: @mutable [|tw|::TermNode],
-    decls: @mutable [|tw|::Declaration],
-    ops: |ico|::BinaryOps,
-    arith: |ico|::BinaryArithOps,
-    prior: @|ico|::BinaryIntBridge
+    arena: @mutable |integer_core_and_order|::IntegerProofState,
+    terms: @mutable [|term_reduction|::TermNode],
+    declarations: @mutable [|term_reduction|::Declaration],
+    binary_operations: |integer_core_and_order|::BinaryOps,
+    binary_arithmetic: |integer_core_and_order|::BinaryArithOps,
+    prior: @|integer_core_and_order|::BinaryIntBridge
 ) -> u32 {
-    let bi: u32 = |ico|::term_constant_zero(arena, terms, ops.bin_int);
-    let bound_0: u32 = |ico|::term_variable(arena, terms, 0);
-    let apply1: u32 = |ico|::term_apply1(arena, terms, arith.bin_succ, bound_0);
-    let apply1_2: u32 = |ico|::term_apply1(arena, terms, ops.bin_neg, apply1);
-    let apply1_3: u32 = |ico|::term_apply1(arena, terms, ops.bin_neg, bound_0);
-    let apply1_4: u32 = |ico|::term_apply1(arena, terms, arith.bin_pred, apply1_3);
-    let identity: u32 = |ico|::term_id(arena, terms, bi, apply1_2, apply1_4);
-    let statement: u32 = |ico|::term_pi(arena, terms, bi, identity);
+    let binary_integer_type: u32 = |integer_core_and_order|::term_constant_zero(arena, terms, binary_operations.bin_int);
+    let innermost_variable: u32 = |integer_core_and_order|::term_variable(arena, terms, 0);
+    let binary_successor_at_depth_0: u32 = |integer_core_and_order|::term_apply1(arena, terms, binary_arithmetic.bin_succ, innermost_variable);
+    let binary_negation_of_binary_successor: u32 = |integer_core_and_order|::term_apply1(arena, terms, binary_operations.bin_neg, binary_successor_at_depth_0);
+    let binary_negation_at_depth_0: u32 = |integer_core_and_order|::term_apply1(arena, terms, binary_operations.bin_neg, innermost_variable);
+    let binary_predecessor_of_binary_negation: u32 = |integer_core_and_order|::term_apply1(arena, terms, binary_arithmetic.bin_pred, binary_negation_at_depth_0);
+    let binary_integer_identity_for_binary_negation: u32 = |integer_core_and_order|::term_id(
+        arena,
+        terms,
+        binary_integer_type,
+        binary_negation_of_binary_successor,
+        binary_predecessor_of_binary_negation
+    );
+    let statement: u32 = |integer_core_and_order|::term_pi(arena, terms, binary_integer_type, binary_integer_identity_for_binary_negation);
 
-    let position: u32 = |ico|::term_constant_zero(arena, terms, ops.bin_pos);
-    let recursor: u32 = |ico|::term_constant_level(arena, terms, ops.bin_int_rec, |ico|::TYPE_ZERO);
-    let mask: u32 = |ico|::term_lambda(arena, terms, bi, identity);
-    let constant_zero: u32 = |ico|::term_constant_zero(arena, terms, ops.pos_one);
-    let apply1_5: u32 = |ico|::term_apply1(arena, terms, ops.bin_neg_ctor, constant_zero);
-    let cz: u32 = |ico|::term_refl(arena, terms, bi, apply1_5);
-    let apply1_6: u32 = |ico|::term_apply1(arena, terms, arith.pos_succ, bound_0);
-    let apply1_7: u32 = |ico|::term_apply1(arena, terms, ops.bin_neg_ctor, apply1_6);
-    let refl: u32 = |ico|::term_refl(arena, terms, bi, apply1_7);
-    let cp: u32 = |ico|::term_lambda(arena, terms, position, refl);
-    let apply1_8: u32 = |ico|::term_apply1(arena, terms, arith.pos_pred_int, bound_0);
-    let apply1_9: u32 = |ico|::term_apply1(arena, terms, prior.bin_neg_neg, apply1_8);
-    let cn: u32 = |ico|::term_lambda(arena, terms, position, apply1_9);
-    let applied: u32 = |ico|::term_apply(arena, terms, recursor, mask);
-    let applied_2: u32 = |ico|::term_apply(arena, terms, applied, cz);
-    let applied_3: u32 = |ico|::term_apply(arena, terms, applied_2, cp);
-    let applied_4: u32 = |ico|::term_apply(arena, terms, applied_3, cn);
-    let applied_5: u32 = |ico|::term_apply(arena, terms, applied_4, bound_0);
-    let evidence: u32 = |ico|::term_lambda(arena, terms, bi, applied_5);
-    |ico|::define(arena, terms, decls, statement, evidence, 1, |shape|::Conclusion::Identity { declaration: ops.bin_int })
+    let positive_binary_type: u32 = |integer_core_and_order|::term_constant_zero(arena, terms, binary_operations.bin_pos);
+    let binary_integer_recursor: u32 = |integer_core_and_order|::term_constant_level(
+        arena,
+        terms,
+        binary_operations.bin_int_rec,
+        |integer_core_and_order|::TYPE_ZERO
+    );
+    let binary_integer_lambda: u32 = |integer_core_and_order|::term_lambda(arena, terms, binary_integer_type, binary_integer_identity_for_binary_negation);
+    let positive_one: u32 = |integer_core_and_order|::term_constant_zero(arena, terms, binary_operations.pos_one);
+    let negative_binary_constructor_of_positive_one: u32 = |integer_core_and_order|::term_apply1(arena, terms, binary_operations.bin_neg_ctor, positive_one);
+    let binary_integer_reflexivity: u32 = |integer_core_and_order|::term_refl(arena, terms, binary_integer_type, negative_binary_constructor_of_positive_one);
+    let positive_successor_at_depth_0: u32 = |integer_core_and_order|::term_apply1(arena, terms, binary_arithmetic.pos_succ, innermost_variable);
+    let negative_binary_constructor: u32 = |integer_core_and_order|::term_apply1(arena, terms, binary_operations.bin_neg_ctor, positive_successor_at_depth_0);
+    let binary_integer_reflexivity_2: u32 = |integer_core_and_order|::term_refl(arena, terms, binary_integer_type, negative_binary_constructor);
+    let positive_binary_lambda: u32 = |integer_core_and_order|::term_lambda(arena, terms, positive_binary_type, binary_integer_reflexivity_2);
+    let positive_predecessor_integer_at_depth_0: u32 = |integer_core_and_order|::term_apply1(arena, terms, binary_arithmetic.pos_pred_int, innermost_variable);
+    let binary_double_negation: u32 = |integer_core_and_order|::term_apply1(arena, terms, prior.bin_neg_neg, positive_predecessor_integer_at_depth_0);
+    let positive_binary_lambda_2: u32 = |integer_core_and_order|::term_lambda(arena, terms, positive_binary_type, binary_double_negation);
+    let binary_integer_recursor_application: u32 = |integer_core_and_order|::term_apply(arena, terms, binary_integer_recursor, binary_integer_lambda);
+    let binary_integer_recursor_application_2: u32 = |integer_core_and_order|::term_apply(
+        arena,
+        terms,
+        binary_integer_recursor_application,
+        binary_integer_reflexivity
+    );
+    let binary_integer_recursor_application_3: u32 = |integer_core_and_order|::term_apply(
+        arena,
+        terms,
+        binary_integer_recursor_application_2,
+        positive_binary_lambda
+    );
+    let binary_integer_recursor_application_4: u32 = |integer_core_and_order|::term_apply(
+        arena,
+        terms,
+        binary_integer_recursor_application_3,
+        positive_binary_lambda_2
+    );
+    let binary_integer_recursor_at_depth_0: u32 = |integer_core_and_order|::term_apply(arena, terms, binary_integer_recursor_application_4, innermost_variable);
+    let evidence: u32 = |integer_core_and_order|::term_lambda(arena, terms, binary_integer_type, binary_integer_recursor_at_depth_0);
+    |integer_core_and_order|::define(
+        arena,
+        terms,
+        declarations,
+        statement,
+        evidence,
+        1,
+        |shape|::Conclusion::Identity { declaration: binary_operations.bin_int }
+    )
 }
 
 machine prove_bin_neg_pred(
-    arena: @mutable |ico|::IntegerProofState,
-    terms: @mutable [|tw|::TermNode],
-    decls: @mutable [|tw|::Declaration],
-    ops: |ico|::BinaryOps,
-    arith: |ico|::BinaryArithOps
+    arena: @mutable |integer_core_and_order|::IntegerProofState,
+    terms: @mutable [|term_reduction|::TermNode],
+    declarations: @mutable [|term_reduction|::Declaration],
+    binary_operations: |integer_core_and_order|::BinaryOps,
+    binary_arithmetic: |integer_core_and_order|::BinaryArithOps
 ) -> u32 {
-    let bi: u32 = |ico|::term_constant_zero(arena, terms, ops.bin_int);
-    let bound_0: u32 = |ico|::term_variable(arena, terms, 0);
-    let apply1: u32 = |ico|::term_apply1(arena, terms, arith.bin_pred, bound_0);
-    let apply1_2: u32 = |ico|::term_apply1(arena, terms, ops.bin_neg, apply1);
-    let apply1_3: u32 = |ico|::term_apply1(arena, terms, ops.bin_neg, bound_0);
-    let apply1_4: u32 = |ico|::term_apply1(arena, terms, arith.bin_succ, apply1_3);
-    let identity: u32 = |ico|::term_id(arena, terms, bi, apply1_2, apply1_4);
-    let statement: u32 = |ico|::term_pi(arena, terms, bi, identity);
+    let binary_integer_type: u32 = |integer_core_and_order|::term_constant_zero(arena, terms, binary_operations.bin_int);
+    let innermost_variable: u32 = |integer_core_and_order|::term_variable(arena, terms, 0);
+    let binary_predecessor_at_depth_0: u32 = |integer_core_and_order|::term_apply1(arena, terms, binary_arithmetic.bin_pred, innermost_variable);
+    let binary_negation_of_binary_predecessor: u32 = |integer_core_and_order|::term_apply1(
+        arena,
+        terms,
+        binary_operations.bin_neg,
+        binary_predecessor_at_depth_0
+    );
+    let binary_negation_at_depth_0: u32 = |integer_core_and_order|::term_apply1(arena, terms, binary_operations.bin_neg, innermost_variable);
+    let binary_successor_of_binary_negation: u32 = |integer_core_and_order|::term_apply1(arena, terms, binary_arithmetic.bin_succ, binary_negation_at_depth_0);
+    let binary_integer_identity_for_binary_negation: u32 = |integer_core_and_order|::term_id(
+        arena,
+        terms,
+        binary_integer_type,
+        binary_negation_of_binary_predecessor,
+        binary_successor_of_binary_negation
+    );
+    let statement: u32 = |integer_core_and_order|::term_pi(arena, terms, binary_integer_type, binary_integer_identity_for_binary_negation);
 
-    let position: u32 = |ico|::term_constant_zero(arena, terms, ops.bin_pos);
-    let recursor: u32 = |ico|::term_constant_level(arena, terms, ops.bin_int_rec, |ico|::TYPE_ZERO);
-    let mask: u32 = |ico|::term_lambda(arena, terms, bi, identity);
-    let constant_zero: u32 = |ico|::term_constant_zero(arena, terms, ops.pos_one);
-    let apply1_5: u32 = |ico|::term_apply1(arena, terms, ops.bin_pos_ctor, constant_zero);
-    let cz: u32 = |ico|::term_refl(arena, terms, bi, apply1_5);
-    let apply1_6: u32 = |ico|::term_apply1(arena, terms, arith.pos_pred_int, bound_0);
-    let apply1_7: u32 = |ico|::term_apply1(arena, terms, ops.bin_neg, apply1_6);
-    let refl: u32 = |ico|::term_refl(arena, terms, bi, apply1_7);
-    let cp: u32 = |ico|::term_lambda(arena, terms, position, refl);
-    let apply1_8: u32 = |ico|::term_apply1(arena, terms, arith.pos_succ, bound_0);
-    let apply1_9: u32 = |ico|::term_apply1(arena, terms, ops.bin_pos_ctor, apply1_8);
-    let refl_2: u32 = |ico|::term_refl(arena, terms, bi, apply1_9);
-    let cn: u32 = |ico|::term_lambda(arena, terms, position, refl_2);
-    let applied: u32 = |ico|::term_apply(arena, terms, recursor, mask);
-    let applied_2: u32 = |ico|::term_apply(arena, terms, applied, cz);
-    let applied_3: u32 = |ico|::term_apply(arena, terms, applied_2, cp);
-    let applied_4: u32 = |ico|::term_apply(arena, terms, applied_3, cn);
-    let applied_5: u32 = |ico|::term_apply(arena, terms, applied_4, bound_0);
-    let evidence: u32 = |ico|::term_lambda(arena, terms, bi, applied_5);
-    |ico|::define(arena, terms, decls, statement, evidence, 1, |shape|::Conclusion::Identity { declaration: ops.bin_int })
+    let positive_binary_type: u32 = |integer_core_and_order|::term_constant_zero(arena, terms, binary_operations.bin_pos);
+    let binary_integer_recursor: u32 = |integer_core_and_order|::term_constant_level(
+        arena,
+        terms,
+        binary_operations.bin_int_rec,
+        |integer_core_and_order|::TYPE_ZERO
+    );
+    let binary_integer_lambda: u32 = |integer_core_and_order|::term_lambda(arena, terms, binary_integer_type, binary_integer_identity_for_binary_negation);
+    let positive_one: u32 = |integer_core_and_order|::term_constant_zero(arena, terms, binary_operations.pos_one);
+    let positive_binary_constructor_of_positive_one: u32 = |integer_core_and_order|::term_apply1(arena, terms, binary_operations.bin_pos_ctor, positive_one);
+    let binary_integer_reflexivity: u32 = |integer_core_and_order|::term_refl(arena, terms, binary_integer_type, positive_binary_constructor_of_positive_one);
+    let positive_predecessor_integer_at_depth_0: u32 = |integer_core_and_order|::term_apply1(arena, terms, binary_arithmetic.pos_pred_int, innermost_variable);
+    let binary_negation: u32 = |integer_core_and_order|::term_apply1(arena, terms, binary_operations.bin_neg, positive_predecessor_integer_at_depth_0);
+    let binary_negation_reflexivity: u32 = |integer_core_and_order|::term_refl(arena, terms, binary_integer_type, binary_negation);
+    let positive_binary_lambda: u32 = |integer_core_and_order|::term_lambda(arena, terms, positive_binary_type, binary_negation_reflexivity);
+    let positive_successor_at_depth_0: u32 = |integer_core_and_order|::term_apply1(arena, terms, binary_arithmetic.pos_succ, innermost_variable);
+    let positive_binary_constructor: u32 = |integer_core_and_order|::term_apply1(arena, terms, binary_operations.bin_pos_ctor, positive_successor_at_depth_0);
+    let binary_integer_reflexivity_2: u32 = |integer_core_and_order|::term_refl(arena, terms, binary_integer_type, positive_binary_constructor);
+    let positive_binary_lambda_2: u32 = |integer_core_and_order|::term_lambda(arena, terms, positive_binary_type, binary_integer_reflexivity_2);
+    let binary_integer_recursor_application: u32 = |integer_core_and_order|::term_apply(arena, terms, binary_integer_recursor, binary_integer_lambda);
+    let binary_integer_recursor_application_2: u32 = |integer_core_and_order|::term_apply(
+        arena,
+        terms,
+        binary_integer_recursor_application,
+        binary_integer_reflexivity
+    );
+    let binary_integer_recursor_application_3: u32 = |integer_core_and_order|::term_apply(
+        arena,
+        terms,
+        binary_integer_recursor_application_2,
+        positive_binary_lambda
+    );
+    let binary_integer_recursor_application_4: u32 = |integer_core_and_order|::term_apply(
+        arena,
+        terms,
+        binary_integer_recursor_application_3,
+        positive_binary_lambda_2
+    );
+    let binary_integer_recursor_at_depth_0: u32 = |integer_core_and_order|::term_apply(arena, terms, binary_integer_recursor_application_4, innermost_variable);
+    let evidence: u32 = |integer_core_and_order|::term_lambda(arena, terms, binary_integer_type, binary_integer_recursor_at_depth_0);
+    |integer_core_and_order|::define(
+        arena,
+        terms,
+        declarations,
+        statement,
+        evidence,
+        1,
+        |shape|::Conclusion::Identity { declaration: binary_operations.bin_int }
+    )
 }
 
 machine prove_bin_succ_succ_double(
-    arena: @mutable |ico|::IntegerProofState,
-    terms: @mutable [|tw|::TermNode],
-    memo: @mutable [|rm|::RemapSlot],
-    work: @mutable [|tw|::RemapFrame],
-    decls: @mutable [|tw|::Declaration],
-    ops: |ico|::BinaryOps,
-    arith: |ico|::BinaryArithOps
+    arena: @mutable |integer_core_and_order|::IntegerProofState,
+    terms: @mutable [|term_reduction|::TermNode],
+    memo: @mutable [|remapping_cache|::RemapSlot],
+    work: @mutable [|term_reduction|::RemapFrame],
+    declarations: @mutable [|term_reduction|::Declaration],
+    binary_operations: |integer_core_and_order|::BinaryOps,
+    binary_arithmetic: |integer_core_and_order|::BinaryArithOps
 ) -> u32 {
-    let bi: u32 = |ico|::term_constant_zero(arena, terms, ops.bin_int);
-    let bound_0: u32 = |ico|::term_variable(arena, terms, 0);
-    let apply1: u32 = |ico|::term_apply1(arena, terms, arith.bin_double, bound_0);
-    let apply1_2: u32 = |ico|::term_apply1(arena, terms, arith.bin_succ, apply1);
-    let apply1_3: u32 = |ico|::term_apply1(arena, terms, arith.bin_succ, apply1_2);
-    let apply1_4: u32 = |ico|::term_apply1(arena, terms, arith.bin_succ, bound_0);
-    let apply1_5: u32 = |ico|::term_apply1(arena, terms, arith.bin_double, apply1_4);
-    let identity: u32 = |ico|::term_id(arena, terms, bi, apply1_3, apply1_5);
-    let statement: u32 = |ico|::term_pi(arena, terms, bi, identity);
+    let binary_integer_type: u32 = |integer_core_and_order|::term_constant_zero(arena, terms, binary_operations.bin_int);
+    let innermost_variable: u32 = |integer_core_and_order|::term_variable(arena, terms, 0);
+    let binary_double_at_depth_0: u32 = |integer_core_and_order|::term_apply1(arena, terms, binary_arithmetic.bin_double, innermost_variable);
+    let binary_successor_of_binary_double: u32 = |integer_core_and_order|::term_apply1(arena, terms, binary_arithmetic.bin_succ, binary_double_at_depth_0);
+    let binary_successor: u32 = |integer_core_and_order|::term_apply1(arena, terms, binary_arithmetic.bin_succ, binary_successor_of_binary_double);
+    let binary_successor_at_depth_0: u32 = |integer_core_and_order|::term_apply1(arena, terms, binary_arithmetic.bin_succ, innermost_variable);
+    let binary_double_of_binary_successor: u32 = |integer_core_and_order|::term_apply1(arena, terms, binary_arithmetic.bin_double, binary_successor_at_depth_0);
+    let binary_integer_identity_for_binary_successor: u32 = |integer_core_and_order|::term_id(
+        arena,
+        terms,
+        binary_integer_type,
+        binary_successor,
+        binary_double_of_binary_successor
+    );
+    let statement: u32 = |integer_core_and_order|::term_pi(arena, terms, binary_integer_type, binary_integer_identity_for_binary_successor);
 
-    let position: u32 = |ico|::term_constant_zero(arena, terms, ops.bin_pos);
-    let recursor: u32 = |ico|::term_constant_level(arena, terms, ops.bin_int_rec, |ico|::TYPE_ZERO);
-    let mask: u32 = |ico|::term_lambda(arena, terms, bi, identity);
-    let constant_zero: u32 = |ico|::term_constant_zero(arena, terms, ops.pos_one);
-    let apply1_6: u32 = |ico|::term_apply1(arena, terms, ops.pos_x0, constant_zero);
-    let apply1_7: u32 = |ico|::term_apply1(arena, terms, ops.bin_pos_ctor, apply1_6);
-    let cz: u32 = |ico|::term_refl(arena, terms, bi, apply1_7);
-    let apply1_8: u32 = |ico|::term_apply1(arena, terms, arith.pos_succ, bound_0);
-    let apply1_9: u32 = |ico|::term_apply1(arena, terms, ops.pos_x0, apply1_8);
-    let apply1_10: u32 = |ico|::term_apply1(arena, terms, ops.bin_pos_ctor, apply1_9);
-    let refl: u32 = |ico|::term_refl(arena, terms, bi, apply1_10);
-    let cp: u32 = |ico|::term_lambda(arena, terms, position, refl);
-    let third_value: u32 = |ico|::term_apply1(arena, terms, ops.bin_neg_ctor, bound_0);
-    let apply1_11: u32 = |ico|::term_apply1(arena, terms, arith.bin_double, third_value);
-    let apply1_12: u32 = |ico|::term_apply1(arena, terms, arith.bin_succ, apply1_11);
-    let apply1_13: u32 = |ico|::term_apply1(arena, terms, arith.bin_succ, apply1_12);
-    let apply1_14: u32 = |ico|::term_apply1(arena, terms, arith.bin_succ, third_value);
-    let apply1_15: u32 = |ico|::term_apply1(arena, terms, arith.bin_double, apply1_14);
-    let identity_2: u32 = |ico|::term_id(arena, terms, bi, apply1_13, apply1_15);
-    let ma: u32 = |ico|::term_lambda(arena, terms, position, identity_2);
-    let constant_zero_2: u32 = |ico|::term_constant_zero(arena, terms, ops.bin_zero);
-    let refl_2: u32 = |ico|::term_refl(arena, terms, bi, constant_zero_2);
-    let bound_1: u32 = |ico|::term_variable(arena, terms, 1);
-    let apply1_16: u32 = |ico|::term_apply1(arena, terms, arith.pos_pred_double, bound_1);
-    let apply1_17: u32 = |ico|::term_apply1(arena, terms, ops.pos_x0, apply1_16);
-    let apply1_18: u32 = |ico|::term_apply1(arena, terms, ops.bin_neg_ctor, apply1_17);
-    let refl_3: u32 = |ico|::term_refl(arena, terms, bi, apply1_18);
-    let apply1_19: u32 = |ico|::term_apply1(arena, terms, ops.pos_x0, bound_1);
-    let apply1_20: u32 = |ico|::term_apply1(arena, terms, ops.pos_x0, apply1_19);
-    let apply1_21: u32 = |ico|::term_apply1(arena, terms, ops.bin_neg_ctor, apply1_20);
-    let refl_4: u32 = |ico|::term_refl(arena, terms, bi, apply1_21);
-    let by_bit: u32 = |operations|::pos_case(terms, arena, ops, ma, bound_0, refl_2, refl_3, refl_4, memo, work);
-    let cn: u32 = |ico|::term_lambda(arena, terms, position, by_bit);
-    let applied: u32 = |ico|::term_apply(arena, terms, recursor, mask);
-    let applied_2: u32 = |ico|::term_apply(arena, terms, applied, cz);
-    let applied_3: u32 = |ico|::term_apply(arena, terms, applied_2, cp);
-    let applied_4: u32 = |ico|::term_apply(arena, terms, applied_3, cn);
-    let applied_5: u32 = |ico|::term_apply(arena, terms, applied_4, bound_0);
-    let evidence: u32 = |ico|::term_lambda(arena, terms, bi, applied_5);
-    |ico|::define(arena, terms, decls, statement, evidence, 1, |shape|::Conclusion::Identity { declaration: ops.bin_int })
+    let positive_binary_type: u32 = |integer_core_and_order|::term_constant_zero(arena, terms, binary_operations.bin_pos);
+    let binary_integer_recursor: u32 = |integer_core_and_order|::term_constant_level(
+        arena,
+        terms,
+        binary_operations.bin_int_rec,
+        |integer_core_and_order|::TYPE_ZERO
+    );
+    let binary_integer_lambda: u32 = |integer_core_and_order|::term_lambda(arena, terms, binary_integer_type, binary_integer_identity_for_binary_successor);
+    let positive_one: u32 = |integer_core_and_order|::term_constant_zero(arena, terms, binary_operations.pos_one);
+    let positive_even_of_positive_one: u32 = |integer_core_and_order|::term_apply1(arena, terms, binary_operations.pos_x0, positive_one);
+    let positive_binary_constructor_of_positive_even: u32 = |integer_core_and_order|::term_apply1(
+        arena,
+        terms,
+        binary_operations.bin_pos_ctor,
+        positive_even_of_positive_one
+    );
+    let binary_integer_reflexivity: u32 = |integer_core_and_order|::term_refl(arena, terms, binary_integer_type, positive_binary_constructor_of_positive_even);
+    let positive_successor_at_depth_0: u32 = |integer_core_and_order|::term_apply1(arena, terms, binary_arithmetic.pos_succ, innermost_variable);
+    let positive_even_of_positive_successor: u32 = |integer_core_and_order|::term_apply1(arena, terms, binary_operations.pos_x0, positive_successor_at_depth_0);
+    let positive_binary_constructor_of_positive_even_step_2: u32 = |integer_core_and_order|::term_apply1(
+        arena,
+        terms,
+        binary_operations.bin_pos_ctor,
+        positive_even_of_positive_successor
+    );
+    let binary_integer_reflexivity_2: u32 = |integer_core_and_order|::term_refl(
+        arena,
+        terms,
+        binary_integer_type,
+        positive_binary_constructor_of_positive_even_step_2
+    );
+    let positive_binary_lambda: u32 = |integer_core_and_order|::term_lambda(arena, terms, positive_binary_type, binary_integer_reflexivity_2);
+    let negative_binary_constructor_at_depth_0: u32 = |integer_core_and_order|::term_apply1(arena, terms, binary_operations.bin_neg_ctor, innermost_variable);
+    let binary_double: u32 = |integer_core_and_order|::term_apply1(arena, terms, binary_arithmetic.bin_double, negative_binary_constructor_at_depth_0);
+    let binary_successor_of_binary_double_2: u32 = |integer_core_and_order|::term_apply1(arena, terms, binary_arithmetic.bin_succ, binary_double);
+    let binary_successor_2: u32 = |integer_core_and_order|::term_apply1(arena, terms, binary_arithmetic.bin_succ, binary_successor_of_binary_double_2);
+    let binary_successor_3: u32 = |integer_core_and_order|::term_apply1(arena, terms, binary_arithmetic.bin_succ, negative_binary_constructor_at_depth_0);
+    let binary_double_of_binary_successor_2: u32 = |integer_core_and_order|::term_apply1(arena, terms, binary_arithmetic.bin_double, binary_successor_3);
+    let binary_integer_identity_for_binary_successor_2: u32 = |integer_core_and_order|::term_id(
+        arena,
+        terms,
+        binary_integer_type,
+        binary_successor_2,
+        binary_double_of_binary_successor_2
+    );
+    let positive_binary_lambda_2: u32 = |integer_core_and_order|::term_lambda(
+        arena,
+        terms,
+        positive_binary_type,
+        binary_integer_identity_for_binary_successor_2
+    );
+    let binary_zero: u32 = |integer_core_and_order|::term_constant_zero(arena, terms, binary_operations.bin_zero);
+    let binary_zero_reflexivity: u32 = |integer_core_and_order|::term_refl(arena, terms, binary_integer_type, binary_zero);
+    let variable_at_depth_1: u32 = |integer_core_and_order|::term_variable(arena, terms, 1);
+    let positive_predecessor_double_at_depth_1: u32 = |integer_core_and_order|::term_apply1(
+        arena,
+        terms,
+        binary_arithmetic.pos_pred_double,
+        variable_at_depth_1
+    );
+    let positive_even: u32 = |integer_core_and_order|::term_apply1(arena, terms, binary_operations.pos_x0, positive_predecessor_double_at_depth_1);
+    let negative_binary_constructor_of_positive_even: u32 = |integer_core_and_order|::term_apply1(arena, terms, binary_operations.bin_neg_ctor, positive_even);
+    let binary_integer_reflexivity_3: u32 = |integer_core_and_order|::term_refl(arena, terms, binary_integer_type, negative_binary_constructor_of_positive_even);
+    let positive_even_at_depth_1: u32 = |integer_core_and_order|::term_apply1(arena, terms, binary_operations.pos_x0, variable_at_depth_1);
+    let positive_even_step_2: u32 = |integer_core_and_order|::term_apply1(arena, terms, binary_operations.pos_x0, positive_even_at_depth_1);
+    let negative_binary_constructor_of_positive_even_step_2: u32 = |integer_core_and_order|::term_apply1(
+        arena,
+        terms,
+        binary_operations.bin_neg_ctor,
+        positive_even_step_2
+    );
+    let binary_integer_reflexivity_4: u32 = |integer_core_and_order|::term_refl(
+        arena,
+        terms,
+        binary_integer_type,
+        negative_binary_constructor_of_positive_even_step_2
+    );
+    let by_bit: u32 = |operations|::pos_case(
+        terms,
+        arena,
+        binary_operations,
+        positive_binary_lambda_2,
+        innermost_variable,
+        binary_zero_reflexivity,
+        binary_integer_reflexivity_3,
+        binary_integer_reflexivity_4,
+        memo,
+        work
+    );
+    let positive_binary_lambda_for_by_bit: u32 = |integer_core_and_order|::term_lambda(arena, terms, positive_binary_type, by_bit);
+    let binary_integer_recursor_application: u32 = |integer_core_and_order|::term_apply(arena, terms, binary_integer_recursor, binary_integer_lambda);
+    let binary_integer_recursor_application_2: u32 = |integer_core_and_order|::term_apply(
+        arena,
+        terms,
+        binary_integer_recursor_application,
+        binary_integer_reflexivity
+    );
+    let binary_integer_recursor_application_3: u32 = |integer_core_and_order|::term_apply(
+        arena,
+        terms,
+        binary_integer_recursor_application_2,
+        positive_binary_lambda
+    );
+    let binary_integer_recursor_application_4: u32 = |integer_core_and_order|::term_apply(
+        arena,
+        terms,
+        binary_integer_recursor_application_3,
+        positive_binary_lambda_for_by_bit
+    );
+    let binary_integer_recursor_at_depth_0: u32 = |integer_core_and_order|::term_apply(arena, terms, binary_integer_recursor_application_4, innermost_variable);
+    let evidence: u32 = |integer_core_and_order|::term_lambda(arena, terms, binary_integer_type, binary_integer_recursor_at_depth_0);
+    |integer_core_and_order|::define(
+        arena,
+        terms,
+        declarations,
+        statement,
+        evidence,
+        1,
+        |shape|::Conclusion::Identity { declaration: binary_operations.bin_int }
+    )
 }
 
 machine prove_nat_to_bin_double(
-    arena: @mutable |ico|::IntegerProofState,
-    terms: @mutable [|tw|::TermNode],
-    memo: @mutable [|rm|::RemapSlot],
-    work: @mutable [|tw|::RemapFrame],
-    decls: @mutable [|tw|::Declaration],
-    core: |ico|::IntegerCore,
-    ops: |ico|::BinaryOps,
-    arith: |ico|::BinaryArithOps,
-    prior: @|ico|::BinaryIntBridge
+    arena: @mutable |integer_core_and_order|::IntegerProofState,
+    terms: @mutable [|term_reduction|::TermNode],
+    memo: @mutable [|remapping_cache|::RemapSlot],
+    work: @mutable [|term_reduction|::RemapFrame],
+    declarations: @mutable [|term_reduction|::Declaration],
+    core: |integer_core_and_order|::IntegerCore,
+    binary_operations: |integer_core_and_order|::BinaryOps,
+    binary_arithmetic: |integer_core_and_order|::BinaryArithOps,
+    prior: @|integer_core_and_order|::BinaryIntBridge
 ) -> u32 {
-    let natural: u32 = |ico|::term_constant_zero(arena, terms, core.nat);
-    let bi: u32 = |ico|::term_constant_zero(arena, terms, ops.bin_int);
-    let bound_0: u32 = |ico|::term_variable(arena, terms, 0);
-    let apply1: u32 = |ico|::term_apply1(arena, terms, core.nat_double, bound_0);
-    let apply1_2: u32 = |ico|::term_apply1(arena, terms, prior.nat_to_bin, apply1);
-    let apply1_3: u32 = |ico|::term_apply1(arena, terms, prior.nat_to_bin, bound_0);
-    let apply1_4: u32 = |ico|::term_apply1(arena, terms, arith.bin_double, apply1_3);
-    let identity: u32 = |ico|::term_id(arena, terms, bi, apply1_2, apply1_4);
-    let statement: u32 = |ico|::term_pi(arena, terms, natural, identity);
+    let natural_type: u32 = |integer_core_and_order|::term_constant_zero(arena, terms, core.nat);
+    let binary_integer_type: u32 = |integer_core_and_order|::term_constant_zero(arena, terms, binary_operations.bin_int);
+    let innermost_variable: u32 = |integer_core_and_order|::term_variable(arena, terms, 0);
+    let doubled_natural_at_depth_0: u32 = |integer_core_and_order|::term_apply1(arena, terms, core.nat_double, innermost_variable);
+    let natural_to_binary_of_doubled_natural: u32 = |integer_core_and_order|::term_apply1(arena, terms, prior.nat_to_bin, doubled_natural_at_depth_0);
+    let natural_to_binary_at_depth_0: u32 = |integer_core_and_order|::term_apply1(arena, terms, prior.nat_to_bin, innermost_variable);
+    let binary_double_of_natural_to_binary: u32 = |integer_core_and_order|::term_apply1(
+        arena,
+        terms,
+        binary_arithmetic.bin_double,
+        natural_to_binary_at_depth_0
+    );
+    let binary_integer_identity: u32 = |integer_core_and_order|::term_id(
+        arena,
+        terms,
+        binary_integer_type,
+        natural_to_binary_of_doubled_natural,
+        binary_double_of_natural_to_binary
+    );
+    let statement: u32 = |integer_core_and_order|::term_pi(arena, terms, natural_type, binary_integer_identity);
 
-    let nrec: u32 = |ico|::term_constant_level(arena, terms, core.nat_rec, |ico|::TYPE_ZERO);
-    let mask: u32 = |ico|::term_lambda(arena, terms, natural, identity);
-    let constant_zero: u32 = |ico|::term_constant_zero(arena, terms, ops.bin_zero);
-    let cz: u32 = |ico|::term_refl(arena, terms, bi, constant_zero);
-    let bound_1: u32 = |ico|::term_variable(arena, terms, 1);
-    let ntj: u32 = |ico|::term_apply1(arena, terms, prior.nat_to_bin, bound_1);
-    let apply1_5: u32 = |ico|::term_apply1(arena, terms, core.nat_double, bound_1);
-    let lhs: u32 = |ico|::term_apply1(arena, terms, prior.nat_to_bin, apply1_5);
-    let mid: u32 = |ico|::term_apply1(arena, terms, arith.bin_double, ntj);
-    let apply1_6: u32 = |ico|::term_apply1(arena, terms, arith.bin_succ, bound_0);
-    let apply1_7: u32 = |ico|::term_apply1(arena, terms, arith.bin_succ, apply1_6);
-    let field_value: u32 = |ico|::term_lambda(arena, terms, bi, apply1_7);
-    let s1: u32 = |ico|::proof_cong(arena, terms, memo, work, bi, bi, field_value, lhs, mid, bound_0);
-    let s2: u32 = |ico|::term_apply1(arena, terms, prior.bin_succ_succ_double, ntj);
-    let apply1_8: u32 = |ico|::term_apply1(arena, terms, arith.bin_succ, lhs);
-    let apply1_9: u32 = |ico|::term_apply1(arena, terms, arith.bin_succ, apply1_8);
-    let apply1_10: u32 = |ico|::term_apply1(arena, terms, arith.bin_succ, mid);
-    let apply1_11: u32 = |ico|::term_apply1(arena, terms, arith.bin_succ, apply1_10);
-    let apply1_12: u32 = |ico|::term_apply1(arena, terms, arith.bin_succ, ntj);
-    let apply1_13: u32 = |ico|::term_apply1(arena, terms, arith.bin_double, apply1_12);
-    let trans: u32 = |ico|::proof_trans(arena, terms, memo, work, bi, apply1_9, apply1_11, apply1_13, s1, s2);
-    let abstraction: u32 = |ico|::term_lambda(arena, terms, identity, trans);
-    let cs: u32 = |ico|::term_lambda(arena, terms, natural, abstraction);
-    let apply_four: u32 = |ico|::term_apply_four(arena, terms, nrec, mask, cz, cs, bound_0);
-    let evidence: u32 = |ico|::term_lambda(arena, terms, natural, apply_four);
-    |ico|::define(arena, terms, decls, statement, evidence, 1, |shape|::Conclusion::Identity { declaration: ops.bin_int })
+    let natural_recursor: u32 = |integer_core_and_order|::term_constant_level(arena, terms, core.nat_rec, |integer_core_and_order|::TYPE_ZERO);
+    let natural_lambda_for_binary_integer_identity: u32 = |integer_core_and_order|::term_lambda(arena, terms, natural_type, binary_integer_identity);
+    let binary_zero: u32 = |integer_core_and_order|::term_constant_zero(arena, terms, binary_operations.bin_zero);
+    let binary_zero_reflexivity: u32 = |integer_core_and_order|::term_refl(arena, terms, binary_integer_type, binary_zero);
+    let variable_at_depth_1: u32 = |integer_core_and_order|::term_variable(arena, terms, 1);
+    let natural_to_binary_at_depth_1: u32 = |integer_core_and_order|::term_apply1(arena, terms, prior.nat_to_bin, variable_at_depth_1);
+    let doubled_natural_at_depth_1: u32 = |integer_core_and_order|::term_apply1(arena, terms, core.nat_double, variable_at_depth_1);
+    let natural_to_binary_of_doubled_natural_2: u32 = |integer_core_and_order|::term_apply1(arena, terms, prior.nat_to_bin, doubled_natural_at_depth_1);
+    let binary_double_of_natural_to_binary_2: u32 = |integer_core_and_order|::term_apply1(
+        arena,
+        terms,
+        binary_arithmetic.bin_double,
+        natural_to_binary_at_depth_1
+    );
+    let binary_successor_at_depth_0: u32 = |integer_core_and_order|::term_apply1(arena, terms, binary_arithmetic.bin_succ, innermost_variable);
+    let binary_successor: u32 = |integer_core_and_order|::term_apply1(arena, terms, binary_arithmetic.bin_succ, binary_successor_at_depth_0);
+    let field_value: u32 = |integer_core_and_order|::term_lambda(arena, terms, binary_integer_type, binary_successor);
+    let binary_integer_congruence: u32 = |integer_core_and_order|::proof_cong(
+        arena,
+        terms,
+        memo,
+        work,
+        binary_integer_type,
+        binary_integer_type,
+        field_value,
+        natural_to_binary_of_doubled_natural_2,
+        binary_double_of_natural_to_binary_2,
+        innermost_variable
+    );
+    let binary_successor_successor_double: u32 = |integer_core_and_order|::term_apply1(arena, terms, prior.bin_succ_succ_double, natural_to_binary_at_depth_1);
+    let binary_successor_of_natural_to_binary: u32 = |integer_core_and_order|::term_apply1(
+        arena,
+        terms,
+        binary_arithmetic.bin_succ,
+        natural_to_binary_of_doubled_natural_2
+    );
+    let binary_successor_2: u32 = |integer_core_and_order|::term_apply1(arena, terms, binary_arithmetic.bin_succ, binary_successor_of_natural_to_binary);
+    let binary_successor_of_binary_double: u32 = |integer_core_and_order|::term_apply1(
+        arena,
+        terms,
+        binary_arithmetic.bin_succ,
+        binary_double_of_natural_to_binary_2
+    );
+    let binary_successor_3: u32 = |integer_core_and_order|::term_apply1(arena, terms, binary_arithmetic.bin_succ, binary_successor_of_binary_double);
+    let binary_successor_of_natural_to_binary_2: u32 = |integer_core_and_order|::term_apply1(
+        arena,
+        terms,
+        binary_arithmetic.bin_succ,
+        natural_to_binary_at_depth_1
+    );
+    let binary_double_of_binary_successor: u32 = |integer_core_and_order|::term_apply1(
+        arena,
+        terms,
+        binary_arithmetic.bin_double,
+        binary_successor_of_natural_to_binary_2
+    );
+    let binary_integer_transitivity: u32 = |integer_core_and_order|::proof_trans(
+        arena,
+        terms,
+        memo,
+        work,
+        binary_integer_type,
+        binary_successor_2,
+        binary_successor_3,
+        binary_double_of_binary_successor,
+        binary_integer_congruence,
+        binary_successor_successor_double
+    );
+    let binary_integer_identity_lambda: u32 = |integer_core_and_order|::term_lambda(arena, terms, binary_integer_identity, binary_integer_transitivity);
+    let natural_lambda_for_binary_integer_identity_2: u32 = |integer_core_and_order|::term_lambda(arena, terms, natural_type, binary_integer_identity_lambda);
+    let natural_recursor_at_depth_0: u32 = |integer_core_and_order|::term_apply_four(
+        arena,
+        terms,
+        natural_recursor,
+        natural_lambda_for_binary_integer_identity,
+        binary_zero_reflexivity,
+        natural_lambda_for_binary_integer_identity_2,
+        innermost_variable
+    );
+    let evidence: u32 = |integer_core_and_order|::term_lambda(arena, terms, natural_type, natural_recursor_at_depth_0);
+    |integer_core_and_order|::define(
+        arena,
+        terms,
+        declarations,
+        statement,
+        evidence,
+        1,
+        |shape|::Conclusion::Identity { declaration: binary_operations.bin_int }
+    )
 }
 
 machine prove_bin_neg_double(
-    arena: @mutable |ico|::IntegerProofState,
-    terms: @mutable [|tw|::TermNode],
-    decls: @mutable [|tw|::Declaration],
-    ops: |ico|::BinaryOps,
-    arith: |ico|::BinaryArithOps
+    arena: @mutable |integer_core_and_order|::IntegerProofState,
+    terms: @mutable [|term_reduction|::TermNode],
+    declarations: @mutable [|term_reduction|::Declaration],
+    binary_operations: |integer_core_and_order|::BinaryOps,
+    binary_arithmetic: |integer_core_and_order|::BinaryArithOps
 ) -> u32 {
-    let bi: u32 = |ico|::term_constant_zero(arena, terms, ops.bin_int);
-    let bound_0: u32 = |ico|::term_variable(arena, terms, 0);
-    let apply1: u32 = |ico|::term_apply1(arena, terms, arith.bin_double, bound_0);
-    let apply1_2: u32 = |ico|::term_apply1(arena, terms, ops.bin_neg, apply1);
-    let apply1_3: u32 = |ico|::term_apply1(arena, terms, ops.bin_neg, bound_0);
-    let apply1_4: u32 = |ico|::term_apply1(arena, terms, arith.bin_double, apply1_3);
-    let identity: u32 = |ico|::term_id(arena, terms, bi, apply1_2, apply1_4);
-    let statement: u32 = |ico|::term_pi(arena, terms, bi, identity);
+    let binary_integer_type: u32 = |integer_core_and_order|::term_constant_zero(arena, terms, binary_operations.bin_int);
+    let innermost_variable: u32 = |integer_core_and_order|::term_variable(arena, terms, 0);
+    let binary_double_at_depth_0: u32 = |integer_core_and_order|::term_apply1(arena, terms, binary_arithmetic.bin_double, innermost_variable);
+    let binary_negation_of_binary_double: u32 = |integer_core_and_order|::term_apply1(arena, terms, binary_operations.bin_neg, binary_double_at_depth_0);
+    let binary_negation_at_depth_0: u32 = |integer_core_and_order|::term_apply1(arena, terms, binary_operations.bin_neg, innermost_variable);
+    let binary_double_of_binary_negation: u32 = |integer_core_and_order|::term_apply1(arena, terms, binary_arithmetic.bin_double, binary_negation_at_depth_0);
+    let binary_integer_identity_for_binary_negation: u32 = |integer_core_and_order|::term_id(
+        arena,
+        terms,
+        binary_integer_type,
+        binary_negation_of_binary_double,
+        binary_double_of_binary_negation
+    );
+    let statement: u32 = |integer_core_and_order|::term_pi(arena, terms, binary_integer_type, binary_integer_identity_for_binary_negation);
 
-    let position: u32 = |ico|::term_constant_zero(arena, terms, ops.bin_pos);
-    let recursor: u32 = |ico|::term_constant_level(arena, terms, ops.bin_int_rec, |ico|::TYPE_ZERO);
-    let mask: u32 = |ico|::term_lambda(arena, terms, bi, identity);
-    let constant_zero: u32 = |ico|::term_constant_zero(arena, terms, ops.bin_zero);
-    let refl: u32 = |ico|::term_refl(arena, terms, bi, constant_zero);
-    let apply1_5: u32 = |ico|::term_apply1(arena, terms, ops.pos_x0, bound_0);
-    let apply1_6: u32 = |ico|::term_apply1(arena, terms, ops.bin_neg_ctor, apply1_5);
-    let refl_2: u32 = |ico|::term_refl(arena, terms, bi, apply1_6);
-    let abstraction: u32 = |ico|::term_lambda(arena, terms, position, refl_2);
-    let apply1_7: u32 = |ico|::term_apply1(arena, terms, ops.bin_pos_ctor, apply1_5);
-    let refl_3: u32 = |ico|::term_refl(arena, terms, bi, apply1_7);
-    let abstraction_2: u32 = |ico|::term_lambda(arena, terms, position, refl_3);
-    let applied: u32 = |ico|::term_apply(arena, terms, recursor, mask);
-    let applied_2: u32 = |ico|::term_apply(arena, terms, applied, refl);
-    let applied_3: u32 = |ico|::term_apply(arena, terms, applied_2, abstraction);
-    let applied_4: u32 = |ico|::term_apply(arena, terms, applied_3, abstraction_2);
-    let applied_5: u32 = |ico|::term_apply(arena, terms, applied_4, bound_0);
-    let evidence: u32 = |ico|::term_lambda(arena, terms, bi, applied_5);
-    |ico|::define(arena, terms, decls, statement, evidence, 1, |shape|::Conclusion::Identity { declaration: ops.bin_int })
+    let positive_binary_type: u32 = |integer_core_and_order|::term_constant_zero(arena, terms, binary_operations.bin_pos);
+    let binary_integer_recursor: u32 = |integer_core_and_order|::term_constant_level(
+        arena,
+        terms,
+        binary_operations.bin_int_rec,
+        |integer_core_and_order|::TYPE_ZERO
+    );
+    let binary_integer_lambda: u32 = |integer_core_and_order|::term_lambda(arena, terms, binary_integer_type, binary_integer_identity_for_binary_negation);
+    let binary_zero: u32 = |integer_core_and_order|::term_constant_zero(arena, terms, binary_operations.bin_zero);
+    let binary_zero_reflexivity: u32 = |integer_core_and_order|::term_refl(arena, terms, binary_integer_type, binary_zero);
+    let positive_even_at_depth_0: u32 = |integer_core_and_order|::term_apply1(arena, terms, binary_operations.pos_x0, innermost_variable);
+    let negative_binary_constructor_of_positive_even: u32 = |integer_core_and_order|::term_apply1(
+        arena,
+        terms,
+        binary_operations.bin_neg_ctor,
+        positive_even_at_depth_0
+    );
+    let binary_integer_reflexivity: u32 = |integer_core_and_order|::term_refl(arena, terms, binary_integer_type, negative_binary_constructor_of_positive_even);
+    let positive_binary_lambda: u32 = |integer_core_and_order|::term_lambda(arena, terms, positive_binary_type, binary_integer_reflexivity);
+    let positive_binary_constructor_of_positive_even: u32 = |integer_core_and_order|::term_apply1(
+        arena,
+        terms,
+        binary_operations.bin_pos_ctor,
+        positive_even_at_depth_0
+    );
+    let binary_integer_reflexivity_2: u32 = |integer_core_and_order|::term_refl(arena, terms, binary_integer_type, positive_binary_constructor_of_positive_even);
+    let positive_binary_lambda_2: u32 = |integer_core_and_order|::term_lambda(arena, terms, positive_binary_type, binary_integer_reflexivity_2);
+    let binary_integer_recursor_application: u32 = |integer_core_and_order|::term_apply(arena, terms, binary_integer_recursor, binary_integer_lambda);
+    let binary_integer_recursor_application_2: u32 = |integer_core_and_order|::term_apply(
+        arena,
+        terms,
+        binary_integer_recursor_application,
+        binary_zero_reflexivity
+    );
+    let binary_integer_recursor_application_3: u32 = |integer_core_and_order|::term_apply(
+        arena,
+        terms,
+        binary_integer_recursor_application_2,
+        positive_binary_lambda
+    );
+    let binary_integer_recursor_application_4: u32 = |integer_core_and_order|::term_apply(
+        arena,
+        terms,
+        binary_integer_recursor_application_3,
+        positive_binary_lambda_2
+    );
+    let binary_integer_recursor_at_depth_0: u32 = |integer_core_and_order|::term_apply(arena, terms, binary_integer_recursor_application_4, innermost_variable);
+    let evidence: u32 = |integer_core_and_order|::term_lambda(arena, terms, binary_integer_type, binary_integer_recursor_at_depth_0);
+    |integer_core_and_order|::define(
+        arena,
+        terms,
+        declarations,
+        statement,
+        evidence,
+        1,
+        |shape|::Conclusion::Identity { declaration: binary_operations.bin_int }
+    )
 }
 
 machine prove_bin_pred_pred_double(
-    arena: @mutable |ico|::IntegerProofState,
-    terms: @mutable [|tw|::TermNode],
-    memo: @mutable [|rm|::RemapSlot],
-    work: @mutable [|tw|::RemapFrame],
-    decls: @mutable [|tw|::Declaration],
-    ops: |ico|::BinaryOps,
-    arith: |ico|::BinaryArithOps
+    arena: @mutable |integer_core_and_order|::IntegerProofState,
+    terms: @mutable [|term_reduction|::TermNode],
+    memo: @mutable [|remapping_cache|::RemapSlot],
+    work: @mutable [|term_reduction|::RemapFrame],
+    declarations: @mutable [|term_reduction|::Declaration],
+    binary_operations: |integer_core_and_order|::BinaryOps,
+    binary_arithmetic: |integer_core_and_order|::BinaryArithOps
 ) -> u32 {
-    let bi: u32 = |ico|::term_constant_zero(arena, terms, ops.bin_int);
-    let bound_0: u32 = |ico|::term_variable(arena, terms, 0);
-    let apply1: u32 = |ico|::term_apply1(arena, terms, arith.bin_double, bound_0);
-    let apply1_2: u32 = |ico|::term_apply1(arena, terms, arith.bin_pred, apply1);
-    let apply1_3: u32 = |ico|::term_apply1(arena, terms, arith.bin_pred, apply1_2);
-    let apply1_4: u32 = |ico|::term_apply1(arena, terms, arith.bin_pred, bound_0);
-    let apply1_5: u32 = |ico|::term_apply1(arena, terms, arith.bin_double, apply1_4);
-    let identity: u32 = |ico|::term_id(arena, terms, bi, apply1_3, apply1_5);
-    let statement: u32 = |ico|::term_pi(arena, terms, bi, identity);
+    let binary_integer_type: u32 = |integer_core_and_order|::term_constant_zero(arena, terms, binary_operations.bin_int);
+    let innermost_variable: u32 = |integer_core_and_order|::term_variable(arena, terms, 0);
+    let binary_double_at_depth_0: u32 = |integer_core_and_order|::term_apply1(arena, terms, binary_arithmetic.bin_double, innermost_variable);
+    let binary_predecessor_of_binary_double: u32 = |integer_core_and_order|::term_apply1(arena, terms, binary_arithmetic.bin_pred, binary_double_at_depth_0);
+    let binary_predecessor: u32 = |integer_core_and_order|::term_apply1(arena, terms, binary_arithmetic.bin_pred, binary_predecessor_of_binary_double);
+    let binary_predecessor_at_depth_0: u32 = |integer_core_and_order|::term_apply1(arena, terms, binary_arithmetic.bin_pred, innermost_variable);
+    let binary_double_of_binary_predecessor: u32 = |integer_core_and_order|::term_apply1(
+        arena,
+        terms,
+        binary_arithmetic.bin_double,
+        binary_predecessor_at_depth_0
+    );
+    let binary_integer_identity: u32 = |integer_core_and_order|::term_id(
+        arena,
+        terms,
+        binary_integer_type,
+        binary_predecessor,
+        binary_double_of_binary_predecessor
+    );
+    let statement: u32 = |integer_core_and_order|::term_pi(arena, terms, binary_integer_type, binary_integer_identity);
 
-    let position: u32 = |ico|::term_constant_zero(arena, terms, ops.bin_pos);
-    let recursor: u32 = |ico|::term_constant_level(arena, terms, ops.bin_int_rec, |ico|::TYPE_ZERO);
-    let mask: u32 = |ico|::term_lambda(arena, terms, bi, identity);
-    let constant_zero: u32 = |ico|::term_constant_zero(arena, terms, ops.pos_one);
-    let apply1_6: u32 = |ico|::term_apply1(arena, terms, ops.pos_x0, constant_zero);
-    let apply1_7: u32 = |ico|::term_apply1(arena, terms, ops.bin_neg_ctor, apply1_6);
-    let cz: u32 = |ico|::term_refl(arena, terms, bi, apply1_7);
-    let apply1_8: u32 = |ico|::term_apply1(arena, terms, arith.pos_succ, bound_0);
-    let apply1_9: u32 = |ico|::term_apply1(arena, terms, ops.pos_x0, apply1_8);
-    let apply1_10: u32 = |ico|::term_apply1(arena, terms, ops.bin_neg_ctor, apply1_9);
-    let refl: u32 = |ico|::term_refl(arena, terms, bi, apply1_10);
-    let cn: u32 = |ico|::term_lambda(arena, terms, position, refl);
-    let third_value: u32 = |ico|::term_apply1(arena, terms, ops.bin_pos_ctor, bound_0);
-    let apply1_11: u32 = |ico|::term_apply1(arena, terms, arith.bin_double, third_value);
-    let apply1_12: u32 = |ico|::term_apply1(arena, terms, arith.bin_pred, apply1_11);
-    let apply1_13: u32 = |ico|::term_apply1(arena, terms, arith.bin_pred, apply1_12);
-    let apply1_14: u32 = |ico|::term_apply1(arena, terms, arith.bin_pred, third_value);
-    let apply1_15: u32 = |ico|::term_apply1(arena, terms, arith.bin_double, apply1_14);
-    let identity_2: u32 = |ico|::term_id(arena, terms, bi, apply1_13, apply1_15);
-    let ma: u32 = |ico|::term_lambda(arena, terms, position, identity_2);
-    let constant_zero_2: u32 = |ico|::term_constant_zero(arena, terms, ops.bin_zero);
-    let refl_2: u32 = |ico|::term_refl(arena, terms, bi, constant_zero_2);
-    let bound_1: u32 = |ico|::term_variable(arena, terms, 1);
-    let apply1_16: u32 = |ico|::term_apply1(arena, terms, arith.pos_pred_double, bound_1);
-    let apply1_17: u32 = |ico|::term_apply1(arena, terms, ops.pos_x0, apply1_16);
-    let apply1_18: u32 = |ico|::term_apply1(arena, terms, ops.bin_pos_ctor, apply1_17);
-    let refl_3: u32 = |ico|::term_refl(arena, terms, bi, apply1_18);
-    let apply1_19: u32 = |ico|::term_apply1(arena, terms, ops.pos_x0, bound_1);
-    let apply1_20: u32 = |ico|::term_apply1(arena, terms, ops.pos_x0, apply1_19);
-    let apply1_21: u32 = |ico|::term_apply1(arena, terms, ops.bin_pos_ctor, apply1_20);
-    let refl_4: u32 = |ico|::term_refl(arena, terms, bi, apply1_21);
-    let by_bit: u32 = |operations|::pos_case(terms, arena, ops, ma, bound_0, refl_2, refl_3, refl_4, memo, work);
-    let cp: u32 = |ico|::term_lambda(arena, terms, position, by_bit);
-    let applied: u32 = |ico|::term_apply(arena, terms, recursor, mask);
-    let applied_2: u32 = |ico|::term_apply(arena, terms, applied, cz);
-    let applied_3: u32 = |ico|::term_apply(arena, terms, applied_2, cp);
-    let applied_4: u32 = |ico|::term_apply(arena, terms, applied_3, cn);
-    let applied_5: u32 = |ico|::term_apply(arena, terms, applied_4, bound_0);
-    let evidence: u32 = |ico|::term_lambda(arena, terms, bi, applied_5);
-    |ico|::define(arena, terms, decls, statement, evidence, 1, |shape|::Conclusion::Identity { declaration: ops.bin_int })
+    let positive_binary_type: u32 = |integer_core_and_order|::term_constant_zero(arena, terms, binary_operations.bin_pos);
+    let binary_integer_recursor: u32 = |integer_core_and_order|::term_constant_level(
+        arena,
+        terms,
+        binary_operations.bin_int_rec,
+        |integer_core_and_order|::TYPE_ZERO
+    );
+    let binary_integer_lambda: u32 = |integer_core_and_order|::term_lambda(arena, terms, binary_integer_type, binary_integer_identity);
+    let positive_one: u32 = |integer_core_and_order|::term_constant_zero(arena, terms, binary_operations.pos_one);
+    let positive_even_of_positive_one: u32 = |integer_core_and_order|::term_apply1(arena, terms, binary_operations.pos_x0, positive_one);
+    let negative_binary_constructor_of_positive_even: u32 = |integer_core_and_order|::term_apply1(
+        arena,
+        terms,
+        binary_operations.bin_neg_ctor,
+        positive_even_of_positive_one
+    );
+    let binary_integer_reflexivity: u32 = |integer_core_and_order|::term_refl(arena, terms, binary_integer_type, negative_binary_constructor_of_positive_even);
+    let positive_successor_at_depth_0: u32 = |integer_core_and_order|::term_apply1(arena, terms, binary_arithmetic.pos_succ, innermost_variable);
+    let positive_even_of_positive_successor: u32 = |integer_core_and_order|::term_apply1(arena, terms, binary_operations.pos_x0, positive_successor_at_depth_0);
+    let negative_binary_constructor_of_positive_even_step_2: u32 = |integer_core_and_order|::term_apply1(
+        arena,
+        terms,
+        binary_operations.bin_neg_ctor,
+        positive_even_of_positive_successor
+    );
+    let binary_integer_reflexivity_2: u32 = |integer_core_and_order|::term_refl(
+        arena,
+        terms,
+        binary_integer_type,
+        negative_binary_constructor_of_positive_even_step_2
+    );
+    let positive_binary_lambda: u32 = |integer_core_and_order|::term_lambda(arena, terms, positive_binary_type, binary_integer_reflexivity_2);
+    let positive_binary_constructor_at_depth_0: u32 = |integer_core_and_order|::term_apply1(arena, terms, binary_operations.bin_pos_ctor, innermost_variable);
+    let binary_double: u32 = |integer_core_and_order|::term_apply1(arena, terms, binary_arithmetic.bin_double, positive_binary_constructor_at_depth_0);
+    let binary_predecessor_of_binary_double_2: u32 = |integer_core_and_order|::term_apply1(arena, terms, binary_arithmetic.bin_pred, binary_double);
+    let binary_predecessor_2: u32 = |integer_core_and_order|::term_apply1(arena, terms, binary_arithmetic.bin_pred, binary_predecessor_of_binary_double_2);
+    let binary_predecessor_3: u32 = |integer_core_and_order|::term_apply1(arena, terms, binary_arithmetic.bin_pred, positive_binary_constructor_at_depth_0);
+    let binary_double_of_binary_predecessor_2: u32 = |integer_core_and_order|::term_apply1(arena, terms, binary_arithmetic.bin_double, binary_predecessor_3);
+    let binary_integer_identity_2: u32 = |integer_core_and_order|::term_id(
+        arena,
+        terms,
+        binary_integer_type,
+        binary_predecessor_2,
+        binary_double_of_binary_predecessor_2
+    );
+    let positive_binary_lambda_2: u32 = |integer_core_and_order|::term_lambda(arena, terms, positive_binary_type, binary_integer_identity_2);
+    let binary_zero: u32 = |integer_core_and_order|::term_constant_zero(arena, terms, binary_operations.bin_zero);
+    let binary_zero_reflexivity: u32 = |integer_core_and_order|::term_refl(arena, terms, binary_integer_type, binary_zero);
+    let variable_at_depth_1: u32 = |integer_core_and_order|::term_variable(arena, terms, 1);
+    let positive_predecessor_double_at_depth_1: u32 = |integer_core_and_order|::term_apply1(
+        arena,
+        terms,
+        binary_arithmetic.pos_pred_double,
+        variable_at_depth_1
+    );
+    let positive_even: u32 = |integer_core_and_order|::term_apply1(arena, terms, binary_operations.pos_x0, positive_predecessor_double_at_depth_1);
+    let positive_binary_constructor_of_positive_even: u32 = |integer_core_and_order|::term_apply1(arena, terms, binary_operations.bin_pos_ctor, positive_even);
+    let binary_integer_reflexivity_3: u32 = |integer_core_and_order|::term_refl(arena, terms, binary_integer_type, positive_binary_constructor_of_positive_even);
+    let positive_even_at_depth_1: u32 = |integer_core_and_order|::term_apply1(arena, terms, binary_operations.pos_x0, variable_at_depth_1);
+    let positive_even_step_2: u32 = |integer_core_and_order|::term_apply1(arena, terms, binary_operations.pos_x0, positive_even_at_depth_1);
+    let positive_binary_constructor_of_positive_even_step_2: u32 = |integer_core_and_order|::term_apply1(
+        arena,
+        terms,
+        binary_operations.bin_pos_ctor,
+        positive_even_step_2
+    );
+    let binary_integer_reflexivity_4: u32 = |integer_core_and_order|::term_refl(
+        arena,
+        terms,
+        binary_integer_type,
+        positive_binary_constructor_of_positive_even_step_2
+    );
+    let by_bit: u32 = |operations|::pos_case(
+        terms,
+        arena,
+        binary_operations,
+        positive_binary_lambda_2,
+        innermost_variable,
+        binary_zero_reflexivity,
+        binary_integer_reflexivity_3,
+        binary_integer_reflexivity_4,
+        memo,
+        work
+    );
+    let positive_binary_lambda_for_by_bit: u32 = |integer_core_and_order|::term_lambda(arena, terms, positive_binary_type, by_bit);
+    let binary_integer_recursor_application: u32 = |integer_core_and_order|::term_apply(arena, terms, binary_integer_recursor, binary_integer_lambda);
+    let binary_integer_recursor_application_2: u32 = |integer_core_and_order|::term_apply(
+        arena,
+        terms,
+        binary_integer_recursor_application,
+        binary_integer_reflexivity
+    );
+    let binary_integer_recursor_application_3: u32 = |integer_core_and_order|::term_apply(
+        arena,
+        terms,
+        binary_integer_recursor_application_2,
+        positive_binary_lambda_for_by_bit
+    );
+    let binary_integer_recursor_application_4: u32 = |integer_core_and_order|::term_apply(
+        arena,
+        terms,
+        binary_integer_recursor_application_3,
+        positive_binary_lambda
+    );
+    let binary_integer_recursor_at_depth_0: u32 = |integer_core_and_order|::term_apply(arena, terms, binary_integer_recursor_application_4, innermost_variable);
+    let evidence: u32 = |integer_core_and_order|::term_lambda(arena, terms, binary_integer_type, binary_integer_recursor_at_depth_0);
+    |integer_core_and_order|::define(
+        arena,
+        terms,
+        declarations,
+        statement,
+        evidence,
+        1,
+        |shape|::Conclusion::Identity { declaration: binary_operations.bin_int }
+    )
 }
 
 machine prove_bin_succ_double_eq_odd(
-    arena: @mutable |ico|::IntegerProofState,
-    terms: @mutable [|tw|::TermNode],
-    decls: @mutable [|tw|::Declaration],
-    ops: |ico|::BinaryOps,
-    arith: |ico|::BinaryArithOps
+    arena: @mutable |integer_core_and_order|::IntegerProofState,
+    terms: @mutable [|term_reduction|::TermNode],
+    declarations: @mutable [|term_reduction|::Declaration],
+    binary_operations: |integer_core_and_order|::BinaryOps,
+    binary_arithmetic: |integer_core_and_order|::BinaryArithOps
 ) -> u32 {
-    let bi: u32 = |ico|::term_constant_zero(arena, terms, ops.bin_int);
-    let bound_0: u32 = |ico|::term_variable(arena, terms, 0);
-    let apply1: u32 = |ico|::term_apply1(arena, terms, arith.bin_double, bound_0);
-    let apply1_2: u32 = |ico|::term_apply1(arena, terms, arith.bin_succ, apply1);
-    let apply1_3: u32 = |ico|::term_apply1(arena, terms, arith.bin_odd, bound_0);
-    let identity: u32 = |ico|::term_id(arena, terms, bi, apply1_2, apply1_3);
-    let statement: u32 = |ico|::term_pi(arena, terms, bi, identity);
+    let binary_integer_type: u32 = |integer_core_and_order|::term_constant_zero(arena, terms, binary_operations.bin_int);
+    let innermost_variable: u32 = |integer_core_and_order|::term_variable(arena, terms, 0);
+    let binary_double_at_depth_0: u32 = |integer_core_and_order|::term_apply1(arena, terms, binary_arithmetic.bin_double, innermost_variable);
+    let binary_successor_of_binary_double: u32 = |integer_core_and_order|::term_apply1(arena, terms, binary_arithmetic.bin_succ, binary_double_at_depth_0);
+    let binary_odd_at_depth_0: u32 = |integer_core_and_order|::term_apply1(arena, terms, binary_arithmetic.bin_odd, innermost_variable);
+    let binary_integer_identity_for_binary_successor: u32 = |integer_core_and_order|::term_id(
+        arena,
+        terms,
+        binary_integer_type,
+        binary_successor_of_binary_double,
+        binary_odd_at_depth_0
+    );
+    let statement: u32 = |integer_core_and_order|::term_pi(arena, terms, binary_integer_type, binary_integer_identity_for_binary_successor);
 
-    let position: u32 = |ico|::term_constant_zero(arena, terms, ops.bin_pos);
-    let recursor: u32 = |ico|::term_constant_level(arena, terms, ops.bin_int_rec, |ico|::TYPE_ZERO);
-    let mask: u32 = |ico|::term_lambda(arena, terms, bi, identity);
-    let constant_zero: u32 = |ico|::term_constant_zero(arena, terms, ops.pos_one);
-    let apply1_4: u32 = |ico|::term_apply1(arena, terms, ops.bin_pos_ctor, constant_zero);
-    let refl: u32 = |ico|::term_refl(arena, terms, bi, apply1_4);
-    let apply1_5: u32 = |ico|::term_apply1(arena, terms, ops.pos_x1, bound_0);
-    let apply1_6: u32 = |ico|::term_apply1(arena, terms, ops.bin_pos_ctor, apply1_5);
-    let refl_2: u32 = |ico|::term_refl(arena, terms, bi, apply1_6);
-    let abstraction: u32 = |ico|::term_lambda(arena, terms, position, refl_2);
-    let apply1_7: u32 = |ico|::term_apply1(arena, terms, arith.pos_pred_double, bound_0);
-    let apply1_8: u32 = |ico|::term_apply1(arena, terms, ops.bin_neg_ctor, apply1_7);
-    let refl_3: u32 = |ico|::term_refl(arena, terms, bi, apply1_8);
-    let abstraction_2: u32 = |ico|::term_lambda(arena, terms, position, refl_3);
-    let applied: u32 = |ico|::term_apply(arena, terms, recursor, mask);
-    let applied_2: u32 = |ico|::term_apply(arena, terms, applied, refl);
-    let applied_3: u32 = |ico|::term_apply(arena, terms, applied_2, abstraction);
-    let applied_4: u32 = |ico|::term_apply(arena, terms, applied_3, abstraction_2);
-    let applied_5: u32 = |ico|::term_apply(arena, terms, applied_4, bound_0);
-    let evidence: u32 = |ico|::term_lambda(arena, terms, bi, applied_5);
-    |ico|::define(arena, terms, decls, statement, evidence, 1, |shape|::Conclusion::Identity { declaration: ops.bin_int })
+    let positive_binary_type: u32 = |integer_core_and_order|::term_constant_zero(arena, terms, binary_operations.bin_pos);
+    let binary_integer_recursor: u32 = |integer_core_and_order|::term_constant_level(
+        arena,
+        terms,
+        binary_operations.bin_int_rec,
+        |integer_core_and_order|::TYPE_ZERO
+    );
+    let binary_integer_lambda: u32 = |integer_core_and_order|::term_lambda(arena, terms, binary_integer_type, binary_integer_identity_for_binary_successor);
+    let positive_one: u32 = |integer_core_and_order|::term_constant_zero(arena, terms, binary_operations.pos_one);
+    let positive_binary_constructor_of_positive_one: u32 = |integer_core_and_order|::term_apply1(arena, terms, binary_operations.bin_pos_ctor, positive_one);
+    let binary_integer_reflexivity: u32 = |integer_core_and_order|::term_refl(arena, terms, binary_integer_type, positive_binary_constructor_of_positive_one);
+    let positive_odd_at_depth_0: u32 = |integer_core_and_order|::term_apply1(arena, terms, binary_operations.pos_x1, innermost_variable);
+    let positive_binary_constructor_of_positive_odd: u32 = |integer_core_and_order|::term_apply1(
+        arena,
+        terms,
+        binary_operations.bin_pos_ctor,
+        positive_odd_at_depth_0
+    );
+    let binary_integer_reflexivity_2: u32 = |integer_core_and_order|::term_refl(arena, terms, binary_integer_type, positive_binary_constructor_of_positive_odd);
+    let positive_binary_lambda: u32 = |integer_core_and_order|::term_lambda(arena, terms, positive_binary_type, binary_integer_reflexivity_2);
+    let positive_predecessor_double_at_depth_0: u32 = |integer_core_and_order|::term_apply1(arena, terms, binary_arithmetic.pos_pred_double, innermost_variable);
+    let negative_binary_constructor: u32 = |integer_core_and_order|::term_apply1(
+        arena,
+        terms,
+        binary_operations.bin_neg_ctor,
+        positive_predecessor_double_at_depth_0
+    );
+    let binary_integer_reflexivity_3: u32 = |integer_core_and_order|::term_refl(arena, terms, binary_integer_type, negative_binary_constructor);
+    let positive_binary_lambda_2: u32 = |integer_core_and_order|::term_lambda(arena, terms, positive_binary_type, binary_integer_reflexivity_3);
+    let binary_integer_recursor_application: u32 = |integer_core_and_order|::term_apply(arena, terms, binary_integer_recursor, binary_integer_lambda);
+    let binary_integer_recursor_application_2: u32 = |integer_core_and_order|::term_apply(
+        arena,
+        terms,
+        binary_integer_recursor_application,
+        binary_integer_reflexivity
+    );
+    let binary_integer_recursor_application_3: u32 = |integer_core_and_order|::term_apply(
+        arena,
+        terms,
+        binary_integer_recursor_application_2,
+        positive_binary_lambda
+    );
+    let binary_integer_recursor_application_4: u32 = |integer_core_and_order|::term_apply(
+        arena,
+        terms,
+        binary_integer_recursor_application_3,
+        positive_binary_lambda_2
+    );
+    let binary_integer_recursor_at_depth_0: u32 = |integer_core_and_order|::term_apply(arena, terms, binary_integer_recursor_application_4, innermost_variable);
+    let evidence: u32 = |integer_core_and_order|::term_lambda(arena, terms, binary_integer_type, binary_integer_recursor_at_depth_0);
+    |integer_core_and_order|::define(
+        arena,
+        terms,
+        declarations,
+        statement,
+        evidence,
+        1,
+        |shape|::Conclusion::Identity { declaration: binary_operations.bin_int }
+    )
 }
 
 machine prove_bin_pred_double_eq_odd_pred(
-    arena: @mutable |ico|::IntegerProofState,
-    terms: @mutable [|tw|::TermNode],
-    memo: @mutable [|rm|::RemapSlot],
-    work: @mutable [|tw|::RemapFrame],
-    decls: @mutable [|tw|::Declaration],
-    ops: |ico|::BinaryOps,
-    arith: |ico|::BinaryArithOps
+    arena: @mutable |integer_core_and_order|::IntegerProofState,
+    terms: @mutable [|term_reduction|::TermNode],
+    memo: @mutable [|remapping_cache|::RemapSlot],
+    work: @mutable [|term_reduction|::RemapFrame],
+    declarations: @mutable [|term_reduction|::Declaration],
+    binary_operations: |integer_core_and_order|::BinaryOps,
+    binary_arithmetic: |integer_core_and_order|::BinaryArithOps
 ) -> u32 {
-    let bi: u32 = |ico|::term_constant_zero(arena, terms, ops.bin_int);
-    let bound_0: u32 = |ico|::term_variable(arena, terms, 0);
-    let apply1: u32 = |ico|::term_apply1(arena, terms, arith.bin_double, bound_0);
-    let apply1_2: u32 = |ico|::term_apply1(arena, terms, arith.bin_pred, apply1);
-    let apply1_3: u32 = |ico|::term_apply1(arena, terms, arith.bin_pred, bound_0);
-    let apply1_4: u32 = |ico|::term_apply1(arena, terms, arith.bin_odd, apply1_3);
-    let identity: u32 = |ico|::term_id(arena, terms, bi, apply1_2, apply1_4);
-    let statement: u32 = |ico|::term_pi(arena, terms, bi, identity);
+    let binary_integer_type: u32 = |integer_core_and_order|::term_constant_zero(arena, terms, binary_operations.bin_int);
+    let innermost_variable: u32 = |integer_core_and_order|::term_variable(arena, terms, 0);
+    let binary_double_at_depth_0: u32 = |integer_core_and_order|::term_apply1(arena, terms, binary_arithmetic.bin_double, innermost_variable);
+    let binary_predecessor_of_binary_double: u32 = |integer_core_and_order|::term_apply1(arena, terms, binary_arithmetic.bin_pred, binary_double_at_depth_0);
+    let binary_predecessor_at_depth_0: u32 = |integer_core_and_order|::term_apply1(arena, terms, binary_arithmetic.bin_pred, innermost_variable);
+    let binary_odd_of_binary_predecessor: u32 = |integer_core_and_order|::term_apply1(arena, terms, binary_arithmetic.bin_odd, binary_predecessor_at_depth_0);
+    let binary_integer_identity: u32 = |integer_core_and_order|::term_id(
+        arena,
+        terms,
+        binary_integer_type,
+        binary_predecessor_of_binary_double,
+        binary_odd_of_binary_predecessor
+    );
+    let statement: u32 = |integer_core_and_order|::term_pi(arena, terms, binary_integer_type, binary_integer_identity);
 
-    let position: u32 = |ico|::term_constant_zero(arena, terms, ops.bin_pos);
-    let recursor: u32 = |ico|::term_constant_level(arena, terms, ops.bin_int_rec, |ico|::TYPE_ZERO);
-    let mask: u32 = |ico|::term_lambda(arena, terms, bi, identity);
-    let constant_zero: u32 = |ico|::term_constant_zero(arena, terms, ops.pos_one);
-    let apply1_5: u32 = |ico|::term_apply1(arena, terms, ops.bin_neg_ctor, constant_zero);
-    let cz: u32 = |ico|::term_refl(arena, terms, bi, apply1_5);
-    let third_value: u32 = |ico|::term_apply1(arena, terms, ops.bin_pos_ctor, bound_0);
-    let apply1_6: u32 = |ico|::term_apply1(arena, terms, arith.bin_double, third_value);
-    let apply1_7: u32 = |ico|::term_apply1(arena, terms, arith.bin_pred, apply1_6);
-    let apply1_8: u32 = |ico|::term_apply1(arena, terms, arith.bin_pred, third_value);
-    let apply1_9: u32 = |ico|::term_apply1(arena, terms, arith.bin_odd, apply1_8);
-    let identity_2: u32 = |ico|::term_id(arena, terms, bi, apply1_7, apply1_9);
-    let ma: u32 = |ico|::term_lambda(arena, terms, position, identity_2);
-    let apply1_10: u32 = |ico|::term_apply1(arena, terms, ops.bin_pos_ctor, constant_zero);
-    let refl: u32 = |ico|::term_refl(arena, terms, bi, apply1_10);
-    let bound_1: u32 = |ico|::term_variable(arena, terms, 1);
-    let apply1_11: u32 = |ico|::term_apply1(arena, terms, arith.pos_pred_double, bound_1);
-    let apply1_12: u32 = |ico|::term_apply1(arena, terms, ops.pos_x1, apply1_11);
-    let apply1_13: u32 = |ico|::term_apply1(arena, terms, ops.bin_pos_ctor, apply1_12);
-    let refl_2: u32 = |ico|::term_refl(arena, terms, bi, apply1_13);
-    let apply1_14: u32 = |ico|::term_apply1(arena, terms, ops.pos_x0, bound_1);
-    let apply1_15: u32 = |ico|::term_apply1(arena, terms, ops.pos_x1, apply1_14);
-    let apply1_16: u32 = |ico|::term_apply1(arena, terms, ops.bin_pos_ctor, apply1_15);
-    let refl_3: u32 = |ico|::term_refl(arena, terms, bi, apply1_16);
-    let by_bit: u32 = |operations|::pos_case(terms, arena, ops, ma, bound_0, refl, refl_2, refl_3, memo, work);
-    let cp: u32 = |ico|::term_lambda(arena, terms, position, by_bit);
-    let odd: u32 = |ico|::term_apply1(arena, terms, ops.pos_x1, bound_0);
-    let apply1_17: u32 = |ico|::term_apply1(arena, terms, arith.pos_succ, bound_0);
-    let predecessor: u32 = |ico|::term_apply1(arena, terms, arith.pos_pred_double, apply1_17);
-    let apply1_18: u32 = |ico|::term_apply1(arena, terms, arith.pos_pred_double_succ, bound_0);
-    let eq_p: u32 = |ico|::proof_sym(arena, terms, memo, work, position, predecessor, odd, apply1_18);
-    let apply1_19: u32 = |ico|::term_apply1(arena, terms, ops.bin_neg_ctor, bound_0);
-    let field_value: u32 = |ico|::term_lambda(arena, terms, position, apply1_19);
-    let cong: u32 = |ico|::proof_cong(arena, terms, memo, work, position, bi, field_value, odd, predecessor, eq_p);
-    let cn: u32 = |ico|::term_lambda(arena, terms, position, cong);
-    let applied: u32 = |ico|::term_apply(arena, terms, recursor, mask);
-    let applied_2: u32 = |ico|::term_apply(arena, terms, applied, cz);
-    let applied_3: u32 = |ico|::term_apply(arena, terms, applied_2, cp);
-    let applied_4: u32 = |ico|::term_apply(arena, terms, applied_3, cn);
-    let applied_5: u32 = |ico|::term_apply(arena, terms, applied_4, bound_0);
-    let evidence: u32 = |ico|::term_lambda(arena, terms, bi, applied_5);
-    |ico|::define(arena, terms, decls, statement, evidence, 1, |shape|::Conclusion::Identity { declaration: ops.bin_int })
+    let positive_binary_type: u32 = |integer_core_and_order|::term_constant_zero(arena, terms, binary_operations.bin_pos);
+    let binary_integer_recursor: u32 = |integer_core_and_order|::term_constant_level(
+        arena,
+        terms,
+        binary_operations.bin_int_rec,
+        |integer_core_and_order|::TYPE_ZERO
+    );
+    let binary_integer_lambda: u32 = |integer_core_and_order|::term_lambda(arena, terms, binary_integer_type, binary_integer_identity);
+    let positive_one: u32 = |integer_core_and_order|::term_constant_zero(arena, terms, binary_operations.pos_one);
+    let negative_binary_constructor_of_positive_one: u32 = |integer_core_and_order|::term_apply1(arena, terms, binary_operations.bin_neg_ctor, positive_one);
+    let binary_integer_reflexivity: u32 = |integer_core_and_order|::term_refl(arena, terms, binary_integer_type, negative_binary_constructor_of_positive_one);
+    let positive_binary_constructor_at_depth_0: u32 = |integer_core_and_order|::term_apply1(arena, terms, binary_operations.bin_pos_ctor, innermost_variable);
+    let binary_double: u32 = |integer_core_and_order|::term_apply1(arena, terms, binary_arithmetic.bin_double, positive_binary_constructor_at_depth_0);
+    let binary_predecessor_of_binary_double_2: u32 = |integer_core_and_order|::term_apply1(arena, terms, binary_arithmetic.bin_pred, binary_double);
+    let binary_predecessor: u32 = |integer_core_and_order|::term_apply1(arena, terms, binary_arithmetic.bin_pred, positive_binary_constructor_at_depth_0);
+    let binary_odd_of_binary_predecessor_2: u32 = |integer_core_and_order|::term_apply1(arena, terms, binary_arithmetic.bin_odd, binary_predecessor);
+    let binary_integer_identity_2: u32 = |integer_core_and_order|::term_id(
+        arena,
+        terms,
+        binary_integer_type,
+        binary_predecessor_of_binary_double_2,
+        binary_odd_of_binary_predecessor_2
+    );
+    let positive_binary_lambda: u32 = |integer_core_and_order|::term_lambda(arena, terms, positive_binary_type, binary_integer_identity_2);
+    let positive_binary_constructor_of_positive_one: u32 = |integer_core_and_order|::term_apply1(arena, terms, binary_operations.bin_pos_ctor, positive_one);
+    let binary_integer_reflexivity_2: u32 = |integer_core_and_order|::term_refl(arena, terms, binary_integer_type, positive_binary_constructor_of_positive_one);
+    let variable_at_depth_1: u32 = |integer_core_and_order|::term_variable(arena, terms, 1);
+    let positive_predecessor_double_at_depth_1: u32 = |integer_core_and_order|::term_apply1(
+        arena,
+        terms,
+        binary_arithmetic.pos_pred_double,
+        variable_at_depth_1
+    );
+    let positive_odd: u32 = |integer_core_and_order|::term_apply1(arena, terms, binary_operations.pos_x1, positive_predecessor_double_at_depth_1);
+    let positive_binary_constructor_of_positive_odd: u32 = |integer_core_and_order|::term_apply1(arena, terms, binary_operations.bin_pos_ctor, positive_odd);
+    let binary_integer_reflexivity_3: u32 = |integer_core_and_order|::term_refl(arena, terms, binary_integer_type, positive_binary_constructor_of_positive_odd);
+    let positive_even_at_depth_1: u32 = |integer_core_and_order|::term_apply1(arena, terms, binary_operations.pos_x0, variable_at_depth_1);
+    let positive_odd_of_positive_even: u32 = |integer_core_and_order|::term_apply1(arena, terms, binary_operations.pos_x1, positive_even_at_depth_1);
+    let positive_binary_constructor_of_positive_odd_step_2: u32 = |integer_core_and_order|::term_apply1(
+        arena,
+        terms,
+        binary_operations.bin_pos_ctor,
+        positive_odd_of_positive_even
+    );
+    let binary_integer_reflexivity_4: u32 = |integer_core_and_order|::term_refl(
+        arena,
+        terms,
+        binary_integer_type,
+        positive_binary_constructor_of_positive_odd_step_2
+    );
+    let by_bit: u32 = |operations|::pos_case(
+        terms,
+        arena,
+        binary_operations,
+        positive_binary_lambda,
+        innermost_variable,
+        binary_integer_reflexivity_2,
+        binary_integer_reflexivity_3,
+        binary_integer_reflexivity_4,
+        memo,
+        work
+    );
+    let positive_binary_lambda_for_by_bit: u32 = |integer_core_and_order|::term_lambda(arena, terms, positive_binary_type, by_bit);
+    let positive_odd_at_depth_0: u32 = |integer_core_and_order|::term_apply1(arena, terms, binary_operations.pos_x1, innermost_variable);
+    let positive_successor_at_depth_0: u32 = |integer_core_and_order|::term_apply1(arena, terms, binary_arithmetic.pos_succ, innermost_variable);
+    let predecessor: u32 = |integer_core_and_order|::term_apply1(arena, terms, binary_arithmetic.pos_pred_double, positive_successor_at_depth_0);
+    let positive_predecessor_double_successor_at_depth_0: u32 = |integer_core_and_order|::term_apply1(
+        arena,
+        terms,
+        binary_arithmetic.pos_pred_double_succ,
+        innermost_variable
+    );
+    let positive_binary_symmetry: u32 = |integer_core_and_order|::proof_sym(
+        arena,
+        terms,
+        memo,
+        work,
+        positive_binary_type,
+        predecessor,
+        positive_odd_at_depth_0,
+        positive_predecessor_double_successor_at_depth_0
+    );
+    let negative_binary_constructor_at_depth_0: u32 = |integer_core_and_order|::term_apply1(arena, terms, binary_operations.bin_neg_ctor, innermost_variable);
+    let field_value: u32 = |integer_core_and_order|::term_lambda(arena, terms, positive_binary_type, negative_binary_constructor_at_depth_0);
+    let positive_binary_congruence: u32 = |integer_core_and_order|::proof_cong(
+        arena,
+        terms,
+        memo,
+        work,
+        positive_binary_type,
+        binary_integer_type,
+        field_value,
+        positive_odd_at_depth_0,
+        predecessor,
+        positive_binary_symmetry
+    );
+    let positive_binary_lambda_2: u32 = |integer_core_and_order|::term_lambda(arena, terms, positive_binary_type, positive_binary_congruence);
+    let binary_integer_recursor_application: u32 = |integer_core_and_order|::term_apply(arena, terms, binary_integer_recursor, binary_integer_lambda);
+    let binary_integer_recursor_application_2: u32 = |integer_core_and_order|::term_apply(
+        arena,
+        terms,
+        binary_integer_recursor_application,
+        binary_integer_reflexivity
+    );
+    let binary_integer_recursor_application_3: u32 = |integer_core_and_order|::term_apply(
+        arena,
+        terms,
+        binary_integer_recursor_application_2,
+        positive_binary_lambda_for_by_bit
+    );
+    let binary_integer_recursor_application_4: u32 = |integer_core_and_order|::term_apply(
+        arena,
+        terms,
+        binary_integer_recursor_application_3,
+        positive_binary_lambda_2
+    );
+    let binary_integer_recursor_at_depth_0: u32 = |integer_core_and_order|::term_apply(arena, terms, binary_integer_recursor_application_4, innermost_variable);
+    let evidence: u32 = |integer_core_and_order|::term_lambda(arena, terms, binary_integer_type, binary_integer_recursor_at_depth_0);
+    |integer_core_and_order|::define(
+        arena,
+        terms,
+        declarations,
+        statement,
+        evidence,
+        1,
+        |shape|::Conclusion::Identity { declaration: binary_operations.bin_int }
+    )
 }
 
 // int_to_bin_zero & int_to_bin_one
 machine prove_int_to_bin_zero(
-    arena: @mutable |ico|::IntegerProofState,
-    terms: @mutable [|tw|::TermNode],
-    decls: @mutable [|tw|::Declaration],
-    core: |ico|::IntegerCore,
-    ops: |ico|::BinaryOps,
-    prior: @|ico|::BinaryIntBridge
+    arena: @mutable |integer_core_and_order|::IntegerProofState,
+    terms: @mutable [|term_reduction|::TermNode],
+    declarations: @mutable [|term_reduction|::Declaration],
+    core: |integer_core_and_order|::IntegerCore,
+    binary_operations: |integer_core_and_order|::BinaryOps,
+    prior: @|integer_core_and_order|::BinaryIntBridge
 ) -> u32 {
-    let constant_zero: u32 = |ico|::term_constant_zero(arena, terms, ops.bin_int);
-    let constant_zero_2: u32 = |ico|::term_constant_zero(arena, terms, core.int_zero);
-    let apply1: u32 = |ico|::term_apply1(arena, terms, prior.int_to_bin, constant_zero_2);
-    let constant_zero_3: u32 = |ico|::term_constant_zero(arena, terms, ops.bin_zero);
-    let statement: u32 = |ico|::term_id(arena, terms, constant_zero, apply1, constant_zero_3);
+    let binary_integer_type: u32 = |integer_core_and_order|::term_constant_zero(arena, terms, binary_operations.bin_int);
+    let integer_zero: u32 = |integer_core_and_order|::term_constant_zero(arena, terms, core.int_zero);
+    let integer_to_binary_of_integer_zero: u32 = |integer_core_and_order|::term_apply1(arena, terms, prior.int_to_bin, integer_zero);
+    let binary_zero: u32 = |integer_core_and_order|::term_constant_zero(arena, terms, binary_operations.bin_zero);
+    let statement: u32 = |integer_core_and_order|::term_id(arena, terms, binary_integer_type, integer_to_binary_of_integer_zero, binary_zero);
 
-    let evidence: u32 = |ico|::term_refl(arena, terms, constant_zero, constant_zero_3);
-    |ico|::define(arena, terms, decls, statement, evidence, 0, |shape|::Conclusion::Identity { declaration: ops.bin_int })
+    let evidence: u32 = |integer_core_and_order|::term_refl(arena, terms, binary_integer_type, binary_zero);
+    |integer_core_and_order|::define(
+        arena,
+        terms,
+        declarations,
+        statement,
+        evidence,
+        0,
+        |shape|::Conclusion::Identity { declaration: binary_operations.bin_int }
+    )
 }
 
 machine prove_int_to_bin_one(
-    arena: @mutable |ico|::IntegerProofState,
-    terms: @mutable [|tw|::TermNode],
-    decls: @mutable [|tw|::Declaration],
-    core: |ico|::IntegerCore,
-    ops: |ico|::BinaryOps,
-    prior: @|ico|::BinaryIntBridge
+    arena: @mutable |integer_core_and_order|::IntegerProofState,
+    terms: @mutable [|term_reduction|::TermNode],
+    declarations: @mutable [|term_reduction|::Declaration],
+    core: |integer_core_and_order|::IntegerCore,
+    binary_operations: |integer_core_and_order|::BinaryOps,
+    prior: @|integer_core_and_order|::BinaryIntBridge
 ) -> u32 {
-    let constant_zero: u32 = |ico|::term_constant_zero(arena, terms, ops.bin_int);
-    let constant_zero_2: u32 = |ico|::term_constant_zero(arena, terms, core.int_one);
-    let apply1: u32 = |ico|::term_apply1(arena, terms, prior.int_to_bin, constant_zero_2);
-    let constant_zero_3: u32 = |ico|::term_constant_zero(arena, terms, ops.pos_one);
-    let apply1_2: u32 = |ico|::term_apply1(arena, terms, ops.bin_pos_ctor, constant_zero_3);
-    let statement: u32 = |ico|::term_id(arena, terms, constant_zero, apply1, apply1_2);
+    let binary_integer_type: u32 = |integer_core_and_order|::term_constant_zero(arena, terms, binary_operations.bin_int);
+    let integer_one: u32 = |integer_core_and_order|::term_constant_zero(arena, terms, core.int_one);
+    let integer_to_binary_of_integer_one: u32 = |integer_core_and_order|::term_apply1(arena, terms, prior.int_to_bin, integer_one);
+    let positive_one: u32 = |integer_core_and_order|::term_constant_zero(arena, terms, binary_operations.pos_one);
+    let positive_binary_constructor_of_positive_one: u32 = |integer_core_and_order|::term_apply1(arena, terms, binary_operations.bin_pos_ctor, positive_one);
+    let statement: u32 = |integer_core_and_order|::term_id(
+        arena,
+        terms,
+        binary_integer_type,
+        integer_to_binary_of_integer_one,
+        positive_binary_constructor_of_positive_one
+    );
 
-    let evidence: u32 = |ico|::term_refl(arena, terms, constant_zero, apply1_2);
-    |ico|::define(arena, terms, decls, statement, evidence, 0, |shape|::Conclusion::Identity { declaration: ops.bin_int })
+    let evidence: u32 = |integer_core_and_order|::term_refl(arena, terms, binary_integer_type, positive_binary_constructor_of_positive_one);
+    |integer_core_and_order|::define(
+        arena,
+        terms,
+        declarations,
+        statement,
+        evidence,
+        0,
+        |shape|::Conclusion::Identity { declaration: binary_operations.bin_int }
+    )
 }
 
 // int_to_bin_double : Π(x : Int). Id BinInt (int_to_bin (int_double x)) (arith.bin_double (int_to_bin x))
 machine prove_int_to_bin_double(
-    arena: @mutable |ico|::IntegerProofState,
-    terms: @mutable [|tw|::TermNode],
-    memo: @mutable [|rm|::RemapSlot],
-    work: @mutable [|tw|::RemapFrame],
-    decls: @mutable [|tw|::Declaration],
-    core: |ico|::IntegerCore,
-    ops: |ico|::BinaryOps,
-    arith: |ico|::BinaryArithOps,
-    prior: @|ico|::BinaryIntBridge
+    arena: @mutable |integer_core_and_order|::IntegerProofState,
+    terms: @mutable [|term_reduction|::TermNode],
+    memo: @mutable [|remapping_cache|::RemapSlot],
+    work: @mutable [|term_reduction|::RemapFrame],
+    declarations: @mutable [|term_reduction|::Declaration],
+    core: |integer_core_and_order|::IntegerCore,
+    binary_operations: |integer_core_and_order|::BinaryOps,
+    binary_arithmetic: |integer_core_and_order|::BinaryArithOps,
+    prior: @|integer_core_and_order|::BinaryIntBridge
 ) -> u32 {
-    let integer: u32 = |ico|::term_constant_zero(arena, terms, core.int_type);
-    let bi: u32 = |ico|::term_constant_zero(arena, terms, ops.bin_int);
-    let bound_0: u32 = |ico|::term_variable(arena, terms, 0);
-    let apply1: u32 = |ico|::term_apply1(arena, terms, core.int_double, bound_0);
-    let apply1_2: u32 = |ico|::term_apply1(arena, terms, prior.int_to_bin, apply1);
-    let apply1_3: u32 = |ico|::term_apply1(arena, terms, prior.int_to_bin, bound_0);
-    let apply1_4: u32 = |ico|::term_apply1(arena, terms, arith.bin_double, apply1_3);
-    let identity: u32 = |ico|::term_id(arena, terms, bi, apply1_2, apply1_4);
-    let statement: u32 = |ico|::term_pi(arena, terms, integer, identity);
+    let integer_type: u32 = |integer_core_and_order|::term_constant_zero(arena, terms, core.int_type);
+    let binary_integer_type: u32 = |integer_core_and_order|::term_constant_zero(arena, terms, binary_operations.bin_int);
+    let innermost_variable: u32 = |integer_core_and_order|::term_variable(arena, terms, 0);
+    let doubled_integer_at_depth_0: u32 = |integer_core_and_order|::term_apply1(arena, terms, core.int_double, innermost_variable);
+    let integer_to_binary_of_doubled_integer: u32 = |integer_core_and_order|::term_apply1(arena, terms, prior.int_to_bin, doubled_integer_at_depth_0);
+    let integer_to_binary_at_depth_0: u32 = |integer_core_and_order|::term_apply1(arena, terms, prior.int_to_bin, innermost_variable);
+    let binary_double_of_integer_to_binary: u32 = |integer_core_and_order|::term_apply1(
+        arena,
+        terms,
+        binary_arithmetic.bin_double,
+        integer_to_binary_at_depth_0
+    );
+    let binary_integer_identity: u32 = |integer_core_and_order|::term_id(
+        arena,
+        terms,
+        binary_integer_type,
+        integer_to_binary_of_doubled_integer,
+        binary_double_of_integer_to_binary
+    );
+    let statement: u32 = |integer_core_and_order|::term_pi(arena, terms, integer_type, binary_integer_identity);
 
-    let natural: u32 = |ico|::term_constant_zero(arena, terms, core.nat);
-    let irec: u32 = |ico|::term_constant_level(arena, terms, core.int_rec, |ico|::TYPE_ZERO);
-    let mask: u32 = |ico|::term_lambda(arena, terms, integer, identity);
-    let apply1_5: u32 = |ico|::term_apply1(arena, terms, prior.nat_to_bin_double, bound_0);
-    let nn: u32 = |ico|::term_lambda(arena, terms, natural, apply1_5);
-    let ntk: u32 = |ico|::term_apply1(arena, terms, prior.nat_to_bin, bound_0);
-    let apply1_6: u32 = |ico|::term_apply1(arena, terms, core.nat_double, bound_0);
-    let ntdk: u32 = |ico|::term_apply1(arena, terms, prior.nat_to_bin, apply1_6);
-    let apply1_7: u32 = |ico|::term_apply1(arena, terms, arith.bin_succ, ntdk);
-    let apply1_8: u32 = |ico|::term_apply1(arena, terms, ops.bin_neg, apply1_7);
-    let t0: u32 = |ico|::term_apply1(arena, terms, arith.bin_pred, apply1_8);
-    let apply1_9: u32 = |ico|::term_apply1(arena, terms, ops.bin_neg, ntdk);
-    let apply1_10: u32 = |ico|::term_apply1(arena, terms, arith.bin_pred, apply1_9);
-    let t1: u32 = |ico|::term_apply1(arena, terms, arith.bin_pred, apply1_10);
-    let apply1_11: u32 = |ico|::term_apply1(arena, terms, arith.bin_double, ntk);
-    let apply1_12: u32 = |ico|::term_apply1(arena, terms, ops.bin_neg, apply1_11);
-    let apply1_13: u32 = |ico|::term_apply1(arena, terms, arith.bin_pred, apply1_12);
-    let t2: u32 = |ico|::term_apply1(arena, terms, arith.bin_pred, apply1_13);
-    let apply1_14: u32 = |ico|::term_apply1(arena, terms, ops.bin_neg, ntk);
-    let apply1_15: u32 = |ico|::term_apply1(arena, terms, arith.bin_double, apply1_14);
-    let apply1_16: u32 = |ico|::term_apply1(arena, terms, arith.bin_pred, apply1_15);
-    let t3: u32 = |ico|::term_apply1(arena, terms, arith.bin_pred, apply1_16);
-    let apply1_17: u32 = |ico|::term_apply1(arena, terms, arith.bin_pred, apply1_14);
-    let t4: u32 = |ico|::term_apply1(arena, terms, arith.bin_double, apply1_17);
-    let apply1_18: u32 = |ico|::term_apply1(arena, terms, arith.bin_pred, bound_0);
-    let fp: u32 = |ico|::term_lambda(arena, terms, bi, apply1_18);
-    let apply1_19: u32 = |ico|::term_apply1(arena, terms, ops.bin_neg, bound_0);
-    let apply1_20: u32 = |ico|::term_apply1(arena, terms, arith.bin_pred, apply1_19);
-    let apply1_21: u32 = |ico|::term_apply1(arena, terms, arith.bin_pred, apply1_20);
-    let fppn: u32 = |ico|::term_lambda(arena, terms, bi, apply1_21);
-    let apply1_22: u32 = |ico|::term_apply1(arena, terms, arith.bin_pred, apply1_18);
-    let fpp: u32 = |ico|::term_lambda(arena, terms, bi, apply1_22);
-    let apply1_23: u32 = |ico|::term_apply1(arena, terms, prior.bin_neg_succ, ntdk);
-    let s1: u32 = |ico|::proof_cong(arena, terms, memo, work, bi, bi, fp, apply1_8, apply1_10, apply1_23);
-    let s2: u32 = |ico|::proof_cong(arena, terms, memo, work, bi, bi, fppn, ntdk, apply1_11, apply1_5);
-    let apply1_24: u32 = |ico|::term_apply1(arena, terms, prior.bin_neg_double, ntk);
-    let s3: u32 = |ico|::proof_cong(arena, terms, memo, work, bi, bi, fpp, apply1_12, apply1_15, apply1_24);
-    let s4: u32 = |ico|::term_apply1(arena, terms, prior.bin_pred_pred_double, apply1_14);
-    let trans: u32 = |ico|::proof_trans(arena, terms, memo, work, bi, t0, t1, t2, s1, s2);
-    let trans_2: u32 = |ico|::proof_trans(arena, terms, memo, work, bi, t0, t2, t3, trans, s3);
-    let trans_3: u32 = |ico|::proof_trans(arena, terms, memo, work, bi, t0, t3, t4, trans_2, s4);
-    let ns: u32 = |ico|::term_lambda(arena, terms, natural, trans_3);
-    let apply_four: u32 = |ico|::term_apply_four(arena, terms, irec, mask, nn, ns, bound_0);
-    let evidence: u32 = |ico|::term_lambda(arena, terms, integer, apply_four);
-    |ico|::define(arena, terms, decls, statement, evidence, 1, |shape|::Conclusion::Identity { declaration: ops.bin_int })
+    let natural_type: u32 = |integer_core_and_order|::term_constant_zero(arena, terms, core.nat);
+    let integer_recursor: u32 = |integer_core_and_order|::term_constant_level(arena, terms, core.int_rec, |integer_core_and_order|::TYPE_ZERO);
+    let integer_lambda_for_binary_integer_identity: u32 = |integer_core_and_order|::term_lambda(arena, terms, integer_type, binary_integer_identity);
+    let natural_to_binary_double_at_depth_0: u32 = |integer_core_and_order|::term_apply1(arena, terms, prior.nat_to_bin_double, innermost_variable);
+    let natural_lambda_for_natural_to_binary_double: u32 = |integer_core_and_order|::term_lambda(
+        arena,
+        terms,
+        natural_type,
+        natural_to_binary_double_at_depth_0
+    );
+    let natural_to_binary_at_depth_0: u32 = |integer_core_and_order|::term_apply1(arena, terms, prior.nat_to_bin, innermost_variable);
+    let doubled_natural_at_depth_0: u32 = |integer_core_and_order|::term_apply1(arena, terms, core.nat_double, innermost_variable);
+    let natural_to_binary_of_doubled_natural: u32 = |integer_core_and_order|::term_apply1(arena, terms, prior.nat_to_bin, doubled_natural_at_depth_0);
+    let binary_successor_of_natural_to_binary: u32 = |integer_core_and_order|::term_apply1(
+        arena,
+        terms,
+        binary_arithmetic.bin_succ,
+        natural_to_binary_of_doubled_natural
+    );
+    let binary_negation_of_binary_successor: u32 = |integer_core_and_order|::term_apply1(
+        arena,
+        terms,
+        binary_operations.bin_neg,
+        binary_successor_of_natural_to_binary
+    );
+    let binary_predecessor_of_binary_negation: u32 = |integer_core_and_order|::term_apply1(
+        arena,
+        terms,
+        binary_arithmetic.bin_pred,
+        binary_negation_of_binary_successor
+    );
+    let binary_negation_of_natural_to_binary: u32 = |integer_core_and_order|::term_apply1(
+        arena,
+        terms,
+        binary_operations.bin_neg,
+        natural_to_binary_of_doubled_natural
+    );
+    let binary_predecessor_of_binary_negation_2: u32 = |integer_core_and_order|::term_apply1(
+        arena,
+        terms,
+        binary_arithmetic.bin_pred,
+        binary_negation_of_natural_to_binary
+    );
+    let binary_predecessor: u32 = |integer_core_and_order|::term_apply1(arena, terms, binary_arithmetic.bin_pred, binary_predecessor_of_binary_negation_2);
+    let binary_double_of_natural_to_binary: u32 = |integer_core_and_order|::term_apply1(
+        arena,
+        terms,
+        binary_arithmetic.bin_double,
+        natural_to_binary_at_depth_0
+    );
+    let binary_negation_of_binary_double: u32 = |integer_core_and_order|::term_apply1(
+        arena,
+        terms,
+        binary_operations.bin_neg,
+        binary_double_of_natural_to_binary
+    );
+    let binary_predecessor_of_binary_negation_3: u32 = |integer_core_and_order|::term_apply1(
+        arena,
+        terms,
+        binary_arithmetic.bin_pred,
+        binary_negation_of_binary_double
+    );
+    let binary_predecessor_2: u32 = |integer_core_and_order|::term_apply1(arena, terms, binary_arithmetic.bin_pred, binary_predecessor_of_binary_negation_3);
+    let binary_negation_of_natural_to_binary_2: u32 = |integer_core_and_order|::term_apply1(
+        arena,
+        terms,
+        binary_operations.bin_neg,
+        natural_to_binary_at_depth_0
+    );
+    let binary_double_of_binary_negation: u32 = |integer_core_and_order|::term_apply1(
+        arena,
+        terms,
+        binary_arithmetic.bin_double,
+        binary_negation_of_natural_to_binary_2
+    );
+    let binary_predecessor_of_binary_double: u32 = |integer_core_and_order|::term_apply1(
+        arena,
+        terms,
+        binary_arithmetic.bin_pred,
+        binary_double_of_binary_negation
+    );
+    let binary_predecessor_3: u32 = |integer_core_and_order|::term_apply1(arena, terms, binary_arithmetic.bin_pred, binary_predecessor_of_binary_double);
+    let binary_predecessor_of_binary_negation_4: u32 = |integer_core_and_order|::term_apply1(
+        arena,
+        terms,
+        binary_arithmetic.bin_pred,
+        binary_negation_of_natural_to_binary_2
+    );
+    let binary_double_of_binary_predecessor: u32 = |integer_core_and_order|::term_apply1(
+        arena,
+        terms,
+        binary_arithmetic.bin_double,
+        binary_predecessor_of_binary_negation_4
+    );
+    let binary_predecessor_at_depth_0: u32 = |integer_core_and_order|::term_apply1(arena, terms, binary_arithmetic.bin_pred, innermost_variable);
+    let binary_integer_lambda_for_binary_predecessor: u32 = |integer_core_and_order|::term_lambda(
+        arena,
+        terms,
+        binary_integer_type,
+        binary_predecessor_at_depth_0
+    );
+    let binary_negation_at_depth_0: u32 = |integer_core_and_order|::term_apply1(arena, terms, binary_operations.bin_neg, innermost_variable);
+    let binary_predecessor_of_binary_negation_5: u32 = |integer_core_and_order|::term_apply1(
+        arena,
+        terms,
+        binary_arithmetic.bin_pred,
+        binary_negation_at_depth_0
+    );
+    let binary_predecessor_4: u32 = |integer_core_and_order|::term_apply1(arena, terms, binary_arithmetic.bin_pred, binary_predecessor_of_binary_negation_5);
+    let binary_integer_lambda_for_binary_predecessor_2: u32 = |integer_core_and_order|::term_lambda(arena, terms, binary_integer_type, binary_predecessor_4);
+    let binary_predecessor_5: u32 = |integer_core_and_order|::term_apply1(arena, terms, binary_arithmetic.bin_pred, binary_predecessor_at_depth_0);
+    let binary_integer_lambda_for_binary_predecessor_3: u32 = |integer_core_and_order|::term_lambda(arena, terms, binary_integer_type, binary_predecessor_5);
+    let binary_negation_successor: u32 = |integer_core_and_order|::term_apply1(arena, terms, prior.bin_neg_succ, natural_to_binary_of_doubled_natural);
+    let binary_integer_congruence: u32 = |integer_core_and_order|::proof_cong(
+        arena,
+        terms,
+        memo,
+        work,
+        binary_integer_type,
+        binary_integer_type,
+        binary_integer_lambda_for_binary_predecessor,
+        binary_negation_of_binary_successor,
+        binary_predecessor_of_binary_negation_2,
+        binary_negation_successor
+    );
+    let binary_integer_congruence_2: u32 = |integer_core_and_order|::proof_cong(
+        arena,
+        terms,
+        memo,
+        work,
+        binary_integer_type,
+        binary_integer_type,
+        binary_integer_lambda_for_binary_predecessor_2,
+        natural_to_binary_of_doubled_natural,
+        binary_double_of_natural_to_binary,
+        natural_to_binary_double_at_depth_0
+    );
+    let binary_negation_double_of_natural_to_binary: u32 = |integer_core_and_order|::term_apply1(
+        arena,
+        terms,
+        prior.bin_neg_double,
+        natural_to_binary_at_depth_0
+    );
+    let binary_integer_congruence_3: u32 = |integer_core_and_order|::proof_cong(
+        arena,
+        terms,
+        memo,
+        work,
+        binary_integer_type,
+        binary_integer_type,
+        binary_integer_lambda_for_binary_predecessor_3,
+        binary_negation_of_binary_double,
+        binary_double_of_binary_negation,
+        binary_negation_double_of_natural_to_binary
+    );
+    let binary_predecessor_predecessor_double: u32 = |integer_core_and_order|::term_apply1(
+        arena,
+        terms,
+        prior.bin_pred_pred_double,
+        binary_negation_of_natural_to_binary_2
+    );
+    let binary_integer_transitivity: u32 = |integer_core_and_order|::proof_trans(
+        arena,
+        terms,
+        memo,
+        work,
+        binary_integer_type,
+        binary_predecessor_of_binary_negation,
+        binary_predecessor,
+        binary_predecessor_2,
+        binary_integer_congruence,
+        binary_integer_congruence_2
+    );
+    let binary_integer_transitivity_2: u32 = |integer_core_and_order|::proof_trans(
+        arena,
+        terms,
+        memo,
+        work,
+        binary_integer_type,
+        binary_predecessor_of_binary_negation,
+        binary_predecessor_2,
+        binary_predecessor_3,
+        binary_integer_transitivity,
+        binary_integer_congruence_3
+    );
+    let binary_integer_transitivity_3: u32 = |integer_core_and_order|::proof_trans(
+        arena,
+        terms,
+        memo,
+        work,
+        binary_integer_type,
+        binary_predecessor_of_binary_negation,
+        binary_predecessor_3,
+        binary_double_of_binary_predecessor,
+        binary_integer_transitivity_2,
+        binary_predecessor_predecessor_double
+    );
+    let natural_lambda: u32 = |integer_core_and_order|::term_lambda(arena, terms, natural_type, binary_integer_transitivity_3);
+    let integer_recursor_at_depth_0: u32 = |integer_core_and_order|::term_apply_four(
+        arena,
+        terms,
+        integer_recursor,
+        integer_lambda_for_binary_integer_identity,
+        natural_lambda_for_natural_to_binary_double,
+        natural_lambda,
+        innermost_variable
+    );
+    let evidence: u32 = |integer_core_and_order|::term_lambda(arena, terms, integer_type, integer_recursor_at_depth_0);
+    |integer_core_and_order|::define(
+        arena,
+        terms,
+        declarations,
+        statement,
+        evidence,
+        1,
+        |shape|::Conclusion::Identity { declaration: binary_operations.bin_int }
+    )
 }
 
 // int_to_bin_odd : Π(x : Int). Id BinInt (int_to_bin (int_odd x)) (arith.bin_odd (int_to_bin x))
 machine prove_int_to_bin_odd(
-    arena: @mutable |ico|::IntegerProofState,
-    terms: @mutable [|tw|::TermNode],
-    memo: @mutable [|rm|::RemapSlot],
-    work: @mutable [|tw|::RemapFrame],
-    decls: @mutable [|tw|::Declaration],
-    core: |ico|::IntegerCore,
-    ops: |ico|::BinaryOps,
-    arith: |ico|::BinaryArithOps,
-    prior: @|ico|::BinaryIntBridge
+    arena: @mutable |integer_core_and_order|::IntegerProofState,
+    terms: @mutable [|term_reduction|::TermNode],
+    memo: @mutable [|remapping_cache|::RemapSlot],
+    work: @mutable [|term_reduction|::RemapFrame],
+    declarations: @mutable [|term_reduction|::Declaration],
+    core: |integer_core_and_order|::IntegerCore,
+    binary_operations: |integer_core_and_order|::BinaryOps,
+    binary_arithmetic: |integer_core_and_order|::BinaryArithOps,
+    prior: @|integer_core_and_order|::BinaryIntBridge
 ) -> u32 {
-    let integer: u32 = |ico|::term_constant_zero(arena, terms, core.int_type);
-    let bi: u32 = |ico|::term_constant_zero(arena, terms, ops.bin_int);
-    let bound_0: u32 = |ico|::term_variable(arena, terms, 0);
-    let apply1: u32 = |ico|::term_apply1(arena, terms, core.int_odd, bound_0);
-    let apply1_2: u32 = |ico|::term_apply1(arena, terms, prior.int_to_bin, apply1);
-    let apply1_3: u32 = |ico|::term_apply1(arena, terms, prior.int_to_bin, bound_0);
-    let apply1_4: u32 = |ico|::term_apply1(arena, terms, arith.bin_odd, apply1_3);
-    let identity: u32 = |ico|::term_id(arena, terms, bi, apply1_2, apply1_4);
-    let statement: u32 = |ico|::term_pi(arena, terms, integer, identity);
+    let integer_type: u32 = |integer_core_and_order|::term_constant_zero(arena, terms, core.int_type);
+    let binary_integer_type: u32 = |integer_core_and_order|::term_constant_zero(arena, terms, binary_operations.bin_int);
+    let innermost_variable: u32 = |integer_core_and_order|::term_variable(arena, terms, 0);
+    let odd_integer_at_depth_0: u32 = |integer_core_and_order|::term_apply1(arena, terms, core.int_odd, innermost_variable);
+    let integer_to_binary_of_odd_integer: u32 = |integer_core_and_order|::term_apply1(arena, terms, prior.int_to_bin, odd_integer_at_depth_0);
+    let integer_to_binary_at_depth_0: u32 = |integer_core_and_order|::term_apply1(arena, terms, prior.int_to_bin, innermost_variable);
+    let binary_odd_of_integer_to_binary: u32 = |integer_core_and_order|::term_apply1(arena, terms, binary_arithmetic.bin_odd, integer_to_binary_at_depth_0);
+    let binary_integer_identity: u32 = |integer_core_and_order|::term_id(
+        arena,
+        terms,
+        binary_integer_type,
+        integer_to_binary_of_odd_integer,
+        binary_odd_of_integer_to_binary
+    );
+    let statement: u32 = |integer_core_and_order|::term_pi(arena, terms, integer_type, binary_integer_identity);
 
-    let natural: u32 = |ico|::term_constant_zero(arena, terms, core.nat);
-    let irec: u32 = |ico|::term_constant_level(arena, terms, core.int_rec, |ico|::TYPE_ZERO);
-    let mask: u32 = |ico|::term_lambda(arena, terms, integer, identity);
-    let ntk: u32 = |ico|::term_apply1(arena, terms, prior.nat_to_bin, bound_0);
-    let apply1_5: u32 = |ico|::term_apply1(arena, terms, core.nat_double, bound_0);
-    let ntdk: u32 = |ico|::term_apply1(arena, terms, prior.nat_to_bin, apply1_5);
-    let apply1_6: u32 = |ico|::term_apply1(arena, terms, arith.bin_succ, bound_0);
-    let fs: u32 = |ico|::term_lambda(arena, terms, bi, apply1_6);
-    let apply1_7: u32 = |ico|::term_apply1(arena, terms, arith.bin_double, ntk);
-    let apply1_8: u32 = |ico|::term_apply1(arena, terms, prior.nat_to_bin_double, bound_0);
-    let s1: u32 = |ico|::proof_cong(arena, terms, memo, work, bi, bi, fs, ntdk, apply1_7, apply1_8);
-    let s2: u32 = |ico|::term_apply1(arena, terms, prior.bin_succ_double_eq_odd, ntk);
-    let apply1_9: u32 = |ico|::term_apply1(arena, terms, arith.bin_succ, ntdk);
-    let apply1_10: u32 = |ico|::term_apply1(arena, terms, arith.bin_succ, apply1_7);
-    let apply1_11: u32 = |ico|::term_apply1(arena, terms, arith.bin_odd, ntk);
-    let trans: u32 = |ico|::proof_trans(arena, terms, memo, work, bi, apply1_9, apply1_10, apply1_11, s1, s2);
-    let nn: u32 = |ico|::term_lambda(arena, terms, natural, trans);
-    let apply1_12: u32 = |ico|::term_apply1(arena, terms, ops.bin_neg, ntdk);
-    let t0: u32 = |ico|::term_apply1(arena, terms, arith.bin_pred, apply1_12);
-    let apply1_13: u32 = |ico|::term_apply1(arena, terms, ops.bin_neg, apply1_7);
-    let t1: u32 = |ico|::term_apply1(arena, terms, arith.bin_pred, apply1_13);
-    let apply1_14: u32 = |ico|::term_apply1(arena, terms, ops.bin_neg, ntk);
-    let apply1_15: u32 = |ico|::term_apply1(arena, terms, arith.bin_double, apply1_14);
-    let t2: u32 = |ico|::term_apply1(arena, terms, arith.bin_pred, apply1_15);
-    let apply1_16: u32 = |ico|::term_apply1(arena, terms, arith.bin_pred, apply1_14);
-    let t3: u32 = |ico|::term_apply1(arena, terms, arith.bin_odd, apply1_16);
-    let apply1_17: u32 = |ico|::term_apply1(arena, terms, ops.bin_neg, bound_0);
-    let apply1_18: u32 = |ico|::term_apply1(arena, terms, arith.bin_pred, apply1_17);
-    let fpn: u32 = |ico|::term_lambda(arena, terms, bi, apply1_18);
-    let apply1_19: u32 = |ico|::term_apply1(arena, terms, arith.bin_pred, bound_0);
-    let fp: u32 = |ico|::term_lambda(arena, terms, bi, apply1_19);
-    let s1_2: u32 = |ico|::proof_cong(arena, terms, memo, work, bi, bi, fpn, ntdk, apply1_7, apply1_8);
-    let apply1_20: u32 = |ico|::term_apply1(arena, terms, prior.bin_neg_double, ntk);
-    let s2_2: u32 = |ico|::proof_cong(arena, terms, memo, work, bi, bi, fp, apply1_13, apply1_15, apply1_20);
-    let s3: u32 = |ico|::term_apply1(arena, terms, prior.bin_pred_double_eq_odd_pred, apply1_14);
-    let trans_2: u32 = |ico|::proof_trans(arena, terms, memo, work, bi, t0, t1, t2, s1_2, s2_2);
-    let trans_3: u32 = |ico|::proof_trans(arena, terms, memo, work, bi, t0, t2, t3, trans_2, s3);
-    let ns: u32 = |ico|::term_lambda(arena, terms, natural, trans_3);
-    let apply_four: u32 = |ico|::term_apply_four(arena, terms, irec, mask, nn, ns, bound_0);
-    let evidence: u32 = |ico|::term_lambda(arena, terms, integer, apply_four);
-    |ico|::define(arena, terms, decls, statement, evidence, 1, |shape|::Conclusion::Identity { declaration: ops.bin_int })
+    let natural_type: u32 = |integer_core_and_order|::term_constant_zero(arena, terms, core.nat);
+    let integer_recursor: u32 = |integer_core_and_order|::term_constant_level(arena, terms, core.int_rec, |integer_core_and_order|::TYPE_ZERO);
+    let integer_lambda_for_binary_integer_identity: u32 = |integer_core_and_order|::term_lambda(arena, terms, integer_type, binary_integer_identity);
+    let natural_to_binary_at_depth_0: u32 = |integer_core_and_order|::term_apply1(arena, terms, prior.nat_to_bin, innermost_variable);
+    let doubled_natural_at_depth_0: u32 = |integer_core_and_order|::term_apply1(arena, terms, core.nat_double, innermost_variable);
+    let natural_to_binary_of_doubled_natural: u32 = |integer_core_and_order|::term_apply1(arena, terms, prior.nat_to_bin, doubled_natural_at_depth_0);
+    let binary_successor_at_depth_0: u32 = |integer_core_and_order|::term_apply1(arena, terms, binary_arithmetic.bin_succ, innermost_variable);
+    let binary_integer_lambda_for_binary_successor: u32 = |integer_core_and_order|::term_lambda(arena, terms, binary_integer_type, binary_successor_at_depth_0);
+    let binary_double_of_natural_to_binary: u32 = |integer_core_and_order|::term_apply1(
+        arena,
+        terms,
+        binary_arithmetic.bin_double,
+        natural_to_binary_at_depth_0
+    );
+    let natural_to_binary_double_at_depth_0: u32 = |integer_core_and_order|::term_apply1(arena, terms, prior.nat_to_bin_double, innermost_variable);
+    let binary_integer_congruence: u32 = |integer_core_and_order|::proof_cong(
+        arena,
+        terms,
+        memo,
+        work,
+        binary_integer_type,
+        binary_integer_type,
+        binary_integer_lambda_for_binary_successor,
+        natural_to_binary_of_doubled_natural,
+        binary_double_of_natural_to_binary,
+        natural_to_binary_double_at_depth_0
+    );
+    let binary_successor_double_equality_odd: u32 = |integer_core_and_order|::term_apply1(
+        arena,
+        terms,
+        prior.bin_succ_double_eq_odd,
+        natural_to_binary_at_depth_0
+    );
+    let binary_successor_of_natural_to_binary: u32 = |integer_core_and_order|::term_apply1(
+        arena,
+        terms,
+        binary_arithmetic.bin_succ,
+        natural_to_binary_of_doubled_natural
+    );
+    let binary_successor_of_binary_double: u32 = |integer_core_and_order|::term_apply1(
+        arena,
+        terms,
+        binary_arithmetic.bin_succ,
+        binary_double_of_natural_to_binary
+    );
+    let binary_odd_of_natural_to_binary: u32 = |integer_core_and_order|::term_apply1(arena, terms, binary_arithmetic.bin_odd, natural_to_binary_at_depth_0);
+    let binary_integer_transitivity: u32 = |integer_core_and_order|::proof_trans(
+        arena,
+        terms,
+        memo,
+        work,
+        binary_integer_type,
+        binary_successor_of_natural_to_binary,
+        binary_successor_of_binary_double,
+        binary_odd_of_natural_to_binary,
+        binary_integer_congruence,
+        binary_successor_double_equality_odd
+    );
+    let natural_lambda: u32 = |integer_core_and_order|::term_lambda(arena, terms, natural_type, binary_integer_transitivity);
+    let binary_negation_of_natural_to_binary: u32 = |integer_core_and_order|::term_apply1(
+        arena,
+        terms,
+        binary_operations.bin_neg,
+        natural_to_binary_of_doubled_natural
+    );
+    let binary_predecessor_of_binary_negation: u32 = |integer_core_and_order|::term_apply1(
+        arena,
+        terms,
+        binary_arithmetic.bin_pred,
+        binary_negation_of_natural_to_binary
+    );
+    let binary_negation_of_binary_double: u32 = |integer_core_and_order|::term_apply1(
+        arena,
+        terms,
+        binary_operations.bin_neg,
+        binary_double_of_natural_to_binary
+    );
+    let binary_predecessor_of_binary_negation_2: u32 = |integer_core_and_order|::term_apply1(
+        arena,
+        terms,
+        binary_arithmetic.bin_pred,
+        binary_negation_of_binary_double
+    );
+    let binary_negation_of_natural_to_binary_2: u32 = |integer_core_and_order|::term_apply1(
+        arena,
+        terms,
+        binary_operations.bin_neg,
+        natural_to_binary_at_depth_0
+    );
+    let binary_double_of_binary_negation: u32 = |integer_core_and_order|::term_apply1(
+        arena,
+        terms,
+        binary_arithmetic.bin_double,
+        binary_negation_of_natural_to_binary_2
+    );
+    let binary_predecessor_of_binary_double: u32 = |integer_core_and_order|::term_apply1(
+        arena,
+        terms,
+        binary_arithmetic.bin_pred,
+        binary_double_of_binary_negation
+    );
+    let binary_predecessor_of_binary_negation_3: u32 = |integer_core_and_order|::term_apply1(
+        arena,
+        terms,
+        binary_arithmetic.bin_pred,
+        binary_negation_of_natural_to_binary_2
+    );
+    let binary_odd_of_binary_predecessor: u32 = |integer_core_and_order|::term_apply1(
+        arena,
+        terms,
+        binary_arithmetic.bin_odd,
+        binary_predecessor_of_binary_negation_3
+    );
+    let binary_negation_at_depth_0: u32 = |integer_core_and_order|::term_apply1(arena, terms, binary_operations.bin_neg, innermost_variable);
+    let binary_predecessor_of_binary_negation_4: u32 = |integer_core_and_order|::term_apply1(
+        arena,
+        terms,
+        binary_arithmetic.bin_pred,
+        binary_negation_at_depth_0
+    );
+    let binary_integer_lambda_for_binary_predecessor: u32 = |integer_core_and_order|::term_lambda(
+        arena,
+        terms,
+        binary_integer_type,
+        binary_predecessor_of_binary_negation_4
+    );
+    let binary_predecessor_at_depth_0: u32 = |integer_core_and_order|::term_apply1(arena, terms, binary_arithmetic.bin_pred, innermost_variable);
+    let binary_integer_lambda_for_binary_predecessor_2: u32 = |integer_core_and_order|::term_lambda(
+        arena,
+        terms,
+        binary_integer_type,
+        binary_predecessor_at_depth_0
+    );
+    let binary_integer_congruence_2: u32 = |integer_core_and_order|::proof_cong(
+        arena,
+        terms,
+        memo,
+        work,
+        binary_integer_type,
+        binary_integer_type,
+        binary_integer_lambda_for_binary_predecessor,
+        natural_to_binary_of_doubled_natural,
+        binary_double_of_natural_to_binary,
+        natural_to_binary_double_at_depth_0
+    );
+    let binary_negation_double_of_natural_to_binary: u32 = |integer_core_and_order|::term_apply1(
+        arena,
+        terms,
+        prior.bin_neg_double,
+        natural_to_binary_at_depth_0
+    );
+    let binary_integer_congruence_3: u32 = |integer_core_and_order|::proof_cong(
+        arena,
+        terms,
+        memo,
+        work,
+        binary_integer_type,
+        binary_integer_type,
+        binary_integer_lambda_for_binary_predecessor_2,
+        binary_negation_of_binary_double,
+        binary_double_of_binary_negation,
+        binary_negation_double_of_natural_to_binary
+    );
+    let s3: u32 = |integer_core_and_order|::term_apply1(arena, terms, prior.bin_pred_double_eq_odd_pred, binary_negation_of_natural_to_binary_2);
+    let binary_integer_transitivity_2: u32 = |integer_core_and_order|::proof_trans(
+        arena,
+        terms,
+        memo,
+        work,
+        binary_integer_type,
+        binary_predecessor_of_binary_negation,
+        binary_predecessor_of_binary_negation_2,
+        binary_predecessor_of_binary_double,
+        binary_integer_congruence_2,
+        binary_integer_congruence_3
+    );
+    let binary_integer_transitivity_3: u32 = |integer_core_and_order|::proof_trans(
+        arena,
+        terms,
+        memo,
+        work,
+        binary_integer_type,
+        binary_predecessor_of_binary_negation,
+        binary_predecessor_of_binary_double,
+        binary_odd_of_binary_predecessor,
+        binary_integer_transitivity_2,
+        s3
+    );
+    let natural_lambda_2: u32 = |integer_core_and_order|::term_lambda(arena, terms, natural_type, binary_integer_transitivity_3);
+    let integer_recursor_at_depth_0: u32 = |integer_core_and_order|::term_apply_four(
+        arena,
+        terms,
+        integer_recursor,
+        integer_lambda_for_binary_integer_identity,
+        natural_lambda,
+        natural_lambda_2,
+        innermost_variable
+    );
+    let evidence: u32 = |integer_core_and_order|::term_lambda(arena, terms, integer_type, integer_recursor_at_depth_0);
+    |integer_core_and_order|::define(
+        arena,
+        terms,
+        declarations,
+        statement,
+        evidence,
+        1,
+        |shape|::Conclusion::Identity { declaration: binary_operations.bin_int }
+    )
 }
 
 // int_to_bin_neg : Π(x : Int). Id BinInt (int_to_bin (int_neg x)) (ops.bin_neg (int_to_bin x))
 machine prove_int_to_bin_neg(
-    arena: @mutable |ico|::IntegerProofState,
-    terms: @mutable [|tw|::TermNode],
-    memo: @mutable [|rm|::RemapSlot],
-    work: @mutable [|tw|::RemapFrame],
-    decls: @mutable [|tw|::Declaration],
-    core: |ico|::IntegerCore,
-    ops: |ico|::BinaryOps,
-    arith: |ico|::BinaryArithOps,
-    prior: @|ico|::BinaryIntBridge
+    arena: @mutable |integer_core_and_order|::IntegerProofState,
+    terms: @mutable [|term_reduction|::TermNode],
+    memo: @mutable [|remapping_cache|::RemapSlot],
+    work: @mutable [|term_reduction|::RemapFrame],
+    declarations: @mutable [|term_reduction|::Declaration],
+    core: |integer_core_and_order|::IntegerCore,
+    binary_operations: |integer_core_and_order|::BinaryOps,
+    binary_arithmetic: |integer_core_and_order|::BinaryArithOps,
+    prior: @|integer_core_and_order|::BinaryIntBridge
 ) -> u32 {
-    let integer: u32 = |ico|::term_constant_zero(arena, terms, core.int_type);
-    let bi: u32 = |ico|::term_constant_zero(arena, terms, ops.bin_int);
-    let bound_0: u32 = |ico|::term_variable(arena, terms, 0);
-    let apply1: u32 = |ico|::term_apply1(arena, terms, core.int_neg, bound_0);
-    let apply1_2: u32 = |ico|::term_apply1(arena, terms, prior.int_to_bin, apply1);
-    let apply1_3: u32 = |ico|::term_apply1(arena, terms, prior.int_to_bin, bound_0);
-    let apply1_4: u32 = |ico|::term_apply1(arena, terms, ops.bin_neg, apply1_3);
-    let identity: u32 = |ico|::term_id(arena, terms, bi, apply1_2, apply1_4);
-    let statement: u32 = |ico|::term_pi(arena, terms, integer, identity);
+    let integer_type: u32 = |integer_core_and_order|::term_constant_zero(arena, terms, core.int_type);
+    let binary_integer_type: u32 = |integer_core_and_order|::term_constant_zero(arena, terms, binary_operations.bin_int);
+    let innermost_variable: u32 = |integer_core_and_order|::term_variable(arena, terms, 0);
+    let negated_integer_at_depth_0: u32 = |integer_core_and_order|::term_apply1(arena, terms, core.int_neg, innermost_variable);
+    let integer_to_binary_of_negated_integer: u32 = |integer_core_and_order|::term_apply1(arena, terms, prior.int_to_bin, negated_integer_at_depth_0);
+    let integer_to_binary_at_depth_0: u32 = |integer_core_and_order|::term_apply1(arena, terms, prior.int_to_bin, innermost_variable);
+    let binary_negation_of_integer_to_binary: u32 = |integer_core_and_order|::term_apply1(arena, terms, binary_operations.bin_neg, integer_to_binary_at_depth_0);
+    let binary_integer_identity: u32 = |integer_core_and_order|::term_id(
+        arena,
+        terms,
+        binary_integer_type,
+        integer_to_binary_of_negated_integer,
+        binary_negation_of_integer_to_binary
+    );
+    let statement: u32 = |integer_core_and_order|::term_pi(arena, terms, integer_type, binary_integer_identity);
 
-    let natural: u32 = |ico|::term_constant_zero(arena, terms, core.nat);
-    let irec: u32 = |ico|::term_constant_level(arena, terms, core.int_rec, |ico|::TYPE_ZERO);
-    let nrec: u32 = |ico|::term_constant_level(arena, terms, core.nat_rec, |ico|::TYPE_ZERO);
-    let mask: u32 = |ico|::term_lambda(arena, terms, integer, identity);
-    let first_value: u32 = |ico|::term_apply1(arena, terms, core.int_nonneg, bound_0);
-    let apply1_5: u32 = |ico|::term_apply1(arena, terms, core.int_neg, first_value);
-    let apply1_6: u32 = |ico|::term_apply1(arena, terms, prior.int_to_bin, apply1_5);
-    let apply1_7: u32 = |ico|::term_apply1(arena, terms, prior.int_to_bin, first_value);
-    let apply1_8: u32 = |ico|::term_apply1(arena, terms, ops.bin_neg, apply1_7);
-    let identity_2: u32 = |ico|::term_id(arena, terms, bi, apply1_6, apply1_8);
-    let mn: u32 = |ico|::term_lambda(arena, terms, natural, identity_2);
-    let constant_zero: u32 = |ico|::term_constant_zero(arena, terms, ops.bin_zero);
-    let third_value: u32 = |ico|::term_refl(arena, terms, bi, constant_zero);
-    let bound_1: u32 = |ico|::term_variable(arena, terms, 1);
-    let ntj: u32 = |ico|::term_apply1(arena, terms, prior.nat_to_bin, bound_1);
-    let apply1_9: u32 = |ico|::term_apply1(arena, terms, arith.bin_succ, ntj);
-    let apply1_10: u32 = |ico|::term_apply1(arena, terms, ops.bin_neg, apply1_9);
-    let apply1_11: u32 = |ico|::term_apply1(arena, terms, ops.bin_neg, ntj);
-    let apply1_12: u32 = |ico|::term_apply1(arena, terms, arith.bin_pred, apply1_11);
-    let apply1_13: u32 = |ico|::term_apply1(arena, terms, prior.bin_neg_succ, ntj);
-    let sym: u32 = |ico|::proof_sym(arena, terms, memo, work, bi, apply1_10, apply1_12, apply1_13);
-    let abstraction: u32 = |ico|::term_lambda(arena, terms, identity_2, sym);
-    let state: u32 = |ico|::term_lambda(arena, terms, natural, abstraction);
-    let apply_four: u32 = |ico|::term_apply_four(arena, terms, nrec, mn, third_value, state, bound_0);
-    let nn: u32 = |ico|::term_lambda(arena, terms, natural, apply_four);
-    let ntk: u32 = |ico|::term_apply1(arena, terms, prior.nat_to_bin, bound_0);
-    let apply1_14: u32 = |ico|::term_apply1(arena, terms, ops.bin_neg, ntk);
-    let apply1_15: u32 = |ico|::term_apply1(arena, terms, arith.bin_pred, apply1_14);
-    let t0: u32 = |ico|::term_apply1(arena, terms, ops.bin_neg, apply1_15);
-    let apply1_16: u32 = |ico|::term_apply1(arena, terms, ops.bin_neg, apply1_14);
-    let t1: u32 = |ico|::term_apply1(arena, terms, arith.bin_succ, apply1_16);
-    let t2: u32 = |ico|::term_apply1(arena, terms, arith.bin_succ, ntk);
-    let s1: u32 = |ico|::term_apply1(arena, terms, prior.bin_neg_pred, apply1_14);
-    let apply1_17: u32 = |ico|::term_apply1(arena, terms, arith.bin_succ, bound_0);
-    let fs: u32 = |ico|::term_lambda(arena, terms, bi, apply1_17);
-    let apply1_18: u32 = |ico|::term_apply1(arena, terms, prior.bin_neg_neg, ntk);
-    let s2: u32 = |ico|::proof_cong(arena, terms, memo, work, bi, bi, fs, apply1_16, ntk, apply1_18);
-    let rhs_eq_lhs: u32 = |ico|::proof_trans(arena, terms, memo, work, bi, t0, t1, t2, s1, s2);
-    let sym_2: u32 = |ico|::proof_sym(arena, terms, memo, work, bi, t0, t2, rhs_eq_lhs);
-    let ns: u32 = |ico|::term_lambda(arena, terms, natural, sym_2);
-    let apply_four_2: u32 = |ico|::term_apply_four(arena, terms, irec, mask, nn, ns, bound_0);
-    let evidence: u32 = |ico|::term_lambda(arena, terms, integer, apply_four_2);
-    |ico|::define(arena, terms, decls, statement, evidence, 1, |shape|::Conclusion::Identity { declaration: ops.bin_int })
+    let natural_type: u32 = |integer_core_and_order|::term_constant_zero(arena, terms, core.nat);
+    let integer_recursor: u32 = |integer_core_and_order|::term_constant_level(arena, terms, core.int_rec, |integer_core_and_order|::TYPE_ZERO);
+    let natural_recursor: u32 = |integer_core_and_order|::term_constant_level(arena, terms, core.nat_rec, |integer_core_and_order|::TYPE_ZERO);
+    let integer_lambda_for_binary_integer_identity: u32 = |integer_core_and_order|::term_lambda(arena, terms, integer_type, binary_integer_identity);
+    let first_value: u32 = |integer_core_and_order|::term_apply1(arena, terms, core.int_nonneg, innermost_variable);
+    let negated_integer_of_nonnegative_integer: u32 = |integer_core_and_order|::term_apply1(arena, terms, core.int_neg, first_value);
+    let integer_to_binary_of_negated_integer_2: u32 = |integer_core_and_order|::term_apply1(
+        arena,
+        terms,
+        prior.int_to_bin,
+        negated_integer_of_nonnegative_integer
+    );
+    let integer_to_binary_of_nonnegative_integer: u32 = |integer_core_and_order|::term_apply1(arena, terms, prior.int_to_bin, first_value);
+    let binary_negation_of_integer_to_binary_2: u32 = |integer_core_and_order|::term_apply1(
+        arena,
+        terms,
+        binary_operations.bin_neg,
+        integer_to_binary_of_nonnegative_integer
+    );
+    let binary_integer_identity_2: u32 = |integer_core_and_order|::term_id(
+        arena,
+        terms,
+        binary_integer_type,
+        integer_to_binary_of_negated_integer_2,
+        binary_negation_of_integer_to_binary_2
+    );
+    let natural_lambda_for_binary_integer_identity: u32 = |integer_core_and_order|::term_lambda(arena, terms, natural_type, binary_integer_identity_2);
+    let binary_zero: u32 = |integer_core_and_order|::term_constant_zero(arena, terms, binary_operations.bin_zero);
+    let binary_zero_reflexivity: u32 = |integer_core_and_order|::term_refl(arena, terms, binary_integer_type, binary_zero);
+    let variable_at_depth_1: u32 = |integer_core_and_order|::term_variable(arena, terms, 1);
+    let natural_to_binary_at_depth_1: u32 = |integer_core_and_order|::term_apply1(arena, terms, prior.nat_to_bin, variable_at_depth_1);
+    let binary_successor_of_natural_to_binary: u32 = |integer_core_and_order|::term_apply1(
+        arena,
+        terms,
+        binary_arithmetic.bin_succ,
+        natural_to_binary_at_depth_1
+    );
+    let binary_negation_of_binary_successor: u32 = |integer_core_and_order|::term_apply1(
+        arena,
+        terms,
+        binary_operations.bin_neg,
+        binary_successor_of_natural_to_binary
+    );
+    let binary_negation_of_natural_to_binary: u32 = |integer_core_and_order|::term_apply1(arena, terms, binary_operations.bin_neg, natural_to_binary_at_depth_1);
+    let binary_predecessor_of_binary_negation: u32 = |integer_core_and_order|::term_apply1(
+        arena,
+        terms,
+        binary_arithmetic.bin_pred,
+        binary_negation_of_natural_to_binary
+    );
+    let binary_negation_successor: u32 = |integer_core_and_order|::term_apply1(arena, terms, prior.bin_neg_succ, natural_to_binary_at_depth_1);
+    let binary_integer_symmetry_for_binary_negation: u32 = |integer_core_and_order|::proof_sym(
+        arena,
+        terms,
+        memo,
+        work,
+        binary_integer_type,
+        binary_negation_of_binary_successor,
+        binary_predecessor_of_binary_negation,
+        binary_negation_successor
+    );
+    let binary_integer_identity_lambda: u32 = |integer_core_and_order|::term_lambda(
+        arena,
+        terms,
+        binary_integer_identity_2,
+        binary_integer_symmetry_for_binary_negation
+    );
+    let state: u32 = |integer_core_and_order|::term_lambda(arena, terms, natural_type, binary_integer_identity_lambda);
+    let natural_recursor_at_depth_0: u32 = |integer_core_and_order|::term_apply_four(
+        arena,
+        terms,
+        natural_recursor,
+        natural_lambda_for_binary_integer_identity,
+        binary_zero_reflexivity,
+        state,
+        innermost_variable
+    );
+    let natural_lambda_for_natural_recursor: u32 = |integer_core_and_order|::term_lambda(arena, terms, natural_type, natural_recursor_at_depth_0);
+    let natural_to_binary_at_depth_0: u32 = |integer_core_and_order|::term_apply1(arena, terms, prior.nat_to_bin, innermost_variable);
+    let binary_negation_of_natural_to_binary_2: u32 = |integer_core_and_order|::term_apply1(
+        arena,
+        terms,
+        binary_operations.bin_neg,
+        natural_to_binary_at_depth_0
+    );
+    let binary_predecessor_of_binary_negation_2: u32 = |integer_core_and_order|::term_apply1(
+        arena,
+        terms,
+        binary_arithmetic.bin_pred,
+        binary_negation_of_natural_to_binary_2
+    );
+    let binary_negation_of_binary_predecessor: u32 = |integer_core_and_order|::term_apply1(
+        arena,
+        terms,
+        binary_operations.bin_neg,
+        binary_predecessor_of_binary_negation_2
+    );
+    let binary_negation: u32 = |integer_core_and_order|::term_apply1(arena, terms, binary_operations.bin_neg, binary_negation_of_natural_to_binary_2);
+    let binary_successor_of_binary_negation: u32 = |integer_core_and_order|::term_apply1(arena, terms, binary_arithmetic.bin_succ, binary_negation);
+    let binary_successor_of_natural_to_binary_2: u32 = |integer_core_and_order|::term_apply1(
+        arena,
+        terms,
+        binary_arithmetic.bin_succ,
+        natural_to_binary_at_depth_0
+    );
+    let binary_negation_predecessor: u32 = |integer_core_and_order|::term_apply1(arena, terms, prior.bin_neg_pred, binary_negation_of_natural_to_binary_2);
+    let binary_successor_at_depth_0: u32 = |integer_core_and_order|::term_apply1(arena, terms, binary_arithmetic.bin_succ, innermost_variable);
+    let binary_integer_lambda_for_binary_successor: u32 = |integer_core_and_order|::term_lambda(arena, terms, binary_integer_type, binary_successor_at_depth_0);
+    let binary_double_negation: u32 = |integer_core_and_order|::term_apply1(arena, terms, prior.bin_neg_neg, natural_to_binary_at_depth_0);
+    let binary_integer_congruence: u32 = |integer_core_and_order|::proof_cong(
+        arena,
+        terms,
+        memo,
+        work,
+        binary_integer_type,
+        binary_integer_type,
+        binary_integer_lambda_for_binary_successor,
+        binary_negation,
+        natural_to_binary_at_depth_0,
+        binary_double_negation
+    );
+    let rhs_eq_lhs: u32 = |integer_core_and_order|::proof_trans(
+        arena,
+        terms,
+        memo,
+        work,
+        binary_integer_type,
+        binary_negation_of_binary_predecessor,
+        binary_successor_of_binary_negation,
+        binary_successor_of_natural_to_binary_2,
+        binary_negation_predecessor,
+        binary_integer_congruence
+    );
+    let binary_integer_symmetry_for_binary_negation_2: u32 = |integer_core_and_order|::proof_sym(
+        arena,
+        terms,
+        memo,
+        work,
+        binary_integer_type,
+        binary_negation_of_binary_predecessor,
+        binary_successor_of_natural_to_binary_2,
+        rhs_eq_lhs
+    );
+    let natural_lambda: u32 = |integer_core_and_order|::term_lambda(arena, terms, natural_type, binary_integer_symmetry_for_binary_negation_2);
+    let integer_recursor_at_depth_0: u32 = |integer_core_and_order|::term_apply_four(
+        arena,
+        terms,
+        integer_recursor,
+        integer_lambda_for_binary_integer_identity,
+        natural_lambda_for_natural_recursor,
+        natural_lambda,
+        innermost_variable
+    );
+    let evidence: u32 = |integer_core_and_order|::term_lambda(arena, terms, integer_type, integer_recursor_at_depth_0);
+    |integer_core_and_order|::define(
+        arena,
+        terms,
+        declarations,
+        statement,
+        evidence,
+        1,
+        |shape|::Conclusion::Identity { declaration: binary_operations.bin_int }
+    )
 }
 
 // int_to_bin_pos_to_int & int_to_bin_bin_to_int
 machine prove_int_to_bin_pos_to_int(
-    arena: @mutable |ico|::IntegerProofState,
-    terms: @mutable [|tw|::TermNode],
-    memo: @mutable [|rm|::RemapSlot],
-    work: @mutable [|tw|::RemapFrame],
-    decls: @mutable [|tw|::Declaration],
-    core: |ico|::IntegerCore,
-    ops: |ico|::BinaryOps,
-    arith: |ico|::BinaryArithOps,
-    prior: @|ico|::BinaryIntBridge
+    arena: @mutable |integer_core_and_order|::IntegerProofState,
+    terms: @mutable [|term_reduction|::TermNode],
+    memo: @mutable [|remapping_cache|::RemapSlot],
+    work: @mutable [|term_reduction|::RemapFrame],
+    declarations: @mutable [|term_reduction|::Declaration],
+    core: |integer_core_and_order|::IntegerCore,
+    binary_operations: |integer_core_and_order|::BinaryOps,
+    binary_arithmetic: |integer_core_and_order|::BinaryArithOps,
+    prior: @|integer_core_and_order|::BinaryIntBridge
 ) -> u32 {
-    let position: u32 = |ico|::term_constant_zero(arena, terms, ops.bin_pos);
-    let bi: u32 = |ico|::term_constant_zero(arena, terms, ops.bin_int);
-    let bound_0: u32 = |ico|::term_variable(arena, terms, 0);
-    let apply1: u32 = |ico|::term_apply1(arena, terms, prior.pos_to_int, bound_0);
-    let apply1_2: u32 = |ico|::term_apply1(arena, terms, prior.int_to_bin, apply1);
-    let apply1_3: u32 = |ico|::term_apply1(arena, terms, ops.bin_pos_ctor, bound_0);
-    let identity: u32 = |ico|::term_id(arena, terms, bi, apply1_2, apply1_3);
-    let statement: u32 = |ico|::term_pi(arena, terms, position, identity);
+    let positive_binary_type: u32 = |integer_core_and_order|::term_constant_zero(arena, terms, binary_operations.bin_pos);
+    let binary_integer_type: u32 = |integer_core_and_order|::term_constant_zero(arena, terms, binary_operations.bin_int);
+    let innermost_variable: u32 = |integer_core_and_order|::term_variable(arena, terms, 0);
+    let positive_as_integer_at_depth_0: u32 = |integer_core_and_order|::term_apply1(arena, terms, prior.pos_to_int, innermost_variable);
+    let integer_to_binary_of_positive_as_integer: u32 = |integer_core_and_order|::term_apply1(arena, terms, prior.int_to_bin, positive_as_integer_at_depth_0);
+    let positive_binary_constructor_at_depth_0: u32 = |integer_core_and_order|::term_apply1(arena, terms, binary_operations.bin_pos_ctor, innermost_variable);
+    let binary_integer_identity: u32 = |integer_core_and_order|::term_id(
+        arena,
+        terms,
+        binary_integer_type,
+        integer_to_binary_of_positive_as_integer,
+        positive_binary_constructor_at_depth_0
+    );
+    let statement: u32 = |integer_core_and_order|::term_pi(arena, terms, positive_binary_type, binary_integer_identity);
 
-    let recursor: u32 = |ico|::term_constant_level(arena, terms, ops.pos_rec, |ico|::TYPE_ZERO);
-    let mask: u32 = |ico|::term_lambda(arena, terms, position, identity);
-    let constant_zero: u32 = |ico|::term_constant_zero(arena, terms, ops.pos_one);
-    let apply1_4: u32 = |ico|::term_apply1(arena, terms, ops.bin_pos_ctor, constant_zero);
-    let c1: u32 = |ico|::term_refl(arena, terms, bi, apply1_4);
-    let bound_1: u32 = |ico|::term_variable(arena, terms, 1);
-    let px: u32 = |ico|::term_apply1(arena, terms, prior.pos_to_int, bound_1);
-    let apply1_5: u32 = |ico|::term_apply1(arena, terms, core.int_double, px);
-    let t0: u32 = |ico|::term_apply1(arena, terms, prior.int_to_bin, apply1_5);
-    let apply1_6: u32 = |ico|::term_apply1(arena, terms, prior.int_to_bin, px);
-    let t1: u32 = |ico|::term_apply1(arena, terms, arith.bin_double, apply1_6);
-    let apply1_7: u32 = |ico|::term_apply1(arena, terms, ops.pos_x0, bound_1);
-    let t2: u32 = |ico|::term_apply1(arena, terms, ops.bin_pos_ctor, apply1_7);
-    let s1: u32 = |ico|::term_apply1(arena, terms, prior.int_to_bin_double, px);
-    let apply1_8: u32 = |ico|::term_apply1(arena, terms, arith.bin_double, bound_0);
-    let field_value: u32 = |ico|::term_lambda(arena, terms, bi, apply1_8);
-    let apply1_9: u32 = |ico|::term_apply1(arena, terms, ops.bin_pos_ctor, bound_1);
-    let s2: u32 = |ico|::proof_cong(arena, terms, memo, work, bi, bi, field_value, apply1_6, apply1_9, bound_0);
-    let trans: u32 = |ico|::proof_trans(arena, terms, memo, work, bi, t0, t1, t2, s1, s2);
-    let abstraction: u32 = |ico|::term_lambda(arena, terms, identity, trans);
-    let abstraction_2: u32 = |ico|::term_lambda(arena, terms, position, abstraction);
-    let apply1_10: u32 = |ico|::term_apply1(arena, terms, core.int_odd, px);
-    let t0_2: u32 = |ico|::term_apply1(arena, terms, prior.int_to_bin, apply1_10);
-    let t1_2: u32 = |ico|::term_apply1(arena, terms, arith.bin_odd, apply1_6);
-    let apply1_11: u32 = |ico|::term_apply1(arena, terms, ops.pos_x1, bound_1);
-    let t2_2: u32 = |ico|::term_apply1(arena, terms, ops.bin_pos_ctor, apply1_11);
-    let s1_2: u32 = |ico|::term_apply1(arena, terms, prior.int_to_bin_odd, px);
-    let apply1_12: u32 = |ico|::term_apply1(arena, terms, arith.bin_odd, bound_0);
-    let f_2: u32 = |ico|::term_lambda(arena, terms, bi, apply1_12);
-    let s2_2: u32 = |ico|::proof_cong(arena, terms, memo, work, bi, bi, f_2, apply1_6, apply1_9, bound_0);
-    let trans_2: u32 = |ico|::proof_trans(arena, terms, memo, work, bi, t0_2, t1_2, t2_2, s1_2, s2_2);
-    let abstraction_3: u32 = |ico|::term_lambda(arena, terms, identity, trans_2);
-    let abstraction_4: u32 = |ico|::term_lambda(arena, terms, position, abstraction_3);
-    let applied: u32 = |ico|::term_apply(arena, terms, recursor, mask);
-    let applied_2: u32 = |ico|::term_apply(arena, terms, applied, c1);
-    let applied_3: u32 = |ico|::term_apply(arena, terms, applied_2, abstraction_2);
-    let applied_4: u32 = |ico|::term_apply(arena, terms, applied_3, abstraction_4);
-    let applied_5: u32 = |ico|::term_apply(arena, terms, applied_4, bound_0);
-    let evidence: u32 = |ico|::term_lambda(arena, terms, position, applied_5);
-    |ico|::define(arena, terms, decls, statement, evidence, 1, |shape|::Conclusion::Identity { declaration: ops.bin_int })
+    let positive_binary_recursor: u32 = |integer_core_and_order|::term_constant_level(
+        arena,
+        terms,
+        binary_operations.pos_rec,
+        |integer_core_and_order|::TYPE_ZERO
+    );
+    let positive_binary_lambda: u32 = |integer_core_and_order|::term_lambda(arena, terms, positive_binary_type, binary_integer_identity);
+    let positive_one: u32 = |integer_core_and_order|::term_constant_zero(arena, terms, binary_operations.pos_one);
+    let positive_binary_constructor_of_positive_one: u32 = |integer_core_and_order|::term_apply1(arena, terms, binary_operations.bin_pos_ctor, positive_one);
+    let binary_integer_reflexivity: u32 = |integer_core_and_order|::term_refl(arena, terms, binary_integer_type, positive_binary_constructor_of_positive_one);
+    let variable_at_depth_1: u32 = |integer_core_and_order|::term_variable(arena, terms, 1);
+    let positive_as_integer_at_depth_1: u32 = |integer_core_and_order|::term_apply1(arena, terms, prior.pos_to_int, variable_at_depth_1);
+    let doubled_integer_of_positive_as_integer: u32 = |integer_core_and_order|::term_apply1(arena, terms, core.int_double, positive_as_integer_at_depth_1);
+    let integer_to_binary_of_doubled_integer: u32 = |integer_core_and_order|::term_apply1(
+        arena,
+        terms,
+        prior.int_to_bin,
+        doubled_integer_of_positive_as_integer
+    );
+    let integer_to_binary_of_positive_as_integer_2: u32 = |integer_core_and_order|::term_apply1(arena, terms, prior.int_to_bin, positive_as_integer_at_depth_1);
+    let binary_double_of_integer_to_binary: u32 = |integer_core_and_order|::term_apply1(
+        arena,
+        terms,
+        binary_arithmetic.bin_double,
+        integer_to_binary_of_positive_as_integer_2
+    );
+    let positive_even_at_depth_1: u32 = |integer_core_and_order|::term_apply1(arena, terms, binary_operations.pos_x0, variable_at_depth_1);
+    let positive_binary_constructor_of_positive_even: u32 = |integer_core_and_order|::term_apply1(
+        arena,
+        terms,
+        binary_operations.bin_pos_ctor,
+        positive_even_at_depth_1
+    );
+    let integer_to_binary_double: u32 = |integer_core_and_order|::term_apply1(arena, terms, prior.int_to_bin_double, positive_as_integer_at_depth_1);
+    let binary_double_at_depth_0: u32 = |integer_core_and_order|::term_apply1(arena, terms, binary_arithmetic.bin_double, innermost_variable);
+    let field_value: u32 = |integer_core_and_order|::term_lambda(arena, terms, binary_integer_type, binary_double_at_depth_0);
+    let positive_binary_constructor_at_depth_1: u32 = |integer_core_and_order|::term_apply1(arena, terms, binary_operations.bin_pos_ctor, variable_at_depth_1);
+    let binary_integer_congruence: u32 = |integer_core_and_order|::proof_cong(
+        arena,
+        terms,
+        memo,
+        work,
+        binary_integer_type,
+        binary_integer_type,
+        field_value,
+        integer_to_binary_of_positive_as_integer_2,
+        positive_binary_constructor_at_depth_1,
+        innermost_variable
+    );
+    let binary_integer_transitivity: u32 = |integer_core_and_order|::proof_trans(
+        arena,
+        terms,
+        memo,
+        work,
+        binary_integer_type,
+        integer_to_binary_of_doubled_integer,
+        binary_double_of_integer_to_binary,
+        positive_binary_constructor_of_positive_even,
+        integer_to_binary_double,
+        binary_integer_congruence
+    );
+    let binary_integer_identity_lambda: u32 = |integer_core_and_order|::term_lambda(arena, terms, binary_integer_identity, binary_integer_transitivity);
+    let positive_binary_lambda_2: u32 = |integer_core_and_order|::term_lambda(arena, terms, positive_binary_type, binary_integer_identity_lambda);
+    let odd_integer_of_positive_as_integer: u32 = |integer_core_and_order|::term_apply1(arena, terms, core.int_odd, positive_as_integer_at_depth_1);
+    let integer_to_binary_of_odd_integer: u32 = |integer_core_and_order|::term_apply1(arena, terms, prior.int_to_bin, odd_integer_of_positive_as_integer);
+    let binary_odd_of_integer_to_binary: u32 = |integer_core_and_order|::term_apply1(
+        arena,
+        terms,
+        binary_arithmetic.bin_odd,
+        integer_to_binary_of_positive_as_integer_2
+    );
+    let positive_odd_at_depth_1: u32 = |integer_core_and_order|::term_apply1(arena, terms, binary_operations.pos_x1, variable_at_depth_1);
+    let positive_binary_constructor_of_positive_odd: u32 = |integer_core_and_order|::term_apply1(
+        arena,
+        terms,
+        binary_operations.bin_pos_ctor,
+        positive_odd_at_depth_1
+    );
+    let integer_to_binary_odd_of_positive_as_integer: u32 = |integer_core_and_order|::term_apply1(
+        arena,
+        terms,
+        prior.int_to_bin_odd,
+        positive_as_integer_at_depth_1
+    );
+    let binary_odd_at_depth_0: u32 = |integer_core_and_order|::term_apply1(arena, terms, binary_arithmetic.bin_odd, innermost_variable);
+    let binary_integer_lambda_for_binary_odd: u32 = |integer_core_and_order|::term_lambda(arena, terms, binary_integer_type, binary_odd_at_depth_0);
+    let binary_integer_congruence_2: u32 = |integer_core_and_order|::proof_cong(
+        arena,
+        terms,
+        memo,
+        work,
+        binary_integer_type,
+        binary_integer_type,
+        binary_integer_lambda_for_binary_odd,
+        integer_to_binary_of_positive_as_integer_2,
+        positive_binary_constructor_at_depth_1,
+        innermost_variable
+    );
+    let binary_integer_transitivity_2: u32 = |integer_core_and_order|::proof_trans(
+        arena,
+        terms,
+        memo,
+        work,
+        binary_integer_type,
+        integer_to_binary_of_odd_integer,
+        binary_odd_of_integer_to_binary,
+        positive_binary_constructor_of_positive_odd,
+        integer_to_binary_odd_of_positive_as_integer,
+        binary_integer_congruence_2
+    );
+    let binary_integer_identity_lambda_2: u32 = |integer_core_and_order|::term_lambda(arena, terms, binary_integer_identity, binary_integer_transitivity_2);
+    let positive_binary_lambda_3: u32 = |integer_core_and_order|::term_lambda(arena, terms, positive_binary_type, binary_integer_identity_lambda_2);
+    let positive_recursor_application: u32 = |integer_core_and_order|::term_apply(arena, terms, positive_binary_recursor, positive_binary_lambda);
+    let positive_recursor_application_2: u32 = |integer_core_and_order|::term_apply(arena, terms, positive_recursor_application, binary_integer_reflexivity);
+    let positive_recursor_application_3: u32 = |integer_core_and_order|::term_apply(arena, terms, positive_recursor_application_2, positive_binary_lambda_2);
+    let positive_recursor_application_4: u32 = |integer_core_and_order|::term_apply(arena, terms, positive_recursor_application_3, positive_binary_lambda_3);
+    let positive_recursor_at_depth_0: u32 = |integer_core_and_order|::term_apply(arena, terms, positive_recursor_application_4, innermost_variable);
+    let evidence: u32 = |integer_core_and_order|::term_lambda(arena, terms, positive_binary_type, positive_recursor_at_depth_0);
+    |integer_core_and_order|::define(
+        arena,
+        terms,
+        declarations,
+        statement,
+        evidence,
+        1,
+        |shape|::Conclusion::Identity { declaration: binary_operations.bin_int }
+    )
 }
 
 machine prove_int_to_bin_bin_to_int(
-    arena: @mutable |ico|::IntegerProofState,
-    terms: @mutable [|tw|::TermNode],
-    memo: @mutable [|rm|::RemapSlot],
-    work: @mutable [|tw|::RemapFrame],
-    decls: @mutable [|tw|::Declaration],
-    core: |ico|::IntegerCore,
-    ops: |ico|::BinaryOps,
-    prior: @|ico|::BinaryIntBridge
+    arena: @mutable |integer_core_and_order|::IntegerProofState,
+    terms: @mutable [|term_reduction|::TermNode],
+    memo: @mutable [|remapping_cache|::RemapSlot],
+    work: @mutable [|term_reduction|::RemapFrame],
+    declarations: @mutable [|term_reduction|::Declaration],
+    core: |integer_core_and_order|::IntegerCore,
+    binary_operations: |integer_core_and_order|::BinaryOps,
+    prior: @|integer_core_and_order|::BinaryIntBridge
 ) -> u32 {
-    let bi: u32 = |ico|::term_constant_zero(arena, terms, ops.bin_int);
-    let bound_0: u32 = |ico|::term_variable(arena, terms, 0);
-    let apply1: u32 = |ico|::term_apply1(arena, terms, prior.bin_to_int, bound_0);
-    let apply1_2: u32 = |ico|::term_apply1(arena, terms, prior.int_to_bin, apply1);
-    let identity: u32 = |ico|::term_id(arena, terms, bi, apply1_2, bound_0);
-    let statement: u32 = |ico|::term_pi(arena, terms, bi, identity);
+    let binary_integer_type: u32 = |integer_core_and_order|::term_constant_zero(arena, terms, binary_operations.bin_int);
+    let innermost_variable: u32 = |integer_core_and_order|::term_variable(arena, terms, 0);
+    let binary_to_integer_at_depth_0: u32 = |integer_core_and_order|::term_apply1(arena, terms, prior.bin_to_int, innermost_variable);
+    let integer_to_binary_of_binary_to_integer: u32 = |integer_core_and_order|::term_apply1(arena, terms, prior.int_to_bin, binary_to_integer_at_depth_0);
+    let binary_integer_identity: u32 = |integer_core_and_order|::term_id(
+        arena,
+        terms,
+        binary_integer_type,
+        integer_to_binary_of_binary_to_integer,
+        innermost_variable
+    );
+    let statement: u32 = |integer_core_and_order|::term_pi(arena, terms, binary_integer_type, binary_integer_identity);
 
-    let position: u32 = |ico|::term_constant_zero(arena, terms, ops.bin_pos);
-    let recursor: u32 = |ico|::term_constant_level(arena, terms, ops.bin_int_rec, |ico|::TYPE_ZERO);
-    let mask: u32 = |ico|::term_lambda(arena, terms, bi, identity);
-    let constant_zero: u32 = |ico|::term_constant_zero(arena, terms, ops.bin_zero);
-    let cz: u32 = |ico|::term_refl(arena, terms, bi, constant_zero);
-    let apply1_3: u32 = |ico|::term_apply1(arena, terms, prior.int_to_bin_pos_to_int, bound_0);
-    let cp: u32 = |ico|::term_lambda(arena, terms, position, apply1_3);
-    let pa: u32 = |ico|::term_apply1(arena, terms, prior.pos_to_int, bound_0);
-    let apply1_4: u32 = |ico|::term_apply1(arena, terms, core.int_neg, pa);
-    let t0: u32 = |ico|::term_apply1(arena, terms, prior.int_to_bin, apply1_4);
-    let apply1_5: u32 = |ico|::term_apply1(arena, terms, prior.int_to_bin, pa);
-    let t1: u32 = |ico|::term_apply1(arena, terms, ops.bin_neg, apply1_5);
-    let t2: u32 = |ico|::term_apply1(arena, terms, ops.bin_neg_ctor, bound_0);
-    let s1: u32 = |ico|::term_apply1(arena, terms, prior.int_to_bin_neg, pa);
-    let apply1_6: u32 = |ico|::term_apply1(arena, terms, ops.bin_neg, bound_0);
-    let field_value: u32 = |ico|::term_lambda(arena, terms, bi, apply1_6);
-    let apply1_7: u32 = |ico|::term_apply1(arena, terms, ops.bin_pos_ctor, bound_0);
-    let s2: u32 = |ico|::proof_cong(arena, terms, memo, work, bi, bi, field_value, apply1_5, apply1_7, apply1_3);
-    let trans: u32 = |ico|::proof_trans(arena, terms, memo, work, bi, t0, t1, t2, s1, s2);
-    let cn: u32 = |ico|::term_lambda(arena, terms, position, trans);
-    let applied: u32 = |ico|::term_apply(arena, terms, recursor, mask);
-    let applied_2: u32 = |ico|::term_apply(arena, terms, applied, cz);
-    let applied_3: u32 = |ico|::term_apply(arena, terms, applied_2, cp);
-    let applied_4: u32 = |ico|::term_apply(arena, terms, applied_3, cn);
-    let applied_5: u32 = |ico|::term_apply(arena, terms, applied_4, bound_0);
-    let evidence: u32 = |ico|::term_lambda(arena, terms, bi, applied_5);
-    |ico|::define(arena, terms, decls, statement, evidence, 1, |shape|::Conclusion::Identity { declaration: ops.bin_int })
+    let positive_binary_type: u32 = |integer_core_and_order|::term_constant_zero(arena, terms, binary_operations.bin_pos);
+    let binary_integer_recursor: u32 = |integer_core_and_order|::term_constant_level(
+        arena,
+        terms,
+        binary_operations.bin_int_rec,
+        |integer_core_and_order|::TYPE_ZERO
+    );
+    let binary_integer_lambda: u32 = |integer_core_and_order|::term_lambda(arena, terms, binary_integer_type, binary_integer_identity);
+    let binary_zero: u32 = |integer_core_and_order|::term_constant_zero(arena, terms, binary_operations.bin_zero);
+    let binary_zero_reflexivity: u32 = |integer_core_and_order|::term_refl(arena, terms, binary_integer_type, binary_zero);
+    let integer_to_binary_positive_to_integer_at_depth_0: u32 = |integer_core_and_order|::term_apply1(
+        arena,
+        terms,
+        prior.int_to_bin_pos_to_int,
+        innermost_variable
+    );
+    let positive_binary_lambda: u32 = |integer_core_and_order|::term_lambda(
+        arena,
+        terms,
+        positive_binary_type,
+        integer_to_binary_positive_to_integer_at_depth_0
+    );
+    let positive_as_integer_at_depth_0: u32 = |integer_core_and_order|::term_apply1(arena, terms, prior.pos_to_int, innermost_variable);
+    let negated_integer_of_positive_as_integer: u32 = |integer_core_and_order|::term_apply1(arena, terms, core.int_neg, positive_as_integer_at_depth_0);
+    let integer_to_binary_of_negated_integer: u32 = |integer_core_and_order|::term_apply1(
+        arena,
+        terms,
+        prior.int_to_bin,
+        negated_integer_of_positive_as_integer
+    );
+    let integer_to_binary_of_positive_as_integer: u32 = |integer_core_and_order|::term_apply1(arena, terms, prior.int_to_bin, positive_as_integer_at_depth_0);
+    let binary_negation_of_integer_to_binary: u32 = |integer_core_and_order|::term_apply1(
+        arena,
+        terms,
+        binary_operations.bin_neg,
+        integer_to_binary_of_positive_as_integer
+    );
+    let negative_binary_constructor_at_depth_0: u32 = |integer_core_and_order|::term_apply1(arena, terms, binary_operations.bin_neg_ctor, innermost_variable);
+    let integer_to_binary_negation: u32 = |integer_core_and_order|::term_apply1(arena, terms, prior.int_to_bin_neg, positive_as_integer_at_depth_0);
+    let binary_negation_at_depth_0: u32 = |integer_core_and_order|::term_apply1(arena, terms, binary_operations.bin_neg, innermost_variable);
+    let field_value: u32 = |integer_core_and_order|::term_lambda(arena, terms, binary_integer_type, binary_negation_at_depth_0);
+    let positive_binary_constructor_at_depth_0: u32 = |integer_core_and_order|::term_apply1(arena, terms, binary_operations.bin_pos_ctor, innermost_variable);
+    let binary_integer_congruence: u32 = |integer_core_and_order|::proof_cong(
+        arena,
+        terms,
+        memo,
+        work,
+        binary_integer_type,
+        binary_integer_type,
+        field_value,
+        integer_to_binary_of_positive_as_integer,
+        positive_binary_constructor_at_depth_0,
+        integer_to_binary_positive_to_integer_at_depth_0
+    );
+    let binary_integer_transitivity: u32 = |integer_core_and_order|::proof_trans(
+        arena,
+        terms,
+        memo,
+        work,
+        binary_integer_type,
+        integer_to_binary_of_negated_integer,
+        binary_negation_of_integer_to_binary,
+        negative_binary_constructor_at_depth_0,
+        integer_to_binary_negation,
+        binary_integer_congruence
+    );
+    let positive_binary_lambda_2: u32 = |integer_core_and_order|::term_lambda(arena, terms, positive_binary_type, binary_integer_transitivity);
+    let binary_integer_recursor_application: u32 = |integer_core_and_order|::term_apply(arena, terms, binary_integer_recursor, binary_integer_lambda);
+    let binary_integer_recursor_application_2: u32 = |integer_core_and_order|::term_apply(
+        arena,
+        terms,
+        binary_integer_recursor_application,
+        binary_zero_reflexivity
+    );
+    let binary_integer_recursor_application_3: u32 = |integer_core_and_order|::term_apply(
+        arena,
+        terms,
+        binary_integer_recursor_application_2,
+        positive_binary_lambda
+    );
+    let binary_integer_recursor_application_4: u32 = |integer_core_and_order|::term_apply(
+        arena,
+        terms,
+        binary_integer_recursor_application_3,
+        positive_binary_lambda_2
+    );
+    let binary_integer_recursor_at_depth_0: u32 = |integer_core_and_order|::term_apply(arena, terms, binary_integer_recursor_application_4, innermost_variable);
+    let evidence: u32 = |integer_core_and_order|::term_lambda(arena, terms, binary_integer_type, binary_integer_recursor_at_depth_0);
+    |integer_core_and_order|::define(
+        arena,
+        terms,
+        declarations,
+        statement,
+        evidence,
+        1,
+        |shape|::Conclusion::Identity { declaration: binary_operations.bin_int }
+    )
 }

@@ -166,17 +166,17 @@ public machine inline_bitset_insert(
             match word_index < spill.length {
                 false -> InlineBitsetMutation { header: header, changed_or_prev: false, ok: false },
                 true -> {
-                    let prev_used: u64 = match header.spill_dirty && header.spill_words_used <= spill.length {
+                    let previous_used: u64 = match header.spill_dirty && header.spill_words_used <= spill.length {
                         true -> header.spill_words_used,
                         false -> 0u64
                     };
                     let target_end: u64 = word_index + 1u64;
-                    let next_used: u64 = match target_end > prev_used && target_end <= spill.length {
+                    let next_used: u64 = match target_end > previous_used && target_end <= spill.length {
                         true -> {
-                            fill_u64_range(spill, prev_used, target_end, 0u64);
+                            fill_u64_range(spill, previous_used, target_end, 0u64);
                             target_end
                         },
-                        false -> prev_used
+                        false -> previous_used
                     };
                     let mask: u64 = bit_mask_u64(bit_offset);
                     let word: u64 = spill[word_index];
@@ -250,11 +250,11 @@ public machine inline_bitset_set(
 ) -> InlineBitsetMutation {
     let outcome: InlineBitsetMutation = match value {
         true -> {
-            let ins: InlineBitsetMutation = inline_bitset_insert(header, spill, bit_index);
+            let instruction: InlineBitsetMutation = inline_bitset_insert(header, spill, bit_index);
             InlineBitsetMutation {
-                header: ins.header,
-                changed_or_prev: ins.ok && !ins.changed_or_prev,
-                ok: ins.ok
+                header: instruction.header,
+                changed_or_prev: instruction.ok && !instruction.changed_or_prev,
+                ok: instruction.ok
             }
         },
         false -> inline_bitset_remove(header, spill, bit_index)
@@ -364,11 +364,11 @@ public machine inline_bitset_clear_dirty(
 ) -> InlineBitsetHeader {
     match header.spill_dirty {
         true -> {
-            let clear_len: u64 = match header.spill_words_used <= spill.length {
+            let clear_length: u64 = match header.spill_words_used <= spill.length {
                 true -> header.spill_words_used,
                 false -> spill.length
             };
-            fill_u64_range(spill, 0u64, clear_len, 0u64);
+            fill_u64_range(spill, 0u64, clear_length, 0u64);
         },
         false -> {}
     };
@@ -465,8 +465,8 @@ machine scan_spill_singleton(
                             match index < 288230376151711740u64 {
                                 false -> InlineBitsetSingleton { found: false, bit_index: 0u64 },
                                 true -> {
-                                    let bit_pos: u64 = 64u64 + (index * 64u64) + ctz_u64(word, 0u64);
-                                    scan_spill_singleton(spill, index + 1u64, limit, true, bit_pos)
+                                    let bit_position: u64 = 64u64 + (index * 64u64) + ctz_u64(word, 0u64);
+                                    scan_spill_singleton(spill, index + 1u64, limit, true, bit_position)
                                 }
                             }
                     }

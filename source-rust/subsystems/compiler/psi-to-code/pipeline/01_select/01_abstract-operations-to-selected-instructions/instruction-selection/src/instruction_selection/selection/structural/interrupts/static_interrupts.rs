@@ -248,13 +248,13 @@ pub(crate) fn emit(
 // A saved x86-64 arrival frame is `[u64; 21]` (16 saved GPRs plus the 5-word hardware interrupt frame).
 fn is_shared_arrival_frame_reference(
     source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
-    ty: semantic_vocabulary::StructuralTypeId,
+    type_id: semantic_vocabulary::StructuralTypeId,
 ) -> bool {
     let declarations = source.geometry();
     let Some(terminal_psi::StructuralTypeShape::Reference {
         referent,
         access: terminal_psi::StructuralAccess::SharedBorrow,
-    }) = declarations.declaration(ty).ok().map(|row| &row.shape)
+    }) = declarations.declaration(type_id).ok().map(|row| &row.shape)
     else {
         return false;
     };

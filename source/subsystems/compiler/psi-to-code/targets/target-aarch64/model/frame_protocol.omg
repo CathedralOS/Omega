@@ -123,7 +123,7 @@ machine validate_slots(
     frame_size_bytes: u64,
     slots: @[Aarch64FrameSlot],
     slot_index: u64,
-    prev_end: u64
+    previous_end: u64
 ) -> u8
     requires slot_index <= slots.length
     terminates by slots.length - slot_index
@@ -135,7 +135,7 @@ machine validate_slots(
                 true -> FRAME_ERR_OFFSET_OUT_OF_RANGE,
                 false -> {
                     let end: u64 = slot.offset_bytes + slot.size_bytes;
-                    match slot.size_bytes != 8u64 || (slot.offset_bytes % 8u64) != 0u64 || end > frame_size_bytes || (slot_index != 0u64 && slot.offset_bytes < prev_end) {
+                    match slot.size_bytes != 8u64 || (slot.offset_bytes % 8u64) != 0u64 || end > frame_size_bytes || (slot_index != 0u64 && slot.offset_bytes < previous_end) {
                         true -> FRAME_ERR_NON_CANONICAL_SLOTS,
                         false -> validate_slots(frame_size_bytes, slots, slot_index + 1u64, end)
                     }

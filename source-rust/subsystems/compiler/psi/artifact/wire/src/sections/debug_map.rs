@@ -526,12 +526,12 @@ mod tests {
 
     #[test]
     fn indexed_debug_map_validation_matches_subjects_and_rejects_unknowns() {
-        let m1 = MachineId::new(1).unwrap();
-        let m2 = MachineId::new(2).unwrap();
-        let m3 = MachineId::new(3).unwrap();
-        let mut module = TerminalModule::for_entry(m1);
+        let machine_1 = MachineId::new(1).unwrap();
+        let machine_2 = MachineId::new(2).unwrap();
+        let machine_3 = MachineId::new(3).unwrap();
+        let mut module = TerminalModule::for_entry(machine_1);
         module.identities = identity_table(2);
-        for (raw_id, machine_id) in [(1u64, m1), (2u64, m2), (3u64, m3)] {
+        for (raw_id, machine_id) in [(1u64, machine_1), (2u64, machine_2), (3u64, machine_3)] {
             let mut machine = unit_machine(machine_id);
             let block_id = BlockId::new(raw_id).unwrap();
             machine.entry = block_id;

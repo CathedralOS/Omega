@@ -62,8 +62,8 @@ impl Record for i8 {
     }
     #[inline]
     fn write_slice(slice: &[Self], output: &mut RecordWriter) -> Result<(), RecordError> {
-        let out = output.reserve_bytes(slice.len())?;
-        out.extend(slice.iter().map(|&value| value as u8));
+        let reserved_bytes = output.reserve_bytes(slice.len())?;
+        reserved_bytes.extend(slice.iter().map(|&value| value as u8));
         Ok(())
     }
     #[inline]
@@ -115,9 +115,9 @@ macro_rules! integer {
                     .len()
                     .checked_mul(std::mem::size_of::<Self>())
                     .ok_or_else(|| output.error("encoded byte limit exceeded"))?;
-                let out = output.reserve_bytes(total_bytes)?;
+                let reserved_bytes = output.reserve_bytes(total_bytes)?;
                 for value in slice {
-                    out.extend_from_slice(&value.to_le_bytes());
+                    reserved_bytes.extend_from_slice(&value.to_le_bytes());
                 }
                 Ok(())
             }
@@ -218,8 +218,8 @@ impl Record for bool {
     }
     #[inline]
     fn write_slice(slice: &[Self], output: &mut RecordWriter) -> Result<(), RecordError> {
-        let out = output.reserve_bytes(slice.len())?;
-        out.extend(slice.iter().map(|&value| u8::from(value)));
+        let reserved_bytes = output.reserve_bytes(slice.len())?;
+        reserved_bytes.extend(slice.iter().map(|&value| u8::from(value)));
         Ok(())
     }
     // Bulk-validate bytes as 0 or 1, reporting the exact 1-based offset of the
@@ -742,13 +742,13 @@ impl Record for std::time::Duration {
 
 // Prefix host paths with an OS tag (`0` = Unix raw bytes, `1` = Windows UTF-16
 // code units) so decoding on a different host OS fails closed.
-fn write_os_str(os_str: &std::ffi::OsStr, output: &mut RecordWriter) -> Result<(), RecordError> {
+fn write_os_str(os_string: &std::ffi::OsStr, output: &mut RecordWriter) -> Result<(), RecordError> {
     #[cfg(unix)]
     {
         use std::os::unix::ffi::OsStrExt;
         0u8.write(output)?;
         output.record(|output| {
-            let bytes = os_str.as_bytes();
+            let bytes = os_string.as_bytes();
             output.sequence(bytes.len())?;
             output.extend(bytes)
         })
@@ -757,11 +757,11 @@ fn write_os_str(os_str: &std::ffi::OsStr, output: &mut RecordWriter) -> Result<(
     {
         use std::os::windows::ffi::OsStrExt;
         1u8.write(output)?;
-        os_str.encode_wide().collect::<Vec<_>>().write(output)
+        os_string.encode_wide().collect::<Vec<_>>().write(output)
     }
     #[cfg(not(any(unix, windows)))]
     {
-        let _ = os_str;
+        let _ = os_string;
         Err(output.error("host path encoding is unsupported"))
     }
 }

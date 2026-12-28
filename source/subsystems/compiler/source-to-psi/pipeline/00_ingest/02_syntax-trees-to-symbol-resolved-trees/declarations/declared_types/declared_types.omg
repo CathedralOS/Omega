@@ -160,9 +160,9 @@ machine shift_right_step(
     let outcome: u64 = match cursor <= position {
         true -> position,
         false -> {
-            let prev: u64 = cursor - 1u64;
-            buffer[cursor] = buffer[prev];
-            shift_right_step(buffer, position, prev)
+            let previous: u64 = cursor - 1u64;
+            buffer[cursor] = buffer[previous];
+            shift_right_step(buffer, position, previous)
         }
     };
     outcome
@@ -308,11 +308,11 @@ machine has_requires_contract_step(
         true -> false,
         false -> {
             let kind: ContractKind = contracts[index];
-            let is_req: bool8 = match kind {
+            let is_requirement: bool8 = match kind {
                 ContractKind::Requires -> true,
                 _ -> false
             };
-            match is_req {
+            match is_requirement {
                 true -> true,
                 false -> has_requires_contract_step(contracts, index + 1u64)
             }
@@ -332,11 +332,11 @@ machine has_value_binder_step(
         true -> false,
         false -> {
             let kind: BinderKind = binders[index];
-            let is_val: bool8 = match kind {
+            let is_value: bool8 = match kind {
                 BinderKind::ValueBinder -> true,
                 _ -> false
             };
-            match is_val {
+            match is_value {
                 true -> true,
                 false -> has_value_binder_step(binders, index + 1u64)
             }
@@ -403,14 +403,14 @@ machine mark_header_worklist_step(
             match pending_len == 0u64 {
                 true -> seen_len,
                 false -> {
-                    let top_idx: u64 = pending_len - 1u64;
-                    let node_id: u64 = pending[top_idx];
+                    let top_index: u64 = pending_len - 1u64;
+                    let node_id: u64 = pending[top_index];
                     match node_id < nodes.length {
-                        false -> mark_header_worklist_step(nodes, pending, top_idx, seen, seen_len, marked, budget - 1u64),
+                        false -> mark_header_worklist_step(nodes, pending, top_index, seen, seen_len, marked, budget - 1u64),
                         true -> {
-                            let new_seen_len: u64 = insert_sorted_unique(seen, seen_len, node_id);
-                            match new_seen_len == seen_len {
-                                true -> mark_header_worklist_step(nodes, pending, top_idx, seen, seen_len, marked, budget - 1u64),
+                            let new_seen_length: u64 = insert_sorted_unique(seen, seen_len, node_id);
+                            match new_seen_length == seen_len {
+                                true -> mark_header_worklist_step(nodes, pending, top_index, seen, seen_len, marked, budget - 1u64),
                                 false -> {
                                     match node_id < marked.length {
                                         true -> {
@@ -419,10 +419,10 @@ machine mark_header_worklist_step(
                                         false -> {}
                                     };
                                     let node: TypeRefNode = nodes[node_id];
-                                    let second_param: u64 = push_if_present(pending, top_idx, node.has_primary, node.primary_child);
-                                    let p2: u64 = push_if_present(pending, second_param, node.has_secondary, node.secondary_child);
+                                    let next_stack_length: u64 = push_if_present(pending, top_index, node.has_primary, node.primary_child);
+                                    let p2: u64 = push_if_present(pending, next_stack_length, node.has_secondary, node.secondary_child);
                                     let p3: u64 = push_if_present(pending, p2, node.has_alias_origin, node.alias_origin);
-                                    mark_header_worklist_step(nodes, pending, p3, seen, new_seen_len, marked, budget - 1u64)
+                                    mark_header_worklist_step(nodes, pending, p3, seen, new_seen_length, marked, budget - 1u64)
                                 }
                             }
                         }
@@ -612,31 +612,30 @@ machine dt_push_unmarked_child(
     requires node_count <= marked.length && state.pending_len <= pending.length && state.seen_len <= seen.length
     ensures result.pending_len <= pending.length && result.seen_len <= seen.length
 {
-    let outcome: PushChildState = match !state.ok || !present || child >= node_count {
-        true -> state,
-        false ->
-            match marked[child] {
-                true -> state,
-                false ->
-                    match state.pending_len < pending.length && state.seen_len < seen.length {
-                        false -> PushChildState {
-                                ok: false,
-                                pending_len: state.pending_len,
-                                seen_len: state.seen_len
-                            },
-                        true -> {
-                            marked[child] = true;
-                            pending[state.pending_len] = child;
-                            seen[state.seen_len] = child;
-                            PushChildState {
-                                ok: true,
-                                pending_len: state.pending_len + 1u64,
-                                seen_len: state.seen_len + 1u64
-                            }
-                        }
+    let outcome: PushChildState = match !
+    state.ok || !present || child >= node_count {
+        true ->
+        state, false -> match marked[child] {
+            true ->
+            state, false -> match state.pending_len < pending.length && state.seen_len < seen.length {
+                false -> PushChildState {
+                    ok: false,
+                    pending_len: state.pending_len,
+                    seen_len: state.seen_len
+                }, true -> {
+                    marked[child] = true;
+                    pending[state.pending_len] = child;
+                    seen[state.seen_len] = child;
+                    PushChildState {
+                        ok: true,
+                        pending_len: state.pending_len + 1u64,
+                        seen_len: state.seen_len + 1u64
                     }
+                }
             }
-    };
+        }
+    }
+    ;
     outcome
 }
 
@@ -659,19 +658,52 @@ machine mark_header_push_marked_step(
             match budget == 0u64 {
                 true -> HeaderMarkResult { ok: false, visited_count: seen_len },
                 false -> {
-                    let top_idx: u64 = pending_len - 1u64;
-                    let node_id: u64 = pending[top_idx];
+                    let top_index: u64 = pending_len - 1u64;
+                    let node_id: u64 = pending[top_index];
                     match node_id < nodes.length {
-                        false -> mark_header_push_marked_step(nodes, pending, top_idx, seen, seen_len, marked, budget - 1u64),
+                        false -> mark_header_push_marked_step(nodes, pending, top_index, seen, seen_len, marked, budget - 1u64),
                         true -> {
                             let node: TypeRefNode = nodes[node_id];
-                            let s0: PushChildState = PushChildState { ok: true, pending_len: top_idx, seen_len: seen_len };
-                            let s1: PushChildState = dt_push_unmarked_child(nodes.length, pending, seen, marked, s0, node.has_primary, node.primary_child);
-                            let s2: PushChildState = dt_push_unmarked_child(nodes.length, pending, seen, marked, s1, node.has_secondary, node.secondary_child);
-                            let s3: PushChildState = dt_push_unmarked_child(nodes.length, pending, seen, marked, s2, node.has_alias_origin, node.alias_origin);
-                            match s3.ok {
-                                true -> mark_header_push_marked_step(nodes, pending, s3.pending_len, seen, s3.seen_len, marked, budget - 1u64),
-                                false -> HeaderMarkResult { ok: false, visited_count: s3.seen_len }
+                            let first_push_child_state: PushChildState = PushChildState { ok: true, pending_len: top_index, seen_len: seen_len };
+                            let second_push_child_state: PushChildState = dt_push_unmarked_child(
+                                nodes.length,
+                                pending,
+                                seen,
+                                marked,
+                                first_push_child_state,
+                                node.has_primary,
+                                node.primary_child
+                            );
+                            let third_push_child_state: PushChildState = dt_push_unmarked_child(
+                                nodes.length,
+                                pending,
+                                seen,
+                                marked,
+                                second_push_child_state,
+                                node.has_secondary,
+                                node.secondary_child
+                            );
+                            let fourth_push_child_state: PushChildState = dt_push_unmarked_child(
+                                nodes.length,
+                                pending,
+                                seen,
+                                marked,
+                                third_push_child_state,
+                                node.has_alias_origin,
+                                node.alias_origin
+                            );
+                            match fourth_push_child_state.ok {
+                                true ->
+                                    mark_header_push_marked_step(
+                                        nodes,
+                                        pending,
+                                        fourth_push_child_state.pending_len,
+                                        seen,
+                                        fourth_push_child_state.seen_len,
+                                        marked,
+                                        budget - 1u64
+                                    ),
+                                false -> HeaderMarkResult { ok: false, visited_count: fourth_push_child_state.seen_len }
                             }
                         }
                     }
@@ -844,10 +876,10 @@ machine join_source_spans_step(
     let outcome: JoinedSpanResult = match index >= segments.length {
         true -> JoinedSpanResult { valid: true, source_id: source_id, start: start, end: end },
         false -> {
-            let seg: SourcePathSpan = segments[index];
-            match seg.source_id != source_id {
+            let segment: SourcePathSpan = segments[index];
+            match segment.source_id != source_id {
                 true -> JoinedSpanResult { valid: false, source_id: source_id, start: start, end: end },
-                false -> join_source_spans_step(segments, index + 1u64, source_id, start, seg.end)
+                false -> join_source_spans_step(segments, index + 1u64, source_id, start, segment.end)
             }
         }
     };

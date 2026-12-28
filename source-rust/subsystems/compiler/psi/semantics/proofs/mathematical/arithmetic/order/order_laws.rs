@@ -88,22 +88,22 @@ pub(super) fn emit_order_core_laws(
         := {
             let k1 = (fst (var h1));
             let k2 = (fst (var h2));
-            let k12 = (call core.nat_add, k1, k2);
-            let nk1 = (call core.int_nonneg, k1);
+            let natural_sum_12 = (call core.nat_add, k1, k2);
+            let integer_nonneg_application_1 = (call core.int_nonneg, k1);
             let nk2 = (call core.int_nonneg, k2);
-            let nk12 = (call core.int_nonneg, k12);
-            let nk1_nk2 = (call core.int_add, nk1, nk2);
-            let m1 = (call core.int_add, (var a), nk1_nk2);
-            let a_nk1 = (call core.int_add, (var a), nk1);
+            let integer_nonneg_application_12 = (call core.int_nonneg, natural_sum_12);
+            let integer_sum_2 = (call core.int_add, integer_nonneg_application_1, nk2);
+            let m1 = (call core.int_add, (var a), integer_sum_2);
+            let a_nk1 = (call core.int_add, (var a), integer_nonneg_application_1);
             let m2 = (call core.int_add, a_nk1, nk2);
-            let s1 = (cong int_type, int_type, (lam [_w: int_type] (call core.int_add, (var a), (var _w))), nk12, nk1_nk2,
-                (sym int_type, nk1_nk2, nk12, (call int_add_nonneg_add, k1, k2)));
+            let s1 = (cong int_type, int_type, (lam [_w: int_type] (call core.int_add, (var a), (var _w))), integer_nonneg_application_12, integer_sum_2,
+                (sym int_type, integer_sum_2, integer_nonneg_application_12, (call int_add_nonneg_add, k1, k2)));
             let s3 = (cong int_type, int_type,
                 (lam [_w: int_type] (call core.int_add, (var _w), (call core.int_nonneg, (fst (var h2))))),
                 a_nk1, (var y), (snd (var h1)));
-            (pair k12,
-                (trans_chain int_type, (call core.int_add, (var a), nk12), [m1, s1],
-                    [m2, (sym int_type, m2, m1, (call int_add_assoc, (var a), nk1, nk2))],
+            (pair natural_sum_12,
+                (trans_chain int_type, (call core.int_add, (var a), integer_nonneg_application_12), [m1, s1],
+                    [m2, (sym int_type, m2, m1, (call int_add_assoc, (var a), integer_nonneg_application_1, nk2))],
                     [(call core.int_add, (var y), nk2), s3], [(var z), (snd (var h2))]))
         }
     }?;
@@ -120,13 +120,13 @@ pub(super) fn emit_order_core_laws(
             let nk_z = (call core.int_add, nk, (var z));
             let m2 = (call core.int_add, (var a), nk_z);
             let a_nk = (call core.int_add, (var a), nk);
-            let m3 = (call core.int_add, a_nk, (var z));
+            let integer_sum_3 = (call core.int_add, a_nk, (var z));
             let s2 = (cong int_type, int_type, (lam [_w: int_type] (call core.int_add, (var a), (var _w))), z_nk, nk_z,
                 (call int_add_comm, (var z), nk));
             (pair witness_nat,
                 (trans_chain int_type, (call core.int_add, (call core.int_add, (var a), (var z)), nk),
                     [(call core.int_add, (var a), z_nk), (call int_add_assoc, (var a), (var z), nk)], [m2, s2],
-                    [m3, (sym int_type, m3, m2, (call int_add_assoc, (var a), nk, (var z)))],
+                    [integer_sum_3, (sym int_type, integer_sum_3, m2, (call int_add_assoc, (var a), nk, (var z)))],
                     [(call core.int_add, (var y), (var z)), (cong int_type, int_type, (lam [_w: int_type] (call core.int_add, (var _w), (var z))), a_nk, (var y),
                             (snd (var h)))]))
         }
@@ -220,12 +220,12 @@ pub(super) fn emit_order_core_laws(
                             let left_term = (var a);
                             let right_term = (var y);
                             let third_term = (var z);
-                            let prem_ty = (expr if left_side {
+                            let prem_type = (expr if left_side {
                                             kernel_term!(builder, (call rel, left_term, third_term))
                                         } else {
                                             kernel_term!(builder, (call rel, left_term, right_term))
                                         });
-                            (lam [h: prem_ty]
+                            (lam [h: prem_type]
                                 (expr {
         let eq = kernel_term!(builder, (var eq));
                                             let hypothesis = kernel_term!(builder, (var h));
@@ -298,24 +298,24 @@ pub(super) fn emit_order_core_laws(
                 ] {
                     let k2 = (fst (var h2));
                     let sm = (call core.nat_succ, (var m));
-                    let mk2 = (call core.nat_add, (var m), k2);
+                    let natural_sum_2 = (call core.nat_add, (var m), k2);
                     let nsm = (call core.int_nonneg, sm);
                     let nk2 = (call core.int_nonneg, k2);
-                    let nsmk2 = (call core.int_nonneg, (call core.nat_succ, mk2));
+                    let nsmk2 = (call core.int_nonneg, (call core.nat_succ, natural_sum_2));
                     let nsm_nk2 = (call core.int_add, nsm, nk2);
                     let m1 = (call core.int_add, (var a), nsm_nk2);
                     let a_nsm = (call core.int_add, (var a), nsm);
                     let m2 = (call core.int_add, a_nsm, nk2);
                     let p1 = (cong int_type, int_type, (lam [_w: int_type] (call core.int_add, (var a), (var _w))), nsmk2, nsm_nk2,
                         (sym int_type, nsm_nk2, nsmk2, (call int_add_nonneg_add, sm, k2)));
-                    let p3 = (cong int_type, int_type,
+                    let congruence_proof_3 = (cong int_type, int_type,
                         (lam [_w: int_type]
                             (call core.int_add, (var _w), (call core.int_nonneg, (fst (var h2))))),
                         a_nsm, (var y), (var es));
-                    let absurd = (call int_add_nonneg_succ_ne_self, (var a), mk2,
+                    let absurd = (call int_add_nonneg_succ_ne_self, (var a), natural_sum_2,
                         (trans_chain int_type, (call core.int_add, (var a), nsmk2), [m1, p1],
                             [m2, (sym int_type, m2, m1, (call int_add_assoc, (var a), nsm, nk2))],
-                            [(call core.int_add, (var y), nk2), p3], [(var a), (snd (var h2))]));
+                            [(call core.int_add, (var y), nk2), congruence_proof_3], [(var a), (snd (var h2))]));
                     (empty_elim (id int_type, (var a), (var y)), absurd)
                 })
             });
@@ -389,7 +389,7 @@ pub(super) fn emit_order_core_laws(
                 (lam [_w: int_type] (call core.int_add, (var _w), (call core.int_nonneg, (fst (var h))))),
                 (call core.int_add, (var x), na_nnk), xna_nnk,
                 (sym int_type, xna_nnk, (call core.int_add, (var x), na_nnk), (call int_add_assoc, (var x), na, nnk)));
-            let s5 = (cong int_type, int_type,
+            let congruence_proof_5 = (cong int_type, int_type,
                 (lam [_w: int_type]
                     (call core.int_add, (call core.int_add, (var x), (call core.int_neg, (var a))), (var _w))),
                 nnk_nk, (decl core.int_zero), (call int_add_neg_left, nk));
@@ -399,7 +399,7 @@ pub(super) fn emit_order_core_laws(
                     [(call core.int_add, (call core.int_add, (var x), na_nnk), nk), (cong int_type, int_type, wrap, n_ank, na_nnk, (call int_neg_add, (var a), nk))],
                     [(call core.int_add, xna_nnk, nk), s3],
                     [(call core.int_add, x_na, nnk_nk), (call int_add_assoc, x_na, nnk, nk)],
-                    [(call core.int_add, x_na, (decl core.int_zero)), s5],
+                    [(call core.int_add, x_na, (decl core.int_zero)), congruence_proof_5],
                     [x_na, (call int_add_zero_right, x_na)]))
         }
     }?;
@@ -413,12 +413,12 @@ pub(super) fn emit_order_core_laws(
             let one = (decl core.int_one);
             let a1 = (call core.int_add, (var a), one);
             let xy = (call core.int_sub, (var x), (var y));
-            let xa1 = (call core.int_sub, (var x), a1);
+            let integer_difference_1 = (call core.int_sub, (var x), a1);
             let na = (call core.int_neg, (var a));
             let n1 = (call core.int_neg, one);
             let na_n1 = (call core.int_add, na, n1);
             let x_na = (call core.int_add, (var x), na);
-            let xa1_1 = (call core.int_add, xa1, one);
+            let xa1_1 = (call core.int_add, integer_difference_1, one);
             let xna_n1 = (call core.int_add, x_na, n1);
             let n1_1 = (call core.int_add, n1, one);
             let e1 = (cong int_type, int_type,
@@ -428,7 +428,7 @@ pub(super) fn emit_order_core_laws(
             let e2 = (cong int_type, int_type, (lam [_w: int_type] (call core.int_add, (var _w), (decl core.int_one))),
                 (call core.int_add, (var x), na_n1), xna_n1,
                 (sym int_type, xna_n1, (call core.int_add, (var x), na_n1), (call int_add_assoc, (var x), na, n1)));
-            let e4 = (cong int_type, int_type,
+            let congruence_proof_4 = (cong int_type, int_type,
                 (lam [_w: int_type]
                     (call core.int_add, (call core.int_add, (var x), (call core.int_neg, (var a))), (var _w))),
                 n1_1, (decl core.int_zero), (call int_add_neg_left, one));
@@ -436,9 +436,9 @@ pub(super) fn emit_order_core_laws(
                 (trans_chain int_type, xa1_1, [(call core.int_add, (call core.int_add, (var x), na_n1), one), e1],
                     [(call core.int_add, xna_n1, one), e2],
                     [(call core.int_add, x_na, n1_1), (call int_add_assoc, x_na, n1, one)],
-                    [(call core.int_add, x_na, (decl core.int_zero)), e4],
+                    [(call core.int_add, x_na, (decl core.int_zero)), congruence_proof_4],
                     [x_na, (call int_add_zero_right, x_na)]),
-                (call int_add_monotone, xy, xa1, one, (call int_sub_le_antitone, (var x), a1, (var y), (var h))))
+                (call int_add_monotone, xy, integer_difference_1, one, (call int_sub_le_antitone, (var x), a1, (var y), (var h))))
         }
     }?;
 
@@ -651,15 +651,15 @@ pub(super) fn emit_order_core_laws(
             let yy = (call core.int_add, (var y), (var y));
             let xx = (call core.int_add, (var x), (var x));
             let xx1 = (call core.int_add, xx, one);
-            let lhs_goal = (call core.int_add, xx1, one);
+            let left_goal = (call core.int_add, xx1, one);
             let x1_x = (call core.int_add, x1, (var x));
             let m1 = (call core.int_add, x1_x, one);
             let one_x = (call core.int_add, one, (var x));
             let x_x1 = (call core.int_add, (var x), x1);
-            let add_1 = (lam [_w: int_type] (call core.int_add, (var _w), (decl core.int_one)));
-            let lt_add = (call int_le_subst_left, sum_x1, lhs_goal, yy,
-                (trans int_type, sum_x1, m1, lhs_goal, (sym int_type, m1, sum_x1, (call int_add_assoc, x1, (var x), one)),
-                    (cong int_type, int_type, add_1, x1_x, xx1,
+            let lambda_term_1 = (lam [_w: int_type] (call core.int_add, (var _w), (decl core.int_one)));
+            let lt_add = (call int_le_subst_left, sum_x1, left_goal, yy,
+                (trans int_type, sum_x1, m1, left_goal, (sym int_type, m1, sum_x1, (call int_add_assoc, x1, (var x), one)),
+                    (cong int_type, int_type, lambda_term_1, x1_x, xx1,
                         (trans_chain int_type, x1_x, [(call core.int_add, (var x), one_x), (call int_add_assoc, (var x), one, (var x))],
                             [x_x1, (cong int_type, int_type, (lam [_w: int_type] (call core.int_add, (var x), (var _w))), one_x, x1,
                                     (call int_add_comm, one, (var x)))],
@@ -670,7 +670,7 @@ pub(super) fn emit_order_core_laws(
             let dy = (call core.int_double, (var y));
             let xx1_eq_ox = (sym int_type, ox, xx1,
                 (trans int_type, ox, (call core.int_add, dx, one), xx1, (call int_odd_eq_add, (var x)),
-                    (cong int_type, int_type, add_1, dx, xx, (call int_double_eq_add, (var x)))));
+                    (cong int_type, int_type, lambda_term_1, dx, xx, (call int_double_eq_add, (var x)))));
             (call int_lt_subst_right, ox, yy, dy, (sym int_type, dy, yy, (call int_double_eq_add, (var y))),
                 (call int_lt_subst_left, xx1, ox, yy, xx1_eq_ox, lt_add))
         }

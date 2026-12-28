@@ -1050,12 +1050,12 @@ mod tests {
             let pool_source = SourceId(2);
             let mut syntax = SyntaxTrees::new(pool_source);
 
-            let sig = syntax.items.insert_state_signature(&StateSignature {
+            let signature = syntax.items.insert_state_signature(&StateSignature {
                 name: make_ident("spawn_worker", thread_source),
                 ..Default::default()
             });
-            let sig_slot = syntax.items.append_state_signature_handle(sig);
-            let trait_machines = HandleSpan::from_parts(sig_slot, 1);
+            let signature_slot = syntax.items.append_state_signature_handle(signature);
+            let trait_machines = HandleSpan::from_parts(signature_slot, 1);
             syntax.push_root_item(Item::Trait(TraitDefinition {
                 is_boundary: true,
                 is_public: true,
@@ -1078,14 +1078,14 @@ mod tests {
                     param_type_path,
                     pool_source,
                 )));
-            let param_slot = syntax.items.append_type_parameter(TypeParameter {
+            let parameter_slot = syntax.items.append_type_parameter(TypeParameter {
                 name: make_ident("Spawn", pool_source),
                 kind: TypeParameterKind::Const {
                     type_reference: type_ref,
                 },
                 ..Default::default()
             });
-            let type_params = HandleSpan::from_parts(param_slot, 1);
+            let type_parameters = HandleSpan::from_parts(parameter_slot, 1);
             let state_name = make_ident("start_worker_group", pool_source);
             let state = syntax.items.insert_state(&State {
                 name: state_name.clone(),
@@ -1094,7 +1094,7 @@ mod tests {
             let state_slot = syntax.items.append_state_handle(state);
             syntax.push_root_item(Item::Machine(Machine {
                 name: state_name,
-                type_parameters: type_params,
+                type_parameters,
                 states: HandleSpan::from_parts(state_slot, 1),
                 ..Default::default()
             }));
@@ -1158,12 +1158,12 @@ mod tests {
             let invoke_slot = syntax
                 .type_references
                 .append_type_reference_handle(invoke_ref);
-            let sig = syntax.items.insert_state_signature(&StateSignature {
+            let signature = syntax.items.insert_state_signature(&StateSignature {
                 name: make_ident("observe_target", source),
                 invokes: HandleSpan::from_parts(invoke_slot, 1),
                 ..Default::default()
             });
-            let sig_slot = syntax.items.append_state_signature_handle(sig);
+            let signature_slot = syntax.items.append_state_signature_handle(signature);
             syntax.push_root_item(Item::Trait(TraitDefinition {
                 is_boundary: true,
                 is_public: true,
@@ -1173,7 +1173,7 @@ mod tests {
                 conformance_bounds: Vec::new(),
                 parents: HandleSpan::empty(),
                 requires: HandleSpan::empty(),
-                machines: HandleSpan::from_parts(sig_slot, 1),
+                machines: HandleSpan::from_parts(signature_slot, 1),
                 fields: HandleSpan::empty(),
                 requires_facts: HandleSpan::empty(),
                 refines: None,

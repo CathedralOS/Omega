@@ -294,11 +294,11 @@ fn simultaneous_instantiate_matches_iterated_shift_and_substitute() {
         body: arg2_body,
     });
 
-    let args = [arg0, arg1, arg2];
-    let simultaneous = instantiate(&mut arena, root, &args);
+    let arguments = [arg0, arg1, arg2];
+    let simultaneous = instantiate(&mut arena, root, &arguments);
 
     let mut iterated = root;
-    for (outer, &argument) in args.iter().enumerate().rev() {
+    for (outer, &argument) in arguments.iter().enumerate().rev() {
         let lifted = shift(&mut arena, argument, 0, outer as u32);
         iterated = substitute(&mut arena, iterated, lifted);
     }
@@ -340,16 +340,16 @@ fn open_argument_substitution_across_multiple_depths_reuses_and_preserves_scope(
     });
 
     let v7 = variable(&mut arena, 7);
-    let open_arg = arena.insert(Term::Pair {
+    let open_argument = arena.insert(Term::Pair {
         first: v7,
         second: two,
     });
-    let substituted = substitute(&mut arena, root, open_arg);
+    let substituted = substitute(&mut arena, root, open_argument);
 
     let Term::Pair { first, second } = arena.get(substituted) else {
         panic!("root pair");
     };
-    assert_eq!(first, open_arg);
+    assert_eq!(first, open_argument);
     let Term::Lambda { body: body1, .. } = arena.get(second) else {
         panic!("lam1");
     };
@@ -360,8 +360,8 @@ fn open_argument_substitution_across_multiple_depths_reuses_and_preserves_scope(
     else {
         panic!("body1 pair");
     };
-    let expected_arg_d1 = shift(&mut arena, open_arg, 0, 1);
-    let expected_arg_d2 = shift(&mut arena, open_arg, 0, 2);
+    let expected_arg_d1 = shift(&mut arena, open_argument, 0, 1);
+    let expected_arg_d2 = shift(&mut arena, open_argument, 0, 2);
     assert_eq!(
         arena.get(depth1_pair),
         Term::Pair {
@@ -495,14 +495,14 @@ fn constant_summary_tracks_constants_and_skips_constant_free_subtrees() {
     assert_eq!(arena.has_constants(constant_free), Some(false));
     assert_eq!(arena.has_level_params(constant_free), Some(false));
 
-    let decl_zero = arena.insert(Term::Constant {
+    let declaration_zero = arena.insert(Term::Constant {
         declaration: 0,
         levels: Vec::new(),
     });
-    assert_eq!(arena.has_constants(decl_zero), Some(true));
+    assert_eq!(arena.has_constants(declaration_zero), Some(true));
     let mixed = arena.insert(Term::Pair {
         first: constant_free,
-        second: decl_zero,
+        second: declaration_zero,
     });
     assert_eq!(arena.has_constants(mixed), Some(true));
     let signature =

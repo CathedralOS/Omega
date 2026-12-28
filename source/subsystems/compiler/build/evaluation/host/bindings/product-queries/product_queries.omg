@@ -9,7 +9,7 @@
 // Mirrors `source-rust/subsystems/compiler/build/evaluation/host/bindings/product_queries.rs` 1:1.
 
 use description_contents.omg as contents;
-use group_providers.omg as gp;
+use group_providers.omg;
 
 public const QUERY_OPERATION_ENTRY: u8 = 0u8;
 public const QUERY_OPERATION_SCHEMA: u8 = 1u8;
@@ -256,10 +256,10 @@ public machine product_queries_validate_original_test_group_loan(
     field_path_keys: @[u64],
     field_count: u64,
     disabled_path_key: u64
-) -> |gp|::OriginalGroupLoanValidation
+) -> |group_providers|::OriginalGroupLoanValidation
     requires field_count <= field_path_keys.length
 {
-    |gp|::validate_original_test_group_loan(
+    |group_providers|::validate_original_test_group_loan(
         has_group_shape,
         artifact_matches,
         argument_index,

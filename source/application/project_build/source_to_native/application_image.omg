@@ -5,8 +5,8 @@ use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
 // A default Build selects main in the named file. Use its checked publication
 // for each target. The general scalar compiler also accepts non-application
 // results, so it cannot stand in for entry-contract admission here.
-use {system}/virtual_memory/dynamic_buffer.omg as dyn;
-use {system}/virtual_memory/virtual_memory.omg as vm;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
 use {omega_page_slab}/page_slab.omg;
 use installed_application.omg as installed;
 use {compiler_facade_installed_entry}/entry_candidates.omg;
@@ -143,7 +143,7 @@ public machine emit_default_application(
     artifact_buf: @mutable [u8],
     image: @mutable [u8]
 ) -> Outcome
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     let outcome: Outcome = match {
@@ -216,7 +216,7 @@ public machine emit_bound_application(
     artifact_buf: @mutable [u8],
     image: @mutable [u8]
 ) -> Outcome
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     let staged: |frontend|::ApplicationPublication = stage_bound_application(checked, slot, name, expected, @mutable workspace.publication);
@@ -232,7 +232,7 @@ public machine finish_staged_application(
     artifact_buf: @mutable [u8],
     image: @mutable [u8]
 ) -> Outcome
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     let outcome: Outcome = match {
@@ -301,8 +301,8 @@ machine initial_rows(
 }
 
 data ManifestScratchBuffers [linear] {
-    decl: |dyn|::DynamicBuffer<u8>;
-    goals: |dyn|::DynamicBuffer<|evidence|::GoalLink>;
+    decl: |dynamic_buffer|::DynamicBuffer<u8>;
+    goals: |dynamic_buffer|::DynamicBuffer<|evidence|::GoalLink>;
 }
 
 data ManifestScratchOutcome {
@@ -311,21 +311,21 @@ data ManifestScratchOutcome {
 }
 
 machine alloc_manifest_scratch(
-    decl_cap: u64,
-    goals_cap: u64
+    declaration_capacity: u64,
+    goals_capacity: u64
 ) -> ManifestScratchOutcome
-    requires decl_cap >= 1u64, goals_cap >= 1u64
-    reaches |vm|::OsPageMemory
+    requires declaration_capacity >= 1u64, goals_capacity >= 1u64
+    reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: ManifestScratchOutcome = match |dyn|::allocate_zeroed::<u8>(decl_cap) {
-        |dyn|::CreateOutcome::Failed -> ManifestScratchOutcome::Failed,
-        |dyn|::CreateOutcome::Ok { buffer as decl_buf } ->
-            match |dyn|::allocate_zeroed::<|evidence|::GoalLink>(goals_cap) {
-                |dyn|::CreateOutcome::Failed -> {
-                    |dyn|::release::<u8>(move decl_buf);
+    let outcome: ManifestScratchOutcome = match |dynamic_buffer|::allocate_zeroed::<u8>(declaration_capacity) {
+        |dynamic_buffer|::CreateOutcome::Failed -> ManifestScratchOutcome::Failed,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as decl_buf } ->
+            match |dynamic_buffer|::allocate_zeroed::<|evidence|::GoalLink>(goals_capacity) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<u8>(move decl_buf);
                     ManifestScratchOutcome::Failed
                 },
-                |dyn|::CreateOutcome::Ok { buffer as goals_buf } ->
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as goals_buf } ->
                     ManifestScratchOutcome::Ok {
                         bufs: ManifestScratchBuffers { decl: move decl_buf, goals: move goals_buf }
                     }
@@ -335,19 +335,19 @@ machine alloc_manifest_scratch(
 }
 
 machine release_manifest_scratch(
-    bufs: ManifestScratchBuffers
+    buffers: ManifestScratchBuffers
 )
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    let ManifestScratchBuffers { decl, goals } = move bufs;
-    |dyn|::release::<u8>(move decl);
-    |dyn|::release::<|evidence|::GoalLink>(move goals);
+    let ManifestScratchBuffers { decl, goals } = move buffers;
+    |dynamic_buffer|::release::<u8>(move decl);
+    |dynamic_buffer|::release::<|evidence|::GoalLink>(move goals);
 }
 
 data ScalarVerifyBuffers [linear] {
-    parameters: |dyn|::DynamicBuffer<|scalar_body|::ScalarValue>;
-    operations: |dyn|::DynamicBuffer<|scalar_body|::ScalarOperation>;
-    arguments: |dyn|::DynamicBuffer<u64>;
+    parameters: |dynamic_buffer|::DynamicBuffer<|scalar_body|::ScalarValue>;
+    operations: |dynamic_buffer|::DynamicBuffer<|scalar_body|::ScalarOperation>;
+    arguments: |dynamic_buffer|::DynamicBuffer<u64>;
 }
 
 data ScalarVerifyBuffersOutcome {
@@ -356,29 +356,29 @@ data ScalarVerifyBuffersOutcome {
 }
 
 machine alloc_scalar_verify_buffers(
-    params_cap: u64,
-    ops_cap: u64,
-    args_cap: u64
+    parameters_capacity: u64,
+    operations_capacity: u64,
+    arguments_capacity: u64
 ) -> ScalarVerifyBuffersOutcome
-    requires params_cap >= 1u64, ops_cap >= 1u64, args_cap >= 1u64
-    reaches |vm|::OsPageMemory
+    requires parameters_capacity >= 1u64, operations_capacity >= 1u64, arguments_capacity >= 1u64
+    reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: ScalarVerifyBuffersOutcome = match |dyn|::allocate_zeroed::<|scalar_body|::ScalarValue>(params_cap) {
-        |dyn|::CreateOutcome::Failed -> ScalarVerifyBuffersOutcome::Failed,
-        |dyn|::CreateOutcome::Ok { buffer as p_buf } ->
-            match |dyn|::allocate_zeroed::<|scalar_body|::ScalarOperation>(ops_cap) {
-                |dyn|::CreateOutcome::Failed -> {
-                    |dyn|::release::<|scalar_body|::ScalarValue>(move p_buf);
+    let outcome: ScalarVerifyBuffersOutcome = match |dynamic_buffer|::allocate_zeroed::<|scalar_body|::ScalarValue>(parameters_capacity) {
+        |dynamic_buffer|::CreateOutcome::Failed -> ScalarVerifyBuffersOutcome::Failed,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as p_buf } ->
+            match |dynamic_buffer|::allocate_zeroed::<|scalar_body|::ScalarOperation>(operations_capacity) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<|scalar_body|::ScalarValue>(move p_buf);
                     ScalarVerifyBuffersOutcome::Failed
                 },
-                |dyn|::CreateOutcome::Ok { buffer as o_buf } ->
-                    match |dyn|::allocate_zeroed::<u64>(args_cap) {
-                        |dyn|::CreateOutcome::Failed -> {
-                            |dyn|::release::<|scalar_body|::ScalarValue>(move p_buf);
-                            |dyn|::release::<|scalar_body|::ScalarOperation>(move o_buf);
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as o_buf } ->
+                    match |dynamic_buffer|::allocate_zeroed::<u64>(arguments_capacity) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |dynamic_buffer|::release::<|scalar_body|::ScalarValue>(move p_buf);
+                            |dynamic_buffer|::release::<|scalar_body|::ScalarOperation>(move o_buf);
                             ScalarVerifyBuffersOutcome::Failed
                         },
-                        |dyn|::CreateOutcome::Ok { buffer as a_buf } ->
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as a_buf } ->
                             ScalarVerifyBuffersOutcome::Ok {
                                 bufs: ScalarVerifyBuffers {
                                     parameters: move p_buf,
@@ -393,22 +393,22 @@ machine alloc_scalar_verify_buffers(
 }
 
 machine release_scalar_verify_buffers(
-    bufs: ScalarVerifyBuffers
+    buffers: ScalarVerifyBuffers
 )
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    let ScalarVerifyBuffers { parameters, operations, arguments } = move bufs;
-    |dyn|::release::<|scalar_body|::ScalarValue>(move parameters);
-    |dyn|::release::<|scalar_body|::ScalarOperation>(move operations);
-    |dyn|::release::<u64>(move arguments);
+    let ScalarVerifyBuffers { parameters, operations, arguments } = move buffers;
+    |dynamic_buffer|::release::<|scalar_body|::ScalarValue>(move parameters);
+    |dynamic_buffer|::release::<|scalar_body|::ScalarOperation>(move operations);
+    |dynamic_buffer|::release::<u64>(move arguments);
 }
 
 data AppRetainedBuffers [linear] {
-    rl_places: |dyn|::DynamicBuffer<|retained|::Place>;
-    rl_fields: |dyn|::DynamicBuffer<|retained|::Field>;
-    rl_keys: |dyn|::DynamicBuffer<u64>;
-    rl_domains: |dyn|::DynamicBuffer<|retained|::DomainRow>;
-    rl_clauses: |dyn|::DynamicBuffer<|conditions|::Comparison>;
+    rl_places: |dynamic_buffer|::DynamicBuffer<|retained|::Place>;
+    rl_fields: |dynamic_buffer|::DynamicBuffer<|retained|::Field>;
+    rl_keys: |dynamic_buffer|::DynamicBuffer<u64>;
+    rl_domains: |dynamic_buffer|::DynamicBuffer<|retained|::DomainRow>;
+    rl_clauses: |dynamic_buffer|::DynamicBuffer<|conditions|::Comparison>;
 }
 
 data AppRetainedBuffersOutcome {
@@ -417,37 +417,37 @@ data AppRetainedBuffersOutcome {
 }
 
 machine alloc_app_retained_tail(
-    p_buf: |dyn|::DynamicBuffer<|retained|::Place>,
-    f_buf: |dyn|::DynamicBuffer<|retained|::Field>,
-    k_buf: |dyn|::DynamicBuffer<u64>,
-    domains_cap: u64,
-    clauses_cap: u64
+    places_buffer: |dynamic_buffer|::DynamicBuffer<|retained|::Place>,
+    fields_buffer: |dynamic_buffer|::DynamicBuffer<|retained|::Field>,
+    keys_buffer: |dynamic_buffer|::DynamicBuffer<u64>,
+    domains_capacity: u64,
+    clauses_capacity: u64
 ) -> AppRetainedBuffersOutcome
-    requires domains_cap >= 1u64, clauses_cap >= 1u64
-    reaches |vm|::OsPageMemory
+    requires domains_capacity >= 1u64, clauses_capacity >= 1u64
+    reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: AppRetainedBuffersOutcome = match |dyn|::allocate_zeroed::<|retained|::DomainRow>(domains_cap) {
-        |dyn|::CreateOutcome::Failed -> {
-            |dyn|::release::<|retained|::Place>(move p_buf);
-            |dyn|::release::<|retained|::Field>(move f_buf);
-            |dyn|::release::<u64>(move k_buf);
+    let outcome: AppRetainedBuffersOutcome = match |dynamic_buffer|::allocate_zeroed::<|retained|::DomainRow>(domains_capacity) {
+        |dynamic_buffer|::CreateOutcome::Failed -> {
+            |dynamic_buffer|::release::<|retained|::Place>(move places_buffer);
+            |dynamic_buffer|::release::<|retained|::Field>(move fields_buffer);
+            |dynamic_buffer|::release::<u64>(move keys_buffer);
             AppRetainedBuffersOutcome::Failed
         },
-        |dyn|::CreateOutcome::Ok { buffer as d_buf } ->
-            match |dyn|::allocate_zeroed::<|conditions|::Comparison>(clauses_cap) {
-                |dyn|::CreateOutcome::Failed -> {
-                    |dyn|::release::<|retained|::Place>(move p_buf);
-                    |dyn|::release::<|retained|::Field>(move f_buf);
-                    |dyn|::release::<u64>(move k_buf);
-                    |dyn|::release::<|retained|::DomainRow>(move d_buf);
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as d_buf } ->
+            match |dynamic_buffer|::allocate_zeroed::<|conditions|::Comparison>(clauses_capacity) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<|retained|::Place>(move places_buffer);
+                    |dynamic_buffer|::release::<|retained|::Field>(move fields_buffer);
+                    |dynamic_buffer|::release::<u64>(move keys_buffer);
+                    |dynamic_buffer|::release::<|retained|::DomainRow>(move d_buf);
                     AppRetainedBuffersOutcome::Failed
                 },
-                |dyn|::CreateOutcome::Ok { buffer as c_buf } ->
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as c_buf } ->
                     AppRetainedBuffersOutcome::Ok {
                         bufs: AppRetainedBuffers {
-                            rl_places: move p_buf,
-                            rl_fields: move f_buf,
-                            rl_keys: move k_buf,
+                            rl_places: move places_buffer,
+                            rl_fields: move fields_buffer,
+                            rl_keys: move keys_buffer,
                             rl_domains: move d_buf,
                             rl_clauses: move c_buf
                         }
@@ -458,31 +458,32 @@ machine alloc_app_retained_tail(
 }
 
 machine alloc_app_retained_buffers(
-    places_cap: u64,
-    fields_cap: u64,
-    keys_cap: u64,
-    domains_cap: u64,
-    clauses_cap: u64
+    places_capacity: u64,
+    fields_capacity: u64,
+    keys_capacity: u64,
+    domains_capacity: u64,
+    clauses_capacity: u64
 ) -> AppRetainedBuffersOutcome
-    requires places_cap >= 1u64, fields_cap >= 1u64, keys_cap >= 1u64, domains_cap >= 1u64, clauses_cap >= 1u64
-    reaches |vm|::OsPageMemory
+    requires places_capacity >= 1u64, fields_capacity >= 1u64, keys_capacity >= 1u64, domains_capacity >= 1u64, clauses_capacity >= 1u64
+    reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: AppRetainedBuffersOutcome = match |dyn|::allocate_zeroed::<|retained|::Place>(places_cap) {
-        |dyn|::CreateOutcome::Failed -> AppRetainedBuffersOutcome::Failed,
-        |dyn|::CreateOutcome::Ok { buffer as p_buf } ->
-            match |dyn|::allocate_zeroed::<|retained|::Field>(fields_cap) {
-                |dyn|::CreateOutcome::Failed -> {
-                    |dyn|::release::<|retained|::Place>(move p_buf);
+    let outcome: AppRetainedBuffersOutcome = match |dynamic_buffer|::allocate_zeroed::<|retained|::Place>(places_capacity) {
+        |dynamic_buffer|::CreateOutcome::Failed -> AppRetainedBuffersOutcome::Failed,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as p_buf } ->
+            match |dynamic_buffer|::allocate_zeroed::<|retained|::Field>(fields_capacity) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<|retained|::Place>(move p_buf);
                     AppRetainedBuffersOutcome::Failed
                 },
-                |dyn|::CreateOutcome::Ok { buffer as f_buf } ->
-                    match |dyn|::allocate_zeroed::<u64>(keys_cap) {
-                        |dyn|::CreateOutcome::Failed -> {
-                            |dyn|::release::<|retained|::Place>(move p_buf);
-                            |dyn|::release::<|retained|::Field>(move f_buf);
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as f_buf } ->
+                    match |dynamic_buffer|::allocate_zeroed::<u64>(keys_capacity) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |dynamic_buffer|::release::<|retained|::Place>(move p_buf);
+                            |dynamic_buffer|::release::<|retained|::Field>(move f_buf);
                             AppRetainedBuffersOutcome::Failed
                         },
-                        |dyn|::CreateOutcome::Ok { buffer as k_buf } -> alloc_app_retained_tail(move p_buf, move f_buf, move k_buf, domains_cap, clauses_cap)
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as k_buf } ->
+                            alloc_app_retained_tail(move p_buf, move f_buf, move k_buf, domains_capacity, clauses_capacity)
                     }
             }
     };
@@ -490,23 +491,23 @@ machine alloc_app_retained_buffers(
 }
 
 machine release_app_retained_buffers(
-    bufs: AppRetainedBuffers
+    buffers: AppRetainedBuffers
 )
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    let AppRetainedBuffers { rl_places, rl_fields, rl_keys, rl_domains, rl_clauses } = move bufs;
-    |dyn|::release::<|retained|::Place>(move rl_places);
-    |dyn|::release::<|retained|::Field>(move rl_fields);
-    |dyn|::release::<u64>(move rl_keys);
-    |dyn|::release::<|retained|::DomainRow>(move rl_domains);
-    |dyn|::release::<|conditions|::Comparison>(move rl_clauses);
+    let AppRetainedBuffers { rl_places, rl_fields, rl_keys, rl_domains, rl_clauses } = move buffers;
+    |dynamic_buffer|::release::<|retained|::Place>(move rl_places);
+    |dynamic_buffer|::release::<|retained|::Field>(move rl_fields);
+    |dynamic_buffer|::release::<u64>(move rl_keys);
+    |dynamic_buffer|::release::<|retained|::DomainRow>(move rl_domains);
+    |dynamic_buffer|::release::<|conditions|::Comparison>(move rl_clauses);
 }
 
 data AppInspectionBuffers [linear] {
-    decl: |dyn|::DynamicBuffer<u8>;
-    goals: |dyn|::DynamicBuffer<|evidence|::GoalLink>;
-    types: |dyn|::DynamicBuffer<u32>;
-    graph_rows: |dyn|::DynamicBuffer<|scope|::GraphMachine>;
+    decl: |dynamic_buffer|::DynamicBuffer<u8>;
+    goals: |dynamic_buffer|::DynamicBuffer<|evidence|::GoalLink>;
+    types: |dynamic_buffer|::DynamicBuffer<u32>;
+    graph_rows: |dynamic_buffer|::DynamicBuffer<|scope|::GraphMachine>;
     retained: AppRetainedBuffers;
 }
 
@@ -517,35 +518,35 @@ data AppInspectionBuffersOutcome {
 
 machine alloc_app_inspection_tail(
     rows: u64,
-    decl_buf: |dyn|::DynamicBuffer<u8>,
-    goals_buf: |dyn|::DynamicBuffer<|evidence|::GoalLink>,
-    types_buf: |dyn|::DynamicBuffer<u32>
+    declaration_buffer: |dynamic_buffer|::DynamicBuffer<u8>,
+    goals_buffer: |dynamic_buffer|::DynamicBuffer<|evidence|::GoalLink>,
+    types_buffer: |dynamic_buffer|::DynamicBuffer<u32>
 ) -> AppInspectionBuffersOutcome
     requires rows >= 1u64
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: AppInspectionBuffersOutcome = match |dyn|::allocate_zeroed::<|scope|::GraphMachine>(rows) {
-        |dyn|::CreateOutcome::Failed -> {
-            |dyn|::release::<u8>(move decl_buf);
-            |dyn|::release::<|evidence|::GoalLink>(move goals_buf);
-            |dyn|::release::<u32>(move types_buf);
+    let outcome: AppInspectionBuffersOutcome = match |dynamic_buffer|::allocate_zeroed::<|scope|::GraphMachine>(rows) {
+        |dynamic_buffer|::CreateOutcome::Failed -> {
+            |dynamic_buffer|::release::<u8>(move declaration_buffer);
+            |dynamic_buffer|::release::<|evidence|::GoalLink>(move goals_buffer);
+            |dynamic_buffer|::release::<u32>(move types_buffer);
             AppInspectionBuffersOutcome::Failed
         },
-        |dyn|::CreateOutcome::Ok { buffer as graph_buf } ->
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as graph_buf } ->
             match alloc_app_retained_buffers(rows, rows, rows, rows, rows) {
                 AppRetainedBuffersOutcome::Failed -> {
-                    |dyn|::release::<u8>(move decl_buf);
-                    |dyn|::release::<|evidence|::GoalLink>(move goals_buf);
-                    |dyn|::release::<u32>(move types_buf);
-                    |dyn|::release::<|scope|::GraphMachine>(move graph_buf);
+                    |dynamic_buffer|::release::<u8>(move declaration_buffer);
+                    |dynamic_buffer|::release::<|evidence|::GoalLink>(move goals_buffer);
+                    |dynamic_buffer|::release::<u32>(move types_buffer);
+                    |dynamic_buffer|::release::<|scope|::GraphMachine>(move graph_buf);
                     AppInspectionBuffersOutcome::Failed
                 },
                 AppRetainedBuffersOutcome::Ok { bufs as rl_bufs } ->
                     AppInspectionBuffersOutcome::Ok {
                         bufs: AppInspectionBuffers {
-                            decl: move decl_buf,
-                            goals: move goals_buf,
-                            types: move types_buf,
+                            decl: move declaration_buffer,
+                            goals: move goals_buffer,
+                            types: move types_buffer,
                             graph_rows: move graph_buf,
                             retained: move rl_bufs
                         }
@@ -559,24 +560,24 @@ machine alloc_app_inspection_buffers(
     bytes: u64,
     identities: u64
 ) -> AppInspectionBuffersOutcome
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: AppInspectionBuffersOutcome = match |dyn|::allocate_zeroed::<u8>(nonempty(bytes)) {
-        |dyn|::CreateOutcome::Failed -> AppInspectionBuffersOutcome::Failed,
-        |dyn|::CreateOutcome::Ok { buffer as decl_buf } ->
-            match |dyn|::allocate_zeroed::<|evidence|::GoalLink>(nonempty(identities)) {
-                |dyn|::CreateOutcome::Failed -> {
-                    |dyn|::release::<u8>(move decl_buf);
+    let outcome: AppInspectionBuffersOutcome = match |dynamic_buffer|::allocate_zeroed::<u8>(nonempty(bytes)) {
+        |dynamic_buffer|::CreateOutcome::Failed -> AppInspectionBuffersOutcome::Failed,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as decl_buf } ->
+            match |dynamic_buffer|::allocate_zeroed::<|evidence|::GoalLink>(nonempty(identities)) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<u8>(move decl_buf);
                     AppInspectionBuffersOutcome::Failed
                 },
-                |dyn|::CreateOutcome::Ok { buffer as goals_buf } ->
-                    match |dyn|::allocate_zeroed::<u32>(nonempty(identities)) {
-                        |dyn|::CreateOutcome::Failed -> {
-                            |dyn|::release::<u8>(move decl_buf);
-                            |dyn|::release::<|evidence|::GoalLink>(move goals_buf);
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as goals_buf } ->
+                    match |dynamic_buffer|::allocate_zeroed::<u32>(nonempty(identities)) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |dynamic_buffer|::release::<u8>(move decl_buf);
+                            |dynamic_buffer|::release::<|evidence|::GoalLink>(move goals_buf);
                             AppInspectionBuffersOutcome::Failed
                         },
-                        |dyn|::CreateOutcome::Ok { buffer as types_buf } ->
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as types_buf } ->
                             alloc_app_inspection_tail(initial_rows(bytes), move decl_buf, move goals_buf, move types_buf)
                     }
             }
@@ -585,25 +586,25 @@ machine alloc_app_inspection_buffers(
 }
 
 machine release_app_inspection_buffers(
-    bufs: AppInspectionBuffers
+    buffers: AppInspectionBuffers
 )
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    let AppInspectionBuffers { decl, goals, types, graph_rows, retained } = move bufs;
-    |dyn|::release::<u8>(move decl);
-    |dyn|::release::<|evidence|::GoalLink>(move goals);
-    |dyn|::release::<u32>(move types);
-    |dyn|::release::<|scope|::GraphMachine>(move graph_rows);
+    let AppInspectionBuffers { decl, goals, types, graph_rows, retained } = move buffers;
+    |dynamic_buffer|::release::<u8>(move decl);
+    |dynamic_buffer|::release::<|evidence|::GoalLink>(move goals);
+    |dynamic_buffer|::release::<u32>(move types);
+    |dynamic_buffer|::release::<|scope|::GraphMachine>(move graph_rows);
     release_app_retained_buffers(move retained);
 }
 
 machine grow_column<Element [copy]>(
-    column: @mutable |dyn|::DynamicBuffer<Element>,
+    column: @mutable |dynamic_buffer|::DynamicBuffer<Element>,
     required: u64
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    |dyn|::ensure_len_zeroed_in_place::<Element>(column, required)
+    |dynamic_buffer|::ensure_len_zeroed_in_place::<Element>(column, required)
 }
 
 machine grow_inspection(
@@ -611,7 +612,7 @@ machine grow_inspection(
     scalar: @mutable ScalarVerifyBuffers,
     rows: u64
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     grow_column::<u32>(@mutable inspection.types, rows) && grow_column::<|scope|::GraphMachine>(@mutable inspection.graph_rows, rows) && grow_column::<|retained|::Place>(
         @mutable inspection.retained.rl_places,
@@ -686,7 +687,7 @@ public machine emit_saved_application(
     workspace: @mutable Workspace,
     image: @mutable [u8]
 ) -> Outcome
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     emit_artifact(
         artifact,
@@ -707,7 +708,7 @@ public machine emit_saved_with_slots(
     workspace: @mutable Workspace,
     image: @mutable [u8]
 ) -> Outcome
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     emit_with_slots(
         artifact,
@@ -743,7 +744,7 @@ machine emit_artifact(
     workspace: @mutable Workspace,
     image: @mutable [u8]
 ) -> Outcome
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let identity_slot_capacity: u64 = sized_identity_slots(artifact);
     let selected_outcome: Outcome = match identity_slot_capacity <= 256u64 {
@@ -752,21 +753,21 @@ machine emit_artifact(
             emit_with_slots(artifact, origin, target, optimizations, imports, @mutable stack_identity_slots[..identity_slot_capacity], workspace, image)
         },
         false ->
-            match |dyn|::allocate_zeroed::<|prefix|::IdentitySlot>(identity_slot_capacity) {
-                |dyn|::CreateOutcome::Failed -> Outcome::PublicationFailed,
-                |dyn|::CreateOutcome::Ok { buffer as allocated_identity_slots } -> {
-                    mutable identity_slot_buffer: |dyn|::DynamicBuffer<|prefix|::IdentitySlot> = move allocated_identity_slots;
+            match |dynamic_buffer|::allocate_zeroed::<|prefix|::IdentitySlot>(identity_slot_capacity) {
+                |dynamic_buffer|::CreateOutcome::Failed -> Outcome::PublicationFailed,
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as allocated_identity_slots } -> {
+                    mutable identity_slot_buffer: |dynamic_buffer|::DynamicBuffer<|prefix|::IdentitySlot> = move allocated_identity_slots;
                     let outcome: Outcome = emit_with_slots(
                         artifact,
                         origin,
                         target,
                         optimizations,
                         imports,
-                        |dyn|::as_mut_slice::<|prefix|::IdentitySlot>(@mutable identity_slot_buffer),
+                        |dynamic_buffer|::as_mut_slice::<|prefix|::IdentitySlot>(@mutable identity_slot_buffer),
                         workspace,
                         image
                     );
-                    |dyn|::release::<|prefix|::IdentitySlot>(move identity_slot_buffer);
+                    |dynamic_buffer|::release::<|prefix|::IdentitySlot>(move identity_slot_buffer);
                     outcome
                 }
             }
@@ -784,7 +785,7 @@ public machine verify_saved_for_execution(
     ids: @mutable [|prefix|::IdentitySlot],
     scratch: @mutable SavedVerifyScratch
 ) -> SavedExecutionCheck
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let outcome: SavedExecutionCheck = match alloc_manifest_scratch(nonempty(artifact.length), nonempty(ids.length)) {
         ManifestScratchOutcome::Failed -> SavedExecutionCheck::Refused,
@@ -801,8 +802,8 @@ public machine verify_saved_for_execution(
                 artifact,
                 @policy,
                 ids,
-                |dyn|::as_mut_slice::<u8>(@mutable mscratch.decl),
-                |dyn|::as_mut_slice::<|evidence|::GoalLink>(@mutable mscratch.goals),
+                |dynamic_buffer|::as_mut_slice::<u8>(@mutable mscratch.decl),
+                |dynamic_buffer|::as_mut_slice::<|evidence|::GoalLink>(@mutable mscratch.goals),
                 @mutable scratch.state
             );
             release_manifest_scratch(move mscratch);
@@ -820,8 +821,8 @@ public machine verify_saved_for_execution(
 }
 
 data VerifiedBlockBuffers [linear] {
-    machines: |dyn|::DynamicBuffer<|scalar_inspection|::MachineSummary>;
-    block_rows: |dyn|::DynamicBuffer<|scalar_body|::ScalarBlock>;
+    machines: |dynamic_buffer|::DynamicBuffer<|scalar_inspection|::MachineSummary>;
+    block_rows: |dynamic_buffer|::DynamicBuffer<|scalar_body|::ScalarBlock>;
     slab: |page_slab|::PageHetero8<|scalar_body|::ScalarValue, u8, |inputs|::Input, [u64; 4], |scalar_body|::RuntimeIndex, |inputs|::RecordResult, u8, u8>;
 }
 
@@ -831,52 +832,52 @@ data VerifiedBlockBuffersOutcome {
 }
 
 machine release_verified_block_buffers(
-    bufs: VerifiedBlockBuffers
+    buffers: VerifiedBlockBuffers
 )
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    let VerifiedBlockBuffers { machines, block_rows, slab } = move bufs;
-    |dyn|::release::<|scalar_inspection|::MachineSummary>(move machines);
-    |dyn|::release::<|scalar_body|::ScalarBlock>(move block_rows);
+    let VerifiedBlockBuffers { machines, block_rows, slab } = move buffers;
+    |dynamic_buffer|::release::<|scalar_inspection|::MachineSummary>(move machines);
+    |dynamic_buffer|::release::<|scalar_body|::ScalarBlock>(move block_rows);
     |page_slab|::release_hetero8::<|scalar_body|::ScalarValue, u8, |inputs|::Input, [u64; 4], |scalar_body|::RuntimeIndex, |inputs|::RecordResult, u8, u8>(move slab);
 }
 
 machine alloc_verified_block_buffers_exact(
-    m_cap: u64,
-    b_cap: u64,
-    bp_cap: u64,
-    lit_cap: u64,
-    rec_cap: u64,
-    prf_cap: u64,
-    rt_cap: u64,
-    rr_cap: u64
+    machine_capacity: u64,
+    block_capacity: u64,
+    block_parameter_capacity: u64,
+    literal_byte_capacity: u64,
+    input_capacity: u64,
+    proof_capacity: u64,
+    runtime_index_capacity: u64,
+    record_result_capacity: u64
 ) -> VerifiedBlockBuffersOutcome
-    requires m_cap >= 1u64, m_cap <= |canonical|::CANONICAL_MAX_MACHINES, b_cap >= 1u64, b_cap <= |scalar_body|::MAX_BLOCKS, bp_cap >= 1u64, bp_cap <= |scalar_body|::MAX_BLOCK_PARAMS, lit_cap >= 1u64, lit_cap <= |scalar_body|::MAX_BYTE_LITERAL_POOL, rec_cap >= 1u64, rec_cap <= |inputs|::MAX_INPUTS, prf_cap >= 1u64, prf_cap <= |scalar_body|::MAX_COLD_PROOFS, rt_cap >= 1u64, rt_cap <= |scalar_body|::MAX_COLD_RUNTIME_INDICES, rr_cap >= 1u64, rr_cap <= |scalar_body|::MAX_COLD_RECORD_RESULTS
-    reaches |vm|::OsPageMemory
+    requires machine_capacity >= 1u64, machine_capacity <= |canonical|::CANONICAL_MAX_MACHINES, block_capacity >= 1u64, block_capacity <= |scalar_body|::MAX_BLOCKS, block_parameter_capacity >= 1u64, block_parameter_capacity <= |scalar_body|::MAX_BLOCK_PARAMS, literal_byte_capacity >= 1u64, literal_byte_capacity <= |scalar_body|::MAX_BYTE_LITERAL_POOL, input_capacity >= 1u64, input_capacity <= |inputs|::MAX_INPUTS, proof_capacity >= 1u64, proof_capacity <= |scalar_body|::MAX_COLD_PROOFS, runtime_index_capacity >= 1u64, runtime_index_capacity <= |scalar_body|::MAX_COLD_RUNTIME_INDICES, record_result_capacity >= 1u64, record_result_capacity <= |scalar_body|::MAX_COLD_RECORD_RESULTS
+    reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: VerifiedBlockBuffersOutcome = match |dyn|::allocate_zeroed::<|scalar_inspection|::MachineSummary>(m_cap) {
-        |dyn|::CreateOutcome::Failed -> VerifiedBlockBuffersOutcome::Failed,
-        |dyn|::CreateOutcome::Ok { buffer as m_buf } ->
-            match |dyn|::allocate_zeroed::<|scalar_body|::ScalarBlock>(b_cap) {
-                |dyn|::CreateOutcome::Failed -> {
-                    |dyn|::release::<|scalar_inspection|::MachineSummary>(move m_buf);
+    let outcome: VerifiedBlockBuffersOutcome = match |dynamic_buffer|::allocate_zeroed::<|scalar_inspection|::MachineSummary>(machine_capacity) {
+        |dynamic_buffer|::CreateOutcome::Failed -> VerifiedBlockBuffersOutcome::Failed,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as m_buf } ->
+            match |dynamic_buffer|::allocate_zeroed::<|scalar_body|::ScalarBlock>(block_capacity) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<|scalar_inspection|::MachineSummary>(move m_buf);
                     VerifiedBlockBuffersOutcome::Failed
                 },
-                |dyn|::CreateOutcome::Ok { buffer as br_buf } ->
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as br_buf } ->
                     match |page_slab|::alloc_hetero8::<|scalar_body|::ScalarValue,
                 u8, |inputs|::Input, [u64; 4], |scalar_body|::RuntimeIndex, |inputs|::RecordResult, u8, u8>(
-                    bp_cap,
-                    lit_cap,
-                    rec_cap,
-                    prf_cap,
-                    rt_cap,
-                    rr_cap,
+                    block_parameter_capacity,
+                    literal_byte_capacity,
+                    input_capacity,
+                    proof_capacity,
+                    runtime_index_capacity,
+                    record_result_capacity,
                     1u64,
                     1u64
                 ) {
                     |page_slab|::PageHetero8Outcome::Failed -> {
-                        |dyn|::release::<|scalar_inspection|::MachineSummary>(move m_buf);
-                        |dyn|::release::<|scalar_body|::ScalarBlock>(move br_buf);
+                        |dynamic_buffer|::release::<|scalar_inspection|::MachineSummary>(move m_buf);
+                        |dynamic_buffer|::release::<|scalar_body|::ScalarBlock>(move br_buf);
                         VerifiedBlockBuffersOutcome::Failed
                     },
                     |page_slab|::PageHetero8Outcome::Ok { slab } -> VerifiedBlockBuffersOutcome::Ok {
@@ -894,7 +895,7 @@ machine alloc_verified_block_buffers_exact(
 
 machine alloc_verified_block_buffers(
 ) -> VerifiedBlockBuffersOutcome
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     alloc_verified_block_buffers_exact(
         |canonical|::CANONICAL_MAX_MACHINES,
@@ -913,10 +914,10 @@ machine admit_for_emit(
     origin: Origin,
     imports: @|native|::ExternalImports,
     target: u8,
-    ids: @mutable [|prefix|::IdentitySlot],
+    identity_slots: @mutable [|prefix|::IdentitySlot],
     machines: @mutable [|scalar_inspection|::MachineSummary],
     block_rows: @mutable [|scalar_body|::ScalarBlock],
-    block_params: @mutable [|scalar_body|::ScalarValue],
+    block_parameters: @mutable [|scalar_body|::ScalarValue],
     block_literals: @mutable [u8],
     record_rows: @mutable [|inputs|::Input],
     proof_rows: @mutable [[u64; 4]],
@@ -936,27 +937,27 @@ machine admit_for_emit(
                 target,
                 imports,
                 machines,
-                |dyn|::as_mut_slice::<|scalar_body|::ScalarValue>(@mutable sbufs.parameters),
-                |dyn|::as_mut_slice::<|scalar_body|::ScalarOperation>(@mutable sbufs.operations),
-                |dyn|::as_mut_slice::<u64>(@mutable sbufs.arguments),
+                |dynamic_buffer|::as_mut_slice::<|scalar_body|::ScalarValue>(@mutable sbufs.parameters),
+                |dynamic_buffer|::as_mut_slice::<|scalar_body|::ScalarOperation>(@mutable sbufs.operations),
+                |dynamic_buffer|::as_mut_slice::<u64>(@mutable sbufs.arguments),
                 block_rows,
-                block_params,
+                block_parameters,
                 block_literals,
                 record_rows,
                 proof_rows,
                 rt_rows,
                 rr_rows,
-                ids,
+                identity_slots,
                 @mutable verification.inspection,
-                |dyn|::as_mut_slice::<u8>(@mutable ibufs.decl),
-                |dyn|::as_mut_slice::<|evidence|::GoalLink>(@mutable ibufs.goals),
-                |dyn|::as_mut_slice::<u32>(@mutable ibufs.types),
-                |dyn|::as_mut_slice::<|scope|::GraphMachine>(@mutable ibufs.graph_rows),
-                |dyn|::as_mut_slice::<|retained|::Place>(@mutable ibufs.retained.rl_places),
-                |dyn|::as_mut_slice::<|retained|::Field>(@mutable ibufs.retained.rl_fields),
-                |dyn|::as_mut_slice::<u64>(@mutable ibufs.retained.rl_keys),
-                |dyn|::as_mut_slice::<|retained|::DomainRow>(@mutable ibufs.retained.rl_domains),
-                |dyn|::as_mut_slice::<|conditions|::Comparison>(@mutable ibufs.retained.rl_clauses)
+                |dynamic_buffer|::as_mut_slice::<u8>(@mutable ibufs.decl),
+                |dynamic_buffer|::as_mut_slice::<|evidence|::GoalLink>(@mutable ibufs.goals),
+                |dynamic_buffer|::as_mut_slice::<u32>(@mutable ibufs.types),
+                |dynamic_buffer|::as_mut_slice::<|scope|::GraphMachine>(@mutable ibufs.graph_rows),
+                |dynamic_buffer|::as_mut_slice::<|retained|::Place>(@mutable ibufs.retained.rl_places),
+                |dynamic_buffer|::as_mut_slice::<|retained|::Field>(@mutable ibufs.retained.rl_fields),
+                |dynamic_buffer|::as_mut_slice::<u64>(@mutable ibufs.retained.rl_keys),
+                |dynamic_buffer|::as_mut_slice::<|retained|::DomainRow>(@mutable ibufs.retained.rl_domains),
+                |dynamic_buffer|::as_mut_slice::<|conditions|::Comparison>(@mutable ibufs.retained.rl_clauses)
             );
             match decoded.ok {
                 true -> Admission::Ready { entry: entry, fingerprint: fingerprint },
@@ -977,27 +978,27 @@ machine admit_for_emit(
             match |verify|::verify_psiart_v4_module_with_machines(
                     artifact,
                     @policy,
-                    ids,
+                    identity_slots,
                     machines,
-                    |dyn|::as_mut_slice::<|scalar_body|::ScalarValue>(@mutable sbufs.parameters),
-                    |dyn|::as_mut_slice::<|scalar_body|::ScalarOperation>(@mutable sbufs.operations),
-                    |dyn|::as_mut_slice::<u64>(@mutable sbufs.arguments),
+                    |dynamic_buffer|::as_mut_slice::<|scalar_body|::ScalarValue>(@mutable sbufs.parameters),
+                    |dynamic_buffer|::as_mut_slice::<|scalar_body|::ScalarOperation>(@mutable sbufs.operations),
+                    |dynamic_buffer|::as_mut_slice::<u64>(@mutable sbufs.arguments),
                     block_rows,
-                    block_params,
+                    block_parameters,
                     block_literals,
                     record_rows,
                     proof_rows,
                     rt_rows,
                     rr_rows,
-                    |dyn|::as_mut_slice::<u8>(@mutable ibufs.decl),
-                    |dyn|::as_mut_slice::<|evidence|::GoalLink>(@mutable ibufs.goals),
-                    |dyn|::as_mut_slice::<u32>(@mutable ibufs.types),
-                    |dyn|::as_mut_slice::<|scope|::GraphMachine>(@mutable ibufs.graph_rows),
-                    |dyn|::as_mut_slice::<|retained|::Place>(@mutable ibufs.retained.rl_places),
-                    |dyn|::as_mut_slice::<|retained|::Field>(@mutable ibufs.retained.rl_fields),
-                    |dyn|::as_mut_slice::<u64>(@mutable ibufs.retained.rl_keys),
-                    |dyn|::as_mut_slice::<|retained|::DomainRow>(@mutable ibufs.retained.rl_domains),
-                    |dyn|::as_mut_slice::<|conditions|::Comparison>(@mutable ibufs.retained.rl_clauses),
+                    |dynamic_buffer|::as_mut_slice::<u8>(@mutable ibufs.decl),
+                    |dynamic_buffer|::as_mut_slice::<|evidence|::GoalLink>(@mutable ibufs.goals),
+                    |dynamic_buffer|::as_mut_slice::<u32>(@mutable ibufs.types),
+                    |dynamic_buffer|::as_mut_slice::<|scope|::GraphMachine>(@mutable ibufs.graph_rows),
+                    |dynamic_buffer|::as_mut_slice::<|retained|::Place>(@mutable ibufs.retained.rl_places),
+                    |dynamic_buffer|::as_mut_slice::<|retained|::Field>(@mutable ibufs.retained.rl_fields),
+                    |dynamic_buffer|::as_mut_slice::<u64>(@mutable ibufs.retained.rl_keys),
+                    |dynamic_buffer|::as_mut_slice::<|retained|::DomainRow>(@mutable ibufs.retained.rl_domains),
+                    |dynamic_buffer|::as_mut_slice::<|conditions|::Comparison>(@mutable ibufs.retained.rl_clauses),
                     verification
                 ) {
                 |refusals|::ArtifactVerifyOutcome::Refused { reason } ->
@@ -1029,14 +1030,14 @@ machine admit_for_emit_with_grow(
     origin: Origin,
     imports: @|native|::ExternalImports,
     target: u8,
-    ids: @mutable [|prefix|::IdentitySlot],
+    identity_slots: @mutable [|prefix|::IdentitySlot],
     vbufs: @mutable VerifiedBlockBuffers,
     ibufs: @mutable AppInspectionBuffers,
     sbufs: @mutable ScalarVerifyBuffers,
     verification: @mutable |verify|::VerificationState,
     rows: u64
 ) -> Admission
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     terminates by artifact.length -| rows
 {
     let admission: Admission = admit_for_emit(
@@ -1044,9 +1045,9 @@ machine admit_for_emit_with_grow(
         origin,
         imports,
         target,
-        ids,
-        |dyn|::as_mut_slice::<|scalar_inspection|::MachineSummary>(@mutable vbufs.machines),
-        |dyn|::as_mut_slice::<|scalar_body|::ScalarBlock>(@mutable vbufs.block_rows),
+        identity_slots,
+        |dynamic_buffer|::as_mut_slice::<|scalar_inspection|::MachineSummary>(@mutable vbufs.machines),
+        |dynamic_buffer|::as_mut_slice::<|scalar_body|::ScalarBlock>(@mutable vbufs.block_rows),
         |page_slab|::as_chunk_mut_slice::<|scalar_body|::ScalarValue>(@mutable vbufs.slab.tree.lo.lo.a),
         |page_slab|::as_chunk_mut_slice::<u8>(@mutable vbufs.slab.tree.lo.lo.b),
         |page_slab|::as_chunk_mut_slice::<|inputs|::Input>(@mutable vbufs.slab.tree.lo.hi.a),
@@ -1075,7 +1076,7 @@ machine admit_for_emit_with_grow(
                 false -> artifact.length
             };
             match next > rows && next <= artifact.length && grow_inspection(ibufs, sbufs, next) {
-                true -> admit_for_emit_with_grow(artifact, origin, imports, target, ids, vbufs, ibufs, sbufs, verification, next),
+                true -> admit_for_emit_with_grow(artifact, origin, imports, target, identity_slots, vbufs, ibufs, sbufs, verification, next),
                 false -> admission
             }
         }
@@ -1089,7 +1090,7 @@ machine decode_and_emit_with_grow(
     imports: |native|::ExternalImports,
     target: u8,
     optimizations: |native|::OptimizationSelections,
-    ids: @mutable [|prefix|::IdentitySlot],
+    identity_slots: @mutable [|prefix|::IdentitySlot],
     vbufs: @mutable VerifiedBlockBuffers,
     ibufs: @mutable AppInspectionBuffers,
     sbufs: @mutable ScalarVerifyBuffers,
@@ -1097,14 +1098,14 @@ machine decode_and_emit_with_grow(
     image: @mutable [u8],
     rows: u64
 ) -> Outcome
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let selected_outcome: Outcome = match admit_for_emit_with_grow(
             artifact,
             origin,
             @imports,
             target,
-            ids,
+            identity_slots,
             vbufs,
             ibufs,
             sbufs,
@@ -1122,16 +1123,16 @@ machine decode_and_emit_with_grow(
                 target,
                 optimizations,
                 @mutable workspace.verification.inspection.summary,
-                |dyn|::as_slice::<|retained|::Place>(@ibufs.retained.rl_places),
-                |dyn|::as_slice::<|retained|::Field>(@ibufs.retained.rl_fields),
-                |dyn|::as_slice::<u64>(@ibufs.retained.rl_keys),
-                |dyn|::as_slice::<|retained|::DomainRow>(@ibufs.retained.rl_domains),
-                |dyn|::as_slice::<|conditions|::Comparison>(@ibufs.retained.rl_clauses),
-                |dyn|::as_slice::<|scalar_inspection|::MachineSummary>(@vbufs.machines),
-                |dyn|::as_mut_slice::<|scalar_body|::ScalarValue>(@mutable sbufs.parameters),
-                |dyn|::as_mut_slice::<|scalar_body|::ScalarOperation>(@mutable sbufs.operations),
-                |dyn|::as_mut_slice::<u64>(@mutable sbufs.arguments),
-                |dyn|::as_mut_slice::<|scalar_body|::ScalarBlock>(@mutable vbufs.block_rows),
+                |dynamic_buffer|::as_slice::<|retained|::Place>(@ibufs.retained.rl_places),
+                |dynamic_buffer|::as_slice::<|retained|::Field>(@ibufs.retained.rl_fields),
+                |dynamic_buffer|::as_slice::<u64>(@ibufs.retained.rl_keys),
+                |dynamic_buffer|::as_slice::<|retained|::DomainRow>(@ibufs.retained.rl_domains),
+                |dynamic_buffer|::as_slice::<|conditions|::Comparison>(@ibufs.retained.rl_clauses),
+                |dynamic_buffer|::as_slice::<|scalar_inspection|::MachineSummary>(@vbufs.machines),
+                |dynamic_buffer|::as_mut_slice::<|scalar_body|::ScalarValue>(@mutable sbufs.parameters),
+                |dynamic_buffer|::as_mut_slice::<|scalar_body|::ScalarOperation>(@mutable sbufs.operations),
+                |dynamic_buffer|::as_mut_slice::<u64>(@mutable sbufs.arguments),
+                |dynamic_buffer|::as_mut_slice::<|scalar_body|::ScalarBlock>(@mutable vbufs.block_rows),
                 |page_slab|::as_chunk_mut_slice::<|scalar_body|::ScalarValue>(@mutable vbufs.slab.tree.lo.lo.a),
                 @block_literals[..],
                 @record_rows[..],
@@ -1154,13 +1155,13 @@ machine emit_with_slots_with_ibufs(
     target: u8,
     optimizations: |native|::OptimizationSelections,
     imports: |native|::ExternalImports,
-    ids: @mutable [|prefix|::IdentitySlot],
+    identity_slots: @mutable [|prefix|::IdentitySlot],
     vbufs: @mutable VerifiedBlockBuffers,
     ibufs: @mutable AppInspectionBuffers,
     workspace: @mutable Workspace,
     image: @mutable [u8]
 ) -> Outcome
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let rows: u64 = initial_rows(artifact.length);
     let scalar_rows: u64 = nonempty(artifact.length / 20u64);
@@ -1174,7 +1175,7 @@ machine emit_with_slots_with_ibufs(
                 imports,
                 target,
                 optimizations,
-                ids,
+                identity_slots,
                 vbufs,
                 ibufs,
                 @mutable sbufs,
@@ -1195,18 +1196,29 @@ machine emit_with_slots_with_vbufs(
     target: u8,
     optimizations: |native|::OptimizationSelections,
     imports: |native|::ExternalImports,
-    ids: @mutable [|prefix|::IdentitySlot],
+    identity_slots: @mutable [|prefix|::IdentitySlot],
     vbufs: @mutable VerifiedBlockBuffers,
     workspace: @mutable Workspace,
     image: @mutable [u8]
 ) -> Outcome
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    let selected_outcome: Outcome = match alloc_app_inspection_buffers(artifact.length, ids.length) {
+    let selected_outcome: Outcome = match alloc_app_inspection_buffers(artifact.length, identity_slots.length) {
         AppInspectionBuffersOutcome::Failed -> Outcome::PublicationFailed,
         AppInspectionBuffersOutcome::Ok { bufs as ready_ibufs } -> {
             mutable ibufs: AppInspectionBuffers = move ready_ibufs;
-            let outcome: Outcome = emit_with_slots_with_ibufs(artifact, origin, target, optimizations, imports, ids, vbufs, @mutable ibufs, workspace, image);
+            let outcome: Outcome = emit_with_slots_with_ibufs(
+                artifact,
+                origin,
+                target,
+                optimizations,
+                imports,
+                identity_slots,
+                vbufs,
+                @mutable ibufs,
+                workspace,
+                image
+            );
             release_app_inspection_buffers(move ibufs);
             outcome
         }
@@ -1220,17 +1232,27 @@ machine emit_with_slots(
     target: u8,
     optimizations: |native|::OptimizationSelections,
     imports: |native|::ExternalImports,
-    ids: @mutable [|prefix|::IdentitySlot],
+    identity_slots: @mutable [|prefix|::IdentitySlot],
     workspace: @mutable Workspace,
     image: @mutable [u8]
 ) -> Outcome
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let selected_outcome: Outcome = match alloc_verified_block_buffers() {
         VerifiedBlockBuffersOutcome::Failed -> Outcome::PublicationFailed,
         VerifiedBlockBuffersOutcome::Ok { bufs as ready_bufs } -> {
             mutable vbufs: VerifiedBlockBuffers = move ready_bufs;
-            let outcome: Outcome = emit_with_slots_with_vbufs(artifact, origin, target, optimizations, imports, ids, @mutable vbufs, workspace, image);
+            let outcome: Outcome = emit_with_slots_with_vbufs(
+                artifact,
+                origin,
+                target,
+                optimizations,
+                imports,
+                identity_slots,
+                @mutable vbufs,
+                workspace,
+                image
+            );
             release_verified_block_buffers(move vbufs);
             outcome
         }
@@ -1247,7 +1269,7 @@ public machine emit_published_image(
     artifact_buf: @[u8],
     image: @mutable [u8]
 ) -> Outcome
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     emit_published_prefix(
         artifact_buf,
@@ -1263,7 +1285,7 @@ public machine emit_published_image(
 }
 
 machine emit_published_prefix(
-    artifact_buf: @[u8],
+    artifact_buffer: @[u8],
     artifact_length: u64,
     entry: u64,
     fingerprint: [u8; 32],
@@ -1273,12 +1295,12 @@ machine emit_published_prefix(
     workspace: @mutable Workspace,
     image: @mutable [u8]
 ) -> Outcome
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    transition artifact_length > 0 && artifact_length <= artifact_buf.length {
+    transition artifact_length > 0 && artifact_length <= artifact_buffer.length {
         true ->
             emit_artifact(
-                @artifact_buf[..artifact_length],
+                @artifact_buffer[..artifact_length],
                 Origin::Published { entry: entry, fingerprint: fingerprint },
                 target,
                 optimizations,
@@ -1414,7 +1436,7 @@ public machine inspect_saved_application(
     manifest: [u8; 32],
     workspace: @mutable Workspace
 ) -> SavedInspection
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let identity_slot_capacity: u64 = sized_identity_slots(artifact);
     let outcome: SavedInspection = match identity_slot_capacity <= 256u64 {
@@ -1423,20 +1445,20 @@ public machine inspect_saved_application(
             inspect_saved_input(artifact, manifest, @mutable stack_identity_slots[..identity_slot_capacity], @mutable workspace.verification)
         },
         false ->
-            match |dyn|::allocate_zeroed::<|prefix|::IdentitySlot>(identity_slot_capacity) {
-                |dyn|::CreateOutcome::Failed ->
+            match |dynamic_buffer|::allocate_zeroed::<|prefix|::IdentitySlot>(identity_slot_capacity) {
+                |dynamic_buffer|::CreateOutcome::Failed ->
                     SavedInspection::Malformed {
                         reason: |inspection|::ModuleInspection::InvalidCatalog { status: 0u8, failed_section: 0u8, failed_offset: 0u64 }
                     },
-                |dyn|::CreateOutcome::Ok { buffer as allocated_identity_slots } -> {
-                    mutable identity_slot_buffer: |dyn|::DynamicBuffer<|prefix|::IdentitySlot> = move allocated_identity_slots;
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as allocated_identity_slots } -> {
+                    mutable identity_slot_buffer: |dynamic_buffer|::DynamicBuffer<|prefix|::IdentitySlot> = move allocated_identity_slots;
                     let res: SavedInspection = inspect_saved_input(
                         artifact,
                         manifest,
-                        |dyn|::as_mut_slice::<|prefix|::IdentitySlot>(@mutable identity_slot_buffer),
+                        |dynamic_buffer|::as_mut_slice::<|prefix|::IdentitySlot>(@mutable identity_slot_buffer),
                         @mutable workspace.verification
                     );
-                    |dyn|::release::<|prefix|::IdentitySlot>(move identity_slot_buffer);
+                    |dynamic_buffer|::release::<|prefix|::IdentitySlot>(move identity_slot_buffer);
                     res
                 }
             }
@@ -1450,7 +1472,7 @@ public machine inspect_saved_with_slots(
     ids: @mutable [|prefix|::IdentitySlot],
     workspace: @mutable Workspace
 ) -> SavedInspection
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     inspect_saved_input(artifact, manifest, ids, @mutable workspace.verification)
 }
@@ -1458,12 +1480,12 @@ public machine inspect_saved_with_slots(
 machine inspect_saved_input(
     artifact: @[u8],
     manifest: [u8; 32],
-    ids: @mutable [|prefix|::IdentitySlot],
+    identity_slots: @mutable [|prefix|::IdentitySlot],
     verification: @mutable |verify|::VerificationState
 ) -> SavedInspection
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: SavedInspection = match alloc_manifest_scratch(nonempty(artifact.length), nonempty(ids.length)) {
+    let outcome: SavedInspection = match alloc_manifest_scratch(nonempty(artifact.length), nonempty(identity_slots.length)) {
         ManifestScratchOutcome::Failed ->
             SavedInspection::Malformed {
                 reason: |inspection|::ModuleInspection::InvalidCatalog { status: 0u8, failed_section: 0u8, failed_offset: 0u64 }
@@ -1473,9 +1495,9 @@ machine inspect_saved_input(
             let inspected: |verify|::ManifestInspection = |verify|::inspect_artifact_manifest_with_slots(
                 artifact,
                 |closed|::default_load_limits(),
-                ids,
-                |dyn|::as_mut_slice::<u8>(@mutable mscratch.decl),
-                |dyn|::as_mut_slice::<|evidence|::GoalLink>(@mutable mscratch.goals),
+                identity_slots,
+                |dynamic_buffer|::as_mut_slice::<u8>(@mutable mscratch.decl),
+                |dynamic_buffer|::as_mut_slice::<|evidence|::GoalLink>(@mutable mscratch.goals),
                 verification
             );
             release_manifest_scratch(move mscratch);

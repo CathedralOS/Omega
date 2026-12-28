@@ -80,7 +80,7 @@ machine unsigned(
 
 // A missing cell in a native locator is not an implicit zero byte.
 machine copy(
-    vm: @|storage|::InterpreterState,
+    interpreter: @|storage|::InterpreterState,
     root: u64,
     path: |storage|::PathKey,
     bytes: @mutable [u8],
@@ -92,12 +92,12 @@ machine copy(
     let outcome: bool8 = match index == bytes.length {
         true -> true,
         false -> {
-            let cell: |storage|::ScalarLookupResult = |storage|::cell_get(vm, root, |storage|::path_append(path, |storage|::SEG_KIND_INDEX, index));
+            let cell: |storage|::ScalarLookupResult = |storage|::cell_get(interpreter, root, |storage|::path_append(path, |storage|::SEG_KIND_INDEX, index));
             match {
                 !cell.found || !unsigned(cell.val, 8) || cell.val.lo > 255 -> false,
                 _ -> {
                     bytes[index] = cell.val.lo as u8;
-                    copy(vm, root, path, bytes, index + 1)
+                    copy(interpreter, root, path, bytes, index + 1)
                 }
             }
         }
@@ -109,7 +109,7 @@ machine part(
     semantic: @[u8],
     identities: @[|prefix|::IdentitySlot],
     records: @[|catalog|::StructuralRow],
-    vm: @|storage|::InterpreterState,
+    interpreter: @|storage|::InterpreterState,
     payload: Payload,
     name: @[u8],
     bytes: @mutable [u8],
@@ -119,7 +119,7 @@ machine part(
     let id: u64 = structural(field);
     let outcome: bool8 = match field {
         |catalog|::NamedField::Found { value } -> {
-            let shape: |storage|::ArrayShape = |storage|::lookup_array_shape(vm, id);
+            let shape: |storage|::ArrayShape = |storage|::lookup_array_shape(interpreter, id);
             match {
                 id == 0 || shape.extent != span.len || !byte_type(semantic, records, shape.element, 0) -> false,
                 span.offset > bytes.length || span.len > bytes.length - span.offset -> false,
@@ -127,7 +127,7 @@ machine part(
                     // Structural children include the case in their path.
                     let base: |storage|::PathKey = |storage|::path_append(payload.owner, |storage|::SEG_KIND_CASE, payload.case_id);
                     let path: |storage|::PathKey = |storage|::path_append(base, |storage|::SEG_KIND_FIELD, value.header.identity as u64);
-                    copy(vm, payload.root, path, @mutable bytes[span.offset..span.offset + span.len], 0)
+                    copy(interpreter, payload.root, path, @mutable bytes[span.offset..span.offset + span.len], 0)
                 }
             }
         },
@@ -139,13 +139,13 @@ machine part(
 machine ordinal(
     semantic: @[u8],
     identities: @[|prefix|::IdentitySlot],
-    vm: @|storage|::InterpreterState,
+    interpreter: @|storage|::InterpreterState,
     payload: Payload
 ) -> u64 {
     let outcome: u64 = match |catalog|::find_case_field(semantic, identities, payload.selected, "ordinal") {
         |catalog|::NamedField::Found { value } -> {
             let member: |storage|::PathKey = |storage|::path_append(payload.owner, |storage|::SEG_KIND_CASE_FIELD, value.header.identity as u64);
-            let cell: |storage|::ScalarLookupResult = |storage|::cell_get(vm, payload.root, member);
+            let cell: |storage|::ScalarLookupResult = |storage|::cell_get(interpreter, payload.root, member);
             match {
                 value.header.relevance != |fields|::TAG_RELEVANCE_RELEVANT || value.header.has_inline_carrier || !cell.found || !unsigned(cell.val, 16) -> 0,
                 _ ->
@@ -228,7 +228,7 @@ machine parts(
     semantic: @[u8],
     identities: @[|prefix|::IdentitySlot],
     records: @[|catalog|::StructuralRow],
-    vm: @|storage|::InterpreterState,
+    interpreter: @|storage|::InterpreterState,
     payload: Payload,
     widths: |decoder|::LocatorWidths,
     bytes: @mutable [u8],
@@ -251,12 +251,12 @@ machine parts(
     let count: |decoder|::LocatorSpan = |decoder|::LocatorSpan { offset: right.offset +| widths.w1, len: widths.w2 };
     let invalid: |decoder|::DecodedImportLocator = |decoder|::DecodedImportLocator { status: |decoder|::LOC_ERR_WIDTH_MISMATCH, .. };
     let outcome: |decoder|::DecodedImportLocator = match {
-        tag == 255 || !part(semantic, identities, records, vm, payload, first, bytes, left) -> invalid,
-        tag != |decoder|::IMPORT_PE_BY_ORDINAL && !part(semantic, identities, records, vm, payload, second, bytes, right) -> invalid,
-        tag == |decoder|::IMPORT_ELF_VERSIONED && !part(semantic, identities, records, vm, payload, "version", bytes, count) -> invalid,
+        tag == 255 || !part(semantic, identities, records, interpreter, payload, first, bytes, left) -> invalid,
+        tag != |decoder|::IMPORT_PE_BY_ORDINAL && !part(semantic, identities, records, interpreter, payload, second, bytes, right) -> invalid,
+        tag == |decoder|::IMPORT_ELF_VERSIONED && !part(semantic, identities, records, interpreter, payload, "version", bytes, count) -> invalid,
         _ -> {
             let number: u64 = match tag == |decoder|::IMPORT_PE_BY_ORDINAL {
-                true -> ordinal(semantic, identities, vm, payload),
+                true -> ordinal(semantic, identities, interpreter, payload),
                 false -> 0
             };
             |decoder|::decode_native_locator(|decoder|::BINDING_DLL_IMPORT, tag, widths, false, number, bytes, left, right, count)
@@ -318,14 +318,14 @@ machine export_parts(
     semantic: @[u8],
     identities: @[|prefix|::IdentitySlot],
     records: @[|catalog|::StructuralRow],
-    vm: @|storage|::InterpreterState,
+    interpreter: @|storage|::InterpreterState,
     payload: Payload,
     widths: |decoder|::LocatorWidths,
     bytes: @mutable [u8],
     start: u64
 ) -> |decoder|::DecodedExportLocator {
     let tag: u8 = export_kind(semantic, identities, payload.selected);
-    let sym_field: @[u8] = match tag {
+    let symbol_field: @[u8] = match tag {
         |decoder|::EXPORT_PE_BY_NAME -> "export",
         |decoder|::EXPORT_PE_BY_ORDINAL -> "export",
         |decoder|::EXPORT_WASM_EXPORT -> "name",
@@ -336,12 +336,12 @@ machine export_parts(
     let count: |decoder|::LocatorSpan = |decoder|::LocatorSpan { offset: right.offset +| widths.w1, len: widths.w2 };
     let invalid: |decoder|::DecodedExportLocator = |decoder|::DecodedExportLocator { status: |decoder|::LOC_ERR_WIDTH_MISMATCH, .. };
     let outcome: |decoder|::DecodedExportLocator = match {
-        tag == 255 || !part(semantic, identities, records, vm, payload, sym_field, bytes, left) -> invalid,
-        tag == |decoder|::EXPORT_ELF_VERSIONED && !part(semantic, identities, records, vm, payload, "version", bytes, right) -> invalid,
-        tag != |decoder|::EXPORT_WASM_EXPORT && !part(semantic, identities, records, vm, payload, "section", bytes, count) -> invalid,
+        tag == 255 || !part(semantic, identities, records, interpreter, payload, symbol_field, bytes, left) -> invalid,
+        tag == |decoder|::EXPORT_ELF_VERSIONED && !part(semantic, identities, records, interpreter, payload, "version", bytes, right) -> invalid,
+        tag != |decoder|::EXPORT_WASM_EXPORT && !part(semantic, identities, records, interpreter, payload, "section", bytes, count) -> invalid,
         _ -> {
             let number: u64 = match tag == |decoder|::EXPORT_PE_BY_ORDINAL {
-                true -> ordinal(semantic, identities, vm, payload),
+                true -> ordinal(semantic, identities, interpreter, payload),
                 false -> 0
             };
             |decoder|::decode_foreign_export_locator(tag, widths, false, number, bytes, left, right, count)

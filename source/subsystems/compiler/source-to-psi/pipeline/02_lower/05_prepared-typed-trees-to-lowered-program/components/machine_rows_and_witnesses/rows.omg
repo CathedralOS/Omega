@@ -194,9 +194,9 @@ public machine abandon_row(
 {
     match table.len > 0u64 && table.len == machine_id {
         true -> {
-            let last_idx: u64 = table.len - 1u64;
-            table.rows[last_idx] = empty_row();
-            table.len = last_idx;
+            let last_index: u64 = table.len - 1u64;
+            table.rows[last_index] = empty_row();
+            table.len = last_index;
         },
         false -> {}
     };
@@ -227,11 +227,11 @@ machine find_existing_loop(
     let outcome: u64 = match index >= table.len {
         true -> 0u64,
         false -> {
-            let id: u64 = index + 1u64;
+            let entry_id: u64 = index + 1u64;
             let row: ReservedRow = table.rows[index];
-            let ok: bool8 = id != implementation_body && row.symbol == symbol && row.complete && (!is_open_template || row.is_applied_root);
-            match ok {
-                true -> id,
+            let check_passed: bool8 = entry_id != implementation_body && row.symbol == symbol && row.complete && (!is_open_template || row.is_applied_root);
+            match check_passed {
+                true -> entry_id,
                 false -> find_existing_loop(table, index + 1u64, symbol, implementation_body, is_open_template)
             }
         }

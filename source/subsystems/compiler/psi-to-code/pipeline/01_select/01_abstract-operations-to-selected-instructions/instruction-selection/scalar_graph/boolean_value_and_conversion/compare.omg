@@ -1,12 +1,12 @@
 use {arithmetic_policies_and_shifts}/integer_carrier.omg as word;
-use {native_abstract_operations}/abstract_operation_program.omg as ir;
+use {native_abstract_operations}/abstract_operation_program.omg;
 use {native_selected_instructions}/selected_instruction_program.omg as selected;
 use boolean_value_and_conversion.omg as boolean;
 
 // Like boolean_value.rs, keep both carriers until we select the value
 // sequence. All temporary values die at the end of this comparison.
 public machine select_comparison(
-    operation: @|ir|::AbstractOperationEntry,
+    operation: @|abstract_operation_program|::AbstractOperationEntry,
     first_temp: u64,
     program: @mutable |selected|::SelectedInstructionProgram,
     si_functions: @mutable [|selected|::SelectedFunctionEntry],
@@ -25,17 +25,18 @@ public machine select_comparison(
     requires si_arg_vregs.length == |selected|::MAX_SELECTED_INSTRUCTIONS
     requires si_arg_param_bits.length == |selected|::MAX_SELECTED_INSTRUCTIONS
 {
-    let pair: |ir|::ScalarComparison = operation.comparison;
+    let pair: |abstract_operation_program|::ScalarComparison = operation.comparison;
     let pred: u64 = pair.predicate as u64;
-    let left_signed: bool8 = |ir|::signed_integer(pair.left_type);
-    let right_signed: bool8 = |ir|::signed_integer(pair.right_type);
+    let left_signed: bool8 = |abstract_operation_program|::signed_integer(pair.left_type);
+    let right_signed: bool8 = |abstract_operation_program|::signed_integer(pair.right_type);
     let result: u64 = operation.result_value_id;
     let outcome: u32 = match {
-        !|ir|::valid_comparison(pair, operation.result_scalar_type, operation.has_immediate) -> |selected|::SELECT_REFUSAL_INVALID_COMPARE,
+        !|abstract_operation_program|::valid_comparison(pair, operation.result_scalar_type, operation.has_immediate) ->
+            |selected|::SELECT_REFUSAL_INVALID_COMPARE,
         operation.has_immediate -> {
             let plan: |boolean|::ImmediateComparePlan = |boolean|::plan_immediate_compare(
                 pred,
-                |ir|::is_integer(pair.left_type),
+                |abstract_operation_program|::is_integer(pair.left_type),
                 left_signed,
                 true,
                 operation.immediate_magnitude,
@@ -283,13 +284,13 @@ public machine registers(
 
 machine compare(
     program: @mutable |selected|::SelectedInstructionProgram,
-    si_functions: @mutable [|selected|::SelectedFunctionEntry],
-    si_blocks: @mutable [|selected|::SelectedBlockEntry],
-    si_instructions: @mutable [|selected|::SelectedInstructionEntry],
-    si_terminators: @mutable [|selected|::SelectedTerminatorEntry],
+    selected_functions: @mutable [|selected|::SelectedFunctionEntry],
+    selected_blocks: @mutable [|selected|::SelectedBlockEntry],
+    selected_instructions: @mutable [|selected|::SelectedInstructionEntry],
+    selected_terminators: @mutable [|selected|::SelectedTerminatorEntry],
     si_trapping: @mutable [|selected|::TrappingInteger],
-    si_arg_vregs: @mutable [u64],
-    si_arg_param_bits: @mutable [u16],
+    selected_argument_virtual_registers: @mutable [u64],
+    selected_argument_parameter_bits: @mutable [u16],
     opcode: u8,
     result: u64,
     left: u64,
@@ -297,13 +298,13 @@ machine compare(
     immediate: u64,
     condition: u64
 ) -> bool8
-    requires si_functions.length == |selected|::MAX_SELECTED_FUNCTIONS
-    requires si_blocks.length == |selected|::MAX_SELECTED_BLOCKS
-    requires si_instructions.length == |selected|::MAX_SELECTED_INSTRUCTIONS
-    requires si_terminators.length == |selected|::MAX_SELECTED_BLOCKS
+    requires selected_functions.length == |selected|::MAX_SELECTED_FUNCTIONS
+    requires selected_blocks.length == |selected|::MAX_SELECTED_BLOCKS
+    requires selected_instructions.length == |selected|::MAX_SELECTED_INSTRUCTIONS
+    requires selected_terminators.length == |selected|::MAX_SELECTED_BLOCKS
     requires si_trapping.length == |selected|::MAX_SELECTED_TRAPPING
-    requires si_arg_vregs.length == |selected|::MAX_SELECTED_INSTRUCTIONS
-    requires si_arg_param_bits.length == |selected|::MAX_SELECTED_INSTRUCTIONS
+    requires selected_argument_virtual_registers.length == |selected|::MAX_SELECTED_INSTRUCTIONS
+    requires selected_argument_parameter_bits.length == |selected|::MAX_SELECTED_INSTRUCTIONS
 {
     let materialize: u8 = (condition & 255) as u8;
     let outcome: bool8 = match result < |selected|::MAX_SELECTED_VREGS && left < |selected|::MAX_SELECTED_VREGS && right < |selected|::MAX_SELECTED_VREGS {
@@ -324,10 +325,20 @@ machine compare(
                         auxiliary_kind: materialize,
                         ..
                     };
-                    |word|::append(program, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, @alpha_cmp)
+                    |word|::append(
+                        program,
+                        selected_functions,
+                        selected_blocks,
+                        selected_instructions,
+                        selected_terminators,
+                        si_trapping,
+                        selected_argument_virtual_registers,
+                        selected_argument_parameter_bits,
+                        @alpha_cmp
+                    )
                 },
                 false -> {
-                    let cmp_inst: |selected|::SelectedInstructionEntry = |selected|::SelectedInstructionEntry {
+                    let comparison_instruction: |selected|::SelectedInstructionEntry = |selected|::SelectedInstructionEntry {
                         opcode: opcode,
                         register_class: |selected|::SEL_REG_CLASS_FLAGS,
                         source_left_vreg: left as u16,
@@ -336,7 +347,7 @@ machine compare(
                         writes_flags: true,
                         ..
                     };
-                    let mat_inst: |selected|::SelectedInstructionEntry = |selected|::SelectedInstructionEntry {
+                    let mat_instruction: |selected|::SelectedInstructionEntry = |selected|::SelectedInstructionEntry {
                         opcode: |selected|::SEL_OP_MAT_BOOL,
                         register_class: |selected|::SEL_REG_CLASS_GPR64,
                         destination_vreg: result as u16,
@@ -344,17 +355,26 @@ machine compare(
                         reads_flags: true,
                         ..
                     };
-                    |word|::append(program, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, @cmp_inst)
-                        && |word|::append(
+                    |word|::append(
                         program,
-                        si_functions,
-                        si_blocks,
-                        si_instructions,
-                        si_terminators,
+                        selected_functions,
+                        selected_blocks,
+                        selected_instructions,
+                        selected_terminators,
                         si_trapping,
-                        si_arg_vregs,
-                        si_arg_param_bits,
-                        @mat_inst
+                        selected_argument_virtual_registers,
+                        selected_argument_parameter_bits,
+                        @comparison_instruction
+                    ) && |word|::append(
+                        program,
+                        selected_functions,
+                        selected_blocks,
+                        selected_instructions,
+                        selected_terminators,
+                        si_trapping,
+                        selected_argument_virtual_registers,
+                        selected_argument_parameter_bits,
+                        @mat_instruction
                     )
                 }
             }

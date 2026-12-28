@@ -1233,7 +1233,7 @@ fn analyze_observations_in_storage(
         }
         joins.extend(
             entries
-                .chunk_by(|a, b| a == b)
+                .chunk_by(|left_membership, right_membership| left_membership == right_membership)
                 .filter(|incoming| incoming.len() > 1)
                 .map(|incoming| (incoming[0], 0)),
         );
@@ -1690,39 +1690,39 @@ mod pending_positions_tests {
 
     #[test]
     fn pending_positions_deduplicates_and_pops_in_ascending_order() {
-        let b0 = BlockId::new(1).unwrap();
-        let b1 = BlockId::new(2).unwrap();
-        let b2 = BlockId::new(3).unwrap();
-        let mut pending = PendingPositions::with_entry((b2, 1));
-        pending.insert((b0, 3));
-        pending.insert((b0, 1));
-        pending.insert((b0, 3));
-        pending.insert((b1, 0));
+        let first_block = BlockId::new(1).unwrap();
+        let second_block = BlockId::new(2).unwrap();
+        let third_block = BlockId::new(3).unwrap();
+        let mut pending = PendingPositions::with_entry((third_block, 1));
+        pending.insert((first_block, 3));
+        pending.insert((first_block, 1));
+        pending.insert((first_block, 3));
+        pending.insert((second_block, 0));
 
-        assert_eq!(pending.pop_first(), Some((b0, 1)));
+        assert_eq!(pending.pop_first(), Some((first_block, 1)));
         // Re-inserting a popped position succeeds.
-        pending.insert((b0, 1));
-        assert_eq!(pending.pop_first(), Some((b0, 1)));
-        assert_eq!(pending.pop_first(), Some((b0, 3)));
-        assert_eq!(pending.pop_first(), Some((b1, 0)));
-        assert_eq!(pending.pop_first(), Some((b2, 1)));
+        pending.insert((first_block, 1));
+        assert_eq!(pending.pop_first(), Some((first_block, 1)));
+        assert_eq!(pending.pop_first(), Some((first_block, 3)));
+        assert_eq!(pending.pop_first(), Some((second_block, 0)));
+        assert_eq!(pending.pop_first(), Some((third_block, 1)));
         assert_eq!(pending.pop_first(), None);
     }
 
     #[test]
     fn unsatisfied_calls_selects_earliest_position_after_updates() {
-        let b0 = BlockId::new(1).unwrap();
-        let b1 = BlockId::new(2).unwrap();
+        let first_block = BlockId::new(1).unwrap();
+        let second_block = BlockId::new(2).unwrap();
         let mut map: PositionMap<Option<u64>> = PositionMap::new();
-        map.insert((b1, 2), Some(22));
-        map.insert((b0, 1), Some(11));
-        map.insert((b0, 4), Some(14));
+        map.insert((second_block, 2), Some(22));
+        map.insert((first_block, 1), Some(11));
+        map.insert((first_block, 4), Some(14));
         // Overwriting earliest entry with None clears it so next earliest wins.
-        map.insert((b0, 1), None);
+        map.insert((first_block, 1), None);
         let earliest = map
             .entries()
             .filter_map(|(pos, site)| site.map(|site| (pos, site)))
             .min_by_key(|&(pos, _)| pos);
-        assert_eq!(earliest, Some(((b0, 4), 14)));
+        assert_eq!(earliest, Some(((first_block, 4), 14)));
     }
 }

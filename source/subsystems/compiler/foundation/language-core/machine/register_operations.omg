@@ -2,7 +2,7 @@ use {omega}/language/core/collections/slice.omg as slice_ops;
 // 1:1 port of `source-rust/subsystems/compiler/foundation/language-core/src/inline_assembly/register_operations/register_operations.rs`
 // and the architectural x86-64 hardware-entry/privilege/fxsave contracts and register/fence enums from `inline_assembly.rs`.
 
-use language-core/machine/scratch_registers.omg as sr;
+use language-core/machine/scratch_registers.omg;
 
 machine bytes_eq(
     left_slice: @[u8],
@@ -95,8 +95,8 @@ public machine sysreg_target_applicability(
     reaches none
 {
     transition id >= SYSREG_RFLAGS && id <= SYSREG_CR4 {
-        true -> |sr|::ASM_TARGET_X86_64,
-        false -> |sr|::ASM_TARGET_AARCH64
+        true -> |scratch_registers|::ASM_TARGET_X86_64,
+        false -> |scratch_registers|::ASM_TARGET_AARCH64
     }
 }
 
@@ -694,15 +694,15 @@ public machine regop_target_applicability(
     let outcome: u8 = match operation.kind {
         3u8 ->
             match operation.sub >= FENCE_AARCH64_LOAD {
-                true -> |sr|::ASM_TARGET_AARCH64,
-                false -> |sr|::ASM_TARGET_X86_64
+                true -> |scratch_registers|::ASM_TARGET_AARCH64,
+                false -> |scratch_registers|::ASM_TARGET_X86_64
             },
         4u8 -> sysreg_target_applicability(operation.sub),
         5u8 -> sysreg_target_applicability(operation.sub),
-        24u8 -> |sr|::ASM_TARGET_ANY,
-        25u8 -> |sr|::ASM_TARGET_ANY,
-        27u8 -> |sr|::ASM_TARGET_AARCH64,
-        _ -> |sr|::ASM_TARGET_X86_64
+        24u8 -> |scratch_registers|::ASM_TARGET_ANY,
+        25u8 -> |scratch_registers|::ASM_TARGET_ANY,
+        27u8 -> |scratch_registers|::ASM_TARGET_AARCH64,
+        _ -> |scratch_registers|::ASM_TARGET_X86_64
     };
     outcome
 }

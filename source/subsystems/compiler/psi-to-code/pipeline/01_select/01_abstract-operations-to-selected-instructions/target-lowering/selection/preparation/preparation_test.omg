@@ -4,7 +4,7 @@ use native_geometry_and_bindings.omg as geometry_bindings;
 use legalization_and_projection.omg as legalization_projection;
 use invariant_block_params.omg as invariant_parameters;
 use source_publication.omg;
-use preparation.omg as pep;
+use preparation.omg;
 
 public data PreparationTestBuffers {
     legalized_indices: [|geometry_bindings|::LegalizedIndexRow; 8];
@@ -2881,7 +2881,7 @@ public machine test_invariant_block_params_early_exit_without_non_entry_params(
     crashes? Trap
 {
     let edges: [|invariant_parameters|::CfgEdge; 1] = [|invariant_parameters|::CfgEdge { edge_identifier: 1u32, from_block: 0u64, to_block: 1u64, is_case_edge: false }];
-    let entry_only_params: [|invariant_parameters|::BlockParameterDeclaration; 2] = [
+    let entry_only_parameters: [|invariant_parameters|::BlockParameterDeclaration; 2] = [
         |invariant_parameters|::BlockParameterDeclaration {
             parameter_identifier: 10u32,
             contract_hash: 1u64,
@@ -2900,7 +2900,7 @@ public machine test_invariant_block_params_early_exit_without_non_entry_params(
     ];
     let empty_bindings: [|invariant_parameters|::EdgeBindingRow; 1] = [|invariant_parameters|::EdgeBindingRow { edge_identifier: 0u32, predecessor_block: 0u64, target_block: 0u64, parameter_identifier: 0u32, argument_identifier: 0u32, path_empty: true, indices_empty: true, access_matches: true }];
     let empty_copies: [|invariant_parameters|::SameBlockCopyRow; 1] = [|invariant_parameters|::SameBlockCopyRow { block_index: 0u64, destination_place: 0u32, source_place: 0u32, type_hash: 0u64, is_transparent_shared_view: false }];
-    let empty_defs: [|invariant_parameters|::DefinitionSiteRow; 1] = [|invariant_parameters|::DefinitionSiteRow { identifier: 0u32, block_index: 0u64, contract_hash: 0u64, root_compatible: false }];
+    let empty_definitions: [|invariant_parameters|::DefinitionSiteRow; 1] = [|invariant_parameters|::DefinitionSiteRow { identifier: 0u32, block_index: 0u64, contract_hash: 0u64, root_compatible: false }];
     let empty_uses: [|invariant_parameters|::ParameterUseRow; 1] = [|invariant_parameters|::ParameterUseRow { identifier: 0u32, use_block: 0u64, is_supported_use: true }];
 
     // Zero parameters: returns (0, 0) immediately without computing CFG dominance.
@@ -2910,13 +2910,13 @@ public machine test_invariant_block_params_early_exit_without_non_entry_params(
         0u64,
         @edges[..],
         1u64,
-        @entry_only_params[..],
+        @entry_only_parameters[..],
         0u64,
         @empty_bindings[..],
         0u64,
         @empty_copies[..],
         0u64,
-        @empty_defs[..],
+        @empty_definitions[..],
         0u64,
         @empty_uses[..],
         0u64,
@@ -2940,13 +2940,13 @@ public machine test_invariant_block_params_early_exit_without_non_entry_params(
         0u64,
         @edges[..],
         1u64,
-        @entry_only_params[..],
+        @entry_only_parameters[..],
         2u64,
         @empty_bindings[..],
         0u64,
         @empty_copies[..],
         0u64,
-        @empty_defs[..],
+        @empty_definitions[..],
         0u64,
         @empty_uses[..],
         0u64,
@@ -2975,8 +2975,8 @@ public machine test_invariant_block_params_early_exit_without_non_entry_params(
         }
     ];
     let zero_direct_esc: [bool8; 3] = [false, false, false];
-    mutable zero_esc_out: [bool8; 3];
-    mutable zero_ret_out: [bool8; 3];
+    mutable zero_esc_output: [bool8; 3];
+    mutable zero_ret_output: [bool8; 3];
     mutable zero_counts: [u32; 3];
     mutable zero_offsets: [u32; 4];
     mutable zero_targets: [u32; 2];
@@ -2986,15 +2986,15 @@ public machine test_invariant_block_params_early_exit_without_non_entry_params(
         @zero_direct_esc[..],
         @call_edges[..],
         2u64,
-        @mutable zero_esc_out[..],
-        @mutable zero_ret_out[..],
+        @mutable zero_esc_output[..],
+        @mutable zero_ret_output[..],
         @mutable zero_counts[..],
         @mutable zero_offsets[..],
         @mutable zero_targets[..],
         @mutable zero_worklist[..]
     ));
-    require_true(!zero_esc_out[0u64] && !zero_esc_out[1u64] && !zero_esc_out[2u64]);
-    require_true(!zero_ret_out[0u64] && !zero_ret_out[1u64] && !zero_ret_out[2u64]);
+    require_true(!zero_esc_output[0u64] && !zero_esc_output[1u64] && !zero_esc_output[2u64]);
+    require_true(!zero_ret_output[0u64] && !zero_ret_output[1u64] && !zero_ret_output[2u64]);
 
     // O(B)-space dominator-tree Euler tour `(tin, tout)` agrees with bitset dominance
     // on diamond + loop + unreachable block (0 -> {1, 2}, 1 -> 3, 2 -> 3, 3 -> 4, 5 unreachable).
@@ -3116,7 +3116,7 @@ public machine test_read_only_csr_bfs_and_kahn_aggregate_worklist(
     let no_esc: [bool8; 4] = [false, false, false, false];
     let esc_m2: [bool8; 4] = [false, false, true, false];
 
-    let ok_csr: bool8 = |pep|::prep_verify_read_only_alias_closure_csr(
+    let ok_csr: bool8 = |preparation|::prep_verify_read_only_alias_closure_csr(
         0u32,
         false,
         1u64,
@@ -3157,7 +3157,7 @@ public machine test_read_only_csr_bfs_and_kahn_aggregate_worklist(
             ..
         }
     ];
-    let esc_csr: bool8 = |pep|::prep_verify_read_only_alias_closure_csr(
+    let esc_csr: bool8 = |preparation|::prep_verify_read_only_alias_closure_csr(
         0u32,
         false,
         1u64,
@@ -3196,7 +3196,7 @@ public machine test_read_only_csr_bfs_and_kahn_aggregate_worklist(
             ..
         }
     ];
-    let ov_csr: bool8 = |pep|::prep_verify_read_only_alias_closure_csr(
+    let ov_csr: bool8 = |preparation|::prep_verify_read_only_alias_closure_csr(
         0u32,
         false,
         1u64,
@@ -3253,7 +3253,7 @@ public machine test_read_only_csr_bfs_and_kahn_aggregate_worklist(
     // 5. Negative twin: alias transfer from root 0 into out-of-range target_place (>= place_count)
     //    MUST fail closed instead of skipping tracking and accepting as read-only.
     let oob_target_events: [|source_publication|::PlaceUseEvent; 1] = [|source_publication|::PlaceUseEvent { operation_index: 20u64, event_kind: |source_publication|::PLACE_EVENT_DERIVE_VIEW_OR_REFERENCE, place_identifier: 0u32, target_place: 9u32, has_target_place: true, access_is_shared: true, access_is_mutable_borrow: false, store_is_vacant_whole_owned_transfer: false, target_is_shared_borrow: true, target_is_arrival_parameter: false, callee_is_known_machine: false, callee_index: 0u64 }];
-    require_true(!|pep|::prep_verify_read_only_alias_closure_csr(
+    require_true(!|preparation|::prep_verify_read_only_alias_closure_csr(
         0u32,
         false,
         1u64,
@@ -3325,7 +3325,7 @@ public machine test_dominator_euler_into_above_cap_dirty_scratch_and_fail_closed
     mutable stack_nodes: [u64; 24];
     mutable stack_cursors: [u64; 24];
 
-    require_true(|pep|::prep_build_dominator_euler_from_idom_into(
+    require_true(|preparation|::prep_build_dominator_euler_from_idom_into(
         24u64,
         0u64,
         @idoms[..],
@@ -3338,16 +3338,16 @@ public machine test_dominator_euler_into_above_cap_dirty_scratch_and_fail_closed
         @mutable stack_nodes[..],
         @mutable stack_cursors[..]
     ));
-    require_true(|pep|::prep_euler_slices_dominates(24u64, @reachable[..], @tin[..], @tout[..], 0u64, 19u64));
-    require_true(|pep|::prep_euler_slices_dominates(24u64, @reachable[..], @tin[..], @tout[..], 5u64, 19u64));
-    require_true(|pep|::prep_euler_slices_dominates(24u64, @reachable[..], @tin[..], @tout[..], 20u64, 21u64));
-    require_true(!|pep|::prep_euler_slices_dominates(24u64, @reachable[..], @tin[..], @tout[..], 1u64, 21u64));
-    require_true(!|pep|::prep_euler_slices_dominates(24u64, @reachable[..], @tin[..], @tout[..], 0u64, 22u64));
-    require_true(!|pep|::prep_euler_slices_dominates(24u64, @reachable[..], @tin[..], @tout[..], 23u64, 23u64));
+    require_true(|preparation|::prep_euler_slices_dominates(24u64, @reachable[..], @tin[..], @tout[..], 0u64, 19u64));
+    require_true(|preparation|::prep_euler_slices_dominates(24u64, @reachable[..], @tin[..], @tout[..], 5u64, 19u64));
+    require_true(|preparation|::prep_euler_slices_dominates(24u64, @reachable[..], @tin[..], @tout[..], 20u64, 21u64));
+    require_true(!|preparation|::prep_euler_slices_dominates(24u64, @reachable[..], @tin[..], @tout[..], 1u64, 21u64));
+    require_true(!|preparation|::prep_euler_slices_dominates(24u64, @reachable[..], @tin[..], @tout[..], 0u64, 22u64));
+    require_true(!|preparation|::prep_euler_slices_dominates(24u64, @reachable[..], @tin[..], @tout[..], 23u64, 23u64));
 
     // Undersized scratch fails closed (returns false and zeroes reachable/tin/tout).
     mutable tiny_stack: [u64; 4];
-    require_true(!|pep|::prep_build_dominator_euler_from_idom_into(
+    require_true(!|preparation|::prep_build_dominator_euler_from_idom_into(
         24u64,
         0u64,
         @idoms[..],
@@ -3361,7 +3361,7 @@ public machine test_dominator_euler_into_above_cap_dirty_scratch_and_fail_closed
         @mutable stack_cursors[..]
     ));
     require_true(!reachable[0u64] && tin[0u64] == 0u64 && tout[0u64] == 0u64);
-    require_true(!|pep|::prep_euler_slices_dominates(24u64, @reachable[..], @tin[..], @tout[..], 0u64, 0u64));
+    require_true(!|preparation|::prep_euler_slices_dominates(24u64, @reachable[..], @tin[..], @tout[..], 0u64, 0u64));
 
     test_buffers.dominator_masks[0u64] = 0u64;
 
@@ -3414,83 +3414,83 @@ public machine test_unbounded_csr_shared_borrow_escape_analysis(
         is_invoke_no_normal: true
     };
 
-    mutable escaping_out: [bool8; 80];
-    mutable returned_out: [bool8; 80];
+    mutable escaping_output: [bool8; 80];
+    mutable returned_output: [bool8; 80];
     mutable counts: [u32; 80];
     mutable offsets: [u32; 81];
     mutable targets: [u32; 73];
     mutable worklist: [u32; 80];
-    require_true(|pep|::prep_analyze_shared_borrow_escapes_csr(
+    require_true(|preparation|::prep_analyze_shared_borrow_escapes_csr(
         80u64,
         @direct_esc[..],
         @edges[..],
         73u64,
-        @mutable escaping_out[..],
-        @mutable returned_out[..],
+        @mutable escaping_output[..],
+        @mutable returned_output[..],
         @mutable counts[..],
         @mutable offsets[..],
         @mutable targets[..],
         @mutable worklist[..]
     ));
-    require_true(check_bool_range(@escaping_out[..], 0u64, 71u64, true));
-    require_true(check_bool_range(@returned_out[..], 0u64, 71u64, true));
-    require_true(!escaping_out[71u64] && returned_out[71u64]);
-    require_true(!escaping_out[72u64] && !returned_out[72u64]);
-    require_true(escaping_out[73u64] && returned_out[73u64]);
-    require_true(check_bool_range(@escaping_out[..], 74u64, 80u64, false));
-    require_true(check_bool_range(@returned_out[..], 74u64, 80u64, false));
+    require_true(check_bool_range(@escaping_output[..], 0u64, 71u64, true));
+    require_true(check_bool_range(@returned_output[..], 0u64, 71u64, true));
+    require_true(!escaping_output[71u64] && returned_output[71u64]);
+    require_true(!escaping_output[72u64] && !returned_output[72u64]);
+    require_true(escaping_output[73u64] && returned_output[73u64]);
+    require_true(check_bool_range(@escaping_output[..], 74u64, 80u64, false));
+    require_true(check_bool_range(@returned_output[..], 74u64, 80u64, false));
 
     // 2. Fast-exit path: zero directly-escaping machines returns true with all false even with tiny targets scratch.
     mutable no_esc: [bool8; 80];
     mutable tiny_targets: [u32; 1];
-    require_true(|pep|::prep_analyze_shared_borrow_escapes_csr(
+    require_true(|preparation|::prep_analyze_shared_borrow_escapes_csr(
         80u64,
         @no_esc[..],
         @edges[..],
         73u64,
-        @mutable escaping_out[..],
-        @mutable returned_out[..],
+        @mutable escaping_output[..],
+        @mutable returned_output[..],
         @mutable counts[..],
         @mutable offsets[..],
         @mutable tiny_targets[..],
         @mutable worklist[..]
     ));
-    require_true(check_bool_range(@escaping_out[..], 0u64, 80u64, false));
-    require_true(check_bool_range(@returned_out[..], 0u64, 80u64, false));
+    require_true(check_bool_range(@escaping_output[..], 0u64, 80u64, false));
+    require_true(check_bool_range(@returned_output[..], 0u64, 80u64, false));
 
     // 3. Fail-closed negative twin: undersized targets scratch sets both outputs all true and returns false.
-    require_true(!|pep|::prep_analyze_shared_borrow_escapes_csr(
+    require_true(!|preparation|::prep_analyze_shared_borrow_escapes_csr(
         80u64,
         @direct_esc[..],
         @edges[..],
         73u64,
-        @mutable escaping_out[..],
-        @mutable returned_out[..],
+        @mutable escaping_output[..],
+        @mutable returned_output[..],
         @mutable counts[..],
         @mutable offsets[..],
         @mutable tiny_targets[..],
         @mutable worklist[..]
     ));
-    require_true(check_bool_range(@escaping_out[..], 0u64, 80u64, true));
-    require_true(check_bool_range(@returned_out[..], 0u64, 80u64, true));
+    require_true(check_bool_range(@escaping_output[..], 0u64, 80u64, true));
+    require_true(check_bool_range(@returned_output[..], 0u64, 80u64, true));
 
     // 4. Fail-closed negative twin: out-of-range edge endpoint fails closed (all true).
     mutable bad_edges: [|source_publication|::MachineCallEdge; 1];
     bad_edges[0u64] = |source_publication|::MachineCallEdge { callee_index: 99u64, .. };
-    require_true(!|pep|::prep_analyze_shared_borrow_escapes_csr(
+    require_true(!|preparation|::prep_analyze_shared_borrow_escapes_csr(
         80u64,
         @direct_esc[..],
         @bad_edges[..],
         1u64,
-        @mutable escaping_out[..],
-        @mutable returned_out[..],
+        @mutable escaping_output[..],
+        @mutable returned_output[..],
         @mutable counts[..],
         @mutable offsets[..],
         @mutable targets[..],
         @mutable worklist[..]
     ));
-    require_true(check_bool_range(@escaping_out[..], 0u64, 80u64, true));
-    require_true(check_bool_range(@returned_out[..], 0u64, 80u64, true));
+    require_true(check_bool_range(@escaping_output[..], 0u64, 80u64, true));
+    require_true(check_bool_range(@returned_output[..], 0u64, 80u64, true));
 
     test_buffers.dominator_masks[0u64] = 80u64;
 
@@ -3551,7 +3551,7 @@ public machine test_unbounded_u32_kahn_aggregates_and_read_only_alias_csr(
     mutable r_queue: [u32; 300];
     mutable resolved: [bool8; 300];
 
-    let partial_count: u64 = |pep|::prep_resolve_constant_aggregate_kahn_worklist_csr(
+    let partial_count: u64 = |preparation|::prep_resolve_constant_aggregate_kahn_worklist_csr(
         300u64,
         @dep_edges[..],
         299u64,
@@ -3565,7 +3565,7 @@ public machine test_unbounded_u32_kahn_aggregates_and_read_only_alias_csr(
     require_true(partial_count == 150u64 && resolved[0u64] && resolved[149u64] && !resolved[150u64] && !resolved[299u64]);
 
     eligible[150u64] = true;
-    let full_count: u64 = |pep|::prep_resolve_constant_aggregate_kahn_worklist_csr(
+    let full_count: u64 = |preparation|::prep_resolve_constant_aggregate_kahn_worklist_csr(
         300u64,
         @dep_edges[..],
         299u64,
@@ -3580,7 +3580,7 @@ public machine test_unbounded_u32_kahn_aggregates_and_read_only_alias_csr(
 
     // Fail-closed negative twin: OOB edge endpoint returns 0.
     dep_edges[10u64].waiter_candidate = 300u64;
-    require_true(|pep|::prep_resolve_constant_aggregate_kahn_worklist_csr(
+    require_true(|preparation|::prep_resolve_constant_aggregate_kahn_worklist_csr(
         300u64,
         @dep_edges[..],
         299u64,
@@ -3619,7 +3619,7 @@ public machine test_unbounded_u32_kahn_aggregates_and_read_only_alias_csr(
     mutable bfs_q: [u32; 280];
 
     // Positive: callee machine 75 does not escape -> entire 280-place alias closure is read-only.
-    require_true(|pep|::prep_verify_read_only_alias_closure_csr(
+    require_true(|preparation|::prep_verify_read_only_alias_closure_csr(
         0u32,
         false,
         1u64,
@@ -3644,7 +3644,7 @@ public machine test_unbounded_u32_kahn_aggregates_and_read_only_alias_csr(
 
     // Negative twin 1: marking machine 75 escaping rejects read-only pooling via 280-hop alias chain.
     esc_machines[75u64] = true;
-    require_true(!|pep|::prep_verify_read_only_alias_closure_csr(
+    require_true(!|preparation|::prep_verify_read_only_alias_closure_csr(
         0u32,
         false,
         1u64,
@@ -3669,7 +3669,7 @@ public machine test_unbounded_u32_kahn_aggregates_and_read_only_alias_csr(
 
     // Negative twin 2: callee_index >= machine_count (80) fails closed.
     events[279u64].callee_index = 80u64;
-    require_true(!|pep|::prep_verify_read_only_alias_closure_csr(
+    require_true(!|preparation|::prep_verify_read_only_alias_closure_csr(
         0u32,
         false,
         1u64,
@@ -3694,7 +3694,7 @@ public machine test_unbounded_u32_kahn_aggregates_and_read_only_alias_csr(
     // Negative twin 3: returning a shared borrow from machine 70 when ret_machines[70] is true fails closed.
     events[279u64].event_kind = 9u8;
     ret_machines[70u64] = true;
-    require_true(!|pep|::prep_verify_read_only_alias_closure_csr(
+    require_true(!|preparation|::prep_verify_read_only_alias_closure_csr(
         0u32,
         false,
         1u64,
@@ -3777,12 +3777,12 @@ public machine test_wired_all_preparation_entrypoints(
 
     // 1. invariant_block_params.omg (meet of identical zeroed entries stays equal)
     mutable le: |invariant_parameters|::LatticeEntry;
-    let m_out: |invariant_parameters|::LatticeEntry = |pep|::prep_lattice_meet(le, le);
+    let m_out: |invariant_parameters|::LatticeEntry = |preparation|::prep_lattice_meet(le, le);
     require_true(m_out.state == le.state);
 
     // 2. legalization_and_projection.omg (positive 64-bit vs fail-closed 0-bit)
-    let c64: u8 = |pep|::prep_physical_trapping_carrier(0u8, 64u16);
-    let c0: u8 = |pep|::prep_physical_trapping_carrier(0u8, 0u16);
+    let c64: u8 = |preparation|::prep_physical_trapping_carrier(0u8, 64u16);
+    let c0: u8 = |preparation|::prep_physical_trapping_carrier(0u8, 0u16);
     require_true(c64 != c0);
 
     // 3. native_geometry_and_bindings.omg (positive matching headers vs fail-closed mismatch)
@@ -3798,12 +3798,12 @@ public machine test_wired_all_preparation_entrypoints(
         function_count: 3u64,
         ..
     };
-    require_true(|pep|::prep_validate_source_custody_headers(h1, h1, h1));
-    require_true(!|pep|::prep_validate_source_custody_headers(h1, h2, h1));
+    require_true(|preparation|::prep_validate_source_custody_headers(h1, h1, h1));
+    require_true(!|preparation|::prep_validate_source_custody_headers(h1, h2, h1));
 
     // 4. source_publication.omg (positive align up vs fail-closed non-power-of-two/zero alignment)
-    let a_ok: |source_publication|::AlignResult = |pep|::prep_checked_align_up_u32(13u32, 8u32);
-    let a_bad: |source_publication|::AlignResult = |pep|::prep_checked_align_up_u32(13u32, 0u32);
+    let a_ok: |source_publication|::AlignResult = |preparation|::prep_checked_align_up_u32(13u32, 8u32);
+    let a_bad: |source_publication|::AlignResult = |preparation|::prep_checked_align_up_u32(13u32, 0u32);
     require_true(a_ok.ok && a_ok.aligned_offset == 16u32);
     require_true(!a_bad.ok);
 }
@@ -3943,48 +3943,48 @@ public machine test_core_resident_core_each_and_alpha_console_preparation(
     core_spec.home_type = 200u32;
     core_spec.result_type = 200u32;
     core_spec.source_variant = |legalization_projection|::CORE_RESIDENT_VALUE_COPY_BYTES;
-    require_true(|pep|::prep_project_core_resident_operation(@core_spec).ok);
+    require_true(|preparation|::prep_project_core_resident_operation(@core_spec).ok);
     // Negative twin: unknown CoreResidentValueSource variant fails closed
     core_spec.source_variant = 4u8;
-    require_true(!|pep|::prep_project_core_resident_operation(@core_spec).ok);
+    require_true(!|preparation|::prep_project_core_resident_operation(@core_spec).ok);
 
     core_spec.operation_kind = |legalization_projection|::OPERATION_KIND_CORE_RESIDENT_PROJECT;
     core_spec.source_variant = |legalization_projection|::CORE_RESIDENT_ADDR_SLICE;
-    require_true(|pep|::prep_project_core_resident_operation(@core_spec).ok);
+    require_true(|preparation|::prep_project_core_resident_operation(@core_spec).ok);
     core_spec.source_variant = 4u8;
-    require_true(!|pep|::prep_project_core_resident_operation(@core_spec).ok);
+    require_true(!|preparation|::prep_project_core_resident_operation(@core_spec).ok);
 
     core_spec.operation_kind = |legalization_projection|::OPERATION_KIND_ESTABLISH_RECORD;
     core_spec.is_core_each_noop = true;
     core_spec.result_byte_size = 0u32;
-    require_true(|pep|::prep_project_core_resident_operation(@core_spec).ok);
+    require_true(|preparation|::prep_project_core_resident_operation(@core_spec).ok);
     core_spec.result_byte_size = 8u32;
-    require_true(!|pep|::prep_project_core_resident_operation(@core_spec).ok);
+    require_true(!|preparation|::prep_project_core_resident_operation(@core_spec).ok);
 
     // 3. Invariant block-parameter audit & scalar operand remapping for CoreResident, CoreEach, and AlphaConsole
-    let store_copy_audit: |invariant_parameters|::InvariantCoreOpAuditOutcome = |pep|::prep_audit_core_op_invariant_block_params(
+    let store_copy_audit: |invariant_parameters|::InvariantCoreOpAuditOutcome = |preparation|::prep_audit_core_op_invariant_block_params(
         |invariant_parameters|::INVARIANT_OP_CORE_RESIDENT_STORE,
         |invariant_parameters|::INVARIANT_VALUE_COPY_BYTES
     );
     require_true(store_copy_audit.valid && !store_copy_audit.rejects_source_path && store_copy_audit.remapped_scalar_count == 3u8);
-    let store_struct_audit: |invariant_parameters|::InvariantCoreOpAuditOutcome = |pep|::prep_audit_core_op_invariant_block_params(
+    let store_struct_audit: |invariant_parameters|::InvariantCoreOpAuditOutcome = |preparation|::prep_audit_core_op_invariant_block_params(
         |invariant_parameters|::INVARIANT_OP_CORE_RESIDENT_STORE,
         |invariant_parameters|::INVARIANT_VALUE_STRUCTURAL
     );
     require_true(store_struct_audit.valid && store_struct_audit.rejects_source_path && store_struct_audit.remapped_scalar_count == 1u8);
-    let project_pinned_audit: |invariant_parameters|::InvariantCoreOpAuditOutcome = |pep|::prep_audit_core_op_invariant_block_params(
+    let project_pinned_audit: |invariant_parameters|::InvariantCoreOpAuditOutcome = |preparation|::prep_audit_core_op_invariant_block_params(
         |invariant_parameters|::INVARIANT_OP_CORE_RESIDENT_PROJECT,
         |invariant_parameters|::INVARIANT_ADDR_PINNED_FIELD
     );
     require_true(project_pinned_audit.valid && project_pinned_audit.rejects_source_path && project_pinned_audit.remapped_scalar_count == 0u8);
-    let each_noop_audit: |invariant_parameters|::InvariantCoreOpAuditOutcome = |pep|::prep_audit_core_op_invariant_block_params(
+    let each_noop_audit: |invariant_parameters|::InvariantCoreOpAuditOutcome = |preparation|::prep_audit_core_op_invariant_block_params(
         |invariant_parameters|::INVARIANT_OP_CORE_EACH_ESTABLISH_RECORD,
         0u8
     );
     require_true(each_noop_audit.valid && !each_noop_audit.rejects_source_path && each_noop_audit.remapped_scalar_count == 0u8);
     // Negative twins: unknown operation kind or source variant fails closed
-    require_true(!|pep|::prep_audit_core_op_invariant_block_params(99u8, 0u8).valid);
-    require_true(!|pep|::prep_audit_core_op_invariant_block_params(|invariant_parameters|::INVARIANT_OP_CORE_RESIDENT_PROJECT, 9u8).valid);
+    require_true(!|preparation|::prep_audit_core_op_invariant_block_params(99u8, 0u8).valid);
+    require_true(!|preparation|::prep_audit_core_op_invariant_block_params(|invariant_parameters|::INVARIANT_OP_CORE_RESIDENT_PROJECT, 9u8).valid);
 
     let replacements: [|invariant_parameters|::ScalarReplacementPair; 3] = [
         |invariant_parameters|::ScalarReplacementPair { old_value: 10u32, new_value: 100u32 },
@@ -3998,7 +3998,7 @@ public machine test_core_resident_core_each_and_alpha_console_preparation(
         secondary_scalar: 20u32,
         tertiary_scalar: 30u32
     };
-    require_true(|pep|::prep_remap_core_op_scalar_operands(@mutable copy_operands, @replacements[..], 3u64));
+    require_true(|preparation|::prep_remap_core_op_scalar_operands(@mutable copy_operands, @replacements[..], 3u64));
     require_true(copy_operands.primary_scalar == 100u32 && copy_operands.secondary_scalar == 200u32 && copy_operands.tertiary_scalar == 300u32);
 
     // Slice projection remaps base & count (2 scalars), leaving tertiary untouched
@@ -4009,12 +4009,12 @@ public machine test_core_resident_core_each_and_alpha_console_preparation(
         secondary_scalar: 20u32,
         tertiary_scalar: 30u32
     };
-    require_true(|pep|::prep_remap_core_op_scalar_operands(@mutable slice_operands, @replacements[..], 3u64));
+    require_true(|preparation|::prep_remap_core_op_scalar_operands(@mutable slice_operands, @replacements[..], 3u64));
     require_true(slice_operands.primary_scalar == 100u32 && slice_operands.secondary_scalar == 200u32 && slice_operands.tertiary_scalar == 30u32);
 
     // Negative twin: invalid variant fails closed in remap
     slice_operands.source_variant = 99u8;
-    require_true(!|pep|::prep_remap_core_op_scalar_operands(@mutable slice_operands, @replacements[..], 3u64));
+    require_true(!|preparation|::prep_remap_core_op_scalar_operands(@mutable slice_operands, @replacements[..], 3u64));
 }
 
 public machine test_constant_zeroed_and_bounded_record_array_rodata(
@@ -4026,7 +4026,7 @@ public machine test_constant_zeroed_and_bounded_record_array_rodata(
     // Positive: [InfixRow; 2] where element 0 is zeroed structural (2 B) and
     // element 1 is a record with a BoundedInteger u8 (42) + plain Scalar u8 (7).
     mutable elem0: [u8; 4];
-    let z_ok: |source_publication|::ConstantAggregateResult = |pep|::prep_encode_constant_zeroed_structural(true, 2u32, 1u32, @mutable elem0[..]);
+    let z_ok: |source_publication|::ConstantAggregateResult = |preparation|::prep_encode_constant_zeroed_structural(true, 2u32, 1u32, @mutable elem0[..]);
     require_true(z_ok.ok && z_ok.alignment == 1u8 && z_ok.byte_size == 2u32);
     require_true(elem0[0u64] == 0u8 && elem0[1u64] == 0u8);
 
@@ -4076,7 +4076,7 @@ public machine test_constant_zeroed_and_bounded_record_array_rodata(
         }
     ];
     mutable elem1: [u8; 4];
-    let r_ok: |source_publication|::ConstantAggregateResult = |pep|::prep_encode_constant_record_fields(
+    let r_ok: |source_publication|::ConstantAggregateResult = |preparation|::prep_encode_constant_record_fields(
         true,
         2u32,
         1u32,
@@ -4103,7 +4103,7 @@ public machine test_constant_zeroed_and_bounded_record_array_rodata(
         }
     ];
     mutable mixed_bytes: [u8; 8];
-    let m_ok: |source_publication|::ConstantAggregateResult = |pep|::prep_encode_constant_record_fields(
+    let m_ok: |source_publication|::ConstantAggregateResult = |preparation|::prep_encode_constant_record_fields(
         true,
         8u32,
         4u32,
@@ -4116,23 +4116,23 @@ public machine test_constant_zeroed_and_bounded_record_array_rodata(
         && mixed_bytes[5u64] == 0u8 && mixed_bytes[6u64] == 128u8 && mixed_bytes[7u64] == 63u8);
 
     // Negative twins for zeroed structural: non-plain, zero size, non-pow2, align > 16, buffer too small.
-    require_true(!|pep|::prep_encode_constant_zeroed_structural(false, 2u32, 1u32, @mutable elem0[..]).ok);
-    require_true(!|pep|::prep_encode_constant_zeroed_structural(true, 0u32, 1u32, @mutable elem0[..]).ok);
-    require_true(!|pep|::prep_encode_constant_zeroed_structural(true, 2u32, 0u32, @mutable elem0[..]).ok);
-    require_true(!|pep|::prep_encode_constant_zeroed_structural(true, 2u32, 3u32, @mutable elem0[..]).ok);
-    require_true(!|pep|::prep_encode_constant_zeroed_structural(true, 2u32, 32u32, @mutable elem0[..]).ok);
-    require_true(!|pep|::prep_encode_constant_zeroed_structural(true, 8u32, 1u32, @mutable elem0[..]).ok);
+    require_true(!|preparation|::prep_encode_constant_zeroed_structural(false, 2u32, 1u32, @mutable elem0[..]).ok);
+    require_true(!|preparation|::prep_encode_constant_zeroed_structural(true, 0u32, 1u32, @mutable elem0[..]).ok);
+    require_true(!|preparation|::prep_encode_constant_zeroed_structural(true, 2u32, 0u32, @mutable elem0[..]).ok);
+    require_true(!|preparation|::prep_encode_constant_zeroed_structural(true, 2u32, 3u32, @mutable elem0[..]).ok);
+    require_true(!|preparation|::prep_encode_constant_zeroed_structural(true, 2u32, 32u32, @mutable elem0[..]).ok);
+    require_true(!|preparation|::prep_encode_constant_zeroed_structural(true, 8u32, 1u32, @mutable elem0[..]).ok);
 
     // Negative twins for record fields: mismatched field_kind, unknown field_kind, out-of-bounds offset.
     let bad_bounded: [|source_publication|::RecordFieldConstantInput; 1] = [|source_publication|::RecordFieldConstantInput { field_kind: |source_publication|::RECORD_FIELD_KIND_BOUNDED_INTEGER, field_offset: 0u32, field_size: 1u32, specification: spec_bool_true }];
-    require_true(!|pep|::prep_encode_constant_record_fields(true, 4u32, 1u32, @bad_bounded[..], 1u64, @mutable elem1[..]).ok);
+    require_true(!|preparation|::prep_encode_constant_record_fields(true, 4u32, 1u32, @bad_bounded[..], 1u64, @mutable elem1[..]).ok);
     let bad_float: [|source_publication|::RecordFieldConstantInput; 1] = [|source_publication|::RecordFieldConstantInput { field_kind: |source_publication|::RECORD_FIELD_KIND_IEEE_FLOAT, field_offset: 0u32, field_size: 1u32, specification: spec_u8_42 }];
-    require_true(!|pep|::prep_encode_constant_record_fields(true, 4u32, 1u32, @bad_float[..], 1u64, @mutable elem1[..]).ok);
+    require_true(!|preparation|::prep_encode_constant_record_fields(true, 4u32, 1u32, @bad_float[..], 1u64, @mutable elem1[..]).ok);
     let bad_kind: [|source_publication|::RecordFieldConstantInput; 1] = [|source_publication|::RecordFieldConstantInput { field_kind: 99u8, field_offset: 0u32, field_size: 1u32, specification: spec_u8_42 }];
-    require_true(!|pep|::prep_encode_constant_record_fields(true, 4u32, 1u32, @bad_kind[..], 1u64, @mutable elem1[..]).ok);
+    require_true(!|preparation|::prep_encode_constant_record_fields(true, 4u32, 1u32, @bad_kind[..], 1u64, @mutable elem1[..]).ok);
     let bad_offset: [|source_publication|::RecordFieldConstantInput; 1] = [|source_publication|::RecordFieldConstantInput { field_kind: |source_publication|::RECORD_FIELD_KIND_SCALAR, field_offset: 4u32, field_size: 1u32, specification: spec_u8_42 }];
-    require_true(!|pep|::prep_encode_constant_record_fields(true, 4u32, 1u32, @bad_offset[..], 1u64, @mutable elem1[..]).ok);
-    require_true(!|pep|::prep_encode_constant_record_fields(false, 2u32, 1u32, @row_fields[..], 2u64, @mutable elem1[..]).ok);
+    require_true(!|preparation|::prep_encode_constant_record_fields(true, 4u32, 1u32, @bad_offset[..], 1u64, @mutable elem1[..]).ok);
+    require_true(!|preparation|::prep_encode_constant_record_fields(false, 2u32, 1u32, @row_fields[..], 2u64, @mutable elem1[..]).ok);
 
     // Positive + negative twin for EstablishZeroedStructural self-owner rule in alias closure:
     // PLACE_EVENT_REESTABLISH by owner_op succeeds; by another op fails closed.
@@ -4147,7 +4147,7 @@ public machine test_constant_zeroed_and_bounded_record_array_rodata(
     let esc_machines: [bool8; 2] = [false, false];
     let ret_machines: [bool8; 2] = [false, false];
     let reestablish_owner: [|source_publication|::PlaceUseEvent; 1] = [|source_publication|::PlaceUseEvent { operation_index: 20u64, event_kind: |source_publication|::PLACE_EVENT_REESTABLISH, place_identifier: 0u32, target_place: 0u32, has_target_place: false, access_is_shared: true, access_is_mutable_borrow: false, store_is_vacant_whole_owned_transfer: false, target_is_shared_borrow: false, target_is_arrival_parameter: false, callee_is_known_machine: false, callee_index: 0u64 }];
-    require_true(|pep|::prep_verify_read_only_alias_closure_csr(
+    require_true(|preparation|::prep_verify_read_only_alias_closure_csr(
         0u32,
         false,
         20u64,
@@ -4168,7 +4168,7 @@ public machine test_constant_zeroed_and_bounded_record_array_rodata(
         @mutable touched_list[..],
         @mutable bfs_q[..]
     ));
-    require_true(!|pep|::prep_verify_read_only_alias_closure_csr(
+    require_true(!|preparation|::prep_verify_read_only_alias_closure_csr(
         0u32,
         false,
         99u64,

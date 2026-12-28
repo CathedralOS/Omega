@@ -992,10 +992,10 @@ public machine spec_index_in_frame_params(
     let outcome: u64 = match params_len == 0u64 || frame_args_len < params_len || params_start > param_symbols.length || params_len > param_symbols.length - params_start {
         true -> OUTER_FRAME_ABSENT,
         false -> {
-            let own_pos: u64 = find_param_pos_in_pool(param_symbols, params_start, params_len, target_symbol, 0u64);
+            let own_position: u64 = find_param_pos_in_pool(param_symbols, params_start, params_len, target_symbol, 0u64);
             let base: u64 = frame_args_len - params_len;
-            match own_pos < params_len && own_pos <= OUTER_FRAME_ABSENT - base {
-                true -> base + own_pos,
+            match own_position < params_len && own_position <= OUTER_FRAME_ABSENT - base {
+                true -> base + own_position,
                 false -> OUTER_FRAME_ABSENT
             }
         }
@@ -1076,10 +1076,10 @@ public machine spec_index_in_public_frame_params(
             match public_count == 0u64 || frame_args_len < public_count {
                 true -> OUTER_FRAME_ABSENT,
                 false -> {
-                    let own_pos: u64 = find_public_param_pos(param_symbols, is_some_type, params_start, params_len, target_symbol, 0u64, 0u64);
+                    let own_position: u64 = find_public_param_pos(param_symbols, is_some_type, params_start, params_len, target_symbol, 0u64, 0u64);
                     let base: u64 = frame_args_len - public_count;
-                    match own_pos < public_count && own_pos <= OUTER_FRAME_ABSENT - base {
-                        true -> base + own_pos,
+                    match own_position < public_count && own_position <= OUTER_FRAME_ABSENT - base {
+                        true -> base + own_position,
                         false -> OUTER_FRAME_ABSENT
                     }
                 }

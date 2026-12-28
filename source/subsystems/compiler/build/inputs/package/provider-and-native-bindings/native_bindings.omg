@@ -96,15 +96,15 @@ machine check_intent_bounds(
 
 public machine validate_native_build_outputs(
     package_id: u32,
-    decls: @[NativeDeclarationRecord],
+    declarations: @[NativeDeclarationRecord],
     intents: @[NativeIntentRecord],
     has_evaluation: bool8,
     eval_valid: bool8
 ) -> u8 {
-    let outcome: u8 = match check_declarations(package_id, decls) {
+    let outcome: u8 = match check_declarations(package_id, declarations) {
         false -> 1u8,
         true ->
-            match check_intent_bounds(decls.length, intents) && (intents.length == 0u64 || has_evaluation) {
+            match check_intent_bounds(declarations.length, intents) && (intents.length == 0u64 || has_evaluation) {
                 false -> 2u8,
                 true ->
                     match has_evaluation && !eval_valid {

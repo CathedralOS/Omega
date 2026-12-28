@@ -85,16 +85,16 @@ pub(crate) fn lower<'a>(
                     }
                 }
                 [_, _, _] => {
-                    let value_arg = structural_arguments.get(1).ok_or_else(|| {
+                    let value_argument = structural_arguments.get(1).ok_or_else(|| {
                         invalid("core resident initialize requires owned structural value")
                     })?;
-                    if value_arg.access != StructuralAccess::Owned {
+                    if value_argument.access != StructuralAccess::Owned {
                         return Err(invalid("core resident initialize value must be owned"));
                     }
                     let (pointer_offsets, byte_offset, byte_size) =
-                        resolve_argument_geometry(value_arg, site, invalid)?;
+                        resolve_argument_geometry(value_argument, site, invalid)?;
                     CoreResidentValueSource::Structural {
-                        source: value_arg.clone(),
+                        source: value_argument.clone(),
                         pointer_offsets: pointer_offsets.into(),
                         byte_offset,
                         byte_size,
@@ -604,15 +604,15 @@ pub(super) fn resolve_argument_geometry(
 }
 
 fn pinned_mut_addr_geometry(
-    pinned_arg: &StructuralArgument,
+    pinned_argument: &StructuralArgument,
     site: &RowSite<'_, '_>,
     invalid: impl Fn(&'static str) -> LoweringError,
 ) -> Result<(Vec<u32>, u32), LoweringError> {
     let root_type = site
         .live
-        .structural_observation_type(site.function, pinned_arg.place)
+        .structural_observation_type(site.function, pinned_argument.place)
         .ok_or_else(|| invalid("pinned view lost its argument root type"))?;
-    let regions = reference_projection_regions(root_type, &pinned_arg.path, site.types)
+    let regions = reference_projection_regions(root_type, &pinned_argument.path, site.types)
         .ok_or_else(|| invalid("pinned view lost its argument projection"))?;
     if regions
         .pointer_slots
@@ -634,7 +634,7 @@ fn pinned_mut_addr_geometry(
     if field_size != 8 {
         return Err(invalid("PinnedMut addr field must be an 8-byte address"));
     }
-    let addr_offset = base_offset
+    let address_offset = base_offset
         .checked_add(field_offset)
         .ok_or_else(|| invalid("PinnedMut addr offset overflow"))?;
     let pointer_offsets = regions
@@ -642,7 +642,7 @@ fn pinned_mut_addr_geometry(
         .into_iter()
         .map(|slot| slot.byte_offset)
         .collect();
-    Ok((pointer_offsets, addr_offset))
+    Ok((pointer_offsets, address_offset))
 }
 
 fn first_runtime_field_geometry(

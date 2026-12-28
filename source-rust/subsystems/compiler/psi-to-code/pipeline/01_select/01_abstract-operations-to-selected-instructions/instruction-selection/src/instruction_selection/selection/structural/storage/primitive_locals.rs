@@ -232,10 +232,10 @@ pub(crate) fn read(
                     alignment,
                     reason: selected_instructions::StackSlotReason::BoundaryStaging(row.operation),
                 });
-            let slot_ptr = super::super::transport_register(builder, place, 0)?;
+            let slot_pointer = super::super::transport_register(builder, place, 0)?;
             builder.emit_frame_address(
                 selected_instructions::FrameStorageSlotId::Local(slot),
-                slot_ptr,
+                slot_pointer,
                 operation_provenance(row, Vec::new()),
             )?;
             let (store_kind, store_key) = match spec.chunk_bytes {
@@ -264,7 +264,7 @@ pub(crate) fn read(
             builder.emit(
                 store_kind,
                 store_key,
-                &[slot_ptr, chunk_reg],
+                &[slot_pointer, chunk_reg],
                 operation_provenance(row, Vec::new()),
             )?;
             let output = builder.register(
@@ -290,7 +290,7 @@ pub(crate) fn read(
             builder.emit(
                 load_kind,
                 load_key.ok_or_else(invalid)?,
-                &[slot_ptr, output],
+                &[slot_pointer, output],
                 operation_provenance(row, vec![definition.value]),
             )?;
             return normalize_storage_load(builder, definition, output);
@@ -562,7 +562,7 @@ fn read_from_fragments(
     let needs_shift = shift_bytes != 0;
     let needs_mask = shape.byte_size != 8 && shift_bytes + shape.byte_size != 8;
     let direct_result = !needs_storage_load_normalization(definition.scalar_type);
-    let word_reg = if needs_extract {
+    let word_register = if needs_extract {
         let (extract_kind, extract_key) = if rel_bytes < 8 {
             (
                 selected_instructions::SelectedInstructionKind::PackedToGpr64,
@@ -609,13 +609,13 @@ fn read_from_fragments(
         fragment.register
     };
     let shifted = if !needs_shift {
-        word_reg
+        word_register
     } else if direct_result && !needs_mask {
         return super::super::fragmented_scalar::shift_into(
             builder,
             row,
             place,
-            word_reg,
+            word_register,
             u64::from(shift_bytes) * 8,
             false,
             Some(definition),
@@ -625,7 +625,7 @@ fn read_from_fragments(
             builder,
             row,
             place,
-            word_reg,
+            word_register,
             u64::from(shift_bytes) * 8,
             false,
         )?

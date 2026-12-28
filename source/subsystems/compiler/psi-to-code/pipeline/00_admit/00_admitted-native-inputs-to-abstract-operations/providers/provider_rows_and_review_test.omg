@@ -8,14 +8,16 @@ public trait AdmitProviderRowsAndReviewTests {
 public data AdmitProviderRowsAndReviewTestFn = machine() crashes? Trap;
 
 public machine run_admit_provider_rows_and_review_test<const Test: AdmitProviderRowsAndReviewTestFn>()
-    crashes? Trap {
+    crashes? Trap
+{
     Test();
 }
 
 machine assert_true(
     condition: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition condition {
         true -> {},
         false -> {
@@ -26,7 +28,8 @@ machine assert_true(
 
 public machine test_direct_compiler_primitive_projection()
     satisfies AdmitProviderRowsAndReviewTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let boundaries: [|provider_rows_and_review|::DirectBoundaryRecord; 3] = [
         |provider_rows_and_review|::DirectBoundaryRecord {
             boundary_identifier: 10u64,
@@ -207,7 +210,8 @@ public machine test_direct_compiler_primitive_projection()
 
 public machine test_package_numeric_review_resolution()
     satisfies AdmitProviderRowsAndReviewTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let boundaries: [|provider_rows_and_review|::DirectBoundaryRecord; 2] = [
         |provider_rows_and_review|::DirectBoundaryRecord {
             boundary_identifier: 1u64,
@@ -251,7 +255,8 @@ public machine test_package_numeric_review_resolution()
 
 public machine test_provider_execution_input_validation()
     satisfies AdmitProviderRowsAndReviewTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let reached_requirements: [|provider_rows_and_review|::ReachedRequirementRecord; 2] = [
         |provider_rows_and_review|::ReachedRequirementRecord {
             boundary_identifier: 101u64,
@@ -337,12 +342,12 @@ public machine test_provider_execution_input_validation()
 
     // Negative twin: unknown locator_kind and empty target fail closed.
     let bad_locator: [|provider_rows_and_review|::BuildBindingMaterializationRecord; 1] = [|provider_rows_and_review|::BuildBindingMaterializationRecord { requirement_identifier: 9001u64, target_identifier: |provider_rows_and_review|::TARGET_LINUX_X64, service_declaration_digest: 4444u64, locator_kind: 99u64, syscall_number: 0u64 }];
-    let bad_loc_res: |provider_rows_and_review|::ProviderInputValidationSummary = |provider_rows_and_review|::validate_provider_execution_inputs(
+    let invalid_location_validation: |provider_rows_and_review|::ProviderInputValidationSummary = |provider_rows_and_review|::validate_provider_execution_inputs(
         |provider_rows_and_review|::TARGET_LINUX_X64,
         @reached_requirements[..],
         @bad_locator[..]
     );
-    assert_true(bad_loc_res.status_code == |provider_rows_and_review|::INPUT_VALIDATION_MISMATCHED_SERVICE_CONTRACT);
+    assert_true(invalid_location_validation.status_code == |provider_rows_and_review|::INPUT_VALIDATION_MISMATCHED_SERVICE_CONTRACT);
     let empty_target_res: |provider_rows_and_review|::ProviderInputValidationSummary = |provider_rows_and_review|::validate_provider_execution_inputs(
         |provider_rows_and_review|::TARGET_EMPTY,
         @reached_requirements[..],
@@ -375,7 +380,8 @@ public machine test_provider_execution_input_validation()
 
 public machine test_provider_selection_trust_and_review_native_bindings()
     satisfies AdmitProviderRowsAndReviewTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Provider demand trust: host producer trust & exact manifest identity agreement.
     let trust_ok: |provider_rows_and_review|::ProviderDemandTrustCheck = |provider_rows_and_review|::ProviderDemandTrustCheck {
         demand_kind: |provider_rows_and_review|::DEMAND_KIND_TARGET,
@@ -465,10 +471,10 @@ public machine test_provider_selection_trust_and_review_native_bindings()
     );
     assert_true(rev_bad_unused.status_code == |provider_rows_and_review|::REVIEW_BINDING_ERR_UNUSED_NON_IMPORT && rev_bad_unused.detail_identifier == 301u64);
 
-    let missing_decl_app: [|provider_rows_and_review|::ReviewBindingApplicationRow; 1] = [|provider_rows_and_review|::ReviewBindingApplicationRow { boundary_identifier: 11u64, has_checked_declaration: false, has_callable_identity: true, normalization_ok: true }];
-    let rev_missing_decl: |provider_rows_and_review|::ReviewBindingsValidationSummary = |provider_rows_and_review|::validate_review_native_bindings(
-        @missing_decl_app[..],
+    let missing_declaration_app: [|provider_rows_and_review|::ReviewBindingApplicationRow; 1] = [|provider_rows_and_review|::ReviewBindingApplicationRow { boundary_identifier: 11u64, has_checked_declaration: false, has_callable_identity: true, normalization_ok: true }];
+    let rev_missing_declaration: |provider_rows_and_review|::ReviewBindingsValidationSummary = |provider_rows_and_review|::validate_review_native_bindings(
+        @missing_declaration_app[..],
         @ok_unused[..]
     );
-    assert_true(rev_missing_decl.status_code == |provider_rows_and_review|::REVIEW_BINDING_ERR_NO_DECLARATION && rev_missing_decl.detail_identifier == 11u64);
+    assert_true(rev_missing_declaration.status_code == |provider_rows_and_review|::REVIEW_BINDING_ERR_NO_DECLARATION && rev_missing_declaration.detail_identifier == 11u64);
 }

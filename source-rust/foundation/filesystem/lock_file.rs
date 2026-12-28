@@ -77,11 +77,12 @@ mod tests {
 
     #[test]
     fn open_or_create_lock_file_reopens_regular_files_and_refuses_symlinks_and_fifos() {
-        let dir = TemporaryDirectory::create("lock-file-nofollow", false).unwrap();
-        let cap_dir = Dir::open_ambient_dir(dir.path(), ambient_authority()).unwrap();
+        let directory = TemporaryDirectory::create("lock-file-nofollow", false).unwrap();
+        let capability_directory =
+            Dir::open_ambient_dir(directory.path(), ambient_authority()).unwrap();
 
-        let first = open_or_create_lock_file(&cap_dir, "state.lock").unwrap();
-        let second = open_or_create_lock_file(&cap_dir, "state.lock").unwrap();
+        let first = open_or_create_lock_file(&capability_directory, "state.lock").unwrap();
+        let second = open_or_create_lock_file(&capability_directory, "state.lock").unwrap();
         assert!(
             first
                 .metadata()
@@ -89,23 +90,23 @@ mod tests {
                 .same_identity(&second.metadata().unwrap())
         );
 
-        let victim = dir.path().join("victim.txt");
+        let victim = directory.path().join("victim.txt");
         std::fs::write(&victim, b"untouched").unwrap();
-        symlink(&victim, dir.path().join("link.lock")).unwrap();
-        assert!(open_or_create_lock_file(&cap_dir, "link.lock").is_err());
+        symlink(&victim, directory.path().join("link.lock")).unwrap();
+        assert!(open_or_create_lock_file(&capability_directory, "link.lock").is_err());
         assert_eq!(std::fs::read(&victim).unwrap(), b"untouched");
 
-        let fifo = dir.path().join("fifo.lock");
-        let c_fifo = CString::new(fifo.as_os_str().as_bytes()).unwrap();
-        assert_eq!(unsafe { libc::mkfifo(c_fifo.as_ptr(), 0o600) }, 0);
+        let fifo = directory.path().join("fifo.lock");
+        let fifo_c_string = CString::new(fifo.as_os_str().as_bytes()).unwrap();
+        assert_eq!(unsafe { libc::mkfifo(fifo_c_string.as_ptr(), 0o600) }, 0);
         assert_eq!(
-            open_or_create_lock_file(&cap_dir, "fifo.lock")
+            open_or_create_lock_file(&capability_directory, "fifo.lock")
                 .unwrap_err()
                 .kind(),
             io::ErrorKind::InvalidInput
         );
 
-        std::fs::create_dir(dir.path().join("dir.lock")).unwrap();
-        assert!(open_or_create_lock_file(&cap_dir, "dir.lock").is_err());
+        std::fs::create_dir(directory.path().join("dir.lock")).unwrap();
+        assert!(open_or_create_lock_file(&capability_directory, "dir.lock").is_err());
     }
 }

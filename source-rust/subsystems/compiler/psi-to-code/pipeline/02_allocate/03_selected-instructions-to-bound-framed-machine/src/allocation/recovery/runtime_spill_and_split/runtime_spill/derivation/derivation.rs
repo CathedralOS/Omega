@@ -728,24 +728,26 @@ fn retain_immediate_post_def_uses(
      -> Option<SelectedInstructionId> {
         ops.clear();
         let block = &function.blocks[block_index];
-        let inst = block.instructions.get(inst_index)?;
+        let instruction = block.instructions.get(inst_index)?;
         if self_pass_edges.iter().any(|edge| {
-            edge.block_index == block_index && edge.removed_instructions.contains(&inst.id)
+            edge.block_index == block_index && edge.removed_instructions.contains(&instruction.id)
         }) {
             return None;
         }
         if structural_uses.iter().any(|pending| {
             pending.block == block_index
                 && !pending.dedicated_reload
-                && pending.loads.contains(&inst.id)
+                && pending.loads.contains(&instruction.id)
         }) {
             return None;
         }
-        if slot::is_compiler_spill_store64(inst).is_some_and(|(val_reg, _)| val_reg == register) {
+        if slot::is_compiler_spill_store64(instruction)
+            .is_some_and(|(val_reg, _)| val_reg == register)
+        {
             return None;
         }
         if def_is_fixed
-            && (inst
+            && (instruction
                 .operands
                 .iter()
                 .any(|operand| operand.fixed_view.is_some() || operand.early_clobber)
@@ -757,7 +759,7 @@ fn retain_immediate_post_def_uses(
             return None;
         }
         let block_dedicated_ties = dedicated_tie_uses.block_slice(block_index);
-        for operand in &inst.operands {
+        for operand in &instruction.operands {
             if operand.virtual_register != register {
                 continue;
             }
@@ -769,10 +771,10 @@ fn retain_immediate_post_def_uses(
                     .binary_search(&(inst_index, operand.operand))
                     .is_ok()
                 || existing_retained
-                    .binary_search(&(inst.id, operand.operand))
+                    .binary_search(&(instruction.id, operand.operand))
                     .is_ok()
-                || added.contains((inst.id, operand.operand))
-                || inst
+                || added.contains((instruction.id, operand.operand))
+                || instruction
                     .operands
                     .iter()
                     .any(|other| other.tied_to == Some(operand.operand))
@@ -784,7 +786,7 @@ fn retain_immediate_post_def_uses(
         if ops.is_empty() {
             return None;
         }
-        Some(inst.id)
+        Some(instruction.id)
     };
 
     for definition in definitions {
@@ -793,15 +795,15 @@ fn retain_immediate_post_def_uses(
         }
         let block_index = definition.block_index;
         let block = &function.blocks[block_index];
-        let (use_idx, def_is_fixed) = match definition.position {
+        let (use_index, def_is_fixed) = match definition.position {
             super::StoragePosition::AfterInstruction(_) => {
                 let Some(def_idx) = decode_definition_anchor(definition.anchor) else {
                     continue;
                 };
-                let def_inst = &block.instructions[def_idx];
+                let def_instruction = &block.instructions[def_idx];
                 let mut def_op = None;
                 let mut invalid_def = false;
-                for operand in &def_inst.operands {
+                for operand in &def_instruction.operands {
                     if operand.virtual_register == register {
                         if operand.access != RegisterOperandAccess::Def
                             || operand.tied_to.is_some()
@@ -827,7 +829,7 @@ fn retain_immediate_post_def_uses(
 
         let Some(first_id) = collect_retainable_ops(
             block_index,
-            use_idx,
+            use_index,
             def_is_fixed,
             &added_retained,
             &mut ops_buf,
@@ -838,7 +840,7 @@ fn retain_immediate_post_def_uses(
             continue;
         }
         retained_indices.clear();
-        retained_indices.push(use_idx);
+        retained_indices.push(use_index);
         for &operand_index in &ops_buf {
             added_retained.insert((first_id, operand_index));
             remaining_reloaded -= 1;
@@ -847,37 +849,42 @@ fn retain_immediate_post_def_uses(
         if !def_is_fixed && shared_reload[block_index] {
             let closes = span_closes.block_slice(block_index);
             let positions = &use_positions[block_index];
-            let mut close_cursor = closes.partition_point(|&close_idx| close_idx < use_idx);
+            let mut close_cursor = closes.partition_point(|&close_idx| close_idx < use_index);
             let mut pinned_cursor = positions
                 .pinned
-                .partition_point(|&pinned_idx| pinned_idx <= use_idx);
+                .partition_point(|&pinned_idx| pinned_idx <= use_index);
             let mut dedicated_cursor = positions
                 .dedicated
-                .partition_point(|&dedicated_idx| dedicated_idx <= use_idx);
-            let mut prev_idx = use_idx;
-            for &next_idx in &positions.unpinned {
-                if next_idx <= prev_idx {
+                .partition_point(|&dedicated_idx| dedicated_idx <= use_index);
+            let mut previous_use_index = use_index;
+            for &next_use_index in &positions.unpinned {
+                if next_use_index <= previous_use_index {
                     continue;
                 }
-                if advance_any_in_half_open(closes, &mut close_cursor, prev_idx, next_idx) {
+                if advance_any_in_half_open(
+                    closes,
+                    &mut close_cursor,
+                    previous_use_index,
+                    next_use_index,
+                ) {
                     break;
                 }
                 if advance_any_in_open_closed(
                     &positions.pinned,
                     &mut pinned_cursor,
-                    prev_idx,
-                    next_idx,
+                    previous_use_index,
+                    next_use_index,
                 ) || advance_any_in_open_closed(
                     &positions.dedicated,
                     &mut dedicated_cursor,
-                    prev_idx,
-                    next_idx,
+                    previous_use_index,
+                    next_use_index,
                 ) {
                     break;
                 }
                 let Some(next_id) = collect_retainable_ops(
                     block_index,
-                    next_idx,
+                    next_use_index,
                     false,
                     &added_retained,
                     &mut ops_buf,
@@ -887,12 +894,12 @@ fn retain_immediate_post_def_uses(
                 if remaining_reloaded <= ops_buf.len() {
                     break;
                 }
-                retained_indices.push(next_idx);
+                retained_indices.push(next_use_index);
                 for &operand_index in &ops_buf {
                     added_retained.insert((next_id, operand_index));
                     remaining_reloaded -= 1;
                 }
-                prev_idx = next_idx;
+                previous_use_index = next_use_index;
             }
         }
         retain_sorted_excluding(&mut use_positions[block_index].unpinned, &retained_indices);
@@ -1062,20 +1069,20 @@ mod derivation_helper_tests {
     #[test]
     fn retained_use_set_promotes_and_deduplicates_keys() {
         let mut set = super::RetainedUseSet::default();
-        for inst_index in (0..48u32).rev() {
+        for instruction_index in (0..48u32).rev() {
             let key = (
-                super::SelectedInstructionId(inst_index),
-                (inst_index % 4) as u16,
+                super::SelectedInstructionId(instruction_index),
+                (instruction_index % 4) as u16,
             );
             assert!(!set.contains(key));
             assert!(set.insert(key));
             assert!(set.contains(key));
         }
         assert!(set.entries.is_promoted());
-        for inst_index in [0u32, 15, 16, 31, 47] {
+        for instruction_index in [0u32, 15, 16, 31, 47] {
             let key = (
-                super::SelectedInstructionId(inst_index),
-                (inst_index % 4) as u16,
+                super::SelectedInstructionId(instruction_index),
+                (instruction_index % 4) as u16,
             );
             assert!(set.contains(key));
             assert!(!set.insert(key));

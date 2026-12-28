@@ -6,7 +6,7 @@
 //     ByteSequenceLength, ElementViewLength, StructuralByteSequenceFieldLength,
 //     ObserveStorageLocation, PrimitiveScalarRead, StructuralScalarFieldRead)
 
-use storage_and_arrival_inputs.omg as sa;
+use storage_and_arrival_inputs.omg;
 
 public const READ_KIND_OTHER: u8 = 0u8;
 public const READ_KIND_GDT_OR_FX_STATE: u8 = 1u8;
@@ -172,9 +172,9 @@ public machine find_primitive_local(
         target: u64,
         index: u64,
         matches: u64,
-        first_idx: u64
+        first_index: u64
     ) -> OptPrimitiveLocal
-        requires index <= cs.length && (matches == 0u64 || first_idx < cs.length)
+        requires index <= cs.length && (matches == 0u64 || first_index < cs.length)
         terminates by cs.length - index
         reaches none
     {
@@ -191,8 +191,8 @@ public machine find_primitive_local(
                             shape_align: 0u16
                         },
                     true -> {
-                        let count: PrimitiveLocalCand = cs[first_idx];
-                        let ok: bool8 = !count.has_scalar_result && count.multiplicity == |sa|::MULT_UNRESTRICTED && count.qual_establishments_empty
+                        let count: PrimitiveLocalCand = cs[first_index];
+                        let ok: bool8 = !count.has_scalar_result && count.multiplicity == |storage_and_arrival_inputs|::MULT_UNRESTRICTED && count.qual_establishments_empty
                             && count.projected_quals_empty && count.claims_empty && count.declares_op_result && count.type_is_matching_primitive_scalar
                             && count.register_storage_shape_matches;
                         match ok {
@@ -233,7 +233,7 @@ public machine find_primitive_local(
                                     shape_align: 0u16
                                 }
                         },
-                    false -> scan(cs, target, index + 1u64, matches, first_idx)
+                    false -> scan(cs, target, index + 1u64, matches, first_index)
                 }
             }
         };
@@ -257,9 +257,9 @@ public machine find_block_arrival(
         target: u64,
         index: u64,
         matches: u64,
-        first_idx: u64
+        first_index: u64
     ) -> OptParam
-        requires index <= rows.length && (matches == 0u64 || first_idx < rows.length)
+        requires index <= rows.length && (matches == 0u64 || first_index < rows.length)
         terminates by rows.length - index
         reaches none
     {
@@ -273,7 +273,7 @@ public machine find_block_arrival(
                             access: 0u64
                         },
                     true -> {
-                        let row: BlockArrivalRow = rows[first_idx];
+                        let row: BlockArrivalRow = rows[first_index];
                         match row.block_id != entry_blk && row.declares_block_param {
                             true -> OptParam {
                                     found: true,
@@ -302,7 +302,7 @@ public machine find_block_arrival(
                                     access: 0u64
                                 }
                         },
-                    false -> scan(entry_blk, rows, target, index + 1u64, matches, first_idx)
+                    false -> scan(entry_blk, rows, target, index + 1u64, matches, first_index)
                 }
         };
         outcome
@@ -356,21 +356,21 @@ public machine find_read_parameter(
 }
 
 machine find_op_result(
-    op_results: @[OpResultRow],
+    operation_results: @[OpResultRow],
     place: u64,
     index: u64
 ) -> u64
-    requires index <= op_results.length
-    ensures result <= op_results.length
-    terminates by op_results.length - index
+    requires index <= operation_results.length
+    ensures result <= operation_results.length
+    terminates by operation_results.length - index
     reaches none
 {
-    let outcome: u64 = match index >= op_results.length {
-        true -> op_results.length,
+    let outcome: u64 = match index >= operation_results.length {
+        true -> operation_results.length,
         false ->
-            match op_results[index].place_id == place {
+            match operation_results[index].place_id == place {
                 true -> index,
-                false -> find_op_result(op_results, place, index + 1u64)
+                false -> find_op_result(operation_results, place, index + 1u64)
             }
     };
     outcome
@@ -386,9 +386,12 @@ public machine find_projected_read_root(
 ) -> OptTypeId
     reaches none
 {
-    let op_idx: u64 = find_op_result(op_results, place, 0u64);
-    let outcome: OptTypeId = match op_idx < op_results.length {
-        true -> OptTypeId { found: true, type_id: op_results[op_idx].structural_type },
+    let operation_index: u64 = find_op_result(op_results, place, 0u64);
+    let outcome: OptTypeId = match operation_index < op_results.length {
+        true -> OptTypeId {
+                found: true,
+                type_id: op_results[operation_index].structural_type
+            },
         false -> {
             let parameter: OptParam = find_read_parameter(entry_block, sig_params, arrivals, place);
             match parameter.found {
@@ -493,7 +496,7 @@ machine is_reading_borrow(
 ) -> bool8
     reaches none
 {
-    access == |sa|::ACCESS_SHARED_BORROW || access == |sa|::ACCESS_MUTABLE_BORROW
+    access == |storage_and_arrival_inputs|::ACCESS_SHARED_BORROW || access == |storage_and_arrival_inputs|::ACCESS_MUTABLE_BORROW
 }
 
 // Mirrors `primitive_local_input.rs::read_geometry` (lines 166-414).
@@ -593,10 +596,10 @@ public machine resolve_read_geometry(
                             match !scalar_match || !storage_ok {
                                 true -> fail,
                                 false -> {
-                                    let loc: OptPrimitiveLocal = find_primitive_local(locals, spec.place_id);
-                                    match loc.found {
+                                    let location: OptPrimitiveLocal = find_primitive_local(locals, spec.place_id);
+                                    match location.found {
                                         true ->
-                                            match spec.path_empty && spec.indices_empty && loc.scalar_tag == spec.storage_scalar_tag {
+                                            match spec.path_empty && spec.indices_empty && location.scalar_tag == spec.storage_scalar_tag {
                                                 true -> ReadGeometryResult {
                                                         found: true,
                                                         place_id: spec.place_id,
@@ -609,9 +612,9 @@ public machine resolve_read_geometry(
                                             match !spec.has_structural_signature {
                                                 true -> fail,
                                                 false -> {
-                                                    let param: OptParam = find_read_parameter(entry_block, sig_params, arrivals, spec.place_id);
-                                                    let root_ok: bool8 = spec.has_agg_home || (param.found && (is_reading_borrow(param.access)
-                                                        || param.access == |sa|::ACCESS_OWNED));
+                                                    let parameter: OptParam = find_read_parameter(entry_block, sig_params, arrivals, spec.place_id);
+                                                    let root_ok: bool8 = spec.has_agg_home || (parameter.found && (is_reading_borrow(parameter.access)
+                                                        || parameter.access == |storage_and_arrival_inputs|::ACCESS_OWNED));
                                                     match root_ok && spec.primitive_read_geom_ok && spec.runtime_indices_match {
                                                         true ->
                                                             ReadGeometryResult {
@@ -641,43 +644,43 @@ public machine resolve_read_geometry(
         sp: ReadGeometrySpec,
         s_params: @[ParamRow],
         arrs: @[BlockArrivalRow],
-        op_res: @[OpResultRow],
-        err_val: ReadGeometryResult
+        operation_results: @[OpResultRow],
+        error_value: ReadGeometryResult
     ) -> ReadGeometryResult
         reaches none
     {
         let outcome: ReadGeometryResult = match !sp.has_structural_signature {
-            true -> err_val,
+            true -> error_value,
             false -> {
-                let param: OptParam = find_read_parameter(entry_blk, s_params, arrs, sp.place_id);
-                let access_ok: bool8 = match param.found {
-                    true -> param.access == sp.arg_access && param.access != |sa|::ACCESS_WRITE_ONLY_BORROW,
+                let parameter: OptParam = find_read_parameter(entry_blk, s_params, arrs, sp.place_id);
+                let access_ok: bool8 = match parameter.found {
+                    true -> parameter.access == sp.arg_access && parameter.access != |storage_and_arrival_inputs|::ACCESS_WRITE_ONLY_BORROW,
                     false -> {
-                        let op_idx: u64 = find_op_result(op_res, sp.place_id, 0u64);
-                        match op_idx >= op_res.length {
+                        let operation_index: u64 = find_op_result(operation_results, sp.place_id, 0u64);
+                        match operation_index >= operation_results.length {
                             true -> false,
                             false -> {
-                                let row: OpResultRow = op_res[op_idx];
+                                let row: OpResultRow = operation_results[operation_index];
                                 let expected_acc: u64 = match row.shape_kind {
                                     1u8 -> row.ref_access,
-                                    2u8 -> |sa|::ACCESS_SHARED_BORROW,
-                                    _ -> |sa|::ACCESS_OWNED
+                                    2u8 -> |storage_and_arrival_inputs|::ACCESS_SHARED_BORROW,
+                                    _ -> |storage_and_arrival_inputs|::ACCESS_OWNED
                                 };
                                 sp.arg_access == expected_acc
                             }
                         }
                     }
                 };
-                let ref_prefix_ok: bool8 = !sp.path_starts_with_referent || (sp.root_type_shape_kind == SHAPE_REFERENCE && is_reading_borrow(sp.root_ref_access)
+                let reference_prefix_ok: bool8 = !sp.path_starts_with_referent || (sp.root_type_shape_kind == SHAPE_REFERENCE && is_reading_borrow(sp.root_ref_access)
                     && sp.arg_access == sp.root_ref_access);
-                match access_ok && ref_prefix_ok && sp.field_read_ok {
+                match access_ok && reference_prefix_ok && sp.field_read_ok {
                     true -> ReadGeometryResult {
                             found: true,
                             place_id: sp.place_id,
                             byte_offset: sp.field_read_offset,
                             pointer_slot_count: 0u64
                         },
-                    false -> err_val
+                    false -> error_value
                 }
             }
         };

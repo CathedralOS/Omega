@@ -82,13 +82,13 @@ pub(in super::super) fn check(
                     }
                     TypeKind::GenericInstance => {
                         let target_symbol = row.data_first;
-                        let args = pool.arguments_slice(row.data_second, row.data_third);
-                        let negative_params =
-                            generic_data_negative_params(context, target_symbol, args.len());
-                        for (index, &argument) in args.iter().enumerate() {
-                            let arg_in_domain =
-                                in_domain || negative_params.get(index).copied().unwrap_or(false);
-                            pending.push((argument, arg_in_domain));
+                        let arguments = pool.arguments_slice(row.data_second, row.data_third);
+                        let negative_parameters =
+                            generic_data_negative_params(context, target_symbol, arguments.len());
+                        for (index, &argument) in arguments.iter().enumerate() {
+                            let argument_in_domain = in_domain
+                                || negative_parameters.get(index).copied().unwrap_or(false);
+                            pending.push((argument, argument_in_domain));
                         }
                         if target_symbol != owner
                             && !visited_data.contains(&(target_symbol, in_domain))
@@ -149,10 +149,10 @@ fn enqueue_data_fields(
 fn generic_data_negative_params(
     context: &SideTableContext<'_>,
     data_symbol: u32,
-    arg_count: usize,
+    argument_count: usize,
 ) -> Vec<bool> {
-    let mut negative = vec![false; arg_count];
-    if arg_count == 0 {
+    let mut negative = vec![false; argument_count];
+    if argument_count == 0 {
         return negative;
     }
     let Some(item_handle) = context.item_for_symbol(data_symbol) else {
@@ -172,8 +172,8 @@ fn generic_data_negative_params(
         match row.kind {
             TypeKind::GenericParam => {
                 if in_domain && row.data_first == data_symbol {
-                    let param_index = row.data_second as usize;
-                    if let Some(slot) = negative.get_mut(param_index) {
+                    let parameter_index = row.data_second as usize;
+                    if let Some(slot) = negative.get_mut(parameter_index) {
                         *slot = true;
                     }
                 }
@@ -189,19 +189,19 @@ fn generic_data_negative_params(
             }
             TypeKind::GenericInstance => {
                 let nested_symbol = row.data_first;
-                let nested_args = pool.arguments_slice(row.data_second, row.data_third);
+                let nested_arguments = pool.arguments_slice(row.data_second, row.data_third);
                 let nested_neg = if nested_symbol != data_symbol
                     && !visited_nested.contains(&(nested_symbol, true))
                 {
                     visited_nested.push((nested_symbol, true));
-                    generic_data_negative_params(context, nested_symbol, nested_args.len())
+                    generic_data_negative_params(context, nested_symbol, nested_arguments.len())
                 } else {
                     Vec::new()
                 };
-                for (index, &argument) in nested_args.iter().enumerate() {
-                    let arg_in_domain =
+                for (index, &argument) in nested_arguments.iter().enumerate() {
+                    let argument_in_domain =
                         in_domain || nested_neg.get(index).copied().unwrap_or(false);
-                    pending.push((argument, arg_in_domain));
+                    pending.push((argument, argument_in_domain));
                 }
             }
             TypeKind::Array | TypeKind::Reference | TypeKind::Slice => {

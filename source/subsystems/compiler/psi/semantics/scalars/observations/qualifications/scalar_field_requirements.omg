@@ -2,7 +2,7 @@
 // and scalar domain zero admission.
 // Mirrors `source-rust/subsystems/compiler/psi/semantics/src/scalars/conditions/scalar_field_requirements.rs`.
 
-use scalar_qualifications.omg as sq;
+use scalar_qualifications.omg;
 
 public const FIELD_PLAIN_SCALAR: u8 = 0u8;
 public const FIELD_BOUNDED_INT: u8 = 1u8;
@@ -13,7 +13,7 @@ public const FIELD_STRUCTURAL: u8 = 5u8;
 
 public data BoundedFieldSpec [copy] {
     kind: u8;
-    carrier: |sq|::ScalarTypeTag;
+    carrier: |scalar_qualifications|::ScalarTypeTag;
     min_i64: i64;
     max_i64: i64;
     has_bounds: bool8;
@@ -35,7 +35,7 @@ public machine bounded_field_accepts_i64(
     field: BoundedFieldSpec,
     value: i64
 ) -> bool8 {
-    let outcome: bool8 = match (field.carrier.kind != |sq|::SCALAR_INT) {
+    let outcome: bool8 = match (field.carrier.kind != |scalar_qualifications|::SCALAR_INT) {
         true -> false,
         false -> {
             match (!field.has_bounds) {
@@ -53,7 +53,7 @@ public machine scalar_field_accepts_zero(
     field: BoundedFieldSpec,
     refinement_accepts_zero: bool8
 ) -> bool8 {
-    let outcome: bool8 = match (field.kind == FIELD_STRUCTURAL || field.carrier.kind == |sq|::SCALAR_CALLABLE) {
+    let outcome: bool8 = match (field.kind == FIELD_STRUCTURAL || field.carrier.kind == |scalar_qualifications|::SCALAR_CALLABLE) {
         true -> false,
         false -> {
             match (!scalar_field_requires_initialization_evidence(field.kind)) {
@@ -74,7 +74,7 @@ public machine bounded_field_entails(
     established: BoundedFieldSpec,
     required: BoundedFieldSpec
 ) -> bool8 {
-    let outcome: bool8 = match (!|sq|::scalar_type_eq(established.carrier, required.carrier)) {
+    let outcome: bool8 = match (!|scalar_qualifications|::scalar_type_eq(established.carrier, required.carrier)) {
         true -> false,
         false -> {
             match (!scalar_field_requires_evidence(required.kind)) {
@@ -107,7 +107,7 @@ public machine scalar_domain_admits_zero(
             match (!has_predicate) {
                 true -> true,
                 false -> {
-                    match (carrier_kind == |sq|::SCALAR_CALLABLE) {
+                    match (carrier_kind == |scalar_qualifications|::SCALAR_CALLABLE) {
                         true -> false,
                         false -> predicate_holds_for_zero
                     }

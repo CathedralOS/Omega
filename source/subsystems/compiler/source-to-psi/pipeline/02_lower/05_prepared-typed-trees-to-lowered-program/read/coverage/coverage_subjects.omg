@@ -1,14 +1,14 @@
 // Keep the expression handles so coverage can compare resolved paths without
 // evaluating a guard or interning another copy of the source expressions.
 use {syntax_trees_text}/expressions/values.omg as exprs;
-use {syntax_trees_text}/storage/relocation.omg as rel;
+use {syntax_trees_text}/storage/relocation.omg;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
 
 public data Test [copy] {
-    left: |rel|::PageHandle;
+    left: |relocation|::PageHandle;
     // Zero for a Boolean subject. Otherwise the axis is the ordered pair.
-    right: |rel|::PageHandle;
+    right: |relocation|::PageHandle;
     expected: u32;
 }
 
@@ -34,8 +34,8 @@ machine same_atom(
     table: @|exprs|::ExpressionTable,
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     typed: @|types|::TypedSyntaxSideTable,
-    left: |rel|::PageHandle,
-    right: |rel|::PageHandle
+    left: |relocation|::PageHandle,
+    right: |relocation|::PageHandle
 ) -> bool8 {
     let first: u64 = |exprs|::expression_slot(table, left, left.generation);
     let second: u64 = |exprs|::expression_slot(table, right, left.generation);
@@ -81,8 +81,8 @@ machine same_path(
     table: @|exprs|::ExpressionTable,
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     typed: @|types|::TypedSyntaxSideTable,
-    left: |rel|::PageHandle,
-    right: |rel|::PageHandle,
+    left: |relocation|::PageHandle,
+    right: |relocation|::PageHandle,
     fuel: u64
 ) -> bool8
     terminates by fuel
@@ -149,7 +149,7 @@ public machine classify(
     table: @|exprs|::ExpressionTable,
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     typed: @|types|::TypedSyntaxSideTable,
-    condition: |rel|::PageHandle
+    condition: |relocation|::PageHandle
 ) -> Test {
     let slot: u64 = |exprs|::expression_slot(table, condition, condition.generation);
     let opaque: Test = Test { .. };
@@ -158,8 +158,8 @@ public machine classify(
         true -> {
             match |exprs|::expr_nodes_get(table, slot) {
                 |exprs|::ExpressionNode::Binary { expression } -> {
-                    let left_handle: |rel|::PageHandle = expression.left;
-                    let right_handle: |rel|::PageHandle = expression.right;
+                    let left_handle: |relocation|::PageHandle = expression.left;
+                    let right_handle: |relocation|::PageHandle = expression.right;
                     let equal: bool8 = expression.operator in |exprs|::BinaryOperator::Equal;
                     let first: u64 = |exprs|::expression_slot(table, left_handle, condition.generation);
                     let second: u64 = |exprs|::expression_slot(table, right_handle, condition.generation);
@@ -210,7 +210,7 @@ public machine classify(
     }
 
     machine boolean_test(
-        subject: |rel|::PageHandle,
+        subject: |relocation|::PageHandle,
         value: bool8
     ) -> Test {
         Test {

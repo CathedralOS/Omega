@@ -1,7 +1,7 @@
 // Linked runtime code layout descriptor decoding and root descriptor uniqueness
 // validation mirroring `runtime_image.rs` in `native-artifact`.
 
-use {wire}/codec_bytes.omg as cb;
+use {wire}/codec_bytes.omg;
 
 public data RuntimeCodeLayoutHeader [copy] {
     machine_id: u64;
@@ -20,8 +20,8 @@ machine read_u64_le_at(
 ) -> u64
     requires data.length >= 8u64 && offset <= data.length - 8u64
 {
-    let lo: u32 = |cb|::u32_from_le_bytes(data[offset], data[offset + 1u64], data[offset + 2u64], data[offset + 3u64]);
-    let hi: u32 = |cb|::u32_from_le_bytes(data[offset + 4u64], data[offset + 5u64], data[offset + 6u64], data[offset + 7u64]);
+    let lo: u32 = |codec_bytes|::u32_from_le_bytes(data [offset], data [offset + 1u64], data [offset + 2u64], data [offset + 3u64]);
+    let hi: u32 = |codec_bytes|::u32_from_le_bytes(data [offset + 4u64], data [offset + 5u64], data [offset + 6u64], data [offset + 7u64]);
     (lo as u64) | ((hi as u64) << 32u64)
 }
 
@@ -33,13 +33,13 @@ machine decode_regions_slice_loop(
     text_address: u64,
     text_end: u64,
     entry: u64,
-    has_prev: bool8,
-    prev_end: u64,
+    has_previous: bool8,
+    previous_end: u64,
     includes_entry: bool8,
-    out_region_bases: @mutable [u64],
-    out_region_lengths: @mutable [u64]
+    output_region_bases: @mutable [u64],
+    output_region_lengths: @mutable [u64]
 ) -> bool8
-    requires count <= out_region_bases.length && count <= out_region_lengths.length && index <= count
+    requires count <= output_region_bases.length && count <= output_region_lengths.length && index <= count
     terminates by count - index
 {
     let outcome: bool8 = match index < count {
@@ -51,10 +51,10 @@ machine decode_regions_slice_loop(
                     match length > 0u64 && base > 0u64 && base >= text_address && base <= text_end && length <= text_end - base {
                         true -> {
                             let end: u64 = base + length;
-                            match !has_prev || base > prev_end {
+                            match !has_previous || base > previous_end {
                                 true -> {
-                                    out_region_bases[index] = base;
-                                    out_region_lengths[index] = length;
+                                    output_region_bases[index] = base;
+                                    output_region_lengths[index] = length;
                                     let next_inc: bool8 = includes_entry || (entry >= base && entry < end);
                                     decode_regions_slice_loop(
                                         data,
@@ -67,8 +67,8 @@ machine decode_regions_slice_loop(
                                         true,
                                         end,
                                         next_inc,
-                                        out_region_bases,
-                                        out_region_lengths
+                                        output_region_bases,
+                                        output_region_lengths
                                     )
                                 },
                                 false -> false
@@ -98,20 +98,20 @@ public machine read_runtime_code_layout_slices(
     out_region_bases: @mutable [u64],
     out_region_lengths: @mutable [u64]
 ) -> bool8 {
-    let outcome: bool8 = match (offset % 8u64) == 0u64 && text_len <= 18446744073709551615u64 - text_address && data.length >= 24u64 && offset <= data.length - 24u64
-            && offset <= 18446744073709551615u64 - data_address {
+    let outcome: bool8 = match (offset % 8u64) == 0u64 && text_len <= 18446744073709551615u64 - text_address &&
+    data.length >= 24u64 && offset <= data.length - 24u64 && offset <= 18446744073709551615u64 - data_address {
         true -> {
-            let addr_at_off: u64 = data_address + offset;
-            match addr_at_off <= 18446744073709551591u64 {
+            let address_at_offset: u64 = data_address + offset;
+            match address_at_offset <= 18446744073709551591u64 {
                 true -> {
-                    let expected_region_addr: u64 = addr_at_off + 24u64;
+                    let expected_region_address: u64 = address_at_offset + 24u64;
                     let text_end: u64 = text_address + text_len;
                     let entry: u64 = read_u64_le_at(data, offset);
-                    let region_addr: u64 = read_u64_le_at(data, offset + 8u64);
+                    let region_address: u64 = read_u64_le_at(data, offset + 8u64);
                     let count: u64 = read_u64_le_at(data, offset + 16u64);
-                    let regions_off: u64 = offset + 24u64;
-                    let max_regions_in_data: u64 = (data.length - regions_off) / 16u64;
-                    match region_addr == expected_region_addr && entry > 0u64 && entry >= text_address && entry < text_end && count <= out_region_bases.length
+                    let regions_offset: u64 = offset + 24u64;
+                    let max_regions_in_data: u64 = (data.length - regions_offset) / 16u64;
+                    match region_address == expected_region_address && entry > 0u64 && entry >= text_address && entry < text_end && count <= out_region_bases.length
                             && count <= out_region_lengths.length && count <= max_regions_in_data {
                         true -> {
                             out_header.machine_id = machine_id;
@@ -119,7 +119,7 @@ public machine read_runtime_code_layout_slices(
                             out_header.region_count = count;
                             decode_regions_slice_loop(
                                 data,
-                                regions_off,
+                                regions_offset,
                                 count,
                                 0u64,
                                 text_address,
@@ -137,9 +137,9 @@ public machine read_runtime_code_layout_slices(
                 },
                 false -> false
             }
-        },
-        false -> false
-    };
+        }, false -> false
+    }
+    ;
     outcome
 }
 

@@ -2,7 +2,7 @@
 // selection. Mirrors `read/bodies/machine/components.rs` with zero-alloc scopes
 // and inline target-symbol validation.
 
-use shape.omg as sh;
+use shape.omg;
 
 public data ConformanceMapRow [copy] {
     owner_symbol: u64;
@@ -98,7 +98,7 @@ machine find_binder_loop(
 }
 
 machine build_math_scope_range_loop(
-    params: @[|sh|::TypeParamRow],
+    params: @[|shape|::TypeParamRow],
     current: u64,
     end: u64,
     in_named_law: bool8,
@@ -116,13 +116,13 @@ machine build_math_scope_range_loop(
 {
     let outcome: GenericScopeResult = match current >= end {
         true -> GenericScopeResult {
-                status: |sh|::STATUS_OK,
+                status: |shape|::STATUS_OK,
                 scope_count: scope_count,
                 binder_count: binder_count
             },
         false -> {
-            let parameter: |sh|::TypeParamRow = params[current];
-            let is_carrier: bool8 = parameter.kind == |sh|::PARAM_TYPE || (in_named_law && parameter.kind == |sh|::PARAM_VALUE && parameter.is_math_sort);
+            let parameter: |shape|::TypeParamRow = params[current];
+            let is_carrier: bool8 = parameter.kind == |shape|::PARAM_TYPE || (in_named_law && parameter.kind == |shape|::PARAM_VALUE && parameter.is_math_sort);
             match !is_carrier {
                 true -> build_math_scope_range_loop(params, current + 1u64, end, in_named_law, out_scope, scope_count, math_binders, binder_count),
                 false -> {
@@ -131,7 +131,7 @@ machine build_math_scope_range_loop(
                         true ->
                             match scope_count >= out_scope.length {
                                 true -> GenericScopeResult {
-                                        status: |sh|::STATUS_FOREIGN,
+                                        status: |shape|::STATUS_FOREIGN,
                                         scope_count: 0u64,
                                         binder_count: binder_count
                                     },
@@ -152,7 +152,7 @@ machine build_math_scope_range_loop(
                         false ->
                             match binder_count >= math_binders.length || scope_count >= out_scope.length {
                                 true -> GenericScopeResult {
-                                        status: |sh|::STATUS_FOREIGN,
+                                        status: |shape|::STATUS_FOREIGN,
                                         scope_count: 0u64,
                                         binder_count: binder_count
                                     },
@@ -180,7 +180,7 @@ machine build_math_scope_range_loop(
 }
 
 machine build_nonmath_scope_range_loop(
-    params: @[|sh|::TypeParamRow],
+    params: @[|shape|::TypeParamRow],
     current: u64,
     end: u64,
     out_scope: @mutable [RigidScopeEntry],
@@ -194,18 +194,18 @@ machine build_nonmath_scope_range_loop(
 {
     let outcome: GenericScopeResult = match current >= end {
         true -> GenericScopeResult {
-                status: |sh|::STATUS_OK,
+                status: |shape|::STATUS_OK,
                 scope_count: scope_count,
                 binder_count: binder_count
             },
         false -> {
-            let parameter: |sh|::TypeParamRow = params[current];
-            match parameter.kind != |sh|::PARAM_TYPE {
+            let parameter: |shape|::TypeParamRow = params[current];
+            match parameter.kind != |shape|::PARAM_TYPE {
                 true -> build_nonmath_scope_range_loop(params, current + 1u64, end, out_scope, scope_count, binder_count),
                 false ->
                     match scope_count >= out_scope.length {
                         true -> GenericScopeResult {
-                                status: |sh|::STATUS_FOREIGN,
+                                status: |shape|::STATUS_FOREIGN,
                                 scope_count: 0u64,
                                 binder_count: binder_count
                             },
@@ -223,7 +223,7 @@ machine build_nonmath_scope_range_loop(
 // Mirrors Program::generic_scope with empty-params fast path before in_named_law
 // and zero intermediate parameter Vec allocation.
 public machine build_generic_scope(
-    params: @[|sh|::TypeParamRow],
+    params: @[|shape|::TypeParamRow],
     own_start: u64,
     own_len: u64,
     has_enclosing: bool8,
@@ -243,14 +243,14 @@ public machine build_generic_scope(
     let enc_bad: bool8 = has_enclosing && (enc_start > params.length || enc_len > params.length - enc_start);
     let outcome: GenericScopeResult = match own_bad || enc_bad {
         true -> GenericScopeResult {
-                status: |sh|::STATUS_FOREIGN,
+                status: |shape|::STATUS_FOREIGN,
                 scope_count: 0u64,
                 binder_count: initial_binder_count
             },
         false ->
             match own_len == 0u64 && (!has_enclosing || enc_len == 0u64) {
                 true -> GenericScopeResult {
-                        status: |sh|::STATUS_OK,
+                        status: |shape|::STATUS_OK,
                         scope_count: 0u64,
                         binder_count: initial_binder_count
                     },
@@ -269,7 +269,7 @@ public machine build_generic_scope(
                                         math_binders,
                                         initial_binder_count
                                     );
-                                    match second_value.status != |sh|::STATUS_OK {
+                                    match second_value.status != |shape|::STATUS_OK {
                                         true -> second_value,
                                         false ->
                                             build_math_scope_range_loop(
@@ -307,7 +307,7 @@ public machine build_generic_scope(
                                         0u64,
                                         initial_binder_count
                                     );
-                                    match high_word.status != |sh|::STATUS_OK {
+                                    match high_word.status != |shape|::STATUS_OK {
                                         true -> GenericScopeResult {
                                                 status: high_word.status,
                                                 scope_count: 0u64,
@@ -375,12 +375,12 @@ machine select_private_loop(
         true ->
             match any_invalid_target {
                 true -> PrivateContractsResult {
-                        status: |sh|::STATUS_FOREIGN,
+                        status: |shape|::STATUS_FOREIGN,
                         private_count: 0u64,
                         helper_count: 0u64
                     },
                 false -> PrivateContractsResult {
-                        status: |sh|::STATUS_OK,
+                        status: |shape|::STATUS_OK,
                         private_count: priv_count,
                         helper_count: helper_count
                     }
@@ -398,7 +398,7 @@ machine select_private_loop(
                         false ->
                             match !row.contracts_span_valid {
                                 true -> PrivateContractsResult {
-                                        status: |sh|::STATUS_FOREIGN,
+                                        status: |shape|::STATUS_FOREIGN,
                                         private_count: 0u64,
                                         helper_count: 0u64
                                     },
@@ -433,8 +433,9 @@ machine select_private_loop(
                                                     ),
                                                 false ->
                                                     match helper_count >= out_helpers.length {
-                                                        true -> PrivateContractsResult {
-                                                                status: |sh|::STATUS_FOREIGN,
+                                                        true ->
+                                                            PrivateContractsResult {
+                                                                status: |shape|::STATUS_FOREIGN,
                                                                 private_count: 0u64,
                                                                 helper_count: 0u64
                                                             },
@@ -445,7 +446,7 @@ machine select_private_loop(
                                                                     match priv_count >= out_private.length {
                                                                         true ->
                                                                             PrivateContractsResult {
-                                                                                status: |sh|::STATUS_FOREIGN,
+                                                                                status: |shape|::STATUS_FOREIGN,
                                                                                 private_count: 0u64,
                                                                                 helper_count: 0u64
                                                                             },
@@ -517,7 +518,7 @@ machine select_outcomes_loop(
     terminates by rows.length - index
 {
     let outcome: OutcomesResult = match index >= rows.length {
-        true -> OutcomesResult { status: |sh|::STATUS_OK, outcome_count: count },
+        true -> OutcomesResult { status: |shape|::STATUS_OK, outcome_count: count },
         false -> {
             let row: MachineComponentRow = rows[index];
             match row.is_fixed_boundary {
@@ -531,7 +532,7 @@ machine select_outcomes_loop(
                         true -> select_outcomes_loop(rows, index + 1u64, is_witness_scope, out_outcomes, count),
                         false ->
                             match count >= out_outcomes.length {
-                                true -> OutcomesResult { status: |sh|::STATUS_FOREIGN, outcome_count: 0u64 },
+                                true -> OutcomesResult { status: |shape|::STATUS_FOREIGN, outcome_count: 0u64 },
                                 false -> {
                                     out_outcomes[count] = row.machine_id;
                                     select_outcomes_loop(rows, index + 1u64, is_witness_scope, out_outcomes, count + 1u64)

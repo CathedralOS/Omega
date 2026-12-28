@@ -3,8 +3,8 @@
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/src/selected_rewrites/loop_optimization/cleanup.rs`
 // using caller-owned dynamic slices and fail-closed overflow/capacity validation.
 
-use counted_loop.omg as cl;
-use widening.omg as wid;
+use counted_loop.omg;
+use widening.omg;
 
 public const CLEANUP_BLOCK_ROLE_WIDE_GUARD: u8 = 1u8;
 public const CLEANUP_BLOCK_ROLE_WIDE_REM: u8 = 2u8;
@@ -161,7 +161,7 @@ machine failed_cursor(
 }
 
 machine find_block_by_id(
-    blocks: @[|cl|::CountedBlockRow],
+    blocks: @[|counted_loop|::CountedBlockRow],
     count: u64,
     block_id: u32,
     index: u64
@@ -184,7 +184,7 @@ machine find_block_by_id(
 }
 
 machine is_preheader_jump(
-    blocks: @[|cl|::CountedBlockRow],
+    blocks: @[|counted_loop|::CountedBlockRow],
     count: u64,
     preheader_index: u64,
     header_block: u32
@@ -194,12 +194,12 @@ machine is_preheader_jump(
     reaches none
 {
     transition blocks[preheader_index].term_kind {
-        |cl|::CountedTermKind::Jump { target_block, has_bindings as _ } -> target_block == header_block,
-        |cl|::CountedTermKind::BranchU64LessThan { when_less_block as _, when_less_has_bindings as _, when_not_less_block as _, when_not_less_has_bindings as _ } ->
+        |counted_loop|::CountedTermKind::Jump { target_block, has_bindings as _ } -> target_block == header_block,
+        |counted_loop|::CountedTermKind::BranchU64LessThan { when_less_block as _, when_less_has_bindings as _, when_not_less_block as _, when_not_less_has_bindings as _ } ->
             false,
-        |cl|::CountedTermKind::BranchU64GreaterThan { when_greater_block as _, when_greater_has_bindings as _, when_le_block as _, when_le_has_bindings as _ } ->
+        |counted_loop|::CountedTermKind::BranchU64GreaterThan { when_greater_block as _, when_greater_has_bindings as _, when_le_block as _, when_le_has_bindings as _ } ->
             false,
-        |cl|::CountedTermKind::Other -> false
+        |counted_loop|::CountedTermKind::Other -> false
     }
 }
 
@@ -226,10 +226,10 @@ machine lookup_mapped_vreg(
         let outcome: u32 = match remaining > 0u64 {
             false -> source,
             true -> {
-                let idx: u64 = remaining - 1u64;
-                match pairs[idx].source_vreg == source {
-                    true -> pairs[idx].widened_vreg,
-                    false -> scan(pairs, count, source, idx)
+                let index: u64 = remaining - 1u64;
+                match pairs[index].source_vreg == source {
+                    true -> pairs[index].widened_vreg,
+                    false -> scan(pairs, count, source, index)
                 }
             }
         };
@@ -240,19 +240,19 @@ machine lookup_mapped_vreg(
 machine push_vreg(
     cursor: EmitCursor,
     width_bits: u16,
-    origin_inst_id: u32,
+    origin_instruction_id: u32,
     origin_operand: u16,
-    out_vregs: @mutable [CleanupVregOut]
+    output_virtual_registers: @mutable [CleanupVregOut]
 ) -> EmitCursor
     reaches none
 {
-    let outcome: EmitCursor = match cursor.ok && cursor.vreg_len < out_vregs.length && cursor.next_vreg_id < 4294967295u32 {
+    let outcome: EmitCursor = match cursor.ok && cursor.vreg_len < output_virtual_registers.length && cursor.next_vreg_id < 4294967295u32 {
         false -> failed_cursor(),
         true -> {
-            out_vregs[cursor.vreg_len] = CleanupVregOut {
+            output_virtual_registers[cursor.vreg_len] = CleanupVregOut {
                 vreg: cursor.next_vreg_id,
                 width_bits: width_bits,
-                origin_inst_id: origin_inst_id,
+                origin_inst_id: origin_instruction_id,
                 origin_operand: origin_operand
             };
             EmitCursor {
@@ -275,16 +275,19 @@ machine push_vreg(
 
 machine push_map_pair(
     cursor: EmitCursor,
-    source_vreg: u32,
-    widened_vreg: u32,
-    vreg_map: @mutable [CleanupVregPair]
+    source_virtual_register: u32,
+    widened_virtual_register: u32,
+    virtual_register_map: @mutable [CleanupVregPair]
 ) -> EmitCursor
     reaches none
 {
-    let outcome: EmitCursor = match cursor.ok && cursor.map_len < vreg_map.length {
+    let outcome: EmitCursor = match cursor.ok && cursor.map_len < virtual_register_map.length {
         false -> failed_cursor(),
         true -> {
-            vreg_map[cursor.map_len] = CleanupVregPair { source_vreg: source_vreg, widened_vreg: widened_vreg };
+            virtual_register_map[cursor.map_len] = CleanupVregPair {
+                source_vreg: source_virtual_register,
+                widened_vreg: widened_virtual_register
+            };
             EmitCursor {
                 ok: true,
                 next_inst_id: cursor.next_inst_id,
@@ -306,16 +309,20 @@ machine push_map_pair(
 machine push_operand(
     cursor: EmitCursor,
     operand_index: u16,
-    vreg: u32,
+    virtual_register: u32,
     access: u8,
-    out_operands: @mutable [CleanupOperandOut]
+    output_operands: @mutable [CleanupOperandOut]
 ) -> EmitCursor
     reaches none
 {
-    let outcome: EmitCursor = match cursor.ok && cursor.operand_len < out_operands.length {
+    let outcome: EmitCursor = match cursor.ok && cursor.operand_len < output_operands.length {
         false -> failed_cursor(),
         true -> {
-            out_operands[cursor.operand_len] = CleanupOperandOut { operand_index: operand_index, vreg: vreg, access: access };
+            output_operands[cursor.operand_len] = CleanupOperandOut {
+                operand_index: operand_index,
+                vreg: virtual_register,
+                access: access
+            };
             EmitCursor {
                 ok: true,
                 next_inst_id: cursor.next_inst_id,
@@ -342,14 +349,14 @@ machine push_inst(
     operand_start: u64,
     operand_count: u64,
     has_provenance: bool8,
-    out_insts: @mutable [CleanupInstOut]
+    output_instructions: @mutable [CleanupInstOut]
 ) -> EmitCursor
     reaches none
 {
-    let outcome: EmitCursor = match cursor.ok && cursor.inst_len < out_insts.length && cursor.next_inst_id < 4294967295u32 {
+    let outcome: EmitCursor = match cursor.ok && cursor.inst_len < output_instructions.length && cursor.next_inst_id < 4294967295u32 {
         false -> failed_cursor(),
         true -> {
-            out_insts[cursor.inst_len] = CleanupInstOut {
+            output_instructions[cursor.inst_len] = CleanupInstOut {
                 instruction_id: cursor.next_inst_id,
                 block_id: block_id,
                 kind: kind,
@@ -382,14 +389,14 @@ machine push_block(
     role: u8,
     term_target_a: u32,
     term_target_b: u32,
-    out_blocks: @mutable [CleanupBlockPlan]
+    output_blocks: @mutable [CleanupBlockPlan]
 ) -> EmitCursor
     reaches none
 {
-    let outcome: EmitCursor = match cursor.ok && cursor.block_len < out_blocks.length {
+    let outcome: EmitCursor = match cursor.ok && cursor.block_len < output_blocks.length {
         false -> failed_cursor(),
         true -> {
-            out_blocks[cursor.block_len] = CleanupBlockPlan {
+            output_blocks[cursor.block_len] = CleanupBlockPlan {
                 block_id: block_id,
                 role: role,
                 term_target_a: term_target_a,
@@ -429,35 +436,35 @@ machine find_and_copy_mem_access(
 
     machine scan(
         cursor: EmitCursor,
-        mem_accesses: @[CleanupMemAccessIn],
-        mem_count: u64,
-        original_inst_id: u32,
-        new_inst_id: u32,
+        memory_accesses: @[CleanupMemAccessIn],
+        memory_count: u64,
+        original_instruction_id: u32,
+        new_instruction_id: u32,
         scale_double: bool8,
-        out_mem: @mutable [CleanupMemAccessOut],
+        output_memory: @mutable [CleanupMemAccessOut],
         index: u64
     ) -> EmitCursor
-        requires mem_count <= mem_accesses.length && index <= mem_count
+        requires memory_count <= memory_accesses.length && index <= memory_count
         reaches none
-        terminates by mem_count - index
+        terminates by memory_count - index
     {
-        let outcome: EmitCursor = match index < mem_count {
+        let outcome: EmitCursor = match index < memory_count {
             false -> cursor,
             true ->
-                match mem_accesses[index].instruction_id == original_inst_id {
-                    false -> scan(cursor, mem_accesses, mem_count, original_inst_id, new_inst_id, scale_double, out_mem, index + 1u64),
+                match memory_accesses[index].instruction_id == original_instruction_id {
+                    false -> scan(cursor, memory_accesses, memory_count, original_instruction_id, new_instruction_id, scale_double, output_memory, index + 1u64),
                     true ->
-                        match cursor.ok && cursor.mem_len < out_mem.length {
+                        match cursor.ok && cursor.mem_len < output_memory.length {
                             false -> failed_cursor(),
                             true -> {
-                                let orig_bytes: u32 = mem_accesses[index].byte_count;
+                                let original_bytes: u32 = memory_accesses[index].byte_count;
                                 let next_bytes: u32 = match scale_double {
-                                    true -> orig_bytes *| 2u32,
-                                    false -> orig_bytes
+                                    true -> original_bytes *| 2u32,
+                                    false -> original_bytes
                                 };
-                                out_mem[cursor.mem_len] = CleanupMemAccessOut {
-                                    instruction_id: new_inst_id,
-                                    place: mem_accesses[index].place,
+                                output_memory[cursor.mem_len] = CleanupMemAccessOut {
+                                    instruction_id: new_instruction_id,
+                                    place: memory_accesses[index].place,
                                     byte_count: next_bytes
                                 };
                                 EmitCursor {
@@ -485,82 +492,152 @@ machine emit_strided_load(
     cursor: EmitCursor,
     wide_body_block: u32,
     induction_variable: u32,
-    orig: |wid|::WidenBodyInstRow,
-    body_operands: @[|wid|::WidenOperandRow],
+    orig: |widening|::WidenBodyInstRow,
+    body_operands: @[|widening|::WidenOperandRow],
     operand_total: u64,
-    mem_accesses: @[CleanupMemAccessIn],
-    mem_count: u64,
+    memory_accesses: @[CleanupMemAccessIn],
+    memory_count: u64,
     keys: @CleanupEmitKeys,
-    vreg_map: @mutable [CleanupVregPair],
-    out_insts: @mutable [CleanupInstOut],
-    out_operands: @mutable [CleanupOperandOut],
-    out_vregs: @mutable [CleanupVregOut],
-    out_mem: @mutable [CleanupMemAccessOut]
+    virtual_register_map: @mutable [CleanupVregPair],
+    output_instructions: @mutable [CleanupInstOut],
+    output_operands: @mutable [CleanupOperandOut],
+    output_virtual_registers: @mutable [CleanupVregOut],
+    output_memory: @mutable [CleanupMemAccessOut]
 ) -> EmitCursor
-    requires operand_total <= body_operands.length && mem_count <= mem_accesses.length
+    requires operand_total <= body_operands.length && memory_count <= memory_accesses.length
     reaches none
 {
     let outcome: EmitCursor = match cursor.ok && cursor.has_second_iv && keys.has_insert_high128 && orig.operand_count == 3u64 && orig.operand_start <= operand_total
             && orig.operand_count <= operand_total - orig.operand_start && body_operands.length >= 3u64 && orig.operand_start <= body_operands.length - 3u64 {
         false -> failed_cursor(),
         true -> {
-            let base_vreg: u32 = body_operands[orig.operand_start].vreg;
-            let dst_vreg: u32 = body_operands[orig.operand_start + 2u64].vreg;
+            let base_virtual_register: u32 = body_operands[orig.operand_start].vreg;
+            let destination_virtual_register: u32 = body_operands[orig.operand_start + 2u64].vreg;
             let load0_id: u32 = cursor.next_inst_id;
-            let row0_vreg: u32 = cursor.next_vreg_id;
-            let c1: EmitCursor = push_vreg(cursor, 128u16, load0_id, 2u16, out_vregs);
-            let op0_start: u64 = c1.operand_len;
-            let c2: EmitCursor = push_operand(c1, 0u16, base_vreg, |wid|::OP_ACCESS_USE, out_operands);
-            let c3: EmitCursor = push_operand(c2, 1u16, induction_variable, |wid|::OP_ACCESS_USE, out_operands);
-            let c4: EmitCursor = push_operand(c3, 2u16, row0_vreg, |wid|::OP_ACCESS_DEF, out_operands);
-            let c5: EmitCursor = push_inst(
-                c4,
+            let row0_virtual_register: u32 = cursor.next_vreg_id;
+            let after_load0_register: EmitCursor = push_vreg(cursor, 128u16, load0_id, 2u16, output_virtual_registers);
+            let op0_start: u64 = after_load0_register.operand_len;
+            let after_base_register_operand: EmitCursor = push_operand(
+                after_load0_register,
+                0u16,
+                base_virtual_register,
+                |widening|::OP_ACCESS_USE,
+                output_operands
+            );
+            let after_induction_variable_operand: EmitCursor = push_operand(
+                after_base_register_operand,
+                1u16,
+                induction_variable,
+                |widening|::OP_ACCESS_USE,
+                output_operands
+            );
+            let after_row0_register_operand: EmitCursor = push_operand(
+                after_induction_variable_operand,
+                2u16,
+                row0_virtual_register,
+                |widening|::OP_ACCESS_DEF,
+                output_operands
+            );
+            let cursor_after_instruction: EmitCursor = push_inst(
+                after_row0_register_operand,
                 wide_body_block,
                 CleanupOpKind::OriginalStridedOp { op_tag: orig.op_tag },
                 orig.constraint_key,
                 op0_start,
                 3u64,
                 true,
-                out_insts
+                output_instructions
             );
-            let load1_id: u32 = c5.next_inst_id;
-            let row1_vreg: u32 = c5.next_vreg_id;
-            let c6: EmitCursor = push_vreg(c5, 128u16, load1_id, 2u16, out_vregs);
-            let op1_start: u64 = c6.operand_len;
-            let c7: EmitCursor = push_operand(c6, 0u16, base_vreg, |wid|::OP_ACCESS_USE, out_operands);
-            let c8: EmitCursor = push_operand(c7, 1u16, cursor.second_iv_vreg, |wid|::OP_ACCESS_USE, out_operands);
-            let c9: EmitCursor = push_operand(c8, 2u16, row1_vreg, |wid|::OP_ACCESS_DEF, out_operands);
-            let c10: EmitCursor = push_inst(
-                c9,
+            let load1_id: u32 = cursor_after_instruction.next_inst_id;
+            let row1_virtual_register: u32 = cursor_after_instruction.next_vreg_id;
+            let after_load1_register: EmitCursor = push_vreg(cursor_after_instruction, 128u16, load1_id, 2u16, output_virtual_registers);
+            let op1_start: u64 = after_load1_register.operand_len;
+            let after_base_register_operand_2: EmitCursor = push_operand(
+                after_load1_register,
+                0u16,
+                base_virtual_register,
+                |widening|::OP_ACCESS_USE,
+                output_operands
+            );
+            let after_cursor_second_iv_register_operand: EmitCursor = push_operand(
+                after_base_register_operand_2,
+                1u16,
+                cursor.second_iv_vreg,
+                |widening|::OP_ACCESS_USE,
+                output_operands
+            );
+            let after_row1_register_operand: EmitCursor = push_operand(
+                after_cursor_second_iv_register_operand,
+                2u16,
+                row1_virtual_register,
+                |widening|::OP_ACCESS_DEF,
+                output_operands
+            );
+            let cursor_after_instruction_2: EmitCursor = push_inst(
+                after_row1_register_operand,
                 wide_body_block,
                 CleanupOpKind::OriginalStridedOp { op_tag: orig.op_tag },
                 orig.constraint_key,
                 op1_start,
                 3u64,
                 true,
-                out_insts
+                output_instructions
             );
-            let insert_id: u32 = c10.next_inst_id;
-            let paired_vreg: u32 = c10.next_vreg_id;
-            let c11: EmitCursor = push_vreg(c10, 256u16, insert_id, 2u16, out_vregs);
-            let op2_start: u64 = c11.operand_len;
-            let c12: EmitCursor = push_operand(c11, 0u16, row0_vreg, |wid|::OP_ACCESS_USE, out_operands);
-            let c13: EmitCursor = push_operand(c12, 1u16, row1_vreg, |wid|::OP_ACCESS_USE, out_operands);
-            let c14: EmitCursor = push_operand(c13, 2u16, paired_vreg, |wid|::OP_ACCESS_DEF, out_operands);
-            let c15: EmitCursor = push_inst(
-                c14,
+            let insert_id: u32 = cursor_after_instruction_2.next_inst_id;
+            let paired_virtual_register: u32 = cursor_after_instruction_2.next_vreg_id;
+            let after_insert_register: EmitCursor = push_vreg(cursor_after_instruction_2, 256u16, insert_id, 2u16, output_virtual_registers);
+            let op2_start: u64 = after_insert_register.operand_len;
+            let after_row0_register_operand_2: EmitCursor = push_operand(
+                after_insert_register,
+                0u16,
+                row0_virtual_register,
+                |widening|::OP_ACCESS_USE,
+                output_operands
+            );
+            let after_row1_register_operand_2: EmitCursor = push_operand(
+                after_row0_register_operand_2,
+                1u16,
+                row1_virtual_register,
+                |widening|::OP_ACCESS_USE,
+                output_operands
+            );
+            let after_paired_register_operand: EmitCursor = push_operand(
+                after_row1_register_operand_2,
+                2u16,
+                paired_virtual_register,
+                |widening|::OP_ACCESS_DEF,
+                output_operands
+            );
+            let cursor_after_instruction_3: EmitCursor = push_inst(
+                after_paired_register_operand,
                 wide_body_block,
                 CleanupOpKind::PackedInsertHigh128Of256Reg,
                 keys.insert_high128,
                 op2_start,
                 3u64,
                 true,
-                out_insts
+                output_instructions
             );
-            let orig_id_hint: u32 = orig.constraint_key;
-            let c16: EmitCursor = find_and_copy_mem_access(c15, mem_accesses, mem_count, orig_id_hint, load0_id, false, out_mem);
-            let c17: EmitCursor = find_and_copy_mem_access(c16, mem_accesses, mem_count, orig_id_hint, load1_id, false, out_mem);
-            push_map_pair(c17, dst_vreg, paired_vreg, vreg_map)
+            let original_id_hint: u32 = orig.constraint_key;
+            let emit_cursor_16: EmitCursor = find_and_copy_mem_access(
+                cursor_after_instruction_3,
+                memory_accesses,
+                memory_count,
+                original_id_hint,
+                load0_id,
+                false,
+                output_memory
+            );
+            let emit_cursor_17: EmitCursor = find_and_copy_mem_access(
+                emit_cursor_16,
+                memory_accesses,
+                memory_count,
+                original_id_hint,
+                load1_id,
+                false,
+                output_memory
+            );
+            push_map_pair(emit_cursor_17, destination_virtual_register, paired_virtual_register, virtual_register_map)
         }
     };
     outcome
@@ -570,96 +647,170 @@ machine emit_strided_store(
     cursor: EmitCursor,
     wide_body_block: u32,
     induction_variable: u32,
-    orig: |wid|::WidenBodyInstRow,
-    body_operands: @[|wid|::WidenOperandRow],
+    orig: |widening|::WidenBodyInstRow,
+    body_operands: @[|widening|::WidenOperandRow],
     operand_total: u64,
-    mem_accesses: @[CleanupMemAccessIn],
-    mem_count: u64,
+    memory_accesses: @[CleanupMemAccessIn],
+    memory_count: u64,
     keys: @CleanupEmitKeys,
-    vreg_map: @[CleanupVregPair],
-    out_insts: @mutable [CleanupInstOut],
-    out_operands: @mutable [CleanupOperandOut],
-    out_vregs: @mutable [CleanupVregOut],
-    out_mem: @mutable [CleanupMemAccessOut]
+    virtual_register_map: @[CleanupVregPair],
+    output_instructions: @mutable [CleanupInstOut],
+    output_operands: @mutable [CleanupOperandOut],
+    output_virtual_registers: @mutable [CleanupVregOut],
+    output_memory: @mutable [CleanupMemAccessOut]
 ) -> EmitCursor
-    requires operand_total <= body_operands.length && mem_count <= mem_accesses.length && cursor.map_len <= vreg_map.length
+    requires operand_total <= body_operands.length && memory_count <= memory_accesses.length && cursor.map_len <= virtual_register_map.length
     reaches none
 {
     let outcome: EmitCursor = match cursor.ok && cursor.has_second_iv && keys.has_extract128 && orig.operand_count == 3u64 && orig.operand_start <= operand_total
             && orig.operand_count <= operand_total - orig.operand_start && body_operands.length >= 3u64 && orig.operand_start <= body_operands.length - 3u64 {
         false -> failed_cursor(),
         true -> {
-            let base_vreg: u32 = body_operands[orig.operand_start].vreg;
-            let val_src: u32 = body_operands[orig.operand_start + 2u64].vreg;
-            let val_ymm: u32 = lookup_mapped_vreg(vreg_map, cursor.map_len, val_src);
-            match val_ymm == val_src {
+            let base_virtual_register: u32 = body_operands[orig.operand_start].vreg;
+            let value_source: u32 = body_operands[orig.operand_start + 2u64].vreg;
+            let value_ymm: u32 = lookup_mapped_vreg(virtual_register_map, cursor.map_len, value_source);
+            match value_ymm == value_source {
                 true -> failed_cursor(),
                 false -> {
-                    let lo_inst_id: u32 = cursor.next_inst_id;
-                    let lo_vreg: u32 = cursor.next_vreg_id;
-                    let c1: EmitCursor = push_vreg(cursor, 128u16, lo_inst_id, 1u16, out_vregs);
-                    let op0_start: u64 = c1.operand_len;
-                    let c2: EmitCursor = push_operand(c1, 0u16, val_ymm, |wid|::OP_ACCESS_USE, out_operands);
-                    let c3: EmitCursor = push_operand(c2, 1u16, lo_vreg, |wid|::OP_ACCESS_DEF, out_operands);
-                    let c4: EmitCursor = push_inst(
-                        c3,
+                    let lo_instruction_id: u32 = cursor.next_inst_id;
+                    let lo_virtual_register: u32 = cursor.next_vreg_id;
+                    let after_low_instruction_register: EmitCursor = push_vreg(cursor, 128u16, lo_instruction_id, 1u16, output_virtual_registers);
+                    let op0_start: u64 = after_low_instruction_register.operand_len;
+                    let after_value_ymm_operand: EmitCursor = push_operand(
+                        after_low_instruction_register,
+                        0u16,
+                        value_ymm,
+                        |widening|::OP_ACCESS_USE,
+                        output_operands
+                    );
+                    let after_low_register_operand: EmitCursor = push_operand(
+                        after_value_ymm_operand,
+                        1u16,
+                        lo_virtual_register,
+                        |widening|::OP_ACCESS_DEF,
+                        output_operands
+                    );
+                    let cursor_after_instruction: EmitCursor = push_inst(
+                        after_low_register_operand,
                         wide_body_block,
                         CleanupOpKind::PackedExtractLow128Of256Reg,
                         keys.extract128,
                         op0_start,
                         2u64,
                         true,
-                        out_insts
+                        output_instructions
                     );
-                    let hi_inst_id: u32 = c4.next_inst_id;
-                    let hi_vreg: u32 = c4.next_vreg_id;
-                    let c5: EmitCursor = push_vreg(c4, 128u16, hi_inst_id, 1u16, out_vregs);
-                    let op1_start: u64 = c5.operand_len;
-                    let c6: EmitCursor = push_operand(c5, 0u16, val_ymm, |wid|::OP_ACCESS_USE, out_operands);
-                    let c7: EmitCursor = push_operand(c6, 1u16, hi_vreg, |wid|::OP_ACCESS_DEF, out_operands);
-                    let c8: EmitCursor = push_inst(
-                        c7,
+                    let hi_instruction_id: u32 = cursor_after_instruction.next_inst_id;
+                    let hi_virtual_register: u32 = cursor_after_instruction.next_vreg_id;
+                    let after_high_instruction_register: EmitCursor = push_vreg(
+                        cursor_after_instruction,
+                        128u16,
+                        hi_instruction_id,
+                        1u16,
+                        output_virtual_registers
+                    );
+                    let op1_start: u64 = after_high_instruction_register.operand_len;
+                    let after_value_ymm_operand_2: EmitCursor = push_operand(
+                        after_high_instruction_register,
+                        0u16,
+                        value_ymm,
+                        |widening|::OP_ACCESS_USE,
+                        output_operands
+                    );
+                    let after_high_register_operand: EmitCursor = push_operand(
+                        after_value_ymm_operand_2,
+                        1u16,
+                        hi_virtual_register,
+                        |widening|::OP_ACCESS_DEF,
+                        output_operands
+                    );
+                    let cursor_after_instruction_2: EmitCursor = push_inst(
+                        after_high_register_operand,
                         wide_body_block,
                         CleanupOpKind::PackedExtractHigh128Of256Reg,
                         keys.extract128,
                         op1_start,
                         2u64,
                         true,
-                        out_insts
+                        output_instructions
                     );
-                    let store0_id: u32 = c8.next_inst_id;
-                    let op2_start: u64 = c8.operand_len;
-                    let c9: EmitCursor = push_operand(c8, 0u16, base_vreg, |wid|::OP_ACCESS_USE, out_operands);
-                    let c10: EmitCursor = push_operand(c9, 1u16, induction_variable, |wid|::OP_ACCESS_USE, out_operands);
-                    let c11: EmitCursor = push_operand(c10, 2u16, lo_vreg, |wid|::OP_ACCESS_USE, out_operands);
-                    let c12: EmitCursor = push_inst(
-                        c11,
+                    let store0_id: u32 = cursor_after_instruction_2.next_inst_id;
+                    let op2_start: u64 = cursor_after_instruction_2.operand_len;
+                    let after_base_register_operand: EmitCursor = push_operand(
+                        cursor_after_instruction_2,
+                        0u16,
+                        base_virtual_register,
+                        |widening|::OP_ACCESS_USE,
+                        output_operands
+                    );
+                    let after_induction_variable_operand: EmitCursor = push_operand(
+                        after_base_register_operand,
+                        1u16,
+                        induction_variable,
+                        |widening|::OP_ACCESS_USE,
+                        output_operands
+                    );
+                    let after_low_register_operand_2: EmitCursor = push_operand(
+                        after_induction_variable_operand,
+                        2u16,
+                        lo_virtual_register,
+                        |widening|::OP_ACCESS_USE,
+                        output_operands
+                    );
+                    let cursor_after_instruction_3: EmitCursor = push_inst(
+                        after_low_register_operand_2,
                         wide_body_block,
                         CleanupOpKind::OriginalStridedOp { op_tag: orig.op_tag },
                         orig.constraint_key,
                         op2_start,
                         3u64,
                         true,
-                        out_insts
+                        output_instructions
                     );
-                    let store1_id: u32 = c12.next_inst_id;
-                    let op3_start: u64 = c12.operand_len;
-                    let c13: EmitCursor = push_operand(c12, 0u16, base_vreg, |wid|::OP_ACCESS_USE, out_operands);
-                    let c14: EmitCursor = push_operand(c13, 1u16, cursor.second_iv_vreg, |wid|::OP_ACCESS_USE, out_operands);
-                    let c15: EmitCursor = push_operand(c14, 2u16, hi_vreg, |wid|::OP_ACCESS_USE, out_operands);
-                    let c16: EmitCursor = push_inst(
-                        c15,
+                    let store1_id: u32 = cursor_after_instruction_3.next_inst_id;
+                    let op3_start: u64 = cursor_after_instruction_3.operand_len;
+                    let after_base_register_operand_2: EmitCursor = push_operand(
+                        cursor_after_instruction_3,
+                        0u16,
+                        base_virtual_register,
+                        |widening|::OP_ACCESS_USE,
+                        output_operands
+                    );
+                    let after_cursor_second_iv_register_operand: EmitCursor = push_operand(
+                        after_base_register_operand_2,
+                        1u16,
+                        cursor.second_iv_vreg,
+                        |widening|::OP_ACCESS_USE,
+                        output_operands
+                    );
+                    let after_high_register_operand_2: EmitCursor = push_operand(
+                        after_cursor_second_iv_register_operand,
+                        2u16,
+                        hi_virtual_register,
+                        |widening|::OP_ACCESS_USE,
+                        output_operands
+                    );
+                    let cursor_after_instruction_4: EmitCursor = push_inst(
+                        after_high_register_operand_2,
                         wide_body_block,
                         CleanupOpKind::OriginalStridedOp { op_tag: orig.op_tag },
                         orig.constraint_key,
                         op3_start,
                         3u64,
                         true,
-                        out_insts
+                        output_instructions
                     );
-                    let orig_id_hint: u32 = orig.constraint_key;
-                    let c17: EmitCursor = find_and_copy_mem_access(c16, mem_accesses, mem_count, orig_id_hint, store0_id, false, out_mem);
-                    find_and_copy_mem_access(c17, mem_accesses, mem_count, orig_id_hint, store1_id, false, out_mem)
+                    let original_id_hint: u32 = orig.constraint_key;
+                    let emit_cursor_17: EmitCursor = find_and_copy_mem_access(
+                        cursor_after_instruction_4,
+                        memory_accesses,
+                        memory_count,
+                        original_id_hint,
+                        store0_id,
+                        false,
+                        output_memory
+                    );
+                    find_and_copy_mem_access(emit_cursor_17, memory_accesses, memory_count, original_id_hint, store1_id, false, output_memory)
                 }
             }
         }
@@ -669,15 +820,15 @@ machine emit_strided_store(
 
 machine emit_widened_operands(
     cursor: EmitCursor,
-    inst_id: u32,
-    body_operands: @[|wid|::WidenOperandRow],
+    instruction_id: u32,
+    body_operands: @[|widening|::WidenOperandRow],
     operand_total: u64,
     start: u64,
     count: u64,
     offset: u64,
-    vreg_map: @mutable [CleanupVregPair],
-    out_operands: @mutable [CleanupOperandOut],
-    out_vregs: @mutable [CleanupVregOut]
+    virtual_register_map: @mutable [CleanupVregPair],
+    output_operands: @mutable [CleanupOperandOut],
+    output_virtual_registers: @mutable [CleanupVregOut]
 ) -> EmitCursor
     requires operand_total <= body_operands.length && start <= operand_total && count <= operand_total - start && offset <= count
     reaches none
@@ -689,24 +840,40 @@ machine emit_widened_operands(
             match cursor.ok {
                 false -> failed_cursor(),
                 true -> {
-                    let row: |wid|::WidenOperandRow = body_operands[start + offset];
-                    let next_cursor: EmitCursor = match row.access == |wid|::OP_ACCESS_DEF {
+                    let row: |widening|::WidenOperandRow = body_operands[start + offset];
+                    let next_cursor: EmitCursor = match row.access == |widening|::OP_ACCESS_DEF {
                         true -> {
-                            let fresh_vreg: u32 = cursor.next_vreg_id;
-                            let c1: EmitCursor = push_vreg(cursor, 256u16, inst_id, row.operand_index, out_vregs);
-                            let c2: EmitCursor = push_map_pair(c1, row.vreg, fresh_vreg, vreg_map);
-                            push_operand(c2, row.operand_index, fresh_vreg, row.access, out_operands)
+                            let fresh_virtual_register: u32 = cursor.next_vreg_id;
+                            let after_instruction_register: EmitCursor = push_vreg(cursor, 256u16, instruction_id, row.operand_index, output_virtual_registers);
+                            let cursor_after_map_pair: EmitCursor = push_map_pair(
+                                after_instruction_register,
+                                row.vreg,
+                                fresh_virtual_register,
+                                virtual_register_map
+                            );
+                            push_operand(cursor_after_map_pair, row.operand_index, fresh_virtual_register, row.access, output_operands)
                         },
                         false ->
-                            match cursor.map_len <= vreg_map.length {
+                            match cursor.map_len <= virtual_register_map.length {
                                 false -> failed_cursor(),
                                 true -> {
-                                    let mapped: u32 = lookup_mapped_vreg(@vreg_map[..], cursor.map_len, row.vreg);
-                                    push_operand(cursor, row.operand_index, mapped, row.access, out_operands)
+                                    let mapped: u32 = lookup_mapped_vreg(@virtual_register_map[..], cursor.map_len, row.vreg);
+                                    push_operand(cursor, row.operand_index, mapped, row.access, output_operands)
                                 }
                             }
                     };
-                    emit_widened_operands(next_cursor, inst_id, body_operands, operand_total, start, count, offset + 1u64, vreg_map, out_operands, out_vregs)
+                    emit_widened_operands(
+                        next_cursor,
+                        instruction_id,
+                        body_operands,
+                        operand_total,
+                        start,
+                        count,
+                        offset + 1u64,
+                        virtual_register_map,
+                        output_operands,
+                        output_virtual_registers
+                    )
                 }
             }
     };
@@ -717,11 +884,11 @@ machine emit_body_specs(
     cursor: EmitCursor,
     wide_body_block: u32,
     induction_variable: u32,
-    body_specs: @[|wid|::BodySpecEntry],
+    body_specs: @[|widening|::BodySpecEntry],
     spec_count: u64,
-    body_insts: @[|wid|::WidenBodyInstRow],
-    inst_count: u64,
-    body_operands: @[|wid|::WidenOperandRow],
+    body_instructions: @[|widening|::WidenBodyInstRow],
+    instruction_count: u64,
+    body_operands: @[|widening|::WidenOperandRow],
     operand_total: u64,
     mem_accesses: @[CleanupMemAccessIn],
     mem_count: u64,
@@ -734,7 +901,7 @@ machine emit_body_specs(
     index: u64
 ) -> EmitCursor
     requires spec_count <= body_specs.length
-        && inst_count <= body_insts.length
+        && instruction_count <= body_instructions.length
         && operand_total <= body_operands.length
         && mem_count <= mem_accesses.length
         && index <= spec_count
@@ -747,11 +914,11 @@ machine emit_body_specs(
             match cursor.ok {
                 false -> failed_cursor(),
                 true -> {
-                    let entry: |wid|::BodySpecEntry = body_specs[index];
-                    match entry.position < inst_count && entry.spec.valid {
+                    let entry: |widening|::BodySpecEntry = body_specs[index];
+                    match entry.position < instruction_count && entry.spec.valid {
                         false -> failed_cursor(),
                         true -> {
-                            let orig: |wid|::WidenBodyInstRow = body_insts[entry.position];
+                            let orig: |widening|::WidenBodyInstRow = body_instructions[entry.position];
                             let next_cursor: EmitCursor = emit_one_spec(
                                 cursor,
                                 wide_body_block,
@@ -775,8 +942,8 @@ machine emit_body_specs(
                                 induction_variable,
                                 body_specs,
                                 spec_count,
-                                body_insts,
-                                inst_count,
+                                body_instructions,
+                                instruction_count,
                                 body_operands,
                                 operand_total,
                                 mem_accesses,
@@ -800,24 +967,24 @@ machine emit_body_specs(
         cursor: EmitCursor,
         wide_body_block: u32,
         induction_variable: u32,
-        spec: |wid|::WidenedInstructionSpec,
-        orig: |wid|::WidenBodyInstRow,
-        body_operands: @[|wid|::WidenOperandRow],
+        spec: |widening|::WidenedInstructionSpec,
+        orig: |widening|::WidenBodyInstRow,
+        body_operands: @[|widening|::WidenOperandRow],
         operand_total: u64,
-        mem_accesses: @[CleanupMemAccessIn],
-        mem_count: u64,
+        memory_accesses: @[CleanupMemAccessIn],
+        memory_count: u64,
         keys: @CleanupEmitKeys,
-        vreg_map: @mutable [CleanupVregPair],
-        out_insts: @mutable [CleanupInstOut],
-        out_operands: @mutable [CleanupOperandOut],
-        out_vregs: @mutable [CleanupVregOut],
-        out_mem: @mutable [CleanupMemAccessOut]
+        virtual_register_map: @mutable [CleanupVregPair],
+        output_instructions: @mutable [CleanupInstOut],
+        output_operands: @mutable [CleanupOperandOut],
+        output_virtual_registers: @mutable [CleanupVregOut],
+        output_memory: @mutable [CleanupMemAccessOut]
     ) -> EmitCursor
-        requires operand_total <= body_operands.length && mem_count <= mem_accesses.length
+        requires operand_total <= body_operands.length && memory_count <= memory_accesses.length
         reaches none
     {
         let outcome: EmitCursor = match spec.role {
-            |wid|::WidenedOpRole::StridedLoad ->
+            |widening|::WidenedOpRole::StridedLoad ->
                 emit_strided_load(
                     cursor,
                     wide_body_block,
@@ -825,17 +992,17 @@ machine emit_body_specs(
                     orig,
                     body_operands,
                     operand_total,
-                    mem_accesses,
-                    mem_count,
+                    memory_accesses,
+                    memory_count,
                     keys,
-                    vreg_map,
-                    out_insts,
-                    out_operands,
-                    out_vregs,
-                    out_mem
+                    virtual_register_map,
+                    output_instructions,
+                    output_operands,
+                    output_virtual_registers,
+                    output_memory
                 ),
-            |wid|::WidenedOpRole::StridedStore ->
-                match cursor.map_len <= vreg_map.length {
+            |widening|::WidenedOpRole::StridedStore ->
+                match cursor.map_len <= virtual_register_map.length {
                     false -> failed_cursor(),
                     true ->
                         emit_strided_store(
@@ -845,17 +1012,17 @@ machine emit_body_specs(
                             orig,
                             body_operands,
                             operand_total,
-                            mem_accesses,
-                            mem_count,
+                            memory_accesses,
+                            memory_count,
                             keys,
-                            @vreg_map[..],
-                            out_insts,
-                            out_operands,
-                            out_vregs,
-                            out_mem
+                            @virtual_register_map[..],
+                            output_instructions,
+                            output_operands,
+                            output_virtual_registers,
+                            output_memory
                         )
                 },
-            |wid|::WidenedOpRole::ContiguousLoad ->
+            |widening|::WidenedOpRole::ContiguousLoad ->
                 emit_regular_widened(
                     cursor,
                     wide_body_block,
@@ -864,15 +1031,15 @@ machine emit_body_specs(
                     true,
                     body_operands,
                     operand_total,
-                    mem_accesses,
-                    mem_count,
-                    vreg_map,
-                    out_insts,
-                    out_operands,
-                    out_vregs,
-                    out_mem
+                    memory_accesses,
+                    memory_count,
+                    virtual_register_map,
+                    output_instructions,
+                    output_operands,
+                    output_virtual_registers,
+                    output_memory
                 ),
-            |wid|::WidenedOpRole::ContiguousStore ->
+            |widening|::WidenedOpRole::ContiguousStore ->
                 emit_regular_widened(
                     cursor,
                     wide_body_block,
@@ -881,15 +1048,15 @@ machine emit_body_specs(
                     true,
                     body_operands,
                     operand_total,
-                    mem_accesses,
-                    mem_count,
-                    vreg_map,
-                    out_insts,
-                    out_operands,
-                    out_vregs,
-                    out_mem
+                    memory_accesses,
+                    memory_count,
+                    virtual_register_map,
+                    output_instructions,
+                    output_operands,
+                    output_virtual_registers,
+                    output_memory
                 ),
-            |wid|::WidenedOpRole::Arithmetic { cycles_per_issue_q4 as _, is_shuffle as _ } ->
+            |widening|::WidenedOpRole::Arithmetic { cycles_per_issue_q4 as _, is_shuffle as _ } ->
                 emit_regular_widened(
                     cursor,
                     wide_body_block,
@@ -898,15 +1065,15 @@ machine emit_body_specs(
                     false,
                     body_operands,
                     operand_total,
-                    mem_accesses,
-                    mem_count,
-                    vreg_map,
-                    out_insts,
-                    out_operands,
-                    out_vregs,
-                    out_mem
+                    memory_accesses,
+                    memory_count,
+                    virtual_register_map,
+                    output_instructions,
+                    output_operands,
+                    output_virtual_registers,
+                    output_memory
                 ),
-            |wid|::WidenedOpRole::CopyOrZero ->
+            |widening|::WidenedOpRole::CopyOrZero ->
                 emit_regular_widened(
                     cursor,
                     wide_body_block,
@@ -915,13 +1082,13 @@ machine emit_body_specs(
                     false,
                     body_operands,
                     operand_total,
-                    mem_accesses,
-                    mem_count,
-                    vreg_map,
-                    out_insts,
-                    out_operands,
-                    out_vregs,
-                    out_mem
+                    memory_accesses,
+                    memory_count,
+                    virtual_register_map,
+                    output_instructions,
+                    output_operands,
+                    output_virtual_registers,
+                    output_memory
                 )
         };
         outcome
@@ -930,52 +1097,61 @@ machine emit_body_specs(
     machine emit_regular_widened(
         cursor: EmitCursor,
         wide_body_block: u32,
-        spec: |wid|::WidenedInstructionSpec,
-        orig: |wid|::WidenBodyInstRow,
-        is_contiguous_mem: bool8,
-        body_operands: @[|wid|::WidenOperandRow],
+        spec: |widening|::WidenedInstructionSpec,
+        orig: |widening|::WidenBodyInstRow,
+        is_contiguous_memory: bool8,
+        body_operands: @[|widening|::WidenOperandRow],
         operand_total: u64,
-        mem_accesses: @[CleanupMemAccessIn],
-        mem_count: u64,
-        vreg_map: @mutable [CleanupVregPair],
-        out_insts: @mutable [CleanupInstOut],
-        out_operands: @mutable [CleanupOperandOut],
-        out_vregs: @mutable [CleanupVregOut],
-        out_mem: @mutable [CleanupMemAccessOut]
+        memory_accesses: @[CleanupMemAccessIn],
+        memory_count: u64,
+        virtual_register_map: @mutable [CleanupVregPair],
+        output_instructions: @mutable [CleanupInstOut],
+        output_operands: @mutable [CleanupOperandOut],
+        output_virtual_registers: @mutable [CleanupVregOut],
+        output_memory: @mutable [CleanupMemAccessOut]
     ) -> EmitCursor
-        requires operand_total <= body_operands.length && mem_count <= mem_accesses.length
+        requires operand_total <= body_operands.length && memory_count <= memory_accesses.length
         reaches none
     {
         let outcome: EmitCursor = match orig.operand_start <= operand_total && orig.operand_count <= operand_total - orig.operand_start {
             false -> failed_cursor(),
             true -> {
-                let inst_id: u32 = cursor.next_inst_id;
-                let op_start: u64 = cursor.operand_len;
-                let c1: EmitCursor = emit_widened_operands(
+                let instruction_id: u32 = cursor.next_inst_id;
+                let operand_start: u64 = cursor.operand_len;
+                let cursor_after_widened_operands: EmitCursor = emit_widened_operands(
                     cursor,
-                    inst_id,
+                    instruction_id,
                     body_operands,
                     operand_total,
                     orig.operand_start,
                     orig.operand_count,
                     0u64,
-                    vreg_map,
-                    out_operands,
-                    out_vregs
+                    virtual_register_map,
+                    output_operands,
+                    output_virtual_registers
                 );
-                let c2: EmitCursor = push_inst(
-                    c1,
+                let cursor_after_instruction: EmitCursor = push_inst(
+                    cursor_after_widened_operands,
                     wide_body_block,
                     CleanupOpKind::WidenedBodyOp { op_tag_256: spec.op_tag_256 },
                     spec.constraint_key,
-                    op_start,
+                    operand_start,
                     orig.operand_count,
                     true,
-                    out_insts
+                    output_instructions
                 );
-                match is_contiguous_mem {
-                    false -> c2,
-                    true -> find_and_copy_mem_access(c2, mem_accesses, mem_count, orig.constraint_key, inst_id, true, out_mem)
+                match is_contiguous_memory {
+                    false -> cursor_after_instruction,
+                    true ->
+                        find_and_copy_mem_access(
+                            cursor_after_instruction,
+                            memory_accesses,
+                            memory_count,
+                            orig.constraint_key,
+                            instruction_id,
+                            true,
+                            output_memory
+                        )
                 }
             }
         };
@@ -985,37 +1161,43 @@ machine emit_body_specs(
 
 machine emit_guard_blocks(
     cursor: EmitCursor,
-    candidate: @|cl|::CountedVectorLoop,
+    candidate: @|counted_loop|::CountedVectorLoop,
     wide_step: u64,
     wide_guard_block: u32,
     wide_rem_block: u32,
     wide_body_block: u32,
     keys: @CleanupEmitKeys,
-    out_insts: @mutable [CleanupInstOut],
-    out_operands: @mutable [CleanupOperandOut],
-    out_vregs: @mutable [CleanupVregOut],
-    out_blocks: @mutable [CleanupBlockPlan]
+    output_instructions: @mutable [CleanupInstOut],
+    output_operands: @mutable [CleanupOperandOut],
+    output_virtual_registers: @mutable [CleanupVregOut],
+    output_blocks: @mutable [CleanupBlockPlan]
 ) -> EmitCursor
     reaches none
 {
     let outcome: EmitCursor = match candidate.bound {
-        |cl|::LoopBound::Constant { limit } ->
+        |counted_loop|::LoopBound::Constant { limit } ->
             match limit >= wide_step && (limit - wide_step) < 18446744073709551615u64 {
                 false -> failed_cursor(),
                 true -> {
                     let max_start: u64 = limit - wide_step;
                     let cutoff: u64 = max_start + 1u64;
-                    let op_start: u64 = cursor.operand_len;
-                    let c1: EmitCursor = push_operand(cursor, 0u16, candidate.induction_variable, |wid|::OP_ACCESS_USE, out_operands);
+                    let operand_start: u64 = cursor.operand_len;
+                    let after_candidate_induction_variable_operand: EmitCursor = push_operand(
+                        cursor,
+                        0u16,
+                        candidate.induction_variable,
+                        |widening|::OP_ACCESS_USE,
+                        output_operands
+                    );
                     let c2: EmitCursor = push_inst(
-                        c1,
+                        after_candidate_induction_variable_operand,
                         wide_guard_block,
                         CleanupOpKind::CompareI64Immediate { value: cutoff },
                         keys.compare_i64_immediate,
-                        op_start,
+                        operand_start,
                         1u64,
                         false,
-                        out_insts
+                        output_instructions
                     );
                     let c3: EmitCursor = push_inst(
                         c2,
@@ -1025,17 +1207,23 @@ machine emit_guard_blocks(
                         c2.operand_len,
                         0u64,
                         false,
-                        out_insts
+                        output_instructions
                     );
-                    push_block(c3, wide_guard_block, CLEANUP_BLOCK_ROLE_WIDE_GUARD, wide_body_block, candidate.header_block, out_blocks)
+                    push_block(c3, wide_guard_block, CLEANUP_BLOCK_ROLE_WIDE_GUARD, wide_body_block, candidate.header_block, output_blocks)
                 }
             },
-        |cl|::LoopBound::Runtime { limit_vreg } -> {
+        |counted_loop|::LoopBound::Runtime { limit_vreg } -> {
             let op0_start: u64 = cursor.operand_len;
-            let c1: EmitCursor = push_operand(cursor, 0u16, candidate.induction_variable, |wid|::OP_ACCESS_USE, out_operands);
-            let c2: EmitCursor = push_operand(c1, 1u16, limit_vreg, |wid|::OP_ACCESS_USE, out_operands);
-            let c3: EmitCursor = push_inst(c2, wide_guard_block, CleanupOpKind::CompareI64, keys.compare_i64, op0_start, 2u64, false, out_insts);
-            let c4: EmitCursor = push_inst(
+            let after_candidate_induction_variable_operand: EmitCursor = push_operand(
+                cursor,
+                0u16,
+                candidate.induction_variable,
+                |widening|::OP_ACCESS_USE,
+                output_operands
+            );
+            let c2: EmitCursor = push_operand(after_candidate_induction_variable_operand, 1u16, limit_vreg, |widening|::OP_ACCESS_USE, output_operands);
+            let c3: EmitCursor = push_inst(c2, wide_guard_block, CleanupOpKind::CompareI64, keys.compare_i64, op0_start, 2u64, false, output_instructions);
+            let cursor_after_instruction_2: EmitCursor = push_inst(
                 c3,
                 wide_guard_block,
                 CleanupOpKind::ConditionalBranchU64LessThan,
@@ -1043,56 +1231,102 @@ machine emit_guard_blocks(
                 c3.operand_len,
                 0u64,
                 false,
-                out_insts
+                output_instructions
             );
-            let c5: EmitCursor = push_block(c4, wide_guard_block, CLEANUP_BLOCK_ROLE_WIDE_GUARD, wide_rem_block, candidate.header_block, out_blocks);
+            let cursor_after_block: EmitCursor = push_block(
+                cursor_after_instruction_2,
+                wide_guard_block,
+                CLEANUP_BLOCK_ROLE_WIDE_GUARD,
+                wide_rem_block,
+                candidate.header_block,
+                output_blocks
+            );
 
-            let rem_inst_id: u32 = c5.next_inst_id;
-            let rem_vreg: u32 = c5.next_vreg_id;
-            let c6: EmitCursor = push_vreg(c5, 64u16, rem_inst_id, 2u16, out_vregs);
-            let op1_start: u64 = c6.operand_len;
-            let c7: EmitCursor = push_operand(c6, 0u16, limit_vreg, |wid|::OP_ACCESS_USE, out_operands);
-            let c8: EmitCursor = push_operand(c7, 1u16, candidate.induction_variable, |wid|::OP_ACCESS_USE, out_operands);
-            let c9: EmitCursor = push_operand(c8, 2u16, rem_vreg, |wid|::OP_ACCESS_DEF, out_operands);
-            let c10: EmitCursor = push_inst(c9, wide_rem_block, CleanupOpKind::WrappingSubtractI64, keys.subtract_i64, op1_start, 3u64, false, out_insts);
-            let op2_start: u64 = c10.operand_len;
-            let c11: EmitCursor = push_operand(c10, 0u16, rem_vreg, |wid|::OP_ACCESS_USE, out_operands);
-            let c12: EmitCursor = push_inst(
-                c11,
+            let remaining_count_instruction_id: u32 = cursor_after_block.next_inst_id;
+            let remaining_count_register: u32 = cursor_after_block.next_vreg_id;
+            let after_remaining_instruction_register: EmitCursor = push_vreg(
+                cursor_after_block,
+                64u16,
+                remaining_count_instruction_id,
+                2u16,
+                output_virtual_registers
+            );
+            let op1_start: u64 = after_remaining_instruction_register.operand_len;
+            let after_limit_register_operand_2: EmitCursor = push_operand(
+                after_remaining_instruction_register,
+                0u16,
+                limit_vreg,
+                |widening|::OP_ACCESS_USE,
+                output_operands
+            );
+            let after_candidate_induction_variable_operand_2: EmitCursor = push_operand(
+                after_limit_register_operand_2,
+                1u16,
+                candidate.induction_variable,
+                |widening|::OP_ACCESS_USE,
+                output_operands
+            );
+            let after_remaining_register_operand: EmitCursor = push_operand(
+                after_candidate_induction_variable_operand_2,
+                2u16,
+                remaining_count_register,
+                |widening|::OP_ACCESS_DEF,
+                output_operands
+            );
+            let cursor_after_instruction_3: EmitCursor = push_inst(
+                after_remaining_register_operand,
+                wide_rem_block,
+                CleanupOpKind::WrappingSubtractI64,
+                keys.subtract_i64,
+                op1_start,
+                3u64,
+                false,
+                output_instructions
+            );
+            let op2_start: u64 = cursor_after_instruction_3.operand_len;
+            let after_remaining_register_operand_2: EmitCursor = push_operand(
+                cursor_after_instruction_3,
+                0u16,
+                remaining_count_register,
+                |widening|::OP_ACCESS_USE,
+                output_operands
+            );
+            let cursor_after_instruction_4: EmitCursor = push_inst(
+                after_remaining_register_operand_2,
                 wide_rem_block,
                 CleanupOpKind::CompareI64Immediate { value: wide_step },
                 keys.compare_i64_immediate,
                 op2_start,
                 1u64,
                 false,
-                out_insts
+                output_instructions
             );
-            let c13: EmitCursor = push_inst(
-                c12,
+            let cursor_after_instruction_5: EmitCursor = push_inst(
+                cursor_after_instruction_4,
                 wide_rem_block,
                 CleanupOpKind::ConditionalBranchU64LessThan,
                 keys.conditional_branch,
-                c12.operand_len,
+                cursor_after_instruction_4.operand_len,
                 0u64,
                 false,
-                out_insts
+                output_instructions
             );
-            push_block(c13, wide_rem_block, CLEANUP_BLOCK_ROLE_WIDE_REM, candidate.header_block, wide_body_block, out_blocks)
+            push_block(cursor_after_instruction_5, wide_rem_block, CLEANUP_BLOCK_ROLE_WIDE_REM, candidate.header_block, wide_body_block, output_blocks)
         }
     };
     outcome
 }
 
 public machine emit_widened_loop_returning_blocks(
-    blocks: @[|cl|::CountedBlockRow],
+    blocks: @[|counted_loop|::CountedBlockRow],
     block_count: u64,
-    candidate: @|cl|::CountedVectorLoop,
-    plan: @|wid|::WideningPlan,
-    body_specs: @[|wid|::BodySpecEntry],
+    candidate: @|counted_loop|::CountedVectorLoop,
+    plan: @|widening|::WideningPlan,
+    body_specs: @[|widening|::BodySpecEntry],
     spec_count: u64,
-    body_insts: @[|wid|::WidenBodyInstRow],
+    body_insts: @[|widening|::WidenBodyInstRow],
     inst_count: u64,
-    body_operands: @[|wid|::WidenOperandRow],
+    body_operands: @[|widening|::WidenOperandRow],
     operand_total: u64,
     mem_accesses: @[CleanupMemAccessIn],
     mem_count: u64,
@@ -1115,22 +1349,22 @@ public machine emit_widened_loop_returning_blocks(
         && mem_count <= mem_accesses.length
     reaches none
 {
-    let pre_idx: u64 = find_block_by_id(blocks, block_count, candidate.preheader_block, 0u64);
-    let hdr_idx: u64 = find_block_by_id(blocks, block_count, candidate.header_block, 0u64);
-    let body_idx: u64 = find_block_by_id(blocks, block_count, candidate.body_block, 0u64);
+    let pre_index: u64 = find_block_by_id(blocks, block_count, candidate.preheader_block, 0u64);
+    let header_index: u64 = find_block_by_id(blocks, block_count, candidate.header_block, 0u64);
+    let body_index: u64 = find_block_by_id(blocks, block_count, candidate.body_block, 0u64);
     let is_runtime: bool8 = match candidate.bound {
-        |cl|::LoopBound::Runtime { limit_vreg as _ } -> true,
-        |cl|::LoopBound::Constant { limit as _ } -> false
+        |counted_loop|::LoopBound::Runtime { limit_vreg as _ } -> true,
+        |counted_loop|::LoopBound::Constant { limit as _ } -> false
     };
-    let step_ok: bool8 = plan.valid && candidate.step > 0u64 && candidate.step <= 1073741823u64 && next_block_id < 4294967293u32 && pre_idx < block_count
-        && hdr_idx < block_count && body_idx < block_count && is_preheader_jump(blocks, block_count, pre_idx, candidate.header_block);
+    let step_ok: bool8 = plan.valid && candidate.step > 0u64 && candidate.step <= 1073741823u64 && next_block_id < 4294967293u32 && pre_index < block_count
+        && header_index < block_count && body_index < block_count && is_preheader_jump(blocks, block_count, pre_index, candidate.header_block);
     let outcome: WidenedLoopCfgPlan = match step_ok {
         false -> invalid_plan(),
         true -> {
             let wide_step: u64 = candidate.step * 2u64;
             let bound_ok: bool8 = match candidate.bound {
-                |cl|::LoopBound::Runtime { limit_vreg as _ } -> true,
-                |cl|::LoopBound::Constant { limit } -> limit >= wide_step && (limit - wide_step) < 18446744073709551615u64
+                |counted_loop|::LoopBound::Runtime { limit_vreg as _ } -> true,
+                |counted_loop|::LoopBound::Constant { limit } -> limit >= wide_step && (limit - wide_step) < 18446744073709551615u64
             };
             match bound_ok {
                 false -> invalid_plan(),
@@ -1163,14 +1397,26 @@ public machine emit_widened_loop_returning_blocks(
                     let after_second_iv: EmitCursor = match needs_second_iv {
                         false -> init_cursor,
                         true -> {
-                            let sec_inst_id: u32 = init_cursor.next_inst_id;
-                            let sec_vreg: u32 = init_cursor.next_vreg_id;
-                            let c1: EmitCursor = push_vreg(init_cursor, 64u16, sec_inst_id, 1u16, out_vregs);
-                            let op0_start: u64 = c1.operand_len;
-                            let c2: EmitCursor = push_operand(c1, 0u16, candidate.induction_variable, |wid|::OP_ACCESS_USE, out_operands);
-                            let c3: EmitCursor = push_operand(c2, 1u16, sec_vreg, |wid|::OP_ACCESS_DEF, out_operands);
-                            let c4: EmitCursor = push_inst(
-                                c3,
+                            let sec_instruction_id: u32 = init_cursor.next_inst_id;
+                            let sec_virtual_register: u32 = init_cursor.next_vreg_id;
+                            let after_sec_instruction_register: EmitCursor = push_vreg(init_cursor, 64u16, sec_instruction_id, 1u16, out_vregs);
+                            let op0_start: u64 = after_sec_instruction_register.operand_len;
+                            let after_candidate_induction_variable_operand: EmitCursor = push_operand(
+                                after_sec_instruction_register,
+                                0u16,
+                                candidate.induction_variable,
+                                |widening|::OP_ACCESS_USE,
+                                out_operands
+                            );
+                            let after_sec_register_operand: EmitCursor = push_operand(
+                                after_candidate_induction_variable_operand,
+                                1u16,
+                                sec_virtual_register,
+                                |widening|::OP_ACCESS_DEF,
+                                out_operands
+                            );
+                            let cursor_after_instruction: EmitCursor = push_inst(
+                                after_sec_register_operand,
                                 wide_body_block,
                                 CleanupOpKind::WrappingAddI64Immediate { offset: step_offset },
                                 keys.add_i64_immediate,
@@ -1180,17 +1426,17 @@ public machine emit_widened_loop_returning_blocks(
                                 out_insts
                             );
                             EmitCursor {
-                                ok: c4.ok,
-                                next_inst_id: c4.next_inst_id,
-                                next_vreg_id: c4.next_vreg_id,
-                                inst_len: c4.inst_len,
-                                operand_len: c4.operand_len,
-                                vreg_len: c4.vreg_len,
-                                mem_len: c4.mem_len,
-                                map_len: c4.map_len,
-                                block_len: c4.block_len,
-                                has_second_iv: c4.ok,
-                                second_iv_vreg: sec_vreg
+                                ok: cursor_after_instruction.ok,
+                                next_inst_id: cursor_after_instruction.next_inst_id,
+                                next_vreg_id: cursor_after_instruction.next_vreg_id,
+                                inst_len: cursor_after_instruction.inst_len,
+                                operand_len: cursor_after_instruction.operand_len,
+                                vreg_len: cursor_after_instruction.vreg_len,
+                                mem_len: cursor_after_instruction.mem_len,
+                                map_len: cursor_after_instruction.map_len,
+                                block_len: cursor_after_instruction.block_len,
+                                has_second_iv: cursor_after_instruction.ok,
+                                second_iv_vreg: sec_virtual_register
                             }
                         }
                     };
@@ -1214,23 +1460,23 @@ public machine emit_widened_loop_returning_blocks(
                         out_mem,
                         0u64
                     );
-                    let step_op_start: u64 = after_body.operand_len;
-                    let c_step1: EmitCursor = push_operand(after_body, 0u16, candidate.induction_variable, |wid|::OP_ACCESS_USE, out_operands);
-                    let c_step2: EmitCursor = push_operand(c_step1, 1u16, candidate.induction_variable, |wid|::OP_ACCESS_DEF, out_operands);
+                    let step_operand_start: u64 = after_body.operand_len;
+                    let c_step1: EmitCursor = push_operand(after_body, 0u16, candidate.induction_variable, |widening|::OP_ACCESS_USE, out_operands);
+                    let c_step2: EmitCursor = push_operand(c_step1, 1u16, candidate.induction_variable, |widening|::OP_ACCESS_DEF, out_operands);
                     let c_step3: EmitCursor = push_inst(
                         c_step2,
                         wide_body_block,
                         CleanupOpKind::WrappingAddI64Immediate { offset: wide_step_offset },
                         keys.add_i64_immediate,
-                        step_op_start,
+                        step_operand_start,
                         2u64,
                         true,
                         out_insts
                     );
                     let c_jmp: EmitCursor = push_inst(c_step3, wide_body_block, CleanupOpKind::Jump, keys.jump, c_step3.operand_len, 0u64, false, out_insts);
-                    let c_body_blk: EmitCursor = push_block(c_jmp, wide_body_block, CLEANUP_BLOCK_ROLE_WIDE_BODY, wide_guard_block, 0u32, out_blocks);
+                    let c_body_block: EmitCursor = push_block(c_jmp, wide_body_block, CLEANUP_BLOCK_ROLE_WIDE_BODY, wide_guard_block, 0u32, out_blocks);
                     let final_cursor: EmitCursor = emit_guard_blocks(
-                        c_body_blk,
+                        c_body_block,
                         candidate,
                         wide_step,
                         wide_guard_block,
@@ -1246,8 +1492,8 @@ public machine emit_widened_loop_returning_blocks(
                         false -> invalid_plan(),
                         true -> {
                             let cutoff: u64 = match candidate.bound {
-                                |cl|::LoopBound::Runtime { limit_vreg as _ } -> 0u64,
-                                |cl|::LoopBound::Constant { limit } ->
+                                |counted_loop|::LoopBound::Runtime { limit_vreg as _ } -> 0u64,
+                                |counted_loop|::LoopBound::Constant { limit } ->
                                     match limit >= wide_step && (limit - wide_step) < 18446744073709551615u64 {
                                         true -> (limit - wide_step) + 1u64,
                                         false -> 0u64

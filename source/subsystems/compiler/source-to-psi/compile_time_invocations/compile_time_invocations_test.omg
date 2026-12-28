@@ -1,7 +1,7 @@
 // Exercise demand ordering, constant evaluation and fixed-layout reflection.
 
 use {omega}/language/core/memory/layout.omg;
-use refusals.omg as ref;
+use refusals.omg;
 use orchestration/demand_and_frontier.omg as demand_stage;
 use orchestration/constants.omg as constants_stage;
 use orchestration/fixed_layouts.omg as layouts_stage;
@@ -82,7 +82,7 @@ machine check_frontier(
     let no_designated: [|frontier_pkg|::DesignatedTypeArgumentRow; 0] = [];
     let candidate_machines: [|candidates_pkg|::MachineDesc; 1] = [|candidates_pkg|::MachineDesc { symbol: 40u32, is_reflect_callable: true, state_start: 0u32, state_count: 1u32 }];
     let candidate_states: [u32; 1] = [41u32];
-    let candidate_defs: [|candidates_pkg|::DataDefDesc; 1] = [|candidates_pkg|::DataDefDesc { symbol: 50u32, is_layout_storage_data: true, has_generic_instance: false, instance_is_generic: false, instance_base_symbol: 0u32 }];
+    let candidate_definitions: [|candidates_pkg|::DataDefDesc; 1] = [|candidates_pkg|::DataDefDesc { symbol: 50u32, is_layout_storage_data: true, has_generic_instance: false, instance_is_generic: false, instance_base_symbol: 0u32 }];
     let candidate_trefs: [|candidates_pkg|::TypeRefDesc; 1] = [|candidates_pkg|::TypeRefDesc { kind: |candidates_pkg|::TREF_GENERIC, inner_ref: 0u32, symbol: 50u32, lifetime_arg_count: 0u32 }];
     let no_providers: [|candidates_pkg|::ProviderSelectionDesc; 0] = [];
     let no_captures: [|candidates_pkg|::CapturedAppDesc; 0] = [];
@@ -96,12 +96,12 @@ machine check_frontier(
         applied_callable_identity: id_span,
         source_revision: id_span
     };
-    let domain_sym: |domain_reflect_pkg|::SymbolKey = |domain_reflect_pkg|::make_symbol_key(8u32, 1u32);
-    let descriptions: [|domain_reflect_pkg|::Description; 1] = [|domain_reflect_pkg|::Description { scope: |domain_reflect_pkg|::DEPENDENCY_SCOPE_PRODUCT, route: |domain_reflect_pkg|::route_exact_machine(domain_sym), callable: callable_desc }];
+    let domain_symbol: |domain_reflect_pkg|::SymbolKey = |domain_reflect_pkg|::make_symbol_key(8u32, 1u32);
+    let descriptions: [|domain_reflect_pkg|::Description; 1] = [|domain_reflect_pkg|::Description { scope: |domain_reflect_pkg|::DEPENDENCY_SCOPE_PRODUCT, route: |domain_reflect_pkg|::route_exact_machine(domain_symbol), callable: callable_desc }];
     let subject_input: |domain_reflect_pkg|::SubjectSchemaInput = |domain_reflect_pkg|::SubjectSchemaInput {
-        domain_symbol: domain_sym,
+        domain_symbol: domain_symbol,
         has_data_application_symbol: true,
-        data_application_symbol: domain_sym,
+        data_application_symbol: domain_symbol,
         has_fallback_subject: false,
         fallback_subject_symbol: |domain_reflect_pkg|::invalid_symbol_key(),
         graph_constructed: true,
@@ -166,7 +166,7 @@ machine check_frontier(
         pre_check_continuations,
         @candidate_machines[..],
         @candidate_states[..],
-        @candidate_defs[..],
+        @candidate_definitions[..],
         @candidate_trefs[..],
         specialized_entries,
         @no_providers[..],
@@ -289,7 +289,7 @@ public machine test_demand_order_frontier_and_domain_reflection_twins()
         @route_bytes[..],
         @route_bytes[..]
     );
-    require_ok(|ref|::refusal_is_ok(ok_outcome.refusal));
+    require_ok(|refusals|::refusal_is_ok(ok_outcome.refusal));
     require_ok(ok_outcome.demand_rounds == 2u64);
     require_ok(ok_outcome.settled_values == 2u64);
     require_ok(ok_outcome.source_reach_count == 2u64);
@@ -326,7 +326,7 @@ public machine test_demand_order_frontier_and_domain_reflection_twins()
         @route_bytes[..],
         @route_bytes[..]
     );
-    require_ok(cycle_outcome.refusal.code == |ref|::CTI_ERR_DEMAND_CYCLE_MULTI);
+    require_ok(cycle_outcome.refusal.code == |refusals|::CTI_ERR_DEMAND_CYCLE_MULTI);
 
     // Negative twin 2: self-cycle demand graph must fail closed with CTI_ERR_DEMAND_CYCLE_SELF.
     let self_kinds: [|demanded_values_pkg|::DemandedKindSpec; 1] = [|demanded_values_pkg|::DemandedKindSpec { value_count: 1u64, waits_for_itself: true, serves_recorded_requests: false }];
@@ -347,7 +347,7 @@ public machine test_demand_order_frontier_and_domain_reflection_twins()
         @route_bytes[..],
         @route_bytes[..]
     );
-    require_ok(self_outcome.refusal.code == |ref|::CTI_ERR_DEMAND_CYCLE_SELF);
+    require_ok(self_outcome.refusal.code == |refusals|::CTI_ERR_DEMAND_CYCLE_SELF);
 
     // Negative twin 3: round-limit exceeded (2 rounds required, max_rounds = 1).
     let round_limit_outcome: |demand_stage|::DemandFrontierOutcome = check_frontier(
@@ -365,7 +365,7 @@ public machine test_demand_order_frontier_and_domain_reflection_twins()
         @route_bytes[..],
         @route_bytes[..]
     );
-    require_ok(round_limit_outcome.refusal.code == |ref|::CTI_ERR_DEMAND_ROUND_LIMIT);
+    require_ok(round_limit_outcome.refusal.code == |refusals|::CTI_ERR_DEMAND_ROUND_LIMIT);
 
     // Negative twin 4: unevaluated constant use on frontier fails closed.
     let uneval_constants: [|frontier_pkg|::ConstDeclarationRow; 1] = [|frontier_pkg|::ConstDeclarationRow { symbol: const_symbol, has_evaluated_value: false, has_valid_evaluation_entry: false, evaluation_entry_symbol: eval_entry_symbol }];
@@ -384,7 +384,7 @@ public machine test_demand_order_frontier_and_domain_reflection_twins()
         @route_bytes[..],
         @route_bytes[..]
     );
-    require_ok(frontier_outcome.refusal.code == |ref|::CTI_ERR_FRONTIER_UNEVALUATED_CONST);
+    require_ok(frontier_outcome.refusal.code == |refusals|::CTI_ERR_FRONTIER_UNEVALUATED_CONST);
 
     // Negative twin 5: unrejoined source authority continuation fails closed.
     let unrejoined_continuations: [|frontier_pkg|::PreCheckAuthorityHeader; 1] = [|frontier_pkg|::pre_check_authority_from_parts(true, auth_scope, true)];
@@ -403,7 +403,7 @@ public machine test_demand_order_frontier_and_domain_reflection_twins()
         @route_bytes[..],
         @route_bytes[..]
     );
-    require_ok(authority_outcome.refusal.code == |ref|::CTI_ERR_FRONTIER_AUTHORITY_NOT_REJOINED);
+    require_ok(authority_outcome.refusal.code == |refusals|::CTI_ERR_FRONTIER_AUTHORITY_NOT_REJOINED);
 
     // Negative twin 6: foreign specialized scope entry fails closed.
     let foreign_entries: [|candidates_pkg|::SpecializedEntryDesc; 1] = [|candidates_pkg|::SpecializedEntryDesc { in_source: false, template_symbol: 10u32, closed_symbol: 11u32 }];
@@ -422,7 +422,7 @@ public machine test_demand_order_frontier_and_domain_reflection_twins()
         @route_bytes[..],
         @route_bytes[..]
     );
-    require_ok(foreign_outcome.refusal.code == |ref|::CTI_ERR_SPECIALIZED_SCOPE_FOREIGN_ENTRY);
+    require_ok(foreign_outcome.refusal.code == |refusals|::CTI_ERR_SPECIALIZED_SCOPE_FOREIGN_ENTRY);
 
     // Negative twin 7: unauthenticated domain establishment route fails closed.
     let unknown_bytes: [u8; 6] = [114u8, 111u8, 103u8, 117u8, 101u8, 33u8];
@@ -441,7 +441,7 @@ public machine test_demand_order_frontier_and_domain_reflection_twins()
         @route_bytes[..],
         @unknown_bytes[..]
     );
-    require_ok(route_outcome.refusal.code == |ref|::CTI_ERR_DOMAIN_ROUTE_UNAUTHENTICATED);
+    require_ok(route_outcome.refusal.code == |refusals|::CTI_ERR_DOMAIN_ROUTE_UNAUTHENTICATED);
 }
 
 machine check_constant(
@@ -458,7 +458,7 @@ machine check_constant(
     let valid_carrier: [|const_args_pkg|::CarrierNode; 1] = [|const_args_pkg|::CarrierNode { kind: |const_args_pkg|::CARRIER_NAMED, has_domains: false, domains_closed: true, symbol: 1u32, is_builtin_int: true, is_builtin_bool: false, is_canonical_supported: true, is_closed_data: false, has_requires_facts: false, has_closed_array_len: false, element_index: 0u64, field_start: 0u64, field_end: 0u64 }];
     let no_field_refs: [u64; 0] = [];
     let no_subs: [|const_args_pkg|::CarrierSubRow; 0] = [];
-    let pending_arg: |const_args_pkg|::PendingArgInfo = |const_args_pkg|::PendingArgInfo {
+    let pending_argument: |const_args_pkg|::PendingArgInfo = |const_args_pkg|::PendingArgInfo {
         argument_id: 10u64,
         type_ref_valid: true,
         is_unevaluated: true,
@@ -468,10 +468,10 @@ machine check_constant(
         is_pending_range_endpoint: false,
         has_existing_recipe: false
     };
-    let known_args: [u64; 0] = [];
-    let extent_exprs: [|const_args_pkg|::ExtentExprNode; 1] = [|const_args_pkg|::ExtentExprNode { kind: |const_args_pkg|::EXTENT_INTEGER, left_child: 0u64, right_child: 0u64, has_landing: false, carrier_symbol: 0u32, carrier_domain: 0u32 }];
+    let known_arguments: [u64; 0] = [];
+    let extent_expressions: [|const_args_pkg|::ExtentExprNode; 1] = [|const_args_pkg|::ExtentExprNode { kind: |const_args_pkg|::EXTENT_INTEGER, left_child: 0u64, right_child: 0u64, has_landing: false, carrier_symbol: 0u32, carrier_domain: 0u32 }];
 
-    let init_decls: [|const_init_pkg|::ConstDeclRow; 1] = [|const_init_pkg|::ConstDeclRow { handle_id: 1u64, symbol_key: 10u64, has_evaluated_value: false, has_evaluation_entry: true, evaluation_entry_valid: true, evaluation_entry_symbol: 100u64, pending_target_observation: false, selected: true }];
+    let initializer_declarations: [|const_init_pkg|::ConstDeclRow; 1] = [|const_init_pkg|::ConstDeclRow { handle_id: 1u64, symbol_key: 10u64, has_evaluated_value: false, has_evaluation_entry: true, evaluation_entry_valid: true, evaluation_entry_symbol: 100u64, pending_target_observation: false, selected: true }];
     let existing_machines: [u64; 0] = [];
     let layout_reached_consts: [u64; 2] = [0u64, 0u64];
     let layout_scopes: [|const_init_pkg|::LayoutScopeCsrRow; 2] = [
@@ -491,18 +491,18 @@ machine check_constant(
         }
     ];
 
-    let receipt_decls: [|const_val_pkg|::ConstantDeclRow; 1] = [|const_val_pkg|::ConstantDeclRow { symbol: const_sym, is_valid_symbol: true, has_eval_entry: true, eval_entry_valid: true, eval_entry_symbol: entry_sym, has_eval_expr: true, has_evaluated_value: true, evaluated_encoding_hash: 777u64, materialization_matches: true }];
-    let req_sym: |const_val_pkg|::SymbolKey = |const_val_pkg|::sym_key(1u32, 1u64);
-    let trait_sym: |const_val_pkg|::SymbolKey = |const_val_pkg|::sym_key(2u32, 1u64);
-    let provider_sym: |const_val_pkg|::SymbolKey = |const_val_pkg|::sym_key(3u32, 1u64);
+    let receipt_declarations: [|const_val_pkg|::ConstantDeclRow; 1] = [|const_val_pkg|::ConstantDeclRow { symbol: const_sym, is_valid_symbol: true, has_eval_entry: true, eval_entry_valid: true, eval_entry_symbol: entry_sym, has_eval_expr: true, has_evaluated_value: true, evaluated_encoding_hash: 777u64, materialization_matches: true }];
+    let requirement_symbol: |const_val_pkg|::SymbolKey = |const_val_pkg|::sym_key(1u32, 1u64);
+    let trait_symbol: |const_val_pkg|::SymbolKey = |const_val_pkg|::sym_key(2u32, 1u64);
+    let provider_symbol: |const_val_pkg|::SymbolKey = |const_val_pkg|::sym_key(3u32, 1u64);
     let real_machine: |const_val_pkg|::SymbolKey = |const_val_pkg|::sym_key(4u32, 1u64);
-    let sym_owners: [|const_val_pkg|::SymbolOwnerRow; 1] = [|const_val_pkg|::SymbolOwnerRow { symbol: req_sym, has_parent: true, parent: trait_sym, has_closed_req: false, req_template: |const_val_pkg|::zero_sym(), req_declaring_trait: |const_val_pkg|::zero_sym() }];
-    let conformances: [|const_val_pkg|::ConformanceRealizationRow; 1] = [|const_val_pkg|::ConformanceRealizationRow { conformance_symbol: provider_sym, realization_machine: real_machine }];
+    let symbol_owners: [|const_val_pkg|::SymbolOwnerRow; 1] = [|const_val_pkg|::SymbolOwnerRow { symbol: requirement_symbol, has_parent: true, parent: trait_symbol, has_closed_req: false, req_template: |const_val_pkg|::zero_sym(), req_declaring_trait: |const_val_pkg|::zero_sym() }];
+    let conformances: [|const_val_pkg|::ConformanceRealizationRow; 1] = [|const_val_pkg|::ConformanceRealizationRow { conformance_symbol: provider_symbol, realization_machine: real_machine }];
     let no_edges: [|const_val_pkg|::MachineRefEdge; 0] = [];
-    let coords: [|const_val_pkg|::SymbolKey; 1] = [trait_sym];
-    let overrides: [|const_val_pkg|::ProviderSelectionRow; 1] = [|const_val_pkg|::ProviderSelectionRow { subject_kind: |const_val_pkg|::SUBJECT_BOUNDARY_TRAIT, coord_start: 0u64, coord_len: 1u64, provider_symbol: provider_sym, head_symbol: provider_sym, has_provider: true }];
+    let coords: [|const_val_pkg|::SymbolKey; 1] = [trait_symbol];
+    let overrides: [|const_val_pkg|::ProviderSelectionRow; 1] = [|const_val_pkg|::ProviderSelectionRow { subject_kind: |const_val_pkg|::SUBJECT_BOUNDARY_TRAIT, coord_start: 0u64, coord_len: 1u64, provider_symbol: provider_symbol, head_symbol: provider_symbol, has_provider: true }];
     let no_defaults: [|const_val_pkg|::ProviderSelectionRow; 0] = [];
-    let initial_reached: [|const_val_pkg|::SymbolKey; 1] = [req_sym];
+    let initial_reached: [|const_val_pkg|::SymbolKey; 1] = [requirement_symbol];
 
     // Positive twin: full constants pipeline succeeds deterministically.
     mutable walk_stack: [u64; 64];
@@ -517,7 +517,7 @@ machine check_constant(
     mutable last_has_scratch: [bool8; 16];
     mutable last_target_scratch: [u64; 16];
     mutable last_facts_scratch: [u64; 16];
-    mutable selected_decls_scratch: [|const_init_pkg|::ConstDeclRow; 16];
+    mutable selected_declarations_scratch: [|const_init_pkg|::ConstDeclRow; 16];
     mutable target_assignments: [|const_init_pkg|::ConstantTargetAssignment; 16];
     mutable value_inputs: [|const_init_pkg|::ValueInputsRow; 16];
     mutable init_jobs: [|const_init_pkg|::InitJobRow; 16];
@@ -535,28 +535,28 @@ machine check_constant(
         @no_subs[..],
         0u64,
         false,
-        pending_arg,
-        @known_args[..],
+        pending_argument,
+        @known_arguments[..],
         true,
         1u32,
         0u32,
-        @extent_exprs[..],
+        @extent_expressions[..],
         0u64,
         owner_decls,
         2u64,
         provider_requirements,
         true,
         0u64,
-        @init_decls[..],
+        @initializer_declarations[..],
         @existing_machines[..],
         @layout_scopes[..],
         @layout_reached_consts[..],
         deployment_outcomes,
         initializer_check,
         42u64,
-        @receipt_decls[..],
+        @receipt_declarations[..],
         evaluation_receipts,
-        @sym_owners[..],
+        @symbol_owners[..],
         @conformances[..],
         @no_edges[..],
         @coords[..],
@@ -575,7 +575,7 @@ machine check_constant(
         @mutable last_has_scratch[..],
         @mutable last_target_scratch[..],
         @mutable last_facts_scratch[..],
-        @mutable selected_decls_scratch[..],
+        @mutable selected_declarations_scratch[..],
         @mutable target_assignments[..],
         @mutable value_inputs[..],
         @mutable init_jobs[..],
@@ -594,7 +594,7 @@ public machine test_constants_providers_initializers_and_receipts_twins()
     satisfies CompileTimeInvocationsTests::run
     crashes? Trap
 {
-    let owner_decls: [|const_args_pkg|::OwnerDeclRow; 1] = [|const_args_pkg|::OwnerDeclRow { is_valid: true, refusal_decl: 2u32, is_demanded: true }];
+    let owner_declarations: [|const_args_pkg|::OwnerDeclRow; 1] = [|const_args_pkg|::OwnerDeclRow { is_valid: true, refusal_decl: 2u32, is_demanded: true }];
     let prov_id_a: |const_prov_pkg|::ProviderIdentity = |const_prov_pkg|::provider_identity(10u64, 20u64, 30u64, 40u64);
     let prov_id_b: |const_prov_pkg|::ProviderIdentity = |const_prov_pkg|::provider_identity(99u64, 20u64, 30u64, 40u64);
     let agreeing_reqs: [|const_prov_pkg|::TargetRequirementRow; 2] = [
@@ -612,20 +612,20 @@ public machine test_constants_providers_initializers_and_receipts_twins()
         scalar_result: true,
         has_evaluate_application: false
     };
-    let const_sym: |const_val_pkg|::SymbolKey = |const_val_pkg|::sym_key(10u32, 1u64);
-    let entry_sym: |const_val_pkg|::SymbolKey = |const_val_pkg|::sym_key(100u32, 1u64);
-    let valid_receipts: [|const_val_pkg|::EvaluationReceiptRow; 1] = [|const_val_pkg|::EvaluationReceiptRow { requester: const_sym, machine: entry_sym, machine_generated_from_wanted: true, has_constant_input: true, source_owner_id: 42u64, has_target: false, target_id: 0u64, decoded_encoding_hash: 777u64 }];
+    let constant_symbol: |const_val_pkg|::SymbolKey = |const_val_pkg|::sym_key(10u32, 1u64);
+    let entry_symbol: |const_val_pkg|::SymbolKey = |const_val_pkg|::sym_key(100u32, 1u64);
+    let valid_receipts: [|const_val_pkg|::EvaluationReceiptRow; 1] = [|const_val_pkg|::EvaluationReceiptRow { requester: constant_symbol, machine: entry_symbol, machine_generated_from_wanted: true, has_constant_input: true, source_owner_id: 42u64, has_target: false, target_id: 0u64, decoded_encoding_hash: 777u64 }];
 
     let ok_const: |constants_stage|::ConstantsPipelineOutcome = check_constant(
-        const_sym,
-        entry_sym,
-        @owner_decls[..],
+        constant_symbol,
+        entry_symbol,
+        @owner_declarations[..],
         @agreeing_reqs[..],
         @matching_outcomes[..],
         ok_init_check,
         @valid_receipts[..]
     );
-    require_ok(|ref|::refusal_is_ok(ok_const.refusal));
+    require_ok(|refusals|::refusal_is_ok(ok_const.refusal));
     require_ok(ok_const.found_owner && ok_const.owner_symbol == 2u32 && ok_const.holder_count == 1u64);
     require_ok(ok_const.defer_array_extent && !ok_const.defer_to_target);
     require_ok(ok_const.resolved_provider_count == 1u64);
@@ -644,15 +644,15 @@ public machine test_constants_providers_initializers_and_receipts_twins()
         has_evaluate_application: false
     };
     let overflow_outcome: |constants_stage|::ConstantsPipelineOutcome = check_constant(
-        const_sym,
-        entry_sym,
-        @owner_decls[..],
+        constant_symbol,
+        entry_symbol,
+        @owner_declarations[..],
         @agreeing_reqs[..],
         @matching_outcomes[..],
         overflow_check,
         @valid_receipts[..]
     );
-    require_ok(overflow_outcome.refusal.code == |ref|::CTI_ERR_CONST_INIT_OVERFLOW);
+    require_ok(overflow_outcome.refusal.code == |refusals|::CTI_ERR_CONST_INIT_OVERFLOW);
 
     // Negative twin 2: unauthorized independent constant provider must fail closed.
     let unauth_reqs: [|const_prov_pkg|::TargetRequirementRow; 2] = [
@@ -660,15 +660,15 @@ public machine test_constants_providers_initializers_and_receipts_twins()
         |const_prov_pkg|::target_requirement_checked(1u64, 1u64, |const_prov_pkg|::COMP_MODE_INDEPENDENT, 100u64, prov_id_a)
     ];
     let unauth_outcome: |constants_stage|::ConstantsPipelineOutcome = check_constant(
-        const_sym,
-        entry_sym,
-        @owner_decls[..],
+        constant_symbol,
+        entry_symbol,
+        @owner_declarations[..],
         @unauth_reqs[..],
         @matching_outcomes[..],
         ok_init_check,
         @valid_receipts[..]
     );
-    require_ok(unauth_outcome.refusal.code == |ref|::CTI_ERR_CONST_PROVIDER_UNAUTHORIZED);
+    require_ok(unauth_outcome.refusal.code == |refusals|::CTI_ERR_CONST_PROVIDER_UNAUTHORIZED);
 
     // Negative twin 3: targets disagreeing on constant provider fail closed.
     let disagree_reqs: [|const_prov_pkg|::TargetRequirementRow; 2] = [
@@ -676,15 +676,15 @@ public machine test_constants_providers_initializers_and_receipts_twins()
         |const_prov_pkg|::target_requirement_checked(1u64, 1u64, |const_prov_pkg|::COMP_MODE_CHECKED, 101u64, prov_id_b)
     ];
     let disagree_outcome: |constants_stage|::ConstantsPipelineOutcome = check_constant(
-        const_sym,
-        entry_sym,
-        @owner_decls[..],
+        constant_symbol,
+        entry_symbol,
+        @owner_declarations[..],
         @disagree_reqs[..],
         @matching_outcomes[..],
         ok_init_check,
         @valid_receipts[..]
     );
-    require_ok(disagree_outcome.refusal.code == |ref|::CTI_ERR_CONST_PROVIDER_DISAGREEMENT);
+    require_ok(disagree_outcome.refusal.code == |refusals|::CTI_ERR_CONST_PROVIDER_DISAGREEMENT);
 
     // Negative twin 4: deployment outcomes disagree on constant encoding hash.
     let mismatch_outcomes: [|const_init_pkg|::DeploymentOutcomeRow; 2] = [
@@ -692,42 +692,42 @@ public machine test_constants_providers_initializers_and_receipts_twins()
         |const_init_pkg|::DeploymentOutcomeRow { has_encoding: true, encoding_hash: 778u64 }
     ];
     let mismatch_outcome: |constants_stage|::ConstantsPipelineOutcome = check_constant(
-        const_sym,
-        entry_sym,
-        @owner_decls[..],
+        constant_symbol,
+        entry_symbol,
+        @owner_declarations[..],
         @agreeing_reqs[..],
         @mismatch_outcomes[..],
         ok_init_check,
         @valid_receipts[..]
     );
-    require_ok(mismatch_outcome.refusal.code == |ref|::CTI_ERR_CONST_INIT_DEPLOYMENT_MISMATCH);
+    require_ok(mismatch_outcome.refusal.code == |refusals|::CTI_ERR_CONST_INIT_DEPLOYMENT_MISMATCH);
 
     // Negative twin 5: foreign source owner on constant evaluation receipt fails closed.
-    let foreign_receipts: [|const_val_pkg|::EvaluationReceiptRow; 1] = [|const_val_pkg|::EvaluationReceiptRow { requester: const_sym, machine: entry_sym, machine_generated_from_wanted: true, has_constant_input: true, source_owner_id: 999u64, has_target: false, target_id: 0u64, decoded_encoding_hash: 777u64 }];
+    let foreign_receipts: [|const_val_pkg|::EvaluationReceiptRow; 1] = [|const_val_pkg|::EvaluationReceiptRow { requester: constant_symbol, machine: entry_symbol, machine_generated_from_wanted: true, has_constant_input: true, source_owner_id: 999u64, has_target: false, target_id: 0u64, decoded_encoding_hash: 777u64 }];
     let receipt_outcome: |constants_stage|::ConstantsPipelineOutcome = check_constant(
-        const_sym,
-        entry_sym,
-        @owner_decls[..],
+        constant_symbol,
+        entry_symbol,
+        @owner_declarations[..],
         @agreeing_reqs[..],
         @matching_outcomes[..],
         ok_init_check,
         @foreign_receipts[..]
     );
-    require_ok(receipt_outcome.refusal.code == |ref|::CTI_ERR_CONST_RECEIPT_INVALID);
+    require_ok(receipt_outcome.refusal.code == |refusals|::CTI_ERR_CONST_RECEIPT_INVALID);
     require_ok(receipt_outcome.refusal.detail == |const_val_pkg|::CONST_VAL_ERR_FOREIGN_OWNER);
 
     // Negative twin 6: non-empty owner declarations with no demanded owner fail closed.
     let undemanded_owners: [|const_args_pkg|::OwnerDeclRow; 1] = [|const_args_pkg|::OwnerDeclRow { is_valid: true, refusal_decl: 2u32, is_demanded: false }];
     let missing_owner_outcome: |constants_stage|::ConstantsPipelineOutcome = check_constant(
-        const_sym,
-        entry_sym,
+        constant_symbol,
+        entry_symbol,
         @undemanded_owners[..],
         @agreeing_reqs[..],
         @matching_outcomes[..],
         ok_init_check,
         @valid_receipts[..]
     );
-    require_ok(missing_owner_outcome.refusal.code == |ref|::CTI_ERR_CONST_ARGUMENT_UNADMITTED);
+    require_ok(missing_owner_outcome.refusal.code == |refusals|::CTI_ERR_CONST_ARGUMENT_UNADMITTED);
     require_ok(missing_owner_outcome.refusal.detail == 3u8);
 }
 
@@ -951,7 +951,7 @@ public machine test_fixed_layouts_schema_placements_recasts_and_reflection_twins
     ];
 
     let ok_layout: |layouts_stage|::FixedLayoutsPipelineOutcome = check_layout(ok_geom, @constrained[..], @disjoint_spans[..], @walker_recast_nodes[..]);
-    require_ok(|ref|::refusal_is_ok(ok_layout.refusal));
+    require_ok(|refusals|::refusal_is_ok(ok_layout.refusal));
     require_ok(ok_layout.requests_geometry);
     require_ok(ok_layout.install_status == |layout_inv_pkg|::INSTALL_EXTEND);
     require_ok(ok_layout.schema_field_count == 2u64);
@@ -984,7 +984,7 @@ public machine test_fixed_layouts_schema_placements_recasts_and_reflection_twins
         @disjoint_spans[..],
         @walker_recast_nodes[..]
     );
-    require_ok(align_outcome.refusal.code == |ref|::CTI_ERR_LAYOUT_ALIGNMENT_INVALID);
+    require_ok(align_outcome.refusal.code == |refusals|::CTI_ERR_LAYOUT_ALIGNMENT_INVALID);
 
     // Negative twin 2: misaligned tagged-sum tag offset (offset 2 for 4-byte tag) fails closed.
     let bad_tag_geom: |layouts_stage|::FixedLayoutGeometryContract = |layouts_stage|::FixedLayoutGeometryContract {
@@ -1004,7 +1004,7 @@ public machine test_fixed_layouts_schema_placements_recasts_and_reflection_twins
         bit_fragment_width: ok_geom.bit_fragment_width
     };
     let tag_outcome: |layouts_stage|::FixedLayoutsPipelineOutcome = check_layout(bad_tag_geom, @constrained[..], @disjoint_spans[..], @walker_recast_nodes[..]);
-    require_ok(tag_outcome.refusal.code == |ref|::CTI_ERR_LAYOUT_TAG_INVALID);
+    require_ok(tag_outcome.refusal.code == |refusals|::CTI_ERR_LAYOUT_TAG_INVALID);
 
     // Negative twin 3: reflection depth limit exceeded fails closed.
     let deep_refl_geom: |layouts_stage|::FixedLayoutGeometryContract = |layouts_stage|::FixedLayoutGeometryContract {
@@ -1029,7 +1029,7 @@ public machine test_fixed_layouts_schema_placements_recasts_and_reflection_twins
         @disjoint_spans[..],
         @walker_recast_nodes[..]
     );
-    require_ok(depth_outcome.refusal.code == |ref|::CTI_ERR_LAYOUT_REFLECTION_DEPTH_EXCEEDED);
+    require_ok(depth_outcome.refusal.code == |refusals|::CTI_ERR_LAYOUT_REFLECTION_DEPTH_EXCEEDED);
 
     // Negative twin 4: duplicate target layout install conflict fails closed.
     let dup_target_geom: |layouts_stage|::FixedLayoutGeometryContract = |layouts_stage|::FixedLayoutGeometryContract {
@@ -1054,7 +1054,7 @@ public machine test_fixed_layouts_schema_placements_recasts_and_reflection_twins
         @disjoint_spans[..],
         @walker_recast_nodes[..]
     );
-    require_ok(dup_outcome.refusal.code == |ref|::CTI_ERR_LAYOUT_INSTALL_CONFLICT);
+    require_ok(dup_outcome.refusal.code == |refusals|::CTI_ERR_LAYOUT_INSTALL_CONFLICT);
 
     // Negative twin 5: overlapping bit spans fail closed with CTI_ERR_LAYOUT_PLACEMENT_BIT_OVERLAP.
     let overlapping_spans: [|layout_place_pkg|::BitSpanRow; 2] = [
@@ -1067,7 +1067,7 @@ public machine test_fixed_layouts_schema_placements_recasts_and_reflection_twins
         @overlapping_spans[..],
         @walker_recast_nodes[..]
     );
-    require_ok(overlap_outcome.refusal.code == |ref|::CTI_ERR_LAYOUT_PLACEMENT_BIT_OVERLAP);
+    require_ok(overlap_outcome.refusal.code == |refusals|::CTI_ERR_LAYOUT_PLACEMENT_BIT_OVERLAP);
     require_ok(overlap_outcome.refusal.detail == |layout_place_pkg|::CALLBACK_ERR_COLLISION);
 
     // Negative twin 6: constrained type chain reaching an access-policy domain fails closed.
@@ -1091,12 +1091,12 @@ public machine test_fixed_layouts_schema_placements_recasts_and_reflection_twins
         @disjoint_spans[..],
         @walker_recast_nodes[..]
     );
-    require_ok(policy_outcome.refusal.code == |ref|::CTI_ERR_LAYOUT_ACCESS_POLICY_DOMAIN);
+    require_ok(policy_outcome.refusal.code == |refusals|::CTI_ERR_LAYOUT_ACCESS_POLICY_DOMAIN);
 
     // Negative twin 6: recast storage mismatch between schema and walker fails closed.
     let empty_walker_nodes: [|layout_recast_pkg|::TypeRefNode; 1] = [walker_recast_nodes[1u64]];
     let recast_mismatch: |layouts_stage|::FixedLayoutsPipelineOutcome = check_layout(ok_geom, @constrained[..], @disjoint_spans[..], @empty_walker_nodes[..]);
-    require_ok(recast_mismatch.refusal.code == |ref|::CTI_ERR_LAYOUT_RECAST_MISMATCH);
+    require_ok(recast_mismatch.refusal.code == |refusals|::CTI_ERR_LAYOUT_RECAST_MISMATCH);
 }
 
 machine check_layout_plans(
@@ -1158,12 +1158,12 @@ machine check_layout_plans(
     mutable refl_state_scratch: [u8; 16];
     mutable refl_geoms_scratch: [|geom|::StorageGeometry; 16];
     mutable refl_stack_scratch: [|layout_reflect_pkg|::GeomFrame; 32];
-    mutable refl_common_buf_scratch: [|geom|::StorageGeometry; 16];
-    mutable refl_common_off_scratch: [u64; 16];
+    mutable refl_common_buffer_scratch: [|geom|::StorageGeometry; 16];
+    mutable refl_common_offset_scratch: [u64; 16];
     mutable refl_case_ranges_scratch: [|geom|::U64SliceRange; 8];
     mutable refl_case_fields_scratch: [|geom|::StorageGeometry; 16];
-    mutable refl_case_off_ranges_scratch: [|geom|::U64SliceRange; 8];
-    mutable refl_case_off_scratch: [u64; 16];
+    mutable refl_case_offset_ranges_scratch: [|geom|::U64SliceRange; 8];
+    mutable refl_case_offset_scratch: [u64; 16];
     |layouts_stage|::orchestrate_fixed_layout_reflection_and_plans(
         reflected_types,
         @nested_fields[..],
@@ -1205,12 +1205,12 @@ machine check_layout_plans(
         @mutable refl_state_scratch[..],
         @mutable refl_geoms_scratch[..],
         @mutable refl_stack_scratch[..],
-        @mutable refl_common_buf_scratch[..],
-        @mutable refl_common_off_scratch[..],
+        @mutable refl_common_buffer_scratch[..],
+        @mutable refl_common_offset_scratch[..],
         @mutable refl_case_ranges_scratch[..],
         @mutable refl_case_fields_scratch[..],
-        @mutable refl_case_off_ranges_scratch[..],
-        @mutable refl_case_off_scratch[..]
+        @mutable refl_case_offset_ranges_scratch[..],
+        @mutable refl_case_offset_scratch[..]
     )
 }
 
@@ -1258,7 +1258,7 @@ public machine test_fixed_layout_reflection_record_and_tagged_plan_twins()
         @ok_record_entries[..],
         @ok_tagged_entries[..]
     );
-    require_ok(|ref|::refusal_is_ok(ok_out.refusal));
+    require_ok(|refusals|::refusal_is_ok(ok_out.refusal));
     require_ok(ok_out.reflected_size == 8u64);
     require_ok(ok_out.reflected_alignment == 8u64);
     require_ok(ok_out.retired_count == 2u64);
@@ -1277,7 +1277,7 @@ public machine test_fixed_layout_reflection_record_and_tagged_plan_twins()
         @ok_record_entries[..],
         @ok_tagged_entries[..]
     );
-    require_ok(bad_geom_out.refusal.code == |ref|::CTI_ERR_LAYOUT_REFLECTION_FAILED);
+    require_ok(bad_geom_out.refusal.code == |refusals|::CTI_ERR_LAYOUT_REFLECTION_FAILED);
     require_ok(bad_geom_out.refusal.detail == |layout_reflect_pkg|::REFL_ERR_UNBOUNDED_INT);
 
     // Negative twin 2 (reflection): reusing a retired member identity fails closed.
@@ -1289,7 +1289,7 @@ public machine test_fixed_layout_reflection_record_and_tagged_plan_twins()
         @ok_record_entries[..],
         @ok_tagged_entries[..]
     );
-    require_ok(retired_conflict_out.refusal.code == |ref|::CTI_ERR_LAYOUT_REFLECTION_FAILED);
+    require_ok(retired_conflict_out.refusal.code == |refusals|::CTI_ERR_LAYOUT_REFLECTION_FAILED);
     require_ok(retired_conflict_out.refusal.detail == |layout_reflect_pkg|::REFL_ERR_REUSED_RETIRED);
 
     // Negative twin 3 (record validation): overlapping non-overlay record fields fail closed.
@@ -1304,7 +1304,7 @@ public machine test_fixed_layout_reflection_record_and_tagged_plan_twins()
         @overlapping_record_entries[..],
         @ok_tagged_entries[..]
     );
-    require_ok(overlap_out.refusal.code == |ref|::CTI_ERR_LAYOUT_RECORD_PLAN_FAILED && overlap_out.record_placement_count == 0);
+    require_ok(overlap_out.refusal.code == |refusals|::CTI_ERR_LAYOUT_RECORD_PLAN_FAILED && overlap_out.record_placement_count == 0);
     require_ok(overlap_out.refusal.detail == |layout_validate_pkg|::VAL_ERR_CONFLICTING_FIELDS);
 
     // Negative twin 4 (tagged sum): duplicate case tag value fails closed.
@@ -1321,7 +1321,7 @@ public machine test_fixed_layout_reflection_record_and_tagged_plan_twins()
         @ok_record_entries[..],
         @dup_tag_entries[..]
     );
-    require_ok(dup_tag_out.refusal.code == |ref|::CTI_ERR_LAYOUT_TAGGED_SUM_FAILED);
+    require_ok(dup_tag_out.refusal.code == |refusals|::CTI_ERR_LAYOUT_TAGGED_SUM_FAILED);
     require_ok(dup_tag_out.refusal.detail == 8u8);
 }
 
@@ -1426,12 +1426,12 @@ public machine test_empty_schedule_accepts_any_positive_round_limit()
     satisfies CompileTimeInvocationsTests::run
     crashes? Trap
 {
-    require_ok(|ref|::refusal_is_ok(|ref|::refusal_ok()));
+    require_ok(|refusals|::refusal_is_ok(|refusals|::refusal_ok()));
     require_ok(|layouts_stage|::is_power_of_two_u64(8u64));
     require_ok(!|layouts_stage|::is_power_of_two_u64(6u64));
 
     let empty_spans: [|demand_order_pkg|::SliceSpan; 0] = [];
-    let empty_syms: [|demand_order_pkg|::SymbolKey; 0] = [];
+    let empty_symbols: [|demand_order_pkg|::SymbolKey; 0] = [];
     let empty_self: [bool8; 0] = [];
     mutable counts: [u32; 0];
     mutable need_starts: [u32; 1];
@@ -1446,11 +1446,11 @@ public machine test_empty_schedule_accepts_any_positive_round_limit()
     mutable steps: [u64; 0];
     mutable walk: [u32; 0];
     mutable items: [u32; 0];
-    let schedule: |ref|::CtiRefusal = |demand_stage|::verify_explicit_demand_schedule(
+    let schedule: |refusals|::CtiRefusal = |demand_stage|::verify_explicit_demand_schedule(
         @empty_spans[..],
-        @empty_syms[..],
+        @empty_symbols[..],
         @empty_spans[..],
-        @empty_syms[..],
+        @empty_symbols[..],
         @empty_self[..],
         64u64,
         @mutable counts[..],
@@ -1467,7 +1467,7 @@ public machine test_empty_schedule_accepts_any_positive_round_limit()
         @mutable walk[..],
         @mutable items[..]
     );
-    require_ok(|ref|::refusal_is_ok(schedule));
+    require_ok(|refusals|::refusal_is_ok(schedule));
 }
 
 machine fill_chain_schedule(
@@ -1493,9 +1493,9 @@ machine fill_chain_schedule(
     match node_index < node_count {
         false -> {},
         true -> {
-            let sym_id: u32 = node_index as u32;
+            let symbol_id: u32 = node_index as u32;
             holder_spans[node_index] = |demand_order_pkg|::SliceSpan { start: node_index, len: 1u64 };
-            holder_symbols[node_index] = order_sym(sym_id);
+            holder_symbols[node_index] = order_sym(symbol_id);
             waits_for_itself[node_index] = false;
             let last_index: u64 = node_count - 1u64;
             match node_index < last_index {
@@ -1635,7 +1635,7 @@ machine check_chain_schedule(
     limit: u64,
     waiting_count: u64,
     item_count: u64
-) -> |ref|::CtiRefusal
+) -> |refusals|::CtiRefusal
     requires waiting_count <= 40u64 && item_count <= 40u64
     reaches none
 {
@@ -1706,13 +1706,13 @@ public machine test_demand_schedule_round_limit_and_cycle()
     satisfies CompileTimeInvocationsTests::run
     crashes? Trap
 {
-    require_ok(|ref|::refusal_is_ok(check_chain_schedule(ChainEnd::Ready, 40u64, 40u64, 40u64)));
-    require_ok(check_chain_schedule(ChainEnd::Ready, 39u64, 40u64, 40u64).code == |ref|::CTI_ERR_DEMAND_ROUND_LIMIT);
-    require_ok(check_chain_schedule(ChainEnd::Ready, 40u64, 39u64, 40u64).code == |ref|::CTI_ERR_DEMAND_ORDER_BUILD);
-    require_ok(check_chain_schedule(ChainEnd::Ready, 40u64, 40u64, 0u64).code == |ref|::CTI_ERR_DEMAND_CAPACITY);
-    require_ok(check_chain_schedule(ChainEnd::SelfWait, 40u64, 40u64, 40u64).code == |ref|::CTI_ERR_DEMAND_CYCLE_SELF);
-    require_ok(check_chain_schedule(ChainEnd::BackEdge, 40u64, 40u64, 39u64).code == |ref|::CTI_ERR_DEMAND_CAPACITY);
-    require_ok(check_chain_schedule(ChainEnd::BackEdge, 40u64, 40u64, 40u64).code == |ref|::CTI_ERR_DEMAND_CYCLE_MULTI);
+    require_ok(|refusals|::refusal_is_ok(check_chain_schedule(ChainEnd::Ready, 40u64, 40u64, 40u64)));
+    require_ok(check_chain_schedule(ChainEnd::Ready, 39u64, 40u64, 40u64).code == |refusals|::CTI_ERR_DEMAND_ROUND_LIMIT);
+    require_ok(check_chain_schedule(ChainEnd::Ready, 40u64, 39u64, 40u64).code == |refusals|::CTI_ERR_DEMAND_ORDER_BUILD);
+    require_ok(check_chain_schedule(ChainEnd::Ready, 40u64, 40u64, 0u64).code == |refusals|::CTI_ERR_DEMAND_CAPACITY);
+    require_ok(check_chain_schedule(ChainEnd::SelfWait, 40u64, 40u64, 40u64).code == |refusals|::CTI_ERR_DEMAND_CYCLE_SELF);
+    require_ok(check_chain_schedule(ChainEnd::BackEdge, 40u64, 40u64, 39u64).code == |refusals|::CTI_ERR_DEMAND_CAPACITY);
+    require_ok(check_chain_schedule(ChainEnd::BackEdge, 40u64, 40u64, 40u64).code == |refusals|::CTI_ERR_DEMAND_CYCLE_MULTI);
 }
 
 data ShortFrontierBuffer [copy] {
@@ -1750,8 +1750,8 @@ machine wide_frontier(
     mutable candidate_machines: [|candidates_pkg|::MachineDesc; 36] = zero_value::<[|candidates_pkg|::MachineDesc; 36]>();
     fill_candidate_machines(@mutable candidate_machines[..], 0u64, 36u64);
     let candidate_states: [u32; 0] = [];
-    mutable candidate_defs: [|candidates_pkg|::DataDefDesc; 20] = zero_value::<[|candidates_pkg|::DataDefDesc; 20]>();
-    fill_layout_data_defs(@mutable candidate_defs[..], 0u64, 20u64);
+    mutable candidate_definitions: [|candidates_pkg|::DataDefDesc; 20] = zero_value::<[|candidates_pkg|::DataDefDesc; 20]>();
+    fill_layout_data_defs(@mutable candidate_definitions[..], 0u64, 20u64);
     let candidate_trefs: [|candidates_pkg|::TypeRefDesc; 1] = [|candidates_pkg|::TypeRefDesc { kind: |candidates_pkg|::TREF_GENERIC, inner_ref: 0u32, symbol: 319u32, lifetime_arg_count: 0u32 }];
     let valid_spec_entries: [|candidates_pkg|::SpecializedEntryDesc; 1] = [|candidates_pkg|::SpecializedEntryDesc { in_source: true, template_symbol: 539u32, closed_symbol: 999u32 }];
     let no_providers: [|candidates_pkg|::ProviderSelectionDesc; 0] = [];
@@ -1768,12 +1768,12 @@ machine wide_frontier(
         applied_callable_identity: id_span,
         source_revision: id_span
     };
-    let domain_sym: |domain_reflect_pkg|::SymbolKey = |domain_reflect_pkg|::make_symbol_key(8u32, 1u32);
-    let descriptions: [|domain_reflect_pkg|::Description; 1] = [|domain_reflect_pkg|::Description { scope: |domain_reflect_pkg|::DEPENDENCY_SCOPE_PRODUCT, route: |domain_reflect_pkg|::route_exact_machine(domain_sym), callable: callable_desc }];
+    let domain_symbol: |domain_reflect_pkg|::SymbolKey = |domain_reflect_pkg|::make_symbol_key(8u32, 1u32);
+    let descriptions: [|domain_reflect_pkg|::Description; 1] = [|domain_reflect_pkg|::Description { scope: |domain_reflect_pkg|::DEPENDENCY_SCOPE_PRODUCT, route: |domain_reflect_pkg|::route_exact_machine(domain_symbol), callable: callable_desc }];
     let subject_input: |domain_reflect_pkg|::SubjectSchemaInput = |domain_reflect_pkg|::SubjectSchemaInput {
-        domain_symbol: domain_sym,
+        domain_symbol: domain_symbol,
         has_data_application_symbol: true,
-        data_application_symbol: domain_sym,
+        data_application_symbol: domain_symbol,
         has_fallback_subject: false,
         fallback_subject_symbol: |domain_reflect_pkg|::invalid_symbol_key(),
         graph_constructed: true,
@@ -1846,7 +1846,7 @@ machine wide_frontier(
         @rejoined_continuations[..],
         @candidate_machines[..],
         @candidate_states[..],
-        @candidate_defs[..],
+        @candidate_definitions[..],
         @candidate_trefs[..],
         @valid_spec_entries[..],
         @no_providers[..],
@@ -1903,17 +1903,17 @@ public machine test_wide_frontier_and_insufficient_scratch()
     crashes? Trap
 {
     let ok_wide: |demand_stage|::DemandFrontierOutcome = wide_frontier(ShortFrontierBuffer::None);
-    require_ok(|ref|::refusal_is_ok(ok_wide.refusal));
+    require_ok(|refusals|::refusal_is_ok(ok_wide.refusal));
     require_ok(ok_wide.source_reach_count == 72u64 && ok_wide.executed_reach_count == 72u64);
     require_ok(ok_wide.reflect_target_count == 36u64 && ok_wide.layout_candidate_count == 20u64);
     require_ok(ok_wide.propagated_scope_entries == 41u64);
 
     // Negative twins: undersized layout_symbols (19 < 20) and scope_entries (40 < 41) fail closed.
     let small_layouts: |demand_stage|::DemandFrontierOutcome = wide_frontier(ShortFrontierBuffer::LayoutSymbols);
-    require_ok(small_layouts.refusal.code == |ref|::CTI_ERR_CANDIDATES_CAPACITY);
+    require_ok(small_layouts.refusal.code == |refusals|::CTI_ERR_CANDIDATES_CAPACITY);
 
     let small_scope: |demand_stage|::DemandFrontierOutcome = wide_frontier(ShortFrontierBuffer::ScopeEntries);
-    require_ok(small_scope.refusal.code == |ref|::CTI_ERR_SPECIALIZED_SCOPE_CAPACITY);
+    require_ok(small_scope.refusal.code == |refusals|::CTI_ERR_SPECIALIZED_SCOPE_CAPACITY);
 }
 
 // More receipts than slots exercises grouping as well as sorting.
@@ -2234,7 +2234,7 @@ public machine test_wide_layouts_and_insufficient_scratch()
     crashes? Trap
 {
     let ok_wide: |layouts_stage|::FixedLayoutsPipelineOutcome = wide_layouts(ShortLayoutsBuffer::None);
-    require_ok(|ref|::refusal_is_ok(ok_wide.refusal));
+    require_ok(|refusals|::refusal_is_ok(ok_wide.refusal));
     require_ok(ok_wide.schema_field_count == 64u64);
     require_ok(ok_wide.matched_site_count == WIDE_SITES);
     require_ok(ok_wide.closed_group_count == WIDE_SITES);
@@ -2242,18 +2242,18 @@ public machine test_wide_layouts_and_insufficient_scratch()
     require_ok(ok_wide.schema_recast_count == 1u64 && ok_wide.walker_recast_count == 1u64);
 
     let short_filter: |layouts_stage|::FixedLayoutsPipelineOutcome = wide_layouts(ShortLayoutsBuffer::FilteredCalls);
-    require_ok(short_filter.refusal.code == |ref|::CTI_ERR_LAYOUT_PLACEMENT_SITE_FAILED);
+    require_ok(short_filter.refusal.code == |refusals|::CTI_ERR_LAYOUT_PLACEMENT_SITE_FAILED);
     let short_sort: |layouts_stage|::FixedLayoutsPipelineOutcome = wide_layouts(ShortLayoutsBuffer::SortedReceipts);
-    require_ok(short_sort.refusal.code == |ref|::CTI_ERR_LAYOUT_PLACEMENT_RECEIPT_FAILED);
+    require_ok(short_sort.refusal.code == |refusals|::CTI_ERR_LAYOUT_PLACEMENT_RECEIPT_FAILED);
 
     let small_sites: |layouts_stage|::FixedLayoutsPipelineOutcome = wide_layouts(ShortLayoutsBuffer::MatchedSites);
-    require_ok(small_sites.refusal.code == |ref|::CTI_ERR_LAYOUT_PLACEMENT_SITE_FAILED);
+    require_ok(small_sites.refusal.code == |refusals|::CTI_ERR_LAYOUT_PLACEMENT_SITE_FAILED);
 
     let small_plans: |layouts_stage|::FixedLayoutsPipelineOutcome = wide_layouts(ShortLayoutsBuffer::ClosedPlans);
-    require_ok(small_plans.refusal.code == |ref|::CTI_ERR_LAYOUT_PLACEMENT_RECEIPT_FAILED);
+    require_ok(small_plans.refusal.code == |refusals|::CTI_ERR_LAYOUT_PLACEMENT_RECEIPT_FAILED);
 
     let small_spans: |layouts_stage|::FixedLayoutsPipelineOutcome = wide_layouts(ShortLayoutsBuffer::WorkingSpans);
-    require_ok(small_spans.refusal.code == |ref|::CTI_ERR_LAYOUT_PLACEMENT_BIT_OVERLAP);
+    require_ok(small_spans.refusal.code == |refusals|::CTI_ERR_LAYOUT_PLACEMENT_BIT_OVERLAP);
 }
 
 data ShortPlansBuffer [copy] {
@@ -2344,12 +2344,12 @@ machine wide_plans(
     mutable refl_state_scratch: [u8; 16];
     mutable refl_geoms_scratch: [|geom|::StorageGeometry; 16];
     mutable refl_stack_scratch: [|layout_reflect_pkg|::GeomFrame; 32];
-    mutable refl_common_buf_scratch: [|geom|::StorageGeometry; 16];
-    mutable refl_common_off_scratch: [u64; 16];
+    mutable refl_common_buffer_scratch: [|geom|::StorageGeometry; 16];
+    mutable refl_common_offset_scratch: [u64; 16];
     mutable refl_case_ranges_scratch: [|geom|::U64SliceRange; 8];
     mutable refl_case_fields_scratch: [|geom|::StorageGeometry; 16];
-    mutable refl_case_off_ranges_scratch: [|geom|::U64SliceRange; 8];
-    mutable refl_case_off_scratch: [u64; 16];
+    mutable refl_case_offset_ranges_scratch: [|geom|::U64SliceRange; 8];
+    mutable refl_case_offset_scratch: [u64; 16];
 
     // Positive: exceeds 64 retirements, 64 record fields/entries, 32 tagged cases, and 64 tagged entries.
     let normalized_retired_count: u64 = match short in ShortPlansBuffer::NormalizedRetired {
@@ -2405,12 +2405,12 @@ machine wide_plans(
         @mutable refl_state_scratch[..],
         @mutable refl_geoms_scratch[..],
         @mutable refl_stack_scratch[..],
-        @mutable refl_common_buf_scratch[..],
-        @mutable refl_common_off_scratch[..],
+        @mutable refl_common_buffer_scratch[..],
+        @mutable refl_common_offset_scratch[..],
         @mutable refl_case_ranges_scratch[..],
         @mutable refl_case_fields_scratch[..],
-        @mutable refl_case_off_ranges_scratch[..],
-        @mutable refl_case_off_scratch[..]
+        @mutable refl_case_offset_ranges_scratch[..],
+        @mutable refl_case_offset_scratch[..]
     )
 
     machine fill_72_retirements(
@@ -2488,22 +2488,22 @@ public machine test_wide_plans_and_insufficient_scratch()
     crashes? Trap
 {
     let ok_wide: |layouts_stage|::FixedLayoutPlanValidationOutcome = wide_plans(ShortPlansBuffer::None);
-    require_ok(|ref|::refusal_is_ok(ok_wide.refusal));
+    require_ok(|refusals|::refusal_is_ok(ok_wide.refusal));
     require_ok(ok_wide.retired_count == 72u64);
     require_ok(ok_wide.record_placement_count == 72 && ok_wide.record_bit_span_count == 72u64 && !ok_wide.record_is_overlay);
     require_ok(ok_wide.tagged_case_count == 36u64 && ok_wide.tagged_storage_size == 16u64);
 
     // Negative twin 1: undersized normalized_retired fails closed on reflection.
     let small_retired: |layouts_stage|::FixedLayoutPlanValidationOutcome = wide_plans(ShortPlansBuffer::NormalizedRetired);
-    require_ok(small_retired.refusal.code == |ref|::CTI_ERR_LAYOUT_REFLECTION_FAILED);
+    require_ok(small_retired.refusal.code == |refusals|::CTI_ERR_LAYOUT_REFLECTION_FAILED);
 
     // Negative twin 2: undersized record_out_offsets fails closed on record plan validation.
     let small_record_offsets: |layouts_stage|::FixedLayoutPlanValidationOutcome = wide_plans(ShortPlansBuffer::RecordOutOffsets);
-    require_ok(small_record_offsets.refusal.code == |ref|::CTI_ERR_LAYOUT_RECORD_PLAN_FAILED);
+    require_ok(small_record_offsets.refusal.code == |refusals|::CTI_ERR_LAYOUT_RECORD_PLAN_FAILED);
 
     // Negative twin 3: undersized tagged_out_cases fails closed on tagged-sum resolution.
     let small_tagged_cases: |layouts_stage|::FixedLayoutPlanValidationOutcome = wide_plans(ShortPlansBuffer::TaggedOutCases);
-    require_ok(small_tagged_cases.refusal.code == |ref|::CTI_ERR_LAYOUT_TAGGED_SUM_FAILED);
+    require_ok(small_tagged_cases.refusal.code == |refusals|::CTI_ERR_LAYOUT_TAGGED_SUM_FAILED);
 }
 
 data ShortConstantsBuffer [copy] {
@@ -2523,7 +2523,7 @@ machine wide_constants(
     fill_72_carrier_chain(0u64, @mutable carrier_nodes[0u64..72u64]);
     let no_field_refs: [u64; 0] = [];
     let no_subs: [|const_args_pkg|::CarrierSubRow; 0] = [];
-    let pending_arg: |const_args_pkg|::PendingArgInfo = |const_args_pkg|::PendingArgInfo {
+    let pending_argument: |const_args_pkg|::PendingArgInfo = |const_args_pkg|::PendingArgInfo {
         argument_id: 10u64,
         type_ref_valid: true,
         is_unevaluated: true,
@@ -2533,14 +2533,14 @@ machine wide_constants(
         is_pending_range_endpoint: false,
         has_existing_recipe: false
     };
-    let known_args: [u64; 0] = [];
+    let known_arguments: [u64; 0] = [];
 
-    mutable extent_exprs: [|const_args_pkg|::ExtentExprNode; 72];
-    fill_72_extent_chain(0u64, @mutable extent_exprs[0u64..72u64]);
+    mutable extent_expressions: [|const_args_pkg|::ExtentExprNode; 72];
+    fill_72_extent_chain(0u64, @mutable extent_expressions[0u64..72u64]);
 
     // 20 owner decls, 20 targets across 2 boundaries (40 reqs).
-    mutable owner_decls: [|const_args_pkg|::OwnerDeclRow; 20];
-    fill_20_owner_decls(0u64, @mutable owner_decls[0u64..20u64]);
+    mutable owner_declarations: [|const_args_pkg|::OwnerDeclRow; 20];
+    fill_20_owner_decls(0u64, @mutable owner_declarations[0u64..20u64]);
 
     let prov_id_a: |const_prov_pkg|::ProviderIdentity = |const_prov_pkg|::provider_identity(10u64, 20u64, 30u64, 40u64);
     let prov_id_b: |const_prov_pkg|::ProviderIdentity = |const_prov_pkg|::provider_identity(11u64, 21u64, 31u64, 41u64);
@@ -2548,8 +2548,8 @@ machine wide_constants(
     fill_40_provider_reqs(0u64, prov_id_a, prov_id_b, @mutable provider_reqs[0u64..40u64]);
 
     // 20 init decls and 20 receipts (> 16).
-    mutable init_decls: [|const_init_pkg|::ConstDeclRow; 20];
-    fill_20_init_decls(0u64, @mutable init_decls[0u64..20u64]);
+    mutable initializer_declarations: [|const_init_pkg|::ConstDeclRow; 20];
+    fill_20_init_decls(0u64, @mutable initializer_declarations[0u64..20u64]);
     let existing_machines: [u64; 0] = [];
     let layout_reached_consts: [u64; 20] = [
         0u64, 1u64, 2u64, 3u64, 4u64, 5u64, 6u64, 7u64, 8u64, 9u64, 10u64, 11u64, 12u64, 13u64, 14u64, 15u64, 16u64, 17u64, 18u64, 19u64
@@ -2567,19 +2567,19 @@ machine wide_constants(
         has_evaluate_application: false
     };
 
-    mutable receipt_decls: [|const_val_pkg|::ConstantDeclRow; 20];
+    mutable receipt_declarations: [|const_val_pkg|::ConstantDeclRow; 20];
     mutable valid_receipts: [|const_val_pkg|::EvaluationReceiptRow; 20];
-    fill_20_receipts(0u64, @mutable receipt_decls[0u64..20u64], @mutable valid_receipts[0u64..20u64]);
+    fill_20_receipts(0u64, @mutable receipt_declarations[0u64..20u64], @mutable valid_receipts[0u64..20u64]);
 
     // 12 provider overrides and 20 initial reached symbols.
-    mutable sym_owners: [|const_val_pkg|::SymbolOwnerRow; 20];
+    mutable symbol_owners: [|const_val_pkg|::SymbolOwnerRow; 20];
     mutable conformances: [|const_val_pkg|::ConformanceRealizationRow; 12];
     mutable coords: [|const_val_pkg|::SymbolKey; 12];
     mutable overrides: [|const_val_pkg|::ProviderSelectionRow; 12];
     mutable initial_reached: [|const_val_pkg|::SymbolKey; 20];
     fill_12_overrides_and_20_reached(
         0u64,
-        @mutable sym_owners[0u64..20u64],
+        @mutable symbol_owners[0u64..20u64],
         @mutable conformances[0u64..12u64],
         @mutable coords[0u64..12u64],
         @mutable overrides[0u64..12u64],
@@ -2600,7 +2600,7 @@ machine wide_constants(
     mutable last_has_scratch: [bool8; 20];
     mutable last_target_scratch: [u64; 20];
     mutable last_facts_scratch: [u64; 20];
-    mutable selected_decls_scratch: [|const_init_pkg|::ConstDeclRow; 20];
+    mutable selected_declarations_scratch: [|const_init_pkg|::ConstDeclRow; 20];
     mutable target_assignments: [|const_init_pkg|::ConstantTargetAssignment; 20];
     mutable value_inputs: [|const_init_pkg|::ValueInputsRow; 20];
     mutable init_jobs: [|const_init_pkg|::InitJobRow; 20];
@@ -2635,28 +2635,28 @@ machine wide_constants(
         @no_subs[..],
         0u64,
         true,
-        pending_arg,
-        @known_args[..],
+        pending_argument,
+        @known_arguments[..],
         false,
         0u32,
         0u32,
-        @extent_exprs[..],
+        @extent_expressions[..],
         0u64,
-        @owner_decls[..],
+        @owner_declarations[..],
         20u64,
         @provider_reqs[..],
         true,
         0u64,
-        @init_decls[..],
+        @initializer_declarations[..],
         @existing_machines[..],
         @layout_scopes[..],
         @layout_reached_consts[..],
         @matching_outcomes[..],
         ok_init_check,
         42u64,
-        @receipt_decls[..],
+        @receipt_declarations[..],
         @valid_receipts[..],
-        @sym_owners[..],
+        @symbol_owners[..],
         @conformances[..],
         @no_edges[..],
         @coords[..],
@@ -2675,7 +2675,7 @@ machine wide_constants(
         @mutable last_has_scratch[..],
         @mutable last_target_scratch[..],
         @mutable last_facts_scratch[..],
-        @mutable selected_decls_scratch[..],
+        @mutable selected_declarations_scratch[..],
         @mutable target_assignments[..],
         @mutable value_inputs[..],
         @mutable init_jobs[..],
@@ -2872,22 +2872,22 @@ machine wide_constants(
         match receipt_index < 20u64 {
             false -> {},
             true -> {
-                let const_sym: |const_val_pkg|::SymbolKey = |const_val_pkg|::sym_key((10u64 + receipt_index) as u32, 1u64);
-                let entry_sym: |const_val_pkg|::SymbolKey = |const_val_pkg|::sym_key((100u64 + receipt_index) as u32, 1u64);
+                let constant_symbol: |const_val_pkg|::SymbolKey = |const_val_pkg|::sym_key((10u64 + receipt_index) as u32, 1u64);
+                let entry_symbol: |const_val_pkg|::SymbolKey = |const_val_pkg|::sym_key((100u64 + receipt_index) as u32, 1u64);
                 dest_decls[receipt_index] = |const_val_pkg|::ConstantDeclRow {
-                    symbol: const_sym,
+                    symbol: constant_symbol,
                     is_valid_symbol: true,
                     has_eval_entry: true,
                     eval_entry_valid: true,
-                    eval_entry_symbol: entry_sym,
+                    eval_entry_symbol: entry_symbol,
                     has_eval_expr: true,
                     has_evaluated_value: true,
                     evaluated_encoding_hash: 777u64,
                     materialization_matches: true
                 };
                 dest_receipts[receipt_index] = |const_val_pkg|::EvaluationReceiptRow {
-                    requester: const_sym,
-                    machine: entry_sym,
+                    requester: constant_symbol,
+                    machine: entry_symbol,
                     machine_generated_from_wanted: true,
                     has_constant_input: true,
                     source_owner_id: 42u64,
@@ -2920,32 +2920,32 @@ machine wide_constants(
         match symbol_index < 20u64 {
             false -> {},
             true -> {
-                let req_sym: |const_val_pkg|::SymbolKey = |const_val_pkg|::sym_key((200u64 + symbol_index) as u32, 1u64);
-                let trait_sym: |const_val_pkg|::SymbolKey = |const_val_pkg|::sym_key((300u64 + symbol_index) as u32, 1u64);
-                dest_reached[symbol_index] = req_sym;
+                let requirement_symbol: |const_val_pkg|::SymbolKey = |const_val_pkg|::sym_key((200u64 + symbol_index) as u32, 1u64);
+                let trait_symbol: |const_val_pkg|::SymbolKey = |const_val_pkg|::sym_key((300u64 + symbol_index) as u32, 1u64);
+                dest_reached[symbol_index] = requirement_symbol;
                 dest_owners[symbol_index] = |const_val_pkg|::SymbolOwnerRow {
-                    symbol: req_sym,
+                    symbol: requirement_symbol,
                     has_parent: true,
-                    parent: trait_sym,
+                    parent: trait_symbol,
                     has_closed_req: false,
                     req_template: |const_val_pkg|::zero_sym(),
                     req_declaring_trait: |const_val_pkg|::zero_sym()
                 };
                 match symbol_index < 12u64 {
                     true -> {
-                        let provider_sym: |const_val_pkg|::SymbolKey = |const_val_pkg|::sym_key((400u64 + symbol_index) as u32, 1u64);
-                        let real_sym: |const_val_pkg|::SymbolKey = |const_val_pkg|::sym_key((500u64 + symbol_index) as u32, 1u64);
-                        dest_coords[symbol_index] = trait_sym;
+                        let provider_symbol: |const_val_pkg|::SymbolKey = |const_val_pkg|::sym_key((400u64 + symbol_index) as u32, 1u64);
+                        let real_symbol: |const_val_pkg|::SymbolKey = |const_val_pkg|::sym_key((500u64 + symbol_index) as u32, 1u64);
+                        dest_coords[symbol_index] = trait_symbol;
                         dest_conformances[symbol_index] = |const_val_pkg|::ConformanceRealizationRow {
-                            conformance_symbol: provider_sym,
-                            realization_machine: real_sym
+                            conformance_symbol: provider_symbol,
+                            realization_machine: real_symbol
                         };
                         dest_overrides[symbol_index] = |const_val_pkg|::ProviderSelectionRow {
                             subject_kind: |const_val_pkg|::SUBJECT_BOUNDARY_TRAIT,
                             coord_start: symbol_index,
                             coord_len: 1u64,
-                            provider_symbol: provider_sym,
-                            head_symbol: provider_sym,
+                            provider_symbol: provider_symbol,
+                            head_symbol: provider_symbol,
                             has_provider: true
                         };
                     },
@@ -2962,7 +2962,7 @@ public machine test_wide_constants_and_insufficient_scratch()
     crashes? Trap
 {
     let ok_wide: |constants_stage|::ConstantsPipelineOutcome = wide_constants(ShortConstantsBuffer::None);
-    require_ok(|ref|::refusal_is_ok(ok_wide.refusal));
+    require_ok(|refusals|::refusal_is_ok(ok_wide.refusal));
     require_ok(ok_wide.extent_status == |const_args_pkg|::EXTENT_OK_DEFAULT_U64);
     require_ok(ok_wide.found_owner && ok_wide.holder_count == 20u64);
     require_ok(ok_wide.resolved_provider_count == 2u64);
@@ -2971,13 +2971,13 @@ public machine test_wide_constants_and_insufficient_scratch()
 
     // Negative twin 1: undersized walk_stack (71 < 72) fails closed.
     let small_walk: |constants_stage|::ConstantsPipelineOutcome = wide_constants(ShortConstantsBuffer::WalkStack);
-    require_ok(small_walk.refusal.code == |ref|::CTI_ERR_CONST_CARRIER_UNSUPPORTED);
+    require_ok(small_walk.refusal.code == |refusals|::CTI_ERR_CONST_CARRIER_UNSUPPORTED);
 
     // Negative twin 2: undersized holder_buffer (19 < 20) fails closed.
     let small_holders: |constants_stage|::ConstantsPipelineOutcome = wide_constants(ShortConstantsBuffer::HolderBuffer);
-    require_ok(small_holders.refusal.code == |ref|::CTI_ERR_CONST_ARGUMENT_UNADMITTED);
+    require_ok(small_holders.refusal.code == |refusals|::CTI_ERR_CONST_ARGUMENT_UNADMITTED);
 
     // Negative twin 3: undersized override_used (11 < 12) fails closed.
     let small_overrides: |constants_stage|::ConstantsPipelineOutcome = wide_constants(ShortConstantsBuffer::OverrideUsed);
-    require_ok(small_overrides.refusal.code == |ref|::CTI_ERR_CONST_PROVIDER_FILTER_FAILED);
+    require_ok(small_overrides.refusal.code == |refusals|::CTI_ERR_CONST_PROVIDER_FILTER_FAILED);
 }

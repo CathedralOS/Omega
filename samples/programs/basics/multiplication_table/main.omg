@@ -16,7 +16,8 @@ use {omega}/language/core/numeric/numeric_policy.omg;
 
 domain[u8; 28]::Ascii requires |byte_observation|::ascii_only(@self [..]);
 data Main
-    requires self.k >= 0 && self.k <= 28 {
+    requires self.k >= 0 && self.k <= 28
+{
     line: [u8; 28] in Ascii;
     i: i32 in |numeric_policy|::Wrapping; // row factor 1..9
     j: i32 in |numeric_policy|::Wrapping; // column factor 1..9
@@ -35,7 +36,8 @@ machine main(
     terminates?
     blocks?
     reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput
-    crashes? Trap {
+    crashes? Trap
+{
     |console|::Console::write_line("multiplication_table: the 9x9 times table, space-padded numeric text");
     main.line = "                            " as + Ascii;
     main.i = 1 as + |numeric_policy|::Wrapping;
@@ -48,7 +50,8 @@ machine main(
     )
         terminates?
         blocks?
-        crashes? Trap {
+        crashes? Trap
+    {
         transition main.i >= 1 && main.i <= 9 {
             true -> blocks? clear_init(main),
             _ -> blocks? finish(main)
@@ -61,7 +64,8 @@ machine main(
     )
         terminates?
         blocks?
-        crashes? Trap {
+        crashes? Trap
+    {
         main.k = 0;
         transition {
             _ -> blocks? clear(main)
@@ -73,7 +77,8 @@ machine main(
     )
         terminates?
         blocks?
-        crashes? Trap {
+        crashes? Trap
+    {
         transition main.k >= 0 && main.k < 28 {
             true -> blocks? clear_cell(main),
             _ -> blocks? col_init(main)
@@ -86,7 +91,8 @@ machine main(
         requires main.k >= 0 && main.k < 28
         terminates?
         blocks?
-        crashes? Trap {
+        crashes? Trap
+    {
         (@mutable main.line as - Ascii)[main.k] = 32; // ' '
         main.k = main.k + 1;
         transition {
@@ -99,7 +105,8 @@ machine main(
     )
         terminates?
         blocks?
-        crashes? Trap {
+        crashes? Trap
+    {
         main.j = 1 as + |numeric_policy|::Wrapping;
         transition {
             _ -> blocks? col_loop(main)
@@ -111,7 +118,8 @@ machine main(
     )
         terminates?
         blocks?
-        crashes? Trap {
+        crashes? Trap
+    {
         transition main.j >= 1 && main.j <= 9 {
             true -> blocks? cell(main),
             _ -> blocks? emit_row(main)
@@ -123,7 +131,8 @@ machine main(
     )
         terminates?
         blocks?
-        crashes? Trap {
+        crashes? Trap
+    {
         main.p = main.i * main.j;
         main.tens = main.p / 10;
         main.ones = main.p % 10;
@@ -139,7 +148,8 @@ machine main(
     )
         terminates?
         blocks?
-        crashes? Trap {
+        crashes? Trap
+    {
         main.tc = |numeric_conversion|::narrow_i32_to_u8_trapping((main.tens + 48) as - |numeric_policy|::Wrapping);
         transition {
             _ -> blocks? cell_write(main)
@@ -151,7 +161,8 @@ machine main(
     )
         terminates?
         blocks?
-        crashes? Trap {
+        crashes? Trap
+    {
         main.tc = 32; // leading space for single-digit products
         transition {
             _ -> blocks? cell_write(main)
@@ -163,40 +174,43 @@ machine main(
     )
         terminates?
         blocks?
-        crashes? Trap {
-        let o0: i32 = ((main.j - 1) * 3) as - |numeric_policy|::Wrapping;
-        let o1: i32 = (((main.j - 1) * 3) + 1) as - |numeric_policy|::Wrapping;
-        transition o0 >= 0 && o0 < 28 && o1 >= 0 && o1 < 28 && main.tc < 0x80 && main.oc < 0x80 {
-            true -> blocks? cell_store_tens(main, o0, o1),
+        crashes? Trap
+    {
+        let tens_offset: i32 = ((main.j - 1) * 3) as - |numeric_policy|::Wrapping;
+        let ones_offset: i32 = (((main.j - 1) * 3) + 1) as - |numeric_policy|::Wrapping;
+        transition tens_offset >= 0 && tens_offset < 28 && ones_offset >= 0 && ones_offset < 28 && main.tc < 0x80 && main.oc < 0x80 {
+            true -> blocks? cell_store_tens(main, tens_offset, ones_offset),
             _ -> blocks? bad(main)
         }
     }
 
     machine cell_store_tens(
         main: @mutable Main,
-        o0: i32,
-        o1: i32
+        tens_offset: i32,
+        ones_offset: i32
     )
         terminates?
         blocks?
         crashes? Trap
-        requires o0 >= 0 && o0 < 28 && o1 >= 0 && o1 < 28 && main.tc < 0x80 && main.oc < 0x80 {
-        (@mutable main.line as - Ascii)[o0] = main.tc;
-        transition o1 >= 0 && o1 < 28 && main.oc < 0x80 {
-            true -> blocks? cell_store_ones(main, o1),
+        requires tens_offset >= 0 && tens_offset < 28 && ones_offset >= 0 && ones_offset < 28 && main.tc < 0x80 && main.oc < 0x80
+    {
+        (@mutable main.line as - Ascii)[tens_offset] = main.tc;
+        transition ones_offset >= 0 && ones_offset < 28 && main.oc < 0x80 {
+            true -> blocks? cell_store_ones(main, ones_offset),
             _ -> blocks? bad(main)
         }
     }
 
     machine cell_store_ones(
         main: @mutable Main,
-        o1: i32
+        ones_offset: i32
     )
         terminates?
         blocks?
         crashes? Trap
-        requires o1 >= 0 && o1 < 28 && main.oc < 0x80 {
-        (@mutable main.line as - Ascii)[o1] = main.oc;
+        requires ones_offset >= 0 && ones_offset < 28 && main.oc < 0x80
+    {
+        (@mutable main.line as - Ascii)[ones_offset] = main.oc;
         main.j = main.j + 1;
         transition {
             _ -> blocks? col_loop(main)
@@ -208,7 +222,8 @@ machine main(
     )
         terminates?
         blocks?
-        crashes? Trap {
+        crashes? Trap
+    {
         |console|::Console::write_line((@main.line as - Ascii)[..]);
         main.i = main.i + 1;
         transition {
@@ -220,7 +235,8 @@ machine main(
         main: @mutable Main
     )
         terminates?
-        blocks? {
+        blocks?
+    {
         |console|::Console::write_line("PASS: 9 rows rendered (exit 0)");
         |console|::Console::write_line("[press Enter to close]");
         _ = blocks? |console|::Console::read_line(@mutable main.pause[..]);
@@ -231,7 +247,8 @@ machine main(
         main: @mutable Main
     )
         terminates?
-        blocks? {
+        blocks?
+    {
         |console|::Console::write_line("FAIL: internal bounds check failed (exit 1)");
         |console|::Console::write_line("[press Enter to close]");
         _ = blocks? |console|::Console::read_line(@mutable main.pause[..]);
@@ -244,7 +261,8 @@ machine entry_start()
     terminates?
     blocks?
     reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput
-    crashes? Trap {
+    crashes? Trap
+{
     mutable entry_storage: Main;
     blocks? main(@mutable entry_storage);
 }

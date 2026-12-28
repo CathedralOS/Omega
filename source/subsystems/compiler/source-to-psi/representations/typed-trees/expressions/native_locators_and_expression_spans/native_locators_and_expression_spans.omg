@@ -7,7 +7,7 @@
 // - `native_locators_and_expression_spans_test.omg`: Psi + native verification suite.
 
 use expression_span_storage.omg as spans;
-use native_locator_shapes.omg as loc;
+use native_locator_shapes.omg;
 
 // --- expression_span_storage.omg ---
 
@@ -23,7 +23,8 @@ public machine update_span_in_place_or_alloc(
     requires previous.len <= arena_len - previous.start
     requires previous.len <= arena.length - previous.start
     requires incoming_len <= incoming.length
-    requires previous.len == incoming_len || incoming_len <= arena.length - arena_len {
+    requires previous.len == incoming_len || incoming_len <= arena.length - arena_len
+{
     |spans|::update_span_in_place_or_alloc(arena, arena_len, previous, incoming, incoming_len)
 }
 
@@ -41,7 +42,8 @@ public machine snapshot_span_fast(
     ensures result.arena_len <= arena.length
     ensures result.span.len == source.len
     ensures source.len == 0u64 || result.span.start == arena_len
-    ensures source.len != 0u64 || result.span.start == 0u64 {
+    ensures source.len != 0u64 || result.span.start == 0u64
+{
     |spans|::snapshot_span_fast(arena, arena_len, source)
 }
 
@@ -52,54 +54,59 @@ public machine find_capture_position_loop(
     target: u64
 ) -> u64
     requires position <= count
-    requires count <= captures.length {
+    requires count <= captures.length
+{
     |spans|::find_capture_position_loop(captures, position, count, target)
 }
 
 // --- native_locator_shapes.omg ---
 
 public machine validate_named_width_parameters(
-    params: @[|loc|::WidthParam],
+    params: @[|native_locator_shapes|::WidthParam],
     param_len: u64,
     expected_name0: u64,
     expected_name1: u64,
     expected_name2: u64
-) -> |loc|::WidthSymbolsResult
-    requires param_len <= params.length {
-    |loc|::validate_named_width_parameters(params, param_len, expected_name0, expected_name1, expected_name2)
+) -> |native_locator_shapes|::WidthSymbolsResult
+    requires param_len <= params.length
+{
+    |native_locator_shapes|::validate_named_width_parameters(params, param_len, expected_name0, expected_name1, expected_name2)
 }
 
 public machine validate_dll_import_shape(
-    variants: @[|loc|::VariantSpec],
+    variants: @[|native_locator_shapes|::VariantSpec],
     variant_len: u64,
-    fields: @[|loc|::FieldSpec],
+    fields: @[|native_locator_shapes|::FieldSpec],
     w0: u64,
     w1: u64,
     w2: u64
 ) -> bool8
-    requires variant_len <= variants.length {
-    |loc|::validate_dll_import_shape(variants, variant_len, fields, w0, w1, w2)
+    requires variant_len <= variants.length
+{
+    |native_locator_shapes|::validate_dll_import_shape(variants, variant_len, fields, w0, w1, w2)
 }
 
 public machine validate_foreign_export_shape(
-    variants: @[|loc|::VariantSpec],
+    variants: @[|native_locator_shapes|::VariantSpec],
     variant_len: u64,
-    fields: @[|loc|::FieldSpec],
+    fields: @[|native_locator_shapes|::FieldSpec],
     w0: u64,
     w1: u64,
     w2: u64
 ) -> bool8
-    requires variant_len <= variants.length {
-    |loc|::validate_foreign_export_shape(variants, variant_len, fields, w0, w1, w2)
+    requires variant_len <= variants.length
+{
+    |native_locator_shapes|::validate_foreign_export_shape(variants, variant_len, fields, w0, w1, w2)
 }
 
 public machine validate_function_field_binding_shape(
-    fields: @[|loc|::FunctionFieldBindingField],
+    fields: @[|native_locator_shapes|::FunctionFieldBindingField],
     field_len: u64,
     is_public: bool8,
     is_checked_shape: bool8,
     has_generic_instance: bool8
 ) -> bool8
-    requires field_len <= fields.length {
-    |loc|::validate_function_field_binding_shape(fields, field_len, is_public, is_checked_shape, has_generic_instance)
+    requires field_len <= fields.length
+{
+    |native_locator_shapes|::validate_function_field_binding_shape(fields, field_len, is_public, is_checked_shape, has_generic_instance)
 }

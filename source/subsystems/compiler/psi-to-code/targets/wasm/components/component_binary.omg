@@ -2,102 +2,102 @@
 // the memory and allocator aliases before the entry, as in component/mod.rs.
 use emit.omg;
 use components/component_interface.omg as iface;
-use binary/leb128.omg as leb;
+use binary/leb128.omg;
 use binary/module_codec.omg as codec;
-use components/component_model.omg as cm;
+use components/component_model.omg;
 use components/component_validator.omg as validator;
 
 machine section(
-    out: @mutable [u8],
-    cursor: |leb|::EncodeResult,
+    output_bytes: @mutable [u8],
+    cursor: |leb128|::EncodeResult,
     kind: u8,
     bytes: @[u8],
-    body: |leb|::EncodeResult
-) -> |leb|::EncodeResult {
+    body: |leb128|::EncodeResult
+) -> |leb128|::EncodeResult {
     transition {
-        cursor.status != |leb|::CODEC_OK -> cursor,
-        body.status != |leb|::CODEC_OK -> body,
-        body.next_cursor > bytes.length -> |leb|::EncodeResult { status: |codec|::CODEC_ERR_INVALID_ENCODING, .. },
-        _ -> |leb|::encode_section(out, cursor.next_cursor, kind, @bytes[..body.next_cursor])
+        cursor.status != |leb128|::CODEC_OK -> cursor,
+        body.status != |leb128|::CODEC_OK -> body,
+        body.next_cursor > bytes.length -> |leb128|::EncodeResult { status: |codec|::CODEC_ERR_INVALID_ENCODING, .. },
+        _ -> |leb128|::encode_section(output_bytes, cursor.next_cursor, kind, @bytes[..body.next_cursor])
     }
 }
 
 machine encode(
     declaration: @|iface|::Signature,
-    sig_params: @[|iface|::Parameter],
+    sig_parameters: @[|iface|::Parameter],
     module: @[u8],
     name: @[u8],
     wit: @[u8],
     scratch: @mutable [u8],
-    out: @mutable [u8]
-) -> |leb|::EncodeResult
+    output_bytes: @mutable [u8]
+) -> |leb128|::EncodeResult
     requires scratch.length == 4096u64
 {
     let command: bool8 = declaration.command;
-    let func: |cm|::ComponentSort = |cm|::ComponentSort {
-        sort_kind: |cm|::COMP_SORT_CORE,
-        core_sort: |cm|::CORE_SORT_FUNC
+    let function: |component_model|::ComponentSort = |component_model|::ComponentSort {
+        sort_kind: |component_model|::COMP_SORT_CORE,
+        core_sort: |component_model|::CORE_SORT_FUNC
     };
-    let mem: |cm|::ComponentSort = |cm|::ComponentSort {
-        sort_kind: |cm|::COMP_SORT_CORE,
-        core_sort: |cm|::CORE_SORT_MEMORY
+    let mem: |component_model|::ComponentSort = |component_model|::ComponentSort {
+        sort_kind: |component_model|::COMP_SORT_CORE,
+        core_sort: |component_model|::CORE_SORT_MEMORY
     };
-    let lifted: |cm|::ComponentSort = |cm|::ComponentSort { sort_kind: |cm|::COMP_SORT_FUNC, .. };
-    let instance: |cm|::ComponentSort = |cm|::ComponentSort { sort_kind: |cm|::COMP_SORT_INSTANCE, .. };
-    let base: |cm|::IndexAllocResult = |cm|::alloc_core_module_index(|cm|::component_index_spaces_new());
-    let main: |cm|::IndexAllocResult = |cm|::alloc_core_instance_index(base.spaces);
-    let memory: |cm|::IndexAllocResult = |cm|::alloc_alias_index(main.spaces, mem);
-    let allocator: |cm|::IndexAllocResult = |cm|::alloc_alias_index(memory.spaces, func);
-    let first: |cm|::IndexAllocResult = |cm|::alloc_type_index(allocator.spaces);
-    let signature: |cm|::IndexAllocResult = match command {
-        true -> |cm|::alloc_type_index(first.spaces),
+    let lifted: |component_model|::ComponentSort = |component_model|::ComponentSort { sort_kind: |component_model|::COMP_SORT_FUNC, .. };
+    let instance: |component_model|::ComponentSort = |component_model|::ComponentSort { sort_kind: |component_model|::COMP_SORT_INSTANCE, .. };
+    let base: |component_model|::IndexAllocResult = |component_model|::alloc_core_module_index(|component_model|::component_index_spaces_new());
+    let main: |component_model|::IndexAllocResult = |component_model|::alloc_core_instance_index(base.spaces);
+    let memory: |component_model|::IndexAllocResult = |component_model|::alloc_alias_index(main.spaces, mem);
+    let allocator: |component_model|::IndexAllocResult = |component_model|::alloc_alias_index(memory.spaces, function);
+    let first: |component_model|::IndexAllocResult = |component_model|::alloc_type_index(allocator.spaces);
+    let signature: |component_model|::IndexAllocResult = match command {
+        true -> |component_model|::alloc_type_index(first.spaces),
         false -> first
     };
-    let entry: |cm|::IndexAllocResult = |cm|::alloc_alias_index(signature.spaces, func);
-    let lift: |cm|::IndexAllocResult = |cm|::alloc_func_index(entry.spaces);
-    let export: |cm|::IndexAllocResult = match command {
-        true -> |cm|::alloc_alias_index(lift.spaces, instance),
+    let entry: |component_model|::IndexAllocResult = |component_model|::alloc_alias_index(signature.spaces, function);
+    let lift: |component_model|::IndexAllocResult = |component_model|::alloc_func_index(entry.spaces);
+    let export: |component_model|::IndexAllocResult = match command {
+        true -> |component_model|::alloc_alias_index(lift.spaces, instance),
         false -> lift
     };
-    let invalid: |leb|::EncodeResult = |leb|::EncodeResult { status: |codec|::CODEC_ERR_INVALID_ENCODING, .. };
-    let header: |leb|::EncodeResult = |cm|::encode_component_header(out, 0);
-    let outcome: |leb|::EncodeResult = match {
-        header.status != |leb|::CODEC_OK -> header,
+    let invalid: |leb128|::EncodeResult = |leb128|::EncodeResult { status: |codec|::CODEC_ERR_INVALID_ENCODING, .. };
+    let header: |leb128|::EncodeResult = |component_model|::encode_component_header(output_bytes, 0);
+    let outcome: |leb128|::EncodeResult = match {
+        header.status != |leb128|::CODEC_OK -> header,
         !base.ok || !main.ok || !memory.ok || !allocator.ok || !first.ok || !signature.ok || !entry.ok || !lift.ok || !export.ok -> invalid,
         base.allocated_index > 127 || first.allocated_index > 63 -> invalid,
         _ -> {
-            mutable cursor: |leb|::EncodeResult = |cm|::encode_core_module_section(out, header.next_cursor, module, module.length);
+            mutable cursor: |leb128|::EncodeResult = |component_model|::encode_core_module_section(output_bytes, header.next_cursor, module, module.length);
             let instantiate: [u8; 4] = [1, 0, base.allocated_index as u8, 0];
-            match cursor.status == |leb|::CODEC_OK {
+            match cursor.status == |leb128|::CODEC_OK {
                 true -> {
-                    cursor = |leb|::encode_section(out, cursor.next_cursor, |cm|::COMP_SECTION_CORE_INSTANCE, @instantiate[..]);
+                    cursor = |leb128|::encode_section(output_bytes, cursor.next_cursor, |component_model|::COMP_SECTION_CORE_INSTANCE, @instantiate[..]);
                 },
                 false -> {}
             };
             scratch[0] = 2;
-            let mem_alias: |leb|::EncodeResult = |cm|::encode_component_alias_export(
+            let memory_alias: |leb128|::EncodeResult = |component_model|::encode_component_alias_export(
                 @mutable scratch[..],
                 1,
                 mem,
-                |cm|::ALIAS_TARGET_CORE_EXPORT,
+                |component_model|::ALIAS_TARGET_CORE_EXPORT,
                 main.allocated_index,
                 "memory"
             );
-            let abi: |leb|::EncodeResult = match mem_alias.status == |leb|::CODEC_OK {
+            let abi: |leb128|::EncodeResult = match memory_alias.status == |leb128|::CODEC_OK {
                 true ->
-                    |cm|::encode_component_alias_export(
+                    |component_model|::encode_component_alias_export(
                         @mutable scratch[..],
-                        mem_alias.next_cursor,
-                        func,
-                        |cm|::ALIAS_TARGET_CORE_EXPORT,
+                        memory_alias.next_cursor,
+                        function,
+                        |component_model|::ALIAS_TARGET_CORE_EXPORT,
                         main.allocated_index,
                         "cabi_realloc"
                     ),
-                false -> mem_alias
+                false -> memory_alias
             };
-            cursor = section(out, cursor, |cm|::COMP_SECTION_ALIAS, @scratch[..], abi);
+            cursor = section(output_bytes, cursor, |component_model|::COMP_SECTION_ALIAS, @scratch[..], abi);
 
-            let types: |leb|::EncodeResult = match command {
+            let types: |leb128|::EncodeResult = match command {
                 true -> {
                     // result<_, _> followed by func() -> that result.
                     let run: [u8; 8] = [
@@ -112,70 +112,77 @@ machine encode(
                     ];
                     |emit|::copy_bytes_bounded(@mutable scratch[..], 0, @run[..], run.length)
                 },
-                false -> encode_function(declaration, sig_params, scratch)
+                false -> encode_function(declaration, sig_parameters, scratch)
             };
-            cursor = section(out, cursor, |cm|::COMP_SECTION_COMPONENT_TYPE, @scratch[..], types);
+            cursor = section(output_bytes, cursor, |component_model|::COMP_SECTION_COMPONENT_TYPE, @scratch[..], types);
             scratch[0] = 1;
-            let alias: |leb|::EncodeResult = |cm|::encode_component_alias_export(
+            let alias: |leb128|::EncodeResult = |component_model|::encode_component_alias_export(
                 @mutable scratch[..],
                 1,
-                func,
-                |cm|::ALIAS_TARGET_CORE_EXPORT,
+                function,
+                |component_model|::ALIAS_TARGET_CORE_EXPORT,
                 main.allocated_index,
                 name
             );
-            cursor = section(out, cursor, |cm|::COMP_SECTION_ALIAS, @scratch[..], alias);
-            let options: [|cm|::ComponentCanonOpt; 1] = [|cm|::ComponentCanonOpt { .. }];
+            cursor = section(output_bytes, cursor, |component_model|::COMP_SECTION_ALIAS, @scratch[..], alias);
+            let options: [|component_model|::ComponentCanonOpt; 1] = [|component_model|::ComponentCanonOpt { .. }];
             scratch[0] = 1;
-            let canon: |leb|::EncodeResult = |cm|::encode_canon_lift(@mutable scratch[..], 1, entry.allocated_index, @options[..], 0, signature.allocated_index);
-            cursor = section(out, cursor, |cm|::COMP_SECTION_CANONICAL, @scratch[..], canon);
+            let canon: |leb128|::EncodeResult = |component_model|::encode_canon_lift(
+                @mutable scratch[..],
+                1,
+                entry.allocated_index,
+                @options[..],
+                0,
+                signature.allocated_index
+            );
+            cursor = section(output_bytes, cursor, |component_model|::COMP_SECTION_CANONICAL, @scratch[..], canon);
 
-            match command && cursor.status == |leb|::CODEC_OK {
+            match command && cursor.status == |leb128|::CODEC_OK {
                 true -> {
                     // One instance defined by its exported lifted function.
                     scratch[0] = 1;
                     scratch[1] = 1;
                     scratch[2] = 1;
-                    let run: |leb|::EncodeResult = |cm|::encode_instance_export(
+                    let run: |leb128|::EncodeResult = |component_model|::encode_instance_export(
                         @mutable scratch[..],
                         3,
-                        |cm|::EXTERN_NAME_KEBAB,
+                        |component_model|::EXTERN_NAME_KEBAB,
                         "run",
                         lifted,
                         lift.allocated_index
                     );
-                    cursor = section(out, cursor, |cm|::COMP_SECTION_COMPONENT_INSTANCE, @scratch[..], run);
+                    cursor = section(output_bytes, cursor, |component_model|::COMP_SECTION_COMPONENT_INSTANCE, @scratch[..], run);
                 },
                 false -> {}
             };
             scratch[0] = 1;
-            let exported: |leb|::EncodeResult = match command {
+            let exported: |leb128|::EncodeResult = match command {
                 true ->
-                    |cm|::encode_component_export(
+                    |component_model|::encode_component_export(
                         @mutable scratch[..],
                         1,
-                        |cm|::EXTERN_NAME_INTERFACE,
+                        |component_model|::EXTERN_NAME_INTERFACE,
                         "wasi:cli/run@0.2.0",
                         instance,
                         export.allocated_index,
                         false,
-                        |cm|::ComponentExternDesc { .. }
+                        |component_model|::ComponentExternDesc { .. }
                     ),
                 false ->
-                    |cm|::encode_component_export(
+                    |component_model|::encode_component_export(
                         @mutable scratch[..],
                         1,
-                        |cm|::EXTERN_NAME_KEBAB,
+                        |component_model|::EXTERN_NAME_KEBAB,
                         name,
                         lifted,
                         export.allocated_index,
                         false,
-                        |cm|::ComponentExternDesc { .. }
+                        |component_model|::ComponentExternDesc { .. }
                     )
             };
-            cursor = section(out, cursor, |cm|::COMP_SECTION_EXPORT, @scratch[..], exported);
-            match cursor.status == |leb|::CODEC_OK {
-                true -> |cm|::encode_component_custom_section_direct(out, cursor.next_cursor, "wit-world", wit),
+            cursor = section(output_bytes, cursor, |component_model|::COMP_SECTION_EXPORT, @scratch[..], exported);
+            match cursor.status == |leb128|::CODEC_OK {
+                true -> |component_model|::encode_component_custom_section_direct(output_bytes, cursor.next_cursor, "wit-world", wit),
                 false -> cursor
             }
         }
@@ -185,18 +192,18 @@ machine encode(
 
 machine encode_function(
     signature: @|iface|::Signature,
-    sig_params: @[|iface|::Parameter],
+    sig_parameters: @[|iface|::Parameter],
     scratch: @mutable [u8]
-) -> |leb|::EncodeResult
+) -> |leb128|::EncodeResult
     requires scratch.length == 4096u64
 {
     scratch[0] = 1;
     scratch[1] = |validator|::COMP_TYPE_TAG_FUNC;
-    let outcome: |leb|::EncodeResult = match signature.count <= sig_params.length && signature.count <= |iface|::MAX_FLAT_PARAMS {
-        false -> |leb|::EncodeResult { status: |codec|::CODEC_ERR_INVALID_ENCODING, .. },
+    let outcome: |leb128|::EncodeResult = match signature.count <= sig_parameters.length && signature.count <= |iface|::MAX_FLAT_PARAMS {
+        false -> |leb128|::EncodeResult { status: |codec|::CODEC_ERR_INVALID_ENCODING, .. },
         true -> {
-            let count: |leb|::EncodeResult = |leb|::encode_u32(@mutable scratch[..], 2, signature.count as u32);
-            encode_params(signature, sig_params, 0, @mutable scratch[..], count)
+            let count: |leb128|::EncodeResult = |leb128|::encode_u32(@mutable scratch[..], 2, signature.count as u32);
+            encode_params(signature, sig_parameters, 0, @mutable scratch[..], count)
         }
     };
     outcome
@@ -204,17 +211,17 @@ machine encode_function(
 
 machine encode_params(
     signature: @|iface|::Signature,
-    sig_params: @[|iface|::Parameter],
+    sig_parameters: @[|iface|::Parameter],
     index: u64,
-    out: @mutable [u8],
-    cursor: |leb|::EncodeResult
-) -> |leb|::EncodeResult
-    requires index <= sig_params.length
-    terminates by sig_params.length - index
+    output_bytes: @mutable [u8],
+    cursor: |leb128|::EncodeResult
+) -> |leb128|::EncodeResult
+    requires index <= sig_parameters.length
+    terminates by sig_parameters.length - index
 {
-    let invalid: |leb|::EncodeResult = |leb|::EncodeResult { status: |codec|::CODEC_ERR_INVALID_ENCODING, .. };
-    let outcome: |leb|::EncodeResult = match {
-        cursor.status != |leb|::CODEC_OK -> cursor,
+    let invalid: |leb128|::EncodeResult = |leb128|::EncodeResult { status: |codec|::CODEC_ERR_INVALID_ENCODING, .. };
+    let outcome: |leb128|::EncodeResult = match {
+        cursor.status != |leb128|::CODEC_OK -> cursor,
         index == signature.count -> {
             // A single unnamed result, or the empty named result list.
             let form: u8 = match signature.result.primitive == 0 {
@@ -222,21 +229,21 @@ machine encode_params(
                 false -> 0
             };
             let result: [u8; 2] = [form, signature.result.primitive];
-            |emit|::copy_bytes_bounded(out, cursor.next_cursor, @result[..], result.length)
+            |emit|::copy_bytes_bounded(output_bytes, cursor.next_cursor, @result[..], result.length)
         },
-        index >= sig_params.length -> invalid,
+        index >= sig_parameters.length -> invalid,
         _ -> {
-            let parameter: |iface|::Parameter = sig_params[index];
+            let parameter: |iface|::Parameter = sig_parameters[index];
             match parameter.length <= parameter.name.length {
                 false -> invalid,
                 true -> {
-                    let named: |leb|::EncodeResult = |leb|::encode_name_bytes(out, cursor.next_cursor, @parameter.name[..parameter.length]);
-                    match named.status == |leb|::CODEC_OK {
+                    let named: |leb128|::EncodeResult = |leb128|::encode_name_bytes(output_bytes, cursor.next_cursor, @parameter.name[..parameter.length]);
+                    match named.status == |leb128|::CODEC_OK {
                         false -> named,
                         true -> {
                             let ty: [u8; 1] = [parameter.scalar.primitive];
-                            let end: |leb|::EncodeResult = |emit|::copy_bytes_bounded(out, named.next_cursor, @ty[..], 1);
-                            encode_params(signature, sig_params, index + 1, out, end)
+                            let end: |leb128|::EncodeResult = |emit|::copy_bytes_bounded(output_bytes, named.next_cursor, @ty[..], 1);
+                            encode_params(signature, sig_parameters, index + 1, output_bytes, end)
                         }
                     }
                 }

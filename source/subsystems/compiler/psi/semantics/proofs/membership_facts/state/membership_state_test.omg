@@ -1,4 +1,4 @@
-use membership_state.omg as ms;
+use membership_state.omg;
 
 public trait MembershipStateTests {
     machine run()
@@ -26,69 +26,69 @@ machine require_true(
 }
 
 machine empty_seg(
-) -> |ms|::PathSeg {
-    |ms|::PathSeg { kind: |ms|::SEG_FIELD, id: 0u32 }
+) -> |membership_state|::PathSeg {
+    |membership_state|::PathSeg { kind: |membership_state|::SEG_FIELD, id: 0u32 }
 }
 
 machine loc0(
     root: u32
-) -> |ms|::LocPath {
-    let third_value: |ms|::PathSeg = empty_seg();
-    |ms|::LocPath {
+) -> |membership_state|::LocPath {
+    let path_segment: |membership_state|::PathSeg = empty_seg();
+    |membership_state|::LocPath {
         root: root,
         len: 0u64,
-        s0: third_value,
-        s1: third_value,
-        s2: third_value,
-        s3: third_value
+        s0: path_segment,
+        s1: path_segment,
+        s2: path_segment,
+        s3: path_segment
     }
 }
 
 machine loc1(
     root: u32,
-    left: |ms|::PathSeg
-) -> |ms|::LocPath {
-    let third_value: |ms|::PathSeg = empty_seg();
-    |ms|::LocPath {
+    left: |membership_state|::PathSeg
+) -> |membership_state|::LocPath {
+    let path_segment: |membership_state|::PathSeg = empty_seg();
+    |membership_state|::LocPath {
         root: root,
         len: 1u64,
         s0: left,
-        s1: third_value,
-        s2: third_value,
-        s3: third_value
+        s1: path_segment,
+        s2: path_segment,
+        s3: path_segment
     }
 }
 
 machine loc2(
     root: u32,
-    left: |ms|::PathSeg,
-    right: |ms|::PathSeg
-) -> |ms|::LocPath {
-    let third_value: |ms|::PathSeg = empty_seg();
-    |ms|::LocPath {
+    left: |membership_state|::PathSeg,
+    right: |membership_state|::PathSeg
+) -> |membership_state|::LocPath {
+    let path_segment: |membership_state|::PathSeg = empty_seg();
+    |membership_state|::LocPath {
         root: root,
         len: 2u64,
         s0: left,
         s1: right,
-        s2: third_value,
-        s3: third_value
+        s2: path_segment,
+        s3: path_segment
     }
 }
 
 machine loc3(
     root: u32,
-    left: |ms|::PathSeg,
-    right: |ms|::PathSeg,
-    count: |ms|::PathSeg
-) -> |ms|::LocPath {
-    let third_value: |ms|::PathSeg = empty_seg();
-    |ms|::LocPath {
+    left: |membership_state|::PathSeg,
+    right: |membership_state|::PathSeg,
+    count: |membership_state|::PathSeg
+) -> |membership_state|::LocPath {
+    let path_segment: |membership_state|::PathSeg = empty_seg();
+    |membership_state|::LocPath {
         root: root,
         len: 3u64,
         s0: left,
         s1: right,
         s2: count,
-        s3: third_value
+        s3: path_segment
     }
 }
 
@@ -96,54 +96,54 @@ public machine test_carrier_rewrites_and_dependency_transport()
     satisfies MembershipStateTests::run
     crashes? Trap
 {
-    let f1: |ms|::PathSeg = |ms|::PathSeg { kind: |ms|::SEG_FIELD, id: 1u32 };
-    let f2: |ms|::PathSeg = |ms|::PathSeg { kind: |ms|::SEG_FIELD, id: 2u32 };
-    let deref: |ms|::PathSeg = |ms|::PathSeg { kind: |ms|::SEG_REFERENT, id: 0u32 };
+    let path_segment: |membership_state|::PathSeg = |membership_state|::PathSeg { kind: |membership_state|::SEG_FIELD, id: 1u32 };
+    let path_segment_2: |membership_state|::PathSeg = |membership_state|::PathSeg { kind: |membership_state|::SEG_FIELD, id: 2u32 };
+    let deref: |membership_state|::PathSeg = |membership_state|::PathSeg { kind: |membership_state|::SEG_REFERENT, id: 0u32 };
 
     // dst = p2.f1; referent = p2.f1.deref.f2; write = p2.f1 (rewrites only carrier!).
-    let destination: |ms|::LocPath = loc1(2u32, f1);
-    let referent: |ms|::LocPath = loc3(2u32, f1, deref, f2);
-    let carrier_write: |ms|::LocPath = loc1(2u32, f1);
-    let pointee_write: |ms|::LocPath = loc3(2u32, f1, deref, f2);
-    require_true(|ms|::rewrites_only_own_carrier(destination, referent, carrier_write));
-    require_true(!|ms|::rewrites_only_own_carrier(destination, referent, pointee_write));
+    let destination: |membership_state|::LocPath = loc1(2u32, path_segment);
+    let referent: |membership_state|::LocPath = loc3(2u32, path_segment, deref, path_segment_2);
+    let carrier_write: |membership_state|::LocPath = loc1(2u32, path_segment);
+    let pointee_write: |membership_state|::LocPath = loc3(2u32, path_segment, deref, path_segment_2);
+    require_true(|membership_state|::rewrites_only_own_carrier(destination, referent, carrier_write));
+    require_true(!|membership_state|::rewrites_only_own_carrier(destination, referent, pointee_write));
 
     // Dependency transport:
     // - ValueImage at p1.f1 copied from p1 -> p2 moves to p2.f1.
     // - Referent through_reference at p1.f1.deref copied from p1 -> p2 moves to p2.f1.deref.
     // - Direct backing Referent at p1.f1 (no SEG_REFERENT) stays pinned at p1.f1!
-    let source: |ms|::LocPath = loc0(1u32);
-    let dst_root: |ms|::LocPath = loc0(2u32);
-    let img: |ms|::DepItem = |ms|::DepItem {
-        kind: |ms|::DEP_VALUE_IMAGE,
-        loc: loc1(1u32, f1),
+    let source: |membership_state|::LocPath = loc0(1u32);
+    let destination_root: |membership_state|::LocPath = loc0(2u32);
+    let img: |membership_state|::DepItem = |membership_state|::DepItem {
+        kind: |membership_state|::DEP_VALUE_IMAGE,
+        loc: loc1(1u32, path_segment),
         is_private: true
     };
-    let img_tr: |ms|::DepItem = |ms|::dep_transported(img, source, dst_root);
+    let img_tr: |membership_state|::DepItem = |membership_state|::dep_transported(img, source, destination_root);
     require_true(img_tr.loc.root == 2u32 && img_tr.loc.len == 1u64);
 
-    let through_ref: |ms|::DepItem = |ms|::DepItem {
-        kind: |ms|::DEP_REFERENT,
-        loc: loc2(1u32, f1, deref),
+    let through_ref: |membership_state|::DepItem = |membership_state|::DepItem {
+        kind: |membership_state|::DEP_REFERENT,
+        loc: loc2(1u32, path_segment, deref),
         is_private: false
     };
-    let through_tr: |ms|::DepItem = |ms|::dep_transported(through_ref, source, dst_root);
+    let through_tr: |membership_state|::DepItem = |membership_state|::dep_transported(through_ref, source, destination_root);
     require_true(through_tr.loc.root == 2u32 && through_tr.loc.len == 2u64);
 
-    let direct_ref: |ms|::DepItem = |ms|::DepItem {
-        kind: |ms|::DEP_REFERENT,
-        loc: loc1(1u32, f1),
+    let direct_ref: |membership_state|::DepItem = |membership_state|::DepItem {
+        kind: |membership_state|::DEP_REFERENT,
+        loc: loc1(1u32, path_segment),
         is_private: false
     };
-    let direct_tr: |ms|::DepItem = |ms|::dep_transported(direct_ref, source, dst_root);
+    let direct_tr: |membership_state|::DepItem = |membership_state|::dep_transported(direct_ref, source, destination_root);
     require_true(direct_tr.loc.root == 1u32);
 
     // accept_transfer_survives: carrier rewrite survives, pointee write invalidates!
-    let dep_pool: [|ms|::DepItem; 1] = [|ms|::DepItem { kind: |ms|::DEP_REFERENT, loc: referent, is_private: false }];
-    let w_carrier: [|ms|::LocPath; 1] = [carrier_write];
-    let w_pointee: [|ms|::LocPath; 1] = [pointee_write];
-    require_true(|ms|::accept_transfer_survives(destination, true, 1u64, @dep_pool[..], true, @w_carrier[..]));
-    require_true(!|ms|::accept_transfer_survives(destination, true, 1u64, @dep_pool[..], true, @w_pointee[..]));
+    let dep_pool: [|membership_state|::DepItem; 1] = [|membership_state|::DepItem { kind: |membership_state|::DEP_REFERENT, loc: referent, is_private: false }];
+    let w_carrier: [|membership_state|::LocPath; 1] = [carrier_write];
+    let w_pointee: [|membership_state|::LocPath; 1] = [pointee_write];
+    require_true(|membership_state|::accept_transfer_survives(destination, true, 1u64, @dep_pool[..], true, @w_carrier[..]));
+    require_true(!|membership_state|::accept_transfer_survives(destination, true, 1u64, @dep_pool[..], true, @w_pointee[..]));
 }
 
 public machine test_fact_meet_invalidation_and_domain_supply()
@@ -151,88 +151,100 @@ public machine test_fact_meet_invalidation_and_domain_supply()
     crashes? Trap
 {
     // combine_dependencies: known union + unknown absorption.
-    let c1: |ms|::CombinedDeps = |ms|::combine_dependencies(true, 1u64, true, 2u64);
-    require_true(c1.known && c1.mask == 3u64 && c1.changed);
-    let c2: |ms|::CombinedDeps = |ms|::combine_dependencies(true, 3u64, true, 1u64);
-    require_true(c2.known && c2.mask == 3u64 && !c2.changed);
-    let c3: |ms|::CombinedDeps = |ms|::combine_dependencies(true, 3u64, false, 0u64);
-    require_true(!c3.known && c3.changed);
-    let c4: |ms|::CombinedDeps = |ms|::combine_dependencies(false, 0u64, true, 1u64);
-    require_true(!c4.known && !c4.changed);
+    let expanded_dependencies: |membership_state|::CombinedDeps = |membership_state|::combine_dependencies(true, 1u64, true, 2u64);
+    require_true(expanded_dependencies.known && expanded_dependencies.mask == 3u64 && expanded_dependencies.changed);
+    let unchanged_dependencies: |membership_state|::CombinedDeps = |membership_state|::combine_dependencies(true, 3u64, true, 1u64);
+    require_true(unchanged_dependencies.known && unchanged_dependencies.mask == 3u64 && !unchanged_dependencies.changed);
+    let unknown_incoming_dependencies: |membership_state|::CombinedDeps = |membership_state|::combine_dependencies(true, 3u64, false, 0u64);
+    require_true(!unknown_incoming_dependencies.known && unknown_incoming_dependencies.changed);
+    let already_unknown_dependencies: |membership_state|::CombinedDeps = |membership_state|::combine_dependencies(false, 0u64, true, 1u64);
+    require_true(!already_unknown_dependencies.known && !already_unknown_dependencies.changed);
 
     // intersect_fact_sets: drops fact 2 (only in left), widens deps on fact 1.
-    let left_facts: [|ms|::FactEntry; 2] = [
-        |ms|::FactEntry {
-            subj_kind: |ms|::SUBJ_STORAGE_CURRENT,
+    let left_facts: [|membership_state|::FactEntry; 2] = [
+        |membership_state|::FactEntry {
+            subj_kind: |membership_state|::SUBJ_STORAGE_CURRENT,
             subj_id: 1u32,
-            domain_kind: |ms|::DOM_SCALAR,
+            domain_kind: |membership_state|::DOM_SCALAR,
             domain_id: 1u32,
             deps_known: true,
             deps_mask: 1u64
         },
-        |ms|::FactEntry {
-            subj_kind: |ms|::SUBJ_STORAGE_CURRENT,
+        |membership_state|::FactEntry {
+            subj_kind: |membership_state|::SUBJ_STORAGE_CURRENT,
             subj_id: 2u32,
-            domain_kind: |ms|::DOM_SCALAR,
+            domain_kind: |membership_state|::DOM_SCALAR,
             domain_id: 1u32,
             deps_known: true,
             deps_mask: 1u64
         }
     ];
-    let right_facts: [|ms|::FactEntry; 1] = [|ms|::FactEntry { subj_kind: |ms|::SUBJ_STORAGE_CURRENT, subj_id: 1u32, domain_kind: |ms|::DOM_SCALAR, domain_id: 1u32, deps_known: true, deps_mask: 2u64 }];
-    let inter: |ms|::IntersectSummary = |ms|::intersect_fact_sets(@left_facts[..], @right_facts[..]);
+    let right_facts: [|membership_state|::FactEntry; 1] = [|membership_state|::FactEntry { subj_kind: |membership_state|::SUBJ_STORAGE_CURRENT, subj_id: 1u32, domain_kind: |membership_state|::DOM_SCALAR, domain_id: 1u32, deps_known: true, deps_mask: 2u64 }];
+    let inter: |membership_state|::IntersectSummary = |membership_state|::intersect_fact_sets(@left_facts[..], @right_facts[..]);
     require_true(inter.kept_count == 1u64 && inter.changed);
 
     // Invalidation: Entry & Value facts always survive; Current private ValueImage survives unknown writes;
     // Current referent-dependent fact is killed by unknown writes.
-    let f1: |ms|::PathSeg = |ms|::PathSeg { kind: |ms|::SEG_FIELD, id: 1u32 };
-    let dep_pool: [|ms|::DepItem; 2] = [
-        |ms|::DepItem {
-            kind: |ms|::DEP_VALUE_IMAGE,
-            loc: loc1(1u32, f1),
+    let path_segment: |membership_state|::PathSeg = |membership_state|::PathSeg { kind: |membership_state|::SEG_FIELD, id: 1u32 };
+    let dep_pool: [|membership_state|::DepItem; 2] = [
+        |membership_state|::DepItem {
+            kind: |membership_state|::DEP_VALUE_IMAGE,
+            loc: loc1(1u32, path_segment),
             is_private: true
         },
-        |ms|::DepItem { kind: |ms|::DEP_REFERENT, loc: loc0(2u32), is_private: false }
+        |membership_state|::DepItem {
+            kind: |membership_state|::DEP_REFERENT,
+            loc: loc0(2u32),
+            is_private: false
+        }
     ];
-    let empty_writes: [|ms|::LocPath; 0] = [];
-    let w_p1: [|ms|::LocPath; 1] = [loc0(1u32)];
-    let cur_priv: |ms|::FactEntry = |ms|::FactEntry {
-        subj_kind: |ms|::SUBJ_STORAGE_CURRENT,
+    let empty_writes: [|membership_state|::LocPath; 0] = [];
+    let w_p1: [|membership_state|::LocPath; 1] = [loc0(1u32)];
+    let current_priv: |membership_state|::FactEntry = |membership_state|::FactEntry {
+        subj_kind: |membership_state|::SUBJ_STORAGE_CURRENT,
         subj_id: 1u32,
-        domain_kind: |ms|::DOM_SCALAR,
+        domain_kind: |membership_state|::DOM_SCALAR,
         domain_id: 1u32,
         deps_known: true,
         deps_mask: 1u64
     };
-    let cur_ref: |ms|::FactEntry = |ms|::FactEntry {
-        subj_kind: |ms|::SUBJ_STORAGE_CURRENT,
+    let current_reference: |membership_state|::FactEntry = |membership_state|::FactEntry {
+        subj_kind: |membership_state|::SUBJ_STORAGE_CURRENT,
         subj_id: 1u32,
-        domain_kind: |ms|::DOM_SCALAR,
+        domain_kind: |membership_state|::DOM_SCALAR,
         domain_id: 2u32,
         deps_known: true,
         deps_mask: 3u64
     };
-    let entry_fact: |ms|::FactEntry = |ms|::FactEntry {
-        subj_kind: |ms|::SUBJ_STORAGE_ENTRY,
+    let entry_fact: |membership_state|::FactEntry = |membership_state|::FactEntry {
+        subj_kind: |membership_state|::SUBJ_STORAGE_ENTRY,
         subj_id: 1u32,
-        domain_kind: |ms|::DOM_SCALAR,
+        domain_kind: |membership_state|::DOM_SCALAR,
         domain_id: 1u32,
         deps_known: false,
         deps_mask: 0u64
     };
-    require_true(|ms|::fact_survives_invalidation(cur_priv, @dep_pool[..], true, @empty_writes[..]));
-    require_true(!|ms|::fact_survives_invalidation(cur_ref, @dep_pool[..], true, @empty_writes[..]));
-    require_true(|ms|::fact_survives_invalidation(entry_fact, @dep_pool[..], true, @empty_writes[..]));
-    require_true(!|ms|::fact_survives_invalidation(cur_priv, @dep_pool[..], false, @w_p1[..]));
+    require_true(|membership_state|::fact_survives_invalidation(current_priv, @dep_pool[..], true, @empty_writes[..]));
+    require_true(!|membership_state|::fact_survives_invalidation(current_reference, @dep_pool[..], true, @empty_writes[..]));
+    require_true(|membership_state|::fact_survives_invalidation(entry_fact, @dep_pool[..], true, @empty_writes[..]));
+    require_true(!|membership_state|::fact_survives_invalidation(current_priv, @dep_pool[..], false, @w_p1[..]));
 
     // domain_supplies: transitive Scalar 1 -> 2 -> 3 succeeds; cross-kind Scalar 1 -> Structural 2 fails.
-    let edges: [|ms|::DomainEdge; 2] = [
-        |ms|::DomainEdge { domain_kind: |ms|::DOM_SCALAR, from_id: 1u32, req_id: 2u32 },
-        |ms|::DomainEdge { domain_kind: |ms|::DOM_SCALAR, from_id: 2u32, req_id: 3u32 }
+    let edges: [|membership_state|::DomainEdge; 2] = [
+        |membership_state|::DomainEdge {
+            domain_kind: |membership_state|::DOM_SCALAR,
+            from_id: 1u32,
+            req_id: 2u32
+        },
+        |membership_state|::DomainEdge {
+            domain_kind: |membership_state|::DOM_SCALAR,
+            from_id: 2u32,
+            req_id: 3u32
+        }
     ];
-    require_true(|ms|::domain_supplies(@edges[..], |ms|::DOM_SCALAR, 1u32, |ms|::DOM_SCALAR, 3u32));
-    require_true(!|ms|::domain_supplies(@edges[..], |ms|::DOM_SCALAR, 3u32, |ms|::DOM_SCALAR, 1u32));
-    require_true(!|ms|::domain_supplies(@edges[..], |ms|::DOM_SCALAR, 1u32, |ms|::DOM_STRUCTURAL, 2u32));
+    require_true(|membership_state|::domain_supplies(@edges[..], |membership_state|::DOM_SCALAR, 1u32, |membership_state|::DOM_SCALAR, 3u32));
+    require_true(!|membership_state|::domain_supplies(@edges[..], |membership_state|::DOM_SCALAR, 3u32, |membership_state|::DOM_SCALAR, 1u32));
+    require_true(!|membership_state|::domain_supplies(@edges[..], |membership_state|::DOM_SCALAR, 1u32, |membership_state|::DOM_STRUCTURAL, 2u32));
 }
 
 public machine test_membership_state_unbounded_slices()
@@ -243,72 +255,149 @@ public machine test_membership_state_unbounded_slices()
     // Pool layout:
     // - [0..12]: 12-segment path with SEG_REFERENT at offset 7 (root 10)
     // - [12..18]: 6-segment dest prefix (root 20)
-    mutable segs: [|ms|::PathSeg; 18] = zero_value::<[|ms|::PathSeg; 18]>();
+    mutable segs: [|membership_state|::PathSeg; 18] = zero_value::<[|membership_state|::PathSeg; 18]>();
     init_18_segs(@mutable segs[..], 0u64);
 
-    let src_prefix: |ms|::LocSpan = |ms|::LocSpan { root: 10u32, start: 0u64, len: 4u64 };
-    let carrier_dst: |ms|::LocSpan = |ms|::LocSpan { root: 10u32, start: 0u64, len: 6u64 };
-    let referent_12: |ms|::LocSpan = |ms|::LocSpan { root: 10u32, start: 0u64, len: 12u64 };
-    let pointee_10: |ms|::LocSpan = |ms|::LocSpan { root: 10u32, start: 0u64, len: 10u64 };
-    let dest_6: |ms|::LocSpan = |ms|::LocSpan { root: 20u32, start: 12u64, len: 6u64 };
+    let source_prefix: |membership_state|::LocSpan = |membership_state|::LocSpan { root: 10u32, start: 0u64, len: 4u64 };
+    let carrier_destination: |membership_state|::LocSpan = |membership_state|::LocSpan { root: 10u32, start: 0u64, len: 6u64 };
+    let referent_12: |membership_state|::LocSpan = |membership_state|::LocSpan { root: 10u32, start: 0u64, len: 12u64 };
+    let pointee_10: |membership_state|::LocSpan = |membership_state|::LocSpan { root: 10u32, start: 0u64, len: 10u64 };
+    let destination_6: |membership_state|::LocSpan = |membership_state|::LocSpan { root: 20u32, start: 12u64, len: 6u64 };
 
-    require_true(|ms|::loc_span_contains(@segs[..], carrier_dst, referent_12));
-    require_true(|ms|::loc_span_overlaps(@segs[..], carrier_dst, referent_12));
-    require_true(|ms|::first_referent_crossing_span(@segs[..], referent_12) == 7u64);
-    require_true(|ms|::rewrites_only_own_carrier_span(@segs[..], carrier_dst, referent_12, carrier_dst));
-    require_true(!|ms|::rewrites_only_own_carrier_span(@segs[..], carrier_dst, referent_12, pointee_10));
+    require_true(|membership_state|::loc_span_contains(@segs[..], carrier_destination, referent_12));
+    require_true(|membership_state|::loc_span_overlaps(@segs[..], carrier_destination, referent_12));
+    require_true(|membership_state|::first_referent_crossing_span(@segs[..], referent_12) == 7u64);
+    require_true(|membership_state|::rewrites_only_own_carrier_span(@segs[..], carrier_destination, referent_12, carrier_destination));
+    require_true(!|membership_state|::rewrites_only_own_carrier_span(@segs[..], carrier_destination, referent_12, pointee_10));
 
     // Transport 12-seg referent (with 4-seg source prefix -> 8-seg suffix) onto 6-seg dest -> 14 segments!
-    mutable out16: [|ms|::PathSeg; 16] = zero_value::<[|ms|::PathSeg; 16]>();
-    let dep_ref12: |ms|::DepSpan = |ms|::DepSpan {
-        kind: |ms|::DEP_REFERENT,
+    mutable out16: [|membership_state|::PathSeg; 16] = zero_value::<[|membership_state|::PathSeg; 16]>();
+    let dep_ref12: |membership_state|::DepSpan = |membership_state|::DepSpan {
+        kind: |membership_state|::DEP_REFERENT,
         loc: referent_12,
         is_private: false
     };
-    let tr_ok: |ms|::TransportedLocSpan = |ms|::dep_span_transported_into(@segs[..], dep_ref12, src_prefix, dest_6, @mutable out16[..]);
+    let tr_ok: |membership_state|::TransportedLocSpan = |membership_state|::dep_span_transported_into(
+        @segs[..],
+        dep_ref12,
+        source_prefix,
+        destination_6,
+        @mutable out16[..]
+    );
     require_true(tr_ok.ok && tr_ok.root == 20u32 && tr_ok.len == 14u64);
-    require_true(out16[0u64].id == 200u32 && out16[5u64].id == 205u32 && out16[9u64].kind == |ms|::SEG_REFERENT && out16[13u64].id == 11u32);
+    require_true(out16[0u64].id == 200u32 && out16[5u64].id == 205u32 && out16[9u64].kind == |membership_state|::SEG_REFERENT && out16[13u64].id == 11u32);
 
     // Undersized output buffer (8 < 14) fails closed (!ok).
-    mutable out8: [|ms|::PathSeg; 8] = zero_value::<[|ms|::PathSeg; 8]>();
-    let tr_oom: |ms|::TransportedLocSpan = |ms|::dep_span_transported_into(@segs[..], dep_ref12, src_prefix, dest_6, @mutable out8[..]);
+    mutable out8: [|membership_state|::PathSeg; 8] = zero_value::<[|membership_state|::PathSeg; 8]>();
+    let tr_oom: |membership_state|::TransportedLocSpan = |membership_state|::dep_span_transported_into(
+        @segs[..],
+        dep_ref12,
+        source_prefix,
+        destination_6,
+        @mutable out8[..]
+    );
     require_true(!tr_oom.ok);
 
     // 2. Unbounded dependency pool (72 deps > 64 bitmask cap) with index 70 (> 63):
-    mutable dep_pool: [|ms|::DepSpan; 72] = zero_value::<[|ms|::DepSpan; 72]>();
+    mutable dep_pool: [|membership_state|::DepSpan; 72] = zero_value::<[|membership_state|::DepSpan; 72]>();
     dep_pool[70u64] = dep_ref12;
-    dep_pool[71u64] = |ms|::DepSpan { kind: |ms|::DEP_VALUE_IMAGE, loc: dest_6, is_private: true };
-    let idx_ref70: [u64; 1] = [70u64];
-    let idx_priv71: [u64; 1] = [71u64];
-    let idx_oob: [u64; 1] = [72u64];
-    let w_carrier: [|ms|::LocSpan; 1] = [carrier_dst];
-    let w_pointee: [|ms|::LocSpan; 1] = [pointee_10];
-    let no_writes: [|ms|::LocSpan; 0] = [];
+    dep_pool[71u64] = |membership_state|::DepSpan {
+        kind: |membership_state|::DEP_VALUE_IMAGE,
+        loc: destination_6,
+        is_private: true
+    };
+    let index_ref70: [u64; 1] = [70u64];
+    let index_priv71: [u64; 1] = [71u64];
+    let index_out_of_bounds: [u64; 1] = [72u64];
+    let w_carrier: [|membership_state|::LocSpan; 1] = [carrier_destination];
+    let w_pointee: [|membership_state|::LocSpan; 1] = [pointee_10];
+    let no_writes: [|membership_state|::LocSpan; 0] = [];
 
-    require_true(|ms|::accept_transfer_survives_slice(@segs[..], carrier_dst, true, @idx_ref70[..], @dep_pool[..], true, @w_carrier[..]));
-    require_true(!|ms|::accept_transfer_survives_slice(@segs[..], carrier_dst, true, @idx_ref70[..], @dep_pool[..], true, @w_pointee[..]));
-    require_true(!|ms|::accept_transfer_survives_slice(@segs[..], carrier_dst, true, @idx_oob[..], @dep_pool[..], true, @w_carrier[..]));
+    require_true(|membership_state|::accept_transfer_survives_slice(@segs[..], carrier_destination, true, @index_ref70[..], @dep_pool[..], true, @w_carrier[..]));
+    require_true(!|membership_state|::accept_transfer_survives_slice(
+        @segs[..],
+        carrier_destination,
+        true,
+        @index_ref70[..],
+        @dep_pool[..],
+        true,
+        @w_pointee[..]
+    ));
+    require_true(!|membership_state|::accept_transfer_survives_slice(
+        @segs[..],
+        carrier_destination,
+        true,
+        @index_out_of_bounds[..],
+        @dep_pool[..],
+        true,
+        @w_carrier[..]
+    ));
 
-    require_true(|ms|::fact_survives_invalidation_slice(@segs[..], |ms|::SUBJ_STORAGE_CURRENT, true, @idx_priv71[..], @dep_pool[..], true, @no_writes[..]));
-    require_true(!|ms|::fact_survives_invalidation_slice(@segs[..], |ms|::SUBJ_STORAGE_CURRENT, true, @idx_ref70[..], @dep_pool[..], true, @no_writes[..]));
-    require_true(!|ms|::fact_survives_invalidation_slice(@segs[..], |ms|::SUBJ_STORAGE_CURRENT, true, @idx_oob[..], @dep_pool[..], false, @w_carrier[..]));
+    require_true(|membership_state|::fact_survives_invalidation_slice(
+        @segs[..],
+        |membership_state|::SUBJ_STORAGE_CURRENT,
+        true,
+        @index_priv71[..],
+        @dep_pool[..],
+        true,
+        @no_writes[..]
+    ));
+    require_true(!|membership_state|::fact_survives_invalidation_slice(
+        @segs[..],
+        |membership_state|::SUBJ_STORAGE_CURRENT,
+        true,
+        @index_ref70[..],
+        @dep_pool[..],
+        true,
+        @no_writes[..]
+    ));
+    require_true(!|membership_state|::fact_survives_invalidation_slice(
+        @segs[..],
+        |membership_state|::SUBJ_STORAGE_CURRENT,
+        true,
+        @index_out_of_bounds[..],
+        @dep_pool[..],
+        false,
+        @w_carrier[..]
+    ));
 
     // 3. domain_supplies_into over 80-hop chain with IDs 1000..1080 (> 64 IDs and > 64 hops):
-    mutable edges: [|ms|::DomainEdge; 80] = zero_value::<[|ms|::DomainEdge; 80]>();
+    mutable edges: [|membership_state|::DomainEdge; 80] = zero_value::<[|membership_state|::DomainEdge; 80]>();
     init_80_edges(@mutable edges[..], 0u64);
 
     mutable visited96: [u32; 96] = zero_value::<[u32; 96]>();
-    let d_ok: |ms|::DomainSupplyResult = |ms|::domain_supplies_into(@edges[..], |ms|::DOM_SCALAR, 1000u32, |ms|::DOM_SCALAR, 1080u32, @mutable visited96[..]);
+    let d_ok: |membership_state|::DomainSupplyResult = |membership_state|::domain_supplies_into(
+        @edges[..],
+        |membership_state|::DOM_SCALAR,
+        1000u32,
+        |membership_state|::DOM_SCALAR,
+        1080u32,
+        @mutable visited96[..]
+    );
     require_true(d_ok.ok && d_ok.supplies);
-    let d_miss: |ms|::DomainSupplyResult = |ms|::domain_supplies_into(@edges[..], |ms|::DOM_SCALAR, 1000u32, |ms|::DOM_SCALAR, 9999u32, @mutable visited96[..]);
+    let d_miss: |membership_state|::DomainSupplyResult = |membership_state|::domain_supplies_into(
+        @edges[..],
+        |membership_state|::DOM_SCALAR,
+        1000u32,
+        |membership_state|::DOM_SCALAR,
+        9999u32,
+        @mutable visited96[..]
+    );
     require_true(d_miss.ok && !d_miss.supplies);
 
     mutable visited32: [u32; 32] = zero_value::<[u32; 32]>();
-    let d_oom: |ms|::DomainSupplyResult = |ms|::domain_supplies_into(@edges[..], |ms|::DOM_SCALAR, 1000u32, |ms|::DOM_SCALAR, 1080u32, @mutable visited32[..]);
+    let d_oom: |membership_state|::DomainSupplyResult = |membership_state|::domain_supplies_into(
+        @edges[..],
+        |membership_state|::DOM_SCALAR,
+        1000u32,
+        |membership_state|::DOM_SCALAR,
+        1080u32,
+        @mutable visited32[..]
+    );
     require_true(!d_oom.ok && !d_oom.supplies);
 
     machine init_18_segs(
-        segs: @mutable [|ms|::PathSeg],
+        segs: @mutable [|membership_state|::PathSeg],
         index: u64
     )
         requires segs.length == 18u64 && index <= 18u64
@@ -319,13 +408,16 @@ public machine test_membership_state_unbounded_slices()
                 match index < 12u64 {
                     true -> {
                         let key: u8 = match index == 7u64 {
-                            true -> |ms|::SEG_REFERENT,
-                            _ -> |ms|::SEG_FIELD
+                            true -> |membership_state|::SEG_REFERENT,
+                            _ -> |membership_state|::SEG_FIELD
                         };
-                        segs[index] = |ms|::PathSeg { kind: key, id: index as u32 };
+                        segs[index] = |membership_state|::PathSeg { kind: key, id: index as u32 };
                     },
                     false -> {
-                        segs[index] = |ms|::PathSeg { kind: |ms|::SEG_FIELD, id: (200u64 + (index - 12u64)) as u32 };
+                        segs[index] = |membership_state|::PathSeg {
+                            kind: |membership_state|::SEG_FIELD,
+                            id: (200u64 + (index - 12u64)) as u32
+                        };
                     }
                 };
                 init_18_segs(segs, index + 1u64)
@@ -335,7 +427,7 @@ public machine test_membership_state_unbounded_slices()
     }
 
     machine init_80_edges(
-        edges: @mutable [|ms|::DomainEdge],
+        edges: @mutable [|membership_state|::DomainEdge],
         index: u64
     )
         requires edges.length == 80u64 && index <= 80u64
@@ -343,8 +435,8 @@ public machine test_membership_state_unbounded_slices()
     {
         match index < 80u64 {
             true -> {
-                edges[index] = |ms|::DomainEdge {
-                    domain_kind: |ms|::DOM_SCALAR,
+                edges[index] = |membership_state|::DomainEdge {
+                    domain_kind: |membership_state|::DOM_SCALAR,
                     from_id: (1000u64 + index) as u32,
                     req_id: (1001u64 + index) as u32
                 };

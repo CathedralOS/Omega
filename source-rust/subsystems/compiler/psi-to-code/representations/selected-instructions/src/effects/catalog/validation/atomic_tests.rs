@@ -206,8 +206,8 @@ fn retry_fixed_output_requires_every_input_to_have_a_distinct_fixed_home() {
         operation: AtomicOperation::FetchOr,
     };
     let (mut constraint, declaration) = declaration(form);
-    for (i, operand) in constraint.operands.iter_mut().enumerate() {
-        operand.fixed_view = Some(RegisterViewId(i as u16));
+    for (operand_index, operand) in constraint.operands.iter_mut().enumerate() {
+        operand.fixed_view = Some(RegisterViewId(operand_index as u16));
         operand.early_clobber = false;
     }
     validate_declaration(target::Architecture::X86_64, &constraint, &declaration)

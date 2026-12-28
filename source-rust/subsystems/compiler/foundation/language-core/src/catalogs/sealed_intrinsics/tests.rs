@@ -31,11 +31,14 @@ fn bundled_classification_matches_row_paths() {
             ),
             Some(intrinsic)
         );
-        let decl = SealedIntrinsicCatalog::exact_declaration(intrinsic)
+        let declaration = SealedIntrinsicCatalog::exact_declaration(intrinsic)
             .expect("packed integer primitive must have an exact declaration");
-        assert_eq!(decl.file, Path::new("hardware/assembly_packed_integer.omg"));
-        assert_eq!(decl.declaration, primitive.mnemonic());
-        assert_eq!(decl.source, BundledFile::CoreAssemblyPackedInteger);
+        assert_eq!(
+            declaration.file,
+            Path::new("hardware/assembly_packed_integer.omg")
+        );
+        assert_eq!(declaration.declaration, primitive.mnemonic());
+        assert_eq!(declaration.source, BundledFile::CoreAssemblyPackedInteger);
     }
 }
 

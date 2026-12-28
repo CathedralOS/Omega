@@ -37,7 +37,7 @@ public machine result_predicates(
     blocks: @[|scalar|::ScalarBlock],
     rows: @[|inputs|::Input],
     indices: @[|scalar|::RuntimeIndex],
-    ops: @[|scalar|::ScalarOperation],
+    operations: @[|scalar|::ScalarOperation],
     body: @mutable |scalar|::ScalarBodyResult,
     remaining: u64
 ) -> bool8
@@ -61,7 +61,7 @@ public machine result_predicates(
                                 locals,
                                 table,
                                 indices,
-                                ops,
+                                operations,
                                 place,
                                 slot,
                                 |sets|::PlaceSet { .. },
@@ -79,7 +79,7 @@ public machine result_predicates(
                                     slot
                                 ) {
                                 false -> false,
-                                true -> result_predicates(bytes, cursor_position, locals, table, blocks, rows, indices, ops, body, remaining - 1)
+                                true -> result_predicates(bytes, cursor_position, locals, table, blocks, rows, indices, operations, body, remaining - 1)
                             }
                         },
                         _ -> false
@@ -88,7 +88,7 @@ public machine result_predicates(
                 claim.place == 0 || claim.place != locals.result_place -> false,
                 _ -> {
                     body.record_result.byte_predicates = body.record_result.byte_predicates | claim.mask;
-                    result_predicates(bytes, cursor_position, locals, table, blocks, rows, indices, ops, body, remaining - 1)
+                    result_predicates(bytes, cursor_position, locals, table, blocks, rows, indices, operations, body, remaining - 1)
                 }
             }
         }
@@ -110,7 +110,7 @@ machine publish_length(
 ) -> bool8 {
     let entry: u64 = |scalar|::block_index(blocks, body, body.entry_block, body.block_count);
     let first: u64 = table.returns.count;
-    let ty: |scalar|::ScalarType = |scalar|::unsigned_type(64);
+    let scalar_type: |scalar|::ScalarType = |scalar|::unsigned_type(64);
     let outcome: bool8 = match {
         entry >= blocks.length || table.records.count > rows.length -> false,
         body.result_bound.fields.count != 0 -> true,
@@ -123,10 +123,10 @@ machine publish_length(
                 @rows[..table.records.count],
                 place,
                 field,
-                ty,
-                |ranges|::full_range(ty)
+                scalar_type,
+                |ranges|::full_range(scalar_type)
             );
-            match length.valid && length.lo <= length.hi && |scalar|::same_type(length.ty, ty) {
+            match length.valid && length.lo <= length.hi && |scalar|::same_type(length.ty, scalar_type) {
                 false -> false,
                 true -> {
                     table.returns.rows[first] = |ranges|::ScalarInterval { .. };
@@ -276,7 +276,7 @@ machine prefix_lengths(
     locals: @|local_records|::Locals,
     table: @|scalar|::ScalarBlocks,
     indices: @[|scalar|::RuntimeIndex],
-    ops: @[|scalar|::ScalarOperation],
+    operations: @[|scalar|::ScalarOperation],
     place: u64,
     field: u64,
     known: |sets|::PlaceSet,
@@ -287,22 +287,22 @@ machine prefix_lengths(
 {
     let outcome: |sets|::PlaceSet = match {
         remaining == 0 -> known,
-        position >= ops.length -> |sets|::PlaceSet { .. },
+        position >= operations.length -> |sets|::PlaceSet { .. },
         _ -> {
-            let operation: |scalar|::ScalarOperation = ops[position];
+            let operation: |scalar|::ScalarOperation = operations[position];
             let proved: bool8 = match {
                 operation.kind == |structural|::OP_STRUCTURAL_LEAF_COPY ->
                     operation.constant == 2 && operation.constant_high == 0 && operation.runtime_index_slot == 0 && |sets|::contains (known, operation.right),
                 operation.kind == |structural|::OP_BYTE_SEQUENCE_SUBSLICE -> {
                     let index: |scalar|::RuntimeIndex = |scalar|::get_runtime_index(@table.runtime_indices, indices, operation.runtime_index_slot);
-                    let first: u64 = |guards|::producer(ops, position, index.value);
-                    let last: u64 = |guards|::producer(ops, position, index.end);
-                    first < position && last < position && first < ops.length && last < ops.length && ops[first].kind == |scalar|::INTEGER_CONSTANT
-                        && ops[first].constant == 0 && ops[last].kind == |structural|::OP_SCALAR_STRUCTURAL_FIELD && ops[last].runtime_index_slot == 0
-                        && ops[last].left == place && ops[last].constant == field && |scalar|::same_type(
-                        ops[first].result.scalar_type,
+                    let first: u64 = |guards|::producer(operations, position, index.value);
+                    let last: u64 = |guards|::producer(operations, position, index.end);
+                    first < position && last < position && first < operations.length && last < operations.length && operations[first].kind == |scalar|::INTEGER_CONSTANT
+                        && operations[first].constant == 0 && operations[last].kind == |structural|::OP_SCALAR_STRUCTURAL_FIELD && operations[last].runtime_index_slot == 0
+                        && operations[last].left == place && operations[last].constant == field && |scalar|::same_type(
+                        operations[first].result.scalar_type,
                         |scalar|::unsigned_type(64)
-                    ) && |scalar|::same_type(ops[last].result.scalar_type, |scalar|::unsigned_type(64))
+                    ) && |scalar|::same_type(operations[last].result.scalar_type, |scalar|::unsigned_type(64))
                 },
                 _ -> false
             };
@@ -312,7 +312,7 @@ machine prefix_lengths(
                 true -> |sets|::set(known, target, true),
                 false -> known
             };
-            prefix_lengths(locals, table, indices, ops, place, field, next, position + 1, remaining - 1)
+            prefix_lengths(locals, table, indices, operations, place, field, next, position + 1, remaining - 1)
         }
     };
     outcome
@@ -535,16 +535,16 @@ public machine bind_arguments(
     blocks: @[|scalar|::ScalarBlock],
     rows: @mutable [|inputs|::Input],
     body: @|scalar|::ScalarBodyResult,
-    ops: @mutable [|scalar|::ScalarOperation],
+    operations: @mutable [|scalar|::ScalarOperation],
     remaining: u64
 ) -> bool8
     terminates by remaining
 {
     let outcome: bool8 = match {
         remaining == 0 -> true,
-        remaining > ops.length || table.records.count > rows.length -> false,
+        remaining > operations.length || table.records.count > rows.length -> false,
         _ -> {
-            let operation: |scalar|::ScalarOperation = ops[remaining - 1];
+            let operation: |scalar|::ScalarOperation = operations[remaining - 1];
             let span: |inputs|::Span = operation.record_arguments;
             let place: u64 = operation.left;
             match operation.kind == |structural|::OP_BYTE_SEQUENCE_READ && place > 0 && place <= locals.count && place <= locals.slots.length
@@ -553,14 +553,14 @@ public machine bind_arguments(
                 true -> {
                     let ascii: u8 = established(locals, table, blocks, @rows[..table.records.count], body, place, |byte_rules|::BYTE_PREDICATE_ASCII_ONLY);
                     let nonzero: u8 = established(locals, table, blocks, @rows[..table.records.count], body, place, |byte_rules|::BYTE_PREDICATE_NO_NUL);
-                    ops[remaining - 1].read_predicates = ascii | nonzero;
+                    operations[remaining - 1].read_predicates = ascii | nonzero;
                 },
                 false -> {}
             };
             match {
                 |scalar|::direct_call(operation.kind) && operation.requirements.count != 0 && !bind(locals, table, blocks, @mutable rows[..table.records.count], body, span, span.count as u64) ->
                     false,
-                _ -> bind_arguments(locals, table, blocks, rows, body, ops, remaining - 1)
+                _ -> bind_arguments(locals, table, blocks, rows, body, operations, remaining - 1)
             }
         }
     };
@@ -850,13 +850,13 @@ public machine establish_reference(
                 true -> |scalar|::admitted_type(input.primitive),
                 false -> |field_layout|::local_field_type(layout, place, position -| 1)
             };
-            let source_ty: |scalar|::ScalarType = |field_layout|::local_field_type(layout, place, 0);
-            let target_ty: |scalar|::ScalarType = |field_layout|::local_field_type(layout, result, 0);
-            let stored_ty: |scalar|::ScalarType = |scalar|::admitted_type(view_scalar.value);
-            let source_bytes: u64 = |element_views|::view_stride(source_ty);
-            let target_bytes: u64 = |element_views|::view_stride(target_ty);
+            let source_type: |scalar|::ScalarType = |field_layout|::local_field_type(layout, place, 0);
+            let target_type: |scalar|::ScalarType = |field_layout|::local_field_type(layout, result, 0);
+            let stored_type: |scalar|::ScalarType = |scalar|::admitted_type(view_scalar.value);
+            let source_bytes: u64 = |element_views|::view_stride(source_type);
+            let target_bytes: u64 = |element_views|::view_stride(target_type);
             let storage_view_valid: bool8 = has_storage && position == 0 && !home.record_loan && home.count == 1 && locals.slots[place - 1].primitive
-                && stored_ty.tag != 0 && |scalar|::same_type(source_ty, stored_ty) && source_bytes > 0 && target_bytes > 0 && target_bytes <= source_bytes;
+                && stored_type.tag != 0 && |scalar|::same_type(source_type, stored_type) && source_bytes > 0 && target_bytes > 0 && target_bytes <= source_bytes;
             match (home.record_loan && position == 0) || local || has_storage {
                 true -> {
                     input.storage = match has_storage {
@@ -877,7 +877,7 @@ public machine establish_reference(
                 !home.live || home.referent == 0 || source.access != home.access || |local_records|::has_open_views(locals) -> false,
                 has_storage && !storage_view_valid -> false,
                 !has_storage && position == 0 && home.referent != locals.slots[place - 1].storage -> false,
-                position != 0 && !home.record_loan && (home.count != 1 || !|scalar|::same_qualified_type(projected, target_ty)) -> false,
+                position != 0 && !home.record_loan && (home.count != 1 || !|scalar|::same_qualified_type(projected, target_type)) -> false,
                 home.record_loan && (has_storage || input.storage != home.referent || input.count != home.count || input.element_fields != 0) -> false,
                 home.record_loan && position == 0 && home.count != locals.slots[place - 1].count -> false,
                 home.record_loan && position != 0 && (home.extent != 0 || input.array_extent != 0 || home.count == 0 || input.projection.owner_width != locals.slots[place - 1].count || home.count > input.projection.owner_width -| (position - 1) || !|field_layout|::loan_fields_match(layout, place, position - 1, result, home.count)) ->
@@ -1369,10 +1369,10 @@ public machine read_byte_sequence_literal(
         locals.vacant != 0 || locals.discard != 0 || locals.open_reference != 0 -> false,
         _ -> {
             mutable reader: |wire|::WireReader = |wire|::WireReader { offset: cursor_position.offset };
-            let dest_wire: |wire|::ReadU64Result = |wire|::read_id(@mutable reader, bytes);
-            let span: |wire|::ReadSpanResult = match dest_wire.status == |err|::CODEC_OK {
+            let destination_wire: |wire|::ReadU64Result = |wire|::read_id(@mutable reader, bytes);
+            let span: |wire|::ReadSpanResult = match destination_wire.status == |err|::CODEC_OK {
                 true -> |wire|::read_bytes_span(@mutable reader, bytes),
-                false -> |wire|::ReadSpanResult { status: dest_wire.status, start: 0u64, len: 0u64 }
+                false -> |wire|::ReadSpanResult { status: destination_wire.status, start: 0u64, len: 0u64 }
             };
             let qual_count: |wire|::ReadU32Result = match span.status == |err|::CODEC_OK {
                 true -> |wire|::read_u32(@mutable reader, bytes),
@@ -1380,19 +1380,20 @@ public machine read_byte_sequence_literal(
             };
             cursor_position.offset = reader.offset;
             let current_count: u64 = $literal_count;
-            let dest_place: u64 = |local_records|::local_id(locals, dest_wire.value);
+            let destination_place: u64 = |local_records|::local_id(locals, destination_wire.value);
             match {
-                dest_wire.status != |err|::CODEC_OK || span.status != |err|::CODEC_OK || qual_count.status != |err|::CODEC_OK || qual_count.value != 0u32 ->
+                destination_wire.status != |err|::CODEC_OK || span.status != |err|::CODEC_OK || qual_count.status != |err|::CODEC_OK || qual_count.value != 0u32 ->
                     false,
                 span.start > bytes.length || span.len > bytes.length - span.start || span.len > 65535u64 -> false,
                 current_count > literals.length || span.len > literals.length - current_count -> false,
-                dest_place == 0 || dest_place > locals.slots.length || !|local_records|::establish_byte_literal(locals, dest_place) -> false,
+                destination_place == 0 || destination_place > locals.slots.length || !|local_records|::establish_byte_literal(locals, destination_place) ->
+                    false,
                 _ -> {
                     let literal: @[u8] = @bytes[span.start..span.start + span.len];
-                    locals.slots[dest_place - 1].view_predicates = literal_predicates(literal);
+                    locals.slots[destination_place - 1].view_predicates = literal_predicates(literal);
                     copy_literal_bytes(literal, @mutable literals[current_count..current_count + span.len], 0u64);
                     $literal_count = current_count + span.len;
-                    operation.left = dest_place;
+                    operation.left = destination_place;
                     operation.right = 0u64;
                     operation.constant = current_count;
                     operation.constant_high = span.len;

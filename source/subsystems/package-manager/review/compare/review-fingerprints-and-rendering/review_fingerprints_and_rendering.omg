@@ -4,28 +4,38 @@
 // - `comparison_fingerprints.omg` — review comparison commitment fingerprints
 // - `review_rendering.omg`        — review diff and summary rendering
 
-use comparison_fingerprints.omg as fp;
+use comparison_fingerprints.omg;
 use review_rendering.omg as rend;
 
 public machine review_fingerprints_derive_commitment(
     domain: u64,
     seed: u64
 ) -> u64 {
-    |fp|::derive_commitment(domain, seed)
+    |comparison_fingerprints|::derive_commitment(domain, seed)
 }
 
 public machine review_fingerprints_package_context_slice(
-    state: @mutable |fp|::HashState,
+    state: @mutable |comparison_fingerprints|::HashState,
     key_id: u64,
-    baseline_ctx: |fp|::CheckedContextInput,
-    baseline_rows: @[|fp|::AcceptanceRowInput],
+    baseline_context: |comparison_fingerprints|::CheckedContextInput,
+    baseline_rows: @[|comparison_fingerprints|::AcceptanceRowInput],
     baseline_count: u64,
-    candidate: |fp|::CandidateReviewInput,
-    candidate_rows: @[|fp|::AcceptanceRowInput],
+    candidate: |comparison_fingerprints|::CandidateReviewInput,
+    candidate_rows: @[|comparison_fingerprints|::AcceptanceRowInput],
     candidate_count: u64,
     timings_enabled: bool8
-) -> |fp|::PackageContextMetrics {
-    |fp|::package_context_slice(state, key_id, baseline_ctx, baseline_rows, baseline_count, candidate, candidate_rows, candidate_count, timings_enabled)
+) -> |comparison_fingerprints|::PackageContextMetrics {
+    |comparison_fingerprints|::package_context_slice(
+        state,
+        key_id,
+        baseline_context,
+        baseline_rows,
+        baseline_count,
+        candidate,
+        candidate_rows,
+        candidate_count,
+        timings_enabled
+    )
 }
 
 public machine review_fingerprints_finish_package_with_scratch(
@@ -35,24 +45,24 @@ public machine review_fingerprints_finish_package_with_scratch(
     base_path_fp: u64,
     has_cand_path: bool8,
     cand_path_fp: u64,
-    base_ctx_digest: u64,
-    cand_ctx_digest: u64,
+    base_context_digest: u64,
+    cand_context_digest: u64,
     source_changed: bool8,
     assoc_changed: bool8,
     audit_recommended: bool8,
-    rows: @[|fp|::RowDeltaInput],
+    rows: @[|comparison_fingerprints|::RowDeltaInput],
     row_count: u64,
     row_fingerprints_out: @mutable [u64]
-) -> |fp|::FinishPackageSummary {
-    |fp|::finish_package_with_scratch(
+) -> |comparison_fingerprints|::FinishPackageSummary {
+    |comparison_fingerprints|::finish_package_with_scratch(
         context_fp,
         key_id,
         has_base_path,
         base_path_fp,
         has_cand_path,
         cand_path_fp,
-        base_ctx_digest,
-        cand_ctx_digest,
+        base_context_digest,
+        cand_context_digest,
         source_changed,
         assoc_changed,
         audit_recommended,

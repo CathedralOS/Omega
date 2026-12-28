@@ -1,16 +1,16 @@
 // Canonical stage-boundary accounting report line renderer and parser.
 // Mirrors `source-rust/subsystems/compiler/foundation/semantic-records/src/fact_transport/report_format.rs` 1:1.
 
-use semantic-records/proofs/fact_transport.omg as ft;
+use semantic-records/proofs/fact_transport.omg;
 
 machine append_bytes(
-    out_buf: @mutable [u8],
+    output_buffer: @mutable [u8],
     cursor: @mutable u64,
     ok_flag: @mutable bool8,
     source: @[u8]
 ) {
-    match $ok_flag && $cursor <= out_buf.length && source.length <= out_buf.length - $cursor {
-        true -> copy_loop(out_buf, cursor, source, 0u64),
+    match $ok_flag && $cursor <= output_buffer.length && source.length <= output_buffer.length - $cursor {
+        true -> copy_loop(output_buffer, cursor, source, 0u64),
         false -> {
             $ok_flag = false;
         }
@@ -37,7 +37,7 @@ machine append_bytes(
 }
 
 machine append_u64_decimal(
-    out_buf: @mutable [u8],
+    output_buffer: @mutable [u8],
     cursor: @mutable u64,
     ok_flag: @mutable bool8,
     value: u64
@@ -46,11 +46,11 @@ machine append_u64_decimal(
         0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8
     ];
     match value == 0u64 {
-        true -> append_bytes(out_buf, cursor, ok_flag, "0"),
+        true -> append_bytes(output_buffer, cursor, ok_flag, "0"),
         false -> {
             let digit_count: u64 = extract_digits(@mutable digits[..], 0u64, value, 20u64);
             match digit_count <= digits.length {
-                true -> emit_reversed(out_buf, cursor, ok_flag, @digits[..], digit_count),
+                true -> emit_reversed(output_buffer, cursor, ok_flag, @digits[..], digit_count),
                 false -> {}
             }
         }
@@ -98,14 +98,14 @@ machine append_u64_decimal(
 }
 
 machine append_compiler_name(
-    out_buf: @mutable [u8],
+    output_buffer: @mutable [u8],
     cursor: @mutable u64,
     ok_flag: @mutable bool8,
     compiler: u8
 ) {
     match compiler {
-        0u8 -> append_bytes(out_buf, cursor, ok_flag, "rust"),
-        1u8 -> append_bytes(out_buf, cursor, ok_flag, "omega"),
+        0u8 -> append_bytes(output_buffer, cursor, ok_flag, "rust"),
+        1u8 -> append_bytes(output_buffer, cursor, ok_flag, "omega"),
         _ -> {
             $ok_flag = false;
         }
@@ -113,21 +113,21 @@ machine append_compiler_name(
 }
 
 machine append_stage_name(
-    out_buf: @mutable [u8],
+    output_buffer: @mutable [u8],
     cursor: @mutable u64,
     ok_flag: @mutable bool8,
     stage: u8
 ) {
     match stage {
-        0u8 -> append_bytes(out_buf, cursor, ok_flag, "source_check_06"),
-        1u8 -> append_bytes(out_buf, cursor, ok_flag, "psi_optimize"),
-        2u8 -> append_bytes(out_buf, cursor, ok_flag, "psi_publish_07"),
-        3u8 -> append_bytes(out_buf, cursor, ok_flag, "native_admit_00"),
-        4u8 -> append_bytes(out_buf, cursor, ok_flag, "native_target_lower_04"),
-        5u8 -> append_bytes(out_buf, cursor, ok_flag, "native_select_05"),
-        6u8 -> append_bytes(out_buf, cursor, ok_flag, "native_optimize_06"),
-        7u8 -> append_bytes(out_buf, cursor, ok_flag, "native_allocate_07"),
-        8u8 -> append_bytes(out_buf, cursor, ok_flag, "native_emit_11"),
+        0u8 -> append_bytes(output_buffer, cursor, ok_flag, "source_check_06"),
+        1u8 -> append_bytes(output_buffer, cursor, ok_flag, "psi_optimize"),
+        2u8 -> append_bytes(output_buffer, cursor, ok_flag, "psi_publish_07"),
+        3u8 -> append_bytes(output_buffer, cursor, ok_flag, "native_admit_00"),
+        4u8 -> append_bytes(output_buffer, cursor, ok_flag, "native_target_lower_04"),
+        5u8 -> append_bytes(output_buffer, cursor, ok_flag, "native_select_05"),
+        6u8 -> append_bytes(output_buffer, cursor, ok_flag, "native_optimize_06"),
+        7u8 -> append_bytes(output_buffer, cursor, ok_flag, "native_allocate_07"),
+        8u8 -> append_bytes(output_buffer, cursor, ok_flag, "native_emit_11"),
         _ -> {
             $ok_flag = false;
         }
@@ -135,53 +135,53 @@ machine append_stage_name(
 }
 
 machine append_kv_u64(
-    out_buf: @mutable [u8],
+    output_buffer: @mutable [u8],
     cursor: @mutable u64,
     ok_flag: @mutable bool8,
     prefix: @[u8],
     value: u64
 ) {
-    append_bytes(out_buf, cursor, ok_flag, prefix);
-    append_u64_decimal(out_buf, cursor, ok_flag, value);
+    append_bytes(output_buffer, cursor, ok_flag, prefix);
+    append_u64_decimal(output_buffer, cursor, ok_flag, value);
 }
 
 public machine render_canonical_report_line(
-    report: |ft|::FactBoundaryAccountingReport,
-    out_buf: @mutable [u8]
-) -> |ft|::ReportRenderResult {
+    report: |fact_transport|::FactBoundaryAccountingReport,
+    output_buffer: @mutable [u8]
+) -> |fact_transport|::ReportRenderResult {
     mutable cursor: u64 = 0u64;
     mutable ok_flag: bool8 = true;
-    append_bytes(out_buf, @mutable cursor, @mutable ok_flag, "fact_accounting_v1 compiler=");
-    append_compiler_name(out_buf, @mutable cursor, @mutable ok_flag, report.compiler_implementation);
-    append_bytes(out_buf, @mutable cursor, @mutable ok_flag, " from_stage=");
-    append_stage_name(out_buf, @mutable cursor, @mutable ok_flag, report.boundary.from_stage);
-    append_bytes(out_buf, @mutable cursor, @mutable ok_flag, " to_stage=");
-    append_stage_name(out_buf, @mutable cursor, @mutable ok_flag, report.boundary.to_stage);
-    append_kv_u64(out_buf, @mutable cursor, @mutable ok_flag, " machine_id=", report.machine_id);
-    append_kv_u64(out_buf, @mutable cursor, @mutable ok_flag, " inventoried_families_mask=", report.inventoried_families_mask as u64);
-    append_kv_u64(out_buf, @mutable cursor, @mutable ok_flag, " accounted_families_mask=", report.accounted_families_mask as u64);
-    append_kv_u64(out_buf, @mutable cursor, @mutable ok_flag, " inventoried_families_total=", report.inventoried_families_total);
-    append_kv_u64(out_buf, @mutable cursor, @mutable ok_flag, " inventoried_families_accounted=", report.inventoried_families_accounted);
-    append_kv_u64(out_buf, @mutable cursor, @mutable ok_flag, " facts_in=", report.facts_in);
-    append_kv_u64(out_buf, @mutable cursor, @mutable ok_flag, " preserved=", report.preserved);
-    append_kv_u64(out_buf, @mutable cursor, @mutable ok_flag, " translated=", report.translated);
-    append_kv_u64(out_buf, @mutable cursor, @mutable ok_flag, " legitimately_invalidated=", report.legitimately_invalidated);
-    append_kv_u64(out_buf, @mutable cursor, @mutable ok_flag, " discharged=", report.discharged);
-    append_kv_u64(out_buf, @mutable cursor, @mutable ok_flag, " retained_as_provenance=", report.retained_as_provenance);
-    append_kv_u64(out_buf, @mutable cursor, @mutable ok_flag, " unexplained_loss=", report.unexplained_loss);
-    append_kv_u64(out_buf, @mutable cursor, @mutable ok_flag, " avoidable_rediscovery_count=", report.avoidable_rediscovery_count);
-    append_kv_u64(out_buf, @mutable cursor, @mutable ok_flag, " invalidated_reused_count=", report.invalidated_reused_count);
-    append_kv_u64(out_buf, @mutable cursor, @mutable ok_flag, " silent_substitution_count=", report.silent_substitution_count);
-    append_kv_u64(out_buf, @mutable cursor, @mutable ok_flag, " supported_cases=", report.denominators.supported_cases);
-    append_kv_u64(out_buf, @mutable cursor, @mutable ok_flag, " unsupported_cases=", report.denominators.unsupported_cases);
-    append_kv_u64(out_buf, @mutable cursor, @mutable ok_flag, " unresolved_cases=", report.denominators.unresolved_cases);
-    append_kv_u64(out_buf, @mutable cursor, @mutable ok_flag, " inapplicable_cases=", report.denominators.inapplicable_cases);
-    append_kv_u64(out_buf, @mutable cursor, @mutable ok_flag, " wall_ms=", report.telemetry.wall_ms);
-    append_kv_u64(out_buf, @mutable cursor, @mutable ok_flag, " peak_rss_kib=", report.telemetry.peak_rss_kib);
-    append_kv_u64(out_buf, @mutable cursor, @mutable ok_flag, " artifact_bytes=", report.telemetry.artifact_bytes);
-    append_kv_u64(out_buf, @mutable cursor, @mutable ok_flag, " proof_searches=", report.telemetry.proof_searches);
-    append_kv_u64(out_buf, @mutable cursor, @mutable ok_flag, " proof_verifications=", report.telemetry.proof_verifications);
-    |ft|::ReportRenderResult { ok: ok_flag, written: cursor }
+    append_bytes(output_buffer, @mutable cursor, @mutable ok_flag, "fact_accounting_v1 compiler=");
+    append_compiler_name(output_buffer, @mutable cursor, @mutable ok_flag, report.compiler_implementation);
+    append_bytes(output_buffer, @mutable cursor, @mutable ok_flag, " from_stage=");
+    append_stage_name(output_buffer, @mutable cursor, @mutable ok_flag, report.boundary.from_stage);
+    append_bytes(output_buffer, @mutable cursor, @mutable ok_flag, " to_stage=");
+    append_stage_name(output_buffer, @mutable cursor, @mutable ok_flag, report.boundary.to_stage);
+    append_kv_u64(output_buffer, @mutable cursor, @mutable ok_flag, " machine_id=", report.machine_id);
+    append_kv_u64(output_buffer, @mutable cursor, @mutable ok_flag, " inventoried_families_mask=", report.inventoried_families_mask as u64);
+    append_kv_u64(output_buffer, @mutable cursor, @mutable ok_flag, " accounted_families_mask=", report.accounted_families_mask as u64);
+    append_kv_u64(output_buffer, @mutable cursor, @mutable ok_flag, " inventoried_families_total=", report.inventoried_families_total);
+    append_kv_u64(output_buffer, @mutable cursor, @mutable ok_flag, " inventoried_families_accounted=", report.inventoried_families_accounted);
+    append_kv_u64(output_buffer, @mutable cursor, @mutable ok_flag, " facts_in=", report.facts_in);
+    append_kv_u64(output_buffer, @mutable cursor, @mutable ok_flag, " preserved=", report.preserved);
+    append_kv_u64(output_buffer, @mutable cursor, @mutable ok_flag, " translated=", report.translated);
+    append_kv_u64(output_buffer, @mutable cursor, @mutable ok_flag, " legitimately_invalidated=", report.legitimately_invalidated);
+    append_kv_u64(output_buffer, @mutable cursor, @mutable ok_flag, " discharged=", report.discharged);
+    append_kv_u64(output_buffer, @mutable cursor, @mutable ok_flag, " retained_as_provenance=", report.retained_as_provenance);
+    append_kv_u64(output_buffer, @mutable cursor, @mutable ok_flag, " unexplained_loss=", report.unexplained_loss);
+    append_kv_u64(output_buffer, @mutable cursor, @mutable ok_flag, " avoidable_rediscovery_count=", report.avoidable_rediscovery_count);
+    append_kv_u64(output_buffer, @mutable cursor, @mutable ok_flag, " invalidated_reused_count=", report.invalidated_reused_count);
+    append_kv_u64(output_buffer, @mutable cursor, @mutable ok_flag, " silent_substitution_count=", report.silent_substitution_count);
+    append_kv_u64(output_buffer, @mutable cursor, @mutable ok_flag, " supported_cases=", report.denominators.supported_cases);
+    append_kv_u64(output_buffer, @mutable cursor, @mutable ok_flag, " unsupported_cases=", report.denominators.unsupported_cases);
+    append_kv_u64(output_buffer, @mutable cursor, @mutable ok_flag, " unresolved_cases=", report.denominators.unresolved_cases);
+    append_kv_u64(output_buffer, @mutable cursor, @mutable ok_flag, " inapplicable_cases=", report.denominators.inapplicable_cases);
+    append_kv_u64(output_buffer, @mutable cursor, @mutable ok_flag, " wall_ms=", report.telemetry.wall_ms);
+    append_kv_u64(output_buffer, @mutable cursor, @mutable ok_flag, " peak_rss_kib=", report.telemetry.peak_rss_kib);
+    append_kv_u64(output_buffer, @mutable cursor, @mutable ok_flag, " artifact_bytes=", report.telemetry.artifact_bytes);
+    append_kv_u64(output_buffer, @mutable cursor, @mutable ok_flag, " proof_searches=", report.telemetry.proof_searches);
+    append_kv_u64(output_buffer, @mutable cursor, @mutable ok_flag, " proof_verifications=", report.telemetry.proof_verifications);
+    |fact_transport|::ReportRenderResult { ok: ok_flag, written: cursor }
 }
 
 // -----------------------------------------------------------------------------
@@ -264,7 +264,7 @@ machine tokenize_spaces_28(
                             },
                             false -> {}
                         };
-                        $count = |ft|::saturating_add_u64($count, 1u64);
+                        $count = |fact_transport|::saturating_add_u64($count, 1u64);
                         scan_tokens(bytes, tokens, byte_index + 1u64, byte_index + 1u64, count)
                     },
                     false -> scan_tokens(bytes, tokens, token_start, byte_index + 1u64, count)
@@ -276,7 +276,7 @@ machine tokenize_spaces_28(
                     },
                     false -> {}
                 };
-                $count = |ft|::saturating_add_u64($count, 1u64);
+                $count = |fact_transport|::saturating_add_u64($count, 1u64);
             }
         };
     }
@@ -324,7 +324,7 @@ machine parse_key_value_bounds(
 ) -> KeyValueSplit {
     let outcome: KeyValueSplit = match token.start <= token.end && token.end <= line.length {
         false -> KeyValueSplit {
-                error_kind: |ft|::PARSE_ERR_MALFORMED_FIELD,
+                error_kind: |fact_transport|::PARSE_ERR_MALFORMED_FIELD,
                 value_start: 0u64,
                 value_end: 0u64
             },
@@ -332,19 +332,19 @@ machine parse_key_value_bounds(
             let eq_pos: u64 = find_equals(line, token.start, token.end);
             match eq_pos >= token.start && eq_pos < token.end {
                 false -> KeyValueSplit {
-                        error_kind: |ft|::PARSE_ERR_MALFORMED_FIELD,
+                        error_kind: |fact_transport|::PARSE_ERR_MALFORMED_FIELD,
                         value_start: 0u64,
                         value_end: 0u64
                     },
                 true ->
-                    match |ft|::bytes_equal(line[token.start..eq_pos], expected_key) {
+                    match |fact_transport|::bytes_equal(line[token.start..eq_pos], expected_key) {
                         false -> KeyValueSplit {
-                                error_kind: |ft|::PARSE_ERR_UNEXPECTED_FIELD_KEY,
+                                error_kind: |fact_transport|::PARSE_ERR_UNEXPECTED_FIELD_KEY,
                                 value_start: 0u64,
                                 value_end: 0u64
                             },
                         true -> KeyValueSplit {
-                                error_kind: |ft|::PARSE_OK,
+                                error_kind: |fact_transport|::PARSE_OK,
                                 value_start: eq_pos + 1u64,
                                 value_end: token.end
                             }
@@ -357,9 +357,9 @@ machine parse_key_value_bounds(
 
 machine parse_strict_u64(
     bytes: @[u8]
-) -> |ft|::CheckedU64 {
+) -> |fact_transport|::CheckedU64 {
     transition bytes.length == 0u64 || (bytes.length > 1u64 && bytes[0u64] == 48u8) {
-        true -> |ft|::CheckedU64 { ok: false, value: 0u64 },
+        true -> |fact_transport|::CheckedU64 { ok: false, value: 0u64 },
         false -> digit_loop(bytes, 0u64, 0u64)
     }
 
@@ -367,25 +367,25 @@ machine parse_strict_u64(
         digits: @[u8],
         byte_index: u64,
         accum: u64
-    ) -> |ft|::CheckedU64
+    ) -> |fact_transport|::CheckedU64
         requires byte_index <= digits.length
         terminates by digits.length - byte_index
     {
-        let outcome: |ft|::CheckedU64 = match byte_index < digits.length {
+        let outcome: |fact_transport|::CheckedU64 = match byte_index < digits.length {
             true -> {
                 let ch: u8 = digits[byte_index];
                 match ch >= 48u8 && ch <= 57u8 {
-                    false -> |ft|::CheckedU64 { ok: false, value: 0u64 },
+                    false -> |fact_transport|::CheckedU64 { ok: false, value: 0u64 },
                     true -> {
                         let digit: u64 = (ch - 48u8) as u64;
                         match accum < 1844674407370955161u64 || (accum == 1844674407370955161u64 && digit <= 5u64) {
-                            false -> |ft|::CheckedU64 { ok: false, value: 0u64 },
+                            false -> |fact_transport|::CheckedU64 { ok: false, value: 0u64 },
                             true -> digit_loop(digits, byte_index + 1u64, accum * 10u64 + digit)
                         }
                     }
                 }
             },
-            false -> |ft|::CheckedU64 { ok: true, value: accum }
+            false -> |fact_transport|::CheckedU64 { ok: true, value: accum }
         };
         outcome
     }
@@ -395,32 +395,32 @@ machine parse_u64_field(
     line: @[u8],
     token: TokenBounds,
     expected_key: @[u8],
-    out_val: @mutable u64,
+    output_value: @mutable u64,
     err_out: @mutable u8
 ) {
-    match $err_out != |ft|::PARSE_OK {
+    match $err_out != |fact_transport|::PARSE_OK {
         true -> {},
         false -> {
             let kv: KeyValueSplit = parse_key_value_bounds(line, token, expected_key);
-            match kv.error_kind != |ft|::PARSE_OK {
+            match kv.error_kind != |fact_transport|::PARSE_OK {
                 true -> {
                     $err_out = kv.error_kind;
                 },
                 false ->
                     match kv.value_start <= kv.value_end && kv.value_end <= line.length {
                         true -> {
-                            let parsed: |ft|::CheckedU64 = parse_strict_u64(line[kv.value_start..kv.value_end]);
+                            let parsed: |fact_transport|::CheckedU64 = parse_strict_u64(line[kv.value_start..kv.value_end]);
                             match parsed.ok {
                                 true -> {
-                                    $out_val = parsed.value;
+                                    $output_value = parsed.value;
                                 },
                                 false -> {
-                                    $err_out = |ft|::PARSE_ERR_INVALID_INTEGER_VALUE;
+                                    $err_out = |fact_transport|::PARSE_ERR_INVALID_INTEGER_VALUE;
                                 }
                             }
                         },
                         false -> {
-                            $err_out = |ft|::PARSE_ERR_MALFORMED_FIELD;
+                            $err_out = |fact_transport|::PARSE_ERR_MALFORMED_FIELD;
                         }
                     }
             }
@@ -432,19 +432,19 @@ machine parse_u16_field(
     line: @[u8],
     token: TokenBounds,
     expected_key: @[u8],
-    out_val: @mutable u16,
+    output_value: @mutable u16,
     err_out: @mutable u8
 ) {
     mutable wide: u64 = 0u64;
     parse_u64_field(line, token, expected_key, @mutable wide, err_out);
-    match $err_out == |ft|::PARSE_OK {
+    match $err_out == |fact_transport|::PARSE_OK {
         true ->
             match wide <= 65535u64 {
                 true -> {
-                    $out_val = wide as u16;
+                    $output_value = wide as u16;
                 },
                 false -> {
-                    $err_out = |ft|::PARSE_ERR_INVALID_INTEGER_VALUE;
+                    $err_out = |fact_transport|::PARSE_ERR_INVALID_INTEGER_VALUE;
                 }
             },
         false -> {}
@@ -453,19 +453,19 @@ machine parse_u16_field(
 
 public machine parse_canonical_report_line(
     line: @[u8]
-) -> |ft|::ReportParseResult {
-    let blank_report: |ft|::FactBoundaryAccountingReport = |ft|::empty_report();
-    let outcome: |ft|::ReportParseResult = match line.length == 0u64 {
-        true -> |ft|::ReportParseResult {
+) -> |fact_transport|::ReportParseResult {
+    let blank_report: |fact_transport|::FactBoundaryAccountingReport = |fact_transport|::empty_report();
+    let outcome: |fact_transport|::ReportParseResult = match line.length == 0u64 {
+        true -> |fact_transport|::ReportParseResult {
                 ok: false,
-                error_kind: |ft|::PARSE_ERR_INVALID_PREFIX,
+                error_kind: |fact_transport|::PARSE_ERR_INVALID_PREFIX,
                 report: blank_report
             },
         false ->
             match line_has_bad_whitespace(line) {
-                true -> |ft|::ReportParseResult {
+                true -> |fact_transport|::ReportParseResult {
                         ok: false,
-                        error_kind: |ft|::PARSE_ERR_MALFORMED_FIELD,
+                        error_kind: |fact_transport|::PARSE_ERR_MALFORMED_FIELD,
                         report: blank_report
                     },
                 false -> parse_tokenized(line, blank_report)
@@ -475,59 +475,60 @@ public machine parse_canonical_report_line(
 
     machine parse_tokenized(
         bytes: @[u8],
-        blank: |ft|::FactBoundaryAccountingReport
-    ) -> |ft|::ReportParseResult {
-        let zero_tok: TokenBounds = TokenBounds { start: 0u64, end: 0u64 };
+        blank: |fact_transport|::FactBoundaryAccountingReport
+    ) -> |fact_transport|::ReportParseResult {
+        let zero_token: TokenBounds = TokenBounds { start: 0u64, end: 0u64 };
         mutable tokens: [TokenBounds; 28] = [
-            zero_tok,
-            zero_tok,
-            zero_tok,
-            zero_tok,
-            zero_tok,
-            zero_tok,
-            zero_tok,
-            zero_tok,
-            zero_tok,
-            zero_tok,
-            zero_tok,
-            zero_tok,
-            zero_tok,
-            zero_tok,
-            zero_tok,
-            zero_tok,
-            zero_tok,
-            zero_tok,
-            zero_tok,
-            zero_tok,
-            zero_tok,
-            zero_tok,
-            zero_tok,
-            zero_tok,
-            zero_tok,
-            zero_tok,
-            zero_tok,
-            zero_tok
+            zero_token,
+            zero_token,
+            zero_token,
+            zero_token,
+            zero_token,
+            zero_token,
+            zero_token,
+            zero_token,
+            zero_token,
+            zero_token,
+            zero_token,
+            zero_token,
+            zero_token,
+            zero_token,
+            zero_token,
+            zero_token,
+            zero_token,
+            zero_token,
+            zero_token,
+            zero_token,
+            zero_token,
+            zero_token,
+            zero_token,
+            zero_token,
+            zero_token,
+            zero_token,
+            zero_token,
+            zero_token
         ];
         let token_count: u64 = tokenize_spaces_28(bytes, @mutable tokens[..]);
-        let prefix_tok: TokenBounds = tokens[0u64];
-        let outcome: |ft|::ReportParseResult = match prefix_tok.start <= prefix_tok.end && prefix_tok.end <= bytes.length {
-            false -> |ft|::ReportParseResult {
+        let prefix_token: TokenBounds = tokens[0u64];
+        let outcome: |fact_transport|::ReportParseResult = match prefix_token.start <= prefix_token.end && prefix_token.end <= bytes.length {
+            false -> |fact_transport|::ReportParseResult {
                     ok: false,
-                    error_kind: |ft|::PARSE_ERR_INVALID_PREFIX,
+                    error_kind: |fact_transport|::PARSE_ERR_INVALID_PREFIX,
                     report: blank
                 },
             true ->
-                match !|ft|::bytes_equal(bytes[prefix_tok.start..prefix_tok.end], "fact_accounting_v1") {
-                    true -> |ft|::ReportParseResult {
+                match !|fact_transport|::bytes_equal(bytes[prefix_token.start..prefix_token.end], "fact_accounting_v1") {
+                    true -> |fact_transport|::ReportParseResult {
                             ok: false,
-                            error_kind: |ft|::PARSE_ERR_INVALID_PREFIX,
+                            error_kind: |fact_transport|::PARSE_ERR_INVALID_PREFIX,
                             report: blank
                         },
                     false ->
                         match token_count != 28u64 {
-                            true -> |ft|::ReportParseResult {
+                            true ->
+                                |fact_transport|::ReportParseResult {
                                     ok: false,
-                                    error_kind: |ft|::PARSE_ERR_UNEXPECTED_TOKEN_COUNT,
+                                    error_kind: |fact_transport|::PARSE_ERR_UNEXPECTED_TOKEN_COUNT,
                                     report: blank
                                 },
                             false -> parse_fields(bytes, @tokens[..], blank)
@@ -540,32 +541,32 @@ public machine parse_canonical_report_line(
     machine parse_fields(
         bytes: @[u8],
         tokens: @[TokenBounds],
-        blank: |ft|::FactBoundaryAccountingReport
-    ) -> |ft|::ReportParseResult
+        blank: |fact_transport|::FactBoundaryAccountingReport
+    ) -> |fact_transport|::ReportParseResult
         requires tokens.length == 28u64
     {
-        mutable report: |ft|::FactBoundaryAccountingReport = blank;
-        mutable err_kind: u8 = |ft|::PARSE_OK;
+        mutable report: |fact_transport|::FactBoundaryAccountingReport = blank;
+        mutable err_kind: u8 = |fact_transport|::PARSE_OK;
         // Validate token bounds safely before slicing.
-        let outcome: |ft|::ReportParseResult = match !all_token_bounds_valid(tokens, bytes.length) {
-            true -> |ft|::ReportParseResult {
+        let outcome: |fact_transport|::ReportParseResult = match !all_token_bounds_valid(tokens, bytes.length) {
+            true -> |fact_transport|::ReportParseResult {
                     ok: false,
-                    error_kind: |ft|::PARSE_ERR_MALFORMED_FIELD,
+                    error_kind: |fact_transport|::PARSE_ERR_MALFORMED_FIELD,
                     report: blank
                 },
             false -> {
                 let comp_kv: KeyValueSplit = parse_key_value_bounds(bytes, tokens[1u64], "compiler");
-                match comp_kv.error_kind != |ft|::PARSE_OK {
+                match comp_kv.error_kind != |fact_transport|::PARSE_OK {
                     true -> {
                         err_kind = comp_kv.error_kind;
                     },
                     false ->
                         match comp_kv.value_start <= comp_kv.value_end && comp_kv.value_end <= bytes.length {
                             true -> {
-                                let comp: u8 = |ft|::compiler_from_canonical_name(bytes[comp_kv.value_start..comp_kv.value_end]);
-                                match comp == |ft|::COMPILER_NONE {
+                                let comp: u8 = |fact_transport|::compiler_from_canonical_name(bytes[comp_kv.value_start..comp_kv.value_end]);
+                                match comp == |fact_transport|::COMPILER_NONE {
                                     true -> {
-                                        err_kind = |ft|::PARSE_ERR_INVALID_ENUM_VALUE;
+                                        err_kind = |fact_transport|::PARSE_ERR_INVALID_ENUM_VALUE;
                                     },
                                     false -> {
                                         report.compiler_implementation = comp;
@@ -573,24 +574,24 @@ public machine parse_canonical_report_line(
                                 }
                             },
                             false -> {
-                                err_kind = |ft|::PARSE_ERR_MALFORMED_FIELD;
+                                err_kind = |fact_transport|::PARSE_ERR_MALFORMED_FIELD;
                             }
                         }
                 };
-                match err_kind == |ft|::PARSE_OK {
+                match err_kind == |fact_transport|::PARSE_OK {
                     true -> {
                         let from_kv: KeyValueSplit = parse_key_value_bounds(bytes, tokens[2u64], "from_stage");
-                        match from_kv.error_kind != |ft|::PARSE_OK {
+                        match from_kv.error_kind != |fact_transport|::PARSE_OK {
                             true -> {
                                 err_kind = from_kv.error_kind;
                             },
                             false ->
                                 match from_kv.value_start <= from_kv.value_end && from_kv.value_end <= bytes.length {
                                     true -> {
-                                        let from_stage: u8 = |ft|::stage_from_canonical_name(bytes[from_kv.value_start..from_kv.value_end]);
-                                        match from_stage == |ft|::STAGE_NONE {
+                                        let from_stage: u8 = |fact_transport|::stage_from_canonical_name(bytes[from_kv.value_start..from_kv.value_end]);
+                                        match from_stage == |fact_transport|::STAGE_NONE {
                                             true -> {
-                                                err_kind = |ft|::PARSE_ERR_INVALID_ENUM_VALUE;
+                                                err_kind = |fact_transport|::PARSE_ERR_INVALID_ENUM_VALUE;
                                             },
                                             false -> {
                                                 report.boundary.from_stage = from_stage;
@@ -598,27 +599,27 @@ public machine parse_canonical_report_line(
                                         }
                                     },
                                     false -> {
-                                        err_kind = |ft|::PARSE_ERR_MALFORMED_FIELD;
+                                        err_kind = |fact_transport|::PARSE_ERR_MALFORMED_FIELD;
                                     }
                                 }
                         }
                     },
                     false -> {}
                 };
-                match err_kind == |ft|::PARSE_OK {
+                match err_kind == |fact_transport|::PARSE_OK {
                     true -> {
                         let to_kv: KeyValueSplit = parse_key_value_bounds(bytes, tokens[3u64], "to_stage");
-                        match to_kv.error_kind != |ft|::PARSE_OK {
+                        match to_kv.error_kind != |fact_transport|::PARSE_OK {
                             true -> {
                                 err_kind = to_kv.error_kind;
                             },
                             false ->
                                 match to_kv.value_start <= to_kv.value_end && to_kv.value_end <= bytes.length {
                                     true -> {
-                                        let to_stage: u8 = |ft|::stage_from_canonical_name(bytes[to_kv.value_start..to_kv.value_end]);
-                                        match to_stage == |ft|::STAGE_NONE {
+                                        let to_stage: u8 = |fact_transport|::stage_from_canonical_name(bytes[to_kv.value_start..to_kv.value_end]);
+                                        match to_stage == |fact_transport|::STAGE_NONE {
                                             true -> {
-                                                err_kind = |ft|::PARSE_ERR_INVALID_ENUM_VALUE;
+                                                err_kind = |fact_transport|::PARSE_ERR_INVALID_ENUM_VALUE;
                                             },
                                             false -> {
                                                 report.boundary.to_stage = to_stage;
@@ -626,16 +627,16 @@ public machine parse_canonical_report_line(
                                         }
                                     },
                                     false -> {
-                                        err_kind = |ft|::PARSE_ERR_MALFORMED_FIELD;
+                                        err_kind = |fact_transport|::PARSE_ERR_MALFORMED_FIELD;
                                     }
                                 }
                         }
                     },
                     false -> {}
                 };
-                match err_kind == |ft|::PARSE_OK && (|ft|::stage_boundary_violates_firewall_a(report.boundary) || |ft|::stage_boundary_is_backward(report.boundary)) {
+                match err_kind == |fact_transport|::PARSE_OK && (|fact_transport|::stage_boundary_violates_firewall_a(report.boundary) || |fact_transport|::stage_boundary_is_backward(report.boundary)) {
                     true -> {
-                        err_kind = |ft|::PARSE_ERR_INVALID_STAGE_BOUNDARY;
+                        err_kind = |fact_transport|::PARSE_ERR_INVALID_STAGE_BOUNDARY;
                     },
                     false -> {}
                 };
@@ -644,14 +645,14 @@ public machine parse_canonical_report_line(
                 parse_u16_field(bytes, tokens[6u64], "accounted_families_mask", @mutable report.accounted_families_mask, @mutable err_kind);
                 parse_u64_field(bytes, tokens[7u64], "inventoried_families_total", @mutable report.inventoried_families_total, @mutable err_kind);
                 parse_u64_field(bytes, tokens[8u64], "inventoried_families_accounted", @mutable report.inventoried_families_accounted, @mutable err_kind);
-                match err_kind == |ft|::PARSE_OK {
+                match err_kind == |fact_transport|::PARSE_OK {
                     true -> {
-                        let mask_bad: bool8 = (report.inventoried_families_mask & (~|ft|::FACT_FAMILY_ALL_MASK)) != 0u16 || (report.accounted_families_mask & (~|ft|::FACT_FAMILY_ALL_MASK)) != 0u16
-                            || (report.accounted_families_mask & (~report.inventoried_families_mask)) != 0u16 || report.inventoried_families_total != |ft|::count_ones_u16(report.inventoried_families_mask)
-                            || report.inventoried_families_accounted != |ft|::count_ones_u16(report.accounted_families_mask);
+                        let mask_bad: bool8 = (report.inventoried_families_mask & (~|fact_transport|::FACT_FAMILY_ALL_MASK)) != 0u16 || (report.accounted_families_mask & (~|fact_transport|::FACT_FAMILY_ALL_MASK)) != 0u16
+                            || (report.accounted_families_mask & (~report.inventoried_families_mask)) != 0u16 || report.inventoried_families_total != |fact_transport|::count_ones_u16(report.inventoried_families_mask)
+                            || report.inventoried_families_accounted != |fact_transport|::count_ones_u16(report.accounted_families_mask);
                         match mask_bad {
                             true -> {
-                                err_kind = |ft|::PARSE_ERR_INCONSISTENT_FAMILY_MASK;
+                                err_kind = |fact_transport|::PARSE_ERR_INCONSISTENT_FAMILY_MASK;
                             },
                             false -> {}
                         }
@@ -665,15 +666,15 @@ public machine parse_canonical_report_line(
                 parse_u64_field(bytes, tokens[13u64], "discharged", @mutable report.discharged, @mutable err_kind);
                 parse_u64_field(bytes, tokens[14u64], "retained_as_provenance", @mutable report.retained_as_provenance, @mutable err_kind);
                 parse_u64_field(bytes, tokens[15u64], "unexplained_loss", @mutable report.unexplained_loss, @mutable err_kind);
-                match err_kind == |ft|::PARSE_OK {
+                match err_kind == |fact_transport|::PARSE_OK {
                     true -> {
-                        let sum: |ft|::CheckedU64 = |ft|::report_checked_disposition_sum(report);
+                        let sum: |fact_transport|::CheckedU64 = |fact_transport|::report_checked_disposition_sum(report);
                         match !sum.ok || report.facts_in != sum.value {
                             true -> {
-                                err_kind = |ft|::PARSE_ERR_DISPOSITION_CONSERVATION_MISMATCH;
+                                err_kind = |fact_transport|::PARSE_ERR_DISPOSITION_CONSERVATION_MISMATCH;
                             },
                             false ->
-                                match !|ft|::has_consistent_family_accounting(
+                                match !|fact_transport|::has_consistent_family_accounting(
                                         report.inventoried_families_mask,
                                         report.accounted_families_mask,
                                         report.inventoried_families_total,
@@ -682,7 +683,7 @@ public machine parse_canonical_report_line(
                                         report.unexplained_loss
                                     ) {
                                     true -> {
-                                        err_kind = |ft|::PARSE_ERR_INCONSISTENT_FAMILY_MASK;
+                                        err_kind = |fact_transport|::PARSE_ERR_INCONSISTENT_FAMILY_MASK;
                                     },
                                     false -> {}
                                 }
@@ -702,9 +703,13 @@ public machine parse_canonical_report_line(
                 parse_u64_field(bytes, tokens[25u64], "artifact_bytes", @mutable report.telemetry.artifact_bytes, @mutable err_kind);
                 parse_u64_field(bytes, tokens[26u64], "proof_searches", @mutable report.telemetry.proof_searches, @mutable err_kind);
                 parse_u64_field(bytes, tokens[27u64], "proof_verifications", @mutable report.telemetry.proof_verifications, @mutable err_kind);
-                match err_kind == |ft|::PARSE_OK {
-                    true -> |ft|::ReportParseResult { ok: true, error_kind: |ft|::PARSE_OK, report: report },
-                    false -> |ft|::ReportParseResult { ok: false, error_kind: err_kind, report: blank }
+                match err_kind == |fact_transport|::PARSE_OK {
+                    true -> |fact_transport|::ReportParseResult {
+                            ok: true,
+                            error_kind: |fact_transport|::PARSE_OK,
+                            report: report
+                        },
+                    false -> |fact_transport|::ReportParseResult { ok: false, error_kind: err_kind, report: blank }
                 }
             }
         };

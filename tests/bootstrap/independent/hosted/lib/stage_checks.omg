@@ -1,4 +1,4 @@
-use {compiler_cases}/buffer.omg as buffer_lib;
+use {compiler_cases}/buffer.omg;
 use {system}/virtual_memory/pages.omg;
 use {services_lib}/packet_helpers.omg as helpers;
 use {system}/virtual_memory/virtual_memory.omg;
@@ -14,22 +14,22 @@ const GROUP_META_RECORD_BYTES: u64 = 80u64;
 
 public data OptimizationControlPack [linear] {
     valid: bool8;
-    payload: |buffer_lib|::ByteBuffer;
-    body_spans: |buffer_lib|::ByteBuffer;
+    payload: |buffer|::ByteBuffer;
+    body_spans: |buffer|::ByteBuffer;
     case_count: u64;
 }
 
 public data TestGroupControlPack [linear] {
     valid: bool8;
-    payload: |buffer_lib|::ByteBuffer;
-    body_spans: |buffer_lib|::ByteBuffer;
-    expected_records: |buffer_lib|::ByteBuffer;
+    payload: |buffer|::ByteBuffer;
+    body_spans: |buffer|::ByteBuffer;
+    expected_records: |buffer|::ByteBuffer;
     case_count: u64;
 }
 
 data PairPackOutcome [linear] {
-    payload: |buffer_lib|::ByteBuffer;
-    spans: |buffer_lib|::ByteBuffer;
+    payload: |buffer|::ByteBuffer;
+    spans: |buffer|::ByteBuffer;
 }
 
 public machine optimization_control_pack_close(
@@ -37,10 +37,11 @@ public machine optimization_control_pack_close(
 )
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let OptimizationControlPack { valid as _, payload, body_spans, case_count as _ } = move pack;
-    |buffer_lib|::buffer_close(move body_spans);
-    |buffer_lib|::buffer_close(move payload);
+    |buffer|::buffer_close(move body_spans);
+    |buffer|::buffer_close(move payload);
 }
 
 public machine test_group_control_pack_close(
@@ -48,7 +49,8 @@ public machine test_group_control_pack_close(
 )
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let TestGroupControlPack {
         valid as _,
         payload,
@@ -56,15 +58,16 @@ public machine test_group_control_pack_close(
         expected_records,
         case_count as _
     } = move pack;
-    |buffer_lib|::buffer_close(move expected_records);
-    |buffer_lib|::buffer_close(move body_spans);
-    |buffer_lib|::buffer_close(move payload);
+    |buffer|::buffer_close(move expected_records);
+    |buffer|::buffer_close(move body_spans);
+    |buffer|::buffer_close(move payload);
 }
 
 public machine hosted_scope_path_at(
     entry_index: u64
 ) -> @[u8]
-    reaches none {
+    reaches none
+{
     transition entry_index {
         0u64 -> "source/application/main.omg",
         1u64 -> "source/application/app_test_fixtures.omg",
@@ -86,7 +89,8 @@ public machine hosted_scope_path_at(
 public machine is_in_hosted_scope(
     candidate_path: @[u8]
 ) -> bool8
-    reaches none {
+    reaches none
+{
     scan_scope(candidate_path, 0u64)
 
     machine scan_scope(
@@ -95,29 +99,36 @@ public machine is_in_hosted_scope(
     ) -> bool8
         requires entry_index <= HOSTED_SCOPE_COUNT
         reaches none
-        terminates by HOSTED_SCOPE_COUNT - entry_index {
+        terminates by HOSTED_SCOPE_COUNT - entry_index
+    {
         transition entry_index == HOSTED_SCOPE_COUNT {
             true -> false,
-            false ->
-                scan_scope_advance(candidate_path, entry_index)
+            false -> scan_scope_advance(candidate_path, entry_index)
         }
 
-        machine scan_scope_advance(candidate_path: @[u8], entry_index: u64) -> bool8
-        requires entry_index <= HOSTED_SCOPE_COUNT
-        reaches none
-        terminates by HOSTED_SCOPE_COUNT - entry_index
-            requires entry_index != HOSTED_SCOPE_COUNT { let selected_branch: bool8 = |buffer_lib|::bytes_equal(candidate_path, hosted_scope_path_at(entry_index));
+        machine scan_scope_advance(
+            candidate_path: @[u8],
+            entry_index: u64
+        ) -> bool8
+            requires entry_index <= HOSTED_SCOPE_COUNT
+            reaches none
+            terminates by HOSTED_SCOPE_COUNT - entry_index
+            requires entry_index != HOSTED_SCOPE_COUNT
+        {
+            let selected_branch: bool8 = |buffer|::bytes_equal(candidate_path, hosted_scope_path_at(entry_index));
             transition selected_branch {
-                    true -> true,
-                    false -> scan_scope(candidate_path, entry_index + 1u64)
-                } }
+                true -> true,
+                false -> scan_scope(candidate_path, entry_index + 1u64)
+            }
+        }
     }
 }
 
 public machine is_canonical_relative_path(
     relative_path: @[u8]
 ) -> bool8
-    reaches none {
+    reaches none
+{
     let total_length: u64 = relative_path.length;
     let outcome: bool8 = match total_length == 0u64 {
         true -> false,
@@ -137,58 +148,79 @@ public machine is_canonical_relative_path(
         requires byte_index <= relative_path.length
         requires segment_start <= byte_index
         reaches none
-        terminates by relative_path.length - byte_index {
+        terminates by relative_path.length - byte_index
+    {
         transition byte_index == relative_path.length {
             true -> segment_valid(@relative_path[segment_start..byte_index]),
             false -> scan_segments_advance(relative_path, byte_index, segment_start)
         }
 
-        machine scan_segments_advance(relative_path: @[u8], byte_index: u64, segment_start: u64) -> bool8
-        requires byte_index <= relative_path.length
-        requires segment_start <= byte_index
-        reaches none
-        terminates by relative_path.length - byte_index
-            requires byte_index != relative_path.length {
-                let current_byte: u8 = relative_path[byte_index];
-                transition current_byte == 92u8 || current_byte == 0u8 {
-                    true -> false,
-                    false ->
-                        scan_segments_step_2(relative_path, byte_index, segment_start, current_byte)
+        machine scan_segments_advance(
+            relative_path: @[u8],
+            byte_index: u64,
+            segment_start: u64
+        ) -> bool8
+            requires byte_index <= relative_path.length
+            requires segment_start <= byte_index
+            reaches none
+            terminates by relative_path.length - byte_index
+            requires byte_index != relative_path.length
+        {
+            let current_byte: u8 = relative_path[byte_index];
+            transition current_byte == 92u8 || current_byte == 0u8 {
+                true -> false,
+                false -> scan_segments_step_2(relative_path, byte_index, segment_start, current_byte)
+            }
+
+            machine scan_segments_step_2(
+                relative_path: @[u8],
+                byte_index: u64,
+                segment_start: u64,
+                current_byte: u8
+            ) -> bool8
+                requires byte_index <= relative_path.length
+                requires segment_start <= byte_index
+                reaches none
+                terminates by relative_path.length - byte_index
+                requires byte_index != relative_path.length
+            {
+                transition current_byte == 47u8 {
+                    true -> scan_segments_step_3(relative_path, byte_index, segment_start, current_byte),
+                    false -> scan_segments(relative_path, byte_index + 1u64, segment_start)
                 }
 
-                machine scan_segments_step_2(relative_path: @[u8], byte_index: u64, segment_start: u64, current_byte: u8) -> bool8
-        requires byte_index <= relative_path.length
-        requires segment_start <= byte_index
-        reaches none
-        terminates by relative_path.length - byte_index
-            requires byte_index != relative_path.length { transition current_byte == 47u8 {
-                            true ->
-                                scan_segments_step_3(relative_path, byte_index, segment_start, current_byte),
-                            false -> scan_segments(relative_path, byte_index + 1u64, segment_start)
-                        }
-
-            machine scan_segments_step_3(relative_path: @[u8], byte_index: u64, segment_start: u64, current_byte: u8) -> bool8
-        requires byte_index <= relative_path.length
-        requires segment_start <= byte_index
-        reaches none
-        terminates by relative_path.length - byte_index
-            requires byte_index != relative_path.length
-                requires current_byte == 47u8 { let selected_branch: bool8 = segment_valid(@relative_path[segment_start..byte_index]);
-                transition selected_branch {
-                                    false -> false,
-                                    true -> scan_segments(relative_path, byte_index + 1u64, byte_index + 1u64)
-                                } } }
+                machine scan_segments_step_3(
+                    relative_path: @[u8],
+                    byte_index: u64,
+                    segment_start: u64,
+                    current_byte: u8
+                ) -> bool8
+                    requires byte_index <= relative_path.length
+                    requires segment_start <= byte_index
+                    reaches none
+                    terminates by relative_path.length - byte_index
+                    requires byte_index != relative_path.length
+                    requires current_byte == 47u8
+                {
+                    let selected_branch: bool8 = segment_valid(@relative_path[segment_start..byte_index]);
+                    transition selected_branch {
+                        false -> false,
+                        true -> scan_segments(relative_path, byte_index + 1u64, byte_index + 1u64)
+                    }
+                }
             }
+        }
     }
 
     machine segment_valid(
         segment: @[u8]
     ) -> bool8
-        reaches none {
+        reaches none
+    {
         let outcome: bool8 = match segment.length == 0u64 {
             true -> false,
             false ->
-                match |buffer_lib|::bytes_equal(segment, ".") || |buffer_lib|::bytes_equal(segment, "..") {
+                match |buffer|::bytes_equal(segment, ".") || |buffer|::bytes_equal(segment, "..") {
                     true -> false,
                     false -> true
                 }
@@ -198,23 +230,25 @@ public machine is_canonical_relative_path(
 }
 
 machine push_u16_le(
-    target_buffer: |buffer_lib|::ByteBuffer,
+    target_buffer: |buffer|::ByteBuffer,
     value: u16
-) -> |buffer_lib|::BufferGrowOutcome
+) -> |buffer|::BufferGrowOutcome
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let encoded: [u8; 2] = [(value & 255u16) as u8, ((value >> 8u16) & 255u16) as u8];
-    |buffer_lib|::buffer_push_slice(move target_buffer, @encoded[..])
+    |buffer|::buffer_push_slice(move target_buffer, @encoded[..])
 }
 
 machine push_u64_le(
-    target_buffer: |buffer_lib|::ByteBuffer,
+    target_buffer: |buffer|::ByteBuffer,
     value: u64
-) -> |buffer_lib|::BufferGrowOutcome
+) -> |buffer|::BufferGrowOutcome
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let encoded: [u8; 8] = [
         (value & 255u64) as u8,
         ((value >> 8u64) & 255u64) as u8,
@@ -225,17 +259,18 @@ machine push_u64_le(
         ((value >> 48u64) & 255u64) as u8,
         ((value >> 56u64) & 255u64) as u8
     ];
-    |buffer_lib|::buffer_push_slice(move target_buffer, @encoded[..])
+    |buffer|::buffer_push_slice(move target_buffer, @encoded[..])
 }
 
 public machine read_u32_le_safe(
     bytes: @[u8],
     offset: u64
 ) -> u32
-    reaches none {
+    reaches none
+{
     transition bytes.length >= 4u64 && offset <= bytes.length - 4u64 {
         false -> 0u32,
-        true -> |buffer_lib|::read_u32_le(bytes, offset)
+        true -> |buffer|::read_u32_le(bytes, offset)
     }
 }
 
@@ -243,7 +278,8 @@ public machine read_i32_le_safe(
     bytes: @[u8],
     offset: u64
 ) -> i32
-    reaches none {
+    reaches none
+{
     let word_value: u32 = read_u32_le_safe(bytes, offset);
     transition word_value < 0x80000000u32 {
         true -> word_value as i32,
@@ -255,69 +291,71 @@ machine read_u64_le_safe(
     bytes: @[u8],
     offset: u64
 ) -> u64
-    reaches none {
+    reaches none
+{
     transition bytes.length >= 8u64 && offset <= bytes.length - 8u64 {
         false -> 0u64,
-        true -> |buffer_lib|::read_u64_le(bytes, offset)
+        true -> |buffer|::read_u64_le(bytes, offset)
     }
 }
 
 machine append_control_case_record(
-    payload_buffer: |buffer_lib|::ByteBuffer,
-    spans_buffer: |buffer_lib|::ByteBuffer,
+    payload_buffer: |buffer|::ByteBuffer,
+    spans_buffer: |buffer|::ByteBuffer,
     case_body: @[u8],
     owner_name: @[u8],
     ok_flag: @mutable [bool8; 1]
 ) -> PairPackOutcome
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let outcome: PairPackOutcome = match case_body.length > 65535u64 || owner_name.length > 255u64 {
         true -> {
             ok_flag[0] = false;
             PairPackOutcome { payload: move payload_buffer, spans: move spans_buffer }
         },
         false -> {
-            let after_length: |buffer_lib|::BufferGrowOutcome = push_u16_le(move payload_buffer, case_body.length as u16);
+            let after_length: |buffer|::BufferGrowOutcome = push_u16_le(move payload_buffer, case_body.length as u16);
             match move after_length {
-                |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                |buffer|::BufferGrowOutcome::Failed { buffer as kept } -> {
                     ok_flag[0] = false;
                     PairPackOutcome { payload: move kept, spans: move spans_buffer }
                 },
-                |buffer_lib|::BufferGrowOutcome::Ok { buffer as header_part_one } -> {
+                |buffer|::BufferGrowOutcome::Ok { buffer as header_part_one } -> {
                     let owner_byte: [u8; 1] = [owner_name.length as u8];
-                    match |buffer_lib|::buffer_push_slice(move header_part_one, @owner_byte[..]) {
-                        |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                    match |buffer|::buffer_push_slice(move header_part_one, @owner_byte[..]) {
+                        |buffer|::BufferGrowOutcome::Failed { buffer as kept } -> {
                             ok_flag[0] = false;
                             PairPackOutcome { payload: move kept, spans: move spans_buffer }
                         },
-                        |buffer_lib|::BufferGrowOutcome::Ok { buffer as header_ready } -> {
+                        |buffer|::BufferGrowOutcome::Ok { buffer as header_ready } -> {
                             let body_start: u64 = header_ready.length;
                             let body_end: u64 = body_start +| case_body.length;
-                            match |buffer_lib|::buffer_push_slice(move header_ready, case_body) {
-                                |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                            match |buffer|::buffer_push_slice(move header_ready, case_body) {
+                                |buffer|::BufferGrowOutcome::Failed { buffer as kept } -> {
                                     ok_flag[0] = false;
                                     PairPackOutcome { payload: move kept, spans: move spans_buffer }
                                 },
-                                |buffer_lib|::BufferGrowOutcome::Ok { buffer as with_body } ->
-                                    match |buffer_lib|::buffer_push_slice(move with_body, owner_name) {
-                                        |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                                |buffer|::BufferGrowOutcome::Ok { buffer as with_body } ->
+                                    match |buffer|::buffer_push_slice(move with_body, owner_name) {
+                                        |buffer|::BufferGrowOutcome::Failed { buffer as kept } -> {
                                             ok_flag[0] = false;
                                             PairPackOutcome { payload: move kept, spans: move spans_buffer }
                                         },
-                                        |buffer_lib|::BufferGrowOutcome::Ok { buffer as complete_payload } ->
+                                        |buffer|::BufferGrowOutcome::Ok { buffer as complete_payload } ->
                                             match push_u64_le(move spans_buffer, body_start) {
-                                                |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept_spans } -> {
+                                                |buffer|::BufferGrowOutcome::Failed { buffer as kept_spans } -> {
                                                     ok_flag[0] = false;
                                                     PairPackOutcome { payload: move complete_payload, spans: move kept_spans }
                                                 },
-                                                |buffer_lib|::BufferGrowOutcome::Ok { buffer as spans_with_start } ->
+                                                |buffer|::BufferGrowOutcome::Ok { buffer as spans_with_start } ->
                                                     match push_u64_le(move spans_with_start, body_end) {
-                                                        |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept_spans } -> {
+                                                        |buffer|::BufferGrowOutcome::Failed { buffer as kept_spans } -> {
                                                             ok_flag[0] = false;
                                                             PairPackOutcome { payload: move complete_payload, spans: move kept_spans }
                                                         },
-                                                        |buffer_lib|::BufferGrowOutcome::Ok { buffer as spans_ready } ->
+                                                        |buffer|::BufferGrowOutcome::Ok { buffer as spans_ready } ->
                                                             PairPackOutcome { payload: move complete_payload, spans: move spans_ready }
                                                     }
                                             }
@@ -333,8 +371,8 @@ machine append_control_case_record(
 }
 
 machine append_staged_optimization_body(
-    payload_buffer: |buffer_lib|::ByteBuffer,
-    spans_buffer: |buffer_lib|::ByteBuffer,
+    payload_buffer: |buffer|::ByteBuffer,
+    spans_buffer: |buffer|::ByteBuffer,
     prefix: @[u8],
     operations: @[u8],
     helpers_text: @[u8],
@@ -343,42 +381,43 @@ machine append_staged_optimization_body(
 ) -> PairPackOutcome
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
-    let body_start_buffer: |buffer_lib|::ByteBuffer = |helpers|::open_buffer_from_slice(prefix);
-    let stage_open: |buffer_lib|::BufferGrowOutcome = |buffer_lib|::buffer_push_slice(
+    crashes? Abort
+{
+    let body_start_buffer: |buffer|::ByteBuffer = |helpers|::open_buffer_from_slice(prefix);
+    let stage_open: |buffer|::BufferGrowOutcome = |buffer|::buffer_push_slice(
         move body_start_buffer,
         "machine build(builder:@mutable BuildPlan){ builder.product=BuildProduct::Application{name:\"omega\"}; "
     );
     let outcome: PairPackOutcome = match move stage_open {
-        |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
-            |buffer_lib|::buffer_close(move kept);
+        |buffer|::BufferGrowOutcome::Failed { buffer as kept } -> {
+            |buffer|::buffer_close(move kept);
             ok_flag[0] = false;
             PairPackOutcome { payload: move payload_buffer, spans: move spans_buffer }
         },
-        |buffer_lib|::BufferGrowOutcome::Ok { buffer as stage_middle } -> {
-            let with_operations: |buffer_lib|::BufferGrowOutcome = |buffer_lib|::buffer_push_slice(move stage_middle, operations);
+        |buffer|::BufferGrowOutcome::Ok { buffer as stage_middle } -> {
+            let with_operations: |buffer|::BufferGrowOutcome = |buffer|::buffer_push_slice(move stage_middle, operations);
             match move with_operations {
-                |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
-                    |buffer_lib|::buffer_close(move kept);
+                |buffer|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                    |buffer|::buffer_close(move kept);
                     ok_flag[0] = false;
                     PairPackOutcome { payload: move payload_buffer, spans: move spans_buffer }
                 },
-                |buffer_lib|::BufferGrowOutcome::Ok { buffer as stage_close } -> {
-                    let with_brace: |buffer_lib|::BufferGrowOutcome = |buffer_lib|::buffer_push_slice(move stage_close, " } ");
+                |buffer|::BufferGrowOutcome::Ok { buffer as stage_close } -> {
+                    let with_brace: |buffer|::BufferGrowOutcome = |buffer|::buffer_push_slice(move stage_close, " } ");
                     match move with_brace {
-                        |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
-                            |buffer_lib|::buffer_close(move kept);
+                        |buffer|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                            |buffer|::buffer_close(move kept);
                             ok_flag[0] = false;
                             PairPackOutcome { payload: move payload_buffer, spans: move spans_buffer }
                         },
-                        |buffer_lib|::BufferGrowOutcome::Ok { buffer as stage_tail } ->
-                            match |buffer_lib|::buffer_push_slice(move stage_tail, helpers_text) {
-                                |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
-                                    |buffer_lib|::buffer_close(move kept);
+                        |buffer|::BufferGrowOutcome::Ok { buffer as stage_tail } ->
+                            match |buffer|::buffer_push_slice(move stage_tail, helpers_text) {
+                                |buffer|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                                    |buffer|::buffer_close(move kept);
                                     ok_flag[0] = false;
                                     PairPackOutcome { payload: move payload_buffer, spans: move spans_buffer }
                                 },
-                                |buffer_lib|::BufferGrowOutcome::Ok { buffer as completed_body } -> {
+                                |buffer|::BufferGrowOutcome::Ok { buffer as completed_body } -> {
                                     let packed: PairPackOutcome = append_body_buffer_record(
                                         move payload_buffer,
                                         move spans_buffer,
@@ -386,7 +425,7 @@ machine append_staged_optimization_body(
                                         owner_name,
                                         ok_flag
                                     );
-                                    |buffer_lib|::buffer_close(move completed_body);
+                                    |buffer|::buffer_close(move completed_body);
                                     move packed
                                 }
                             }
@@ -398,15 +437,16 @@ machine append_staged_optimization_body(
     outcome
 
     machine append_body_buffer_record(
-        payload_buffer: |buffer_lib|::ByteBuffer,
-        spans_buffer: |buffer_lib|::ByteBuffer,
-        body_buffer: @|buffer_lib|::ByteBuffer,
+        payload_buffer: |buffer|::ByteBuffer,
+        spans_buffer: |buffer|::ByteBuffer,
+        body_buffer: @|buffer|::ByteBuffer,
         owner_name: @[u8],
         ok_flag: @mutable [bool8; 1]
     ) -> PairPackOutcome
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let storage: @[u8] = |pages|::as_slice::<u8>(@body_buffer.run);
         let body_length: u64 = body_buffer.length;
         let outcome: PairPackOutcome = match body_length <= storage.length {
@@ -426,7 +466,8 @@ public machine build_optimization_controls(
 ) -> OptimizationControlPack
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let call_statement: @[u8] = "Optimizations::enable(@mutable builder.optimizations, Optimization::ControlFlowCleanup);";
     let helper_source: @[u8] = "machine profile(builder:@mutable BuildPlan){ Optimizations::enable(@mutable builder.optimizations, Optimization::ControlFlowCleanup); }";
     let foreign_call: @[u8] = "Foreign::enable(@mutable builder.optimizations, Optimization::ControlFlowCleanup);";
@@ -437,8 +478,8 @@ public machine build_optimization_controls(
     let duplicate_calls: @[u8] = "Optimizations::enable(@mutable builder.optimizations, Optimization::ControlFlowCleanup); Optimizations::enable(@mutable builder.optimizations, Optimization::ControlFlowCleanup);";
 
     mutable ok_flag: [bool8; 1] = [true];
-    let payload_zero: |buffer_lib|::ByteBuffer = |helpers|::open_buffer_from_slice("");
-    let spans_zero: |buffer_lib|::ByteBuffer = |helpers|::open_buffer_from_slice("");
+    let payload_zero: |buffer|::ByteBuffer = |helpers|::open_buffer_from_slice("");
+    let spans_zero: |buffer|::ByteBuffer = |helpers|::open_buffer_from_slice("");
 
     let step_one: PairPackOutcome = append_control_case_record(move payload_zero, move spans_zero, successor_source, owner_name, @mutable ok_flag);
     let step_two: PairPackOutcome = append_staged_optimization_body(
@@ -559,7 +600,8 @@ public machine verify_optimization_observations(
     observation_bytes: @[u8],
     expected_mask: u32
 ) -> bool8
-    reaches none {
+    reaches none
+{
     let outcome: bool8 = match controls.valid && controls.case_count == OPTIMIZATION_CONTROL_COUNT {
         false -> false,
         true -> {
@@ -587,87 +629,130 @@ public machine verify_optimization_observations(
         requires spans_slice.length == OPTIMIZATION_CONTROL_COUNT * SPAN_RECORD_BYTES
         requires byte_offset <= observation_bytes.length
         reaches none
-        terminates by OPTIMIZATION_CONTROL_COUNT - case_index {
+        terminates by OPTIMIZATION_CONTROL_COUNT - case_index
+    {
         transition case_index == OPTIMIZATION_CONTROL_COUNT {
             true -> byte_offset == observation_bytes.length,
             false -> check_all_cases_advance(payload_slice, spans_slice, observation_bytes, expected_mask, case_index, byte_offset)
         }
 
-        machine check_all_cases_advance(payload_slice: @[u8], spans_slice: @[u8], observation_bytes: @[u8], expected_mask: u32, case_index: u64, byte_offset: u64) -> bool8
-        requires case_index <= OPTIMIZATION_CONTROL_COUNT
-        requires spans_slice.length == OPTIMIZATION_CONTROL_COUNT * SPAN_RECORD_BYTES
-        requires byte_offset <= observation_bytes.length
-        reaches none
-        terminates by OPTIMIZATION_CONTROL_COUNT - case_index
-            requires case_index != OPTIMIZATION_CONTROL_COUNT {
-                transition observation_bytes.length >= 20u64 && byte_offset <= observation_bytes.length - 20u64 {
-                    false -> false,
-                    true -> check_all_cases_step_2(payload_slice, spans_slice, observation_bytes, expected_mask, case_index, byte_offset)
+        machine check_all_cases_advance(
+            payload_slice: @[u8],
+            spans_slice: @[u8],
+            observation_bytes: @[u8],
+            expected_mask: u32,
+            case_index: u64,
+            byte_offset: u64
+        ) -> bool8
+            requires case_index <= OPTIMIZATION_CONTROL_COUNT
+            requires spans_slice.length == OPTIMIZATION_CONTROL_COUNT * SPAN_RECORD_BYTES
+            requires byte_offset <= observation_bytes.length
+            reaches none
+            terminates by OPTIMIZATION_CONTROL_COUNT - case_index
+            requires case_index != OPTIMIZATION_CONTROL_COUNT
+        {
+            transition observation_bytes.length >= 20u64 && byte_offset <= observation_bytes.length - 20u64 {
+                false -> false,
+                true -> check_all_cases_step_2(payload_slice, spans_slice, observation_bytes, expected_mask, case_index, byte_offset)
+            }
+
+            machine check_all_cases_step_2(
+                payload_slice: @[u8],
+                spans_slice: @[u8],
+                observation_bytes: @[u8],
+                expected_mask: u32,
+                case_index: u64,
+                byte_offset: u64
+            ) -> bool8
+                requires case_index <= OPTIMIZATION_CONTROL_COUNT
+                requires spans_slice.length == OPTIMIZATION_CONTROL_COUNT * SPAN_RECORD_BYTES
+                requires byte_offset <= observation_bytes.length
+                reaches none
+                terminates by OPTIMIZATION_CONTROL_COUNT - case_index
+                requires case_index != OPTIMIZATION_CONTROL_COUNT
+                requires observation_bytes.length >= 20u64 && byte_offset <= observation_bytes.length - 20u64
+            {
+                let accepted: u32 = read_u32_le_safe(observation_bytes, byte_offset);
+                let first_coordinate: i32 = read_i32_le_safe(observation_bytes, byte_offset + 12u64);
+                let tag_count: u64 = read_u32_le_safe(observation_bytes, byte_offset + 16u64) as u64;
+                let tags_offset: u64 = byte_offset + 20u64;
+                let max_tags: u64 = (observation_bytes.length - tags_offset) / 4u64;
+                let next_offset: u64 = tags_offset +| (tag_count *| 4u64);
+                transition tags_offset > observation_bytes.length || tag_count > max_tags || next_offset < tags_offset || next_offset > observation_bytes.length {
+                    true -> false,
+                    false ->
+                        check_all_cases_step_3(
+                            payload_slice,
+                            spans_slice,
+                            observation_bytes,
+                            expected_mask,
+                            case_index,
+                            byte_offset,
+                            next_offset,
+                            tags_offset,
+                            tag_count,
+                            first_coordinate,
+                            accepted
+                        )
                 }
 
-                machine check_all_cases_step_2(payload_slice: @[u8], spans_slice: @[u8], observation_bytes: @[u8], expected_mask: u32, case_index: u64, byte_offset: u64) -> bool8
-        requires case_index <= OPTIMIZATION_CONTROL_COUNT
-        requires spans_slice.length == OPTIMIZATION_CONTROL_COUNT * SPAN_RECORD_BYTES
-        requires byte_offset <= observation_bytes.length
-        reaches none
-        terminates by OPTIMIZATION_CONTROL_COUNT - case_index
-            requires case_index != OPTIMIZATION_CONTROL_COUNT
-                    requires observation_bytes.length >= 20u64 && byte_offset <= observation_bytes.length - 20u64 {
-                        let accepted: u32 = read_u32_le_safe(observation_bytes, byte_offset);
-                        let first_coordinate: i32 = read_i32_le_safe(observation_bytes, byte_offset + 12u64);
-                        let tag_count: u64 = read_u32_le_safe(observation_bytes, byte_offset + 16u64) as u64;
-                        let tags_offset: u64 = byte_offset + 20u64;
-                        let max_tags: u64 = (observation_bytes.length - tags_offset) / 4u64;
-                        let next_offset: u64 = tags_offset +| (tag_count *| 4u64);
-                        transition tags_offset > observation_bytes.length || tag_count > max_tags || next_offset < tags_offset || next_offset > observation_bytes.length {
-                            true -> false,
-                            false -> check_all_cases_step_3(payload_slice, spans_slice, observation_bytes, expected_mask, case_index, byte_offset, next_offset, tags_offset, tag_count, first_coordinate, accepted)
-                        }
-
-                        machine check_all_cases_step_3(payload_slice: @[u8], spans_slice: @[u8], observation_bytes: @[u8], expected_mask: u32, case_index: u64, byte_offset: u64, next_offset: u64, tags_offset: u64, tag_count: u64, first_coordinate: i32, accepted: u32) -> bool8
-        requires case_index <= OPTIMIZATION_CONTROL_COUNT
-        requires spans_slice.length == OPTIMIZATION_CONTROL_COUNT * SPAN_RECORD_BYTES
-        requires byte_offset <= observation_bytes.length
-        reaches none
-        terminates by OPTIMIZATION_CONTROL_COUNT - case_index
-            requires case_index != OPTIMIZATION_CONTROL_COUNT
-                    requires observation_bytes.length >= 20u64 && byte_offset <= observation_bytes.length - 20u64 {
-                                let span_offset: u64 = case_index * SPAN_RECORD_BYTES;
-                                let body_start: u64 = read_u64_le_safe(spans_slice, span_offset);
-                                let body_end: u64 = read_u64_le_safe(spans_slice, span_offset + 8u64);
-                                let coord_ok: bool8 = match tag_count == 0u64 {
-                                    true -> true,
-                                    false ->
-                                        match first_coordinate < 0i32 || body_end < body_start || body_end > payload_slice.length {
-                                            true -> false,
-                                            false -> {
-                                                let body_slice: @[u8] = @payload_slice[body_start..body_end];
-                                                let coord_u64: u64 = first_coordinate as u64;
-                                                let needle: @[u8] = "Optimizations";
-                                                coord_u64 <= body_slice.length && needle.length <= body_slice.length - coord_u64 && |buffer_lib|::bytes_equal(
-                                                    @body_slice[coord_u64..coord_u64 + needle.length],
-                                                    needle
-                                                )
-                                            }
-                                        }
-                                };
-                                let mask_outcome: TagMaskOutcome = compute_tag_mask(observation_bytes, tags_offset, 0u64, tag_count, 0u32);
-                                let case_ok: bool8 = mask_outcome.valid && coord_ok && check_case_expectation(
-                                    case_index,
-                                    accepted,
-                                    observation_bytes,
-                                    tags_offset,
-                                    tag_count,
-                                    mask_outcome.mask,
-                                    expected_mask
-                                );
-                                transition case_ok {
-                                    false -> false,
-                                    true -> check_all_cases(payload_slice, spans_slice, observation_bytes, expected_mask, case_index + 1u64, next_offset)
+                machine check_all_cases_step_3(
+                    payload_slice: @[u8],
+                    spans_slice: @[u8],
+                    observation_bytes: @[u8],
+                    expected_mask: u32,
+                    case_index: u64,
+                    byte_offset: u64,
+                    next_offset: u64,
+                    tags_offset: u64,
+                    tag_count: u64,
+                    first_coordinate: i32,
+                    accepted: u32
+                ) -> bool8
+                    requires case_index <= OPTIMIZATION_CONTROL_COUNT
+                    requires spans_slice.length == OPTIMIZATION_CONTROL_COUNT * SPAN_RECORD_BYTES
+                    requires byte_offset <= observation_bytes.length
+                    reaches none
+                    terminates by OPTIMIZATION_CONTROL_COUNT - case_index
+                    requires case_index != OPTIMIZATION_CONTROL_COUNT
+                    requires observation_bytes.length >= 20u64 && byte_offset <= observation_bytes.length - 20u64
+                {
+                    let span_offset: u64 = case_index * SPAN_RECORD_BYTES;
+                    let body_start: u64 = read_u64_le_safe(spans_slice, span_offset);
+                    let body_end: u64 = read_u64_le_safe(spans_slice, span_offset + 8u64);
+                    let coord_ok: bool8 = match tag_count == 0u64 {
+                        true -> true,
+                        false ->
+                            match first_coordinate < 0i32 || body_end < body_start || body_end > payload_slice.length {
+                                true -> false,
+                                false -> {
+                                    let body_slice: @[u8] = @payload_slice[body_start..body_end];
+                                    let coord_u64: u64 = first_coordinate as u64;
+                                    let needle: @[u8] = "Optimizations";
+                                    coord_u64 <= body_slice.length && needle.length <= body_slice.length - coord_u64 && |buffer|::bytes_equal(
+                                        @body_slice[coord_u64..coord_u64 + needle.length],
+                                        needle
+                                    )
                                 }
                             }
+                    };
+                    let mask_outcome: TagMaskOutcome = compute_tag_mask(observation_bytes, tags_offset, 0u64, tag_count, 0u32);
+                    let case_ok: bool8 = mask_outcome.valid && coord_ok && check_case_expectation(
+                        case_index,
+                        accepted,
+                        observation_bytes,
+                        tags_offset,
+                        tag_count,
+                        mask_outcome.mask,
+                        expected_mask
+                    );
+                    transition case_ok {
+                        false -> false,
+                        true -> check_all_cases(payload_slice, spans_slice, observation_bytes, expected_mask, case_index + 1u64, next_offset)
                     }
+                }
             }
+        }
     }
 
     machine compute_tag_mask(
@@ -680,36 +765,52 @@ public machine verify_optimization_observations(
         requires tag_index <= tag_count
         requires tag_cursor <= observation_bytes.length
         reaches none
-        terminates by tag_count - tag_index {
+        terminates by tag_count - tag_index
+    {
         transition tag_index == tag_count {
             true -> TagMaskOutcome { valid: true, mask: accumulated_mask },
-            false ->
-                compute_tag_mask_advance(observation_bytes, tag_cursor, tag_index, tag_count, accumulated_mask)
+            false -> compute_tag_mask_advance(observation_bytes, tag_cursor, tag_index, tag_count, accumulated_mask)
         }
 
-        machine compute_tag_mask_advance(observation_bytes: @[u8], tag_cursor: u64, tag_index: u64, tag_count: u64, accumulated_mask: u32) -> TagMaskOutcome
-        requires tag_index <= tag_count
-        requires tag_cursor <= observation_bytes.length
-        reaches none
-        terminates by tag_count - tag_index
-            requires tag_index != tag_count { transition observation_bytes.length >= 4u64 && tag_cursor <= observation_bytes.length - 4u64 {
-                    false -> TagMaskOutcome { valid: false, mask: accumulated_mask },
-                    true -> compute_tag_mask_step_2(observation_bytes, tag_cursor, tag_index, tag_count, accumulated_mask)
-                }
-
-            machine compute_tag_mask_step_2(observation_bytes: @[u8], tag_cursor: u64, tag_index: u64, tag_count: u64, accumulated_mask: u32) -> TagMaskOutcome
-        requires tag_index <= tag_count
-        requires tag_cursor <= observation_bytes.length
-        reaches none
-        terminates by tag_count - tag_index
+        machine compute_tag_mask_advance(
+            observation_bytes: @[u8],
+            tag_cursor: u64,
+            tag_index: u64,
+            tag_count: u64,
+            accumulated_mask: u32
+        ) -> TagMaskOutcome
+            requires tag_index <= tag_count
+            requires tag_cursor <= observation_bytes.length
+            reaches none
+            terminates by tag_count - tag_index
             requires tag_index != tag_count
-                requires observation_bytes.length >= 4u64 && tag_cursor <= observation_bytes.length - 4u64 {
-                        let tag_value: u32 = read_u32_le_safe(observation_bytes, tag_cursor);
-                        transition tag_value < 32u32 {
-                            false -> TagMaskOutcome { valid: false, mask: accumulated_mask },
-                            true -> compute_tag_mask(observation_bytes, tag_cursor + 4u64, tag_index + 1u64, tag_count, accumulated_mask | (1u32 << tag_value))
-                        }
-                    } }
+        {
+            transition observation_bytes.length >= 4u64 && tag_cursor <= observation_bytes.length - 4u64 {
+                false -> TagMaskOutcome { valid: false, mask: accumulated_mask },
+                true -> compute_tag_mask_step_2(observation_bytes, tag_cursor, tag_index, tag_count, accumulated_mask)
+            }
+
+            machine compute_tag_mask_step_2(
+                observation_bytes: @[u8],
+                tag_cursor: u64,
+                tag_index: u64,
+                tag_count: u64,
+                accumulated_mask: u32
+            ) -> TagMaskOutcome
+                requires tag_index <= tag_count
+                requires tag_cursor <= observation_bytes.length
+                reaches none
+                terminates by tag_count - tag_index
+                requires tag_index != tag_count
+                requires observation_bytes.length >= 4u64 && tag_cursor <= observation_bytes.length - 4u64
+            {
+                let tag_value: u32 = read_u32_le_safe(observation_bytes, tag_cursor);
+                transition tag_value < 32u32 {
+                    false -> TagMaskOutcome { valid: false, mask: accumulated_mask },
+                    true -> compute_tag_mask(observation_bytes, tag_cursor + 4u64, tag_index + 1u64, tag_count, accumulated_mask | (1u32 << tag_value))
+                }
+            }
+        }
     }
 
     machine check_case_expectation(
@@ -722,7 +823,8 @@ public machine verify_optimization_observations(
         expected_mask: u32
     ) -> bool8
         requires tags_offset <= observation_bytes.length
-        reaches none {
+        reaches none
+    {
         let single_tag_is_one: bool8 = tag_count == 1u64 && observation_bytes.length >= 4u64 && tags_offset <= observation_bytes.length - 4u64
             && read_u32_le_safe(observation_bytes, tags_offset) == 1u32;
         transition case_index {
@@ -737,7 +839,7 @@ public machine verify_optimization_observations(
 }
 
 machine push_group_expectation(
-    records_buffer: |buffer_lib|::ByteBuffer,
+    records_buffer: |buffer|::ByteBuffer,
     expected_accepted: u64,
     expected_count: u64,
     author_start: u64,
@@ -749,10 +851,11 @@ machine push_group_expectation(
     fixture_start: u64,
     fixture_length: u64,
     ok_flag: @mutable [bool8; 1]
-) -> |buffer_lib|::ByteBuffer
+) -> |buffer|::ByteBuffer
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let values: [u64; 10] = [
         expected_accepted,
         expected_count,
@@ -768,44 +871,58 @@ machine push_group_expectation(
     push_value_loop(move records_buffer, @values[..], 0u64, ok_flag)
 
     machine push_value_loop(
-        records_buffer: |buffer_lib|::ByteBuffer,
+        records_buffer: |buffer|::ByteBuffer,
         values: @[u64],
         value_index: u64,
         ok_flag: @mutable [bool8; 1]
-    ) -> |buffer_lib|::ByteBuffer
+    ) -> |buffer|::ByteBuffer
         requires value_index <= 10u64 && values.length == 10u64
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort
-        terminates by 10u64 - value_index {
+        terminates by 10u64 - value_index
+    {
         transition value_index == 10u64 {
             true -> move records_buffer,
-            false ->
-                push_value_loop_advance(move records_buffer, values, value_index, ok_flag)
+            false -> push_value_loop_advance(move records_buffer, values, value_index, ok_flag)
         }
 
-        machine push_value_loop_advance(records_buffer: |buffer_lib|::ByteBuffer, values: @[u64], value_index: u64, ok_flag: @mutable [bool8; 1]) -> |buffer_lib|::ByteBuffer
-        requires value_index <= 10u64 && values.length == 10u64
-        reaches |virtual_memory|::OsPageMemory
-        crashes? Trap
-        crashes? Abort
-        terminates by 10u64 - value_index
-            requires value_index != 10u64 { let selected_branch: |buffer_lib|::BufferGrowOutcome = push_u64_le(move records_buffer, values[value_index]);
+        machine push_value_loop_advance(
+            records_buffer: |buffer|::ByteBuffer,
+            values: @[u64],
+            value_index: u64,
+            ok_flag: @mutable [bool8; 1]
+        ) -> |buffer|::ByteBuffer
+            requires value_index <= 10u64 && values.length == 10u64
+            reaches |virtual_memory|::OsPageMemory
+            crashes? Trap
+            crashes? Abort
+            terminates by 10u64 - value_index
+            requires value_index != 10u64
+        {
+            let selected_branch: |buffer|::BufferGrowOutcome = push_u64_le(move records_buffer, values[value_index]);
             transition selected_branch {
-                    |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> push_value_loop_step_2(values, value_index, ok_flag, move kept),
-                    |buffer_lib|::BufferGrowOutcome::Ok { buffer as grown } -> push_value_loop(move grown, values, value_index + 1u64, ok_flag)
-                }
+                |buffer|::BufferGrowOutcome::Failed { buffer as kept } -> push_value_loop_step_2(values, value_index, ok_flag, move kept),
+                |buffer|::BufferGrowOutcome::Ok { buffer as grown } -> push_value_loop(move grown, values, value_index + 1u64, ok_flag)
+            }
 
-            machine push_value_loop_step_2(values: @[u64], value_index: u64, ok_flag: @mutable [bool8; 1], kept: |buffer_lib|::ByteBuffer) -> |buffer_lib|::ByteBuffer
-        requires value_index <= 10u64 && values.length == 10u64
-        reaches |virtual_memory|::OsPageMemory
-        crashes? Trap
-        crashes? Abort
-        terminates by 10u64 - value_index
-            requires value_index != 10u64 {
-                        ok_flag[0] = false;
-                        move kept
-                    } }
+            machine push_value_loop_step_2(
+                values: @[u64],
+                value_index: u64,
+                ok_flag: @mutable [bool8; 1],
+                kept: |buffer|::ByteBuffer
+            ) -> |buffer|::ByteBuffer
+                requires value_index <= 10u64 && values.length == 10u64
+                reaches |virtual_memory|::OsPageMemory
+                crashes? Trap
+                crashes? Abort
+                terminates by 10u64 - value_index
+                requires value_index != 10u64
+            {
+                ok_flag[0] = false;
+                move kept
+            }
+        }
     }
 }
 
@@ -814,7 +931,8 @@ public machine build_test_group_controls(
 ) -> TestGroupControlPack
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let stage_single: @[u8] = "use fixtures.omg as fix; machine build(builder:@mutable BuildPlan){_ = builder.tests.group::<|fix|::Checks::exercise>();} ";
     let stage_adapter: @[u8] = "use fixtures.omg as fix; machine build(builder:@mutable BuildPlan){configure(builder);} machine configure(builder:@mutable BuildPlan){_ = builder.tests.group::<|fix|::Checks::exercise, |fix|::with_fixture>();}";
     let stage_inactive: @[u8] = "use fixtures.omg as fix; machine build(builder:@mutable BuildPlan){} machine configure(builder:@mutable BuildPlan){_ = builder.tests.group::<|fix|::Checks::exercise, |fix|::with_fixture>();}";
@@ -825,9 +943,9 @@ public machine build_test_group_controls(
     let stage_value_operand: @[u8] = "use fixtures.omg as fix; machine build(builder:@mutable BuildPlan){_ = builder.tests.group::<42u8, |fix|::with_fixture>();} ";
 
     mutable ok_flag: [bool8; 1] = [true];
-    let payload_zero: |buffer_lib|::ByteBuffer = |helpers|::open_buffer_from_slice("");
-    let spans_zero: |buffer_lib|::ByteBuffer = |helpers|::open_buffer_from_slice("");
-    let records_zero: |buffer_lib|::ByteBuffer = |helpers|::open_buffer_from_slice("");
+    let payload_zero: |buffer|::ByteBuffer = |helpers|::open_buffer_from_slice("");
+    let spans_zero: |buffer|::ByteBuffer = |helpers|::open_buffer_from_slice("");
+    let records_zero: |buffer|::ByteBuffer = |helpers|::open_buffer_from_slice("");
 
     let step_one: PairPackOutcome = append_control_case_record(move payload_zero, move spans_zero, stage_single, owner_name, @mutable ok_flag);
     let step_two: PairPackOutcome = append_control_case_record(move step_one.payload, move step_one.spans, stage_adapter, owner_name, @mutable ok_flag);
@@ -852,7 +970,7 @@ public machine build_test_group_controls(
 
     // Offsets are within each case's `stage_*` source string literal:
     // single: author="build" (34..39), op="builder.tests.group::<|fix|::Checks::exercise>()" (69..117), req="|fix|::Checks::exercise" (91..114)
-    let record_one: |buffer_lib|::ByteBuffer = push_group_expectation(
+    let record_one: |buffer|::ByteBuffer = push_group_expectation(
         move records_zero,
         1u64,
         1u64,
@@ -867,7 +985,7 @@ public machine build_test_group_controls(
         @mutable ok_flag
     );
     // adapter: author="configure" (96..105), op="builder.tests.group::<|fix|::Checks::exercise, |fix|::with_fixture>()" (139..207), req="|fix|::Checks::exercise" (161..184), fixture="|fix|::with_fixture" (186..204)
-    let record_two: |buffer_lib|::ByteBuffer = push_group_expectation(
+    let record_two: |buffer|::ByteBuffer = push_group_expectation(
         move record_one,
         1u64,
         1u64,
@@ -881,7 +999,7 @@ public machine build_test_group_controls(
         18u64,
         @mutable ok_flag
     );
-    let record_three: |buffer_lib|::ByteBuffer = push_group_expectation(
+    let record_three: |buffer|::ByteBuffer = push_group_expectation(
         move record_two,
         1u64,
         0u64,
@@ -895,7 +1013,7 @@ public machine build_test_group_controls(
         0u64,
         @mutable ok_flag
     );
-    let record_four: |buffer_lib|::ByteBuffer = push_group_expectation(
+    let record_four: |buffer|::ByteBuffer = push_group_expectation(
         move record_three,
         0u64,
         0u64,
@@ -909,7 +1027,7 @@ public machine build_test_group_controls(
         0u64,
         @mutable ok_flag
     );
-    let record_five: |buffer_lib|::ByteBuffer = push_group_expectation(
+    let record_five: |buffer|::ByteBuffer = push_group_expectation(
         move record_four,
         0u64,
         0u64,
@@ -923,7 +1041,7 @@ public machine build_test_group_controls(
         0u64,
         @mutable ok_flag
     );
-    let record_six: |buffer_lib|::ByteBuffer = push_group_expectation(
+    let record_six: |buffer|::ByteBuffer = push_group_expectation(
         move record_five,
         0u64,
         0u64,
@@ -937,7 +1055,7 @@ public machine build_test_group_controls(
         0u64,
         @mutable ok_flag
     );
-    let record_seven: |buffer_lib|::ByteBuffer = push_group_expectation(
+    let record_seven: |buffer|::ByteBuffer = push_group_expectation(
         move record_six,
         0u64,
         0u64,
@@ -951,7 +1069,7 @@ public machine build_test_group_controls(
         0u64,
         @mutable ok_flag
     );
-    let record_eight: |buffer_lib|::ByteBuffer = push_group_expectation(
+    let record_eight: |buffer|::ByteBuffer = push_group_expectation(
         move record_seven,
         0u64,
         0u64,
@@ -979,7 +1097,8 @@ public machine verify_test_group_observations(
     controls: @TestGroupControlPack,
     observation_bytes: @[u8]
 ) -> bool8
-    reaches none {
+    reaches none
+{
     let outcome: bool8 = match controls.valid && controls.case_count == TEST_GROUP_CONTROL_COUNT {
         false -> false,
         true -> {
@@ -1019,138 +1138,252 @@ public machine verify_test_group_observations(
         requires records_slice.length == TEST_GROUP_CONTROL_COUNT * GROUP_META_RECORD_BYTES
         requires byte_offset <= observation_bytes.length
         reaches none
-        terminates by TEST_GROUP_CONTROL_COUNT - case_index {
+        terminates by TEST_GROUP_CONTROL_COUNT - case_index
+    {
         transition case_index == TEST_GROUP_CONTROL_COUNT {
             true -> byte_offset == observation_bytes.length,
             false -> check_group_loop_advance(payload_slice, spans_slice, records_slice, observation_bytes, case_index, byte_offset)
         }
 
-        machine check_group_loop_advance(payload_slice: @[u8], spans_slice: @[u8], records_slice: @[u8], observation_bytes: @[u8], case_index: u64, byte_offset: u64) -> bool8
-        requires case_index <= TEST_GROUP_CONTROL_COUNT
-        requires spans_slice.length == TEST_GROUP_CONTROL_COUNT * SPAN_RECORD_BYTES
-        requires records_slice.length == TEST_GROUP_CONTROL_COUNT * GROUP_META_RECORD_BYTES
-        requires byte_offset <= observation_bytes.length
-        reaches none
-        terminates by TEST_GROUP_CONTROL_COUNT - case_index
-            requires case_index != TEST_GROUP_CONTROL_COUNT {
-                transition observation_bytes.length >= 8u64 && byte_offset <= observation_bytes.length - 8u64 {
+        machine check_group_loop_advance(
+            payload_slice: @[u8],
+            spans_slice: @[u8],
+            records_slice: @[u8],
+            observation_bytes: @[u8],
+            case_index: u64,
+            byte_offset: u64
+        ) -> bool8
+            requires case_index <= TEST_GROUP_CONTROL_COUNT
+            requires spans_slice.length == TEST_GROUP_CONTROL_COUNT * SPAN_RECORD_BYTES
+            requires records_slice.length == TEST_GROUP_CONTROL_COUNT * GROUP_META_RECORD_BYTES
+            requires byte_offset <= observation_bytes.length
+            reaches none
+            terminates by TEST_GROUP_CONTROL_COUNT - case_index
+            requires case_index != TEST_GROUP_CONTROL_COUNT
+        {
+            transition observation_bytes.length >= 8u64 && byte_offset <= observation_bytes.length - 8u64 {
+                false -> false,
+                true -> check_group_loop_step_2(payload_slice, spans_slice, records_slice, observation_bytes, case_index, byte_offset)
+            }
+
+            machine check_group_loop_step_2(
+                payload_slice: @[u8],
+                spans_slice: @[u8],
+                records_slice: @[u8],
+                observation_bytes: @[u8],
+                case_index: u64,
+                byte_offset: u64
+            ) -> bool8
+                requires case_index <= TEST_GROUP_CONTROL_COUNT
+                requires spans_slice.length == TEST_GROUP_CONTROL_COUNT * SPAN_RECORD_BYTES
+                requires records_slice.length == TEST_GROUP_CONTROL_COUNT * GROUP_META_RECORD_BYTES
+                requires byte_offset <= observation_bytes.length
+                reaches none
+                terminates by TEST_GROUP_CONTROL_COUNT - case_index
+                requires case_index != TEST_GROUP_CONTROL_COUNT
+                requires observation_bytes.length >= 8u64 && byte_offset <= observation_bytes.length - 8u64
+            {
+                let accepted: u32 = read_u32_le_safe(observation_bytes, byte_offset);
+                let reg_count: u32 = read_u32_le_safe(observation_bytes, byte_offset + 4u64);
+                let record_offset: u64 = case_index * GROUP_META_RECORD_BYTES;
+                let expect_accepted: u64 = read_u64_le_safe(records_slice, record_offset);
+                let expect_count: u64 = read_u64_le_safe(records_slice, record_offset + 8u64);
+                let accepted_matches: bool8 = match expect_accepted == 1u64 {
+                    true -> accepted != 0u32,
+                    false -> accepted == 0u32
+                };
+                transition accepted_matches && (reg_count as u64) == expect_count {
                     false -> false,
-                    true -> check_group_loop_step_2(payload_slice, spans_slice, records_slice, observation_bytes, case_index, byte_offset)
+                    true ->
+                        check_group_loop_step_3(
+                            payload_slice,
+                            spans_slice,
+                            records_slice,
+                            observation_bytes,
+                            case_index,
+                            byte_offset,
+                            accepted_matches,
+                            expect_count,
+                            record_offset,
+                            reg_count
+                        )
                 }
 
-                machine check_group_loop_step_2(payload_slice: @[u8], spans_slice: @[u8], records_slice: @[u8], observation_bytes: @[u8], case_index: u64, byte_offset: u64) -> bool8
-        requires case_index <= TEST_GROUP_CONTROL_COUNT
-        requires spans_slice.length == TEST_GROUP_CONTROL_COUNT * SPAN_RECORD_BYTES
-        requires records_slice.length == TEST_GROUP_CONTROL_COUNT * GROUP_META_RECORD_BYTES
-        requires byte_offset <= observation_bytes.length
-        reaches none
-        terminates by TEST_GROUP_CONTROL_COUNT - case_index
-            requires case_index != TEST_GROUP_CONTROL_COUNT
-                    requires observation_bytes.length >= 8u64 && byte_offset <= observation_bytes.length - 8u64 {
-                        let accepted: u32 = read_u32_le_safe(observation_bytes, byte_offset);
-                        let reg_count: u32 = read_u32_le_safe(observation_bytes, byte_offset + 4u64);
-                        let record_offset: u64 = case_index * GROUP_META_RECORD_BYTES;
-                        let expect_accepted: u64 = read_u64_le_safe(records_slice, record_offset);
-                        let expect_count: u64 = read_u64_le_safe(records_slice, record_offset + 8u64);
-                        let accepted_matches: bool8 = match expect_accepted == 1u64 {
-                            true -> accepted != 0u32,
-                            false -> accepted == 0u32
-                        };
-                        transition accepted_matches && (reg_count as u64) == expect_count {
+                machine check_group_loop_step_3(
+                    payload_slice: @[u8],
+                    spans_slice: @[u8],
+                    records_slice: @[u8],
+                    observation_bytes: @[u8],
+                    case_index: u64,
+                    byte_offset: u64,
+                    accepted_matches: bool8,
+                    expect_count: u64,
+                    record_offset: u64,
+                    reg_count: u32
+                ) -> bool8
+                    requires case_index <= TEST_GROUP_CONTROL_COUNT
+                    requires spans_slice.length == TEST_GROUP_CONTROL_COUNT * SPAN_RECORD_BYTES
+                    requires records_slice.length == TEST_GROUP_CONTROL_COUNT * GROUP_META_RECORD_BYTES
+                    requires byte_offset <= observation_bytes.length
+                    reaches none
+                    terminates by TEST_GROUP_CONTROL_COUNT - case_index
+                    requires case_index != TEST_GROUP_CONTROL_COUNT
+                    requires observation_bytes.length >= 8u64 && byte_offset <= observation_bytes.length - 8u64
+                    requires accepted_matches && (reg_count as u64) == expect_count
+                {
+                    transition reg_count == 0u32 {
+                        true -> check_group_loop(payload_slice, spans_slice, records_slice, observation_bytes, case_index + 1u64, byte_offset + 8u64),
+                        false ->
+                            check_group_loop_step_4(
+                                payload_slice,
+                                spans_slice,
+                                records_slice,
+                                observation_bytes,
+                                case_index,
+                                byte_offset,
+                                accepted_matches,
+                                expect_count,
+                                record_offset,
+                                reg_count
+                            )
+                    }
+
+                    machine check_group_loop_step_4(
+                        payload_slice: @[u8],
+                        spans_slice: @[u8],
+                        records_slice: @[u8],
+                        observation_bytes: @[u8],
+                        case_index: u64,
+                        byte_offset: u64,
+                        accepted_matches: bool8,
+                        expect_count: u64,
+                        record_offset: u64,
+                        reg_count: u32
+                    ) -> bool8
+                        requires case_index <= TEST_GROUP_CONTROL_COUNT
+                        requires spans_slice.length == TEST_GROUP_CONTROL_COUNT * SPAN_RECORD_BYTES
+                        requires records_slice.length == TEST_GROUP_CONTROL_COUNT * GROUP_META_RECORD_BYTES
+                        requires byte_offset <= observation_bytes.length
+                        reaches none
+                        terminates by TEST_GROUP_CONTROL_COUNT - case_index
+                        requires case_index != TEST_GROUP_CONTROL_COUNT
+                        requires observation_bytes.length >= 8u64 && byte_offset <= observation_bytes.length - 8u64
+                        requires accepted_matches && (reg_count as u64) == expect_count
+                        requires reg_count > 0u32
+                    {
+                        let coords_offset: u64 = byte_offset + 8u64;
+                        transition observation_bytes.length >= 32u64 && coords_offset <= observation_bytes.length - 32u64 {
                             false -> false,
                             true ->
-                                check_group_loop_step_3(payload_slice, spans_slice, records_slice, observation_bytes, case_index, byte_offset, accepted_matches, expect_count, record_offset, reg_count)
+                                check_group_loop_step_5(
+                                    payload_slice,
+                                    spans_slice,
+                                    records_slice,
+                                    observation_bytes,
+                                    case_index,
+                                    byte_offset,
+                                    accepted_matches,
+                                    expect_count,
+                                    record_offset,
+                                    reg_count,
+                                    coords_offset
+                                )
                         }
 
-                        machine check_group_loop_step_3(payload_slice: @[u8], spans_slice: @[u8], records_slice: @[u8], observation_bytes: @[u8], case_index: u64, byte_offset: u64, accepted_matches: bool8, expect_count: u64, record_offset: u64, reg_count: u32) -> bool8
-        requires case_index <= TEST_GROUP_CONTROL_COUNT
-        requires spans_slice.length == TEST_GROUP_CONTROL_COUNT * SPAN_RECORD_BYTES
-        requires records_slice.length == TEST_GROUP_CONTROL_COUNT * GROUP_META_RECORD_BYTES
-        requires byte_offset <= observation_bytes.length
-        reaches none
-        terminates by TEST_GROUP_CONTROL_COUNT - case_index
-            requires case_index != TEST_GROUP_CONTROL_COUNT
-                    requires observation_bytes.length >= 8u64 && byte_offset <= observation_bytes.length - 8u64
-                            requires accepted_matches && (reg_count as u64) == expect_count { transition reg_count == 0u32 {
+                        machine check_group_loop_step_5(
+                            payload_slice: @[u8],
+                            spans_slice: @[u8],
+                            records_slice: @[u8],
+                            observation_bytes: @[u8],
+                            case_index: u64,
+                            byte_offset: u64,
+                            accepted_matches: bool8,
+                            expect_count: u64,
+                            record_offset: u64,
+                            reg_count: u32,
+                            coords_offset: u64
+                        ) -> bool8
+                            requires case_index <= TEST_GROUP_CONTROL_COUNT
+                            requires spans_slice.length == TEST_GROUP_CONTROL_COUNT * SPAN_RECORD_BYTES
+                            requires records_slice.length == TEST_GROUP_CONTROL_COUNT * GROUP_META_RECORD_BYTES
+                            requires byte_offset <= observation_bytes.length
+                            reaches none
+                            terminates by TEST_GROUP_CONTROL_COUNT - case_index
+                            requires case_index != TEST_GROUP_CONTROL_COUNT
+                            requires observation_bytes.length >= 8u64 && byte_offset <= observation_bytes.length - 8u64
+                            requires accepted_matches && (reg_count as u64) == expect_count
+                            requires reg_count > 0u32
+                            requires observation_bytes.length >= 32u64 && coords_offset <= observation_bytes.length - 32u64
+                        {
+                            let span_offset: u64 = case_index * SPAN_RECORD_BYTES;
+                            let body_start: u64 = read_u64_le_safe(spans_slice, span_offset);
+                            let body_end: u64 = read_u64_le_safe(spans_slice, span_offset + 8u64);
+                            transition body_end < body_start || body_end > payload_slice.length {
+                                true -> false,
+                                false ->
+                                    check_group_loop_step_6(
+                                        payload_slice,
+                                        spans_slice,
+                                        records_slice,
+                                        observation_bytes,
+                                        case_index,
+                                        byte_offset,
+                                        accepted_matches,
+                                        expect_count,
+                                        record_offset,
+                                        reg_count,
+                                        coords_offset,
+                                        body_end,
+                                        body_start
+                                    )
+                            }
+
+                            machine check_group_loop_step_6(
+                                payload_slice: @[u8],
+                                spans_slice: @[u8],
+                                records_slice: @[u8],
+                                observation_bytes: @[u8],
+                                case_index: u64,
+                                byte_offset: u64,
+                                accepted_matches: bool8,
+                                expect_count: u64,
+                                record_offset: u64,
+                                reg_count: u32,
+                                coords_offset: u64,
+                                body_end: u64,
+                                body_start: u64
+                            ) -> bool8
+                                requires case_index <= TEST_GROUP_CONTROL_COUNT
+                                requires spans_slice.length == TEST_GROUP_CONTROL_COUNT * SPAN_RECORD_BYTES
+                                requires records_slice.length == TEST_GROUP_CONTROL_COUNT * GROUP_META_RECORD_BYTES
+                                requires byte_offset <= observation_bytes.length
+                                reaches none
+                                terminates by TEST_GROUP_CONTROL_COUNT - case_index
+                                requires case_index != TEST_GROUP_CONTROL_COUNT
+                                requires observation_bytes.length >= 8u64 && byte_offset <= observation_bytes.length - 8u64
+                                requires accepted_matches && (reg_count as u64) == expect_count
+                                requires reg_count > 0u32
+                                requires observation_bytes.length >= 32u64 && coords_offset <= observation_bytes.length - 32u64
+                            {
+                                let body_slice: @[u8] = @payload_slice[body_start..body_end];
+                                let spans_ok: bool8 = check_four_operand_spans(
+                                    body_slice,
+                                    records_slice,
+                                    record_offset + 16u64,
+                                    observation_bytes,
+                                    coords_offset
+                                );
+                                transition spans_ok {
+                                    false -> false,
                                     true ->
-                                        check_group_loop(payload_slice, spans_slice, records_slice, observation_bytes, case_index + 1u64, byte_offset + 8u64),
-                                    false -> check_group_loop_step_4(payload_slice, spans_slice, records_slice, observation_bytes, case_index, byte_offset, accepted_matches, expect_count, record_offset, reg_count)
+                                        check_group_loop(payload_slice, spans_slice, records_slice, observation_bytes, case_index + 1u64, coords_offset + 32u64)
                                 }
-
-                            machine check_group_loop_step_4(payload_slice: @[u8], spans_slice: @[u8], records_slice: @[u8], observation_bytes: @[u8], case_index: u64, byte_offset: u64, accepted_matches: bool8, expect_count: u64, record_offset: u64, reg_count: u32) -> bool8
-        requires case_index <= TEST_GROUP_CONTROL_COUNT
-        requires spans_slice.length == TEST_GROUP_CONTROL_COUNT * SPAN_RECORD_BYTES
-        requires records_slice.length == TEST_GROUP_CONTROL_COUNT * GROUP_META_RECORD_BYTES
-        requires byte_offset <= observation_bytes.length
-        reaches none
-        terminates by TEST_GROUP_CONTROL_COUNT - case_index
-            requires case_index != TEST_GROUP_CONTROL_COUNT
-                    requires observation_bytes.length >= 8u64 && byte_offset <= observation_bytes.length - 8u64
-                            requires accepted_matches && (reg_count as u64) == expect_count
-                                requires reg_count > 0u32 {
-                                        let coords_offset: u64 = byte_offset + 8u64;
-                                        transition observation_bytes.length >= 32u64 && coords_offset <= observation_bytes.length - 32u64 {
-                                            false -> false,
-                                            true -> check_group_loop_step_5(payload_slice, spans_slice, records_slice, observation_bytes, case_index, byte_offset, accepted_matches, expect_count, record_offset, reg_count, coords_offset)
-                                        }
-
-                                        machine check_group_loop_step_5(payload_slice: @[u8], spans_slice: @[u8], records_slice: @[u8], observation_bytes: @[u8], case_index: u64, byte_offset: u64, accepted_matches: bool8, expect_count: u64, record_offset: u64, reg_count: u32, coords_offset: u64) -> bool8
-        requires case_index <= TEST_GROUP_CONTROL_COUNT
-        requires spans_slice.length == TEST_GROUP_CONTROL_COUNT * SPAN_RECORD_BYTES
-        requires records_slice.length == TEST_GROUP_CONTROL_COUNT * GROUP_META_RECORD_BYTES
-        requires byte_offset <= observation_bytes.length
-        reaches none
-        terminates by TEST_GROUP_CONTROL_COUNT - case_index
-            requires case_index != TEST_GROUP_CONTROL_COUNT
-                    requires observation_bytes.length >= 8u64 && byte_offset <= observation_bytes.length - 8u64
-                            requires accepted_matches && (reg_count as u64) == expect_count
-                                requires reg_count > 0u32
-                                            requires observation_bytes.length >= 32u64 && coords_offset <= observation_bytes.length - 32u64 {
-                                                let span_offset: u64 = case_index * SPAN_RECORD_BYTES;
-                                                let body_start: u64 = read_u64_le_safe(spans_slice, span_offset);
-                                                let body_end: u64 = read_u64_le_safe(spans_slice, span_offset + 8u64);
-                                                transition body_end < body_start || body_end > payload_slice.length {
-                                                    true -> false,
-                                                    false -> check_group_loop_step_6(payload_slice, spans_slice, records_slice, observation_bytes, case_index, byte_offset, accepted_matches, expect_count, record_offset, reg_count, coords_offset, body_end, body_start)
-                                                }
-
-                                                machine check_group_loop_step_6(payload_slice: @[u8], spans_slice: @[u8], records_slice: @[u8], observation_bytes: @[u8], case_index: u64, byte_offset: u64, accepted_matches: bool8, expect_count: u64, record_offset: u64, reg_count: u32, coords_offset: u64, body_end: u64, body_start: u64) -> bool8
-        requires case_index <= TEST_GROUP_CONTROL_COUNT
-        requires spans_slice.length == TEST_GROUP_CONTROL_COUNT * SPAN_RECORD_BYTES
-        requires records_slice.length == TEST_GROUP_CONTROL_COUNT * GROUP_META_RECORD_BYTES
-        requires byte_offset <= observation_bytes.length
-        reaches none
-        terminates by TEST_GROUP_CONTROL_COUNT - case_index
-            requires case_index != TEST_GROUP_CONTROL_COUNT
-                    requires observation_bytes.length >= 8u64 && byte_offset <= observation_bytes.length - 8u64
-                            requires accepted_matches && (reg_count as u64) == expect_count
-                                requires reg_count > 0u32
-                                            requires observation_bytes.length >= 32u64 && coords_offset <= observation_bytes.length - 32u64 {
-                                                        let body_slice: @[u8] = @payload_slice[body_start..body_end];
-                                                        let spans_ok: bool8 = check_four_operand_spans(
-                                                            body_slice,
-                                                            records_slice,
-                                                            record_offset + 16u64,
-                                                            observation_bytes,
-                                                            coords_offset
-                                                        );
-                                                        transition spans_ok {
-                                                            false -> false,
-                                                            true ->
-                                                                check_group_loop(
-                                                                    payload_slice,
-                                                                    spans_slice,
-                                                                    records_slice,
-                                                                    observation_bytes,
-                                                                    case_index + 1u64,
-                                                                    coords_offset + 32u64
-                                                                )
-                                                        }
-                                                    }
-                                            }
-                                    } }
+                            }
+                        }
                     }
+                }
             }
+        }
     }
 
     machine check_four_operand_spans(
@@ -1162,7 +1395,8 @@ public machine verify_test_group_observations(
     ) -> bool8
         requires records_slice.length >= 64u64 && expect_cursor <= records_slice.length - 64u64
         requires observation_bytes.length >= 32u64 && coords_cursor <= observation_bytes.length - 32u64
-        reaches none {
+        reaches none
+    {
         check_operand_at(body_slice, records_slice, expect_cursor, observation_bytes, coords_cursor, 0u64)
 
         machine check_operand_at(
@@ -1177,61 +1411,70 @@ public machine verify_test_group_observations(
             requires expect_cursor <= records_slice.length
             requires coords_cursor <= observation_bytes.length
             reaches none
-            terminates by 4u64 - operand_index {
+            terminates by 4u64 - operand_index
+        {
             transition operand_index == 4u64 {
                 true -> true,
                 false -> check_operand_at_advance(body_slice, records_slice, expect_cursor, observation_bytes, coords_cursor, operand_index)
             }
 
-            machine check_operand_at_advance(body_slice: @[u8], records_slice: @[u8], expect_cursor: u64, observation_bytes: @[u8], coords_cursor: u64, operand_index: u64) -> bool8
-            requires operand_index <= 4u64
-            requires expect_cursor <= records_slice.length
-            requires coords_cursor <= observation_bytes.length
-            reaches none
-            terminates by 4u64 - operand_index
-                requires operand_index != 4u64 {
-                    transition records_slice.length >= 16u64 && expect_cursor <= records_slice.length - 16u64 && observation_bytes.length >= 8u64
-                            && coords_cursor <= observation_bytes.length - 8u64 {
-                        false -> false,
-                        true -> check_operand_at_step_2(body_slice, records_slice, expect_cursor, observation_bytes, coords_cursor, operand_index)
-                    }
-
-                    machine check_operand_at_step_2(body_slice: @[u8], records_slice: @[u8], expect_cursor: u64, observation_bytes: @[u8], coords_cursor: u64, operand_index: u64) -> bool8
-            requires operand_index <= 4u64
-            requires expect_cursor <= records_slice.length
-            requires coords_cursor <= observation_bytes.length
-            reaches none
-            terminates by 4u64 - operand_index
+            machine check_operand_at_advance(
+                body_slice: @[u8],
+                records_slice: @[u8],
+                expect_cursor: u64,
+                observation_bytes: @[u8],
+                coords_cursor: u64,
+                operand_index: u64
+            ) -> bool8
+                requires operand_index <= 4u64
+                requires expect_cursor <= records_slice.length
+                requires coords_cursor <= observation_bytes.length
+                reaches none
+                terminates by 4u64 - operand_index
                 requires operand_index != 4u64
-                        requires records_slice.length >= 16u64 && expect_cursor <= records_slice.length - 16u64 && observation_bytes.length >= 8u64
-                            && coords_cursor <= observation_bytes.length - 8u64 {
-                            let actual_start: u64 = read_u32_le_safe(observation_bytes, coords_cursor) as u64;
-                            let actual_end: u64 = read_u32_le_safe(observation_bytes, coords_cursor + 4u64) as u64;
-                            let expect_start: u64 = read_u64_le_safe(records_slice, expect_cursor);
-                            let expect_length: u64 = read_u64_le_safe(records_slice, expect_cursor + 8u64);
-                            let matched: bool8 = match expect_length == 0u64 {
-                                true -> actual_start == 0u64 && actual_end == 0u64,
-                                false ->
-                                    actual_start < actual_end && actual_end <= body_slice.length && expect_start <= body_slice.length && expect_length <= body_slice.length - expect_start
-                                        && |buffer_lib|::bytes_equal(
-                                        @body_slice[actual_start..actual_end],
-                                        @body_slice[expect_start..expect_start + expect_length]
-                                    )
-                            };
-                            transition matched {
-                                false -> false,
-                                true ->
-                                    check_operand_at(
-                                        body_slice,
-                                        records_slice,
-                                        expect_cursor + 16u64,
-                                        observation_bytes,
-                                        coords_cursor + 8u64,
-                                        operand_index + 1u64
-                                    )
-                            }
-                        }
+            {
+                transition records_slice.length >= 16u64 && expect_cursor <= records_slice.length - 16u64 && observation_bytes.length >= 8u64
+                        && coords_cursor <= observation_bytes.length - 8u64 {
+                    false -> false,
+                    true -> check_operand_at_step_2(body_slice, records_slice, expect_cursor, observation_bytes, coords_cursor, operand_index)
                 }
+
+                machine check_operand_at_step_2(
+                    body_slice: @[u8],
+                    records_slice: @[u8],
+                    expect_cursor: u64,
+                    observation_bytes: @[u8],
+                    coords_cursor: u64,
+                    operand_index: u64
+                ) -> bool8
+                    requires operand_index <= 4u64
+                    requires expect_cursor <= records_slice.length
+                    requires coords_cursor <= observation_bytes.length
+                    reaches none
+                    terminates by 4u64 - operand_index
+                    requires operand_index != 4u64
+                    requires records_slice.length >= 16u64
+                        && expect_cursor <= records_slice.length - 16u64
+                        && observation_bytes.length >= 8u64
+                        && coords_cursor <= observation_bytes.length - 8u64
+                {
+                    let actual_start: u64 = read_u32_le_safe(observation_bytes, coords_cursor) as u64;
+                    let actual_end: u64 = read_u32_le_safe(observation_bytes, coords_cursor + 4u64) as u64;
+                    let expect_start: u64 = read_u64_le_safe(records_slice, expect_cursor);
+                    let expect_length: u64 = read_u64_le_safe(records_slice, expect_cursor + 8u64);
+                    let matched: bool8 = match expect_length == 0u64 {
+                        true -> actual_start == 0u64 && actual_end == 0u64,
+                        false ->
+                            actual_start < actual_end && actual_end <= body_slice.length && expect_start <= body_slice.length && expect_length <= body_slice.length - expect_start
+                                && |buffer|::bytes_equal(@body_slice[actual_start..actual_end], @body_slice[expect_start..expect_start + expect_length])
+                    };
+                    transition matched {
+                        false -> false,
+                        true ->
+                            check_operand_at(body_slice, records_slice, expect_cursor + 16u64, observation_bytes, coords_cursor + 8u64, operand_index + 1u64)
+                    }
+                }
+            }
         }
     }
 }

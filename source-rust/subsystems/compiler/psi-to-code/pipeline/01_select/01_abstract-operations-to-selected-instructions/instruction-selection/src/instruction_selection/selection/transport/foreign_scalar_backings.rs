@@ -856,9 +856,9 @@ mod coordinate_bucket_tests {
 
     fn call_helper_instruction(
         callee: semantic_vocabulary::MachineId,
-        arg_place: semantic_vocabulary::PlaceId,
-        arg_type: semantic_vocabulary::StructuralTypeId,
-        arg_byte_size: u32,
+        argument_place: semantic_vocabulary::PlaceId,
+        argument_type: semantic_vocabulary::StructuralTypeId,
+        argument_byte_size: u32,
     ) -> legalized_operations::LegalizedScalarInstruction {
         use calling_conventions::{CallSignature, CallingPolicy, ValueShape};
         use legalized_operations::{
@@ -889,16 +889,22 @@ mod coordinate_bucket_tests {
                 target: NativeCallTarget::Machine(callee),
                 call_plan,
                 arguments: vec![LegalizedScalarArgument::Structural {
-                    semantic: StructuralArgument::whole(arg_place, StructuralAccess::SharedBorrow),
+                    semantic: StructuralArgument::whole(
+                        argument_place,
+                        StructuralAccess::SharedBorrow,
+                    ),
                     target: TargetStructuralArgument {
                         derivation: target_vocabulary::StructuralArgumentDerivation::WholeBorrow,
                         opened_referent: None,
-                        place: arg_place,
+                        place: argument_place,
                         access: StructuralAccess::SharedBorrow,
                         path: Vec::new().into(),
-                        root_structural_type: arg_type,
-                        structural_type: arg_type,
-                        shape: ValueShape::borrowed_reference(arg_byte_size, arg_byte_size as u16),
+                        root_structural_type: argument_type,
+                        structural_type: argument_type,
+                        shape: ValueShape::borrowed_reference(
+                            argument_byte_size,
+                            argument_byte_size as u16,
+                        ),
                         source_byte_offset: 0,
                         fixed_array_length: None,
                         element_stride: None,
@@ -930,7 +936,7 @@ mod coordinate_bucket_tests {
     fn simple_function(
         machine: semantic_vocabulary::MachineId,
         declarations: &[terminal_psi::StructuralTypeDeclaration],
-        param_type: Option<semantic_vocabulary::StructuralTypeId>,
+        parameter_type: Option<semantic_vocabulary::StructuralTypeId>,
         local_type: Option<semantic_vocabulary::StructuralTypeId>,
         instructions: Vec<legalized_operations::LegalizedScalarInstruction>,
     ) -> legalized_operations::LegalizedScalarFunction {
@@ -948,7 +954,7 @@ mod coordinate_bucket_tests {
         let call_plan = calling_conventions::evaluate_call_plan(
             CallingPolicy::SystemVAMD64,
             &CallSignature {
-                parameters: if param_type.is_some() {
+                parameters: if parameter_type.is_some() {
                     vec![ValueShape::integer(8, 8)]
                 } else {
                     Vec::new()
@@ -959,7 +965,7 @@ mod coordinate_bucket_tests {
         .unwrap();
         let mut parameters = Vec::new();
         let mut structural_places = Vec::new();
-        if let Some(ty) = param_type {
+        if let Some(ty) = parameter_type {
             let place = PlaceId::new(1).unwrap();
             parameters.push(LegalizedCallUnitParameter {
                 semantic: StructuralParameterDeclaration {
@@ -1142,7 +1148,7 @@ ownership: Vec::new().into(),
                 invocations: Vec::new(),
                 inputs: Vec::new(),
             };
-        let param_arg =
+        let parameter_argument =
             StructuralArgument::whole(PlaceId::new(1).unwrap(), StructuralAccess::SharedBorrow);
 
         // 1. Entry passes `u64` (8 bytes); dead wrapper is ignored so helper matches 8 bytes,
@@ -1164,13 +1170,13 @@ ownership: Vec::new().into(),
         )
         .unwrap();
         let backings_ok = BackingAnalysis::with_index(index_ok, &geometries_ok);
-        assert!(backings_ok.matches(2, &param_arg, 8).unwrap());
-        assert!(!backings_ok.matches(3, &param_arg, 8).unwrap());
+        assert!(backings_ok.matches(2, &parameter_argument, 8).unwrap());
+        assert!(!backings_ok.matches(3, &parameter_argument, 8).unwrap());
         let proof = [super::BackingProof {
             machine: helper_id,
-            coordinate: param_arg.clone(),
+            coordinate: parameter_argument.clone(),
             width: 8,
-            result: backings_ok.matches(2, &param_arg, 8),
+            result: backings_ok.matches(2, &parameter_argument, 8),
         }];
         let closed = super::ForeignScalarBackings(&proof);
         let native = |index: usize| {
@@ -1181,9 +1187,9 @@ ownership: Vec::new().into(),
                 geometries_ok.get(types, inputs).unwrap(),
             )
         };
-        assert!(closed.matches(&native(2), &param_arg, 8).unwrap());
-        assert!(closed.matches(&native(2), &param_arg, 4).is_err());
-        assert!(closed.matches(&native(3), &param_arg, 8).is_err());
+        assert!(closed.matches(&native(2), &parameter_argument, 8).unwrap());
+        assert!(closed.matches(&native(2), &parameter_argument, 4).is_err());
+        assert!(closed.matches(&native(3), &parameter_argument, 8).is_err());
         assert!(closed.matches(&native(2), &arg(1, &[1]), 8).is_err());
 
         // 2. Entry passes `u32` (4 bytes) to helper expecting 8 bytes -> must still fail closed.
@@ -1204,6 +1210,6 @@ ownership: Vec::new().into(),
         )
         .unwrap();
         let backings_bad = BackingAnalysis::with_index(index_bad, &geometries_bad);
-        assert!(!backings_bad.matches(2, &param_arg, 8).unwrap());
+        assert!(!backings_bad.matches(2, &parameter_argument, 8).unwrap());
     }
 }

@@ -149,8 +149,8 @@ public machine matches_lldiv_locator(
     library_name: @[u8],
     symbol_name: @[u8]
 ) -> bool8 {
-    let sym_lldiv: [u8; 5] = [108u8, 108u8, 100u8, 105u8, 118u8];
-    let sym_lldiv_macho: [u8; 6] = [95u8, 108u8, 108u8, 100u8, 105u8, 118u8];
+    let symbol_lldiv: [u8; 5] = [108u8, 108u8, 100u8, 105u8, 118u8];
+    let symbol_lldiv_macho: [u8; 6] = [95u8, 108u8, 108u8, 100u8, 105u8, 118u8];
     let lib_system_macos: [u8; 26] = [
         47u8, 117u8, 115u8, 114u8, 47u8, 108u8, 105u8, 98u8, 47u8, 108u8, 105u8, 98u8, 83u8, 121u8, 115u8, 116u8, 101u8, 109u8, 46u8, 66u8, 46u8, 100u8, 121u8,
         108u8, 105u8, 98u8
@@ -160,17 +160,17 @@ public machine matches_lldiv_locator(
         45u8, 108u8, 49u8, 45u8, 49u8, 45u8, 48u8, 46u8, 100u8, 108u8, 108u8
     ];
     let outcome: bool8 = match locator_kind == LLDIV_LOCATOR_ELF_LIBC {
-        true -> bytes_equal(symbol_name, @sym_lldiv[..]),
+        true -> bytes_equal(symbol_name, @symbol_lldiv[..]),
         false ->
             match locator_kind == LLDIV_LOCATOR_MACHO_DYLIB {
                 true ->
-                    bytes_equal(library_name, @lib_system_macos[..]) && (bytes_equal(symbol_name, @sym_lldiv_macho[..]) || bytes_equal(
+                    bytes_equal(library_name, @lib_system_macos[..]) && (bytes_equal(symbol_name, @symbol_lldiv_macho[..]) || bytes_equal(
                         symbol_name,
-                        @sym_lldiv[..]
+                        @symbol_lldiv[..]
                     )),
                 false ->
                     match locator_kind == LLDIV_LOCATOR_PE_BY_NAME {
-                        true -> bytes_equal_ascii_case_insensitive(library_name, @lib_win_crt_utility[..]) && bytes_equal(symbol_name, @sym_lldiv[..]),
+                        true -> bytes_equal_ascii_case_insensitive(library_name, @lib_win_crt_utility[..]) && bytes_equal(symbol_name, @symbol_lldiv[..]),
                         false -> false
                     }
             }

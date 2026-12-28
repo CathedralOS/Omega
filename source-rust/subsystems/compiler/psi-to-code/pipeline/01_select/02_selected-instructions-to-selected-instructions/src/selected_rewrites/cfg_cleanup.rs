@@ -18,12 +18,12 @@ use semantic_vocabulary::BlockId;
 
 fn merge_provenance_and_work(
     dst: &mut SelectedInstructionProvenance,
-    src_provenance: SelectedInstructionProvenance,
+    source_provenance: SelectedInstructionProvenance,
     edge_work: Vec<operation_evidence::provenance::WorkSettlement>,
 ) {
-    let inlined_obligations: Vec<_> = src_provenance.inlined_obligations().to_vec();
-    let src = src_provenance.into_data();
-    if src.is_empty() && inlined_obligations.is_empty() && edge_work.is_empty() {
+    let inlined_obligations: Vec<_> = source_provenance.inlined_obligations().to_vec();
+    let source = source_provenance.into_data();
+    if source.is_empty() && inlined_obligations.is_empty() && edge_work.is_empty() {
         return;
     }
     if !inlined_obligations.is_empty() {
@@ -34,31 +34,31 @@ fn merge_provenance_and_work(
     // by Stage 14 text placement for `TailCall` `CallSiteOwner::Operation` and
     // matching `vector_promotion::cleanup::merge_provenance_into`).
     let mut prefix_ops = Vec::new();
-    for op in src.operations {
-        if !dst.operations.contains(&op) && !prefix_ops.contains(&op) {
-            prefix_ops.push(op);
+    for operation in source.operations {
+        if !dst.operations.contains(&operation) && !prefix_ops.contains(&operation) {
+            prefix_ops.push(operation);
         }
     }
-    for val in src.values {
-        if !dst.values.contains(&val) {
-            dst.values.push(val);
+    for value in source.values {
+        if !dst.values.contains(&value) {
+            dst.values.push(value);
         }
     }
-    for obl in src.obligations {
+    for obl in source.obligations {
         if !dst.obligations.contains(&obl) {
             dst.obligations.push(obl);
         }
     }
-    let mut edges_changed = !src.edges.is_empty();
-    dst.edges.extend(src.edges);
-    for w in src.work.into_iter().chain(edge_work) {
+    let mut edges_changed = !source.edges.is_empty();
+    dst.edges.extend(source.edges);
+    for w in source.work.into_iter().chain(edge_work) {
         if w.units == 0 {
             continue;
         }
         match w.site {
-            operation_evidence::provenance::PsiProvenance::Operation(op) => {
-                if !dst.operations.contains(&op) && !prefix_ops.contains(&op) {
-                    prefix_ops.push(op);
+            operation_evidence::provenance::PsiProvenance::Operation(operation) => {
+                if !dst.operations.contains(&operation) && !prefix_ops.contains(&operation) {
+                    prefix_ops.push(operation);
                 }
             }
             operation_evidence::provenance::PsiProvenance::Edge(edge) => {
@@ -100,12 +100,12 @@ fn merge_work_settlements(
     }
 }
 
-fn instruction_blocks_work_sinking(inst: &SelectedInstruction) -> bool {
-    inst.kind.is_call_or_barrier() || inst.kind.effect().may_trap
+fn instruction_blocks_work_sinking(instruction: &SelectedInstruction) -> bool {
+    instruction.kind.is_call_or_barrier() || instruction.kind.effect().may_trap
 }
 
-fn instruction_blocks_obligation_motion(inst: &SelectedInstruction) -> bool {
-    instruction_blocks_work_sinking(inst) || inst.provenance.has_any_obligations()
+fn instruction_blocks_obligation_motion(instruction: &SelectedInstruction) -> bool {
+    instruction_blocks_work_sinking(instruction) || instruction.provenance.has_any_obligations()
 }
 
 pub(crate) struct EdgeCopyRows<'a> {
@@ -186,8 +186,8 @@ pub(crate) fn fold_edge_transfer_chains_with_scratch(
     // Pre-index `BlockParameter` vreg indices by target block once (this pass
     // never adds/removes `virtual_registers`), eliminating the O(B^2 * V) scan.
     let block_param_pairs = scratch.block_param_pairs.reset();
-    for (index, reg) in function.virtual_registers.iter().enumerate() {
-        if let VirtualRegisterOrigin::BlockParameter { block, .. } = reg.origin {
+    for (index, register) in function.virtual_registers.iter().enumerate() {
+        if let VirtualRegisterOrigin::BlockParameter { block, .. } = register.origin {
             block_param_pairs.push((block.0, index as u32));
         }
     }
@@ -397,7 +397,7 @@ pub(crate) fn fold_edge_transfer_chains_with_scratch(
                     } if argument != parameter && bound.contains(argument.0)
                 )
             });
-            let missing_param = if duplicate_parameter || has_parallel_binding_hazard {
+            let missing_parameter = if duplicate_parameter || has_parallel_binding_hazard {
                 true
             } else {
                 let start = block_param_pairs.partition_point(|&(blk, _)| blk < b.id.0);
@@ -406,7 +406,7 @@ pub(crate) fn fold_edge_transfer_chains_with_scratch(
                     .take_while(|&&(blk, _)| blk == b.id.0)
                     .any(|&(_, param_idx)| !bound.contains(param_idx))
             };
-            if missing_param {
+            if missing_parameter {
                 continue;
             }
             claimed_blocks.insert(a_idx as u32);
@@ -666,8 +666,8 @@ pub(crate) fn thread_trivial_jump_blocks_with_scratch(
     let mut changed = false;
     let block_param_blocks = &mut scratch.block_param_blocks;
     block_param_blocks.clear();
-    for reg in &function.virtual_registers {
-        if let VirtualRegisterOrigin::BlockParameter { block, .. } = reg.origin {
+    for register in &function.virtual_registers {
+        if let VirtualRegisterOrigin::BlockParameter { block, .. } = register.origin {
             block_param_blocks.insert(block.0);
         }
     }
@@ -688,8 +688,8 @@ pub(crate) fn thread_trivial_jump_blocks_with_scratch(
     let removed = &mut scratch.removed;
     loop {
         by_id.clear();
-        for (i, b) in function.blocks.iter().enumerate() {
-            by_id.insert(b.id.0, i);
+        for (block_index, b) in function.blocks.iter().enumerate() {
+            by_id.insert(b.id.0, block_index);
         }
         trivial_next.clear();
         trivial_keys.clear();
@@ -788,9 +788,9 @@ pub(crate) fn thread_trivial_jump_blocks_with_scratch(
                     | SelectedTerminator::ConditionalBranchU64LessOrEqual { .. }
                     | SelectedTerminator::ConditionalBranchU64GreaterThan { .. }
             );
-            let succs = terminator_successors_mut(&mut block.terminator);
-            let total_succs = succs.len();
-            for (ord, edge) in succs.into_iter().enumerate() {
+            let successors = terminator_successors_mut(&mut block.terminator);
+            let total_succs = successors.len();
+            for (ord, edge) in successors.into_iter().enumerate() {
                 if edge.role != SelectedSuccessorRole::Semantic
                     || edge.bindings.iter().any(|binding| {
                         binding.transport != selected_instructions::SelectedValueTransport::Unused
@@ -851,8 +851,8 @@ pub(crate) fn thread_trivial_jump_blocks_with_scratch(
         }
         // Prune blocks now unreachable from `entry_block`.
         by_id.clear();
-        for (i, b) in function.blocks.iter().enumerate() {
-            by_id.insert(b.id.0, i);
+        for (block_index, b) in function.blocks.iter().enumerate() {
+            by_id.insert(b.id.0, block_index);
         }
         reachable.clear();
         if let Some(&entry_idx) = by_id.get(function.entry_block.0) {
@@ -907,8 +907,8 @@ pub(crate) fn merge_single_predecessor_blocks_with_scratch(
 
     let block_param_blocks = &mut scratch.block_param_blocks;
     block_param_blocks.clear();
-    for reg in &function.virtual_registers {
-        if let VirtualRegisterOrigin::BlockParameter { block, .. } = reg.origin {
+    for register in &function.virtual_registers {
+        if let VirtualRegisterOrigin::BlockParameter { block, .. } = register.origin {
             block_param_blocks.insert(block.0);
         }
     }
@@ -954,8 +954,8 @@ pub(crate) fn merge_single_predecessor_blocks_with_scratch(
         index_by_id.clear();
         fallthrough_next.clear();
         let mut fallthrough_edges = 0usize;
-        for (i, b) in function.blocks.iter().enumerate() {
-            index_by_id.insert(b.id.0, i);
+        for (block_index, b) in function.blocks.iter().enumerate() {
+            index_by_id.insert(b.id.0, block_index);
             if let Some(target) = conditional_fallthrough(&b.terminator)
                 && fallthrough_next.insert(b.id.0, target).is_none()
             {

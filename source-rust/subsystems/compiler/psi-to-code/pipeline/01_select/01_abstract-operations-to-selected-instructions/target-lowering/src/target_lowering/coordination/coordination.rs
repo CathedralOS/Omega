@@ -530,9 +530,9 @@ fn parallel_lowering_retains_each_machines_calling_contract() {
     });
     let mut plan = plan(names, vec![choice], function.clone());
     function.machine = MachineId::new(2).unwrap();
-    let mut params = function.structural_parameters.to_vec();
-    params.push(parameter(ty(1)));
-    function.structural_parameters = params.into();
+    let mut second_machine_parameters = function.structural_parameters.to_vec();
+    second_machine_parameters.push(parameter(ty(1)));
+    function.structural_parameters = second_machine_parameters.into();
     plan.functions.push(function);
     let unit = optimization_unit::reconstruct_psi_optimization_unit_seed(
         &plan,

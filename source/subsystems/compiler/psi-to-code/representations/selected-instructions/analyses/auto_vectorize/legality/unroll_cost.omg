@@ -3,7 +3,7 @@
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/representations/selected-instructions/analyses/src/auto_vectorize/unroll.rs`
 // (`Layout`, `Demand::cost`, `Score`, `select`) and `x86.rs` (`plan`) 1:1.
 
-use simd_cost.omg as sc;
+use simd_cost.omg;
 
 // X86 width plan results.
 public const X86_PLAN_REJECT: u8 = 0u8;
@@ -31,7 +31,7 @@ public data UnrollDemand [copy] {
     arithmetic: u32;
     arithmetic_q4: u32;
     has_reduction: bool8;
-    reduction: |sc|::OpCost;
+    reduction: |simd_cost|::OpCost;
     invariant_vectors: u16;
     peak_vectors: u16;
     live_gprs: u16;
@@ -145,7 +145,7 @@ machine u32_to_u16_sat(
 }
 
 public machine unroll_demand_cost(
-    profile: @|sc|::SimdProfile,
+    profile: @|simd_cost|::SimdProfile,
     demand: @UnrollDemand,
     layout: @UnrollLayout
 ) -> UnrollScore {
@@ -170,7 +170,7 @@ public machine unroll_demand_cost(
     };
     let arith_w: u32 = sat_mul_u32(demand.arithmetic, width);
     let instructions: u32 = sat_add_u32(sat_add_u32(sat_sub_u32(sat_add_u32(memory_instructions, arith_w), saved_extensions), addresses), 3u32);
-    let issue_q4: u32 = |sc|::simd_profile_loop_issue_q4(profile, loads, stores_w, instructions);
+    let issue_q4: u32 = |simd_cost|::simd_profile_loop_issue_q4(profile, loads, stores_w, instructions);
     let widen_q4: u32 = profile.widen.recip_throughput_q4 as u32;
     let arith_pressure_q4: u32 = sat_sub_u32(sat_mul_u32(demand.arithmetic_q4, width), sat_mul_u32(saved_extensions, widen_q4));
     let pressure_q4: u32 = max_u32(issue_q4, arith_pressure_q4);
@@ -196,8 +196,8 @@ public machine unroll_demand_cost(
         true -> sat_mul_u32(demand.reduction.latency, 4u32),
         false -> 4u32
     };
-    let registers: |sc|::RegisterBudget = |sc|::simd_profile_loop_registers(profile, demand.wide);
-    let cycles_q4: u32 = |sc|::register_budget_bottleneck_q4(@registers, recurrence_q4, pressure_q4, gprs, vectors);
+    let registers: |simd_cost|::RegisterBudget = |simd_cost|::simd_profile_loop_registers(profile, demand.wide);
+    let cycles_q4: u32 = |simd_cost|::register_budget_bottleneck_q4(@registers, recurrence_q4, pressure_q4, gprs, vectors);
     UnrollScore { cycles_q4: cycles_q4, instructions: instructions }
 }
 
@@ -223,19 +223,22 @@ data LayoutStepState {
 }
 
 machine consider_width(
-    profile: @|sc|::SimdProfile,
+    profile: @|simd_cost|::SimdProfile,
     demand: @UnrollDemand,
-    prev: @LayoutStepState,
+    previous: @LayoutStepState,
     vectors: u32,
     pairs: bool8
 ) -> LayoutStepState {
-    let doubled: UnrollScore = unroll_score_twice(@prev.score);
-    let cand_u: UnrollLayout = UnrollLayout { vectors: vectors, paired: false };
-    let score_u: UnrollScore = unroll_demand_cost(profile, demand, @cand_u);
+    let doubled: UnrollScore = unroll_score_twice(@previous.score);
+    let candidate_u: UnrollLayout = UnrollLayout { vectors: vectors, paired: false };
+    let score_u: UnrollScore = unroll_demand_cost(profile, demand, @candidate_u);
     let pick_u: bool8 = unroll_score_lt(@score_u, @doubled);
     let best1_layout: UnrollLayout = match pick_u {
-        true -> cand_u,
-        false -> UnrollLayout { vectors: prev.layout.vectors, paired: prev.layout.paired }
+        true -> candidate_u,
+        false -> UnrollLayout {
+                vectors: previous.layout.vectors,
+                paired: previous.layout.paired
+            }
     };
     let best1_score: UnrollScore = match pick_u {
         true -> score_u,
@@ -244,10 +247,10 @@ machine consider_width(
     let outcome: LayoutStepState = match !pairs {
         true -> LayoutStepState { layout: best1_layout, score: best1_score },
         false -> {
-            let cand_p: UnrollLayout = UnrollLayout { vectors: vectors, paired: true };
-            let score_p: UnrollScore = unroll_demand_cost(profile, demand, @cand_p);
+            let candidate_p: UnrollLayout = UnrollLayout { vectors: vectors, paired: true };
+            let score_p: UnrollScore = unroll_demand_cost(profile, demand, @candidate_p);
             match unroll_score_lt(@score_p, @best1_score) {
-                true -> LayoutStepState { layout: cand_p, score: score_p },
+                true -> LayoutStepState { layout: candidate_p, score: score_p },
                 false -> LayoutStepState { layout: best1_layout, score: best1_score }
             }
         }
@@ -256,7 +259,7 @@ machine consider_width(
 }
 
 public machine unroll_select_layout(
-    profile: @|sc|::SimdProfile,
+    profile: @|simd_cost|::SimdProfile,
     demand: @UnrollDemand,
     max_vectors: u64,
     pairs: bool8

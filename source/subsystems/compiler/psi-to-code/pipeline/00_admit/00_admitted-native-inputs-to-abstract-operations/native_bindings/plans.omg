@@ -4,7 +4,7 @@
 use {compiler_build_model}/native_bindings.omg as native;
 use {compiler_build_model}/native_bindings/fields.omg;
 use {backend_target}/target_profile.omg as profile;
-use {backend_target}/image/foreign_locator.omg as fl;
+use {backend_target}/image/foreign_locator.omg;
 use {wire}/hashes/digest_encoder.omg as digest;
 
 public const TARGET_LINUX_X86_64: u8 = |profile|::PROFILE_LINUX_X64;
@@ -27,7 +27,7 @@ public data Resolution [copy] {
     case Invalid;
     case Ambiguous;
     case Syscall(index: u64, number: u32);
-    case Import(index: u64, locator: |fl|::NormalizedForeignLocator);
+    case Import(index: u64, locator: |foreign_locator|::NormalizedForeignLocator);
     case FunctionField(index: u64);
 }
 
@@ -43,9 +43,9 @@ machine field(
 
 machine imported(
     index: u64,
-    locator: |fl|::NormalizedForeignLocator
+    locator: |foreign_locator|::NormalizedForeignLocator
 ) -> Resolution {
-    transition locator.error == |fl|::FOREIGN_LOC_OK {
+    transition locator.error == |foreign_locator|::FOREIGN_LOC_OK {
         true -> Resolution::Import { index: index, locator: locator },
         false -> Resolution::Invalid
     }
@@ -71,15 +71,18 @@ public machine normalize(
                 false -> Resolution::Invalid
             },
         |native|::Locator::PeByName { library, symbol } ->
-            imported(index, |fl|::normalize_pe_by_name(@mutable encoder, target, field(bytes, library), field(bytes, symbol))),
+            imported(index, |foreign_locator|::normalize_pe_by_name(@mutable encoder, target, field(bytes, library), field(bytes, symbol))),
         |native|::Locator::PeByOrdinal { library, ordinal } ->
-            imported(index, |fl|::normalize_pe_by_ordinal(@mutable encoder, target, field(bytes, library), ordinal)),
+            imported(index, |foreign_locator|::normalize_pe_by_ordinal(@mutable encoder, target, field(bytes, library), ordinal)),
         |native|::Locator::ElfVersioned { object, symbol, version } ->
-            imported(index, |fl|::normalize_elf_versioned(@mutable encoder, target, field(bytes, object), field(bytes, symbol), field(bytes, version))),
+            imported(
+                index,
+                |foreign_locator|::normalize_elf_versioned(@mutable encoder, target, field(bytes, object), field(bytes, symbol), field(bytes, version))
+            ),
         |native|::Locator::MachODylibSymbol { install_name, symbol } ->
-            imported(index, |fl|::normalize_macho_dylib_symbol(@mutable encoder, target, field(bytes, install_name), field(bytes, symbol))),
+            imported(index, |foreign_locator|::normalize_macho_dylib_symbol(@mutable encoder, target, field(bytes, install_name), field(bytes, symbol))),
         |native|::Locator::WasmImport { module_name, symbol } ->
-            imported(index, |fl|::normalize_wasm_import(@mutable encoder, target, field(bytes, module_name), field(bytes, symbol)))
+            imported(index, |foreign_locator|::normalize_wasm_import(@mutable encoder, target, field(bytes, module_name), field(bytes, symbol)))
     };
     outcome
 }

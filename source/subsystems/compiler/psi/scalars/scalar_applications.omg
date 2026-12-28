@@ -77,21 +77,21 @@ public machine scalar_application_type(
 }
 
 public machine insert_scalar_application(
-    decls: @mutable [ScalarApplication],
-    cur_len: u64,
-    decl: ScalarApplication
+    declarations: @mutable [ScalarApplication],
+    current_length: u64,
+    declaration: ScalarApplication
 ) -> InsertAppResult {
-    let outcome: InsertAppResult = match decl.kind == APP_MISSING {
-        true -> InsertAppResult { err: ERR_APP_SENTINEL, app_id: 0u64, new_len: cur_len },
+    let outcome: InsertAppResult = match declaration.kind == APP_MISSING {
+        true -> InsertAppResult { err: ERR_APP_SENTINEL, app_id: 0u64, new_len: current_length },
         false -> {
-            let capacity: u64 = decls.length;
-            match cur_len < capacity {
+            let capacity: u64 = declarations.length;
+            match current_length < capacity {
                 true -> {
-                    decls[cur_len] = decl;
-                    let next_len: u64 = cur_len + 1u64;
-                    InsertAppResult { err: ERR_OK, app_id: next_len, new_len: next_len }
+                    declarations[current_length] = declaration;
+                    let next_length: u64 = current_length + 1u64;
+                    InsertAppResult { err: ERR_OK, app_id: next_length, new_len: next_length }
                 },
-                false -> InsertAppResult { err: ERR_APP_CAPACITY, app_id: 0u64, new_len: cur_len }
+                false -> InsertAppResult { err: ERR_APP_CAPACITY, app_id: 0u64, new_len: current_length }
             }
         }
     };
@@ -99,15 +99,15 @@ public machine insert_scalar_application(
 }
 
 public machine lookup_scalar_application(
-    decls: @[ScalarApplication],
-    cur_len: u64,
+    declarations: @[ScalarApplication],
+    current_length: u64,
     app_id: u64
 ) -> LookupAppResult
-    requires cur_len <= decls.length
+    requires current_length <= declarations.length
 {
-    let outcome: LookupAppResult = match app_id == 0u64 || app_id > cur_len {
+    let outcome: LookupAppResult = match app_id == 0u64 || app_id > current_length {
         true -> LookupAppResult { found: false, app: missing_application() },
-        false -> LookupAppResult { found: true, app: decls[app_id - 1u64] }
+        false -> LookupAppResult { found: true, app: declarations[app_id - 1u64] }
     };
     outcome
 }

@@ -1,6 +1,6 @@
-use {system}/virtual_memory/virtual_memory.omg as vm;
-use {system}/virtual_memory/dynamic_buffer.omg as db;
-use {build_inputs}/dependency_graph.omg as dep_graph;
+use {system}/virtual_memory/virtual_memory.omg;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {build_inputs}/dependency_graph.omg;
 use {lowered_program_names}/publication_facts.omg as facts;
 use {backend_target}/target_profile.omg as targets;
 use {build_inputs_build_execution_inputs}/local_sources.omg;
@@ -8,7 +8,7 @@ use product/service_declarations.omg as services;
 use {build_inputs_build_execution_inputs}/build_imports.omg as authored;
 use {compiler_facade}/source/source_imports.omg as imports;
 use {syntax_trees_text}/names/identifiers.omg as ids;
-use {syntax_trees_text}/storage/relocation.omg as rel;
+use {syntax_trees_text}/storage/relocation.omg;
 use host/dependencies/dependency_ceilings.omg as ceilings;
 use product/dependency_reach.omg as reach;
 use host/dependencies/package_closure.omg as packages;
@@ -22,7 +22,7 @@ use {wire}/codec_bytes.omg as bytes;
 
 public trait DependencyReachTests {
     machine run()
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
         crashes? Trap;
 }
 
@@ -55,22 +55,22 @@ machine declare(
 machine install_leaf(
     graph: @mutable |packages|::Closure,
     buffers: @mutable |packages|::ClosureBuffers
-) -> |dep_graph|::PackageKeyDigest
+) -> |dependency_graph|::PackageKeyDigest
     crashes? Trap
 {
     graph.root.bytes[0] = 1;
-    mutable leaf: |dep_graph|::PackageKeyDigest;
+    mutable leaf: |dependency_graph|::PackageKeyDigest;
     leaf.bytes[0] = 2;
-    let keys: @mutable [|dep_graph|::PackageKeyDigest] = |packages|::packages_mut_slice(buffers);
+    let keys: @mutable [|dependency_graph|::PackageKeyDigest] = |packages|::packages_mut_slice(buffers);
     expect(keys.length >= 2);
     keys[0] = graph.root;
     keys[1] = leaf;
-    let edges: @mutable [|dep_graph|::PackageDependencyEdge] = |packages|::edges_mut_slice(buffers);
+    let edges: @mutable [|dependency_graph|::PackageDependencyEdge] = |packages|::edges_mut_slice(buffers);
     expect(edges.length >= 1);
-    edges[0] = |dep_graph|::PackageDependencyEdge {
+    edges[0] = |dependency_graph|::PackageDependencyEdge {
         requester: graph.root,
         target: leaf,
-        purpose: |dep_graph|::PURPOSE_PRODUCT,
+        purpose: |dependency_graph|::PURPOSE_PRODUCT,
         alias_offset: 0,
         alias_len: 4
     };
@@ -82,12 +82,12 @@ machine install_leaf(
 
 public machine test_only_reached_crossings_must_satisfy_each_registered_ceiling()
     satisfies DependencyReachTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     let hosted: |reach|::Selection = |reach|::Selection { registered: true, target: |targets|::PROFILE_LINUX_X64 };
     mutable graph: |packages|::Closure;
-    mutable graph_bufs: |packages|::ClosureBuffers = match |packages|::allocate_closure_buffers() {
+    mutable graph_buffers: |packages|::ClosureBuffers = match |packages|::allocate_closure_buffers() {
         |packages|::ClosureBuffersOutcome::Ok { buffers } -> move buffers,
         |packages|::ClosureBuffersOutcome::Failed -> {
             crash Trap;
@@ -96,7 +96,7 @@ public machine test_only_reached_crossings_must_satisfy_each_registered_ceiling(
     mutable program: |ir|::LoweredProgram = match |ir|::lowered_program_create() {
         |ir|::LoweredProgramCreateOutcome::Ok { program } -> move program,
         |ir|::LoweredProgramCreateOutcome::Failed -> {
-            |packages|::release_closure_buffers(move graph_bufs);
+            |packages|::release_closure_buffers(move graph_buffers);
             crash Trap;
         }
     };
@@ -104,36 +104,36 @@ public machine test_only_reached_crossings_must_satisfy_each_registered_ceiling(
         |checked|::VerdictCreateOutcome::Ok { verdict } -> move verdict,
         |checked|::VerdictCreateOutcome::Failed -> {
             |ir|::lowered_program_release(move program);
-            |packages|::release_closure_buffers(move graph_bufs);
+            |packages|::release_closure_buffers(move graph_buffers);
             crash Trap;
         }
     };
-    run_reach_test_body(hosted, @mutable graph, @mutable graph_bufs, @mutable program, @mutable verdict);
+    run_reach_test_body(hosted, @mutable graph, @mutable graph_buffers, @mutable program, @mutable verdict);
     |checked|::verdict_release(move verdict);
     |ir|::lowered_program_release(move program);
-    |packages|::release_closure_buffers(move graph_bufs);
+    |packages|::release_closure_buffers(move graph_buffers);
 }
 
 machine run_reach_test_body(
     hosted: |reach|::Selection,
     graph: @mutable |packages|::Closure,
-    graph_bufs: @mutable |packages|::ClosureBuffers,
+    graph_buffers: @mutable |packages|::ClosureBuffers,
     program: @mutable |ir|::LoweredProgram,
     verdict: @mutable |checked|::CheckedProgramVerdict
 )
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     mutable scratch: |canonical|::CanonicalPublishInput;
-    expect(|db|::resize_zeroed_in_place::<|dep_graph|::PackageKeyDigest>(@mutable graph_bufs.packages, 2u64));
-    expect(|db|::resize_zeroed_in_place::<|packages|::Location>(@mutable graph_bufs.locations, 2u64));
-    expect(|db|::resize_zeroed_in_place::<|dep_graph|::PackageDependencyEdge>(@mutable graph_bufs.edges, 2u64));
-    expect(|db|::resize_zeroed_in_place::<u8>(@mutable graph_bufs.aliases, 8u64));
-    expect(|db|::resize_zeroed_in_place::<|ceilings|::Service>(@mutable graph_bufs.ceilings.services, 2u64));
-    expect(|db|::resize_zeroed_in_place::<u8>(@mutable graph_bufs.ceilings.names, 16u64));
-    let leaf: |dep_graph|::PackageKeyDigest = install_leaf(graph, graph_bufs);
+    expect(|dynamic_buffer|::resize_zeroed_in_place::<|dependency_graph|::PackageKeyDigest>(@mutable graph_buffers.packages, 2u64));
+    expect(|dynamic_buffer|::resize_zeroed_in_place::<|packages|::Location>(@mutable graph_buffers.locations, 2u64));
+    expect(|dynamic_buffer|::resize_zeroed_in_place::<|dependency_graph|::PackageDependencyEdge>(@mutable graph_buffers.edges, 2u64));
+    expect(|dynamic_buffer|::resize_zeroed_in_place::<u8>(@mutable graph_buffers.aliases, 8u64));
+    expect(|dynamic_buffer|::resize_zeroed_in_place::<|ceilings|::Service>(@mutable graph_buffers.ceilings.services, 2u64));
+    expect(|dynamic_buffer|::resize_zeroed_in_place::<u8>(@mutable graph_buffers.ceilings.names, 16u64));
+    let leaf: |dependency_graph|::PackageKeyDigest = install_leaf(graph, graph_buffers);
     graph.used = 8;
-    expect(|bytes|::patch_bytes(|db|::as_mut_slice::<u8>(@mutable graph_bufs.aliases), 0, "leafalso"));
+    expect(|bytes|::patch_bytes(|dynamic_buffer|::as_mut_slice::<u8>(@mutable graph_buffers.aliases), 0, "leafalso"));
     let scope: u32 = frozen_declaration(@mutable program.types.publication, 0, |symbols|::KIND_MODULE, "leaf");
     let filename: u32 = |facts|::intern_name(@mutable program.types.publication.names, "leaf.omg");
     expect(|facts|::push_imported_file(
@@ -164,13 +164,13 @@ machine run_reach_test_body(
     verdict.calls.count = 2;
     expect(|checked|::set_checked_call(verdict, 0, |checked|::CheckedCall { caller_slot: 0, callee_slot: 1 }));
     expect(|checked|::set_checked_call(verdict, 1, |checked|::CheckedCall { caller_slot: 1, callee_slot: 1 }));
-    expect(|reach|::check(graph, graph_bufs, hosted, program, verdict, 3, @mutable scratch) in |reach|::Result::Admitted);
+    expect(|reach|::check(graph, graph_buffers, hosted, program, verdict, 3, @mutable scratch) in |reach|::Result::Admitted);
     let tests: [u64; 3] = [3, 3, 1];
-    expect(|reach|::check_entries(graph, graph_bufs, hosted, program, verdict, @tests[..2], @mutable scratch) in |reach|::Result::Admitted);
-    expect(|reach|::check_entries(graph, graph_bufs, hosted, program, verdict, @tests[..], @mutable scratch) in |reach|::Result::Exceeded);
+    expect(|reach|::check_entries(graph, graph_buffers, hosted, program, verdict, @tests[..2], @mutable scratch) in |reach|::Result::Admitted);
+    expect(|reach|::check_entries(graph, graph_buffers, hosted, program, verdict, @tests[..], @mutable scratch) in |reach|::Result::Exceeded);
     let invalid: [u64; 2] = [3, 0];
-    expect(|reach|::check_entries(graph, graph_bufs, hosted, program, verdict, @invalid[..], @mutable scratch) in |reach|::Result::Unresolved);
-    match |reach|::check(graph, graph_bufs, hosted, program, verdict, 1, @mutable scratch) {
+    expect(|reach|::check_entries(graph, graph_buffers, hosted, program, verdict, @invalid[..], @mutable scratch) in |reach|::Result::Unresolved);
+    match |reach|::check(graph, graph_buffers, hosted, program, verdict, 1, @mutable scratch) {
         |reach|::Result::Exceeded { edge, service as atom, caller, callee } ->
             expect(edge == 0 && atom == service && caller == 0 && callee == |ir|::machines_at(program, 1).sym_id),
         _ -> expect(false)
@@ -178,7 +178,7 @@ machine run_reach_test_body(
     graph.ceilings.count = 1;
     graph.ceilings.bound = 1;
     graph.ceilings.used = 10;
-    let svcs_u1: @mutable [|ceilings|::Service] = |ceilings|::services_mut_slice(@mutable graph_bufs.ceilings);
+    let svcs_u1: @mutable [|ceilings|::Service] = |ceilings|::services_mut_slice(@mutable graph_buffers.ceilings);
     expect(svcs_u1.length >= 2u64);
     mutable reflected_u1: |ceilings|::Service;
     reflected_u1.bound = true;
@@ -186,28 +186,28 @@ machine run_reach_test_body(
     reflected_u1.identity = |ceilings|::Identity::Reflected;
     svcs_u1[0] = reflected_u1;
 
-    expect(|bytes|::patch_bytes(|db|::as_mut_slice::<u8>(@mutable graph_bufs.ceilings.names), 0, "root::Time"));
-    expect(|reach|::check(graph, graph_bufs, hosted, program, verdict, 1, @mutable scratch) in |reach|::Result::Exceeded);
-    expect(|bytes|::patch_bytes(|db|::as_mut_slice::<u8>(@mutable graph_bufs.ceilings.names), 0, "root::Exit"));
-    expect(|reach|::check(graph, graph_bufs, hosted, program, verdict, 1, @mutable scratch) in |reach|::Result::Admitted);
-    expect(|reach|::check_entries(graph, graph_bufs, hosted, program, verdict, @tests[..], @mutable scratch) in |reach|::Result::Admitted);
+    expect(|bytes|::patch_bytes(|dynamic_buffer|::as_mut_slice::<u8>(@mutable graph_buffers.ceilings.names), 0, "root::Time"));
+    expect(|reach|::check(graph, graph_buffers, hosted, program, verdict, 1, @mutable scratch) in |reach|::Result::Exceeded);
+    expect(|bytes|::patch_bytes(|dynamic_buffer|::as_mut_slice::<u8>(@mutable graph_buffers.ceilings.names), 0, "root::Exit"));
+    expect(|reach|::check(graph, graph_buffers, hosted, program, verdict, 1, @mutable scratch) in |reach|::Result::Admitted);
+    expect(|reach|::check_entries(graph, graph_buffers, hosted, program, verdict, @tests[..], @mutable scratch) in |reach|::Result::Admitted);
     // Even identical bytes must not satisfy a pending Product service.
-    set_service_identity(@mutable graph_bufs.ceilings, 0u64, |ceilings|::Identity::Deferred);
-    expect(|reach|::check(graph, graph_bufs, hosted, program, verdict, 1, @mutable scratch) in |reach|::Result::Unresolved);
-    set_service_identity(@mutable graph_bufs.ceilings, 0u64, |ceilings|::Identity::Resolved { symbol: |ir|::machines_at(program, 1).sym_id });
-    expect(|reach|::check(graph, graph_bufs, hosted, program, verdict, 1, @mutable scratch) in |reach|::Result::Exceeded);
-    set_service_identity(@mutable graph_bufs.ceilings, 0u64, |ceilings|::Identity::Resolved { symbol: service });
-    expect(|reach|::check(graph, graph_bufs, hosted, program, verdict, 1, @mutable scratch) in |reach|::Result::Admitted);
-    set_service_identity(@mutable graph_bufs.ceilings, 0u64, |ceilings|::Identity::Reflected);
-    let edges_mut2_u2: @mutable [|dep_graph|::PackageDependencyEdge] = |packages|::edges_mut_slice(graph_bufs);
+    set_service_identity(@mutable graph_buffers.ceilings, 0u64, |ceilings|::Identity::Deferred);
+    expect(|reach|::check(graph, graph_buffers, hosted, program, verdict, 1, @mutable scratch) in |reach|::Result::Unresolved);
+    set_service_identity(@mutable graph_buffers.ceilings, 0u64, |ceilings|::Identity::Resolved { symbol: |ir|::machines_at(program, 1).sym_id });
+    expect(|reach|::check(graph, graph_buffers, hosted, program, verdict, 1, @mutable scratch) in |reach|::Result::Exceeded);
+    set_service_identity(@mutable graph_buffers.ceilings, 0u64, |ceilings|::Identity::Resolved { symbol: service });
+    expect(|reach|::check(graph, graph_buffers, hosted, program, verdict, 1, @mutable scratch) in |reach|::Result::Admitted);
+    set_service_identity(@mutable graph_buffers.ceilings, 0u64, |ceilings|::Identity::Reflected);
+    let edges_mut2_u2: @mutable [|dependency_graph|::PackageDependencyEdge] = |packages|::edges_mut_slice(graph_buffers);
     expect(edges_mut2_u2.length >= 2u64);
-    mutable second_edge_u2: |dep_graph|::PackageDependencyEdge = edges_mut2_u2[0];
+    mutable second_edge_u2: |dependency_graph|::PackageDependencyEdge = edges_mut2_u2[0];
     second_edge_u2.alias_offset = 4;
     edges_mut2_u2[1] = second_edge_u2;
 
     graph.length = 2;
-    expect(|reach|::check(graph, graph_bufs, hosted, program, verdict, 1, @mutable scratch) in |reach|::Result::Exceeded);
-    let svcs2_u3: @mutable [|ceilings|::Service] = |ceilings|::services_mut_slice(@mutable graph_bufs.ceilings);
+    expect(|reach|::check(graph, graph_buffers, hosted, program, verdict, 1, @mutable scratch) in |reach|::Result::Exceeded);
+    let svcs2_u3: @mutable [|ceilings|::Service] = |ceilings|::services_mut_slice(@mutable graph_buffers.ceilings);
     expect(svcs2_u3.length >= 2u64);
     mutable second_service_u3: |ceilings|::Service = svcs2_u3[0];
     second_service_u3.alias_offset = 4;
@@ -215,14 +215,14 @@ machine run_reach_test_body(
 
     graph.ceilings.count = 2;
     graph.ceilings.bound = 2;
-    expect(|reach|::check(graph, graph_bufs, hosted, program, verdict, 1, @mutable scratch) in |reach|::Result::Admitted);
+    expect(|reach|::check(graph, graph_buffers, hosted, program, verdict, 1, @mutable scratch) in |reach|::Result::Admitted);
     // Only a reached body needs a backing. The checked graph already
     // contains the selected body edge, including its service use.
     let member: u32 = frozen_declaration(@mutable program.types.publication, service, |symbols|::KIND_STATE, "exit");
     program.types.boundary_count = 1;
-    mutable ba_init: |types|::BoundaryApplication = |types|::boundary_application_at(@program.types, 0);
-    ba_init.symbol = member;
-    expect(|types|::set_boundary_application_at(@mutable program.types, 0, ba_init));
+    mutable initial_boundary_application: |types|::BoundaryApplication = |types|::boundary_application_at(@program.types, 0);
+    initial_boundary_application.symbol = member;
+    expect(|types|::set_boundary_application_at(@mutable program.types, 0, initial_boundary_application));
     mutable entry_with_body: |ir|::LoweredMachine = |ir|::machines_at(program, 0);
     entry_with_body.block_count = 1;
     expect(|ir|::set_machines_at(program, 0, entry_with_body));
@@ -235,19 +235,19 @@ machine run_reach_test_body(
     boundary_call.op = |ir|::OP_BOUNDARY_CALL;
     boundary_call.arg_a = 1;
     expect(|ir|::set_insts_at(program, 0, boundary_call));
-    expect(|reach|::check(graph, graph_bufs, hosted, program, verdict, 3, @mutable scratch) in |reach|::Result::Admitted);
-    match |reach|::check(graph, graph_bufs, hosted, program, verdict, 1, @mutable scratch) {
+    expect(|reach|::check(graph, graph_buffers, hosted, program, verdict, 3, @mutable scratch) in |reach|::Result::Admitted);
+    match |reach|::check(graph, graph_buffers, hosted, program, verdict, 1, @mutable scratch) {
         |reach|::Result::Unbacked { member as missing } -> expect(missing == member),
         _ -> expect(false)
     };
     |ir|::record_boundary_provider_selection(program, member, 2);
-    expect(|reach|::check(graph, graph_bufs, hosted, program, verdict, 1, @mutable scratch) in |reach|::Result::Admitted);
+    expect(|reach|::check(graph, graph_buffers, hosted, program, verdict, 1, @mutable scratch) in |reach|::Result::Admitted);
     program.boundary_provider_selection_count = 0;
     program.native_binding_count = 1;
-    mutable nb_init: |ir|::NativeBinding = |ir|::native_bindings_at(program, 0);
-    nb_init.requirement_member = member;
-    expect(|ir|::set_native_bindings_at(program, 0, nb_init));
-    expect(|reach|::check(graph, graph_bufs, |reach|::Selection { registered: false, target: hosted.target }, program, verdict, 1, @mutable scratch) in |reach|::Result::Admitted);
+    mutable initial_native_binding: |ir|::NativeBinding = |ir|::native_bindings_at(program, 0);
+    initial_native_binding.requirement_member = member;
+    expect(|ir|::set_native_bindings_at(program, 0, initial_native_binding));
+    expect(|reach|::check(graph, graph_buffers, |reach|::Selection { registered: false, target: hosted.target }, program, verdict, 1, @mutable scratch) in |reach|::Result::Admitted);
     // A native call has no callee body, but an imported requirement
     // still crosses the package edge and carries its own service row.
     let interface: u32 = frozen_declaration(@mutable program.types.publication, scope, |symbols|::KIND_TRAIT, "Shutdown");
@@ -267,10 +267,10 @@ machine run_reach_test_body(
     program.requirement_count = 1;
     expect(|ir|::set_service_row_count(@mutable program.requirement_reach, 0, 1));
     expect(|ir|::set_service_row_symbol(@mutable program.requirement_reach, 0u64, 0u64, service as u64));
-    expect(|reach|::check(graph, graph_bufs, hosted, program, verdict, 1, @mutable scratch) in |reach|::Result::Admitted);
+    expect(|reach|::check(graph, graph_buffers, hosted, program, verdict, 1, @mutable scratch) in |reach|::Result::Admitted);
     graph.ceilings.count = 1;
     graph.ceilings.bound = 1;
-    match |reach|::check(graph, graph_bufs, hosted, program, verdict, 1, @mutable scratch) {
+    match |reach|::check(graph, graph_buffers, hosted, program, verdict, 1, @mutable scratch) {
         |reach|::Result::Exceeded { edge, service as atom, caller, callee } -> expect(edge == 1 && atom == service && caller == 0 && callee == imported),
         _ -> expect(false)
     };
@@ -292,32 +292,32 @@ machine run_reach_test_body(
     expect(write_id > 0u64);
     expect(write_id <= |types|::MAX_SYMBOLS);
     expect(|types|::set_boundary_owner(@mutable program.types, write_id - 1u64, service));
-    expect(|reach|::check(graph, graph_bufs, hosted, program, verdict, 1, @mutable scratch) in |reach|::Result::Unbacked);
+    expect(|reach|::check(graph, graph_buffers, hosted, program, verdict, 1, @mutable scratch) in |reach|::Result::Unbacked);
     graph.ceilings.count = 1;
     graph.ceilings.bound = 1;
-    expect(|reach|::check(graph, graph_bufs, alpha, program, verdict, 1, @mutable scratch) in |reach|::Result::Exceeded);
+    expect(|reach|::check(graph, graph_buffers, alpha, program, verdict, 1, @mutable scratch) in |reach|::Result::Exceeded);
     graph.ceilings.count = 2;
     graph.ceilings.bound = 2;
-    expect(|reach|::check(graph, graph_bufs, alpha, program, verdict, 1, @mutable scratch) in |reach|::Result::Admitted);
+    expect(|reach|::check(graph, graph_buffers, alpha, program, verdict, 1, @mutable scratch) in |reach|::Result::Admitted);
     program.types.publication.primitives.write_byte.service = 0;
-    expect(|reach|::check(graph, graph_bufs, alpha, program, verdict, 1, @mutable scratch) in |reach|::Result::Unresolved);
+    expect(|reach|::check(graph, graph_buffers, alpha, program, verdict, 1, @mutable scratch) in |reach|::Result::Unresolved);
     program.types.publication.primitives.write_byte.service = service;
     program.native_binding_count = 1;
     mutable nb0b: |ir|::NativeBinding = |ir|::native_bindings_at(program, 0);
     nb0b.requirement_member = write;
     expect(|ir|::set_native_bindings_at(program, 0, nb0b));
-    expect(|reach|::check(graph, graph_bufs, alpha, program, verdict, 1, @mutable scratch) in |reach|::Result::Unbacked);
+    expect(|reach|::check(graph, graph_buffers, alpha, program, verdict, 1, @mutable scratch) in |reach|::Result::Unbacked);
     expect(|checked|::set_checked_call(verdict, 0, |checked|::CheckedCall { caller_slot: 0, callee_slot: 3 }));
-    expect(|reach|::check(graph, graph_bufs, hosted, program, verdict, 1, @mutable scratch) in |reach|::Result::Unresolved);
+    expect(|reach|::check(graph, graph_buffers, hosted, program, verdict, 1, @mutable scratch) in |reach|::Result::Unresolved);
 
     machine set_service_identity(
-        table_bufs: @mutable |ceilings|::TableBuffers,
+        table_buffers: @mutable |ceilings|::TableBuffers,
         index: u64,
         identity: |ceilings|::Identity
     )
         crashes? Trap
     {
-        let svcs: @mutable [|ceilings|::Service] = |ceilings|::services_mut_slice(table_bufs);
+        let svcs: @mutable [|ceilings|::Service] = |ceilings|::services_mut_slice(table_buffers);
         expect(index < svcs.length);
         mutable service: |ceilings|::Service = svcs[index];
         service.identity = identity;
@@ -327,24 +327,24 @@ machine run_reach_test_body(
 
 public machine test_deferred_service_uses_the_issuing_import_and_dependency_owner()
     satisfies DependencyReachTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     mutable graph: |packages|::Closure;
-    mutable graph_bufs: |packages|::ClosureBuffers = match |packages|::allocate_closure_buffers() {
+    mutable graph_buffers: |packages|::ClosureBuffers = match |packages|::allocate_closure_buffers() {
         |packages|::ClosureBuffersOutcome::Ok { buffers } -> move buffers,
         |packages|::ClosureBuffersOutcome::Failed -> {
             crash Trap;
         }
     };
-    expect(|db|::resize_zeroed_in_place::<|dep_graph|::PackageKeyDigest>(@mutable graph_bufs.packages, 2u64));
-    expect(|db|::resize_zeroed_in_place::<|packages|::Location>(@mutable graph_bufs.locations, 2u64));
-    expect(|db|::resize_zeroed_in_place::<|dep_graph|::PackageDependencyEdge>(@mutable graph_bufs.edges, 1u64));
-    expect(|db|::resize_zeroed_in_place::<u8>(@mutable graph_bufs.aliases, 4u64));
-    expect(|db|::resize_zeroed_in_place::<|ceilings|::Service>(@mutable graph_bufs.ceilings.services, 1u64));
-    expect(|db|::resize_zeroed_in_place::<u8>(@mutable graph_bufs.ceilings.names, 9u64));
-    _ = install_leaf(@mutable graph, @mutable graph_bufs);
-    let svcs_mut_u4: @mutable [|ceilings|::Service] = |ceilings|::services_mut_slice(@mutable graph_bufs.ceilings);
+    expect(|dynamic_buffer|::resize_zeroed_in_place::<|dependency_graph|::PackageKeyDigest>(@mutable graph_buffers.packages, 2u64));
+    expect(|dynamic_buffer|::resize_zeroed_in_place::<|packages|::Location>(@mutable graph_buffers.locations, 2u64));
+    expect(|dynamic_buffer|::resize_zeroed_in_place::<|dependency_graph|::PackageDependencyEdge>(@mutable graph_buffers.edges, 1u64));
+    expect(|dynamic_buffer|::resize_zeroed_in_place::<u8>(@mutable graph_buffers.aliases, 4u64));
+    expect(|dynamic_buffer|::resize_zeroed_in_place::<|ceilings|::Service>(@mutable graph_buffers.ceilings.services, 1u64));
+    expect(|dynamic_buffer|::resize_zeroed_in_place::<u8>(@mutable graph_buffers.ceilings.names, 9u64));
+    _ = install_leaf(@mutable graph, @mutable graph_buffers);
+    let svcs_mut_u4: @mutable [|ceilings|::Service] = |ceilings|::services_mut_slice(@mutable graph_buffers.ceilings);
     expect(svcs_mut_u4.length >= 1u64);
     mutable deferred_u4: |ceilings|::Service;
     deferred_u4.bound = true;
@@ -353,31 +353,31 @@ public machine test_deferred_service_uses_the_issuing_import_and_dependency_owne
     svcs_mut_u4[0] = deferred_u4;
 
     graph.used = 4;
-    expect(|bytes|::patch_bytes(|db|::as_mut_slice::<u8>(@mutable graph_bufs.aliases), 0, "leaf"));
+    expect(|bytes|::patch_bytes(|dynamic_buffer|::as_mut_slice::<u8>(@mutable graph_buffers.aliases), 0, "leaf"));
     graph.ceilings.count = 1;
     graph.ceilings.bound = 1;
     graph.ceilings.used = 9;
-    expect(|bytes|::patch_bytes(|db|::as_mut_slice::<u8>(@mutable graph_bufs.ceilings.names), 0, "|t|::Time"));
+    expect(|bytes|::patch_bytes(|dynamic_buffer|::as_mut_slice::<u8>(@mutable graph_buffers.ceilings.names), 0, "|t|::Time"));
     let source: @[u8] = "use {leaf}/clock.omg as t;";
     mutable items: [|imports|::Row; 1];
     mutable members: [|ids|::Identifier; 1] = [name(11, 16)];
     items[0] = |imports|::declared(name(5, 9), 0, 1, 1, name(24, 25), span(0, 25));
     mutable files: |authored|::EntryImports;
     expect(|local_sources|::begin("main.omg", @mutable files));
-    expect(|services|::capture(source, @items[..], @members[..], @mutable graph.ceilings, @mutable graph_bufs.ceilings, 0));
-    expect(|services|::reserve(@mutable graph, @mutable graph_bufs, @mutable files));
+    expect(|services|::capture(source, @items[..], @members[..], @mutable graph.ceilings, @mutable graph_buffers.ceilings, 0));
+    expect(|services|::reserve(@mutable graph, @mutable graph_buffers, @mutable files));
     expect(files.count == 0 && files.local_count == 1 && files.owners[0] == 2);
-    let svcs_view: @[|ceilings|::Service] = |ceilings|::services_slice(@graph_bufs.ceilings);
-    let names_view: @[u8] = |ceilings|::names_slice(@graph_bufs.ceilings);
-    expect(svcs_view.length >= 1u64);
-    let svc_id0: |ceilings|::Identity = svcs_view[0].identity;
-    match svc_id0 {
+    let service_rows: @[|ceilings|::Service] = |ceilings|::services_slice(@graph_buffers.ceilings);
+    let names_view: @[u8] = |ceilings|::names_slice(@graph_buffers.ceilings);
+    expect(service_rows.length >= 1u64);
+    let first_service_identity: |ceilings|::Identity = service_rows[0].identity;
+    match first_service_identity {
         |ceilings|::Identity::Selected { page, member } -> {
             expect(page == 1);
             mutable resolved: |symbols|::ResolvedSyntaxSideTable = match |symbols|::resolved_syntax_side_table_create() {
                 |symbols|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as created } -> move created,
                 |symbols|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
-                    |packages|::release_closure_buffers(move graph_bufs);
+                    |packages|::release_closure_buffers(move graph_buffers);
                     crash Trap;
                 }
             };
@@ -387,7 +387,7 @@ public machine test_deferred_service_uses_the_issuing_import_and_dependency_owne
             match service > 0 && (service as u64) <= resolved.symbol_is_boundary_trait.length {
                 false -> {
                     |symbols|::resolved_syntax_side_table_release(move resolved);
-                    |packages|::release_closure_buffers(move graph_bufs);
+                    |packages|::release_closure_buffers(move graph_buffers);
                     crash Trap;
                 },
                 true -> {
@@ -398,29 +398,29 @@ public machine test_deferred_service_uses_the_issuing_import_and_dependency_owne
             }
         },
         _ -> {
-            |packages|::release_closure_buffers(move graph_bufs);
+            |packages|::release_closure_buffers(move graph_buffers);
             crash Trap;
         }
     };
-    let svcs_mut2_u5: @mutable [|ceilings|::Service] = |ceilings|::services_mut_slice(@mutable graph_bufs.ceilings);
+    let svcs_mut2_u5: @mutable [|ceilings|::Service] = |ceilings|::services_mut_slice(@mutable graph_buffers.ceilings);
     expect(svcs_mut2_u5.length >= 1u64);
     mutable pending_u5: |ceilings|::Service = svcs_mut2_u5[0];
     pending_u5.identity = |ceilings|::Identity::Deferred;
     svcs_mut2_u5[0] = pending_u5;
 
     members[0].source_gen = 2;
-    expect(!|services|::capture(source, @items[..], @members[..], @mutable graph.ceilings, @mutable graph_bufs.ceilings, 0));
-    |packages|::release_closure_buffers(move graph_bufs);
+    expect(!|services|::capture(source, @items[..], @members[..], @mutable graph.ceilings, @mutable graph_buffers.ceilings, 0));
+    |packages|::release_closure_buffers(move graph_buffers);
 
     machine span(
         start: u64,
         end: u64
-    ) -> |rel|::SyntaxSourceSpan
+    ) -> |relocation|::SyntaxSourceSpan
         requires start <= 4294967295u64 && end <= 4294967295u64
     {
-        |rel|::SyntaxSourceSpan {
+        |relocation|::SyntaxSourceSpan {
             source_id: 0,
-            span: |rel|::SyntaxSpan { start: start as u32, end: end as u32 }
+            span: |relocation|::SyntaxSpan { start: start as u32, end: end as u32 }
         }
     }
 
@@ -440,7 +440,7 @@ machine frozen_declaration(
     kind: u8,
     spelling: @[u8]
 ) -> u32
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let slot: u64 = facts_table.symbol_count as u64;
     let name: u32 = |facts|::intern_name(@mutable facts_table.names, spelling);

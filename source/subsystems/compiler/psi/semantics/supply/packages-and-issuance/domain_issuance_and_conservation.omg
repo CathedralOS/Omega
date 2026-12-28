@@ -170,9 +170,9 @@ public machine validate_formal_places_mapping(
 ) -> u64
     requires byte_length <= rows.length
 {
-    let param_status: u64 = check_param_rows_loop(rows, byte_length, 0u64);
-    let outcome: u64 = match (param_status != 0u64) {
-        true -> param_status,
+    let parameter_status: u64 = check_param_rows_loop(rows, byte_length, 0u64);
+    let outcome: u64 = match (parameter_status != 0u64) {
+        true -> parameter_status,
         false -> {
             match (boundary_result_type != actual_result_type) {
                 true -> 3u64,

@@ -111,9 +111,9 @@ impl<'a> CallCollector<'a> {
             records,
             callables,
         };
-        for (slot, ty) in signature.parameters.iter().enumerate() {
+        for (slot, value_type) in signature.parameters.iter().enumerate() {
             if matches!(
-                ty,
+                value_type,
                 ValueType::Scalar(semantic_vocabulary::ScalarType::Callable(_), _)
                     | ValueType::Record(..)
             ) && let Some(position) = signature.runtime_parameter_position(slot)

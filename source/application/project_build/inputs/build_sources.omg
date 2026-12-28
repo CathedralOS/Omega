@@ -1,5 +1,5 @@
 use {system}/virtual_memory/pages.omg as vm_pages;
-use {omega}/language/core/collections/byte_observation.omg as byte_obs;
+use {omega}/language/core/collections/byte_observation.omg;
 use {compiler_facade}/source/build_edit.omg as literals;
 use {compiler_facade}/source/source_imports.omg as import_paths;
 use {compiler_facade_build_entry}/build_entry.omg as admission;
@@ -36,8 +36,8 @@ use {compiler_source_to_psi}/driver/source_batch/support/packed_syntax.omg as pa
 use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
 use {source_admission}/custody.omg;
 use {symbol_table}/source_selection.omg as sources;
-use {system}/virtual_memory/dynamic_buffer.omg as db;
-use {system}/virtual_memory/virtual_memory.omg as vm;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
 
 const FILE_CAPACITY: u64 = 1 + |prelude|::FILE_CAPACITY;
 
@@ -133,7 +133,7 @@ public data BuildPreludeOutcome {
 
 public machine allocate_build_prelude(
 ) -> BuildPreludeOutcome
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let outcome: BuildPreludeOutcome = match |packed|::block_create() {
         |packed|::BlockCreateOutcome::Failed -> BuildPreludeOutcome::Failed,
@@ -152,7 +152,7 @@ public machine allocate_build_prelude(
 public machine release_build_prelude(
     prelude: BuildPreludeBlock
 )
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let { block, prelude_ready as _, dependency_ready as _ } = move prelude;
     |packed|::block_release(move block);
@@ -191,7 +191,7 @@ machine copy_prelude_into(
     slot: u64,
     count: u64
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     requires slot <= count
     terminates by count - slot
 {
@@ -216,14 +216,14 @@ machine copy_into(
 {
     match {
         source.length >= 32u64 && index <= source.length - 32u64 -> {
-            |byte_obs|::store_u64_le(destination, index, |byte_obs|::load_u64_le(source, index));
-            |byte_obs|::store_u64_le(destination, index + 8u64, |byte_obs|::load_u64_le(source, index + 8u64));
-            |byte_obs|::store_u64_le(destination, index + 16u64, |byte_obs|::load_u64_le(source, index + 16u64));
-            |byte_obs|::store_u64_le(destination, index + 24u64, |byte_obs|::load_u64_le(source, index + 24u64));
+            |byte_observation|::store_u64_le(destination, index, |byte_observation|::load_u64_le(source, index));
+            |byte_observation|::store_u64_le(destination, index + 8u64, |byte_observation|::load_u64_le(source, index + 8u64));
+            |byte_observation|::store_u64_le(destination, index + 16u64, |byte_observation|::load_u64_le(source, index + 16u64));
+            |byte_observation|::store_u64_le(destination, index + 24u64, |byte_observation|::load_u64_le(source, index + 24u64));
             copy_into(destination, source, index + 32u64)
         },
         source.length >= 8u64 && index <= source.length - 8u64 -> {
-            |byte_obs|::store_u64_le(destination, index, |byte_obs|::load_u64_le(source, index));
+            |byte_observation|::store_u64_le(destination, index, |byte_observation|::load_u64_le(source, index));
             copy_into(destination, source, index + 8u64)
         },
         index == source.length -> {},
@@ -266,8 +266,8 @@ public data ExtraMember [copy] {
 }
 
 public data ExtraMembers [linear] {
-    rows: |db|::DynamicBuffer<ExtraMember>;
-    text: |db|::DynamicBuffer<u8>;
+    rows: |dynamic_buffer|::DynamicBuffer<ExtraMember>;
+    text: |dynamic_buffer|::DynamicBuffer<u8>;
 }
 
 public data ExtraMembersOutcome {
@@ -277,17 +277,18 @@ public data ExtraMembersOutcome {
 
 public machine extra_members_create(
 ) -> ExtraMembersOutcome
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: ExtraMembersOutcome = match |db|::allocate::<ExtraMember>(0u64) {
-        |db|::CreateOutcome::<ExtraMember>::Failed -> ExtraMembersOutcome::Failed,
-        |db|::CreateOutcome::<ExtraMember>::Ok { buffer as rows } ->
-            match |db|::allocate::<u8>(0u64) {
-                |db|::CreateOutcome::<u8>::Failed -> {
-                    |db|::release::<ExtraMember>(move rows);
+    let outcome: ExtraMembersOutcome = match |dynamic_buffer|::allocate::<ExtraMember>(0u64) {
+        |dynamic_buffer|::CreateOutcome::<ExtraMember>::Failed -> ExtraMembersOutcome::Failed,
+        |dynamic_buffer|::CreateOutcome::<ExtraMember>::Ok { buffer as rows } ->
+            match |dynamic_buffer|::allocate::<u8>(0u64) {
+                |dynamic_buffer|::CreateOutcome::<u8>::Failed -> {
+                    |dynamic_buffer|::release::<ExtraMember>(move rows);
                     ExtraMembersOutcome::Failed
                 },
-                |db|::CreateOutcome::<u8>::Ok { buffer as text } -> ExtraMembersOutcome::Ok { extras: ExtraMembers { rows: move rows, text: move text } }
+                |dynamic_buffer|::CreateOutcome::<u8>::Ok { buffer as text } ->
+                    ExtraMembersOutcome::Ok { extras: ExtraMembers { rows: move rows, text: move text } }
             }
     };
     outcome
@@ -296,11 +297,11 @@ public machine extra_members_create(
 public machine extra_members_release(
     extras: ExtraMembers
 )
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let { rows, text } = move extras;
-    |db|::release::<u8>(move text);
-    |db|::release::<ExtraMember>(move rows);
+    |dynamic_buffer|::release::<u8>(move text);
+    |dynamic_buffer|::release::<ExtraMember>(move rows);
 }
 
 public machine extra_members_has(
@@ -308,8 +309,8 @@ public machine extra_members_has(
     owner: u64,
     stem: @[u8]
 ) -> bool8 {
-    let rows: @[ExtraMember] = |db|::as_slice::<ExtraMember>(@extras.rows);
-    let text: @[u8] = |db|::as_slice::<u8>(@extras.text);
+    let rows: @[ExtraMember] = |dynamic_buffer|::as_slice::<ExtraMember>(@extras.rows);
+    let text: @[u8] = |dynamic_buffer|::as_slice::<u8>(@extras.text);
     scan(rows, text, owner, stem, 0u64)
 
     machine scan(
@@ -343,14 +344,14 @@ public machine extra_members_push(
     owner: u64,
     stem: @[u8]
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let start: u64 = extras.text.length;
     let outcome: bool8 = match {
         stem.length == 0u64 -> false,
-        !|db|::extend_bytes_in_place(@mutable extras.text, stem) -> false,
-        !|db|::push_in_place::<ExtraMember>(@mutable extras.rows, ExtraMember { owner: owner, stem: |custody|::TextSpan { start: start, len: stem.length } }) -> {
-            |db|::truncate::<u8>(@mutable extras.text, start);
+        !|dynamic_buffer|::extend_bytes_in_place(@mutable extras.text, stem) -> false,
+        !|dynamic_buffer|::push_in_place::<ExtraMember>(@mutable extras.rows, ExtraMember { owner: owner, stem: |custody|::TextSpan { start: start, len: stem.length } }) -> {
+            |dynamic_buffer|::truncate::<u8>(@mutable extras.text, start);
             false
         },
         _ -> true
@@ -442,13 +443,16 @@ public machine snapshot_bytes(
 // Finish growing before lending the pool to assembly. Each catalog slot
 // can be appended once, including transitive installed imports.
 public machine reserve_product_suffix(
-    pool: @mutable |db|::DynamicBuffer<u8>,
+    pool: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
     used: u64,
     path_length: u64
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    used <= pool.length && path_length <= 18446744073709551615u64 - used && |db|::ensure_len_zeroed_in_place::<u8>(pool, snapshot_bytes(used + path_length))
+    used <= pool.length && path_length <= 18446744073709551615u64 - used && |dynamic_buffer|::ensure_len_zeroed_in_place::<u8>(
+        pool,
+        snapshot_bytes(used + path_length)
+    )
 }
 
 public machine occurrence_slice<'rows>(
@@ -456,7 +460,7 @@ public machine occurrence_slice<'rows>(
     rows: @'rows |page_slabs|::SourceRows
 ) -> @'rows [|authored|::Occurrence] {
     let edges: @'rows [|authored|::Occurrence] = match workspace.hosted_product {
-        true -> |db|::as_slice::<|authored|::Occurrence>(@rows.requests.edges),
+        true -> |dynamic_buffer|::as_slice::<|authored|::Occurrence>(@rows.requests.edges),
         false -> @workspace.requests.edges[..]
     };
     edges
@@ -484,7 +488,7 @@ public machine product_view<'rows>(
 ) -> ProductView<'rows> {
     let files: @'rows [|custody|::SourceFile] = source_files(workspace, rows);
     let executable: @'rows [bool8] = match workspace.hosted_product {
-        true -> |db|::as_slice::<bool8>(@rows.executable),
+        true -> |dynamic_buffer|::as_slice::<bool8>(@rows.executable),
         false -> @workspace.captured.executable[..]
     };
     ProductView { workspace: workspace, files: files, executable: executable }
@@ -495,7 +499,7 @@ public machine source_files<'rows>(
     rows: @'rows |page_slabs|::SourceRows
 ) -> @'rows [|custody|::SourceFile] {
     transition workspace.hosted_product {
-        true -> |db|::as_slice::<|custody|::SourceFile>(@rows.files),
+        true -> |dynamic_buffer|::as_slice::<|custody|::SourceFile>(@rows.files),
         false -> @workspace.files[..]
     }
 }
@@ -537,7 +541,7 @@ public machine scan_imports(
     requests: @mutable |authored|::DynamicEntryImports,
     index: u64
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     transition index <= page.roots.imports.length {
         false -> false,
@@ -555,7 +559,7 @@ machine scan_imports_loop(
     limit: u64,
     index: u64
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     requires index <= limit
     terminates by limit - index
 {
@@ -602,11 +606,11 @@ public machine scan_product_pages(
     index: u64,
     end: u64
 ) -> |batch|::BatchResult
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     requires index <= end
     terminates by end - index
 {
-    let files: @[|custody|::SourceFile] = |db|::as_slice::<|custody|::SourceFile>(@rows.files);
+    let files: @[|custody|::SourceFile] = |dynamic_buffer|::as_slice::<|custody|::SourceFile>(@rows.files);
     let outcome: |batch|::BatchResult = match {
         index == end -> |batch|::BatchResult::Complete { count: end },
         index == 0 || index >= files.length || index >= 4294967295 ->
@@ -633,7 +637,7 @@ public machine start_product(
     rows: @mutable |page_slabs|::SourceRows,
     pool: @mutable [u8]
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     workspace.hosted_product = true;
     workspace.failure = BatchFailure { .. };
@@ -649,12 +653,12 @@ public machine start_product(
     |prelude|::reset_prepared_sources(@mutable workspace.prepared);
     rows.requests.header = |authored|::entry_imports_header_empty();
     |sources|::reset_selection(@mutable rows.selection);
-    |db|::clear::<|custody|::SourceFile>(@mutable rows.files);
-    |db|::clear::<bool8>(@mutable rows.executable);
+    |dynamic_buffer|::clear::<|custody|::SourceFile>(@mutable rows.files);
+    |dynamic_buffer|::clear::<bool8>(@mutable rows.executable);
     let outcome: bool8 = match {
         source.length == 0 || source.length > pool.length -> false,
-        !|db|::ensure_len_zeroed_in_place::<u8>(@mutable rows.requests.paths, logical_path.length) -> false,
-        !|local_sources|::begin_slices(logical_path, @mutable rows.requests.header, |db|::as_mut_slice::<u8>(@mutable rows.requests.paths)) -> false,
+        !|dynamic_buffer|::ensure_len_zeroed_in_place::<u8>(@mutable rows.requests.paths, logical_path.length) -> false,
+        !|local_sources|::begin_slices(logical_path, @mutable rows.requests.header, |dynamic_buffer|::as_mut_slice::<u8>(@mutable rows.requests.paths)) -> false,
         _ -> {
             copy_into(pool, source, 0);
             workspace.source_length = source.length;
@@ -672,7 +676,7 @@ public machine reserve_entries(
     rows: @mutable |page_slabs|::SourceRows,
     index: u64
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     requires index <= files.length
     terminates by files.length - index
 {
@@ -700,7 +704,7 @@ machine mark_implementation(
     rows: @mutable |page_slabs|::SourceRows,
     slot: u64
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let outcome: bool8 = match slot < rows.requests.header.local_count && |sources|::ensure_selection(
             @mutable rows.selection,
@@ -709,7 +713,7 @@ machine mark_implementation(
         ) {
         false -> false,
         true -> {
-            let flags: @mutable [bool8] = |db|::as_mut_slice::<bool8>(@mutable rows.selection.implementations);
+            let flags: @mutable [bool8] = |dynamic_buffer|::as_mut_slice::<bool8>(@mutable rows.selection.implementations);
             match slot < flags.length {
                 false -> false,
                 true -> {
@@ -728,7 +732,7 @@ public machine reserve_providers(
     registered: bool8,
     index: u64
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     transition index <= extras.rows.length {
         false -> false,
@@ -743,12 +747,12 @@ machine reserve_providers_loop(
     limit: u64,
     index: u64
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     requires index <= limit
     terminates by limit - index
 {
-    let members: @[ExtraMember] = |db|::as_slice::<ExtraMember>(@extras.rows);
-    let text: @[u8] = |db|::as_slice::<u8>(@extras.text);
+    let members: @[ExtraMember] = |dynamic_buffer|::as_slice::<ExtraMember>(@extras.rows);
+    let text: @[u8] = |dynamic_buffer|::as_slice::<u8>(@extras.text);
     let outcome: bool8 = match {
         index == limit -> true,
         index >= members.length -> false,
@@ -817,7 +821,7 @@ public machine scan_wave(
     first: u64,
     end: u64
 ) -> |batch|::BatchResult
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     let parsed: |batch|::BatchResult = parse_range(workspace, additional, scratch, pool, first, end, workspace.captured.used);
@@ -860,9 +864,9 @@ public machine retain_snapshot(
     packages_bufs: @mutable |packages|::ClosureBuffers,
     additional: @mutable |packed|::Block,
     scratch: @mutable |page_slabs|::Scratch,
-    product_pool: @mutable |db|::DynamicBuffer<u8>
+    product_pool: @mutable |dynamic_buffer|::DynamicBuffer<u8>
 ) -> |batch|::BatchResult
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     terminates?
     crashes? Trap
 {
@@ -871,8 +875,8 @@ public machine retain_snapshot(
     let outcome: |batch|::BatchResult = match {
         !(origin in Origin::Bound) || (registered && !|packages|::readable(@workspace.packages, packages_bufs)) ->
             batch_failure(workspace, BatchCause::Packages, 0, empty, false, |authored|::entry_imports_header_empty()),
-        !|db|::ensure_len_zeroed_in_place::<u8>(product_pool, source.length) -> |batch|::BatchResult::PageCapacity,
-        !start_product(logical_path, source, workspace, @mutable scratch.sources, |db|::as_mut_slice::<u8>(product_pool)) ->
+        !|dynamic_buffer|::ensure_len_zeroed_in_place::<u8>(product_pool, source.length) -> |batch|::BatchResult::PageCapacity,
+        !start_product(logical_path, source, workspace, @mutable scratch.sources, |dynamic_buffer|::as_mut_slice::<u8>(product_pool)) ->
             batch_failure(workspace, BatchCause::Entry, 0, empty, false, scratch.sources.requests.header),
         !reserve_entries(captured_files, captured_bytes, primary, @mutable scratch.sources, 0) ->
             batch_failure(workspace, BatchCause::PrivateRoots, primary, empty, false, scratch.sources.requests.header),
@@ -935,10 +939,10 @@ machine discover_snapshot(
     workspace: @mutable Workspace,
     additional: @mutable |packed|::Block,
     scratch: @mutable |page_slabs|::Scratch,
-    pool: @mutable |db|::DynamicBuffer<u8>,
+    pool: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
     cursor: u64
 ) -> |batch|::BatchResult
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     terminates?
     crashes? Trap
 {
@@ -946,7 +950,7 @@ machine discover_snapshot(
     let outcome: |batch|::BatchResult = match {
         cursor == count -> finish_product(snapshot.origin, logical_path, snapshot.private_count, snapshot.graph.packages, workspace, additional, scratch, pool),
         cursor > count -> batch_failure(workspace, BatchCause::Incomplete, cursor, |custody|::TextSpan { .. }, false, scratch.sources.requests.header),
-        !|db|::ensure_len_zeroed_in_place::<|custody|::SourceFile>(@mutable scratch.sources.files, count +| 1) || !|db|::ensure_len_zeroed_in_place::<bool8>(@mutable scratch.sources.executable, count) ->
+        !|dynamic_buffer|::ensure_len_zeroed_in_place::<|custody|::SourceFile>(@mutable scratch.sources.files, count +| 1) || !|dynamic_buffer|::ensure_len_zeroed_in_place::<bool8>(@mutable scratch.sources.executable, count) ->
             |batch|::BatchResult::PageCapacity,
         _ -> {
             let loaded: |batch|::BatchResult = read_snapshot(
@@ -954,7 +958,7 @@ machine discover_snapshot(
                 workspace,
                 pool,
                 @scratch.sources.requests,
-                |db|::as_mut_slice::<|custody|::SourceFile>(@mutable scratch.sources.files),
+                |dynamic_buffer|::as_mut_slice::<|custody|::SourceFile>(@mutable scratch.sources.files),
                 cursor,
                 count
             );
@@ -966,7 +970,7 @@ machine discover_snapshot(
                         workspace,
                         additional,
                         scratch,
-                        |db|::as_slice::<u8>(pool),
+                        |dynamic_buffer|::as_slice::<u8>(pool),
                         cursor +| 1,
                         count +| 1
                     );
@@ -986,19 +990,19 @@ machine discover_snapshot(
 machine read_snapshot(
     snapshot: @Snapshot,
     workspace: @mutable Workspace,
-    pool: @mutable |db|::DynamicBuffer<u8>,
+    pool: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
     requests: @|authored|::DynamicEntryImports,
     files: @mutable [|custody|::SourceFile],
     slot: u64,
     limit: u64
 ) -> |batch|::BatchResult
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     requires slot <= limit
     terminates by limit - slot
 {
-    let names: @[|custody|::TextSpan] = |db|::as_slice::<|custody|::TextSpan>(@requests.local_paths);
-    let owners: @[u64] = |db|::as_slice::<u64>(@requests.owners);
-    let paths: @[u8] = |db|::as_slice::<u8>(@requests.paths);
+    let names: @[|custody|::TextSpan] = |dynamic_buffer|::as_slice::<|custody|::TextSpan>(@requests.local_paths);
+    let owners: @[u64] = |dynamic_buffer|::as_slice::<u64>(@requests.owners);
+    let paths: @[u8] = |dynamic_buffer|::as_slice::<u8>(@requests.paths);
     let index: u64 = slot +| 1;
     let outcome: |batch|::BatchResult = match {
         slot == limit -> |batch|::BatchResult::Complete { count: index },
@@ -1033,11 +1037,11 @@ machine read_snapshot(
 machine load_snapshot_member(
     snapshot: @Snapshot,
     workspace: @mutable Workspace,
-    pool: @mutable |db|::DynamicBuffer<u8>,
+    pool: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
     owner: u64,
     name: @[u8]
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let outcome: bool8 = match owner == 0 {
         true -> load(snapshot.bytes, snapshot.entries, name, pool, @mutable workspace.captured),
@@ -1060,10 +1064,10 @@ machine load_snapshot_member(
         bytes: @[u8],
         entries: @[|member|::Entry],
         name: @[u8],
-        pool: @mutable |db|::DynamicBuffer<u8>,
+        pool: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
         captured: @mutable |local|::Captured
     ) -> bool8
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
     {
         let outcome: bool8 = match |member|::file(bytes, entries, name) {
             |member|::FileLookup::Found { file } ->
@@ -1084,7 +1088,7 @@ public machine capture_services(
     packages_bufs: @mutable |packages|::ClosureBuffers,
     first: u64
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let length: u64 = inputs.source_length;
     let count: u64 = roots.import_count;
@@ -1185,7 +1189,7 @@ machine admit_pages_with_prelude(
     first: u64,
     end: u64
 ) -> |batch|::BatchResult
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     requires cursor <= limit
     crashes? Trap
 {
@@ -1772,7 +1776,7 @@ public machine retain_child_with_prelude(
     successor_pool: @[u8],
     prelude: @BuildPreludeBlock
 ) -> |batch|::BatchResult
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     terminates?
     crashes? Trap
 {
@@ -1827,7 +1831,7 @@ machine parse_retained_with_prelude(
     successor_pool: @[u8],
     prelude: @BuildPreludeBlock
 ) -> |batch|::BatchResult
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     terminates?
     crashes? Trap
 {
@@ -1885,7 +1889,7 @@ machine discover_retained_with_prelude(
     prelude: @BuildPreludeBlock,
     cursor: u64
 ) -> |batch|::BatchResult
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     terminates?
     crashes? Trap
 {
@@ -2270,7 +2274,7 @@ public machine parse_supplied(
     selection: @mutable |sources|::SourceSelection,
     prepared: @mutable |prelude|::PreparedSources
 ) -> |batch|::BatchResult
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     let first: u64 = workspace.prepared.file_count;
@@ -2297,7 +2301,7 @@ public machine parse_supplied(
                         true ->
                             |prelude|::extend_supplied_slices(
                                 scratch.sources.requests.header,
-                                |db|::as_slice::<|authored|::Occurrence>(@scratch.sources.requests.edges),
+                                |dynamic_buffer|::as_slice::<|authored|::Occurrence>(@scratch.sources.requests.edges),
                                 first,
                                 @mutable workspace.files[..],
                                 @mutable page_product_pool[..],
@@ -2355,7 +2359,7 @@ public machine parse_supplied(
         id: u64,
         end: u64
     ) -> bool8
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
         requires id <= end
         terminates by end - id
     {
@@ -2389,9 +2393,9 @@ public machine finish_product(
     workspace: @mutable Workspace,
     additional: @mutable |packed|::Block,
     scratch: @mutable |page_slabs|::Scratch,
-    pool: @mutable |db|::DynamicBuffer<u8>
+    pool: @mutable |dynamic_buffer|::DynamicBuffer<u8>
 ) -> |batch|::BatchResult
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     mutable fault: |local_sources|::AssemblyFault;
@@ -2404,16 +2408,16 @@ public machine finish_product(
         !workspace.captured.product || offset < workspace.source_length || offset > pool.length || logical_path.length == 0 ->
             batch_failure(workspace, BatchCause::Path, 0, empty, false, header),
         private_count >= count -> batch_failure(workspace, BatchCause::PrivateRoots, 0, empty, false, header),
-        !reserve_product_suffix(pool, offset, logical_path.length) || !|db|::ensure_len_zeroed_in_place::<|custody|::SourceFile>(@mutable scratch.sources.files, count +| |authored|::FILE_COUNT) || !|db|::ensure_len_zeroed_in_place::<|authored|::Occurrence>(@mutable scratch.sources.edges, edges) || !|db|::ensure_len_zeroed_in_place::<|sources|::SourceImportBinding>(@mutable scratch.sources.imports, edges) || !|sources|::ensure_selection(@mutable scratch.sources.selection, count +| |authored|::FILE_COUNT, 0) ->
+        !reserve_product_suffix(pool, offset, logical_path.length) || !|dynamic_buffer|::ensure_len_zeroed_in_place::<|custody|::SourceFile>(@mutable scratch.sources.files, count +| |authored|::FILE_COUNT) || !|dynamic_buffer|::ensure_len_zeroed_in_place::<|authored|::Occurrence>(@mutable scratch.sources.edges, edges) || !|dynamic_buffer|::ensure_len_zeroed_in_place::<|sources|::SourceImportBinding>(@mutable scratch.sources.imports, edges) || !|sources|::ensure_selection(@mutable scratch.sources.selection, count +| |authored|::FILE_COUNT, 0) ->
             |batch|::BatchResult::PageCapacity,
-        !assemble_product(@mutable fault, owner_file(origin), logical_path, private_count, packages, workspace, @mutable scratch.sources, |db|::as_mut_slice::<u8>(pool), count, offset) ->
-            assembly_failure(workspace, fault, header, |db|::as_slice::<|custody|::SourceFile>(@scratch.sources.files)),
+        !assemble_product(@mutable fault, owner_file(origin), logical_path, private_count, packages, workspace, @mutable scratch.sources, |dynamic_buffer|::as_mut_slice::<u8>(pool), count, offset) ->
+            assembly_failure(workspace, fault, header, |dynamic_buffer|::as_slice::<|custody|::SourceFile>(@scratch.sources.files)),
         _ -> {
             let parsed: |batch|::BatchResult = parse_range(
                 workspace,
                 additional,
                 scratch,
-                |db|::as_slice::<u8>(pool),
+                |dynamic_buffer|::as_slice::<u8>(pool),
                 count,
                 workspace.prepared.file_count,
                 workspace.prepared.byte_count
@@ -2480,7 +2484,7 @@ machine assemble_product(
     offset: u64
 ) -> bool8 {
     let requests: @|authored|::DynamicEntryImports = @rows.requests;
-    let files: @mutable [|custody|::SourceFile] = |db|::as_mut_slice::<|custody|::SourceFile>(@mutable rows.files);
+    let files: @mutable [|custody|::SourceFile] = |dynamic_buffer|::as_mut_slice::<|custody|::SourceFile>(@mutable rows.files);
     let outcome: bool8 = match {
         count == 0 || count > files.length || offset > pool.length || logical_path.length > pool.length - offset -> false,
         _ -> {
@@ -2509,19 +2513,19 @@ machine assemble_product(
                         packages,
                         private_count,
                         requests.header,
-                        |db|::as_slice::<|authored|::Occurrence>(@requests.edges),
-                        |db|::as_slice::<|custody|::TextSpan>(@requests.local_paths),
-                        |db|::as_slice::<u64>(@requests.owners),
-                        |db|::as_slice::<u8>(@requests.paths),
+                        |dynamic_buffer|::as_slice::<|authored|::Occurrence>(@requests.edges),
+                        |dynamic_buffer|::as_slice::<|custody|::TextSpan>(@requests.local_paths),
+                        |dynamic_buffer|::as_slice::<u64>(@requests.owners),
+                        |dynamic_buffer|::as_slice::<u8>(@requests.paths),
                         requests.packages.length,
                         files,
                         count,
                         pool,
                         used,
                         @mutable active[..],
-                        |db|::as_mut_slice::<|authored|::Occurrence>(@mutable rows.edges),
+                        |dynamic_buffer|::as_mut_slice::<|authored|::Occurrence>(@mutable rows.edges),
                         @mutable expanded[..],
-                        |db|::as_mut_slice::<|sources|::SourceImportBinding>(@mutable rows.imports),
+                        |dynamic_buffer|::as_mut_slice::<|sources|::SourceImportBinding>(@mutable rows.imports),
                         @mutable output
                     ),
                 false ->
@@ -2529,19 +2533,19 @@ machine assemble_product(
                         fault,
                         private_count,
                         requests.header,
-                        |db|::as_slice::<|authored|::Occurrence>(@requests.edges),
-                        |db|::as_slice::<|custody|::TextSpan>(@requests.local_paths),
-                        |db|::as_slice::<u64>(@requests.owners),
-                        |db|::as_slice::<u8>(@requests.paths),
+                        |dynamic_buffer|::as_slice::<|authored|::Occurrence>(@requests.edges),
+                        |dynamic_buffer|::as_slice::<|custody|::TextSpan>(@requests.local_paths),
+                        |dynamic_buffer|::as_slice::<u64>(@requests.owners),
+                        |dynamic_buffer|::as_slice::<u8>(@requests.paths),
                         requests.packages.length,
                         files,
                         count,
                         pool,
                         used,
                         @mutable active[..],
-                        |db|::as_mut_slice::<|authored|::Occurrence>(@mutable rows.edges),
+                        |dynamic_buffer|::as_mut_slice::<|authored|::Occurrence>(@mutable rows.edges),
                         @mutable expanded[..],
-                        |db|::as_mut_slice::<|sources|::SourceImportBinding>(@mutable rows.imports),
+                        |dynamic_buffer|::as_mut_slice::<|sources|::SourceImportBinding>(@mutable rows.imports),
                         @mutable output
                     )
             };
@@ -2570,7 +2574,7 @@ public machine parse_range(
     end: u64,
     used: u64
 ) -> |batch|::BatchResult
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     let files: @[|custody|::SourceFile] = source_files(workspace, @scratch.sources);
@@ -2689,13 +2693,13 @@ machine ensure_retained_prelude_pages(
     need_dependency: bool8,
     byte_count: u64
 ) -> |batch|::BatchResult
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     let prelude_end: u64 = 1u64 + |prelude|::PRELUDE_UNIT_COUNT;
-    let dep_end: u64 = prelude_end + 1u64;
+    let dependency_end: u64 = prelude_end + 1u64;
     let target_end: u64 = match need_dependency {
-        true -> dep_end,
+        true -> dependency_end,
         false -> prelude_end
     };
     let outcome: |batch|::BatchResult = match {
@@ -2713,7 +2717,7 @@ machine ensure_retained_prelude_pages(
         },
         need_dependency && !prelude.dependency_ready -> {
             update_prelude_source_files(@mutable prelude.block, @workspace.files[..], 0u64, |prelude|::PRELUDE_UNIT_COUNT);
-            let parsed: |batch|::BatchResult = parse_range(workspace, @mutable prelude.block, scratch, product_pool, prelude_end, dep_end, byte_count);
+            let parsed: |batch|::BatchResult = parse_range(workspace, @mutable prelude.block, scratch, product_pool, prelude_end, dependency_end, byte_count);
             match parsed {
                 |batch|::BatchResult::Complete { .. } -> {
                     prelude.dependency_ready = true;
@@ -2739,18 +2743,19 @@ machine parse_prepared_with_prelude(
     allow_direct_prelude: bool8,
     first: u64
 ) -> PrepareResult
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     let count: u64 = workspace.prepared.file_count;
     let byte_count: u64 = workspace.prepared.byte_count;
     let prelude_end: u64 = 1u64 + |prelude|::PRELUDE_UNIT_COUNT;
-    let dep_end: u64 = prelude_end + 1u64;
+    let dependency_end: u64 = prelude_end + 1u64;
     let is_plain_prelude: bool8 = first == 1u64 && count == prelude_end;
-    let is_dep_prelude: bool8 = first == 1u64 && count == dep_end && DEPENDENCY_OPTIONAL_SLOT < workspace.prepared.units.optional_ids.length && workspace.prepared.units.optional_ids[DEPENDENCY_OPTIONAL_SLOT] == prelude_end;
+    let is_dependency_prelude: bool8 = first == 1u64 && count == dependency_end && DEPENDENCY_OPTIONAL_SLOT < workspace.prepared.units.optional_ids.length
+        && workspace.prepared.units.optional_ids[DEPENDENCY_OPTIONAL_SLOT] == prelude_end;
     let outcome: PrepareResult = match {
-        allow_direct_prelude && (is_plain_prelude || is_dep_prelude) -> {
-            let ensured: |batch|::BatchResult = ensure_retained_prelude_pages(workspace, scratch, product_pool, prelude, is_dep_prelude, byte_count);
+        allow_direct_prelude && (is_plain_prelude || is_dependency_prelude) -> {
+            let ensured: |batch|::BatchResult = ensure_retained_prelude_pages(workspace, scratch, product_pool, prelude, is_dependency_prelude, byte_count);
             match ensured {
                 |batch|::BatchResult::Complete { .. } -> PrepareResult::Ready { count: count, use_prelude: true },
                 _ -> {
@@ -2760,10 +2765,10 @@ machine parse_prepared_with_prelude(
             }
         },
         prelude.prelude_ready && first == 1u64 && count >= prelude_end -> {
-            let ensured: |batch|::BatchResult = ensure_retained_prelude_pages(workspace, scratch, product_pool, prelude, is_dep_prelude, byte_count);
+            let ensured: |batch|::BatchResult = ensure_retained_prelude_pages(workspace, scratch, product_pool, prelude, is_dependency_prelude, byte_count);
             match ensured {
                 |batch|::BatchResult::Complete { .. } -> {
-                    let copy_count: u64 = match is_dep_prelude {
+                    let copy_count: u64 = match is_dependency_prelude {
                         true -> |prelude|::PRELUDE_UNIT_COUNT + 1u64,
                         false -> |prelude|::PRELUDE_UNIT_COUNT
                     };
@@ -2822,7 +2827,7 @@ public machine prepare_with_prelude(
     prelude: @mutable BuildPreludeBlock,
     allow_direct_prelude: bool8
 ) -> PrepareResult
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     |prelude|::reset_prepared_sources(@mutable workspace.prepared);
@@ -2899,7 +2904,7 @@ public machine resolve_entry(
     product_pool: @[u8],
     resolved: @mutable |symbols|::ResolvedSyntaxSideTable
 ) -> |resolver|::ModuleResult
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     resolve_selected(roots, inputs, additional, additional_bindings, scratch, product_pool, resolved, false)
 }
@@ -2914,7 +2919,7 @@ public machine resolve_selected(
     resolved: @mutable |symbols|::ResolvedSyntaxSideTable,
     declarations_only: bool8
 ) -> |resolver|::ModuleResult
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let additional: |packed|::View = |packed|::view(page_additional);
     let length: u64 = inputs.source_length;
@@ -2947,7 +2952,7 @@ public machine resolve_selected(
         !|page_slabs|::prepare_bindings(page_additional_bindings, count) ->
             |resolver|::module_capacity(resolved, 0, |symbols|::CapacityTable::SourcePages, page_additional_bindings.count, count),
         inputs.hosted_product -> {
-            let imports: @[|sources|::SourceImportBinding] = |db|::as_slice::<|sources|::SourceImportBinding>(@scratch.sources.imports);
+            let imports: @[|sources|::SourceImportBinding] = |dynamic_buffer|::as_slice::<|sources|::SourceImportBinding>(@scratch.sources.imports);
             |resolver|::resolve_import_view(
                 @product_pool[..length],
                 inputs.files[0],

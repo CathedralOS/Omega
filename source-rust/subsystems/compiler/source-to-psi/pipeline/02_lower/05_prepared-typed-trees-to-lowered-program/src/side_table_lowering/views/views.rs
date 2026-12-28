@@ -199,10 +199,10 @@ pub(super) fn placed(
     }) {
         return Ok(Some(view.carrier));
     }
-    let ty = context
+    let value_type = context
         .type_reference_type(definition.target_type)
         .ok_or_else(fail)?;
-    let Some(ValueType::Record(schema, ..)) = context.lower_type(machine, ty, &[])? else {
+    let Some(ValueType::Record(schema, ..)) = context.lower_type(machine, value_type, &[])? else {
         return Err(fail());
     };
     let row = context.records.get(schema).ok_or_else(fail)?;
@@ -419,10 +419,10 @@ pub(super) fn is_placed_borrow(
 impl BodyLowerer<'_, '_> {
     fn check_mutable_view_target(
         &self,
-        expr: &Expression,
+        expression: &Expression,
         source: crate::SourceOrigin,
     ) -> Checked<()> {
-        let mut cursor = expr;
+        let mut cursor = expression;
         loop {
             match &cursor.kind {
                 ExpressionKind::Field { base, .. }
@@ -641,7 +641,7 @@ impl BodyLowerer<'_, '_> {
             _ => None,
         };
         if let Some(accessor_kind) = accessor_kind {
-            let (borrow_arg, value_arg) = match accessor_kind {
+            let (borrow_argument, value_argument) = match accessor_kind {
                 TerminalAccessorKind::Read | TerminalAccessorKind::Take => {
                     let [argument] = args else {
                         return Err(fail());
@@ -655,7 +655,7 @@ impl BodyLowerer<'_, '_> {
                     (*argument, Some(*value))
                 }
             };
-            let ExpressionNode::Borrow(borrow) = expressions.expression(borrow_arg) else {
+            let ExpressionNode::Borrow(borrow) = expressions.expression(borrow_argument) else {
                 return Err(fail());
             };
             let required_access = match accessor_kind {
@@ -713,7 +713,7 @@ impl BodyLowerer<'_, '_> {
                     )
                 })?
                 .boundary;
-            let lowered_value = match value_arg {
+            let lowered_value = match value_argument {
                 Some(value) => Some(self.lower_expression(value)?),
                 None => None,
             };
@@ -853,7 +853,7 @@ impl BodyLowerer<'_, '_> {
                 )
             })?
             .boundary;
-        let borrow_arg = Expression {
+        let borrow_argument = Expression {
             source,
             call_context: None,
             result: target.result,
@@ -876,7 +876,7 @@ impl BodyLowerer<'_, '_> {
                     static_reach_arguments: std::sync::Arc::from([]),
                     forwarded_binders: std::sync::Arc::from([]),
                     proof_arguments: std::sync::Arc::from([]),
-                    arguments: std::sync::Arc::from([borrow_arg, value]),
+                    arguments: std::sync::Arc::from([borrow_argument, value]),
                     designated: None,
                 },
                 None,
@@ -886,24 +886,27 @@ impl BodyLowerer<'_, '_> {
         }))
     }
 
-    pub(super) fn coerce_accessor_read_any(&mut self, expr: &mut Expression) -> Checked<bool> {
-        self.coerce_accessor_read_inner(expr, None)
+    pub(super) fn coerce_accessor_read_any(
+        &mut self,
+        expression: &mut Expression,
+    ) -> Checked<bool> {
+        self.coerce_accessor_read_inner(expression, None)
     }
 
     pub(super) fn coerce_accessor_read(
         &mut self,
-        expr: &mut Expression,
+        expression: &mut Expression,
         expected: ValueType,
     ) -> Checked<bool> {
-        self.coerce_accessor_read_inner(expr, Some(expected))
+        self.coerce_accessor_read_inner(expression, Some(expected))
     }
 
     fn coerce_accessor_read_inner(
         &mut self,
-        expr: &mut Expression,
+        expression: &mut Expression,
         expected: Option<ValueType>,
     ) -> Checked<bool> {
-        let Some(ValueType::Record(leaf, ..)) = expr.result else {
+        let Some(ValueType::Record(leaf, ..)) = expression.result else {
             return Ok(false);
         };
         if matches!(expected, Some(ValueType::Record(expected_rec, ..)) if expected_rec == leaf) {
@@ -925,13 +928,13 @@ impl BodyLowerer<'_, '_> {
             if is_view_or_region {
                 return Err(crate::reject(
                     self.machine_id,
-                    expr.source,
+                    expression.source,
                     "cannot copy a placed access view or accessor region by value",
                 ));
             }
             return Ok(false);
         };
-        let source = expr.source;
+        let source = expression.source;
         if field.operations.is_empty() {
             return Err(crate::reject(
                 self.machine_id,
@@ -957,8 +960,11 @@ impl BodyLowerer<'_, '_> {
             .rows
             .get(boundary)
             .and_then(|row| row.signature.result);
-        let place = std::mem::replace(expr, Expression::new(ExpressionKind::Zero, None, source));
-        let borrow_arg = Expression {
+        let place = std::mem::replace(
+            expression,
+            Expression::new(ExpressionKind::Zero, None, source),
+        );
+        let borrow_argument = Expression {
             source,
             call_context: None,
             result: place.result,
@@ -969,7 +975,7 @@ impl BodyLowerer<'_, '_> {
                 window: None,
             },
         };
-        *expr = Expression::new(
+        *expression = Expression::new(
             ExpressionKind::Call {
                 callee: CallTarget::Boundary {
                     boundary,
@@ -980,7 +986,7 @@ impl BodyLowerer<'_, '_> {
                 static_reach_arguments: std::sync::Arc::from([]),
                 forwarded_binders: std::sync::Arc::from([]),
                 proof_arguments: std::sync::Arc::from([]),
-                arguments: std::sync::Arc::from([borrow_arg]),
+                arguments: std::sync::Arc::from([borrow_argument]),
                 designated: None,
             },
             result_type,
@@ -1057,8 +1063,8 @@ fn publish_access_lifecycles(
                 {
                     return false;
                 }
-                let method_sig = context.syntax.items.state_signature(req.signature);
-                method_sig.name.as_str(context.syntax) == "profile"
+                let method_signature = context.syntax.items.state_signature(req.signature);
+                method_signature.name.as_str(context.syntax) == "profile"
             };
             let mut profile_requirements = Vec::with_capacity(lifecycle.role_types.len());
             for &role_type in &lifecycle.role_types {
@@ -1110,13 +1116,13 @@ fn publish_access_lifecycles(
                         }
                     }
                 };
-                let supply_decl = module
+                let supply_declaration = module
                     .boundary_machine(supply_id)
                     .ok_or_else(|| malformed("profile supply boundary was not published"))?;
                 profile_requirements.push(TerminalAccessProfileRequirement {
                     boundary: supply_id,
-                    owner: supply_decl.owner.clone(),
-                    callable: supply_decl.identity,
+                    owner: supply_declaration.owner.clone(),
+                    callable: supply_declaration.identity,
                 });
             }
             let crate::read::access_views::ReadAccessLifecycleTarget::Resident {
@@ -1132,7 +1138,7 @@ fn publish_access_lifecycles(
                 .views
                 .iter()
                 .find(|view| view.schema == schema || view.carrier == schema);
-            let storage_param = boundary_decl
+            let storage_parameter = boundary_decl
                 .structural_parameters
                 .first()
                 .ok_or_else(|| malformed("access lifecycle lost its backing parameter"))?;
@@ -1143,7 +1149,7 @@ fn publish_access_lifecycles(
             let StorageShape::Record(extent_fields) = &extent_record.shape else {
                 return Err(malformed("access lifecycle backing is not a record"));
             };
-            let granted = if let [granted] = storage_param.qualifications.as_slice() {
+            let granted = if let [granted] = storage_parameter.qualifications.as_slice() {
                 *granted
             } else if let Some(region_field) = extent_fields
                 .iter()
@@ -1160,8 +1166,8 @@ fn publish_access_lifecycles(
                     })
             {
                 let (region_domains, _) = StructuralPathQualification::select(
-                    &storage_param.qualifications,
-                    &storage_param.projected_qualifications,
+                    &storage_parameter.qualifications,
+                    &storage_parameter.projected_qualifications,
                     &[StructuralPathSegment::Field(region_identity)],
                 );
                 let [granted] = region_domains.as_slice() else {

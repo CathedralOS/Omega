@@ -66,13 +66,13 @@ public machine decode_proof_scope(
     // Header IDs increase strictly. A second cursor can walk exactly the
     // declarations up to each header once, without a fixed-size index.
     mutable declarations: |wire|::WireReader = |wire|::WireReader { offset: reader.offset };
-    let decls_status: u8 = match decl_count.status == |codec|::CODEC_OK {
+    let declarations_status: u8 = match decl_count.status == |codec|::CODEC_OK {
         true -> read_declarations(@mutable reader, bytes, identity_count, param_types_scratch, decl_count.value, 0),
         false -> decl_count.status
     };
-    let header_count: |wire|::ReadU64Result = match decls_status == |codec|::CODEC_OK {
+    let header_count: |wire|::ReadU64Result = match declarations_status == |codec|::CODEC_OK {
         true -> |wire|::read_bounded_count(@mutable reader, bytes, 16u64),
-        false -> |wire|::ReadU64Result { status: decls_status, value: 0u64 }
+        false -> |wire|::ReadU64Result { status: declarations_status, value: 0u64 }
     };
     let headers_status: u8 = match header_count.status == |codec|::CODEC_OK {
         true ->
@@ -125,13 +125,13 @@ public machine decode_proof_scope(
         true -> read_plan_dependencies(@mutable reader, bytes, decl_count.value, plan_dep_count.value),
         false -> plan_dep_count.status
     };
-    let plan_decls_status: u8 = match plan_deps_status == |codec|::CODEC_OK {
+    let plan_declarations_status: u8 = match plan_deps_status == |codec|::CODEC_OK {
         true -> read_decl_id_list(@mutable reader, bytes, decl_count.value, false, false),
         false -> plan_deps_status
     };
-    let plan_owners_status: u8 = match plan_decls_status == |codec|::CODEC_OK {
+    let plan_owners_status: u8 = match plan_declarations_status == |codec|::CODEC_OK {
         true -> read_decl_id_list(@mutable reader, bytes, decl_count.value, false, false),
-        false -> plan_decls_status
+        false -> plan_declarations_status
     };
     let candidate_count: |wire|::ReadU64Result = match plan_owners_status == |codec|::CODEC_OK {
         true -> |wire|::read_bounded_count(@mutable reader, bytes, 8u64),
@@ -271,11 +271,11 @@ public machine decode_proof_scope(
         let outcome: u8 = match remaining_decls == 0u64 {
             true -> |codec|::CODEC_OK,
             false -> {
-                let decl_tag: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
-                let decl_status: u8 = match {
-                    decl_tag.status != |codec|::CODEC_OK -> decl_tag.status,
-                    decl_tag.value == 1u8 -> |pre_wire|::read_checked_identity_index(reader, bytes, identity_count, false).status,
-                    decl_tag.value == 2u8 ->
+                let declaration_tag: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
+                let declaration_status: u8 = match {
+                    declaration_tag.status != |codec|::CODEC_OK -> declaration_tag.status,
+                    declaration_tag.value == 1u8 -> |pre_wire|::read_checked_identity_index(reader, bytes, identity_count, false).status,
+                    declaration_tag.value == 2u8 ->
                         |pre_wire|::decode_machine_declaration_stream(
                             reader,
                             bytes,
@@ -286,8 +286,8 @@ public machine decode_proof_scope(
                                 false -> 0u32
                             }
                         ),
-                    decl_tag.value == 3u8 -> |pre_wire|::read_nonempty_string(reader, bytes),
-                    decl_tag.value == 4u8 -> {
+                    declaration_tag.value == 3u8 -> |pre_wire|::read_nonempty_string(reader, bytes),
+                    declaration_tag.value == 4u8 -> {
                         let op_decl: |wire|::ReadU32Result = |pre_wire|::read_checked_identity_index(reader, bytes, identity_count, false);
                         let overload_status: u8 = match op_decl.status == |codec|::CODEC_OK {
                             true -> |pre_wire|::read_nonempty_string(reader, bytes),
@@ -300,8 +300,8 @@ public machine decode_proof_scope(
                     },
                     _ -> |codec|::CODEC_ERR_INVALID_TAG
                 };
-                match decl_status != |codec|::CODEC_OK {
-                    true -> decl_status,
+                match declaration_status != |codec|::CODEC_OK {
+                    true -> declaration_status,
                     false -> read_declarations(reader, bytes, identity_count, param_types_scratch, remaining_decls - 1u64, header_callable)
                 }
             }
@@ -395,10 +395,10 @@ public machine decode_proof_scope(
             selections_ok.status != |codec|::CODEC_OK -> selections_ok.status,
             !selections_ok.value -> |pre_wire|::read_nonempty_string(reader, bytes),
             _ -> {
-                let req_count: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 2u64);
-                match req_count.status != |codec|::CODEC_OK {
-                    true -> req_count.status,
-                    false -> read_authority_requests(reader, bytes, req_count.value)
+                let request_count: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 2u64);
+                match request_count.status != |codec|::CODEC_OK {
+                    true -> request_count.status,
+                    false -> read_authority_requests(reader, bytes, request_count.value)
                 }
             }
         };
@@ -416,14 +416,14 @@ public machine decode_proof_scope(
         let outcome: u8 = match remaining_targets == 0u64 {
             true -> |codec|::CODEC_OK,
             false -> {
-                let decl_ident: |wire|::ReadU32Result = |pre_wire|::read_checked_identity_index(reader, bytes, identity_count, false);
-                let pkg_status: u8 = match decl_ident.status == |codec|::CODEC_OK {
+                let declaration_identifier: |wire|::ReadU32Result = |pre_wire|::read_checked_identity_index(reader, bytes, identity_count, false);
+                let package_status: u8 = match declaration_identifier.status == |codec|::CODEC_OK {
                     true -> |pre_wire|::read_optional_package(reader, bytes, false).status,
-                    false -> decl_ident.status
+                    false -> declaration_identifier.status
                 };
-                let has_app: |wire|::ReadBoolResult = match pkg_status == |codec|::CODEC_OK {
+                let has_app: |wire|::ReadBoolResult = match package_status == |codec|::CODEC_OK {
                     true -> |wire|::read_bool(reader, bytes),
-                    false -> |wire|::ReadBoolResult { status: pkg_status, value: false }
+                    false -> |wire|::ReadBoolResult { status: package_status, value: false }
                 };
                 let app_status: u8 = match {
                     has_app.status != |codec|::CODEC_OK -> has_app.status,
@@ -495,13 +495,13 @@ public machine decode_proof_scope(
                             true -> |wire|::read_bool(reader, bytes),
                             false -> |wire|::ReadBoolResult { status: product_eligible.status, value: false }
                         };
-                        let type_param_count: |wire|::ReadU32Result = match supplies_body.status == |codec|::CODEC_OK {
+                        let type_parameter_count: |wire|::ReadU32Result = match supplies_body.status == |codec|::CODEC_OK {
                             true -> |wire|::read_u32(reader, bytes),
                             false -> |wire|::ReadU32Result { status: supplies_body.status, value: 0u32 }
                         };
-                        let eval_ok: |wire|::ReadBoolResult = match type_param_count.status == |codec|::CODEC_OK {
+                        let eval_ok: |wire|::ReadBoolResult = match type_parameter_count.status == |codec|::CODEC_OK {
                             true -> |wire|::read_bool(reader, bytes),
-                            false -> |wire|::ReadBoolResult { status: type_param_count.status, value: false }
+                            false -> |wire|::ReadBoolResult { status: type_parameter_count.status, value: false }
                         };
                         let eval_status: u8 = match {
                             eval_ok.status != |codec|::CODEC_OK -> eval_ok.status,
@@ -705,13 +705,13 @@ public machine decode_proof_scope(
         let outcome: u8 = match remaining_items == 0u64 {
             true -> |codec|::CODEC_OK,
             false -> {
-                let req_decl: |wire|::ReadU32Result = read_checked_decl_id(reader, bytes, decl_count, false);
-                let real_decl: |wire|::ReadU32Result = match req_decl.status == |codec|::CODEC_OK {
+                let request_declaration: |wire|::ReadU32Result = read_checked_decl_id(reader, bytes, decl_count, false);
+                let real_declaration: |wire|::ReadU32Result = match request_declaration.status == |codec|::CODEC_OK {
                     true -> read_checked_decl_id(reader, bytes, decl_count, false),
-                    false -> |wire|::ReadU32Result { status: req_decl.status, value: 0u32 }
+                    false -> |wire|::ReadU32Result { status: request_declaration.status, value: 0u32 }
                 };
-                match real_decl.status != |codec|::CODEC_OK {
-                    true -> real_decl.status,
+                match real_declaration.status != |codec|::CODEC_OK {
+                    true -> real_declaration.status,
                     false -> read_provider_candidates(reader, bytes, decl_count, remaining_items - 1u64)
                 }
             }
@@ -747,18 +747,18 @@ public machine decode_proof_scope(
         let outcome: u8 = match remaining_rows == 0u32 {
             true -> |codec|::CODEC_OK,
             false -> {
-                let param_decl: |wire|::ReadU32Result = read_checked_decl_id(reader, bytes, decl_count, false);
-                let selected_decl: |wire|::ReadU32Result = match param_decl.status == |codec|::CODEC_OK {
+                let parameter_declaration: |wire|::ReadU32Result = read_checked_decl_id(reader, bytes, decl_count, false);
+                let selected_declaration: |wire|::ReadU32Result = match parameter_declaration.status == |codec|::CODEC_OK {
                     true -> read_checked_decl_id(reader, bytes, decl_count, false),
-                    false -> |wire|::ReadU32Result { status: param_decl.status, value: 0u32 }
+                    false -> |wire|::ReadU32Result { status: parameter_declaration.status, value: 0u32 }
                 };
-                let arg_count: |wire|::ReadU64Result = match selected_decl.status == |codec|::CODEC_OK {
+                let argument_count: |wire|::ReadU64Result = match selected_declaration.status == |codec|::CODEC_OK {
                     true -> |wire|::read_bounded_count(reader, bytes, 4u64),
-                    false -> |wire|::ReadU64Result { status: selected_decl.status, value: 0u64 }
+                    false -> |wire|::ReadU64Result { status: selected_declaration.status, value: 0u64 }
                 };
-                let take_status: u8 = match arg_count.status == |codec|::CODEC_OK {
-                    true -> |term_table|::term_table_take_n(stack, reader, bytes, arg_count.value),
-                    false -> arg_count.status
+                let take_status: u8 = match argument_count.status == |codec|::CODEC_OK {
+                    true -> |term_table|::term_table_take_n(stack, reader, bytes, argument_count.value),
+                    false -> argument_count.status
                 };
                 let push_status: u8 = match take_status == |codec|::CODEC_OK {
                     true -> |term_table|::term_table_push_row(stack),
@@ -784,25 +784,25 @@ public machine decode_proof_scope(
         let outcome: u8 = match remaining_calls == 0u64 {
             true -> |codec|::CODEC_OK,
             false -> {
-                let binder_decl: |wire|::ReadU32Result = read_checked_decl_id(reader, bytes, decl_count, true);
-                let callee_decl: |wire|::ReadU32Result = match binder_decl.status == |codec|::CODEC_OK {
+                let binder_declaration: |wire|::ReadU32Result = read_checked_decl_id(reader, bytes, decl_count, true);
+                let callee_decl: |wire|::ReadU32Result = match binder_declaration.status == |codec|::CODEC_OK {
                     true -> read_checked_decl_id(reader, bytes, decl_count, true),
-                    false -> |wire|::ReadU32Result { status: binder_decl.status, value: 0u32 }
+                    false -> |wire|::ReadU32Result { status: binder_declaration.status, value: 0u32 }
                 };
-                let state_decl: |wire|::ReadU32Result = match callee_decl.status == |codec|::CODEC_OK {
+                let state_declaration: |wire|::ReadU32Result = match callee_decl.status == |codec|::CODEC_OK {
                     true -> read_checked_decl_id(reader, bytes, decl_count, true),
                     false -> |wire|::ReadU32Result { status: callee_decl.status, value: 0u32 }
                 };
-                let operator_decl: |wire|::ReadU32Result = match state_decl.status == |codec|::CODEC_OK {
+                let operator_declaration: |wire|::ReadU32Result = match state_declaration.status == |codec|::CODEC_OK {
                     true -> read_checked_decl_id(reader, bytes, decl_count, true),
-                    false -> |wire|::ReadU32Result { status: state_decl.status, value: 0u32 }
+                    false -> |wire|::ReadU32Result { status: state_declaration.status, value: 0u32 }
                 };
-                let args_status: u8 = match operator_decl.status == |codec|::CODEC_OK {
+                let arguments_status: u8 = match operator_declaration.status == |codec|::CODEC_OK {
                     true -> read_static_bindings(reader, bytes, decl_count),
-                    false -> operator_decl.status
+                    false -> operator_declaration.status
                 };
-                match args_status != |codec|::CODEC_OK {
-                    true -> args_status,
+                match arguments_status != |codec|::CODEC_OK {
+                    true -> arguments_status,
                     false -> read_calls(reader, bytes, decl_count, remaining_calls - 1u64)
                 }
             }
@@ -856,10 +856,10 @@ public machine decode_proof_scope(
         let outcome: u8 = match remaining_calls == 0u64 {
             true -> |codec|::CODEC_OK,
             false -> {
-                let caller_decl: |wire|::ReadU32Result = read_checked_decl_id(reader, bytes, decl_count, false);
-                let call_ordinal: |wire|::ReadU32Result = match caller_decl.status == |codec|::CODEC_OK {
+                let caller_declaration: |wire|::ReadU32Result = read_checked_decl_id(reader, bytes, decl_count, false);
+                let call_ordinal: |wire|::ReadU32Result = match caller_declaration.status == |codec|::CODEC_OK {
                     true -> |wire|::read_u32(reader, bytes),
-                    false -> |wire|::ReadU32Result { status: caller_decl.status, value: 0u32 }
+                    false -> |wire|::ReadU32Result { status: caller_declaration.status, value: 0u32 }
                 };
                 let callee_decl: |wire|::ReadU32Result = match call_ordinal.status == |codec|::CODEC_OK {
                     true -> read_checked_decl_id(reader, bytes, decl_count, false),
@@ -913,7 +913,7 @@ public machine decode_scalar_applications(
     bytes: @[u8],
     offset: u64,
     identity_count: u64,
-    param_types_scratch: @mutable [u32]
+    parameter_types_scratch: @mutable [u32]
 ) -> |cat_root|::ScalarApplicationsResult {
     mutable reader: |wire|::WireReader = |wire|::WireReader { offset: offset };
     let app_count: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable reader, bytes, 1u64);
@@ -949,7 +949,7 @@ public machine decode_scalar_applications(
         true -> |pre_wire|::failed_scalar_applications(completions_status, offset),
         false -> {
             let scope_offset: u64 = reader.offset;
-            let scope_result: |cat_root|::ProofScopeResult = decode_proof_scope(bytes, scope_offset, identity_count, param_types_scratch);
+            let scope_result: |cat_root|::ProofScopeResult = decode_proof_scope(bytes, scope_offset, identity_count, parameter_types_scratch);
             match scope_result.status != |codec|::CODEC_OK {
                 true -> |pre_wire|::failed_scalar_applications(scope_result.status, offset),
                 false ->
@@ -977,10 +977,10 @@ public machine decode_scalar_applications(
         let outcome: u8 = match remaining_items == 0u64 {
             true -> |codec|::CODEC_OK,
             false -> {
-                let decl_tag: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
-                let decl_status: u8 = match {
-                    decl_tag.status != |codec|::CODEC_OK -> decl_tag.status,
-                    decl_tag.value == 1u8 -> {
+                let declaration_tag: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
+                let declaration_status: u8 = match {
+                    declaration_tag.status != |codec|::CODEC_OK -> declaration_tag.status,
+                    declaration_tag.value == 1u8 -> {
                         let subject_id: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
                         let measurement_tag: |wire|::ReadU8Result = match subject_id.status == |codec|::CODEC_OK {
                             true -> |wire|::read_u8(reader, bytes),
@@ -998,7 +998,7 @@ public machine decode_scalar_applications(
                             }
                         }
                     },
-                    decl_tag.value == 2u8 -> {
+                    declaration_tag.value == 2u8 -> {
                         let entry_status: u8 = |pre_wire|::read_callable_ref(reader, bytes).status;
                         match entry_status != |codec|::CODEC_OK {
                             true -> entry_status,
@@ -1007,8 +1007,8 @@ public machine decode_scalar_applications(
                     },
                     _ -> |codec|::CODEC_ERR_INVALID_TAG
                 };
-                match decl_status != |codec|::CODEC_OK {
-                    true -> decl_status,
+                match declaration_status != |codec|::CODEC_OK {
+                    true -> declaration_status,
                     false -> read_application_decls(reader, bytes, remaining_items - 1u64)
                 }
             }
@@ -1138,13 +1138,13 @@ public machine decode_scalar_applications(
                     true -> read_condition_role(reader, bytes),
                     false -> subject_status
                 };
-                let req_tag: |wire|::ReadU8Result = match role_status == |codec|::CODEC_OK {
+                let range_requirement_tag: |wire|::ReadU8Result = match role_status == |codec|::CODEC_OK {
                     true -> |wire|::read_u8(reader, bytes),
                     false -> |wire|::ReadU8Result { status: role_status, value: 0u8 }
                 };
-                let req_status: u8 = match {
-                    req_tag.status != |codec|::CODEC_OK -> req_tag.status,
-                    req_tag.value == 1u8 -> {
+                let range_requirement_status: u8 = match {
+                    range_requirement_tag.status != |codec|::CODEC_OK -> range_requirement_tag.status,
+                    range_requirement_tag.value == 1u8 -> {
                         let minimum: |pre_wire|::BigIntSpan = |pre_wire|::read_canonical_bigint(reader, bytes);
                         let maximum: |pre_wire|::BigIntSpan = match minimum.status == |codec|::CODEC_OK {
                             true -> |pre_wire|::read_canonical_bigint(reader, bytes),
@@ -1159,12 +1159,12 @@ public machine decode_scalar_applications(
                                 }
                         }
                     },
-                    req_tag.value == 2u8 -> |codec|::CODEC_OK,
+                    range_requirement_tag.value == 2u8 -> |codec|::CODEC_OK,
                     _ -> |codec|::CODEC_ERR_INVALID_TAG
                 };
-                let step_count: |wire|::ReadU64Result = match req_status == |codec|::CODEC_OK {
+                let step_count: |wire|::ReadU64Result = match range_requirement_status == |codec|::CODEC_OK {
                     true -> |wire|::read_bounded_count(reader, bytes, 1u64),
-                    false -> |wire|::ReadU64Result { status: req_status, value: 0u64 }
+                    false -> |wire|::ReadU64Result { status: range_requirement_status, value: 0u64 }
                 };
                 let steps_status: u8 = match step_count.status == |codec|::CODEC_OK {
                     true -> read_bound_steps(reader, bytes, step_count.value, 0u64),
@@ -1276,23 +1276,23 @@ public machine decode_scalar_applications(
                     },
                     node_tag.value == 6u8 -> {
                         let op_tag: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
-                        let left_idx: |wire|::ReadU32Result = match op_tag.status == |codec|::CODEC_OK {
+                        let left_index: |wire|::ReadU32Result = match op_tag.status == |codec|::CODEC_OK {
                             true -> |wire|::read_u32(reader, bytes),
                             false -> |wire|::ReadU32Result { status: op_tag.status, value: 0u32 }
                         };
-                        let right_idx: |wire|::ReadU32Result = match left_idx.status == |codec|::CODEC_OK {
+                        let right_index: |wire|::ReadU32Result = match left_index.status == |codec|::CODEC_OK {
                             true -> |wire|::read_u32(reader, bytes),
-                            false -> |wire|::ReadU32Result { status: left_idx.status, value: 0u32 }
+                            false -> |wire|::ReadU32Result { status: left_index.status, value: 0u32 }
                         };
                         match {
-                            right_idx.status != |codec|::CODEC_OK -> right_idx.status,
+                            right_index.status != |codec|::CODEC_OK -> right_index.status,
                             op_tag.value < 1u8 || op_tag.value > 8u8 -> |codec|::CODEC_ERR_INVALID_TAG,
-                            (left_idx.value as u64) >= node_index || (right_idx.value as u64) >= node_index -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+                            (left_index.value as u64) >= node_index || (right_index.value as u64) >= node_index -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
                             _ -> {
-                                let kinds_valid: bool8 = match (left_idx.value as u64) < |cat_root|::PREDICATE_KIND_CAP && (right_idx.value as u64) < |cat_root|::PREDICATE_KIND_CAP {
+                                let kinds_valid: bool8 = match (left_index.value as u64) < |cat_root|::PREDICATE_KIND_CAP && (right_index.value as u64) < |cat_root|::PREDICATE_KIND_CAP {
                                     true -> {
-                                        let left_bool: bool8 = node_is_boolean[left_idx.value as u64];
-                                        let right_bool: bool8 = node_is_boolean[right_idx.value as u64];
+                                        let left_bool: bool8 = node_is_boolean[left_index.value as u64];
+                                        let right_bool: bool8 = node_is_boolean[right_index.value as u64];
                                         match {
                                             op_tag.value == 1u8 || op_tag.value == 2u8 -> left_bool && right_bool,
                                             op_tag.value == 3u8 || op_tag.value == 4u8 -> left_bool == right_bool,
@@ -1351,14 +1351,14 @@ public machine decode_scalar_applications(
                     false -> {
                         mutable node_is_boolean: [bool8; 256];
                         let nodes_status: u8 = read_predicate_nodes(reader, bytes, 0u64, node_count.value, @mutable node_is_boolean[..]);
-                        let root_idx: |wire|::ReadU32Result = match nodes_status == |codec|::CODEC_OK {
+                        let root_index: |wire|::ReadU32Result = match nodes_status == |codec|::CODEC_OK {
                             true -> |wire|::read_u32(reader, bytes),
                             false -> |wire|::ReadU32Result { status: nodes_status, value: 0u32 }
                         };
                         match {
-                            root_idx.status != |codec|::CODEC_OK -> root_idx.status,
-                            (root_idx.value as u64) >= node_count.value -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
-                            (root_idx.value as u64) < |cat_root|::PREDICATE_KIND_CAP && !node_is_boolean[root_idx.value as u64] ->
+                            root_index.status != |codec|::CODEC_OK -> root_index.status,
+                            (root_index.value as u64) >= node_count.value -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+                            (root_index.value as u64) < |cat_root|::PREDICATE_KIND_CAP && !node_is_boolean[root_index.value as u64] ->
                                 |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
                             _ -> read_predicate_conditions(reader, bytes, remaining_predicates - 1u64)
                         }

@@ -1,7 +1,7 @@
 // 1:1 port of `source-rust/subsystems/compiler/psi/access/policies/{boundary_reach.rs,resources.rs}`.
 // Boundary service reach sets and offered storage resource capabilities.
 
-use fields.omg as fld;
+use fields.omg;
 
 // --- Nonzero Normalized Identities ------------------------------------------
 
@@ -126,9 +126,9 @@ public machine reach_contains_all(
             match required.length > granted.length {
                 true -> false,
                 false -> {
-                    let req_first: u64 = required[0u64];
-                    let req_last: u64 = required[required.length - 1u64];
-                    match req_first < granted[0u64] || req_last > granted[granted.length - 1u64] {
+                    let first_required_permission: u64 = required[0u64];
+                    let last_required_permission: u64 = required[required.length - 1u64];
+                    match first_required_permission < granted[0u64] || last_required_permission > granted[granted.length - 1u64] {
                         true -> false,
                         false -> scan_merge(granted, required, 0u64, 0u64)
                     }
@@ -293,5 +293,5 @@ public data TransferRule [copy] {
 
 public data AtomicTransferRule [copy] {
     transfer: TransferRule;
-    operations: |fld|::AtomicPermissions;
+    operations: |fields|::AtomicPermissions;
 }

@@ -137,9 +137,9 @@ impl TerminalExecution<'_> {
         }
         let mut frontier = self.live_affine_frontier.clone();
         let mut consumed = Vec::new();
-        for arg in structural_arguments {
-            if arg.access == StructuralAccess::Owned
-                && !self.stage_constructor_operand(arg, &mut frontier, &mut consumed)?
+        for argument in structural_arguments {
+            if argument.access == StructuralAccess::Owned
+                && !self.stage_constructor_operand(argument, &mut frontier, &mut consumed)?
             {
                 return Err(TerminalInterpretError::ClaimTransferMismatch);
             }

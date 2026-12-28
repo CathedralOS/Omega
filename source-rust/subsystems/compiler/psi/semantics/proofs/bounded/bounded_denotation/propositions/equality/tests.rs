@@ -44,16 +44,16 @@ fn axiom_nodes(equations: &[Proposition]) -> Vec<Arc<ProofNode>> {
 #[test]
 fn value_equality_transport_bridges_integer_comparisons_and_reflexive_contradictions() {
     let u64_ty = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
-    let v1 = ValueId::new(1).unwrap();
-    let v2 = ValueId::new(2).unwrap();
-    let v3 = ValueId::new(3).unwrap();
-    let x = ScalarTerm::value(v1, ScalarType::Integer(u64_ty));
-    let y = ScalarTerm::value(v2, ScalarType::Integer(u64_ty));
-    let b = ScalarTerm::value(v3, ScalarType::Boolean);
+    let value_1 = ValueId::new(1).unwrap();
+    let value_2 = ValueId::new(2).unwrap();
+    let value_3 = ValueId::new(3).unwrap();
+    let x = ScalarTerm::value(value_1, ScalarType::Integer(u64_ty));
+    let y = ScalarTerm::value(value_2, ScalarType::Integer(u64_ty));
+    let b = ScalarTerm::value(value_3, ScalarType::Boolean);
     let context = PropositionContext::from_value_types([
-        (v1, ScalarType::Integer(u64_ty)),
-        (v2, ScalarType::Integer(u64_ty)),
-        (v3, ScalarType::Boolean),
+        (value_1, ScalarType::Integer(u64_ty)),
+        (value_2, ScalarType::Integer(u64_ty)),
+        (value_3, ScalarType::Boolean),
     ])
     .unwrap();
 
@@ -160,12 +160,12 @@ fn value_equality_transport_bridges_integer_comparisons_and_reflexive_contradict
 #[test]
 fn value_equality_transport_refutes_inhabited_negation() {
     let u64_ty = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
-    let v1 = ValueId::new(1).unwrap();
-    let x = ScalarTerm::value(v1, ScalarType::Integer(u64_ty));
+    let value_1 = ValueId::new(1).unwrap();
+    let x = ScalarTerm::value(value_1, ScalarType::Integer(u64_ty));
     let zero = ScalarTerm::integer(u64_ty, IntegerValue::Unsigned(0)).unwrap();
     let one = ScalarTerm::integer(u64_ty, IntegerValue::Unsigned(1)).unwrap();
     let context =
-        PropositionContext::from_value_types([(v1, ScalarType::Integer(u64_ty))]).unwrap();
+        PropositionContext::from_value_types([(value_1, ScalarType::Integer(u64_ty))]).unwrap();
 
     let not_x_zero = Proposition::Implication {
         premise: Box::new(Proposition::Equal(x.clone(), zero.clone())),
@@ -218,16 +218,16 @@ fn value_equality_transport_refutes_inhabited_negation() {
 fn value_equality_transport_folds_closed_quot_rem_and_bitwise_bounds() {
     let i32_ty = IntegerType::new(IntegerSign::Signed, 32).unwrap();
     let u32_ty = IntegerType::new(IntegerSign::Unsigned, 32).unwrap();
-    let v1 = ValueId::new(1).unwrap();
-    let v2 = ValueId::new(2).unwrap();
-    let v3 = ValueId::new(3).unwrap();
-    let s0 = ScalarTerm::value(v1, ScalarType::Integer(i32_ty));
-    let s1 = ScalarTerm::value(v2, ScalarType::Integer(i32_ty));
-    let x_u32 = ScalarTerm::value(v3, ScalarType::Integer(u32_ty));
+    let value_1 = ValueId::new(1).unwrap();
+    let value_2 = ValueId::new(2).unwrap();
+    let value_3 = ValueId::new(3).unwrap();
+    let s0 = ScalarTerm::value(value_1, ScalarType::Integer(i32_ty));
+    let s1 = ScalarTerm::value(value_2, ScalarType::Integer(i32_ty));
+    let x_u32 = ScalarTerm::value(value_3, ScalarType::Integer(u32_ty));
     let context = PropositionContext::from_value_types([
-        (v1, ScalarType::Integer(i32_ty)),
-        (v2, ScalarType::Integer(i32_ty)),
-        (v3, ScalarType::Integer(u32_ty)),
+        (value_1, ScalarType::Integer(i32_ty)),
+        (value_2, ScalarType::Integer(i32_ty)),
+        (value_3, ScalarType::Integer(u32_ty)),
     ])
     .unwrap();
 
@@ -384,19 +384,19 @@ fn value_equality_transport_folds_closed_quot_rem_and_bitwise_bounds() {
 #[test]
 fn value_equality_transport_bridges_conjunction_and_negated_boolean_inequality() {
     let i32_ty = IntegerType::new(IntegerSign::Signed, 32).unwrap();
-    let v1 = ValueId::new(1).unwrap();
-    let v2 = ValueId::new(2).unwrap();
-    let v3 = ValueId::new(3).unwrap();
-    let v4 = ValueId::new(4).unwrap();
-    let a = ScalarTerm::value(v1, ScalarType::Integer(i32_ty));
-    let b = ScalarTerm::value(v2, ScalarType::Integer(i32_ty));
-    let level = ScalarTerm::value(v3, ScalarType::Integer(i32_ty));
-    let flag = ScalarTerm::value(v4, ScalarType::Boolean);
+    let value_1 = ValueId::new(1).unwrap();
+    let value_2 = ValueId::new(2).unwrap();
+    let value_3 = ValueId::new(3).unwrap();
+    let value_4 = ValueId::new(4).unwrap();
+    let a = ScalarTerm::value(value_1, ScalarType::Integer(i32_ty));
+    let b = ScalarTerm::value(value_2, ScalarType::Integer(i32_ty));
+    let level = ScalarTerm::value(value_3, ScalarType::Integer(i32_ty));
+    let flag = ScalarTerm::value(value_4, ScalarType::Boolean);
     let context = PropositionContext::from_value_types([
-        (v1, ScalarType::Integer(i32_ty)),
-        (v2, ScalarType::Integer(i32_ty)),
-        (v3, ScalarType::Integer(i32_ty)),
-        (v4, ScalarType::Boolean),
+        (value_1, ScalarType::Integer(i32_ty)),
+        (value_2, ScalarType::Integer(i32_ty)),
+        (value_3, ScalarType::Integer(i32_ty)),
+        (value_4, ScalarType::Boolean),
     ])
     .unwrap();
 
@@ -462,12 +462,12 @@ fn value_equality_transport_bridges_conjunction_and_negated_boolean_inequality()
     // Boolean-value + integer-equality/disequality conjunction (logic_hazard_timing pattern):
     // `((boolean_input == true /\ a == 2) \/ (boolean_input == false /\ (a < 2 \/ 2 < a)))` proves
     // `flag == false` when `flag == !(boolean_input == (a == 2))`.
-    let v5 = ValueId::new(5).unwrap();
-    let boolean_input = ScalarTerm::value(v5, ScalarType::Boolean);
+    let value_5 = ValueId::new(5).unwrap();
+    let boolean_input = ScalarTerm::value(value_5, ScalarType::Boolean);
     let ctx2 = PropositionContext::from_value_types([
-        (v1, ScalarType::Integer(i32_ty)),
-        (v4, ScalarType::Boolean),
-        (v5, ScalarType::Boolean),
+        (value_1, ScalarType::Integer(i32_ty)),
+        (value_4, ScalarType::Boolean),
+        (value_5, ScalarType::Boolean),
     ])
     .unwrap();
     let two_lit = ScalarTerm::integer(i32_ty, IntegerValue::Signed(2)).unwrap();
@@ -539,7 +539,7 @@ fn value_equality_transport_derives_wrapping_shifts_without_decisions() {
         var(7),
         var(8),
     );
-    let ctx = PropositionContext::from_value_types(
+    let context = PropositionContext::from_value_types(
         (1..=8).map(|id| (ValueId::new(id).unwrap(), ScalarType::Integer(u32_ty))),
     )
     .unwrap();
@@ -589,7 +589,7 @@ fn value_equality_transport_derives_wrapping_shifts_without_decisions() {
     let eq_nodes = axiom_nodes(&eqs);
     let proof = transport(goal.clone(), closed_relation(premise), eq_nodes.clone());
     let checked =
-        verify_bounded_proof_evidence(&ctx, &goal, &[], &eqs, &proof, &mut Budget::default())
+        verify_bounded_proof_evidence(&context, &goal, &[], &eqs, &proof, &mut Budget::default())
             .expect("chained wrapping shifts and xor verify cleanly within default budget");
     let closure = proof_evidence_assumption_closure(&checked.arena, &checked.proof_evidence);
     assert_eq!(
@@ -730,7 +730,7 @@ fn value_equality_transport_derives_wrapping_shifts_without_decisions() {
     let bad_proof = transport(bad_goal.clone(), closed_relation(bad_prem), eq_nodes);
     assert!(
         verify_bounded_proof_evidence(
-            &ctx,
+            &context,
             &bad_goal,
             &[],
             &eqs,
@@ -759,7 +759,7 @@ fn shift_left_with_opaque_unit_value_preserves_compositional_transport() {
     let b = integer_term_for(v_b);
     let bit = integer_term_for(v_bit);
     let cnt = integer_term_for(v_cnt);
-    let ctx = PropositionContext::from_value_types([
+    let context = PropositionContext::from_value_types([
         (v_a, ScalarType::Integer(u32_ty)),
         (v_b, ScalarType::Integer(u32_ty)),
         (v_bit, ScalarType::Integer(u32_ty)),
@@ -802,8 +802,15 @@ fn shift_left_with_opaque_unit_value_preserves_compositional_transport() {
     let ok_prem = Proposition::IntegerMathLessOrEqual(closed_shift.clone(), ok_bound.clone());
     let ok_goal = Proposition::IntegerMathLessOrEqual(open_shift.clone(), ok_bound);
     let ok_proof = transport(ok_goal.clone(), closed_relation(ok_prem), eq_nodes.clone());
-    verify_bounded_proof_evidence(&ctx, &ok_goal, &[], &eqs, &ok_proof, &mut Budget::default())
-        .expect("ShiftLeft over opaque closed expression evaluating to 1 must transport");
+    verify_bounded_proof_evidence(
+        &context,
+        &ok_goal,
+        &[],
+        &eqs,
+        &ok_proof,
+        &mut Budget::default(),
+    )
+    .expect("ShiftLeft over opaque closed expression evaluating to 1 must transport");
 
     // Negative twin: `(3 ^ 2) << 2 = 4`, so `<= 3` must be refused.
     let bad_bound = mlit(3);
@@ -812,7 +819,7 @@ fn shift_left_with_opaque_unit_value_preserves_compositional_transport() {
     let bad_proof = transport(bad_goal.clone(), closed_relation(bad_prem), eq_nodes);
     assert!(
         verify_bounded_proof_evidence(
-            &ctx,
+            &context,
             &bad_goal,
             &[],
             &eqs,
@@ -838,7 +845,7 @@ fn wrapping_shift_boolean_match_exhaustiveness_step_budget() {
     let ivar = |id: u64| ScalarTerm::value(ValueId::new(id).unwrap(), ScalarType::Integer(i64_ty));
     let uvar = |id: u64| ScalarTerm::value(ValueId::new(id).unwrap(), ScalarType::Integer(u64_ty));
     let bvar = |id: u64| ScalarTerm::value(ValueId::new(id).unwrap(), ScalarType::Boolean);
-    let ctx = PropositionContext::from_value_types([
+    let context = PropositionContext::from_value_types([
         (ValueId::new(1).unwrap(), ScalarType::Integer(i64_ty)), // sum
         (ValueId::new(2).unwrap(), ScalarType::Integer(u64_ty)), // extra
         (ValueId::new(4).unwrap(), ScalarType::Integer(u64_ty)), // 20u64
@@ -990,8 +997,17 @@ fn wrapping_shift_boolean_match_exhaustiveness_step_budget() {
             )),
         ]),
     };
-    verify_bounded_proof_evidence(&ctx, &goal, &assms, &axioms, &proof, &mut Budget::default())
-            .expect("boolean equality over wrapping-shift comparison must verify within default step budget");
+    verify_bounded_proof_evidence(
+        &context,
+        &goal,
+        &assms,
+        &axioms,
+        &proof,
+        &mut Budget::default(),
+    )
+    .expect(
+        "boolean equality over wrapping-shift comparison must verify within default step budget",
+    );
 }
 
 #[test]
@@ -1005,9 +1021,9 @@ fn value_equality_transport_preserves_raw_float_bits() {
     ] {
         let id = ValueId::new(1).unwrap();
         let format = literal.format();
-        let ty = ScalarType::IeeeFloat(format);
-        let context = PropositionContext::from_value_types([(id, ty)]).unwrap();
-        let source = ScalarTerm::value(id, ty);
+        let value_type = ScalarType::IeeeFloat(format);
+        let context = PropositionContext::from_value_types([(id, value_type)]).unwrap();
+        let source = ScalarTerm::value(id, value_type);
         let binding = Proposition::Equal(source.clone(), ScalarTerm::IeeeFloatLiteral(literal));
         for expected in [literal, different] {
             let goal = Proposition::Equal(

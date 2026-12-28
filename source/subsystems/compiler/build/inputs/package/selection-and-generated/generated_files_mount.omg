@@ -1,7 +1,7 @@
 // 1:1 Omega port of
 // `source-rust/subsystems/compiler/build/inputs/source/source_imports/generated.rs`.
 
-use package_selection_and_contracts.omg as sel;
+use package_selection_and_contracts.omg;
 
 public const STRATUM_CURRENT_ACTIVATION: u8 = 0u8;
 public const STRATUM_DEPENDENCY_ACTIVATION: u8 = 1u8;
@@ -72,25 +72,25 @@ machine compare_spans_loop(
     pool: @[u8],
     a_off: u64,
     b_off: u64,
-    a_len: u64,
-    b_len: u64,
-    min_len: u64,
+    left_length: u64,
+    right_length: u64,
+    minimum_length: u64,
     index: u64
 ) -> u8
     requires a_off <= pool.length
-    requires a_len <= pool.length - a_off
+    requires left_length <= pool.length - a_off
     requires b_off <= pool.length
-    requires b_len <= pool.length - b_off
-    requires min_len <= a_len && min_len <= b_len
-    requires index <= min_len
-    terminates by min_len - index
+    requires right_length <= pool.length - b_off
+    requires minimum_length <= left_length && minimum_length <= right_length
+    requires index <= minimum_length
+    terminates by minimum_length - index
 {
-    let outcome: u8 = match index == min_len {
+    let outcome: u8 = match index == minimum_length {
         true -> {
-            match a_len < b_len {
+            match left_length < right_length {
                 true -> 1u8,
                 false -> {
-                    match a_len > b_len {
+                    match left_length > right_length {
                         true -> 2u8,
                         false -> 0u8
                     }
@@ -105,7 +105,7 @@ machine compare_spans_loop(
                 false -> {
                     match ab > bb {
                         true -> 2u8,
-                        false -> compare_spans_loop(pool, a_off, b_off, a_len, b_len, min_len, index + 1u64)
+                        false -> compare_spans_loop(pool, a_off, b_off, left_length, right_length, minimum_length, index + 1u64)
                     }
                 }
             }
@@ -214,13 +214,13 @@ machine shift_u64_right(
 machine is_valid_scope(
     scope: u8
 ) -> bool8 {
-    scope == |sel|::SCOPE_PRODUCT || scope == |sel|::SCOPE_BUILD
+    scope == |package_selection_and_contracts|::SCOPE_PRODUCT || scope == |package_selection_and_contracts|::SCOPE_BUILD
 }
 
 machine is_valid_purpose(
     purpose: u8
 ) -> bool8 {
-    purpose == |sel|::PURPOSE_PRODUCT || purpose == |sel|::PURPOSE_BUILD
+    purpose == |package_selection_and_contracts|::PURPOSE_PRODUCT || purpose == |package_selection_and_contracts|::PURPOSE_BUILD
 }
 
 machine is_valid_stratum(
@@ -231,10 +231,10 @@ machine is_valid_stratum(
 
 machine span_in_pool(
     span: TextSpan,
-    pool_len: u64
+    pool_length: u64
 ) -> bool8 {
-    transition span.offset <= pool_len {
-        true -> span.len <= pool_len - span.offset,
+    transition span.offset <= pool_length {
+        true -> span.len <= pool_length - span.offset,
         false -> false
     }
 }
@@ -254,22 +254,22 @@ machine occupied_table_valid_loop(
     let outcome: bool8 = match index == entry_count {
         true -> true,
         false -> {
-            let cur_idx: u64 = occupied[index];
-            match cur_idx < entry_count && cur_idx < entries.length {
+            let current_index: u64 = occupied[index];
+            match current_index < entry_count && current_index < entries.length {
                 false -> false,
                 true -> {
-                    let current: GeneratedFileRecord = entries[cur_idx];
+                    let current: GeneratedFileRecord = entries[current_index];
                     match !span_in_pool(current.logical_name, pool.length) || !is_valid_scope(current.scope) {
                         true -> false,
                         false -> {
                             match index > 0u64 {
                                 false -> occupied_table_valid_loop(pool, entries, entry_count, occupied, index + 1u64),
                                 true -> {
-                                    let prev_idx: u64 = occupied[index - 1u64];
-                                    match prev_idx < entry_count && prev_idx < entries.length {
+                                    let previous_index: u64 = occupied[index - 1u64];
+                                    match previous_index < entry_count && previous_index < entries.length {
                                         false -> false,
                                         true -> {
-                                            match compare_occupied_key(pool, entries[prev_idx], current.logical_name, current.scope) == 1u8 {
+                                            match compare_occupied_key(pool, entries[previous_index], current.logical_name, current.scope) == 1u8 {
                                                 true -> occupied_table_valid_loop(pool, entries, entry_count, occupied, index + 1u64),
                                                 false -> false
                                             }
@@ -312,21 +312,21 @@ machine precheck_mount_batch(
     scope: u8,
     sources: @[GeneratedSourceInput],
     source_offset: u64,
-    source_len: u64,
+    source_length: u64,
     index: u64,
     entries: @[GeneratedFileRecord],
     occupied: @[u64],
     entry_count: u64,
-    rem_cap: u64
+    remaining_capacity: u64
 ) -> u8
     requires source_offset <= sources.length
-    requires source_len <= sources.length - source_offset
-    requires index <= source_len
+    requires source_length <= sources.length - source_offset
+    requires index <= source_length
     requires entry_count <= entries.length
     requires entry_count <= occupied.length
-    terminates by source_len - index
+    terminates by source_length - index
 {
-    let outcome: u8 = match index == source_len {
+    let outcome: u8 = match index == source_length {
         true -> GEN_OK,
         false -> {
             let source: GeneratedSourceInput = sources[source_offset + index];
@@ -339,7 +339,7 @@ machine precheck_mount_batch(
                     match source.collides_with_captured_or_fs || already_occupied || dup_in_batch {
                         true -> GEN_ERR_COLLISION,
                         false -> {
-                            match rem_cap == 0u64 {
+                            match remaining_capacity == 0u64 {
                                 true -> GEN_ERR_CAPACITY,
                                 false ->
                                     precheck_mount_batch(
@@ -347,12 +347,12 @@ machine precheck_mount_batch(
                                         scope,
                                         sources,
                                         source_offset,
-                                        source_len,
+                                        source_length,
                                         index + 1u64,
                                         entries,
                                         occupied,
                                         entry_count,
-                                        rem_cap - 1u64
+                                        remaining_capacity - 1u64
                                     )
                             }
                         }
@@ -374,13 +374,13 @@ public machine mount_generated_sources(
     stratum: u8,
     sources: @[GeneratedSourceInput],
     source_offset: u64,
-    source_len: u64,
+    source_length: u64,
     entries: @mutable [GeneratedFileRecord],
     occupied: @mutable [u64],
     entry_count: u64
 ) -> MountOutcome
     requires source_offset <= sources.length
-    requires source_len <= sources.length - source_offset
+    requires source_length <= sources.length - source_offset
     requires entry_count <= entries.length
     requires entry_count <= occupied.length
     ensures result.entry_count <= entries.length
@@ -407,23 +407,23 @@ public machine mount_generated_sources(
                                 mounted_pkg_count: 0u64
                             },
                         false -> {
-                            let entries_rem: u64 = entries.length - entry_count;
-                            let occupied_rem: u64 = occupied.length - entry_count;
-                            let rem_cap: u64 = match entries_rem < occupied_rem {
-                                true -> entries_rem,
-                                false -> occupied_rem
+                            let entries_remaining: u64 = entries.length - entry_count;
+                            let occupied_remaining: u64 = occupied.length - entry_count;
+                            let remaining_capacity: u64 = match entries_remaining < occupied_remaining {
+                                true -> entries_remaining,
+                                false -> occupied_remaining
                             };
                             let pre_status: u8 = precheck_mount_batch(
                                 pool,
                                 scope,
                                 sources,
                                 source_offset,
-                                source_len,
+                                source_length,
                                 0u64,
                                 @entries[..],
                                 @occupied[..],
                                 entry_count,
-                                rem_cap
+                                remaining_capacity
                             );
                             match pre_status != GEN_OK {
                                 true -> MountOutcome {
@@ -431,7 +431,8 @@ public machine mount_generated_sources(
                                         entry_count: entry_count,
                                         mounted_pkg_count: 0u64
                                     },
-                                false -> mount_loop(pool, package_id, scope, stratum, sources, source_offset, source_len, 0u64, entries, occupied, entry_count)
+                                false ->
+                                    mount_loop(pool, package_id, scope, stratum, sources, source_offset, source_length, 0u64, entries, occupied, entry_count)
                             }
                         }
                     }
@@ -449,22 +450,22 @@ machine mount_loop(
     stratum: u8,
     sources: @[GeneratedSourceInput],
     source_offset: u64,
-    source_len: u64,
+    source_length: u64,
     index: u64,
     entries: @mutable [GeneratedFileRecord],
     occupied: @mutable [u64],
     entry_count: u64
 ) -> MountOutcome
     requires source_offset <= sources.length
-    requires source_len <= sources.length - source_offset
-    requires index <= source_len
+    requires source_length <= sources.length - source_offset
+    requires index <= source_length
     requires entry_count <= entries.length
     requires entry_count <= occupied.length
     ensures result.entry_count <= entries.length
     ensures result.entry_count <= occupied.length
-    terminates by source_len - index
+    terminates by source_length - index
 {
-    let outcome: MountOutcome = match index == source_len {
+    let outcome: MountOutcome = match index == source_length {
         true -> MountOutcome {
                 status: GEN_OK,
                 entry_count: entry_count,
@@ -511,7 +512,7 @@ machine mount_loop(
                                         stratum,
                                         sources,
                                         source_offset,
-                                        source_len,
+                                        source_length,
                                         index + 1u64,
                                         entries,
                                         occupied,
@@ -544,10 +545,10 @@ machine is_occupied_match(
     let outcome: bool8 = match position < entry_count {
         false -> false,
         true -> {
-            let entry_idx: u64 = occupied[position];
-            match entry_idx < entry_count && entry_idx < entries.length {
+            let entry_index: u64 = occupied[position];
+            match entry_index < entry_count && entry_index < entries.length {
                 true -> {
-                    compare_occupied_key(pool, entries[entry_idx], target_name, target_scope) == 0u8
+                    compare_occupied_key(pool, entries[entry_index], target_name, target_scope) == 0u8
                 },
                 false -> false
             }
@@ -562,16 +563,16 @@ public machine mount_for_package(
     root_package_id: u64,
     root_has_package_root: bool8,
     own_sources: @[GeneratedSourceInput],
-    own_len: u64,
+    own_length: u64,
     requested_scope: u8,
     handoffs: @[DependencyHandoffBatch],
-    handoff_len: u64,
+    handoff_length: u64,
     handoff_sources: @[GeneratedSourceInput],
     entries: @mutable [GeneratedFileRecord],
     occupied: @mutable [u64]
 ) -> MountOutcome
-    requires own_len <= own_sources.length
-    requires handoff_len <= handoffs.length
+    requires own_length <= own_sources.length
+    requires handoff_length <= handoffs.length
     ensures result.entry_count <= entries.length
     ensures result.entry_count <= occupied.length
 {
@@ -582,23 +583,33 @@ public machine mount_for_package(
                 mounted_pkg_count: 0u64
             },
         false -> {
-            let own_res: MountOutcome = mount_generated_sources(
+            let own_result: MountOutcome = mount_generated_sources(
                 pool,
                 root_has_package_root,
                 root_package_id,
-                |sel|::SCOPE_PRODUCT,
+                |package_selection_and_contracts|::SCOPE_PRODUCT,
                 STRATUM_CURRENT_ACTIVATION,
                 own_sources,
                 0u64,
-                own_len,
+                own_length,
                 entries,
                 occupied,
                 0u64
             );
-            match own_res.status != GEN_OK {
-                true -> own_res,
+            match own_result.status != GEN_OK {
+                true -> own_result,
                 false ->
-                    mount_package_handoffs_loop(pool, requested_scope, handoffs, handoff_len, 0u64, handoff_sources, entries, occupied, own_res.entry_count)
+                    mount_package_handoffs_loop(
+                        pool,
+                        requested_scope,
+                        handoffs,
+                        handoff_length,
+                        0u64,
+                        handoff_sources,
+                        entries,
+                        occupied,
+                        own_result.entry_count
+                    )
             }
         }
     };
@@ -609,22 +620,22 @@ machine mount_package_handoffs_loop(
     pool: @[u8],
     requested_scope: u8,
     handoffs: @[DependencyHandoffBatch],
-    handoff_len: u64,
+    handoff_length: u64,
     index: u64,
     handoff_sources: @[GeneratedSourceInput],
     entries: @mutable [GeneratedFileRecord],
     occupied: @mutable [u64],
     entry_count: u64
 ) -> MountOutcome
-    requires handoff_len <= handoffs.length
-    requires index <= handoff_len
+    requires handoff_length <= handoffs.length
+    requires index <= handoff_length
     requires entry_count <= entries.length
     requires entry_count <= occupied.length
     ensures result.entry_count <= entries.length
     ensures result.entry_count <= occupied.length
-    terminates by handoff_len - index
+    terminates by handoff_length - index
 {
-    let outcome: MountOutcome = match index == handoff_len {
+    let outcome: MountOutcome = match index == handoff_length {
         true -> MountOutcome {
                 status: GEN_OK,
                 entry_count: entry_count,
@@ -639,17 +650,17 @@ machine mount_package_handoffs_loop(
                         mounted_pkg_count: 0u64
                     },
                 false -> {
-                    let dep_scope: u8 = match handle.purpose == |sel|::PURPOSE_BUILD {
-                        true -> |sel|::SCOPE_BUILD,
-                        _ -> |sel|::SCOPE_PRODUCT
+                    let dep_scope: u8 = match handle.purpose == |package_selection_and_contracts|::PURPOSE_BUILD {
+                        true -> |package_selection_and_contracts|::SCOPE_BUILD,
+                        _ -> |package_selection_and_contracts|::SCOPE_PRODUCT
                     };
-                    match requested_scope == |sel|::SCOPE_PRODUCT || dep_scope == |sel|::SCOPE_BUILD {
+                    match requested_scope == |package_selection_and_contracts|::SCOPE_PRODUCT || dep_scope == |package_selection_and_contracts|::SCOPE_BUILD {
                         false ->
                             mount_package_handoffs_loop(
                                 pool,
                                 requested_scope,
                                 handoffs,
-                                handoff_len,
+                                handoff_length,
                                 index + 1u64,
                                 handoff_sources,
                                 entries,
@@ -691,7 +702,7 @@ machine mount_package_handoffs_loop(
                                                         pool,
                                                         requested_scope,
                                                         handoffs,
-                                                        handoff_len,
+                                                        handoff_length,
                                                         index + 1u64,
                                                         handoff_sources,
                                                         entries,
@@ -751,24 +762,24 @@ machine lower_bound_u64(
 public machine mount_for_build_libraries(
     pool: @[u8],
     handoffs: @[DependencyHandoffBatch],
-    handoff_len: u64,
+    handoff_length: u64,
     handoff_sources: @[GeneratedSourceInput],
     entries: @mutable [GeneratedFileRecord],
     occupied: @mutable [u64],
     mounted_pkgs: @mutable [u64]
 ) -> MountOutcome
-    requires handoff_len <= handoffs.length
+    requires handoff_length <= handoffs.length
     ensures result.entry_count <= entries.length
     ensures result.entry_count <= occupied.length
     ensures result.mounted_pkg_count <= mounted_pkgs.length
 {
-    mount_build_libs_loop(pool, handoffs, handoff_len, 0u64, handoff_sources, entries, occupied, 0u64, mounted_pkgs, 0u64)
+    mount_build_libs_loop(pool, handoffs, handoff_length, 0u64, handoff_sources, entries, occupied, 0u64, mounted_pkgs, 0u64)
 }
 
 machine mount_build_libs_loop(
     pool: @[u8],
     handoffs: @[DependencyHandoffBatch],
-    handoff_len: u64,
+    handoff_length: u64,
     index: u64,
     handoff_sources: @[GeneratedSourceInput],
     entries: @mutable [GeneratedFileRecord],
@@ -777,17 +788,17 @@ machine mount_build_libs_loop(
     mounted_pkgs: @mutable [u64],
     mounted_count: u64
 ) -> MountOutcome
-    requires handoff_len <= handoffs.length
-    requires index <= handoff_len
+    requires handoff_length <= handoffs.length
+    requires index <= handoff_length
     requires entry_count <= entries.length
     requires entry_count <= occupied.length
     requires mounted_count <= mounted_pkgs.length
     ensures result.entry_count <= entries.length
     ensures result.entry_count <= occupied.length
     ensures result.mounted_pkg_count <= mounted_pkgs.length
-    terminates by handoff_len - index
+    terminates by handoff_length - index
 {
-    let outcome: MountOutcome = match index == handoff_len {
+    let outcome: MountOutcome = match index == handoff_length {
         true -> MountOutcome {
                 status: GEN_OK,
                 entry_count: entry_count,
@@ -807,7 +818,7 @@ machine mount_build_libs_loop(
                             mount_build_libs_loop(
                                 pool,
                                 handoffs,
-                                handoff_len,
+                                handoff_length,
                                 index + 1u64,
                                 handoff_sources,
                                 entries,
@@ -827,7 +838,7 @@ machine mount_build_libs_loop(
                                     mount_build_libs_loop(
                                         pool,
                                         handoffs,
-                                        handoff_len,
+                                        handoff_length,
                                         index + 1u64,
                                         handoff_sources,
                                         entries,
@@ -863,7 +874,7 @@ machine mount_build_libs_loop(
                                                                 pool,
                                                                 handle.has_package_root,
                                                                 handle.package_id,
-                                                                |sel|::SCOPE_BUILD,
+                                                                |package_selection_and_contracts|::SCOPE_BUILD,
                                                                 STRATUM_DEPENDENCY_ACTIVATION,
                                                                 handoff_sources,
                                                                 handle.source_offset,
@@ -885,7 +896,7 @@ machine mount_build_libs_loop(
                                                                     mount_build_libs_loop(
                                                                         pool,
                                                                         handoffs,
-                                                                        handoff_len,
+                                                                        handoff_length,
                                                                         index + 1u64,
                                                                         handoff_sources,
                                                                         entries,

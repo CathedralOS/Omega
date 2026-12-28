@@ -1,14 +1,14 @@
-use boundary.omg as bnd;
-use prepared_owner.omg as po;
+use boundary.omg;
+use prepared_owner.omg;
 
 public machine boundary_invocations_select_unique_provider_choice(
-    choices: @[|bnd|::ProviderChoiceRow]
-) -> |bnd|::UniqueChoiceResult {
-    |bnd|::select_unique_provider_choice(choices)
+    choices: @[|boundary|::ProviderChoiceRow]
+) -> |boundary|::UniqueChoiceResult {
+    |boundary|::select_unique_provider_choice(choices)
 }
 
 public machine boundary_invocations_transfer_activation_access(
     transfer_kind: u8
 ) -> u8 {
-    |po|::transfer_activation_access(transfer_kind)
+    |prepared_owner|::transfer_activation_access(transfer_kind)
 }

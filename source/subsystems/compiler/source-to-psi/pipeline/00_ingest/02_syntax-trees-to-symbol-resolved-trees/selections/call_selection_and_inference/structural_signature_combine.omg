@@ -282,24 +282,24 @@ public machine combine_structural_axes(
             };
             let next_stack: u64 = meet_same_stack_bytes(existing.admitted_same_stack_bytes, incoming.admitted_same_stack_bytes);
 
-            let c0: bool8 = next_term != existing.terminates_guarantee;
-            let c1: bool8 = match c0 {
+            let termination_changed: bool8 = next_term != existing.terminates_guarantee;
+            let changes_through_suspension: bool8 = match termination_changed {
                 true -> true,
                 false -> next_suspends != existing.suspends
             };
-            let c2: bool8 = match c1 {
+            let changes_through_blocking: bool8 = match changes_through_suspension {
                 true -> true,
                 false -> next_blocks != existing.blocks
             };
-            let c3: bool8 = match c2 {
+            let changes_through_suspend_modality: bool8 = match changes_through_blocking {
                 true -> true,
                 false -> !modalities_equal(suspend_meet.modality, existing.suspend_modality)
             };
-            let c4: bool8 = match c3 {
+            let changes_through_block_modality: bool8 = match changes_through_suspend_modality {
                 true -> true,
                 false -> !modalities_equal(block_meet.modality, existing.block_modality)
             };
-            let c5: bool8 = match c4 {
+            let changes_through_stack: bool8 = match changes_through_block_modality {
                 true -> true,
                 false -> next_stack != existing.admitted_same_stack_bytes
             };
@@ -443,11 +443,11 @@ public machine combine_structural_axes(
                 }
             };
 
-            let c6: bool8 = match c5 {
+            let changes_through_reachability: bool8 = match changes_through_stack {
                 true -> true,
                 false -> reach_changed
             };
-            let any_changed: bool8 = match c6 {
+            let any_changed: bool8 = match changes_through_reachability {
                 true -> true,
                 false -> crash_changed
             };

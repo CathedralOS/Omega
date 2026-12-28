@@ -224,53 +224,59 @@ machine main() crashes? Trap {
 
     // Negative twin 1: fallible DecodeFrame does not establish totality, so
     // projecting outcome.value without proving Result::Ok must be refused.
-    let neg_unproved_total = positive.replace(
+    let negative_unproved_total = positive.replace(
         "let frame: Frame = |conversion|::into::<Pair, Frame, FrameFromPair>(original);",
         "let frame: Frame = |conversion|::into::<Pair, Frame, FrameFromPair>(original);\n    let unproved: |conversion|::Result<Pair, Failure> = DecodeFrame::try_from(frame);\n    let bad_total: Pair = unproved.value;",
     );
-    assert_ne!(neg_unproved_total, positive);
-    let scratch_neg_total = project::stage(
+    assert_ne!(negative_unproved_total, positive);
+    let scratch_negative_total = project::stage(
         "repr-conversions-neg-total",
-        &[("main.omg", &neg_unproved_total), ("build.omg", &build)],
+        &[
+            ("main.omg", &negative_unproved_total),
+            ("build.omg", &build),
+        ],
     );
-    let neg_total = run_psi(scratch_neg_total.path(), &library);
+    let negative_total = run_psi(scratch_negative_total.path(), &library);
     assert!(
-        !neg_total.status.success(),
+        !negative_total.status.success(),
         "FromTotal on a fallible TryFrom without proved totality must be refused"
     );
-    drop(scratch_neg_total);
+    drop(scratch_negative_total);
 
     // Negative twin 2: distinct representation policies cannot implicitly coerce.
-    let neg_policy_mismatch = positive.replace(
+    let negative_policy_mismatch = positive.replace(
         "let widened: |layout|::LayoutStorage<Pair, |c_layout|::CAbiPolicy<Pair>> =",
         "let widened: |layout|::LayoutStorage<Pair, OtherPolicy> =",
     );
-    assert_ne!(neg_policy_mismatch, positive);
-    let scratch_neg_policy = project::stage(
+    assert_ne!(negative_policy_mismatch, positive);
+    let scratch_negative_policy = project::stage(
         "repr-conversions-neg-policy",
-        &[("main.omg", &neg_policy_mismatch), ("build.omg", &build)],
+        &[
+            ("main.omg", &negative_policy_mismatch),
+            ("build.omg", &build),
+        ],
     );
-    let neg_policy = run_psi(scratch_neg_policy.path(), &library);
+    let negative_policy = run_psi(scratch_negative_policy.path(), &library);
     assert!(
-        !neg_policy.status.success(),
+        !negative_policy.status.success(),
         "assigning CLayout<Pair> to LayoutStorage<Pair, OtherPolicy> must be refused"
     );
-    drop(scratch_neg_policy);
+    drop(scratch_negative_policy);
 
     // Negative twin 3: cyclic transparent alias must be refused.
-    let neg_cyclic_alias = positive.replace(
+    let negative_cyclic_alias = positive.replace(
         "data CPair = |c_layout|::CLayout<Pair>;",
         "data CPair = |c_layout|::CLayout<Pair>;\ndata CycleA = CycleB;\ndata CycleB = CycleA;",
     );
-    assert_ne!(neg_cyclic_alias, positive);
-    let scratch_neg_cycle = project::stage(
+    assert_ne!(negative_cyclic_alias, positive);
+    let scratch_negative_cycle = project::stage(
         "repr-conversions-neg-cycle",
-        &[("main.omg", &neg_cyclic_alias), ("build.omg", &build)],
+        &[("main.omg", &negative_cyclic_alias), ("build.omg", &build)],
     );
-    let neg_cycle = run_psi(scratch_neg_cycle.path(), &library);
+    let negative_cycle = run_psi(scratch_negative_cycle.path(), &library);
     assert!(
-        !neg_cycle.status.success(),
+        !negative_cycle.status.success(),
         "cyclic transparent type aliases must be refused"
     );
-    drop(scratch_neg_cycle);
+    drop(scratch_negative_cycle);
 }

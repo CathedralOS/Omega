@@ -208,31 +208,32 @@ machine header_for_machine(
     tokens: @[|rw_tokens|::CodeToken]
 ) -> Header {
     let none: Header = Header { .. };
-    let id: u64 = symbol as u64;
+    let symbol_id: u64 = symbol as u64;
     let outcome: Header = match {
-        id == 0 || symbol > resolved.symbol_count || id > |resolved_table|::MAX_SYMBOLS -> none,
-        |resolved_table|::symbol_kind_get(resolved, id - 1) != |resolved_table|::KIND_MACHINE -> none,
+        symbol_id == 0 || symbol > resolved.symbol_count || symbol_id > |resolved_table|::MAX_SYMBOLS -> none,
+        |resolved_table|::symbol_kind_get(resolved, symbol_id - 1) != |resolved_table|::KIND_MACHINE -> none,
         _ -> {
-            let name: |spans|::SyntaxSourceSpan = |resolved_table|::machine_name_spans_get(resolved, id - 1);
+            let name: |spans|::SyntaxSourceSpan = |resolved_table|::machine_name_spans_get(resolved, symbol_id - 1);
             let start: u64 = name.span.start as u64;
             let end: u64 = name.span.end as u64;
             match {
                 name.source_id != 0 || start >= end || end > source.length -> none,
-                !|resolved_table|::name_equals(@resolved.names, |resolved_table|::symbol_name_get(resolved, id - 1), @source[start..end]) -> none,
+                !|resolved_table|::name_equals(@resolved.names, |resolved_table|::symbol_name_get(resolved, symbol_id - 1), @source[start..end]) -> none,
                 _ -> {
-                    let at: u64 = token_at(tokens, start, 0, tokens.length);
+                    let entry_index: u64 = token_at(tokens, start, 0, tokens.length);
                     match {
-                        at == 0 || at >= tokens.length || tokens[at - 1].kind != |rw_tokens|::TOK_MACHINE -> none,
-                        tokens[at].kind != |rw_tokens|::TOK_IDENT || tokens[at].start != start || tokens[at].len != end - start -> none,
+                        entry_index == 0 || entry_index >= tokens.length || tokens[entry_index - 1].kind != |rw_tokens|::TOK_MACHINE -> none,
+                        tokens[entry_index].kind != |rw_tokens|::TOK_IDENT || tokens[entry_index].start != start || tokens[entry_index].len != end - start ->
+                            none,
                         _ ->
                             checked_header(
                                 roots,
-                                |resolved_table|::symbol_decl_index_get(resolved, id - 1) as u64,
-                                |resolved_table|::symbol_is_public_get(resolved, id - 1),
+                                |resolved_table|::symbol_decl_index_get(resolved, symbol_id - 1) as u64,
+                                |resolved_table|::symbol_is_public_get(resolved, symbol_id - 1),
                                 symbol,
                                 machine_slot,
-                                tokens[at - 1],
-                                tokens[at]
+                                tokens[entry_index - 1],
+                                tokens[entry_index]
                             )
                     }
                 }

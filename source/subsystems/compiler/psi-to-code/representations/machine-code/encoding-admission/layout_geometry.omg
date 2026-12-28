@@ -2,8 +2,8 @@
 // trampoline exit resolution, backward fallthrough jump elision, and flat sorted
 // block-offset lookup. Mirrors `encoding-admission/src/layout/`.
 
-use {wire}/codec_bytes.omg as cb;
-use {backend_target}/target_profile.omg as tp;
+use {wire}/codec_bytes.omg;
+use {backend_target}/target_profile.omg;
 
 public const TRAMP_NONE: u64 = 18446744073709551615u64;
 public const STATE_FORWARD: u8 = 0u8;
@@ -38,13 +38,13 @@ public data BlockOffsetEntry [copy] {
 
 public machine branch_size(
     arch: u8
-) -> |cb|::OptU64 {
-    let outcome: |cb|::OptU64 = match arch == |tp|::ARCH_X86_64 {
-        true -> |cb|::OptU64 { some: true, value: 6u64 },
+) -> |codec_bytes|::OptU64 {
+    let outcome: |codec_bytes|::OptU64 = match arch == |target_profile|::ARCH_X86_64 {
+        true -> |codec_bytes|::OptU64 { some: true, value: 6u64 },
         false ->
-            match arch == |tp|::ARCH_AARCH64 {
-                true -> |cb|::OptU64 { some: true, value: 4u64 },
-                false -> |cb|::OptU64 { some: false, value: 0u64 }
+            match arch == |target_profile|::ARCH_AARCH64 {
+                true -> |codec_bytes|::OptU64 { some: true, value: 4u64 },
+                false -> |codec_bytes|::OptU64 { some: false, value: 0u64 }
             }
     };
     outcome
@@ -475,13 +475,13 @@ public machine lookup_block_offset_slice(
     entries: @[BlockOffsetEntry],
     entry_count: u64,
     block_id: u32
-) -> |cb|::OptU64 {
-    let outcome: |cb|::OptU64 = match entry_count > entries.length {
-        true -> |cb|::OptU64 { some: false, value: 0u64 },
+) -> |codec_bytes|::OptU64 {
+    let outcome: |codec_bytes|::OptU64 = match entry_count > entries.length {
+        true -> |codec_bytes|::OptU64 { some: false, value: 0u64 },
         false -> {
             let direct_index: u64 = block_id as u64;
             match direct_index < entry_count && entries[direct_index].block_id == block_id {
-                true -> |cb|::OptU64 { some: true, value: entries[direct_index].offset },
+                true -> |codec_bytes|::OptU64 { some: true, value: entries[direct_index].offset },
                 false -> binary_search(entries, 0u64, entry_count, block_id)
             }
         }
@@ -493,22 +493,22 @@ public machine lookup_block_offset_slice(
         low_index: u64,
         high_index: u64,
         block_id: u32
-    ) -> |cb|::OptU64
+    ) -> |codec_bytes|::OptU64
         requires high_index <= entries.length && low_index <= high_index
         terminates by high_index - low_index
     {
-        let outcome: |cb|::OptU64 = match low_index < high_index {
-            false -> |cb|::OptU64 { some: false, value: 0u64 },
+        let outcome: |codec_bytes|::OptU64 = match low_index < high_index {
+            false -> |codec_bytes|::OptU64 { some: false, value: 0u64 },
             true -> {
                 let midpoint: u64 = low_index + ((high_index - low_index) / 2u64);
                 let next_low: u64 = midpoint + 1u64;
                 match low_index <= midpoint && midpoint < high_index && next_low <= high_index && high_index - next_low < high_index - low_index
                         && midpoint - low_index < high_index - low_index {
-                    false -> |cb|::OptU64 { some: false, value: 0u64 },
+                    false -> |codec_bytes|::OptU64 { some: false, value: 0u64 },
                     true -> {
                         let entry: BlockOffsetEntry = entries[midpoint];
                         match entry.block_id == block_id {
-                            true -> |cb|::OptU64 { some: true, value: entry.offset },
+                            true -> |codec_bytes|::OptU64 { some: true, value: entry.offset },
                             false ->
                                 match entry.block_id < block_id {
                                     true -> binary_search(entries, next_low, high_index, block_id),

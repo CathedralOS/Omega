@@ -1,6 +1,6 @@
 // Scalar input checks used when selecting native call arguments.
 use {target_lowering_control_flow_and_calls}/model/control_flow_model.omg as call_signature;
-use {backend_target_lowering_function_signature_and_abi}/scalar_and_structural_shapes.omg as tl_fsa;
+use {backend_target_lowering_function_signature_and_abi}/scalar_and_structural_shapes.omg;
 
 public machine scalar_call_arity(
     scalars: u64,
@@ -15,12 +15,12 @@ public machine scalar_call_arity(
 public machine fits_scalar_input(
     width: u16
 ) -> bool8 {
-    let result: |tl_fsa|::ValueShapeResult = |tl_fsa|::internal_scalar_value_shape(|tl_fsa|::ScalarTypeDescriptor {
-        scalar_kind: |tl_fsa|::SCALAR_KIND_INTEGER,
-        integer_carrier: |tl_fsa|::INTEGER_CARRIER_FIXED,
+    let result: |scalar_and_structural_shapes|::ValueShapeResult = |scalar_and_structural_shapes|::internal_scalar_value_shape(|scalar_and_structural_shapes|::ScalarTypeDescriptor {
+        scalar_kind: |scalar_and_structural_shapes|::SCALAR_KIND_INTEGER,
+        integer_carrier: |scalar_and_structural_shapes|::INTEGER_CARRIER_FIXED,
         integer_bits: width,
         is_closed: true,
         ..
     });
-    result.valid && result.shape.value_class == |tl_fsa|::VALUE_CLASS_INTEGER && result.shape.byte_size <= 8
+    result.valid && result.shape.value_class == |scalar_and_structural_shapes|::VALUE_CLASS_INTEGER && result.shape.byte_size <= 8
 }

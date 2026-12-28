@@ -639,7 +639,7 @@ fn publication_sequence_continues_through_rmws_and_breaks_at_plain_no_ordering_s
         path: Vec::new(),
     };
     let op = |n| OperationId::new(n).unwrap();
-    let val = ValueId::new(1).unwrap();
+    let value = ValueId::new(1).unwrap();
     let res = AbstractResult {
         value: ValueId::new(2).unwrap(),
         scalar_type: ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 32).unwrap()),
@@ -648,33 +648,33 @@ fn publication_sequence_continues_through_rmws_and_breaks_at_plain_no_ordering_s
     let publish_store = AbstractAtomicEvent::Store {
         location: loc.clone(),
         ordering: MemoryOrdering::Publish,
-        value: val,
+        value,
     };
     let relaxed_rmw_add = AbstractAtomicEvent::ReadModifyWrite {
         location: loc.clone(),
         operation: AbstractAtomicReadModifyWrite::FetchAdd,
         ordering: MemoryOrdering::NoOrdering,
-        operand: val,
+        operand: value,
         prior: res,
     };
     let relaxed_swap = AbstractAtomicEvent::Swap {
         location: loc.clone(),
         ordering: MemoryOrdering::NoOrdering,
-        value: val,
+        value,
         prior: res,
     };
     let relaxed_cmpxchg = AbstractAtomicEvent::CompareExchange {
         location: loc.clone(),
         success: MemoryOrdering::NoOrdering,
         failure: MemoryOrdering::NoOrdering,
-        expected: val,
-        replacement: val,
+        expected: value,
+        replacement: value,
         observed: res,
     };
     let plain_relaxed_store = AbstractAtomicEvent::Store {
         location: loc.clone(),
         ordering: MemoryOrdering::NoOrdering,
-        value: val,
+        value,
     };
     let receive_load = AbstractAtomicEvent::Load {
         location: loc.clone(),

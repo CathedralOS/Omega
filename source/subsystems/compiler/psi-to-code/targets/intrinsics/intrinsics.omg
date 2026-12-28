@@ -5,8 +5,8 @@
 // scalar accessor placements).
 
 use {wire}/hashes/blake3.omg;
-use {compiler_foundation}/language-core/intrinsics/builtin_function.omg as bf;
-use {compiler_foundation}/numerics/intrinsics.omg as ni;
+use {compiler_foundation}/language-core/intrinsics/builtin_function.omg;
+use {compiler_foundation}/numerics/intrinsics.omg;
 
 // Published stable first-byte discriminants (tags 6, 10, 16, 18, 20, 21, 22, 23 are retired).
 public const TAG_HOSTED_EXIT_PROCESS_I32: u8 = 0u8;
@@ -99,7 +99,7 @@ public machine is_numeric_tag(
 machine reg_builtin(
     ordinal: u64
 ) -> CheckedRegisterIdentity
-    requires ordinal < |bf|::BUILTIN_FUNCTION_COUNT
+    requires ordinal < |builtin_function|::BUILTIN_FUNCTION_COUNT
 {
     CheckedRegisterIdentity {
         found: true,
@@ -120,71 +120,71 @@ public machine checked_register_identity(
     sub: u8
 ) -> CheckedRegisterIdentity {
     let outcome: CheckedRegisterIdentity = match operation_kind {
-        0u8 -> reg_builtin(|bf|::BF_ASM_HLT),
-        1u8 -> reg_builtin(|bf|::BF_ASM_SWAP_GS),
+        0u8 -> reg_builtin(|builtin_function|::BF_ASM_HLT),
+        1u8 -> reg_builtin(|builtin_function|::BF_ASM_SWAP_GS),
         2u8 ->
             match sub {
-                0u8 -> reg_builtin(|bf|::BF_ASM_DISABLE_INTERRUPTS),
-                1u8 -> reg_builtin(|bf|::BF_ASM_ENABLE_INTERRUPTS),
+                0u8 -> reg_builtin(|builtin_function|::BF_ASM_DISABLE_INTERRUPTS),
+                1u8 -> reg_builtin(|builtin_function|::BF_ASM_ENABLE_INTERRUPTS),
                 _ -> reg_none()
             },
         3u8 ->
             match sub {
-                0u8 -> reg_builtin(|bf|::BF_ASM_LOAD_FENCE),
-                1u8 -> reg_builtin(|bf|::BF_ASM_STORE_FENCE),
-                2u8 -> reg_builtin(|bf|::BF_ASM_FULL_FENCE),
-                3u8 -> reg_builtin(|bf|::BF_ASM_AARCH64_LOAD_FENCE),
-                4u8 -> reg_builtin(|bf|::BF_ASM_AARCH64_STORE_FENCE),
-                5u8 -> reg_builtin(|bf|::BF_ASM_AARCH64_FULL_FENCE),
+                0u8 -> reg_builtin(|builtin_function|::BF_ASM_LOAD_FENCE),
+                1u8 -> reg_builtin(|builtin_function|::BF_ASM_STORE_FENCE),
+                2u8 -> reg_builtin(|builtin_function|::BF_ASM_FULL_FENCE),
+                3u8 -> reg_builtin(|builtin_function|::BF_ASM_AARCH64_LOAD_FENCE),
+                4u8 -> reg_builtin(|builtin_function|::BF_ASM_AARCH64_STORE_FENCE),
+                5u8 -> reg_builtin(|builtin_function|::BF_ASM_AARCH64_FULL_FENCE),
                 _ -> reg_none()
             },
         4u8 ->
             match sub {
-                0u8 -> reg_builtin(|bf|::BF_ASM_READ_SCTLR_EL1),
-                1u8 -> reg_builtin(|bf|::BF_ASM_READ_TCR_EL1),
-                2u8 -> reg_builtin(|bf|::BF_ASM_READ_TTBR0_EL1),
-                3u8 -> reg_builtin(|bf|::BF_ASM_READ_TTBR1_EL1),
-                4u8 -> reg_builtin(|bf|::BF_ASM_READ_MAIR_EL1),
-                5u8 -> reg_builtin(|bf|::BF_ASM_READ_VBAR_EL1),
-                6u8 -> reg_builtin(|bf|::BF_ASM_READ_TPIDR_EL1),
-                7u8 -> reg_builtin(|bf|::BF_ASM_READ_ESR_EL1),
-                8u8 -> reg_builtin(|bf|::BF_ASM_READ_FAR_EL1),
-                9u8 -> reg_builtin(|bf|::BF_ASM_SNAPSHOT_FLAGS),
-                10u8 -> reg_builtin(|bf|::BF_ASM_READ_CR0),
-                11u8 -> reg_builtin(|bf|::BF_ASM_READ_CR2),
-                12u8 -> reg_builtin(|bf|::BF_ASM_READ_CR3),
-                13u8 -> reg_builtin(|bf|::BF_ASM_READ_CR4),
+                0u8 -> reg_builtin(|builtin_function|::BF_ASM_READ_SCTLR_EL1),
+                1u8 -> reg_builtin(|builtin_function|::BF_ASM_READ_TCR_EL1),
+                2u8 -> reg_builtin(|builtin_function|::BF_ASM_READ_TTBR0_EL1),
+                3u8 -> reg_builtin(|builtin_function|::BF_ASM_READ_TTBR1_EL1),
+                4u8 -> reg_builtin(|builtin_function|::BF_ASM_READ_MAIR_EL1),
+                5u8 -> reg_builtin(|builtin_function|::BF_ASM_READ_VBAR_EL1),
+                6u8 -> reg_builtin(|builtin_function|::BF_ASM_READ_TPIDR_EL1),
+                7u8 -> reg_builtin(|builtin_function|::BF_ASM_READ_ESR_EL1),
+                8u8 -> reg_builtin(|builtin_function|::BF_ASM_READ_FAR_EL1),
+                9u8 -> reg_builtin(|builtin_function|::BF_ASM_SNAPSHOT_FLAGS),
+                10u8 -> reg_builtin(|builtin_function|::BF_ASM_READ_CR0),
+                11u8 -> reg_builtin(|builtin_function|::BF_ASM_READ_CR2),
+                12u8 -> reg_builtin(|builtin_function|::BF_ASM_READ_CR3),
+                13u8 -> reg_builtin(|builtin_function|::BF_ASM_READ_CR4),
                 _ -> reg_none()
             },
         5u8 ->
             match sub {
-                0u8 -> reg_builtin(|bf|::BF_ASM_WRITE_SCTLR_EL1),
-                1u8 -> reg_builtin(|bf|::BF_ASM_WRITE_TCR_EL1),
-                2u8 -> reg_builtin(|bf|::BF_ASM_WRITE_TTBR0_EL1),
-                3u8 -> reg_builtin(|bf|::BF_ASM_WRITE_TTBR1_EL1),
-                4u8 -> reg_builtin(|bf|::BF_ASM_WRITE_MAIR_EL1),
-                5u8 -> reg_builtin(|bf|::BF_ASM_WRITE_VBAR_EL1),
-                6u8 -> reg_builtin(|bf|::BF_ASM_WRITE_TPIDR_EL1),
-                9u8 -> reg_builtin(|bf|::BF_ASM_RESTORE_FLAGS),
-                10u8 -> reg_builtin(|bf|::BF_ASM_WRITE_CR0),
-                12u8 -> reg_builtin(|bf|::BF_ASM_WRITE_CR3),
-                13u8 -> reg_builtin(|bf|::BF_ASM_WRITE_CR4),
+                0u8 -> reg_builtin(|builtin_function|::BF_ASM_WRITE_SCTLR_EL1),
+                1u8 -> reg_builtin(|builtin_function|::BF_ASM_WRITE_TCR_EL1),
+                2u8 -> reg_builtin(|builtin_function|::BF_ASM_WRITE_TTBR0_EL1),
+                3u8 -> reg_builtin(|builtin_function|::BF_ASM_WRITE_TTBR1_EL1),
+                4u8 -> reg_builtin(|builtin_function|::BF_ASM_WRITE_MAIR_EL1),
+                5u8 -> reg_builtin(|builtin_function|::BF_ASM_WRITE_VBAR_EL1),
+                6u8 -> reg_builtin(|builtin_function|::BF_ASM_WRITE_TPIDR_EL1),
+                9u8 -> reg_builtin(|builtin_function|::BF_ASM_RESTORE_FLAGS),
+                10u8 -> reg_builtin(|builtin_function|::BF_ASM_WRITE_CR0),
+                12u8 -> reg_builtin(|builtin_function|::BF_ASM_WRITE_CR3),
+                13u8 -> reg_builtin(|builtin_function|::BF_ASM_WRITE_CR4),
                 _ -> reg_none()
             },
-        6u8 -> reg_builtin(|bf|::BF_ASM_PORT_IN),
-        7u8 -> reg_builtin(|bf|::BF_ASM_PORT_OUT),
-        8u8 -> reg_builtin(|bf|::BF_ASM_PORT_IN_16),
-        9u8 -> reg_builtin(|bf|::BF_ASM_PORT_OUT_16),
-        10u8 -> reg_builtin(|bf|::BF_ASM_PORT_IN_32),
-        11u8 -> reg_builtin(|bf|::BF_ASM_PORT_OUT_32),
-        12u8 -> reg_builtin(|bf|::BF_ASM_READ_MSR),
-        13u8 -> reg_builtin(|bf|::BF_ASM_WRITE_MSR),
-        14u8 -> reg_builtin(|bf|::BF_ASM_WRITE_MSR),
-        15u8 -> reg_builtin(|bf|::BF_ASM_READ_TSC),
+        6u8 -> reg_builtin(|builtin_function|::BF_ASM_PORT_IN),
+        7u8 -> reg_builtin(|builtin_function|::BF_ASM_PORT_OUT),
+        8u8 -> reg_builtin(|builtin_function|::BF_ASM_PORT_IN_16),
+        9u8 -> reg_builtin(|builtin_function|::BF_ASM_PORT_OUT_16),
+        10u8 -> reg_builtin(|builtin_function|::BF_ASM_PORT_IN_32),
+        11u8 -> reg_builtin(|builtin_function|::BF_ASM_PORT_OUT_32),
+        12u8 -> reg_builtin(|builtin_function|::BF_ASM_READ_MSR),
+        13u8 -> reg_builtin(|builtin_function|::BF_ASM_WRITE_MSR),
+        14u8 -> reg_builtin(|builtin_function|::BF_ASM_WRITE_MSR),
+        15u8 -> reg_builtin(|builtin_function|::BF_ASM_READ_TSC),
         16u8 ->
             match sub {
-                0u8 -> reg_builtin(|bf|::BF_ASM_STORE_GDTR),
-                1u8 -> reg_builtin(|bf|::BF_ASM_LOAD_GDTR),
+                0u8 -> reg_builtin(|builtin_function|::BF_ASM_STORE_GDTR),
+                1u8 -> reg_builtin(|builtin_function|::BF_ASM_LOAD_GDTR),
                 _ -> reg_none()
             },
         17u8 -> CheckedRegisterIdentity {
@@ -221,24 +221,24 @@ public machine checked_register_identity(
             },
         21u8 ->
             match sub {
-                0u8 -> reg_builtin(|bf|::BF_ASM_INTERRUPT_RETURN),
-                1u8 -> reg_builtin(|bf|::BF_ASM_SYSTEM_RETURN),
-                2u8 -> reg_builtin(|bf|::BF_ASM_INTERRUPT_RETURN),
-                3u8 -> reg_builtin(|bf|::BF_ASM_SYSTEM_RETURN),
+                0u8 -> reg_builtin(|builtin_function|::BF_ASM_INTERRUPT_RETURN),
+                1u8 -> reg_builtin(|builtin_function|::BF_ASM_SYSTEM_RETURN),
+                2u8 -> reg_builtin(|builtin_function|::BF_ASM_INTERRUPT_RETURN),
+                3u8 -> reg_builtin(|builtin_function|::BF_ASM_SYSTEM_RETURN),
                 _ -> reg_none()
             },
         22u8 ->
             match sub {
-                0u8 -> reg_builtin(|bf|::BF_ASM_FX_SAVE_64),
-                1u8 -> reg_builtin(|bf|::BF_ASM_FX_RSTOR_64),
+                0u8 -> reg_builtin(|builtin_function|::BF_ASM_FX_SAVE_64),
+                1u8 -> reg_builtin(|builtin_function|::BF_ASM_FX_RSTOR_64),
                 _ -> reg_none()
             },
-        23u8 -> reg_builtin(|bf|::BF_ASM_SOFTWARE_INTERRUPT),
-        24u8 -> reg_builtin(|bf|::BF_CPU_PAUSE),
+        23u8 -> reg_builtin(|builtin_function|::BF_ASM_SOFTWARE_INTERRUPT),
+        24u8 -> reg_builtin(|builtin_function|::BF_CPU_PAUSE),
         25u8 ->
             match sub {
-                0u8 -> reg_builtin(|bf|::BF_PREFETCH_READ_T0),
-                1u8 -> reg_builtin(|bf|::BF_PREFETCH_READ_NTA),
+                0u8 -> reg_builtin(|builtin_function|::BF_PREFETCH_READ_T0),
+                1u8 -> reg_builtin(|builtin_function|::BF_PREFETCH_READ_NTA),
                 _ -> reg_none()
             },
         _ -> reg_none()
@@ -380,7 +380,7 @@ machine is_valid_simple_identity(
 ) -> bool8 {
     transition tag {
         0u8 -> subcode == 0u8,
-        3u8 -> subcode <= |ni|::FLOAT_FORMAT_F64,
+        3u8 -> subcode <= |intrinsics|::FLOAT_FORMAT_F64,
         5u8 -> subcode == 0u8,
         9u8 -> subcode == 0u8,
         11u8 -> subcode == ACCESS_LIFECYCLE_VIEW,
@@ -442,7 +442,7 @@ public machine encode_primitive_float_binary_identity(
     format_tag: u8,
     out: @mutable [u8]
 ) -> IdentityBytesResult {
-    let outcome: IdentityBytesResult = match out.length < 8u64 || operation_tag >= |ni|::PFLOAT_COUNT || format_tag > |ni|::FLOAT_FORMAT_F64 {
+    let outcome: IdentityBytesResult = match out.length < 8u64 || operation_tag >= |intrinsics|::PFLOAT_COUNT || format_tag > |intrinsics|::FLOAT_FORMAT_F64 {
         true -> IdentityBytesResult { ok: false, len: 0u64 },
         false -> {
             zero_8(out);
@@ -464,17 +464,17 @@ public machine encode_named_float_negation_identity(
 
 public machine encode_primitive_int_cmp_identity(
     operation_tag: u8,
-    integer_type: |ni|::NumericType,
+    integer_type: |intrinsics|::NumericType,
     out: @mutable [u8]
 ) -> IdentityBytesResult {
-    let outcome: IdentityBytesResult = match out.length < 18u64 || operation_tag >= |ni|::PINT_CMP_COUNT || integer_type.kind != |ni|::NUMERIC_TYPE_INTEGER {
+    let outcome: IdentityBytesResult = match out.length < 18u64 || operation_tag >= |intrinsics|::PINT_CMP_COUNT || integer_type.kind != |intrinsics|::NUMERIC_TYPE_INTEGER {
         true -> IdentityBytesResult { ok: false, len: 0u64 },
         false -> {
             zero_8(out);
             out[0u64] = TAG_PRIMITIVE_INTEGER_COMPARISON;
             out[1u64] = operation_tag;
-            let enc: [u8; 10] = |ni|::numeric_type_canonical_encoding(integer_type);
-            copy_fixed(@mutable out[8u64..18u64], @enc[..], 0u64);
+            let encoded_bytes: [u8; 10] = |intrinsics|::numeric_type_canonical_encoding(integer_type);
+            copy_fixed(@mutable out[8u64..18u64], @encoded_bytes[..], 0u64);
             IdentityBytesResult { ok: true, len: 18u64 }
         }
     };
@@ -482,22 +482,22 @@ public machine encode_primitive_int_cmp_identity(
 }
 
 public machine encode_named_float_conversion_identity(
-    source: |ni|::NumericType,
-    target: |ni|::NumericType,
+    source: |intrinsics|::NumericType,
+    target: |intrinsics|::NumericType,
     domain_tag: u8,
     out: @mutable [u8]
 ) -> IdentityBytesResult {
-    let outcome: IdentityBytesResult = match out.length < 28u64 || domain_tag > ARITH_DOMAIN_TRAPPING || source.kind > |ni|::NUMERIC_TYPE_F64
-            || target.kind > |ni|::NUMERIC_TYPE_F64 {
+    let outcome: IdentityBytesResult = match out.length < 28u64 || domain_tag > ARITH_DOMAIN_TRAPPING || source.kind > |intrinsics|::NUMERIC_TYPE_F64
+            || target.kind > |intrinsics|::NUMERIC_TYPE_F64 {
         true -> IdentityBytesResult { ok: false, len: 0u64 },
         false -> {
             zero_8(out);
             out[0u64] = TAG_NAMED_FLOAT_CONVERSION;
             out[3u64] = domain_tag;
-            let enc_src: [u8; 10] = |ni|::numeric_type_canonical_encoding(source);
-            let enc_dst: [u8; 10] = |ni|::numeric_type_canonical_encoding(target);
-            copy_fixed(@mutable out[8u64..18u64], @enc_src[..], 0u64);
-            copy_fixed(@mutable out[18u64..28u64], @enc_dst[..], 0u64);
+            let enc_source: [u8; 10] = |intrinsics|::numeric_type_canonical_encoding(source);
+            let enc_destination: [u8; 10] = |intrinsics|::numeric_type_canonical_encoding(target);
+            copy_fixed(@mutable out[8u64..18u64], @enc_source[..], 0u64);
+            copy_fixed(@mutable out[18u64..28u64], @enc_destination[..], 0u64);
             IdentityBytesResult { ok: true, len: 28u64 }
         }
     };

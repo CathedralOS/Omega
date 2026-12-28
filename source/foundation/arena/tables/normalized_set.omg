@@ -47,19 +47,19 @@ public machine norm_set_contains_id(
                             match first_id > id {
                                 true -> false,
                                 false -> {
-                                    let last_idx: u64 = item_count - 1u64;
-                                    match last_idx == 0u64 {
+                                    let last_index: u64 = item_count - 1u64;
+                                    match last_index == 0u64 {
                                         true -> false,
                                         false -> {
-                                            let last_id: u64 = set.items[last_idx];
+                                            let last_id: u64 = set.items[last_index];
                                             match last_id == id {
                                                 true -> true,
                                                 false ->
                                                     match last_id < id {
                                                         true -> false,
                                                         false ->
-                                                            match last_idx > 1u64 {
-                                                                true -> bsearch(set, id, 1u64, last_idx),
+                                                            match last_index > 1u64 {
+                                                                true -> bsearch(set, id, 1u64, last_index),
                                                                 false -> false
                                                             }
                                                     }
@@ -99,11 +99,11 @@ public machine norm_set_contains_id(
             terminates by high - low
             requires low < high
         {
-            let mid: u64 = low + ((high - low) / 2u64);
-            let current_id: u64 = set.items[mid];
+            let midpoint: u64 = low + ((high - low) / 2u64);
+            let current_id: u64 = set.items[midpoint];
             transition current_id == id {
                 true -> true,
-                _ -> bsearch_step_2(set, id, low, high, current_id, mid)
+                _ -> bsearch_step_2(set, id, low, high, current_id, midpoint)
             }
 
             machine bsearch_step_2(
@@ -112,16 +112,16 @@ public machine norm_set_contains_id(
                 low: u64,
                 high: u64,
                 current_id: u64,
-                mid: u64
+                midpoint: u64
             ) -> bool8
                 requires low <= high && high <= NORMALIZED_SET_MAX
                 terminates by high - low
-                requires low <= mid && mid < high
+                requires low <= midpoint && midpoint < high
                 requires current_id != id
             {
                 transition current_id < id {
-                    true -> bsearch_step_3(set, id, low, high, current_id, mid),
-                    _ -> bsearch_step_4(set, id, low, high, current_id, mid)
+                    true -> bsearch_step_3(set, id, low, high, current_id, midpoint),
+                    _ -> bsearch_step_4(set, id, low, high, current_id, midpoint)
                 }
 
                 machine bsearch_step_3(
@@ -130,15 +130,15 @@ public machine norm_set_contains_id(
                     low: u64,
                     high: u64,
                     current_id: u64,
-                    mid: u64
+                    midpoint: u64
                 ) -> bool8
                     requires low <= high && high <= NORMALIZED_SET_MAX
                     terminates by high - low
-                    requires low <= mid && mid < high
+                    requires low <= midpoint && midpoint < high
                     requires current_id != id
                     requires current_id < id
                 {
-                    let next_low: u64 = mid + 1u64;
+                    let next_low: u64 = midpoint + 1u64;
                     bsearch(set, id, next_low, high)
                 }
 
@@ -148,15 +148,15 @@ public machine norm_set_contains_id(
                     low: u64,
                     high: u64,
                     current_id: u64,
-                    mid: u64
+                    midpoint: u64
                 ) -> bool8
                     requires low <= high && high <= NORMALIZED_SET_MAX
                     terminates by high - low
-                    requires low <= mid && mid < high
+                    requires low <= midpoint && midpoint < high
                     requires current_id != id
                     requires current_id >= id
                 {
-                    bsearch(set, id, low, mid)
+                    bsearch(set, id, low, midpoint)
                 }
             }
         }
@@ -196,13 +196,13 @@ public machine norm_set_insert(
                                         _ -> false
                                     },
                                 _ -> {
-                                    let last_idx: u64 = item_count - 1u64;
+                                    let last_index: u64 = item_count - 1u64;
                                     let insert_position: u64 = match set.items[0u64] >= id {
                                         true -> 0u64,
                                         false ->
-                                            match last_idx <= 1u64 {
-                                                true -> last_idx,
-                                                false -> lower_bound(set, id, 1u64, last_idx)
+                                            match last_index <= 1u64 {
+                                                true -> last_index,
+                                                false -> lower_bound(set, id, 1u64, last_index)
                                             }
                                     };
                                     match insert_position < item_count && set.items[insert_position] == id {
@@ -251,10 +251,10 @@ public machine norm_set_insert(
             terminates by high - low
             requires low < high
         {
-            let mid: u64 = low + ((high - low) / 2u64);
-            transition set.items[mid] < id {
-                true -> lower_bound_step_2(set, id, low, high, mid),
-                _ -> lower_bound_step_3(set, id, low, high, mid)
+            let midpoint: u64 = low + ((high - low) / 2u64);
+            transition set.items[midpoint] < id {
+                true -> lower_bound_step_2(set, id, low, high, midpoint),
+                _ -> lower_bound_step_3(set, id, low, high, midpoint)
             }
 
             machine lower_bound_step_2(
@@ -262,14 +262,14 @@ public machine norm_set_insert(
                 id: u64,
                 low: u64,
                 high: u64,
-                mid: u64
+                midpoint: u64
             ) -> u64
                 requires low <= high && high <= NORMALIZED_SET_MAX
                 terminates by high - low
                 requires low < high
-                requires low <= mid && mid < high
+                requires low <= midpoint && midpoint < high
             {
-                let next_low: u64 = mid + 1u64;
+                let next_low: u64 = midpoint + 1u64;
                 lower_bound(set, id, next_low, high)
             }
 
@@ -278,14 +278,14 @@ public machine norm_set_insert(
                 id: u64,
                 low: u64,
                 high: u64,
-                mid: u64
+                midpoint: u64
             ) -> u64
                 requires low <= high && high <= NORMALIZED_SET_MAX
                 terminates by high - low
                 requires low < high
-                requires low <= mid && mid < high
+                requires low <= midpoint && midpoint < high
             {
-                lower_bound(set, id, low, mid)
+                lower_bound(set, id, low, midpoint)
             }
         }
     }
@@ -343,29 +343,29 @@ public machine norm_set_from_slice(
 
     machine insert_all(
         output: @mutable NormalizedIdentitySet,
-        ids: @[u64],
+        identifiers: @[u64],
         entry_index: u64
     ) -> bool8
-        requires entry_index <= ids.length
-        terminates by ids.length - entry_index
+        requires entry_index <= identifiers.length
+        terminates by identifiers.length - entry_index
     {
-        transition entry_index < ids.length {
-            true -> insert_all_advance(output, ids, entry_index),
+        transition entry_index < identifiers.length {
+            true -> insert_all_advance(output, identifiers, entry_index),
             _ -> true
         }
 
         machine insert_all_advance(
             output: @mutable NormalizedIdentitySet,
-            ids: @[u64],
+            identifiers: @[u64],
             entry_index: u64
         ) -> bool8
-            requires entry_index <= ids.length
-            terminates by ids.length - entry_index
-            requires entry_index < ids.length
+            requires entry_index <= identifiers.length
+            terminates by identifiers.length - entry_index
+            requires entry_index < identifiers.length
         {
-            let selected_branch: bool8 = norm_set_insert(output, ids[entry_index]);
+            let selected_branch: bool8 = norm_set_insert(output, identifiers[entry_index]);
             transition selected_branch {
-                true -> insert_all(output, ids, entry_index + 1u64),
+                true -> insert_all(output, identifiers, entry_index + 1u64),
                 _ -> false
             }
         }
@@ -557,10 +557,10 @@ public machine norm_set_union(
             terminates by NORMALIZED_SET_MAX - merged_count
             requires !(left_index < left_count && right_index < right_count)
         {
-            let left_rem: u64 = left_count - left_index;
-            let right_rem: u64 = right_count - right_index;
+            let left_remaining: u64 = left_count - left_index;
+            let right_remaining: u64 = right_count - right_index;
             let room: u64 = NORMALIZED_SET_MAX - merged_count;
-            left_rem <= room && right_rem <= room - left_rem
+            left_remaining <= room && right_remaining <= room - left_remaining
         }
     }
 
@@ -1100,11 +1100,11 @@ public machine norm_set_view_contains_id(
             terminates by high - low
             requires low < high
         {
-            let mid: u64 = low + ((high - low) / 2u64);
-            let current_id: u64 = items[mid];
+            let midpoint: u64 = low + ((high - low) / 2u64);
+            let current_id: u64 = items[midpoint];
             transition current_id == id {
                 true -> true,
-                _ -> bsearch_step_2(items, id, low, high, current_id, mid)
+                _ -> bsearch_step_2(items, id, low, high, current_id, midpoint)
             }
 
             machine bsearch_step_2(
@@ -1113,16 +1113,16 @@ public machine norm_set_view_contains_id(
                 low: u64,
                 high: u64,
                 current_id: u64,
-                mid: u64
+                midpoint: u64
             ) -> bool8
                 requires low <= high && high <= items.length
                 terminates by high - low
-                requires low <= mid && mid < high
+                requires low <= midpoint && midpoint < high
                 requires current_id != id
             {
                 transition current_id < id {
-                    true -> bsearch_step_3(items, id, low, high, current_id, mid),
-                    _ -> bsearch_step_4(items, id, low, high, current_id, mid)
+                    true -> bsearch_step_3(items, id, low, high, current_id, midpoint),
+                    _ -> bsearch_step_4(items, id, low, high, current_id, midpoint)
                 }
 
                 machine bsearch_step_3(
@@ -1131,15 +1131,15 @@ public machine norm_set_view_contains_id(
                     low: u64,
                     high: u64,
                     current_id: u64,
-                    mid: u64
+                    midpoint: u64
                 ) -> bool8
                     requires low <= high && high <= items.length
                     terminates by high - low
-                    requires low <= mid && mid < high
+                    requires low <= midpoint && midpoint < high
                     requires current_id != id
                     requires current_id < id
                 {
-                    let next_low: u64 = mid + 1u64;
+                    let next_low: u64 = midpoint + 1u64;
                     bsearch(items, id, next_low, high)
                 }
 
@@ -1149,15 +1149,15 @@ public machine norm_set_view_contains_id(
                     low: u64,
                     high: u64,
                     current_id: u64,
-                    mid: u64
+                    midpoint: u64
                 ) -> bool8
                     requires low <= high && high <= items.length
                     terminates by high - low
-                    requires low <= mid && mid < high
+                    requires low <= midpoint && midpoint < high
                     requires current_id != id
                     requires current_id >= id
                 {
-                    bsearch(items, id, low, mid)
+                    bsearch(items, id, low, midpoint)
                 }
             }
         }
@@ -1236,12 +1236,12 @@ public machine norm_set_view_insert(
         ensures result <= high
         terminates by high - low
     {
-        let mid: u64 = low + ((high - low) / 2u64);
-        let advance: bool8 = low < high && mid < high && items[mid] < id;
+        let midpoint: u64 = low + ((high - low) / 2u64);
+        let advance: bool8 = low < high && midpoint < high && items[midpoint] < id;
         transition {
             low == high -> low,
-            advance && mid < high && high - (mid + 1u64) < high - low -> lower_bound(items, id, mid + 1u64, high),
-            !advance && low <= mid && mid < high && mid - low < high - low -> lower_bound(items, id, low, mid),
+            advance && midpoint < high && high - (midpoint + 1u64) < high - low -> lower_bound(items, id, midpoint + 1u64, high),
+            !advance && low <= midpoint && midpoint < high && midpoint - low < high - low -> lower_bound(items, id, low, midpoint),
             _ -> low
         }
     }
@@ -1351,16 +1351,16 @@ public machine norm_set_view_union_into(
         left_index: u64,
         right_index: u64,
         merged_count: u64,
-        out_cap: u64
+        output_capacity: u64
     ) -> bool8
         requires left_index <= left_count && left_count <= left_items.length
         requires right_index <= right_count && right_count <= right_items.length
-        requires merged_count <= out_cap
-        terminates by out_cap - merged_count
+        requires merged_count <= output_capacity
+        terminates by output_capacity - merged_count
     {
         transition left_index < left_count && right_index < right_count {
-            true -> union_fits_view_advance(left_items, left_count, right_items, right_count, left_index, right_index, merged_count, out_cap),
-            _ -> union_fits_view_finish(left_items, left_count, right_items, right_count, left_index, right_index, merged_count, out_cap)
+            true -> union_fits_view_advance(left_items, left_count, right_items, right_count, left_index, right_index, merged_count, output_capacity),
+            _ -> union_fits_view_finish(left_items, left_count, right_items, right_count, left_index, right_index, merged_count, output_capacity)
         }
 
         machine union_fits_view_advance(
@@ -1371,17 +1371,17 @@ public machine norm_set_view_union_into(
             left_index: u64,
             right_index: u64,
             merged_count: u64,
-            out_cap: u64
+            output_capacity: u64
         ) -> bool8
             requires left_index <= left_count && left_count <= left_items.length
             requires right_index <= right_count && right_count <= right_items.length
-            requires merged_count <= out_cap
-            terminates by out_cap - merged_count
+            requires merged_count <= output_capacity
+            terminates by output_capacity - merged_count
             requires left_index < left_count && right_index < right_count
         {
-            transition merged_count < out_cap {
+            transition merged_count < output_capacity {
                 false -> false,
-                true -> union_fits_view_step_2(left_items, left_count, right_items, right_count, left_index, right_index, merged_count, out_cap)
+                true -> union_fits_view_step_2(left_items, left_count, right_items, right_count, left_index, right_index, merged_count, output_capacity)
             }
 
             machine union_fits_view_step_2(
@@ -1392,20 +1392,29 @@ public machine norm_set_view_union_into(
                 left_index: u64,
                 right_index: u64,
                 merged_count: u64,
-                out_cap: u64
+                output_capacity: u64
             ) -> bool8
                 requires left_index <= left_count && left_count <= left_items.length
                 requires right_index <= right_count && right_count <= right_items.length
-                requires merged_count <= out_cap
-                terminates by out_cap - merged_count
+                requires merged_count <= output_capacity
+                terminates by output_capacity - merged_count
                 requires left_index < left_count && right_index < right_count
-                requires merged_count < out_cap
+                requires merged_count < output_capacity
             {
                 let left_value: u64 = left_items[left_index];
                 let right_value: u64 = right_items[right_index];
                 transition left_value == right_value {
                     true ->
-                        union_fits_view(left_items, left_count, right_items, right_count, left_index + 1u64, right_index + 1u64, merged_count + 1u64, out_cap),
+                        union_fits_view(
+                            left_items,
+                            left_count,
+                            right_items,
+                            right_count,
+                            left_index + 1u64,
+                            right_index + 1u64,
+                            merged_count + 1u64,
+                            output_capacity
+                        ),
                     _ ->
                         union_fits_view_step_3(
                             left_items,
@@ -1415,7 +1424,7 @@ public machine norm_set_view_union_into(
                             left_index,
                             right_index,
                             merged_count,
-                            out_cap,
+                            output_capacity,
                             right_value,
                             left_value
                         )
@@ -1429,21 +1438,41 @@ public machine norm_set_view_union_into(
                     left_index: u64,
                     right_index: u64,
                     merged_count: u64,
-                    out_cap: u64,
+                    output_capacity: u64,
                     right_value: u64,
                     left_value: u64
                 ) -> bool8
                     requires left_index <= left_count && left_count <= left_items.length
                     requires right_index <= right_count && right_count <= right_items.length
-                    requires merged_count <= out_cap
-                    terminates by out_cap - merged_count
+                    requires merged_count <= output_capacity
+                    terminates by output_capacity - merged_count
                     requires left_index < left_count && right_index < right_count
-                    requires merged_count < out_cap
+                    requires merged_count < output_capacity
                     requires left_value != right_value
                 {
                     transition left_value < right_value {
-                        true -> union_fits_view(left_items, left_count, right_items, right_count, left_index + 1u64, right_index, merged_count + 1u64, out_cap),
-                        _ -> union_fits_view(left_items, left_count, right_items, right_count, left_index, right_index + 1u64, merged_count + 1u64, out_cap)
+                        true ->
+                            union_fits_view(
+                                left_items,
+                                left_count,
+                                right_items,
+                                right_count,
+                                left_index + 1u64,
+                                right_index,
+                                merged_count + 1u64,
+                                output_capacity
+                            ),
+                        _ ->
+                            union_fits_view(
+                                left_items,
+                                left_count,
+                                right_items,
+                                right_count,
+                                left_index,
+                                right_index + 1u64,
+                                merged_count + 1u64,
+                                output_capacity
+                            )
                     }
                 }
             }
@@ -1457,18 +1486,18 @@ public machine norm_set_view_union_into(
             left_index: u64,
             right_index: u64,
             merged_count: u64,
-            out_cap: u64
+            output_capacity: u64
         ) -> bool8
             requires left_index <= left_count && left_count <= left_items.length
             requires right_index <= right_count && right_count <= right_items.length
-            requires merged_count <= out_cap
-            terminates by out_cap - merged_count
+            requires merged_count <= output_capacity
+            terminates by output_capacity - merged_count
             requires !(left_index < left_count && right_index < right_count)
         {
-            let left_rem: u64 = left_count - left_index;
-            let right_rem: u64 = right_count - right_index;
-            let room: u64 = out_cap - merged_count;
-            left_rem <= room && right_rem <= room - left_rem
+            let left_remaining: u64 = left_count - left_index;
+            let right_remaining: u64 = right_count - right_index;
+            let room: u64 = output_capacity - merged_count;
+            left_remaining <= room && right_remaining <= room - left_remaining
         }
     }
 
@@ -1477,19 +1506,19 @@ public machine norm_set_view_union_into(
         left_count: u64,
         right_items: @[u64],
         right_count: u64,
-        out_items: @mutable [u64],
+        output_items: @mutable [u64],
         left_index: u64,
         right_index: u64,
-        out_index: u64
+        output_index: u64
     ) -> NormSetViewMergeResult
         requires left_index <= left_count && left_count <= left_items.length
         requires right_index <= right_count && right_count <= right_items.length
-        requires out_index <= out_items.length
-        terminates by out_items.length - out_index
+        requires output_index <= output_items.length
+        terminates by output_items.length - output_index
     {
         transition left_index < left_count && right_index < right_count {
-            true -> merge_loop_advance(left_items, left_count, right_items, right_count, out_items, left_index, right_index, out_index),
-            _ -> merge_loop_advance_2(left_items, left_count, right_items, right_count, out_items, left_index, right_index, out_index)
+            true -> merge_loop_advance(left_items, left_count, right_items, right_count, output_items, left_index, right_index, output_index),
+            _ -> merge_loop_advance_2(left_items, left_count, right_items, right_count, output_items, left_index, right_index, output_index)
         }
 
         machine merge_loop_advance(
@@ -1497,23 +1526,23 @@ public machine norm_set_view_union_into(
             left_count: u64,
             right_items: @[u64],
             right_count: u64,
-            out_items: @mutable [u64],
+            output_items: @mutable [u64],
             left_index: u64,
             right_index: u64,
-            out_index: u64
+            output_index: u64
         ) -> NormSetViewMergeResult
             requires left_index <= left_count && left_count <= left_items.length
             requires right_index <= right_count && right_count <= right_items.length
-            requires out_index <= out_items.length
-            terminates by out_items.length - out_index
+            requires output_index <= output_items.length
+            terminates by output_items.length - output_index
             requires left_index < left_count && right_index < right_count
         {
-            transition out_index < out_items.length {
+            transition output_index < output_items.length {
                 false -> NormSetViewMergeResult {
                         ok: false,
-                        view: NormalizedIdentitySetView { len: out_index, cap: out_items.length }
+                        view: NormalizedIdentitySetView { len: output_index, cap: output_items.length }
                     },
-                true -> merge_loop_step_2(left_items, left_count, right_items, right_count, out_items, left_index, right_index, out_index)
+                true -> merge_loop_step_2(left_items, left_count, right_items, right_count, output_items, left_index, right_index, output_index)
             }
 
             machine merge_loop_step_2(
@@ -1521,17 +1550,17 @@ public machine norm_set_view_union_into(
                 left_count: u64,
                 right_items: @[u64],
                 right_count: u64,
-                out_items: @mutable [u64],
+                output_items: @mutable [u64],
                 left_index: u64,
                 right_index: u64,
-                out_index: u64
+                output_index: u64
             ) -> NormSetViewMergeResult
                 requires left_index <= left_count && left_count <= left_items.length
                 requires right_index <= right_count && right_count <= right_items.length
-                requires out_index <= out_items.length
-                terminates by out_items.length - out_index
+                requires output_index <= output_items.length
+                terminates by output_items.length - output_index
                 requires left_index < left_count && right_index < right_count
-                requires out_index < out_items.length
+                requires output_index < output_items.length
             {
                 let left_value: u64 = left_items[left_index];
                 let right_value: u64 = right_items[right_index];
@@ -1542,10 +1571,10 @@ public machine norm_set_view_union_into(
                             left_count,
                             right_items,
                             right_count,
-                            out_items,
+                            output_items,
                             left_index,
                             right_index,
-                            out_index,
+                            output_index,
                             right_value,
                             left_value
                         ),
@@ -1555,10 +1584,10 @@ public machine norm_set_view_union_into(
                             left_count,
                             right_items,
                             right_count,
-                            out_items,
+                            output_items,
                             left_index,
                             right_index,
-                            out_index,
+                            output_index,
                             right_value,
                             left_value
                         )
@@ -1569,23 +1598,23 @@ public machine norm_set_view_union_into(
                     left_count: u64,
                     right_items: @[u64],
                     right_count: u64,
-                    out_items: @mutable [u64],
+                    output_items: @mutable [u64],
                     left_index: u64,
                     right_index: u64,
-                    out_index: u64,
+                    output_index: u64,
                     right_value: u64,
                     left_value: u64
                 ) -> NormSetViewMergeResult
                     requires left_index <= left_count && left_count <= left_items.length
                     requires right_index <= right_count && right_count <= right_items.length
-                    requires out_index <= out_items.length
-                    terminates by out_items.length - out_index
+                    requires output_index <= output_items.length
+                    terminates by output_items.length - output_index
                     requires left_index < left_count && right_index < right_count
-                    requires out_index < out_items.length
+                    requires output_index < output_items.length
                     requires left_value == right_value
                 {
-                    out_items[out_index] = left_value;
-                    merge_loop(left_items, left_count, right_items, right_count, out_items, left_index + 1u64, right_index + 1u64, out_index + 1u64)
+                    output_items[output_index] = left_value;
+                    merge_loop(left_items, left_count, right_items, right_count, output_items, left_index + 1u64, right_index + 1u64, output_index + 1u64)
                 }
 
                 machine merge_loop_step_6(
@@ -1593,19 +1622,19 @@ public machine norm_set_view_union_into(
                     left_count: u64,
                     right_items: @[u64],
                     right_count: u64,
-                    out_items: @mutable [u64],
+                    output_items: @mutable [u64],
                     left_index: u64,
                     right_index: u64,
-                    out_index: u64,
+                    output_index: u64,
                     right_value: u64,
                     left_value: u64
                 ) -> NormSetViewMergeResult
                     requires left_index <= left_count && left_count <= left_items.length
                     requires right_index <= right_count && right_count <= right_items.length
-                    requires out_index <= out_items.length
-                    terminates by out_items.length - out_index
+                    requires output_index <= output_items.length
+                    terminates by output_items.length - output_index
                     requires left_index < left_count && right_index < right_count
-                    requires out_index < out_items.length
+                    requires output_index < output_items.length
                     requires left_value != right_value
                 {
                     transition left_value < right_value {
@@ -1615,10 +1644,10 @@ public machine norm_set_view_union_into(
                                 left_count,
                                 right_items,
                                 right_count,
-                                out_items,
+                                output_items,
                                 left_index,
                                 right_index,
-                                out_index,
+                                output_index,
                                 right_value,
                                 left_value
                             ),
@@ -1628,10 +1657,10 @@ public machine norm_set_view_union_into(
                                 left_count,
                                 right_items,
                                 right_count,
-                                out_items,
+                                output_items,
                                 left_index,
                                 right_index,
-                                out_index,
+                                output_index,
                                 right_value,
                                 left_value
                             )
@@ -1642,24 +1671,24 @@ public machine norm_set_view_union_into(
                         left_count: u64,
                         right_items: @[u64],
                         right_count: u64,
-                        out_items: @mutable [u64],
+                        output_items: @mutable [u64],
                         left_index: u64,
                         right_index: u64,
-                        out_index: u64,
+                        output_index: u64,
                         right_value: u64,
                         left_value: u64
                     ) -> NormSetViewMergeResult
                         requires left_index <= left_count && left_count <= left_items.length
                         requires right_index <= right_count && right_count <= right_items.length
-                        requires out_index <= out_items.length
-                        terminates by out_items.length - out_index
+                        requires output_index <= output_items.length
+                        terminates by output_items.length - output_index
                         requires left_index < left_count && right_index < right_count
-                        requires out_index < out_items.length
+                        requires output_index < output_items.length
                         requires left_value != right_value
                         requires left_value < right_value
                     {
-                        out_items[out_index] = left_value;
-                        merge_loop(left_items, left_count, right_items, right_count, out_items, left_index + 1u64, right_index, out_index + 1u64)
+                        output_items[output_index] = left_value;
+                        merge_loop(left_items, left_count, right_items, right_count, output_items, left_index + 1u64, right_index, output_index + 1u64)
                     }
 
                     machine merge_loop_step_8(
@@ -1667,24 +1696,24 @@ public machine norm_set_view_union_into(
                         left_count: u64,
                         right_items: @[u64],
                         right_count: u64,
-                        out_items: @mutable [u64],
+                        output_items: @mutable [u64],
                         left_index: u64,
                         right_index: u64,
-                        out_index: u64,
+                        output_index: u64,
                         right_value: u64,
                         left_value: u64
                     ) -> NormSetViewMergeResult
                         requires left_index <= left_count && left_count <= left_items.length
                         requires right_index <= right_count && right_count <= right_items.length
-                        requires out_index <= out_items.length
-                        terminates by out_items.length - out_index
+                        requires output_index <= output_items.length
+                        terminates by output_items.length - output_index
                         requires left_index < left_count && right_index < right_count
-                        requires out_index < out_items.length
+                        requires output_index < output_items.length
                         requires left_value != right_value
                         requires left_value >= right_value
                     {
-                        out_items[out_index] = right_value;
-                        merge_loop(left_items, left_count, right_items, right_count, out_items, left_index, right_index + 1u64, out_index + 1u64)
+                        output_items[output_index] = right_value;
+                        merge_loop(left_items, left_count, right_items, right_count, output_items, left_index, right_index + 1u64, output_index + 1u64)
                     }
                 }
             }
@@ -1695,20 +1724,20 @@ public machine norm_set_view_union_into(
             left_count: u64,
             right_items: @[u64],
             right_count: u64,
-            out_items: @mutable [u64],
+            output_items: @mutable [u64],
             left_index: u64,
             right_index: u64,
-            out_index: u64
+            output_index: u64
         ) -> NormSetViewMergeResult
             requires left_index <= left_count && left_count <= left_items.length
             requires right_index <= right_count && right_count <= right_items.length
-            requires out_index <= out_items.length
-            terminates by out_items.length - out_index
+            requires output_index <= output_items.length
+            terminates by output_items.length - output_index
             requires !(left_index < left_count && right_index < right_count)
         {
             transition left_index < left_count {
-                true -> merge_loop_step_2(left_items, left_count, right_items, right_count, out_items, left_index, right_index, out_index),
-                _ -> merge_loop_step_3(left_items, left_count, right_items, right_count, out_items, left_index, right_index, out_index)
+                true -> merge_loop_step_2(left_items, left_count, right_items, right_count, output_items, left_index, right_index, output_index),
+                _ -> merge_loop_step_3(left_items, left_count, right_items, right_count, output_items, left_index, right_index, output_index)
             }
 
             machine merge_loop_step_2(
@@ -1716,24 +1745,24 @@ public machine norm_set_view_union_into(
                 left_count: u64,
                 right_items: @[u64],
                 right_count: u64,
-                out_items: @mutable [u64],
+                output_items: @mutable [u64],
                 left_index: u64,
                 right_index: u64,
-                out_index: u64
+                output_index: u64
             ) -> NormSetViewMergeResult
                 requires left_index <= left_count && left_count <= left_items.length
                 requires right_index <= right_count && right_count <= right_items.length
-                requires out_index <= out_items.length
-                terminates by out_items.length - out_index
+                requires output_index <= output_items.length
+                terminates by output_items.length - output_index
                 requires !(left_index < left_count && right_index < right_count)
                 requires left_index < left_count
             {
-                transition out_index < out_items.length {
+                transition output_index < output_items.length {
                     false -> NormSetViewMergeResult {
                             ok: false,
-                            view: NormalizedIdentitySetView { len: out_index, cap: out_items.length }
+                            view: NormalizedIdentitySetView { len: output_index, cap: output_items.length }
                         },
-                    true -> merge_loop_step_4(left_items, left_count, right_items, right_count, out_items, left_index, right_index, out_index)
+                    true -> merge_loop_step_4(left_items, left_count, right_items, right_count, output_items, left_index, right_index, output_index)
                 }
 
                 machine merge_loop_step_4(
@@ -1741,21 +1770,21 @@ public machine norm_set_view_union_into(
                     left_count: u64,
                     right_items: @[u64],
                     right_count: u64,
-                    out_items: @mutable [u64],
+                    output_items: @mutable [u64],
                     left_index: u64,
                     right_index: u64,
-                    out_index: u64
+                    output_index: u64
                 ) -> NormSetViewMergeResult
                     requires left_index <= left_count && left_count <= left_items.length
                     requires right_index <= right_count && right_count <= right_items.length
-                    requires out_index <= out_items.length
-                    terminates by out_items.length - out_index
+                    requires output_index <= output_items.length
+                    terminates by output_items.length - output_index
                     requires !(left_index < left_count && right_index < right_count)
                     requires left_index < left_count
-                    requires out_index < out_items.length
+                    requires output_index < output_items.length
                 {
-                    out_items[out_index] = left_items[left_index];
-                    merge_loop(left_items, left_count, right_items, right_count, out_items, left_index + 1u64, right_index, out_index + 1u64)
+                    output_items[output_index] = left_items[left_index];
+                    merge_loop(left_items, left_count, right_items, right_count, output_items, left_index + 1u64, right_index, output_index + 1u64)
                 }
             }
 
@@ -1764,23 +1793,23 @@ public machine norm_set_view_union_into(
                 left_count: u64,
                 right_items: @[u64],
                 right_count: u64,
-                out_items: @mutable [u64],
+                output_items: @mutable [u64],
                 left_index: u64,
                 right_index: u64,
-                out_index: u64
+                output_index: u64
             ) -> NormSetViewMergeResult
                 requires left_index <= left_count && left_count <= left_items.length
                 requires right_index <= right_count && right_count <= right_items.length
-                requires out_index <= out_items.length
-                terminates by out_items.length - out_index
+                requires output_index <= output_items.length
+                terminates by output_items.length - output_index
                 requires !(left_index < left_count && right_index < right_count)
                 requires left_index >= left_count
             {
                 transition right_index < right_count {
-                    true -> merge_loop_step_4(left_items, left_count, right_items, right_count, out_items, left_index, right_index, out_index),
+                    true -> merge_loop_step_4(left_items, left_count, right_items, right_count, output_items, left_index, right_index, output_index),
                     _ -> NormSetViewMergeResult {
                             ok: true,
-                            view: NormalizedIdentitySetView { len: out_index, cap: out_items.length }
+                            view: NormalizedIdentitySetView { len: output_index, cap: output_items.length }
                         }
                 }
 
@@ -1789,25 +1818,25 @@ public machine norm_set_view_union_into(
                     left_count: u64,
                     right_items: @[u64],
                     right_count: u64,
-                    out_items: @mutable [u64],
+                    output_items: @mutable [u64],
                     left_index: u64,
                     right_index: u64,
-                    out_index: u64
+                    output_index: u64
                 ) -> NormSetViewMergeResult
                     requires left_index <= left_count && left_count <= left_items.length
                     requires right_index <= right_count && right_count <= right_items.length
-                    requires out_index <= out_items.length
-                    terminates by out_items.length - out_index
+                    requires output_index <= output_items.length
+                    terminates by output_items.length - output_index
                     requires !(left_index < left_count && right_index < right_count)
                     requires left_index >= left_count
                     requires right_index < right_count
                 {
-                    transition out_index < out_items.length {
+                    transition output_index < output_items.length {
                         false -> NormSetViewMergeResult {
                                 ok: false,
-                                view: NormalizedIdentitySetView { len: out_index, cap: out_items.length }
+                                view: NormalizedIdentitySetView { len: output_index, cap: output_items.length }
                             },
-                        true -> merge_loop_step_5(left_items, left_count, right_items, right_count, out_items, left_index, right_index, out_index)
+                        true -> merge_loop_step_5(left_items, left_count, right_items, right_count, output_items, left_index, right_index, output_index)
                     }
 
                     machine merge_loop_step_5(
@@ -1815,22 +1844,22 @@ public machine norm_set_view_union_into(
                         left_count: u64,
                         right_items: @[u64],
                         right_count: u64,
-                        out_items: @mutable [u64],
+                        output_items: @mutable [u64],
                         left_index: u64,
                         right_index: u64,
-                        out_index: u64
+                        output_index: u64
                     ) -> NormSetViewMergeResult
                         requires left_index <= left_count && left_count <= left_items.length
                         requires right_index <= right_count && right_count <= right_items.length
-                        requires out_index <= out_items.length
-                        terminates by out_items.length - out_index
+                        requires output_index <= output_items.length
+                        terminates by output_items.length - output_index
                         requires !(left_index < left_count && right_index < right_count)
                         requires left_index >= left_count
                         requires right_index < right_count
-                        requires out_index < out_items.length
+                        requires output_index < output_items.length
                     {
-                        out_items[out_index] = right_items[right_index];
-                        merge_loop(left_items, left_count, right_items, right_count, out_items, left_index, right_index + 1u64, out_index + 1u64)
+                        output_items[output_index] = right_items[right_index];
+                        merge_loop(left_items, left_count, right_items, right_count, output_items, left_index, right_index + 1u64, output_index + 1u64)
                     }
                 }
             }

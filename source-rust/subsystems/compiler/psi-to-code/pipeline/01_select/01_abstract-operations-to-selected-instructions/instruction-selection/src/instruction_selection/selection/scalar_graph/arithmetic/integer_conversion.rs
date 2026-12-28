@@ -489,14 +489,17 @@ mod tests {
     fn conversion_alias_plan_allows_pure_scalar_uses_and_rejects_return_boundary() {
         let u8_ty = ClosedIntegerType::new(IntegerSign::Unsigned, 8).unwrap();
         let u64_ty = ClosedIntegerType::new(IntegerSign::Unsigned, 64).unwrap();
-        let b1 = BlockId::new(1).unwrap();
+        let block_1 = BlockId::new(1).unwrap();
         let v_src = ValueId::new(1).unwrap();
         let v_aliased = ValueId::new(2).unwrap();
         let v_returned = ValueId::new(3).unwrap();
         let v_sum = ValueId::new(4).unwrap();
         let def = |value, node, ty| LegalizedValueDefinition {
             value,
-            definition_site: ValueDefinitionSite::Node { block: b1, node },
+            definition_site: ValueDefinitionSite::Node {
+                block: block_1,
+                node,
+            },
             scalar_type: ClosedScalarType::Integer(ty),
         };
         let row = |operation, result, kind| LegalizedScalarInstruction {
@@ -524,10 +527,10 @@ mod tests {
             provenance: Default::default(),
             call_plan: call_plan.clone(),
             parameters: Vec::new(),
-            entry_block: b1,
+            entry_block: block_1,
             structural: None,
             blocks: vec![LegalizedScalarBlock {
-                id: b1,
+                id: block_1,
                 parameters: Vec::new(),
                 structural_parameters: std::sync::Arc::from([]),
                 instructions: vec![
@@ -600,7 +603,7 @@ mod tests {
 
         let u8_ty = ClosedIntegerType::new(IntegerSign::Unsigned, 8).unwrap();
         let u64_ty = ClosedIntegerType::new(IntegerSign::Unsigned, 64).unwrap();
-        let b1 = BlockId::new(1).unwrap();
+        let block_1 = BlockId::new(1).unwrap();
         let place = PlaceId::new(1).unwrap();
         let v_len = ValueId::new(1).unwrap();
         let v_idx = ValueId::new(2).unwrap();
@@ -624,10 +627,10 @@ mod tests {
             )
             .unwrap(),
             parameters: Vec::new(),
-            entry_block: b1,
+            entry_block: block_1,
             structural: None,
             blocks: vec![LegalizedScalarBlock {
-                id: b1,
+                id: block_1,
                 parameters: Vec::new(),
                 structural_parameters: Default::default(),
                 instructions: vec![
@@ -635,7 +638,10 @@ mod tests {
                         operation: OperationId::new(1).unwrap(),
                         result: Some(LegalizedValueDefinition {
                             value: v_len,
-                            definition_site: ValueDefinitionSite::Node { block: b1, node: 0 },
+                            definition_site: ValueDefinitionSite::Node {
+                                block: block_1,
+                                node: 0,
+                            },
                             scalar_type: ClosedScalarType::Integer(u64_ty),
                         }),
                         kind: Kind::ByteSequenceLength {
@@ -655,7 +661,10 @@ mod tests {
                         operation: OperationId::new(2).unwrap(),
                         result: Some(LegalizedValueDefinition {
                             value: v_byte,
-                            definition_site: ValueDefinitionSite::Node { block: b1, node: 1 },
+                            definition_site: ValueDefinitionSite::Node {
+                                block: block_1,
+                                node: 1,
+                            },
                             scalar_type: ClosedScalarType::Integer(u8_ty),
                         }),
                         kind: Kind::ByteSequenceRead {
@@ -699,9 +708,9 @@ mod tests {
         use terminal_psi::{StructuralAccess, StructuralArgument};
 
         let u64_ty = ClosedIntegerType::new(IntegerSign::Unsigned, 64).unwrap();
-        let b1 = BlockId::new(1).unwrap();
-        let src_place = PlaceId::new(1).unwrap();
-        let dst_place = PlaceId::new(2).unwrap();
+        let block_1 = BlockId::new(1).unwrap();
+        let source_place = PlaceId::new(1).unwrap();
+        let destination_place = PlaceId::new(2).unwrap();
         let v_stored = ValueId::new(1).unwrap();
         let v_returned = ValueId::new(2).unwrap();
         let v_len = ValueId::new(u64::MAX).unwrap();
@@ -712,7 +721,10 @@ mod tests {
         };
         let def = |value, node| LegalizedValueDefinition {
             value,
-            definition_site: ValueDefinitionSite::Node { block: b1, node },
+            definition_site: ValueDefinitionSite::Node {
+                block: block_1,
+                node,
+            },
             scalar_type: ClosedScalarType::Integer(u64_ty),
         };
         let row = |operation, result, kind| LegalizedScalarInstruction {
@@ -741,10 +753,10 @@ mod tests {
             )
             .unwrap(),
             parameters: Vec::new(),
-            entry_block: b1,
+            entry_block: block_1,
             structural: None,
             blocks: vec![LegalizedScalarBlock {
-                id: b1,
+                id: block_1,
                 parameters: Vec::new(),
                 structural_parameters: Default::default(),
                 instructions: vec![
@@ -753,7 +765,7 @@ mod tests {
                         1,
                         Some(def(v_stored, 0)),
                         Kind::StructuralScalarFieldRead {
-                            source: arg(src_place),
+                            source: arg(source_place),
                             case: None,
                             field: StructuralFieldId::new(1).unwrap(),
                         },
@@ -762,7 +774,7 @@ mod tests {
                         2,
                         None,
                         Kind::PrimitiveLocalStore {
-                            destination: dst_place,
+                            destination: destination_place,
                             value: AbstractResult {
                                 value: v_stored,
                                 scalar_type: ClosedScalarType::Integer(u64_ty).as_checking(),
@@ -774,7 +786,7 @@ mod tests {
                         3,
                         Some(def(v_len, 1)),
                         Kind::ElementViewLength {
-                            source: arg(src_place),
+                            source: arg(source_place),
                             indices: Vec::new().into(),
                             length_byte_offset: 8,
                         },
@@ -783,7 +795,7 @@ mod tests {
                         4,
                         None,
                         Kind::PrimitiveLocalStore {
-                            destination: dst_place,
+                            destination: destination_place,
                             value: AbstractResult {
                                 value: v_len,
                                 scalar_type: ClosedScalarType::Integer(u64_ty).as_checking(),
@@ -795,7 +807,7 @@ mod tests {
                         5,
                         Some(def(v_pinned, 2)),
                         Kind::StructuralScalarFieldRead {
-                            source: arg(src_place),
+                            source: arg(source_place),
                             case: None,
                             field: StructuralFieldId::new(2).unwrap(),
                         },
@@ -805,7 +817,7 @@ mod tests {
                         6,
                         Some(def(v_returned, 3)),
                         Kind::StructuralScalarFieldRead {
-                            source: arg(src_place),
+                            source: arg(source_place),
                             case: None,
                             field: StructuralFieldId::new(3).unwrap(),
                         },
@@ -850,7 +862,7 @@ mod tests {
             output: 0,
         };
         let block_id = BlockId::new(1).unwrap();
-        let src_place = PlaceId::new(1).unwrap();
+        let source_place = PlaceId::new(1).unwrap();
         let v_exact_field = ValueId::new(1).unwrap();
         let v_wrap_field = ValueId::new(2).unwrap();
         let v_param = ValueId::new(3).unwrap();
@@ -891,7 +903,7 @@ mod tests {
             },
         )
         .unwrap();
-        let param_placement = call_plan.parameters[0].clone();
+        let parameter_placement = call_plan.parameters[0].clone();
         let function = LegalizedScalarFunction {
             machine: MachineId::new(1).unwrap(),
             attachment: None,
@@ -903,7 +915,7 @@ mod tests {
                 value: v_param,
                 scalar_type: ClosedScalarType::Integer(u32_ty),
                 definition_site: ValueDefinitionSite::FunctionParameter(0),
-                placement: param_placement,
+                placement: parameter_placement,
             }],
             blocks: vec![LegalizedScalarBlock {
                 id: block_id,
@@ -914,7 +926,7 @@ mod tests {
                         2,
                         Some(def(v_exact_field, u64_ty, 2)),
                         Kind::StructuralScalarFieldRead {
-                            source: arg(src_place),
+                            source: arg(source_place),
                             case: None,
                             field: StructuralFieldId::new(1).unwrap(),
                         },
@@ -923,7 +935,7 @@ mod tests {
                         3,
                         Some(def(v_wrap_field, u64_ty, 3)),
                         Kind::StructuralScalarFieldRead {
-                            source: arg(src_place),
+                            source: arg(source_place),
                             case: None,
                             field: StructuralFieldId::new(2).unwrap(),
                         },
@@ -959,7 +971,7 @@ mod tests {
                         7,
                         Some(def(v_elem_len, u64_ty, 7)),
                         Kind::ElementViewLength {
-                            source: arg(src_place),
+                            source: arg(source_place),
                             indices: Vec::new().into(),
                             length_byte_offset: 8,
                         },
@@ -968,7 +980,7 @@ mod tests {
                         8,
                         Some(def(v_byte_len, u64_ty, 8)),
                         Kind::ByteSequenceLength {
-                            source: arg(src_place),
+                            source: arg(source_place),
                             indices: Vec::new().into(),
                             length_byte_offset: 8,
                         },

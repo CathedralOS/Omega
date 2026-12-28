@@ -102,13 +102,13 @@ machine emit_target_unit(
     match scan.remaining == 0 && scan.phase == 0 {
         true -> {
             let code: u32 = unit as u32;
-            let hi: u32 = scan.high_surrogate;
+            let high: u32 = scan.high_surrogate;
             match {
-                hi != 0 -> {
+                high != 0 -> {
                     scan.high_surrogate = 0;
-                    match hi >= 55296 && hi <= 56319 && code >= 56320 && code <= 57343 {
+                    match high >= 55296 && high <= 56319 && code >= 56320 && code <= 57343 {
                         true -> {
-                            let scalar: u32 = 65536 + (hi - 55296) * 1024 + (code - 56320);
+                            let scalar: u32 = 65536 + (high - 55296) * 1024 + (code - 56320);
                             emit_scalar(output, scan, scalar);
                         },
                         false -> {
@@ -304,24 +304,24 @@ machine read_streamed(
     {
         let byte_offset: u64 = offset_units * 2;
         // A complete chunk carries at most 2047 units. Use 2048 for a failed read.
-        let step_len: u64 = match chunks_remaining > 0 && offset_units < 32768 && byte_offset <= 18446744073709551615u64 - address {
+        let step_length: u64 = match chunks_remaining > 0 && offset_units < 32768 && byte_offset <= 18446744073709551615u64 - address {
             true -> {
                 mutable chunk: [u16; 2048];
                 let copied: u64 = |windows_arguments_io|::WindowsWideCommandLine::copy(@mutable chunk, address + byte_offset, 2048);
                 match copied != 0 {
                     true -> {
                         let byte_length: u64 = terminator(@chunk[..], 0, 2048);
-                        let step_len: u64 = match byte_length <= 2047 {
+                        let step_length: u64 = match byte_length <= 2047 {
                             true -> byte_length,
                             false -> 2047
                         };
-                        match offset_units + step_len < 32768 {
+                        match offset_units + step_length < 32768 {
                             true -> {
-                                consume_chunk(@chunk[0..step_len], output, scan, 0, step_len);
+                                consume_chunk(@chunk[0..step_length], output, scan, 0, step_length);
                             },
                             false -> {}
                         };
-                        step_len
+                        step_length
                     },
                     false -> 2048
                 }
@@ -329,13 +329,13 @@ machine read_streamed(
             false -> 2048
         };
         transition {
-            chunks_remaining == 0 || step_len > 2047 || offset_units + step_len >= 32768 -> |arguments|::ArgumentRead::Error,
+            chunks_remaining == 0 || step_length > 2047 || offset_units + step_length >= 32768 -> |arguments|::ArgumentRead::Error,
             scan.phase == 2 -> complete_ok(scan.written, output.length),
             scan.phase == 3 -> |arguments|::ArgumentRead::End,
             scan.phase == 4 -> |arguments|::ArgumentRead::InvalidEncoding { index: index },
             scan.phase == 5 -> |arguments|::ArgumentRead::Error,
-            step_len < 2047 -> finish_eof(index, output, scan),
-            _ -> chunk_loop(address, index, output, scan, offset_units + step_len, chunks_remaining - 1)
+            step_length < 2047 -> finish_eof(index, output, scan),
+            _ -> chunk_loop(address, index, output, scan, offset_units + step_length, chunks_remaining - 1)
         }
     }
 

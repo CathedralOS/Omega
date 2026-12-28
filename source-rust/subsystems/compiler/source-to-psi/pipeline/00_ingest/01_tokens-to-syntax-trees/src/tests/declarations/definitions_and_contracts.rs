@@ -2022,17 +2022,19 @@ fn question_mark_modality_parses_terminates_opt_out_and_rejects_retired_forms() 
     let opted_out = crate::tests::parse_source("machine loop_forever() terminates? {}");
     assert!(!crate::tests::root_machine_unwrap(&opted_out).terminates_guarantee);
 
-    let sig_parsed = crate::tests::parse_source(
+    let signature_parsed = crate::tests::parse_source(
         "data Total = machine() -> u64; data Partial = machine() -> u64 terminates?;",
     );
-    let mut aliases = sig_parsed
+    let mut aliases = signature_parsed
         .root_items()
         .filter_map(crate::tests::as_type_alias);
-    let total_sig = match sig_parsed
+    let total_signature = match signature_parsed
         .type_references
         .type_reference(aliases.next().expect("Total").expansion)
     {
-        TypeReferenceNode::Callable { signature } => sig_parsed.items.state_signature(*signature),
+        TypeReferenceNode::Callable { signature } => {
+            signature_parsed.items.state_signature(*signature)
+        }
         TypeReferenceNode::Reference { .. }
         | TypeReferenceNode::Constrained { .. }
         | TypeReferenceNode::FixedArray { .. }
@@ -2045,11 +2047,13 @@ fn question_mark_modality_parses_terminates_opt_out_and_rejects_retired_forms() 
         | TypeReferenceNode::SomeOpening(_)
         | TypeReferenceNode::Unit => panic!("callable alias"),
     };
-    let partial_sig = match sig_parsed
+    let partial_signature = match signature_parsed
         .type_references
         .type_reference(aliases.next().expect("Partial").expansion)
     {
-        TypeReferenceNode::Callable { signature } => sig_parsed.items.state_signature(*signature),
+        TypeReferenceNode::Callable { signature } => {
+            signature_parsed.items.state_signature(*signature)
+        }
         TypeReferenceNode::Reference { .. }
         | TypeReferenceNode::Constrained { .. }
         | TypeReferenceNode::FixedArray { .. }
@@ -2062,8 +2066,8 @@ fn question_mark_modality_parses_terminates_opt_out_and_rejects_retired_forms() 
         | TypeReferenceNode::SomeOpening(_)
         | TypeReferenceNode::Unit => panic!("callable alias"),
     };
-    assert!(total_sig.terminates_guarantee);
-    assert!(!partial_sig.terminates_guarantee);
+    assert!(total_signature.terminates_guarantee);
+    assert!(!partial_signature.terminates_guarantee);
 
     for (rejected, expected_kind, expected_msg) in [
         (

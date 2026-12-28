@@ -384,7 +384,7 @@ mod side_table_behavior_exclusions_tests {
 
         // Negative twin: private cross-package boundary trait exclusion refused fail-closed.
         let hidden_req = make_req("HiddenIo");
-        let err = admit_from_side_tables(
+        let error = admit_from_side_tables(
             &resolved.ast,
             &resolved.dense_index,
             &resolved.side_table,
@@ -402,6 +402,6 @@ mod side_table_behavior_exclusions_tests {
             &[],
         )
         .expect_err("private cross-package service exclusion must be refused");
-        assert!(err[0].message.contains("visible boundary trait"));
+        assert!(error[0].message.contains("visible boundary trait"));
     }
 }

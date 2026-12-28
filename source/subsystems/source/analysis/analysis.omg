@@ -405,7 +405,7 @@ public machine analyze_padding_module(
     has_source_lines: bool8,
     source_lines: u64,
     declarations: @[|layout|::RecordDeclSpec],
-    decl_count: u64,
+    declaration_count: u64,
     field_specs: @[|layout|::FieldSpec],
     constraint_nodes: @[|constraints|::ConstraintNode],
     constraint_field_refs: @[|constraints|::ConstraintFieldRef],
@@ -426,17 +426,17 @@ public machine analyze_padding_module(
     padding_orders_out: @mutable [u32],
     sparse_fields_out: @[|model|::TextSlice]
 ) -> AnalyzeOutcome
-    requires decl_count <= declarations.length
-    requires decl_count <= constraint_nodes.length
+    requires declaration_count <= declarations.length
+    requires declaration_count <= constraint_nodes.length
     requires external_seed_count <= external_seeds.length
-    requires decl_count <= visited_scratch.length
+    requires declaration_count <= visited_scratch.length
     requires identity_count <= constrained_scratch.length
 {
     mutable stage_timings: |timings|::Timings = |timings|::timings_default();
     let base_report: |model|::ReportHeader = |model|::ReportHeader {
         target: target_name,
         config: config,
-        types: decl_count,
+        types: declaration_count,
         machines: total_machines,
         has_source_lines: has_source_lines,
         source_lines: source_lines,
@@ -455,7 +455,7 @@ public machine analyze_padding_module(
             let built: |layout|::BuildLayoutsOutcome = |layout|::build_layouts(
                 target_family,
                 declarations,
-                decl_count,
+                declaration_count,
                 field_specs,
                 records_scratch,
                 placements_scratch
@@ -479,7 +479,7 @@ public machine analyze_padding_module(
                 false -> {
                     let constrained_outcome: |constraints|::ConstraintsOutcome = |constraints|::collect_constrained_declarations(
                         constraint_nodes,
-                        decl_count,
+                        declaration_count,
                         constraint_field_refs,
                         external_seeds,
                         external_seed_count,
@@ -549,7 +549,7 @@ public machine analyze_padding_module(
                                         @padding_fields_out[..],
                                         @padding_orders_out[..],
                                         sparse_fields_out,
-                                        @declarations[..decl_count],
+                                        @declarations[..declaration_count],
                                         @empty_paths[..],
                                         @empty_bodies[..],
                                         "",

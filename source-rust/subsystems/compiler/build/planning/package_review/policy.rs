@@ -2745,8 +2745,9 @@ fn public_mathematical_definition_shape(
     let identity = declarations::nominal_identity_from_parts(file, &path, toolchain_sources)?;
     let mut parameter_types = Vec::new();
     for &param_handle in ast.items.mathematical_parameters(definition.parameters) {
-        let param = ast.items.mathematical_parameter(param_handle);
-        let MathematicalTypeNode::Ordinary(type_ref) = ast.items.mathematical_type(param.ty) else {
+        let parameter = ast.items.mathematical_parameter(param_handle);
+        let MathematicalTypeNode::Ordinary(type_ref) = ast.items.mathematical_type(parameter.ty)
+        else {
             return Err(incomplete());
         };
         let canonical = mathematical_type_canonical(
@@ -2829,14 +2830,14 @@ fn conformance_member_requirement<'a>(
                 .map(|logical| format!("{logical}::{}", schema.name.as_str(ast)))
         })
         .flatten();
-    let owner_params = ast.items.type_parameters(schema.type_parameters);
+    let owner_parameters = ast.items.type_parameters(schema.type_parameters);
     for &sig_handle in ast.items.state_signatures(schema.machines) {
-        let sig = ast.items.state_signature(sig_handle);
-        if sig.name.as_str(ast) == member_name {
-            let trait_args = ast
+        let signature = ast.items.state_signature(sig_handle);
+        if signature.name.as_str(ast) == member_name {
+            let trait_arguments = ast
                 .type_references
                 .type_reference_handles(witness.trait_arguments);
-            return Some((owner_params, sig, public_owner, trait_args));
+            return Some((owner_parameters, signature, public_owner, trait_arguments));
         }
     }
     None

@@ -4,7 +4,7 @@
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/targets/target/src/target_profile.rs`
 // and `src/lib.rs` (`ApplicationIdentifier`, `HostedApplicationIntent`) 1:1.
 
-use {wire}/codec_bytes.omg as cb;
+use {wire}/codec_bytes.omg;
 use {compiler_foundation}/semantic-records/source/source_selections.omg as selections;
 
 public const CASE_TAG_BYTE_SIZE: u64 = 4u64;
@@ -957,11 +957,11 @@ public machine loader_stack_supply_bytes(
                             match with_headroom <= max_u64 - mask {
                                 true -> {
                                     let rounded: u64 = (with_headroom + mask) & (~mask);
-                                    let final_val: u64 = match rounded >= min_reserve {
+                                    let final_value: u64 = match rounded >= min_reserve {
                                         true -> rounded,
                                         false -> min_reserve
                                     };
-                                    OptU64 { some: true, value: final_val }
+                                    OptU64 { some: true, value: final_value }
                                 },
                                 false -> OptU64 { some: false, value: 0u64 }
                             }
@@ -1030,8 +1030,8 @@ public data WireIdentityBytesResult [copy] {
 public machine native_target_identity_bytes(
     target: NativeTarget
 ) -> [u8; 18] {
-    let ps: [u8; 8] = |cb|::u64_to_le_bytes(target.pointer_size);
-    let pa: [u8; 8] = |cb|::u64_to_le_bytes(target.pointer_alignment);
+    let ps: [u8; 8] = |codec_bytes|::u64_to_le_bytes(target.pointer_size);
+    let pa: [u8; 8] = |codec_bytes|::u64_to_le_bytes(target.pointer_alignment);
     [
         target.architecture,
         target.object_format,
@@ -1065,8 +1065,8 @@ public machine native_target_wire_identity_bytes(
                 ]
             },
         false -> {
-            let ps: [u8; 8] = |cb|::u64_to_le_bytes(target.pointer_size);
-            let pa: [u8; 8] = |cb|::u64_to_le_bytes(target.pointer_alignment);
+            let ps: [u8; 8] = |codec_bytes|::u64_to_le_bytes(target.pointer_size);
+            let pa: [u8; 8] = |codec_bytes|::u64_to_le_bytes(target.pointer_alignment);
             let arch_tag: u8 = target.architecture + 1u8;
             let fmt_tag: u8 = target.object_format + 1u8;
             WireIdentityBytesResult {
@@ -1113,7 +1113,7 @@ public machine native_target_from_wire_identity_bytes(
                     let fmt_tag: u8 = encoded[1u64];
                     match fmt_tag >= 1u8 && fmt_tag <= 6u8 {
                         true -> {
-                            let ps: u64 = |cb|::u64_from_le_bytes(
+                            let ps: u64 = |codec_bytes|::u64_from_le_bytes(
                                 encoded[2u64],
                                 encoded[3u64],
                                 encoded[4u64],
@@ -1123,7 +1123,7 @@ public machine native_target_from_wire_identity_bytes(
                                 encoded[8u64],
                                 encoded[9u64]
                             );
-                            let pa: u64 = |cb|::u64_from_le_bytes(
+                            let pa: u64 = |codec_bytes|::u64_from_le_bytes(
                                 encoded[10u64],
                                 encoded[11u64],
                                 encoded[12u64],

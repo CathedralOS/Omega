@@ -358,69 +358,70 @@ mod tests {
         let src_id = CallableContractId::new(2).unwrap();
 
         // 1. Mismatched `result_lifetimes` must not widen.
-        let mut dst = structural_contract(1);
-        let mut src = structural_contract(2);
-        dst.proof.result_lifetimes = Some(Vec::new());
-        src.proof.result_lifetimes = Some(vec![DeclaredResultLifetime {
+        let mut destination = structural_contract(1);
+        let mut source = structural_contract(2);
+        destination.proof.result_lifetimes = Some(Vec::new());
+        source.proof.result_lifetimes = Some(vec![DeclaredResultLifetime {
             inputs: Vec::new(),
             results: Vec::new(),
         }]);
         let catalog = TerminalCallableCatalog {
-            contracts: vec![dst.clone(), src.clone()],
+            contracts: vec![destination.clone(), source.clone()],
             ..Default::default()
         };
         assert!(!catalog.structural_widens_from(dst_id, src_id));
 
         // 2. Write-frame widening: conservative src cannot widen into restricted dst; subset widens safely.
-        let mut dst = structural_contract(1);
-        let mut src = structural_contract(2);
-        dst.proof.published_writes = Some(Vec::new());
-        src.proof.published_writes = None;
+        let mut destination = structural_contract(1);
+        let mut source = structural_contract(2);
+        destination.proof.published_writes = Some(Vec::new());
+        source.proof.published_writes = None;
         let catalog = TerminalCallableCatalog {
-            contracts: vec![dst.clone(), src.clone()],
+            contracts: vec![destination.clone(), source.clone()],
             ..Default::default()
         };
         assert!(!catalog.structural_widens_from(dst_id, src_id));
 
-        src.proof.published_writes = Some(vec![(0, Vec::new())]);
+        source.proof.published_writes = Some(vec![(0, Vec::new())]);
         let catalog = TerminalCallableCatalog {
-            contracts: vec![dst.clone(), src.clone()],
+            contracts: vec![destination.clone(), source.clone()],
             ..Default::default()
         };
         assert!(!catalog.structural_widens_from(dst_id, src_id));
 
-        dst.proof.published_writes = Some(vec![(0, Vec::new()), (1, Vec::new())]);
+        destination.proof.published_writes = Some(vec![(0, Vec::new()), (1, Vec::new())]);
         let catalog = TerminalCallableCatalog {
-            contracts: vec![dst.clone(), src.clone()],
+            contracts: vec![destination.clone(), source.clone()],
             ..Default::default()
         };
         assert!(catalog.structural_widens_from(dst_id, src_id));
 
-        dst.proof.published_writes = None;
+        destination.proof.published_writes = None;
         let catalog = TerminalCallableCatalog {
-            contracts: vec![dst.clone(), src.clone()],
+            contracts: vec![destination.clone(), source.clone()],
             ..Default::default()
         };
         assert!(catalog.structural_widens_from(dst_id, src_id));
 
         // 3. Mismatched `termination_premises` fails when dst guarantees termination, passes when dst is NotGuaranteed.
-        let mut dst = structural_contract(1);
-        let mut src = structural_contract(2);
-        src.proof
+        let mut destination = structural_contract(1);
+        let mut source = structural_contract(2);
+        source
+            .proof
             .termination_premises
             .push(RuntimeDomainMembership::Scalar {
                 subject: ScalarTerm::boolean(true),
                 domain: ScalarDomainId::new(1).unwrap(),
             });
         let catalog = TerminalCallableCatalog {
-            contracts: vec![dst.clone(), src.clone()],
+            contracts: vec![destination.clone(), source.clone()],
             ..Default::default()
         };
         assert!(!catalog.structural_widens_from(dst_id, src_id));
 
-        dst.envelope.termination = TerminalCallableTermination::NotGuaranteed;
+        destination.envelope.termination = TerminalCallableTermination::NotGuaranteed;
         let catalog = TerminalCallableCatalog {
-            contracts: vec![dst, src],
+            contracts: vec![destination, source],
             ..Default::default()
         };
         assert!(catalog.structural_widens_from(dst_id, src_id));

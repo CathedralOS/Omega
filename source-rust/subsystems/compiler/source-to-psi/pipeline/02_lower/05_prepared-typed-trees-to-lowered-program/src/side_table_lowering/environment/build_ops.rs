@@ -129,20 +129,20 @@ fn extract_build_operand_path(syntax: &SyntaxTrees, handle: ExpressionHandle) ->
 /// malformed operands.
 pub(super) fn try_lower_designated_build_statement(
     lowerer: &mut BodyLowerer<'_, '_>,
-    expr_handle: ExpressionHandle,
+    expression_handle: ExpressionHandle,
     is_tail: bool,
     out: &mut Vec<Statement>,
 ) -> Checked<bool> {
     let syntax = lowerer.context.syntax;
-    let Some(call) = syntax.expressions.call_if_present(expr_handle) else {
+    let Some(call) = syntax.expressions.call_if_present(expression_handle) else {
         return Ok(false);
     };
-    let Some(operation) = designated_call(lowerer.context, expr_handle) else {
+    let Some(operation) = designated_call(lowerer.context, expression_handle) else {
         return Ok(false);
     };
     let operation_name = call.target.as_str(syntax);
-    let call_span = syntax.expressions.source_span(expr_handle);
-    let call_origin = lowerer.origin_for_expression(expr_handle);
+    let call_span = syntax.expressions.source_span(expression_handle);
+    let call_origin = lowerer.origin_for_expression(expression_handle);
     let arguments: Vec<ExpressionHandle> = syntax
         .expressions
         .expression_handles(call.arguments)
@@ -218,7 +218,7 @@ pub(super) fn try_lower_designated_build_statement(
             if is_tail {
                 let result_type = lowerer
                     .context
-                    .effective_expression_type(None, expr_handle)
+                    .effective_expression_type(None, expression_handle)
                     .map(|raw_ty| lowerer.context.lower_type(lowerer.machine_id, raw_ty, &[]))
                     .transpose()?
                     .flatten();
@@ -260,7 +260,7 @@ pub(super) fn try_lower_designated_build_statement(
         BuildCall::EnableUnsafe => {
             let expression = lower_enable_unsafe_selection(
                 lowerer,
-                expr_handle,
+                expression_handle,
                 call,
                 &arguments,
                 call_span,
@@ -287,7 +287,7 @@ pub(super) fn try_lower_designated_build_statement(
         | BuildCall::ExportProvider => {
             let operation = operation.selection().expect("targeted Build selection");
             let expression =
-                lower_targeted_selection(lowerer, expr_handle, call, operation, &arguments)?;
+                lower_targeted_selection(lowerer, expression_handle, call, operation, &arguments)?;
             out.push(Statement::Evaluate {
                 expression,
                 discards_result: true,
@@ -377,12 +377,12 @@ pub(super) fn emit_root_binding(
         implementation_path: std::sync::Arc::from(implementation_path.as_str()),
         span: call_span,
     });
-    let builder_expr = if receiver_handle.is_valid() {
+    let builder_expression = if receiver_handle.is_valid() {
         Some(lowerer.selection_receiver(receiver_handle)?)
     } else {
         None
     };
-    let operand_expr = if delegated {
+    let operand_expression = if delegated {
         Some(lowerer.lower_expression(implementation_operand)?)
     } else {
         None
@@ -396,8 +396,8 @@ pub(super) fn emit_root_binding(
     };
     let commit_boundary = binding_boundary(lowerer.context, commit);
 
-    if let (Some(builder_expr), Some(prepare_boundary), Some(commit_boundary)) =
-        (builder_expr, prepare_boundary, commit_boundary)
+    if let (Some(builder_expression), Some(prepare_boundary), Some(commit_boundary)) =
+        (builder_expression, prepare_boundary, commit_boundary)
     {
         let selection_index =
             u32::try_from(lowerer.context.build_selections.len()).map_err(|_| {
@@ -428,7 +428,7 @@ pub(super) fn emit_root_binding(
         });
         let adapted_builder = lowerer.adapt_call_argument(
             receiver_handle,
-            builder_expr,
+            builder_expression,
             0,
             prepare_sig_info.as_ref(),
         )?;
@@ -445,19 +445,24 @@ pub(super) fn emit_root_binding(
             designated,
             call_origin,
         );
-        let mut commit_args = vec![prepare_call];
-        if let Some(operand_expr) = operand_expr {
-            commit_args.push(operand_expr);
+        let mut commit_arguments = vec![prepare_call];
+        if let Some(operand_expression) = operand_expression {
+            commit_arguments.push(operand_expression);
         }
-        let commit_call =
-            make_boundary_call(commit_boundary, commit_args, None, designated, call_origin);
+        let commit_call = make_boundary_call(
+            commit_boundary,
+            commit_arguments,
+            None,
+            designated,
+            call_origin,
+        );
         out.push(Statement::Evaluate {
             expression: commit_call,
             discards_result: true,
         });
-    } else if let Some(operand_expr) = operand_expr {
+    } else if let Some(operand_expression) = operand_expression {
         out.push(Statement::Evaluate {
-            expression: operand_expr,
+            expression: operand_expression,
             discards_result: true,
         });
     }
@@ -468,18 +473,22 @@ fn extract_service_argument_path(
     syntax: &SyntaxTrees,
     call: &TableCallExpression,
 ) -> Option<String> {
-    let arg = call.machine_arguments.first()?;
-    if !arg.path.is_empty() {
+    let argument = call.machine_arguments.first()?;
+    if !argument.path.is_empty() {
         return Some(
-            arg.path
+            argument
+                .path
                 .iter()
                 .map(|ident| ident.as_str(syntax))
                 .collect::<Vec<_>>()
                 .join("::"),
         );
     }
-    if arg.type_reference.is_valid() {
-        match syntax.type_references.type_reference(arg.type_reference) {
+    if argument.type_reference.is_valid() {
+        match syntax
+            .type_references
+            .type_reference(argument.type_reference)
+        {
             syntax_trees::types::TypeReferenceNode::Named(ident) => {
                 return Some(ident.as_str(syntax).to_owned());
             }
@@ -497,7 +506,7 @@ fn extract_service_argument_path(
 /// carrying `LoweredBuildSelection::DescribeService` when the Build prelude is present.
 pub(super) fn try_lower_designated_build_expression(
     lowerer: &mut BodyLowerer<'_, '_>,
-    expr_handle: ExpressionHandle,
+    expression_handle: ExpressionHandle,
     call: &TableCallExpression,
     result_type: Option<ValueType>,
     source: SourceOrigin,
@@ -506,7 +515,7 @@ pub(super) fn try_lower_designated_build_expression(
     if lowerer
         .context
         .dense_index
-        .expression_slot(expr_handle)
+        .expression_slot(expression_handle)
         .and_then(|slot| lowerer.context.typed.build_method(slot))
         == Some(language_core::build_operations::BuildFacetMethod::Group)
     {
@@ -524,13 +533,13 @@ pub(super) fn try_lower_designated_build_expression(
         if !matches!(call.machine_arguments.len(), 1 | 2) {
             return Err(crate::reject(
                 lowerer.machine_id,
-                crate::SourceOrigin::of(syntax.expressions.source_span(expr_handle)),
+                crate::SourceOrigin::of(syntax.expressions.source_span(expression_handle)),
                 "test group registration requires one exact trait machine requirement and an optional adapter machine",
             ));
         }
         let expression = lower_targeted_selection(
             lowerer,
-            expr_handle,
+            expression_handle,
             call,
             BuildOperation::TestGroupRegistration,
             &[call.receiver],
@@ -538,14 +547,14 @@ pub(super) fn try_lower_designated_build_expression(
         lowerer.collected_calls.push(SideTableCallSite {
             machine: lowerer.machine_id,
             path: "BuildTests::group".into(),
-            span: syntax.expressions.source_span(expr_handle),
+            span: syntax.expressions.source_span(expression_handle),
         });
         return Ok(Some(expression));
     }
     if let Some(operation) = lowerer
         .context
         .resolved
-        .build_operation_for_expression(lowerer.context.dense_index, expr_handle)
+        .build_operation_for_expression(lowerer.context.dense_index, expression_handle)
     {
         let missing = |message| Unserved::Call(message).at_machine(lowerer.machine_id);
         let &[operand] = syntax.expressions.expression_handles(call.arguments) else {
@@ -582,7 +591,7 @@ pub(super) fn try_lower_designated_build_expression(
             .ok_or_else(|| missing("a Product description lost its selecting machine"))?
             .name
             .source_span();
-        let source_span = syntax.expressions.source_span(expr_handle);
+        let source_span = syntax.expressions.source_span(expression_handle);
         let operand_span = syntax.expressions.source_span(operand);
         let selection_index = u32::try_from(lowerer.context.build_selections.len())
             .map_err(|_| missing("too many Build selections"))?;
@@ -610,7 +619,7 @@ pub(super) fn try_lower_designated_build_expression(
             source,
         )));
     }
-    if designated_call(lowerer.context, expr_handle) != Some(BuildCall::Service) {
+    if designated_call(lowerer.context, expression_handle) != Some(BuildCall::Service) {
         return Ok(None);
     }
     let Some(prepare_boundary) = binding_boundary(lowerer.context, Selection::Prepare) else {
@@ -634,8 +643,8 @@ pub(super) fn try_lower_designated_build_expression(
                 .at_machine(lowerer.machine_id),
         );
     };
-    let call_span = syntax.expressions.source_span(expr_handle);
-    let builder_expr = lowerer.lower_expression(builder_arg)?;
+    let call_span = syntax.expressions.source_span(expression_handle);
+    let builder_expression = lowerer.lower_expression(builder_arg)?;
     let selection_index = u32::try_from(lowerer.context.build_selections.len()).map_err(|_| {
         Unserved::Call("too many lowered Build selections").at_machine(lowerer.machine_id)
     })?;
@@ -674,8 +683,12 @@ pub(super) fn try_lower_designated_build_expression(
                 .collect::<Vec<_>>(),
         )
     });
-    let adapted_builder =
-        lowerer.adapt_call_argument(builder_arg, builder_expr, 0, prepare_sig_info.as_ref())?;
+    let adapted_builder = lowerer.adapt_call_argument(
+        builder_arg,
+        builder_expression,
+        0,
+        prepare_sig_info.as_ref(),
+    )?;
     let prepare_call = make_boundary_call(
         prepare_boundary,
         vec![adapted_builder],
@@ -786,11 +799,11 @@ fn designated_selection(
 
 fn lower_typed_id_to_build_type(
     lowerer: &BodyLowerer<'_, '_>,
-    ty: TypeId,
+    type_id: TypeId,
     span: source_text::SourceSpan,
 ) -> Option<LoweredBuildType> {
     use typed_trees::side_table::{REFERENCE_ACCESS_MUTABLE, TypeKind};
-    let primitive_name = match ty {
+    let primitive_name = match type_id {
         TypeId::UNIT => return Some(LoweredBuildType::Unit),
         TypeId::BOOL => Some("bool"),
         TypeId::STR => Some("str"),
@@ -810,7 +823,7 @@ fn lower_typed_id_to_build_type(
     if let Some(name) = primitive_name {
         return Some(LoweredBuildType::Named(Box::from(name), span));
     }
-    let row = lowerer.context.typed.type_pool.row(ty)?;
+    let row = lowerer.context.typed.type_pool.row(type_id)?;
     match row.kind {
         TypeKind::Unit => Some(LoweredBuildType::Unit),
         TypeKind::Bool => Some(LoweredBuildType::Named(
@@ -818,7 +831,7 @@ fn lower_typed_id_to_build_type(
                 .context
                 .typed
                 .type_pool
-                .scalar_name(ty)?
+                .scalar_name(type_id)?
                 .into_boxed_str(),
             span,
         )),
@@ -839,7 +852,7 @@ fn lower_typed_id_to_build_type(
             else {
                 return None;
             };
-            let args = lowerer
+            let arguments = lowerer
                 .context
                 .typed
                 .type_pool
@@ -864,20 +877,20 @@ fn lower_typed_id_to_build_type(
                             _ => None,
                         };
                     }
-                    let arg_ty = TypeId::new(raw)?;
-                    lower_typed_id_to_build_type(lowerer, arg_ty, span)
+                    let argument_type = TypeId::new(raw)?;
+                    lower_typed_id_to_build_type(lowerer, argument_type, span)
                 })
                 .collect::<Option<std::sync::Arc<[_]>>>()?;
             Some(LoweredBuildType::Generic {
                 name: (Box::from(data.name.as_str(lowerer.context.syntax)), span),
                 lifetimes: std::sync::Arc::from([]),
-                arguments: args,
+                arguments,
             })
         }
         TypeKind::Reference => {
-            let referee_ty = TypeId::new(row.data_first)?;
+            let referee_type = TypeId::new(row.data_first)?;
             let referee =
-                std::sync::Arc::new(lower_typed_id_to_build_type(lowerer, referee_ty, span)?);
+                std::sync::Arc::new(lower_typed_id_to_build_type(lowerer, referee_type, span)?);
             let access = if row.data_second == REFERENCE_ACCESS_MUTABLE {
                 language_core::ReferenceAccess::Mutable
             } else {
@@ -890,14 +903,14 @@ fn lower_typed_id_to_build_type(
             })
         }
         TypeKind::Slice => {
-            let element_ty = TypeId::new(row.data_first)?;
+            let element_type = TypeId::new(row.data_first)?;
             Some(LoweredBuildType::Slice(std::sync::Arc::new(
-                lower_typed_id_to_build_type(lowerer, element_ty, span)?,
+                lower_typed_id_to_build_type(lowerer, element_type, span)?,
             )))
         }
         TypeKind::ConstInteger => lowerer
             .context
-            .resolve_const_type_arg_u64(ty)
+            .resolve_const_type_arg_u64(type_id)
             .map(LoweredBuildType::ConstUnsigned),
         _ => None,
     }
@@ -1008,7 +1021,7 @@ fn lower_build_type(
             lifetime_arguments,
             arguments,
         } => {
-            let lowered_args = syntax
+            let lowered_arguments = syntax
                 .type_references
                 .type_reference_handles(*arguments)
                 .iter()
@@ -1017,7 +1030,7 @@ fn lower_build_type(
             Some(LoweredBuildType::Generic {
                 name: name_pair(base_name),
                 lifetimes: lifetime_arguments.iter().map(name_pair).collect(),
-                arguments: lowered_args,
+                arguments: lowered_arguments,
             })
         }
         TypeReferenceNode::Reference {
@@ -1450,7 +1463,7 @@ fn lower_enum_exclusion(
         .context
         .machine_for_symbol(symbol)
         .ok_or_else(|| invalid("Build exclusion encoder was not prepared"))?;
-    let builder_expr = lowerer.selection_receiver(*builder)?;
+    let builder_expression = lowerer.selection_receiver(*builder)?;
     let argument = lowerer.lower_expression(*value)?;
     let signature = lowerer
         .signatures
@@ -1482,7 +1495,7 @@ fn lower_enum_exclusion(
     lower_simple_selection(
         lowerer,
         *builder,
-        builder_expr,
+        builder_expression,
         call_origin,
         LoweredBuildSelection::Exclusion {
             source_span: call_span,
@@ -1532,11 +1545,11 @@ fn lower_enable_unsafe_selection(
             ),
         ));
     };
-    let builder_expr = lowerer.selection_receiver(*builder)?;
+    let builder_expression = lowerer.selection_receiver(*builder)?;
     lower_simple_selection(
         lowerer,
         *builder,
-        builder_expr,
+        builder_expression,
         call_origin,
         LoweredBuildSelection::EnableUnsafe {
             source_span: call_span,
@@ -1550,7 +1563,7 @@ fn lower_enable_unsafe_selection(
 fn lower_simple_selection(
     lowerer: &mut BodyLowerer<'_, '_>,
     builder: ExpressionHandle,
-    builder_expr: Expression,
+    builder_expression: Expression,
     call_origin: SourceOrigin,
     selection: LoweredBuildSelection,
     action: Selection,
@@ -1584,7 +1597,7 @@ fn lower_simple_selection(
         )
     });
     let adapted_builder =
-        lowerer.adapt_call_argument(builder, builder_expr, 0, prepare_sig_info.as_ref())?;
+        lowerer.adapt_call_argument(builder, builder_expression, 0, prepare_sig_info.as_ref())?;
     let ticket_type = lowerer
         .context
         .boundaries

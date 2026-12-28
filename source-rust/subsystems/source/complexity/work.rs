@@ -259,7 +259,7 @@ impl Bound {
     }
 
     pub fn plus(&self, other: &Self) -> Result<Self, Failure> {
-        let (expr, nodes) = match (&self.expr, &other.expr) {
+        let (expression, nodes) = match (&self.expr, &other.expr) {
             (None, None) => (None, 0),
             (None, Some(right_expr)) => (Some(right_expr.clone()), other.nodes),
             (Some(left_expr), None) => (Some(left_expr.clone()), self.nodes),
@@ -275,7 +275,7 @@ impl Bound {
             .offset
             .checked_add(other.offset)
             .ok_or(Failure::Overflow)?;
-        self.compose(other, u64::checked_add, expr, nodes, offset)
+        self.compose(other, u64::checked_add, expression, nodes, offset)
     }
 
     pub fn times(&self, other: &Self) -> Result<Self, Failure> {
@@ -291,7 +291,7 @@ impl Bound {
                     .ok_or(Failure::Overflow)?,
             ));
         }
-        let (expr, nodes) = if other.expr.is_none() {
+        let (expression, nodes) = if other.expr.is_none() {
             (
                 Some(Expr::ConstantMul {
                     factor: other.offset,
@@ -308,7 +308,7 @@ impl Bound {
                 self.nodes.saturating_add(other.nodes).saturating_add(1),
             )
         };
-        self.compose(other, u64::checked_mul, expr, nodes, 0)
+        self.compose(other, u64::checked_mul, expression, nodes, 0)
     }
 }
 

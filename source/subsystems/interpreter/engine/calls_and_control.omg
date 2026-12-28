@@ -1,14 +1,14 @@
 // Boundary request staging, provider calls, successor edges, and structural case dispatch.
-use {system}/virtual_memory/dynamic_buffer.omg as dyn;
-use {system}/virtual_memory/virtual_memory.omg as vmem;
-use engine.omg as eng;
-use engine/indexing.omg as idx;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+use engine.omg;
+use engine/indexing.omg;
 use engine/paths_and_views.omg as paths;
-use engine/structural_ops.omg as struct_ops;
+use engine/structural_ops.omg as structural_operations;
 use record_requests.omg as requests;
 use memory/aggregate_results.omg as aggregates;
 use memory/resident_results.omg as resident;
-use {psi_artifact_codec}/inspection/module_inspection.omg as mi;
+use {psi_artifact_codec}/inspection/module_inspection.omg;
 use {psi_artifact_codec}/inspection/operation_reader.omg as operations;
 use {psi_artifact_wire}/codecs/sections/calling/access_and_calling_catalog.omg as access_calling;
 use {psi_artifact_wire}/codecs/sections/structure/machine_body_catalog.omg as machine_body;
@@ -20,8 +20,8 @@ use {psi_declaration_encoding}/wire.omg;
 use {terminal_work}/meter.omg;
 use {terminal_work}/schedule.omg;
 use boundaries.omg as bounds;
-use memory/storage.omg as st;
-use instructions/values.omg as vals;
+use memory/storage.omg;
+use instructions/values.omg as scalar_values;
 
 data CallCounts [copy] {
     ok: bool8;
@@ -34,34 +34,34 @@ data CallCounts [copy] {
 machine stage_request(
     semantic: @[u8],
     boundary_machines: @[|access_calling|::BoundaryMachineRow],
-    stypes: @[|structural|::StructuralRow],
+    structural_types: @[|structural|::StructuralRow],
     count: u64,
-    vm: @mutable |st|::InterpreterState,
-    fidx: u64,
+    interpreter: @mutable |storage|::InterpreterState,
+    frame_index: u64,
     site: |operations|::Operation,
     after: u64,
     calls: @[|requests|::Site],
     pending: @mutable |requests|::Pending
-) -> |eng|::OpOutcome
-    reaches |vmem|::OsPageMemory
-    requires fidx < |dyn|::len::<|st|::CallFrame>(@vm.frames)
+) -> |engine|::OpOutcome
+    reaches |virtual_memory|::OsPageMemory
+    requires frame_index < |dynamic_buffer|::len::<|storage|::CallFrame>(@interpreter.frames)
 {
     mutable reader: |wire|::WireReader = |wire|::WireReader { offset: site.payload_start };
     let boundary: |wire|::ReadU64Result = |wire|::read_id(@mutable reader, semantic);
-    let frames_ro: @[|st|::CallFrame] = |dyn|::as_slice::<|st|::CallFrame>(@vm.frames);
+    let frames_read_only: @[|storage|::CallFrame] = |dynamic_buffer|::as_slice::<|storage|::CallFrame>(@interpreter.frames);
     let key: |requests|::Site = |requests|::Site {
-        machine_id: frames_ro[fidx].machine_id,
+        machine_id: frames_read_only[frame_index].machine_id,
         operation_id: site.identity,
         boundary_id: boundary.value
     };
-    let remaining: u64 = frames_ro[fidx].ops_remaining;
-    let refused: |eng|::OpOutcome = |eng|::yield_op(|eng|::RunEvent::SynchronizationRefused);
-    let outcome: |eng|::OpOutcome = match {
-        !|idx|::supported_request(site) -> refused,
+    let remaining: u64 = frames_read_only[frame_index].ops_remaining;
+    let refused: |engine|::OpOutcome = |engine|::yield_op(|engine|::RunEvent::SynchronizationRefused);
+    let outcome: |engine|::OpOutcome = match {
+        !|indexing|::supported_request(site) -> refused,
         boundary.status != |codec|::CODEC_OK || count > boundary_machines.length || remaining == 0 -> refused,
-        !|requests|::selected_fast(calls, key, vm.calls_strictly_ordered) -> refused,
-        site.place != 0 && |st|::frame_get_place(vm, site.place).found -> refused,
-        site.scalar.identity != 0 && |st|::frame_get_scalar(vm, site.scalar.identity).found -> refused,
+        !|requests|::selected_fast(calls, key, interpreter.calls_strictly_ordered) -> refused,
+        site.place != 0 && |storage|::frame_get_place(interpreter, site.place).found -> refused,
+        site.scalar.identity != 0 && |storage|::frame_get_scalar(interpreter, site.scalar.identity).found -> refused,
         _ -> {
             let found: |bounds|::BoundaryLookup = |bounds|::find_boundary_row(@boundary_machines[..count], boundary.value);
             match found.found && found.index < count {
@@ -74,12 +74,12 @@ machine stage_request(
                         _ -> |tags|::CALL_RESULT_UNIT
                     };
                     let affine: bool8 = site.place != 0 && site.multiplicity == |tags|::MULTIPLICITY_AFFINE;
-                    let scoped: bool8 = affine && |resident|::target (stypes, site.structural_type) != 0;
+                    let scoped: bool8 = affine && |resident|::target (structural_types, site.structural_type) != 0;
                     let result_ok: bool8 = match {
                         !affine -> |requests|::accepts_result(semantic, row, tag, site.structural_type),
                         !|requests|::result_matches(semantic, row, tag, site.structural_type, site.multiplicity, scoped) -> false,
                         scoped -> |resident|::release_distance(semantic, after, remaining -| 1, site.place) != 0,
-                        _ -> |aggregates|::shape(stypes, site.structural_type).found
+                        _ -> |aggregates|::shape(structural_types, site.structural_type).found
                     };
                     match !result_ok {
                         true -> refused,
@@ -87,9 +87,9 @@ machine stage_request(
                             commit_pending_boundary_call(
                                 @mutable reader,
                                 semantic,
-                                stypes,
-                                vm,
-                                fidx,
+                                structural_types,
+                                interpreter,
+                                frame_index,
                                 after,
                                 remaining,
                                 site,
@@ -111,9 +111,9 @@ machine stage_request(
 machine commit_pending_boundary_call(
     reader: @mutable |wire|::WireReader,
     semantic: @[u8],
-    stypes: @[|structural|::StructuralRow],
-    vm: @mutable |st|::InterpreterState,
-    fidx: u64,
+    structural_types: @[|structural|::StructuralRow],
+    interpreter: @mutable |storage|::InterpreterState,
+    frame_index: u64,
     after: u64,
     remaining: u64,
     site: |operations|::Operation,
@@ -123,32 +123,32 @@ machine commit_pending_boundary_call(
     affine: bool8,
     scoped: bool8,
     pending: @mutable |requests|::Pending
-) -> |eng|::OpOutcome
-    reaches |vmem|::OsPageMemory
+) -> |engine|::OpOutcome
+    reaches |virtual_memory|::OsPageMemory
     requires remaining > 0u64
 {
-    let refused: |eng|::OpOutcome = |eng|::yield_op(|eng|::RunEvent::SynchronizationRefused);
-    let charged: |eng|::OpOutcome = |eng|::charge_result(|meter|::meter_charge_operation(@mutable vm.work, site.identity, site.tag));
-    let outcome: |eng|::OpOutcome = match charged.kind != 0 {
+    let refused: |engine|::OpOutcome = |engine|::yield_op(|engine|::RunEvent::SynchronizationRefused);
+    let charged: |engine|::OpOutcome = |engine|::charge_result(|meter|::meter_charge_operation(@mutable interpreter.work, site.identity, site.tag));
+    let outcome: |engine|::OpOutcome = match charged.kind != 0 {
         true -> charged,
         false -> {
-            let args: CallCounts = evaluate_boundary_arguments(reader, semantic, stypes, vm);
+            let arguments: CallCounts = evaluate_boundary_arguments(reader, semantic, structural_types, interpreter);
             match {
-                !args.ok || args.scalars != row.scalar_parameter_count || args.structural != row.structural_parameter_count -> refused,
+                !arguments.ok || arguments.scalars != row.scalar_parameter_count || arguments.structural != row.structural_parameter_count -> refused,
                 !|requests|::zero_count(reader, semantic) || !|requests|::zero_count(reader, semantic) || reader.offset != site.payload_end -> refused,
                 _ -> {
-                    let frames_mut: @mutable [|st|::CallFrame] = |dyn|::as_mut_slice::<|st|::CallFrame>(@mutable vm.frames);
-                    match fidx < frames_mut.length {
+                    let mutable_frames: @mutable [|storage|::CallFrame] = |dynamic_buffer|::as_mut_slice::<|storage|::CallFrame>(@mutable interpreter.frames);
+                    match frame_index < mutable_frames.length {
                         false -> refused,
                         true -> {
-                            frames_mut[fidx].op_offset = after;
-                            frames_mut[fidx].op_index = frames_mut[fidx].op_index +% 1u64;
-                            frames_mut[fidx].ops_remaining = remaining - 1;
+                            mutable_frames[frame_index].op_offset = after;
+                            mutable_frames[frame_index].op_index = mutable_frames[frame_index].op_index +% 1u64;
+                            mutable_frames[frame_index].ops_remaining = remaining - 1;
                             $pending = |requests|::Pending {
                                 available: true,
                                 site: key,
-                                scalar_count: args.scalars,
-                                structural_count: args.structural,
+                                scalar_count: arguments.scalars,
+                                structural_count: arguments.structural,
                                 result_tag: tag,
                                 aggregate: affine && !scoped,
                                 scoped_reference: scoped,
@@ -157,7 +157,7 @@ machine commit_pending_boundary_call(
                                 result_type: site.structural_type,
                                 ..
                             };
-                            |eng|::yield_op(|eng|::RunEvent::Unavailable)
+                            |engine|::yield_op(|engine|::RunEvent::Unavailable)
                         }
                     }
                 }
@@ -172,16 +172,23 @@ machine commit_pending_boundary_call(
 machine evaluate_boundary_arguments(
     reader: @mutable |wire|::WireReader,
     semantic: @[u8],
-    stypes: @[|structural|::StructuralRow],
-    vm: @mutable |st|::InterpreterState
+    structural_types: @[|structural|::StructuralRow],
+    interpreter: @mutable |storage|::InterpreterState
 ) -> CallCounts {
     let scnt: |wire|::ReadU32Result = |wire|::read_u32(reader, semantic);
-    let sc_ok: bool8 = scnt.status == |codec|::CODEC_OK && |paths|::eval_scalar_ids_loop(reader, semantic, vm, 0u64, scnt.value as u64);
+    let sc_ok: bool8 = scnt.status == |codec|::CODEC_OK && |paths|::eval_scalar_ids_loop(reader, semantic, interpreter, 0u64, scnt.value as u64);
     let stcnt: |wire|::ReadU32Result = match sc_ok {
         true -> |wire|::read_u32(reader, semantic),
         false -> |wire|::ReadU32Result { status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL, value: 0u32 }
     };
-    let st_ok: bool8 = stcnt.status == |codec|::CODEC_OK && |paths|::eval_structural_arguments_loop(reader, semantic, stypes, vm, 0u64, stcnt.value as u64);
+    let st_ok: bool8 = stcnt.status == |codec|::CODEC_OK && |paths|::eval_structural_arguments_loop(
+        reader,
+        semantic,
+        structural_types,
+        interpreter,
+        0u64,
+        stcnt.value as u64
+    );
     CallCounts {
         ok: st_ok,
         scalars: scnt.value as u64,
@@ -193,29 +200,29 @@ machine evaluate_boundary_arguments(
 machine call_provider(
     semantic: @[u8],
     machines: @[|catalog|::MachineEntryRow],
-    stypes: @[|structural|::StructuralRow],
-    vm: @mutable |st|::InterpreterState,
-    fidx: u64,
+    structural_types: @[|structural|::StructuralRow],
+    interpreter: @mutable |storage|::InterpreterState,
+    frame_index: u64,
     machine_id: u64,
     counts: CallCounts,
-    has_sres: bool8,
-    sres_id: u64,
-    has_pres: bool8,
-    pres_id: u64
-) -> |eng|::OpOutcome
-    reaches |vmem|::OsPageMemory
+    has_scalar_result: bool8,
+    scalar_result_id: u64,
+    has_place_result: bool8,
+    place_result_id: u64
+) -> |engine|::OpOutcome
+    reaches |virtual_memory|::OsPageMemory
 {
-    let frames_mut: @mutable [|st|::CallFrame] = |dyn|::as_mut_slice::<|st|::CallFrame>(@mutable vm.frames);
-    let outcome: |eng|::OpOutcome = match fidx < frames_mut.length {
-        false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 102u8 }),
+    let mutable_frames: @mutable [|storage|::CallFrame] = |dynamic_buffer|::as_mut_slice::<|storage|::CallFrame>(@mutable interpreter.frames);
+    let outcome: |engine|::OpOutcome = match frame_index < mutable_frames.length {
+        false -> |engine|::yield_op(|engine|::RunEvent::Malformed { code: 102u8 }),
         true -> {
-            frames_mut[fidx].has_scalar_result = has_sres;
-            frames_mut[fidx].result_value_id = sres_id;
-            frames_mut[fidx].has_struct_result = has_pres;
-            frames_mut[fidx].result_place_id = pres_id;
-            match |eng|::push_call_frame(semantic, machines, stypes, vm, machine_id, counts.scalars, counts.structural, false) {
-                true -> |eng|::pushed_op(),
-                false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 102u8 })
+            mutable_frames[frame_index].has_scalar_result = has_scalar_result;
+            mutable_frames[frame_index].result_value_id = scalar_result_id;
+            mutable_frames[frame_index].has_struct_result = has_place_result;
+            mutable_frames[frame_index].result_place_id = place_result_id;
+            match |engine|::push_call_frame(semantic, machines, structural_types, interpreter, machine_id, counts.scalars, counts.structural, false) {
+                true -> |engine|::pushed_op(),
+                false -> |engine|::yield_op(|engine|::RunEvent::Malformed { code: 102u8 })
             }
         }
     };
@@ -225,32 +232,32 @@ machine call_provider(
 // The edge comes from the selected wire arm itself, after evaluating the
 // condition or case. Never debit an untaken arm or its enclosing selector.
 machine charge_successor(
-    vm: @mutable |st|::InterpreterState,
+    interpreter: @mutable |storage|::InterpreterState,
     edge: u64,
     kind: u8
-) -> |eng|::OpOutcome {
-    let units: u64 = |schedule|::schedule_terminator_units(vm.work.schedule, kind);
-    |eng|::charge_result(|meter|::meter_charge_site(@mutable vm.work, |schedule|::site_edge(edge), units))
+) -> |engine|::OpOutcome {
+    let units: u64 = |schedule|::schedule_terminator_units(interpreter.work.schedule, kind);
+    |engine|::charge_result(|meter|::meter_charge_site(@mutable interpreter.work, |schedule|::site_edge(edge), units))
 }
 
 machine eval_successor_arguments(
     reader: @mutable |wire|::WireReader,
     semantic: @[u8],
-    summary: @|mi|::ModuleSummary,
+    summary: @|module_inspection|::ModuleSummary,
     tables: @|catalog|::ModuleCatalogTables,
-    stypes: @[|structural|::StructuralRow],
-    vm: @mutable |st|::InterpreterState,
+    structural_types: @[|structural|::StructuralRow],
+    interpreter: @mutable |storage|::InterpreterState,
     edge_id: u64,
     total: u64
 ) -> bool8 {
     let count: u64 = summary.counts.qualification_change_count;
-    let frames: @[|st|::CallFrame] = |dyn|::as_slice::<|st|::CallFrame>(@vm.frames);
+    let frames: @[|storage|::CallFrame] = |dynamic_buffer|::as_slice::<|storage|::CallFrame>(@interpreter.frames);
     let outcome: bool8 = match {
         total == 0 -> true,
-        count > tables.qualification_changes.length || vm.frame_depth == 0 || vm.frame_depth > frames.length -> false,
+        count > tables.qualification_changes.length || interpreter.frame_depth == 0 || interpreter.frame_depth > frames.length -> false,
         _ -> {
-            let machine_id: u64 = frames[vm.frame_depth - 1u64].machine_id;
-            |paths|::eval_arguments(reader, semantic, stypes, vm, @tables.qualification_changes[..count], machine_id, edge_id, 0, total)
+            let machine_id: u64 = frames[interpreter.frame_depth - 1u64].machine_id;
+            |paths|::eval_arguments(reader, semantic, structural_types, interpreter, @tables.qualification_changes[..count], machine_id, edge_id, 0, total)
         }
     };
     outcome
@@ -259,18 +266,18 @@ machine eval_successor_arguments(
 machine exec_successor_edge(
     reader: @mutable |wire|::WireReader,
     semantic: @[u8],
-    summary: @|mi|::ModuleSummary,
+    summary: @|module_inspection|::ModuleSummary,
     tables: @|catalog|::ModuleCatalogTables,
-    catalog_bufs: @|st|::CatalogBuffers,
-    stypes: @[|structural|::StructuralRow],
-    vm: @mutable |st|::InterpreterState,
+    catalog_buffers: @|storage|::CatalogBuffers,
+    structural_types: @[|structural|::StructuralRow],
+    interpreter: @mutable |storage|::InterpreterState,
     kind: u8
-) -> |eng|::OpOutcome {
+) -> |engine|::OpOutcome {
     let edge_id: |wire|::ReadU64Result = |wire|::read_id(reader, semantic);
-    let outcome: |eng|::OpOutcome = match edge_id.status != |codec|::CODEC_OK {
-        true -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 110u8 }),
+    let outcome: |engine|::OpOutcome = match edge_id.status != |codec|::CODEC_OK {
+        true -> |engine|::yield_op(|engine|::RunEvent::Malformed { code: 110u8 }),
         false -> {
-            let charged: |eng|::OpOutcome = charge_successor(vm, edge_id.value, kind);
+            let charged: |engine|::OpOutcome = charge_successor(interpreter, edge_id.value, kind);
             match charged.kind != 0u8 {
                 true -> charged,
                 false -> {
@@ -279,7 +286,7 @@ machine exec_successor_edge(
                         true -> |wire|::read_u32(reader, semantic),
                         false -> |wire|::ReadU32Result { status: target.status, value: 0u32 }
                     };
-                    let sc_ok: bool8 = scnt.status == |codec|::CODEC_OK && |paths|::eval_scalar_ids_loop(reader, semantic, vm, 0u64, scnt.value as u64);
+                    let sc_ok: bool8 = scnt.status == |codec|::CODEC_OK && |paths|::eval_scalar_ids_loop(reader, semantic, interpreter, 0u64, scnt.value as u64);
                     let s1: u8 = match sc_ok {
                         true -> |machine_body|::skip_scalar_terms(reader, semantic),
                         false -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL
@@ -297,36 +304,44 @@ machine exec_successor_edge(
                         semantic,
                         summary,
                         tables,
-                        stypes,
-                        vm,
+                        structural_types,
+                        interpreter,
                         edge_id.value,
                         stcnt.value as u64
                     );
-                    let clean_cnt: |wire|::ReadU64Result = match st_ok {
+                    let cleanup_count: |wire|::ReadU64Result = match st_ok {
                         true -> |wire|::read_bounded_count(reader, semantic, 9u64),
                         false -> |wire|::ReadU64Result { status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL, value: 0u64 }
                     };
-                    match clean_cnt.status == |codec|::CODEC_OK {
-                        false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 110u8 }),
+                    match cleanup_count.status == |codec|::CODEC_OK {
+                        false -> |engine|::yield_op(|engine|::RunEvent::Malformed { code: 110u8 }),
                         true ->
-                            match clean_cnt.value == 0u64 {
+                            match cleanup_count.value == 0u64 {
                                 true ->
-                                    match |eng|::enter_block(semantic, stypes, vm, target.value, false, scnt.value as u64, stcnt.value as u64) {
-                                        true -> |eng|::cont_op(),
-                                        false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 111u8 })
+                                    match |engine|::enter_block(
+                                            semantic,
+                                            structural_types,
+                                            interpreter,
+                                            target.value,
+                                            false,
+                                            scnt.value as u64,
+                                            stcnt.value as u64
+                                        ) {
+                                        true -> |engine|::cont_op(),
+                                        false -> |engine|::yield_op(|engine|::RunEvent::Malformed { code: 111u8 })
                                     },
                                 false ->
-                                    |eng|::begin_successor_cleanup(
+                                    |engine|::begin_successor_cleanup(
                                         semantic,
                                         summary,
                                         tables,
-                                        catalog_bufs,
-                                        vm,
+                                        catalog_buffers,
+                                        interpreter,
                                         target.value,
                                         scnt.value as u64,
                                         stcnt.value as u64,
                                         reader.offset,
-                                        clean_cnt.value
+                                        cleanup_count.value
                                     )
                             }
                     }
@@ -340,9 +355,9 @@ machine exec_successor_edge(
 machine eval_case_field_payloads_loop(
     reader: @mutable |wire|::WireReader,
     semantic: @[u8],
-    vm: @mutable |st|::InterpreterState,
+    interpreter: @mutable |storage|::InterpreterState,
     root_id: u64,
-    base_path: |st|::PathKey,
+    base_path: |storage|::PathKey,
     owner_type: u64,
     active_case: u64,
     index: u64,
@@ -354,19 +369,33 @@ machine eval_case_field_payloads_loop(
     let outcome: bool8 = match index >= total {
         true -> true,
         false -> {
-            let fid: |wire|::ReadU64Result = |wire|::read_id(reader, semantic);
-            match fid.status == |codec|::CODEC_OK && |st|::opt_ensure_len_zeroed_in_place::<|vals|::ScalarVal>(@mutable vm.tmp_scalars, index + 1u64) {
+            let field_id_read: |wire|::ReadU64Result = |wire|::read_id(reader, semantic);
+            match field_id_read.status == |codec|::CODEC_OK && |storage|::opt_ensure_len_zeroed_in_place::<|scalar_values|::ScalarVal>(
+                    @mutable interpreter.tmp_scalars,
+                    index + 1u64
+                ) {
                 false -> false,
                 true -> {
-                    let ident: u64 = |struct_ops|::resolve_case_field_identity(vm, owner_type, active_case, fid.value);
-                    let fpath: |st|::PathKey = |idx|::scalar_field_path(base_path, true, ident);
-                    let cell: |st|::ScalarLookupResult = |st|::cell_get(vm, root_id, fpath);
-                    match cell.found && ident != 4294967296u64 && (base_path.len as u64) < |st|::MAX_PATH_DEPTH {
+                    let ident: u64 = |structural_operations|::resolve_case_field_identity(interpreter, owner_type, active_case, field_id_read.value);
+                    let fpath: |storage|::PathKey = |indexing|::scalar_field_path(base_path, true, ident);
+                    let cell: |storage|::ScalarLookupResult = |storage|::cell_get(interpreter, root_id, fpath);
+                    match cell.found && ident != 4294967296u64 && (base_path.len as u64) < |storage|::MAX_PATH_DEPTH {
                         false -> false,
                         true -> {
-                            match |st|::opt_set_at::<|vals|::ScalarVal>(@mutable vm.tmp_scalars, index, cell.val) {
+                            match |storage|::opt_set_at::<|scalar_values|::ScalarVal>(@mutable interpreter.tmp_scalars, index, cell.val) {
                                 false -> false,
-                                true -> eval_case_field_payloads_loop(reader, semantic, vm, root_id, base_path, owner_type, active_case, index + 1u64, total)
+                                true ->
+                                    eval_case_field_payloads_loop(
+                                        reader,
+                                        semantic,
+                                        interpreter,
+                                        root_id,
+                                        base_path,
+                                        owner_type,
+                                        active_case,
+                                        index + 1u64,
+                                        total
+                                    )
                             }
                         }
                     }
@@ -380,27 +409,27 @@ machine eval_case_field_payloads_loop(
 machine finish_structural_case_arm(
     reader: @mutable |wire|::WireReader,
     semantic: @[u8],
-    summary: @|mi|::ModuleSummary,
+    summary: @|module_inspection|::ModuleSummary,
     tables: @|catalog|::ModuleCatalogTables,
-    catalog_bufs: @|st|::CatalogBuffers,
-    stypes: @[|structural|::StructuralRow],
-    vm: @mutable |st|::InterpreterState,
+    catalog_buffers: @|storage|::CatalogBuffers,
+    structural_types: @[|structural|::StructuralRow],
+    interpreter: @mutable |storage|::InterpreterState,
     root_id: u64,
-    base_path: |st|::PathKey,
+    base_path: |storage|::PathKey,
     owner_type: u64,
     active_case: u64,
     edge_id: u64,
     target_block: u64
-) -> |eng|::OpOutcome {
-    let charged: |eng|::OpOutcome = charge_successor(vm, edge_id, |schedule|::TERM_STRUCTURAL_CASE);
-    let outcome: |eng|::OpOutcome = match charged.kind != 0u8 {
+) -> |engine|::OpOutcome {
+    let charged: |engine|::OpOutcome = charge_successor(interpreter, edge_id, |schedule|::TERM_STRUCTURAL_CASE);
+    let outcome: |engine|::OpOutcome = match charged.kind != 0u8 {
         true -> charged,
         false -> {
             let fcnt: |wire|::ReadU32Result = |wire|::read_u32(reader, semantic);
             let f_ok: bool8 = fcnt.status == |codec|::CODEC_OK && eval_case_field_payloads_loop(
                 reader,
                 semantic,
-                vm,
+                interpreter,
                 root_id,
                 base_path,
                 owner_type,
@@ -417,36 +446,36 @@ machine finish_structural_case_arm(
                 semantic,
                 summary,
                 tables,
-                stypes,
-                vm,
+                structural_types,
+                interpreter,
                 edge_id,
                 stcnt.value as u64
             );
-            let clean_cnt: |wire|::ReadU64Result = match st_ok {
+            let cleanup_count: |wire|::ReadU64Result = match st_ok {
                 true -> |wire|::read_bounded_count(reader, semantic, 9u64),
                 false -> |wire|::ReadU64Result { status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL, value: 0u64 }
             };
-            match clean_cnt.status == |codec|::CODEC_OK {
-                false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 117u8 }),
+            match cleanup_count.status == |codec|::CODEC_OK {
+                false -> |engine|::yield_op(|engine|::RunEvent::Malformed { code: 117u8 }),
                 true ->
-                    match clean_cnt.value == 0u64 {
+                    match cleanup_count.value == 0u64 {
                         true ->
-                            match |eng|::enter_block(semantic, stypes, vm, target_block, false, fcnt.value as u64, stcnt.value as u64) {
-                                true -> |eng|::cont_op(),
-                                false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 117u8 })
+                            match |engine|::enter_block(semantic, structural_types, interpreter, target_block, false, fcnt.value as u64, stcnt.value as u64) {
+                                true -> |engine|::cont_op(),
+                                false -> |engine|::yield_op(|engine|::RunEvent::Malformed { code: 117u8 })
                             },
                         false ->
-                            |eng|::begin_successor_cleanup(
+                            |engine|::begin_successor_cleanup(
                                 semantic,
                                 summary,
                                 tables,
-                                catalog_bufs,
-                                vm,
+                                catalog_buffers,
+                                interpreter,
                                 target_block,
                                 fcnt.value as u64,
                                 stcnt.value as u64,
                                 reader.offset,
-                                clean_cnt.value
+                                cleanup_count.value
                             )
                     }
             }
@@ -458,21 +487,21 @@ machine finish_structural_case_arm(
 machine exec_structural_case_arms(
     reader: @mutable |wire|::WireReader,
     semantic: @[u8],
-    summary: @|mi|::ModuleSummary,
+    summary: @|module_inspection|::ModuleSummary,
     tables: @|catalog|::ModuleCatalogTables,
-    catalog_bufs: @|st|::CatalogBuffers,
-    stypes: @[|structural|::StructuralRow],
-    vm: @mutable |st|::InterpreterState,
+    catalog_buffers: @|storage|::CatalogBuffers,
+    structural_types: @[|structural|::StructuralRow],
+    interpreter: @mutable |storage|::InterpreterState,
     root_id: u64,
-    base_path: |st|::PathKey,
+    base_path: |storage|::PathKey,
     owner_type: u64,
     active_case: u64,
     remaining: u64
-) -> |eng|::OpOutcome
+) -> |engine|::OpOutcome
     terminates by remaining
 {
-    let outcome: |eng|::OpOutcome = match remaining == 0u64 {
-        true -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 115u8 }),
+    let outcome: |engine|::OpOutcome = match remaining == 0u64 {
+        true -> |engine|::yield_op(|engine|::RunEvent::Malformed { code: 115u8 }),
         false -> {
             let edge_id: |wire|::ReadU64Result = |wire|::read_id(reader, semantic);
             let target: |wire|::ReadU64Result = match edge_id.status == |codec|::CODEC_OK {
@@ -484,7 +513,7 @@ machine exec_structural_case_arms(
                 false -> |wire|::ReadU64Result { status: target.status, value: 0u64 }
             };
             match cid.status != |codec|::CODEC_OK {
-                true -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 116u8 }),
+                true -> |engine|::yield_op(|engine|::RunEvent::Malformed { code: 116u8 }),
                 false ->
                     match cid.value == active_case {
                         true ->
@@ -493,9 +522,9 @@ machine exec_structural_case_arms(
                                 semantic,
                                 summary,
                                 tables,
-                                catalog_bufs,
-                                stypes,
-                                vm,
+                                catalog_buffers,
+                                structural_types,
+                                interpreter,
                                 root_id,
                                 base_path,
                                 owner_type,
@@ -514,16 +543,16 @@ machine exec_structural_case_arms(
                                 false -> s1
                             };
                             match s2 != |codec|::CODEC_OK {
-                                true -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 118u8 }),
+                                true -> |engine|::yield_op(|engine|::RunEvent::Malformed { code: 118u8 }),
                                 false ->
                                     exec_structural_case_arms(
                                         reader,
                                         semantic,
                                         summary,
                                         tables,
-                                        catalog_bufs,
-                                        stypes,
-                                        vm,
+                                        catalog_buffers,
+                                        structural_types,
+                                        interpreter,
                                         root_id,
                                         base_path,
                                         owner_type,
@@ -545,10 +574,10 @@ machine charge_exit(
     semantic: @[u8],
     offset: u64,
     tag: u8,
-    vm: @mutable |st|::InterpreterState
-) -> |eng|::OpOutcome {
-    let outcome: |eng|::OpOutcome = match tag == 14u8 || tag == 15u8 || tag == 16u8 {
-        true -> |eng|::cont_op(),
+    interpreter: @mutable |storage|::InterpreterState
+) -> |engine|::OpOutcome {
+    let outcome: |engine|::OpOutcome = match tag == 14u8 || tag == 15u8 || tag == 16u8 {
+        true -> |engine|::cont_op(),
         false -> {
             let kind: u8 = match tag {
                 2u8 -> |schedule|::TERM_RETURN,
@@ -565,11 +594,11 @@ machine charge_exit(
             let edge: |wire|::ReadU64Result = |wire|::read_id(@mutable reader, semantic);
             match edge.status == |codec|::CODEC_OK && kind != 255u8 {
                 true ->
-                    match |eng|::charge_unit_fast(vm, edge.value) {
-                        true -> |eng|::cont_op(),
-                        false -> |eng|::charge_result(|meter|::meter_charge_terminator(@mutable vm.work, kind, edge.value))
+                    match |engine|::charge_unit_fast(interpreter, edge.value) {
+                        true -> |engine|::cont_op(),
+                        false -> |engine|::charge_result(|meter|::meter_charge_terminator(@mutable interpreter.work, kind, edge.value))
                     },
-                false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 121u8 })
+                false -> |engine|::yield_op(|engine|::RunEvent::Malformed { code: 121u8 })
             }
         }
     };

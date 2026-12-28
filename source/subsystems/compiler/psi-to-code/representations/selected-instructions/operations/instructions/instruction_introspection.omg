@@ -417,7 +417,7 @@ machine effect_reads_and_pure(
     let is_load: bool8 = (target >= SIK_LOAD8 && target <= SIK_PACKED_LOAD_32_ZERO_EXTEND) || (target >= SIK_LOAD8_FRAME && target <= SIK_LOAD_FLOAT64_FRAME)
         || (target >= SIK_PACKED_LOAD_NON_PTR && target <= SIK_LOAD_INDEXED) || (target >= SIK_LOAD8_INDEXED && target <= SIK_LOAD64_INDEXED)
         || target == SIK_PACKED_LOAD_256_FRAME || target == SIK_PACKED_LOAD_512_FRAME;
-    let is_byte_lit_image_addr: bool8 = target == SIK_IMAGE_ADDRESS && (desc.image_ref_kind == IMAGE_REF_BYTE_LITERAL || desc.image_ref_kind == IMAGE_REF_INLINED_BYTE_LITERAL);
+    let is_byte_literal_image_address: bool8 = target == SIK_IMAGE_ADDRESS && (desc.image_ref_kind == IMAGE_REF_BYTE_LITERAL || desc.image_ref_kind == IMAGE_REF_INLINED_BYTE_LITERAL);
     transition {
         incoming_scalar_frame_load -> mk_effect(MEM_EFFECT_READ, false, false, false, false, false, false, false, false, false, REMAT_INCOMING_FRAME_LOAD),
         target == SIK_PACKED_LOAD_128 || target == SIK_PACKED_LOAD_256 ->
@@ -430,7 +430,8 @@ machine effect_reads_and_pure(
         target == SIK_MATERIALIZE_SCALAR_FLOAT_IMMEDIATE ->
             mk_effect(MEM_EFFECT_NONE, false, false, false, true, true, false, false, false, false, REMAT_MATERIALIZE_SCALAR_FLOAT_IMMEDIATE),
         target == SIK_PACKED_GPR_TRANSFER_PURE -> mk_effect(MEM_EFFECT_NONE, false, false, false, true, true, false, false, false, false, REMAT_NONE),
-        is_byte_lit_image_addr -> mk_effect(MEM_EFFECT_NONE, false, false, true, false, true, false, false, false, false, REMAT_BYTE_LITERAL_IMAGE_ADDRESS),
+        is_byte_literal_image_address ->
+            mk_effect(MEM_EFFECT_NONE, false, false, true, false, true, false, false, false, false, REMAT_BYTE_LITERAL_IMAGE_ADDRESS),
         target == SIK_IMAGE_ADDRESS -> mk_effect(MEM_EFFECT_NONE, false, false, false, false, false, false, false, false, false, REMAT_NONE),
         _ -> effect_scalar_and_misc(desc)
     }
@@ -440,14 +441,14 @@ machine effect_scalar_and_misc(
     desc: SelectedInstructionKindDesc
 ) -> InstructionEffect {
     let target: u16 = desc.tag;
-    let is_mem_read_alu: bool8 = target == SIK_SCAN_OR_COMPARE_MEM_READ || target == SIK_ADD_MEM_I64 || target == SIK_COMPARE_MEM_I64 || target == SIK_COMPARE_MEM_I64_IMMEDIATE;
+    let is_memory_read_alu: bool8 = target == SIK_SCAN_OR_COMPARE_MEM_READ || target == SIK_ADD_MEM_I64 || target == SIK_COMPARE_MEM_I64 || target == SIK_COMPARE_MEM_I64_IMMEDIATE;
     transition {
         target == SIK_JUMP -> mk_effect(MEM_EFFECT_NONE, false, false, false, false, false, false, false, false, true, REMAT_NONE),
         target == SIK_NEAREST_IEEE_FLOAT_ARITHMETIC || target == SIK_VZEROUPPER ->
             mk_effect(MEM_EFFECT_NONE, false, false, false, false, false, false, false, false, false, REMAT_NONE),
         target >= SIK_COPY_BYTES && target <= SIK_VECTOR_ZERO_BYTES ->
             mk_effect(MEM_EFFECT_WRITE, false, true, false, false, false, false, false, target == SIK_STREAMING_COPY, false, REMAT_NONE),
-        is_mem_read_alu -> mk_effect(MEM_EFFECT_READ, false, true, false, false, false, false, false, false, false, REMAT_NONE),
+        is_memory_read_alu -> mk_effect(MEM_EFFECT_READ, false, true, false, false, false, false, false, false, false, REMAT_NONE),
         target == SIK_MATERIALIZE_I64 -> mk_effect(MEM_EFFECT_NONE, false, false, true, false, true, true, false, false, false, REMAT_MATERIALIZE_I64),
         target == SIK_ADDRESS_OFFSET || target == SIK_COPY_I64 ->
             mk_effect(MEM_EFFECT_NONE, false, false, true, false, true, true, false, false, false, REMAT_NONE),
@@ -538,11 +539,11 @@ public machine is_pure_constant_rematerialization(
 public machine is_pure_dce_eligible(
     desc: SelectedInstructionKindDesc
 ) -> OptBool {
-    let eff: InstructionEffect = instruction_effect(desc);
-    let outcome: OptBool = match eff.pure_scalar_dce {
+    let effects: InstructionEffect = instruction_effect(desc);
+    let outcome: OptBool = match effects.pure_scalar_dce {
         true -> OptBool { some: true, value: true },
         false ->
-            match eff.pure_packed_dce {
+            match effects.pure_packed_dce {
                 true -> OptBool { some: true, value: false },
                 false -> OptBool { some: false, value: false }
             }
@@ -571,9 +572,9 @@ public machine is_pure_flag_setter(
 public machine preserves_external_loads(
     desc: SelectedInstructionKindDesc
 ) -> bool8 {
-    let eff: InstructionEffect = instruction_effect(desc);
-    transition eff.memory == MEM_EFFECT_NONE || eff.memory == MEM_EFFECT_READ {
-        true -> !eff.call_or_barrier && !eff.may_trap,
+    let effects: InstructionEffect = instruction_effect(desc);
+    transition effects.memory == MEM_EFFECT_NONE || effects.memory == MEM_EFFECT_READ {
+        true -> !effects.call_or_barrier && !effects.may_trap,
         false -> false
     }
 }
@@ -637,8 +638,8 @@ machine pointer_store_access(
 
 machine empty_slot_ref(
 ) -> InstructionSlotRef {
-    mutable out: InstructionSlotRef;
-    out
+    mutable output: InstructionSlotRef;
+    output
 }
 
 machine mk_frame_slot_ref(

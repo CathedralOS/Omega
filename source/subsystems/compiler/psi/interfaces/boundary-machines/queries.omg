@@ -1,7 +1,7 @@
 // Port of `source-rust/subsystems/compiler/psi/interfaces/queries.rs`
 // and `source-rust/subsystems/compiler/psi/interfaces/declarations.rs`.
 
-use boundary_machines.omg as bm;
+use boundary_machines.omg;
 
 public const ABI_LOOKUP_OK: u8 = 0u8;
 public const ABI_LOOKUP_MISSING_OR_DUPLICATE: u8 = 1u8;
@@ -100,12 +100,12 @@ machine callbacks_strictly_ascending(
     let outcome: bool8 = match index >= high {
         true -> true,
         false -> {
-            let next_idx: u64 = index + 1u64;
-            match next_idx >= high {
+            let next_index: u64 = index + 1u64;
+            match next_index >= high {
                 true -> true,
                 false -> {
-                    match rows[index].application_index < rows[next_idx].application_index {
-                        true -> callbacks_strictly_ascending(rows, next_idx, high),
+                    match rows[index].application_index < rows[next_index].application_index {
+                        true -> callbacks_strictly_ascending(rows, next_index, high),
                         false -> false
                     }
                 }
@@ -122,7 +122,7 @@ machine linear_find_unique_callback(
     target: u32,
     not_found: u64,
     found_count: u64,
-    first_idx: u64
+    first_index: u64
 ) -> u64
     requires index <= high
     requires high <= rows.length
@@ -131,13 +131,13 @@ machine linear_find_unique_callback(
     let outcome: u64 = match index == high {
         true -> {
             match found_count == 1u64 {
-                true -> first_idx,
+                true -> first_index,
                 false -> not_found
             }
         },
         false -> {
             match rows[index].application_index == target {
-                false -> linear_find_unique_callback(rows, index + 1u64, high, target, not_found, found_count, first_idx),
+                false -> linear_find_unique_callback(rows, index + 1u64, high, target, not_found, found_count, first_index),
                 true -> {
                     match found_count == 0u64 {
                         true -> linear_find_unique_callback(rows, index + 1u64, high, target, not_found, 1u64, index),
@@ -166,20 +166,20 @@ machine find_callback_in_range(
             match callbacks_strictly_ascending(rows, low, high) {
                 false -> linear_find_unique_callback(rows, low, high, target, not_found, 0u64, not_found),
                 true -> {
-                    let first_idx: u32 = rows[low].application_index;
-                    match target < first_idx {
+                    let first_index: u32 = rows[low].application_index;
+                    match target < first_index {
                         true -> not_found,
                         false ->
-                            match target == first_idx {
+                            match target == first_index {
                                 true -> low,
                                 false -> {
-                                    let last_pos: u64 = high - 1u64;
-                                    let last_idx: u32 = rows[last_pos].application_index;
-                                    match target > last_idx {
+                                    let last_position: u64 = high - 1u64;
+                                    let last_index: u32 = rows[last_position].application_index;
+                                    match target > last_index {
                                         true -> not_found,
                                         false ->
-                                            match target == last_idx {
-                                                true -> last_pos,
+                                            match target == last_index {
+                                                true -> last_position,
                                                 false -> bsearch_callback_step(rows, low, high, target, not_found)
                                             }
                                     }
@@ -248,22 +248,22 @@ machine find_direct_callback_position(
             match callbacks_strictly_ascending(rows, 0u64, byte_length) {
                 false -> linear_find_unique_callback(rows, 0u64, byte_length, target_index, byte_length, 0u64, byte_length),
                 true -> {
-                    let first_idx: u32 = rows[0u64].application_index;
-                    match target_index < first_idx {
+                    let first_index: u32 = rows[0u64].application_index;
+                    match target_index < first_index {
                         true -> byte_length,
                         false ->
-                            match target_index == first_idx {
+                            match target_index == first_index {
                                 true -> 0u64,
                                 false -> {
-                                    let last_pos: u64 = byte_length - 1u64;
-                                    let last_idx: u32 = rows[last_pos].application_index;
-                                    match target_index > last_idx {
+                                    let last_position: u64 = byte_length - 1u64;
+                                    let last_index: u32 = rows[last_position].application_index;
+                                    match target_index > last_index {
                                         true -> byte_length,
                                         false ->
-                                            match target_index == last_idx {
-                                                true -> last_pos,
+                                            match target_index == last_index {
+                                                true -> last_position,
                                                 false ->
-                                                    match last_pos <= 1u64 {
+                                                    match last_position <= 1u64 {
                                                         true -> byte_length,
                                                         false -> {
                                                             let probe: u64 = target_index as u64;
@@ -271,9 +271,9 @@ machine find_direct_callback_position(
                                                                 true ->
                                                                     match rows[probe].application_index == target_index {
                                                                         true -> probe,
-                                                                        false -> bsearch_callback_step(rows, 1u64, last_pos, target_index, byte_length)
+                                                                        false -> bsearch_callback_step(rows, 1u64, last_position, target_index, byte_length)
                                                                     },
-                                                                false -> bsearch_callback_step(rows, 1u64, last_pos, target_index, byte_length)
+                                                                false -> bsearch_callback_step(rows, 1u64, last_position, target_index, byte_length)
                                                             }
                                                         }
                                                     }
@@ -291,20 +291,20 @@ machine find_direct_callback_position(
 // Mirrors `Psi::callback_application`.
 public machine find_callback_application(
     direct_callbacks: @[CallbackApplicationRow],
-    direct_len: u64,
+    direct_length: u64,
     interrupts: @[InstalledInterruptRow],
-    interrupts_len: u64,
+    interrupts_length: u64,
     interrupt_callbacks: @[CallbackApplicationRow],
     target_index: u32
 ) -> CallbackLookup
-    requires direct_len <= direct_callbacks.length
-    requires interrupts_len <= interrupts.length
+    requires direct_length <= direct_callbacks.length
+    requires interrupts_length <= interrupts.length
 {
-    let direct_hit: u64 = find_direct_callback_position(direct_callbacks, direct_len, target_index);
-    let outcome: CallbackLookup = match direct_hit < direct_len {
+    let direct_hit: u64 = find_direct_callback_position(direct_callbacks, direct_length, target_index);
+    let outcome: CallbackLookup = match direct_hit < direct_length {
         true -> CallbackLookup { found: true, from_interrupt: false, index: direct_hit },
         false -> {
-            let irq_hit: u64 = scan_interrupt_callbacks_step(interrupts, 0u64, interrupts_len, interrupt_callbacks, target_index);
+            let irq_hit: u64 = scan_interrupt_callbacks_step(interrupts, 0u64, interrupts_length, interrupt_callbacks, target_index);
             match irq_hit < interrupt_callbacks.length {
                 true -> CallbackLookup { found: true, from_interrupt: true, index: irq_hit },
                 false -> CallbackLookup { found: false, from_interrupt: false, index: 0u64 }
@@ -367,12 +367,12 @@ machine calling_abis_strictly_ascending(
     let outcome: bool8 = match index >= byte_length {
         true -> true,
         false -> {
-            let next_idx: u64 = index + 1u64;
-            match next_idx >= byte_length {
+            let next_index: u64 = index + 1u64;
+            match next_index >= byte_length {
                 true -> true,
                 false -> {
-                    match rows[index].id < rows[next_idx].id {
-                        true -> calling_abis_strictly_ascending(rows, next_idx, byte_length),
+                    match rows[index].id < rows[next_index].id {
+                        true -> calling_abis_strictly_ascending(rows, next_index, byte_length),
                         false -> false
                     }
                 }
@@ -388,7 +388,7 @@ machine linear_find_unique_calling_abi(
     byte_length: u64,
     target_id: u64,
     found_count: u64,
-    first_idx: u64
+    first_index: u64
 ) -> u64
     requires index <= byte_length
     requires byte_length <= rows.length
@@ -397,13 +397,13 @@ machine linear_find_unique_calling_abi(
     let outcome: u64 = match index == byte_length {
         true -> {
             match found_count == 1u64 {
-                true -> first_idx,
+                true -> first_index,
                 false -> byte_length
             }
         },
         false -> {
             match rows[index].id == target_id {
-                false -> linear_find_unique_calling_abi(rows, index + 1u64, byte_length, target_id, found_count, first_idx),
+                false -> linear_find_unique_calling_abi(rows, index + 1u64, byte_length, target_id, found_count, first_index),
                 true -> {
                     match found_count == 0u64 {
                         true -> linear_find_unique_calling_abi(rows, index + 1u64, byte_length, target_id, 1u64, index),
@@ -437,15 +437,15 @@ public machine find_calling_abi_signature(
                             match target_id == first_id {
                                 true -> 0u64,
                                 false -> {
-                                    let last_pos: u64 = byte_length - 1u64;
-                                    let last_id: u64 = rows[last_pos].id;
+                                    let last_position: u64 = byte_length - 1u64;
+                                    let last_id: u64 = rows[last_position].id;
                                     match target_id > last_id {
                                         true -> byte_length,
                                         false ->
                                             match target_id == last_id {
-                                                true -> last_pos,
+                                                true -> last_position,
                                                 false ->
-                                                    match last_pos <= 1u64 {
+                                                    match last_position <= 1u64 {
                                                         true -> byte_length,
                                                         false -> {
                                                             let probe: u64 = target_id - 1u64;
@@ -453,9 +453,9 @@ public machine find_calling_abi_signature(
                                                                 true ->
                                                                     match rows[probe].id == target_id {
                                                                         true -> probe,
-                                                                        false -> bsearch_calling_abi_step(rows, 1u64, last_pos, target_id, byte_length)
+                                                                        false -> bsearch_calling_abi_step(rows, 1u64, last_position, target_id, byte_length)
                                                                     },
-                                                                false -> bsearch_calling_abi_step(rows, 1u64, last_pos, target_id, byte_length)
+                                                                false -> bsearch_calling_abi_step(rows, 1u64, last_position, target_id, byte_length)
                                                             }
                                                         }
                                                     }
@@ -520,8 +520,8 @@ machine has_duplicate_prev(
 {
     let outcome: bool8 = match position > 0u64 {
         true -> {
-            let prev_row: CallingSignatureRow = sigs[position - 1u64];
-            prev_row.boundary == boundary
+            let previous_row: CallingSignatureRow = sigs[position - 1u64];
+            previous_row.boundary == boundary
         },
         false -> false
     };
@@ -530,17 +530,17 @@ machine has_duplicate_prev(
 
 machine has_duplicate_next(
     sigs: @[CallingSignatureRow],
-    sigs_len: u64,
+    signatures_length: u64,
     position: u64,
     boundary: u64
 ) -> bool8
-    requires sigs_len <= sigs.length
-    requires position < sigs_len
+    requires signatures_length <= sigs.length
+    requires position < signatures_length
 {
-    let next_pos: u64 = position + 1u64;
-    let outcome: bool8 = match next_pos < sigs_len {
+    let next_position: u64 = position + 1u64;
+    let outcome: bool8 = match next_position < signatures_length {
         true -> {
-            let next_row: CallingSignatureRow = sigs[next_pos];
+            let next_row: CallingSignatureRow = sigs[next_position];
             next_row.boundary == boundary
         },
         false -> false
@@ -551,21 +551,21 @@ machine has_duplicate_next(
 machine calling_sigs_nondecreasing(
     sigs: @[CallingSignatureRow],
     index: u64,
-    sigs_len: u64
+    signatures_length: u64
 ) -> bool8
-    requires index <= sigs_len
-    requires sigs_len <= sigs.length
-    terminates by sigs_len - index
+    requires index <= signatures_length
+    requires signatures_length <= sigs.length
+    terminates by signatures_length - index
 {
-    let outcome: bool8 = match index >= sigs_len {
+    let outcome: bool8 = match index >= signatures_length {
         true -> true,
         false -> {
-            let next_idx: u64 = index + 1u64;
-            match next_idx >= sigs_len {
+            let next_index: u64 = index + 1u64;
+            match next_index >= signatures_length {
                 true -> true,
                 false -> {
-                    match sigs[index].boundary <= sigs[next_idx].boundary {
-                        true -> calling_sigs_nondecreasing(sigs, next_idx, sigs_len),
+                    match sigs[index].boundary <= sigs[next_index].boundary {
+                        true -> calling_sigs_nondecreasing(sigs, next_index, signatures_length),
                         false -> false
                     }
                 }
@@ -578,29 +578,29 @@ machine calling_sigs_nondecreasing(
 machine linear_find_unique_calling_sig(
     sigs: @[CallingSignatureRow],
     index: u64,
-    sigs_len: u64,
+    signatures_length: u64,
     boundary: u64,
     found_count: u64,
-    first_idx: u64
+    first_index: u64
 ) -> u64
-    requires index <= sigs_len
-    requires sigs_len <= sigs.length
-    terminates by sigs_len - index
+    requires index <= signatures_length
+    requires signatures_length <= sigs.length
+    terminates by signatures_length - index
 {
-    let outcome: u64 = match index == sigs_len {
+    let outcome: u64 = match index == signatures_length {
         true -> {
             match found_count == 1u64 {
-                true -> first_idx,
-                false -> sigs_len
+                true -> first_index,
+                false -> signatures_length
             }
         },
         false -> {
             match sigs[index].boundary == boundary {
-                false -> linear_find_unique_calling_sig(sigs, index + 1u64, sigs_len, boundary, found_count, first_idx),
+                false -> linear_find_unique_calling_sig(sigs, index + 1u64, signatures_length, boundary, found_count, first_index),
                 true -> {
                     match found_count == 0u64 {
-                        true -> linear_find_unique_calling_sig(sigs, index + 1u64, sigs_len, boundary, 1u64, index),
-                        false -> sigs_len
+                        true -> linear_find_unique_calling_sig(sigs, index + 1u64, signatures_length, boundary, 1u64, index),
+                        false -> signatures_length
                     }
                 }
             }
@@ -611,40 +611,40 @@ machine linear_find_unique_calling_sig(
 
 machine find_calling_sig_position(
     sigs: @[CallingSignatureRow],
-    sigs_len: u64,
+    signatures_length: u64,
     boundary: u64
 ) -> u64
-    requires sigs_len <= sigs.length
+    requires signatures_length <= sigs.length
 {
-    let outcome: u64 = match sigs_len == 0u64 {
+    let outcome: u64 = match signatures_length == 0u64 {
         true -> 0u64,
         false -> {
             let first_b: u64 = sigs[0u64].boundary;
             match boundary < first_b {
-                true -> sigs_len,
+                true -> signatures_length,
                 false ->
                     match boundary == first_b {
                         true -> 0u64,
                         false -> {
-                            let last_pos: u64 = sigs_len - 1u64;
-                            let last_b: u64 = sigs[last_pos].boundary;
+                            let last_position: u64 = signatures_length - 1u64;
+                            let last_b: u64 = sigs[last_position].boundary;
                             match boundary > last_b {
-                                true -> sigs_len,
+                                true -> signatures_length,
                                 false ->
                                     match boundary == last_b {
-                                        true -> last_pos,
+                                        true -> last_position,
                                         false ->
-                                            match last_pos <= 1u64 {
-                                                true -> sigs_len,
+                                            match last_position <= 1u64 {
+                                                true -> signatures_length,
                                                 false -> {
                                                     let probe: u64 = boundary - 1u64;
-                                                    match probe < sigs_len {
+                                                    match probe < signatures_length {
                                                         true ->
                                                             match sigs[probe].boundary == boundary {
                                                                 true -> probe,
-                                                                false -> bsearch_calling_sig_step(sigs, 1u64, last_pos, boundary, sigs_len)
+                                                                false -> bsearch_calling_sig_step(sigs, 1u64, last_position, boundary, signatures_length)
                                                             },
-                                                        false -> bsearch_calling_sig_step(sigs, 1u64, last_pos, boundary, sigs_len)
+                                                        false -> bsearch_calling_sig_step(sigs, 1u64, last_position, boundary, signatures_length)
                                                     }
                                                 }
                                             }
@@ -660,22 +660,22 @@ machine find_calling_sig_position(
 
 machine find_unique_calling_sig_position(
     sigs: @[CallingSignatureRow],
-    sigs_len: u64,
+    signatures_length: u64,
     boundary: u64
 ) -> u64
-    requires sigs_len <= sigs.length
+    requires signatures_length <= sigs.length
 {
-    let outcome: u64 = match calling_sigs_nondecreasing(sigs, 0u64, sigs_len) {
-        false -> linear_find_unique_calling_sig(sigs, 0u64, sigs_len, boundary, 0u64, sigs_len),
+    let outcome: u64 = match calling_sigs_nondecreasing(sigs, 0u64, signatures_length) {
+        false -> linear_find_unique_calling_sig(sigs, 0u64, signatures_length, boundary, 0u64, signatures_length),
         true -> {
-            let position: u64 = find_calling_sig_position(sigs, sigs_len, boundary);
-            match position < sigs_len {
-                false -> sigs_len,
+            let position: u64 = find_calling_sig_position(sigs, signatures_length, boundary);
+            match position < signatures_length {
+                false -> signatures_length,
                 true -> {
-                    let dup_prev: bool8 = has_duplicate_prev(sigs, position, boundary);
-                    let dup_next: bool8 = has_duplicate_next(sigs, sigs_len, position, boundary);
-                    match dup_prev || dup_next {
-                        true -> sigs_len,
+                    let duplicate_previous: bool8 = has_duplicate_prev(sigs, position, boundary);
+                    let dup_next: bool8 = has_duplicate_next(sigs, signatures_length, position, boundary);
+                    match duplicate_previous || dup_next {
+                        true -> signatures_length,
                         false -> position
                     }
                 }
@@ -688,25 +688,25 @@ machine find_unique_calling_sig_position(
 // Mirrors `Psi::boundary_calling_abi`.
 public machine boundary_calling_abi(
     sigs: @[CallingSignatureRow],
-    sigs_len: u64,
+    sigs_length: u64,
     abis: @[CallingAbiRow],
-    abis_len: u64,
+    abis_length: u64,
     boundary: u64
 ) -> BoundaryAbiLookup
-    requires sigs_len <= sigs.length
-    requires abis_len <= abis.length
+    requires sigs_length <= sigs.length
+    requires abis_length <= abis.length
 {
-    let unique_pos: u64 = find_unique_calling_sig_position(sigs, sigs_len, boundary);
-    let outcome: BoundaryAbiLookup = match unique_pos < sigs_len {
+    let unique_position: u64 = find_unique_calling_sig_position(sigs, sigs_length, boundary);
+    let outcome: BoundaryAbiLookup = match unique_position < sigs_length {
         false -> BoundaryAbiLookup { status: ABI_LOOKUP_MISSING_OR_DUPLICATE, abi_index: 0u64 },
         true -> {
-            let decl: CallingSignatureRow = sigs[unique_pos];
-            match decl.has_application {
+            let calling_signature_row: CallingSignatureRow = sigs[unique_position];
+            match calling_signature_row.has_application {
                 false -> BoundaryAbiLookup { status: ABI_LOOKUP_APPLICATION_ERROR, abi_index: 0u64 },
                 true -> {
-                    let abi_pos: u64 = find_calling_abi_signature(abis, abis_len, decl.application_id);
-                    match abi_pos < abis_len {
-                        true -> BoundaryAbiLookup { status: ABI_LOOKUP_OK, abi_index: abi_pos },
+                    let abi_position: u64 = find_calling_abi_signature(abis, abis_length, calling_signature_row.application_id);
+                    match abi_position < abis_length {
+                        true -> BoundaryAbiLookup { status: ABI_LOOKUP_OK, abi_index: abi_position },
                         false -> BoundaryAbiLookup { status: ABI_LOOKUP_LOST_EXACT_ABI, abi_index: 0u64 }
                     }
                 }
@@ -764,18 +764,18 @@ public machine find_service(
 // Mirror Psi::installation_reach_requirements over the live declaration
 // slice, preserving the order of the installation-bound requirements.
 public machine collect_installation_reach_requirements(
-    decls: @[|bm|::BoundaryMachineDeclaration],
+    decls: @[|boundary_machines|::BoundaryMachineDeclaration],
     output: @mutable [u64]
-) -> |bm|::ReachCollection {
+) -> |boundary_machines|::ReachCollection {
     let needed: u64 = collect(decls, 0, @mutable output[..0], 0);
-    let outcome: |bm|::ReachCollection = match needed > output.length {
-        true -> |bm|::ReachCollection { ok: false, count: needed },
-        false -> |bm|::ReachCollection { ok: true, count: collect(decls, 0, output, 0) }
+    let outcome: |boundary_machines|::ReachCollection = match needed > output.length {
+        true -> |boundary_machines|::ReachCollection { ok: false, count: needed },
+        false -> |boundary_machines|::ReachCollection { ok: true, count: collect(decls, 0, output, 0) }
     };
     outcome
 
     machine collect(
-        decls: @[|bm|::BoundaryMachineDeclaration],
+        decls: @[|boundary_machines|::BoundaryMachineDeclaration],
         index: u64,
         output: @mutable [u64],
         used: u64

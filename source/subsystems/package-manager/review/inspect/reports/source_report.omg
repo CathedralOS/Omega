@@ -2,7 +2,7 @@
 // inspected local or Git package source.
 // Mirrors `source-rust/subsystems/package-manager/review/inspect_source/{report.rs, inspect_source.rs}`.
 
-use reports/rendering.omg as ren;
+use reports/rendering.omg;
 
 public const SOURCE_KIND_LOCAL_PATH: u8 = 0u8;
 public const SOURCE_KIND_GIT: u8 = 1u8;
@@ -13,16 +13,16 @@ public const SOURCE_REPORT_ERR_INVALID_SPAN: u8 = 2u8;
 
 public data SourceInspectionSummary [copy] {
     source_kind: u8;
-    locator: |ren|::TextSpan;
+    locator: |rendering|::TextSpan;
     has_transport_profile: bool8;
-    transport_profile: |ren|::TextSpan;
+    transport_profile: |rendering|::TextSpan;
     has_requested_rev: bool8;
-    requested_rev: |ren|::TextSpan;
+    requested_rev: |rendering|::TextSpan;
     has_resolved_commit: bool8;
-    resolved_commit: |ren|::TextSpan;
+    resolved_commit: |rendering|::TextSpan;
     has_resolved_tree: bool8;
-    resolved_tree: |ren|::TextSpan;
-    content_identity: |ren|::TextSpan;
+    resolved_tree: |rendering|::TextSpan;
+    content_identity: |rendering|::TextSpan;
     file_count: u64;
     byte_count: u64;
 }
@@ -50,9 +50,9 @@ machine add_source_measure(
 
 machine measure_optional_row(
     accumulator: SourceReportMeasure,
-    label_len: u64,
+    label_length: u64,
     present: bool8,
-    span: |ren|::TextSpan,
+    span: |rendering|::TextSpan,
     pool: @[u8]
 ) -> SourceReportMeasure {
     let outcome: SourceReportMeasure = match !present {
@@ -60,18 +60,18 @@ machine measure_optional_row(
         _ ->
             match span.start <= pool.length && span.len <= pool.length - span.start {
                 false -> SourceReportMeasure { status: SOURCE_REPORT_ERR_INVALID_SPAN, bytes: 0u64 },
-                _ -> add_source_measure(add_source_measure(add_source_measure(accumulator, label_len), span.len), 1u64)
+                _ -> add_source_measure(add_source_measure(add_source_measure(accumulator, label_length), span.len), 1u64)
             }
     };
     outcome
 }
 
 machine push_optional_row(
-    writer: @mutable |ren|::TextWriter,
-    out: @mutable [u8],
+    writer: @mutable |rendering|::TextWriter,
+    output_bytes: @mutable [u8],
     label: @[u8],
     present: bool8,
-    span: |ren|::TextSpan,
+    span: |rendering|::TextSpan,
     pool: @[u8]
 ) -> u8 {
     let outcome: u8 = match !present {
@@ -79,11 +79,11 @@ machine push_optional_row(
         _ ->
             match span.start <= pool.length && span.len <= pool.length - span.start {
                 true ->
-                    match |ren|::writer_push(writer, out, label) == |ren|::RENDER_OK && |ren|::writer_push(
+                    match |rendering|::writer_push(writer, output_bytes, label) == |rendering|::RENDER_OK && |rendering|::writer_push(
                             writer,
-                            out,
+                            output_bytes,
                             @pool[span.start..span.start + span.len]
-                        ) == |ren|::RENDER_OK && |ren|::writer_push_byte(writer, out, 10u8) == |ren|::RENDER_OK {
+                        ) == |rendering|::RENDER_OK && |rendering|::writer_push_byte(writer, output_bytes, 10u8) == |rendering|::RENDER_OK {
                         true -> SOURCE_REPORT_OK,
                         _ -> SOURCE_REPORT_ERR_CAPACITY
                     },
@@ -94,13 +94,16 @@ machine push_optional_row(
 }
 
 machine push_u64_row(
-    writer: @mutable |ren|::TextWriter,
-    out: @mutable [u8],
+    writer: @mutable |rendering|::TextWriter,
+    output_bytes: @mutable [u8],
     label: @[u8],
     value: u64
 ) -> u8 {
-    let outcome: u8 = match |ren|::writer_push(writer, out, label) == |ren|::RENDER_OK && |ren|::writer_push_u64(writer, out, value) == |ren|::RENDER_OK
-            && |ren|::writer_push_byte(writer, out, 10u8) == |ren|::RENDER_OK {
+    let outcome: u8 = match |rendering|::writer_push(writer, output_bytes, label) == |rendering|::RENDER_OK && |rendering|::writer_push_u64(
+            writer,
+            output_bytes,
+            value
+        ) == |rendering|::RENDER_OK && |rendering|::writer_push_byte(writer, output_bytes, 10u8) == |rendering|::RENDER_OK {
         true -> SOURCE_REPORT_OK,
         _ -> SOURCE_REPORT_ERR_CAPACITY
     };
@@ -109,8 +112,8 @@ machine push_u64_row(
 
 // Mirrors `inspect_source/report.rs::PackageSourceInspection::to_text` atomically.
 public machine render_source_inspection(
-    writer: @mutable |ren|::TextWriter,
-    out: @mutable [u8],
+    writer: @mutable |rendering|::TextWriter,
+    output_bytes: @mutable [u8],
     summary: @SourceInspectionSummary,
     pool: @[u8]
 ) -> u8 {
@@ -129,82 +132,131 @@ public machine render_source_inspection(
 
     // Validate all present spans first so SOURCE_REPORT_ERR_INVALID_SPAN takes precedence
     // over capacity and no bytes are written on any failure.
-    let kind_len: u64 = match summary.source_kind == SOURCE_KIND_GIT {
+    let kind_length: u64 = match summary.source_kind == SOURCE_KIND_GIT {
         true -> 4u64,
         _ -> 11u64
     };
-    let m0: SourceReportMeasure = SourceReportMeasure { status: SOURCE_REPORT_OK, bytes: 26u64 + 13u64 + kind_len };
-    let m1: SourceReportMeasure = measure_optional_row(m0, 9u64, true, summary.locator, pool);
-    let m2: SourceReportMeasure = measure_optional_row(m1, 19u64, summary.has_transport_profile, summary.transport_profile, pool);
-    let m3: SourceReportMeasure = measure_optional_row(m2, 15u64, summary.has_requested_rev, summary.requested_rev, pool);
-    let m4: SourceReportMeasure = measure_optional_row(m3, 17u64, summary.has_resolved_commit, summary.resolved_commit, pool);
-    let m5: SourceReportMeasure = measure_optional_row(m4, 15u64, summary.has_resolved_tree, summary.resolved_tree, pool);
-    let m6: SourceReportMeasure = measure_optional_row(m5, 18u64, true, summary.content_identity, pool);
-    let m7: SourceReportMeasure = add_source_measure(m6, 7u64 + |ren|::measure_u64_bytes(summary.file_count) + 1u64);
-    let total: SourceReportMeasure = add_source_measure(m7, 7u64 + |ren|::measure_u64_bytes(summary.byte_count) + 1u64);
+    let source_report_measure: SourceReportMeasure = SourceReportMeasure { status: SOURCE_REPORT_OK, bytes: 26u64 + 13u64 + kind_length };
+    let source_report_measure_2: SourceReportMeasure = measure_optional_row(source_report_measure, 9u64, true, summary.locator, pool);
+    let source_report_measure_3: SourceReportMeasure = measure_optional_row(
+        source_report_measure_2,
+        19u64,
+        summary.has_transport_profile,
+        summary.transport_profile,
+        pool
+    );
+    let source_report_measure_4: SourceReportMeasure = measure_optional_row(
+        source_report_measure_3,
+        15u64,
+        summary.has_requested_rev,
+        summary.requested_rev,
+        pool
+    );
+    let source_report_measure_5: SourceReportMeasure = measure_optional_row(
+        source_report_measure_4,
+        17u64,
+        summary.has_resolved_commit,
+        summary.resolved_commit,
+        pool
+    );
+    let source_report_measure_6: SourceReportMeasure = measure_optional_row(
+        source_report_measure_5,
+        15u64,
+        summary.has_resolved_tree,
+        summary.resolved_tree,
+        pool
+    );
+    let source_report_measure_7: SourceReportMeasure = measure_optional_row(source_report_measure_6, 18u64, true, summary.content_identity, pool);
+    let source_report_measure_8: SourceReportMeasure = add_source_measure(
+        source_report_measure_7,
+        7u64 + |rendering|::measure_u64_bytes(summary.file_count) + 1u64
+    );
+    let total: SourceReportMeasure = add_source_measure(source_report_measure_8, 7u64 + |rendering|::measure_u64_bytes(summary.byte_count) + 1u64);
     let outcome: u8 = match total.status != SOURCE_REPORT_OK {
         true -> total.status,
         _ ->
-            match writer.len <= out.length && total.bytes <= out.length - writer.len {
+            match writer.len <= output_bytes.length && total.bytes <= output_bytes.length - writer.len {
                 false -> SOURCE_REPORT_ERR_CAPACITY,
                 _ -> {
-                    let kind_ok: bool8 = |ren|::writer_push(writer, out, @header[..]) == |ren|::RENDER_OK && |ren|::writer_push(writer, out, @kind_label[..]) == |ren|::RENDER_OK
-                        && match summary.source_kind == SOURCE_KIND_GIT {
-                        true -> |ren|::writer_push(writer, out, @kind_git[..]) == |ren|::RENDER_OK,
-                        _ -> |ren|::writer_push(writer, out, @kind_local[..]) == |ren|::RENDER_OK
+                    let kind_ok: bool8 = |rendering|::writer_push(writer, output_bytes, @header[..]) == |rendering|::RENDER_OK && |rendering|::writer_push(
+                        writer,
+                        output_bytes,
+                        @kind_label[..]
+                    ) == |rendering|::RENDER_OK && match summary.source_kind == SOURCE_KIND_GIT {
+                        true -> |rendering|::writer_push(writer, output_bytes, @kind_git[..]) == |rendering|::RENDER_OK,
+                        _ -> |rendering|::writer_push(writer, output_bytes, @kind_local[..]) == |rendering|::RENDER_OK
                     };
                     match !kind_ok {
                         true -> SOURCE_REPORT_ERR_CAPACITY,
                         _ -> {
-                            let st1: u8 = push_optional_row(writer, out, @loc_label[..], true, summary.locator, pool);
-                            match st1 != SOURCE_REPORT_OK {
-                                true -> st1,
+                            let pool_write_status: u8 = push_optional_row(writer, output_bytes, @loc_label[..], true, summary.locator, pool);
+                            match pool_write_status != SOURCE_REPORT_OK {
+                                true -> pool_write_status,
                                 _ -> {
-                                    let st2: u8 = push_optional_row(writer, out, @tr_label[..], summary.has_transport_profile, summary.transport_profile, pool);
-                                    match st2 != SOURCE_REPORT_OK {
-                                        true -> st2,
+                                    let pool_write_status_2: u8 = push_optional_row(
+                                        writer,
+                                        output_bytes,
+                                        @tr_label[..],
+                                        summary.has_transport_profile,
+                                        summary.transport_profile,
+                                        pool
+                                    );
+                                    match pool_write_status_2 != SOURCE_REPORT_OK {
+                                        true -> pool_write_status_2,
                                         _ -> {
-                                            let st3: u8 = push_optional_row(writer, out, @rev_label[..], summary.has_requested_rev, summary.requested_rev, pool);
-                                            match st3 != SOURCE_REPORT_OK {
-                                                true -> st3,
+                                            let pool_write_status_3: u8 = push_optional_row(
+                                                writer,
+                                                output_bytes,
+                                                @rev_label[..],
+                                                summary.has_requested_rev,
+                                                summary.requested_rev,
+                                                pool
+                                            );
+                                            match pool_write_status_3 != SOURCE_REPORT_OK {
+                                                true -> pool_write_status_3,
                                                 _ -> {
-                                                    let st4: u8 = push_optional_row(
+                                                    let pool_write_status_4: u8 = push_optional_row(
                                                         writer,
-                                                        out,
+                                                        output_bytes,
                                                         @commit_label[..],
                                                         summary.has_resolved_commit,
                                                         summary.resolved_commit,
                                                         pool
                                                     );
-                                                    match st4 != SOURCE_REPORT_OK {
-                                                        true -> st4,
+                                                    match pool_write_status_4 != SOURCE_REPORT_OK {
+                                                        true -> pool_write_status_4,
                                                         _ -> {
-                                                            let st5: u8 = push_optional_row(
+                                                            let pool_write_status_5: u8 = push_optional_row(
                                                                 writer,
-                                                                out,
+                                                                output_bytes,
                                                                 @tree_label[..],
                                                                 summary.has_resolved_tree,
                                                                 summary.resolved_tree,
                                                                 pool
                                                             );
-                                                            match st5 != SOURCE_REPORT_OK {
-                                                                true -> st5,
+                                                            match pool_write_status_5 != SOURCE_REPORT_OK {
+                                                                true -> pool_write_status_5,
                                                                 _ -> {
-                                                                    let st6: u8 = push_optional_row(
+                                                                    let pool_write_status_6: u8 = push_optional_row(
                                                                         writer,
-                                                                        out,
+                                                                        output_bytes,
                                                                         @cid_label[..],
                                                                         true,
                                                                         summary.content_identity,
                                                                         pool
                                                                     );
-                                                                    match st6 != SOURCE_REPORT_OK {
-                                                                        true -> st6,
+                                                                    match pool_write_status_6 != SOURCE_REPORT_OK {
+                                                                        true -> pool_write_status_6,
                                                                         _ -> {
-                                                                            let st7: u8 = push_u64_row(writer, out, @files_label[..], summary.file_count);
-                                                                            match st7 != SOURCE_REPORT_OK {
-                                                                                true -> st7,
-                                                                                _ -> push_u64_row(writer, out, @bytes_label[..], summary.byte_count)
+                                                                            let file_count_write_status: u8 = push_u64_row(
+                                                                                writer,
+                                                                                output_bytes,
+                                                                                @files_label[..],
+                                                                                summary.file_count
+                                                                            );
+                                                                            match file_count_write_status != SOURCE_REPORT_OK {
+                                                                                true -> file_count_write_status,
+                                                                                _ -> push_u64_row(writer, output_bytes, @bytes_label[..], summary.byte_count)
                                                                             }
                                                                         }
                                                                     }

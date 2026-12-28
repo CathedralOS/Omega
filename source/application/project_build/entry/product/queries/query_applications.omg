@@ -1,4 +1,4 @@
-use {system}/virtual_memory/virtual_memory.omg as os_vm;
+use {system}/virtual_memory/virtual_memory.omg;
 use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
 // The Stage 03 carrier is shared by constrained and ordinary parameters.
 // A declaration identity must also include the selected domains.
@@ -31,7 +31,7 @@ public machine parameter(
     output: @mutable [u8],
     writer: @mutable |encoding|::Writer
 ) -> |records|::ByteSpan
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     parameter_reason(file, source, reference, generation, qualified, tables, product, typed, expected, output, writer).span
 }
@@ -49,7 +49,7 @@ public machine parameter_reason(
     output: @mutable [u8],
     writer: @mutable |encoding|::Writer
 ) -> ParamResult
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let empty: |records|::ByteSpan = |records|::ByteSpan { .. };
     let index: u64 = (reference.arena_index as u64) -| 1;

@@ -1081,7 +1081,7 @@ fn update_frame_address_cache(
 
 fn try_resolve_parallel_copy(
     slice: &[Instruction],
-    out: &mut Vec<Instruction>,
+    output_instructions: &mut Vec<Instruction>,
     last_r3_disp: &mut Option<u64>,
     last_r8_disp: &mut Option<u64>,
 ) -> Option<usize> {
@@ -1142,7 +1142,7 @@ fn try_resolve_parallel_copy(
             let (destination, source) = pairs.remove(position);
             let emitted = Instruction::Mov(Register::Fixed(destination), Register::Fixed(source));
             update_frame_address_cache(emitted, last_r3_disp, last_r8_disp);
-            out.push(emitted);
+            output_instructions.push(emitted);
         } else {
             let cycle_dst = pairs[0].0;
             let save = Instruction::Mov(
@@ -1150,7 +1150,7 @@ fn try_resolve_parallel_copy(
                 Register::Fixed(cycle_dst),
             );
             update_frame_address_cache(save, last_r3_disp, last_r8_disp);
-            out.push(save);
+            output_instructions.push(save);
             for &mut (_, ref mut source) in &mut pairs {
                 if *source == cycle_dst {
                     *source = super::FIRST_STAGING;

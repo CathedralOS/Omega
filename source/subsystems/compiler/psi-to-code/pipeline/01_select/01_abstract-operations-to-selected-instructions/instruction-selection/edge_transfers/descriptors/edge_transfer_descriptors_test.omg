@@ -276,19 +276,19 @@ public machine test_copy_strategy_chunks_and_address_policies()
     assert_true(!|core|::address_transfer_requires_computation(|core|::AddressBaseKind::Register, 0u32));
     assert_true(|core|::address_transfer_requires_computation(|core|::AddressBaseKind::Register, 8u32));
 
-    let ptr_copy: bool8 = match |core|::scalar_reference_pointer_kind(|core|::AddressBaseKind::Register, 0u32) {
+    let pointer_copy: bool8 = match |core|::scalar_reference_pointer_kind(|core|::AddressBaseKind::Register, 0u32) {
         |core|::PointerMaterializationKind::EmitCopyI64 -> true,
         |core|::PointerMaterializationKind::EmitAddressOffset -> false,
         |core|::PointerMaterializationKind::EmitFrameAddress -> false,
         |core|::PointerMaterializationKind::ReuseRegisterDirectly -> false
     };
-    let ptr_offset: bool8 = match |core|::scalar_reference_pointer_kind(|core|::AddressBaseKind::Register, 16u32) {
+    let pointer_offset: bool8 = match |core|::scalar_reference_pointer_kind(|core|::AddressBaseKind::Register, 16u32) {
         |core|::PointerMaterializationKind::EmitAddressOffset -> true,
         |core|::PointerMaterializationKind::EmitCopyI64 -> false,
         |core|::PointerMaterializationKind::EmitFrameAddress -> false,
         |core|::PointerMaterializationKind::ReuseRegisterDirectly -> false
     };
-    assert_true(ptr_copy && ptr_offset);
+    assert_true(pointer_copy && pointer_offset);
 }
 
 machine init_unbounded_descriptor_case(
@@ -305,24 +305,24 @@ machine init_unbounded_descriptor_case(
         true -> {},
         false -> {
             let rev: u64 = (bindings.length - 1u64) - index;
-            let inst_id: u32 = (1000u64 + rev) as u32;
-            let src_slot: u32 = (10u64 + rev) as u32;
+            let instruction_id: u32 = (1000u64 + rev) as u32;
+            let source_slot: u32 = (10u64 + rev) as u32;
             let is_even: bool8 = (index & 1u64) == 0u64;
-            let dst_slot: u32 = match is_even {
-                true -> src_slot,
+            let destination_slot: u32 = match is_even {
+                true -> source_slot,
                 false -> (2000u64 + rev) as u32
             };
             bindings[index] = |core|::DescriptorBindingInput {
                 is_whole_value: true,
                 source_origin_kind: |core|::SourceRegisterOriginKind::InstructionOrAbiTransport,
-                source_instruction_id: inst_id,
+                source_instruction_id: instruction_id,
                 source_byte_offset: 0u32,
-                destination_slot_id: dst_slot
+                destination_slot_id: destination_slot
             };
             memory[index] = |core|::MemoryAccessRecord {
-                instruction_id: inst_id,
+                instruction_id: instruction_id,
                 is_address_local: true,
-                local_slot_id: src_slot
+                local_slot_id: source_slot
             };
             init_unbounded_descriptor_case(bindings, memory, index + 1u64)
         }
@@ -364,13 +364,13 @@ public machine test_direct_descriptor_plan_unbounded_300_bindings_and_twins()
         source_byte_offset: 0u32,
         destination_slot_id: 9001u32
     };
-    let shared_src_plan: |core|::DirectDescriptorPlanResult = |core|::plan_direct_descriptor_stores(
+    let shared_source_plan: |core|::DirectDescriptorPlanResult = |core|::plan_direct_descriptor_stores(
         @bindings[..],
         @memory[0u64..300u64],
         @mutable scratch[..],
         @mutable self_noops[..]
     );
-    assert_true(shared_src_plan.direct_allowed && shared_src_plan.stored_binding_count == 300u64);
+    assert_true(shared_source_plan.direct_allowed && shared_source_plan.stored_binding_count == 300u64);
     assert_true(!self_noops[299u64]);
 
     // Negative twin: binding 299 also reads slot of self-noop binding 0 (first_reader == owner_index
@@ -393,13 +393,13 @@ public machine test_direct_descriptor_plan_unbounded_300_bindings_and_twins()
     // Negative twin: binding 299 writes to slot read by binding 0 -> conflict rejects direct stores.
     bindings[299u64] = saved_299;
     bindings[299u64].destination_slot_id = bindings[0u64].destination_slot_id;
-    let dst_conflict: |core|::DirectDescriptorPlanResult = |core|::plan_direct_descriptor_stores(
+    let destination_conflict: |core|::DirectDescriptorPlanResult = |core|::plan_direct_descriptor_stores(
         @bindings[..],
         @memory[0u64..300u64],
         @mutable scratch[..],
         @mutable self_noops[..]
     );
-    assert_true(!dst_conflict.direct_allowed);
+    assert_true(!destination_conflict.direct_allowed);
     bindings[299u64] = saved_299;
 
     // Negative twin: ambiguous second AddressLocal record for binding 299's instruction -> rejects.

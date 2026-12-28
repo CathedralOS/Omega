@@ -1,6 +1,6 @@
 // Lowering for `PackedIntegerUnaryOperation` to WebAssembly `0xFD` SIMD instructions.
 
-use super::helpers::*;
+use super::sequence_emitters::*;
 use super::*;
 
 /// Emits Wasm `0xFD` instructions for `PackedIntegerUnaryOperation`.
@@ -8,15 +8,15 @@ use super::*;
 pub fn emit_packed_integer_unary(
     alloc: &mut impl SimdScratchAlloc,
     operation: PackedIntegerUnaryOperation,
-    src_ptr: u32,
-    dst_ptr: u32,
-    out: &mut Vec<Instruction>,
+    source_pointer: u32,
+    destination_pointer: u32,
+    output_instructions: &mut Vec<Instruction>,
 ) {
     match operation {
         PackedIntegerUnaryOperation::ShiftRightArithmeticI16x8 { count } => {
-            out.extend([
-                Instruction::LocalGet(dst_ptr),
-                Instruction::LocalGet(src_ptr),
+            output_instructions.extend([
+                Instruction::LocalGet(destination_pointer),
+                Instruction::LocalGet(source_pointer),
                 v128_load(0),
                 Instruction::I32Const(i32::from(count)),
                 simd_op(SUBOP_I16X8_SHR_S),
@@ -24,9 +24,9 @@ pub fn emit_packed_integer_unary(
             ]);
         }
         PackedIntegerUnaryOperation::WidenU8x8ToI16x8 => {
-            out.extend([
-                Instruction::LocalGet(dst_ptr),
-                Instruction::LocalGet(src_ptr),
+            output_instructions.extend([
+                Instruction::LocalGet(destination_pointer),
+                Instruction::LocalGet(source_pointer),
                 v128_load64_zero(0),
                 simd_op(SUBOP_I16X8_EXTEND_LOW_I8X16_U),
                 v128_store(0),
@@ -34,9 +34,9 @@ pub fn emit_packed_integer_unary(
         }
         PackedIntegerUnaryOperation::NarrowI16x8ToU8x8Saturating => {
             let vector_local = alloc.alloc_local(ValType::V128);
-            out.extend([
-                Instruction::LocalGet(dst_ptr),
-                Instruction::LocalGet(src_ptr),
+            output_instructions.extend([
+                Instruction::LocalGet(destination_pointer),
+                Instruction::LocalGet(source_pointer),
                 v128_load(0),
                 Instruction::LocalTee(vector_local),
                 Instruction::LocalGet(vector_local),
@@ -45,9 +45,9 @@ pub fn emit_packed_integer_unary(
             ]);
         }
         PackedIntegerUnaryOperation::WidenU8x4ToI16x8 => {
-            out.extend([
-                Instruction::LocalGet(dst_ptr),
-                Instruction::LocalGet(src_ptr),
+            output_instructions.extend([
+                Instruction::LocalGet(destination_pointer),
+                Instruction::LocalGet(source_pointer),
                 v128_load32_zero(0),
                 simd_op(SUBOP_I16X8_EXTEND_LOW_I8X16_U),
                 v128_store(0),
@@ -55,9 +55,9 @@ pub fn emit_packed_integer_unary(
         }
         PackedIntegerUnaryOperation::NarrowI16x8ToU8x4Saturating => {
             let vector_local = alloc.alloc_local(ValType::V128);
-            out.extend([
-                Instruction::LocalGet(dst_ptr),
-                Instruction::LocalGet(src_ptr),
+            output_instructions.extend([
+                Instruction::LocalGet(destination_pointer),
+                Instruction::LocalGet(source_pointer),
                 v128_load(0),
                 Instruction::LocalTee(vector_local),
                 Instruction::LocalGet(vector_local),
@@ -66,26 +66,26 @@ pub fn emit_packed_integer_unary(
             ]);
         }
         PackedIntegerUnaryOperation::LoadI16x4ZeroExtend => {
-            out.extend([
-                Instruction::LocalGet(dst_ptr),
-                Instruction::LocalGet(src_ptr),
+            output_instructions.extend([
+                Instruction::LocalGet(destination_pointer),
+                Instruction::LocalGet(source_pointer),
                 v128_load64_zero(0),
                 v128_store(0),
             ]);
         }
         PackedIntegerUnaryOperation::AbsI16x8 => {
-            out.extend([
-                Instruction::LocalGet(dst_ptr),
-                Instruction::LocalGet(src_ptr),
+            output_instructions.extend([
+                Instruction::LocalGet(destination_pointer),
+                Instruction::LocalGet(source_pointer),
                 v128_load(0),
                 simd_op(SUBOP_I16X8_ABS),
                 v128_store(0),
             ]);
         }
         PackedIntegerUnaryOperation::ShiftRightArithmeticI32x4 { count } => {
-            out.extend([
-                Instruction::LocalGet(dst_ptr),
-                Instruction::LocalGet(src_ptr),
+            output_instructions.extend([
+                Instruction::LocalGet(destination_pointer),
+                Instruction::LocalGet(source_pointer),
                 v128_load(0),
                 Instruction::I32Const(i32::from(count)),
                 simd_op(SUBOP_I32X4_SHR_S),
@@ -99,18 +99,18 @@ pub fn emit_packed_integer_unary(
             } else {
                 v128_load(0)
             };
-            out.extend([
-                Instruction::LocalGet(dst_ptr),
-                Instruction::LocalGet(src_ptr),
+            output_instructions.extend([
+                Instruction::LocalGet(destination_pointer),
+                Instruction::LocalGet(source_pointer),
                 load_op,
                 simd_op(SUBOP_I32X4_EXTEND_LOW_I16X8_S),
                 v128_store(0),
             ]);
         }
         PackedIntegerUnaryOperation::WidenHighI16x8ToI32x4 => {
-            out.extend([
-                Instruction::LocalGet(dst_ptr),
-                Instruction::LocalGet(src_ptr),
+            output_instructions.extend([
+                Instruction::LocalGet(destination_pointer),
+                Instruction::LocalGet(source_pointer),
                 v128_load(0),
                 simd_op(SUBOP_I32X4_EXTEND_HIGH_I16X8_S),
                 v128_store(0),
@@ -118,9 +118,9 @@ pub fn emit_packed_integer_unary(
         }
         PackedIntegerUnaryOperation::NarrowI32x4ToI16x4Saturating => {
             let vector_local = alloc.alloc_local(ValType::V128);
-            out.extend([
-                Instruction::LocalGet(dst_ptr),
-                Instruction::LocalGet(src_ptr),
+            output_instructions.extend([
+                Instruction::LocalGet(destination_pointer),
+                Instruction::LocalGet(source_pointer),
                 v128_load(0),
                 Instruction::LocalTee(vector_local),
                 Instruction::LocalGet(vector_local),
@@ -130,9 +130,9 @@ pub fn emit_packed_integer_unary(
         }
         PackedIntegerUnaryOperation::WidenDupU8x4ToI16x8 => {
             let vector_local = alloc.alloc_local(ValType::V128);
-            out.extend([
-                Instruction::LocalGet(dst_ptr),
-                Instruction::LocalGet(src_ptr),
+            output_instructions.extend([
+                Instruction::LocalGet(destination_pointer),
+                Instruction::LocalGet(source_pointer),
                 v128_load32_zero(0),
                 simd_op(SUBOP_I16X8_EXTEND_LOW_I8X16_U),
                 Instruction::LocalTee(vector_local),
@@ -143,17 +143,17 @@ pub fn emit_packed_integer_unary(
         }
         PackedIntegerUnaryOperation::RoundingShiftRightArithmeticI32x4 { count } => {
             if count == 0 {
-                out.extend([
-                    Instruction::LocalGet(dst_ptr),
-                    Instruction::LocalGet(src_ptr),
+                output_instructions.extend([
+                    Instruction::LocalGet(destination_pointer),
+                    Instruction::LocalGet(source_pointer),
                     v128_load(0),
                     v128_store(0),
                 ]);
             } else {
                 let vector_local = alloc.alloc_local(ValType::V128);
-                out.extend([
-                    Instruction::LocalGet(dst_ptr),
-                    Instruction::LocalGet(src_ptr),
+                output_instructions.extend([
+                    Instruction::LocalGet(destination_pointer),
+                    Instruction::LocalGet(source_pointer),
                     v128_load(0),
                     Instruction::LocalTee(vector_local),
                     Instruction::I32Const(i32::from(count)),
@@ -169,21 +169,21 @@ pub fn emit_packed_integer_unary(
             }
         }
         PackedIntegerUnaryOperation::MovemaskU8x16 => {
-            out.extend([
-                Instruction::LocalGet(dst_ptr),
-                Instruction::LocalGet(src_ptr),
+            output_instructions.extend([
+                Instruction::LocalGet(destination_pointer),
+                Instruction::LocalGet(source_pointer),
                 v128_load(0),
                 simd_op(SUBOP_I8X16_BITMASK),
                 Instruction::I32Store(MemArg::new(1, 0)),
             ]);
         }
         PackedIntegerUnaryOperation::MovemaskU8x32 => {
-            out.extend([
-                Instruction::LocalGet(dst_ptr),
-                Instruction::LocalGet(src_ptr),
+            output_instructions.extend([
+                Instruction::LocalGet(destination_pointer),
+                Instruction::LocalGet(source_pointer),
                 v128_load(0),
                 simd_op(SUBOP_I8X16_BITMASK),
-                Instruction::LocalGet(src_ptr),
+                Instruction::LocalGet(source_pointer),
                 v128_load(16),
                 simd_op(SUBOP_I8X16_BITMASK),
                 Instruction::I32Const(16),
@@ -193,18 +193,18 @@ pub fn emit_packed_integer_unary(
             ]);
         }
         PackedIntegerUnaryOperation::MovemaskU32x4 => {
-            out.extend([
-                Instruction::LocalGet(dst_ptr),
-                Instruction::LocalGet(src_ptr),
+            output_instructions.extend([
+                Instruction::LocalGet(destination_pointer),
+                Instruction::LocalGet(source_pointer),
                 v128_load(0),
                 simd_op(SUBOP_I32X4_BITMASK),
                 Instruction::I32Store(MemArg::new(1, 0)),
             ]);
         }
         PackedIntegerUnaryOperation::MovemaskU64x2 => {
-            out.extend([
-                Instruction::LocalGet(dst_ptr),
-                Instruction::LocalGet(src_ptr),
+            output_instructions.extend([
+                Instruction::LocalGet(destination_pointer),
+                Instruction::LocalGet(source_pointer),
                 v128_load(0),
                 simd_op(SUBOP_I64X2_BITMASK),
                 Instruction::I32Store(MemArg::new(1, 0)),
@@ -212,9 +212,9 @@ pub fn emit_packed_integer_unary(
         }
         PackedIntegerUnaryOperation::ShiftLeftU32x4 { count }
         | PackedIntegerUnaryOperation::ShiftLeftI32x4 { count } => {
-            out.extend([
-                Instruction::LocalGet(dst_ptr),
-                Instruction::LocalGet(src_ptr),
+            output_instructions.extend([
+                Instruction::LocalGet(destination_pointer),
+                Instruction::LocalGet(source_pointer),
                 v128_load(0),
                 Instruction::I32Const(i32::from(count)),
                 simd_op(SUBOP_I32X4_SHL),
@@ -223,9 +223,9 @@ pub fn emit_packed_integer_unary(
         }
         PackedIntegerUnaryOperation::ShiftRightLogicalU32x4 { count }
         | PackedIntegerUnaryOperation::ShiftRightLogicalI32x4 { count } => {
-            out.extend([
-                Instruction::LocalGet(dst_ptr),
-                Instruction::LocalGet(src_ptr),
+            output_instructions.extend([
+                Instruction::LocalGet(destination_pointer),
+                Instruction::LocalGet(source_pointer),
                 v128_load(0),
                 Instruction::I32Const(i32::from(count)),
                 simd_op(SUBOP_I32X4_SHR_U),
@@ -237,8 +237,8 @@ pub fn emit_packed_integer_unary(
         } => {
             let shifted = alloc.alloc_local(ValType::V128);
             if count == 0 {
-                out.extend([
-                    Instruction::LocalGet(src_ptr),
+                output_instructions.extend([
+                    Instruction::LocalGet(source_pointer),
                     v128_load(0),
                     Instruction::I32Const(255),
                     simd_op(SUBOP_I16X8_SPLAT),
@@ -246,8 +246,8 @@ pub fn emit_packed_integer_unary(
                     Instruction::LocalSet(shifted),
                 ]);
             } else {
-                out.extend([
-                    Instruction::LocalGet(src_ptr),
+                output_instructions.extend([
+                    Instruction::LocalGet(source_pointer),
                     v128_load(0),
                     Instruction::I32Const(1i32 << (count - 1)),
                     simd_op(SUBOP_I16X8_SPLAT),
@@ -257,8 +257,8 @@ pub fn emit_packed_integer_unary(
                     Instruction::LocalSet(shifted),
                 ]);
             }
-            out.extend([
-                Instruction::LocalGet(dst_ptr),
+            output_instructions.extend([
+                Instruction::LocalGet(destination_pointer),
                 Instruction::LocalGet(shifted),
                 Instruction::LocalGet(shifted),
                 simd_op(SUBOP_I8X16_NARROW_I16X8_U),
@@ -279,9 +279,9 @@ pub fn emit_packed_integer_unary(
         | PackedIntegerUnaryOperation::CastI32x4ToU32x4
         | PackedIntegerUnaryOperation::CastU64x2ToU8x16
         | PackedIntegerUnaryOperation::CastU8x16ToU64x2 => {
-            out.extend([
-                Instruction::LocalGet(dst_ptr),
-                Instruction::LocalGet(src_ptr),
+            output_instructions.extend([
+                Instruction::LocalGet(destination_pointer),
+                Instruction::LocalGet(source_pointer),
                 v128_load(0),
                 v128_store(0),
             ]);
@@ -291,14 +291,14 @@ pub fn emit_packed_integer_unary(
         } => {
             let shifted = alloc.alloc_local(ValType::V128);
             if count == 0 {
-                out.extend([
-                    Instruction::LocalGet(src_ptr),
+                output_instructions.extend([
+                    Instruction::LocalGet(source_pointer),
                     v128_load(0),
                     Instruction::LocalSet(shifted),
                 ]);
             } else {
-                out.extend([
-                    Instruction::LocalGet(src_ptr),
+                output_instructions.extend([
+                    Instruction::LocalGet(source_pointer),
                     v128_load(0),
                     v128_const([0; 16]),
                     simd_op(SUBOP_I16X8_MAX_S),
@@ -310,8 +310,8 @@ pub fn emit_packed_integer_unary(
                     Instruction::LocalSet(shifted),
                 ]);
             }
-            out.extend([
-                Instruction::LocalGet(dst_ptr),
+            output_instructions.extend([
+                Instruction::LocalGet(destination_pointer),
                 Instruction::LocalGet(shifted),
                 Instruction::LocalGet(shifted),
                 simd_op(SUBOP_I8X16_NARROW_I16X8_U),
@@ -331,13 +331,19 @@ pub fn emit_packed_integer_unary(
         | PackedIntegerUnaryOperation::ReduceMaxI32x4
         | PackedIntegerUnaryOperation::ReduceMinU32x4
         | PackedIntegerUnaryOperation::ReduceMaxU32x4 => {
-            emit_reduce_int_wasm(alloc, operation, src_ptr, dst_ptr, out);
+            emit_reduce_int_wasm(
+                alloc,
+                operation,
+                source_pointer,
+                destination_pointer,
+                output_instructions,
+            );
         }
         PackedIntegerUnaryOperation::ShiftRightArithmeticI16x16 { count } => {
             for byte_offset in [0u64, 16u64] {
-                out.extend([
-                    Instruction::LocalGet(dst_ptr),
-                    Instruction::LocalGet(src_ptr),
+                output_instructions.extend([
+                    Instruction::LocalGet(destination_pointer),
+                    Instruction::LocalGet(source_pointer),
                     v128_load(byte_offset),
                     Instruction::I32Const(i32::from(count)),
                     simd_op(SUBOP_I16X8_SHR_S),
@@ -347,9 +353,9 @@ pub fn emit_packed_integer_unary(
         }
         PackedIntegerUnaryOperation::ShiftRightArithmeticI32x8 { count } => {
             for byte_offset in [0u64, 16u64] {
-                out.extend([
-                    Instruction::LocalGet(dst_ptr),
-                    Instruction::LocalGet(src_ptr),
+                output_instructions.extend([
+                    Instruction::LocalGet(destination_pointer),
+                    Instruction::LocalGet(source_pointer),
                     v128_load(byte_offset),
                     Instruction::I32Const(i32::from(count)),
                     simd_op(SUBOP_I32X4_SHR_S),
@@ -359,9 +365,9 @@ pub fn emit_packed_integer_unary(
         }
         PackedIntegerUnaryOperation::ShiftRightLogicalI32x8 { count } => {
             for byte_offset in [0u64, 16u64] {
-                out.extend([
-                    Instruction::LocalGet(dst_ptr),
-                    Instruction::LocalGet(src_ptr),
+                output_instructions.extend([
+                    Instruction::LocalGet(destination_pointer),
+                    Instruction::LocalGet(source_pointer),
                     v128_load(byte_offset),
                     Instruction::I32Const(i32::from(count)),
                     simd_op(SUBOP_I32X4_SHR_U),
@@ -376,9 +382,9 @@ pub fn emit_packed_integer_unary(
         | PackedIntegerUnaryOperation::BitcastI16x16ToU8x32
         | PackedIntegerUnaryOperation::BitcastU8x32ToI16x16 => {
             for byte_offset in [0u64, 16u64] {
-                out.extend([
-                    Instruction::LocalGet(dst_ptr),
-                    Instruction::LocalGet(src_ptr),
+                output_instructions.extend([
+                    Instruction::LocalGet(destination_pointer),
+                    Instruction::LocalGet(source_pointer),
                     v128_load(byte_offset),
                     v128_store(byte_offset),
                 ]);
@@ -386,9 +392,9 @@ pub fn emit_packed_integer_unary(
         }
         PackedIntegerUnaryOperation::ShiftLeftI16x16 { count } => {
             for byte_offset in [0u64, 16u64] {
-                out.extend([
-                    Instruction::LocalGet(dst_ptr),
-                    Instruction::LocalGet(src_ptr),
+                output_instructions.extend([
+                    Instruction::LocalGet(destination_pointer),
+                    Instruction::LocalGet(source_pointer),
                     v128_load(byte_offset),
                     Instruction::I32Const(i32::from(count)),
                     simd_op(SUBOP_I16X8_SHL),
@@ -398,9 +404,9 @@ pub fn emit_packed_integer_unary(
         }
         PackedIntegerUnaryOperation::ShiftRightLogicalI16x16 { count } => {
             for byte_offset in [0u64, 16u64] {
-                out.extend([
-                    Instruction::LocalGet(dst_ptr),
-                    Instruction::LocalGet(src_ptr),
+                output_instructions.extend([
+                    Instruction::LocalGet(destination_pointer),
+                    Instruction::LocalGet(source_pointer),
                     v128_load(byte_offset),
                     Instruction::I32Const(i32::from(count)),
                     simd_op(SUBOP_I16X8_SHR_U),
@@ -410,9 +416,9 @@ pub fn emit_packed_integer_unary(
         }
         PackedIntegerUnaryOperation::WidenLowInLanesU8x32ToI16x16 => {
             for byte_offset in [0u64, 16u64] {
-                out.extend([
-                    Instruction::LocalGet(dst_ptr),
-                    Instruction::LocalGet(src_ptr),
+                output_instructions.extend([
+                    Instruction::LocalGet(destination_pointer),
+                    Instruction::LocalGet(source_pointer),
                     v128_load(byte_offset),
                     simd_op(SUBOP_I16X8_EXTEND_LOW_I8X16_U),
                     v128_store(byte_offset),
@@ -421,9 +427,9 @@ pub fn emit_packed_integer_unary(
         }
         PackedIntegerUnaryOperation::WidenHighInLanesU8x32ToI16x16 => {
             for byte_offset in [0u64, 16u64] {
-                out.extend([
-                    Instruction::LocalGet(dst_ptr),
-                    Instruction::LocalGet(src_ptr),
+                output_instructions.extend([
+                    Instruction::LocalGet(destination_pointer),
+                    Instruction::LocalGet(source_pointer),
                     v128_load(byte_offset),
                     simd_op(SUBOP_I16X8_EXTEND_HIGH_I8X16_U),
                     v128_store(byte_offset),
@@ -433,9 +439,9 @@ pub fn emit_packed_integer_unary(
         PackedIntegerUnaryOperation::LowHalfU8x32
         | PackedIntegerUnaryOperation::LowHalfI16x16
         | PackedIntegerUnaryOperation::LowHalfI32x8 => {
-            out.extend([
-                Instruction::LocalGet(dst_ptr),
-                Instruction::LocalGet(src_ptr),
+            output_instructions.extend([
+                Instruction::LocalGet(destination_pointer),
+                Instruction::LocalGet(source_pointer),
                 v128_load(0),
                 v128_store(0),
             ]);
@@ -443,51 +449,51 @@ pub fn emit_packed_integer_unary(
         PackedIntegerUnaryOperation::HighHalfU8x32
         | PackedIntegerUnaryOperation::HighHalfI16x16
         | PackedIntegerUnaryOperation::HighHalfI32x8 => {
-            out.extend([
-                Instruction::LocalGet(dst_ptr),
-                Instruction::LocalGet(src_ptr),
+            output_instructions.extend([
+                Instruction::LocalGet(destination_pointer),
+                Instruction::LocalGet(source_pointer),
                 v128_load(16),
                 v128_store(0),
             ]);
         }
         PackedIntegerUnaryOperation::WidenU8x16ToI16x16 => {
-            out.extend([
-                Instruction::LocalGet(dst_ptr),
-                Instruction::LocalGet(src_ptr),
+            output_instructions.extend([
+                Instruction::LocalGet(destination_pointer),
+                Instruction::LocalGet(source_pointer),
                 v128_load(0),
                 simd_op(SUBOP_I16X8_EXTEND_LOW_I8X16_U),
                 v128_store(0),
-                Instruction::LocalGet(dst_ptr),
-                Instruction::LocalGet(src_ptr),
+                Instruction::LocalGet(destination_pointer),
+                Instruction::LocalGet(source_pointer),
                 v128_load(0),
                 simd_op(SUBOP_I16X8_EXTEND_HIGH_I8X16_U),
                 v128_store(16),
             ]);
         }
         PackedIntegerUnaryOperation::WidenI16x8ToI32x8 => {
-            out.extend([
-                Instruction::LocalGet(dst_ptr),
-                Instruction::LocalGet(src_ptr),
+            output_instructions.extend([
+                Instruction::LocalGet(destination_pointer),
+                Instruction::LocalGet(source_pointer),
                 v128_load(0),
                 simd_op(SUBOP_I32X4_EXTEND_LOW_I16X8_S),
                 v128_store(0),
-                Instruction::LocalGet(dst_ptr),
-                Instruction::LocalGet(src_ptr),
+                Instruction::LocalGet(destination_pointer),
+                Instruction::LocalGet(source_pointer),
                 v128_load(0),
                 simd_op(SUBOP_I32X4_EXTEND_HIGH_I16X8_S),
                 v128_store(16),
             ]);
         }
         PackedIntegerUnaryOperation::WidenU8x8ToI32x8 => {
-            out.extend([
-                Instruction::LocalGet(dst_ptr),
-                Instruction::LocalGet(src_ptr),
+            output_instructions.extend([
+                Instruction::LocalGet(destination_pointer),
+                Instruction::LocalGet(source_pointer),
                 v128_load64_zero(0),
                 simd_op(SUBOP_I16X8_EXTEND_LOW_I8X16_U),
                 simd_op(SUBOP_I32X4_EXTEND_LOW_I16X8_U),
                 v128_store(0),
-                Instruction::LocalGet(dst_ptr),
-                Instruction::LocalGet(src_ptr),
+                Instruction::LocalGet(destination_pointer),
+                Instruction::LocalGet(source_pointer),
                 v128_load64_zero(0),
                 simd_op(SUBOP_I16X8_EXTEND_LOW_I8X16_U),
                 simd_op(SUBOP_I32X4_EXTEND_HIGH_I16X8_U),
@@ -495,24 +501,49 @@ pub fn emit_packed_integer_unary(
             ]);
         }
         PackedIntegerUnaryOperation::Deinterleave3U8x16 => {
-            emit_deinterleave3_u8x16(alloc, src_ptr, dst_ptr, out);
+            emit_deinterleave3_u8x16(
+                alloc,
+                source_pointer,
+                destination_pointer,
+                output_instructions,
+            );
         }
         PackedIntegerUnaryOperation::Interleave3U8x16 => {
-            emit_interleave3_u8x16(alloc, src_ptr, dst_ptr, out);
+            emit_interleave3_u8x16(
+                alloc,
+                source_pointer,
+                destination_pointer,
+                output_instructions,
+            );
         }
         PackedIntegerUnaryOperation::Deinterleave4U8x16 => {
-            emit_deinterleave4_u8x16(alloc, src_ptr, dst_ptr, out);
+            emit_deinterleave4_u8x16(
+                alloc,
+                source_pointer,
+                destination_pointer,
+                output_instructions,
+            );
         }
         PackedIntegerUnaryOperation::Interleave4U8x16 => {
-            emit_interleave4_u8x16(alloc, src_ptr, dst_ptr, out);
+            emit_interleave4_u8x16(
+                alloc,
+                source_pointer,
+                destination_pointer,
+                output_instructions,
+            );
         }
         PackedIntegerUnaryOperation::Interleave4U8x8 => {
-            emit_interleave4_u8x8(alloc, src_ptr, dst_ptr, out);
+            emit_interleave4_u8x8(
+                alloc,
+                source_pointer,
+                destination_pointer,
+                output_instructions,
+            );
         }
         PackedIntegerUnaryOperation::ShiftLeftI16x8 { count } => {
-            out.extend([
-                Instruction::LocalGet(dst_ptr),
-                Instruction::LocalGet(src_ptr),
+            output_instructions.extend([
+                Instruction::LocalGet(destination_pointer),
+                Instruction::LocalGet(source_pointer),
                 v128_load(0),
                 Instruction::I32Const(i32::from(count)),
                 simd_op(SUBOP_I16X8_SHL),
@@ -520,9 +551,9 @@ pub fn emit_packed_integer_unary(
             ]);
         }
         PackedIntegerUnaryOperation::ShiftRightLogicalI16x8 { count } => {
-            out.extend([
-                Instruction::LocalGet(dst_ptr),
-                Instruction::LocalGet(src_ptr),
+            output_instructions.extend([
+                Instruction::LocalGet(destination_pointer),
+                Instruction::LocalGet(source_pointer),
                 v128_load(0),
                 Instruction::I32Const(i32::from(count)),
                 simd_op(SUBOP_I16X8_SHR_U),
@@ -530,9 +561,9 @@ pub fn emit_packed_integer_unary(
             ]);
         }
         PackedIntegerUnaryOperation::ShiftLeftU64x2 { count } => {
-            out.extend([
-                Instruction::LocalGet(dst_ptr),
-                Instruction::LocalGet(src_ptr),
+            output_instructions.extend([
+                Instruction::LocalGet(destination_pointer),
+                Instruction::LocalGet(source_pointer),
                 v128_load(0),
                 Instruction::I32Const(i32::from(count)),
                 simd_op(SUBOP_I64X2_SHL),
@@ -540,9 +571,9 @@ pub fn emit_packed_integer_unary(
             ]);
         }
         PackedIntegerUnaryOperation::ShiftRightLogicalU64x2 { count } => {
-            out.extend([
-                Instruction::LocalGet(dst_ptr),
-                Instruction::LocalGet(src_ptr),
+            output_instructions.extend([
+                Instruction::LocalGet(destination_pointer),
+                Instruction::LocalGet(source_pointer),
                 v128_load(0),
                 Instruction::I32Const(i32::from(count)),
                 simd_op(SUBOP_I64X2_SHR_U),
@@ -551,9 +582,9 @@ pub fn emit_packed_integer_unary(
         }
         PackedIntegerUnaryOperation::AbsI8x32 => {
             for offset in [0, 16] {
-                out.extend([
-                    Instruction::LocalGet(dst_ptr),
-                    Instruction::LocalGet(src_ptr),
+                output_instructions.extend([
+                    Instruction::LocalGet(destination_pointer),
+                    Instruction::LocalGet(source_pointer),
                     v128_load(offset),
                     simd_op(SUBOP_I8X16_ABS),
                     v128_store(offset),
@@ -561,18 +592,18 @@ pub fn emit_packed_integer_unary(
             }
         }
         PackedIntegerUnaryOperation::AbsI8x16 => {
-            out.extend([
-                Instruction::LocalGet(dst_ptr),
-                Instruction::LocalGet(src_ptr),
+            output_instructions.extend([
+                Instruction::LocalGet(destination_pointer),
+                Instruction::LocalGet(source_pointer),
                 v128_load(0),
                 simd_op(SUBOP_I8X16_ABS),
                 v128_store(0),
             ]);
         }
         PackedIntegerUnaryOperation::AbsI32x4 => {
-            out.extend([
-                Instruction::LocalGet(dst_ptr),
-                Instruction::LocalGet(src_ptr),
+            output_instructions.extend([
+                Instruction::LocalGet(destination_pointer),
+                Instruction::LocalGet(source_pointer),
                 v128_load(0),
                 simd_op(SUBOP_I32X4_ABS),
                 v128_store(0),
@@ -587,9 +618,9 @@ pub fn emit_packed_integer_unary(
                     16
                 }
             });
-            out.extend([
-                Instruction::LocalGet(dst_ptr),
-                Instruction::LocalGet(src_ptr),
+            output_instructions.extend([
+                Instruction::LocalGet(destination_pointer),
+                Instruction::LocalGet(source_pointer),
                 v128_load(0),
                 v128_const([0; 16]),
                 i8x16_shuffle(mask),
@@ -605,9 +636,9 @@ pub fn emit_packed_integer_unary(
                     16
                 }
             });
-            out.extend([
-                Instruction::LocalGet(dst_ptr),
-                Instruction::LocalGet(src_ptr),
+            output_instructions.extend([
+                Instruction::LocalGet(destination_pointer),
+                Instruction::LocalGet(source_pointer),
                 v128_load(0),
                 v128_const([0; 16]),
                 i8x16_shuffle(mask),
@@ -615,7 +646,13 @@ pub fn emit_packed_integer_unary(
             ]);
         }
         PackedIntegerUnaryOperation::ShuffleU32x4 { control } => {
-            emit_shuffle_4x32(alloc, control, src_ptr, dst_ptr, out);
+            emit_shuffle_4x32(
+                alloc,
+                control,
+                source_pointer,
+                destination_pointer,
+                output_instructions,
+            );
         }
     }
 }

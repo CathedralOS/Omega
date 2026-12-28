@@ -1,7 +1,7 @@
 // Scalar facts shared by every runtime value of an e-class.
-use graph/enode.omg as en;
+use graph/enode.omg;
 
-use graph/egraph_store.omg as eg;
+use graph/egraph_store.omg;
 public data KnownBits [copy] {
     known_zeros: u64;
     known_ones: u64;
@@ -138,30 +138,30 @@ machine is_low_projection(
     kind: u8,
     width: u64
 ) -> bool8 {
-    kind == |en|::ENODE_AND_MASK || (kind == |en|::ENODE_ZEXT && (width == 8u64 || width == 16u64 || width == 32u64))
+    kind == |enode|::ENODE_AND_MASK || (kind == |enode|::ENODE_ZEXT && (width == 8u64 || width == 16u64 || width == 32u64))
 }
 
 public machine transfer(
-    node: |en|::ENode,
+    node: |enode|::ENode,
     left: KnownBits,
     right: KnownBits
 ) -> KnownBits {
     let sa: KnownBits = sanitize(left);
     let sb: KnownBits = sanitize(right);
     let outcome: KnownBits = match {
-        node.kind == |en|::ENODE_CONST -> constant(node.imm),
-        node.kind == |en|::ENODE_ADD -> add(sa, sb),
-        node.kind == |en|::ENODE_ADD_IMM -> add(sa, constant(node.imm)),
-        node.kind == |en|::ENODE_AND -> binary_op(|en|::SALU_AND, sa, sb),
-        node.kind == |en|::ENODE_OR -> binary_op(|en|::SALU_OR, sa, sb),
-        node.kind == |en|::ENODE_XOR -> binary_op(|en|::SALU_XOR, sa, sb),
-        node.kind == |en|::ENODE_NOT -> KnownBits { known_zeros: sa.known_ones, known_ones: sa.known_zeros },
-        node.kind == |en|::ENODE_SHL_IMM && node.imm < 64u64 -> shifted(sa, |en|::SHIFT_LEFT, node.imm),
-        node.kind == |en|::ENODE_SHR_S_IMM && node.imm < 64u64 -> shifted(sa, |en|::SHIFT_RIGHT_S, node.imm),
-        node.kind == |en|::ENODE_SHR_U_IMM && node.imm < 64u64 -> shifted(sa, |en|::SHIFT_RIGHT_U, node.imm),
-        node.kind == |en|::ENODE_ADD_SHIFTED_LEFT && node.imm >= 1u64 && node.imm <= 63u64 -> add(sa, shifted(sb, |en|::SHIFT_LEFT, node.imm)),
-        node.kind == |en|::ENODE_SHIFTED_ALU && node.imm >= 1u64 && node.imm <= 63u64 -> binary_op(node.aux, sa, shifted(sb, node.aux2, node.imm)),
-        node.kind == |en|::ENODE_EXTRACT_BITS && node.aux >= 1u8 && node.aux <= 63u8 && node.aux2 >= 1u8 && node.aux2 <= 63u8 && (node.aux as u64) + (node.aux2 as u64) <= 64u64 -> {
+        node.kind == |enode|::ENODE_CONST -> constant(node.imm),
+        node.kind == |enode|::ENODE_ADD -> add(sa, sb),
+        node.kind == |enode|::ENODE_ADD_IMM -> add(sa, constant(node.imm)),
+        node.kind == |enode|::ENODE_AND -> binary_op(|enode|::SALU_AND, sa, sb),
+        node.kind == |enode|::ENODE_OR -> binary_op(|enode|::SALU_OR, sa, sb),
+        node.kind == |enode|::ENODE_XOR -> binary_op(|enode|::SALU_XOR, sa, sb),
+        node.kind == |enode|::ENODE_NOT -> KnownBits { known_zeros: sa.known_ones, known_ones: sa.known_zeros },
+        node.kind == |enode|::ENODE_SHL_IMM && node.imm < 64u64 -> shifted(sa, |enode|::SHIFT_LEFT, node.imm),
+        node.kind == |enode|::ENODE_SHR_S_IMM && node.imm < 64u64 -> shifted(sa, |enode|::SHIFT_RIGHT_S, node.imm),
+        node.kind == |enode|::ENODE_SHR_U_IMM && node.imm < 64u64 -> shifted(sa, |enode|::SHIFT_RIGHT_U, node.imm),
+        node.kind == |enode|::ENODE_ADD_SHIFTED_LEFT && node.imm >= 1u64 && node.imm <= 63u64 -> add(sa, shifted(sb, |enode|::SHIFT_LEFT, node.imm)),
+        node.kind == |enode|::ENODE_SHIFTED_ALU && node.imm >= 1u64 && node.imm <= 63u64 -> binary_op(node.aux, sa, shifted(sb, node.aux2, node.imm)),
+        node.kind == |enode|::ENODE_EXTRACT_BITS && node.aux >= 1u8 && node.aux <= 63u8 && node.aux2 >= 1u8 && node.aux2 <= 63u8 && (node.aux as u64) + (node.aux2 as u64) <= 64u64 -> {
             let shift_u64: u64 = node.aux as u64;
             let width_u64: u64 = node.aux2 as u64;
             let mask: u64 = ALL_BITS >>(64u64 - width_u64);
@@ -214,7 +214,7 @@ machine identity(
 }
 
 public machine rewrite(
-    node: |en|::ENode,
+    node: |enode|::ENode,
     left: KnownBits,
     right: KnownBits
 ) -> Rewrite {
@@ -223,7 +223,7 @@ public machine rewrite(
     let operation: u8 = node.kind;
     let unchanged: Rewrite = Rewrite { union_operand: false, operand: 0u64, offer_or: false };
     let outcome: Rewrite = match {
-        operation == |en|::ENODE_ADD || operation == |en|::ENODE_AND || operation == |en|::ENODE_OR || operation == |en|::ENODE_XOR -> {
+        operation == |enode|::ENODE_ADD || operation == |enode|::ENODE_AND || operation == |enode|::ENODE_OR || operation == |enode|::ENODE_XOR -> {
             match {
                 identity(operation, sa, sb) -> Rewrite { union_operand: true, operand: node.a, offer_or: false },
                 identity(operation, sb, sa) -> Rewrite { union_operand: true, operand: node.b, offer_or: false },
@@ -231,7 +231,7 @@ public machine rewrite(
                     Rewrite {
                         union_operand: false,
                         operand: 0u64,
-                        offer_or: (operation == |en|::ENODE_ADD || operation == |en|::ENODE_XOR) && (sa.known_zeros | sb.known_zeros) == ALL_BITS
+                        offer_or: (operation == |enode|::ENODE_ADD || operation == |enode|::ENODE_XOR) && (sa.known_zeros | sb.known_zeros) == ALL_BITS
                     }
             }
         },
@@ -251,7 +251,7 @@ machine facts_at(
     facts: @[KnownBits],
     id: u64
 ) -> KnownBits {
-    let root: u64 = |eg|::uf_find_const(parent, id);
+    let root: u64 = |egraph_store|::uf_find_const(parent, id);
     transition root < facts.length {
         true -> facts[root],
         _ -> unknown()
@@ -261,7 +261,7 @@ machine facts_at(
 machine scan_nodes(
     parent: @[u64],
     facts: @[KnownBits],
-    nodes: @[|en|::ENode],
+    nodes: @[|enode|::ENode],
     next: @[u64],
     id: u64,
     remaining: u64,
@@ -272,7 +272,7 @@ machine scan_nodes(
     let outcome: KnownBits = match remaining == 0u64 || id >= nodes.length || id >= next.length {
         true -> result,
         _ -> {
-            let count: |en|::ENode = nodes[id];
+            let count: |enode|::ENode = nodes[id];
             let bits: KnownBits = transfer(count, facts_at(parent, facts, count.a), facts_at(parent, facts, count.b));
             scan_nodes(
                 parent,
@@ -297,9 +297,9 @@ public machine analyze(
     parent: @[u64],
     topo: @[u64],
     head: @[u64],
-    nodes: @[|en|::ENode],
+    nodes: @[|enode|::ENode],
     next: @[u64],
-    ranges: @[|eg|::ValueRange],
+    ranges: @[|egraph_store|::ValueRange],
     facts: @mutable [KnownBits]
 ) {
     clear(facts, 0u64);
@@ -326,9 +326,9 @@ machine analyze_class(
     parent: @[u64],
     topo: @[u64],
     head: @[u64],
-    nodes: @[|en|::ENode],
+    nodes: @[|enode|::ENode],
     next: @[u64],
-    ranges: @[|eg|::ValueRange],
+    ranges: @[|egraph_store|::ValueRange],
     facts: @mutable [KnownBits],
     index: u64
 )
@@ -341,9 +341,9 @@ machine analyze_class(
             match count < head.length && count < ranges.length && count < facts.length {
                 true -> {
                     let total_count: u64 = head[count];
-                    match total_count < nodes.length && |en|::enode_reg_class(nodes[total_count].kind) == |en|::REG_FILE_GPR {
+                    match total_count < nodes.length && |enode|::enode_reg_class(nodes[total_count].kind) == |enode|::REG_FILE_GPR {
                         true -> {
-                            let range_value: |eg|::ValueRange = ranges[count];
+                            let range_value: |egraph_store|::ValueRange = ranges[count];
                             let seed: KnownBits = match range_value.has && range_value.min_v >= 0i64 && range_value.max_v >= range_value.min_v {
                                 true -> from_bounds(range_value.min_v as u64, range_value.max_v as u64),
                                 _ -> unknown()
@@ -375,14 +375,14 @@ public machine class_rewrite(
     facts: @[KnownBits],
     class_id: u64,
     already_constant: bool8,
-    node: |en|::ENode
+    node: |enode|::ENode
 ) -> ClassRewrite {
     let result: KnownBits = facts_at(parent, facts, class_id);
     let left: KnownBits = facts_at(parent, facts, node.a);
     let right: KnownBits = facts_at(parent, facts, node.b);
     ClassRewrite {
         identity: rewrite(node, left, right),
-        offer_constant: !already_constant && |en|::enode_reg_class(node.kind) == |en|::REG_FILE_GPR && (result.known_zeros | result.known_ones) == ALL_BITS
+        offer_constant: !already_constant && |enode|::enode_reg_class(node.kind) == |enode|::REG_FILE_GPR && (result.known_zeros | result.known_ones) == ALL_BITS
             && (result.known_zeros & result.known_ones) == 0u64,
         constant_value: result.known_ones
     }

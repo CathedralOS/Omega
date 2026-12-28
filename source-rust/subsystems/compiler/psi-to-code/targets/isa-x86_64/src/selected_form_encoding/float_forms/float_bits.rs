@@ -22,12 +22,12 @@ fn operands(
     } else {
         (destination, source)
     };
-    let float_reg = target_x86_64::X86VectorBank::Xmm
+    let float_register = target_x86_64::X86VectorBank::Xmm
         .encoding(physical, float)
         .filter(|&index| index < 16)
         .ok_or(Error::UnknownOrNonGpr64View(float))?;
     Ok((
-        float_reg,
+        float_register,
         resolve_registers(physical, &[bits])?[0],
         to_bits,
         wide,

@@ -34,18 +34,18 @@ machine copy_bytes_into_slice_loop(
     source: @[u8],
     position: u64,
     destination: @mutable [u8],
-    dst_base: u64
+    destination_base: u64
 )
     requires position <= source.length
-    requires dst_base <= destination.length
-    requires source.length <= destination.length - dst_base
+    requires destination_base <= destination.length
+    requires source.length <= destination.length - destination_base
     terminates by source.length - position
 {
     match (position >= source.length) {
         true -> {},
         false -> {
-            destination[dst_base + position] = source[position];
-            copy_bytes_into_slice_loop(source, position + 1u64, destination, dst_base)
+            destination[destination_base + position] = source[position];
+            copy_bytes_into_slice_loop(source, position + 1u64, destination, destination_base)
         }
     };
 }

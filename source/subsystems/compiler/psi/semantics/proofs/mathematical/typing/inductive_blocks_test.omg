@@ -1,16 +1,16 @@
 use typing/inferred_types.omg as types;
 use {psi_mathematical_term_arena}/core/syntax.omg;
-use {psi_mathematical_term_arena}/core/builder.omg as b;
-use proof_evidence/signature_and_proof_evidence.omg as spe;
+use {psi_mathematical_term_arena}/core/builder.omg;
+use proof_evidence/signature_and_proof_evidence.omg;
 use {psi_mathematical_integer_arithmetic}/integer_core_and_order.omg as ints;
 use {psi_mathematical_term_arena}/declarations/inductive_rules.omg as rules;
 use typing/inductive_blocks.omg as blocks;
 use {psi_mathematical_term_arena}/declarations/declaration_groups.omg as groups;
-use {psi_mathematical_term_arena}/core/levels.omg as lv;
-use {psi_mathematical_term_arena}/reduction/terms_and_whnf.omg as tw;
-use {psi_mathematical_term_arena}/reduction/remap_memo.omg as rm;
-use {psi_mathematical_term_arena}/reduction/structural_equality.omg as seq_eq;
-use typing/typing_and_conversion.omg as tc;
+use {psi_mathematical_term_arena}/core/levels.omg;
+use {psi_mathematical_term_arena}/reduction/terms_and_whnf.omg as term_reduction;
+use {psi_mathematical_term_arena}/reduction/remap_memo.omg as remapping_cache;
+use {psi_mathematical_term_arena}/reduction/structural_equality.omg;
+use typing/typing_and_conversion.omg;
 use typing/delta_congruence.omg as delta;
 
 public trait InductiveBlockTests {
@@ -37,51 +37,51 @@ public machine test_mutual_family_parameters()
 {
     // The first type former is behind an alias. The other has an
     // additional index. They share a single parameter of type Two.
-    mutable levels: [|lv|::LevelNode; 64];
-    levels[0] = |lv|::LevelNode { tag: |lv|::LEVEL_CONSTANT, payload: 0, .. };
-    levels[1] = |lv|::LevelNode { tag: |lv|::LEVEL_CONSTANT, payload: 1, .. };
-    mutable terms: [|tw|::TermNode; 64];
-    terms[0] = |tw|::TermNode { tag: |tw|::TERM_SORT, c0: 0, .. };
-    terms[1] = |tw|::TermNode { tag: |tw|::TERM_TWO, .. };
-    terms[2] = |tw|::TermNode { tag: |tw|::TERM_PI, c0: 1, c1: 0, .. };
-    terms[3] = |tw|::TermNode { tag: |tw|::TERM_PI, c0: 1, c1: 2, .. };
-    terms[4] = |tw|::TermNode { tag: |tw|::TERM_CONSTANT, payload: 0, .. };
-    terms[5] = |tw|::TermNode { tag: |tw|::TERM_PI, c0: 0, c1: 0, .. };
-    terms[6] = |tw|::TermNode { tag: |tw|::TERM_SORT, c0: 1, .. };
-    terms[7] = |tw|::TermNode { tag: |tw|::TERM_SIGMA, c0: 1, c1: 1, .. };
-    terms[8] = |tw|::TermNode { tag: |tw|::TERM_PI, c0: 7, c1: 0, .. };
-    mutable rows: [|tw|::Declaration; 5];
-    rows[0] = |tw|::Declaration {
+    mutable levels: [|levels|::LevelNode; 64];
+    levels[0] = |levels|::LevelNode { tag: |levels|::LEVEL_CONSTANT, payload: 0, .. };
+    levels[1] = |levels|::LevelNode { tag: |levels|::LEVEL_CONSTANT, payload: 1, .. };
+    mutable terms: [|term_reduction|::TermNode; 64];
+    terms[0] = |term_reduction|::TermNode { tag: |term_reduction|::TERM_SORT, c0: 0, .. };
+    terms[1] = |term_reduction|::TermNode { tag: |term_reduction|::TERM_TWO, .. };
+    terms[2] = |term_reduction|::TermNode { tag: |term_reduction|::TERM_PI, c0: 1, c1: 0, .. };
+    terms[3] = |term_reduction|::TermNode { tag: |term_reduction|::TERM_PI, c0: 1, c1: 2, .. };
+    terms[4] = |term_reduction|::TermNode { tag: |term_reduction|::TERM_CONSTANT, payload: 0, .. };
+    terms[5] = |term_reduction|::TermNode { tag: |term_reduction|::TERM_PI, c0: 0, c1: 0, .. };
+    terms[6] = |term_reduction|::TermNode { tag: |term_reduction|::TERM_SORT, c0: 1, .. };
+    terms[7] = |term_reduction|::TermNode { tag: |term_reduction|::TERM_SIGMA, c0: 1, c1: 1, .. };
+    terms[8] = |term_reduction|::TermNode { tag: |term_reduction|::TERM_PI, c0: 7, c1: 0, .. };
+    mutable rows: [|term_reduction|::Declaration; 5];
+    rows[0] = |term_reduction|::Declaration {
         ty: 6,
         has_body: true,
         body: 2,
-        kind: |tw|::DeclarationKind::Ordinary,
+        kind: |term_reduction|::DeclarationKind::Ordinary,
         ..
     };
-    rows[1] = |tw|::Declaration {
+    rows[1] = |term_reduction|::Declaration {
         ty: 4,
-        kind: |tw|::DeclarationKind::Inductive {
-            block: |tw|::Inductive { num_mutual: 2, num_params: 1, mutual_index: 0, .. }
+        kind: |term_reduction|::DeclarationKind::Inductive {
+            block: |term_reduction|::Inductive { num_mutual: 2, num_params: 1, mutual_index: 0, .. }
         },
         ..
     };
-    rows[2] = |tw|::Declaration {
+    rows[2] = |term_reduction|::Declaration {
         ty: 3,
-        kind: |tw|::DeclarationKind::Inductive {
-            block: |tw|::Inductive { num_mutual: 2, num_params: 1, mutual_index: 1, .. }
+        kind: |term_reduction|::DeclarationKind::Inductive {
+            block: |term_reduction|::Inductive { num_mutual: 2, num_params: 1, mutual_index: 1, .. }
         },
         ..
     };
-    rows[3] = |tw|::Declaration {
+    rows[3] = |term_reduction|::Declaration {
         ty: 0,
         level_arity: 1,
-        kind: |tw|::DeclarationKind::Recursor { inductive: 1 },
+        kind: |term_reduction|::DeclarationKind::Recursor { inductive: 1 },
         ..
     };
-    rows[4] = |tw|::Declaration {
+    rows[4] = |term_reduction|::Declaration {
         ty: 0,
         level_arity: 1,
-        kind: |tw|::DeclarationKind::Recursor { inductive: 2 },
+        kind: |term_reduction|::DeclarationKind::Recursor { inductive: 2 },
         ..
     };
     mutable members: [|rules|::Member; 2];
@@ -89,13 +89,13 @@ public machine test_mutual_family_parameters()
     let group: |groups|::Group = |groups|::containing(@rows[..], 1);
     require_true(group.valid);
     let good: u8 = check(@mutable terms[..], @mutable levels[..], @rows[..], group, @mutable members[..], @mutable storage[..]);
-    require_true(good == |tc|::TYPE_OK && members[0].indices.start == members[0].indices.end);
+    require_true(good == |typing_and_conversion|::TYPE_OK && members[0].indices.start == members[0].indices.end);
     require_true(members[1].indices.start == 2 && members[1].indices.end == 3 && storage[2] == 1);
     let short: u8 = check(@mutable terms[..], @mutable levels[..], @rows[..], group, @mutable members[..], @mutable storage[..2]);
-    require_true(short == |tc|::TYPE_ERR_STACK_OVERFLOW);
+    require_true(short == |typing_and_conversion|::TYPE_ERR_STACK_OVERFLOW);
     // Type 0 does not inhabit the parameter sort Type 0.
     rows[2].ty = 5;
-    require_true(check(@mutable terms[..], @mutable levels[..], @rows[..], group, @mutable members[..], @mutable storage[..]) == |tc|::TYPE_ERR_TYPE_MISMATCH);
+    require_true(check(@mutable terms[..], @mutable levels[..], @rows[..], group, @mutable members[..], @mutable storage[..]) == |typing_and_conversion|::TYPE_ERR_TYPE_MISMATCH);
     // Two and Sigma Two Two inhabit the same sort but are distinct types.
     rows[2].ty = 8;
     require_true(check(@mutable terms[..], @mutable levels[..], @rows[..], group, @mutable members[..], @mutable storage[..]) == |blocks|::PARAMETER_MISMATCH);
@@ -103,9 +103,9 @@ public machine test_mutual_family_parameters()
     require_true(check(@mutable terms[..], @mutable levels[..], @rows[..], group, @mutable members[..], @mutable storage[..]) == |blocks|::INVALID_BLOCK);
 
     machine check(
-        terms: @mutable [|tw|::TermNode],
-        levels: @mutable [|lv|::LevelNode],
-        rows: @[|tw|::Declaration],
+        terms: @mutable [|term_reduction|::TermNode],
+        levels: @mutable [|levels|::LevelNode],
+        rows: @[|term_reduction|::Declaration],
         group: |groups|::Group,
         members: @mutable [|rules|::Member],
         storage: @mutable [u32]
@@ -113,25 +113,30 @@ public machine test_mutual_family_parameters()
         mutable intern_slots: [|syntax|::Slot; 128];
         mutable reduction_args: [u32; 32];
 
-        mutable state: |blocks|::State = |blocks|::State { term_len: 9, level_len: 2, budget: |tw|::budget_default(), .. };
+        mutable state: |blocks|::State = |blocks|::State {
+            term_len: 9,
+            level_len: 2,
+            budget: |term_reduction|::budget_default(),
+            ..
+        };
         mutable context: [u32; 8];
         mutable frames_types: [|types|::Slot; 128];
-        mutable frames: [|tc|::JudgmentFrame; 32];
+        mutable frames: [|typing_and_conversion|::JudgmentFrame; 32];
         mutable applications: [|delta|::Application; 64];
-        mutable visits: [|seq_eq|::PairVisit; 64];
-        mutable slots: [|rm|::RemapSlot; 64];
-        mutable work: [|tw|::RemapFrame; 32];
-        mutable level_visits: [|lv|::LevelVisit; 64];
-        mutable params: [|lv|::NormalParameter; 64];
+        mutable visits: [|structural_equality|::PairVisit; 64];
+        mutable slots: [|remapping_cache|::RemapSlot; 64];
+        mutable work: [|term_reduction|::RemapFrame; 32];
+        mutable level_visits: [|levels|::LevelVisit; 64];
+        mutable params: [|levels|::NormalParameter; 64];
         mutable constructors: [|rules|::Constructor; 0];
         mutable recursive: [|rules|::RecursiveField; 0];
         mutable args: [u32; 8];
         mutable seen: [bool8; 64];
         mutable pending: [u32; 64];
-        mutable checked_entries: [|tw|::SignatureEntry; 5];
-        _ = |tw|::introduce(@rows[..], @mutable checked_entries[..], 0);
+        mutable checked_entries: [|term_reduction|::SignatureEntry; 5];
+        _ = |term_reduction|::introduce(@rows[..], @mutable checked_entries[..], 0);
         |blocks|::analyze(
-            @|tw|::NO_SUMMARIES[..],
+            @|term_reduction|::NO_SUMMARIES[..],
             @mutable intern_slots[..],
             @mutable state,
             terms,
@@ -165,21 +170,21 @@ public machine test_constructor_positivity_and_universe_bounds()
     satisfies InductiveBlockTests::run
     crashes? Trap
 {
-    mutable terms: [|tw|::TermNode; 96];
-    terms[0] = |tw|::TermNode { tag: |tw|::TERM_SORT, c0: 0, .. };
-    terms[1] = |tw|::TermNode { tag: |tw|::TERM_TWO, .. };
-    terms[2] = |tw|::TermNode { tag: |tw|::TERM_CONSTANT, payload: 0, .. };
-    terms[3] = |tw|::TermNode { tag: |tw|::TERM_PI, c0: 1, c1: 2, .. };
-    terms[4] = |tw|::TermNode { tag: |tw|::TERM_PI, c0: 3, c1: 2, .. };
+    mutable terms: [|term_reduction|::TermNode; 96];
+    terms[0] = |term_reduction|::TermNode { tag: |term_reduction|::TERM_SORT, c0: 0, .. };
+    terms[1] = |term_reduction|::TermNode { tag: |term_reduction|::TERM_TWO, .. };
+    terms[2] = |term_reduction|::TermNode { tag: |term_reduction|::TERM_CONSTANT, payload: 0, .. };
+    terms[3] = |term_reduction|::TermNode { tag: |term_reduction|::TERM_PI, c0: 1, c1: 2, .. };
+    terms[4] = |term_reduction|::TermNode { tag: |term_reduction|::TERM_PI, c0: 3, c1: 2, .. };
     mutable recursive: [|rules|::RecursiveField; 1];
     // I : Type 0, C : (Two -> I) -> I.
-    require_true(parse(@mutable terms[..], @mutable recursive[..]) == |tc|::TYPE_OK);
+    require_true(parse(@mutable terms[..], @mutable recursive[..]) == |typing_and_conversion|::TYPE_OK);
     require_true(recursive[0].member == 0 && recursive[0].field == 0);
     require_true(recursive[0].arguments.start == 1 && recursive[0].arguments.end == 2);
-    require_true(parse(@mutable terms[..], @mutable recursive[..0]) == |tc|::TYPE_ERR_STACK_OVERFLOW);
+    require_true(parse(@mutable terms[..], @mutable recursive[..0]) == |typing_and_conversion|::TYPE_ERR_STACK_OVERFLOW);
     // Direct recursion has no argument binders.
     terms[4].c0 = 2;
-    require_true(parse(@mutable terms[..], @mutable recursive[..]) == |tc|::TYPE_OK);
+    require_true(parse(@mutable terms[..], @mutable recursive[..]) == |typing_and_conversion|::TYPE_OK);
     require_true(recursive[0].arguments.start == recursive[0].arguments.end);
     // C : (I -> Two) -> I.
     terms[4].c0 = 3;
@@ -193,56 +198,61 @@ public machine test_constructor_positivity_and_universe_bounds()
     require_true(parse(@mutable terms[..], @mutable recursive[..]) == |blocks|::INVALID_RETURN);
 
     machine parse(
-        terms: @mutable [|tw|::TermNode],
+        terms: @mutable [|term_reduction|::TermNode],
         recursive: @mutable [|rules|::RecursiveField]
     ) -> u8 {
         mutable intern_slots: [|syntax|::Slot; 128];
         mutable reduction_args: [u32; 32];
 
-        mutable levels: [|lv|::LevelNode; 96];
-        levels[0] = |lv|::LevelNode { tag: |lv|::LEVEL_CONSTANT, payload: 0, .. };
-        let rows: [|tw|::Declaration; 3] = [
-            |tw|::Declaration {
+        mutable levels: [|levels|::LevelNode; 96];
+        levels[0] = |levels|::LevelNode { tag: |levels|::LEVEL_CONSTANT, payload: 0, .. };
+        let rows: [|term_reduction|::Declaration; 3] = [
+            |term_reduction|::Declaration {
                 ty: 0,
-                kind: |tw|::DeclarationKind::Inductive {
-                    block: |tw|::Inductive { num_mutual: 1, num_constructors: 1, .. }
+                kind: |term_reduction|::DeclarationKind::Inductive {
+                    block: |term_reduction|::Inductive { num_mutual: 1, num_constructors: 1, .. }
                 },
                 ..
             },
-            |tw|::Declaration {
+            |term_reduction|::Declaration {
                 ty: 4,
-                kind: |tw|::DeclarationKind::Constructor {
-                    slot: |tw|::Constructor { inductive: 0, constructor_index: 0 }
+                kind: |term_reduction|::DeclarationKind::Constructor {
+                    slot: |term_reduction|::Constructor { inductive: 0, constructor_index: 0 }
                 },
                 ..
             },
-            |tw|::Declaration {
+            |term_reduction|::Declaration {
                 ty: 0,
                 level_arity: 1,
-                kind: |tw|::DeclarationKind::Recursor { inductive: 0 },
+                kind: |term_reduction|::DeclarationKind::Recursor { inductive: 0 },
                 ..
             }
         ];
         mutable members: [|rules|::Member; 1];
         mutable constructors: [|rules|::Constructor; 1];
         mutable storage: [u32; 8];
-        mutable state: |blocks|::State = |blocks|::State { term_len: 5, level_len: 1, budget: |tw|::budget_default(), .. };
+        mutable state: |blocks|::State = |blocks|::State {
+            term_len: 5,
+            level_len: 1,
+            budget: |term_reduction|::budget_default(),
+            ..
+        };
         mutable context: [u32; 8];
         mutable frames_types: [|types|::Slot; 128];
-        mutable frames: [|tc|::JudgmentFrame; 32];
+        mutable frames: [|typing_and_conversion|::JudgmentFrame; 32];
         mutable applications: [|delta|::Application; 64];
-        mutable visits: [|seq_eq|::PairVisit; 64];
-        mutable slots: [|rm|::RemapSlot; 64];
-        mutable work: [|tw|::RemapFrame; 32];
-        mutable level_visits: [|lv|::LevelVisit; 96];
-        mutable params: [|lv|::NormalParameter; 96];
+        mutable visits: [|structural_equality|::PairVisit; 64];
+        mutable slots: [|remapping_cache|::RemapSlot; 64];
+        mutable work: [|term_reduction|::RemapFrame; 32];
+        mutable level_visits: [|levels|::LevelVisit; 96];
+        mutable params: [|levels|::NormalParameter; 96];
         mutable args: [u32; 8];
         mutable seen: [bool8; 96];
         mutable pending: [u32; 96];
-        mutable checked_entries: [|tw|::SignatureEntry; 5];
-        _ = |tw|::introduce(@rows[..], @mutable checked_entries[..], 0);
+        mutable checked_entries: [|term_reduction|::SignatureEntry; 5];
+        _ = |term_reduction|::introduce(@rows[..], @mutable checked_entries[..], 0);
         |blocks|::analyze(
-            @|tw|::NO_SUMMARIES[..],
+            @|term_reduction|::NO_SUMMARIES[..],
             @mutable intern_slots[..],
             @mutable state,
             terms,
@@ -278,10 +288,10 @@ public machine test_integer_recursor_types()
 {
     mutable intern_slots: [|syntax|::Slot; 128];
     mutable intern_count: u64 = 0;
-    mutable terms: [|tw|::TermNode; 16384];
-    mutable decls: [|tw|::Declaration; 64];
-    mutable slots: [|rm|::RemapSlot; 512];
-    mutable work: [|tw|::RemapFrame; 320];
+    mutable terms: [|term_reduction|::TermNode; 16384];
+    mutable decls: [|term_reduction|::Declaration; 64];
+    mutable slots: [|remapping_cache|::RemapSlot; 512];
+    mutable work: [|term_reduction|::RemapFrame; 320];
     mutable arena: |ints|::IntegerProofState;
     mutable theory: |ints|::IntegerTheory;
     |ints|::integer_arena_init(@mutable arena, terms.length);
@@ -301,19 +311,19 @@ public machine test_integer_recursor_types()
     let neutral: u32 = |ints|::term_apply_four(@mutable arena, @mutable terms[..], record, motive, zero, step, entry_value);
     let goal: u32 = |ints|::term_id(@mutable arena, @mutable terms[..], nat, fold, zero);
     let proof: u32 = |ints|::term_refl(@mutable arena, @mutable terms[..], nat, zero);
-    let equation: |tw|::Declaration = |tw|::Declaration {
+    let equation: |term_reduction|::Declaration = |term_reduction|::Declaration {
         ty: goal,
         has_body: true,
         body: proof,
-        kind: |tw|::DeclarationKind::Ordinary,
+        kind: |term_reduction|::DeclarationKind::Ordinary,
         ..
     };
-    mutable levels: [|lv|::LevelNode; 1024];
-    let initial: [|lv|::LevelNode; 3] = |ints|::universe_levels();
+    mutable levels: [|levels|::LevelNode; 1024];
+    let initial: [|levels|::LevelNode; 3] = |ints|::universe_levels();
     levels[0] = initial[0];
     levels[1] = initial[1];
     levels[2] = initial[2];
-    mutable checked_entries: [|tw|::SignatureEntry; 28];
+    mutable checked_entries: [|term_reduction|::SignatureEntry; 28];
     let total_count: u64 = arena.term_count;
     match total_count <= 16384 {
         false -> {
@@ -323,7 +333,7 @@ public machine test_integer_recursor_types()
             let byte_length: u32 = total_count as u32;
             let recursor: u64 = theory.core.nat_rec as u64;
             require_true(arena.declaration_count == 28);
-            let all: |spe|::SignatureCheckResult = verify_signature(
+            let all: |signature_and_proof_evidence|::SignatureCheckResult = verify_signature(
                 @mutable terms[..],
                 byte_length,
                 @decls[..28],
@@ -332,9 +342,9 @@ public machine test_integer_recursor_types()
                 3,
                 @mutable checked_entries[..]
             );
-            require_true(all.status == |tc|::TYPE_OK);
+            require_true(all.status == |typing_and_conversion|::TYPE_OK);
             decls[8] = equation;
-            let admitted: |spe|::SignatureCheckResult = verify_signature(
+            let admitted: |signature_and_proof_evidence|::SignatureCheckResult = verify_signature(
                 @mutable terms[..],
                 byte_length,
                 @decls[..9],
@@ -343,13 +353,13 @@ public machine test_integer_recursor_types()
                 3,
                 @mutable checked_entries[..]
             );
-            require_true(admitted.status == |tc|::TYPE_OK);
-            mutable budget: |tw|::Budget = |tw|::Budget { remaining_steps: 4 };
-            mutable visits: [|lv|::LevelVisit; 1024];
+            require_true(admitted.status == |typing_and_conversion|::TYPE_OK);
+            mutable budget: |term_reduction|::Budget = |term_reduction|::Budget { remaining_steps: 4 };
+            mutable visits: [|levels|::LevelVisit; 1024];
             mutable args: [u32; 4];
             mutable count: u32 = admitted.level_len;
-            let value: |tw|::TermOpResult = |tw|::weak_head_normalize(
-                @|tw|::NO_SUMMARIES[..],
+            let value: |term_reduction|::TermOpResult = |term_reduction|::weak_head_normalize(
+                @|term_reduction|::NO_SUMMARIES[..],
                 @mutable intern_slots[..],
                 @mutable intern_count,
                 @mutable terms[..],
@@ -365,11 +375,11 @@ public machine test_integer_recursor_types()
                 @mutable args[..],
                 4096
             );
-            require_true(value.status == |tw|::KERNEL_OK && value.handle == zero && value.budget.remaining_steps == 0);
+            require_true(value.status == |term_reduction|::KERNEL_OK && value.handle == zero && value.budget.remaining_steps == 0);
             count = admitted.level_len;
             budget.remaining_steps = 0;
-            let stuck: |tw|::TermOpResult = |tw|::weak_head_normalize(
-                @|tw|::NO_SUMMARIES[..],
+            let stuck: |term_reduction|::TermOpResult = |term_reduction|::weak_head_normalize(
+                @|term_reduction|::NO_SUMMARIES[..],
                 @mutable intern_slots[..],
                 @mutable intern_count,
                 @mutable terms[..],
@@ -385,9 +395,9 @@ public machine test_integer_recursor_types()
                 @mutable args[..],
                 4096
             );
-            require_true(stuck.status == |tw|::KERNEL_OK && stuck.handle == neutral);
-            let exhausted: |tw|::TermOpResult = |tw|::weak_head_normalize(
-                @|tw|::NO_SUMMARIES[..],
+            require_true(stuck.status == |term_reduction|::KERNEL_OK && stuck.handle == neutral);
+            let exhausted: |term_reduction|::TermOpResult = |term_reduction|::weak_head_normalize(
+                @|term_reduction|::NO_SUMMARIES[..],
                 @mutable intern_slots[..],
                 @mutable intern_count,
                 @mutable terms[..],
@@ -403,9 +413,9 @@ public machine test_integer_recursor_types()
                 @mutable args[..],
                 4096
             );
-            require_true(exhausted.status == |tw|::KERNEL_ERR_STEP_CEILING);
-            let small: |tw|::TermOpResult = |tw|::weak_head_normalize(
-                @|tw|::NO_SUMMARIES[..],
+            require_true(exhausted.status == |term_reduction|::KERNEL_ERR_STEP_CEILING);
+            let small: |term_reduction|::TermOpResult = |term_reduction|::weak_head_normalize(
+                @|term_reduction|::NO_SUMMARIES[..],
                 @mutable intern_slots[..],
                 @mutable intern_count,
                 @mutable terms[..],
@@ -415,13 +425,13 @@ public machine test_integer_recursor_types()
                 @mutable visits[..],
                 @checked_entries[..],
                 fold,
-                |tw|::budget_default(),
+                |term_reduction|::budget_default(),
                 @mutable slots[..],
                 @mutable work[..],
                 @mutable args[..3],
                 4096
             );
-            require_true(small.status == |tw|::KERNEL_ERR_STACK_OVERFLOW);
+            require_true(small.status == |term_reduction|::KERNEL_ERR_STACK_OVERFLOW);
             require_true(verify_signature(
                 @mutable terms[..],
                 admitted.term_len,
@@ -430,7 +440,7 @@ public machine test_integer_recursor_types()
                 @mutable levels[..],
                 admitted.level_len,
                 @mutable checked_entries[..]
-            ).status == |tc|::TYPE_OK);
+            ).status == |typing_and_conversion|::TYPE_OK);
             require_true(verify_signature(@mutable terms[..], byte_length, @decls[..8], 1, @mutable levels[..], 3, @mutable checked_entries[..]).status == |blocks|::INVALID_BLOCK);
             match recursor < 8 {
                 false -> {
@@ -438,7 +448,7 @@ public machine test_integer_recursor_types()
                 },
                 true -> {
                     decls[recursor].ty = decls[0].ty;
-                    let bad: |spe|::SignatureCheckResult = verify_signature(
+                    let bad: |signature_and_proof_evidence|::SignatureCheckResult = verify_signature(
                         @mutable terms[..],
                         byte_length,
                         @decls[..8],
@@ -455,17 +465,17 @@ public machine test_integer_recursor_types()
 }
 
 public machine verify_signature(
-    terms: @mutable [|tw|::TermNode],
+    terms: @mutable [|term_reduction|::TermNode],
     byte_length: u32,
-    decls: @[|tw|::Declaration],
+    declarations: @[|term_reduction|::Declaration],
     base: u64,
-    levels: @mutable [|lv|::LevelNode],
+    levels: @mutable [|levels|::LevelNode],
     level_len: u32,
-    checked_entries: @mutable [|tw|::SignatureEntry]
-) -> |spe|::SignatureCheckResult
-    requires base <= decls.length
+    checked_entries: @mutable [|term_reduction|::SignatureEntry]
+) -> |signature_and_proof_evidence|::SignatureCheckResult
+    requires base <= declarations.length
 {
-    mutable summary_storage: [|tw|::TermSummary; 65536];
+    mutable summary_storage: [|term_reduction|::TermSummary; 65536];
     mutable intern_slots: [|syntax|::Slot; 32768];
     mutable reduction_args: [u32; 32];
 
@@ -475,27 +485,27 @@ public machine verify_signature(
     mutable storage: [u32; 32];
     mutable context: [u32; 128];
     mutable frames_types: [|types|::Slot; 4096];
-    mutable frames: [|tc|::JudgmentFrame; 512];
+    mutable frames: [|typing_and_conversion|::JudgmentFrame; 512];
     mutable applications: [|delta|::Application; 128];
-    mutable visits: [|seq_eq|::PairVisit; 512];
-    mutable slots: [|rm|::RemapSlot; 512];
-    mutable work: [|tw|::RemapFrame; 512];
-    mutable level_visits: [|lv|::LevelVisit; 1024];
-    mutable params: [|lv|::NormalParameter; 128];
+    mutable visits: [|structural_equality|::PairVisit; 512];
+    mutable slots: [|remapping_cache|::RemapSlot; 512];
+    mutable work: [|term_reduction|::RemapFrame; 512];
+    mutable level_visits: [|levels|::LevelVisit; 1024];
+    mutable params: [|levels|::NormalParameter; 128];
     mutable args: [u32; 32];
     mutable seen: [bool8; 131072];
     mutable pending: [u32; 128];
-    |spe|::check_signature(
+    |signature_and_proof_evidence|::check_signature(
         @mutable summary_storage[..],
         @mutable intern_slots[..],
         terms,
         byte_length,
         levels,
         level_len,
-        decls,
+        declarations,
         checked_entries,
         base,
-        |tw|::budget_default(),
+        |term_reduction|::budget_default(),
         @mutable members[..],
         @mutable constructors[..],
         @mutable storage[..],
@@ -521,49 +531,49 @@ public machine test_recursor_comparison_rejects_references_into_scratch()
     satisfies InductiveBlockTests::run
     crashes? Trap
 {
-    mutable visits: [|seq_eq|::PairVisit; 8];
-    mutable level_visits: [|lv|::LevelVisit; 8];
-    mutable params: [|lv|::NormalParameter; 8];
-    let levels: [|lv|::LevelNode; 3] = |ints|::universe_levels();
-    let terms: [|tw|::TermNode; 3] = [
-        |tw|::TermNode { tag: |tw|::TERM_PI, c0: 1, c1: 2, .. },
-        |tw|::TermNode { tag: |tw|::TERM_SORT, c0: 0, .. },
-        |tw|::TermNode { tag: |tw|::TERM_SORT, c0: 2, .. }
+    mutable visits: [|structural_equality|::PairVisit; 8];
+    mutable level_visits: [|levels|::LevelVisit; 8];
+    mutable params: [|levels|::NormalParameter; 8];
+    let levels: [|levels|::LevelNode; 3] = |ints|::universe_levels();
+    let terms: [|term_reduction|::TermNode; 3] = [
+        |term_reduction|::TermNode { tag: |term_reduction|::TERM_PI, c0: 1, c1: 2, .. },
+        |term_reduction|::TermNode { tag: |term_reduction|::TERM_SORT, c0: 0, .. },
+        |term_reduction|::TermNode { tag: |term_reduction|::TERM_SORT, c0: 2, .. }
     ];
-    require_true(|seq_eq|::structurally_equal(
+    require_true(|structural_equality|::structurally_equal(
         @terms[..],
         3,
         @levels[..],
         3,
         0,
         0,
-        |seq_eq|::Comparison::Derived { input_terms: 3, input_levels: 3 },
+        |structural_equality|::Comparison::Derived { input_terms: 3, input_levels: 3 },
         @mutable visits[..],
         32,
         @mutable level_visits[..],
         @mutable params[..]
     ));
-    require_true(!|seq_eq|::structurally_equal(
+    require_true(!|structural_equality|::structurally_equal(
         @terms[..],
         3,
         @levels[..],
         3,
         0,
         0,
-        |seq_eq|::Comparison::Derived { input_terms: 2, input_levels: 3 },
+        |structural_equality|::Comparison::Derived { input_terms: 2, input_levels: 3 },
         @mutable visits[..],
         32,
         @mutable level_visits[..],
         @mutable params[..]
     ));
-    require_true(!|seq_eq|::structurally_equal(
+    require_true(!|structural_equality|::structurally_equal(
         @terms[..],
         3,
         @levels[..],
         3,
         0,
         0,
-        |seq_eq|::Comparison::Derived { input_terms: 3, input_levels: 2 },
+        |structural_equality|::Comparison::Derived { input_terms: 3, input_levels: 2 },
         @mutable visits[..],
         32,
         @mutable level_visits[..],
@@ -578,141 +588,141 @@ public machine test_indexed_mutual_recursion_under_a_function()
     satisfies InductiveBlockTests::run
     crashes? Trap
 {
-    mutable terms: [|tw|::TermNode; 4096];
-    mutable arena: |b|::State = |b|::State { .. };
-    mutable levels: [|lv|::LevelNode; 512];
-    levels[0] = |lv|::LevelNode { tag: |lv|::LEVEL_CONSTANT, .. };
-    levels[1] = |lv|::LevelNode { tag: |lv|::LEVEL_PARAMETER, .. };
-    levels[2] = |lv|::LevelNode { tag: |lv|::LEVEL_CONSTANT, payload: 1, .. };
-    let first_value: u32 = |b|::variable(@mutable arena, @mutable terms[..], 0);
-    let second_value: u32 = |b|::variable(@mutable arena, @mutable terms[..], 1);
-    let third_value: u32 = |b|::variable(@mutable arena, @mutable terms[..], 2);
-    let v3: u32 = |b|::variable(@mutable arena, @mutable terms[..], 3);
-    let v4: u32 = |b|::variable(@mutable arena, @mutable terms[..], 4);
-    let v5: u32 = |b|::variable(@mutable arena, @mutable terms[..], 5);
-    let two: u32 = |b|::two(@mutable arena, @mutable terms[..]);
-    let zero: u32 = |b|::two_zero(@mutable arena, @mutable terms[..]);
-    let one: u32 = |b|::two_one(@mutable arena, @mutable terms[..]);
-    let type0: u32 = |b|::type_at(@mutable arena, @mutable terms[..], 0);
-    let universe: u32 = |b|::type_at(@mutable arena, @mutable terms[..], 1);
-    let family: u32 = |b|::pi(@mutable arena, @mutable terms[..], two, type0);
-    let even: u32 = |b|::constant(@mutable arena, @mutable terms[..], 0);
-    let odd: u32 = |b|::constant(@mutable arena, @mutable terms[..], 1);
-    let tip: u32 = |b|::constant(@mutable arena, @mutable terms[..], 2);
-    let step: u32 = |b|::constant(@mutable arena, @mutable terms[..], 3);
-    let even_t: u32 = |b|::apply(@mutable arena, @mutable terms[..], even, first_value);
-    let even_range: u32 = |b|::pi(@mutable arena, @mutable terms[..], even_t, universe);
-    let even_motive: u32 = |b|::pi(@mutable arena, @mutable terms[..], two, even_range);
-    let odd_t: u32 = |b|::apply(@mutable arena, @mutable terms[..], odd, first_value);
-    let odd_range: u32 = |b|::pi(@mutable arena, @mutable terms[..], odd_t, universe);
-    let odd_motive: u32 = |b|::pi(@mutable arena, @mutable terms[..], two, odd_range);
-    let tip_type: u32 = |b|::pi(@mutable arena, @mutable terms[..], two, even_t);
-    let odd_one: u32 = |b|::apply(@mutable arena, @mutable terms[..], odd, one);
-    let step_type: u32 = |b|::pi(@mutable arena, @mutable terms[..], tip_type, odd_one);
+    mutable terms: [|term_reduction|::TermNode; 4096];
+    mutable arena: |builder|::State = |builder|::State { .. };
+    mutable levels: [|levels|::LevelNode; 512];
+    levels[0] = |levels|::LevelNode { tag: |levels|::LEVEL_CONSTANT, .. };
+    levels[1] = |levels|::LevelNode { tag: |levels|::LEVEL_PARAMETER, .. };
+    levels[2] = |levels|::LevelNode { tag: |levels|::LEVEL_CONSTANT, payload: 1, .. };
+    let first_value: u32 = |builder|::variable(@mutable arena, @mutable terms[..], 0);
+    let second_value: u32 = |builder|::variable(@mutable arena, @mutable terms[..], 1);
+    let third_value: u32 = |builder|::variable(@mutable arena, @mutable terms[..], 2);
+    let v3: u32 = |builder|::variable(@mutable arena, @mutable terms[..], 3);
+    let v4: u32 = |builder|::variable(@mutable arena, @mutable terms[..], 4);
+    let v5: u32 = |builder|::variable(@mutable arena, @mutable terms[..], 5);
+    let two: u32 = |builder|::two(@mutable arena, @mutable terms[..]);
+    let zero: u32 = |builder|::two_zero(@mutable arena, @mutable terms[..]);
+    let one: u32 = |builder|::two_one(@mutable arena, @mutable terms[..]);
+    let type0: u32 = |builder|::type_at(@mutable arena, @mutable terms[..], 0);
+    let universe: u32 = |builder|::type_at(@mutable arena, @mutable terms[..], 1);
+    let family: u32 = |builder|::pi(@mutable arena, @mutable terms[..], two, type0);
+    let even: u32 = |builder|::constant(@mutable arena, @mutable terms[..], 0);
+    let odd: u32 = |builder|::constant(@mutable arena, @mutable terms[..], 1);
+    let tip: u32 = |builder|::constant(@mutable arena, @mutable terms[..], 2);
+    let step: u32 = |builder|::constant(@mutable arena, @mutable terms[..], 3);
+    let even_t: u32 = |builder|::apply(@mutable arena, @mutable terms[..], even, first_value);
+    let even_range: u32 = |builder|::pi(@mutable arena, @mutable terms[..], even_t, universe);
+    let even_motive: u32 = |builder|::pi(@mutable arena, @mutable terms[..], two, even_range);
+    let odd_t: u32 = |builder|::apply(@mutable arena, @mutable terms[..], odd, first_value);
+    let odd_range: u32 = |builder|::pi(@mutable arena, @mutable terms[..], odd_t, universe);
+    let odd_motive: u32 = |builder|::pi(@mutable arena, @mutable terms[..], two, odd_range);
+    let tip_type: u32 = |builder|::pi(@mutable arena, @mutable terms[..], two, even_t);
+    let odd_one: u32 = |builder|::apply(@mutable arena, @mutable terms[..], odd, one);
+    let step_type: u32 = |builder|::pi(@mutable arena, @mutable terms[..], tip_type, odd_one);
     // Each recursor binds both motives, both cases, an index and a value.
-    let tip_t: u32 = |b|::apply(@mutable arena, @mutable terms[..], tip, first_value);
-    let on_tip: u32 = |b|::apply(@mutable arena, @mutable terms[..], third_value, first_value);
-    let tip_ret: u32 = |b|::apply(@mutable arena, @mutable terms[..], on_tip, tip_t);
-    let tip_case: u32 = |b|::pi(@mutable arena, @mutable terms[..], two, tip_ret);
-    let child_t: u32 = |b|::apply(@mutable arena, @mutable terms[..], second_value, first_value);
-    let on_child: u32 = |b|::apply(@mutable arena, @mutable terms[..], v4, first_value);
-    let child_ret: u32 = |b|::apply(@mutable arena, @mutable terms[..], on_child, child_t);
-    let hypothesis: u32 = |b|::pi(@mutable arena, @mutable terms[..], two, child_ret);
-    let step_f: u32 = |b|::apply(@mutable arena, @mutable terms[..], step, second_value);
-    let on_step: u32 = |b|::apply(@mutable arena, @mutable terms[..], v3, one);
-    let step_ret: u32 = |b|::apply(@mutable arena, @mutable terms[..], on_step, step_f);
-    let after_hypothesis: u32 = |b|::pi(@mutable arena, @mutable terms[..], hypothesis, step_ret);
-    let step_case: u32 = |b|::pi(@mutable arena, @mutable terms[..], tip_type, after_hypothesis);
-    let even_at_index: u32 = |b|::apply(@mutable arena, @mutable terms[..], v5, second_value);
-    let even_result: u32 = |b|::apply(@mutable arena, @mutable terms[..], even_at_index, first_value);
-    let even_value: u32 = |b|::pi(@mutable arena, @mutable terms[..], even_t, even_result);
-    let even_index: u32 = |b|::pi(@mutable arena, @mutable terms[..], two, even_value);
-    let even_step: u32 = |b|::pi(@mutable arena, @mutable terms[..], step_case, even_index);
-    let even_tip: u32 = |b|::pi(@mutable arena, @mutable terms[..], tip_case, even_step);
-    let even_odd: u32 = |b|::pi(@mutable arena, @mutable terms[..], odd_motive, even_tip);
-    let even_rec: u32 = |b|::pi(@mutable arena, @mutable terms[..], even_motive, even_odd);
-    let odd_at_index: u32 = |b|::apply(@mutable arena, @mutable terms[..], v4, second_value);
-    let odd_result: u32 = |b|::apply(@mutable arena, @mutable terms[..], odd_at_index, first_value);
-    let odd_value: u32 = |b|::pi(@mutable arena, @mutable terms[..], odd_t, odd_result);
-    let odd_index: u32 = |b|::pi(@mutable arena, @mutable terms[..], two, odd_value);
-    let odd_step: u32 = |b|::pi(@mutable arena, @mutable terms[..], step_case, odd_index);
-    let odd_tip: u32 = |b|::pi(@mutable arena, @mutable terms[..], tip_case, odd_step);
-    let odd_odd: u32 = |b|::pi(@mutable arena, @mutable terms[..], odd_motive, odd_tip);
-    let odd_rec: u32 = |b|::pi(@mutable arena, @mutable terms[..], even_motive, odd_odd);
+    let tip_t: u32 = |builder|::apply(@mutable arena, @mutable terms[..], tip, first_value);
+    let on_tip: u32 = |builder|::apply(@mutable arena, @mutable terms[..], third_value, first_value);
+    let tip_ret: u32 = |builder|::apply(@mutable arena, @mutable terms[..], on_tip, tip_t);
+    let tip_case: u32 = |builder|::pi(@mutable arena, @mutable terms[..], two, tip_ret);
+    let child_t: u32 = |builder|::apply(@mutable arena, @mutable terms[..], second_value, first_value);
+    let on_child: u32 = |builder|::apply(@mutable arena, @mutable terms[..], v4, first_value);
+    let child_ret: u32 = |builder|::apply(@mutable arena, @mutable terms[..], on_child, child_t);
+    let hypothesis: u32 = |builder|::pi(@mutable arena, @mutable terms[..], two, child_ret);
+    let step_f: u32 = |builder|::apply(@mutable arena, @mutable terms[..], step, second_value);
+    let on_step: u32 = |builder|::apply(@mutable arena, @mutable terms[..], v3, one);
+    let step_ret: u32 = |builder|::apply(@mutable arena, @mutable terms[..], on_step, step_f);
+    let after_hypothesis: u32 = |builder|::pi(@mutable arena, @mutable terms[..], hypothesis, step_ret);
+    let step_case: u32 = |builder|::pi(@mutable arena, @mutable terms[..], tip_type, after_hypothesis);
+    let even_at_index: u32 = |builder|::apply(@mutable arena, @mutable terms[..], v5, second_value);
+    let even_result: u32 = |builder|::apply(@mutable arena, @mutable terms[..], even_at_index, first_value);
+    let even_value: u32 = |builder|::pi(@mutable arena, @mutable terms[..], even_t, even_result);
+    let even_index: u32 = |builder|::pi(@mutable arena, @mutable terms[..], two, even_value);
+    let even_step: u32 = |builder|::pi(@mutable arena, @mutable terms[..], step_case, even_index);
+    let even_tip: u32 = |builder|::pi(@mutable arena, @mutable terms[..], tip_case, even_step);
+    let even_odd: u32 = |builder|::pi(@mutable arena, @mutable terms[..], odd_motive, even_tip);
+    let even_rec: u32 = |builder|::pi(@mutable arena, @mutable terms[..], even_motive, even_odd);
+    let odd_at_index: u32 = |builder|::apply(@mutable arena, @mutable terms[..], v4, second_value);
+    let odd_result: u32 = |builder|::apply(@mutable arena, @mutable terms[..], odd_at_index, first_value);
+    let odd_value: u32 = |builder|::pi(@mutable arena, @mutable terms[..], odd_t, odd_result);
+    let odd_index: u32 = |builder|::pi(@mutable arena, @mutable terms[..], two, odd_value);
+    let odd_step: u32 = |builder|::pi(@mutable arena, @mutable terms[..], step_case, odd_index);
+    let odd_tip: u32 = |builder|::pi(@mutable arena, @mutable terms[..], tip_case, odd_step);
+    let odd_odd: u32 = |builder|::pi(@mutable arena, @mutable terms[..], odd_motive, odd_tip);
+    let odd_rec: u32 = |builder|::pi(@mutable arena, @mutable terms[..], even_motive, odd_odd);
     // Both motives return Two. The leaf case is the identity on its index.
-    let even_constant: u32 = |b|::lambda(@mutable arena, @mutable terms[..], even_t, two);
-    let even_predicate: u32 = |b|::lambda(@mutable arena, @mutable terms[..], two, even_constant);
-    let odd_constant: u32 = |b|::lambda(@mutable arena, @mutable terms[..], odd_t, two);
-    let odd_predicate: u32 = |b|::lambda(@mutable arena, @mutable terms[..], two, odd_constant);
-    let leaf: u32 = |b|::lambda(@mutable arena, @mutable terms[..], two, first_value);
-    let hyp_type: u32 = |b|::pi(@mutable arena, @mutable terms[..], two, two);
-    let select: u32 = |b|::apply(@mutable arena, @mutable terms[..], first_value, zero);
-    let select_zero: u32 = |b|::lambda(@mutable arena, @mutable terms[..], hyp_type, select);
-    let branch: u32 = |b|::lambda(@mutable arena, @mutable terms[..], tip_type, select_zero);
-    let scrutinee: u32 = |b|::apply(@mutable arena, @mutable terms[..], step, tip);
-    let eliminate: u32 = |b|::constant_at(@mutable arena, @mutable terms[..], 5, 0);
+    let even_constant: u32 = |builder|::lambda(@mutable arena, @mutable terms[..], even_t, two);
+    let even_predicate: u32 = |builder|::lambda(@mutable arena, @mutable terms[..], two, even_constant);
+    let odd_constant: u32 = |builder|::lambda(@mutable arena, @mutable terms[..], odd_t, two);
+    let odd_predicate: u32 = |builder|::lambda(@mutable arena, @mutable terms[..], two, odd_constant);
+    let leaf: u32 = |builder|::lambda(@mutable arena, @mutable terms[..], two, first_value);
+    let hyp_type: u32 = |builder|::pi(@mutable arena, @mutable terms[..], two, two);
+    let select: u32 = |builder|::apply(@mutable arena, @mutable terms[..], first_value, zero);
+    let select_zero: u32 = |builder|::lambda(@mutable arena, @mutable terms[..], hyp_type, select);
+    let branch: u32 = |builder|::lambda(@mutable arena, @mutable terms[..], tip_type, select_zero);
+    let scrutinee: u32 = |builder|::apply(@mutable arena, @mutable terms[..], step, tip);
+    let eliminate: u32 = |builder|::constant_at(@mutable arena, @mutable terms[..], 5, 0);
     let args: [u32; 6] = [even_predicate, odd_predicate, leaf, branch, one, scrutinee];
-    let fold: u32 = |b|::apply_many(@mutable arena, @mutable terms[..], eliminate, @args[..]);
-    let goal: u32 = |b|::identity(@mutable arena, @mutable terms[..], two, fold, zero);
-    let proof: u32 = |b|::reflexivity(@mutable arena, @mutable terms[..], two, zero);
-    let wrong: u32 = |b|::identity(@mutable arena, @mutable terms[..], two, fold, one);
+    let fold: u32 = |builder|::apply_many(@mutable arena, @mutable terms[..], eliminate, @args[..]);
+    let goal: u32 = |builder|::identity(@mutable arena, @mutable terms[..], two, fold, zero);
+    let proof: u32 = |builder|::reflexivity(@mutable arena, @mutable terms[..], two, zero);
+    let wrong: u32 = |builder|::identity(@mutable arena, @mutable terms[..], two, fold, one);
 
-    mutable rows: [|tw|::Declaration; 7];
-    rows[0] = |tw|::Declaration {
+    mutable rows: [|term_reduction|::Declaration; 7];
+    rows[0] = |term_reduction|::Declaration {
         ty: family,
-        kind: |tw|::DeclarationKind::Inductive {
-            block: |tw|::Inductive { num_mutual: 2, mutual_index: 0, num_constructors: 2, .. }
+        kind: |term_reduction|::DeclarationKind::Inductive {
+            block: |term_reduction|::Inductive { num_mutual: 2, mutual_index: 0, num_constructors: 2, .. }
         },
         ..
     };
-    rows[1] = |tw|::Declaration {
+    rows[1] = |term_reduction|::Declaration {
         ty: family,
-        kind: |tw|::DeclarationKind::Inductive {
-            block: |tw|::Inductive { num_mutual: 2, mutual_index: 1, num_constructors: 2, .. }
+        kind: |term_reduction|::DeclarationKind::Inductive {
+            block: |term_reduction|::Inductive { num_mutual: 2, mutual_index: 1, num_constructors: 2, .. }
         },
         ..
     };
-    rows[2] = |tw|::Declaration {
+    rows[2] = |term_reduction|::Declaration {
         ty: tip_type,
-        kind: |tw|::DeclarationKind::Constructor {
-            slot: |tw|::Constructor { inductive: 0, constructor_index: 0 }
+        kind: |term_reduction|::DeclarationKind::Constructor {
+            slot: |term_reduction|::Constructor { inductive: 0, constructor_index: 0 }
         },
         ..
     };
-    rows[3] = |tw|::Declaration {
+    rows[3] = |term_reduction|::Declaration {
         ty: step_type,
-        kind: |tw|::DeclarationKind::Constructor {
-            slot: |tw|::Constructor { inductive: 1, constructor_index: 1 }
+        kind: |term_reduction|::DeclarationKind::Constructor {
+            slot: |term_reduction|::Constructor { inductive: 1, constructor_index: 1 }
         },
         ..
     };
-    rows[4] = |tw|::Declaration {
+    rows[4] = |term_reduction|::Declaration {
         ty: even_rec,
         level_arity: 1,
-        kind: |tw|::DeclarationKind::Recursor { inductive: 0 },
+        kind: |term_reduction|::DeclarationKind::Recursor { inductive: 0 },
         ..
     };
-    rows[5] = |tw|::Declaration {
+    rows[5] = |term_reduction|::Declaration {
         ty: odd_rec,
         level_arity: 1,
-        kind: |tw|::DeclarationKind::Recursor { inductive: 1 },
+        kind: |term_reduction|::DeclarationKind::Recursor { inductive: 1 },
         ..
     };
-    rows[6] = |tw|::Declaration {
+    rows[6] = |term_reduction|::Declaration {
         ty: goal,
         has_body: true,
         body: proof,
-        kind: |tw|::DeclarationKind::Ordinary,
+        kind: |term_reduction|::DeclarationKind::Ordinary,
         ..
     };
-    mutable signature: [|tw|::SignatureEntry; 7];
+    mutable signature: [|term_reduction|::SignatureEntry; 7];
     let total: u64 = arena.term_count;
-    match arena.status == |tw|::KERNEL_OK && total <= 4096 {
+    match arena.status == |term_reduction|::KERNEL_OK && total <= 4096 {
         false -> {
             crash Trap;
         },
         true -> {
-            let result: |spe|::SignatureCheckResult = verify_signature(
+            let result: |signature_and_proof_evidence|::SignatureCheckResult = verify_signature(
                 @mutable terms[..],
                 total as u32,
                 @rows[..],
@@ -721,9 +731,9 @@ public machine test_indexed_mutual_recursion_under_a_function()
                 3,
                 @mutable signature[..]
             );
-            require_true(result.status == |tc|::TYPE_OK);
+            require_true(result.status == |typing_and_conversion|::TYPE_OK);
             rows[6].ty = wrong;
-            let bad: |spe|::SignatureCheckResult = verify_signature(
+            let bad: |signature_and_proof_evidence|::SignatureCheckResult = verify_signature(
                 @mutable terms[..],
                 result.term_len,
                 @rows[..],
@@ -732,7 +742,7 @@ public machine test_indexed_mutual_recursion_under_a_function()
                 result.level_len,
                 @mutable signature[..]
             );
-            require_true(bad.status == |tc|::TYPE_ERR_TYPE_MISMATCH && bad.failed_decl == 6);
+            require_true(bad.status == |typing_and_conversion|::TYPE_ERR_TYPE_MISMATCH && bad.failed_decl == 6);
         }
     };
 }

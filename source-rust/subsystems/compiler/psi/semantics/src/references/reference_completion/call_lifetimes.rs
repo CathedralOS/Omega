@@ -46,14 +46,14 @@ impl RetainedCallLoan {
         if !self.upgraded_mutability {
             return None;
         }
-        let ty = machine.structural_place_type(argument.place)?;
-        if !crate::runtime_structural_path_tip(type_index, ty, &self.path)?
+        let value_type = machine.structural_place_type(argument.place)?;
+        if !crate::runtime_structural_path_tip(type_index, value_type, &self.path)?
             .shape
             .is_view_descriptor()
         {
             return None;
         }
-        type_index.descriptor_location(argument.place, ty, &self.path, None)
+        type_index.descriptor_location(argument.place, value_type, &self.path, None)
     }
 }
 

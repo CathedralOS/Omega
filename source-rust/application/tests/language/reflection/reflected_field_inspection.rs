@@ -74,11 +74,11 @@ fn field_collections_match_direct_selectors_and_report_absence() {
 #[test]
 fn enumerating_fields_requires_a_type_operand() {
     let build = include_str!("../../fixtures/reflection/run/field_enumeration/build.omg");
-    let main = include_str!("../../fixtures/reflection/run/field_enumeration/main.omg")
+    let main_source = include_str!("../../fixtures/reflection/run/field_enumeration/main.omg")
         .replace("::fields(u32)", "::fields(17u32)");
     let project = project::stage(
         "field-operand",
-        &[("build.omg", build), ("main.omg", &main)],
+        &[("build.omg", build), ("main.omg", &main_source)],
     );
     let (status, report) = run_project(&["--check"], project.path());
     assert_ne!(status, Some(0), "{report}");
@@ -146,13 +146,13 @@ fn generic_reflection_queries_require_visible_subjects_and_selected_members() {
             "has no member `missing`",
         ),
     ] {
-        let main = format!(
+        let main_source = format!(
             "use {{omega}}/language/core/concurrency/task_scheduler.omg;\n{}",
             fixture.replace(original, replacement),
         );
         let project = project::stage(
             "reflection-author",
-            &[("build.omg", build), ("main.omg", &main)],
+            &[("build.omg", build), ("main.omg", &main_source)],
         );
         let (status, report) = run_project(&["--check"], project.path());
         assert_ne!(status, Some(0), "{replacement}: {report}");

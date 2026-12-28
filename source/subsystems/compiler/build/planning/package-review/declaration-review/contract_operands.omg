@@ -137,21 +137,21 @@ machine child(
 }
 
 machine binary(
-    expr: |syntax|::TableBinaryExpression,
+    expression: |syntax|::TableBinaryExpression,
     generation: u32,
     work: @[Work]
 ) -> Read {
-    let outcome: Read = match expr.negation || expr.policy != |policy|::ARITH_EXACT {
+    let outcome: Read = match expression.negation || expression.policy != |policy|::ARITH_EXACT {
         true -> failed(),
         false -> {
-            let lhs: Read = child(expr.left, generation, work);
+            let lhs: Read = child(expression.left, generation, work);
             match lhs {
                 Read::Need { .. } -> lhs,
                 Read::Done { operand as left } -> {
-                    let rhs: Read = child(expr.right, generation, work);
+                    let rhs: Read = child(expression.right, generation, work);
                     match rhs {
                         Read::Need { .. } -> rhs,
-                        Read::Done { operand as right } -> Read::Done { operand: arithmetic(expr.operator, left, right) }
+                        Read::Done { operand as right } -> Read::Done { operand: arithmetic(expression.operator, left, right) }
                     }
                 }
             }
@@ -161,15 +161,15 @@ machine binary(
 }
 
 machine unary(
-    expr: |syntax|::TableUnaryExpression,
+    expression: |syntax|::TableUnaryExpression,
     generation: u32,
     work: @[Work]
 ) -> Read {
-    let source: Read = child(expr.operand, generation, work);
+    let source: Read = child(expression.operand, generation, work);
     let outcome: Read = match source {
         Read::Need { .. } -> source,
         Read::Done { operand } ->
-            match expr.operator {
+            match expression.operator {
                 |syntax|::UnaryOperator::LogicalNot ->
                     match operand {
                         Operand::Boolean -> source,

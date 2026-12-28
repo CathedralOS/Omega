@@ -159,14 +159,14 @@ public machine find_block_dense(
                 match half_span < remaining_span && half_span < blocks.length - low_index {
                     false -> OptIndex { found: false, index: 0u64 },
                     true -> {
-                        let mid: u64 = low_index + half_span;
-                        let mid_id: u64 = blocks[mid].block_id as u64;
+                        let midpoint: u64 = low_index + half_span;
+                        let mid_id: u64 = blocks[midpoint].block_id as u64;
                         match mid_id == block_id {
-                            true -> OptIndex { found: true, index: mid },
+                            true -> OptIndex { found: true, index: midpoint },
                             _ -> {
                                 match mid_id < block_id {
                                     true -> {
-                                        let next_low: u64 = mid + 1u64;
+                                        let next_low: u64 = midpoint + 1u64;
                                         let next_span: u64 = remaining_span - half_span - 1u64;
                                         match next_low <= blocks.length && next_span <= blocks.length - next_low && next_span < remaining_span {
                                             true -> bsearch(blocks, block_id, next_low, next_span),

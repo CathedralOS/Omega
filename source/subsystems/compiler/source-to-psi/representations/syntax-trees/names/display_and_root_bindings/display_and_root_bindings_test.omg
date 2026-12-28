@@ -1,6 +1,6 @@
-use operator_display.omg as opd;
-use root_binding_rules.omg as rbr;
-use display_and_root_bindings.omg as ep;
+use operator_display.omg;
+use root_binding_rules.omg;
+use display_and_root_bindings.omg;
 
 public trait DisplayAndRootBindingsTests {
     machine run()
@@ -25,46 +25,51 @@ public machine test_operator_display_and_direct_path_joining()
     satisfies DisplayAndRootBindingsTests::run
     crashes? Trap
 {
-    mutable out: [u8; 16] = [
+    mutable output_buffer: [u8; 16] = [
         0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8
     ];
 
     // Binary operators: Add (+), GreaterOrEqual (>=), ShiftLeft (<<), invalid (18)
-    let r_add: |opd|::WriteResult = |opd|::write_binary_operator(0u8, @mutable out[..], 0u64);
-    require_true(r_add.ok && r_add.written == 1u64 && out[0u64] == 43u8);
-    let r_ge: |opd|::WriteResult = |opd|::write_binary_operator(8u8, @mutable out[..], 1u64);
-    require_true(r_ge.ok && r_ge.written == 2u64 && out[1u64] == 62u8 && out[2u64] == 61u8);
-    let r_shl: |opd|::WriteResult = |opd|::write_binary_operator(15u8, @mutable out[..], 3u64);
-    require_true(r_shl.ok && r_shl.written == 2u64 && out[3u64] == 60u8 && out[4u64] == 60u8);
-    require_true(!|opd|::write_binary_operator(18u8, @mutable out[..], 0u64).ok);
+    let r_add: |operator_display|::WriteResult = |operator_display|::write_binary_operator(0u8, @mutable output_buffer[..], 0u64);
+    require_true(r_add.ok && r_add.written == 1u64 && output_buffer[0u64] == 43u8);
+    let r_ge: |operator_display|::WriteResult = |operator_display|::write_binary_operator(8u8, @mutable output_buffer[..], 1u64);
+    require_true(r_ge.ok && r_ge.written == 2u64 && output_buffer[1u64] == 62u8 && output_buffer[2u64] == 61u8);
+    let r_shl: |operator_display|::WriteResult = |operator_display|::write_binary_operator(15u8, @mutable output_buffer[..], 3u64);
+    require_true(r_shl.ok && r_shl.written == 2u64 && output_buffer[3u64] == 60u8 && output_buffer[4u64] == 60u8);
+    require_true(!|operator_display|::write_binary_operator(18u8, @mutable output_buffer[..], 0u64).ok);
 
     // Unary operators: ~, !, $, invalid
-    require_true(|opd|::unary_operator_byte(0u8) == 126u8);
-    require_true(|opd|::unary_operator_byte(1u8) == 33u8);
-    require_true(|opd|::unary_operator_byte(2u8) == 36u8);
-    require_true(|opd|::unary_operator_byte(3u8) == 0u8);
+    require_true(|operator_display|::unary_operator_byte(0u8) == 126u8);
+    require_true(|operator_display|::unary_operator_byte(1u8) == 33u8);
+    require_true(|operator_display|::unary_operator_byte(2u8) == 36u8);
+    require_true(|operator_display|::unary_operator_byte(3u8) == 0u8);
 
     // Match list framing & range shapes
-    require_true(|opd|::match_list_framing_mode(0u64) == 0u8);
-    require_true(|opd|::match_list_framing_mode(1u64) == 1u8);
-    require_true(|opd|::match_list_framing_mode(3u64) == 2u8);
-    require_true(|opd|::classify_range_shape(true, true, true) == 7u8);
-    require_true(|opd|::classify_range_shape(false, false, false) == 0u8);
+    require_true(|operator_display|::match_list_framing_mode(0u64) == 0u8);
+    require_true(|operator_display|::match_list_framing_mode(1u64) == 1u8);
+    require_true(|operator_display|::match_list_framing_mode(3u64) == 2u8);
+    require_true(|operator_display|::classify_range_shape(true, true, true) == 7u8);
+    require_true(|operator_display|::classify_range_shape(false, false, false) == 0u8);
 
     // Direct `::` path joining: ["foo", "bar"] -> "foo::bar" (8 bytes)
-    let seg_buf: [u8; 6] = [102u8, 111u8, 111u8, 98u8, 97u8, 114u8];
+    let segment_buffer: [u8; 6] = [102u8, 111u8, 111u8, 98u8, 97u8, 114u8];
     let starts: [u64; 2] = [0u64, 3u64];
     let lens: [u64; 2] = [3u64, 3u64];
-    let jp: |opd|::WriteResult = |opd|::write_joined_path(@seg_buf[..], @starts[..], @lens[..], @mutable out[..]);
-    require_true(jp.ok && jp.written == 8u64);
-    require_true(out[0u64] == 102u8 && out[3u64] == 58u8 && out[4u64] == 58u8 && out[7u64] == 114u8);
+    let fourth_write_result: |operator_display|::WriteResult = |operator_display|::write_joined_path(
+        @segment_buffer[..],
+        @starts[..],
+        @lens[..],
+        @mutable output_buffer[..]
+    );
+    require_true(fourth_write_result.ok && fourth_write_result.written == 8u64);
+    require_true(output_buffer[0u64] == 102u8 && output_buffer[3u64] == 58u8 && output_buffer[4u64] == 58u8 && output_buffer[7u64] == 114u8);
 }
 
 public machine test_root_binding_candidate_and_operands()
     satisfies DisplayAndRootBindingsTests::run
     crashes? Trap
 {
-    let good_call: |rbr|::CallCandidate = |rbr|::CallCandidate {
+    let good_call: |root_binding_rules|::CallCandidate = |root_binding_rules|::CallCandidate {
         target_is_static: true,
         has_receiver: true,
         machine_arg_count: 0u64,
@@ -73,7 +78,7 @@ public machine test_root_binding_candidate_and_operands()
         target_is_bind: true,
         receiver_is_plain_build_ident: true
     };
-    let non_static: |rbr|::CallCandidate = |rbr|::CallCandidate {
+    let non_static: |root_binding_rules|::CallCandidate = |root_binding_rules|::CallCandidate {
         target_is_static: false,
         has_receiver: true,
         machine_arg_count: 0u64,
@@ -82,24 +87,24 @@ public machine test_root_binding_candidate_and_operands()
         target_is_bind: true,
         receiver_is_plain_build_ident: true
     };
-    require_true(|rbr|::is_root_binding_candidate(good_call));
-    require_true(!|rbr|::is_root_binding_candidate(non_static));
+    require_true(|root_binding_rules|::is_root_binding_candidate(good_call));
+    require_true(!|root_binding_rules|::is_root_binding_candidate(non_static));
 
     // Plain single non-self implementation acts as both path and described operand
-    let v_single: |rbr|::RootBindingValidation = |rbr|::validate_root_binding_declaration(good_call, 2u8, 0u8);
+    let v_single: |root_binding_rules|::RootBindingValidation = |root_binding_rules|::validate_root_binding_declaration(good_call, 2u8, 0u8);
     require_true(v_single.status == 0u8 && v_single.uses_path_impl && v_single.uses_described_impl);
 
     // Self receiver implementation is a path only, not a described operand
-    let v_self: |rbr|::RootBindingValidation = |rbr|::validate_root_binding_declaration(good_call, 0u8, 1u8);
+    let v_self: |root_binding_rules|::RootBindingValidation = |root_binding_rules|::validate_root_binding_declaration(good_call, 0u8, 1u8);
     require_true(v_self.status == 0u8 && v_self.uses_path_impl && !v_self.uses_described_impl);
 
     // Non-name expression implementation is described only
-    let v_expr: |rbr|::RootBindingValidation = |rbr|::validate_root_binding_declaration(good_call, 0u8, 4u8);
+    let v_expr: |root_binding_rules|::RootBindingValidation = |root_binding_rules|::validate_root_binding_declaration(good_call, 0u8, 4u8);
     require_true(v_expr.status == 0u8 && !v_expr.uses_path_impl && v_expr.uses_described_impl);
 
     // Applied slot (3) -> InvalidSlotOperand (2); applied impl (3) -> InvalidImplOperand (3)
-    require_true(|rbr|::validate_root_binding_declaration(good_call, 3u8, 0u8).status == 2u8);
-    require_true(|rbr|::validate_root_binding_declaration(good_call, 0u8, 3u8).status == 3u8);
+    require_true(|root_binding_rules|::validate_root_binding_declaration(good_call, 3u8, 0u8).status == 2u8);
+    require_true(|root_binding_rules|::validate_root_binding_declaration(good_call, 0u8, 3u8).status == 3u8);
 }
 
 public machine test_wired_all_display_and_root_bindings_entrypoints()
@@ -107,13 +112,13 @@ public machine test_wired_all_display_and_root_bindings_entrypoints()
     crashes? Trap
 {
     // operator_display.omg through facade
-    require_true(|ep|::binary_operator_len(0u8) == 1u64);
-    require_true(|ep|::binary_operator_len(18u8) == 0u64);
-    require_true(|ep|::unary_operator_byte(1u8) == 33u8);
-    require_true(|ep|::unary_operator_byte(9u8) == 0u8);
+    require_true(|display_and_root_bindings|::binary_operator_len(0u8) == 1u64);
+    require_true(|display_and_root_bindings|::binary_operator_len(18u8) == 0u64);
+    require_true(|display_and_root_bindings|::unary_operator_byte(1u8) == 33u8);
+    require_true(|display_and_root_bindings|::unary_operator_byte(9u8) == 0u8);
 
     // root_binding_rules.omg through facade
-    let good_call: |rbr|::CallCandidate = |rbr|::CallCandidate {
+    let good_call: |root_binding_rules|::CallCandidate = |root_binding_rules|::CallCandidate {
         target_is_static: true,
         has_receiver: true,
         machine_arg_count: 0u64,
@@ -122,7 +127,7 @@ public machine test_wired_all_display_and_root_bindings_entrypoints()
         target_is_bind: true,
         receiver_is_plain_build_ident: true
     };
-    let bad_call: |rbr|::CallCandidate = |rbr|::CallCandidate {
+    let bad_call: |root_binding_rules|::CallCandidate = |root_binding_rules|::CallCandidate {
         target_is_static: false,
         has_receiver: true,
         machine_arg_count: 0u64,
@@ -131,8 +136,8 @@ public machine test_wired_all_display_and_root_bindings_entrypoints()
         target_is_bind: true,
         receiver_is_plain_build_ident: true
     };
-    require_true(|ep|::is_root_binding_candidate(good_call));
-    require_true(!|ep|::is_root_binding_candidate(bad_call));
-    require_true(|ep|::validate_root_binding_declaration(good_call, 2u8, 0u8).status == 0u8);
-    require_true(|ep|::validate_root_binding_declaration(good_call, 3u8, 0u8).status == 2u8);
+    require_true(|display_and_root_bindings|::is_root_binding_candidate(good_call));
+    require_true(!|display_and_root_bindings|::is_root_binding_candidate(bad_call));
+    require_true(|display_and_root_bindings|::validate_root_binding_declaration(good_call, 2u8, 0u8).status == 0u8);
+    require_true(|display_and_root_bindings|::validate_root_binding_declaration(good_call, 3u8, 0u8).status == 2u8);
 }

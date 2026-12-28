@@ -14,7 +14,7 @@ use target::TargetProfile;
 
 #[test]
 fn the_initial_build_reads_and_creates_only_with_the_appropriate_directory_grant() {
-    let temp = project::stage(
+    let temporary_directory = project::stage(
         "initial-build-directories",
         &[
             (
@@ -24,8 +24,8 @@ fn the_initial_build_reads_and_creates_only_with_the_appropriate_directory_grant
             ("host/grammar.omg", "this host file is data"),
         ],
     );
-    let package = temp.path().join("package");
-    let host = temp.path().join("host");
+    let package = temporary_directory.path().join("package");
+    let host = temporary_directory.path().join("host");
     let entry = package.join("build.omg");
     fs::write(&entry, r#"use grammar.omg;
 use {system}/filesystem/filesystem.omg as files;
@@ -82,7 +82,7 @@ machine build(plan: @mutable BuildPlan) blocks? {
             &[target],
             true,
             false,
-            &temp.path().join(expected),
+            &temporary_directory.path().join(expected),
             RootBuildInputs {
                 snapshot: Some(
                     BuildSnapshotRequest::for_activation(false).with_directories(directories),
@@ -189,7 +189,7 @@ machine build(plan: @mutable BuildPlan) {{
 }}"#,
         target.target_name()
     );
-    let temp = project::stage(
+    let temporary_directory = project::stage(
         "build-mapping-publication",
         &[
             ("app/build.omg", &build),
@@ -203,11 +203,11 @@ machine build(plan: @mutable BuildPlan) {{
             ("host/helper.omg", "not source"),
         ],
     );
-    let app = temp.path().join("app");
-    let host = temp.path().join("host");
+    let application_directory = temporary_directory.path().join("app");
+    let host = temporary_directory.path().join("host");
     let mapping = format!("{}::/out", host.display());
     let invoke = |arguments: &[&str]| {
-        let output = project::omega(&app, arguments);
+        let output = project::omega(&application_directory, arguments);
         assert!(
             output.status.success(),
             "{}",
@@ -226,10 +226,10 @@ machine build(plan: @mutable BuildPlan) {{
         .find_map(|line| line.strip_prefix("published native output to "))
         .map(std::path::Path::new)
         .unwrap_or_else(|| panic!("{result}"));
-    let expected_build_dir = app.join("build").canonicalize().unwrap();
+    let expected_build_directory = application_directory.join("build").canonicalize().unwrap();
     let published = published.canonicalize().unwrap();
     assert!(
-        published.starts_with(&expected_build_dir) && published.is_file(),
+        published.starts_with(&expected_build_directory) && published.is_file(),
         "{result}"
     );
     let _ = invoke(&[
@@ -250,7 +250,7 @@ fn initial_build_directory_mappings_isolate_mixed_grants_across_build_and_run() 
         .map(std::path::PathBuf::from)
         .unwrap_or_else(|| support::repository_root().join("source/library"));
     let system_path = sdk.join("system").to_string_lossy().replace('\\', "/");
-    let temp = project::stage(
+    let temporary_directory = project::stage(
         "initial-build-mixed-isolation",
         &[
             ("build_ro/input", "R"),
@@ -260,12 +260,12 @@ fn initial_build_directory_mappings_isolate_mixed_grants_across_build_and_run() 
             ("prod_rw/existing", "Q"),
         ],
     );
-    let app = temp.path().join("app");
-    let build_ro = temp.path().join("build_ro");
-    let build_rw = temp.path().join("build_rw");
-    let prod_ro = temp.path().join("prod_ro");
-    let prod_rw = temp.path().join("prod_rw");
-    fs::create_dir(&app).unwrap();
+    let application_directory = temporary_directory.path().join("app");
+    let build_read_only = temporary_directory.path().join("build_ro");
+    let build_read_write = temporary_directory.path().join("build_rw");
+    let product_read_only = temporary_directory.path().join("prod_ro");
+    let product_read_write = temporary_directory.path().join("prod_rw");
+    fs::create_dir(&application_directory).unwrap();
 
     // Stage 1 forwards its initial Build directory grants to stage 2 while
     // supplying `{system}` for both stage 2 and the final Product.
@@ -355,26 +355,34 @@ machine build(plan: @mutable BuildPlan) blocks? crashes? Trap terminates? {{
 }}"#,
         target = target.target_name()
     );
-    let main_src = "public machine main() {}";
-    fs::write(app.join("build.omg"), &directory_forwarding_build_source).unwrap();
-    fs::write(app.join("helper.omg"), helper_forward).unwrap();
-    fs::write(app.join("configure.omg"), &directory_isolation_check_source).unwrap();
-    fs::write(app.join("main.omg"), main_src).unwrap();
+    let main_source = "public machine main() {}";
+    fs::write(
+        application_directory.join("build.omg"),
+        &directory_forwarding_build_source,
+    )
+    .unwrap();
+    fs::write(application_directory.join("helper.omg"), helper_forward).unwrap();
+    fs::write(
+        application_directory.join("configure.omg"),
+        &directory_isolation_check_source,
+    )
+    .unwrap();
+    fs::write(application_directory.join("main.omg"), main_source).unwrap();
 
-    let ro_arg = format!("{}::/ro", build_ro.display());
-    let rw_arg = format!("{}::/rw", build_rw.display());
-    let prod_ro_arg = format!("{}::/prod_ro", prod_ro.display());
-    let prod_rw_arg = format!("{}::/prod_rw", prod_rw.display());
+    let read_only_argument = format!("{}::/ro", build_read_only.display());
+    let read_write_argument = format!("{}::/rw", build_read_write.display());
+    let product_read_only_argument = format!("{}::/prod_ro", product_read_only.display());
+    let product_read_write_argument = format!("{}::/prod_rw", product_read_write.display());
 
     // 1. Mixed access modes on `omega build` (read-only + read-write).
     let build_output = project::omega(
-        &app,
+        &application_directory,
         &[
             "build",
             "--build-directories-readonly",
-            &ro_arg,
+            &read_only_argument,
             "--build-directories-readwrite",
-            &rw_arg,
+            &read_write_argument,
             "build.omg",
         ],
     );
@@ -383,23 +391,23 @@ machine build(plan: @mutable BuildPlan) blocks? crashes? Trap terminates? {{
         "{}",
         String::from_utf8_lossy(&build_output.stderr)
     );
-    assert_eq!(fs::read(build_ro.join("input")).unwrap(), b"R");
-    assert_eq!(fs::read(build_rw.join("from_build")).unwrap(), b"B");
+    assert_eq!(fs::read(build_read_only.join("input")).unwrap(), b"R");
+    assert_eq!(fs::read(build_read_write.join("from_build")).unwrap(), b"B");
 
     // 2. Mixed access modes + Build isolation from Product `--run-directories-*` on `omega run`.
-    fs::remove_file(build_rw.join("from_build")).unwrap();
+    fs::remove_file(build_read_write.join("from_build")).unwrap();
     let run_output = project::omega(
-        &app,
+        &application_directory,
         &[
             "run",
             "--build-directories-readonly",
-            &ro_arg,
+            &read_only_argument,
             "--build-directories-readwrite",
-            &rw_arg,
+            &read_write_argument,
             "--run-directories-readonly",
-            &prod_ro_arg,
+            &product_read_only_argument,
             "--run-directories-readwrite",
-            &prod_rw_arg,
+            &product_read_write_argument,
             "build.omg",
         ],
     );
@@ -408,15 +416,15 @@ machine build(plan: @mutable BuildPlan) blocks? crashes? Trap terminates? {{
         "{}",
         String::from_utf8_lossy(&run_output.stderr)
     );
-    assert_eq!(fs::read(build_ro.join("input")).unwrap(), b"R");
-    assert_eq!(fs::read(build_rw.join("from_build")).unwrap(), b"B");
-    assert_eq!(fs::read(prod_ro.join("input")).unwrap(), b"P");
-    assert_eq!(fs::read(prod_rw.join("existing")).unwrap(), b"Q");
+    assert_eq!(fs::read(build_read_only.join("input")).unwrap(), b"R");
+    assert_eq!(fs::read(build_read_write.join("from_build")).unwrap(), b"B");
+    assert_eq!(fs::read(product_read_only.join("input")).unwrap(), b"P");
+    assert_eq!(fs::read(product_read_write.join("existing")).unwrap(), b"Q");
 
     // 3. Default view without `--build-directories-*` denies `/ro/input` on both `build` and `run`.
-    fs::write(app.join("helper.omg"), helper_default).unwrap();
+    fs::write(application_directory.join("helper.omg"), helper_default).unwrap();
     for command in ["build", "run"] {
-        let default_output = project::omega(&app, &[command, "build.omg"]);
+        let default_output = project::omega(&application_directory, &[command, "build.omg"]);
         assert!(
             !default_output.status.success(),
             "default view unexpectedly allowed /ro/input on `{command}`"

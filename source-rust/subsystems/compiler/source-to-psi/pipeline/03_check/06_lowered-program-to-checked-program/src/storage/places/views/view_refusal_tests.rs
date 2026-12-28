@@ -120,13 +120,13 @@ machine skip_check() {
         "expected unproved byte predicate on local mutable view to reject as unproved, not fallback: {verdict:?}"
     );
 
-    let unguarded_param = r#"
+    let unguarded_parameter = r#"
 machine need_ascii(bytes: @[u8]) requires |byte_observation|::ascii_only(bytes) {}
 machine skip_check(bytes: @mutable [u8]) {
     need_ascii(bytes);
 }
 "#;
-    let verdict = judge_with_byte_observation(unguarded_param);
+    let verdict = judge_with_byte_observation(unguarded_parameter);
     assert!(
         matches!(verdict, RouteVerdict::Rejected { ref unproved, .. } if !unproved.is_empty()),
         "expected unproved byte predicate on mutable parameter to reject as unproved, not fallback: {verdict:?}"

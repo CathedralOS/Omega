@@ -2,8 +2,8 @@ use publication_facts.omg as publication;
 // Stage 05 freezes the type IDs used by instructions, their concrete storage
 // and the contracts visible to the checker. No syntax pages survive here.
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
-use {system}/virtual_memory/dynamic_buffer.omg as dyn;
-use {system}/virtual_memory/virtual_memory.omg as vm;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
 
 // The verifier consumes u32 type IDs and argument offsets.
 public const MAX_TYPES: u64 = 4294967295u64;
@@ -88,16 +88,16 @@ public data PrimitiveGeometry [copy] {
 }
 
 public data TypePool [linear] {
-    standalone: |dyn|::DynamicBuffer<PrimitiveGeometry>;
-    fields: |dyn|::DynamicBuffer<PrimitiveGeometry>;
-    lengths: |dyn|::DynamicBuffer<FixedArrayLength>;
+    standalone: |dynamic_buffer|::DynamicBuffer<PrimitiveGeometry>;
+    fields: |dynamic_buffer|::DynamicBuffer<PrimitiveGeometry>;
+    lengths: |dynamic_buffer|::DynamicBuffer<FixedArrayLength>;
     length_count: u32;
-    kind: |dyn|::DynamicBuffer<u8>;
-    data_a: |dyn|::DynamicBuffer<u32>;
-    data_b: |dyn|::DynamicBuffer<u32>;
-    data_c: |dyn|::DynamicBuffer<u32>;
+    kind: |dynamic_buffer|::DynamicBuffer<u8>;
+    data_a: |dynamic_buffer|::DynamicBuffer<u32>;
+    data_b: |dynamic_buffer|::DynamicBuffer<u32>;
+    data_c: |dynamic_buffer|::DynamicBuffer<u32>;
     count: u32;
-    args: |dyn|::DynamicBuffer<u32>;
+    args: |dynamic_buffer|::DynamicBuffer<u32>;
     args_count: u32;
 }
 
@@ -107,10 +107,10 @@ public data TypePoolCreateOutcome {
 }
 
 data TypePoolPartA [linear] {
-    standalone: |dyn|::DynamicBuffer<PrimitiveGeometry>;
-    fields: |dyn|::DynamicBuffer<PrimitiveGeometry>;
-    lengths: |dyn|::DynamicBuffer<FixedArrayLength>;
-    kind: |dyn|::DynamicBuffer<u8>;
+    standalone: |dynamic_buffer|::DynamicBuffer<PrimitiveGeometry>;
+    fields: |dynamic_buffer|::DynamicBuffer<PrimitiveGeometry>;
+    lengths: |dynamic_buffer|::DynamicBuffer<FixedArrayLength>;
+    kind: |dynamic_buffer|::DynamicBuffer<u8>;
 }
 
 data TypePoolPartACreate {
@@ -120,32 +120,32 @@ data TypePoolPartACreate {
 
 machine type_pool_part_a_create(
 ) -> TypePoolPartACreate
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: TypePoolPartACreate = match |dyn|::allocate::<PrimitiveGeometry>(0u64) {
-        |dyn|::CreateOutcome::Failed -> TypePoolPartACreate::Failed,
-        |dyn|::CreateOutcome::Ok { buffer as standalone } -> {
-            match |dyn|::allocate::<PrimitiveGeometry>(0u64) {
-                |dyn|::CreateOutcome::Failed -> {
-                    |dyn|::release::<PrimitiveGeometry>(move standalone);
+    let outcome: TypePoolPartACreate = match |dynamic_buffer|::allocate::<PrimitiveGeometry>(0u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> TypePoolPartACreate::Failed,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as standalone } -> {
+            match |dynamic_buffer|::allocate::<PrimitiveGeometry>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<PrimitiveGeometry>(move standalone);
                     TypePoolPartACreate::Failed
                 },
-                |dyn|::CreateOutcome::Ok { buffer as fields } -> {
-                    match |dyn|::allocate::<FixedArrayLength>(0u64) {
-                        |dyn|::CreateOutcome::Failed -> {
-                            |dyn|::release::<PrimitiveGeometry>(move fields);
-                            |dyn|::release::<PrimitiveGeometry>(move standalone);
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as fields } -> {
+                    match |dynamic_buffer|::allocate::<FixedArrayLength>(0u64) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |dynamic_buffer|::release::<PrimitiveGeometry>(move fields);
+                            |dynamic_buffer|::release::<PrimitiveGeometry>(move standalone);
                             TypePoolPartACreate::Failed
                         },
-                        |dyn|::CreateOutcome::Ok { buffer as lengths } -> {
-                            match |dyn|::allocate::<u8>(0u64) {
-                                |dyn|::CreateOutcome::Failed -> {
-                                    |dyn|::release::<FixedArrayLength>(move lengths);
-                                    |dyn|::release::<PrimitiveGeometry>(move fields);
-                                    |dyn|::release::<PrimitiveGeometry>(move standalone);
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as lengths } -> {
+                            match |dynamic_buffer|::allocate::<u8>(0u64) {
+                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                    |dynamic_buffer|::release::<FixedArrayLength>(move lengths);
+                                    |dynamic_buffer|::release::<PrimitiveGeometry>(move fields);
+                                    |dynamic_buffer|::release::<PrimitiveGeometry>(move standalone);
                                     TypePoolPartACreate::Failed
                                 },
-                                |dyn|::CreateOutcome::Ok { buffer as kind } ->
+                                |dynamic_buffer|::CreateOutcome::Ok { buffer as kind } ->
                                     TypePoolPartACreate::Ok {
                                         part: TypePoolPartA {
                                             standalone: move standalone,
@@ -167,20 +167,20 @@ machine type_pool_part_a_create(
 machine type_pool_part_a_release(
     part: TypePoolPartA
 )
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let { standalone, fields, lengths, kind } = move part;
-    |dyn|::release::<u8>(move kind);
-    |dyn|::release::<FixedArrayLength>(move lengths);
-    |dyn|::release::<PrimitiveGeometry>(move fields);
-    |dyn|::release::<PrimitiveGeometry>(move standalone);
+    |dynamic_buffer|::release::<u8>(move kind);
+    |dynamic_buffer|::release::<FixedArrayLength>(move lengths);
+    |dynamic_buffer|::release::<PrimitiveGeometry>(move fields);
+    |dynamic_buffer|::release::<PrimitiveGeometry>(move standalone);
 }
 
 data TypePoolPartB [linear] {
-    data_a: |dyn|::DynamicBuffer<u32>;
-    data_b: |dyn|::DynamicBuffer<u32>;
-    data_c: |dyn|::DynamicBuffer<u32>;
-    args: |dyn|::DynamicBuffer<u32>;
+    data_a: |dynamic_buffer|::DynamicBuffer<u32>;
+    data_b: |dynamic_buffer|::DynamicBuffer<u32>;
+    data_c: |dynamic_buffer|::DynamicBuffer<u32>;
+    args: |dynamic_buffer|::DynamicBuffer<u32>;
 }
 
 data TypePoolPartBCreate {
@@ -190,32 +190,32 @@ data TypePoolPartBCreate {
 
 machine type_pool_part_b_create(
 ) -> TypePoolPartBCreate
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: TypePoolPartBCreate = match |dyn|::allocate::<u32>(0u64) {
-        |dyn|::CreateOutcome::Failed -> TypePoolPartBCreate::Failed,
-        |dyn|::CreateOutcome::Ok { buffer as data_a } -> {
-            match |dyn|::allocate::<u32>(0u64) {
-                |dyn|::CreateOutcome::Failed -> {
-                    |dyn|::release::<u32>(move data_a);
+    let outcome: TypePoolPartBCreate = match |dynamic_buffer|::allocate::<u32>(0u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> TypePoolPartBCreate::Failed,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as data_a } -> {
+            match |dynamic_buffer|::allocate::<u32>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<u32>(move data_a);
                     TypePoolPartBCreate::Failed
                 },
-                |dyn|::CreateOutcome::Ok { buffer as data_b } -> {
-                    match |dyn|::allocate::<u32>(0u64) {
-                        |dyn|::CreateOutcome::Failed -> {
-                            |dyn|::release::<u32>(move data_b);
-                            |dyn|::release::<u32>(move data_a);
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as data_b } -> {
+                    match |dynamic_buffer|::allocate::<u32>(0u64) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |dynamic_buffer|::release::<u32>(move data_b);
+                            |dynamic_buffer|::release::<u32>(move data_a);
                             TypePoolPartBCreate::Failed
                         },
-                        |dyn|::CreateOutcome::Ok { buffer as data_c } -> {
-                            match |dyn|::allocate::<u32>(0u64) {
-                                |dyn|::CreateOutcome::Failed -> {
-                                    |dyn|::release::<u32>(move data_c);
-                                    |dyn|::release::<u32>(move data_b);
-                                    |dyn|::release::<u32>(move data_a);
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as data_c } -> {
+                            match |dynamic_buffer|::allocate::<u32>(0u64) {
+                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                    |dynamic_buffer|::release::<u32>(move data_c);
+                                    |dynamic_buffer|::release::<u32>(move data_b);
+                                    |dynamic_buffer|::release::<u32>(move data_a);
                                     TypePoolPartBCreate::Failed
                                 },
-                                |dyn|::CreateOutcome::Ok { buffer as args } ->
+                                |dynamic_buffer|::CreateOutcome::Ok { buffer as args } ->
                                     TypePoolPartBCreate::Ok {
                                         part: TypePoolPartB {
                                             data_a: move data_a,
@@ -236,7 +236,7 @@ machine type_pool_part_b_create(
 
 public machine type_pool_create(
 ) -> TypePoolCreateOutcome
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let outcome: TypePoolCreateOutcome = match type_pool_part_a_create() {
         TypePoolPartACreate::Failed -> TypePoolCreateOutcome::Failed,
@@ -274,7 +274,7 @@ public machine type_pool_create(
 public machine type_pool_release(
     pool: TypePool
 )
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let {
         standalone,
@@ -289,14 +289,14 @@ public machine type_pool_release(
         args,
         args_count as _
     } = move pool;
-    |dyn|::release::<u32>(move args);
-    |dyn|::release::<u32>(move data_c);
-    |dyn|::release::<u32>(move data_b);
-    |dyn|::release::<u32>(move data_a);
-    |dyn|::release::<u8>(move kind);
-    |dyn|::release::<FixedArrayLength>(move lengths);
-    |dyn|::release::<PrimitiveGeometry>(move fields);
-    |dyn|::release::<PrimitiveGeometry>(move standalone);
+    |dynamic_buffer|::release::<u32>(move args);
+    |dynamic_buffer|::release::<u32>(move data_c);
+    |dynamic_buffer|::release::<u32>(move data_b);
+    |dynamic_buffer|::release::<u32>(move data_a);
+    |dynamic_buffer|::release::<u8>(move kind);
+    |dynamic_buffer|::release::<FixedArrayLength>(move lengths);
+    |dynamic_buffer|::release::<PrimitiveGeometry>(move fields);
+    |dynamic_buffer|::release::<PrimitiveGeometry>(move standalone);
 }
 
 public machine type_pool_clear(
@@ -304,16 +304,16 @@ public machine type_pool_clear(
 )
     reaches none
 {
-    |dyn|::clear::<PrimitiveGeometry>(@mutable pool.standalone);
-    |dyn|::clear::<PrimitiveGeometry>(@mutable pool.fields);
-    |dyn|::clear::<FixedArrayLength>(@mutable pool.lengths);
+    |dynamic_buffer|::clear::<PrimitiveGeometry>(@mutable pool.standalone);
+    |dynamic_buffer|::clear::<PrimitiveGeometry>(@mutable pool.fields);
+    |dynamic_buffer|::clear::<FixedArrayLength>(@mutable pool.lengths);
     pool.length_count = 0u32;
-    |dyn|::clear::<u8>(@mutable pool.kind);
-    |dyn|::clear::<u32>(@mutable pool.data_a);
-    |dyn|::clear::<u32>(@mutable pool.data_b);
-    |dyn|::clear::<u32>(@mutable pool.data_c);
+    |dynamic_buffer|::clear::<u8>(@mutable pool.kind);
+    |dynamic_buffer|::clear::<u32>(@mutable pool.data_a);
+    |dynamic_buffer|::clear::<u32>(@mutable pool.data_b);
+    |dynamic_buffer|::clear::<u32>(@mutable pool.data_c);
     pool.count = 0u32;
-    |dyn|::clear::<u32>(@mutable pool.args);
+    |dynamic_buffer|::clear::<u32>(@mutable pool.args);
     pool.args_count = 0u32;
 }
 
@@ -321,13 +321,15 @@ public machine ensure_type_pool_capacity(
     pool: @mutable TypePool,
     type_count: u64
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    |dyn|::ensure_len_zeroed_in_place::<PrimitiveGeometry>(@mutable pool.standalone, type_count) && |dyn|::ensure_len_zeroed_in_place::<PrimitiveGeometry>(
+    |dynamic_buffer|::ensure_len_zeroed_in_place::<PrimitiveGeometry>(@mutable pool.standalone, type_count) && |dynamic_buffer|::ensure_len_zeroed_in_place::<PrimitiveGeometry>(
         @mutable pool.fields,
         type_count
-    ) && |dyn|::ensure_len_zeroed_in_place::<u8>(@mutable pool.kind, type_count) && |dyn|::ensure_len_zeroed_in_place::<u32>(@mutable pool.data_a, type_count)
-        && |dyn|::ensure_len_zeroed_in_place::<u32>(@mutable pool.data_b, type_count) && |dyn|::ensure_len_zeroed_in_place::<u32>(
+    ) && |dynamic_buffer|::ensure_len_zeroed_in_place::<u8>(@mutable pool.kind, type_count) && |dynamic_buffer|::ensure_len_zeroed_in_place::<u32>(
+        @mutable pool.data_a,
+        type_count
+    ) && |dynamic_buffer|::ensure_len_zeroed_in_place::<u32>(@mutable pool.data_b, type_count) && |dynamic_buffer|::ensure_len_zeroed_in_place::<u32>(
         @mutable pool.data_c,
         type_count
     )
@@ -337,18 +339,18 @@ public machine ensure_type_lengths_capacity(
     pool: @mutable TypePool,
     length_count: u64
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    |dyn|::ensure_len_zeroed_in_place::<FixedArrayLength>(@mutable pool.lengths, length_count)
+    |dynamic_buffer|::ensure_len_zeroed_in_place::<FixedArrayLength>(@mutable pool.lengths, length_count)
 }
 
 public machine ensure_type_args_capacity(
     pool: @mutable TypePool,
     args_count: u64
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    |dyn|::ensure_len_zeroed_in_place::<u32>(@mutable pool.args, args_count)
+    |dynamic_buffer|::ensure_len_zeroed_in_place::<u32>(@mutable pool.args, args_count)
 }
 
 public machine pool_standalone_slice(
@@ -357,7 +359,7 @@ public machine pool_standalone_slice(
     reaches none
     ensures result.length == pool.standalone.length
 {
-    |dyn|::as_slice::<PrimitiveGeometry>(@pool.standalone)
+    |dynamic_buffer|::as_slice::<PrimitiveGeometry>(@pool.standalone)
 }
 
 public machine pool_standalone_mut_slice(
@@ -366,7 +368,7 @@ public machine pool_standalone_mut_slice(
     reaches none
     ensures result.length == pool.standalone.length
 {
-    |dyn|::as_mut_slice::<PrimitiveGeometry>(@mutable pool.standalone)
+    |dynamic_buffer|::as_mut_slice::<PrimitiveGeometry>(@mutable pool.standalone)
 }
 
 public machine pool_fields_slice(
@@ -375,7 +377,7 @@ public machine pool_fields_slice(
     reaches none
     ensures result.length == pool.fields.length
 {
-    |dyn|::as_slice::<PrimitiveGeometry>(@pool.fields)
+    |dynamic_buffer|::as_slice::<PrimitiveGeometry>(@pool.fields)
 }
 
 public machine pool_fields_mut_slice(
@@ -384,7 +386,7 @@ public machine pool_fields_mut_slice(
     reaches none
     ensures result.length == pool.fields.length
 {
-    |dyn|::as_mut_slice::<PrimitiveGeometry>(@mutable pool.fields)
+    |dynamic_buffer|::as_mut_slice::<PrimitiveGeometry>(@mutable pool.fields)
 }
 
 public machine pool_lengths_slice(
@@ -393,7 +395,7 @@ public machine pool_lengths_slice(
     reaches none
     ensures result.length == pool.lengths.length
 {
-    |dyn|::as_slice::<FixedArrayLength>(@pool.lengths)
+    |dynamic_buffer|::as_slice::<FixedArrayLength>(@pool.lengths)
 }
 
 public machine pool_lengths_mut_slice(
@@ -402,7 +404,7 @@ public machine pool_lengths_mut_slice(
     reaches none
     ensures result.length == pool.lengths.length
 {
-    |dyn|::as_mut_slice::<FixedArrayLength>(@mutable pool.lengths)
+    |dynamic_buffer|::as_mut_slice::<FixedArrayLength>(@mutable pool.lengths)
 }
 
 public machine pool_kind_slice(
@@ -411,7 +413,7 @@ public machine pool_kind_slice(
     reaches none
     ensures result.length == pool.kind.length
 {
-    |dyn|::as_slice::<u8>(@pool.kind)
+    |dynamic_buffer|::as_slice::<u8>(@pool.kind)
 }
 
 public machine pool_kind_mut_slice(
@@ -420,7 +422,7 @@ public machine pool_kind_mut_slice(
     reaches none
     ensures result.length == pool.kind.length
 {
-    |dyn|::as_mut_slice::<u8>(@mutable pool.kind)
+    |dynamic_buffer|::as_mut_slice::<u8>(@mutable pool.kind)
 }
 
 public machine pool_data_a_slice(
@@ -429,7 +431,7 @@ public machine pool_data_a_slice(
     reaches none
     ensures result.length == pool.data_a.length
 {
-    |dyn|::as_slice::<u32>(@pool.data_a)
+    |dynamic_buffer|::as_slice::<u32>(@pool.data_a)
 }
 
 public machine pool_data_a_mut_slice(
@@ -438,7 +440,7 @@ public machine pool_data_a_mut_slice(
     reaches none
     ensures result.length == pool.data_a.length
 {
-    |dyn|::as_mut_slice::<u32>(@mutable pool.data_a)
+    |dynamic_buffer|::as_mut_slice::<u32>(@mutable pool.data_a)
 }
 
 public machine pool_data_b_slice(
@@ -447,7 +449,7 @@ public machine pool_data_b_slice(
     reaches none
     ensures result.length == pool.data_b.length
 {
-    |dyn|::as_slice::<u32>(@pool.data_b)
+    |dynamic_buffer|::as_slice::<u32>(@pool.data_b)
 }
 
 public machine pool_data_b_mut_slice(
@@ -456,7 +458,7 @@ public machine pool_data_b_mut_slice(
     reaches none
     ensures result.length == pool.data_b.length
 {
-    |dyn|::as_mut_slice::<u32>(@mutable pool.data_b)
+    |dynamic_buffer|::as_mut_slice::<u32>(@mutable pool.data_b)
 }
 
 public machine pool_data_c_slice(
@@ -465,7 +467,7 @@ public machine pool_data_c_slice(
     reaches none
     ensures result.length == pool.data_c.length
 {
-    |dyn|::as_slice::<u32>(@pool.data_c)
+    |dynamic_buffer|::as_slice::<u32>(@pool.data_c)
 }
 
 public machine pool_data_c_mut_slice(
@@ -474,7 +476,7 @@ public machine pool_data_c_mut_slice(
     reaches none
     ensures result.length == pool.data_c.length
 {
-    |dyn|::as_mut_slice::<u32>(@mutable pool.data_c)
+    |dynamic_buffer|::as_mut_slice::<u32>(@mutable pool.data_c)
 }
 
 public machine pool_args_slice(
@@ -483,7 +485,7 @@ public machine pool_args_slice(
     reaches none
     ensures result.length == pool.args.length
 {
-    |dyn|::as_slice::<u32>(@pool.args)
+    |dynamic_buffer|::as_slice::<u32>(@pool.args)
 }
 
 public machine pool_args_mut_slice(
@@ -492,7 +494,7 @@ public machine pool_args_mut_slice(
     reaches none
     ensures result.length == pool.args.length
 {
-    |dyn|::as_mut_slice::<u32>(@mutable pool.args)
+    |dynamic_buffer|::as_mut_slice::<u32>(@mutable pool.args)
 }
 
 public data BoundaryApplication [copy] {
@@ -714,8 +716,8 @@ data TypeSparseScalarEntry [copy] {
 }
 
 data TypeSparseScalarTable [linear] {
-    buckets: |dyn|::DynamicBuffer<u32>;
-    entries: |dyn|::DynamicBuffer<TypeSparseScalarEntry>;
+    buckets: |dynamic_buffer|::DynamicBuffer<u32>;
+    entries: |dynamic_buffer|::DynamicBuffer<TypeSparseScalarEntry>;
     overflowed: bool8;
 }
 
@@ -726,17 +728,17 @@ data TypeSparseScalarCreate {
 
 machine type_sparse_scalar_create(
 ) -> TypeSparseScalarCreate
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: TypeSparseScalarCreate = match |dyn|::allocate::<u32>(0u64) {
-        |dyn|::CreateOutcome::Failed -> TypeSparseScalarCreate::Failed,
-        |dyn|::CreateOutcome::Ok { buffer as buckets } -> {
-            match |dyn|::allocate::<TypeSparseScalarEntry>(0u64) {
-                |dyn|::CreateOutcome::Failed -> {
-                    |dyn|::release::<u32>(move buckets);
+    let outcome: TypeSparseScalarCreate = match |dynamic_buffer|::allocate::<u32>(0u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> TypeSparseScalarCreate::Failed,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as buckets } -> {
+            match |dynamic_buffer|::allocate::<TypeSparseScalarEntry>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<u32>(move buckets);
                     TypeSparseScalarCreate::Failed
                 },
-                |dyn|::CreateOutcome::Ok { buffer as entries } ->
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as entries } ->
                     TypeSparseScalarCreate::Ok {
                         table: TypeSparseScalarTable {
                             buckets: move buckets,
@@ -753,11 +755,11 @@ machine type_sparse_scalar_create(
 machine type_sparse_scalar_release(
     table: TypeSparseScalarTable
 )
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let { buckets, entries, overflowed as _ } = move table;
-    |dyn|::release::<TypeSparseScalarEntry>(move entries);
-    |dyn|::release::<u32>(move buckets);
+    |dynamic_buffer|::release::<TypeSparseScalarEntry>(move entries);
+    |dynamic_buffer|::release::<u32>(move buckets);
 }
 
 machine type_sparse_scalar_clear(
@@ -765,8 +767,8 @@ machine type_sparse_scalar_clear(
 )
     reaches none
 {
-    |dyn|::clear::<u32>(@mutable table.buckets);
-    |dyn|::clear::<TypeSparseScalarEntry>(@mutable table.entries);
+    |dynamic_buffer|::clear::<u32>(@mutable table.buckets);
+    |dynamic_buffer|::clear::<TypeSparseScalarEntry>(@mutable table.entries);
     table.overflowed = false;
 }
 
@@ -777,8 +779,8 @@ machine type_sparse_scalar_find(
 ) -> u64
     reaches none
 {
-    let buckets: @[u32] = |dyn|::as_slice::<u32>(@table.buckets);
-    let entries: @[TypeSparseScalarEntry] = |dyn|::as_slice::<TypeSparseScalarEntry>(@table.entries);
+    let buckets: @[u32] = |dynamic_buffer|::as_slice::<u32>(@table.buckets);
+    let entries: @[TypeSparseScalarEntry] = |dynamic_buffer|::as_slice::<TypeSparseScalarEntry>(@table.entries);
     let outcome: u64 = match slot > TYPE_MAX_SPARSE_SLOT || kind >= 16u64 || buckets.length == 0u64 || entries.length == 0u64 {
         true -> 0u64,
         false -> {
@@ -824,14 +826,14 @@ machine type_sparse_scalar_rehash(
     table: @mutable TypeSparseScalarTable,
     new_bucket_len: u64
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    |dyn|::clear::<u32>(@mutable table.buckets);
-    let outcome: bool8 = match new_bucket_len == 0u64 || !|dyn|::resize_zeroed_in_place::<u32>(@mutable table.buckets, new_bucket_len) {
+    |dynamic_buffer|::clear::<u32>(@mutable table.buckets);
+    let outcome: bool8 = match new_bucket_len == 0u64 || !|dynamic_buffer|::resize_zeroed_in_place::<u32>(@mutable table.buckets, new_bucket_len) {
         true -> false,
         false -> {
-            let buckets: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable table.buckets);
-            let entries: @[TypeSparseScalarEntry] = |dyn|::as_slice::<TypeSparseScalarEntry>(@table.entries);
+            let buckets: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable table.buckets);
+            let entries: @[TypeSparseScalarEntry] = |dynamic_buffer|::as_slice::<TypeSparseScalarEntry>(@table.entries);
             match buckets.length == 0u64 || entries.length > 4294967294u64 {
                 true -> false,
                 false -> reinsert(buckets, entries, 0u64)
@@ -894,7 +896,7 @@ machine type_sparse_scalar_set(
     kind: u64,
     value: u32
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let outcome: bool8 = match slot > TYPE_MAX_SPARSE_SLOT || kind >= 16u64 {
         true -> {
@@ -905,7 +907,7 @@ machine type_sparse_scalar_set(
             let existing: u64 = type_sparse_scalar_find(@($table), slot, kind);
             match existing > 0u64 {
                 true -> {
-                    let entries: @mutable [TypeSparseScalarEntry] = |dyn|::as_mut_slice::<TypeSparseScalarEntry>(@mutable table.entries);
+                    let entries: @mutable [TypeSparseScalarEntry] = |dynamic_buffer|::as_mut_slice::<TypeSparseScalarEntry>(@mutable table.entries);
                     match existing <= entries.length {
                         true -> {
                             entries[existing - 1u64].value = value;
@@ -930,7 +932,7 @@ machine type_sparse_scalar_set(
         key: u64,
         value: u32
     ) -> bool8
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
     {
         let count: u64 = table.entries.length;
         let outcome: bool8 = match count >= 4294967294u64 {
@@ -955,21 +957,24 @@ machine type_sparse_scalar_set(
                     true -> type_sparse_scalar_rehash(table, needed_buckets),
                     false -> true
                 };
-                match !grown || !|dyn|::push_in_place::<TypeSparseScalarEntry>(@mutable table.entries, TypeSparseScalarEntry { key: key, value: value }) {
+                match !grown || !|dynamic_buffer|::push_in_place::<TypeSparseScalarEntry>(
+                        @mutable table.entries,
+                        TypeSparseScalarEntry { key: key, value: value }
+                    ) {
                     true -> {
                         table.overflowed = true;
                         false
                     },
                     false -> {
-                        let next_len: u64 = table.entries.length;
-                        let buckets: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable table.buckets);
-                        match buckets.length == 0u64 || next_len == 0u64 || next_len > 4294967295u64 {
+                        let next_length: u64 = table.entries.length;
+                        let buckets: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable table.buckets);
+                        match buckets.length == 0u64 || next_length == 0u64 || next_length > 4294967295u64 {
                             true -> {
                                 table.overflowed = true;
                                 false
                             },
                             false -> {
-                                let new_one_based: u32 = next_len as u32;
+                                let new_one_based: u32 = next_length as u32;
                                 let start: u64 = type_hash_u64(key, buckets.length);
                                 match place_entry(buckets, new_one_based, start, buckets.length) {
                                     true -> true,
@@ -1021,7 +1026,7 @@ machine type_sparse_scalar_get(
     reaches none
 {
     let raw: u64 = type_sparse_scalar_find(table, slot, kind);
-    let entries: @[TypeSparseScalarEntry] = |dyn|::as_slice::<TypeSparseScalarEntry>(@table.entries);
+    let entries: @[TypeSparseScalarEntry] = |dynamic_buffer|::as_slice::<TypeSparseScalarEntry>(@table.entries);
     transition raw > 0u64 && raw <= entries.length {
         true -> entries[raw - 1u64].value,
         false -> 0u32
@@ -1034,8 +1039,8 @@ data SparseBoundaryMethodEntry [copy] {
 }
 
 data SparseBoundaryMethodTable [linear] {
-    buckets: |dyn|::DynamicBuffer<u32>;
-    entries: |dyn|::DynamicBuffer<SparseBoundaryMethodEntry>;
+    buckets: |dynamic_buffer|::DynamicBuffer<u32>;
+    entries: |dynamic_buffer|::DynamicBuffer<SparseBoundaryMethodEntry>;
     overflowed: bool8;
 }
 
@@ -1046,17 +1051,17 @@ data SparseBoundaryMethodCreate {
 
 machine sparse_boundary_method_create(
 ) -> SparseBoundaryMethodCreate
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: SparseBoundaryMethodCreate = match |dyn|::allocate::<u32>(0u64) {
-        |dyn|::CreateOutcome::Failed -> SparseBoundaryMethodCreate::Failed,
-        |dyn|::CreateOutcome::Ok { buffer as buckets } -> {
-            match |dyn|::allocate::<SparseBoundaryMethodEntry>(0u64) {
-                |dyn|::CreateOutcome::Failed -> {
-                    |dyn|::release::<u32>(move buckets);
+    let outcome: SparseBoundaryMethodCreate = match |dynamic_buffer|::allocate::<u32>(0u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> SparseBoundaryMethodCreate::Failed,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as buckets } -> {
+            match |dynamic_buffer|::allocate::<SparseBoundaryMethodEntry>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<u32>(move buckets);
                     SparseBoundaryMethodCreate::Failed
                 },
-                |dyn|::CreateOutcome::Ok { buffer as entries } ->
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as entries } ->
                     SparseBoundaryMethodCreate::Ok {
                         table: SparseBoundaryMethodTable {
                             buckets: move buckets,
@@ -1073,11 +1078,11 @@ machine sparse_boundary_method_create(
 machine sparse_boundary_method_release(
     table: SparseBoundaryMethodTable
 )
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let { buckets, entries, overflowed as _ } = move table;
-    |dyn|::release::<SparseBoundaryMethodEntry>(move entries);
-    |dyn|::release::<u32>(move buckets);
+    |dynamic_buffer|::release::<SparseBoundaryMethodEntry>(move entries);
+    |dynamic_buffer|::release::<u32>(move buckets);
 }
 
 machine sparse_boundary_method_find(
@@ -1086,8 +1091,8 @@ machine sparse_boundary_method_find(
 ) -> u64
     reaches none
 {
-    let buckets: @[u32] = |dyn|::as_slice::<u32>(@table.buckets);
-    let entries: @[SparseBoundaryMethodEntry] = |dyn|::as_slice::<SparseBoundaryMethodEntry>(@table.entries);
+    let buckets: @[u32] = |dynamic_buffer|::as_slice::<u32>(@table.buckets);
+    let entries: @[SparseBoundaryMethodEntry] = |dynamic_buffer|::as_slice::<SparseBoundaryMethodEntry>(@table.entries);
     let outcome: u64 = match slot > TYPE_MAX_SPARSE_SLOT || buckets.length == 0u64 || entries.length == 0u64 {
         true -> 0u64,
         false -> {
@@ -1133,14 +1138,14 @@ machine sparse_boundary_method_rehash(
     table: @mutable SparseBoundaryMethodTable,
     new_bucket_len: u64
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    |dyn|::clear::<u32>(@mutable table.buckets);
-    let outcome: bool8 = match new_bucket_len == 0u64 || !|dyn|::resize_zeroed_in_place::<u32>(@mutable table.buckets, new_bucket_len) {
+    |dynamic_buffer|::clear::<u32>(@mutable table.buckets);
+    let outcome: bool8 = match new_bucket_len == 0u64 || !|dynamic_buffer|::resize_zeroed_in_place::<u32>(@mutable table.buckets, new_bucket_len) {
         true -> false,
         false -> {
-            let buckets: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable table.buckets);
-            let entries: @[SparseBoundaryMethodEntry] = |dyn|::as_slice::<SparseBoundaryMethodEntry>(@table.entries);
+            let buckets: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable table.buckets);
+            let entries: @[SparseBoundaryMethodEntry] = |dynamic_buffer|::as_slice::<SparseBoundaryMethodEntry>(@table.entries);
             match buckets.length == 0u64 || entries.length > 4294967294u64 {
                 true -> false,
                 false -> reinsert(buckets, entries, 0u64)
@@ -1202,7 +1207,7 @@ machine sparse_boundary_method_set(
     slot: u64,
     value: DeclaredBoundary
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let outcome: bool8 = match slot > TYPE_MAX_SPARSE_SLOT {
         true -> {
@@ -1213,7 +1218,7 @@ machine sparse_boundary_method_set(
             let existing: u64 = sparse_boundary_method_find(@($table), slot);
             match existing > 0u64 {
                 true -> {
-                    let entries: @mutable [SparseBoundaryMethodEntry] = |dyn|::as_mut_slice::<SparseBoundaryMethodEntry>(@mutable table.entries);
+                    let entries: @mutable [SparseBoundaryMethodEntry] = |dynamic_buffer|::as_mut_slice::<SparseBoundaryMethodEntry>(@mutable table.entries);
                     match existing <= entries.length {
                         true -> {
                             entries[existing - 1u64].value = value;
@@ -1239,7 +1244,7 @@ machine sparse_boundary_method_set(
         key: u64,
         value: DeclaredBoundary
     ) -> bool8
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
     {
         let count: u64 = table.entries.length;
         let outcome: bool8 = match count >= 4294967294u64 {
@@ -1264,21 +1269,24 @@ machine sparse_boundary_method_set(
                     true -> sparse_boundary_method_rehash(table, needed_buckets),
                     false -> true
                 };
-                match !grown || !|dyn|::push_in_place::<SparseBoundaryMethodEntry>(@mutable table.entries, SparseBoundaryMethodEntry { key: key, value: value }) {
+                match !grown || !|dynamic_buffer|::push_in_place::<SparseBoundaryMethodEntry>(
+                        @mutable table.entries,
+                        SparseBoundaryMethodEntry { key: key, value: value }
+                    ) {
                     true -> {
                         table.overflowed = true;
                         false
                     },
                     false -> {
-                        let next_len: u64 = table.entries.length;
-                        let buckets: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable table.buckets);
-                        match buckets.length == 0u64 || next_len == 0u64 || next_len > 4294967295u64 {
+                        let next_length: u64 = table.entries.length;
+                        let buckets: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable table.buckets);
+                        match buckets.length == 0u64 || next_length == 0u64 || next_length > 4294967295u64 {
                             true -> {
                                 table.overflowed = true;
                                 false
                             },
                             false -> {
-                                let new_one_based: u32 = next_len as u32;
+                                let new_one_based: u32 = next_length as u32;
                                 let start: u64 = type_hash_u64(key, buckets.length);
                                 match place_entry(buckets, new_one_based, start, buckets.length) {
                                     true -> true,
@@ -1324,9 +1332,9 @@ machine sparse_boundary_method_set(
 
 public data BoundaryTypes [linear] {
     methods: SparseBoundaryMethodTable;
-    spellings: |dyn|::DynamicBuffer<|publication|::Range>;
+    spellings: |dynamic_buffer|::DynamicBuffer<|publication|::Range>;
     count: u64;
-    bytes: |dyn|::DynamicBuffer<u8>;
+    bytes: |dynamic_buffer|::DynamicBuffer<u8>;
     used: u64;
 }
 
@@ -1337,24 +1345,24 @@ public data BoundaryTypesCreateOutcome {
 
 public machine boundary_types_create(
 ) -> BoundaryTypesCreateOutcome
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let outcome: BoundaryTypesCreateOutcome = match sparse_boundary_method_create() {
         SparseBoundaryMethodCreate::Failed -> BoundaryTypesCreateOutcome::Failed,
         SparseBoundaryMethodCreate::Ok { table as methods } -> {
-            match |dyn|::allocate::<|publication|::Range>(0u64) {
-                |dyn|::CreateOutcome::Failed -> {
+            match |dynamic_buffer|::allocate::<|publication|::Range>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
                     sparse_boundary_method_release(move methods);
                     BoundaryTypesCreateOutcome::Failed
                 },
-                |dyn|::CreateOutcome::Ok { buffer as parameters } -> {
-                    match |dyn|::allocate::<u8>(0u64) {
-                        |dyn|::CreateOutcome::Failed -> {
-                            |dyn|::release::<|publication|::Range>(move parameters);
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as parameters } -> {
+                    match |dynamic_buffer|::allocate::<u8>(0u64) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |dynamic_buffer|::release::<|publication|::Range>(move parameters);
                             sparse_boundary_method_release(move methods);
                             BoundaryTypesCreateOutcome::Failed
                         },
-                        |dyn|::CreateOutcome::Ok { buffer as bytes } ->
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as bytes } ->
                             BoundaryTypesCreateOutcome::Ok {
                                 boundary_types: BoundaryTypes {
                                     methods: move methods,
@@ -1375,7 +1383,7 @@ public machine boundary_types_create(
 public machine boundary_types_release(
     boundary_types: BoundaryTypes
 )
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let {
         methods,
@@ -1384,8 +1392,8 @@ public machine boundary_types_release(
         bytes,
         used as _
     } = move boundary_types;
-    |dyn|::release::<u8>(move bytes);
-    |dyn|::release::<|publication|::Range>(move parameters);
+    |dynamic_buffer|::release::<u8>(move bytes);
+    |dynamic_buffer|::release::<|publication|::Range>(move parameters);
     sparse_boundary_method_release(move methods);
 }
 
@@ -1394,8 +1402,8 @@ public machine clear_boundary_methods(
 )
     reaches none
 {
-    |dyn|::clear::<u32>(@mutable boundary_types.methods.buckets);
-    |dyn|::clear::<SparseBoundaryMethodEntry>(@mutable boundary_types.methods.entries);
+    |dynamic_buffer|::clear::<u32>(@mutable boundary_types.methods.buckets);
+    |dynamic_buffer|::clear::<SparseBoundaryMethodEntry>(@mutable boundary_types.methods.entries);
     boundary_types.methods.overflowed = false;
 }
 
@@ -1405,9 +1413,9 @@ public machine boundary_types_clear(
     reaches none
 {
     clear_boundary_methods(boundary_types);
-    |dyn|::clear::<|publication|::Range>(@mutable boundary_types.spellings);
+    |dynamic_buffer|::clear::<|publication|::Range>(@mutable boundary_types.spellings);
     boundary_types.count = 0u64;
-    |dyn|::clear::<u8>(@mutable boundary_types.bytes);
+    |dynamic_buffer|::clear::<u8>(@mutable boundary_types.bytes);
     boundary_types.used = 0u64;
 }
 
@@ -1417,7 +1425,7 @@ public machine boundary_spellings_slice(
     reaches none
     ensures result.length == boundary_types.spellings.length
 {
-    |dyn|::as_slice::<|publication|::Range>(@boundary_types.spellings)
+    |dynamic_buffer|::as_slice::<|publication|::Range>(@boundary_types.spellings)
 }
 
 public machine boundary_bytes_slice(
@@ -1426,23 +1434,23 @@ public machine boundary_bytes_slice(
     reaches none
     ensures result.length == boundary_types.bytes.length
 {
-    |dyn|::as_slice::<u8>(@boundary_types.bytes)
+    |dynamic_buffer|::as_slice::<u8>(@boundary_types.bytes)
 }
 
 public machine push_boundary_spelling(
     boundary_types: @mutable BoundaryTypes,
     range: |publication|::Range
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let slot: u64 = boundary_types.count;
     let outcome: bool8 = match slot == 18446744073709551615u64 {
         true -> false,
         false -> {
-            match |dyn|::ensure_len_zeroed_in_place::<|publication|::Range>(@mutable boundary_types.spellings, slot + 1u64) {
+            match |dynamic_buffer|::ensure_len_zeroed_in_place::<|publication|::Range>(@mutable boundary_types.spellings, slot + 1u64) {
                 false -> false,
                 true -> {
-                    let slice: @mutable [|publication|::Range] = |dyn|::as_mut_slice::<|publication|::Range>(@mutable boundary_types.spellings);
+                    let slice: @mutable [|publication|::Range] = |dynamic_buffer|::as_mut_slice::<|publication|::Range>(@mutable boundary_types.spellings);
                     slice[slot] = range;
                     boundary_types.count = slot + 1u64;
                     true
@@ -1457,18 +1465,18 @@ public machine append_boundary_bytes(
     boundary_types: @mutable BoundaryTypes,
     text: @[u8]
 ) -> |publication|::Range
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let start: u64 = boundary_types.used;
     let outcome: |publication|::Range = match text.length > 18446744073709551615u64 - start {
         true -> |publication|::Range { start: 0u64, end: 0u64 },
         false -> {
             let end: u64 = start + text.length;
-            match |dyn|::ensure_len_zeroed_in_place::<u8>(@mutable boundary_types.bytes, end) {
+            match |dynamic_buffer|::ensure_len_zeroed_in_place::<u8>(@mutable boundary_types.bytes, end) {
                 false -> |publication|::Range { start: 0u64, end: 0u64 },
                 true -> {
-                    let slice: @mutable [u8] = |dyn|::as_mut_slice::<u8>(@mutable boundary_types.bytes);
-                    match |dyn|::copy_bytes_range(text, slice, 0u64, start, text.length) {
+                    let slice: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable boundary_types.bytes);
+                    match |dynamic_buffer|::copy_bytes_range(text, slice, 0u64, start, text.length) {
                         false -> |publication|::Range { start: 0u64, end: 0u64 },
                         true -> {
                             boundary_types.used = end;
@@ -1489,7 +1497,7 @@ public machine boundary_method_at(
     reaches none
 {
     let raw: u64 = sparse_boundary_method_find(@boundary_types.methods, slot);
-    let entries: @[SparseBoundaryMethodEntry] = |dyn|::as_slice::<SparseBoundaryMethodEntry>(@boundary_types.methods.entries);
+    let entries: @[SparseBoundaryMethodEntry] = |dynamic_buffer|::as_slice::<SparseBoundaryMethodEntry>(@boundary_types.methods.entries);
     transition raw > 0u64 && raw <= entries.length {
         true -> entries[raw - 1u64].value,
         false -> DeclaredBoundary::Absent
@@ -1501,7 +1509,7 @@ public machine set_boundary_method(
     slot: u64,
     value: DeclaredBoundary
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     sparse_boundary_method_set(@mutable boundary_types.methods, slot, value)
 }
@@ -1512,8 +1520,8 @@ data SparseCallableContractEntry [copy] {
 }
 
 data SparseCallableContractTable [linear] {
-    buckets: |dyn|::DynamicBuffer<u32>;
-    entries: |dyn|::DynamicBuffer<SparseCallableContractEntry>;
+    buckets: |dynamic_buffer|::DynamicBuffer<u32>;
+    entries: |dynamic_buffer|::DynamicBuffer<SparseCallableContractEntry>;
     overflowed: bool8;
 }
 
@@ -1524,17 +1532,17 @@ data SparseCallableContractCreate {
 
 machine sparse_cc_create(
 ) -> SparseCallableContractCreate
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: SparseCallableContractCreate = match |dyn|::allocate::<u32>(0u64) {
-        |dyn|::CreateOutcome::Failed -> SparseCallableContractCreate::Failed,
-        |dyn|::CreateOutcome::Ok { buffer as buckets } -> {
-            match |dyn|::allocate::<SparseCallableContractEntry>(0u64) {
-                |dyn|::CreateOutcome::Failed -> {
-                    |dyn|::release::<u32>(move buckets);
+    let outcome: SparseCallableContractCreate = match |dynamic_buffer|::allocate::<u32>(0u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> SparseCallableContractCreate::Failed,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as buckets } -> {
+            match |dynamic_buffer|::allocate::<SparseCallableContractEntry>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<u32>(move buckets);
                     SparseCallableContractCreate::Failed
                 },
-                |dyn|::CreateOutcome::Ok { buffer as entries } ->
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as entries } ->
                     SparseCallableContractCreate::Ok {
                         table: SparseCallableContractTable {
                             buckets: move buckets,
@@ -1551,11 +1559,11 @@ machine sparse_cc_create(
 machine sparse_cc_release(
     table: SparseCallableContractTable
 )
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let { buckets, entries, overflowed as _ } = move table;
-    |dyn|::release::<SparseCallableContractEntry>(move entries);
-    |dyn|::release::<u32>(move buckets);
+    |dynamic_buffer|::release::<SparseCallableContractEntry>(move entries);
+    |dynamic_buffer|::release::<u32>(move buckets);
 }
 
 machine sparse_cc_clear(
@@ -1563,8 +1571,8 @@ machine sparse_cc_clear(
 )
     reaches none
 {
-    |dyn|::clear::<u32>(@mutable table.buckets);
-    |dyn|::clear::<SparseCallableContractEntry>(@mutable table.entries);
+    |dynamic_buffer|::clear::<u32>(@mutable table.buckets);
+    |dynamic_buffer|::clear::<SparseCallableContractEntry>(@mutable table.entries);
     table.overflowed = false;
 }
 
@@ -1574,8 +1582,8 @@ machine sparse_cc_find(
 ) -> u64
     reaches none
 {
-    let buckets: @[u32] = |dyn|::as_slice::<u32>(@table.buckets);
-    let entries: @[SparseCallableContractEntry] = |dyn|::as_slice::<SparseCallableContractEntry>(@table.entries);
+    let buckets: @[u32] = |dynamic_buffer|::as_slice::<u32>(@table.buckets);
+    let entries: @[SparseCallableContractEntry] = |dynamic_buffer|::as_slice::<SparseCallableContractEntry>(@table.entries);
     let outcome: u64 = match slot > TYPE_MAX_SPARSE_SLOT || buckets.length == 0u64 || entries.length == 0u64 {
         true -> 0u64,
         false -> {
@@ -1621,14 +1629,14 @@ machine sparse_cc_rehash(
     table: @mutable SparseCallableContractTable,
     new_bucket_len: u64
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    |dyn|::clear::<u32>(@mutable table.buckets);
-    let outcome: bool8 = match new_bucket_len == 0u64 || !|dyn|::resize_zeroed_in_place::<u32>(@mutable table.buckets, new_bucket_len) {
+    |dynamic_buffer|::clear::<u32>(@mutable table.buckets);
+    let outcome: bool8 = match new_bucket_len == 0u64 || !|dynamic_buffer|::resize_zeroed_in_place::<u32>(@mutable table.buckets, new_bucket_len) {
         true -> false,
         false -> {
-            let buckets: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable table.buckets);
-            let entries: @[SparseCallableContractEntry] = |dyn|::as_slice::<SparseCallableContractEntry>(@table.entries);
+            let buckets: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable table.buckets);
+            let entries: @[SparseCallableContractEntry] = |dynamic_buffer|::as_slice::<SparseCallableContractEntry>(@table.entries);
             match buckets.length == 0u64 || entries.length > 4294967294u64 {
                 true -> false,
                 false -> reinsert(buckets, entries, 0u64)
@@ -1690,7 +1698,7 @@ machine sparse_cc_set(
     slot: u64,
     value: CallableContract
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let outcome: bool8 = match slot > TYPE_MAX_SPARSE_SLOT {
         true -> {
@@ -1701,7 +1709,7 @@ machine sparse_cc_set(
             let existing: u64 = sparse_cc_find(@($table), slot);
             match existing > 0u64 {
                 true -> {
-                    let entries: @mutable [SparseCallableContractEntry] = |dyn|::as_mut_slice::<SparseCallableContractEntry>(@mutable table.entries);
+                    let entries: @mutable [SparseCallableContractEntry] = |dynamic_buffer|::as_mut_slice::<SparseCallableContractEntry>(@mutable table.entries);
                     match existing <= entries.length {
                         true -> {
                             entries[existing - 1u64].value = value;
@@ -1727,7 +1735,7 @@ machine sparse_cc_set(
         key: u64,
         value: CallableContract
     ) -> bool8
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
     {
         let count: u64 = table.entries.length;
         let outcome: bool8 = match count >= 4294967294u64 {
@@ -1752,7 +1760,7 @@ machine sparse_cc_set(
                     true -> sparse_cc_rehash(table, needed_buckets),
                     false -> true
                 };
-                match !grown || !|dyn|::push_in_place::<SparseCallableContractEntry>(
+                match !grown || !|dynamic_buffer|::push_in_place::<SparseCallableContractEntry>(
                         @mutable table.entries,
                         SparseCallableContractEntry { key: key, value: value }
                     ) {
@@ -1761,15 +1769,15 @@ machine sparse_cc_set(
                         false
                     },
                     false -> {
-                        let next_len: u64 = table.entries.length;
-                        let buckets: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable table.buckets);
-                        match buckets.length == 0u64 || next_len == 0u64 || next_len > 4294967295u64 {
+                        let next_length: u64 = table.entries.length;
+                        let buckets: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable table.buckets);
+                        match buckets.length == 0u64 || next_length == 0u64 || next_length > 4294967295u64 {
                             true -> {
                                 table.overflowed = true;
                                 false
                             },
                             false -> {
-                                let new_one_based: u32 = next_len as u32;
+                                let new_one_based: u32 = next_length as u32;
                                 let start: u64 = type_hash_u64(key, buckets.length);
                                 match place_entry(buckets, new_one_based, start, buckets.length) {
                                     true -> true,
@@ -1819,8 +1827,8 @@ data SparseDeclarationEntry [copy] {
 }
 
 data SparseDeclarationTable [linear] {
-    buckets: |dyn|::DynamicBuffer<u32>;
-    entries: |dyn|::DynamicBuffer<SparseDeclarationEntry>;
+    buckets: |dynamic_buffer|::DynamicBuffer<u32>;
+    entries: |dynamic_buffer|::DynamicBuffer<SparseDeclarationEntry>;
     overflowed: bool8;
 }
 
@@ -1831,17 +1839,17 @@ data SparseDeclarationCreate {
 
 machine sparse_decl_create(
 ) -> SparseDeclarationCreate
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: SparseDeclarationCreate = match |dyn|::allocate::<u32>(0u64) {
-        |dyn|::CreateOutcome::Failed -> SparseDeclarationCreate::Failed,
-        |dyn|::CreateOutcome::Ok { buffer as buckets } -> {
-            match |dyn|::allocate::<SparseDeclarationEntry>(0u64) {
-                |dyn|::CreateOutcome::Failed -> {
-                    |dyn|::release::<u32>(move buckets);
+    let outcome: SparseDeclarationCreate = match |dynamic_buffer|::allocate::<u32>(0u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> SparseDeclarationCreate::Failed,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as buckets } -> {
+            match |dynamic_buffer|::allocate::<SparseDeclarationEntry>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<u32>(move buckets);
                     SparseDeclarationCreate::Failed
                 },
-                |dyn|::CreateOutcome::Ok { buffer as entries } ->
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as entries } ->
                     SparseDeclarationCreate::Ok {
                         table: SparseDeclarationTable {
                             buckets: move buckets,
@@ -1858,11 +1866,11 @@ machine sparse_decl_create(
 machine sparse_decl_release(
     table: SparseDeclarationTable
 )
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let { buckets, entries, overflowed as _ } = move table;
-    |dyn|::release::<SparseDeclarationEntry>(move entries);
-    |dyn|::release::<u32>(move buckets);
+    |dynamic_buffer|::release::<SparseDeclarationEntry>(move entries);
+    |dynamic_buffer|::release::<u32>(move buckets);
 }
 
 machine sparse_decl_clear(
@@ -1870,8 +1878,8 @@ machine sparse_decl_clear(
 )
     reaches none
 {
-    |dyn|::clear::<u32>(@mutable table.buckets);
-    |dyn|::clear::<SparseDeclarationEntry>(@mutable table.entries);
+    |dynamic_buffer|::clear::<u32>(@mutable table.buckets);
+    |dynamic_buffer|::clear::<SparseDeclarationEntry>(@mutable table.entries);
     table.overflowed = false;
 }
 
@@ -1881,8 +1889,8 @@ machine sparse_decl_find(
 ) -> u64
     reaches none
 {
-    let buckets: @[u32] = |dyn|::as_slice::<u32>(@table.buckets);
-    let entries: @[SparseDeclarationEntry] = |dyn|::as_slice::<SparseDeclarationEntry>(@table.entries);
+    let buckets: @[u32] = |dynamic_buffer|::as_slice::<u32>(@table.buckets);
+    let entries: @[SparseDeclarationEntry] = |dynamic_buffer|::as_slice::<SparseDeclarationEntry>(@table.entries);
     let outcome: u64 = match slot > TYPE_MAX_SPARSE_SLOT || buckets.length == 0u64 || entries.length == 0u64 {
         true -> 0u64,
         false -> {
@@ -1928,14 +1936,14 @@ machine sparse_decl_rehash(
     table: @mutable SparseDeclarationTable,
     new_bucket_len: u64
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    |dyn|::clear::<u32>(@mutable table.buckets);
-    let outcome: bool8 = match new_bucket_len == 0u64 || !|dyn|::resize_zeroed_in_place::<u32>(@mutable table.buckets, new_bucket_len) {
+    |dynamic_buffer|::clear::<u32>(@mutable table.buckets);
+    let outcome: bool8 = match new_bucket_len == 0u64 || !|dynamic_buffer|::resize_zeroed_in_place::<u32>(@mutable table.buckets, new_bucket_len) {
         true -> false,
         false -> {
-            let buckets: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable table.buckets);
-            let entries: @[SparseDeclarationEntry] = |dyn|::as_slice::<SparseDeclarationEntry>(@table.entries);
+            let buckets: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable table.buckets);
+            let entries: @[SparseDeclarationEntry] = |dynamic_buffer|::as_slice::<SparseDeclarationEntry>(@table.entries);
             match buckets.length == 0u64 || entries.length > 4294967294u64 {
                 true -> false,
                 false -> reinsert(buckets, entries, 0u64)
@@ -1997,7 +2005,7 @@ machine sparse_decl_set(
     slot: u64,
     value: Declaration
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let outcome: bool8 = match slot > TYPE_MAX_SPARSE_SLOT {
         true -> {
@@ -2008,7 +2016,7 @@ machine sparse_decl_set(
             let existing: u64 = sparse_decl_find(@($table), slot);
             match existing > 0u64 {
                 true -> {
-                    let entries: @mutable [SparseDeclarationEntry] = |dyn|::as_mut_slice::<SparseDeclarationEntry>(@mutable table.entries);
+                    let entries: @mutable [SparseDeclarationEntry] = |dynamic_buffer|::as_mut_slice::<SparseDeclarationEntry>(@mutable table.entries);
                     match existing <= entries.length {
                         true -> {
                             entries[existing - 1u64].value = value;
@@ -2034,7 +2042,7 @@ machine sparse_decl_set(
         key: u64,
         value: Declaration
     ) -> bool8
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
     {
         let count: u64 = table.entries.length;
         let outcome: bool8 = match count >= 4294967294u64 {
@@ -2059,21 +2067,24 @@ machine sparse_decl_set(
                     true -> sparse_decl_rehash(table, needed_buckets),
                     false -> true
                 };
-                match !grown || !|dyn|::push_in_place::<SparseDeclarationEntry>(@mutable table.entries, SparseDeclarationEntry { key: key, value: value }) {
+                match !grown || !|dynamic_buffer|::push_in_place::<SparseDeclarationEntry>(
+                        @mutable table.entries,
+                        SparseDeclarationEntry { key: key, value: value }
+                    ) {
                     true -> {
                         table.overflowed = true;
                         false
                     },
                     false -> {
-                        let next_len: u64 = table.entries.length;
-                        let buckets: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable table.buckets);
-                        match buckets.length == 0u64 || next_len == 0u64 || next_len > 4294967295u64 {
+                        let next_length: u64 = table.entries.length;
+                        let buckets: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable table.buckets);
+                        match buckets.length == 0u64 || next_length == 0u64 || next_length > 4294967295u64 {
                             true -> {
                                 table.overflowed = true;
                                 false
                             },
                             false -> {
-                                let new_one_based: u32 = next_len as u32;
+                                let new_one_based: u32 = next_length as u32;
                                 let start: u64 = type_hash_u64(key, buckets.length);
                                 match place_entry(buckets, new_one_based, start, buckets.length) {
                                     true -> true,
@@ -2123,8 +2134,8 @@ data SparseDataParametersEntry [copy] {
 }
 
 data SparseDataParametersTable [linear] {
-    buckets: |dyn|::DynamicBuffer<u32>;
-    entries: |dyn|::DynamicBuffer<SparseDataParametersEntry>;
+    buckets: |dynamic_buffer|::DynamicBuffer<u32>;
+    entries: |dynamic_buffer|::DynamicBuffer<SparseDataParametersEntry>;
     overflowed: bool8;
 }
 
@@ -2135,17 +2146,17 @@ data SparseDataParametersCreate {
 
 machine sparse_dp_create(
 ) -> SparseDataParametersCreate
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: SparseDataParametersCreate = match |dyn|::allocate::<u32>(0u64) {
-        |dyn|::CreateOutcome::Failed -> SparseDataParametersCreate::Failed,
-        |dyn|::CreateOutcome::Ok { buffer as buckets } -> {
-            match |dyn|::allocate::<SparseDataParametersEntry>(0u64) {
-                |dyn|::CreateOutcome::Failed -> {
-                    |dyn|::release::<u32>(move buckets);
+    let outcome: SparseDataParametersCreate = match |dynamic_buffer|::allocate::<u32>(0u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> SparseDataParametersCreate::Failed,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as buckets } -> {
+            match |dynamic_buffer|::allocate::<SparseDataParametersEntry>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<u32>(move buckets);
                     SparseDataParametersCreate::Failed
                 },
-                |dyn|::CreateOutcome::Ok { buffer as entries } ->
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as entries } ->
                     SparseDataParametersCreate::Ok {
                         table: SparseDataParametersTable {
                             buckets: move buckets,
@@ -2162,11 +2173,11 @@ machine sparse_dp_create(
 machine sparse_dp_release(
     table: SparseDataParametersTable
 )
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let { buckets, entries, overflowed as _ } = move table;
-    |dyn|::release::<SparseDataParametersEntry>(move entries);
-    |dyn|::release::<u32>(move buckets);
+    |dynamic_buffer|::release::<SparseDataParametersEntry>(move entries);
+    |dynamic_buffer|::release::<u32>(move buckets);
 }
 
 machine sparse_dp_clear(
@@ -2174,8 +2185,8 @@ machine sparse_dp_clear(
 )
     reaches none
 {
-    |dyn|::clear::<u32>(@mutable table.buckets);
-    |dyn|::clear::<SparseDataParametersEntry>(@mutable table.entries);
+    |dynamic_buffer|::clear::<u32>(@mutable table.buckets);
+    |dynamic_buffer|::clear::<SparseDataParametersEntry>(@mutable table.entries);
     table.overflowed = false;
 }
 
@@ -2185,8 +2196,8 @@ machine sparse_dp_find(
 ) -> u64
     reaches none
 {
-    let buckets: @[u32] = |dyn|::as_slice::<u32>(@table.buckets);
-    let entries: @[SparseDataParametersEntry] = |dyn|::as_slice::<SparseDataParametersEntry>(@table.entries);
+    let buckets: @[u32] = |dynamic_buffer|::as_slice::<u32>(@table.buckets);
+    let entries: @[SparseDataParametersEntry] = |dynamic_buffer|::as_slice::<SparseDataParametersEntry>(@table.entries);
     let outcome: u64 = match slot > TYPE_MAX_SPARSE_SLOT || buckets.length == 0u64 || entries.length == 0u64 {
         true -> 0u64,
         false -> {
@@ -2232,14 +2243,14 @@ machine sparse_dp_rehash(
     table: @mutable SparseDataParametersTable,
     new_bucket_len: u64
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    |dyn|::clear::<u32>(@mutable table.buckets);
-    let outcome: bool8 = match new_bucket_len == 0u64 || !|dyn|::resize_zeroed_in_place::<u32>(@mutable table.buckets, new_bucket_len) {
+    |dynamic_buffer|::clear::<u32>(@mutable table.buckets);
+    let outcome: bool8 = match new_bucket_len == 0u64 || !|dynamic_buffer|::resize_zeroed_in_place::<u32>(@mutable table.buckets, new_bucket_len) {
         true -> false,
         false -> {
-            let buckets: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable table.buckets);
-            let entries: @[SparseDataParametersEntry] = |dyn|::as_slice::<SparseDataParametersEntry>(@table.entries);
+            let buckets: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable table.buckets);
+            let entries: @[SparseDataParametersEntry] = |dynamic_buffer|::as_slice::<SparseDataParametersEntry>(@table.entries);
             match buckets.length == 0u64 || entries.length > 4294967294u64 {
                 true -> false,
                 false -> reinsert(buckets, entries, 0u64)
@@ -2301,7 +2312,7 @@ machine sparse_dp_set(
     slot: u64,
     value: DataParameters
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let outcome: bool8 = match slot > TYPE_MAX_SPARSE_SLOT {
         true -> {
@@ -2312,7 +2323,7 @@ machine sparse_dp_set(
             let existing: u64 = sparse_dp_find(@($table), slot);
             match existing > 0u64 {
                 true -> {
-                    let entries: @mutable [SparseDataParametersEntry] = |dyn|::as_mut_slice::<SparseDataParametersEntry>(@mutable table.entries);
+                    let entries: @mutable [SparseDataParametersEntry] = |dynamic_buffer|::as_mut_slice::<SparseDataParametersEntry>(@mutable table.entries);
                     match existing <= entries.length {
                         true -> {
                             entries[existing - 1u64].value = value;
@@ -2337,7 +2348,7 @@ machine sparse_dp_set(
         key: u64,
         value: DataParameters
     ) -> bool8
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
     {
         let count: u64 = table.entries.length;
         let outcome: bool8 = match count >= 4294967294u64 {
@@ -2362,21 +2373,24 @@ machine sparse_dp_set(
                     true -> sparse_dp_rehash(table, needed_buckets),
                     false -> true
                 };
-                match !grown || !|dyn|::push_in_place::<SparseDataParametersEntry>(@mutable table.entries, SparseDataParametersEntry { key: key, value: value }) {
+                match !grown || !|dynamic_buffer|::push_in_place::<SparseDataParametersEntry>(
+                        @mutable table.entries,
+                        SparseDataParametersEntry { key: key, value: value }
+                    ) {
                     true -> {
                         table.overflowed = true;
                         false
                     },
                     false -> {
-                        let next_len: u64 = table.entries.length;
-                        let buckets: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable table.buckets);
-                        match buckets.length == 0u64 || next_len == 0u64 || next_len > 4294967295u64 {
+                        let next_length: u64 = table.entries.length;
+                        let buckets: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable table.buckets);
+                        match buckets.length == 0u64 || next_length == 0u64 || next_length > 4294967295u64 {
                             true -> {
                                 table.overflowed = true;
                                 false
                             },
                             false -> {
-                                let new_one_based: u32 = next_len as u32;
+                                let new_one_based: u32 = next_length as u32;
                                 let start: u64 = type_hash_u64(key, buckets.length);
                                 match place_entry(buckets, new_one_based, start, buckets.length) {
                                     true -> true,
@@ -2426,8 +2440,8 @@ data SparseWaitingEntry [copy] {
 }
 
 data SparseWaitingContractTable [linear] {
-    buckets: |dyn|::DynamicBuffer<u32>;
-    entries: |dyn|::DynamicBuffer<SparseWaitingEntry>;
+    buckets: |dynamic_buffer|::DynamicBuffer<u32>;
+    entries: |dynamic_buffer|::DynamicBuffer<SparseWaitingEntry>;
     overflowed: bool8;
 }
 
@@ -2438,17 +2452,17 @@ data SparseWaitingCreate {
 
 machine sparse_wait_create(
 ) -> SparseWaitingCreate
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: SparseWaitingCreate = match |dyn|::allocate::<u32>(0u64) {
-        |dyn|::CreateOutcome::Failed -> SparseWaitingCreate::Failed,
-        |dyn|::CreateOutcome::Ok { buffer as buckets } -> {
-            match |dyn|::allocate::<SparseWaitingEntry>(0u64) {
-                |dyn|::CreateOutcome::Failed -> {
-                    |dyn|::release::<u32>(move buckets);
+    let outcome: SparseWaitingCreate = match |dynamic_buffer|::allocate::<u32>(0u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> SparseWaitingCreate::Failed,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as buckets } -> {
+            match |dynamic_buffer|::allocate::<SparseWaitingEntry>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<u32>(move buckets);
                     SparseWaitingCreate::Failed
                 },
-                |dyn|::CreateOutcome::Ok { buffer as entries } ->
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as entries } ->
                     SparseWaitingCreate::Ok {
                         table: SparseWaitingContractTable {
                             buckets: move buckets,
@@ -2465,11 +2479,11 @@ machine sparse_wait_create(
 machine sparse_wait_release(
     table: SparseWaitingContractTable
 )
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let { buckets, entries, overflowed as _ } = move table;
-    |dyn|::release::<SparseWaitingEntry>(move entries);
-    |dyn|::release::<u32>(move buckets);
+    |dynamic_buffer|::release::<SparseWaitingEntry>(move entries);
+    |dynamic_buffer|::release::<u32>(move buckets);
 }
 
 machine sparse_wait_clear(
@@ -2477,8 +2491,8 @@ machine sparse_wait_clear(
 )
     reaches none
 {
-    |dyn|::clear::<u32>(@mutable table.buckets);
-    |dyn|::clear::<SparseWaitingEntry>(@mutable table.entries);
+    |dynamic_buffer|::clear::<u32>(@mutable table.buckets);
+    |dynamic_buffer|::clear::<SparseWaitingEntry>(@mutable table.entries);
     table.overflowed = false;
 }
 
@@ -2488,8 +2502,8 @@ machine sparse_wait_find(
 ) -> u64
     reaches none
 {
-    let buckets: @[u32] = |dyn|::as_slice::<u32>(@table.buckets);
-    let entries: @[SparseWaitingEntry] = |dyn|::as_slice::<SparseWaitingEntry>(@table.entries);
+    let buckets: @[u32] = |dynamic_buffer|::as_slice::<u32>(@table.buckets);
+    let entries: @[SparseWaitingEntry] = |dynamic_buffer|::as_slice::<SparseWaitingEntry>(@table.entries);
     let outcome: u64 = match slot > TYPE_MAX_SPARSE_SLOT || buckets.length == 0u64 || entries.length == 0u64 {
         true -> 0u64,
         false -> {
@@ -2535,14 +2549,14 @@ machine sparse_wait_rehash(
     table: @mutable SparseWaitingContractTable,
     new_bucket_len: u64
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    |dyn|::clear::<u32>(@mutable table.buckets);
-    let outcome: bool8 = match new_bucket_len == 0u64 || !|dyn|::resize_zeroed_in_place::<u32>(@mutable table.buckets, new_bucket_len) {
+    |dynamic_buffer|::clear::<u32>(@mutable table.buckets);
+    let outcome: bool8 = match new_bucket_len == 0u64 || !|dynamic_buffer|::resize_zeroed_in_place::<u32>(@mutable table.buckets, new_bucket_len) {
         true -> false,
         false -> {
-            let buckets: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable table.buckets);
-            let entries: @[SparseWaitingEntry] = |dyn|::as_slice::<SparseWaitingEntry>(@table.entries);
+            let buckets: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable table.buckets);
+            let entries: @[SparseWaitingEntry] = |dynamic_buffer|::as_slice::<SparseWaitingEntry>(@table.entries);
             match buckets.length == 0u64 || entries.length > 4294967294u64 {
                 true -> false,
                 false -> reinsert(buckets, entries, 0u64)
@@ -2604,7 +2618,7 @@ machine sparse_wait_set(
     slot: u64,
     value: WaitingContract
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let outcome: bool8 = match slot > TYPE_MAX_SPARSE_SLOT {
         true -> {
@@ -2615,7 +2629,7 @@ machine sparse_wait_set(
             let existing: u64 = sparse_wait_find(@($table), slot);
             match existing > 0u64 {
                 true -> {
-                    let entries: @mutable [SparseWaitingEntry] = |dyn|::as_mut_slice::<SparseWaitingEntry>(@mutable table.entries);
+                    let entries: @mutable [SparseWaitingEntry] = |dynamic_buffer|::as_mut_slice::<SparseWaitingEntry>(@mutable table.entries);
                     match existing <= entries.length {
                         true -> {
                             entries[existing - 1u64].value = value;
@@ -2640,7 +2654,7 @@ machine sparse_wait_set(
         key: u64,
         value: WaitingContract
     ) -> bool8
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
     {
         let count: u64 = table.entries.length;
         let outcome: bool8 = match count >= 4294967294u64 {
@@ -2665,21 +2679,21 @@ machine sparse_wait_set(
                     true -> sparse_wait_rehash(table, needed_buckets),
                     false -> true
                 };
-                match !grown || !|dyn|::push_in_place::<SparseWaitingEntry>(@mutable table.entries, SparseWaitingEntry { key: key, value: value }) {
+                match !grown || !|dynamic_buffer|::push_in_place::<SparseWaitingEntry>(@mutable table.entries, SparseWaitingEntry { key: key, value: value }) {
                     true -> {
                         table.overflowed = true;
                         false
                     },
                     false -> {
-                        let next_len: u64 = table.entries.length;
-                        let buckets: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable table.buckets);
-                        match buckets.length == 0u64 || next_len == 0u64 || next_len > 4294967295u64 {
+                        let next_length: u64 = table.entries.length;
+                        let buckets: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable table.buckets);
+                        match buckets.length == 0u64 || next_length == 0u64 || next_length > 4294967295u64 {
                             true -> {
                                 table.overflowed = true;
                                 false
                             },
                             false -> {
-                                let new_one_based: u32 = next_len as u32;
+                                let new_one_based: u32 = next_length as u32;
                                 let start: u64 = type_hash_u64(key, buckets.length);
                                 match place_entry(buckets, new_one_based, start, buckets.length) {
                                     true -> true,
@@ -2728,16 +2742,16 @@ public data LoweredTypes [linear] {
     selection_names: |publication|::NamePool;
     boundary_types: BoundaryTypes;
     symbol_count: u64;
-    field_applications: |dyn|::DynamicBuffer<FieldApplication>;
+    field_applications: |dynamic_buffer|::DynamicBuffer<FieldApplication>;
     field_application_count: u64;
-    selections: |dyn|::DynamicBuffer<BuildSelection>;
+    selections: |dynamic_buffer|::DynamicBuffer<BuildSelection>;
     selection_count: u64;
-    boundary_applications: |dyn|::DynamicBuffer<BoundaryApplication>;
+    boundary_applications: |dynamic_buffer|::DynamicBuffer<BoundaryApplication>;
     boundary_count: u64;
     pool: TypePool;
     // Widened to `u32` so type pools beyond 65,535 entries never overflow.
-    sym_types: |dyn|::DynamicBuffer<u32>;
-    erased_data: |dyn|::DynamicBuffer<u32>;
+    sym_types: |dynamic_buffer|::DynamicBuffer<u32>;
+    erased_data: |dynamic_buffer|::DynamicBuffer<u32>;
     erased_data_count: u64;
     sparse_scalars: TypeSparseScalarTable;
     callable_contracts: SparseCallableContractTable;
@@ -2752,11 +2766,11 @@ public data LoweredTypesCreateOutcome {
 }
 
 data TypesDenseBundle [linear] {
-    field_applications: |dyn|::DynamicBuffer<FieldApplication>;
-    selections: |dyn|::DynamicBuffer<BuildSelection>;
-    boundary_applications: |dyn|::DynamicBuffer<BoundaryApplication>;
-    sym_types: |dyn|::DynamicBuffer<u32>;
-    erased_data: |dyn|::DynamicBuffer<u32>;
+    field_applications: |dynamic_buffer|::DynamicBuffer<FieldApplication>;
+    selections: |dynamic_buffer|::DynamicBuffer<BuildSelection>;
+    boundary_applications: |dynamic_buffer|::DynamicBuffer<BoundaryApplication>;
+    sym_types: |dynamic_buffer|::DynamicBuffer<u32>;
+    erased_data: |dynamic_buffer|::DynamicBuffer<u32>;
 }
 
 data TypesDenseBundleCreate {
@@ -2765,29 +2779,29 @@ data TypesDenseBundleCreate {
 }
 
 machine types_dense_bundle_step2(
-    field_applications: |dyn|::DynamicBuffer<FieldApplication>,
-    selections: |dyn|::DynamicBuffer<BuildSelection>,
-    boundary_applications: |dyn|::DynamicBuffer<BoundaryApplication>
+    field_applications: |dynamic_buffer|::DynamicBuffer<FieldApplication>,
+    selections: |dynamic_buffer|::DynamicBuffer<BuildSelection>,
+    boundary_applications: |dynamic_buffer|::DynamicBuffer<BoundaryApplication>
 ) -> TypesDenseBundleCreate
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: TypesDenseBundleCreate = match |dyn|::allocate::<u32>(0u64) {
-        |dyn|::CreateOutcome::Failed -> {
-            |dyn|::release::<BoundaryApplication>(move boundary_applications);
-            |dyn|::release::<BuildSelection>(move selections);
-            |dyn|::release::<FieldApplication>(move field_applications);
+    let outcome: TypesDenseBundleCreate = match |dynamic_buffer|::allocate::<u32>(0u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> {
+            |dynamic_buffer|::release::<BoundaryApplication>(move boundary_applications);
+            |dynamic_buffer|::release::<BuildSelection>(move selections);
+            |dynamic_buffer|::release::<FieldApplication>(move field_applications);
             TypesDenseBundleCreate::Failed
         },
-        |dyn|::CreateOutcome::Ok { buffer as sym_types } ->
-            match |dyn|::allocate::<u32>(0u64) {
-                |dyn|::CreateOutcome::Failed -> {
-                    |dyn|::release::<u32>(move sym_types);
-                    |dyn|::release::<BoundaryApplication>(move boundary_applications);
-                    |dyn|::release::<BuildSelection>(move selections);
-                    |dyn|::release::<FieldApplication>(move field_applications);
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as sym_types } ->
+            match |dynamic_buffer|::allocate::<u32>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<u32>(move sym_types);
+                    |dynamic_buffer|::release::<BoundaryApplication>(move boundary_applications);
+                    |dynamic_buffer|::release::<BuildSelection>(move selections);
+                    |dynamic_buffer|::release::<FieldApplication>(move field_applications);
                     TypesDenseBundleCreate::Failed
                 },
-                |dyn|::CreateOutcome::Ok { buffer as erased_data } ->
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as erased_data } ->
                     TypesDenseBundleCreate::Ok {
                         bundle: TypesDenseBundle {
                             field_applications: move field_applications,
@@ -2804,24 +2818,24 @@ machine types_dense_bundle_step2(
 
 machine types_dense_bundle_create(
 ) -> TypesDenseBundleCreate
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: TypesDenseBundleCreate = match |dyn|::allocate::<FieldApplication>(0u64) {
-        |dyn|::CreateOutcome::Failed -> TypesDenseBundleCreate::Failed,
-        |dyn|::CreateOutcome::Ok { buffer as field_applications } ->
-            match |dyn|::allocate::<BuildSelection>(0u64) {
-                |dyn|::CreateOutcome::Failed -> {
-                    |dyn|::release::<FieldApplication>(move field_applications);
+    let outcome: TypesDenseBundleCreate = match |dynamic_buffer|::allocate::<FieldApplication>(0u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> TypesDenseBundleCreate::Failed,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as field_applications } ->
+            match |dynamic_buffer|::allocate::<BuildSelection>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<FieldApplication>(move field_applications);
                     TypesDenseBundleCreate::Failed
                 },
-                |dyn|::CreateOutcome::Ok { buffer as selections } ->
-                    match |dyn|::allocate::<BoundaryApplication>(0u64) {
-                        |dyn|::CreateOutcome::Failed -> {
-                            |dyn|::release::<BuildSelection>(move selections);
-                            |dyn|::release::<FieldApplication>(move field_applications);
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as selections } ->
+                    match |dynamic_buffer|::allocate::<BoundaryApplication>(0u64) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |dynamic_buffer|::release::<BuildSelection>(move selections);
+                            |dynamic_buffer|::release::<FieldApplication>(move field_applications);
                             TypesDenseBundleCreate::Failed
                         },
-                        |dyn|::CreateOutcome::Ok { buffer as boundary_applications } ->
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as boundary_applications } ->
                             types_dense_bundle_step2(move field_applications, move selections, move boundary_applications)
                     }
             }
@@ -2832,7 +2846,7 @@ machine types_dense_bundle_create(
 machine types_dense_bundle_release(
     bundle: TypesDenseBundle
 )
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let {
         field_applications,
@@ -2841,11 +2855,11 @@ machine types_dense_bundle_release(
         sym_types,
         erased_data
     } = move bundle;
-    |dyn|::release::<u32>(move erased_data);
-    |dyn|::release::<u32>(move sym_types);
-    |dyn|::release::<BoundaryApplication>(move boundary_applications);
-    |dyn|::release::<BuildSelection>(move selections);
-    |dyn|::release::<FieldApplication>(move field_applications);
+    |dynamic_buffer|::release::<u32>(move erased_data);
+    |dynamic_buffer|::release::<u32>(move sym_types);
+    |dynamic_buffer|::release::<BoundaryApplication>(move boundary_applications);
+    |dynamic_buffer|::release::<BuildSelection>(move selections);
+    |dynamic_buffer|::release::<FieldApplication>(move field_applications);
 }
 
 data TypesSparseBundle [linear] {
@@ -2866,7 +2880,7 @@ machine types_sparse_bundle_step2(
     callable_contracts: SparseCallableContractTable,
     declarations: SparseDeclarationTable
 ) -> TypesSparseBundleCreate
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let outcome: TypesSparseBundleCreate = match sparse_dp_create() {
         SparseDataParametersCreate::Failed -> {
@@ -2901,7 +2915,7 @@ machine types_sparse_bundle_step2(
 
 machine types_sparse_bundle_create(
 ) -> TypesSparseBundleCreate
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let outcome: TypesSparseBundleCreate = match type_sparse_scalar_create() {
         TypeSparseScalarCreate::Failed -> TypesSparseBundleCreate::Failed,
@@ -2931,7 +2945,7 @@ machine lowered_types_create_step2(
     selection_names: |publication|::NamePool,
     boundary_types: BoundaryTypes
 ) -> LoweredTypesCreateOutcome
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let outcome: LoweredTypesCreateOutcome = match type_pool_create() {
         TypePoolCreateOutcome::Failed -> {
@@ -2963,7 +2977,7 @@ machine lowered_types_create_finish(
     pool: TypePool,
     dense: TypesDenseBundle
 ) -> LoweredTypesCreateOutcome
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let outcome: LoweredTypesCreateOutcome = match types_sparse_bundle_create() {
         TypesSparseBundleCreate::Failed -> {
@@ -3019,7 +3033,7 @@ machine lowered_types_create_finish(
 
 public machine lowered_types_create(
 ) -> LoweredTypesCreateOutcome
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let outcome: LoweredTypesCreateOutcome = match |publication|::publication_create() {
         |publication|::PublicationCreateOutcome::Failed -> LoweredTypesCreateOutcome::Failed,
@@ -3047,7 +3061,7 @@ public machine lowered_types_create(
 public machine lowered_types_release(
     facts: LoweredTypes
 )
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let {
         publication as pub_facts,
@@ -3075,12 +3089,12 @@ public machine lowered_types_release(
     sparse_decl_release(move declarations);
     sparse_cc_release(move callable_contracts);
     type_sparse_scalar_release(move sparse_scalars);
-    |dyn|::release::<u32>(move erased_data);
-    |dyn|::release::<u32>(move sym_types);
+    |dynamic_buffer|::release::<u32>(move erased_data);
+    |dynamic_buffer|::release::<u32>(move sym_types);
     type_pool_release(move pool);
-    |dyn|::release::<BoundaryApplication>(move boundary_applications);
-    |dyn|::release::<BuildSelection>(move selections);
-    |dyn|::release::<FieldApplication>(move field_applications);
+    |dynamic_buffer|::release::<BoundaryApplication>(move boundary_applications);
+    |dynamic_buffer|::release::<BuildSelection>(move selections);
+    |dynamic_buffer|::release::<FieldApplication>(move field_applications);
     boundary_types_release(move boundary_types);
     |publication|::name_pool_release(move selection_names);
     |publication|::publication_release(move pub_facts);
@@ -3107,15 +3121,15 @@ public machine lowered_types_clear(
     |publication|::name_pool_clear(@mutable facts.selection_names);
     boundary_types_clear(@mutable facts.boundary_types);
     facts.symbol_count = 0u64;
-    |dyn|::clear::<FieldApplication>(@mutable facts.field_applications);
+    |dynamic_buffer|::clear::<FieldApplication>(@mutable facts.field_applications);
     facts.field_application_count = 0u64;
-    |dyn|::clear::<BuildSelection>(@mutable facts.selections);
+    |dynamic_buffer|::clear::<BuildSelection>(@mutable facts.selections);
     facts.selection_count = 0u64;
-    |dyn|::clear::<BoundaryApplication>(@mutable facts.boundary_applications);
+    |dynamic_buffer|::clear::<BoundaryApplication>(@mutable facts.boundary_applications);
     facts.boundary_count = 0u64;
     type_pool_clear(@mutable facts.pool);
-    |dyn|::clear::<u32>(@mutable facts.sym_types);
-    |dyn|::clear::<u32>(@mutable facts.erased_data);
+    |dynamic_buffer|::clear::<u32>(@mutable facts.sym_types);
+    |dynamic_buffer|::clear::<u32>(@mutable facts.erased_data);
     facts.erased_data_count = 0u64;
     clear_lowered_types_sparse_tables(facts);
 }
@@ -3133,9 +3147,9 @@ public machine ensure_sym_types_capacity(
     facts: @mutable LoweredTypes,
     symbol_count: u64
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    |dyn|::ensure_len_zeroed_in_place::<u32>(@mutable facts.sym_types, symbol_count)
+    |dynamic_buffer|::ensure_len_zeroed_in_place::<u32>(@mutable facts.sym_types, symbol_count)
 }
 
 public machine sym_types_slice(
@@ -3144,7 +3158,7 @@ public machine sym_types_slice(
     reaches none
     ensures result.length == facts.sym_types.length
 {
-    |dyn|::as_slice::<u32>(@facts.sym_types)
+    |dynamic_buffer|::as_slice::<u32>(@facts.sym_types)
 }
 
 public machine sym_types_mut_slice(
@@ -3153,7 +3167,7 @@ public machine sym_types_mut_slice(
     reaches none
     ensures result.length == facts.sym_types.length
 {
-    |dyn|::as_mut_slice::<u32>(@mutable facts.sym_types)
+    |dynamic_buffer|::as_mut_slice::<u32>(@mutable facts.sym_types)
 }
 
 public machine sym_type_at(
@@ -3162,7 +3176,7 @@ public machine sym_type_at(
 ) -> u32
     reaches none
 {
-    let slice: @[u32] = |dyn|::as_slice::<u32>(@facts.sym_types);
+    let slice: @[u32] = |dynamic_buffer|::as_slice::<u32>(@facts.sym_types);
     transition slot < slice.length {
         true -> slice[slot],
         false -> TYPE_NONE
@@ -3174,15 +3188,15 @@ public machine set_sym_type(
     slot: u64,
     type_id: u32
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let outcome: bool8 = match slot == 18446744073709551615u64 {
         true -> false,
         false -> {
-            match |dyn|::ensure_len_zeroed_in_place::<u32>(@mutable facts.sym_types, slot + 1u64) {
+            match |dynamic_buffer|::ensure_len_zeroed_in_place::<u32>(@mutable facts.sym_types, slot + 1u64) {
                 false -> false,
                 true -> {
-                    let slice: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable facts.sym_types);
+                    let slice: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable facts.sym_types);
                     slice[slot] = type_id;
                     true
                 }
@@ -3198,7 +3212,7 @@ public machine field_applications_slice(
     reaches none
     ensures result.length == facts.field_applications.length
 {
-    |dyn|::as_slice::<FieldApplication>(@facts.field_applications)
+    |dynamic_buffer|::as_slice::<FieldApplication>(@facts.field_applications)
 }
 
 public machine field_applications_mut_slice(
@@ -3207,23 +3221,23 @@ public machine field_applications_mut_slice(
     reaches none
     ensures result.length == facts.field_applications.length
 {
-    |dyn|::as_mut_slice::<FieldApplication>(@mutable facts.field_applications)
+    |dynamic_buffer|::as_mut_slice::<FieldApplication>(@mutable facts.field_applications)
 }
 
 public machine push_field_application(
     facts: @mutable LoweredTypes,
     row: FieldApplication
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let slot: u64 = facts.field_application_count;
     let outcome: bool8 = match slot == 18446744073709551615u64 {
         true -> false,
         false -> {
-            match |dyn|::ensure_len_zeroed_in_place::<FieldApplication>(@mutable facts.field_applications, slot + 1u64) {
+            match |dynamic_buffer|::ensure_len_zeroed_in_place::<FieldApplication>(@mutable facts.field_applications, slot + 1u64) {
                 false -> false,
                 true -> {
-                    let slice: @mutable [FieldApplication] = |dyn|::as_mut_slice::<FieldApplication>(@mutable facts.field_applications);
+                    let slice: @mutable [FieldApplication] = |dynamic_buffer|::as_mut_slice::<FieldApplication>(@mutable facts.field_applications);
                     slice[slot] = row;
                     facts.field_application_count = slot + 1u64;
                     true
@@ -3240,7 +3254,7 @@ public machine selections_slice(
     reaches none
     ensures result.length == facts.selections.length
 {
-    |dyn|::as_slice::<BuildSelection>(@facts.selections)
+    |dynamic_buffer|::as_slice::<BuildSelection>(@facts.selections)
 }
 
 public machine selections_mut_slice(
@@ -3249,23 +3263,23 @@ public machine selections_mut_slice(
     reaches none
     ensures result.length == facts.selections.length
 {
-    |dyn|::as_mut_slice::<BuildSelection>(@mutable facts.selections)
+    |dynamic_buffer|::as_mut_slice::<BuildSelection>(@mutable facts.selections)
 }
 
 public machine push_selection(
     facts: @mutable LoweredTypes,
     row: BuildSelection
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let slot: u64 = facts.selection_count;
     let outcome: bool8 = match slot == 18446744073709551615u64 {
         true -> false,
         false -> {
-            match |dyn|::ensure_len_zeroed_in_place::<BuildSelection>(@mutable facts.selections, slot + 1u64) {
+            match |dynamic_buffer|::ensure_len_zeroed_in_place::<BuildSelection>(@mutable facts.selections, slot + 1u64) {
                 false -> false,
                 true -> {
-                    let slice: @mutable [BuildSelection] = |dyn|::as_mut_slice::<BuildSelection>(@mutable facts.selections);
+                    let slice: @mutable [BuildSelection] = |dynamic_buffer|::as_mut_slice::<BuildSelection>(@mutable facts.selections);
                     slice[slot] = row;
                     facts.selection_count = slot + 1u64;
                     true
@@ -3282,7 +3296,7 @@ public machine boundary_applications_slice(
     reaches none
     ensures result.length == facts.boundary_applications.length
 {
-    |dyn|::as_slice::<BoundaryApplication>(@facts.boundary_applications)
+    |dynamic_buffer|::as_slice::<BoundaryApplication>(@facts.boundary_applications)
 }
 
 public machine boundary_applications_mut_slice(
@@ -3291,23 +3305,23 @@ public machine boundary_applications_mut_slice(
     reaches none
     ensures result.length == facts.boundary_applications.length
 {
-    |dyn|::as_mut_slice::<BoundaryApplication>(@mutable facts.boundary_applications)
+    |dynamic_buffer|::as_mut_slice::<BoundaryApplication>(@mutable facts.boundary_applications)
 }
 
 public machine push_boundary_application(
     facts: @mutable LoweredTypes,
     row: BoundaryApplication
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let slot: u64 = facts.boundary_count;
     let outcome: bool8 = match slot == 18446744073709551615u64 {
         true -> false,
         false -> {
-            match |dyn|::ensure_len_zeroed_in_place::<BoundaryApplication>(@mutable facts.boundary_applications, slot + 1u64) {
+            match |dynamic_buffer|::ensure_len_zeroed_in_place::<BoundaryApplication>(@mutable facts.boundary_applications, slot + 1u64) {
                 false -> false,
                 true -> {
-                    let slice: @mutable [BoundaryApplication] = |dyn|::as_mut_slice::<BoundaryApplication>(@mutable facts.boundary_applications);
+                    let slice: @mutable [BoundaryApplication] = |dynamic_buffer|::as_mut_slice::<BoundaryApplication>(@mutable facts.boundary_applications);
                     slice[slot] = row;
                     facts.boundary_count = slot + 1u64;
                     true
@@ -3324,23 +3338,23 @@ public machine erased_data_slice(
     reaches none
     ensures result.length == facts.erased_data.length
 {
-    |dyn|::as_slice::<u32>(@facts.erased_data)
+    |dynamic_buffer|::as_slice::<u32>(@facts.erased_data)
 }
 
 public machine push_erased_data(
     facts: @mutable LoweredTypes,
     data_symbol: u32
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let slot: u64 = facts.erased_data_count;
     let outcome: bool8 = match slot == 18446744073709551615u64 {
         true -> false,
         false -> {
-            match |dyn|::ensure_len_zeroed_in_place::<u32>(@mutable facts.erased_data, slot + 1u64) {
+            match |dynamic_buffer|::ensure_len_zeroed_in_place::<u32>(@mutable facts.erased_data, slot + 1u64) {
                 false -> false,
                 true -> {
-                    let slice: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable facts.erased_data);
+                    let slice: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable facts.erased_data);
                     slice[slot] = data_symbol;
                     facts.erased_data_count = slot + 1u64;
                     true
@@ -3360,7 +3374,7 @@ public machine is_erased_data_symbol(
     let outcome: bool8 = match data_symbol == 0u32 {
         true -> false,
         false -> {
-            let items: @[u32] = |dyn|::as_slice::<u32>(@facts.erased_data);
+            let items: @[u32] = |dynamic_buffer|::as_slice::<u32>(@facts.erased_data);
             let limit: u64 = match facts.erased_data_count <= items.length {
                 true -> facts.erased_data_count,
                 false -> items.length
@@ -3433,14 +3447,14 @@ public machine applied_field_type(
     reaches none
 {
     let field: u64 = symbol as u64;
-    let sym_types: @[u32] = |dyn|::as_slice::<u32>(@facts.sym_types);
+    let symbol_types: @[u32] = |dynamic_buffer|::as_slice::<u32>(@facts.sym_types);
     let outcome: u32 = match {
-        field == 0u64 || field > sym_types.length -> TYPE_NONE,
-        type_kind(@facts.pool, receiver) == TY_KIND_DATA -> sym_types[field - 1u64],
+        field == 0u64 || field > symbol_types.length -> TYPE_NONE,
+        type_kind(@facts.pool, receiver) == TY_KIND_DATA -> symbol_types[field - 1u64],
         !valid_data_application(facts, receiver) -> TYPE_NONE,
-        type_data_c(@facts.pool, receiver) == 0u32 -> sym_types[field - 1u64],
+        type_data_c(@facts.pool, receiver) == 0u32 -> symbol_types[field - 1u64],
         _ -> {
-            let apps: @[FieldApplication] = |dyn|::as_slice::<FieldApplication>(@facts.field_applications);
+            let apps: @[FieldApplication] = |dynamic_buffer|::as_slice::<FieldApplication>(@facts.field_applications);
             let limit: u64 = match facts.field_application_count <= apps.length {
                 true -> facts.field_application_count,
                 false -> apps.length
@@ -3602,8 +3616,8 @@ public machine primitive_geometry(
     reaches none
 {
     let key: u64 = subject as u64;
-    let fields: @[PrimitiveGeometry] = |dyn|::as_slice::<PrimitiveGeometry>(@pool.fields);
-    let standalone: @[PrimitiveGeometry] = |dyn|::as_slice::<PrimitiveGeometry>(@pool.standalone);
+    let fields: @[PrimitiveGeometry] = |dynamic_buffer|::as_slice::<PrimitiveGeometry>(@pool.fields);
+    let standalone: @[PrimitiveGeometry] = |dynamic_buffer|::as_slice::<PrimitiveGeometry>(@pool.standalone);
     let outcome: PrimitiveGeometry = match {
         key == 0u64 || key >(pool.count as u64) -> PrimitiveGeometry::Unknown,
         field ->
@@ -3630,7 +3644,7 @@ public machine type_kind(
         true -> 0u8,
         false -> {
             let slot: u64 = (type_id - 1u32) as u64;
-            let kinds: @[u8] = |dyn|::as_slice::<u8>(@pool.kind);
+            let kinds: @[u8] = |dynamic_buffer|::as_slice::<u8>(@pool.kind);
             match slot < (pool.count as u64) && slot < kinds.length {
                 true -> kinds[slot],
                 false -> 0u8
@@ -3650,7 +3664,7 @@ public machine type_data_a(
         true -> 0u32,
         false -> {
             let slot: u64 = (type_id - 1u32) as u64;
-            let data_a: @[u32] = |dyn|::as_slice::<u32>(@pool.data_a);
+            let data_a: @[u32] = |dynamic_buffer|::as_slice::<u32>(@pool.data_a);
             match slot < (pool.count as u64) && slot < data_a.length {
                 true -> data_a[slot],
                 false -> 0u32
@@ -3670,7 +3684,7 @@ public machine type_data_b(
         true -> 0u32,
         false -> {
             let slot: u64 = (type_id - 1u32) as u64;
-            let data_b: @[u32] = |dyn|::as_slice::<u32>(@pool.data_b);
+            let data_b: @[u32] = |dynamic_buffer|::as_slice::<u32>(@pool.data_b);
             match slot < (pool.count as u64) && slot < data_b.length {
                 true -> data_b[slot],
                 false -> 0u32
@@ -3690,7 +3704,7 @@ public machine type_data_c(
         true -> 0u32,
         false -> {
             let slot: u64 = (type_id - 1u32) as u64;
-            let data_c: @[u32] = |dyn|::as_slice::<u32>(@pool.data_c);
+            let data_c: @[u32] = |dynamic_buffer|::as_slice::<u32>(@pool.data_c);
             match slot < (pool.count as u64) && slot < data_c.length {
                 true -> data_c[slot],
                 false -> 0u32
@@ -3759,13 +3773,13 @@ public machine boundary_signature(
 ) -> u32
     reaches none
 {
-    let id: u64 = symbol as u64;
+    let symbol_id: u64 = symbol as u64;
     let is_sealed: bool8 = |publication|::is_sealed_primitive(@facts.publication.primitives, symbol);
     let outcome: u32 = match {
-        id == 0u64 -> TYPE_NONE,
-        !is_sealed && boundary_owner_at(facts, id - 1u64) == 0u32 -> TYPE_NONE,
+        symbol_id == 0u64 -> TYPE_NONE,
+        !is_sealed && boundary_owner_at(facts, symbol_id - 1u64) == 0u32 -> TYPE_NONE,
         _ -> {
-            let signature: u32 = sym_type_at(facts, id - 1u64);
+            let signature: u32 = sym_type_at(facts, symbol_id - 1u64);
             let output: u32 = type_data_c(@facts.pool, signature);
             match type_kind(@facts.pool, signature) == TY_KIND_MACHINE && output != TYPE_NONE {
                 true -> signature,
@@ -3782,12 +3796,12 @@ public machine applied_boundary_signature(
 ) -> u32
     reaches none
 {
-    let id: u64 = application as u64;
-    let apps: @[BoundaryApplication] = |dyn|::as_slice::<BoundaryApplication>(@facts.boundary_applications);
+    let application_id: u64 = application as u64;
+    let apps: @[BoundaryApplication] = |dynamic_buffer|::as_slice::<BoundaryApplication>(@facts.boundary_applications);
     let outcome: u32 = match {
-        id == 0u64 || id > facts.boundary_count || id > apps.length -> TYPE_NONE,
+        application_id == 0u64 || application_id > facts.boundary_count || application_id > apps.length -> TYPE_NONE,
         _ -> {
-            let row: BoundaryApplication = apps[id - 1u64];
+            let row: BoundaryApplication = apps[application_id - 1u64];
             let member: u64 = row.symbol as u64;
             let declared: u32 = boundary_signature(facts, row.symbol);
             match {
@@ -3950,12 +3964,13 @@ public machine types_compatible(
         let left_base: u64 = type_data_b(pool, expected_inst) as u64;
         let right_base: u64 = type_data_b(pool, actual_inst) as u64;
         let used: u64 = pool.args_count as u64;
-        let args: @[u32] = |dyn|::as_slice::<u32>(@pool.args);
+        let arguments: @[u32] = |dynamic_buffer|::as_slice::<u32>(@pool.args);
         let outcome: bool8 = match {
             owner == 0u32 || owner != type_data_a(pool, actual_inst) || count != (type_data_c(pool, actual_inst) as u64) -> false,
             left_base > used || count > used - left_base || right_base > used || count > used - right_base -> false,
-            left_base > args.length || count > args.length - left_base || right_base > args.length || count > args.length - right_base -> false,
-            _ -> compare_flat_args(pool, args, left_base, right_base, 0u64, count)
+            left_base > arguments.length || count > arguments.length - left_base || right_base > arguments.length || count > arguments.length - right_base ->
+                false,
+            _ -> compare_flat_args(pool, arguments, left_base, right_base, 0u64, count)
         };
         outcome
 
@@ -4018,12 +4033,13 @@ public machine types_compatible(
         let left_base: u64 = type_data_b(pool, expected_inst) as u64;
         let right_base: u64 = type_data_b(pool, actual_inst) as u64;
         let used: u64 = pool.args_count as u64;
-        let args: @[u32] = |dyn|::as_slice::<u32>(@pool.args);
+        let arguments: @[u32] = |dynamic_buffer|::as_slice::<u32>(@pool.args);
         let outcome: bool8 = match {
             owner == 0u32 || owner != type_data_a(pool, actual_inst) || count != (type_data_c(pool, actual_inst) as u64) -> false,
             left_base > used || count > used - left_base || right_base > used || count > used - right_base -> false,
-            left_base > args.length || count > args.length - left_base || right_base > args.length || count > args.length - right_base -> false,
-            _ -> compare_outer_args(pool, args, left_base, right_base, 0u64, count)
+            left_base > arguments.length || count > arguments.length - left_base || right_base > arguments.length || count > arguments.length - right_base ->
+                false,
+            _ -> compare_outer_args(pool, arguments, left_base, right_base, 0u64, count)
         };
         outcome
 
@@ -4062,10 +4078,11 @@ public machine array_length(
 ) -> FixedArrayLength
     reaches none
 {
-    let id: u64 = type_data_b(pool, array) as u64;
-    let lengths: @[FixedArrayLength] = |dyn|::as_slice::<FixedArrayLength>(@pool.lengths);
-    let outcome: FixedArrayLength = match type_kind(pool, array) == TY_KIND_ARRAY && id > 0u64 && id <= (pool.length_count as u64) && id <= lengths.length {
-        true -> lengths[id - 1u64],
+    let entry_id: u64 = type_data_b(pool, array) as u64;
+    let lengths: @[FixedArrayLength] = |dynamic_buffer|::as_slice::<FixedArrayLength>(@pool.lengths);
+    let outcome: FixedArrayLength = match type_kind(pool, array) == TY_KIND_ARRAY && entry_id > 0u64 && entry_id <= (pool.length_count as u64)
+            && entry_id <= lengths.length {
+        true -> lengths[entry_id - 1u64],
         false -> FixedArrayLength::Missing
     };
     outcome
@@ -4104,7 +4121,7 @@ public machine valid_description(
     let signature: u32 = applied_boundary_signature(facts, row.commit);
     let result: u32 = type_data_c(@facts.pool, signature);
     let owner: u64 = type_data_a(@facts.pool, result) as u64;
-    let apps: @[BoundaryApplication] = |dyn|::as_slice::<BoundaryApplication>(@facts.boundary_applications);
+    let apps: @[BoundaryApplication] = |dynamic_buffer|::as_slice::<BoundaryApplication>(@facts.boundary_applications);
     let outcome: bool8 = match row.receiver {
         SelectionReceiver::Description { declaration } -> {
             match {
@@ -4145,7 +4162,7 @@ public machine callable_contract_at(
     reaches none
 {
     let raw: u64 = sparse_cc_find(@facts.callable_contracts, slot);
-    let entries: @[SparseCallableContractEntry] = |dyn|::as_slice::<SparseCallableContractEntry>(@facts.callable_contracts.entries);
+    let entries: @[SparseCallableContractEntry] = |dynamic_buffer|::as_slice::<SparseCallableContractEntry>(@facts.callable_contracts.entries);
     transition raw > 0u64 && raw <= entries.length {
         true -> entries[raw - 1u64].value,
         false -> CallableContract { .. }
@@ -4157,7 +4174,7 @@ public machine set_callable_contract(
     slot: u64,
     value: CallableContract
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     sparse_cc_set(@mutable facts.callable_contracts, slot, value)
 }
@@ -4176,7 +4193,7 @@ public machine set_binding_domain(
     slot: u64,
     value: u32
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     type_sparse_scalar_set(@mutable facts.sparse_scalars, slot, TYPE_SCALAR_BINDING_DOMAIN, value)
 }
@@ -4195,7 +4212,7 @@ public machine set_byte_field_domain(
     slot: u64,
     value: u32
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     type_sparse_scalar_set(@mutable facts.sparse_scalars, slot, TYPE_SCALAR_BYTE_FIELD_DOMAIN, value)
 }
@@ -4214,7 +4231,7 @@ public machine set_has_cleanup(
     slot: u64,
     value: bool8
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let encoded: u32 = match value {
         true -> 1u32,
@@ -4237,7 +4254,7 @@ public machine set_boundary_crash(
     slot: u64,
     value: u8
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     type_sparse_scalar_set(@mutable facts.sparse_scalars, slot, TYPE_SCALAR_BOUNDARY_CRASH, value as u32)
 }
@@ -4249,7 +4266,7 @@ public machine data_parameters_at(
     reaches none
 {
     let raw: u64 = sparse_dp_find(@facts.data_parameters, slot);
-    let entries: @[SparseDataParametersEntry] = |dyn|::as_slice::<SparseDataParametersEntry>(@facts.data_parameters.entries);
+    let entries: @[SparseDataParametersEntry] = |dynamic_buffer|::as_slice::<SparseDataParametersEntry>(@facts.data_parameters.entries);
     transition raw > 0u64 && raw <= entries.length {
         true -> entries[raw - 1u64].value,
         false -> DataParameters { .. }
@@ -4261,7 +4278,7 @@ public machine set_data_parameters(
     slot: u64,
     value: DataParameters
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     sparse_dp_set(@mutable facts.data_parameters, slot, value)
 }
@@ -4273,7 +4290,7 @@ public machine waiting_at(
     reaches none
 {
     let raw: u64 = sparse_wait_find(@facts.waiting, slot);
-    let entries: @[SparseWaitingEntry] = |dyn|::as_slice::<SparseWaitingEntry>(@facts.waiting.entries);
+    let entries: @[SparseWaitingEntry] = |dynamic_buffer|::as_slice::<SparseWaitingEntry>(@facts.waiting.entries);
     transition raw > 0u64 && raw <= entries.length {
         true -> entries[raw - 1u64].value,
         false -> WaitingContract { .. }
@@ -4285,7 +4302,7 @@ public machine set_waiting(
     slot: u64,
     value: WaitingContract
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     sparse_wait_set(@mutable facts.waiting, slot, value)
 }
@@ -4304,7 +4321,7 @@ public machine set_domain_predicate_mask(
     slot: u64,
     value: u8
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     type_sparse_scalar_set(@mutable facts.sparse_scalars, slot, TYPE_SCALAR_DOMAIN_PREDICATE, value as u32)
 }
@@ -4316,7 +4333,7 @@ public machine declaration_at(
     reaches none
 {
     let raw: u64 = sparse_decl_find(@facts.declarations, slot);
-    let entries: @[SparseDeclarationEntry] = |dyn|::as_slice::<SparseDeclarationEntry>(@facts.declarations.entries);
+    let entries: @[SparseDeclarationEntry] = |dynamic_buffer|::as_slice::<SparseDeclarationEntry>(@facts.declarations.entries);
     transition raw > 0u64 && raw <= entries.length {
         true -> entries[raw - 1u64].value,
         false -> Declaration { .. }
@@ -4328,7 +4345,7 @@ public machine set_declaration(
     slot: u64,
     value: Declaration
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     sparse_decl_set(@mutable facts.declarations, slot, value)
 }
@@ -4347,7 +4364,7 @@ public machine set_boundary_owner(
     slot: u64,
     value: u32
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     type_sparse_scalar_set(@mutable facts.sparse_scalars, slot, TYPE_SCALAR_BOUNDARY_OWNER, value)
 }
@@ -4366,7 +4383,7 @@ public machine set_variant_owner(
     slot: u64,
     value: u32
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     type_sparse_scalar_set(@mutable facts.sparse_scalars, slot, TYPE_SCALAR_VARIANT_OWNER, value)
 }
@@ -4385,7 +4402,7 @@ public machine set_variant_arity(
     slot: u64,
     value: u32
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     type_sparse_scalar_set(@mutable facts.sparse_scalars, slot, TYPE_SCALAR_VARIANT_ARITY, value)
 }
@@ -4395,16 +4412,16 @@ public machine set_sym_type_at(
     slot: u64,
     value: u32
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let outcome: bool8 = match slot == 18446744073709551615u64 {
         true -> false,
         false -> {
-            match |dyn|::ensure_len_zeroed_in_place::<u32>(@mutable facts.sym_types, slot + 1u64) {
+            match |dynamic_buffer|::ensure_len_zeroed_in_place::<u32>(@mutable facts.sym_types, slot + 1u64) {
                 false -> false,
                 true -> {
-                    let s: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable facts.sym_types);
-                    s[slot] = value;
+                    let symbol_types_slice: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable facts.sym_types);
+                    symbol_types_slice[slot] = value;
                     true
                 }
             }
@@ -4417,7 +4434,7 @@ public machine boundary_application_at(
     facts: @LoweredTypes,
     slot: u64
 ) -> BoundaryApplication {
-    let s: @[BoundaryApplication] = |dyn|::as_slice::<BoundaryApplication>(@facts.boundary_applications);
+    let s: @[BoundaryApplication] = |dynamic_buffer|::as_slice::<BoundaryApplication>(@facts.boundary_applications);
     transition slot < s.length {
         true -> s[slot],
         false -> BoundaryApplication { .. }
@@ -4429,15 +4446,15 @@ public machine set_boundary_application_at(
     slot: u64,
     value: BoundaryApplication
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let outcome: bool8 = match slot == 18446744073709551615u64 {
         true -> false,
         false -> {
-            match |dyn|::ensure_len_zeroed_in_place::<BoundaryApplication>(@mutable facts.boundary_applications, slot + 1u64) {
+            match |dynamic_buffer|::ensure_len_zeroed_in_place::<BoundaryApplication>(@mutable facts.boundary_applications, slot + 1u64) {
                 false -> false,
                 true -> {
-                    let s: @mutable [BoundaryApplication] = |dyn|::as_mut_slice::<BoundaryApplication>(@mutable facts.boundary_applications);
+                    let s: @mutable [BoundaryApplication] = |dynamic_buffer|::as_mut_slice::<BoundaryApplication>(@mutable facts.boundary_applications);
                     s[slot] = value;
                     true
                 }
@@ -4451,7 +4468,7 @@ public machine selection_at(
     facts: @LoweredTypes,
     slot: u64
 ) -> BuildSelection {
-    let s: @[BuildSelection] = |dyn|::as_slice::<BuildSelection>(@facts.selections);
+    let s: @[BuildSelection] = |dynamic_buffer|::as_slice::<BuildSelection>(@facts.selections);
     transition slot < s.length {
         true -> s[slot],
         false -> BuildSelection { .. }
@@ -4463,15 +4480,15 @@ public machine set_selection_at(
     slot: u64,
     value: BuildSelection
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let outcome: bool8 = match slot == 18446744073709551615u64 {
         true -> false,
         false -> {
-            match |dyn|::ensure_len_zeroed_in_place::<BuildSelection>(@mutable facts.selections, slot + 1u64) {
+            match |dynamic_buffer|::ensure_len_zeroed_in_place::<BuildSelection>(@mutable facts.selections, slot + 1u64) {
                 false -> false,
                 true -> {
-                    let s: @mutable [BuildSelection] = |dyn|::as_mut_slice::<BuildSelection>(@mutable facts.selections);
+                    let s: @mutable [BuildSelection] = |dynamic_buffer|::as_mut_slice::<BuildSelection>(@mutable facts.selections);
                     s[slot] = value;
                     true
                 }
@@ -4485,9 +4502,9 @@ public machine pool_kind_at(
     pool: @TypePool,
     slot: u64
 ) -> u8 {
-    let s: @[u8] = |dyn|::as_slice::<u8>(@pool.kind);
-    transition slot < s.length {
-        true -> s[slot],
+    let kind_slice: @[u8] = |dynamic_buffer|::as_slice::<u8>(@pool.kind);
+    transition slot < kind_slice.length {
+        true -> kind_slice[slot],
         false -> 0u8
     }
 }
@@ -4496,7 +4513,7 @@ public machine pool_data_a_at(
     pool: @TypePool,
     slot: u64
 ) -> u32 {
-    let s: @[u32] = |dyn|::as_slice::<u32>(@pool.data_a);
+    let s: @[u32] = |dynamic_buffer|::as_slice::<u32>(@pool.data_a);
     transition slot < s.length {
         true -> s[slot],
         false -> 0u32
@@ -4507,7 +4524,7 @@ public machine pool_data_b_at(
     pool: @TypePool,
     slot: u64
 ) -> u32 {
-    let s: @[u32] = |dyn|::as_slice::<u32>(@pool.data_b);
+    let s: @[u32] = |dynamic_buffer|::as_slice::<u32>(@pool.data_b);
     transition slot < s.length {
         true -> s[slot],
         false -> 0u32
@@ -4518,7 +4535,7 @@ public machine pool_data_c_at(
     pool: @TypePool,
     slot: u64
 ) -> u32 {
-    let s: @[u32] = |dyn|::as_slice::<u32>(@pool.data_c);
+    let s: @[u32] = |dynamic_buffer|::as_slice::<u32>(@pool.data_c);
     transition slot < s.length {
         true -> s[slot],
         false -> 0u32
@@ -4529,9 +4546,9 @@ public machine pool_arg_at(
     pool: @TypePool,
     slot: u64
 ) -> u32 {
-    let s: @[u32] = |dyn|::as_slice::<u32>(@pool.args);
-    transition slot < s.length {
-        true -> s[slot],
+    let arguments_slice: @[u32] = |dynamic_buffer|::as_slice::<u32>(@pool.args);
+    transition slot < arguments_slice.length {
+        true -> arguments_slice[slot],
         false -> 0u32
     }
 }
@@ -4540,9 +4557,9 @@ public machine pool_standalone_at(
     pool: @TypePool,
     slot: u64
 ) -> PrimitiveGeometry {
-    let s: @[PrimitiveGeometry] = |dyn|::as_slice::<PrimitiveGeometry>(@pool.standalone);
-    transition slot < s.length {
-        true -> s[slot],
+    let standalone_slice: @[PrimitiveGeometry] = |dynamic_buffer|::as_slice::<PrimitiveGeometry>(@pool.standalone);
+    transition slot < standalone_slice.length {
+        true -> standalone_slice[slot],
         false -> PrimitiveGeometry::Unknown
     }
 }
@@ -4551,9 +4568,9 @@ public machine pool_fields_at(
     pool: @TypePool,
     slot: u64
 ) -> PrimitiveGeometry {
-    let s: @[PrimitiveGeometry] = |dyn|::as_slice::<PrimitiveGeometry>(@pool.fields);
-    transition slot < s.length {
-        true -> s[slot],
+    let fields_slice: @[PrimitiveGeometry] = |dynamic_buffer|::as_slice::<PrimitiveGeometry>(@pool.fields);
+    transition slot < fields_slice.length {
+        true -> fields_slice[slot],
         false -> PrimitiveGeometry::Unknown
     }
 }
@@ -4562,9 +4579,9 @@ public machine pool_length_at(
     pool: @TypePool,
     slot: u64
 ) -> FixedArrayLength {
-    let s: @[FixedArrayLength] = |dyn|::as_slice::<FixedArrayLength>(@pool.lengths);
-    transition slot < s.length {
-        true -> s[slot],
+    let lengths_slice: @[FixedArrayLength] = |dynamic_buffer|::as_slice::<FixedArrayLength>(@pool.lengths);
+    transition slot < lengths_slice.length {
+        true -> lengths_slice[slot],
         false -> FixedArrayLength::Missing
     }
 }
@@ -4574,16 +4591,16 @@ public machine set_pool_length_at(
     slot: u64,
     value: FixedArrayLength
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let outcome: bool8 = match slot == 18446744073709551615u64 {
         true -> false,
         false -> {
-            match |dyn|::ensure_len_zeroed_in_place::<FixedArrayLength>(@mutable pool.lengths, slot + 1u64) {
+            match |dynamic_buffer|::ensure_len_zeroed_in_place::<FixedArrayLength>(@mutable pool.lengths, slot + 1u64) {
                 false -> false,
                 true -> {
-                    let s: @mutable [FixedArrayLength] = |dyn|::as_mut_slice::<FixedArrayLength>(@mutable pool.lengths);
-                    s[slot] = value;
+                    let lengths_slice: @mutable [FixedArrayLength] = |dynamic_buffer|::as_mut_slice::<FixedArrayLength>(@mutable pool.lengths);
+                    lengths_slice[slot] = value;
                     true
                 }
             }
@@ -4597,16 +4614,16 @@ public machine set_pool_arg_at(
     slot: u64,
     value: u32
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let outcome: bool8 = match slot == 18446744073709551615u64 {
         true -> false,
         false -> {
-            match |dyn|::ensure_len_zeroed_in_place::<u32>(@mutable pool.args, slot + 1u64) {
+            match |dynamic_buffer|::ensure_len_zeroed_in_place::<u32>(@mutable pool.args, slot + 1u64) {
                 false -> false,
                 true -> {
-                    let s: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable pool.args);
-                    s[slot] = value;
+                    let arguments_slice: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable pool.args);
+                    arguments_slice[slot] = value;
                     true
                 }
             }
@@ -4620,16 +4637,16 @@ public machine set_pool_standalone_at(
     slot: u64,
     value: PrimitiveGeometry
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let outcome: bool8 = match slot == 18446744073709551615u64 {
         true -> false,
         false -> {
-            match |dyn|::ensure_len_zeroed_in_place::<PrimitiveGeometry>(@mutable pool.standalone, slot + 1u64) {
+            match |dynamic_buffer|::ensure_len_zeroed_in_place::<PrimitiveGeometry>(@mutable pool.standalone, slot + 1u64) {
                 false -> false,
                 true -> {
-                    let s: @mutable [PrimitiveGeometry] = |dyn|::as_mut_slice::<PrimitiveGeometry>(@mutable pool.standalone);
-                    s[slot] = value;
+                    let standalone_slice: @mutable [PrimitiveGeometry] = |dynamic_buffer|::as_mut_slice::<PrimitiveGeometry>(@mutable pool.standalone);
+                    standalone_slice[slot] = value;
                     true
                 }
             }

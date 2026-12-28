@@ -490,10 +490,12 @@ pub(super) fn build_loop_fixture(target: NativeTarget, kind: TestLoopKind) -> Lo
 }
 
 fn has_instruction(
-    func: &SelectedFunction,
-    pred: impl Fn(SelectedInstructionKind) -> bool,
+    function: &SelectedFunction,
+    predicate: impl Fn(SelectedInstructionKind) -> bool,
 ) -> bool {
-    func.instructions().any(|inst| pred(inst.kind))
+    function
+        .instructions()
+        .any(|instruction| predicate(instruction.kind))
 }
 
 #[test]
@@ -517,9 +519,9 @@ fn vectorizes_positive_twins_on_macos_arm64_and_linux_x86_64() {
                 SelectedInstructionKind::PackedAddF32x4Reg,
             ),
         ] {
-            let (mut func, structural, constraints, catalog) = build_loop_fixture(target, kind);
+            let (mut function, structural, constraints, catalog) = build_loop_fixture(target, kind);
             vectorize_scalar_loops_with_policy(
-                &mut func,
+                &mut function,
                 Some(&structural),
                 true,
                 true,
@@ -529,11 +531,11 @@ fn vectorizes_positive_twins_on_macos_arm64_and_linux_x86_64() {
             )
             .unwrap();
             assert!(
-                func.ids_are_positions(),
+                function.ids_are_positions(),
                 "IDs must stay dense positions after vectorization"
             );
             let mut scratch = SelectedInvariantScratch::new();
-            verify_selected_function_invariants_with_scratch(&func, &mut scratch)
+            verify_selected_function_invariants_with_scratch(&function, &mut scratch)
                 .expect("vectorized function must satisfy all selected-function invariants");
             let (scale, operation) = if target == NativeTarget::linux_x64() {
                 use SelectedInstructionKind::PackedSseBinary128Reg;
@@ -585,7 +587,7 @@ fn vectorizes_positive_twins_on_macos_arm64_and_linux_x86_64() {
                 },
             ] {
                 assert!(
-                    has_instruction(&func, |kind| kind == expected),
+                    has_instruction(&function, |kind| kind == expected),
                     "expected {expected:?} on {target:?}"
                 );
             }
@@ -602,10 +604,10 @@ fn rejects_negative_twins_on_macos_arm64_and_linux_x86_64() {
             TestLoopKind::NonUnitStride,
             TestLoopKind::CallInsideBody,
         ] {
-            let (mut func, structural, constraints, catalog) = build_loop_fixture(target, kind);
-            let before = func.clone();
+            let (mut function, structural, constraints, catalog) = build_loop_fixture(target, kind);
+            let before = function.clone();
             vectorize_scalar_loops_with_policy(
-                &mut func,
+                &mut function,
                 Some(&structural),
                 true,
                 true,
@@ -615,10 +617,10 @@ fn rejects_negative_twins_on_macos_arm64_and_linux_x86_64() {
             )
             .unwrap();
             assert_eq!(
-                func, before,
+                function, before,
                 "negative twin must remain untouched on {target:?}"
             );
-            assert!(!has_instruction(&func, |k| {
+            assert!(!has_instruction(&function, |k| {
                 matches!(
                     k,
                     SelectedInstructionKind::PackedLoad128 { .. }
@@ -628,11 +630,11 @@ fn rejects_negative_twins_on_macos_arm64_and_linux_x86_64() {
         }
 
         // Policy negative twin: opportunistic vector registers disabled (e.g. UefiX64).
-        let (mut func, structural, constraints, catalog) =
+        let (mut function, structural, constraints, catalog) =
             build_loop_fixture(target, TestLoopKind::U8Add);
-        let before = func.clone();
+        let before = function.clone();
         vectorize_scalar_loops_with_policy(
-            &mut func,
+            &mut function,
             Some(&structural),
             false,
             false,
@@ -642,12 +644,12 @@ fn rejects_negative_twins_on_macos_arm64_and_linux_x86_64() {
         )
         .unwrap();
         assert_eq!(
-            func, before,
+            function, before,
             "disabled vector-register policy must leave scalar loop untouched"
         );
 
         // Exclusive-parameter precheck: a shared-only structural contract exits early.
-        let (mut func, mut shared_only, constraints, catalog) =
+        let (mut function, mut shared_only, constraints, catalog) =
             build_loop_fixture(target, TestLoopKind::U8Add);
         let mut params = shared_only.parameters.to_vec();
         for parameter in &mut params {
@@ -655,9 +657,9 @@ fn rejects_negative_twins_on_macos_arm64_and_linux_x86_64() {
         }
         shared_only.parameters = params.into();
         assert!(!has_exclusive_structural_parameter(Some(&shared_only)));
-        let before = func.clone();
+        let before = function.clone();
         vectorize_scalar_loops_with_policy(
-            &mut func,
+            &mut function,
             Some(&shared_only),
             true,
             true,
@@ -667,7 +669,7 @@ fn rejects_negative_twins_on_macos_arm64_and_linux_x86_64() {
         )
         .unwrap();
         assert_eq!(
-            func, before,
+            function, before,
             "shared-only structural contract must exit early without transforming"
         );
     }

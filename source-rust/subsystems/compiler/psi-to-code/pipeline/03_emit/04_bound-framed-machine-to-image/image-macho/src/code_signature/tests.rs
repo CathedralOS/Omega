@@ -85,16 +85,16 @@ fn code_signature_identifier_rejects_malformed_headers_commands_and_superblob() 
         true,
     )
     .expect("valid code signature");
-    let sig_offset = 48usize;
-    let mut valid = vec![0u8; sig_offset + blob.len()];
+    let signature_offset = 48usize;
+    let mut valid = vec![0u8; signature_offset + blob.len()];
     valid[0..4].copy_from_slice(&0xfeed_facfu32.to_le_bytes());
     valid[16..20].copy_from_slice(&1u32.to_le_bytes());
     valid[20..24].copy_from_slice(&16u32.to_le_bytes());
     valid[32..36].copy_from_slice(&0x1du32.to_le_bytes());
     valid[36..40].copy_from_slice(&16u32.to_le_bytes());
-    valid[40..44].copy_from_slice(&(sig_offset as u32).to_le_bytes());
+    valid[40..44].copy_from_slice(&(signature_offset as u32).to_le_bytes());
     valid[44..48].copy_from_slice(&(blob.len() as u32).to_le_bytes());
-    valid[sig_offset..].copy_from_slice(&blob);
+    valid[signature_offset..].copy_from_slice(&blob);
     assert_eq!(
         code_signature_identifier(&valid).as_deref(),
         Some("com.omega.parity")
@@ -119,11 +119,12 @@ fn code_signature_identifier_rejects_malformed_headers_commands_and_superblob() 
 
     // 4. SuperBlob with zero slot count or non-CodeDirectory slot 0 type is rejected.
     let mut zero_slots = valid.clone();
-    zero_slots[sig_offset + 8..sig_offset + 12].copy_from_slice(&0u32.to_be_bytes());
+    zero_slots[signature_offset + 8..signature_offset + 12].copy_from_slice(&0u32.to_be_bytes());
     assert_eq!(code_signature_identifier(&zero_slots), None);
 
     let mut wrong_slot_type = valid.clone();
-    wrong_slot_type[sig_offset + 12..sig_offset + 16].copy_from_slice(&2u32.to_be_bytes());
+    wrong_slot_type[signature_offset + 12..signature_offset + 16]
+        .copy_from_slice(&2u32.to_be_bytes());
     assert_eq!(code_signature_identifier(&wrong_slot_type), None);
 
     // 5. sizeofcmds must match the walked load commands and stay within bytes.
@@ -144,7 +145,8 @@ fn code_signature_identifier_rejects_malformed_headers_commands_and_superblob() 
     // 7. SuperBlob length exceeding LC_CODE_SIGNATURE size is rejected.
     let mut oversize_superblob = valid.clone();
     let bad_sb_len = (blob.len() as u32) + 4;
-    oversize_superblob[sig_offset + 4..sig_offset + 8].copy_from_slice(&bad_sb_len.to_be_bytes());
+    oversize_superblob[signature_offset + 4..signature_offset + 8]
+        .copy_from_slice(&bad_sb_len.to_be_bytes());
     assert_eq!(code_signature_identifier(&oversize_superblob), None);
 
     // 8. CodeDirectory length must enclose the NUL-terminated identifier (no bleed past cd_len).
@@ -152,7 +154,7 @@ fn code_signature_identifier_rejects_malformed_headers_commands_and_superblob() 
     let id_rel = u32::from_be_bytes(blob[cd_rel + 20..cd_rel + 24].try_into().unwrap()) as usize;
     let mut truncated_cd = valid.clone();
     let short_cd_len = (id_rel + 3) as u32;
-    truncated_cd[sig_offset + cd_rel + 4..sig_offset + cd_rel + 8]
+    truncated_cd[signature_offset + cd_rel + 4..signature_offset + cd_rel + 8]
         .copy_from_slice(&short_cd_len.to_be_bytes());
     assert_eq!(code_signature_identifier(&truncated_cd), None);
 }

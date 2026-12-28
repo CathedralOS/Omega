@@ -10,8 +10,8 @@ use {checked_program_to_psi}/production/build_requests.omg as source;
 use {checked_program_to_psi}/production/provider_bindings.omg as providers;
 use {build_evaluation_host_results}/binding_tickets.omg as tickets;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
-use {system}/virtual_memory/dynamic_buffer.omg as db;
-use {system}/virtual_memory/virtual_memory.omg as vm;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
 
 public data Selection [copy] {
     // Original zero-based indices. A single site may execute many times.
@@ -29,7 +29,7 @@ public data Executed {
 }
 
 public data ExecutedBuffers [linear] {
-    rows: |db|::DynamicBuffer<Selection>;
+    rows: |dynamic_buffer|::DynamicBuffer<Selection>;
 }
 
 public data ExecutedBuffersOutcome {
@@ -39,11 +39,11 @@ public data ExecutedBuffersOutcome {
 
 public machine allocate_buffers(
 ) -> ExecutedBuffersOutcome
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: ExecutedBuffersOutcome = match |db|::allocate::<Selection>(0u64) {
-        |db|::CreateOutcome::<Selection>::Failed -> ExecutedBuffersOutcome::Failed,
-        |db|::CreateOutcome::<Selection>::Ok { buffer as rows } -> ExecutedBuffersOutcome::Ok { buffers: ExecutedBuffers { rows: move rows } }
+    let outcome: ExecutedBuffersOutcome = match |dynamic_buffer|::allocate::<Selection>(0u64) {
+        |dynamic_buffer|::CreateOutcome::<Selection>::Failed -> ExecutedBuffersOutcome::Failed,
+        |dynamic_buffer|::CreateOutcome::<Selection>::Ok { buffer as rows } -> ExecutedBuffersOutcome::Ok { buffers: ExecutedBuffers { rows: move rows } }
     };
     outcome
 }
@@ -51,22 +51,22 @@ public machine allocate_buffers(
 public machine release_buffers(
     buffers: ExecutedBuffers
 )
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let { rows } = move buffers;
-    |db|::release::<Selection>(move rows);
+    |dynamic_buffer|::release::<Selection>(move rows);
 }
 
 public machine rows_slice<'view>(
     buffers: @'view ExecutedBuffers
 ) -> @'view [Selection] {
-    |db|::as_slice::<Selection>(@buffers.rows)
+    |dynamic_buffer|::as_slice::<Selection>(@buffers.rows)
 }
 
 public machine rows_mut_slice<'view>(
     buffers: @'view mutable ExecutedBuffers
 ) -> @'view mutable [Selection] {
-    |db|::as_mut_slice::<Selection>(@mutable buffers.rows)
+    |dynamic_buffer|::as_mut_slice::<Selection>(@mutable buffers.rows)
 }
 
 public machine clear(
@@ -79,7 +79,7 @@ public machine clear(
     output.owner = |tickets|::Owner { .. };
     output.count = 0;
     |companion_names|::companion_names_clear(output_names);
-    |db|::clear::<Selection>(@mutable out_bufs.rows);
+    |dynamic_buffer|::clear::<Selection>(@mutable out_bufs.rows);
 }
 
 public machine retain(
@@ -93,7 +93,7 @@ public machine retain(
     output_names: @mutable |companion_names|::CompanionNames,
     out_bufs: @mutable ExecutedBuffers
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     clear(output, output_names, out_bufs);
     let owner: |tickets|::Owner = |tickets|::Owner { invocation: invocation, fingerprint: companion.fingerprint };
@@ -122,11 +122,11 @@ machine collect(
     executed: @[|tickets|::Provider],
     output: @mutable Executed,
     output_names: @mutable |companion_names|::CompanionNames,
-    out_bufs: @mutable ExecutedBuffers,
+    output_buffers: @mutable ExecutedBuffers,
     cursor: u64
 ) -> bool8
     requires cursor <= executed.length
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     terminates by executed.length - cursor
 {
     let outcome: bool8 = match {
@@ -147,9 +147,9 @@ machine collect(
                         mode: row.mode
                     };
                     match {
-                        !valid_event(@binding, row) || !append(|companion_names|::path(publication_names, selected.request.subject.name), |companion_names|::path(publication_names, selected.request.provider.name), selected, output, output_names, out_bufs) ->
+                        !valid_event(@binding, row) || !append(|companion_names|::path(publication_names, selected.request.subject.name), |companion_names|::path(publication_names, selected.request.provider.name), selected, output, output_names, output_buffers) ->
                             false,
-                        _ -> collect(publication, publication_names, executed, output, output_names, out_bufs, cursor + 1)
+                        _ -> collect(publication, publication_names, executed, output, output_names, output_buffers, cursor + 1)
                     }
                 }
             }
@@ -164,9 +164,9 @@ machine append(
     selected: Selection,
     output: @mutable Executed,
     output_names: @mutable |companion_names|::CompanionNames,
-    out_bufs: @mutable ExecutedBuffers
+    output_buffers: @mutable ExecutedBuffers
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let at: u64 = output.count;
     mutable row: Selection = selected;
@@ -179,8 +179,8 @@ machine append(
         false -> |companion_names|::intern_name(output_names, provider)
     };
     let outcome: bool8 = match {
-        at == 18446744073709551615u64 || at != out_bufs.rows.length || row.request.subject.name == 0 || row.request.provider.name == 0 -> false,
-        !|db|::push_in_place::<Selection>(@mutable out_bufs.rows, row) -> false,
+        at == 18446744073709551615u64 || at != output_buffers.rows.length || row.request.subject.name == 0 || row.request.provider.name == 0 -> false,
+        !|dynamic_buffer|::push_in_place::<Selection>(@mutable output_buffers.rows, row) -> false,
         _ -> {
             output.count = at + 1;
             true
@@ -235,14 +235,14 @@ public machine for_target(
     output_names: @mutable |companion_names|::CompanionNames,
     out_bufs: @mutable ExecutedBuffers
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     output.target = |catalog|::TARGET_NONE;
     output.original = |tickets|::Receiver { .. };
     clear(@mutable output.requests, output_names, out_bufs);
     let owner: |tickets|::Owner = |tickets|::Owner { invocation: invocation, fingerprint: companion.fingerprint };
     let count: u64 = retained.count;
-    let retained_rows: @[Selection] = |db|::as_slice::<Selection>(@retained_bufs.rows);
+    let retained_rows: @[Selection] = |dynamic_buffer|::as_slice::<Selection>(@retained_bufs.rows);
     let outcome: bool8 = match {
         companion.refused || target >= |catalog|::TARGET_COUNT || invocation == 0 || host.registrations.owner.activation_id != invocation -> false,
         original.root == 0 || original.record_type == 0 || host.receiver_type != original.record_type -> false,
@@ -353,11 +353,11 @@ machine retain_product(
     input_rows: @[Selection],
     output: @mutable Executed,
     output_names: @mutable |companion_names|::CompanionNames,
-    out_bufs: @mutable ExecutedBuffers,
+    output_buffers: @mutable ExecutedBuffers,
     cursor: u64
 ) -> bool8
     requires cursor <= input.count
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     terminates by input.count - cursor
 {
     let outcome: bool8 = match {
@@ -367,9 +367,9 @@ machine retain_product(
             let row: Selection = input_rows[cursor];
             match {
                 // A test-only provider cannot enter the Product roster.
-                (row.scope in |tickets|::ProviderScope::Product) && !append(|companion_names|::path(input_names, row.request.subject.name), |companion_names|::path(input_names, row.request.provider.name), row, output, output_names, out_bufs) ->
+                (row.scope in |tickets|::ProviderScope::Product) && !append(|companion_names|::path(input_names, row.request.subject.name), |companion_names|::path(input_names, row.request.provider.name), row, output, output_names, output_buffers) ->
                     false,
-                _ -> retain_product(input, input_names, input_rows, output, output_names, out_bufs, cursor + 1)
+                _ -> retain_product(input, input_names, input_rows, output, output_names, output_buffers, cursor + 1)
             }
         }
     };

@@ -1,11 +1,11 @@
 // 1:1 port of record_field.rs and primitive_place.rs custody/carrier/storage-selection rules,
 // reusing static_path.omg's PathSegment vocabulary.
 
-use static_path.omg as sp;
+use static_path.omg;
 
 // Multiplicity: 0 = Unrestricted, 1 = Affine, 2 = Linear
 machine path_has_referent_loop(
-    segs: @[|sp|::PathSegment],
+    segs: @[|static_path|::PathSegment],
     byte_length: u64,
     index: u64
 ) -> bool8
@@ -16,7 +16,7 @@ machine path_has_referent_loop(
     let outcome: bool8 = match (index >= byte_length) {
         true -> false,
         false -> {
-            match (segs[index].kind == |sp|::SP_SEG_REFERENT) {
+            match (segs[index].kind == |static_path|::SP_SEG_REFERENT) {
                 true -> true,
                 false -> path_has_referent_loop(segs, byte_length, index + 1u64)
             }
@@ -28,7 +28,7 @@ machine path_has_referent_loop(
 public machine primitive_store_preserves_custody(
     multiplicity: u64,
     has_claims: bool8,
-    segs: @[|sp|::PathSegment],
+    segs: @[|static_path|::PathSegment],
     byte_length: u64
 ) -> bool8
     requires byte_length <= segs.length
@@ -93,12 +93,12 @@ public machine observed_field_backing_access(
 // The empty suffix is a successful match at the end of that slice.
 public data RelativePath [copy] {
     case Missing;
-    case Matched(span: |sp|::PathSpan);
+    case Matched(span: |static_path|::PathSpan);
 }
 
 public machine relative_path(
-    selected: @[|sp|::PathSegment],
-    stored: @[|sp|::PathSegment]
+    selected: @[|static_path|::PathSegment],
+    stored: @[|static_path|::PathSegment]
 ) -> RelativePath
     reaches none
 {
@@ -108,8 +108,8 @@ public machine relative_path(
     }
 
     machine match_prefix(
-        selected: @[|sp|::PathSegment],
-        stored: @[|sp|::PathSegment],
+        selected: @[|static_path|::PathSegment],
+        stored: @[|static_path|::PathSegment],
         position: u64
     ) -> RelativePath
         requires position <= selected.length, selected.length <= stored.length
@@ -118,13 +118,13 @@ public machine relative_path(
     {
         let outcome: RelativePath = match position < selected.length {
             false -> RelativePath::Matched {
-                    span: |sp|::PathSpan { start: position, len: stored.length - position }
+                    span: |static_path|::PathSpan { start: position, len: stored.length - position }
                 },
             true -> {
-                let selector: |sp|::PathSegment = selected[position];
-                let resident: |sp|::PathSegment = stored[position];
+                let selector: |static_path|::PathSegment = selected[position];
+                let resident: |static_path|::PathSegment = stored[position];
                 let exact: bool8 = selector.kind == resident.kind && selector.a == resident.a && selector.b == resident.b;
-                let indexed: bool8 = selector.kind == |sp|::SP_SEG_RUNTIME_INDEX && resident.kind == |sp|::SP_SEG_FIXED_INDEX;
+                let indexed: bool8 = selector.kind == |static_path|::SP_SEG_RUNTIME_INDEX && resident.kind == |static_path|::SP_SEG_FIXED_INDEX;
                 match exact || indexed {
                     true -> match_prefix(selected, stored, position + 1u64),
                     false -> RelativePath::Missing
@@ -138,7 +138,7 @@ public machine relative_path(
 // One literal array length per runtime selector, in path order.
 // Zero means no expansion fits. Even the empty path selects one place.
 public machine stored_descriptor_expansion_count(
-    path: @[|sp|::PathSegment],
+    path: @[|static_path|::PathSegment],
     extents: @[u64],
     maximum: u64
 ) -> u64
@@ -150,7 +150,7 @@ public machine stored_descriptor_expansion_count(
     }
 
     machine count_places(
-        path: @[|sp|::PathSegment],
+        path: @[|static_path|::PathSegment],
         extents: @[u64],
         maximum: u64,
         position: u64,
@@ -163,7 +163,7 @@ public machine stored_descriptor_expansion_count(
         let outcome: u64 = match {
             position == path.length && extents.length == 0u64 -> count,
             position == path.length -> 0u64,
-            path[position].kind != |sp|::SP_SEG_RUNTIME_INDEX -> count_places(path, extents, maximum, position + 1u64, count),
+            path[position].kind != |static_path|::SP_SEG_RUNTIME_INDEX -> count_places(path, extents, maximum, position + 1u64, count),
             extents.length == 0u64 -> 0u64,
             _ -> {
                 let extent: u64 = extents[0u64];
@@ -181,10 +181,10 @@ public machine stored_descriptor_expansion_count(
 // Store consecutive paths of path.length segments, with the rightmost
 // runtime index changing fastest. Check the complete budget before writing.
 public machine stored_descriptor_paths(
-    path: @[|sp|::PathSegment],
+    path: @[|static_path|::PathSegment],
     extents: @[u64],
     maximum: u64,
-    output: @mutable [|sp|::PathSegment]
+    output: @mutable [|static_path|::PathSegment]
 ) -> u64
     reaches none
 {
@@ -196,9 +196,9 @@ public machine stored_descriptor_paths(
     }
 
     machine write_paths(
-        path: @[|sp|::PathSegment],
+        path: @[|static_path|::PathSegment],
         extents: @[u64],
-        output: @mutable [|sp|::PathSegment],
+        output: @mutable [|static_path|::PathSegment],
         start: u64,
         ordinal: u64,
         count: u64
@@ -222,9 +222,9 @@ public machine stored_descriptor_paths(
     }
 
     machine write_path(
-        path: @[|sp|::PathSegment],
+        path: @[|static_path|::PathSegment],
         extents: @[u64],
-        output: @mutable [|sp|::PathSegment],
+        output: @mutable [|static_path|::PathSegment],
         remaining: u64,
         ordinal: u64
     ) -> bool8
@@ -236,9 +236,9 @@ public machine stored_descriptor_paths(
             true -> ordinal == 0u64,
             false -> {
                 let position: u64 = remaining - 1u64;
-                let segment: |sp|::PathSegment = path[position];
+                let segment: |static_path|::PathSegment = path[position];
                 match {
-                    segment.kind != |sp|::SP_SEG_RUNTIME_INDEX -> {
+                    segment.kind != |static_path|::SP_SEG_RUNTIME_INDEX -> {
                         output[position] = segment;
                         write_path(path, extents, output, position, ordinal)
                     },
@@ -249,7 +249,11 @@ public machine stored_descriptor_paths(
                         match extent == 0u64 {
                             true -> false,
                             false -> {
-                                output[position] = |sp|::PathSegment { kind: |sp|::SP_SEG_FIXED_INDEX, a: ordinal % extent, b: 0u64 };
+                                output[position] = |static_path|::PathSegment {
+                                    kind: |static_path|::SP_SEG_FIXED_INDEX,
+                                    a: ordinal % extent,
+                                    b: 0u64
+                                };
                                 write_path(path, @extents[..last], output, position, ordinal / extent)
                             }
                         }

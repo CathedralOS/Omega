@@ -205,9 +205,12 @@ pub(super) fn lower_proof_law_machine<'syntax>(
     let mut bindings = Vec::with_capacity(parameters.len());
     for &parameter in &parameters {
         let slot = binders.len();
-        let param_name = parameter.name.as_str(syntax);
-        binders.push(param_name);
-        bindings.push((param_name.to_owned(), Value::Term(Operand::Formal(slot))));
+        let parameter_name = parameter.name.as_str(syntax);
+        binders.push(parameter_name);
+        bindings.push((
+            parameter_name.to_owned(),
+            Value::Term(Operand::Formal(slot)),
+        ));
     }
 
     let mut premises = Vec::new();
@@ -222,7 +225,7 @@ pub(super) fn lower_proof_law_machine<'syntax>(
         inline_reduce: true,
     };
     for &(ref kind, expression) in &facts {
-        let (left_expr, right_expr) = match syntax.expressions.expression(expression) {
+        let (left_expression, right_expression) = match syntax.expressions.expression(expression) {
             ExpressionNode::Call(call)
                 if crate::side_table_lowering::contracts::is_identity(
                     context, expression, call,
@@ -242,11 +245,11 @@ pub(super) fn lower_proof_law_machine<'syntax>(
                 return None;
             }
         };
-        let Some(Value::Term(left)) = reader.proof_value(left_expr, &bindings, 0) else {
+        let Some(Value::Term(left)) = reader.proof_value(left_expression, &bindings, 0) else {
             in_progress.pop();
             return None;
         };
-        let Some(Value::Term(right)) = reader.proof_value(right_expr, &bindings, 0) else {
+        let Some(Value::Term(right)) = reader.proof_value(right_expression, &bindings, 0) else {
             in_progress.pop();
             return None;
         };
@@ -280,11 +283,11 @@ pub(super) fn lower_proof_law_machine<'syntax>(
         }
     };
 
-    let carrier_ty = signature.arena.insert(Term::Constant {
+    let carrier_type = signature.arena.insert(Term::Constant {
         declaration: carrier.data,
         levels: Vec::new(),
     });
-    let formals = vec![carrier_ty; count];
+    let formals = vec![carrier_type; count];
     let premise_terms: Vec<_> = premises
         .iter()
         .map(|fact| carrier.equation(signature, fact, count))
@@ -432,7 +435,7 @@ pub(super) fn lower_law_proof<'syntax>(
                         .enumerate()
                     {
                         let field_name = field_pattern.member.as_str(syntax);
-                        let field_idx = if field_name.is_empty() {
+                        let field_index = if field_name.is_empty() {
                             (position < case_field_names.len()).then_some(position)?
                         } else {
                             case_field_names
@@ -443,12 +446,13 @@ pub(super) fn lower_law_proof<'syntax>(
                             continue;
                         };
                         let bound_name = ident.as_str(syntax).to_owned();
-                        field_names[field_idx] = bound_name.clone();
+                        field_names[field_index] = bound_name.clone();
                         arm_bindings.push((
-                            saved_subject_field_key(case_field_names[field_idx]),
-                            Value::Term(Operand::CaseField(field_idx)),
+                            saved_subject_field_key(case_field_names[field_index]),
+                            Value::Term(Operand::CaseField(field_index)),
                         ));
-                        arm_bindings.push((bound_name, Value::Term(Operand::CaseField(field_idx))));
+                        arm_bindings
+                            .push((bound_name, Value::Term(Operand::CaseField(field_index))));
                     }
                 }
                 let mut citations = Vec::new();
@@ -818,7 +822,7 @@ pub(super) fn collect_case_body_from_expr<'syntax>(
     signature: &mut MathematicalSignature,
     law_symbol: u32,
     enclosing_machine: &'syntax Machine,
-    expr_handle: ExpressionHandle,
+    expression_handle: ExpressionHandle,
     bindings: &[(String, Value)],
     formals_count: usize,
     extra_fields: usize,
@@ -830,7 +834,7 @@ pub(super) fn collect_case_body_from_expr<'syntax>(
     fuel_ctx: &mut FuelContext,
 ) -> bool {
     let syntax = context.syntax;
-    match syntax.expressions.expression(expr_handle) {
+    match syntax.expressions.expression(expression_handle) {
         ExpressionNode::StructLiteral(literal_handle) => {
             let literal = syntax.expressions.struct_literal(*literal_handle);
             for field in syntax.expressions.struct_fields(literal.fields) {
@@ -857,7 +861,7 @@ pub(super) fn collect_case_body_from_expr<'syntax>(
             true
         }
         ExpressionNode::Call(call) => {
-            let arg_handles = syntax.expressions.expression_handles(call.arguments);
+            let argument_handles = syntax.expressions.expression_handles(call.arguments);
             // Check if this calls a nested helper state machine inside `enclosing_machine`
             // (e.g. `comm_base(b)`, `comm_step(prev, b)`, `after_a(pred, b, c)`).
             let callee_name = if !call.target.as_str(syntax).is_empty() {
@@ -882,14 +886,14 @@ pub(super) fn collect_case_body_from_expr<'syntax>(
                     .find(|nested| nested.name.as_str(syntax) == callee_name)
                 && let Some(nested_state) = entry(syntax, nested)
             {
-                let nested_params: Vec<_> = syntax
+                let nested_parameters: Vec<_> = syntax
                     .items
                     .state_parameters(nested_state.parameters)
                     .iter()
                     .map(|&param_handle| syntax.items.state_parameter(param_handle))
                     .collect();
-                if nested_params.len() == arg_handles.len() {
-                    let mut nested_bindings = Vec::with_capacity(nested_params.len());
+                if nested_parameters.len() == argument_handles.len() {
+                    let mut nested_bindings = Vec::with_capacity(nested_parameters.len());
                     let mut reader = Reader {
                         context,
                         carrier,
@@ -900,7 +904,8 @@ pub(super) fn collect_case_body_from_expr<'syntax>(
                         inline_reduce: true,
                     };
                     let mut all_ok = true;
-                    for (&param, &arg_expr) in nested_params.iter().zip(arg_handles.iter()) {
+                    for (&param, &arg_expr) in nested_parameters.iter().zip(argument_handles.iter())
+                    {
                         if let Some(arg_value) = reader.proof_value(arg_expr, bindings, 0) {
                             nested_bindings.push((param.name.as_str(syntax).to_owned(), arg_value));
                         } else {
@@ -960,7 +965,7 @@ pub(super) fn collect_case_body_from_expr<'syntax>(
                 }
             }
 
-            let target_symbol_opt = call_target_machine_symbol(context, expr_handle, call);
+            let target_symbol_opt = call_target_machine_symbol(context, expression_handle, call);
             let mut reader = Reader {
                 context,
                 carrier,
@@ -970,12 +975,12 @@ pub(super) fn collect_case_body_from_expr<'syntax>(
                 declared_functions: Vec::new(),
                 inline_reduce: true,
             };
-            let mut arg_operands = Vec::with_capacity(arg_handles.len());
-            for &arg_handle in arg_handles {
+            let mut argument_operands = Vec::with_capacity(argument_handles.len());
+            for &arg_handle in argument_handles {
                 let Some(Value::Term(operand)) = reader.proof_value(arg_handle, bindings, 0) else {
                     return true;
                 };
-                arg_operands.push(operand);
+                argument_operands.push(operand);
             }
             drop(reader);
 
@@ -984,7 +989,7 @@ pub(super) fn collect_case_body_from_expr<'syntax>(
                     context,
                     None,
                     &[],
-                    expr_handle,
+                    expression_handle,
                     call,
                 )
                 .is_some_and(|callee| {
@@ -994,7 +999,7 @@ pub(super) fn collect_case_body_from_expr<'syntax>(
                     && call_unqualified_name(syntax, call)
                         == enclosing_machine.name.as_str(syntax));
             if is_self_law_call && let Some(mode) = fuel_ctx.unfolding {
-                let arg_terms: Vec<TermHandle> = arg_operands
+                let argument_terms: Vec<TermHandle> = argument_operands
                     .iter()
                     .map(|operand| {
                         carrier.term_with_extra(signature, operand, formals_count, extra_fields)
@@ -1004,7 +1009,7 @@ pub(super) fn collect_case_body_from_expr<'syntax>(
                     UnfoldingMode::FuelLaw { machine_symbol } if machine_symbol == law_symbol => {
                         citations.push(Citation {
                             evidence: Evidence::Fuel,
-                            arguments: arg_terms,
+                            arguments: argument_terms,
                             descent: None,
                         });
                         return true;
@@ -1017,7 +1022,7 @@ pub(super) fn collect_case_body_from_expr<'syntax>(
                         step,
                         successor,
                     } if machine_symbol == law_symbol => {
-                        if let Some(&next) = arg_terms.get(measure) {
+                        if let Some(&next) = argument_terms.get(measure) {
                             if !successor {
                                 citations.push(Citation {
                                     evidence: Evidence::Statement(exhausted),
@@ -1033,11 +1038,11 @@ pub(super) fn collect_case_body_from_expr<'syntax>(
                                     arguments: vec![next, rest],
                                     descent: None,
                                 });
-                                let mut bound_args = vec![rest];
-                                bound_args.extend(arg_terms);
+                                let mut bound_arguments = vec![rest];
+                                bound_arguments.extend(argument_terms);
                                 citations.push(Citation {
                                     evidence: Evidence::Statement(bound),
-                                    arguments: bound_args,
+                                    arguments: bound_arguments,
                                     descent: None,
                                 });
                             }
@@ -1051,11 +1056,11 @@ pub(super) fn collect_case_body_from_expr<'syntax>(
                         step,
                         successor,
                     } if machine_symbol == law_symbol => {
-                        if let Some(&next) = arg_terms.get(measure) {
+                        if let Some(&next) = argument_terms.get(measure) {
                             let ranked = signature.arena.insert(Term::Variable(
                                 (formals_count + extra_fields - 1 - measure) as u32,
                             ));
-                            let call_span = Some(syntax.expressions.source_span(expr_handle));
+                            let call_span = Some(syntax.expressions.source_span(expression_handle));
                             if !successor {
                                 citations.push(Citation {
                                     evidence: Evidence::Statement(exhausted),
@@ -1076,7 +1081,7 @@ pub(super) fn collect_case_body_from_expr<'syntax>(
                                 });
                                 citations.push(Citation {
                                     evidence: Evidence::Hypothesis { field: 0, at: None },
-                                    arguments: arg_terms,
+                                    arguments: argument_terms,
                                     descent: None,
                                 });
                             }
@@ -1088,10 +1093,10 @@ pub(super) fn collect_case_body_from_expr<'syntax>(
             }
             if is_self_law_call
                 && let Some((subject_index, outer_arity)) = induction_subject
-                && let Some(Operand::CaseField(field_idx)) = arg_operands.get(subject_index)
+                && let Some(Operand::CaseField(field_idx)) = argument_operands.get(subject_index)
                 && *field_idx < outer_arity
             {
-                let other_terms: Vec<TermHandle> = arg_operands
+                let other_terms: Vec<TermHandle> = argument_operands
                     .iter()
                     .enumerate()
                     .filter(|&(index, _)| index != subject_index)
@@ -1117,7 +1122,7 @@ pub(super) fn collect_case_body_from_expr<'syntax>(
                     .copied()
                     .find(|entry| entry.machine_symbol == target_symbol)
             {
-                let arg_terms: Vec<TermHandle> = arg_operands
+                let argument_terms: Vec<TermHandle> = argument_operands
                     .iter()
                     .map(|operand| {
                         carrier.term_with_extra(signature, operand, formals_count, extra_fields)
@@ -1125,7 +1130,7 @@ pub(super) fn collect_case_body_from_expr<'syntax>(
                     .collect();
                 citations.push(Citation {
                     evidence: Evidence::Statement(fueled.equation_stmt),
-                    arguments: arg_terms,
+                    arguments: argument_terms,
                     descent: None,
                 });
                 return true;
@@ -1147,7 +1152,7 @@ pub(super) fn collect_case_body_from_expr<'syntax>(
                         in_progress,
                     )
                 {
-                    let arg_terms: Vec<TermHandle> = arg_operands
+                    let argument_terms: Vec<TermHandle> = argument_operands
                         .iter()
                         .map(|operand| {
                             carrier.term_with_extra(signature, operand, formals_count, extra_fields)
@@ -1155,7 +1160,7 @@ pub(super) fn collect_case_body_from_expr<'syntax>(
                         .collect();
                     citations.push(Citation {
                         evidence: Evidence::Statement(helper_stmt),
-                        arguments: arg_terms,
+                        arguments: argument_terms,
                         descent: None,
                     });
                 }
@@ -1253,12 +1258,12 @@ pub(super) fn collect_premise_calls(
     let syntax = context.syntax;
     match syntax.expressions.expression(expression) {
         ExpressionNode::Call(call) => {
-            let args = syntax.expressions.expression_handles(call.arguments);
-            for &arg in args {
+            let arguments = syntax.expressions.expression_handles(call.arguments);
+            for &arg in arguments {
                 collect_premise_calls(context, arg, out);
             }
             if let Some(sym) = call_target_machine_symbol(context, expression, call) {
-                out.push((sym, args.to_vec()));
+                out.push((sym, arguments.to_vec()));
             }
         }
         ExpressionNode::Binary(binary) => {
@@ -1276,8 +1281,8 @@ pub(super) fn collect_premise_calls(
             );
         }
         ExpressionNode::StructLiteral(lit_handle) => {
-            let lit = syntax.expressions.struct_literal(*lit_handle);
-            for field in syntax.expressions.struct_fields(lit.fields) {
+            let literal = syntax.expressions.struct_literal(*lit_handle);
+            for field in syntax.expressions.struct_fields(literal.fields) {
                 collect_premise_calls(context, field.value, out);
             }
         }
@@ -1369,7 +1374,7 @@ pub(super) fn emit_call_premise_laws<'syntax>(
             )
         })
         .collect();
-    let carrier_ty = signature.arena.insert(Term::Constant {
+    let carrier_type = signature.arena.insert(Term::Constant {
         declaration: carrier.data,
         levels: Vec::new(),
     });
@@ -1432,7 +1437,7 @@ pub(super) fn emit_call_premise_laws<'syntax>(
     }
 
     let mut clause_index = 0u32;
-    for (callee_sym, arg_exprs) in calls {
+    for (callee_sym, argument_expressions) in calls {
         if callee_sym == owner {
             continue;
         }
@@ -1457,13 +1462,13 @@ pub(super) fn emit_call_premise_laws<'syntax>(
         if callee_requires.is_empty() {
             continue;
         }
-        let callee_params: Vec<_> = syntax
+        let callee_parameters: Vec<_> = syntax
             .items
             .state_parameters(callee_state.parameters)
             .iter()
             .map(|&param_handle| syntax.items.state_parameter(param_handle))
             .collect();
-        if callee_params.len() != arg_exprs.len() {
+        if callee_parameters.len() != argument_expressions.len() {
             continue;
         }
         let mut reader = Reader {
@@ -1478,9 +1483,9 @@ pub(super) fn emit_call_premise_laws<'syntax>(
             declared_functions: Vec::new(),
             inline_reduce: false,
         };
-        let mut callee_bindings = Vec::with_capacity(callee_params.len());
+        let mut callee_bindings = Vec::with_capacity(callee_parameters.len());
         let mut all_ok = true;
-        for (callee_param, &arg_h) in callee_params.iter().zip(arg_exprs.iter()) {
+        for (callee_param, &arg_h) in callee_parameters.iter().zip(argument_expressions.iter()) {
             let Some(arg_value) = reader.proof_value(arg_h, &bindings, 0) else {
                 all_ok = false;
                 break;
@@ -1491,13 +1496,13 @@ pub(super) fn emit_call_premise_laws<'syntax>(
             continue;
         }
         let mut goals = Vec::new();
-        for req_expr in callee_requires {
-            if let Some(eq) = lower_clause_equation(&mut reader, req_expr, &callee_bindings) {
+        for req_expression in callee_requires {
+            if let Some(eq) = lower_clause_equation(&mut reader, req_expression, &callee_bindings) {
                 goals.push(eq);
             }
         }
         drop(reader);
-        let formals = vec![carrier_ty; count];
+        let formals = vec![carrier_type; count];
         for goal_eq in goals {
             let goal = carrier.equation(signature, &goal_eq, count);
             if own_premise_terms
@@ -1506,7 +1511,7 @@ pub(super) fn emit_call_premise_laws<'syntax>(
             {
                 continue;
             }
-            let stmt_ty = statement(signature, &formals, &own_premise_terms, goal);
+            let statement_type = statement(signature, &formals, &own_premise_terms, goal);
             let Some(stmt_pos) = u32::try_from(signature.declarations.len()).ok() else {
                 continue;
             };
@@ -1520,7 +1525,7 @@ pub(super) fn emit_call_premise_laws<'syntax>(
             });
             signature
                 .declarations
-                .push(Declaration::assumption(0, stmt_ty));
+                .push(Declaration::assumption(0, statement_type));
             signature.laws.push(Law {
                 machine: SymbolHandle::from_parts(owner, 1),
                 clause: clause_index,

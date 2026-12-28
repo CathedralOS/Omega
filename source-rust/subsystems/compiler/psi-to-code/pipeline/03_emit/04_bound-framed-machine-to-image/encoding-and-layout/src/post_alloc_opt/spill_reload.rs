@@ -79,9 +79,9 @@ impl PartialEq for SlotState {
         }
         let mut mask = self.occupied;
         while mask != 0 {
-            let reg = mask.trailing_zeros() as usize;
+            let register = mask.trailing_zeros() as usize;
             mask &= mask - 1;
-            if self.regs[reg] != other.regs[reg] {
+            if self.regs[register] != other.regs[register] {
                 return false;
             }
         }
@@ -106,16 +106,16 @@ impl SlotState {
     }
 
     #[inline]
-    fn get(&self, reg: usize) -> Option<SlotKey> {
-        ((self.occupied & (1u32 << reg)) != 0).then(|| self.regs[reg])
+    fn get(&self, register: usize) -> Option<SlotKey> {
+        ((self.occupied & (1u32 << register)) != 0).then(|| self.regs[register])
     }
 
     #[inline]
-    fn set(&mut self, reg: usize, slot: Option<SlotKey>) {
-        let bit = 1u32 << reg;
+    fn set(&mut self, register: usize, slot: Option<SlotKey>) {
+        let bit = 1u32 << register;
         match slot {
             Some(key) => {
-                self.regs[reg] = key;
+                self.regs[register] = key;
                 self.occupied |= bit;
             }
             None => {
@@ -140,10 +140,10 @@ impl SlotState {
         }
         let mut mask = self.occupied;
         while mask != 0 {
-            let reg = mask.trailing_zeros() as usize;
+            let register = mask.trailing_zeros() as usize;
             mask &= mask - 1;
-            if !escape.is_slot_non_escaping(self.regs[reg]) {
-                self.occupied &= !(1u32 << reg);
+            if !escape.is_slot_non_escaping(self.regs[register]) {
+                self.occupied &= !(1u32 << register);
             }
         }
     }
@@ -162,47 +162,47 @@ impl SlotState {
     fn invalidate_overlapping_slot(&mut self, offset: i64, size: u8) {
         let mut mask = self.occupied;
         while mask != 0 {
-            let reg = mask.trailing_zeros() as usize;
+            let register = mask.trailing_zeros() as usize;
             mask &= mask - 1;
-            if self.regs[reg].overlaps(offset, size) {
-                self.occupied &= !(1u32 << reg);
+            if self.regs[register].overlaps(offset, size) {
+                self.occupied &= !(1u32 << register);
             }
         }
     }
 
     #[inline]
-    fn find_reg_holding(&self, key: SlotKey, reg_count: usize) -> Option<u8> {
-        let reg_limit_mask = if reg_count >= 32 {
+    fn find_reg_holding(&self, key: SlotKey, register_count: usize) -> Option<u8> {
+        let register_limit_mask = if register_count >= 32 {
             u32::MAX
         } else {
-            (1u32 << reg_count) - 1
+            (1u32 << register_count) - 1
         };
-        let mut mask = self.occupied & reg_limit_mask;
+        let mut mask = self.occupied & register_limit_mask;
         while mask != 0 {
-            let reg = mask.trailing_zeros() as usize;
+            let register = mask.trailing_zeros() as usize;
             mask &= mask - 1;
-            if self.regs[reg] == key {
-                return Some(reg as u8);
+            if self.regs[register] == key {
+                return Some(register as u8);
             }
         }
         None
     }
 
     #[inline]
-    fn intersect(&self, other: &Self, reg_count: usize) -> Self {
-        let reg_limit_mask = if reg_count >= 32 {
+    fn intersect(&self, other: &Self, register_count: usize) -> Self {
+        let register_limit_mask = if register_count >= 32 {
             u32::MAX
         } else {
-            (1u32 << reg_count) - 1
+            (1u32 << register_count) - 1
         };
         let mut out = Self::EMPTY;
-        let mut mask = self.occupied & other.occupied & reg_limit_mask;
+        let mut mask = self.occupied & other.occupied & register_limit_mask;
         while mask != 0 {
-            let reg = mask.trailing_zeros() as usize;
+            let register = mask.trailing_zeros() as usize;
             mask &= mask - 1;
-            if self.regs[reg] == other.regs[reg] {
-                out.regs[reg] = self.regs[reg];
-                out.occupied |= 1u32 << reg;
+            if self.regs[register] == other.regs[register] {
+                out.regs[register] = self.regs[register];
+                out.occupied |= 1u32 << register;
             }
         }
         out
@@ -228,7 +228,7 @@ pub(super) fn eliminate_redundant_spill_reloads(
 /// CSR predecessor and dominator allocation.
 pub(super) fn has_any_cycle(
     block_count: usize,
-    succs: &SuccessorGraph,
+    successors: &SuccessorGraph,
     scratch: &mut ForwardReloadScratch,
 ) -> bool {
     if block_count == 0 {
@@ -245,7 +245,7 @@ pub(super) fn has_any_cycle(
     }
     // Bit `0x80` marks blocks that have at least one incoming edge.
     for source in 0..block_count {
-        for &destination in succs.of(source) {
+        for &destination in successors.of(source) {
             let destination_index = destination as usize;
             if destination_index < block_count {
                 blocks[destination_index].flags |= 0x80;
@@ -253,7 +253,7 @@ pub(super) fn has_any_cycle(
         }
     }
     for (block, entry) in blocks.iter().enumerate().skip(1) {
-        if (entry.flags & 0x80) == 0 && !succs.of(block).is_empty() {
+        if (entry.flags & 0x80) == 0 && !successors.of(block).is_empty() {
             return true;
         }
     }
@@ -269,7 +269,7 @@ pub(super) fn has_any_cycle(
         blocks[start].flags = 1;
         stack.push((start, 0));
         while let Some((node, edge_index)) = stack.last_mut() {
-            let edges = succs.of(*node);
+            let edges = successors.of(*node);
             if *edge_index < edges.len() {
                 let next = edges[*edge_index] as usize;
                 *edge_index += 1;
@@ -327,11 +327,18 @@ impl ForwardReloadScratch {
         &mut self,
         fragment: &mut FunctionFragment,
         architecture: Architecture,
-        succs: &SuccessorGraph,
+        successors: &SuccessorGraph,
         escape: &StackEscapeInfo,
         foreign_sites: &mut ForeignSiteSet,
     ) -> bool {
-        forward_reloads_into(fragment, architecture, succs, escape, foreign_sites, self)
+        forward_reloads_into(
+            fragment,
+            architecture,
+            successors,
+            escape,
+            foreign_sites,
+            self,
+        )
     }
 }
 
@@ -343,18 +350,24 @@ pub(super) fn forward_reloads(
     fragment: &mut FunctionFragment,
     architecture: Architecture,
     frame_layout: Option<&FunctionTargetFrameLayout>,
-    succs: &SuccessorGraph,
+    successors: &SuccessorGraph,
 ) -> bool {
     let mut scratch = ForwardReloadScratch::default();
     let mut foreign_sites = ForeignSiteSet::default();
     let escape = StackEscapeInfo::build(fragment, architecture, frame_layout);
-    scratch.forward_reloads(fragment, architecture, succs, &escape, &mut foreign_sites)
+    scratch.forward_reloads(
+        fragment,
+        architecture,
+        successors,
+        &escape,
+        &mut foreign_sites,
+    )
 }
 
 fn forward_reloads_into(
     fragment: &mut FunctionFragment,
     architecture: Architecture,
-    succs: &SuccessorGraph,
+    successors: &SuccessorGraph,
     escape: &StackEscapeInfo,
     foreign_sites: &mut ForeignSiteSet,
     scratch: &mut ForwardReloadScratch,
@@ -365,7 +378,7 @@ fn forward_reloads_into(
         return false;
     }
 
-    let reg_count = match architecture {
+    let register_count = match architecture {
         Architecture::X86_64 => 16,
         Architecture::Aarch64 => 31,
         Architecture::Riscv64
@@ -384,7 +397,7 @@ fn forward_reloads_into(
                 row,
                 &mut state,
                 architecture,
-                reg_count,
+                register_count,
                 escape,
                 foreign_sites,
             );
@@ -403,20 +416,20 @@ fn forward_reloads_into(
     scratch.queue.push_back(0);
 
     while let Some(block_u32) = scratch.queue.pop_front() {
-        let block_idx = block_u32 as usize;
-        scratch.blocks[block_idx].flags = 0;
-        let mut state = scratch.blocks[block_idx]
+        let block_index = block_u32 as usize;
+        scratch.blocks[block_index].flags = 0;
+        let mut state = scratch.blocks[block_index]
             .in_state
             .unwrap_or(SlotState::EMPTY);
-        for row in &fragment.blocks[block_idx].instructions {
+        for row in &fragment.blocks[block_index].instructions {
             step_row_analyze(row, &mut state, architecture, escape);
         }
-        for &succ_u32 in succs.of(block_idx) {
+        for &succ_u32 in successors.of(block_index) {
             let succ = succ_u32 as usize;
             let entry = &mut scratch.blocks[succ];
             let merged = match entry.in_state {
                 None => state,
-                Some(existing) => existing.intersect(&state, reg_count),
+                Some(existing) => existing.intersect(&state, register_count),
             };
             if entry.in_state != Some(merged) {
                 entry.in_state = Some(merged);
@@ -430,9 +443,9 @@ fn forward_reloads_into(
 
     // Rewrite pass using converged `in_state`.
     let mut changed = false;
-    for (block_idx, block) in fragment.blocks.iter_mut().enumerate() {
+    for (block_index, block) in fragment.blocks.iter_mut().enumerate() {
         foreign_sites.populate_from_rows(&block.instructions);
-        let mut state = scratch.blocks[block_idx]
+        let mut state = scratch.blocks[block_index]
             .in_state
             .unwrap_or(SlotState::EMPTY);
         for row in &mut block.instructions {
@@ -440,7 +453,7 @@ fn forward_reloads_into(
                 row,
                 &mut state,
                 architecture,
-                reg_count,
+                register_count,
                 escape,
                 foreign_sites,
             );
@@ -457,7 +470,7 @@ fn forward_reloads_into(
 /// the slot is provably non-escaping).
 pub(super) fn promote_loop_invariant_reloads(
     fragment: &mut FunctionFragment,
-    succs: &SuccessorGraph,
+    successors: &SuccessorGraph,
     live_in: &[u32],
     escape: &StackEscapeInfo,
 ) -> bool {
@@ -472,7 +485,7 @@ pub(super) fn promote_loop_invariant_reloads(
     // Build flat predecessor CSR lists from `succs`.
     let mut pred_builder = arena::CsrBuilder::new(block_count as u32);
     for source in 0..block_count {
-        for &destination in succs.of(source) {
+        for &destination in successors.of(source) {
             pred_builder
                 .count(destination)
                 .expect("predecessor CSR count fits in u32");
@@ -482,7 +495,7 @@ pub(super) fn promote_loop_invariant_reloads(
         .start_fill::<u32>()
         .expect("predecessor CSR offsets fit in u32");
     for source in 0..block_count {
-        for &destination in succs.of(source) {
+        for &destination in successors.of(source) {
             pred_fill
                 .push(destination, source as u32)
                 .expect("predecessor CSR scatter matches count pass");
@@ -619,7 +632,7 @@ pub(super) fn promote_loop_invariant_reloads(
                 if in_loop[pred] {
                     continue;
                 }
-                let pred_succs = succs.of(pred);
+                let pred_succs = successors.of(pred);
                 if pred_succs.len() != 1 || pred_succs[0] != header as u32 {
                     loop_ok = false;
                     break;
@@ -658,7 +671,7 @@ pub(super) fn promote_loop_invariant_reloads(
             for &member in &members {
                 let block = &fragment.blocks[member];
                 foreign_sites.populate_from_rows(&block.instructions);
-                for &succ_u32 in succs.of(member) {
+                for &succ_u32 in successors.of(member) {
                     let succ = succ_u32 as usize;
                     if !in_loop[succ] {
                         if let Some(ret_live) = pure_return_exit_live_in(&fragment.blocks[succ]) {
@@ -953,17 +966,17 @@ fn pure_return_exit_live_in(block: &machine_code::FunctionFragmentBlockSpan) -> 
     saw_return.then_some(live)
 }
 
-fn encode_x86_64_stack_load(reg: u8, offset: i32) -> machine_code::InstructionBytes {
-    let rex = 0x48 | ((reg >> 3) << 2);
+fn encode_x86_64_stack_load(register: u8, offset: i32) -> machine_code::InstructionBytes {
+    let rex = 0x48 | ((register >> 3) << 2);
     let mut bytes = [0u8; 8];
     let len = if offset == 0 {
-        bytes[..4].copy_from_slice(&[rex, 0x8b, ((reg & 7) << 3) | 0x04, 0x24]);
+        bytes[..4].copy_from_slice(&[rex, 0x8b, ((register & 7) << 3) | 0x04, 0x24]);
         4
     } else if let Ok(disp8) = i8::try_from(offset) {
-        bytes[..5].copy_from_slice(&[rex, 0x8b, 0x44 | ((reg & 7) << 3), 0x24, disp8 as u8]);
+        bytes[..5].copy_from_slice(&[rex, 0x8b, 0x44 | ((register & 7) << 3), 0x24, disp8 as u8]);
         5
     } else {
-        bytes[..4].copy_from_slice(&[rex, 0x8b, 0x84 | ((reg & 7) << 3), 0x24]);
+        bytes[..4].copy_from_slice(&[rex, 0x8b, 0x84 | ((register & 7) << 3), 0x24]);
         bytes[4..8].copy_from_slice(&offset.to_le_bytes());
         8
     };
@@ -1020,7 +1033,7 @@ pub(super) fn build_successors(fragment: &FunctionFragment) -> Option<SuccessorG
     let header_len = block_count.checked_add(1)?;
     let header_len_u32 = u32::try_from(header_len).ok()?;
     let blocks_sorted = fragment.blocks.is_sorted_by_key(|block| block.block);
-    let id_to_idx: Vec<(SelectedBlockId, u32)> = if blocks_sorted {
+    let id_to_index: Vec<(SelectedBlockId, u32)> = if blocks_sorted {
         Vec::new()
     } else {
         let mut positions: Vec<(SelectedBlockId, u32)> = fragment
@@ -1048,10 +1061,10 @@ pub(super) fn build_successors(fragment: &FunctionFragment) -> Option<SuccessorG
                 .ok()
                 .map(|position| position as u32)
         } else {
-            id_to_idx
+            id_to_index
                 .binary_search_by_key(&id, |&(block_id, _)| block_id)
                 .ok()
-                .map(|position| id_to_idx[position].1)
+                .map(|position| id_to_index[position].1)
         }
     };
 
@@ -1389,7 +1402,7 @@ fn step_row_rewrite(
     row: &mut FunctionFragmentInstructionSpan,
     state: &mut SlotState,
     architecture: Architecture,
-    reg_count: usize,
+    register_count: usize,
     escape: &StackEscapeInfo,
     foreign_sites: &ForeignSiteSet,
 ) -> bool {
@@ -1434,7 +1447,7 @@ fn step_row_rewrite(
                         row.bytes.clear();
                         return true;
                     }
-                    if let Some(source) = state.find_reg_holding(key, reg_count) {
+                    if let Some(source) = state.find_reg_holding(key, register_count) {
                         encode_x86_64_copy(source, destination, key.size.get(), &mut row.bytes);
                         state.set(usize::from(destination), Some(key));
                         return true;
@@ -1457,7 +1470,7 @@ fn step_row_rewrite(
                         row.bytes.clear();
                         return true;
                     }
-                    if let Some(source) = state.find_reg_holding(key, reg_count) {
+                    if let Some(source) = state.find_reg_holding(key, register_count) {
                         let mov = encode_aarch64_mov_x(destination, source);
                         row.bytes.clear();
                         row.bytes.extend_from_slice(&mov.to_le_bytes());
@@ -1670,8 +1683,8 @@ fn match_x86_64_stack_operand(bytes: &[u8], opcode: u8) -> Option<(u8, SlotKey)>
     if operation != opcode || modrm & 7 != 4 {
         return None;
     }
-    let reg = ((modrm >> 3) & 7) | (((rex >> 2) & 1) << 3);
-    if reg == X86_RSP {
+    let register = ((modrm >> 3) & 7) | (((rex >> 2) & 1) << 3);
+    if register == X86_RSP {
         return None;
     }
     let offset = match (modrm >> 6, displacement) {
@@ -1681,7 +1694,7 @@ fn match_x86_64_stack_operand(bytes: &[u8], opcode: u8) -> Option<(u8, SlotKey)>
         _ => return None,
     };
     let size = if rex & 8 == 0 { 4 } else { 8 };
-    Some((reg, SlotKey::new(offset, size)?))
+    Some((register, SlotKey::new(offset, size)?))
 }
 
 /// Match 64-bit `mov dst, src` (`REX.W 0x89 /r` or `REX.W 0x8b /r` with `mod == 3`).
@@ -1693,11 +1706,11 @@ fn match_x86_64_mov_r64_r64(bytes: &[u8]) -> Option<(u8, u8)> {
     if (rex & 0xfa) != 0x48 || (modrm >> 6) != 3 {
         return None;
     }
-    let reg = ((modrm >> 3) & 7) | (((rex >> 2) & 1) << 3);
+    let register = ((modrm >> 3) & 7) | (((rex >> 2) & 1) << 3);
     let rm = (modrm & 7) | ((rex & 1) << 3);
     match op {
-        0x89 => Some((reg, rm)),
-        0x8b => Some((rm, reg)),
+        0x89 => Some((register, rm)),
+        0x8b => Some((rm, register)),
         _ => None,
     }
 }
@@ -1706,15 +1719,15 @@ fn encode_x86_64_copy(
     source: u8,
     destination: u8,
     size: u8,
-    out: &mut machine_code::InstructionBytes,
+    instruction_bytes: &mut machine_code::InstructionBytes,
 ) {
     let rex = 0x40 | (size & 8) | ((source >> 3) << 2) | (destination >> 3);
     let modrm = 0xc0 | ((source & 7) << 3) | (destination & 7);
-    out.clear();
+    instruction_bytes.clear();
     if rex != 0x40 {
-        out.push(rex);
+        instruction_bytes.push(rex);
     }
-    out.extend_from_slice(&[0x89, modrm]);
+    instruction_bytes.extend_from_slice(&[0x89, modrm]);
 }
 
 /// Recognize register-only x86-64 instructions not covered by `decode_x86_64`
@@ -1770,11 +1783,12 @@ fn match_frame_address_sp_offset(bytes: &[u8], architecture: Architecture) -> Op
             if bytes.len() == 8 {
                 let first_word = u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
                 let second_word = u32::from_le_bytes([bytes[4], bytes[5], bytes[6], bytes[7]]);
-                let (dest_reg, base_offset) = decode_aarch64_sp_add_sub_imm(first_word)?;
+                let (destination_register, base_offset) =
+                    decode_aarch64_sp_add_sub_imm(first_word)?;
                 // Second instruction: `add xd, xd, #imm12[, lsl #12]` (same Rd and Rn).
                 if (second_word & 0xff80_0000) == 0x9100_0000
-                    && ((second_word >> 5) & 0x1f) == dest_reg
-                    && (second_word & 0x1f) == dest_reg
+                    && ((second_word >> 5) & 0x1f) == destination_register
+                    && (second_word & 0x1f) == destination_register
                 {
                     let imm12 = i64::from((second_word >> 10) & 0xfff);
                     let shift = ((second_word >> 22) & 1) * 12;
@@ -1792,16 +1806,16 @@ fn match_frame_address_sp_offset(bytes: &[u8], architecture: Architecture) -> Op
 
 /// Decode AArch64 `add`/`sub xd, sp, #imm12[, lsl #12]` (`rd != 31`), returning `(rd, signed_offset)`.
 fn decode_aarch64_sp_add_sub_imm(word: u32) -> Option<(u32, i64)> {
-    let dest_reg = word & 0x1f;
-    if dest_reg == 31 {
+    let destination_register = word & 0x1f;
+    if destination_register == 31 {
         return None;
     }
     let imm12 = i64::from((word >> 10) & 0xfff);
     let shift = ((word >> 22) & 1) * 12;
     let delta = imm12 << shift;
     match word & 0xff80_03e0 {
-        0x9100_03e0 => Some((dest_reg, delta)),
-        0xd100_03e0 => Some((dest_reg, -delta)),
+        0x9100_03e0 => Some((destination_register, delta)),
+        0xd100_03e0 => Some((destination_register, -delta)),
         _ => None,
     }
 }
@@ -1830,8 +1844,8 @@ fn x86_64_stores_rsp(bytes: &[u8]) -> bool {
     let Some(&modrm) = bytes.get(index + 1) else {
         return false;
     };
-    let reg = ((modrm >> 3) & 7) | (((rex >> 2) & 1) << 3);
-    reg == X86_RSP
+    let register = ((modrm >> 3) & 7) | (((rex >> 2) & 1) << 3);
+    register == X86_RSP
 }
 
 /// Detect x86-64 forms that `decode_x86_64` treats as barriers yet copy or move
@@ -1882,9 +1896,9 @@ fn x86_64_barrier_escapes_rsp(bytes: &[u8]) -> bool {
             }
         }
         [rex, 0x87, modrm, ..] if (*rex & 0xf0) == 0x40 => {
-            let reg = ((*modrm >> 3) & 7) | (((*rex >> 2) & 1) << 3);
+            let register = ((*modrm >> 3) & 7) | (((*rex >> 2) & 1) << 3);
             let rm = (*modrm & 7) | ((*rex & 1) << 3);
-            if reg == X86_RSP || ((*modrm >> 6) == 3 && rm == X86_RSP) {
+            if register == X86_RSP || ((*modrm >> 6) == 3 && rm == X86_RSP) {
                 return true;
             }
         }

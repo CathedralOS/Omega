@@ -377,8 +377,8 @@ public machine record_sealed_chunk(
                 true -> SEALED_STATUS_CHUNK_AFTER_DECODING,
                 false -> {
                     let current_offset: u64 = workspace.payload_len;
-                    let expected_len: u64 = workspace.header.expected_byte_length;
-                    let frame_status: u8 = validate_sealed_chunk_frame(expected_len, current_offset, chunk_index, chunk_hex.length);
+                    let expected_length: u64 = workspace.header.expected_byte_length;
+                    let frame_status: u8 = validate_sealed_chunk_frame(expected_length, current_offset, chunk_index, chunk_hex.length);
                     match frame_status != SEALED_STATUS_OK {
                         true -> frame_status,
                         false -> {
@@ -490,11 +490,11 @@ public machine compute_payload_digest(
     payload_bytes: @[u8],
     byte_len: u64
 ) -> u64 {
-    let clamped_len: u64 = match byte_len <= payload_bytes.length {
+    let clamped_length: u64 = match byte_len <= payload_bytes.length {
         true -> byte_len,
         false -> payload_bytes.length
     };
-    compute_payload_digest_loop(payload_bytes, 0u64, clamped_len, 14695981039346656037u64)
+    compute_payload_digest_loop(payload_bytes, 0u64, clamped_length, 14695981039346656037u64)
 }
 
 public machine read_le_u64(
@@ -780,23 +780,23 @@ public machine validate_scope_summary(
 
 machine copy_u64_into_pool_loop(
     source: @[u64],
-    src_cursor: u64,
-    src_end: u64,
+    source_cursor: u64,
+    source_end: u64,
     destination: @mutable [u64],
-    dst_cursor: u64
+    destination_cursor: u64
 ) -> u64
-    requires src_cursor <= src_end
-    requires src_end <= source.length
-    terminates by src_end - src_cursor
+    requires source_cursor <= source_end
+    requires source_end <= source.length
+    terminates by source_end - source_cursor
 {
-    let outcome: u64 = match src_cursor >= src_end {
-        true -> dst_cursor,
+    let outcome: u64 = match source_cursor >= source_end {
+        true -> destination_cursor,
         false ->
-            match dst_cursor < destination.length {
-                false -> dst_cursor,
+            match destination_cursor < destination.length {
+                false -> destination_cursor,
                 true -> {
-                    destination[dst_cursor] = source[src_cursor];
-                    copy_u64_into_pool_loop(source, src_cursor + 1u64, src_end, destination, dst_cursor + 1u64)
+                    destination[destination_cursor] = source[source_cursor];
+                    copy_u64_into_pool_loop(source, source_cursor + 1u64, source_end, destination, destination_cursor + 1u64)
                 }
             }
     };
@@ -804,55 +804,55 @@ machine copy_u64_into_pool_loop(
 }
 
 machine copy_invocations_into_pool_loop(
-    src_rows: @[SealedInvocationRow],
+    source_rows: @[SealedInvocationRow],
     row_cursor: u64,
     row_count: u64,
-    src_scalar_args: @[u64],
-    src_selected: @[u64],
-    dst_rows: @mutable [SealedInvocationRow],
-    dst_row_cursor: u64,
-    dst_scalar_args: @mutable [u64],
-    dst_scalar_len: @mutable u64,
-    dst_selected: @mutable [u64],
-    dst_selected_len: @mutable u64
+    source_scalar_arguments: @[u64],
+    source_selected: @[u64],
+    destination_rows: @mutable [SealedInvocationRow],
+    destination_row_cursor: u64,
+    destination_scalar_arguments: @mutable [u64],
+    destination_scalar_length: @mutable u64,
+    destination_selected: @mutable [u64],
+    destination_selected_length: @mutable u64
 ) -> u8
     requires row_cursor <= row_count
-    requires row_count <= src_rows.length
+    requires row_count <= source_rows.length
     terminates by row_count - row_cursor
 {
     let outcome: u8 = match row_cursor >= row_count {
         true -> SEALED_STATUS_OK,
         false ->
-            match dst_row_cursor < dst_rows.length {
+            match destination_row_cursor < destination_rows.length {
                 false -> SEALED_STATUS_CAPACITY_EXCEEDED,
                 true -> {
-                    let row: SealedInvocationRow = src_rows[row_cursor];
-                    let scalar_ok: bool8 = row.scalar_args_start <= src_scalar_args.length && row.scalar_args_count <= src_scalar_args.length - row.scalar_args_start
-                        && row.scalar_args_count <= dst_scalar_args.length && $dst_scalar_len <= dst_scalar_args.length - row.scalar_args_count;
-                    let selected_ok: bool8 = row.selected_start <= src_selected.length && row.selected_count <= src_selected.length - row.selected_start
-                        && row.selected_count <= dst_selected.length && $dst_selected_len <= dst_selected.length - row.selected_count;
+                    let row: SealedInvocationRow = source_rows[row_cursor];
+                    let scalar_ok: bool8 = row.scalar_args_start <= source_scalar_arguments.length && row.scalar_args_count <= source_scalar_arguments.length - row.scalar_args_start
+                        && row.scalar_args_count <= destination_scalar_arguments.length && $destination_scalar_length <= destination_scalar_arguments.length - row.scalar_args_count;
+                    let selected_ok: bool8 = row.selected_start <= source_selected.length && row.selected_count <= source_selected.length - row.selected_start
+                        && row.selected_count <= destination_selected.length && $destination_selected_length <= destination_selected.length - row.selected_count;
                     match scalar_ok && selected_ok {
                         false -> SEALED_STATUS_CAPACITY_EXCEEDED,
                         true -> {
-                            let new_scalar_start: u64 = $dst_scalar_len;
+                            let new_scalar_start: u64 = $destination_scalar_length;
                             let new_scalar_end: u64 = copy_u64_into_pool_loop(
-                                src_scalar_args,
+                                source_scalar_arguments,
                                 row.scalar_args_start,
                                 row.scalar_args_start + row.scalar_args_count,
-                                dst_scalar_args,
+                                destination_scalar_arguments,
                                 new_scalar_start
                             );
-                            $dst_scalar_len = new_scalar_end;
-                            let new_selected_start: u64 = $dst_selected_len;
+                            $destination_scalar_length = new_scalar_end;
+                            let new_selected_start: u64 = $destination_selected_length;
                             let new_selected_end: u64 = copy_u64_into_pool_loop(
-                                src_selected,
+                                source_selected,
                                 row.selected_start,
                                 row.selected_start + row.selected_count,
-                                dst_selected,
+                                destination_selected,
                                 new_selected_start
                             );
-                            $dst_selected_len = new_selected_end;
-                            dst_rows[dst_row_cursor] = SealedInvocationRow {
+                            $destination_selected_length = new_selected_end;
+                            destination_rows[destination_row_cursor] = SealedInvocationRow {
                                 caller_machine_id: row.caller_machine_id,
                                 site_kind: row.site_kind,
                                 site_id: row.site_id,
@@ -875,17 +875,17 @@ machine copy_invocations_into_pool_loop(
                                 targets_are_resolved: row.targets_are_resolved
                             };
                             copy_invocations_into_pool_loop(
-                                src_rows,
+                                source_rows,
                                 row_cursor + 1u64,
                                 row_count,
-                                src_scalar_args,
-                                src_selected,
-                                dst_rows,
-                                dst_row_cursor + 1u64,
-                                dst_scalar_args,
-                                dst_scalar_len,
-                                dst_selected,
-                                dst_selected_len
+                                source_scalar_arguments,
+                                source_selected,
+                                destination_rows,
+                                destination_row_cursor + 1u64,
+                                destination_scalar_arguments,
+                                destination_scalar_length,
+                                destination_selected,
+                                destination_selected_length
                             )
                         }
                     }
@@ -936,8 +936,8 @@ public machine push_validated_scope(
                     let reached_start: u64 = workspace.reached_pool_len;
                     let reached_end: u64 = copy_u64_into_pool_loop(reached, 0u64, reached.length, @mutable workspace.reached_pool[..], reached_start);
                     let inv_start: u64 = workspace.invocations_pool_len;
-                    mutable scalar_len: u64 = workspace.scalar_args_pool_len;
-                    mutable selected_len: u64 = workspace.selected_pool_len;
+                    mutable scalar_length: u64 = workspace.scalar_args_pool_len;
+                    mutable selected_length: u64 = workspace.selected_pool_len;
                     let copy_status: u8 = copy_invocations_into_pool_loop(
                         invocations,
                         0u64,
@@ -947,9 +947,9 @@ public machine push_validated_scope(
                         @mutable workspace.invocations_pool[..],
                         inv_start,
                         @mutable workspace.scalar_args_pool[..],
-                        @mutable scalar_len,
+                        @mutable scalar_length,
                         @mutable workspace.selected_pool[..],
-                        @mutable selected_len
+                        @mutable selected_length
                     );
                     match copy_status != SEALED_STATUS_OK {
                         true -> copy_status,
@@ -957,8 +957,8 @@ public machine push_validated_scope(
                             workspace.roots_pool_len = roots_end;
                             workspace.reached_pool_len = reached_end;
                             workspace.invocations_pool_len = inv_start + invocations.length;
-                            workspace.scalar_args_pool_len = scalar_len;
-                            workspace.selected_pool_len = selected_len;
+                            workspace.scalar_args_pool_len = scalar_length;
+                            workspace.selected_pool_len = selected_length;
                             let push_slot: u64 = workspace.scope_depth;
                             workspace.scopes[push_slot] = SealedScopeSummary {
                                 is_main_scope: is_main_scope,
@@ -1249,15 +1249,15 @@ public machine record_invocation_row(
                     match !scope.started {
                         true -> SEALED_STATUS_MISSING_REACH_HEADER,
                         false -> {
-                            let cur_inv_index: u64 = scope.next_invocation_index;
-                            match reported_invocation_index == cur_inv_index && cur_inv_index < scope.invocations_count {
+                            let current_inv_index: u64 = scope.next_invocation_index;
+                            match reported_invocation_index == current_inv_index && current_inv_index < scope.invocations_count {
                                 false -> SEALED_STATUS_WRONG_INVOCATION_INDEX,
                                 true -> {
-                                    let inv_fits: bool8 = scope.invocations_start <= SEALED_MAX_INVOCATIONS && cur_inv_index < SEALED_MAX_INVOCATIONS - scope.invocations_start;
+                                    let inv_fits: bool8 = scope.invocations_start <= SEALED_MAX_INVOCATIONS && current_inv_index < SEALED_MAX_INVOCATIONS - scope.invocations_start;
                                     match !inv_fits {
                                         true -> SEALED_STATUS_CAPACITY_EXCEEDED,
                                         false -> {
-                                            let expected_row: SealedInvocationRow = workspace.invocations_pool[scope.invocations_start + cur_inv_index];
+                                            let expected_row: SealedInvocationRow = workspace.invocations_pool[scope.invocations_start + current_inv_index];
                                             match reported_row.caller_machine_id != expected_row.caller_machine_id {
                                                 true -> SEALED_STATUS_WRONG_CALLER,
                                                 false ->
@@ -1298,7 +1298,7 @@ public machine record_invocation_row(
                                                                                 true -> SEALED_STATUS_CAPACITY_EXCEEDED,
                                                                                 false -> {
                                                                                     workspace.unresolved_calls = next_unresolved.total;
-                                                                                    let next_index: u64 = cur_inv_index + 1u64;
+                                                                                    let next_index: u64 = current_inv_index + 1u64;
                                                                                     workspace.scopes[top_slot].next_invocation_index = next_index;
                                                                                     workspace.checked_calls = next_checked.total;
                                                                                     match next_index == scope.invocations_count {

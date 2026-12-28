@@ -1,5 +1,5 @@
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
-use {syntax_trees_text}/storage/relocation.omg as rel;
+use {syntax_trees_text}/storage/relocation.omg;
 use typed_syntax_side_table.omg as side;
 
 public trait ClosedArgumentTests {
@@ -36,7 +36,7 @@ public machine test_closed_dependencies_and_duplicate_receivers()
             resolved.symbol_count = 2;
             |symbols|::symbol_kind_set(@mutable resolved, 0, |symbols|::KIND_DATA);
             |symbols|::symbol_kind_set(@mutable resolved, 1, |symbols|::KIND_TRAIT);
-            mutable parameters: |rel|::PageHandleSpan = |symbols|::type_parameters_get(@resolved, 0);
+            mutable parameters: |relocation|::PageHandleSpan = |symbols|::type_parameters_get(@resolved, 0);
             parameters.count = 2;
             |symbols|::type_parameters_set(@mutable resolved, 0, parameters);
             |symbols|::type_parameters_set(@mutable resolved, 1, parameters);

@@ -150,13 +150,13 @@ machine skip_single_selected_evidence(
         true -> skip_optional_result_substitution(reader, bytes),
         false -> prop_ids_status
     };
-    let arg_subs_status: u8 = match result_sub_status == |codec|::CODEC_OK {
+    let argument_subs_status: u8 = match result_sub_status == |codec|::CODEC_OK {
         true -> skip_argument_substitutions(reader, bytes, keys, sites),
         false -> result_sub_status
     };
-    let validity_status: u8 = match arg_subs_status == |codec|::CODEC_OK {
+    let validity_status: u8 = match argument_subs_status == |codec|::CODEC_OK {
         true -> skip_evidence_validity(reader, bytes),
-        false -> arg_subs_status
+        false -> argument_subs_status
     };
     let expected_uses_status: u8 = match validity_status == |codec|::CODEC_OK {
         true -> |wire|::read_u32(reader, bytes).status,

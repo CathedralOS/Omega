@@ -1018,19 +1018,19 @@ mod tests {
         }
 
         let mut tampered = wait_module.clone();
-        let foreign_decl = intern(
+        let foreign_declaration = intern(
             &mut tampered,
             &nominal(bare(OwnerForm::Toolchain), "WaitWake"),
         );
-        tampered.interfaces.service_schemas[0].declaration = foreign_decl;
+        tampered.interfaces.service_schemas[0].declaration = foreign_declaration;
         assert!(!tampered.is_core_operand_bounded_service(id()));
 
         let mut extra_arg = wait_module;
         let surface = Arc::make_mut(&mut extra_arg.interfaces.service_schemas[0].surface);
-        let arg = surface.identities.intern("T");
+        let argument = surface.identities.intern("T");
         surface.receiver_applications[0]
             .argument_identities
-            .push(arg);
+            .push(argument);
         assert!(!extra_arg.is_core_operand_bounded_service(id()));
     }
 

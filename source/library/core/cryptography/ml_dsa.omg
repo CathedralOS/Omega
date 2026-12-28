@@ -141,10 +141,10 @@ machine mul_mod_q(
 {
     let product: u64 = (left as u64) * (right as u64);
     let quotient: u64 = ((product >> 16u64) *% 33587228u64) >> 32u64;
-    let rem: u64 = product -% (quotient *% 8380417u64);
-    let reduced: u64 = match rem >= 8380417u64 {
-        true -> rem -% 8380417u64,
-        false -> rem
+    let remainder: u64 = product -% (quotient *% 8380417u64);
+    let reduced: u64 = match remainder >= 8380417u64 {
+        true -> remainder -% 8380417u64,
+        false -> remainder
     };
     transition reduced < 8380417u64 {
         true -> reduced as u32,
@@ -836,9 +836,9 @@ machine make_hint_coeff(
     requires z_coeff < 8380417u32 && r_coeff < 8380417u32
     reaches none
 {
-    let second_value: u32 = decompose(r_coeff).high_bits;
-    let right_value: u32 = decompose(add_mod_q(r_coeff, z_coeff)).high_bits;
-    second_value != right_value
+    let coefficient_high_bits: u32 = decompose(r_coeff).high_bits;
+    let sum_high_bits: u32 = decompose(add_mod_q(r_coeff, z_coeff)).high_bits;
+    coefficient_high_bits != sum_high_bits
 }
 
 // Algorithm 40: UseHint(h, r) for m = 16.
@@ -851,14 +851,14 @@ machine use_hint_coeff(
     reaches none
 {
     let dec: DecomposeResult = decompose(r_coeff);
-    let second_value: u32 = dec.high_bits % 16u32;
+    let coefficient_high_bits: u32 = dec.high_bits % 16u32;
     let outcome: u32 = match hint != 0u8 {
         true ->
             match dec.low_positive {
-                true -> (second_value + 1u32) % 16u32,
-                false -> (second_value + 15u32) % 16u32
+                true -> (coefficient_high_bits + 1u32) % 16u32,
+                false -> (coefficient_high_bits + 15u32) % 16u32
             },
-        false -> second_value
+        false -> coefficient_high_bits
     };
     outcome
 }

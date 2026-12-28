@@ -16,7 +16,7 @@ use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
 use {pm_bundled_build_store}/member.omg;
 use {source_admission}/custody.omg;
 use {symbol_table}/source_selection.omg as selected;
-use {wire}/hashes/digest_encoder.omg as dde;
+use {wire}/hashes/digest_encoder.omg;
 
 public data Result [copy] {
     case Refused;
@@ -29,7 +29,7 @@ public data Scratch<'buf> {
     segments: @'buf mutable [|units|::SegmentSpan];
     starts: @'buf mutable [u64];
     lengths: @'buf mutable [u64];
-    encoder: |dde|::DomainDigestEncoder;
+    encoder: |digest_encoder|::DomainDigestEncoder;
 }
 
 // Pass the closed child's selected pages and the original verified library
@@ -105,7 +105,7 @@ machine project(
                     match {
                         !chosen || end > source_bytes.length || !|bytes|::bytes_equal(@source_bytes[start..end], "build") -> Result::Refused,
                         _ -> {
-                            let roster: [|entries|::PackageBuildEntryRow; 1] = [|entries|::PackageBuildEntryRow { name_start: path.start as u32, name_length: path.len as u32, content_digest: |dde|::content_identity(source_bytes), span_start: start as u32, span_end: end as u32 }];
+                            let roster: [|entries|::PackageBuildEntryRow; 1] = [|entries|::PackageBuildEntryRow { name_start: path.start as u32, name_length: path.len as u32, content_digest: |digest_encoder|::content_identity(source_bytes), span_start: start as u32, span_end: end as u32 }];
                             let result: |consumption|::ConsumptionCommitmentResult = |checked_units|::leaf_build_commitment(
                                 @mutable scratch.encoder,
                                 owner,
@@ -140,7 +140,7 @@ machine restore(
     owner: |provenance|::PackageKeyIdentity,
     inventory: @[|member|::Entry],
     payload: @[u8],
-    out: @mutable [|custody|::SourceFile],
+    output: @mutable [|custody|::SourceFile],
     index: u64
 ) -> bool8
     requires index <= files.length
@@ -148,7 +148,7 @@ machine restore(
 {
     let outcome: bool8 = match {
         index == files.length -> true,
-        index >= selection.flags.length || !selection.flags[index] || index >= out.length -> false,
+        index >= selection.flags.length || !selection.flags[index] || index >= output.length -> false,
         _ -> {
             let page: |custody|::SourceFile = files[index];
             let position: |custody|::TextSpan = page.path;
@@ -175,18 +175,18 @@ machine restore(
                                             mutable copy: |custody|::SourceFile = page;
                                             copy.has_package_identity = true;
                                             copy.package_identity = owner;
-                                            out[index] = copy;
+                                            output[index] = copy;
                                             true
                                         },
                                         false -> false
                                     },
                                 _ -> false
                             },
-                        |custody|::SOURCE_ORIGIN_TOOLCHAIN -> index != 0 && !page.has_package_identity && installed(page, path, body, @mutable out[index]),
+                        |custody|::SOURCE_ORIGIN_TOOLCHAIN -> index != 0 && !page.has_package_identity && installed(page, path, body, @mutable output[index]),
                         _ -> false
                     };
                     match ok {
-                        true -> restore(files, selection, pool, directory, owner, inventory, payload, out, index + 1),
+                        true -> restore(files, selection, pool, directory, owner, inventory, payload, output, index + 1),
                         false -> false
                     }
                 }
@@ -200,12 +200,12 @@ machine installed(
     page: |custody|::SourceFile,
     path: @[u8],
     body: @[u8],
-    out: @mutable |custody|::SourceFile
+    output: @mutable |custody|::SourceFile
 ) -> bool8 {
     let outcome: bool8 = match {
         !catalog_match(path, body, 0) -> false,
         |custody|::is_build_prelude_path(path) -> {
-            $out = page;
+            $output = page;
             true
         },
         _ -> {
@@ -218,8 +218,8 @@ machine installed(
             };
             match root != 0 {
                 true -> {
-                    $out = page;
-                    out.package_root = |custody|::TextSpan { start: page.path.start, len: root };
+                    $output = page;
+                    output.package_root = |custody|::TextSpan { start: page.path.start, len: root };
                     true
                 },
                 false -> false

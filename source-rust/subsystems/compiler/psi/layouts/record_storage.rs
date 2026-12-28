@@ -271,7 +271,7 @@ mod tests {
         );
 
         // Duplicate opaque representation is rejected.
-        let opaque_decl = StructuralTypeDeclaration {
+        let opaque_declaration = StructuralTypeDeclaration {
             declaration_identity: TerminalIdentityIndex::ABSENT,
             requires: Vec::new(),
             id: record_id,
@@ -313,7 +313,7 @@ mod tests {
             .opaque_representations
             .extend([opaque_row.clone(), opaque_row]);
         assert!(
-            foreign_opaque_carrier(&module, &opaque_decl)
+            foreign_opaque_carrier(&module, &opaque_declaration)
                 .unwrap_err()
                 .contains("duplicate selected-carrier")
         );

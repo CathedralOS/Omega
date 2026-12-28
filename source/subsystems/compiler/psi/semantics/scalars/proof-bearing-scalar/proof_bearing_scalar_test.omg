@@ -1,8 +1,8 @@
 // Unit tests for psi/semantics/proof-bearing-scalar: canonical goal shapes,
 // exact cast carrier rules, policy bridge validation, and trapping dispatch.
 
-use canonical_goal.omg as cg;
-use proof_bearing_scalar.omg as pbs;
+use canonical_goal.omg;
+use proof_bearing_scalar.omg;
 
 public trait PsiSemanticsProofBearingScalarTests {
     machine run()
@@ -12,7 +12,8 @@ public trait PsiSemanticsProofBearingScalarTests {
 machine assert_true(
     cond: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition (cond) {
         true -> {},
         false -> {
@@ -23,158 +24,162 @@ machine assert_true(
 
 public machine test_canonical_goal_arith_and_cast_shapes()
     satisfies PsiSemanticsProofBearingScalarTests::run
-    crashes? Trap {
-    let u64_ty: |cg|::IntegerTypeMeta = |cg|::IntegerTypeMeta {
-        sign: |cg|::SIGN_UNSIGNED,
-        carrier: |cg|::CARRIER_FIXED,
+    crashes? Trap
+{
+    let u64_type: |canonical_goal|::IntegerTypeMeta = |canonical_goal|::IntegerTypeMeta {
+        sign: |canonical_goal|::SIGN_UNSIGNED,
+        carrier: |canonical_goal|::CARRIER_FIXED,
         bits: 64u64
     };
-    let i64_ty: |cg|::IntegerTypeMeta = |cg|::IntegerTypeMeta {
-        sign: |cg|::SIGN_SIGNED,
-        carrier: |cg|::CARRIER_FIXED,
+    let i64_type: |canonical_goal|::IntegerTypeMeta = |canonical_goal|::IntegerTypeMeta {
+        sign: |canonical_goal|::SIGN_SIGNED,
+        carrier: |canonical_goal|::CARRIER_FIXED,
         bits: 64u64
     };
-    let u16_ty: |cg|::IntegerTypeMeta = |cg|::IntegerTypeMeta {
-        sign: |cg|::SIGN_UNSIGNED,
-        carrier: |cg|::CARRIER_FIXED,
+    let u16_type: |canonical_goal|::IntegerTypeMeta = |canonical_goal|::IntegerTypeMeta {
+        sign: |canonical_goal|::SIGN_UNSIGNED,
+        carrier: |canonical_goal|::CARRIER_FIXED,
         bits: 16u64
     };
-    let addr_ty: |cg|::IntegerTypeMeta = |cg|::IntegerTypeMeta {
-        sign: |cg|::SIGN_UNSIGNED,
-        carrier: |cg|::CARRIER_ADDRESS,
+    let address_type: |canonical_goal|::IntegerTypeMeta = |canonical_goal|::IntegerTypeMeta {
+        sign: |canonical_goal|::SIGN_UNSIGNED,
+        carrier: |canonical_goal|::CARRIER_ADDRESS,
         bits: 64u64
     };
-    let unb_s: |cg|::IntegerTypeMeta = |cg|::IntegerTypeMeta {
-        sign: |cg|::SIGN_SIGNED,
-        carrier: |cg|::CARRIER_UNBOUNDED,
+    let unb_s: |canonical_goal|::IntegerTypeMeta = |canonical_goal|::IntegerTypeMeta {
+        sign: |canonical_goal|::SIGN_SIGNED,
+        carrier: |canonical_goal|::CARRIER_UNBOUNDED,
         bits: 0u64
     };
-    let unb_u: |cg|::IntegerTypeMeta = |cg|::IntegerTypeMeta {
-        sign: |cg|::SIGN_UNSIGNED,
-        carrier: |cg|::CARRIER_UNBOUNDED,
+    let unb_u: |canonical_goal|::IntegerTypeMeta = |canonical_goal|::IntegerTypeMeta {
+        sign: |canonical_goal|::SIGN_UNSIGNED,
+        carrier: |canonical_goal|::CARRIER_UNBOUNDED,
         bits: 0u64
     };
-    let param_u: |cg|::IntegerTypeMeta = |cg|::IntegerTypeMeta {
-        sign: |cg|::SIGN_UNSIGNED,
-        carrier: |cg|::CARRIER_PARAM_WIDTH,
+    let unsigned_parameter_type: |canonical_goal|::IntegerTypeMeta = |canonical_goal|::IntegerTypeMeta {
+        sign: |canonical_goal|::SIGN_UNSIGNED,
+        carrier: |canonical_goal|::CARRIER_PARAM_WIDTH,
         bits: 0u64
     };
 
     // Unsigned add needs only upper bound; signed add needs both bounds; adding 0 -> Truth.
-    assert_true(|cg|::exact_add_goal_shape(u64_ty, true, true, false, false) == |cg|::PROP_UPPER_ONLY);
-    assert_true(|cg|::exact_add_goal_shape(i64_ty, true, true, false, false) == |cg|::PROP_BOTH_BOUNDS);
-    assert_true(|cg|::exact_add_goal_shape(u64_ty, true, true, false, true) == |cg|::PROP_TRUTH);
+    assert_true(|canonical_goal|::exact_add_goal_shape(u64_type, true, true, false, false) == |canonical_goal|::PROP_UPPER_ONLY);
+    assert_true(|canonical_goal|::exact_add_goal_shape(i64_type, true, true, false, false) == |canonical_goal|::PROP_BOTH_BOUNDS);
+    assert_true(|canonical_goal|::exact_add_goal_shape(u64_type, true, true, false, true) == |canonical_goal|::PROP_TRUTH);
 
     // Unsigned subtract needs only lower bound; x - x -> Truth.
-    assert_true(|cg|::exact_sub_goal_shape(u64_ty, true, false, false) == |cg|::PROP_LOWER_ONLY);
-    assert_true(|cg|::exact_sub_goal_shape(u64_ty, true, false, true) == |cg|::PROP_TRUTH);
+    assert_true(|canonical_goal|::exact_sub_goal_shape(u64_type, true, false, false) == |canonical_goal|::PROP_LOWER_ONLY);
+    assert_true(|canonical_goal|::exact_sub_goal_shape(u64_type, true, false, true) == |canonical_goal|::PROP_TRUTH);
 
     // Signed multiply by -1 skips lower bound (only checks product <= max); multiply by 1 -> Truth.
-    assert_true(|cg|::exact_mul_goal_shape(i64_ty, false, false, true) == |cg|::PROP_UPPER_ONLY);
-    assert_true(|cg|::exact_mul_goal_shape(i64_ty, false, false, false) == |cg|::PROP_BOTH_BOUNDS);
-    assert_true(|cg|::exact_mul_goal_shape(u64_ty, false, true, false) == |cg|::PROP_TRUTH);
+    assert_true(|canonical_goal|::exact_mul_goal_shape(i64_type, false, false, true) == |canonical_goal|::PROP_UPPER_ONLY);
+    assert_true(|canonical_goal|::exact_mul_goal_shape(i64_type, false, false, false) == |canonical_goal|::PROP_BOTH_BOUNDS);
+    assert_true(|canonical_goal|::exact_mul_goal_shape(u64_type, false, true, false) == |canonical_goal|::PROP_TRUTH);
 
     // Mirrors `exact_cast_to_parameter_width_accepts_fixed_unbounded_and_address_sources`.
-    assert_true(|cg|::exact_cast_goal_shape(u64_ty, param_u) == |cg|::PROP_UPPER_ONLY);
-    assert_true(|cg|::exact_cast_goal_shape(unb_s, param_u) == |cg|::PROP_BOTH_BOUNDS);
-    assert_true(|cg|::exact_cast_goal_shape(addr_ty, param_u) == |cg|::PROP_UPPER_ONLY);
+    assert_true(|canonical_goal|::exact_cast_goal_shape(u64_type, unsigned_parameter_type) == |canonical_goal|::PROP_UPPER_ONLY);
+    assert_true(|canonical_goal|::exact_cast_goal_shape(unb_s, unsigned_parameter_type) == |canonical_goal|::PROP_BOTH_BOUNDS);
+    assert_true(|canonical_goal|::exact_cast_goal_shape(address_type, unsigned_parameter_type) == |canonical_goal|::PROP_UPPER_ONLY);
 
     // Mirrors `exact_cast_refuses_unsupported_address_and_unbounded_carrier_pairs`.
-    assert_true(|cg|::exact_cast_goal_shape(addr_ty, addr_ty) == |cg|::PROP_ERR);
-    assert_true(|cg|::exact_cast_goal_shape(addr_ty, unb_u) == |cg|::PROP_ERR);
-    assert_true(|cg|::exact_cast_goal_shape(unb_u, addr_ty) == |cg|::PROP_ERR);
+    assert_true(|canonical_goal|::exact_cast_goal_shape(address_type, address_type) == |canonical_goal|::PROP_ERR);
+    assert_true(|canonical_goal|::exact_cast_goal_shape(address_type, unb_u) == |canonical_goal|::PROP_ERR);
+    assert_true(|canonical_goal|::exact_cast_goal_shape(unb_u, address_type) == |canonical_goal|::PROP_ERR);
 
     // Narrowing u64 -> u16 needs only upper bound; widening u16 -> u64 is Truth.
-    assert_true(|cg|::exact_cast_goal_shape(u64_ty, u16_ty) == |cg|::PROP_UPPER_ONLY);
-    assert_true(|cg|::exact_cast_goal_shape(u16_ty, u64_ty) == |cg|::PROP_TRUTH);
+    assert_true(|canonical_goal|::exact_cast_goal_shape(u64_type, u16_type) == |canonical_goal|::PROP_UPPER_ONLY);
+    assert_true(|canonical_goal|::exact_cast_goal_shape(u16_type, u64_type) == |canonical_goal|::PROP_TRUTH);
 }
 
 public machine test_canonical_goal_shift_and_division_shapes()
     satisfies PsiSemanticsProofBearingScalarTests::run
-    crashes? Trap {
-    let u64_ty: |cg|::IntegerTypeMeta = |cg|::IntegerTypeMeta {
-        sign: |cg|::SIGN_UNSIGNED,
-        carrier: |cg|::CARRIER_FIXED,
+    crashes? Trap
+{
+    let u64_type: |canonical_goal|::IntegerTypeMeta = |canonical_goal|::IntegerTypeMeta {
+        sign: |canonical_goal|::SIGN_UNSIGNED,
+        carrier: |canonical_goal|::CARRIER_FIXED,
         bits: 64u64
     };
-    let i32_ty: |cg|::IntegerTypeMeta = |cg|::IntegerTypeMeta {
-        sign: |cg|::SIGN_SIGNED,
-        carrier: |cg|::CARRIER_FIXED,
+    let i32_type: |canonical_goal|::IntegerTypeMeta = |canonical_goal|::IntegerTypeMeta {
+        sign: |canonical_goal|::SIGN_SIGNED,
+        carrier: |canonical_goal|::CARRIER_FIXED,
         bits: 32u64
     };
-    let i1_ty: |cg|::IntegerTypeMeta = |cg|::IntegerTypeMeta {
-        sign: |cg|::SIGN_SIGNED,
-        carrier: |cg|::CARRIER_FIXED,
+    let i1_type: |canonical_goal|::IntegerTypeMeta = |canonical_goal|::IntegerTypeMeta {
+        sign: |canonical_goal|::SIGN_SIGNED,
+        carrier: |canonical_goal|::CARRIER_FIXED,
         bits: 1u64
     };
-    let unb_s: |cg|::IntegerTypeMeta = |cg|::IntegerTypeMeta {
-        sign: |cg|::SIGN_SIGNED,
-        carrier: |cg|::CARRIER_UNBOUNDED,
+    let unb_s: |canonical_goal|::IntegerTypeMeta = |canonical_goal|::IntegerTypeMeta {
+        sign: |canonical_goal|::SIGN_SIGNED,
+        carrier: |canonical_goal|::CARRIER_UNBOUNDED,
         bits: 0u64
     };
 
     // Shift count literal & symbolic bounds.
-    assert_true(|cg|::exact_shift_count_goal_shape(u64_ty, u64_ty, true, true, 63u64) == |cg|::PROP_TRUTH);
-    assert_true(|cg|::exact_shift_count_goal_shape(u64_ty, u64_ty, true, true, 64u64) == |cg|::PROP_FALSEHOOD);
-    assert_true(|cg|::exact_shift_count_goal_shape(u64_ty, u64_ty, false, false, 0u64) == |cg|::PROP_UPPER_ONLY);
-    assert_true(|cg|::exact_shift_count_goal_shape(u64_ty, i32_ty, false, false, 0u64) == |cg|::PROP_BOTH_BOUNDS);
-    mutable count: |cg|::IntegerTypeMeta = u64_ty;
+    assert_true(|canonical_goal|::exact_shift_count_goal_shape(u64_type, u64_type, true, true, 63u64) == |canonical_goal|::PROP_TRUTH);
+    assert_true(|canonical_goal|::exact_shift_count_goal_shape(u64_type, u64_type, true, true, 64u64) == |canonical_goal|::PROP_FALSEHOOD);
+    assert_true(|canonical_goal|::exact_shift_count_goal_shape(u64_type, u64_type, false, false, 0u64) == |canonical_goal|::PROP_UPPER_ONLY);
+    assert_true(|canonical_goal|::exact_shift_count_goal_shape(u64_type, i32_type, false, false, 0u64) == |canonical_goal|::PROP_BOTH_BOUNDS);
+    mutable count: |canonical_goal|::IntegerTypeMeta = u64_type;
     count.bits = 6;
-    assert_true(|cg|::exact_shift_count_goal_shape(u64_ty, count, false, false, 0) == |cg|::PROP_TRUTH);
+    assert_true(|canonical_goal|::exact_shift_count_goal_shape(u64_type, count, false, false, 0) == |canonical_goal|::PROP_TRUTH);
     count.bits = 7;
-    assert_true(|cg|::exact_shift_count_goal_shape(u64_ty, count, false, false, 0) == |cg|::PROP_UPPER_ONLY);
-    count.sign = |cg|::SIGN_SIGNED;
-    assert_true(|cg|::exact_shift_count_goal_shape(u64_ty, count, false, false, 0) == |cg|::PROP_LOWER_ONLY);
+    assert_true(|canonical_goal|::exact_shift_count_goal_shape(u64_type, count, false, false, 0) == |canonical_goal|::PROP_UPPER_ONLY);
+    count.sign = |canonical_goal|::SIGN_SIGNED;
+    assert_true(|canonical_goal|::exact_shift_count_goal_shape(u64_type, count, false, false, 0) == |canonical_goal|::PROP_LOWER_ONLY);
     count.bits = 8;
-    assert_true(|cg|::exact_shift_count_goal_shape(u64_ty, count, false, false, 0) == |cg|::PROP_BOTH_BOUNDS);
+    assert_true(|canonical_goal|::exact_shift_count_goal_shape(u64_type, count, false, false, 0) == |canonical_goal|::PROP_BOTH_BOUNDS);
 
     // Nonzero divisor and exact division defined shapes.
-    assert_true(|cg|::nonzero_divisor_goal_shape(u64_ty) == |cg|::PROP_LOWER_ONLY);
-    assert_true(|cg|::nonzero_divisor_goal_shape(i1_ty) == |cg|::PROP_UPPER_ONLY);
-    assert_true(|cg|::nonzero_divisor_goal_shape(i32_ty) == |cg|::PROP_SIGNED_NONZERO_DISJ);
-    assert_true(|cg|::exact_division_defined_goal_shape(u64_ty) == |cg|::PROP_LOWER_ONLY);
-    assert_true(|cg|::exact_division_defined_goal_shape(i1_ty) == |cg|::PROP_SIGNED_DIV_ONE_BIT);
-    assert_true(|cg|::exact_division_defined_goal_shape(i32_ty) == |cg|::PROP_SIGNED_DIV_THREE_WAY);
-    assert_true(|cg|::exact_division_defined_goal_shape(unb_s) == |cg|::PROP_SIGNED_NONZERO_DISJ);
+    assert_true(|canonical_goal|::nonzero_divisor_goal_shape(u64_type) == |canonical_goal|::PROP_LOWER_ONLY);
+    assert_true(|canonical_goal|::nonzero_divisor_goal_shape(i1_type) == |canonical_goal|::PROP_UPPER_ONLY);
+    assert_true(|canonical_goal|::nonzero_divisor_goal_shape(i32_type) == |canonical_goal|::PROP_SIGNED_NONZERO_DISJ);
+    assert_true(|canonical_goal|::exact_division_defined_goal_shape(u64_type) == |canonical_goal|::PROP_LOWER_ONLY);
+    assert_true(|canonical_goal|::exact_division_defined_goal_shape(i1_type) == |canonical_goal|::PROP_SIGNED_DIV_ONE_BIT);
+    assert_true(|canonical_goal|::exact_division_defined_goal_shape(i32_type) == |canonical_goal|::PROP_SIGNED_DIV_THREE_WAY);
+    assert_true(|canonical_goal|::exact_division_defined_goal_shape(unb_s) == |canonical_goal|::PROP_SIGNED_NONZERO_DISJ);
 }
 
 public machine test_proof_bearing_cohort_and_trapping_dispatch()
     satisfies PsiSemanticsProofBearingScalarTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // All 12 declared proof-bearing scalar cohort tags validate cleanly.
-    assert_true(|pbs|::validate_cohort_tag(|pbs|::TAG_INTEGER_EXACT_CAST));
-    assert_true(|pbs|::validate_cohort_tag(|pbs|::TAG_EXACT_SHL));
-    assert_true(|pbs|::validate_cohort_tag(|pbs|::TAG_EXACT_SHR));
-    assert_true(|pbs|::validate_cohort_tag(|pbs|::TAG_EXACT_ADD));
-    assert_true(|pbs|::validate_cohort_tag(|pbs|::TAG_EXACT_SUB));
-    assert_true(|pbs|::validate_cohort_tag(|pbs|::TAG_EXACT_MUL));
-    assert_true(|pbs|::validate_cohort_tag(|pbs|::TAG_EXACT_DIV));
-    assert_true(|pbs|::validate_cohort_tag(|pbs|::TAG_EXACT_REM));
-    assert_true(|pbs|::validate_cohort_tag(|pbs|::TAG_WRAP_DIV));
-    assert_true(|pbs|::validate_cohort_tag(|pbs|::TAG_WRAP_REM));
-    assert_true(|pbs|::validate_cohort_tag(|pbs|::TAG_SAT_DIV));
-    assert_true(|pbs|::validate_cohort_tag(|pbs|::TAG_SAT_REM));
-    assert_true(!|pbs|::validate_cohort_tag(|pbs|::TAG_NONE));
+    assert_true(|proof_bearing_scalar|::validate_cohort_tag(|proof_bearing_scalar|::TAG_INTEGER_EXACT_CAST));
+    assert_true(|proof_bearing_scalar|::validate_cohort_tag(|proof_bearing_scalar|::TAG_EXACT_SHL));
+    assert_true(|proof_bearing_scalar|::validate_cohort_tag(|proof_bearing_scalar|::TAG_EXACT_SHR));
+    assert_true(|proof_bearing_scalar|::validate_cohort_tag(|proof_bearing_scalar|::TAG_EXACT_ADD));
+    assert_true(|proof_bearing_scalar|::validate_cohort_tag(|proof_bearing_scalar|::TAG_EXACT_SUB));
+    assert_true(|proof_bearing_scalar|::validate_cohort_tag(|proof_bearing_scalar|::TAG_EXACT_MUL));
+    assert_true(|proof_bearing_scalar|::validate_cohort_tag(|proof_bearing_scalar|::TAG_EXACT_DIV));
+    assert_true(|proof_bearing_scalar|::validate_cohort_tag(|proof_bearing_scalar|::TAG_EXACT_REM));
+    assert_true(|proof_bearing_scalar|::validate_cohort_tag(|proof_bearing_scalar|::TAG_WRAP_DIV));
+    assert_true(|proof_bearing_scalar|::validate_cohort_tag(|proof_bearing_scalar|::TAG_WRAP_REM));
+    assert_true(|proof_bearing_scalar|::validate_cohort_tag(|proof_bearing_scalar|::TAG_SAT_DIV));
+    assert_true(|proof_bearing_scalar|::validate_cohort_tag(|proof_bearing_scalar|::TAG_SAT_REM));
+    assert_true(!|proof_bearing_scalar|::validate_cohort_tag(|proof_bearing_scalar|::TAG_NONE));
 
     // All 8 trapping integer operations map to their canonical Exact counterpart.
-    assert_true(|pbs|::trapping_row(|pbs|::TRAP_ADD).tag == |pbs|::TAG_EXACT_ADD);
-    assert_true(|pbs|::trapping_row(|pbs|::TRAP_SUB).tag == |pbs|::TAG_EXACT_SUB);
-    assert_true(|pbs|::trapping_row(|pbs|::TRAP_MUL).tag == |pbs|::TAG_EXACT_MUL);
-    assert_true(|pbs|::trapping_row(|pbs|::TRAP_DIV).tag == |pbs|::TAG_EXACT_DIV);
-    assert_true(|pbs|::trapping_row(|pbs|::TRAP_REM).tag == |pbs|::TAG_EXACT_REM);
-    assert_true(|pbs|::trapping_row(|pbs|::TRAP_SHL).tag == |pbs|::TAG_EXACT_SHL);
-    assert_true(|pbs|::trapping_row(|pbs|::TRAP_SHR).tag == |pbs|::TAG_EXACT_SHR);
-    assert_true(|pbs|::trapping_row(|pbs|::TRAP_CONVERT).tag == |pbs|::TAG_INTEGER_EXACT_CAST);
-    assert_true(!|pbs|::trapping_row(0).valid && !|pbs|::trapping_row(9).valid);
-    assert_true(|pbs|::trapping_row(1).operands == |pbs|::OPERANDS_BINARY_INT);
-    assert_true(|pbs|::trapping_row(6).operands == |pbs|::OPERANDS_SHIFT && |pbs|::trapping_row(7).operands == |pbs|::OPERANDS_SHIFT);
-    assert_true(|pbs|::trapping_row(8).operands == |pbs|::OPERANDS_EXACT_CAST);
+    assert_true(|proof_bearing_scalar|::trapping_row(|proof_bearing_scalar|::TRAP_ADD).tag == |proof_bearing_scalar|::TAG_EXACT_ADD);
+    assert_true(|proof_bearing_scalar|::trapping_row(|proof_bearing_scalar|::TRAP_SUB).tag == |proof_bearing_scalar|::TAG_EXACT_SUB);
+    assert_true(|proof_bearing_scalar|::trapping_row(|proof_bearing_scalar|::TRAP_MUL).tag == |proof_bearing_scalar|::TAG_EXACT_MUL);
+    assert_true(|proof_bearing_scalar|::trapping_row(|proof_bearing_scalar|::TRAP_DIV).tag == |proof_bearing_scalar|::TAG_EXACT_DIV);
+    assert_true(|proof_bearing_scalar|::trapping_row(|proof_bearing_scalar|::TRAP_REM).tag == |proof_bearing_scalar|::TAG_EXACT_REM);
+    assert_true(|proof_bearing_scalar|::trapping_row(|proof_bearing_scalar|::TRAP_SHL).tag == |proof_bearing_scalar|::TAG_EXACT_SHL);
+    assert_true(|proof_bearing_scalar|::trapping_row(|proof_bearing_scalar|::TRAP_SHR).tag == |proof_bearing_scalar|::TAG_EXACT_SHR);
+    assert_true(|proof_bearing_scalar|::trapping_row(|proof_bearing_scalar|::TRAP_CONVERT).tag == |proof_bearing_scalar|::TAG_INTEGER_EXACT_CAST);
+    assert_true(!|proof_bearing_scalar|::trapping_row(0).valid && !|proof_bearing_scalar|::trapping_row(9).valid);
+    assert_true(|proof_bearing_scalar|::trapping_row(1).operands == |proof_bearing_scalar|::OPERANDS_BINARY_INT);
+    assert_true(|proof_bearing_scalar|::trapping_row(6).operands == |proof_bearing_scalar|::OPERANDS_SHIFT && |proof_bearing_scalar|::trapping_row(7).operands == |proof_bearing_scalar|::OPERANDS_SHIFT);
+    assert_true(|proof_bearing_scalar|::trapping_row(8).operands == |proof_bearing_scalar|::OPERANDS_EXACT_CAST);
 }
 
 public machine test_wired_proof_bearing_scalar_entrypoints()
     satisfies PsiSemanticsProofBearingScalarTests::run
-    crashes? Trap {
-    assert_true(|cg|::canonical_pair_shape(true, true) != |cg|::canonical_pair_shape(false, false));
-    assert_true(|pbs|::validate_cohort_tag(|pbs|::TAG_INTEGER_EXACT_CAST));
-    assert_true(!|pbs|::validate_cohort_tag(255u8));
+    crashes? Trap
+{
+    assert_true(|canonical_goal|::canonical_pair_shape(true, true) != |canonical_goal|::canonical_pair_shape(false, false));
+    assert_true(|proof_bearing_scalar|::validate_cohort_tag(|proof_bearing_scalar|::TAG_INTEGER_EXACT_CAST));
+    assert_true(!|proof_bearing_scalar|::validate_cohort_tag(255u8));
 }
